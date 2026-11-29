@@ -378,6 +378,9 @@ runs `DIR`, writes `TEST.TXT`, warm-reboots via `Ctrl+Alt+Del`, and reads
 the file back. It passed on 2026-11-17 (#299) and again on 2026-11-24 on
 `main` at `f6d17ef`, after the 80286 review fixes of #296, with the same
 counts (29,043,745 instructions, 460,000,000 clocks, 5 CPU resets).
+`scripts/run_dos_8086.sh` runs the 8088 PC's PC DOS 1.00 and 2.00 diskette
+workloads (drive B, 160/180 KB media, FORMAT) and compares them with the
+8088 machines.
 Next: fixed disk (1F0h-1F7h) and MS OS/2 1.0; see the
 [implementation plan](plans/implementation_plan.md).
 Tracking issue: https://github.com/hevangel/ai_hw_engineer/issues/254.
