@@ -63,6 +63,7 @@ __pycache__/
 # Local scratch space and Git worktrees (AGENTS.md)
 /scratchpad/
 /worktree/
+/work/
 
 # Oversized local timing reference and downloaded executable
 /work/timing/pdf/ns_iface_1983.pdf
