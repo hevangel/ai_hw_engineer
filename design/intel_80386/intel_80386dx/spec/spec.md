@@ -4,29 +4,25 @@
 
 `intel_80386_core` implements the original Intel 80386 instruction set architecture. The 386DX and 386SX share this core; each chip adds its own native bus unit (32-bit and 16-bit external data bus respectively). The reference is the Intel *80386 Programmer's Reference Manual*, order 230985, cited as "PRM".
 
-This revision implements **milestone M1: real-address mode**, as follows.
+This revision implements milestones **M1 (real-address mode)**, **M2 (protected mode, without hardware task switching)**, **M3 (paging)**, **M4 (virtual-8086 mode)** and **M6/M7 (native DX and SX bus units)**:
 
-- **Instruction set.** The complete real-mode general instruction set: every one-byte and 0F-prefixed opcode that the 386 defines in real mode, with 16- and 32-bit operand and address sizes (66h/67h prefixes), segment overrides, LOCK and REP/REPE/REPNE.
-- **Addressing.** 16- and 32-bit ModR/M forms, including SIB.
-- **Segments.** Real-mode limit checks against the cached segment limit, producing #GP(0), or #SS(0) for the stack.
-- **Faults and traps.** Precise faults and traps: #DE, #DB (INT1/ICEBP), INT3, INTO, BOUND (#BR), #UD, #NM, #SS and #GP.
-- **Interrupt delivery.** Real-mode delivery through the interrupt vector table at IDTR.base.
-- **System instructions.** The system instructions usable in real mode: LGDT/LIDT/SGDT/SIDT, SMSW/LMSW, CLTS, and MOV to and from CR0/CR2/CR3/DR6/DR7.
+- **Instruction set.** The complete general instruction set with 16- and 32-bit operand and address sizes (66h/67h prefixes), segment overrides, LOCK and REP/REPE/REPNE, plus the protected-mode system instructions SLDT/STR/LLDT/LTR/VERR/VERW (0F 00), LAR, LSL and ARPL.
+- **Segmentation.** Real mode (base = selector × 16, cached limit and attributes kept), protected mode (descriptor loads from the GDT/LDT with the PRM 6.3 type, privilege and presence checks, accessed-bit update, null selectors, expand-down segments) and V86 mode (real-style loads with limit FFFFh, DPL 3).
+- **Privilege.** CPL, conforming and nonconforming code, call gates with parameter copy and inner-level stack switch from the 386 or 286 TSS, RETF/IRET to outer levels with data-segment invalidation, IOPL for CLI/STI/POPF/IRET, the I/O permission bitmap for IN/OUT/INS/OUTS, and the CPL-0 instructions.
+- **Interrupts and exceptions.** IDT delivery through 286/386 interrupt and trap gates, error codes with the EXT bit, the double-fault rule and shutdown, RF in the pushed EFLAGS of faults, INTR (with an interrupt-acknowledge bus transaction) and NMI, the MOV SS/POP SS/STI interrupt shadow, and interruptible REP string instructions.
+- **Paging.** Two-level page tables from CR3, a 32-entry TLB, U/S and R/W checks (supervisor accesses ignore them; the 386 has no CR0.WP), accessed and dirty bits, #PF with CR2 and error code, page-crossing accesses translated page by page before any byte is transferred, and read-modify-write operands translated for write.
+- **V86 mode.** IOPL-sensitive INT n/IRET/PUSHF/POPF/CLI/STI, interrupts from V86 to a ring-0 handler (GS FS DS ES pushed and cleared), and IRET from CPL 0 back to V86 mode.
+- **Bus units.** `intel_80386dx_bus` (32-bit data bus, BE3#–BE0#, BS16# dynamic bus sizing) and `intel_80386sx_bus` (16-bit data bus, 24-bit address, BHE#/BLE#), with the chip tops `intel_80386dx` and `intel_80386sx`.
 
-The following are **not** implemented in M1 and are planned (see `plans/implementation_plan.md`):
+Not implemented (see `plans/implementation_plan.md`):
 
-- protected mode (descriptors, privilege, gates, task switching)
-- paging
-- virtual-8086 mode
-- debug-register breakpoints and the single-step trap
-- hardware interrupts (INTR/NMI)
-- LOADALL
-- coprocessor protocol
-- the native DX bus unit and the SX bus unit
+- **Hardware task switching** (JMP/CALL to a TSS or task gate, task gates in the IDT, IRET with NT = 1). Each raises #GP with the selector involved (ASSUMPTION A11). None of the traced software uses it.
+- **Debug registers.** DR0–DR3 and DR7 are stored, but no breakpoints are matched. The single-step trap (TF) is not raised.
+- **LOADALL** (0F 07), the coprocessor protocol (ESC with EM = TS = 0 completes as a no-op, A8), and NA# address pipelining (B1).
 
 ## 2. Interfaces
 
-### 2.1 Port list
+### 2.1 Core port list (`intel_80386_core`)
 
 | Port | Dir | Width | Description |
 | --- | --- | --- | --- |
@@ -36,30 +32,87 @@ The following are **not** implemented in M1 and are planned (see `plans/implemen
 | `we_o` | out | 1 | Write |
 | `io_o` | out | 1 | I/O space (port in `addr_o[15:0]`) |
 | `fetch_o` | out | 1 | Code fetch |
-| `addr_o` | out | 32 | Byte address (linear = physical in M1) |
-| `size_o` | out | 3 | 1, 2 or 4 bytes; any alignment |
+| `inta_o` | out | 1 | Interrupt-acknowledge transaction: the read data's low byte is the vector |
+| `special_o` | out | 1 | Halt special cycle (a write at byte address 2) |
+| `addr_o` | out | 32 | Physical byte address (after paging) |
+| `size_o` | out | 3 | 1, 2, 3 or 4 bytes; any alignment. A paged access that crosses a page is two requests |
 | `wdata_o` | out | 32 | Write data, byte 0 in bits 7:0 |
 | `ack_i` | in | 1 | Completes the request at the rising edge |
 | `rdata_i` | in | 32 | Read data for the request |
-| `load_i`, `load_idx_i`, `load_data_i` | in | 1/5/32 | State load port used by the test harness, one register per cycle. Index order: CR0 CR3 EAX EBX ECX EDX ESI EDI EBP ESP CS DS ES FS GS SS EIP EFLAGS DR6 DR7. A segment load sets selector and base (selector×16) and keeps the limit. |
+| `intr_i` | in | 1 | Maskable interrupt request (level), recognised at instruction boundaries and between REP iterations when IF = 1 |
+| `nmi_i` | in | 1 | Non-maskable interrupt (rising edge); blocked from delivery until the next IRET |
+| `rep_stop_i` | in | 1 | Bench control: ends a REP string instruction after the current iteration, as an interrupt would, without taking one |
+| `load_i`, `load_idx_i`, `load_data_i` | in | 1/5/32 | SingleStepTests load port, one register per cycle. Index order: CR0 CR3 EAX EBX ECX EDX ESI EDI EBP ESP CS DS ES FS GS SS EIP EFLAGS DR6 DR7. A segment load sets selector and base (selector×16) and keeps the limit |
 | `state_o` | out | 640 | The same 20 registers, 32 bits each |
-| `retire_o` | out | 1 | Pulses when an instruction (or an interrupt delivery) completes |
+| `dbg_load_i`, `dbg_idx_i`, `dbg_data_i` | in | 1/6/32 | Full state load port of the trace bench (fields in 2.3, plus 56 = CPL) |
+| `dbg_state_o` | out | 1792 | Fields 0–55 of 2.3, 32 bits each |
+| `retire_o` | out | 1 | Pulses when an instruction or an event delivery completes |
+| `boundary_o` | out | 1 | Pulses when an instruction starts (after pending interrupts were checked) |
 | `halted_o` | out | 1 | HLT executed |
-| `shutdown_o` | out | 1 | Fault during interrupt delivery (M1 models double/triple fault as shutdown) |
+| `shutdown_o` | out | 1 | Exception during a double-fault delivery |
 
 ### 2.2 Transaction protocol
 
-Each request transfers 1, 2 or 4 bytes at any byte address. The core keeps `req_o` and the request fields stable until a rising edge with `ack_i` high. The DX and SX bus units will split misaligned and wide requests into native bus cycles. Read data for I/O requests is supplied the same way.
+Each request transfers 1 to 4 bytes at any physical byte address. The core keeps `req_o` and the request fields stable until a rising edge with `ack_i` high. Page-table reads and accessed/dirty updates are doubleword requests at doubleword-aligned addresses. The bus units split misaligned and wide requests into native cycles.
+
+### 2.3 Architectural state fields
+
+The numbering is shared by `dbg_state_o`, the trace format of `sw/bochs/rtltrace.patch` and `tb/tb_trace.cpp`.
+
+| Fields | Content |
+| --- | --- |
+| 0–7 | EAX ECX EDX EBX ESP EBP ESI EDI |
+| 8, 9 | EIP, EFLAGS |
+| 10–15 | Selectors ES CS SS DS FS GS |
+| 16–21, 22–27 | Cached base, cached byte-granular limit of the same registers |
+| 28–33 | Cached attributes: [3:0] type, [4] S, [6:5] DPL, [7] P, [12] AVL, [14] D/B, [15] G, [16] valid |
+| 34–36 | CR0, CR2, CR3 |
+| 37–40 | GDTR base, limit; IDTR base, limit |
+| 41–43, 44–47 | LDTR selector, base, limit; TR selector, base, limit, attributes |
+| 48–53 | DR6, DR7, DR0–DR3 |
+| 54, 55 | Instruction count (trace only); interrupt shadow |
+
+### 2.4 Chip tops
+
+`intel_80386dx` (this directory) and `intel_80386sx` (`../intel_80386sx/src`) instantiate the core with `intel_80386dx_bus` or `intel_80386sx_bus`. One `clk` is one bus state (T1/T2), which is two CLK2 periods; the CLK2 phase is not modelled.
+
+| DX pin | SX pin | Description |
+| --- | --- | --- |
+| `ads_n` | `ads_n` | Address strobe, low in T1 |
+| `a_o[31:2]`, `be_n[3:0]` | `a_o[23:1]`, `bhe_n`, `ble_n` | Address and byte enables |
+| `mio_o`, `dc_o`, `wr_o` | same | Cycle definition: 000 INTA, 010 I/O read, 011 I/O write, 100 code read, 101 halt (address 2), 110 memory read, 111 memory write |
+| `lock_n` | `lock_n` | Asserted over the two INTA cycles |
+| `d_o[31:0]`, `d_oe`, `d_i[31:0]` | `d_o[15:0]`, `d_oe`, `d_i[15:0]` | Data bus (separate in/out) |
+| `ready_n` | `ready_n` | Sampled at the end of each T2; high inserts a wait state |
+| `bs16_n` | (none) | DX only: a 16-bit cycle. A cycle with bytes in both halves is completed by a second cycle for BE3#/BE2# |
+| `na_n` | `na_n` | Accepted and ignored (B1) |
+| `hold`, `hlda` | same | Bus hold, granted between cycles |
+
+The SX drives A23–A1, so physical addresses wrap at 16 MB.
 
 ## 3. Functional description
 
 ### 3.1 Structure
 
-- **Fetch.** Instruction bytes are fetched one per transaction from CS:EIP into a 16-byte window until the decoder's length is satisfied. A byte beyond the CS limit is not fetched. It is marked invalid, and #GP(0) is raised only if the instruction actually uses it.
+- **Fetch.** Instruction bytes are fetched one per transaction from CS:EIP into a 16-byte window until the decoder's length is satisfied. A byte beyond the CS limit is marked invalid and raises #GP(0) only if the instruction uses it. A byte whose page translation faults is marked the same way and raises #PF (CR2 = its linear address) only if needed.
 - **Decode.** `intel_80386_decode` is combinational. It parses prefixes, the opcode, ModR/M, SIB, displacement and immediates (PRM 17.2). The core evaluates the effective address with the register values at the start of the instruction.
-- **Execute.** A micro-sequenced state machine with a generic transaction step. Register state is committed after the last access that can fault, except where measured 386 behaviour commits earlier (POPA; see 3.3).
+- **Execute.** A micro-sequenced state machine. Every data access runs S_CHK (segment checks and base), S_XLATE/S_WALK (TLB lookup and page walk) and S_MEM (one or two physical requests). Register state is committed after the last access that can fault, except where measured 386 behaviour commits earlier (POPA; see 3.3).
+- **Subroutine states.** S_DESC reads a descriptor; S_SEG loads DS/ES/FS/GS/SS in protected mode; S_FAR performs far JMP/CALL (code segments and call gates, with the inner-level stack switch and parameter copy), RETF, IRET and the return to V86 mode; S_IOCHK checks the I/O permission bitmap; S_FAULT applies the double-fault rule; S_INT delivers interrupts and exceptions through the IVT (real mode) or the IDT.
+- **Boundary.** S_BOUND starts each instruction: NMI, then INTR (IF = 1), are taken unless the previous instruction was MOV SS, POP SS or an STI that set IF.
 - **Divide.** `intel_80386_divider` is an iterative 64/32 restoring divider (64 cycles). The core applies the size-specific overflow rules.
-- **Interrupt delivery.** Real mode: read the IVT entry at IDTR.base + 4×vector, then push FLAGS, CS and IP, clear IF and TF, and load CS:IP.
+
+### 3.1a Protected mode, paging and V86 behaviour (PRM chapters 5–10, 15)
+
+| Area | Behaviour |
+| --- | --- |
+| Segment checks | Null selector, data write to code or read-only data, read of execute-only code, limit, and expand-down data (valid above the limit up to FFFFh or FFFFFFFFh by D/B); #SS for SS, #GP otherwise. Read-modify-write operands are checked for write |
+| Segment loads | SS: RPL = DPL = CPL, writable data, else #GP(sel); not present #SS(sel). DS/ES/FS/GS: data or readable code, DPL ≥ max(CPL, RPL) unless conforming code; not present #NP(sel). Null selectors load an invalid cache. The accessed bit is written to the descriptor's byte 5 |
+| Far transfers | Code segments: conforming DPL ≤ CPL, nonconforming RPL ≤ CPL and DPL = CPL. Call gates: gate DPL ≥ CPL and RPL; CALL to a more privileged nonconforming segment switches to SS:ESP of that level from the TSS (386 or 286 format) and copies the gate's parameter count |
+| Returns | RETF/IRET: RPL ≥ CPL. An outer return pops ESP and SS, and nulls ES/DS/FS/GS whose DPL is below the new CPL (data and nonconforming code). IRET from CPL 0 with VM set in the image returns to V86 mode |
+| Flags | POPF/IRET change IOPL only at CPL 0 and IF only when CPL ≤ IOPL. POPF never changes VM and clears RF. V86 POPF/PUSHF/IRET/INT n/CLI/STI raise #GP(0) when IOPL < 3 |
+| I/O | IN/OUT/INS/OUTS with CPL > IOPL, or in V86 mode, check the bitmap of a 386 TSS (#GP(0) if any bit is set or the bytes lie beyond the TSS limit) |
+| IDT delivery | Gate type, software-INT DPL check, presence, target code segment and stack switch as for call gates; from V86 the target must be DPL 0 and GS FS DS ES are pushed and nulled. TF NT VM RF are cleared; IF is cleared by interrupt gates. Error codes carry EXT for external events and exceptions |
+| Paging | PDE at CR3 + 4×lin[31:22], PTE at PDE.base + 4×lin[21:12]. Not present, or a user access to a supervisor page, or a user write to a read-only page, raises #PF with CR2 = linear address and error code {U/S, W/R, P}. Accessed bits (and the dirty bit on writes) are set after the checks pass. TLB: 32 entries, direct mapped on lin[16:12]; flushed by writes to CR0 and CR3 |
 
 ### 3.2 Real-mode segment model
 
@@ -101,6 +154,10 @@ These are behaviours that the PRM does not state and that the captures do not se
 | A8 | ESC (D8–DF) with EM = TS = 0 and no coprocessor completes as a no-op | No captures for D8–DF; must be checked against a physical no-387 trace |
 | A9 | 16-bit SGDT/SIDT store the high base byte as zero | No captures for 0F01; unvalidated |
 | A10 | LOCK with a register destination raises #UD | Captures only prefix LOCK to memory forms; unvalidated |
+| A11 | Hardware task switching is not implemented: far JMP/CALL to a TSS or task gate, a task gate in the IDT and IRET with NT = 1 raise #GP with the selector involved | Not used by any traced program; a planned milestone |
+| A12 | The TLB is 32 entries, direct mapped (the 386's is 32 entries, 4-way). Software that changes a page-table entry without flushing can observe a different stale translation | The traced software flushes through CR3; no mismatch attributed to it |
+| A13 | Interrupt shadow: MOV SS and POP SS inhibit INTR and NMI for one instruction; STI only when it sets IF | Matches the Bochs trace oracle over every traced interrupt |
+| A14 | RF is set in the EFLAGS image pushed for fault-class exceptions (0, 5–7, 10–14, 16) and cleared by every delivery | PRM 12.3.1.1; matches the trace oracle |
 
 ### 3.5 Capture-fixture properties
 
@@ -111,7 +168,7 @@ These belong to the test fixture, not to the core.
 
 ## 4. Error handling
 
-Faults restore EIP to the first prefix byte of the faulting instruction and deliver the vector in real mode. A fault during delivery enters shutdown (`shutdown_o`). The double-fault vector is a protected-mode milestone.
+Faults restore EIP to the first prefix byte of the faulting instruction. An exception during the delivery of another follows PRM table 9-3: contributory after contributory, or contributory or page fault after a page fault, becomes #DF(0); any exception during #DF delivery enters shutdown (`shutdown_o`). In real mode no error code is pushed.
 
 ## 5. Timing
 
