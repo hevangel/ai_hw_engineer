@@ -4,7 +4,8 @@
 # SUMMARY lines in work/software/results.txt.
 #   run_software.sh [scenario ...]
 # Scenario names: <disk>-<variant>[-skip], e.g. dos-sx, jemm-core-skip.
-# Disks: dos, himem, jemm, dpmi, jemmdpmi (sw/disks/build_disk.sh).
+# Disks: dos, himem, jemm, dpmi, jemmdpmi, fpu, debug (sw/disks/build_disk.sh).
+# Every model runs with an 80387 attached (tb/i386_sys.sv).
 # Variants: core (transaction port), dx, sx (pin-level bus units).
 # "-skip" starts the trace shortly before the scenario's first
 # protected-mode code (TRACE_SKIP below), with a full state and memory
@@ -14,7 +15,7 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 DESIGN_DIR=$(dirname "$SCRIPT_DIR")
 OUT=$DESIGN_DIR/work/software
 mkdir -p "$OUT"
-LIST=${*:-dpmi-core-skip jemmdpmi-core-skip dos-dx dos-sx dos-core jemm-core-skip jemm-dx-skip jemm-sx-skip}
+LIST=${*:-dpmi-core-skip jemmdpmi-core-skip fpu-core-skip fpu-sx-skip dos-dx dos-sx dos-core jemm-core-skip jemm-dx-skip jemm-sx-skip debug-core-skip debug-dx-skip}
 for v in core dx sx; do
   case " $LIST " in *-$v*) [ -x "$DESIGN_DIR/work/trace_$v/tb_trace" ] || sh "$SCRIPT_DIR/build_trace.sh" $v ;; esac
 done
@@ -27,7 +28,8 @@ run_one() {
   case $sc in
     *-skip)
       case $disk in
-        jemm) skip=19893700 ;; dpmi) skip=27000000 ;; jemmdpmi) skip=31000000 ;; *) skip=15000000 ;;
+        jemm) skip=19893700 ;; dpmi) skip=27000000 ;; jemmdpmi) skip=31000000 ;;
+        fpu) skip=24800000 ;; debug) skip=25000000 ;; *) skip=15000000 ;;
       esac
       [ "$v" = sx ] && skip=15000000 ;;
   esac
@@ -51,5 +53,5 @@ done
 wait
 : > "$OUT/results.txt"
 for sc in $LIST; do
-  { echo "$sc:"; grep -a "SUMMARY\|PAGING\|BUS\|class\|shutdown port" "$OUT/$sc.log"; } | tee -a "$OUT/results.txt"
+  { echo "$sc:"; grep -a "SUMMARY\|PAGING\|BUS\|class\|shutdown port\|EVENTS\|FPU transc" "$OUT/$sc.log"; } | tee -a "$OUT/results.txt"
 done

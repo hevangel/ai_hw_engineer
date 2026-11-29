@@ -22,20 +22,12 @@
 //   --quiet            summary only
 //   --stop-on-fail     exit at the first mismatch
 // A trace path ending in .zst is read through "zstd -dc".
-#if defined(BUS_DX)
-#include "Vintel_80386dx.h"
-#include "Vintel_80386dx___024root.h"
-typedef Vintel_80386dx Dut;
-#define CORE(x) rootp->intel_80386dx__DOT__##x
-#elif defined(BUS_SX)
-#include "Vintel_80386sx.h"
-#include "Vintel_80386sx___024root.h"
-typedef Vintel_80386sx Dut;
-#define CORE(x) rootp->intel_80386sx__DOT__##x
-#else
-#include "Vintel_80386_core.h"
-typedef Vintel_80386_core Dut;
-#endif
+// The DUT is tb/i386_sys.sv: the 386 model with an 80387 attached.
+#include "Vi386_sys.h"
+#include "Vi386_sys___024root.h"
+typedef Vi386_sys Dut;
+#define CORE(x) rootp->i386_sys__DOT__u_top__DOT__##x
+#define FPU(x) rootp->i386_sys__DOT__u_fpu__DOT__##x
 #include "verilated.h"
 #include <cinttypes>
 #include <cstdint>
@@ -61,6 +53,13 @@ static const uint32_t MEMSZ = 64u << 20;
 
 struct MemRec { uint32_t addr; std::vector<uint8_t> d; };
 struct IoRec { uint16_t port; uint8_t len; uint32_t val; };
+struct Fpu {
+    uint16_t cw = 0x37F, sw = 0, tw = 0xFFFF, fop = 0;
+    uint32_t fip = 0, fdp = 0;
+    uint16_t fcs = 0, fds = 0;
+    uint64_t frac[8] = {0};
+    uint16_t exp[8] = {0};
+};
 struct Step {
     std::vector<MemRec> sync, writes;
     std::vector<uint32_t> zero_pages;
@@ -76,6 +75,8 @@ public:
     FILE *f = nullptr;
     bool piped = false;
     uint32_t state[64] = {0};
+    Fpu fpu;
+    bool fpu_seen = false;
     bool eof = false;
     explicit Trace(const char *path) {
         std::string p(path);
@@ -86,6 +87,7 @@ public:
         if (!f) { perror(path); exit(2); }
         setvbuf(f, nullptr, _IOFBF, 1 << 20);
         int c = getc(f);
+        if (c == 'F') { read_fpu(); c = getc(f); }
         if (c != 'S') { fprintf(stderr, "trace does not start with a state record\n"); exit(2); }
         read_state();
     }
@@ -109,6 +111,7 @@ public:
             case 'X': s.exc.push_back(u8()); u16(); break;
             case 'N': u8(); break;
             case 'A': s.a20 = u8(); break;
+            case 'F': read_fpu(); break;
             case 'Z': s.reset = true; break;
             default: fprintf(stderr, "bad trace record 0x%02x\n", c); exit(2);
             }
@@ -124,6 +127,12 @@ private:
         MemRec m; m.addr = u32(); unsigned n = u8(); m.d.resize(n);
         if (n && fread(m.d.data(), 1, n, f) != n) eof = true;
         return m;
+    }
+    void read_fpu() {
+        fpu.cw = u16(); fpu.sw = u16(); fpu.tw = u16(); fpu.fop = u16();
+        fpu.fip = u32(); fpu.fdp = u32(); fpu.fcs = u16(); fpu.fds = u16();
+        for (int r = 0; r < 8; ++r) { fpu.frac[r] = u64(); fpu.exp[r] = u16(); }
+        fpu_seen = true;
     }
     void read_state() {
         uint64_t mask = u64();
@@ -168,6 +177,16 @@ static uint32_t undefined_flags(const uint8_t *b, unsigned n) {
     if (op == 0x27 || op == 0x2F) return OF;
     if (op == 0xD4 || op == 0xD5) return OF | AF | CF;
     return 0;
+}
+
+// x87 transcendentals (D9 F0 F1 F2 F3 F9 FB FE FF): no bit-exact oracle.
+static bool is_trans(const uint8_t *b, unsigned n) {
+    unsigned i = 0;
+    while (i < n && (b[i] == 0x26 || b[i] == 0x2E || b[i] == 0x36 || b[i] == 0x3E || b[i] == 0x64 ||
+                     b[i] == 0x65 || b[i] == 0x66 || b[i] == 0x67 || b[i] == 0x9B)) ++i;
+    if (i + 1 >= n || b[i] != 0xD9) return false;
+    uint8_t m = b[i + 1];
+    return m == 0xF0 || m == 0xF1 || m == 0xF2 || m == 0xF3 || m == 0xF9 || m == 0xFB || m == 0xFE || m == 0xFF;
 }
 
 static bool is_fpu(const uint8_t *b, unsigned n) {
@@ -220,7 +239,10 @@ public:
     bool cyc_io = false, cyc_wr = false, cyc_inta = false, cyc_special = false;
     bool txn_on = false;
     uint32_t io_img = 0, io_base = 0;
-    uint64_t bus_cycles = 0, bs16_cycles = 0;
+    uint64_t bus_cycles = 0, bs16_cycles = 0, piped_cycles = 0;
+    struct PinCyc { uint32_t addr = 0, be = 0, wait = 0; bool io = false, wr = false, inta = false, special = false, bs16 = false; };
+    PinCyc cur, nxt;
+    bool nxt_on = false;
     unsigned rnd() { lfsr = (lfsr >> 1) ^ (-(lfsr & 1u) & 0xB400u); return lfsr; }
     void tick() {
         dut.clk = 0;
@@ -243,28 +265,35 @@ public:
                                          dut.CORE(wdata) & (sz == 4 ? 0xFFFFFFFFu : ((1u << (8 * sz)) - 1))});
             }
         }
-        // Pin responder.
+        // Pin responder. ADS# while a cycle is still active is a pipelined
+        // address (NA#): the cycle is queued and starts its T2 as soon as
+        // the current one ends.
         bool ready = false;
         uint32_t din = 0;
         if (!dut.ads_n) {
-            cyc_on = true; cyc_t2 = false; ++bus_cycles;
+            PinCyc c;
 #if defined(BUS_DX)
-            cyc_addr = uint32_t(dut.a_o) << 2; cyc_be = (~dut.be_n) & 0xF;
+            c.addr = uint32_t(dut.a_o) << 2; c.be = (~dut.be_n) & 0xF;
 #else
-            cyc_addr = uint32_t(dut.a_o) << 1; cyc_be = ((!dut.ble_n) ? 1 : 0) | ((!dut.bhe_n) ? 2 : 0);
+            c.addr = uint32_t(dut.a_o) << 1; c.be = ((!dut.ble_n) ? 1 : 0) | ((!dut.bhe_n) ? 2 : 0);
 #endif
-            cyc_io = !dut.mio_o; cyc_wr = dut.wr_o;
-            cyc_inta = !dut.mio_o && !dut.dc_o && !dut.wr_o;
-            cyc_special = dut.mio_o && !dut.dc_o && dut.wr_o;
-            cyc_wait = rnd() % 3;
+            c.io = !dut.mio_o; c.wr = dut.wr_o;
+            c.inta = !dut.mio_o && !dut.dc_o && !dut.wr_o;
+            c.special = dut.mio_o && !dut.dc_o && dut.wr_o;
+            c.wait = rnd() % 3;
 #if defined(BUS_DX)
-            cyc_bs16 = cyc_io || (cyc_addr >= 0xA0000u && cyc_addr < 0x100000u);
-            if (cyc_bs16) ++bs16_cycles;
+            c.bs16 = c.io || (c.addr >= 0xA0000u && c.addr < 0x100000u);
+            if (c.bs16) ++bs16_cycles;
 #endif
-        } else if (cyc_on) {
-            if (!cyc_t2) cyc_t2 = true;
-            if (cyc_wait == 0) ready = true; else --cyc_wait;
+            ++bus_cycles;
+            if (cyc_on) { nxt = c; nxt_on = true; ++piped_cycles; }
+            else { cur = c; cyc_on = true; cyc_t2 = false; }
+        } else if (cyc_on && !cyc_t2) cyc_t2 = true;
+        if (cyc_on && cyc_t2) {
+            if (cur.wait == 0) ready = true; else --cur.wait;
         }
+        cyc_addr = cur.addr; cyc_be = cur.be; cyc_io = cur.io; cyc_wr = cur.wr;
+        cyc_inta = cur.inta; cyc_special = cur.special; cyc_bs16 = cur.bs16;
 #if defined(BUS_DX)
         const unsigned NL = 4;
 #else
@@ -282,7 +311,8 @@ public:
         }
         dut.ready_n = !ready;
         dut.d_i = din;
-        dut.na_n = 1;
+        // NA# at random while a cycle is in T2.
+        dut.na_n = !(cyc_on && cyc_t2 && !ready && (rnd() & 1));
         dut.hold = 0;
 #if defined(BUS_DX)
         dut.bs16_n = !(ready && cyc_bs16);
@@ -302,7 +332,11 @@ public:
                 rtl_writes[a] = mem[a];
             }
         }
-        if (ready) cyc_on = false;
+        if (ready) {
+            cyc_on = false;
+            // A pipelined successor starts its T2 in the next state.
+            if (nxt_on) { cur = nxt; nxt_on = false; cyc_on = true; cyc_t2 = true; }
+        }
         if (dut.CORE(ack)) txn_on = false;
         dut.clk = 1;
         dut.eval();
@@ -355,6 +389,89 @@ public:
 
 #endif
     uint32_t field(int i) const { return dut.dbg_state_o[i]; }
+    // 80387 state: physical registers R0-R7, 80 bits each.
+    void fpu_reg(int r, uint64_t &frac, uint16_t &exp) const {
+        unsigned bit = 80 * r;
+        uint8_t by[10];
+        for (int k = 0; k < 10; ++k) {
+            unsigned b0 = bit + 8 * k;
+            by[k] = uint8_t(dut.fpu_regs_o[b0 / 32] >> (b0 % 32));
+            if (b0 % 32 > 24) by[k] |= uint8_t(dut.fpu_regs_o[b0 / 32 + 1] << (32 - b0 % 32));
+        }
+        frac = 0; for (int k = 7; k >= 0; --k) frac = (frac << 8) | by[k];
+        exp = uint16_t(by[8] | (by[9] << 8));
+    }
+    // Loads the 80387 from a trace FPU record. The trace's tag word holds
+    // only empty/non-empty; full tags are recomputed from the registers.
+    // Bochs keeps FIP/FDP as offsets with FCS/FDS selectors, while the
+    // 80387 model holds real-mode pointers as linear addresses (real).
+    void load_fpu(const Fpu &f0, bool real = false) {
+        Fpu f = f0;
+        for (int r = 0; r < 8; ++r) {
+            if (((f.tw >> (2 * r)) & 3) == 3) continue;
+            uint16_t e = f.exp[r] & 0x7FFF;
+            bool j = (f.frac[r] >> 63) & 1;
+            unsigned tag;
+            if (e == 0 && f.frac[r] == 0) tag = 1;
+            else if (e == 0x7FFF || e == 0 || !j) tag = 2;
+            else tag = 0;
+            f.tw = uint16_t((f.tw & ~(3u << (2 * r))) | (tag << (2 * r)));
+        }
+        if (real) { f.fip += uint32_t(f.fcs) << 4; f.fdp += uint32_t(f.fds) << 4; }
+        auto *rp = dut.rootp;
+        rp->i386_sys__DOT__u_fpu__DOT__cw_q = f.cw;
+        rp->i386_sys__DOT__u_fpu__DOT__sw_q = f.sw & ~0x3800;
+        rp->i386_sys__DOT__u_fpu__DOT__top_q = (f.sw >> 11) & 7;
+        rp->i386_sys__DOT__u_fpu__DOT__tags_q = f.tw;
+        rp->i386_sys__DOT__u_fpu__DOT__inst_pointer = f.fip;
+        rp->i386_sys__DOT__u_fpu__DOT__operand_pointer = f.fdp;
+        rp->i386_sys__DOT__u_fpu__DOT__last_opcode = f.fop & 0x7FF;
+        rp->i386_sys__DOT__u_fpu__DOT__inst_sel = f.fcs;
+        rp->i386_sys__DOT__u_fpu__DOT__operand_sel = f.fds;
+        auto &st = rp->i386_sys__DOT__u_fpu__DOT__stack_q;
+        for (int w = 0; w < 20; ++w) st[w] = 0;
+        for (int r = 0; r < 8; ++r) {
+            uint8_t by[10];
+            for (int k = 0; k < 8; ++k) by[k] = uint8_t(f.frac[r] >> (8 * k));
+            by[8] = uint8_t(f.exp[r]); by[9] = uint8_t(f.exp[r] >> 8);
+            for (int k = 0; k < 10; ++k) {
+                unsigned b0 = 80 * r + 8 * k;
+                st[b0 / 32] |= uint32_t(by[k]) << (b0 % 32);
+                if (b0 % 32 > 24) st[b0 / 32 + 1] |= uint32_t(by[k]) >> (32 - b0 % 32);
+            }
+        }
+        dut.eval();
+    }
+    // Returns differences between the 80387 and the trace's FPU state.
+    // trans: the step executed a transcendental; register differences up
+    // to tol ULP and a C1 (round-up) difference are then reported in *ulp
+    // instead of as mismatches.
+    void fpu_diff(const Fpu &f, std::vector<std::string> &d, bool trans = false,
+                  uint64_t *ulp = nullptr) const {
+        char t[160];
+        if (dut.fpu_cw_o != f.cw) { snprintf(t, sizeof t, "fpu.cw rtl %04x trace %04x", dut.fpu_cw_o, f.cw); d.push_back(t); }
+        uint16_t swm = trans ? 0xFDFF : 0xFFFF;
+        if ((dut.fpu_sw_o & swm) != (f.sw & swm)) { snprintf(t, sizeof t, "fpu.sw rtl %04x trace %04x", dut.fpu_sw_o, f.sw); d.push_back(t); }
+        // Tag word: only empty (11) versus non-empty is compared. The trace
+        // oracle's internal tag word does not hold the zero/special
+        // classes; FSTENV/FSAVE images, which carry the full tags, are
+        // compared through the memory writes.
+        auto empt = [](uint16_t tw) { uint16_t m = 0; for (int r = 0; r < 8; ++r) if (((tw >> (2 * r)) & 3) == 3) m |= 1 << r; return m; };
+        if (empt(dut.fpu_tw_o) != empt(f.tw)) { snprintf(t, sizeof t, "fpu.tw rtl %04x trace %04x", dut.fpu_tw_o, f.tw); d.push_back(t); }
+        for (int r = 0; r < 8; ++r) {
+            if (((f.tw >> (2 * r)) & 3) == 3 && ((dut.fpu_tw_o >> (2 * r)) & 3) == 3) continue;  // empty
+            uint64_t fr; uint16_t ex; fpu_reg(r, fr, ex);
+            if (trans && ex == f.exp[r] && fr != f.frac[r]) {
+                uint64_t u = fr > f.frac[r] ? fr - f.frac[r] : f.frac[r] - fr;
+                if (u <= (uint64_t(1) << 16)) { if (ulp && u > *ulp) *ulp = u; continue; }
+            }
+            if (fr != f.frac[r] || ex != f.exp[r]) {
+                snprintf(t, sizeof t, "fpu.r%d rtl %04x:%016llx trace %04x:%016llx", r, ex,
+                         (unsigned long long)fr, f.exp[r], (unsigned long long)f.frac[r]);
+                d.push_back(t);
+            }
+        }
+    }
     void load(int idx, uint32_t v) {
         dut.dbg_load_i = 1; dut.dbg_idx_i = idx; dut.dbg_data_i = v;
         dut.clk = 0; dut.eval(); dut.clk = 1; dut.eval();
@@ -373,6 +490,7 @@ int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     if (argc < 2) { fprintf(stderr, "usage: tb_trace <trace|-> [--max-report N] [--max-steps N] [--quiet]\n"); return 2; }
     long max_report = 40, max_steps = -1;
+    bool with_fpu = true;
     bool quiet = false, stop_on_fail = false;
     for (int i = 2; i < argc; ++i) {
         std::string a = argv[i];
@@ -380,9 +498,11 @@ int main(int argc, char **argv) {
         else if (a == "--max-steps" && i + 1 < argc) max_steps = atol(argv[++i]);
         else if (a == "--quiet") quiet = true;
         else if (a == "--stop-on-fail") stop_on_fail = true;
+        else if (a == "--no-fpu") with_fpu = false;
     }
     Trace tr(argv[1]);
     Bench b;
+    b.dut.cp_present_i = with_fpu;
     b.dut.rst_n = 0;
     for (int i = 0; i < 4; ++i) b.tick();
     b.dut.rst_n = 1;
@@ -400,8 +520,11 @@ int main(int argc, char **argv) {
         printf("reset-state fields differing from the trace start: %d\n", diffs);
     }
     b.load_all(cur);
+    if (with_fpu && tr.fpu_seen) b.load_fpu(tr.fpu, !(cur[34] & 1) || ((cur[9] >> 17) & 1));
 
-    uint64_t ad_div = 0, carry_ad = 0;
+    uint64_t ad_div = 0, carry_ad = 0, trans_approx = 0, trans_max_ulp = 0;
+    Fpu fpu_prev, fpu_before, fpu_cur = tr.fpu;
+    uint64_t exc_count[32] = {0}, esc_steps = 0;
     uint64_t steps = 0, fails = 0, flag_resync = 0, fpu_skips = 0, hwints = 0, resets = 0;
     std::map<std::string, uint64_t> classes;
     Step s;
@@ -434,7 +557,9 @@ int main(int argc, char **argv) {
                 ib[k] = b.rd((pte & 0xFFFFF000u) | (la & 0xFFF));
             }
         }
-        bool fpu = is_fpu(ib, 16);
+        bool fpu = is_fpu(ib, 16) && !with_fpu;
+        if (is_fpu(ib, 16)) ++esc_steps;
+        for (int e : s.exc) if (e < 32) ++exc_count[e];
         uint32_t umask = undefined_flags(ib, 16);
         bool is_rep = false;
         {
@@ -452,6 +577,8 @@ int main(int argc, char **argv) {
         bool int_pending = s.hwint >= 0;
         bool acked = false, hung = false, halted_end = false;
         bool intr_armed = false;
+        bool fpu_bad = false;
+        fpu_prev = fpu_cur;
         if (s.hwint >= 0) ++hwints;
         uint64_t c0 = b.cycles;
         for (;;) {
@@ -537,6 +664,14 @@ int main(int argc, char **argv) {
                 diffs.push_back(t);
             }
             if (int_pending && !acked) diffs.push_back("interrupt not taken");
+            if (with_fpu && tr.fpu_seen) {
+                size_t n0 = diffs.size();
+                fpu_before = fpu_prev;
+                uint64_t u = 0;
+                b.fpu_diff(tr.fpu, diffs, is_trans(ib, 16), &u);
+                if (u) { ++trans_approx; if (u > trans_max_ulp) trans_max_ulp = u; fpu_bad = true; }
+                if (diffs.size() > n0) fpu_bad = true;
+            }
             if (hung) diffs.push_back(b.dut.shutdown_o ? "rtl shutdown" : "rtl did not reach the next boundary");
             if (s.reset) diffs.clear();
         } else ++fpu_skips;
@@ -561,6 +696,12 @@ int main(int argc, char **argv) {
                 for (int e : s.exc) printf(" exc=%d", e);
                 printf("\n");
                 for (auto &d : diffs) printf("    %s\n", d.c_str());
+                if (with_fpu && is_fpu(ib, 16)) {
+                    const Fpu &p = fpu_prev;
+                    printf("    fpu before: cw %04x sw %04x tw %04x", p.cw, p.sw, p.tw);
+                    for (int r = 0; r < 8; ++r) printf(" r%d=%04x:%016llx", r, p.exp[r], (unsigned long long)p.frac[r]);
+                    printf("\n");
+                }
             }
             if (stop_on_fail) break;
         }
@@ -568,6 +709,7 @@ int main(int argc, char **argv) {
         for (auto it = b.undo.rbegin(); it != b.undo.rend(); ++it) b.mem[it->first] = it->second;
         for (auto &w : s.writes)
             for (size_t k = 0; k < w.d.size(); ++k) if (w.addr + k < MEMSZ) b.mem[w.addr + k] = w.d[k];
+        if (fpu_bad || fpu) { b.load_fpu(tr.fpu, !(nxt[34] & 1) || ((nxt[9] >> 17) & 1)); }
         if (!diffs.empty() || fpu || s.reset || b.field(9) != nxt[9] || hung) {
             if (hung || s.reset) {
                 b.dut.rst_n = 0; b.tick(); b.tick(); b.dut.rst_n = 1;
@@ -576,6 +718,7 @@ int main(int argc, char **argv) {
             b.load_all(nxt);
         }
         memcpy(cur, nxt, sizeof(cur));
+        fpu_cur = tr.fpu;
         ++steps;
         if (!quiet && steps % 1000000 == 0) {
             printf("... %" PRIu64 " steps, %" PRIu64 " mismatches, %" PRIu64 " cycles\n", steps, fails, b.cycles);
@@ -583,8 +726,12 @@ int main(int argc, char **argv) {
         }
     }
 #if defined(BUS_DX) || defined(BUS_SX)
-    printf("BUS cycles=%" PRIu64 " bs16-cycles=%" PRIu64 "\n", b.bus_cycles, b.bs16_cycles);
+    printf("BUS cycles=%" PRIu64 " bs16-cycles=%" PRIu64 " pipelined-cycles=%" PRIu64 "\n", b.bus_cycles, b.bs16_cycles, b.piped_cycles);
 #endif
+    printf("FPU transcendental results within tolerance but not bit-exact: %" PRIu64 " steps, max %" PRIu64 " ULP\n", trans_approx, trans_max_ulp);
+    printf("EVENTS esc/wait-steps=%" PRIu64, esc_steps);
+    for (int e = 0; e < 32; ++e) if (exc_count[e]) printf(" exc%d=%" PRIu64, e, exc_count[e]);
+    printf("\n");
     printf("PAGING accessed/dirty-only write differences (TLB-dependent): %" PRIu64 " steps, %" PRIu64 " bytes\n", ad_div, carry_ad);
     printf("SUMMARY steps=%" PRIu64 " mismatches=%" PRIu64 " undefined-flag-resyncs=%" PRIu64
            " fpu-skipped=%" PRIu64 " hw-interrupts=%" PRIu64 " resets=%" PRIu64 " cycles=%" PRIu64 "\n",

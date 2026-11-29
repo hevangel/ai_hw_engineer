@@ -38,6 +38,8 @@ Every row cites [387PRM] Appendix C, unless another section is given.
 | N19 | **FSTSW AX** (DF E0) returns the status word to the CPU, as on the 80287. |
 | N20 | **Pointer and environment images** (Figures 2-5 to 2-8). The 16-bit forms are 14 bytes: protected mode is the 80287 protected layout; real mode is IP[15:0]; IP[19:16], 0, opcode[10:0]; OP[15:0]; OP[19:16], 0. The 32-bit forms are 28 bytes. In protected mode each of CW/SW/TW is padded to 32 bits, followed by IP offset (32), {00000b, opcode[10:0], CS selector}, operand offset (32) and {reserved, operand selector}. In real mode each of CW/SW/TW is padded to 32 bits, followed by {reserved, IP[15:0]}, {0000b, IP[31:16], 0b, opcode[10:0]}, {reserved, OP[15:0]} and {0000b, OP[31:16], 0…}. FSAVE/FRSTOR append the 80-byte register stack: 94 bytes for 16-bit forms, 108 bytes for 32-bit forms. |
 | N21 | **Error reporting.** As on the 80287, exceptions use ERROR#; IEM has no effect ([387PRM] App. D item 1). |
+| N22 | **C1 and the condition codes (host-measured, section 4.1).** Every numeric instruction leaves C1 = 0 unless it sets it. FNOP, FLDCW, FSTCW, FSTSW, FSTENV, FLDENV, FSAVE/FRSTOR, FCLEX and the FENI/FDISI/FSETPM no-ops keep it. FPREM/FPREM1 with a NaN operand or an invalid operation keep C3, C2 and C0. |
+| N23 | **Control-word loads.** FLDCW, FLDENV and FRSTOR force reserved bit 6 to one and bits 15–13 to zero (host-measured). |
 
 ## 4. Assumption ledger
 

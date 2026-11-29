@@ -10,7 +10,12 @@
 // addresses 4 and 0, vector on D7-D0 of the second); halt is a write cycle
 // at address 2 with M/IO# = 1, D/C# = 0.
 //
-// ASSUMPTION: B1. NA# (address pipelining) is ignored.
+// Address pipelining: NA# low in a T2 whose successor word cycle (or second
+// INTA cycle) is known issues the successor's address, BHE#/BLE# and ADS#
+// during that T2; the successor then continues directly in T2.
+//
+// ASSUMPTION: B1. Only cycles of the same core transaction are pipelined
+// (the core presents its next transaction after the current one ends).
 // ASSUMPTION: B2. Idle states between the INTA cycles are not modelled.
 module intel_80386sx_bus (
     input  logic        clk,
@@ -46,27 +51,28 @@ module intel_80386sx_bus (
 );
   typedef enum logic [1:0] {B_IDLE, B_T1, B_T2, B_DONE} bstate_t;
   bstate_t st;
-  logic [23:1] w_addr;       // current word address
-  logic [2:0] pos;           // bytes of the request transferred so far
+  logic [23:1] w_addr;       // word address of the current cycle
+  logic [2:0] pos;           // bytes of the request before the current cycle
   logic [2:0] total;
   logic [31:0] acc, wbuf;
-  logic odd_start, inta2, is_inta;
+  logic inta2, is_inta, piped;
+  logic lo_en, hi_en;        // lanes of the current cycle
 
   /* verilator lint_off UNUSEDSIGNAL */
-  logic unused_na = na_n;
   logic [7:0] unused_hi = addr_i[31:24];
   /* verilator lint_on UNUSEDSIGNAL */
 
   assign hlda = hold && st == B_IDLE;
   assign d_oe = (st == B_T1 || st == B_T2) && wr_o && !(mio_o && !dc_o);
 
-  // Byte lanes used by the current word cycle.
-  logic lo_en, hi_en;
-  logic [2:0] npos;          // bytes done after the current word
+  // Successor of the current cycle: the next word (always even, BHE# only
+  // if two or more bytes remain) or the second INTA cycle.
+  logic [2:0] npos;
+  logic has_next, nx_hi;
   always_comb begin
-    lo_en = !ble_n;
-    hi_en = !bhe_n;
     npos = pos + ((lo_en && hi_en) ? 3'd2 : 3'd1);
+    has_next = is_inta ? !inta2 : (npos < total);
+    nx_hi = (total - npos) != 3'd1;
   end
 
   always_ff @(posedge clk) begin
@@ -76,7 +82,7 @@ module intel_80386sx_bus (
       ads_n <= 1'b1; a_o <= '0; bhe_n <= 1'b1; ble_n <= 1'b1;
       mio_o <= 1'b1; dc_o <= 1'b1; wr_o <= 1'b0; lock_n <= 1'b1; d_o <= '0;
       rdata_o <= '0; w_addr <= '0; pos <= 3'd0; total <= 3'd0; acc <= '0; wbuf <= '0;
-      odd_start <= 1'b0; inta2 <= 1'b0; is_inta <= 1'b0;
+      inta2 <= 1'b0; is_inta <= 1'b0; piped <= 1'b0; lo_en <= 1'b0; hi_en <= 1'b0;
     end else begin
       case (st)
         B_IDLE: begin
@@ -85,27 +91,26 @@ module intel_80386sx_bus (
             pos <= 3'd0;
             inta2 <= 1'b0;
             is_inta <= inta_i;
+            piped <= 1'b0;
             ads_n <= 1'b0;
             st <= B_T1;
             if (inta_i) begin
-              a_o <= 23'd2; ble_n <= 1'b0; bhe_n <= 1'b1;
+              w_addr <= 23'd2; a_o <= 23'd2; ble_n <= 1'b0; bhe_n <= 1'b1; lo_en <= 1'b1; hi_en <= 1'b0;
               mio_o <= 1'b0; dc_o <= 1'b0; wr_o <= 1'b0; lock_n <= 1'b0; total <= 3'd1;
-              odd_start <= 1'b0;
             end else if (special_i) begin
-              a_o <= 23'd1; ble_n <= 1'b0; bhe_n <= 1'b1;
-              mio_o <= 1'b1; dc_o <= 1'b0; wr_o <= 1'b1; total <= 3'd1; odd_start <= 1'b0;
+              w_addr <= 23'd1; a_o <= 23'd1; ble_n <= 1'b0; bhe_n <= 1'b1; lo_en <= 1'b1; hi_en <= 1'b0;
+              mio_o <= 1'b1; dc_o <= 1'b0; wr_o <= 1'b1; total <= 3'd1;
             end else begin
               w_addr <= addr_i[23:1];
               a_o <= addr_i[23:1];
-              odd_start <= addr_i[0];
               total <= size_i;
               wbuf <= wdata_i;
               mio_o <= !io_i; dc_o <= !fetch_i; wr_o <= we_i;
               if (addr_i[0]) begin
-                ble_n <= 1'b1; bhe_n <= 1'b0;
+                ble_n <= 1'b1; bhe_n <= 1'b0; lo_en <= 1'b0; hi_en <= 1'b1;
                 d_o <= {wdata_i[7:0], 8'b0};
               end else begin
-                ble_n <= 1'b0; bhe_n <= (size_i == 3'd1);
+                ble_n <= 1'b0; bhe_n <= (size_i == 3'd1); lo_en <= 1'b1; hi_en <= (size_i != 3'd1);
                 d_o <= wdata_i[15:0];
               end
             end
@@ -116,28 +121,34 @@ module intel_80386sx_bus (
           st <= B_T2;
         end
         B_T2: begin
+          ads_n <= 1'b1;
           if (!ready_n) begin
             // Collect this word's bytes into the request image.
-            if (lo_en && hi_en) begin
-              acc[8 * pos +: 16] <= d_i;
-            end else if (lo_en) acc[8 * pos +: 8] <= d_i[7:0];
+            if (lo_en && hi_en) acc[8 * pos +: 16] <= d_i;
+            else if (lo_en) acc[8 * pos +: 8] <= d_i[7:0];
             else acc[8 * pos +: 8] <= d_i[15:8];
-            if (is_inta && !inta2) begin
-              inta2 <= 1'b1;
-              a_o <= 23'd0;
-              ads_n <= 1'b0;
-              st <= B_T1;
-            end else if (npos < total) begin
-              // Next word: always starts even.
-              pos <= npos;
-              w_addr <= w_addr + 23'd1;
-              a_o <= w_addr + 23'd1;
-              ble_n <= 1'b0;
-              bhe_n <= (total - npos) == 3'd1;
-              d_o <= 16'(wbuf >> (8 * npos));
-              ads_n <= 1'b0;
-              st <= B_T1;
+            if (has_next) begin
+              if (is_inta) inta2 <= 1'b1;
+              else begin
+                pos <= npos;
+                w_addr <= w_addr + 23'd1;
+                lo_en <= 1'b1; hi_en <= nx_hi;
+                d_o <= 16'(wbuf >> (8 * npos));
+              end
+              if (piped) piped <= 1'b0;     // address already out: stay in T2
+              else begin
+                if (is_inta) a_o <= 23'd0;
+                else begin a_o <= w_addr + 23'd1; ble_n <= 1'b0; bhe_n <= !nx_hi; end
+                ads_n <= 1'b0;
+                st <= B_T1;
+              end
             end else st <= B_DONE;
+          end else if (!na_n && has_next && !piped) begin
+            // NA#: issue the successor's address during this T2.
+            piped <= 1'b1;
+            ads_n <= 1'b0;
+            if (is_inta) a_o <= 23'd0;
+            else begin a_o <= w_addr + 23'd1; ble_n <= 1'b0; bhe_n <= !nx_hi; end
           end
         end
         default: begin
@@ -150,7 +161,4 @@ module intel_80386sx_bus (
       endcase
     end
   end
-  /* verilator lint_off UNUSEDSIGNAL */
-  logic unused_odd = odd_start;
-  /* verilator lint_on UNUSEDSIGNAL */
 endmodule

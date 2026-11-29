@@ -12,14 +12,23 @@
 // half, and a further cycle with only BE3#/BE2# runs for the upper half
 // (datasheet 5.4.3, "Dynamic data bus sizing").
 //
+// Address pipelining (datasheet 5.4.2): NA# low in a T2 of a cycle whose
+// successor is already known (the second doubleword of a misaligned
+// transfer, or the second INTA cycle) issues the successor's address,
+// byte enables and ADS# during that T2. When READY# ends the current cycle
+// the successor continues directly in T2 (its T1 was overlapped).
+//
 // Cycle definition (M/IO#, D/C#, W/R#): 000 interrupt acknowledge,
 // 010 I/O read, 011 I/O write, 100 code read, 101 halt (address 2),
 // 110 memory read, 111 memory write. An interrupt acknowledge runs two
 // locked INTA cycles (A2 = 1, then A2 = 0); the vector is read from D7-D0
 // in the second.
 //
-// ASSUMPTION: B1. NA# (address pipelining) is ignored: every cycle is
-// non-pipelined, which the 386 DX also produces when NA# is not asserted.
+// ASSUMPTION: B1. Only cycles of the same core transaction are pipelined:
+// the core presents its next transaction after the current one completes,
+// so a new transaction always starts with a T1. A cycle that has bytes in
+// both halves is not pipelined, because BS16# (sampled with READY#) may
+// still require an upper-half cycle before its successor.
 // ASSUMPTION: B2. The idle states between the two INTA cycles and the
 // prefetch-driven bus ordering of the original part are not modelled.
 module intel_80386dx_bus (
@@ -58,9 +67,11 @@ module intel_80386dx_bus (
   bstate_t st;
   logic [3:0] mask0, mask1, cur_mask;
   logic [29:0] dw0;
-  logic second, two, inta2;
+  logic second, two, inta2, is_inta, piped;
   logic [63:0] lanes;     // byte lanes of both doublewords
   logic [63:0] wlanes;
+  logic [31:0] wbuf;       // write lanes of the second doubleword
+  logic [1:0] a_lo_q;     // byte offset of the request in its first doubleword
 
   // Byte-lane masks of the request.
   logic [6:0] first_end;
@@ -75,9 +86,12 @@ module intel_80386dx_bus (
     wlanes = {32'b0, wdata_i} << (8 * addr_i[1:0]);
   end
 
-  /* verilator lint_off UNUSEDSIGNAL */
-  logic unused_na = na_n;
-  /* verilator lint_on UNUSEDSIGNAL */
+  // The successor of the current cycle within the transaction, if known.
+  logic has_next, both_halves;
+  always_comb begin
+    has_next = is_inta ? !inta2 : (two && !second);
+    both_halves = cur_mask[1:0] != 2'b0 && cur_mask[3:2] != 2'b0;
+  end
 
   assign hlda = hold && st == B_IDLE;
   assign d_oe = (st == B_T1 || st == B_T2) && wr_o && !(mio_o && !dc_o);
@@ -87,9 +101,9 @@ module intel_80386dx_bus (
     if (!rst_n) begin
       st <= B_IDLE;
       ads_n <= 1'b1; a_o <= '0; be_n <= 4'hF; mio_o <= 1'b1; dc_o <= 1'b1; wr_o <= 1'b0;
-      lock_n <= 1'b1; d_o <= '0; rdata_o <= '0; lanes <= '0;
-      second <= 1'b0; two <= 1'b0; inta2 <= 1'b0;
-      dw0 <= '0; cur_mask <= 4'b0;
+      lock_n <= 1'b1; d_o <= '0; rdata_o <= '0; lanes <= '0; wbuf <= '0;
+      second <= 1'b0; two <= 1'b0; inta2 <= 1'b0; is_inta <= 1'b0; piped <= 1'b0;
+      dw0 <= '0; cur_mask <= 4'b0; a_lo_q <= 2'd0;
     end else begin
       case (st)
         B_IDLE: begin
@@ -98,7 +112,11 @@ module intel_80386dx_bus (
             two <= mask1 != 4'b0 && !inta_i && !special_i;
             second <= 1'b0;
             inta2 <= 1'b0;
+            is_inta <= inta_i;
+            piped <= 1'b0;
             lanes <= '0;
+            wbuf <= wlanes[63:32];
+            a_lo_q <= (inta_i || special_i) ? 2'd0 : addr_i[1:0];
             st <= B_T1;
             ads_n <= 1'b0;
             if (inta_i) begin
@@ -119,29 +137,39 @@ module intel_80386dx_bus (
           st <= B_T2;
         end
         B_T2: begin
+          ads_n <= 1'b1;
           if (!ready_n) begin
             // Capture the enabled lanes of this cycle.
             for (int k = 0; k < 4; k++)
               if (cur_mask[k]) lanes[(second ? 32 : 0) + 8 * k +: 8] <= d_i[8 * k +: 8];
-            if (!bs16_n && cur_mask[1:0] != 2'b0 && cur_mask[3:2] != 2'b0) begin
+            if (!bs16_n && both_halves) begin
               // 16-bit cycle: run the upper half separately.
               cur_mask <= {cur_mask[3:2], 2'b00};
               be_n <= ~{cur_mask[3:2], 2'b00};
               ads_n <= 1'b0;
               st <= B_T1;
-            end else if (inta_i && !inta2) begin
-              inta2 <= 1'b1;
-              a_o <= 30'd0;
-              ads_n <= 1'b0;
-              st <= B_T1;
-            end else if (two && !second) begin
-              second <= 1'b1;
-              a_o <= dw0 + 30'd1;
-              cur_mask <= mask1; be_n <= ~mask1;
-              d_o <= wlanes[63:32];
+            end else if (piped) begin
+              // The successor's address is already out: continue in its T2.
+              piped <= 1'b0;
+              if (is_inta) inta2 <= 1'b1;
+              else begin second <= 1'b1; cur_mask <= ~be_n; d_o <= wbuf; end
+            end else if (has_next) begin
+              if (is_inta) begin inta2 <= 1'b1; a_o <= 30'd0; end
+              else begin
+                second <= 1'b1;
+                a_o <= dw0 + 30'd1;
+                cur_mask <= ~be_n_next(); be_n <= be_n_next();
+                d_o <= wbuf;
+              end
               ads_n <= 1'b0;
               st <= B_T1;
             end else st <= B_DONE;
+          end else if (!na_n && has_next && !piped && !both_halves) begin
+            // NA#: issue the successor's address during this T2.
+            piped <= 1'b1;
+            ads_n <= 1'b0;
+            if (is_inta) a_o <= 30'd0;
+            else begin a_o <= dw0 + 30'd1; be_n <= be_n_next(); end
           end
         end
         default: begin
@@ -155,7 +183,15 @@ module intel_80386dx_bus (
     end
   end
 
-  // Byte offset of the request within its first doubleword.
-  logic [1:0] a_lo_q;
-  always_ff @(posedge clk) if (st == B_IDLE && req_i) a_lo_q <= (inta_i || special_i) ? 2'd0 : addr_i[1:0];
+  // Byte enables of the second doubleword: the bytes beyond the first.
+  logic [2:0] size_q;
+  always_ff @(posedge clk) if (st == B_IDLE && req_i) size_q <= size_i;
+  function automatic logic [3:0] be_n_next();
+    logic [3:0] m;
+    logic [3:0] rest;
+    rest = {1'b0, size_q} + {2'b0, a_lo_q} - 4'd4;   // bytes in the second doubleword
+    m = 4'b0;
+    for (int k = 0; k < 4; k++) if (4'(k) < rest) m[k] = 1'b1;
+    be_n_next = ~m;
+  endfunction
 endmodule

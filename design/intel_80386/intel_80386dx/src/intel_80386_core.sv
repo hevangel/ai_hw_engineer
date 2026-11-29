@@ -3,7 +3,9 @@
 // Scope: real-address mode, protected mode (descriptors, privilege levels,
 // call/interrupt/trap/task gates, IDT delivery with stack switching,
 // hardware task switching, IOPL and the I/O permission bitmap), two-level
-// paging with a 32-entry TLB, and virtual-8086 mode.
+// paging with a 32-entry TLB, virtual-8086 mode, the debug facilities
+// (breakpoints, single step), LOADALL, and a transaction-level coprocessor
+// port for an attached 80387.
 //
 // The core drives a transaction port, not the 386 pins: each request moves
 // one to four bytes at an arbitrary physical byte address and completes when
@@ -89,6 +91,28 @@ module intel_80386_core (
     input  logic        intr_i,       // maskable request (level)
     input  logic        nmi_i,        // rising edge requests NMI
     input  logic        rep_stop_i,   // bench: end a REP string iteration early
+    // Coprocessor port (transaction level; see spec 2.5). The core hands
+    // each ESC instruction to the 80387 and performs its operand transfers.
+    input  logic        cp_present_i,
+    output logic        cp_cmd_valid_o,
+    input  logic        cp_cmd_ready_i,
+    output logic [7:0]  cp_opcode_o,
+    output logic [7:0]  cp_modrm_o,
+    output logic [31:0] cp_addr_o,
+    output logic [31:0] cp_ip_o,
+    output logic [15:0] cp_cs_o,
+    output logic [15:0] cp_ds_o,
+    output logic        cp_prot_o,
+    output logic        cp_o32_o,
+    input  logic        cp_mem_valid_i,
+    input  logic        cp_mem_write_i,
+    input  logic [31:0] cp_mem_addr_i,
+    input  logic [7:0]  cp_mem_wdata_i,
+    output logic        cp_mem_ready_o,
+    output logic [7:0]  cp_mem_rdata_o,
+    input  logic        cp_done_i,
+    input  logic        cp_ax_write_i,
+    input  logic [15:0] cp_ax_i,
     // State load port (SingleStepTests replay). Index order: CR0 CR3 EAX
     // EBX ECX EDX ESI EDI EBP ESP CS DS ES FS GS SS EIP EFLAGS DR6 DR7.
     input  logic        load_i,
@@ -170,6 +194,12 @@ module intel_80386_core (
   logic int_has_err, ext_flag, dlv_active;
   logic [1:0] int_kind, dlv_class;
   logic nmi_q, nmi_pend, nmi_block, shadow;
+  // Debug: breakpoint and single-step events pending for the next
+  // instruction boundary (230985-001 chapter 12).
+  logic [3:0] db_b;            // DR6 B0-B3 of matched breakpoints
+  logic db_hit;                // an enabled data breakpoint matched
+  logic db_bs, db_bt;          // single-step trap, task-switch trap
+  logic shadow_ss;             // MOV SS / POP SS: no debug trap at this boundary
 
   // Descriptor-read and segment-load subroutines.
   logic [15:0] d_sel, sg_sel;
@@ -216,6 +246,9 @@ module intel_80386_core (
   logic [1:0] rep;
   logic [2:0] rg, rm, seg, base_reg;
   logic [8:0] opx;
+  logic [7:0] modrm_q;
+  // LOADALL (0F 07) table buffer: 51 doublewords read before any commit.
+  logic [31:0] la_buf [0:50];
   logic [31:0] imm1, ea, next_eip;
   logic [15:0] imm2;
 
@@ -283,6 +316,22 @@ module intel_80386_core (
   assign addr_o = (state == S_WALK) ? w_addr : part_addr;
   assign size_o = (state == S_WALK) ? 3'd4 : part_size;
   assign wdata_o = (state == S_WALK) ? w_wdata : part_wdata;
+  // Coprocessor port.
+  assign cp_cmd_valid_o = (state == S_EXEC) && opx[8:3] == 6'b0_11011 && step == 5'd3;
+  assign cp_opcode_o = opx[7:0];
+  assign cp_modrm_o = modrm_q;
+  // Pointer values for the 80387's exception pointers: in protected mode the
+  // offsets (with the selectors below); in real and V86 mode the 20-bit-style
+  // linear addresses (80387 PRM figure 2-5, the real-mode image). The core
+  // maps the 80387's transfer addresses back to offsets.
+  assign cp_addr_o = pm ? ea : sbase[seg] + ea;
+  assign cp_ip_o = pm ? eip : sbase[1] + eip;
+  assign cp_cs_o = sel[1];
+  assign cp_ds_o = sel[seg];
+  assign cp_prot_o = pm;
+  assign cp_o32_o = o32;
+  assign cp_mem_ready_o = (state == S_EXEC) && opx[8:3] == 6'b0_11011 && step == 5'd5;
+  assign cp_mem_rdata_o = mdata[7:0];
   assign halted_o = (state == S_HALT);
   assign shutdown_o = (state == S_SHUTDOWN);
 
@@ -578,6 +627,7 @@ module intel_80386_core (
       int_vec <= 8'b0; int_eip <= 32'b0; int_err <= 16'b0; int_has_err <= 1'b0; int_kind <= K_EXC;
       fault_vec <= 8'b0; fault_err <= 16'b0; ext_flag <= 1'b0; dlv_active <= 1'b0; dlv_class <= 2'd0;
       nmi_q <= 1'b0; nmi_pend <= 1'b0; nmi_block <= 1'b0; shadow <= 1'b0;
+      db_b <= 4'b0; db_hit <= 1'b0; db_bs <= 1'b0; db_bt <= 1'b0; shadow_ss <= 1'b0;
       count <= 5'b0;
       d_sel <= 16'b0; sg_sel <= 16'b0; dlo <= 32'b0; dhi <= 32'b0; d_addr <= 32'b0; sg_reg <= 3'd0;
       g_lo <= 32'b0; g_hi <= 32'b0; n_eip <= 32'b0; n_esp <= 32'b0; f_esp0 <= 32'b0;
@@ -591,7 +641,7 @@ module intel_80386_core (
       o32 <= 1'b0; a32 <= 1'b0; lock <= 1'b0; is_mem <= 1'b0; rep <= 2'd0; too_long <= 1'b0;
       rg <= 3'd0; rm <= 3'd0; seg <= 3'd3;
       base_valid <= 1'b0; base_reg <= 3'd0;
-      opx <= 9'd0; imm1 <= 32'b0; imm2 <= 16'b0; ea <= 32'b0;
+      opx <= 9'd0; modrm_q <= 8'd0; imm1 <= 32'b0; imm2 <= 16'b0; ea <= 32'b0;
       next_eip <= 32'b0;
     end else if (load_i) begin
       case (load_idx_i)
@@ -665,13 +715,28 @@ module intel_80386_core (
           dlv_active <= 1'b0;
           ext_flag <= 1'b0;
           shadow <= 1'b0;
-          if (nmi_pend && !nmi_block && !shadow) begin
+          shadow_ss <= 1'b0;
+          // Code breakpoints for the instruction about to start (faults,
+          // suppressed by RF), with the traps left by the previous one.
+          xc = {27'b0, dbg_match(sbase[1] + eip, 3'd1, 2'b00, 2'b00)};
+          if (eflags[16]) xc = 32'b0;
+          if (!shadow_ss && (db_hit || db_bs || db_bt || xc[4])) begin
+            dr6 <= (dr6 & 32'hFFFF_6FF0) | {16'b0, db_bt, db_bs, 10'b0, db_b | xc[3:0]};
+            dr7[13] <= 1'b0;
+            db_b <= 4'b0; db_hit <= 1'b0; db_bs <= 1'b0; db_bt <= 1'b0;
+            int_vec <= 8'd1; int_eip <= eip; int_kind <= K_EXC; int_has_err <= 1'b0;
+            int_err <= 16'b0; ext_flag <= 1'b1; dlv_active <= 1'b1; dlv_class <= 2'd0;
+            tsp <= gpr[4];
+            state <= S_INT; istep <= 6'd0;
+          end else if (nmi_pend && !nmi_block && !shadow) begin
+            if (!shadow_ss) begin db_b <= 4'b0; db_hit <= 1'b0; end
             nmi_pend <= 1'b0;
             nmi_block <= 1'b1;
             int_vec <= 8'd2; int_eip <= eip; int_kind <= K_NMI; int_has_err <= 1'b0;
             int_err <= 16'b0; ext_flag <= 1'b1; dlv_active <= 1'b1; dlv_class <= 2'd0;
             state <= S_INT; istep <= 6'd0;
           end else if (intr_i && eflags[intel_80386_pkg::FLAG_IF] && !shadow) begin
+            if (!shadow_ss) begin db_b <= 4'b0; db_hit <= 1'b0; end
             // Interrupt acknowledge: the vector is read in an INTA cycle.
             int_eip <= eip; int_kind <= K_EXT; int_has_err <= 1'b0;
             int_err <= 16'b0; ext_flag <= 1'b1; dlv_active <= 1'b1; dlv_class <= 2'd0;
@@ -679,6 +744,10 @@ module intel_80386_core (
             mem_fetch <= 1'b0; mem_split <= 1'b0; mem_part <= 1'b0; mem_inta <= 1'b1;
             ret_state <= S_INT; ret_step <= 6'd50; state <= S_MEM;
           end else begin
+            if (!shadow_ss) begin db_b <= 4'b0; db_hit <= 1'b0; end
+            // TF at the start of an instruction schedules a single-step
+            // trap after it (PRM 12.3.1.4).
+            if (eflags[intel_80386_pkg::FLAG_TF]) db_bs <= 1'b1;
             // RF suppresses instruction breakpoints for one instruction
             // (PRM 12.3.1.1); it is cleared as that instruction's fetch
             // begins.
@@ -713,6 +782,13 @@ module intel_80386_core (
             else `C_FAULT(13)
           end else begin
             mem_addr <= sbase[chk_seg] + chk_off;
+            // Data breakpoints: RW = 11 matches reads and writes, 01 writes
+            // (read-modify-write operands count as writes). The trap is
+            // taken at the next instruction boundary.
+            xc = {27'b0, dbg_match(sbase[chk_seg] + chk_off, mem_size, 2'b11,
+                                   (mem_we || mem_rmw) ? 2'b01 : 2'b11)};
+            db_b <= db_b | xc[3:0];
+            if (xc[4]) db_hit <= 1'b1;
             // Pushes onto a new inner-level stack are supervisor accesses.
             if (chk_seg == 3'd6) mem_sys <= 1'b1;
             state <= S_XLATE;
@@ -870,6 +946,7 @@ module intel_80386_core (
           base_reg <= dc_base;
           seg <= dc_seg_override ? dc_seg : (dc_default_ss ? 3'd2 : 3'd3);
           opx <= {dc_two_byte, dc_opcode};
+          modrm_q <= {dc_mod, dc_reg, dc_rm};
           imm1 <= dc_imm1; imm2 <= dc_imm2;
           ea <= decode_ea();
           next_eip <= eip + {27'b0, dc_length};
@@ -1058,7 +1135,7 @@ module intel_80386_core (
               else begin
                 gpr[4] <= tsp;
                 if (!pm) `C_LOADSEG(xs, mdata[15:0])
-                if (xs == 3'd2) shadow <= 1'b1;
+                if (xs == 3'd2) begin shadow <= 1'b1; shadow_ss <= 1'b1; end
                 `C_DONE(next_eip)
               end
             end
@@ -1220,7 +1297,7 @@ module intel_80386_core (
               else if (step == 5'd1 && pm) `C_SEGLD(rg, rm_value(2'd1), 2)
               else begin
                 if (!pm) `C_LOADSEG(rg, rm_value(2'd1))
-                if (rg == 3'd2) shadow <= 1'b1;
+                if (rg == 3'd2) begin shadow <= 1'b1; shadow_ss <= 1'b1; end
                 `C_DONE(next_eip)
               end
             end
@@ -1390,7 +1467,7 @@ module intel_80386_core (
                     // instruction, with RF set in the EFLAGS image so a
                     // breakpoint on it does not retrigger (PRM 12.3.1.1).
                     if (rep_stop_i || (intr_i && eflags[intel_80386_pkg::FLAG_IF]) ||
-                        (nmi_pend && !nmi_block)) begin
+                        (nmi_pend && !nmi_block) || db_hit) begin
                       eflags[16] <= 1'b1;
                       `C_DONE(eip)
                     end
@@ -1594,12 +1671,40 @@ module intel_80386_core (
               else begin gpr[0] <= {gpr[0][31:8], mdata[7:0]}; `C_DONE(next_eip) end
             end
 
-            // ESC (D8-DF): no coprocessor is attached.
-            // ASSUMPTION: A8. With EM and TS clear the escape completes as a
+            // ESC (D8-DF). EM or TS raises #NM. With a coprocessor present
+            // (cp_present_i), the operand's first and last bytes are probed
+            // for segment and page faults (with write checks for stores), so
+            // a fault is taken before the 80387 starts; the instruction is
+            // then passed over the coprocessor port and the core performs
+            // its byte transfers at seg:offset.
+            // ASSUMPTION: A8. Without a coprocessor the escape completes as a
             // no-op without an operand transfer.
+            // ASSUMPTION: A16. The 80387 executes synchronously: the ESC
+            // instruction retires when the coprocessor finishes, so WAIT
+            // never waits. The coprocessor's ERROR# is a board signal (PC
+            // style, IRQ 13); the core's ERROR# input is not modelled.
             9'b0_11011???: begin
-              if (cr0[2] || cr0[3]) `C_FAULT(7)
-              else `C_DONE(next_eip)
+              xb = {25'b0, esc_len(opx[2:0], modrm_q, o32)};
+              if (step == 5'd0) begin
+                if (cr0[2] || cr0[3]) `C_FAULT(7)
+                else if (!cp_present_i) `C_DONE(next_eip)
+                else if (is_mem && xb != 32'b0)
+                  `C_DMEMX(seg, ea, 3'd1, 1'b0, 32'b0, 5'd1, esc_store(opx[2:0], modrm_q))
+                else step <= 5'd3;
+              end else if (step == 5'd1) begin
+                `C_DMEMX(seg, addr_mask(ea + xb - 32'd1), 3'd1, 1'b0, 32'b0, 5'd3,
+                         esc_store(opx[2:0], modrm_q))
+              end else if (step == 5'd3) begin
+                if (cp_cmd_ready_i) step <= 5'd4;
+              end else if (step == 5'd4) begin
+                if (cp_mem_valid_i)
+                  `C_DMEM(seg, addr_mask(pm ? cp_mem_addr_i : cp_mem_addr_i - sbase[seg]), 3'd1,
+                          cp_mem_write_i, {24'b0, cp_mem_wdata_i}, 5'd5)
+                else if (cp_done_i) begin
+                  if (cp_ax_write_i) gpr[0] <= {gpr[0][31:16], cp_ax_i};
+                  `C_DONE(next_eip)
+                end
+              end else step <= 5'd4;
             end
 
             // LOOPNE (E0), LOOPE (E1), LOOP (E2), JCXZ/JECXZ (E3)
@@ -1946,6 +2051,13 @@ module intel_80386_core (
             // opcode bit 1 is the direction, bit 0 selects the debug registers.
             9'b1_001000??: begin
               if (pe && cpl != 2'd0) `C_FAULT(13)
+              // DR7.GD: any MOV to or from a debug register raises #DB
+              // (fault) with DR6.BD; GD is cleared on entry.
+              else if (opx[0] && dr7[13]) begin
+                dr6 <= (dr6 & 32'hFFFF_6FF0) | 32'h0000_2000;
+                dr7[13] <= 1'b0;
+                `C_FAULT(1)
+              end
               else if (opx[1] == 1'b0) begin
                 case ({opx[0], rg})
                   4'b0_000: gpr[rm] <= cr0;
@@ -2080,6 +2192,53 @@ module intel_80386_core (
                 end
                 eflags <= fl;
                 `C_DONE(next_eip)
+              end
+            end
+
+            // LOADALL (0F 07, undocumented 386 form): loads every register
+            // and descriptor cache from the 204-byte table at ES:EDI. The
+            // layout follows the ArduinoX86 firmware that loads physical
+            // 386EX state for the SingleStepTests captures (Loadall386 in
+            // include/registers.h, revision e3eff752): CR0 EFLAGS EIP EDI ESI
+            // EBP ESP EBX EDX ECX EAX DR6 DR7, selectors TR LDTR GS FS DS SS
+            // CS ES (dword slots), then caches {access, base, limit} for
+            // TSS IDT GDT LDT GS FS DS SS CS ES; access holds the AR byte in
+            // bits 15:8, D/B in bit 22 and G in bit 23.
+            // ASSUMPTION: A17. LOADALL is a CPL-0 instruction (#GP(0) at
+            // CPL > 0, #UD in V86 mode); CPL becomes the DPL of the loaded SS
+            // cache in protected mode. No trace oracle implements it.
+            9'b1_00000111: begin
+              if (vm) `C_UD
+              else if (pe && cpl != 2'd0) `C_FAULT(13)
+              else if (step == 5'd0) begin count <= 5'd0; t0 <= 32'd0; step <= 5'd1; end
+              else if (step == 5'd1) begin
+                `C_DMEM(3'd0, gpr[7] + t0, 3'd4, 1'b0, 32'b0, 5'd2)
+              end else if (step == 5'd2) begin
+                la_buf[t0[7:2]] <= mdata;
+                t0 <= t0 + 32'd4;
+                step <= (t0 == 32'd200) ? 5'd3 : 5'd1;
+              end else begin
+                cr0 <= la_buf[0]; eflags <= (la_buf[1] & 32'h0003_7FD7) | 32'h2;
+                gpr[7] <= la_buf[3]; gpr[6] <= la_buf[4]; gpr[5] <= la_buf[5]; gpr[4] <= la_buf[6];
+                gpr[3] <= la_buf[7]; gpr[2] <= la_buf[8]; gpr[1] <= la_buf[9]; gpr[0] <= la_buf[10];
+                dr6 <= la_buf[11]; dr7 <= la_buf[12];
+                tr_sel <= la_buf[13][15:0]; ldt_sel <= la_buf[14][15:0];
+                sel[5] <= la_buf[15][15:0]; sel[4] <= la_buf[16][15:0]; sel[3] <= la_buf[17][15:0];
+                sel[2] <= la_buf[18][15:0]; sel[1] <= la_buf[19][15:0]; sel[0] <= la_buf[20][15:0];
+                tr_attr <= la_attr(la_buf[21]); tr_base <= la_buf[22]; tr_limit <= la_buf[23];
+                idt_base <= la_buf[25]; idt_limit <= la_buf[26][15:0];
+                gdt_base <= la_buf[28]; gdt_limit <= la_buf[29][15:0];
+                ldt_attr <= la_attr(la_buf[30]); ldt_base <= la_buf[31]; ldt_limit <= la_buf[32];
+                // GS FS DS SS CS ES caches at doublewords 33, 36, ... 48.
+                sattr[5] <= la_attr(la_buf[33]); sbase[5] <= la_buf[34]; slimit[5] <= la_buf[35];
+                sattr[4] <= la_attr(la_buf[36]); sbase[4] <= la_buf[37]; slimit[4] <= la_buf[38];
+                sattr[3] <= la_attr(la_buf[39]); sbase[3] <= la_buf[40]; slimit[3] <= la_buf[41];
+                sattr[2] <= la_attr(la_buf[42]); sbase[2] <= la_buf[43]; slimit[2] <= la_buf[44];
+                sattr[1] <= la_attr(la_buf[45]); sbase[1] <= la_buf[46]; slimit[1] <= la_buf[47];
+                sattr[0] <= la_attr(la_buf[48]); sbase[0] <= la_buf[49]; slimit[0] <= la_buf[50];
+                cpl <= !la_buf[0][0] ? 2'd0 : la_buf[1][17] ? 2'd3 : la_buf[42][14:13];
+                for (lk = 0; lk < 32; lk = lk + 1) tlb_v[lk] <= 1'b0;
+                `C_DONE(la_buf[2])
               end
             end
 
@@ -2339,6 +2498,95 @@ module intel_80386_core (
     o = tr_attr[3] ? (32'd4 + {27'b0, d, 3'b000}) : (32'd2 + {28'b0, d, 2'b00});
     tss_bad = tr_attr[3] ? (o + 32'd7 > tr_limit) : (o + 32'd3 > tr_limit);
   endfunction
+
+  // LOADALL access-rights doubleword to the cache attribute format.
+  /* verilator lint_off UNUSEDSIGNAL */
+  function automatic logic [16:0] la_attr(input logic [31:0] a);
+    la_attr = {a[15], a[23], a[22], 1'b0, a[20], 4'b0, a[15:8]};
+  endfunction
+  /* verilator lint_on UNUSEDSIGNAL */
+
+  // Debug-register comparison (Bochs-compatible rule, PRM 12.2): returns
+  // {enabled hit, B3-B0}. A breakpoint matches when its R/W field equals opa
+  // or opb and the accessed bytes overlap its aligned 1, 2 or 4-byte range;
+  // B bits are reported for every matching breakpoint, the hit only for
+  // enabled ones (L or G set).
+  function automatic logic [4:0] dbg_match(input logic [31:0] la, input logic [2:0] n,
+                                           input logic [1:0] opa, input logic [1:0] opb);
+    logic [4:0] r;
+    logic [31:0] msk, st, en, lst;
+    integer k;
+    r = 5'b0;
+    lst = la + {29'b0, n} - 32'd1;
+    for (k = 0; k < 4; k = k + 1) begin
+      case (dr7[18 + 4 * k +: 2])
+        2'd0: msk = 32'd0;
+        2'd1: msk = 32'd1;
+        2'd2: msk = 32'd7;
+        default: msk = 32'd3;
+      endcase
+      st = dr[k] & ~msk;
+      en = st | msk;
+      if ((dr7[16 + 4 * k +: 2] == opa || dr7[16 + 4 * k +: 2] == opb) && la <= en && lst >= st) begin
+        r[k] = 1'b1;
+        if (dr7[2 * k +: 2] != 2'b00) r[4] = 1'b1;
+      end
+    end
+    dbg_match = r;
+  endfunction
+
+  /* verilator lint_off UNUSEDSIGNAL */
+  // Memory operand length of an ESC instruction (230985-001 and the 80387
+  // PRM operand formats); 0 for register forms and reserved encodings.
+  function automatic logic [6:0] esc_len(input logic [2:0] op, input logic [7:0] md,
+                                         input logic wide);
+    logic [6:0] n;
+    n = 7'd0;
+    if (md[7:6] != 2'b11) case (op)
+      3'd0: n = 7'd4;
+      3'd4: n = 7'd8;
+      3'd2: n = 7'd4;
+      3'd6: n = 7'd2;
+      3'd1: case (md[5:3])
+        3'd0, 3'd2, 3'd3: n = 7'd4;
+        3'd4, 3'd6: n = wide ? 7'd28 : 7'd14;
+        3'd5, 3'd7: n = 7'd2;
+        default: n = 7'd0;
+      endcase
+      3'd5: case (md[5:3])
+        3'd0, 3'd2, 3'd3: n = 7'd8;
+        3'd4, 3'd6: n = wide ? 7'd108 : 7'd94;
+        3'd7: n = 7'd2;
+        default: n = 7'd0;
+      endcase
+      3'd3: case (md[5:3])
+        3'd0, 3'd2, 3'd3: n = 7'd4;
+        3'd5, 3'd7: n = 7'd10;
+        default: n = 7'd0;
+      endcase
+      default: case (md[5:3])     // DF
+        3'd0, 3'd2, 3'd3: n = 7'd2;
+        3'd4, 3'd6: n = 7'd10;
+        3'd5, 3'd7: n = 7'd8;
+        default: n = 7'd0;
+      endcase
+    endcase
+    esc_len = n;
+  endfunction
+
+  // ESC forms that write memory (stores, FSTENV, FSAVE, FSTCW, FSTSW).
+  function automatic logic esc_store(input logic [2:0] op, input logic [7:0] md);
+    logic w;
+    w = 1'b0;
+    if (md[7:6] != 2'b11) case (op)
+      3'd1: w = md[5:3] == 3'd2 || md[5:3] == 3'd3 || md[5:3] == 3'd6 || md[5:3] == 3'd7;
+      3'd5, 3'd3: w = md[5:3] == 3'd2 || md[5:3] == 3'd3 || md[5:3] == 3'd6 || md[5:3] == 3'd7;
+      3'd7: w = md[5:3] == 3'd2 || md[5:3] == 3'd3 || md[5:3] == 3'd6 || md[5:3] == 3'd7;
+      default: w = 1'b0;
+    endcase
+    esc_store = w;
+  endfunction
+  /* verilator lint_on UNUSEDSIGNAL */
 
   /* verilator lint_off UNUSEDSIGNAL */
   function automatic logic uses_si(input logic [7:0] op);

@@ -1,12 +1,17 @@
 #!/bin/sh
-# Milestone M1 release gate for the Intel 80386 core: lint, formal,
-# physical-capture replay and synthesis. The historical-software gate is
-# not yet present (see report/final_report.md); this script says so.
+# Release gate for the Intel 80386 core, the 386DX/386SX bus units and the
+# 80387 coprocessor port: lint, formal (divider), physical-capture replay,
+# directed LOADALL bench, synthesis, and the original-software lockstep
+# suite (needs the trace oracle from sw/bochs/build_bochs.sh and the inputs
+# from sw/disks/fetch_freedos.sh; set SKIP_SOFTWARE=1 to leave it out).
 set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 echo ">>> Lint";      sh "$SCRIPT_DIR/run_lint.sh"
 echo ">>> Formal";    sh "$SCRIPT_DIR/run_formal.sh"
 echo ">>> Replay";    sh "$SCRIPT_DIR/run_vectors.sh"
+echo ">>> LOADALL";   sh "$SCRIPT_DIR/run_loadall.sh"
 echo ">>> Synthesis"; sh "$SCRIPT_DIR/run_synth.sh"
-echo "NOTE: no original-software regression exists yet for the 80386 (open M1 gate)."
-echo "=== M1 gate steps completed ==="
+if [ -z "${SKIP_SOFTWARE:-}" ]; then
+  echo ">>> Software lockstep"; JOBS=${JOBS:-4} sh "$SCRIPT_DIR/run_software.sh"
+fi
+echo "=== gate steps completed ==="

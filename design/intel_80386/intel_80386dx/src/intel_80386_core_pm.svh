@@ -11,6 +11,8 @@
         S_INT: begin
           case (istep)
             6'd0: begin
+              // Delivery discards pending debug traps (they resume on return).
+              db_b <= 4'b0; db_hit <= 1'b0; db_bs <= 1'b0;
               from_vm <= vm;
               n_inner <= 1'b0;
               if (!pe) istep <= 6'd40;
@@ -604,6 +606,7 @@
             end
             6'd1: `C_DESC(t_sel, 2)
             6'd2: begin
+              db_bs <= 1'b0;   // a task switch discards a pending single step
               nt_base <= desc_base(dlo, dhi);
               nt_limit <= desc_limit(dlo, dhi);
               nt_attr <= desc_attr(dhi);
@@ -657,7 +660,7 @@
             // LDT selector; (286) IP, FLAGS, GPRs (upper halves set to
             // FFFFh, as the trace oracle), ES CS SS DS, LDT selector.
             6'd20: begin
-              if (f_count == (nt_attr[3] ? 5'd18 : 5'd16)) tstep <= 6'd30;
+              if (f_count == (nt_attr[3] ? 5'd19 : 5'd16)) tstep <= 6'd30;
               else begin
                 // 386: CR3 at 1Ch, then consecutive doublewords up to the
                 // LDT selector at 60h. 286: IP at 0Eh, then consecutive
@@ -675,6 +678,8 @@
                   5'd2: t2 <= mdata;
                   5'd3, 5'd4, 5'd5, 5'd6, 5'd7, 5'd8, 5'd9, 5'd10: gpr[3'(f_count - 5'd3)] <= mdata;
                   5'd17: ldt_sel <= mdata[15:0];
+                  // T bit of the 386 TSS: debug trap (BT) after the switch.
+                  5'd18: db_bt <= mdata[0];
                   default: sel[3'(f_count - 5'd11)] <= mdata[15:0];
                 endcase
               end else begin

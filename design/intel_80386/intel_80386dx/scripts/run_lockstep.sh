@@ -23,7 +23,7 @@ export DISK=$img BOCHS_LOG=$work/bochs.log RTLTRACE=$work/trace RTLTRACE_COUNT=$
 if [ -n "${TRACE_SAVE:-}" ]; then export RTLTRACE="|tee $work/trace | zstd -q -3 -o $TRACE_SAVE"; rm "$work/trace"; mkfifo "$work/trace"; fi
 "$BOCHS" -q -f "$DESIGN_DIR/sw/bochs/bochsrc.txt" > "$work/bochs.out" 2>&1 &
 set +e
-"$DESIGN_DIR/work/trace_$V/tb_trace" "$work/trace" "$@"
+"${TB:-$DESIGN_DIR/work/trace_$V/tb_trace}" "$work/trace" "$@"
 rc=$?
 set -e
 wait || true

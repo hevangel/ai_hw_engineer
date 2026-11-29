@@ -3,7 +3,8 @@
 #   build_disk.sh <scenario> <out.img>
 # Scenarios: dos (plain boot), himem (HIMEMX), jemm (HIMEMX + JEMM386:
 # V86 mode and paging), dpmi (CWSDPMI + NASM, 32-bit protected mode),
-# jemmdpmi (JEMM386 + CWSDPMI via VCPI).
+# jemmdpmi (JEMM386 + CWSDPMI via VCPI), fpu (x87 test and Lua), debug (DRTEST and
+# DEBUG.COM single-stepping).
 # Needs mtools, nasm and the packages fetched by fetch_freedos.sh into $FD_DIR.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -11,7 +12,7 @@ sc=$1; out=$2
 FD_DIR=${FD_DIR:-/opt/sw/freedos}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-for z in kernel freecom himemx jemm cwsdpmi nasm debug mem; do
+for z in kernel freecom himemx jemm cwsdpmi nasm debug mem lua; do
   mkdir -p "$tmp/$z"; unzip -q -o "$FD_DIR/pkg/$z.zip" -d "$tmp/$z"
 done
 cp "$FD_DIR/144m/x86BOOT.img" "$out"
@@ -51,6 +52,25 @@ case $sc in
       printf 'DEVICE=A:\\HIMEMX.EXE\r\nDEVICE=A:\\JEMM386.EXE NOVME\r\n' >> "$cfg"
     fi
     printf 'NASM -v\r\nNASM -f bin -o T.BIN T.ASM\r\nDIR T.*\r\n' >> "$bat" ;;
+  fpu)
+    # x87: FPUTEST.COM (real mode) and Lua 5.4 (DJGPP, 32-bit protected
+    # mode) under a resident CWSDPMI without a swap file.
+    nasm -f bin -o "$tmp/fputest.com" "$here/../tools/fputest.asm"
+    mcopy -i "$out" "$tmp/fputest.com" ::/FPUTEST.COM
+    mcopy -i "$out" "$tmp/cwsdpmi/BIN/CWSDPMI.EXE" ::/CWSDPMI.EXE
+    mcopy -i "$out" "$tmp/lua/DEVEL/LUA/BIN/LUA.EXE" ::/LUA.EXE
+    printf 'local x = 0\r\nfor i = 1, 300 do x = x + math.sin(i) * math.sqrt(i) / 3 + math.log(i) * math.exp(-i / 50) end\r\nprint(string.format("%%.17g %%.17g %%.17g", x, math.atan(1, 3), 2 ^ 0.5))\r\nprint(string.format("%%.3f", 1e300 * 1e10), 7 // 2, 7.5 %% 2, math.floor(-2.5), math.tointeger(3.0))\r\n' > "$tmp/t.lua"
+    mcopy -i "$out" "$tmp/t.lua" ::/T.LUA
+    printf 'FPUTEST\r\nCWSDPMI -p -s-\r\nLUA T.LUA\r\n' >> "$bat" ;;
+  debug)
+    # Debug facilities: DRTEST.COM (DR0-DR2 breakpoints, TF, GD) and
+    # FreeDOS DEBUG single-stepping (T) and running (G) a small program.
+    nasm -f bin -o "$tmp/drtest.com" "$here/../tools/drtest.asm"
+    mcopy -i "$out" "$tmp/drtest.com" ::/DRTEST.COM
+    mcopy -i "$out" "$tmp/debug/BIN/DEBUG.COM" ::/DEBUG.COM
+    printf 'a\r\nmov ax,1234\r\ninc ax\r\nadd ax,ax\r\nshl ax,1\r\nmov cx,3\r\nnop\r\nloop 10e\r\nint 20\r\n\r\nt 6\r\ng\r\nq\r\n' > "$tmp/dbg.txt"
+    mcopy -i "$out" "$tmp/dbg.txt" ::/DBG.TXT
+    printf 'DRTEST\r\nDEBUG < DBG.TXT\r\n' >> "$bat" ;;
   *) echo "unknown scenario $sc" >&2; exit 2 ;;
 esac
 printf 'SHELL=A:\\COMMAND.COM A:\\ /E:512 /P=A:\\FDAUTO.BAT\r\n' >> "$cfg"

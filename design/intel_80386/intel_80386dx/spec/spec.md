@@ -15,10 +15,15 @@ This revision implements milestones **M1 (real-address mode)**, **M2 (protected 
 - **V86 mode.** IOPL-sensitive INT n/IRET/PUSHF/POPF/CLI/STI, interrupts from V86 to a ring-0 handler (GS FS DS ES pushed and cleared), and IRET from CPL 0 back to V86 mode.
 - **Bus units.** `intel_80386dx_bus` (32-bit data bus, BE3#–BE0#, BS16# dynamic bus sizing) and `intel_80386sx_bus` (16-bit data bus, 24-bit address, BHE#/BLE#), with the chip tops `intel_80386dx` and `intel_80386sx`.
 
+- **Debug facilities** (PRM chapter 12): instruction breakpoints (faults at the instruction boundary, suppressed by RF), data write and read/write breakpoints (traps after the access, ending a REP iteration), the single-step trap (TF), DR7.GD (general detect, #DB with BD), the TSS T bit (BT), DR6 status, and the interrupt shadow of MOV SS/POP SS for debug traps.
+- **LOADALL** (0F 07, undocumented) with the table layout used to load physical 386EX state for the SingleStepTests captures.
+- **Coprocessor port.** ESC instructions are passed to an attached 80387 (`design/intel_80387`, the shared x87 controller with VARIANT 2), and the core performs the operand transfers (2.5).
+- **Address pipelining** (NA#) in both bus units, within a transaction (B1).
+
 Not implemented (see `plans/implementation_plan.md`):
 
-- **Debug registers.** DR0–DR3 and DR7 are stored, but no breakpoints are matched. The single-step trap (TF) is not raised.
-- **LOADALL** (0F 07), the coprocessor protocol (ESC with EM = TS = 0 completes as a no-op, A8), and NA# address pipelining (B1).
+- **Native coprocessor protocol.** The pin-level 386–387 protocol (I/O cycles at 800000F8h–800000FEh, PEREQ, BUSY#, ERROR#) is not built; the coprocessor port is transaction level.
+- **Cross-transaction pipelining.** The core has no prefetch queue (A1), so the bus units never pipeline across core transactions.
 
 ## 2. Interfaces
 
@@ -72,6 +77,21 @@ The numbering is shared by `dbg_state_o`, the trace format of `sw/bochs/rtltrace
 | 48–53 | DR6, DR7, DR0–DR3 |
 | 54, 55 | Instruction count (trace only); interrupt shadow |
 
+### 2.5 Coprocessor port
+
+The ports `cp_*` connect an 80387 at transaction level. For an ESC instruction (EM = TS = 0, `cp_present_i` = 1) the core:
+
+1. **Probes the operand** at its first and last byte with the segment and page checks of the access, using write checks for stores. A fault is therefore taken before the 80387 starts.
+2. **Issues the command** (`cp_cmd_valid_o`/`cp_cmd_ready_i`) with:
+   - the ESC opcode and ModR/M byte;
+   - the operand and instruction pointers: offsets in protected mode, linear addresses in real and V86 mode;
+   - the CS selector and the operand's segment selector;
+   - the protected-mode and 32-bit-operand flags.
+3. **Serves byte transfers.** Each `cp_mem_valid_i` request becomes an ordinary segmented, paged byte access, completed with `cp_mem_ready_o`.
+4. **Retires** the instruction on `cp_done_i`, and loads AX on `cp_ax_write_i` (FSTSW AX).
+
+ASSUMPTION A16: the 80387 runs synchronously. ESC retires when the coprocessor finishes, so WAIT never waits. The coprocessor's error output is a board signal (on PC-compatible boards IRQ 13); the 386 ERROR# input and exception 16 are not modelled. Without a coprocessor, ESC completes as a no-op (A8).
+
 ### 2.4 Chip tops
 
 `intel_80386dx` (this directory) and `intel_80386sx` (`../intel_80386sx/src`) instantiate the core with `intel_80386dx_bus` or `intel_80386sx_bus`. One `clk` is one bus state (T1/T2), which is two CLK2 periods; the CLK2 phase is not modelled.
@@ -85,7 +105,7 @@ The numbering is shared by `dbg_state_o`, the trace format of `sw/bochs/rtltrace
 | `d_o[31:0]`, `d_oe`, `d_i[31:0]` | `d_o[15:0]`, `d_oe`, `d_i[15:0]` | Data bus (separate in/out) |
 | `ready_n` | `ready_n` | Sampled at the end of each T2; high inserts a wait state |
 | `bs16_n` | (none) | DX only: a 16-bit cycle. A cycle with bytes in both halves is completed by a second cycle for BE3#/BE2# |
-| `na_n` | `na_n` | Accepted and ignored (B1) |
+| `na_n` | `na_n` | Address pipelining: sampled in T2; issues the next cycle of the same transaction early (B1) |
 | `hold`, `hlda` | same | Bus hold, granted between cycles |
 
 The SX drives A23–A1, so physical addresses wrap at 16 MB.
@@ -158,6 +178,9 @@ These are behaviours that the PRM does not state and that the captures do not se
 | A12 | The TLB is 32 entries, direct mapped (the 386's is 32 entries, 4-way). Software that changes a page-table entry without flushing can observe a different stale translation | The traced software flushes through CR3; no mismatch attributed to it |
 | A13 | Interrupt shadow: MOV SS and POP SS inhibit INTR and NMI for one instruction; STI only when it sets IF | Matches the Bochs trace oracle over every traced interrupt |
 | A14 | RF is set in the EFLAGS image pushed for fault-class exceptions (0, 5–7, 10–14, 16) and when a REP string is interrupted between iterations; it is cleared by every delivery and when the next instruction starts | PRM 12.3.1.1; matches the trace oracle |
+| A16 | Synchronous coprocessor (2.5); no ERROR#/#MF path | The x87 software traced (FPUTEST, Lua) runs in lockstep with Bochs, which raises FPU errors through IRQ 13 |
+| A17 | LOADALL is a CPL-0 instruction (#GP(0) at CPL > 0, #UD in V86 mode); after it, CPL is the DPL of the loaded SS cache in protected mode and 0 in real mode; the cache valid bit is the loaded P bit | Table layout from the ArduinoX86 firmware (revision e3eff752) that loads physical 386EX state; directed bench `tb/tb_loadall.cpp`; no oracle implements the instruction |
+| A18 | Debug-register matching follows the Bochs rule: B bits are reported for every breakpoint whose type and range match, the trap only for enabled ones; DR7 LE/GE are ignored (exact matching); an instruction breakpoint fault does not set RF in the pushed image | DRTEST and DEBUG.COM single-stepping match the trace oracle; protected-mode debug paths (32-bit frames, T bit) are untraced |
 | A15 | Hidden segment caches: a null selector load (MOV/POP/LxS) sets base 0, limit 0, attribute 10h; leaving V86 mode clears only the valid bit; clearing CR0.PE makes the CS cache a present read/write data segment | Not architecturally visible; matches the trace oracle's representation, which the bench compares field by field |
 
 ### 3.5 Capture-fixture properties

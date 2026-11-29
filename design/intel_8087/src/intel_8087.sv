@@ -237,6 +237,11 @@ module intel_8087 #(
         endcase
     end
 
+    // Control word as loaded by FLDCW/FLDENV/FRSTOR. 80387: reserved bit 6
+    // reads as one and bits 15-13 as zero (host x87 oracle; Bochs agrees).
+    function automatic logic [15:0] cw_load(input logic [15:0] v);
+        cw_load=VARIANT==2 ? ((v&16'h1f3f)|16'h0040):v;
+    endfunction
     task automatic put_value(input logic [2:0] index_value,input logic [79:0] data_value);
         begin next_stack[index_value*80+:80]=data_value; next_tags[index_value*2+:2]=fp_tag(data_value); end
     endtask
@@ -300,9 +305,9 @@ module intel_8087 #(
         logic [15:0] loaded_sw;
         begin
             if(image_format[1]) begin
-                next_cw=buffer_q[15:0]; loaded_sw=buffer_q[47:32]; next_tags=buffer_q[79:64];
+                next_cw=cw_load(buffer_q[15:0]); loaded_sw=buffer_q[47:32]; next_tags=buffer_q[79:64];
             end else begin
-                next_cw=buffer_q[15:0]; loaded_sw=buffer_q[31:16]; next_tags=buffer_q[47:32];
+                next_cw=cw_load(buffer_q[15:0]); loaded_sw=buffer_q[31:16]; next_tags=buffer_q[47:32];
             end
             next_sw=loaded_sw; next_top=loaded_sw[13:11];
             case(image_format)
@@ -400,6 +405,15 @@ module intel_8087 #(
         flags=0; converted=0; value=0; value2=0; exponent=0; blocked=0;
         t_two=0; t_push=0; t_trig=0; t_general=0; t_range=0;
         if(state==EXEC||state==TRANS_WAIT||state==WRITE) begin
+        // 80387: every numeric instruction leaves C1 = 0 unless it sets it
+        // (round-up, stack fault, sign); the control instructions FNOP,
+        // FLDCW, FSTCW, FSTSW, FSTENV, FLDENV, FSAVE/FRSTOR, FCLEX and the
+        // FENI/FDISI/FSETPM no-ops keep it (host x87 oracle; Bochs agrees).
+        if(VARIANT==2&&!(
+            (opcode==8'hd9&&(modrm==8'hd0||(memory_form&&group>=4)))||
+            (opcode==8'hdd&&memory_form&&group>=4)||
+            (opcode==8'hdf&&modrm==8'he0)||
+            (opcode==8'hdb&&modrm>=8'he0&&modrm<=8'he4))) next_sw[9]=1'b0;
         if(opcode<8'hd8||opcode>8'hdf) bad_encoding=1;
         else if((opcode==8'hd8||opcode==8'hdc||opcode==8'hda||opcode==8'hde)&&
             (memory_form||opcode==8'hd8||opcode==8'hdc||opcode==8'hde)) begin
@@ -444,7 +458,7 @@ module intel_8087 #(
                         if(VARIANT==2) for(integer k=0;k<8;k=k+1)
                             if(next_tags[k*2+:2]!=3) next_tags[k*2+:2]=fp_tag(next_stack[k*80+:80]);
                     end
-                    5:if(opcode==8'hd9) next_cw=buffer_q[15:0]; else bad_encoding=1;
+                    5:if(opcode==8'hd9) next_cw=cw_load(buffer_q[15:0]); else bad_encoding=1;
                     6:begin
                         write_command=1;
                         store_image();
@@ -611,7 +625,12 @@ module intel_8087 #(
                         if(VARIANT==2) begin value=flags[0]?FP_INDEF:alu_result; flags=flags|alu_flags; end
                         else begin flags=flags|alu_flags; value=flags[0]?FP_INDEF:alu_result; end
                         put_value(top_q,value);
-                        if(modrm==8'hf8||modrm==8'hf5) begin next_sw[14]=alu_cc[3];next_sw[10:8]=alu_cc[2:0]; end
+                        // 80387: FPREM/FPREM1 with a NaN operand or an
+                        // invalid operation leave C3, C2 and C0 unchanged and
+                        // clear C1 (host x87 oracle; Bochs agrees).
+                        if((modrm==8'hf8||modrm==8'hf5)&&VARIANT==2&&
+                           (flags[0]||fp_nan(st0)||fp_nan(st1))) next_sw[9]=0;
+                        else if(modrm==8'hf8||modrm==8'hf5) begin next_sw[14]=alu_cc[3];next_sw[10:8]=alu_cc[2:0]; end
                         else next_sw[9]=alu_round;
                     end
                     default:bad_encoding=1;
