@@ -84,3 +84,12 @@ Two of these were defects of the shared 8087 controller itself: zero-vs-denormal
 - **Reserved image bits:** the reserved fields of the 32-bit images (A6) are unvalidated.
 - **Interface and timing:** RESET signature, native bus, timing and electrical behaviour are outside M1.
 - **Oracle:** it is a later IA-32 FPU, not a physical 80387. Rules for which the 387 might differ from its successors are listed in spec section 4.1. A physical-387 capture would be the next oracle step.
+
+## Attached to the 80386 core (2026-11-29)
+
+The 80386 trace bench runs the 80387 model (this controller, VARIANT 2) attached to `intel_80386_core` through its coprocessor port. The FPU state is compared after every instruction against Bochs's FPU: control and status words, empty/non-empty tags and R0–R7. The software was FPUTEST.COM (every format, arithmetic, transcendentals, environment and save images) and Lua 5.4 under CWSDPMI, 76,818 ESC/WAIT instructions in all. Result: 0 mismatches over 53,749,482 instructions on the core and 63,549,478 at the 386SX pins.
+
+Two exceptions to bit-exact comparison:
+
+- **Transcendentals** are compared within a tolerance. Bochs is the less accurate side: its largest difference from the RTL is 2,463 ULP, while the RTL is within 4 ULP of the host x87.
+- **Defects found.** The runs found three defects that the host differential could not reach from its FNINIT starting state: C1 clearing, FPREM condition codes with NaN operands, and control-word reserved bits. They are fixed and listed in spec N22–N23 and in `failure_notes/2026-11-29-x87-c1-fprem-nan-condition-codes.md`. After the fixes, the host differential still gives 920,028/920,028.

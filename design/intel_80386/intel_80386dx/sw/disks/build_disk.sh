@@ -63,14 +63,17 @@ case $sc in
     mcopy -i "$out" "$tmp/t.lua" ::/T.LUA
     printf 'FPUTEST\r\nCWSDPMI -p -s-\r\nLUA T.LUA\r\n' >> "$bat" ;;
   debug)
-    # Debug facilities: DRTEST.COM (DR0-DR2 breakpoints, TF, GD) and
+    # Debug facilities: DRTEST.COM (DR0-DR2 breakpoints, TF, GD), PMDBG.COM
+    # (the same in 32-bit protected mode with RF and the TSS T bit) and
     # FreeDOS DEBUG single-stepping (T) and running (G) a small program.
     nasm -f bin -o "$tmp/drtest.com" "$here/../tools/drtest.asm"
     mcopy -i "$out" "$tmp/drtest.com" ::/DRTEST.COM
+    nasm -f bin -o "$tmp/pmdbg.com" "$here/../tools/pmdbg.asm"
+    mcopy -i "$out" "$tmp/pmdbg.com" ::/PMDBG.COM
     mcopy -i "$out" "$tmp/debug/BIN/DEBUG.COM" ::/DEBUG.COM
     printf 'a\r\nmov ax,1234\r\ninc ax\r\nadd ax,ax\r\nshl ax,1\r\nmov cx,3\r\nnop\r\nloop 10e\r\nint 20\r\n\r\nt 6\r\ng\r\nq\r\n' > "$tmp/dbg.txt"
     mcopy -i "$out" "$tmp/dbg.txt" ::/DBG.TXT
-    printf 'DRTEST\r\nDEBUG < DBG.TXT\r\n' >> "$bat" ;;
+    printf 'DRTEST\r\nPMDBG\r\nDEBUG < DBG.TXT\r\n' >> "$bat" ;;
   *) echo "unknown scenario $sc" >&2; exit 2 ;;
 esac
 printf 'SHELL=A:\\COMMAND.COM A:\\ /E:512 /P=A:\\FDAUTO.BAT\r\n' >> "$cfg"

@@ -7,9 +7,10 @@ The 386SX uses the shared execution core. Its architectural evidence (physical-c
 | Check | Result |
 | --- | --- |
 | Lint (`verilator -Wall`, top `intel_80386sx`) | pass |
-| Synthesis (Yosys 0.69) | `intel_80386sx_bus`: pass, 783 generic cells |
-| Software at the pins: Bochs BIOS POST + FreeDOS boot from reset (`dos-sx`) | 29,255,566 instructions, 358 hardware interrupts, **0 mismatches**; 87,845,161 bus cycles |
-| Software at the pins: HIMEMX + JEMM386, protected mode, paging, V86 (`jemm-sx-skip`) | 19,133,788 instructions, 150 hardware interrupts, **0 mismatches**; 59,697,394 bus cycles |
+| Synthesis (Yosys 0.69) | `intel_80386sx_bus`: pass, 787 generic cells |
+| Software at the pins: Bochs BIOS POST + FreeDOS boot from reset (`dos-sx`) | 29,278,746 instructions, 358 hardware interrupts, **0 mismatches**; 87,891,531 bus cycles, 67,008 of them NA#-pipelined |
+| Software at the pins: HIMEMX + JEMM386, protected mode, paging, V86 (`jemm-sx-skip`) | 19,156,977 instructions, 150 hardware interrupts, **0 mismatches**; 59,766,954 bus cycles (375,828 pipelined) |
+| Software at the pins with an 80387: FPUTEST and Lua (`fpu-sx-skip`) | 63,549,478 instructions, 76,818 ESC/WAIT, **0 mismatches**; 198,039,816 bus cycles (472,766 pipelined) |
 
 **Method.** The lockstep bench (`tb/tb_trace.cpp`, built with `scripts/build_trace.sh sx`) drives the SX pins:
 
@@ -24,6 +25,6 @@ The bench checks the architectural state at every instruction boundary and the e
 ## Not verified
 
 - **Physical timing.** Bus timing against a physical 386SX or board trace (T-state counts, the CLK2 phase, idle states between INTA cycles).
-- **Pipelining.** NA# address pipelining (B1); not built.
+- **Pipelining.** NA# pipelining is built within a transaction (B1); the bench asserts NA# at random in T2. Pipelining across transactions needs a prefetch queue, which the core does not have.
 - **Coprocessor.** The 80387SX coprocessor interface; not built.
 - **HOLD.** HOLD/HLDA arbitration: the bench never asserts HOLD.

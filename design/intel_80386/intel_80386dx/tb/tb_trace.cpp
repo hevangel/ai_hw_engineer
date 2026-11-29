@@ -491,6 +491,7 @@ int main(int argc, char **argv) {
     if (argc < 2) { fprintf(stderr, "usage: tb_trace <trace|-> [--max-report N] [--max-steps N] [--quiet]\n"); return 2; }
     long max_report = 40, max_steps = -1;
     bool with_fpu = true;
+    long trace_from = -1;
     bool quiet = false, stop_on_fail = false;
     for (int i = 2; i < argc; ++i) {
         std::string a = argv[i];
@@ -499,6 +500,7 @@ int main(int argc, char **argv) {
         else if (a == "--quiet") quiet = true;
         else if (a == "--stop-on-fail") stop_on_fail = true;
         else if (a == "--no-fpu") with_fpu = false;
+        else if (a == "--trace-from" && i + 1 < argc) trace_from = atol(argv[++i]);
     }
     Trace tr(argv[1]);
     Bench b;
@@ -558,6 +560,13 @@ int main(int argc, char **argv) {
             }
         }
         bool fpu = is_fpu(ib, 16) && !with_fpu;
+        if (trace_from >= 0 && long(steps) >= trace_from) {
+            printf("T %" PRIu64 " %04x:%08x pe=%u vm=%u efl=%08x", steps, cur[11], cur[8], cur[34] & 1, cur[9], cur[9]);
+            for (int q = 0; q < 6; ++q) printf(" %02x", ib[q]);
+            if (s.hwint >= 0) printf(" hwint=%02x", s.hwint);
+            for (int e : s.exc) printf(" exc=%d", e);
+            printf("\n");
+        }
         if (is_fpu(ib, 16)) ++esc_steps;
         for (int e : s.exc) if (e < 32) ++exc_count[e];
         uint32_t umask = undefined_flags(ib, 16);
