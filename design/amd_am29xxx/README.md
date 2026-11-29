@@ -10,9 +10,9 @@ Family Handbook anchors the earliest documented subgroup.
 
 | Chip | Member issue | Implementation / sourced history |
 | --- | --- | --- |
-| am29000 | [#158](https://github.com/hevangel/ai_hw_engineer/issues/158) | planned: members/am29000 |
+| am29000 | [#158](https://github.com/hevangel/ai_hw_engineer/issues/158) | in progress (sources bound, spec derivation: members/am29000) |
 | am29005 | [#228](https://github.com/hevangel/ai_hw_engineer/issues/228) | planned: members/am29005 |
-| am29027 | [#159](https://github.com/hevangel/ai_hw_engineer/issues/159) | planned: members/am29027 |
+| am29027 | [#159](https://github.com/hevangel/ai_hw_engineer/issues/159) | implemented (ALU differential 250k+ randomized-sign cases clean; bus lockstep 2740/2740 TEST PASSED): members/am29027 |
 | am29030 | [#160](https://github.com/hevangel/ai_hw_engineer/issues/160) | planned: members/am29030 |
 | am29035 | [#161](https://github.com/hevangel/ai_hw_engineer/issues/161) | planned: members/am29035 |
 | am29040 | [#162](https://github.com/hevangel/ai_hw_engineer/issues/162) | planned: members/am29040 |
@@ -24,21 +24,21 @@ Family Handbook anchors the earliest documented subgroup.
 | am29243 | [#167](https://github.com/hevangel/ai_hw_engineer/issues/167) | planned: members/am29243 |
 | am29245 | [#168](https://github.com/hevangel/ai_hw_engineer/issues/168) | planned: members/am29245 |
 | am29323 | [#230](https://github.com/hevangel/ai_hw_engineer/issues/230) | [am29323](members/am29323/README.md) |
-| am29325 | [#169](https://github.com/hevangel/ai_hw_engineer/issues/169) | planned: members/am29325 |
+| am29325 | [#169](https://github.com/hevangel/ai_hw_engineer/issues/169) | [am29325](members/am29325/README.md) |
 | am29331 | [#170](https://github.com/hevangel/ai_hw_engineer/issues/170) | [am29331](members/am29331/README.md) |
 | am29332 | [#171](https://github.com/hevangel/ai_hw_engineer/issues/171) | [am29332](members/am29332/README.md) |
 | am29334 | [#172](https://github.com/hevangel/ai_hw_engineer/issues/172) | [am29334](members/am29334/README.md) |
-| am29337 | [#173](https://github.com/hevangel/ai_hw_engineer/issues/173) | planned: members/am29337 |
+| am29337 | [#173](https://github.com/hevangel/ai_hw_engineer/issues/173) | [am29337](members/am29337/README.md) |
 | am29338 | [#174](https://github.com/hevangel/ai_hw_engineer/issues/174) | [am29338](members/am29338/README.md) |
 | am29434 | [#175](https://github.com/hevangel/ai_hw_engineer/issues/175) | [am29434](members/am29434/README.md) (shares am29334 RTL) |
-| am29501 | [#182](https://github.com/hevangel/ai_hw_engineer/issues/182) | planned: members/am29501 |
-| am29501A | [#231](https://github.com/hevangel/ai_hw_engineer/issues/231) | shares the am29501 contract (A revision) |
-| am29509 | [#232](https://github.com/hevangel/ai_hw_engineer/issues/232) | planned: members/am29509 |
+| am29501 | [#182](https://github.com/hevangel/ai_hw_engineer/issues/182) | [am29501](members/am29501/README.md) |
+| am29501A | [#231](https://github.com/hevangel/ai_hw_engineer/issues/231) | [am29501](members/am29501/README.md) (shares the am29501 contract; May 1987 A datasheet is the contract of record) |
+| am29509 | [#232](https://github.com/hevangel/ai_hw_engineer/issues/232) | [am29509](members/am29509/README.md) |
 | am29510 | [#183](https://github.com/hevangel/ai_hw_engineer/issues/183) | planned: members/am29510 |
-| am29516 | [#233](https://github.com/hevangel/ai_hw_engineer/issues/233) | planned: members/am29516 |
-| am29517 | [#234](https://github.com/hevangel/ai_hw_engineer/issues/234) | planned: members/am29517 |
-| am29520 | [#184](https://github.com/hevangel/ai_hw_engineer/issues/184) | planned: members/am29520 |
-| am29521 | [#185](https://github.com/hevangel/ai_hw_engineer/issues/185) | planned: members/am29521 |
+| am29516 | [#233](https://github.com/hevangel/ai_hw_engineer/issues/233) | [am29516](members/am29516/README.md) |
+| am29517 | [#234](https://github.com/hevangel/ai_hw_engineer/issues/234) | [am29517](members/am29517/README.md) |
+| am29520 | [#184](https://github.com/hevangel/ai_hw_engineer/issues/184) | [am29520](members/am29520/README.md) |
+| am29521 | [#185](https://github.com/hevangel/ai_hw_engineer/issues/185) | [am29521](members/am29521/README.md) |
 | am29524 | [#235](https://github.com/hevangel/ai_hw_engineer/issues/235) | planned: members/am29524 |
 | am29525 | [#236](https://github.com/hevangel/ai_hw_engineer/issues/236) | planned: members/am29525 |
 | am29526 | [#237](https://github.com/hevangel/ai_hw_engineer/issues/237) | planned: members/am29526 |
