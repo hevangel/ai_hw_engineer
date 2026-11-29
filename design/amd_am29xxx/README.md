@@ -47,11 +47,11 @@ Family Handbook anchors the earliest documented subgroup.
 | am29529 | [#240](https://github.com/hevangel/ai_hw_engineer/issues/240) | planned: members/am29529 |
 | am29540 | [#241](https://github.com/hevangel/ai_hw_engineer/issues/241) | planned: members/am29540 |
 | am29C323 | [#176](https://github.com/hevangel/ai_hw_engineer/issues/176) | [am29c323](members/am29c323/README.md) (shares am29323 RTL) |
-| am29C325 | [#177](https://github.com/hevangel/ai_hw_engineer/issues/177) | planned: members/am29c325 |
-| am29C327 | [#178](https://github.com/hevangel/ai_hw_engineer/issues/178) | planned: members/am29c327 |
+| am29C325 | [#177](https://github.com/hevangel/ai_hw_engineer/issues/177) | [am29c325](members/am29c325/README.md) (shares am29325 RTL) |
+| am29C327 | [#178](https://github.com/hevangel/ai_hw_engineer/issues/178) | [am29c327](members/am29c327/README.md) |
 | am29C331 | [#179](https://github.com/hevangel/ai_hw_engineer/issues/179) | shares the am29331 RTL (CMOS process) |
-| am29C332 | [#180](https://github.com/hevangel/ai_hw_engineer/issues/180) | planned: members/am29c332 |
-| am29C334 | [#181](https://github.com/hevangel/ai_hw_engineer/issues/181) | planned: members/am29c334 |
+| am29C332 | [#180](https://github.com/hevangel/ai_hw_engineer/issues/180) | [am29c332](members/am29c332/README.md) (shares am29332 RTL) |
+| am29C334 | [#181](https://github.com/hevangel/ai_hw_engineer/issues/181) | [am29c334](members/am29c334/README.md) |
 
 Historical dates, source qualifications and verification limits remain in
 member READMEs and the [design index](../README.md). Different RTL models of
