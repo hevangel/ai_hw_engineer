@@ -196,7 +196,7 @@ index 0000000..6b1ca50
 +	@RMCOMMAND@ Makefile
 diff --git a/bochs/instrument/rtltrace/instrument.cc b/bochs/instrument/rtltrace/instrument.cc
 new file mode 100644
-index 0000000..9464851
+index 0000000..b88ad38
 --- /dev/null
 +++ b/bochs/instrument/rtltrace/instrument.cc
 @@ -0,0 +1,301 @@
@@ -474,7 +474,7 @@ index 0000000..9464851
 +          fputc('\n', stderr);
 +        }
 +    }
-+    if (sdpos == 8) { fprintf(stderr, "rtltrace: shutdown port, %llu instructions traced\n", (unsigned long long)traced); finish(); exit(0); }
++    if (sdpos == 8) { fprintf(stderr, "rtltrace: shutdown port, %llu instructions traced, %llu executed\n", (unsigned long long)traced, (unsigned long long)BX_CPU(0)->get_icount()); finish(); exit(0); }
 +  }
 +}
 +

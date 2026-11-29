@@ -4,19 +4,19 @@
 
 `intel_80386_core` implements the original Intel 80386 instruction set architecture. The 386DX and 386SX share this core; each chip adds its own native bus unit (32-bit and 16-bit external data bus respectively). The reference is the Intel *80386 Programmer's Reference Manual*, order 230985, cited as "PRM".
 
-This revision implements milestones **M1 (real-address mode)**, **M2 (protected mode, without hardware task switching)**, **M3 (paging)**, **M4 (virtual-8086 mode)** and **M6/M7 (native DX and SX bus units)**:
+This revision implements milestones **M1 (real-address mode)**, **M2 (protected mode, including hardware task switching)**, **M3 (paging)**, **M4 (virtual-8086 mode)** and **M6/M7 (native DX and SX bus units)**:
 
 - **Instruction set.** The complete general instruction set with 16- and 32-bit operand and address sizes (66h/67h prefixes), segment overrides, LOCK and REP/REPE/REPNE, plus the protected-mode system instructions SLDT/STR/LLDT/LTR/VERR/VERW (0F 00), LAR, LSL and ARPL.
 - **Segmentation.** Real mode (base = selector × 16, cached limit and attributes kept), protected mode (descriptor loads from the GDT/LDT with the PRM 6.3 type, privilege and presence checks, accessed-bit update, null selectors, expand-down segments) and V86 mode (real-style loads with limit FFFFh, DPL 3).
 - **Privilege.** CPL, conforming and nonconforming code, call gates with parameter copy and inner-level stack switch from the 386 or 286 TSS, RETF/IRET to outer levels with data-segment invalidation, IOPL for CLI/STI/POPF/IRET, the I/O permission bitmap for IN/OUT/INS/OUTS, and the CPL-0 instructions.
-- **Interrupts and exceptions.** IDT delivery through 286/386 interrupt and trap gates, error codes with the EXT bit, the double-fault rule and shutdown, RF in the pushed EFLAGS of faults, INTR (with an interrupt-acknowledge bus transaction) and NMI, the MOV SS/POP SS/STI interrupt shadow, and interruptible REP string instructions.
+- **Task switching.** JMP/CALL to a TSS or task gate, task gates in the IDT and IRET with NT = 1, with 386 and 286 TSS layouts, busy bits, the back link, CR0.TS and #TS checks on the new task's segments (PRM 7.5).
+- **Interrupts and exceptions.** IDT delivery through 286/386 interrupt, trap and task gates, error codes with the EXT bit, the double-fault rule and shutdown, RF in the pushed EFLAGS of faults, INTR (with an interrupt-acknowledge bus transaction) and NMI, the MOV SS/POP SS/STI interrupt shadow, and interruptible REP string instructions.
 - **Paging.** Two-level page tables from CR3, a 32-entry TLB, U/S and R/W checks (supervisor accesses ignore them; the 386 has no CR0.WP), accessed and dirty bits, #PF with CR2 and error code, page-crossing accesses translated page by page before any byte is transferred, and read-modify-write operands translated for write.
 - **V86 mode.** IOPL-sensitive INT n/IRET/PUSHF/POPF/CLI/STI, interrupts from V86 to a ring-0 handler (GS FS DS ES pushed and cleared), and IRET from CPL 0 back to V86 mode.
 - **Bus units.** `intel_80386dx_bus` (32-bit data bus, BE3#–BE0#, BS16# dynamic bus sizing) and `intel_80386sx_bus` (16-bit data bus, 24-bit address, BHE#/BLE#), with the chip tops `intel_80386dx` and `intel_80386sx`.
 
 Not implemented (see `plans/implementation_plan.md`):
 
-- **Hardware task switching** (JMP/CALL to a TSS or task gate, task gates in the IDT, IRET with NT = 1). Each raises #GP with the selector involved (ASSUMPTION A11). None of the traced software uses it.
 - **Debug registers.** DR0–DR3 and DR7 are stored, but no breakpoints are matched. The single-step trap (TF) is not raised.
 - **LOADALL** (0F 07), the coprocessor protocol (ESC with EM = TS = 0 completes as a no-op, A8), and NA# address pipelining (B1).
 
@@ -154,10 +154,11 @@ These are behaviours that the PRM does not state and that the captures do not se
 | A8 | ESC (D8–DF) with EM = TS = 0 and no coprocessor completes as a no-op | No captures for D8–DF; must be checked against a physical no-387 trace |
 | A9 | 16-bit SGDT/SIDT store the high base byte as zero | No captures for 0F01; unvalidated |
 | A10 | LOCK with a register destination raises #UD | Captures only prefix LOCK to memory forms; unvalidated |
-| A11 | Hardware task switching is not implemented: far JMP/CALL to a TSS or task gate, a task gate in the IDT and IRET with NT = 1 raise #GP with the selector involved | Not used by any traced program; a planned milestone |
+| A11 | Task switch details the PRM leaves open follow the trace oracle: a 286 TSS loads the upper halves of the general registers as FFFFh; null selectors in the new task only clear the cache valid bit; the outgoing EFLAGS image has NT cleared for IRET | CWSDPMI (386 TSS) matches the oracle; 286 TSS paths are untraced |
 | A12 | The TLB is 32 entries, direct mapped (the 386's is 32 entries, 4-way). Software that changes a page-table entry without flushing can observe a different stale translation | The traced software flushes through CR3; no mismatch attributed to it |
 | A13 | Interrupt shadow: MOV SS and POP SS inhibit INTR and NMI for one instruction; STI only when it sets IF | Matches the Bochs trace oracle over every traced interrupt |
-| A14 | RF is set in the EFLAGS image pushed for fault-class exceptions (0, 5–7, 10–14, 16) and cleared by every delivery | PRM 12.3.1.1; matches the trace oracle |
+| A14 | RF is set in the EFLAGS image pushed for fault-class exceptions (0, 5–7, 10–14, 16) and when a REP string is interrupted between iterations; it is cleared by every delivery and when the next instruction starts | PRM 12.3.1.1; matches the trace oracle |
+| A15 | Hidden segment caches: a null selector load (MOV/POP/LxS) sets base 0, limit 0, attribute 10h; leaving V86 mode clears only the valid bit; clearing CR0.PE makes the CS cache a present read/write data segment | Not architecturally visible; matches the trace oracle's representation, which the bench compares field by field |
 
 ### 3.5 Capture-fixture properties
 

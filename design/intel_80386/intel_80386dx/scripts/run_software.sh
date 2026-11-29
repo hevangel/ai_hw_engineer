@@ -14,7 +14,7 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 DESIGN_DIR=$(dirname "$SCRIPT_DIR")
 OUT=$DESIGN_DIR/work/software
 mkdir -p "$OUT"
-LIST=${*:-dos-core dos-dx dos-sx jemm-core-skip jemm-dx-skip dpmi-core-skip jemmdpmi-core-skip jemmdpmi-sx-skip}
+LIST=${*:-dpmi-core-skip jemmdpmi-core-skip dos-dx dos-sx dos-core jemm-core-skip jemm-dx-skip jemm-sx-skip}
 for v in core dx sx; do
   case " $LIST " in *-$v*) [ -x "$DESIGN_DIR/work/trace_$v/tb_trace" ] || sh "$SCRIPT_DIR/build_trace.sh" $v ;; esac
 done
@@ -31,7 +31,11 @@ run_one() {
       esac
       [ "$v" = sx ] && skip=15000000 ;;
   esac
-  VARIANT=$v TRACE_SKIP=$skip sh "$SCRIPT_DIR/run_lockstep.sh" "$img" 200000000 --max-report 40 > "$OUT/$sc.log" 2>&1 || true
+  # The DPMI scenarios run ~320M instructions (CWSDPMI retries its swap
+  # file on the floppy); they are traced for MAX_DPMI instructions.
+  n=${MAX_STEPS:-400000000}
+  case $disk in dpmi|jemmdpmi) n=${MAX_DPMI:-100000000} ;; esac
+  VARIANT=$v TRACE_SKIP=$skip sh "$SCRIPT_DIR/run_lockstep.sh" "$img" $n --max-report 40 > "$OUT/$sc.log" 2>&1 || true
 }
 for sc in $LIST; do
   disk=${sc%%-*}

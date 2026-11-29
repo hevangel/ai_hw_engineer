@@ -1,11 +1,9 @@
 // Intel 80386 execution core (shared by the 386DX and 386SX profiles).
 //
 // Scope: real-address mode, protected mode (descriptors, privilege levels,
-// call/interrupt/trap gates, IDT delivery with stack switching, IOPL and
-// the I/O permission bitmap), two-level paging with a 32-entry TLB, and
-// virtual-8086 mode. Hardware task switching is not implemented (see the
-// spec, section 1); a task gate or TSS target raises #GP with the target
-// selector, which the trace bench reports.
+// call/interrupt/trap/task gates, IDT delivery with stack switching,
+// hardware task switching, IOPL and the I/O permission bitmap), two-level
+// paging with a 32-entry TLB, and virtual-8086 mode.
 //
 // The core drives a transaction port, not the 386 pins: each request moves
 // one to four bytes at an arbitrary physical byte address and completes when
