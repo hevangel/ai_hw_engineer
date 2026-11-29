@@ -87,28 +87,33 @@ four coordinated fixes, all aligning both models to the same Table
 ### Formal
 
 `formal/amd_am29027.sby` (bmc depth 20, cover depth 12) targets the
-pipeline control registers. **Status: blocked by Yosys runtime, not by
-a proof failure.** The RTL is SystemVerilog; sv2v v0.0.13 converts it
-to Verilog-2005. The pipeline's zero-argument helper functions were
-refactored to pure-argument form (sv2v rewrites a zero-argument call
-as a constant-argument call, which Yosys's frontend constant-evaluates
-against module signals and rejects), so the converted sources no
-longer trip the frontend's constant-function check — but the Yosys
-frontend alone runs more than ten minutes on the converted design and
-the `proc`/`opt` passes have not completed in-container. The
-arithmetic verification burden is carried by the ALU differential
-above, which exercises the datapath far deeper than a depth-20 BMC
-could.
+pipeline control registers. **Status: the Yosys elaboration of the
+sv2v-converted sources completes cleanly — the remaining gap is BMC
+runtime, not a proof failure.** The RTL is SystemVerilog; sv2v v0.0.13
+converts it to Verilog-2005. Two frontend blockers were fixed: the
+pipeline's zero-argument helper functions were refactored to
+pure-argument form (sv2v rewrites a zero-argument call as a
+constant-argument call, which Yosys constant-evaluates against module
+signals and rejects), and the pipe/RF unpacked arrays became packed
+multidimensional vectors (sv2v's always_comb expansion emitted
+whole-unpacked-array sensitivity items, which Verilog-2005 `@(...)`
+cannot carry). With both fixes the full chain
+(`read_verilog; hierarchy; proc; opt; check -assert; stat`) completes
+in one container run: 0 errors, ~26,500 s wall (93% in proc_mux),
+~19.8 GB peak — so the bmc itself is feasible but was not driven to
+completion inside this work package. The arithmetic verification
+burden is carried by the ALU differential above, which exercises the
+datapath far deeper than a depth-20 BMC could.
 
 ### Synthesis
 
 `scripts/run_synth.sh`: sv2v-converted sources through Yosys
-(`hierarchy; proc; opt; check -assert; stat`). **Status: same Yosys
-runtime gap as formal — the frontend/`proc` passes do not complete
-inside the container's practical time budget; no synthesis result is
-claimed.** The multiplier array / -noabc caveat from the testplan still
-applies. The RTL avoids initial blocks, delays and latches by
-construction and passes `verilator --lint-only -Wall`.
+(`hierarchy; proc; opt; check -assert; stat`). **Status: the chain
+completes with 0 errors (~7.4 h wall in the container, proc-dominated);
+logic mapping (abc) is not attempted — the multiplier array /
+-noabc caveat from the testplan still applies.** The RTL avoids
+initial blocks, delays and latches by construction and passes
+`verilator --lint-only -Wall`.
 
 ### Lint
 
@@ -149,9 +154,10 @@ Each entry is marked `ASSUMPTION:` in the RTL and cross-referenced in
 
 ## Known limits
 
-- Formal/synthesis: the sv2v-converted design parses and elaborates,
-  but the wide-window `proc`/`opt` passes did not complete in-container
-  (documented toolchain limit, not a proof failure).
+- Formal/synthesis: the Yosys elaboration/stat chain on the
+  sv2v-converted design completes with 0 errors but takes ~7.4 h
+  in-container (proc-dominated); logic mapping (abc) and the bmc were
+  not run (documented runtime limits, not proof failures).
 - The master/slave compare (MSERR) logic is modeled at the register
   level; no silicon-correlation exists.
 - Funnel shift and shifts beyond the 64-bit window follow the
