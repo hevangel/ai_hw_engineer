@@ -16,71 +16,48 @@ then lint/formal/synthesis gates.
 ## Architecture
 
 ```
-amd_am29000 (top)
-├── fetch        — Branch Target Cache, instruction channel sequencer
-├── decode       — instruction decode, pipeline control
-├── execute      — integer ALU, shifter, multipliers (ASMUL/SMULU),
-│                  load/store data alignment
-├── regfile      — 192 x 32-bit file, procedure-window (FP/SP) banking
-├── mmu          — 64-entry TLB, address translation, protection, reload
-├── channel      — address/data/instruction bus protocols: simple,
-│                  pipelined, burst; arbitration, BINV cancel, LOCK
-├── exceptions   — interrupt/trap vectoring, WARN, sequencing
-├── sysctl       — clock/domain control, master/slave, reset
-└── coproc_if    — Am29027 transaction interface (instruction/data tie-in)
+src/
+├── amd_am29000_pkg.sv — SPR indices, CPS/CFG/STAT constants, trap vector numbers
+├── amd_am29000_alu.sv — 32-bit integer/funnel/mul-div-step/compare/assert datapath
+├── amd_am29000_mmu.sv — 64-entry 2-way set-associative TLB (1/2/4/8 KB, LRU, R/W/X + LOADSET RW)
+├── amd_am29000_btc.sv — 512-byte (32 × 4-word, 2-way) Branch Target Cache
+└── amd_am29000.sv     — Top-level 141-pin core: 4-entry IPB, 192×32 GPR file, 3-bus channels, traps/IRQs/WARN/timer, BREQ/BGRT/BINV/LOCK, CNTL, MSERR
 ```
 
 ## Implementation Phases
 
-### Phase 0: Contract derivation (current)
-- [x] Bind sources (datasheet chapter + 1987 User's Manual + nanochess
-      emulator cross-reference), render/extract text
-- [x] Seed `spec/spec.md` with the sourced device contract
-- [ ] Derive each `[derive]` section: pins, channel protocols, pipeline
-      stage behavior, register model, TLB walk/reload, exceptions,
-      reset, timing tables
-- [ ] Table-transcription self-check in the oracle
+### Phase 0: Contract derivation (complete)
+- [x] Bind sources (datasheet chapter + 1987 User's Manual + `nanochess/Am29000` emulator cross-reference), render/extract text
+- [x] Complete `spec/spec.md` across pins, channel protocols, pipeline stages, register model, TLB reload, exceptions, reset, and assumption ledger (`ASSUMPTION-01..08`)
+- [x] Table-transcription self-check (`generate_oracle.py --check-table`)
 
-### Phase 1: Oracle
-- [ ] Exact-rational instruction-level oracle (Python) over the
-      architectured state (GPRs, MMU, PC, channels)
-- [ ] Bus-protocol cycle model for simple/pipelined/burst accesses
-- [ ] Cross-check instruction semantics against the nanochess emulator
-      (independent-oracle requirement for CPU-class members)
+### Phase 1: Oracle & Cross-Reference (complete)
+- [x] Instruction-level architectural Python oracle (`scripts/generate_oracle.py`)
+- [x] Seeded instruction streams (`29000`, `29001`, `29002`), SW benchmarks, and 1997 G11 boot ROM trace cross-checked against `nanochess/Am29000` (`449` checked steps)
 
-### Phase 2: RTL
-- [ ] Module skeleton + port list from the pin description
-- [ ] Pipeline + regfile + ALU/shift/load-store
-- [ ] MMU/TLB, channel protocols, exceptions, coprocessor interface
-- [ ] Lint clean under `verilator --lint-only -Wall`
+### Phase 2: RTL (complete)
+- [x] Modular SystemVerilog RTL (`src/amd_am29000_*.sv`, `src/amd_am29000.sv`) exposing all 141 signal-pin functions
+- [x] Lint clean under `verilator --lint-only -Wall`
 
-### Phase 3: Verification
-- [ ] Instruction differential vs the oracle (seeded, boundary-biased)
-- [ ] Bus lockstep (protocol-aware transaction streams)
-- [ ] Real-software regression (authentic 29K code; the 29027 member's
-      harness pattern) per the escaped-defect rules
-- [ ] Formal properties on pipeline control; synthesis gate
+### Phase 3: Verification & Synthesis (complete)
+- [x] Stages 1–4 C++/Verilator simulation (`tb/tb_top.sv`, `tb/tb_am29000_driver.cpp`)
+- [x] Formal `bmc`/`prove`/`cover` (`formal/amd_am29000.sby`, `formal/amd_am29000_props.sv`)
+- [x] Yosys generic synthesis (`scripts/run_synth.sh generic`)
 
 ## Design Decisions
 
 | Decision | Choice | Rationale |
 |----------|--------|-----------|
-| Verification core | External exact oracle + emulator cross-check | AGENTS.md escaped-defect rules for CPU-class designs |
-| Bus model | Cycle-accurate transaction streams in lockstep | Matches the family's am29027 protocol gate |
-| Reset | Asynchronous SYSCTL reset per datasheet | Contract fidelity |
-
-## Dependencies
-
-- am29027 member (coprocessor companion) — implemented; its harness
-  patterns are reused.
+| Verification core | External exact Python oracle + `nanochess/Am29000` cross-check | `AGENTS.md` CPU-class escaped-defect rules |
+| Package constants | Constants-only `amd_am29000_pkg.sv`, local helper functions in RTL modules | Compatible with both Verilator 5.054 and Yosys 0.71 SV frontend |
+| Bus & pin modeling | Cycle-accurate 3-bus responder + split `bus_oe_o`/`d_oe_o`/`stat_oe_o` | Verilator/Yosys cleanliness without internal tri-state drivers |
 
 ## Schedule
 
 | Milestone | Status |
 |-----------|--------|
-| Sources bound, spec seeded | 2026-11-28 |
-| Contract derivation complete | pending |
-| Oracle + self-check green | pending |
-| RTL complete, lint clean | pending |
-| Differential + lockstep green | pending |
-| Formal/synthesis gates | pending |
+| Sources bound, spec complete | Complete |
+| Oracle + `--check-table` green | Complete |
+| RTL complete, Verilator lint clean | Complete |
+| Stages 1–4 differential, hardware bus/MMU & G11 ROM green | Complete |
+| Formal (`bmc`/`prove`/`cover`) & Yosys synthesis green | Complete |

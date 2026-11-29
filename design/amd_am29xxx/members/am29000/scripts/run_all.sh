@@ -1,41 +1,39 @@
-#!/bin/bash
-# Run complete verification flow
-# Usage: ./run_all.sh
+#!/bin/sh
+# Complete verification gate for AMD Am29000 (#158):
+# 1. Verilator lint (-Wall)
+# 2. Oracle contract self-checks + multi-stage simulation (lockstep, bus protocols, MMU/traps, SW benchmark, 1997 G11 boot ROM)
+# 3. SymbiYosys formal verification (bmc, prove, cover)
+# 4. Yosys elaboration, structural check (-assert), and synthesis statistics
+set -eu
 
-set -e
-
-SCRIPT_DIR=$(dirname $(realpath $0))
-DESIGN_DIR=$(dirname $SCRIPT_DIR)
-CHIP_NAME=$(basename $DESIGN_DIR)
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+DESIGN_DIR=$(dirname "$SCRIPT_DIR")
 
 echo "============================================"
-echo "  Complete verification flow: $CHIP_NAME"
+echo "  Complete verification flow: amd_am29000"
 echo "============================================"
+
+echo ">>> Step 1: Verilator Lint (-Wall)"
+verilator --lint-only -Wall --top-module amd_am29000 \
+  "$DESIGN_DIR/src/amd_am29000_pkg.sv" \
+  "$DESIGN_DIR/src/amd_am29000_alu.sv" \
+  "$DESIGN_DIR/src/amd_am29000_mmu.sv" \
+  "$DESIGN_DIR/src/amd_am29000_btc.sv" \
+  "$DESIGN_DIR/src/amd_am29000.sv"
 echo ""
 
-# 1. Formal verification
-echo ">>> Step 1: Formal Verification"
-if [ -d "$DESIGN_DIR/formal" ] && ls $DESIGN_DIR/formal/*.sby 1>/dev/null 2>&1; then
-    $SCRIPT_DIR/run_formal.sh
-else
-    echo "  SKIP: No .sby files found"
-fi
+echo ">>> Step 2: Simulation (Oracle Lockstep, Protocol, MMU/Trap, Real Software)"
+"$SCRIPT_DIR/run_sim.sh"
 echo ""
 
-# 2. Simulation
-echo ">>> Step 2: Simulation"
-if [ -f "$DESIGN_DIR/tb/tb_top.sv" ]; then
-    $SCRIPT_DIR/run_sim.sh base_test
-else
-    echo "  SKIP: No tb_top.sv found"
-fi
+echo ">>> Step 3: Formal Verification (SymbiYosys)"
+"$SCRIPT_DIR/run_formal.sh"
 echo ""
 
-# 3. Synthesis
-echo ">>> Step 3: Synthesis"
-$SCRIPT_DIR/run_synth.sh generic
+echo ">>> Step 4: Synthesis (Yosys)"
+"$SCRIPT_DIR/run_synth.sh" generic
 echo ""
 
 echo "============================================"
-echo "  All steps completed for: $CHIP_NAME"
+echo "  ALL VERIFICATION GATES PASSED: amd_am29000"
 echo "============================================"

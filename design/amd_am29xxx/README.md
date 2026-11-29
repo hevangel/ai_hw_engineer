@@ -10,7 +10,7 @@ Family Handbook anchors the earliest documented subgroup.
 
 | Chip | Member issue | Implementation / sourced history |
 | --- | --- | --- |
-| am29000 | [#158](https://github.com/hevangel/ai_hw_engineer/issues/158) | in progress (sources bound, spec derivation: members/am29000) |
+| am29000 | [#158](https://github.com/hevangel/ai_hw_engineer/issues/158) | [am29000](members/am29000/README.md) (Stages 1–4 oracle + nanochess/G11 boot ROM PASS, SBY bmc/prove/cover PASS, Yosys synth clean) |
 | am29005 | [#228](https://github.com/hevangel/ai_hw_engineer/issues/228) | planned: members/am29005 |
 | am29027 | [#159](https://github.com/hevangel/ai_hw_engineer/issues/159) | implemented (ALU differential 250k+ randomized-sign cases clean; bus lockstep 2740/2740 TEST PASSED): members/am29027 |
 | am29030 | [#160](https://github.com/hevangel/ai_hw_engineer/issues/160) | planned: members/am29030 |
@@ -34,7 +34,7 @@ Family Handbook anchors the earliest documented subgroup.
 | am29501 | [#182](https://github.com/hevangel/ai_hw_engineer/issues/182) | [am29501](members/am29501/README.md) |
 | am29501A | [#231](https://github.com/hevangel/ai_hw_engineer/issues/231) | [am29501](members/am29501/README.md) (shares the am29501 contract; May 1987 A datasheet is the contract of record) |
 | am29509 | [#232](https://github.com/hevangel/ai_hw_engineer/issues/232) | [am29509](members/am29509/README.md) |
-| am29510 | [#183](https://github.com/hevangel/ai_hw_engineer/issues/183) | planned: members/am29510 |
+| am29510 | [#183](https://github.com/hevangel/ai_hw_engineer/issues/183) | [am29510](members/am29510/README.md) |
 | am29516 | [#233](https://github.com/hevangel/ai_hw_engineer/issues/233) | [am29516](members/am29516/README.md) |
 | am29517 | [#234](https://github.com/hevangel/ai_hw_engineer/issues/234) | [am29517](members/am29517/README.md) |
 | am29520 | [#184](https://github.com/hevangel/ai_hw_engineer/issues/184) | [am29520](members/am29520/README.md) |
