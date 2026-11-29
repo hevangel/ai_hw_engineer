@@ -1,0 +1,51 @@
+#!/bin/sh
+# Original-software gate: lockstep runs of real DOS software on Bochs (386)
+# against the RTL. Builds the disks, runs each scenario and collects the
+# SUMMARY lines in work/software/results.txt.
+#   run_software.sh [scenario ...]
+# Scenario names: <disk>-<variant>[-skip], e.g. dos-sx, jemm-core-skip.
+# Disks: dos, himem, jemm, dpmi, jemmdpmi (sw/disks/build_disk.sh).
+# Variants: core (transaction port), dx, sx (pin-level bus units).
+# "-skip" starts the trace shortly before the scenario's first
+# protected-mode code (TRACE_SKIP below), with a full state and memory
+# image, instead of at reset. JOBS=n runs n scenarios at a time.
+set -eu
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+DESIGN_DIR=$(dirname "$SCRIPT_DIR")
+OUT=$DESIGN_DIR/work/software
+mkdir -p "$OUT"
+LIST=${*:-dos-core dos-dx dos-sx jemm-core-skip jemm-dx-skip dpmi-core-skip jemmdpmi-core-skip jemmdpmi-sx-skip}
+for v in core dx sx; do
+  case " $LIST " in *-$v*) [ -x "$DESIGN_DIR/work/trace_$v/tb_trace" ] || sh "$SCRIPT_DIR/build_trace.sh" $v ;; esac
+done
+JOBS=${JOBS:-1}
+run_one() {
+  sc=$1
+  disk=${sc%%-*}; rest=${sc#*-}; v=${rest%%-*}
+  img=$OUT/$disk.img
+  skip=
+  case $sc in
+    *-skip)
+      case $disk in
+        jemm) skip=19893700 ;; dpmi) skip=27000000 ;; jemmdpmi) skip=31000000 ;; *) skip=15000000 ;;
+      esac
+      [ "$v" = sx ] && skip=15000000 ;;
+  esac
+  VARIANT=$v TRACE_SKIP=$skip sh "$SCRIPT_DIR/run_lockstep.sh" "$img" 200000000 --max-report 40 > "$OUT/$sc.log" 2>&1 || true
+}
+for sc in $LIST; do
+  disk=${sc%%-*}
+  [ -f "$OUT/$disk.img" ] || sh "$DESIGN_DIR/sw/disks/build_disk.sh" "$disk" "$OUT/$disk.img" > /dev/null
+done
+n=0
+for sc in $LIST; do
+  echo "=== $sc ==="
+  run_one "$sc" &
+  n=$((n + 1))
+  if [ "$n" -ge "$JOBS" ]; then wait; n=0; fi
+done
+wait
+: > "$OUT/results.txt"
+for sc in $LIST; do
+  { echo "$sc:"; grep -a "SUMMARY\|PAGING\|BUS\|class\|shutdown port" "$OUT/$sc.log"; } | tee -a "$OUT/results.txt"
+done

@@ -550,7 +550,7 @@ module intel_80386_core (
       end
       sel[1] <= 16'hF000;
       sbase[1] <= 32'hFFFF_0000;
-      sattr[1] <= 17'h1009B;
+      sattr[1] <= 17'h10093;   // real-mode CS cache: writable data type
       eip <= 32'h0000_FFF0;
       eflags <= 32'h0000_0002;
       cr0 <= 32'h0000_0000;
@@ -1035,13 +1035,14 @@ module intel_80386_core (
             end
 
             // PUSH ES/CS/SS/DS (06 0E 16 1E), PUSH FS/GS (0F A0, 0F A8)
-            // ASSUMPTION: A4. A 32-bit push writes the zero-extended selector
-            // as a doubleword; the captures (66 06 ...) do not show whether
-            // the upper word is written or left unchanged.
+            // ASSUMPTION: A4. A 32-bit push decrements ESP by 4 and writes only
+            // the 16-bit selector, leaving the upper word of the slot
+            // unchanged (as the Bochs trace oracle and later Intel processors).
             9'b0_000??110, 9'b1_10100000, 9'b1_10101000: begin
               if (step == 5'd0) begin
                 xs = opx[8] ? (opx[3] ? 3'd5 : 3'd4) : {1'b0, opx[4:3]};
-                `C_PUSH({16'b0, sel[xs]}, nbytes, 5'd1)
+                `C_DMEM(3'd2, stack_off(stack_merge(tsp - 32'(nbytes))), 3'd2, 1'b1, {16'b0, sel[xs]}, 5'd1)
+                tsp <= stack_merge(tsp - 32'(nbytes));
               end else begin gpr[4] <= tsp; `C_DONE(next_eip) end
             end
 
@@ -1387,8 +1388,14 @@ module intel_80386_core (
                   gpr[1] <= a32 ? xcnt - 32'd1 : {gpr[1][31:16], 16'(xcnt - 32'd1)};
                   if (xcont && (xcnt - 32'd1) != 32'b0 &&
                       (a32 || (xcnt[15:0] - 16'd1) != 16'b0)) begin
+                    // Interrupted between iterations: restart the
+                    // instruction, with RF set in the EFLAGS image so a
+                    // breakpoint on it does not retrigger (PRM 12.3.1.1).
                     if (rep_stop_i || (intr_i && eflags[intel_80386_pkg::FLAG_IF]) ||
-                        (nmi_pend && !nmi_block)) `C_DONE(eip)
+                        (nmi_pend && !nmi_block)) begin
+                      eflags[16] <= 1'b1;
+                      `C_DONE(eip)
+                    end
                     else step <= 5'd0;
                   end
                   else `C_DONE(next_eip)

@@ -1,6 +1,6 @@
 # Intel 80386DX
 
-**First introduced: 1985. Status: work in progress (milestone M1, real-address mode). The shared execution core replays 1,758,671 of 1,758,691 physical-chip real-mode captures; protected mode, paging, virtual-8086 mode and the native 32-bit bus unit are not built yet.**
+**First introduced: 1985. Status: work in progress. The shared execution core implements real, protected (including hardware task switching), paged and virtual-8086 operation. It replays the physical-chip real-mode captures (1,758,671 of 1,758,691), and runs the BIOS, FreeDOS, HIMEMX, JEMM386 and CWSDPMI in instruction lockstep against a Bochs 386 trace. The native 32-bit bus unit is built and runs the same software at the pins. Debug-register breakpoints, the single-step trap, LOADALL and the 80387 interface are not built.**
 
 Intel launched the 80386 in October 1985 as its first 32-bit x86 processor, with about 275,000 transistors. It first shipped as pre-production samples, with volume production from 1986. Secondary sources give 16 or 17 October; Intel's own October 1985 employee newsletter is cited for the 16th. No Intel press release was located to settle the day, so only October 1985 is claimed. Sources: [Centre for Computing History](https://www.computinghistory.org.uk/det/6192/Intel-introduces-the-80386-microprocessor/), [Tom's Hardware on the 386's 40th anniversary](https://www.tomshardware.com/tech-industry/semiconductors/intel-386-at-40), [WikiChip](https://en.wikichip.org/wiki/i386).
 
@@ -14,7 +14,8 @@ Intel launched the 80386 in October 1985 as its first 32-bit x86 processor, with
 - [Implementation plan and milestones](plans/implementation_plan.md)
 - [Test plan](plans/testplan.md) and [formal plan](plans/formal_plan.md)
 - [Verification report, measured behaviour and open discrepancies](report/final_report.md)
-- RTL: [core](src/intel_80386_core.sv), [decoder](src/intel_80386_decode.sv), [divider](src/intel_80386_divider.sv), [ALU/shifter package](src/intel_80386_pkg.sv)
+- RTL: [core](src/intel_80386_core.sv) and its [protected-mode states](src/intel_80386_core_pm.svh), [decoder](src/intel_80386_decode.sv), [divider](src/intel_80386_divider.sv), [ALU/shifter package](src/intel_80386_pkg.sv), [386DX bus unit](src/intel_80386dx_bus.sv), [386DX chip top](src/intel_80386dx.sv)
+- Lockstep trace bench: [tb/tb_trace.cpp](tb/tb_trace.cpp), with the trace oracle [Bochs patch](sw/bochs/rtltrace.patch), [Bochs build](sw/bochs/build_bochs.sh), [disk builder](sw/disks/build_disk.sh) and [software suite](scripts/run_software.sh).
 - Replay bench: [tb/tb_replay.cpp](tb/tb_replay.cpp). Capture tooling: [scripts/sst386.py](scripts/sst386.py), [waivers](scripts/sst386_waivers.json), [open discrepancies](scripts/sst386_open.json)
 - SX profile, which shares this core: [../intel_80386sx](../intel_80386sx/README.md)
 
@@ -24,6 +25,14 @@ Run from the repository root:
 
 ```sh
 sh design/intel_80386/intel_80386dx/scripts/run_all.sh
+```
+
+The original-software gate needs the trace oracle and the FreeDOS inputs once:
+
+```sh
+sh design/intel_80386/intel_80386dx/sw/bochs/build_bochs.sh
+sh design/intel_80386/intel_80386dx/sw/disks/fetch_freedos.sh
+sh design/intel_80386/intel_80386dx/scripts/run_software.sh
 ```
 
 `run_vectors.sh` downloads the pinned capture files once into the ignored `work/` folder. Set `SST386_DIR` to a local clone of the pinned revision to use that instead. Pass file stems (for example `00 6601 0FA4`) to replay a subset. The gate passes only if the failing records are exactly the [listed open discrepancies](scripts/sst386_open.json).

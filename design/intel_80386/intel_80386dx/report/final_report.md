@@ -6,27 +6,29 @@ Date: 2026-11-27. Canonical issue: [hevangel/ai_engineer#116](https://github.com
 
 | Gate | Result |
 | --- | --- |
-| Lint (`verilator --lint-only -Wall`, 5.020) | pass, with justified pragmas: BLKSEQ only for scratch values, and partial-width helper arguments |
-| Physical-capture replay (SingleStepTests/80386 `459d49fb`, `v1_ex_real_mode`, 941 files) | **1,758,671 pass, 20 fail** (all 20 listed open), 8 waived, 1 upstream-revoked; 937 of 941 files fully pass |
-| Formal: divider (W = 4) prove + cover | pass |
-| Formal: ALU flags | cover pass; the 32-bit prove did not finish within the session's memory limit (see below) |
-| Synthesis (Yosys 0.33, `synth -noshare`) | pass, `check -assert` clean; 85,524 generic cells for the core |
-| Original historical software | **not run; this gate is open** |
+| Lint (`verilator --lint-only -Wall`) | pass for the core, `intel_80386dx` and `intel_80386sx` |
+| Physical-capture replay (SingleStepTests/80386 `459d49fb`, `v1_ex_real_mode`, 941 files) | **1,758,671 pass, 20 fail** (all 20 listed open), 8 waived, 1 upstream-revoked |
+| Original software in lockstep with a Bochs 386 trace | see "Software gate" below: BIOS, FreeDOS boot, HIMEMX, JEMM386 (protected mode, paging, V86), CWSDPMI and NASM (32-bit protected mode, task switches) |
+| Same software at the pins through the 386DX and 386SX bus units | see "Software gate" |
+| Formal: divider (W = 4) prove + cover | pass (M1; unchanged since) |
+| Synthesis (Yosys 0.69, `synth -noshare`) | see "Synthesis" |
 
-The milestone delivers the real-mode architectural core. It is **not** a complete 80386. Protected mode, paging, virtual-8086 mode, debug breakpoints, hardware interrupts and both native bus units remain (see `plans/implementation_plan.md`). Nothing here should be read as acceptance of issue #116 as a whole.
+This report covers milestones M1–M4, M6 and M7. It does **not** cover debug-register breakpoints, the single-step trap, LOADALL, NA# pipelining or the 80387 interface (see `plans/implementation_plan.md`), so it is not acceptance of issue #116 as a whole.
 
 ## Reproduction
 
-The commands below were run from `design/intel_80386/intel_80386dx`, with `SST386_DIR` pointing at a clone of the pinned upstream revision.
+The commands below run from `design/intel_80386/intel_80386dx`.
 
 ```sh
 sh scripts/run_lint.sh
 SST386_DIR=/path/to/SingleStepTests-80386 sh scripts/run_vectors.sh
-I386_SBY=yowasp-sby sh scripts/run_formal.sh
+sh sw/bochs/build_bochs.sh          # trace oracle: Bochs 2.8 + rtltrace, cpu-level 3
+sh sw/disks/fetch_freedos.sh        # pinned FreeDOS 1.3 inputs (SHA-256 checked)
+JOBS=3 sh scripts/run_software.sh   # lockstep scenarios, results in work/software/
 sh scripts/run_synth.sh
 ```
 
-Tool versions used in this session (a cloud container, not the project Docker image): Verilator 5.020, Yosys 0.33 (native) and 0.71 (YoWASP), SymbiYosys from upstream `b21f778`, z3 4.8.12. The Docker image pins newer Verilator and Yosys revisions. A replay under the image is still to be recorded.
+Tools in this session: Verilator 5.020 for the benches; Yosys 0.69 (native) for synthesis; Bochs 2.8 (`REL_2_8_FINAL`) patched with `sw/bochs/rtltrace.patch`.
 
 ## Oracle
 

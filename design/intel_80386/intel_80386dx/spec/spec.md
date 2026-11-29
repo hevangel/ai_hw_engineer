@@ -148,7 +148,7 @@ These are behaviours that the PRM does not state and that the captures do not se
 | A1 | Instruction bytes are fetched one per transaction; the prefetch queue and its bus order are not modelled | Not observable in the register/memory replay; to be specified by the bus units |
 | A2 | Clock counts differ from the original microcode | Out of the M1 contract |
 | A3 | Logical operations clear AF | Captures mask AF for these opcodes (f_umask); not validated |
-| A4 | A 32-bit PUSH Sreg writes the zero-extended selector as a dword | Captures cannot distinguish a write from no write of the upper word |
+| A4 | A 32-bit PUSH Sreg decrements ESP by 4 and writes only the 16-bit selector; the upper word of the slot is unchanged | The physical captures cannot distinguish the two; the Bochs trace oracle writes 16 bits (CWSDPMI pushes DS with a nonzero upper stack word) |
 | A6 | Reset state: CS=F000h, base FFFF0000h, EIP=FFF0h, EFLAGS=2, CR0 = 0, DX=0303h | Not validated (captures start from a loaded state); check against the datasheet reset table and a reset trace in M2 |
 | A7 | MOV r32, Sreg zero-extends | Validated by 253 capture records (3.3) |
 | A8 | ESC (D8–DF) with EM = TS = 0 and no coprocessor completes as a no-op | No captures for D8–DF; must be checked against a physical no-387 trace |
