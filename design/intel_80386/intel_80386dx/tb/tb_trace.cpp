@@ -25,6 +25,9 @@
 // The DUT is tb/i386_sys.sv: the 386 model with an 80387 attached.
 #include "Vi386_sys.h"
 #include "Vi386_sys___024root.h"
+#if VM_COVERAGE
+#include "verilated_cov.h"
+#endif
 typedef Vi386_sys Dut;
 #define CORE(x) rootp->i386_sys__DOT__u_top__DOT__##x
 #if defined(BUS_SX)
@@ -915,5 +918,8 @@ int main(int argc, char **argv) {
            " fpu-skipped=%" PRIu64 " hw-interrupts=%" PRIu64 " resets=%" PRIu64 " cycles=%" PRIu64 "\n",
            steps, fails, flag_resync, fpu_skips, hwints, resets, b.cycles);
     for (auto &kv : classes) printf("  class %-14s %" PRIu64 "\n", kv.first.c_str(), kv.second);
+#if VM_COVERAGE
+    { const char *cf = getenv("COV_FILE"); Verilated::threadContextp()->coveragep()->write(cf && *cf ? cf : "coverage.dat"); }
+#endif
     return fails ? 1 : 0;
 }

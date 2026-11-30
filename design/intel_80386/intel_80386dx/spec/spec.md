@@ -167,6 +167,8 @@ These behaviours are not stated, or are stated as undefined, in the PRM. Each wa
 | An invalid LOCK prefix raises #UD in preference to the 15-byte length #GP | 16- and 17-byte LOCK forms in 67 66 69, 67 66 81.7, 67 66 C7 |
 | LOCK is valid with opcode 82h (alias of 80h) | 82.x |
 | MOV r32, Sreg zero-extends the selector | 66 8C register forms (253 records) |
+| D1. IDIV r/m8 divides the dividend magnitude in eight shift-and-subtract steps whose partial remainder keeps only 8 bits (the bit shifted out is lost). #DE is raised when the dividend is 8000h or the 8-bit step quotient exceeds 7Fh (80h for a negative result); otherwise AL = ±quotient and AH = remainder with the dividend's sign. When the true quotient fits, this equals true division; when it does not, a step quotient of 80h can complete without #DE (AL = 80h) | F6.7 and 67 F6.7: all 173 records whose true quotient is out of range, 9 of them without #DE (e.g. F6.7 #469: AX = 648Ch, divisor B7h → AX = 0C80h); the same model also predicts all 173 IDIV r/m16 overflow records (all fault). The 16- and 32-bit forms keep true division: no capture separates the two there |
+| D2. AAM 0 sets SF, ZF and PF from AL >> 1 (as a byte) and clears OF, AF and CF before raising #DE | D4: all 12 `aam 0` records (PF = parity of AL[7:1]; SF = 0; ZF = 0, no sampled AL is 0 or 1) |
 
 ### 3.4 Assumption ledger
 

@@ -167,19 +167,21 @@ The first full replay passed 1,739,794 records. Each remaining class was traced 
 - **DAS** keeps the low-nibble borrow in CF.
 - **LOCK** is valid on 82h. An invalid LOCK raises #UD before the 15-byte #GP.
 
-## Waived records (8)
+## Waived records (9)
 
-`scripts/sst386_waivers.json` lists 8 records: taken `66 0F 8x` Jcc instructions whose target (1CF1h) lies inside the instruction itself. Each capture records **no change to any register or memory, EIP included**, although the test ends with an executed HLT, which always advances EIP. No execution of the instruction can produce that state, so these are treated as artifacts of the capture board's HLT injection on the re-fetched word. Each waiver is pinned by its upstream hash.
+`scripts/sst386_waivers.json` lists 9 records. One is the double-executed RET described below. The other 8 are taken `66 0F 8x` Jcc instructions whose target (1CF1h) lies inside the instruction itself. Each capture records **no change to any register or memory, EIP included**, although the test ends with an executed HLT, which always advances EIP. No execution of the instruction can produce that state, so these are treated as artifacts of the capture board's HLT injection on the re-fetched word. Each waiver is pinned by its upstream hash.
 
-## Open discrepancies (20)
+## Discrepancies resolved (2026-11-30)
 
-These records are not reproduced. The gate requires the failing set to equal `scripts/sst386_open.json` exactly.
+The 20 records that were open before this date are all accounted for. No record is open; `scripts/sst386_open.json` is empty, and the gate still fails on any unlisted failure.
 
-| Files | Records | Observation | Status |
+| Files | Records | Finding | Resolution |
 | --- | --- | --- | --- |
-| F6.7, 67 F6.7 | 9 | IDIV r/m8 with a true quotient below −128 sometimes completes with AL = 80h and AH = (dividend + 128×divisor) mod 256, without #DE. Example: AX = 648Ch, divisor B7h. Most other negative overflows fault. | Selection rule not derived; needs more samples or a microcode-level model |
-| D4 | 10 | AAM 0 raises #DE as expected, but SF/ZF/PF change to "PF only" or "none". The value does not follow from AL, AH or the prior flags. | Source unidentified |
-| C2 | 1 | RET imm16 (BC90h) with SS = FFFFh: the captured SP (D56Ah) differs from SP + 2 + imm (18D8h), with EIP equal to the popped word | Unexplained single record |
+| F6.7, 67 F6.7 | 9 | IDIV r/m8 runs eight shift-and-subtract steps on the magnitudes with an 8-bit partial remainder, so the bit shifted out is lost. Some out-of-range negative quotients therefore give a step quotient of 80h and complete with AL = 80h instead of #DE. The model reproduces all 173 overflow records in these files, the 164 faulting ones included, and predicts all 173 IDIV r/m16 overflow records | Implemented as measured (spec 3.3, D1); 5,000/5,000 records in the two files pass |
+| D4 | 10 | AAM 0 sets SF/ZF/PF from AL >> 1 and clears OF/AF/CF before #DE; all 12 `aam 0` records fit (PF = parity of AL[7:1]) | Implemented as measured (spec 3.3, D2); 5,000/5,000 records in D4 and D5 pass |
+| C2 | 1 | The return address on the stack is the RET's own address, so the 386EX ran the RET twice before the capture HLT. Every captured register matches two passes (SP 5C46h → 18D8h → D56Ah, EIP C7ACh) | Waived: the replay bench runs one instruction per record (waiver list) |
+
+Bochs, the lockstep oracle, raises #DE for every IDIV r/m8 overflow and leaves the flags alone on AAM 0. A program that reaches D1 or D2 would therefore mismatch in lockstep. None of the 17 scenarios does.
 
 ## Unvalidated paths
 

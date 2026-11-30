@@ -21,7 +21,7 @@ case $V in
 esac
 mkdir -p "$OUT"
 echo "=== Building $TOP trace bench in $OUT ==="
-verilator --cc --exe --build -O3 -j 0 -Wno-fatal -Wno-lint --public-flat-rw --top-module $TOP \
+verilator --cc --exe --build -O3 ${I386_VFLAGS:-} -j 0 -Wno-fatal -Wno-lint --public-flat-rw --top-module $TOP \
   -I"$DESIGN_DIR/src" -I"$X87" $(echo $DEF | sed 's/-D/+define+/') -Mdir "$OUT" -o tb_trace -CFLAGS "-O2 $DEF" \
   $SRC "$DESIGN_DIR/tb/i386_sys.sv" "$DESIGN_DIR/tb/tb_trace.cpp" > "$OUT/build.log" 2>&1 || { tail -40 "$OUT/build.log"; exit 1; }
 echo "=== Built $OUT/tb_trace ==="

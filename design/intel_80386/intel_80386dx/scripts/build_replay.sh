@@ -6,7 +6,7 @@ DESIGN_DIR=$(dirname "$SCRIPT_DIR")
 OUT=${I386_BUILD_DIR:-$DESIGN_DIR/work/verilator}
 mkdir -p "$OUT"
 echo "=== Building intel_80386_core replay bench in $OUT ==="
-verilator --cc --exe --build -O2 -j 0 -Wall -Wno-fatal --top-module intel_80386_core \
+verilator --cc --exe --build -O2 ${I386_VFLAGS:-} -j 0 -Wall -Wno-fatal --top-module intel_80386_core \
   -I"$DESIGN_DIR/src" -Mdir "$OUT" -o replay \
   "$DESIGN_DIR/src/intel_80386_pkg.sv" "$DESIGN_DIR/src/intel_80386_decode.sv" \
   "$DESIGN_DIR/src/intel_80386_divider.sv" "$DESIGN_DIR/src/intel_80386_core.sv" \

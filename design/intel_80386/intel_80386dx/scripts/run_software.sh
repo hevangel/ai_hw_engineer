@@ -13,17 +13,21 @@
 set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 DESIGN_DIR=$(dirname "$SCRIPT_DIR")
-OUT=$DESIGN_DIR/work/software
+OUT=${SW_OUT:-$DESIGN_DIR/work/software}
+IMG=$DESIGN_DIR/work/software
+# TRACE_ROOT: directory holding trace_<variant>/tb_trace (default work/);
+# COV_DIR: write each scenario's coverage (coverage build) to COV_DIR/<scenario>.dat.
+TRACE_ROOT=${TRACE_ROOT:-$DESIGN_DIR/work}
 mkdir -p "$OUT"
 LIST=${*:-dpmi-core-skip jemmdpmi-core-skip fpu-core-skip fpu-dx-skip fpu-sx-skip dos-dx dos-sx dos-core jemm-core-skip jemm-dx-skip jemm-sx-skip debug-core-skip debug-dx-skip debug-sx-skip mf-core-skip mf-dx-skip mf-sx-skip}
 for v in core dx sx; do
-  case " $LIST " in *-$v*) [ -x "$DESIGN_DIR/work/trace_$v/tb_trace" ] || sh "$SCRIPT_DIR/build_trace.sh" $v ;; esac
+  case " $LIST " in *-$v*) [ -x "$TRACE_ROOT/trace_$v/tb_trace" ] || I386_TRACE_BUILD_DIR=$TRACE_ROOT/trace_$v sh "$SCRIPT_DIR/build_trace.sh" $v ;; esac
 done
 JOBS=${JOBS:-1}
 run_one() {
   sc=$1
   disk=${sc%%-*}; rest=${sc#*-}; v=${rest%%-*}
-  img=$OUT/$disk.img
+  img=$IMG/$disk.img
   skip=
   case $sc in
     *-skip)
@@ -46,11 +50,11 @@ run_one() {
   # file on the floppy); they are traced for MAX_DPMI instructions.
   n=${MAX_STEPS:-400000000}
   case $disk in dpmi|jemmdpmi) n=${MAX_DPMI:-100000000} ;; esac
-  VARIANT=$v TRACE_SKIP=$skip sh "$SCRIPT_DIR/run_lockstep.sh" "$img" $n --max-report 40 $extra > "$OUT/$sc.log" 2>&1 || true
+  TB=$TRACE_ROOT/trace_$v/tb_trace COV_FILE=${COV_DIR:+$COV_DIR/$sc.dat} VARIANT=$v TRACE_SKIP=$skip sh "$SCRIPT_DIR/run_lockstep.sh" "$img" $n --max-report 40 $extra > "$OUT/$sc.log" 2>&1 || true
 }
 for sc in $LIST; do
   disk=${sc%%-*}
-  [ -f "$OUT/$disk.img" ] || sh "$DESIGN_DIR/sw/disks/build_disk.sh" "$disk" "$OUT/$disk.img" > /dev/null
+  [ -f "$IMG/$disk.img" ] || sh "$DESIGN_DIR/sw/disks/build_disk.sh" "$disk" "$IMG/$disk.img" > /dev/null
 done
 n=0
 for sc in $LIST; do

@@ -409,6 +409,20 @@ module intel_80386_core (
   end
 
   // ---------------------------------------------------------------- helpers
+  // IDIV r/m8 core loop as measured on the 386EX (spec 3.3, D1): eight
+  // shift-and-subtract steps on the dividend magnitude whose partial
+  // remainder is 8 bits wide (the bit shifted out is lost). Identical to
+  // true division whenever the quotient fits in 8 bits.
+  function automatic logic [15:0] idiv8_steps(input logic [15:0] a, input logic [7:0] b);
+    logic [7:0] r, q;
+    r = a[15:8]; q = a[7:0];
+    for (int i = 0; i < 8; i++) begin
+      r = {r[6:0], q[7]}; q = {q[6:0], 1'b0};
+      if (r >= b) begin r = r - b; q[0] = 1'b1; end
+    end
+    return {q, r};
+  endfunction
+
   function automatic logic [31:0] getr(input logic [2:0] n, input logic [1:0] size);
     case (size)
       2'd0: getr = n[2] ? {24'b0, gpr[{1'b0, n[1:0]}][15:8]} : {24'b0, gpr[n][7:0]};
@@ -576,6 +590,7 @@ module intel_80386_core (
   logic [7:0] xcount;
   logic [1:0] xop;
   logic xcont, xneg_a, xneg_b, xbig;
+  logic [7:0] xq8, xr8;
   logic [1:0] sz;
   logic [31:0] lhs, rhs, res, fl;
   integer lk;
@@ -1665,8 +1680,14 @@ module intel_80386_core (
 
             // AAM (D4), AAD (D5)
             9'b0_11010100: begin
-              if (imm1[7:0] == 8'b0) `C_FAULT(0)
-              else if (step == 5'd0) begin
+              if (imm1[7:0] == 8'b0) begin
+                // AAM 0 as measured (spec 3.3, D2): SF/ZF/PF from AL >> 1,
+                // OF/AF/CF cleared, then #DE.
+                xv = {25'b0, gpr[0][7:1]};
+                fl = intel_80386_pkg::result_flags(xv, 2'd0);
+                eflags <= fmerge(intel_80386_pkg::STATUS_FLAGS, fl);
+                `C_FAULT(0)
+              end else if (step == 5'd0) begin
                 div_dividend <= {56'b0, gpr[0][7:0]};
                 div_divisor <= {24'b0, imm1[7:0]};
                 div_start <= 1'b1;
@@ -1992,7 +2013,13 @@ module intel_80386_core (
                 xbig = 1'b0;
                 if (div_signed) begin
                   case (sz)
-                    2'd0: xbig = div_neg_q ? (xw > 64'h80) : (xw > 64'h7F);
+                    // IDIV r/m8 as measured (spec 3.3, D1): an 8-step
+                    // division whose partial remainder keeps 8 bits.
+                    2'd0: begin
+                      {xq8, xr8} = idiv8_steps(div_dividend[15:0], div_divisor[7:0]);
+                      xw = {56'b0, xq8};
+                      xbig = div_dividend[15] || (div_neg_q ? (xq8 > 8'h80) : (xq8 > 8'h7F));
+                    end
                     2'd1: xbig = div_neg_q ? (xw > 64'h8000) : (xw > 64'h7FFF);
                     default: xbig = div_neg_q ? (xw > 64'h8000_0000) : (xw > 64'h7FFF_FFFF);
                   endcase
@@ -2005,6 +2032,7 @@ module intel_80386_core (
                 end
                 xa = div_neg_q ? (32'd0 - xw[31:0]) : xw[31:0];
                 xb = div_neg_r ? (32'd0 - div_remainder) : div_remainder;
+                if (div_signed && sz == 2'd0) xb = div_neg_r ? (32'd0 - {24'b0, xr8}) : {24'b0, xr8};
                 if (xbig) `C_FAULT(0)
                 else begin
                   case (sz)
