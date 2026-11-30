@@ -1,5 +1,6 @@
 #!/bin/sh
-# Negative controls for the T4->T1 BIU transition (issue 320). Each mutant is
+# Negative controls for the T4->T1 BIU transition (issues 320, 322; the chain_*
+# mutants replay or mis-accept the EU lookahead request). Each mutant is
 # applied with sed to a private copy of the design tree and must be detected by
 # the BMC task or the native pin-level tests; the unmutated copy must pass.
 # Usage: run_mutations.sh [8086|8088|both] ; JOBS=8 sets the parallelism.
@@ -58,6 +59,11 @@ stale_fetch_ptr|both|s/assign next_fetch_ip = fetch_ip + .*/assign next_fetch_ip
 wrong_post_pop_count|both|/assign next_count/s/ + {[^}]*}//
 discard_reset|both|s/cycle_discard <= 1;/cycle_discard <= 0;/
 early_grant|both|s/!lock_i \&\& !lock_delayed \&\& !inhibit_i \&\& (request_hold/(request_hold/
+chain_replay_current|both|s/cycle_addr <= eu_next_addr_i/cycle_addr <= eu_addr_i/
+chain_replay_wdata|both|s/cycle_wdata <= eu_next_wdata_i;/cycle_wdata <= eu_wdata_i;/
+chain_no_valid|both|s/eu_fetch_i \&\& eu_next_valid_i;/eu_fetch_i;/
+chain_ignore_window|both|s/assign eu_next_accept_o = start_window \&\& eu_chain;/assign eu_next_accept_o = eu_chain;/
+chain_stale_intack|both|s/cycle_intack <= eu_next_intack_i;/cycle_intack <= eu_intack_i;/
 lane_swap|8086|s/queue\[tail\] <= cycle_be == 2 ? response_data\[15:8\] : response_data\[7:0\];/queue[tail] <= cycle_be == 2 ? response_data[7:0] : response_data[15:8];/
 lane_swap|8088|s/queue\[tail\] <= response_data\[7:0\];/queue[tail] <= response_data[15:8];/
 LIST

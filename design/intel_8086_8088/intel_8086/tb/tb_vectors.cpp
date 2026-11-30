@@ -32,7 +32,7 @@ public:
     uint8_t escaped_opcode=0;
     uint32_t escaped_address=0;
     void tick(bool stall=false) {
-        dut.clk=0; dut.bus_ready_i=!stall;
+        dut.clk=0; dut.bus_ready_i=!stall; dut.bus_next_accept_i=0;
         dut.eval();
         uint32_t address=dut.bus_addr_o;
         dut.bus_rdata_i=dut.bus_intack_o ? 0x20 : dut.bus_io_o ? 65535 : memory[address] | (uint16_t(memory[(address+1)&0xfffff])<<8);
