@@ -24,3 +24,26 @@ The independent model was translated from the downloaded SIMH 8008 implementatio
 Known shared-modeling deviations are documented in the spec (stack wrap depth, undefined INR/DCR M flag behavior in SIMH).
 
 The implementation models the programming interface and synchronous transactions. Original two-phase pins, multiplexed bus timing, analog READY behavior, and board-specific interrupt injection timing remain outside scope; see [the specification](../spec/spec.md).
+
+## Issue #318 P0: address ring (evidence)
+
+Tool versions for these runs (pip-installed, see `scripts/setup_tools.sh`): Verilator 5.48.0 (PyPI wheel), Yosys 0.71 (yowasp), SymbiYosys via yowasp, yosys-abc 1.01 (pyosys wheel), Z3 5.4.1. The numbers in the table above predate these runs and used a different image.
+
+| Check | Command | Result |
+|---|---|---|
+| Strict lint | `sh scripts/run_lint.sh` | Pass |
+| Directed, SCELBAL 200k | `sh scripts/run_sim.sh` | Pass, 200,000 instructions, ring model agrees with the SIMH-derived trace (call depth 5) |
+| Ring differential | same script, `tb_ring` | Pass: 52 programs, 481,578 instructions, PC, pointer, A..L, flags, all 8 address registers, output latch, HALT, final memory, 256/256 encodings, both outcomes of every conditional |
+| Old-RTL witness | same script, `tb/legacy` | Fails as required (first mismatch at a deep call sequence in program 0) |
+| Formal prove | `sby -f intel_8008.sby prove` | PASS (abc pdr, about 17 min) |
+| Formal cover | `sby -f intel_8008.sby cover` | PASS |
+| Synthesis | `sh scripts/run_synth.sh` | Pass |
+
+Before/after exact PC trace, program `nest8` (eight nested CALLs, then returns). PC after each retired instruction:
+
+- ring (this RTL and the manual-derived model): 0100 0200 0300 0400 0500 0600 0700 0800 0802 0703 0705 0603 0605 0503 0505 0403 0405 0303 0305 0203 0205 0103 0105 **0803** 0804 ...
+- legacy (separate PC plus eight slots): ... 0103 0105 **0003** 0005 0006
+
+The eighth CALL overwrites the register holding main's PC, so the final RET lands in the callee's code in the ring; the legacy model kept main's return one level too long.
+
+Not done in this slice (see issue checklist): native pin-level top and T-state ledger, strengthened formal properties and mutation controls, system regressions on the ring core. Open hardware-evidence items: the value left in a popped register, INR/DCR M and the other five undefined encodings, power-on state, and multi-byte interrupt jams. All agreement here is oracle agreement, not silicon evidence.

@@ -30,7 +30,11 @@ module intel_8008 (
                               MEM_R, MEM_W, IO_R, IO_W, HALTED} state_t;
     state_t state;
     logic [7:0] r [0:6]; // A B C D E H L
-    logic [13:0] stack [0:7];
+    // Eight 14-bit address registers form a ring. The program counter is the
+    // register the ring pointer selects, as in the Intel MCS-8 manual, so only
+    // seven return addresses survive nesting (an eighth call overwrites the
+    // oldest). `sp` is the ring pointer.
+    logic [13:0] ring [0:7];
     logic [2:0] sp;
     logic [13:0] pc;
     logic [7:0] op;
@@ -39,6 +43,7 @@ module intel_8008 (
     logic carry, zero, sign, parity;
     logic [13:0] effective_addr;
 
+    assign pc = ring[sp];
     assign effective_addr = {r[5][5:0], r[6]};
     assign pc_debug = pc;
     assign a_debug = r[0];
@@ -121,8 +126,7 @@ module intel_8008 (
     logic        r_we;
     logic [2:0]  r_waddr;
     logic [7:0]  r_wdata;
-    logic        stk_we;
-    logic [2:0]  stk_waddr;
+    logic        stk_we;       // push: return address, pop: PC+1, left in the departing register
     logic [13:0] stk_wdata;
 
     assign fetch_now = state == FETCH || (state == HALTED && interrupt_i);
@@ -148,7 +152,6 @@ module intel_8008 (
         r_waddr = 3'd0;
         r_wdata = 8'd0;
         stk_we = 1'b0;
-        stk_waddr = 3'd0;
         stk_wdata = 14'd0;
         if (ready) begin
             case (state)
@@ -205,7 +208,9 @@ module intel_8008 (
                         n_state = ADDR_LO;
                     end else if ((code & 8'hc7) == 8'h07) begin   // RET
                         n_sp = sp - 3'd1;
-                        n_pc = stack[sp - 3'd1];
+                        n_pc = ring[sp - 3'd1];
+                        stk_we = 1'b1;                        // left register keeps PC+1
+                        stk_wdata = pc_adv;
                         n_retire = 1'b1;
                         n_state = FETCH;
                     end else if ((code & 8'hc7) == 8'h03) begin   // RFc/RTc
@@ -215,13 +220,14 @@ module intel_8008 (
                         // so RTc decoded as a NOP.)
                         if (code[5] == flag_bit(code[4:3])) begin
                             n_sp = sp - 3'd1;
-                            n_pc = stack[sp - 3'd1];
+                            n_pc = ring[sp - 3'd1];
+                            stk_we = 1'b1;
+                            stk_wdata = pc_adv;
                         end
                         n_retire = 1'b1;
                         n_state = FETCH;
                     end else if ((code & 8'hc7) == 8'h05) begin   // RST
                         stk_we = 1'b1;
-                        stk_waddr = sp;
                         stk_wdata = pc_adv;
                         n_sp = sp + 3'd1;
                         n_pc = {8'd0, code[5:3], 3'b000};
@@ -294,8 +300,7 @@ module intel_8008 (
                         n_pc = {mem_data_i[5:0], addr_low};
                         if (op[1]) begin                          // CAL pushes
                             stk_we = 1'b1;
-                            stk_waddr = sp;
-                            stk_wdata = pc + 14'd1;
+                                stk_wdata = pc + 14'd1;
                             n_sp = sp + 3'd1;
                         end
                     end
@@ -343,7 +348,6 @@ module intel_8008 (
     always_ff @(posedge clk) begin : sequencer
         if (!rst_n) begin
             state <= FETCH;
-            pc <= 14'd0;
             sp <= 3'd0;
             op <= 8'd0;
             addr_low <= 8'd0;
@@ -354,11 +358,10 @@ module intel_8008 (
             parity <= 1'b0;
             retire <= 1'b0;
             for (int i = 0; i < 7; i++) r[i] <= 8'd0;
-            for (int i = 0; i < 8; i++) stack[i] <= 14'd0;
+            for (int i = 0; i < 8; i++) ring[i] <= 14'd0;
         end else if (ready) begin
             state <= n_state;
             retire <= n_retire;
-            pc <= n_pc;
             sp <= n_sp;
             op <= n_op;
             addr_low <= n_addr_low;
@@ -368,7 +371,16 @@ module intel_8008 (
             sign <= n_sign;
             parity <= n_parity;
             if (r_we) r[r_waddr] <= r_wdata;
-            if (stk_we) stack[stk_waddr] <= stk_wdata;
+            // A push stores the return address in the departing register and the
+            // target in the next one. A pop leaves the already incremented PC in
+            // the departing register (it is not cleared). Otherwise only the
+            // current PC register updates.
+            if (stk_we) begin
+                ring[sp] <= stk_wdata;
+                ring[n_sp] <= n_pc;
+            end else begin
+                ring[sp] <= n_pc;
+            end
         end else begin
             retire <= 1'b0;
         end
@@ -488,13 +500,13 @@ module intel_8008 (
                         if ((op & 8'hc7) == 8'h05) begin // RST
                             assert(pc == {8'd0, op[5:3], 3'b000});
                             assert(sp == f_sp + 3'd1);
-                            assert(stack[f_sp] == f_next);
+                            assert(ring[f_sp] == f_next);
                         end else if ((op & 8'hc7) == 8'h07) begin
                             // RET and its documented aliases pop unconditionally.
-                            assert(pc == stack[f_sp - 3'd1]);
+                            assert(pc == ring[f_sp - 3'd1]);
                             assert(sp == f_sp - 3'd1);
                         end else if (op[5] == flag_bit(op[4:3])) begin
-                            assert(pc == stack[f_sp - 3'd1]);
+                            assert(pc == ring[f_sp - 3'd1]);
                             assert(sp == f_sp - 3'd1);
                         end else begin
                             assert(pc == f_next);
@@ -507,7 +519,7 @@ module intel_8008 (
                                 assert(pc == f_target);
                                 if (op[1]) begin // CAL taken
                                     assert(sp == f_sp + 3'd1);
-                                    assert(stack[f_sp] == f_next + 14'd2);
+                                    assert(ring[f_sp] == f_next + 14'd2);
                                 end else begin
                                     assert(sp == f_sp);
                                 end
