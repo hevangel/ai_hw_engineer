@@ -29,7 +29,7 @@ for sby_file in $SBY_FILES; do
     sby_name=$(basename $sby_file .sby)
     echo "--- Running: $sby_name $TASK ---"
 
-    if sby -f -d $WORK_DIR/$sby_name $sby_file $TASK; then
+    if (cd "$(dirname "$sby_file")" && sby -f --prefix "$WORK_DIR/$sby_name" "$(basename "$sby_file")" $TASK); then
         echo "  PASS: $sby_name"
         PASS_COUNT=$((PASS_COUNT + 1))
     else

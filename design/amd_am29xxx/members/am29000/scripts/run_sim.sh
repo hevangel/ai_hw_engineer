@@ -1,47 +1,40 @@
-#!/bin/bash
-# Run simulation with xezim
-# Usage: ./run_sim.sh [test_name] [+seed=N]
+#!/bin/sh
+# Am29000 simulation gate:
+# 1. Multi-seed & multi-timing-profile Oracle lockstep replay
+# 2. Hardware bus channel, arbitration, LOCK, test/MSERR & BTC tests
+# 3. MMU/TLB, protection, alignment, timer, WAIT, INTR & WARN tests
+# 4. Real-software subroutine/trap-emulation benchmark + 1997 G11 boot ROM
+set -eu
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+DESIGN_DIR=$(dirname "$SCRIPT_DIR")
+REPO_ROOT=$(CDPATH= cd -- "$DESIGN_DIR/../../../.." && pwd)
+WORK_DIR="$DESIGN_DIR/work/sim"
+mkdir -p "$WORK_DIR"
 
-set -e
+python3 "$SCRIPT_DIR/generate_oracle.py" --check-table
+for seed in 29000 29001 29002; do
+  python3 "$SCRIPT_DIR/generate_oracle.py" --vectors --seed "0x$seed" --out "$WORK_DIR/vectors_${seed}.txt"
+done
+python3 "$SCRIPT_DIR/generate_oracle.py" --sw-vectors --out "$WORK_DIR/sw_vectors.txt"
 
-CHIP_NAME=$(basename $(dirname $(dirname $(realpath $0))))
-DESIGN_DIR=$(dirname $(dirname $(realpath $0)))
-UVM_HOME=${UVM_HOME:-$(realpath $DESIGN_DIR/../../libs/uvm/1800.2-2017)}
-WORK_DIR=$DESIGN_DIR/work/sim
+G11_IMG="${NANOCHESS_DISK_IMG:-$REPO_ROOT/work/am29xxx_refs/nanochess_am29000/disk.img}"
+G11_ARG=""
+if [ -f "$G11_IMG" ]; then
+  python3 "$SCRIPT_DIR/generate_oracle.py" --g11-vectors --g11-img "$G11_IMG" --out "$WORK_DIR/g11_vectors.txt"
+  G11_ARG="$WORK_DIR/g11_vectors.txt"
+else
+  echo "INFO: $G11_IMG not present; running self-contained SW benchmark and Stage 1-3 suites."
+fi
 
-# Default test
-TEST_NAME=${1:-base_test}
-shift 2>/dev/null || true
+verilator --cc --exe --build -Wall --top-module tb_top \
+  --Mdir "$WORK_DIR/obj" -CFLAGS '-std=c++17 -O2' \
+  "$DESIGN_DIR/src/amd_am29000_pkg.sv" \
+  "$DESIGN_DIR/src/amd_am29000_alu.sv" \
+  "$DESIGN_DIR/src/amd_am29000_mmu.sv" \
+  "$DESIGN_DIR/src/amd_am29000_btc.sv" \
+  "$DESIGN_DIR/src/amd_am29000.sv" \
+  "$DESIGN_DIR/tb/tb_top.sv" \
+  "$DESIGN_DIR/tb/tb_am29000_driver.cpp" > "$WORK_DIR/build.log" 2>&1
 
-# Create work directory
-mkdir -p $WORK_DIR
-
-echo "=== Running simulation: $CHIP_NAME / $TEST_NAME ==="
-echo "  Design dir: $DESIGN_DIR"
-echo "  UVM:        $UVM_HOME"
-
-# Collect source files
-SRC_FILES=$(find $DESIGN_DIR/src -name "*.sv" -o -name "*.v" | sort)
-TB_FILES=$(find $DESIGN_DIR/tb -name "*.sv" | sort)
-
-# Run xezim
-xezim --simulate \
-  -s tb_top \
-  -I $UVM_HOME/src \
-  -I $DESIGN_DIR/src \
-  -I $DESIGN_DIR/tb \
-  -D UVM_NO_DPI \
-  -D UVM_REPORT_DISABLE_FILE_LINE \
-  -D SIMULATION \
-  $UVM_HOME/src/uvm_pkg.sv \
-  $SRC_FILES \
-  $TB_FILES \
-  +UVM_TESTNAME=$TEST_NAME \
-  --fst $WORK_DIR/${TEST_NAME}.fst \
-  --max-time 1000000 \
-  -l $WORK_DIR/${TEST_NAME}.log \
-  "$@"
-
-echo "=== Simulation complete ==="
-echo "  Log:      $WORK_DIR/${TEST_NAME}.log"
-echo "  Waveform: $WORK_DIR/${TEST_NAME}.fst"
+"$WORK_DIR/obj/Vtb_top" "$WORK_DIR" "$G11_ARG" | tee "$WORK_DIR/run.log"
+grep -q "TEST PASSED" "$WORK_DIR/run.log"

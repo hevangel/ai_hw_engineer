@@ -1,83 +1,51 @@
-#!/bin/bash
-# Run synthesis with Yosys
-# Usage: ./run_synth.sh [target]
-# Targets: generic, ice40, ecp5, xilinx
-
-set -e
-
-CHIP_NAME=$(basename $(dirname $(dirname $(realpath $0))))
-DESIGN_DIR=$(dirname $(dirname $(realpath $0)))
-WORK_DIR=$DESIGN_DIR/work/synth
+#!/bin/sh
+# Am29000 Yosys synthesis script.
+# Explicit SV compile order (package -> submodules -> top) for Yosys 0.71 native SV frontend.
+set -eu
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+DESIGN_DIR=$(dirname "$SCRIPT_DIR")
+WORK_DIR="$DESIGN_DIR/work/synth"
+TOP_MODULE="amd_am29000"
 TARGET=${1:-generic}
 
-# Create work directory
-mkdir -p $WORK_DIR
+mkdir -p "$WORK_DIR"
+echo "=== Running synthesis: $TOP_MODULE (target: $TARGET) ==="
 
-echo "=== Running synthesis: $CHIP_NAME (target: $TARGET) ==="
-
-# Collect source files
-SRC_FILES=$(find $DESIGN_DIR/src -name "*.sv" -o -name "*.v" | sort)
-
-# Generate Yosys script
-SYNTH_SCRIPT=$WORK_DIR/synth_${TARGET}.ys
-
-cat > $SYNTH_SCRIPT << EOF
-# Auto-generated synthesis script for $CHIP_NAME
-# Target: $TARGET
-
-# Read design files
+SYNTH_SCRIPT="$WORK_DIR/synth_${TARGET}.ys"
+cat > "$SYNTH_SCRIPT" << EOF
+read_verilog -sv $DESIGN_DIR/src/amd_am29000_pkg.sv
+read_verilog -sv $DESIGN_DIR/src/amd_am29000_alu.sv
+read_verilog -sv $DESIGN_DIR/src/amd_am29000_mmu.sv
+read_verilog -sv $DESIGN_DIR/src/amd_am29000_btc.sv
+read_verilog -sv $DESIGN_DIR/src/amd_am29000.sv
+hierarchy -check -top $TOP_MODULE
 EOF
 
-for f in $SRC_FILES; do
-    echo "read_verilog -sv $f" >> $SYNTH_SCRIPT
-done
-
-cat >> $SYNTH_SCRIPT << EOF
-
-# Elaborate
-hierarchy -top ${CHIP_NAME} -check
-
-# Synthesize
-proc
-flatten
-opt -full
-fsm
-opt
-memory
-opt
-
-EOF
-
-case $TARGET in
-    generic)
-        cat >> $SYNTH_SCRIPT << EOF
-# Generic synthesis
-techmap
-opt_clean
+case "$TARGET" in
+  generic)
+    cat >> "$SYNTH_SCRIPT" << EOF
+synth -top $TOP_MODULE -noabc
+check -assert
 stat
-write_verilog -noattr $WORK_DIR/${CHIP_NAME}_synth.v
-write_json $WORK_DIR/${CHIP_NAME}_synth.json
+write_verilog -noattr $WORK_DIR/${TOP_MODULE}_synth.v
 EOF
-        ;;
-    ice40)
-        echo "synth_ice40 -top ${CHIP_NAME} -json $WORK_DIR/${CHIP_NAME}_ice40.json" >> $SYNTH_SCRIPT
-        ;;
-    ecp5)
-        echo "synth_ecp5 -top ${CHIP_NAME} -json $WORK_DIR/${CHIP_NAME}_ecp5.json" >> $SYNTH_SCRIPT
-        ;;
-    xilinx)
-        cat >> $SYNTH_SCRIPT << EOF
-synth_xilinx -top ${CHIP_NAME}
-write_edif $WORK_DIR/${CHIP_NAME}_xilinx.edif
-EOF
-        ;;
+    ;;
+  ice40)
+    echo "synth_ice40 -top $TOP_MODULE -json $WORK_DIR/${TOP_MODULE}_ice40.json" >> "$SYNTH_SCRIPT"
+    echo "check -assert" >> "$SYNTH_SCRIPT"
+    echo "stat" >> "$SYNTH_SCRIPT"
+    ;;
+  ecp5)
+    echo "synth_ecp5 -top $TOP_MODULE -json $WORK_DIR/${TOP_MODULE}_ecp5.json" >> "$SYNTH_SCRIPT"
+    echo "check -assert" >> "$SYNTH_SCRIPT"
+    echo "stat" >> "$SYNTH_SCRIPT"
+    ;;
+  *)
+    echo "ERROR: Unknown target '$TARGET'" >&2
+    exit 1
+    ;;
 esac
 
-echo "stat" >> $SYNTH_SCRIPT
-
-# Run Yosys
-yosys -s $SYNTH_SCRIPT -l $WORK_DIR/synth_${TARGET}.log
-
-echo "=== Synthesis complete ==="
-echo "  Log: $WORK_DIR/synth_${TARGET}.log"
-echo "  Script: $SYNTH_SCRIPT"
+yosys -s "$SYNTH_SCRIPT" -l "$WORK_DIR/synth_${TARGET}.log"
+grep -q "Printing statistics" "$WORK_DIR/synth_${TARGET}.log"
+tail -35 "$WORK_DIR/synth_${TARGET}.log"
