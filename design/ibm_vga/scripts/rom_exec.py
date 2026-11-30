@@ -353,7 +353,7 @@ def dac_from_script(path):
     G171 protocol of p.2-105: address, then R, G, B; auto-increment)."""
     dac = [(0, 0, 0)] * 256
     a, sub, hold, mask = 0, 0, [0, 0], 0
-    for ln in open(path):
+    for ln in Path(path).read_text(encoding='utf-8', errors='replace').splitlines(True):
         t = ln.split()
         if not t or t[0] != 'OW':
             continue
@@ -424,9 +424,12 @@ def expected_image(rom, name, dac, mask):
 
 
 def check(rom, base):
+    base = str(contained_path('.', base))
     name = os.path.basename(base)
     script = base + '.txt'
-    post = eval(open(script).readlines()[1][len('# POST '):])
+    script_lines = Path(script).read_text(
+        encoding='utf-8', errors='replace').splitlines(True)
+    post = ast.literal_eval(script_lines[1][len('# POST '):])
     fails = []
     if post['beeps']:
         fails.append('POST error beep(s) (DX, caller) = %s' % ['%04x@%04x' % b for b in post['beeps']])
@@ -443,7 +446,7 @@ def check(rom, base):
     import rom_io_audit as AU
     card = VM.VGA()
     used = set()
-    for ln in open(script):
+    for ln in script_lines:
         t = ln.split()
         if t and t[0] in ('OW', 'OR'):
             used.add(int(t[1], 16))

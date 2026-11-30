@@ -26,10 +26,14 @@ rests on the emulators' naming and on the ROM's own use of the adapter's
 46E8h/102h setup ports.
 """
 import hashlib
+import ipaddress
 import os
+import socket
 import sys
+import urllib.parse
 import urllib.request
 import zlib
+from pathlib import Path
 
 COMMIT_86BOX = '1ac40f28aa01d2aa159eee81a7bb3eae4b149e9a'
 URL = 'https://raw.githubusercontent.com/86Box/roms/%s/video/vga/ibm_vga.bin' % COMMIT_86BOX
@@ -45,25 +49,73 @@ OFFSET = 0x2000               # 86Box rom_init(..., 0xc0000, 0x8000, 0x7fff, 0x2
 SIGNON = b'8222554 (C)COPYRIGHT IBM Corp. 1984, 1986 10/27/86'
 TABLE, ENTRIES = 0x1342, 29
 
+# SSRF guard: downloads are pinned to this host, over https only.
+ALLOWED_HOST = 'raw.githubusercontent.com'
+
 
 def fail(msg):
     print('FAIL: ' + msg)
     sys.exit(1)
 
 
+def contained_path(base, rel):
+    """Join onto base and verify the result stays inside it.
+
+    Explicitly refuses any ".." segment, then verifies containment with
+    resolve().is_relative_to(). Returns a pathlib.Path or raises.
+    """
+    base = Path(base).resolve()
+    parts = [p for p in str(rel).replace('\\', '/').split('/')
+             if p and p != '.']
+    for part in parts:
+        if part == '..':
+            raise SystemExit('path segment refused: %r' % part)
+    full = base.joinpath(*parts).resolve()
+    if not full.is_relative_to(base):
+        raise SystemExit('refusing to write outside %s' % base)
+    return full
+
+
+def validated_url(url):
+    """Refuse anything but the pinned https host (SSRF guard)."""
+    sp = urllib.parse.urlsplit(url)
+    if sp.scheme != 'https' or sp.hostname != ALLOWED_HOST:
+        fail('downloads are restricted to https://%s' % ALLOWED_HOST)
+    for info in socket.getaddrinfo(sp.hostname, 443):
+        ip = ipaddress.ip_address(info[4][0])
+        if (ip.is_private or ip.is_loopback or ip.is_link_local
+                or ip.is_reserved or ip.is_multicast or not ip.is_global):
+            fail('%s resolves to a non-public address' % sp.hostname)
+    return url
+
+
+def fetch(url):
+    """Download with redirects refused (DNS/IP already validated)."""
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, hdrs, newurl):
+            return None
+
+    opener = urllib.request.build_opener(NoRedirect)
+    request = urllib.request.Request(
+        url, headers={'User-Agent': 'ibm_vga-rom-fetch/1.0'})
+    with opener.open(request, timeout=60) as r:
+        return r.read()
+
+
 def main():
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    work = sys.argv[1] if len(sys.argv) > 1 else os.path.join(root, 'work')
-    fw = os.path.join(work, 'firmware')
-    os.makedirs(fw, exist_ok=True)
-    src = os.path.join(fw, 'ibm_vga.bin')
-    if not os.path.exists(src):
+    root = Path(__file__).resolve().parent.parent
+    if len(sys.argv) > 1:
+        work = Path(os.path.abspath(sys.argv[1]))
+    else:
+        work = root / 'work'
+    fw = contained_path(work, 'firmware')
+    fw.mkdir(parents=True, exist_ok=True)
+    src = contained_path(fw, 'ibm_vga.bin')
+    if not src.exists():
         print('downloading ' + URL)
-        with urllib.request.urlopen(URL, timeout=60) as r:
-            data = r.read()
-        with open(src, 'wb') as f:
-            f.write(data)
-    d = open(src, 'rb').read()
+        src.write_bytes(fetch(validated_url(URL)))
+    d = src.read_bytes()
     if len(d) != SIZE:
         fail('size %d, expected %d' % (len(d), SIZE))
     h = (hashlib.sha256(d).hexdigest(), hashlib.sha1(d).hexdigest(), zlib.crc32(d))
@@ -94,14 +146,14 @@ def main():
         if e[0] not in (40, 80) or e[1] not in (0x00, 0x18, 0x1D):
             fail('VIDEO_PARMS entry %02X columns/rows %d/%d' % (n, e[0], e[1]))
     print('VIDEO_PARMS at %04Xh: %d entries of 64 bytes' % (TABLE, ENTRIES))
-    with open(os.path.join(fw, 'vga_rom.bin'), 'wb') as f:
-        f.write(win)
-    hexf = os.path.join(fw, 'vga_rom.hex')
-    with open(hexf, 'w') as f:
-        f.write('// IBM PS/2 Display Adapter BIOS, C0000h-C7FFFh CPU order; do not commit\n')
-        for i in range(0, SIZE, 16):
-            f.write(' '.join('%02x' % b for b in win[i:i + 16]) + '\n')
-    print('wrote ' + hexf)
+    binp = contained_path(fw, 'vga_rom.bin')
+    binp.write_bytes(win)
+    hexf = contained_path(fw, 'vga_rom.hex')
+    lines = ['// IBM PS/2 Display Adapter BIOS, C0000h-C7FFFh CPU order; do not commit\n']
+    for i in range(0, SIZE, 16):
+        lines.append(' '.join('%02x' % b for b in win[i:i + 16]) + '\n')
+    hexf.write_text(''.join(lines))
+    print('wrote ' + str(hexf))
     print('PASS: ROM verified')
 
 
