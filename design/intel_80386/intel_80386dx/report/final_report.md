@@ -8,7 +8,7 @@ Date: 2026-11-30 (M1: 2026-11-27; M1–M8: 2026-11-29). Canonical issue: [hevang
 | --- | --- |
 | Lint (`verilator --lint-only -Wall`) | pass for the core, `intel_80386dx` and `intel_80386sx` |
 | Physical-capture replay (SingleStepTests/80386 `459d49fb`, `v1_ex_real_mode`, 941 files) | **1,758,671 pass, 20 fail** (all 20 listed open), 8 waived, 1 upstream-revoked |
-| Original software in lockstep with a Bochs 386 trace | **536.4M instructions, 0 mismatches** over 17 scenarios: BIOS and FreeDOS boot; HIMEMX + JEMM386 (protected mode, paging, V86); CWSDPMI + NASM (32-bit protected mode, task switches); FPUTEST, FPUENV + Lua on a concurrent 80387 through the native protocol; MFTEST (#MF, against Bochs at CPU level 4); DRTEST, PMDBG, V86DBG and DEBUG.COM (breakpoints and single step in real mode, ring 0, ring 3 and V86) |
+| Original software in lockstep with a Bochs 386 trace | **537.7M instructions, 0 mismatches** over 17 scenarios: BIOS and FreeDOS boot; HIMEMX + JEMM386 (protected mode, paging, V86); CWSDPMI + NASM (32-bit protected mode, task switches); FPUTEST, FPUENV + Lua on a concurrent 80387 through the native protocol (an 80387SX at the pins on the 386SX); MFTEST (#MF, against Bochs at CPU level 4); DRTEST, PMDBG, V86DBG, PMPATHS and DEBUG.COM (breakpoints and single step in real mode, ring 0, ring 3 and V86; call gates, conforming and expand-down segments, 286 TSS, task gate, double fault) |
 | Same software at the pins through the 386DX and 386SX bus units, with the prefetch queue | Every scenario on both chips except the DPMI runs: 0 mismatches and 0 read-integrity errors over 720.8M bus cycles, with random wait states, 235.5M BS16# cycles and 107.9M NA#-pipelined cycles (48.5M of them across transactions) |
 | Directed LOADALL bench (`scripts/run_loadall.sh`) | 100/100 checks (real and protected-mode tables) |
 | x87 regressions after the shared-controller fixes | 80387 host differential 92,028/92,028 and 864,590 directed checks (gate seed; 920,028 and 2,300,028 on the long seeds); 8087 246,729 and 80287 246,934 checks pass |
@@ -74,20 +74,20 @@ Results of `JOBS=3 sh scripts/run_software.sh` with the final RTL (`work/softwar
 | `jemmdpmi-core-skip` | JEMM386 + CWSDPMI through VCPI, NASM | core | 99,999,999 (cap) | **0** | 508 | 572 #GP, 329 #PF | 1 | — |
 | `fpu-core-skip` | FPUTEST, FPUENV (FSTENV/FSAVE images in all four formats), Lua 5.4 (DJGPP) under CWSDPMI, to shutdown | core + 80387 | 54,087,556 | **0** | 359 | 76,861 ESC/WAIT, 14 #NM, 158 #PF | 5 | — |
 | `fpu-dx-skip` | same | 386DX pins + 80387 | 54,087,556 | **0** | 359 | same | 5 | 172,622,168 (138,409,338; 11,971,793, 11,935,122) |
-| `fpu-sx-skip` | same (15 MB machine, from instruction 15M) | 386SX pins + 80387 | 63,887,552 | **0** | 433 | same | 5 | 208,595,485 (—; 45,675,779, 14,931,540) |
-| `debug-core-skip` | DRTEST (real mode), PMDBG (ring 0), V86DBG (ring 3 and V86), DEBUG.COM `T 6` and `G` | core | 4,133,417 | **0** | 34 | 31 #DB, 2 #GP (DR access at CPL 3/V86), 17 ESC/WAIT | 0 | — |
-| `debug-dx-skip` | same | 386DX pins | 4,133,417 | **0** | 34 | same | 0 | 11,794,205 (8,601,862; 740,043, 735,316) |
-| `debug-sx-skip` | same (from instruction 10M) | 386SX pins | 14,133,417 | **0** | 113 | 45 #DB, 2 #GP | 0 | 44,223,014 (—; 9,471,585, 3,097,291) |
+| `fpu-sx-skip` | same (15 MB machine, from instruction 15M) | 386SX pins + 80387SX | 63,887,552 | **0** | 433 | same | 5 | 208,595,270 (—; 45,628,678, 14,932,099) |
+| `debug-core-skip` | DRTEST (real mode), PMDBG (ring 0), V86DBG (ring 3 and V86), PMPATHS (call gates, conforming code, expand-down limits, 286 TSS and task gate, double fault), DEBUG.COM `T 6` and `G` | core | 4,557,777 | **0** | 39 | 31 #DB, 3 #GP, 17 ESC/WAIT | 0 | — |
+| `debug-dx-skip` | same | 386DX pins | 4,557,777 | **0** | 39 | same | 0 | 13,009,068 (9,464,201; 817,591, 812,468) |
+| `debug-sx-skip` | same (from instruction 15M) | 386SX pins + 80387SX | 14,557,777 | **0** | 118 | 45 #DB, 3 #GP | 0 | 45,547,895 (—; 9,756,278, 3,191,000) |
 | `mf-core-skip` | MFTEST: unmasked x87 exceptions with CR0.NE = 1 and ERROR# wired; Bochs at CPU level 4 | core + 80387 | 2,150,960 | **0** | 21 | 3 #MF, 43 ESC/WAIT | 0 | — |
 | `mf-dx-skip` | same | 386DX pins + 80387 | 2,150,960 | **0** | 21 | same | 0 | 6,304,836 (4,656,665; 410,686, 408,829) |
-| `mf-sx-skip` | same | 386SX pins + 80387 | 2,150,960 | **0** | 21 | same | 0 | 6,744,378 (—; 1,458,390, 480,738) |
+| `mf-sx-skip` | same | 386SX pins + 80387SX | 2,150,960 | **0** | 21 | same | 0 | 6,744,336 (—; 1,458,351, 480,775) |
 
 **Totals:**
 
-- **Instructions:** 536,435,560 compared, 0 mismatches.
-- **Bus cycles:** 720,824,492 at the pins:
-  - 235,524,024 BS16# cycles on the DX;
-  - 107,858,550 NA#-pipelined cycles, 48,531,675 of them pipelined across transactions (a prefetch address issued in T2 of the previous transaction's last cycle).
+- **Instructions:** 537,708,640 compared, 0 mismatches.
+- **Bus cycles:** 723,363,979 at the pins:
+  - 236,386,363 BS16# cycles on the DX;
+  - 108,173,651 NA#-pipelined cycles, 48,703,132 of them pipelined across transactions (a prefetch address issued in T2 of the previous transaction's last cycle).
 - **Read integrity:** the pin-level bench checks every core read against the memory model; there were 0 errors in all 11 pin-level runs.
 - **Undefined-flag resyncs:** `jemmdpmi-core-skip` had 329 steps where only architecturally undefined flags differed; these were resynchronised.
 - **Transcendental tolerance class:** 11 steps per FPU run (FPUTEST), at most 2,463 ULP from Bochs.
