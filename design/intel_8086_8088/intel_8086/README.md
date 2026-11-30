@@ -42,6 +42,10 @@ flow on October 18, 2026; see the
 [verification report](report/final_report.md#current-historical-software-rerun).
 
 
+## Back-to-back bus cycles (issue 320)
+
+The BIU selects the next transfer at T4 as well as from IDLE, so continuous no-wait CODE fetch starts a new T1 every four clocks (was five) in both modes. The EU request completing at T4 is never re-accepted; EU-to-EU transfers keep one IDLE clock. Evidence: pin-level spacing checker in the native tests, formal ownership/scoreboard properties and covers, a randomized requester sweep (`scripts/run_biu_tb.sh`), mutation controls (`scripts/run_mutations.sh`, report in `intel_8086/report/mutation_report.md`) and a BIU-level benchmark (`intel_8086/report/biu_benchmark.md`). All are in `scripts/run_all.sh`. This is a bus-bubble fix, not a cycle-accurate CPU and not an overall 25 percent speedup. UVM (xezim) steps were not run in the sandbox. See the spec section "Back-to-back bus cycles" and the verification report for limits.
+
 ## Roadmap ownership
 
 Chip member: [ai_engineer#270](https://github.com/hevangel/ai_engineer/issues/270); canonical parent [#22](https://github.com/hevangel/ai_engineer/issues/22). Multiple models of the same chip use this one member issue.

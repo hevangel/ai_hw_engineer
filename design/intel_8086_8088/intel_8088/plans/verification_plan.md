@@ -23,3 +23,13 @@
 ## Exit criteria
 
 All gates green in the tool image in one `scripts/run_all.sh` pass; the report records exact commands, evidence, accepted counts, exclusions and every qualification in the assumption ledger.
+
+## T4->T1 back-to-back verification (issue 320)
+
+- Formal (`formal/intel_8088_biu.sby`, bmc/prove/cover): request-ownership (no EU transfer completing at T4 is followed by another EU cycle), `fetch_ip == head_ip + count` and tail/head/count queue scoreboard, legal-IDLE (no bubble when a CODE fill is eligible), grant only at an idle/T4 boundary and never when locked/inhibited or between the bytes of a word, plus covers for CODE->CODE, CODE->data, data->CODE, simultaneous pop/fill then next cycle, full->resume, wait->next, discard->new fetch, INTA, and arbitration at the T4 boundary.
+- `scripts/run_biu_tb.sh 8088 [seeds]`: BIU-level controllable requester (`intel_8086/tb/tb_biu.cpp`) with a pin-only scoreboard: spacing, one bus cycle per accepted request in order, lanes and data, side-effecting I/O reads, CODE pointer across redirects, HOLD. Seed sweeps run in parallel (`JOBS`).
+- `scripts/run_mutations.sh`: seven sed mutants (old unconditional IDLE, naive T4 replay, stale fetch pointer, wrong post-pop count, discard reset, early grant, lane swap) on temp copies; each must be killed by BMC, the native tests or the sweep. Result: `report/mutation_report.md`.
+- `intel_8086/scripts/run_benchmark.sh`: before/after table (`intel_8086/report/biu_benchmark.md`) from BIU-level request profiles, not instruction-accurate programs.
+- Limits: the UVM package (`intel_8086_uvm_pkg.sv`) checks the EU boundary and gained a completed-request check; it was not run (no xezim) and could not be syntax-checked (libs/uvm submodule absent). HALT, LOCK and RQ/GT sweeps rely on the existing native tests and formal; the random sweep covers HOLD only.
+- Native BIU consumers under `system/`: only `system/ibm_ps2_model30/src/ibm_ps2_model30.sv` (line 125, `intel_8086_chip`, max mode). `system/ibm_pc/src/ibm_pc.sv` and `system/ibm_pc_xt_5160/src/ibm_pc_xt_5160.sv` instantiate the `intel_8086` EU with their own adapter, and the 80286 AT does not use these BIUs. No 8088 system consumer exists.
+- Sandbox regression status (issue 320): lint, formal, BIU sweep, mutations, vectors, native, software and synthesis passed for this chip; UVM was not run (no xezim). The PS/2 Model 30 system simulator segfaults at startup on the base commit too (traced-build lz4 shim in this sandbox), so system software tests were not usable as a gate; PS/2 bus formal passed.

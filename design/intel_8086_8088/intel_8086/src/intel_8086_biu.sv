@@ -74,6 +74,18 @@ module intel_8086_biu (
   logic request_hold, request_grant, release_request;
   logic halt_announced, halt_indicate;
   integer index;
+  // Next-transfer selection shared by IDLE and T4 (direct T4->T1). At T4 the
+  // request the EU presents belongs to the cycle that is completing when that
+  // cycle was an EU transfer (eu_ready_o), so only a background CODE fill may
+  // follow it. After a CODE cycle any EU data request is a distinct pending one.
+  logic start_window, eu_data_ok;
+  logic [2:0] next_count;
+  logic [15:0] next_fetch_ip;
+  assign start_window = (phase == IDLE || phase == T4) && owned && !flush_i &&
+      ((!request_hold && !request_grant) || lock_i || lock_delayed || inhibit_i);
+  assign eu_data_ok = phase == IDLE || cycle_prefetch;
+  assign next_count = count + {1'b0, (prefetch_finish ? prefetch_bytes : 2'b0)} - {2'b0, queue_pop};
+  assign next_fetch_ip = fetch_ip + {14'b0, (prefetch_finish ? prefetch_bytes : 2'b0)};
   function automatic logic [2:0] advance(input logic [2:0] pointer, input logic [1:0] amount);
     logic [3:0] sum;
     begin
@@ -226,32 +238,7 @@ module intel_8086_biu (
           count <= count + {1'b0, (prefetch_finish ? prefetch_bytes : 2'b0)} - {2'b0, queue_pop};
       end
       case (phase)
-        IDLE:
-        if(owned && ((!request_hold && !request_grant) || lock_i || lock_delayed || inhibit_i) && !flush_i) begin
-          if (eu_req_i && !eu_fetch_i) begin
-            cycle_addr <= eu_addr_i | {19'b0, eu_be_i == 2};
-            cycle_be <= eu_be_i;
-            cycle_segment <= eu_segment_i;
-            cycle_wdata <= eu_wdata_i;
-            cycle_write <= eu_write_i;
-            cycle_io <= eu_io_i;
-            cycle_intack <= eu_intack_i;
-            cycle_prefetch <= 0;
-            phase <= T1;
-          end else if (count <= 4 && !halted_i && !suspend_i && !inhibit_i) begin
-            cycle_addr <= physical(queue_cs, fetch_ip);
-            cycle_be <= fetch_ip[0] ? 2'b10 : 2'b11;
-            cycle_segment <= 2;
-            cycle_wdata <= 0;
-            cycle_write <= 0;
-            cycle_io <= 0;
-            cycle_intack <= 0;
-            cycle_prefetch <= 1;
-            prefetch_bytes <= fetch_ip[0] ? 1 : 2;
-            cycle_discard <= 0;
-            phase <= T1;
-          end
-        end
+        IDLE: ;
         T1: phase <= T2;
         T2: begin
           sampled_ready <= ready_i;
@@ -271,6 +258,32 @@ module intel_8086_biu (
         T4: phase <= IDLE;
         default: phase <= IDLE;
       endcase
+      // Same selection from IDLE and from T4 (overrides the T4 default above).
+      if (start_window) begin
+          if (eu_req_i && !eu_fetch_i && eu_data_ok) begin
+            cycle_addr <= eu_addr_i | {19'b0, eu_be_i == 2};
+            cycle_be <= eu_be_i;
+            cycle_segment <= eu_segment_i;
+            cycle_wdata <= eu_wdata_i;
+            cycle_write <= eu_write_i;
+            cycle_io <= eu_io_i;
+            cycle_intack <= eu_intack_i;
+            cycle_prefetch <= 0;
+            phase <= T1;
+          end else if (next_count <= 4 && !halted_i && !suspend_i && !inhibit_i) begin
+            cycle_addr <= physical(queue_cs, next_fetch_ip);
+            cycle_be <= next_fetch_ip[0] ? 2'b10 : 2'b11;
+            cycle_segment <= 2;
+            cycle_wdata <= 0;
+            cycle_write <= 0;
+            cycle_io <= 0;
+            cycle_intack <= 0;
+            cycle_prefetch <= 1;
+            prefetch_bytes <= next_fetch_ip[0] ? 1 : 2;
+            cycle_discard <= 0;
+            phase <= T1;
+          end
+        end
     end
   end
 `ifdef FORMAL
@@ -278,9 +291,18 @@ module intel_8086_biu (
   // Independent monitor: any redirect abandons the active prefetch until it
   // finishes, even if several redirects occur while READY is held low.
   logic [1:0] redirects_during_fetch;
+  // T4->T1 verification state (independent of the selection logic).
+  // Independently written post-completion occupancy for the legal-IDLE property.
+  logic [3:0] expected_count;
+  assign expected_count = {1'b0, count} + {2'b0, (prefetch_finish ? prefetch_bytes : 2'b0)} - {3'b0, queue_pop};
+  logic had_wait = 0;
+  always_ff @(posedge clk) begin
+    if (phase == TW) had_wait <= 1;
+    else if (phase == T1) had_wait <= 0;
+  end
   always_ff @(posedge clk) begin
     past_valid <= 1;
-    if (!rst_n || phase == IDLE) redirects_during_fetch <= 0;
+    if (!rst_n || phase == IDLE || phase == T4) redirects_during_fetch <= 0;
     else if (cycle_prefetch && flush_i && redirects_during_fetch != 2)
       redirects_during_fetch <= redirects_during_fetch + 2'd1;
     if (!past_valid) assume (!rst_n);
@@ -298,6 +320,27 @@ module intel_8086_biu (
       if (eu_ready_o && eu_fetch_i) assert (count != 0 && !flush_i);
       if (redirects_during_fetch != 0) assert (!prefetch_finish);
       assert (!(grant_pulse[0] && grant_pulse[1]));
+      // T4->T1 contract. Request ownership: the EU transfer that completed at
+      // T4 is never re-accepted, only a background CODE fill may follow it.
+      if ($past(phase == T4 && !cycle_prefetch) && phase == T1) assert (cycle_prefetch);
+      if ($past(eu_ready_o && !eu_fetch_i)) assert (!(eu_ready_o && !eu_fetch_i));
+      // Queue scoreboard: the next fetch pointer and the tail always equal the
+      // consumed pointer advanced by the occupancy (no loss, duplicate or skip).
+      assert (fetch_ip == 16'(head_ip + {13'b0, count}));
+      assert ({1'b0, tail} % 6 == ({1'b0, head} + {1'b0, count}) % 6);
+      // Legal IDLE: with a CODE fill eligible and no competing event the bus
+      // must not bubble after T4 (eligibility restated from pins and counters).
+      if ($past(phase == T4 && owned && !flush_i && !request_hold && !request_grant &&
+                !halted_i && !suspend_i && !inhibit_i && !(eu_req_i && !eu_fetch_i) &&
+                expected_count <= 4 && rst_n))
+        assert (phase == T1);
+      // Arbitration is granted only at an idle/T4 boundary and never while the
+      // bus is locked or inhibited, nor between the bytes of an 8088 word.
+      if (held && !$past(held)) begin
+        assert ($past(phase == IDLE || phase == T4));
+        assert (!$past(lock_i || lock_delayed || inhibit_i));
+
+      end
       // HALT status/ALE is a single-clock indication with no bus strobes.
       if ($past(status_o == 3'b011)) assert (status_o != 3'b011);
       if (status_o == 3'b011) assert (phase == IDLE && rd_n_o && wr_n_o && den_n_o && inta_n_o);
@@ -313,6 +356,17 @@ module intel_8086_biu (
     cover (past_valid && grant_pulse[1]);
     cover (past_valid && flush_i && cycle_prefetch && phase == T3);
     cover (past_valid && redirects_during_fetch == 2 && phase == T4 && !flush_i);
+    cover (past_valid && $past(phase == T4 && cycle_prefetch) && phase == T1 && cycle_prefetch);
+    cover (past_valid && $past(phase == T4 && cycle_prefetch) && phase == T1 && !cycle_prefetch);
+    cover (past_valid && $past(phase == T4 && !cycle_prefetch) && phase == T1 && cycle_prefetch);
+    cover (past_valid && $past(phase == T4 && queue_pop && prefetch_finish) && phase == T1);
+    cover (past_valid && $past(phase == IDLE && count > 4) && phase == T1);
+    cover (past_valid && $past(phase == T4) && phase == T1 && had_wait);
+    cover (past_valid && $past(phase == T4 && cycle_discard) && phase == T1 && cycle_prefetch && !cycle_discard);
+    cover (past_valid && phase == T1 && cycle_intack);
+    cover (past_valid && $past(phase == T4) && phase == T1 && cycle_intack);
+    cover (past_valid && held && !$past(held) && $past(phase == T4));
+    cover (past_valid && $past(phase == T4 && cycle_prefetch && count == 0) && phase == T1);
   end
 `endif
 endmodule

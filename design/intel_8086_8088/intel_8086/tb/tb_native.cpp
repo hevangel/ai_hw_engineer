@@ -28,6 +28,10 @@ public:
     unsigned qs_seen=0;
     unsigned halt_indications=0;
     bool halt_previous=false;
+    // Pin-only bus-cycle start monitor (ALE in minimum mode, passive->active
+    // S2:S0 in maximum mode). It never looks at the DUT phase.
+    bool start_prev_passive=true;
+    std::vector<std::pair<uint64_t,uint8_t>> cycle_starts;
     uint32_t address=0;
     uint8_t lanes=0,status=7,external_rqgt=3;
     bool min_mode=true,random_wait=true;
@@ -93,6 +97,11 @@ public:
             require(bool(dut.ale_o)==(min_mode && dut.control_oe_o && (phase==1 || halt_pulse)),"ALE timing/mode");
             if(!min_mode) require(dut.wr_n_o && dut.den_n_o && dut.inta_n_o,"minimum controls active in maximum mode");
         }
+        if(!dut.reset_i){
+            const bool active=dut.control_oe_o && dut.status_o!=7 && dut.status_o!=3;
+            if(active && (min_mode ? bool(dut.ale_o) : start_prev_passive))cycle_starts.emplace_back(cycles,dut.status_o);
+            start_prev_passive=!active;
+        }
         const auto write_data=dut.ad_o;
         auto *root=dut.rootp;
         if(root->intel_8086_chip__DOT__req && root->intel_8086_chip__DOT__fetching && root->intel_8086_chip__DOT__core_ready){
@@ -129,7 +138,7 @@ public:
         vector_mode=false;vector_instruction_done=false;fixture_code.clear();
         record_cycles=false;bus_log.clear();bus_lock_n.clear();halt_indications=0;halt_previous=false;
         external_rqgt=3;dut.intr_i=0;dut.nmi_i=0;dut.hold_i=0;dut.test_n_i=0;
-        dut.min_mode_i=min_mode;dut.reset_i=1;tick();tick();dut.reset_i=0;
+        dut.min_mode_i=min_mode;dut.reset_i=1;tick();tick();dut.reset_i=0;cycle_starts.clear();start_prev_passive=true;
     }
     Registers read(){
         Registers r{};for(unsigned i=0;i<8;++i)r[i]=(dut.regs_o[i/2]>>(16*(i%2)))&65535;
@@ -453,6 +462,29 @@ static void native_tests(Bench &b){
         require(b.dut.halted_o && b.halt_indications==2,
             "HALT indications after bus return="+std::to_string(b.halt_indications));
         ++cases;
+    }
+    // Independent T1 spacing monitor: no READY waits, a busy WAIT keeps the EU
+    // from consuming, so every CODE fetch until the queue fills is eligible.
+    // Spacing is measured only on bus pins (cycle starts), never on DUT phase.
+    {
+        const char *spacing_env=std::getenv("I8086_EXPECT_T1_SPACING");
+        const unsigned expected=spacing_env ? unsigned(std::atoi(spacing_env)):4;
+        for(bool mode:{true,false}){
+            b.min_mode=mode;b.random_wait=false;
+            b.boot({0x9b,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90});
+            b.dut.test_n_i=1;b.cycle_starts.clear();
+            for(unsigned i=0;i<120;++i)b.tick();
+            std::vector<uint64_t> code;
+            for(auto [c,st]:b.cycle_starts){if(st==4)code.push_back(c);}
+            require(code.size()>=3,"T1 spacing monitor saw too few CODE fetches");
+            std::cout<<"T1 spacing 8086 "<<(mode ? "min":"max")<<":";
+            for(size_t i=1;i<code.size();++i){
+                std::cout<<' '<<code[i]-code[i-1];
+                require(code[i]-code[i-1]==expected,"continuous CODE fetch T1 spacing "+std::to_string(code[i]-code[i-1])+" expected "+std::to_string(expected));
+            }
+            std::cout<<" (clocks, expected "<<expected<<")\n";
+            b.dut.test_n_i=0;b.random_wait=true;++cases;
+        }
     }
     std::cout<<"PASS: "<<cases<<" native minimum/maximum-mode bus, prefetch, arbitration and reset scenarios\n";
 }

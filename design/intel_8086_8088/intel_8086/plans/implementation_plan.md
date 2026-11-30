@@ -9,3 +9,7 @@ The specification and this plan were established before RTL. Keep the product co
 5. Audit the manufacturer datasheet and external source against an explicit encoding/requirements ledger. Run strict lint, formal BMC/prove/cover, UVM, all independent corpora, directed controls, real software and synthesis on the final revision. Update the chip/index documentation and PR for human review.
 
 The requested full-chip completion continues the existing feature branch and PR, without a system or board build. Any unmet documented requirement remains a gap; finite test agreement must not be presented as a mathematical guarantee of every state or original transistor timing. Final completion evidence is in the [report](../report/final_report.md).
+
+## Back-to-back BIU transition (issue 320, done)
+
+Step: select the next transfer at T4 as well as IDLE with ownership tracking, then verify with the pin-level spacing checker, formal ownership/scoreboard properties, the BIU requester sweep and mutation controls (all wired into `scripts/run_all.sh`). Follow-ups, not part of this issue: EU next-operand lookahead for EU-to-EU back-to-back, queue-resume timing (A8), a physical bus-trace temporal differential target, the full 8088 3,007,000-vector corpus and UVM execution under xezim.
