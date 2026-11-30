@@ -120,6 +120,8 @@ Sorted by first-introduced year; within a year, entries are grouped by company a
 | 1987 (Publication # 09418 Rev B, November 1987) | AMD Am29C327 | CMOS double-precision floating-point processor: IEEE SP/DP (gradual underflow/TRP/SU/SAT), DEC F/D/G, IBM SP/DP, 32/64-bit integer, 8×65-bit RF, 3-input `(P*Q)+T` ALU, 8 bus modes with dual-edge RT/ST, 1/2-stage pipelined MAC, FSEL, master/slave checking; 50k ALU diff + 17,314 half-cycle lockstep, formal BMC/induction/cover, Yosys synthesis | [amd_am29c327](amd_am29xxx/members/am29c327/) |
 | 1988 (Publication # 09288 Rev C, January 1988) | AMD Am29C332 | CMOS 32-bit non-cascadable ALU: pin- and function-compatible low-power CMOS counterpart of the Am29332; shares `am29332` RTL and verification suite | [amd_am29c332](amd_am29xxx/members/am29c332/) |
 | 1987 (Publication # 08786 Rev B, December 1987) | AMD Am29C334 | CMOS 64 × 18 four-port dual-access register file: Non-Pipelined (`PIPE=1`) Am29334 mode plus Pipelined (`PIPE=0`) CLKA/CLKB edge-clocked mode with per-byte forwarding comparators over LVT RAM; 38,719-case lockstep, formal BMC/induction/cover, Yosys synthesis | [amd_am29c334](amd_am29xxx/members/am29c334/) |
+| 1987* (*Am29000 User's Manual* © 1987; Data Sheet Rev. C Amendment 0, November 1989) | AMD Am29000 | 32-bit three-bus Streamlined Instruction Processor (29K RISC): four-stage pipeline, 192×32 banked GPR file, 64-entry 2-way MMU/TLB, 512-byte BTC, simple/pipelined/burst channels, `BREQ_n`/`BGRT_n`/`BINV_n`/`LOCK_n`, coprocessor port, programmable timer, interrupts/traps/`WARN_n`, `CNTL` debug/test & `MSERR_n`; four-stage oracle/nanochess/1997 G11 boot ROM simulation, formal BMC/induction/cover, Yosys synthesis | [amd_am29000](amd_am29xxx/members/am29000/) |
+| 1986* (preliminary, September 1986) | AMD Am29434 | ECL 64 × 18 four-port dual-access register file; same documented function as the Am29334, shares its RTL and suite | [amd_am29434](amd_am29xxx/members/am29434/) |
 | 1987 (announced 2 April 1987) | IBM PS/2 Display Adapter (ISA VGA) | ISA VGA card: VGA gate-array function (CRTC, sequencer, graphics and attribute controllers), 256 KB in four maps, 256 x 18-bit video DAC, 46E8h/POS 102h enable, BIOS ROM 10/27/86 at C0000h; matches an independent technical-reference model on directed, random and all 28 BIOS mode-table entries (22 against IBM's timing figures), and on the ROM's own POST and INT 10h mode 3/12h/13h executed in Unicorn, pixel for pixel; formal, mutation, synthesis | [ibm_vga](ibm_vga/) |
 | 1988 | Intel 80386SX | Planned profile: the shared 386 core behind a 16-bit data bus and 24-bit address; SX bus unit not built | [intel_80386sx](intel_80386/intel_80386sx/) |
 | 1990 | Ricoh 5A22 (S-CPU) | SNES CPU: 65C816 core with 6/8/12-clock memory cycles, DRAM refresh, 8-channel DMA/HDMA, H/V IRQ/NMI, multiplier/divider, auto-joypad; Peter Lemon CPU, bank and HDMA test ROMs | [ricoh_5a22](ricoh_5a22/) |
@@ -168,10 +170,15 @@ The Am29331 entry uses **1985*** for the advanced-information datasheet in the
 with the final production datasheet dated December 1987 (Issue 05729E/0) in the
 [1988 Am29C300/29300 Data Book](https://bitsavers.trailing-edge.com/components/amd/bitslice/1988_AMD_32-Bit_Microprogrammable_Products_Am29C300_29300_Data_Book.pdf).
 No exact first-shipment month is asserted; the Am29331A speed grade is a later
-ordering option.
+ordering option. The Am29000 entry uses **1987*** from the copyright of the
+*Am29000 Streamlined Instruction Processor User's Manual* (© 1987 Advanced Micro
+Devices), paired with Publication # 09075 Rev. C Amendment 0 (November 1989) in
+the 1990 *AMD 29K Family Data Book* as the primary datasheet contract; no exact
+first-shipment month is asserted.
 
 | Year | Chip | Summary | Link |
 | --- | --- | --- | --- |
+| 1987* (*Am29000 User's Manual* © 1987; Data Sheet Rev. C, Nov 1989) | AMD Am29000 | 32-bit three-bus 29K RISC processor: 4-stage pipeline, 192 GPRs, 64-entry TLB, 512B BTC, channel protocols, timer/traps/interrupts/`WARN_n`; 4-stage oracle + `nanochess/Am29000` + 1997 G11 boot ROM simulation PASS, SBY formal PASS, Yosys synthesis clean | [amd_am29000](amd_am29xxx/members/am29000/) |
 | 1989 (Publication # 09114 Rev. C Amendment /0, October 1989) | AMD Am29027 | Floating-point accelerator for the 29K buses: 57 arithmetic/logic instructions over IEEE SP/DP, DEC D/G and IBM H/D plus 32/64-bit integers, input sign-change blocks and output sign block, on-chip constants, flow-through and 4-stage pipelined timing, save state, master/slave compare; exact-rational ALU differential 250k+ randomized-sign cases clean (600k+ total), 2740-case bus lockstep TEST PASSED | [amd_am29027](amd_am29xxx/members/am29027/) |
 
 The remaining 29K RISC, Am29300/Am29C300 and Am295xx devices

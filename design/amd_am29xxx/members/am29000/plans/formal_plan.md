@@ -26,21 +26,22 @@ Properties that must always hold:
 
 | ID | Property | Module | Priority |
 |----|----------|--------|----------|
-| S1 | No data corruption | datapath | P1 |
-| S2 | Mutex on shared resource | arbiter | P1 |
-| S3 | Valid/ready protocol | interface | P1 |
-| S4 | FIFO never overflow | fifo | P1 |
-| S5 | FSM no illegal state | controller | P2 |
+| S1 | Reset pin defaults (`CPS`, `CFG`, `CHC.CV`, bus/arb outputs inactive) | `amd_am29000` | P1 |
+| S2 | Shared `A[31:0]` & channel mutex (`!((dreq\|pda) && (ireq\|pia))`, `dreq\|pda`, `ireq\|pia` mutex) | `amd_am29000` | P1 |
+| S3 | `TEST_n=0` forces `bus_oe_o`/`d_oe_o`/`stat_oe_o=0` while `MSERR_n` compare remains active | `amd_am29000` | P1 |
+| S4 | `ipb_cnt_q <= 3'd4` FIFO capacity bound | `amd_am29000` | P1 |
+| S5 | `BGRT_n=0` enforces inactive request/OE pins; `LOCK_n=0` blocks `0->1` `bgrt_q` transition | `amd_am29000` | P1 |
+| S6 | `WARN_n` latched falling edge transitions deterministically to `0x0000_0010` (`STAT_TRAP`, `CPS=0x0173`) | `amd_am29000` | P1 |
 
 ### Liveness Properties (cover)
 
-Properties that must be reachable:
+Properties verified reachable from reset:
 
 | ID | Property | Module | Priority |
 |----|----------|--------|----------|
-| L1 | Can complete a transaction | top | P1 |
-| L2 | Can fill FIFO | fifo | P2 |
-| L3 | All FSM states reachable | controller | P2 |
+| L1 | `stat_q == STAT_EXEC` & `stat_q == STAT_TRAP` reachable | `amd_am29000` | P1 |
+| L2 | Instruction (`!ireq_n_o`, `!ibreq_n_o`), data (`!dreq_n_o`), and bus grant (`!bgrt_n_o`) reachable | `amd_am29000` | P1 |
+| L3 | Full 4-entry IPB (`ipb_cnt_q == 3'd4`) reachable | `amd_am29000` | P2 |
 
 ### Assumptions (assume)
 
@@ -48,32 +49,25 @@ Constraints on the environment:
 
 | ID | Assumption | Rationale |
 |----|------------|-----------|
-| A1 | Reset active for first N cycles | Standard reset protocol |
-| A2 | Valid input encoding | Interface spec |
-| A3 | No simultaneous conflicting ops | Protocol constraint |
+| A1 | Reset asserted on initial cycle (`!formal_past_valid -> !rst_n`) | Standard synchronous reset assumption |
 
 ## Proof Strategy
 
-| Property Set | Engine | Mode | Depth |
-|--------------|--------|------|-------|
-| Protocol | smtbmc z3 | bmc | 50 |
-| Protocol | abc pdr | prove | — |
-| Data integrity | smtbmc z3 | bmc | 30 |
-| Reachability | smtbmc z3 | cover | 20 |
-| FSM properties | abc pdr | prove | — |
+| Task | Engine | Mode | Depth |
+|------|--------|------|-------|
+| `bmc` | `smtbmc yices` | `bmc` | `10` |
+| `prove` | `smtbmc yices` | `prove` (k-induction) | `2` |
+| `cover` | `smtbmc yices` | `cover` | `13` |
 
 ## File Organization
 
 ```
 formal/
-├── <chip>_props.sv       — All SVA properties
-├── <chip>_bind.sv        — Bind statements (optional)
-├── <chip>_bmc.sby        — BMC configuration
-├── <chip>_prove.sby      — Proof configuration
-└── <chip>_cover.sby      — Cover configuration
+├── amd_am29000_props.sv  — Included in amd_am29000.sv under `ifdef FORMAL
+└── amd_am29000.sby       — Multi-task SBY config (bmc, prove, cover)
 ```
 
-## .sby Template
+## .sby Configuration
 
 ```ini
 [tasks]
@@ -83,38 +77,30 @@ cover
 
 [options]
 bmc: mode bmc
-bmc: depth 50
 prove: mode prove
 cover: mode cover
-cover: depth 30
+bmc: depth 10
+prove: depth 2
+cover: depth 13
 
 [engines]
-bmc: smtbmc z3
-prove: abc pdr
-cover: smtbmc z3
-
-[script]
-read -formal <chip>.sv
-read -formal <chip>_props.sv
-prep -top <chip>
-
-[files]
-../src/<chip>.sv
-<chip>_props.sv
+bmc: smtbmc yices
+prove: smtbmc yices
+cover: smtbmc yices
 ```
 
 ## Success Criteria
 
-- All BMC proofs pass to specified depth
-- All unbounded proofs (pdr) pass
-- All cover points reachable
-- No vacuous proofs (cover mode confirms reachability)
+- All BMC proofs pass to specified depth (`10`)
+- All unbounded k-induction proofs pass (`depth 2`)
+- All 7 cover points reachable (`depth 13`)
+- No vacuous proofs (`cover` confirms reachability)
 - Clean with no timeout or unknown results
 
 ## Review Checklist
 
-- [ ] All specified properties captured
-- [ ] Assumptions are justified and minimal
-- [ ] No over-constraining (cover mode passes)
-- [ ] Proofs are non-vacuous
-- [ ] Results documented in report
+- [x] All specified properties captured
+- [x] Assumptions are justified and minimal
+- [x] No over-constraining (`cover` mode passes all 7 targets)
+- [x] Proofs are non-vacuous
+- [x] Results documented in `report/final_report.md`

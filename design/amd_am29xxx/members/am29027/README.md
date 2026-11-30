@@ -52,11 +52,12 @@ rounding controls per format family).
   output checks, 0 failures (`report/final_report.md` records the four
   fixes that closed the last corner).
 - Lint clean (`verilator --lint-only -Wall`).
-- Formal/synthesis: the sv2v-converted design no longer trips Yosys's
-  constant-function check (zero-argument helpers refactored to
-  pure-argument form), but the Yosys frontend/`proc` passes still
-  exceed the container's practical time budget — documented runtime
-  limit, not a proof failure.
+- Formal/synthesis: the full Yosys chain on the sv2v-converted design
+  completes with 0 errors (~7.4 h wall in-container, proc-dominated,
+  ~19.8 GB peak) after two frontend fixes (pure-argument helper
+  functions; packed multidimensional pipe/RF arrays); logic mapping
+  (abc) and the bmc itself remain unrun — documented runtime limits,
+  not proof failures.
 
 See `report/final_report.md` for the full evidence, assumption ledger
 and reproductions; `spec/spec.md` for the derived contract.
@@ -65,8 +66,8 @@ and reproductions; `spec/spec.md` for the derived contract.
 
 - `spec/spec.md` — derived specification (datasheet contract + model).
 - `src/`, `tb/` — RTL and testbenches.
-- `formal/` — SBY tasks (bmc/cover; blocked on Yosys runtime, see the
-  verification status above).
+- `formal/` — SBY tasks (bmc/cover; the Yosys elaboration completes,
+  the bmc itself remains unrun, see the verification status above).
 - `scripts/` — oracle, vector generators, verification entry points.
 - `references/` — datasheet provenance (SHA256; rendered pages in the
   ignored `work/am29xxx_refs/`).
