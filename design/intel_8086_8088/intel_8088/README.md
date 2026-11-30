@@ -23,6 +23,10 @@ sh design/intel_8086_8088/intel_8088/scripts/run_all.sh
 
 The first run downloads pinned, integrity-checked references (physical-8088 vectors and DEBUG.COM) to ignored `work/`. The report distinguishes documented behavior, finite verification evidence and timing/electrical limits; it does not claim exhaustive silicon equivalence.
 
+## Back-to-back bus cycles (issue 320)
+
+The BIU selects the next transfer at T4 as well as from IDLE, so continuous no-wait CODE fetch starts a new T1 every four clocks (was five) in both modes. The EU request completing at T4 is never re-accepted; EU-to-EU transfers keep one IDLE clock. Evidence: pin-level spacing checker in the native tests, formal ownership/scoreboard properties and covers, a randomized requester sweep (`scripts/run_biu_tb.sh`), mutation controls (`scripts/run_mutations.sh`, report in `intel_8086/report/mutation_report.md`) and a BIU-level benchmark (`intel_8086/report/biu_benchmark.md`). All are in `scripts/run_all.sh`. This is a bus-bubble fix, not a cycle-accurate CPU and not an overall 25 percent speedup. UVM (xezim) steps were not run in the sandbox. See the spec section "Back-to-back bus cycles" and the verification report for limits.
+
 ## Roadmap ownership
 
 Chip member: [ai_engineer#271](https://github.com/hevangel/ai_engineer/issues/271); the family grouping lives in the [family README](../README.md). Multiple models of the same chip use this one member issue; the AMD 8088 alternative is tracked separately as [ai_engineer#220](https://github.com/hevangel/ai_engineer/issues/220).

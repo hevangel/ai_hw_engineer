@@ -26,3 +26,7 @@ One canonical member folder `design/intel_8086_8088/intel_8088` for the Intel 80
 ## Verification gates
 
 See [verification_plan.md](verification_plan.md). The member is done when lint, formal (with non-vacuity covers), UVM simulation, both original-software regressions, directed native bus tests, the physical-vector regression in both bus modes with oracle negative controls and synthesis have run green in the tool image, and the report distinguishes documented behavior, finite evidence and explicit limits.
+
+## Back-to-back BIU transition (issue 320, done)
+
+Step: select the next transfer at T4 as well as IDLE with ownership tracking, then verify with the pin-level spacing checker, formal ownership/scoreboard properties, the BIU requester sweep and mutation controls (all wired into `scripts/run_all.sh`). Follow-ups, not part of this issue: EU next-operand lookahead for EU-to-EU back-to-back, queue-resume timing (A8), a physical bus-trace temporal differential target, the full 8088 3,007,000-vector corpus and UVM execution under xezim.
