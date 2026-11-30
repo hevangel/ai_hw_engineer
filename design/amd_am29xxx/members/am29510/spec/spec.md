@@ -1,13 +1,6 @@
 # Am29510 digital specification
 
-Primary functional contract: the **LMA1010/2010 datasheet** (Logic
-Devices Incorporated; SHA256 in `../references/README.md` — listed by
-its manufacturer as replacing the Fairchild TMC2210, Cypress CY7C510,
-IDT 7210L, and AMD Am29510) supplies the detailed contract (Table 1
-preload truth table, input/output format tables, block diagram, pin
-descriptions). The AMD 1986 *Am29500 Family Handbook* Am29510/L510
-one-page PRELIMINARY chapter (page 131, Order # 03563C) is the bipolar
-provenance and agrees on every documented point. No reset pin.
+Primary functional contract: AMD **Am29510/L510** datasheet (**Publication # 03563B**, *1985 Bipolar Microprocessor Logic and Interface Data Book*, pp. 7-26..7-32), cross-checked against second-source pin/function equivalents TRW **TMC2010/TDC1010** (`TMC2010_198403.pdf`) and IDT **IDT7210L**, plus the AMD 1986 *Am29500 Family Handbook* p. 131 (`03563C`). All primary sources agree on every documented point. No reset pin.
 
 A high-speed 16 × 16-bit multiplier/accumulator (MAC): X and Y input
 registers, a control register (TC, RND, ACC, SUB/ADD), a 32-bit
@@ -35,7 +28,11 @@ LSP) with LOAD/ADD/SUBTRACT/PRELOAD functions, and three bidirectional
   - PREL=0, ACC=0: **Load** — the (rounded) product is written into
     the accumulator.
   - PREL=0, ACC=1, SUB/ADD=0: **Add** — accumulator + product.
-  - PREL=0, ACC=1, SUB/ADD=1: **Subtract** — accumulator − product.
+  - PREL=0, ACC=1, SUB/ADD=1: **Subtract** — **product − accumulator**
+    ("When High, the accumulator contents are subtracted from the
+    multiplier product and the result written back into the
+    accumulator", `03563B` pp. 7-28/7-29; confirmed in `TMC2010` p. 2-3
+    and `IDT7210L` p. 2).
   - PREL=1: **Preload** — the data on the P ports is loaded into the
     accumulator (per section, gated by the respective LEx/OEx pin
     HIGH; see Table 1).

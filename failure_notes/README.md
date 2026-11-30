@@ -26,6 +26,11 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-11-29 - Am29510 SUB/ADD subtracted product from accumulator](2026-11-29-am29510-subtract-direction.md)
+  Cross-check against AMD Publication # 03563B (plus TDC1010/TMC2010 and
+  IDT7210L) caught that `SUB/ADD=1` computes `product − accumulator`,
+  not `accumulator − product`; the earlier `am29510` suite copied `am29509`
+  across spec, RTL, formal properties, and symmetric `--check-table` checks.
 - [2026-11-22 - 80286 protected-mode fault rules and CPL found by review](2026-11-22-intel80286-review-284-fault-rules.md)
   Issue #284: #DF through an interrupt gate shut down, CPL came from the CS
   selector so most real-mode loaders could not enter protected mode, and five
