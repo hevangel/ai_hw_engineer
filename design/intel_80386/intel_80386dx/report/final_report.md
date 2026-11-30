@@ -192,13 +192,29 @@ The physical captures contain no records for these paths. They are checked only 
   - 0F20–23 MOV CR/DR;
   - every protected-mode, paging, V86 and task-switch path.
 
-  Paths no traced program reached have no check at all. Examples: call gates with parameter copy, 286 TSS layouts, conforming code segments, expand-down segments, and the double-fault and shutdown paths.
+  The paths no earlier program reached now have directed checks. PMPATHS.COM, in lockstep with Bochs on the core, DX and SX, covers:
+  - call gates with parameter copy (386 gate, 2 dwords; 286 gate, 3 words);
+  - conforming code segments;
+  - expand-down data and stack segments (#GP and #SS);
+  - 286 TSS task switches, including a task gate;
+  - the double fault.
+
+  `tb/tb_loadall.cpp` covers the shutdown path (A21). What remains unreached is waived (W1).
 - **No check:**
   - LOADALL 0F07 against a physical part or emulator (A17; directed bench only);
   - LOCK on register forms (A10);
   - the reset state (A6; see the reset-state list in the software gate).
 
 Coverage of the protected-mode paths by the traced software has not been measured instruction by instruction. A coverage count per sequencer step is a planned addition to the bench.
+
+## Waivers
+
+These waivers were granted by the project owner on 2026-11-30. They are not evidence: each one records what stays unverified and why work on #116 goes ahead without it.
+
+| ID | Waived | Scope and reason |
+| --- | --- | --- |
+| W1 | Protected-mode paths not reached by any traced program or directed test | Item 4 of the 2026-11-30 remaining-work list. The directed tests above close the listed examples. What remains is any path no run reaches, for example: #TS from malformed TSSs; call gates whose parameter copy faults; LDT-based gates; NMI wake-up from shutdown; the pin-level form of the shutdown cycle. No instruction-level coverage measurement exists to enumerate them. Such paths are checked only if software reaches them under the trace oracle |
+| W2 | Physical timing | Item 11. No clock-for-clock comparison with a physical 386: T-state counts, the CLK2 phase, idle states between cycles, HOLD/HLDA arbitration, data cycles pipelined across transactions, and the 387 READYO#/STEN timing (P3, P5). The model is checked functionally at its pins only |
 
 ## Formal
 

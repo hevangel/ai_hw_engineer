@@ -147,8 +147,11 @@ module intel_80386dx_bus (
               a_o <= 30'd1; be_n <= 4'b1110; mio_o <= 1'b0; dc_o <= 1'b0; wr_o <= 1'b0;
               lock_n <= 1'b0; cur_mask <= 4'b0001;
             end else if (special_i) begin
-              a_o <= 30'd0; be_n <= 4'b1011; mio_o <= 1'b1; dc_o <= 1'b0; wr_o <= 1'b1;
-              cur_mask <= 4'b0100;
+              // Halt (byte address 2, BE2#) or shutdown (byte address 0,
+              // BE0#) special cycle.
+              a_o <= 30'd0; mio_o <= 1'b1; dc_o <= 1'b0; wr_o <= 1'b1;
+              be_n <= addr_i[1] ? 4'b1011 : 4'b1110;
+              cur_mask <= addr_i[1] ? 4'b0100 : 4'b0001;
             end else begin
               a_o <= addr_i[31:2]; be_n <= ~mask0; cur_mask <= mask0;
               mio_o <= !io_i; dc_o <= !fetch_i; wr_o <= we_i;

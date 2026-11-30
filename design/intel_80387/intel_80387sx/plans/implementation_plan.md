@@ -1,5 +1,8 @@
 # Implementation plan: 387SX profile
 
-1. Source the 387SX data sheet 240225-002 and record its bus-cycle definitions and pinout.
-2. Build the 16-bit coprocessor-bus unit on top of the shared controller (`VARIANT = 2`), as for the 387DX in M3/M4 of [the 387 plan](../../intel_80387dx/plans/implementation_plan.md).
-3. Integrate it with the 386SX bus unit and the PS/2 Model 35 SX system.
+| Step | Scope | Status |
+| --- | --- | --- |
+| 1 | Bus-cycle definitions and pinout of the 387SX (data sheet 240225-002) | Partly: the select and port decode follow the 386SX coprocessor interface (spec); READYO# timing and STEN not sourced (P5) |
+| 2 | 16-bit coprocessor-bus unit around the shared 80387 interface (`intel_80387_cpi`, controller `VARIANT = 2`) | Done: `src/intel_80387sx.sv` |
+| 3 | Integration with the 386SX: the 386SX lockstep system (`design/intel_80386/intel_80386dx/tb/i386_sys.sv`, BUS_SX) decodes the coprocessor at the SX pins through this module | Done; FPU, #MF and debug scenarios at the SX pins |
+| 4 | PS/2 Model 35 SX system integration | Open |

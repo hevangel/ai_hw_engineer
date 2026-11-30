@@ -94,7 +94,8 @@ module intel_80387sx (
           cur_on <= 1'b1; cur_t2 <= 1'b1; cur_sel <= nxt_sel; cur_wr <= nxt_wr; cur_cmd <= nxt_cmd;
           nxt_on <= 1'b0;
         end else if (!ads_n) begin
-          cur_on <= 1'b1; cur_t2 <= 1'b0; cur_sel <= sel; cur_wr <= w_r; cur_cmd <= !cmd0_n;
+          // Address issued in the last T2 (NA#): the cycle starts in T2.
+          cur_on <= 1'b1; cur_t2 <= 1'b1; cur_sel <= sel; cur_wr <= w_r; cur_cmd <= !cmd0_n;
         end else cur_on <= 1'b0;
       end else if (cur_on) begin
         cur_t2 <= 1'b1;

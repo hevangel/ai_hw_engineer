@@ -120,11 +120,15 @@ module intel_80386sx_bus (
               w_addr <= 23'd2; a_o <= 23'd2; ble_n <= 1'b0; bhe_n <= 1'b1; lo_en <= 1'b1; hi_en <= 1'b0;
               mio_o <= 1'b0; dc_o <= 1'b0; wr_o <= 1'b0; lock_n <= 1'b0; total <= 3'd1;
             end else if (special_i) begin
-              w_addr <= 23'd1; a_o <= 23'd1; ble_n <= 1'b0; bhe_n <= 1'b1; lo_en <= 1'b1; hi_en <= 1'b0;
+              // Halt (byte address 2) or shutdown (byte address 0).
+              w_addr <= {22'd0, addr_i[1]}; a_o <= {22'd0, addr_i[1]};
+              ble_n <= 1'b0; bhe_n <= 1'b1; lo_en <= 1'b1; hi_en <= 1'b0;
               mio_o <= 1'b1; dc_o <= 1'b0; wr_o <= 1'b1; total <= 3'd1;
             end else begin
-              w_addr <= addr_i[23:1];
-              a_o <= addr_i[23:1];
+              // Coprocessor cycles (I/O at 800000F8h-800000FFh) drive A23
+              // high: the 80387SX is selected at 8000F8h (NPS2 = A23).
+              w_addr <= {addr_i[23] | (io_i & addr_i[31]), addr_i[22:1]};
+              a_o <= {addr_i[23] | (io_i & addr_i[31]), addr_i[22:1]};
               total <= size_i;
               wbuf <= wdata_i;
               mio_o <= !io_i; dc_o <= !fetch_i; wr_o <= we_i;
