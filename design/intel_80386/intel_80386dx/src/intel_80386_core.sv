@@ -1000,8 +1000,13 @@ module intel_80386_core (
         // or a contributory or page fault during a page-fault delivery,
         // becomes #DF(0); any exception during #DF delivery shuts down.
         S_FAULT: begin
-          if (dlv_active && dlv_class == 2'd3) state <= S_SHUTDOWN;
-          else begin
+          if (dlv_active && dlv_class == 2'd3) begin
+            // Shutdown special cycle (byte address 0, datasheet 231630
+            // table 5-2), then the shutdown state.
+            mem_addr <= 32'd0; mem_size <= 3'd1; mem_we <= 1'b1; mem_io <= 1'b1;
+            mem_fetch <= 1'b0; mem_split <= 1'b0; mem_part <= 1'b0; mem_special <= 1'b1;
+            mem_wdata <= 32'b0; ret_state <= S_SHUTDOWN; ret_step <= 6'd0; state <= S_MEM;
+          end else begin
             if (dlv_active && ((dlv_class == 2'd1 && exc_class(fault_vec) == 2'd1) ||
                                (dlv_class == 2'd2 && exc_class(fault_vec) != 2'd0))) begin
               int_vec <= 8'd8; int_err <= 16'b0; int_has_err <= 1'b1; dlv_class <= 2'd3;

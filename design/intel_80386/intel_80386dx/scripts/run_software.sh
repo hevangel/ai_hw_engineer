@@ -62,5 +62,5 @@ done
 wait
 : > "$OUT/results.txt"
 for sc in $LIST; do
-  { echo "$sc:"; grep -a "SUMMARY\|PAGING\|BUS\|READS\|class\|shutdown port\|EVENTS\|FPU transc" "$OUT/$sc.log"; } | tee -a "$OUT/results.txt"
+  { echo "$sc:"; grep -a "SUMMARY\|PAGING\|NPX\|BUS\|READS\|class\|shutdown port\|EVENTS\|FPU transc" "$OUT/$sc.log"; } | tee -a "$OUT/results.txt"
 done

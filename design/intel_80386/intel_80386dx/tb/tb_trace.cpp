@@ -27,7 +27,13 @@
 #include "Vi386_sys___024root.h"
 typedef Vi386_sys Dut;
 #define CORE(x) rootp->i386_sys__DOT__u_top__DOT__##x
-#define FPU(x) rootp->i386_sys__DOT__u_npx__DOT__u_fpu__DOT__##x
+#if defined(BUS_SX)
+// The 80387SX profile wraps the shared 387 interface (u_cpi).
+#define FPUF(x) i386_sys__DOT__u_npx__DOT__u_cpi__DOT__u_fpu__DOT__##x
+#else
+#define FPUF(x) i386_sys__DOT__u_npx__DOT__u_fpu__DOT__##x
+#endif
+#define FPU(x) rootp->FPUF(x)
 #if defined(BUS_DX) || defined(BUS_SX)
 #define CPU(x) rootp->i386_sys__DOT__u_top__DOT__u_core__DOT__##x
 #if defined(BUS_DX)
@@ -288,7 +294,8 @@ public:
     bool txn_on = false;
     uint32_t io_img = 0, io_base = 0;
     uint64_t bus_cycles = 0, bs16_cycles = 0, piped_cycles = 0, xpiped_cycles = 0;
-    struct PinCyc { uint32_t addr = 0, be = 0, wait = 0; bool io = false, wr = false, inta = false, special = false, bs16 = false; };
+    struct PinCyc { uint32_t addr = 0, be = 0, wait = 0; bool io = false, wr = false, inta = false, special = false, bs16 = false, npx = false; };
+    uint64_t npx_cycles = 0;
     PinCyc cur, nxt;
     bool nxt_on = false;
     unsigned rnd() { lfsr = (lfsr >> 1) ^ (-(lfsr & 1u) & 0xB400u); return lfsr; }
@@ -304,14 +311,18 @@ public:
             t_rd = !dut.CORE(we) && !dut.CORE(io) && !dut.CORE(inta) && !dut.CORE(special);
             if (dut.CORE(io) && npx_port(dut.CORE(addr))) {
                 // Coprocessor cycle: the 80387 answers it, not the trace.
-#if defined(BUS_DX)
+#if defined(BUS_SX)
+                // The 80387SX decodes it on the bus and drives READYO#.
+#elif defined(BUS_DX)
                 uint32_t pa = dut.CORE(addr) & ~3u;
 #else
                 uint32_t pa = dut.CORE(addr) & 0xFFFFFCu;
 #endif
+#if !defined(BUS_SX)
                 npx_txn = true; npx_we = dut.CORE(we); npx_cmd = !(dut.CORE(addr) & 4);
                 npx_wbuf = 0; npx_wbase = pa;
                 io_img = npx_cmd ? dut.npx_stat_o : dut.npx_rdata_o; io_base = pa;
+#endif
             } else if (dut.CORE(inta)) inta_seen = true;
             else if (dut.CORE(io) && !dut.CORE(we)) {
                 IoRec r{uint16_t(dut.CORE(addr)), uint8_t(dut.CORE(size)), 0xFFFFFFFFu};
@@ -342,6 +353,10 @@ public:
             c.io = !dut.mio_o; c.wr = dut.wr_o;
             c.inta = !dut.mio_o && !dut.dc_o && !dut.wr_o;
             c.special = dut.mio_o && !dut.dc_o && dut.wr_o;
+#if defined(BUS_SX)
+            c.npx = c.io && (c.addr & 0x800000u);
+            if (c.npx) ++npx_cycles;
+#endif
             c.wait = rnd() % 3;
 #if defined(BUS_DX)
             c.bs16 = c.io || (c.addr >= 0xA0000u && c.addr < 0x100000u);
@@ -353,7 +368,8 @@ public:
             else { cur = c; cyc_on = true; cyc_t2 = false; }
         } else if (cyc_on && !cyc_t2) cyc_t2 = true;
         if (cyc_on && cyc_t2) {
-            if (cur.wait == 0) ready = true; else --cur.wait;
+            if (cur.npx) ready = !dut.npx_readyo_n;   // 80387SX READYO#
+            else if (cur.wait == 0) ready = true; else --cur.wait;
         }
         cyc_addr = cur.addr; cyc_be = cur.be; cyc_io = cur.io; cyc_wr = cur.wr;
         cyc_inta = cur.inta; cyc_special = cur.special; cyc_bs16 = cur.bs16;
@@ -527,17 +543,17 @@ public:
         }
         if (real) { f.fip += uint32_t(f.fcs) << 4; f.fdp += uint32_t(f.fds) << 4; }
         auto *rp = dut.rootp;
-        rp->i386_sys__DOT__u_npx__DOT__u_fpu__DOT__cw_q = f.cw;
-        rp->i386_sys__DOT__u_npx__DOT__u_fpu__DOT__sw_q = f.sw & ~0x3800;
-        rp->i386_sys__DOT__u_npx__DOT__u_fpu__DOT__top_q = (f.sw >> 11) & 7;
-        rp->i386_sys__DOT__u_npx__DOT__u_fpu__DOT__tags_q = f.tw;
+        rp->FPUF(cw_q) = f.cw;
+        rp->FPUF(sw_q) = f.sw & ~0x3800;
+        rp->FPUF(top_q) = (f.sw >> 11) & 7;
+        rp->FPUF(tags_q) = f.tw;
         // The 386 holds the pointers (spec A19).
         dut.CPU(fp_ip) = f.fip;
         dut.CPU(fp_dp) = f.fdp;
         dut.CPU(fp_op) = f.fop & 0x7FF;
         dut.CPU(fp_cs) = f.fcs;
         dut.CPU(fp_ds) = f.fds;
-        auto &st = rp->i386_sys__DOT__u_npx__DOT__u_fpu__DOT__stack_q;
+        auto &st = rp->FPUF(stack_q);
         for (int w = 0; w < 20; ++w) st[w] = 0;
         for (int r = 0; r < 8; ++r) {
             uint8_t by[10];
@@ -871,6 +887,9 @@ int main(int argc, char **argv) {
     }
 #if defined(BUS_DX) || defined(BUS_SX)
     printf("READS integrity errors=%" PRIu64 "\n", b.read_errors);
+#if defined(BUS_SX)
+    printf("NPX 80387SX bus cycles=%" PRIu64 "\n", b.npx_cycles);
+#endif
     printf("BUS cycles=%" PRIu64 " bs16-cycles=%" PRIu64 " pipelined-cycles=%" PRIu64 " (across transactions %" PRIu64 ")\n", b.bus_cycles, b.bs16_cycles, b.piped_cycles, b.xpiped_cycles);
 #endif
     printf("FPU transcendental results within tolerance but not bit-exact: %" PRIu64 " steps, max %" PRIu64 " ULP\n", trans_approx, trans_max_ulp);

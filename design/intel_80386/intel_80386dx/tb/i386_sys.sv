@@ -8,6 +8,10 @@
 // cp_errpin_i selects the ERROR# wiring: 1 connects the 387's ERROR# to the
 // 386 (WAIT/ESC then raise #MF, exception 16); 0 is the PC/AT wiring, where
 // ERROR# drives IRQ 13 (ferr_o) and the 386's ERROR# input is inactive.
+// With the 386 SX (BUS_SX), the coprocessor is the 80387SX profile
+// (design/intel_80387/intel_80387sx) on the 16-bit bus itself: it decodes
+// the SX's cycles, drives D15-D0 for its reads and READYO#, which is ANDed
+// into READY# here as on a board; npx_* strobes are unused.
 module i386_sys (
     input  logic        clk,
     input  logic        rst_n,
@@ -31,6 +35,7 @@ module i386_sys (
     input  logic [15:0] d_i,
     input  logic        ready_n, na_n, hold,
     output logic        hlda,
+    output logic        npx_readyo_n,
 `else
     output logic        req_o, we_o, io_o, fetch_o, inta_o, special_o,
     output logic [31:0] addr_o,
@@ -81,10 +86,13 @@ module i386_sys (
       .ready_n(ready_n), .na_n(na_n), .bs16_n(bs16_n), .hold(hold), .hlda(hlda),
       `CP_PORTS, `DBG_PORTS, .pf_flush_i(pf_flush_i));
 `elsif BUS_SX
+  logic [15:0] npx_d;
+  logic npx_d_oe, ready_sys;
+  assign ready_sys = ready_n & npx_readyo_n;
   intel_80386sx u_top (
       .clk(clk), .rst_n(rst_n), .ads_n(ads_n), .a_o(a_o), .bhe_n(bhe_n), .ble_n(ble_n),
       .mio_o(mio_o), .dc_o(dc_o), .wr_o(wr_o), .lock_n(lock_n), .d_o(d_o), .d_oe(d_oe),
-      .d_i(d_i), .ready_n(ready_n), .na_n(na_n), .hold(hold), .hlda(hlda),
+      .d_i(npx_d_oe ? npx_d : d_i), .ready_n(ready_sys), .na_n(na_n), .hold(hold), .hlda(hlda),
       `CP_PORTS, `DBG_PORTS, .pf_flush_i(pf_flush_i));
 `else
   /* verilator lint_off UNUSEDSIGNAL */
@@ -101,9 +109,22 @@ module i386_sys (
       .cp_busy_n_i(busy_n), .cp_error_n_i(error_n), `DBG_PORTS);
 `endif
 
+`ifdef BUS_SX
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic npx_strobes_unused = npx_wr_i | npx_rd_i | npx_cmd_i | (|npx_wdata_i);
+  /* verilator lint_on UNUSEDSIGNAL */
+  assign npx_rdata_o = 32'b0;
+  assign npx_stat_o = 16'b0;
+  intel_80387sx u_npx (
+      .clk(clk), .rst_n(rst_n), .ads_n(ads_n), .w_r(wr_o), .nps1_n(mio_o), .nps2(a_o[23]),
+      .cmd0_n(a_o[2]), .ready_n(ready_sys), .d_i(d_o), .d_o(npx_d), .d_oe(npx_d_oe),
+      .readyo_n(npx_readyo_n), .pereq_o(pereq), .busy_n_o(busy_n), .error_n_o(npx_error_n),
+      .cw_o(fpu_cw_o), .sw_o(fpu_sw_o), .tw_o(fpu_tw_o), .regs_o(fpu_regs_o));
+`else
   intel_80387_cpi u_npx (
       .clk(clk), .rst_n(rst_n), .wr_i(npx_wr_i), .rd_i(npx_rd_i), .cmd_i(npx_cmd_i),
       .wdata_i(npx_wdata_i), .rdata_o(npx_rdata_o), .status_o(npx_stat_o), .pereq_o(pereq), .busy_n_o(busy_n),
       .error_n_o(npx_error_n), .cw_o(fpu_cw_o), .sw_o(fpu_sw_o), .tw_o(fpu_tw_o),
       .regs_o(fpu_regs_o));
+`endif
 endmodule

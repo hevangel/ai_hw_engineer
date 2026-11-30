@@ -16,7 +16,7 @@ TOP=i386_sys
 case $V in
   core) DEF= ;;
   dx) DEF=-DBUS_DX; SRC="$SRC $DESIGN_DIR/src/intel_80386_pfq.sv $DESIGN_DIR/src/intel_80386dx_bus.sv $DESIGN_DIR/src/intel_80386dx.sv" ;;
-  sx) DEF=-DBUS_SX; SRC="$SRC $DESIGN_DIR/src/intel_80386_pfq.sv $DESIGN_DIR/src/intel_80386sx_bus.sv $DESIGN_DIR/../intel_80386sx/src/intel_80386sx.sv" ;;
+  sx) DEF=-DBUS_SX; SRC="$SRC $DESIGN_DIR/src/intel_80386_pfq.sv $DESIGN_DIR/src/intel_80386sx_bus.sv $DESIGN_DIR/../intel_80386sx/src/intel_80386sx.sv $DESIGN_DIR/../../intel_80387/intel_80387sx/src/intel_80387sx.sv" ;;
   *) echo "unknown variant $V" >&2; exit 2 ;;
 esac
 mkdir -p "$OUT"

@@ -67,7 +67,9 @@ case $sc in
   debug)
     # Debug facilities: DRTEST.COM (DR0-DR2 breakpoints, TF, GD), PMDBG.COM
     # (the same in 32-bit protected mode with RF and the TSS T bit), V86DBG.COM
-    # (the same at CPL 3 and in virtual-8086 mode) and
+    # (the same at CPL 3 and in virtual-8086 mode), PMPATHS.COM (call gates
+    # with parameter copy, conforming code, expand-down segments, a 286 TSS,
+    # double fault) and
     # FreeDOS DEBUG single-stepping (T) and running (G) a small program.
     nasm -f bin -o "$tmp/drtest.com" "$here/../tools/drtest.asm"
     mcopy -i "$out" "$tmp/drtest.com" ::/DRTEST.COM
@@ -75,10 +77,12 @@ case $sc in
     mcopy -i "$out" "$tmp/pmdbg.com" ::/PMDBG.COM
     nasm -f bin -o "$tmp/v86dbg.com" "$here/../tools/v86dbg.asm"
     mcopy -i "$out" "$tmp/v86dbg.com" ::/V86DBG.COM
+    nasm -f bin -o "$tmp/pmpaths.com" "$here/../tools/pmpaths.asm"
+    mcopy -i "$out" "$tmp/pmpaths.com" ::/PMPATHS.COM
     mcopy -i "$out" "$tmp/debug/BIN/DEBUG.COM" ::/DEBUG.COM
     printf 'a\r\nmov ax,1234\r\ninc ax\r\nadd ax,ax\r\nshl ax,1\r\nmov cx,3\r\nnop\r\nloop 10e\r\nint 20\r\n\r\nt 6\r\ng\r\nq\r\n' > "$tmp/dbg.txt"
     mcopy -i "$out" "$tmp/dbg.txt" ::/DBG.TXT
-    printf 'DRTEST\r\nPMDBG\r\nV86DBG\r\nDEBUG < DBG.TXT\r\n' >> "$bat" ;;
+    printf 'DRTEST\r\nPMDBG\r\nV86DBG\r\nPMPATHS\r\nDEBUG < DBG.TXT\r\n' >> "$bat" ;;
   mf)
     # Exception 16: MFTEST.COM, traced on Bochs at CPU level 4 (CR0.NE = 1)
     # and run on the 386 with ERROR# wired to the 80387.
