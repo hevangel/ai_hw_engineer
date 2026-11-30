@@ -24,7 +24,16 @@ module intel_8008 (
     output logic        retire,
     output logic [13:0] pc_debug,
     output logic [7:0]  a_debug,
-    output logic [3:0]  flags_debug
+    output logic [3:0]  flags_debug,
+    // Machine-cycle sideband for the pin-level wrapper (intel_8008_native).
+    // cyc_type: 0 PCI, 1 PCR, 2 PCC, 3 PCW for the current bus transaction.
+    // exec_n: number of T4/T5 execution states that follow it (0..2).
+    // next_pci: the cycle after this one is an instruction fetch (or HALT).
+    // next_halt: this transaction retires a HLT.
+    output logic [1:0]  cyc_type,
+    output logic [1:0]  exec_n,
+    output logic        next_pci,
+    output logic        next_halt
 );
     typedef enum logic [3:0] {FETCH, IMM, ADDR_LO, ADDR_HI,
                               MEM_R, MEM_W, IO_R, IO_W, HALTED} state_t;
@@ -111,6 +120,47 @@ module intel_8008 (
             alu_exec[7:0] = tmp[7:0];
         end
     endfunction
+
+    // ---- Machine-cycle sideband (manual state counts, see spec/spec.md) ----
+    // T4/T5 are skipped when an instruction needs no execution states in a
+    // cycle. LMr is the one instruction with a single execution state (7
+    // states in total). Conditional returns and conditional jump/call
+    // address cycles only run T4/T5 when the condition is true.
+    function automatic logic [1:0] pci_exec(input logic [7:0] c,
+                                            input logic       cond);
+        if (c == 8'hff || c == 8'h00 || c == 8'h01) pci_exec = 2'd0;
+        else if (c[7:6] == 2'b11)
+            pci_exec = c[5:3] == 3'd7 ? 2'd1 : (c[2:0] == 3'd7 ? 2'd0 : 2'd2);
+        else if (c[7:6] == 2'b10) pci_exec = c[2:0] == 3'd7 ? 2'd0 : 2'd2;
+        else if ((c & 8'hc7) == 8'h06 || (c & 8'hc7) == 8'h04) pci_exec = 2'd0;
+        else if ((c & 8'hc7) == 8'h03) pci_exec = cond ? 2'd2 : 2'd0;
+        else if (c[7:6] == 2'b01) pci_exec = 2'd0; // JMP/CAL, INP/OUT
+        else pci_exec = 2'd2;
+    endfunction
+
+    always_comb begin
+        cyc_type = 2'd0;
+        exec_n = 2'd0;
+        case (state)
+            FETCH, HALTED: exec_n = pci_exec(interrupt_i ? interrupt_opcode : mem_data_i,
+                                             (interrupt_i ? interrupt_opcode[5] : mem_data_i[5]) ==
+                                             flag_bit(interrupt_i ? interrupt_opcode[4:3] : mem_data_i[4:3]));
+            IMM: begin
+                cyc_type = 2'd1;
+                exec_n = ((op & 8'hc7) == 8'h06 && op[5:3] == 3'd7) ? 2'd0 : 2'd2;
+            end
+            ADDR_LO: cyc_type = 2'd1;
+            ADDR_HI: begin
+                cyc_type = 2'd1;
+                exec_n = (op[2] || (op[5] == flag_bit(op[4:3]))) ? 2'd2 : 2'd0;
+            end
+            MEM_R: begin cyc_type = 2'd1; exec_n = 2'd2; end
+            MEM_W: cyc_type = 2'd3;
+            IO_R: begin cyc_type = 2'd2; exec_n = 2'd2; end
+            IO_W: cyc_type = 2'd2;
+            default: ;
+        endcase
+    end
 
     // ---- Next-state computation (one decision per architectural element) ----
     logic        fetch_now;
@@ -344,6 +394,9 @@ module intel_8008 (
             endcase
         end
     end
+
+    assign next_pci = n_state == FETCH || n_state == HALTED;
+    assign next_halt = n_state == HALTED;
 
     always_ff @(posedge clk) begin : sequencer
         if (!rst_n) begin

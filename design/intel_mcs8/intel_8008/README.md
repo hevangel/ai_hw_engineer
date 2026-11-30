@@ -19,6 +19,8 @@ From the repository root in the project tool image, run `sh design/intel_mcs8/in
 
 Issue #318 additions: `scripts/ref_ring.py` (independent manual-derived model, `gen` writes the vectors for `tb/tb_ring.sv`, `scelbal` cross-checks the SIMH-derived trace), `scripts/gen_opcode_ledger.py` writing [spec/opcode_ledger.md](spec/opcode_ledger.md) (256 encodings), `tb/legacy/` (pre-fix RTL, must fail the witness run), and `scripts/setup_tools.sh` (pip-only tool install). Status of the issue checklist items is tracked in the [final report](report/final_report.md).
 
+Native pin-level top (issue #318 P1): `src/intel_8008_native.sv` (multiplexed D0-D7, S0-S2, SYNC, READY waits, T1I interrupt, STOPPED; BOOT_STOPPED parameter), `scripts/gen_native.py` (independent per-state expected sequence plus generated [spec/native_ledger.md](spec/native_ledger.md)), `tb/tb_native.sv` (pin test), `tb/tb_native_scelbal.sv` (native SCELBAL, optional SIM8-01 style 3205/3404 address path), `scripts/run_native.sh` and `scripts/run_native_mutants.sh` (RTL mutation controls). All run from `scripts/run_sim.sh`.
+
 ## Roadmap ownership
 
 Chip member: [ai_engineer#264](https://github.com/hevangel/ai_engineer/issues/264); canonical parent [#18](https://github.com/hevangel/ai_engineer/issues/18). Multiple models of the same chip use this one member issue.

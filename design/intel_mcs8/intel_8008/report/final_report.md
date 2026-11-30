@@ -46,4 +46,18 @@ Before/after exact PC trace, program `nest8` (eight nested CALLs, then returns).
 
 The eighth CALL overwrites the register holding main's PC, so the final RET lands in the callee's code in the ring; the legacy model kept main's return one level too long.
 
-Not done in this slice (see issue checklist): native pin-level top and T-state ledger, strengthened formal properties and mutation controls, system regressions on the ring core. Open hardware-evidence items: the value left in a popped register, INR/DCR M and the other five undefined encodings, power-on state, and multi-byte interrupt jams. All agreement here is oracle agreement, not silicon evidence.
+Not done in the P0 slice: native pin-level top and T-state ledger (done in P1 below), strengthened formal properties and mutation controls, system regressions on the ring core. Open hardware-evidence items: the value left in a popped register, INR/DCR M and the other five undefined encodings, power-on state, and multi-byte interrupt jams. All agreement here is oracle agreement, not silicon evidence.
+
+## Issue #318 P1: native pin-level top (evidence)
+
+| Check | Command | Result |
+|---|---|---|
+| Lint, native top | `sh scripts/run_lint.sh` | Pass (`-Wall`, zero warnings) |
+| Synthesis, native top | `sh scripts/run_synth.sh` | Pass |
+| Pin-level test | `sh scripts/run_native.sh` (`tb_native`) | Pass: 32 programs, 440,764 states (two phases each), 86,345 reads, 479 writes (one per PCW), 1,340 OUT events, 89,012 WAIT states, 2,161 T1I jams, 1,589 STOPPED states, all eight S codes |
+| Native SCELBAL | same, `tb_native_scelbal` | Pass: 200,000 instructions, 3,178,975 clocks, same trace as the functional core (PC, A..L, flags, ring pointer, final memory) |
+| SIM8-01 style address path | same, `USE_SIM8=1` | Pass with intel_3205 + four intel_3404 |
+| Mutation controls | `sh scripts/run_native_mutants.sh` | 11 of 11 mutants killed (a first run let one survive until interrupt noise was added at non-fetch cycle boundaries) |
+| Ledger | `scripts/gen_native.py` | 280 (opcode, outcome) rows; per-opcode totals asserted equal to the manual's state counts; `spec/native_ledger.md` |
+
+Limits: the core RTL gained four combinational sideband outputs (`cyc_type`, `exec_n`, `next_pci`, `next_halt`) for the wrapper. The formal proof and cover were not rerun for this slice (no assertion or state logic changed; they are re-run in the strengthening slice). Expected sequences come from a manual-derived model and a split of state counts per cycle that is an assumption (see spec), so agreement is oracle agreement, not silicon evidence. Not done: formal strengthening with mutation controls, `system/scelbi_8b` and `system/micral_n` regressions.

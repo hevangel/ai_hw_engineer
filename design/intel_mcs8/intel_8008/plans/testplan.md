@@ -106,3 +106,10 @@ deep call/return sequence. `ref_ring.py scelbal` checks that the ring model
 matches the SIMH-derived SCELBAL trace for 200,000 instructions (call depth 5).
 Oracle agreement is not hardware evidence; the popped-register value and INR/DCR M
 remain open items in the spec.
+
+## Native pin-level regression (issue #318 P1)
+
+- `scripts/gen_native.py` runs the manual-derived `ref_ring.Machine` plus its own cycle/T-state decomposition (octal opcode decode, manual state counts asserted per opcode and branch outcome) to emit, for 32 programs (4 random soups, 28 directed incl. 3FFFh wrap and nested calls), a per-state expected sequence (S2-S0, D drive, D value), READY/INTERRUPT stimulus with noise and wait states 0 to 3, jam opcodes, OUT events and final memory.
+- `tb/tb_native.sv` compares every state in both phases (S, SYNC, D drive/value), checks no bus contention in T3 reads, exactly one write per PCW, OUT events and final memory.
+- `tb/tb_native_scelbal.sv` runs 200,000 SCELBAL instructions on the native top, with and without the 3205/3404 address path.
+- `scripts/run_native_mutants.sh`: 11 RTL mutants (READY ignored, no WAIT hold, interrupt at non-fetch boundary, STOPPED wake, SYNC phase, LMr/conditional-return/not-taken-jump state counts, late write drive, cycle-code swap, read contention); all must be killed.

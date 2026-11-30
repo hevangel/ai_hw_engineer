@@ -36,3 +36,8 @@ echo "PASS: legacy stack RTL fails the ring differential (witness)"
 
 # Generated 256-encoding ledger; fails if any encoding is never executed.
 python3 "$ROOT/scripts/gen_opcode_ledger.py"
+
+# Native pin-level top (issue #318 P1): generated pin-level expected sequence,
+# native SCELBAL, SIM8-01 style address path, and RTL mutation controls.
+sh "$ROOT/scripts/run_native.sh"
+sh "$ROOT/scripts/run_native_mutants.sh"
