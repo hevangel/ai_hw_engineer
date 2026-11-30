@@ -14,8 +14,13 @@
 // INTA cycle) is known issues the successor's address, BHE#/BLE# and ADS#
 // during that T2; the successor then continues directly in T2.
 //
-// ASSUMPTION: B1. Only cycles of the same core transaction are pipelined
-// (the core presents its next transaction after the current one ends).
+// Across transactions, the lookahead port (nx_*: an aligned code
+// doubleword read from the prefetch queue, two word cycles) is issued the
+// same way during the T2 of a transaction's last cycle; READY# then
+// completes the transaction and the lookahead read continues in its T2.
+//
+// ASSUMPTION: B1. Only the prefetch queue's next code read is known ahead;
+// core data transactions are presented after the previous one ends.
 // ASSUMPTION: B2. Idle states between the INTA cycles are not modelled.
 module intel_80386sx_bus (
     input  logic        clk,
@@ -30,6 +35,9 @@ module intel_80386sx_bus (
     input  logic [31:0] addr_i,
     input  logic [2:0]  size_i,
     input  logic [31:0] wdata_i,
+    input  logic        nx_valid_i,
+    input  logic [31:2] nx_addr_i,
+    output logic        nx_take_o,
     output logic        ack_o,
     output logic [31:0] rdata_o,
     // 386 SX pins
@@ -55,15 +63,25 @@ module intel_80386sx_bus (
   logic [2:0] pos;           // bytes of the request before the current cycle
   logic [2:0] total;
   logic [31:0] acc, wbuf;
-  logic inta2, is_inta, piped;
+  logic inta2, is_inta, piped, xpiped, cur_doe;
   logic lo_en, hi_en;        // lanes of the current cycle
 
   /* verilator lint_off UNUSEDSIGNAL */
   logic [7:0] unused_hi = addr_i[31:24];
+  logic [7:0] unused_nx = nx_addr_i[31:24];
   /* verilator lint_on UNUSEDSIGNAL */
 
   assign hlda = hold && st == B_IDLE;
-  assign d_oe = (st == B_T1 || st == B_T2) && wr_o && !(mio_o && !dc_o);
+  assign d_oe = (st == B_T1 || st == B_T2) && cur_doe;
+
+  // This cycle's bytes merged into the request image.
+  logic [31:0] acc_n;
+  always_comb begin
+    acc_n = acc;
+    if (lo_en && hi_en) acc_n[8 * pos +: 16] = d_i;
+    else if (lo_en) acc_n[8 * pos +: 8] = d_i[7:0];
+    else acc_n[8 * pos +: 8] = d_i[15:8];
+  end
 
   // Successor of the current cycle: the next word (always even, BHE# only
   // if two or more bytes remain) or the second INTA cycle.
@@ -77,7 +95,9 @@ module intel_80386sx_bus (
 
   always_ff @(posedge clk) begin
     ack_o <= 1'b0;
+    nx_take_o <= 1'b0;
     if (!rst_n) begin
+      xpiped <= 1'b0; cur_doe <= 1'b0;
       st <= B_IDLE;
       ads_n <= 1'b1; a_o <= '0; bhe_n <= 1'b1; ble_n <= 1'b1;
       mio_o <= 1'b1; dc_o <= 1'b1; wr_o <= 1'b0; lock_n <= 1'b1; d_o <= '0;
@@ -92,6 +112,8 @@ module intel_80386sx_bus (
             inta2 <= 1'b0;
             is_inta <= inta_i;
             piped <= 1'b0;
+            xpiped <= 1'b0;
+            cur_doe <= we_i && !special_i;
             ads_n <= 1'b0;
             st <= B_T1;
             if (inta_i) begin
@@ -124,9 +146,7 @@ module intel_80386sx_bus (
           ads_n <= 1'b1;
           if (!ready_n) begin
             // Collect this word's bytes into the request image.
-            if (lo_en && hi_en) acc[8 * pos +: 16] <= d_i;
-            else if (lo_en) acc[8 * pos +: 8] <= d_i[7:0];
-            else acc[8 * pos +: 8] <= d_i[15:8];
+            acc <= acc_n;
             if (has_next) begin
               if (is_inta) inta2 <= 1'b1;
               else begin
@@ -142,7 +162,23 @@ module intel_80386sx_bus (
                 ads_n <= 1'b0;
                 st <= B_T1;
               end
+            end else if (xpiped) begin
+              // End of the transaction; the lookahead read continues.
+              rdata_o <= acc_n;
+              ack_o <= 1'b1;
+              lock_n <= 1'b1;
+              xpiped <= 1'b0;
+              acc <= '0; pos <= 3'd0; total <= 3'd4; inta2 <= 1'b0; is_inta <= 1'b0; piped <= 1'b0;
+              lo_en <= 1'b1; hi_en <= 1'b1; cur_doe <= 1'b0;
             end else st <= B_DONE;
+          end else if (!na_n && !has_next && !xpiped && !is_inta && nx_valid_i) begin
+            // NA# at the last cycle of a transaction: issue the lookahead read.
+            xpiped <= 1'b1;
+            nx_take_o <= 1'b1;
+            ads_n <= 1'b0;
+            w_addr <= {nx_addr_i[23:2], 1'b0};
+            a_o <= {nx_addr_i[23:2], 1'b0}; ble_n <= 1'b0; bhe_n <= 1'b0;
+            mio_o <= 1'b1; dc_o <= 1'b0; wr_o <= 1'b0;
           end else if (!na_n && has_next && !piped) begin
             // NA#: issue the successor's address during this T2.
             piped <= 1'b1;

@@ -11,12 +11,12 @@ V=${1:-core}
 OUT=${I386_TRACE_BUILD_DIR:-$DESIGN_DIR/work/trace_$V}
 SRC="$DESIGN_DIR/src/intel_80386_pkg.sv $DESIGN_DIR/src/intel_80386_decode.sv $DESIGN_DIR/src/intel_80386_divider.sv $DESIGN_DIR/src/intel_80386_core.sv"
 X87=$DESIGN_DIR/../../intel_8087/src
-SRC="$SRC $X87/intel_8087_alu.sv $X87/intel_8087_trans.sv $X87/intel_8087.sv"
+SRC="$SRC $X87/intel_8087_alu.sv $X87/intel_8087_trans.sv $X87/intel_8087.sv $DESIGN_DIR/../../intel_80387/intel_80387dx/src/intel_80387_cpi.sv"
 TOP=i386_sys
 case $V in
   core) DEF= ;;
-  dx) DEF=-DBUS_DX; SRC="$SRC $DESIGN_DIR/src/intel_80386dx_bus.sv $DESIGN_DIR/src/intel_80386dx.sv" ;;
-  sx) DEF=-DBUS_SX; SRC="$SRC $DESIGN_DIR/src/intel_80386sx_bus.sv $DESIGN_DIR/../intel_80386sx/src/intel_80386sx.sv" ;;
+  dx) DEF=-DBUS_DX; SRC="$SRC $DESIGN_DIR/src/intel_80386_pfq.sv $DESIGN_DIR/src/intel_80386dx_bus.sv $DESIGN_DIR/src/intel_80386dx.sv" ;;
+  sx) DEF=-DBUS_SX; SRC="$SRC $DESIGN_DIR/src/intel_80386_pfq.sv $DESIGN_DIR/src/intel_80386sx_bus.sv $DESIGN_DIR/../intel_80386sx/src/intel_80386sx.sv" ;;
   *) echo "unknown variant $V" >&2; exit 2 ;;
 esac
 mkdir -p "$OUT"

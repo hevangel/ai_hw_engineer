@@ -24,11 +24,16 @@
 // locked INTA cycles (A2 = 1, then A2 = 0); the vector is read from D7-D0
 // in the second.
 //
-// ASSUMPTION: B1. Only cycles of the same core transaction are pipelined:
-// the core presents its next transaction after the current one completes,
-// so a new transaction always starts with a T1. A cycle that has bytes in
-// both halves is not pipelined, because BS16# (sampled with READY#) may
-// still require an upper-half cycle before its successor.
+// Across transactions, the lookahead port (nx_*: an aligned code
+// doubleword read offered by the prefetch queue) is issued the same way when
+// the current cycle is the last of its transaction: READY# then completes
+// the transaction (ack_o) and the lookahead read continues in its T2.
+//
+// ASSUMPTION: B1. Only the prefetch queue's next code read is known ahead:
+// core data transactions are presented after the previous one completes and
+// start with a T1. A cycle that has bytes in both halves is not pipelined,
+// because BS16# (sampled with READY#) may still require an upper-half cycle
+// before its successor.
 // ASSUMPTION: B2. The idle states between the two INTA cycles and the
 // prefetch-driven bus ordering of the original part are not modelled.
 module intel_80386dx_bus (
@@ -44,6 +49,9 @@ module intel_80386dx_bus (
     input  logic [31:0] addr_i,
     input  logic [2:0]  size_i,
     input  logic [31:0] wdata_i,
+    input  logic        nx_valid_i,
+    input  logic [31:2] nx_addr_i,
+    output logic        nx_take_o,
     output logic        ack_o,
     output logic [31:0] rdata_o,
     // 386 DX pins (active-low signals end in _n)
@@ -67,7 +75,8 @@ module intel_80386dx_bus (
   bstate_t st;
   logic [3:0] mask0, mask1, cur_mask;
   logic [29:0] dw0;
-  logic second, two, inta2, is_inta, piped;
+  logic second, two, inta2, is_inta, piped, xpiped, cur_doe;
+  logic [2:0] size_q;
   logic [63:0] lanes;     // byte lanes of both doublewords
   logic [63:0] wlanes;
   logic [31:0] wbuf;       // write lanes of the second doubleword
@@ -94,11 +103,23 @@ module intel_80386dx_bus (
   end
 
   assign hlda = hold && st == B_IDLE;
-  assign d_oe = (st == B_T1 || st == B_T2) && wr_o && !(mio_o && !dc_o);
+  // The data bus follows the current cycle, not the (possibly pipelined)
+  // address and status pins.
+  assign d_oe = (st == B_T1 || st == B_T2) && cur_doe;
+
+  // This cycle's read lanes merged into the transaction image.
+  logic [63:0] lanes_n;
+  always_comb begin
+    lanes_n = lanes;
+    for (int k = 0; k < 4; k++)
+      if (cur_mask[k]) lanes_n[(second ? 32 : 0) + 8 * k +: 8] = d_i[8 * k +: 8];
+  end
 
   always_ff @(posedge clk) begin
     ack_o <= 1'b0;
+    nx_take_o <= 1'b0;
     if (!rst_n) begin
+      xpiped <= 1'b0; cur_doe <= 1'b0; size_q <= 3'd0;
       st <= B_IDLE;
       ads_n <= 1'b1; a_o <= '0; be_n <= 4'hF; mio_o <= 1'b1; dc_o <= 1'b1; wr_o <= 1'b0;
       lock_n <= 1'b1; d_o <= '0; rdata_o <= '0; lanes <= '0; wbuf <= '0;
@@ -117,6 +138,9 @@ module intel_80386dx_bus (
             lanes <= '0;
             wbuf <= wlanes[63:32];
             a_lo_q <= (inta_i || special_i) ? 2'd0 : addr_i[1:0];
+            size_q <= size_i;
+            xpiped <= 1'b0;
+            cur_doe <= we_i && !special_i;
             st <= B_T1;
             ads_n <= 1'b0;
             if (inta_i) begin
@@ -140,8 +164,7 @@ module intel_80386dx_bus (
           ads_n <= 1'b1;
           if (!ready_n) begin
             // Capture the enabled lanes of this cycle.
-            for (int k = 0; k < 4; k++)
-              if (cur_mask[k]) lanes[(second ? 32 : 0) + 8 * k +: 8] <= d_i[8 * k +: 8];
+            lanes <= lanes_n;
             if (!bs16_n && both_halves) begin
               // 16-bit cycle: run the upper half separately.
               cur_mask <= {cur_mask[3:2], 2'b00};
@@ -163,7 +186,24 @@ module intel_80386dx_bus (
               end
               ads_n <= 1'b0;
               st <= B_T1;
+            end else if (xpiped) begin
+              // End of the transaction; the lookahead read is already
+              // addressed and continues in its T2.
+              rdata_o <= 32'(lanes_n >> (8 * a_lo_q));
+              ack_o <= 1'b1;
+              lock_n <= 1'b1;
+              xpiped <= 1'b0;
+              two <= 1'b0; second <= 1'b0; inta2 <= 1'b0; is_inta <= 1'b0; piped <= 1'b0;
+              lanes <= '0; a_lo_q <= 2'd0; size_q <= 3'd4; cur_mask <= 4'hF; cur_doe <= 1'b0;
             end else st <= B_DONE;
+          end else if (!na_n && !has_next && !xpiped && !both_halves && !is_inta && nx_valid_i) begin
+            // NA# at the last cycle of a transaction: issue the lookahead
+            // code read.
+            xpiped <= 1'b1;
+            nx_take_o <= 1'b1;
+            ads_n <= 1'b0;
+            dw0 <= nx_addr_i;
+            a_o <= nx_addr_i; be_n <= 4'h0; mio_o <= 1'b1; dc_o <= 1'b0; wr_o <= 1'b0;
           end else if (!na_n && has_next && !piped && !both_halves) begin
             // NA#: issue the successor's address during this T2.
             piped <= 1'b1;
@@ -184,8 +224,6 @@ module intel_80386dx_bus (
   end
 
   // Byte enables of the second doubleword: the bytes beyond the first.
-  logic [2:0] size_q;
-  always_ff @(posedge clk) if (st == B_IDLE && req_i) size_q <= size_i;
   function automatic logic [3:0] be_n_next();
     logic [3:0] m;
     logic [3:0] rest;

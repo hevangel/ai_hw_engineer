@@ -157,12 +157,14 @@ module intel_8087 #(
     assign int_o=VARIANT==0 ? pending&&(!cw_q[7]||cpu_wait_i) : pending;
     // Status word image; bit 6 is the 80387 stack-fault flag, reserved zero
     // on the 8087 and 80287.
-    assign status_image={1'b0,sw_q[14],top_q,sw_q[10:8],pending,(VARIANT==2)&&sw_q[6],sw_q[5:0]};
+    // 80387: B (bit 15) mirrors ES for 8087 compatibility (387 datasheet,
+    // status word); the 8087/80287 image keeps it 0 and status_o shows busy.
+    assign status_image={(VARIANT==2)&&pending,sw_q[14],top_q,sw_q[10:8],pending,(VARIANT==2)&&sw_q[6],sw_q[5:0]};
     assign ax_o=status_image;
     assign busy_o=state!=IDLE||pending;
     assign cmd_ready_o=state==IDLE;
     assign control_o=cw_q;
-    assign status_o={busy_o,status_image[14:0]};
+    assign status_o=(VARIANT==2) ? status_image : {busy_o,status_image[14:0]};
     assign tags_o=tags_q;
     assign registers_o=stack_q;
     assign mem_valid_o=rst_n&&(state==READ||state==WRITE);

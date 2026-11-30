@@ -93,3 +93,14 @@ Two exceptions to bit-exact comparison:
 
 - **Transcendentals** are compared within a tolerance. Bochs is the less accurate side: its largest difference from the RTL is 2,463 ULP, while the RTL is within 4 ULP of the host x87.
 - **Defects found.** The runs found three defects that the host differential could not reach from its FNINIT starting state: C1 clearing, FPREM condition codes with NaN operands, and control-word reserved bits. They are fixed and listed in spec N22–N23 and in `failure_notes/2026-11-29-x87-c1-fprem-nan-condition-codes.md`. After the fixes, the host differential still gives 920,028/920,028.
+
+## Native 386–387 interface (2026-11-30)
+
+The 80387 now connects to the 80386 through `src/intel_80387_cpi.sv`, which implements the 387 side of the native protocol (spec N25). The 386 drives the I/O cycles at 800000F8h/800000FCh and reacts to PEREQ, BUSY# and ERROR#. The 387 runs concurrently with the 386, so the trace bench compares its state once BUSY# is inactive.
+
+| Check | Result |
+| --- | --- |
+| FPUTEST, FPUENV (all four image formats, FLDENV pointer round trips), Lua: 386 core, DX pins, SX pins | see the 80386 report (`design/intel_80386/intel_80386dx/report/final_report.md`) |
+| MFTEST (ERROR# to the 386; #MF at FWAIT, FLD1 and a prefixed FADD; control forms not faulting) against Bochs at CPU level 4 with CR0.NE = 1 | 0 mismatches on core, DX and SX |
+
+**Defect found.** The status bit B did not mirror ES (spec N24, `failure_notes/2026-11-30-x87-status-b-bit.md`); it is fixed for VARIANT 2.

@@ -27,7 +27,23 @@
 #include "Vi386_sys___024root.h"
 typedef Vi386_sys Dut;
 #define CORE(x) rootp->i386_sys__DOT__u_top__DOT__##x
-#define FPU(x) rootp->i386_sys__DOT__u_fpu__DOT__##x
+#define FPU(x) rootp->i386_sys__DOT__u_npx__DOT__u_fpu__DOT__##x
+#if defined(BUS_DX) || defined(BUS_SX)
+#define CPU(x) rootp->i386_sys__DOT__u_top__DOT__u_core__DOT__##x
+#if defined(BUS_DX)
+#define ADDR_PINS (uint32_t(dut.a_o) << 2)
+#define BE_PINS ((~dut.be_n) & 0xF)
+#define BS_PIN (!dut.bs16_n)
+#else
+#define ADDR_PINS (uint32_t(dut.a_o) << 1)
+#define BE_PINS (((!dut.ble_n) ? 1 : 0) | ((!dut.bhe_n) ? 2 : 0))
+#define BS_PIN 0
+#endif
+#else
+#define CPU(x) rootp->i386_sys__DOT__u_top__DOT__##x
+#endif
+// Coprocessor I/O space (A31; A23 on the 386 SX pins).
+static inline bool npx_port(uint32_t a) { return (a & 0x80000000u) != 0; }
 #include "verilated.h"
 #include <cinttypes>
 #include <cstdint>
@@ -227,6 +243,38 @@ public:
     }
     uint8_t rd(uint32_t a) const { a = phys(a); return a < MEMSZ ? mem[a] : 0xFF; }
 
+    bool pend_flush = false;   // external memory update: flush the prefetch queue
+    // 80387 port strobes (applied in the next clock).
+    bool npx_wr = false, npx_rd = false, npx_cmd = false;
+    uint32_t npx_wd = 0;
+    void npx_apply() {
+        dut.npx_wr_i = npx_wr; dut.npx_rd_i = npx_rd; dut.npx_cmd_i = npx_cmd; dut.npx_wdata_i = npx_wd;
+        npx_wr = npx_rd = false;
+    }
+    // The 80387 runs concurrently: its state is compared once BUSY# is
+    // inactive (fpu_pend), with the expected state of the latest boundary.
+    bool fpu_pend = false, fpu_pend_trans = false, fpu_pend_load = false, fpu_pend_real = false;
+    Fpu fpu_exp;
+    std::vector<std::string> fpu_late;
+    uint64_t fpu_late_u = 0;
+    void fpu_check_late() {
+        if (fpu_pend && !dut.fpu_busy_o) {
+            fpu_pend = false;
+            size_t n0 = fpu_late.size();
+            uint64_t u0 = fpu_late_u;
+            fpu_diff(fpu_exp, fpu_late, fpu_pend_trans, &fpu_late_u);
+            // Resynchronise now, while the 80387 is idle.
+            if (fpu_late.size() > n0 || fpu_late_u != u0 || fpu_pend_load) load_fpu(fpu_exp, fpu_pend_real);
+            fpu_pend_load = false;
+            if (getenv("NPXDBG")) printf("DBG late check cyc %llu sw %04x exp %04x\n", (unsigned long long)cycles, dut.fpu_sw_o, fpu_exp.sw);
+        }
+    }
+    bool npx_txn = false, npx_we = false;
+    uint32_t t_addr = 0, t_size = 0; bool t_rd = false;
+    uint64_t read_errors = 0;
+    uint64_t pin_dbg = getenv("PINDBG") ? strtoull(getenv("PINDBG"), 0, 0) : 0;
+    uint32_t pin_mem = getenv("PINMEM") ? strtoul(getenv("PINMEM"), 0, 0) : 0;
+    uint32_t npx_wbuf = 0, npx_wbase = 0;
 #if defined(BUS_DX) || defined(BUS_SX)
     // ---- pin-level bench (386 DX / 386 SX bus unit in the loop) ----
     // Memory and I/O respond at the pins with 0-2 wait states from an LFSR;
@@ -239,18 +287,32 @@ public:
     bool cyc_io = false, cyc_wr = false, cyc_inta = false, cyc_special = false;
     bool txn_on = false;
     uint32_t io_img = 0, io_base = 0;
-    uint64_t bus_cycles = 0, bs16_cycles = 0, piped_cycles = 0;
+    uint64_t bus_cycles = 0, bs16_cycles = 0, piped_cycles = 0, xpiped_cycles = 0;
     struct PinCyc { uint32_t addr = 0, be = 0, wait = 0; bool io = false, wr = false, inta = false, special = false, bs16 = false; };
     PinCyc cur, nxt;
     bool nxt_on = false;
     unsigned rnd() { lfsr = (lfsr >> 1) ^ (-(lfsr & 1u) & 0xB400u); return lfsr; }
     void tick() {
+        dut.pf_flush_i = pend_flush; pend_flush = false;
+        npx_apply();
         dut.clk = 0;
         dut.eval();
         // Core-level transaction bookkeeping (I/O values and OUT records).
         if (dut.CORE(req) && !txn_on) {
             txn_on = true;
-            if (dut.CORE(inta)) inta_seen = true;
+            t_addr = dut.CORE(addr); t_size = dut.CORE(size);
+            t_rd = !dut.CORE(we) && !dut.CORE(io) && !dut.CORE(inta) && !dut.CORE(special);
+            if (dut.CORE(io) && npx_port(dut.CORE(addr))) {
+                // Coprocessor cycle: the 80387 answers it, not the trace.
+#if defined(BUS_DX)
+                uint32_t pa = dut.CORE(addr) & ~3u;
+#else
+                uint32_t pa = dut.CORE(addr) & 0xFFFFFCu;
+#endif
+                npx_txn = true; npx_we = dut.CORE(we); npx_cmd = !(dut.CORE(addr) & 4);
+                npx_wbuf = 0; npx_wbase = pa;
+                io_img = npx_cmd ? dut.npx_stat_o : dut.npx_rdata_o; io_base = pa;
+            } else if (dut.CORE(inta)) inta_seen = true;
             else if (dut.CORE(io) && !dut.CORE(we)) {
                 IoRec r{uint16_t(dut.CORE(addr)), uint8_t(dut.CORE(size)), 0xFFFFFFFFu};
                 if (exp_ins && in_pos < exp_ins->size()) {
@@ -286,6 +348,7 @@ public:
             if (c.bs16) ++bs16_cycles;
 #endif
             ++bus_cycles;
+            if (dut.rootp->i386_sys__DOT__u_top__DOT__nx_take) ++xpiped_cycles;
             if (cyc_on) { nxt = c; nxt_on = true; ++piped_cycles; }
             else { cur = c; cyc_on = true; cyc_t2 = false; }
         } else if (cyc_on && !cyc_t2) cyc_t2 = true;
@@ -337,13 +400,51 @@ public:
             // A pipelined successor starts its T2 in the next state.
             if (nxt_on) { cur = nxt; nxt_on = false; cyc_on = true; cyc_t2 = true; }
         }
-        if (dut.CORE(ack)) txn_on = false;
+        if (ready && cyc_wr && cyc_io && npx_txn) {
+            unsigned lanes = cyc_be;
+#if defined(BUS_DX)
+            if (cyc_bs16 && (lanes & 3) && (lanes & 0xC)) lanes &= 3;
+#endif
+            for (unsigned k = 0; k < NL; ++k) {
+                if (!(lanes >> k & 1)) continue;
+                int off = int(cyc_addr + k) - int(npx_wbase);
+                if (off >= 0 && off < 4) npx_wbuf |= uint32_t(uint8_t(dut.d_o >> (8 * k))) << (8 * off);
+            }
+        }
+        if (dut.CORE(ack)) {
+            txn_on = false;
+            // Read integrity: the data the core receives is what memory
+            // holds (catches bus-unit and prefetch-queue errors directly).
+            if (t_rd) {
+                uint32_t e = 0;
+                for (unsigned k = 0; k < t_size; ++k) e |= uint32_t(rd(t_addr + k)) << (8 * k);
+                uint32_t m = t_size >= 4 ? 0xFFFFFFFFu : ((1u << (8 * t_size)) - 1);
+                if ((dut.CORE(rdata) & m) != e) {
+                    ++read_errors;
+                    if (read_errors <= 5)
+                        printf("READ-ERROR cycle %llu addr %08x size %u fetch %d rtl %08x mem %08x\n",
+                               (unsigned long long)cycles, t_addr, t_size, dut.CORE(fetch), dut.CORE(rdata) & m, e);
+                }
+            }
+            if (npx_txn) {
+                npx_txn = false;
+                if (npx_we) { npx_wr = true; npx_wd = npx_wbuf; } else npx_rd = true;
+            }
+        }
+        if (pin_dbg && cycles >= pin_dbg && cycles < pin_dbg + 60)
+            printf("PIN %llu ads%d a%08x be%x wr%d io%d rdy%d na%d bs%d din%08x dout%08x | creq%d cack%d c%08x/%u breq%d back%d b%08x/%u take%d m%08x | cur %08x/%x on%d t2%d nxt%d %08x/%x\n",
+                   (unsigned long long)cycles, !dut.ads_n, ADDR_PINS, BE_PINS, dut.wr_o, !dut.mio_o, !dut.ready_n, !dut.na_n,
+                   BS_PIN, (unsigned)dut.d_i, (unsigned)dut.d_o, dut.CORE(req), dut.CORE(ack), dut.CORE(addr), dut.CORE(size),
+                   dut.CORE(b_req), dut.CORE(b_ack), dut.CORE(b_addr), dut.CORE(b_size), dut.CORE(nx_take), uint32_t(rd(pin_mem + 2)) | uint32_t(rd(pin_mem + 3)) << 8 | uint32_t(rd(pin_mem + 4)) << 16 | uint32_t(rd(pin_mem + 5)) << 24, cyc_addr, cyc_be, cyc_on, cyc_t2, nxt_on, nxt.addr, nxt.be);
         dut.clk = 1;
         dut.eval();
         ++cycles;
+        fpu_check_late();
     }
 #else
     void tick() {
+        dut.pf_flush_i = 0;
+        npx_apply();
         dut.clk = 0;
         dut.eval();
         dut.ack_i = dut.req_o;
@@ -351,6 +452,10 @@ public:
         if (dut.req_o && dut.inta_o) {
             data = inta_vector;
             inta_seen = true;
+        } else if (dut.req_o && !dut.we_o && dut.io_o && npx_port(dut.addr_o)) {
+            npx_cmd = !(dut.addr_o & 4);
+            data = npx_cmd ? dut.npx_stat_o : dut.npx_rdata_o;
+            npx_rd = true;
         } else if (dut.req_o && !dut.we_o) {
             if (dut.io_o) {
                 IoRec r{uint16_t(dut.addr_o), uint8_t(dut.size_o), 0xFFFFFFFFu};
@@ -368,7 +473,9 @@ public:
         }
         dut.rdata_i = data;
         dut.eval();
-        if (dut.req_o && dut.we_o && !dut.special_o) {
+        if (dut.req_o && dut.we_o && dut.io_o && npx_port(dut.addr_o)) {
+            npx_wr = true; npx_cmd = !(dut.addr_o & 4); npx_wd = dut.wdata_o;
+        } else if (dut.req_o && dut.we_o && !dut.special_o) {
             if (dut.io_o) {
                 rtl_outs.push_back(IoRec{uint16_t(dut.addr_o), uint8_t(dut.size_o),
                                          dut.wdata_o & (dut.size_o == 4 ? 0xFFFFFFFFu : ((1u << (8 * dut.size_o)) - 1))});
@@ -385,6 +492,7 @@ public:
         dut.clk = 1;
         dut.eval();
         ++cycles;
+        fpu_check_late();
     }
 
 #endif
@@ -419,16 +527,17 @@ public:
         }
         if (real) { f.fip += uint32_t(f.fcs) << 4; f.fdp += uint32_t(f.fds) << 4; }
         auto *rp = dut.rootp;
-        rp->i386_sys__DOT__u_fpu__DOT__cw_q = f.cw;
-        rp->i386_sys__DOT__u_fpu__DOT__sw_q = f.sw & ~0x3800;
-        rp->i386_sys__DOT__u_fpu__DOT__top_q = (f.sw >> 11) & 7;
-        rp->i386_sys__DOT__u_fpu__DOT__tags_q = f.tw;
-        rp->i386_sys__DOT__u_fpu__DOT__inst_pointer = f.fip;
-        rp->i386_sys__DOT__u_fpu__DOT__operand_pointer = f.fdp;
-        rp->i386_sys__DOT__u_fpu__DOT__last_opcode = f.fop & 0x7FF;
-        rp->i386_sys__DOT__u_fpu__DOT__inst_sel = f.fcs;
-        rp->i386_sys__DOT__u_fpu__DOT__operand_sel = f.fds;
-        auto &st = rp->i386_sys__DOT__u_fpu__DOT__stack_q;
+        rp->i386_sys__DOT__u_npx__DOT__u_fpu__DOT__cw_q = f.cw;
+        rp->i386_sys__DOT__u_npx__DOT__u_fpu__DOT__sw_q = f.sw & ~0x3800;
+        rp->i386_sys__DOT__u_npx__DOT__u_fpu__DOT__top_q = (f.sw >> 11) & 7;
+        rp->i386_sys__DOT__u_npx__DOT__u_fpu__DOT__tags_q = f.tw;
+        // The 386 holds the pointers (spec A19).
+        dut.CPU(fp_ip) = f.fip;
+        dut.CPU(fp_dp) = f.fdp;
+        dut.CPU(fp_op) = f.fop & 0x7FF;
+        dut.CPU(fp_cs) = f.fcs;
+        dut.CPU(fp_ds) = f.fds;
+        auto &st = rp->i386_sys__DOT__u_npx__DOT__u_fpu__DOT__stack_q;
         for (int w = 0; w < 20; ++w) st[w] = 0;
         for (int r = 0; r < 8; ++r) {
             uint8_t by[10];
@@ -492,7 +601,8 @@ int main(int argc, char **argv) {
     long max_report = 40, max_steps = -1;
     bool with_fpu = true;
     long trace_from = -1;
-    bool quiet = false, stop_on_fail = false;
+    bool quiet = false, stop_on_fail = false, error_pin = false;
+    uint32_t ignore_mask[64] = {0};
     for (int i = 2; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--max-report" && i + 1 < argc) max_report = atol(argv[++i]);
@@ -500,11 +610,19 @@ int main(int argc, char **argv) {
         else if (a == "--quiet") quiet = true;
         else if (a == "--stop-on-fail") stop_on_fail = true;
         else if (a == "--no-fpu") with_fpu = false;
+        else if (a == "--error-pin") error_pin = true;
+        else if (a == "--ignore" && i + 1 < argc) {
+            // --ignore FIELD:MASK (hex): bits of a state field not compared,
+            // e.g. 34:60000020 for the 486-only CR0 bits of a level-4 oracle.
+            unsigned fi = 0, m = 0;
+            if (sscanf(argv[++i], "%u:%x", &fi, &m) == 2 && fi < 64) ignore_mask[fi] |= m;
+        }
         else if (a == "--trace-from" && i + 1 < argc) trace_from = atol(argv[++i]);
     }
     Trace tr(argv[1]);
     Bench b;
     b.dut.cp_present_i = with_fpu;
+    b.dut.cp_errpin_i = error_pin;
     b.dut.rst_n = 0;
     for (int i = 0; i < 4; ++i) b.tick();
     b.dut.rst_n = 1;
@@ -526,6 +644,7 @@ int main(int argc, char **argv) {
 
     uint64_t ad_div = 0, carry_ad = 0, trans_approx = 0, trans_max_ulp = 0;
     Fpu fpu_prev, fpu_before, fpu_cur = tr.fpu;
+    bool last_trans = false;
     uint64_t exc_count[32] = {0}, esc_steps = 0;
     uint64_t steps = 0, fails = 0, flag_resync = 0, fpu_skips = 0, hwints = 0, resets = 0;
     std::map<std::string, uint64_t> classes;
@@ -539,6 +658,7 @@ int main(int argc, char **argv) {
         for (auto &m : s.sync)
             for (size_t k = 0; k < m.d.size(); ++k) if (m.addr + k < MEMSZ) b.mem[m.addr + k] = m.d[k];
         if (s.a20 >= 0) b.a20 = s.a20;
+        if (!s.sync.empty() || !s.zero_pages.empty() || s.a20 >= 0) b.pend_flush = true;
         // Instruction bytes for decode-dependent checks.
         uint8_t ib[16];
         uint32_t lin = cur[17] + cur[8];
@@ -612,6 +732,7 @@ int main(int argc, char **argv) {
             for (int i = 0; i < 54; ++i) {
                 uint32_t r = b.field(i), e = nxt[i];
                 if (i == 9) { r &= ~umask; e &= ~umask; }
+                r &= ~ignore_mask[i]; e &= ~ignore_mask[i];
                 if (r != e) {
                     char t[128];
                     snprintf(t, sizeof t, "%s rtl %08x trace %08x", kField[i], b.field(i), nxt[i]);
@@ -676,8 +797,18 @@ int main(int argc, char **argv) {
             if (with_fpu && tr.fpu_seen) {
                 size_t n0 = diffs.size();
                 fpu_before = fpu_prev;
-                uint64_t u = 0;
-                b.fpu_diff(tr.fpu, diffs, is_trans(ib, 16), &u);
+                uint64_t u = b.fpu_late_u;
+                for (auto &d : b.fpu_late) diffs.push_back("(at BUSY# end) " + d);
+                b.fpu_late.clear(); b.fpu_late_u = 0;
+                if (is_fpu(ib, 16)) last_trans = is_trans(ib, 16);
+                if (getenv("NPXDBG") && steps >= strtoull(getenv("NPXDBG"), 0, 0) && steps < strtoull(getenv("NPXDBG"), 0, 0) + 12)
+                    printf("DBG step %llu eip %08x %02x %02x busy %d sw %04x tw %04x top-trace sw %04x late %zu cyc %llu\n", (unsigned long long)steps, cur[8], ib[0], ib[1],
+                           b.dut.fpu_busy_o, b.dut.fpu_sw_o, b.dut.fpu_tw_o, tr.fpu.sw, b.fpu_late.size(), (unsigned long long)b.cycles);
+                if (b.dut.fpu_busy_o) {
+                    b.fpu_pend = true; b.fpu_exp = tr.fpu; b.fpu_pend_trans = last_trans;
+                    b.fpu_pend_real = !(nxt[34] & 1) || ((nxt[9] >> 17) & 1);
+                }
+                else { b.fpu_pend = false; b.fpu_diff(tr.fpu, diffs, last_trans, &u); }
                 if (u) { ++trans_approx; if (u > trans_max_ulp) trans_max_ulp = u; fpu_bad = true; }
                 if (diffs.size() > n0) fpu_bad = true;
             }
@@ -718,7 +849,11 @@ int main(int argc, char **argv) {
         for (auto it = b.undo.rbegin(); it != b.undo.rend(); ++it) b.mem[it->first] = it->second;
         for (auto &w : s.writes)
             for (size_t k = 0; k < w.d.size(); ++k) if (w.addr + k < MEMSZ) b.mem[w.addr + k] = w.d[k];
-        if (fpu_bad || fpu) { b.load_fpu(tr.fpu, !(nxt[34] & 1) || ((nxt[9] >> 17) & 1)); }
+        if (fpu_bad || fpu) {
+            bool real = !(nxt[34] & 1) || ((nxt[9] >> 17) & 1);
+            if (b.dut.fpu_busy_o) { b.fpu_pend = true; b.fpu_exp = tr.fpu; b.fpu_pend_load = true; b.fpu_pend_real = real; }
+            else b.load_fpu(tr.fpu, real);
+        }
         if (!diffs.empty() || fpu || s.reset || b.field(9) != nxt[9] || hung) {
             if (hung || s.reset) {
                 b.dut.rst_n = 0; b.tick(); b.tick(); b.dut.rst_n = 1;
@@ -735,7 +870,8 @@ int main(int argc, char **argv) {
         }
     }
 #if defined(BUS_DX) || defined(BUS_SX)
-    printf("BUS cycles=%" PRIu64 " bs16-cycles=%" PRIu64 " pipelined-cycles=%" PRIu64 "\n", b.bus_cycles, b.bs16_cycles, b.piped_cycles);
+    printf("READS integrity errors=%" PRIu64 "\n", b.read_errors);
+    printf("BUS cycles=%" PRIu64 " bs16-cycles=%" PRIu64 " pipelined-cycles=%" PRIu64 " (across transactions %" PRIu64 ")\n", b.bus_cycles, b.bs16_cycles, b.piped_cycles, b.xpiped_cycles);
 #endif
     printf("FPU transcendental results within tolerance but not bit-exact: %" PRIu64 " steps, max %" PRIu64 " ULP\n", trans_approx, trans_max_ulp);
     printf("EVENTS esc/wait-steps=%" PRIu64, esc_steps);

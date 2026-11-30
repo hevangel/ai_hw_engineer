@@ -40,6 +40,8 @@ Every row cites [387PRM] Appendix C, unless another section is given.
 | N21 | **Error reporting.** As on the 80287, exceptions use ERROR#; IEM has no effect ([387PRM] App. D item 1). |
 | N22 | **C1 and the condition codes (host-measured, section 4.1).** Every numeric instruction leaves C1 = 0 unless it sets it. FNOP, FLDCW, FSTCW, FSTSW, FSTENV, FLDENV, FSAVE/FRSTOR, FCLEX and the FENI/FDISI/FSETPM no-ops keep it. FPREM/FPREM1 with a NaN operand or an invalid operation keep C3, C2 and C0. |
 | N23 | **Control-word loads.** FLDCW, FLDENV and FRSTOR force reserved bit 6 to one and bits 15–13 to zero (host-measured). |
+| N24 | **Status bit B (15)** is a copy of ES, the error summary, for 8087 compatibility, in stored images and on `status_o`. It does not report execution. On the 386–387 interface that role belongs to BUSY#. Found by the 80386 #MF lockstep (`failure_notes/2026-11-30-x87-status-b-bit.md`). |
+| N25 | **CPU interface** (`src/intel_80387_cpi.sv`, the 387 side of the 386 protocol). The 386 reaches the 387 with I/O cycles: the opcode word at 800000F8h (CMD0# low, write), the status word at 800000F8h (read), and operand doublewords at 800000FCh. PEREQ is high while the 387 wants load data or has store data. BUSY# is low from the opcode write until the instruction and any store read-out finish. ERROR# is low while ES = 1. The opcode-word encoding (P1: D10–D0 instruction bits, D16 operand size, D17 protected mode) is an assumption. The 386 keeps the instruction and data pointers (P2), and STEN, READYO# and bus timing are not modelled (P3). |
 
 ## 4. Assumption ledger
 

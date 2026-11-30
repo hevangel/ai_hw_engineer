@@ -11,11 +11,12 @@ Canonical issue: https://github.com/hevangel/ai_engineer/issues/116 (DX #274, SX
 | M2 | Protected mode: descriptor loads and caches, privilege levels, call/interrupt/trap/task gates, TSS task switch (386 and 286 formats), #TS/#NP/#SS/#GP error codes, double fault, IOPL and I/O permission bitmap, 0F 00/LAR/LSL/ARPL | Lockstep runs of HIMEMX, JEMM386 and CWSDPMI (which uses task switches) | Done; open: SingleStepTests protected-mode sets when published, LOADALL |
 | M3 | Paging: two-level page tables, TLB, CR2/CR3, page faults with error codes, accessed/dirty bits, 386 supervisor rules (no CR0.WP) | Lockstep runs of JEMM386 and CWSDPMI | Done; TLB organisation differs (A12) |
 | M4 | Virtual-8086 mode, IOPL-sensitive instructions, V86 interrupt and IRET | Lockstep: DOS, MEM and DIR under JEMM386, DPMI programs under JEMM386 | Done |
-| M5 | Debug registers DR0–DR7 breakpoints, single-step trap, RF, GD, T bit; LOADALL | DRTEST.COM and DEBUG.COM single-stepping under the trace bench; directed LOADALL bench against the ArduinoX86 layout | Done; protected-mode debug paths untraced (A18), LOADALL without an oracle (A17) |
-| M6 | 386DX native bus unit: 32-bit D bus, BE3#–BE0#, BS16# dynamic sizing, NA# pipelining, READY#, LOCK#, HOLD/HLDA, INTA and halt cycles | Software through the pin-level bench with random wait states, BS16# and NA# | Done; pipelining within a transaction only (B1) |
-| M7 | 386SX native bus unit (see ../intel_80386sx/plans) | DOS, JEMM386 and FPU runs through the SX pin-level bench | Done; pipelining within a transaction only (B1) |
-| M8 | 80387 attached through a transaction-level coprocessor port; ESC executed | Lockstep with Bochs's FPU (FPUTEST, Lua) | Done at transaction level |
-| M9 | Native 386–387 protocol: I/O cycles at 800000F8h–800000FEh, PEREQ, BUSY#, ERROR# and #MF; an asynchronous 80387 | 387 datasheet cycle definitions | Planned |
+| M5 | Debug registers DR0–DR7 breakpoints, single-step trap, RF, GD, T bit; LOADALL | DRTEST.COM and DEBUG.COM single-stepping under the trace bench; directed LOADALL bench against the ArduinoX86 layout | Done; real, protected, CPL-3 and V86 debug paths traced (DRTEST, PMDBG, V86DBG; A18); LOADALL without an oracle (A17) |
+| M6 | 386DX native bus unit: 32-bit D bus, BE3#–BE0#, BS16# dynamic sizing, NA# pipelining, READY#, LOCK#, HOLD/HLDA, INTA and halt cycles | Software through the pin-level bench with random wait states, BS16# and NA# | Done; pipelining within a transaction and across transactions for prefetches (B1, M10) |
+| M7 | 386SX native bus unit (see ../intel_80386sx/plans) | DOS, JEMM386 and FPU runs through the SX pin-level bench | Done (B1, M10) |
+| M8 | 80387 attached through a transaction-level coprocessor port; ESC executed | Lockstep with Bochs's FPU (FPUTEST, Lua) | Done; replaced by M9 |
+| M9 | Native 386–387 protocol: I/O cycles at 800000F8h/800000FCh, PEREQ, BUSY#, ERROR# and #MF; a concurrent 80387; pointers kept by the 386 (A19) | FPUTEST, FPUENV and Lua in lockstep with Bochs's FPU on core, DX and SX; MFTEST against Bochs at CPU level 4 with ERROR# wired | Done; the opcode-word encoding is assumed (P1); STEN/READYO# timing not modelled |
+| M10 | Prefetch queue at the chip tops (Q1–Q4) and NA# pipelining across transactions | Pin-level lockstep of every scenario with the queue; read-integrity check of every core read | Done; queue coherent with writes (Q3), unlike the 386 |
 
 ## M1 structure
 

@@ -91,28 +91,13 @@ module intel_80386_core (
     input  logic        intr_i,       // maskable request (level)
     input  logic        nmi_i,        // rising edge requests NMI
     input  logic        rep_stop_i,   // bench: end a REP string iteration early
-    // Coprocessor port (transaction level; see spec 2.5). The core hands
-    // each ESC instruction to the 80387 and performs its operand transfers.
+    // Coprocessor interface (datasheet 231630 section 5.6; spec 2.5):
+    // cp_present_i models the ERROR# sample at reset (387 fitted). The
+    // 80387 is addressed with I/O cycles at 800000F8h/800000FCh.
     input  logic        cp_present_i,
-    output logic        cp_cmd_valid_o,
-    input  logic        cp_cmd_ready_i,
-    output logic [7:0]  cp_opcode_o,
-    output logic [7:0]  cp_modrm_o,
-    output logic [31:0] cp_addr_o,
-    output logic [31:0] cp_ip_o,
-    output logic [15:0] cp_cs_o,
-    output logic [15:0] cp_ds_o,
-    output logic        cp_prot_o,
-    output logic        cp_o32_o,
-    input  logic        cp_mem_valid_i,
-    input  logic        cp_mem_write_i,
-    input  logic [31:0] cp_mem_addr_i,
-    input  logic [7:0]  cp_mem_wdata_i,
-    output logic        cp_mem_ready_o,
-    output logic [7:0]  cp_mem_rdata_o,
-    input  logic        cp_done_i,
-    input  logic        cp_ax_write_i,
-    input  logic [15:0] cp_ax_i,
+    input  logic        cp_pereq_i,     // PEREQ
+    input  logic        cp_busy_n_i,    // BUSY#
+    input  logic        cp_error_n_i,   // ERROR#
     // State load port (SingleStepTests replay). Index order: CR0 CR3 EAX
     // EBX ECX EDX ESI EDI EBP ESP CS DS ES FS GS SS EIP EFLAGS DR6 DR7.
     input  logic        load_i,
@@ -316,22 +301,54 @@ module intel_80386_core (
   assign addr_o = (state == S_WALK) ? w_addr : part_addr;
   assign size_o = (state == S_WALK) ? 3'd4 : part_size;
   assign wdata_o = (state == S_WALK) ? w_wdata : part_wdata;
-  // Coprocessor port.
-  assign cp_cmd_valid_o = (state == S_EXEC) && opx[8:3] == 6'b0_11011 && step == 5'd3;
-  assign cp_opcode_o = opx[7:0];
-  assign cp_modrm_o = modrm_q;
-  // Pointer values for the 80387's exception pointers: in protected mode the
-  // offsets (with the selectors below); in real and V86 mode the 20-bit-style
-  // linear addresses (80387 PRM figure 2-5, the real-mode image). The core
-  // maps the 80387's transfer addresses back to offsets.
-  assign cp_addr_o = pm ? ea : sbase[seg] + ea;
-  assign cp_ip_o = pm ? eip : sbase[1] + eip;
-  assign cp_cs_o = sel[1];
-  assign cp_ds_o = sel[seg];
-  assign cp_prot_o = pm;
-  assign cp_o32_o = o32;
-  assign cp_mem_ready_o = (state == S_EXEC) && opx[8:3] == 6'b0_11011 && step == 5'd5;
-  assign cp_mem_rdata_o = mdata[7:0];
+  // Coprocessor interface. The 386 keeps the 80387's instruction and data
+  // pointers and last opcode (ASSUMPTION A19): in protected mode offsets
+  // with selectors, in real and V86 mode linear addresses (80387 PRM figure
+  // 2-5). FSTENV/FSAVE images get these fields from here; FLDENV/FRSTOR
+  // load them.
+  logic [31:0] fp_ip, fp_dp;
+  logic [15:0] fp_cs, fp_ds;
+  logic [10:0] fp_op;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [127:0] fp_ld;          // pointer fields captured from a loaded image (bits 127:124 reserved)
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic [6:0] esc_i;            // operand byte offset of the current transfer
+  logic esc_mem, esc_ctl, esc_noptr, esc_env;
+  logic [127:0] fp_img;
+  logic [4:0] fp_base, fp_n;
+  logic [31:0] esc_sdata;
+  logic [6:0] esc_rem;
+  logic [2:0] esc_csz;
+  always_comb begin
+    esc_mem = modrm_q[7:6] != 2'b11;
+    // Control forms: the 386 does not test ERROR# (FNSTCW, FNSTENV, FNSAVE,
+    // FNSTSW, FNSTSW AX, FNCLEX, FNINIT).
+    esc_ctl = (esc_mem && (opx[2:0] == 3'd1 || opx[2:0] == 3'd5) && modrm_q[5:4] == 2'b11) ||
+              (opx[2:0] == 3'd7 && modrm_q == 8'hE0) ||
+              (opx[2:0] == 3'd3 && (modrm_q == 8'hE2 || modrm_q == 8'hE3));
+    // Forms that leave the pointers unchanged (the processor-control set).
+    esc_noptr = (opx[2:0] == 3'd3 && !esc_mem) || (opx[2:0] == 3'd7 && modrm_q == 8'hE0) ||
+                (esc_mem && (opx[2:0] == 3'd1 || opx[2:0] == 3'd5) && modrm_q[5]);
+    esc_env = esc_mem && (opx[2:0] == 3'd1 || opx[2:0] == 3'd5) && modrm_q[5] && !modrm_q[3];
+    case ({o32, pm})
+      2'b00: fp_img = {64'b0, fp_dp[19:16], 12'b0, fp_dp[15:0], fp_ip[19:16], 1'b0, fp_op, fp_ip[15:0]};
+      2'b01: fp_img = {64'b0, fp_ds, fp_dp[15:0], fp_cs, fp_ip[15:0]};
+      2'b10: fp_img = {4'b0, fp_dp[31:16], 12'b0, 16'hFFFF, fp_dp[15:0],
+                       4'b0, fp_ip[31:16], 1'b0, fp_op, 16'hFFFF, fp_ip[15:0]};
+      default: fp_img = {16'hFFFF, fp_ds, fp_dp, 5'b0, fp_op, fp_cs, fp_ip};
+    endcase
+    fp_base = o32 ? 5'd12 : 5'd6;
+    fp_n = o32 ? 5'd16 : 5'd8;
+    esc_rem = esc_len(opx[2:0], modrm_q, o32) - esc_i;
+    esc_csz = esc_rem >= 7'd4 ? 3'd4 : 3'd2;
+    for (int k = 0; k < 4; k++) begin
+      logic [6:0] off;
+      off = esc_i + 7'(k);
+      if (esc_env && off >= 7'(fp_base) && off < 7'(fp_base) + 7'(fp_n))
+        esc_sdata[8 * k +: 8] = fp_img[8 * (off - 7'(fp_base)) +: 8];
+      else esc_sdata[8 * k +: 8] = mdata[8 * k +: 8];
+    end
+  end
   assign halted_o = (state == S_HALT);
   assign shutdown_o = (state == S_SHUTDOWN);
 
@@ -587,6 +604,8 @@ module intel_80386_core (
     nmi_q <= nmi_i;
     if (nmi_i && !nmi_q) nmi_pend <= 1'b1;
     if (!rst_n) begin
+      fp_ip <= 32'b0; fp_dp <= 32'b0; fp_cs <= 16'b0; fp_ds <= 16'b0; fp_op <= 11'b0;
+      fp_ld <= 128'b0; esc_i <= 7'd0;
       // ASSUMPTION: A6. Reset values follow the 386 DX datasheet reset
       // table: CS=F000h with base FFFF0000h, EIP=FFF0h, EFLAGS=2, CR0 with
       // PE/MP/EM/TS/PG clear. DX holds the component identifier 0303h.
@@ -1356,9 +1375,14 @@ module intel_80386_core (
               end
             end
 
-            // WAIT (9B): #NM when MP and TS are both set.
+            // WAIT (9B): #NM when MP and TS are both set; with a
+            // coprocessor fitted, waits while BUSY# is low, then ERROR# low
+            // raises #MF (16).
             9'b0_10011011: begin
               if (cr0[1] && cr0[3]) `C_FAULT(7)
+              else if (!cp_present_i) `C_DONE(next_eip)
+              else if (!cp_busy_n_i) step <= 5'd0;
+              else if (!cp_error_n_i) `C_FAULT(16)
               else `C_DONE(next_eip)
             end
 
@@ -1671,40 +1695,103 @@ module intel_80386_core (
               else begin gpr[0] <= {gpr[0][31:8], mdata[7:0]}; `C_DONE(next_eip) end
             end
 
-            // ESC (D8-DF). EM or TS raises #NM. With a coprocessor present
-            // (cp_present_i), the operand's first and last bytes are probed
-            // for segment and page faults (with write checks for stores), so
-            // a fault is taken before the 80387 starts; the instruction is
-            // then passed over the coprocessor port and the core performs
-            // its byte transfers at seg:offset.
+            // ESC (D8-DF). EM or TS raises #NM. With a coprocessor fitted
+            // the 386 waits while BUSY# is low; ERROR# low then raises
+            // #MF (16) except for the control forms. The operand's first and
+            // last bytes are probed for segment and page faults (with write
+            // checks for stores), so a fault is taken before the 80387
+            // starts. The opcode word goes to 800000F8h; operands move one
+            // doubleword at a time through 800000FCh as PEREQ requests:
+            // memory read then I/O write for loads, I/O read then memory
+            // write for stores. FNSTSW AX reads the status port. The 386
+            // then records the pointers (A19).
             // ASSUMPTION: A8. Without a coprocessor the escape completes as a
             // no-op without an operand transfer.
-            // ASSUMPTION: A16. The 80387 executes synchronously: the ESC
-            // instruction retires when the coprocessor finishes, so WAIT
-            // never waits. The coprocessor's ERROR# is a board signal (PC
-            // style, IRQ 13); the core's ERROR# input is not modelled.
             9'b0_11011???: begin
               xb = {25'b0, esc_len(opx[2:0], modrm_q, o32)};
-              if (step == 5'd0) begin
-                if (cr0[2] || cr0[3]) `C_FAULT(7)
-                else if (!cp_present_i) `C_DONE(next_eip)
-                else if (is_mem && xb != 32'b0)
-                  `C_DMEMX(seg, ea, 3'd1, 1'b0, 32'b0, 5'd1, esc_store(opx[2:0], modrm_q))
-                else step <= 5'd3;
-              end else if (step == 5'd1) begin
-                `C_DMEMX(seg, addr_mask(ea + xb - 32'd1), 3'd1, 1'b0, 32'b0, 5'd3,
-                         esc_store(opx[2:0], modrm_q))
-              end else if (step == 5'd3) begin
-                if (cp_cmd_ready_i) step <= 5'd4;
-              end else if (step == 5'd4) begin
-                if (cp_mem_valid_i)
-                  `C_DMEM(seg, addr_mask(pm ? cp_mem_addr_i : cp_mem_addr_i - sbase[seg]), 3'd1,
-                          cp_mem_write_i, {24'b0, cp_mem_wdata_i}, 5'd5)
-                else if (cp_done_i) begin
-                  if (cp_ax_write_i) gpr[0] <= {gpr[0][31:16], cp_ax_i};
+              case (step)
+                5'd0: begin
+                  if (cr0[2] || cr0[3]) `C_FAULT(7)
+                  else if (!cp_present_i) `C_DONE(next_eip)
+                  else step <= 5'd6;
+                end
+                5'd6: begin
+                  if (!cp_busy_n_i) step <= 5'd6;
+                  else if (!esc_ctl && !cp_error_n_i) `C_FAULT(16)
+                  else if (is_mem && xb != 32'b0)
+                    `C_DMEMX(seg, ea, 3'd1, 1'b0, 32'b0, 5'd1, esc_store(opx[2:0], modrm_q))
+                  else step <= 5'd7;
+                end
+                5'd1: `C_DMEMX(seg, addr_mask(ea + xb - 32'd1), 3'd1, 1'b0, 32'b0, 5'd7,
+                               esc_store(opx[2:0], modrm_q))
+                5'd7: begin
+                  esc_i <= 7'd0;
+                  if (opx[2:0] == 3'd7 && modrm_q == 8'hE0)
+                    `C_MEM(32'h800000F8, 3'd2, 1'b0, 32'b0, 1'b1, 5'd8)
+                  else
+                    `C_MEM(32'h800000F8, 3'd4, 1'b1, {14'b0, pm, o32, 5'b11011, opx[2:0], modrm_q},
+                           1'b1, 5'd9)
+                end
+                5'd8: begin
+                  gpr[0] <= {gpr[0][31:16], mdata[15:0]};
                   `C_DONE(next_eip)
                 end
-              end else step <= 5'd4;
+                5'd9: begin
+                  if (!is_mem || xb == 32'b0) step <= 5'd12;
+                  else step <= esc_store(opx[2:0], modrm_q) ? 5'd10 : 5'd11;
+                end
+                5'd10: if (cp_pereq_i) `C_MEM(32'h800000FC, 3'd4, 1'b0, 32'b0, 1'b1, 5'd15)
+                5'd15: `C_DMEM(seg, addr_mask(ea + {25'b0, esc_i}), esc_csz, 1'b1, esc_sdata, 5'd14)
+                5'd11: if (cp_pereq_i) `C_DMEM(seg, addr_mask(ea + {25'b0, esc_i}), esc_csz, 1'b0, 32'b0, 5'd13)
+                5'd13: begin
+                  for (int k = 0; k < 4; k++)
+                    if (esc_env && 7'(esc_i + 7'(k)) >= 7'(fp_base) && 7'(esc_i + 7'(k)) < 7'(fp_base) + 7'(fp_n))
+                      fp_ld[8 * (esc_i + 7'(k) - 7'(fp_base)) +: 8] <= mdata[8 * k +: 8];
+                  `C_MEM(32'h800000FC, 3'd4, 1'b1, mdata, 1'b1, 5'd14)
+                end
+                5'd14: begin
+                  if (esc_i + 7'(esc_csz) >= xb[6:0]) step <= 5'd12;
+                  else begin
+                    esc_i <= esc_i + 7'd4;
+                    step <= esc_store(opx[2:0], modrm_q) ? 5'd10 : 5'd11;
+                  end
+                end
+                default: begin
+                  // Pointer bookkeeping (A19).
+                  if ((opx[2:0] == 3'd3 && modrm_q == 8'hE3) ||
+                      (esc_mem && opx[2:0] == 3'd5 && modrm_q[5:3] == 3'd6)) begin
+                    fp_ip <= 32'b0; fp_dp <= 32'b0; fp_cs <= 16'b0; fp_ds <= 16'b0; fp_op <= 11'b0;
+                  end else if (esc_env && !modrm_q[4]) begin
+                    case ({o32, pm})
+                      2'b00: begin
+                        fp_ip <= {12'b0, fp_ld[31:28], fp_ld[15:0]}; fp_op <= fp_ld[26:16];
+                        fp_dp <= {12'b0, fp_ld[63:60], fp_ld[47:32]};
+                      end
+                      2'b01: begin
+                        fp_ip <= {16'b0, fp_ld[15:0]}; fp_cs <= fp_ld[31:16];
+                        fp_dp <= {16'b0, fp_ld[47:32]}; fp_ds <= fp_ld[63:48];
+                      end
+                      2'b10: begin
+                        fp_ip <= {fp_ld[59:44], fp_ld[15:0]}; fp_op <= fp_ld[42:32];
+                        fp_dp <= {fp_ld[123:108], fp_ld[79:64]};
+                      end
+                      default: begin
+                        fp_ip <= fp_ld[31:0]; fp_cs <= fp_ld[47:32]; fp_op <= fp_ld[58:48];
+                        fp_dp <= fp_ld[95:64]; fp_ds <= fp_ld[111:96];
+                      end
+                    endcase
+                  end else if (!esc_noptr) begin
+                    fp_ip <= pm ? eip : sbase[1] + eip;
+                    fp_cs <= sel[1];
+                    fp_op <= {opx[2:0], modrm_q};
+                    if (esc_mem) begin
+                      fp_dp <= pm ? ea : sbase[seg] + ea;
+                      fp_ds <= sel[seg];
+                    end
+                  end
+                  `C_DONE(next_eip)
+                end
+              endcase
             end
 
             // LOOPNE (E0), LOOPE (E1), LOOP (E2), JCXZ/JECXZ (E3)

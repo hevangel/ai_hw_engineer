@@ -22,26 +22,10 @@ module intel_80386dx (
     output logic        hlda,
     // Coprocessor port (transaction level, spec 2.5; the native 80387
     // protocol through I/O 800000F8h with PEREQ/BUSY#/ERROR# is not built)
-    input  logic        cp_present_i,
-    output logic        cp_cmd_valid_o,
-    input  logic        cp_cmd_ready_i,
-    output logic [7:0]  cp_opcode_o,
-    output logic [7:0]  cp_modrm_o,
-    output logic [31:0] cp_addr_o,
-    output logic [31:0] cp_ip_o,
-    output logic [15:0] cp_cs_o,
-    output logic [15:0] cp_ds_o,
-    output logic        cp_prot_o,
-    output logic        cp_o32_o,
-    input  logic        cp_mem_valid_i,
-    input  logic        cp_mem_write_i,
-    input  logic [31:0] cp_mem_addr_i,
-    input  logic [7:0]  cp_mem_wdata_i,
-    output logic        cp_mem_ready_o,
-    output logic [7:0]  cp_mem_rdata_o,
-    input  logic        cp_done_i,
-    input  logic        cp_ax_write_i,
-    input  logic [15:0] cp_ax_i,
+    input  logic        cp_present_i,   // 387 fitted (ERROR# sampled at reset)
+    input  logic        pereq_i,        // PEREQ
+    input  logic        busy_n,         // BUSY#
+    input  logic        error_n,        // ERROR#
     // Interrupts
     input  logic        intr_i,
     input  logic        nmi_i,
@@ -50,6 +34,7 @@ module intel_80386dx (
     input  logic        dbg_load_i,
     input  logic [5:0]  dbg_idx_i,
     input  logic [31:0] dbg_data_i,
+    input  logic        pf_flush_i,   // model port: external memory update, flush the prefetch queue
     output logic [1791:0] dbg_state_o,
     output logic        boundary_o,
     output logic        halted_o,
@@ -58,6 +43,11 @@ module intel_80386dx (
   logic req, we, io, fetch, inta, special, ack;
   logic [31:0] addr, wdata, rdata;
   logic [2:0] size;
+  // Prefetch queue to bus unit
+  logic b_req, b_we, b_io, b_fetch, b_inta, b_special, b_ack, nx_valid, nx_take;
+  logic [31:0] b_addr, b_wdata, b_rdata;
+  logic [2:0] b_size;
+  logic [31:2] nx_addr;
   /* verilator lint_off UNUSEDSIGNAL */
   logic [639:0] state_unused;
   logic retire_unused;
@@ -67,20 +57,26 @@ module intel_80386dx (
       .req_o(req), .we_o(we), .io_o(io), .fetch_o(fetch), .addr_o(addr), .size_o(size),
       .wdata_o(wdata), .ack_i(ack), .rdata_i(rdata), .inta_o(inta), .special_o(special),
       .intr_i(intr_i), .nmi_i(nmi_i), .rep_stop_i(rep_stop_i),
-      .cp_present_i(cp_present_i), .cp_cmd_valid_o(cp_cmd_valid_o), .cp_cmd_ready_i(cp_cmd_ready_i),
-      .cp_opcode_o(cp_opcode_o), .cp_modrm_o(cp_modrm_o), .cp_addr_o(cp_addr_o), .cp_ip_o(cp_ip_o),
-      .cp_cs_o(cp_cs_o), .cp_ds_o(cp_ds_o), .cp_prot_o(cp_prot_o), .cp_o32_o(cp_o32_o),
-      .cp_mem_valid_i(cp_mem_valid_i), .cp_mem_write_i(cp_mem_write_i), .cp_mem_addr_i(cp_mem_addr_i),
-      .cp_mem_wdata_i(cp_mem_wdata_i), .cp_mem_ready_o(cp_mem_ready_o), .cp_mem_rdata_o(cp_mem_rdata_o),
-      .cp_done_i(cp_done_i), .cp_ax_write_i(cp_ax_write_i), .cp_ax_i(cp_ax_i),
+      .cp_present_i(cp_present_i), .cp_pereq_i(pereq_i), .cp_busy_n_i(busy_n),
+      .cp_error_n_i(error_n),
       .load_i(1'b0), .load_idx_i(5'd0), .load_data_i(32'b0), .state_o(state_unused),
       .dbg_load_i(dbg_load_i), .dbg_idx_i(dbg_idx_i), .dbg_data_i(dbg_data_i),
       .dbg_state_o(dbg_state_o), .retire_o(retire_unused), .boundary_o(boundary_o),
       .halted_o(halted_o), .shutdown_o(shutdown_o));
+  intel_80386_pfq u_pfq (
+      .clk(clk), .rst_n(rst_n), .flush_i(pf_flush_i),
+      .c_req_i(req), .c_we_i(we), .c_io_i(io), .c_fetch_i(fetch), .c_inta_i(inta),
+      .c_special_i(special), .c_addr_i(addr), .c_size_i(size), .c_wdata_i(wdata),
+      .c_ack_o(ack), .c_rdata_o(rdata),
+      .b_req_o(b_req), .b_we_o(b_we), .b_io_o(b_io), .b_fetch_o(b_fetch), .b_inta_o(b_inta),
+      .b_special_o(b_special), .b_addr_o(b_addr), .b_size_o(b_size), .b_wdata_o(b_wdata),
+      .b_ack_i(b_ack), .b_rdata_i(b_rdata),
+      .nx_valid_o(nx_valid), .nx_addr_o(nx_addr), .nx_take_i(nx_take));
   intel_80386dx_bus u_bus (
-      .clk(clk), .rst_n(rst_n), .req_i(req), .we_i(we), .io_i(io), .fetch_i(fetch),
-      .inta_i(inta), .special_i(special), .addr_i(addr), .size_i(size), .wdata_i(wdata),
-      .ack_o(ack), .rdata_o(rdata), .ads_n(ads_n), .a_o(a_o), .be_n(be_n), .mio_o(mio_o),
+      .clk(clk), .rst_n(rst_n), .req_i(b_req), .we_i(b_we), .io_i(b_io), .fetch_i(b_fetch),
+      .inta_i(b_inta), .special_i(b_special), .addr_i(b_addr), .size_i(b_size), .wdata_i(b_wdata),
+      .nx_valid_i(nx_valid), .nx_addr_i(nx_addr), .nx_take_o(nx_take),
+      .ack_o(b_ack), .rdata_o(b_rdata), .ads_n(ads_n), .a_o(a_o), .be_n(be_n), .mio_o(mio_o),
       .dc_o(dc_o), .wr_o(wr_o), .lock_n(lock_n), .d_o(d_o), .d_oe(d_oe), .d_i(d_i),
       .ready_n(ready_n), .na_n(na_n), .bs16_n(bs16_n), .hold(hold), .hlda(hlda));
 endmodule
