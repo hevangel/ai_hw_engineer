@@ -1,0 +1,19 @@
+# Bochs configuration for 80386 trace capture (Bochs 2.8, cpu-level 3).
+# $BOCHS_BIOS: Bochs source bios/ directory; $DISK: floppy image;
+# $BOCHS_MEGS: RAM size (15 for 386 SX runs: the SX maps its BIOS at FF0000h).
+megs: $BOCHS_MEGS
+romimage: file=$BOCHS_BIOS/BIOS-bochs-legacy
+vgaromimage: file=$BOCHS_BIOS/VGABIOS-lgpl-latest
+floppya: 1_44=$DISK, status=inserted
+boot: floppy
+floppy_bootsig_check: disabled=0
+clock: sync=none, time0=946684800
+cpu: count=1, ips=4000000, reset_on_triple_fault=1
+display_library: nogui
+mouse: enabled=0
+port_e9_hack: enabled=1
+log: $BOCHS_LOG
+panic: action=fatal
+error: action=report
+info: action=report
+debug: action=ignore
