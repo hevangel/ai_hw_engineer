@@ -355,7 +355,18 @@ public:
             c.special = dut.mio_o && !dut.dc_o && dut.wr_o;
 #if defined(BUS_SX)
             c.npx = c.io && (c.addr & 0x800000u);
-            if (c.npx) ++npx_cycles;
+            if (c.npx) {
+                ++npx_cycles;
+                static long dbgn = getenv("NPXSXDBG") ? atol(getenv("NPXSXDBG")) : 0;
+                if (dbgn > 0) {
+                    --dbgn;
+                    auto *r = dut.rootp;
+                    printf("NPXSX cyc %llu a%06x be%x wr%d piped%d dev on%d t2%d sel%d hi%d nxt%d rdyo%d\n", (unsigned long long)cycles,
+                           c.addr, c.be, c.wr, cyc_on, r->i386_sys__DOT__u_npx__DOT__cur_on, r->i386_sys__DOT__u_npx__DOT__cur_t2,
+                           r->i386_sys__DOT__u_npx__DOT__cur_sel, r->i386_sys__DOT__u_npx__DOT__hi, r->i386_sys__DOT__u_npx__DOT__nxt_on,
+                           dut.npx_readyo_n);
+                }
+            }
 #endif
             c.wait = rnd() % 3;
 #if defined(BUS_DX)
