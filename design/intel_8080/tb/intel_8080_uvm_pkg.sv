@@ -83,8 +83,12 @@ package intel_8080_uvm_pkg;
         end
         if ((tr.hlda || tr.fault || !tr.rst_n) && tr.req) `uvm_error("BUS","bus driven during hold/fault/reset")
         if (tr.req && tr.io && tr.addr[15:8]!==tr.addr[7:0]) `uvm_error("PORT","I/O address not replicated")
-        if (tr.req && tr.intack && (tr.write_en || tr.io || !(tr.status==8'h23 || tr.status==8'h2b || tr.status==8'h02)))
-          `uvm_error("IRQ","invalid acknowledge/NULL transaction")
+        if (tr.req && tr.intack && (tr.write_en || tr.io || !(tr.status==8'h23 || tr.status==8'h2b || tr.status==8'h82)))
+          `uvm_error("IRQ","invalid acknowledge/operand transaction")
+        // Intel manual chapter 2 HALT: acknowledge status 8Ah is held while halted.
+        if (tr.rst_n && tr.halted && !tr.req && tr.status!==8'h8a) `uvm_error("HALTSTATUS","halted status is not 8Ah")
+        // fault_o is only an internal-consistency guard; no opcode may reach it.
+        if (tr.fault) `uvm_error("FAULT","unexpected internal fault")
       end
       if (tr.check_mask!=0 || tr.check_regs) begin
         checks++;
@@ -107,20 +111,20 @@ package intel_8080_uvm_pkg;
 
   class intel_8080_coverage extends uvm_subscriber #(intel_8080_item);
     `uvm_component_utils(intel_8080_coverage)
-    bit wait_seen, hold_seen, halt_seen, irq_seen, fault_seen, io_seen;
+    bit wait_seen, hold_seen, halt_seen, irq_seen, halt_status_seen, io_seen;
     bit [5:0] reached=0;
     covergroup control_cg;
       option.per_instance=1;
       coverpoint wait_seen; coverpoint hold_seen; coverpoint halt_seen;
-      coverpoint irq_seen; coverpoint fault_seen; coverpoint io_seen;
+      coverpoint irq_seen; coverpoint halt_status_seen; coverpoint io_seen;
     endgroup
     function new(string name, uvm_component parent); super.new(name,parent); control_cg=new(); endfunction
     function void write(intel_8080_item tr);
       if (tr.step && tr.rst_n) begin
         wait_seen=tr.pre_req && !tr.ready; hold_seen=tr.hlda; halt_seen=tr.halted;
-        irq_seen=tr.pre_req && tr.pre_intack && tr.ready; fault_seen=tr.fault;
+        irq_seen=tr.pre_req && tr.pre_intack && tr.ready; halt_status_seen=tr.halted && !tr.req && tr.status==8'h8a;
         io_seen=tr.pre_req && tr.pre_io && tr.ready;
-        reached |= {io_seen,fault_seen,irq_seen,halt_seen,hold_seen,wait_seen};
+        reached |= {io_seen,halt_status_seen,irq_seen,halt_seen,hold_seen,wait_seen};
         control_cg.sample();
       end
     endfunction
@@ -134,6 +138,8 @@ package intel_8080_uvm_pkg;
     bit req_int=0, req_hold=0, req_ready=1;
     bit irq_expect_halted=0;
     intel_8080_item last;
+    int write_count=0;
+    logic [15:0] write_log [0:7];
     function new(string name="intel_8080_control_seq"); super.new(name); endfunction
     task tick(input bit reset_n=1);
       intel_8080_item tr=intel_8080_item::type_id::create("step");
@@ -145,14 +151,17 @@ package intel_8080_uvm_pkg;
           if (irq_index>=3) `uvm_fatal("IRQ","too many injected bytes")
           tr.rdata=irq_bytes[irq_index];
           tr.check_irq_status=1;
-          tr.expected_irq_status=irq_index==0 ? (irq_expect_halted ? 8'h2b : 8'h23) : 8'h02;
+          tr.expected_irq_status=irq_index==0 ? (irq_expect_halted ? 8'h2b : 8'h23) : 8'h82;
         end else if (last.io) tr.rdata=last.addr[7:0]^8'h5a;
         else tr.rdata=memory[last.addr];
       end
       finish_item(tr);
       if (tr.pre_req && tr.ready && reset_n) begin
         if (tr.pre_intack) irq_index++;
-        if (tr.pre_write && !tr.pre_io) memory[tr.pre_addr]=tr.pre_wdata;
+        if (tr.pre_write && !tr.pre_io) begin
+          memory[tr.pre_addr]=tr.pre_wdata;
+          write_log[write_count%8]=tr.pre_addr; write_count++;
+        end
       end
       last=tr;
     endtask
@@ -194,13 +203,6 @@ package intel_8080_uvm_pkg;
       wait_retire(3); wait_retire(4); wait_retire(7); wait_retire(10);
       wait_retire(13); wait_retire(16); wait_retire(17);
       check(8'hff,17,16'h9000,8'h5a,1,0,0,0,1);
-    endtask
-    task wait_fault(input logic [15:0] expected_pc);
-      bit found=0;
-      for (int count=0;count<50 && !found;count++) begin tick(); found=last.fault; end
-      if (!found) `uvm_fatal("TIMEOUT","expected validity fault not raised")
-      check(8'hff,expected_pc,16'h9000,8'h5a,0,0,0,1,1);
-      repeat (3) tick();
     endtask
     task body;
       setup_program(); reset_chip();
@@ -257,13 +259,34 @@ package intel_8080_uvm_pkg;
       completed_scenarios++;
 
       reset_chip(); setup_program(); initialize_through_ei();
-      irq_bytes[0]=8'he3; req_int=1; wait_retire(18); wait_fault(18);
+      // Injected XTHL executes (no fault): exchange HL with the top of stack, H to SP+1
+      // first, then L to SP (manual table 2-16..2-19), PC and SP unchanged.
+      memory[16'h9000]=8'h56; memory[16'h9001]=8'h34;
+      irq_bytes[0]=8'he3; req_int=1; write_count=0;
+      wait_retire(18); wait_retire(18); req_int=0;
+      check(8'hff,18,16'h9000,8'h5a,0,0,0,0);
+      if (irq_index!=1 || write_count!=2 || write_log[0]!==16'h9001 || write_log[1]!==16'h9000 ||
+          memory[16'h9000]!==8'hbc || memory[16'h9001]!==8'h9a || last.regs[15:0]!==16'h3456)
+        `uvm_error("XTHL","injected XTHL exchange/order wrong")
       completed_scenarios++;
+      // Undocumented aliases execute like their canonical opcode (no fault).
       for (int code=0;code<256;code++) begin
         case (code)
           'h08,'h10,'h18,'h20,'h28,'h30,'h38,'hcb,'hd9,'hdd,'hed,'hfd: begin
-            reset_chip(); check(8'hff,0,16'h9000,8'h5a,0,0,0,0,1);
-            memory[0]=8'(code); wait_fault(1); completed_scenarios++;
+            reset_chip(); setup_program(); initialize_through_ei();
+            memory[17]=8'(code); memory[18]=0; memory[19]=8'h40;
+            memory[16'h9000]=8'h20; memory[16'h9001]=0; memory[16'h0020]=8'h76;
+            case (code)
+              'hcb: begin wait_retire(16'h4000); check(8'hff,16'h4000,16'h9000,8'h5a,1); end
+              'hd9: begin wait_retire(16'h0020); check(8'hff,16'h0020,16'h9002,8'h5a,1); end
+              'hdd,'hed,'hfd: begin
+                wait_retire(16'h4000); check(8'hff,16'h4000,16'h8ffe,8'h5a,1);
+                if (memory[16'h8ffe]!==8'h14 || memory[16'h8fff]!==0)
+                  `uvm_error("ALIAS","alias CALL did not push the return address")
+              end
+              default: begin memory[17]=8'(code); wait_retire(18); check(8'hff,18,16'h9000,8'h5a,1,0,0,0,1); end
+            endcase
+            completed_scenarios++;
           end
           default: ;
         endcase

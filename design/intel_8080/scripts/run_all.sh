@@ -10,6 +10,8 @@ verilator --lint-only -Wall --top-module intel_8080 \
 sh "$SCRIPT_DIR/run_formal.sh"
 sh "$SCRIPT_DIR/run_alu.sh"
 sh "$SCRIPT_DIR/run_units.sh"
+sh "$SCRIPT_DIR/run_bus.sh"
+sh "$SCRIPT_DIR/run_negative.sh"
 sh "$SCRIPT_DIR/run_software.sh"
 sh "$SCRIPT_DIR/run_sim.sh"
 sh "$SCRIPT_DIR/run_synth.sh"

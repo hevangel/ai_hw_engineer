@@ -38,14 +38,11 @@ module tb_software;
   task automatic load_unit;
     parsed=$fscanf(trace_fd,"%d %h %d %d %d\n",unit_id,unit_opcode,unit_variant,patch_count,rows_remaining);
     if (parsed!=5) begin
-      if (unit_cases!=7808) $fatal(1,"incomplete unit cases: %0d",unit_cases);
+      if (unit_cases!=8192) $fatal(1,"incomplete unit cases: %0d",unit_cases);
       for (int code=0;code<256;code++) begin
-        case (code)
-          'h08,'h10,'h18,'h20,'h28,'h30,'h38,'hcb,'hd9,'hdd,'hed,'hfd: ;
-          default: if (!opcode_seen[code]) $fatal(1,"missing opcode %h",8'(code));
-        endcase
+        if (!opcode_seen[code]) $fatal(1,"missing opcode %h",8'(code));
       end
-      $display("TEST PASSED: %0d cases, all 244 documented opcodes, %0d exact retirement/next-instruction/effect checks; 0 failures",unit_cases,checked);
+      $display("TEST PASSED: %0d cases, all 256 opcodes, %0d exact retirement/next-instruction/effect checks; 0 failures",unit_cases,checked);
       $finish;
     end else begin
       if (unit_id!=unit_cases || unit_variant<0 || unit_variant>=32 || rows_remaining<8)
