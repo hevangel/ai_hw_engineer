@@ -79,3 +79,19 @@ Benchmark (BIU-level request profiles, not instruction-accurate): `intel_8086/re
 System consumers: only `system/ibm_ps2_model30/src/ibm_ps2_model30.sv:125` instantiates a native BIU (`intel_8086_chip`). PS/2 Model 30 bus formal (fixed disk, bus bridge) passed. Its simulator build needs `lz4.h` for FST tracing, which this sandbox lacks. With a local lz4 shim the traced build passed strict lint, but the built simulator segfaults at startup in `--board-tests` on the pre-change base commit a389155 as well, so the system board, disk and software tests could not be used as a regression gate here (environment, not caused by this change). The IBM PC 5150 and XT 5160 use the `intel_8086` EU with their own adapters, not these BIUs; their scripts were not rerun.
 
 Remaining gaps: shared EU scheduler and instruction cycle counts, queue-resume timing (A8), EU-to-EU back-to-back (one IDLE clock because the EU cannot present its next operand early), full 8088 3,007,000-vector corpus, physical bus-trace temporal differential, HALT, LOCK and RQ/GT randomized sweeps (covered by directed native tests and formal), and electrical behavior.
+
+## EU request handshake (issue 322) results
+
+Lookahead handshake between the shared EU and both BIUs. Pin-measured T1 spacing for odd-word halves, odd-port IN/OUT and the INTA pair: before 7 clocks (git 83d8dea), after 4. Whole instruction streams are in `intel_8086/report/biu_benchmark.md` (native section); aligned and data-dependent pairs are unchanged and no universal speedup is claimed.
+
+| Step | 8086 | 8088 |
+|---|---|---|
+| strict lint | pass | pass |
+| formal bmc, prove, cover | pass | pass |
+| BIU requester sweep (16 seeds, with lock/inhibit/suspend/halted and offers) | pass | pass |
+| mutation controls (12 mutants, five new `chain_*`) | all killed | all killed |
+| native directed tests (new EU->EU spacing, effect counts) | pass | pass |
+| vectors (646,000 / 639,000 per mode) | pass | pass |
+| DEBUG.COM | pass | pass |
+| Yosys synthesis | pass | pass |
+| UVM (xezim), PS/2 Model 30 simulator | not run | not run |
