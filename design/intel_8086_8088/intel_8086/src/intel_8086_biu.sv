@@ -74,6 +74,18 @@ module intel_8086_biu (
   logic request_hold, request_grant, release_request;
   logic halt_announced, halt_indicate;
   integer index;
+  // Next-transfer selection shared by IDLE and T4 (direct T4->T1). At T4 the
+  // request the EU presents belongs to the cycle that is completing when that
+  // cycle was an EU transfer (eu_ready_o), so only a background CODE fill may
+  // follow it. After a CODE cycle any EU data request is a distinct pending one.
+  logic start_window, eu_data_ok;
+  logic [2:0] next_count;
+  logic [15:0] next_fetch_ip;
+  assign start_window = (phase == IDLE || phase == T4) && owned && !flush_i &&
+      ((!request_hold && !request_grant) || lock_i || lock_delayed || inhibit_i);
+  assign eu_data_ok = phase == IDLE || cycle_prefetch;
+  assign next_count = count + {1'b0, (prefetch_finish ? prefetch_bytes : 2'b0)} - {2'b0, queue_pop};
+  assign next_fetch_ip = fetch_ip + {14'b0, (prefetch_finish ? prefetch_bytes : 2'b0)};
   function automatic logic [2:0] advance(input logic [2:0] pointer, input logic [1:0] amount);
     logic [3:0] sum;
     begin
@@ -226,32 +238,7 @@ module intel_8086_biu (
           count <= count + {1'b0, (prefetch_finish ? prefetch_bytes : 2'b0)} - {2'b0, queue_pop};
       end
       case (phase)
-        IDLE:
-        if(owned && ((!request_hold && !request_grant) || lock_i || lock_delayed || inhibit_i) && !flush_i) begin
-          if (eu_req_i && !eu_fetch_i) begin
-            cycle_addr <= eu_addr_i | {19'b0, eu_be_i == 2};
-            cycle_be <= eu_be_i;
-            cycle_segment <= eu_segment_i;
-            cycle_wdata <= eu_wdata_i;
-            cycle_write <= eu_write_i;
-            cycle_io <= eu_io_i;
-            cycle_intack <= eu_intack_i;
-            cycle_prefetch <= 0;
-            phase <= T1;
-          end else if (count <= 4 && !halted_i && !suspend_i && !inhibit_i) begin
-            cycle_addr <= physical(queue_cs, fetch_ip);
-            cycle_be <= fetch_ip[0] ? 2'b10 : 2'b11;
-            cycle_segment <= 2;
-            cycle_wdata <= 0;
-            cycle_write <= 0;
-            cycle_io <= 0;
-            cycle_intack <= 0;
-            cycle_prefetch <= 1;
-            prefetch_bytes <= fetch_ip[0] ? 1 : 2;
-            cycle_discard <= 0;
-            phase <= T1;
-          end
-        end
+        IDLE: ;
         T1: phase <= T2;
         T2: begin
           sampled_ready <= ready_i;
@@ -271,6 +258,32 @@ module intel_8086_biu (
         T4: phase <= IDLE;
         default: phase <= IDLE;
       endcase
+      // Same selection from IDLE and from T4 (overrides the T4 default above).
+      if (start_window) begin
+          if (eu_req_i && !eu_fetch_i && eu_data_ok) begin
+            cycle_addr <= eu_addr_i | {19'b0, eu_be_i == 2};
+            cycle_be <= eu_be_i;
+            cycle_segment <= eu_segment_i;
+            cycle_wdata <= eu_wdata_i;
+            cycle_write <= eu_write_i;
+            cycle_io <= eu_io_i;
+            cycle_intack <= eu_intack_i;
+            cycle_prefetch <= 0;
+            phase <= T1;
+          end else if (next_count <= 4 && !halted_i && !suspend_i && !inhibit_i) begin
+            cycle_addr <= physical(queue_cs, next_fetch_ip);
+            cycle_be <= next_fetch_ip[0] ? 2'b10 : 2'b11;
+            cycle_segment <= 2;
+            cycle_wdata <= 0;
+            cycle_write <= 0;
+            cycle_io <= 0;
+            cycle_intack <= 0;
+            cycle_prefetch <= 1;
+            prefetch_bytes <= next_fetch_ip[0] ? 1 : 2;
+            cycle_discard <= 0;
+            phase <= T1;
+          end
+        end
     end
   end
 `ifdef FORMAL
@@ -280,7 +293,7 @@ module intel_8086_biu (
   logic [1:0] redirects_during_fetch;
   always_ff @(posedge clk) begin
     past_valid <= 1;
-    if (!rst_n || phase == IDLE) redirects_during_fetch <= 0;
+    if (!rst_n || phase == IDLE || phase == T4) redirects_during_fetch <= 0;
     else if (cycle_prefetch && flush_i && redirects_during_fetch != 2)
       redirects_during_fetch <= redirects_during_fetch + 2'd1;
     if (!past_valid) assume (!rst_n);

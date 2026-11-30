@@ -357,7 +357,7 @@ static void native_tests(Bench &b){
     // Spacing is measured only on bus pins (cycle starts), never on DUT phase.
     {
         const char *spacing_env=std::getenv("I8088_EXPECT_T1_SPACING");
-        const unsigned expected=spacing_env ? unsigned(std::atoi(spacing_env)):5;
+        const unsigned expected=spacing_env ? unsigned(std::atoi(spacing_env)):4;
         for(bool mode:{true,false}){
             b.min_mode=mode;b.random_wait=false;
             b.boot({0x9b,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90});
