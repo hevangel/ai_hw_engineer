@@ -3,7 +3,7 @@
 | Check | Command | Oracle / reference | Status |
 | --- | --- | --- | --- |
 | Lint | `scripts/run_lint.sh` | `verilator --lint-only -Wall` | pass |
-| Physical-capture replay | `scripts/run_vectors.sh` | SingleStepTests/80386 `459d49fb` `v1_ex_real_mode`, captured on an 80386EX | 1,758,671 / 1,758,691 pass; 20 listed open |
+| Physical-capture replay | `scripts/run_vectors.sh` | SingleStepTests/80386 `459d49fb` `v1_ex_real_mode`, captured on an 80386EX | 1,758,690 pass, 0 fail; 9 waived, 0 open |
 | Formal | `scripts/run_formal.sh` | Division identity; ALU flags against integer definitions | pass |
 | Synthesis | `scripts/run_synth.sh` | Yosys generic synthesis (`-noshare`) | pass (85,524 cells) |
 | Original software (lockstep) | `scripts/run_software.sh` | Bochs 2.8 at cpu-level 3 with the rtltrace instrumentation (`sw/bochs`), running the Bochs legacy BIOS, FreeDOS 1.3, HIMEMX, JEMM386, CWSDPMI and NASM | see report |

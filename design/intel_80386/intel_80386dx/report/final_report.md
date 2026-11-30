@@ -7,7 +7,7 @@ Date: 2026-11-30 (M1: 2026-11-27; M1–M8: 2026-11-29). Canonical issue: [hevang
 | Gate | Result |
 | --- | --- |
 | Lint (`verilator --lint-only -Wall`) | pass for the core, `intel_80386dx` and `intel_80386sx` |
-| Physical-capture replay (SingleStepTests/80386 `459d49fb`, `v1_ex_real_mode`, 941 files) | **1,758,671 pass, 20 fail** (all 20 listed open), 8 waived, 1 upstream-revoked |
+| Physical-capture replay (SingleStepTests/80386 `459d49fb`, `v1_ex_real_mode`, 941 files) | **1,758,690 pass, 0 fail** (0 open), 9 waived, 1 upstream-revoked |
 | Original software in lockstep with a Bochs 386 trace | **537.7M instructions, 0 mismatches** over 17 scenarios: BIOS and FreeDOS boot; HIMEMX + JEMM386 (protected mode, paging, V86); CWSDPMI + NASM (32-bit protected mode, task switches); FPUTEST, FPUENV + Lua on a concurrent 80387 through the native protocol (an 80387SX at the pins on the 386SX); MFTEST (#MF, against Bochs at CPU level 4); DRTEST, PMDBG, V86DBG, PMPATHS and DEBUG.COM (breakpoints and single step in real mode, ring 0, ring 3 and V86; call gates, conforming and expand-down segments, 286 TSS, task gate, double fault) |
 | Same software at the pins through the 386DX and 386SX bus units, with the prefetch queue | Every scenario on both chips except the DPMI runs: 0 mismatches and 0 read-integrity errors over 720.8M bus cycles, with random wait states, 235.5M BS16# cycles and 107.9M NA#-pipelined cycles (48.5M of them across transactions) |
 | Directed LOADALL bench (`scripts/run_loadall.sh`) | 100/100 checks (real and protected-mode tables) |
