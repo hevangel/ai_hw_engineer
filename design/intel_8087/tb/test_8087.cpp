@@ -207,7 +207,7 @@ static void formats(Bench &b) {
     b.init();b.load(7);b.load(9);b.cw(0x0bff);
     auto regs=b.d.registers_o;uint16_t tags=b.d.tags_o;uint16_t cw=b.d.control_o,sw=b.d.status_o;
     b.cmd(0xdd,0x30,0x500);require(b.d.tags_o==0xffff&&b.d.control_o==0x03ff,"FSAVE initializes");
-    b.cmd(0xdd,0x20,0x500);require(b.d.registers_o==regs&&b.d.tags_o==tags&&b.d.control_o==cw,"FRSTOR exact image");
+    b.cmd(0xdd,0x20,0x500);require(std::memcmp(&b.d.registers_o,&regs,sizeof regs)==0&&b.d.tags_o==tags&&b.d.control_o==cw,"FRSTOR exact image");
     require((b.d.status_o&0x7fff)==(sw&0x7fff),"FRSTOR status");
     b.cmd(0xd9,0x30,0x600);require((b.d.control_o&0x3f)==0x3f,"FSTENV masks exceptions");
     require(b.get<uint16_t>(0x600)==cw,"FSTENV original CW");

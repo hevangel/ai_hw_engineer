@@ -116,7 +116,7 @@ module intel_8087_trans #(
                     0:phase<=1;
                     1:begin
                         x<={1'b0,15'h3fff,x_i[63:0]};
-                        base_exp<=fp_integer(64'($signed({1'b0,x_i[78:64]})-17'sd16383));
+                        base_exp<=fp_integer($signed({49'b0,x_i[78:64]})-64'sd16383);
                         phase<=10;
                     end
                     2,5,6,7:begin

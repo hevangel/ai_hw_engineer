@@ -26,6 +26,14 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-11-30 - x87 benches: FRSTOR register check compared pointers](2026-11-30-x87-bench-wide-compare.md)
+  `==` on a Verilator `VlWide` port compared array addresses, so the 8087,
+  80287 and 80387 FSAVE/FRSTOR register checks could never pass; now byte-wise.
+
+- [2026-11-30 - 80387: status word B bit did not mirror ES](2026-11-30-x87-status-b-bit.md)
+  Found by the 386 #MF lockstep test; no earlier stimulus stored a status
+  word with ES = 1.
+
 - [2026-11-22 - 80286 protected-mode fault rules and CPL found by review](2026-11-22-intel80286-review-284-fault-rules.md)
   Issue #284: #DF through an interrupt gate shut down, CPL came from the CS
   selector so most real-mode loaders could not enter protected mode, and five

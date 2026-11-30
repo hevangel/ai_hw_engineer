@@ -37,7 +37,7 @@ static void extra_tests(Bench &b) {
     // FSAVE/FRSTOR round trip in protected format.
     b.load(-2.5L);auto regs=b.d.registers_o;auto tags=b.d.tags_o;
     b.cmd(0xdd,0x30,0x700);require(b.d.tags_o==0xffff,"FSAVE initializes");
-    b.cmd(0xdd,0x20,0x700);require(b.d.registers_o==regs&&b.d.tags_o==tags,"protected FSAVE/FRSTOR");
+    b.cmd(0xdd,0x20,0x700);require(std::memcmp(&b.d.registers_o,&regs,sizeof regs)==0&&b.d.tags_o==tags,"protected FSAVE/FRSTOR");
     // Only hardware RESET returns to real-address mode (p. 3-5).
     b.d.rst_n=0;b.tick();b.d.rst_n=1;b.tick();
     b.init();b.load(3);b.cmd(0xd8,0x06,0x5a5a4,0xbcdef);b.cmd(0xd9,0x30,0x600);
