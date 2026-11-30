@@ -40,9 +40,10 @@ module intel_80387sx (
     output logic [15:0] cw_o, sw_o, tw_o,
     output logic [639:0] regs_o
 );
-  // Cycle tracking: every bus cycle (to know when the 387SX's own cycles
-  // reach T2) and one pipelined successor (NA#).
-  logic cur_on, cur_t2, cur_sel, cur_wr, cur_cmd;
+  // Cycle tracking: every bus cycle (to know which cycle READY# ends) and
+  // one pipelined successor (NA#). ADS# is sampled at the end of T1 (or of a
+  // T2 for a pipelined address), so a tracked cycle is always in T2.
+  logic cur_on, cur_sel, cur_wr, cur_cmd;
   logic nxt_on, nxt_sel, nxt_wr, nxt_cmd;
   logic sel;
   assign sel = !nps1_n && nps2;
@@ -62,17 +63,17 @@ module intel_80387sx (
       .rdata_o(rdata), .status_o(status), .pereq_o(pereq_o), .busy_n_o(busy_n_o),
       .error_n_o(error_n_o), .cw_o(cw_o), .sw_o(sw_o), .tw_o(tw_o), .regs_o(regs_o));
 
-  assign readyo_n = !(cur_on && cur_t2 && cur_sel);
-  assign d_oe = cur_on && cur_t2 && cur_sel && !cur_wr;
+  assign readyo_n = !(cur_on && cur_sel);
+  assign d_oe = cur_on && cur_sel && !cur_wr;
   assign d_o = cur_cmd ? status : (hi ? rdata[31:16] : rdata[15:0]);
 
   logic done;
-  assign done = cur_on && cur_t2 && !ready_n;
+  assign done = cur_on && !ready_n;
 
   always_ff @(posedge clk) begin
     wr_s <= 1'b0; rd_s <= 1'b0;
     if (!rst_n) begin
-      cur_on <= 1'b0; cur_t2 <= 1'b0; cur_sel <= 1'b0; cur_wr <= 1'b0; cur_cmd <= 1'b0;
+      cur_on <= 1'b0; cur_sel <= 1'b0; cur_wr <= 1'b0; cur_cmd <= 1'b0;
       nxt_on <= 1'b0; nxt_sel <= 1'b0; nxt_wr <= 1'b0; nxt_cmd <= 1'b0;
       hi <= 1'b0; lo_q <= 16'b0; cmd_s <= 1'b0; wd_s <= 32'b0;
     end else begin
@@ -91,19 +92,19 @@ module intel_80387sx (
       // Cycle sequencing (ADS# in T2 of a cycle is a pipelined address).
       if (done) begin
         if (nxt_on) begin
-          cur_on <= 1'b1; cur_t2 <= 1'b1; cur_sel <= nxt_sel; cur_wr <= nxt_wr; cur_cmd <= nxt_cmd;
+          cur_on <= 1'b1; cur_sel <= nxt_sel; cur_wr <= nxt_wr; cur_cmd <= nxt_cmd;
           nxt_on <= 1'b0;
         end else if (!ads_n) begin
-          // Address issued in the last T2 (NA#): the cycle starts in T2.
-          cur_on <= 1'b1; cur_t2 <= 1'b1; cur_sel <= sel; cur_wr <= w_r; cur_cmd <= !cmd0_n;
+          // Address issued in the last T2 (NA#): the next state is its T2.
+          cur_on <= 1'b1; cur_sel <= sel; cur_wr <= w_r; cur_cmd <= !cmd0_n;
         end else cur_on <= 1'b0;
       end else if (cur_on) begin
-        cur_t2 <= 1'b1;
-        if (!ads_n && cur_t2) begin
+        if (!ads_n) begin
           nxt_on <= 1'b1; nxt_sel <= sel; nxt_wr <= w_r; nxt_cmd <= !cmd0_n;
         end
       end else if (!ads_n) begin
-        cur_on <= 1'b1; cur_t2 <= 1'b0; cur_sel <= sel; cur_wr <= w_r; cur_cmd <= !cmd0_n;
+        // ADS# in T1: the next state is T2.
+        cur_on <= 1'b1; cur_sel <= sel; cur_wr <= w_r; cur_cmd <= !cmd0_n;
       end
     end
   end

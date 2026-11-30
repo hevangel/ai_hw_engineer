@@ -361,8 +361,8 @@ public:
                 if (dbgn > 0) {
                     --dbgn;
                     auto *r = dut.rootp;
-                    printf("NPXSX cyc %llu a%06x be%x wr%d piped%d dev on%d t2%d sel%d hi%d nxt%d rdyo%d\n", (unsigned long long)cycles,
-                           c.addr, c.be, c.wr, cyc_on, r->i386_sys__DOT__u_npx__DOT__cur_on, r->i386_sys__DOT__u_npx__DOT__cur_t2,
+                    printf("NPXSX cyc %llu a%06x be%x wr%d piped%d dev on%d sel%d hi%d nxt%d rdyo%d\n", (unsigned long long)cycles,
+                           c.addr, c.be, c.wr, cyc_on, r->i386_sys__DOT__u_npx__DOT__cur_on,
                            r->i386_sys__DOT__u_npx__DOT__cur_sel, r->i386_sys__DOT__u_npx__DOT__hi, r->i386_sys__DOT__u_npx__DOT__nxt_on,
                            dut.npx_readyo_n);
                 }
@@ -379,8 +379,11 @@ public:
             else { cur = c; cyc_on = true; cyc_t2 = false; }
         } else if (cyc_on && !cyc_t2) cyc_t2 = true;
         if (cyc_on && cyc_t2) {
+#if defined(BUS_SX)
             if (cur.npx) ready = !dut.npx_readyo_n;   // 80387SX READYO#
-            else if (cur.wait == 0) ready = true; else --cur.wait;
+            else
+#endif
+            if (cur.wait == 0) ready = true; else --cur.wait;
         }
         cyc_addr = cur.addr; cyc_be = cur.be; cyc_io = cur.io; cyc_wr = cur.wr;
         cyc_inta = cur.inta; cyc_special = cur.special; cyc_bs16 = cur.bs16;
