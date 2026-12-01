@@ -10,7 +10,7 @@ reaches implementation.
 - Source and provenance ledger: [spec/sources.md](spec/sources.md)
 - Architecture specification and current milestone report:
   [spec/spec.md](spec/spec.md),
-  [report/2026-11-28-m10-edit.md](report/2026-11-28-m10-edit.md)
+  [report/2026-12-01-m11-core-completion.md](report/2026-12-01-m11-core-completion.md)
 
 ## History
 
@@ -62,34 +62,30 @@ compatibility implies cycle fidelity.
 | Protection keys (M8) | implemented: 2 KiB blocks with a 4-bit key and fetch-protection bit, protection exception (code 4) for protected stores and fetches |
 | Decimal conversions and arithmetic (M9) | implemented: `PACK`, `UNPK`, `MVO`, `CVB`, `CVD`, `ZAP`, `CP`, `AP`, `SP`, `MP`, `DP` with data (7), decimal-overflow (10) and decimal-divide (11) interruptions, and the SET PROGRAM MASK bit-order correction |
 | Editing (M10) | implemented: `ED` and `EDMK` with the fill/selector/starter/separator rules, the significance-indicator and CC rules, source termination on a high-order sign code, and the GR1 marking rule |
-| Storage, channel I/O, protection/DAT, SVC/external/I/O interruptions | not started |
+| Core non-FP completion & fetch protection (M11) | implemented: `BALR`, `BAL`, `BCTR`, `BCT`, `BXH`, `BXLE`, `LM`, `STM`, `LPR`, `LNR`, `LCR`, `ALR`, `AL`, `SLR`, `SL`, `SRL`, `SLL`, `SRDL`, `SLDL`, `NI`, `OI`, `XI`, `TS`, `SSK`, `ISK`, and instruction-fetch protection (92 operations total) |
+| Floating point, channel I/O, DAT, I/O and machine-check interruptions | not started |
 | Model members (20, 22, 25, 30, 40, 44, 50, 65, 67, 75, 85, 91, 95, 195) | not started; each will be a member folder |
-| Independent emulator oracle, IBM diagnostics, real OS boot | not started (issues #383, #441, #429 and later) |
+| Independent emulator oracle (59/59 cases), IBM diagnostics, real OS boot | differential oracle active (#383); IBM diagnostics and OS boot not started (#441, #429) |
 
 The core is a **functional** increment, not a qualified S/360 CPU. It runs
 hand-assembled programs that exercise every instruction and interruption it
 implements, and it has formal proofs for the arithmetic unit, the address
 adder, the PSW field contract, the retirement contract and the program-check
 suppression rules. It does **not** yet run historical S/360 software, does not
-implement protection or DAT, has only program interruptions, and has no timing
-or microarchitecture claim. See
+implement floating point, DAT or channel I/O, and has no timing or
+microarchitecture claim. See
 [report/2026-11-05-m1-core.md](report/2026-11-05-m1-core.md),
-[report/2026-11-08-m2-status-switching.md](report/2026-11-08-m2-status-switching.md)
-and
-[report/2026-11-17-m3-fixedpoint.md](report/2026-11-17-m3-fixedpoint.md) and
-[report/2026-11-18-m4-character-ss.md](report/2026-11-18-m4-character-ss.md)
-and
-[report/2026-11-20-m5-translate-execute.md](report/2026-11-20-m5-translate-execute.md)
-and
-[report/2026-11-23-m6-addressing-external.md](report/2026-11-23-m6-addressing-external.md)
-and
-[report/2026-11-24-m7-fetch-checks.md](report/2026-11-24-m7-fetch-checks.md)
-and
-[report/2026-11-25-m8-protection-keys.md](report/2026-11-25-m8-protection-keys.md)
-and
-[report/2026-11-27-m9-decimal.md](report/2026-11-27-m9-decimal.md)
-and
+[report/2026-11-08-m2-status-switching.md](report/2026-11-08-m2-status-switching.md),
+[report/2026-11-17-m3-fixedpoint.md](report/2026-11-17-m3-fixedpoint.md),
+[report/2026-11-18-m4-character-ss.md](report/2026-11-18-m4-character-ss.md),
+[report/2026-11-20-m5-translate-execute.md](report/2026-11-20-m5-translate-execute.md),
+[report/2026-11-23-m6-addressing-external.md](report/2026-11-23-m6-addressing-external.md),
+[report/2026-11-24-m7-fetch-checks.md](report/2026-11-24-m7-fetch-checks.md),
+[report/2026-11-25-m8-protection-keys.md](report/2026-11-25-m8-protection-keys.md),
+[report/2026-11-27-m9-decimal.md](report/2026-11-27-m9-decimal.md),
 [report/2026-11-28-m10-edit.md](report/2026-11-28-m10-edit.md)
+and
+[report/2026-12-01-m11-core-completion.md](report/2026-12-01-m11-core-completion.md)
 for the measured evidence and the exact list of limitations.
 
 ## Folder layout

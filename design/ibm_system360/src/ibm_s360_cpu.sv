@@ -140,10 +140,15 @@ module ibm_s360_cpu #(
     S_DEC_MP    = 5'd21,  // MP multiply step: product += A * b_j
     S_DEC_DIV   = 5'd22,  // DP bring-down plus trial-subtract step
     S_DEC_CVB   = 5'd23,  // CVB Horner conversion step
-    S_DEC_CVD   = 5'd24   // CVD double-dabble step
+    S_DEC_CVD   = 5'd24,  // CVD double-dabble step
+    S_LM        = 5'd25,  // LM word-per-cycle load loop
+    S_STM       = 5'd26   // STM word-per-cycle store loop
   } state_e;
 
   state_e state;
+
+  logic [23:0] lm_addr_q;
+  logic [3:0]  lm_reg_q;
 
   logic [31:0] gpr [0:15];
 
@@ -524,7 +529,7 @@ module ibm_s360_cpu #(
   // Operation classification
   // ---------------------------------------------------------------------------
   logic is_halfword_op;   // LH STH AH SH CH MH: halfword operand in storage
-  logic is_pair_op;       // MR DR SLDA SRDA: R1 must be even
+  logic is_pair_op;       // MR DR SLDA SRDA SLDL SRDL: R1 must be even
   logic is_divide_op;     // DR D
   logic is_shift_op;      // SLA SRA SLDA SRDA
   logic is_shift_double;
@@ -532,6 +537,8 @@ module ibm_s360_cpu #(
   logic ss_op;            // SS-format storage-to-storage operation
   logic dec_ss_op;        // decimal SS-format operation (L1/L2 length fields)
   logic dec_mp_dp;        // MULTIPLY/DECIMAL DIVIDE (specification checks)
+  logic lm_stm_op;        // LM / STM multi-word register load/store
+  logic ssk_isk_op;       // SSK / ISK storage-key instructions
   logic needs_operand_fetch;  // fetches a storage operand (not an instruction)
   logic needs_store;          // writes storage
 
@@ -540,26 +547,38 @@ module ibm_s360_cpu #(
                      (dec.op == OP_AH) || (dec.op == OP_SH) ||
                      (dec.op == OP_CH) || (dec.op == OP_MH);
     is_pair_op     = (dec.op == OP_MR) || (dec.op == OP_DR) ||
-                     (dec.op == OP_SLDA) || (dec.op == OP_SRDA);
+                     (dec.op == OP_SLDA) || (dec.op == OP_SRDA) ||
+                     (dec.op == OP_SLDL) || (dec.op == OP_SRDL);
     is_divide_op   = (dec.op == OP_DR) || (dec.op == OP_D);
     is_shift_op    = (dec.op == OP_SLA) || (dec.op == OP_SRA) ||
                      (dec.op == OP_SLDA) || (dec.op == OP_SRDA);
-    is_shift_double = (dec.op == OP_SLDA) || (dec.op == OP_SRDA);
+    is_shift_double = (dec.op == OP_SLDA) || (dec.op == OP_SRDA) ||
+                      (dec.op == OP_SLDL) || (dec.op == OP_SRDL);
     is_addsub      = (dec.op == OP_AR) || (dec.op == OP_A) ||
                      (dec.op == OP_SR) || (dec.op == OP_S) ||
                      (dec.op == OP_AH) || (dec.op == OP_SH);
+    lm_stm_op      = (dec.op == OP_LM) || (dec.op == OP_STM);
+    ssk_isk_op     = (dec.op == OP_SSK) || (dec.op == OP_ISK);
     needs_operand_fetch =
         (dec.op == OP_L) || (dec.op == OP_A) || (dec.op == OP_S) ||
+        (dec.op == OP_AL) || (dec.op == OP_SL) ||
         (dec.op == OP_C) || (dec.op == OP_CL) || (dec.op == OP_N) ||
         (dec.op == OP_O) || (dec.op == OP_X) || (dec.op == OP_LH) ||
         (dec.op == OP_AH) || (dec.op == OP_SH) || (dec.op == OP_CH) ||
-        (dec.op == OP_MH) || (dec.op == OP_CLI) || (dec.op == OP_TM) ||
+        (dec.op == OP_MH) || (dec.op == OP_M) || (dec.op == OP_D) ||
+        (dec.op == OP_IC) || (dec.op == OP_EX) ||
+        (dec.op == OP_CLI) || (dec.op == OP_TM) ||
+        (dec.op == OP_NI) || (dec.op == OP_OI) || (dec.op == OP_XI) ||
+        (dec.op == OP_TS) ||
         (dec.op == OP_SSM) || (dec.op == OP_LPSW) || (dec.op == OP_CVB);
     needs_store = (dec.op == OP_ST) || (dec.op == OP_STH) ||
-                  (dec.op == OP_MVI) || (dec.op == OP_MVC) ||
-                  (dec.op == OP_MVN) || (dec.op == OP_MVZ) ||
-                  (dec.op == OP_NC) || (dec.op == OP_OC) ||
-                  (dec.op == OP_XC) || (dec.op == OP_TR);
+                  (dec.op == OP_STC) || (dec.op == OP_MVI) ||
+                  (dec.op == OP_NI) || (dec.op == OP_OI) ||
+                  (dec.op == OP_XI) || (dec.op == OP_TS) ||
+                  (dec.op == OP_MVC) || (dec.op == OP_MVN) ||
+                  (dec.op == OP_MVZ) || (dec.op == OP_NC) ||
+                  (dec.op == OP_OC) || (dec.op == OP_XC) ||
+                  (dec.op == OP_TR);
     ss_op          = (dec.op == OP_MVC) || (dec.op == OP_MVN) ||
                      (dec.op == OP_MVZ) || (dec.op == OP_NC) ||
                      (dec.op == OP_OC) || (dec.op == OP_XC) ||
@@ -608,8 +627,34 @@ module ibm_s360_cpu #(
     out_of_range = (a >= MEM_SIZE_BYTES);
   endfunction
 
+  // Only instructions that actually reference storage at `ea` check `ea` for
+  // addressing exceptions (A22-6821-7 p. 34: LA, shifts, and branches do not).
   logic operand_out_of_range;
-  assign operand_out_of_range = out_of_range(ea);
+  assign operand_out_of_range =
+      (needs_operand_fetch || (needs_store && !ss_op)) && out_of_range(ea);
+
+  // LM / STM whole-range checks (pp. 26, 32, 34): fullword boundary, installed
+  // storage and protection across all loaded/stored words (at most 64 bytes,
+  // spanning at most two 2 KiB blocks).
+  logic [3:0]  lm_span;
+  logic [23:0] lm_last;
+  logic        lm_unaligned;
+  logic        lm_range_bad;
+  logic        lm_prot_bad;
+  assign lm_span      = r2_f - r1_f;
+  assign lm_last      = ea + {18'd0, lm_span, 2'b11};
+  assign lm_unaligned = lm_stm_op && (ea[1:0] != 2'b00);
+  assign lm_range_bad = lm_stm_op && !dec_range_in_mem(ea, lm_last);
+  assign lm_prot_bad  = lm_stm_op &&
+      ((dec.op == OP_LM) ? !dec_range_perm(ea, lm_last, 1'b0)
+                         : !dec_range_perm(ea, lm_last, 1'b1));
+
+  // SSK / ISK checks (pp. 72-73): bits 28-31 of R2 must be zero (code 6), and
+  // the 2 KiB block address in R2 bits 8-31 must lie in installed storage (5).
+  logic ssk_isk_range_bad;
+  logic ssk_isk_spec_bad;
+  assign ssk_isk_range_bad = ssk_isk_op && out_of_range(gpr[r2_f][23:0]);
+  assign ssk_isk_spec_bad  = ssk_isk_op && (gpr[r2_f][3:0] != 4'd0);
 
   logic lpsw_unaligned;
   logic privileged;
@@ -637,7 +682,8 @@ module ibm_s360_cpu #(
     end
   end
 
-  assign privileged = (dec.op == OP_LPSW) || (dec.op == OP_SSM);
+  assign privileged = (dec.op == OP_LPSW) || (dec.op == OP_SSM) ||
+                      (dec.op == OP_SSK)  || (dec.op == OP_ISK);
   assign lpsw_unaligned = (dec.op == OP_LPSW) && (ea[2:0] != 3'b000);
   assign odd_pair_register = is_pair_op && r1_f[0];
   assign odd_halfword_address = is_halfword_op && ea[0];
@@ -656,15 +702,16 @@ module ibm_s360_cpu #(
     end else if (ex_of_ex) begin
       suppress      = 1'b1;
       suppress_code = CODE_EXECUTE;
-    end else if (operand_out_of_range) begin
+    end else if (operand_out_of_range || lm_range_bad || ssk_isk_range_bad) begin
       suppress      = 1'b1;
       suppress_code = CODE_ADDRESSING;
-    end else if (needs_operand_fetch && !fetch_permitted(ea)) begin
+    end else if ((needs_operand_fetch && !fetch_permitted(ea)) || lm_prot_bad) begin
       // Operand fetch from a protected block with a different key (pp. 68-70).
       suppress      = 1'b1;
       suppress_code = CODE_PROTECTION;
     end else if (lpsw_unaligned || odd_pair_register || odd_halfword_address ||
-                 ex_odd_address || cvb_cvd_unaligned) begin
+                 ex_odd_address || cvb_cvd_unaligned || lm_unaligned ||
+                 ssk_isk_spec_bad) begin
       suppress      = 1'b1;
       suppress_code = CODE_SPECIF;
     end
@@ -759,8 +806,9 @@ module ibm_s360_cpu #(
       OP_XR, OP_X: begin alu_op = ALU_XOR; sets_alu_cc = 1'b1; end
       OP_CLI: begin alu_op = ALU_CLR; sets_alu_cc = 1'b1; end
       OP_ST, OP_STH, OP_STC: is_store = 1'b1;
-      OP_MVI: is_store = 1'b1;
-      OP_BC, OP_BCR: is_branch = 1'b1;
+      OP_MVI, OP_NI, OP_OI, OP_XI, OP_TS: is_store = 1'b1;
+      OP_BC, OP_BCR, OP_BAL, OP_BALR,
+      OP_BCT, OP_BCTR, OP_BXH, OP_BXLE: is_branch = 1'b1;
       default: ;
     endcase
   end
@@ -796,6 +844,53 @@ module ibm_s360_cpu #(
       .op (alu_op), .a (alu_a), .b (alu_b),
       .y (alu_y), .cc (alu_cc), .ovf (alu_ovf)
   );
+
+  // ---------------------------------------------------------------------------
+  // Fixed-point sign/complement and logical add/subtract (pp. 27-30)
+  // ---------------------------------------------------------------------------
+  logic        lpr_ovf;
+  logic [31:0] lpr_val;
+  logic [1:0]  lpr_cc;
+  logic [31:0] lnr_val;
+  logic [1:0]  lnr_cc;
+  logic        lcr_ovf;
+  logic [31:0] lcr_val;
+  logic [1:0]  lcr_cc;
+
+  assign lpr_ovf = (gpr[r2_f] == 32'h8000_0000);
+  assign lpr_val = gpr[r2_f][31] ? (32'd0 - gpr[r2_f]) : gpr[r2_f];
+  assign lpr_cc  = lpr_ovf ? 2'd3 : (lpr_val == 32'd0) ? 2'd0 : 2'd2;
+
+  assign lnr_val = gpr[r2_f][31] ? gpr[r2_f] : (32'd0 - gpr[r2_f]);
+  assign lnr_cc  = (lnr_val == 32'd0) ? 2'd0 : 2'd1;
+
+  assign lcr_ovf = (gpr[r2_f] == 32'h8000_0000);
+  assign lcr_val = 32'd0 - gpr[r2_f];
+  assign lcr_cc  = lcr_ovf ? 2'd3 : (lcr_val == 32'd0) ? 2'd0 : (lcr_val[31] ? 2'd1 : 2'd2);
+
+  logic [31:0] log_opnd_b;
+  logic [32:0] al_sum33;
+  logic [1:0]  al_cc;
+  logic [32:0] sl_diff33;
+  logic [1:0]  sl_cc;
+
+  assign log_opnd_b = (dec.fmt == FMT_RR) ? gpr[r2_f] : opnd_q;
+  assign al_sum33   = {1'b0, gpr[r1_f]} + {1'b0, log_opnd_b};
+  assign al_cc      = {al_sum33[32], (al_sum33[31:0] != 32'd0)};
+  // Subtract Logical: a + ~b + 1; carry out of bit 0 is bit 32 (pp. 29-30).
+  assign sl_diff33  = {1'b0, gpr[r1_f]} + {1'b0, ~log_opnd_b} + 33'd1;
+  assign sl_cc      = {sl_diff33[32], (sl_diff33[31:0] != 32'd0)};
+
+  // Immediate logical (NI/OI/XI) byte results.
+  logic [7:0] imm_log_res;
+  always_comb begin
+    unique case (dec.op)
+      OP_NI:   imm_log_res = str_q & i2_f;
+      OP_OI:   imm_log_res = str_q | i2_f;
+      OP_XI:   imm_log_res = str_q ^ i2_f;
+      default: imm_log_res = 8'hFF;
+    endcase
+  end
 
   // ---------------------------------------------------------------------------
   // Multiply, divide and shift datapaths
@@ -854,6 +949,10 @@ module ibm_s360_cpu #(
   logic [63:0]  slda_result;
   logic [31:0]  sra_result;
   logic [63:0]  srda_result;
+  logic [31:0]  srl_result;
+  logic [31:0]  sll_result;
+  logic [63:0]  srdl_result;
+  logic [63:0]  sldl_result;
 
   assign sla_wide  = {65'd0, gpr[r1_f][30:0]} << shift_count;
   assign sla_ovf   = |(sla_wide[95:31] ^ {65{gpr[r1_f][31]}});
@@ -866,7 +965,13 @@ module ibm_s360_cpu #(
   assign sra_result  = $signed(gpr[r1_f]) >>> shift_count;
   assign srda_result = $signed({gpr[r1_f], gpr[r1_f | 4'd1]}) >>> shift_count;
 
-  // Condition code for a shift result: zero, negative, positive, overflow.
+  // Logical shifts (pp. 56-57): zero-filled, condition code unchanged.
+  assign srl_result  = (shift_count >= 6'd32) ? 32'd0 : (gpr[r1_f] >> shift_count);
+  assign sll_result  = (shift_count >= 6'd32) ? 32'd0 : (gpr[r1_f] << shift_count);
+  assign srdl_result = {gpr[r1_f], gpr[r1_f | 4'd1]} >> shift_count;
+  assign sldl_result = {gpr[r1_f], gpr[r1_f | 4'd1]} << shift_count;
+
+  // Condition code for an arithmetic shift result: zero, negative, positive, overflow.
   logic [1:0] shift_cc;
   logic [63:0] shift_result64;
   logic        shift_ovf;
@@ -877,26 +982,62 @@ module ibm_s360_cpu #(
     shift_ovf = ((dec.op == OP_SLA) && sla_ovf) || ((dec.op == OP_SLDA) && slda_ovf);
     shift_cc  = shift_ovf ? 2'd3
               : (shift_result64 == 64'd0) ? 2'd0
-              : shift_result64[31] ? 2'd1 : 2'd2;
+              : (is_shift_double ? shift_result64[63] : shift_result64[31]) ? 2'd1 : 2'd2;
   end
 
   // ---------------------------------------------------------------------------
-  // Branch decision (A22-6821-7 p. 74)
+  // Branch decision (A22-6821-7 pp. 64-67, 74)
   // ---------------------------------------------------------------------------
   logic [3:0]  branch_mask;
   logic [23:0] branch_target;
   logic        branch_taken;
+  logic [31:0] bct_next;
+  logic [31:0] bxh_sum;
+  logic [31:0] bxh_cmp;
+  logic [31:0] bal_link_word;
 
-  assign branch_mask = b1[7:4];
+  assign branch_mask   = b1[7:4];
+  assign bct_next      = gpr[r1_f] - 32'd1;
+  assign bxh_sum       = gpr[r1_f] + gpr[r2_f];
+  assign bxh_cmp       = gpr[r2_f | 4'd1];
+  assign bal_link_word = {(ex_active_q ? 2'd2 : ilc_q), psw_cc, psw_pmask,
+                          (ex_active_q ? ex_return_ia_q : (ia_cur + {20'd0, len_q}))};
 
   always_comb begin
-    if (dec.op == OP_BCR) begin
-      branch_target = gpr[r2_f][23:0];
-      branch_taken  = (r2_f != 4'd0) && branch_mask[3 - psw_cc];
-    end else begin
-      branch_target = ea;
-      branch_taken  = branch_mask[3 - psw_cc];
-    end
+    unique case (dec.op)
+      OP_BCR: begin
+        branch_target = gpr[r2_f][23:0];
+        branch_taken  = (r2_f != 4'd0) && branch_mask[3 - psw_cc];
+      end
+      OP_BALR: begin
+        branch_target = gpr[r2_f][23:0];
+        branch_taken  = (r2_f != 4'd0);
+      end
+      OP_BAL: begin
+        branch_target = ea;
+        branch_taken  = 1'b1;
+      end
+      OP_BCTR: begin
+        branch_target = gpr[r2_f][23:0];
+        branch_taken  = (r2_f != 4'd0) && (bct_next != 32'd0);
+      end
+      OP_BCT: begin
+        branch_target = ea;
+        branch_taken  = (bct_next != 32'd0);
+      end
+      OP_BXH: begin
+        branch_target = ea;
+        branch_taken  = ($signed(bxh_sum) > $signed(bxh_cmp));
+      end
+      OP_BXLE: begin
+        branch_target = ea;
+        branch_taken  = ($signed(bxh_sum) <= $signed(bxh_cmp));
+      end
+      default: begin
+        branch_target = ea;
+        branch_taken  = branch_mask[3 - psw_cc];
+      end
+    endcase
   end
 
   // ---------------------------------------------------------------------------
@@ -1461,6 +1602,13 @@ module ibm_s360_cpu #(
       S_INT_NEW1: mem_addr = int_new_addr_q + 24'd4;
       S_LPSW_LO:  mem_addr = ea_q;
       S_LPSW_HI:  mem_addr = ea_q + 24'd4;
+      S_LM:       mem_addr = lm_addr_q;
+      S_STM: begin
+        mem_addr  = lm_addr_q;
+        mem_we    = 1'b1;
+        mem_wdata = gpr[lm_reg_q];
+        mem_wbe   = 4'hF;
+      end
       default:    mem_addr = ia_cur;
     endcase
   end
@@ -1521,6 +1669,8 @@ module ibm_s360_cpu #(
       ex_ia_q        <= 24'd0;
       ex_return_ia_q <= 24'd0;
       ex_byte_q      <= 8'd0;
+      lm_addr_q    <= 24'd0;
+      lm_reg_q     <= 4'd0;
       ss_len_q     <= 8'd0;
       ss_addr1_q   <= 24'd0;
       ss_addr2_q   <= 24'd0;
@@ -1624,6 +1774,15 @@ module ibm_s360_cpu #(
             int_old_addr_q <= PROGRAM_OLD_PSW;
             int_new_addr_q <= PROGRAM_NEW_PSW;
             state          <= S_CHECK;
+          end else if (!fetch_permitted(psw_ia)) begin
+            // Instruction fetch from a fetch-protected block with a mismatched
+            // key (pp. 68-70, 72): protection exception, ILC 0.
+            int_code_q     <= CODE_PROTECTION;
+            int_psw_q      <= {psw_word[63:48], CODE_PROTECTION, 2'd0, psw_word[29:0]};
+            int_pending_q  <= 1'b1;
+            int_old_addr_q <= PROGRAM_OLD_PSW;
+            int_new_addr_q <= PROGRAM_NEW_PSW;
+            state          <= S_CHECK;
           end else begin
             ia_cur <= psw_ia;
             cnt    <= 3'd0;
@@ -1633,21 +1792,37 @@ module ibm_s360_cpu #(
         end
 
         S_FETCH: begin
-          // EXECUTE ORs its I1 byte into bits 8-15 of the subject instruction.
-          if (ex_active_q && (cnt == 3'd1)) begin
-            ib[cnt] <= read_byte | ex_byte_q;
+          if (out_of_range(fetch_addr) || !fetch_permitted(fetch_addr)) begin
+            // Subsequent instruction halfword crosses out of installed storage
+            // or into a fetch-protected block (pp. 68-70, 72).
+            int_code_q     <= out_of_range(fetch_addr) ? CODE_ADDRESSING
+                                                       : CODE_PROTECTION;
+            int_psw_q      <= {psw_word[63:48],
+                               out_of_range(fetch_addr) ? CODE_ADDRESSING
+                                                        : CODE_PROTECTION,
+                               2'd0, psw_word[29:0]};
+            int_pending_q  <= 1'b1;
+            int_old_addr_q <= PROGRAM_OLD_PSW;
+            int_new_addr_q <= PROGRAM_NEW_PSW;
+            ex_active_q    <= 1'b0;
+            state          <= S_CHECK;
           end else begin
-            ib[cnt] <= read_byte;
-          end
-          if (cnt == 3'd0) begin
-            len   <= len_of_first_byte;
-            cnt   <= 3'd1;
-            state <= S_FETCH;
-          end else if ((cnt + 3'd1) == len) begin
-            state <= S_DECODE;
-          end else begin
-            cnt   <= cnt + 3'd1;
-            state <= S_FETCH;
+            // EXECUTE ORs its I1 byte into bits 8-15 of the subject instruction.
+            if (ex_active_q && (cnt == 3'd1)) begin
+              ib[cnt] <= read_byte | ex_byte_q;
+            end else begin
+              ib[cnt] <= read_byte;
+            end
+            if (cnt == 3'd0) begin
+              len   <= len_of_first_byte;
+              cnt   <= 3'd1;
+              state <= S_FETCH;
+            end else if ((cnt + 3'd1) == len) begin
+              state <= S_DECODE;
+            end else begin
+              cnt   <= cnt + 3'd1;
+              state <= S_FETCH;
+            end
           end
         end
 
@@ -1861,11 +2036,102 @@ module ibm_s360_cpu #(
                 sysmask_en_q <= 1'b1;
                 sysmask_q    <= str_q;
               end
+              OP_BALR, OP_BAL: begin
+                wr_en_q  <= 1'b1;
+                wr_idx_q <= r1_f;
+                res_q    <= bal_link_word;
+              end
+              OP_BCTR, OP_BCT: begin
+                wr_en_q  <= 1'b1;
+                wr_idx_q <= r1_f;
+                res_q    <= bct_next;
+              end
+              OP_BXH, OP_BXLE: begin
+                wr_en_q  <= 1'b1;
+                wr_idx_q <= r1_f;
+                res_q    <= bxh_sum;
+              end
+              OP_SSK: begin
+                // Bits 24-27 of R1 are the 4-bit key; bit 28 is fetch protect (p. 73).
+                st_key[key_index(gpr[r2_f][23:0])] <= {gpr[r1_f][3], gpr[r1_f][7:4]};
+              end
+              OP_ISK: begin
+                wr_en_q  <= 1'b1;
+                wr_idx_q <= r1_f;
+                res_q    <= {gpr[r1_f][31:8],
+                             st_key[key_index(gpr[r2_f][23:0])][3:0],
+                             st_key[key_index(gpr[r2_f][23:0])][4],
+                             3'b000};
+              end
+              OP_LPR: begin
+                wr_en_q  <= 1'b1;
+                wr_idx_q <= r1_f;
+                res_q    <= lpr_val;
+                cc_we_q  <= 1'b1;
+                cc_q     <= lpr_cc;
+              end
+              OP_LNR: begin
+                wr_en_q  <= 1'b1;
+                wr_idx_q <= r1_f;
+                res_q    <= lnr_val;
+                cc_we_q  <= 1'b1;
+                cc_q     <= lnr_cc;
+              end
+              OP_LCR: begin
+                wr_en_q  <= 1'b1;
+                wr_idx_q <= r1_f;
+                res_q    <= lcr_val;
+                cc_we_q  <= 1'b1;
+                cc_q     <= lcr_cc;
+              end
+              OP_ALR, OP_AL: begin
+                wr_en_q  <= 1'b1;
+                wr_idx_q <= r1_f;
+                res_q    <= al_sum33[31:0];
+                cc_we_q  <= 1'b1;
+                cc_q     <= al_cc;
+              end
+              OP_SLR, OP_SL: begin
+                wr_en_q  <= 1'b1;
+                wr_idx_q <= r1_f;
+                res_q    <= sl_diff33[31:0];
+                cc_we_q  <= 1'b1;
+                cc_q     <= sl_cc;
+              end
+              OP_SRL, OP_SLL: begin
+                wr_en_q  <= 1'b1;
+                wr_idx_q <= r1_f;
+                res_q    <= (dec.op == OP_SRL) ? srl_result : sll_result;
+              end
+              OP_SRDL, OP_SLDL: begin
+                wr_en_q   <= 1'b1;
+                wr_idx_q  <= r1_f;
+                res_q     <= (dec.op == OP_SRDL) ? srdl_result[63:32] : sldl_result[63:32];
+                wr_en2_q  <= 1'b1;
+                wr_idx2_q <= r1_f | 4'd1;
+                res2_q    <= (dec.op == OP_SRDL) ? srdl_result[31:0]  : sldl_result[31:0];
+              end
+              OP_NI, OP_OI, OP_XI: begin
+                st_data_q <= {4{imm_log_res}};
+                st_be_q   <= 4'b1000 >> ea_q[1:0];
+                cc_we_q   <= 1'b1;
+                cc_q      <= (imm_log_res == 8'd0) ? 2'd0 : 2'd1;
+              end
+              OP_TS: begin
+                st_data_q <= 32'hFFFF_FFFF;
+                st_be_q   <= 4'b1000 >> ea_q[1:0];
+                cc_we_q   <= 1'b1;
+                cc_q      <= {1'b0, str_q[7]};
+              end
+              OP_LM, OP_STM: begin
+                lm_addr_q <= ea_q;
+                lm_reg_q  <= r1_f;
+              end
               default: ;
             endcase
 
-            // Condition code: ALU operations and shifts set it; the shifts use
-            // their own overflow and sign rules.
+            // Condition code: ALU operations and arithmetic shifts set it; the
+            // shifts use their own overflow and sign rules.
             if (is_shift_op) begin
               cc_we_q <= 1'b1;
               cc_q    <= shift_cc;
@@ -1874,10 +2140,12 @@ module ibm_s360_cpu #(
               cc_q    <= alu_cc;
             end
 
-            // Fixed-point overflow: add/subtract from the ALU, and left shifts.
-            // The mask bit is PSW bit 36, the most significant bit of the
-            // program-mask field (psw_pmask[3], Figure 14 p. 15).
-            if ((is_addsub && alu_ovf) || (is_shift_op && shift_ovf)) begin
+            // Fixed-point overflow: add/subtract from the ALU, LPR/LCR on
+            // 0x8000_0000, and arithmetic left shifts. The mask bit is PSW bit
+            // 36, the most significant bit of the program-mask field.
+            if ((is_addsub && alu_ovf) || (is_shift_op && shift_ovf) ||
+                ((dec.op == OP_LPR) && lpr_ovf) ||
+                ((dec.op == OP_LCR) && lcr_ovf)) begin
               ovf_q <= 1'b1;
               if (psw_pmask[3]) begin
                 ovf_int_q <= 1'b1;
@@ -1891,7 +2159,7 @@ module ibm_s360_cpu #(
               // The subject instruction does not advance the PSW address; a
               // successful branch still takes effect, everything else resumes
               // after EXECUTE with ILC 2.
-              next_ia_q <= branch_taken ? branch_target : ex_return_ia_q;
+              next_ia_q <= (is_branch && branch_taken) ? branch_target : ex_return_ia_q;
               ilc_q     <= 2'd2;
             end
             if (ss_op && (ss_range_bad || ss_prot_bad)) begin
@@ -1935,6 +2203,10 @@ module ibm_s360_cpu #(
               state <= S_LPSW_LO;
             end else if (dec.op == OP_EX) begin
               state <= S_FETCH;
+            end else if (dec.op == OP_LM) begin
+              state <= S_LM;
+            end else if (dec.op == OP_STM) begin
+              state <= S_STM;
             end else if (ss_op) begin
               state <= S_SS_A;
             end else if (dec_ss_op || cvb_cvd_op) begin
@@ -2041,6 +2313,7 @@ module ibm_s360_cpu #(
         end
         S_INT_LOAD: begin
           int_pending_q  <= 1'b0;
+          ex_active_q    <= 1'b0;
           int_code_dbg_q <= int_code_q;
           state          <= S_CHECK;
         end
@@ -2594,6 +2867,30 @@ module ibm_s360_cpu #(
             end
           end
         end
+
+        // Load Multiple: one fullword per cycle from R1 through R3 wrapping
+        // 15 -> 0 (A22-6821-7 p. 26).
+        S_LM: begin
+          gpr[lm_reg_q] <= read_word;
+          if (lm_reg_q == r2_f) begin
+            state <= S_COMMIT;
+          end else begin
+            lm_reg_q  <= lm_reg_q + 4'd1;
+            lm_addr_q <= lm_addr_q + 24'd4;
+          end
+        end
+
+        // Store Multiple: one fullword per cycle from R1 through R3 wrapping
+        // 15 -> 0 (A22-6821-7 p. 32).
+        S_STM: begin
+          if (lm_reg_q == r2_f) begin
+            state <= S_COMMIT;
+          end else begin
+            lm_reg_q  <= lm_reg_q + 4'd1;
+            lm_addr_q <= lm_addr_q + 24'd4;
+          end
+        end
+
         default: state <= S_CHECK;
       endcase
     end
@@ -2645,12 +2942,22 @@ module ibm_s360_cpu #(
   end
 
 `ifdef FORMAL
+  // Storage keys have no CPU reset (they survive rst_n), only a power-up zero
+  // state; SSK and key_we can still write arbitrary keys on any later cycle.
+  always @(posedge clk) begin
+    if ($initstate) begin
+      for (int i = 0; i < KEY_BLOCKS; i++) begin
+        assume (st_key[i] == 5'd0);
+      end
+    end
+  end
+
   // Structural facts that hold in every state, including the unconstrained
   // initial one. The temporal contracts live in formal/ibm_s360_cpu_props.sv.
   always_comb begin
     assert (!mem_we || (state == S_WRITE) || (state == S_SS_C) ||
             (state == S_DEC_C) || (state == S_DEC_ST) ||
-            (state == S_INT_OLD0) || (state == S_INT_OLD1));
+            (state == S_STM) || (state == S_INT_OLD0) || (state == S_INT_OLD1));
     assert ((state == S_COMMIT) || (state == S_LPSW_LOAD) || !retire);
   end
 `endif

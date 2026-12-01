@@ -137,7 +137,38 @@ typedef enum logic [6:0] {
   OP_MP   = 7'd64,  // FC
   OP_DP   = 7'd65,  // FD
   OP_ED   = 7'd66,  // DE
-  OP_EDMK = 7'd67   // DF
+  OP_EDMK = 7'd67,  // DF
+  // Branching and linkage (pp. 64-67)
+  OP_BALR = 7'd68,  // 05
+  OP_BCTR = 7'd69,  // 06
+  OP_BAL  = 7'd70,  // 45
+  OP_BCT  = 7'd71,  // 46
+  OP_BXH  = 7'd72,  // 86
+  OP_BXLE = 7'd73,  // 87
+  // Storage key instructions (pp. 72-73)
+  OP_SSK  = 7'd74,  // 08
+  OP_ISK  = 7'd75,  // 09
+  // Fixed-point sign/complement and add/subtract logical (pp. 27-30)
+  OP_LPR  = 7'd76,  // 10
+  OP_LNR  = 7'd77,  // 11
+  OP_LCR  = 7'd78,  // 13
+  OP_ALR  = 7'd79,  // 1E
+  OP_SLR  = 7'd80,  // 1F
+  OP_AL   = 7'd81,  // 5E
+  OP_SL   = 7'd82,  // 5F
+  // Logical shifts (pp. 56-57)
+  OP_SRL  = 7'd83,  // 88
+  OP_SLL  = 7'd84,  // 89
+  OP_SRDL = 7'd85,  // 8C
+  OP_SLDL = 7'd86,  // 8D
+  // Load/store multiple (pp. 26, 32)
+  OP_STM  = 7'd87,  // 90
+  OP_LM   = 7'd88,  // 98
+  // Immediate logical and test-and-set (pp. 54-56, 73)
+  OP_TS   = 7'd89,  // 93
+  OP_NI   = 7'd90,  // 94
+  OP_OI   = 7'd91,  // 96
+  OP_XI   = 7'd92   // 97
 } s360_op_e;
 
 typedef struct packed {
@@ -269,6 +300,37 @@ function automatic s360_dec_t s360_decode(input logic [7:0] opcode);
     // ---- Editing, pp. 58-60 -------------------------------------------------
     8'hDE: d.op = OP_ED;
     8'hDF: d.op = OP_EDMK;
+    // ---- Branching and linkage, pp. 64-67 -----------------------------------
+    8'h05: d.op = OP_BALR;
+    8'h06: d.op = OP_BCTR;
+    8'h45: d.op = OP_BAL;
+    8'h46: d.op = OP_BCT;
+    8'h86: d.op = OP_BXH;
+    8'h87: d.op = OP_BXLE;
+    // ---- Storage key instructions, pp. 72-73 --------------------------------
+    8'h08: d.op = OP_SSK;
+    8'h09: d.op = OP_ISK;
+    // ---- Fixed-point sign/complement and logical add/sub, pp. 27-30 ---------
+    8'h10: d.op = OP_LPR;
+    8'h11: d.op = OP_LNR;
+    8'h13: d.op = OP_LCR;
+    8'h1E: d.op = OP_ALR;
+    8'h1F: d.op = OP_SLR;
+    8'h5E: d.op = OP_AL;
+    8'h5F: d.op = OP_SL;
+    // ---- Logical shifts, pp. 56-57 ------------------------------------------
+    8'h88: d.op = OP_SRL;
+    8'h89: d.op = OP_SLL;
+    8'h8C: d.op = OP_SRDL;
+    8'h8D: d.op = OP_SLDL;
+    // ---- Load/store multiple, pp. 26, 32 ------------------------------------
+    8'h90: d.op = OP_STM;
+    8'h98: d.op = OP_LM;
+    // ---- Immediate logical and test-and-set, pp. 54-56, 73 ------------------
+    8'h93: d.op = OP_TS;
+    8'h94: d.op = OP_NI;
+    8'h96: d.op = OP_OI;
+    8'h97: d.op = OP_XI;
     default: begin
       d.valid = 1'b0;
       d.op    = OP_ILLEGAL;
