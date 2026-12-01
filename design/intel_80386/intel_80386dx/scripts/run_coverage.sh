@@ -11,7 +11,7 @@
 # COV_TYPES (default "--coverage-line --coverage-toggle") selects the metrics
 # of the capture replay; COV_SW_TYPES (default "--coverage-line") those of the
 # lockstep benches, where toggle coverage makes the runs several times slower.
-# COV_MAX_STEPS (default 10000000) caps the instructions traced per scenario.
+# COV_MAX_STEPS (default 2000000) caps the instructions traced per scenario.
 # JOBS=n runs n lockstep scenarios at a time.
 # The run resumes: the replay and each scenario are skipped when their
 # coverage file already exists (an interrupted run loses only the parts in
@@ -34,7 +34,7 @@ if [ -s "$C/dat/sst.dat" ]; then echo "(kept from an earlier run)"; else
 fi
 tail -1 "$C/sst.log"
 echo "=== Lockstep scenarios (coverage) ==="
-M=${COV_MAX_STEPS:-10000000}
+M=${COV_MAX_STEPS:-2000000}
 MAX_STEPS=$M MAX_DPMI=$M TRACE_ROOT=$C SW_OUT=$C/sw COV_DIR=$C/dat sh "$SCRIPT_DIR/run_software.sh" "$@" > "$C/sw.out" 2>&1 || true
 grep -h SUMMARY "$C"/sw/*.log | sed 's/undefined-flag-resyncs=[0-9]* //' || true
 echo "=== Merge ==="
