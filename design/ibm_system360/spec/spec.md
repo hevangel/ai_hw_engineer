@@ -1,6 +1,6 @@
-# IBM System/360 — architecture specification (M13)
+# IBM System/360 — architecture specification (M14)
 
-Status: **thirteenth functional increment**. This document fixes the architecture
+Status: **fourteenth functional increment**. This document fixes the architecture
 that `src/` implements, records every deliberate deviation, and lists the
 assumptions that must be validated before any compatibility claim. It is *not*
 the full S/360 specification: the instruction-set and model option matrix is
@@ -71,13 +71,20 @@ In scope and implemented:
   State), standalone IPL (24-byte implicit READ into `0x00` with `CC|SLI`,
   automatic CCW chaining from `0x08`, IPL device address stored at `0x02`,
   IPL PSW load), and a pluggable byte-stream device adapter bus;
+- **pluggable peripheral controllers and channel device multiplexer** (M14):
+  `ibm_s360_dev_mux.sv` (N-device channel multiplexer and `io_chan_present`
+  encoder), `ibm_s360_1052.sv` (IBM 1052 Printer-Keyboard Operator Console,
+  `0x01F`), `ibm_s360_2540.sv` (IBM 2540 Card Reader/Punch, `0x00C`/`0x00D`),
+  `ibm_s360_1403.sv` (IBM 1403 Line Printer with carriage control, `0x00E`),
+  and `ibm_s360_2311.sv` (IBM 2311 CKD Disk Storage Drive / 2841 Control Unit,
+  `0x190`, supporting Seek, Search ID + TIC `US_SM`, Read/Write Data, Read
+  Count, Set File Mask, 6-byte Sense, and Read IPL `0x02`);
 - **program, supervisor-call, external, and I/O interruptions** (M2–M13);
 - the wait state as a state in which no instruction is fetched, and which an
   external or I/O interruption can end (M2, M6, M13).
 
 Out of scope (each has its own issue or milestone): DAT; machine-check
-interruptions; physical peripheral implementations (1052/2540/1403/2400/2311/2314);
-timing and microarchitecture.
+interruptions; 2400 magnetic tape (#407); timing and microarchitecture.
 
 ## 2. Architectural summary
 
@@ -734,3 +741,4 @@ microarchitecture.
 - [../report/2026-12-01-m11-core-completion.md](../report/2026-12-01-m11-core-completion.md)
 - [../report/2026-12-01-m12-floating-point.md](../report/2026-12-01-m12-floating-point.md)
 - [../report/2026-12-01-m13-channel-io-ipl.md](../report/2026-12-01-m13-channel-io-ipl.md)
+- [../report/2026-12-01-m14-peripherals.md](../report/2026-12-01-m14-peripherals.md)
