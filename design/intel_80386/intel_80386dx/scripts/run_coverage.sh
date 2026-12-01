@@ -10,10 +10,14 @@
 #   work/cov/summary.txt     per-source-file and per-metric totals
 # COV_TYPES (default "--coverage-line --coverage-toggle") selects the metrics.
 # JOBS=n runs n lockstep scenarios at a time.
+# The run resumes: the replay and each scenario are skipped when their
+# coverage file already exists (an interrupted run loses only the parts in
+# flight). COV_FRESH=1 discards earlier results first.
 set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 DESIGN_DIR=$(dirname "$SCRIPT_DIR")
 C=$DESIGN_DIR/work/cov
+[ "${COV_FRESH:-0}" = 1 ] && rm -rf "$C/dat" "$C/sw"
 mkdir -p "$C/dat" "$C/sw"
 export I386_VFLAGS="${COV_TYPES:---coverage-line --coverage-toggle}"
 VEC=$DESIGN_DIR/work/vectors/vectors.bin
@@ -21,7 +25,9 @@ VEC=$DESIGN_DIR/work/vectors/vectors.bin
 I386_BUILD_DIR=$C/verilator sh "$SCRIPT_DIR/build_replay.sh"
 for v in core dx sx; do I386_TRACE_BUILD_DIR=$C/trace_$v sh "$SCRIPT_DIR/build_trace.sh" $v; done
 echo "=== Capture replay (coverage) ==="
-COV_FILE=$C/dat/sst.dat "$C/verilator/replay" "$VEC" 0 > "$C/sst.log" || true
+if [ -s "$C/dat/sst.dat" ]; then echo "(kept from an earlier run)"; else
+  COV_FILE=$C/dat/sst.dat "$C/verilator/replay" "$VEC" 0 > "$C/sst.log" || true
+fi
 tail -1 "$C/sst.log"
 echo "=== Lockstep scenarios (coverage) ==="
 TRACE_ROOT=$C SW_OUT=$C/sw COV_DIR=$C/dat sh "$SCRIPT_DIR/run_software.sh" "$@" > "$C/sw.out" 2>&1 || true

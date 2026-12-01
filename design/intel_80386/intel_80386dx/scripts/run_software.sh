@@ -26,6 +26,8 @@ done
 JOBS=${JOBS:-1}
 run_one() {
   sc=$1
+  # Coverage runs resume: a scenario whose coverage file exists is done.
+  [ -n "${COV_DIR:-}" ] && [ -s "$COV_DIR/$sc.dat" ] && return 0
   disk=${sc%%-*}; rest=${sc#*-}; v=${rest%%-*}
   img=$IMG/$disk.img
   skip=
