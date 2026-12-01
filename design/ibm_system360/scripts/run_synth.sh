@@ -9,7 +9,7 @@ echo "=== ibm_s360 M1 core synthesis (Yosys) ==="
 # Run from src/ so the `include of ibm_s360_defs.svh resolves. Do not use -q:
 # the cell statistics are the evidence this script exists to produce.
 (cd "$HERE/src" && yosys -p "
-    read_verilog -sv ibm_s360_alu.sv ibm_s360_addr.sv ibm_s360_psw.sv ibm_s360_cpu.sv
+    read_verilog -sv ibm_s360_alu.sv ibm_s360_addr.sv ibm_s360_psw.sv ibm_s360_fpu.sv ibm_s360_cpu.sv
     hierarchy -check -top ibm_s360_cpu
     synth -top ibm_s360_cpu -run begin:fine
     check

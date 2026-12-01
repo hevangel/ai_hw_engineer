@@ -8,6 +8,7 @@ verilator --lint-only -Wall -I"$HERE/src" --top-module ibm_s360_cpu \
     "$HERE/src/ibm_s360_alu.sv" \
     "$HERE/src/ibm_s360_addr.sv" \
     "$HERE/src/ibm_s360_psw.sv" \
+    "$HERE/src/ibm_s360_fpu.sv" \
     "$HERE/src/ibm_s360_cpu.sv"
 
 echo "=== ibm_s360 testbench lint ==="
@@ -18,6 +19,7 @@ verilator --lint-only -Wall -I"$HERE/src" -Wno-BLKSEQ -Wno-PROCASSINIT -Wno-UNUS
     "$HERE/src/ibm_s360_alu.sv" \
     "$HERE/src/ibm_s360_addr.sv" \
     "$HERE/src/ibm_s360_psw.sv" \
+    "$HERE/src/ibm_s360_fpu.sv" \
     "$HERE/src/ibm_s360_cpu.sv" \
     "$HERE/tb/tb_ibm_s360_cpu.sv"
 

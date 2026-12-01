@@ -83,9 +83,10 @@ module ibm_s360_cpu #(
     output logic        retire,
     output logic [23:0] retire_ia,
     output logic [3:0]  retire_len,
-    // Verification aid: flattened general registers, gpr[i] at bits 32*i+31:32*i.
-    // It is pure wiring and adds no sequential logic.
-    output logic [511:0] gpr_dbg
+    // Verification aid: flattened general registers, gpr[i] at bits 32*i+31:32*i,
+    // and floating-point registers 0/2/4/6 at 64*k+63:64*k. Pure wiring.
+    output logic [511:0] gpr_dbg,
+    output logic [255:0] fpr_dbg
 );
 
   `include "ibm_s360_defs.svh"
@@ -142,7 +143,13 @@ module ibm_s360_cpu #(
     S_DEC_CVB   = 5'd23,  // CVB Horner conversion step
     S_DEC_CVD   = 5'd24,  // CVD double-dabble step
     S_LM        = 5'd25,  // LM word-per-cycle load loop
-    S_STM       = 5'd26   // STM word-per-cycle store loop
+    S_STM       = 5'd26,  // STM word-per-cycle store loop
+    // Hexadecimal floating point (M12).
+    S_FP_LD0    = 5'd27,  // Long RX operand word 0
+    S_FP_LD1    = 5'd28,  // Long RX operand word 1
+    S_FP_WAIT   = 5'd29,  // wait for FPU completion
+    S_FP_ST0    = 5'd30,  // STD store word 0
+    S_FP_ST1    = 5'd31   // STD store word 1
   } state_e;
 
   state_e state;
@@ -151,6 +158,19 @@ module ibm_s360_cpu #(
   logic [3:0]  lm_reg_q;
 
   logic [31:0] gpr [0:15];
+  logic [63:0] fpr [0:3];   // FPR 0, 2, 4, 6 indexed by r[2:1]
+
+  logic        fpr_wr_en_q;
+  logic [1:0]  fpr_wr_idx_q;
+  logic [63:0] fpr_res_q;
+  logic [31:0] fp_ld_hi_q;
+  logic        fp_exc_valid_q;
+  logic [15:0] fp_exc_code_q;
+  logic        fpu_start_q;
+  logic [3:0]  fpu_op_q;
+  logic        fpu_long_q;
+  logic [63:0] fpu_a_q;
+  logic [63:0] fpu_b_q;
 
   logic [23:0] ia_cur;
   logic [2:0]  cnt;
@@ -656,6 +676,61 @@ module ibm_s360_cpu #(
   assign ssk_isk_range_bad = ssk_isk_op && out_of_range(gpr[r2_f][23:0]);
   assign ssk_isk_spec_bad  = ssk_isk_op && (gpr[r2_f][3:0] != 4'd0);
 
+  // Hexadecimal floating-point classification and checks (pp. 41-52).
+  logic fp_rr_long_op;
+  logic fp_rr_short_op;
+  logic fp_rr_op;
+  logic fp_rx_long_op;
+  logic fp_rx_short_op;
+  logic fp_op;
+  logic fp_is_long;
+  logic fp_reg_bad;
+  logic fp_align_bad;
+  logic fp_range_bad;
+  logic fp_prot_bad;
+  s360_fpu_op_e fp_fpu_op;
+
+  always_comb begin
+    fp_rr_long_op  = (dec.op >= OP_LPDR) && (dec.op <= OP_SWR);
+    fp_rr_short_op = (dec.op >= OP_LPER) && (dec.op <= OP_SUR);
+    fp_rr_op       = fp_rr_long_op || fp_rr_short_op;
+    fp_rx_long_op  = (dec.op >= OP_STD)  && (dec.op <= OP_SW);
+    fp_rx_short_op = (dec.op >= OP_STE)  && (dec.op <= OP_SU);
+    fp_op          = fp_rr_op || fp_rx_long_op || fp_rx_short_op;
+    fp_is_long     = fp_rr_long_op || fp_rx_long_op;
+
+    fp_fpu_op = FPU_LP;
+    unique case (dec.op)
+      OP_LPDR, OP_LPER:                     fp_fpu_op = FPU_LP;
+      OP_LNDR, OP_LNER:                     fp_fpu_op = FPU_LN;
+      OP_LTDR, OP_LTER:                     fp_fpu_op = FPU_LT;
+      OP_LCDR, OP_LCER:                     fp_fpu_op = FPU_LC;
+      OP_HDR,  OP_HER:                      fp_fpu_op = FPU_HLV;
+      OP_CDR,  OP_CER,  OP_CD,  OP_CE:      fp_fpu_op = FPU_CMP;
+      OP_ADR,  OP_AER,  OP_AD,  OP_AE:      fp_fpu_op = FPU_ADDN;
+      OP_SDR,  OP_SER,  OP_SD,  OP_SE:      fp_fpu_op = FPU_SUBN;
+      OP_AWR,  OP_AUR,  OP_AW,  OP_AU:      fp_fpu_op = FPU_ADDU;
+      OP_SWR,  OP_SUR,  OP_SW,  OP_SU:      fp_fpu_op = FPU_SUBU;
+      OP_MDR,  OP_MER,  OP_MD,  OP_ME:      fp_fpu_op = FPU_MUL;
+      OP_DDR,  OP_DER,  OP_DD,  OP_DE:      fp_fpu_op = FPU_DIV;
+      default:                              fp_fpu_op = FPU_LP;
+    endcase
+
+    // Valid FPR numbers are 0, 2, 4, 6 (bits 0 and 3 must be zero, p. 51).
+    fp_reg_bad   = fp_op && (r1_f[0] || r1_f[3] ||
+                             (fp_rr_op && (r2_f[0] || r2_f[3])));
+    fp_align_bad = (fp_rx_long_op  && (ea[2:0] != 3'b000)) ||
+                   (fp_rx_short_op && (ea[1:0] != 2'b00));
+    fp_range_bad = (fp_rx_long_op  && !dec_range_in_mem(ea, ea + 24'd7)) ||
+                   (fp_rx_short_op && !dec_range_in_mem(ea, ea + 24'd3));
+    fp_prot_bad  = ((dec.op == OP_STD) && !dec_range_perm(ea, ea + 24'd7, 1'b1)) ||
+                   ((fp_rx_long_op && (dec.op != OP_STD)) &&
+                    !dec_range_perm(ea, ea + 24'd7, 1'b0)) ||
+                   ((dec.op == OP_STE) && !dec_range_perm(ea, ea + 24'd3, 1'b1)) ||
+                   ((fp_rx_short_op && (dec.op != OP_STE)) &&
+                    !dec_range_perm(ea, ea + 24'd3, 1'b0));
+  end
+
   logic lpsw_unaligned;
   logic privileged;
   logic odd_pair_register;
@@ -702,16 +777,18 @@ module ibm_s360_cpu #(
     end else if (ex_of_ex) begin
       suppress      = 1'b1;
       suppress_code = CODE_EXECUTE;
-    end else if (operand_out_of_range || lm_range_bad || ssk_isk_range_bad) begin
+    end else if (operand_out_of_range || lm_range_bad || ssk_isk_range_bad ||
+                 fp_range_bad) begin
       suppress      = 1'b1;
       suppress_code = CODE_ADDRESSING;
-    end else if ((needs_operand_fetch && !fetch_permitted(ea)) || lm_prot_bad) begin
+    end else if ((needs_operand_fetch && !fetch_permitted(ea)) || lm_prot_bad ||
+                 fp_prot_bad) begin
       // Operand fetch from a protected block with a different key (pp. 68-70).
       suppress      = 1'b1;
       suppress_code = CODE_PROTECTION;
     end else if (lpsw_unaligned || odd_pair_register || odd_halfword_address ||
                  ex_odd_address || cvb_cvd_unaligned || lm_unaligned ||
-                 ssk_isk_spec_bad) begin
+                 ssk_isk_spec_bad || fp_reg_bad || fp_align_bad) begin
       suppress      = 1'b1;
       suppress_code = CODE_SPECIF;
     end
@@ -805,7 +882,7 @@ module ibm_s360_cpu #(
       OP_OR, OP_O: begin alu_op = ALU_OR;  sets_alu_cc = 1'b1; end
       OP_XR, OP_X: begin alu_op = ALU_XOR; sets_alu_cc = 1'b1; end
       OP_CLI: begin alu_op = ALU_CLR; sets_alu_cc = 1'b1; end
-      OP_ST, OP_STH, OP_STC: is_store = 1'b1;
+      OP_ST, OP_STH, OP_STC, OP_STE: is_store = 1'b1;
       OP_MVI, OP_NI, OP_OI, OP_XI, OP_TS: is_store = 1'b1;
       OP_BC, OP_BCR, OP_BAL, OP_BALR,
       OP_BCT, OP_BCTR, OP_BXH, OP_BXLE: is_branch = 1'b1;
@@ -843,6 +920,38 @@ module ibm_s360_cpu #(
   ibm_s360_alu u_alu (
       .op (alu_op), .a (alu_a), .b (alu_b),
       .y (alu_y), .cc (alu_cc), .ovf (alu_ovf)
+  );
+
+  // ---------------------------------------------------------------------------
+  // Hexadecimal floating-point unit (M12, A22-6821-7 pp. 41-52)
+  // ---------------------------------------------------------------------------
+  logic        fpu_done;
+  logic [63:0] fpu_result;
+  logic        fpu_wr_fpr;
+  logic        fpu_set_cc;
+  logic [1:0]  fpu_cc;
+  logic        fpu_exc_valid;
+  logic [15:0] fpu_exc_code;
+  logic        fpu_exc_suppress;
+
+  ibm_s360_fpu u_fpu (
+      .clk         (clk),
+      .rst_n       (rst_n),
+      .start       (fpu_start_q),
+      .op          (fpu_op_q),
+      .is_long     (fpu_long_q),
+      .a           (fpu_a_q),
+      .b           (fpu_b_q),
+      .unf_mask    (psw_pmask[1]),
+      .sig_mask    (psw_pmask[0]),
+      .done        (fpu_done),
+      .result      (fpu_result),
+      .wr_fpr      (fpu_wr_fpr),
+      .set_cc      (fpu_set_cc),
+      .cc          (fpu_cc),
+      .exc_valid   (fpu_exc_valid),
+      .exc_code    (fpu_exc_code),
+      .exc_suppress(fpu_exc_suppress)
   );
 
   // ---------------------------------------------------------------------------
@@ -1609,6 +1718,20 @@ module ibm_s360_cpu #(
         mem_wdata = gpr[lm_reg_q];
         mem_wbe   = 4'hF;
       end
+      S_FP_LD0:   mem_addr = ea_q;
+      S_FP_LD1:   mem_addr = ea_q + 24'd4;
+      S_FP_ST0: begin
+        mem_addr  = ea_q;
+        mem_we    = 1'b1;
+        mem_wdata = fpr[r1_f[2:1]][63:32];
+        mem_wbe   = 4'hF;
+      end
+      S_FP_ST1: begin
+        mem_addr  = ea_q + 24'd4;
+        mem_we    = 1'b1;
+        mem_wdata = fpr[r1_f[2:1]][31:0];
+        mem_wbe   = 4'hF;
+      end
       default:    mem_addr = ia_cur;
     endcase
   end
@@ -1654,6 +1777,17 @@ module ibm_s360_cpu #(
       wr_en2_q     <= 1'b0;
       wr_idx2_q    <= 4'd0;
       res2_q       <= 32'd0;
+      fpr_wr_en_q  <= 1'b0;
+      fpr_wr_idx_q <= 2'd0;
+      fpr_res_q    <= 64'd0;
+      fp_ld_hi_q   <= 32'd0;
+      fp_exc_valid_q <= 1'b0;
+      fp_exc_code_q  <= 16'd0;
+      fpu_start_q  <= 1'b0;
+      fpu_op_q     <= 4'd0;
+      fpu_long_q   <= 1'b0;
+      fpu_a_q      <= 64'd0;
+      fpu_b_q      <= 64'd0;
       cc_we_q      <= 1'b0;
       cc_q         <= 2'd0;
       next_ia_q    <= RESET_IA;
@@ -1729,10 +1863,14 @@ module ibm_s360_cpu #(
       for (int i = 0; i < GPR_COUNT; i++) begin
         gpr[i] <= 32'd0;
       end
+      for (int i = 0; i < 4; i++) begin
+        fpr[i] <= 64'd0;
+      end
       for (int i = 0; i < 6; i++) begin
         ib[i] <= 8'd0;
       end
     end else begin
+      fpu_start_q <= 1'b0;
       if (ext_timer_req) begin
         ext_pending_q <= 1'b1;
       end
@@ -1849,6 +1987,8 @@ module ibm_s360_cpu #(
           res_q      <= 32'd0;
           wr_en_q    <= 1'b0;
           wr_en2_q   <= 1'b0;
+          fpr_wr_en_q    <= 1'b0;
+          fp_exc_valid_q <= 1'b0;
           cc_we_q    <= 1'b0;
           cc_q       <= psw_cc;
           st_data_q  <= 32'd0;
@@ -2127,6 +2267,42 @@ module ibm_s360_cpu #(
                 lm_addr_q <= ea_q;
                 lm_reg_q  <= r1_f;
               end
+              OP_LDR: begin
+                fpr_wr_en_q  <= 1'b1;
+                fpr_wr_idx_q <= r1_f[2:1];
+                fpr_res_q    <= fpr[r2_f[2:1]];
+              end
+              OP_LER: begin
+                fpr_wr_en_q  <= 1'b1;
+                fpr_wr_idx_q <= r1_f[2:1];
+                fpr_res_q    <= {fpr[r2_f[2:1]][63:32], fpr[r1_f[2:1]][31:0]};
+              end
+              OP_LE: begin
+                fpr_wr_en_q  <= 1'b1;
+                fpr_wr_idx_q <= r1_f[2:1];
+                fpr_res_q    <= {opnd_q, fpr[r1_f[2:1]][31:0]};
+              end
+              OP_STE: begin
+                st_data_q <= fpr[r1_f[2:1]][63:32];
+                st_be_q   <= 4'hF;
+              end
+              OP_LPDR, OP_LNDR, OP_LTDR, OP_LCDR, OP_HDR,
+              OP_CDR, OP_ADR, OP_SDR, OP_MDR, OP_DDR, OP_AWR, OP_SWR,
+              OP_LPER, OP_LNER, OP_LTER, OP_LCER, OP_HER,
+              OP_CER, OP_AER, OP_SER, OP_MER, OP_DER, OP_AUR, OP_SUR: begin
+                fpu_start_q <= 1'b1;
+                fpu_op_q    <= fp_fpu_op;
+                fpu_long_q  <= fp_is_long;
+                fpu_a_q     <= fpr[r1_f[2:1]];
+                fpu_b_q     <= fpr[r2_f[2:1]];
+              end
+              OP_CE, OP_AE, OP_SE, OP_ME, OP_DE, OP_AU, OP_SU: begin
+                fpu_start_q <= 1'b1;
+                fpu_op_q    <= fp_fpu_op;
+                fpu_long_q  <= 1'b0;
+                fpu_a_q     <= fpr[r1_f[2:1]];
+                fpu_b_q     <= {opnd_q, 32'd0};
+              end
               default: ;
             endcase
 
@@ -2207,6 +2383,13 @@ module ibm_s360_cpu #(
               state <= S_LM;
             end else if (dec.op == OP_STM) begin
               state <= S_STM;
+            end else if (dec.op == OP_STD) begin
+              state <= S_FP_ST0;
+            end else if (fp_rx_long_op) begin
+              state <= S_FP_LD0;
+            end else if ((fp_rr_op && (dec.op != OP_LDR) && (dec.op != OP_LER)) ||
+                         (fp_rx_short_op && (dec.op != OP_LE) && (dec.op != OP_STE))) begin
+              state <= S_FP_WAIT;
             end else if (ss_op) begin
               state <= S_SS_A;
             end else if (dec_ss_op || cvb_cvd_op) begin
@@ -2280,20 +2463,25 @@ module ibm_s360_cpu #(
           if (wr_en2_q) begin
             gpr[wr_idx2_q] <= res2_q;
           end
+          if (fpr_wr_en_q) begin
+            fpr[fpr_wr_idx_q] <= fpr_res_q;
+          end
           if (ex_active_q) begin
             ex_active_q <= 1'b0;
           end
-          if (ovf_int_q || dec_div9_q) begin
-            // Completed-then-interrupted causes: fixed-point overflow (8)
-            // from the ALU and shifts, decimal overflow (10) from the
-            // add-type decimal instructions when mask bit 37 is one, and the
-            // CVB fixed-point divide (9), which has no mask bit (pp. 31, 40).
-            int_code_q     <= dec_div9_q ? CODE_DIVIDE
-                            : dec_decovf_q ? CODE_DEC_OVERFLOW : CODE_OVERFLOW;
+          if (ovf_int_q || dec_div9_q || fp_exc_valid_q) begin
+            // Completed-then-interrupted causes: fixed-point overflow (8),
+            // CVB fixed-point divide (9), decimal overflow (10), and FP
+            // exponent overflow (12), underflow (13) and significance (14).
+            int_code_q     <= fp_exc_valid_q ? fp_exc_code_q
+                            : dec_div9_q     ? CODE_DIVIDE
+                            : dec_decovf_q   ? CODE_DEC_OVERFLOW : CODE_OVERFLOW;
             int_psw_q      <= {psw_word[63:48],
-                               dec_div9_q ? CODE_DIVIDE
-                             : dec_decovf_q ? CODE_DEC_OVERFLOW : CODE_OVERFLOW,
-                               ilc_q, cc_q, psw_word[27:24], next_ia_q};
+                               fp_exc_valid_q ? fp_exc_code_q
+                             : dec_div9_q     ? CODE_DIVIDE
+                             : dec_decovf_q   ? CODE_DEC_OVERFLOW : CODE_OVERFLOW,
+                               ilc_q, (cc_we_q ? cc_q : psw_cc),
+                               psw_word[27:24], next_ia_q};
             int_pending_q  <= 1'b1;
             int_old_addr_q <= PROGRAM_OLD_PSW;
             int_new_addr_q <= PROGRAM_NEW_PSW;
@@ -2891,6 +3079,57 @@ module ibm_s360_cpu #(
           end
         end
 
+        // Hexadecimal floating point (M12, A22-6821-7 pp. 41-52).
+        S_FP_LD0: begin
+          fp_ld_hi_q <= read_word;
+          state      <= S_FP_LD1;
+        end
+
+        S_FP_LD1: begin
+          if (dec.op == OP_LD) begin
+            fpr_wr_en_q  <= 1'b1;
+            fpr_wr_idx_q <= r1_f[2:1];
+            fpr_res_q    <= {fp_ld_hi_q, read_word};
+            state        <= S_COMMIT;
+          end else begin
+            fpu_start_q <= 1'b1;
+            fpu_op_q    <= fp_fpu_op;
+            fpu_long_q  <= 1'b1;
+            fpu_a_q     <= fpr[r1_f[2:1]];
+            fpu_b_q     <= {fp_ld_hi_q, read_word};
+            state       <= S_FP_WAIT;
+          end
+        end
+
+        S_FP_WAIT: begin
+          if (fpu_done) begin
+            if (fpu_exc_valid && fpu_exc_suppress) begin
+              // Suppressed FP divide exception (code 15): FPR and CC unchanged.
+              int_code_q     <= fpu_exc_code;
+              int_psw_q      <= {psw_word[63:48], fpu_exc_code,
+                                 (ex_active_q ? 2'd2 : ilc_q), psw_word[29:24],
+                                 (ex_active_q ? ex_return_ia_q
+                                              : (ia_cur + {20'd0, len_q}))};
+              int_pending_q  <= 1'b1;
+              int_old_addr_q <= PROGRAM_OLD_PSW;
+              int_new_addr_q <= PROGRAM_NEW_PSW;
+              state          <= S_CHECK;
+            end else begin
+              fpr_wr_en_q    <= fpu_wr_fpr;
+              fpr_wr_idx_q   <= r1_f[2:1];
+              fpr_res_q      <= fpu_result;
+              cc_we_q        <= fpu_set_cc;
+              cc_q           <= fpu_set_cc ? fpu_cc : psw_cc;
+              fp_exc_valid_q <= fpu_exc_valid;
+              fp_exc_code_q  <= fpu_exc_code;
+              state          <= S_COMMIT;
+            end
+          end
+        end
+
+        S_FP_ST0: state <= S_FP_ST1;
+        S_FP_ST1: state <= S_COMMIT;
+
         default: state <= S_CHECK;
       endcase
     end
@@ -2914,12 +3153,14 @@ module ibm_s360_cpu #(
                                             (dec.op == OP_SVC))) ||
                      dec_raise ||
                      ((state == S_SS_B) && ed_fetch_raise) ||
-                     ((state == S_COMMIT) && ovf_int_q);
+                     ((state == S_FP_WAIT) && fpu_done && fpu_exc_valid && fpu_exc_suppress) ||
+                     ((state == S_COMMIT) && (ovf_int_q || fp_exc_valid_q));
   assign int_raise_cc_same = ((state == S_DECODE) && suppress) ||
                              ((state == S_EXEC) && ((is_divide_op && div_overflow) ||
                                                     (dec.op == OP_SVC))) ||
                              dec_raise ||
-                             ((state == S_SS_B) && ed_fetch_raise);
+                             ((state == S_SS_B) && ed_fetch_raise) ||
+                             ((state == S_FP_WAIT) && fpu_done && fpu_exc_valid && fpu_exc_suppress);
   assign int_raise_len = ((state == S_DECODE) && suppress) ? len : len_q;
 `endif
 
@@ -2939,6 +3180,9 @@ module ibm_s360_cpu #(
     for (int i = 0; i < GPR_COUNT; i++) begin
       gpr_dbg[32*i +: 32] = gpr[i];
     end
+    for (int i = 0; i < 4; i++) begin
+      fpr_dbg[64*i +: 64] = fpr[i];
+    end
   end
 
 `ifdef FORMAL
@@ -2957,7 +3201,8 @@ module ibm_s360_cpu #(
   always_comb begin
     assert (!mem_we || (state == S_WRITE) || (state == S_SS_C) ||
             (state == S_DEC_C) || (state == S_DEC_ST) ||
-            (state == S_STM) || (state == S_INT_OLD0) || (state == S_INT_OLD1));
+            (state == S_STM) || (state == S_FP_ST0) || (state == S_FP_ST1) ||
+            (state == S_INT_OLD0) || (state == S_INT_OLD1));
     assert ((state == S_COMMIT) || (state == S_LPSW_LOAD) || !retire);
   end
 `endif

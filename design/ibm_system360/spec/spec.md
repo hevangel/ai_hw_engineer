@@ -1,6 +1,6 @@
-# IBM System/360 — architecture specification (M11)
+# IBM System/360 — architecture specification (M12)
 
-Status: **eleventh functional increment**. This document fixes the architecture
+Status: **twelfth functional increment**. This document fixes the architecture
 that `src/` implements, records every deliberate deviation, and lists the
 assumptions that must be validated before any compatibility claim. It is *not*
 the full S/360 specification: the instruction-set and model option matrix is
@@ -52,20 +52,27 @@ In scope and implemented:
   (`LPR`, `LNR`, `LCR`, `ALR`, `AL`, `SLR`, `SL`), logical shifts (`SRL`,
   `SLL`, `SRDL`, `SLDL`), immediate logical and test-and-set (`NI`, `OI`,
   `XI`, `TS`), storage-key instructions (`SSK`, `ISK`), and instruction-fetch
-  protection (code 4, ILC 0) — bringing the implemented set from 67 to 92
-  operations and completing every non-floating-point, non-channel-I/O
-  instruction of A22-6821-7;
-- **program interruptions** with the causes operation (1), privileged
-  operation (2), execute (3), protection (4), addressing (5), specification (6),
-  data (7), fixed-point overflow (8), fixed-point divide (9), decimal
-  overflow (10) and decimal divide (11), the program old PSW at storage `0x28`,
-  the program new PSW at `0x68`, and problem-state enforcement (M2–M11);
+  protection (code 4, ILC 0);
+- **hexadecimal floating point** (M12): 4 × 64-bit floating-point registers
+  (`FPR 0, 2, 4, 6`) and all 44 short (32-bit, 6-digit) and long (64-bit,
+  14-digit) RR/RX floating-point instructions (`20`–`3F`, `60`–`7F`), with
+  1-digit hexadecimal guard alignment, normalized and unnormalized add/subtract,
+  exact algebraic compare, unnormalized halve, iterative radix-16 multiply
+  (`MER`/`ME` producing a 64-bit long product), iterative restoring divide, and
+  program interruptions 12 (exponent overflow), 13 (exponent underflow, mask
+  bit 38), 14 (significance, mask bit 39), 15 (FP divide by zero, suppressed),
+  and 6 (invalid FPR number and RX alignment) — bringing the implemented set
+  from 92 to 136 operations and completing every non-channel-I/O instruction of
+  A22-6821-7;
+- **program interruptions** with all 15 architectural program-check causes
+  (1–15), the program old PSW at storage `0x28`, the program new PSW at `0x68`,
+  and problem-state enforcement (M2–M12);
 - the wait state as a state in which no instruction is fetched, and which an
   external interruption can end (M2, M6).
 
-Out of scope (each has its own issue or milestone): floating-point
-operations; DAT; I/O and machine-check interruptions; channel I/O; timing
-and microarchitecture.
+Out of scope (each has its own issue or milestone): DAT; I/O and machine-check
+interruptions; channel I/O (`SIO`/`TIO`/`HIO`/`TCH`); timing and
+microarchitecture.
 
 ## 2. Architectural summary
 
@@ -75,6 +82,7 @@ and microarchitecture.
 | Storage operands | halfword (2), word (4), doubleword (8) | pp. 8-9 |
 | Address size | 24 bits (`0x000000`-`0xFFFFFF`) | pp. 13-14 |
 | General registers | 16 × 32 bits | pp. 9-10 |
+| Floating-point registers | 4 × 64 bits (`0, 2, 4, 6`) | pp. 41-42 |
 | Instruction alignment | on halfword boundaries | p. 12 |
 | Instruction formats | RR, RX, RS, SI, SS | p. 13, Figure 13 |
 | Instruction length code | 1, 2 or 3 halfwords in PSW bits 32-33 | p. 13 |
@@ -392,6 +400,46 @@ instruction set of A22-6821-7:
   raises code 5). Instruction fetches from a fetch-protected block with a
   mismatched PSW key raise protection exception (code 4) with ILC 0.
 
+### 2.15 Hexadecimal floating point (M12, pp. 41-52)
+
+- **Registers and formats (pp. 41-42)**: four 64-bit floating-point registers
+  numbered `0`, `2`, `4`, `6`; any other register number in `R1` (or `R2` on
+  RR FP instructions) raises specification exception (code 6). Numbers use a
+  sign bit (bit 0), excess-64 base-16 characteristic (bits 1-7), and unsigned
+  hexadecimal fraction (short: 6 hex digits in bits 8-31; long: 14 hex digits
+  in bits 8-63). Short operations preserve bits 32-63 of `R1`, except `MER`
+  and `ME`, which produce a full 64-bit long product in `R1` (p. 48).
+- **Load, store, sign and halve (pp. 44-45, 49)**: `LD`/`LDR`/`STD`/`LE`/`LER`/`STE`
+  transfer without altering CC; `LPDR`/`LPER`, `LNDR`/`LNER`, `LTDR`/`LTER` and
+  `LCDR`/`LCER` manipulate sign and set CC 0 (zero fraction), 1 (negative
+  nonzero), or 2 (positive nonzero); `HDR`/`HER` right-shift the fraction by
+  one bit without normalization or zero testing and leave CC unchanged.
+- **Add, subtract and compare (pp. 45-47)**: normalized (`AD`/`ADR`/`SD`/`SDR`,
+  `AE`/`AER`/`SE`/`SER`) and unnormalized (`AW`/`AWR`/`SW`/`SWR`,
+  `AU`/`AUR`/`SU`/`SUR`) add/subtract align the smaller-characteristic operand
+  rightward while retaining one low-order hexadecimal guard digit. Compare
+  (`CD`/`CDR`/`CE`/`CER`) performs exact algebraic comparison without modifying
+  either operand.
+- **Multiply and divide (pp. 47-49)**: `MD`/`MDR`/`ME`/`MER` pre-normalize
+  operands, perform iterative radix-16 multiplication (6 cycles short, 14 cycles
+  long), post-normalize, and leave CC unchanged. `DD`/`DDR`/`DE`/`DER`
+  pre-normalize operands, raise code 15 (suppressed) on zero divisor fraction,
+  perform iterative restoring binary division (24 cycles short, 56 cycles long),
+  and leave CC unchanged.
+- **Exceptions (pp. 45, 68-70)**:
+  - Specification (code 6): invalid FPR number (`r[0] || r[3]`), unaligned
+    doubleword RX operand (`ea[2:0] != 0` for `60`–`6F`), or unaligned word RX
+    operand (`ea[1:0] != 0` for `70`–`7F`).
+  - Exponent overflow (code 12): unmasked, completed with characteristic
+    wrapped by 128.
+  - Exponent underflow (code 13): gated by PSW bit 38 (`pmask[1]`); when masked,
+    the result is forced to true zero (CC 0 on add/sub); when unmasked, the
+    characteristic wraps by 128 and code 13 is taken.
+  - Significance (code 14): gated by PSW bit 39 (`pmask[0]`) on add/sub zero
+    fraction; when masked, true zero is stored; when unmasked, the intermediate
+    characteristic is retained with zero fraction and code 14 is taken.
+  - Floating-point divide (code 15): suppressed on zero divisor fraction.
+
 ## 3. Storage interface
 
 | Signal | Width | Meaning |
@@ -406,10 +454,11 @@ Byte order follows the architecture: the byte at the lowest address of a word
 occupies bits 31-24. Reads are combinational; the write port takes one cycle.
 Storage timing, interleaving, protection and channel contention are not
 modelled. Word operands must be aligned; apart from `LPSW`/`CVB`/`CVD`
-doubleword checks and `LM`/`STM` fullword checks, unaligned word operands are
-not detected.
+doubleword checks, `LM`/`STM` fullword checks, and all RX floating-point
+doubleword/fullword checks, unaligned fixed-point RX word operands are not
+detected.
 
-## 4. Implemented instruction set (92 operations)
+## 4. Implemented instruction set (136 operations)
 
 | Opcode | Mnemonic | Format | Operation | CC |
 |---|---|---|---|---|
@@ -436,6 +485,32 @@ not detected.
 | `1D` | DR | RR | divide | unchanged |
 | `1E` | ALR | RR | add logical | set |
 | `1F` | SLR | RR | subtract logical | set |
+| `20` | LPDR | RR | load positive (long FP) | set |
+| `21` | LNDR | RR | load negative (long FP) | set |
+| `22` | LTDR | RR | load and test (long FP) | set |
+| `23` | LCDR | RR | load complement (long FP) | set |
+| `24` | HDR | RR | halve (long FP) | unchanged |
+| `28` | LDR | RR | load (long FP) | unchanged |
+| `29` | CDR | RR | compare (long FP) | set |
+| `2A` | ADR | RR | add normalized (long FP) | set |
+| `2B` | SDR | RR | subtract normalized (long FP) | set |
+| `2C` | MDR | RR | multiply (long FP) | unchanged |
+| `2D` | DDR | RR | divide (long FP) | unchanged |
+| `2E` | AWR | RR | add unnormalized (long FP) | set |
+| `2F` | SWR | RR | subtract unnormalized (long FP) | set |
+| `30` | LPER | RR | load positive (short FP) | set |
+| `31` | LNER | RR | load negative (short FP) | set |
+| `32` | LTER | RR | load and test (short FP) | set |
+| `33` | LCER | RR | load complement (short FP) | set |
+| `34` | HER | RR | halve (short FP) | unchanged |
+| `38` | LER | RR | load (short FP) | unchanged |
+| `39` | CER | RR | compare (short FP) | set |
+| `3A` | AER | RR | add normalized (short FP) | set |
+| `3B` | SER | RR | subtract normalized (short FP) | set |
+| `3C` | MER | RR | multiply (short to long FP) | unchanged |
+| `3D` | DER | RR | divide (short FP) | unchanged |
+| `3E` | AUR | RR | add unnormalized (short FP) | set |
+| `3F` | SUR | RR | subtract unnormalized (short FP) | set |
 | `40` | STH | RX | store halfword | unchanged |
 | `41` | LA | RX | load address | unchanged |
 | `42` | STC | RX | store character | unchanged |
@@ -464,6 +539,24 @@ not detected.
 | `5D` | D | RX | divide | unchanged |
 | `5E` | AL | RX | add logical | set |
 | `5F` | SL | RX | subtract logical | set |
+| `60` | STD | RX | store (long FP) | unchanged |
+| `68` | LD | RX | load (long FP) | unchanged |
+| `69` | CD | RX | compare (long FP) | set |
+| `6A` | AD | RX | add normalized (long FP) | set |
+| `6B` | SD | RX | subtract normalized (long FP) | set |
+| `6C` | MD | RX | multiply (long FP) | unchanged |
+| `6D` | DD | RX | divide (long FP) | unchanged |
+| `6E` | AW | RX | add unnormalized (long FP) | set |
+| `6F` | SW | RX | subtract unnormalized (long FP) | set |
+| `70` | STE | RX | store (short FP) | unchanged |
+| `78` | LE | RX | load (short FP) | unchanged |
+| `79` | CE | RX | compare (short FP) | set |
+| `7A` | AE | RX | add normalized (short FP) | set |
+| `7B` | SE | RX | subtract normalized (short FP) | set |
+| `7C` | ME | RX | multiply (short to long FP) | unchanged |
+| `7D` | DE | RX | divide (short FP) | unchanged |
+| `7E` | AU | RX | add unnormalized (short FP) | set |
+| `7F` | SU | RX | subtract unnormalized (short FP) | set |
 | `80` | SSM | SI | set system mask | unchanged |
 | `82` | LPSW | SI | load PSW | loaded |
 | `86` | BXH | RS | branch on index high | unchanged |
@@ -506,30 +599,32 @@ not detected.
 | `FC` | MP | SS | multiply packed | unchanged |
 | `FD` | DP | SS | divide packed | unchanged |
 
-Encodings are from the instruction tables on pp. 26-32 (fixed point), 53-56
-(logical), 64-67 (branching) and 72-74 (status switching). Every other
-operation code is decoded as an *unimplemented* instruction of the correct
-length and raises interruption code 1.
+Encodings are from the instruction tables on pp. 26-32 (fixed point), 41-52
+(floating point), 53-56 (logical), 64-67 (branching) and 72-74 (status
+switching). Every other operation code is decoded as an *unimplemented*
+instruction of the correct length and raises interruption code 1.
 
 ## 5. Deviations from the architecture
 
 These are deliberate and must not be presented as architectural behaviour.
 
 1. **Assigned but unimplemented instructions raise code 1.** A real S/360
-   executes the floating-point and channel-I/O groups, which this core decodes
-   as an operation exception. This is an implementation gap, not architecture,
-   and is the reason no compatibility claim may be made until the remaining
-   instruction groups and historical software tests exist.
+   executes the channel-I/O group (`SIO`/`TIO`/`HIO`/`TCH`), which this core
+   decodes as an operation exception. This is an implementation gap, not
+   architecture, and is the reason no compatibility claim may be made until the
+   channel subsystem and historical software tests exist.
 2. **No I/O or machine-check interruptions.** The external class exists for the
    interval timer only (M6), and supervisor call exists (M3). The I/O and
    machine-check classes and their old/new PSW areas never activate.
 3. **Specification exceptions are broad but not exhaustive.** Checked: the
    `LPSW`/`CVB`/`CVD` doubleword alignment rules, `LM`/`STM` fullword alignment,
-   an odd halfword operand address, an odd `R1` for the 64-bit pair operations
+   all RX floating-point doubleword (`60`–`6F`) and fullword (`70`–`7F`)
+   alignment rules, invalid FPR numbers (`R1`/`R2` not in `{0,2,4,6}`), an odd
+   halfword operand address, an odd `R1` for the 64-bit pair operations
    (`MR`/`DR`/`SLDA`/`SRDA`/`SLDL`/`SRDL`), an odd instruction address (M7),
    nonzero low 4 bits of `R2` in `SSK`/`ISK` (M11), and the `MP`/`DP`
    length-code rule (M9). Not checked: unaligned fullword operands on
-   single-word RX operations (`L`/`ST`/`A`/`S`/`C`/`CL`/`N`/`O`/`X`/`AL`/`SL`/`M`/`D`).
+   single-word fixed-point RX operations (`L`/`ST`/`A`/`S`/`C`/`CL`/`N`/`O`/`X`/`AL`/`SL`/`M`/`D`).
 4. **No DAT.** Storage protection keys are implemented (M8); dynamic address
    translation is not.
 5. **Wait state exits only on a timer interruption.** With no I/O
@@ -540,16 +635,13 @@ These are deliberate and must not be presented as architectural behaviour.
    byte plus fixed decode/execute/commit cycles, and five cycles per
    interruption. No storage access timing, overlap, prefetch or model-specific
    microarchitecture is modelled.
-7. **No floating point.** It raises code 1 as described above. The
-   fixed-point group, the SS moves/compares/logical group, the translate
-   group, `EXECUTE`, the decimal group and the editing group are complete.
-8. **Decimal data and divide exceptions suppress the instruction.** The
+7. **Decimal data and divide exceptions suppress the instruction.** The
    manual terminates a decimal instruction on a data exception and calls the
    result data and condition code unpredictable (p. 40); this core validates
    the captured operands before the first store, so storage, the registers and
-   the condition code are unchanged. The same hold for the suppressed
+   the condition code are unchanged. The same holds for the suppressed
    decimal-divide exception. Recorded as deviation A-11.
-9. **Divide and supervisor-call old-PSW addresses.** For the divide exception
+8. **Divide and supervisor-call old-PSW addresses.** For the divide exception
    and for `SVC` the core stores the *updated* instruction address and the ILC
    of the instruction, matching the suppressed-check rule of p. 72. The manual
    states the update rule explicitly only for the suppressed operation,
@@ -569,6 +661,7 @@ These are deliberate and must not be presented as architectural behaviour.
 | A-11 | Decimal data and decimal-divide exceptions leave storage, registers and the condition code unchanged. | The manual terminates these operations with unpredictable results (p. 40); validating the captured operands before the first store is deterministic. | Compare terminated decimal cases against the oracle when its driver is event-aligned. |
 | A-12 | EDIT never raises the data exception listed in its instruction summary: an examined high-order sign code terminates the operation (p. 58) instead. The independent emulator raises code 7 there (z/Architecture behaviour), so the oracle case set keeps selectors equal to digits and never exercises the boundary. | The -7 text is the source of record for this design; z/Architecture refines it into a data exception. | Validate against IBM diagnostics (#441) or a Hercules-class oracle. |
 | A-13 | An EDIT addressing or protection violation on a consumed source byte raises mid-operation, leaving earlier result stores in place. | The manual terminates the instruction with unpredictable results (pp. 34, 72); stores happen per pattern byte, so the partial field is the deterministic choice. | Compare terminated edit cases against an event-aligned oracle driver. |
+| A-14 | Floating-point multiply/divide leave CC unchanged (pp. 48-49) and `HDR`/`HER` do not normalize (p. 49). The independent emulator (`src/fp.js`) deviates from A22-6821-7 by setting CC via `fpStore` on multiply/divide and normalizing `HDR`/`HER`; the oracle suite sets `ignore_cc=True` on FP mul/div cases and uses pre-normalized operands for `HDR`/`HER`, while the self-checking testbench directly checks both architectural rules. | Resolved in favour of the primary IBM manual (A22-6821-7); documented so the oracle difference is never mistaken for an RTL defect. | Cross-check against IBM FP diagnostics (#441) or Hercules. |
 | A-9 | An unfetchable instruction (address outside storage, or an odd address) stores ILC 0 in the old PSW. | The manual updates the stored address by the ILC (p. 72) but no instruction length exists when nothing could be fetched. | Validate against the oracle's interrupt-entry mode when it exists. |
 | A-8 | An SS operation whose field leaves installed storage is suppressed before its first byte. | The manual terminates such an operation part way, leaving results unpredictable (p. 34); a deterministic suppression is easier to verify. | Revisit when the oracle can compare partial-store cases. |
 | A-7 | `TRT` writes general registers 1 and 2 (it has no register fields), and `EXECUTE` stores ILC 2 with the address advanced by four — including when the subject instruction raises an exception. | The manual names "general register 1/2" and states the EXECUTE address rule (p. 67), but OCR damage to the TRT format figure leaves the register encoding to be confirmed. | Validate against the independent oracle (#383). |
@@ -611,3 +704,4 @@ microarchitecture.
 - [../report/2026-11-27-m9-decimal.md](../report/2026-11-27-m9-decimal.md)
 - [../report/2026-11-28-m10-edit.md](../report/2026-11-28-m10-edit.md)
 - [../report/2026-12-01-m11-core-completion.md](../report/2026-12-01-m11-core-completion.md)
+- [../report/2026-12-01-m12-floating-point.md](../report/2026-12-01-m12-floating-point.md)

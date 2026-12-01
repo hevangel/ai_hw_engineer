@@ -65,13 +65,14 @@ Deliverables and their evidence:
    This removes deviations 1-5 in `spec/spec.md`.
 2. **Storage timing** (#384 follow-up): registered read, storage access cycles,
    and the fetch buffer; then instruction timing can be compared with A22-6825.
-3. **Remaining instruction groups**: floating point, with the feature
-   profiles fixed by #382. All 92 non-floating-point, non-channel-I/O
+3. **Remaining instruction groups**: complete for all 136 non-channel-I/O
    instructions of A22-6821-7 — fixed-point (including `LPR`/`LNR`/`LCR`,
    `ALR`/`AL`/`SLR`/`SL`, `LM`/`STM`), branching/linkage (`BALR`/`BAL`,
    `BCTR`/`BCT`, `BXH`/`BXLE`), logical/character/SS/immediate/shift
    (including `SRL`/`SLL`/`SRDL`/`SLDL`, `NI`/`OI`/`XI`, `TS`), `EXECUTE`,
-   `TR`/`TRT`, decimal, `ED`/`EDMK`, and `SSK`/`ISK` — are complete.
+   `TR`/`TRT`, decimal, `ED`/`EDMK`, `SSK`/`ISK`, and all 44 hexadecimal
+   floating-point instructions (M12, `src/ibm_s360_fpu.sv`). Only channel I/O
+   instructions (`SIO`/`TIO`/`HIO`/`TCH`) remain (#386).
 4. **DAT** (#398): the Model 67 address translation; storage keys,
    `SSK`/`ISK`, and both operand and instruction-fetch protection are complete
    (M8, M11).

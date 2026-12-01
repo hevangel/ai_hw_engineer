@@ -112,6 +112,42 @@ CASES = [
          data={0x200: 0xA0000000, 0x204: 0x00800000}),
     dict(name="ssk_isk", note="SSK sets key=5 on block 1 and ISK reads it back",
          words=[0x41100050, 0x41200800, 0x08124130, 0x00AB0932], steps=5),
+    dict(name="fp_ld_st", note="LD, LDR, STD, LE, LER, STE with right-half preservation",
+         words=[0x68000200, 0x28206020, 0x02107800, 0x02083840, 0x70400218], steps=6,
+         data={0x200: 0x41100000, 0x204: 0xDEADBEEF, 0x208: 0xC1280000}),
+    dict(name="fp_sign_hlv", note="LP/LN/LT/LC short+long and HDR/HER on normalized operands",
+         words=[0x68000200, 0x20202142, 0x23642422, 0x34663146, 0x30643366, 0x32000000], steps=10,
+         data={0x200: 0xC1200000, 0x204: 0x11223344}),
+    dict(name="fp_cmp", note="CD, CDR, CE, CER across unnormalized equal and opposite signs",
+         words=[0x68000200, 0x69000208, 0x29027900, 0x02103920], steps=5,
+         data={0x200: 0x41100000, 0x204: 0x00000000,
+               0x208: 0x42010000, 0x20C: 0x00000000,
+               0x210: 0xC1100000}),
+    dict(name="fp_add_sub_long", note="AD, ADR, SD, SDR long normalized add/sub",
+         words=[0x68000200, 0x6A000208, 0x68200208, 0x2A206B20, 0x02002B20], steps=6,
+         data={0x200: 0x41180000, 0x204: 0x00000000,
+               0x208: 0x41280000, 0x20C: 0x00000000}),
+    dict(name="fp_add_sub_short", note="AE, AER, SE, SER short normalized with guard digit",
+         words=[0x78400210, 0x7B400214, 0x38647A40, 0x02143A64, 0x3B640000], steps=6,
+         data={0x210: 0x41100000, 0x214: 0x40000001}),
+    dict(name="fp_unnorm", note="AW, AWR, SW, SWR, AU, AUR, SU, SUR unnormalized add/sub",
+         words=[0x68000200, 0x6E000208, 0x6F000200, 0x68200200, 0x2E202F20,
+                0x78400200, 0x7E400208, 0x7F400200, 0x78600200, 0x3E643F64], steps=12,
+         data={0x200: 0x42010000, 0x204: 0x00000000,
+               0x208: 0x42020000, 0x20C: 0x00000000}),
+    dict(name="fp_mul_div_long", note="MD, MDR, DD, DDR long multiply/divide",
+         words=[0x68000200, 0x68200208, 0x6C000208, 0x2C026D00, 0x02102D02], steps=6,
+         data={0x200: 0x41300000, 0x204: 0x00000000,
+               0x208: 0xC1200000, 0x20C: 0x00000000,
+               0x210: 0x41300000, 0x214: 0x00000000},
+         ignore_cc=True),
+    dict(name="fp_mul_div_short", note="ME, MER (64-bit product) and DE, DER short divide",
+         words=[0x68000200, 0x3C006820, 0x02007C20, 0x02006840, 0x02086860,
+                0x02103D46, 0x7D400210], steps=8,
+         data={0x200: 0x41100001, 0x204: 0xDEADBEEF,
+               0x208: 0x41600000, 0x20C: 0xCAFEBABE,
+               0x210: 0xC1300000, 0x214: 0x00000000},
+         ignore_cc=True),
 ]
 
 # Note: interruption-entry cases are not in this set. The emulator performs the
@@ -136,7 +172,7 @@ def build_image(case):
 
 
 def parse_dump(path):
-    state = {"psw": 0, "gpr": {}, "mem": {}}
+    state = {"psw": 0, "gpr": {}, "fpr": {}, "mem": {}}
     for line in open(path, encoding="utf-8").read().splitlines():
         parts = line.split()
         if not parts:
@@ -145,6 +181,8 @@ def parse_dump(path):
             state["psw"] = int(parts[1], 16)
         elif parts[0] == "gpr":
             state["gpr"][int(parts[1])] = int(parts[2], 16)
+        elif parts[0] == "fpr":
+            state["fpr"][int(parts[1])] = int(parts[2], 16)
         elif parts[0] == "mem":
             state["mem"][int(parts[1], 16)] = int(parts[2], 16)
     return state
@@ -174,6 +212,10 @@ def compare(rtl, ref, ignore_cc=False):
         ra, rb = rtl["gpr"].get(i, 0), ref["gpr"].get(i, 0)
         if ra != rb:
             problems.append(f"gpr{i}: rtl={ra:#010x} ref={rb:#010x}")
+    for i in (0, 2, 4, 6):
+        ra, rb = rtl["fpr"].get(i, 0), ref["fpr"].get(i, 0)
+        if ra != rb:
+            problems.append(f"fpr{i}: rtl={ra:#018x} ref={rb:#018x}")
     for addr in sorted(set(rtl["mem"]) | set(ref["mem"])):
         ra, rb = rtl["mem"].get(addr), ref["mem"].get(addr)
         if ra != rb:

@@ -57,119 +57,182 @@ typedef enum logic [1:0] {
   FMT_SS    = 2'b11   // three halfwords
 } s360_fmt_e;
 
-// Operation selectors implemented by the core. Seven bits are needed because
-// the fixed-point and decimal groups together contribute more than 64 distinct
-// operations.
-typedef enum logic [6:0] {
-  OP_ILLEGAL = 7'd0,
+// Operation selectors implemented by the core. Eight bits hold the full
+// implemented instruction set (92 non-FP + 44 hexadecimal floating-point = 136).
+typedef enum logic [7:0] {
+  OP_ILLEGAL = 8'd0,
   // RR format, fixed point and branching
-  OP_BCR  = 7'd1,   // 07
-  OP_LTR  = 7'd2,   // 12
-  OP_NR   = 7'd3,   // 14
-  OP_CLR  = 7'd4,   // 15
-  OP_OR   = 7'd5,   // 16
-  OP_XR   = 7'd6,   // 17
-  OP_LR   = 7'd7,   // 18
-  OP_CR   = 7'd8,   // 19
-  OP_AR   = 7'd9,   // 1A
-  OP_SR   = 7'd10,  // 1B
+  OP_BCR  = 8'd1,   // 07
+  OP_LTR  = 8'd2,   // 12
+  OP_NR   = 8'd3,   // 14
+  OP_CLR  = 8'd4,   // 15
+  OP_OR   = 8'd5,   // 16
+  OP_XR   = 8'd6,   // 17
+  OP_LR   = 8'd7,   // 18
+  OP_CR   = 8'd8,   // 19
+  OP_AR   = 8'd9,   // 1A
+  OP_SR   = 8'd10,  // 1B
   // RX format, fixed point
-  OP_LA   = 7'd11,  // 41
-  OP_BC   = 7'd12,  // 47
-  OP_ST   = 7'd13,  // 50
-  OP_N    = 7'd14,  // 54
-  OP_CL   = 7'd15,  // 55
-  OP_O    = 7'd16,  // 56
-  OP_X    = 7'd17,  // 57
-  OP_L    = 7'd18,  // 58
-  OP_C    = 7'd19,  // 59
-  OP_A    = 7'd20,  // 5A
-  OP_S    = 7'd21,  // 5B
+  OP_LA   = 8'd11,  // 41
+  OP_BC   = 8'd12,  // 47
+  OP_ST   = 8'd13,  // 50
+  OP_N    = 8'd14,  // 54
+  OP_CL   = 8'd15,  // 55
+  OP_O    = 8'd16,  // 56
+  OP_X    = 8'd17,  // 57
+  OP_L    = 8'd18,  // 58
+  OP_C    = 8'd19,  // 59
+  OP_A    = 8'd20,  // 5A
+  OP_S    = 8'd21,  // 5B
   // SI format
-  OP_MVI  = 7'd22,  // 92
-  OP_CLI  = 7'd23,  // 95
-  OP_SSM  = 7'd24,  // 80
-  OP_LPSW = 7'd25,  // 82
+  OP_MVI  = 8'd22,  // 92
+  OP_CLI  = 8'd23,  // 95
+  OP_SSM  = 8'd24,  // 80
+  OP_LPSW = 8'd25,  // 82
   // RR format, status switching and supervisor call
-  OP_SPM  = 7'd26,  // 04
-  OP_SVC  = 7'd27,  // 0A
+  OP_SPM  = 8'd26,  // 04
+  OP_SVC  = 8'd27,  // 0A
   // RX format, halfword group (pp. 26-30)
-  OP_LH   = 7'd28,  // 48
-  OP_STH  = 7'd29,  // 40
-  OP_AH   = 7'd30,  // 4A
-  OP_SH   = 7'd31,  // 4B
-  OP_CH   = 7'd32,  // 49
-  OP_MH   = 7'd33,  // 4C
+  OP_LH   = 8'd28,  // 48
+  OP_STH  = 8'd29,  // 40
+  OP_AH   = 8'd30,  // 4A
+  OP_SH   = 8'd31,  // 4B
+  OP_CH   = 8'd32,  // 49
+  OP_MH   = 8'd33,  // 4C
   // RR/RX multiply and divide (pp. 30-31)
-  OP_MR   = 7'd34,  // 1C
-  OP_M    = 7'd35,  // 5C
-  OP_DR   = 7'd36,  // 1D
-  OP_D    = 7'd37,  // 5D
+  OP_MR   = 8'd34,  // 1C
+  OP_M    = 8'd35,  // 5C
+  OP_DR   = 8'd36,  // 1D
+  OP_D    = 8'd37,  // 5D
   // RS format shifts (pp. 32-34)
-  OP_SLA  = 7'd38,  // 8B
-  OP_SRA  = 7'd39,  // 8A
-  OP_SLDA = 7'd40,  // 8F
-  OP_SRDA = 7'd41,  // 8E
+  OP_SLA  = 8'd38,  // 8B
+  OP_SRA  = 8'd39,  // 8A
+  OP_SLDA = 8'd40,  // 8F
+  OP_SRDA = 8'd41,  // 8E
   // Character and SS-format logical group (pp. 53-57)
-  OP_MVC  = 7'd42,  // D2
-  OP_MVN  = 7'd43,  // D1
-  OP_MVZ  = 7'd44,  // D3
-  OP_NC   = 7'd45,  // D4
-  OP_OC   = 7'd46,  // D6
-  OP_XC   = 7'd47,  // D7
-  OP_CLC  = 7'd48,  // D5
-  OP_TM   = 7'd49,  // 91
-  OP_IC   = 7'd50,  // 43
-  OP_STC  = 7'd51,  // 42
-  OP_TR   = 7'd52,  // DC
-  OP_TRT  = 7'd53,  // DD
-  OP_EX   = 7'd54,  // 44
+  OP_MVC  = 8'd42,  // D2
+  OP_MVN  = 8'd43,  // D1
+  OP_MVZ  = 8'd44,  // D3
+  OP_NC   = 8'd45,  // D4
+  OP_OC   = 8'd46,  // D6
+  OP_XC   = 8'd47,  // D7
+  OP_CLC  = 8'd48,  // D5
+  OP_TM   = 8'd49,  // 91
+  OP_IC   = 8'd50,  // 43
+  OP_STC  = 8'd51,  // 42
+  OP_TR   = 8'd52,  // DC
+  OP_TRT  = 8'd53,  // DD
+  OP_EX   = 8'd54,  // 44
   // Decimal conversions and arithmetic (pp. 31-32, 35-40)
-  OP_CVD  = 7'd55,  // 4E
-  OP_CVB  = 7'd56,  // 4F
-  OP_MVO  = 7'd57,  // F1
-  OP_PACK = 7'd58,  // F2
-  OP_UNPK = 7'd59,  // F3
-  OP_ZAP  = 7'd60,  // F8
-  OP_CP   = 7'd61,  // F9
-  OP_AP   = 7'd62,  // FA
-  OP_SP   = 7'd63,  // FB
-  OP_MP   = 7'd64,  // FC
-  OP_DP   = 7'd65,  // FD
-  OP_ED   = 7'd66,  // DE
-  OP_EDMK = 7'd67,  // DF
+  OP_CVD  = 8'd55,  // 4E
+  OP_CVB  = 8'd56,  // 4F
+  OP_MVO  = 8'd57,  // F1
+  OP_PACK = 8'd58,  // F2
+  OP_UNPK = 8'd59,  // F3
+  OP_ZAP  = 8'd60,  // F8
+  OP_CP   = 8'd61,  // F9
+  OP_AP   = 8'd62,  // FA
+  OP_SP   = 8'd63,  // FB
+  OP_MP   = 8'd64,  // FC
+  OP_DP   = 8'd65,  // FD
+  OP_ED   = 8'd66,  // DE
+  OP_EDMK = 8'd67,  // DF
   // Branching and linkage (pp. 64-67)
-  OP_BALR = 7'd68,  // 05
-  OP_BCTR = 7'd69,  // 06
-  OP_BAL  = 7'd70,  // 45
-  OP_BCT  = 7'd71,  // 46
-  OP_BXH  = 7'd72,  // 86
-  OP_BXLE = 7'd73,  // 87
+  OP_BALR = 8'd68,  // 05
+  OP_BCTR = 8'd69,  // 06
+  OP_BAL  = 8'd70,  // 45
+  OP_BCT  = 8'd71,  // 46
+  OP_BXH  = 8'd72,  // 86
+  OP_BXLE = 8'd73,  // 87
   // Storage key instructions (pp. 72-73)
-  OP_SSK  = 7'd74,  // 08
-  OP_ISK  = 7'd75,  // 09
+  OP_SSK  = 8'd74,  // 08
+  OP_ISK  = 8'd75,  // 09
   // Fixed-point sign/complement and add/subtract logical (pp. 27-30)
-  OP_LPR  = 7'd76,  // 10
-  OP_LNR  = 7'd77,  // 11
-  OP_LCR  = 7'd78,  // 13
-  OP_ALR  = 7'd79,  // 1E
-  OP_SLR  = 7'd80,  // 1F
-  OP_AL   = 7'd81,  // 5E
-  OP_SL   = 7'd82,  // 5F
+  OP_LPR  = 8'd76,  // 10
+  OP_LNR  = 8'd77,  // 11
+  OP_LCR  = 8'd78,  // 13
+  OP_ALR  = 8'd79,  // 1E
+  OP_SLR  = 8'd80,  // 1F
+  OP_AL   = 8'd81,  // 5E
+  OP_SL   = 8'd82,  // 5F
   // Logical shifts (pp. 56-57)
-  OP_SRL  = 7'd83,  // 88
-  OP_SLL  = 7'd84,  // 89
-  OP_SRDL = 7'd85,  // 8C
-  OP_SLDL = 7'd86,  // 8D
+  OP_SRL  = 8'd83,  // 88
+  OP_SLL  = 8'd84,  // 89
+  OP_SRDL = 8'd85,  // 8C
+  OP_SLDL = 8'd86,  // 8D
   // Load/store multiple (pp. 26, 32)
-  OP_STM  = 7'd87,  // 90
-  OP_LM   = 7'd88,  // 98
+  OP_STM  = 8'd87,  // 90
+  OP_LM   = 8'd88,  // 98
   // Immediate logical and test-and-set (pp. 54-56, 73)
-  OP_TS   = 7'd89,  // 93
-  OP_NI   = 7'd90,  // 94
-  OP_OI   = 7'd91,  // 96
-  OP_XI   = 7'd92   // 97
+  OP_TS   = 8'd89,  // 93
+  OP_NI   = 8'd90,  // 94
+  OP_OI   = 8'd91,  // 96
+  OP_XI   = 8'd92,  // 97
+  // Hexadecimal floating point, long RR (pp. 43-52)
+  OP_LPDR = 8'd93,  // 20
+  OP_LNDR = 8'd94,  // 21
+  OP_LTDR = 8'd95,  // 22
+  OP_LCDR = 8'd96,  // 23
+  OP_HDR  = 8'd97,  // 24
+  OP_LDR  = 8'd98,  // 28
+  OP_CDR  = 8'd99,  // 29
+  OP_ADR  = 8'd100, // 2A
+  OP_SDR  = 8'd101, // 2B
+  OP_MDR  = 8'd102, // 2C
+  OP_DDR  = 8'd103, // 2D
+  OP_AWR  = 8'd104, // 2E
+  OP_SWR  = 8'd105, // 2F
+  // Hexadecimal floating point, short RR (pp. 43-52)
+  OP_LPER = 8'd106, // 30
+  OP_LNER = 8'd107, // 31
+  OP_LTER = 8'd108, // 32
+  OP_LCER = 8'd109, // 33
+  OP_HER  = 8'd110, // 34
+  OP_LER  = 8'd111, // 38
+  OP_CER  = 8'd112, // 39
+  OP_AER  = 8'd113, // 3A
+  OP_SER  = 8'd114, // 3B
+  OP_MER  = 8'd115, // 3C
+  OP_DER  = 8'd116, // 3D
+  OP_AUR  = 8'd117, // 3E
+  OP_SUR  = 8'd118, // 3F
+  // Hexadecimal floating point, long RX (pp. 43-52)
+  OP_STD  = 8'd119, // 60
+  OP_LD   = 8'd120, // 68
+  OP_CD   = 8'd121, // 69
+  OP_AD   = 8'd122, // 6A
+  OP_SD   = 8'd123, // 6B
+  OP_MD   = 8'd124, // 6C
+  OP_DD   = 8'd125, // 6D
+  OP_AW   = 8'd126, // 6E
+  OP_SW   = 8'd127, // 6F
+  // Hexadecimal floating point, short RX (pp. 43-52)
+  OP_STE  = 8'd128, // 70
+  OP_LE   = 8'd129, // 78
+  OP_CE   = 8'd130, // 79
+  OP_AE   = 8'd131, // 7A
+  OP_SE   = 8'd132, // 7B
+  OP_ME   = 8'd133, // 7C
+  OP_DE   = 8'd134, // 7D
+  OP_AU   = 8'd135, // 7E
+  OP_SU   = 8'd136  // 7F
 } s360_op_e;
+
+// Floating-point unit operation selector (ibm_s360_fpu.sv).
+typedef enum logic [3:0] {
+  FPU_LP   = 4'd0,  // Load Positive
+  FPU_LN   = 4'd1,  // Load Negative
+  FPU_LT   = 4'd2,  // Load and Test
+  FPU_LC   = 4'd3,  // Load Complement
+  FPU_HLV  = 4'd4,  // Halve (unnormalized >> 1)
+  FPU_CMP  = 4'd5,  // Compare
+  FPU_ADDN = 4'd6,  // Add Normalized
+  FPU_SUBN = 4'd7,  // Subtract Normalized
+  FPU_ADDU = 4'd8,  // Add Unnormalized
+  FPU_SUBU = 4'd9,  // Subtract Unnormalized
+  FPU_MUL  = 4'd10, // Multiply (always produces 64-bit long result)
+  FPU_DIV  = 4'd11  // Divide
+} s360_fpu_op_e;
 
 typedef struct packed {
   logic     valid;  // opcode is implemented by this core
@@ -331,6 +394,54 @@ function automatic s360_dec_t s360_decode(input logic [7:0] opcode);
     8'h94: d.op = OP_NI;
     8'h96: d.op = OP_OI;
     8'h97: d.op = OP_XI;
+    // ---- Hexadecimal floating point, long RR, pp. 43-52 ---------------------
+    8'h20: d.op = OP_LPDR;
+    8'h21: d.op = OP_LNDR;
+    8'h22: d.op = OP_LTDR;
+    8'h23: d.op = OP_LCDR;
+    8'h24: d.op = OP_HDR;
+    8'h28: d.op = OP_LDR;
+    8'h29: d.op = OP_CDR;
+    8'h2A: d.op = OP_ADR;
+    8'h2B: d.op = OP_SDR;
+    8'h2C: d.op = OP_MDR;
+    8'h2D: d.op = OP_DDR;
+    8'h2E: d.op = OP_AWR;
+    8'h2F: d.op = OP_SWR;
+    // ---- Hexadecimal floating point, short RR, pp. 43-52 --------------------
+    8'h30: d.op = OP_LPER;
+    8'h31: d.op = OP_LNER;
+    8'h32: d.op = OP_LTER;
+    8'h33: d.op = OP_LCER;
+    8'h34: d.op = OP_HER;
+    8'h38: d.op = OP_LER;
+    8'h39: d.op = OP_CER;
+    8'h3A: d.op = OP_AER;
+    8'h3B: d.op = OP_SER;
+    8'h3C: d.op = OP_MER;
+    8'h3D: d.op = OP_DER;
+    8'h3E: d.op = OP_AUR;
+    8'h3F: d.op = OP_SUR;
+    // ---- Hexadecimal floating point, long RX, pp. 43-52 ---------------------
+    8'h60: d.op = OP_STD;
+    8'h68: d.op = OP_LD;
+    8'h69: d.op = OP_CD;
+    8'h6A: d.op = OP_AD;
+    8'h6B: d.op = OP_SD;
+    8'h6C: d.op = OP_MD;
+    8'h6D: d.op = OP_DD;
+    8'h6E: d.op = OP_AW;
+    8'h6F: d.op = OP_SW;
+    // ---- Hexadecimal floating point, short RX, pp. 43-52 --------------------
+    8'h70: d.op = OP_STE;
+    8'h78: d.op = OP_LE;
+    8'h79: d.op = OP_CE;
+    8'h7A: d.op = OP_AE;
+    8'h7B: d.op = OP_SE;
+    8'h7C: d.op = OP_ME;
+    8'h7D: d.op = OP_DE;
+    8'h7E: d.op = OP_AU;
+    8'h7F: d.op = OP_SU;
     default: begin
       d.valid = 1'b0;
       d.op    = OP_ILLEGAL;
