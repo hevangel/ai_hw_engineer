@@ -13,9 +13,9 @@ bmc: smtbmc yices
 cover: smtbmc z3
 
 [script]
-bmc: read -formal -D FORMAL ../src/ibm_s360_alu.sv ../src/ibm_s360_addr.sv ../src/ibm_s360_psw.sv ../src/ibm_s360_cpu.sv ibm_s360_cpu_props.sv
+bmc: read -formal -D FORMAL ../src/ibm_s360_alu.sv ../src/ibm_s360_addr.sv ../src/ibm_s360_psw.sv ../src/ibm_s360_fpu.sv ../src/ibm_s360_cpu.sv ibm_s360_cpu_props.sv
 bmc: prep -top ibm_s360_cpu
-cover: read -formal -D FORMAL ../src/ibm_s360_alu.sv ../src/ibm_s360_addr.sv ../src/ibm_s360_psw.sv ../src/ibm_s360_cpu.sv ibm_s360_cpu_props.sv
+cover: read -formal -D FORMAL ../src/ibm_s360_alu.sv ../src/ibm_s360_addr.sv ../src/ibm_s360_psw.sv ../src/ibm_s360_fpu.sv ../src/ibm_s360_cpu.sv ibm_s360_cpu_props.sv
 cover: prep -top ibm_s360_cpu
 
 [files]
@@ -23,5 +23,6 @@ cover: prep -top ibm_s360_cpu
 ../src/ibm_s360_alu.sv
 ../src/ibm_s360_addr.sv
 ../src/ibm_s360_psw.sv
+../src/ibm_s360_fpu.sv
 ../src/ibm_s360_cpu.sv
 ibm_s360_cpu_props.sv

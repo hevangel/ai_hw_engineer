@@ -56,6 +56,10 @@ lines.push('psw ' + h8(word0) + h8(word1));
 for (let i = 0; i < 16; i++) {
   lines.push('gpr ' + i + ' ' + h8(cpu.gpr[i]));
 }
+for (const r of [0, 2, 4, 6]) {
+  const v = (cpu.fpr && cpu.fpr[r] !== undefined) ? BigInt(cpu.fpr[r]) : 0n;
+  lines.push('fpr ' + r + ' ' + (v & ((1n << 64n) - 1n)).toString(16).toUpperCase().padStart(16, '0'));
+}
 const dumpWord = (a) => ((cpu.mem[a] << 24) | (cpu.mem[a + 1] << 16) | (cpu.mem[a + 2] << 8) | cpu.mem[a + 3]) >>> 0;
 for (const a of [0x028, 0x02c]) {
   lines.push('mem ' + a.toString(16).toUpperCase().padStart(6, '0') + ' ' + h8(dumpWord(a)));

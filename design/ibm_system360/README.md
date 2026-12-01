@@ -10,7 +10,7 @@ reaches implementation.
 - Source and provenance ledger: [spec/sources.md](spec/sources.md)
 - Architecture specification and current milestone report:
   [spec/spec.md](spec/spec.md),
-  [report/2026-12-01-m11-core-completion.md](report/2026-12-01-m11-core-completion.md)
+  [report/2026-12-01-m12-floating-point.md](report/2026-12-01-m12-floating-point.md)
 
 ## History
 
@@ -63,16 +63,17 @@ compatibility implies cycle fidelity.
 | Decimal conversions and arithmetic (M9) | implemented: `PACK`, `UNPK`, `MVO`, `CVB`, `CVD`, `ZAP`, `CP`, `AP`, `SP`, `MP`, `DP` with data (7), decimal-overflow (10) and decimal-divide (11) interruptions, and the SET PROGRAM MASK bit-order correction |
 | Editing (M10) | implemented: `ED` and `EDMK` with the fill/selector/starter/separator rules, the significance-indicator and CC rules, source termination on a high-order sign code, and the GR1 marking rule |
 | Core non-FP completion & fetch protection (M11) | implemented: `BALR`, `BAL`, `BCTR`, `BCT`, `BXH`, `BXLE`, `LM`, `STM`, `LPR`, `LNR`, `LCR`, `ALR`, `AL`, `SLR`, `SL`, `SRL`, `SLL`, `SRDL`, `SLDL`, `NI`, `OI`, `XI`, `TS`, `SSK`, `ISK`, and instruction-fetch protection (92 operations total) |
-| Floating point, channel I/O, DAT, I/O and machine-check interruptions | not started |
+| Hexadecimal floating point (M12) | implemented: all 44 short (32-bit) and long (64-bit) FP instructions (`20`–`3F`, `60`–`7F`), 4×64-bit FPRs (`0, 2, 4, 6`), guard-digit add/sub, iterative radix-16 multiply and restoring divide, and program interruptions 12/13/14/15 + FP specification checks (136 operations total, completing every non-channel-I/O instruction of A22-6821-7) |
+| Channel I/O, DAT, I/O and machine-check interruptions | not started |
 | Model members (20, 22, 25, 30, 40, 44, 50, 65, 67, 75, 85, 91, 95, 195) | not started; each will be a member folder |
-| Independent emulator oracle (59/59 cases), IBM diagnostics, real OS boot | differential oracle active (#383); IBM diagnostics and OS boot not started (#441, #429) |
+| Independent emulator oracle (67/67 cases), IBM diagnostics, real OS boot | differential oracle active (#383); IBM diagnostics and OS boot not started (#441, #429) |
 
 The core is a **functional** increment, not a qualified S/360 CPU. It runs
 hand-assembled programs that exercise every instruction and interruption it
 implements, and it has formal proofs for the arithmetic unit, the address
-adder, the PSW field contract, the retirement contract and the program-check
-suppression rules. It does **not** yet run historical S/360 software, does not
-implement floating point, DAT or channel I/O, and has no timing or
+adder, the PSW field contract, the floating-point unit, the retirement contract
+and the program-check suppression rules. It does **not** yet run historical
+S/360 software, does not implement DAT or channel I/O, and has no timing or
 microarchitecture claim. See
 [report/2026-11-05-m1-core.md](report/2026-11-05-m1-core.md),
 [report/2026-11-08-m2-status-switching.md](report/2026-11-08-m2-status-switching.md),
@@ -83,9 +84,10 @@ microarchitecture claim. See
 [report/2026-11-24-m7-fetch-checks.md](report/2026-11-24-m7-fetch-checks.md),
 [report/2026-11-25-m8-protection-keys.md](report/2026-11-25-m8-protection-keys.md),
 [report/2026-11-27-m9-decimal.md](report/2026-11-27-m9-decimal.md),
-[report/2026-11-28-m10-edit.md](report/2026-11-28-m10-edit.md)
-and
+[report/2026-11-28-m10-edit.md](report/2026-11-28-m10-edit.md),
 [report/2026-12-01-m11-core-completion.md](report/2026-12-01-m11-core-completion.md)
+and
+[report/2026-12-01-m12-floating-point.md](report/2026-12-01-m12-floating-point.md)
 for the measured evidence and the exact list of limitations.
 
 ## Folder layout
@@ -94,16 +96,17 @@ for the measured evidence and the exact list of limitations.
 design/ibm_system360/
 ├── README.md                 — this file
 ├── spec/
-│   ├── spec.md               — architecture, M1 subset, deviations, assumptions
+│   ├── spec.md               — architecture, M12 ISA, deviations, assumptions
 │   └── sources.md            — source/provenance ledger and licensing policy
 ├── src/
 │   ├── ibm_s360_defs.svh     — formats, PSW field positions, decode table
 │   ├── ibm_s360_alu.sv       — 32-bit fixed-point/logical unit and CC rules
 │   ├── ibm_s360_addr.sv      — 24-bit base/index/displacement addition
 │   ├── ibm_s360_psw.sv       — PSW register with field writes and whole-word load
-│   └── ibm_s360_cpu.sv       — fetch/decode/execute sequencer (M1 core)
+│   ├── ibm_s360_fpu.sv       — hexadecimal floating-point unit (short and long)
+│   └── ibm_s360_cpu.sv       — fetch/decode/execute sequencer (M12 core)
 ├── tb/tb_ibm_s360_cpu.sv     — self-checking directed testbench
-├── formal/                   — arithmetic, address, PSW and core properties
+├── formal/                   — arithmetic, address, PSW, FPU and core properties
 ├── plans/                    — implementation plan, test plan, formal plan
 ├── scripts/                  — lint, simulation, formal, synthesis entry points
 └── report/                   — dated evidence reports

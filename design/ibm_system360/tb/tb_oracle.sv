@@ -54,6 +54,7 @@ module tb_oracle;
   logic [23:0]  retire_ia;
   logic [3:0]   retire_len;
   logic [511:0] gpr_dbg;
+  logic [255:0] fpr_dbg;
 
   ibm_s360_cpu #(.RESET_IA(24'h00_0100)) dut (
       .clk             (clk),
@@ -76,7 +77,8 @@ module tb_oracle;
       .retire          (retire),
       .retire_ia       (retire_ia),
       .retire_len      (retire_len),
-      .gpr_dbg         (gpr_dbg)
+      .gpr_dbg         (gpr_dbg),
+      .fpr_dbg         (fpr_dbg)
   );
 
   initial begin
@@ -130,6 +132,9 @@ module tb_oracle;
     $fdisplay(fd, "psw %016h", psw);
     for (int i = 0; i < 16; i++) begin
       $fdisplay(fd, "gpr %0d %08h", i, gpr_dbg[32*i +: 32]);
+    end
+    for (int i = 0; i < 4; i++) begin
+      $fdisplay(fd, "fpr %0d %016h", 2 * i, fpr_dbg[64*i +: 64]);
     end
     $fdisplay(fd, "mem %06h %08h", 32'h000028, mem[32'h28 >> 2]);
     $fdisplay(fd, "mem %06h %08h", 32'h00002C, mem[32'h2C >> 2]);

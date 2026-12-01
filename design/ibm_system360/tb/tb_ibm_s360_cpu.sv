@@ -70,6 +70,7 @@ module tb_ibm_s360_cpu;
   logic [23:0]  retire_ia;
   logic [3:0]   retire_len;
   logic [511:0] gpr_dbg;
+  logic [255:0] fpr_dbg;
 
   ibm_s360_cpu #(.RESET_IA(24'h00_0100)) dut (
       .clk             (clk),
@@ -92,7 +93,8 @@ module tb_ibm_s360_cpu;
       .retire          (retire),
       .retire_ia       (retire_ia),
       .retire_len      (retire_len),
-      .gpr_dbg         (gpr_dbg)
+      .gpr_dbg         (gpr_dbg),
+      .fpr_dbg         (fpr_dbg)
   );
 
   // ---------------------------------------------------------------------------
@@ -175,6 +177,16 @@ module tb_ibm_s360_cpu;
     checks++;
     if (got !== exp) begin
       $display("FAIL: GPR%0d = %08h, expected %08h", idx, got, exp);
+      errors++;
+    end
+  endtask
+
+  task automatic check_fpr(input int idx, input logic [63:0] exp);
+    logic [63:0] got;
+    got = fpr_dbg[64*(idx >> 1) +: 64];
+    checks++;
+    if (got !== exp) begin
+      $display("FAIL: FPR%0d = %016h, expected %016h", idx, got, exp);
       errors++;
     end
   endtask
@@ -1612,13 +1624,291 @@ module tb_ibm_s360_cpu;
     check_gpr(1, 32'h0000_0038);
 
     // =========================================================================
+    // Test 55: Floating-point load/store (LD, STD, LDR, LE, STE, LER) and
+    // right-half preservation on short loads (pp. 44-45).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0200, 64'h4110_0000_DEAD_BEEF);
+    poke_word(24'h00_0208, 32'hC128_0000);
+    // LD 0,0x200; LDR 2,0; STD 2,0x210; LE 0,0x208; LER 4,0; STE 4,0x218; loop
+    poke_hex(24'h00_0100, "680002002820602002107800020838407040021841F0011407FF");
+    run_cycles(300);
+
+    check(int_count == 0, "FP load/store caused an unexpected interruption");
+    check_fpr(0, 64'hC128_0000_DEAD_BEEF);
+    check_fpr(2, 64'h4110_0000_DEAD_BEEF);
+    check_fpr(4, 64'hC128_0000_0000_0000);
+    check_word(24'h00_0210, 32'h4110_0000, "STD high word");
+    check_word(24'h00_0214, 32'hDEAD_BEEF, "STD low word");
+    check_word(24'h00_0218, 32'hC128_0000, "STE word");
+    check(psw[29:28] === 2'd0, "FP load/store did not leave CC unchanged");
+
+    // =========================================================================
+    // Test 56: FP sign ops (LPDR/LPER, LNDR/LNER, LTDR/LTER, LCDR/LCER) and
+    // halve (HDR/HER) including unnormalized HER and CC preservation (pp. 44,49).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0200, 64'hC120_0000_1122_3344); // -2.0 (with low-half sentinel)
+    poke_dw(24'h00_0208, 64'h4110_0000_5566_7788); // +1.0
+    // LD 0,0x200; LPDR 2,0 (+2.0, CC=2); LNDR 4,2 (-2.0, CC=1); LCDR 6,4 (+2.0, CC=2)
+    // LD 0,0x208; LTER 0,0 (CC=2); HER 0,0 (4108_0000_5566_7788, CC unchanged=2)
+    // HDR 2,2 (4110_0000_0891_19A2, CC unchanged=2); LNER 4,6; LPER 6,4; LCER 6,6
+    poke_hex(24'h00_0100, "680002002020214223646800020832003400242231463064336641F0011E07FF");
+    run_cycles(400);
+
+    check(int_count == 0, "FP sign/halve caused an unexpected interruption");
+    check_fpr(0, 64'h4108_0000_5566_7788);
+    check_fpr(2, 64'h4110_0000_0891_19A2);
+    check_fpr(4, 64'hC120_0000_1122_3344);
+    check_fpr(6, 64'hC120_0000_1122_3344);
+    check(psw[29:28] === 2'd1, "final LCER of +2.0 did not set CC 1");
+
+    // LTDR of negative zero sets CC 0 and preserves sign/characteristic.
+    start_reset();
+    poke_dw(24'h00_0200, 64'hC500_0000_0000_0000);
+    poke_hex(24'h00_0100, "68000200222041F0010607FF");
+    run_cycles(200);
+    check(int_count == 0, "LTDR zero caused an unexpected interruption");
+    check_fpr(2, 64'hC500_0000_0000_0000);
+    check(psw[29:28] === 2'd0, "LTDR of zero fraction did not set CC 0");
+
+    // =========================================================================
+    // Test 57: FP compare (CDR, CD, CER, CE) -- equal unnormalized, +/-, zero (p. 47).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0200, 64'h4110_0000_0000_0000); // +1.0
+    poke_dw(24'h00_0208, 64'h4201_0000_0000_0000); // +1.0 unnormalized
+    poke_dw(24'h00_0210, 64'hC110_0000_0000_0000); // -1.0
+    // LD 0,0x200; CD 0,0x208 (CC=0) -> BC 8,next; CDR 0,2 (2=0.0 -> CC=2) -> BC 2,next
+    // CE 0,0x210 (+1 > -1 -> CC=2); CER 2,0 (0 < +1 -> CC=1); loop
+    poke_hex(24'h00_0100, "680002006900020847700130290247D001307900021047D00130392041F0012007FF");
+    poke_hex(24'h00_0130, "41E000EE41F0013407FF");
+    run_cycles(300);
+
+    check(int_count == 0, "FP compare caused an unexpected interruption");
+    check_gpr(14, 32'h0000_0000);
+    check(psw[29:28] === 2'd1, "CER 0.0 vs +1.0 did not set CC 1");
+
+    // =========================================================================
+    // Test 58: FP normalized add/sub long & short (ADR/AD/SDR/SD, AER/AE/SER/SE)
+    // including guard-digit recovery on SER (pp. 45-47).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0200, 64'h4118_0000_0000_0000); // +1.5
+    poke_dw(24'h00_0208, 64'h4128_0000_0000_0000); // +2.5
+    poke_word(24'h00_0210, 32'h4110_0000);         // +1.0
+    poke_word(24'h00_0214, 32'h4000_0001);         // +16^-7 (tests guard digit!)
+    // LD 0,0x200; AD 0,0x208 (+4.0); LD 2,0x208; ADR 2,0 (+6.5); SD 2,0x200 (+5.0); SDR 2,0 (+1.0)
+    // LE 4,0x210; SE 4,0x214 (40FF_FFFF via guard digit); AE 4,0x214 (4110_0000)
+    // LER 6,4; AER 6,4 (+2.0); SER 6,4 (+1.0); loop
+    poke_hex(24'h00_0100,
+        "680002006A000208682002082A206B2002002B20784002107B4002147A40021438643A643B6441F0012607FF");
+    run_cycles(500);
+
+    check(int_count == 0, "FP normalized add/sub caused an unexpected interruption");
+    check_fpr(0, 64'h4140_0000_0000_0000);
+    check_fpr(2, 64'h4110_0000_0000_0000);
+    check_fpr(4, 64'h4110_0000_0000_0000);
+    check_fpr(6, 64'h4110_0000_0000_0000);
+    check(psw[29:28] === 2'd2, "final SER +2.0 - +1.0 did not set CC 2");
+
+    // Verify guard digit directly on SE 4110_0000 - 4000_0001 = 40FF_FFFF.
+    start_reset();
+    poke_word(24'h00_0210, 32'h4110_0000);
+    poke_word(24'h00_0214, 32'h4000_0001);
+    poke_hex(24'h00_0100, "784002107B40021441F0010807FF");
+    run_cycles(200);
+    check(int_count == 0, "SE guard-digit test caused an unexpected interruption");
+    check_fpr(4, 64'h40FF_FFFF_0000_0000);
+
+    // =========================================================================
+    // Test 59: FP unnormalized add/sub (AWR/AW/SWR/SW, AUR/AU/SUR/SU) (pp. 46-47).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0200, 64'h4201_0000_0000_0000); // char 42, frac 01...
+    poke_dw(24'h00_0208, 64'h4202_0000_0000_0000); // char 42, frac 02...
+    // LD 0,0x200; AW 0,0x208 (4203_0000_0000_0000); SW 0,0x200 (4202...);
+    // LD 2,0x200; AWR 2,0 (4203...); SWR 2,0 (4201...);
+    // LE 4,0x200; AU 4,0x208 (4203_0000); SU 4,0x200 (4202_0000);
+    // LE 6,0x200; AUR 6,4 (4203_0000); SUR 6,4 (4201_0000); loop
+    poke_hex(24'h00_0100,
+        "680002006E0002086F000200682002002E202F20784002007E4002087F400200786002003E643F6441F0012C07FF");
+    run_cycles(500);
+
+    check(int_count == 0, "FP unnormalized add/sub caused an unexpected interruption");
+    check_fpr(0, 64'h4202_0000_0000_0000);
+    check_fpr(2, 64'h4201_0000_0000_0000);
+    check_fpr(4, 64'h4202_0000_0000_0000);
+    check_fpr(6, 64'h4201_0000_0000_0000);
+    check(psw[29:28] === 2'd2, "final SUR positive result did not set CC 2");
+
+    // =========================================================================
+    // Test 60: FP multiply (MDR, MD, MER, ME) -- 64-bit long product on MER/ME
+    // overwrites right half of R1; CC unchanged (pp. 47-48).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0200, 64'h4110_0001_DEAD_BEEF); // short 1+16^-5 + low sentinel
+    poke_dw(24'h00_0208, 64'h4130_0000_0000_0000); // +3.0
+    poke_dw(24'h00_0210, 64'hC120_0000_0000_0000); // -2.0
+    // Set CC=1 first via LTDR 6,6 after LD 6,0x210 (-2.0 -> CC=1).
+    // LD 0,0x200; MER 0,0 -> 4110_0002_0000_1000 (overwrites DEAD_BEEF!);
+    // LD 2,0x200; ME 2,0x200 -> 4110_0002_0000_1000;
+    // LD 4,0x208 (+3.0); MD 4,0x210 (-6.0 = C160...); MDR 4,6 (+12.0 = 41C0...);
+    // Verify CC is STILL 1!
+    poke_hex(24'h00_0100,
+        "686002102266680002003C00682002007C200200684002086C4002102C4641F0012207FF");
+    run_cycles(600);
+
+    check(int_count == 0, "FP multiply caused an unexpected interruption");
+    check_fpr(0, 64'h4110_0002_0000_1000);
+    check_fpr(2, 64'h4110_0002_0000_1000);
+    check_fpr(4, 64'h41C0_0000_0000_0000);
+    check(psw[29:28] === 2'd1, "FP multiply did not leave CC unchanged");
+
+    // =========================================================================
+    // Test 61: FP divide (DDR, DD, DER, DE) -- CC unchanged, right-half
+    // preservation on short divide (pp. 48-49).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0200, 64'h4160_0000_CAFE_BABE); // +6.0 + low sentinel
+    poke_dw(24'h00_0208, 64'h4120_0000_0000_0000); // +2.0
+    poke_dw(24'h00_0210, 64'hC130_0000_0000_0000); // -3.0
+    // Set CC=2 via LTDR 2,2 after LD 2,0x208.
+    // LD 0,0x200; DER 0,2 (+3.0, low half CAFE_BABE preserved);
+    // DE 0,0x210 (-1.0 = C110_0000, low half CAFE_BABE preserved);
+    // LD 4,0x208 (+2.0); DD 4,0x210 (-2/3 = C0AA_AAAA_AAAA_AAAA);
+    // LD 6,0x210 (-3.0); DDR 6,2 (-1.5 = C118_0000_0000_0000);
+    poke_hex(24'h00_0100,
+        "682002082222680002003D027D000210684002086D400210686002102D6241F0012207FF");
+    run_cycles(800);
+
+    check(int_count == 0, "FP divide caused an unexpected interruption");
+    check_fpr(0, 64'hC110_0000_CAFE_BABE);
+    check_fpr(4, 64'hC0AA_AAAA_AAAA_AAAA);
+    check_fpr(6, 64'hC118_0000_0000_0000);
+    check(psw[29:28] === 2'd2, "FP divide did not leave CC unchanged");
+
+    // =========================================================================
+    // Test 62: FP divide by zero (code 15) -- suppressed, FPR & CC unchanged (p. 49).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_dw(24'h00_0200, 64'h4150_0000_1234_5678);
+    poke_dw(24'h00_0208, 64'h4500_0000_0000_0000); // nonzero char, zero fraction!
+    poke_hex(24'h00_0100, "68000200682002082D0241F0010A07FF");
+    run_cycles(300);
+
+    check(int_count == 1, "FP divide by zero did not raise once");
+    check(last_int_code == 16'd15, "FP divide by zero code is not 15");
+    check_fpr(0, 64'h4150_0000_1234_5678);
+
+    // =========================================================================
+    // Test 63: FP specification exceptions (code 6) -- invalid FPR (R1=1) and
+    // unaligned LD (ea=0x204) and LE (ea=0x202) (pp. 44, 68).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_hex(24'h00_0100, "281041F0010207FF"); // LDR 1,0 (invalid R1=1)
+    run_cycles(200);
+    check(int_count == 1, "LDR invalid R1 did not raise once");
+    check(last_int_code == 16'd6, "LDR invalid R1 code is not 6");
+
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_hex(24'h00_0100, "6800020441F0010407FF"); // LD 0,0x204 (not 8-byte aligned)
+    run_cycles(200);
+    check(int_count == 1, "unaligned LD did not raise once");
+    check(last_int_code == 16'd6, "unaligned LD code is not 6");
+
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_hex(24'h00_0100, "7800020241F0010407FF"); // LE 0,0x202 (not 4-byte aligned)
+    run_cycles(200);
+    check(int_count == 1, "unaligned LE did not raise once");
+    check(last_int_code == 16'd6, "unaligned LE code is not 6");
+
+    // =========================================================================
+    // Test 64: Exponent overflow (code 12) -- unmasked, completed with wrapped
+    // characteristic (pp. 45, 70).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_word(24'h00_0200, 32'h7FF0_0000);
+    poke_hex(24'h00_0100, "780002003A0041F0010607FF");
+    run_cycles(250);
+
+    check(int_count == 1, "FP exponent overflow did not raise once");
+    check(last_int_code == 16'd12, "FP exponent overflow code is not 12");
+    check_fpr(0, 64'h001E_0000_0000_0000);
+    check_word(24'h00_0028, 32'h0000_000C, "exp-ovf old PSW word 0 (code 12)");
+    check_word(24'h00_002C, 32'h6000_0106, "exp-ovf old PSW word 1 (ILC 1, CC 2, IA 0x106)");
+
+    // =========================================================================
+    // Test 65: Exponent underflow (code 13) -- masked (true zero, CC 0) vs
+    // unmasked (PSW bit 38, wrapped characteristic, code 13) (pp. 45, 70).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0200, 64'h0010_0000_1111_2222);
+    poke_word(24'h00_0208, 32'h000F_0000);
+    // Default pmask[1]=0 (masked): SE 0,0x208 -> true zero 0000_0000, low half kept, CC=0.
+    poke_hex(24'h00_0100, "680002007B00020841F0010807FF");
+    run_cycles(250);
+
+    check(int_count == 0, "masked FP underflow raised an unexpected interruption");
+    check_fpr(0, 64'h0000_0000_1111_2222);
+    check(psw[29:28] === 2'd0, "masked FP underflow did not set CC 0");
+
+    // Unmasked (pmask[1]=1 via SPM with GR3=0x0040 -> bit 6 = exp-unf mask).
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_word(24'h00_0200, 32'h0010_0000);
+    poke_word(24'h00_0204, 32'h000F_0000);
+    poke_hex(24'h00_0100, "413000400430780002007B00020441F0011207FF");
+    run_cycles(300);
+
+    check(int_count == 1, "unmasked FP underflow did not raise once");
+    check(last_int_code == 16'd13, "unmasked FP underflow code is not 13");
+    check_fpr(0, 64'h7F10_0000_0000_0000);
+
+    // =========================================================================
+    // Test 66: Significance (code 14) -- masked (true zero, CC 0) vs unmasked
+    // (PSW bit 39, kept intermediate characteristic, code 14) (pp. 45, 70).
+    // =========================================================================
+    start_reset();
+    poke_word(24'h00_0200, 32'h4210_0000);
+    poke_hex(24'h00_0100, "780002003B0041F0010607FF");
+    run_cycles(250);
+
+    check(int_count == 0, "masked FP significance raised an unexpected interruption");
+    check_fpr(0, 64'h0000_0000_0000_0000);
+    check(psw[29:28] === 2'd0, "masked FP significance did not set CC 0");
+
+    // Unmasked (pmask[0]=1 via SPM with GR3=0x0080 -> bit 7 = significance mask).
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_word(24'h00_0200, 32'h4210_0000);
+    poke_hex(24'h00_0100, "413000800430780002003B0041F0011007FF");
+    run_cycles(300);
+
+    check(int_count == 1, "unmasked FP significance did not raise once");
+    check(last_int_code == 16'd14, "unmasked FP significance code is not 14");
+    check_fpr(0, 64'h4200_0000_0000_0000);
+
+    // =========================================================================
     // Report
     // =========================================================================
     if (errors == 0) begin
-      $display("IBM S360 M11 CORE TESTS PASSED (%0d checks)", checks);
+      $display("IBM S360 M12 CORE TESTS PASSED (%0d checks)", checks);
       $finish;
     end else begin
-      $display("IBM S360 M11 CORE TESTS FAILED: %0d error(s) in %0d checks", errors, checks);
+      $display("IBM S360 M12 CORE TESTS FAILED: %0d error(s) in %0d checks", errors, checks);
       $fatal(1, "testbench failures");
     end
   end

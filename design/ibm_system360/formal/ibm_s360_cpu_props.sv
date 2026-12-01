@@ -26,7 +26,7 @@ module ibm_s360_cpu_props (
     input logic        rst_n,
     input logic [4:0]  state,
     input logic        dec_valid,
-    input logic [6:0]  op,
+    input logic [7:0]  op,
     input logic [3:0]  len_q,
     input logic [1:0]  ilc_q,
     input logic [23:0] ia_cur,
@@ -73,6 +73,8 @@ module ibm_s360_cpu_props (
   localparam logic [4:0] ST_DEC_ST  = 5'd20;
   localparam logic [4:0] ST_LM      = 5'd25;
   localparam logic [4:0] ST_STM     = 5'd26;
+  localparam logic [4:0] ST_FP_ST0  = 5'd30;
+  localparam logic [4:0] ST_FP_ST1  = 5'd31;
 
   always @(posedge clk) begin
     if ($initstate) begin
@@ -147,6 +149,7 @@ module ibm_s360_cpu_props (
       // ---- Storage writes --------------------------------------------------
       assert (!mem_we || (state == ST_WRITE) || (state == ST_SS_C) ||
               (state == ST_DEC_C) || (state == ST_DEC_ST) || (state == ST_STM) ||
+              (state == ST_FP_ST0) || (state == ST_FP_ST1) ||
               (state == ST_OLD0) || (state == ST_OLD1));
       if (state == ST_OLD0) begin
         // Program, supervisor-call and external old PSWs.
