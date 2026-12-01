@@ -792,16 +792,16 @@ module tb_ibm_s360_cpu;
     check_gpr(15, 32'h0000_0304);
 
     // =========================================================================
-    // Test 24: protection exception on an operand fetch -- block 0 has key 1
-    // and fetch protection, the PSW key is 0.
+    // Test 24: protection exception on an operand fetch -- block 1 (0x0800)
+    // has key 1 and fetch protection, while code in block 0 runs with key 0.
     // =========================================================================
     start_reset();
     run_cycles(4);
-    set_key(0, 4'd1, 1'b1);
+    set_key(1, 4'd1, 1'b1);
     poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
     poke_handler(24'h00_0300);
-    poke_word(24'h00_0200, 32'h1234_5678);
-    poke_hex(24'h00_0100, "4110020058201000");
+    poke_word(24'h00_0800, 32'h1234_5678);
+    poke_hex(24'h00_0100, "4110080058201000");
     run_cycles(80);
 
     check(int_count == 1, "fetch protection did not fire once");
@@ -811,17 +811,17 @@ module tb_ibm_s360_cpu;
     check_gpr(15, 32'h0000_0304);
 
     // =========================================================================
-    // Test 25: a matching protection key permits the reference -- block 0 has
-    // key 1 and fetch protection, and LPSW from block 1 installs PSW key 1.
+    // Test 25: a matching protection key permits the reference -- block 1
+    // (0x0800) has key 1 and fetch protection, and LPSW installs PSW key 1.
     // =========================================================================
     start_reset();
     run_cycles(4);
-    set_key(0, 4'd1, 1'b1);
-    set_key(1, 4'd0, 1'b0);
-    poke_word(24'h00_0200, 32'h1234_5678);
-    poke_dw(24'h00_0800, 64'h0010_0000_0000_0110);   // key 1, IA 0x110
-    poke_hex(24'h00_0100, "82000800");
-    poke_hex(24'h00_0110, "411002005820100041F0011C07FF");
+    set_key(0, 4'd0, 1'b0);
+    set_key(1, 4'd1, 1'b1);
+    poke_word(24'h00_0800, 32'h1234_5678);
+    poke_dw(24'h00_0200, 64'h0010_0000_0000_0110);   // key 1, IA 0x110
+    poke_hex(24'h00_0100, "82000200");
+    poke_hex(24'h00_0110, "411008005820100041F0011C07FF");
     run_cycles(120);
 
     check(int_count == 0, "matching key still raised an interruption");
@@ -1398,13 +1398,227 @@ module tb_ibm_s360_cpu;
     check(psw[29:28] === 2'd2, "ASCII EDIT did not set CC 2");
 
     // =========================================================================
+    // Test 45: BALR and BAL -- link info, subroutine return, and same-register
+    // BALR (A22-6821-7 pp. 64-65).
+    // =========================================================================
+    start_reset();
+    poke_hex(24'h00_0100, "05E045E00120413001300533");
+    poke_hex(24'h00_0120, "4150007707FE");
+    poke_hex(24'h00_0130, "4160008841F0013407FF");
+    run_cycles(250);
+
+    check(int_count == 0, "BALR/BAL caused an unexpected interruption");
+    check_gpr(5, 32'h0000_0077);
+    check_gpr(6, 32'h0000_0088);
+    check_gpr(14, 32'h8000_0106);
+    check_gpr(3, 32'h4000_010C);
+
+    // =========================================================================
+    // Test 46: BCT and BCTR -- countdown loops and R2=0 no-branch (p. 66).
+    // =========================================================================
+    start_reset();
+    poke_hex(24'h00_0100, "41200004413000001A324620010841400003416000004150011C06401A64064541F0012007FF");
+    run_cycles(400);
+
+    check(int_count == 0, "BCT/BCTR caused an unexpected interruption");
+    check_gpr(2, 32'h0000_0000);
+    check_gpr(3, 32'h0000_000A);
+    check_gpr(4, 32'h0000_0000);
+    check_gpr(6, 32'h0000_0003);
+
+    // =========================================================================
+    // Test 47: BXH and BXLE -- even R3 (distinct inc/cmp) and odd R3 (shared)
+    // (pp. 66-67).
+    // =========================================================================
+    start_reset();
+    poke_word(24'h00_0200, 32'hFFFF_FFFF);
+    poke_hex(24'h00_0100, "412000004140000241500006413000004133000187240110585002004160000341700000417700018665012441F0012C07FF");
+    run_cycles(500);
+
+    check(int_count == 0, "BXH/BXLE caused an unexpected interruption");
+    check_gpr(2, 32'h0000_0008);
+    check_gpr(3, 32'h0000_0004);
+    check_gpr(6, 32'hFFFF_FFFF);
+    check_gpr(7, 32'h0000_0004);
+
+    // =========================================================================
+    // Test 48: STM and LM with register wrap-around (14..2) and unaligned LM
+    // specification exception (pp. 26, 32, 34).
+    // =========================================================================
+    start_reset();
+    poke_hex(24'h00_0100, "41E000EE41F000FF41000011411000224120003390E2020041E0000041F0000041000000411000004120000098E202004150013007F5");
+    run_cycles(400);
+
+    check(int_count == 0, "STM/LM caused an unexpected interruption");
+    check_word(24'h00_0200, 32'h0000_00EE, "STM stored R14");
+    check_word(24'h00_0204, 32'h0000_00FF, "STM stored R15");
+    check_word(24'h00_0208, 32'h0000_0011, "STM stored R0");
+    check_word(24'h00_020C, 32'h0000_0022, "STM stored R1");
+    check_word(24'h00_0210, 32'h0000_0033, "STM stored R2");
+    check_gpr(14, 32'h0000_00EE);
+    check_gpr(15, 32'h0000_00FF);
+    check_gpr(0,  32'h0000_0011);
+    check_gpr(1,  32'h0000_0022);
+    check_gpr(2,  32'h0000_0033);
+
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_hex(24'h00_0100, "9812020241F0010407FF");
+    run_cycles(200);
+
+    check(int_count == 1, "unaligned LM did not raise once");
+    check(last_int_code == 16'd6, "unaligned LM code is not 6");
+
+    // =========================================================================
+    // Test 49: LPR, LNR, LCR and fixed-point overflow on 0x8000_0000 (pp. 27-28).
+    // =========================================================================
+    start_reset();
+    poke_word(24'h00_0200, 32'hFFFF_FFFB); // -5
+    poke_word(24'h00_0204, 32'h8000_0000); // min int
+    poke_hex(24'h00_0100, "5820020010321143135458600204107641F0011007FF");
+    run_cycles(250);
+
+    check(int_count == 0, "masked LPR/LNR/LCR caused an unexpected interruption");
+    check_gpr(3, 32'h0000_0005);
+    check_gpr(4, 32'hFFFF_FFFB);
+    check_gpr(5, 32'h0000_0005);
+    check_gpr(7, 32'h8000_0000);
+    check(psw[29:28] === 2'd3, "LPR of 0x8000_0000 did not set CC 3");
+
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_word(24'h00_0204, 32'h8000_0000);
+    poke_hex(24'h00_0100, "41300010043058600204137641F0010C07FF");
+    run_cycles(250);
+
+    check(int_count == 1, "unmasked LCR overflow did not raise once");
+    check(last_int_code == 16'd8, "LCR overflow code is not 8");
+    check_gpr(7, 32'h8000_0000);
+
+    // =========================================================================
+    // Test 50: ALR, AL, SLR, SL -- logical add/sub and CC rules, no overflow
+    // interruption even with mask bit 36 set (pp. 29-30).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_word(24'h00_0200, 32'hFFFF_FFFF);
+    poke_word(24'h00_0204, 32'h0000_0005);
+    poke_word(24'h00_0208, 32'h0000_0003);
+    poke_hex(24'h00_0100, "41900010049058100200412000011E12583002005E300204584002045F400208415000031F5441F0012607FF");
+    run_cycles(300);
+
+    check(int_count == 0, "ALR/AL/SLR/SL raised unexpected overflow interruption");
+    check_gpr(1, 32'h0000_0000);
+    check_gpr(3, 32'h0000_0004);
+    check_gpr(4, 32'h0000_0002);
+    check_gpr(5, 32'h0000_0001);
+    check(psw[29:28] === 2'd3, "SLR 3-2 did not set CC 3 (nonzero, carry)");
+
+    // =========================================================================
+    // Test 51: Logical shifts SRL, SLL, SRDL, SLDL -- zero fill, CC unchanged,
+    // and odd-register specification exception (pp. 56-57).
+    // =========================================================================
+    start_reset();
+    poke_word(24'h00_0200, 32'h8000_0010);
+    poke_word(24'h00_0204, 32'h1234_5678);
+    poke_hex(24'h00_0100, "41100001121158200200882000048920000858400200585002048C4000088D400004416000FF8860002041F0012A07FF");
+    run_cycles(350);
+
+    check(int_count == 0, "logical shifts caused an unexpected interruption");
+    check_gpr(2, 32'h0000_0100);
+    check_gpr(4, 32'h0800_0001);
+    check_gpr(5, 32'h0123_4560);
+    check_gpr(6, 32'h0000_0000);
+    check(psw[29:28] === 2'd2, "logical shifts modified CC");
+
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_hex(24'h00_0100, "8D30000141F0010407FF");
+    run_cycles(200);
+
+    check(int_count == 1, "SLDL with odd R1 did not raise once");
+    check(last_int_code == 16'd6, "SLDL odd R1 code is not 6");
+
+    // =========================================================================
+    // Test 52: NI, OI, XI immediate logical and TS test-and-set (pp. 54-56, 73).
+    // =========================================================================
+    start_reset();
+    poke_word(24'h00_0200, 32'hA000_0000);
+    poke_word(24'h00_0204, 32'h0080_0000);
+    poke_hex(24'h00_0100, "960F020094500200973C0200930002049300020541F0011407FF");
+    run_cycles(300);
+
+    check(int_count == 0, "NI/OI/XI/TS caused an unexpected interruption");
+    check_word(24'h00_0200, 32'h3C00_0000, "OI/NI/XI result byte");
+    check_word(24'h00_0204, 32'hFFFF_0000, "TS sets both tested bytes to 0xFF");
+    check(psw[29:28] === 2'd1, "TS on 0x80 did not set CC 1");
+
+    // =========================================================================
+    // Test 53: SSK and ISK -- key + fetch-protect round-trip, privileged check,
+    // and specification check on nonzero low bits of R2 (pp. 72-73).
+    // =========================================================================
+    start_reset();
+    poke_word(24'h00_0200, 32'h1234_5678);
+    poke_hex(24'h00_0100, "4110005841200800081258300200093241F0011007FF");
+    run_cycles(250);
+
+    check(int_count == 0, "SSK/ISK caused an unexpected interruption");
+    check_gpr(3, 32'h1234_5658);
+
+    // ISK with nonzero low 4 bits of R2 -> specification exception (code 6).
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_hex(24'h00_0100, "41200804093241F0010607FF");
+    run_cycles(200);
+
+    check(int_count == 1, "ISK with nonzero R2[3:0] did not raise once");
+    check(last_int_code == 16'd6, "ISK spec code is not 6");
+
+    // SSK in problem state -> privileged operation (code 2).
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_dw(24'h00_0070, 64'h0001_0000_0000_0120);
+    poke_hex(24'h00_0100, "82000070");
+    poke_hex(24'h00_0120, "081241F0012207FF");
+    run_cycles(250);
+
+    check(int_count == 1, "SSK in problem state did not raise once");
+    check(last_int_code == 16'd2, "SSK privileged code is not 2");
+
+    // =========================================================================
+    // Test 54: Instruction-fetch protection -- fetching from a fetch-protected
+    // block with a mismatched PSW key raises code 4 with ILC 0 (pp. 68-70, 72).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_dw(24'h00_0070, 64'h0010_0000_0000_1000); // key=1, IA=0x1000
+    poke_word(24'h00_0200, 32'h0000_1000);         // block 2 address for SSK
+    poke_hex(24'h00_1000, "41100042");             // target instruction in block 2
+    // Set block 2 (0x1000) key=3, fetch-protect=1 (0x38), then LPSW to 0x1000.
+    poke_hex(24'h00_0100, "4110003858200200081282000070");
+    run_cycles(300);
+
+    check(int_count == 1, "fetch-protected instruction did not raise once");
+    check(last_int_code == 16'd4, "instruction-fetch protection code is not 4");
+    check_word(24'h00_0028, 32'h0010_0004, "fetch-protection old PSW word 0 (key=1, code 4)");
+    check_word(24'h00_002C, 32'h0000_1000, "fetch-protection old PSW word 1 (ILC 0, IA 0x1000)");
+    check_gpr(1, 32'h0000_0038);
+
+    // =========================================================================
     // Report
     // =========================================================================
     if (errors == 0) begin
-      $display("IBM S360 M10 CORE TESTS PASSED (%0d checks)", checks);
+      $display("IBM S360 M11 CORE TESTS PASSED (%0d checks)", checks);
       $finish;
     end else begin
-      $display("IBM S360 M10 CORE TESTS FAILED: %0d error(s) in %0d checks", errors, checks);
+      $display("IBM S360 M11 CORE TESTS FAILED: %0d error(s) in %0d checks", errors, checks);
       $fatal(1, "testbench failures");
     end
   end

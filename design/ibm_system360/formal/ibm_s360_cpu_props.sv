@@ -26,7 +26,7 @@ module ibm_s360_cpu_props (
     input logic        rst_n,
     input logic [4:0]  state,
     input logic        dec_valid,
-    input logic [5:0]  op,
+    input logic [6:0]  op,
     input logic [3:0]  len_q,
     input logic [1:0]  ilc_q,
     input logic [23:0] ia_cur,
@@ -69,6 +69,10 @@ module ibm_s360_cpu_props (
   localparam logic [4:0] ST_OLD0    = 5'd6;
   localparam logic [4:0] ST_OLD1    = 5'd7;
   localparam logic [4:0] ST_SS_C    = 5'd16;
+  localparam logic [4:0] ST_DEC_C   = 5'd19;
+  localparam logic [4:0] ST_DEC_ST  = 5'd20;
+  localparam logic [4:0] ST_LM      = 5'd25;
+  localparam logic [4:0] ST_STM     = 5'd26;
 
   always @(posedge clk) begin
     if ($initstate) begin
@@ -114,11 +118,11 @@ module ibm_s360_cpu_props (
         end
       end
 
-      // A general register changes only as the result of a retirement that
-      // enables one of the two write ports.
+      // A general register changes only during LM or as the result of a
+      // retirement that enables one of the two write ports.
       if (gpr_dbg != $past(gpr_dbg)) begin
-        assert ($past(retire));
-        assert ($past(wr_en_q) || $past(wr_en2_q));
+        assert (($past(state) == ST_LM) ||
+                ($past(retire) && ($past(wr_en_q) || $past(wr_en2_q))));
       end
       if ($past(retire) &&
           (($past(op) == OP_C) || ($past(op) == OP_CR) || ($past(op) == OP_CL) ||
@@ -142,6 +146,7 @@ module ibm_s360_cpu_props (
 
       // ---- Storage writes --------------------------------------------------
       assert (!mem_we || (state == ST_WRITE) || (state == ST_SS_C) ||
+              (state == ST_DEC_C) || (state == ST_DEC_ST) || (state == ST_STM) ||
               (state == ST_OLD0) || (state == ST_OLD1));
       if (state == ST_OLD0) begin
         // Program, supervisor-call and external old PSWs.
