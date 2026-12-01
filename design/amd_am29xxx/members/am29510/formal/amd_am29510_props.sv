@@ -19,7 +19,7 @@ wire [34:0] ref_ext = tc_q ? {{3{ref_prod[31]}}, ref_prod[31:0]}
 wire [34:0] ref_prod_r = ref_ext + (rnd_q ? 35'h000008000 : 35'b0);
 wire [34:0] ref_acc27 = {xtp_q, msp_q, lsp_q};
 wire [34:0] ref_acc_nxt = (!acc_q) ? ref_prod_r
-                          : (sub_q ? (ref_acc27 - ref_prod_r)
+                          : (sub_q ? (ref_prod_r - ref_acc27)
                                    : (ref_acc27 + ref_prod_r));
 
 // structural shadow: same clock/enable-to-D structure as the DUT
