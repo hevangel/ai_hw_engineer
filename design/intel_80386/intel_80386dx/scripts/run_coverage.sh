@@ -8,7 +8,10 @@
 #   work/cov/merged.dat      merged coverage database
 #   work/cov/annotated/      sources annotated with hit counts (verilator_coverage)
 #   work/cov/summary.txt     per-source-file and per-metric totals
-# COV_TYPES (default "--coverage-line --coverage-toggle") selects the metrics.
+# COV_TYPES (default "--coverage-line --coverage-toggle") selects the metrics
+# of the capture replay; COV_SW_TYPES (default "--coverage-line") those of the
+# lockstep benches, where toggle coverage makes the runs several times slower.
+# COV_MAX_STEPS (default 10000000) caps the instructions traced per scenario.
 # JOBS=n runs n lockstep scenarios at a time.
 # The run resumes: the replay and each scenario are skipped when their
 # coverage file already exists (an interrupted run loses only the parts in
@@ -23,6 +26,7 @@ export I386_VFLAGS="${COV_TYPES:---coverage-line --coverage-toggle}"
 VEC=$DESIGN_DIR/work/vectors/vectors.bin
 [ -f "$VEC" ] || { echo "FAIL: run scripts/run_vectors.sh first (no $VEC)"; exit 1; }
 I386_BUILD_DIR=$C/verilator sh "$SCRIPT_DIR/build_replay.sh"
+export I386_VFLAGS="${COV_SW_TYPES:---coverage-line}"
 for v in core dx sx; do I386_TRACE_BUILD_DIR=$C/trace_$v sh "$SCRIPT_DIR/build_trace.sh" $v; done
 echo "=== Capture replay (coverage) ==="
 if [ -s "$C/dat/sst.dat" ]; then echo "(kept from an earlier run)"; else
@@ -30,7 +34,8 @@ if [ -s "$C/dat/sst.dat" ]; then echo "(kept from an earlier run)"; else
 fi
 tail -1 "$C/sst.log"
 echo "=== Lockstep scenarios (coverage) ==="
-TRACE_ROOT=$C SW_OUT=$C/sw COV_DIR=$C/dat sh "$SCRIPT_DIR/run_software.sh" "$@" > "$C/sw.out" 2>&1 || true
+M=${COV_MAX_STEPS:-10000000}
+MAX_STEPS=$M MAX_DPMI=$M TRACE_ROOT=$C SW_OUT=$C/sw COV_DIR=$C/dat sh "$SCRIPT_DIR/run_software.sh" "$@" > "$C/sw.out" 2>&1 || true
 grep -h SUMMARY "$C"/sw/*.log | sed 's/undefined-flag-resyncs=[0-9]* //' || true
 echo "=== Merge ==="
 verilator_coverage --write "$C/merged.dat" "$C"/dat/*.dat
