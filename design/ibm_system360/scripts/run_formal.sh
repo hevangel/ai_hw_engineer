@@ -17,7 +17,7 @@ mkdir -p "$WORK_DIR"
 # plans/formal_plan.md). The PSW job does prove by induction.
 tasks_for() {
     case "$1" in
-        ibm_s360_alu|ibm_s360_addr|ibm_s360_fpu) echo "bmc cover" ;;
+        ibm_s360_alu|ibm_s360_addr|ibm_s360_fpu|ibm_s360_channel) echo "bmc cover" ;;
         ibm_s360_psw) echo "bmc prove cover" ;;
         # The core cover task is defined but not run by default: with the
         # 64-bit divider and the variable shifts in the model it exceeds a
@@ -40,7 +40,7 @@ run_job() {
     }
 }
 
-JOBS="ibm_s360_alu ibm_s360_addr ibm_s360_psw ibm_s360_fpu ibm_s360_cpu"
+JOBS="ibm_s360_alu ibm_s360_addr ibm_s360_psw ibm_s360_fpu ibm_s360_channel ibm_s360_cpu"
 
 for job in $JOBS; do
     if [ "$TASK" = "all" ]; then

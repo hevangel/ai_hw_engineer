@@ -1,6 +1,6 @@
-# IBM System/360 — architecture specification (M12)
+# IBM System/360 — architecture specification (M13)
 
-Status: **twelfth functional increment**. This document fixes the architecture
+Status: **thirteenth functional increment**. This document fixes the architecture
 that `src/` implements, records every deliberate deviation, and lists the
 assumptions that must be validated before any compatibility claim. It is *not*
 the full S/360 specification: the instruction-set and model option matrix is
@@ -59,20 +59,25 @@ In scope and implemented:
   1-digit hexadecimal guard alignment, normalized and unnormalized add/subtract,
   exact algebraic compare, unnormalized halve, iterative radix-16 multiply
   (`MER`/`ME` producing a 64-bit long product), iterative restoring divide, and
-  program interruptions 12 (exponent overflow), 13 (exponent underflow, mask
-  bit 38), 14 (significance, mask bit 39), 15 (FP divide by zero, suppressed),
-  and 6 (invalid FPR number and RX alignment) — bringing the implemented set
-  from 92 to 136 operations and completing every non-channel-I/O instruction of
-  A22-6821-7;
-- **program interruptions** with all 15 architectural program-check causes
-  (1–15), the program old PSW at storage `0x28`, the program new PSW at `0x68`,
-  and problem-state enforcement (M2–M12);
+  program interruptions 12–15 + FP specification checks;
+- **channel I/O, CCW execution, I/O interruptions, and standalone IPL** (M13):
+  privileged `SIO` (`9C`), `TIO` (`9D`), `HIO` (`9E`), and `TCH` (`9F`) —
+  bringing the implemented set from 136 to **140 operations** and completing
+  **100% of the A22-6821-7 instruction set**; standalone channel subsystem
+  (`ibm_s360_channel.sv`) with CAW (`0x48`), CSW (`0x40`), 64-bit CCW engine
+  (Write/Read/Control/Sense/TIC, CD/CC/SLI/SKIP/PCI, Status Modifier +16 skip,
+  channel protection and addressing checks), cycle-stealing DMA, I/O
+  interruptions (`0x38`/`0x78` gated by PSW channel masks 0–6, waking Wait
+  State), standalone IPL (24-byte implicit READ into `0x00` with `CC|SLI`,
+  automatic CCW chaining from `0x08`, IPL device address stored at `0x02`,
+  IPL PSW load), and a pluggable byte-stream device adapter bus;
+- **program, supervisor-call, external, and I/O interruptions** (M2–M13);
 - the wait state as a state in which no instruction is fetched, and which an
-  external interruption can end (M2, M6).
+  external or I/O interruption can end (M2, M6, M13).
 
-Out of scope (each has its own issue or milestone): DAT; I/O and machine-check
-interruptions; channel I/O (`SIO`/`TIO`/`HIO`/`TCH`); timing and
-microarchitecture.
+Out of scope (each has its own issue or milestone): DAT; machine-check
+interruptions; physical peripheral implementations (1052/2540/1403/2400/2311/2314);
+timing and microarchitecture.
 
 ## 2. Architectural summary
 
@@ -87,8 +92,9 @@ microarchitecture.
 | Instruction formats | RR, RX, RS, SI, SS | p. 13, Figure 13 |
 | Instruction length code | 1, 2 or 3 halfwords in PSW bits 32-33 | p. 13 |
 | PSW size | 64 bits (doubleword) | p. 15, Figure 14 |
-| Program old PSW | storage `0x28` (40) | p. 15, Figure 15 |
-| Program new PSW | storage `0x68` (104) | p. 15, Figure 15 |
+| Program old / new PSW | storage `0x28` / `0x68` | p. 15, Figure 15 |
+| I/O old / new PSW | storage `0x38` / `0x78` | p. 15, Figure 15 |
+| CSW / CAW | storage `0x40` (64-bit) / `0x48` (32-bit) | p. 15, pp. 86, 95 |
 
 ### 2.1 Instruction formats (Figure 13, p. 13)
 
@@ -440,6 +446,28 @@ instruction set of A22-6821-7:
     characteristic is retained with zero fraction and code 14 is taken.
   - Floating-point divide (code 15): suppressed on zero divisor fraction.
 
+### 2.16 Channel I/O, CCW execution, I/O interruptions, and IPL (M13, pp. 75-107)
+
+- **Privileged I/O instructions (pp. 80-85)**: `SIO` (`9C`), `TIO` (`9D`),
+  `HIO` (`9E`), and `TCH` (`9F`) are SI-format privileged instructions (problem
+  state raises code 2) addressing an 11-bit I/O address `ea[10:0] = {ch[2:0], unit[7:0]}`.
+- **CAW, CCW, and CSW (pp. 86-98)**: `SIO` reads the 32-bit CAW at `0x48`
+  (checking bits 4–7 zero and 8-byte CCW alignment, else CC 1 with `CS_PROG` in
+  CSW at `0x40`), fetches and validates the initial 64-bit CCW, and starts DMA
+  execution in `ibm_s360_channel.sv`. Supports Write (`01`), Read (`10`),
+  Control (`11`), Sense (`04`), and `TIC` (`x8`), plus flags `CD`, `CC`, `SLI`,
+  `SKIP`, and `PCI`, Status Modifier (`US_SM`) +16 CCW skip, incorrect length
+  (`CS_IL`), and channel storage-key protection (`CS_PROT`).
+- **I/O interruptions (pp. 15-17, 98-100)**: pending channel completion stores
+  the 64-bit CSW at `0x40`, stores the old PSW at `0x38` (code = `{5'd0, io_addr}`,
+  ILC = 0), and loads the new PSW from `0x78` when PSW channel mask bit `ch`
+  (`psw_word[63 - ch]` for `ch` in `0..6`) is enabled — including waking the CPU
+  from Wait State.
+- **Standalone IPL (pp. 105-107)**: asserting `ipl_req` executes the implicit
+  IPL CCW (READ 24 bytes into `0x000000` with `CC|SLI`, key 0), automatically
+  chains through `0x000008`, stores the 11-bit IPL device address at `0x000002`,
+  loads the 64-bit IPL PSW from `0x000000`, and begins normal execution.
+
 ## 3. Storage interface
 
 | Signal | Width | Meaning |
@@ -452,13 +480,13 @@ instruction set of A22-6821-7:
 
 Byte order follows the architecture: the byte at the lowest address of a word
 occupies bits 31-24. Reads are combinational; the write port takes one cycle.
-Storage timing, interleaving, protection and channel contention are not
-modelled. Word operands must be aligned; apart from `LPSW`/`CVB`/`CVD`
-doubleword checks, `LM`/`STM` fullword checks, and all RX floating-point
-doubleword/fullword checks, unaligned fixed-point RX word operands are not
-detected.
+Channel DMA steals storage cycles on the shared port when `ch_mem_req` is high.
+Storage timing, interleaving and channel contention are not modelled. Word
+operands must be aligned; apart from `LPSW`/`CVB`/`CVD` doubleword checks,
+`LM`/`STM` fullword checks, and all RX floating-point doubleword/fullword
+checks, unaligned fixed-point RX word operands are not detected.
 
-## 4. Implemented instruction set (136 operations)
+## 4. Implemented instruction set (140 operations)
 
 | Opcode | Mnemonic | Format | Operation | CC |
 |---|---|---|---|---|
@@ -578,6 +606,10 @@ detected.
 | `96` | OI | SI | OR immediate | set |
 | `97` | XI | SI | exclusive OR immediate | set |
 | `98` | LM | RS | load multiple | unchanged |
+| `9C` | SIO | SI | start I/O (privileged) | set |
+| `9D` | TIO | SI | test I/O (privileged) | set |
+| `9E` | HIO | SI | halt I/O (privileged) | set |
+| `9F` | TCH | SI | test channel (privileged) | set |
 | `D1` | MVN | SS | move numerics | unchanged |
 | `D2` | MVC | SS | move characters | unchanged |
 | `D3` | MVZ | SS | move zones | unchanged |
@@ -600,22 +632,22 @@ detected.
 | `FD` | DP | SS | divide packed | unchanged |
 
 Encodings are from the instruction tables on pp. 26-32 (fixed point), 41-52
-(floating point), 53-56 (logical), 64-67 (branching) and 72-74 (status
-switching). Every other operation code is decoded as an *unimplemented*
-instruction of the correct length and raises interruption code 1.
+(floating point), 53-56 (logical), 64-67 (branching), 72-74 (status switching)
+and 80-85 (channel I/O). Every unassigned operation code is decoded as an
+*unimplemented* instruction of the correct length and raises interruption code 1.
 
 ## 5. Deviations from the architecture
 
 These are deliberate and must not be presented as architectural behaviour.
 
-1. **Assigned but unimplemented instructions raise code 1.** A real S/360
-   executes the channel-I/O group (`SIO`/`TIO`/`HIO`/`TCH`), which this core
-   decodes as an operation exception. This is an implementation gap, not
-   architecture, and is the reason no compatibility claim may be made until the
-   channel subsystem and historical software tests exist.
-2. **No I/O or machine-check interruptions.** The external class exists for the
-   interval timer only (M6), and supervisor call exists (M3). The I/O and
-   machine-check classes and their old/new PSW areas never activate.
+1. **Single active channel program and pending-status slot.** The channel
+   subsystem (`ibm_s360_channel.sv`) executes one CCW program at a time and
+   buffers one pending I/O interruption status; concurrent multi-subchannel
+   multiplexing across multiple devices is deferred to the peripheral/model
+   milestones (#404–#408, #393).
+2. **No machine-check interruptions.** Program, supervisor-call, external
+   (timer), and I/O interruption classes are implemented; machine-check
+   interruptions (`0x30`/`0x70`) never activate.
 3. **Specification exceptions are broad but not exhaustive.** Checked: the
    `LPSW`/`CVB`/`CVD` doubleword alignment rules, `LM`/`STM` fullword alignment,
    all RX floating-point doubleword (`60`–`6F`) and fullword (`70`–`7F`)
@@ -627,21 +659,17 @@ These are deliberate and must not be presented as architectural behaviour.
    single-word fixed-point RX operations (`L`/`ST`/`A`/`S`/`C`/`CL`/`N`/`O`/`X`/`AL`/`SL`/`M`/`D`).
 4. **No DAT.** Storage protection keys are implemented (M8); dynamic address
    translation is not.
-5. **Wait state exits only on a timer interruption.** With no I/O
-   interruption, no new PSW can arrive except through the timer (M2, M6).
-   This matches the architectural definition (p. 17) for a machine with no
-   other interruption sources, but it is a limitation of this core.
-6. **No timing.** Instruction execution takes one fetch cycle per instruction
+5. **No timing.** Instruction execution takes one fetch cycle per instruction
    byte plus fixed decode/execute/commit cycles, and five cycles per
    interruption. No storage access timing, overlap, prefetch or model-specific
    microarchitecture is modelled.
-7. **Decimal data and divide exceptions suppress the instruction.** The
+6. **Decimal data and divide exceptions suppress the instruction.** The
    manual terminates a decimal instruction on a data exception and calls the
    result data and condition code unpredictable (p. 40); this core validates
    the captured operands before the first store, so storage, the registers and
    the condition code are unchanged. The same holds for the suppressed
    decimal-divide exception. Recorded as deviation A-11.
-8. **Divide and supervisor-call old-PSW addresses.** For the divide exception
+7. **Divide and supervisor-call old-PSW addresses.** For the divide exception
    and for `SVC` the core stores the *updated* instruction address and the ILC
    of the instruction, matching the suppressed-check rule of p. 72. The manual
    states the update rule explicitly only for the suppressed operation,
@@ -705,3 +733,4 @@ microarchitecture.
 - [../report/2026-11-28-m10-edit.md](../report/2026-11-28-m10-edit.md)
 - [../report/2026-12-01-m11-core-completion.md](../report/2026-12-01-m11-core-completion.md)
 - [../report/2026-12-01-m12-floating-point.md](../report/2026-12-01-m12-floating-point.md)
+- [../report/2026-12-01-m13-channel-io-ipl.md](../report/2026-12-01-m13-channel-io-ipl.md)

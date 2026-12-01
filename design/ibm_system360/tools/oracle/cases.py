@@ -148,6 +148,8 @@ CASES = [
                0x208: 0x41600000, 0x20C: 0xCAFEBABE,
                0x210: 0xC1300000, 0x214: 0x00000000},
          ignore_cc=True),
+    dict(name="ch_io_absent", note="SIO, TIO, HIO, TCH on absent channel/device return CC 3",
+         words=[0x9C00000C, 0x9D00000C, 0x9E00000C, 0x9F000100], steps=4),
 ]
 
 # Note: interruption-entry cases are not in this set. The emulator performs the

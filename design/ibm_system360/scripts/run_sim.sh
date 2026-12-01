@@ -4,7 +4,7 @@ set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 mkdir -p "$HERE/work/sim"
 
-echo "=== ibm_s360 M12 core simulation (Verilator) ==="
+echo "=== ibm_s360 M13 core simulation (Verilator) ==="
 verilator --binary --timing -Wall -I"$HERE/src" -Wno-BLKSEQ -Wno-PROCASSINIT -Wno-UNUSEDSIGNAL \
     -j 4 --top-module tb_ibm_s360_cpu \
     --Mdir "$HERE/work/sim/obj" \
@@ -12,11 +12,12 @@ verilator --binary --timing -Wall -I"$HERE/src" -Wno-BLKSEQ -Wno-PROCASSINIT -Wn
     "$HERE/src/ibm_s360_addr.sv" \
     "$HERE/src/ibm_s360_psw.sv" \
     "$HERE/src/ibm_s360_fpu.sv" \
+    "$HERE/src/ibm_s360_channel.sv" \
     "$HERE/src/ibm_s360_cpu.sv" \
     "$HERE/tb/tb_ibm_s360_cpu.sv" \
     > "$HERE/work/sim/build.log" 2>&1
 
 (cd "$HERE" && ./work/sim/obj/Vtb_ibm_s360_cpu > work/sim/verilator.log 2>&1)
 cat "$HERE/work/sim/verilator.log"
-grep -q 'IBM S360 M12 CORE TESTS PASSED' "$HERE/work/sim/verilator.log"
-echo "=== ibm_s360 M12 core simulation passed ==="
+grep -q 'IBM S360 M13 CORE TESTS PASSED' "$HERE/work/sim/verilator.log"
+echo "=== ibm_s360 M13 core simulation passed ==="

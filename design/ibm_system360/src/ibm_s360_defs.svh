@@ -215,7 +215,12 @@ typedef enum logic [7:0] {
   OP_ME   = 8'd133, // 7C
   OP_DE   = 8'd134, // 7D
   OP_AU   = 8'd135, // 7E
-  OP_SU   = 8'd136  // 7F
+  OP_SU   = 8'd136, // 7F
+  // Channel I/O instructions, SI format (pp. 80-85)
+  OP_SIO  = 8'd137, // 9C
+  OP_TIO  = 8'd138, // 9D
+  OP_HIO  = 8'd139, // 9E
+  OP_TCH  = 8'd140  // 9F
 } s360_op_e;
 
 // Floating-point unit operation selector (ibm_s360_fpu.sv).
@@ -233,6 +238,32 @@ typedef enum logic [3:0] {
   FPU_MUL  = 4'd10, // Multiply (always produces 64-bit long result)
   FPU_DIV  = 4'd11  // Divide
 } s360_fpu_op_e;
+
+// Channel I/O constants (A22-6821-7 pp. 86-98).
+// Unit status bits (CSW byte 4, bits 32-39):
+localparam logic [7:0] US_ATTN = 8'h80; // Attention
+localparam logic [7:0] US_SM   = 8'h40; // Status Modifier
+localparam logic [7:0] US_CUE  = 8'h20; // Control Unit End
+localparam logic [7:0] US_BUSY = 8'h10; // Busy
+localparam logic [7:0] US_CE   = 8'h08; // Channel End
+localparam logic [7:0] US_DE   = 8'h04; // Device End
+localparam logic [7:0] US_UC   = 8'h02; // Unit Check
+localparam logic [7:0] US_UE   = 8'h01; // Unit Exception
+// Channel status bits (CSW byte 5, bits 40-47):
+localparam logic [7:0] CS_PCI  = 8'h80; // Program-Controlled Interruption
+localparam logic [7:0] CS_IL   = 8'h40; // Incorrect Length
+localparam logic [7:0] CS_PROG = 8'h20; // Program Check
+localparam logic [7:0] CS_PROT = 8'h10; // Protection Check
+localparam logic [7:0] CS_CDC  = 8'h08; // Channel Data Check
+localparam logic [7:0] CS_CCC  = 8'h04; // Channel Control Check
+localparam logic [7:0] CS_IFCC = 8'h02; // Interface Control Check
+localparam logic [7:0] CS_CHC  = 8'h01; // Chaining Check
+// CCW flag bits (CCW byte 4, bits 32-39):
+localparam logic [7:0] CCW_CD   = 8'h80; // Chain Data
+localparam logic [7:0] CCW_CC   = 8'h40; // Chain Command
+localparam logic [7:0] CCW_SLI  = 8'h20; // Suppress Length Indication
+localparam logic [7:0] CCW_SKIP = 8'h10; // Skip
+localparam logic [7:0] CCW_PCI  = 8'h08; // Program-Controlled Interruption
 
 typedef struct packed {
   logic     valid;  // opcode is implemented by this core
@@ -442,6 +473,11 @@ function automatic s360_dec_t s360_decode(input logic [7:0] opcode);
     8'h7D: d.op = OP_DE;
     8'h7E: d.op = OP_AU;
     8'h7F: d.op = OP_SU;
+    // ---- Channel I/O instructions, pp. 80-85 --------------------------------
+    8'h9C: d.op = OP_SIO;
+    8'h9D: d.op = OP_TIO;
+    8'h9E: d.op = OP_HIO;
+    8'h9F: d.op = OP_TCH;
     default: begin
       d.valid = 1'b0;
       d.op    = OP_ILLEGAL;
