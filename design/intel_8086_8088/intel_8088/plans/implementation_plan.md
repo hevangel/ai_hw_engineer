@@ -30,3 +30,7 @@ See [verification_plan.md](verification_plan.md). The member is done when lint, 
 ## Back-to-back BIU transition (issue 320, done)
 
 Step: select the next transfer at T4 as well as IDLE with ownership tracking, then verify with the pin-level spacing checker, formal ownership/scoreboard properties, the BIU requester sweep and mutation controls (all wired into `scripts/run_all.sh`). Follow-ups, not part of this issue: EU next-operand lookahead for EU-to-EU back-to-back, queue-resume timing (A8), a physical bus-trace temporal differential target, the full 8088 3,007,000-vector corpus and UVM execution under xezim.
+
+## EU request handshake (issue 322, done)
+
+Shared EU lookahead channel (`bus_next_*`) and BIU accept (`eu_next_accept_o`) for odd-word second halves and the second INTA; level request unchanged. Files: `intel_8086/src/intel_8086.sv`, both BIUs and chip wrappers. Out of scope: offering data-dependent pairs (MOVS read then write, stack sequences) and EU restructuring.

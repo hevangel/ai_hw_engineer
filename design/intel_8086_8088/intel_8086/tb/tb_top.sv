@@ -7,7 +7,7 @@ module tb_top;
       .intr_i(1'b0), .nmi_i(1'b0), .hold_i(1'b0), .test_n_i(1'b0),
       .clk(vif.clk),
       .rst_n(vif.rst_n),
-      .bus_ready_i(vif.ready),
+      .bus_ready_i(vif.ready), .bus_next_accept_i(1'b0),
       .bus_rdata_i(vif.rdata),
       .bus_req_o(vif.req),
       .bus_write_o(vif.write_en),

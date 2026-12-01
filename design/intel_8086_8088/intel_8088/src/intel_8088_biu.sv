@@ -14,7 +14,16 @@ module intel_8088_biu (
     input logic hold_i,
     input logic [1:0] rqgt_n_i,
     input logic eu_req_i,
-    eu_write_i,
+    eu_next_valid_i,
+    eu_next_write_i,
+    eu_next_io_i,
+    eu_next_intack_i,
+    input logic [19:0] eu_next_addr_i,
+    input logic [1:0] eu_next_be_i,
+    eu_next_segment_i,
+    input logic [15:0] eu_next_wdata_i,
+    output logic eu_next_accept_o,
+    input logic eu_write_i,
     eu_fetch_i,
     eu_first_i,
     eu_io_i,
@@ -83,16 +92,21 @@ module intel_8088_biu (
   logic halt_announced, halt_indicate, halt_ale;
   integer index;
   // Next-transfer selection shared by IDLE and T4 (direct T4->T1). At T4 the
-  // request the EU presents belongs to the cycle that is completing when that
-  // cycle was an EU transfer (eu_ready_o), so only a background CODE fill may
-  // follow it. After a CODE cycle any EU data request is a distinct pending one.
-  logic start_window, eu_data_ok;
+  // level request eu_req_i still belongs to the EU transfer that is completing
+  // (eu_ready_o), so it is never re-accepted. A distinct EU request can only
+  // follow through the explicit lookahead channel eu_next_*: eu_next_valid_i
+  // is a request the EU has fully determined, eu_next_accept_o is the single
+  // clock in which the BIU takes it (the EU consumes it on that edge). After
+  // a CODE cycle any level EU data request is a distinct pending one.
+  logic start_window, eu_data_ok, eu_chain;
   logic [2:0] next_count;
   logic [15:0] next_fetch_ip;
   assign start_window = (phase == IDLE || (phase == T4 && !(cycle_word && !cycle_second))) &&
       owned && !flush_i &&
       ((!request_hold && !request_grant) || lock_i || lock_delayed || inhibit_i);
   assign eu_data_ok = phase == IDLE || cycle_prefetch;
+  assign eu_chain = phase == T4 && !cycle_prefetch && eu_req_i && !eu_fetch_i && eu_next_valid_i;
+  assign eu_next_accept_o = start_window && eu_chain;
   assign next_count = count + {2'b0, prefetch_finish} - {2'b0, queue_pop};
   assign next_fetch_ip = fetch_ip + {15'b0, prefetch_finish};
   function automatic logic [1:0] advance(input logic [1:0] pointer);
@@ -294,7 +308,19 @@ module intel_8088_biu (
       endcase
       // Same selection from IDLE and from T4 (overrides the T4 default above).
       if (start_window) begin
-          if (eu_req_i && !eu_fetch_i && eu_data_ok) begin
+          if (eu_chain) begin
+            cycle_addr <= eu_next_addr_i | {19'b0, eu_next_be_i == 2'b10 && !eu_next_intack_i};
+            cycle_be <= eu_next_be_i;
+            cycle_word <= eu_next_be_i == 2'b11 && !eu_next_intack_i;
+            cycle_second <= 0;
+            cycle_segment <= eu_next_segment_i;
+            cycle_wdata <= eu_next_wdata_i;
+            cycle_write <= eu_next_write_i;
+            cycle_io <= eu_next_io_i;
+            cycle_intack <= eu_next_intack_i;
+            cycle_prefetch <= 0;
+            phase <= T1;
+          end else if (eu_req_i && !eu_fetch_i && eu_data_ok) begin
             cycle_addr <= eu_addr_i | {19'b0, eu_be_i == 2'b10 && !eu_intack_i};
             cycle_be <= eu_be_i;
             // Interrupt acknowledges are always single bus cycles: the
@@ -378,8 +404,24 @@ module intel_8088_biu (
       assert (!(grant_pulse[0] && grant_pulse[1]));
       // T4->T1 contract. Request ownership: the EU transfer that completed at
       // T4 is never re-accepted, only a background CODE fill may follow it.
-      if ($past(phase == T4 && !cycle_prefetch && !$past(cycle_word && !cycle_second)) && phase == T1) assert (cycle_prefetch);
+      if ($past(phase == T4 && !cycle_prefetch && !$past(cycle_word && !cycle_second)) && phase == T1) assert (cycle_prefetch || $past(eu_next_accept_o));
+      // A data response is only ever delivered at T4, and never on two
+      // consecutive clocks: one accepted request completes exactly once.
+      assert (!(eu_ready_o && !eu_fetch_i && phase != T4));
       if ($past(eu_ready_o && !eu_fetch_i)) assert (!(eu_ready_o && !eu_fetch_i));
+      // Handshake: the lookahead request is accepted only together with the
+      // completion of the current one, and starts at once as a EU cycle that
+      // carries exactly the offered fields (no replay of the completed one).
+      if (eu_next_accept_o) assert (eu_ready_o && phase == T4 && !cycle_prefetch);
+      if ($past(eu_next_accept_o)) begin
+        assert (phase == T1 && !cycle_prefetch);
+        assert (cycle_addr[19:1] == $past(eu_next_addr_i[19:1]));
+        assert (cycle_be == $past(eu_next_be_i) && cycle_write == $past(eu_next_write_i) &&
+                cycle_io == $past(eu_next_io_i) && cycle_intack == $past(eu_next_intack_i) &&
+                cycle_wdata == $past(eu_next_wdata_i) && cycle_segment == $past(eu_next_segment_i));
+      end
+      // A distinct EU request that follows a CODE cycle starts with no bubble.
+      if ($past(phase == T4 && cycle_prefetch && owned && !flush_i && !request_hold && !request_grant && eu_req_i && !eu_fetch_i)) assert (phase == T1 && !cycle_prefetch);
       // Queue scoreboard: the next fetch pointer and the tail always equal the
       // consumed pointer advanced by the occupancy (no loss, duplicate or skip).
       assert (fetch_ip == 16'(head_ip + {13'b0, count}));
@@ -413,6 +455,13 @@ module intel_8088_biu (
     cover (past_valid && $past(phase == T4 && cycle_prefetch) && phase == T1 && cycle_prefetch);
     cover (past_valid && $past(phase == T4 && cycle_prefetch) && phase == T1 && !cycle_prefetch);
     cover (past_valid && $past(phase == T4 && !cycle_prefetch && !$past(cycle_word && !cycle_second)) && phase == T1 && cycle_prefetch);
+    cover (past_valid && $past(eu_next_accept_o) && phase == T1 && !cycle_prefetch);
+    cover (past_valid && $past(eu_next_accept_o && eu_next_intack_i) && phase == T1);
+    cover (past_valid && $past(eu_next_accept_o && eu_next_write_i) && phase == T1);
+    cover (past_valid && $past(eu_next_accept_o && !eu_next_write_i && !eu_next_intack_i) && phase == T1);
+    cover (past_valid && $past(eu_next_accept_o && eu_next_io_i) && phase == T1);
+    cover (past_valid && $past(phase == T4 && cycle_prefetch && eu_req_i && !eu_fetch_i) && phase == T1 && !cycle_prefetch);
+    cover (past_valid && eu_next_valid_i && phase == T4 && eu_ready_o && !eu_next_accept_o);
     cover (past_valid && $past(phase == T4 && queue_pop && prefetch_finish) && phase == T1);
     cover (past_valid && $past(phase == IDLE && count > 3) && phase == T1);
     cover (past_valid && $past(phase == T4) && phase == T1 && had_wait);

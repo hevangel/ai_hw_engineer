@@ -9,9 +9,14 @@
 //     matching kind, address, byte lanes and write data (no replay, no phantom),
 //   * CODE fetch addresses follow cs:ip across redirects, popped bytes equal memory,
 //   * read data returned to the EU, including side-effecting I/O reads,
-//   * no bus cycle starts and no pin is driven while HOLD is granted.
+//   * no bus cycle starts and no pin is driven while HOLD is granted,
+//   * the EU lookahead handshake (issue 322): a distinct next request offered on
+//     eu_next_* is accepted at most once, only with the completion of the current
+//     one, and starts at T1 four clocks later with exactly the offered fields.
+//     Pairs modelled: second half of an odd word (read/write, memory/I/O), INTA.
+//   * lock_i, inhibit_i, suspend_i and halted_i vary at random (--ctl P).
 // Usage: tb_biu --seed N [--max] [--cycles N] [--gap P] [--wait P] [--hold P]
-//        [--flush P] [--data P] [--no-hold-check]   (probabilities in percent)
+//        [--flush P] [--data P] [--ctl P] [--chain P] [--no-hold-check]   (probabilities in percent)
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -60,7 +65,7 @@ struct Request {
 int main(int argc, char **argv) {
     uint64_t seed = 1, cycles = 200000;
     bool maxmode = false, hold_check = true, expect_full = false;
-    int gap = 30, waitp = 25, holdp = 1, flushp = 2, datap = 35;
+    int gap = 30, waitp = 25, holdp = 1, flushp = 2, datap = 35, ctlp = 2, chainp = 50;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         auto next = [&]() { return std::strtoull(argv[++i], nullptr, 0); };
@@ -72,6 +77,8 @@ int main(int argc, char **argv) {
         else if (a == "--hold") holdp = (int)next();
         else if (a == "--flush") flushp = (int)next();
         else if (a == "--data") datap = (int)next();
+        else if (a == "--ctl") ctlp = (int)next();
+        else if (a == "--chain") chainp = (int)next();
         else if (a == "--no-hold-check") hold_check = false;
         else if (a == "--expect-full") expect_full = true;
     }
@@ -86,7 +93,10 @@ int main(int argc, char **argv) {
     // Requester state.
     uint16_t cs = 0x2000, ip = 0, fetch_cs = 0x2000, fetch_ip = 0;  // consume and expected fetch pointers
     bool have_req = false;
-    Request req{};
+    Request req{}, next_req{}, deferred{};
+    bool have_next = false, have_deferred = false;
+    bool ctl[4] = {false, false, false, false};
+    uint64_t chain_offers = 0, chain_accepts = 0, chain_deferred = 0;
     int gap_left = 0;
     bool hold_on = false;
     // Statistics.
@@ -136,7 +146,9 @@ int main(int argc, char **argv) {
         }
         if (!have_req && !do_flush) {
             if (gap_left > 0) gap_left--;
-            else {
+            else if (have_deferred) {
+                req = deferred; have_deferred = false; have_req = true;
+            } else {
                 have_req = true;
                 if (chance(datap)) {
                     req.fetch = false;
@@ -155,6 +167,14 @@ int main(int argc, char **argv) {
                     else { req.kind = K_INTA; req.be = 1; }
                     if (have_last && req.fetch == false && chance(0)) {}
                     last_data = req; have_last = true;
+                    have_next = false;
+                    if (chance(chainp) && (req.kind == K_INTA || req.be == 2) && req.kind != K_CODE) {
+                        next_req = req; have_next = true;
+                        next_req.be = 1;
+                        next_req.addr = (req.addr + 2) & 0xffffe;
+                        next_req.wdata = (uint16_t)rnd();
+                        if (req.kind == K_INTA) next_req.addr = req.addr;
+                    }
                 } else {
                     req.fetch = true; req.kind = K_CODE;
                     req.addr = phys(cs, ip) & 0xffffe; req.be = (ip & 1) ? 2 : 1;
@@ -172,6 +192,21 @@ int main(int argc, char **argv) {
         dut.flush_i = do_flush;
         dut.cs_i = pending_cs; dut.ip_i = pending_ip;
         dut.eu_req_i = have_req;
+        for (int i = 0; i < 4; i++) {
+            if (!ctlp) ctl[i] = false;
+            else if (!ctl[i] && chance(ctlp)) ctl[i] = true;
+            else if (ctl[i] && chance(25)) ctl[i] = false;
+        }
+        dut.lock_i = ctl[0]; dut.inhibit_i = ctl[1]; dut.suspend_i = ctl[2]; dut.halted_i = ctl[3];
+        // Lookahead channel: offered whenever a data request is on the interface.
+#ifndef NO_NEXT_CHANNEL
+        dut.eu_next_valid_i = have_req && !req.fetch && have_next;
+        dut.eu_next_write_i = next_req.kind == K_MEMWR || next_req.kind == K_IOWR;
+        dut.eu_next_io_i = next_req.kind == K_IORD || next_req.kind == K_IOWR;
+        dut.eu_next_intack_i = next_req.kind == K_INTA;
+        dut.eu_next_addr_i = next_req.addr; dut.eu_next_be_i = next_req.be;
+        dut.eu_next_wdata_i = next_req.wdata; dut.eu_next_segment_i = 2;
+#endif
         if (have_req) {
             dut.eu_fetch_i = req.fetch;
             dut.eu_write_i = req.kind == K_MEMWR || req.kind == K_IOWR;
@@ -190,6 +225,13 @@ int main(int argc, char **argv) {
 
         // 2. Sample current-clock combinational pins.
         bool ready_out = dut.eu_ready_o;
+#ifndef NO_NEXT_CHANNEL
+        bool chain_accept = dut.eu_next_accept_o;
+#else
+        bool chain_accept = false;  // BIU revisions before issue 322 have no lookahead port
+#endif
+        if (chain_accept && !(ready_out && have_req && !req.fetch && have_next))
+            fail(t, "lookahead accepted without completing a request or without an offer");
         int status = dut.status_o;
         bool grant = dut.hlda_o || (!maxmode ? false : false);
         if (hold_check && !maxmode && dut.hlda_o) {
@@ -287,7 +329,9 @@ int main(int argc, char **argv) {
             if (status != 7 && t > cur.start + 2 && !ready_now) { waits++; last_cycle_waits++; }
         }
         if (status == 7 && cycle_active && t > cur.start + 3) cycle_active = false;
-        if (maxmode == false && dut.ale_o && status != 3 && !at_start) fail(t, "ALE outside T1");
+        // The 8088 delays the HALT-entry ALE by one clock (data sheet p. B-32).
+        if (maxmode == false && dut.ale_o && status != 3 && !at_start && !(!WIDE && prev_status == 3))
+            fail(t, "ALE outside T1");
         if (dut.queue_count_o > (WIDE ? 6 : 4)) fail(t, "queue count overflow");
 
         // 3. Accepted EU request: compare with the bus events.
@@ -348,7 +392,20 @@ int main(int argc, char **argv) {
             }
             for (int c = 0; c < ncyc; c++) events.pop_front();
             accepted_data++; retired++;
-            have_req = false; gap_left = chance(gap) ? 1 + rnd() % 6 : 0;
+            if (have_next) chain_offers++;
+            if (chain_accept) {
+                // The offered request becomes the current one at once and is
+                // never presented again as a duplicate of the completed one.
+                chain_accepts++;
+                req = next_req; have_next = false; have_req = true;
+            } else {
+                have_req = false; gap_left = chance(gap) ? 1 + rnd() % 6 : 0;
+                if (have_next) {
+                    // Not taken (arbitration, flush, CODE fill): the EU presents it later, after a gap.
+                    deferred = next_req; have_deferred = true; have_next = false; chain_deferred++;
+                    if (gap_left == 0) gap_left = 1;
+                }
+            }
         }
         if (events.size() > (WIDE ? 1u : 2u)) fail(t, "bus cycles without accepted requests (phantom or replayed cycle)");
 
@@ -372,11 +429,13 @@ int main(int argc, char **argv) {
     if (expect_full && bubbles != 0) fail(t, "idle bubbles " + std::to_string(bubbles) + " in continuous eligible CODE fetch");
     std::printf("PASS: %s %s seed %llu: %llu clocks, %llu bus cycles (%llu back-to-back at 4, %llu bubble clocks), "
                 "%llu CODE bytes, %llu data requests, %llu retired, %llu waits, %llu flushes, %llu hold clocks, "
-                "%llu starvation\n",
+                "%llu starvation, lookahead %llu offered %llu accepted %llu deferred\n",
                 WIDE ? "8086" : "8088", maxmode ? "max" : "min", (unsigned long long)seed,
                 (unsigned long long)t, (unsigned long long)cycles_started, (unsigned long long)spacing4,
                 (unsigned long long)bubbles, (unsigned long long)code_bytes, (unsigned long long)accepted_data,
                 (unsigned long long)retired, (unsigned long long)waits, (unsigned long long)flushes,
-                (unsigned long long)hold_cycles, (unsigned long long)starvation);
+                (unsigned long long)hold_cycles, (unsigned long long)starvation,
+                (unsigned long long)chain_offers, (unsigned long long)chain_accepts,
+                (unsigned long long)chain_deferred);
     return 0;
 }

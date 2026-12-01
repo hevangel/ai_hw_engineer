@@ -41,3 +41,10 @@ Strict Verilator `-Wall` lint checks the complete native hierarchy; the EU build
 - Limits: the UVM package (`intel_8086_uvm_pkg.sv`) checks the EU boundary and gained a completed-request check; it was not run (no xezim) and could not be syntax-checked (libs/uvm submodule absent). HALT, LOCK and RQ/GT sweeps rely on the existing native tests and formal; the random sweep covers HOLD only.
 - Native BIU consumers under `system/`: only `system/ibm_ps2_model30/src/ibm_ps2_model30.sv` (line 125, `intel_8086_chip`, max mode). `system/ibm_pc/src/ibm_pc.sv` and `system/ibm_pc_xt_5160/src/ibm_pc_xt_5160.sv` instantiate the `intel_8086` EU with their own adapter, and the 80286 AT does not use these BIUs. No 8088 system consumer exists.
 - Sandbox regression status (issue 320): lint, formal, BIU sweep, mutations, vectors, native, software and synthesis passed for this chip; UVM was not run (no xezim). The PS/2 Model 30 system simulator segfaults at startup on the base commit too (traced-build lz4 shim in this sandbox), so system software tests were not usable as a gate; PS/2 bus formal passed.
+
+## EU handshake verification (issue 322)
+
+- Directed native tests: EU->EU spacing for odd read, write, I/O in/out and INTA pairs (fail on 83d8dea with 7 clocks, pass with 4), exact effect counts for identical consecutive requests, no-wait and random-wait runs in both modes.
+- Formal: new BIU asserts (offer only with completion, exact field hand-over, response only at T4, CODE then distinct EU no bubble), new EU asserts (offer stable, hand-over exact), covers for all offered kinds; bmc, prove and cover pass.
+- BIU sweep: models offers, accepts and deferrals, varies lock, inhibit, suspend and halted. Mutations: five `chain_*` mutants killed.
+- Regression status: lint, formal, BIU sweep, mutations, vectors, native, DEBUG.COM, synthesis pass; UVM (xezim) and PS/2 Model 30 not runnable here.
