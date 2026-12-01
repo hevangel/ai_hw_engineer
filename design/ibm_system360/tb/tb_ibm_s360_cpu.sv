@@ -72,10 +72,141 @@ module tb_ibm_s360_cpu;
   logic [511:0] gpr_dbg;
   logic [255:0] fpr_dbg;
 
+  // M13 IPL & pluggable channel device adapter signals
+  logic        ipl_req = 1'b0;
+  logic [10:0] ipl_dev_addr = 11'h00C;
+  logic        ipl_active;
+  logic [6:0]  io_chan_present = 7'b000_0001; // Channel 0 installed
+  logic        io_dev_present;
+  logic        io_dev_ready;
+  logic [10:0] io_dev_addr;
+  logic        io_cmd_valid;
+  logic [7:0]  io_cmd_code;
+  logic        io_wr_valid;
+  logic [7:0]  io_wr_data;
+  logic        io_wr_ready;
+  logic        io_rd_req;
+  logic        io_rd_valid;
+  logic [7:0]  io_rd_data;
+  logic        io_rd_eof;
+  logic        io_dev_done;
+  logic [7:0]  io_dev_status;
+  logic        io_halt_req;
+
+  // Mock S/360 devices on Channel 0:
+  //   0x00C: card reader / IPL boot device (multi-record byte stream)
+  //   0x00E: line printer (write sink)
+  bit          dev_00c_ready = 1'b1;
+  bit          dev_00e_ready = 1'b1;
+  bit          dev_slow_mode = 1'b0;
+  bit          io_halt_seen  = 1'b0;
+  logic [7:0]  dev_rd_buf [0:127];
+  int          dev_rd_pos = 0;
+  int          dev_rec_end = 0;
+  int          dev_rec_len [0:7];
+  logic [7:0]  dev_rec_stat [0:7];
+  int          dev_rec_idx = 0;
+  logic [7:0]  dev_cur_stat = 8'h0C;
+  logic [7:0]  dev_wr_buf [0:63];
+  int          dev_wr_len = 0;
+  int          dev_wr_expect = 0;
+  int          dev_wr_got = 0;
+  bit          dev_active = 1'b0;
+  logic [10:0] dev_active_addr = 11'd0;
+
+  always_comb begin
+    io_dev_present = (io_dev_addr == 11'h00C) || (io_dev_addr == 11'h00E);
+    io_dev_ready   = (io_dev_addr == 11'h00C) ? dev_00c_ready :
+                     (io_dev_addr == 11'h00E) ? dev_00e_ready : 1'b0;
+    io_wr_ready    = 1'b0;
+    io_rd_valid    = 1'b0;
+    io_rd_data     = 8'd0;
+    io_rd_eof      = 1'b0;
+    io_dev_done    = 1'b0;
+    io_dev_status  = 8'h0C;
+    if (dev_active && !dev_slow_mode) begin
+      if (dev_active_addr == 11'h00C) begin
+        if (dev_rd_pos < dev_rec_end) begin
+          io_rd_valid = 1'b1;
+          io_rd_data  = dev_rd_buf[dev_rd_pos[6:0]];
+        end else begin
+          io_rd_eof     = 1'b1;
+          io_dev_done   = 1'b1;
+          io_dev_status = dev_cur_stat;
+        end
+      end else if (dev_active_addr == 11'h00E) begin
+        if (dev_wr_got < dev_wr_expect) begin
+          io_wr_ready = 1'b1;
+        end else begin
+          io_dev_done   = 1'b1;
+          io_dev_status = US_CE | US_DE;
+        end
+      end
+    end
+  end
+
+  always @(posedge clk) begin
+    if (!rst_n) begin
+      dev_active <= 1'b0;
+    end else if (io_halt_req) begin
+      dev_active   <= 1'b0;
+      io_halt_seen <= 1'b1;
+    end else if (io_cmd_valid) begin
+      dev_active      <= 1'b1;
+      dev_active_addr <= io_dev_addr;
+      if (io_dev_addr == 11'h00C) begin
+        dev_rec_end  <= dev_rd_pos + dev_rec_len[dev_rec_idx];
+        dev_cur_stat <= dev_rec_stat[dev_rec_idx];
+        dev_rec_idx  <= dev_rec_idx + 1;
+      end else if (io_dev_addr == 11'h00E) begin
+        dev_wr_got <= 0;
+      end
+    end else if (dev_active && !dev_slow_mode) begin
+      if (dev_active_addr == 11'h00C) begin
+        if (dev_rd_pos < dev_rec_end) begin
+          if (io_rd_req) begin
+            dev_rd_pos <= dev_rd_pos + 1;
+          end
+        end else begin
+          dev_active <= 1'b0;
+        end
+      end else if (dev_active_addr == 11'h00E) begin
+        if (dev_wr_got < dev_wr_expect) begin
+          if (io_wr_valid) begin
+            dev_wr_buf[dev_wr_len[5:0]] <= io_wr_data;
+            dev_wr_len <= dev_wr_len + 1;
+            dev_wr_got <= dev_wr_got + 1;
+          end
+        end else begin
+          dev_active <= 1'b0;
+        end
+      end
+    end
+  end
+
   ibm_s360_cpu #(.RESET_IA(24'h00_0100)) dut (
       .clk             (clk),
       .rst_n           (rst_n),
       .ext_timer_req   (ext_timer_req),
+      .ipl_req         (ipl_req),
+      .ipl_dev_addr    (ipl_dev_addr),
+      .ipl_active      (ipl_active),
+      .io_chan_present (io_chan_present),
+      .io_dev_present  (io_dev_present),
+      .io_dev_ready    (io_dev_ready),
+      .io_dev_addr     (io_dev_addr),
+      .io_cmd_valid    (io_cmd_valid),
+      .io_cmd_code     (io_cmd_code),
+      .io_wr_valid     (io_wr_valid),
+      .io_wr_data      (io_wr_data),
+      .io_wr_ready     (io_wr_ready),
+      .io_rd_req       (io_rd_req),
+      .io_rd_valid     (io_rd_valid),
+      .io_rd_data      (io_rd_data),
+      .io_rd_eof       (io_rd_eof),
+      .io_dev_done     (io_dev_done),
+      .io_dev_status   (io_dev_status),
+      .io_halt_req     (io_halt_req),
       .key_we          (key_we),
       .key_block       (key_block),
       .key_data        (key_data),
@@ -1902,13 +2033,258 @@ module tb_ibm_s360_cpu;
     check_fpr(0, 64'h4200_0000_0000_0000);
 
     // =========================================================================
+    // Test 67: TCH, TIO, and privileged check on channel I/O instructions
+    // (A22-6821-7 pp. 80-85).
+    // =========================================================================
+    start_reset();
+    dev_00c_ready = 1'b1;
+    dev_00e_ready = 1'b1;
+    dev_slow_mode = 1'b0;
+    // TCH ch0 (CC=0) -> BC 7,fail; TCH ch1 (CC=3) -> BC 14,fail;
+    // TIO 0x00C (CC=0) -> BC 7,fail; TIO 0x00F (CC=3) -> BC 14,fail; loop
+    poke_hex(24'h00_0100,
+        "9F000000477001409F00010047E001409D00000C477001409D00000F47E0014041F0012407FF");
+    poke_hex(24'h00_0140, "41E000EE41F0014407FF");
+    run_cycles(300);
+    check(int_count == 0, "TCH/TIO caused an unexpected interruption");
+    check_gpr(14, 32'h0000_0000);
+
+    // TIO on not-ready 0x00C -> CC 1 and CSW with Unit Check (0x02).
+    start_reset();
+    dev_00c_ready = 1'b0;
+    poke_hex(24'h00_0100, "9D00000C41F0010807FF");
+    run_cycles(200);
+    check(int_count == 0, "TIO not-ready caused an unexpected interruption");
+    check(psw[29:28] === 2'd1, "TIO not-ready did not set CC 1");
+    check_word(24'h00_0044, 32'h0200_0000, "TIO not-ready CSW word 1 (UC=0x02)");
+    dev_00c_ready = 1'b1;
+
+    // SIO in problem state -> privileged operation (code 2).
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_dw(24'h00_0070, 64'h0001_0000_0000_0120);
+    poke_hex(24'h00_0100, "82000070");
+    poke_hex(24'h00_0120, "9C00000C41F0012407FF");
+    run_cycles(250);
+    check(int_count == 1, "SIO in problem state did not raise once");
+    check(last_int_code == 16'd2, "SIO privileged code is not 2");
+
+    // =========================================================================
+    // Test 68: SIO Write (0x01) + Data Chaining (CD=0x80) to printer 0x00E
+    // and TIO polling CSW (pp. 81-83, 86-90).
+    // =========================================================================
+    start_reset();
+    dev_00e_ready = 1'b1;
+    dev_wr_len    = 0;
+    dev_wr_expect = 8;
+    // CAW at 0x48 -> CCW list at 0x200, key=0
+    poke_word(24'h00_0048, 32'h0000_0200);
+    // CCW0 at 0x200: WRITE 4 bytes from 0x240, flags=CD (0x80)
+    poke_dw(24'h00_0200, 64'h0100_0240_8000_0004);
+    // CCW1 at 0x208: WRITE 4 bytes from 0x248, flags=0
+    poke_dw(24'h00_0208, 64'h0100_0248_0000_0004);
+    poke_word(24'h00_0240, 32'hC1C2_C3C4); // "ABCD" EBCDIC
+    poke_word(24'h00_0248, 32'hC5C6_C7C8); // "EFGH" EBCDIC
+    // SIO 0x00E; poll TIO 0x00E until CC==1 (BC 2,0x104 loops while CC==2); loop
+    poke_hex(24'h00_0100, "9C00000E9D00000E4720010441F0011007FF");
+    run_cycles(400);
+
+    check(int_count == 0, "SIO write + CD caused an unexpected interruption");
+    check(dev_wr_len == 8, "printer did not receive 8 data-chained bytes");
+    check({dev_wr_buf[0], dev_wr_buf[1], dev_wr_buf[2], dev_wr_buf[3]} === 32'hC1C2_C3C4,
+          "printer first 4 bytes mismatch");
+    check({dev_wr_buf[4], dev_wr_buf[5], dev_wr_buf[6], dev_wr_buf[7]} === 32'hC5C6_C7C8,
+          "printer second 4 bytes mismatch");
+    check_word(24'h00_0040, 32'h0000_0210, "CSW word 0 next CCW addr (0x210)");
+    check_word(24'h00_0044, 32'h0C00_0000, "CSW word 1 CE|DE, residual=0");
+
+    // =========================================================================
+    // Test 69: SIO Read (0x02) + Command Chaining (CC) + TIC (0x08) + SKIP
+    // (0x10) + Status Modifier (SM=0x40) skip (+16) on unit 0x00C (pp. 86-94).
+    // =========================================================================
+    start_reset();
+    dev_00c_ready   = 1'b1;
+    dev_rd_pos      = 0;
+    dev_rec_idx     = 0;
+    // Record 0 (4 bytes, status CE|DE|SM -> skips CCW1, chains to CCW2 at 0x210)
+    dev_rd_buf[0] = 8'h11; dev_rd_buf[1] = 8'h22; dev_rd_buf[2] = 8'h33; dev_rd_buf[3] = 8'h44;
+    dev_rec_len[0]  = 4;
+    dev_rec_stat[0] = US_CE | US_DE | US_SM;
+    // Record 1 (4 bytes, status CE|DE -> read with SKIP flag, storage untouched)
+    dev_rd_buf[4] = 8'hAA; dev_rd_buf[5] = 8'hBB; dev_rd_buf[6] = 8'hCC; dev_rd_buf[7] = 8'hDD;
+    dev_rec_len[1]  = 4;
+    dev_rec_stat[1] = US_CE | US_DE;
+    // Record 2 (4 bytes, status CE|DE -> target of TIC)
+    dev_rd_buf[8] = 8'hDE; dev_rd_buf[9] = 8'hAD; dev_rd_buf[10] = 8'hBE; dev_rd_buf[11] = 8'hEF;
+    dev_rec_len[2]  = 4;
+    dev_rec_stat[2] = US_CE | US_DE;
+
+    poke_word(24'h00_0254, 32'h5555_5555); // sentinel that SKIP must preserve
+    poke_word(24'h00_0048, 32'h0000_0200);
+    // CCW0 (0x200): READ 4 bytes -> 0x250, CC=1
+    poke_dw(24'h00_0200, 64'h0200_0250_4000_0004);
+    // CCW1 (0x208): invalid dummy (skipped by Status Modifier!)
+    poke_dw(24'h00_0208, 64'h0000_0000_0000_0000);
+    // CCW2 (0x210): READ 4 bytes -> 0x254, CC|SKIP (0x50)
+    poke_dw(24'h00_0210, 64'h0200_0254_5000_0004);
+    // CCW3 (0x218): TIC -> 0x228
+    poke_dw(24'h00_0218, 64'h0800_0228_0000_0000);
+    // CCW5 (0x228): READ 4 bytes -> 0x258, flags=0
+    poke_dw(24'h00_0228, 64'h0200_0258_0000_0004);
+    poke_hex(24'h00_0100, "9C00000C9D00000C4720010441F0011007FF");
+    run_cycles(500);
+
+    check(int_count == 0, "SIO read+CC+TIC+SKIP+SM caused an unexpected interruption");
+    check_word(24'h00_0250, 32'h1122_3344, "CCW0 read DMA data");
+    check_word(24'h00_0254, 32'h5555_5555, "CCW2 SKIP preserved storage sentinel");
+    check_word(24'h00_0258, 32'hDEAD_BEEF, "CCW5 TIC target read DMA data");
+    check_word(24'h00_0040, 32'h0000_0230, "CSW word 0 after TIC target CCW5");
+    check_word(24'h00_0044, 32'h0C00_0000, "CSW word 1 CE|DE, residual=0");
+
+    // =========================================================================
+    // Test 70: Channel error semantics -- unaligned CAW (CS_PROG), initial TIC
+    // (CS_PROG), short read without SLI (CS_IL), and protection check (CS_PROT).
+    // =========================================================================
+    // 70a: unaligned CAW (0x204) -> SIO CC=1, CSW CS_PROG (0x20)
+    start_reset();
+    poke_word(24'h00_0048, 32'h0000_0204);
+    poke_hex(24'h00_0100, "9C00000C41F0010807FF");
+    run_cycles(200);
+    check(psw[29:28] === 2'd1, "SIO unaligned CAW did not set CC 1");
+    check_word(24'h00_0044, 32'h0020_0000, "SIO unaligned CAW CSW CS_PROG");
+
+    // 70b: initial CCW is TIC -> SIO CC=1, CSW CS_PROG (0x20)
+    start_reset();
+    poke_word(24'h00_0048, 32'h0000_0200);
+    poke_dw(24'h00_0200, 64'h0800_0208_0000_0000);
+    poke_hex(24'h00_0100, "9C00000C41F0010807FF");
+    run_cycles(200);
+    check(psw[29:28] === 2'd1, "SIO initial TIC did not set CC 1");
+    check_word(24'h00_0044, 32'h0020_0000, "SIO initial TIC CSW CS_PROG");
+
+    // 70c: short read (device sends 2 bytes, CCW asks 6, SLI=0) -> CS_IL (0x40), residual=4
+    start_reset();
+    dev_rd_pos = 0; dev_rec_idx = 0;
+    dev_rd_buf[0] = 8'hAB; dev_rd_buf[1] = 8'hCD;
+    dev_rec_len[0] = 2; dev_rec_stat[0] = US_CE | US_DE;
+    poke_word(24'h00_0048, 32'h0000_0200);
+    poke_dw(24'h00_0200, 64'h0200_0260_0000_0006);
+    poke_hex(24'h00_0100, "9C00000C9D00000C4720010441F0011007FF");
+    run_cycles(300);
+    check_word(24'h00_0044, 32'h0C40_0004, "short read CSW CE|DE|IL, residual=4");
+
+    // 70d: channel protection violation (CAW key=2 vs block 1 key=5) -> CS_PROT (0x10)
+    start_reset();
+    set_key(1, 4'd5, 1'b0); // block 1 (0x0800..0x0FFF) key=5
+    dev_rd_pos = 0; dev_rec_idx = 0;
+    dev_rd_buf[0] = 8'h99; dev_rd_buf[1] = 8'h88;
+    dev_rec_len[0] = 2; dev_rec_stat[0] = US_CE | US_DE;
+    poke_word(24'h00_0800, 32'h1234_5678); // protected sentinel
+    poke_word(24'h00_0048, 32'h2000_0200); // CAW key=2, CCW at 0x200
+    poke_dw(24'h00_0200, 64'h0200_0800_0000_0002);
+    poke_hex(24'h00_0100, "9C00000C9D00000C4720010441F0011007FF");
+    run_cycles(300);
+    check_word(24'h00_0800, 32'h1234_5678, "channel protection preserved storage");
+    check_word(24'h00_0044, 32'h0C10_0002, "channel protection CSW CS_PROT, residual=2");
+
+    // =========================================================================
+    // Test 71: HIO halting an active channel operation (p. 84).
+    // =========================================================================
+    start_reset();
+    dev_slow_mode = 1'b1;
+    io_halt_seen  = 1'b0;
+    dev_rd_pos = 0; dev_rec_idx = 0;
+    dev_rec_len[0] = 8; dev_rec_stat[0] = US_CE | US_DE;
+    poke_word(24'h00_0048, 32'h0000_0200);
+    poke_dw(24'h00_0200, 64'h0200_0270_0000_0008);
+    // SIO 0x00C (stays busy in slow mode); HIO 0x00C -> CC=1, CSW stored; loop
+    poke_hex(24'h00_0100, "9C00000C9E00000C41F0010C07FF");
+    run_cycles(300);
+    dev_slow_mode = 1'b0;
+
+    check(int_count == 0, "HIO caused an unexpected interruption");
+    check(io_halt_seen, "HIO did not assert io_halt_req");
+    check(psw[29:28] === 2'd1, "HIO on busy device did not set CC 1");
+    check_word(24'h00_0044, 32'h0C00_0008, "HIO CSW CE|DE, residual=8");
+
+    // =========================================================================
+    // Test 72: I/O Interruption (0x38 Old PSW / 0x78 New PSW) waking Wait State
+    // when channel 0 mask (PSW bit 0 = 0x80) is enabled (pp. 15-17, 98-100).
+    // =========================================================================
+    start_reset();
+    dev_rd_pos = 0; dev_rec_idx = 0;
+    dev_rd_buf[0] = 8'h42; dev_rd_buf[1] = 8'h43;
+    dev_rec_len[0] = 2; dev_rec_stat[0] = US_CE | US_DE;
+    poke_word(24'h00_0048, 32'h0000_0200);
+    poke_dw(24'h00_0200, 64'h0200_0280_0000_0002);
+    // I/O New PSW at 0x78 -> handler at 0x340 (channel 0 masked off)
+    poke_dw(24'h00_0078, 64'h0000_0000_0000_0340);
+    poke_hex(24'h00_0340, "4170007741F0034407FF"); // LA 7,0x77; self-loop
+    // Wait-state PSW at 0x290: sysMask=0x80 (ch 0 enabled), Wait=1 (bit 14 -> 0x0002), IA=0x110
+    poke_dw(24'h00_0290, 64'h8002_0000_0000_0110);
+    // SIO 0x00C (masked: sysMask=0); LPSW 0x290 (enables ch0 + enters Wait State!)
+    poke_hex(24'h00_0100, "9C00000C82000290");
+    run_cycles(400);
+
+    check(int_count == 1, "I/O interruption was not taken once");
+    check(last_int_code == 16'h000C, "I/O interruption code is not 0x000C");
+    check_gpr(7, 32'h0000_0077);
+    check_word(24'h00_0038, 32'h8002_000C, "I/O old PSW word 0 (sysMask=80, W=1, code=000C)");
+    check_word(24'h00_003C, 32'h0000_0110, "I/O old PSW word 1 (ILC=0, IA=0x110)");
+    check_word(24'h00_0044, 32'h0C00_0000, "I/O interruption stored CSW CE|DE, residual=0");
+
+    // =========================================================================
+    // Test 73: Standalone IPL from unit 0x00C (pp. 105-107) -- loads 24-byte
+    // IPL record (PSW + CCW1 + CCW2) into 0x00, chains CCW1 to read boot code
+    // into 0x400, stores 0x000C at 0x02, loads IPL PSW, and runs boot code.
+    // =========================================================================
+    start_reset();
+    dev_rd_pos  = 0;
+    dev_rec_idx = 0;
+    // Record 0 (24 bytes): IPL PSW (IA=0x400) + IPL CCW1 (READ 12 bytes -> 0x400, SLI) + CCW2
+    // 0x00: 00000000 00000400  (IPL PSW)
+    // 0x08: 02000400 2000000C  (IPL CCW1: READ 12 bytes into 0x400, SLI=1, CC=0)
+    // 0x10: 00000000 00000000  (IPL CCW2: unused)
+    dev_rd_buf[0]  = 8'h00; dev_rd_buf[1]  = 8'h00; dev_rd_buf[2]  = 8'h00; dev_rd_buf[3]  = 8'h00;
+    dev_rd_buf[4]  = 8'h00; dev_rd_buf[5]  = 8'h00; dev_rd_buf[6]  = 8'h04; dev_rd_buf[7]  = 8'h00;
+    dev_rd_buf[8]  = 8'h02; dev_rd_buf[9]  = 8'h00; dev_rd_buf[10] = 8'h04; dev_rd_buf[11] = 8'h00;
+    dev_rd_buf[12] = 8'h20; dev_rd_buf[13] = 8'h00; dev_rd_buf[14] = 8'h00; dev_rd_buf[15] = 8'h0C;
+    for (int k = 16; k < 24; k++) dev_rd_buf[k] = 8'h00;
+    dev_rec_len[0]  = 24;
+    dev_rec_stat[0] = US_CE | US_DE;
+    // Record 1 (12 bytes): boot program at 0x400: LA 1,0x55; AR 1,1; LA 15,0x40A; BCR 15,15
+    // 41 10 00 55 | 1A 11 | 41 F0 04 0A | 07 FF
+    dev_rd_buf[24] = 8'h41; dev_rd_buf[25] = 8'h10; dev_rd_buf[26] = 8'h00; dev_rd_buf[27] = 8'h55;
+    dev_rd_buf[28] = 8'h1A; dev_rd_buf[29] = 8'h11; dev_rd_buf[30] = 8'h41; dev_rd_buf[31] = 8'hF0;
+    dev_rd_buf[32] = 8'h04; dev_rd_buf[33] = 8'h0A; dev_rd_buf[34] = 8'h07; dev_rd_buf[35] = 8'hFF;
+    dev_rec_len[1]  = 12;
+    dev_rec_stat[1] = US_CE | US_DE;
+
+    // Pulse ipl_req right as reset releases
+    rst_n = 1'b0;
+    ipl_dev_addr = 11'h00C;
+    ipl_req = 1'b1;
+    repeat (2) @(posedge clk);
+    rst_n = 1'b1;
+    @(posedge clk);
+    @(posedge clk);
+    ipl_req = 1'b0;
+    repeat (400) @(posedge clk);
+
+    check(int_count == 0, "standalone IPL caused an unexpected interruption");
+    check(!ipl_active, "ipl_active did not clear after IPL completion");
+    check_word(24'h00_0000, 32'h0000_000C, "IPL device address 0x000C stored at 0x02-0x03");
+    check_gpr(1, 32'h0000_00AA);
+
+    // =========================================================================
     // Report
     // =========================================================================
     if (errors == 0) begin
-      $display("IBM S360 M12 CORE TESTS PASSED (%0d checks)", checks);
+      $display("IBM S360 M13 CORE TESTS PASSED (%0d checks)", checks);
       $finish;
     end else begin
-      $display("IBM S360 M12 CORE TESTS FAILED: %0d error(s) in %0d checks", errors, checks);
+      $display("IBM S360 M13 CORE TESTS FAILED: %0d error(s) in %0d checks", errors, checks);
       $fatal(1, "testbench failures");
     end
   end

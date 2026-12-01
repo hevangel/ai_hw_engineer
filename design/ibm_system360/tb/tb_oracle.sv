@@ -56,10 +56,38 @@ module tb_oracle;
   logic [511:0] gpr_dbg;
   logic [255:0] fpr_dbg;
 
+  logic        ipl_active;
+  logic [10:0] io_dev_addr;
+  logic        io_cmd_valid;
+  logic [7:0]  io_cmd_code;
+  logic        io_wr_valid;
+  logic [7:0]  io_wr_data;
+  logic        io_rd_req;
+  logic        io_halt_req;
+
   ibm_s360_cpu #(.RESET_IA(24'h00_0100)) dut (
       .clk             (clk),
       .rst_n           (rst_n),
       .ext_timer_req   (1'b0),
+      .ipl_req         (1'b0),
+      .ipl_dev_addr    (11'd0),
+      .ipl_active      (ipl_active),
+      .io_chan_present (7'd0),
+      .io_dev_present  (1'b0),
+      .io_dev_ready    (1'b0),
+      .io_dev_addr     (io_dev_addr),
+      .io_cmd_valid    (io_cmd_valid),
+      .io_cmd_code     (io_cmd_code),
+      .io_wr_valid     (io_wr_valid),
+      .io_wr_data      (io_wr_data),
+      .io_wr_ready     (1'b0),
+      .io_rd_req       (io_rd_req),
+      .io_rd_valid     (1'b0),
+      .io_rd_data      (8'd0),
+      .io_rd_eof       (1'b0),
+      .io_dev_done     (1'b0),
+      .io_dev_status   (8'd0),
+      .io_halt_req     (io_halt_req),
       .key_we          (1'b0),
       .key_block       (6'd0),
       .key_data        (4'd0),

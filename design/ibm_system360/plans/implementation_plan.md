@@ -65,18 +65,18 @@ Deliverables and their evidence:
    This removes deviations 1-5 in `spec/spec.md`.
 2. **Storage timing** (#384 follow-up): registered read, storage access cycles,
    and the fetch buffer; then instruction timing can be compared with A22-6825.
-3. **Remaining instruction groups**: complete for all 136 non-channel-I/O
-   instructions of A22-6821-7 — fixed-point (including `LPR`/`LNR`/`LCR`,
-   `ALR`/`AL`/`SLR`/`SL`, `LM`/`STM`), branching/linkage (`BALR`/`BAL`,
-   `BCTR`/`BCT`, `BXH`/`BXLE`), logical/character/SS/immediate/shift
-   (including `SRL`/`SLL`/`SRDL`/`SLDL`, `NI`/`OI`/`XI`, `TS`), `EXECUTE`,
-   `TR`/`TRT`, decimal, `ED`/`EDMK`, `SSK`/`ISK`, and all 44 hexadecimal
-   floating-point instructions (M12, `src/ibm_s360_fpu.sv`). Only channel I/O
-   instructions (`SIO`/`TIO`/`HIO`/`TCH`) remain (#386).
+3. **Remaining instruction groups**: **100% complete** for all 140 instructions
+   of A22-6821-7 — fixed-point, branching/linkage, logical/character/SS/immediate/
+   shift, `EXECUTE`, `TR`/`TRT`, decimal, `ED`/`EDMK`, `SSK`/`ISK`, all 44
+   hexadecimal floating-point instructions (M12), and all 4 channel I/O
+   instructions (`SIO`/`TIO`/`HIO`/`TCH`, M13).
 4. **DAT** (#398): the Model 67 address translation; storage keys,
    `SSK`/`ISK`, and both operand and instruction-fetch protection are complete
    (M8, M11).
-5. **Channels and IPL** (#386), then peripherals (#404-#408), then Model 30 (#393).
+5. **Channels and IPL** (#386): channel subsystem, CAW/CCW/CSW engine,
+   I/O interruptions (`0x38`/`0x78`), standalone IPL, and pluggable device
+   adapter bus are complete (M13). Next: physical peripherals (#404-#408), then
+   Model 30 (#393).
 
 ## Risks
 

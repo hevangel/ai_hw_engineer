@@ -1,0 +1,26 @@
+[tasks]
+bmc
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 10
+bmc: multiclock off
+cover: mode cover
+cover: depth 12
+cover: multiclock off
+
+[engines]
+bmc: smtbmc yices
+cover: smtbmc yices
+
+[script]
+bmc: read -formal -D FORMAL ../src/ibm_s360_channel.sv ibm_s360_channel_props.sv
+bmc: prep -top ibm_s360_channel_props
+cover: read -formal -D FORMAL ../src/ibm_s360_channel.sv ibm_s360_channel_props.sv
+cover: prep -top ibm_s360_channel_props
+
+[files]
+../src/ibm_s360_defs.svh
+../src/ibm_s360_channel.sv
+ibm_s360_channel_props.sv
