@@ -16,7 +16,9 @@ module tb_software;
   logic [55:0] expected_regs;
   logic expected_inte, expected_halted, mask;
   int expected_writes, expected_outs;
-  logic unit_mode=0;
+  logic unit_mode=0, console_only=0, exit_seen=0;
+  int hash_fd;
+  longint unsigned retired=0, max_retired=0, chain=64'hcbf29ce484222325;
   int unit_cases=0, rows_remaining=0, unit_id, unit_variant, patch_count;
   logic [7:0] unit_opcode, patch_data;
   logic [15:0] patch_address;
@@ -27,6 +29,30 @@ module tb_software;
       .bus_status_o(status), .inte_o(inte), .hlda_o(hlda), .halted_o(halted),
       .retire_o(retire), .fault_o(fault), .pc_o(pc), .sp_o(sp), .regs_o(regs), .flags_o(flags));
   always_comb rdata = io ? addr[7:0]^8'h5a : memory[addr];
+
+  // Console-only mode: no per-retirement oracle trace; rolling FNV-1a state checkpoints
+  // every 2**20 retirements are compared against oracle_trace --console-only afterwards.
+  task automatic fnv_byte(input logic [7:0] b);
+    chain=(chain^64'(b))*64'h100000001b3;
+  endtask
+  task automatic checkpoint;
+    fnv_byte(pc[7:0]); fnv_byte(pc[15:8]); fnv_byte(sp[7:0]); fnv_byte(sp[15:8]);
+    for (int i=6;i>=0;i--) fnv_byte(regs[i*8 +: 8]);
+    fnv_byte(flags); fnv_byte({7'b0,inte}); fnv_byte({7'b0,halted});
+    $fwrite(hash_fd,"%0d %016x\n",retired,chain);
+  endtask
+  task automatic console_retirement;
+    retired++; checked++; writes=0; outs=0;
+    if (retired[19:0]==0) checkpoint();
+    if (max_retired!=0 && retired>max_retired) $fatal(1,"retirement limit exceeded: %0d",max_retired);
+    if (exit_seen) begin
+      checkpoint();
+      $fwrite(hash_fd,"retired %0d\n",retired);
+      $fclose(console_fd); $fclose(hash_fd);
+      $display("TEST PASSED: console-only software %s, %0d retirements",prefix,retired);
+      $finish;
+    end
+  endtask
 
   task automatic load_expected;
     parsed=$fscanf(trace_fd,"%h %h %h %h %h %h %h %h %h %h %h %h %h %h %h %h %h %h\n",
@@ -104,9 +130,17 @@ module tb_software;
       if (!$value$plusargs("PREFIX=%s",prefix)) $fatal(1,"PREFIX required");
       memfile={prefix,".mem"}; tracefile={prefix,".trace"}; consolefile={prefix,".rtl-console"};
       $readmemh(memfile,memory);
-      trace_fd=$fopen(tracefile,"r"); console_fd=$fopen(consolefile,"w");
-      if (trace_fd==0 || console_fd==0) $fatal(1,"cannot open trace/output");
-      load_expected();
+      console_only=$test$plusargs("CONSOLE_ONLY");
+      if (!$value$plusargs("MAXRET=%d",max_retired)) max_retired=0;
+      console_fd=$fopen(consolefile,"w");
+      if (console_only) begin
+        hash_fd=$fopen({prefix,".rtl-hash"},"w");
+        if (hash_fd==0 || console_fd==0) $fatal(1,"cannot open output");
+      end else begin
+        trace_fd=$fopen(tracefile,"r");
+        if (trace_fd==0 || console_fd==0) $fatal(1,"cannot open trace/output");
+        load_expected();
+      end
     end
     repeat (3) begin #5; clk=1; #5; clk=0; end
     rst_n=1;
@@ -121,7 +155,7 @@ module tb_software;
         $fatal(1,"unexpected control unit=%0d test=%h variant=%0d expected fetch=%h/%h pc=%h fault=%b halt=%b rows=%0d",
                unit_id,unit_opcode,unit_variant,before_pc,opcode,pc,fault,halted,rows_remaining);
       if (req && status==8'ha2) begin
-        if (addr!==before_pc || memory[addr]!==opcode) $fatal(1,"exact next fetch mismatch");
+        if (!console_only && (addr!==before_pc || memory[addr]!==opcode)) $fatal(1,"exact next fetch mismatch");
         if (!unit_mode && addr==16'h0100 && !initialized) begin
           memory[0]=8'hd3; memory[1]=0; initialized=1;
         end
@@ -129,6 +163,7 @@ module tb_software;
       if (req && write_en) begin
         if (io) begin
           outs++; actual_port=addr[7:0]; actual_out=wdata;
+          if (console_only && addr[7:0]==0) exit_seen=1;
           if (!unit_mode && addr[7:0]==1 && regs[39:32]==2) $fwrite(console_fd,"%c",regs[23:16]);
           if (!unit_mode && addr[7:0]==1 && regs[39:32]==9) begin
             automatic logic [15:0] string_addr=regs[31:16];
@@ -145,8 +180,11 @@ module tb_software;
         end
       end
       #5; clk=1; #5; clk=0;
-      if (retire) check_retirement();
+      if (retire) begin
+        if (console_only) console_retirement(); else check_retirement();
+      end
     end
   end
-  initial begin #200000000; $fatal(1,"software watchdog expired"); end
+  // Console-only runs are bounded by +MAXRET and the wrapper script's wall-clock timeout.
+  initial begin #200000000; if (!console_only) $fatal(1,"software watchdog expired"); end
 endmodule
