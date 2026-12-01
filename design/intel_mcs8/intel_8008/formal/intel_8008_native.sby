@@ -1,0 +1,28 @@
+[tasks]
+prove
+cover
+bmc
+
+[options]
+prove: mode prove
+prove: depth 24
+cover: mode cover
+cover: depth 40
+bmc: mode bmc
+bmc: depth 30
+
+[engines]
+prove: abc pdr
+cover: smtbmc z3
+bmc: abc bmc3
+
+[script]
+prove: read -formal -D FORMAL_NATIVE -D FORMAL_CORE_STUB intel_8008_stub.sv intel_8008_native.sv
+cover: read -formal -D FORMAL_NATIVE intel_8008.sv intel_8008_native.sv
+bmc: read -formal -D FORMAL_NATIVE intel_8008.sv intel_8008_native.sv
+prep -top intel_8008_native
+
+[files]
+../src/intel_8008.sv
+../src/intel_8008_native.sv
+intel_8008_stub.sv

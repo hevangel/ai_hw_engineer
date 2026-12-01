@@ -154,4 +154,95 @@ module intel_8008_native #(
             end
         end
     end
+
+    `ifdef FORMAL_NATIVE
+    // Pin-level properties (issue #318). Compiled with -D FORMAL_NATIVE only;
+    // the core's own FORMAL block is proven separately by intel_8008.sby.
+    // formal/intel_8008_native.sby "prove" replaces the core by a free stub
+    // (-D FORMAL_CORE_STUB); "bmc" and "cover" use the real core.
+    logic f_valid = 1'b0;
+    logic f_done;           // the core committed during this machine cycle
+    logic [4:0] f_stall;    // clocks since the last commit with READY high
+    logic f_in_t1;
+    assign f_in_t1 = ts == S_T1 || ts == S_T1I;
+    always_ff @(posedge clk) begin
+        f_valid <= 1'b1;
+        if (!f_valid) assume(!rst_n);
+        if (!rst_n) begin
+            f_done <= 1'b0;
+            f_stall <= 5'd0;
+        end else begin
+            if (f_in_t1 && !phase) f_done <= 1'b0;
+            if (core_ready) f_done <= 1'b1;
+            if (core_ready || !ready || ts == S_STOP) f_stall <= 5'd0;
+            else if (f_stall != 5'd31) f_stall <= f_stall + 5'd1;
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        if (f_valid && rst_n) begin
+            // Two-clock states with SYNC high in the first clock.
+            if ($past(rst_n)) assert(phase != $past(phase));
+            assert(sync == !phase);
+            // No simultaneous drivers: the CPU drives D0-D7 exactly in T1,
+            // T1I, T2 and the T3 of a PCW cycle. In WAIT, T4, T5, STOPPED and
+            // every other T3 the bus belongs to memory or I/O.
+            assert(d_oe == (ts == S_T1 || ts == S_T1I || ts == S_T2 ||
+                            (ts == S_T3 && cyc_type == 2'd3)));
+            if (!d_oe) assert(d_o == 8'h00);
+            // The cycle code sent in T2 matches the cycle type.
+            if (ts == S_T2) assert(d_o[7:6] == cc);
+            // T1I only starts an instruction fetch.
+            if (ts == S_T1I) assert(int_cyc);
+            `ifndef FORMAL_CORE_STUB
+            if (ts == S_T1I) assert(cyc_type == 2'd0);
+            `endif
+            // The core advances only at the end of T3, never in WAIT; with the
+            // core's proven READY freeze this keeps WAIT architecturally still.
+            if (core_ready) assert(ts == S_T3 && phase);
+            // Exactly one commit per machine cycle, at the end of T3.
+            if (core_ready) assert(!f_done || (f_in_t1 && !phase));
+            if (f_in_t1 && !phase && $past(rst_n) &&
+                ($past(ts) == S_T3 || $past(ts) == S_T4 || $past(ts) == S_T5))
+                assert(f_done);
+            if (ts == S_STOP && $past(rst_n) && $past(ts) == S_T3) assert(f_done);
+            // Bounded liveness: with READY high a running CPU commits within
+            // five states (T1..T5, ten clocks) plus the T1 of the next cycle.
+            assert(f_stall <= 5'd12);
+            if ($past(rst_n)) begin
+                // WAIT holds the machine: no state leaves WAIT or T2 without
+                // READY, nothing retires and the visible state is stable.
+                if ($past(phase) && ($past(ts) == S_T2 || $past(ts) == S_WAIT))
+                    assert(ts == ($past(ready) ? S_T3 : S_WAIT));
+                `ifndef FORMAL_CORE_STUB
+                if ($past(ts) == S_WAIT && ts == S_WAIT) begin
+                    assert(!retire);
+                    assert(pc_debug == $past(pc_debug));
+                    assert(a_debug == $past(a_debug));
+                    assert(flags_debug == $past(flags_debug));
+                end
+                `endif
+                // STOPPED is left only by INTERRUPT, always into T1I.
+                if ($past(ts) == S_STOP && ts != S_STOP)
+                    assert(ts == S_T1I && $past(interrupt_i) && $past(phase));
+                if ($past(ts) == S_STOP && $past(phase) && $past(interrupt_i))
+                    assert(ts == S_T1I);
+                // An interrupt is honoured at the next instruction boundary.
+                if ($past(phase) && $past(interrupt_i) && $past(next_pci) &&
+                    ($past(ts) == S_T5 || ($past(ts) == S_T4 && $past(ex_left) != 2'd2) ||
+                     ($past(ts) == S_T3 && $past(exec_n) == 2'd0 && !$past(next_halt))))
+                    assert(ts == S_T1I);
+            end
+        end
+        if (f_valid && rst_n && $past(rst_n)) begin
+            cover(ts == S_WAIT && $past(ts) == S_WAIT);
+            cover(ts == S_T3 && cyc_type == 2'd3);
+            cover(ts == S_T5);
+            cover(ts == S_T1I && $past(ts) == S_STOP);
+            cover(ts == S_T1I && $past(ts) != S_STOP);
+            cover(ts == S_STOP && $past(ts) == S_T3);
+            cover(retire);
+        end
+    end
+    `endif
 endmodule

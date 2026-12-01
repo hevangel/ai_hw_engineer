@@ -440,6 +440,15 @@ module intel_8008 (
     end
 
     `ifdef FORMAL
+    // Task split (formal/intel_8008.sby): "prove" checks every property except
+    // the register-ALU result/flag group (-D FORMAL_SKIP_ALU); "prove_alu"
+    // checks that group with the already proven base properties assumed
+    // (-D FORMAL_ALU_ONLY). Both are safety proofs, so the split is sound.
+    `ifdef FORMAL_ALU_ONLY
+    `define F_BASE assume
+    `else
+    `define F_BASE assert
+    `endif
     // Shadow of the accepted instruction: latched at the opcode-accept cycle,
     // valid through retirement. The retire pulse always lands at least one
     // cycle after the accept (single-byte instructions retire on the cycle
@@ -450,6 +459,7 @@ module intel_8008 (
     logic [2:0] f_sp;
     logic f_int;
     logic [13:0] f_target;
+    logic [13:0] f_ret;  // ring[sp - 1] at the accept: the address a pop returns to
     logic [1:0] f_wake; // 1: interrupt accepted, 2: accepted from HALT
     always_ff @(posedge clk) begin
         formal_past_valid <= 1'b1;
@@ -459,6 +469,7 @@ module intel_8008 (
         end else if (ready && fetch_now) begin
             f_pc <= pc;
             f_sp <= sp;
+            f_ret <= ring[sp - 3'd1];
             f_int <= interrupt_i;
             f_wake <= state == HALTED ? 2'd2 : (interrupt_i ? 2'd1 : 2'd0);
         end else begin
@@ -499,41 +510,84 @@ module intel_8008 (
     logic [55:0] regs_packed;
     assign regs_packed = {r[0], r[1], r[2], r[3], r[4], r[5], r[6]};
 
+    // Accept-time register file and carry, for flag/result checks of the
+    // single-byte register ALU and INR/DCR forms (they retire one cycle after
+    // the accept, so nothing else commits in between).
+    logic [55:0] f_regs;
+    logic f_carry;
+    always_ff @(posedge clk)
+        if (rst_n && ready && fetch_now) begin
+            f_regs <= regs_packed;
+            f_carry <= carry;
+        end
+    function automatic logic [7:0] f_reg(input logic [2:0] k);
+        case (k)
+            3'd0: f_reg = f_regs[55:48];
+            3'd1: f_reg = f_regs[47:40];
+            3'd2: f_reg = f_regs[39:32];
+            3'd3: f_reg = f_regs[31:24];
+            3'd4: f_reg = f_regs[23:16];
+            3'd5: f_reg = f_regs[15:8];
+            default: f_reg = f_regs[7:0];
+        endcase
+    endfunction
+    logic [12:0] f_alu;
+    assign f_alu = alu_exec(op[5:3], f_reg(3'd0), f_reg(op[2:0]), f_carry);
+    logic [7:0] f_incdec;
+    assign f_incdec = op[0] ? f_reg(op[5:3]) - 8'd1 : f_reg(op[5:3]) + 8'd1;
+
     always_ff @(posedge clk) begin
         if (rst_n) begin
             // Bus strobes: exactly one transaction kind at a time, and the
             // address/port selection matches the owning state.
-            assert(!(mem_read && mem_write));
-            assert(!(io_read && io_write));
-            assert(!(mem_read && io_read));
-            assert(!(mem_write && io_write));
+            `F_BASE(!(mem_read && mem_write));
+            `F_BASE(!(io_read && io_write));
+            `F_BASE(!(mem_read && io_read));
+            `F_BASE(!(mem_write && io_write));
             if (state == FETCH || state == IMM || state == ADDR_LO ||
                 state == ADDR_HI) begin
-                assert(mem_read);
-                assert(mem_addr == pc);
+                `F_BASE(mem_read);
+                `F_BASE(mem_addr == pc);
             end else if (state == MEM_R) begin
-                assert(mem_read && mem_addr == effective_addr);
+                `F_BASE(mem_read && mem_addr == effective_addr);
             end else if (state == MEM_W) begin
-                assert(mem_write && mem_addr == effective_addr);
-                assert(mem_data_o == (op == 8'h3e ? immediate : r[op[2:0]]));
+                `F_BASE(mem_write && mem_addr == effective_addr);
+                `F_BASE(mem_data_o == (op == 8'h3e ? immediate : r[op[2:0]]));
             end else if (state == IO_R) begin
-                assert(io_read && io_port == op[5:1]);
+                `F_BASE(io_read && io_port == op[5:1]);
             end else if (state == IO_W) begin
-                assert(io_write && io_port == op[5:1]);
+                `F_BASE(io_write && io_port == op[5:1]);
             end else begin
-                assert(!mem_read && !mem_write && !io_read && !io_write);
+                `F_BASE(!mem_read && !mem_write && !io_read && !io_write);
             end
             // Register file writes stay in bounds by construction; the single
             // write port must name a defined register.
-            if (r_we) assert(r_waddr <= 3'd6);
+            if (r_we) `F_BASE(r_waddr <= 3'd6);
             // Ready freezes the whole architectural state.
             if (formal_past_valid && $past(rst_n) && !$past(ready)) begin
-                assert(pc == $past(pc));
-                assert(sp == $past(sp));
-                assert(op == $past(op));
-                assert(state == $past(state));
-                assert(flags_debug == $past(flags_debug));
-                assert(regs_packed == $past(regs_packed));
+                `F_BASE(pc == $past(pc));
+                `F_BASE(sp == $past(sp));
+                `F_BASE(op == $past(op));
+                `F_BASE(state == $past(state));
+                `F_BASE(flags_debug == $past(flags_debug));
+                `F_BASE(regs_packed == $past(regs_packed));
+            end
+            // Address ring invariant (issue #318): one cycle changes at most the
+            // register the pointer leaves and the one it lands on, and the
+            // pointer moves by at most one, modulo eight (eight registers, so
+            // only seven return addresses survive nesting).
+            if (formal_past_valid && $past(rst_n)) begin
+                for (int i = 0; i < 8; i++)
+                    if (3'(i) != $past(sp) && 3'(i) != sp)
+                        `F_BASE(ring[i] == $past(ring[i]));
+                `F_BASE(sp == $past(sp) || sp == $past(sp) + 3'd1 ||
+                       sp == $past(sp) - 3'd1);
+                // PC increments are 14-bit and wrap from 0x3FFF to 0x0000.
+                if ($past(ready) && ($past(state) == IMM || $past(state) == ADDR_LO))
+                    `F_BASE(pc == $past(pc) + 14'd1);
+                if ($past(ready) && $past(state) == FETCH && !$past(interrupt_i) &&
+                    $past(pc) == 14'h3fff && state != FETCH)
+                    `F_BASE(pc == 14'h0000);
             end
             // Retirement contract, per opcode class. The retire pulse arrives
             // one cycle after the instruction's last execute state, so the
@@ -542,56 +596,73 @@ module intel_8008 (
             if (retire) begin
                 case (instr_class(op))
                     2'd0: begin
-                        assert(pc == f_next);
-                        assert(sp == f_sp);
+                        `F_BASE(pc == f_next);
+                        `F_BASE(sp == f_sp);
                     end
                     2'd1: begin
-                        assert(pc == f_next + 14'd1);
-                        assert(sp == f_sp);
+                        `F_BASE(pc == f_next + 14'd1);
+                        `F_BASE(sp == f_sp);
                     end
                     2'd2: begin
                         if ((op & 8'hc7) == 8'h05) begin // RST
-                            assert(pc == {8'd0, op[5:3], 3'b000});
-                            assert(sp == f_sp + 3'd1);
-                            assert(ring[f_sp] == f_next);
+                            `F_BASE(pc == {8'd0, op[5:3], 3'b000});
+                            `F_BASE(sp == f_sp + 3'd1);
+                            `F_BASE(ring[f_sp] == f_next);
                         end else if ((op & 8'hc7) == 8'h07) begin
                             // RET and its documented aliases pop unconditionally.
-                            assert(pc == ring[f_sp - 3'd1]);
-                            assert(sp == f_sp - 3'd1);
+                            `F_BASE(pc == f_ret);
+                            `F_BASE(sp == f_sp - 3'd1);
+                            `F_BASE(ring[f_sp] == f_next);
                         end else if (op[5] == flag_bit(op[4:3])) begin
-                            assert(pc == ring[f_sp - 3'd1]);
-                            assert(sp == f_sp - 3'd1);
+                            `F_BASE(pc == f_ret);
+                            `F_BASE(sp == f_sp - 3'd1);
+                            `F_BASE(ring[f_sp] == f_next);
                         end else begin
-                            assert(pc == f_next);
-                            assert(sp == f_sp);
+                            `F_BASE(pc == f_next);
+                            `F_BASE(sp == f_sp);
                         end
                     end
                     default: begin // JMP/CAL or memory-cycle instruction
                         if ($past(state) == ADDR_HI) begin
                             if (op[2] || (op[5] == flag_bit(op[4:3]))) begin
-                                assert(pc == f_target);
+                                `F_BASE(pc == f_target);
                                 if (op[1]) begin // CAL taken
-                                    assert(sp == f_sp + 3'd1);
-                                    assert(ring[f_sp] == f_next + 14'd2);
+                                    `F_BASE(sp == f_sp + 3'd1);
+                                    `F_BASE(ring[f_sp] == f_next + 14'd2);
                                 end else begin
-                                    assert(sp == f_sp);
+                                    `F_BASE(sp == f_sp);
                                 end
                             end else begin
-                                assert(pc == f_next + 14'd2);
-                                assert(sp == f_sp);
+                                `F_BASE(pc == f_next + 14'd2);
+                                `F_BASE(sp == f_sp);
                             end
                         end else begin // LdM/LMr/ALU-M retirement
-                            assert(pc == f_next);
-                            assert(sp == f_sp);
+                            `F_BASE(pc == f_next);
+                            `F_BASE(sp == f_sp);
                         end
                     end
                 endcase
+`ifndef FORMAL_SKIP_ALU
+                // Register-form ALU: result and all four flags (issue #318
+                // flag checks; the logic ops clear carry, CP leaves A alone).
+                if (op[7:6] == 2'b10 && op[2:0] != 3'd7) begin
+                    assert(flags_debug == f_alu[12:9]);
+                    assert(r[0] == (f_alu[8] ? f_alu[7:0] : f_reg(3'd0)));
+                end
+                // INR/DCR r: Z/S/P from the result, carry untouched.
+                if (((op & 8'hc7) == 8'h00 || (op & 8'hc7) == 8'h01) &&
+                    op[5:3] != 3'd7 && op != 8'h00 && op != 8'h01) begin
+                    assert(r[op[5:3]] == f_incdec);
+                    assert(flags_debug == {f_carry, f_incdec == 8'd0,
+                                           f_incdec[7], ~^f_incdec});
+                end
+                `endif
                 // F1: undefined INR/DCR M (octal 070/071) is a full NOP.
                 if ((op & 8'hc7) == 8'h00 || (op & 8'hc7) == 8'h01) begin
                     if (op[5:3] == 3'd7) begin
-                        assert(pc == f_next);
-                        assert(flags_debug == $past(flags_debug));
-                        assert(regs_packed == $past(regs_packed));
+                        `F_BASE(pc == f_next);
+                        `F_BASE(flags_debug == $past(flags_debug));
+                        `F_BASE(regs_packed == $past(regs_packed));
                     end
                 end
             end
@@ -607,6 +678,11 @@ module intel_8008 (
             end
             cover(mem_write);
             cover(io_write);
+            if (formal_past_valid && $past(rst_n)) begin
+                cover(pc == 14'h0000 && $past(pc) == 14'h3fff); // PC wrap
+                cover(sp == 3'd0 && $past(sp) == 3'd7);         // ring push wrap
+                cover(sp == 3'd7 && $past(sp) == 3'd0);         // ring pop wrap
+            end
             if (retire && f_wake != 2'd0) begin
                 cover(f_wake == 2'd2); // instruction injected from HALT
                 cover((op & 8'hc7) == 8'h05); // RST under interrupt
@@ -614,5 +690,6 @@ module intel_8008 (
             `endif
         end
     end
+    `undef F_BASE
     `endif
 endmodule

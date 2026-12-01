@@ -98,14 +98,18 @@ module micral_n (
     assign bus_io_write = io_write;
     assign instruction_count = instruction_counter + {31'd0, retired};
 
+    // Functional core (intel_8008), not intel_8008_native: sideband outputs unused.
+    /* verilator lint_off PINCONNECTEMPTY */
     intel_8008 cpu (
         .clk, .rst_n, .ready(cpu_ready),
         .mem_addr, .mem_read, .mem_write, .mem_data_i, .mem_data_o,
         .io_port, .io_read, .io_write, .io_data_i, .io_data_o,
         .interrupt_i(1'b0), .interrupt_opcode(8'd0),
         .halted, .retire(retired), .pc_debug(pc), .a_debug(accumulator),
-        .flags_debug(flags)
+        .flags_debug(flags),
+        .cyc_type(), .exec_n(), .next_pci(), .next_halt()
     );
+    /* verilator lint_on PINCONNECTEMPTY */
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin
