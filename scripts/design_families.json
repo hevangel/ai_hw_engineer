@@ -1,5 +1,8 @@
 {
   "families": {
+    "xilinx_xc2000": [
+      "xc2064"
+    ],
     "amd_am25xx": [
       "amd_am2501",
       "amd_am2505"
