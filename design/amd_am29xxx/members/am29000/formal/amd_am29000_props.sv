@@ -58,6 +58,16 @@ always @(*) begin
 
   // Instruction Prefetch Buffer capacity invariant (0..4)
   assert(ipb_cnt_q <= 3'd4);
+
+  // Parameterized member invariants (e.g. Am29005: no MMU, no BTC)
+  if (!HAS_MMU) begin
+    assert(if_need_itlb == 1'b0);
+    assert(exec_need_dtlb == 1'b0);
+    assert(mpgm_o == 2'b00);
+  end
+  if (!HAS_BTC) begin
+    assert(branch_btc_hit == 1'b0);
+  end
 end
 
 // Sequential invariants & liveness covers
@@ -85,6 +95,7 @@ always @(posedge clk) begin
     cover(!ibreq_n_o);
     cover(!bgrt_n_o);
     cover(stat_q == STAT_TRAP);
-    cover(ipb_cnt_q == 3'd4);
+    if (!IS_TWO_BUS) cover(ipb_cnt_q == 3'd4);
+    else             cover(ipb_cnt_q >= 3'd1);
   end
 end

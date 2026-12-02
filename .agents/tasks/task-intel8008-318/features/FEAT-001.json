@@ -1,0 +1,19 @@
+{
+ "id": "FEAT-001",
+ "type": "chore",
+ "description": "Environment: obtain verilator, yosys, sbY/yices if possible via pip/source; record versions; run baseline lint/sim/formal/synth for intel_8008 and record in findings.",
+ "status": "completed",
+ "steps": [
+  "Try pip/conda/source for tools",
+  "Run baseline scripts",
+  "Record versions and commands in findings"
+ ],
+ "acceptance_criteria": [
+  "Baseline results recorded"
+ ],
+ "verification": [
+  "Run sh design/intel_mcs8/intel_8008/scripts/run_all.sh (or each script available) and confirm pass"
+ ],
+ "blocked_reason": null,
+ "findings": "Tools via pip only (no apt/conda/docker): yowasp-yosys 0.71 (yosys, sby, smtbmc), z3 5.4.1, pyosys 0.71 wheel (native yosys-abc 1.01 for abc pdr), verilator 5.48.0 PyPI wheel (needs perl FindBin shim and -fcoroutines/-std=gnu++20 patched into verilated.mk for GCC 11.5). Reproducible via design/intel_mcs8/intel_8008/scripts/setup_tools.sh (tested into a fresh dir). /tmp is wiped between calls and background processes are killed at call end, so tools live in /projects/sandbox/tools and long runs use foreground with timeout up to 1800s. Baseline: lint pass, directed+SCELBAL 200k sim pass (~15s), synth pass, formal prove (PDR) PASS in ~17 min on the new ring RTL (old-RTL baseline prove not separately timed; earlier attempt interrupted), cover PASS (11 s)."
+}

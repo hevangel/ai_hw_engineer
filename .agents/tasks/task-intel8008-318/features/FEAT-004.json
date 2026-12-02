@@ -1,0 +1,27 @@
+{
+ "id": "FEAT-004",
+ "type": "feat",
+ "description": "Review and commit the uncommitted WIP (core/native sv edits, system consumers, native formal sby/stub, run_formal_mutants.sh); build resumable checkpointed driver scripts/run_steps.sh (+ run_steps.py) with per-step done-markers in build/state/, timeouts <2h per step (use timeout 6600), logs in build/logs/, idempotent, git commit after each step; steps: lint, sim, native, formal core prove/cover/bmc, formal native, mutants, synth, SCELBAL 200k, SCELBI 8B regression (system/scelbi_8b/scripts), Micral N regression (system/micral_n/scripts), interrupt/reset audit tests, firmware timing tests where feasible. Wire into run_all.sh. Then docs.",
+ "status": "completed",
+ "steps": [
+  "git status; run quick lint+sim to validate WIP; commit WIP",
+  "Write scripts/run_steps.sh driver (state file build/state/<step>.done, logs, timeout, resume: skip done steps, 'status' and 'reset STEP' commands, commit after each step with area-format message)",
+  "Run the driver under nohup in background; if killed, relaunch to resume; poll",
+  "Add interrupt/reset audit testbench (T1I jam RST at each vector, held/released INT, HLT wake, wait during injection, reset state) with expected values from manual; document unsupported multi-byte jam cases",
+  "Run system/scelbi_8b and system/micral_n scripts/run_all.sh and record which core they instantiate (functional core; native board migration deferred)",
+  "Update README, spec assumption ledger, plans/*, report/coverage_report.md, report/final_report.md (before/after traces, commands, tool versions, done vs deferred: physical oracle, board migration, SIM8-01 status), design/README index if needed, run_all.sh",
+  "Commit everything"
+ ],
+ "acceptance_criteria": [
+  "Driver relaunch after kill skips completed steps and finishes",
+  "All gates pass or failures documented with logs",
+  "Mutants fail as expected",
+  "Docs list done vs deferred with evidence; no em dashes"
+ ],
+ "verification": [
+  "sh design/intel_mcs8/intel_8008/scripts/run_steps.sh status shows all steps done",
+  "git log shows per-step commits"
+ ],
+ "blocked_reason": null,
+ "findings": "WIP committed (7539b8c). Driver design/intel_mcs8/intel_8008/scripts/run_steps.sh (+run_steps.py): 15 regular steps + 1 LONG step (formal_core_alu_pdr), markers build/state/<step>.{done,fail,running}, logs build/logs, timeout 6600, per-step input hash (stale detection), orphan process-group kill on relaunch, commit of report/evidence/<step>.md per step. Kill test: SIGKILL mid-sim, relaunch skipped lint and resumed. SANDBOX: background processes die at end of each tool call (max 30 min), so steps were sized <30 min and run in foreground. Formal: undivided prove did not finish in 28 min -> split into ordered assume-guarantee G1/G2/G3 (G3 16 partitions) all PASS; ALU group split per op/source: AND/OR/XOR A/INR-DCR 16 PASS; ADD/ADC/SUB/SBB/CP/XOR r (41) no verdict in 25 min -> LONG step deferred (bmc depth 16 + sim differential cover them). Native cover switched z3->yices (yices-solver added to setup_tools.sh). 15/15 formal mutants, 11/11 sim mutants killed. tb/tb_int_audit.sv 100 checks PASS. SCELBI 8B and Micral N run_all PASS (both instantiate functional intel_8008); backend tests needed configurable port because 8080 is taken in sandbox (SCELBI_TEST_PORT/MICRAL_TEST_PORT). Docs updated: README, spec (audit + assumption ledger A1-A8), plans, coverage_report, final_report (gates table, versions, native trace, deferred)."
+}
