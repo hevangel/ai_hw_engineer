@@ -23,6 +23,8 @@ All checks executed in `ai-hw-engineer:latest` (Verilator 5.054, Yosys 0.69) fro
 | Model 30 RTL & TB lint | `sh system/ibm_s360_model30/scripts/run_lint.sh` | **PASS** — 0 warnings (`Verilator -Wall`) across 15 RTL modules and `tb_ibm_s360_model30` |
 | Model 30 system simulation | `sh system/ibm_s360_model30/scripts/run_sim.sh` | **PASS** — `IBM S360 MODEL 30 SYSTEM TESTS PASSED (18 checks)` in 0.007 s (Front Panel + External Interrupt, Card IPL `0x00C` -> 1052 + 2540 Punch, Disk IPL `0x190` -> 2311 R3 -> 1403, Tape IPL `0x180` -> 1403 with Form Feed) |
 | Model 30 synthesis (Yosys) | `sh system/ibm_s360_model30/scripts/run_synth.sh` | **PASS** — `Found and reported 0 problems`, `no latches inferred`, **8,278 cells** (`MEM_WORDS=256` smoke synthesis covering full CPU, channel, 2030 panel, 6-slot mux, and all 6 peripherals) |
+| Host simulator + FST build | `sh system/ibm_s360_model30/scripts/build.sh` | **PASS** — built `work/obj/Vibm_s360_model30` with Verilator `--trace-fst --trace-depth 2` |
+| HTTP backend, media bridge & FST waveform | `python3 system/ibm_s360_model30/scripts/test_backend.py` | **PASS** — `IBM S360 MODEL 30 BACKEND & WAVEFORM TESTS PASSED (FST=14244 bytes)` (verified HTML UI, `ALTER`/`DISPLAY`/`START`/`WAIT`/`INTERRUPT`, Card/Disk/Tape IPL demos, and `/waveform.fst` capture) |
 | Owning design regression | `sh design/ibm_system360/scripts/run_lint.sh && sh design/ibm_system360/scripts/run_sim.sh` | **PASS** — 0 warnings; `IBM S360 M13 CORE TESTS PASSED (470 checks)` + `IBM S360 M15 PERIPHERAL TESTS PASSED (34 checks)` |
 
 ## 3. Defects caught during system integration
@@ -33,5 +35,4 @@ All checks executed in `ai-hw-engineer:latest` (Verilator 5.054, Yosys 0.69) fro
 ## 4. Known limits and next steps
 
 - **No 2030 microcode / timing model**: this is an architectural functional Model 30 integration using the shared S/360 sequencer; CCROS microcode and 1.5 µs core timing belong to `#388`.
-- **No browser web front panel / waveform UI yet**: `host/` and `assets/web-interface-waveform.jpg` are tracked for the next increment (`#413`).
 - **No historical OS boot regression yet**: BOS/360 / DOS/360 boot testing is tracked in `#429`.
