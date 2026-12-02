@@ -15,9 +15,9 @@ module intel_8080 (
 );
   typedef enum logic [4:0] {BOUNDARY, FETCH, DECODE, OP_LO, OP_HI,
       MEM_RD, MEM_WR, POP_LO, POP_HI, PUSH_HI, PUSH_LO,
-      X_RLO, X_RHI, X_WLO, X_WHI, IO_RD, IO_WR, IRQ_FETCH, FAULT} state_t;
+      X_RLO, X_RHI, X_WHI, X_WLO, IO_RD, IO_WR, IRQ_FETCH, FAULT} state_t;
   state_t state;
-  logic [7:0] a, b, c, d, e, h, l, flags, op, operand_lo, saved_lo, write_data;
+  logic [7:0] a, b, c, d, e, h, l, flags, op, raw_op, operand_lo, saved_lo, write_data;
   logic [15:0] pc, sp, effective_address, push_value, jump_target, exchange_value;
   logic injected, push_jump, pop_return, ei_delay, irq_from_halt;
   logic [3:0] alu_kind;
@@ -25,7 +25,8 @@ module intel_8080 (
   logic [16:0] pair_sum;
   logic [15:0] immediate_word;
   logic unused_reserved;
-  assign unused_reserved = flags[5] ^ flags[3] ^ flags[1];
+  // raw_op keeps the fetched byte (alias bytes included) for trace and formal use.
+  assign unused_reserved = flags[5] ^ flags[3] ^ flags[1] ^ (^raw_op);
 
   assign pc_o = pc;
   assign sp_o = sp;
@@ -75,11 +76,18 @@ module intel_8080 (
         (instruction & 8'hc7)==8'hc2 || (instruction & 8'hc7)==8'hc4 ||
         instruction==8'hc3 || instruction==8'hcd;
   endfunction
-  function automatic logic undefined_opcode(input logic [7:0] instruction);
+  // Single alias boundary (Intel 8080 undocumented encodings, as executed by silicon
+  // and by the superzazu oracle): applied when the opcode byte is latched at
+  // FETCH/IRQ_FETCH, so DECODE and operand fetch only ever see canonical opcodes.
+  //   08 10 18 20 28 30 38 -> 00 (NOP)   CB -> C3 (JMP)   D9 -> C9 (RET)
+  //   DD ED FD -> CD (CALL)
+  function automatic logic [7:0] canonical_opcode(input logic [7:0] instruction);
     case (instruction)
-      8'h08,8'h10,8'h18,8'h20,8'h28,8'h30,8'h38,8'hcb,8'hd9,8'hdd,8'hed,8'hfd:
-        undefined_opcode=1;
-      default: undefined_opcode=0;
+      8'h08,8'h10,8'h18,8'h20,8'h28,8'h30,8'h38: canonical_opcode=8'h00;
+      8'hcb: canonical_opcode=8'hc3;
+      8'hd9: canonical_opcode=8'hc9;
+      8'hdd,8'hed,8'hfd: canonical_opcode=8'hcd;
+      default: canonical_opcode=instruction;
     endcase
   endfunction
   task automatic finish_instruction;
@@ -116,7 +124,9 @@ module intel_8080 (
       FETCH: bus_status_o=8'ha2;
       IRQ_FETCH: begin bus_intack_o=1; bus_status_o=irq_from_halt ? 8'h2b : 8'h23; end
       OP_LO, OP_HI: begin
-        if (injected) begin bus_intack_o=1; bus_status_o=8'h02; end
+        // Chip view: ordinary memory-read cycle (82h); the 8228 supplies INTA, so
+        // bus_intack_o is the logical system-controller strobe. PC is not advanced.
+        if (injected) bus_intack_o=1;
       end
       MEM_RD: bus_addr_o=effective_address;
       MEM_WR: begin
@@ -128,7 +138,7 @@ module intel_8080 (
         bus_addr_o=sp; bus_write_o=1; bus_status_o=8'h04;
         bus_wdata_o=state==PUSH_HI ? push_value[15:8] : push_value[7:0];
       end
-      X_WLO, X_WHI: begin
+      X_WHI, X_WLO: begin
         bus_addr_o=state==X_WLO ? sp : sp+16'd1;
         bus_write_o=1; bus_status_o=8'h04;
         bus_wdata_o=state==X_WLO ? push_value[7:0] : push_value[15:8];
@@ -138,7 +148,8 @@ module intel_8080 (
         bus_write_o=state==IO_WR; bus_wdata_o=a;
         bus_status_o=state==IO_WR ? 8'h10 : 8'h42;
       end
-      default: begin bus_req_o=0; bus_status_o=8'h02; end
+      // Halt acknowledge status 8Ah is held (latched by the 8228) while halted.
+      default: begin bus_req_o=0; bus_status_o=halted_o ? 8'h8a : 8'h02; end
     endcase
     if (hlda_o || !rst_n || fault_o) bus_req_o=0;
   end
@@ -149,6 +160,7 @@ module intel_8080 (
       state <= BOUNDARY;
       pc <= 0;
       op <= 0;
+      raw_op <= 0;
       injected <= 0;
       inte_o <= 0;
       hlda_o <= 0;
@@ -157,6 +169,8 @@ module intel_8080 (
       ei_delay <= 0;
       irq_from_halt <= 0;
       // Intel systems manual 2-14: general registers, SP and flags retain state.
+      // ASSUMPTION: power-on values of A..L, SP and flags are unspecified; software
+      // initializes them. Physical RESET (>=3 clocks) belongs to the native top; spec ledger.
     end else if (hlda_o) begin
       if (!hold_i) hlda_o <= 0;
     end else if (bus_req_o && !bus_ready_i) begin
@@ -170,12 +184,10 @@ module intel_8080 (
             state<=IRQ_FETCH; inte_o<=0; irq_from_halt<=halted_o; halted_o<=0; injected<=1;
           end else if (!halted_o) begin state<=FETCH; injected<=0; end
         end
-        FETCH: begin op<=bus_rdata_i; pc<=pc+16'd1; state<=DECODE; end
-        IRQ_FETCH: begin op<=bus_rdata_i; state<=DECODE; end
+        FETCH: begin op<=canonical_opcode(bus_rdata_i); raw_op<=bus_rdata_i; pc<=pc+16'd1; state<=DECODE; end
+        IRQ_FETCH: begin op<=canonical_opcode(bus_rdata_i); raw_op<=bus_rdata_i; state<=DECODE; end
         DECODE: begin
-          // Injected XTHL is a model limitation, not an Intel silicon claim.
-          if (undefined_opcode(op) || (injected && op==8'he3)) begin fault_o<=1; state<=FAULT; end
-          else if (word_operand(op) || (op & 8'hc7)==8'h06 || (op & 8'hc7)==8'hc6 ||
+          if (word_operand(op) || (op & 8'hc7)==8'h06 || (op & 8'hc7)==8'hc6 ||
                    op==8'hd3 || op==8'hdb) state<=OP_LO;
           else if (op[7:6]==2'b01) begin
             if (op==8'h76) begin halted_o<=1; finish_instruction(); end
@@ -222,6 +234,7 @@ module intel_8080 (
               // Intel systems manual EI: recognize after the following instruction.
               ei_delay<=1;
             end
+            // Unreachable internal-consistency guard; no architectural exception.
             default: begin fault_o<=1; state<=FAULT; end
           endcase
         end
@@ -283,9 +296,10 @@ module intel_8080 (
         PUSH_HI: begin sp<=sp-16'd1; state<=PUSH_LO; end
         PUSH_LO: begin if (push_jump) pc<=jump_target; finish_instruction(); end
         X_RLO: begin saved_lo<=bus_rdata_i; state<=X_RHI; end
-        X_RHI: begin exchange_value<={bus_rdata_i,saved_lo}; state<=X_WLO; end
-        X_WLO: state<=X_WHI;
-        X_WHI: begin h<=exchange_value[15:8]; l<=exchange_value[7:0]; finish_instruction(); end
+        X_RHI: begin exchange_value<={bus_rdata_i,saved_lo}; state<=X_WHI; end
+        // Manual table 2-16..2-19 (XTHL): M4 writes H to SP+1, then M5 writes L to SP.
+        X_WHI: state<=X_WLO;
+        X_WLO: begin h<=exchange_value[15:8]; l<=exchange_value[7:0]; finish_instruction(); end
         IO_RD: begin a<=bus_rdata_i; finish_instruction(); end
         IO_WR: finish_instruction();
         default: ;
