@@ -35,7 +35,7 @@ This functional core instead provides a deterministic simulation convenience: `r
 
 Original protocol (manual, interrupt and T1I description): INTERRUPT is sampled at the end of an instruction cycle; the next cycle is T1I (instead of T1) and the external controller jams an instruction onto D0-D7 in the following states; the PC is not incremented for that fetch. A one-byte jam (usually RST) is the supported use. For multi-byte jammed instructions the controller must also supply the operand bytes in the following cycles (the PC stays un-advanced during the jammed fetch only).
 
-This functional core supports exactly the one-byte case: `interrupt_opcode` replaces the fetched byte, the PC is not incremented, and the pushed address is the interrupted PC (exact return address, directed and differential tests). It is level-sensitive per fetch: while `interrupt_i` is held, every fetch (including the next instruction boundary) is a jam, so the controller must release it after one accepted fetch; there is no request latch, so a pulse that is not present at a fetch cycle is lost (a hardware controller latches it). Unsupported here, documented rather than faked: multi-byte jams (operands then come from memory, tested only as a documented limit), wait states during the jam beyond `ready`, and T1I state outputs. These are addressed by the native top (`intel_8008_native`, issue #318 P1).
+This functional core supports exactly the one-byte case: `interrupt_opcode` replaces the fetched byte, the PC is not incremented, and the pushed address is the interrupted PC (exact return address, directed and differential tests). It is level-sensitive per fetch: while `interrupt_i` is held, every fetch (including the next instruction boundary) is a jam, so the controller must release it after one accepted fetch; there is no request latch, so a pulse that is not present at a fetch cycle is lost (a hardware controller latches it). Unsupported here, documented rather than faked: multi-byte jams (operands then come from memory, tested only as a documented limit), wait states during the jam beyond `ready`, and T1I state outputs. The native top (`intel_8008_native`, issue #318 P1) adds T1I, WAIT during the jam and STOPPED; it is audited by `tb/tb_int_audit.sv` (below).
 
 Evidence: `tb_ring` injects 6 depths (0, 3, 6, 7, 8, 9 nested calls) and random single-byte jams (about 2 percent of instructions plus wake from HLT) with the full eight-slot state compared; `tb_top` covers RST from HLT and return to the byte after HLT.
 
@@ -66,3 +66,34 @@ Migration from the functional interface: the memory/I-O strobes and `ready` hand
 SIM8-01 evaluation: the repository has `intel_3205` and `intel_3404`. `tb/tb_native_scelbal.sv` with `USE_SIM8=1` builds the address path from one 3205 (decodes S2S1S0: T1 and T1I enable the low-address latch, T2 the high-address latch) and four 3404 latches, as described in the manual's SIM8-01 section, and runs the same 200,000 SCELBAL instructions. Not covered: the SIM8-01 T3 anticipation flip-flop, switched data-bus pull-ups, I/O decoding, the READY single-step circuit, and the INP flag read at T4 into a 3404 (the native top does not drive D in T4/T5; the manual says the internal bus is visible there for testing).
 
 Physical-oracle open items: the clock/phase abstraction and WAIT/STOPPED entry timing vs silicon, D6/D7 cycle-code order, state split per cycle, T4/T5 bus contents, power-on STOPPED sequence timing, and multi-byte jam timing. None is checked against silicon or die/logic-analyzer captures; the pin test is oracle agreement with a model written from the manual.
+
+## Interrupt and reset audit of the native top (issue #318)
+
+`tb/tb_int_audit.sv` (`scripts/run_int_audit.sh`, 100 checks) plays the interrupt controller the way the SIM8-01 logic does (INTERRUPT dropped when T1I is seen) and checks, against the manual's T1I and STOPPED description:
+
+| Case | Expected (manual) | Checked |
+|---|---|---|
+| Reset | CPU STOPPED, no bus drive, no fetch until INTERRUPT | 40 clocks STOPPED, `d_oe=0`, PC 0 |
+| RST n jam from STOPPED, n = 0..7 | T1I fetch at the un-advanced PC, next fetch at n*8, exactly one jam read | all 8 vectors |
+| HLT then wake | NOP jam wakes into PC 0 (HLT); RST 3 jam at PC 1 then vector 18h | fetch log |
+| READY low during the T1I cycle | 5 WAIT states, one jam read, vector 28h | wait count, fetch log |
+| INTERRUPT raised while LAI executes | LAI and its immediate complete, T1I at PC 2, A = 11h at the vector | fetch log, A |
+| INTERRUPT held | every instruction boundary is T1I, no ordinary fetch while held, normal fetch after release | fetch log |
+| Reset while running | back to STOPPED, PC 0, bus released | state |
+
+Simulation reset versus physical guarantee: `rst_n` is a simulation and board convenience. Silicon has no reset pin; the power-on state of registers, flags, pointer and address ring is undefined and only the STOPPED-plus-jam start is a documented guarantee. Held INTERRUPT is level sensitive in this model (repeated T1I); a board must release it after T1I, as the SIM8-01 does.
+
+Unsupported multi-byte jam cases, stated explicitly: a jammed two- or three-byte instruction (for example a jammed `JMP` or `LAI`) fetches its operand bytes from memory at the un-advanced PC in both the core and the native top. The manual leaves operand supply to the external controller; no controller model supplies operands and no test relies on it.
+
+## Assumption ledger
+
+| ID | Assumption | Where | Status |
+|---|---|---|---|
+| A1 | INR/DCR M (octal 070/071) and octal 042/052/062/072 are full NOPs; SIMH updates flags for 070/071 | RTL `ASSUMPTION:` comment, opcode ledger, formal F1 | Provisional, no silicon evidence |
+| A2 | Value left in the popped ring register after RET is PC + 1 of the RET | ring model, `tb_ring` | Manual-derived, not silicon-checked |
+| A3 | Per-cycle state split (for example LMr as PCI 4 + PCW 3) | `spec/native_ledger.md` | Totals match the manual; split assumed |
+| A4 | Cycle code bit order `{D7,D6}` per the transcription's "D6 D7" column order | native top | Open |
+| A5 | One `clk` = one phase; each state is two `clk` periods with SYNC high in phase 0; INTERRUPT synchronous | native top | Abstraction, not electrical timing |
+| A6 | `rst_n` clears all state; silicon power-on state is undefined | core, native top | Simulation convenience only |
+| A7 | Held INTERRUPT re-jams at every boundary (no request latch in the CPU) | native top, `tb_int_audit` | Manual-consistent, not silicon-checked |
+| A8 | Multi-byte jam operands come from memory | core, native top | Unsupported case, documented |

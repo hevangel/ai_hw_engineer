@@ -61,3 +61,58 @@ Not done in the P0 slice: native pin-level top and T-state ledger (done in P1 be
 | Ledger | `scripts/gen_native.py` | 280 (opcode, outcome) rows; per-opcode totals asserted equal to the manual's state counts; `spec/native_ledger.md` |
 
 Limits: the core RTL gained four combinational sideband outputs (`cyc_type`, `exec_n`, `next_pci`, `next_halt`) for the wrapper. The formal proof and cover were not rerun for this slice (no assertion or state logic changed; they are re-run in the strengthening slice). Expected sequences come from a manual-derived model and a split of state counts per cycle that is an assumption (see spec), so agreement is oracle agreement, not silicon evidence. Not done: formal strengthening with mutation controls, `system/scelbi_8b` and `system/micral_n` regressions.
+
+## Issue #318 completion: gates, audit, systems (evidence)
+
+All gates run through the resumable driver `scripts/run_steps.sh` (Python core `scripts/run_steps.py`). Each step runs under `timeout 6600`, writes `build/logs/<step>.log`, and on success writes `build/state/<step>.done` (command, tool versions, timestamp, log path, hash of the step's inputs) and commits `report/evidence/<step>.md`. A failure or timeout writes `<step>.fail` and is not marked done. A killed driver leaves `<step>.running`; the next launch kills the orphaned process group and reruns that step. Commands: `run [--long]`, `status [--long]`, `reset [STEP]`, `only STEP...`, `list`. Resume after any kill with:
+
+```
+sh design/intel_mcs8/intel_8008/scripts/run_steps.sh
+```
+
+Kill test: the driver was killed with SIGKILL during `sim` (`timeout -s KILL 45`). `status` then showed `lint` done and `sim` pending, and the relaunch skipped `lint`, reran `sim` and continued. In this sandbox, background processes do not outlive one tool call (30 minutes at most), so every step was sized to fit in that window, which is stricter than the 2-hour limit.
+
+Tools (pip-installed by `scripts/setup_tools.sh`): Verilator 5.48.0 PyPI wheel (reports 5.49), Yosys 0.71 (yowasp) with SymbiYosys, yosys-abc 1.01 (pyosys wheel), Z3 5.4.1, Yices 2.6.5 (`yices-solver`, added because z3 did not finish native cover step 16 in 25 minutes while yices covers all seven points in 4 s), Python 3.11.15.
+
+| Step | Command (repo root) | Result | Time |
+|---|---|---|---|
+| lint | `sh design/intel_mcs8/intel_8008/scripts/run_lint.sh` | PASS, `-Wall`, core and native | 0 s |
+| sim | `.../scripts/run_sim.sh` | PASS: directed exact-PC; SCELBAL 200,000 instructions (396,409 reads, 63 writes, 475 inputs, 637 outputs) with opcode histogram `build/scelbal_opcount.txt`; ring differential 52 programs / 481,578 instructions; legacy witness fails (MISMATCH program 0 instruction 655); opcode ledger 256/256; native pin test 32 programs / 440,764 states; native SCELBAL 200,000 instructions / 3,178,975 clocks, plain and SIM8-01 path; 11 of 11 native mutants killed | 82 s |
+| int_audit | `.../scripts/run_int_audit.sh` | PASS, 100 checks | 6 s |
+| formal_core_g1g2 | `cd formal && sby -j 2 -f intel_8008.sby prove_g1 prove_g2` | PASS (PDR) | 23 s |
+| formal_core_g3 | `sby -j 16 -f intel_8008.sby g3c0h0 ... g3c3h3` | 16 of 16 PASS (PDR) | 856 s |
+| formal_core_alu_logic | `sby -j 8 -f intel_8008.sby alu8 a4s0..a4s6 a5s0 a6s0..a6s6` | 16 of 16 PASS (PDR) | 581 s |
+| formal_core_cover | `sby -f intel_8008.sby cover` | PASS, all covers | 46 s |
+| formal_core_bmc | `sby -f intel_8008.sby bmc` | PASS, depth 16, all properties incl. ALU | 76 s |
+| formal_native_prove | `sby -f intel_8008_native.sby prove` | PASS (PDR, core stub) | 0 s |
+| formal_native_cover | `sby -f intel_8008_native.sby cover` | PASS, 7 of 7 (yices) | 4 s |
+| formal_native_bmc | `sby -f intel_8008_native.sby bmc` | PASS, depth 30, real core | 30 s |
+| formal_mutants | `.../scripts/run_formal_mutants.sh` | 15 of 15 mutants FAIL as required (abc bmc3 counterexample in frames 2 to 4 for flag_suppress, ring_depth_ret, phase_sync_alter) | 9 s |
+| synth | `.../scripts/run_synth.sh` | PASS, `check -assert`, core and native | 4 s |
+| scelbi_8b | `SCELBI_TEST_PORT=18080 sh system/scelbi_8b/scripts/run_all.sh` | PASS: SCELBAL boot, scripted Shooting Stars to a win (130,272,576 instructions), LET=0/1, paper tape, `compare_oracle.py` 1,465,000 instructions and 199 console bytes identical, HTTP backend | 116 s |
+| micral_n | `MICRAL_TEST_PORT=18081 sh system/micral_n/scripts/run_all.sh` | PASS: MO5 I/O and memory programs, panel controls, MIC-01 monitor boot, HTTP backend | 1 s (cached build) |
+| formal_core_alu_pdr (LONG) | `run_steps.sh only formal_core_alu_pdr` | Not closed: 41 adder and XOR r partitions ran 25 minutes without a verdict | deferred |
+
+Port note: 8080 is held by the sandbox host, so the system backend tests now read `SCELBI_TEST_PORT` / `MICRAL_TEST_PORT` (default 8080, unchanged behavior elsewhere).
+
+Core instantiated by each system: `system/scelbi_8b/src/scelbi_8b.sv` and `system/micral_n/src/micral_n.sv` instantiate `intel_8008` (functional core with the address ring), not `intel_8008_native`. The new sideband outputs are left unconnected.
+
+Native timing trace (after; there is no before, the functional core has one-clock transactions). Program 0 of `tb_native` from reset, state then driven D byte:
+
+```
+STOP T1I=00 T2=00 T3 T4 T5 T1=00 T2=00 WAIT WAIT WAIT T3 T4 T5 T1=01 T2=00 T3 T4 T5
+T1=02 T2=00 WAIT T3 T4 T5 T1=03 T2=00 T3 T4 T5 T1=04 T2=00 WAIT WAIT WAIT T3 T1=ff T2=51 T3 T1=05
+```
+
+The before/after exact-PC trace and the old-RTL failing witness are in the P0 section above.
+
+### Done versus deferred
+
+Done: address ring and legacy witness; native pin-level top; interrupt/reset audit; core formal split into G1..G3 plus 16 ALU partitions (all PASS); native prove/cover/bmc; 15 formal and 11 simulation mutants killed; synthesis; SCELBAL 200k with histogram; SCELBI 8B and Micral N regressions; resumable driver.
+
+Deferred, with reasons:
+
+- Unbounded PDR for ADD, ADC, SUB, SBB, CP and XOR with a register source (41 partitions, step `formal_core_alu_pdr`): no verdict within a 25-minute window. Plain k-induction is not inductive for this group. Bounded evidence: `bmc` depth 16 and the 256-encoding ring differential. Run with `sh scripts/run_formal.sh long` or `run_steps.sh only formal_core_alu_pdr` on a machine with a 2-hour budget.
+- Board migration of SCELBI 8B and Micral N to `intel_8008_native`: it needs new address latches, a 3205 decode and T3 data multiplexing in each board, plus new expected timing. The systems stay on the functional core, so their firmware runs do not test pin timing. Timing-sensitive firmware is covered only by native SCELBAL (READY held high) and the WAIT and jam cases in `tb_native` and `tb_int_audit`.
+- Physical oracle or hardware captures (`scripts/run_all.sh hardware` exits 2): no logic-analyzer or silicon traces are available. All agreement above is model agreement.
+- Unresolved assumptions A1..A8 in the spec assumption ledger, including INR/DCR M (octal 070/071), which stays provisional.

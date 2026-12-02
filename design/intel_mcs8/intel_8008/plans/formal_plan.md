@@ -49,6 +49,23 @@ JMP/CAL fetch; instruction injection from HLT; and RST under interrupt.
 
 All properties live in `` `ifdef FORMAL `` inside `intel_8008.sv` and run via
 `scripts/run_formal.sh` (SymbiYosys, `abc pdr` for prove, `smtbmc z3` for
-cover, depth 20/12). The shadow registers latch at the opcode-accept cycle so
+cover, depth 20/12; see "Proof partitioning" below for the task split). The shadow registers latch at the opcode-accept cycle so
 every retire-pulse assertion compares the committed state against accept-time
 expectations.
+
+## Proof partitioning and pin-level properties (issue #318)
+
+The undivided `prove` task did not finish in 28 minutes on the strengthened property set, so `formal/intel_8008.sby` splits it into an ordered assume-guarantee chain (macros `F_G1`..`F_G3` in `intel_8008.sv`). Task n asserts group n, assumes only groups proven by earlier tasks and drops later groups, so the chain is not circular:
+
+| Task(s) | Group | Assumes | Result |
+|---|---|---|---|
+| `prove_g1` | G1: strobe exclusion, address/port per state, write-port bound, READY freeze | none | PASS (PDR) |
+| `prove_g2` | G2: address ring invariant (only the departing and arriving registers change, pointer moves by at most one), 14-bit PC increment and 3FFFh wrap | G1 | PASS (PDR) |
+| `g3c<k>h<h>` (16) | G3: retirement contract and INR/DCR M NOP, partitioned by opcode class k and op[7:6] h | G1, G2 | 16 of 16 PASS (PDR) |
+| `alu8`, `a4s*`, `a5s0`, `a6s*` | Register ALU result and flags for AND, OR (each source), XOR A, and INR/DCR r | G1..G3 | 16 of 16 PASS (PDR) |
+| `a0..a3s*`, `a7s*`, `a5s1..a5s6` (41) | Register ALU result and flags for ADD, ADC, SUB, SBB, CP, XOR r | G1..G3 | LONG: not closed in a 25-minute window; covered by `bmc` (depth 16) and the 256-encoding simulation differential |
+| `bmc` | every core property, including the full ALU group | none | PASS (abc bmc3, depth 16) |
+
+Native top (`formal/intel_8008_native.sby`, `-D FORMAL_NATIVE`): two-clock states with SYNC in phase 0, CPU drives D0-D7 only in T1/T1I/T2 and the PCW T3 (no simultaneous drivers), T2 cycle code, T1I only for fetches, exactly one core commit per machine cycle (no lost or duplicate transfer), WAIT holds the state machine and the architectural state, STOPPED left only by INTERRUPT into T1I, interrupt honoured at the next instruction boundary, bounded liveness (a commit within 12 clocks with READY high). `prove` uses a free core stub (`intel_8008_stub.sv`), `bmc` (depth 30) and `cover` (depth 40, yices) the real core. All seven covers are reached, including a WAIT run, a PCW T3, T5, T1I from STOPPED and from running, and HLT into STOPPED.
+
+Negative controls (`scripts/run_formal_mutants.sh`): 15 RTL mutants (ring depth, ring push lost, pointer skip, CAL return address, PC skip, flag suppress, carry suppress, READY ignored, SYNC phase altered, commit twice per cycle, WAIT ignored, T3 bus contention, interrupt mid-instruction, deaf STOPPED, interrupt dropped). Each must produce an abc bmc3 counterexample; 15 of 15 do.
