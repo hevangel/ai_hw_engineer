@@ -12,7 +12,8 @@ sc=$1; out=$2
 FD_DIR=${FD_DIR:-/opt/sw/freedos}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-for z in kernel freecom himemx jemm cwsdpmi nasm debug mem lua; do
+for z in kernel freecom himemx jemm cwsdpmi nasm debug mem lua gzip bz2 zip unzip; do
+  [ -f "$FD_DIR/pkg/$z.zip" ] || continue
   mkdir -p "$tmp/$z"; unzip -q -o "$FD_DIR/pkg/$z.zip" -d "$tmp/$z"
 done
 cp "$FD_DIR/144m/x86BOOT.img" "$out"
@@ -91,6 +92,20 @@ case $sc in
     nasm -f bin -o "$tmp/fpucov.com" "$here/../tools/fpucov.asm"
     mcopy -i "$out" "$tmp/fpucov.com" ::/FPUCOV.COM
     printf 'PMCOV\r\nFPUCOV\r\n' >> "$bat" ;;
+  arc)
+    # Compression round trips over a 40 KB text (this script's assembly
+    # sources): GZIP (16-bit real mode), ZIP (PMODE/W extender, before any
+    # DPMI host is resident), then under a resident CWSDPMI the DJGPP
+    # programs GZIP386, BZIP2 and UNZIP.
+    cat "$here"/../tools/pmcov.asm "$here"/../tools/fpucov.asm "$here"/../tools/pmpaths.asm > "$tmp/t.txt"
+    mcopy -i "$out" "$tmp/t.txt" ::/T.TXT
+    mcopy -i "$out" "$tmp/gzip/BIN/GZIP.EXE" ::/GZIP.EXE
+    mcopy -i "$out" "$tmp/gzip/BIN/GZIP386.EXE" ::/GZIP386.EXE
+    mcopy -i "$out" "$tmp/bz2/BIN/BZIP2.EXE" ::/BZIP2.EXE
+    mcopy -i "$out" "$tmp/zip/BIN/ZIP.EXE" ::/ZIP.EXE
+    mcopy -i "$out" "$tmp/unzip/BIN/UNZIP.EXE" ::/UNZIP.EXE
+    mcopy -i "$out" "$tmp/cwsdpmi/BIN/CWSDPMI.EXE" ::/CWSDPMI.EXE
+    printf 'GZIP -9 -c T.TXT > T1.GZ\r\nGZIP -d -c T1.GZ > T1.TXT\r\nZIP -9 T.ZIP T.TXT\r\nCWSDPMI -p -s-\r\nGZIP386 -9 -c T.TXT > T2.GZ\r\nBZIP2 -c T.TXT > T.BZ\r\nBZIP2 -d -c T.BZ > T3.TXT\r\nUNZIP -p T.ZIP > T4.TXT\r\nDIR\r\n' >> "$bat" ;;
   mf)
     # Exception 16: MFTEST.COM, traced on Bochs at CPU level 4 (CR0.NE = 1)
     # and run on the 386 with ERROR# wired to the 80387.

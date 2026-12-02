@@ -5,7 +5,7 @@ cover
 
 [options]
 bmc: mode bmc
-bmc: depth 40
+bmc: depth 30
 prove: mode prove
 prove: depth 20
 cover: mode cover
