@@ -34,17 +34,24 @@ STEPS = [
     ("formal_native_prove", "cd %s/formal && sby -f intel_8008_native.sby prove" % REL, "SymbiYosys native prove (free core stub)"),
     ("formal_native_cover", "cd %s/formal && sby -f intel_8008_native.sby cover" % REL, "SymbiYosys native cover"),
     ("formal_native_bmc", "cd %s/formal && sby -f intel_8008_native.sby bmc" % REL, "SymbiYosys native bmc"),
-    ("formal_core_alu_pdr", "cd %s/formal && sby -j 8 -f intel_8008.sby a5s1 a5s2 a5s3 a5s4 a5s5 a5s6 a0s0 a0s1 a0s2 a0s3 a0s4 a0s5 a0s6 a1s0 a1s1 a1s2 a1s3 a1s4 a1s5 a1s6 a2s0 a2s1 a2s2 a2s3 a2s4 a2s5 a2s6 a3s0 a3s1 a3s2 a3s3 a3s4 a3s5 a3s6 a7s0 a7s1 a7s2 a7s3 a7s4 a7s5 a7s6" % REL,
-     "LONG: core PDR ALU result/flags for ADD, ADC, SUB, SBB, CP, XOR r (41 partitions)"),
     ("formal_mutants", S + "run_formal_mutants.sh", "formal negative controls; every mutant must FAIL"),
     ("synth", S + "run_synth.sh", "yosys synth + check -assert, core and native"),
     ("scelbi_8b", "SCELBI_TEST_PORT=${SCELBI_TEST_PORT:-18080} sh %s/scripts/run_all.sh" % SB, "SCELBI 8B system regression (functional core)"),
     ("micral_n", "MICRAL_TEST_PORT=${MICRAL_TEST_PORT:-18081} sh %s/scripts/run_all.sh" % MI, "Micral N system regression (functional core)"),
 ]
+# The 41 unbounded ALU partitions are split into one step per opcode group so a
+# kill or timeout loses at most one group (about 7 partitions); finished groups
+# keep their done markers and a relaunch continues with the rest.
+ALU_GROUPS = [("a0", "ADD", range(7)), ("a1", "ADC", range(7)), ("a2", "SUB", range(7)),
+              ("a3", "SBB", range(7)), ("a5", "XOR r", range(1, 7)), ("a7", "CP", range(7))]
+for _g, _op, _rs in ALU_GROUPS:
+    STEPS.insert([x[0] for x in STEPS].index("formal_mutants"),
+                 ("formal_alu_" + _g, "cd %s/formal && sby -j 7 -f intel_8008.sby %s" % (REL, " ".join("%ss%d" % (_g, r) for r in _rs)),
+                  "LONG: core PDR ALU result/flags for %s r (%d partitions)" % (_op, len(_rs))))
 NAMES = [s[0] for s in STEPS]
 # Long steps need more than one 30-minute sandbox session; they run with
 # `run --long` or `only STEP` and are reported separately by `status`.
-LONG = {"formal_core_alu_pdr"}
+LONG = {"formal_alu_" + g[0] for g in ALU_GROUPS}
 
 
 def sh(cmd, **kw):
@@ -73,7 +80,7 @@ def src_hash(step=None):
 
 def versions():
     out = {}
-    for n, c in [("verilator", "verilator --version"), ("yosys", "yosys -V"), ("sby", "sby --help | head -1"),
+    for n, c in [("verilator", "verilator --version"), ("yosys", "yosys -V"), ("sby", "echo sby has no --version; $(command -v sby) sha256 $(sha256sum $(command -v sby) | cut -c1-12)"),
                  ("z3", "z3 --version"), ("yices", "yices-smt2 --version"), ("python", "python3 --version")]:
         r = sh(c)
         out[n] = (r.stdout or r.stderr).strip().split("\n")[0]
@@ -94,12 +101,23 @@ def state(step):
     return "pending"
 
 
+def proc_start(pid):
+    """Process start time (clock ticks since boot) from /proc, or None."""
+    try:
+        return open("/proc/%d/stat" % pid).read().rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
 def reap_orphan(step):
     m = marker(step, "running")
     if os.path.exists(m):
         try:
-            pg = json.load(open(m))["pgid"]
-            os.killpg(pg, signal.SIGKILL)  # orphan of a killed driver
+            j = json.load(open(m))
+            # kill only if the recorded leader pid is still the same process
+            # (same start time); a reused pid or pgid is left alone
+            if proc_start(j["pid"]) == j.get("pstart") and j.get("pstart") is not None:
+                os.killpg(j["pgid"], signal.SIGKILL)  # orphan of a killed driver
         except (ProcessLookupError, PermissionError, ValueError, KeyError):
             pass
         os.remove(m)
@@ -113,17 +131,23 @@ def run_step(step, cmd, desc):
             os.remove(marker(step, k))
     log = os.path.join(LOG, step + ".log")
     t0 = time.time()
-    full = "set -e; timeout %d sh -c %s" % (TIMEOUT, json.dumps("set -e; " + cmd))
+    full = "set -e; " + cmd
     print("[%s] start: %s" % (step, cmd), flush=True)
     with open(log, "w") as lf:
         p = subprocess.Popen(full, shell=True, cwd=REPO, stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
-        json.dump({"pid": p.pid, "pgid": os.getpgid(p.pid), "start": t0}, open(marker(step, "running"), "w"))
+        json.dump({"pid": p.pid, "pgid": os.getpgid(p.pid), "pstart": proc_start(p.pid), "start": t0}, open(marker(step, "running"), "w"))
         def term(sig, frm):
             try: os.killpg(os.getpgid(p.pid), signal.SIGKILL)
             except ProcessLookupError: pass
             sys.exit(143)
         signal.signal(signal.SIGTERM, term); signal.signal(signal.SIGINT, term)
-        rc = p.wait()
+        try:
+            rc = p.wait(timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:
+            try: os.killpg(os.getpgid(p.pid), signal.SIGKILL)  # whole sby/yosys tree
+            except ProcessLookupError: pass
+            p.wait()
+            rc = 124
     os.remove(marker(step, "running"))
     dt = int(time.time() - t0)
     tail = open(log, errors="replace").read().splitlines()[-12:]
@@ -141,7 +165,7 @@ def run_step(step, cmd, desc):
     with open(ev, "w") as f:
         f.write("# Step `%s`\n\n%s\n\n- Command (from repo root): `%s`\n- Result: PASS, %d s\n- Timestamp: %s\n- Source hash: %s\n- Log (not committed): `%s`\n- Tools: %s\n\nLast log lines:\n\n```\n%s\n```\n"
                 % (step, desc, cmd, dt, rec["when"], rec["src_hash"], rec["log"],
-                   "; ".join("%s=%s" % kv for kv in ver.items()), "\n".join(tail)))
+                   "; ".join("%s=%s" % kv for kv in ver.items()), "\n".join(tail).encode("ascii", "replace").decode()))
     r = sh("git -C %s add %s && git -C %s commit -q -m %s -- %s" % (
         REPO, os.path.relpath(ev, REPO), REPO, json.dumps("design/intel_8008: step %s passed (%s)" % (step, desc[:60])),
         os.path.relpath(ev, REPO)))

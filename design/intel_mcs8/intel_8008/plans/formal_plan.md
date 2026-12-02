@@ -62,6 +62,7 @@ The undivided `prove` task did not finish in 28 minutes on the strengthened prop
 | `prove_g1` | G1: strobe exclusion, address/port per state, write-port bound, READY freeze | none | PASS (PDR) |
 | `prove_g2` | G2: address ring invariant (only the departing and arriving registers change, pointer moves by at most one), 14-bit PC increment and 3FFFh wrap | G1 | PASS (PDR) |
 | `g3c<k>h<h>` (16) | G3: retirement contract and INR/DCR M NOP, partitioned by opcode class k and op[7:6] h | G1, G2 | 16 of 16 PASS (PDR) |
+| `prove` (note) | Defines `FORMAL_SKIP_ALU`: no ALU result/flags checks, so a PASS is not a full proof | G1..G3 | PASS |
 | `alu8`, `a4s*`, `a5s0`, `a6s*` | Register ALU result and flags for AND, OR (each source), XOR A, and INR/DCR r | G1..G3 | 16 of 16 PASS (PDR) |
 | `a0..a3s*`, `a7s*`, `a5s1..a5s6` (41) | Register ALU result and flags for ADD, ADC, SUB, SBB, CP, XOR r | G1..G3 | LONG: not closed in a 25-minute window; covered by `bmc` (depth 16) and the 256-encoding simulation differential |
 | `bmc` | every core property, including the full ALU group | none | PASS (abc bmc3, depth 16) |

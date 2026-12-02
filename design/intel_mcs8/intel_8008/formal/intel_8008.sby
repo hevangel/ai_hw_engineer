@@ -89,6 +89,9 @@ cover
 bmc
 
 [options]
+# NOTE: task "prove" defines FORMAL_SKIP_ALU: it does NOT check ALU
+# result/flags. A prove PASS is not a full proof; ALU is proven by prove_alu or
+# the per-partition tasks a<op>s<src> (steps formal_core_alu_logic, formal_alu_*).
 prove: mode prove
 prove: depth 20
 pg: mode prove

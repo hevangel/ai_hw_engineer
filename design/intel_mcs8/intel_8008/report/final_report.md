@@ -8,7 +8,7 @@ Environment: `ai-hw-engineer:latest`, Verilator 5.052, Yosys, SymbiYosys.
 | Directed exact-PC regression | Pass: ALU (register, immediate, memory), memory, conditional jumps/calls/returns in both senses, call/return, I/O, HLT entry/wake/re-halt, interrupt RST, undefined INR/DCR M NOP |
 | Authentic SCELBAL versus independent SIMH-derived oracle | Pass: 200,000 retired instructions; 396,409 reads, 63 writes, 475 inputs, 637 outputs; full register/flag/PC/stack and final memory agreement |
 | Opcode-family coverage | 15/19 families from authentic SCELBAL; union with directed tests 19/19 (see [coverage report](coverage_report.md)) |
-| SymbiYosys PDR safety proof | Pass: retirement contract per opcode class, RET-alias/conditional-return stack behavior, RST push, CAL push, bus strobe/address correctness, ready freeze, undefined INR/DCR M no-effect ([formal plan](../plans/formal_plan.md)) |
+| SymbiYosys PDR safety proof (partitioned, ring core; earlier timings in this report predate the ring) | Pass for: retirement contract per opcode class (all classes except the ALU result/flags of ADD, ADC, SUB, SBB, CP and XOR r, which are bounded only: BMC depth 16 plus the 256-encoding differential, unbounded PDR deferred to the long `formal_alu_*` steps), RET-alias/conditional-return stack behavior, RST push, CAL push, bus strobe/address correctness, ready freeze, undefined INR/DCR M no-effect ([formal plan](../plans/formal_plan.md)) |
 | SymbiYosys cover | Pass: all cover points reached, including RTc/RFc fetch, injection from HLT, RST under interrupt |
 | Yosys generic synthesis and structural check | Pass, zero problems |
 
@@ -35,7 +35,7 @@ Tool versions for these runs (pip-installed, see `scripts/setup_tools.sh`): Veri
 | Directed, SCELBAL 200k | `sh scripts/run_sim.sh` | Pass, 200,000 instructions, ring model agrees with the SIMH-derived trace (call depth 5) |
 | Ring differential | same script, `tb_ring` | Pass: 52 programs, 481,578 instructions, PC, pointer, A..L, flags, all 8 address registers, output latch, HALT, final memory, 256/256 encodings, both outcomes of every conditional |
 | Old-RTL witness | same script, `tb/legacy` | Fails as required (first mismatch at a deep call sequence in program 0) |
-| Formal prove | `sby -f intel_8008.sby prove` | PASS (abc pdr, about 17 min) |
+| Formal prove (pre-ring, full property set) | `sby -f intel_8008.sby prove` | PASS (abc pdr, about 17 min). Note: in the current .sby the `prove` task defines `FORMAL_SKIP_ALU`, so it omits the ALU result/flags checks |
 | Formal cover | `sby -f intel_8008.sby cover` | PASS |
 | Synthesis | `sh scripts/run_synth.sh` | Pass |
 
@@ -91,7 +91,7 @@ Tools (pip-installed by `scripts/setup_tools.sh`): Verilator 5.48.0 PyPI wheel (
 | synth | `.../scripts/run_synth.sh` | PASS, `check -assert`, core and native | 4 s |
 | scelbi_8b | `SCELBI_TEST_PORT=18080 sh system/scelbi_8b/scripts/run_all.sh` | PASS: SCELBAL boot, scripted Shooting Stars to a win (130,272,576 instructions), LET=0/1, paper tape, `compare_oracle.py` 1,465,000 instructions and 199 console bytes identical, HTTP backend | 116 s |
 | micral_n | `MICRAL_TEST_PORT=18081 sh system/micral_n/scripts/run_all.sh` | PASS: MO5 I/O and memory programs, panel controls, MIC-01 monitor boot, HTTP backend | 1 s (cached build) |
-| formal_core_alu_pdr (LONG) | `run_steps.sh only formal_core_alu_pdr` | Not closed: 41 adder and XOR r partitions ran 25 minutes without a verdict | deferred |
+| formal_alu_* (LONG) | `run_steps.sh run --long` | Not closed: 41 adder and XOR r partitions ran 25 minutes without a verdict | deferred |
 
 Port note: 8080 is held by the sandbox host, so the system backend tests now read `SCELBI_TEST_PORT` / `MICRAL_TEST_PORT` (default 8080, unchanged behavior elsewhere).
 
@@ -112,7 +112,7 @@ Done: address ring and legacy witness; native pin-level top; interrupt/reset aud
 
 Deferred, with reasons:
 
-- Unbounded PDR for ADD, ADC, SUB, SBB, CP and XOR with a register source (41 partitions, step `formal_core_alu_pdr`): no verdict within a 25-minute window. Plain k-induction is not inductive for this group. Bounded evidence: `bmc` depth 16 and the 256-encoding ring differential. Run with `sh scripts/run_formal.sh long` or `run_steps.sh only formal_core_alu_pdr` on a machine with a 2-hour budget.
+- Unbounded PDR for ADD, ADC, SUB, SBB, CP and XOR with a register source (41 partitions, steps `formal_alu_a0`, `a1`, `a2`, `a3`, `a5`, `a7` (one per opcode, each resumable on its own)): no verdict within a 25-minute window. Plain k-induction is not inductive for this group. Bounded evidence: `bmc` depth 16 and the 256-encoding ring differential. Run with `sh scripts/run_formal.sh long` or `run_steps.sh only formal_alu_*` on a machine with a 2-hour budget.
 - Board migration of SCELBI 8B and Micral N to `intel_8008_native`: it needs new address latches, a 3205 decode and T3 data multiplexing in each board, plus new expected timing. The systems stay on the functional core, so their firmware runs do not test pin timing. Timing-sensitive firmware is covered only by native SCELBAL (READY held high) and the WAIT and jam cases in `tb_native` and `tb_int_audit`.
 - Physical oracle or hardware captures (`scripts/run_all.sh hardware` exits 2): no logic-analyzer or silicon traces are available. All agreement above is model agreement.
 - Unresolved assumptions A1..A8 in the spec assumption ledger, including INR/DCR M (octal 070/071), which stays provisional.

@@ -8,6 +8,7 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 if [ "${1:-}" = long ]; then
+  # Prefer scripts/run_steps.sh run --long: one resumable step per opcode.
   (cd "$ROOT/formal" && sby -j 8 -f intel_8008.sby a5s1 a5s2 a5s3 a5s4 a5s5 a5s6 \
     $(for o in 0 1 2 3 7; do for r in 0 1 2 3 4 5 6; do printf "a%ss%s " $o $r; done; done))
   exit 0
