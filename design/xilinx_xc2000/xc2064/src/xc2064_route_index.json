@@ -1300,7 +1300,8 @@
 "IOCLK.T": 188,
 "IOCLK.R": 189,
 "IOCLK.B": 190,
-"IOCLK.L": 191
+"IOCLK.L": 191,
+"OSC": 192
 },
 "source": "prjfreeman xc2064db graph (ISC), Shirriff xc2064 @ 4d35c218"
 }

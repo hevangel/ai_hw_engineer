@@ -44,10 +44,28 @@ module xc2064
   logic [xc2064_pkg::NUM_SINKS*8-1:0] sink_label;
   /* verilator lint_on UNUSEDSIGNAL */
 
+  // Crystal oscillator (1986 Design Handbook p. 1-17, Fig. 10): an inverting amplifier from
+  // XTL2 (P43) to XTL1 (P46), associated with the ACLK buffer. Selected by ACLK multiplexer code
+  // 63, it runs as soon as that code is loaded ("active before configuration is complete") and
+  // drives XTL1 in place of the IOB; its connection to ACLK waits for the end of configuration.
+  // ASSUMPTION A17: ACLK carries the amplifier output (the XTL1 level).
+  localparam int P_XTL2 = 43, P_XTL1 = 46;
+  logic [68:1] blk_out, blk_oe;
+  logic        osc_sel, osc;
+  assign osc = operating ? ~pad_in[P_XTL2] : 1'b1;
+  always_comb begin
+    pad_out = blk_out;
+    pad_oe  = blk_oe;
+    if (osc_sel) begin
+      pad_out[P_XTL1] = ~pad_in[P_XTL2];
+      pad_oe[P_XTL1]  = 1'b1;
+    end
+  end
+
   xc2064_blocks #(
     .POR_CYCLES(POR_CYCLES), .MASTER_POR_MULT(MASTER_POR_MULT), .MASTER_CCLK_DIV(MASTER_CCLK_DIV)
   ) u_blocks (
-    .clk, .por_n, .route_settled, .pad_in, .pad_out, .pad_oe, .pad_pullup,
+    .clk, .por_n, .route_settled, .pad_in, .pad_out(blk_out), .pad_oe(blk_oe), .pad_pullup,
     .clb_a, .clb_b, .clb_c, .clb_d, .clb_k, .clb_x, .clb_y, .clb_q,
     .iob_o, .iob_ts, .iob_i, .io_clk,
     .operating, .cfg_clearing(clearing), .cfg_mode, .cfg_mem_full, .cfg_length, .cfg_count,
@@ -57,7 +75,7 @@ module xc2064
   xc2064_route u_route (
     .clk, .rst(clearing), .cfg, .clb_x, .clb_y, .iob_i,
     .clb_a, .clb_b, .clb_c, .clb_d, .clb_k, .iob_o, .iob_ts, .io_clk, .gclk, .aclk,
-    .settled(route_settled), .sink_label
+    .osc, .osc_sel, .settled(route_settled), .sink_label
   );
 
 endmodule

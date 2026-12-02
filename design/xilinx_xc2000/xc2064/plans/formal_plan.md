@@ -9,6 +9,7 @@ in `formal/xc2064_props.sv` bind free stimulus. Solver: Z3 5.4.1 (`smtbmc z3`).
 | `clb_store` | prove, multiclock | F and G cut: RESET dominance, SET, transparent latch, latch hold, flip-flop capture on a rising effective clock and hold otherwise, disabled clock constant |
 | `clb_cover` | cover | flip-flop capture, latch pass, set, reset, G-derived clock |
 | `cfg_prove` | prove (k-induction), base case from power-on reset | I/O never active before logic; DONE released only when operating; operating implies memory full and start-up complete; start-up stage consistent with logic/I-O enables; frame, length and code counters in range; DOUT High while loading own frames; each configuration clock advances the length counter |
+| `cfg_prove` (readback) | prove | readback only while operating; RDATA driven only during a readback; frame bit pointer in range |
 | `cfg_cover` | cover, from the post-clear wait state | preamble found, header passed to DOUT, RESET abort, length loaded, first frame start bit accepted |
 
 Cut points: the device has a genuine combinational loop Q -> F -> storage -> Q, which the

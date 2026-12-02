@@ -16,7 +16,7 @@ fetch() {  # fetch <url> <file>
         curl -fsSL "$1" -o "$REFS/$2"
     fi
 }
-for f in html/XC2064-def.txt obsolete/test/TEST1.RBT obsolete/test/TEST1.LCA; do
+for f in html/XC2064-def.txt html/iob.js obsolete/test/TEST1.RBT obsolete/test/TEST1.LCA; do
     fetch "$SHIRRIFF/$f" "$(basename "$f")"
 done
 fetch "$OPENXC/hardware/bitstreams/AND_OR.BIT" AND_OR.BIT
@@ -26,6 +26,7 @@ done
 cd "$REFS"
 sha256sum -c --quiet <<SUMS
 5c9d46660ada8476dfead4f40ec7c14cc36dc54e32bd65e84d90b2c7c8042933  XC2064-def.txt
+5dcd740c124e09ea551f8aa81f3ad316d3d4dda717b0001a6af2f78f20bcb4f8  iob.js
 2dcfe07eebb2bd8c82ba5b68a811045b6f495e10990336f8699ef6daa8a8d250  TEST1.RBT
 02ecdde55250e3ccdf08bca1f47653c53ae8a0260bf6c1ea296779d53eee274d  TEST1.LCA
 79512f30a021891ff481c6fd335771ab51b323ffd440432e8e91f8d9aaaf288b  AND_OR.BIT

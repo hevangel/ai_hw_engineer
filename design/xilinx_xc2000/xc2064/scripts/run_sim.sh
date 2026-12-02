@@ -76,6 +76,14 @@ if [ "${1:-}" != quick ]; then
     check reprog_mem check-mem "$WORK/reprog.dump" "$WORK/rand2.frames"
     run badstream +TEST=badstream +MODE=0 +BITS="$WORK/bad.bits"
 
+    echo "=== readback (TEST1 with each readback option, two requests) ==="
+    mkdir -p "$WORK/rb"
+    for m in command once never; do
+        $ORACLE set-readback "$REFS/XC2064-def.txt" "$m" "$WORK/test1.frames" "$WORK/rb/$m.bits" "$WORK/rb/$m.frames"
+        run "readback_$m" +TEST=readback +MODE=0 +BITS="$WORK/rb/$m.bits" +OUT="$WORK/rb/$m.out" +RBCOUNT=2
+        check "readback_${m}_check" check-readback "$WORK/rb/$m.frames" "$WORK/rb/$m.out" "$m"
+    done
+
     echo "=== CLB/IOB behavior: random configurations vs reference model ==="
     for seed in 1 2 3 4; do
         mkdir -p "$WORK/vec$seed"
@@ -129,6 +137,58 @@ if [ "${1:-}" != quick ]; then
                 FAIL=$((FAIL + 1)); echo "  [pin_${d}_$seed] FAILED"; cat "$D/$d.chk"
             fi
         done
+    done
+
+    echo "=== full chip: crystal oscillator (ACLK code 63, XTL1/XTL2 loop) ==="
+    D="$WORK/designs1"
+    $DESIGNS osc "$DESIGN_DIR/src/xc2064_graph.json" "$REFS/XC2064-def.txt" 1 "$D" > "$D/osc.gen"
+    for half in 130 200 331; do
+        run "osc_$half" +TEST=osc +MODE=0 +BITS="$D/osc.bits" +OUT="$D/osc_$half.out" +XTALNS=$half
+        if $DESIGNS check-osc "$D/osc.txt" "$D/osc_$half.out" > "$D/osc_$half.chk" 2>&1; then
+            PASS=$((PASS + 1)); sed "s/^/  [osc_$half] /" "$D/osc_$half.chk"
+        else
+            FAIL=$((FAIL + 1)); echo "  [osc_$half] FAILED"; cat "$D/osc_$half.chk"
+        fi
+    done
+
+    echo "=== interconnect delay model: fit to XACT TEST1 net delays ==="
+    TIMING="python3 $SCRIPT_DIR/xc2064_timing.py"
+    if $TIMING fit "$DESIGN_DIR/src/xc2064_graph.json" "$WORK/test1.frames" "$REFS/TEST1.LCA" "$REFS/iob.js" \
+            "$WORK/delay_params.json" > "$WORK/delay_fit.log" 2>&1 &&
+       python3 - "$WORK/delay_params.json" "$DESIGN_DIR/src/xc2064_delay_params.json" <<'PY'
+import json, sys
+a, b = (json.load(open(f)) for f in sys.argv[1:3])
+ok = all(abs(a['params'][k] - b['params'][k]) <= 1e-6 * max(1.0, abs(b['params'][k])) for k in b['params'])
+sys.exit(0 if ok and a['fit_rms_ns'] < 2.0 and a['cv_rms_ns'] < 4.0 else 1)
+PY
+    then
+        PASS=$((PASS + 1)); grep -E '^fit:|^cross' "$WORK/delay_fit.log" | sed 's/^/  [delay_fit] /'
+    else
+        FAIL=$((FAIL + 1)); echo "  [delay_fit] FAILED (parameters differ from src/xc2064_delay_params.json or error bounds exceeded)"
+        tail -15 "$WORK/delay_fit.log"
+    fi
+
+    echo "=== timing simulation (XC2064_TIMING): path delays vs the delay model ==="
+    # shellcheck disable=SC2086
+    $VERILATOR --binary --timing --timescale-override 1ns/1ps -j 0 -Wno-fatal -Wno-UNOPTFLAT -Wno-WIDTHCONCAT -O2 \
+        -DXC2064_FULL_CHIP -DXC2064_TIMING --top-module tb_top -Mdir "$WORK/obj_timing" -o tb_timing $SRCS \
+        "$DESIGN_DIR/src/xc2064_route.sv" "$DESIGN_DIR/src/xc2064.sv" > "$WORK/build_timing.log" 2>&1 || {
+        cat "$WORK/build_timing.log"; exit 1; }
+    SIM="$WORK/obj_timing/tb_timing"
+    for seed in 1 2 3; do
+        D="$WORK/designs$seed"
+        $DESIGNS paths "$DESIGN_DIR/src/xc2064_graph.json" "$REFS/XC2064-def.txt" "$seed" "$D" > "$D/paths.gen"
+        $TIMING report "$DESIGN_DIR/src/xc2064_graph.json" "$D/paths.frames" "$DESIGN_DIR/src/xc2064_delay_params.json" \
+            "$INDEX" "$D/paths.dly" > "$D/paths.report"
+        run "timing_paths_$seed" +TEST=pintime +MODE=0 +BITS="$D/paths.bits" +STIM="$D/paths.stim" \
+            +OUT="$D/paths.out" +DLY="$D/paths.dly"
+        cut -d' ' -f1 "$D/paths.out" > "$D/paths.lv"
+        if $TIMING check-paths "$D/paths.dly" "$INDEX" "$D/paths.txt" "$D/paths.stim" "$D/paths.out" > "$D/paths.chk" 2>&1 &&
+           $DESIGNS check "$D/paths.expect" "$D/paths.lv" >> "$D/paths.chk" 2>&1; then
+            PASS=$((PASS + 1)); sed "s/^/  [timing_paths_$seed] /" "$D/paths.chk"
+        else
+            FAIL=$((FAIL + 1)); echo "  [timing_paths_$seed] FAILED"; cat "$D/paths.chk"
+        fi
     done
 fi
 

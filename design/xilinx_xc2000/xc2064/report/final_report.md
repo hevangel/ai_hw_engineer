@@ -1,8 +1,10 @@
-# Verification report: Xilinx XC2064 (milestones 1 and 2)
+# Verification report: Xilinx XC2064 (milestones 1-3)
 
 Issue: [hevangel/ai_hw_engineer#343](https://github.com/hevangel/ai_hw_engineer/issues/343).
 Scope: configuration controller and memory, CLBs, IOBs, PLCC-68 pins (milestone 1) and the
-programmable interconnect, giving the complete chip `xc2064` (milestone 2, spec section 9).
+programmable interconnect, giving the complete chip `xc2064` (milestone 2, spec section 9);
+readback, the crystal oscillator and an interconnect delay model with timing simulation
+(milestone 3, spec sections 4.4, 4.5 and 10).
 
 ## 1. Environment
 
@@ -40,7 +42,7 @@ fails if `src/xc2064_cfg_map.sv` differs from a fresh `gen_cfg_map.py` run.
 the CLB's genuine Q -> F -> latch loop; the generated map waives `UNUSEDSIGNAL` for the
 interconnect bits it does not decode.
 
-### Simulation: 94 checks passed, 0 failed
+### Simulation: 113 checks passed, 0 failed
 
 Block-level scenarios (`xc2064_blocks`, block pins driven by the testbench):
 
@@ -64,6 +66,15 @@ Full-chip scenarios (`xc2064`, interconnect configured from the bitstream):
 | T11 nine XACT bitstreams (AND_OR, BIG, BIG2, COUNTER, LUT2, LUT3, LUT4, LUT_TEST, PIN_FIND), XACT's own serial streams | each 160/160 frames, start-up 12,043/12,044/12,045, **442/442** sink labels (87-93 driven sinks per bitstream) |
 | T12 pin-level designs, seeds 1-3 | logic 1,800/1,800, counter 477/477, shift 484/484, iob 400/400 output-pin samples per seed |
 
+Readback, oscillator and delays:
+
+| Check | Result |
+|---|---|
+| T13 readback, options command / once / never, 2 requests x 11,700 CCLK | command: both requests return the 11,682-bit sequence exactly (dummy bits, 160 frames of stored cells with stop/start bits, then RDATA not driven); once: only the first request answered; never: none |
+| T14 oscillator, half periods 130 / 200 / 331 ns | counter = XTL1 rising edges after start-up mod 8 (79, 51, 31 edges) |
+| T15 delay model fit to XACT TEST1 (75 net delays, 1.5-44.4 ns) | RMS 1.73 ns, mean 1.21 ns, max 5.54 ns; leave-one-net-out RMS 3.42 ns, max 7.13 ns; parameters reproduce the committed values |
+| T16 timing simulation, `paths` design, 3 seeds | 60/60 path delays per seed equal the model (within the 10 ps sampling step); all output levels correct |
+
 Sensitivity check: the same tests on an interconnect whose bidirectional connections were made
 one-way fail (TEST1 387/442 sinks; logic 937/1,800, counter 235/477, shift 184/484).
 
@@ -80,6 +91,12 @@ Defects found and fixed during bring-up (none escaped a delivered milestone):
   variables declared with an initializer and later assigned (found with the interconnect
   unit test; Icarus 12 evaluates the same code correctly). Testbench variables are now
   initialized procedurally.
+- Readback could keep RDATA driven for one reference clock after a reprogram began (the
+  readback state machine saw the state change one clock late); found by a new `cfg_prove`
+  invariant and fixed by gating RDATA with the operating state.
+- Verilator 5.020 rounds `longint'($realtime * 1000.0)` to whole time units in the
+  testbench (the timing measurement showed whole-nanosecond delays); `$realtime` is stored in
+  a `real` first.
 - Yosys 0.71 rejects `return` in a function in this form; the generator emits an
   assignment to the function name.
 - Oracle-side fixes (reference model, testbench), not RTL: initial settling of transparent
@@ -110,10 +127,10 @@ start-up trigger makes `cfg_prove` fail induction.
 |---|---|---|
 | `xc2064_clb` | 66 | one `$_DFFSR_PPP_`, one `$_DLATCH_N_` |
 | `xc2064_iob` | 7 | one `$_DFF_PP0_` |
-| `xc2064_config` | 67,697 | 11,360-bit configuration memory |
-| `xc2064_blocks` | 74,755 | 64 CLB flip-flops, 64 CLB latches, 58 IOB flip-flops, 11,377 + 186 + 57 controller/memory flip-flops |
-| `xc2064_route` | 575,899 | 5,304 label flip-flops (663 nodes x 8), minimum trees, 442 driver multiplexers |
-| `xc2064` (hierarchical) | 651,424 | the complete chip; 13.5 minutes |
+| `xc2064_config` | 84,700 | 11,360-bit configuration memory, readback frame register |
+| `xc2064_blocks` | 91,623 | 64 CLB flip-flops, 64 CLB latches, 58 IOB flip-flops, controller and memory flip-flops |
+| `xc2064_route` | 539,944 | 5,304 label flip-flops (663 nodes x 8), minimum trees, 442 driver multiplexers |
+| `xc2064` (hierarchical) | 630,953 | the complete chip |
 
 Every top except `xc2064` is flattened (`synth -flatten`). Flattening the complete chip
 exceeds the 4 GB address space of the WebAssembly (YoWASP) Yosys build (it aborted with a Wasm
@@ -123,6 +140,12 @@ chip, CLB outputs reaching CLB inputs through the interconnect; both are real de
 
 ## 4. Independence of the checks
 
+- **Readback, oscillator:** the readback sequence is checked against the loaded frames
+  under the framing of the Xilinx application brief; edge alignment (A16) and ACLK polarity
+  (A17) are assumptions shared by RTL and test. The oscillator code (63) comes from R3's
+  MAKEBITS experiments.
+- **Delays:** the model is fitted to XACT's own delay estimates; the timing-simulation check
+  (T16) only shows that the RTL applies the model's delays exactly.
 - **Interconnect:** the routing graph comes from R3 (prjfreeman), whose author reports
   silicon and MAKEBITS verification; it is used as data. The XACT nets of TEST1.LCA are an
   independent check of the graph and the hardware for TEST1. The union-find reference shares
@@ -143,8 +166,12 @@ chip, CLB outputs reaching CLB inputs through the interconnect; both are real de
 
 ## 5. Known limits
 
-- Readback and the crystal oscillator are not implemented; the interconnect is zero-delay
-  and resolved as nets (spec A12-A15), not as analog pass transistors.
+- The interconnect is resolved as nets (spec A12-A15), not as analog pass transistors; in
+  timing simulation only interconnect delays apply (CLB, IOB and clock-buffer delays are 0).
+- The delay model is calibrated on one XACT design (75 points); its speed grade ("Speed -10")
+  is not identified; errors up to about 7 ns occur in cross-validation.
+- Readback returns stored values at the positions where the device inserts storage-element
+  and IOB-input states (positions undocumented); oscillator analog behaviour is not modeled.
 - Pins are synchronized to a model reference clock; configuration strobes need at least
   three reference periods. Time-outs are shortened.
 - No timing, electrical, speed-grade or silicon-equivalence claim.

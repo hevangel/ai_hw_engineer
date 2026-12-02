@@ -13,6 +13,8 @@ Sub-commands (all paths explicit):
   rbt2bits RBT OUT                 serial bit file (one line of 0/1) from an .RBT file
   bit2bits BIT OUT FRAMES_OUT      the same from an XACT .BIT file (header and frames as XACT wrote them)
   check-route ROUTE EXPECT         every interconnect sink label equals the reference label
+  set-readback DEF MODE FRAMES OUT_BITS OUT_FRAMES   readback option command/once/never
+  check-readback FRAMES OUT MODE   M1/RDATA sequences recorded by tb_top +TEST=readback
   stream DEF SEED OUT FRAMES_OUT [--drop-frame] [--devices N]
                                    synthetic random-frame bitstream(s) for protocol tests
   check-mem DUMP FRAMES            configuration memory dump equals the expected frames
@@ -582,6 +584,28 @@ def check_route(route_path, expect_path):
     driven = sum(1 for v in want.values() if v != 255)
     return len(want), driven, bad, got, want
 
+def readback_stream(frames):
+    """Expected M1/RDATA after each rising CCLK edge following the trigger (spec A16): the
+    dummy clock (pin unchanged, 1), two dummy bits (1), then per frame 71 stored bits (the
+    complement of the programming bits), a 0 stop bit and, except after the last frame, a 1
+    start bit; afterwards the pin is not driven (z)."""
+    seq = ['1', '1', '1']
+    for f, fr in enumerate(frames):
+        seq += ['1' if b == 0 else '0' for b in fr]
+        seq.append('0')
+        if f != len(frames) - 1:
+            seq.append('1')
+    return ''.join(seq)
+
+
+def set_readback(def_path, mode, frames):
+    lab = load_def(def_path)
+    raw = [b for fr in frames for b in fr]
+    su = lab['Other Single/Unlimited FPGA readback if readback enabled']
+    ed = lab['Other FPGA readback Enabled/Disable']
+    raw[su], raw[ed] = {'command': (0, 0), 'once': (1, 0), 'never': (1, 1)}[mode]
+    return [raw[f * FB:(f + 1) * FB] for f in range(FRAMES)]
+
 # ------------------------------------------------------------------ interconnect vs XACT nets
 
 def check_nets(route_path, index_path, lca_path, dump_path):
@@ -719,6 +743,31 @@ def main():
         print(f'check-route: {n - len(bad)}/{n} sinks agree ({driven} driven in the reference)')
         if bad or n == 0:
             sys.exit('FAIL check-route')
+    elif cmd == 'set-readback':
+        frames = set_readback(args[0], args[1], read_frames(args[2]))
+        bits, _ = chain_stream([frames])
+        write_bits(args[3], bits)
+        write_frames(args[4], frames)
+    elif cmd == 'check-readback':
+        frames, mode = read_frames(args[0]), args[2]
+        got = [l.strip() for l in open(args[1]) if l.strip()]
+        want = readback_stream(frames)
+        errors = []
+        for r, line in enumerate(got):
+            if mode == 'never' or (mode == 'once' and r > 0):
+                exp = 'z' * len(line)              # request ignored: RDATA never driven
+            else:
+                exp = (want + 'z' * len(line))[:len(line)]
+            if line != exp:
+                k = next(i for i in range(len(exp)) if line[i] != exp[i])
+                errors.append(f'request {r}: first difference at CCLK {k + 1}: got {line[k:k + 12]} expected {exp[k:k + 12]}')
+        for e in errors:
+            print('  ' + e)
+        n = sum(len(l) for l in got)
+        print(f'check-readback ({mode}): {len(got)} requests, {n} RDATA samples, '
+              f'{len(want)}-bit readback sequence, {len(errors)} mismatching requests')
+        if errors or not got:
+            sys.exit('FAIL check-readback')
     elif cmd == 'check-nets':
         checks, errors, notes = check_nets(args[0], args[1], args[2], args[3])
         for n in notes:
