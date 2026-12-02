@@ -34,6 +34,10 @@ author is the same agent in every session — the useful question is never
   The bench memory took each byte from its own lane, as a 32-bit device; found
   while modelling a 16-bit device on D15-D0 for the bus-unit formal harness.
 
+- [2026-12-02 - 386: fault after the task-switch commit point reported the old EIP](2026-12-02-i386-task-switch-fault-eip.md)
+  No test faulted after the commit point; found by PMCOV, written for the
+  regions the first code-coverage run left unreached.
+
 - [2026-11-30 - x87 benches: FRSTOR register check compared pointers](2026-11-30-x87-bench-wide-compare.md)
   `==` on a Verilator `VlWide` port compared array addresses, so the 8087,
   80287 and 80387 FSAVE/FRSTOR register checks could never pass; now byte-wise.

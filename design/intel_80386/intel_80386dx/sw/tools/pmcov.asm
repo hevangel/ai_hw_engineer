@@ -470,7 +470,8 @@ putw16: push bx
         pop bx
         ret
 
-pm16:   mov ax, 20h
+pm16:   clts                            ; the task switches set CR0.TS
+        mov ax, 20h
         mov ds, ax
         mov es, ax
         mov fs, ax

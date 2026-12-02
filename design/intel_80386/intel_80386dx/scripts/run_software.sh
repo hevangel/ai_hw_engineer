@@ -10,6 +10,7 @@
 # "-skip" starts the trace shortly before the scenario's first
 # protected-mode code (TRACE_SKIP below), with a full state and memory
 # image, instead of at reset. JOBS=n runs n scenarios at a time.
+# SW_RESUME=1 keeps the scenarios whose log already holds a SUMMARY.
 set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 DESIGN_DIR=$(dirname "$SCRIPT_DIR")
@@ -19,7 +20,7 @@ IMG=$DESIGN_DIR/work/software
 # COV_DIR: write each scenario's coverage (coverage build) to COV_DIR/<scenario>.dat.
 TRACE_ROOT=${TRACE_ROOT:-$DESIGN_DIR/work}
 mkdir -p "$OUT"
-LIST=${*:-dpmi-core-skip jemmdpmi-core-skip fpu-core-skip fpu-dx-skip fpu-sx-skip dos-dx dos-sx dos-core jemm-core-skip jemm-dx-skip jemm-sx-skip debug-core-skip debug-dx-skip debug-sx-skip mf-core-skip mf-dx-skip mf-sx-skip}
+LIST=${*:-dpmi-core-skip jemmdpmi-core-skip fpu-core-skip fpu-dx-skip fpu-sx-skip dos-dx dos-sx dos-core jemm-core-skip jemm-dx-skip jemm-sx-skip debug-core-skip debug-dx-skip debug-sx-skip mf-core-skip mf-dx-skip mf-sx-skip cov-core cov-dx cov-sx arc-core arc-dx arc-sx}
 for v in core dx sx; do
   case " $LIST " in *-$v*) [ -x "$TRACE_ROOT/trace_$v/tb_trace" ] || I386_TRACE_BUILD_DIR=$TRACE_ROOT/trace_$v sh "$SCRIPT_DIR/build_trace.sh" $v ;; esac
 done
@@ -28,6 +29,8 @@ run_one() {
   sc=$1
   # Coverage runs resume: a scenario whose coverage file exists is done.
   [ -n "${COV_DIR:-}" ] && [ -s "$COV_DIR/$sc.dat" ] && return 0
+  # SW_RESUME=1: a scenario whose log already has its SUMMARY is done.
+  [ -n "${SW_RESUME:-}" ] && grep -q "^SUMMARY" "$OUT/$sc.log" 2>/dev/null && return 0
   disk=${sc%%-*}; rest=${sc#*-}; v=${rest%%-*}
   img=$IMG/$disk.img
   skip=

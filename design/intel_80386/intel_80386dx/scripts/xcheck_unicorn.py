@@ -33,7 +33,7 @@ import struct
 import subprocess
 import sys
 
-from unicorn import Uc, UcError, UC_ARCH_X86, UC_MODE_32, UC_HOOK_MEM_WRITE, UC_HOOK_INSN, UC_HOOK_INTR
+from unicorn import Uc, UcError, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE, UC_HOOK_INSN, UC_HOOK_INTR
 from unicorn import x86_const as X
 
 NF = 56
@@ -234,6 +234,11 @@ class Checker:
         self.uc.hook_add(UC_HOOK_INSN, self.h_in, None, 1, 0, X.UC_X86_INS_IN)
         self.uc.hook_add(UC_HOOK_INSN, self.h_out, None, 1, 0, X.UC_X86_INS_OUT)
         self.uc.hook_add(UC_HOOK_INTR, self.h_intr)
+        self.nexec = 0
+        self.uc.hook_add(UC_HOOK_CODE, self.h_code)
+
+    def h_code(self, uc, addr, size, user):
+        self.nexec += 1
 
     def h_in(self, uc, port, size, user):
         return self.ins.pop(0)[2] if self.ins else 0
@@ -287,7 +292,7 @@ class Checker:
 
     def load(self, st):
         uc = self.uc
-        uc.reg_write(X.UC_X86_REG_CR0, st[F["cr0"]] & 0x7FFFFFFF)
+        uc.reg_write(X.UC_X86_REG_CR0, st[F["cr0"]] & 0x1F)
         uc.reg_write(X.UC_X86_REG_CR3, st[F["cr3"]])
         uc.reg_write(X.UC_X86_REG_CR2, st[F["cr2"]])
         uc.reg_write(X.UC_X86_REG_GDTR, (0, st[F["gdtr.base"]], st[F["gdtr.limit"]], 0))
@@ -298,10 +303,12 @@ class Checker:
             uc.reg_write(r, st[i])
         uc.reg_write(X.UC_X86_REG_EFLAGS, st[F["eflags"]])
         for s in SEGS:
-            if st[F[s]] & 0xFFFC or not st[F["cr0"]] & 1:
+            if st[F[s]] & 0xFFFC or not st[F["cr0"]] & 1 or s not in ("cs", "ss"):
                 uc.reg_write(USEG[s], st[F[s]])
         if st[F["cr0"]] & 0x80000000:
-            uc.reg_write(X.UC_X86_REG_CR0, st[F["cr0"]])
+            # Only the 386 bits: Bochs reports the reserved bits as 1, and
+            # loading them (CD, NW, WP, AM) changes QEMU's state.
+            uc.reg_write(X.UC_X86_REG_CR0, st[F["cr0"]] & 0x8000001F)
         uc.reg_write(X.UC_X86_REG_EIP, st[F["eip"]])
 
     def mismatch(self, key, field, pre, exp, got, code):
@@ -319,6 +326,7 @@ class Checker:
         for a, d in s["sync"]:
             if a + len(d) <= MEM:
                 self.uc.mem_write(a, d)
+                self.uc.ctl_remove_cache(a, a + len(d))
         why = None
         if s["reset"]:
             why = "reset"
@@ -350,6 +358,7 @@ class Checker:
             return
         self.ins = list(s["ins"])
         self.intr = []
+        self.nexec = 0
         try:
             self.load(pre)
             self.uc.emu_start(pre[F["eip"]], 0xFFFFFFFFFFFF, count=1)
@@ -364,14 +373,22 @@ class Checker:
             self.skip["unicorn error: %s" % e] += 1
             self.apply_writes(s)
             return
+        if not self.nexec and not self.intr:
+            # QEMU took a fault while setting up the step (for example a
+            # stale TLB entry) without reporting it; nothing was executed.
+            self.skip["unicorn executed nothing"] += 1
+            self.apply_writes(s)
+            return
         self.checked += 1
         key = opkey(code)
+        # MOV r32, CR0: Bochs reads the reserved bits 5-30 as 1, QEMU as 0.
+        gmask = 0x8000001F if key == "0F20" and (code[code.index(0x0F) + 2] >> 3) & 7 == 0 else 0xFFFFFFFF
         if self.intr:
             self.mismatch(key, "unicorn raised interrupt %d" % self.intr[0], pre, 0, self.intr[0], code)
         else:
             for i, r in enumerate(UGPR):
                 got = self.uc.reg_read(r)
-                if got != post[i]:
+                if (got ^ post[i]) & gmask:
                     self.mismatch(key, GPR[i], pre, post[i], got, code)
             got = self.uc.reg_read(X.UC_X86_REG_EIP)
             if got != post[F["eip"]]:
@@ -385,6 +402,8 @@ class Checker:
                 if got != post[F[sg]]:
                     self.mismatch(key, sg, pre, post[F[sg]], got, code)
             for cr, r in (("cr0", X.UC_X86_REG_CR0), ("cr2", X.UC_X86_REG_CR2), ("cr3", X.UC_X86_REG_CR3)):
+                if cr != "cr0" and pre[F[cr]] == post[F[cr]]:
+                    continue        # compared only when the instruction writes it
                 got = self.uc.reg_read(r)
                 if cr == "cr0":
                     got &= 0x8000001F

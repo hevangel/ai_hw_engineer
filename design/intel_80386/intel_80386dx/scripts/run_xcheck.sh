@@ -7,6 +7,7 @@
 # work/xcheck/<scenario>.gz, then scripts/xcheck_unicorn.py replays it.
 # Results go to work/xcheck/<scenario>.txt. PYTHON selects an interpreter
 # that has Unicorn 2 (pip install unicorn). JOBS=n runs n at a time.
+# Scenarios with a finished result are kept unless XCHECK_FRESH=1.
 set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 DESIGN_DIR=$(dirname "$SCRIPT_DIR")
@@ -15,7 +16,7 @@ IMG=$DESIGN_DIR/work/software
 PY=${PYTHON:-python3}
 N=${XCHECK_STEPS:-2000000}
 JOBS=${JOBS:-1}
-LIST=${*:-dos-core jemm-core-skip dpmi-core-skip jemmdpmi-core-skip fpu-core-skip debug-core-skip cov-core}
+LIST=${*:-dos-core jemm-core-skip dpmi-core-skip jemmdpmi-core-skip fpu-core-skip debug-core-skip cov-core arc-core}
 mkdir -p "$OUT" "$IMG"
 sink=$OUT/sink.sh
 printf '#!/bin/sh\ngzip -1 < "$1" > "$XSAVE"\n' > "$sink"; chmod +x "$sink"
@@ -31,6 +32,7 @@ one() {
         fpu) skip=24800000 ;; debug) skip=25000000 ;; *) skip=15000000 ;;
       esac ;;
   esac
+  grep -q "^SUMMARY" "$OUT/$sc.txt" 2>/dev/null && [ -z "${XCHECK_FRESH:-}" ] && { grep -h "^SUMMARY" "$OUT/$sc.txt" | sed "s/^/$sc /"; return 0; }
   rm -f "$OUT/$sc.gz"
   TB=$sink XSAVE=$OUT/$sc.gz VARIANT=core TRACE_SKIP=$skip \
     sh "$SCRIPT_DIR/run_lockstep.sh" "$IMG/$disk.img" "$N" > "$OUT/$sc.bochs.log" 2>&1 || true
