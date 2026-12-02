@@ -26,8 +26,14 @@ public:
     uint32_t first_fetch_address=0,fetch_address=0;
     uint8_t first_fetch_byte=0,fetch_byte=0;
     unsigned qs_seen=0;
+    uint64_t eu_pairs=0,eu_direct=0,tw_total=0,last_start_cycle=0,last_start_tw=0;
+    uint8_t last_start_status=4;
     unsigned halt_indications=0;
     bool halt_previous=false;
+    // Pin-only bus-cycle start monitor (ALE in minimum mode, passive->active
+    // S2:S0 in maximum mode). It never looks at the DUT phase.
+    bool start_prev_passive=true;
+    std::vector<std::pair<uint64_t,uint8_t>> cycle_starts;
     uint32_t address=0;
     uint8_t lanes=0,status=7,external_rqgt=3;
     bool min_mode=true,random_wait=true;
@@ -39,6 +45,14 @@ public:
     std::unordered_map<uint32_t,uint8_t> fixture_code;
     void set(uint32_t a,uint8_t v){a&=0xfffff;memory[a]=v;touched.push_back(a);}
     bool request(){return dut.rootp->intel_8086_chip__DOT__req;}
+    void note_start(){
+        const uint8_t st=dut.status_o;
+        if(st!=4 && last_start_status!=4){
+            ++eu_pairs;
+            if(cycles-last_start_cycle==4+(tw_total-last_start_tw))++eu_direct;
+        }
+        last_start_status=st;last_start_cycle=cycles;last_start_tw=tw_total;
+    }
     void tick(bool stall=false){
         dut.clk=0;dut.ready_i=!stall && (!random_wait || cycles%11>=3);
         dut.rqgt_n_i=external_rqgt & (dut.rqgt_n_o|(~dut.rqgt_oe_o&3));dut.eval();
@@ -93,6 +107,11 @@ public:
             require(bool(dut.ale_o)==(min_mode && dut.control_oe_o && (phase==1 || halt_pulse)),"ALE timing/mode");
             if(!min_mode) require(dut.wr_n_o && dut.den_n_o && dut.inta_n_o,"minimum controls active in maximum mode");
         }
+        if(!dut.reset_i){
+            const bool active=dut.control_oe_o && dut.status_o!=7 && dut.status_o!=3;
+            if(active && (min_mode ? bool(dut.ale_o) : start_prev_passive)){cycle_starts.emplace_back(cycles,dut.status_o);note_start();}
+            start_prev_passive=!active;
+        }
         const auto write_data=dut.ad_o;
         auto *root=dut.rootp;
         if(root->intel_8086_chip__DOT__req && root->intel_8086_chip__DOT__fetching && root->intel_8086_chip__DOT__core_ready){
@@ -103,7 +122,7 @@ public:
         dut.clk=1;dut.eval();++cycles;
         if(dut.retire_o)vector_instruction_done=true;
         qs_seen|=1<<dut.qs_o;
-        if(phase==4)++waits;
+        if(phase==4){++waits;++tw_total;}
         if(dut.rqgt_oe_o&1)++grant0;
         if(dut.rqgt_oe_o&2)++grant1;
         if(!dut.reset_i && (phase==3 || phase==4) && dut.phase_o==5){
@@ -129,7 +148,7 @@ public:
         vector_mode=false;vector_instruction_done=false;fixture_code.clear();
         record_cycles=false;bus_log.clear();bus_lock_n.clear();halt_indications=0;halt_previous=false;
         external_rqgt=3;dut.intr_i=0;dut.nmi_i=0;dut.hold_i=0;dut.test_n_i=0;
-        dut.min_mode_i=min_mode;dut.reset_i=1;tick();tick();dut.reset_i=0;
+        dut.min_mode_i=min_mode;dut.reset_i=1;tick();tick();dut.reset_i=0;cycle_starts.clear();start_prev_passive=true;last_start_status=4;
     }
     Registers read(){
         Registers r{};for(unsigned i=0;i<8;++i)r[i]=(dut.regs_o[i/2]>>(16*(i%2)))&65535;
@@ -454,16 +473,129 @@ static void native_tests(Bench &b){
             "HALT indications after bus return="+std::to_string(b.halt_indications));
         ++cases;
     }
+    // Independent T1 spacing monitor: no READY waits, a busy WAIT keeps the EU
+    // from consuming, so every CODE fetch until the queue fills is eligible.
+    // Spacing is measured only on bus pins (cycle starts), never on DUT phase.
+    {
+        const char *spacing_env=std::getenv("I8086_EXPECT_T1_SPACING");
+        const unsigned expected=spacing_env ? unsigned(std::atoi(spacing_env)):4;
+        for(bool mode:{true,false}){
+            b.min_mode=mode;b.random_wait=false;
+            b.boot({0x9b,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90});
+            b.dut.test_n_i=1;b.cycle_starts.clear();
+            for(unsigned i=0;i<120;++i)b.tick();
+            std::vector<uint64_t> code;
+            for(auto [c,st]:b.cycle_starts){if(st==4)code.push_back(c);}
+            require(code.size()>=3,"T1 spacing monitor saw too few CODE fetches");
+            std::cout<<"T1 spacing 8086 "<<(mode ? "min":"max")<<":";
+            for(size_t i=1;i<code.size();++i){
+                std::cout<<' '<<code[i]-code[i-1];
+                require(code[i]-code[i-1]==expected,"continuous CODE fetch T1 spacing "+std::to_string(code[i]-code[i-1])+" expected "+std::to_string(expected));
+            }
+            std::cout<<" (clocks, expected "<<expected<<")\n";
+            b.dut.test_n_i=0;b.random_wait=true;++cases;
+        }
+    }
+    // Issue 322: EU->EU direct T4->T1 through the lookahead handshake. Pairs the
+    // EU can supply before T4 (second half of an odd-address word, memory or
+    // I/O, read or write; the second interrupt acknowledge) must start at the
+    // minimum T1 spacing; every request must take effect exactly once.
+    {
+        const char *eu_env=std::getenv("I8086_EXPECT_EU_SPACING");
+        const unsigned expected=eu_env ? unsigned(std::atoi(eu_env)):4;
+        auto run=[&](std::initializer_list<uint8_t> code,bool inta,bool measure,uint8_t status_a,unsigned total,const char *name){
+            b.boot(code);b.cycle_starts.clear();
+            b.set(0x201,0x34);b.set(0x202,0x12);b.set(0x400,0xf4);
+            b.set(0x80,0x00);b.set(0x81,0x04);b.set(0x82,0x00);b.set(0x83,0x00);
+            b.ports[0x21]=0x56;b.ports[0x22]=0x78;b.ordered_writes.clear();
+            if(inta)b.dut.intr_i=1;
+            for(unsigned i=0;i<2000 && !b.dut.halted_o;++i)b.tick();
+            for(unsigned i=0;i<40;++i)b.tick();
+            require(b.dut.halted_o,std::string("EU pair test did not halt: ")+name);
+            std::vector<uint64_t> d;
+            for(auto [c,st]:b.cycle_starts)if(st==status_a)d.push_back(c);
+            require(d.size()==total,std::string(name)+": request count "+std::to_string(d.size())+" expected "+std::to_string(total));
+            if(measure){
+                for(size_t i=0;i+1<d.size();i+=2){
+                    std::cout<<' '<<d[i+1]-d[i];
+                    require(d[i+1]-d[i]==expected,std::string(name)+": EU->EU T1 spacing "+std::to_string(d[i+1]-d[i])+" expected "+std::to_string(expected));
+                }
+            }
+        };
+        for(bool mode:{true,false}){
+            b.min_mode=mode;
+            for(bool wait:{false,true}){
+                b.random_wait=wait;const bool m=!wait;
+                std::cout<<"EU->EU T1 spacing "<<(mode ? "min":"max")<<(wait ? " waits":" nowait")<<":";
+                // MOV AX,[201h] ; HLT: odd word read pair.
+                run({0xa1,0x01,0x02,0xf4},false,m,5,2,"odd read");
+                require(b.read()[0]==0x1234,"odd word read value");
+                // MOV AX,1234h ; MOV [301h],AX : odd word write pair.
+                run({0xb8,0x34,0x12,0xa3,0x01,0x03,0xf4},false,m,6,2,"odd write");
+                require(b.memory[0x301]==0x34 && b.memory[0x302]==0x12 && b.ordered_writes.size()==2,"odd word write effect once");
+                // Identical bytes and a repeated identical instruction: four cycles, four effects.
+                run({0xb8,0xab,0xab,0xa3,0x01,0x03,0xa3,0x01,0x03,0xf4},false,m,6,4,"identical writes");
+                require(b.memory[0x301]==0xab && b.memory[0x302]==0xab && b.ordered_writes.size()==4,"identical odd writes, one effect per request");
+                // OUT 21h,AX / IN AX,21h: odd port word pair, side effects counted.
+                run({0xb8,0x34,0x12,0xe7,0x21,0xf4},false,m,2,2,"odd out");
+                require(b.ports[0x21]==0x34 && b.ports[0x22]==0x12 && b.ordered_writes.size()==2,"odd port write effect once");
+                run({0xe5,0x21,0xf4},false,m,1,2,"odd in");
+                require(b.read()[0]==0x7856,"odd port read value");
+                // Two interrupt acknowledges, vector 20h handler halts at 400h.
+                run({0xbc,0x00,0x80,0xfb,0x90,0x90,0x90,0xf4},true,m,0,2,"inta pair");
+                require(b.dut.ip_o==0x401,"INTA pair vector");
+                std::cout<<'\n';++cases;
+            }
+            b.random_wait=true;
+        }
+    }
     std::cout<<"PASS: "<<cases<<" native minimum/maximum-mode bus, prefetch, arbitration and reset scenarios\n";
+}
+// Issue 322 measurement. EU->EU: two consecutive bus cycles that are both EU
+// transfers (not CODE); direct: second T1 exactly 4 clocks after the first plus
+// the READY wait clocks of the first. Counted from pins only.
+static void report_pairs(const Bench &b,const char *name){
+    std::cout<<"EU-PAIRS "<<name<<": adjacent EU->EU bus cycles "<<b.eu_pairs<<", started directly (4 clocks + waits) "<<b.eu_direct<<"\n";
+}
+static void bench_programs(Bench &b){
+    struct P{const char *name;std::initializer_list<uint8_t> code;};
+    const P programs[]={
+        {"aligned word load/store x8",{0xa1,0x00,0x02,0xa3,0x00,0x03,0xa1,0x00,0x02,0xa3,0x00,0x03,0xa1,0x00,0x02,0xa3,0x00,0x03,0xa1,0x00,0x02,0xa3,0x00,0x03,0xf4}},
+        {"odd word load/store x4",{0xa1,0x01,0x02,0xa3,0x01,0x03,0xa1,0x01,0x02,0xa3,0x01,0x03,0xa1,0x01,0x02,0xa3,0x01,0x03,0xa1,0x01,0x02,0xa3,0x01,0x03,0xf4}},
+        {"odd word load/store, byte-aligned pairs",{0xa1,0x01,0x02,0xa1,0x03,0x02,0xa3,0x01,0x03,0xa3,0x03,0x03,0xf4}},
+        {"odd port IN/OUT x4",{0xe5,0x21,0xe7,0x21,0xe5,0x21,0xe7,0x21,0xf4}},
+        {"REP MOVSW 16 words, odd SI/DI",{0xbe,0x01,0x02,0xbf,0x01,0x03,0xb9,0x10,0x00,0xf3,0xa5,0xf4}},
+        {"REP MOVSW 16 words, even SI/DI",{0xbe,0x00,0x02,0xbf,0x00,0x03,0xb9,0x10,0x00,0xf3,0xa5,0xf4}},
+        {"PUSH/POP x4, SP odd",{0xbc,0x01,0x80,0xb8,0x34,0x12,0x50,0x58,0x50,0x58,0x50,0x58,0x50,0x58,0xf4}},
+        {"hardware interrupt entry (INTA pair, vector, 3 pushes)",{0xbc,0x00,0x80,0xfb,0x90,0x90,0x90,0xf4}},
+    };
+    for(bool mode:{true,false}){
+        b.min_mode=mode;b.random_wait=false;
+        for(const auto &p:programs){
+            b.boot(p.code);b.set(0x400,0xf4);
+            b.set(0x80,0x00);b.set(0x81,0x04);b.set(0x82,0x00);b.set(0x83,0x00);
+            const bool inta=std::string(p.name).find("interrupt")!=std::string::npos;
+            b.eu_pairs=b.eu_direct=0;b.last_start_status=4;
+            const auto start=b.cycles;
+            if(inta)b.dut.intr_i=1;
+            for(unsigned i=0;i<4000 && !b.dut.halted_o;++i)b.tick();
+            require(b.dut.halted_o,std::string("bench program did not halt: ")+p.name);
+            std::cout<<"BENCH "<<(mode ? "min":"max")<<" | "<<p.name<<" | clocks "<<b.cycles-start
+                     <<" | EU->EU pairs "<<b.eu_pairs<<" | direct "<<b.eu_direct<<"\n";
+        }
+    }
+    b.random_wait=true;
 }
 int main(int argc,char **argv){
     Verilated::commandArgs(argc,argv);
     try{
         Bench b;
         if(std::getenv("I8086_NATIVE_MAX"))b.min_mode=false;
-        if(argc==3 && std::string(argv[1])=="--debug"){
+        if(argc==2 && std::string(argv[1])=="--bench")bench_programs(b);
+        else if(argc==3 && std::string(argv[1])=="--debug"){
             for(bool mode:{true,false}){b.min_mode=mode;debug_software(b,argv[2]);}
-        }else if(argc==3 && std::string(argv[1])=="--vectors")vectors(b,argv[2]);
+            report_pairs(b,"DEBUG.COM (min+max, random READY waits)");
+        }else if(argc==3 && std::string(argv[1])=="--vectors"){vectors(b,argv[2]);report_pairs(b,"vector corpus");}
         else native_tests(b);
         b.dut.final();
     }catch(const std::exception &e){std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}

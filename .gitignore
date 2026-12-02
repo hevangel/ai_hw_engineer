@@ -63,6 +63,7 @@ __pycache__/
 # Local scratch space and Git worktrees (AGENTS.md)
 /scratchpad/
 /worktree/
+/work/
 
 # Oversized local timing reference and downloaded executable
 /work/timing/pdf/ns_iface_1983.pdf
@@ -81,3 +82,10 @@ design/motorola_68000/references/singlesteptests_680x0/
 
 status.sqlite
 status.sqlite-*
+
+
+# SymbiYosys run state lands next to the .sby file when run_formal
+# invokes sby from the member's formal directory; keep only the sources.
+design/amd_am29xxx/members/*/formal/*
+!design/amd_am29xxx/members/*/formal/*.sby
+!design/amd_am29xxx/members/*/formal/*_props.sv

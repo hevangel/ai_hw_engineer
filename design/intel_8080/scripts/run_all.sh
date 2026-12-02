@@ -10,7 +10,10 @@ verilator --lint-only -Wall --top-module intel_8080 \
 sh "$SCRIPT_DIR/run_formal.sh"
 sh "$SCRIPT_DIR/run_alu.sh"
 sh "$SCRIPT_DIR/run_units.sh"
+sh "$SCRIPT_DIR/run_bus.sh"
+sh "$SCRIPT_DIR/run_negative.sh"
 sh "$SCRIPT_DIR/run_software.sh"
+if [ "${I8080_LONG:-0}" = 1 ]; then sh "$SCRIPT_DIR/run_exerciser.sh"; fi
 sh "$SCRIPT_DIR/run_sim.sh"
 sh "$SCRIPT_DIR/run_synth.sh"
 echo '=== Intel 8080 complete verification PASSED ==='

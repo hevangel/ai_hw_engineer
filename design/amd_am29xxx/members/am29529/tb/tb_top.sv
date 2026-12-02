@@ -1,0 +1,10 @@
+module tb_top (
+  input  logic [10:0] a_i,
+  input  logic        e1_n_i,
+  input  logic        e2_i,
+  input  logic        e3_i,
+  output logic [7:0]  f_o,
+  output logic        f_oe_o
+);
+  amd_am29529 dut (.*);
+endmodule

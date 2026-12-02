@@ -1,0 +1,27 @@
+[tasks]
+bmc
+prove
+cover
+
+[options]
+bmc: mode bmc
+prove: mode prove
+cover: mode cover
+depth 12
+
+[engines]
+bmc: smtbmc z3
+prove: smtbmc z3
+cover: smtbmc z3
+
+[script]
+read -formal -sv -I . amd_am29524.sv amd_am29525.sv
+prep -top amd_am29525
+memory_map
+setundef -zero
+
+[files]
+../../am29524/src/amd_am29524.sv
+../../am29524/formal/amd_am29524_props.sv
+../src/amd_am29525.sv
+amd_am29525_props.sv

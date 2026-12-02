@@ -86,13 +86,22 @@ package intel_8086_uvm_pkg;
 
   class intel_8086_scoreboard extends uvm_subscriber #(intel_8086_item);
     `uvm_component_utils(intel_8086_scoreboard)
-    int snapshots = 0, transfers = 0, stalls = 0;
+    int snapshots = 0, transfers = 0, stalls = 0, code_transfers = 0, data_transfers = 0;
     function new(string name, uvm_component parent);
       super.new(name, parent);
     endfunction
     function void write(intel_8086_item tr);
       if (tr.step) begin
-        if (tr.pre_req && tr.ready && tr.rst_n) transfers++;
+        if (tr.pre_req && tr.ready && tr.rst_n) begin
+          // One accepted EU request is one effect. The native BIU starts the next bus
+          // cycle directly from T4 (issue 320); the EU handshake it must honor is that a
+          // request completes exactly once, with a legal lane mask and direction.
+          transfers++;
+          if (tr.pre_fetch) code_transfers++;
+          else data_transfers++;
+          if (tr.pre_be == 0 || tr.pre_fetch && tr.pre_write)
+            `uvm_error("OWNER", "completed request has an illegal lane mask or direction")
+        end
         if (tr.pre_req && !tr.ready && tr.rst_n) begin
           stalls++;
           if (!tr.req || {tr.addr,tr.be,tr.write_en,tr.fetch,tr.wdata} !==

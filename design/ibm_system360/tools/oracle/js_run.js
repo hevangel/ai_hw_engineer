@@ -9,13 +9,15 @@
 const fs = require('fs');
 const path = require('path');
 
-const root = process.env.ORACLE_ROOT;
-if (!root) {
-  console.error('ORACLE_ROOT is not set');
+// The emulator is loaded by the runner through node's `-r` preload flags
+// (see run_diff.py), because it lives in the ignored work/ tree and cannot
+// be required from this repository file with a literal path. This script
+// only consumes the global the preload installs.
+if (typeof S360 === 'undefined') {
+  console.error('emulator not preloaded: run via run_diff.py, which passes '
+                + '-r <ORACLE_ROOT>/src/ebcdic.js -r <ORACLE_ROOT>/src/core.js');
   process.exit(2);
 }
-require(path.join(root, 'src/ebcdic.js'));
-require(path.join(root, 'src/core.js'));
 
 const [progPath, wordsArg, stepsArg, outPath] = process.argv.slice(2);
 const words = parseInt(wordsArg, 10);
@@ -53,6 +55,10 @@ const lines = [];
 lines.push('psw ' + h8(word0) + h8(word1));
 for (let i = 0; i < 16; i++) {
   lines.push('gpr ' + i + ' ' + h8(cpu.gpr[i]));
+}
+for (const r of [0, 2, 4, 6]) {
+  const v = (cpu.fpr && cpu.fpr[r] !== undefined) ? BigInt(cpu.fpr[r]) : 0n;
+  lines.push('fpr ' + r + ' ' + (v & ((1n << 64n) - 1n)).toString(16).toUpperCase().padStart(16, '0'));
 }
 const dumpWord = (a) => ((cpu.mem[a] << 24) | (cpu.mem[a + 1] << 16) | (cpu.mem[a + 2] << 8) | cpu.mem[a + 3]) >>> 0;
 for (const a of [0x028, 0x02c]) {

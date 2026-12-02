@@ -1,0 +1,32 @@
+module tb_top (
+  input  logic        clk_i,
+  input  logic [31:0] r_i,
+  input  logic [31:0] s_i,
+  input  logic        sdr_i,
+  input  logic        sds_i,
+  input  logic        enr_n_i,
+  input  logic        ens_n_i,
+  input  logic [3:0]  psel_i,
+  input  logic [3:0]  qsel_i,
+  input  logic [3:0]  tsel_i,
+  input  logic [2:0]  rm_i,
+  input  logic [13:0] instr_i,
+  input  logic        sdf_i,
+  input  logic        eni_n_i,
+  input  logic [2:0]  rfsel_i,
+  input  logic        enrf_n_i,
+  input  logic        enf_n_i,
+  input  logic        fsel_i,
+  input  logic        oef_n_i,
+  input  logic        oes_n_i,
+  input  logic        slave_n_i,
+  input  logic [31:0] f_ext_i,
+  input  logic [6:0]  flags_ext_i,
+  output logic [31:0] f_o,
+  output logic        f_oe_o,
+  output logic [6:0]  flags_o,
+  output logic        flags_oe_o,
+  output logic        mserr_o
+);
+  amd_am29c327 dut (.*);
+endmodule

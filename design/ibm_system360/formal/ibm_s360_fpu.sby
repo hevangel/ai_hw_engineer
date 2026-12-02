@@ -1,0 +1,26 @@
+[tasks]
+bmc
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 8
+bmc: multiclock off
+cover: mode cover
+cover: depth 10
+cover: multiclock off
+
+[engines]
+bmc: smtbmc yices
+cover: smtbmc yices
+
+[script]
+bmc: read -formal -D FORMAL ../src/ibm_s360_fpu.sv ibm_s360_fpu_props.sv
+bmc: prep -top ibm_s360_fpu_props
+cover: read -formal -D FORMAL ../src/ibm_s360_fpu.sv ibm_s360_fpu_props.sv
+cover: prep -top ibm_s360_fpu_props
+
+[files]
+../src/ibm_s360_defs.svh
+../src/ibm_s360_fpu.sv
+ibm_s360_fpu_props.sv

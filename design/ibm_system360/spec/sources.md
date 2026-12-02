@@ -83,10 +83,10 @@ Functional Characteristics manual before its PSW is declared exact.
 | Project | `luiscunhacsc/s360-model30-v01`, IBM System/360 Model 30 instruction-level emulator (JavaScript, headless Node mode) |
 | URL | https://github.com/luiscunhacsc/s360-model30-v01 |
 | Commit | `4c379fceda39250fad7385eac15630d99281debf` (2026-09-24) |
-| File used | `src/core.js`, 42,903 bytes, SHA-256 `5034225ECB1378FE6FA990DEDA251619843E1E878E39AF127DC759EB2C903BDB` |
-| Retrieved | 2026-11-22 |
+| Files used | `src/core.js`, 42,903 bytes, SHA-256 `5034225ECB1378FE6FA990DEDA251619843E1E878E39AF127DC759EB2C903BDB`; `src/fp.js`, 16,133 bytes, SHA-256 `D1EB0B0D5EB3889A2FF0067C086C8FCFA53C268EB518E6D230CEFE7B6C9B71ED` |
+| Retrieved | 2026-11-22 (`core.js`), 2026-12-01 (`fp.js` verified from same commit) |
 | Used by | `design/ibm_system360/tools/oracle/` (differential suite) |
-| Supports | architectural agreement checks for the implemented instruction set; it found the `DR` register-placement and `EX` mask-source defects |
+| Supports | architectural agreement checks for the implemented instruction set (including hexadecimal floating point in M12); it found the `DR` register-placement and `EX` mask-source defects |
 | Rights | **No licence is stated in the repository** (no LICENSE file, no licence text in the README). Treated as all rights reserved: used locally for verification only, never redistributed, never committed. URLs and hashes are recorded so the same artifact can be re-fetched. |
 
 ## 3. Sources located but not yet read

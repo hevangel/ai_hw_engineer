@@ -32,6 +32,7 @@ not independent. Writes OUTDIR/geometry.md.
 """
 import os
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vga_bios as B  # noqa: E402
@@ -63,6 +64,23 @@ LINE_US, HSYNC_US, VSYNC_MS = 31.778, 3.813, 0.064
 DISAGREE = 'no-border entries: Figure 104 vs BIOS register values'
 
 
+def contained_path(base, rel):
+    """Resolve rel against base and verify it stays inside base.
+
+    Explicitly refuses any parent-directory segment and verifies
+    containment with resolve().is_relative_to(). Returns a Path or raises.
+    """
+    root = Path(base).resolve()
+    parts = [p for p in str(rel).replace('\\', '/').split('/')
+             if p and p != '.' and p != '..']
+    if any(p == '..' for p in str(rel).replace('\\', '/').split('/')):
+        raise SystemExit('path segment refused: %r' % str(rel))
+    full = root.joinpath(*parts).resolve()
+    if not full.is_relative_to(root):
+        raise SystemExit('refusing to write outside %s' % root)
+    return full
+
+
 def geometry(ent):
     c = ent['crtc']
     ht = c[0] + 5
@@ -82,11 +100,9 @@ def gen(rom, out):
         s += B.enable_card() + B.set_regs(ent)
         s.append('T %d' % int(2.3 * ht * w * div * vt))
         name = 'entry%02x' % n
-        with open(os.path.join(out, name + '.txt'), 'w') as f:
-            f.write('\n'.join(s) + '\n')
+        contained_path(out, name + '.txt').write_text('\n'.join(s) + '\n')
         names.append(name)
-    with open(os.path.join(out, 'list.txt'), 'w') as f:
-        f.write('\n'.join(names) + '\n')
+    contained_path(out, 'list.txt').write_text('\n'.join(names) + '\n')
     print('wrote %d BIOS mode-table scripts' % len(names))
 
 

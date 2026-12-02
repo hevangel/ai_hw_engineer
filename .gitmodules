@@ -8,64 +8,66 @@
 	path = external/martypc
 	url = https://github.com/dbalsom/martypc.git
 	shallow = true
-	update = none
 [submodule "external/pce-286"]
 	path = external/pce-286
 	url = https://github.com/tsupplis/pce-286.git
 	shallow = true
-	update = none
 [submodule "external/86box/86Box"]
 	path = external/86box/86Box
 	url = https://github.com/86Box/86Box.git
 	shallow = true
-	update = none
 [submodule "external/86box/86BoxManager"]
 	path = external/86box/86BoxManager
 	url = https://github.com/86Box/86BoxManager.git
 	shallow = true
-	update = none
 [submodule "external/86box/86box.github.io"]
 	path = external/86box/86box.github.io
 	url = https://github.com/86Box/86box.github.io.git
 	shallow = true
-	update = none
 [submodule "external/86box/assets"]
 	path = external/86box/assets
 	url = https://github.com/86Box/assets.git
 	shallow = true
-	update = none
 [submodule "external/86box/bios-tools"]
 	path = external/86box/bios-tools
 	url = https://github.com/86Box/bios-tools.git
 	shallow = true
-	update = none
 [submodule "external/86box/docs"]
 	path = external/86box/docs
 	url = https://github.com/86Box/docs.git
 	shallow = true
-	update = none
 [submodule "external/86box/kbc-probes"]
 	path = external/86box/kbc-probes
 	url = https://github.com/86Box/kbc-probes.git
 	shallow = true
-	update = none
 [submodule "external/86box/mdsx"]
 	path = external/86box/mdsx
 	url = https://github.com/86Box/mdsx.git
 	shallow = true
-	update = none
 [submodule "external/86box/probing-tools"]
 	path = external/86box/probing-tools
 	url = https://github.com/86Box/probing-tools.git
 	shallow = true
-	update = none
 [submodule "external/86box/roms"]
 	path = external/86box/roms
 	url = https://github.com/86Box/roms.git
 	shallow = true
-	update = none
 [submodule "external/halicery/8042"]
 	path = external/halicery/8042
 	url = https://github.com/Halicery/8042.git
 	shallow = true
-	update = none
+[submodule "external/jamieiles/80x86"]
+	path = external/jamieiles/80x86
+	url = https://github.com/jamieiles/80x86.git
+[submodule "external/nand2mario/z8086"]
+	path = external/nand2mario/z8086
+	url = https://github.com/nand2mario/z8086.git
+[submodule "external/nand2mario/z386"]
+	path = external/nand2mario/z386
+	url = https://github.com/nand2mario/z386.git
+[submodule "external/nand2mario/z486"]
+	path = external/nand2mario/z486
+	url = https://github.com/nand2mario/z486.git
+[submodule "external/aitorgomez-net/SPK286"]
+	path = external/aitorgomez-net/SPK286
+	url = https://github.com/aitorgomez-net/SPK286.git
