@@ -4,10 +4,10 @@ formal negative controls; every mutant must FAIL
 
 - Command (from repo root): `sh design/intel_mcs8/intel_8008/scripts/run_formal_mutants.sh`
 - Result: PASS, 9 s
-- Timestamp: 2026-12-02 04:44:45
-- Source hash: bb713e5da3ac8114
+- Timestamp: 2026-12-02 06:09:21
+- Source hash: ff06dc8d20f639b9
 - Log (not committed): `design/intel_mcs8/intel_8008/build/logs/formal_mutants.log`
-- Tools: verilator=rev vUNKNOWN-built20260516-4e853d8; yosys=Yosys 0.71 (git sha1 b4c586fd3, Release, Clang /workspace/YoWASP/yosys/wasi-sdk-33.0-x86_64-linux/share/cmake/../..//bin/clang++ 22.1.0); sby=usage: sby [options] [<jobname>.sby [tasknames] | <dirname>]; z3=Z3 version 5.4.1 - 64 bit; yices=Yices 2.6.5; python=Python 3.11.15
+- Tools: verilator=rev vUNKNOWN-built20260516-4e853d8; yosys=Yosys 0.71 (git sha1 b4c586fd3, Release, Clang /workspace/YoWASP/yosys/wasi-sdk-33.0-x86_64-linux/share/cmake/../..//bin/clang++ 22.1.0); sby=sby has no --version; z3=Z3 version 5.4.1 - 64 bit; yices=Yices 2.6.5; python=Python 3.11.15
 
 Last log lines:
 
