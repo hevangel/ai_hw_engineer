@@ -40,6 +40,8 @@ module xc2064_config
   input  logic                m2,
   input  logic                done_in,      // level sensed on DONE/PROG
   input  logic                route_settled, // interconnect labels have converged (spec 9)
+  input  logic                rb_en,        // readback enabled (configuration option)
+  input  logic                rb_once,      // readback only once after configuration
   input  logic                cclk_in,
   input  logic                din,          // DIN / D0
   input  logic [7:0]          d_in,         // parallel D7..D0
@@ -62,6 +64,9 @@ module xc2064_config
   output logic                pd,
   output logic                operating,
   output logic                clearing,     // configuration memory being cleared
+  output logic                rdata,        // M1/RDATA readback data
+  output logic                rdata_oe,
+  output logic                rb_active,
   output logic [2:0]          mode,
   output logic                mem_full,
   output logic [xc2064_pkg::LEN_BITS-1:0] length_count,
@@ -338,6 +343,93 @@ module xc2064_config
     end
   end
 
+  // ---------------------------------------------------------------- readback
+  // 1986 Design Handbook pp. 1-25/1-30 and application brief "Reading Back LCA Configuration
+  // Programs" (pp. 2-129..2-131): a Low-to-High transition on M0/RTRIG after configuration
+  // (DONE High) starts a readback; CCLK (input) then clocks the data out on M1/RDATA: a dummy
+  // clock cycle, two dummy bits, each 71-bit frame in loading order followed by a 0 stop bit
+  // and, except after the last frame, a 1 start bit; then RDATA is three-stated. The data are
+  // the stored cells, i.e. the complement of the programming bits. Options: on command, once,
+  // never. ASSUMPTION A16 (spec section 7): the dummy clock is the first CCLK rising edge after
+  // the trigger, the dummy bits follow the second and third, and frame bit 0 the fourth; the
+  // storage-element and IOB-input states that the device inserts at unused positions are not
+  // modeled (positions undocumented): those positions return their stored value.
+  typedef enum logic [2:0] {RB_IDLE, RB_DCLK, RB_DUMMY, RB_DATA, RB_STOP, RB_START} rbstate_t;
+  rbstate_t                    rb_state;
+  logic                        m0_prev, rb_used;
+  logic [1:0]                  rb_dcnt;
+  logic [7:0]                  rb_frame;
+  logic [6:0]                  rb_pos;
+  logic [xc2064_pkg::FRAME_BITS-1:0] rb_sh;
+  wire                         rb_edge = cclk_s & ~cclk_prev;
+  // One read port: the frame that the next start of a frame loads (column select).
+  wire [7:0]                   rb_next = (rb_state == RB_DUMMY) ? 8'd0 : rb_frame + 1'b1;
+  wire [xc2064_pkg::FRAME_BITS-1:0] rb_word = ~mem[rb_next];
+  wire                         rb_trig = (state == S_OPERATE) && s_m0[1] && !m0_prev && done_s && !pd &&
+                                         rb_en && !(rb_once && rb_used) && (rb_state == RB_IDLE);
+
+  always_ff @(posedge clk or negedge por_n) begin
+    if (!por_n) begin
+      rb_state  <= RB_IDLE;
+      m0_prev   <= 1'b1;
+      rb_used   <= 1'b0;
+      rb_dcnt   <= '0;
+      rb_frame  <= '0;
+      rb_pos    <= '0;
+      rb_sh     <= '0;
+      rdata     <= 1'b1;
+    end else begin
+      m0_prev <= s_m0[1];
+      if (state != S_OPERATE) begin
+        rb_state <= RB_IDLE;
+        if (state == S_WAIT) rb_used <= 1'b0;   // a new configuration re-arms "once"
+      end else if (rb_trig) begin
+        rb_state <= RB_DCLK;
+        rb_used  <= 1'b1;
+        rdata    <= 1'b1;
+      end else if (rb_edge) begin
+        unique case (rb_state)
+          RB_DCLK:  begin rb_state <= RB_DUMMY; rb_dcnt <= '0; end   // dummy clock cycle
+          RB_DUMMY: if (rb_dcnt != 2'd2) begin                     // two dummy bits
+                      rb_dcnt <= rb_dcnt + 1'b1;
+                      rdata   <= 1'b1;
+                    end else begin
+                      rb_state <= RB_DATA;
+                      rb_frame <= '0;
+                      rb_pos   <= 7'd1;
+                      rb_sh    <= rb_word;
+                      rdata    <= rb_word[0];
+                    end
+          RB_DATA:  if (rb_pos == 7'(xc2064_pkg::FRAME_BITS)) begin
+                      rb_state <= RB_STOP;
+                      rdata    <= 1'b0;
+                    end else begin
+                      rdata  <= rb_sh[rb_pos];
+                      rb_pos <= rb_pos + 1'b1;
+                    end
+          RB_STOP:  if (rb_frame == 8'(xc2064_pkg::FRAMES - 1)) begin
+                      rb_state <= RB_IDLE;             // last stop bit has been read
+                    end else begin
+                      rb_state <= RB_START;
+                      rdata    <= 1'b1;
+                    end
+          RB_START: begin
+                      rb_state <= RB_DATA;
+                      rb_frame <= rb_next;
+                      rb_pos   <= 7'd1;
+                      rb_sh    <= rb_word;
+                      rdata    <= rb_word[0];
+                    end
+          default: ;
+        endcase
+      end
+    end
+  end
+
+  // Gated with the operating state: a reprogram ends a readback in the same clock.
+  assign rb_active = (rb_state != RB_IDLE) && (state == S_OPERATE);
+  assign rdata_oe  = rb_active;
+
   assign pd             = (state == S_OPERATE) && !pwr_s;
   assign gsr            = ~logic_act | pd | ((state == S_OPERATE) & ~reset_n);
   assign gts            = ~io_act | pd;
@@ -383,6 +475,10 @@ module xc2064_config
         if (pstate != P_FULL) assert (frame_cnt < 8'(xc2064_pkg::FRAMES));
         else assert (frame_cnt == 8'(xc2064_pkg::FRAMES));
       end
+      // Readback only while operating; RDATA is driven only during a readback.
+      if (rdata_oe) assert (state == S_OPERATE && rb_active);
+      if (state != S_OPERATE) assert (!rdata_oe);
+      if (rb_state == RB_DATA) assert (rb_pos >= 7'd1 && rb_pos <= 7'(xc2064_pkg::FRAME_BITS));
       if (pstate == P_CODE)  assert (bit_cnt < 7'd3);
       if (pstate == P_LEN)   assert (bit_cnt < 7'(xc2064_pkg::LEN_BITS));
       if (pstate == P_FRAME) assert (bit_cnt < 7'(xc2064_pkg::FRAME_BITS));

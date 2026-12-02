@@ -468,6 +468,133 @@ module tb_top;
         $display("INFO: vectors: %0d steps applied", step);
       end
 
+      "readback": begin
+        // Configure, then trigger readback on M0/RTRIG and clock CCLK; record M1/RDATA after
+        // every rising CCLK edge (one line per readback request, +RBCOUNT requests).
+        int fo, nreq, nclk;
+        string line;
+        load(0, 0);
+        check_startup(lc, "readback load");
+        if (!$value$plusargs("RBCOUNT=%d", nreq)) nreq = 1;
+        if (!$value$plusargs("RBCLKS=%d", nclk)) nclk = 11700;
+        fo = $fopen(out_path, "w");
+        ext_en[25] = 1'b0;                      // M1 becomes RDATA (board resistor reads High)
+        for (int r = 0; r < nreq; r++) begin
+          ext_en[26] = 1'b1;
+          ext_val[26] = 1'b0;                   // M0/RTRIG Low ...
+          repeat (6) @(posedge clk);
+          ext_val[26] = 1'b1;                   // ... then High: read trigger
+          repeat (6) @(posedge clk);
+          line = "";
+          for (int k = 0; k < nclk; k++) begin
+            ext_en[60] = 1'b1;
+            ext_val[60] = 1'b0;
+            repeat (4) @(posedge clk);
+            ext_val[60] = 1'b1;
+            repeat (4) @(posedge clk);
+            line = {line, (oe0[25] ? (out0[25] ? "1" : "0") : "z")};
+          end
+          $fdisplay(fo, "%s", line);
+          if (`CFG0.rb_active) fail("readback still active after the CCLK sequence");
+        end
+        $fclose(fo);
+        if (!op0) fail("readback disturbed operation");
+        $display("INFO: readback: %0d requests x %0d CCLK", nreq, nclk);
+      end
+
+      "osc": begin
+        // Crystal model: XTL2 (P43) follows XTL1 (P46) after +XTALNS; with the inverting
+        // amplifier this oscillates at 1 / (2 * XTALNS). Reports the XTL1 rising edges seen
+        // after start-up and the pad levels at the end (+OUT).
+        int fo, half, edges, run;
+        logic prev46;
+        if (!$value$plusargs("XTALNS=%d", half)) half = 200;
+        if (!$value$plusargs("RUNNS=%d", run)) run = 20000;
+        fork
+          forever begin                         // delay line sampled every half period
+            #(half);
+            ext_val[43] = pad0[46];
+          end
+        join_none
+        ext_en[43] = 1'b1;
+        ext_val[43] = 1'b0;
+        edges = 0;
+        fork                                    // XTL1 rising edges while operating
+          begin
+            prev46 = 1'b1;
+            forever begin
+              #1;
+              if (op0 && pad0[46] && !prev46) edges++;
+              prev46 = pad0[46];
+            end
+          end
+        join_none
+        load(0, 0);
+        ext_en[43] = 1'b1;                      // the loader releases user pins: reattach
+        check_startup(lc, "osc load");
+        #(run);
+        #(half / 2);
+        fo = $fopen(out_path, "w");
+        $fdisplay(fo, "EDGES %0d", edges);
+        $fdisplay(fo, "%h", {pad0, 1'b0});
+        $fclose(fo);
+        if (edges == 0) fail("oscillator did not run");
+        $display("INFO: osc: %0d XTL1 rising edges after start-up", edges);
+      end
+
+      "pintime": begin
+        // Timing simulation (XC2064_TIMING): like pinvec, with the interconnect delays of
+        // +DLY loaded after configuration; per step also the time (ps) from applying the
+        // vector to the last change of any pad within 300 ns.
+        int fi, fo, r;
+        logic [68:0] vval, ven;
+        logic [68:1] pads_prev;
+        longint t0, tl;
+        real now_ns;
+        string dly_path;
+        load(0, 0);
+        check_startup(lc, "pintime load");
+`ifdef XC2064_TIMING
+        if ($value$plusargs("DLY=%s", dly_path)) begin
+          int unsigned tmp [NUM_SINKS];
+          $readmemh(dly_path, tmp);
+          for (int k = 0; k < NUM_SINKS; k++) dut0.u_route.sink_dly_ps[k] = tmp[k];
+        end
+`endif
+        fi = $fopen(stim_path, "r");
+        fo = $fopen(out_path, "w");
+        while (!$feof(fi)) begin
+          r = $fscanf(fi, "%h %h\n", vval, ven);
+          if (r != 2) break;
+          for (int p = 1; p <= 68; p++) begin
+            if (ven[p]) begin
+              ext_en[p] = 1'b1;
+              ext_val[p] = vval[p];
+            end else if (p == 44 || p == 10) begin
+              ext_en[p] = 1'b1;
+              ext_val[p] = 1'b1;
+            end else if (p != 25 && p != 26) begin
+              ext_en[p] = 1'b0;
+            end
+          end
+          now_ns = $realtime;                   // via a real: casting $realtime * 1000.0
+          t0 = longint'(now_ns * 1000.0);       // directly drops the fraction in Verilator 5.020
+          tl = t0;
+          pads_prev = pad0;
+          for (int k = 0; k < 30000; k++) begin    // 300 ns in 10 ps steps
+            #0.01;
+            if (pad0 != pads_prev) begin
+              now_ns = $realtime;
+              tl = longint'(now_ns * 1000.0);
+              pads_prev = pad0;
+            end
+          end
+          $fdisplay(fo, "%h %0d", {pad0, 1'b0}, tl - t0);
+        end
+        $fclose(fi);
+        $fclose(fo);
+      end
+
       "pinvec": begin
         // Pin-level vectors on the configured chip: per line the levels of the driven pads
         // and their mask; every other user pad is released. Writes the resolved pad levels.

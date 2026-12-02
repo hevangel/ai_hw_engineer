@@ -23,7 +23,11 @@ The model covers:
 - the programmable interconnect (switch matrices, PIPs, single-length segments, the fifth
   vertical line, Long Lines, direct connections, the GCLK/ACLK clock buffers, the I/O edge
   clocks and the CLB/IOB input multiplexers), also configured from that memory (section 9);
-- the PLCC-68 pin assignment.
+- readback of the configuration through M0/RTRIG, CCLK and M1/RDATA (section 4.4);
+- the crystal oscillator amplifier on XTL1/XTL2 feeding ACLK (section 4.5);
+- the PLCC-68 pin assignment;
+- an interconnect delay model calibrated against XACT, with a timing-simulation mode
+  (section 10).
 
 ## 2. Sources
 
@@ -33,6 +37,7 @@ The model covers:
 | S2 | Xilinx, *Programmable Gate Array Design Handbook*, first edition, 1986, XC2064/XC2018 data sheet pp. 1-8..1-46 (bitsavers `_dataBooks/1986_Xilinx_Programmable_Gate_Array_Design_Handbook_First_Edition.pdf`) | primary architecture, configuration and start-up contract |
 | S3 | Xilinx, *Programmable Gate Array Data Book*, 1988, order 0010048-01 (bitsavers `_dataBooks/`) | bitstream framing figure and MAKEBITS length-count rule (XC3000 section, family-compatible format per S2) |
 | S4 | Xilinx, "XC2000 Logic Cell Array Families" data sheet, pp. 2-185..2-228 (bitsavers `fpga/XC2000/XC2000FM.PDF`, 1990s edition) | pin descriptions and the XC2064 PLCC-68 configuration pin table |
+| S5 | Xilinx application brief "Reading Back LCA Configuration Programs", in S2 pp. 2-128..2-131 | readback framing, data sense, options |
 | R1 | Ken Shirriff, "Reverse-engineering the first FPGA chip, the XC2064", righto.com, September 2020 | die structure, 160 x 71 memory, tile layout |
 | R2 | `github.com/shirriff/xc2064` @ `4d35c218f50c1e340158c19d877eaa078751f888`: `html/XC2064-def.txt` (bit map credited to Geoff Body), `html/*.js` decoder, `obsolete/test/TEST1.RBT` and `TEST1.LCA` | bit positions of every CLB/IOB field; an XACT 5.1.0 bitstream and the XACT design that produced it |
 | R3 | `github.com/swittlich/prjfreeman` @ `4b56f528d17056d35565ab71f212fdccba5c0c30` (ISC, (C) 2026 Sebastian Wittlich): `xc2064db` routing graph built from R2's bit map and decoder tables; its author reports bitstreams verified on a real XC2064-70 (PC68) and bit-identical to XACT MAKEBITS in 44 runs | routing graph (section 9) |
@@ -155,6 +160,24 @@ path to block pin I. IOBs along one edge share a clock. IOB flip-flops are reset
 configuration and by RESET. The output buffer, driven by O, is ON, OFF or controlled by TS
 (TS High disables it).
 
+### 4.4 Readback (S2 pp. 1-25, 1-30, 1-44; S5)
+
+After configuration, with DONE High, a Low-to-High transition on M0/RTRIG starts a readback
+if the configuration option allows it (on command, once after each configuration, or never).
+CCLK is then an input that clocks the data out on M1/RDATA: a dummy clock cycle, two dummy
+bits, then the 160 frames in loading order, each followed by a 0 stop bit and, except after
+the last, a 1 start bit; after the final stop bit RDATA is not driven. The data are the stored
+cells, i.e. the complement of the programming bits. Readback does not disturb operation; a
+reprogram ends it.
+
+### 4.5 Crystal oscillator (S2 p. 1-17, Fig. 10; S4)
+
+An inverting amplifier between XTL2 (P43, input) and XTL1 (P46, output), associated with the
+ACLK buffer, forms a Pierce oscillator with an external crystal. It is selected by the ACLK
+input multiplexer (code 63, R3/MAKEBITS), runs as soon as that code is loaded ("active before
+configuration is complete"), drives XTL1 in place of the IOB, and is connected to ACLK when
+configuration completes.
+
 ## 5. Modeling conventions
 
 - **Reference clock.** `clk` stands in for the internal oscillator (S2: 0.5-1.5 MHz) and
@@ -228,14 +251,21 @@ decodes from TEST1.RBT agrees with TEST1.LCA in 1,264 of 1,264 checks (report se
 | A13 | Repowering buffers do not split a segment: both halves carry the same net, and their direction bit is not modeled. | S2: buffers are bidirectional with direction set by the configuration; R3: never off, direction follows the driver (checked by R3 against XACT bitstreams). |
 | A14 | The internal logic becomes active at LC-2 only once the interconnect labels have settled (section 9). | Model convention: the device routes instantly; in every test settling happens before LC-2, so start-up timing is unchanged. |
 | A15 | Two drivers on one net: the lower label wins. | Contention is a design error; none occurs in the XACT bitstreams (R3 union-find, section 9). |
+| A16 | Readback: the dummy clock is the first CCLK rising edge after the trigger, the dummy bits (driven 1) follow the second and third, frame bit 0 the fourth; each bit appears after the rising edge that clocks it. The storage-element and IOB-input states that the device returns at unused positions are not modeled: those positions return their stored value. | S5 gives the sequence but not the edge alignment or the positions of the state bits ("MAKEMASK" data, not available). |
+| A17 | ACLK carries the amplifier output (the XTL1 level); before configuration completes ACLK reads 1. | S2 does not state the polarity. |
+| A18 | Interconnect delay: Elmore RC model of section 10 with parameters fitted to XACT's TEST1 net delays. | XACT's delay calculator is not documented; S2 describes the RC nature and the repowering buffers. |
 
 ## 8. Unsupported and out of scope
 
 - Interconnect elements without a configuration bit that R3 leaves out of the graph: six
   crossings with `col.A.io2` at P13-P23 (no PIP bit; MAKEBITS cannot program them either) and
   one K-multiplexer source each on the right and bottom edges (stubs of unknown origin).
-- Readback (M0/RTRIG, M1/RDATA), the crystal oscillator, battery back-up behavior.
-- Timing, electrical levels, TTL/CMOS thresholds and speed grades.
+- Readback of storage-element and IOB-input states (positions undocumented, A16).
+- The oscillator's analog behaviour (start-up, amplitude, frequency range); the testbench
+  closes the loop with an ideal delay line.
+- Delays of CLBs, IOBs and the clock buffers in timing simulation (only the interconnect
+  delays of section 10 are applied), speed-grade scaling, electrical levels, TTL/CMOS
+  thresholds, battery back-up behaviour.
 - No physical or silicon-equivalence claim is made from RTL tests.
 
 ## 9. Interconnect
@@ -286,3 +316,50 @@ clocks are evaluated in dependency order (ACLK, then GCLK, then the rest).
   a three-state output and a latched input on an edge clock.
 - The IOB buffer-mode decode of section 6 (A10) agrees with R3's T-multiplexer codes for all
   58 IOBs.
+
+## 10. Interconnect delay (`scripts/xc2064_timing.py`)
+
+### 10.1 Model
+
+The data book describes the interconnect as metal segments joined by pass transistors, i.e.
+RC networks, with bidirectional repowering buffers at the boundaries of nine sections (S2
+"Interconnect"). The model takes the routed tree of each driver (the switched-on connections
+of the configuration) and computes Elmore delays:
+
+- each connection is a resistance: R_out (CLB X/Y onto a line), R_pad (pad input onto a line),
+  R_sw (switch matrix, PIP, junction);
+- each node is a capacitance: C_local (single-length segment, the unit), C_fifth = C_local,
+  C_long (Long Line), plus C_load for every multiplexer input that selects it;
+- a repowering buffer on a section-boundary piece (pieces `@C`/`@F` of the single-length
+  lines) splits it: the near half loads the stage before, the buffer adds T_buf, and R_buf
+  (= R_out) drives the rest as a new stage;
+- a sink's delay is the arrival time at its selected node plus T_mux.
+
+### 10.2 Calibration
+
+The free parameters are fitted (Nelder-Mead on log-parameters) to the 75 usable net delays
+that XACT 5.1 reports in TEST1.LCA ("Netdelay", header "Speed -10"; one value of -2.0 ns is
+skipped). Pad T pins whose buffer is always on or off are placed at the T source XACT names.
+
+| Parameter | Value |
+|---|---|
+| R_sw x C_local | 0.402 ns |
+| R_out x C_local (= R_buf) | 0.185 ns |
+| R_pad x C_local | 1.011 ns |
+| C_long / C_local | 8.88 |
+| C_load / C_local | 0.352 |
+| T_buf | 3.91 ns |
+| T_mux | 0.495 ns |
+
+Fit: RMS 1.73 ns, mean |error| 1.21 ns, max 5.54 ns over 1.5-44.4 ns. Leave-one-net-out
+cross-validation: RMS 3.42 ns, max 7.13 ns. The values are of the same order as prjfreeman's
+independent estimates (about 0.5 ns per single-length segment behind a switch, 4 ns per Long
+Line and per buffer at -70). The speed grade that XACT's "Speed -10" denotes is not known.
+
+### 10.3 Timing simulation
+
+With `XC2064_TIMING` defined, every interconnect sink of `xc2064_route` follows its zero-delay
+value after `sink_dly_ps[k]` (transport delay); the testbench loads the delays that
+`xc2064_timing.py report` computes for the loaded configuration. CLBs, IOBs and the clock
+buffers stay zero-delay.
+

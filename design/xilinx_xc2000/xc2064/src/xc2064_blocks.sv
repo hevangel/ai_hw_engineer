@@ -66,6 +66,10 @@ module xc2064_blocks
   logic [7:0]  d_bus;
   logic [15:0] addr;
   logic        cclk_out, cclk_oe, dout, addr_oe, rclk, cfg_pins_oe, done_drive_low, pd;
+  logic        rdata, rdata_oe;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic        rb_active;                  // observed by the testbench
+  /* verilator lint_on UNUSEDSIGNAL */
 
   always_comb
     for (int n = 0; n < 8; n++) d_bus[n] = pad_in[D_PIN[7*n +: 7]];
@@ -80,7 +84,8 @@ module xc2064_blocks
     .cs0_n(pad_in[P_CS0]), .cs1_n(pad_in[P_CS1]), .cs2(pad_in[P_CS2]), .wrt_n(pad_in[P_WRT]),
     .cclk_out, .cclk_oe, .dout, .addr, .addr_oe, .rclk, .cfg_pins_oe, .done_drive_low,
     .cfg, .gsr, .gts, .pd, .operating, .mode(cfg_mode),
-    .route_settled, .clearing(cfg_clearing), .mem_full(cfg_mem_full), .length_count(cfg_length), .clk_count(cfg_count)
+    .route_settled, .rb_en(glb_cfg.readback_en), .rb_once(glb_cfg.readback_once),
+    .rdata, .rdata_oe, .rb_active, .clearing(cfg_clearing), .mem_full(cfg_mem_full), .length_count(cfg_length), .clk_count(cfg_count)
   );
 
   xc2064_cfg_map u_map (.cfg, .clb_cfg, .iob_cfg, .glb_cfg);
@@ -131,6 +136,8 @@ module xc2064_blocks
     pad_oe[P_DONE]     = done_drive_low;
     pad_pullup[P_DONE] = glb_cfg.done_pullup & operating;
     pad_pullup[P_M2]   = cfg_pins_oe;
+    pad_out[P_M1]      = rdata;              // M1/RDATA during readback
+    pad_oe[P_M1]       = rdata_oe;
   end
 
 endmodule

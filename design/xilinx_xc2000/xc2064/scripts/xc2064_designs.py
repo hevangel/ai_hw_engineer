@@ -289,10 +289,67 @@ def check(expect_path, out_path):
     return n, errors
 
 
-DESIGNS = {'logic': design_logic, 'counter': design_counter, 'shift': design_shift, 'iob': design_iob}
+def design_osc(rng, enc, rt):
+    """3-bit counter clocked by ACLK from the crystal oscillator (ACLK mux code 63). The
+    testbench closes the loop XTL1 (P46) -> XTL2 (P43) with a delay; the expectation is
+    produced by the testbench (count of XTL1 rising edges after start-up)."""
+    used = {43, 46}
+    clbs = rng.sample(o.CLB_NAMES, 3)
+    for k, t in enumerate(clbs):
+        enc.clb(t, counter_clb(enc, t, k))
+    rt.set_code('ACLK', 63)
+    rt.owner['ACLK'] = 'clk'
+    if not rt.route('clk', 'ACLK', ['%s.K' % t for t in clbs]):
+        return None
+    q0, q1, q2 = clbs
+    if not rt.route('q0', q0 + '.X', ['%s.A' % q1, '%s.A' % q2]) or \
+            not rt.route('q1', q1 + '.X', ['%s.C' % q2]):
+        return None
+    outs = free_pads(rng, 3, used)
+    for t, p in zip(clbs, outs):
+        enc.iob(p, {'in_reg': 0, 'tri_ctl': 0, 'buf_on': 1})
+        if not rt.route('o' + t, t + '.X', ['P%d.O' % p]):
+            return None
+    steps = [({}, {})]
+    return [], steps, 'oscillator counter %s outputs %s' % (clbs, outs)
+
+
+def design_paths(rng, enc, rt):
+    """Six pad -> CLB (X = A) -> pad paths; one input toggles per step. The timing check
+    (scripts/xc2064_timing.py check-paths) compares each output's delay with the tool."""
+    used, paths = set(), []
+    clbs = rng.sample(o.CLB_NAMES, 6)
+    ins = free_pads(rng, 6, used)
+    outs = free_pads(rng, 6, used)
+    for t, pi, po in zip(clbs, ins, outs):
+        c = off_clb()
+        c.update(lut_f=0xAA, lut_g=0xAA, f_in1_a=1, g_in1_a=1, sep_fg=1, x_sel_f=1)   # X = A
+        enc.clb(t, c)
+        enc.iob(po, {'in_reg': 0, 'tri_ctl': 0, 'buf_on': 1})
+        if not rt.route('in%d' % pi, 'P%d.I' % pi, [t + '.A']) or not rt.route('x' + t, t + '.X', ['P%d.O' % po]):
+            return None
+        paths.append((pi, t, po))
+    steps, v = [], {p: 0 for p in ins}
+    steps.append((dict(v), {po: 0 for po in outs}))
+    for s in range(60):
+        k = s % 6
+        v[ins[k]] ^= 1
+        steps.append((dict(v), {po: v[pi] for pi, _, po in paths}))
+    return ins, steps, 'paths ' + json.dumps(paths)
+
+
+DESIGNS = {'paths': design_paths, 'osc': design_osc, 'logic': design_logic, 'counter': design_counter, 'shift': design_shift, 'iob': design_iob}
 
 
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == 'check-osc':
+        # the counter outputs equal the XTL1 rising edges seen after start-up, modulo 8
+        outs = json.loads(open(sys.argv[2]).readline().split('outputs ', 1)[1])
+        lines = open(sys.argv[3]).read().split()
+        edges, pads = int(lines[1]), int(lines[2], 16)
+        got = sum(((pads >> p) & 1) << k for k, p in enumerate(outs))
+        print('check-osc: %d XTL1 rising edges, counter %d, expected %d' % (edges, got, edges % 8))
+        sys.exit('FAIL check-osc' if got != edges % 8 or edges == 0 else 0)
     if len(sys.argv) == 4 and sys.argv[1] == 'check':
         n, errors = check(sys.argv[2], sys.argv[3])
         for e in errors[:20]:

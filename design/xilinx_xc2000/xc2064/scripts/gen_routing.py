@@ -43,7 +43,14 @@ def driver_ids():
     ids['ACLK'] = 187
     for n, s in enumerate(SIDES):
         ids['IOCLK.' + s] = 188 + n
+    ids['OSC'] = 192
     return ids
+
+
+# Multiplexer sources without a routing node, from Xilinx MAKEBITS as documented by prjfreeman
+# (docs/xact.md, "Clock buffer inputs"): code 63 of the ACLK input multiplexer CLK.II.I selects
+# the crystal oscillator amplifier (XACT OSC.II.O).
+EXTRA_SOURCES = {'ACLK': [(63, 'OSC')]}
 
 
 def sink_list():
@@ -106,6 +113,7 @@ def main():
         for _, s in srcs:
             if s not in nidx and s not in drv:
                 sys.exit('unknown mux source %s for %s' % (s, sink))
+        srcs = list(srcs) + [list(x) for x in EXTRA_SOURCES.get(sink, ())]
         mux_of[sink] = (bits, srcs)
     unknown = set(mux_of) - {s for s, _ in sinks}
     if unknown:
@@ -118,7 +126,7 @@ def main():
     w('// Programmable interconnect of the XC2064: %d routing nodes, %d connections, %d multiplexers.'
       % (nn, len(g['edges']), len(g['muxes'])))
     w('// Model: spec section 9. Driver labels: 0-63 CLB X, 64-127 CLB Y, 128-185 pad inputs')
-    w('// (IOB order), 186 GCLK, 187 ACLK, 188-191 I/O clocks T/R/B/L, 255 none.')
+    w('// (IOB order), 186 GCLK, 187 ACLK, 188-191 I/O clocks T/R/B/L, 192 oscillator, 255 none.')
     w('/* verilator lint_off UNUSEDSIGNAL */')
     w('module xc2064_route')
     w('(')
@@ -135,6 +143,8 @@ def main():
     w('  output logic [3:0]                          io_clk,    // top, right, bottom, left')
     w('  output logic                                gclk,')
     w('  output logic                                aclk,')
+    w('  input  logic                                osc,       // crystal oscillator amplifier output')
+    w('  output logic                                osc_sel,   // ACLK multiplexer selects the oscillator')
     w('  output logic                                settled,   // no label changed this cycle')
     assert len(sinks) == 442
     w('  output logic [xc2064_pkg::NUM_SINKS*8-1:0]  sink_label // per sink, order of the index file')
@@ -143,7 +153,7 @@ def main():
     w('')
     w('  localparam int NN = %d;' % nn)
     w('  logic [NN*8-1:0] lab, nxt;')
-    w('  logic [191:0]    drv_a, drv_g, drv;  // driver values visible to ACLK, GCLK, other sinks')
+    w('  logic [192:0]    drv_a, drv_g, drv;  // driver values visible to ACLK, GCLK, other sinks')
     w('  logic            gclk_v, aclk_v;')
     w('')
     w('  function automatic logic [7:0] mn(input logic [7:0] a, input logic [7:0] b);')
@@ -153,9 +163,9 @@ def main():
     w('  // A sink reads the driver whose label it selects; an undriven line reads 1.')
     w('  // Evaluation order avoids false loops: ACLK reads lines and pads, GCLK may also read a')
     w('  // line driven by ACLK, and the I/O clocks are only read by the IOB flip-flops.')
-    w("  assign drv_a = {4'hF, 1'b1, 1'b1, iob_i, clb_y, clb_x};")
-    w("  assign drv_g = {4'hF, aclk_v, 1'b1, iob_i, clb_y, clb_x};")
-    w("  assign drv   = {4'hF, aclk_v, gclk_v, iob_i, clb_y, clb_x};")
+    w("  assign drv_a = {osc, 4'hF, 1'b1, 1'b1, iob_i, clb_y, clb_x};")
+    w("  assign drv_g = {1'b1, 4'hF, aclk_v, 1'b1, iob_i, clb_y, clb_x};")
+    w("  assign drv   = {1'b1, 4'hF, aclk_v, gclk_v, iob_i, clb_y, clb_x};")
     w('  assign gclk = gclk_v;')
     w('  assign aclk = aclk_v;')
     w('')
@@ -189,10 +199,23 @@ def main():
             expr = "(%s == %d'd%d) ? %s : %s" % (code, len(bits), c, lab(src), expr)
         w('  assign sink_label[%d*8 +: 8] = %s;  // %s' % (k, expr, sink))
     w('')
+    w('  // Value of every sink (zero-delay); in timing simulation each sink follows it after')
+    w('  // its interconnect delay (spec section 10), loaded by the testbench into sink_dly_ps.')
     for k, (sink, sig) in enumerate(sinks):
         d = {'ACLK': 'drv_a', 'GCLK': 'drv_g'}.get(sink, 'drv')
         l = 'sink_label[%d*8 +: 8]' % k
-        w("  assign %s = (%s < 8'd192) ? %s[%s] : 1'b1;" % (sig, l, d, l))
+        w("  wire sv%d = (%s < 8'd193) ? %s[%s] : 1'b1;  // %s" % (k, l, d, l, sink))
+    w('`ifdef XC2064_TIMING')
+    w('  int unsigned sink_dly_ps [xc2064_pkg::NUM_SINKS];')
+    w('  initial for (int k = 0; k < xc2064_pkg::NUM_SINKS; k++) sink_dly_ps[k] = 0;')
+    for k, (sink, sig) in enumerate(sinks):
+        w('  always @(sv%d) %s <= #(real\'(sink_dly_ps[%d]) / 1000.0) sv%d;' % (k, sig, k, k))
+    w('`else')
+    for k, (sink, sig) in enumerate(sinks):
+        w('  assign %s = sv%d;' % (sig, k))
+    w('`endif')
+    abits = mux_of['ACLK'][0]
+    w("  assign osc_sel = ({%s} == %d'd63);" % (', '.join('cfg[%d]' % b for b in reversed(abits)), len(abits)))
     w('')
     w('endmodule')
     open(sys.argv[2], 'w').write('\n'.join(out) + '\n')

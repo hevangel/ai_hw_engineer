@@ -43,10 +43,19 @@ Design decisions:
 - The graph is committed as data (like the bit map), so regressions do not run third-party
   code; `export_graph.py` regenerates it from a prjfreeman checkout.
 
+## Milestone 3: readback, oscillator, interconnect delay
+
+| Step | Deliverable | Status |
+|---|---|---|
+| 1 | Readback state machine in `xc2064_config.sv` (M0/RTRIG, CCLK, M1/RDATA; options; formal invariants) | done |
+| 2 | Crystal oscillator amplifier in `xc2064.sv`, ACLK code 63 as an extra source in `gen_routing.py` | done |
+| 3 | `scripts/xc2064_timing.py`: Elmore model, fit to XACT TEST1 net delays (`src/xc2064_delay_params.json`), per-sink report | done |
+| 4 | `XC2064_TIMING` transport delays on every interconnect sink, loaded by the testbench | done |
+
 ## Open
 
-- Readback and the crystal oscillator.
-- Timing (the interconnect is zero-delay).
+- Storage-element/IOB-input states in readback data (bit positions unknown).
+- CLB, IOB and clock-buffer delays in timing simulation; speed-grade scaling.
 - Re-run of the flow in the project Docker image.
 
 The Rust synthesis/place/route/bitstream tools are a separate later workstream.
