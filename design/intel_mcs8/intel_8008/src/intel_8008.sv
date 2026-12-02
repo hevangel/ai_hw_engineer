@@ -444,10 +444,42 @@ module intel_8008 (
     // the register-ALU result/flag group (-D FORMAL_SKIP_ALU); "prove_alu"
     // checks that group with the already proven base properties assumed
     // (-D FORMAL_ALU_ONLY). Both are safety proofs, so the split is sound.
-    `ifdef FORMAL_ALU_ONLY
-    `define F_BASE assume
+    //
+    // "prove" is further split into ordered groups for run time (tasks
+    // prove_g1..prove_g3, -D FORMAL_PG<n>): G1 bus strobes, register write
+    // bounds and the READY freeze; G2 address ring invariant and PC wrap; G3
+    // retirement contract and the INR/DCR M NOP. Task n asserts group n,
+    // assumes only groups proven by earlier tasks and drops later groups, so
+    // the assume-guarantee chain is not circular.
+    `define F_SKIP(x) begin end
+    // G3 may be split further (-D FORMAL_PG3_CLASS=k -D FORMAL_PG3_HI=h):
+    // retirements of opcode class k with op[7:6] == h. The 16 cases
+    // partition all retirements.
+    `ifdef FORMAL_PG3_CLASS
+    `define F_G3_GO (32'(instr_class(op)) == `FORMAL_PG3_CLASS && 32'(op[7:6]) == `FORMAL_PG3_HI)
     `else
-    `define F_BASE assert
+    `define F_G3_GO 1'b1
+    `endif
+    `ifdef FORMAL_ALU_ONLY
+    `define F_G1(x) assume(x)
+    `define F_G2(x) assume(x)
+    `define F_G3(x) assume(x)
+    `elsif FORMAL_PG1
+    `define F_G1(x) assert(x)
+    `define F_G2(x) `F_SKIP(x)
+    `define F_G3(x) `F_SKIP(x)
+    `elsif FORMAL_PG2
+    `define F_G1(x) assume(x)
+    `define F_G2(x) assert(x)
+    `define F_G3(x) `F_SKIP(x)
+    `elsif FORMAL_PG3
+    `define F_G1(x) assume(x)
+    `define F_G2(x) assume(x)
+    `define F_G3(x) assert(x)
+    `else
+    `define F_G1(x) assert(x)
+    `define F_G2(x) assert(x)
+    `define F_G3(x) assert(x)
     `endif
     // prove_alu is further split per ALU operation for run time
     // (-D FORMAL_ALU_OP=0..7: register ALU op op[5:3]; 8: INR/DCR r). The
@@ -456,6 +488,12 @@ module intel_8008 (
     `define F_ALU_GO(o) (32'(o) == `FORMAL_ALU_OP)
     `else
     `define F_ALU_GO(o) 1'b1
+    `endif
+    // and optionally per source register (-D FORMAL_ALU_SRC=0..6).
+    `ifdef FORMAL_ALU_SRC
+    `define F_ALU_SRC_GO (32'(op[2:0]) == `FORMAL_ALU_SRC)
+    `else
+    `define F_ALU_SRC_GO 1'b1
     `endif
     // Shadow of the accepted instruction: latched at the opcode-accept cycle,
     // valid through retirement. The retire pulse always lands at least one
@@ -548,37 +586,37 @@ module intel_8008 (
         if (rst_n) begin
             // Bus strobes: exactly one transaction kind at a time, and the
             // address/port selection matches the owning state.
-            `F_BASE(!(mem_read && mem_write));
-            `F_BASE(!(io_read && io_write));
-            `F_BASE(!(mem_read && io_read));
-            `F_BASE(!(mem_write && io_write));
+            `F_G1(!(mem_read && mem_write));
+            `F_G1(!(io_read && io_write));
+            `F_G1(!(mem_read && io_read));
+            `F_G1(!(mem_write && io_write));
             if (state == FETCH || state == IMM || state == ADDR_LO ||
                 state == ADDR_HI) begin
-                `F_BASE(mem_read);
-                `F_BASE(mem_addr == pc);
+                `F_G1(mem_read);
+                `F_G1(mem_addr == pc);
             end else if (state == MEM_R) begin
-                `F_BASE(mem_read && mem_addr == effective_addr);
+                `F_G1(mem_read && mem_addr == effective_addr);
             end else if (state == MEM_W) begin
-                `F_BASE(mem_write && mem_addr == effective_addr);
-                `F_BASE(mem_data_o == (op == 8'h3e ? immediate : r[op[2:0]]));
+                `F_G1(mem_write && mem_addr == effective_addr);
+                `F_G1(mem_data_o == (op == 8'h3e ? immediate : r[op[2:0]]));
             end else if (state == IO_R) begin
-                `F_BASE(io_read && io_port == op[5:1]);
+                `F_G1(io_read && io_port == op[5:1]);
             end else if (state == IO_W) begin
-                `F_BASE(io_write && io_port == op[5:1]);
+                `F_G1(io_write && io_port == op[5:1]);
             end else begin
-                `F_BASE(!mem_read && !mem_write && !io_read && !io_write);
+                `F_G1(!mem_read && !mem_write && !io_read && !io_write);
             end
             // Register file writes stay in bounds by construction; the single
             // write port must name a defined register.
-            if (r_we) `F_BASE(r_waddr <= 3'd6);
+            if (r_we) `F_G1(r_waddr <= 3'd6);
             // Ready freezes the whole architectural state.
             if (formal_past_valid && $past(rst_n) && !$past(ready)) begin
-                `F_BASE(pc == $past(pc));
-                `F_BASE(sp == $past(sp));
-                `F_BASE(op == $past(op));
-                `F_BASE(state == $past(state));
-                `F_BASE(flags_debug == $past(flags_debug));
-                `F_BASE(regs_packed == $past(regs_packed));
+                `F_G1(pc == $past(pc));
+                `F_G1(sp == $past(sp));
+                `F_G1(op == $past(op));
+                `F_G1(state == $past(state));
+                `F_G1(flags_debug == $past(flags_debug));
+                `F_G1(regs_packed == $past(regs_packed));
             end
             // Address ring invariant (issue #318): one cycle changes at most the
             // register the pointer leaves and the one it lands on, and the
@@ -587,73 +625,73 @@ module intel_8008 (
             if (formal_past_valid && $past(rst_n)) begin
                 for (int i = 0; i < 8; i++)
                     if (3'(i) != $past(sp) && 3'(i) != sp)
-                        `F_BASE(ring[i] == $past(ring[i]));
-                `F_BASE(sp == $past(sp) || sp == $past(sp) + 3'd1 ||
+                        `F_G2(ring[i] == $past(ring[i]));
+                `F_G2(sp == $past(sp) || sp == $past(sp) + 3'd1 ||
                        sp == $past(sp) - 3'd1);
                 // PC increments are 14-bit and wrap from 0x3FFF to 0x0000.
                 if ($past(ready) && ($past(state) == IMM || $past(state) == ADDR_LO))
-                    `F_BASE(pc == $past(pc) + 14'd1);
+                    `F_G2(pc == $past(pc) + 14'd1);
                 if ($past(ready) && $past(state) == FETCH && !$past(interrupt_i) &&
                     $past(pc) == 14'h3fff && state != FETCH)
-                    `F_BASE(pc == 14'h0000);
+                    `F_G2(pc == 14'h0000);
             end
             // Retirement contract, per opcode class. The retire pulse arrives
             // one cycle after the instruction's last execute state, so the
             // committed pc/sp/flags are already visible and the final cycle's
             // memory byte is $past(mem_data_i).
-            if (retire) begin
+            if (retire && `F_G3_GO) begin
                 case (instr_class(op))
                     2'd0: begin
-                        `F_BASE(pc == f_next);
-                        `F_BASE(sp == f_sp);
+                        `F_G3(pc == f_next);
+                        `F_G3(sp == f_sp);
                     end
                     2'd1: begin
-                        `F_BASE(pc == f_next + 14'd1);
-                        `F_BASE(sp == f_sp);
+                        `F_G3(pc == f_next + 14'd1);
+                        `F_G3(sp == f_sp);
                     end
                     2'd2: begin
                         if ((op & 8'hc7) == 8'h05) begin // RST
-                            `F_BASE(pc == {8'd0, op[5:3], 3'b000});
-                            `F_BASE(sp == f_sp + 3'd1);
-                            `F_BASE(ring[f_sp] == f_next);
+                            `F_G3(pc == {8'd0, op[5:3], 3'b000});
+                            `F_G3(sp == f_sp + 3'd1);
+                            `F_G3(ring[f_sp] == f_next);
                         end else if ((op & 8'hc7) == 8'h07) begin
                             // RET and its documented aliases pop unconditionally.
-                            `F_BASE(pc == f_ret);
-                            `F_BASE(sp == f_sp - 3'd1);
-                            `F_BASE(ring[f_sp] == f_next);
+                            `F_G3(pc == f_ret);
+                            `F_G3(sp == f_sp - 3'd1);
+                            `F_G3(ring[f_sp] == f_next);
                         end else if (op[5] == flag_bit(op[4:3])) begin
-                            `F_BASE(pc == f_ret);
-                            `F_BASE(sp == f_sp - 3'd1);
-                            `F_BASE(ring[f_sp] == f_next);
+                            `F_G3(pc == f_ret);
+                            `F_G3(sp == f_sp - 3'd1);
+                            `F_G3(ring[f_sp] == f_next);
                         end else begin
-                            `F_BASE(pc == f_next);
-                            `F_BASE(sp == f_sp);
+                            `F_G3(pc == f_next);
+                            `F_G3(sp == f_sp);
                         end
                     end
                     default: begin // JMP/CAL or memory-cycle instruction
                         if ($past(state) == ADDR_HI) begin
                             if (op[2] || (op[5] == flag_bit(op[4:3]))) begin
-                                `F_BASE(pc == f_target);
+                                `F_G3(pc == f_target);
                                 if (op[1]) begin // CAL taken
-                                    `F_BASE(sp == f_sp + 3'd1);
-                                    `F_BASE(ring[f_sp] == f_next + 14'd2);
+                                    `F_G3(sp == f_sp + 3'd1);
+                                    `F_G3(ring[f_sp] == f_next + 14'd2);
                                 end else begin
-                                    `F_BASE(sp == f_sp);
+                                    `F_G3(sp == f_sp);
                                 end
                             end else begin
-                                `F_BASE(pc == f_next + 14'd2);
-                                `F_BASE(sp == f_sp);
+                                `F_G3(pc == f_next + 14'd2);
+                                `F_G3(sp == f_sp);
                             end
                         end else begin // LdM/LMr/ALU-M retirement
-                            `F_BASE(pc == f_next);
-                            `F_BASE(sp == f_sp);
+                            `F_G3(pc == f_next);
+                            `F_G3(sp == f_sp);
                         end
                     end
                 endcase
 `ifndef FORMAL_SKIP_ALU
                 // Register-form ALU: result and all four flags (issue #318
                 // flag checks; the logic ops clear carry, CP leaves A alone).
-                if (op[7:6] == 2'b10 && op[2:0] != 3'd7 && `F_ALU_GO(op[5:3])) begin
+                if (op[7:6] == 2'b10 && op[2:0] != 3'd7 && `F_ALU_GO(op[5:3]) && `F_ALU_SRC_GO) begin
                     assert(flags_debug == f_alu[12:9]);
                     assert(r[0] == (f_alu[8] ? f_alu[7:0] : f_reg(3'd0)));
                 end
@@ -668,9 +706,9 @@ module intel_8008 (
                 // F1: undefined INR/DCR M (octal 070/071) is a full NOP.
                 if ((op & 8'hc7) == 8'h00 || (op & 8'hc7) == 8'h01) begin
                     if (op[5:3] == 3'd7) begin
-                        `F_BASE(pc == f_next);
-                        `F_BASE(flags_debug == $past(flags_debug));
-                        `F_BASE(regs_packed == $past(regs_packed));
+                        `F_G3(pc == f_next);
+                        `F_G3(flags_debug == $past(flags_debug));
+                        `F_G3(regs_packed == $past(regs_packed));
                     end
                 end
             end
