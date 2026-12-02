@@ -296,7 +296,7 @@ public:
     bool cyc_io = false, cyc_wr = false, cyc_inta = false, cyc_special = false;
     bool txn_on = false;
     uint32_t io_img = 0, io_base = 0;
-    uint64_t bus_cycles = 0, bs16_cycles = 0, piped_cycles = 0, xpiped_cycles = 0;
+    uint64_t bus_cycles = 0, bs16_cycles = 0, piped_cycles = 0, xpiped_cycles = 0, dup_writes = 0, dup_errors = 0;
     struct PinCyc { uint32_t addr = 0, be = 0, wait = 0; bool io = false, wr = false, inta = false, special = false, bs16 = false, npx = false; };
     uint64_t npx_cycles = 0;
     PinCyc cur, nxt;
@@ -416,15 +416,26 @@ public:
         dut.eval();
         if (ready && cyc_wr && !cyc_io && !cyc_special) {
             unsigned lanes = cyc_be;
+            uint32_t wd = dut.d_o;
 #if defined(BUS_DX)
             if (cyc_bs16 && (lanes & 3) && (lanes & 0xC)) lanes &= 3;
+            // Write data duplication (datasheet 5.4): a write with only
+            // BE2#/BE3# active also drives D31-D16 on D15-D0. A 16-bit
+            // device (BS16#) takes the upper half from D15-D0.
+            if (!(lanes & 3)) {
+                ++dup_writes;
+                if ((wd & 0xFFFF) != (wd >> 16)) {
+                    if (++dup_errors <= 10) printf("BUS write duplication missing: addr=%08x be=%x d=%08x\n", (unsigned)cyc_addr, lanes, (unsigned)wd);
+                }
+                if (cyc_bs16) wd = (wd & 0xFFFF) * 0x10001u;
+            }
 #endif
             for (unsigned k = 0; k < NL; ++k) {
                 if (!(lanes >> k & 1)) continue;
                 uint32_t a = phys(cyc_addr + k);
                 if (a >= MEMSZ) continue;
                 undo.emplace_back(a, mem[a]);
-                mem[a] = uint8_t(dut.d_o >> (8 * k));
+                mem[a] = uint8_t(wd >> (8 * k));
                 rtl_writes[a] = mem[a];
             }
         }
@@ -908,6 +919,10 @@ int main(int argc, char **argv) {
     printf("NPX 80387SX bus cycles=%" PRIu64 "\n", b.npx_cycles);
 #endif
     printf("BUS cycles=%" PRIu64 " bs16-cycles=%" PRIu64 " pipelined-cycles=%" PRIu64 " (across transactions %" PRIu64 ")\n", b.bus_cycles, b.bs16_cycles, b.piped_cycles, b.xpiped_cycles);
+#if defined(BUS_DX)
+    printf("BUS upper-half writes=%" PRIu64 " duplication-errors=%" PRIu64 "\n", b.dup_writes, b.dup_errors);
+    if (b.dup_errors) fails += b.dup_errors;
+#endif
 #endif
     printf("FPU transcendental results within tolerance but not bit-exact: %" PRIu64 " steps, max %" PRIu64 " ULP\n", trans_approx, trans_max_ulp);
     printf("EVENTS esc/wait-steps=%" PRIu64, esc_steps);

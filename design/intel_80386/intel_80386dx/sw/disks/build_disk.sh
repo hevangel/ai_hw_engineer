@@ -83,6 +83,14 @@ case $sc in
     printf 'a\r\nmov ax,1234\r\ninc ax\r\nadd ax,ax\r\nshl ax,1\r\nmov cx,3\r\nnop\r\nloop 10e\r\nint 20\r\n\r\nt 6\r\ng\r\nq\r\n' > "$tmp/dbg.txt"
     mcopy -i "$out" "$tmp/dbg.txt" ::/DBG.TXT
     printf 'DRTEST\r\nPMDBG\r\nV86DBG\r\nPMPATHS\r\nDEBUG < DBG.TXT\r\n' >> "$bat" ;;
+  cov)
+    # Coverage-guided directed tests: PMCOV.COM (protected-mode and system
+    # paths the coverage run left unreached) and FPUCOV.COM (x87 paths).
+    nasm -f bin -o "$tmp/pmcov.com" "$here/../tools/pmcov.asm"
+    mcopy -i "$out" "$tmp/pmcov.com" ::/PMCOV.COM
+    nasm -f bin -o "$tmp/fpucov.com" "$here/../tools/fpucov.asm"
+    mcopy -i "$out" "$tmp/fpucov.com" ::/FPUCOV.COM
+    printf 'PMCOV\r\nFPUCOV\r\n' >> "$bat" ;;
   mf)
     # Exception 16: MFTEST.COM, traced on Bochs at CPU level 4 (CR0.NE = 1)
     # and run on the 386 with ERROR# wired to the 80387.

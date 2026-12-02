@@ -30,6 +30,10 @@ author is the same agent in every session — the useful question is never
   Earlier SX FPU runs forwarded core transactions to the 80387, so the pin
   address was never checked; found when the 80387SX was put on the pins.
 
+- [2026-12-02 - 386DX: write data duplication missing](2026-12-02-i386dx-write-data-duplication.md)
+  The bench memory took each byte from its own lane, as a 32-bit device; found
+  while modelling a 16-bit device on D15-D0 for the bus-unit formal harness.
+
 - [2026-11-30 - x87 benches: FRSTOR register check compared pointers](2026-11-30-x87-bench-wide-compare.md)
   `==` on a Verilator `VlWide` port compared array addresses, so the 8087,
   80287 and 80387 FSAVE/FRSTOR register checks could never pass; now byte-wise.
