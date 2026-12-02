@@ -24,7 +24,8 @@ module xc2064_blocks
   output logic [68:1]          pad_out,
   output logic [68:1]          pad_oe,
   output logic [68:1]          pad_pullup,
-  // routing-abstracted fabric
+  // Block pins. With the interconnect attached, CLB outputs feed CLB inputs through the routing:
+  // a real combinational feedback path of the device.
   input  logic [xc2064_pkg::NUM_CLB-1:0]   clb_a,
   input  logic [xc2064_pkg::NUM_CLB-1:0]   clb_b,
   input  logic [xc2064_pkg::NUM_CLB-1:0]   clb_c,

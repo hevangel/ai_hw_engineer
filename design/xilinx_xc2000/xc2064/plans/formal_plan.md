@@ -19,5 +19,8 @@ Mutation checks (manual, recorded in the report): swapping set/reset priority an
 table address bits fail `clb_func`/`clb_store`; starting up without a full memory fails
 `cfg_prove`.
 
-Not covered formally: a complete configuration to DONE (12,045 clocks) — covered by
+Not covered formally: the interconnect (`xc2064_route`, 663 label registers); it is checked
+by simulation against XACT nets and an independent union-find (testplan T10-T12).
+
+Also not covered formally: a complete configuration to DONE (12,045 clocks) — covered by
 simulation T1-T6.

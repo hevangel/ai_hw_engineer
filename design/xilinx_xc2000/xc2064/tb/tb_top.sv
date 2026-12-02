@@ -468,6 +468,39 @@ module tb_top;
         $display("INFO: vectors: %0d steps applied", step);
       end
 
+      "pinvec": begin
+        // Pin-level vectors on the configured chip: per line the levels of the driven pads
+        // and their mask; every other user pad is released. Writes the resolved pad levels.
+        int fi, fo, r, step;
+        logic [68:0] vval, ven;
+        load(0, 0);
+        check_startup(lc, "pinvec load");
+        fi = $fopen(stim_path, "r");
+        fo = $fopen(out_path, "w");
+        step = 0;
+        while (!$feof(fi)) begin
+          r = $fscanf(fi, "%h %h\n", vval, ven);
+          if (r != 2) break;
+          for (int p = 1; p <= 68; p++) begin
+            if (ven[p]) begin
+              ext_en[p] = 1'b1;
+              ext_val[p] = vval[p];
+            end else if (p == 44 || p == 10) begin
+              ext_en[p] = 1'b1;
+              ext_val[p] = 1'b1;
+            end else if (p != 25 && p != 26) begin
+              ext_en[p] = 1'b0;
+            end
+          end
+          #40;
+          $fdisplay(fo, "%h", {pad0, 1'b0});
+          step++;
+        end
+        $fclose(fi);
+        $fclose(fo);
+        $display("INFO: pinvec: %0d steps applied", step);
+      end
+
       default: fail({"unknown test ", test_name});
     endcase
 

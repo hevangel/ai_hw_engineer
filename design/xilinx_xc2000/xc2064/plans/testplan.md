@@ -14,6 +14,13 @@ checks. Reference files are fetched by `fetch_refs.sh` (spec section 2, R2).
 | T7 | Missing frame | stream with one frame removed, LC + 200 clocks | DONE stays Low, memory not full |
 | T8 | Power-down and RESET after configuration | PWRDWN Low/High, RESET Low | outputs off, direct inputs High, storage reset, DONE Low two clocks after PWRDWN, no reconfiguration on RESET |
 | T9 | CLB/IOB behavior, 4 seeds x 600 steps | random legal CLB/IOB configurations encoded into a bitstream and loaded through the pins; one input change per CLB per step; I/O clock or pad/O/TS changes | Python reference model of spec sections 4.2-4.3 and A1-A7 predicts X, Y, Q, I, pad drive |
+| T10 | Full chip, TEST1 | TEST1.RBT through the pins of `xc2064` | memory; start-up; every routed TEST1.LCA net's sinks resolve to its driver (`check-nets`); all 442 sink labels vs union-find (`check-route`) |
+| T11 | Full chip, nine XACT bitstreams (openxc2064) | XACT's own serial stream from each .BIT | memory; start-up; all 442 sink labels vs union-find |
+| T12 | Full chip, pin-level designs, 3 seeds | `logic`, `counter` (GCLK, RESET), `shift` (ACLK, direct connections), `iob` (three-state, latched input, edge clock) placed and routed on the graph | every observed output pad vs a behavioral model of the intended design |
+
+Sensitivity: a variant of the interconnect with every bidirectional connection made one-way
+fails T10-T12 (TEST1 387/442 sinks; logic 937/1,800, counter 235/477, shift 184/484 pin
+samples).
 
 T9 excludes configurations that can ring through Q (transparent latch, G-derived clock, or
 set and reset both enabled while a table reads Q) and steps whose result depends on a

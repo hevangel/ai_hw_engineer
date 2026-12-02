@@ -87,5 +87,50 @@ if [ "${1:-}" != quick ]; then
     done
 fi
 
+echo "=== full chip: interconnect generated from the committed graph is current ==="
+python3 "$SCRIPT_DIR/gen_routing.py" "$DESIGN_DIR/src/xc2064_graph.json" "$WORK/xc2064_route.sv" "$WORK/xc2064_route_index.json" >/dev/null
+cmp "$WORK/xc2064_route.sv" "$DESIGN_DIR/src/xc2064_route.sv"
+cmp "$WORK/xc2064_route_index.json" "$DESIGN_DIR/src/xc2064_route_index.json"
+
+echo "=== full chip: build (Verilator, XC2064_FULL_CHIP) ==="
+# shellcheck disable=SC2086
+$VERILATOR --binary --timing -j 0 -Wno-fatal -Wno-UNOPTFLAT -Wno-WIDTHCONCAT -O2 -DXC2064_FULL_CHIP \
+    --top-module tb_top -Mdir "$WORK/obj_full" -o tb_full $SRCS "$DESIGN_DIR/src/xc2064_route.sv" \
+    "$DESIGN_DIR/src/xc2064.sv" > "$WORK/build_full.log" 2>&1 || { cat "$WORK/build_full.log"; exit 1; }
+SIM="$WORK/obj_full/tb_full"
+INDEX="$DESIGN_DIR/src/xc2064_route_index.json"
+
+echo "=== full chip: XACT TEST1 nets and interconnect ==="
+run full_test1 +TEST=load +MODE=0 +BITS="$WORK/test1.bits" +DUMP="$WORK/full_test1.dump" +ROUTE="$WORK/full_test1.route"
+check full_test1_mem check-mem "$WORK/full_test1.dump" "$WORK/test1.frames"
+check full_test1_nets check-nets "$WORK/full_test1.route" "$INDEX" "$REFS/TEST1.LCA" "$WORK/full_test1.dump"
+check full_test1_route check-route "$WORK/full_test1.route" "$DESIGN_DIR/tb/xact_expect/TEST1.expect"
+
+if [ "${1:-}" != quick ]; then
+    echo "=== full chip: XACT bitstreams (openxc2064) ==="
+    for n in AND_OR BIG BIG2 COUNTER LUT2 LUT3 LUT4 LUT_TEST PIN_FIND; do
+        $ORACLE bit2bits "$REFS/$n.BIT" "$WORK/$n.bits" "$WORK/$n.frames" > /dev/null
+        run "xact_$n" +TEST=load +MODE=0 +BITS="$WORK/$n.bits" +DUMP="$WORK/$n.dump" +ROUTE="$WORK/$n.route"
+        check "xact_${n}_mem" check-mem "$WORK/$n.dump" "$WORK/$n.frames"
+        check "xact_${n}_route" check-route "$WORK/$n.route" "$DESIGN_DIR/tb/xact_expect/$n.expect"
+    done
+
+    echo "=== full chip: pin-level designs ==="
+    DESIGNS="python3 $SCRIPT_DIR/xc2064_designs.py"
+    for seed in 1 2 3; do
+        mkdir -p "$WORK/designs$seed"
+        for d in logic counter shift iob; do
+            D="$WORK/designs$seed"
+            $DESIGNS "$d" "$DESIGN_DIR/src/xc2064_graph.json" "$REFS/XC2064-def.txt" "$seed" "$D" > "$D/$d.gen"
+            run "pin_${d}_$seed" +TEST=pinvec +MODE=0 +BITS="$D/$d.bits" +STIM="$D/$d.stim" +OUT="$D/$d.out"
+            if $DESIGNS check "$D/$d.expect" "$D/$d.out" > "$D/$d.chk" 2>&1; then
+                PASS=$((PASS + 1)); sed "s/^/  [pin_${d}_$seed] /" "$D/$d.gen" "$D/$d.chk"
+            else
+                FAIL=$((FAIL + 1)); echo "  [pin_${d}_$seed] FAILED"; cat "$D/$d.chk"
+            fi
+        done
+    done
+fi
+
 echo "=== simulation summary: $PASS passed, $FAIL failed ==="
 [ "$FAIL" -eq 0 ]

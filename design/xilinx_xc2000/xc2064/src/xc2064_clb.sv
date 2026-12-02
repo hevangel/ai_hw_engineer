@@ -18,11 +18,14 @@ module xc2064_clb
 (
   input  xc2064_pkg::clb_cfg_t cfg,
   input  logic     gsr,      // global storage reset (initialization, RESET pin, PWRDWN)
+  // Through the interconnect, CLB outputs can reach CLB inputs (real feedback paths).
+  /* verilator lint_off UNOPTFLAT */
   input  logic     a,
   input  logic     b,
   input  logic     c,
   input  logic     d,
   input  logic     k,
+  /* verilator lint_on UNOPTFLAT */
   output logic     x,
   output logic     y,
   // The storage output Q is a function variable and the latch is transparent while its

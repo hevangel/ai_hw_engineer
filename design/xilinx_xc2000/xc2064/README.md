@@ -15,20 +15,23 @@ in 2009. Member of the [XC2000 family](../README.md).
 
 ## Status
 
-Milestone 1 of [hevangel/ai_hw_engineer#343](https://github.com/hevangel/ai_hw_engineer/issues/343):
+Milestones 1 and 2 of [hevangel/ai_hw_engineer#343](https://github.com/hevangel/ai_hw_engineer/issues/343):
 
 - **Implemented:** configuration controller for all five modes (slave serial, master
   serial, master parallel low/high, peripheral), daisy chain, length-count start-up, abort,
-  reprogram and power-down; the 160 x 71 configuration memory; all 64 CLBs and 58 IOBs
-  decoded from that memory; PLCC-68 pins.
-- **Verified:** the XACT 5.1.0 bitstream TEST1.RBT loads bit-exactly in every mode with
-  start-up at LC-2/LC-1/LC; the CLB/IOB settings the RTL decodes from it agree with the XACT
-  design TEST1.LCA in 1,264/1,264 checks; 39 simulation checks, formal proofs and Yosys
-  synthesis pass ([report](report/final_report.md)).
-- **Not yet implemented:** the programmable interconnect is not decoded from the bitstream;
-  CLB/IOB block pins are exposed as ports and the testbench supplies connectivity. Readback
-  and the crystal oscillator are not modeled. No timing, electrical or silicon-equivalence
-  claim is made.
+  reprogram and power-down; the 160 x 71 configuration memory; all 64 CLBs and 58 IOBs; the
+  programmable interconnect (switch matrices, PIPs, single-length segments, Long Lines, direct
+  connections, GCLK/ACLK clock buffers, I/O edge clocks, CLB/IOB input multiplexers), all
+  configured from that memory; PLCC-68 pins. `xc2064` is the complete chip.
+- **Verified:** XACT 5.1.0 TEST1.RBT loads bit-exactly in every mode with start-up at
+  LC-2/LC-1/LC, decodes in agreement with the XACT design TEST1.LCA (1,264/1,264 block
+  checks), and every routed XACT net resolves to its driver (49/49); TEST1 and nine further
+  XACT bitstreams agree with an independent union-find on all 442 interconnect sinks; four
+  designs placed and routed on the chip run correctly from the pins (counter on GCLK with
+  RESET, shift register on ACLK, combinational logic, three-state and latched I/O). 94
+  simulation checks, formal proofs and Yosys synthesis pass ([report](report/final_report.md)).
+- **Not modeled:** readback, the crystal oscillator, timing (the interconnect is zero-delay).
+  No electrical or silicon-equivalence claim is made.
 
 ## Documents
 
@@ -49,8 +52,9 @@ sh design/xilinx_xc2000/xc2064/scripts/run_all.sh
 ```
 
 Individual steps: `run_lint.sh`, `run_sim.sh` (`quick` for TEST1 only), `run_formal.sh`,
-`run_synth.sh`. `gen_cfg_map.py` regenerates `src/xc2064_cfg_map.sv`; `run_sim.sh` fails if
-the committed map is stale.
+`run_synth.sh`. `gen_cfg_map.py` regenerates `src/xc2064_cfg_map.sv` and `gen_routing.py`
+regenerates `src/xc2064_route.sv` from `src/xc2064_graph.json`; `run_sim.sh` fails if either
+is stale. `export_graph.py` re-exports the graph from a prjfreeman checkout.
 
 ## Sources
 
@@ -62,6 +66,9 @@ the committed map is stale.
   ([bitsavers](https://bitsavers.org/components/xilinx/fpga/XC2000/XC2000FM.PDF)).
 - Ken Shirriff, [Reverse-engineering the first FPGA chip, the XC2064](https://www.righto.com/2020/09/reverse-engineering-first-fpga-chip.html), 2020,
   and [shirriff/xc2064](https://github.com/shirriff/xc2064) (bit map by Geoff Body; XACT TEST1 files).
+- Sebastian Wittlich, [swittlich/prjfreeman](https://github.com/swittlich/prjfreeman) (ISC): the
+  `xc2064db` routing graph used for the interconnect.
+- [rates37/openxc2064](https://github.com/rates37/openxc2064) (MIT): bitstreams generated with XACT.
 - IEEE Spectrum, [Chip Hall of Fame: Xilinx XC2064 FPGA](https://spectrum.ieee.org/tech-history/silicon-revolution/chip-hall-of-fame-xilinx-xc2064-fpga).
 
 ## Roadmap ownership

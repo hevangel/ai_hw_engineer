@@ -6,7 +6,7 @@ Speed, temperature and low-voltage grades of one chip share its member.
 
 | Chip | Member issue | Implementation / sourced history |
 | --- | --- | --- |
-| XC2064 (incl. -1/-2, -50..-130 grades, XC2064L) | [#343](https://github.com/hevangel/ai_hw_engineer/issues/343) | [xc2064](xc2064/README.md): configuration, memory, CLBs and IOBs implemented and verified against XACT TEST1; interconnect not yet decoded |
+| XC2064 (incl. -1/-2, -50..-130 grades, XC2064L) | [#343](https://github.com/hevangel/ai_hw_engineer/issues/343) | [xc2064](xc2064/README.md): complete chip (configuration, memory, CLBs, IOBs, interconnect), verified against XACT TEST1, nine further XACT bitstreams and pin-level designs |
 | XC2018 | not yet created | planned: 100-CLB (10 x 10), 74-I/O member with 197 frames (1986 Design Handbook; XC2000 data sheet) |
 
 Family facts (Xilinx 1986 *Programmable Gate Array Design Handbook*; XC2000 data sheet):

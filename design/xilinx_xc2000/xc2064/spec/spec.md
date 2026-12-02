@@ -13,16 +13,17 @@ regarded as the first commercial FPGA. It holds an 8 x 8 array of Configurable L
 (CLBs), 58 user Input/Output Blocks (IOBs) and a programmable interconnect, all controlled
 by static configuration memory loaded from a serial or parallel bitstream at power-up.
 
-This milestone models:
+The model covers:
 
 - the configuration controller: initialization, memory clear, mode selection, bitstream
   framing, 24-bit length count, synchronous start-up, daisy chain, abort, reprogram and
   power-down;
 - the 160 x 71 configuration memory, loaded frame by frame;
 - all 64 CLBs and 58 IOBs, each configured from its bits in that memory;
+- the programmable interconnect (switch matrices, PIPs, single-length segments, the fifth
+  vertical line, Long Lines, direct connections, the GCLK/ACLK clock buffers, the I/O edge
+  clocks and the CLB/IOB input multiplexers), also configured from that memory (section 9);
 - the PLCC-68 pin assignment.
-
-It does **not** decode the programmable interconnect from the bitstream (section 8).
 
 ## 2. Sources
 
@@ -34,6 +35,8 @@ It does **not** decode the programmable interconnect from the bitstream (section
 | S4 | Xilinx, "XC2000 Logic Cell Array Families" data sheet, pp. 2-185..2-228 (bitsavers `fpga/XC2000/XC2000FM.PDF`, 1990s edition) | pin descriptions and the XC2064 PLCC-68 configuration pin table |
 | R1 | Ken Shirriff, "Reverse-engineering the first FPGA chip, the XC2064", righto.com, September 2020 | die structure, 160 x 71 memory, tile layout |
 | R2 | `github.com/shirriff/xc2064` @ `4d35c218f50c1e340158c19d877eaa078751f888`: `html/XC2064-def.txt` (bit map credited to Geoff Body), `html/*.js` decoder, `obsolete/test/TEST1.RBT` and `TEST1.LCA` | bit positions of every CLB/IOB field; an XACT 5.1.0 bitstream and the XACT design that produced it |
+| R3 | `github.com/swittlich/prjfreeman` @ `4b56f528d17056d35565ab71f212fdccba5c0c30` (ISC, (C) 2026 Sebastian Wittlich): `xc2064db` routing graph built from R2's bit map and decoder tables; its author reports bitstreams verified on a real XC2064-70 (PC68) and bit-identical to XACT MAKEBITS in 44 runs | routing graph (section 9) |
+| R4 | `github.com/rates37/openxc2064` @ `db348a02ba11e38e903714e2475c296795f5925a` (MIT): nine bitstreams generated with Xilinx XACT | interconnect oracle (section 9) |
 
 S1-S4 are manufacturer documents. R1-R2 are third-party reverse engineering. The XACT
 TEST1 pair inside R2 is output of the manufacturer's own development system and is used as
@@ -75,7 +78,7 @@ bitstream structure; the 12,038 figure is recorded as unexplained.
 | 60 | CCLK |
 | all other 58 | user I/O; during configuration: M2 = 27, HDC = 28, LDC = 30, RCLK = 57, DIN/D0 = 58, DOUT = 59, D1..D7 = 56, 54, 51, 50, 48, 42, 41, CS0/CS1/CS2/WRT = 50/51/54/56, A0..A15 = 61, 62, 63, 64, 66, 68, 3, 5, 7, 9, 8, 6, 4, 2, 67, 65; XTL1 = 46, XTL2 = 43 |
 
-### 3.2 RTL ports (`xc2064`)
+### 3.2 RTL ports (`xc2064_blocks`; the full chip `xc2064` has the pin, clock and status ports only)
 
 | Port | Dir | Width | Description |
 |---|---|---|---|
@@ -91,11 +94,12 @@ bitstream structure; the 12,038 figure is recorded as unexplained.
 | `io_clk` | in | 4 | edge I/O clocks: top, right, bottom, left |
 | status | out | | `operating`, `cfg_mode`, `cfg_mem_full`, `cfg_length`, `cfg_count`, `gsr`, `gts`, `cfg`, decoded `clb_cfg`/`iob_cfg`/`glb_cfg` |
 
-### 3.3 Routing-abstracted fabric
+### 3.3 Block pins
 
-Because the interconnect is not decoded (section 8), the block pins are ports. A harness
-(the testbench) plays the role of the routing. This is a modeling boundary, not a device
-feature.
+`xc2064_blocks` exposes the CLB/IOB block pins so that the block-level tests can drive
+them directly. In the full chip `xc2064` they are driven by `xc2064_route` (section 9); its
+ports are `clk`, `por_n`, the pad vectors, and observation outputs (`operating`,
+`route_settled`, `clb_x/y/q`, `iob_i`, `cfg`).
 
 ## 4. Functional description
 
@@ -220,12 +224,65 @@ decodes from TEST1.RBT agrees with TEST1.LCA in 1,264 of 1,264 checks (report se
 | A9 | A bit that breaks the `0010` preamble code restarts the preamble search. | Sources do not describe error handling. |
 | A10 | The ON/OFF bit of the output buffer is stored inverted for IOBs whose routing arm faces right (top-right, right edge, bottom-right). | OFF encoding observed for all 58 IOBs and ON for P7 in TEST1; ON for the other groups is inferred by symmetry. R2's decoder used one polarity for all IOBs and disagrees with XACT here. |
 | A11 | The peripheral-mode CCLK output pulses Low for three `clk` periods after each write, and the pulse of the final write completes after DONE. | S2 only says CCLK is "produced from the chip select and write strobe timing". |
+| A12 | A line with no driver, and a sink whose multiplexer code selects no source, reads 1. | Undriven lines float on the device; XACT folds constants into tables and does not rely on them. |
+| A13 | Repowering buffers do not split a segment: both halves carry the same net, and their direction bit is not modeled. | S2: buffers are bidirectional with direction set by the configuration; R3: never off, direction follows the driver (checked by R3 against XACT bitstreams). |
+| A14 | The internal logic becomes active at LC-2 only once the interconnect labels have settled (section 9). | Model convention: the device routes instantly; in every test settling happens before LC-2, so start-up timing is unchanged. |
+| A15 | Two drivers on one net: the lower label wins. | Contention is a design error; none occurs in the XACT bitstreams (R3 union-find, section 9). |
 
 ## 8. Unsupported and out of scope
 
-- **Interconnect from the bitstream**: PIPs, 8-pin switch matrices, long lines, direct
-  connections, global and alternate clock buffers, bidirectional repowering buffers and the
-  K/O/T/edge-clock multiplexers. Their bits are loaded and visible on `cfg` but unused.
+- Interconnect elements without a configuration bit that R3 leaves out of the graph: six
+  crossings with `col.A.io2` at P13-P23 (no PIP bit; MAKEBITS cannot program them either) and
+  one K-multiplexer source each on the right and bottom edges (stubs of unknown origin).
 - Readback (M0/RTRIG, M1/RDATA), the crystal oscillator, battery back-up behavior.
 - Timing, electrical levels, TTL/CMOS thresholds and speed grades.
 - No physical or silicon-equivalence claim is made from RTL tests.
+
+## 9. Interconnect
+
+### 9.1 Graph
+
+`src/xc2064_graph.json` is the routing graph of R3 exported by `scripts/export_graph.py`:
+663 routing nodes (pieces of line between break points), 4,176 connections and multiplexers
+for all 442 sinks. Connection kinds:
+
+| Kind | Count | Hardware |
+|---|---|---|
+| switch (Magic bit) | 2,520 | pass transistor between two segment ends of an 8-pin switch matrix |
+| pip | 798 | crossing of two general lines |
+| junction | 49 | connection point of the fifth vertical line |
+| out | 448 | CLB X/Y onto a line (directed) |
+| iobi | 353 | pad input onto a line (directed) |
+| clkout | 8 | ACLK onto a vertical Long Line (directed) |
+| CLB input mux | 2,064 sources | A, B, C, D, K of each CLB; direct connections from neighbouring X/Y and pads |
+| IOB O / T mux | 410 / 232 sources | pad output data and three-state control |
+| K mux | 22 sources | edge clocks of the latched IOB inputs |
+| clock buffer mux | 12 sources | GCLK and ACLK inputs |
+
+A connection is on when its bit is 0; a multiplexer selects source *s* when
+sum(cfg[bits[n]] << n) equals the code of *s*.
+
+### 9.2 Hardware model (`xc2064_route.sv`, generated by `scripts/gen_routing.py`)
+
+Each routing node holds an 8-bit label: the identity of the driver it is connected to (CLB X
+0-63, CLB Y 64-127, pad inputs 128-185, GCLK 186, ACLK 187, I/O clocks 188-191, none 255).
+Every reference clock a node takes the minimum label reaching it through switched-on
+connections (directed connections only in their direction). Labels restart from "none" while
+the configuration memory is cleared. Clearing switches every connection off and loading
+only writes each frame once, so connections only switch on during a load and labels converge
+monotonically to the driver of each net; `settled` reports that no label changed. A sink reads
+the value of the driver whose label its multiplexer selects (A12). GCLK, ACLK and the edge
+clocks are evaluated in dependency order (ACLK, then GCLK, then the rest).
+
+### 9.3 Evidence
+
+- TEST1 (XACT 5.1): every routed XACT net's sinks resolve to its driver (49/49 checks); the
+  nets CB and DB are not reached by XACT's own routing and are skipped.
+- TEST1 and the nine R4 XACT bitstreams loaded through the pins: all 442 sink labels agree
+  with an independent union-find over R3's switched-on connections; no net has two drivers.
+- Pin-level designs placed and routed on the graph (`scripts/xc2064_designs.py`), simulated
+  from the pins against behavioral models of the intended logic: combinational logic,
+  a GCLK-clocked counter with RESET, an ACLK-clocked shift register over direct connections,
+  a three-state output and a latched input on an edge clock.
+- The IOB buffer-mode decode of section 6 (A10) agrees with R3's T-multiplexer codes for all
+  58 IOBs.

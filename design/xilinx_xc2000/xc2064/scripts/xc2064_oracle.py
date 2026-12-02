@@ -11,6 +11,8 @@ files, not from the RTL:
 
 Sub-commands (all paths explicit):
   rbt2bits RBT OUT                 serial bit file (one line of 0/1) from an .RBT file
+  bit2bits BIT OUT FRAMES_OUT      the same from an XACT .BIT file (header and frames as XACT wrote them)
+  check-route ROUTE EXPECT         every interconnect sink label equals the reference label
   stream DEF SEED OUT FRAMES_OUT [--drop-frame] [--devices N]
                                    synthetic random-frame bitstream(s) for protocol tests
   check-mem DUMP FRAMES            configuration memory dump equals the expected frames
@@ -552,6 +554,34 @@ def check_vec(expect_path, actual_path):
     return compared, skipped, errors
 
 
+def bit_serial(path):
+    """XACT .BIT: bytes MSB first, 40-bit header, 160 frames of 75 bits, then fill. The header
+    and frames are used as XACT wrote them; the fill is replaced by 1s up to the length count
+    plus three clocks."""
+    bits = [int(c) for byte in open(path, 'rb').read() for c in format(byte, '08b')]
+    if bits[:12] != [1] * 8 + [0, 0, 1, 0] or bits[36:40] != [1] * 4:
+        raise ValueError('%s: not an XC2064 bitstream header' % path)
+    length = int(''.join(map(str, bits[12:36])), 2)
+    body = bits[40:40 + FRAMES * 75]
+    frames = []
+    for f in range(FRAMES):
+        fr = body[f * 75:(f + 1) * 75]
+        if fr[0] != 0 or fr[72:] != [1, 1, 1]:
+            raise ValueError('%s: frame %d framing' % (path, f))
+        frames.append(fr[1:72])
+    serial = bits[:40] + body
+    serial += [1] * max(8, length + 3 - len(serial))
+    return serial, frames
+
+
+def check_route(route_path, expect_path):
+    def load(p):
+        return {int(x[1]): int(x[2]) for x in (l.split() for l in open(p)) if x and x[0] == 'SINK'}
+    got, want = load(route_path), load(expect_path)
+    bad = [k for k in want if got.get(k) != want[k]]
+    driven = sum(1 for v in want.values() if v != 255)
+    return len(want), driven, bad, got, want
+
 # ------------------------------------------------------------------ interconnect vs XACT nets
 
 def check_nets(route_path, index_path, lca_path, dump_path):
@@ -568,11 +598,13 @@ def check_nets(route_path, index_path, lca_path, dump_path):
         p = line.split()
         if p and p[0] == 'SINK':
             label[int(p[1])] = int(p[2])
-    nets = {}
+    nets, routed = {}, set()
     for line in open(lca_path, encoding='ascii', errors='replace'):
         p = line.split()
         if p and p[0] == 'Addnet':
             nets[p[1]] = p[2:]
+        if p and p[0] == 'NProgram':
+            routed.update((p[1], e) for e in p[2:])
     iob_cfg = read_dump(dump_path)[2]
     not_tri = {'P%d.T' % pin for n, pin in enumerate(IOB_PINS) if not iob_cfg[n]['tri_ctl']}
     checks, errors, notes = 0, [], []
@@ -582,6 +614,11 @@ def check_nets(route_path, index_path, lca_path, dump_path):
         sinks = [x for x in pins if x not in drv]
         if len(drivers) != 1:
             notes.append('net %s: %d driver pins, skipped' % (net, len(drivers)))
+            continue
+        # XACT routed a net only if its programmed elements reach the driver pin.
+        if sinks and not any(n == net and drivers[0] in e for n, e in routed):
+            notes.append('net %s: driver %s not reached by XACT routing (unrouted), skipped'
+                         % (net, drivers[0]))
             continue
         d = drv[drivers[0]]
         owned[d] = net
@@ -598,13 +635,13 @@ def check_nets(route_path, index_path, lca_path, dump_path):
             if got != d:
                 errors.append('net %s: sink %s resolves to label %s, driver %s is %d' %
                               (net, x, got, drivers[0], d))
-    # nets kept separate: a sink carrying a net's driver label must be listed in that net
-    listed = {(n, x) for n, pins in nets.items() for x in pins}
-    for name, i in sink_no.items():
-        l = label.get(i)
-        if l in owned and (owned[l], name) not in listed:
-            checks += 1
-            errors.append('sink %s carries the driver of net %s but is not in it' % (name, owned[l]))
+    # Nets kept separate: a sink the design uses (listed in some net) must not carry the driver
+    # of another net (checked above). Unused sinks keep the multiplexer code XACT leaves in them,
+    # which may load a routed line; they are counted, not judged.
+    used = {x for pins in nets.values() for x in pins}
+    loads = sorted(name for name, i in sink_no.items()
+                   if label.get(i) in owned and name not in used)
+    notes.append('%d unused sinks load a routed net through their default code' % len(loads))
     return checks, errors, notes
 
 
@@ -670,6 +707,18 @@ def main():
               f'{len(errors)} mismatching steps')
         if errors or compared == 0:
             sys.exit('FAIL check-vec')
+    elif cmd == 'bit2bits':
+        bits, frames = bit_serial(args[0])
+        write_bits(args[1], bits)
+        write_frames(args[2], frames)
+        print(f'bit2bits: {len(bits)} bits, length count {int("".join(map(str, bits[12:36])), 2)}')
+    elif cmd == 'check-route':
+        n, driven, bad, got, want = check_route(args[0], args[1])
+        for k in bad[:20]:
+            print(f'  sink {k}: label {got.get(k)} expected {want[k]}')
+        print(f'check-route: {n - len(bad)}/{n} sinks agree ({driven} driven in the reference)')
+        if bad or n == 0:
+            sys.exit('FAIL check-route')
     elif cmd == 'check-nets':
         checks, errors, notes = check_nets(args[0], args[1], args[2], args[3])
         for n in notes:

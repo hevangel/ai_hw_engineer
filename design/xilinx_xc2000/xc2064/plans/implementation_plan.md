@@ -24,16 +24,29 @@ Design decisions:
 - Decoded configurations are exported as flat vectors because Yosys mis-sizes packed arrays
   of package structs.
 
-## Milestone 2 (open on the issue): interconnect
+## Milestone 2: interconnect
 
-1. Build a node/edge model of the XC2064 routing from the R2 bit map: local and long lines,
-   8-pin switch matrices (20 switches each), PIPs, direct connections, bidirectional
-   buffers, global/alternate buffers, the CLB input multiplexers (two-level, 5 bits), the
-   IOB O/T/edge-clock multiplexers and the K multiplexer.
-2. Resolve nets from the configuration once DONE is reached (static after configuration)
-   and drive the CLB/IOB block pins from them, replacing the fabric ports.
-3. Oracle: compare the nets resolved from TEST1.RBT with the `Addnet`/`Program` records of
-   TEST1.LCA, then run TEST1 and further XACT designs pin-to-pin.
-4. Readback and the crystal oscillator.
+| Step | Deliverable | Status |
+|---|---|---|
+| 1 | Routing graph: `scripts/export_graph.py` exports prjfreeman's `xc2064db` graph (spec R3) to `src/xc2064_graph.json` | done |
+| 2 | `scripts/gen_routing.py` -> `src/xc2064_route.sv` + `src/xc2064_route_index.json`: label-propagation net resolution and sink multiplexers (spec section 9) | done |
+| 3 | `xc2064_blocks.sv` (milestone-1 top, block pins as ports) and `xc2064.sv` (full chip: blocks + interconnect); start-up waits for settled labels (A14) | done |
+| 4 | Oracles: TEST1.LCA nets, union-find over the graph for TEST1 and nine XACT bitstreams, pin-level designs (`scripts/xc2064_designs.py`) | done |
+
+Design decisions:
+
+- The interconnect is resolved, not simulated as pass transistors: a static configuration
+  makes each net a connected component with one driver, so a label per segment and a
+  multiplexer per sink reproduce the logic function without bidirectional nets.
+- Labels propagate during loading; because loading after a clear only switches connections
+  on, no extra settle phase is needed in practice (A14 guards the start-up).
+- The graph is committed as data (like the bit map), so regressions do not run third-party
+  code; `export_graph.py` regenerates it from a prjfreeman checkout.
+
+## Open
+
+- Readback and the crystal oscillator.
+- Timing (the interconnect is zero-delay).
+- Re-run of the flow in the project Docker image.
 
 The Rust synthesis/place/route/bitstream tools are a separate later workstream.

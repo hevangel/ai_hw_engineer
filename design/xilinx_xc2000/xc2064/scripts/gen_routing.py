@@ -147,7 +147,7 @@ def main():
     w('  logic            gclk_v, aclk_v;')
     w('')
     w('  function automatic logic [7:0] mn(input logic [7:0] a, input logic [7:0] b);')
-    w('    return (a < b) ? a : b;')
+    w('    mn = (a < b) ? a : b;')
     w('  endfunction')
     w('')
     w('  // A sink reads the driver whose label it selects; an undriven line reads 1.')

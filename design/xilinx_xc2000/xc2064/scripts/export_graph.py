@@ -14,7 +14,13 @@ resulting bitstreams on a real XC2064-70 and bit-for-bit against XACT MAKEBITS. 
   bidi                        not present (repowering buffers do not split a segment)
 
 Usage: export_graph.py PRJFREEMAN_DIR OUT.json
+       export_graph.py PRJFREEMAN_DIR --expect BITSTREAM INDEX.json OUT_PREFIX
 PRJFREEMAN_DIR must contain xc2064db/ and its external/ data (Shirriff @ 4d35c218, openxc2064).
+
+--expect reads an XACT .BIT/.RBT file with xc2064db and writes OUT_PREFIX.frames (the 160
+configuration frames) and OUT_PREFIX.expect: for every interconnect sink of INDEX.json the
+driver label that a union-find over the switched-on connections gives (255 none). This is an
+algorithmically independent reference for the label-propagation hardware of gen_routing.py.
 """
 import collections
 import json
@@ -25,11 +31,60 @@ BIDIR = {'pip', 'switch', 'junction'}
 MUXES = {'mux', 'iobo', 'iobt', 'iobk', 'clkbuf'}
 
 
+def expect(graph_mod, bitstream_mod, bit_path, index_path, prefix):
+    raw = list(bitstream_mod.read(bit_path).raw)
+    with open(prefix + '.frames', 'w') as fh:
+        for f in range(160):
+            fh.write(''.join(str(b) for b in raw[f * 71:(f + 1) * 71]) + '\n')
+    g = graph_mod.Graph()
+    index = json.load(open(index_path))
+    drv = index['drivers']
+    parent = {}
+
+    def find(n):
+        parent.setdefault(n, n)
+        while parent[n] != n:
+            parent[n] = parent[parent[n]]
+            n = parent[n]
+        return n
+    sel = {}
+    for cn in g.conns:
+        if not graph_mod.conn_on(cn, raw):
+            continue
+        if cn.kind in BIDIR or cn.kind in DIRECTED:
+            parent[find(cn.a)] = find(cn.b)
+        elif cn.kind in MUXES:
+            if cn.b in sel:
+                sys.exit('two sources selected for %s' % cn.b)
+            sel[cn.b] = cn.a
+    comp_drv = collections.defaultdict(set)
+    for d in drv:
+        comp_drv[find(d)].add(d)
+    contention = 0
+    with open(prefix + '.expect', 'w') as fh:
+        for n, sink in enumerate(index['sinks']):
+            src = sel.get(sink)
+            label = 255
+            if src is not None:
+                ds = comp_drv.get(find(src), set())
+                if len(ds) > 1:
+                    contention += 1
+                if ds:
+                    label = min(drv[d] for d in ds)
+            fh.write('SINK %d %d\n' % (n, label))
+    print('expect: %s, %d sinks selected, %d with more than one driver' % (bit_path, len(sel), contention))
+
+
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 6):
         sys.exit(__doc__)
     sys.path.insert(0, sys.argv[1])
-    from xc2064db import graph  # noqa: E402  (third-party package, read-only use)
+    from xc2064db import bitstream, graph  # noqa: E402  (third-party package, read-only use)
+    if len(sys.argv) == 6:
+        if sys.argv[2] != '--expect':
+            sys.exit(__doc__)
+        expect(graph, bitstream, sys.argv[3], sys.argv[4], sys.argv[5])
+        return
 
     g = graph.Graph()
     edges, muxes, kinds = [], collections.defaultdict(lambda: [None, []]), collections.Counter()
