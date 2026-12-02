@@ -393,6 +393,38 @@ module tb_bus_order;
     if (pc!==16'h0038) fail("wake PC");
     end_test();
 
+    // ---- Reset retention (manual: RESET clears PC, INTE, HLDA and halt; registers, SP and flags are not cleared) ----
+    begin_test("reset retains A..L/SP/flags, clears PC/INTE/HLDA/halt", "31 00 80 21 34 12 3E 55 06 11 0E 22 C6 80 FB 76");
+    run_halt(300);
+    repeat (2) tick();
+    begin
+      logic [55:0] r0; logic [15:0] s0; logic [7:0] f0;
+      r0=regs; s0=sp; f0=flags;
+      if (!inte || !halted) fail("setup: INTE/halted not set before reset");
+      if (r0[55:48]!==8'hD5 || r0[47:40]!==8'h11 || r0[39:32]!==8'h22 || r0[15:0]!==16'h1234 || s0!==16'h8000)
+        fail($sformatf("setup state regs=%h sp=%h", r0, s0));
+      // Grant HOLD, then reset with HOLD released.
+      hold_lo=cycles; hold_hi=cycles+1000; hold_i=1; tick(); tick(); tick();
+      if (!hlda) fail("setup: HLDA not asserted");
+      hold_lo=-1; hold_i=0; rst_n=0; int_i=1;
+      repeat (3) tick();
+      if (pc!==16'h0000) fail($sformatf("PC=%h after reset", pc));
+      if (inte || hlda || halted) fail($sformatf("INTE/HLDA/halted not cleared (%b %b %b)", inte, hlda, halted));
+      if (req || intack) fail("bus not idle in reset");
+      if (regs!==r0) fail($sformatf("regs changed by reset: %h want %h", regs, r0));
+      if (sp!==s0) fail("SP changed by reset");
+      if (flags!==f0) fail("flags changed by reset");
+      // Release with INT asserted: INTE is 0 so no acknowledge and execution restarts at 0000.
+      memory[0]=8'h00; memory[1]=8'h76;
+      nlog=0; rst_n=1;
+      run_halt(100);
+      if (nlog!==2) fail($sformatf("expected 2 transfers after reset, saw %0d", nlog));
+      else begin chk(0,16'h0000,0,0,8'ha2,8'h00); chk(1,16'h0001,0,0,8'ha2,8'h76); end
+      if (regs!==r0 || sp!==s0 || flags!==f0) fail("state changed after restart");
+      if (fault) fail("fault");
+    end
+    end_test();
+
     $display("BUS ORDER %s: %0d tests, %0d failed, %0d errors", failed==0 ? "PASSED" : "FAILED", tests, failed, total_errors);
     $finish;
   end
