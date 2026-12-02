@@ -449,6 +449,14 @@ module intel_8008 (
     `else
     `define F_BASE assert
     `endif
+    // prove_alu is further split per ALU operation for run time
+    // (-D FORMAL_ALU_OP=0..7: register ALU op op[5:3]; 8: INR/DCR r). The
+    // cases partition the ALU group, so the union of the tasks is the group.
+    `ifdef FORMAL_ALU_OP
+    `define F_ALU_GO(o) (32'(o) == `FORMAL_ALU_OP)
+    `else
+    `define F_ALU_GO(o) 1'b1
+    `endif
     // Shadow of the accepted instruction: latched at the opcode-accept cycle,
     // valid through retirement. The retire pulse always lands at least one
     // cycle after the accept (single-byte instructions retire on the cycle
@@ -645,13 +653,13 @@ module intel_8008 (
 `ifndef FORMAL_SKIP_ALU
                 // Register-form ALU: result and all four flags (issue #318
                 // flag checks; the logic ops clear carry, CP leaves A alone).
-                if (op[7:6] == 2'b10 && op[2:0] != 3'd7) begin
+                if (op[7:6] == 2'b10 && op[2:0] != 3'd7 && `F_ALU_GO(op[5:3])) begin
                     assert(flags_debug == f_alu[12:9]);
                     assert(r[0] == (f_alu[8] ? f_alu[7:0] : f_reg(3'd0)));
                 end
                 // INR/DCR r: Z/S/P from the result, carry untouched.
                 if (((op & 8'hc7) == 8'h00 || (op & 8'hc7) == 8'h01) &&
-                    op[5:3] != 3'd7 && op != 8'h00 && op != 8'h01) begin
+                    op[5:3] != 3'd7 && op != 8'h00 && op != 8'h01 && `F_ALU_GO(8)) begin
                     assert(r[op[5:3]] == f_incdec);
                     assert(flags_debug == {f_carry, f_incdec == 8'd0,
                                            f_incdec[7], ~^f_incdec});

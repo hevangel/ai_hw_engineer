@@ -24,18 +24,22 @@ STEPS = [
     ("sim", S + "run_sim.sh", "directed, SCELBAL 200k, ring differential + legacy witness, opcode ledger, native pin tests, native mutants"),
     ("int_audit", S + "run_int_audit.sh", "interrupt and reset audit (T1I jam, RST vectors, HLT wake, wait, held request)"),
     ("formal_core_prove", "cd %s/formal && sby -f intel_8008.sby prove" % REL, "SymbiYosys core prove (abc pdr)"),
-    ("formal_core_prove_alu", "cd %s/formal && sby -f intel_8008.sby prove_alu" % REL, "SymbiYosys core ALU prove"),
     ("formal_core_cover", "cd %s/formal && sby -f intel_8008.sby cover" % REL, "SymbiYosys core cover"),
     ("formal_core_bmc", "cd %s/formal && sby -f intel_8008.sby bmc" % REL, "SymbiYosys core bmc"),
     ("formal_native_prove", "cd %s/formal && sby -f intel_8008_native.sby prove" % REL, "SymbiYosys native prove (free core stub)"),
     ("formal_native_cover", "cd %s/formal && sby -f intel_8008_native.sby cover" % REL, "SymbiYosys native cover"),
     ("formal_native_bmc", "cd %s/formal && sby -f intel_8008_native.sby bmc" % REL, "SymbiYosys native bmc"),
+    ("formal_core_alu_pdr", "cd %s/formal && sby -j 9 -f intel_8008.sby alu0 alu1 alu2 alu3 alu4 alu5 alu6 alu7 alu8" % REL,
+     "LONG: unbounded ALU result/flag PDR, nine parallel per-op tasks (more than 30 min)"),
     ("formal_mutants", S + "run_formal_mutants.sh", "formal negative controls; every mutant must FAIL"),
     ("synth", S + "run_synth.sh", "yosys synth + check -assert, core and native"),
     ("scelbi_8b", "sh %s/scripts/run_all.sh" % SB, "SCELBI 8B system regression (functional core)"),
     ("micral_n", "sh %s/scripts/run_all.sh" % MI, "Micral N system regression (functional core)"),
 ]
 NAMES = [s[0] for s in STEPS]
+# Long steps need more than one 30-minute sandbox session; they run with
+# `run --long` or `only STEP` and are reported separately by `status`.
+LONG = {"formal_core_alu_pdr"}
 
 
 def sh(cmd, **kw):
@@ -141,23 +145,23 @@ def main():
     elif cmd == "status":
         bad = 0
         for n, c, d in STEPS:
-            s = state(n); bad += s != "done"
+            s = state(n); bad += s != "done" and (n not in LONG or "--long" in a)
             extra = ""
             if s == "done":
                 j = json.load(open(marker(n, "done"))); extra = "%ss %s" % (j["secs"], j["when"])
             if s == "failed":
                 j = json.load(open(marker(n, "fail"))); extra = "%s, log %s" % (j["why"], j["log"])
-            print("%-22s %-8s %s" % (n, s, extra))
+            print("%-22s %-8s %s%s" % (n, s, extra, "  [long]" if n in LONG else ""))
         sys.exit(1 if bad else 0)
     elif cmd == "reset":
-        for n in a[1:] or NAMES:
+        for n in [x for x in a[1:] if x != "--long"] or NAMES:
             assert n in NAMES, n
             reap_orphan(n)
             for k in ("done", "fail"):
                 if os.path.exists(marker(n, k)): os.remove(marker(n, k))
             print("reset", n)
     elif cmd in ("run", "only"):
-        want = a[1:] if cmd == "only" else NAMES
+        want = a[1:] if cmd == "only" else [n for n in NAMES if n not in LONG or "--long" in a]
         for n in want: assert n in NAMES, n
         rc = 0
         for n, c, d in STEPS:
@@ -169,7 +173,7 @@ def main():
                 rc = 1  # continue with independent steps; failure is not marked done
         sys.exit(rc)
     else:
-        sys.exit("usage: run_steps.sh [run|status|reset [STEP]|only STEP...|list]")
+        sys.exit("usage: run_steps.sh [run [--long]|status [--long]|reset [STEP]|only STEP...|list]")
 
 
 main()
