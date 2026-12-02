@@ -38,8 +38,8 @@ STEPS = [
      "LONG: core PDR ALU result/flags for ADD, ADC, SUB, SBB, CP, XOR r (41 partitions)"),
     ("formal_mutants", S + "run_formal_mutants.sh", "formal negative controls; every mutant must FAIL"),
     ("synth", S + "run_synth.sh", "yosys synth + check -assert, core and native"),
-    ("scelbi_8b", "sh %s/scripts/run_all.sh" % SB, "SCELBI 8B system regression (functional core)"),
-    ("micral_n", "sh %s/scripts/run_all.sh" % MI, "Micral N system regression (functional core)"),
+    ("scelbi_8b", "SCELBI_TEST_PORT=${SCELBI_TEST_PORT:-18080} sh %s/scripts/run_all.sh" % SB, "SCELBI 8B system regression (functional core)"),
+    ("micral_n", "MICRAL_TEST_PORT=${MICRAL_TEST_PORT:-18081} sh %s/scripts/run_all.sh" % MI, "Micral N system regression (functional core)"),
 ]
 NAMES = [s[0] for s in STEPS]
 # Long steps need more than one 30-minute sandbox session; they run with
@@ -51,11 +51,18 @@ def sh(cmd, **kw):
     return subprocess.run(cmd, shell=True, text=True, capture_output=True, **kw)
 
 
-def src_hash():
-    files = subprocess.check_output(
-        ["git", "-C", REPO, "ls-files", "-co", "--exclude-standard", REL + "/src", REL + "/tb",
-         REL + "/formal", REL + "/scripts", REL + "/references/simh_i8008.c", SB + "/src", SB + "/scripts",
-         MI + "/src", MI + "/scripts"], text=True).split()
+DESIGN_INPUTS = [REL + "/src", REL + "/tb", REL + "/formal", REL + "/scripts", REL + "/references/simh_i8008.c",
+                 REL + "/references/scelbal_sc1.bin"]
+SYSTEM_INPUTS = {"scelbi_8b": [SB + "/src", SB + "/scripts", SB + "/host", SB + "/tb", SB + "/spec/reference", SB + "/oracle"],
+                 "micral_n": [MI + "/src", MI + "/scripts", MI + "/host", MI + "/tb"]}
+
+
+def src_hash(step=None):
+    """Hash of the inputs a step depends on (design RTL/tb/formal/scripts; a
+    system step adds its own system tree). The driver itself is excluded."""
+    paths = [REL + "/src"] + SYSTEM_INPUTS[step] if step in SYSTEM_INPUTS else DESIGN_INPUTS
+    files = subprocess.check_output(["git", "-C", REPO, "ls-files", "-co", "--exclude-standard"] + paths,
+                                    text=True).split()
     h = hashlib.sha256()
     for f in sorted(files):
         p = os.path.join(REPO, f)
@@ -81,7 +88,7 @@ def state(step):
     m = marker(step, "done")
     if os.path.exists(m):
         d = json.load(open(m))
-        return "done" if d.get("src_hash") == src_hash() else "stale"
+        return "done" if d.get("src_hash") == src_hash(step) else "stale"
     if os.path.exists(marker(step, "fail")):
         return "failed"
     return "pending"
@@ -128,7 +135,7 @@ def run_step(step, cmd, desc):
         return False
     ver = versions()
     rec = {"step": step, "cmd": cmd, "rc": 0, "secs": dt, "when": time.strftime("%F %T"),
-           "log": os.path.relpath(log, REPO), "versions": ver, "src_hash": src_hash(), "desc": desc}
+           "log": os.path.relpath(log, REPO), "versions": ver, "src_hash": src_hash(step), "desc": desc}
     json.dump(rec, open(marker(step, "done"), "w"), indent=1)
     ev = os.path.join(EVD, step + ".md")
     with open(ev, "w") as f:

@@ -15,6 +15,10 @@ import time
 import urllib.parse
 import urllib.request
 
+# Loopback port for the backend under test (default 8080; override when the
+# host already uses it).
+TEST_PORT = int(os.environ.get("SCELBI_TEST_PORT", "8080"))
+
 system = Path(__file__).resolve().parents[1]
 root = system.parents[1]
 build = system / "build"
@@ -30,11 +34,11 @@ def _checked(url):
     return url
 
 def get():
-    with urllib.request.urlopen(_checked("http://127.0.0.1:8080/api/state"), timeout=10) as response:
+    with urllib.request.urlopen(_checked(f"http://127.0.0.1:{TEST_PORT}/api/state"), timeout=10) as response:
         return json.load(response)
 
 def post(path, payload):
-    request = urllib.request.Request(_checked(f"http://127.0.0.1:8080{path}"),
+    request = urllib.request.Request(_checked(f"http://127.0.0.1:{TEST_PORT}{path}"),
                                      json.dumps(payload).encode(),
                                      {"Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=30) as response:
@@ -73,7 +77,7 @@ subprocess.run([sys.executable, str(system / "scripts/prepare_image.py"),
 env = dict(os.environ,
            SCELBI_SIMULATOR=str(build / "obj_dir/Vscelbi_8b"),
            SCELBI_IMAGE=str(build / "scelbal.hex"),
-           SCELBI_PORT="8080")
+           SCELBI_PORT=str(TEST_PORT))
 process = subprocess.Popen([sys.executable, str(system / "host/server.py")],
                            stdout=logfile.open("a"), stderr=subprocess.STDOUT, env=env)
 try:
