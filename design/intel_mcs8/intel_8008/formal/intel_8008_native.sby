@@ -13,7 +13,7 @@ bmc: depth 30
 
 [engines]
 prove: abc pdr
-cover: smtbmc z3
+cover: smtbmc yices
 bmc: abc bmc3
 
 [script]
