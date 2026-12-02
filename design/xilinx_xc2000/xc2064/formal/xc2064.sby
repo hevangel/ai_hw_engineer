@@ -1,0 +1,43 @@
+[tasks]
+clb_func   clb  func
+clb_store  clb  store
+clb_cover  clb  cov
+cfg_prove  cfg  prove
+cfg_cover  cfg  cov
+
+[options]
+clb: multiclock on
+func: mode prove
+func: depth 4
+store: mode prove
+store: depth 6
+prove: mode prove
+prove: depth 12
+cov: mode cover
+clb_cover: depth 12
+cfg_cover: depth 64
+
+[engines]
+smtbmc z3
+
+[script]
+clb_func: read -formal -sv -DXC2064_FORMAL_FUNC xc2064_pkg.sv xc2064_clb.sv xc2064_props.sv
+clb_store: read -formal -sv -DXC2064_FORMAL_STORE xc2064_pkg.sv xc2064_clb.sv xc2064_props.sv
+clb_cover: read -formal -sv -DXC2064_FORMAL_STORE xc2064_pkg.sv xc2064_clb.sv xc2064_props.sv
+cfg_prove: read -formal -sv xc2064_pkg.sv xc2064_config.sv xc2064_props.sv
+cfg_cover: read -formal -sv -DXC2064_COVER_FROM_WAIT xc2064_pkg.sv xc2064_config.sv xc2064_props.sv
+clb: prep -top xc2064_clb_formal
+cfg: prep -top xc2064_config_formal
+# Break the device's Q -> F -> storage loop: the function task treats Q as free, the
+# storage task treats the F and G function outputs as free.
+func: cutpoint xc2064_clb/q_s
+store: cutpoint xc2064_clb/f_out xc2064_clb/g_out
+clb_cover: cutpoint xc2064_clb/f_out xc2064_clb/g_out
+cfg: flatten
+cfg: opt_clean
+
+[files]
+../src/xc2064_pkg.sv
+../src/xc2064_clb.sv
+../src/xc2064_config.sv
+xc2064_props.sv
