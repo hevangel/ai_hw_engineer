@@ -18,6 +18,7 @@ Canonical issue: https://github.com/hevangel/ai_engineer/issues/116 (DX #274, SX
 | M9 | Native 386–387 protocol: I/O cycles at 800000F8h/800000FCh, PEREQ, BUSY#, ERROR# and #MF; a concurrent 80387; pointers kept by the 386 (A19) | FPUTEST, FPUENV and Lua in lockstep with Bochs's FPU on core, DX and SX; MFTEST against Bochs at CPU level 4 with ERROR# wired | Done; the opcode-word encoding is assumed (P1); STEN/READYO# timing not modelled |
 | M10 | Prefetch queue at the chip tops (Q1–Q4) and NA# pipelining across transactions | Pin-level lockstep of every scenario with the queue; read-integrity check of every core read | Done; queue coherent with writes (Q3), unlike the 386 |
 | M11 | Directed protected-mode paths (PMPATHS: call gates with parameter copy, conforming code, expand-down limits, 286 TSS and task gate, double fault), triple-fault shutdown cycle, 80387SX on the SX coprocessor pins | Lockstep of the debug scenario on all three models; LOADALL bench shutdown case; FPU, #MF and debug scenarios through the 80387SX | Done; remaining unreached paths waived (W1), physical timing waived (W2) |
+| M12 | Code coverage measurement (Verilator line, branch and toggle coverage) | `scripts/run_coverage.sh`: capture replay plus all 17 lockstep scenarios, each capped at 2M instructions | Done 2026-12-02: 59.3% of lines, 56.8% of branches, 57.6% of toggles; uncovered regions listed in the report |
 
 ## M1 structure
 

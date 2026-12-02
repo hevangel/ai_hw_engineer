@@ -34,6 +34,7 @@ SST386_DIR=/path/to/SingleStepTests-80386 sh scripts/run_vectors.sh
 sh sw/bochs/build_bochs.sh          # trace oracle: Bochs 2.8 + rtltrace, cpu-level 3
 sh sw/disks/fetch_freedos.sh        # pinned FreeDOS 1.3 inputs (SHA-256 checked)
 JOBS=3 sh scripts/run_software.sh   # lockstep scenarios, results in work/software/
+JOBS=4 sh scripts/run_coverage.sh   # code coverage, results in work/cov/summary.txt
 sh scripts/run_synth.sh
 ```
 
@@ -207,7 +208,50 @@ The physical captures contain no records for these paths. They are checked only 
   - LOCK on register forms (A10);
   - the reset state (A6; see the reset-state list in the software gate).
 
-Coverage of the protected-mode paths by the traced software has not been measured instruction by instruction. A coverage count per sequencer step is a planned addition to the bench.
+## Code coverage (2026-12-02)
+
+`scripts/run_coverage.sh` measures Verilator 5.020 code coverage over two kinds of run:
+- **Capture replay:** all 1,758,690 passing records, with line, branch and toggle coverage.
+- **Lockstep software:** all 17 scenarios, with line and branch coverage only, each capped at its first 2,000,000 traced instructions (`COV_MAX_STEPS`). Toggle coverage is left out here because it makes these runs several times slower.
+
+All 17 capped runs ended with 0 mismatches. The merged database is `work/cov/merged.dat`, with sources annotated with hit counts in `work/cov/annotated/`. `scripts/cov_summary.py` produces the table below.
+
+| Source | Lines | Branches | Toggles (replay only) |
+| --- | --- | --- | --- |
+| `intel_80386_core.sv` | 1290/1818 (71.0%) | 718/1080 (66.5%) | 2876/5521 (52.1%) |
+| `intel_80386_core_pm.svh` (protected-mode sequences) | 309/705 (43.8%) | 142/288 (49.3%) | — |
+| `intel_80386_decode.sv` | 146/180 (81.1%) | 59/66 (89.4%) | 449/474 (94.7%) |
+| `intel_80386_pkg.sv` | 46/48 (95.8%) | 23/26 (88.5%) | — |
+| `intel_80386_divider.sv`, `intel_80386_pfq.sv`, `intel_80386dx_bus.sv`, `intel_80386sx_bus.sv`, `intel_80387sx.sv` | 100% | 95–100% | divider 100% |
+| `intel_80387_cpi.sv` | 49/72 (68.1%) | 45/48 (93.8%) | — |
+| Shared x87 (`intel_8087*.sv`, `intel_8087_math.svh`) | 393/988 (39.8%) | 347/912 (38.0%) | — |
+| **Total** | **2301/3879 (59.3%)** | **1427/2514 (56.8%)** | **3626/6296 (57.6%)** |
+
+Largest uncovered regions:
+- **Core, 278 uncovered lines in 99 runs:**
+  - bench state-load port entries no bench uses (50 lines; not chip logic);
+  - DR7.GD on MOV to or from a debug register;
+  - the 0F00 group (SLDT, STR, LLDT, LTR, VERR, VERW) with memory operands;
+  - an escape with no coprocessor attached (A8);
+  - MOV to CR2 and CR3 from a register;
+  - ENTER with nesting level > 0;
+  - SGDT and SIDT;
+  - LOADALL (covered by the separate `tb_loadall` bench, not by this measurement);
+  - BOUND, INTO, HLT;
+  - WAIT with MP and TS set (#NM).
+- **Protected-mode sequences, 198 lines in 52 runs:**
+  - gate push widths for 16-bit gates;
+  - far jumps and calls through gates to an inner privilege level;
+  - IRET to an outer level and to virtual-8086 mode;
+  - segment-load faults (#NP, #SS, #GP on bad selectors);
+  - IDT limit faults;
+  - task switches through a 286 TSS;
+  - #TS reporting.
+
+  JEMM386 runs DOS in virtual-8086 mode, so its full-length runs very likely reach IRET to V86. That was not measured: coverage covers only each scenario's first 2M traced instructions.
+- **Shared x87:** the FPU test programs use only part of the instruction set. The transcendental and BCD paths, and most exception-masking combinations, are not run here. The [387DX report](../../../intel_80387/intel_80387dx/report/final_report.md) has the separate 387 evidence.
+
+The capped runs understate what the full-length lockstep runs reach. They are a lower bound and give no completeness claim. The uncovered points are what waiver W1 refers to: `cov_summary.py merged.dat --uncovered intel_80386_core` lists them.
 
 ## Waivers
 
@@ -215,7 +259,7 @@ These waivers were granted by the project owner on 2026-11-30. They are not evid
 
 | ID | Waived | Scope and reason |
 | --- | --- | --- |
-| W1 | Protected-mode paths not reached by any traced program or directed test | Item 4 of the 2026-11-30 remaining-work list. The directed tests above close the listed examples. What remains is any path no run reaches, for example: #TS from malformed TSSs; call gates whose parameter copy faults; LDT-based gates; NMI wake-up from shutdown; the pin-level form of the shutdown cycle. No instruction-level coverage measurement exists to enumerate them. Such paths are checked only if software reaches them under the trace oracle |
+| W1 | Protected-mode paths not reached by any traced program or directed test | Item 4 of the 2026-11-30 remaining-work list. The directed tests above close the listed examples. What remains is any path no run reaches, for example: #TS from malformed TSSs; call gates whose parameter copy faults; LDT-based gates; NMI wake-up from shutdown; the pin-level form of the shutdown cycle. The code-coverage measurement (section above) enumerates the uncovered lines. Such paths are checked only if software reaches them under the trace oracle |
 | W2 | Physical timing | Item 11. No clock-for-clock comparison with a physical 386: T-state counts, the CLK2 phase, idle states between cycles, HOLD/HLDA arbitration, data cycles pipelined across transactions, and the 387 READYO#/STEN timing (P3, P5). The model is checked functionally at its pins only |
 
 ## Formal

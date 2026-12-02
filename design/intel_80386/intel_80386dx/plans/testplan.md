@@ -16,7 +16,11 @@ For each record, the bench:
 2. compares all registers. EFLAGS is compared through the capture's per-opcode `f_umask` (undefined flags are masked);
 3. compares every captured final memory byte, and rejects any other write that changed memory. Pushed FLAGS images in exception frames are masked the same way as EFLAGS.
 
-One upstream-revoked record is skipped. Eight records are waived with a reason pinned by hash (`scripts/sst386_waivers.json`).
+One upstream-revoked record is skipped. Nine records are waived with a reason pinned by hash (`scripts/sst386_waivers.json`).
+
+## Code coverage
+
+`scripts/run_coverage.sh` measures line, branch and toggle coverage of the capture replay, and line and branch coverage of all 17 lockstep scenarios, each capped at 2M instructions. On 2026-12-02 the merged totals were 59.3% of lines, 56.8% of branches and 57.6% of toggles. The breakdown is in the report.
 
 ## Coverage gaps in the oracle
 
