@@ -127,10 +127,10 @@ start-up trigger makes `cfg_prove` fail induction.
 |---|---|---|
 | `xc2064_clb` | 66 | one `$_DFFSR_PPP_`, one `$_DLATCH_N_` |
 | `xc2064_iob` | 7 | one `$_DFF_PP0_` |
-| `xc2064_config` | 67,697 | 11,360-bit configuration memory |
-| `xc2064_blocks` | 74,755 | 64 CLB flip-flops, 64 CLB latches, 58 IOB flip-flops, 11,377 + 186 + 57 controller/memory flip-flops |
-| `xc2064_route` | 575,899 | 5,304 label flip-flops (663 nodes x 8), minimum trees, 442 driver multiplexers |
-| `xc2064` (hierarchical) | 651,424 | the complete chip; 13.5 minutes |
+| `xc2064_config` | 84,700 | 11,360-bit configuration memory, readback frame register |
+| `xc2064_blocks` | 91,623 | 64 CLB flip-flops, 64 CLB latches, 58 IOB flip-flops, controller and memory flip-flops |
+| `xc2064_route` | 539,944 | 5,304 label flip-flops (663 nodes x 8), minimum trees, 442 driver multiplexers |
+| `xc2064` (hierarchical) | 630,953 | the complete chip |
 
 Every top except `xc2064` is flattened (`synth -flatten`). Flattening the complete chip
 exceeds the 4 GB address space of the WebAssembly (YoWASP) Yosys build (it aborted with a Wasm
