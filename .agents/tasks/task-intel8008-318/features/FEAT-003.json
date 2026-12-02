@@ -1,0 +1,19 @@
+{
+ "id": "FEAT-003",
+ "type": "feat",
+ "description": "P1 native: add src/intel_8008_native.sv top sharing ISA/datapath with core: multiplexed D0-D7 (in/out/oe), S0-S2, SYNC, READY, INTERRUPT, phi1/phi2 digital abstraction, T1/T1I/T2/T3/T4/T5/WAIT/STOPPED, cycle types (PCI/PCR/PCC/PCW), READY wait insertion with single write, interrupt and STOPPED restart. Build machine-cycle/T-state ledger (spec) with script-generated expected-vs-actual checks, directed pin-level testbench tb/tb_native.sv comparing waveform events to independent expected sequence (all cycle types, waits at every boundary, 3FFFh wrap, no bus contention, back-to-back). Run SCELBAL on native top with a memory model. Document interface/migration, SIM8-01 evaluation with 3205/3404 if present in repo (else document deferral), physical-oracle open item.",
+ "status": "completed",
+ "steps": [
+  "Create native top",
+  "Add tb_native.sv and expected-sequence generator script",
+  "Update spec, README"
+ ],
+ "acceptance_criteria": [
+  "Native pin tests pass; native SCELBAL passes; ledger documented"
+ ],
+ "verification": [
+  "Run sh design/intel_mcs8/intel_8008/scripts/run_all.sh (or each script available) and confirm pass"
+ ],
+ "blocked_reason": null,
+ "findings": "Native top intel_8008_native wraps the core (core gained cyc_type/exec_n/next_pci/next_halt outputs; tbs using .* must declare them). Two clk periods per state, SYNC high in phase 0. Verified: run_lint, run_synth, run_sim (tb_native 32 programs/440764 states, native SCELBAL 200k plain and with 3205/3404 path, 11/11 mutants killed). Formal not rerun (outputs only change). Per-cycle T-state split is an assumption from manual totals; D6/D7 order per manual transcription. Tool note: execute_bash timeout is in ms; run_sim takes ~4 min."
+}
