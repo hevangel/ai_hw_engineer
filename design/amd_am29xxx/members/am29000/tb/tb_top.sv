@@ -141,7 +141,11 @@ module tb_top (
     .warn_n_i    (warn_n_i),
     .ms_chk_en_i (ms_chk_en_i),
     .ms_chk_a_i  (ms_chk_a_i),
-    .mserr_n_o   (mserr_n_o)
+    .mserr_n_o   (mserr_n_o),
+    /* verilator lint_off PINCONNECTEMPTY */
+    .cfg_cd_o    (),
+    .inv_all_o   ()
+    /* verilator lint_on PINCONNECTEMPTY */
   );
 
   /* verilator lint_off HIERPARAM */
