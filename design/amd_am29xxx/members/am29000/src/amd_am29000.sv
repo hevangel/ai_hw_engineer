@@ -17,7 +17,15 @@
 import amd_am29000_pkg::*;
 /* verilator lint_on IMPORTSTAR */
 
-module amd_am29000 (
+module amd_am29000 #(
+  parameter bit         HAS_MMU     = 1'b1,
+  parameter bit         HAS_BTC     = 1'b1,
+  parameter bit         HAS_HW_MUL  = 1'b0,
+  parameter logic [7:0] CFG_PRL_VAL = 8'h00,
+  /* verilator lint_off UNUSEDPARAM */
+  parameter bit         IS_TWO_BUS  = 1'b0
+  /* verilator lint_on UNUSEDPARAM */
+) (
   input  logic        clk,
   input  logic        rst_n,
 
@@ -75,7 +83,11 @@ module amd_am29000 (
   // Master / Slave compare (never 3-stated)
   input  logic        ms_chk_en_i,
   input  logic [31:0] ms_chk_a_i,
-  output logic        mserr_n_o
+  output logic        mserr_n_o,
+
+  // Cache control sideband (used by 2-bus/microcontroller wrappers)
+  output logic        cfg_cd_o,
+  output logic        inv_all_o
 );
 
   // -------------------------------------------------------------------------
@@ -265,7 +277,7 @@ module amd_am29000 (
       SPR_VAB:  read_spr_val = vab_q;
       SPR_OPS:  read_spr_val = {16'd0, ops_q};
       SPR_CPS:  read_spr_val = {16'd0, cps_q};
-      SPR_CFG:  read_spr_val = {26'd0, cfg_q};
+      SPR_CFG:  read_spr_val = {CFG_PRL_VAL, 18'd0, cfg_q};
       SPR_CHA:  read_spr_val = cha_q;
       SPR_CHD:  read_spr_val = chd_q;
       SPR_CHC:  read_spr_val = chc_q;
@@ -335,10 +347,14 @@ module amd_am29000 (
     end
   endfunction
 
+  function automatic logic is_hw_mul_op(input logic [7:0] op);
+    is_hw_mul_op = HAS_HW_MUL && (op == 8'hDE || op == 8'hDF || op == 8'hE0 || op == 8'hE2);
+  endfunction
+
   function automatic logic is_trapping_arith_op(input logic [7:0] op);
     case (op)
-      8'hDE, 8'hDF,
-      8'hE0, 8'hE1, 8'hE2, 8'hE3, 8'hE4, 8'hE5, 8'hE6,
+      8'hDE, 8'hDF, 8'hE0, 8'hE2: is_trapping_arith_op = !HAS_HW_MUL;
+      8'hE1, 8'hE3, 8'hE4, 8'hE5, 8'hE6,
       8'hEA, 8'hEB, 8'hEC, 8'hED, 8'hEE, 8'hEF,
       8'hF0, 8'hF1, 8'hF2, 8'hF3, 8'hF4, 8'hF5, 8'hF6, 8'hF7, 8'hF9:
         is_trapping_arith_op = 1'b1;
@@ -380,28 +396,43 @@ module amd_am29000 (
   logic [31:0] tlb_wdata;
   logic [31:0] tlb_rdata;
 
-  amd_am29000_mmu u_mmu (
-    .clk                 (clk),
-    .rst_n               (rst_n),
-    .tlb_reg_addr_i      (tlb_reg_addr),
-    .tlb_we_i            (tlb_we),
-    .tlb_wdata_i         (tlb_wdata),
-    .tlb_rdata_o         (tlb_rdata),
-    .ps_i                (mmuc_q[9:8]),
-    .pid_i               (mmuc_q[7:0]),
-    .lookup_en_i         (mmu_lookup_en),
-    .lookup_is_inst_i    (mmu_is_inst),
-    .lookup_is_write_i   (mmu_is_write),
-    .lookup_is_loadset_i (mmu_is_loadset),
-    .lookup_eff_sm_i     (mmu_eff_sm),
-    .lookup_vaddr_i      (mmu_vaddr),
-    .hit_o               (mmu_hit),
-    .prot_viol_o         (mmu_prot_viol),
-    .paddr_o             (mmu_paddr),
-    .io_o                (mmu_io),
-    .pgm_o               (mmu_pgm),
-    .lru_miss_val_o      (mmu_lru_miss_val)
-  );
+  generate
+    if (HAS_MMU) begin : gen_mmu
+      amd_am29000_mmu u_mmu (
+        .clk                 (clk),
+        .rst_n               (rst_n),
+        .tlb_reg_addr_i      (tlb_reg_addr),
+        .tlb_we_i            (tlb_we),
+        .tlb_wdata_i         (tlb_wdata),
+        .tlb_rdata_o         (tlb_rdata),
+        .ps_i                (mmuc_q[9:8]),
+        .pid_i               (mmuc_q[7:0]),
+        .lookup_en_i         (mmu_lookup_en),
+        .lookup_is_inst_i    (mmu_is_inst),
+        .lookup_is_write_i   (mmu_is_write),
+        .lookup_is_loadset_i (mmu_is_loadset),
+        .lookup_eff_sm_i     (mmu_eff_sm),
+        .lookup_vaddr_i      (mmu_vaddr),
+        .hit_o               (mmu_hit),
+        .prot_viol_o         (mmu_prot_viol),
+        .paddr_o             (mmu_paddr),
+        .io_o                (mmu_io),
+        .pgm_o               (mmu_pgm),
+        .lru_miss_val_o      (mmu_lru_miss_val)
+      );
+    end else begin : gen_no_mmu
+      logic unused_no_mmu;
+      assign unused_no_mmu = (^tlb_reg_addr) ^ tlb_we ^ (^tlb_wdata) ^ mmu_lookup_en ^
+                             mmu_is_inst ^ mmu_is_write ^ mmu_is_loadset ^ mmu_eff_sm ^ (^mmu_vaddr);
+      assign tlb_rdata        = 32'd0;
+      assign mmu_hit          = 1'b0;
+      assign mmu_prot_viol    = 1'b0;
+      assign mmu_paddr        = mmu_vaddr;
+      assign mmu_io           = 1'b0;
+      assign mmu_pgm          = 2'b00;
+      assign mmu_lru_miss_val = 7'd0;
+    end
+  endgenerate
 
   logic        btc_inv_all;
   logic [29:0] btc_lookup_waddr;
@@ -420,30 +451,67 @@ module amd_am29000 (
   logic [1:0]  btc_fill_widx;
   logic [31:0] btc_fill_insn;
 
-  amd_am29000_btc u_btc (
-    .clk             (clk),
-    .rst_n           (rst_n),
-    .invalidate_all_i(btc_inv_all),
-    .cd_active_i     (cfg_cd_act_q),
-    .lookup_waddr_i  (btc_lookup_waddr),
-    .lookup_space_i  (btc_lookup_space),
-    .hit_o           (btc_hit),
-    .hit_set_o       (btc_hit_set),
-    .hit_valid_o     (btc_hit_valid),
-    .hit_word0_o     (btc_hw0),
-    .hit_word1_o     (btc_hw1),
-    .hit_word2_o     (btc_hw2),
-    .hit_word3_o     (btc_hw3),
-    .alloc_en_i      (btc_alloc_en),
-    .alloc_waddr_i   (btc_alloc_waddr),
-    .alloc_space_i   (btc_alloc_space),
-    .alloc_set_o     (btc_alloc_set),
-    .fill_en_i       (btc_fill_en),
-    .fill_set_i      (btc_fill_set),
-    .fill_line_i     (btc_fill_line),
-    .fill_word_idx_i (btc_fill_widx),
-    .fill_insn_i     (btc_fill_insn)
-  );
+  generate
+    if (HAS_BTC) begin : gen_btc
+      amd_am29000_btc u_btc (
+        .clk             (clk),
+        .rst_n           (rst_n),
+        .invalidate_all_i(btc_inv_all),
+        .cd_active_i     (cfg_cd_act_q),
+        .lookup_waddr_i  (btc_lookup_waddr),
+        .lookup_space_i  (btc_lookup_space),
+        .hit_o           (btc_hit),
+        .hit_set_o       (btc_hit_set),
+        .hit_valid_o     (btc_hit_valid),
+        .hit_word0_o     (btc_hw0),
+        .hit_word1_o     (btc_hw1),
+        .hit_word2_o     (btc_hw2),
+        .hit_word3_o     (btc_hw3),
+        .alloc_en_i      (btc_alloc_en),
+        .alloc_waddr_i   (btc_alloc_waddr),
+        .alloc_space_i   (btc_alloc_space),
+        .alloc_set_o     (btc_alloc_set),
+        .fill_en_i       (btc_fill_en),
+        .fill_set_i      (btc_fill_set),
+        .fill_line_i     (btc_fill_line),
+        .fill_word_idx_i (btc_fill_widx),
+        .fill_insn_i     (btc_fill_insn)
+      );
+    end else begin : gen_no_btc
+      logic unused_no_btc;
+      assign unused_no_btc = btc_inv_all ^ (^btc_lookup_waddr) ^ (^btc_lookup_space) ^
+                             btc_alloc_en ^ (^btc_alloc_waddr) ^ (^btc_alloc_space) ^
+                             btc_fill_en ^ btc_fill_set ^ (^btc_fill_line) ^ (^btc_fill_widx) ^ (^btc_fill_insn);
+      assign btc_hit       = 1'b0;
+      assign btc_hit_set   = 1'b0;
+      assign btc_hit_valid = 4'b0000;
+      assign btc_hw0       = 32'd0;
+      assign btc_hw1       = 32'd0;
+      assign btc_hw2       = 32'd0;
+      assign btc_hw3       = 32'd0;
+      assign btc_alloc_set = 1'b0;
+    end
+  endgenerate
+
+  // Optional on-chip 32x32 hardware integer multiplier (Am29040/Am29240/Am29243)
+  logic        hw_mul_en;
+  logic [31:0] hw_mul_res;
+  logic        hw_mul_ovf;
+  always_comb begin
+    logic signed [32:0] ma, mb;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic signed [65:0] mp;
+    /* verilator lint_on UNUSEDSIGNAL */
+    logic is_uns;
+    hw_mul_en  = is_hw_mul_op(op_d);
+    is_uns     = (op_d == 8'hDF) || (op_d == 8'hE2);
+    ma         = is_uns ? {1'b0, srca_val} : {srca_val[31], srca_val};
+    mb         = is_uns ? {1'b0, srcb_raw} : {srcb_raw[31], srcb_raw};
+    mp         = ma * mb;
+    hw_mul_res = (op_d == 8'hDE || op_d == 8'hDF) ? mp[63:32] : mp[31:0];
+    hw_mul_ovf = (op_d == 8'hE0) ? (mp[63:32] != {32{mp[31]}}) :
+                 (op_d == 8'hE2) ? (mp[63:32] != 32'd0) : 1'b0;
+  end
 
   // Unused BTC hit_set output (read for clean lint)
   logic unused_btc_hit_set;
@@ -670,6 +738,9 @@ module amd_am29000 (
         branch_taken  = srca_val[31];
         branch_target = {srcb_raw[31:2], 2'b00};
       end
+      8'hDE, 8'hDF, 8'hE0, 8'hE2: begin
+        if (HAS_HW_MUL) begin reads_ra = 1'b1; reads_rb = 1'b1; writes_rc = 1'b1; end
+      end
       8'hC8: begin
         reads_rb      = 1'b1;
         writes_ra     = 1'b1;
@@ -702,7 +773,7 @@ module amd_am29000 (
       8'hD7:
         is_defined_insn = 1'b1;
       default:
-        is_defined_insn = is_trapping_arith_op(op_d) || is_reserved_emu_op(op_d);
+        is_defined_insn = is_hw_mul_op(op_d) || is_trapping_arith_op(op_d) || is_reserved_emu_op(op_d);
     endcase
   end
 
@@ -801,7 +872,7 @@ module amd_am29000 (
   logic ipb_has_room;
   assign ipb_has_room = (({1'b0, ipb_cnt_q} + {1'b0, ipb_inflight}) < 4'd4);
 
-  assign exec_need_dtlb = insn_avail && !halted_q && !cps_q[CPS_WM_BIT] && !vec_fetch_wait_q &&
+  assign exec_need_dtlb = HAS_MMU && insn_avail && !halted_q && !cps_q[CPS_WM_BIT] && !vec_fetch_wait_q &&
                           reset_exit_done_q && is_any_ls && !ls_ce && !ls_as &&
                           !cps_q[CPS_PD_BIT] && !(sm_mode && ls_pa) &&
                           !any_prot_fault && !data_unaligned_fault &&
@@ -810,7 +881,7 @@ module amd_am29000 (
   logic arb_grant_now;
   assign arb_grant_now  = !bgrt_q && !breq_n_i && lock_n_o && !d_prim_v_q && !if_prim_v_q;
 
-  assign if_need_itlb   = !cps_q[CPS_RE_BIT] && !cps_q[CPS_PI_BIT];
+  assign if_need_itlb   = HAS_MMU && !cps_q[CPS_RE_BIT] && !cps_q[CPS_PI_BIT];
   assign if_can_issue   = reset_exit_done_q && !halted_q && !cps_q[CPS_WM_BIT] &&
                           !vec_fetch_wait_q && !in_load_test_mode && !bgrt_q && !arb_grant_now &&
                           !binv_pulse_q && !mode_halt_req && !(mode_step_req && !step_arm_q) &&
@@ -901,6 +972,8 @@ module amd_am29000 (
   assign tlb_wdata    = srcb_raw;
 
   assign btc_inv_all  = exec_commit && ((op_d == 8'h9F) || ((op_d == 8'h8C) && sm_mode));
+  assign cfg_cd_o     = cfg_cd_act_q;
+  assign inv_all_o    = btc_inv_all;
 
   // Branch BTC lookup on taken branch
   logic branch_btc_hit;
@@ -908,7 +981,7 @@ module amd_am29000 (
   assign btc_lookup_space = {sm_mode, cps_q[CPS_RE_BIT]};
   assign branch_btc_hit   = exec_commit && is_branch_op && branch_taken && btc_hit;
 
-  assign btc_alloc_en    = exec_commit && is_branch_op && branch_taken && !btc_hit && !cfg_cd_act_q;
+  assign btc_alloc_en    = HAS_BTC && exec_commit && is_branch_op && branch_taken && !btc_hit && !cfg_cd_act_q;
   assign btc_alloc_waddr = branch_target[31:2];
   assign btc_alloc_space = {sm_mode, cps_q[CPS_RE_BIT]};
 
@@ -955,7 +1028,7 @@ module amd_am29000 (
         dreqt_o    = d_prim_dreqt_q;
         opt_o      = d_prim_opt_q;
         rw_n_o     = d_prim_is_load_q && !d_prim_loadset_wr_q;
-        mpgm_o     = d_prim_pgm_q;
+        mpgm_o     = HAS_MMU ? d_prim_pgm_q : 2'b00;
         sup_us_n_o = d_prim_sup_q;
         if (d_prim_is_mult_q && (d_prim_cr_q != 8'd0) && (d_prim_pa_q[9:2] != 8'hFF)) begin
           dbreq_n_o = 1'b0;
@@ -966,14 +1039,14 @@ module amd_am29000 (
         dreqt_o    = d_pipe_dreqt_q;
         opt_o      = d_pipe_opt_q;
         rw_n_o     = d_pipe_is_load_q;
-        mpgm_o     = d_pipe_pgm_q;
+        mpgm_o     = HAS_MMU ? d_pipe_pgm_q : 2'b00;
         sup_us_n_o = d_pipe_sup_q;
       end else if (if_prim_v_q && if_prim_addr_held_q && !if_burst_est_q) begin
         ireq_n_o   = 1'b0;
         a_o        = if_prim_pa_q;
         ireqt_o    = if_prim_re_q;
         rw_n_o     = 1'b1;
-        mpgm_o     = if_prim_pgm_q;
+        mpgm_o     = HAS_MMU ? if_prim_pgm_q : 2'b00;
         sup_us_n_o = if_prim_sup_q;
         ibreq_n_o  = !(if_prim_va_q[9:2] != 8'hFF);
       end else if (if_pipe_v_q && !if_prim_addr_held_q) begin
@@ -981,7 +1054,7 @@ module amd_am29000 (
         a_o        = if_pipe_pa_q;
         ireqt_o    = if_pipe_re_q;
         rw_n_o     = 1'b1;
-        mpgm_o     = if_pipe_pgm_q;
+        mpgm_o     = HAS_MMU ? if_pipe_pgm_q : 2'b00;
         sup_us_n_o = if_pipe_sup_q;
       end
 
@@ -1642,6 +1715,16 @@ module amd_am29000 (
                 if (abs_rc == 8'd1) sp_q <= alu_res;
                 else if (abs_rc >= 8'd64 && abs_rc <= 8'd127) gpr_global_q[abs_rc[5:0]] <= alu_res;
                 else if (abs_rc >= 8'd128) gpr_local_q[abs_rc[6:0]] <= alu_res;
+              end else if (hw_mul_en) begin
+                if (abs_rc == 8'd1) sp_q <= hw_mul_res;
+                else if (abs_rc >= 8'd64 && abs_rc <= 8'd127) gpr_global_q[abs_rc[5:0]] <= hw_mul_res;
+                else if (abs_rc >= 8'd128) gpr_local_q[abs_rc[6:0]] <= hw_mul_res;
+                if (hw_mul_ovf && inte_q[0] && !da_mode) begin
+                  take_trap_now     = 1'b1;
+                  trap_vec_now      = VEC_OUT_OF_RANGE;
+                  trap_use_curr_pc1 = 1'b0;
+                  trap_set_exop     = 1'b1;
+                end
               end
               if (alu_we_ra) begin
                 if (abs_ra == 8'd1) sp_q <= alu_res;
@@ -1858,7 +1941,7 @@ module amd_am29000 (
                     end
                     if (branch_btc_hit) begin
                       btc_fill_active_q <= 1'b0;
-                    end else if (!cfg_cd_act_q) begin
+                    end else if (HAS_BTC && !cfg_cd_act_q) begin
                       btc_fill_active_q <= 1'b1;
                       btc_fill_set_q    <= btc_alloc_set;
                       btc_fill_line_q   <= branch_target[5:2];

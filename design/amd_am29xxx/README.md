@@ -11,18 +11,18 @@ Family Handbook anchors the earliest documented subgroup.
 | Chip | Member issue | Implementation / sourced history |
 | --- | --- | --- |
 | am29000 | [#158](https://github.com/hevangel/ai_hw_engineer/issues/158) | [am29000](members/am29000/README.md) (Stages 1–4 oracle + nanochess/G11 boot ROM PASS, SBY bmc/prove/cover PASS, Yosys synth clean) |
-| am29005 | [#228](https://github.com/hevangel/ai_hw_engineer/issues/228) | planned: members/am29005 |
+| am29005 | [#228](https://github.com/hevangel/ai_hw_engineer/issues/228) | [am29005](members/am29005/README.md) (4-stage oracle + G11 boot ROM PASS, SBY bmc/prove/cover PASS, Yosys synth clean) |
 | am29027 | [#159](https://github.com/hevangel/ai_hw_engineer/issues/159) | implemented (ALU differential 250k+ randomized-sign cases clean; bus lockstep 2740/2740 TEST PASSED): members/am29027 |
-| am29030 | [#160](https://github.com/hevangel/ai_hw_engineer/issues/160) | planned: members/am29030 |
-| am29035 | [#161](https://github.com/hevangel/ai_hw_engineer/issues/161) | planned: members/am29035 |
-| am29040 | [#162](https://github.com/hevangel/ai_hw_engineer/issues/162) | planned: members/am29040 |
-| am29050 | [#163](https://github.com/hevangel/ai_hw_engineer/issues/163) | planned: members/am29050 |
-| am29200 | [#164](https://github.com/hevangel/ai_hw_engineer/issues/164) | planned: members/am29200 |
-| am29202 | [#229](https://github.com/hevangel/ai_hw_engineer/issues/229) | planned: members/am29202 |
-| am29205 | [#165](https://github.com/hevangel/ai_hw_engineer/issues/165) | planned: members/am29205 |
-| am29240 | [#166](https://github.com/hevangel/ai_hw_engineer/issues/166) | planned: members/am29240 |
-| am29243 | [#167](https://github.com/hevangel/ai_hw_engineer/issues/167) | planned: members/am29243 |
-| am29245 | [#168](https://github.com/hevangel/ai_hw_engineer/issues/168) | planned: members/am29245 |
+| am29030 | [#160](https://github.com/hevangel/ai_hw_engineer/issues/160) | [am29030](members/am29030/README.md) (8 KB 2-way I-cache + JTAG + G11 boot ROM PASS, SBY bmc/prove/cover PASS, Yosys synth clean) |
+| am29035 | [#161](https://github.com/hevangel/ai_hw_engineer/issues/161) | [am29035](members/am29035/README.md) (4 KB direct-mapped I-cache + JTAG + G11 boot ROM PASS, SBY bmc/prove/cover PASS, Yosys synth clean) |
+| am29040 | [#162](https://github.com/hevangel/ai_hw_engineer/issues/162) | [am29040](members/am29040/README.md) (8 KB I-cache + 4 KB D-cache + HW mul + JTAG + G11 boot ROM PASS, SBY bmc/prove/cover PASS, Yosys synth clean) |
+| am29050 | [#163](https://github.com/hevangel/ai_hw_engineer/issues/163) | [am29050](members/am29050/README.md) (IEEE-754 SP/DP FPU 957/957 + 1 KB BTC + Monitor/IBP + G11 boot ROM PASS, SBY bmc/prove/cover PASS, Yosys synth clean) |
+| am29200 | [#164](https://github.com/hevangel/ai_hw_engineer/issues/164) | [am29200](members/am29200/README.md) (32-bit MCU: ROM/DRAM/PIA/2-ch DMA/16b PIO/Centronics/Serial/Video/JTAG + G11 PASS, SBY PASS, Yosys clean) |
+| am29202 | [#229](https://github.com/hevangel/ai_hw_engineer/issues/229) | [am29202](members/am29202/README.md) (32-bit MCU: IEEE-1284-1994 Compat/Nibble/Byte/ECP + 12b PIO + JTAG + G11 PASS, SBY PASS, Yosys clean) |
+| am29205 | [#165](https://github.com/hevangel/ai_hw_engineer/issues/165) | [am29205](members/am29205/README.md) (16-bit bus MCU: 8b PIO + 2 PIA CS + JTAG + G11 PASS, SBY PASS, Yosys clean) |
+| am29240 | [#166](https://github.com/hevangel/ai_hw_engineer/issues/166) | [am29240](members/am29240/README.md) (4 KB I-cache + D-cache + HW mul + MMU + 4-ch DMA + Video + JTAG + G11 PASS, SBY PASS, Yosys clean) |
+| am29243 | [#167](https://github.com/hevangel/ai_hw_engineer/issues/167) | [am29243](members/am29243/README.md) (4 KB I-cache + D-cache + HW mul + MMU + 4-ch DMA, no Video + JTAG + G11 PASS, SBY PASS, Yosys clean) |
+| am29245 | [#168](https://github.com/hevangel/ai_hw_engineer/issues/168) | [am29245](members/am29245/README.md) (4 KB I-cache + MMU + 2-ch DMA + Video, no D-cache/HW mul + JTAG + G11 PASS, SBY PASS, Yosys clean) |
 | am29323 | [#230](https://github.com/hevangel/ai_hw_engineer/issues/230) | [am29323](members/am29323/README.md) |
 | am29325 | [#169](https://github.com/hevangel/ai_hw_engineer/issues/169) | [am29325](members/am29325/README.md) |
 | am29331 | [#170](https://github.com/hevangel/ai_hw_engineer/issues/170) | [am29331](members/am29331/README.md) |
