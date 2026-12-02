@@ -19,7 +19,12 @@
   the gate rejects an RTL copy with inverted parity.
 - Run 8080EXM.COM (2.9e9 instructions) with `sh scripts/run_exerciser.sh`, an
   optional long target (also run by `run_all.sh` when `I8080_LONG=1`): 25
-  `PASS!` lines, no `ERROR`, identical console and checkpoints.
+  `PASS!` lines, no `ERROR`, identical console and checkpoints. Runtimes:
+  CPUTEST 33,971,321 retirements, oracle 1 s, RTL about 23 s (~1.5M
+  instructions/s); 8080EXM needs about 2.9e9 retirements, so roughly 30 min
+  for RTL at that rate (RUN_TIMEOUT default 14400 s). Nightly policy: run
+  `I8080_LONG=1 sh scripts/run_all.sh` or `sh scripts/run_exerciser.sh`; the
+  per-commit gate is `run_software.sh` without 8080EXM.
 - UVM checks READY stability, HOLD arbitration, EI delay, RST injection,
   HALT exit, reset retention, PSW/register preservation, I/O and validity
   faults. CALL stream tests exercise the provisional contract, not its
