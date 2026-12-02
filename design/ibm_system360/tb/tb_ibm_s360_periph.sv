@@ -123,8 +123,8 @@ module tb_ibm_s360_periph;
       .fpr_dbg         (fpr_dbg)
   );
 
-  // Device mux arrays: 0=2540(00C), 1=1403(00E), 2=1052(01F), 3=2311(190)
-  localparam int N_DEVS = 4;
+  // Device mux arrays: 0=2540(00C), 1=1403(00E), 2=1052(01F), 3=2311(190), 4=2400(180)
+  localparam int N_DEVS = 5;
   logic [N_DEVS-1:0]    dev_ready;
   logic [N_DEVS-1:0]    dev_cmd_valid;
   logic [7:0]           dev_cmd_code;
@@ -158,8 +158,8 @@ module tb_ibm_s360_periph;
       .io_dev_done    (io_dev_done),
       .io_dev_status  (io_dev_status),
       .io_halt_req    (io_halt_req),
-      .dev_en         (4'b1111),
-      .dev_addr_cfg   ({11'h190, 11'h01F, 11'h00E, 11'h00C}),
+      .dev_en         (5'b11111),
+      .dev_addr_cfg   ({11'h180, 11'h190, 11'h01F, 11'h00E, 11'h00C}),
       .dev_ready      (dev_ready),
       .dev_cmd_valid  (dev_cmd_valid),
       .dev_cmd_code   (dev_cmd_code),
@@ -309,6 +309,49 @@ module tb_ibm_s360_periph;
       .disk_rdata   (disk_rdata)
   );
 
+  // Device 4: IBM 2400 Magnetic Tape Unit / 2803 CU (0x180)
+  logic        tape_write_ring = 1'b1;
+  logic        tape_at_load_pt;
+  logic        tape_unload_pulse;
+  logic [19:0] tape_cur_pos;
+  logic [19:0] tape_addr;
+  logic        tape_we;
+  logic [7:0]  tape_wdata;
+  logic [7:0]  tape_rdata;
+  logic [7:0]  tape_img [0:4095];
+
+  assign tape_rdata = tape_img[tape_addr[11:0]];
+  always @(posedge clk) begin
+    if (tape_we) tape_img[tape_addr[11:0]] <= tape_wdata;
+  end
+
+  ibm_s360_2400 #(.TAPE_BYTES(4096)) u_2400 (
+      .clk          (clk),
+      .rst_n        (rst_n),
+      .dev_ready    (dev_ready[4]),
+      .dev_cmd_valid(dev_cmd_valid[4]),
+      .dev_cmd_code (dev_cmd_code),
+      .dev_wr_valid (dev_wr_valid[4]),
+      .dev_wr_data  (dev_wr_data),
+      .dev_wr_ready (dev_wr_ready[4]),
+      .dev_rd_req   (dev_rd_req[4]),
+      .dev_rd_valid (dev_rd_valid[4]),
+      .dev_rd_data  (dev_rd_data[39:32]),
+      .dev_rd_eof   (dev_rd_eof[4]),
+      .dev_done     (dev_done[4]),
+      .dev_status   (dev_status[39:32]),
+      .dev_halt_req (dev_halt_req[4]),
+      .online       (1'b1),
+      .write_ring   (tape_write_ring),
+      .at_load_pt   (tape_at_load_pt),
+      .unload_pulse (tape_unload_pulse),
+      .cur_pos      (tape_cur_pos),
+      .tape_addr    (tape_addr),
+      .tape_we      (tape_we),
+      .tape_wdata   (tape_wdata),
+      .tape_rdata   (tape_rdata)
+  );
+
   // Capture monitors for 1052 console and 1403 printer
   logic [7:0] con_cap [0:31];
   int         con_cap_len = 0;
@@ -392,6 +435,8 @@ module tb_ibm_s360_periph;
   task automatic clear_all();
     for (int i = 0; i < MEM_WORDS; i++) mem[i] = 32'd0;
     for (int i = 0; i < 8192; i++) disk_img[i] = 8'hFF;
+    for (int i = 0; i < 4096; i++) tape_img[i] = 8'h00;
+    tape_write_ring = 1'b1;
     con_cap_len = 0; con_cr_seen = 1'b0; con_alarm_seen = 1'b0;
     prt_cap_len = 0; prt_eol_cnt = 0; prt_last_space = 2'd0; prt_ff_seen = 1'b0;
     cr_eof_key = 1'b0; cr_wr_en = 1'b0; cr_commit = 1'b0;
@@ -620,11 +665,110 @@ module tb_ibm_s360_periph;
           "Disk-IPL booted program did not print 'IPL!'");
     check(prt_eol_cnt == 1 && prt_last_space == 2'd1, "Disk-IPL 1403 Write+Space 1");
 
+    // =========================================================================
+    // Test 6: IBM 2400 Magnetic Tape (0x180) -- Write 2 records, WTM, Rewind,
+    // Read Forward, FSB, Tape Mark (US_UE), BSB over TM, Read Backward (reverse
+    // byte order), and File-Protect (!write_ring) -> UC + 6-byte Sense.
+    // =========================================================================
+    clear_all();
+    poke_word(24'h00_0240, 32'hE3C1_D7C5); // "TAPE"
+    poke_word(24'h00_0244, 32'hF15A_0000); // "1!"
+    poke_word(24'h00_0248, 32'hD9C5_C3F2); // "REC2"
+
+    // Program 1 (0x200): Write 6B -> Write 4B -> WTM -> Rewind -> Read 6B -> FSB -> Read (hits TM!)
+    poke_dw(24'h00_0200, 64'h0100_0240_4000_0006); // Write 6B, CC=1
+    poke_dw(24'h00_0208, 64'h0100_0248_4000_0004); // Write 4B, CC=1
+    poke_dw(24'h00_0210, 64'h1F00_0000_6000_0001); // Write Tape Mark, CC|SLI
+    poke_dw(24'h00_0218, 64'h0700_0000_6000_0001); // Rewind, CC|SLI
+    poke_dw(24'h00_0220, 64'h0200_0260_4000_0006); // Read Forward 6B -> 0x260, CC=1
+    poke_dw(24'h00_0228, 64'h3700_0000_6000_0001); // Forward Space Block, CC|SLI
+    poke_dw(24'h00_0230, 64'h0200_0268_0000_0004); // Read Forward -> hits TM (US_UE)
+
+    // Program 2 (0x280): Backspace Block over TM (returns CE|DE|UE)
+    poke_dw(24'h00_0280, 64'h2700_0000_2000_0001);
+    // Program 3 (0x288): Read Backward (0x0C) 4B of Record 2 -> high byte 0x273 (stores 'REC2' at 0x270..0x273)
+    poke_dw(24'h00_0288, 64'h0C00_0273_0000_0004);
+
+    poke_word(24'h00_0048, 32'h0000_0200);
+    poke_word(24'h00_02B0, 32'h0000_0280);
+    poke_word(24'h00_02B4, 32'h0000_0288);
+    // SIO 180; poll TIO; save CSW status word (0x44) to 0x290; CAW->0x280; SIO; poll; CAW->0x288; SIO; poll; loop
+    poke_hex(24'h00_0100, "9C0001809D000180472001045820004450200290581002B0501000489C0001809D00018047200120581002B4501000489C0001809D0001804720013447F00140");
+    cpu_rst_n = 1'b1;
+    repeat (1400) @(posedge clk);
+
+    check_word(24'h00_0260, 32'hE3C1_D7C5, "2400 Read Forward record 1 bytes 0..3 ('TAPE')");
+    check_word(24'h00_0264, 32'hF15A_0000, "2400 Read Forward record 1 bytes 4..5 ('1!')");
+    check((mem[13'h00A4] & 32'hFF00_0000) === 32'h0D00_0000,
+          "2400 Read Forward at Tape Mark returned CE|DE|UE (0x0D)");
+    check_word(24'h00_0270, 32'hD9C5_C3F2, "2400 Read Backward descending DMA reconstructed 'REC2'");
+
+    // Sub-test 6b: File-Protect (!write_ring) -> Write returns US_UC + 6-byte Sense
+    cpu_rst_n = 1'b0;
+    tape_write_ring = 1'b0;
+    poke_dw(24'h00_0200, 64'h0100_0240_0000_0004); // Write -> UC (file protect)
+    poke_dw(24'h00_0208, 64'h0400_02A0_0000_0006); // Sense 6 bytes -> 0x2A0
+    poke_word(24'h00_0048, 32'h0000_0200);
+    poke_word(24'h00_02B0, 32'h0000_0208);
+    poke_hex(24'h00_0100, "9C0001809D00018047200104581002B0501000489C0001809D0001804720011847F00124");
+    repeat (2) @(posedge clk);
+    cpu_rst_n = 1'b1;
+    repeat (600) @(posedge clk);
+
+    check((mem[13'h00A8] & 32'hFFFF_0000) === 32'h8042_0000,
+          "2400 File-Protect Sense bytes 0..1 = 0x80 (Cmd Rej) / 0x42 (Ready|FileProtect)");
+
+    // =========================================================================
+    // Test 7: End-to-End Standalone Tape IPL from 2400 (0x180) booting an AWS
+    // tape program that prints "TAPE" on the 1403 Line Printer (0x00E).
+    // =========================================================================
+    clear_all();
+    // AWS Block 1 at pos=0 (24 bytes): IPL PSW (IA=0x0400) + IPL CCW1 (Read 0x02, 28B -> 0x400, SLI=1)
+    tape_img[0] = 8'd24; tape_img[1] = 8'd0;
+    tape_img[2] = 8'd0;  tape_img[3] = 8'd0;
+    tape_img[4] = 8'hA0; tape_img[5] = 8'h00;
+    // Payload bytes 6..29: PSW=00000000_00000400, CCW1=02000400_2000001C
+    tape_img[6+6]  = 8'h04; tape_img[6+7]  = 8'h00;
+    tape_img[6+8]  = 8'h02; tape_img[6+9]  = 8'h00; tape_img[6+10] = 8'h04; tape_img[6+11] = 8'h00;
+    tape_img[6+12] = 8'h20; tape_img[6+13] = 8'h00; tape_img[6+14] = 8'h00; tape_img[6+15] = 8'h1C;
+
+    // AWS Block 2 at pos=30 (28 bytes): S/360 boot program printing "TAPE" on 1403 (0x00E)
+    tape_img[30] = 8'd28; tape_img[31] = 8'd0;
+    tape_img[32] = 8'd24; tape_img[33] = 8'd0;
+    tape_img[34] = 8'hA0; tape_img[35] = 8'h00;
+    // 0x400: 4110 0410 (LA 1,0x410), 5010 0048 (ST 1,0x48), 9C00 000E (SIO 00E), 47F0 040C (loop)
+    // 0x410: 0900 0418 2000 0004 (CCW: Write+Space1 4B from 0x418)
+    // 0x418: E3C1 D7C5 ("TAPE")
+    {tape_img[36], tape_img[37], tape_img[38], tape_img[39]} = 32'h4110_0410;
+    {tape_img[40], tape_img[41], tape_img[42], tape_img[43]} = 32'h5010_0048;
+    {tape_img[44], tape_img[45], tape_img[46], tape_img[47]} = 32'h9C00_000E;
+    {tape_img[48], tape_img[49], tape_img[50], tape_img[51]} = 32'h47F0_040C;
+    {tape_img[52], tape_img[53], tape_img[54], tape_img[55]} = 32'h0900_0418;
+    {tape_img[56], tape_img[57], tape_img[58], tape_img[59]} = 32'h2000_0004;
+    {tape_img[60], tape_img[61], tape_img[62], tape_img[63]} = 32'hE3C1_D7C5;
+
+    rst_n = 1'b0;
+    cpu_rst_n = 1'b0;
+    ipl_dev_addr = 11'h180;
+    ipl_req = 1'b1;
+    repeat (2) @(posedge clk);
+    rst_n = 1'b1;
+    cpu_rst_n = 1'b1;
+    repeat (2) @(posedge clk);
+    ipl_req = 1'b0;
+    repeat (800) @(posedge clk);
+
+    check(!ipl_active, "Tape IPL did not complete");
+    check_word(24'h00_0000, 32'h0000_0180, "Tape IPL stored device address 0x0180 at 0x02-0x03");
+    check(prt_cap_len == 4, "Tape-IPL booted program did not print 4 bytes on 1403");
+    check({prt_cap[0], prt_cap[1], prt_cap[2], prt_cap[3]} === 32'hE3C1_D7C5,
+          "Tape-IPL booted program did not print 'TAPE'");
+
     if (errors == 0) begin
-      $display("IBM S360 M14 PERIPHERAL TESTS PASSED (%0d checks)", checks);
+      $display("IBM S360 M15 PERIPHERAL TESTS PASSED (%0d checks)", checks);
       $finish;
     end else begin
-      $display("IBM S360 M14 PERIPHERAL TESTS FAILED: %0d error(s) in %0d checks", errors, checks);
+      $display("IBM S360 M15 PERIPHERAL TESTS FAILED: %0d error(s) in %0d checks", errors, checks);
       $fatal(1, "peripheral testbench failures");
     end
   end

@@ -10,7 +10,7 @@ reaches implementation.
 - Source and provenance ledger: [spec/sources.md](spec/sources.md)
 - Architecture specification and current milestone report:
   [spec/spec.md](spec/spec.md),
-  [report/2026-12-01-m14-peripherals.md](report/2026-12-01-m14-peripherals.md)
+  [report/2026-12-01-m15-tape-2400.md](report/2026-12-01-m15-tape-2400.md)
 
 ## History
 
@@ -66,19 +66,20 @@ compatibility implies cycle fidelity.
 | Hexadecimal floating point (M12) | implemented: all 44 short (32-bit) and long (64-bit) FP instructions (`20`–`3F`, `60`–`7F`), 4×64-bit FPRs (`0, 2, 4, 6`), guard-digit add/sub, iterative radix-16 multiply and restoring divide, and program interruptions 12/13/14/15 + FP specification checks (136 operations total) |
 | Channel I/O, CCWs, I/O interruptions, and IPL (M13) | implemented: `SIO`, `TIO`, `HIO`, `TCH` (140 operations total, completing 100% of A22-6821-7), CAW/CCW/CSW engine (CD/CC/TIC/SLI/SKIP/PCI, Status Modifier skip, protection/addressing checks), cycle-stealing DMA, I/O interruptions (`0x38`/`0x78` with PSW channel masks 0–6 and wait-state wake), standalone IPL, and pluggable device adapter bus |
 | Pluggable peripheral controllers (M14) | implemented: `ibm_s360_dev_mux` N-device channel multiplexer, `ibm_s360_1052` operator console (`0x01F`, #404), `ibm_s360_2540` card reader/punch (`0x00C`/`0x00D`, #405), `ibm_s360_1403` line printer (`0x00E`, #406), and `ibm_s360_2311` CKD disk / 2841 control unit (`0x190`, #408) with end-to-end standalone Disk IPL |
-| DAT, machine-check interruptions, 2400 tape (#407) | not started |
+| IBM 2400 Magnetic Tape & Read Backward (M15) | implemented: `ibm_s360_2400` AWS-format tape / 2803 control unit (`0x180`, #407) with Write/Read/Read Backward/WTM/Rewind/Unload/BSB/BSF/FSB/FSF/Set Mode/6-byte Sense, channel `Read Backward (xC)` descending DMA, and end-to-end standalone Tape IPL (completing all 5 peripherals `#404`–`#408`) |
+| DAT, machine-check interruptions | not started |
 | Model members (20, 22, 25, 30, 40, 44, 50, 65, 67, 75, 85, 91, 95, 195) | not started; each will be a member folder |
 | Independent emulator oracle (68/68 cases), IBM diagnostics, real OS boot | differential oracle active (#383); IBM diagnostics and OS boot not started (#441, #429) |
 
 The core is a **functional** increment, not a qualified S/360 CPU. It runs
-hand-assembled programs and standalone Disk IPL boot sequences across the
-shared CPU, channel subsystem, and pluggable peripheral controllers (1052,
-2540, 1403, 2311), and it has formal proofs for the arithmetic unit, the
-address adder, the PSW field contract, the floating-point unit, the channel
-subsystem, the peripheral device multiplexer, the retirement contract and the
-program-check suppression rules. It does **not** yet run historical S/360
-operating systems, does not implement DAT or 2400 magnetic tape, and has no
-timing or microarchitecture claim. See
+hand-assembled programs and standalone Disk and Tape IPL boot sequences across
+the shared CPU, channel subsystem, and all five pluggable peripheral
+controllers (1052, 2540, 1403, 2311, 2400), and it has formal proofs for the
+arithmetic unit, the address adder, the PSW field contract, the floating-point
+unit, the channel subsystem, the peripheral device multiplexer, the 2400 tape
+controller, the retirement contract and the program-check suppression rules. It
+does **not** yet run historical S/360 operating systems, does not implement
+DAT, and has no timing or microarchitecture claim. See
 [report/2026-11-05-m1-core.md](report/2026-11-05-m1-core.md),
 [report/2026-11-08-m2-status-switching.md](report/2026-11-08-m2-status-switching.md),
 [report/2026-11-17-m3-fixedpoint.md](report/2026-11-17-m3-fixedpoint.md),
@@ -91,9 +92,10 @@ timing or microarchitecture claim. See
 [report/2026-11-28-m10-edit.md](report/2026-11-28-m10-edit.md),
 [report/2026-12-01-m11-core-completion.md](report/2026-12-01-m11-core-completion.md),
 [report/2026-12-01-m12-floating-point.md](report/2026-12-01-m12-floating-point.md),
-[report/2026-12-01-m13-channel-io-ipl.md](report/2026-12-01-m13-channel-io-ipl.md)
-and
+[report/2026-12-01-m13-channel-io-ipl.md](report/2026-12-01-m13-channel-io-ipl.md),
 [report/2026-12-01-m14-peripherals.md](report/2026-12-01-m14-peripherals.md)
+and
+[report/2026-12-01-m15-tape-2400.md](report/2026-12-01-m15-tape-2400.md)
 for the measured evidence and the exact list of limitations.
 
 ## Folder layout
@@ -102,7 +104,7 @@ for the measured evidence and the exact list of limitations.
 design/ibm_system360/
 ├── README.md                 — this file
 ├── spec/
-│   ├── spec.md               — architecture, M14 ISA/peripherals, deviations, assumptions
+│   ├── spec.md               — architecture, M15 ISA/peripherals, deviations, assumptions
 │   └── sources.md            — source/provenance ledger and licensing policy
 ├── src/
 │   ├── ibm_s360_defs.svh     — formats, PSW field positions, decode table
@@ -112,16 +114,17 @@ design/ibm_system360/
 │   ├── ibm_s360_fpu.sv       — hexadecimal floating-point unit (short and long)
 │   ├── ibm_s360_channel.sv   — channel I/O controller, CCW engine, and IPL
 │   ├── ibm_s360_cpu.sv       — fetch/decode/execute sequencer (M13 core)
-│   └── periph/               — pluggable channel peripherals (M14)
+│   └── periph/               — pluggable channel peripherals (M14–M15)
 │       ├── ibm_s360_dev_mux.sv — N-device channel bus multiplexer
 │       ├── ibm_s360_1052.sv    — IBM 1052 printer-keyboard console (0x01F)
 │       ├── ibm_s360_2540.sv    — IBM 2540 card reader/punch (0x00C/0x00D)
 │       ├── ibm_s360_1403.sv    — IBM 1403 line printer with carriage control (0x00E)
-│       └── ibm_s360_2311.sv    — IBM 2311 CKD disk / 2841 control unit (0x190)
+│       ├── ibm_s360_2311.sv    — IBM 2311 CKD disk / 2841 control unit (0x190)
+│       └── ibm_s360_2400.sv    — IBM 2400 AWS magnetic tape / 2803 control unit (0x180)
 ├── tb/
 │   ├── tb_ibm_s360_cpu.sv    — self-checking CPU + channel testbench
-│   └── tb_ibm_s360_periph.sv — integrated CPU + channel + peripheral + Disk IPL testbench
-├── formal/                   — ALU, addr, PSW, FPU, channel, peripheral, and core properties
+│   └── tb_ibm_s360_periph.sv — integrated CPU + channel + peripheral + Disk/Tape IPL testbench
+├── formal/                   — ALU, addr, PSW, FPU, channel, peripheral, 2400, and core properties
 ├── plans/                    — implementation plan, test plan, formal plan
 ├── scripts/                  — lint, simulation, formal, synthesis entry points
 └── report/                   — dated evidence reports

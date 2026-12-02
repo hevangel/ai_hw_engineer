@@ -28,8 +28,8 @@ fi
 echo "no latches inferred"
 echo "=== CPU synthesis completed (log: work/synth/yosys.log) ==="
 
-echo "=== ibm_s360 M14 peripheral synthesis (Yosys) ==="
-for mod in ibm_s360_dev_mux ibm_s360_1052 ibm_s360_2540 ibm_s360_1403 ibm_s360_2311; do
+echo "=== ibm_s360 M15 peripheral synthesis (Yosys) ==="
+for mod in ibm_s360_dev_mux ibm_s360_1052 ibm_s360_2540 ibm_s360_1403 ibm_s360_2311 ibm_s360_2400; do
     log="$HERE/work/synth/yosys_${mod}.log"
     (cd "$HERE/src" && yosys -p "
         read_verilog -sv periph/${mod}.sv

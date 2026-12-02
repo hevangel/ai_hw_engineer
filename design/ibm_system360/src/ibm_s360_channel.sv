@@ -157,10 +157,12 @@ module ibm_s360_channel #(
 
   // Active command classification
   logic is_write_cmd;
+  logic is_rdbk_cmd;
   logic is_read_cmd;
   logic is_ctrl_cmd;
   assign is_write_cmd = (cmd_q[1:0] == 2'b01);
-  assign is_read_cmd  = (cmd_q[1:0] == 2'b10) || (cmd_q[3:0] == 4'h4);
+  assign is_rdbk_cmd  = (cmd_q[3:0] == 4'hC);
+  assign is_read_cmd  = (cmd_q[1:0] == 2'b10) || (cmd_q[3:0] == 4'h4) || is_rdbk_cmd;
   assign is_ctrl_cmd  = (cmd_q[1:0] == 2'b11);
 
   // Combinational address selection for device presence/readiness queries
@@ -548,7 +550,7 @@ module ibm_s360_channel #(
               data_addr_q <= data_addr_q + 24'd1;
               count_q     <= count_q - 16'd1;
             end else if (xfer_need_read_byte && io_rd_valid) begin
-              data_addr_q <= data_addr_q + 24'd1;
+              data_addr_q <= is_rdbk_cmd ? (data_addr_q - 24'd1) : (data_addr_q + 24'd1);
               count_q     <= count_q - 16'd1;
             end else if (xfer_need_read_byte && io_rd_eof) begin
               eof_seen_q <= 1'b1;
