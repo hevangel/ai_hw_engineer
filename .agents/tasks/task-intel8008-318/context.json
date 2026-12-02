@@ -1,0 +1,26 @@
+{
+ "project_type": "SystemVerilog chip design (Intel 8008) in AI-authored HW repo",
+ "language": "SystemVerilog + Python + sh",
+ "build_system": "sh scripts in design/intel_mcs8/intel_8008/scripts (run_lint/run_formal/run_sim/run_synth/run_all.sh)",
+ "test_framework": "Verilator --binary --timing testbenches tb/tb_top.sv, tb/tb_scelbal.sv; SymbiYosys formal/intel_8008.sby",
+ "build_command": "sh design/intel_mcs8/intel_8008/scripts/run_all.sh",
+ "test_command": "sh design/intel_mcs8/intel_8008/scripts/run_sim.sh",
+ "verification_instructions": "Strict verilator --lint-only -Wall; sby prove/cover; yosys synth check; sim; per CONTRIBUTING.md",
+ "snapshot_or_generated_files": "build/ ignored; scripts/make_scelbal_vectors.py generates vectors from references/scelbal_sc1.bin + simh_i8008.c",
+ "setup_instructions": "verilator/yosys/sby/iverilog NOT installed in sandbox. pip has network access; try pip install (yowasp-yosys, yowasp-verilator? or build from source / conda) ; gcc/g++/python3 exist; docker non-functional (no conmon). If tools cannot be obtained, use a Python/C++ cycle model + whatever simulator is obtainable, and report honestly.",
+ "environment_constraints": "No EDA tools preinstalled; docker unusable; pip works. Prefer scripts/CPU-heavy automation (exhaustive loops, generated tests, python reference models) over long hand-written output. Never claim physical-hardware equivalence.",
+ "contribution_requirements": "AGENTS.md/CONTRIBUTING.md: AI-authored only; design/<chip> layout (spec, src, tb, formal, plans, report, scripts); update README, spec, plans, final_report, run_all.sh; no weakening tests; no em dashes",
+ "key_patterns": "single src/intel_8008.sv with FSM FETCH/IMM/ADDR_LO/ADDR_HI/MEM_R/MEM_W/IO_R/IO_W/HALTED, separate PC + 8 stack slots; SIMH-derived oracle references/simh_i8008.c (pinned, do not edit)",
+ "relevant_files": [
+  "design/intel_mcs8/intel_8008/src/intel_8008.sv",
+  "design/intel_mcs8/intel_8008/spec/spec.md",
+  "design/intel_mcs8/intel_8008/tb/tb_top.sv",
+  "design/intel_mcs8/intel_8008/tb/tb_scelbal.sv",
+  "design/intel_mcs8/intel_8008/formal/intel_8008.sby",
+  "design/intel_mcs8/intel_8008/scripts/",
+  "design/intel_mcs8/intel_8008/references/intel_mcs8_users_manual_nov1973.md",
+  "system/micral_n",
+  "system/scelbi_8b"
+ ],
+ "directory_structure": "design/intel_mcs8/intel_8008/{spec,src,tb,formal,plans,report,scripts,references}; system/ has micral_n, scelbi_8b consumers"
+}

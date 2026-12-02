@@ -81,3 +81,41 @@ would deepen the trace further and remains future work.
   every listed cover point.
 - Opcode family coverage is reported and the union of directed plus
   authentic-software families is complete (19/19).
+
+
+## Address-ring differential (tb_ring, issue #318)
+
+`scripts/ref_ring.py` is an independent model written from the manual's octal
+opcode matrix and the eight-register address ring (no shared code with the
+SIMH-derived oracle or the RTL). `ref_ring.py gen` produces 52 programs
+(about 481k instructions): 24 random-byte programs in six call/return/jump
+mixes with about 2 percent random single-byte interrupt jams and forced wake
+from HLT, plus directed programs: nested call chains of depth 1..12, 15, 16,
+17 and 24, RET underflow, RST chain and spiral, 3FFFh wrap for calls,
+immediates and jump operands, and interrupts at nesting depth 0, 3, 6, 7, 8,
+9. `tb/tb_ring.sv` compares, after every retirement, PC, ring pointer, A..L,
+flags, all eight address registers, the output latch and HALT state, and the
+entire memory image at program end. The generator fails unless all 256
+encodings execute and every conditional encoding executes both outcomes
+(`spec/opcode_ledger.md`).
+
+Witness: `tb/legacy/intel_8008_legacy_stack.sv` is the pre-fix RTL. `run_sim.sh`
+builds `tb_ring` against it with the slot comparison masked (software-visible
+state only) and requires failure; the first mismatch is a wrong PC after a
+deep call/return sequence. `ref_ring.py scelbal` checks that the ring model
+matches the SIMH-derived SCELBAL trace for 200,000 instructions (call depth 5).
+Oracle agreement is not hardware evidence; the popped-register value and INR/DCR M
+remain open items in the spec.
+
+## Native pin-level regression (issue #318 P1)
+
+- `scripts/gen_native.py` runs the manual-derived `ref_ring.Machine` plus its own cycle/T-state decomposition (octal opcode decode, manual state counts asserted per opcode and branch outcome) to emit, for 32 programs (4 random soups, 28 directed incl. 3FFFh wrap and nested calls), a per-state expected sequence (S2-S0, D drive, D value), READY/INTERRUPT stimulus with noise and wait states 0 to 3, jam opcodes, OUT events and final memory.
+- `tb/tb_native.sv` compares every state in both phases (S, SYNC, D drive/value), checks no bus contention in T3 reads, exactly one write per PCW, OUT events and final memory.
+- `tb/tb_native_scelbal.sv` runs 200,000 SCELBAL instructions on the native top, with and without the 3205/3404 address path.
+- `scripts/run_native_mutants.sh`: 11 RTL mutants (READY ignored, no WAIT hold, interrupt at non-fetch boundary, STOPPED wake, SYNC phase, LMr/conditional-return/not-taken-jump state counts, late write drive, cycle-code swap, read contention); all must be killed.
+
+## Interrupt/reset audit and resumable flow (issue #318)
+
+- `tb/tb_int_audit.sv` via `scripts/run_int_audit.sh`: the cases listed in the spec section "Interrupt and reset audit of the native top" (reset, RST at all eight vectors, HLT wake, WAIT during the jam, interrupt during a two-cycle instruction, held request, reset while running). Exit criterion: 100 of 100 checks pass.
+- System regressions on the functional core: `system/scelbi_8b/scripts/run_all.sh` (SCELBAL boot, scripted Shooting Stars session to a win, LET variants, paper-tape reader, 1,465,000-instruction comparison with the SIMH-based oracle in `compare_oracle.py`, HTTP backend) and `system/micral_n/scripts/run_all.sh` (MO5 I/O and memory programs, panel controls, MIC-01 monitor boot, HTTP backend). Both systems instantiate `intel_8008` (functional core), not `intel_8008_native`.
+- `scripts/run_steps.sh` runs every gate as a resumable step (see the final report). `scripts/run_all.sh long` calls it.
