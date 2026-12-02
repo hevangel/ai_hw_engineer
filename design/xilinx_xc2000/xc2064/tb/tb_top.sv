@@ -36,19 +36,39 @@ module tb_top;
   glb_cfg_t glb0, glb1;
   logic dut1_reset_n = 1'b0;
 
+`ifdef XC2064_FULL_CHIP
+  `define CFG0 dut0.u_blocks.u_config
+  // Complete chip: the interconnect drives the block pins; status signals are observed.
+  logic settled0;
   xc2064 #(.POR_CYCLES(32), .MASTER_POR_MULT(4), .MASTER_CCLK_DIV(4)) dut0 (
     .clk, .por_n, .pad_in(pad0), .pad_out(out0), .pad_oe(oe0), .pad_pullup(pu0),
+    .operating(op0), .route_settled(settled0), .clb_x(x0), .clb_y(y0), .clb_q(q0),
+    .iob_i(iob_i0), .cfg(cfg0));
+  assign mode0 = dut0.u_blocks.cfg_mode;
+  assign full0 = dut0.u_blocks.cfg_mem_full;
+  assign len0  = dut0.u_blocks.cfg_length;
+  assign cnt0  = dut0.u_blocks.cfg_count;
+  assign gsr0  = dut0.u_blocks.gsr;
+  assign gts0  = dut0.u_blocks.gts;
+  assign clbc0 = dut0.u_blocks.clb_cfg;
+  assign iobc0 = dut0.u_blocks.iob_cfg;
+  assign glb0  = dut0.u_blocks.glb_cfg;
+`else
+  `define CFG0 dut0.u_config
+  xc2064_blocks #(.POR_CYCLES(32), .MASTER_POR_MULT(4), .MASTER_CCLK_DIV(4)) dut0 (
+    .clk, .por_n, .route_settled(1'b1), .pad_in(pad0), .pad_out(out0), .pad_oe(oe0), .pad_pullup(pu0),
     .clb_a, .clb_b, .clb_c, .clb_d, .clb_k, .clb_x(x0), .clb_y(y0), .clb_q(q0),
     .iob_o, .iob_ts, .iob_i(iob_i0), .io_clk,
-    .operating(op0), .cfg_mode(mode0), .cfg_mem_full(full0), .cfg_length(len0),
+    .operating(op0), .cfg_clearing(), .cfg_mode(mode0), .cfg_mem_full(full0), .cfg_length(len0),
     .cfg_count(cnt0), .gsr(gsr0), .gts(gts0), .cfg(cfg0), .clb_cfg(clbc0),
     .iob_cfg(iobc0), .glb_cfg(glb0));
+`endif
 
-  xc2064 #(.POR_CYCLES(32), .MASTER_POR_MULT(4), .MASTER_CCLK_DIV(4)) dut1 (
-    .clk, .por_n, .pad_in(pad1), .pad_out(out1), .pad_oe(oe1), .pad_pullup(pu1),
+  xc2064_blocks #(.POR_CYCLES(32), .MASTER_POR_MULT(4), .MASTER_CCLK_DIV(4)) dut1 (
+    .clk, .por_n, .route_settled(1'b1), .pad_in(pad1), .pad_out(out1), .pad_oe(oe1), .pad_pullup(pu1),
     .clb_a, .clb_b, .clb_c, .clb_d, .clb_k, .clb_x(x1), .clb_y(y1), .clb_q(q1),
     .iob_o, .iob_ts, .iob_i(iob_i1), .io_clk,
-    .operating(op1), .cfg_mode(mode1), .cfg_mem_full(full1), .cfg_length(len1),
+    .operating(op1), .cfg_clearing(), .cfg_mode(mode1), .cfg_mem_full(full1), .cfg_length(len1),
     .cfg_count(cnt1), .gsr(gsr1), .gts(gts1), .cfg(cfg1), .clb_cfg(clbc1),
     .iob_cfg(iobc1), .glb_cfg(glb1));
 
@@ -112,7 +132,7 @@ module tb_top;
   // Edge counting on the CCLK pin (slave and master modes).
   // The last master-mode CCLK rise coincides with the change to the operating state.
   always @(posedge pad0[60])
-    if ((dut0.u_config.state == 3'd3 || dut0.u_config.state == 3'd4) && mode_sel != 4) edges++;
+    if ((`CFG0.state == 3'd3 || `CFG0.state == 3'd4) && mode_sel != 4) edges++;
 
   // Event sampling half a clock after each model update.
   always @(negedge clk) begin
@@ -147,7 +167,7 @@ module tb_top;
 
   task automatic wait_config_state();
     int guard = 0;
-    while (dut0.u_config.state != 3'd3 && guard < 200000) begin
+    while (`CFG0.state != 3'd3 && guard < 200000) begin
       @(posedge clk);
       guard++;
     end
@@ -293,7 +313,7 @@ module tb_top;
   endtask
 
   // ---------------------------------------------------------------- scenarios
-  string bits_path, bits2_path, dump_path, dump2_path, stim_path, out_path;
+  string bits_path, bits2_path, dump_path, dump2_path, stim_path, out_path, route_path;
   int lc;
 
   initial begin
@@ -305,6 +325,7 @@ module tb_top;
     void'($value$plusargs("DUMP2=%s", dump2_path));
     void'($value$plusargs("STIM=%s", stim_path));
     void'($value$plusargs("OUT=%s", out_path));
+    if (!$value$plusargs("ROUTE=%s", route_path)) route_path = "";
     if ($bits(clb_cfg_t) != CLB_CFG_W || $bits(iob_cfg_t) != IOB_CFG_W)
       fail("package configuration widths do not match the struct definitions");
     $display("INFO: test %s mode %0d bits %s", test_name, mode_sel, bits_path);
@@ -323,6 +344,15 @@ module tb_top;
         check_startup(lc, "load");
         if (!full0) fail("memory not full after DONE");
         dump(dump_path, 0);
+`ifdef XC2064_FULL_CHIP
+        if (!settled0) fail("interconnect not settled after DONE");
+        if (route_path != "") begin
+          int fd = $fopen(route_path, "w");
+          for (int n = 0; n < NUM_SINKS; n++)
+            $fdisplay(fd, "SINK %0d %0d", n, dut0.u_route.sink_label[n*8 +: 8]);
+          $fclose(fd);
+        end
+`endif
       end
 
       "daisy": begin
@@ -340,7 +370,7 @@ module tb_top;
         for (int i = 0; i < nbits / 2; i++) slave_bit(bits[i]);
         ext_val[44] = 1'b0;                     // RESET Low
         repeat (10) @(posedge clk);
-        if (dut0.u_config.state == 3'd3) fail("abort: still configuring with RESET Low");
+        if (`CFG0.state == 3'd3) fail("abort: still configuring with RESET Low");
         ext_val[44] = 1'b1;
         wait_config_state();
         clear_events();

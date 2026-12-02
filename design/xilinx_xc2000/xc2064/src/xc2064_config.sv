@@ -39,6 +39,7 @@ module xc2064_config
   input  logic                m1,
   input  logic                m2,
   input  logic                done_in,      // level sensed on DONE/PROG
+  input  logic                route_settled, // interconnect labels have converged (spec 9)
   input  logic                cclk_in,
   input  logic                din,          // DIN / D0
   input  logic [7:0]          d_in,         // parallel D7..D0
@@ -60,6 +61,7 @@ module xc2064_config
   output logic                gts,
   output logic                pd,
   output logic                operating,
+  output logic                clearing,     // configuration memory being cleared
   output logic [2:0]          mode,
   output logic                mem_full,
   output logic [xc2064_pkg::LEN_BITS-1:0] length_count,
@@ -136,6 +138,7 @@ module xc2064_config
   assign length_count = len_q;
   assign clk_count    = cnt_q;
   assign operating    = (state == S_OPERATE);
+  assign clearing     = (state == S_POR) || (state == S_CLEAR);
 
   wire is_master   = (mode == xc2064_pkg::MODE_MASTER_SERIAL) || (mode == xc2064_pkg::MODE_MASTER_LOW) ||
                      (mode == xc2064_pkg::MODE_MASTER_HIGH);
@@ -308,7 +311,7 @@ module xc2064_config
             endcase
             // Synchronous start-up: LC-2 logic active, LC-1 I/O active, LC DONE.
             unique case (stage)
-              2'd0: if (pstate == P_FULL && cnt_next == len_q - 24'd2) begin
+              2'd0: if (pstate == P_FULL && route_settled && cnt_next == len_q - 24'd2) begin
                       stage <= 2'd1; logic_act <= 1'b1;
                     end
               2'd1: begin stage <= 2'd2; io_act <= 1'b1; end

@@ -17,6 +17,7 @@ Sub-commands (all paths explicit):
   check-lca DUMP LCA DEF           RTL-decoded configuration vs the XACT .LCA design
   gen-vec DEF SEED DIR             random CLB/IOB configuration bitstream + stimulus + expect
   check-vec EXPECT ACTUAL          compare simulated outputs with the reference model
+  check-nets ROUTE INDEX LCA DUMP  interconnect: every XACT net's sinks resolve to its driver
 """
 import json
 import random
@@ -551,6 +552,62 @@ def check_vec(expect_path, actual_path):
     return compared, skipped, errors
 
 
+# ------------------------------------------------------------------ interconnect vs XACT nets
+
+def check_nets(route_path, index_path, lca_path, dump_path):
+    """Every Addnet of the XACT design names one driver pin (CLB X/Y or pad input I) and sink pins
+    (CLB A-D/K, pad O/T). The interconnect resolved by the RTL must give each sink the label of
+    the net's driver, and no sink outside the net may carry that label. Pad T pins whose output
+    buffer is always on or off are not routed by the T multiplexer (XACT lists them anyway) and
+    are reported separately; nets without a driver pin are skipped."""
+    index = json.load(open(index_path))
+    drv = index['drivers']
+    sink_no = {n: i for i, n in enumerate(index['sinks'])}
+    label = {}
+    for line in open(route_path):
+        p = line.split()
+        if p and p[0] == 'SINK':
+            label[int(p[1])] = int(p[2])
+    nets = {}
+    for line in open(lca_path, encoding='ascii', errors='replace'):
+        p = line.split()
+        if p and p[0] == 'Addnet':
+            nets[p[1]] = p[2:]
+    iob_cfg = read_dump(dump_path)[2]
+    not_tri = {'P%d.T' % pin for n, pin in enumerate(IOB_PINS) if not iob_cfg[n]['tri_ctl']}
+    checks, errors, notes = 0, [], []
+    owned = {}
+    for net, pins in nets.items():
+        drivers = [x for x in pins if x in drv]
+        sinks = [x for x in pins if x not in drv]
+        if len(drivers) != 1:
+            notes.append('net %s: %d driver pins, skipped' % (net, len(drivers)))
+            continue
+        d = drv[drivers[0]]
+        owned[d] = net
+        for x in sinks:
+            name = x if not re.fullmatch(r'P\d+\.K', x) else None
+            if name not in sink_no:
+                notes.append('net %s: pin %s is not an interconnect sink' % (net, x))
+                continue
+            if name in not_tri:
+                notes.append('net %s: %s ignored, output buffer always on/off' % (net, x))
+                continue
+            checks += 1
+            got = label.get(sink_no[name])
+            if got != d:
+                errors.append('net %s: sink %s resolves to label %s, driver %s is %d' %
+                              (net, x, got, drivers[0], d))
+    # nets kept separate: a sink carrying a net's driver label must be listed in that net
+    listed = {(n, x) for n, pins in nets.items() for x in pins}
+    for name, i in sink_no.items():
+        l = label.get(i)
+        if l in owned and (owned[l], name) not in listed:
+            checks += 1
+            errors.append('sink %s carries the driver of net %s but is not in it' % (name, owned[l]))
+    return checks, errors, notes
+
+
 def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
@@ -613,6 +670,15 @@ def main():
               f'{len(errors)} mismatching steps')
         if errors or compared == 0:
             sys.exit('FAIL check-vec')
+    elif cmd == 'check-nets':
+        checks, errors, notes = check_nets(args[0], args[1], args[2], args[3])
+        for n in notes:
+            print('  note: ' + n)
+        for e in errors:
+            print('  ' + e)
+        print(f'check-nets: {checks - len(errors)}/{checks} sink checks agree with the XACT nets')
+        if errors or checks == 0:
+            sys.exit('FAIL check-nets')
     else:
         sys.exit(__doc__)
 

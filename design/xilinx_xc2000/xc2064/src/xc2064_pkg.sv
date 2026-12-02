@@ -13,6 +13,9 @@ package xc2064_pkg;
   localparam int NUM_CLB     = 64;               // 8 x 8 CLB matrix
   localparam int NUM_IOB     = 58;               // user I/O blocks
   localparam int LEN_BITS    = 24;               // length count width
+  /* verilator lint_off UNUSEDPARAM */  // used by the full chip only
+  localparam int NUM_SINKS   = 442;              // interconnect sinks: 64 x A-D,K, 58 x O,T, GCLK, ACLK, 4 I/O clocks
+  /* verilator lint_on UNUSEDPARAM */
 
   // Configuration modes, encoded as {M2, M1, M0} (1986 Fig. 14; XC2000 pin table).
   localparam logic [2:0] MODE_MASTER_SERIAL = 3'b000;

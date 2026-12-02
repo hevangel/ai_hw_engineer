@@ -18,7 +18,7 @@ cmp "$WORK/xc2064_cfg_map.sv" "$DESIGN_DIR/src/xc2064_cfg_map.sv"
 
 echo "=== build (Verilator) ==="
 SRCS="$DESIGN_DIR/src/xc2064_pkg.sv $DESIGN_DIR/src/xc2064_cfg_map.sv $DESIGN_DIR/src/xc2064_clb.sv \
-$DESIGN_DIR/src/xc2064_iob.sv $DESIGN_DIR/src/xc2064_config.sv $DESIGN_DIR/src/xc2064.sv $DESIGN_DIR/tb/tb_top.sv"
+$DESIGN_DIR/src/xc2064_iob.sv $DESIGN_DIR/src/xc2064_config.sv $DESIGN_DIR/src/xc2064_blocks.sv $DESIGN_DIR/tb/tb_top.sv"
 # shellcheck disable=SC2086
 $VERILATOR --binary --timing -j 0 -Wno-fatal -Wno-UNOPTFLAT -Wno-WIDTHCONCAT -O2 \
     --top-module tb_top -Mdir "$WORK/obj" -o tb_xc2064 $SRCS > "$WORK/build.log" 2>&1 || {

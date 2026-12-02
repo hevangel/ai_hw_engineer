@@ -19,13 +19,13 @@ endmodule
 
 module xc2064_config_formal
 (
-  input logic       clk, por_n, pwrdwn_n, reset_n, m0, m1, m2, done_in, cclk_in, din,
+  input logic       clk, por_n, pwrdwn_n, reset_n, m0, m1, m2, done_in, cclk_in, din, route_settled,
   input logic [7:0] d_in,
   input logic       cs0_n, cs1_n, cs2, wrt_n
 );
 
   logic             cclk_out, cclk_oe, dout, addr_oe, rclk, cfg_pins_oe, done_drive_low;
-  logic             gsr, gts, pd, operating, mem_full;
+  logic             gsr, gts, pd, operating, mem_full, clearing;
   logic [15:0]      addr;
   logic [2:0]       mode;
   logic [23:0]      length_count, clk_count;
