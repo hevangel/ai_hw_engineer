@@ -3,9 +3,9 @@
 directed, SCELBAL 200k, ring differential + legacy witness, opcode ledger, native pin tests, native mutants
 
 - Command (from repo root): `sh design/intel_mcs8/intel_8008/scripts/run_sim.sh`
-- Result: PASS, 83 s
-- Timestamp: 2026-12-02 03:44:42
-- Source hash: 1dfa7bbcea1dfb17
+- Result: PASS, 82 s
+- Timestamp: 2026-12-02 04:17:30
+- Source hash: bb713e5da3ac8114
 - Log (not committed): `design/intel_mcs8/intel_8008/build/logs/sim.log`
 - Tools: verilator=rev vUNKNOWN-built20260516-4e853d8; yosys=Yosys 0.71 (git sha1 b4c586fd3, Release, Clang /workspace/YoWASP/yosys/wasi-sdk-33.0-x86_64-linux/share/cmake/../..//bin/clang++ 22.1.0); sby=usage: sby [options] [<jobname>.sby [tasknames] | <dirname>]; z3=Z3 version 5.4.1 - 64 bit; yices=Yices 2.6.5; python=Python 3.11.15
 
