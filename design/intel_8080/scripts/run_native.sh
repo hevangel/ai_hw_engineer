@@ -15,8 +15,8 @@ build() { # $1 = dir, $2 = native rtl
         "$DESIGN_DIR/src/intel_8080_alu.sv" "$DESIGN_DIR/src/intel_8080.sv" "$2" \
         "$DESIGN_DIR/tb/tb_native.sv" > "$1/build.log" 2>&1 || { tail -30 "$1/build.log"; exit 1; }
 }
-run() { # $1 = dir, $2 = csv
-    (cd "$DESIGN_DIR" && "$1/obj/native" +CSV="$2" > "$1/native.log" 2>&1) || true
+run() { # $1 = dir, $2 = csv, $3 = optional log path
+    (cd "$DESIGN_DIR" && "$1/obj/native" +CSV="$2" > "${3:-$1/native.log}" 2>&1) || true
 }
 
 # The committed CSV must be exactly what the manual-derived generator produces.
@@ -33,8 +33,8 @@ if [ "${NATIVE_NEGATIVE:-1}" = 1 ]; then
     # Negative control 1: a wrong table entry (CALL 17 -> 16 states) must be rejected.
     sed 's/^CD,"CALL addr",CD,-,M1:MEMR:MEMR:STACKW:STACKW,5:3:3:3:3,17,M1:MEMR:MEMR:STACKW:STACKW,5:3:3:3:3,17/CD,"CALL addr",CD,-,M1:MEMR:MEMR:STACKW:STACKW,5:3:3:3:2,16,M1:MEMR:MEMR:STACKW:STACKW,5:3:3:3:2,16/' "$CSV" > "$WORK_DIR/bad.csv"
     cmp -s "$WORK_DIR/bad.csv" "$CSV" && { echo "FAIL: negative control CSV unchanged"; exit 1; }
-    run "$WORK_DIR/main" "$WORK_DIR/bad.csv"
-    grep -q '^NATIVE TIMING FAILED' "$WORK_DIR/main/native.log" || { echo "FAIL: wrong table accepted"; exit 1; }
+    run "$WORK_DIR/main" "$WORK_DIR/bad.csv" "$WORK_DIR/wrong_table.log"
+    grep -q '^NATIVE TIMING FAILED' "$WORK_DIR/wrong_table.log" || { echo "FAIL: wrong table accepted"; exit 1; }
     # Negative control 2: a wrong sequencer (PUSH loses its T5) must be rejected.
     sed "s/c\[2:0\]==3'd5 || c\[2:0\]==3'd7/c[2:0]==3'd7/" "$DESIGN_DIR/src/intel_8080_native.sv" > "$WORK_DIR/native_bad.sv"
     sed -i "s/(c\[7:6\]==2'b11 \&\& (c\[2:0\]==3'd0 || c\[2:0\]==3'd4 || c\[2:0\]==3'd5 || c\[2:0\]==3'd7))/(c[7:6]==2'b11 \&\& (c[2:0]==3'd0 || c[2:0]==3'd4 || c[2:0]==3'd7))/" "$WORK_DIR/native_bad.sv"

@@ -140,15 +140,18 @@ always @(posedge clk) begin
 end
 
 task automatic halt_tests();
-  int wait_clks, stuck;
-  // D1: EI; HLT; (INT wakes with RST 1). INTE already set when the halt state is entered.
+  int stuck;
+  // D1: EI; HLT; INT wakes with RST 2. INTE is already set on halt entry.
   clear_mem(); load_setup();
   put(16'h0100, 8'hfb); put(16'h0101, 8'h76); put(16'h0102, 8'h00); put(16'h0103, 8'h76);
   put(16'h0010, 8'h3c); put(16'h0011, 8'hc9);        // ISR at the RST 2 vector: INR A; RET
   int_byte = 8'hd7;
   reset_meas(16'hffff); seq_n = 0;
   do_reset(3);
-  clks(60);
+  // READY is high throughout D1, so WAIT marks the halt state.
+  // Check entry separately before measuring 40 clocks of steady HALT.
+  for (int i = 0; i < 80 && !wait_o; i++) @(negedge clk);
+  if (!wait_o) fail("did not enter HALT within 80 clocks");
   // halted: WAIT high, no SYNC/strobes for 40 clocks, INTE set
   stuck = 0;
   for (int i = 0; i < 40; i++) begin
