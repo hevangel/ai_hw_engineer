@@ -31,7 +31,13 @@ verilator --binary --timing --top-module tb_native -j 4 -Wno-fatal -Wno-WIDTH -M
     --Mdir "$OLD_DIR/native/obj" -o native -I"$DESIGN_DIR/tb" "$DESIGN_DIR/src/intel_8080_alu.sv" \
     "$OLD_DIR/old_rtl/intel_8080.sv" "$DESIGN_DIR/src/intel_8080_native.sv" "$DESIGN_DIR/tb/tb_native.sv" \
     > "$OLD_DIR/native/build.log" 2>&1 || { tail -20 "$OLD_DIR/native/build.log"; exit 1; }
-(cd "$DESIGN_DIR" && "$OLD_DIR/native/obj/native" +CSV="$DESIGN_DIR/scripts/i8080_timing.csv" > "$OLD_DIR/native/native.log" 2>&1) || true
+(cd "$DESIGN_DIR" && "$OLD_DIR/native/obj/native" +CSV="$DESIGN_DIR/scripts/i8080_timing.csv" > "$OLD_DIR/native/native_pred.log" 2>&1) || true
+if grep -q '^FAIL: T1 predicted' "$OLD_DIR/native/native_pred.log"; then
+    echo "old core on native top detected: T1 prediction differs from the core"
+else
+    echo "NEGATIVE CONTROL ERROR: T1 prediction check did not fail on old core"; rc=1
+fi
+(cd "$DESIGN_DIR" && "$OLD_DIR/native/obj/native" +CSV="$DESIGN_DIR/scripts/i8080_timing.csv" +NOPRED > "$OLD_DIR/native/native.log" 2>&1) || true
 if grep -q '^FAIL: XTHL SP=8000: M4 must write H to SP+1 first' "$OLD_DIR/native/native.log"; then
     echo "old core on native top detected: native XTHL order"
 else

@@ -47,19 +47,27 @@ if [ "$MODE" = formal ] || [ "$MODE" = all ]; then
     formal_mutant native_halt_wake intel_8080_native.sby 28 'native_props'
     mutate native_xthl_order intel_8080.sv 's/bus_addr_o=state==X_WLO ? sp : sp+16.d1;/bus_addr_o=state==X_WHI ? sp : sp+16'"'"'d1;/; s/bus_wdata_o=state==X_WLO ? push_value\[7:0\] : push_value\[15:8\];/bus_wdata_o=state==X_WHI ? push_value[7:0] : push_value[15:8];/'
     formal_mutant native_xthl_order intel_8080_native.sby 32 'props'
+    # T1 prediction uses the raw INT pin instead of the synchronized int_q the core samples
+    mutate native_predict_int intel_8080_native.sv 's/assign irq_la = int_q \&\& inte_o \&\& !ei_eff;/assign irq_la = int_i \&\& inte_o \&\& !ei_eff;/'
+    formal_mutant native_predict_int intel_8080_native.sby 28 'native_props'
     # ---- functional top
     mutate func_xthl_order intel_8080.sv 's/bus_addr_o=state==X_WLO ? sp : sp+16.d1;/bus_addr_o=state==X_WHI ? sp : sp+16'"'"'d1;/; s/bus_wdata_o=state==X_WLO ? push_value\[7:0\] : push_value\[15:8\];/bus_wdata_o=state==X_WHI ? push_value[7:0] : push_value[15:8];/'
     formal_mutant func_xthl_order intel_8080.sby 32 'props'
     mutate func_halt_status intel_8080.sv "s/bus_status_o=halted_o ? 8'h8a : 8'h02;/bus_status_o=halted_o ? 8'h88 : 8'h02;/"
     formal_mutant func_halt_status intel_8080.sby 16 'props'
+    # interrupt-supplied operand bytes reported as plain memory reads (82h, previous contract)
+    mutate func_inta_operand intel_8080.sv "s/bus_intack_o=1; bus_status_o=8'h03; end/bus_intack_o=1; end/"
+    formal_mutant func_inta_operand intel_8080.sby 16 'props'
 fi
 
 if [ "$MODE" = tests ] || [ "$MODE" = all ]; then
     # Native test bench must reject sequencer and XTHL-order mutants (and a core mutant).
-    for m in xthl_order ei_delay hold_early; do
+    for m in xthl_order ei_delay hold_early predict_int inta_operand; do
         case $m in
             xthl_order) mutate "t_$m" intel_8080.sv 's/bus_addr_o=state==X_WLO ? sp : sp+16.d1;/bus_addr_o=state==X_WHI ? sp : sp+16'"'"'d1;/; s/bus_wdata_o=state==X_WLO ? push_value\[7:0\] : push_value\[15:8\];/bus_wdata_o=state==X_WHI ? push_value[7:0] : push_value[15:8];/' ;;
             ei_delay) mutate "t_$m" intel_8080_native.sv "s/assign ei_eff = retire_o ? (op_q == 8'hfb) : ei_blk_q;/assign ei_eff = 1'b0;/" ;;
+            predict_int) mutate "t_$m" intel_8080_native.sv 's/assign irq_la = int_q \&\& inte_o \&\& !ei_eff;/assign irq_la = int_i \&\& inte_o \&\& !ei_eff;/' ;;
+            inta_operand) mutate "t_$m" intel_8080.sv "s/bus_intack_o=1; bus_status_o=8'h03; end/bus_intack_o=1; end/" ;;
             hold_early) mutate "t_$m" intel_8080_native.sv 's/if (hold_i) begin hold_lat <= 1.b1; if (!wr_cyc) hlda_q <= 1.b1; end/if (hold_i) begin hold_lat <= 1'"'"'b1; hlda_q <= 1'"'"'b1; end/' ;;
         esac
         dir="$BASE/t_$m"

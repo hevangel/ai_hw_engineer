@@ -6,7 +6,7 @@
 //  * the T-state tracker is rebuilt from pins only (SYNC, READY, WAIT, DBIN, WR_n, HLDA)
 module tb_native;
   localparam int T_M1 = 0, T_MEMR = 1, T_MEMW = 2, T_STR = 3, T_STW = 4, T_IOR = 5,
-                 T_IOW = 6, T_INTA = 7, T_HALT = 8, T_IDLE = 9, T_BAD = 15;
+                 T_IOW = 6, T_INTA = 7, T_HALT = 8, T_IDLE = 9, T_INTO = 10, T_BAD = 15;
   localparam int K_NONE = 0, K_T1 = 1, K_T2 = 2, K_TW = 3, K_T3 = 4, K_AFTER = 5, K_HALTW = 6;
   localparam logic [15:0] TARGET_BASE = 16'h0100;
 
@@ -36,6 +36,10 @@ module tb_native;
   logic [7:0] mem [0:65535];
   logic [7:0] io_out [0:255];
   logic [7:0] st_lat, junk = 8'hee, int_byte = 8'hff;
+  // Interrupt instruction port: int_byte is the first (M1) byte, int_tail[] the operand
+  // bytes of a multi-byte instruction, one per later INTA strobe (manual p. 5-8).
+  logic [7:0] int_tail [0:1] = '{8'h00, 8'h00};
+  int int_idx = 0;
   logic memr, ior, inta, memw, iow;
   assign memr = dbin_o & st_lat[7];
   assign ior = dbin_o & st_lat[6];
@@ -43,11 +47,14 @@ module tb_native;
   assign memw = ~wr_n_o & ~st_lat[4];
   assign iow = ~wr_n_o & st_lat[4];
   always @(posedge clk) begin
-    if (sync_o) st_lat <= d_o;
+    if (sync_o) begin
+      st_lat <= d_o;
+      if (d_o[0] && d_o[5]) int_idx <= 0; else if (d_o[0]) int_idx <= int_idx + 1;
+    end
     junk <= {junk[6:0], junk[7] ^ junk[5]} ^ 8'h01;
   end
   always_comb begin
-    if (inta) d_i = int_byte;
+    if (inta) d_i = int_idx == 0 ? int_byte : int_tail[int_idx > 2 ? 1 : int_idx - 1];
     else if (memr) d_i = mem[a_o];
     else if (ior) d_i = a_o[7:0] ^ 8'h5a;
     else d_i = junk;
@@ -93,7 +100,7 @@ module tb_native;
     case (s)
       "M1": return T_M1; "MEMR": return T_MEMR; "MEMW": return T_MEMW; "STACKR": return T_STR;
       "STACKW": return T_STW; "IOR": return T_IOR; "IOW": return T_IOW; "INTA": return T_INTA;
-      "HALT": return T_HALT; "IDLE": return T_IDLE;
+      "INTO": return T_INTO; "HALT": return T_HALT; "IDLE": return T_IDLE;
       default: return T_BAD;
     endcase
   endfunction
@@ -101,6 +108,7 @@ module tb_native;
     case (t)
       T_M1: return "M1"; T_MEMR: return "MEMR"; T_MEMW: return "MEMW"; T_STR: return "STACKR";
       T_STW: return "STACKW"; T_IOR: return "IOR"; T_IOW: return "IOW"; T_INTA: return "INTA";
+      T_INTO: return "INTO";
       T_HALT: return "HALT"; T_IDLE: return "IDLE"; default: return "BAD";
     endcase
   endfunction
@@ -109,6 +117,9 @@ module tb_native;
     case (s)
       8'hA2: return T_M1;
       8'h23, 8'h2B: return T_INTA;
+      // INTA read of an operand byte of an interrupt-supplied instruction: D0 (INTA) set so
+      // the 8228 raises INTA "for each of the three bytes" of a CALL (p. 5-8); MEMR clear.
+      8'h03: return T_INTO;
       8'h82: return T_MEMR;
       8'h86: return T_STR;
       8'h00: return T_MEMW;
@@ -120,7 +131,7 @@ module tb_native;
     endcase
   endfunction
   function automatic bit is_read_type(input int t);
-    return t == T_M1 || t == T_MEMR || t == T_STR || t == T_IOR || t == T_INTA;
+    return t == T_M1 || t == T_MEMR || t == T_STR || t == T_IOR || t == T_INTA || t == T_INTO;
   endfunction
   function automatic bit is_write_type(input int t);
     return t == T_MEMW || t == T_STW || t == T_IOW;
@@ -470,6 +481,8 @@ module tb_native;
 
   // directed tests are included from a second section below
   `include "tb_native_directed.svh"
+  `define PRED_FAIL(msg) fail(msg)
+  `include "native_predict_check.svh"
 
   initial begin
     if (!$value$plusargs("CSV=%s", csv_path)) csv_path = "scripts/i8080_timing.csv";
@@ -484,7 +497,7 @@ module tb_native;
     sweep(1);
     sweep(2);
     run_directed();
-    if (errors == 0) $display("NATIVE TIMING PASSED: %0d cases", cases);
+    if (errors == 0) $display("NATIVE TIMING PASSED: %0d cases, %0d T1 prediction checks", cases, pred_checks);
     else $display("NATIVE TIMING FAILED: %0d errors in %0d cases", errors, cases);
     $finish;
   end

@@ -7,13 +7,18 @@
   flag combinations (8,192 cases, 81,888 checks).
 - `tb_bus_order` (35 tests, oracle-blind where the oracle differs): aliases,
   XTHL write order H then L, injected XTHL, HALT 8Ah/2Bh, injected operand
-  status 82h, EI/DI, reset retention. `run_negative.sh` must show the old RTL
+  status 03h (INTA, systems manual p. 5-8), EI/DI, reset retention. `run_negative.sh` must show the old RTL
   (`b508385`) failing it.
 - `run_native.sh`: regenerate `i8080_timing.csv` and diff, then measure all
   256 opcodes x 3 READY modes, HOLD at every offset, HALT/INT wake, EI delay,
-  RESET on `intel_8080_native`, with two negative controls.
+  RESET on `intel_8080_native`, with two negative controls. Directed tests
+  also cover an interrupt-supplied CALL (statuses 23h, 03h, 03h, three INTA
+  strobes from the 8228-style fixture, no MEMR, READY modes 0-2 and the DD
+  alias) and one-clock INT pulses at 64 running and 40 halted offsets. Every
+  native run (`tb_native` and `tb_software -DNATIVE`) checks the sequencer's
+  T1 prediction against the core's next request (`tb/native_predict_check.svh`).
   `run_native_software.sh` repeats the unit bundle, TST8080, 8080PRE and
-  CPUTEST through the native pins. `run_mutation.sh` requires 12 mutants killed.
+  CPUTEST through the native pins. `run_mutation.sh` requires 16 mutants killed.
 - Sweep (original item, now 256 opcodes as above) all documented opcodes.
   Check exact post-instruction PC, next fetched/executed opcode, registers,
   stack pointer, flags and memory/I/O effects. Poison unused memory with HLT.
@@ -25,12 +30,20 @@
   `scripts/run_console.sh`: oracle and RTL run to the CP/M warm-boot exit
   without a per-instruction trace; console bytes, retirement counts and
   rolling FNV-1a architectural-state checkpoints (every 2^20 retirements) must
-  be identical, the console must contain `CPU IS 8080/8085` and `CPU TESTS OK`,
-  and a bounded run catches hangs. `scripts/run_negative_software.sh` proves
+  be identical, and `scripts/check_console.sh cputest` must accept the
+  transcript: none of the program's own failure messages (`CPU FAILED:`,
+  `ERROR COUNT`, ` ERRORS`, `CHECKSUM ERROR--`, `BUFFER MATH ERROR`), the exact
+  line `CPU IS 8080/8085`, `CPU TESTS OK` as the last line, and the pinned
+  transcript SHA-256. A bounded run catches hangs. `scripts/run_negative_software.sh` proves
   the gate rejects an RTL copy with inverted parity.
 - Run 8080EXM.COM (2.9e9 instructions) with `sh scripts/run_exerciser.sh`, an
-  optional long target (also run by `run_all.sh` when `I8080_LONG=1`): 25
-  `PASS!` lines, no `ERROR`, identical console and checkpoints. Runtimes:
+  optional long target (also run by `run_all.sh` when `I8080_LONG=1`):
+  `scripts/check_console.sh exm` requires the 25 group names stored in
+  8080EXM.COM, each exactly once and in order with `PASS! crc is:`, no
+  `ERROR ****`, and `Tests complete`; console and checkpoints must be identical.
+  The checker was exercised on synthetic transcripts (good, duplicated group,
+  truncated, CRC error, swapped order, missing `Tests complete`); a real full
+  run has not completed in this workspace. Runtimes:
   CPUTEST 33,971,321 retirements, oracle 1 s, RTL about 23 s (~1.5M
   instructions/s); 8080EXM needs about 2.9e9 retirements, so roughly 30 min
   for RTL at that rate (RUN_TIMEOUT default 14400 s). Nightly policy: run
@@ -38,8 +51,8 @@
   per-commit gate is `run_software.sh` without 8080EXM.
 - UVM checks READY stability, HOLD arbitration, EI delay, RST injection,
   HALT exit, reset retention, PSW/register preservation, I/O and validity
-  faults. CALL stream tests exercise the provisional contract, not its
-  Intel historical sign-off. Register-save ISR code is inherited from the
+  faults. CALL stream tests expect status 03h for interrupt-supplied operand
+  bytes; this is not an Intel historical-system sign-off. Register-save ISR code is inherited from the
   AMD handbook and is identified as such, not relabeled Intel historical code.
 - Add four bit-3 combinations for both register ANA and immediate ANI;
   expected flags are pinned to Intel's manual, including AC=0 and AC=1 cases.

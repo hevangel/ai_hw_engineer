@@ -22,7 +22,9 @@ the generator output, and the testbench measures the native top against the CSV.
 
 M1 (instruction fetch, status A2h), MEMR (82h), MEMW (00h), STACKR (86h), STACKW (04h),
 IOR (42h), IOW (10h), INTA (23h, or 2Bh when leaving halt), HALT (8Ah), IDLE (DAD internal
-cycle, no SYNC). Cycle lengths exclude TW and hold states.
+cycle, no SYNC). Operand reads of an interrupt-supplied multi-byte instruction use status
+03h (INTA, no MEMR; systems manual p. 5-8, byte value ASSUMPTION) and 3 states; they do
+not occur in the per-opcode table, which measures memory-fetched instructions. Cycle lengths exclude TW and hold states.
 
 ## Summary by class
 

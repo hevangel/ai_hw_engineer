@@ -124,9 +124,12 @@ module intel_8080 (
       FETCH: bus_status_o=8'ha2;
       IRQ_FETCH: begin bus_intack_o=1; bus_status_o=irq_from_halt ? 8'h2b : 8'h23; end
       OP_LO, OP_HI: begin
-        // Chip view: ordinary memory-read cycle (82h); the 8228 supplies INTA, so
-        // bus_intack_o is the logical system-controller strobe. PC is not advanced.
-        if (injected) bus_intack_o=1;
+        // Operand bytes of an interrupt-supplied instruction: the 8228 "will generate an
+        // INTA pulse for each of the three bytes" of a CALL (systems manual p. 5-8), and it
+        // derives INTA from status bit D0 and DBIN, so D0 stays set. PC is not advanced.
+        // ASSUMPTION: status 03h (INTA, WO#; MEMR clear, as in 23h for the INTA fetch) so
+        // memory does not drive the bus; the exact byte is not printed (spec ledger).
+        if (injected) begin bus_intack_o=1; bus_status_o=8'h03; end
       end
       MEM_RD: bus_addr_o=effective_address;
       MEM_WR: begin

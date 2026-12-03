@@ -110,10 +110,23 @@ independently of the oracle:
   otherwise. HALT entry, steady halt and wake are distinct in the traces.
 * Injected instructions: the first byte is an interrupt-acknowledge cycle
   (23h/2Bh, `bus_intack_o`). Operand bytes of injected multi-byte instructions
-  are ordinary memory-read cycles on the chip (status 82h); the 8228 supplies
-  the INTA strobes, which this model keeps as `bus_intack_o` for the system
-  controller. PC is never incremented, exactly one transfer occurs per byte and
-  an injected CALL pushes the interrupted PC.
+  are read with status 03h (INTA and WO#, MEMR clear) and `bus_intack_o` high.
+  Evidence, Intel 8080 Microcomputer Systems User's Manual, September 1975,
+  8228 section p. 5-8: the read strobes "(MEM R, I/O R and INTA) are derived
+  from the logical combination of the appropriate Status Bit (or bits) and the
+  DBIN input", and "When using CALL as an Interrupt instruction the 8228 will
+  generate an INTA pulse for each of the three bytes". The 8228 INTA strobe is
+  status bit D0 with DBIN (Table 2-1, p. 2-6: D0 "should be used to gate a
+  restart instruction onto the data bus when DBIN is active"), so D0 must be
+  set in the second and third cycles as well. The manual does not print the
+  complete status byte of those cycles: its status-word chart (p. 2-6 and
+  p. 5-9) lists ten cycle types and none of them is an operand read of an
+  interrupt instruction. MEMR clear is an inference: the manual's own INTA fetch
+  word 23h is the instruction-fetch word A2h with D7 (MEMR) cleared and D0 set,
+  and the same transformation of the memory-read word 82h gives 03h; with MEMR
+  set, an 8228 would strobe memory and the interrupt port onto the bus
+  together. PC is never incremented, exactly one transfer occurs per byte and an
+  injected CALL pushes the interrupted PC.
 * Reset retains A..L, SP and flags (manual p. 2-14); power-on values are
   unspecified and the native top owns the physical RESET pulse (>=3 clocks).
 
@@ -121,18 +134,19 @@ independently of the oracle:
 |---|---|---|
 | SUB/SBB/CMP AC is complemented-addition carry; DCR AC is inverse nibble borrow | Pinned external superzazu `i8080_sub`, `i8080_cmp`, `i8080_dcr`; exhaustive ALU and original diagnostics | Validated; observed counts in report |
 | Reserved PSW bits 5/3=0, 1=1; POP ignores them | Pinned external `i8080_push_psw`/`i8080_pop_psw`; opcode sweep and original diagnostic stack paths | Validated in opcode sweep and historical diagnostics |
-| Three-byte injected CALL uses interrupt-source operands without PC increments | Existing AMD handbook 2-7/2-14 and inherited UVM stream tests; Intel 1975 programming manual chapter 5 permits externally supplied instructions but does not fully specify subsequent bus cycles | Provisional; Intel-specific historical device/software validation remains open |
+| Three-byte injected CALL uses interrupt-source operands without PC increments | Intel systems manual p. 5-8 (three INTA pulses for an interrupt CALL, so all three bytes come from the interrupt port); AMD handbook 2-7/2-14; inherited UVM stream tests; `tb_native` injected CALL test with an 8228-style fixture | Manufacturer-supported for the byte source; PC not advancing is ASSUMPTION (not printed); historical device/software validation remains open |
 
 | 12 undocumented aliases execute as NOP/JMP/RET/CALL | Pinned superzazu `i8080.c` lines ~684-698, 8192-case replay (all 256 opcodes x 32 flag states) | Validated against the oracle; not in Intel manual |
 | XTHL write order H to SP+1 then L to SP | Manual state table pp. 2-16..2-19 (M4/M5); oracle disagrees on order only | Manual order chosen; oracle-blind order check in `tb_bus_order.sv` and formal |
 | HALT status 8Ah held while halted, 2Bh on wake | Manual chapter 2 HALT, table 2-1 | Logical contract; native T-state timing in the native section below |
-| Injected operand status 82h with logical INTA strobe | Manual: 8228 supplies INTA, chip performs memory-read cycles | Logical contract; electrical INTA timing excluded |
+| Injected operand status 03h (D0 INTA set, D7 MEMR clear) with `bus_intack_o` | D0 set: systems manual p. 5-8 (8228 derives INTA from status and DBIN, and generates an INTA pulse for each of the three bytes of an interrupt CALL). Full byte 03h: not printed; inferred from 23h = A2h with MEMR cleared and D0 set, applied to 82h | D0 manufacturer-supported; byte value ASSUMPTION. Formal: every requested cycle with D0 set has `bus_intack_o`, every `bus_intack_o` cycle is 23h/2Bh/03h, operand cycles are 03h when injected and 82h otherwise. Replaced the earlier 82h contract, which an 8228 would decode as MEMR (review of 2026-12-01). Electrical INTA timing excluded |
 
 Mark unresolved behaviors with `ASSUMPTION:` at their RTL implementation.
 The external emulator is immutable and is never reconstructed from this RTL.
 Historical diagnostics run from `run_all.sh` with their original bytes and
 verified hashes. Passing ordinary diagnostics does not sign off the
-provisional multi-byte interrupt contract or excluded pin timing.
+multi-byte interrupt contract (its status byte is an inference, see above) or
+excluded pin timing.
 
 ## Native bus top (`intel_8080_native`)
 
@@ -192,8 +206,16 @@ are not a delay after retirement. The core steps at T3 (4-state M1 and ordinary 
 T4 (5-state M1), the second-to-last state of DAD, and T5 for the XTHL write, so the
 core's internal DECODE and BOUNDARY clocks fall in states that are internal on the
 chip. At T1 after an instruction the core sits in BOUNDARY and the sequencer predicts the
-status with the same condition the core evaluates (INT, INTE, EI delay, halted), which
-`tb_native.sv` checks against the independent table and fixture.
+status (`t1_status`) with the same condition the core evaluates (INT, INTE, EI delay,
+halted). This is a second copy of the core's BOUNDARY decision, so it is tied to the core
+by a check on every such T1: on the next edge the core must request exactly the predicted
+cycle (same status, address, and `bus_intack_o` equal to status D0), or for a predicted
+halt cycle stay halted or have begun the 2Bh INTA. The check is a formal assertion in
+`formal/intel_8080_native_props.sv` (bmc depth 32 only; induction would need the core's
+internal EI-delay/opcode state) and a simulation monitor, `tb/native_predict_check.svh`,
+active in `tb_native` and in every `tb_software -DNATIVE` run (33,971,320 checks during
+CPUTEST). Mutants `native_predict_int` and `t_predict_int` (prediction from the raw INT
+pin) are rejected by both.
 
 ### HOLD, HALT, INT, RESET
 
@@ -209,6 +231,13 @@ status with the same condition the core evaluates (INT, INTE, EI delay, halted),
 * INT is synchronized by one flop and acted on at the end of an instruction. The INTA
   cycle is a 5-state M1 with status 23h (2Bh from halt); PC is not incremented. EI takes
   effect after the following instruction. INTE is cleared when the interrupt is taken.
+  Operand bytes of an interrupt-supplied CALL/JMP/immediate are 3-state read cycles with
+  status 03h, so the 8228 fixture raises INTA (not MEMR) for each of them (p. 5-8).
+* One-clock INT pulses (`tb_native` test F): while running, a pulse is recognized only
+  if it is present at the clock where the instruction ends; in the measured NOP stream 16
+  of 64 pulse offsets were recognized (always at an instruction boundary) and 48 were
+  lost without disturbing the program. While halted with INTE set, every one of 40 pulse
+  offsets woke the CPU, because INT is evaluated in every halt state.
 * RESET: re-clocked once; PC, INTE, HLDA and the sequencer clear, registers, SP and flags
   are retained (p. 2-14). SYNC, DBIN, WR_n and HLDA are idle from the third RESET clock.
 
@@ -217,7 +246,7 @@ status with the same condition the core evaluates (INT, INTE, EI delay, halted),
 | Assumption or unresolved case | Basis | Status |
 |---|---|---|
 | One clk edge per T state; phi1/phi2 offsets of DBIN, WR, HLDA collapse to state granularity | Manual figs 2-5, 2-6, 2-7, 2-9, 2-10 give edges within states; no physical traces | Abstraction; physical-chip trace equivalence is an open gate |
-| INT sampling edge: INT is flopped every clock and the core acts on the value present at the end of the instruction (4-state M1 or 3-state last cycle: one state after the last T; 5-state M1: at T5 edge). Manual: latched in the last state of the instruction (p. 2-11) | Exact phi2 point not recoverable from the manual text | ASSUMPTION; INT must be held until INTA (pulses shorter than the sample window may be lost) |
+| INT sampling edge: INT is flopped every clock and the core acts on the value present at the end of the instruction (4-state M1 or 3-state last cycle: one state after the last T; 5-state M1: at T5 edge). Manual: latched in the last state of the instruction (p. 2-11) | Exact phi2 point not recoverable from the manual text | ASSUMPTION; INT must be held until INTA. Loss mode measured by `tb_native` test F: one-clock pulses are lost unless they cover the sampling clock (16 of 64 offsets recognized while running, 40 of 40 while halted) |
 | Address bus during DAD internal cycles keeps the M1 address, D is not driven | Manual note 8 says no SYNC and no memory reference; address content not stated | ASSUMPTION |
 | Address during the halt cycle is the PC after HLT | Manual shows PC OUT in the halt M2 (state table, HLT row) | ASSUMPTION on PC increment value |
 | `d_oe_o` low during T4/T5 of read cycles; internal bus visible on D at T4/T5 for test only (note 3) is not modelled | Note 3 says test only | ASSUMPTION |
@@ -227,7 +256,7 @@ status with the same condition the core evaluates (INT, INTE, EI delay, halted),
 | INT decided while the CPU rests in TH takes effect at the first boundary after the hold ends; INT arriving later in TH is seen after the next instruction | Not stated | ASSUMPTION |
 | RESET shorter than 3 clocks still resets (out of specification, behavior undefined) | p. 2-14 minimum 3 clocks | ASSUMPTION; only widths 3 and 5 are tested |
 | RESET leaves the core in a defined state within 2 clocks; outputs idle from the third clock | Fig 2-13 note: outputs reset immediately or some clocks later | Consistent with manual |
-| CALL jam interrupts (3-byte instruction supplied by the 8228) are supplied as memory-read cycles after the INTA fetch, status 82h | Same ledger entry as the functional top | Provisional |
+| CALL jam interrupts: the two operand bytes are read in 3-state cycles with status 03h after the 5-state INTA fetch, PC held | Systems manual p. 5-8 (INTA pulse for each of the three bytes); status byte and operand-cycle state count are not printed | D0 manufacturer-supported; 03h and 3-state operand cycles ASSUMPTION; `tb_native` test E checks 23h, 03h, 03h, three INTA strobes, no MEMR, push and ISR fetch |
 | Alias encodings take canonical timing: NOP aliases 4, CB 10, D9 10, DD/ED/FD 17 | No manual timing exists; matches executed behavior | ASSUMPTION |
 
 Open gate: no physical 8080 bus traces are available, so cycle-accurate equivalence with
@@ -238,5 +267,5 @@ checks in `scripts/run_native.sh`.
 ### Native verification (software, oracle bundle, formal, mutation)
 
 - `scripts/run_native_software.sh` runs the 8192-case oracle bundle (256 encodings x 32 flag states), TST8080, 8080PRE and CPUTEST on the native top. `tb/tb_software.sv -DNATIVE` rebuilds the functional-core view from pins only: one transaction per T3, cycle type from the status byte latched at SYNC (Table 2-1), address from A, write data from D, read data from an 8228-style memory/I/O fixture, with READY low in a pseudo-random subset of states. Console, retirement counts, memory writes and state equal the C oracle.
-- `formal/intel_8080_native.sby` (bmc depth 32, prove by k-induction depth 14, cover depth 60) checks legal T-state progression, SYNC only in T1, WR_n only in write windows and once per cycle, DBIN only in read windows, HLDA rise/fall boundaries and bus float, status/OE consistency, address stability, HALT wake, EI delay, XTHL M4/M5 order and bounded progress (READY low at most 2 clocks, HOLD at most 5). The EI-delay, XTHL-order, one-core-step-per-cycle and bounded-progress assertions are checked in the bmc task only (`FV_PROVE` excludes them); they need core-internal invariants that are not stated. Alias equivalence is proven in the core props (`op == canonical_opcode(raw_op)`); the native top checks that the stored opcode is never an alias byte.
-- `scripts/run_mutation.sh` applies mutants to copies of the RTL (SYNC held two states, WR_n repeated, DBIN extended, EI delay removed, HLDA early, HALT wake broken, XTHL order swapped, HALT status changed) and requires each to fail formal bmc or the native tests. `scripts/run_negative.sh` also runs the pre-#319 core under the native top and requires the native XTHL order check to fail.
+- `formal/intel_8080_native.sby` (bmc depth 32, prove by k-induction depth 14, cover depth 60) checks legal T-state progression, SYNC only in T1, WR_n only in write windows and once per cycle, DBIN only in read windows, HLDA rise/fall boundaries and bus float, status/OE consistency, address stability, HALT wake, EI delay, XTHL M4/M5 order and bounded progress (READY low at most 2 clocks, HOLD at most 5). The EI-delay, T1 prediction, XTHL-order, one-core-step-per-cycle and bounded-progress assertions are checked in the bmc task only (`FV_PROVE` excludes them); they need core-internal invariants that are not stated. Alias equivalence is proven in the core props (`op == canonical_opcode(raw_op)`); the native top checks that the stored opcode is never an alias byte.
+- `scripts/run_mutation.sh` applies mutants to copies of the RTL (SYNC held two states, WR_n repeated, DBIN extended, EI delay removed, HLDA early, HALT wake broken, XTHL order swapped, T1 prediction from the raw INT pin, HALT status changed, interrupt operand status 82h) and requires each to fail formal bmc or the native tests. `scripts/run_negative.sh` also runs the pre-#319 core under the native top and requires the native XTHL order check and the T1 prediction check to fail.
