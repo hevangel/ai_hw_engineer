@@ -3,6 +3,8 @@
 // substitute 44 30 3B over the fetches at PC 0/1/2 = JMP $3B30) and checks
 // the monitor's documented TTY behavior over the ASR-33 card.
 module tb_monitor;
+    // Clocks per old functional-core machine cycle (native 8008: T1-T3 plus T4/T5).
+    localparam integer CLK_X = 10;
     logic clk = 0;
     always #5 clk = ~clk;
     logic rst_n = 0;
@@ -32,6 +34,7 @@ module tb_monitor;
     logic [4:0] last_output_port;
     logic [7:0] last_output_data;
     logic [31:0] cycle_count, instruction_count;
+    logic cpu_parked;
 
     micral_n dut (.*);
 
@@ -92,7 +95,7 @@ module tb_monitor;
         // Give the monitor time to reach its prompt. It must print
         // CR LF SP (0x8d = CR with the monitor's software parity bit set,
         // 0x0a = LF, 0xa0 = SP with parity) through the ASR-33 card.
-        for (i = 0; i < 20000 && tx_n < 3; i = i + 1) @(negedge clk);
+        for (i = 0; i < 20000 * CLK_X && tx_n < 3; i = i + 1) @(negedge clk);
         expect_output(0, 8'h8d, "CR with parity");
         expect_output(1, 8'h0a, "LF");
         expect_output(2, 8'ha0, "SP with parity");
@@ -101,7 +104,7 @@ module tb_monitor;
         // Unknown command 'Z': the manual (II.3.2) says a typed letter is
         // followed by ': ' and an unknown letter prints '?', which cancels.
         tty_send("Z");
-        for (i = 0; i < 20000 && tx_n < 7; i = i + 1) @(negedge clk);
+        for (i = 0; i < 20000 * CLK_X && tx_n < 7; i = i + 1) @(negedge clk);
         expect_output(3, "Z", "echo of Z");
         expect_output(4, 8'h3a, "colon after letter");
         expect_output(5, 8'ha0, "space after colon");
@@ -111,15 +114,15 @@ module tb_monitor;
         // cancels the entry and the monitor prints 'M?' (manual II.3.2: CR
         // cancels), then the prompt line returns.
         tty_send("M");
-        for (i = 0; i < 20000 && tx_n < 13; i = i + 1) @(negedge clk);
+        for (i = 0; i < 20000 * CLK_X && tx_n < 13; i = i + 1) @(negedge clk);
         expect_output(10, "M", "echo of M");
         expect_output(11, 8'h3a, "colon after M");
         expect_output(12, 8'ha0, "space after colon");
         tty_send(8'h0d);
-        for (i = 0; i < 20000 && tx_n < 15; i = i + 1) @(negedge clk);
+        for (i = 0; i < 20000 * CLK_X && tx_n < 15; i = i + 1) @(negedge clk);
         expect_output(13, 8'h8d, "CR echo with parity");
         expect_output(14, 8'h3f, "cancel question mark");
-        for (i = 0; i < 20000 && tx_n < 18; i = i + 1) @(negedge clk);
+        for (i = 0; i < 20000 * CLK_X && tx_n < 18; i = i + 1) @(negedge clk);
         expect_output(15, 8'h8d, "prompt CR");
         expect_output(16, 8'h0a, "prompt LF");
         expect_output(17, 8'ha0, "prompt SP");

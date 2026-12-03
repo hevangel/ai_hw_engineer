@@ -4,6 +4,8 @@
 // concedes, and declines the rematch. The secret comes from SCELBAL's own
 // RND, and every check runs against the console transcript.
 module tb_game;
+    // Clocks per old functional-core machine cycle (native 8008: T1-T3 plus T4/T5).
+    localparam integer CLK_X = 10;
     logic clk = 0;
     always #5 clk = ~clk;
     logic rst_n = 0;
@@ -27,6 +29,7 @@ module tb_game;
     logic [4:0] last_output_port;
     logic [7:0] last_output_data;
     logic [31:0] cycle_count, instruction_count;
+    logic cpu_parked;
 
     logic ptr_push = 0;
     logic [7:0] ptr_data = 0;
@@ -88,7 +91,7 @@ module tb_game;
                     k = 4096;
                 end else begin
                     tty_send(prog[k]);
-                    if ((k & 15) == 15) repeat (40000) @(negedge clk);
+                    if ((k & 15) == 15) repeat (40000 * CLK_X) @(negedge clk);
                 end
             end
         end
@@ -117,7 +120,7 @@ module tb_game;
         begin
             for (g = 0; g < guards; g = g + 1) begin
                 if (contains(from, log_n, len, text)) g = guards;
-                else repeat (100000) @(negedge clk);
+                else repeat (100000 * CLK_X) @(negedge clk);
             end
         end
     endtask
@@ -145,14 +148,14 @@ module tb_game;
         $readmemh("system/scelbi_8b/build/shooting_stars.hex", prog);
         repeat (2) @(negedge clk);
         rst_n = 1;
-        for (i = 0; i < 500000; i = i + 1) @(negedge clk);
+        for (i = 0; i < 500000 * CLK_X; i = i + 1) @(negedge clk);
 
         // SCRatch, then type the whole game in.
         m0 = log_n;
         tty_send("S"); tty_send("C"); tty_send("R"); tty_send(8'h0d);
-        wait_quiet(1200000);
+        wait_quiet(1200000 * CLK_X);
         tty_type_file;
-        wait_quiet(1200000);
+        wait_quiet(1200000 * CLK_X);
         m1 = log_n;
         if (!contains(m0, m1, 5, "READY")) $fatal(1, "no READY after SCR");
         if (!contains(m0, m1, 10, "(100 * RND")) $fatal(1, "game line 290 echo missing");

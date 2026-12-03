@@ -36,8 +36,8 @@ STEPS = [
     ("formal_native_bmc", "cd %s/formal && sby -f intel_8008_native.sby bmc" % REL, "SymbiYosys native bmc"),
     ("formal_mutants", S + "run_formal_mutants.sh", "formal negative controls; every mutant must FAIL"),
     ("synth", S + "run_synth.sh", "yosys synth + check -assert, core and native"),
-    ("scelbi_8b", "SCELBI_TEST_PORT=${SCELBI_TEST_PORT:-18080} sh %s/scripts/run_all.sh" % SB, "SCELBI 8B system regression (functional core)"),
-    ("micral_n", "MICRAL_TEST_PORT=${MICRAL_TEST_PORT:-18081} sh %s/scripts/run_all.sh" % MI, "Micral N system regression (functional core)"),
+    ("scelbi_8b", "SCELBI_TEST_PORT=${SCELBI_TEST_PORT:-18080} sh %s/scripts/run_all.sh" % SB, "SCELBI 8B system regression (native 8008 via intel_8008_bus)"),
+    ("micral_n", "MICRAL_TEST_PORT=${MICRAL_TEST_PORT:-18081} sh %s/scripts/run_all.sh" % MI, "Micral N system regression (native 8008 via intel_8008_bus)"),
 ]
 # The 41 unbounded ALU partitions are split into one step per opcode group so a
 # kill or timeout loses at most one group (about 7 partitions); finished groups
@@ -67,7 +67,7 @@ SYSTEM_INPUTS = {"scelbi_8b": [SB + "/src", SB + "/scripts", SB + "/host", SB + 
 def src_hash(step=None):
     """Hash of the inputs a step depends on (design RTL/tb/formal/scripts; a
     system step adds its own system tree). The driver itself is excluded."""
-    paths = [REL + "/src"] + SYSTEM_INPUTS[step] if step in SYSTEM_INPUTS else DESIGN_INPUTS
+    paths = [REL + "/src", REL + "/board"] + SYSTEM_INPUTS[step] if step in SYSTEM_INPUTS else DESIGN_INPUTS
     files = subprocess.check_output(["git", "-C", REPO, "ls-files", "-co", "--exclude-standard"] + paths,
                                     text=True).split()
     h = hashlib.sha256()
