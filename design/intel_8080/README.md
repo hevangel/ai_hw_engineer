@@ -23,9 +23,10 @@ Status (issue #319): both tops pass lint, formal proof/cover, exhaustive ALU,
 the 8,192-case 256-opcode oracle sweep, directed bus-order tests (aliases,
 XTHL order, injected XTHL, HALT 8Ah, interrupt-supplied operand status 03h,
 reset retention), native T-state tests, TST8080, 8080PRE, CPUTEST, mutation and
-negative controls, UVM and synthesis. 8080EXM.COM is wired as a long target
-(`scripts/run_exerciser.sh`) but is unverified at this commit: no full run has
-completed in this workspace. The physical-chip trace gate, CP/M and 8K BASIC
+negative controls, UVM and synthesis. The functional top passed all 25 groups
+of 8080EXM.COM via `scripts/run_exerciser.sh`. Its 2,919,050,698 retirements,
+2,784 checkpoints and complete console transcript matched the pinned oracle.
+The physical-chip trace gate, CP/M and 8K BASIC
 system boots, and a Space Invaders native-timing variant are open;
 `system/altair_8800` (including its 4K BASIC boot) and `system/space_invaders`
 instantiate the functional top `intel_8080`, not `intel_8080_native`. Timing
@@ -43,6 +44,7 @@ no physical-chip trace backs them. Observed counts and the #289 disposition are 
 Run in the project's hardware-tool environment:
 
 ```sh
-sh design/intel_8080/scripts/run_all.sh                 # about 9 minutes
-I8080_LONG=1 sh design/intel_8080/scripts/run_all.sh    # adds 8080EXM.COM (about 30+ min)
+sh design/intel_8080/scripts/run_all.sh
+sh design/intel_8080/scripts/run_exerciser.sh           # 8080EXM.COM, 44 min on the follow-up host
+I8080_LONG=1 sh design/intel_8080/scripts/run_all.sh    # includes 8080EXM.COM
 ```

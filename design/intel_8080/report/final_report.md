@@ -1,10 +1,14 @@
 # Intel 8080 verification report (issue #319 fidelity work)
 
-This report covers the functional core `intel_8080`, the native machine-cycle
-top `intel_8080_native`, and the evidence added for issue #319. All numbers
-below come from the final run of `sh scripts/run_all.sh` on branch
-`intel-8080-issue-319-fidelity` (log: `work/run_all.log`, ignored by git).
-They are observed results of this design, not copied claims.
+This report covers the functional core `intel_8080` and the
+`intel_8080_native` machine-cycle top for
+[issue #319](https://github.com/hevangel/ai_hw_engineer/issues/319).
+[PR #355](https://github.com/hevangel/ai_hw_engineer/pull/355) merged the
+functional changes and the initial exerciser harness. The follow-up branch
+`design/intel-8080-pr355-followup` carries the six subsequent commits from
+`intel-8080-issue-319-fidelity` onto `origin/main` and verifies that integration.
+
+The original fidelity branch recorded the following run in its sandbox:
 
 ```sh
 . /projects/sandbox/.tools/env.sh
@@ -12,8 +16,8 @@ export UVM_DIR=/projects/sandbox/ai_hw_engineer/libs/uvm/1800.2-2017/src
 cd design/intel_8080 && sh scripts/run_all.sh     # 511 s wall (8 min 31 s), rc=0
 ```
 
-Long target, not part of the default run: `sh scripts/run_exerciser.sh`
-(or `I8080_LONG=1 sh scripts/run_all.sh`), see "Open items".
+The default gate excludes the long exerciser. Run it with
+`sh scripts/run_exerciser.sh` or `I8080_LONG=1 sh scripts/run_all.sh`.
 
 ## Tool versions
 
@@ -28,6 +32,9 @@ Long target, not part of the default run: `sh scripts/run_exerciser.sh`
 | Oracle | pinned, unmodified Intel emulator (hashes checked in `scripts/check_oracle.sh`) |
 
 ## Observed results
+
+The table below records the original fidelity-branch run. The follow-up
+rerun is documented in the next section.
 
 | Check | Result |
 |---|---|
@@ -57,6 +64,58 @@ notices. Verilator `--binary` for the multi-file testbenches needs
 `-MAKEFLAGS CFG_CXXFLAGS_PCH_I=-include`, and `tb_native` needs
 `-Wno-fatal -Wno-WIDTH` (task argument widths); both are set inside the scripts.
 
+## Follow-up verification
+
+The worktree rerun uses the local `ai-hw-engineer:base-rebuild` image
+(`sha256:557fad5259a99725ed1ce10a4391613aca2fd7f2d1e1cb06a4c8c816ad08709e`):
+Verilator 5.052, GCC 15.2.0, Yosys 0.69 (`9f75ca1f9`), SymbiYosys 0.70
+and xezim 0.11.3 (`058f2bba`). The UVM library was checked out at its
+repository submodule pin `65a3ded36f7f752356de62669fd84e01f4cb0121`.
+From the repository root in that environment:
+
+```sh
+UVM_DIR="$PWD/libs/uvm/1800.2-2017/src" sh design/intel_8080/scripts/run_all.sh
+sh design/intel_8080/scripts/run_exerciser.sh
+```
+
+The default `run_all.sh` gate exited 0 in 19 min 34 s
+(`work/run_all-pr355.log`). Both tops passed strict lint and Yosys
+`check -assert`. All nine formal tasks passed, including cover. Both tops
+passed the 8,192-case opcode sweep with 81,888 checks each. The ALU passed
+16,842,752 comparisons and the functional bus suite passed all 35 cases.
+The native timing test passed
+2,577 cases and 32,827 T1 prediction checks. The two timing negative
+controls failed as expected, with 48 errors for the wrong table and 112
+for the sequencer missing PUSH T5. The runner saves these transcripts
+apart from its passing transcript. Native CPUTEST matched 33 checkpoints
+and the complete console across 33,971,321 retirements (60 s of RTL
+simulation). The consecutive-EI counterexample and the original-system
+regressions are described below.
+
+Functional CPUTEST matched the same retirement count, checkpoints and
+console (27 s of RTL simulation). TST8080 and 8080PRE passed on both
+tops. All 16 mutants and the pre-#319 RTL were rejected. Xezim passed
+19 UVM scenarios with zero errors and zero fatals.
+
+### Full 8080EXM regression
+
+The functional top passed all 25 named CRC groups in order, printed
+`Tests complete` and exited with 2,919,050,698 retirements. The console
+and all 2,784 rolling state checkpoints matched the pinned superzazu oracle
+byte for byte. The final checkpoint was `2919050708 da57df3c2d8c8c07`.
+This reproduces the retirement count independently reported in #289 at
+`dfdc0db`. The follow-up run took 2,631 s wall time (38 s in the oracle,
+2,585 s in RTL). The same binary was used for both runs and verified against
+the [published input hash](../references/README.md#original-historical-software).
+
+| Artifact in `work/software/exm/` | SHA-256 |
+|---|---|
+| `8080EXM.console` and `8080EXM.rtl-console` | `38dd9172326e10301f01e2b7e6c8f6027697df4609e2dbeee4fea079c6729bf2` |
+| `8080EXM.hash` and `8080EXM.rtl-hash` | `6d190a52632519dde7c849d9f8d1c222f31c797212df3844cdbc6bde96bc9695` |
+
+The wrapper log is `work/run_exerciser-pr355.log`. The native software
+gate covers TST8080, 8080PRE and CPUTEST.
+
 ## Issue #289 findings
 
 #289 (Intel 8080 review) listed six findings against base commit `dfdc0db`.
@@ -69,7 +128,7 @@ Disposition on this branch:
 | R3 | Injected XTHL raised a fault | Resolved | Fault term removed; `tb_bus_order` "injected XTHL" (acknowledged E3, two reads, H then L write, PC unchanged); UVM injected-XTHL scenario |
 | R4 | HALT status | Resolved | Status 8Ah while halted (manual p. 2-15, fig. 2-14, table 2-1), 2Bh on interrupt wake; `tb_bus_order` HLT tests; formal halted-8Ah property; native halt cycle and wake tests |
 | R5 | Injected operand reads reported status 02h | Resolved, scoped | Operand reads of injected multi-byte instructions use status 03h (INTA bit D0 set, MEMR clear) with `bus_intack_o`. Source: systems manual p. 5-8, the 8228 derives INTA from status and DBIN and "will generate an INTA pulse for each of the three bytes" of an interrupt CALL. D0 is manufacturer-supported; the complete byte 03h is an inference (ASSUMPTION, spec ledger). Checks: formal (D0 iff `bus_intack_o`, operand cycles 03h/82h), `tb_bus_order` MVI/ADI/LXI/CALL/JMP injected tests, UVM, `tb_native` test E through the 8228 fixture, mutants. Electrical 8228 INTA timing and operand-cycle state counts on a real part are not modeled |
-| R6 | Software evidence limited to TST8080/8080PRE | Resolved for CPUTEST, open for 8080EXM | CPUTEST passes on both tops (33,971,321 retirements, identical console and 33 checkpoints). 8080EXM is wired (`run_exerciser.sh`, SHA-256 `6e3286e1...44aeb`, `I8080_LONG=1` hook) but its full run (about 2.9e9 instructions, roughly 32 min at the measured 1.5M instr/s) was not completed in this sandbox, so it is open here. #289 independently reported all 25 groups passing at `dfdc0db` |
+| R6 | Software evidence limited to TST8080/8080PRE | Resolved for the maintained CPU diagnostic gates | CPUTEST passes on both tops (33,971,321 retirements, identical console and 33 checkpoints). The follow-up functional 8080EXM run passed all 25 groups with a full transcript and 2,784 matching checkpoints. |
 
 Also done from the issue: directed reset-retention test (35th bus test,
 reset keeps A..L, SP and flags, clears PC, INTE, HLDA, halt), native T-state
@@ -81,11 +140,11 @@ table for all 256 encodings, native formal and mutation controls.
 |---|---|---|
 | 1 | Injected operand status 82h with `bus_intack_o` | Fixed. Status 03h (D0 set, MEMR clear), sourced to systems manual p. 5-8 (see R5). The widened formal assertion is reverted and strengthened (D0 iff `bus_intack_o`; operand cycles 03h injected, 82h otherwise); UVM and `tb_bus_order` expect 03h; new `tb_native` test E; mutants `func_inta_operand`, `t_inta_operand`. Failure note `failure_notes/2026-12-01-intel8080-319-inta-operand-status.md` |
 | 2 | Native `t1_status` duplicates the core's BOUNDARY decision | Kept the prediction (the T1 status must be on the pins before the core leaves BOUNDARY) and tied it to the core: formal assertion in the native props (bmc depth 32; induction would need core-internal invariants) and the `tb/native_predict_check.svh` monitor in every native simulation (32,697 checks in `tb_native`, 73,696 in the native unit bundle, 33,971,320 in native CPUTEST, 0 mismatches). Mutants `native_predict_int`, `t_predict_int` rejected. A core "next cycle" output was not added because the systems instantiate the functional top by port and the check gives the same protection without changing its interface |
-| 3 | 8080EXM never completed, stale log | Not run (30 min tool-call limit here). Stated as unverified at this commit in README, report and test plan; stale `exm_full.log`/`exm_full.pid` and empty outputs removed |
+| 3 | 8080EXM never completed, stale log | The follow-up ran the complete functional exerciser in a detached Docker container and verified exit 0, all 25 CRC groups and matching oracle results. |
 | 4 | 8080EXM script lacks a group check | Fixed. `scripts/check_console.sh exm` requires the 25 group names from 8080EXM.COM exactly once each, in order, plus `Tests complete`; exercised on synthetic transcripts (one good, five corrupted variants all rejected) |
 | 5 | CPUTEST substring grep for ERROR, FAIL or BAD | Fixed. `scripts/check_console.sh cputest` matches the program's own failure strings, the exact `CPU IS 8080/8085` line, `CPU TESTS OK` as last line, and a pinned transcript SHA-256; used by both tops |
 | 6 | One-clock INT pulse loss not tested | Tested (`tb_native` test F) and documented in the native ledger: 16 of 64 running offsets recognized at an instruction boundary, 48 lost with no other effect; 40 of 40 halted offsets wake |
-| 7 | 8K BASIC, CP/M, native Space Invaders, which top the systems use | Tracked as open items 3 and 4; README states that both systems, including the 4K BASIC path, use the functional top |
+| 7 | 8K BASIC, CP/M, native Space Invaders, which top the systems use | Open. Both systems, including the 4K BASIC path, use the functional top; their full functional regressions passed on the follow-up. |
 | 8 | Physical gate wording | Open item 1 and README limit the claim to consistency with the datasheet/manual tables and the emulator |
 
 ## Before and after traces
@@ -169,12 +228,45 @@ functional top `intel_8080` (not the native top). Rerun after the core change:
 | space_invaders | `-Wall` lint | Pass |
 | space_invaders | board testbench (boot, 207 interrupts, 108 frames, shift register, coin) | PASS |
 
-Both were rerun after the 03h operand-status change with the same results.
-Space Invaders uses single-byte RST interrupts, so the operand status does not
-reach it. Not rerun: the 4K BASIC panel/tape boot, the ROM-oracle comparison and the
-backend API tests in those systems. Their build step uses
-`verilator --trace-fst`, which needs `lz4.h`, missing in this sandbox (it
-fails identically on the base commit). Their synthesis scripts were not rerun.
+On the follow-up branch, the `ai-hw-engineer:base-rebuild` image supplied
+`lz4.h`. Both complete system scripts passed after the consecutive-EI fix:
+
+```sh
+sh system/altair_8800/scripts/run_all.sh
+sh system/space_invaders/scripts/run_all.sh
+```
+
+| System | Original software evidence | Other stages |
+|---|---|---|
+| Altair 8800 | Verified 4,352-byte 4K BASIC 3.2 tape; loaded through the front panel and 88-SIO. BASIC answered startup prompts after 1,050,058 steps, evaluated `3/8` as `.375`, and ran a stored loop printing 1, 2, 3. | Strict lint, board panel/SIO/sense switches, backend API and waveform endpoint, Yosys synthesis all passed. |
+| Space Invaders | Verified all four 2 KiB ROMs. The original game matched the oracle at instruction 30,000 (PC 1A5Fh, 16 KiB memory image), reached attract mode, and scored 10 after 12 shots. | Strict lint, board boot/interrupts/shift register/coin, backend screen and waveform endpoints, Yosys synthesis all passed. |
+
+The logs are `work/altair-8800-pr355.log` and
+`work/space-invaders-pr355.log` under the chip directory. These board runs
+exercise the functional top.
+
+## Consecutive EI counterexample
+
+With the original PR source branch at `1abaf3c5`, the follow-up environment
+reproduced a failure at step 14 of `intel_8080_native bmc` on SymbiYosys
+0.70 and Yosys 0.69. With successive EI opcodes and INT sampled at the
+second EI boundary, the native sequencer advertised A2h at address 0002h in T1,
+while the core entered an interrupt acknowledge (23h) in T2. The trace
+showed the core's delay clear after the second EI. The EI branch scheduled
+both a conditional clear through the ordinary retirement task and a set.
+EI now retires with a single assignment to the delay, so each EI restarts
+the one-instruction defer window. The pinned oracle independently produced
+the expected fetch order and RST 7 return address.
+
+The directed native case places `EI; EI; NOP` at 0100h with INT pending.
+It requires A2h fetches at 0101h and 0102h, 23h at 0103h, writes of 01h
+and 03h to 7FFFh and 7FFEh, and the next fetch at 0038h. The original
+counterexample is retained locally as `work/pr355-ei-before.vcd`.
+
+The separate HALT test waits for WAIT with READY held high, then checks 40
+steady HALT clocks. Its old fixed delay could sample the final halt-entry
+clock as if it were already in steady HALT. The entry timeout and required
+8Ah cycle still check that the CPU actually enters HALT.
 
 ## Open items
 
@@ -183,34 +275,22 @@ fails identically on the base commit). Their synthesis scripts were not rerun.
    physical chip. The native timing is consistent with the Intel datasheet
    and manual tables and with the emulator oracle, under the assumptions in
    the native ledger; that is the extent of the claim.
-2. **8080EXM.COM is unverified at this commit.** No full run has completed
-   in this workspace (see R6): it needs about 2.9e9 retirements, roughly
-   30 min or more of RTL time, and a tool call here is limited to 30 min with
-   background jobs killed when the call ends. The stale partial log
-   (`work/exm_full.log`, `exm_full.pid`, and the empty `work/software/exm/`
-   outputs) was removed so nothing implies a run. Run
-   `sh scripts/run_exerciser.sh` on a host that keeps long jobs alive; the
-   result is decided by `scripts/check_console.sh exm` (25 named groups,
-   each once and in order with `PASS!`, no `ERROR ****`, `Tests complete`)
-   plus identical console and checkpoints.
-3. **Altair 8K BASIC and CP/M boot/DIR/PIP with a real BIOS and disk**,
+2. **Altair 8K BASIC and CP/M boot/DIR/PIP with a real BIOS and disk**,
    WordStar and similar software: system-level, open, not done in this task.
-4. **Space Invaders native-timing variant** and moving either system onto
+3. **Space Invaders native-timing variant** and moving either system onto
    `intel_8080_native`: open, not done. Both `system/altair_8800` (including
    the 4K BASIC panel/tape boot path) and `system/space_invaders` instantiate
    the functional top `intel_8080`; no system instantiates the native top.
-5. **System BASIC/ROM/backend regressions** blocked by missing `lz4.h`
-   (above).
-6. **No 8224 clock generator or 8228 system controller model.** The native top
+4. **No 8224 clock generator or 8228 system controller model.** The native top
    exposes the pins as documented; INTA and bus-control decode are logical.
-7. **Unresolved timing cases** (all listed in the spec native ledger): INT
+5. **Unresolved timing cases** (all listed in the spec native ledger): INT
    sampling edge, HOLD resume state, HOLD during halt T2, address bus during
    DAD idle and halt cycles, WAIT during hold, data-bus drive in T4/T5 reads,
    RESET shorter than 3 clocks, operand-cycle status byte (03h, inferred) and
    state count for injected CALL, and alias timing.
-8. **Undocumented flag and alias behavior beyond the oracle** is the oracle's
+6. **Undocumented flag and alias behavior beyond the oracle** is the oracle's
    convention (ASSUMPTION), not a manufacturer statement.
-9. The risk note about page images: manual citations for the state table,
+7. The risk note about page images: manual citations for the state table,
    HALT and reset were taken from page renders and the text layer; the
    per-row `source` column in the CSV names table sections, not single pages.
 

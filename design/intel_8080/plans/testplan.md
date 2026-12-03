@@ -42,11 +42,11 @@
   8080EXM.COM, each exactly once and in order with `PASS! crc is:`, no
   `ERROR ****`, and `Tests complete`; console and checkpoints must be identical.
   The checker was exercised on synthetic transcripts (good, duplicated group,
-  truncated, CRC error, swapped order, missing `Tests complete`); a real full
-  run has not completed in this workspace. Runtimes:
-  CPUTEST 33,971,321 retirements, oracle 1 s, RTL about 23 s (~1.5M
-  instructions/s); 8080EXM needs about 2.9e9 retirements, so roughly 30 min
-  for RTL at that rate (RUN_TIMEOUT default 14400 s). Nightly policy: run
+  truncated, CRC error, swapped order, missing `Tests complete`). The full
+  functional follow-up run passed all 25 groups and matched the oracle for
+  2,919,050,698 retirements, 2,784 checkpoints and the full transcript.
+  The run took 38 s in the oracle and 2,585 s in RTL
+  (`RUN_TIMEOUT` defaults to 14,400 s per simulator). For nightly runs use
   `I8080_LONG=1 sh scripts/run_all.sh` or `sh scripts/run_exerciser.sh`; the
   per-commit gate is `run_software.sh` without 8080EXM.
 - With INT pending, check that `EI; EI; NOP` emits normal opcode fetches
