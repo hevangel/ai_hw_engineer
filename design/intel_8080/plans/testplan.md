@@ -3,7 +3,18 @@
 - Use the pinned external Intel emulator unchanged, without AMD flag patches.
 - Exhaust all 16 ALU operations, operands and 32 flag combinations; compare
   A and the complete normalized PSW, including ANA/ANI and DAA.
-- Sweep all 244 documented opcodes across 32 initial flag combinations.
+- Sweep all 256 opcodes (244 documented plus 12 aliases) across 32 initial
+  flag combinations (8,192 cases, 81,888 checks).
+- `tb_bus_order` (35 tests, oracle-blind where the oracle differs): aliases,
+  XTHL write order H then L, injected XTHL, HALT 8Ah/2Bh, injected operand
+  status 82h, EI/DI, reset retention. `run_negative.sh` must show the old RTL
+  (`b508385`) failing it.
+- `run_native.sh`: regenerate `i8080_timing.csv` and diff, then measure all
+  256 opcodes x 3 READY modes, HOLD at every offset, HALT/INT wake, EI delay,
+  RESET on `intel_8080_native`, with two negative controls.
+  `run_native_software.sh` repeats the unit bundle, TST8080, 8080PRE and
+  CPUTEST through the native pins. `run_mutation.sh` requires 12 mutants killed.
+- Sweep (original item, now 256 opcodes as above) all documented opcodes.
   Check exact post-instruction PC, next fetched/executed opcode, registers,
   stack pointer, flags and memory/I/O effects. Poison unused memory with HLT.
 - Run original hash-verified TST8080.COM and 8080PRE.COM; compare retirement
