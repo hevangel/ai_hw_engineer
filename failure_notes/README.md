@@ -26,6 +26,12 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-03 - 386: task-return #TS, BS16# read lanes, NMI unmask, TF/REP and LOCK# found by external review](2026-12-03-i386-fable-review-defects.md)
+  External review found IRET with NT=1 always faulting with #TS, BS16# read
+  lanes shared wrongly between bus unit and bench, NMI staying masked after
+  task-return IRET, TF not trapping between REP iterations, and LOCK# missing
+  outside INTA; added pin-level DX/SX regression `scripts/run_review.sh`.
+
 - [2026-11-30 - 386SX: coprocessor cycles did not drive A23](2026-11-30-i386sx-coprocessor-a23.md)
   Earlier SX FPU runs forwarded core transactions to the 80387, so the pin
   address was never checked; found when the 80387SX was put on the pins.

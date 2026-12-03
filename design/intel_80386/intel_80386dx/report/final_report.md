@@ -202,11 +202,10 @@ The physical captures contain no records for these paths. They are checked only 
   - 286 TSS task switches, including a task gate;
   - the double fault.
 
-  `tb/tb_loadall.cpp` covers the shutdown path (A21). What remains unreached is waived (W1).
+  `tb/tb_loadall.cpp` covers LOADALL and core-port shutdown (A17, A21); `tb/tb_review.cpp` (`scripts/run_review.sh`) covers IRET task return and NMI unmask, DX BS16# read/write lanes, TF over REP MOVSB, DX/SX LOCK# and HOLD refusal, pin-level shutdown and NMI wake-up, interruptible WAIT/ESC BUSY# waits, TR6/TR7 moves, reset CR0.ET, TSS-in-LDT rejection, and 286 TSS EFLAGS zero-extension. What remains unreached is waived (W1).
 - **No check:**
   - LOADALL 0F07 against a physical part or emulator (A17; directed bench only);
-  - LOCK on register forms (A10);
-  - the reset state (A6; see the reset-state list in the software gate).
+  - the reset state against a physical part (A6; directed bench checks CR0.ET).
 
 ## Code coverage (2026-12-02)
 

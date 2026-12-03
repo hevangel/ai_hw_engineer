@@ -4,18 +4,19 @@
 // call/interrupt/trap/task gates, IDT delivery with stack switching,
 // hardware task switching, IOPL and the I/O permission bitmap), two-level
 // paging with a 32-entry TLB, virtual-8086 mode, the debug facilities
-// (breakpoints, single step), LOADALL, and a transaction-level coprocessor
-// port for an attached 80387.
+// (breakpoints, single step), LOADALL, and the native 386-387 coprocessor
+// interface (I/O cycles at 800000F8h/800000FCh with PEREQ, BUSY#, ERROR#).
 //
 // The core drives a transaction port, not the 386 pins: each request moves
 // one to four bytes at an arbitrary physical byte address and completes when
 // ack_i is high at a rising edge. Paged accesses that cross a 4 KB page are
-// split into two requests. The DX and SX bus units (intel_80386dx_bus,
-// intel_80386sx_bus) split requests into their native 32- and 16-bit cycles.
+// split into two requests. The chip tops add a 16-byte prefetch queue
+// (intel_80386_pfq) and the DX/SX bus units (intel_80386dx_bus,
+// intel_80386sx_bus) to split requests into their native 32- and 16-bit cycles.
 //
-// ASSUMPTION: A1. Instruction bytes are fetched one per transaction from
-// CS:EIP until the decoded length is reached; the prefetch queue and its
-// bus ordering are not modelled.
+// ASSUMPTION: A1. The core fetches instruction bytes one per transaction from
+// CS:EIP until the decoded length is reached; the chip tops' prefetch queue
+// (Q1-Q4) answers them from code doublewords read ahead.
 // ASSUMPTION: A2. Clock counts differ from the original microcode.
 `define C_SIZE(s) ((s) == 2'd0 ? 3'd1 : (s) == 2'd1 ? 3'd2 : 3'd4)
 // Untranslated access (I/O space, or real-mode IVT reads).
@@ -85,9 +86,10 @@ module intel_80386_core (
     output logic [31:0] wdata_o,
     input  logic        ack_i,
     input  logic [31:0] rdata_i,
-    // Interrupts
+    // Interrupts and bus lock
     output logic        inta_o,       // transaction is an interrupt acknowledge
-    output logic        special_o,    // transaction is a halt special cycle
+    output logic        special_o,    // transaction is a halt or shutdown special cycle
+    output logic        lock_o,       // hold LOCK# across locked bus cycles
     input  logic        intr_i,       // maskable request (level)
     input  logic        nmi_i,        // rising edge requests NMI
     input  logic        rep_stop_i,   // bench: end a REP string iteration early
@@ -144,6 +146,7 @@ module intel_80386_core (
   logic [16:0] ldt_attr;   // only the valid bit is used
   /* verilator lint_on UNUSEDSIGNAL */
   logic [16:0] tr_attr;
+  logic [31:0] tr6, tr7;
   logic [1:0]  cpl;
 
   // Fetch window.
@@ -298,6 +301,16 @@ module intel_80386_core (
   assign fetch_o = (state == S_WALK) ? 1'b0 : mem_fetch;
   assign inta_o = (state == S_MEM) && mem_inta;
   assign special_o = (state == S_MEM) && mem_special;
+  // HRM 3.5.1: LOCK# is asserted for LOCK-prefixed RMW instructions, XCHG
+  // with a memory operand, descriptor accessed/busy-bit updates, page-table
+  // accessed/dirty updates, and interrupt acknowledge cycles.
+  logic locked_exec;
+  assign locked_exec = ((lock && lockable()) || (opx[8:1] == 8'b0_1000011 && is_mem)) &&
+                       (state == S_EXEC || ((state == S_CHK || state == S_XLATE ||
+                         state == S_WALK || state == S_MEM) && ret_state == S_EXEC));
+  assign lock_o = locked_exec ||
+                  (state == S_WALK && w_we) ||
+                  (state == S_MEM && mem_sys && mem_we && mem_size == 3'd1);
   assign addr_o = (state == S_WALK) ? w_addr : part_addr;
   assign size_o = (state == S_WALK) ? 3'd4 : part_size;
   assign wdata_o = (state == S_WALK) ? w_wdata : part_wdata;
@@ -634,9 +647,11 @@ module intel_80386_core (
       sattr[1] <= 17'h10093;   // real-mode CS cache: writable data type
       eip <= 32'h0000_FFF0;
       eflags <= 32'h0000_0002;
-      cr0 <= 32'h0000_0000;
+      // PRM 10.1: CR0.ET (bit 4) is set at reset when an 80387 is present.
+      cr0 <= {27'b0, cp_present_i, 4'b0};
       cr2 <= 32'b0; cr3 <= 32'b0; dr6 <= 32'hFFFF_0FF0; dr7 <= 32'h0000_0400;
       for (lk = 0; lk < 4; lk = lk + 1) dr[lk] <= 32'b0;
+      tr6 <= 32'b0; tr7 <= 32'b0;
       gdt_base <= 32'b0; gdt_limit <= 16'hFFFF;
       idt_base <= 32'b0; idt_limit <= 16'h03FF;
       ldt_sel <= 16'b0; ldt_base <= 32'b0; ldt_limit <= 32'hFFFF; ldt_attr <= 17'h00082;
@@ -1053,7 +1068,13 @@ module intel_80386_core (
           if ((nmi_pend && !nmi_block) || (intr_i && eflags[intel_80386_pkg::FLAG_IF]))
             state <= S_BOUND;
         end
-        S_SHUTDOWN: ;
+        // HRM 3.1.8: processor remains in shutdown until NMI or RESET.
+        S_SHUTDOWN: begin
+          if (nmi_pend && !nmi_block) begin
+            db_hit <= 1'b0; db_bs <= 1'b0; db_bt <= 1'b0;
+            state <= S_BOUND;
+          end
+        end
 
         // ---------------------------------------------------------- execute
         S_EXEC: begin
@@ -1396,13 +1417,18 @@ module intel_80386_core (
             end
 
             // WAIT (9B): #NM when MP and TS are both set; with a
-            // coprocessor fitted, waits while BUSY# is low, then ERROR# low
+            // coprocessor fitted, waits while BUSY# is low (interruptible by
+            // enabled INTR or unmasked NMI, ASSUMPTION A23), then ERROR# low
             // raises #MF (16).
             9'b0_10011011: begin
               if (cr0[1] && cr0[3]) `C_FAULT(7)
               else if (!cp_present_i) `C_DONE(next_eip)
-              else if (!cp_busy_n_i) step <= 5'd0;
-              else if (!cp_error_n_i) `C_FAULT(16)
+              else if (!cp_busy_n_i) begin
+                if ((nmi_pend && !nmi_block) || (intr_i && eflags[intel_80386_pkg::FLAG_IF])) begin
+                  fpos <= 5'd0; ibuf <= '0; ibad <= '0; ipf <= '0;
+                  state <= S_BOUND;
+                end else step <= 5'd0;
+              end else if (!cp_error_n_i) `C_FAULT(16)
               else `C_DONE(next_eip)
             end
 
@@ -1508,11 +1534,15 @@ module intel_80386_core (
                   if (xcont && (xcnt - 32'd1) != 32'b0 &&
                       (a32 || (xcnt[15:0] - 16'd1) != 16'b0)) begin
                     // Interrupted between iterations: restart the
-                    // instruction, with RF set in the EFLAGS image so a
-                    // breakpoint on it does not retrigger (PRM 12.3.1.1).
+                    // instruction. Interrupts and data-breakpoint traps set
+                    // RF in the EFLAGS image so an instruction breakpoint on
+                    // the REP does not retrigger (PRM 12.3.1.1); a pending
+                    // single-step trap (db_bs) alone does not.
                     if (rep_stop_i || (intr_i && eflags[intel_80386_pkg::FLAG_IF]) ||
-                        (nmi_pend && !nmi_block) || db_hit) begin
-                      eflags[16] <= 1'b1;
+                        (nmi_pend && !nmi_block) || db_hit || db_bs) begin
+                      if (rep_stop_i || (intr_i && eflags[intel_80386_pkg::FLAG_IF]) ||
+                          (nmi_pend && !nmi_block) || db_hit)
+                        eflags[16] <= 1'b1;
                       `C_DONE(eip)
                     end
                     else step <= 5'd0;
@@ -1742,8 +1772,12 @@ module intel_80386_core (
                   else step <= 5'd6;
                 end
                 5'd6: begin
-                  if (!cp_busy_n_i) step <= 5'd6;
-                  else if (!esc_ctl && !cp_error_n_i) `C_FAULT(16)
+                  if (!cp_busy_n_i) begin
+                    if ((nmi_pend && !nmi_block) || (intr_i && eflags[intel_80386_pkg::FLAG_IF])) begin
+                      fpos <= 5'd0; ibuf <= '0; ibad <= '0; ipf <= '0;
+                      state <= S_BOUND;
+                    end else step <= 5'd6;
+                  end else if (!esc_ctl && !cp_error_n_i) `C_FAULT(16)
                   else if (is_mem && xb != 32'b0)
                     `C_DMEMX(seg, ea, 3'd1, 1'b0, 32'b0, 5'd1, esc_store(opx[2:0], modrm_q))
                   else step <= 5'd7;
@@ -1766,9 +1800,21 @@ module intel_80386_core (
                   if (!is_mem || xb == 32'b0) step <= 5'd12;
                   else step <= esc_store(opx[2:0], modrm_q) ? 5'd10 : 5'd11;
                 end
-                5'd10: if (cp_pereq_i) `C_MEM(32'h800000FC, 3'd4, 1'b0, 32'b0, 1'b1, 5'd15)
+                5'd10: begin
+                  if (cp_pereq_i) `C_MEM(32'h800000FC, 3'd4, 1'b0, 32'b0, 1'b1, 5'd15)
+                  else if ((nmi_pend && !nmi_block) || (intr_i && eflags[intel_80386_pkg::FLAG_IF])) begin
+                    fpos <= 5'd0; ibuf <= '0; ibad <= '0; ipf <= '0;
+                    state <= S_BOUND;
+                  end
+                end
                 5'd15: `C_DMEM(seg, addr_mask(ea + {25'b0, esc_i}), esc_csz, 1'b1, esc_sdata, 5'd14)
-                5'd11: if (cp_pereq_i) `C_DMEM(seg, addr_mask(ea + {25'b0, esc_i}), esc_csz, 1'b0, 32'b0, 5'd13)
+                5'd11: begin
+                  if (cp_pereq_i) `C_DMEM(seg, addr_mask(ea + {25'b0, esc_i}), esc_csz, 1'b0, 32'b0, 5'd13)
+                  else if ((nmi_pend && !nmi_block) || (intr_i && eflags[intel_80386_pkg::FLAG_IF])) begin
+                    fpos <= 5'd0; ibuf <= '0; ibad <= '0; ipf <= '0;
+                    state <= S_BOUND;
+                  end
+                end
                 5'd13: begin
                   for (int k = 0; k < 4; k++)
                     if (esc_env && 7'(esc_i + 7'(k)) >= 7'(fp_base) && 7'(esc_i + 7'(k)) < 7'(fp_base) + 7'(fp_n))
@@ -2222,6 +2268,21 @@ module intel_80386_core (
                   4'b1_101, 4'b1_111: dr7 <= gpr[rm] | 32'h0000_0400;
                   default: ;
                 endcase
+                `C_DONE(next_eip)
+              end
+            end
+
+            // MOV r32, TR6/TR7 (0F 24) / MOV TR6/TR7, r32 (0F 26): CPL-0
+            // register storage only; TLB test commands are not modelled (A12).
+            9'b1_001001?0: begin
+              if (pe && cpl != 2'd0) `C_FAULT(13)
+              else if (rg != 3'd6 && rg != 3'd7) `C_UD
+              else if (opx[1] == 1'b0) begin
+                gpr[rm] <= rg[0] ? tr7 : tr6;
+                `C_DONE(next_eip)
+              end else begin
+                if (rg[0]) tr7 <= gpr[rm];
+                else tr6 <= gpr[rm];
                 `C_DONE(next_eip)
               end
             end

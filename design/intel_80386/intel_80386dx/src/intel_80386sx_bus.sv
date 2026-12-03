@@ -32,6 +32,7 @@ module intel_80386sx_bus (
     input  logic        fetch_i,
     input  logic        inta_i,
     input  logic        special_i,
+    input  logic        lock_i,
     input  logic [31:0] addr_i,
     input  logic [2:0]  size_i,
     input  logic [31:0] wdata_i,
@@ -71,7 +72,7 @@ module intel_80386sx_bus (
   logic [7:0] unused_nx = nx_addr_i[31:24];
   /* verilator lint_on UNUSEDSIGNAL */
 
-  assign hlda = hold && st == B_IDLE;
+  assign hlda = hold && st == B_IDLE && lock_n;
   assign d_oe = (st == B_T1 || st == B_T2) && cur_doe;
 
   // This cycle's bytes merged into the request image.
@@ -106,7 +107,7 @@ module intel_80386sx_bus (
     end else begin
       case (st)
         B_IDLE: begin
-          if (req_i && !ack_o && !hold) begin
+          if (req_i && !ack_o && (!hold || !lock_n)) begin
             acc <= '0;
             pos <= 3'd0;
             inta2 <= 1'b0;
@@ -116,9 +117,10 @@ module intel_80386sx_bus (
             cur_doe <= we_i && !special_i;
             ads_n <= 1'b0;
             st <= B_T1;
+            lock_n <= !(inta_i || lock_i);
             if (inta_i) begin
               w_addr <= 23'd2; a_o <= 23'd2; ble_n <= 1'b0; bhe_n <= 1'b1; lo_en <= 1'b1; hi_en <= 1'b0;
-              mio_o <= 1'b0; dc_o <= 1'b0; wr_o <= 1'b0; lock_n <= 1'b0; total <= 3'd1;
+              mio_o <= 1'b0; dc_o <= 1'b0; wr_o <= 1'b0; total <= 3'd1;
             end else if (special_i) begin
               // Halt (byte address 2) or shutdown (byte address 0).
               w_addr <= {22'd0, addr_i[1]}; a_o <= {22'd0, addr_i[1]};
@@ -140,6 +142,8 @@ module intel_80386sx_bus (
                 d_o <= wdata_i[15:0];
               end
             end
+          end else if (!lock_i) begin
+            lock_n <= 1'b1;
           end
         end
         B_T1: begin
@@ -170,12 +174,12 @@ module intel_80386sx_bus (
               // End of the transaction; the lookahead read continues.
               rdata_o <= acc_n;
               ack_o <= 1'b1;
-              lock_n <= 1'b1;
+              if (!lock_i) lock_n <= 1'b1;
               xpiped <= 1'b0;
               acc <= '0; pos <= 3'd0; total <= 3'd4; inta2 <= 1'b0; is_inta <= 1'b0; piped <= 1'b0;
               lo_en <= 1'b1; hi_en <= 1'b1; cur_doe <= 1'b0;
             end else st <= B_DONE;
-          end else if (!na_n && !has_next && !xpiped && !is_inta && nx_valid_i) begin
+          end else if (!na_n && !has_next && !xpiped && !is_inta && lock_n && nx_valid_i) begin
             // NA# at the last cycle of a transaction: issue the lookahead read.
             xpiped <= 1'b1;
             nx_take_o <= 1'b1;
@@ -192,7 +196,7 @@ module intel_80386sx_bus (
           end
         end
         default: begin
-          lock_n <= 1'b1;
+          if (!lock_i) lock_n <= 1'b1;
           ble_n <= 1'b1; bhe_n <= 1'b1;
           rdata_o <= acc;
           ack_o <= 1'b1;
