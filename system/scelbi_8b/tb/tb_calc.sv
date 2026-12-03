@@ -1,6 +1,8 @@
 // SCELBI 8B boot test: after reset SCELBAL signs on, accepts the SIMH
 // guide's example program, and computes the floating-point result.
 module tb_calc;
+    // Clocks per old functional-core machine cycle (native 8008: T1-T3 plus T4/T5).
+    localparam integer CLK_X = 10;
     logic clk = 0;
     always #5 clk = ~clk;
     logic rst_n = 0;
@@ -24,6 +26,7 @@ module tb_calc;
     logic [4:0] last_output_port;
     logic [7:0] last_output_data;
     logic [31:0] cycle_count, instruction_count;
+    logic cpu_parked;
 
     logic ptr_push = 0;
     logic [7:0] ptr_data = 0;
@@ -88,32 +91,32 @@ module tb_calc;
     initial begin
         repeat (2) @(negedge clk);
         rst_n = 1;
-        for (i = 0; i < 500000; i = i + 1) @(negedge clk);
+        for (i = 0; i < 500000 * CLK_X; i = i + 1) @(negedge clk);
         m0 = log_n;
 
         // The SIMH SCELBI guide's example session, exactly.
         tty_send("S"); tty_send("C"); tty_send("R"); tty_send(8'h0d);
-        wait_quiet(400000);
+        wait_quiet(400000 * CLK_X);
         if (!contains(m0, log_n, 5, "READY")) $fatal(1, "no READY after boot and SCR");
         m1 = log_n;
         tty_send("1"); tty_send("0"); tty_send(" "); tty_send("A"); tty_send("=");
         tty_send("1"); tty_send(8'h0d);
-        wait_quiet(300000);
+        wait_quiet(300000 * CLK_X);
         tty_send("2"); tty_send("0"); tty_send(" "); tty_send("B"); tty_send("=");
         tty_send("7"); tty_send(8'h0d);
-        wait_quiet(300000);
+        wait_quiet(300000 * CLK_X);
         tty_send("3"); tty_send("0"); tty_send(" "); tty_send("P"); tty_send("R");
         tty_send("I"); tty_send("N"); tty_send("T"); tty_send(" "); tty_send("\"");
         tty_send("A"); tty_send(" "); tty_send("+"); tty_send(" "); tty_send("B");
         tty_send(" "); tty_send("="); tty_send("\""); tty_send(";");
         tty_send(8'h0d);
-        wait_quiet(300000);
+        wait_quiet(300000 * CLK_X);
         tty_send("4"); tty_send("0"); tty_send(" "); tty_send("P"); tty_send("R");
         tty_send("I"); tty_send("N"); tty_send("T"); tty_send(" "); tty_send("A");
         tty_send("+"); tty_send("B"); tty_send(8'h0d);
-        wait_quiet(300000);
+        wait_quiet(300000 * CLK_X);
         tty_send("R"); tty_send("U"); tty_send("N"); tty_send(8'h0d);
-        wait_quiet(600000);
+        wait_quiet(600000 * CLK_X);
         if (!contains(m1, log_n, 7, "A + B =")) $fatal(1, "PRINT string missing");
         if (!contains(m1, log_n, 3, "8.0")) $fatal(1, "floating point result missing");
         if (halted) $fatal(1, "interpreter halted unexpectedly");

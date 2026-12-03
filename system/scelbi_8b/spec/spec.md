@@ -48,7 +48,7 @@ Web console (`host/web`): ASR-33 glass teletype (parity-stripped display),
 keyboard with number keys for the game, LOAD *STARS* button (types the
 listing), RUN, and front-panel controls AUTO / P/P / AV-STEP (instruction or
 cycle) / INIT / address trap. The panel polls drive the machine: each poll
-runs 50000 cycles. HTTP API: `/api/state`, `/api/control`, `/api/tty`
+runs 200000 clocks of the native 8008 (about 25000 machine cycles; each cycle is T1-T3 plus T4/T5 behind `intel_8008_bus`; CYCLE stops at the cycle counter, STEP bounds an instruction at 64 clocks). HTTP API: `/api/state`, `/api/control`, `/api/tty`
 (keyboard), `/api/load` (program text, newlines become CRs). The server binds
 loopback by default (`SCELBI_HOST` overrides); `SCELBI_PORT` (default 8080).
 

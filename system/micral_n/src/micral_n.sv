@@ -38,7 +38,10 @@ module micral_n (
     output logic [4:0] last_output_port,
     output logic [7:0] last_output_data,
     output logic [31:0] cycle_count,
-    output logic [31:0] instruction_count
+    output logic [31:0] instruction_count,
+    // 1 while the CPU waits for READY or is stopped (the panel can safely
+    // write memory or reset without a half-finished machine cycle).
+    output logic cpu_parked
 );
     logic [7:0] memory [0:16383];
     logic [7:0] output_latch [0:23];
@@ -49,9 +52,17 @@ module micral_n (
     logic io_read, io_write;
     logic [7:0] io_data_i, io_data_o;
     logic [31:0] instruction_counter;
-    // The CPU stalls while the host drives a memory write, so a POKE can
-    // never swallow an in-flight CPU store (review M2).
-    logic cpu_ready;
+    // READY into the native 8008: sampled at the end of T2, so the panel's
+    // enable holds the CPU in WAIT between machine cycles. `commit` pulses at
+    // the end of T3 of every machine cycle; all board side effects use it.
+    logic cpu_ready, commit;
+    // A POKE never swallows an in-flight CPU store (review M2): the host write
+    // is held one clock and lands on the first clock without a CPU store.
+    logic host_wr_pend;
+    logic [13:0] host_wr_addr;
+    logic [7:0] host_wr_data;
+    logic cpu_store, tx_strobe_r;
+    logic [7:0] tx_data_r;
     // ASR-33 receiver: small FIFO between the host and the AY-5-1012-style
     // data port; transmitter reports ready whenever the CPU looks.
     logic [7:0] rx_fifo [0:15];
@@ -71,18 +82,19 @@ module micral_n (
         if ($value$plusargs("image=%s", image)) $readmemh(image, memory);
     end
 
-    assign cpu_ready = cpu_enable && !host_mem_write;
+    assign cpu_ready = cpu_enable;
     assign host_mem_read = memory[host_mem_addr];
     assign host_io_read = host_io_addr >= 5'd8 ? output_latch[host_io_addr - 5'd8] : 8'd0;
     assign mem_data_i = substitute ? switch_data : memory[mem_addr];
     assign rx_empty = rx_wr == rx_rd;
     assign tty_rx_full = rx_wr[4] != rx_rd[4] && rx_wr[3:0] == rx_rd[3:0];
-    assign tty_tx_strobe = cpu_ready && io_write && io_port == 5'd8;
-    assign tty_tx_data = io_data_o;
+    // Registered so a host sampling after the clock sees the pulse.
+    assign tty_tx_strobe = tx_strobe_r;
+    assign tty_tx_data = tx_data_r;
     // Reading teletype data (group 0, index 0) pops the receiver.
-    assign rx_pop = cpu_ready && io_read && io_port == 5'd0 && accumulator[2:0] == 3'd0;
-    assign pile_push = cpu_ready && io_write && io_port == 5'd30;
-    assign pile_pop = cpu_ready && io_read && io_port == 5'd6;
+    assign rx_pop = io_read && io_port == 5'd0 && accumulator[2:0] == 3'd0;
+    assign pile_push = io_write && io_port == 5'd30;
+    assign pile_pop = io_read && io_port == 5'd6;
     // R2E II.2.5.2: the accumulator precharges the input byte index.
     assign io_data_i = io_port == 5'd0 ? (accumulator[2:0] == 3'd0 ? (rx_empty ? 8'd0 : rx_fifo[rx_rd[3:0]])
                                   : accumulator[2:0] == 3'd1 ? {1'b1, 3'b000, 3'b000, !rx_empty}
@@ -98,18 +110,17 @@ module micral_n (
     assign bus_io_write = io_write;
     assign instruction_count = instruction_counter + {31'd0, retired};
 
-    // Functional core (intel_8008), not intel_8008_native: sideband outputs unused.
-    /* verilator lint_off PINCONNECTEMPTY */
-    intel_8008 cpu (
-        .clk, .rst_n, .ready(cpu_ready),
+    // Native 8008 behind the board's address latches (intel_8008_bus). The
+    // strobes below are single-clock pulses at the end of T3.
+    assign cpu_store = mem_write && (!rom_protect ||
+                       (mem_addr >= 14'h0100 && mem_addr < 14'h3800));
+    intel_8008_bus cpu (
+        .clk, .rst_n, .ready(cpu_ready), .interrupt_i(1'b0),
         .mem_addr, .mem_read, .mem_write, .mem_data_i, .mem_data_o,
         .io_port, .io_read, .io_write, .io_data_i, .io_data_o,
-        .interrupt_i(1'b0), .interrupt_opcode(8'd0),
-        .halted, .retire(retired), .pc_debug(pc), .a_debug(accumulator),
-        .flags_debug(flags),
-        .cyc_type(), .exec_n(), .next_pci(), .next_halt()
+        .commit, .parked(cpu_parked), .halted, .retire(retired), .pc_debug(pc),
+        .a_debug(accumulator), .flags_debug(flags)
     );
-    /* verilator lint_on PINCONNECTEMPTY */
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin
@@ -120,12 +131,23 @@ module micral_n (
             rx_wr <= 5'd0;
             rx_rd <= 5'd0;
             pile_sp <= 7'd0;
+            host_wr_pend <= 1'b0;
+            tx_strobe_r <= 1'b0;
+            tx_data_r <= 8'd0;
             for (integer j=0; j<24; j=j+1) output_latch[j] <= 8'd0;
         end else begin
-            if (host_mem_write) memory[host_mem_addr] <= host_mem_data;
-            else if (cpu_ready && mem_write && (!rom_protect ||
-                     (mem_addr >= 14'h0100 && mem_addr < 14'h3800)))
-                memory[mem_addr] <= mem_data_o;
+            if (host_mem_write) begin
+                host_wr_pend <= 1'b1;
+                host_wr_addr <= host_mem_addr;
+                host_wr_data <= host_mem_data;
+            end
+            if (host_wr_pend && !cpu_store) begin
+                memory[host_wr_addr] <= host_wr_data;
+                if (!host_mem_write) host_wr_pend <= 1'b0;
+            end
+            if (cpu_store) memory[mem_addr] <= mem_data_o;
+            tx_strobe_r <= io_write && io_port == 5'd8;
+            if (io_write && io_port == 5'd8) tx_data_r <= io_data_o;
             if (tty_rx_push && !tty_rx_full) begin
                 rx_fifo[rx_wr[3:0]] <= tty_rx_data;
                 rx_wr <= rx_wr + 5'd1;
@@ -137,7 +159,7 @@ module micral_n (
             end else if (pile_pop && pile_sp != 7'd0) begin
                 pile_sp <= pile_sp - 7'd1;
             end
-            if (cpu_ready) begin
+            if (commit) begin
                 cycle_count <= cycle_count + 32'd1;
                 if (io_write) begin
                     output_latch[io_port - 5'd8] <= io_data_o;

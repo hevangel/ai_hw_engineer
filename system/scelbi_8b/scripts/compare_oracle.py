@@ -51,6 +51,7 @@ module tb_oracle;
     logic [4:0] last_output_port;
     logic [7:0] last_output_data;
     logic [31:0] cycle_count, instruction_count;
+    logic cpu_parked;
     logic ptr_push = 0;
     logic [7:0] ptr_data = 0;
     logic ptr_empty;
@@ -88,9 +89,11 @@ module tb_oracle;
         if (fpc == 0 || ftty == 0) $fatal(1, "cannot write RTL traces");
         repeat (2) @(negedge clk);
         rst_n = 1;
-        repeat (300000) @(negedge clk);
+        // The native CPU needs several clocks per machine cycle, so the idle
+        // window is counted in retired instructions, not clocks.
+        while (instruction_count < __IDLE) @(negedge clk);
         for (k = 0; k < slen; k = k + 1) send_byte(session[k]);
-        repeat (4000000) @(negedge clk);
+        while (instruction_count < __LIMIT) @(negedge clk);
         $fclose(fpc);
         $fclose(ftty);
         $display("RTL retired %0d instructions, %0d console bytes",
@@ -101,12 +104,12 @@ module tb_oracle;
     always @(posedge clk) begin
         if (rst_n && retired && instruction_count < __LIMIT)
             $fdisplay(fpc, "%0d %0d %0d %0d %0d %0d %0d %0d %0d %0d",
-                      dut.pc, dut.cpu.r[0], dut.cpu.r[1],
-                      dut.cpu.r[2], dut.cpu.r[3], dut.cpu.r[4], dut.cpu.r[5],
-                      dut.cpu.r[6],
-                      {4'b0, dut.cpu.carry, dut.cpu.zero,
-                       dut.cpu.sign, dut.cpu.parity},
-                      dut.cpu.sp);
+                      dut.pc, dut.cpu.cpu.core.r[0], dut.cpu.cpu.core.r[1],
+                      dut.cpu.cpu.core.r[2], dut.cpu.cpu.core.r[3], dut.cpu.cpu.core.r[4], dut.cpu.cpu.core.r[5],
+                      dut.cpu.cpu.core.r[6],
+                      {4'b0, dut.cpu.cpu.core.carry, dut.cpu.cpu.core.zero,
+                       dut.cpu.cpu.core.sign, dut.cpu.cpu.core.parity},
+                      dut.cpu.cpu.core.sp);
         if (rst_n && cpu_enable && tty_tx_strobe)
             $fwrite(ftty, "%c", tty_tx_data);
     end
@@ -160,11 +163,13 @@ def main():
     print(f"oracle: {len(rows)} instructions, {len(ora_txt)} console bytes")
 
     tb = out / "tb_oracle.sv"
-    tb.write_text(TB.replace("__LIMIT", str(LIMIT)))
+    tb.write_text(TB.replace("__LIMIT", str(LIMIT)).replace("__IDLE", str(IDLE)))
     subprocess.run(
         ["verilator", "--binary", "--timing", "-Wno-fatal",
          "--top-module", "tb_oracle", "--Mdir", str(out / "obj"),
          str(ROOT / "design/intel_mcs8/intel_8008/src/intel_8008.sv"),
+         str(ROOT / "design/intel_mcs8/intel_8008/src/intel_8008_native.sv"),
+         str(ROOT / "design/intel_mcs8/intel_8008/board/intel_8008_bus.sv"),
          str(SYSTEM / "src/scelbi_8b.sv"), str(tb)],
         check=True, cwd=ROOT, stdout=subprocess.DEVNULL)
     subprocess.run([str(out / "obj/Vtb_oracle"),

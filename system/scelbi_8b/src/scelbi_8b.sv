@@ -45,6 +45,9 @@ module scelbi_8b (
     output logic [7:0] last_output_data,
     output logic [31:0] cycle_count,
     output logic [31:0] instruction_count,
+    // 1 while the CPU waits for READY or is stopped (the panel can safely
+    // write memory or reset without a half-finished machine cycle).
+    output logic cpu_parked,
     // Paper-tape reader. The host streams the tape image one byte per push;
     // the card presents it at INP 3 and reports availability in flag bit 1.
     input logic ptr_push,
@@ -62,7 +65,14 @@ module scelbi_8b (
     logic io_read, io_write;
     logic [7:0] io_data_i, io_data_o;
     logic [31:0] instruction_counter;
-    logic cpu_ready;
+    // READY into the native 8008, sampled at the end of T2. `commit` pulses at
+    // the end of T3 of every machine cycle; all board side effects use it.
+    logic cpu_ready, commit;
+    // A POKE never swallows an in-flight CPU store: the host write is held one
+    // clock and lands on the first clock without a CPU store.
+    logic host_wr_pend;
+    logic [13:0] host_wr_addr;
+    logic [7:0] host_wr_data;
     string image;
     integer i;
 
@@ -97,13 +107,13 @@ module scelbi_8b (
     logic tx_pending;
     logic tx_out;         // a console data OUT strobe (either port variant)
 
-    assign cpu_ready = cpu_enable && !host_mem_write;
+    assign cpu_ready = cpu_enable;
     assign host_mem_read = memory[host_mem_addr];
     assign mem_data_i = memory[mem_addr];
     assign rx_empty = rx_wr == rx_rd;
     assign tty_rx_full = rx_wr[6] != rx_rd[6] && rx_wr[5:0] == rx_rd[5:0];
-    assign rx_inp = cpu_ready && io_read && (io_port == 5'd2 || io_port == 5'd5);
-    assign ptr_inp = cpu_ready && io_read && (io_port == 5'd3);
+    assign rx_inp = io_read && (io_port == 5'd2 || io_port == 5'd5);
+    assign ptr_inp = io_read && (io_port == 5'd3);
     // `ptr_empty` mirrors "no tape left": the FIFO is drained and nothing is
     // in flight.
     assign ptr_empty = !ptr_avail;
@@ -111,8 +121,8 @@ module scelbi_8b (
     // INP 3 is combinational on the FIFO head so the byte is available in the
     // same cycle as the read strobe.
     assign ptr_byte = ptr_fifo[ptr_rd[7:0]];
-    assign tx_out = cpu_ready && io_write && (io_port == 5'd10 || io_port == 5'd14);
-    assign tty_tx_strobe = cpu_ready && tx_pending;
+    assign tx_out = io_write && (io_port == 5'd10 || io_port == 5'd14);
+    assign tty_tx_strobe = tx_pending;
     assign tty_tx_data = tx_byte;
     // Serial line value this INP hands the CPU: idle or stop reads as mark
     // (0x80), the start bit reads 0, and data bits follow LSB first.
@@ -136,18 +146,15 @@ module scelbi_8b (
     assign bus_io_write = io_write;
     assign instruction_count = instruction_counter + {31'd0, retired};
 
-    // Functional core (intel_8008), not intel_8008_native: sideband outputs unused.
-    /* verilator lint_off PINCONNECTEMPTY */
-    intel_8008 cpu (
-        .clk, .rst_n, .ready(cpu_ready),
+    // Native 8008 behind the board's address latches (intel_8008_bus). The
+    // strobes are single-clock pulses at the end of T3.
+    intel_8008_bus cpu (
+        .clk, .rst_n, .ready(cpu_ready), .interrupt_i(1'b0),
         .mem_addr, .mem_read, .mem_write, .mem_data_i, .mem_data_o,
         .io_port, .io_read, .io_write, .io_data_i, .io_data_o,
-        .interrupt_i(1'b0), .interrupt_opcode(8'd0),
-        .halted, .retire(retired), .pc_debug(pc), .a_debug(accumulator),
-        .flags_debug(flags),
-        .cyc_type(), .exec_n(), .next_pci(), .next_halt()
+        .commit, .parked(cpu_parked), .halted, .retire(retired), .pc_debug(pc),
+        .a_debug(accumulator), .flags_debug(flags)
     );
-    /* verilator lint_on PINCONNECTEMPTY */
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin
@@ -168,9 +175,18 @@ module scelbi_8b (
             ptr_full_r <= 1'b0;
             ptr_avail <= 1'b0;
             ptr_read_count <= 32'd0;
+            host_wr_pend <= 1'b0;
         end else begin
-            if (host_mem_write) memory[host_mem_addr] <= host_mem_data;
-            else if (cpu_ready && mem_write) memory[mem_addr] <= mem_data_o;
+            if (host_mem_write) begin
+                host_wr_pend <= 1'b1;
+                host_wr_addr <= host_mem_addr;
+                host_wr_data <= host_mem_data;
+            end
+            if (host_wr_pend && !mem_write) begin
+                memory[host_wr_addr] <= host_wr_data;
+                if (!host_mem_write) host_wr_pend <= 1'b0;
+            end
+            if (mem_write) memory[mem_addr] <= mem_data_o;
             if (tty_rx_push && !tty_rx_full) begin
                 rx_fifo[rx_wr[5:0]] <= tty_rx_data;
                 rx_wr <= rx_wr + 7'd1;
@@ -223,7 +239,7 @@ module scelbi_8b (
             end else begin
                 tx_pending <= 1'b0;
             end
-            if (cpu_ready) begin
+            if (commit) begin
                 cycle_count <= cycle_count + 32'd1;
                 if (io_write) begin
                     last_output_port <= io_port;

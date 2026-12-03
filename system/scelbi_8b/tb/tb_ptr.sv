@@ -17,6 +17,8 @@
 // count; the test drives only as many bytes as the tape holds and then checks
 // memory.
 module tb_ptr;
+    // Clocks per old functional-core machine cycle (native 8008: T1-T3 plus T4/T5).
+    localparam integer CLK_X = 10;
     localparam [7:0] OP_LHI  = 8'h2E;   // Lh i   (00 101 110)
     localparam [7:0] OP_LLI  = 8'h36;   // Ll i   (00 110 110)
     localparam [7:0] OP_INP3 = 8'h47;   // INP 3  (0100 011 1)
@@ -48,6 +50,7 @@ module tb_ptr;
     logic [4:0] last_output_port;
     logic [7:0] last_output_data;
     logic [31:0] cycle_count, instruction_count;
+    logic cpu_parked;
 
     logic ptr_push = 0;
     logic [7:0] ptr_data = 0;
@@ -116,7 +119,7 @@ module tb_ptr;
         begin : wait_loop
             integer guard;
             guard = 0;
-            while (ptr_read_count != tape_len && guard < 400000) begin
+            while (ptr_read_count != tape_len && guard < 400000 * CLK_X) begin
                 @(negedge clk);
                 guard = guard + 1;
             end

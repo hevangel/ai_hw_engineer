@@ -64,7 +64,9 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if self.path == "/api/state":
             try:
-                self.send_json(command("RUN 50000" if last_state and last_state["running"] else "STATE"))
+                # One poll runs ~8 clocks per old machine cycle: the native 8008 takes
+                # T1-T3 plus T4/T5 per cycle.
+                self.send_json(command("RUN 200000" if last_state and last_state["running"] else "STATE"))
             except Exception as exc:
                 self.send_json({"error": str(exc)}, 500)
         elif self.path == "/api/health":
