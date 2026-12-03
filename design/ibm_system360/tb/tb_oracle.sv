@@ -54,11 +54,40 @@ module tb_oracle;
   logic [23:0]  retire_ia;
   logic [3:0]   retire_len;
   logic [511:0] gpr_dbg;
+  logic [255:0] fpr_dbg;
+
+  logic        ipl_active;
+  logic [10:0] io_dev_addr;
+  logic        io_cmd_valid;
+  logic [7:0]  io_cmd_code;
+  logic        io_wr_valid;
+  logic [7:0]  io_wr_data;
+  logic        io_rd_req;
+  logic        io_halt_req;
 
   ibm_s360_cpu #(.RESET_IA(24'h00_0100)) dut (
       .clk             (clk),
       .rst_n           (rst_n),
       .ext_timer_req   (1'b0),
+      .ipl_req         (1'b0),
+      .ipl_dev_addr    (11'd0),
+      .ipl_active      (ipl_active),
+      .io_chan_present (7'd0),
+      .io_dev_present  (1'b0),
+      .io_dev_ready    (1'b0),
+      .io_dev_addr     (io_dev_addr),
+      .io_cmd_valid    (io_cmd_valid),
+      .io_cmd_code     (io_cmd_code),
+      .io_wr_valid     (io_wr_valid),
+      .io_wr_data      (io_wr_data),
+      .io_wr_ready     (1'b0),
+      .io_rd_req       (io_rd_req),
+      .io_rd_valid     (1'b0),
+      .io_rd_data      (8'd0),
+      .io_rd_eof       (1'b0),
+      .io_dev_done     (1'b0),
+      .io_dev_status   (8'd0),
+      .io_halt_req     (io_halt_req),
       .key_we          (1'b0),
       .key_block       (6'd0),
       .key_data        (4'd0),
@@ -76,7 +105,8 @@ module tb_oracle;
       .retire          (retire),
       .retire_ia       (retire_ia),
       .retire_len      (retire_len),
-      .gpr_dbg         (gpr_dbg)
+      .gpr_dbg         (gpr_dbg),
+      .fpr_dbg         (fpr_dbg)
   );
 
   initial begin
@@ -130,6 +160,9 @@ module tb_oracle;
     $fdisplay(fd, "psw %016h", psw);
     for (int i = 0; i < 16; i++) begin
       $fdisplay(fd, "gpr %0d %08h", i, gpr_dbg[32*i +: 32]);
+    end
+    for (int i = 0; i < 4; i++) begin
+      $fdisplay(fd, "fpr %0d %016h", 2 * i, fpr_dbg[64*i +: 64]);
     end
     $fdisplay(fd, "mem %06h %08h", 32'h000028, mem[32'h28 >> 2]);
     $fdisplay(fd, "mem %06h %08h", 32'h00002C, mem[32'h2C >> 2]);

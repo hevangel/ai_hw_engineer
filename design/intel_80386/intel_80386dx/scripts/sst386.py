@@ -13,8 +13,10 @@ from __future__ import annotations
 import csv
 import gzip
 import hashlib
+import http.client
 import os
 import pathlib
+import time
 import urllib.request
 
 REVISION = "459d49fbe6280e9ed46fee887b58dacd9cb880ab"
@@ -128,6 +130,23 @@ def parse(data: bytes):
         yield test
 
 
+def fetch(url: str, timeout: int) -> bytes:
+    """Download with retries: the host rate-limits (HTTP 429) and drops
+    long transfers, and one lost file would otherwise stop the gate."""
+    delay = 10.0
+    for attempt in range(8):
+        try:
+            with urllib.request.urlopen(url, timeout=timeout) as response:
+                return response.read()
+        except (OSError, http.client.HTTPException) as exc:
+            if attempt == 7:
+                raise
+            print(f"sst386: {url}: {exc}; retry in {delay:.0f}s", flush=True)
+            time.sleep(delay)
+            delay = min(delay * 2, 300.0)
+    raise RuntimeError("unreachable")
+
+
 def capture_dir() -> pathlib.Path:
     """Directory holding the capture files: a local mirror or the cache."""
     mirror = os.environ.get("SST386_DIR")
@@ -145,8 +164,7 @@ def load_file(stem: str) -> tuple[bytes, dict]:
         if os.environ.get("SST386_DIR"):
             raise FileNotFoundError(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with urllib.request.urlopen(url, timeout=120) as response:
-            raw = response.read()
+        raw = fetch(url, 120)
         tmp = path.with_suffix(".part")
         tmp.write_bytes(raw)
         tmp.replace(path)
@@ -164,8 +182,7 @@ def load_metadata() -> dict:
         if os.environ.get("SST386_DIR"):
             raise FileNotFoundError(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with urllib.request.urlopen(BASE_URL + "80386.csv", timeout=60) as response:
-            path.write_bytes(response.read())
+        path.write_bytes(fetch(BASE_URL + "80386.csv", 60))
     rows = {}
     with path.open(newline="") as handle:
         for row in csv.DictReader(handle):
@@ -179,8 +196,7 @@ def load_revocations() -> set:
     if not path.exists():
         if os.environ.get("SST386_DIR"):
             raise FileNotFoundError(path)
-        with urllib.request.urlopen(BASE_URL + "revocation_list.txt", timeout=60) as response:
-            path.write_bytes(response.read())
+        path.write_bytes(fetch(BASE_URL + "revocation_list.txt", 60))
     return {line.strip().lower() for line in path.read_text().splitlines()
             if line.strip() and not line.startswith("#")}
 

@@ -107,7 +107,7 @@ module amd_am29510 (
         if (!acc_q) begin
             acc_nxt = prod_r;                 // Load
         end else if (sub_q) begin
-            acc_nxt = acc_q35 - prod_r;       // Subtract
+            acc_nxt = prod_r - acc_q35;       // Subtract: product - accumulator (03563B)
         end else begin
             acc_nxt = acc_q35 + prod_r;       // Add
         end

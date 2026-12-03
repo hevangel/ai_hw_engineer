@@ -27,10 +27,14 @@
 
 module intel_8086 (
     input logic clk, rst_n,
-    input logic bus_ready_i,
+    input logic bus_ready_i, bus_next_accept_i,
     input logic [15:0] bus_rdata_i,
     input logic intr_i, nmi_i, hold_i, test_n_i,
     output logic bus_req_o, bus_write_o, bus_fetch_o, bus_first_o, bus_io_o, bus_intack_o,
+    output logic bus_next_valid_o, bus_next_write_o, bus_next_io_o, bus_next_intack_o,
+    output logic [19:0] bus_next_addr_o,
+    output logic [1:0] bus_next_be_o, bus_next_segment_o,
+    output logic [15:0] bus_next_wdata_o,
     output logic [19:0] bus_addr_o,
     output logic [1:0] bus_be_o, bus_segment_o,
     output logic [15:0] bus_wdata_o,
@@ -151,6 +155,24 @@ module intel_8086 (
   assign ip_o=ip;
   assign flags_o=(flags & 16'h0fd5) | 16'hf002;
   assign bus_req_o=rst_n && !hlda_o && state==BUS;
+  // Lookahead channel: while a transfer is on the bus the EU publishes the
+  // next distinct transfer when it is already fully determined and does not
+  // depend on the response data: the second byte of an odd-address word and
+  // the second interrupt acknowledge. The BIU takes it with bus_next_accept_i
+  // on the T4 clock; otherwise the normal MEM_SECOND_REQUEST/IRQ_SECOND path
+  // runs. Accepted exactly once: the EU consumes it on the same edge.
+  logic chain_odd, chain_inta;
+  assign chain_odd=continuation==MEM_FIRST_DONE && memory_wide && memory_addr[0];
+  assign chain_inta=continuation==IRQ_SECOND;
+  assign bus_next_valid_o=bus_req_o && !transfer_fetch && (chain_odd || chain_inta);
+  assign bus_next_addr_o=chain_inta ? 20'b0 : memory_next_addr;
+  assign bus_next_be_o=chain_inta ? 2'd1 : (memory_next_addr[0] ? 2'b10:2'b01);
+  assign bus_next_wdata_o=chain_inta ? 16'b0 :
+      (memory_next_addr[0] ? {memory_data[15:8],8'b0}:{8'b0,memory_data[15:8]});
+  assign bus_next_write_o=!chain_inta && memory_write;
+  assign bus_next_io_o=!chain_inta && memory_io;
+  assign bus_next_intack_o=chain_inta;
+  assign bus_next_segment_o=chain_inta ? 2'd2 : memory_segment;
   assign bus_addr_o={transfer_addr[19:1],1'b0};
   assign bus_be_o=transfer_be;
   assign bus_write_o=transfer_write;
@@ -340,7 +362,18 @@ module intel_8086 (
         end
         BUS: if(bus_ready_i) begin
           read_word<=bus_rdata_i;
-          read_byte<=transfer_be==2 ? bus_rdata_i[15:8]:bus_rdata_i[7:0]; state<=continuation;
+          read_byte<=transfer_be==2 ? bus_rdata_i[15:8]:bus_rdata_i[7:0];
+          if(bus_next_accept_i && bus_next_valid_o) begin
+            // Direct hand-over: this edge completes the current transfer and
+            // issues the lookahead one; the *_DONE/*_REQUEST states are folded.
+            if(chain_odd) begin
+              memory_result<={8'b0,transfer_be==2 ? bus_rdata_i[15:8]:bus_rdata_i[7:0]};
+              continuation<=MEM_SECOND_DONE;
+            end else continuation<=IRQ_VECTOR;
+            transfer_addr<=bus_next_addr_o; transfer_be<=bus_next_be_o; transfer_data<=bus_next_wdata_o;
+            transfer_write<=bus_next_write_o; transfer_io<=bus_next_io_o;
+            transfer_intack<=bus_next_intack_o; transfer_segment<=bus_next_segment_o;
+          end else state<=continuation;
         end
         FETCH_DONE: begin opcode<=read_byte; ip<=ip+16'd1; state<=DECODE; end
         DECODE: begin
@@ -735,6 +768,21 @@ module intel_8086 (
       end
       if($past(fault_o)) assert(fault_o && !bus_req_o && !retire_o);
       if(fault_o) assert(!lock_o);
+      // Lookahead offers exist only for a data transfer in flight and stay
+      // fixed until the current transfer completes (accepted exactly once).
+      if(bus_next_valid_o) assert(bus_req_o && !bus_fetch_o);
+      if($past(bus_next_valid_o && !bus_ready_i)) begin
+        assert(bus_next_valid_o);
+        assert($stable({bus_next_addr_o,bus_next_be_o,bus_next_wdata_o,bus_next_write_o,bus_next_io_o,bus_next_intack_o,bus_next_segment_o}));
+      end
+      // After a hand-over the offered transfer is the one now on the bus.
+      if($past(bus_req_o && bus_ready_i && bus_next_accept_i && bus_next_valid_o)) begin
+        assert(bus_req_o && !bus_fetch_o);
+        assert(bus_addr_o=={$past(bus_next_addr_o[19:1]),1'b0});
+        assert(bus_be_o==$past(bus_next_be_o) && bus_wdata_o==$past(bus_next_wdata_o) &&
+               bus_write_o==$past(bus_next_write_o) && bus_io_o==$past(bus_next_io_o) &&
+               bus_intack_o==$past(bus_next_intack_o));
+      end
       if(hlda_o) assert(!bus_req_o);
       if(interrupt_entry) assert(prefetch_suspend_o);
       if($past(interrupt_entry && state!=INT_DONE)) assert(interrupt_entry && prefetch_suspend_o);
@@ -755,6 +803,7 @@ module intel_8086 (
     cover(past_valid && bus_req_o && bus_fetch_o && bus_addr_o==20'hffff0);
     cover(past_valid && retire_o);
     cover(past_valid && bus_req_o && bus_write_o);
+    cover(past_valid && $past(bus_req_o && bus_ready_i && bus_next_accept_i && bus_next_valid_o) && bus_req_o);
     cover(past_valid && halted_o);
     cover(past_valid && fault_o);
     cover(past_valid && bus_intack_o);

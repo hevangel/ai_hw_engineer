@@ -9,6 +9,17 @@
 - Run original hash-verified TST8080.COM and 8080PRE.COM; compare retirement
   traces and complete BDOS output. BDOS service is provided outside program
   bytes by the harness. Include this regression in `run_all.sh`.
+- Run original hash-verified CPUTEST.COM (SuperSoft Diagnostics II, about
+  3.4e7 instructions) in `run_software.sh` using the console-only mode of
+  `scripts/run_console.sh`: oracle and RTL run to the CP/M warm-boot exit
+  without a per-instruction trace; console bytes, retirement counts and
+  rolling FNV-1a architectural-state checkpoints (every 2^20 retirements) must
+  be identical, the console must contain `CPU IS 8080/8085` and `CPU TESTS OK`,
+  and a bounded run catches hangs. `scripts/run_negative_software.sh` proves
+  the gate rejects an RTL copy with inverted parity.
+- Run 8080EXM.COM (2.9e9 instructions) with `sh scripts/run_exerciser.sh`, an
+  optional long target (also run by `run_all.sh` when `I8080_LONG=1`): 25
+  `PASS!` lines, no `ERROR`, identical console and checkpoints.
 - UVM checks READY stability, HOLD arbitration, EI delay, RST injection,
   HALT exit, reset retention, PSW/register preservation, I/O and validity
   faults. CALL stream tests exercise the provisional contract, not its

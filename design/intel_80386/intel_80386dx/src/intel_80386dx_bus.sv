@@ -147,12 +147,15 @@ module intel_80386dx_bus (
               a_o <= 30'd1; be_n <= 4'b1110; mio_o <= 1'b0; dc_o <= 1'b0; wr_o <= 1'b0;
               lock_n <= 1'b0; cur_mask <= 4'b0001;
             end else if (special_i) begin
-              a_o <= 30'd0; be_n <= 4'b1011; mio_o <= 1'b1; dc_o <= 1'b0; wr_o <= 1'b1;
-              cur_mask <= 4'b0100;
+              // Halt (byte address 2, BE2#) or shutdown (byte address 0,
+              // BE0#) special cycle.
+              a_o <= 30'd0; mio_o <= 1'b1; dc_o <= 1'b0; wr_o <= 1'b1;
+              be_n <= addr_i[1] ? 4'b1011 : 4'b1110;
+              cur_mask <= addr_i[1] ? 4'b0100 : 4'b0001;
             end else begin
               a_o <= addr_i[31:2]; be_n <= ~mask0; cur_mask <= mask0;
               mio_o <= !io_i; dc_o <= !fetch_i; wr_o <= we_i;
-              d_o <= wlanes[31:0];
+              d_o <= wdup(wlanes[31:0], mask0);
             end
           end
         end
@@ -169,20 +172,21 @@ module intel_80386dx_bus (
               // 16-bit cycle: run the upper half separately.
               cur_mask <= {cur_mask[3:2], 2'b00};
               be_n <= ~{cur_mask[3:2], 2'b00};
+              d_o <= wdup(d_o, {cur_mask[3:2], 2'b00});
               ads_n <= 1'b0;
               st <= B_T1;
             end else if (piped) begin
               // The successor's address is already out: continue in its T2.
               piped <= 1'b0;
               if (is_inta) inta2 <= 1'b1;
-              else begin second <= 1'b1; cur_mask <= ~be_n; d_o <= wbuf; end
+              else begin second <= 1'b1; cur_mask <= ~be_n; d_o <= wdup(wbuf, ~be_n); end
             end else if (has_next) begin
               if (is_inta) begin inta2 <= 1'b1; a_o <= 30'd0; end
               else begin
                 second <= 1'b1;
                 a_o <= dw0 + 30'd1;
                 cur_mask <= ~be_n_next(); be_n <= be_n_next();
-                d_o <= wbuf;
+                d_o <= wdup(wbuf, ~be_n_next());
               end
               ads_n <= 1'b0;
               st <= B_T1;
@@ -222,6 +226,15 @@ module intel_80386dx_bus (
       endcase
     end
   end
+
+  // Write data duplication (datasheet 231630, 5.4 "Data bus transfers and
+  // operand alignment"): a cycle with only BE2#/BE3# active also drives
+  // D31-D16 on D15-D0, whether or not BS16# follows. This lets a 16-bit
+  // device on D15-D0 take the upper half.
+  function automatic logic [31:0] wdup(input logic [31:0] d, input logic [3:0] m);
+    wdup = (m[1:0] == 2'b00) ? {d[31:16], d[31:16]} : d;
+    if (m[3:2] == 2'b00) wdup = d;   // no upper lanes: nothing to duplicate
+  endfunction
 
   // Byte enables of the second doubleword: the bytes beyond the first.
   function automatic logic [3:0] be_n_next();

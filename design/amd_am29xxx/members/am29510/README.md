@@ -19,10 +19,13 @@ the low-power version. In the Am29500 reference architectures the part
 performs the multiply-accumulate work alongside the Am29516 multiplier
 and Am29501A pipeline processor.
 
-The reconstruction uses the Am29510 one-page PRELIMINARY chapter as the
-bipolar provenance plus the LMA1010/2010 datasheet (Logic Devices) —
-listed by its manufacturer as replacing the AMD Am29510 — as the
-functional contract of record for the detailed tables.
+The functional contract comes directly from AMD's **Am29510/L510**
+datasheet (**Publication # 03563B**, *1985 Bipolar Microprocessor Logic
+and Interface Data Book*, pp. 7-26..7-32), cross-checked against TRW
+**TMC2010/TDC1010** and IDT **IDT7210L**, plus the 1986 *Am29500 Family
+Handbook* summary (`03563C`). All four primary documents agree on
+every point, including `SUB/ADD=1` computing `product − accumulator`
+("accumulator contents are subtracted from the multiplier product").
 
 - [Specification and assumptions](spec/spec.md)
 - [Manufacturer provenance](references/README.md)
@@ -35,11 +38,12 @@ sh design/amd_am29xxx/members/am29510/scripts/run_all.sh
 ```
 
 The suite runs the transcription guard (multiply modes, rounding, all
-four accumulator functions, the preload gating, and the control-
-register OR-gate subtlety), lint, formal bmc/k-induction/cover
-(structural-shadow commit contract), 4,132 lockstep clock-state
-vectors independently verified against exact integer arithmetic, then
-synthesis (3,411 cells / 36 flops with `-noabc`).
+four accumulator functions including asymmetric `product − accumulator`
+subtraction, the preload gating, and the control-register OR-gate
+subtlety), lint, formal bmc/k-induction/cover (structural-shadow commit
+contract), 4,132 lockstep clock-state vectors independently verified
+against exact integer arithmetic, then synthesis (`3,020 cells` / `71
+flops`: `35 $_DFFE_PP_` + `36 $_DFF_P_` with `-noabc`).
 
 ## Roadmap ownership
 

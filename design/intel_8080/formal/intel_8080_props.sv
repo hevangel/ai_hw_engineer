@@ -9,6 +9,21 @@
       assert (state <= FAULT);
       // Reachability invariant: every fault transition updates both together.
       assert (fault_o == (state == FAULT));
+      // Aliases are canonicalized at one boundary: an alias byte never faults and the
+      // decoded opcode is never an alias encoding.
+      assert (!fault_o);
+      if (state == DECODE) assert (op == canonical_opcode(raw_op));
+      if (state == DECODE) assert (!(op == 8'h08 || op == 8'h10 || op == 8'h18 || op == 8'h20 ||
+          op == 8'h28 || op == 8'h30 || op == 8'h38 || op == 8'hcb || op == 8'hd9 ||
+          op == 8'hdd || op == 8'hed || op == 8'hfd));
+      // XTHL write order (manual table): H to SP+1 (M4) before L to SP (M5).
+      if (rst_n && state == X_WHI && !hlda_o) assert (bus_req_o && bus_write_o &&
+          bus_addr_o == sp + 16'd1 && bus_wdata_o == push_value[15:8]);
+      if (rst_n && state == X_WLO && !hlda_o) assert (bus_req_o && bus_write_o &&
+          bus_addr_o == sp && bus_wdata_o == push_value[7:0]);
+      // HALT acknowledge status is held while halted.
+      if (halted_o) assert (state == BOUNDARY);
+      if (rst_n && halted_o) assert (!bus_req_o && bus_status_o == 8'h8a);
       if (hlda_o || fault_o || !rst_n) assert (!bus_req_o);
       if (retire_o) assert (state == BOUNDARY && !fault_o);
       if (bus_req_o && bus_io_o) begin
@@ -17,7 +32,7 @@
       end
       if (bus_req_o && bus_intack_o) begin
         assert (!bus_write_o && !bus_io_o);
-        assert (bus_status_o == 8'h23 || bus_status_o == 8'h2b || bus_status_o == 8'h02);
+        assert (bus_status_o == 8'h23 || bus_status_o == 8'h2b || bus_status_o == 8'h82);
       end
       if (rst_n && $past(rst_n)) begin
         if ($past(bus_req_o && !bus_ready_i)) begin
@@ -44,7 +59,10 @@
       cover (rst_n && hlda_o);
       cover (rst_n && halted_o);
       cover (rst_n && bus_req_o && bus_intack_o);
-      cover (rst_n && fault_o);
+      cover (rst_n && state == X_WHI && injected);
+      cover (rst_n && state == X_WLO && !hlda_o);
+      cover (rst_n && state == DECODE && raw_op != op);
+      cover (rst_n && halted_o && bus_status_o == 8'h8a);
     end
   end
 `endif

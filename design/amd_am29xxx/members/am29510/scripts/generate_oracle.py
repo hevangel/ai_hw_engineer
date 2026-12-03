@@ -48,7 +48,7 @@ def acc_op(acc, prod_r, prel, acc_q, sub_q):
     if not acc_q:
         return prod_r                      # Load
     if sub_q:
-        return (acc - prod_r) & M35        # Subtract
+        return (prod_r - acc) & M35        # Subtract: product - accumulator (03563B)
     return (acc + prod_r) & M35            # Add
 
 
@@ -208,14 +208,25 @@ def check_table():
     m.step(dict(row("cap-add", clkp=1)))
     if (m.msp, m.lsp) != (0, 60):
         errs.append(f"add: {(m.xtp, m.msp, m.lsp)}")
-    # SUBTRACT
+    # SUBTRACT (03563B: prod - acc, NOT acc - prod)
+    # Current acc=60, prod=30 -> 30 - 60 = -30 (0x7FFFFFE2)
     m.step(dict(row("idle-g")))
     m.step(dict(row("ctrl-sub", x=0x000A, y=0x0003, tc=1, acc=1,
                     sub=1, clkx=1)))
     m.step(dict(row("idle-h")))
     m.step(dict(row("cap-sub", clkp=1)))
-    if (m.msp, m.lsp) != (0, 30):
-        errs.append(f"sub: {(m.xtp, m.msp, m.lsp)}")
+    if (m.xtp, m.msp, m.lsp) != (0x7, 0xFFFF, (-30) & 0xFFFF):
+        errs.append(f"sub1 (30-60): {(m.xtp, m.msp, m.lsp)}")
+    # Next acc=-30, load x=5, y=2 -> prod=10 -> 10 - (-30) = +40
+    m.step(dict(row("idle-h2")))
+    m.step(dict(row("ctrl-sub2-x", x=0x0005, y=0x0002, tc=1, acc=1,
+                    sub=1, clkx=1)))
+    m.step(dict(row("ctrl-sub2-y", x=0x0005, y=0x0002, tc=1, acc=1,
+                    sub=1, clky=1)))
+    m.step(dict(row("idle-h3")))
+    m.step(dict(row("cap-sub2", clkp=1)))
+    if (m.xtp, m.msp, m.lsp) != (0, 0, 40):
+        errs.append(f"sub2 (10-(-30)): {(m.xtp, m.msp, m.lsp)}")
     # Preload (Table 1): PREL=1 with the pin HIGH captures the pad.
     m.step(dict(row("idle-i")))
     m.step(dict(row("preload", prel=1, le_x=1, le_m=1, le_l=1,
@@ -357,7 +368,7 @@ def verify_random(rows):
                 if not pre_sacc:
                     nxt = p35_0
                 elif pre_ssub:
-                    nxt = (acc35 - p35_0) & M35
+                    nxt = (p35_0 - acc35) & M35
                 else:
                     nxt = (acc35 + p35_0) & M35
                 sxtp = (nxt >> 32) & 0x7

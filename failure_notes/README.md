@@ -26,6 +26,31 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-11-30 - 386SX: coprocessor cycles did not drive A23](2026-11-30-i386sx-coprocessor-a23.md)
+  Earlier SX FPU runs forwarded core transactions to the 80387, so the pin
+  address was never checked; found when the 80387SX was put on the pins.
+
+- [2026-12-02 - 386DX: write data duplication missing](2026-12-02-i386dx-write-data-duplication.md)
+  The bench memory took each byte from its own lane, as a 32-bit device; found
+  while modelling a 16-bit device on D15-D0 for the bus-unit formal harness.
+
+- [2026-12-02 - 386: fault after the task-switch commit point reported the old EIP](2026-12-02-i386-task-switch-fault-eip.md)
+  No test faulted after the commit point; found by PMCOV, written for the
+  regions the first code-coverage run left unreached.
+
+- [2026-11-30 - x87 benches: FRSTOR register check compared pointers](2026-11-30-x87-bench-wide-compare.md)
+  `==` on a Verilator `VlWide` port compared array addresses, so the 8087,
+  80287 and 80387 FSAVE/FRSTOR register checks could never pass; now byte-wise.
+
+- [2026-11-30 - 80387: status word B bit did not mirror ES](2026-11-30-x87-status-b-bit.md)
+  Found by the 386 #MF lockstep test; no earlier stimulus stored a status
+  word with ES = 1.
+
+- [2026-11-29 - Am29510 SUB/ADD subtracted product from accumulator](2026-11-29-am29510-subtract-direction.md)
+  Cross-check against AMD Publication # 03563B (plus TDC1010/TMC2010 and
+  IDT7210L) caught that `SUB/ADD=1` computes `product − accumulator`,
+  not `accumulator − product`; the earlier `am29510` suite copied `am29509`
+  across spec, RTL, formal properties, and symmetric `--check-table` checks.
 - [2026-11-22 - 80286 protected-mode fault rules and CPL found by review](2026-11-22-intel80286-review-284-fault-rules.md)
   Issue #284: #DF through an interrupt gate shut down, CPL came from the CS
   selector so most real-mode loaders could not enter protected mode, and five

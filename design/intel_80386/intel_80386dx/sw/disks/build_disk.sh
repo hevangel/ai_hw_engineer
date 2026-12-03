@@ -12,7 +12,8 @@ sc=$1; out=$2
 FD_DIR=${FD_DIR:-/opt/sw/freedos}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-for z in kernel freecom himemx jemm cwsdpmi nasm debug mem lua; do
+for z in kernel freecom himemx jemm cwsdpmi nasm debug mem lua gzip bz2 zip unzip; do
+  [ -f "$FD_DIR/pkg/$z.zip" ] || continue
   mkdir -p "$tmp/$z"; unzip -q -o "$FD_DIR/pkg/$z.zip" -d "$tmp/$z"
 done
 cp "$FD_DIR/144m/x86BOOT.img" "$out"
@@ -67,7 +68,9 @@ case $sc in
   debug)
     # Debug facilities: DRTEST.COM (DR0-DR2 breakpoints, TF, GD), PMDBG.COM
     # (the same in 32-bit protected mode with RF and the TSS T bit), V86DBG.COM
-    # (the same at CPL 3 and in virtual-8086 mode) and
+    # (the same at CPL 3 and in virtual-8086 mode), PMPATHS.COM (call gates
+    # with parameter copy, conforming code, expand-down segments, a 286 TSS,
+    # double fault) and
     # FreeDOS DEBUG single-stepping (T) and running (G) a small program.
     nasm -f bin -o "$tmp/drtest.com" "$here/../tools/drtest.asm"
     mcopy -i "$out" "$tmp/drtest.com" ::/DRTEST.COM
@@ -75,10 +78,34 @@ case $sc in
     mcopy -i "$out" "$tmp/pmdbg.com" ::/PMDBG.COM
     nasm -f bin -o "$tmp/v86dbg.com" "$here/../tools/v86dbg.asm"
     mcopy -i "$out" "$tmp/v86dbg.com" ::/V86DBG.COM
+    nasm -f bin -o "$tmp/pmpaths.com" "$here/../tools/pmpaths.asm"
+    mcopy -i "$out" "$tmp/pmpaths.com" ::/PMPATHS.COM
     mcopy -i "$out" "$tmp/debug/BIN/DEBUG.COM" ::/DEBUG.COM
     printf 'a\r\nmov ax,1234\r\ninc ax\r\nadd ax,ax\r\nshl ax,1\r\nmov cx,3\r\nnop\r\nloop 10e\r\nint 20\r\n\r\nt 6\r\ng\r\nq\r\n' > "$tmp/dbg.txt"
     mcopy -i "$out" "$tmp/dbg.txt" ::/DBG.TXT
-    printf 'DRTEST\r\nPMDBG\r\nV86DBG\r\nDEBUG < DBG.TXT\r\n' >> "$bat" ;;
+    printf 'DRTEST\r\nPMDBG\r\nV86DBG\r\nPMPATHS\r\nDEBUG < DBG.TXT\r\n' >> "$bat" ;;
+  cov)
+    # Coverage-guided directed tests: PMCOV.COM (protected-mode and system
+    # paths the coverage run left unreached) and FPUCOV.COM (x87 paths).
+    nasm -f bin -o "$tmp/pmcov.com" "$here/../tools/pmcov.asm"
+    mcopy -i "$out" "$tmp/pmcov.com" ::/PMCOV.COM
+    nasm -f bin -o "$tmp/fpucov.com" "$here/../tools/fpucov.asm"
+    mcopy -i "$out" "$tmp/fpucov.com" ::/FPUCOV.COM
+    printf 'PMCOV\r\nFPUCOV\r\n' >> "$bat" ;;
+  arc)
+    # Compression round trips over a 40 KB text (this script's assembly
+    # sources): GZIP (16-bit real mode), ZIP (PMODE/W extender, before any
+    # DPMI host is resident), then under a resident CWSDPMI the DJGPP
+    # programs GZIP386, BZIP2 and UNZIP.
+    cat "$here"/../tools/pmcov.asm "$here"/../tools/fpucov.asm "$here"/../tools/pmpaths.asm > "$tmp/t.txt"
+    mcopy -i "$out" "$tmp/t.txt" ::/T.TXT
+    mcopy -i "$out" "$tmp/gzip/BIN/GZIP.EXE" ::/GZIP.EXE
+    mcopy -i "$out" "$tmp/gzip/BIN/GZIP386.EXE" ::/GZIP386.EXE
+    mcopy -i "$out" "$tmp/bz2/BIN/BZIP2.EXE" ::/BZIP2.EXE
+    mcopy -i "$out" "$tmp/zip/BIN/ZIP.EXE" ::/ZIP.EXE
+    mcopy -i "$out" "$tmp/unzip/BIN/UNZIP.EXE" ::/UNZIP.EXE
+    mcopy -i "$out" "$tmp/cwsdpmi/BIN/CWSDPMI.EXE" ::/CWSDPMI.EXE
+    printf 'GZIP -9 -c T.TXT > T1.GZ\r\nGZIP -d -c T1.GZ > T1.TXT\r\nZIP -9 T.ZIP T.TXT\r\nCWSDPMI -p -s-\r\nGZIP386 -9 -c T.TXT > T2.GZ\r\nBZIP2 -c T.TXT > T.BZ\r\nBZIP2 -d -c T.BZ > T3.TXT\r\nUNZIP -p T.ZIP > T4.TXT\r\nDIR\r\n' >> "$bat" ;;
   mf)
     # Exception 16: MFTEST.COM, traced on Bochs at CPU level 4 (CR0.NE = 1)
     # and run on the 386 with ERROR# wired to the 80387.

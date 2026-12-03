@@ -70,11 +70,143 @@ module tb_ibm_s360_cpu;
   logic [23:0]  retire_ia;
   logic [3:0]   retire_len;
   logic [511:0] gpr_dbg;
+  logic [255:0] fpr_dbg;
+
+  // M13 IPL & pluggable channel device adapter signals
+  logic        ipl_req = 1'b0;
+  logic [10:0] ipl_dev_addr = 11'h00C;
+  logic        ipl_active;
+  logic [6:0]  io_chan_present = 7'b000_0001; // Channel 0 installed
+  logic        io_dev_present;
+  logic        io_dev_ready;
+  logic [10:0] io_dev_addr;
+  logic        io_cmd_valid;
+  logic [7:0]  io_cmd_code;
+  logic        io_wr_valid;
+  logic [7:0]  io_wr_data;
+  logic        io_wr_ready;
+  logic        io_rd_req;
+  logic        io_rd_valid;
+  logic [7:0]  io_rd_data;
+  logic        io_rd_eof;
+  logic        io_dev_done;
+  logic [7:0]  io_dev_status;
+  logic        io_halt_req;
+
+  // Mock S/360 devices on Channel 0:
+  //   0x00C: card reader / IPL boot device (multi-record byte stream)
+  //   0x00E: line printer (write sink)
+  bit          dev_00c_ready = 1'b1;
+  bit          dev_00e_ready = 1'b1;
+  bit          dev_slow_mode = 1'b0;
+  bit          io_halt_seen  = 1'b0;
+  logic [7:0]  dev_rd_buf [0:127];
+  int          dev_rd_pos = 0;
+  int          dev_rec_end = 0;
+  int          dev_rec_len [0:7];
+  logic [7:0]  dev_rec_stat [0:7];
+  int          dev_rec_idx = 0;
+  logic [7:0]  dev_cur_stat = 8'h0C;
+  logic [7:0]  dev_wr_buf [0:63];
+  int          dev_wr_len = 0;
+  int          dev_wr_expect = 0;
+  int          dev_wr_got = 0;
+  bit          dev_active = 1'b0;
+  logic [10:0] dev_active_addr = 11'd0;
+
+  always_comb begin
+    io_dev_present = (io_dev_addr == 11'h00C) || (io_dev_addr == 11'h00E);
+    io_dev_ready   = (io_dev_addr == 11'h00C) ? dev_00c_ready :
+                     (io_dev_addr == 11'h00E) ? dev_00e_ready : 1'b0;
+    io_wr_ready    = 1'b0;
+    io_rd_valid    = 1'b0;
+    io_rd_data     = 8'd0;
+    io_rd_eof      = 1'b0;
+    io_dev_done    = 1'b0;
+    io_dev_status  = 8'h0C;
+    if (dev_active && !dev_slow_mode) begin
+      if (dev_active_addr == 11'h00C) begin
+        if (dev_rd_pos < dev_rec_end) begin
+          io_rd_valid = 1'b1;
+          io_rd_data  = dev_rd_buf[dev_rd_pos[6:0]];
+        end else begin
+          io_rd_eof     = 1'b1;
+          io_dev_done   = 1'b1;
+          io_dev_status = dev_cur_stat;
+        end
+      end else if (dev_active_addr == 11'h00E) begin
+        if (dev_wr_got < dev_wr_expect) begin
+          io_wr_ready = 1'b1;
+        end else begin
+          io_dev_done   = 1'b1;
+          io_dev_status = US_CE | US_DE;
+        end
+      end
+    end
+  end
+
+  always @(posedge clk) begin
+    if (!rst_n) begin
+      dev_active <= 1'b0;
+    end else if (io_halt_req) begin
+      dev_active   <= 1'b0;
+      io_halt_seen <= 1'b1;
+    end else if (io_cmd_valid) begin
+      dev_active      <= 1'b1;
+      dev_active_addr <= io_dev_addr;
+      if (io_dev_addr == 11'h00C) begin
+        dev_rec_end  <= dev_rd_pos + dev_rec_len[dev_rec_idx];
+        dev_cur_stat <= dev_rec_stat[dev_rec_idx];
+        dev_rec_idx  <= dev_rec_idx + 1;
+      end else if (io_dev_addr == 11'h00E) begin
+        dev_wr_got <= 0;
+      end
+    end else if (dev_active && !dev_slow_mode) begin
+      if (dev_active_addr == 11'h00C) begin
+        if (dev_rd_pos < dev_rec_end) begin
+          if (io_rd_req) begin
+            dev_rd_pos <= dev_rd_pos + 1;
+          end
+        end else begin
+          dev_active <= 1'b0;
+        end
+      end else if (dev_active_addr == 11'h00E) begin
+        if (dev_wr_got < dev_wr_expect) begin
+          if (io_wr_valid) begin
+            dev_wr_buf[dev_wr_len[5:0]] <= io_wr_data;
+            dev_wr_len <= dev_wr_len + 1;
+            dev_wr_got <= dev_wr_got + 1;
+          end
+        end else begin
+          dev_active <= 1'b0;
+        end
+      end
+    end
+  end
 
   ibm_s360_cpu #(.RESET_IA(24'h00_0100)) dut (
       .clk             (clk),
       .rst_n           (rst_n),
       .ext_timer_req   (ext_timer_req),
+      .ipl_req         (ipl_req),
+      .ipl_dev_addr    (ipl_dev_addr),
+      .ipl_active      (ipl_active),
+      .io_chan_present (io_chan_present),
+      .io_dev_present  (io_dev_present),
+      .io_dev_ready    (io_dev_ready),
+      .io_dev_addr     (io_dev_addr),
+      .io_cmd_valid    (io_cmd_valid),
+      .io_cmd_code     (io_cmd_code),
+      .io_wr_valid     (io_wr_valid),
+      .io_wr_data      (io_wr_data),
+      .io_wr_ready     (io_wr_ready),
+      .io_rd_req       (io_rd_req),
+      .io_rd_valid     (io_rd_valid),
+      .io_rd_data      (io_rd_data),
+      .io_rd_eof       (io_rd_eof),
+      .io_dev_done     (io_dev_done),
+      .io_dev_status   (io_dev_status),
+      .io_halt_req     (io_halt_req),
       .key_we          (key_we),
       .key_block       (key_block),
       .key_data        (key_data),
@@ -92,7 +224,8 @@ module tb_ibm_s360_cpu;
       .retire          (retire),
       .retire_ia       (retire_ia),
       .retire_len      (retire_len),
-      .gpr_dbg         (gpr_dbg)
+      .gpr_dbg         (gpr_dbg),
+      .fpr_dbg         (fpr_dbg)
   );
 
   // ---------------------------------------------------------------------------
@@ -175,6 +308,16 @@ module tb_ibm_s360_cpu;
     checks++;
     if (got !== exp) begin
       $display("FAIL: GPR%0d = %08h, expected %08h", idx, got, exp);
+      errors++;
+    end
+  endtask
+
+  task automatic check_fpr(input int idx, input logic [63:0] exp);
+    logic [63:0] got;
+    got = fpr_dbg[64*(idx >> 1) +: 64];
+    checks++;
+    if (got !== exp) begin
+      $display("FAIL: FPR%0d = %016h, expected %016h", idx, got, exp);
       errors++;
     end
   endtask
@@ -792,16 +935,16 @@ module tb_ibm_s360_cpu;
     check_gpr(15, 32'h0000_0304);
 
     // =========================================================================
-    // Test 24: protection exception on an operand fetch -- block 0 has key 1
-    // and fetch protection, the PSW key is 0.
+    // Test 24: protection exception on an operand fetch -- block 1 (0x0800)
+    // has key 1 and fetch protection, while code in block 0 runs with key 0.
     // =========================================================================
     start_reset();
     run_cycles(4);
-    set_key(0, 4'd1, 1'b1);
+    set_key(1, 4'd1, 1'b1);
     poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
     poke_handler(24'h00_0300);
-    poke_word(24'h00_0200, 32'h1234_5678);
-    poke_hex(24'h00_0100, "4110020058201000");
+    poke_word(24'h00_0800, 32'h1234_5678);
+    poke_hex(24'h00_0100, "4110080058201000");
     run_cycles(80);
 
     check(int_count == 1, "fetch protection did not fire once");
@@ -811,17 +954,17 @@ module tb_ibm_s360_cpu;
     check_gpr(15, 32'h0000_0304);
 
     // =========================================================================
-    // Test 25: a matching protection key permits the reference -- block 0 has
-    // key 1 and fetch protection, and LPSW from block 1 installs PSW key 1.
+    // Test 25: a matching protection key permits the reference -- block 1
+    // (0x0800) has key 1 and fetch protection, and LPSW installs PSW key 1.
     // =========================================================================
     start_reset();
     run_cycles(4);
-    set_key(0, 4'd1, 1'b1);
-    set_key(1, 4'd0, 1'b0);
-    poke_word(24'h00_0200, 32'h1234_5678);
-    poke_dw(24'h00_0800, 64'h0010_0000_0000_0110);   // key 1, IA 0x110
-    poke_hex(24'h00_0100, "82000800");
-    poke_hex(24'h00_0110, "411002005820100041F0011C07FF");
+    set_key(0, 4'd0, 1'b0);
+    set_key(1, 4'd1, 1'b1);
+    poke_word(24'h00_0800, 32'h1234_5678);
+    poke_dw(24'h00_0200, 64'h0010_0000_0000_0110);   // key 1, IA 0x110
+    poke_hex(24'h00_0100, "82000200");
+    poke_hex(24'h00_0110, "411008005820100041F0011C07FF");
     run_cycles(120);
 
     check(int_count == 0, "matching key still raised an interruption");
@@ -1398,13 +1541,750 @@ module tb_ibm_s360_cpu;
     check(psw[29:28] === 2'd2, "ASCII EDIT did not set CC 2");
 
     // =========================================================================
+    // Test 45: BALR and BAL -- link info, subroutine return, and same-register
+    // BALR (A22-6821-7 pp. 64-65).
+    // =========================================================================
+    start_reset();
+    poke_hex(24'h00_0100, "05E045E00120413001300533");
+    poke_hex(24'h00_0120, "4150007707FE");
+    poke_hex(24'h00_0130, "4160008841F0013407FF");
+    run_cycles(250);
+
+    check(int_count == 0, "BALR/BAL caused an unexpected interruption");
+    check_gpr(5, 32'h0000_0077);
+    check_gpr(6, 32'h0000_0088);
+    check_gpr(14, 32'h8000_0106);
+    check_gpr(3, 32'h4000_010C);
+
+    // =========================================================================
+    // Test 46: BCT and BCTR -- countdown loops and R2=0 no-branch (p. 66).
+    // =========================================================================
+    start_reset();
+    poke_hex(24'h00_0100, "41200004413000001A324620010841400003416000004150011C06401A64064541F0012007FF");
+    run_cycles(400);
+
+    check(int_count == 0, "BCT/BCTR caused an unexpected interruption");
+    check_gpr(2, 32'h0000_0000);
+    check_gpr(3, 32'h0000_000A);
+    check_gpr(4, 32'h0000_0000);
+    check_gpr(6, 32'h0000_0003);
+
+    // =========================================================================
+    // Test 47: BXH and BXLE -- even R3 (distinct inc/cmp) and odd R3 (shared)
+    // (pp. 66-67).
+    // =========================================================================
+    start_reset();
+    poke_word(24'h00_0200, 32'hFFFF_FFFF);
+    poke_hex(24'h00_0100, "412000004140000241500006413000004133000187240110585002004160000341700000417700018665012441F0012C07FF");
+    run_cycles(500);
+
+    check(int_count == 0, "BXH/BXLE caused an unexpected interruption");
+    check_gpr(2, 32'h0000_0008);
+    check_gpr(3, 32'h0000_0004);
+    check_gpr(6, 32'hFFFF_FFFF);
+    check_gpr(7, 32'h0000_0004);
+
+    // =========================================================================
+    // Test 48: STM and LM with register wrap-around (14..2) and unaligned LM
+    // specification exception (pp. 26, 32, 34).
+    // =========================================================================
+    start_reset();
+    poke_hex(24'h00_0100, "41E000EE41F000FF41000011411000224120003390E2020041E0000041F0000041000000411000004120000098E202004150013007F5");
+    run_cycles(400);
+
+    check(int_count == 0, "STM/LM caused an unexpected interruption");
+    check_word(24'h00_0200, 32'h0000_00EE, "STM stored R14");
+    check_word(24'h00_0204, 32'h0000_00FF, "STM stored R15");
+    check_word(24'h00_0208, 32'h0000_0011, "STM stored R0");
+    check_word(24'h00_020C, 32'h0000_0022, "STM stored R1");
+    check_word(24'h00_0210, 32'h0000_0033, "STM stored R2");
+    check_gpr(14, 32'h0000_00EE);
+    check_gpr(15, 32'h0000_00FF);
+    check_gpr(0,  32'h0000_0011);
+    check_gpr(1,  32'h0000_0022);
+    check_gpr(2,  32'h0000_0033);
+
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_hex(24'h00_0100, "9812020241F0010407FF");
+    run_cycles(200);
+
+    check(int_count == 1, "unaligned LM did not raise once");
+    check(last_int_code == 16'd6, "unaligned LM code is not 6");
+
+    // =========================================================================
+    // Test 49: LPR, LNR, LCR and fixed-point overflow on 0x8000_0000 (pp. 27-28).
+    // =========================================================================
+    start_reset();
+    poke_word(24'h00_0200, 32'hFFFF_FFFB); // -5
+    poke_word(24'h00_0204, 32'h8000_0000); // min int
+    poke_hex(24'h00_0100, "5820020010321143135458600204107641F0011007FF");
+    run_cycles(250);
+
+    check(int_count == 0, "masked LPR/LNR/LCR caused an unexpected interruption");
+    check_gpr(3, 32'h0000_0005);
+    check_gpr(4, 32'hFFFF_FFFB);
+    check_gpr(5, 32'h0000_0005);
+    check_gpr(7, 32'h8000_0000);
+    check(psw[29:28] === 2'd3, "LPR of 0x8000_0000 did not set CC 3");
+
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_word(24'h00_0204, 32'h8000_0000);
+    poke_hex(24'h00_0100, "41300010043058600204137641F0010C07FF");
+    run_cycles(250);
+
+    check(int_count == 1, "unmasked LCR overflow did not raise once");
+    check(last_int_code == 16'd8, "LCR overflow code is not 8");
+    check_gpr(7, 32'h8000_0000);
+
+    // =========================================================================
+    // Test 50: ALR, AL, SLR, SL -- logical add/sub and CC rules, no overflow
+    // interruption even with mask bit 36 set (pp. 29-30).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_word(24'h00_0200, 32'hFFFF_FFFF);
+    poke_word(24'h00_0204, 32'h0000_0005);
+    poke_word(24'h00_0208, 32'h0000_0003);
+    poke_hex(24'h00_0100, "41900010049058100200412000011E12583002005E300204584002045F400208415000031F5441F0012607FF");
+    run_cycles(300);
+
+    check(int_count == 0, "ALR/AL/SLR/SL raised unexpected overflow interruption");
+    check_gpr(1, 32'h0000_0000);
+    check_gpr(3, 32'h0000_0004);
+    check_gpr(4, 32'h0000_0002);
+    check_gpr(5, 32'h0000_0001);
+    check(psw[29:28] === 2'd3, "SLR 3-2 did not set CC 3 (nonzero, carry)");
+
+    // =========================================================================
+    // Test 51: Logical shifts SRL, SLL, SRDL, SLDL -- zero fill, CC unchanged,
+    // and odd-register specification exception (pp. 56-57).
+    // =========================================================================
+    start_reset();
+    poke_word(24'h00_0200, 32'h8000_0010);
+    poke_word(24'h00_0204, 32'h1234_5678);
+    poke_hex(24'h00_0100, "41100001121158200200882000048920000858400200585002048C4000088D400004416000FF8860002041F0012A07FF");
+    run_cycles(350);
+
+    check(int_count == 0, "logical shifts caused an unexpected interruption");
+    check_gpr(2, 32'h0000_0100);
+    check_gpr(4, 32'h0800_0001);
+    check_gpr(5, 32'h0123_4560);
+    check_gpr(6, 32'h0000_0000);
+    check(psw[29:28] === 2'd2, "logical shifts modified CC");
+
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_hex(24'h00_0100, "8D30000141F0010407FF");
+    run_cycles(200);
+
+    check(int_count == 1, "SLDL with odd R1 did not raise once");
+    check(last_int_code == 16'd6, "SLDL odd R1 code is not 6");
+
+    // =========================================================================
+    // Test 52: NI, OI, XI immediate logical and TS test-and-set (pp. 54-56, 73).
+    // =========================================================================
+    start_reset();
+    poke_word(24'h00_0200, 32'hA000_0000);
+    poke_word(24'h00_0204, 32'h0080_0000);
+    poke_hex(24'h00_0100, "960F020094500200973C0200930002049300020541F0011407FF");
+    run_cycles(300);
+
+    check(int_count == 0, "NI/OI/XI/TS caused an unexpected interruption");
+    check_word(24'h00_0200, 32'h3C00_0000, "OI/NI/XI result byte");
+    check_word(24'h00_0204, 32'hFFFF_0000, "TS sets both tested bytes to 0xFF");
+    check(psw[29:28] === 2'd1, "TS on 0x80 did not set CC 1");
+
+    // =========================================================================
+    // Test 53: SSK and ISK -- key + fetch-protect round-trip, privileged check,
+    // and specification check on nonzero low bits of R2 (pp. 72-73).
+    // =========================================================================
+    start_reset();
+    poke_word(24'h00_0200, 32'h1234_5678);
+    poke_hex(24'h00_0100, "4110005841200800081258300200093241F0011007FF");
+    run_cycles(250);
+
+    check(int_count == 0, "SSK/ISK caused an unexpected interruption");
+    check_gpr(3, 32'h1234_5658);
+
+    // ISK with nonzero low 4 bits of R2 -> specification exception (code 6).
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_hex(24'h00_0100, "41200804093241F0010607FF");
+    run_cycles(200);
+
+    check(int_count == 1, "ISK with nonzero R2[3:0] did not raise once");
+    check(last_int_code == 16'd6, "ISK spec code is not 6");
+
+    // SSK in problem state -> privileged operation (code 2).
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_dw(24'h00_0070, 64'h0001_0000_0000_0120);
+    poke_hex(24'h00_0100, "82000070");
+    poke_hex(24'h00_0120, "081241F0012207FF");
+    run_cycles(250);
+
+    check(int_count == 1, "SSK in problem state did not raise once");
+    check(last_int_code == 16'd2, "SSK privileged code is not 2");
+
+    // =========================================================================
+    // Test 54: Instruction-fetch protection -- fetching from a fetch-protected
+    // block with a mismatched PSW key raises code 4 with ILC 0 (pp. 68-70, 72).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_dw(24'h00_0070, 64'h0010_0000_0000_1000); // key=1, IA=0x1000
+    poke_word(24'h00_0200, 32'h0000_1000);         // block 2 address for SSK
+    poke_hex(24'h00_1000, "41100042");             // target instruction in block 2
+    // Set block 2 (0x1000) key=3, fetch-protect=1 (0x38), then LPSW to 0x1000.
+    poke_hex(24'h00_0100, "4110003858200200081282000070");
+    run_cycles(300);
+
+    check(int_count == 1, "fetch-protected instruction did not raise once");
+    check(last_int_code == 16'd4, "instruction-fetch protection code is not 4");
+    check_word(24'h00_0028, 32'h0010_0004, "fetch-protection old PSW word 0 (key=1, code 4)");
+    check_word(24'h00_002C, 32'h0000_1000, "fetch-protection old PSW word 1 (ILC 0, IA 0x1000)");
+    check_gpr(1, 32'h0000_0038);
+
+    // =========================================================================
+    // Test 55: Floating-point load/store (LD, STD, LDR, LE, STE, LER) and
+    // right-half preservation on short loads (pp. 44-45).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0200, 64'h4110_0000_DEAD_BEEF);
+    poke_word(24'h00_0208, 32'hC128_0000);
+    // LD 0,0x200; LDR 2,0; STD 2,0x210; LE 0,0x208; LER 4,0; STE 4,0x218; loop
+    poke_hex(24'h00_0100, "680002002820602002107800020838407040021841F0011407FF");
+    run_cycles(300);
+
+    check(int_count == 0, "FP load/store caused an unexpected interruption");
+    check_fpr(0, 64'hC128_0000_DEAD_BEEF);
+    check_fpr(2, 64'h4110_0000_DEAD_BEEF);
+    check_fpr(4, 64'hC128_0000_0000_0000);
+    check_word(24'h00_0210, 32'h4110_0000, "STD high word");
+    check_word(24'h00_0214, 32'hDEAD_BEEF, "STD low word");
+    check_word(24'h00_0218, 32'hC128_0000, "STE word");
+    check(psw[29:28] === 2'd0, "FP load/store did not leave CC unchanged");
+
+    // =========================================================================
+    // Test 56: FP sign ops (LPDR/LPER, LNDR/LNER, LTDR/LTER, LCDR/LCER) and
+    // halve (HDR/HER) including unnormalized HER and CC preservation (pp. 44,49).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0200, 64'hC120_0000_1122_3344); // -2.0 (with low-half sentinel)
+    poke_dw(24'h00_0208, 64'h4110_0000_5566_7788); // +1.0
+    // LD 0,0x200; LPDR 2,0 (+2.0, CC=2); LNDR 4,2 (-2.0, CC=1); LCDR 6,4 (+2.0, CC=2)
+    // LD 0,0x208; LTER 0,0 (CC=2); HER 0,0 (4108_0000_5566_7788, CC unchanged=2)
+    // HDR 2,2 (4110_0000_0891_19A2, CC unchanged=2); LNER 4,6; LPER 6,4; LCER 6,6
+    poke_hex(24'h00_0100, "680002002020214223646800020832003400242231463064336641F0011E07FF");
+    run_cycles(400);
+
+    check(int_count == 0, "FP sign/halve caused an unexpected interruption");
+    check_fpr(0, 64'h4108_0000_5566_7788);
+    check_fpr(2, 64'h4110_0000_0891_19A2);
+    check_fpr(4, 64'hC120_0000_1122_3344);
+    check_fpr(6, 64'hC120_0000_1122_3344);
+    check(psw[29:28] === 2'd1, "final LCER of +2.0 did not set CC 1");
+
+    // LTDR of negative zero sets CC 0 and preserves sign/characteristic.
+    start_reset();
+    poke_dw(24'h00_0200, 64'hC500_0000_0000_0000);
+    poke_hex(24'h00_0100, "68000200222041F0010607FF");
+    run_cycles(200);
+    check(int_count == 0, "LTDR zero caused an unexpected interruption");
+    check_fpr(2, 64'hC500_0000_0000_0000);
+    check(psw[29:28] === 2'd0, "LTDR of zero fraction did not set CC 0");
+
+    // =========================================================================
+    // Test 57: FP compare (CDR, CD, CER, CE) -- equal unnormalized, +/-, zero (p. 47).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0200, 64'h4110_0000_0000_0000); // +1.0
+    poke_dw(24'h00_0208, 64'h4201_0000_0000_0000); // +1.0 unnormalized
+    poke_dw(24'h00_0210, 64'hC110_0000_0000_0000); // -1.0
+    // LD 0,0x200; CD 0,0x208 (CC=0) -> BC 8,next; CDR 0,2 (2=0.0 -> CC=2) -> BC 2,next
+    // CE 0,0x210 (+1 > -1 -> CC=2); CER 2,0 (0 < +1 -> CC=1); loop
+    poke_hex(24'h00_0100, "680002006900020847700130290247D001307900021047D00130392041F0012007FF");
+    poke_hex(24'h00_0130, "41E000EE41F0013407FF");
+    run_cycles(300);
+
+    check(int_count == 0, "FP compare caused an unexpected interruption");
+    check_gpr(14, 32'h0000_0000);
+    check(psw[29:28] === 2'd1, "CER 0.0 vs +1.0 did not set CC 1");
+
+    // =========================================================================
+    // Test 58: FP normalized add/sub long & short (ADR/AD/SDR/SD, AER/AE/SER/SE)
+    // including guard-digit recovery on SER (pp. 45-47).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0200, 64'h4118_0000_0000_0000); // +1.5
+    poke_dw(24'h00_0208, 64'h4128_0000_0000_0000); // +2.5
+    poke_word(24'h00_0210, 32'h4110_0000);         // +1.0
+    poke_word(24'h00_0214, 32'h4000_0001);         // +16^-7 (tests guard digit!)
+    // LD 0,0x200; AD 0,0x208 (+4.0); LD 2,0x208; ADR 2,0 (+6.5); SD 2,0x200 (+5.0); SDR 2,0 (+1.0)
+    // LE 4,0x210; SE 4,0x214 (40FF_FFFF via guard digit); AE 4,0x214 (4110_0000)
+    // LER 6,4; AER 6,4 (+2.0); SER 6,4 (+1.0); loop
+    poke_hex(24'h00_0100,
+        "680002006A000208682002082A206B2002002B20784002107B4002147A40021438643A643B6441F0012607FF");
+    run_cycles(500);
+
+    check(int_count == 0, "FP normalized add/sub caused an unexpected interruption");
+    check_fpr(0, 64'h4140_0000_0000_0000);
+    check_fpr(2, 64'h4110_0000_0000_0000);
+    check_fpr(4, 64'h4110_0000_0000_0000);
+    check_fpr(6, 64'h4110_0000_0000_0000);
+    check(psw[29:28] === 2'd2, "final SER +2.0 - +1.0 did not set CC 2");
+
+    // Verify guard digit directly on SE 4110_0000 - 4000_0001 = 40FF_FFFF.
+    start_reset();
+    poke_word(24'h00_0210, 32'h4110_0000);
+    poke_word(24'h00_0214, 32'h4000_0001);
+    poke_hex(24'h00_0100, "784002107B40021441F0010807FF");
+    run_cycles(200);
+    check(int_count == 0, "SE guard-digit test caused an unexpected interruption");
+    check_fpr(4, 64'h40FF_FFFF_0000_0000);
+
+    // =========================================================================
+    // Test 59: FP unnormalized add/sub (AWR/AW/SWR/SW, AUR/AU/SUR/SU) (pp. 46-47).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0200, 64'h4201_0000_0000_0000); // char 42, frac 01...
+    poke_dw(24'h00_0208, 64'h4202_0000_0000_0000); // char 42, frac 02...
+    // LD 0,0x200; AW 0,0x208 (4203_0000_0000_0000); SW 0,0x200 (4202...);
+    // LD 2,0x200; AWR 2,0 (4203...); SWR 2,0 (4201...);
+    // LE 4,0x200; AU 4,0x208 (4203_0000); SU 4,0x200 (4202_0000);
+    // LE 6,0x200; AUR 6,4 (4203_0000); SUR 6,4 (4201_0000); loop
+    poke_hex(24'h00_0100,
+        "680002006E0002086F000200682002002E202F20784002007E4002087F400200786002003E643F6441F0012C07FF");
+    run_cycles(500);
+
+    check(int_count == 0, "FP unnormalized add/sub caused an unexpected interruption");
+    check_fpr(0, 64'h4202_0000_0000_0000);
+    check_fpr(2, 64'h4201_0000_0000_0000);
+    check_fpr(4, 64'h4202_0000_0000_0000);
+    check_fpr(6, 64'h4201_0000_0000_0000);
+    check(psw[29:28] === 2'd2, "final SUR positive result did not set CC 2");
+
+    // =========================================================================
+    // Test 60: FP multiply (MDR, MD, MER, ME) -- 64-bit long product on MER/ME
+    // overwrites right half of R1; CC unchanged (pp. 47-48).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0200, 64'h4110_0001_DEAD_BEEF); // short 1+16^-5 + low sentinel
+    poke_dw(24'h00_0208, 64'h4130_0000_0000_0000); // +3.0
+    poke_dw(24'h00_0210, 64'hC120_0000_0000_0000); // -2.0
+    // Set CC=1 first via LTDR 6,6 after LD 6,0x210 (-2.0 -> CC=1).
+    // LD 0,0x200; MER 0,0 -> 4110_0002_0000_1000 (overwrites DEAD_BEEF!);
+    // LD 2,0x200; ME 2,0x200 -> 4110_0002_0000_1000;
+    // LD 4,0x208 (+3.0); MD 4,0x210 (-6.0 = C160...); MDR 4,6 (+12.0 = 41C0...);
+    // Verify CC is STILL 1!
+    poke_hex(24'h00_0100,
+        "686002102266680002003C00682002007C200200684002086C4002102C4641F0012207FF");
+    run_cycles(600);
+
+    check(int_count == 0, "FP multiply caused an unexpected interruption");
+    check_fpr(0, 64'h4110_0002_0000_1000);
+    check_fpr(2, 64'h4110_0002_0000_1000);
+    check_fpr(4, 64'h41C0_0000_0000_0000);
+    check(psw[29:28] === 2'd1, "FP multiply did not leave CC unchanged");
+
+    // =========================================================================
+    // Test 61: FP divide (DDR, DD, DER, DE) -- CC unchanged, right-half
+    // preservation on short divide (pp. 48-49).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0200, 64'h4160_0000_CAFE_BABE); // +6.0 + low sentinel
+    poke_dw(24'h00_0208, 64'h4120_0000_0000_0000); // +2.0
+    poke_dw(24'h00_0210, 64'hC130_0000_0000_0000); // -3.0
+    // Set CC=2 via LTDR 2,2 after LD 2,0x208.
+    // LD 0,0x200; DER 0,2 (+3.0, low half CAFE_BABE preserved);
+    // DE 0,0x210 (-1.0 = C110_0000, low half CAFE_BABE preserved);
+    // LD 4,0x208 (+2.0); DD 4,0x210 (-2/3 = C0AA_AAAA_AAAA_AAAA);
+    // LD 6,0x210 (-3.0); DDR 6,2 (-1.5 = C118_0000_0000_0000);
+    poke_hex(24'h00_0100,
+        "682002082222680002003D027D000210684002086D400210686002102D6241F0012207FF");
+    run_cycles(800);
+
+    check(int_count == 0, "FP divide caused an unexpected interruption");
+    check_fpr(0, 64'hC110_0000_CAFE_BABE);
+    check_fpr(4, 64'hC0AA_AAAA_AAAA_AAAA);
+    check_fpr(6, 64'hC118_0000_0000_0000);
+    check(psw[29:28] === 2'd2, "FP divide did not leave CC unchanged");
+
+    // =========================================================================
+    // Test 62: FP divide by zero (code 15) -- suppressed, FPR & CC unchanged (p. 49).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_dw(24'h00_0200, 64'h4150_0000_1234_5678);
+    poke_dw(24'h00_0208, 64'h4500_0000_0000_0000); // nonzero char, zero fraction!
+    poke_hex(24'h00_0100, "68000200682002082D0241F0010A07FF");
+    run_cycles(300);
+
+    check(int_count == 1, "FP divide by zero did not raise once");
+    check(last_int_code == 16'd15, "FP divide by zero code is not 15");
+    check_fpr(0, 64'h4150_0000_1234_5678);
+
+    // =========================================================================
+    // Test 63: FP specification exceptions (code 6) -- invalid FPR (R1=1) and
+    // unaligned LD (ea=0x204) and LE (ea=0x202) (pp. 44, 68).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_hex(24'h00_0100, "281041F0010207FF"); // LDR 1,0 (invalid R1=1)
+    run_cycles(200);
+    check(int_count == 1, "LDR invalid R1 did not raise once");
+    check(last_int_code == 16'd6, "LDR invalid R1 code is not 6");
+
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_hex(24'h00_0100, "6800020441F0010407FF"); // LD 0,0x204 (not 8-byte aligned)
+    run_cycles(200);
+    check(int_count == 1, "unaligned LD did not raise once");
+    check(last_int_code == 16'd6, "unaligned LD code is not 6");
+
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_hex(24'h00_0100, "7800020241F0010407FF"); // LE 0,0x202 (not 4-byte aligned)
+    run_cycles(200);
+    check(int_count == 1, "unaligned LE did not raise once");
+    check(last_int_code == 16'd6, "unaligned LE code is not 6");
+
+    // =========================================================================
+    // Test 64: Exponent overflow (code 12) -- unmasked, completed with wrapped
+    // characteristic (pp. 45, 70).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_word(24'h00_0200, 32'h7FF0_0000);
+    poke_hex(24'h00_0100, "780002003A0041F0010607FF");
+    run_cycles(250);
+
+    check(int_count == 1, "FP exponent overflow did not raise once");
+    check(last_int_code == 16'd12, "FP exponent overflow code is not 12");
+    check_fpr(0, 64'h001E_0000_0000_0000);
+    check_word(24'h00_0028, 32'h0000_000C, "exp-ovf old PSW word 0 (code 12)");
+    check_word(24'h00_002C, 32'h6000_0106, "exp-ovf old PSW word 1 (ILC 1, CC 2, IA 0x106)");
+
+    // =========================================================================
+    // Test 65: Exponent underflow (code 13) -- masked (true zero, CC 0) vs
+    // unmasked (PSW bit 38, wrapped characteristic, code 13) (pp. 45, 70).
+    // =========================================================================
+    start_reset();
+    poke_dw(24'h00_0200, 64'h0010_0000_1111_2222);
+    poke_word(24'h00_0208, 32'h000F_0000);
+    // Default pmask[1]=0 (masked): SE 0,0x208 -> true zero 0000_0000, low half kept, CC=0.
+    poke_hex(24'h00_0100, "680002007B00020841F0010807FF");
+    run_cycles(250);
+
+    check(int_count == 0, "masked FP underflow raised an unexpected interruption");
+    check_fpr(0, 64'h0000_0000_1111_2222);
+    check(psw[29:28] === 2'd0, "masked FP underflow did not set CC 0");
+
+    // Unmasked (pmask[1]=1 via SPM with GR3=0x0040 -> bit 6 = exp-unf mask).
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_word(24'h00_0200, 32'h0010_0000);
+    poke_word(24'h00_0204, 32'h000F_0000);
+    poke_hex(24'h00_0100, "413000400430780002007B00020441F0011207FF");
+    run_cycles(300);
+
+    check(int_count == 1, "unmasked FP underflow did not raise once");
+    check(last_int_code == 16'd13, "unmasked FP underflow code is not 13");
+    check_fpr(0, 64'h7F10_0000_0000_0000);
+
+    // =========================================================================
+    // Test 66: Significance (code 14) -- masked (true zero, CC 0) vs unmasked
+    // (PSW bit 39, kept intermediate characteristic, code 14) (pp. 45, 70).
+    // =========================================================================
+    start_reset();
+    poke_word(24'h00_0200, 32'h4210_0000);
+    poke_hex(24'h00_0100, "780002003B0041F0010607FF");
+    run_cycles(250);
+
+    check(int_count == 0, "masked FP significance raised an unexpected interruption");
+    check_fpr(0, 64'h0000_0000_0000_0000);
+    check(psw[29:28] === 2'd0, "masked FP significance did not set CC 0");
+
+    // Unmasked (pmask[0]=1 via SPM with GR3=0x0080 -> bit 7 = significance mask).
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_word(24'h00_0200, 32'h4210_0000);
+    poke_hex(24'h00_0100, "413000800430780002003B0041F0011007FF");
+    run_cycles(300);
+
+    check(int_count == 1, "unmasked FP significance did not raise once");
+    check(last_int_code == 16'd14, "unmasked FP significance code is not 14");
+    check_fpr(0, 64'h4200_0000_0000_0000);
+
+    // =========================================================================
+    // Test 67: TCH, TIO, and privileged check on channel I/O instructions
+    // (A22-6821-7 pp. 80-85).
+    // =========================================================================
+    start_reset();
+    dev_00c_ready = 1'b1;
+    dev_00e_ready = 1'b1;
+    dev_slow_mode = 1'b0;
+    // TCH ch0 (CC=0) -> BC 7,fail; TCH ch1 (CC=3) -> BC 14,fail;
+    // TIO 0x00C (CC=0) -> BC 7,fail; TIO 0x00F (CC=3) -> BC 14,fail; loop
+    poke_hex(24'h00_0100,
+        "9F000000477001409F00010047E001409D00000C477001409D00000F47E0014041F0012407FF");
+    poke_hex(24'h00_0140, "41E000EE41F0014407FF");
+    run_cycles(300);
+    check(int_count == 0, "TCH/TIO caused an unexpected interruption");
+    check_gpr(14, 32'h0000_0000);
+
+    // TIO on not-ready 0x00C -> CC 1 and CSW with Unit Check (0x02).
+    start_reset();
+    dev_00c_ready = 1'b0;
+    poke_hex(24'h00_0100, "9D00000C41F0010807FF");
+    run_cycles(200);
+    check(int_count == 0, "TIO not-ready caused an unexpected interruption");
+    check(psw[29:28] === 2'd1, "TIO not-ready did not set CC 1");
+    check_word(24'h00_0044, 32'h0200_0000, "TIO not-ready CSW word 1 (UC=0x02)");
+    dev_00c_ready = 1'b1;
+
+    // SIO in problem state -> privileged operation (code 2).
+    start_reset();
+    poke_dw(24'h00_0068, 64'h0000_0000_0000_0300);
+    poke_handler(24'h00_0300);
+    poke_dw(24'h00_0070, 64'h0001_0000_0000_0120);
+    poke_hex(24'h00_0100, "82000070");
+    poke_hex(24'h00_0120, "9C00000C41F0012407FF");
+    run_cycles(250);
+    check(int_count == 1, "SIO in problem state did not raise once");
+    check(last_int_code == 16'd2, "SIO privileged code is not 2");
+
+    // =========================================================================
+    // Test 68: SIO Write (0x01) + Data Chaining (CD=0x80) to printer 0x00E
+    // and TIO polling CSW (pp. 81-83, 86-90).
+    // =========================================================================
+    start_reset();
+    dev_00e_ready = 1'b1;
+    dev_wr_len    = 0;
+    dev_wr_expect = 8;
+    // CAW at 0x48 -> CCW list at 0x200, key=0
+    poke_word(24'h00_0048, 32'h0000_0200);
+    // CCW0 at 0x200: WRITE 4 bytes from 0x240, flags=CD (0x80)
+    poke_dw(24'h00_0200, 64'h0100_0240_8000_0004);
+    // CCW1 at 0x208: WRITE 4 bytes from 0x248, flags=0
+    poke_dw(24'h00_0208, 64'h0100_0248_0000_0004);
+    poke_word(24'h00_0240, 32'hC1C2_C3C4); // "ABCD" EBCDIC
+    poke_word(24'h00_0248, 32'hC5C6_C7C8); // "EFGH" EBCDIC
+    // SIO 0x00E; poll TIO 0x00E until CC==1 (BC 2,0x104 loops while CC==2); loop
+    poke_hex(24'h00_0100, "9C00000E9D00000E4720010441F0011007FF");
+    run_cycles(400);
+
+    check(int_count == 0, "SIO write + CD caused an unexpected interruption");
+    check(dev_wr_len == 8, "printer did not receive 8 data-chained bytes");
+    check({dev_wr_buf[0], dev_wr_buf[1], dev_wr_buf[2], dev_wr_buf[3]} === 32'hC1C2_C3C4,
+          "printer first 4 bytes mismatch");
+    check({dev_wr_buf[4], dev_wr_buf[5], dev_wr_buf[6], dev_wr_buf[7]} === 32'hC5C6_C7C8,
+          "printer second 4 bytes mismatch");
+    check_word(24'h00_0040, 32'h0000_0210, "CSW word 0 next CCW addr (0x210)");
+    check_word(24'h00_0044, 32'h0C00_0000, "CSW word 1 CE|DE, residual=0");
+
+    // =========================================================================
+    // Test 69: SIO Read (0x02) + Command Chaining (CC) + TIC (0x08) + SKIP
+    // (0x10) + Status Modifier (SM=0x40) skip (+16) on unit 0x00C (pp. 86-94).
+    // =========================================================================
+    start_reset();
+    dev_00c_ready   = 1'b1;
+    dev_rd_pos      = 0;
+    dev_rec_idx     = 0;
+    // Record 0 (4 bytes, status CE|DE|SM -> skips CCW1, chains to CCW2 at 0x210)
+    dev_rd_buf[0] = 8'h11; dev_rd_buf[1] = 8'h22; dev_rd_buf[2] = 8'h33; dev_rd_buf[3] = 8'h44;
+    dev_rec_len[0]  = 4;
+    dev_rec_stat[0] = US_CE | US_DE | US_SM;
+    // Record 1 (4 bytes, status CE|DE -> read with SKIP flag, storage untouched)
+    dev_rd_buf[4] = 8'hAA; dev_rd_buf[5] = 8'hBB; dev_rd_buf[6] = 8'hCC; dev_rd_buf[7] = 8'hDD;
+    dev_rec_len[1]  = 4;
+    dev_rec_stat[1] = US_CE | US_DE;
+    // Record 2 (4 bytes, status CE|DE -> target of TIC)
+    dev_rd_buf[8] = 8'hDE; dev_rd_buf[9] = 8'hAD; dev_rd_buf[10] = 8'hBE; dev_rd_buf[11] = 8'hEF;
+    dev_rec_len[2]  = 4;
+    dev_rec_stat[2] = US_CE | US_DE;
+
+    poke_word(24'h00_0254, 32'h5555_5555); // sentinel that SKIP must preserve
+    poke_word(24'h00_0048, 32'h0000_0200);
+    // CCW0 (0x200): READ 4 bytes -> 0x250, CC=1
+    poke_dw(24'h00_0200, 64'h0200_0250_4000_0004);
+    // CCW1 (0x208): invalid dummy (skipped by Status Modifier!)
+    poke_dw(24'h00_0208, 64'h0000_0000_0000_0000);
+    // CCW2 (0x210): READ 4 bytes -> 0x254, CC|SKIP (0x50)
+    poke_dw(24'h00_0210, 64'h0200_0254_5000_0004);
+    // CCW3 (0x218): TIC -> 0x228
+    poke_dw(24'h00_0218, 64'h0800_0228_0000_0000);
+    // CCW5 (0x228): READ 4 bytes -> 0x258, flags=0
+    poke_dw(24'h00_0228, 64'h0200_0258_0000_0004);
+    poke_hex(24'h00_0100, "9C00000C9D00000C4720010441F0011007FF");
+    run_cycles(500);
+
+    check(int_count == 0, "SIO read+CC+TIC+SKIP+SM caused an unexpected interruption");
+    check_word(24'h00_0250, 32'h1122_3344, "CCW0 read DMA data");
+    check_word(24'h00_0254, 32'h5555_5555, "CCW2 SKIP preserved storage sentinel");
+    check_word(24'h00_0258, 32'hDEAD_BEEF, "CCW5 TIC target read DMA data");
+    check_word(24'h00_0040, 32'h0000_0230, "CSW word 0 after TIC target CCW5");
+    check_word(24'h00_0044, 32'h0C00_0000, "CSW word 1 CE|DE, residual=0");
+
+    // =========================================================================
+    // Test 70: Channel error semantics -- unaligned CAW (CS_PROG), initial TIC
+    // (CS_PROG), short read without SLI (CS_IL), and protection check (CS_PROT).
+    // =========================================================================
+    // 70a: unaligned CAW (0x204) -> SIO CC=1, CSW CS_PROG (0x20)
+    start_reset();
+    poke_word(24'h00_0048, 32'h0000_0204);
+    poke_hex(24'h00_0100, "9C00000C41F0010807FF");
+    run_cycles(200);
+    check(psw[29:28] === 2'd1, "SIO unaligned CAW did not set CC 1");
+    check_word(24'h00_0044, 32'h0020_0000, "SIO unaligned CAW CSW CS_PROG");
+
+    // 70b: initial CCW is TIC -> SIO CC=1, CSW CS_PROG (0x20)
+    start_reset();
+    poke_word(24'h00_0048, 32'h0000_0200);
+    poke_dw(24'h00_0200, 64'h0800_0208_0000_0000);
+    poke_hex(24'h00_0100, "9C00000C41F0010807FF");
+    run_cycles(200);
+    check(psw[29:28] === 2'd1, "SIO initial TIC did not set CC 1");
+    check_word(24'h00_0044, 32'h0020_0000, "SIO initial TIC CSW CS_PROG");
+
+    // 70c: short read (device sends 2 bytes, CCW asks 6, SLI=0) -> CS_IL (0x40), residual=4
+    start_reset();
+    dev_rd_pos = 0; dev_rec_idx = 0;
+    dev_rd_buf[0] = 8'hAB; dev_rd_buf[1] = 8'hCD;
+    dev_rec_len[0] = 2; dev_rec_stat[0] = US_CE | US_DE;
+    poke_word(24'h00_0048, 32'h0000_0200);
+    poke_dw(24'h00_0200, 64'h0200_0260_0000_0006);
+    poke_hex(24'h00_0100, "9C00000C9D00000C4720010441F0011007FF");
+    run_cycles(300);
+    check_word(24'h00_0044, 32'h0C40_0004, "short read CSW CE|DE|IL, residual=4");
+
+    // 70d: channel protection violation (CAW key=2 vs block 1 key=5) -> CS_PROT (0x10)
+    start_reset();
+    set_key(1, 4'd5, 1'b0); // block 1 (0x0800..0x0FFF) key=5
+    dev_rd_pos = 0; dev_rec_idx = 0;
+    dev_rd_buf[0] = 8'h99; dev_rd_buf[1] = 8'h88;
+    dev_rec_len[0] = 2; dev_rec_stat[0] = US_CE | US_DE;
+    poke_word(24'h00_0800, 32'h1234_5678); // protected sentinel
+    poke_word(24'h00_0048, 32'h2000_0200); // CAW key=2, CCW at 0x200
+    poke_dw(24'h00_0200, 64'h0200_0800_0000_0002);
+    poke_hex(24'h00_0100, "9C00000C9D00000C4720010441F0011007FF");
+    run_cycles(300);
+    check_word(24'h00_0800, 32'h1234_5678, "channel protection preserved storage");
+    check_word(24'h00_0044, 32'h0C10_0002, "channel protection CSW CS_PROT, residual=2");
+
+    // =========================================================================
+    // Test 71: HIO halting an active channel operation (p. 84).
+    // =========================================================================
+    start_reset();
+    dev_slow_mode = 1'b1;
+    io_halt_seen  = 1'b0;
+    dev_rd_pos = 0; dev_rec_idx = 0;
+    dev_rec_len[0] = 8; dev_rec_stat[0] = US_CE | US_DE;
+    poke_word(24'h00_0048, 32'h0000_0200);
+    poke_dw(24'h00_0200, 64'h0200_0270_0000_0008);
+    // SIO 0x00C (stays busy in slow mode); HIO 0x00C -> CC=1, CSW stored; loop
+    poke_hex(24'h00_0100, "9C00000C9E00000C41F0010C07FF");
+    run_cycles(300);
+    dev_slow_mode = 1'b0;
+
+    check(int_count == 0, "HIO caused an unexpected interruption");
+    check(io_halt_seen, "HIO did not assert io_halt_req");
+    check(psw[29:28] === 2'd1, "HIO on busy device did not set CC 1");
+    check_word(24'h00_0044, 32'h0C00_0008, "HIO CSW CE|DE, residual=8");
+
+    // =========================================================================
+    // Test 72: I/O Interruption (0x38 Old PSW / 0x78 New PSW) waking Wait State
+    // when channel 0 mask (PSW bit 0 = 0x80) is enabled (pp. 15-17, 98-100).
+    // =========================================================================
+    start_reset();
+    dev_rd_pos = 0; dev_rec_idx = 0;
+    dev_rd_buf[0] = 8'h42; dev_rd_buf[1] = 8'h43;
+    dev_rec_len[0] = 2; dev_rec_stat[0] = US_CE | US_DE;
+    poke_word(24'h00_0048, 32'h0000_0200);
+    poke_dw(24'h00_0200, 64'h0200_0280_0000_0002);
+    // I/O New PSW at 0x78 -> handler at 0x340 (channel 0 masked off)
+    poke_dw(24'h00_0078, 64'h0000_0000_0000_0340);
+    poke_hex(24'h00_0340, "4170007741F0034407FF"); // LA 7,0x77; self-loop
+    // Wait-state PSW at 0x290: sysMask=0x80 (ch 0 enabled), Wait=1 (bit 14 -> 0x0002), IA=0x110
+    poke_dw(24'h00_0290, 64'h8002_0000_0000_0110);
+    // SIO 0x00C (masked: sysMask=0); LPSW 0x290 (enables ch0 + enters Wait State!)
+    poke_hex(24'h00_0100, "9C00000C82000290");
+    run_cycles(400);
+
+    check(int_count == 1, "I/O interruption was not taken once");
+    check(last_int_code == 16'h000C, "I/O interruption code is not 0x000C");
+    check_gpr(7, 32'h0000_0077);
+    check_word(24'h00_0038, 32'h8002_000C, "I/O old PSW word 0 (sysMask=80, W=1, code=000C)");
+    check_word(24'h00_003C, 32'h0000_0110, "I/O old PSW word 1 (ILC=0, IA=0x110)");
+    check_word(24'h00_0044, 32'h0C00_0000, "I/O interruption stored CSW CE|DE, residual=0");
+
+    // =========================================================================
+    // Test 73: Standalone IPL from unit 0x00C (pp. 105-107) -- loads 24-byte
+    // IPL record (PSW + CCW1 + CCW2) into 0x00, chains CCW1 to read boot code
+    // into 0x400, stores 0x000C at 0x02, loads IPL PSW, and runs boot code.
+    // =========================================================================
+    start_reset();
+    dev_rd_pos  = 0;
+    dev_rec_idx = 0;
+    // Record 0 (24 bytes): IPL PSW (IA=0x400) + IPL CCW1 (READ 12 bytes -> 0x400, SLI) + CCW2
+    // 0x00: 00000000 00000400  (IPL PSW)
+    // 0x08: 02000400 2000000C  (IPL CCW1: READ 12 bytes into 0x400, SLI=1, CC=0)
+    // 0x10: 00000000 00000000  (IPL CCW2: unused)
+    dev_rd_buf[0]  = 8'h00; dev_rd_buf[1]  = 8'h00; dev_rd_buf[2]  = 8'h00; dev_rd_buf[3]  = 8'h00;
+    dev_rd_buf[4]  = 8'h00; dev_rd_buf[5]  = 8'h00; dev_rd_buf[6]  = 8'h04; dev_rd_buf[7]  = 8'h00;
+    dev_rd_buf[8]  = 8'h02; dev_rd_buf[9]  = 8'h00; dev_rd_buf[10] = 8'h04; dev_rd_buf[11] = 8'h00;
+    dev_rd_buf[12] = 8'h20; dev_rd_buf[13] = 8'h00; dev_rd_buf[14] = 8'h00; dev_rd_buf[15] = 8'h0C;
+    for (int k = 16; k < 24; k++) dev_rd_buf[k] = 8'h00;
+    dev_rec_len[0]  = 24;
+    dev_rec_stat[0] = US_CE | US_DE;
+    // Record 1 (12 bytes): boot program at 0x400: LA 1,0x55; AR 1,1; LA 15,0x40A; BCR 15,15
+    // 41 10 00 55 | 1A 11 | 41 F0 04 0A | 07 FF
+    dev_rd_buf[24] = 8'h41; dev_rd_buf[25] = 8'h10; dev_rd_buf[26] = 8'h00; dev_rd_buf[27] = 8'h55;
+    dev_rd_buf[28] = 8'h1A; dev_rd_buf[29] = 8'h11; dev_rd_buf[30] = 8'h41; dev_rd_buf[31] = 8'hF0;
+    dev_rd_buf[32] = 8'h04; dev_rd_buf[33] = 8'h0A; dev_rd_buf[34] = 8'h07; dev_rd_buf[35] = 8'hFF;
+    dev_rec_len[1]  = 12;
+    dev_rec_stat[1] = US_CE | US_DE;
+
+    // Pulse ipl_req right as reset releases
+    rst_n = 1'b0;
+    ipl_dev_addr = 11'h00C;
+    ipl_req = 1'b1;
+    repeat (2) @(posedge clk);
+    rst_n = 1'b1;
+    @(posedge clk);
+    @(posedge clk);
+    ipl_req = 1'b0;
+    repeat (400) @(posedge clk);
+
+    check(int_count == 0, "standalone IPL caused an unexpected interruption");
+    check(!ipl_active, "ipl_active did not clear after IPL completion");
+    check_word(24'h00_0000, 32'h0000_000C, "IPL device address 0x000C stored at 0x02-0x03");
+    check_gpr(1, 32'h0000_00AA);
+
+    // =========================================================================
     // Report
     // =========================================================================
     if (errors == 0) begin
-      $display("IBM S360 M10 CORE TESTS PASSED (%0d checks)", checks);
+      $display("IBM S360 M13 CORE TESTS PASSED (%0d checks)", checks);
       $finish;
     end else begin
-      $display("IBM S360 M10 CORE TESTS FAILED: %0d error(s) in %0d checks", errors, checks);
+      $display("IBM S360 M13 CORE TESTS FAILED: %0d error(s) in %0d checks", errors, checks);
       $fatal(1, "testbench failures");
     end
   end

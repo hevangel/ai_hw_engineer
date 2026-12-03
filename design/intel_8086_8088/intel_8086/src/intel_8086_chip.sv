@@ -41,6 +41,10 @@ module intel_8086_chip (
     flags_o,
     output logic [2:0] queue_count_o
 );
+  logic next_valid, next_write, next_io, next_intack, next_accept;
+  logic [19:0] next_address;
+  logic [1:0] next_be, next_segment;
+  logic [15:0] next_wdata;
   logic req, writing, fetching, first, io, intack, core_ready, redirect, locked, suspend_prefetch, inhibit_arbitration;
   logic [19:0] address;
   logic [1:0] be, segment_code;
@@ -56,6 +60,15 @@ module intel_8086_chip (
       .clk(clk),
       .rst_n(!reset_i),
       .bus_ready_i(core_ready),
+      .bus_next_accept_i(next_accept),
+      .bus_next_valid_o(next_valid),
+      .bus_next_write_o(next_write),
+      .bus_next_io_o(next_io),
+      .bus_next_intack_o(next_intack),
+      .bus_next_addr_o(next_address),
+      .bus_next_be_o(next_be),
+      .bus_next_segment_o(next_segment),
+      .bus_next_wdata_o(next_wdata),
       .bus_rdata_i(read_data),
       .intr_i(intr_i && !arbitration_pending),
       .nmi_i(nmi_i),
@@ -97,6 +110,15 @@ module intel_8086_chip (
       .hold_i(hold_i),
       .rqgt_n_i(rqgt_n_i),
       .eu_req_i(req),
+      .eu_next_valid_i(next_valid),
+      .eu_next_write_i(next_write),
+      .eu_next_io_i(next_io),
+      .eu_next_intack_i(next_intack),
+      .eu_next_addr_i(next_address),
+      .eu_next_be_i(next_be),
+      .eu_next_segment_i(next_segment),
+      .eu_next_wdata_i(next_wdata),
+      .eu_next_accept_o(next_accept),
       .eu_write_i(writing),
       .eu_fetch_i(fetching),
       .eu_first_i(first),

@@ -1,0 +1,29 @@
+[tasks]
+bmc
+prove
+cover
+
+[options]
+bmc: mode bmc
+prove: mode prove
+cover: mode cover
+bmc: depth 24
+cover: depth 24
+prove: depth 8
+multiclock on
+
+[engines]
+bmc: smtbmc z3
+prove: smtbmc z3
+cover: smtbmc z3
+
+[script]
+read -formal -sv -I formal amd_am29540.sv
+prep -top amd_am29540
+clk2fflogic
+memory_map
+setundef -zero
+
+[files]
+../src/amd_am29540.sv
+amd_am29540_props.sv
