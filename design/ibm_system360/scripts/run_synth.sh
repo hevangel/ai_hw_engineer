@@ -26,4 +26,26 @@ if grep -qE 'Latch inferred' "$HERE/work/synth/yosys.log"; then
     exit 1
 fi
 echo "no latches inferred"
-echo "=== synthesis completed (log: work/synth/yosys.log) ==="
+echo "=== CPU synthesis completed (log: work/synth/yosys.log) ==="
+
+echo "=== ibm_s360 M14 peripheral synthesis (Yosys) ==="
+for mod in ibm_s360_dev_mux ibm_s360_1052 ibm_s360_2540 ibm_s360_1403 ibm_s360_2311; do
+    log="$HERE/work/synth/yosys_${mod}.log"
+    (cd "$HERE/src" && yosys -p "
+        read_verilog -sv periph/${mod}.sv
+        hierarchy -check -top ${mod}
+        synth -top ${mod} -run begin:fine
+        check
+        stat
+    ") > "$log" 2>&1
+    cells=$(grep -E '^[[:space:]]+[0-9]+ cells$' "$log" | tail -1 | tr -d ' ')
+    probs=$(grep -E 'Found and reported' "$log" | tail -1)
+    echo "  ${mod}: ${cells} (${probs})"
+    if grep -qE 'Latch inferred' "$log"; then
+        echo "ERROR: latches inferred in ${mod}:"
+        grep -E 'Latch inferred' "$log"
+        exit 1
+    fi
+done
+echo "no peripheral latches inferred"
+echo "=== synthesis completed (logs: work/synth/yosys*.log) ==="

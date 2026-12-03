@@ -73,10 +73,13 @@ Deliverables and their evidence:
 4. **DAT** (#398): the Model 67 address translation; storage keys,
    `SSK`/`ISK`, and both operand and instruction-fetch protection are complete
    (M8, M11).
-5. **Channels and IPL** (#386): channel subsystem, CAW/CCW/CSW engine,
-   I/O interruptions (`0x38`/`0x78`), standalone IPL, and pluggable device
-   adapter bus are complete (M13). Next: physical peripherals (#404-#408), then
-   Model 30 (#393).
+5. **Channels, IPL, and Peripherals** (#386, #404, #405, #406, #408): channel
+   subsystem, CAW/CCW/CSW engine, I/O interruptions (`0x38`/`0x78`), standalone
+   IPL, and pluggable device adapter bus are complete (M13); the N-device
+   channel multiplexer (`ibm_s360_dev_mux`) and RTL controllers for the 1052
+   console (`0x01F`), 2540 card reader/punch (`0x00C`/`0x00D`), 1403 line
+   printer (`0x00E`), and 2311 CKD disk / 2841 control unit (`0x190`) are
+   complete (M14). Next: 2400 magnetic tape (#407) and Model 30 (#393).
 
 ## Risks
 

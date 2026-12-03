@@ -21,3 +21,26 @@ verilator --binary --timing -Wall -I"$HERE/src" -Wno-BLKSEQ -Wno-PROCASSINIT -Wn
 cat "$HERE/work/sim/verilator.log"
 grep -q 'IBM S360 M13 CORE TESTS PASSED' "$HERE/work/sim/verilator.log"
 echo "=== ibm_s360 M13 core simulation passed ==="
+
+echo "=== ibm_s360 M14 peripheral simulation (Verilator) ==="
+verilator --binary --timing -Wall -I"$HERE/src" -Wno-BLKSEQ -Wno-PROCASSINIT -Wno-UNUSEDSIGNAL \
+    -j 4 --top-module tb_ibm_s360_periph \
+    --Mdir "$HERE/work/sim/obj_periph" \
+    "$HERE/src/ibm_s360_alu.sv" \
+    "$HERE/src/ibm_s360_addr.sv" \
+    "$HERE/src/ibm_s360_psw.sv" \
+    "$HERE/src/ibm_s360_fpu.sv" \
+    "$HERE/src/ibm_s360_channel.sv" \
+    "$HERE/src/ibm_s360_cpu.sv" \
+    "$HERE/src/periph/ibm_s360_dev_mux.sv" \
+    "$HERE/src/periph/ibm_s360_1052.sv" \
+    "$HERE/src/periph/ibm_s360_2540.sv" \
+    "$HERE/src/periph/ibm_s360_1403.sv" \
+    "$HERE/src/periph/ibm_s360_2311.sv" \
+    "$HERE/tb/tb_ibm_s360_periph.sv" \
+    > "$HERE/work/sim/build_periph.log" 2>&1
+
+(cd "$HERE" && ./work/sim/obj_periph/Vtb_ibm_s360_periph > work/sim/verilator_periph.log 2>&1)
+cat "$HERE/work/sim/verilator_periph.log"
+grep -q 'IBM S360 M14 PERIPHERAL TESTS PASSED' "$HERE/work/sim/verilator_periph.log"
+echo "=== ibm_s360 M14 peripheral simulation passed ==="
