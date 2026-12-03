@@ -26,6 +26,11 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-03 - 386: task-return #TS, BS16# read lanes, NMI unmask, TF/REP and LOCK# found by external review](2026-12-03-i386-fable-review-defects.md)
+  External review found IRET with NT=1 always faulting with #TS, BS16# read
+  lanes shared wrongly between bus unit and bench, NMI staying masked after
+  task-return IRET, TF not trapping between REP iterations, and LOCK# missing
+  outside INTA; added pin-level DX/SX regression `scripts/run_review.sh`.
 - [2026-12-03 - Am9517 / Am9517A review: REV_A status/demand divergence and multi-clock CPU strobes](2026-12-03-amd-am9517-review-rev-a-strobes.md)
   An external review comparing DS79, APP79, DS80, and MAME exposed a spurious
   `REV_A=1` status-bit change, a missing `REV_A=1` demand+autoinitialize DREQ

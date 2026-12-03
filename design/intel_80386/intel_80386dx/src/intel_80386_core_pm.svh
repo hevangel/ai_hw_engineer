@@ -344,6 +344,7 @@
               else if (dhi[10:8] == 3'b001 || dhi[11:8] == 4'h5) begin
                 // TSS or task gate: task switch (PRM 7.5).
                 if (dhi[14:13] < cpl || dhi[14:13] < n_cs[1:0]) `C_FAULTE(13, {n_cs[15:2], 2'b00})
+                else if (dhi[11:8] != 4'h5 && n_cs[2]) `C_FAULTE(13, {n_cs[15:2], 2'b00})
                 else if (dhi[11:8] == 4'h5 && !dhi[15]) `C_FAULTE(11, {n_cs[15:2], 2'b00})
                 else if (dhi[11:8] == 4'h5 && (dlo[18] || sel_oob(dlo[31:16])))
                   `C_FAULTE(13, {dlo[31:18], 2'b00})
@@ -611,7 +612,7 @@
               nt_limit <= desc_limit(dlo, dhi);
               nt_attr <= desc_attr(dhi);
               nt_daddr <= d_addr;
-              if (dhi[12] || dhi[10:8] != 3'b001 ||
+              if (dhi[12] || dhi[10] || !dhi[8] ||
                   (t_kind == 2'd2 ? !dhi[9] : dhi[9]))
                 `C_FAULTE(t_kind == 2'd2 ? 10 : 13, {t_sel[15:2], 2'b00})
               else if (!dhi[15]) `C_FAULTE(11, {t_sel[15:2], 2'b00})
@@ -653,6 +654,7 @@
               tr_sel <= t_sel; tr_base <= nt_base; tr_limit <= nt_limit;
               tr_attr <= nt_attr | 17'h2;
               cr0[3] <= 1'b1;
+              if (t_kind == 2'd2) nmi_block <= 1'b0;
               f_count <= 5'd0;
               tstep <= 6'd20;
             end
@@ -687,7 +689,7 @@
                 case (f_count)
                   5'd0: ;
                   5'd1: n_eip <= {16'b0, mdata[15:0]};
-                  5'd2: t2 <= {eflags[31:16], mdata[15:0]};
+                  5'd2: t2 <= {16'b0, mdata[15:0]};
                   5'd3, 5'd4, 5'd5, 5'd6, 5'd7, 5'd8, 5'd9, 5'd10:
                     gpr[3'(f_count - 5'd3)] <= {16'hFFFF, mdata[15:0]};
                   5'd15: ldt_sel <= mdata[15:0];

@@ -46,6 +46,7 @@ module intel_80386dx_bus (
     input  logic        fetch_i,
     input  logic        inta_i,
     input  logic        special_i,
+    input  logic        lock_i,
     input  logic [31:0] addr_i,
     input  logic [2:0]  size_i,
     input  logic [31:0] wdata_i,
@@ -102,17 +103,21 @@ module intel_80386dx_bus (
     both_halves = cur_mask[1:0] != 2'b0 && cur_mask[3:2] != 2'b0;
   end
 
-  assign hlda = hold && st == B_IDLE;
+  assign hlda = hold && st == B_IDLE && lock_n;
   // The data bus follows the current cycle, not the (possibly pipelined)
   // address and status pins.
   assign d_oe = (st == B_T1 || st == B_T2) && cur_doe;
 
   // This cycle's read lanes merged into the transaction image.
+  // HRM 3.1.9 (BS16 cycle): when BS16# is active and only BE2#/BE3# are
+  // active, data for D31-D24 arrives on D15-D8 and D23-D16 on D7-D0.
   logic [63:0] lanes_n;
+  logic [31:0] din_m;
   always_comb begin
+    din_m = (!bs16_n && cur_mask[1:0] == 2'b00) ? {d_i[15:0], d_i[15:0]} : d_i;
     lanes_n = lanes;
     for (int k = 0; k < 4; k++)
-      if (cur_mask[k]) lanes_n[(second ? 32 : 0) + 8 * k +: 8] = d_i[8 * k +: 8];
+      if (cur_mask[k]) lanes_n[(second ? 32 : 0) + 8 * k +: 8] = din_m[8 * k +: 8];
   end
 
   always_ff @(posedge clk) begin
@@ -128,7 +133,7 @@ module intel_80386dx_bus (
     end else begin
       case (st)
         B_IDLE: begin
-          if (req_i && !ack_o && !hold) begin
+          if (req_i && !ack_o && (!hold || !lock_n)) begin
             dw0 <= addr_i[31:2];
             two <= mask1 != 4'b0 && !inta_i && !special_i;
             second <= 1'b0;
@@ -143,9 +148,10 @@ module intel_80386dx_bus (
             cur_doe <= we_i && !special_i;
             st <= B_T1;
             ads_n <= 1'b0;
+            lock_n <= !(inta_i || lock_i);
             if (inta_i) begin
               a_o <= 30'd1; be_n <= 4'b1110; mio_o <= 1'b0; dc_o <= 1'b0; wr_o <= 1'b0;
-              lock_n <= 1'b0; cur_mask <= 4'b0001;
+              cur_mask <= 4'b0001;
             end else if (special_i) begin
               // Halt (byte address 2, BE2#) or shutdown (byte address 0,
               // BE0#) special cycle.
@@ -157,6 +163,8 @@ module intel_80386dx_bus (
               mio_o <= !io_i; dc_o <= !fetch_i; wr_o <= we_i;
               d_o <= wdup(wlanes[31:0], mask0);
             end
+          end else if (!lock_i) begin
+            lock_n <= 1'b1;
           end
         end
         B_T1: begin
@@ -195,12 +203,12 @@ module intel_80386dx_bus (
               // addressed and continues in its T2.
               rdata_o <= 32'(lanes_n >> (8 * a_lo_q));
               ack_o <= 1'b1;
-              lock_n <= 1'b1;
+              if (!lock_i) lock_n <= 1'b1;
               xpiped <= 1'b0;
               two <= 1'b0; second <= 1'b0; inta2 <= 1'b0; is_inta <= 1'b0; piped <= 1'b0;
               lanes <= '0; a_lo_q <= 2'd0; size_q <= 3'd4; cur_mask <= 4'hF; cur_doe <= 1'b0;
             end else st <= B_DONE;
-          end else if (!na_n && !has_next && !xpiped && !both_halves && !is_inta && nx_valid_i) begin
+          end else if (!na_n && !has_next && !xpiped && !both_halves && !is_inta && lock_n && nx_valid_i) begin
             // NA# at the last cycle of a transaction: issue the lookahead
             // code read.
             xpiped <= 1'b1;
@@ -217,7 +225,7 @@ module intel_80386dx_bus (
           end
         end
         default: begin
-          lock_n <= 1'b1;
+          if (!lock_i) lock_n <= 1'b1;
           be_n <= 4'hF;
           rdata_o <= 32'(lanes >> (8 * a_lo_q));
           ack_o <= 1'b1;

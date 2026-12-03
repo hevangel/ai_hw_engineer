@@ -18,12 +18,12 @@ The 386SX is the 386 architecture behind a 16-bit external data bus and a 24-bit
 
 - **State timing.** One `clk` is one bus state; the CLK2 phase is not modelled. A cycle is T1 (ADS# low, address and cycle definition valid) followed by T2 states until READY# is sampled low at the end of a T2.
 - **Splitting.** A core transaction of 1–4 bytes becomes one to three word cycles in ascending address order. Each byte uses the lane of its address: BLE# selects D7–D0 for even addresses and BHE# selects D15–D8 for odd ones. A dword at an odd address is a BHE#-only cycle, a word cycle, then a BLE#-only cycle.
-- **Cycle definition.** M/IO#, D/C# and W/R# as on the DX. INTA is two locked cycles at byte addresses 4 and 0, with the vector on D7–D0 of the second. Halt is a write cycle at byte address 2.
+- **Cycle definition.** M/IO#, D/C# and W/R# as on the DX. INTA is two locked cycles at byte addresses 4 and 0, with the vector on D7–D0 of the second. Halt is a write cycle at byte address 2; shutdown is a write cycle at byte address 0.
 - **Address width.** The SX drives A23–A1, so physical addresses wrap at 16 MB. The trace bench maps the BIOS ROM at FF0000h–FFFFFFh and runs Bochs with 15 MB of RAM.
 
 | Id | Assumption | Status |
 | --- | --- | --- |
-| B1 | NA# is ignored; no address pipelining | The SX permits non-pipelined operation; pipelined timing is unvalidated |
+| B1 | NA# pipelining is built within a transaction and across transactions for the prefetch queue's next code read; core data transactions start with a T1 | Exercised by the SX pin-level lockstep runs (NA# asserted randomly in T2) |
 | B2 | No idle states between the INTA cycles; the prefetch-driven bus order of the part is not modelled | Needs the datasheet timing diagrams and a physical trace |
 | B3 | The split order of misaligned transfers (ascending address) | Unvalidated against a physical SX |
 
