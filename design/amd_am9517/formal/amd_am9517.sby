@@ -2,23 +2,40 @@
 bmc
 prove
 cover
+bmc_a
+prove_a
+cover_a
 
 [options]
 bmc: mode bmc
 bmc: depth 32
+bmc_a: mode bmc
+bmc_a: depth 32
 prove: mode prove
+prove_a: mode prove
 cover: mode cover
 cover: depth 36
+cover_a: mode cover
+cover_a: depth 36
 
 [engines]
 bmc: abc bmc3
+bmc_a: abc bmc3
 prove: abc pdr
+prove_a: abc pdr
 cover: smtbmc z3
+cover_a: smtbmc z3
 
 [script]
 bmc: read -formal -D FORMAL amd_am9517.sv
+bmc_a: read -formal -D FORMAL amd_am9517.sv
 prove: read -formal -D FORMAL amd_am9517.sv
+prove_a: read -formal -D FORMAL amd_am9517.sv
 cover: read -formal -D FORMAL -D FORMAL_COVER amd_am9517.sv
+cover_a: read -formal -D FORMAL -D FORMAL_COVER amd_am9517.sv
+bmc_a: chparam -set REV_A 1 amd_am9517
+prove_a: chparam -set REV_A 1 amd_am9517
+cover_a: chparam -set REV_A 1 amd_am9517
 async2sync
 prep -top amd_am9517
 
