@@ -16,6 +16,8 @@ sh "$SCRIPT_DIR/run_alu.sh"
 sh "$SCRIPT_DIR/run_units.sh"
 sh "$SCRIPT_DIR/run_bus.sh"
 sh "$SCRIPT_DIR/run_native.sh"
+sh "$SCRIPT_DIR/run_native_software.sh"
+sh "$SCRIPT_DIR/run_mutation.sh"
 sh "$SCRIPT_DIR/run_negative.sh"
 sh "$SCRIPT_DIR/run_software.sh"
 if [ "${I8080_LONG:-0}" = 1 ]; then sh "$SCRIPT_DIR/run_exerciser.sh"; fi

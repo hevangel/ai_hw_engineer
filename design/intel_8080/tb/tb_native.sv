@@ -71,6 +71,16 @@ module tb_native;
     end
   end
 
+  // transfer log from pins only: one entry per bus cycle, taken in T3 (DBIN or WR_n low)
+  int n_x;
+  logic [15:0] xlog_a [0:255];
+  logic [7:0] xlog_d [0:255];
+  logic [7:0] xlog_s [0:255];
+  always @(posedge clk) if (!reset_i && (dbin_o || !wr_n_o) && tstate_o == 4'd4) begin
+    if (n_x < 256) begin xlog_a[n_x] <= a_o; xlog_d[n_x] <= dbin_o ? d_i : d_o; xlog_s[n_x] <= st_lat; end
+    n_x <= n_x + 1;
+  end
+
   // ------------------------------------------------------------------ expected table (CSV)
   int exp_n [0:255][0:1];
   int exp_type [0:255][0:1][0:7];

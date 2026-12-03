@@ -25,6 +25,18 @@ for pat in 'alias (08|CB|D9|dd) ' 'XTHL SP=8000$' 'injected XTHL' 'HLT status 8A
         echo "NEGATIVE CONTROL ERROR: no failure for $pat"; rc=1
     fi
 done
+# The native top wrapping the old core must fail the native XTHL manual-order check.
+mkdir -p "$OLD_DIR/native"
+verilator --binary --timing --top-module tb_native -j 4 -Wno-fatal -Wno-WIDTH -MAKEFLAGS CFG_CXXFLAGS_PCH_I=-include \
+    --Mdir "$OLD_DIR/native/obj" -o native -I"$DESIGN_DIR/tb" "$DESIGN_DIR/src/intel_8080_alu.sv" \
+    "$OLD_DIR/old_rtl/intel_8080.sv" "$DESIGN_DIR/src/intel_8080_native.sv" "$DESIGN_DIR/tb/tb_native.sv" \
+    > "$OLD_DIR/native/build.log" 2>&1 || { tail -20 "$OLD_DIR/native/build.log"; exit 1; }
+(cd "$DESIGN_DIR" && "$OLD_DIR/native/obj/native" +CSV="$DESIGN_DIR/scripts/i8080_timing.csv" > "$OLD_DIR/native/native.log" 2>&1) || true
+if grep -q '^FAIL: XTHL SP=8000: M4 must write H to SP+1 first' "$OLD_DIR/native/native.log"; then
+    echo "old core on native top detected: native XTHL order"
+else
+    echo "NEGATIVE CONTROL ERROR: native XTHL order check did not fail on old core"; rc=1
+fi
 tail -1 "$OLD_DIR/bus_summary.txt"
 if [ "$rc" -eq 0 ]; then echo "NEGATIVE CONTROL PASSED: old RTL fails new checks"; fi
 exit "$rc"

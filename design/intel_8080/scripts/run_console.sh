@@ -3,7 +3,8 @@
 # exit without per-instruction traces. Compares console bytes, retirement counts and rolling
 # state checkpoint hashes (every 2**20 retirements).
 # usage: run_console.sh PROGRAM.COM NAME WORK_DIR [ALU.sv CORE.sv]
-# env: RUN_TIMEOUT (seconds, default 7200) bounds each simulator run; MAXRET bounds RTL retirements.
+# env: NATIVE=1 runs the program on the pin-level top intel_8080_native (tb_software -DNATIVE);
+#      RUN_TIMEOUT (seconds, default 7200) bounds each simulator run; MAXRET bounds RTL retirements.
 set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 DESIGN_DIR=$(dirname "$SCRIPT_DIR")
@@ -12,13 +13,17 @@ ALU=${4:-$DESIGN_DIR/src/intel_8080_alu.sv}
 CORE=${5:-$DESIGN_DIR/src/intel_8080.sv}
 TIMEOUT=${RUN_TIMEOUT:-7200}
 mkdir -p "$WORK_DIR"
+NATIVE_SRC=""; NATIVE_DEF=""
+if [ "${NATIVE:-0}" = 1 ]; then
+    NATIVE_SRC="$DESIGN_DIR/src/intel_8080_native.sv"; NATIVE_DEF="+define+NATIVE"
+fi
 if [ ! -x "$WORK_DIR/oracle_trace" ] || [ "$SCRIPT_DIR/oracle_trace.c" -nt "$WORK_DIR/oracle_trace" ]; then
     gcc -std=c99 -O3 "$SCRIPT_DIR/oracle_trace.c" \
         "$DESIGN_DIR/../amd_am9080/references/superzazu/i8080.c" -o "$WORK_DIR/oracle_trace"
 fi
 verilator --binary --timing --top-module tb_software -O3 -j 8 \
     -MAKEFLAGS CFG_CXXFLAGS_PCH_I=-include -CFLAGS -O3 \
-    --Mdir "$WORK_DIR/obj" -o i8080_console "$ALU" "$CORE" "$DESIGN_DIR/tb/tb_software.sv" \
+    --Mdir "$WORK_DIR/obj" -o i8080_console $NATIVE_DEF "$ALU" "$CORE" $NATIVE_SRC "$DESIGN_DIR/tb/tb_software.sv" \
     > "$WORK_DIR/build.log" 2>&1 || { tail -20 "$WORK_DIR/build.log"; exit 1; }
 PREFIX="$WORK_DIR/$NAME"
 start=$(date +%s)

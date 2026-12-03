@@ -327,7 +327,60 @@ task automatic reset_tests();
   end
 endtask
 
+// XTHL manual order (state table p. 2-18): M1 fetch, M2 read (SP), M3 read (SP+1), M4 write
+// H to SP+1, M5 write L to SP. Same assertions as tb_bus_order.sv xthl_test, taken from native
+// pins (status latched at SYNC, data at T3), with SP wrap and READY stalls.
+task automatic xthl_order_one(input logic [15:0] spv, input int mode, input bit hold);
+  logic [15:0] s1;
+  s1 = spv + 16'd1;
+  clear_mem(); load_setup();
+  put(0, 8'h31); put(1, spv[7:0]); put(2, spv[15:8]);
+  put(16'h0100, 8'h21); put(16'h0101, 8'h34); put(16'h0102, 8'h12);   // LXI H,1234
+  put(16'h0103, 8'he3); put(16'h0104, 8'h76);                        // XTHL; HLT
+  put(spv, 8'haa); if (s1 != 16'h0000) put(s1, 8'hbb);
+  reset_meas(16'hffff); n_x = 0; rmode = mode;
+  do_reset(3);
+  // With SP=FFFF the high stack byte lives at 0000: poke it after the setup code has run.
+  for (int i = 0; i < 2000 && pc_o != 16'h0103; i++) @(posedge clk);
+  if (s1 == 16'h0000) mem[16'h0000] = 8'hbb;
+  if (hold) begin
+    for (int i = 0; i < 400; i++) begin
+      hold_i <= (i % 23) > 15; @(posedge clk);
+    end
+    hold_i <= 0;
+  end
+  clks(260);
+  rmode = 0;
+  begin
+    int base;
+    base = -1;
+    for (int i = 0; i < n_x && i < 256; i++) if (base < 0 && xlog_a[i] == 16'h0103 && xlog_s[i] == 8'ha2) base = i;
+    if (base < 0 || base + 5 > n_x) fail($sformatf("XTHL SP=%04x: cycles not found (base %0d n %0d)", spv, base, n_x));
+    else begin
+      if (xlog_d[base] !== 8'he3) fail("XTHL: M1 opcode");
+      if (xlog_s[base+1] !== 8'h86 || xlog_a[base+1] !== spv || xlog_d[base+1] !== 8'haa) fail($sformatf("XTHL SP=%04x: M2 got %02x@%04x/%02x", spv, xlog_s[base+1], xlog_a[base+1], xlog_d[base+1]));
+      if (xlog_s[base+2] !== 8'h86 || xlog_a[base+2] !== s1 || xlog_d[base+2] !== 8'hbb) fail($sformatf("XTHL SP=%04x: M3 got %02x@%04x/%02x", spv, xlog_s[base+2], xlog_a[base+2], xlog_d[base+2]));
+      if (xlog_s[base+3] !== 8'h04 || xlog_a[base+3] !== s1 || xlog_d[base+3] !== 8'h12) fail($sformatf("XTHL SP=%04x: M4 must write H to SP+1 first, got %02x@%04x/%02x", spv, xlog_s[base+3], xlog_a[base+3], xlog_d[base+3]));
+      if (xlog_s[base+4] !== 8'h04 || xlog_a[base+4] !== spv || xlog_d[base+4] !== 8'h34) fail($sformatf("XTHL SP=%04x: M5 must write L to SP second, got %02x@%04x/%02x", spv, xlog_s[base+4], xlog_a[base+4], xlog_d[base+4]));
+      if (xlog_a[base+5] !== 16'h0104) fail($sformatf("XTHL SP=%04x: next fetch %04x", spv, xlog_a[base+5]));
+    end
+  end
+  if (mem[spv] !== 8'h34 || mem[s1] !== 8'h12) fail($sformatf("XTHL SP=%04x: final memory %02x %02x", spv, mem[spv], mem[s1]));
+  if (regs_o[15:0] !== {8'hbb, 8'haa}) fail($sformatf("XTHL SP=%04x: HL=%04x", spv, regs_o[15:0]));
+  if (sp_o !== spv) fail("XTHL: SP changed");
+  cases++;
+endtask
+task automatic xthl_order_tests();
+  for (int m = 0; m < 3; m++) begin
+    xthl_order_one(16'h8000, m, 0);
+    xthl_order_one(16'hffff, m, 0);
+  end
+  xthl_order_one(16'h8000, 1, 1);
+  xthl_order_one(16'hffff, 2, 1);
+endtask
+
 task automatic run_directed();
+  xthl_order_tests();
   stall_tests();
   prog_tests();
   hold_tests();

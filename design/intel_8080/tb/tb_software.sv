@@ -18,17 +18,49 @@ module tb_software;
   int expected_writes, expected_outs;
   logic unit_mode=0, console_only=0, exit_seen=0;
   int hash_fd;
+`ifdef NATIVE
+  longint unsigned tick_count=0;
+`endif
   longint unsigned retired=0, max_retired=0, chain=64'hcbf29ce484222325;
   int unit_cases=0, rows_remaining=0, unit_id, unit_variant, patch_count;
   logic [7:0] unit_opcode, patch_data;
   logic [15:0] patch_address;
   logic opcode_seen [0:255];
+`ifdef NATIVE
+  // Native mode: the same oracle comparison runs on the pin-level top intel_8080_native. A
+  // transaction monitor reconstructs the functional-core view from pins only: one 'req' pulse
+  // in the T3 state of every bus cycle, with the cycle type decoded from the status byte latched
+  // at SYNC (manual Table 2-1), the address from A, the write data from D, and the memory/I/O
+  // read data supplied by this fixture (8228-style decode of the latched status). Architectural
+  // state and retirement come from the shared core through the native top's observation ports.
+  logic reset_i, sync_o, dbin_o, wr_n_o, wait_o, a_oe_o, d_oe_o;
+  logic [3:0] tstate_o;
+  logic [7:0] st_mon, d_o;
+  logic unused_nat;
+  intel_8080_native dut (.clk(clk), .reset_i(reset_i), .ready_i(ready), .hold_i(1'b0), .int_i(1'b0),
+      .d_i(rdata), .a_o(addr), .a_oe_o(a_oe_o), .d_o(d_o), .d_oe_o(d_oe_o), .sync_o(sync_o),
+      .dbin_o(dbin_o), .wr_n_o(wr_n_o), .wait_o(wait_o), .hlda_o(hlda), .inte_o(inte),
+      .tstate_o(tstate_o), .retire_o(retire), .pc_o(pc), .sp_o(sp), .regs_o(regs), .flags_o(flags));
+  assign reset_i = !rst_n;
+  always @(posedge clk) if (sync_o) st_mon <= d_o;
+  assign req = tstate_o == 4'd4;                  // T3
+  assign status = st_mon;
+  assign io = st_mon[4] | st_mon[6];              // OUT or INP status bit
+  assign write_en = !st_mon[1];                   // WO_n low
+  assign wdata = d_o;
+  assign intack = 1'b0;
+  assign fault = 1'b0;
+  assign halted = dut.c_halted;
+  assign unused_nat = a_oe_o ^ d_oe_o ^ dbin_o ^ wr_n_o ^ wait_o;
+  always_comb rdata = io ? addr[7:0]^8'h5a : memory[addr];
+`else
   intel_8080 dut (.clk(clk), .rst_n(rst_n), .bus_ready_i(ready), .bus_rdata_i(rdata),
       .int_i(1'b0), .hold_i(1'b0), .bus_req_o(req), .bus_write_o(write_en),
       .bus_io_o(io), .bus_intack_o(intack), .bus_addr_o(addr), .bus_wdata_o(wdata),
       .bus_status_o(status), .inte_o(inte), .hlda_o(hlda), .halted_o(halted),
       .retire_o(retire), .fault_o(fault), .pc_o(pc), .sp_o(sp), .regs_o(regs), .flags_o(flags));
   always_comb rdata = io ? addr[7:0]^8'h5a : memory[addr];
+`endif
 
   // Console-only mode: no per-retirement oracle trace; rolling FNV-1a state checkpoints
   // every 2**20 retirements are compared against oracle_trace --console-only afterwards.
@@ -146,11 +178,17 @@ module tb_software;
     rst_n=1;
     forever begin
       // READY stalls on a reproducible schedule also exercise real-code waits.
+`ifdef NATIVE
+      // READY low in a pseudo-random subset of states: T2 stalls insert TW states.
+      ready = !(tick_count%7==3 || tick_count%11==5);
+      tick_count++;
+`else
       ready=1'(checked%7!=3) || clk;
       // An occasional one-step stall, not a permanently blocked instruction.
       if (checked%7==3 && req) begin
         ready=0; #5; clk=1; #5; clk=0; ready=1;
       end
+`endif
       if (fault || hlda || intack || halted)
         $fatal(1,"unexpected control unit=%0d test=%h variant=%0d expected fetch=%h/%h pc=%h fault=%b halt=%b rows=%0d",
                unit_id,unit_opcode,unit_variant,before_pc,opcode,pc,fault,halted,rows_remaining);
@@ -186,5 +224,9 @@ module tb_software;
     end
   end
   // Console-only runs are bounded by +MAXRET and the wrapper script's wall-clock timeout.
+`ifdef NATIVE
+  initial begin #20000000000; if (!console_only) $fatal(1,"software watchdog expired"); end
+`else
   initial begin #200000000; if (!console_only) $fatal(1,"software watchdog expired"); end
+`endif
 endmodule
