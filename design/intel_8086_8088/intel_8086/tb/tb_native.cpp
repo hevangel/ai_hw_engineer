@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -28,6 +29,10 @@ public:
     unsigned qs_seen=0;
     uint64_t eu_pairs=0,eu_direct=0,tw_total=0,last_start_cycle=0,last_start_tw=0;
     uint8_t last_start_status=4;
+    // Diagnostic (I8086_PAIR_DIAG): non-direct EU->EU pairs inside one
+    // instruction, keyed by opcode, ModRM reg field and the two pin statuses.
+    uint64_t retires=0,last_start_retires=0;
+    std::map<std::string,uint64_t> slow_pairs;
     unsigned halt_indications=0;
     bool halt_previous=false;
     // Pin-only bus-cycle start monitor (ALE in minimum mode, passive->active
@@ -50,7 +55,15 @@ public:
         if(st!=4 && last_start_status!=4){
             ++eu_pairs;
             if(cycles-last_start_cycle==4+(tw_total-last_start_tw))++eu_direct;
+            else if(retires==last_start_retires){
+                auto *r=dut.rootp;char key[64];
+                std::snprintf(key,sizeof key,"op %02x /%u st %u->%u gap %llu",unsigned(r->intel_8086_chip__DOT__eu__DOT__opcode),
+                    unsigned(r->intel_8086_chip__DOT__eu__DOT__modrm>>3&7),unsigned(last_start_status),unsigned(st),
+                    (unsigned long long)(cycles-last_start_cycle-(tw_total-last_start_tw)));
+                ++slow_pairs[key];
+            }
         }
+        last_start_retires=retires;
         last_start_status=st;last_start_cycle=cycles;last_start_tw=tw_total;
     }
     void tick(bool stall=false){
@@ -120,6 +133,7 @@ public:
             if(!saw_fetch){first_fetch_address=fetch_address;first_fetch_byte=fetch_byte;saw_fetch=true;}
         }
         dut.clk=1;dut.eval();++cycles;
+        if(dut.rootp->intel_8086_chip__DOT__eu__DOT__retire_o)++retires;
         if(dut.retire_o)vector_instruction_done=true;
         qs_seen|=1<<dut.qs_o;
         if(phase==4){++waits;++tw_total;}
@@ -218,6 +232,52 @@ static void native_tests(Bench &b){
         for(unsigned i=0;i<1000 && !(b.read()[9]==0 && b.dut.ip_o==0x400);++i)b.tick();
         require(b.acknowledgements==2 && b.read()[4]==0x7ffa && b.memory[0x7ffa]==5,"native IRQ entry");
         b.dut.intr_i=0;b.step(0x401);b.step(5);b.step(6);++cases;
+        // PR 324 review (A11): INTR raised at every offset around a REP STOSW
+        // element boundary. The interrupt must be taken at an element
+        // boundary with a consistent CX/DI/IP, at most one element after the
+        // one in flight (late recognition by one element is the documented
+        // A11 behavior), and the string must finish with all 8 words after IRET.
+        {
+            unsigned worst=0,mid=0;
+            auto words=[&](){unsigned n=0;for(auto &w:b.ordered_writes)if(!(w.first>>20) && (w.first&0xfffff)>=0x3000 && (w.first&0xfffff)<0x3010)++n;return n/2;};
+            for(unsigned d=0;d<60;++d){
+                b.boot({0xbc,0x00,0x80,0xb9,0x08,0x00,0xbf,0x00,0x30,0xb8,0x34,0x12,0xfb,0x90,0xf3,0xab,0xf4});
+                b.set(0x80,0);b.set(0x81,4);b.set(0x82,0);b.set(0x83,0);b.set(0x400,0xcf);
+                for(unsigned i=0;i<2000 && words()<1;++i)b.tick();
+                require(words()>=1,"A11 REP STOSW did not start");
+                for(unsigned i=0;i<d;++i)b.tick();
+                const unsigned w0=words();b.dut.intr_i=1;
+                for(unsigned i=0;i<3000 && b.acknowledgements<2;++i)b.tick();
+                b.dut.intr_i=0;
+                for(unsigned i=0;i<3000 && !(b.read()[9]==0 && b.dut.ip_o==0x400);++i)b.tick();
+                require(b.read()[9]==0 && b.dut.ip_o==0x400,"A11 handler not reached d="+std::to_string(d));
+                const unsigned w1=words();const auto r=b.read();
+                const unsigned saved_ip=b.memory[0x7ffa]|unsigned(b.memory[0x7ffb])<<8;
+                require(w1>=w0 && w1-w0<=1,"A11 elements after INTR d="+std::to_string(d));
+                worst=std::max(worst,w1-w0);
+                // The loop above stops on the clock edge into T4 of the first
+                // element. d=0: INTR is sampled at that T4, the chained offer
+                // of the second element is withdrawn and the interrupt is taken
+                // at this boundary. d=1: INTR first appears on the clock after
+                // T4, when the second element was already handed over, so it is
+                // taken one element later (assumption A11).
+                if(getenv("A11_DIAG"))std::cout<<"d="<<d<<" extra="<<(w1-w0)<<" ip="<<saved_ip<<"\n";
+                if(d==0)require(w1-w0==0,"A11 INTR at element T4 must withdraw the offer, extra="+std::to_string(w1-w0));
+                if(d==1)require(w1-w0==1,"A11 INTR after element T4 must be taken one element later, extra="+std::to_string(w1-w0));
+                if(saved_ip==14){++mid;require(r[1]==8-w1 && r[7]==0x3000+2*w1,"A11 CX/DI mismatch d="+std::to_string(d));}
+                else {
+                    // String already done: taken before HLT (16) or from HALT (17).
+                    require((saved_ip==16 || saved_ip==17) && w1==8 && r[1]==0,"A11 saved IP d="+std::to_string(d)+" ip="+std::to_string(saved_ip));
+                    if(saved_ip==17)continue;
+                }
+                for(unsigned i=0;i<4000 && !b.dut.halted_o;++i)b.tick();
+                require(b.dut.halted_o && words()==8 && b.read()[1]==0 && b.read()[7]==0x3010,"A11 string did not finish d="+std::to_string(d));
+                for(unsigned i=0;i<16;++i)require(b.memory[0x3000+i]==((i&1) ? 0x12:0x34),"A11 data d="+std::to_string(d));
+            }
+            require(mid>0,"A11 no mid-string interrupt");
+            std::cout<<"A11 REP STOSW INTR sweep: max elements after INTR "<<worst<<", mid-string interrupts "<<mid<<"\n";
+            ++cases;
+        }
         // LOCK prevents an arbiter from splitting a read/modify/write cycle.
         b.boot({0xf0,0xff,0x06,0,0x20,0x90,0xf4});
         for(unsigned i=0;i<500 && !(b.dut.phase_o==2 && b.status==5);++i)b.tick();
@@ -498,8 +558,8 @@ static void native_tests(Bench &b){
     }
     // Issue 322: EU->EU direct T4->T1 through the lookahead handshake. Pairs the
     // EU can supply before T4 (second half of an odd-address word, memory or
-    // I/O, read or write; the second interrupt acknowledge) must start at the
-    // minimum T1 spacing; every request must take effect exactly once.
+    // I/O, read or write) must start at the minimum T1 spacing; the two INTA
+    // cycles keep the datasheet's two idle clocks (T1 spacing 6); every request must take effect exactly once.
     {
         const char *eu_env=std::getenv("I8086_EXPECT_EU_SPACING");
         const unsigned expected=eu_env ? unsigned(std::atoi(eu_env)):4;
@@ -516,9 +576,12 @@ static void native_tests(Bench &b){
             for(auto [c,st]:b.cycle_starts)if(st==status_a)d.push_back(c);
             require(d.size()==total,std::string(name)+": request count "+std::to_string(d.size())+" expected "+std::to_string(total));
             if(measure){
+                // Intel 8086 Family User's Manual (1979) fig. 3E2: the 8086 leaves
+                // two idle clocks between its two INTA cycles (T1 spacing 6).
+                const unsigned want=status_a==0 ? 6:expected;
                 for(size_t i=0;i+1<d.size();i+=2){
                     std::cout<<' '<<d[i+1]-d[i];
-                    require(d[i+1]-d[i]==expected,std::string(name)+": EU->EU T1 spacing "+std::to_string(d[i+1]-d[i])+" expected "+std::to_string(expected));
+                    require(d[i+1]-d[i]==want,std::string(name)+": EU->EU T1 spacing "+std::to_string(d[i+1]-d[i])+" expected "+std::to_string(want));
                 }
             }
         };
@@ -549,6 +612,56 @@ static void native_tests(Bench &b){
             b.random_wait=true;
         }
     }
+    // PR 324 review item 6: every intra-instruction EU->EU pair whose second
+    // request does not depend on the first response starts directly (4 clocks
+    // plus READY waits of the first). Dependent pairs (MOVS read->write) keep
+    // their gap. Counted from pins; architectural results are also checked.
+    {
+        struct Pair{const char *name;std::initializer_list<uint8_t> code;unsigned direct,slow;};
+        const Pair pairs[]={
+            {"XCHG [200h],AX read->write",{0xb8,0x11,0x22,0x87,0x06,0x00,0x02,0xf4},1,0},
+            {"LES BX,[200h] read->read",{0xc4,0x1e,0x00,0x02,0xf4},1,0},
+            {"CALL near [200h] read->push",{0xbc,0x00,0x80,0xff,0x16,0x00,0x02},1,0},
+            {"CALL far [200h] read->read->push->push",{0xbc,0x00,0x80,0xff,0x1e,0x00,0x02},3,0},
+            {"CALL far direct push->push",{0xbc,0x00,0x80,0x9a,0x00,0x04,0x00,0x00},1,0},
+            {"RETF pop->pop",{0xbc,0x00,0x80,0xcb},1,0},
+            {"IRET pop->pop->pop",{0xbc,0x00,0x80,0xcf},2,0},
+            {"INT 20h vector reads and pushes",{0xbc,0x00,0x90,0xcd,0x20},4,0},
+            {"CMPSW source->destination",{0xbe,0x00,0x02,0xbf,0x00,0x03,0xa7,0xf4},1,0},
+            {"REP STOSW write->write",{0xbf,0x00,0x03,0xb9,0x04,0x00,0xf3,0xab,0xf4},3,0},
+            {"REP LODSW read->read",{0xbe,0x00,0x02,0xb9,0x04,0x00,0xf3,0xad,0xf4},3,0},
+            {"REPE CMPSW source->destination (element repeat depends on ZF)",{0xbe,0x00,0x02,0xbf,0x00,0x02,0xb9,0x04,0x00,0xf3,0xa7,0xf4},4,3},
+            {"REP MOVSW write->read (read->write dependent)",{0xbe,0x00,0x02,0xbf,0x00,0x03,0xb9,0x04,0x00,0xf3,0xa5,0xf4},3,4},
+        };
+        for(bool mode:{true,false}){
+            b.min_mode=mode;
+            for(bool wait:{false,true}){
+                b.random_wait=wait;
+                for(const auto &p:pairs){
+                    b.boot(p.code);
+                    for(unsigned a=0;a<16;++a)b.set(0x200+a,uint8_t(a==0 ? 0x00:a==1 ? 0x04:a==2 || a==3 ? 0x00:0x40+a));
+                    b.set(0x8000,0x00);b.set(0x8001,0x04);b.set(0x8002,0x00);b.set(0x8003,0x00);
+                    b.set(0x8004,0x02);b.set(0x8005,0xf0);
+                    b.set(0x80,0x00);b.set(0x81,0x04);b.set(0x82,0x00);b.set(0x83,0x00);
+                    b.set(0x400,0xf4);b.set(0x10400,0xf4);
+                    b.eu_pairs=b.eu_direct=0;b.last_start_status=4;b.slow_pairs.clear();
+                    for(unsigned i=0;i<3000 && !b.dut.halted_o;++i)b.tick();
+                    require(b.dut.halted_o,std::string("independent pair test did not halt: ")+p.name);
+                    uint64_t slow=0;for(const auto &[k,v]:b.slow_pairs)slow+=v;
+                    require(b.eu_direct==p.direct && slow==p.slow,std::string(p.name)+(mode ? " min":" max")+
+                        (wait ? " waits":" nowait")+": direct "+std::to_string(b.eu_direct)+" expected "+
+                        std::to_string(p.direct)+", dependent "+std::to_string(slow)+" expected "+std::to_string(p.slow));
+                }
+                // Architectural spot checks on the last-run state of each kind.
+                b.boot({0xb8,0x11,0x22,0x87,0x06,0x00,0x02,0xf4});b.set(0x200,0x33);b.set(0x201,0x44);
+                for(unsigned i=0;i<3000 && !b.dut.halted_o;++i)b.tick();
+                require(b.read()[0]==0x4433 && b.memory[0x200]==0x11 && b.memory[0x201]==0x22,"XCHG chained values");
+                ++cases;
+            }
+            b.random_wait=true;
+        }
+        std::cout<<"Independent intra-instruction EU->EU pairs: all direct in both modes, with and without READY waits\n";
+    }
     std::cout<<"PASS: "<<cases<<" native minimum/maximum-mode bus, prefetch, arbitration and reset scenarios\n";
 }
 // Issue 322 measurement. EU->EU: two consecutive bus cycles that are both EU
@@ -556,6 +669,8 @@ static void native_tests(Bench &b){
 // the READY wait clocks of the first. Counted from pins only.
 static void report_pairs(const Bench &b,const char *name){
     std::cout<<"EU-PAIRS "<<name<<": adjacent EU->EU bus cycles "<<b.eu_pairs<<", started directly (4 clocks + waits) "<<b.eu_direct<<"\n";
+    if(std::getenv("I8086_PAIR_DIAG"))
+        for(const auto &[k,v]:b.slow_pairs)std::cout<<"SLOW-PAIR "<<name<<": "<<k<<" x"<<v<<"\n";
 }
 static void bench_programs(Bench &b){
     struct P{const char *name;std::initializer_list<uint8_t> code;};

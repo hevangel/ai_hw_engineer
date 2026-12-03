@@ -29,7 +29,11 @@ The BIU selects the next transfer at T4 as well as from IDLE, so continuous no-w
 
 ## EU request handshake (issue 322)
 
-The shared EU now publishes the next distinct bus request on a lookahead channel (`bus_next_*`, accepted once through `eu_next_accept_o`) so the BIU can start it directly from T4. Only requests the EU can fully determine before T4 are offered: the second half of an odd-address word (memory or I/O) and the second interrupt acknowledge. Those pairs go from 7 to 4 clocks between T1s; all other EU-to-EU pairs (for example MOVS read then write, stack pushes) are unchanged and still pass through IDLE or a CODE fill. No whole-program speedup is claimed. The level request, 8088 word split, LOCK, arbitration, HALT, READY/Tw and flush behavior are preserved. Details: each chip's `spec/spec.md`; numbers: `intel_8086/report/biu_benchmark.md` (native section). Formal, mutation (new `chain_*` mutants) and the BIU sweep cover the handshake; UVM (xezim) was not run.
+The shared EU now publishes the next distinct bus request on a lookahead channel (`bus_next_*`, accepted once through `eu_next_accept_o`) so the BIU can start it directly from T4. Only requests the EU can fully determine before T4 are offered: the second half of an odd-address word, every independent intra-instruction pair (see the 8086 spec) and, on the 8088 only, the second interrupt acknowledge. Those pairs go from 7 to 4 clocks between T1s; all other EU-to-EU pairs (for example MOVS read then write, stack pushes) are unchanged and still pass through IDLE or a CODE fill. No whole-program speedup is claimed. The level request, 8088 word split, LOCK, arbitration, HALT, READY/Tw and flush behavior are preserved. Details: each chip's `spec/spec.md`; numbers: `intel_8086/report/biu_benchmark.md` (native section). Formal, mutation (new `chain_*` mutants) and the BIU sweep cover the handshake; UVM (xezim) was not run.
+
+## PR 324 review fixes
+
+The BIU handshake review is closed: the vacuous assertion is gone; the 8086 keeps two idle clocks between INTA cycles; the BIU sweep and mutations simulate chained requests in HOLD and RQ/GT windows; joint EU + BIU bounded formal (`formal/intel_8088_joint.sby`, `JOINT_TASKS` selects a subset) checks request, cycle and response association; the sweep EU model withdraws and changes offers; every independent intra-instruction EU pair is offered early. See the verification plan and report.
 
 ## Roadmap ownership
 

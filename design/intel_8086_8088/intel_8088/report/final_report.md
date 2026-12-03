@@ -82,7 +82,7 @@ Remaining gaps: shared EU scheduler and instruction cycle counts, queue-resume t
 
 ## EU request handshake (issue 322) results
 
-Lookahead handshake between the shared EU and both BIUs. Pin-measured T1 spacing for odd-word halves, odd-port IN/OUT and the INTA pair: before 7 clocks (git 83d8dea), after 4. Whole instruction streams are in `intel_8086/report/biu_benchmark.md` (native section); aligned and data-dependent pairs are unchanged and no universal speedup is claimed.
+Lookahead handshake between the shared EU and both BIUs. Pin-measured T1 spacing for odd-word halves, odd-port IN/OUT and the 8088 INTA pair: before 7 clocks (git 83d8dea), after 4. The 8086 INTA pair keeps the two idle clocks of the 1979 Family User's Manual (AP-67, figure 3E2), 6 clocks between T1s. PR 324 review item 6 extends the lookahead to every independent intra-instruction pair (XCHG, LDS/LES, far and indirect CALL, RET far, IRET, interrupt entry, CMPS, REP MOVS/STOS/LODS element boundaries); each starts 4 clocks after the previous T1 plus waits. DEBUG.COM direct EU->EU pairs on the 8086 rise from 116 to 15452 of 18966, and from 324929 to 809009 of 1147131 in the vector corpus. Whole instruction streams are in `intel_8086/report/biu_benchmark.md` (native section); data-dependent and cross-instruction pairs are unchanged and no universal speedup is claimed. The EU BMC was rerun at depth 16 (PASS) and cover (PASS); the depth-24 BMC and PDR prove do not finish within the 30-minute sandbox limit, also on the unmodified base.
 
 | Step | 8086 | 8088 |
 |---|---|---|
@@ -95,3 +95,50 @@ Lookahead handshake between the shared EU and both BIUs. Pin-measured T1 spacing
 | DEBUG.COM | pass | pass |
 | Yosys synthesis | pass | pass |
 | UVM (xezim), PS/2 Model 30 simulator | not run | not run |
+
+## PR 324 review fixes: final results
+
+Fixes: (1) vacuous BIU assertion removed; (2) 8086 INTA two-idle-clock gap (AP-67, figure 3E2; 6 clocks between INTA T1s, 8088 stays 4); (3) simulation of chained requests in the HOLD and RQ/GT window; (4) joint EU + BIU formal (`formal/intel_8088_joint.sby`); (5) BIU sweep EU model withdraws, changes, drops and delays offers; (6) lookahead for every independent intra-instruction EU pair.
+
+| Gate | Result |
+|---|---|
+| strict lint | pass |
+| formal: BIU and ALU bmc, prove, cover; EU cover | pass |
+| formal: EU bmc at depth 16 | pass (depth 24 bmc and PDR prove do not finish in 30 minutes, also on the unmodified base) |
+| formal: joint EU + BIU | superseded: the on-disk logs did not back the earlier "10 tasks pass" claim; see the v1 follow-up below for the 16 tasks run on the final tree |
+| BIU requester sweep (224 runs) | pass |
+| mutations | all killed (12 mutants plus baseline; chain_ignore_window and chain_stale_intack killed by the BIU simulation) |
+| vectors (639,000 per mode, direct, min, max) | pass |
+| DEBUG.COM, startup figure 2-63 | pass |
+| Yosys synthesis | pass |
+| benchmark (`run_benchmark.sh`) | regenerated, `intel_8086/report/biu_benchmark.md` |
+| UVM (xezim), PS/2 Model 30 simulator | not run, unavailable (simulator segfaults at startup on the base too) |
+
+Limits: the joint formal is bounded (no unbounded proof of the full EU), the chained-request kinds without a joint program (for example CALL/RET, string ops) rely on the directed native tests, the sweep and the EU formal.
+
+## PR 324 review v1 follow-up: results on the final tree
+
+Review `.agents/tasks/task-eu-handshake/2026-12-01-120000-review.md` (v1) found five issues. Changes: three joint programs (REP STOSB with INTR, LES, CALL near [m]); an offer-history assertion in the joint harness (every re-offer in one transfer equals the first offer); a directed native test of the REP element interrupt timing (8086 member spec assumption A11); the A11 timing noted in the offered-pairs list of the spec; `JOINT_ONLY=1` in `scripts/run_formal.sh`. The EU and BIU RTL did not change.
+
+Joint EU + BIU formal, `formal/intel_8088_joint.sby`, each task run with `JOINT_ONLY=1 JOINT_TASKS=<task> sh scripts/run_formal.sh` against the final harness and RTL (sources in every `work/formal/intel_8088_joint_<task>/src/` match the committed files; logs in `work/formal/intel_8088_joint_<task>.log`, all ending `DONE (PASS, rc=0)`). Times are wall clock with 2 to 8 tasks sharing 8 vCPUs.
+
+| Program | Code | BMC (abc bmc3) | Cover (smtbmc boolector) |
+|---|---|---|---|
+| word_read | MOV AX,[200h] | PASS, depth 36, 15 min | PASS, depth 36, 5 min |
+| odd_write | MOV [301h],AX | PASS, depth 36, 15 min | PASS, depth 36, 5 min |
+| xchg | XCHG [201h],AX | PASS, depth 36, 14 min | PASS, depth 36, 14 min |
+| io | OUT 21h,AX | PASS, depth 36, 19 min | PASS, depth 36, 4 min |
+| inta | STI; HLT, INTR free | PASS, depth 44, 24 min | PASS, depth 46, 8 min |
+| rep_stos | STI; MOV CL,2; REP STOSB, INTR free | PASS, depth 40, 28 min | PASS, depth 44 (GUIDE), 4 min |
+| les | LES AX,[200h] | PASS, depth 36, 13 min | PASS, depth 46, 26 min |
+| call_m | CALL [200h] | PASS, depth 36, 15 min | PASS, depth 36, 19 min |
+
+GUIDE: the REP STOSB cover task assumes READY high, no HOLD or RQ/GT and minimum mode; the unconstrained cover did not reach the second element within 30 minutes. The BMC task for the same program is unconstrained. The REP cover reaches the hand-over, the completion of the chained element, an offer withdrawn while INTR is high and the offer returning after INTR drops; the offer-history assertion holds in the BMC task. The 8088 INTA BMC depth is 44, not 46: depth 46 needs more than the 30-minute session limit. With READY high the first vector word read completes at step 41.
+
+| Gate | Result |
+|---|---|
+| native directed tests (`scripts/run_native.sh`), including the new A11 REP STOSW INTR sweep | pass, 42 scenarios; INTR at the element T4 is taken at that boundary, INTR first high on the next clock is taken one element later, at most one element after INTR |
+| vectors through the native chip (639,000 per mode, min and max) | pass |
+| BIU sweep, mutations, synthesis, lint | not rerun: the RTL is unchanged since the results above |
+
+Limits: the joint formal is bounded, with no unbounded proof of the full EU. RET far, IRET, interrupt-entry pushes, CALL FAR, CMPS and MOVS/LODS have no joint program and rely on the directed native tests, the vector corpora and the EU formal. The 8086 two-idle-clock INTA gap and the REP interrupt timing (8086 member spec A10 and A11) are assumptions; the testbenches check the implemented numbers and are not evidence for them against silicon.

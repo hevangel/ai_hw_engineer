@@ -1,5 +1,6 @@
 #!/bin/sh
 # BIU-level randomized requester test with an independent pin scoreboard (issue 320).
+# Issue 322 and PR 324 review: the requester models EU offers that appear late, are withdrawn, changed or dropped, INTA pairs, HOLD and RQ/GT arbitration around chained requests.
 # Usage: run_biu_tb.sh <8086|8088> [seeds] ; SRC_DIR overrides the BIU source dir,
 # JOBS sets the parallel sweep width, CYCLES the clocks per run.
 set -eu
@@ -27,6 +28,8 @@ BIN="$WORK/Vintel_${CHIP}_biu"
             echo "--seed $s --cycles $CYCLES $mode --wait 60 --data 60 --flush 5 --hold 4"
             echo "--seed $s --cycles $CYCLES $mode --wait 5 --data 80 --flush 0 --gap 0"
             echo "--seed $s --cycles $CYCLES $mode --wait 20 --data 90 --flush 1 --gap 0 --ctl 10 --chain 90"
+            echo "--seed $s --cycles $CYCLES $mode --wait 10 --data 90 --flush 1 --gap 0 --ctl 3 --chain 100 --offer 100 --wd 0 --hold 12 --rq 12"
+            echo "--seed $s --cycles $CYCLES $mode --wait 15 --data 90 --flush 1 --gap 0 --ctl 20 --chain 100 --offer 40 --wd 25 --drop 40 --hold 6 --rq 6"
         done
         s=$((s + 1))
     done

@@ -21,7 +21,7 @@ for chip in $CHIPS; do
     git -C "$REPO" show "$BASE:$REL/intel_$chip/src/intel_${chip}_biu.sv" > "$OUT/before_$chip/intel_${chip}_biu.sv"
     for v in before after; do
         src="$OUT/before_$chip"; [ "$v" = after ] && src="$ROOT/intel_$chip/src"
-        SRC_DIR="$src" WORK="$OUT/${v}_${chip}_build" SEEDS=0 JOBS=1 CYCLES=1000 EXTRA_CFLAGS="-DNO_NEXT_CHANNEL" \
+        SRC_DIR="$src" WORK="$OUT/${v}_${chip}_build" SEEDS=0 JOBS=1 CYCLES=1000 EXTRA_CFLAGS="-DNO_NEXT_CHANNEL -DNO_INTA_GAP_CHECK" \
             sh "$SCRIPT_DIR/run_biu_tb.sh" "$chip" 0 > "$OUT/${v}_${chip}_build.log" 2>&1 || true
     done
 done
@@ -79,8 +79,12 @@ build_native() { # chip tag srcroot
     echo "Counts come from bus pins: an EU->EU pair is two consecutive bus cycles that are both data/INTA cycles;"
     echo "direct means the second T1 follows the first by exactly 4 clocks plus READY waits. On the 8088 the BIU's own"
     echo "second byte of an aligned word is also counted as a direct pair, before and after."
-    echo "Only pairs whose second request does not depend on the first response are offered early (second half of an"
-    echo "odd-address word, second INTA). All other EU->EU pairs still go through IDLE or a CODE fill. No universal speedup is claimed."
+    echo "Only pairs whose second request does not depend on the first response are offered early: second half of an"
+    echo "odd-address word, the independent intra-instruction pairs (XCHG, LDS/LES, far/indirect CALL, RET far, IRET,"
+    echo "interrupt entry, CMPS, REP MOVS/STOS/LODS element boundaries) and the second INTA on the 8088 only (the 8086 keeps"
+    echo "two idle clocks between INTA cycles per the 1979 Family User's Manual AP-67, figure 3E2). Dependent pairs (RMW"
+    echo "writeback, MOVS read->write, PUSH/POP m, CMPS/SCAS element repeat) and cross-instruction pairs still go through IDLE"
+    echo "or a CODE fill. No universal speedup is claimed."
     for chip in $CHIPS; do
         src="$NAT/before_src_$chip"
         rm -rf "$src"

@@ -14,9 +14,19 @@
 //     eu_next_* is accepted at most once, only with the completion of the current
 //     one, and starts at T1 four clocks later with exactly the offered fields.
 //     Pairs modelled: second half of an odd word (read/write, memory/I/O), INTA.
+//     The EU model behaves like the real shared EU: an offer appears late
+//     (--offer P per clock), may be withdrawn (--wd P) and, while withdrawn,
+//     changed to a different request or dropped (--drop P), and an unaccepted
+//     offer is re-presented later as an ordinary level request. The first INTA
+//     is a whole-word request (BE=3), followed by the second INTA or, rarely,
+//     by a non-INTA request. The 8086 must leave two idle clocks after the first
+//     INTA (6 clocks between T1s, plus waits) and never accepts an INTA offer.
 //   * lock_i, inhibit_i, suspend_i and halted_i vary at random (--ctl P).
+//   * In maximum mode an external master issues RQ/GT0 request pulses (--rq P),
+//     holds the bus for a few clocks and releases it; no bus cycle may start and
+//     no pin may be driven between the CPU grant pulse and the release.
 // Usage: tb_biu --seed N [--max] [--cycles N] [--gap P] [--wait P] [--hold P]
-//        [--flush P] [--data P] [--ctl P] [--chain P] [--no-hold-check]   (probabilities in percent)
+//        [--flush P] [--data P] [--ctl P] [--chain P] [--offer P] [--wd P] [--drop P] [--rq P] [--no-hold-check]   (probabilities in percent)
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -66,6 +76,7 @@ int main(int argc, char **argv) {
     uint64_t seed = 1, cycles = 200000;
     bool maxmode = false, hold_check = true, expect_full = false;
     int gap = 30, waitp = 25, holdp = 1, flushp = 2, datap = 35, ctlp = 2, chainp = 50;
+    int offerp = 70, wdp = 8, dropp = 20, rqp = 0;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         auto next = [&]() { return std::strtoull(argv[++i], nullptr, 0); };
@@ -79,6 +90,10 @@ int main(int argc, char **argv) {
         else if (a == "--data") datap = (int)next();
         else if (a == "--ctl") ctlp = (int)next();
         else if (a == "--chain") chainp = (int)next();
+        else if (a == "--offer") offerp = (int)next();
+        else if (a == "--wd") wdp = (int)next();
+        else if (a == "--drop") dropp = (int)next();
+        else if (a == "--rq") rqp = (int)next();
         else if (a == "--no-hold-check") hold_check = false;
         else if (a == "--expect-full") expect_full = true;
     }
@@ -94,9 +109,15 @@ int main(int argc, char **argv) {
     uint16_t cs = 0x2000, ip = 0, fetch_cs = 0x2000, fetch_ip = 0;  // consume and expected fetch pointers
     bool have_req = false;
     Request req{}, next_req{}, deferred{};
-    bool have_next = false, have_deferred = false;
+    bool have_next = false, have_deferred = false, next_vis = false;
     bool ctl[4] = {false, false, false, false};
-    uint64_t chain_offers = 0, chain_accepts = 0, chain_deferred = 0;
+    uint64_t chain_offers = 0, chain_accepts = 0, chain_deferred = 0, chain_withdrawn = 0, chain_changed = 0;
+    uint64_t chain_dropped = 0, inta_pairs = 0, rq_grants = 0;
+    bool chain_check = false; Request chain_expect{};
+    int64_t inta_t4 = -1;  // clock of the T4 that completed a first INTA
+    // External RQ/GT0 master (maximum mode).
+    int rq_state = 0, rq_count = 0, rq_drive = 3;
+    bool rq_granted = false;
     int gap_left = 0;
     bool hold_on = false;
     // Statistics.
@@ -144,10 +165,19 @@ int main(int argc, char **argv) {
             uint32_t r = rnd() % 8;
             pending_ip = r == 0 ? 0xffff : r == 1 ? 0xfffe : r == 2 ? 0xfff0 : (uint16_t)rnd();
         }
+        auto arm_follow = [&]() {
+            // The second INTA may be followed by a further data request in the EU.
+            if (req.kind == K_INTA && req.be == 1 && chance(40)) {
+                next_req = req; next_req.kind = chance(50) ? K_MEMRD : K_MEMWR;
+                next_req.addr = (0x80000 | (rnd() & 0x7fffe)) & 0xffffe;
+                next_req.be = 1 + rnd() % 2; next_req.wdata = (uint16_t)rnd();
+                have_next = true; next_vis = false;
+            }
+        };
         if (!have_req && !do_flush) {
             if (gap_left > 0) gap_left--;
             else if (have_deferred) {
-                req = deferred; have_deferred = false; have_req = true;
+                req = deferred; have_deferred = false; have_req = true; arm_follow();
             } else {
                 have_req = true;
                 if (chance(datap)) {
@@ -164,16 +194,24 @@ int main(int argc, char **argv) {
                     if (k == 0 || k == 1) req.kind = K_MEMRD;
                     else if (k == 2 || k == 3) req.kind = K_MEMWR;
                     else if (k == 4) { req.kind = chance(50) ? K_IORD : K_IOWR; req.addr &= 0xffff; }
-                    else { req.kind = K_INTA; req.be = 1; }
+                    else { req.kind = K_INTA; req.be = 3; }
                     if (have_last && req.fetch == false && chance(0)) {}
                     last_data = req; have_last = true;
-                    have_next = false;
-                    if (chance(chainp) && (req.kind == K_INTA || req.be == 2) && req.kind != K_CODE) {
+                    have_next = false; next_vis = false;
+                    if (req.kind == K_INTA) {
+                        // First INTA (whole word on the interface), then the second INTA.
+                        have_next = true; inta_pairs++;
+                        next_req = req; next_req.be = 1;
+                        if (chance(10)) {
+                            next_req.kind = chance(50) ? K_MEMRD : K_MEMWR;
+                            next_req.addr = (0x80000 | (rnd() & 0x7fffe)) & 0xffffe;
+                            next_req.be = 1 + rnd() % 2; next_req.wdata = (uint16_t)rnd();
+                        }
+                    } else if (chance(chainp) && req.be == 2) {
                         next_req = req; have_next = true;
                         next_req.be = 1;
                         next_req.addr = (req.addr + 2) & 0xffffe;
                         next_req.wdata = (uint16_t)rnd();
-                        if (req.kind == K_INTA) next_req.addr = req.addr;
                     }
                 } else {
                     req.fetch = true; req.kind = K_CODE;
@@ -198,9 +236,41 @@ int main(int argc, char **argv) {
             else if (ctl[i] && chance(25)) ctl[i] = false;
         }
         dut.lock_i = ctl[0]; dut.inhibit_i = ctl[1]; dut.suspend_i = ctl[2]; dut.halted_i = ctl[3];
-        // Lookahead channel: offered whenever a data request is on the interface.
+        // External RQ/GT0 master: request pulse, wait for the CPU grant pulse,
+        // hold for 1-5 clocks, release pulse, one idle clock.
+        rq_drive = 3;
+        if (maxmode && rqp) {
+            if (rq_state == 0) { if (chance(rqp)) { rq_drive = 2; rq_state = 1; } }
+            else if (rq_state == 2) {
+                if (rq_count > 0) rq_count--;
+                else { rq_drive = 2; rq_state = 3; rq_count = 3; }
+            } else if (rq_state == 3) {
+                if (rq_count > 0) rq_count--;
+                else { rq_state = 0; rq_granted = false; }
+            }
+        }
+        dut.rqgt_n_i = rq_drive & (dut.rqgt_n_o | (~dut.rqgt_oe_o & 3));
+        // Lookahead channel. The offer appears at a random clock while the
+        // data request is on the interface, may be withdrawn, and may then
+        // change content or disappear. It never changes while visible.
+        if (have_req && !req.fetch && have_next) {
+            if (!next_vis) {
+                if (chance(offerp)) next_vis = true;
+                else if (chance(15) && req.kind != K_INTA) {
+                    // EU changes its mind while nothing is offered.
+                    uint32_t k = rnd() % 4;
+                    next_req.kind = k == 0 ? K_MEMRD : k == 1 ? K_MEMWR : k == 2 ? K_IORD : K_IOWR;
+                    next_req.addr = (next_req.kind == K_IORD || next_req.kind == K_IOWR) ? (rnd() & 0xfffe) : ((0x80000 | (rnd() & 0x7fffe)) & 0xffffe);
+                    next_req.be = 1 + rnd() % 2; next_req.wdata = (uint16_t)rnd();
+                    chain_changed++;
+                }
+            } else if (chance(wdp)) {
+                next_vis = false; chain_withdrawn++;
+                if (req.kind != K_INTA && chance(dropp)) { have_next = false; chain_dropped++; }
+            }
+        } else next_vis = false;
 #ifndef NO_NEXT_CHANNEL
-        dut.eu_next_valid_i = have_req && !req.fetch && have_next;
+        dut.eu_next_valid_i = have_req && !req.fetch && have_next && next_vis;
         dut.eu_next_write_i = next_req.kind == K_MEMWR || next_req.kind == K_IOWR;
         dut.eu_next_io_i = next_req.kind == K_IORD || next_req.kind == K_IOWR;
         dut.eu_next_intack_i = next_req.kind == K_INTA;
@@ -230,9 +300,19 @@ int main(int argc, char **argv) {
 #else
         bool chain_accept = false;  // BIU revisions before issue 322 have no lookahead port
 #endif
-        if (chain_accept && !(ready_out && have_req && !req.fetch && have_next))
+        if (chain_accept && !(ready_out && have_req && !req.fetch && have_next && next_vis))
             fail(t, "lookahead accepted without completing a request or without an offer");
+#ifdef CHIP8086
+        if (chain_accept && next_req.kind == K_INTA) fail(t, "8086 accepted an INTA from the lookahead channel");
+#endif
         int status = dut.status_o;
+        if (maxmode && rqp && rq_state == 1 && !(dut.rqgt_n_o & 1) && (dut.rqgt_oe_o & 1)) {
+            rq_state = 2; rq_count = 1 + rnd() % 5; rq_granted = true; rq_grants++;
+        }
+        if (rq_granted && rq_state == 2 && t > 0 && status != 7)
+            fail(t, "bus cycle active between RQ/GT0 grant and release");
+        if (rq_granted && rq_state == 2 && (dut.ad_oe_o || dut.control_oe_o || dut.address_status_oe_o))
+            fail(t, "pins driven between RQ/GT0 grant and release");
         bool grant = dut.hlda_o || (!maxmode ? false : false);
         if (hold_check && !maxmode && dut.hlda_o) {
             hold_cycles++;
@@ -241,6 +321,8 @@ int main(int argc, char **argv) {
         }
         (void)grant;
         bool at_start = status != 7 && status != 3 && prev_status == 7;
+        // An accepted lookahead request starts its T1 on the very next clock.
+        if (chain_check && !at_start) fail(t, "accepted lookahead request did not start a bus cycle at the next clock");
         if (at_start) {
             Event e{};
             uint32_t addr_lo;
@@ -272,6 +354,16 @@ int main(int argc, char **argv) {
                 else bubbles += extra;
             }
             last_start = (int64_t)t;
+#ifdef CHIP8086
+            // 1979 Family User's Manual: two idle clock states between the two
+            // INTA cycles, so the next T1 is at least 3 clocks after the T4
+            // that completed the first INTA (a direct start would be 1).
+#ifndef NO_INTA_GAP_CHECK  // benchmark only: the pre-review BIU has no INTA gap
+            if (inta_t4 >= 0 && (int64_t)t - inta_t4 < 3)
+                fail(t, "8086 cycle starts " + std::to_string((int64_t)t - inta_t4) + " clocks after the first INTA T4, minimum 3");
+#endif
+            inta_t4 = -1;
+#endif
             last_cycle_waits = 0;
             cycles_started++;
             kinds[e.kind]++;
@@ -306,6 +398,14 @@ int main(int argc, char **argv) {
                 fetch_ip = (uint16_t)(fetch_ip + nbytes);
                 code_bytes += nbytes;
             }
+            if (chain_check) {
+                static const Kind want_kind[] = {K_CODE, K_MEMRD, K_MEMWR, K_IORD, K_IOWR, K_INTA};
+                (void)want_kind;
+                if (e.kind != chain_expect.kind) fail(t, std::string("lookahead cycle kind ") + kname[e.kind] + " expected " + kname[chain_expect.kind]);
+                if (chain_expect.kind != K_INTA && e.addr != (chain_expect.addr | (chain_expect.be == 2 ? 1u : 0u)))
+                    fail(t, "lookahead cycle address mismatch");
+            }
+            chain_check = false;
             cur = e; cycle_active = true; in_cycle_clocks = true;
             // Record non-CODE for request matching (reads and writes).
             if (e.kind != K_CODE) events.push_back(e);
@@ -391,15 +491,19 @@ int main(int argc, char **argv) {
                 }
             }
             for (int c = 0; c < ncyc; c++) events.pop_front();
+            if (WIDE && req.kind == K_INTA && req.be == 3) inta_t4 = (int64_t)t;
             accepted_data++; retired++;
-            if (have_next) chain_offers++;
+            if (have_next && next_vis) chain_offers++;
             if (chain_accept) {
                 // The offered request becomes the current one at once and is
                 // never presented again as a duplicate of the completed one.
                 chain_accepts++;
-                req = next_req; have_next = false; have_req = true;
+                chain_check = true; chain_expect = next_req;
+                req = next_req; have_next = false; next_vis = false; have_req = true;
+                arm_follow();
             } else {
                 have_req = false; gap_left = chance(gap) ? 1 + rnd() % 6 : 0;
+                next_vis = false;
                 if (have_next) {
                     // Not taken (arbitration, flush, CODE fill): the EU presents it later, after a gap.
                     deferred = next_req; have_deferred = true; have_next = false; chain_deferred++;
@@ -429,13 +533,16 @@ int main(int argc, char **argv) {
     if (expect_full && bubbles != 0) fail(t, "idle bubbles " + std::to_string(bubbles) + " in continuous eligible CODE fetch");
     std::printf("PASS: %s %s seed %llu: %llu clocks, %llu bus cycles (%llu back-to-back at 4, %llu bubble clocks), "
                 "%llu CODE bytes, %llu data requests, %llu retired, %llu waits, %llu flushes, %llu hold clocks, "
-                "%llu starvation, lookahead %llu offered %llu accepted %llu deferred\n",
+                "%llu starvation, lookahead %llu offered %llu accepted %llu deferred %llu withdrawn %llu changed %llu dropped, "
+                "%llu INTA pairs, %llu RQ/GT grants\n",
                 WIDE ? "8086" : "8088", maxmode ? "max" : "min", (unsigned long long)seed,
                 (unsigned long long)t, (unsigned long long)cycles_started, (unsigned long long)spacing4,
                 (unsigned long long)bubbles, (unsigned long long)code_bytes, (unsigned long long)accepted_data,
                 (unsigned long long)retired, (unsigned long long)waits, (unsigned long long)flushes,
                 (unsigned long long)hold_cycles, (unsigned long long)starvation,
                 (unsigned long long)chain_offers, (unsigned long long)chain_accepts,
-                (unsigned long long)chain_deferred);
+                (unsigned long long)chain_deferred, (unsigned long long)chain_withdrawn,
+                (unsigned long long)chain_changed, (unsigned long long)chain_dropped,
+                (unsigned long long)inta_pairs, (unsigned long long)rq_grants);
     return 0;
 }
