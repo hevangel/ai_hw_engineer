@@ -48,3 +48,4 @@ Strict Verilator `-Wall` lint checks the complete native hierarchy; the EU build
 - Formal: new BIU asserts (offer only with completion, exact field hand-over, response only at T4, CODE then distinct EU no bubble), new EU asserts (offer stable, hand-over exact), covers for all offered kinds; bmc, prove and cover pass.
 - BIU sweep: models offers, accepts and deferrals, varies lock, inhibit, suspend and halted. Mutations: five `chain_*` mutants killed.
 - Regression status: lint, formal, BIU sweep, mutations, vectors, native, DEBUG.COM, synthesis pass; UVM (xezim) and PS/2 Model 30 not runnable here.
+- BIU sweep EU model (PR 324 review items 3 and 5): offers that appear late, are withdrawn, changed or dropped; INTA pairs with the 8086 two-idle-clock check; HOLD and RQ/GT0 master around chained requests; next-clock start check for every accepted offer. Mutants `chain_ignore_window`, `chain_stale_intack` and `inta_no_gap` are killed in this simulation.

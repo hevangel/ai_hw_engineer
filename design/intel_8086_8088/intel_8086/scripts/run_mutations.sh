@@ -1,6 +1,7 @@
 #!/bin/sh
 # Negative controls for the T4->T1 BIU transition (issues 320, 322; the chain_*
-# mutants replay or mis-accept the EU lookahead request). Each mutant is
+# mutants replay or mis-accept the EU lookahead request; inta_no_gap and
+# chain_accept_inta remove the 8086 two-idle-clock INTA spacing). Each mutant is
 # applied with sed to a private copy of the design tree and must be detected by
 # the BMC task or the native pin-level tests; the unmutated copy must pass.
 # Usage: run_mutations.sh [8086|8088|both] ; JOBS=8 sets the parallelism.
@@ -64,6 +65,8 @@ chain_replay_wdata|both|s/cycle_wdata <= eu_next_wdata_i;/cycle_wdata <= eu_wdat
 chain_no_valid|both|s/eu_fetch_i \&\& eu_next_valid_i;/eu_fetch_i;/
 chain_ignore_window|both|s/assign eu_next_accept_o = start_window \&\& eu_chain;/assign eu_next_accept_o = eu_chain;/
 chain_stale_intack|both|s/cycle_intack <= eu_next_intack_i;/cycle_intack <= eu_intack_i;/
+inta_no_gap|8086|s/ \&\& !inta_hold//
+chain_accept_inta|8086|s/ \&\& !eu_next_intack_i \&\&/ \&\&/
 lane_swap|8086|s/queue\[tail\] <= cycle_be == 2 ? response_data\[15:8\] : response_data\[7:0\];/queue[tail] <= cycle_be == 2 ? response_data[7:0] : response_data[15:8];/
 lane_swap|8088|s/queue\[tail\] <= response_data\[7:0\];/queue[tail] <= response_data[15:8];/
 LIST
