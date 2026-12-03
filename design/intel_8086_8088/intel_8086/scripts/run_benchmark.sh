@@ -21,7 +21,7 @@ for chip in $CHIPS; do
     git -C "$REPO" show "$BASE:$REL/intel_$chip/src/intel_${chip}_biu.sv" > "$OUT/before_$chip/intel_${chip}_biu.sv"
     for v in before after; do
         src="$OUT/before_$chip"; [ "$v" = after ] && src="$ROOT/intel_$chip/src"
-        SRC_DIR="$src" WORK="$OUT/${v}_${chip}_build" SEEDS=0 JOBS=1 CYCLES=1000 EXTRA_CFLAGS="-DNO_NEXT_CHANNEL" \
+        SRC_DIR="$src" WORK="$OUT/${v}_${chip}_build" SEEDS=0 JOBS=1 CYCLES=1000 EXTRA_CFLAGS="-DNO_NEXT_CHANNEL -DNO_INTA_GAP_CHECK" \
             sh "$SCRIPT_DIR/run_biu_tb.sh" "$chip" 0 > "$OUT/${v}_${chip}_build.log" 2>&1 || true
     done
 done

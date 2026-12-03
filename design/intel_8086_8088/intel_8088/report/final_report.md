@@ -95,3 +95,23 @@ Lookahead handshake between the shared EU and both BIUs. Pin-measured T1 spacing
 | DEBUG.COM | pass | pass |
 | Yosys synthesis | pass | pass |
 | UVM (xezim), PS/2 Model 30 simulator | not run | not run |
+
+## PR 324 review fixes: final results
+
+Fixes: (1) vacuous BIU assertion removed; (2) 8086 INTA two-idle-clock gap (AP-67, figure 3E2; 6 clocks between INTA T1s, 8088 stays 4); (3) simulation of chained requests in the HOLD and RQ/GT window; (4) joint EU + BIU formal (`formal/intel_8088_joint.sby`); (5) BIU sweep EU model withdraws, changes, drops and delays offers; (6) lookahead for every independent intra-instruction EU pair.
+
+| Gate | Result |
+|---|---|
+| strict lint | pass |
+| formal: BIU and ALU bmc, prove, cover; EU cover | pass |
+| formal: EU bmc at depth 16 | pass (depth 24 bmc and PDR prove do not finish in 30 minutes, also on the unmodified base) |
+| formal: joint EU + BIU, 10 tasks (5 bmc depth 36/46, 5 cover) | pass, bounded model checking only |
+| BIU requester sweep (224 runs) | pass |
+| mutations | all killed (12 mutants plus baseline; chain_ignore_window and chain_stale_intack killed by the BIU simulation) |
+| vectors (639,000 per mode, direct, min, max) | pass |
+| DEBUG.COM, startup figure 2-63 | pass |
+| Yosys synthesis | pass |
+| benchmark (`run_benchmark.sh`) | regenerated, `intel_8086/report/biu_benchmark.md` |
+| UVM (xezim), PS/2 Model 30 simulator | not run, unavailable (simulator segfaults at startup on the base too) |
+
+Limits: the joint formal is bounded (no unbounded proof of the full EU), the chained-request kinds without a joint program (for example CALL/RET, string ops) rely on the directed native tests, the sweep and the EU formal.

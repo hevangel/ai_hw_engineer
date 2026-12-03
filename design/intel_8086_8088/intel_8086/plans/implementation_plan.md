@@ -17,3 +17,7 @@ Step: select the next transfer at T4 as well as IDLE with ownership tracking, th
 ## EU request handshake (issue 322, done)
 
 Shared EU lookahead channel (`bus_next_*`) and BIU accept (`eu_next_accept_o`) for odd-word second halves and the second INTA (8088 only; the 8086 BIU keeps two idle clocks between INTA cycles per AP-67 figure 3E2); level request unchanged. Files: `intel_8086/src/intel_8086.sv`, both BIUs and chip wrappers. PR 324 review item 6: the shared EU also offers every independent intra-instruction pair (XCHG, LDS/LES/far pointer, CALL near/far [m], CALL far, RET far/IRET pops, interrupt entry reads and pushes, CMPS, REP MOVS/STOS/LODS element boundaries) and folds the skipped states into the hand-over edge. Out of scope: data-dependent pairs (RMW writeback, MOVS read then write, PUSH/POP m, CMPS/SCAS element repeat) and cross-instruction pairs.
+
+## PR 324 review fixes (done)
+
+Removed the vacuous BIU assertion, added the 8086 INTA two-idle-clock gap, extended the BIU sweep EU model (withdraw, change, HOLD and RQ/GT around chains), added joint EU + BIU formal (`formal/intel_8086_joint.{sv,sby}`) and extended the lookahead to every independent intra-instruction pair. Details: [verification plan](verification_plan.md).

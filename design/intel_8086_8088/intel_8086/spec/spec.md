@@ -127,3 +127,7 @@ the physical CS:instruction-start address. `waiting_o` identifies WAITING.
 The XT uses these alongside the existing ESC operand/opcode and TEST input
 to connect the architectural 8087 interface. Native wrappers leave these
 observation outputs unused.
+
+## Joint EU and BIU formal (PR 324 review item 4)
+
+Joint EU + BIU formal (PR 324 review item 4): `formal/intel_8086_joint.{sv,sby}` wires the real shared EU to the real 8086 BIU exactly as in `intel_8086_chip` and checks, independent of whether a request starts from IDLE, from T4 after a CODE fill or through the lookahead handshake, that every data bus cycle starts only for a request the EU presents with that request's status, address, byte enables and write data, that a request completes exactly once at T4 of the cycle it started, and that read data returned to the EU are the lanes latched in that very cycle. One sby task per program (odd read, odd write, XCHG, I/O, INTA), each as BMC (depth 36, INTA 46) and cover; the EU and BIU are read without `-formal` so only the harness properties apply. The result is bounded model checking, not an unbounded proof (PDR did not converge on the full EU). `JOINT_TASKS` selects a subset; the full set takes 30 to 40 minutes on 8 vCPUs.

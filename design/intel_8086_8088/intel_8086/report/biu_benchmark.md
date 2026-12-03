@@ -10,10 +10,10 @@ These are request-timing models, not instruction-accurate CPU runs, and no unive
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | NOP stream | 40000 | 50000 | 39999 | 0 | 0 | 80000 | 100000 | 79998 | 99998 | 80002 | 50003 |
 | register ALU | 38132 | 39872 | 47474 | 40513 | 0 | 76264 | 79744 | 76262 | 79739 | 4409 | 310 |
-| load/store | 34442 | 35945 | 62234 | 56221 | 0 | 36666 | 38386 | 52770 | 55131 | 857 | 106 |
-| REP string | 39238 | 40363 | 43047 | 38548 | 0 | 11292 | 11428 | 44879 | 46071 | 16 | 0 |
-| branches | 39240 | 48298 | 43038 | 6810 | 0 | 64812 | 80923 | 40135 | 47221 | 77539 | 63222 |
-| load/store, 1 wait in 4 | 33038 | 34284 | 65160 | 60086 | 2780 | 35358 | 36554 | 50714 | 52556 | 1373 | 207 |
+| load/store | 33595 | 35012 | 65619 | 59954 | 0 | 32648 | 33690 | 49915 | 51851 | 606 | 62 |
+| REP string | 38055 | 39054 | 47781 | 43784 | 0 | 9100 | 9372 | 42600 | 43733 | 2 | 0 |
+| branches | 39199 | 47958 | 43205 | 8170 | 0 | 63437 | 78750 | 39007 | 46477 | 75130 | 60917 |
+| load/store, 1 wait in 4 | 31960 | 33513 | 69490 | 63146 | 2801 | 31040 | 32192 | 47478 | 49604 | 1041 | 159 |
 
 ## Intel 8088
 
@@ -21,10 +21,10 @@ These are request-timing models, not instruction-accurate CPU runs, and no unive
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | NOP stream | 40000 | 50000 | 39999 | 0 | 0 | 40000 | 50000 | 39999 | 49999 | 120001 | 100002 |
 | register ALU | 40000 | 50000 | 39999 | 0 | 0 | 40000 | 50000 | 39999 | 49999 | 66237 | 42003 |
-| load/store | 40374 | 47433 | 38506 | 10268 | 0 | 26137 | 30800 | 37490 | 44051 | 26867 | 10520 |
-| REP string | 41352 | 43830 | 34592 | 24679 | 0 | 8767 | 9150 | 34591 | 36717 | 6631 | 47 |
-| branches | 39489 | 48956 | 42045 | 4176 | 0 | 36131 | 44963 | 25845 | 31455 | 105818 | 91454 |
-| load/store, 1 wait in 4 | 37885 | 44245 | 45334 | 19302 | 3719 | 24431 | 28792 | 35103 | 41134 | 29724 | 13877 |
+| load/store | 39868 | 45775 | 40526 | 16901 | 0 | 24008 | 27204 | 36642 | 41979 | 19935 | 7738 |
+| REP string | 40642 | 42518 | 37430 | 29928 | 0 | 7244 | 7793 | 33681 | 35514 | 710 | 52 |
+| branches | 39512 | 48931 | 41952 | 4275 | 0 | 35553 | 44182 | 25656 | 31164 | 101978 | 88327 |
+| load/store, 1 wait in 4 | 37439 | 42971 | 47084 | 24428 | 3686 | 22476 | 25949 | 34313 | 39544 | 22705 | 10836 |
 
 # Native EU->EU benchmark (issue 322)
 
@@ -33,9 +33,12 @@ AFTER: working tree (lookahead handshake). Same testbench, fixed programs run wi
 Counts come from bus pins: an EU->EU pair is two consecutive bus cycles that are both data/INTA cycles;
 direct means the second T1 follows the first by exactly 4 clocks plus READY waits. On the 8088 the BIU's own
 second byte of an aligned word is also counted as a direct pair, before and after.
-Only pairs whose second request does not depend on the first response are offered early (second half of an
-odd-address word; second INTA on the 8088 only, the 8086 keeps two idle clocks between INTA cycles per the 1979
-Family User's Manual AP-67, figure 3E2). All other EU->EU pairs still go through IDLE or a CODE fill. No universal speedup is claimed.
+Only pairs whose second request does not depend on the first response are offered early: second half of an
+odd-address word, the independent intra-instruction pairs (XCHG, LDS/LES, far/indirect CALL, RET far, IRET,
+interrupt entry, CMPS, REP MOVS/STOS/LODS element boundaries) and the second INTA on the 8088 only (the 8086 keeps
+two idle clocks between INTA cycles per the 1979 Family User's Manual AP-67, figure 3E2). Dependent pairs (RMW
+writeback, MOVS read->write, PUSH/POP m, CMPS/SCAS element repeat) and cross-instruction pairs still go through IDLE
+or a CODE fill. No universal speedup is claimed.
 
 ## Intel 8086
 

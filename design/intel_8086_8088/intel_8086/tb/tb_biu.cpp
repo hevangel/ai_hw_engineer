@@ -358,8 +358,10 @@ int main(int argc, char **argv) {
             // 1979 Family User's Manual: two idle clock states between the two
             // INTA cycles, so the next T1 is at least 3 clocks after the T4
             // that completed the first INTA (a direct start would be 1).
+#ifndef NO_INTA_GAP_CHECK  // benchmark only: the pre-review BIU has no INTA gap
             if (inta_t4 >= 0 && (int64_t)t - inta_t4 < 3)
                 fail(t, "8086 cycle starts " + std::to_string((int64_t)t - inta_t4) + " clocks after the first INTA T4, minimum 3");
+#endif
             inta_t4 = -1;
 #endif
             last_cycle_waits = 0;
