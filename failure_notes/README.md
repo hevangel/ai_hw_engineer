@@ -31,6 +31,10 @@ author is the same agent in every session — the useful question is never
   `REV_A=1` status-bit change, a missing `REV_A=1` demand+autoinitialize DREQ
   edge requirement, and level-sampled CPU strobes that double-wrote/double-toggled
   on multi-clock pulses.
+- [2026-12-03 - XC2064: start-up released three configuration clocks early](2026-12-03-xc2064-startup-three-clocks-early.md)
+  An external review's pin-level probe showed DONE rising at `LC` (12,045) instead of
+  `LC+3` (12,048); spec, RTL, testbench and report all read "two clocks before completion"
+  as relative to the length-count match rather than the DONE clock.
 
 - [2026-11-30 - 386SX: coprocessor cycles did not drive A23](2026-11-30-i386sx-coprocessor-a23.md)
   Earlier SX FPU runs forwarded core transactions to the 80387, so the pin
