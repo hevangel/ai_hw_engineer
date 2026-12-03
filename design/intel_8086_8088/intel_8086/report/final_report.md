@@ -157,7 +157,7 @@ Fixes: (1) vacuous BIU assertion removed; (2) 8086 INTA two-idle-clock gap (AP-6
 | strict lint | pass |
 | formal: BIU and ALU bmc, prove, cover; EU cover | pass |
 | formal: EU bmc at depth 16 | pass (depth 24 bmc and PDR prove do not finish in 30 minutes, also on the unmodified base) |
-| formal: joint EU + BIU, 10 tasks (5 bmc depth 36/46, 5 cover) | pass, bounded model checking only |
+| formal: joint EU + BIU | superseded: the on-disk logs did not back the earlier "10 tasks pass" claim; see the v1 follow-up below for the 16 tasks run on the final tree |
 | BIU requester sweep (224 runs) | pass |
 | mutations | all killed (14 mutants plus baseline; chain_ignore_window, chain_stale_intack and inta_no_gap killed by the BIU simulation) |
 | vectors (646,000 per mode, direct, min, max) | pass |
@@ -167,3 +167,31 @@ Fixes: (1) vacuous BIU assertion removed; (2) 8086 INTA two-idle-clock gap (AP-6
 | UVM (xezim), PS/2 Model 30 simulator | not run, unavailable (simulator segfaults at startup on the base too) |
 
 Limits: the joint formal is bounded (no unbounded proof of the full EU), the chained-request kinds without a joint program (for example CALL/RET, string ops) rely on the directed native tests, the sweep and the EU formal.
+
+## PR 324 review v1 follow-up: results on the final tree
+
+Review `.agents/tasks/task-eu-handshake/2026-12-01-120000-review.md` (v1) found five issues. Changes: three joint programs (REP STOSW with INTR, LES, CALL near [m]); an offer-history assertion in the joint harness (every re-offer in one transfer equals the first offer); a directed native test of the REP element interrupt timing (assumption A11); A10 and A11 wording in the spec; `JOINT_ONLY=1` in `scripts/run_formal.sh`. The EU and BIU RTL did not change.
+
+Joint EU + BIU formal, `formal/intel_8086_joint.sby`, each task run with `JOINT_ONLY=1 JOINT_TASKS=<task> sh scripts/run_formal.sh` against the final harness and RTL (sources in every `work/formal/intel_8086_joint_<task>/src/` match the committed files; logs in `work/formal/intel_8086_joint_<task>.log`, all ending `DONE (PASS, rc=0)`). Times are wall clock with 2 to 8 tasks sharing 8 vCPUs.
+
+| Program | Code | BMC (abc bmc3) | Cover (smtbmc boolector) |
+|---|---|---|---|
+| odd_read | MOV AX,[201h] | PASS, depth 36, 16 min | PASS, depth 36, 3 min |
+| odd_write | MOV [301h],AX | PASS, depth 36, 17 min | PASS, depth 36, 9 min |
+| xchg | XCHG [201h],AX | PASS, depth 36, 18 min | PASS, depth 36, 16 min |
+| io | OUT 21h,AX | PASS, depth 36, 14 min | PASS, depth 36, 8 min |
+| inta | STI; HLT, INTR free | PASS, depth 46, 17 min | PASS, depth 46, 28 min |
+| rep_stos | STI; MOV CL,2; REP STOSW, INTR free | PASS, depth 40, 20 min | PASS, depth 44 (GUIDE), 4 min |
+| les | LES AX,[200h] | PASS, depth 36, 17 min | PASS, depth 36, 7 min |
+| call_m | CALL [200h] | PASS, depth 36, 15 min | PASS, depth 36, 10 min |
+
+GUIDE: the REP STOSW cover task assumes READY high, no HOLD or RQ/GT and minimum mode; the unconstrained cover did not reach the second element within 30 minutes. The BMC task for the same program is unconstrained. The REP cover reaches the hand-over, the completion of the chained element, an offer withdrawn while INTR is high and the offer returning after INTR drops; the offer-history assertion holds in the BMC task.
+
+| Gate | Result |
+|---|---|
+| native directed tests (`scripts/run_native.sh`), including the new A11 REP STOSW INTR sweep | pass, 60 scenarios; INTR at the element T4 is taken at that boundary, INTR first high on the next clock is taken one element later, at most one element after INTR |
+| vectors through the native chip (646,000 per mode, min and max) | pass |
+| DEBUG.COM (native) | pass |
+| BIU sweep, mutations, synthesis, lint | not rerun: the RTL is unchanged since the results above |
+
+Limits: the joint formal is bounded, with no unbounded proof of the full EU. RET far, IRET, interrupt-entry pushes, CALL FAR, CMPS and MOVS/LODS have no joint program and rely on the directed native tests, the vector corpora and the EU formal. The two-idle-clock INTA gap (A10) and the REP interrupt timing (A11) are assumptions; the testbenches check the implemented numbers and are not evidence for them against silicon.

@@ -14,7 +14,11 @@
 // The program ROM is selected by the VARIANT parameter (one sby task each);
 // CODE reads come from it, data reads and READY are free every clock.
 module intel_8088_joint #(
-    parameter logic [2:0] VARIANT = 3'd0
+    parameter logic [2:0] VARIANT = 3'd0,
+    // GUIDE=1 (cover_rep_stos only): READY high, no HOLD or RQ/GT, minimum
+    // mode, so the solver reaches the second REP element within the time
+    // limit. BMC tasks never set it.
+    parameter bit GUIDE = 1'b0
 ) (
     input logic clk
 );
@@ -46,7 +50,21 @@ module intel_8088_joint #(
         // OUT 21h,AX; HLT : odd port word write (chained I/O halves)
         3: case (i) 0: b = 8'he7; 1: b = 8'h21; default: b = 8'hf4; endcase
         // STI; HLT with INTR : INTA pair, vector reads, pushes
-        default: b = i == 0 ? 8'hfb : 8'hf4;
+        4: b = i == 0 ? 8'hfb : 8'hf4;
+        // STI; MOV CL,2; REP STOSB; HLT with INTR : chained element writes
+        // (bytes, so the second element completes within the depth),
+        // REP offer withdrawn while INTR is high and offered again when it
+        // drops. MOV CL takes the STI shadow, which would otherwise cover the
+        // whole string (assumption A7); CH is 0 from the zero initial state.
+        5: case (i)
+          0: b = 8'hfb; 1: b = 8'hb1; 2: b = 8'h02; 3: b = 8'hf3; 4: b = 8'haa;
+          default: b = 8'hf4;
+        endcase
+        // LES AX,[200h]; HLT : offset read chained into segment read
+        6: case (i) 0: b = 8'hc4; 1: b = 8'h06; 2: b = 8'h00; 3: b = 8'h02; default: b = 8'hf4; endcase
+        // CALL [200h] : target read chained into the IP push
+        7: case (i) 0: b = 8'hff; 1: b = 8'h16; 2: b = 8'h00; 3: b = 8'h02; default: b = 8'hf4; endcase
+        default: b = 8'hf4;
       endcase
       rom = b;
     end
@@ -66,7 +84,7 @@ module intel_8088_joint #(
   logic [7:0] ad_i;
   assign ready_i = ready_free;
   assign hold_i = min_mode && hold_free;
-  assign intr_i = VARIANT == 4 && intr_free;
+  assign intr_i = (VARIANT == 4 || VARIANT == 5) && intr_free;
   assign rqgt_n_i = min_mode ? 2'b11 : rqgt_free;
   assign ad_i = cap_status == 4 ? rom(cap_addr, VARIANT) : ad_free;
 
@@ -162,6 +180,20 @@ module intel_8088_joint #(
   end
 
   always_comb if (!past_valid) assume (!rst_n);
+  always_comb if (GUIDE) begin assume (ready_free); assume (!hold_free); assume (rqgt_free == 2'b11); assume (min_mode); end
+
+  // Offer history inside one transfer (PR 324 review item 5). The EU may
+  // withdraw a REP element offer while the element is in flight and offer it
+  // again; off_fields holds the first offer of the transfer so the checks
+  // below show that every re-offer, and the offer the BIU accepts, is that one.
+  logic off_seen = 0;
+  logic [42:0] off_fields = 0, next_fields;
+  assign next_fields = {next_address, next_be, next_segment, next_wdata, next_write, next_io, next_intack};
+  always_ff @(posedge clk) begin
+    if (!rst_n || core_ready) off_seen <= 0;
+    else if (next_valid) begin off_seen <= 1; off_fields <= next_fields; end
+  end
+  always_ff @(posedge clk) if (past_valid && rst_n && off_seen && next_valid) assert (next_fields == off_fields);
 
   always_ff @(posedge clk) if (past_valid && rst_n && $past(rst_n)) begin
     // Start of a data request: it belongs to the request the EU presents now.
@@ -225,7 +257,20 @@ module intel_8088_joint #(
       // Read half chained into the write half of the same instruction.
       2: cover ($past(next_accept && !writing) && phase_o == PH_T1 && writing);
       3: cover (core_ready && !fetching && chained && cap_io && cap_write);
-      default: cover (core_ready && !fetching && cap_intack);
+      4: cover (core_ready && !fetching && cap_intack);
+      // REP STOSB: element write chained into the next element write, a REP
+      // offer withdrawn while its element is in flight, and offered again.
+      5: begin
+        cover ($past(next_accept) && phase_o == PH_T1);
+        cover (core_ready && !fetching && chained && cap_write && !cap_io);
+        cover ($past(next_valid && !core_ready) && !next_valid && req && !fetching && !core_ready);
+        cover (off_seen && next_valid && !$past(next_valid));
+      end
+      // LES: offset read chained into the segment read.
+      6: cover (core_ready && !fetching && chained && !cap_write && !cap_io);
+      // CALL near [m]: target read chained into the IP push.
+      7: cover ($past(next_accept && !writing) && phase_o == PH_T1 && writing);
+      default: ;
     endcase
   end
 endmodule

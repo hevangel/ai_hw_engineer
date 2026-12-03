@@ -232,6 +232,52 @@ static void native_tests(Bench &b){
         for(unsigned i=0;i<1000 && !(b.read()[9]==0 && b.dut.ip_o==0x400);++i)b.tick();
         require(b.acknowledgements==2 && b.read()[4]==0x7ffa && b.memory[0x7ffa]==5,"native IRQ entry");
         b.dut.intr_i=0;b.step(0x401);b.step(5);b.step(6);++cases;
+        // PR 324 review (A11): INTR raised at every offset around a REP STOSW
+        // element boundary. The interrupt must be taken at an element
+        // boundary with a consistent CX/DI/IP, at most one element after the
+        // one in flight (late recognition by one element is the documented
+        // A11 behavior), and the string must finish with all 8 words after IRET.
+        {
+            unsigned worst=0,mid=0;
+            auto words=[&](){unsigned n=0;for(auto &w:b.ordered_writes)if(!(w.first>>20) && (w.first&0xfffff)>=0x3000 && (w.first&0xfffff)<0x3010)++n;return n/2;};
+            for(unsigned d=0;d<60;++d){
+                b.boot({0xbc,0x00,0x80,0xb9,0x08,0x00,0xbf,0x00,0x30,0xb8,0x34,0x12,0xfb,0x90,0xf3,0xab,0xf4});
+                b.set(0x80,0);b.set(0x81,4);b.set(0x82,0);b.set(0x83,0);b.set(0x400,0xcf);
+                for(unsigned i=0;i<2000 && words()<1;++i)b.tick();
+                require(words()>=1,"A11 REP STOSW did not start");
+                for(unsigned i=0;i<d;++i)b.tick();
+                const unsigned w0=words();b.dut.intr_i=1;
+                for(unsigned i=0;i<3000 && b.acknowledgements<2;++i)b.tick();
+                b.dut.intr_i=0;
+                for(unsigned i=0;i<3000 && !(b.read()[9]==0 && b.dut.ip_o==0x400);++i)b.tick();
+                require(b.read()[9]==0 && b.dut.ip_o==0x400,"A11 handler not reached d="+std::to_string(d));
+                const unsigned w1=words();const auto r=b.read();
+                const unsigned saved_ip=b.memory[0x7ffa]|unsigned(b.memory[0x7ffb])<<8;
+                require(w1>=w0 && w1-w0<=1,"A11 elements after INTR d="+std::to_string(d));
+                worst=std::max(worst,w1-w0);
+                // The loop above stops on the clock edge into T4 of the first
+                // element. d=0: INTR is sampled at that T4, the chained offer
+                // of the second element is withdrawn and the interrupt is taken
+                // at this boundary. d=1: INTR first appears on the clock after
+                // T4, when the second element was already handed over, so it is
+                // taken one element later (assumption A11).
+                if(getenv("A11_DIAG"))std::cout<<"d="<<d<<" extra="<<(w1-w0)<<" ip="<<saved_ip<<"\n";
+                if(d==0)require(w1-w0==0,"A11 INTR at element T4 must withdraw the offer, extra="+std::to_string(w1-w0));
+                if(d==1)require(w1-w0==1,"A11 INTR after element T4 must be taken one element later, extra="+std::to_string(w1-w0));
+                if(saved_ip==14){++mid;require(r[1]==8-w1 && r[7]==0x3000+2*w1,"A11 CX/DI mismatch d="+std::to_string(d));}
+                else {
+                    // String already done: taken before HLT (16) or from HALT (17).
+                    require((saved_ip==16 || saved_ip==17) && w1==8 && r[1]==0,"A11 saved IP d="+std::to_string(d)+" ip="+std::to_string(saved_ip));
+                    if(saved_ip==17)continue;
+                }
+                for(unsigned i=0;i<4000 && !b.dut.halted_o;++i)b.tick();
+                require(b.dut.halted_o && words()==8 && b.read()[1]==0 && b.read()[7]==0x3010,"A11 string did not finish d="+std::to_string(d));
+                for(unsigned i=0;i<16;++i)require(b.memory[0x3000+i]==((i&1) ? 0x12:0x34),"A11 data d="+std::to_string(d));
+            }
+            require(mid>0,"A11 no mid-string interrupt");
+            std::cout<<"A11 REP STOSW INTR sweep: max elements after INTR "<<worst<<", mid-string interrupts "<<mid<<"\n";
+            ++cases;
+        }
         // LOCK prevents an arbiter from splitting a read/modify/write cycle.
         b.boot({0xf0,0xff,0x06,0,0x20,0x90,0xf4});
         for(unsigned i=0;i<500 && !(b.dut.phase_o==2 && b.status==5);++i)b.tick();
