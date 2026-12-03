@@ -45,23 +45,23 @@ Family User's Manual AP-67, figure 3E2). All other EU->EU pairs still go through
 | odd word load/store x4 | min | 221 | 197 | 8 | 8 | 0 | 8 |
 | odd word load/store, byte-aligned pairs | min | 115 | 103 | 4 | 4 | 0 | 4 |
 | odd port IN/OUT x4 | min | 105 | 93 | 4 | 4 | 0 | 4 |
-| REP MOVSW 16 words, odd SI/DI | min | 550 | 454 | 63 | 63 | 0 | 32 |
-| REP MOVSW 16 words, even SI/DI | min | 326 | 326 | 31 | 31 | 0 | 0 |
+| REP MOVSW 16 words, odd SI/DI | min | 550 | 379 | 63 | 63 | 0 | 47 |
+| REP MOVSW 16 words, even SI/DI | min | 326 | 251 | 31 | 31 | 0 | 15 |
 | PUSH/POP x4, SP odd | min | 193 | 169 | 11 | 11 | 0 | 8 |
-| hardware interrupt entry (INTA pair, vector, 3 pushes) | min | 93 | 93 | 6 | 6 | 0 | 0 |
+| hardware interrupt entry (INTA pair, vector, 3 pushes) | min | 93 | 77 | 6 | 6 | 0 | 4 |
 | aligned word load/store x8 | max | 165 | 165 | 0 | 0 | 0 | 0 |
 | odd word load/store x4 | max | 221 | 197 | 8 | 8 | 0 | 8 |
 | odd word load/store, byte-aligned pairs | max | 115 | 103 | 4 | 4 | 0 | 4 |
 | odd port IN/OUT x4 | max | 105 | 93 | 4 | 4 | 0 | 4 |
-| REP MOVSW 16 words, odd SI/DI | max | 550 | 454 | 63 | 63 | 0 | 32 |
-| REP MOVSW 16 words, even SI/DI | max | 326 | 326 | 31 | 31 | 0 | 0 |
+| REP MOVSW 16 words, odd SI/DI | max | 550 | 379 | 63 | 63 | 0 | 47 |
+| REP MOVSW 16 words, even SI/DI | max | 326 | 251 | 31 | 31 | 0 | 15 |
 | PUSH/POP x4, SP odd | max | 193 | 169 | 11 | 11 | 0 | 8 |
-| hardware interrupt entry (INTA pair, vector, 3 pushes) | max | 93 | 93 | 6 | 6 | 0 | 0 |
+| hardware interrupt entry (INTA pair, vector, 3 pushes) | max | 93 | 77 | 6 | 6 | 0 | 4 |
 
 | Corpus | EU->EU pairs before | after | direct before | after |
 |---|---|---|---|---|
-| DEBUG.COM (min and max mode, random READY waits) | 18656 | 18658 | 0 | 116 |
-| physical-chip vector corpus (minimum mode) | 1147131 | 1147131 | 0 | 324929 |
+| DEBUG.COM (min and max mode, random READY waits) | 18656 | 18966 | 0 | 15452 |
+| physical-chip vector corpus (minimum mode) | 1147131 | 1147131 | 0 | 809009 |
 
 ## Intel 8088
 
@@ -71,20 +71,20 @@ Family User's Manual AP-67, figure 3E2). All other EU->EU pairs still go through
 | odd word load/store x4 | min | 230 | 206 | 8 | 8 | 0 | 8 |
 | odd word load/store, byte-aligned pairs | min | 120 | 108 | 4 | 4 | 0 | 4 |
 | odd port IN/OUT x4 | min | 108 | 96 | 4 | 4 | 0 | 4 |
-| REP MOVSW 16 words, odd SI/DI | min | 555 | 459 | 61 | 61 | 0 | 32 |
-| REP MOVSW 16 words, even SI/DI | min | 456 | 456 | 61 | 61 | 32 | 32 |
+| REP MOVSW 16 words, odd SI/DI | min | 555 | 385 | 61 | 61 | 0 | 47 |
+| REP MOVSW 16 words, even SI/DI | min | 456 | 381 | 61 | 61 | 32 | 47 |
 | PUSH/POP x4, SP odd | min | 198 | 174 | 8 | 8 | 0 | 8 |
-| hardware interrupt entry (INTA pair, vector, 3 pushes) | min | 114 | 112 | 11 | 11 | 5 | 6 |
+| hardware interrupt entry (INTA pair, vector, 3 pushes) | min | 114 | 96 | 11 | 11 | 5 | 10 |
 | aligned word load/store x8 | max | 207 | 207 | 8 | 8 | 8 | 8 |
 | odd word load/store x4 | max | 230 | 206 | 8 | 8 | 0 | 8 |
 | odd word load/store, byte-aligned pairs | max | 120 | 108 | 4 | 4 | 0 | 4 |
 | odd port IN/OUT x4 | max | 108 | 96 | 4 | 4 | 0 | 4 |
-| REP MOVSW 16 words, odd SI/DI | max | 555 | 459 | 61 | 61 | 0 | 32 |
-| REP MOVSW 16 words, even SI/DI | max | 456 | 456 | 61 | 61 | 32 | 32 |
+| REP MOVSW 16 words, odd SI/DI | max | 555 | 385 | 61 | 61 | 0 | 47 |
+| REP MOVSW 16 words, even SI/DI | max | 456 | 381 | 61 | 61 | 32 | 47 |
 | PUSH/POP x4, SP odd | max | 198 | 174 | 8 | 8 | 0 | 8 |
-| hardware interrupt entry (INTA pair, vector, 3 pushes) | max | 114 | 112 | 11 | 11 | 5 | 6 |
+| hardware interrupt entry (INTA pair, vector, 3 pushes) | max | 114 | 96 | 11 | 11 | 5 | 10 |
 
 | Corpus | EU->EU pairs before | after | direct before | after |
 |---|---|---|---|---|
-| DEBUG.COM (min and max mode, random READY waits) | 49448 | 49446 | 37708 | 37824 |
-| physical-chip vector corpus (minimum mode) | 1495467 | 1495502 | 365834 | 716006 |
+| DEBUG.COM (min and max mode, random READY waits) | 49448 | 53242 | 37708 | 53160 |
+| physical-chip vector corpus (minimum mode) | 1495467 | 1514397 | 365834 | 1226279 |

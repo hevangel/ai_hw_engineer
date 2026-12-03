@@ -82,7 +82,7 @@ Remaining gaps: shared EU scheduler and instruction cycle counts, queue-resume t
 
 ## EU request handshake (issue 322) results
 
-Lookahead handshake between the shared EU and both BIUs. Pin-measured T1 spacing for odd-word halves, odd-port IN/OUT and the 8088 INTA pair: before 7 clocks (git 83d8dea), after 4. The 8086 INTA pair keeps the two idle clocks of the 1979 Family User's Manual (AP-67, figure 3E2), 6 clocks between T1s. Whole instruction streams are in `intel_8086/report/biu_benchmark.md` (native section); aligned and data-dependent pairs are unchanged and no universal speedup is claimed.
+Lookahead handshake between the shared EU and both BIUs. Pin-measured T1 spacing for odd-word halves, odd-port IN/OUT and the 8088 INTA pair: before 7 clocks (git 83d8dea), after 4. The 8086 INTA pair keeps the two idle clocks of the 1979 Family User's Manual (AP-67, figure 3E2), 6 clocks between T1s. PR 324 review item 6 extends the lookahead to every independent intra-instruction pair (XCHG, LDS/LES, far and indirect CALL, RET far, IRET, interrupt entry, CMPS, REP MOVS/STOS/LODS element boundaries); each starts 4 clocks after the previous T1 plus waits. DEBUG.COM direct EU->EU pairs on the 8086 rise from 116 to 15452 of 18966, and from 324929 to 809009 of 1147131 in the vector corpus. Whole instruction streams are in `intel_8086/report/biu_benchmark.md` (native section); data-dependent and cross-instruction pairs are unchanged and no universal speedup is claimed. The EU BMC was rerun at depth 16 (PASS) and cover (PASS); the depth-24 BMC and PDR prove do not finish within the 30-minute sandbox limit, also on the unmodified base.
 
 | Step | 8086 | 8088 |
 |---|---|---|
