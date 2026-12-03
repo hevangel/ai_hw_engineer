@@ -83,8 +83,11 @@ package intel_8080_uvm_pkg;
         end
         if ((tr.hlda || tr.fault || !tr.rst_n) && tr.req) `uvm_error("BUS","bus driven during hold/fault/reset")
         if (tr.req && tr.io && tr.addr[15:8]!==tr.addr[7:0]) `uvm_error("PORT","I/O address not replicated")
-        if (tr.req && tr.intack && (tr.write_en || tr.io || !(tr.status==8'h23 || tr.status==8'h2b || tr.status==8'h82)))
+        // Systems manual p. 5-8: the 8228 raises INTA for each byte of an interrupt CALL, so
+        // every interrupt-supplied byte carries status D0 (23h/2Bh fetch, 03h operand).
+        if (tr.req && tr.intack && (tr.write_en || tr.io || !(tr.status==8'h23 || tr.status==8'h2b || tr.status==8'h03)))
           `uvm_error("IRQ","invalid acknowledge/operand transaction")
+        if (tr.req && tr.status[0] && !tr.intack) `uvm_error("IRQ","INTA status without acknowledge")
         // Intel manual chapter 2 HALT: acknowledge status 8Ah is held while halted.
         if (tr.rst_n && tr.halted && !tr.req && tr.status!==8'h8a) `uvm_error("HALTSTATUS","halted status is not 8Ah")
         // fault_o is only an internal-consistency guard; no opcode may reach it.
@@ -151,7 +154,7 @@ package intel_8080_uvm_pkg;
           if (irq_index>=3) `uvm_fatal("IRQ","too many injected bytes")
           tr.rdata=irq_bytes[irq_index];
           tr.check_irq_status=1;
-          tr.expected_irq_status=irq_index==0 ? (irq_expect_halted ? 8'h2b : 8'h23) : 8'h82;
+          tr.expected_irq_status=irq_index==0 ? (irq_expect_halted ? 8'h2b : 8'h23) : 8'h03;
         end else if (last.io) tr.rdata=last.addr[7:0]^8'h5a;
         else tr.rdata=memory[last.addr];
       end

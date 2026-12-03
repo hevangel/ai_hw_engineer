@@ -71,6 +71,15 @@ author is the same agent in every session — the useful question is never
   IDT7210L) caught that `SUB/ADD=1` computes `product − accumulator`,
   not `accumulator − product`; the earlier `am29510` suite copied `am29509`
   across spec, RTL, formal properties, and symmetric `--check-table` checks.
+- [2026-12-01 - 8080 interrupt CALL operand bytes without INTA status](2026-12-01-intel8080-319-inta-operand-status.md)
+  Review of #319: injected operand reads reported 82h, which an 8228 decodes as
+  MEMR; the formal property had been widened to accept it. Now 03h (D0 set),
+  per the 1975 systems manual p. 5-8, with an 8228-fixture test and mutants.
+
+- [2026-12-01 - 8080 aliases, XTHL order, HALT status found by review](2026-12-01-intel8080-289-aliases-xthl-halt.md)
+  Issue #289: alias faults, low-first XTHL writes shared with the oracle, HALT
+  status 02h; fixed in #319 with oracle-blind bus-order tests.
+
 - [2026-11-22 - 80286 protected-mode fault rules and CPL found by review](2026-11-22-intel80286-review-284-fault-rules.md)
   Issue #284: #DF through an interrupt gate shut down, CPL came from the CS
   selector so most real-mode loaders could not enter protected mode, and five

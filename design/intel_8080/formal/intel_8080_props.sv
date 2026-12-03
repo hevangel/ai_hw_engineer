@@ -32,8 +32,13 @@
       end
       if (bus_req_o && bus_intack_o) begin
         assert (!bus_write_o && !bus_io_o);
-        assert (bus_status_o == 8'h23 || bus_status_o == 8'h2b || bus_status_o == 8'h82);
+        // Every cycle of an interrupt-supplied instruction carries INTA status (D0), the
+        // bit the 8228 decodes into INTA (manual p. 5-8); MEMR (D7) is never set with it.
+        assert (bus_status_o == 8'h23 || bus_status_o == 8'h2b || bus_status_o == 8'h03);
       end
+      if (bus_req_o && bus_status_o[0]) assert (bus_intack_o);
+      if (bus_req_o && bus_status_o[7]) assert (!bus_status_o[0]);
+      if (bus_req_o && (state == OP_LO || state == OP_HI)) assert (bus_status_o == (injected ? 8'h03 : 8'h82));
       if (rst_n && $past(rst_n)) begin
         if ($past(bus_req_o && !bus_ready_i)) begin
           assert (bus_req_o);
@@ -56,9 +61,12 @@
       cover (rst_n && bus_req_o && bus_write_o && !bus_io_o);
       cover (rst_n && bus_req_o && bus_io_o && bus_write_o);
       cover (rst_n && bus_req_o && bus_io_o && !bus_write_o);
-      cover (rst_n && hlda_o);
+`ifndef FV_NATIVE
+      cover (rst_n && hlda_o);   // native top ties core hold_i low; HOLD lives in the sequencer
+`endif
       cover (rst_n && halted_o);
       cover (rst_n && bus_req_o && bus_intack_o);
+      cover (rst_n && bus_req_o && bus_status_o == 8'h03 && state == OP_HI);
       cover (rst_n && state == X_WHI && injected);
       cover (rst_n && state == X_WLO && !hlda_o);
       cover (rst_n && state == DECODE && raw_op != op);

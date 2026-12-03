@@ -37,7 +37,7 @@ Sorted by first-introduced year; within a year, entries are grouped by company a
 | 1974* | AMD Am26S11 | Quad open-collector bus transceiver; non-inverting driver on the Am26S10 pin map | [amd_am26xx/members/am26s11](amd_am26xx/members/am26s11//) |
 | 1974* | AMD Am26S12 | Quad open-collector bus transceiver; dual-enable AND, 2.0/1.4 V receiver hysteresis | [amd_am26xx/members/am26s12](amd_am26xx/members/am26s12//) |
 | 1974* | AMD Am26S12A | Same transceiver at the revised 2.25/1.2 V receiver hysteresis grade; shared source with an explicit revision selection | [amd_am26xx/members/am26s12a](amd_am26xx/members/am26s12a//) |
-| 1974 | Intel 8080 | 8-bit microprocessor; documented instruction set on a functional transaction bus | [intel_8080](intel_8080/) |
+| 1974 | Intel 8080 | 8-bit microprocessor; all 256 opcodes on a functional transaction bus, plus a native machine-cycle top | [intel_8080](intel_8080/) |
 | 1974 (March announcement) | Motorola MC6800 | 8-bit microprocessor; full documented ISA (197 opcodes) passing an independent-oracle vector regression and 50 vendored hakanrw/mc6800 self-checking programs; formal bmc/prove/cover | [motorola_6800](motorola_6800/) |
 | 1975 | AMD Am2901 | Four-bit ALU/register processor slice; documented Am2901A native clock phases and all 512 microinstructions | [amd_am2901](amd_am29xx/amd_am2901//) |
 | 1975* (announcement) | AMD Am2902 | Four-group carry look-ahead generator; active-low P/G and hierarchical expansion | [amd_am2902](amd_am29xx/amd_am2902//) |

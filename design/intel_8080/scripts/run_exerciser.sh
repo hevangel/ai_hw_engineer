@@ -15,9 +15,6 @@ echo '=== Intel 8080 8080EXM exerciser (oracle/RTL console and checkpoint differ
 start=$(date +%s)
 RUN_TIMEOUT=${RUN_TIMEOUT:-14400} sh "$SCRIPT_DIR/run_console.sh" "$WORK_DIR/8080EXM.COM" 8080EXM "$WORK_DIR/exm"
 CONSOLE="$WORK_DIR/exm/8080EXM.console"
-passes=$(grep -c 'PASS!' "$CONSOLE" || true)
-if [ "$passes" != 25 ] || grep -q 'ERROR' "$CONSOLE"; then
-    echo "FAIL: expected 25 PASS! groups and no ERROR, got $passes" >&2; tail -5 "$CONSOLE" >&2; exit 1
-fi
-echo "8080EXM: 25 groups PASS!, total $(($(date +%s)-start)) s"
+sh "$SCRIPT_DIR/check_console.sh" exm "$CONSOLE"
+echo "8080EXM: total $(($(date +%s)-start)) s"
 echo 'Intel 8080 8080EXM exerciser PASSED'
