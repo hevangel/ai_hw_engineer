@@ -1,0 +1,53 @@
+# Joint EU + BIU association checks (PR 324 review item 4). One BMC and one
+# cover task per program (VARIANT of intel_8086_joint.sv):
+#   odd_read  MOV AX,[201h]          odd word read, chained halves
+#   odd_write MOV [301h],AX          odd word write, chained halves
+#   xchg      XCHG [201h],AX         read halves chained into write halves
+#   io        OUT 21h,AX             odd port word write, chained I/O halves
+#   inta      STI; HLT with INTR     INTA pair, vector reads, pushes
+# BMC only, not prove: abc pdr did not converge on the full EU in 20 minutes.
+# A failing abc bmc3 task ends as ERROR (rc 16): this sby version's witness
+# conversion crashes after the counterexample. For a VCD, rerun the task with
+# the bmc engine set to smtbmc boolector.
+# The EU and BIU are read without FORMAL so only the harness properties apply
+# (their own properties are proved by intel_8086.sby and intel_8086_biu.sby).
+[tasks]
+bmc_odd_read bmc v0
+bmc_odd_write bmc v1
+bmc_xchg bmc v2
+bmc_io bmc v3
+bmc_inta bmc v4 deep
+cover_odd_read cover v0
+cover_odd_write cover v1
+cover_xchg cover v2
+cover_io cover v3
+cover_inta cover v4 deep
+
+[options]
+bmc: mode bmc
+bmc: depth 36
+cover: mode cover
+cover: depth 36
+deep: depth 46
+
+[engines]
+bmc: abc bmc3
+cover: smtbmc boolector
+
+[script]
+read -sv intel_8086_alu.sv intel_8086_shift.sv intel_8086_muldiv.sv intel_8086.sv intel_8086_biu.sv
+read -formal -sv intel_8086_joint.sv
+v0: chparam -set VARIANT 0 intel_8086_joint
+v1: chparam -set VARIANT 1 intel_8086_joint
+v2: chparam -set VARIANT 2 intel_8086_joint
+v3: chparam -set VARIANT 3 intel_8086_joint
+v4: chparam -set VARIANT 4 intel_8086_joint
+prep -top intel_8086_joint -flatten
+
+[files]
+../src/intel_8086_alu.sv
+../src/intel_8086_shift.sv
+../src/intel_8086_muldiv.sv
+../src/intel_8086.sv
+../src/intel_8086_biu.sv
+intel_8086_joint.sv
