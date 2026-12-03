@@ -63,11 +63,13 @@ Packages: S4 lists PC44, PC68 and PG68 for the XC2064 (PD48 appears in the S2 pi
 tables). This profile models the **PLCC-68** pinout (S4 "XC2064 Configuration Pin
 Assignments"), the package of the XACT TEST1 design (`Design 2064LPC68`).
 
-Discrepancy: S2/S4 give 12,038 configuration bits, but the XACT 5.1.0 bitstream TEST1.RBT
-holds 12,048 bits: a 40-bit header, 160 frames of 75 bits, a 4-bit postamble and padding to
-a byte boundary, with length count 12,045 = 40 + 12,004 + 1 (the S3 MAKEBITS rule
-"40-bit preamble + program data + 1 per daisy-chain device"). The model follows the
-bitstream structure; the 12,038 figure is recorded as unexplained.
+Discrepancy: S2/S4 give 12,038 configuration bits, whereas XACT 5.1.0 TEST1.RBT holds
+12,048 bits: a 40-bit header, 160 frames of 75 bits, a 4-bit postamble and padding to a byte
+boundary, with length count 12,045 = 40 + 12,004 + 1 (the S3 MAKEBITS rule "40-bit preamble +
+program data + 1 per daisy-chain device"). S2 p. 2-129 explains the 12,038 figure: that
+example uses a 36-bit header, giving a 12,040-bit stream with a length count of 12,038 (two
+less), followed by three additional clocks to complete start-up. The model follows the
+bitstream framing and length-count header.
 
 ### 3.1 Pins (PLCC-68, S4)
 
@@ -76,8 +78,8 @@ bitstream structure; the 12,038 figure is recorded as unexplained.
 | 1, 35 | GND |
 | 18, 52 | VCC |
 | 10 | PWRDWN (active Low) |
-| 25 | M1 (RDATA after configuration, not modeled) |
-| 26 | M0 (RTRIG after configuration, not modeled) |
+| 25 | M1 (RDATA during readback, section 4.4) |
+| 26 | M0 (RTRIG during readback, section 4.4) |
 | 44 | RESET (active Low) |
 | 45 | DONE/PROG (open drain) |
 | 60 | CCLK |
@@ -126,10 +128,12 @@ ports are `clk`, `por_n`, the pad vectors, and observation outputs (`operating`,
    (parallel modes: eight CCLKs per address). Peripheral: one bit from D0 per write cycle,
    clocked by the removal of the CS0 & CS1 & CS2 & WRT assertion (S4).
 5. **Length count and start-up.** A 24-bit counter starts at 0 and counts configuration
-   clocks. When it reaches LC-2 the internal logic becomes active from its reset state; at
-   LC-1 the configured I/O becomes active and HDC/LDC are released; at LC DONE/PROG is
-   released (S2 p. 1-20, p. 1-25). If the memory is not full the counter continues (S2:
-   "will cycle through an additional complete count").
+   clocks. When it reaches the length count (LC) with the memory full, start-up runs over
+   the following three configuration clocks (S2 pp. 1-20, 1-24, 1-25, 2-129; S3 Fig. 19;
+   R3 hardware measurement on XC2064-70): at LC+1 the internal logic becomes active from its
+   reset state, at LC+2 the configured I/O becomes active and HDC/LDC are released, and at
+   LC+3 DONE/PROG is released. If the memory is not full when the counter reaches LC, the
+   counter continues (S2: "will cycle through an additional complete count").
 6. **Daisy chain.** The preamble and length count pass to DOUT; DOUT is High while the
    device loads its own frames; afterwards data passes through. Data is taken on rising and
    driven on falling CCLK edges (S3). A downstream slave therefore sees the stream one clock
@@ -137,10 +141,12 @@ ports are `clk`, `por_n`, the pad vectors, and observation outputs (`operating`,
 7. **Abort and reprogram.** RESET Low during configuration aborts and returns to clearing
    (S3: three internal clock cycles). After configuration, RESET Low asynchronously resets
    all CLB and IOB storage and does not reconfigure (S4); a High-to-Low transition on
-   DONE/PROG clears the memory and starts a new configuration (S4).
-8. **Power-down.** PWRDWN Low stops activity: storage reset, outputs three-stated, inputs
-   read High, configuration retained; DONE is Low for two internal clocks after PWRDWN
-   returns High (S4).
+   DONE/PROG confirmed over three consecutive internal sampling cycles (S2 p. 1-26: 2-3
+   cycles) clears the memory and starts a new configuration (S4).
+8. **Power-down.** PWRDWN Low during user operation stops activity: storage reset, outputs
+   (including the XTL1 oscillator driver) three-stated, oscillator input to ACLK suspended,
+   inputs read High, configuration retained; DONE is Low for two internal clocks after
+   PWRDWN returns High (S2 p. 1-26, S4).
 
 ### 4.2 CLB (S2 pp. 1-11..1-13, Figs. 4-6)
 
@@ -226,8 +232,8 @@ stored bit `r` (the value in the bitstream). "inv" means the field is `~r`.
 | `buf_on` | `Pn.T MuxBit: 1` | r; inv for P2, 4, 6, 8, 61, 63, 65, 67, P46-P59 and P28, 30, 32, 34, 37, 39, 41, 43 (A10) | buffer always on (when not under TS control) |
 
 Global (`glb_cfg_t`): `done_pullup` = inv `DONE pin Pullup/No Pullup`; `ttl_inputs` =
-r `TTL/CMOS level Inputs`; readback enable/once from the two readback bits (readback itself
-is not modeled).
+r `TTL/CMOS level Inputs`; `readback_en` and `readback_once` from the two readback bits
+(section 4.4, A20).
 
 The polarities and every row above were checked against XACT: the configuration that the RTL
 decodes from TEST1.RBT agrees with TEST1.LCA in 1,264 of 1,264 checks (report section 3).
@@ -244,22 +250,27 @@ decodes from TEST1.RBT agrees with TEST1.LCA in 1,264 of 1,264 checks (report se
 | A6 | If both the G and F/Q selections of an output are set, G drives it. | Not produced by XACT; excluded from tests. |
 | A7 | IOB input flip-flops capture on the rising edge of their edge clock. | S2 calls it edge-triggered; sense and the edge-clock multiplexer are interconnect (not modeled). R2 labels the bit "Latched"; S2/S4 say flip-flop, which is followed. |
 | A8 | Clearing writes 1 to every configuration cell. | R2: unused cells are 1 and routing switches are active on 0, so 1 is the all-off state. Not observable before DONE. |
-| A9 | A bit that breaks the `0010` preamble code restarts the preamble search. | Sources do not describe error handling. |
+| A9 | A bit that breaks the `0010` preamble code restarts the preamble search and is discarded (so a stray `0` immediately before `0010` can hide the preamble). | Sources do not describe error handling. |
 | A10 | The ON/OFF bit of the output buffer is stored inverted for IOBs whose routing arm faces right (top-right, right edge, bottom-right). | OFF encoding observed for all 58 IOBs and ON for P7 in TEST1; ON for the other groups is inferred by symmetry. R2's decoder used one polarity for all IOBs and disagrees with XACT here. |
 | A11 | The peripheral-mode CCLK output pulses Low for three `clk` periods after each write, and the pulse of the final write completes after DONE. | S2 only says CCLK is "produced from the chip select and write strobe timing". |
 | A12 | A line with no driver, and a sink whose multiplexer code selects no source, reads 1. | Undriven lines float on the device; XACT folds constants into tables and does not rely on them. |
 | A13 | Repowering buffers do not split a segment: both halves carry the same net, and their direction bit is not modeled. | S2: buffers are bidirectional with direction set by the configuration; R3: never off, direction follows the driver (checked by R3 against XACT bitstreams). |
-| A14 | The internal logic becomes active at LC-2 only once the interconnect labels have settled (section 9). | Model convention: the device routes instantly; in every test settling happens before LC-2, so start-up timing is unchanged. |
+| A14 | The length-count match at LC starts the three-clock start-up sequence (LC+1/LC+2/LC+3) only once the interconnect labels have settled (section 9). | Model convention: the device routes instantly; in every test settling happens before LC, so start-up timing is unchanged. |
 | A15 | Two drivers on one net: the lower label wins. | Contention is a design error; none occurs in the XACT bitstreams (R3 union-find, section 9). |
 | A16 | Readback: the dummy clock is the first CCLK rising edge after the trigger, the dummy bits (driven 1) follow the second and third, frame bit 0 the fourth; each bit appears after the rising edge that clocks it. The storage-element and IOB-input states that the device returns at unused positions are not modeled: those positions return their stored value. | S5 gives the sequence but not the edge alignment or the positions of the state bits ("MAKEMASK" data, not available). |
-| A17 | ACLK carries the amplifier output (the XTL1 level); before configuration completes ACLK reads 1. | S2 does not state the polarity. |
+| A17 | ACLK carries the amplifier output (the XTL1 level); before configuration completes and during power-down ACLK reads 1. | S2 does not state the polarity. |
 | A18 | Interconnect delay: Elmore RC model of section 10 with parameters fitted to XACT's TEST1 net delays. | XACT's delay calculator is not documented; S2 describes the RC nature and the repowering buffers. |
+| A19 | Reprogram-enable configuration option is not decoded; a confirmed High-to-Low transition on DONE/PROG always triggers reconfiguration. | S2 pp. 1-25..1-26 and Fig. 12 describe an optional reprogram-enable bit; R2 leaves four option bits unnamed (`Other UNknown 1..4`, bits 2, 30, 73, 638). Needs MAKEBITS captures with the option toggled to pin the bit. |
+| A20 | Readback option bits (`Other Single/Unlimited...`, `Other FPGA readback Enabled/Disable`) are decoded as `(0,0)` on command, `(1,0)` once, `(1,1)` never, with `(0,1)` treated as on command. | Assumed from R2's bit-map labels and shared by `gen_cfg_map.py` and `xc2064_oracle.py`; all ten fetched XACT bitstreams hold `(0,0)`. Needs MAKEBITS captures for "once" and "never" to pin independently. |
+| A21 | `PWRDWN` Low during configuration is ignored (`pd` is active only while operating). | S2 Fig. 12 shows power-down only from user operation; behavior during configuration is not specified. |
 
 ## 8. Unsupported and out of scope
 
 - Interconnect elements without a configuration bit that R3 leaves out of the graph: six
   crossings with `col.A.io2` at P13-P23 (no PIP bit; MAKEBITS cannot program them either) and
   one K-multiplexer source each on the right and bottom edges (stubs of unknown origin).
+- The reprogram-enable configuration option (S2 pp. 1-25..1-26; bit position not identified
+  in R2, A19): reprogramming is always enabled.
 - Readback of storage-element and IOB-input states (positions undocumented, A16).
 - The oscillator's analog behaviour (start-up, amplitude, frequency range); the testbench
   closes the loop with an ideal delay line.

@@ -47,6 +47,7 @@ check() {  # check <name> <oracle args...>
 echo "=== XACT TEST1 bitstream: slave load, memory and LCA decode ==="
 $ORACLE rbt2bits "$REFS/TEST1.RBT" "$WORK/test1.bits" "$WORK/test1.frames"
 run test1_slave +TEST=load +MODE=0 +BITS="$WORK/test1.bits" +DUMP="$WORK/test1.dump"
+run test1_startup_lc +TEST=startup_lc +MODE=0 +BITS="$WORK/test1.bits"
 check test1_mem check-mem "$WORK/test1.dump" "$WORK/test1.frames"
 check test1_lca check-lca "$WORK/test1.dump" "$REFS/TEST1.LCA" "$REFS/XC2064-def.txt"
 

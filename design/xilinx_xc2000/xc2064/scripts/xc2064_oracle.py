@@ -68,10 +68,10 @@ def program(frames):
 
 
 def chain_stream(programs):
-    """Length count = 40-bit header + program data + 1 per device; padded to a byte."""
+    """Length count = 40-bit header + program data + 1 per device; padded to at least LC+3 on a byte boundary."""
     body = [b for p in programs for b in program(p)]
     length = 40 + len(body) + len(programs)
-    total = -(-length // 8) * 8
+    total = -(-(length + 3) // 8) * 8
     bits = header(length) + body
     return bits + [1] * (total - len(bits)), length
 
@@ -603,6 +603,7 @@ def set_readback(def_path, mode, frames):
     raw = [b for fr in frames for b in fr]
     su = lab['Other Single/Unlimited FPGA readback if readback enabled']
     ed = lab['Other FPGA readback Enabled/Disable']
+    # ASSUMPTION A20 (spec section 7): encoding assumed from def-file labels; shared with gen_cfg_map.py.
     raw[su], raw[ed] = {'command': (0, 0), 'once': (1, 0), 'never': (1, 1)}[mode]
     return [raw[f * FB:(f + 1) * FB] for f in range(FRAMES)]
 
