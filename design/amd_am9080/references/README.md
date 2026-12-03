@@ -20,5 +20,6 @@ from project source; original instruction bytes are not patched. Record hashes:
 | TST8080.COM | `9561c6fb6c99efe3de00eb77e4044fd102151058b39ac2d7bce10483838a08e7` |
 | 8080PRE.COM | `18eb3c79cba42c0718f160be6a1853cb64cdce7aa47d65780189a57bdd98c4e0` |
 | CPUTEST.COM | `e61a9a75348c774486c2207080ea4effbf6c2367fdace31b0731081a4144030b` |
+| 8080EXM.COM | `6e3286e11bb1a8f47b8ee1280b4a067be813193363e3223c99b0d21912f44aeb` |
 
 Primary handbook cache/hash: [repository source cache](../../../references/amd/README.md).

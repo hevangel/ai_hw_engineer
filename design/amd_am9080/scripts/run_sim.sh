@@ -14,6 +14,6 @@ xezim --simulate --sv2017 --error-exit -s tb_top \
     --max-time 1100000ns -l "$WORK_DIR/uvm.log" > "$WORK_DIR/console.log" 2>&1
 cat "$WORK_DIR/console.log"
 cat "$WORK_DIR/uvm.log"
-grep -q 'TEST PASSED: 15 UVM control/fault scenarios; 0 failures' "$WORK_DIR/uvm.log"
+grep -q 'TEST PASSED: 16 UVM control/fault scenarios; 0 failures' "$WORK_DIR/uvm.log"
 grep -Eq 'UVM_ERROR[[:space:]]*:[[:space:]]*0' "$WORK_DIR/uvm.log"
 grep -Eq 'UVM_FATAL[[:space:]]*:[[:space:]]*0' "$WORK_DIR/uvm.log"

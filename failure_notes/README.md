@@ -26,6 +26,12 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-03 - Am9080A: reversed XTHL write order and missing HALT 8Ah status](2026-12-03-am9080-xthl-write-order-and-halt-status.md)
+  Source diff against Intel 8080 #355 and check against the 1977 AMD handbook
+  caught XTHL writing L before H (handbook 3-62 specifies H to SP+1 then L to
+  SP) and HALT driving 02h instead of 8Ah (Table 2-1, p. 2-4/2-7); two-write
+  oracle order tolerance and missing halted-status assertions hid both.
+
 - [2026-11-30 - 386SX: coprocessor cycles did not drive A23](2026-11-30-i386sx-coprocessor-a23.md)
   Earlier SX FPU runs forwarded core transactions to the 80387, so the pin
   address was never checked; found when the 80387SX was put on the pins.
