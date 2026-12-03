@@ -40,7 +40,6 @@ module xc2064_clb
   logic q_s;                // storage output (internal net, formal cut point)
   logic f_i1, f_i2, f_i3, g_i1, g_i2, g_i3;
   logic lut_f_out, lut_g_out, merged, f_out, g_out;
-  /* verilator lint_on UNOPTFLAT */
 
   // Function-variable multiplexers. ASSUMPTION A1: if both C and D selections of the
   // third variable are programmed, C is used (not produced by XACT).
@@ -59,6 +58,7 @@ module xc2064_clb
     f_out  = cfg.sep_fg ? lut_f_out : merged;
     g_out  = cfg.sep_fg ? lut_g_out : merged;
   end
+  /* verilator lint_on UNOPTFLAT */
 
   // Storage clock. ASSUMPTION A3: the effective clock is
   //   (C or K-pin source) XOR clk_inv XOR (source is G),

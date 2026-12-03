@@ -47,6 +47,7 @@ module xc2064_blocks
   output logic [xc2064_pkg::LEN_BITS-1:0]  cfg_count,
   output logic                 gsr,
   output logic                 gts,
+  output logic                 pd,
   output logic [xc2064_pkg::CFG_BITS-1:0]  cfg,
   output logic [xc2064_pkg::NUM_CLB*xc2064_pkg::CLB_CFG_W-1:0] clb_cfg,  // flat clb_cfg_t array
   output logic [xc2064_pkg::NUM_IOB*xc2064_pkg::IOB_CFG_W-1:0] iob_cfg,  // flat iob_cfg_t array
@@ -65,7 +66,7 @@ module xc2064_blocks
 
   logic [7:0]  d_bus;
   logic [15:0] addr;
-  logic        cclk_out, cclk_oe, dout, addr_oe, rclk, cfg_pins_oe, done_drive_low, pd;
+  logic        cclk_out, cclk_oe, dout, addr_oe, rclk, cfg_pins_oe, done_drive_low;
   logic        rdata, rdata_oe;
   /* verilator lint_off UNUSEDSIGNAL */
   logic        rb_active;                  // observed by the testbench

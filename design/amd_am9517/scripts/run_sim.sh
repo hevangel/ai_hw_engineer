@@ -16,7 +16,14 @@ xezim --simulate --sv2017 --error-exit -s tb_top \
     "$HERE/src/amd_am9517.sv" "$HERE/tb/tb_top.sv" "+seed=$SEED" \
     --max-time 5000000ns -l "$HERE/work/sim/xezim.log"
 grep 'Am9517 TEST PASSED' "$HERE/work/sim/xezim.log"
-echo "=== Am9517A Verilator simulation ==="
+echo "=== Am9517A shared tb_top Verilator simulation (REV_A=1) seed=$SEED ==="
+verilator --binary -Wall -Wno-BLKSEQ -Wno-PROCASSINIT -Wno-UNUSEDSIGNAL --timing -j 4 \
+    -GREV_A=1 --top-module tb_top \
+    --Mdir "$HERE/work/sim/obj_shared_a" "$HERE/src/amd_am9517.sv" "$HERE/tb/tb_top.sv" \
+    > "$HERE/work/sim/build_shared_a.log" 2>&1
+"$HERE/work/sim/obj_shared_a/Vtb_top" "+seed=$SEED" > "$HERE/work/sim/verilator_shared_a.log" 2>&1
+grep 'Am9517 TEST PASSED' "$HERE/work/sim/verilator_shared_a.log"
+echo "=== Am9517A directed Verilator simulation ==="
 verilator --binary -Wall -Wno-BLKSEQ -Wno-PROCASSINIT -Wno-UNUSEDSIGNAL --timing -j 4 --top-module tb_top_a \
     --Mdir "$HERE/work/sim/obj_a" "$HERE/src/amd_am9517.sv" "$HERE/tb/tb_top_a.sv" \
     > "$HERE/work/sim/build_a.log" 2>&1

@@ -7,22 +7,23 @@
 //     the mode pins M2:M1:M0 are sampled when configuration begins;
 //   * bitstream: dummy 1s, preamble code 0010, 24-bit length count, dummy bits, then 160
 //     frames of a 0 start bit, 71 data bits and two or more 1 stop bits, then a postamble;
-//   * a 24-bit counter counts configuration clocks from the start of configuration; two
-//     clocks before it equals the length count the internal logic becomes active from its
-//     reset state, on the next clock the I/O becomes active (HDC/LDC released), and on the
-//     clock where it equals the length count DONE/PROG is released; if the memory is not
-//     full at that point the counter continues through another full count;
+//   * a 24-bit counter counts configuration clocks from the start of configuration; when it
+//     equals the length count (LC) with the memory full, start-up runs over the next three
+//     configuration clocks (1986 Design Handbook pp. 1-20, 1-24..1-25, 2-129): at LC+1 the
+//     internal logic becomes active from its reset state, at LC+2 the I/O becomes active
+//     (HDC/LDC released), and at LC+3 DONE/PROG is released; if the memory is not full at LC
+//     the counter continues through another full count;
 //   * daisy chain: preamble and length count are passed to DOUT, DOUT is held High while
 //     the device loads its own frames, later data passes through to DOUT; data is taken
 //     on rising CCLK edges and DOUT changes on falling edges;
 //   * RESET low during configuration aborts and clears; a High-to-Low transition on
-//     DONE/PROG after configuration starts reconfiguration; PWRDWN low resets storage,
-//     three-states outputs and reads inputs High, and DONE stays Low for two internal
-//     clocks after PWRDWN returns High.
+//     DONE/PROG after configuration confirmed over three consecutive sampling cycles starts
+//     reconfiguration; PWRDWN low resets storage, three-states outputs and reads inputs High,
+//     and DONE stays Low for two internal clocks after PWRDWN returns High.
 // Modeling conventions (spec section 5): `clk` is a model reference clock standing in for
 // the internal sampling oscillator; pins are sampled through two-flop synchronizers, so
 // slave/peripheral strobes must be held for at least three `clk` periods. Time-outs are
-// shortened by parameters. Readback is not modeled.
+// shortened by parameters. Readback is modeled per spec section 4.4 and A16.
 
 module xc2064_config
 #(
@@ -124,12 +125,14 @@ module xc2064_config
   logic [6:0]                  bit_cnt;
   logic [xc2064_pkg::FRAME_BITS-2:0]       shreg;
   logic [xc2064_pkg::LEN_BITS-1:0]         len_q, cnt_q;
-  logic [1:0]                  stage;         // 0 loading, 1 logic active, 2 I/O active
+  logic [2:0]                  stage;         // 0 loading, 1 LC matched, 2 logic active, 3 I/O active, 4 operating
   logic                        logic_act, io_act;
   logic [19:0]                 por_cnt;
   logic [1:0]                  rst_low_cnt;
   logic [1:0]                  pd_hold;
-  logic                        done_prev, last_bit, pass_bit;
+  logic                        prog_armed;
+  logic [1:0]                  prog_low_cnt;
+  logic                        last_bit, pass_bit;
   // CCLK generation / edge detection
   logic                        cclk_prev, cclk_int;
   logic [7:0]                  div_cnt;
@@ -180,40 +183,40 @@ module xc2064_config
 
   always_ff @(posedge clk or negedge por_n) begin
     if (!por_n) begin
-      state       <= S_POR;
-      pstate      <= P_PRE;
+      state        <= S_POR;
+      pstate       <= P_PRE;
       for (int f = 0; f < xc2064_pkg::FRAMES; f++) mem[f] <= '1;
-      frame_cnt   <= '0;
-      bit_cnt     <= '0;
-      shreg       <= '0;
-      len_q       <= '0;
-      cnt_q       <= '0;
-      stage       <= 2'd0;
-      logic_act   <= 1'b0;
-      io_act      <= 1'b0;
-      por_cnt     <= '0;
-      rst_low_cnt <= '0;
-      pd_hold     <= '0;
-      done_prev   <= 1'b1;
-      last_bit    <= 1'b1;
-      pass_bit    <= 1'b1;
-      dout        <= 1'b1;
-      cclk_prev   <= 1'b1;
-      cclk_int    <= 1'b1;
-      div_cnt     <= '0;
-      wr_prev     <= 1'b0;
-      wr_fall_d   <= 1'b0;
-      d0_cap      <= 1'b1;
-      byte_pos    <= '0;
-      byte_q      <= '1;
-      addr        <= '0;
-      mode        <= xc2064_pkg::MODE_SLAVE;
+      frame_cnt    <= '0;
+      bit_cnt      <= '0;
+      shreg        <= '0;
+      len_q        <= '0;
+      cnt_q        <= '0;
+      stage        <= 3'd0;
+      logic_act    <= 1'b0;
+      io_act       <= 1'b0;
+      por_cnt      <= '0;
+      rst_low_cnt  <= '0;
+      pd_hold      <= '0;
+      prog_armed   <= 1'b0;
+      prog_low_cnt <= '0;
+      last_bit     <= 1'b1;
+      pass_bit     <= 1'b1;
+      dout         <= 1'b1;
+      cclk_prev    <= 1'b1;
+      cclk_int     <= 1'b1;
+      div_cnt      <= '0;
+      wr_prev      <= 1'b0;
+      wr_fall_d    <= 1'b0;
+      d0_cap       <= 1'b1;
+      byte_pos     <= '0;
+      byte_q       <= '1;
+      addr         <= '0;
+      mode         <= xc2064_pkg::MODE_SLAVE;
     end else begin
       cclk_prev <= cclk_s;
       wr_prev   <= wr_active;
       wr_fall_d <= ce_rise & is_periph;
       if (wr_active) d0_cap <= din_s;
-      done_prev <= done_s;
 
       // Master CCLK divider runs only while configuring.
       if (state == S_CONFIG && is_master) begin
@@ -262,7 +265,7 @@ module xc2064_config
             bit_cnt     <= '0;
             len_q       <= '0;
             cnt_q       <= '0;
-            stage       <= 2'd0;
+            stage       <= 3'd0;
             rst_low_cnt <= '0;
             byte_pos    <= '0;
             addr        <= ({s_m2[1], s_m1[1], s_m0[1]} == xc2064_pkg::MODE_MASTER_HIGH) ? 16'hFFFF : 16'h0000;
@@ -290,7 +293,7 @@ module xc2064_config
             unique case (pstate)
               P_PRE:   if (!bit_in) begin pstate <= P_CODE; bit_cnt <= '0; end
               P_CODE: begin
-                // ASSUMPTION A9: a bit that breaks the 0010 code restarts the search.
+                // ASSUMPTION A9: a bit that breaks the 0010 code restarts the search and is discarded.
                 if (bit_in != (bit_cnt == 7'd1)) pstate <= P_PRE;
                 else if (bit_cnt == 7'd2) begin pstate <= P_LEN; bit_cnt <= '0; end
                 else bit_cnt <= bit_cnt + 1'b1;
@@ -314,27 +317,51 @@ module xc2064_config
               end
               default: ;
             endcase
-            // Synchronous start-up: LC-2 logic active, LC-1 I/O active, LC DONE.
+            // Synchronous start-up: length-count match at LC with memory full, then
+            // LC+1 logic active, LC+2 I/O active (HDC/LDC released), LC+3 DONE released.
             unique case (stage)
-              2'd0: if (pstate == P_FULL && route_settled && cnt_next == len_q - 24'd2) begin
-                      stage <= 2'd1; logic_act <= 1'b1;
+              3'd0: if (pstate == P_FULL && route_settled && cnt_next == len_q) begin
+                      stage <= 3'd1;
                     end
-              2'd1: begin stage <= 2'd2; io_act <= 1'b1; end
-              2'd2: begin stage <= 2'd3; state <= S_OPERATE; end
+              3'd1: begin stage <= 3'd2; logic_act <= 1'b1; end
+              3'd2: begin stage <= 3'd3; io_act <= 1'b1; end
+              3'd3: begin
+                      stage        <= 3'd4;
+                      state        <= S_OPERATE;
+                      prog_armed   <= 1'b0;
+                      prog_low_cnt <= 2'd0;
+                    end
               default: ;
             endcase
           end
         end
 
         S_OPERATE: begin
-          if (!pwr_s) pd_hold <= 2'd2;
-          else if (pd_hold != 2'd0) pd_hold <= pd_hold - 1'b1;
-          // High-to-Low on DONE/PROG while the device is not itself driving it: reprogram.
-          if (done_prev && !done_s && pd_hold == 2'd0 && pwr_s) begin
-            state     <= S_CLEAR;
-            frame_cnt <= '0;
-            logic_act <= 1'b0;
-            io_act    <= 1'b0;
+          if (!pwr_s) begin
+            pd_hold      <= 2'd2;
+            prog_armed   <= 1'b0;
+            prog_low_cnt <= 2'd0;
+          end else if (pd_hold != 2'd0) begin
+            pd_hold      <= pd_hold - 1'b1;
+            prog_armed   <= 1'b0;
+            prog_low_cnt <= 2'd0;
+          end else if (done_s) begin
+            prog_armed   <= 1'b1;
+            prog_low_cnt <= 2'd0;
+          end else if (prog_armed) begin
+            // High-to-Low on DONE/PROG confirmed over three consecutive internal sampling
+            // cycles (1986 Handbook p. 1-26). ASSUMPTION A19: reprogram-enable option bit
+            // is not decoded; reprogram requests are always honoured.
+            if (prog_low_cnt == 2'd2) begin
+              state        <= S_CLEAR;
+              frame_cnt    <= '0;
+              logic_act    <= 1'b0;
+              io_act       <= 1'b0;
+              prog_armed   <= 1'b0;
+              prog_low_cnt <= 2'd0;
+            end else begin
+              prog_low_cnt <= prog_low_cnt + 1'b1;
+            end
           end
         end
 
@@ -430,6 +457,7 @@ module xc2064_config
   assign rb_active = (rb_state != RB_IDLE) && (state == S_OPERATE);
   assign rdata_oe  = rb_active;
 
+  // ASSUMPTION A21: PWRDWN Low during configuration is ignored (active only while operating).
   assign pd             = (state == S_OPERATE) && !pwr_s;
   assign gsr            = ~logic_act | pd | ((state == S_OPERATE) & ~reset_n);
   assign gts            = ~io_act | pd;
@@ -463,15 +491,15 @@ module xc2064_config
       if (state == S_OPERATE) begin
         assert (pstate == P_FULL);
         assert (logic_act && io_act);
-        assert (stage == 2'd3);
+        assert (stage == 3'd4);
       end
       if (state == S_POR || state == S_CLEAR || state == S_WAIT) assert (!logic_act && !io_act);
       if (state == S_CONFIG) begin
         // The start-up sequence only begins once every frame has been written.
-        if (stage != 2'd0) assert (pstate == P_FULL);
-        assert (stage != 2'd3);
-        assert (logic_act == (stage != 2'd0));
-        assert (io_act == (stage == 2'd2));
+        if (stage != 3'd0) assert (pstate == P_FULL);
+        assert (stage < 3'd4);
+        assert (logic_act == (stage >= 3'd2));
+        assert (io_act == (stage == 3'd3));
         if (pstate != P_FULL) assert (frame_cnt < 8'(xc2064_pkg::FRAMES));
         else assert (frame_cnt == 8'(xc2064_pkg::FRAMES));
       end
@@ -500,7 +528,7 @@ module xc2064_config
   always_ff @(posedge clk) begin
     assume (por_n);
     if (!f_past_valid) begin
-      assume (state == S_WAIT && pstate == P_PRE && !logic_act && !io_act && stage == 2'd0);
+      assume (state == S_WAIT && pstate == P_PRE && !logic_act && !io_act && stage == 3'd0);
       assume (div_cnt == 8'd0 && cclk_int && byte_pos == 3'd0 && rst_low_cnt == 2'd0);
     end
     cover (state == S_CONFIG && pstate == P_LEN);                       // preamble code found

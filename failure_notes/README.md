@@ -31,6 +31,15 @@ author is the same agent in every session — the useful question is never
   lanes shared wrongly between bus unit and bench, NMI staying masked after
   task-return IRET, TF not trapping between REP iterations, and LOCK# missing
   outside INTA; added pin-level DX/SX regression `scripts/run_review.sh`.
+- [2026-12-03 - Am9517 / Am9517A review: REV_A status/demand divergence and multi-clock CPU strobes](2026-12-03-amd-am9517-review-rev-a-strobes.md)
+  An external review comparing DS79, APP79, DS80, and MAME exposed a spurious
+  `REV_A=1` status-bit change, a missing `REV_A=1` demand+autoinitialize DREQ
+  edge requirement, and level-sampled CPU strobes that double-wrote/double-toggled
+  on multi-clock pulses.
+- [2026-12-03 - XC2064: start-up released three configuration clocks early](2026-12-03-xc2064-startup-three-clocks-early.md)
+  An external review's pin-level probe showed DONE rising at `LC` (12,045) instead of
+  `LC+3` (12,048); spec, RTL, testbench and report all read "two clocks before completion"
+  as relative to the length-count match rather than the DONE clock.
 
 - [2026-11-30 - 386SX: coprocessor cycles did not drive A23](2026-11-30-i386sx-coprocessor-a23.md)
   Earlier SX FPU runs forwarded core transactions to the 80387, so the pin
