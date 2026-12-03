@@ -39,9 +39,10 @@ part of every instruction test.
 
 `intel_8080` contains a combinational `intel_8080_alu` and a multi-step
 controller. One rising edge is an implementation step. This initial milestone
-is a functional reconstruction; native two-phase clocks, original T-state
-counts, SYNC/DBIN/WR/WAIT pin waveforms and electrical behavior require
-further chip work. Scope is the 8080 chip and its verification; a computer,
+is a functional reconstruction. Native T-state counts and SYNC/DBIN/WR/WAIT
+pin waveforms are provided by the separate `intel_8080_native` top (see the
+native section); electrical behavior and physical-chip equivalence remain
+open (no physical traces were available). Scope is the 8080 chip and its verification; a computer,
 board, operating system or firmware product is outside this design's scope.
 
 | Port | Direction | Meaning |
