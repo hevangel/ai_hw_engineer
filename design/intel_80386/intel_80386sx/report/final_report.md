@@ -7,10 +7,13 @@ The 386SX uses the shared execution core. Its architectural evidence (physical-c
 | Check | Result |
 | --- | --- |
 | Lint (`verilator -Wall`, top `intel_80386sx`) | pass |
-| Synthesis (Yosys 0.69) | `intel_80386sx_bus`: pass, 787 generic cells |
-| Software at the pins: Bochs BIOS POST + FreeDOS boot from reset (`dos-sx`) | 29,278,746 instructions, 358 hardware interrupts, **0 mismatches**; 87,891,531 bus cycles, 67,008 of them NA#-pipelined |
-| Software at the pins: HIMEMX + JEMM386, protected mode, paging, V86 (`jemm-sx-skip`) | 19,156,977 instructions, 150 hardware interrupts, **0 mismatches**; 59,766,954 bus cycles (375,828 pipelined) |
-| Software at the pins with an 80387: FPUTEST and Lua (`fpu-sx-skip`) | 63,549,478 instructions, 76,818 ESC/WAIT, **0 mismatches**; 198,039,816 bus cycles (472,766 pipelined) |
+| Synthesis (Yosys 0.69) | `intel_80386sx_bus`: pass, 1,380 generic cells; shared prefetch queue `intel_80386_pfq` 3,083 |
+| Software at the pins: Bochs BIOS POST + FreeDOS boot from reset (`dos-sx`) | 29,278,746 instructions, 358 hardware interrupts, **0 mismatches**; 87,856,607 bus cycles, 18,091,849 of them NA#-pipelined (5,802,119 across transactions) |
+| Software at the pins: HIMEMX + JEMM386, protected mode, paging, V86 (`jemm-sx-skip`) | 19,156,977 instructions, 150 hardware interrupts, **0 mismatches**; 60,949,477 bus cycles (12,754,078 pipelined, 3,900,423 across transactions) |
+| Software at the pins with an 80387SX on the coprocessor pins (A23, M/IO#, A2, READYO#): FPUTEST, FPUENV and Lua (`fpu-sx-skip`) | 63,887,552 instructions, 76,861 ESC/WAIT, **0 mismatches**; 208,595,270 bus cycles (45,628,678 pipelined, 14,932,099 across transactions), 310,940 of them 80387SX cycles |
+| Software at the pins: DRTEST, PMDBG, V86DBG, PMPATHS, DEBUG.COM (`debug-sx-skip`) | 14,557,777 instructions, 45 #DB, **0 mismatches**; 45,547,895 bus cycles (9,756,278 pipelined, 3,191,000 across transactions) |
+| Software at the pins with the 80387SX: MFTEST, #MF with ERROR# wired (`mf-sx-skip`) | 2,150,960 instructions, 3 #MF, **0 mismatches**; 6,744,336 bus cycles (1,458,351 pipelined, 480,775 across transactions), 101 of them 80387SX cycles |
+| Read integrity (every core read checked against the memory model) | 0 errors in all SX runs |
 
 **Method.** The lockstep bench (`tb/tb_trace.cpp`, built with `scripts/build_trace.sh sx`) drives the SX pins:
 
@@ -25,6 +28,6 @@ The bench checks the architectural state at every instruction boundary and the e
 ## Not verified
 
 - **Physical timing.** Bus timing against a physical 386SX or board trace (T-state counts, the CLK2 phase, idle states between INTA cycles).
-- **Pipelining.** NA# pipelining is built within a transaction (B1); the bench asserts NA# at random in T2. Pipelining across transactions needs a prefetch queue, which the core does not have.
-- **Coprocessor.** The 80387SX coprocessor interface; not built.
+- **Pipelining.** NA# pipelining is built within a transaction (B1) and, for prefetches from the queue, across transactions (Q1–Q4); the bench asserts NA# at random in T2. Data cycles are not pipelined across transactions.
+- **Coprocessor.** The 386SX drives A23 high for coprocessor cycles (8000F8h); the bench decodes them at the pins into the [80387SX](../../../intel_80387/intel_80387sx/README.md) model. Before 2026-11-30 the bench forwarded core transactions instead, which hid a missing A23 ([failure note](../../../../failure_notes/2026-11-30-i386sx-coprocessor-a23.md)). The 387SX's READYO# wait states are not modelled.
 - **HOLD.** HOLD/HLDA arbitration: the bench never asserts HOLD.

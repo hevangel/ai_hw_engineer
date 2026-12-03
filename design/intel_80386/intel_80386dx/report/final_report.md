@@ -1,28 +1,28 @@
-# Verification report: Intel 80386 core, milestones M1–M8
+# Verification report: Intel 80386 core, milestones M1–M10
 
-Date: 2026-11-29 (M1: 2026-11-27). Canonical issue: [hevangel/ai_engineer#116](https://github.com/hevangel/ai_engineer/issues/116).
+Date: 2026-11-30 (M1: 2026-11-27; M1–M8: 2026-11-29). Canonical issue: [hevangel/ai_engineer#116](https://github.com/hevangel/ai_engineer/issues/116).
 
 ## Summary
 
 | Gate | Result |
 | --- | --- |
 | Lint (`verilator --lint-only -Wall`) | pass for the core, `intel_80386dx` and `intel_80386sx` |
-| Physical-capture replay (SingleStepTests/80386 `459d49fb`, `v1_ex_real_mode`, 941 files) | **1,758,671 pass, 20 fail** (all 20 listed open), 8 waived, 1 upstream-revoked |
-| Original software in lockstep with a Bochs 386 trace | **460.3M instructions, 0 mismatches** over 12 scenarios: BIOS and FreeDOS boot; HIMEMX + JEMM386 (protected mode, paging, V86); CWSDPMI + NASM (32-bit protected mode, task switches); FPUTEST + Lua on the 80387; DRTEST, PMDBG and DEBUG.COM (breakpoints, single step) |
-| Same software at the pins through the 386DX and 386SX bus units | DOS boot and JEMM386 on both; FPU on the SX; debug on the DX: 0 mismatches over 488.6M bus cycles, with random wait states, 87.7M BS16# cycles and 963,588 NA#-pipelined cycles |
+| Physical-capture replay (SingleStepTests/80386 `459d49fb`, `v1_ex_real_mode`, 941 files) | **1,758,690 pass, 0 fail** (0 open), 9 waived, 1 upstream-revoked |
+| Original software in lockstep with a Bochs 386 trace | **537.7M instructions, 0 mismatches** over 17 scenarios: BIOS and FreeDOS boot; HIMEMX + JEMM386 (protected mode, paging, V86); CWSDPMI + NASM (32-bit protected mode, task switches); FPUTEST, FPUENV + Lua on a concurrent 80387 through the native protocol (an 80387SX at the pins on the 386SX); MFTEST (#MF, against Bochs at CPU level 4); DRTEST, PMDBG, V86DBG, PMPATHS and DEBUG.COM (breakpoints and single step in real mode, ring 0, ring 3 and V86; call gates, conforming and expand-down segments, 286 TSS, task gate, double fault) |
+| Same software at the pins through the 386DX and 386SX bus units, with the prefetch queue | Every scenario on both chips except the DPMI runs: 0 mismatches and 0 read-integrity errors over 720.8M bus cycles, with random wait states, 235.5M BS16# cycles and 107.9M NA#-pipelined cycles (48.5M of them across transactions) |
 | Directed LOADALL bench (`scripts/run_loadall.sh`) | 100/100 checks (real and protected-mode tables) |
-| 80387 regressions after the shared-controller fixes | 80387 host differential 920,028/920,028; 8087 246,729 and 80287 246,934 checks pass |
+| x87 regressions after the shared-controller fixes | 80387 host differential 92,028/92,028 and 864,590 directed checks (gate seed; 920,028 and 2,300,028 on the long seeds); 8087 246,729 and 80287 246,934 checks pass |
 | Formal: divider (W = 4) prove + cover | pass (M1; unchanged since) |
-| Synthesis (Yosys 0.69, `synth -noshare`) | pass; core 104,835 generic cells, DX bus 956, SX bus 787 |
+| Synthesis (Yosys 0.69, `synth -noshare`) | pass; core 138,916 generic cells, DX bus 1,534, SX bus 1,380, prefetch queue 3,083 |
 
-This report covers milestones M1–M8:
+This report covers milestones M1–M10:
 
 - real, protected, paged and V86 operation;
-- debug facilities and LOADALL;
-- the DX and SX bus units with NA# pipelining;
-- an 80387 attached through a transaction-level coprocessor port.
+- debug facilities, including at CPL 3 and in V86 mode, and LOADALL;
+- the DX and SX bus units with NA# pipelining within and across transactions, fed by a 16-byte prefetch queue;
+- an 80387 attached through the native protocol: I/O cycles at 800000F8h/800000FCh, PEREQ, BUSY#, ERROR# and exception 16.
 
-It does not cover the native 386–387 pin protocol or bus timing against a physical part, so it is not acceptance of issue #116 as a whole.
+It does not cover bus timing against a physical part, so it is not acceptance of issue #116 as a whole.
 
 ## Reproduction
 
@@ -34,6 +34,7 @@ SST386_DIR=/path/to/SingleStepTests-80386 sh scripts/run_vectors.sh
 sh sw/bochs/build_bochs.sh          # trace oracle: Bochs 2.8 + rtltrace, cpu-level 3
 sh sw/disks/fetch_freedos.sh        # pinned FreeDOS 1.3 inputs (SHA-256 checked)
 JOBS=3 sh scripts/run_software.sh   # lockstep scenarios, results in work/software/
+JOBS=4 sh scripts/run_coverage.sh   # code coverage, results in work/cov/summary.txt
 sh scripts/run_synth.sh
 ```
 
@@ -60,34 +61,51 @@ Tools in this session: Verilator 5.020 for the benches; Yosys 0.69 (native) for 
 
 ### Results
 
-Results of `JOBS=4 sh scripts/run_software.sh` with the final RTL (`work/software/results.txt`). Every model has an 80387 attached.
+Results of `JOBS=3 sh scripts/run_software.sh` with the final RTL (`work/software/results.txt`). Every model has an 80387 attached through the native protocol (A19). The pin-level models fetch through the prefetch queue (Q1–Q4).
 
-| Scenario | Software | Model | Instructions compared | Mismatches | HW interrupts | Events | A/D-only (TLB) | Bus cycles (BS16#, NA#-pipelined) |
+| Scenario | Software | Model | Instructions compared | Mismatches | HW interrupts | Events | A/D-only (TLB) | Bus cycles (BS16#; NA#-pipelined, across transactions) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `dos-core` | Bochs BIOS POST from reset, FreeDOS boot, VER, DIR | core | 29,278,746 | **0** | 358 | — | 0 | — |
-| `dos-dx` | same | 386DX pins | 29,278,746 | **0** | 358 | — | 0 | 87,767,862 (53,527,335; 23,221) |
-| `dos-sx` | same | 386SX pins | 29,278,746 | **0** | 358 | — | 0 | 87,891,531 (—; 67,008) |
+| `dos-dx` | same | 386DX pins | 29,278,746 | **0** | 358 | — | 0 | 80,819,345 (55,732,173; 4,861,651, 4,838,271) |
+| `dos-sx` | same | 386SX pins | 29,278,746 | **0** | 358 | — | 0 | 87,856,607 (—; 18,091,849, 5,802,119) |
 | `jemm-core-skip` | HIMEMX, JEMM386 (protected mode, paging, V86), MEM, DIR under V86, to shutdown | core | 14,263,276 | **0** | 111 | 576 #GP (V86 monitor) | 274 | — |
-| `jemm-dx-skip` | same | 386DX pins | 14,263,276 | **0** | 111 | 576 #GP | 274 | 43,895,329 (26,579,919; 20,638) |
-| `jemm-sx-skip` | same (15 MB machine, from instruction 15M) | 386SX pins | 19,156,977 | **0** | 150 | 576 #GP | 274 | 59,766,954 (—; 375,828) |
+| `jemm-dx-skip` | same | 386DX pins | 14,263,276 | **0** | 111 | 576 #GP | 274 | 40,914,977 (28,123,986; 2,422,696, 2,402,026) |
+| `jemm-sx-skip` | same (15 MB machine, from instruction 15M) | 386SX pins | 19,156,977 | **0** | 150 | 576 #GP | 274 | 60,949,477 (—; 12,754,078, 3,900,423) |
 | `dpmi-core-skip` | CWSDPMI (task switches, 32-bit ring 3, paging), NASM | core | 99,999,999 (cap) | **0** | 506 | 331 #PF | 4 | — |
 | `jemmdpmi-core-skip` | JEMM386 + CWSDPMI through VCPI, NASM | core | 99,999,999 (cap) | **0** | 508 | 572 #GP, 329 #PF | 1 | — |
-| `fpu-core-skip` | FPUTEST (x87), Lua 5.4 (DJGPP, 80387 arithmetic) under CWSDPMI, to shutdown | core + 80387 | 53,749,482 | **0** | 354 | 76,818 ESC/WAIT, 15 #NM, 158 #PF | 5 | — |
-| `fpu-sx-skip` | same (15 MB machine, from instruction 15M) | 386SX pins + 80387 | 63,549,478 | **0** | 428 | 76,818 ESC/WAIT, 15 #NM, 158 #PF | 5 | 198,039,816 (—; 472,766) |
-| `debug-core-skip` | DRTEST (real mode), PMDBG (32-bit protected mode), DEBUG.COM `T 6` and `G` | core | 3,756,650 | **0** | 28 | 15 #DB, 17 ESC/WAIT | 0 | — |
-| `debug-dx-skip` | same | 386DX pins | 3,756,650 | **0** | 28 | 15 #DB | 0 | 11,229,684 (7,609,593; 4,127) |
+| `fpu-core-skip` | FPUTEST, FPUENV (FSTENV/FSAVE images in all four formats), Lua 5.4 (DJGPP) under CWSDPMI, to shutdown | core + 80387 | 54,087,556 | **0** | 359 | 76,861 ESC/WAIT, 14 #NM, 158 #PF | 5 | — |
+| `fpu-dx-skip` | same | 386DX pins + 80387 | 54,087,556 | **0** | 359 | same | 5 | 172,622,168 (138,409,338; 11,971,793, 11,935,122) |
+| `fpu-sx-skip` | same (15 MB machine, from instruction 15M) | 386SX pins + 80387SX | 63,887,552 | **0** | 433 | same | 5 | 208,595,270 (—; 45,628,678, 14,932,099) |
+| `debug-core-skip` | DRTEST (real mode), PMDBG (ring 0), V86DBG (ring 3 and V86), PMPATHS (call gates, conforming code, expand-down limits, 286 TSS and task gate, double fault), DEBUG.COM `T 6` and `G` | core | 4,557,777 | **0** | 39 | 31 #DB, 3 #GP, 17 ESC/WAIT | 0 | — |
+| `debug-dx-skip` | same | 386DX pins | 4,557,777 | **0** | 39 | same | 0 | 13,009,068 (9,464,201; 817,591, 812,468) |
+| `debug-sx-skip` | same (from instruction 15M) | 386SX pins + 80387SX | 14,557,777 | **0** | 118 | 45 #DB, 3 #GP | 0 | 45,547,895 (—; 9,756,278, 3,191,000) |
+| `mf-core-skip` | MFTEST: unmasked x87 exceptions with CR0.NE = 1 and ERROR# wired; Bochs at CPU level 4 | core + 80387 | 2,150,960 | **0** | 21 | 3 #MF, 43 ESC/WAIT | 0 | — |
+| `mf-dx-skip` | same | 386DX pins + 80387 | 2,150,960 | **0** | 21 | same | 0 | 6,304,836 (4,656,665; 410,686, 408,829) |
+| `mf-sx-skip` | same | 386SX pins + 80387SX | 2,150,960 | **0** | 21 | same | 0 | 6,744,336 (—; 1,458,351, 480,775) |
 
 **Totals:**
 
-- **Instructions:** 460,332,025 compared, 0 mismatches.
-- **Bus cycles:** 488,591,176 at the pins: 87,716,847 BS16# cycles on the DX and 963,588 NA#-pipelined cycles.
+- **Instructions:** 537,708,640 compared, 0 mismatches.
+- **Bus cycles:** 723,363,979 at the pins:
+  - 236,386,363 BS16# cycles on the DX;
+  - 108,173,651 NA#-pipelined cycles, 48,703,132 of them pipelined across transactions (a prefetch address issued in T2 of the previous transaction's last cycle).
+- **Read integrity:** the pin-level bench checks every core read against the memory model; there were 0 errors in all 11 pin-level runs.
 - **Undefined-flag resyncs:** `jemmdpmi-core-skip` had 329 steps where only architecturally undefined flags differed; these were resynchronised.
-- **Transcendental tolerance class:** 11 steps (FPUTEST), at most 2,463 ULP from Bochs.
+- **Transcendental tolerance class:** 11 steps per FPU run (FPUTEST), at most 2,463 ULP from Bochs.
+- **#MF runs:** `--ignore 34:60000020` masks one field in the trace comparison. Bochs at level 4 reports CR0.CD/NW (bits 29–30) and ET (bit 5), which a 386 does not have.
 
 **Run lengths:**
 
 - **DPMI runs.** The DPMI scenarios are ~320M instructions to shutdown (CWSDPMI retries its swap file on the floppy). They were traced for their first 100M after the skip point.
 - **Other runs.** Every other run was traced to the shutdown at the end of its batch file.
+
+### Native coprocessor, prefetch queue and debug at CPL 3/V86 (M9, M10)
+
+- **Native 386–387 protocol.** The core runs ESC instructions as I/O cycles at 800000F8h (opcode word, status) and 800000FCh (operands). The 80387 side (`design/intel_80387/intel_80387dx/src/intel_80387_cpi.sv`) requests operand transfers with PEREQ and runs concurrently with the 386 while BUSY# is low. The bench therefore compares FPU state when BUSY# returns high, not at the instruction boundary.
+- **FPU pointers.** The 386 keeps the instruction and operand pointers, as on the real part (A19). It splices them into FSTENV/FSAVE images and reloads them from FLDENV/FRSTOR. FPUENV checks all four image formats (real and protected mode, 16- and 32-bit), including round trips with edited pointers.
+- **Exception 16.** With CR0.NE = 1 and ERROR# low, WAIT and the numeric ESC forms raise #MF; the control forms (FNINIT, FNCLEX, FNSTSW, FNSTCW, FNSTENV, FNSAVE) do not. MFTEST checks this against Bochs built at CPU level 4, the lowest level that implements #MF. Running it found an x87 defect: status bit B did not mirror ES (failure note `2026-11-30-x87-status-b-bit`).
+- **Prefetch queue.** The DX and SX chip tops have a 16-byte prefetch queue (`src/intel_80386_pfq.sv`, Q1–Q4). It offers the next code address to the bus unit, which issues it with NA# in T2 of the transaction in progress.
+- **Debug at CPL 3 and in V86 mode.** V86DBG sets DR0–DR2 breakpoints and the TF single step at ring 3 and in V86 mode. It also checks that MOV from a debug register at CPL 3 raises #GP, and that INT3 goes through a DPL-3 gate. Bochs agrees on every step (A18).
 
 Earlier revisions of these runs (before the debug, 80387 and pipelining work) are superseded by this table.
 
@@ -150,19 +168,21 @@ The first full replay passed 1,739,794 records. Each remaining class was traced 
 - **DAS** keeps the low-nibble borrow in CF.
 - **LOCK** is valid on 82h. An invalid LOCK raises #UD before the 15-byte #GP.
 
-## Waived records (8)
+## Waived records (9)
 
-`scripts/sst386_waivers.json` lists 8 records: taken `66 0F 8x` Jcc instructions whose target (1CF1h) lies inside the instruction itself. Each capture records **no change to any register or memory, EIP included**, although the test ends with an executed HLT, which always advances EIP. No execution of the instruction can produce that state, so these are treated as artifacts of the capture board's HLT injection on the re-fetched word. Each waiver is pinned by its upstream hash.
+`scripts/sst386_waivers.json` lists 9 records. One is the double-executed RET described below. The other 8 are taken `66 0F 8x` Jcc instructions whose target (1CF1h) lies inside the instruction itself. Each capture records **no change to any register or memory, EIP included**, although the test ends with an executed HLT, which always advances EIP. No execution of the instruction can produce that state, so these are treated as artifacts of the capture board's HLT injection on the re-fetched word. Each waiver is pinned by its upstream hash.
 
-## Open discrepancies (20)
+## Discrepancies resolved (2026-11-30)
 
-These records are not reproduced. The gate requires the failing set to equal `scripts/sst386_open.json` exactly.
+The 20 records that were open before this date are all accounted for. No record is open; `scripts/sst386_open.json` is empty, and the gate still fails on any unlisted failure.
 
-| Files | Records | Observation | Status |
+| Files | Records | Finding | Resolution |
 | --- | --- | --- | --- |
-| F6.7, 67 F6.7 | 9 | IDIV r/m8 with a true quotient below −128 sometimes completes with AL = 80h and AH = (dividend + 128×divisor) mod 256, without #DE. Example: AX = 648Ch, divisor B7h. Most other negative overflows fault. | Selection rule not derived; needs more samples or a microcode-level model |
-| D4 | 10 | AAM 0 raises #DE as expected, but SF/ZF/PF change to "PF only" or "none". The value does not follow from AL, AH or the prior flags. | Source unidentified |
-| C2 | 1 | RET imm16 (BC90h) with SS = FFFFh: the captured SP (D56Ah) differs from SP + 2 + imm (18D8h), with EIP equal to the popped word | Unexplained single record |
+| F6.7, 67 F6.7 | 9 | IDIV r/m8 runs eight shift-and-subtract steps on the magnitudes with an 8-bit partial remainder, so the bit shifted out is lost. Some out-of-range negative quotients therefore give a step quotient of 80h and complete with AL = 80h instead of #DE. The model reproduces all 173 overflow records in these files, the 164 faulting ones included, and predicts all 173 IDIV r/m16 overflow records | Implemented as measured (spec 3.3, D1); 5,000/5,000 records in the two files pass |
+| D4 | 10 | AAM 0 sets SF/ZF/PF from AL >> 1 and clears OF/AF/CF before #DE; all 12 `aam 0` records fit (PF = parity of AL[7:1]) | Implemented as measured (spec 3.3, D2); 5,000/5,000 records in D4 and D5 pass |
+| C2 | 1 | The return address on the stack is the RET's own address, so the 386EX ran the RET twice before the capture HLT. Every captured register matches two passes (SP 5C46h → 18D8h → D56Ah, EIP C7ACh) | Waived: the replay bench runs one instruction per record (waiver list) |
+
+Bochs, the lockstep oracle, raises #DE for every IDIV r/m8 overflow and leaves the flags alone on AAM 0. A program that reaches D1 or D2 would therefore mismatch in lockstep. None of the 17 scenarios does.
 
 ## Unvalidated paths
 
@@ -175,14 +195,72 @@ The physical captures contain no records for these paths. They are checked only 
   - 0F20–23 MOV CR/DR;
   - every protected-mode, paging, V86 and task-switch path.
 
-  Paths no traced program reached have no check at all. Examples: call gates with parameter copy, 286 TSS layouts, conforming code segments, expand-down segments, and the double-fault and shutdown paths.
+  The paths no earlier program reached now have directed checks. PMPATHS.COM, in lockstep with Bochs on the core, DX and SX, covers:
+  - call gates with parameter copy (386 gate, 2 dwords; 286 gate, 3 words);
+  - conforming code segments;
+  - expand-down data and stack segments (#GP and #SS);
+  - 286 TSS task switches, including a task gate;
+  - the double fault.
+
+  `tb/tb_loadall.cpp` covers the shutdown path (A21). What remains unreached is waived (W1).
 - **No check:**
-  - ESC D8–DF (A8);
-  - LOADALL 0F07 (#UD, which is incorrect for a real 386);
+  - LOADALL 0F07 against a physical part or emulator (A17; directed bench only);
   - LOCK on register forms (A10);
   - the reset state (A6; see the reset-state list in the software gate).
 
-Coverage of the protected-mode paths by the traced software has not been measured instruction by instruction. A coverage count per sequencer step is a planned addition to the bench.
+## Code coverage (2026-12-02)
+
+`scripts/run_coverage.sh` measures Verilator 5.020 code coverage over two kinds of run:
+- **Capture replay:** all 1,758,690 passing records, with line, branch and toggle coverage.
+- **Lockstep software:** all 17 scenarios, with line and branch coverage only, each capped at its first 2,000,000 traced instructions (`COV_MAX_STEPS`). Toggle coverage is left out here because it makes these runs several times slower.
+
+All 17 capped runs ended with 0 mismatches. The merged database is `work/cov/merged.dat`, with sources annotated with hit counts in `work/cov/annotated/`. `scripts/cov_summary.py` produces the table below.
+
+| Source | Lines | Branches | Toggles (replay only) |
+| --- | --- | --- | --- |
+| `intel_80386_core.sv` | 1290/1818 (71.0%) | 718/1080 (66.5%) | 2876/5521 (52.1%) |
+| `intel_80386_core_pm.svh` (protected-mode sequences) | 309/705 (43.8%) | 142/288 (49.3%) | — |
+| `intel_80386_decode.sv` | 146/180 (81.1%) | 59/66 (89.4%) | 449/474 (94.7%) |
+| `intel_80386_pkg.sv` | 46/48 (95.8%) | 23/26 (88.5%) | — |
+| `intel_80386_divider.sv`, `intel_80386_pfq.sv`, `intel_80386dx_bus.sv`, `intel_80386sx_bus.sv`, `intel_80387sx.sv` | 100% | 95–100% | divider 100% |
+| `intel_80387_cpi.sv` | 49/72 (68.1%) | 45/48 (93.8%) | — |
+| Shared x87 (`intel_8087*.sv`, `intel_8087_math.svh`) | 393/988 (39.8%) | 347/912 (38.0%) | — |
+| **Total** | **2301/3879 (59.3%)** | **1427/2514 (56.8%)** | **3626/6296 (57.6%)** |
+
+Largest uncovered regions:
+- **Core, 278 uncovered lines in 99 runs:**
+  - bench state-load port entries no bench uses (50 lines; not chip logic);
+  - DR7.GD on MOV to or from a debug register;
+  - the 0F00 group (SLDT, STR, LLDT, LTR, VERR, VERW) with memory operands;
+  - an escape with no coprocessor attached (A8);
+  - MOV to CR2 and CR3 from a register;
+  - ENTER with nesting level > 0;
+  - SGDT and SIDT;
+  - LOADALL (covered by the separate `tb_loadall` bench, not by this measurement);
+  - BOUND, INTO, HLT;
+  - WAIT with MP and TS set (#NM).
+- **Protected-mode sequences, 198 lines in 52 runs:**
+  - gate push widths for 16-bit gates;
+  - far jumps and calls through gates to an inner privilege level;
+  - IRET to an outer level and to virtual-8086 mode;
+  - segment-load faults (#NP, #SS, #GP on bad selectors);
+  - IDT limit faults;
+  - task switches through a 286 TSS;
+  - #TS reporting.
+
+  JEMM386 runs DOS in virtual-8086 mode, so its full-length runs very likely reach IRET to V86. That was not measured: coverage covers only each scenario's first 2M traced instructions.
+- **Shared x87:** the FPU test programs use only part of the instruction set. The transcendental and BCD paths, and most exception-masking combinations, are not run here. The [387DX report](../../../intel_80387/intel_80387dx/report/final_report.md) has the separate 387 evidence.
+
+The capped runs understate what the full-length lockstep runs reach. They are a lower bound and give no completeness claim. The uncovered points are what waiver W1 refers to: `cov_summary.py merged.dat --uncovered intel_80386_core` lists them.
+
+## Waivers
+
+These waivers were granted by the project owner on 2026-11-30. They are not evidence: each one records what stays unverified and why work on #116 goes ahead without it.
+
+| ID | Waived | Scope and reason |
+| --- | --- | --- |
+| W1 | Protected-mode paths not reached by any traced program or directed test | Item 4 of the 2026-11-30 remaining-work list. The directed tests above close the listed examples. What remains is any path no run reaches, for example: #TS from malformed TSSs; call gates whose parameter copy faults; LDT-based gates; NMI wake-up from shutdown; the pin-level form of the shutdown cycle. The code-coverage measurement (section above) enumerates the uncovered lines. Such paths are checked only if software reaches them under the trace oracle |
+| W2 | Physical timing | Item 11. No clock-for-clock comparison with a physical 386: T-state counts, the CLK2 phase, idle states between cycles, HOLD/HLDA arbitration, data cycles pipelined across transactions, and the 387 READYO#/STEN timing (P3, P5). The model is checked functionally at its pins only |
 
 ## Formal
 
@@ -197,23 +275,21 @@ Coverage of the protected-mode paths by the traced software has not been measure
 
 | Top | Result | Generic cells |
 | --- | --- | --- |
-| `intel_80386_divider` | pass | 433 |
-| `intel_80386_decode` | pass | 4,846 |
-| `intel_80386dx_bus` | pass | 956 |
-| `intel_80386sx_bus` | pass | 787 |
-| `intel_80386_core` (with decoder and divider) | pass | 104,835 (about 12,000 flip-flops, including the 32-entry TLB and the 51-doubleword LOADALL buffer) |
+| `intel_80386_divider` | pass | 497 |
+| `intel_80386_decode` | pass | 5,880 |
+| `intel_80386dx_bus` | pass | 1,534 |
+| `intel_80386sx_bus` | pass | 1,380 |
+| `intel_80386_pfq` | pass | 3,083 |
+| `intel_80386_core` (with decoder and divider) | pass | 138,916 (including the 32-entry TLB, the 51-doubleword LOADALL buffer and the FPU pointer registers) |
 
-The core run took 63 minutes.
 
 ## Limits
 
-- **Function only.** No clock-for-clock timing, no bus-cycle equivalence with a physical part, and no electrical behaviour. The bus units are checked functionally at their pins (lanes, byte enables, splitting, BS16#, wait states, INTA and halt cycles). NA# pipelining is not built.
+- **Function only.** No clock-for-clock timing, no bus-cycle equivalence with a physical part, and no electrical behaviour. The bus units are checked functionally at their pins (lanes, byte enables, splitting, BS16#, wait states, INTA and halt cycles).
 - **Second oracle.** The software gate's oracle is an emulator, not a chip. Behaviour where Bochs and a physical 386 could differ is listed as assumptions (A4, A12–A15) and in the reset-state list above. Unlike the 386EX captures, it is not physical evidence.
-- **Not built:**
-  - the native 386–387 protocol (PEREQ/BUSY#/ERROR#, I/O cycles at 800000F8h); the coprocessor port is transaction level (A16);
-  - cross-transaction address pipelining (the core has no prefetch queue).
-- **Oracle gaps:**
-  - LOADALL has no oracle; it is checked only against the firmware layout (A17);
-  - V86-mode and ring-3 debug paths are untraced (A18).
+- **Assumed, not measured:**
+  - the 387 opcode-word encoding on the data bus (P1) and the STEN/READYO# timing, which is not modelled;
+  - the prefetch-queue policy (Q1–Q4): unlike a 386, the queue is flushed by writes into its window.
+- **Oracle gap:** LOADALL has no oracle; it is checked only against the firmware layout (A17).
 - **Untraced.** Windows 3.x or another proprietary OS has not been traced; only freely redistributable software was used.
 - **Real-mode-only oracle.** The physical-capture oracle remains real-mode only; protected mode, paging and V86 rest on the emulator oracle.

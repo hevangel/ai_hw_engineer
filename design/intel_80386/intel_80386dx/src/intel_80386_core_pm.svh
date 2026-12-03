@@ -698,6 +698,9 @@
               tstep <= 6'd20;
             end
             6'd30: begin
+              // Commit point: a fault from here on is taken in the new task
+              // and reports its first instruction (PRM 7.6).
+              eip <= n_eip;
               eflags <= (t2 & 32'h0003_7FD7) | 32'h2 | ((t_kind == 2'd1 || t_kind == 2'd3) ? 32'h4000 : 32'h0);
               if (!nt_attr[3]) begin sel[4] <= 16'b0; sel[5] <= 16'b0; end
               for (lk = 0; lk < 6; lk = lk + 1) sattr[lk][16] <= 1'b0;

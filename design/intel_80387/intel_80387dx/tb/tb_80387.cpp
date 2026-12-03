@@ -330,7 +330,7 @@ static void images(Bench &b) {
         b.cmd(0xdd, 0x30, 0x700);
         require(b.d.tags_o == 0xffff && b.d.control_o == 0x037f, "FSAVE initializes");
         b.cmd(0xdd, 0x20, 0x700);
-        require(b.d.registers_o == regs && b.d.tags_o == tags, "FRSTOR restores registers and tags");
+        require(std::memcmp(&b.d.registers_o, &regs, sizeof regs) == 0 && b.d.tags_o == tags, "FRSTOR restores registers and tags");
         (void)f.len;
     }
     b.d.protected_i = 0; b.d.opsize32_i = 0;

@@ -17,8 +17,13 @@
 
 static std::vector<uint8_t> mem(1 << 24);
 static Vi386_sys *d;
+static int specials = 0, spec_addr = -1, txns_after = 0;
 static void tick() {
     d->clk = 0; d->eval();
+    if (d->req_o && !d->ack_i) {
+        if (d->special_o) { ++specials; spec_addr = int(d->addr_o); }
+        else if (d->shutdown_o) ++txns_after;
+    }
     d->ack_i = d->req_o;
     uint32_t v = 0;
     if (d->req_o && !d->we_o && !d->io_o)
@@ -111,6 +116,30 @@ int main(int argc, char **argv) {
         chk("eip(mov)", f(8), prot ? 0x15 : 0x13);
     }
     printf("LOADALL: %d checks, %d failures\n", checks, fails);
+    // Shutdown: protected mode with an empty IDT (limit 0). #UD (0F 0B)
+    // cannot be delivered (#GP, benign then contributory), the #GP cannot
+    // be delivered (#DF), the #DF cannot be delivered: shutdown, after the
+    // shutdown special cycle (byte address 0) and with no bus cycle after it.
+    {
+        int f0 = fails;
+        std::fill(mem.begin(), mem.end(), 0);
+        d->rst_n = 0; for (int i = 0; i < 4; ++i) tick(); d->rst_n = 1;
+        run_boundary(1);
+        load(34, 0x7FFFFFF1u); load(39, 0x6000); load(40, 0);
+        load(11, 0x08); load(17, 0x1000); load(23, 0xFFFF); load(29, 0x1009B);
+        load(12, 0x10); load(18, 0); load(24, 0xFFFF); load(30, 0x10093);
+        load(8, 0); load(4, 0x4000); load(9, 0x2);
+        mem[0x1000] = 0x0F; mem[0x1001] = 0x0B;
+        specials = 0; spec_addr = -1; txns_after = 0;
+        bool sd = false;
+        for (int c = 0; c < 20000; ++c) { tick(); if (d->shutdown_o) { sd = true; break; } }
+        for (int c = 0; c < 200; ++c) tick();
+        ++checks; if (!sd || !d->shutdown_o) { ++fails; printf("shutdown: core not in shutdown\n"); }
+        ++checks; if (specials != 1 || spec_addr != 0) { ++fails; printf("shutdown: %d special cycles, last at %d\n", specials, spec_addr); }
+        ++checks; if (txns_after) { ++fails; printf("shutdown: %d bus cycles after shutdown\n", txns_after); }
+        ++checks; if (f(8) != 0 || f(11) != 0x08) { ++fails; printf("shutdown: CS:EIP moved %04x:%08x\n", f(11), f(8)); }
+        printf("SHUTDOWN: 4 checks, %d failures\n", fails - f0);
+    }
     delete d;
     return fails ? 1 : 0;
 }

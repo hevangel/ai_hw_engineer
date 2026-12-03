@@ -16,12 +16,12 @@ TOP=i386_sys
 case $V in
   core) DEF= ;;
   dx) DEF=-DBUS_DX; SRC="$SRC $DESIGN_DIR/src/intel_80386_pfq.sv $DESIGN_DIR/src/intel_80386dx_bus.sv $DESIGN_DIR/src/intel_80386dx.sv" ;;
-  sx) DEF=-DBUS_SX; SRC="$SRC $DESIGN_DIR/src/intel_80386_pfq.sv $DESIGN_DIR/src/intel_80386sx_bus.sv $DESIGN_DIR/../intel_80386sx/src/intel_80386sx.sv" ;;
+  sx) DEF=-DBUS_SX; SRC="$SRC $DESIGN_DIR/src/intel_80386_pfq.sv $DESIGN_DIR/src/intel_80386sx_bus.sv $DESIGN_DIR/../intel_80386sx/src/intel_80386sx.sv $DESIGN_DIR/../../intel_80387/intel_80387sx/src/intel_80387sx.sv" ;;
   *) echo "unknown variant $V" >&2; exit 2 ;;
 esac
 mkdir -p "$OUT"
 echo "=== Building $TOP trace bench in $OUT ==="
-verilator --cc --exe --build -O3 -j 0 -Wno-fatal -Wno-lint --public-flat-rw --top-module $TOP \
+verilator --cc --exe --build -O3 ${I386_VFLAGS:-} -j 0 -Wno-fatal -Wno-lint --public-flat-rw --top-module $TOP \
   -I"$DESIGN_DIR/src" -I"$X87" $(echo $DEF | sed 's/-D/+define+/') -Mdir "$OUT" -o tb_trace -CFLAGS "-O2 $DEF" \
   $SRC "$DESIGN_DIR/tb/i386_sys.sv" "$DESIGN_DIR/tb/tb_trace.cpp" > "$OUT/build.log" 2>&1 || { tail -40 "$OUT/build.log"; exit 1; }
 echo "=== Built $OUT/tb_trace ==="

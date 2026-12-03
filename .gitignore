@@ -81,6 +81,8 @@ design/mos_6502_family/mos_6502/references/6502_functional_test.bin
 design/motorola_68000/references/singlesteptests_680x0/
 
 status.sqlite
+status.sqlite-*
+
 
 # SymbiYosys run state lands next to the .sby file when run_formal
 # invokes sby from the member's formal directory; keep only the sources.
