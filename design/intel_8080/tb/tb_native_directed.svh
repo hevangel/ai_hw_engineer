@@ -6,12 +6,18 @@ bit hold_arm = 0, int_arm = 0;
 int hold_s = 0, hold_l = 0, int_s = 0;
 int stall_s = -1, stall_l = 0;
 int hlda_seen = 0;
+int pulse_at = -1;                 // one-clock INT pulse at this clock count (D7)
+int n_inta_strobes = 0;
+logic inta_prev = 0;
 always @(posedge clk) begin
   if (reset_i) since_reset <= 0; else since_reset <= since_reset + 1;
   if (hold_arm) hold_i <= (since_reset >= hold_s) && (since_reset < hold_s + hold_l);
   else hold_i <= 0;
   if (int_arm) int_i <= (since_reset >= int_s) && (n_inta_cycles == 0);
-  else int_i <= 0;
+  else int_i <= (pulse_at >= 0) && (since_reset == pulse_at);
+  inta_prev <= inta;
+  if (inta && !inta_prev) n_inta_strobes <= n_inta_strobes + 1;
+  if (inta && memr) fail("MEMR and INTA strobes together");
   if (stall_s >= 0 && meas_active && rec_clk >= stall_s && rec_clk < stall_s + stall_l) ready_force <= 1;
   else ready_force <= 0;
   if (sync_o && await_first) begin first_addr <= a_o; await_first <= 0; end
@@ -20,7 +26,7 @@ end
 always_comb ready_force_val = 1'b0;
 
 task automatic stop_drivers();
-  hold_arm = 0; int_arm = 0; stall_s = -1; ready_force = 0;
+  hold_arm = 0; int_arm = 0; stall_s = -1; ready_force = 0; pulse_at = -1;
 endtask
 
 // ---- A. READY stall at every position of selected instructions --------------------------
@@ -125,12 +131,12 @@ task automatic hold_tests();
 endtask
 
 // ---- D. HALT, INT wake, EI delay, RESET --------------------------------------------------
-logic [15:0] seq_addr [0:31];
-int seq_type [0:31];
-logic [7:0] seq_stat [0:31];
+logic [15:0] seq_addr [0:127];
+int seq_type [0:127];
+logic [7:0] seq_stat [0:127];
 int seq_n;
 always @(posedge clk) begin
-  if (sync_o && !reset_i && seq_n < 32) begin seq_addr[seq_n] <= a_o; seq_type[seq_n] <= st_type(d_o); seq_stat[seq_n] <= d_o; seq_n <= seq_n + 1; end
+  if (sync_o && !reset_i && seq_n < 128) begin seq_addr[seq_n] <= a_o; seq_type[seq_n] <= st_type(d_o); seq_stat[seq_n] <= d_o; seq_n <= seq_n + 1; end
 end
 
 task automatic halt_tests();
@@ -379,6 +385,104 @@ task automatic xthl_order_tests();
   xthl_order_one(16'hffff, 2, 1);
 endtask
 
+
+// ---- E. CALL supplied by the interrupting device (systems manual p. 5-8: "When using CALL
+// as an Interrupt instruction the 8228 will generate an INTA pulse for each of the three
+// bytes"). The 8228 fixture derives INTA from status D0 and DBIN, so all three bytes must be
+// read with INTA status (23h, then 03h, 03h), PC unchanged, no MEMR strobe, then the CALL
+// pushes the interrupted PC and the ISR is fetched at the supplied address.
+task automatic int_call_one(input logic [7:0] opc, input int mode);
+  int strobes0;
+  clear_mem(); load_setup();
+  put(16'h0100, 8'hfb);
+  for (int i = 1; i < 16; i++) put(16'h0100 + i, 8'h00);
+  put(16'h0110, 8'h76);
+  put(16'h0123, 8'h76);                               // ISR: HLT
+  int_byte = opc; int_tail = '{8'h23, 8'h01};         // CALL 0123
+  reset_meas(16'hffff); seq_n = 0; rmode = mode;
+  do_reset(3);
+  strobes0 = n_inta_strobes;
+  int_arm = 1; int_s = 30;
+  clks(mode == 0 ? 220 : 900);
+  int_arm = 0; rmode = 0;
+  begin
+    int idx = -1;
+    for (int i = 0; i < seq_n; i++) if (idx < 0 && seq_type[i] == T_INTA) idx = i;
+    if (idx < 0 || idx + 5 >= seq_n) fail($sformatf("int CALL %02x m%0d: INTA sequence not found", opc, mode));
+    else begin
+      logic [15:0] ret;
+      ret = seq_addr[idx];
+      if (seq_stat[idx] !== 8'h23) fail($sformatf("int CALL %02x: M1 status %02x", opc, seq_stat[idx]));
+      for (int k = 1; k <= 2; k++)
+        if (seq_type[idx+k] !== T_INTO || seq_stat[idx+k] !== 8'h03 || seq_addr[idx+k] !== ret)
+          fail($sformatf("int CALL %02x m%0d: operand %0d status %02x addr %04x (exp 03 at %04x)", opc, mode, k, seq_stat[idx+k], seq_addr[idx+k], ret));
+      if (seq_type[idx+3] !== T_STW || seq_addr[idx+3] !== 16'h7fff || seq_type[idx+4] !== T_STW || seq_addr[idx+4] !== 16'h7ffe)
+        fail($sformatf("int CALL %02x: push cycles", opc));
+      if (seq_type[idx+5] !== T_M1 || seq_addr[idx+5] !== 16'h0123) fail($sformatf("int CALL %02x: ISR fetch at %04x", opc, seq_addr[idx+5]));
+      if ({mem[16'h7fff], mem[16'h7ffe]} !== ret) fail($sformatf("int CALL %02x: stacked %02x%02x exp %04x", opc, mem[16'h7fff], mem[16'h7ffe], ret));
+      if (n_inta_strobes - strobes0 != 3) fail($sformatf("int CALL %02x m%0d: %0d INTA strobes, expected 3", opc, mode, n_inta_strobes - strobes0));
+      if (pc_o !== 16'h0124 || sp_o !== 16'h7ffe) fail($sformatf("int CALL %02x: pc %04x sp %04x", opc, pc_o, sp_o));
+    end
+  end
+  cases++;
+endtask
+task automatic int_call_tests();
+  int_call_one(8'hcd, 0);
+  int_call_one(8'hcd, 1);
+  int_call_one(8'hcd, 2);
+  int_call_one(8'hdd, 0);                             // alias CALL
+  int_tail = '{8'h00, 8'h00};
+endtask
+
+// ---- F. one-clock INT pulses (review item; INT sampling ASSUMPTION in the native ledger).
+// Running: a pulse is recognized only if it is present at the clock where the instruction
+// ends (manual p. 2-11: the request is latched in the last state of the instruction); other
+// pulses are lost, which is why the ledger requires INT to be held until INTA. Halted: the
+// processor samples INT in every halt state, so every pulse wakes it.
+int pulse_hit = 0, pulse_lost = 0, pulse_halt_hit = 0;
+task automatic int_pulse_tests();
+  // F1: running NOP stream
+  for (int s = 60; s < 124; s++) begin
+    clear_mem(); load_setup();
+    put(16'h0100, 8'hfb);
+    for (int i = 1; i < 64; i++) put(16'h0100 + i, 8'h00);
+    put(16'h0140, 8'h76); put(16'h0038, 8'h76);
+    int_byte = 8'hff; reset_meas(16'hffff); seq_n = 0; do_reset(3);
+    pulse_at = s;
+    clks(400);
+    pulse_at = -1;
+    begin
+      int idx = -1;
+      for (int i = 0; i < seq_n; i++) if (seq_type[i] == T_INTA) idx = i;
+      if (idx > 0) begin
+        pulse_hit++;
+        if (seq_type[idx-1] !== T_M1 || seq_addr[idx] !== seq_addr[idx-1] + 16'd1)
+          fail($sformatf("pulse s%0d: INTA at %04x not at an instruction boundary", s, seq_addr[idx]));
+        if (pc_o !== 16'h0039 || {mem[16'h7fff], mem[16'h7ffe]} !== seq_addr[idx]) fail($sformatf("pulse s%0d: RST 7 not taken", s));
+      end else begin
+        pulse_lost++;
+        if (pc_o !== 16'h0141 || !wait_o) fail($sformatf("pulse s%0d: lost pulse disturbed the program (pc %04x)", s, pc_o));
+      end
+      cases++;
+    end
+  end
+  if (pulse_hit == 0 || pulse_lost == 0) fail($sformatf("pulse sweep: hit %0d lost %0d, expected both", pulse_hit, pulse_lost));
+  // F2: halted with INTE set: every one-clock pulse wakes the processor
+  for (int s = 70; s < 110; s++) begin
+    clear_mem(); load_setup();
+    put(16'h0100, 8'hfb); put(16'h0101, 8'h76); put(16'h0038, 8'h76);
+    int_byte = 8'hff; reset_meas(16'hffff); seq_n = 0; do_reset(3);
+    pulse_at = s;
+    clks(200);
+    pulse_at = -1;
+    if (n_inta_cycles != 1 || pc_o !== 16'h0039) fail($sformatf("halt pulse s%0d: inta %0d pc %04x", s, n_inta_cycles, pc_o));
+    else pulse_halt_hit++;
+    cases++;
+  end
+  $display("INT one-clock pulses: running %0d recognized, %0d lost of %0d offsets; halted %0d of 40 woke",
+      pulse_hit, pulse_lost, pulse_hit + pulse_lost, pulse_halt_hit);
+endtask
+
 task automatic run_directed();
   xthl_order_tests();
   stall_tests();
@@ -386,6 +490,8 @@ task automatic run_directed();
   hold_tests();
   halt_tests();
   int_sweep();
+  int_call_tests();
+  int_pulse_tests();
   reset_tests();
   stop_drivers();
 endtask

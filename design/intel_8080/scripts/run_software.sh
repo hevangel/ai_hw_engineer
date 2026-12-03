@@ -40,11 +40,7 @@ grep -q '8080 Preliminary tests complete' "$WORK_DIR/8080PRE.console"
 # console bytes, retirement counts and rolling state checkpoints are compared instead.
 echo '=== Intel 8080 original historical software: CPUTEST (console and checkpoint differential) ==='
 RUN_TIMEOUT=${RUN_TIMEOUT:-1800} sh "$SCRIPT_DIR/run_console.sh" "$WORK_DIR/CPUTEST.COM" CPUTEST "$WORK_DIR/cputest"
-grep -q 'CPU IS 8080/8085' "$WORK_DIR/cputest/CPUTEST.console"
-grep -q 'CPU TESTS OK' "$WORK_DIR/cputest/CPUTEST.console"
-if grep -Eq 'ERROR|FAIL|BAD' "$WORK_DIR/cputest/CPUTEST.console"; then
-    echo 'ERROR: CPUTEST reported a failure' >&2; exit 1
-fi
+sh "$SCRIPT_DIR/check_console.sh" cputest "$WORK_DIR/cputest/CPUTEST.console"
 # Negative control: a flag-semantics mutant (inverted parity) must be caught by the same gate.
 sh "$SCRIPT_DIR/run_negative_software.sh"
 echo 'Intel 8080 historical-software differential regression PASSED'

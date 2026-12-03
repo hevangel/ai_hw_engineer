@@ -28,7 +28,7 @@ DEF=+define+NATIVE
 build() { # $1 dir, $2 native rtl, $3 alu, $4 optimisation flags
     mkdir -p "$1"
     verilator --binary --timing --top-module tb_software -j 4 -Wno-fatal -Wno-WIDTH $4 \
-        -MAKEFLAGS CFG_CXXFLAGS_PCH_I=-include $DEF --Mdir "$1/obj" -o native_sw \
+        -MAKEFLAGS CFG_CXXFLAGS_PCH_I=-include $DEF -I"$DESIGN_DIR/tb" --Mdir "$1/obj" -o native_sw \
         "$3" "$CORE" "$2" "$DESIGN_DIR/tb/tb_software.sv" > "$1/build.log" 2>&1 \
         || { tail -30 "$1/build.log"; exit 1; }
 }
@@ -59,11 +59,7 @@ grep -q '8080 Preliminary tests complete' "$WORK_DIR/8080PRE.console"
 
 echo '=== Intel 8080 native top: CPUTEST (console and checkpoint differential) ==='
 NATIVE=1 RUN_TIMEOUT=${RUN_TIMEOUT:-3000} sh "$SCRIPT_DIR/run_console.sh" "$SW_DIR/CPUTEST.COM" CPUTEST "$WORK_DIR/cputest"
-grep -q 'CPU IS 8080/8085' "$WORK_DIR/cputest/CPUTEST.console"
-grep -q 'CPU TESTS OK' "$WORK_DIR/cputest/CPUTEST.console"
-if grep -Eq 'ERROR|FAIL|BAD' "$WORK_DIR/cputest/CPUTEST.console"; then
-    echo 'ERROR: native CPUTEST reported a failure' >&2; exit 1
-fi
+sh "$SCRIPT_DIR/check_console.sh" cputest "$WORK_DIR/cputest/CPUTEST.console"
 
 if [ "${NATIVE_SW_NEGATIVE:-1}" = 1 ]; then
     NEG="$WORK_DIR/negative"

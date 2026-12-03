@@ -23,7 +23,7 @@ if [ ! -x "$WORK_DIR/oracle_trace" ] || [ "$SCRIPT_DIR/oracle_trace.c" -nt "$WOR
 fi
 verilator --binary --timing --top-module tb_software -O3 -j 8 \
     -MAKEFLAGS CFG_CXXFLAGS_PCH_I=-include -CFLAGS -O3 \
-    --Mdir "$WORK_DIR/obj" -o i8080_console $NATIVE_DEF "$ALU" "$CORE" $NATIVE_SRC "$DESIGN_DIR/tb/tb_software.sv" \
+    --Mdir "$WORK_DIR/obj" -o i8080_console -I"$DESIGN_DIR/tb" $NATIVE_DEF "$ALU" "$CORE" $NATIVE_SRC "$DESIGN_DIR/tb/tb_software.sv" \
     > "$WORK_DIR/build.log" 2>&1 || { tail -20 "$WORK_DIR/build.log"; exit 1; }
 PREFIX="$WORK_DIR/$NAME"
 start=$(date +%s)

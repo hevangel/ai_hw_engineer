@@ -53,6 +53,9 @@ module tb_software;
   assign halted = dut.c_halted;
   assign unused_nat = a_oe_o ^ d_oe_o ^ dbin_o ^ wr_n_o ^ wait_o;
   always_comb rdata = io ? addr[7:0]^8'h5a : memory[addr];
+  `define PRED_FAIL(msg) begin $display("FAIL: native T1 prediction: %s", msg); $fatal(1); end
+  `include "native_predict_check.svh"
+  final $display("Native T1 prediction checks: %0d, 0 mismatches", pred_checks);
 `else
   intel_8080 dut (.clk(clk), .rst_n(rst_n), .bus_ready_i(ready), .bus_rdata_i(rdata),
       .int_i(1'b0), .hold_i(1'b0), .bus_req_o(req), .bus_write_o(write_en),

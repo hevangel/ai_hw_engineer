@@ -12,7 +12,7 @@
 
   function automatic logic fv_legal_status(input logic [7:0] s);
     fv_legal_status = s == 8'ha2 || s == 8'h82 || s == 8'h86 || s == 8'h00 || s == 8'h04 ||
-        s == 8'h42 || s == 8'h10 || s == 8'h8a || s == 8'h23 || s == 8'h2b;
+        s == 8'h42 || s == 8'h10 || s == 8'h8a || s == 8'h23 || s == 8'h2b || s == 8'h03;
   endfunction
   function automatic logic fv_alias(input logic [7:0] b);
     fv_alias = b == 8'h08 || b == 8'h10 || b == 8'h18 || b == 8'h20 || b == 8'h28 || b == 8'h30 ||
@@ -98,6 +98,27 @@
       end
       if (ts == S_T1 && halt_new) assert (d_o == 8'h8a);
       if (ts == S_T1 && irq_la && !halt_new && !c_req) assert (d_o == 8'h23 || d_o == 8'h2b);
+      // ---- sequencer prediction equals the core's own BOUNDARY decision. When T1 starts
+      // with the core still in BOUNDARY, t1_status is computed from int_q/INTE/EI delay/halt
+      // in parallel with the core; on the next edge the core must request exactly that cycle
+      // (fetch A2h or INTA 23h/2Bh), or stay idle for the predicted halt cycle.
+      // Bounded check (BMC depth 32 from reset): induction would need the core-internal
+      // EI-delay/opcode correspondence. tb_native and tb_software -DNATIVE repeat this check
+      // on every T1 of every native simulation (pin_predict_check).
+`ifndef FV_PROVE
+      if (fv_past_valid && $past(!reset_q) && $past(ts == S_T1 && !c_req)) begin
+        // halt cycle: the core stays halted, or (INT already pending) has begun the 2Bh INTA
+        if ($past(halt_new)) assert ((!c_req && c_halted) || (c_req && c_status == 8'h2b));
+        else assert (c_req && c_status == $past(t1_status) && c_addr == $past(c_addr) &&
+                     c_intack == $past(t1_status[0]));
+      end
+`endif
+      if (ts == S_T1 && c_req) assert (d_o == c_status);
+      // induction strengthening for the prediction check: a halt cycle runs T1, T2, TWH
+      // (with TH for HOLD) while the core stays halted or holds its 2Bh INTA request
+      assert (halt_cyc == halt_seen);
+      if (halt_seen && ts != S_T1) assert (ts == S_T2 || ts == S_TWH || ts == S_TH);
+      if (halt_seen) assert ((!c_req && c_halted) || (c_req && c_status == 8'h2b));
       if (d_oe_o) assert (ts == S_T1 || wr_cyc);
       if (d_oe_o && ts != S_T1) assert (d_o == wd_q);
       // ---- strobe windows and the cycle type latched at T1
@@ -145,6 +166,7 @@
       cover (ts == S_T1 && d_o == 8'h8a);
       cover (ts == S_T1 && d_o == 8'h23);
       cover (ts == S_T1 && d_o == 8'h2b);
+      cover (ts == S_T1 && d_o == 8'h03);
       cover (ts == S_TW);
       cover (ts == S_T1 && $past(ts) == S_T3);
       cover (ts == S_T1 && $past(ts) == S_T4);
