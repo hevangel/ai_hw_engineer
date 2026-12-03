@@ -95,7 +95,7 @@ module ibm_s360_2540 #(
     case (state)
       P_READ: begin
         if (byte_cnt_q < CARD_LEN[6:0]) begin
-          dev_rd_valid = 1'b1;
+          dev_rd_valid = (idle_cnt_q < 3'd5);
           dev_rd_data  = deck_mem[rd_pos_q];
         end else begin
           dev_rd_eof = 1'b1;
@@ -184,9 +184,16 @@ module ibm_s360_2540 #(
 
           P_READ: begin
             if (byte_cnt_q < CARD_LEN[6:0]) begin
-              if (dev_rd_req) begin
+              if (dev_rd_req && (idle_cnt_q < 3'd5)) begin
                 rd_pos_q   <= (rd_pos_q == (DECK_BYTES[8:0] - 9'd1)) ? 9'd0 : (rd_pos_q + 9'd1);
                 byte_cnt_q <= byte_cnt_q + 7'd1;
+                idle_cnt_q <= 3'd0;
+              end else if (idle_cnt_q == 3'd5) begin
+                // Channel terminated read early (e.g. 24-byte Card IPL): advance past remaining columns
+                rd_pos_q   <= (rd_pos_q == (DECK_BYTES[8:0] - 9'd1)) ? 9'd0 : (rd_pos_q + 9'd1);
+                byte_cnt_q <= byte_cnt_q + 7'd1;
+              end else begin
+                idle_cnt_q <= idle_cnt_q + 3'd1;
               end
             end else begin
               state <= P_IDLE;
