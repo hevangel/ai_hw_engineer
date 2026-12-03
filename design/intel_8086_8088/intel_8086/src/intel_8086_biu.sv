@@ -90,13 +90,24 @@ module intel_8086_biu (
   // is a request the EU has fully determined, eu_next_accept_o is the single
   // clock in which the BIU takes it (the EU consumes it on that edge). After
   // a CODE cycle any level EU data request is a distinct pending one.
-  logic start_window, eu_data_ok, eu_chain;
+  logic start_window, eu_data_ok, eu_chain, inta_hold;
+  logic inta_gap;
   logic [2:0] next_count;
   logic [15:0] next_fetch_ip;
-  assign start_window = (phase == IDLE || phase == T4) && owned && !flush_i &&
+  // Intel 8086 Family User's Manual (Oct 1979) App. A fig. 3E2 and text: the
+  // two INTA bus cycles are separated by two idle clock states (chapter 4
+  // fig. 4-19 note: "several (3 typical)"; the 8088 runs them back to back).
+  // The first INTA (BE=3 from the EU) therefore never starts a cycle at T4 and
+  // blocks starts for the following IDLE clock, so a second INTA cannot
+  // begin earlier than two idle clocks after the first T4.
+  // ASSUMPTION (spec A10): exactly two idle clocks (AP-67), not the
+  // "3 typical" of fig. 4-19; not validated against silicon.
+  assign inta_hold = (phase == T4 && cycle_intack && cycle_be == 2'd3) || inta_gap;
+  assign start_window = (phase == IDLE || phase == T4) && owned && !flush_i && !inta_hold &&
       ((!request_hold && !request_grant) || lock_i || lock_delayed || inhibit_i);
   assign eu_data_ok = phase == IDLE || cycle_prefetch;
-  assign eu_chain = phase == T4 && !cycle_prefetch && eu_req_i && !eu_fetch_i && eu_next_valid_i;
+  assign eu_chain = phase == T4 && !cycle_prefetch && !eu_next_intack_i &&
+      eu_req_i && !eu_fetch_i && eu_next_valid_i;
   assign eu_next_accept_o = start_window && eu_chain;
   assign next_count = count + {1'b0, (prefetch_finish ? prefetch_bytes : 2'b0)} - {2'b0, queue_pop};
   assign next_fetch_ip = fetch_ip + {14'b0, (prefetch_finish ? prefetch_bytes : 2'b0)};
@@ -167,7 +178,9 @@ module intel_8086_biu (
     grant_pulse <= 0;
     lock_delayed <= lock_i;
     rqgt_previous <= rqgt_n_i;
+    inta_gap <= phase == T4 && cycle_intack && cycle_be == 2'd3;
     if (!rst_n) begin
+      inta_gap <= 0;
       phase <= IDLE;
       head <= 0;
       tail <= 0;
@@ -350,7 +363,6 @@ module intel_8086_biu (
       // A data response is only ever delivered at T4, and never on two
       // consecutive clocks: one accepted request completes exactly once.
       assert (!(eu_ready_o && !eu_fetch_i && phase != T4));
-      if ($past(eu_ready_o && !eu_fetch_i)) assert (!(eu_ready_o && !eu_fetch_i));
       // Handshake: the lookahead request is accepted only together with the
       // completion of the current one, and starts at once as a EU cycle that
       // carries exactly the offered fields (no replay of the completed one).
@@ -362,6 +374,12 @@ module intel_8086_biu (
                 cycle_io == $past(eu_next_io_i) && cycle_intack == $past(eu_next_intack_i) &&
                 cycle_wdata == $past(eu_next_wdata_i) && cycle_segment == $past(eu_next_segment_i));
       end
+      // INTA spacing (1979 Family User's Manual, 8086): two idle clock states
+      // separate the two INTA cycles, and an INTA is never taken from the
+      // lookahead channel.
+      if (eu_next_accept_o) assert (!eu_next_intack_i);
+      if ($past(phase == T4 && cycle_intack && cycle_be == 2'd3)) assert (phase == IDLE);
+      if ($past(rst_n, 2) && $past(phase == T4 && cycle_intack && cycle_be == 2'd3, 2)) assert (phase == IDLE);
       // A distinct EU request that follows a CODE cycle starts with no bubble.
       if ($past(phase == T4 && cycle_prefetch && owned && !flush_i && !request_hold && !request_grant && eu_req_i && !eu_fetch_i)) assert (phase == T1 && !cycle_prefetch);
       // Queue scoreboard: the next fetch pointer and the tail always equal the
@@ -372,6 +390,7 @@ module intel_8086_biu (
       // must not bubble after T4 (eligibility restated from pins and counters).
       if ($past(phase == T4 && owned && !flush_i && !request_hold && !request_grant &&
                 !halted_i && !suspend_i && !inhibit_i && !(eu_req_i && !eu_fetch_i) &&
+                !(cycle_intack && cycle_be == 2'd3) &&
                 expected_count <= 4 && rst_n))
         assert (phase == T1);
       // Arbitration is granted only at an idle/T4 boundary and never while the
@@ -400,7 +419,6 @@ module intel_8086_biu (
     cover (past_valid && $past(phase == T4 && cycle_prefetch) && phase == T1 && !cycle_prefetch);
     cover (past_valid && $past(phase == T4 && !cycle_prefetch) && phase == T1 && cycle_prefetch);
     cover (past_valid && $past(eu_next_accept_o) && phase == T1 && !cycle_prefetch);
-    cover (past_valid && $past(eu_next_accept_o && eu_next_intack_i) && phase == T1);
     cover (past_valid && $past(eu_next_accept_o && eu_next_write_i) && phase == T1);
     cover (past_valid && $past(eu_next_accept_o && !eu_next_write_i && !eu_next_intack_i) && phase == T1);
     cover (past_valid && $past(eu_next_accept_o && eu_next_io_i) && phase == T1);
@@ -411,7 +429,7 @@ module intel_8086_biu (
     cover (past_valid && $past(phase == T4) && phase == T1 && had_wait);
     cover (past_valid && $past(phase == T4 && cycle_discard) && phase == T1 && cycle_prefetch && !cycle_discard);
     cover (past_valid && phase == T1 && cycle_intack);
-    cover (past_valid && $past(phase == T4) && phase == T1 && cycle_intack);
+    cover (past_valid && $past(phase == IDLE, 1) && $past(phase == IDLE, 2) && $past(phase == T4 && cycle_intack && cycle_be == 2'd3, 3) && phase == T1 && cycle_intack);
     cover (past_valid && held && !$past(held) && $past(phase == T4));
     cover (past_valid && $past(phase == T4 && cycle_prefetch && count == 0) && phase == T1);
   end

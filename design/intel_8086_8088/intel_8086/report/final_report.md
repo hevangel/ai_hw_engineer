@@ -134,7 +134,7 @@ Remaining gaps: shared EU scheduler and instruction cycle counts, queue-resume t
 
 ## EU request handshake (issue 322) results
 
-Lookahead handshake between the shared EU and both BIUs. Pin-measured T1 spacing for odd-word halves, odd-port IN/OUT and the INTA pair: before 7 clocks (git 83d8dea), after 4. Whole instruction streams are in `intel_8086/report/biu_benchmark.md` (native section); aligned and data-dependent pairs are unchanged and no universal speedup is claimed.
+Lookahead handshake between the shared EU and both BIUs. Pin-measured T1 spacing for odd-word halves, odd-port IN/OUT and the 8088 INTA pair: before 7 clocks (git 83d8dea), after 4. The 8086 INTA pair keeps the two idle clocks of the 1979 Family User's Manual (AP-67, figure 3E2), 6 clocks between T1s. Whole instruction streams are in `intel_8086/report/biu_benchmark.md` (native section); aligned and data-dependent pairs are unchanged and no universal speedup is claimed.
 
 | Step | 8086 | 8088 |
 |---|---|---|
