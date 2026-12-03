@@ -56,7 +56,9 @@
       cover (rst_n && bus_req_o && bus_write_o && !bus_io_o);
       cover (rst_n && bus_req_o && bus_io_o && bus_write_o);
       cover (rst_n && bus_req_o && bus_io_o && !bus_write_o);
-      cover (rst_n && hlda_o);
+`ifndef FV_NATIVE
+      cover (rst_n && hlda_o);   // native top ties core hold_i low; HOLD lives in the sequencer
+`endif
       cover (rst_n && halted_o);
       cover (rst_n && bus_req_o && bus_intack_o);
       cover (rst_n && state == X_WHI && injected);

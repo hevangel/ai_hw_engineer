@@ -217,4 +217,7 @@ module intel_8080_native (
 
   logic unused_ok;
   assign unused_ok = unused_core ^ (^st_q);
+`ifdef FORMAL
+  `include "intel_8080_native_props.sv"
+`endif
 endmodule
