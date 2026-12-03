@@ -35,4 +35,5 @@ All checks executed in `ai-hw-engineer:latest` (Verilator 5.054, Yosys 0.69) fro
 ## 4. Known limits and next steps
 
 - **No 2030 microcode / timing model**: this is an architectural functional Model 30 integration using the shared S/360 sequencer; CCROS microcode and 1.5 µs core timing belong to `#388`.
+- **No browser web front panel / waveform UI yet**: `host/` and `assets/web-interface-waveform.jpg` are tracked for the next increment (`#413`).
 - **No historical OS boot regression yet**: BOS/360 / DOS/360 boot testing is tracked in `#429`.
