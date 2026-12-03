@@ -24,6 +24,13 @@
 `define I86_INTERRUPT(V,RET,INSN) begin vector_number<=(V); \
   interrupt_return_ip<=(RET); interrupt_instruction<=(INSN); interrupt_entry<=1; state<=INT_START; end
 `define I86_REDIRECT begin redirect_o<=1; end
+// Lookahead planning twin of I86_MEM: same arguments, but it only describes
+// the transfer (blocking, in always_comb) for the bus_next_* channel.
+`define I86_NX(SID,OFF,WR,WORD,VAL,NEXT,IO) begin \
+  nx_addr=physical(segment_base(3'(SID)),16'(OFF)); \
+  nx_next_addr=physical(segment_base(3'(SID)),16'((OFF)+16'd1)); \
+  nx_segment=memory_status(3'(SID)); nx_write=(WR); nx_wide=(WORD); \
+  nx_data=(VAL); nx_io=(IO); nx_cont=(NEXT); end
 
 module intel_8086 (
     input logic clk, rst_n,
@@ -155,24 +162,128 @@ module intel_8086 (
   assign ip_o=ip;
   assign flags_o=(flags & 16'h0fd5) | 16'hf002;
   assign bus_req_o=rst_n && !hlda_o && state==BUS;
-  // Lookahead channel: while a transfer is on the bus the EU publishes the
-  // next distinct transfer when it is already fully determined and does not
-  // depend on the response data: the second byte of an odd-address word and
-  // the second interrupt acknowledge. The BIU takes it with bus_next_accept_i
-  // on the T4 clock; otherwise the normal MEM_SECOND_REQUEST/IRQ_SECOND path
-  // runs. Accepted exactly once: the EU consumes it on the same edge.
-  logic chain_odd, chain_inta;
+  // Lookahead channel (issues 322/324). While a transfer is on the bus the
+  // EU publishes the next distinct transfer when it is already fully
+  // determined and does not depend on the response data of the transfer in
+  // flight. The BIU takes it with bus_next_accept_i on the T4 clock and the
+  // EU folds the skipped *_DONE/*_REQUEST states into that edge; otherwise
+  // the normal state path runs and nothing is lost. Accepted exactly once:
+  // the EU consumes it on the same edge as the completion.
+  //
+  // Offered kinds (S is the state that would run after the response):
+  //   HALF    second byte of an odd-address word (memory or I/O, read/write)
+  //   INTA    second interrupt acknowledge
+  //   XCHG    XCHG r,m: read then write of the old register value
+  //   FARP    LDS/LES/CALL FAR/JMP FAR [m]: read offset then read segment
+  //   CALLI   CALL near [m]: read target then push IP
+  //   FARPUSH CALL FAR [m]: read segment then push CS
+  //   CALLIP  CALL FAR: push CS then push IP
+  //   POP     RET far/IRET pops: read IP/CS then read CS/flags
+  //   INTCS..INTPIP  interrupt entry: vector reads, then three pushes
+  //   CMPS    CMPS: read source then read destination
+  //   STR     REP MOVS/STOS: next element after a write
+  //   LODS    REP LODS: next element after a read
+  // Pairs whose next request needs the response data are never offered
+  // (see spec): RMW writeback, MOVS read->write, POP m, PUSH m, INTA->vector
+  // read, CMPS/SCAS element repeat (ZF), and every cross-instruction pair.
+  typedef enum logic [4:0] {
+    CH_NONE,CH_HALF,CH_INTA,CH_XCHG,CH_FARP,CH_CALLI,CH_FARPUSH,CH_CALLIP,CH_POP,
+    CH_INTCS,CH_INTFL,CH_INTPCS,CH_INTPIP,CH_CMPS,CH_STR,CH_LODS
+  } chain_t;
+  chain_t chain_kind;
+  logic chain_odd, chain_inta, chain_fin, chain_rep_ok;
+  logic [19:0] nx_addr, nx_next_addr;
+  logic [1:0] nx_segment;
+  logic nx_write, nx_wide, nx_io, nx_intack, nx_pair;
+  logic [15:0] nx_data, str_step, si_next, di_next;
+  state_t nx_cont;
+  logic [7:0] rsp_byte;
+  logic [15:0] rsp_value;
   assign chain_odd=continuation==MEM_FIRST_DONE && memory_wide && memory_addr[0];
   assign chain_inta=continuation==IRQ_SECOND;
-  assign bus_next_valid_o=bus_req_o && !transfer_fetch && (chain_odd || chain_inta);
-  assign bus_next_addr_o=chain_inta ? 20'b0 : memory_next_addr;
-  assign bus_next_be_o=chain_inta ? 2'd1 : (memory_next_addr[0] ? 2'b10:2'b01);
-  assign bus_next_wdata_o=chain_inta ? 16'b0 :
-      (memory_next_addr[0] ? {memory_data[15:8],8'b0}:{8'b0,memory_data[15:8]});
-  assign bus_next_write_o=!chain_inta && memory_write;
-  assign bus_next_io_o=!chain_inta && memory_io;
-  assign bus_next_intack_o=chain_inta;
-  assign bus_next_segment_o=chain_inta ? 2'd2 : memory_segment;
+  // The transfer in flight is the last one of its memory/I-O operation.
+  assign chain_fin=continuation==MEM_SECOND_DONE ||
+      (continuation==MEM_FIRST_DONE && !(memory_wide && memory_addr[0]));
+  // Response value exactly as MEM_FIRST_DONE/MEM_SECOND_DONE would leave it.
+  assign rsp_byte=transfer_be==2 ? bus_rdata_i[15:8]:bus_rdata_i[7:0];
+  assign rsp_value=continuation==MEM_SECOND_DONE ? {rsp_byte,memory_result[7:0]} :
+      (memory_wide && !memory_addr[0] ? bus_rdata_i:{8'b0,rsp_byte});
+  assign str_step=wide ? 16'd2:16'd1;
+  assign si_next=flags[10] ? gpr[6]-str_step:gpr[6]+str_step;
+  assign di_next=flags[10] ? gpr[7]-str_step:gpr[7]+str_step;
+  // REP element boundary: same test STRING_UPDATE applies before STRING_START.
+  // ASSUMPTION: A11. For a chained element the test is evaluated during the
+  // bus cycle in flight (up to its T4) instead of at STRING_UPDATE, a few
+  // clocks earlier; an interrupt arriving after T4 is taken one element later.
+  assign chain_rep_ok=string_more &&
+      !((nmi_pending || intr_i && flags[9] && !instruction_mask_shadow || tf_start) &&
+        !instruction_all_shadow);
+  always_comb begin
+    chain_kind=CH_NONE; nx_addr=0; nx_next_addr=0; nx_segment=2; nx_write=0; nx_wide=0;
+    nx_io=0; nx_intack=0; nx_data=0; nx_cont=BOUNDARY;
+    if(bus_req_o && !transfer_fetch) begin
+      if(chain_odd) begin
+        chain_kind=CH_HALF; nx_addr=memory_next_addr; nx_segment=memory_segment;
+        nx_write=memory_write; nx_io=memory_io; nx_data={8'b0,memory_data[15:8]};
+      end else if(chain_inta) begin
+        chain_kind=CH_INTA; nx_intack=1;
+      end else if(chain_fin) case(memory_continuation)
+        OPERAND_DONE: begin
+          if((opcode==8'h86 || opcode==8'h87) && modrm[7:6]!=3) begin
+            chain_kind=CH_XCHG; `I86_NX(ea_seg,ea,1,wide,reg_value,BOUNDARY,0)
+          end else if((opcode==8'hc4 || opcode==8'hc5 ||
+              (opcode==8'hff && (modrm[5:3]==3 || modrm[5:3]==5))) && modrm[7:6]!=3) begin
+            chain_kind=CH_FARP; `I86_NX(ea_seg,ea+16'd2,0,1,0,FAR_POINTER_DONE,0)
+          end else if(opcode==8'hff && modrm[5:3]==2 && modrm[7:6]!=3) begin
+            chain_kind=CH_CALLI; `I86_NX(2,gpr[4]-16'd2,1,1,ip,TRANSFER,0)
+          end
+        end
+        FAR_POINTER_DONE: if(opcode==8'hff && modrm[5:3]==3) begin
+          chain_kind=CH_FARPUSH; `I86_NX(2,gpr[4]-16'd2,1,1,seg[1],CALL_PUSH_IP,0)
+        end
+        CALL_PUSH_IP: begin chain_kind=CH_CALLIP; `I86_NX(2,gpr[4]-16'd2,1,1,ip,TRANSFER,0) end
+        POP_ADVANCE: if((pop_continuation==RET_IP && (opcode==8'hc8 || opcode==8'hc9 ||
+            opcode==8'hca || opcode==8'hcb || opcode==8'hcf)) ||
+            (pop_continuation==RET_CS && opcode==8'hcf)) begin
+          chain_kind=CH_POP; `I86_NX(2,gpr[4]+16'd2,0,1,0,POP_ADVANCE,0)
+        end
+        INT_READ_CS: begin
+          chain_kind=CH_INTCS; `I86_NX(4,{6'b0,vector_number,2'b0}+16'd2,0,1,0,INT_SAVE_FLAGS,0)
+        end
+        INT_SAVE_FLAGS: begin chain_kind=CH_INTFL; `I86_NX(2,gpr[4]-16'd2,1,1,flags_o,INT_PUSH_CS,0) end
+        INT_PUSH_CS: begin chain_kind=CH_INTPCS; `I86_NX(2,gpr[4]-16'd2,1,1,seg[1],INT_PUSH_IP,0) end
+        INT_PUSH_IP: begin
+          chain_kind=CH_INTPIP; `I86_NX(2,gpr[4]-16'd2,1,1,interrupt_return_ip,INT_DONE,0)
+        end
+        STRING_SOURCE: begin
+          if(opcode==8'ha6 || opcode==8'ha7) begin
+            chain_kind=CH_CMPS; `I86_NX(0,gpr[7],0,wide,0,STRING_COMPARE,0)
+          end else if((opcode==8'hac || opcode==8'had) && chain_rep_ok) begin
+            chain_kind=CH_LODS;
+            `I86_NX(override_valid ? override_seg:2'd3,si_next,0,wide,0,STRING_SOURCE,0)
+          end
+        end
+        STRING_UPDATE: if(chain_rep_ok) begin
+          if(opcode==8'ha4 || opcode==8'ha5) begin
+            chain_kind=CH_STR;
+            `I86_NX(override_valid ? override_seg:2'd3,si_next,0,wide,0,STRING_SOURCE,0)
+          end else if(opcode==8'haa || opcode==8'hab) begin
+            chain_kind=CH_STR; `I86_NX(0,di_next,1,wide,get_register(0,wide),STRING_UPDATE,0)
+          end
+        end
+        default: ;
+      endcase
+    end
+    nx_pair=nx_wide && nx_addr[0];
+  end
+  assign bus_next_valid_o=chain_kind!=CH_NONE;
+  assign bus_next_addr_o=nx_addr;
+  assign bus_next_be_o=nx_wide && !nx_addr[0] ? 2'b11 : (nx_addr[0] ? 2'b10:2'b01);
+  assign bus_next_wdata_o=nx_addr[0] ? {nx_data[7:0],8'b0}:nx_data;
+  assign bus_next_write_o=nx_write;
+  assign bus_next_io_o=nx_io;
+  assign bus_next_intack_o=nx_intack;
+  assign bus_next_segment_o=nx_segment;
   assign bus_addr_o={transfer_addr[19:1],1'b0};
   assign bus_be_o=transfer_be;
   assign bus_write_o=transfer_write;
@@ -365,14 +476,49 @@ module intel_8086 (
           read_byte<=transfer_be==2 ? bus_rdata_i[15:8]:bus_rdata_i[7:0];
           if(bus_next_accept_i && bus_next_valid_o) begin
             // Direct hand-over: this edge completes the current transfer and
-            // issues the lookahead one; the *_DONE/*_REQUEST states are folded.
-            if(chain_odd) begin
-              memory_result<={8'b0,transfer_be==2 ? bus_rdata_i[15:8]:bus_rdata_i[7:0]};
-              continuation<=MEM_SECOND_DONE;
-            end else continuation<=IRQ_VECTOR;
+            // issues the lookahead one; the *_DONE/*_REQUEST states and the
+            // intermediate states of the pair are folded into it.
             transfer_addr<=bus_next_addr_o; transfer_be<=bus_next_be_o; transfer_data<=bus_next_wdata_o;
             transfer_write<=bus_next_write_o; transfer_io<=bus_next_io_o;
             transfer_intack<=bus_next_intack_o; transfer_segment<=bus_next_segment_o;
+            if(chain_kind==CH_HALF) begin
+              memory_result<={8'b0,rsp_byte}; continuation<=MEM_SECOND_DONE;
+            end else if(chain_kind==CH_INTA) continuation<=IRQ_VECTOR;
+            else begin
+              // Last transfer of a memory operation: leave MEM_*_DONE as the
+              // normal path would, then start the next operation (I86_MEM).
+              memory_result<=rsp_value; memory_pair_active<=nx_pair;
+              memory_addr<=nx_addr; memory_next_addr<=nx_next_addr; memory_segment<=nx_segment;
+              memory_write<=nx_write; memory_wide<=nx_wide; memory_data<=nx_data;
+              memory_io<=nx_io; memory_continuation<=nx_cont; continuation<=MEM_FIRST_DONE;
+              case(chain_kind)
+                CH_XCHG: begin
+                  rm_value<=rsp_value; write_value<=reg_value;
+                  `I86_SET(modrm[5:3],wide,rsp_value)
+                end
+                CH_FARP: begin rm_value<=rsp_value; target_ip<=rsp_value; end
+                CH_CALLI: begin
+                  rm_value<=rsp_value; target_ip<=rsp_value; target_cs<=seg[1]; gpr[4]<=gpr[4]-16'd2;
+                end
+                CH_FARPUSH: begin target_cs<=rsp_value; gpr[4]<=gpr[4]-16'd2; end
+                CH_CALLIP,CH_INTPCS,CH_INTPIP: gpr[4]<=gpr[4]-16'd2;
+                CH_POP: begin
+                  gpr[4]<=gpr[4]+16'd2;
+                  if(pop_continuation==RET_IP) begin target_ip<=rsp_value; pop_continuation<=RET_CS; end
+                  else begin seg[1]<=rsp_value; pop_continuation<=RET_FLAGS; end
+                end
+                CH_INTCS: target_ip<=rsp_value;
+                CH_INTFL: begin target_cs<=rsp_value; gpr[4]<=gpr[4]-16'd2; flags[9:8]<=0; end
+                CH_CMPS: string_source<=rsp_value;
+                CH_STR,CH_LODS: begin
+                  if(chain_kind==CH_LODS) `I86_SET(0,wide,rsp_value)
+                  if(opcode==8'ha4 || opcode==8'ha5 || opcode==8'hac || opcode==8'had) gpr[6]<=si_next;
+                  if(opcode!=8'hac && opcode!=8'had) gpr[7]<=di_next;
+                  gpr[1]<=gpr[1]-16'd1;
+                end
+                default: ;
+              endcase
+            end
           end else state<=continuation;
         end
         FETCH_DONE: begin opcode<=read_byte; ip<=ip+16'd1; state<=DECODE; end
@@ -771,9 +917,16 @@ module intel_8086 (
       // Lookahead offers exist only for a data transfer in flight and stay
       // fixed until the current transfer completes (accepted exactly once).
       if(bus_next_valid_o) assert(bus_req_o && !bus_fetch_o);
+      // An offer stays fixed while the transfer is in flight. bus_rdata_i is
+      // unconstrained during wait states, so this also shows that no offered
+      // field depends on the response data of the transfer in flight. The only legal
+      // withdrawal is a REP element offer (STR/LODS) when an interrupt, NMI or
+      // trap condition appears: the element boundary then leaves for BOUNDARY
+      // exactly as STRING_UPDATE does.
       if($past(bus_next_valid_o && !bus_ready_i)) begin
-        assert(bus_next_valid_o);
-        assert($stable({bus_next_addr_o,bus_next_be_o,bus_next_wdata_o,bus_next_write_o,bus_next_io_o,bus_next_intack_o,bus_next_segment_o}));
+        assert(bus_next_valid_o || $past(chain_kind==CH_STR || chain_kind==CH_LODS));
+        if(bus_next_valid_o)
+          assert($stable({bus_next_addr_o,bus_next_be_o,bus_next_wdata_o,bus_next_write_o,bus_next_io_o,bus_next_intack_o,bus_next_segment_o}));
       end
       // After a hand-over the offered transfer is the one now on the bus.
       if($past(bus_req_o && bus_ready_i && bus_next_accept_i && bus_next_valid_o)) begin
@@ -820,3 +973,4 @@ endmodule
 `undef I86_WRITE
 `undef I86_INTERRUPT
 `undef I86_REDIRECT
+`undef I86_NX

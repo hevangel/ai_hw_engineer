@@ -44,7 +44,7 @@ Strict Verilator `-Wall` lint checks the complete native hierarchy; the EU build
 
 ## EU handshake verification (issue 322)
 
-- Directed native tests: EU->EU spacing for odd read, write and I/O in/out pairs (fail on 83d8dea with 7 clocks, pass with 4) and INTA pairs (8086: 6 clocks, two idle clocks; 8088: 4), exact effect counts for identical consecutive requests, no-wait and random-wait runs in both modes.
+- Directed native tests: EU->EU spacing for odd read, write and I/O in/out pairs (fail on 83d8dea with 7 clocks, pass with 4) and INTA pairs (8086: 6 clocks, two idle clocks; 8088: 4), exact effect counts for identical consecutive requests, no-wait and random-wait runs in both modes. Independent intra-instruction pairs (XCHG, LES, CALL near/far [m], CALL far, RETF, IRET, INT n, CMPSW, REP STOSW/LODSW/MOVSW) must all be direct with pinned dependent-gap counts (MOVSW read->write, REPE CMPSW element repeat); the unmodified EU fails the XCHG case. `I8086_PAIR_DIAG=1` lists the remaining non-direct intra-instruction pairs for DEBUG.COM and the corpora.
 - Formal: new BIU asserts (offer only with completion, exact field hand-over, response only at T4, CODE then distinct EU no bubble), new EU asserts (offer stable, hand-over exact), covers for all offered kinds; bmc, prove and cover pass.
 - BIU sweep: models offers, accepts and deferrals, varies lock, inhibit, suspend and halted. Mutations: five `chain_*` mutants killed.
 - Regression status: lint, formal, BIU sweep, mutations, vectors, native, DEBUG.COM, synthesis pass; UVM (xezim) and PS/2 Model 30 not runnable here.
