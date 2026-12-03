@@ -49,6 +49,11 @@
   for RTL at that rate (RUN_TIMEOUT default 14400 s). Nightly policy: run
   `I8080_LONG=1 sh scripts/run_all.sh` or `sh scripts/run_exerciser.sh`; the
   per-commit gate is `run_software.sh` without 8080EXM.
+- With INT pending, check that `EI; EI; NOP` emits normal opcode fetches
+  for the second EI and the NOP before acknowledging RST 7. Require INTA at
+  the address immediately after the NOP and the next opcode fetch at 0038h
+  after the stack writes. The native BMC prediction assertion checks status
+  agreement across T1 and T2 for all reachable sequences within its bound.
 - UVM checks READY stability, HOLD arbitration, EI delay, RST injection,
   HALT exit, reset retention, PSW/register preservation, I/O and validity
   faults. CALL stream tests expect status 03h for interrupt-supplied operand

@@ -225,7 +225,7 @@ task automatic halt_tests();
   begin
     int idx = -1;
     for (int i = 0; i < seq_n; i++) if (seq_type[i] == T_M1 && seq_addr[i] == 16'h0100) idx = i;
-    if (seq_stat[idx+1] !== 8'ha2 || seq_stat[idx+2] !== 8'h23) fail("normal INTA status must be 23h"); 
+    if (seq_stat[idx+1] !== 8'ha2 || seq_stat[idx+2] !== 8'h23) fail("normal INTA status must be 23h");
   end
   // D4b: INT already pending when HLT executes: halt cycle (8Ah) still occurs, then INTA with status 2Bh
   clear_mem(); load_setup();
@@ -242,6 +242,29 @@ task automatic halt_tests();
       fail($sformatf("INT pending at HLT: idx %0d", idx));
   end
   cases += 3;
+  // D4c: Each EI defers a pending interrupt through the next instruction.
+  clear_mem(); load_setup();
+  put(16'h0100, 8'hfb); put(16'h0101, 8'hfb); put(16'h0102, 8'h00); put(16'h0038, 8'h76);
+  int_byte = 8'hff;
+  reset_meas(16'hffff); seq_n = 0; do_reset(3);
+  int_arm = 1; int_s = 0;
+  clks(120);
+  int_arm = 0;
+  begin
+    int idx = -1;
+    for (int i = 0; i < seq_n; i++) if (seq_type[i] == T_M1 && seq_addr[i] == 16'h0100) idx = i;
+    if (idx < 0 || seq_n < idx+7 ||
+        seq_stat[idx+1] !== 8'ha2 || seq_addr[idx+1] !== 16'h0101 ||
+        seq_stat[idx+2] !== 8'ha2 || seq_addr[idx+2] !== 16'h0102 ||
+        seq_stat[idx+3] !== 8'h23 || seq_addr[idx+3] !== 16'h0103 ||
+        seq_type[idx+4] !== T_STW || seq_addr[idx+4] !== 16'h7fff ||
+        seq_type[idx+5] !== T_STW || seq_addr[idx+5] !== 16'h7ffe ||
+        seq_type[idx+6] !== T_M1 || seq_addr[idx+6] !== 16'h0038)
+      fail("EI;EI;NOP did not defer INTA to 0103 and fetch RST 7 at 0038");
+    if (sp_o !== 16'h7ffe || mem[16'h7fff] !== 8'h01 || mem[16'h7ffe] !== 8'h03)
+      fail("EI;EI;NOP interrupt did not push return PC 0103");
+  end
+  cases++;
   // D5: EI; DI; NOP... INT pending never acknowledged
   clear_mem(); load_setup();
   put(16'h0100, 8'hfb); put(16'h0101, 8'hf3); put(16'h0102, 8'h00); put(16'h0103, 8'h00);

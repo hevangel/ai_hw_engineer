@@ -68,6 +68,15 @@ HLDA; while held, requests and architectural progress stop. Releasing HOLD
 resumes the instruction. At boundaries HOLD precedes interrupt acceptance.
 This is a functional arbitration contract, not native HOLD pin timing.
 
+Each `EI` enables INTE and defers interrupt acceptance through the following
+instruction, as described by Intel's systems manual (chapter 4, EI).
+**ASSUMPTION:** the manual describes the delay for an individual `EI`.
+For consecutive `EI` instructions the pinned superzazu oracle sets a fresh delay
+on each execution (the `0xFB` case and interrupt check in
+[`i8080.c`](../../amd_am9080/references/superzazu/i8080.c)). The native
+regression holds INT pending across `EI; EI; NOP` and checks the third opcode
+fetch, the exact return PC at INTA and the first fetch at the RST 7 vector.
+
 Reset clears PC and control state, INTE, HLDA, HALT, the EI delay, the injected-instruction flag and the internal-consistency fault. It
 retains A/general registers, SP and flags (systems manual 2-14). Power-up
 values of retained registers are unspecified; software must initialize them.

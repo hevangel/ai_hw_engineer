@@ -233,8 +233,10 @@ module intel_8080 (
             8'he3: begin push_value<={h,l}; state<=X_RLO; end
             8'hf3: begin inte_o<=0; ei_delay<=0; finish_instruction(); end
             8'hfb: begin
-              finish_instruction(); inte_o<=1;
-              // Intel systems manual EI: recognize after the following instruction.
+              // ASSUMPTION: successive EI instructions each start a fresh delay
+              // (spec interrupt contract; pinned superzazu oracle).
+              // Retire here because the normal retirement path clears the delay.
+              retire_o<=1; state<=BOUNDARY; inte_o<=1;
               ei_delay<=1;
             end
             // Unreachable internal-consistency guard; no architectural exception.
