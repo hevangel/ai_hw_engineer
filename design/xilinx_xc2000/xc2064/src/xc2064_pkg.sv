@@ -69,7 +69,7 @@ package xc2064_pkg;
   typedef struct packed {
     logic done_pullup;      // DONE/PROG internal pull-up enabled
     logic ttl_inputs;       // 1 = TTL thresholds, 0 = CMOS thresholds
-    logic readback_en;      // readback enabled (readback itself is not modeled)
+    logic readback_en;      // readback enabled (spec section 4.4, A20)
     logic readback_once;    // single (vs unlimited) readback when enabled
   } glb_cfg_t;
 

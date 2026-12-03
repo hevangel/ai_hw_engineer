@@ -97,13 +97,13 @@ module i386_sys (
 `else
   /* verilator lint_off UNUSEDSIGNAL */
   logic [639:0] state_unused;
-  logic retire_unused;
+  logic retire_unused, lock_unused;
   logic pf_unused = pf_flush_i;
   /* verilator lint_on UNUSEDSIGNAL */
   intel_80386_core u_top (
       .clk(clk), .rst_n(rst_n), .req_o(req_o), .we_o(we_o), .io_o(io_o), .fetch_o(fetch_o),
-      .inta_o(inta_o), .special_o(special_o), .addr_o(addr_o), .size_o(size_o),
-      .wdata_o(wdata_o), .ack_i(ack_i), .rdata_i(rdata_i),
+      .inta_o(inta_o), .special_o(special_o), .lock_o(lock_unused), .addr_o(addr_o),
+      .size_o(size_o), .wdata_o(wdata_o), .ack_i(ack_i), .rdata_i(rdata_i),
       .load_i(1'b0), .load_idx_i(5'd0), .load_data_i(32'b0), .state_o(state_unused),
       .retire_o(retire_unused), .cp_present_i(cp_present_i), .cp_pereq_i(pereq),
       .cp_busy_n_i(busy_n), .cp_error_n_i(error_n), `DBG_PORTS);

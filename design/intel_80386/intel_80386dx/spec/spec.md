@@ -13,9 +13,9 @@ This revision implements milestones **M1 (real-address mode)**, **M2 (protected 
 - **Interrupts and exceptions.** IDT delivery through 286/386 interrupt, trap and task gates, error codes with the EXT bit, the double-fault rule and shutdown, RF in the pushed EFLAGS of faults, INTR (with an interrupt-acknowledge bus transaction) and NMI, the MOV SS/POP SS/STI interrupt shadow, and interruptible REP string instructions.
 - **Paging.** Two-level page tables from CR3, a 32-entry TLB, U/S and R/W checks (supervisor accesses ignore them; the 386 has no CR0.WP), accessed and dirty bits, #PF with CR2 and error code, page-crossing accesses translated page by page before any byte is transferred, and read-modify-write operands translated for write.
 - **V86 mode.** IOPL-sensitive INT n/IRET/PUSHF/POPF/CLI/STI, interrupts from V86 to a ring-0 handler (GS FS DS ES pushed and cleared), and IRET from CPL 0 back to V86 mode.
-- **Bus units.** `intel_80386dx_bus` (32-bit data bus, BE3#–BE0#, BS16# dynamic bus sizing) and `intel_80386sx_bus` (16-bit data bus, 24-bit address, BHE#/BLE#), with the chip tops `intel_80386dx` and `intel_80386sx`. On the DX, a write cycle with only BE2#/BE3# active also drives D31–D16 on D15–D0 (write data duplication, datasheet 231630 section 5.4), whether or not BS16# follows.
+- **Bus units.** `intel_80386dx_bus` (32-bit data bus, BE3#–BE0#, BS16# dynamic bus sizing) and `intel_80386sx_bus` (16-bit data bus, 24-bit address, BHE#/BLE#), with the chip tops `intel_80386dx` and `intel_80386sx`. On the DX, a write cycle with only BE2#/BE3# active also drives D31–D16 on D15–D0 (write data duplication, datasheet 231630 section 5.4), whether or not BS16# follows; on a BS16# read with only BE2#/BE3# active, D23–D16 and D31–D24 are taken from D7–D0 and D15–D8 respectively (HRM 3.1.9).
 
-- **Debug facilities** (PRM chapter 12): instruction breakpoints (faults at the instruction boundary, suppressed by RF), data write and read/write breakpoints (traps after the access, ending a REP iteration), the single-step trap (TF), DR7.GD (general detect, #DB with BD), the TSS T bit (BT), DR6 status, and the interrupt shadow of MOV SS/POP SS for debug traps.
+- **Debug facilities** (PRM chapter 12): instruction breakpoints (faults at the instruction boundary, suppressed by RF), data write and read/write breakpoints (traps after the access, ending a REP iteration), the single-step trap (TF, including between REP string iterations), DR7.GD (general detect, #DB with BD), the TSS T bit (BT), DR6 status, and the interrupt shadow of MOV SS/POP SS for debug traps.
 - **LOADALL** (0F 07, undocumented) with the table layout used to load physical 386EX state for the SingleStepTests captures.
 - **Coprocessor interface** (2.5): the native 386–387 protocol. ESC instructions go to the 80387 as I/O cycles at 800000F8h/800000FCh, paced by PEREQ and BUSY#; ERROR# raises exception 16 (#MF) at WAIT and the numeric ESC forms. The 386 keeps the 80387's instruction and data pointers (A19). The 387 side is `design/intel_80387/intel_80387dx/src/intel_80387_cpi.sv` around the shared x87 controller (VARIANT 2).
 - **Prefetch queue** (`intel_80386_pfq`, chip tops only): a 16-byte code queue between the core and the bus unit (Q1–Q4).
@@ -34,7 +34,8 @@ This revision implements milestones **M1 (real-address mode)**, **M2 (protected 
 | `io_o` | out | 1 | I/O space (port in `addr_o[15:0]`) |
 | `fetch_o` | out | 1 | Code fetch |
 | `inta_o` | out | 1 | Interrupt-acknowledge transaction: the read data's low byte is the vector |
-| `special_o` | out | 1 | Halt special cycle (a write at byte address 2) |
+| `special_o` | out | 1 | Halt (byte address 2) or shutdown (byte address 0) special cycle |
+| `lock_o` | out | 1 | Hold `LOCK#` across locked RMW, XCHG mem, descriptor updates, and page-table updates |
 | `addr_o` | out | 32 | Physical byte address (after paging) |
 | `size_o` | out | 3 | 1, 2, 3 or 4 bytes; any alignment. A paged access that crosses a page is two requests |
 | `wdata_o` | out | 32 | Write data, byte 0 in bits 7:0 |
@@ -107,15 +108,15 @@ The prefetch queue holds up to four aligned code doublewords ahead of the core a
 | --- | --- | --- |
 | `ads_n` | `ads_n` | Address strobe, low in T1 |
 | `a_o[31:2]`, `be_n[3:0]` | `a_o[23:1]`, `bhe_n`, `ble_n` | Address and byte enables |
-| `mio_o`, `dc_o`, `wr_o` | same | Cycle definition: 000 INTA, 010 I/O read, 011 I/O write, 100 code read, 101 halt (address 2), 110 memory read, 111 memory write |
-| `lock_n` | `lock_n` | Asserted over the two INTA cycles |
+| `mio_o`, `dc_o`, `wr_o` | same | Cycle definition: 000 INTA, 010 I/O read, 011 I/O write, 100 code read, 101 halt (address 2) or shutdown (address 0), 110 memory read, 111 memory write |
+| `lock_n` | `lock_n` | Asserted low across INTA cycles, LOCK-prefixed RMW, XCHG mem, descriptor updates, and page-table updates (HRM 3.5.1); refuses HOLD while low |
 | `d_o[31:0]`, `d_oe`, `d_i[31:0]` | `d_o[15:0]`, `d_oe`, `d_i[15:0]` | Data bus (separate in/out) |
 | `ready_n` | `ready_n` | Sampled at the end of each T2; high inserts a wait state |
-| `bs16_n` | (none) | DX only: a 16-bit cycle. A cycle with bytes in both halves is completed by a second cycle for BE3#/BE2# |
+| `bs16_n` | (none) | DX only: a 16-bit cycle. A cycle with bytes in both halves is completed by a second cycle for BE3#/BE2#; upper-half-only BS16# reads take data from D15–D0 (HRM 3.1.9) |
 | `na_n` | `na_n` | Address pipelining: sampled in T2; issues the next cycle early: the next cycle of the same transaction, or the prefetch queue's next code read at the end of a transaction (B1) |
 | `pereq_i`, `busy_n`, `error_n` | same | Coprocessor PEREQ, BUSY#, ERROR# (2.5) |
 | `pf_flush_i` | same | Model port: the bench's external memory updates flush the prefetch queue (Q3) |
-| `hold`, `hlda` | same | Bus hold, granted between cycles |
+| `hold`, `hlda` | same | Bus hold, granted between unlocked cycles (refused while `lock_n` is low) |
 
 The SX drives A23–A1, so physical addresses wrap at 16 MB.
 
@@ -180,22 +181,23 @@ These are behaviours that the PRM does not state and that the captures do not se
 | A2 | Clock counts differ from the original microcode | Out of the M1 contract |
 | A3 | Logical operations clear AF | Captures mask AF for these opcodes (f_umask); not validated |
 | A4 | A 32-bit PUSH Sreg decrements ESP by 4 and writes only the 16-bit selector; the upper word of the slot is unchanged | The physical captures cannot distinguish the two; the Bochs trace oracle writes 16 bits (CWSDPMI pushes DS with a nonzero upper stack word) |
-| A6 | Reset state: CS=F000h, base FFFF0000h, EIP=FFF0h, EFLAGS=2, CR0 = 0, DX=0303h | Not validated (captures start from a loaded state); check against the datasheet reset table and a reset trace in M2 |
+| A6 | Reset state: CS=F000h, base FFFF0000h, EIP=FFF0h, EFLAGS=2, CR0.ET = `cp_present_i` (PRM 10.1), other CR0 bits 0, DX=0303h | Checked by `tb/tb_review.cpp` (both `cp_present_i = 0` and `1`); not validated against a physical reset trace |
 | A7 | MOV r32, Sreg zero-extends | Validated by 253 capture records (3.3) |
 | A8 | ESC (D8–DF) with EM = TS = 0 and no coprocessor completes as a no-op | No captures for D8–DF; must be checked against a physical no-387 trace |
 | A9 | 16-bit SGDT/SIDT store the high base byte as zero | No captures for 0F01; unvalidated |
-| A10 | LOCK with a register destination raises #UD | Captures only prefix LOCK to memory forms; unvalidated |
-| A11 | Task switch details the PRM leaves open follow the trace oracle: a 286 TSS loads the upper halves of the general registers as FFFFh; null selectors in the new task only clear the cache valid bit; the outgoing EFLAGS image has NT cleared for IRET | CWSDPMI (386 TSS) and PMPATHS (CALL and IRET to a 286 TSS, a second CALL resuming the saved 286 state, INT through a task gate to it) match the oracle |
-| A12 | The TLB is 32 entries, direct mapped (the 386's is 32 entries, 4-way). Software that changes a page-table entry without flushing can observe a different stale translation | The traced software flushes through CR3; no mismatch attributed to it |
+| A10 | LOCK with a register destination raises #UD | Validated by the pinned captures (`0FA3`, `0FBA.4`, `0FAB`: 12–14 register-form records per file all end in #UD) |
+| A11 | Task switch details the PRM leaves open follow the trace oracle: a 286 TSS loads the upper halves of the general registers as FFFFh and zero-extends FLAGS into EFLAGS; null selectors in the new task only clear the cache valid bit; the outgoing EFLAGS image has NT cleared for IRET | CWSDPMI (386 TSS), PMPATHS (286 TSS) and `tb/tb_review.cpp` (CALL/NMI task gate + IRET with NT=1, 286 TSS EFLAGS[31:16] zero-extension, TSS-in-LDT #GP) |
+| A12 | The TLB is 32 entries, direct mapped (the 386's is 32 entries, 4-way). Software that changes a page-table entry without flushing can observe a different stale translation. `MOV r32, TR6/TR7` (0F 24) and `MOV TR6/TR7, r32` (0F 26) are implemented as CPL-0 register storage only; TLB test lookup/write commands are not modelled | The traced software flushes through CR3; TR6/TR7 register moves checked by `tb/tb_review.cpp` |
 | A13 | Interrupt shadow: MOV SS and POP SS inhibit INTR and NMI for one instruction; STI only when it sets IF | Matches the Bochs trace oracle over every traced interrupt |
-| A14 | RF is set in the EFLAGS image pushed for fault-class exceptions (0, 5–7, 10–14, 16) and when a REP string is interrupted between iterations; it is cleared by every delivery and when the next instruction starts | PRM 12.3.1.1; matches the trace oracle |
+| A14 | RF is set in the EFLAGS image pushed for fault-class exceptions (0, 5–7, 10–14, 16) and when a REP string is interrupted between iterations (not for a TF single-step trap alone); it is cleared by every delivery and when the next instruction starts | PRM 12.3.1.1; matches the trace oracle and `tb/tb_review.cpp` |
 | A16 | Retired: the coprocessor now runs concurrently (2.5) | — |
 | A19 | The 386, not the 387, keeps the instruction and data pointers and the last opcode, and writes them into FSTENV/FSAVE images. The opcode word carries the operand size and mode to the 387 (P1) | The 80386 errata on FSTENV opcodes and the os2museum note "Minor 387 Documentation Mystery" place the pointers in the 386. The image layout is checked by FPUTEST (16-bit real) and FPUENV (all four formats, with FLDENV round trips) against the trace oracle. The opcode-word encoding is not documented |
 | A20 | #MF priority: #NM, then BUSY# wait and #MF, then the operand's segment and page faults. The control forms listed in 2.5 skip the ERROR# test | Follows the Bochs FPU instruction prologue. MFTEST (FWAIT, FLD1, a prefixed FADD; FNSTSW, FNSTCW, FNSTENV, FNCLEX, FNINIT not faulting) matches Bochs at CPU level 4 with CR0.NE = 1 |
 | A17 | LOADALL is a CPL-0 instruction (#GP(0) at CPL > 0, #UD in V86 mode); after it, CPL is the DPL of the loaded SS cache in protected mode and 0 in real mode; the cache valid bit is the loaded P bit | Table layout from the ArduinoX86 firmware (revision e3eff752) that loads physical 386EX state; directed bench `tb/tb_loadall.cpp`; no oracle implements the instruction |
 | A18 | Debug-register matching follows the Bochs rule: B bits are reported for every breakpoint whose type and range match, the trap only for enabled ones; DR7 LE/GE are ignored (exact matching); an instruction breakpoint fault does not set RF in the pushed image | DRTEST (real mode), PMDBG (32-bit protected mode: RF set by the handler in a 32-bit frame, write trap, single step, the TSS T bit), V86DBG (the same at CPL 3 and in V86 mode, with #GP for MOV DR and INT 3 through DPL-3 gates) and DEBUG.COM single-stepping match the trace oracle |
-| A21 | Shutdown: a fault during #DF delivery runs one shutdown special cycle (byte address 0: BE3#-BE0# = 1110 on the DX, A1 = 0 with BLE# on the SX, M/IO# = 1, D/C# = 0, W/R# = 1), then the core stops until RESET; NMI does not resume it | Datasheet 231630 table 5-2 (special cycles). Bochs 2.8 halts in a shutdown state without a bus cycle, so it is no oracle here; `tb/tb_loadall.cpp` checks a triple fault (#UD, #GP, #DF with an empty IDT): shutdown reached, exactly one special cycle at byte address 0, no bus cycle after it, at the core transaction port. The DX/SX pin encoding of this cycle and NMI wake-up are not exercised by any run |
+| A21 | Shutdown: a fault during #DF delivery runs one shutdown special cycle (byte address 0: BE3#-BE0# = 1110 on the DX, A1 = 0 with BLE# on the SX, M/IO# = 1, D/C# = 0, W/R# = 1), then the core waits in shutdown until an unmasked NMI or RESET (HRM 3.1.8) | Datasheet 231630 table 5-2 and HRM 3.1.8. Checked by `tb/tb_loadall.cpp` (core port) and `tb/tb_review.cpp` (DX pins: BE0# shutdown cycle and NMI wake-up) |
 | A22 | On the 386 SX, coprocessor cycles (I/O at 800000F8h-800000FFh) drive A23 high, so the 80387SX sees them at 8000F8h-8000FFh (NPS2 = A23); other I/O cycles drive A23 from address bit 23 | Intel386 SX coprocessor interface; checked by the SX pin-level runs with the 80387SX profile decoding the pins (`design/intel_80387/intel_80387sx`) |
+| A23 | WAIT and ESC waits on BUSY# and PEREQ are interruptible by an enabled INTR or unmasked NMI, leaving EIP at the WAIT/ESC instruction | 8086-family WAIT semantics and PC/AT IRQ 13 BUSY#-latch recovery; checked by `tb/tb_review.cpp` (not directly stated in the 1986 386 PRM) |
 | A15 | Hidden segment caches: a null selector load (MOV/POP/LxS) sets base 0, limit 0, attribute 10h; leaving V86 mode clears only the valid bit; clearing CR0.PE makes the CS cache a present read/write data segment | Not architecturally visible; matches the trace oracle's representation, which the bench compares field by field |
 
 ### 3.5 Capture-fixture properties

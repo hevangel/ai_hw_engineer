@@ -45,7 +45,7 @@ module intel_80386dx_bus_props (
   intel_80386dx_bus dut (
       .clk(clk), .rst_n(rst_n),
       .req_i(req_i), .we_i(we_i), .io_i(io_i), .fetch_i(1'b0), .inta_i(inta_i),
-      .special_i(special_i), .addr_i(addr_i), .size_i(size_i), .wdata_i(wdata_i),
+      .special_i(special_i), .lock_i(1'b0), .addr_i(addr_i), .size_i(size_i), .wdata_i(wdata_i),
       .nx_valid_i(1'b0), .nx_addr_i(30'b0), .nx_take_o(nx_take_o),
       .ack_o(ack_o), .rdata_o(rdata_o),
       .ads_n(ads_n), .a_o(a_o), .be_n(be_n), .mio_o(mio_o), .dc_o(dc_o),
@@ -93,7 +93,7 @@ module intel_80386dx_bus_props (
   wire [3:0] cur_l  = ~cur_be;
   wire [3:0] lanes  = (!bs16_n && cur_l[1:0] != 0 && cur_l[3:2] != 0) ? {2'b00, cur_l[1:0]} : cur_l;
   wire       hitW   = cur_mem && cur_a == W[31:2] && lanes[W[1:0]];
-  wire [7:0] d_lane = d_i[8 * W[1:0] +: 8];
+  wire [7:0] d_lane = (!bs16_n && W[1]) ? d_i[8 * W[0] +: 8] : d_i[8 * W[1:0] +: 8];
   wire [7:0] o_lane = (!bs16_n && W[1]) ? d_o[8 * W[0] +: 8] : d_o[8 * W[1:0] +: 8];
 
   logic [7:0] memW, shadow;

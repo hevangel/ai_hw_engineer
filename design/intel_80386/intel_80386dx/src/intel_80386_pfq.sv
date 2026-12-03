@@ -9,7 +9,7 @@
 // (NA#) during the T2 of the cycle in progress, across transaction
 // boundaries (datasheet 231630 section 5.4.2).
 //
-// Rules (ASSUMPTION Q1-Q4 in docs/spec.md):
+// Rules (ASSUMPTION Q1-Q4 in spec/spec.md):
 //  Q1. The window holds up to four doublewords [q_base, f_next). Prefetching
 //      stops at a 4 KB page boundary: a physical address beyond it is only
 //      used once the core has fetched from it (the linear-to-physical
@@ -35,6 +35,7 @@ module intel_80386_pfq (
     input  logic        c_fetch_i,
     input  logic        c_inta_i,
     input  logic        c_special_i,
+    input  logic        c_lock_i,
     input  logic [31:0] c_addr_i,
     input  logic [2:0]  c_size_i,
     input  logic [31:0] c_wdata_i,
@@ -47,6 +48,7 @@ module intel_80386_pfq (
     output logic        b_fetch_o,
     output logic        b_inta_o,
     output logic        b_special_o,
+    output logic        b_lock_o,
     output logic [31:0] b_addr_o,
     output logic [2:0]  b_size_o,
     output logic [31:0] b_wdata_o,
@@ -72,9 +74,10 @@ module intel_80386_pfq (
     hit = in_win && a_dw < l_next;
     core_data = c_req_i && !c_ack_o && !c_fetch_i && !core_issued;
     fetch_wait = c_req_i && !c_ack_o && c_fetch_i;
-    pf_ok = sv && (f_next - q_base) < 30'd4 && f_next[29:10] == q_base[29:10];
+    pf_ok = sv && !c_lock_i && (f_next - q_base) < 30'd4 && f_next[29:10] == q_base[29:10];
     nx_ok = pf_ok && !core_data && infl == 2'd1 && !flush_i && !(fetch_wait && !in_win);
   end
+  assign b_lock_o = c_lock_i;
   assign nx_valid_o = nx_ok;
   assign nx_addr_o = f_next;
 

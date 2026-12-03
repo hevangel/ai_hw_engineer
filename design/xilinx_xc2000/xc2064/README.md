@@ -26,19 +26,21 @@ Milestones 1 and 2 of [hevangel/ai_hw_engineer#343](https://github.com/hevangel/
   oscillator on XTL1/XTL2 feeding ACLK; PLCC-68 pins. `xc2064` is the complete chip. An
   interconnect delay model calibrated against XACT drives a timing-simulation mode.
 - **Verified:** XACT 5.1.0 TEST1.RBT loads bit-exactly in every mode with start-up at
-  LC-2/LC-1/LC, decodes in agreement with the XACT design TEST1.LCA (1,264/1,264 block
-  checks), and every routed XACT net resolves to its driver (49/49); TEST1 and nine further
-  XACT bitstreams agree with an independent union-find on all 442 interconnect sinks; four
-  designs placed and routed on the chip run correctly from the pins (counter on GCLK with
-  RESET, shift register on ACLK, combinational logic, three-state and latched I/O). 113
-  simulation checks, formal proofs and Yosys synthesis pass ([report](report/final_report.md)).
+  LC+1/LC+2/LC+3 (12,046/12,047/12,048 for LC 12,045), decodes in agreement with the XACT
+  design TEST1.LCA (1,264/1,264 block checks), and every routed XACT net resolves to its
+  driver (49/49); TEST1 and nine further XACT bitstreams agree with an independent union-find
+  on all 442 interconnect sinks; four designs placed and routed on the chip run correctly
+  from the pins (counter on GCLK with RESET, shift register on ACLK, combinational logic,
+  three-state and latched I/O). 114 simulation checks, formal proofs and Yosys synthesis pass
+  ([report](report/final_report.md)).
 - **Readback, oscillator, delays:** readback returns the exact stored-cell sequence in every
   option mode; the oscillator clocks a counter at three crystal periods; the delay model fits
   XACT's 75 TEST1 net delays with 1.7 ns RMS (3.4 ns in cross-validation), and timing
   simulation reproduces the model's path delays.
-- **Not modeled:** the storage-element states inside readback data (positions undocumented),
-  oscillator analog behaviour, CLB/IOB delays in timing simulation. No electrical or
-  silicon-equivalence claim is made.
+- **Not modeled:** the reprogram-enable configuration option (bit position unpinned, A19),
+  the storage-element states inside readback data (positions undocumented), oscillator analog
+  behaviour, CLB/IOB delays in timing simulation. No electrical or silicon-equivalence claim
+  is made.
 
 ## Documents
 

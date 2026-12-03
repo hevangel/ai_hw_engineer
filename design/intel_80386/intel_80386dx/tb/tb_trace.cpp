@@ -396,6 +396,25 @@ public:
         const unsigned NL = 2;
 #endif
         if (ready && !cyc_wr) {
+#if defined(BUS_DX)
+            if (cyc_bs16) {
+                // 16-bit device (HRM 3.1.9): drives D15-D0 only; upper-half
+                // cycles place D23-D16 on D7-D0 and D31-D24 on D15-D8. Drive
+                // D31-D16 high so any upper-lane read bug is noticed.
+                unsigned hi_only = !(cyc_be & 3);
+                din = 0xFFFF0000u;
+                for (unsigned k = 0; k < 4; ++k) {
+                    if (!(cyc_be >> k & 1)) continue;
+                    if (!hi_only && k >= 2) continue;
+                    uint8_t v;
+                    if (cyc_inta) v = k == 0 ? uint8_t(inta_vector) : 0;
+                    else if (cyc_io) { int off = int(cyc_addr + k) - int(io_base); v = (off >= 0 && off < 4) ? uint8_t(io_img >> (8 * off)) : 0xFF; }
+                    else v = rd(cyc_addr + k);
+                    unsigned lane = hi_only ? (k - 2) : k;
+                    din |= uint32_t(v) << (8 * lane);
+                }
+            } else
+#endif
             for (unsigned k = 0; k < NL; ++k) {
                 if (!(cyc_be >> k & 1)) continue;
                 uint8_t v;

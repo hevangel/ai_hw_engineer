@@ -7,7 +7,7 @@ Intel introduced the 386SX in 1988 as a lower-cost 386. Internally it is the ful
 ## Implementation
 
 - **Execution core:** shared with the DX: [intel_80386_core](../intel_80386dx/src/intel_80386_core.sv). The core's architectural behaviour is checked against physical-chip captures; see the [DX report](../intel_80386dx/report/final_report.md).
-- **Bus unit:** [intel_80386sx_bus](../intel_80386dx/src/intel_80386sx_bus.sv) splits each core transaction into 16-bit bus cycles with BHE#/BLE# and drives A23–A1, READY#, LOCK# and HOLD/HLDA. The chip top is [src/intel_80386sx.sv](src/intel_80386sx.sv). NA# pipelining and the coprocessor interface are not built. See the [SX specification](spec/spec.md) and [plan](plans/implementation_plan.md).
+- **Bus unit:** [intel_80386sx_bus](../intel_80386dx/src/intel_80386sx_bus.sv) splits each core transaction into 16-bit bus cycles with BHE#/BLE# and drives A23–A1, READY#, NA# pipelining, LOCK# and HOLD/HLDA. The chip top is [src/intel_80386sx.sv](src/intel_80386sx.sv), with the native 80387SX coprocessor interface (A23, PEREQ, BUSY#, ERROR#). See the [SX specification](spec/spec.md) and [plan](plans/implementation_plan.md).
 
 The reference captures were recorded on an 80386EX, which also has a 16-bit data bus. They show 16-bit bus cycles, but the EX's bus and peripherals are not the SX's, so the captures are not a substitute for SX bus-timing evidence.
 

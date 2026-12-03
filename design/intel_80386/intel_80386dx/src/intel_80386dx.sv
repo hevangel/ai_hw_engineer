@@ -20,8 +20,8 @@ module intel_80386dx (
     input  logic        bs16_n,
     input  logic        hold,
     output logic        hlda,
-    // Coprocessor port (transaction level, spec 2.5; the native 80387
-    // protocol through I/O 800000F8h with PEREQ/BUSY#/ERROR# is not built)
+    // Coprocessor port (native 386-387 protocol, spec 2.5: I/O at
+    // 800000F8h/800000FCh with PEREQ, BUSY#, ERROR#)
     input  logic        cp_present_i,   // 387 fitted (ERROR# sampled at reset)
     input  logic        pereq_i,        // PEREQ
     input  logic        busy_n,         // BUSY#
@@ -40,11 +40,11 @@ module intel_80386dx (
     output logic        halted_o,
     output logic        shutdown_o
 );
-  logic req, we, io, fetch, inta, special, ack;
+  logic req, we, io, fetch, inta, special, lock_req, ack;
   logic [31:0] addr, wdata, rdata;
   logic [2:0] size;
   // Prefetch queue to bus unit
-  logic b_req, b_we, b_io, b_fetch, b_inta, b_special, b_ack, nx_valid, nx_take;
+  logic b_req, b_we, b_io, b_fetch, b_inta, b_special, b_lock, b_ack, nx_valid, nx_take;
   logic [31:0] b_addr, b_wdata, b_rdata;
   logic [2:0] b_size;
   logic [31:2] nx_addr;
@@ -56,6 +56,7 @@ module intel_80386dx (
       .clk(clk), .rst_n(rst_n),
       .req_o(req), .we_o(we), .io_o(io), .fetch_o(fetch), .addr_o(addr), .size_o(size),
       .wdata_o(wdata), .ack_i(ack), .rdata_i(rdata), .inta_o(inta), .special_o(special),
+      .lock_o(lock_req),
       .intr_i(intr_i), .nmi_i(nmi_i), .rep_stop_i(rep_stop_i),
       .cp_present_i(cp_present_i), .cp_pereq_i(pereq_i), .cp_busy_n_i(busy_n),
       .cp_error_n_i(error_n),
@@ -66,15 +67,16 @@ module intel_80386dx (
   intel_80386_pfq u_pfq (
       .clk(clk), .rst_n(rst_n), .flush_i(pf_flush_i),
       .c_req_i(req), .c_we_i(we), .c_io_i(io), .c_fetch_i(fetch), .c_inta_i(inta),
-      .c_special_i(special), .c_addr_i(addr), .c_size_i(size), .c_wdata_i(wdata),
-      .c_ack_o(ack), .c_rdata_o(rdata),
+      .c_special_i(special), .c_lock_i(lock_req), .c_addr_i(addr), .c_size_i(size),
+      .c_wdata_i(wdata), .c_ack_o(ack), .c_rdata_o(rdata),
       .b_req_o(b_req), .b_we_o(b_we), .b_io_o(b_io), .b_fetch_o(b_fetch), .b_inta_o(b_inta),
-      .b_special_o(b_special), .b_addr_o(b_addr), .b_size_o(b_size), .b_wdata_o(b_wdata),
-      .b_ack_i(b_ack), .b_rdata_i(b_rdata),
+      .b_special_o(b_special), .b_lock_o(b_lock), .b_addr_o(b_addr), .b_size_o(b_size),
+      .b_wdata_o(b_wdata), .b_ack_i(b_ack), .b_rdata_i(b_rdata),
       .nx_valid_o(nx_valid), .nx_addr_o(nx_addr), .nx_take_i(nx_take));
   intel_80386dx_bus u_bus (
       .clk(clk), .rst_n(rst_n), .req_i(b_req), .we_i(b_we), .io_i(b_io), .fetch_i(b_fetch),
-      .inta_i(b_inta), .special_i(b_special), .addr_i(b_addr), .size_i(b_size), .wdata_i(b_wdata),
+      .inta_i(b_inta), .special_i(b_special), .lock_i(b_lock), .addr_i(b_addr),
+      .size_i(b_size), .wdata_i(b_wdata),
       .nx_valid_i(nx_valid), .nx_addr_i(nx_addr), .nx_take_o(nx_take),
       .ack_o(b_ack), .rdata_o(b_rdata), .ads_n(ads_n), .a_o(a_o), .be_n(be_n), .mio_o(mio_o),
       .dc_o(dc_o), .wr_o(wr_o), .lock_n(lock_n), .d_o(d_o), .d_oe(d_oe), .d_i(d_i),
