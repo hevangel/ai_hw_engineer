@@ -44,7 +44,7 @@ Strict Verilator `-Wall` lint checks the complete native hierarchy; the EU build
 
 ## EU handshake verification (issue 322)
 
-- Directed native tests: EU->EU spacing for odd read, write, I/O in/out and INTA pairs (fail on 83d8dea with 7 clocks, pass with 4), exact effect counts for identical consecutive requests, no-wait and random-wait runs in both modes.
+- Directed native tests: EU->EU spacing for odd read, write and I/O in/out pairs (fail on 83d8dea with 7 clocks, pass with 4) and INTA pairs (8086: 6 clocks, two idle clocks; 8088: 4), exact effect counts for identical consecutive requests, no-wait and random-wait runs in both modes.
 - Formal: new BIU asserts (offer only with completion, exact field hand-over, response only at T4, CODE then distinct EU no bubble), new EU asserts (offer stable, hand-over exact), covers for all offered kinds; bmc, prove and cover pass.
 - BIU sweep: models offers, accepts and deferrals, varies lock, inhibit, suspend and halted. Mutations: five `chain_*` mutants killed.
 - Regression status: lint, formal, BIU sweep, mutations, vectors, native, DEBUG.COM, synthesis pass; UVM (xezim) and PS/2 Model 30 not runnable here.

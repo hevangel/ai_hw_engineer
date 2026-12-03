@@ -16,4 +16,4 @@ Step: select the next transfer at T4 as well as IDLE with ownership tracking, th
 
 ## EU request handshake (issue 322, done)
 
-Shared EU lookahead channel (`bus_next_*`) and BIU accept (`eu_next_accept_o`) for odd-word second halves and the second INTA; level request unchanged. Files: `intel_8086/src/intel_8086.sv`, both BIUs and chip wrappers. Out of scope: offering data-dependent pairs (MOVS read then write, stack sequences) and EU restructuring.
+Shared EU lookahead channel (`bus_next_*`) and BIU accept (`eu_next_accept_o`) for odd-word second halves and the second INTA (8088 only; the 8086 BIU keeps two idle clocks between INTA cycles per AP-67 figure 3E2); level request unchanged. Files: `intel_8086/src/intel_8086.sv`, both BIUs and chip wrappers. Out of scope: offering data-dependent pairs (MOVS read then write, stack sequences) and EU restructuring.

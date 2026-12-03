@@ -34,7 +34,8 @@ Counts come from bus pins: an EU->EU pair is two consecutive bus cycles that are
 direct means the second T1 follows the first by exactly 4 clocks plus READY waits. On the 8088 the BIU's own
 second byte of an aligned word is also counted as a direct pair, before and after.
 Only pairs whose second request does not depend on the first response are offered early (second half of an
-odd-address word, second INTA). All other EU->EU pairs still go through IDLE or a CODE fill. No universal speedup is claimed.
+odd-address word; second INTA on the 8088 only, the 8086 keeps two idle clocks between INTA cycles per the 1979
+Family User's Manual AP-67, figure 3E2). All other EU->EU pairs still go through IDLE or a CODE fill. No universal speedup is claimed.
 
 ## Intel 8086
 
@@ -47,7 +48,7 @@ odd-address word, second INTA). All other EU->EU pairs still go through IDLE or 
 | REP MOVSW 16 words, odd SI/DI | min | 550 | 454 | 63 | 63 | 0 | 32 |
 | REP MOVSW 16 words, even SI/DI | min | 326 | 326 | 31 | 31 | 0 | 0 |
 | PUSH/POP x4, SP odd | min | 193 | 169 | 11 | 11 | 0 | 8 |
-| hardware interrupt entry (INTA pair, vector, 3 pushes) | min | 93 | 91 | 6 | 6 | 0 | 1 |
+| hardware interrupt entry (INTA pair, vector, 3 pushes) | min | 93 | 93 | 6 | 6 | 0 | 0 |
 | aligned word load/store x8 | max | 165 | 165 | 0 | 0 | 0 | 0 |
 | odd word load/store x4 | max | 221 | 197 | 8 | 8 | 0 | 8 |
 | odd word load/store, byte-aligned pairs | max | 115 | 103 | 4 | 4 | 0 | 4 |
@@ -55,7 +56,7 @@ odd-address word, second INTA). All other EU->EU pairs still go through IDLE or 
 | REP MOVSW 16 words, odd SI/DI | max | 550 | 454 | 63 | 63 | 0 | 32 |
 | REP MOVSW 16 words, even SI/DI | max | 326 | 326 | 31 | 31 | 0 | 0 |
 | PUSH/POP x4, SP odd | max | 193 | 169 | 11 | 11 | 0 | 8 |
-| hardware interrupt entry (INTA pair, vector, 3 pushes) | max | 93 | 91 | 6 | 6 | 0 | 1 |
+| hardware interrupt entry (INTA pair, vector, 3 pushes) | max | 93 | 93 | 6 | 6 | 0 | 0 |
 
 | Corpus | EU->EU pairs before | after | direct before | after |
 |---|---|---|---|---|

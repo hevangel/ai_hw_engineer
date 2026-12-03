@@ -80,7 +80,8 @@ build_native() { # chip tag srcroot
     echo "direct means the second T1 follows the first by exactly 4 clocks plus READY waits. On the 8088 the BIU's own"
     echo "second byte of an aligned word is also counted as a direct pair, before and after."
     echo "Only pairs whose second request does not depend on the first response are offered early (second half of an"
-    echo "odd-address word, second INTA). All other EU->EU pairs still go through IDLE or a CODE fill. No universal speedup is claimed."
+    echo "odd-address word; second INTA on the 8088 only, the 8086 keeps two idle clocks between INTA cycles per the 1979"
+    echo "Family User's Manual AP-67, figure 3E2). All other EU->EU pairs still go through IDLE or a CODE fill. No universal speedup is claimed."
     for chip in $CHIPS; do
         src="$NAT/before_src_$chip"
         rm -rf "$src"

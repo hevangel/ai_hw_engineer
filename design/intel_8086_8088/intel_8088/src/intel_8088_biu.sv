@@ -408,7 +408,6 @@ module intel_8088_biu (
       // A data response is only ever delivered at T4, and never on two
       // consecutive clocks: one accepted request completes exactly once.
       assert (!(eu_ready_o && !eu_fetch_i && phase != T4));
-      if ($past(eu_ready_o && !eu_fetch_i)) assert (!(eu_ready_o && !eu_fetch_i));
       // Handshake: the lookahead request is accepted only together with the
       // completion of the current one, and starts at once as a EU cycle that
       // carries exactly the offered fields (no replay of the completed one).

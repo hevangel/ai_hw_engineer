@@ -498,8 +498,8 @@ static void native_tests(Bench &b){
     }
     // Issue 322: EU->EU direct T4->T1 through the lookahead handshake. Pairs the
     // EU can supply before T4 (second half of an odd-address word, memory or
-    // I/O, read or write; the second interrupt acknowledge) must start at the
-    // minimum T1 spacing; every request must take effect exactly once.
+    // I/O, read or write) must start at the minimum T1 spacing; the two INTA
+    // cycles keep the datasheet's two idle clocks (T1 spacing 6); every request must take effect exactly once.
     {
         const char *eu_env=std::getenv("I8086_EXPECT_EU_SPACING");
         const unsigned expected=eu_env ? unsigned(std::atoi(eu_env)):4;
@@ -516,9 +516,12 @@ static void native_tests(Bench &b){
             for(auto [c,st]:b.cycle_starts)if(st==status_a)d.push_back(c);
             require(d.size()==total,std::string(name)+": request count "+std::to_string(d.size())+" expected "+std::to_string(total));
             if(measure){
+                // Intel 8086 Family User's Manual (1979) fig. 3E2: the 8086 leaves
+                // two idle clocks between its two INTA cycles (T1 spacing 6).
+                const unsigned want=status_a==0 ? 6:expected;
                 for(size_t i=0;i+1<d.size();i+=2){
                     std::cout<<' '<<d[i+1]-d[i];
-                    require(d[i+1]-d[i]==expected,std::string(name)+": EU->EU T1 spacing "+std::to_string(d[i+1]-d[i])+" expected "+std::to_string(expected));
+                    require(d[i+1]-d[i]==want,std::string(name)+": EU->EU T1 spacing "+std::to_string(d[i+1]-d[i])+" expected "+std::to_string(want));
                 }
             }
         };
