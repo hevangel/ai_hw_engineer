@@ -26,6 +26,11 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-03 - Am9080A: reversed XTHL write order and missing HALT 8Ah status](2026-12-03-am9080-xthl-write-order-and-halt-status.md)
+  Source diff against Intel 8080 #355 and check against the 1977 AMD handbook
+  caught XTHL writing L before H (handbook 3-62 specifies H to SP+1 then L to
+  SP) and HALT driving 02h instead of 8Ah (Table 2-1, p. 2-4/2-7); two-write
+  oracle order tolerance and missing halted-status assertions hid both.
 - [2026-12-03 - 386: task-return #TS, BS16# read lanes, NMI unmask, TF/REP and LOCK# found by external review](2026-12-03-i386-fable-review-defects.md)
   External review found IRET with NT=1 always faulting with #TS, BS16# read
   lanes shared wrongly between bus unit and bench, NMI staying masked after
