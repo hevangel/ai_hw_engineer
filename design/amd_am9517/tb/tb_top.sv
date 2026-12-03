@@ -1,5 +1,7 @@
 `timescale 1ns/1ps
-module tb_top;
+module tb_top #(
+    parameter bit REV_A = 1'b0
+);
     logic clk = 0;
     logic rst_n = 0, cs_n = 1, ior_n = 1, iow_n = 1;
     logic [3:0] reg_addr = 0, dreq = 0;
@@ -10,7 +12,7 @@ module tb_top;
     logic addr_oe, adstb, aen, memr_n, memw_n, dma_ior_n, dma_iow_n;
     logic transfer_valid;
     logic [1:0] transfer_channel;
-    amd_am9517 dut (.reset_i(!rst_n), .*);
+    amd_am9517 #(.REV_A(REV_A)) dut (.reset_i(!rst_n), .*);
     always #5 clk = ~clk;
 
     logic [7:0] memory [0:65535];
@@ -92,9 +94,10 @@ module tb_top;
         check(!hlda, "CPU has bus for write including pending HREQ");
         reg_addr = offset; cpu_data = value; cs_n = 0; iow_n = 0; ior_n = 1;
         tick();
+        @(negedge clk); cs_n = 1; iow_n = 1;
+        tick();
         if (offset == 8) command_shadow = value;
         if (offset == 13) command_shadow = 0;
-        @(negedge clk); cs_n = 1; iow_n = 1;
     endtask
     task automatic rd(input logic [3:0] offset, input logic [7:0] expected);
         @(negedge clk);
@@ -196,6 +199,29 @@ module tb_top;
         wr(8, 0); wr(15, 15); request(1); tick(8); check(!hrq, "write all masks"); request(0);
         wr(15, 0); request(1); grant_bus(); wait_events(1); request(0); release_bus();
         expect_event(0, 0, 16'h100, 4'b0110);
+
+        // Multi-clock CPU write and read strobes commit once per strobe edge.
+        for (int w = 1; w <= 3; w++) begin
+            reset_chip();
+            wr(12, 0);
+            @(negedge clk); reg_addr = 0; cpu_data = 8'h34; cs_n = 0; iow_n = 0; ior_n = 1;
+            tick(w);
+            @(negedge clk); cs_n = 1; iow_n = 1; tick();
+            @(negedge clk); reg_addr = 0; cpu_data = 8'h12; cs_n = 0; iow_n = 0; ior_n = 1;
+            tick(w);
+            @(negedge clk); cs_n = 1; iow_n = 1; tick();
+            word_read(0, 16'h1234);
+        end
+        wr(12, 0);
+        @(negedge clk); reg_addr = 0; cs_n = 0; ior_n = 0; iow_n = 1;
+        #1; check(data_oe && data_o == 8'h34, "multi-clock IOR low byte stable start");
+        tick(2);
+        check(data_oe && data_o == 8'h34, "multi-clock IOR low byte stable across pulse");
+        @(negedge clk); cs_n = 1; ior_n = 1; tick();
+        @(negedge clk); reg_addr = 0; cs_n = 0; ior_n = 0; iow_n = 1;
+        #1; check(data_oe && data_o == 8'h12, "multi-clock IOR high byte follows");
+        tick(2);
+        @(negedge clk); cs_n = 1; ior_n = 1; tick();
 
         $display("Am9517 block directions, address boundary, wait and timing tests");
         for (int timing = 0; timing < 3; timing++) begin

@@ -48,10 +48,19 @@ operand60; its count07 disagrees with operand7F. Published object bytes are
 preserved and the actual eight-transfer reconstruction is checked. SDMA's
 branch table and exact return after its five inline parameter bytes are retained.
 
-The manufacturer's prose describes count reaching zero without specifying the
-edge relative to decrement. N-1 programming/underflow is the qualified compatible
-convention, exercised by original firmware and the complete65536-transfer test.
-No physical Am9517 measurement is claimed to resolve that textual ambiguity.
+The 1979 and 1980 AMD documents state different word-count conventions: DS79
+states "This register holds the number of transfers to be performed", and APP79
+5-37 describes STUP line 58 (`MVI A,7FH`) as "The number of bytes to be
+transferred is 007F hex" and says single-mode transfers continue "as long as
+word count is greater than zero". By contrast, DS80 7-139 states "This register
+should be programmed with, and will return on a CPU read, a value one less than
+the number of words to be transferred" and "the contents of the Word Count
+register will be FFFF (hex) following an internally generated EOP". Because no
+physical original-Am9517 chip evidence separates whether DS80 reflects a
+documentation correction or a silicon change, the model follows DS80's N-1
+programming and underflow-to-FFFFh convention for both `REV_A=0` and `REV_A=1`
+(assumption A5), exercised by original firmware and the complete 65,536-transfer
+test.
 
 ## Independent CPU evidence
 
