@@ -2,9 +2,10 @@
 //   load      configure dut0 in +MODE (0 slave, 1 master serial, 2 master low,
 //             3 master high, 4 peripheral) from +BITS; check the start-up timing
 //             against the length count; write +DUMP
+//   startup_lc stop after exactly LC clocks (DONE must stay Low), then clock LC+1/2/3
 //   daisy     dut0 (+MODE) leads, dut1 (slave) follows on DOUT; +DUMP, +DUMP2
 //   abort     slave load interrupted by RESET, then reloaded; +DUMP
-//   reprog    load +BITS, pull DONE/PROG Low, load +BITS2; +DUMP
+//   reprog    load +BITS, check 1/2-clk glitch ignored and 4-clk DONE/PROG Low accepted, load +BITS2; +DUMP
 //   badstream +BITS lacks a frame: DONE must not rise within LC+200 clocks
 //   pwrdwn    load +BITS, then exercise PWRDWN and RESET after configuration
 //   vectors   load +BITS, apply +STIM to the fabric ports, write +OUT
@@ -60,7 +61,7 @@ module tb_top;
     .clb_a, .clb_b, .clb_c, .clb_d, .clb_k, .clb_x(x0), .clb_y(y0), .clb_q(q0),
     .iob_o, .iob_ts, .iob_i(iob_i0), .io_clk,
     .operating(op0), .cfg_clearing(), .cfg_mode(mode0), .cfg_mem_full(full0), .cfg_length(len0),
-    .cfg_count(cnt0), .gsr(gsr0), .gts(gts0), .cfg(cfg0), .clb_cfg(clbc0),
+    .cfg_count(cnt0), .gsr(gsr0), .gts(gts0), .pd(), .cfg(cfg0), .clb_cfg(clbc0),
     .iob_cfg(iobc0), .glb_cfg(glb0));
 `endif
 
@@ -69,7 +70,7 @@ module tb_top;
     .clb_a, .clb_b, .clb_c, .clb_d, .clb_k, .clb_x(x1), .clb_y(y1), .clb_q(q1),
     .iob_o, .iob_ts, .iob_i(iob_i1), .io_clk,
     .operating(op1), .cfg_clearing(), .cfg_mode(mode1), .cfg_mem_full(full1), .cfg_length(len1),
-    .cfg_count(cnt1), .gsr(gsr1), .gts(gts1), .cfg(cfg1), .clb_cfg(clbc1),
+    .cfg_count(cnt1), .gsr(gsr1), .gts(gts1), .pd(), .cfg(cfg1), .clb_cfg(clbc1),
     .iob_cfg(iobc1), .glb_cfg(glb1));
 
   // Pin resolution. Undriven pins read High (internal or board pull-ups). DONE/PROG is
@@ -272,9 +273,9 @@ module tb_top;
   endtask
 
   task automatic check_startup(input int lc, input string who);
-    if (ev_gsr != lc - 2) fail($sformatf("%s: logic became active after %0d clocks, expected LC-2 = %0d", who, ev_gsr, lc - 2));
-    if (ev_gts != lc - 1) fail($sformatf("%s: I/O became active after %0d clocks, expected LC-1 = %0d", who, ev_gts, lc - 1));
-    if (ev_done != lc)    fail($sformatf("%s: DONE rose after %0d clocks, expected LC = %0d", who, ev_done, lc));
+    if (ev_gsr != lc + 1) fail($sformatf("%s: logic became active after %0d clocks, expected LC+1 = %0d", who, ev_gsr, lc + 1));
+    if (ev_gts != lc + 2) fail($sformatf("%s: I/O became active after %0d clocks, expected LC+2 = %0d", who, ev_gts, lc + 2));
+    if (ev_done != lc + 3) fail($sformatf("%s: DONE rose after %0d clocks, expected LC+3 = %0d", who, ev_done, lc + 3));
     if (!op0) fail($sformatf("%s: device not operating", who));
     if (len0 != 24'(lc)) fail($sformatf("%s: length count %0d != %0d", who, len0, lc));
     $display("INFO: %s start-up: logic %0d, I/O %0d, DONE %0d clocks (LC %0d)", who, ev_gsr, ev_gts, ev_done, lc);
@@ -347,12 +348,35 @@ module tb_top;
 `ifdef XC2064_FULL_CHIP
         if (!settled0) fail("interconnect not settled after DONE");
         if (route_path != "") begin
-          int fd = $fopen(route_path, "w");
+          int fd;
+          fd = $fopen(route_path, "w");
           for (int n = 0; n < NUM_SINKS; n++)
             $fdisplay(fd, "SINK %0d %0d", n, dut0.u_route.sink_label[n*8 +: 8]);
           $fclose(fd);
         end
 `endif
+      end
+
+      "startup_lc": begin
+        // Directed check for start-up position: stop after exactly LC clocks (DONE must
+        // remain Low), then supply the three additional clocks and check LC+1/LC+2/LC+3.
+        for (int i = 0; i < lc; i++) slave_bit(i < nbits ? bits[i] : 1'b1);
+        repeat (20) @(posedge clk);
+        if (!full0) fail("startup_lc: memory not full after LC clocks");
+        if (!gsr0) fail("startup_lc: internal logic active after LC clocks (expected LC+1)");
+        if (!gts0) fail("startup_lc: I/O active after LC clocks (expected LC+2)");
+        if (pad0[45] || op0) fail("startup_lc: DONE rose after LC clocks (expected LC+3)");
+        slave_bit(lc < nbits ? bits[lc] : 1'b1);           // LC+1: internal logic active
+        repeat (4) @(posedge clk);
+        if (gsr0 || !gts0 || pad0[45] || op0)
+          fail($sformatf("startup_lc: bad state at LC+1 (gsr=%0d gts=%0d done=%0d op=%0d)", gsr0, gts0, pad0[45], op0));
+        slave_bit(lc + 1 < nbits ? bits[lc + 1] : 1'b1);   // LC+2: I/O active, HDC/LDC released
+        repeat (4) @(posedge clk);
+        if (gsr0 || gts0 || pad0[45] || op0)
+          fail($sformatf("startup_lc: bad state at LC+2 (gsr=%0d gts=%0d done=%0d op=%0d)", gsr0, gts0, pad0[45], op0));
+        slave_bit(lc + 2 < nbits ? bits[lc + 2] : 1'b1);   // LC+3: DONE released
+        repeat (4) @(posedge clk);
+        check_startup(lc, "startup_lc");
       end
 
       "daisy": begin
@@ -382,11 +406,23 @@ module tb_top;
       "reprog": begin
         load(0, 0);
         check_startup(lc, "first load");
-        ext_en[45] = 1'b1; ext_val[45] = 1'b0;  // pull DONE/PROG Low
-        repeat (6) @(posedge clk);
+        // Short glitches (1 and 2 reference clocks) on DONE/PROG must be ignored.
+        ext_en[45] = 1'b1; ext_val[45] = 1'b0;
+        @(posedge clk);
+        ext_en[45] = 1'b0;
+        repeat (8) @(posedge clk);
+        if (!op0 || !pad0[45]) fail("reprog: 1-clock DONE/PROG glitch triggered reprogram");
+        ext_en[45] = 1'b1; ext_val[45] = 1'b0;
+        repeat (2) @(posedge clk);
+        ext_en[45] = 1'b0;
+        repeat (8) @(posedge clk);
+        if (!op0 || !pad0[45]) fail("reprog: 2-clock DONE/PROG glitch triggered reprogram");
+        // Confirmed Low pulse (4 reference clocks) triggers reprogram.
+        ext_en[45] = 1'b1; ext_val[45] = 1'b0;
+        repeat (4) @(posedge clk);
         ext_en[45] = 1'b0;
         repeat (4) @(posedge clk);
-        if (op0) fail("reprog: device still operating after PROG");
+        if (op0) fail("reprog: device still operating after 4-clock PROG pulse");
         if (!gts0 || !gsr0) fail("reprog: outputs/storage not held during reconfiguration");
         read_bits(bits2_path);
         lc = stream_length();
@@ -519,13 +555,13 @@ module tb_top;
         ext_en[43] = 1'b1;
         ext_val[43] = 1'b0;
         edges = 0;
-        fork                                    // XTL1 rising edges while operating
+        fork                                    // XTL1 rising edges seen by ACLK while operating
           begin
             prev46 = 1'b1;
             forever begin
               #1;
               if (op0 && pad0[46] && !prev46) edges++;
-              prev46 = pad0[46];
+              prev46 = op0 ? pad0[46] : 1'b1;
             end
           end
         join_none
@@ -540,6 +576,13 @@ module tb_top;
         $fclose(fo);
         if (edges == 0) fail("oscillator did not run");
         $display("INFO: osc: %0d XTL1 rising edges after start-up", edges);
+        // Verify PWRDWN places XTL1 in high impedance and resumes after release.
+        ext_val[10] = 1'b0;
+        repeat (6) @(posedge clk);
+        if (oe0[46]) fail("osc: XTL1 still driven during PWRDWN");
+        ext_val[10] = 1'b1;
+        repeat (8) @(posedge clk);
+        if (!oe0[46]) fail("osc: XTL1 did not resume after PWRDWN");
       end
 
       "pintime": begin

@@ -44,19 +44,20 @@ module xc2064
   logic [xc2064_pkg::NUM_SINKS*8-1:0] sink_label;
   /* verilator lint_on UNUSEDSIGNAL */
 
-  // Crystal oscillator (1986 Design Handbook p. 1-17, Fig. 10): an inverting amplifier from
-  // XTL2 (P43) to XTL1 (P46), associated with the ACLK buffer. Selected by ACLK multiplexer code
-  // 63, it runs as soon as that code is loaded ("active before configuration is complete") and
-  // drives XTL1 in place of the IOB; its connection to ACLK waits for the end of configuration.
-  // ASSUMPTION A17: ACLK carries the amplifier output (the XTL1 level).
+  // Crystal oscillator (1986 Design Handbook p. 1-17, Fig. 10; p. 1-26 Battery Backup): an
+  // inverting amplifier from XTL2 (P43) to XTL1 (P46), associated with the ACLK buffer.
+  // Selected by ACLK multiplexer code 63, it runs as soon as that code is loaded ("active
+  // before configuration is complete") and drives XTL1 in place of the IOB; its connection
+  // to ACLK waits for the end of configuration. In power-down XTL1 is high impedance and
+  // internal operation is suspended. ASSUMPTION A17: ACLK carries the amplifier output.
   localparam int P_XTL2 = 43, P_XTL1 = 46;
   logic [68:1] blk_out, blk_oe;
-  logic        osc_sel, osc;
-  assign osc = operating ? ~pad_in[P_XTL2] : 1'b1;
+  logic        osc_sel, osc, pd;
+  assign osc = (operating && !pd) ? ~pad_in[P_XTL2] : 1'b1;
   always_comb begin
     pad_out = blk_out;
     pad_oe  = blk_oe;
-    if (osc_sel) begin
+    if (osc_sel && !pd) begin
       pad_out[P_XTL1] = ~pad_in[P_XTL2];
       pad_oe[P_XTL1]  = 1'b1;
     end
@@ -69,7 +70,7 @@ module xc2064
     .clb_a, .clb_b, .clb_c, .clb_d, .clb_k, .clb_x, .clb_y, .clb_q,
     .iob_o, .iob_ts, .iob_i, .io_clk,
     .operating, .cfg_clearing(clearing), .cfg_mode, .cfg_mem_full, .cfg_length, .cfg_count,
-    .gsr, .gts, .cfg, .clb_cfg, .iob_cfg, .glb_cfg
+    .gsr, .gts, .pd, .cfg, .clb_cfg, .iob_cfg, .glb_cfg
   );
 
   xc2064_route u_route (
