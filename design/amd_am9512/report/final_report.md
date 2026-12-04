@@ -1,132 +1,79 @@
-# Am9512 implementation report
+# Am9512 implementation and review follow-up
 
-## Status
+## Review disposition
 
-Implementation and verification for the documented functional scope are
-complete on branch `design/amd-am9512` in worktree
-`worktree/amd-am9512`. The canonical issue is
-[#120](https://github.com/hevangel/ai_hw_engineer/issues/120).
+The December 4 review covered rounding, the arithmetic oracle, CHSD, finite
+exponent boundaries, busy data transfers, END and verification claims.
+The follow-up is tracked in [issue #120](https://github.com/hevangel/ai_hw_engineer/issues/120).
+The [escaped-defect note](../../../failure_notes/2026-12-04-amd-am9512-review.md)
+records how these defects passed the original tests.
 
-This is a synthesizable functional reconstruction, not recovered AMD microcode.
-It does not claim original execution-cycle counts, propagation delays, analog
-levels or physical silicon errata.
+| Review finding | Resolution and evidence |
+|---|---|
+| 1. Add/subtract rounding | Preserve discarded alignment and carry bits. Borrow below the accumulator when subtracting a truncated smaller operand. Directed halfway, carry and cancellation cases pass in both precisions. |
+| 2. Shared arithmetic oracle | Evaluate exact fractions in Python and round once using quotient and remainder. The random mix stresses nearby exponents and offsets around the precision. |
+| 3. CHSD zero encoding | Preserve the sign and fraction of the zero operand. S reports the retained sign bit and Z is set. |
+| 4. Exponent boundaries | Apply E = 1 through 254 or 2046 after rounding. Underflow returns zero. Overflow sets V and packs the low exponent bits. Directed cases check both sides of each limit for every arithmetic command. |
+| 5. Busy stack-byte transfers | PAUSE holds data reads and writes until the result commits. Status remains readable during execution. Directed SDIV/DDIV tests check lower stack contents and exactly one acknowledged transfer. |
+| 6. END pulse | Completion sets a register. With EACK tied low, END stays high across both half periods and drops on the next rising edge. |
+| 7. Missing directed tests | Check PAUSE, reset during division, EACK, SVACK, status and ERR clearing, and both service-request variants of every command. |
+| 8. Status clearing | The spec records that issue clears previous status flags. Simulation sees Busy with the previous sign and divide flags cleared. |
+| 9. Assumption markers | Inline annotations cover sampled handshakes, busy interlock, reset stack value, CHSD zero sign, exponent results, ERR timing and the vacated slot. |
 
-## Sources
-
-- AMD, *Am9500 Peripheral Products Interface Guide* (1980), Am9512 chapter at
-  printed pages 4-27 through 4-39 (PDF 74-86). This is the primary command,
-  format, status and algorithm source.
-- AMD, *Am9511A/Am9512 Floating Point Processor Manual*, Steven Cheng (May
-  1981), section 5.3 and the Am9512 command descriptions. The scan is
-  image-only; its readable text agrees with the 1980 chapter.
-- *Electronics*, 5 July 1979, for the device description and 1979 introduction
-  evidence.
-- AMD Am9512 datasheet scan (same content as the 1980 chapter).
-
-The 1980 guide is text-searchable. The 1981 manual is a scanned image; no OCR
-text layer was available, so its command set and formats were cross-checked
-against the 1980 chapter and the individual command bit diagrams.
-
-## Implementation
-
-- `src/amd_am9512.sv` — 128-bit byte stack, command decode, PAUSE/END/ERR/SVREQ,
-  RESET, status register, EACK/SVACK, and data reads/writes during execution.
-- `src/amd_am9512_fpu.sv` — parameterized 24-bit and 53-bit significand FPU:
-  unpack/pack, exponent alignment, add/subtract, multiply, divide,
-  normalization, round-to-nearest-even, overflow/underflow and divide-by-zero.
-- `src/amd_am9512_divider.sv` — sequential restoring divider for the division
-  quotient, including guard/round/sticky bits.
-- `src/amd_am9512_commands.svh` — generated from `references/commands.csv`.
-- `tb/tb_top.cpp` — replays independent vectors through the top-level bus and
-  checks the full stack, status, END, ERR and SVREQ.
-- `scripts/gen_vectors.py` — independent Python reference model and vector
-  generator.
-- `formal/` — transport proof with an abstract FPU and independent documented
-  stack model.
-
-All 16 documented commands are implemented: CLR, SADD, SSUB, SMUL, SDIV, CHSS,
-PTOS, POPS, XCHS, DADD, DSUB, DMUL, DDIV, CHSD, PTOD and POPD, plus their
-service-request variants.
+The [specification and assumption ledger](../spec/spec.md) cites the source
+passages for those choices. The primary source is the Am9512 chapter,
+printed pp. 4-27 to 4-39. [AMD Am9500 Peripheral Products Interface Guide (1980)](https://bitsavers.trailing-edge.com/components/amd/_dataBooks/1980_AMD_Am9500_Peripheral_Products_Interface_Guide.pdf)
 
 ## Verification results
 
-All commands below were run in the repository toolchain container
-(`ai-hw-engineer:latest`) from the worktree root:
+Checks ran in `ai-hw-engineer:base-rebuild` with Verilator 5.052, Python
+3.14.4, Yosys 0.69 and SBY 0.70.
 
-```sh
-sh design/amd_am9512/scripts/run_all.sh
-```
+### Command table and lint
 
-The flow ran the command-table check, formal bmc/prove/cover, the independent
-vector simulation and generic synthesis. Results:
+`generate_commands.py --check` confirmed the generated opcodes are current.
+`verilator --lint-only -Wall` passed on the top, parameterized FPU and divider.
 
-- **Command table**: `generate_commands.py --check` reports the generated
-  `src/amd_am9512_commands.svh` is current.
-- **Lint**: `verilator --lint-only -Wall` on the top, single/double FPU and
-  divider is clean (the full-flow build also passes with `-Wall`).
-- **Formal bmc**: `sby -f -d work/formal/bmc amd_am9512.sby bmc` passes to
-  depth 12 (z3).
-- **Formal prove**: `sby -f -d work/formal/prove amd_am9512.sby prove` passes
-  (ABC PDR; all outputs proved).
-- **Formal cover**: `sby -f -d work/formal/cover amd_am9512.sby cover` passes;
-  the cover set reaches WAIT, single-add completion, double-divide completion,
-  divide/underflow/overflow status, SVREQ, END and reset during a command.
-- **Simulation**: `work/sim/obj/Vamd_am9512 work/vectors.txt` passes 347
-  vectors (16 directed single, 16 directed double, 15 data-manipulation/CLR,
-  and 300 random arithmetic cases) with the full 16-byte stack, status, END,
-  ERR and SVREQ checked.
-- **Synthesis**: `yosys` generic four-LUT mapping passes `check -assert`. The
-  post-synthesis hierarchy is about 90k cells (two floating-point units, two
-  dividers and the stack/interface); this is a functional reconstruction, not
-  an area or timing optimization.
+### Simulation
 
-The formal proof uses an abstract FPU model and checks the transport contract
-(reset, command completion stack/status, state/status invariants, PAUSE). It
-does not prove the arithmetic datapath; that is covered by the independent
-Python model and the vector regression.
+The default run passed 12,192 vectors, including 192 directed command and
+service-request vectors. It also passed nine literal AMD Table 3 result
+examples and the directed pin sequences. Seeds 1 to 4 passed 20,192 vectors
+per seed.
+Across the five runs, 92,000 random cases and 960 directed vector executions
+passed. The vectors compare all 16 stack bytes, status, END, ERR and SVREQ.
 
-## Assumption ledger
+With the original RTL from `1898e17a`, the new bench failed on the data read
+queued during SDIV. Running the vector replay alone against that RTL also
+failed the just-above-halfway result in both precisions.
 
-The full ledger is in [spec/spec.md](../spec/spec.md). The main reconstruction
-choices are:
+### Formal transport
 
-- Clock-sampled interface with one-clock acceptance latency; physical
-  asynchronous timing is outside the contract.
-- RESET clears the stack; the 1980 chapter says the stack pointer is
-  initialized and contents may be affected, without a required value.
-- Zero is an all-zero exponent field; the mantissa is ignored for the zero
-  test, and results are canonical all-zero.
-- Round-to-nearest-even follows the manual's guard/round/sticky rule.
-- Overflow wraps the biased exponent and sets V; underflow returns zero and
-  sets U. The 1980 chapter specifies the flags but not the returned finite
-  encoding. The Am9511's exponent-offset-by-128 behavior is explicitly not
-  applied to the Am9512.
-- Status bits not listed as affected hold; CLR clears all status and leaves the
-  stack unchanged.
-- ERR is latched at completion and cleared by a status read or RESET.
-- No infinities, NaNs, signed zeros or subnormals are implemented.
+BMC passed to depth 12 with Z3. ABC PDR proved the transport assertions and
+all 14 covers reached, including busy status polling, queued stack reads,
+stack writes and command writes, CHSD zero preservation and reset during a
+command. The abstract FPU supplies arbitrary result bits and completion
+latency. The simulation checks the arithmetic datapath.
 
-## Limits and remaining work
+### Synthesis
 
-- Original microcycle counts and the documented execution-time table are not
-  implemented or verified.
-- Analog timing, drive strength and electrical levels are outside the model.
-- The overflow/underflow result encoding is a reconstruction assumption, not a
-  documented Am9512 value.
-- The random vectors are finite samples; they do not prove a numerical error
-  bound for every representable input.
-- Physical silicon errata and undocumented behavior are not modeled.
-- A historical host-software regression (for example an Am9512 interface
-  program from the 1981 manual) is not yet included. The current verification
-  is the independent model plus directed/random vectors.
+Yosys four-LUT synthesis passed `check -assert`, with 89,581 LUTs and
+90,593 total cells across the hierarchy.
 
 ## Reproduction
 
-The ignored `work/` directory holds the generated vectors, logs and synthesis
-output. The committed sources and scripts reproduce the flow from a clean
-checkout with the repository toolchain container:
+Run the complete flow and the extended vector seeds from the worktree root.
 
 ```sh
-docker run --rm -v "$PWD:/repo" -w /repo ai-hw-engineer:latest \
+docker run --rm -v "$PWD:/repo" -w /repo ai-hw-engineer:base-rebuild \
   sh design/amd_am9512/scripts/run_all.sh
+docker run --rm -v "$PWD:/repo" -w /repo ai-hw-engineer:base-rebuild \
+  sh -c 'for seed in 1 2 3 4; do
+    sh design/amd_am9512/scripts/run_sim.sh --random 20000 --seed "$seed" || exit
+  done'
 ```
+
+The functional scope leaves original execution-cycle counts, electrical
+timing and physical silicon behavior unverified. Historical host software
+is a remaining qualification gap on issue #120. The Table 3 fixtures replay
+manufacturer-published result words through the reconstructed bus.

@@ -5,7 +5,7 @@ DESIGN_DIR=$(dirname "$SCRIPT_DIR")
 WORK_DIR="$DESIGN_DIR/work/sim"
 mkdir -p "$WORK_DIR"
 python3 "$SCRIPT_DIR/generate_commands.py" --check
-python3 "$SCRIPT_DIR/gen_vectors.py" --random 300
+python3 "$SCRIPT_DIR/gen_vectors.py" "$@"
 verilator --cc --exe --build -Wall -I"$DESIGN_DIR/src" \
     --top-module amd_am9512 --Mdir "$WORK_DIR/obj" \
     -CFLAGS "-std=c++17 -O2" \

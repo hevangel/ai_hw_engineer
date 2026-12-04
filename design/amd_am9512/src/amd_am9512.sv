@@ -31,7 +31,6 @@ module amd_am9512 (
     logic [7:0] read_latch;
     logic cycle_done;
     logic end_pending;
-    logic completion_pulse;
     logic service_pending;
     logic err_q;
 
@@ -50,13 +49,15 @@ module amd_am9512 (
 
     assign data_oe_o = !cs_n_i && !rd_n_i;
     assign data_o = read_latch;
+    // ASSUMPTION: sample bus cycles on clock edges. The host holds a
+    // waiting transfer and releases its strobe across a sampling edge.
+    // Stack-byte transfers wait on PAUSE while arithmetic runs. Status
+    // reads can still acknowledge and clear ERR.
     assign pause_n_o = !(!cs_n_i && ((rd_n_i && wr_n_i) ||
                                      (active && !cycle_done)));
-    // ASSUMPTION: sampled EACK.  A tied-LOW EACK produces the documented
-    // one-clock completion pulse through completion_pulse.
-    assign end_o = (end_pending && eack_n_i) || (completion_pulse && clk_i);
+    assign end_o = end_pending;
     assign err_o = err_q;
-    assign svreq_o = service_pending && svack_n_i;
+    assign svreq_o = service_pending;
 
     assign unit_start = (state == ST_IDLE) && write_cycle && cd_i &&
                         !cycle_done && !s_busy && !d_busy;
@@ -114,7 +115,7 @@ module amd_am9512 (
                 end
                 AMD_AM9512_OP_CHSD: begin
                     if (dtos[62:52] == 11'd0)
-                        data_op_stack = {64'd0, stack_q[63:0]};
+                        data_op_stack = stack_q;
                     else
                         data_op_stack = {dtos ^ 64'h8000_0000_0000_0000,
                                          stack_q[63:0]};
@@ -148,7 +149,9 @@ module amd_am9512 (
                 end
                 AMD_AM9512_OP_CHSD: begin
                     zero = (stack_q[126:116] == 11'd0);
-                    sign = zero ? 1'b0 : ~stack_q[127];
+                    // ASSUMPTION: S reports the preserved sign bit for a
+                    // double zero, and Z independently reports E = 0.
+                    sign = zero ? stack_q[127] : ~stack_q[127];
                     data_op_status = status_from_sign_zero(sign, zero);
                 end
                 AMD_AM9512_OP_PTOS: begin
@@ -200,9 +203,9 @@ module amd_am9512 (
             stack_q <= new_stack;
             status_q <= new_status;
             state <= ST_IDLE;
-            completion_pulse <= 1'b1;
             end_pending <= 1'b1;
             service_pending <= svreq && svack_n_i;
+            // ASSUMPTION: latch ERR at completion.
             if (new_status[3:1] != 3'b000)
                 err_q <= 1'b1;
         end
@@ -229,23 +232,25 @@ module amd_am9512 (
     always_ff @(posedge clk_i) begin
         if (reset_i) begin
             state <= ST_IDLE;
+            // ASSUMPTION: reset clears the unspecified initial stack bytes.
             stack_q <= {128{1'b0}};
             command_q <= 8'h00;
             status_q <= 8'h00;
             read_latch <= 8'h00;
             cycle_done <= 1'b0;
             end_pending <= 1'b0;
-            completion_pulse <= 1'b0;
             service_pending <= 1'b0;
             err_q <= 1'b0;
         end else begin
-            completion_pulse <= 1'b0;
+            // ASSUMPTION: sample EACK and SVACK on rising edges. Completion
+            // wins over EACK at that edge, yielding a full-clock pulse.
             if (!eack_n_i)
                 end_pending <= 1'b0;
             if (!svack_n_i)
                 service_pending <= 1'b0;
 
             if (state == ST_WAIT && unit_done) begin
+                // ASSUMPTION: zero-fill the slot vacated by arithmetic.
                 if (is_single_arith(command_q[6:0]))
                     finish(command_q[7],
                            {s_result, stack_q[63:0], 32'd0},
@@ -254,13 +259,13 @@ module amd_am9512 (
                     finish(command_q[7],
                            {d_result, 64'd0},
                            status_from_flags(d_status));
-            end else if (active && !cycle_done) begin
+            end else if (active && !cycle_done && (status_read || state == ST_IDLE)) begin
                 end_pending <= 1'b0;
                 if (status_read) begin
                     cycle_done <= 1'b1;
                     read_latch <= status_q;
                     err_q <= 1'b0;
-                end else if (state == ST_IDLE) begin
+                end else begin
                     cycle_done <= 1'b1;
                     if (!rd_n_i) begin
                         // data read
@@ -281,15 +286,6 @@ module amd_am9512 (
                             // data write
                             stack_q <= {data_i, stack_q[127:8]};
                         end
-                    end
-                end else if (!cd_i && (!rd_n_i || !wr_n_i)) begin
-                    // Data reads and writes are allowed while a command runs.
-                    cycle_done <= 1'b1;
-                    if (!rd_n_i) begin
-                        read_latch <= stack_q[127:120];
-                        stack_q <= {stack_q[119:0], stack_q[127:120]};
-                    end else begin
-                        stack_q <= {data_i, stack_q[127:8]};
                     end
                 end
             end else if (!active) begin

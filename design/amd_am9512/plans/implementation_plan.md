@@ -41,12 +41,9 @@ timing, the internal 17-bit stack word, and unspecified silicon behavior.
 
 ## Current status
 
-Milestones 1-8 are implemented for the scope above. The complete flow
-(`scripts/run_all.sh`) passes: command-table check, formal bmc/prove/cover,
-347-vector simulation and generic synthesis. The original execution-time table,
-analog timing and physical silicon remain outside the contract. The
-overflow/underflow result encoding is a documented reconstruction assumption;
-the 1980 chapter specifies the status flags but not the returned finite value.
+The review follow-up uses an exact-rational arithmetic oracle and exercises
+the public pins during division. The complete verification flow and the
+model's documented scope are recorded in the [report](../report/final_report.md).
 
 ## Files
 

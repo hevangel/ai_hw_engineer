@@ -26,6 +26,9 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-04 - Am9512 rounding and bus handshake defects found by external review](2026-12-04-amd-am9512-review.md)
+  The old arithmetic oracle shared the RTL's missing sticky bit. Directed pin tests now also catch stack corruption during division and a half-clock END pulse.
+
 - [2026-12-04 - Am9513 command, bus and timing defects found by external review](2026-12-04-amd-am9513-review.md)
   External datasheet review exposed an unbuildable draft and incorrect host and timing behavior. The replacement exercises both revisions through the public pins.
 

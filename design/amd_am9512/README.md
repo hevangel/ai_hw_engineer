@@ -13,11 +13,9 @@ device in July 1979. No exact launch month is asserted.
 
 The Am9512 is an early single-chip floating-point coprocessor. It targets the
 8080/8085, Z80, 6800 and similar 8-bit hosts, and it was also sold by Intel as
-the 8232. Its format is close to the draft IEEE floating-point proposal but is
-not a complete later IEEE 754 implementation: it has no infinities, NaNs,
-signed zeros, subnormals or gradual underflow. Zero is encoded as an all-zero
-exponent field, and the mantissa is ignored for the zero test. These
-differences are part of the historical contract and are tested directly.
+the 8232. Its draft IEEE-format arithmetic uses an exponent-only zero test
+and has no infinities, NaNs, subnormals or gradual underflow. CHSD preserves
+the stored bits of a double-precision zero.
 
 The implementation here is a synthesizable functional reconstruction, not
 recovered AMD microcode. All 16 documented commands are implemented, including
@@ -46,15 +44,13 @@ Run the complete flow in the repository toolchain container:
 sh design/amd_am9512/scripts/run_all.sh
 ```
 
-The flow checks generated opcode constants, runs the formal bmc/prove/cover
-tasks, runs the independent-vector simulation (347 vectors by default), and
-runs generic four-LUT synthesis. The simulation compares the full 16-byte
-stack, status, END, ERR and SVREQ against a Python model generated from the
-1980 chapter, not from the RTL.
+The flow checks generated opcode constants, runs formal BMC, proof and cover,
+replays exact-rational vectors and directed pin checks, and runs generic
+four-LUT synthesis. Both precisions use the documented round-to-nearest-even
+rule. PAUSE defers stack access during arithmetic, while status reads remain
+available for polling. The bus checks include RESET during division, EACK,
+SVACK, ERR and the service-request variants.
 
-Verification boundary: the design is a digital functional reconstruction. It
-does not claim original microcycle counts, propagation delays, analog levels or
-physical silicon errata. The 1980 chapter specifies the status flags but not a
-special result value for exponent overflow or underflow; the reconstruction
-uses a fixed-width exponent wrap for overflow and zero for underflow, and
-records that choice in the assumption ledger.
+The reconstruction applies the finite exponent range after rounding and
+documents the exact overflow and underflow result policy in the
+[assumption ledger](spec/spec.md#assumption-ledger).
