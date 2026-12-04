@@ -61,7 +61,7 @@ Sorted by first-introduced year; within a year, entries are grouped by company a
 | 1977* | AMD Am26LS33 | Quad differential line receiver; the LS32 contract at ±500 mV over ±15 V | [amd_am26xx/members/am26ls33](amd_am26xx/members/am26ls33//) |
 | 1978* | AMD Am26LS29 | Quad three-state single-ended RS-423 line driver; per-output slew-rate control | [amd_am26xx/members/am26ls29](amd_am26xx/members/am26ls29//) |
 | 1978* | AMD Am26LS30 | Mode-switched dual differential RS-422 / quad single-ended RS-423 line driver; both published function tables verified | [amd_am26xx/members/am26ls30](amd_am26xx/members/am26ls30//) |
-| 1979* (planned availability, AMD 1979 Designer's Guide) | AMD Am9513 / Am9513A | Programmable system timing controller: five 16-bit counters, binary/BCD, gating, FOUT | [amd_am9513](amd_am9513/) |
+| 1979* (planned availability, AMD 1979 Designer's Guide) | AMD Am9513 / Am9513A | Programmable system timing controller with five 16-bit counters, FOUT and time of day. Sampled digital model with Am9513A Mode X. | [amd_am9513](amd_am9513/) |
 | 1979 (manufacturer history) | AMD Am9512 | Stack-oriented floating-point processor: 32/64-bit add, subtract, multiply and divide, 16 commands, 8-bit host interface; functional reconstruction with independent vector and formal transport verification | [amd_am9512](amd_am9512/) |
 | 1979* | AMD Am2616 | Quad MIL-188C and RS-232C line driver; mark-forcing per-driver inhibits | [amd_am26xx/members/am2616](amd_am26xx/members/am2616//) |
 | 1979* | AMD Am2617 | Quad RS-232C line receiver; guaranteed thresholds and per-receiver response control | [amd_am26xx/members/am2617](amd_am26xx/members/am2617//) |

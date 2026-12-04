@@ -26,6 +26,9 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-04 - Am9513 command, bus and timing defects found by external review](2026-12-04-amd-am9513-review.md)
+  External datasheet review exposed an unbuildable draft and incorrect host and timing behavior. The replacement exercises both revisions through the public pins.
+
 - [2026-12-03 - Am9080A: reversed XTHL write order and missing HALT 8Ah status](2026-12-03-am9080-xthl-write-order-and-halt-status.md)
   Source diff against Intel 8080 #355 and check against the 1977 AMD handbook
   caught XTHL writing L before H (handbook 3-62 specifies H to SP+1 then L to
