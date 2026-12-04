@@ -11,6 +11,23 @@ Announced by IBM on **7 April 1964** and first delivered in **1965** as the entr
 
 ## Web interface and waveform
 
+![IBM System/360 Model 30 web front panel with captured RTL signals in Surfer](assets/web-interface-waveform.jpg)
+
+Captured in headless Chromium against the live Verilator RTL simulator after pressing **Disk IPL (190 -> 2311 -> 1403)** (booting the CKD monitor from Cyl 0 Head 0 R1/R2, reading R3, and printing `M30DISK!` on the 1403-N1 greenbar line printer) and clicking **Capture FST** (`400` clock cycles). To reproduce: launch the server below, open `http://localhost:8080/`, click **Disk IPL (190 -> 2311 -> 1403)**, and click **Capture FST**.
+
+## Run
+
+Launch the interactive 2030 Operator Control Panel, Host Media Bridge, and Surfer FST Waveform Viewer from the repository root using the project Docker image:
+
+```sh
+docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -p 8080:8080 \
+    -v "$PWD:/work" -w /work/system/ibm_s360_model30 \
+    ai-hw-engineer:latest sh ./scripts/run_system.sh
+```
+
+Then open `http://localhost:8080/` in your browser. Use the **Quick IPL Demos** (`Card IPL`, `Disk IPL`, `Tape IPL`), the **2030 Operator Control Panel** (`LOAD`, `START`, `STOP`, `SYSTEM RESET`, `INTERRUPT`, `DISPLAY`/`ALTER`), the **1052 Console** / **2540 Card** / **2400 Tape Ring** controls, and **Capture FST** to inspect live Model 30 RTL waveforms in Surfer.
+
+To run all headless verification gates (lint, system simulation, persistent simulator build, HTTP backend + media bridge + FST waveform test, and Yosys synthesis):
 A browser web front panel and waveform capture (`host/` + `assets/web-interface-waveform.jpg`) are **not yet implemented** in this initial RTL system integration milestone (tracked in `#413`); therefore no screenshot is included. All hardware verification currently runs headlessly via Verilator and Yosys.
 
 ## Run
@@ -22,6 +39,12 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/work" -w /work/sys
     ai-hw-engineer:latest sh ./scripts/run_all.sh
 ```
 
+No external copyrighted IBM firmware or OS images are required; the testbench and built-in IPL demos use original hand-assembled S/360 programs.
+
+## Verification and boundaries
+
+- **Verified**: 2030 front-panel `MANUAL` `ALTER`/`DISPLAY`, `START`/`STOP`, `WAIT` lamp, `INTERRUPT` key external interruption (`0x18`/`0x58`), standalone **Card IPL (`0x00C`)** driving 1052 Console + 2540 Punch, standalone **Disk IPL (`0x190`)** reading 2311 CKD records and printing on 1403, standalone **Tape IPL (`0x180`)** printing on 1403 with Form Feed, persistent Verilator FST simulator + HTTP host media bridge (`scripts/test_backend.py`), and Yosys structural synthesis with zero latches.
+- **Not yet implemented / boundaries**: 2030 CCROS microcode and 1.5 µs core timing (`#388`), and historical BOS/360 / DOS/360 OS boot regressions (`#429`).
 No external copyrighted IBM firmware or OS images are required; the self-checking system testbench (`tb/tb_ibm_s360_model30.sv`) uses original hand-assembled S/360 programs.
 
 ## Verification and boundaries
