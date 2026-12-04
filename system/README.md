@@ -24,6 +24,7 @@ and a host bridge for external storage, media and user input.
 | IBM PS/2 Model 30 | 1987 | Native 8086, planar gate arrays, 8259, 8253, 8237, 8272, MM58167-compatible RTC, MCGA, integrated DBA fixed-disk controller | [ibm_ps2_model30/](ibm_ps2_model30/) |
 | Nintendo Entertainment System (NTSC/PAL) | 1983 | Ricoh 2A03/2A07 CPU+APU, 2C02/2C07 PPU, 2 KiB RAM, CIRAM, NROM/MMC1/UxROM/CNROM cartridges, two pads | [nes/](nes/) |
 | Super Nintendo Entertainment System (NTSC/PAL) | 1990 | Ricoh 5A22 (65C816) CPU, 5C77/5C78 PPUs, Sony S-SMP (SPC700) and S-DSP, 128 KiB work RAM, 64 KiB VRAM and audio RAM, LoROM/HiROM cartridges, two pads | [snes/](snes/) |
+| IBM System/360 Model 30 (2030F functional RTL system) | 1965 | Shared S/360 CPU + Channel Subsystem (140 ops), 64 KiB core storage, 2030 control panel, 2540 reader/punch, 1403 printer, 1052 console, 2400 tape, 2311 disk | [ibm_s360_model30/](ibm_s360_model30/) |
 
 The requested Atari 2600 reconstruction is tracked in the
 [MOS series ledger](../plans/mos_historical_series.md); the Commodore 64,
