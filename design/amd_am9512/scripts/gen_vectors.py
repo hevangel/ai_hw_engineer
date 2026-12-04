@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import random
+from fractions import Fraction
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -23,150 +24,71 @@ def mask(width: int) -> int:
     return (1 << width) - 1
 
 
-def unpack(word: int, fmt: dict) -> tuple[int, int, int, bool]:
-    exp_w = fmt["exp"]
-    frac_w = fmt["mant"] - 1
-    exp = (word >> frac_w) & mask(exp_w)
-    frac = word & mask(frac_w)
-    sign = (word >> (exp_w + frac_w)) & 1
-    zero = exp == 0
-    mant = 0 if zero else (1 << frac_w) | frac
-    return sign, exp, mant, zero
+def binary_scale(value: Fraction, exponent: int) -> Fraction:
+    if exponent >= 0:
+        return value * (1 << exponent)
+    return value / (1 << -exponent)
 
 
-def pack(sign: int, exp: int, mant: int, fmt: dict) -> tuple[int, int, int, int, int]:
-    """Return (word, S, Z, U, V, D)."""
-    exp_w = fmt["exp"]
-    frac_w = fmt["mant"] - 1
-    max_exp = mask(exp_w)
-    if mant == 0:
-        return 0, 0, 1, 0, 0, 0
-    if exp < 1:
-        return 0, 0, 1, 1, 0, 0
-    if exp > max_exp:
-        word = (sign << (exp_w + frac_w)) | ((exp & max_exp) << frac_w) | (mant & mask(frac_w))
-        return word, sign, 0, 0, 1, 0
-    word = (sign << (exp_w + frac_w)) | (exp << frac_w) | (mant & mask(frac_w))
-    return word, sign, 0, 0, 0, 0
+def decode(word: int, fmt: dict) -> Fraction:
+    fraction_bits = fmt["mant"] - 1
+    exponent = (word >> fraction_bits) & mask(fmt["exp"])
+    if exponent == 0:
+        return Fraction(0)
+    significand = (1 << fraction_bits) | (word & mask(fraction_bits))
+    if word >> (fraction_bits + fmt["exp"]):
+        significand = -significand
+    return binary_scale(Fraction(significand), exponent - fmt["bias"] - fraction_bits)
 
 
-def round_pack(acc: int, exp: int, sign: int, fmt: dict) -> tuple[int, int, int, int, int]:
-    mant_w = fmt["mant"]
-    rounded = acc + 4
-    if (rounded & 0x7) == 0:
-        rounded &= ~0x8
-    if (rounded >> (mant_w + 3)) & 1:
-        rounded >>= 1
-        exp += 1
-    mant = (rounded >> 3) & mask(mant_w)
-    return pack(sign, exp, mant, fmt)
+def encode(value: Fraction, fmt: dict) -> tuple[int, int]:
+    """Round the exact value once and return the packed word and status."""
+    if not value:
+        return 0, 0x20
+
+    fraction_bits = fmt["mant"] - 1
+    magnitude = abs(value)
+    exponent = magnitude.numerator.bit_length() - magnitude.denominator.bit_length()
+    if binary_scale(magnitude, -exponent) < 1:
+        exponent -= 1
+
+    scaled = binary_scale(magnitude, fraction_bits - exponent)
+    mantissa, remainder = divmod(scaled.numerator, scaled.denominator)
+    if 2 * remainder > scaled.denominator or (
+        2 * remainder == scaled.denominator and mantissa % 2
+    ):
+        mantissa += 1
+    if mantissa == 1 << fmt["mant"]:
+        mantissa >>= 1
+        exponent += 1
+
+    coded_exp = exponent + fmt["bias"]
+    if coded_exp < 1:
+        return 0, 0x24
+
+    max_field = mask(fmt["exp"])
+    sign = int(value < 0)
+    word = ((sign << fmt["exp"]) | (coded_exp & max_field)) << fraction_bits
+    word |= mantissa & mask(fraction_bits)
+    status = (sign << 6) | (0x02 if coded_exp >= max_field else 0)
+    return word, status
 
 
-def zero_result() -> tuple[int, int, int, int, int, int]:
-    return 0, 0, 1, 0, 0, 0
-
-
-def add_sub(a: int, b: int, subtract: bool, fmt: dict) -> tuple[int, int, int, int, int, int]:
-    sa, ea, ma, a_zero = unpack(a, fmt)
-    sb, eb, mb, b_zero = unpack(b, fmt)
-    if subtract:
-        sa ^= 1
-    if a_zero and b_zero:
-        return zero_result()
-    if a_zero:
-        w, s, z, u, v, d = pack(sb, eb, mb, fmt)
-        return w, s, z, u, v, 0
-    if b_zero:
-        w, s, z, u, v, d = pack(sa, ea, ma, fmt)
-        return w, s, z, u, v, 0
-    acc_w = fmt["mant"] + 3
-    if ea >= eb:
-        exp_max, x, y = ea, ma, mb
-        xs, ys = sa, sb
-        shift = ea - eb
+def arithmetic(op: int, tos: int, nos: int, fmt: dict) -> tuple[int, int]:
+    a, b = decode(tos, fmt), decode(nos, fmt)
+    if op in (0x01, 0x29):
+        value = b + a
+    elif op in (0x02, 0x2A):
+        value = b - a
+    elif op in (0x03, 0x2B):
+        value = b * a
+    elif not a:
+        # The guide leaves NOS as the result on a zero divisor.
+        word, status = encode(b, fmt)
+        return word, status | 0x08
     else:
-        exp_max, x, y = eb, mb, ma
-        xs, ys = sb, sa
-        shift = eb - ea
-    x_ext = x << 3
-    y_full = y << 3
-    if shift == 0:
-        y_ext, sticky = y_full, 0
-    elif shift >= acc_w:
-        y_ext, sticky = 0, int(y_full != 0)
-    else:
-        y_ext = y_full >> shift
-        sticky = int((y_full & mask(shift)) != 0)
-    if xs == ys:
-        total = x_ext + y_ext
-        sign = xs
-    elif x_ext >= y_ext:
-        total = x_ext - y_ext
-        sign = xs
-    else:
-        total = y_ext - x_ext
-        sign = ys
-    if total == 0:
-        return zero_result()
-    if (total >> acc_w) & 1:
-        sticky |= total & 1
-        total >>= 1
-        exp_max += 1
-    lead = total.bit_length() - 1
-    if lead < fmt["mant"] + 2:
-        norm = fmt["mant"] + 2 - lead
-        total <<= norm
-        exp_max -= norm
-    elif lead > fmt["mant"] + 2:
-        norm = lead - (fmt["mant"] + 2)
-        sticky |= int((total & mask(norm)) != 0)
-        total >>= norm
-        exp_max += norm
-    return round_pack(total, exp_max, sign, fmt)
-
-
-def multiply(a: int, b: int, fmt: dict) -> tuple[int, int, int, int, int, int]:
-    sa, ea, ma, a_zero = unpack(a, fmt)
-    sb, eb, mb, b_zero = unpack(b, fmt)
-    if a_zero or b_zero:
-        return zero_result()
-    prod = ma * mb
-    exp = ea + eb - 2 * fmt["bias"]
-    lead = prod.bit_length() - 1
-    exp += lead - (2 * fmt["mant"] - 2)
-    mant_w = fmt["mant"]
-    sig = (prod >> (lead - (mant_w - 1))) & mask(mant_w)
-    high = lead - mant_w
-    guard = (prod >> high) & 1 if high >= 0 else 0
-    rnd = (prod >> (high - 1)) & 1 if high - 1 >= 0 else 0
-    sticky = int((prod & mask(high - 1)) != 0) if high - 2 >= 0 else 0
-    acc = (sig << 3) | (guard << 2) | (rnd << 1) | sticky
-    return round_pack(acc, exp + fmt["bias"], sa ^ sb, fmt)
-
-
-def divide(a: int, b: int, fmt: dict) -> tuple[int, int, int, int, int, int]:
-    sa, ea, ma, a_zero = unpack(a, fmt)
-    sb, eb, mb, b_zero = unpack(b, fmt)
-    if a_zero:
-        w, s, z, u, v, d = pack(sb, eb, mb, fmt)
-        return w, s, z, u, v, 1
-    if b_zero:
-        return zero_result()
-    exp = eb - ea
-    numerator = mb << (fmt["mant"] + 3)
-    q, rem = divmod(numerator, ma)
-    lead = q.bit_length() - 1
-    exp += lead - (fmt["mant"] + 3)
-    mant_w = fmt["mant"]
-    sig = (q >> (lead - (mant_w - 1))) & mask(mant_w)
-    high = lead - mant_w
-    guard = (q >> high) & 1 if high >= 0 else 0
-    rnd = (q >> (high - 1)) & 1 if high - 1 >= 0 else 0
-    sticky = int(rem != 0)
-    if high - 2 >= 0:
-        sticky |= int((q & mask(high - 1)) != 0)
-    acc = (sig << 3) | (guard << 2) | (rnd << 1) | sticky
-    return round_pack(acc, exp + fmt["bias"], sa ^ sb, fmt)
+        value = b / a
+    return encode(value, fmt)
 
 
 def to_bytes(word: int, width: int) -> bytes:
@@ -179,44 +101,17 @@ def from_bytes(data: bytes) -> int:
 
 def stack_after(op: int, stack: bytes, fmt: dict) -> tuple[bytes, int]:
     """Return the documented final 16-byte stack and status byte."""
-    if op in (0x01, 0x02, 0x03, 0x04):
-        width = 4
-        a = from_bytes(stack[0:4])
-        b = from_bytes(stack[4:8])
-        if op == 0x01:
-            r, s, z, u, v, d = add_sub(a, b, False, fmt)
-        elif op == 0x02:
-            r, s, z, u, v, d = add_sub(a, b, True, fmt)
-        elif op == 0x03:
-            r, s, z, u, v, d = multiply(a, b, fmt)
-        else:
-            r, s, z, u, v, d = divide(a, b, fmt)
-        return to_bytes(r, width) + stack[8:] + bytes(4), (s << 6) | (z << 5) | (d << 3) | (u << 2) | (v << 1)
-    if op in (0x29, 0x2A, 0x2B, 0x2C):
-        width = 8
-        a = from_bytes(stack[0:8])
-        b = from_bytes(stack[8:16])
-        if op == 0x29:
-            r, s, z, u, v, d = add_sub(a, b, False, fmt)
-        elif op == 0x2A:
-            r, s, z, u, v, d = add_sub(a, b, True, fmt)
-        elif op == 0x2B:
-            r, s, z, u, v, d = multiply(a, b, fmt)
-        else:
-            r, s, z, u, v, d = divide(a, b, fmt)
-        return to_bytes(r, width) + bytes(8), (s << 6) | (z << 5) | (d << 3) | (u << 2) | (v << 1)
+    if op in (0x01, 0x02, 0x03, 0x04, 0x29, 0x2A, 0x2B, 0x2C):
+        width = (fmt["exp"] + fmt["mant"]) // 8
+        tos = from_bytes(stack[:width])
+        nos = from_bytes(stack[width:2 * width])
+        result, status = arithmetic(op, tos, nos, fmt)
+        return to_bytes(result, width) + stack[2 * width:] + bytes(width), status
 
-    def status_of(word: bytes, double: bool) -> int:
-        if double:
-            value = from_bytes(word[0:8])
-            exp = (value >> (fmt["mant"] - 1)) & mask(fmt["exp"])
-            sign = (value >> (fmt["mant"] - 1 + fmt["exp"])) & 1
-        else:
-            value = from_bytes(word[0:4])
-            exp = (value >> (fmt["mant"] - 1)) & mask(fmt["exp"])
-            sign = (value >> (fmt["mant"] - 1 + fmt["exp"])) & 1
-        zero = exp == 0
-        return ((0 if zero else sign) << 6) | ((1 if zero else 0) << 5)
+    def status_of(word: bytes) -> int:
+        value = from_bytes(word)
+        exponent = (value >> (fmt["mant"] - 1)) & mask(fmt["exp"])
+        return 0x20 if exponent == 0 else (word[0] & 0x80) >> 1
 
     if op == 0x00:
         return stack, 0
@@ -227,103 +122,116 @@ def stack_after(op: int, stack: bytes, fmt: dict) -> tuple[bytes, int]:
             tos = bytearray(4)
         else:
             tos[0] ^= 0x80
-        return bytes(tos) + stack[4:], status_of(tos, False)
+        return bytes(tos) + stack[4:], status_of(tos)
     if op == 0x2D:
         tos = bytearray(stack[0:8])
         exp = (from_bytes(tos) >> 52) & 0x7FF
-        if exp == 0:
-            tos = bytearray(8)
-        else:
+        if exp != 0:
             tos[0] ^= 0x80
-        return bytes(tos) + stack[8:], status_of(tos, True)
+        status = ((tos[0] & 0x80) >> 1) | (0x20 if exp == 0 else 0)
+        return bytes(tos) + stack[8:], status
     if op == 0x06:
         tos = bytearray(stack[0:4])
         exp = (from_bytes(tos) >> 23) & 0xFF
         new_tos = bytearray(4) if exp == 0 else tos
-        return bytes(new_tos) + bytes(tos) + stack[4:12], status_of(new_tos, False)
+        return bytes(new_tos) + bytes(tos) + stack[4:12], status_of(new_tos)
     if op == 0x2E:
         tos = stack[0:8]
-        return tos + tos, status_of(tos, True)
+        return tos + tos, status_of(tos)
     if op == 0x07:
-        return stack[4:] + stack[0:4], status_of(stack[4:8], False)
+        return stack[4:] + stack[0:4], status_of(stack[4:8])
     if op == 0x2F:
-        return stack[8:] + stack[0:8], status_of(stack[8:16], True)
+        return stack[8:] + stack[0:8], status_of(stack[8:16])
     if op == 0x08:
-        return stack[4:8] + stack[0:4] + stack[8:], status_of(stack[4:8], False)
+        return stack[4:8] + stack[0:4] + stack[8:], status_of(stack[4:8])
     raise ValueError(f"not a data op: {op:#x}")
 
 
-def random_word(fmt: dict, rng: random.Random, allow_zero: bool = True) -> int:
-    exp_w = fmt["exp"]
-    if allow_zero and rng.random() < 0.08:
-        return 0
-    exp = rng.randint(1, mask(exp_w) - 1)
-    # Bias the exponent toward the middle to exercise alignment and rounding.
-    if rng.random() < 0.35:
-        exp = max(1, min(mask(exp_w) - 1, fmt["bias"] + rng.randint(-6, 6)))
-    frac = rng.getrandbits(fmt["mant"] - 1)
+def random_word(fmt: dict, rng: random.Random) -> int:
+    fraction_bits = fmt["mant"] - 1
+    exponent = 0 if rng.random() < 0.08 else rng.randint(1, mask(fmt["exp"]) - 1)
     sign = rng.getrandbits(1)
-    return (sign << (exp_w + fmt["mant"] - 1)) | (exp << (fmt["mant"] - 1)) | frac
+    return ((sign << fmt["exp"]) | exponent) << fraction_bits | rng.getrandbits(fraction_bits)
+
+
+def random_operands(op: int, fmt: dict, rng: random.Random) -> tuple[int, int]:
+    if op not in (0x01, 0x02, 0x29, 0x2A) or rng.random() >= 0.75:
+        return random_word(fmt, rng), random_word(fmt, rng)
+
+    # Exercise cancellation, alignment, and the guard or sticky boundaries
+    # at differences around the precision. Keep full-range cases as well.
+    precision, exp_bits = fmt["mant"], fmt["exp"]
+    frac_bits = precision - 1
+    gap = rng.choice((0, 1, 2, precision - 2, precision - 1, precision,
+                      precision + 1, precision + 2, rng.randint(0, precision + 4)))
+    low = rng.randint(1, mask(exp_bits) - 1 - gap)
+    a = ((rng.getrandbits(1) << exp_bits) | low) << frac_bits
+    b = ((rng.getrandbits(1) << exp_bits) | (low + gap)) << frac_bits
+    a |= rng.getrandbits(frac_bits)
+    b |= rng.getrandbits(frac_bits)
+    return (a, b) if rng.getrandbits(1) else (b, a)
 
 
 def directed_vectors() -> list[tuple[int, bytes, str]]:
     cases: list[tuple[int, bytes, str]] = []
-    one_s = 0x3F800000
-    two_s = 0x40000000
-    half_s = 0x3F000000
-    one_d = 0x3FF0000000000000
-    two_d = 0x4000000000000000
-    half_d = 0x3FE0000000000000
-    small_s = 0x00000001
-    small_d = 0x0000000000000001
-    big_s = 0x7F7FFFFF
-    big_d = 0x7FEFFFFFFFFFFFFF
-
-    singles = [
-        ("1+2", 0x01, one_s, two_s),
-        ("2-1", 0x02, one_s, two_s),
-        ("1-1", 0x02, one_s, one_s),
-        ("1*2", 0x03, one_s, two_s),
-        ("2/1", 0x04, one_s, two_s),
-        ("1/2", 0x04, two_s, one_s),
-        ("zero+1", 0x01, 0, one_s),
-        ("1-zero", 0x01, one_s, 0),
-        ("zero-zero", 0x01, 0, 0),
-        ("zero*1", 0x03, 0, one_s),
-        ("1/zero", 0x04, one_s, 0),
-        ("zero/1", 0x04, 0, one_s),
-        ("neg+pos", 0x01, 0xBF800000, one_s),
-        ("carry", 0x01, big_s, one_s),
-        ("tiny", 0x01, small_s, small_s),
-        ("tiny*2", 0x03, small_s, two_s),
-        ("tiny/tiny", 0x04, small_s, small_s),
-        ("round-half-even", 0x01, 0x3F800001, 0x00000001),
-    ]
-    for name, op, a, b in singles:
-        stack = to_bytes(a, 4) + to_bytes(b, 4) + bytes(8)
-        cases.append((op, stack, f"S {name}"))
-
-    doubles = [
-        ("1+2", 0x29, one_d, two_d),
-        ("2-1", 0x2A, one_d, two_d),
-        ("1-1", 0x2A, one_d, one_d),
-        ("1*2", 0x2B, one_d, two_d),
-        ("2/1", 0x2C, one_d, two_d),
-        ("1/2", 0x2C, two_d, one_d),
-        ("zero+1", 0x29, 0, one_d),
-        ("1-zero", 0x29, one_d, 0),
-        ("zero*1", 0x2B, 0, one_d),
-        ("1/zero", 0x2C, one_d, 0),
-        ("zero/1", 0x2C, 0, one_d),
-        ("neg+pos", 0x29, 0xBFF0000000000000, one_d),
-        ("carry", 0x29, big_d, one_d),
-        ("tiny", 0x29, small_d, small_d),
-        ("tiny*2", 0x2B, small_d, two_d),
-        ("tiny/tiny", 0x2C, small_d, small_d),
-    ]
-    for name, op, a, b in doubles:
-        stack = to_bytes(a, 8) + to_bytes(b, 8)
-        cases.append((op, stack, f"D {name}"))
+    for fmt, ops in ((SINGLE, (1, 2, 3, 4)), (DOUBLE, (0x29, 0x2A, 0x2B, 0x2C))):
+        add, sub, mul, div = ops
+        precision, bias = fmt["mant"], fmt["bias"]
+        unit = 1 << (precision - 1)
+        max_exp = mask(fmt["exp"]) - 1
+        width = (precision + fmt["exp"]) // 8
+        negative = 1 << (width * 8 - 1)
+        one, two, half = bias * unit, (bias + 1) * unit, (bias - 1) * unit
+        half_ulp = (bias - precision) * unit
+        quarter_ulp = half_ulp - unit
+        min_normal, max_power = unit, max_exp * unit
+        max_normal = max_power + unit - 1
+        half_max_ulp = (max_exp - precision) * unit
+        label = "S" if fmt is SINGLE else "D"
+        for name, op, nos, tos in (
+            ("1+2", add, one, two),
+            ("2-1", sub, two, one),
+            ("1-1", sub, one, one),
+            ("1*2", mul, one, two),
+            ("2/1", div, two, one),
+            ("1/2", div, one, two),
+            ("encoded zero + 1", add, negative | 1, one),
+            ("1 - encoded zero", sub, one, 1),
+            ("encoded zero - 1", sub, negative, one),
+            ("encoded zeros cancel", sub, negative | 1, 1),
+            ("encoded zero * 1", mul, 1, one),
+            ("zero / 1", div, 1, one),
+            ("1 / zero", div, one, 1),
+            ("zero / zero", div, negative | 1, 0),
+            ("negative + positive", add, negative | two, one),
+            ("above even tie", add, one, half_ulp + 1),
+            ("below even tie", add, one, half_ulp - 1),
+            ("tie rounds down to even", add, one, half_ulp),
+            ("tie rounds up to even", add, one + 1, half_ulp),
+            ("subtraction below tie", sub, one + 1, quarter_ulp + 1),
+            ("sticky through left normalization", sub, one, quarter_ulp + 1),
+            ("round bit through carry", add, two - 3, (bias - 2) * unit + 1),
+            ("SADD/DADD highest normal exponent", add, max_power - unit, max_power - unit),
+            ("SADD/DADD first overflow exponent", add, max_normal, max_normal),
+            ("rounding crosses into overflow", add, max_normal, half_max_ulp),
+            ("SSUB/DSUB highest normal exponent", sub, max_power - unit, negative | (max_power - unit)),
+            ("SSUB/DSUB first overflow exponent", sub, max_power, negative | max_power),
+            ("SMUL/DMUL highest normal exponent", mul, max_power, one),
+            ("SMUL/DMUL first overflow exponent", mul, max_power, two),
+            ("SMUL/DMUL wrapped overflow exponent", mul, max_power, two + unit),
+            ("SDIV/DDIV highest normal exponent", div, max_power, one),
+            ("SDIV/DDIV first overflow exponent", div, max_power, half),
+            ("SADD/DADD minimum normal exponent", add, 2 * min_normal, negative | min_normal),
+            ("SADD/DADD first underflow exponent", add, 2 * min_normal, negative | (min_normal + unit // 2)),
+            ("SSUB/DSUB minimum normal exponent", sub, 2 * min_normal, min_normal),
+            ("SSUB/DSUB first underflow exponent", sub, 2 * min_normal, min_normal + unit // 2),
+            ("SMUL/DMUL minimum normal exponent", mul, min_normal, one),
+            ("SMUL/DMUL first underflow exponent", mul, min_normal, half),
+            ("SDIV/DDIV minimum normal exponent", div, min_normal, one),
+            ("SDIV/DDIV first underflow exponent", div, min_normal, two),
+        ):
+            stack = to_bytes(tos, width) + to_bytes(nos, width) + bytes(16 - 2 * width)
+            cases.append((op, stack, f"{label} {name}"))
 
     # Data manipulation and CLR, including the documented zero special cases.
     cases.extend([
@@ -334,8 +242,11 @@ def directed_vectors() -> list[tuple[int, bytes, str]]:
         (0x2D, to_bytes(0xBFF0000000000000, 8) + bytes(8), "CHSD neg"),
         (0x2D, to_bytes(0x3FF0000000000000, 8) + bytes(8), "CHSD pos"),
         (0x2D, bytes(16), "CHSD zero"),
+        (0x2D, to_bytes(0x8000000000000000, 8) + bytes(8), "CHSD signed zero"),
+        (0x2D, to_bytes(0x8000000000000001, 8) + bytes(8), "CHSD zero with fraction"),
+        (0x2D, to_bytes(0x0000000000000001, 8) + bytes(8), "CHSD positive zero with fraction"),
         (0x06, to_bytes(0x3F800000, 4) + to_bytes(0x40000000, 4) + bytes(8), "PTOS"),
-        (0x06, bytes(4) + to_bytes(0x40000000, 4) + bytes(8), "PTOS zero TOS"),
+        (0x06, to_bytes(0x80000001, 4) + to_bytes(0x40000000, 4) + bytes(8), "PTOS zero TOS"),
         (0x2E, to_bytes(0x3FF0000000000000, 8) + to_bytes(0x4000000000000000, 8), "PTOD"),
         (0x07, to_bytes(0x3F800000, 4) + to_bytes(0x40000000, 4) + bytes(8), "POPS"),
         (0x2F, to_bytes(0x3FF0000000000000, 8) + to_bytes(0x4000000000000000, 8), "POPD"),
@@ -346,17 +257,17 @@ def directed_vectors() -> list[tuple[int, bytes, str]]:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--random", type=int, default=400)
+    parser.add_argument("--random", type=int, default=12000)
     parser.add_argument("--seed", type=int, default=9512)
     args = parser.parse_args()
     rng = random.Random(args.seed)
-    rows: list[tuple[int, bytes, str]] = directed_vectors()
+    rows = directed_vectors()
+    rows += [(op | 0x80, stack, name + " with SRE") for op, stack, name in rows]
     for _ in range(args.random):
         fmt = SINGLE if rng.random() < 0.5 else DOUBLE
         ops = [0x01, 0x02, 0x03, 0x04] if fmt is SINGLE else [0x29, 0x2A, 0x2B, 0x2C]
         op = rng.choice(ops)
-        a = random_word(fmt, rng)
-        b = random_word(fmt, rng)
+        a, b = random_operands(op, fmt, rng)
         width = 4 if fmt is SINGLE else 8
         stack = bytearray(rng.getrandbits(8) for _ in range(16))
         stack[0:width] = to_bytes(a, width)
@@ -365,8 +276,9 @@ def main() -> int:
     OUT.parent.mkdir(parents=True, exist_ok=True)
     with OUT.open("w", encoding="utf-8") as handle:
         for op, stack, name in rows:
-            fmt = SINGLE if op < 0x20 else DOUBLE
-            expected, status = stack_after(op, stack, fmt)
+            opcode = op & 0x7F
+            fmt = SINGLE if opcode < 0x20 else DOUBLE
+            expected, status = stack_after(opcode, stack, fmt)
             handle.write(f"{op:02x} {stack.hex()} {expected.hex()} {status:02x} {name}\n")
     print(f"wrote {len(rows)} vectors to {OUT}")
     return 0

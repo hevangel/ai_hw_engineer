@@ -22,6 +22,7 @@ module amd_am9512_fpu #(
     localparam int FRAC_W = MANT_W - 1;
     localparam int WORD_W = MANT_W + EXP_W;
     localparam int ACC_W = MANT_W + 3;       // hidden bit + fraction + G,R,S
+    localparam int MAX_NORMAL_EXP = (2**EXP_W) - 2;
     localparam int DIV_DW = MANT_W;
     localparam int DIV_QW = 2 * MANT_W + 4;
     localparam int DIV_NW = DIV_QW;
@@ -95,16 +96,17 @@ module amd_am9512_fpu #(
             result = {WORD_W{1'b0}};
             if (rounded[MANT_W+2]) begin
                 s = sign;
-                z = (rounded[MANT_W+2:3] == {MANT_W{1'b0}});
+                z = 1'b0;
+                // ASSUMPTION: apply the finite-format limits to the final
+                // rounded exponent for every operation. Flush on underflow
+                // and pack the low exponent bits on overflow.
                 if (e < 1) begin
                     u = 1'b1;
                     s = 1'b0;
                     z = 1'b1;
                     result = {WORD_W{1'b0}};
-                end else if (e > (2**EXP_W - 1)) begin
-                    v = 1'b1;
-                    result = {sign, e[EXP_W-1:0], rounded[MANT_W+1:3]};
                 end else begin
+                    v = (e > MAX_NORMAL_EXP);
                     result = {sign, e[EXP_W-1:0], rounded[MANT_W+1:3]};
                 end
             end
@@ -196,9 +198,11 @@ module amd_am9512_fpu #(
 
                 if (x_sign == y_sign) begin
                     sum_ext = {1'b0, x_ext} + {1'b0, y_ext};
-                    exp_max = exp_max;
                 end else if (x_ext >= y_ext) begin
-                    sum_ext = {1'b0, x_ext} - {1'b0, y_ext};
+                    // A discarded fraction makes the exact difference
+                    // smaller. Borrow one at bit 0 and keep the remaining
+                    // positive fraction as sticky.
+                    sum_ext = {1'b0, x_ext} - {1'b0, y_ext} - SUM_W'(sticky);
                 end else begin
                     sum_ext = {1'b0, y_ext} - {1'b0, x_ext};
                     x_sign = y_sign;
@@ -210,23 +214,18 @@ module amd_am9512_fpu #(
                     if (sum_ext[ACC_W]) begin
                         sticky = sticky | sum_ext[0];
                         sum_ext = sum_ext >> 1;
-                        sum_ext[0] = 1'b0;
                         exp_max = exp_max + 1;
                     end
                     lead = leading_one_index({{(DIV_QW-SUM_W){1'b0}}, sum_ext});
-                    if (lead < 0)
-                        lead = 0;
                     if (lead < MANT_W + 2) begin
                         norm = (MANT_W + 2) - lead;
                         sum_ext = sum_ext << norm;
                         exp_max = exp_max - norm;
-                    end else if (lead > MANT_W + 2) begin
-                        norm = lead - (MANT_W + 2);
-                        sticky = sticky | ((sum_ext &
-                                 ({SUM_W{1'b1}} >> (SUM_W - norm))) != {SUM_W{1'b0}});
-                        sum_ext = sum_ext >> norm;
-                        exp_max = exp_max + norm;
                     end
+                    // A nonzero alignment tail requires a shift of at least
+                    // four, so cancellation can move that tail left by at
+                    // most one bit. Its presence belongs in sticky either way.
+                    sum_ext[0] = sum_ext[0] | sticky;
                     add_subtract = round_pack(sum_ext[ACC_W-1:0], exp_max, x_sign);
                 end
             end

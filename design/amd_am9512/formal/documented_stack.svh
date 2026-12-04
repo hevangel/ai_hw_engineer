@@ -34,7 +34,7 @@ function automatic logic [127:0] documented_stack(
             end
             AMD_AM9512_OP_CHSD: begin
                 if (dtos[62:52] == 11'd0)
-                    documented_stack = {64'd0, stack[63:0]};
+                    documented_stack = stack;
                 else
                     documented_stack = {dtos ^ 64'h8000_0000_0000_0000,
                                         stack[63:0]};
@@ -117,10 +117,11 @@ function automatic logic [7:0] documented_status(
             AMD_AM9512_OP_CHSD: begin
                 word_d = stack[127:64];
                 if (word_d[62:52] == 11'd0)
-                    word_d = 64'd0;
-                else
+                    documented_status = {1'b0, word_d[63], 1'b1, 5'd0};
+                else begin
                     word_d[63] = ~word_d[63];
-                documented_status = doc_status_double(word_d);
+                    documented_status = doc_status_double(word_d);
+                end
             end
             AMD_AM9512_OP_PTOS: begin
                 word_s = stack[127:96];

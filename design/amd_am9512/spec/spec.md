@@ -25,7 +25,7 @@ Primary sources, in priority order:
 The 1981 manual is later than the 1980 guide. Where they differ, the 1980
 guide is the target for this reconstruction. The Am9512 is not an IEEE 754
 implementation in the later, complete sense: it has no infinities, NaNs,
-signed zeros, subnormals or IEEE exception results. It uses an IEEE-like
+subnormals or IEEE exception results. It uses an IEEE-like
 format with round-to-nearest-even and a zero/one status-flag model.
 
 Illegal command bytes and unlisted opcodes are undefined. The Am9512 command
@@ -72,15 +72,18 @@ double-precision operand; a misaligned byte pointer is a host error.
 
 The interface is clock-sampled in this reconstruction. RESET, EACK and SVACK
 are sampled on rising clock edges. A read or write cycle is accepted once, with
-one-clock interface latency. PAUSE is LOW while the selected cycle is waiting
-and returns HIGH when the cycle has completed. The host must hold C/D, the data
-bus and the control inputs until PAUSE returns HIGH. Status reads remain
-available while a command is executing.
+one-clock interface latency when available. PAUSE is LOW while the selected
+cycle is waiting and returns HIGH on acknowledgement. The host holds C/D,
+write data and control inputs until PAUSE returns HIGH and releases the strobe
+across a rising edge between transactions. A command write or stack-byte
+access begun during execution waits for the current command to commit its
+result. Status reads remain available during execution. If a read coincides
+with the completion edge, it acknowledges at the next edge with the completed
+status. EACK tied LOW gives a registered full-clock END pulse. Tying SVACK LOW
+suppresses SVREQ.
 
 The physical part is asynchronous; setup, hold, propagation and the exact
-PAUSE pulse widths are outside this functional contract. The documented
-execution-time table is recorded in the verification plan, but the RTL does not
-claim those cycle counts.
+PAUSE pulse widths are outside this functional contract. The original command cycle counts are in Table 2 of the guide (p. 4-30).
 
 ## Command format
 
@@ -118,8 +121,8 @@ SystemVerilog opcode constants and checks that table against the RTL.
 The external stack is sixteen bytes. The RTL models it as a 128-bit register
 whose most significant byte is the current TOS byte.
 
-- Writing a data byte with C/D LOW pushes it at the top: the old top byte is
-  discarded after shifting down.
+- Writing a data byte with C/D LOW pushes it at the top. The previous bytes
+  shift down and the old bottom byte is discarded.
 - Reading a data byte with C/D LOW returns the current top byte, then rotates it
   to the bottom. The read does not destroy the byte; it moves the byte pointer.
   Reading more bytes than the stack holds wraps and rereads older bytes.
@@ -156,10 +159,11 @@ stack effect and byte order without claiming the internal word width.
 - The represented value is `(-1)^S * 2^(E-127) * 1.M`.
 - E = 0 denotes zero. The Am9512 zero test examines the exponent field, not the
   mantissa: a word with E = 0 is zero even if its mantissa bits are nonzero.
-  Results are canonicalized to all zero when the exponent field is zero.
-- E = 255 is outside the normalized range in this reconstruction. The format
-  is IEEE-like but does not define infinities or NaNs; the RTL treats E = 255
-  as an overflow encoding and documents the result assumption below.
+  Arithmetic zero results use the all-zero word. Stack commands have their
+  own bit-preservation rules.
+- Normal operand exponents range from 1 to 254. E = 255 is reserved on
+  input. A rounded result exponent of 255 or greater sets V under the
+  reconstruction rule below.
 
 ### Double precision
 
@@ -175,7 +179,8 @@ stack effect and byte order without claiming the internal word width.
 - M is a 52-bit fraction with an implied leading 1; the significand is 53 bits.
 - The represented value is `(-1)^S * 2^(E-1023) * 1.M`.
 - E = 0 denotes zero, with the same exponent-only zero test.
-- E = 2047 is outside the normalized range in this reconstruction.
+- Normal operand exponents range from 1 to 2046. E = 2047 is reserved on
+  input. A rounded result exponent of 2047 or greater sets V.
 
 ## Status register
 
@@ -198,8 +203,9 @@ stack effect and byte order without claiming the internal word width.
 | 7 | Busy | Command in progress. |
 
 On command issue, bits 6:0 are cleared. On completion, the result status is
-written. While Busy is 1, only Busy and possibly the error bits are meaningful;
-the other bits are not guaranteed. CLR clears all eight bits. A status read
+written. The guide allows error bits to update during Busy. This model reports
+`0x80` throughout execution and publishes the new flags at completion. CLR
+clears all eight bits. A status read
 does not clear the status register; it clears the latched ERR output.
 
 `ERR` is HIGH when the latched error condition is present. It is set when an
@@ -218,7 +224,7 @@ completion and clears it on a status read or reset.
   - `0 * x = 0`.
   - `0 / x = 0`.
   - `x / 0` is a divide exception: the result is the numerator (NOS), D = 1.
-- Zero results are canonical all-zero words. The sign of a zero result is 0.
+- Arithmetic zero results are all-zero words with S = 0.
 - There are no infinities, NaNs or subnormal encodings.
 
 ### Round-to-nearest-even
@@ -230,32 +236,34 @@ The manual defines round-to-even with guard, round and sticky bits:
   retained LSB (round to even). Truncate the extra bits.
 - For multiplication, G is the first discarded product bit, R the second, and
   ST the OR of the remaining discarded product bits.
-- For division, G is the first discarded quotient bit, R the second, and ST is
-  1 only if the remainder is nonzero.
-- For addition/subtraction, the aligned and normalized accumulator supplies G,
-  R and ST. A subtraction that required a left shift needs no rounding because
-  the shifted-in bits are zero.
+- For division, G is the first discarded quotient bit and R is the second.
+  ST is set if any remaining quotient bit or the remainder is nonzero.
+- For addition/subtraction, preserve low bits discarded during alignment and
+  right normalization. During magnitude subtraction, discarded bits of the
+  smaller operand borrow from the retained difference. Finish normalization
+  before rounding, including cases that shift the difference left.
 
-The RTL implements this exact rule with an explicit three-bit guard/round/sticky
-field. Tests compare against an independent exact-rational oracle, not against
-the RTL's own arithmetic.
+The RTL uses guard, round and sticky bits. The Python oracle computes with
+exact fractions and rounds once by comparing the exact remainder to half.
 
 ### Exponent overflow and underflow
 
-The 1980 Am9512 chapter specifies the status bits but does not define a special
-result value for overflow or underflow. The Am9511 has a separate documented
-"exponent offset by 128" behavior; that is not stated for the Am9512 and is not
-applied here. This reconstruction uses the fixed-width exponent register
-behavior:
+The guide's finite format (pp. 4-32 to 4-33) uses E = 1 through 254 for
+single precision. The add/subtract flow checks for a biased register wrap,
+and the multiply/divide flow also checks an earlier signed exponent step
+(pp. 4-33 to 4-35). These checks can classify the exponent boundaries
+differently. The reconstruction applies the documented finite range to the
+final normalized, rounded exponent for every operation in both precisions.
 
-- On exponent overflow, the biased exponent is wrapped modulo `2^EXP_W`, the
-  computed mantissa is retained, and V is set.
-- On exponent underflow, the result is canonical zero, and U is set.
-- The mantissa and exponent are computed from the exact intermediate result;
-  no attempt is made to emulate an unspecified internal microcode path.
+| Final biased exponent | Result and status |
+|---|---|
+| E < 1 | All-zero result, U and Z set, S clear |
+| 1 through 254 (single) or 2046 (double) | Normal result, U and V clear |
+| E >= 255 (single) or 2047 (double) | V set, S reports the computed sign, Z clear. The packed word retains the rounded fraction and the low exponent bits modulo `2^EXP_W`. |
 
-This is an explicit reconstruction assumption, recorded in the ledger below.
-It is not a claim about undocumented Am9512 silicon.
+Exact cancellation has Z set and U clear. The guide specifies the exception
+flags and leaves the returned word unspecified at these boundaries. The table
+records this model's threshold and result choices.
 
 ## Command details
 
@@ -289,8 +297,12 @@ For SADD/SSUB/SMUL/SDIV and DADD/DSUB/DMUL/DDIV:
    divide sets D only for a zero TOS.
 
 The status bits S and Z describe the result at TOS after the operation.
-Preserved bits are the ones not listed as affected; for arithmetic, the
-affected set is S, Z, U, V and, for divide, D.
+All commands clear the previous status flags on issue. Arithmetic reports
+S, Z, U and V on completion. Divide can also set D.
+
+The DSUB result printed in Table 3 (p. 4-30) shows positive TOS for
+`0 - TOS`. This model follows the NOS-minus-TOS definition in Table 1 and
+the DSUB command description on p. 4-37.
 
 ### Data-manipulation commands
 
@@ -298,7 +310,7 @@ affected set is S, Z, U, V and, for divide, D.
 |---|---|---|
 | CLR | none | all bits cleared |
 | CHSS | complement bit 31 of TOS; if E = 0, TOS becomes all zero | S, Z from result; U,V,D = 0 |
-| CHSD | complement bit 63 of TOS; if E = 0, TOS becomes all zero | S, Z from result; U,V,D = 0 |
+| CHSD | complement bit 63 of TOS for nonzero E. Preserve the entire word when E = 0 | S from result bit 63, Z from E = 0, U/V/D clear |
 | PTOS | duplicate single TOS into NOS; if old TOS E = 0, new TOS is zero and NOS is the old TOS | S, Z from new TOS; U,V,D = 0 |
 | PTOD | duplicate double TOS into NOS | S, Z from new TOS; U,V,D = 0 |
 | POPS | TOS rotates to bottom; NOS becomes TOS | S, Z from new TOS; U,V,D = 0 |
@@ -322,27 +334,26 @@ RESET is active HIGH and synchronous in this reconstruction. It:
 
 The physical part says the stack contents "may be affected" but does not
 guarantee a value. Clearing is an allowed reconstruction choice, not a silicon
-claim. The reset is held for at least one clock; the physical part requires
-five clocks.
+claim. The model samples RESET on a rising edge. The physical part requires a
+five-clock assertion at initialization.
 
 ## Assumption ledger
 
 | Assumption | Basis | Verification |
 |---|---|---|
-| Clock-sampled interface, one-clock acceptance latency, sampled EACK/SVACK/RESET | Explicit digital adapter to the documented asynchronous handshake; physical delays are outside the contract | Directed PAUSE/read/write and reset tests |
-| Stack cleared on RESET | 1980 guide: RESET initializes the stack pointer and "contents may be affected"; value unspecified | Reset test checks all-zero stack and pointer |
-| Zero is E = 0, mantissa ignored; results canonicalized to all-zero | 1980 guide zero checks and CHSS/PTOS descriptions | Directed zero, denormal-looking mantissa, and status tests |
-| Round-to-nearest-even with the manual's G/R/ST rule | 1980 guide section 6 | Independent exact-rational oracle over directed and random vectors |
-| Overflow result wraps the biased exponent; underflow result is zero | 1980 guide states the flags but not the result value; fixed-width exponent register is the reconstruction choice. The Am9511's exponent-offset-by-128 rule is explicitly not applied | Directed overflow/underflow cases; documented as a reconstruction assumption |
-| Status bits not listed as affected hold their previous value | Individual command descriptions list affected bits; the Am9511 design uses the same convention. The Am9512 chapter does not explicitly state preservation | Directed tests seed all flags before each command and check the affected set |
-| CLR clears all status and leaves the stack unchanged | 1980 guide CLR description | Directed CLR test |
-| ERR latch set at completion and cleared by status read/reset | 1980 guide ERR description | Directed status-read and error tests |
-| No infinities, NaNs, signed zeros or subnormals | 1980 guide defines only the finite format and E = 0 zero; later IEEE 754 behavior is not claimed | Format tests and report limits |
+| Clock-sampled interface and acknowledgements | Functional model of the asynchronous pin contract. Completion asserts END for one clock with EACK tied LOW. The guide leaves SVREQ unreliable with SVACK tied LOW (p. 4-28). The model suppresses SVREQ in that case | Directed PAUSE, RESET, EACK and SVACK checks, including both phases of the END pulse |
+| Stack cleared on RESET | The 1980 guide initializes the pointer and leaves stack values unspecified (p. 4-28) | Directed reset during division with full stack readback, formal reset assertion |
+| Busy interlock for stack-byte accesses | Initiate transfers at any time and obey PAUSE (p. 4-29). The command-entry sequence explicitly waits for completion (p. 4-31). Apply the same interlock to stack-byte transfers | Queued read and write during divide, queued command, formal assertions and covers |
+| CHSD reports the preserved sign bit in S when E = 0 | The CHSD description preserves the zero operand's sign and describes S and Z separately (p. 4-36) | Positive and negative zero encodings with a nonzero fraction, formal stack/status check |
+| Uniform final exponent limits and exception words | Use the finite range of pp. 4-32 to 4-33 after rounding. Flush underflow to zero and pack the low exponent bits on overflow | Directed E = 0, 1, last normal and first overflow cases for all arithmetic commands, plus a rounding carry and an exponent wrap |
+| Vacated arithmetic stack slot is zero-filled | The stack diagrams specify the logical result and remaining operands (pp. 4-37 to 4-39). The unused slot is a reconstruction choice | Full-stack vectors and formal arithmetic completion check |
+| ERR latch set at completion | The physical ERR pin can rise during execution (p. 4-28) | Directed error, status-read and reset checks |
 
-Every assumption that affects RTL behavior carries an `ASSUMPTION:` comment in
-the source. Illegal opcodes, misaligned byte counts, non-canonical zero
-encodings and unspecified microarchitectural details are outside the result
-contract, not silently defined cases.
+Inline `ASSUMPTION:` comments identify these implementation choices.
+Documented behavior includes clearing bits 6:0 on command issue, the
+exponent-only zero test and the round-to-nearest-even rule. Reserved
+operand exponents, undefined opcodes and misaligned byte counts are outside
+the supported input contract.
 
 ## Verification boundary
 
@@ -369,8 +380,9 @@ Out of scope:
 The Am9512 format is an early, draft-IEEE-like binary format, not IEEE 754 as
 later standardized:
 
-- No signed zero: E = 0 is zero regardless of the sign bit, and results are
-  canonicalized to all-zero.
+- E = 0 is numerically zero regardless of the stored sign bit. Arithmetic
+  zero results use the all-zero word. CHSD preserves the zero operand's
+  stored sign and fraction.
 - No infinities or NaNs; E = all ones is outside the implemented normalized
   range.
 - No subnormals or gradual underflow; E = 0 is the only zero encoding.
