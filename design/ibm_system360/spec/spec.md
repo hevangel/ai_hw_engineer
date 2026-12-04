@@ -1,6 +1,6 @@
-# IBM System/360 — architecture specification (M14)
+# IBM System/360 — architecture specification (M15)
 
-Status: **fourteenth functional increment**. This document fixes the architecture
+Status: **fifteenth functional increment**. This document fixes the architecture
 that `src/` implements, records every deliberate deviation, and lists the
 assumptions that must be validated before any compatibility claim. It is *not*
 the full S/360 specification: the instruction-set and model option matrix is
@@ -65,26 +65,24 @@ In scope and implemented:
   bringing the implemented set from 136 to **140 operations** and completing
   **100% of the A22-6821-7 instruction set**; standalone channel subsystem
   (`ibm_s360_channel.sv`) with CAW (`0x48`), CSW (`0x40`), 64-bit CCW engine
-  (Write/Read/Control/Sense/TIC, CD/CC/SLI/SKIP/PCI, Status Modifier +16 skip,
-  channel protection and addressing checks), cycle-stealing DMA, I/O
-  interruptions (`0x38`/`0x78` gated by PSW channel masks 0–6, waking Wait
-  State), standalone IPL (24-byte implicit READ into `0x00` with `CC|SLI`,
-  automatic CCW chaining from `0x08`, IPL device address stored at `0x02`,
-  IPL PSW load), and a pluggable byte-stream device adapter bus;
-- **pluggable peripheral controllers and channel device multiplexer** (M14):
+  (Write/Read/Read Backward/Control/Sense/TIC, CD/CC/SLI/SKIP/PCI, Status
+  Modifier +16 skip, channel protection and addressing checks), cycle-stealing
+  DMA, I/O interruptions (`0x38`/`0x78` gated by PSW channel masks 0–6, waking
+  Wait State), standalone Disk/Tape IPL, and a pluggable byte-stream device
+  adapter bus;
+- **pluggable peripheral controllers and channel device multiplexer** (M14–M15):
   `ibm_s360_dev_mux.sv` (N-device channel multiplexer and `io_chan_present`
-  encoder), `ibm_s360_1052.sv` (IBM 1052 Printer-Keyboard Operator Console,
-  `0x01F`), `ibm_s360_2540.sv` (IBM 2540 Card Reader/Punch, `0x00C`/`0x00D`),
-  `ibm_s360_1403.sv` (IBM 1403 Line Printer with carriage control, `0x00E`),
-  and `ibm_s360_2311.sv` (IBM 2311 CKD Disk Storage Drive / 2841 Control Unit,
-  `0x190`, supporting Seek, Search ID + TIC `US_SM`, Read/Write Data, Read
-  Count, Set File Mask, 6-byte Sense, and Read IPL `0x02`);
+  encoder), `ibm_s360_1052.sv` (IBM 1052 Console, `0x01F`), `ibm_s360_2540.sv`
+  (IBM 2540 Card Reader/Punch, `0x00C`/`0x00D`), `ibm_s360_1403.sv` (IBM 1403
+  Line Printer, `0x00E`), `ibm_s360_2311.sv` (IBM 2311 CKD Disk / 2841 Control
+  Unit, `0x190`), and `ibm_s360_2400.sv` (IBM 2400 AWS Magnetic Tape / 2803
+  Control Unit, `0x180`, with Read Backward descending DMA and Tape IPL);
 - **program, supervisor-call, external, and I/O interruptions** (M2–M13);
 - the wait state as a state in which no instruction is fetched, and which an
   external or I/O interruption can end (M2, M6, M13).
 
 Out of scope (each has its own issue or milestone): DAT; machine-check
-interruptions; 2400 magnetic tape (#407); timing and microarchitecture.
+interruptions; timing and microarchitecture.
 
 ## 2. Architectural summary
 
@@ -742,3 +740,4 @@ microarchitecture.
 - [../report/2026-12-01-m12-floating-point.md](../report/2026-12-01-m12-floating-point.md)
 - [../report/2026-12-01-m13-channel-io-ipl.md](../report/2026-12-01-m13-channel-io-ipl.md)
 - [../report/2026-12-01-m14-peripherals.md](../report/2026-12-01-m14-peripherals.md)
+- [../report/2026-12-01-m15-tape-2400.md](../report/2026-12-01-m15-tape-2400.md)
