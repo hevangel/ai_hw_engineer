@@ -24,9 +24,10 @@ module tb_bus32;
     logic ready_n = 1;
     logic brdy_n = 1;
     logic hold = 0;
+    logic ahold = 0;
     logic boff_n = 1;
     logic [31:0] d_i = 32'h44332211;
-    logic hlda, breq, bus_oe, ads_n, blast_n, lock_n;
+    logic hlda, breq, bus_oe, addr_oe, ads_n, blast_n, lock_n;
     logic [31:2] a_o;
     logic [3:0] be_n;
     logic mio_o, dc_o, wr_o, pcd_o, pwt_o;
@@ -237,7 +238,76 @@ module tb_bus32;
         tick();
         status(0, 1, 0, 0);
         assert (!mio_o && !dc_o && wr_o && be_n == 4'b1101 && !d_oe);
-        $display("PASS: native 32/16/8-bit ADS, BLAST, KEN, READY/BRDY, HOLD, LOCK and BOFF");
+        tick();
+        ready_n = 0;
+        tick();
+        ready_n = 1;
+
+        // AHOLD floats addresses only. The current data phase completes,
+        // while a second non-burst word waits to drive its address.
+        mem_special = 0;
+        mem_io = 0;
+        mem_write = 0;
+        mem_be = '1;
+        bs16_n = 0;
+        tick();
+        status(0, 1, 0, 0);
+        ahold = 1;
+        tick();
+        assert (!addr_oe && bus_oe && !hlda);
+        ready_n = 0;
+        d_i = 32'hffff_8765;
+        status(1, 1, 0, 0);
+        tick();
+        status(1, 1, 0, 0);
+        assert (!addr_oe && bus_oe && breq);
+        tick();
+        ahold = 0;
+        ready_n = 1;
+        tick();
+        status(0, 1, 0, 0);
+        assert (addr_oe && be_n == 4'b0011);
+        tick();
+        ready_n = 0;
+        d_i = 32'h4321_ffff;
+        status(1, 0, 1, 0);
+        assert (mem_rdata == 32'h43218765);
+        tick();
+        ready_n = 1;
+        bs16_n = 1;
+
+        // INTA is a locked pair with four idle clocks. The first
+        // acknowledgement ignores data and cannot complete the CPU request.
+        mem_inta = 1;
+        tick();
+        status(0, 1, 0, 0);
+        assert (a_o == 1 && be_n == 4'b1110 && !mio_o && !dc_o && !wr_o && !lock_n);
+        tick();
+        hold = 1;
+        ready_n = 0;
+        d_i = 32'hffff_ff23;
+        status(1, 0, 0, 0);
+        tick();
+        ready_n = 1;
+        repeat (4) begin
+            status(1, 1, 0, 0);
+            assert (!lock_n && !hlda);
+            tick();
+        end
+        status(0, 1, 0, 0);
+        assert (a_o == 0 && be_n == 4'b1110 && !lock_n);
+        tick();
+        brdy_n = 0;
+        d_i = 32'hffff_ff40;
+        status(1, 0, 1, 0);
+        assert (mem_rdata[7:0] == 8'h40);
+        tick();
+        mem_valid = 0;
+        mem_inta = 0;
+        brdy_n = 1;
+        tick();
+        assert (hlda && !bus_oe && !addr_oe);
+        $display("PASS: native 32/16/8-bit ADS, BLAST, KEN, READY/BRDY, HOLD, LOCK, BOFF, AHOLD and INTA");
         $finish;
     end
 endmodule

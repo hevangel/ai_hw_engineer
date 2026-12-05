@@ -22,7 +22,7 @@ module tb_processor;
     logic use_native = 0;
     logic use_bs8 = 0;
     logic use_bs16 = 0;
-    logic pin_ready, pin_cacheable, hlda, breq, bus_oe, ads_n, blast_n, lock_n;
+    logic pin_ready, pin_cacheable, hlda, breq, bus_oe, addr_oe, ads_n, blast_n, lock_n;
     logic mio_o, dc_o, wr_o, pcd_o, pwt_o, d_oe;
     logic [31:2] a_o, memory_addr;
     logic [3:0] be_n, memory_be;
@@ -50,8 +50,8 @@ module tb_processor;
         .mem_locked(mem_locked), .mem_inta(mem_inta), .mem_special(mem_special),
         .mem_pcd(mem_pcd), .mem_pwt(mem_pwt), .mem_ready(pin_ready), .mem_rdata(d_to_core),
         .mem_cacheable(pin_cacheable), .ken_n(!mio_o), .bs8_n(!(use_bs8 && !mem_write)), .bs16_n(!(use_bs16 && !mem_write)), .ready_n(!(mem_valid && (!mio_o || wr_o))),
-        .brdy_n(!(mem_valid && mio_o && !wr_o)), .hold(1'b0), .boff_n(1'b1), .d_i(memory_data),
-        .hlda(hlda), .breq(breq), .bus_oe(bus_oe), .ads_n(ads_n), .blast_n(blast_n), .lock_n(lock_n),
+        .brdy_n(!(mem_valid && mio_o && !wr_o)), .hold(1'b0), .ahold(1'b0), .boff_n(1'b1), .d_i(memory_data),
+        .hlda(hlda), .breq(breq), .bus_oe(bus_oe), .addr_oe(addr_oe), .ads_n(ads_n), .blast_n(blast_n), .lock_n(lock_n),
         .a_o(a_o), .be_n(be_n), .mio_o(mio_o), .dc_o(dc_o), .wr_o(wr_o),
         .pcd_o(pcd_o), .pwt_o(pwt_o), .d_o(d_o), .d_oe(d_oe)
     );
@@ -89,7 +89,7 @@ module tb_processor;
             upper_a20_words <= 0;
         end else if (mem_ready) begin
             if (use_native) begin
-                assert (!hlda && breq && bus_oe && ads_n && !mem_inta &&
+                assert (!hlda && breq && bus_oe && addr_oe && ads_n && !mem_inta &&
                         lock_n == !mem_locked && mio_o == (!mem_io && !mem_special) &&
                         dc_o == (!mem_fetch && !mem_special) &&
                         wr_o == mem_write && d_oe == (mem_write && !mem_special) &&

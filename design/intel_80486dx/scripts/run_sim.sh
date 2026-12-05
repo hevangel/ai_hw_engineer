@@ -62,3 +62,25 @@ verilator --binary --timing --assert -Wall -j 2 --top-module tb_paging -I"$share
 "$build_dir/tb_paging/Vtb_paging" "+rom=$build_dir/paging.hex" \
     "+pf=$(program_symbol pf_handler)" "+ac=$(program_symbol ac_handler)" \
     "+gp=$(program_symbol gp_handler)" "+user=$(program_symbol user_mode)"
+
+as --32 tb/irq_program.s -o "$build_dir/irq.o"
+objcopy -O binary -j .text "$build_dir/irq.o" "$build_dir/irq.bin"
+od -An -v -tx1 "$build_dir/irq.bin" > "$build_dir/irq.hex"
+verilator --binary --timing --assert -Wall -j 2 --top-module tb_irq -I"$shared" -I"$x87" \
+    --Mdir "$build_dir/tb_irq" "${shared_rtl[@]}" "$cache" "$controller" \
+    src/intel_80486dx.sv src/intel_80486dx_bus32.sv src/intel_80486dx_native32.sv tb/tb_irq.sv
+"$build_dir/tb_irq/Vtb_irq" "+rom=$build_dir/irq.hex"
+
+if [[ -n ${I486_POST_ROM:-} ]]; then
+    expected_rom=ea664bfc414327ee0eff5b62484804774ccf95ddebf87c1e982d3d63aceeef62
+    actual_rom=$(sha256sum -- "$I486_POST_ROM")
+    if [[ ${actual_rom%% *} != "$expected_rom" ]]; then
+        printf '%s\n' "I486_POST_ROM does not match the pinned Bochs legacy BIOS" >&2
+        exit 1
+    fi
+    od -An -v -tx1 "$I486_POST_ROM" > "$build_dir/bochs-post.hex"
+    verilator --binary --timing --assert -Wall -j 2 --top-module tb_post -I"$shared" -I"$x87" \
+        --Mdir "$build_dir/tb_post" "${shared_rtl[@]}" "$cache" "$controller" \
+        src/intel_80486dx.sv tb/tb_post.sv
+    "$build_dir/tb_post/Vtb_post" "+rom=$build_dir/bochs-post.hex"
+fi

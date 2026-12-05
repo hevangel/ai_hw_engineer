@@ -30,3 +30,13 @@ physical byte lanes, and exercise 8- and 16-bit cache fills. The paging
 ROM simulates a second bus master changing both a PDE and a PTE before
 the locked rereads. Check preserved software bits, the new page frame,
 and continued LOCK across each read/write pair.
+
+The hardware IRQ ROM verifies the second INTA vector, the interrupted
+program's exact return address, CS and flags on the stack, and the IRET
+return. It then modifies a cached word with an externally addressed
+AHOLD/EADS# invalidation and checks the new value after the reload.
+
+The optional Bochs legacy BIOS ROM uses the unmodified image from the
+pinned Bochs revision. Check the high reset vector, the exact instruction
+offsets of 11 DMA/CMOS/PIT transactions, the cleared BIOS data area and
+the installed timer interrupt vector at the end of PIT initialization.

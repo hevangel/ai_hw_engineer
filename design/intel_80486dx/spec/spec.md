@@ -78,8 +78,7 @@ its accessed or dirty bits. It checks the new value for presence and
 permissions, uses the new address fields, and merges the update into
 the reread entry. LOCK stays asserted through the acknowledged write.
 See Intel 240440-002 §4.5.5. The model retains conservative TLB
-invalidation on MOV to CR0. The
-alignment implementation covers scalar accesses. Composite operands,
+invalidation on MOV to CR0. Alignment checks cover scalar accesses. Composite operands,
 x87 alignment, diagnostic cache/TLB registers and native page-table
 update bus timing need separate work.
 
@@ -100,15 +99,20 @@ BOFF# takes priority over either ready input. It releases the bus
 without HLDA and restarts the interrupted subcycle with a new ADS#.
 Data from earlier subcycles stays latched. BREQ reports a pending request
 during both HOLD and BOFF#.
-HOLD grants ownership between transfers when
-LOCK# is inactive. Separate output-enable signals represent floating pins.
+HOLD grants ownership between transfers when LOCK# is inactive.
+AHOLD releases only the address bus. Data can complete on an existing
+cycle, and a new ADS# waits for the address bus. EADS# samples the
+address on that bus to invalidate a matching cache line. The wrapper
+also accepts explicitly addressed snoops for transaction-based systems.
+
+Interrupt acknowledge uses two locked cycles with four recovery clocks
+between them. The first cycle drives byte address 4 and discards data.
+The second drives byte address 0 and returns the vector in D7–D0. Both
+cycles assert BE0# and accept RDY# or BRDY#.
 
 The [Intel i486 data sheet](https://bitsavers.trailing-edge.com/components/intel/80486/240440-002_i486_Microprocessor_Nov89.pdf)
-§§6.2, 7.2.1–7.2.4 and 7.2.9 define these cycles. The wrapper uses a
-physical 32-bit pin bus and receives snoop addresses through a separate
-sampled port. A20M# masks physical address bit 20 in real mode before
+§§6.2 and 7.2 define these cycles. The wrapper uses a
+physical 32-bit pin bus. A20M# masks physical address bit 20 in real mode before
 cache lookup or an external memory cycle, as defined in Intel 240440-002
 §6.2.15. I/O and special cycles retain their addresses.
-AHOLD, parity, PLOCK#, the dual interrupt acknowledge sequence, BIST
-and physical timing still need implementation
-or qualification.
+Parity, PLOCK#, BIST and physical timing still need implementation or qualification.

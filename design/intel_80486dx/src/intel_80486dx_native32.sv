@@ -18,11 +18,15 @@ module intel_80486dx_native32 #(
     input  logic         ready_n,
     input  logic         brdy_n,
     input  logic         hold,
+    input  logic         ahold,
+    input  logic         eads_n,
+    input  logic [31:4]  a_i,
     input  logic         boff_n,
     input  logic [31:0]  d_i,
     output logic         hlda,
     output logic         breq,
     output logic         bus_oe,
+    output logic         addr_oe,
     output logic         ads_n,
     output logic         blast_n,
     output logic         lock_n,
@@ -50,6 +54,10 @@ module intel_80486dx_native32 #(
 
     assign flush = !flush_n;
 
-    intel_80486dx #(.STEPPING(STEPPING)) processor (.*);
+    intel_80486dx #(.STEPPING(STEPPING)) processor (
+        .snoop_valid(snoop_valid || !eads_n),
+        .snoop_addr(eads_n ? snoop_addr : addr_oe ? a_o[31:4] : a_i),
+        .*
+    );
     intel_80486dx_bus32 bus (.*);
 endmodule

@@ -5,3 +5,7 @@ Intel's i486 combined a 32-bit x86 core, an on-chip floating-point unit and a un
 The model runs from the reset vector to HLT with the cache controller, shared x86 execution core and integrated x87 arithmetic. It provides a word-transaction top and a pin-facing wrapper with dynamic 8-, 16- and 32-bit transfers. A protected-mode test ROM exercises the four-way TLB, page attributes, write protection and scalar alignment faults. See the [specification](spec/spec.md), [implementation plan](plans/implementation_plan.md), [test plan](plans/testplan.md) and [verification report](report/final_report.md).
 
 Run `bash scripts/run_all.sh` from this directory with Verilator, Yosys, a C++ toolchain and GNU binutils.
+
+To include the firmware smoke test, supply `I486_POST_ROM` as the absolute
+path to the pinned 64 KiB Bochs legacy BIOS. The suite checks the image's
+SHA-256 before use. The test stops at PIT initialization. [Pinned BIOS image](https://raw.githubusercontent.com/bochs-emu/Bochs/21643e717a713369c246095d49a422fea3c6ed80/bochs/bios/BIOS-bochs-legacy)
