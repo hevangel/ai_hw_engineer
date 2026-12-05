@@ -2,7 +2,8 @@
 
 From the design directory, run `bash scripts/run_all.sh` with Verilator,
 Yosys, a C++ toolchain and GNU binutils on the path. Results below use
-Verilator 5.048 and Yosys 0.52.
+Verilator 5.048 and Yosys 0.52. The [design README](../README.md) lists
+the ROM fixtures for the optional firmware checks. [i486DX issue](https://github.com/hevangel/ai_hw_engineer/issues/399)
 
 | Check | Result |
 | --- | --- |
@@ -13,13 +14,14 @@ Verilator 5.048 and Yosys 0.52.
 | Protected-mode paging ROM | Passed with exact faulting EIPs and error codes for three #PF, two #AC and one #GP. PTE read counts were 2/1/2/1/1 across one TLB set, exercising replacement and single-page INVLPG. The bus monitor verified PCD/PWT on both halves of a split read and observed no data write for the faulting unaligned store. It also verified that locked PDE and PTE rereads preserve concurrent changes and use the updated page frame. |
 | Hardware IRQ and snoop ROM | The native pins delivered the second INTA byte as the vector and used four recovery clocks. The handler returned through IRET with the expected stack frame. AHOLD/EADS# invalidated a cached line and exposed the externally updated memory. |
 | Bochs legacy BIOS | The pinned 64 KiB image reached PIC initialization after 313,882 retirements. The bench matched 45 I/O transactions at their exact instruction offsets and verified keyboard initialization, the RTC-derived tick count, and timer and video vectors. |
+| Bochs VGA option ROM | The pinned 32 KiB image entered at `C000:0003` and installed INT 10h at `C000:0147`. The BIOS data area showed 80-column mode 3, and the bench found the system BIOS banner in text memory after returning to `F000:E232` at 554,272 retirements. |
 | Lint and synthesis | Both processor tops passed Verilator lint. The cache controller and native bus sequencer passed Yosys generic synthesis and structural checks. |
 
 The shared core also passed the existing 386 lint and review scripts in
 `design/intel_80386/intel_80386dx/scripts/`. The DX review passed 86 checks and the SX
 review passed 15 checks.
 
-The reset and IRQ programs are directed test ROMs. Full BIOS POST and DOS boot,
-full integer and x87 instruction coverage, composite-operand alignment,
-remaining native bus behavior and physical
-validation are still open.
+The VGA fixture models register accesses and text memory. Full BIOS POST and
+DOS boot, full integer and x87 instruction coverage, composite-operand
+alignment, remaining native bus behavior and physical validation are still
+open.

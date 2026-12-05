@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -eu
 cd "$(dirname "$0")/.."
+if [[ -n ${I486_VGA_ROM:-} && -z ${I486_POST_ROM:-} ]]; then
+    printf '%s\n' "I486_VGA_ROM requires I486_POST_ROM" >&2
+    exit 1
+fi
 build_dir=$(mktemp -d)
 trap 'rm -rf "$build_dir"' EXIT
 cache=src/intel_80486dx_cache.sv
@@ -79,8 +83,19 @@ if [[ -n ${I486_POST_ROM:-} ]]; then
         exit 1
     fi
     od -An -v -tx1 "$I486_POST_ROM" > "$build_dir/bochs-post.hex"
+    post_args=("+rom=$build_dir/bochs-post.hex")
+    if [[ -n ${I486_VGA_ROM:-} ]]; then
+        expected_vga=157ee2e631c429114e48a8051c029ee79f1dc5adae59dd18178a6c6673c7cf37
+        actual_vga=$(sha256sum -- "$I486_VGA_ROM")
+        if [[ ${actual_vga%% *} != "$expected_vga" ]]; then
+            printf '%s\n' "I486_VGA_ROM does not match the pinned Bochs VGA BIOS" >&2
+            exit 1
+        fi
+        od -An -v -tx1 "$I486_VGA_ROM" > "$build_dir/bochs-vga.hex"
+        post_args+=("+vga=$build_dir/bochs-vga.hex")
+    fi
     verilator --binary --timing --assert -Wall -j 2 --top-module tb_post -I"$shared" -I"$x87" \
         --Mdir "$build_dir/tb_post" "${shared_rtl[@]}" "$cache" "$controller" \
         src/intel_80486dx.sv tb/tb_post.sv
-    "$build_dir/tb_post/Vtb_post" "+rom=$build_dir/bochs-post.hex"
+    "$build_dir/tb_post/Vtb_post" "${post_args[@]}"
 fi

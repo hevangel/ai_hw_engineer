@@ -1,4 +1,4 @@
-// Bochs legacy BIOS cold POST through PIC initialization.
+// Bochs legacy BIOS cold POST, optionally with an LGPL VGA option ROM.
 module tb_post;
     logic clk = 0;
     logic rst_n = 0;
@@ -16,6 +16,14 @@ module tb_post;
     logic [1791:0] debug_state;
 
     logic [7:0] rom [65536];
+    logic [7:0] vga_rom [32768];
+    logic vga_present;
+    logic [7:0] vga_seq [32], vga_crtc [32], vga_gc [32], vga_attr [32];
+    logic [4:0] seq_index, crtc_index, gc_index, attr_index;
+    logic [7:0] vga_misc, vga_mask;
+    logic vga_attr_data, vga_retrace;
+    int vga_writes;
+    logic pic_done, vga_entered;
     logic [7:0] ram [1048576];
     logic [31:0] address;
     logic [7:0] cmos_index;
@@ -101,21 +109,34 @@ module tb_post;
         endcase
     endfunction
 
+    function automatic logic [7:0] io_read(input logic [15:0] port);
+        case (port)
+            16'h60: return keyboard_response[7:0];
+            16'h64: return {7'b0, keyboard_pending != 0};
+            16'h71: return cmos_value(cmos_index);
+            16'h3c1: return vga_attr[attr_index];
+            16'h3c5: return vga_seq[seq_index];
+            16'h3c6: return vga_mask;
+            16'h3cc: return vga_misc;
+            16'h3cf: return vga_gc[gc_index];
+            16'h3b5, 16'h3d5: return vga_crtc[crtc_index];
+            16'h3ba, 16'h3da: return {4'b0, vga_retrace, 2'b0, vga_retrace};
+            default: return 8'hff;
+        endcase
+    endfunction
+
     always_comb begin
         mem_rdata = '1;
-        if (mem_io) begin
-            case (address)
-                'h60: mem_rdata[7:0] = keyboard_response[7:0];
-                'h64: mem_rdata[7:0] = {7'b0, keyboard_pending != 0};
-                'h70: mem_rdata[15:8] = cmos_value(cmos_index);
-                default: ;
-            endcase
-        end else if (address[31:16] == 16'hffff || address[31:16] == 16'h000f)
-            for (int lane = 0; lane < 4; lane++)
+        for (int lane = 0; lane < 4; lane++) begin
+            if (mem_io)
+                mem_rdata[8 * lane +: 8] = io_read(address[15:0] + 16'(lane));
+            else if (address[31:16] == 16'hffff || address[31:16] == 16'h000f)
                 mem_rdata[8 * lane +: 8] = rom[{address[15:2], 2'(lane)}];
-        else if (address[31:20] == 0)
-            for (int lane = 0; lane < 4; lane++)
+            else if (vga_present && address[31:15] == 17'h18)
+                mem_rdata[8 * lane +: 8] = vga_rom[{address[14:2], 2'(lane)}];
+            else if (address[31:20] == 0)
                 mem_rdata[8 * lane +: 8] = ram[{address[19:2], 2'(lane)}];
+        end
     end
 
     always_ff @(posedge clk) begin
@@ -129,6 +150,21 @@ module tb_post;
             keyboard_response <= '0;
             keyboard_mode <= '0;
             keyboard_done <= 0;
+            seq_index <= '0;
+            crtc_index <= '0;
+            gc_index <= '0;
+            attr_index <= '0;
+            vga_misc <= '0;
+            vga_mask <= '1;
+            vga_attr_data <= 0;
+            vga_retrace <= 0;
+            vga_writes <= 0;
+            for (int i = 0; i < 32; i++) begin
+                vga_seq[i] <= '0;
+                vga_crtc[i] <= '0;
+                vga_gc[i] <= '0;
+                vga_attr[i] <= '0;
+            end
         end else if (mem_ready) begin
             assert (!mem_inta && !mem_special && !mem_locked && !mem_pwt &&
                     !mem_fill_follow && !mem_fill_last && (!mem_pcd || !mem_fill_first))
@@ -168,7 +204,49 @@ module tb_post;
                                 if (mem_write && data == 8'h77)
                                     keyboard_done <= 1;
                             end
+                            16'h3b0, 16'h3b1, 16'h3b2, 16'h3b3, 16'h3b4, 16'h3b5,
+                            16'h3ba, 16'h3c0, 16'h3c1, 16'h3c2, 16'h3c3, 16'h3c4,
+                            16'h3c5, 16'h3c6, 16'h3c7, 16'h3c8, 16'h3c9, 16'h3ca,
+                            16'h3cc, 16'h3ce, 16'h3cf, 16'h3d4, 16'h3d5, 16'h3da: begin
+                                assert (vga_present && pic_done) else $fatal(1, "unexpected VGA access");
+                                if (mem_write) begin
+                                    vga_writes <= vga_writes + 1;
+                                    // OUTW can select an index and write its data in the same transfer.
+                                    case (port)
+                                        16'h3c0: begin
+                                            if (vga_attr_data) vga_attr[attr_index] <= data;
+                                            else attr_index <= data[4:0];
+                                            vga_attr_data <= !vga_attr_data;
+                                        end
+                                        16'h3c2: vga_misc <= data;
+                                        16'h3c4: seq_index <= data[4:0];
+                                        16'h3c5: vga_seq[mem_be[0] ? mem_wdata[4:0] : seq_index] <= data;
+                                        16'h3c6: vga_mask <= data;
+                                        16'h3ce: gc_index <= data[4:0];
+                                        16'h3cf: vga_gc[mem_be[2] ? mem_wdata[20:16] : gc_index] <= data;
+                                        16'h3b4, 16'h3d4: crtc_index <= data[4:0];
+                                        16'h3b5, 16'h3d5:
+                                            vga_crtc[mem_be[0] ? mem_wdata[4:0] : crtc_index] <= data;
+                                        default: ;
+                                    endcase
+                                end else if (port == 16'h3ba || port == 16'h3da) begin
+                                    vga_attr_data <= 0;
+                                    vga_retrace <= !vga_retrace;
+                                end
+                            end
+                            // Without a PCI IRQ router, POST only clears the ELCRs.
+                            16'h4d0, 16'h4d1:
+                                assert (vga_present && pic_done && mem_write && data == 0)
+                                    else $fatal(1, "unexpected PIC edge/level control access");
+                            // The virtual board has no PCI controller or Bochs VBE extension.
+                            16'hcf8, 16'hcf9, 16'hcfa, 16'hcfb,
+                            16'hcfc, 16'hcfd, 16'hcfe, 16'hcff,
+                            16'h1ce, 16'h1cf, 16'h1d0, 16'h1d1:
+                                assert (vga_present && pic_done) else $fatal(1, "unexpected expansion I/O");
                             16'h400, 16'h401, 16'h402, 16'h403: ;
+                            16'h500:
+                                assert (vga_present && vga_entered && mem_write && state_word(17) == 32'hc0000)
+                                    else $fatal(1, "unexpected VGA debug console access");
                             default: begin
                                 assert (io_event < IO_EVENTS &&
                                         {16'(state_word(8)), port, mem_write, data} == expected_io[io_event])
@@ -181,7 +259,8 @@ module tb_post;
                         endcase
                     end
                 end
-            end else if (mem_write && address[31:20] == 0 && address[19:16] != 4'hf) begin
+            end else if (mem_write && address[31:20] == 0 && address[19:16] != 4'hf &&
+                         !(vga_present && address[31:15] == 17'h18)) begin
                 for (int lane = 0; lane < 4; lane++)
                     if (mem_be[lane])
                         ram[{address[19:2], 2'(lane)}] <= mem_wdata[8 * lane +: 8];
@@ -191,18 +270,41 @@ module tb_post;
         end
     end
 
+    function automatic bit text_has_banner();
+        // A mode 3 text cell is a character byte followed by its attribute.
+        const string banner = "Bochs 3.1.devel BIOS - build:";
+        for (int i = 0; i <= 80 * 25 - banner.len(); i++) begin
+            bit banner_match;
+            banner_match = 1;
+            for (int j = 0; j < banner.len(); j++) begin
+                if (ram['hb8000 + 2*(i+j)] != banner.getc(j)) begin
+                    banner_match = 0;
+                    break;
+                end
+            end
+            if (banner_match)
+                return 1;
+        end
+        return 0;
+    endfunction
+
     initial begin
-        string image_path;
+        string image_path, vga_path;
         assert ($value$plusargs("rom=%s", image_path)) else $fatal(1, "missing BIOS path");
         $readmemh(image_path, rom);
+        vga_present = $value$plusargs("vga=%s", vga_path);
+        if (vga_present)
+            $readmemh(vga_path, vga_rom);
         ram['h470] = 8'hff;
         #1 clk = 1;
         #1 clk = 0;
         rst_n = 1;
         retired = 0;
         timer_done = 0;
+        pic_done = 0;
+        vga_entered = 0;
 
-        for (int cycle = 0; cycle < 12_000_000; cycle++) begin
+        for (int cycle = 0; cycle < 30_000_000; cycle++) begin
             #1 clk = 1;
             #1 clk = 0;
             assert (!halted && !shutdown && ferr_n)
@@ -212,28 +314,46 @@ module tb_post;
                     assert (state_word(8) == 32'he05b && state_word(17) == 32'hf0000)
                         else $fatal(1, "BIOS reset jump did not reach POST");
                 retired++;
-                if (state_word(8) == 32'he0eb) begin
+                if (state_word(17) == 32'hf0000 && state_word(8) == 32'he0eb) begin
                     assert (io_event == 11 && {ram['h23], ram['h22], ram['h21], ram['h20]} == 32'hf000_fea5 &&
                             {ram['h414], ram['h413]} == 16'h027f && ram['h470] == 0)
                         else $fatal(1, "POST did not initialize the timer vector and BIOS data area");
                     timer_done = 1;
                 end
-                if (state_word(8) == 32'he1f5)
+                if (state_word(17) == 32'hc0000 && state_word(8) == 32'h3)
+                    vga_entered = 1;
+                if (state_word(17) == 32'hf0000 && state_word(8) == 32'he1f5) begin
+                    assert ({ram['h46f], ram['h46e], ram['h46d], ram['h46c]} == 32'd67782 &&
+                            {ram['h411], ram['h410]} == 16'h0002 &&
+                            {ram['h43], ram['h42], ram['h41], ram['h40]} == 32'hf000_f065)
+                        else $fatal(1, "wrong BIOS tick count, equipment word or video vector at PIC setup");
+                    pic_done = 1;
+                    if (!vga_present)
+                        break;
+                end
+                if (vga_present && state_word(17) == 32'hf0000 && state_word(8) == 32'he232)
                     break;
             end
         end
-        assert (state_word(8) == 32'he1f5 && timer_done && io_event == IO_EVENTS)
+        assert (pic_done && timer_done && io_event == IO_EVENTS)
             else $fatal(1, "POST did not complete PIC setup, last IP=%08x, I/O=%0d, keyboard polls=%0d", state_word(8), io_event, flush_polls);
         assert (keyboard_done && keyboard_command == KEYBOARD_COMMANDS && keyboard_reads == 6 &&
                 keyboard_pending == 0 && keyboard_mode == 8'h61 && flush_polls == 8191)
             else $fatal(1, "incomplete keyboard initialization: commands=%0d reads=%0d polls=%0d",
                         keyboard_command, keyboard_reads, flush_polls);
-        assert ({ram['h46f], ram['h46e], ram['h46d], ram['h46c]} == 32'd67782 &&
-                {ram['h411], ram['h410]} == 16'h0002 &&
-                {ram['h43], ram['h42], ram['h41], ram['h40]} == 32'hf000_f065)
-            else $fatal(1, "wrong BIOS tick count, equipment word or video vector");
-        $display("PASS: Bochs legacy BIOS reached PIC initialization, %0d retirements and %0d exact I/O events",
-                 retired, io_event);
+        if (vga_present) begin
+            assert (state_word(8) == 32'he232 && state_word(17) == 32'hf0000 && vga_entered &&
+                    vga_writes > 0 && {ram['h43], ram['h42], ram['h41], ram['h40]} == 32'hc000_0147 &&
+                    ram['h449] == 8'h03 && {ram['h44b], ram['h44a]} == 16'd80 && text_has_banner())
+                else $fatal(1, "VGA POST incomplete: IP=%08x, CS base=%08x, ROM entered=%b, writes=%0d, INT10=%04x:%04x, mode=%02x, columns=%0d, banner=%b",
+                            state_word(8), state_word(17), vga_entered, vga_writes,
+                            {ram['h43], ram['h42]}, {ram['h41], ram['h40]}, ram['h449],
+                            {ram['h44b], ram['h44a]}, text_has_banner());
+            $display("PASS: Bochs BIOS and VGA option ROM returned after banner, %0d retirements", retired);
+        end else begin
+            $display("PASS: Bochs legacy BIOS reached PIC initialization, %0d retirements and %0d exact I/O events",
+                     retired, io_event);
+        end
         $finish;
     end
 endmodule

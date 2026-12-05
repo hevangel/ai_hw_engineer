@@ -43,6 +43,12 @@ cleared BIOS data area, timer and video vector installation, and the
 BIOS tick count for a fixed RTC time. Check the keyboard controller
 command order, response consumption and buffer polling.
 
+With the pinned VGA option ROM, check entry at `C000:0003`, the exact
+INT 10h vector `C000:0147`, and mode 3 with 80 columns in the BIOS data
+area. Check the system BIOS banner in the character bytes at `B8000`
+after returning to `F000:E232`. The fixture supplies indexed VGA
+registers and text memory for POST.
+
 The native pin tests check PLOCK# against BLAST# on accepted cache-fill
 and narrow-bus beats.
 
