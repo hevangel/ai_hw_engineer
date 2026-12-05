@@ -27,6 +27,8 @@ module tb_bus32;
     logic ahold = 0;
     logic boff_n = 1;
     logic [31:0] d_i = 32'h44332211;
+    logic [3:0] dp_i = 0, dp_o;
+    logic dp_oe, pchk_n;
     logic hlda, breq, bus_oe, addr_oe, ads_n, blast_n, lock_n;
     logic [31:2] a_o;
     logic [3:0] be_n;
@@ -143,21 +145,23 @@ module tb_bus32;
         tick();
         ready_n = 0;
         d_i = 32'hdead_22ff;
+        dp_i = 4'b1101; // Bad parity only on unaccepted lanes.
         status(1, 1, 0, 0);
         bs8_n = 1;
         tick();
         ready_n = 1;
         status(0, 1, 0, 0);
-        assert (be_n == 4'b0011 && a_o == mem_addr);
+        assert (be_n == 4'b0011 && a_o == mem_addr && pchk_n);
         tick();
         // Back off on the same edge as RDY. The narrow half already
         // accepted stays latched, while this half restarts with a fresh ADS.
         ready_n = 0;
         boff_n = 0;
         d_i = 32'hffff_0000;
+        dp_i = 4'b1100;
         status(1, 0, 0, 0);
         tick();
-        assert (!bus_oe && !d_oe && !hlda && breq && ads_n);
+        assert (!bus_oe && !d_oe && !hlda && breq && ads_n && pchk_n);
         tick();
         boff_n = 1;
         ready_n = 1;
@@ -167,10 +171,12 @@ module tb_bus32;
         tick();
         ready_n = 0;
         d_i = 32'h4433_ffff;
+        dp_i = 4'b0100; // Accepted lane 2 reports bad parity.
         status(1, 0, 1, 0);
         assert (mem_rdata[31:8] == 24'h443322) else $fatal(1, "wrong mixed-width read");
         tick();
         ready_n = 1;
+        assert (!pchk_n);
 
         // Writes stay on their original lanes. BRDY skips a second ADS.
         mem_be = '1;
@@ -181,6 +187,7 @@ module tb_bus32;
         brdy_n = 0;
         status(1, 1, 0, 0);
         assert (d_o == 32'h12345678 && be_n == 0 && d_oe);
+        assert (dp_o == 4'b0100 && dp_oe && pchk_n);
         tick();
         status(1, 0, 1, 0);
         assert (d_o == 32'h12345678 && be_n == 4'b0011 && d_oe);
@@ -307,7 +314,7 @@ module tb_bus32;
         brdy_n = 1;
         tick();
         assert (hlda && !bus_oe && !addr_oe);
-        $display("PASS: native 32/16/8-bit ADS, BLAST, KEN, READY/BRDY, HOLD, LOCK, BOFF, AHOLD and INTA");
+        $display("PASS: native 32/16/8-bit ADS, BLAST, KEN, READY/BRDY, HOLD, LOCK, BOFF, AHOLD, INTA and parity");
         $finish;
     end
 endmodule

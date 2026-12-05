@@ -30,6 +30,7 @@ module intel_80486dx_bus32 (
     input  logic        ahold,
     input  logic        boff_n,
     input  logic [31:0] d_i,
+    input  logic [3:0]  dp_i,
     output logic        hlda,
     output logic        breq,
     output logic        bus_oe,
@@ -45,6 +46,9 @@ module intel_80486dx_bus32 (
     output logic        pcd_o,
     output logic        pwt_o,
     output logic [31:0] d_o,
+    output logic [3:0]  dp_o,
+    output logic        dp_oe,
+    output logic        pchk_n,
     output logic        d_oe
 );
     typedef enum logic [2:0] {IDLE, T1, T2, BUS_HOLD, BACKOFF, ADDRESS_WAIT, INTA_GAP} state_t;
@@ -56,6 +60,8 @@ module intel_80486dx_bus32 (
     logic [3:0] pending, requested, transfer_mask, remaining;
     logic [3:0] first_lane, width_mask;
     logic [31:0] read_latched, read_merged;
+    logic [3:0] parity_mismatch;
+    logic check_parity;
 
     // ASSUMPTION: A word transaction stays stable until mem_ready.
     assign active = state == T1 || state == T2;
@@ -101,6 +107,19 @@ module intel_80486dx_bus32 (
     assign pwt_o = mem_pwt;
     assign d_o = mem_wdata;
     assign d_oe = bus_oe && active && mem_valid && mem_write && !mem_special && !mem_inta;
+
+    // Intel 240440-002 §6.2.4. Each parity bit gives even parity for
+    // its physical byte lane. A bad read only drives PCHK#.
+    for (genvar lane = 0; lane < 4; lane++) begin : parity_lane
+        assign dp_o[lane] = ^d_o[8 * lane +: 8];
+        assign parity_mismatch[lane] = dp_i[lane] ^ (^d_i[8 * lane +: 8]);
+    end
+    assign dp_oe = d_oe;
+    assign check_parity = pin_ready && !mem_write && !mem_inta && !mem_special;
+
+    always_ff @(posedge clk) begin
+        pchk_n <= !(check_parity && |(parity_mismatch & transfer_mask));
+    end
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin
@@ -176,9 +195,10 @@ module intel_80486dx_bus32 (
 `ifdef FORMAL_BUS32
     logic past_valid = 1'b0;
     logic previous_reset, previous_hold, previous_burst, previous_repeat, previous_backoff;
-    logic previous_address_hold, previous_ack_first, previous_address_wait;
+    logic previous_address_hold, previous_ack_first, previous_address_wait, previous_check_parity;
     always_ff @(posedge clk) begin
         past_valid <= 1'b1;
+        previous_check_parity <= check_parity;
         previous_reset <= !rst_n;
         previous_hold <= hlda && hold && boff_n;
         previous_backoff <= rst_n && !boff_n;
@@ -193,6 +213,8 @@ module intel_80486dx_bus32 (
         if (!past_valid)
             assume (!rst_n);
         assert (!past_valid || !hlda || (!bus_oe && !d_oe && !mem_ready && ads_n));
+        if (past_valid && !previous_check_parity)
+            assert (pchk_n);
         assert (!mem_ready || (ads_n && bus_oe && remaining == 0));
         if (past_valid && rst_n && partial) begin
             assert (pending != 0);

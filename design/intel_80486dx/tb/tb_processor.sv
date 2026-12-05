@@ -27,6 +27,8 @@ module tb_processor;
     logic [31:2] a_o, memory_addr;
     logic [3:0] be_n, memory_be;
     logic [31:0] d_o, d_to_core, memory_data, memory_write_data;
+    logic [3:0] unused_dp_o;
+    logic unused_dp_oe, unused_pchk_n;
     int retired = 0;
     int special_cycles;
     int ram_writes;
@@ -50,10 +52,10 @@ module tb_processor;
         .mem_locked(mem_locked), .mem_inta(mem_inta), .mem_special(mem_special),
         .mem_pcd(mem_pcd), .mem_pwt(mem_pwt), .mem_ready(pin_ready), .mem_rdata(d_to_core),
         .mem_cacheable(pin_cacheable), .ken_n(!mio_o), .bs8_n(!(use_bs8 && !mem_write)), .bs16_n(!(use_bs16 && !mem_write)), .ready_n(!(mem_valid && (!mio_o || wr_o))),
-        .brdy_n(!(mem_valid && mio_o && !wr_o)), .hold(1'b0), .ahold(1'b0), .boff_n(1'b1), .d_i(memory_data),
+        .brdy_n(!(mem_valid && mio_o && !wr_o)), .hold(1'b0), .ahold(1'b0), .boff_n(1'b1), .d_i(memory_data), .dp_i(4'b1111),
         .hlda(hlda), .breq(breq), .bus_oe(bus_oe), .addr_oe(addr_oe), .ads_n(ads_n), .blast_n(blast_n), .lock_n(lock_n),
         .a_o(a_o), .be_n(be_n), .mio_o(mio_o), .dc_o(dc_o), .wr_o(wr_o),
-        .pcd_o(pcd_o), .pwt_o(pwt_o), .d_o(d_o), .d_oe(d_oe)
+        .pcd_o(pcd_o), .pwt_o(pwt_o), .d_o(d_o), .d_oe(d_oe), .dp_o(unused_dp_o), .dp_oe(unused_dp_oe), .pchk_n(unused_pchk_n)
     );
     assign mem_ready = use_native ? pin_ready : mem_valid;
     assign mem_cacheable = use_native ? pin_cacheable : !mem_io && !mem_inta && !mem_special;

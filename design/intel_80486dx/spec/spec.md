@@ -115,4 +115,10 @@ The [Intel i486 data sheet](https://bitsavers.trailing-edge.com/components/intel
 physical 32-bit pin bus. A20M# masks physical address bit 20 in real mode before
 cache lookup or an external memory cycle, as defined in Intel 240440-002
 §6.2.15. I/O and special cycles retain their addresses.
-Parity, PLOCK#, BIST and physical timing still need implementation or qualification.
+DP0–DP3 provide even parity per physical byte lane and are driven with
+write data. PCHK# goes low in the clock after an accepted read beat
+with bad parity on a transferred lane. It stays inactive for aborted
+beats, writes and interrupt acknowledges. Parity status does not
+change the data or raise a CPU exception. See Intel 240440-002 §6.2.4.
+
+PLOCK#, BIST and physical timing still need implementation or qualification.

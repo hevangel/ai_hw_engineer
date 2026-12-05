@@ -20,6 +20,8 @@ module tb_irq;
     logic [31:4] a_i = 0;
     logic boff_n = 1;
     logic [31:0] d_i;
+    logic [3:0] dp_i, dp_o;
+    logic dp_oe, pchk_n;
     logic hlda, breq, bus_oe, addr_oe, ads_n, blast_n, lock_n;
     logic [31:2] a_o;
     logic [3:0] be_n;
@@ -39,6 +41,14 @@ module tb_irq;
     logic [31:0] expected_ip [INSTRUCTIONS] = '{0, 3, 4, 5, 'h40, 'h43, 5, 8, 'he, 'h11, 'h14, 'h18, 'h19};
 
     intel_80486dx_native32 dut (.*);
+
+    for (genvar lane = 0; lane < 4; lane++) begin : parity_lane
+        assign dp_i[lane] = ^d_i[8 * lane +: 8];
+        always_ff @(posedge clk)
+            if (rst_n && dp_oe)
+                assert (dp_o[lane] == (^d_o[8 * lane +: 8]))
+                    else $fatal(1, "invalid write parity");
+    end
 
     assign inta = !mio_o && !dc_o && !wr_o;
     assign ready_n = !data_pending;
@@ -108,7 +118,7 @@ module tb_irq;
         for (int cycle = 0; cycle < 2000 && !halted; cycle++) begin
             #1 clk = 1;
             #1 clk = 0;
-            assert (!shutdown && ferr_n) else $fatal(1, "unexpected shutdown or FERR");
+            assert (!shutdown && ferr_n && pchk_n) else $fatal(1, "unexpected shutdown or FERR");
             if (retire) begin
                 assert (retired < INSTRUCTIONS && state_word(8) == expected_ip[retired])
                     else $fatal(1, "wrong interrupt-path IP %08x at retirement %0d", state_word(8), retired);

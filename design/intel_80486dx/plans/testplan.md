@@ -40,3 +40,7 @@ The optional Bochs legacy BIOS ROM uses the unmodified image from the
 pinned Bochs revision. Check the high reset vector, the exact instruction
 offsets of 11 DMA/CMOS/PIT transactions, the cleared BIOS data area and
 the installed timer interrupt vector at the end of PIT initialization.
+
+Parity tests check even write parity, ignore a mismatch on inactive
+narrow-bus lanes and on an aborted read, and observe a one-clock PCHK#
+pulse after an accepted bad byte.
