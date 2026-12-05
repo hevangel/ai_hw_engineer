@@ -42,6 +42,8 @@ verilator --binary --timing --assert -Wall -j 2 --top-module tb_processor -I"$sh
     src/intel_80486dx.sv src/intel_80486dx_bus32.sv tb/tb_processor.sv
 "$build_dir/tb_processor/Vtb_processor" "+rom=$build_dir/reset_program.hex"
 "$build_dir/tb_processor/Vtb_processor" "+rom=$build_dir/reset_program.hex" +native
+"$build_dir/tb_processor/Vtb_processor" "+rom=$build_dir/reset_program.hex" +native +bus8
+"$build_dir/tb_processor/Vtb_processor" "+rom=$build_dir/reset_program.hex" +native +bus16
 
 verilator --lint-only -Wall --top-module intel_80486dx_native32 -I"$shared" -I"$x87" \
     "${shared_rtl[@]}" "$cache" "$controller" src/intel_80486dx.sv \

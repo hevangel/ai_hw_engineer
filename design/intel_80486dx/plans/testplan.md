@@ -24,3 +24,9 @@ alignment and privileged INVLPG faults. Monitor page walks to verify
 four-way replacement and page-local invalidation. Check PCD/PWT
 on both halves of a page-split access and run from CPL 0 into CPL 3
 through the programmed GDT, IDT and TSS.
+
+The narrow-bus tests vary BS8# and BS16# between data edges, check
+physical byte lanes, and exercise 8- and 16-bit cache fills. The paging
+ROM simulates a second bus master changing both a PDE and a PTE before
+the locked rereads. Check preserved software bits, the new page frame,
+and continued LOCK across each read/write pair.

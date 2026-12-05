@@ -7,6 +7,7 @@ module intel_80486dx #(
     input  logic         intr,
     input  logic         nmi,
     input  logic         ignne_n,
+    input  logic         a20m_n,
     output logic         ferr_n,
     input  logic         flush,
     input  logic         snoop_valid,
@@ -52,7 +53,8 @@ module intel_80486dx #(
     logic second_word, crossing, control_flush;
     logic [7:0] lanes;
     logic [63:0] store_bus_data;
-    logic [31:2] cache_addr;
+    logic [31:2] cache_addr, word_address;
+    logic mask_a20, memory_cycle;
     logic [31:0] cache_data;
     logic [639:0] unused_state;
     logic unused_boundary;
@@ -93,7 +95,13 @@ module intel_80486dx #(
     // The core holds its request until ack. Requests that span an aligned word
     // are issued in two parts, with the second response completing the request.
     assign second_word = state == SEND_SECOND || state == WAIT_SECOND;
-    assign cache_addr = core_addr[31:2] + 30'(second_word);
+    assign memory_cycle = !mem_io && !mem_inta && !mem_special;
+    assign word_address = core_addr[31:2] + 30'(second_word);
+    // Intel 240440-002 §6.2.15. Use the same physical address for the
+    // cache and for external accesses. Snoop addresses are already physical.
+    assign cache_addr = {word_address[31:21],
+                         word_address[20] && !(mask_a20 && memory_cycle),
+                         word_address[19:2]};
     assign cache_req = core_req && !internal_fpu && (state == SEND_FIRST || state == SEND_SECOND);
     assign cache_rsp_ready = state == WAIT_FIRST || state == WAIT_SECOND;
     assign crossing = |lanes[7:4];
@@ -113,26 +121,30 @@ module intel_80486dx #(
         if (!rst_n) begin
             state <= SEND_FIRST;
             first_word <= '0;
-        end else case (state)
-            SEND_FIRST: if (cache_req && cache_ready)
-                state <= WAIT_FIRST;
-            WAIT_FIRST: if (cache_rsp) begin
-                first_word <= cache_data;
-                state <= crossing ? SEND_SECOND : SEND_FIRST;
-            end
-            SEND_SECOND: if (cache_req && cache_ready)
-                state <= WAIT_SECOND;
-            WAIT_SECOND: if (cache_rsp)
-                state <= SEND_FIRST;
-            default: state <= SEND_FIRST;
-        endcase
+            mask_a20 <= 1'b0;
+        end else begin
+            mask_a20 <= !a20m_n && !debug_state[34*32];
+            case (state)
+                SEND_FIRST: if (cache_req && cache_ready)
+                    state <= WAIT_FIRST;
+                WAIT_FIRST: if (cache_rsp) begin
+                    first_word <= cache_data;
+                    state <= crossing ? SEND_SECOND : SEND_FIRST;
+                end
+                SEND_SECOND: if (cache_req && cache_ready)
+                    state <= WAIT_SECOND;
+                WAIT_SECOND: if (cache_rsp)
+                    state <= SEND_FIRST;
+                default: state <= SEND_FIRST;
+            endcase
+        end
     end
 
     intel_80486dx_cache_controller cache_controller (
         .clk(clk), .rst_n(rst_n), .cache_disable(cache_control[30]),
         .no_write_through(cache_control[29]), .flush(flush || control_flush),
         .snoop_valid(snoop_valid), .snoop_addr(snoop_addr), .req_valid(cache_req),
-        .req_ready(cache_ready), .req_addr(cache_addr), .req_memory(!mem_io && !mem_inta && !mem_special),
+        .req_ready(cache_ready), .req_addr(cache_addr), .req_memory(memory_cycle),
         .req_locked(mem_locked), .req_pcd(mem_pcd), .req_write(core_write),
         .req_be(second_word ? lanes[7:4] : lanes[3:0]),
         .req_wdata(second_word ? store_bus_data[63:32] : store_bus_data[31:0]),

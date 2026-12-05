@@ -1,4 +1,4 @@
-// 32-bit native transfer sequencer for Intel 240440-002 §§7.2.1–7.2.4.
+// Native transfer sequencer for Intel 240440-002 §§7.1.3, 7.1.5 and 7.2.5.
 module intel_80486dx_bus32 (
     input  logic        clk,
     input  logic        rst_n,
@@ -22,11 +22,15 @@ module intel_80486dx_bus32 (
     output logic        mem_cacheable,
 
     input  logic        ken_n,
+    input  logic        bs8_n,
+    input  logic        bs16_n,
     input  logic        ready_n,
     input  logic        brdy_n,
     input  logic        hold,
+    input  logic        boff_n,
     input  logic [31:0] d_i,
     output logic        hlda,
+    output logic        breq,
     output logic        bus_oe,
     output logic        ads_n,
     output logic        blast_n,
@@ -41,25 +45,49 @@ module intel_80486dx_bus32 (
     output logic [31:0] d_o,
     output logic        d_oe
 );
-    typedef enum logic [1:0] {IDLE, T1, T2, BUS_HOLD} state_t;
+    typedef enum logic [2:0] {IDLE, T1, T2, BUS_HOLD, BACKOFF} state_t;
     state_t state;
-    logic ken_sample, more_words, active;
+    logic ken_sample, bs8_sample, bs16_sample;
+    logic pin_ready, active, partial, fill_started, more_data, restart_pending;
+    logic [3:0] pending, requested, transfer_mask, remaining;
+    logic [3:0] first_lane, width_mask;
+    logic [31:0] read_latched, read_merged;
 
-    // ASSUMPTION: A transaction stays stable until its accepted data edge.
-    // The controller presents any continuation beat by the next clock.
+    // ASSUMPTION: A word transaction stays stable until mem_ready.
     assign active = state == T1 || state == T2;
-    assign more_words = (mem_fill_first && ken_sample) || (mem_fill_follow && !mem_fill_last);
-    assign mem_ready = rst_n && state == T2 && mem_valid && (!ready_n || !brdy_n);
-    assign mem_rdata = d_i;
-    assign mem_cacheable = ken_sample;
+    assign pin_ready = rst_n && boff_n && state == T2 && mem_valid && (!ready_n || !brdy_n);
+    // At the first cacheable data edge, the slave treats all byte lanes as
+    // requested even though the initial BE# pins still indicate the operand.
+    assign requested = partial ? pending : (mem_fill_first && ken_sample ? 4'b1111 : mem_be);
+    assign first_lane = requested & (4'b0 - requested);
+    assign width_mask = mem_special || mem_inta ? 4'b1111 :
+                        bs8_sample ? first_lane :
+                        bs16_sample ? (|requested[1:0] ? 4'b0011 : 4'b1100) : 4'b1111;
+    assign transfer_mask = requested & width_mask;
+    assign remaining = requested & ~transfer_mask;
+    assign more_data = (|remaining) ||
+                       (mem_fill_first && (partial ? fill_started : ken_sample)) ||
+                       (mem_fill_follow && !mem_fill_last);
+    assign mem_ready = pin_ready && remaining == 4'b0;
+    assign mem_cacheable = mem_fill_first && partial ? fill_started : ken_sample;
+    assign mem_rdata = partial ? read_merged : d_i;
+
+    always_comb begin
+        read_merged = partial ? read_latched : '0;
+        // 486 uses the addressed physical lanes even on 8- and 16-bit buses.
+        for (int lane = 0; lane < 4; lane++)
+            if (transfer_mask[lane])
+                read_merged[8 * lane +: 8] = d_i[8 * lane +: 8];
+    end
 
     assign hlda = rst_n && state == BUS_HOLD;
-    assign bus_oe = rst_n && !hlda;
+    assign breq = rst_n && mem_valid;
+    assign bus_oe = rst_n && !hlda && state != BACKOFF;
     assign ads_n = !(rst_n && mem_valid && (state == T1));
-    assign blast_n = !(rst_n && state == T2 && mem_valid && !more_words);
+    assign blast_n = !(rst_n && state == T2 && mem_valid && !more_data);
     assign lock_n = !(bus_oe && (mem_locked || mem_inta));
     assign a_o = mem_addr;
-    assign be_n = ~mem_be;
+    assign be_n = ~(partial ? pending : mem_be);
     assign mio_o = !mem_io && !mem_inta && !mem_special;
     assign dc_o = !mem_fetch && !mem_inta && !mem_special;
     assign wr_o = mem_write;
@@ -72,9 +100,24 @@ module intel_80486dx_bus32 (
         if (!rst_n) begin
             state <= IDLE;
             ken_sample <= 1'b0;
+            bs8_sample <= 1'b0;
+            bs16_sample <= 1'b0;
+            partial <= 1'b0;
+            fill_started <= 1'b0;
+            pending <= '0;
+            read_latched <= '0;
+            restart_pending <= 1'b0;
         end else begin
             ken_sample <= !ken_n;
-            case (state)
+            bs8_sample <= !bs8_n;
+            bs16_sample <= !bs16_n;
+            // BOFF# suppresses the current data edge. Earlier subcycles
+            // stay committed, so restart with the same pending byte mask.
+            if (!boff_n) begin
+                if (state != BACKOFF)
+                    restart_pending <= active;
+                state <= BACKOFF;
+            end else case (state)
                 IDLE: begin
                     if (hold && !mem_locked && !mem_inta)
                         state <= BUS_HOLD;
@@ -82,37 +125,50 @@ module intel_80486dx_bus32 (
                         state <= T1;
                 end
                 T1: state <= T2;
-                T2: if (mem_ready) begin
-                    if (more_words)
+                T2: if (pin_ready) begin
+                    partial <= |remaining;
+                    if (!partial)
+                        fill_started <= mem_fill_first && ken_sample;
+                    pending <= remaining;
+                    read_latched <= read_merged;
+                    if (more_data)
                         state <= ready_n ? T2 : T1;
                     else
                         state <= IDLE;
                 end
                 BUS_HOLD: if (!hold)
                     state <= IDLE;
+                BACKOFF: state <= restart_pending ? T1 : IDLE;
                 default: state <= IDLE;
             endcase
         end
     end
 `ifdef FORMAL_BUS32
     logic past_valid = 1'b0;
-    logic previous_reset, previous_hold, previous_burst, previous_repeat;
+    logic previous_reset, previous_hold, previous_burst, previous_repeat, previous_backoff;
     always_ff @(posedge clk) begin
         past_valid <= 1'b1;
         previous_reset <= !rst_n;
-        previous_hold <= hlda && hold;
-        previous_burst <= mem_ready && more_words && ready_n;
-        previous_repeat <= mem_ready && more_words && !ready_n;
+        previous_hold <= hlda && hold && boff_n;
+        previous_backoff <= rst_n && !boff_n;
+        previous_burst <= pin_ready && more_data && ready_n;
+        previous_repeat <= pin_ready && more_data && !ready_n;
     end
 
     always_comb begin
         if (!past_valid)
             assume (!rst_n);
         assert (!past_valid || !hlda || (!bus_oe && !d_oe && !mem_ready && ads_n));
-        assert (!mem_ready || (ads_n && bus_oe));
+        assert (!mem_ready || (ads_n && bus_oe && remaining == 0));
+        if (past_valid && rst_n && partial) begin
+            assert (pending != 0);
+            assert (!hlda);
+        end
         if (past_valid && rst_n) begin
             if (previous_reset)
                 assert (state == IDLE);
+            if (previous_backoff)
+                assert (!bus_oe && !d_oe && !hlda && ads_n && !mem_ready);
             if (previous_hold)
                 assert (hlda);
             if (previous_burst)

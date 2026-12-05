@@ -30,7 +30,7 @@ Intel 240440-002 §§5.2–5.6, §6.3, §§7.2.3–7.2.4 and §7.2.8 specify cac
 
 The controller accepts aligned word requests with byte enables over a ready/valid interface and returns one response per request. The bus adapter completes one 32-bit word at a time and reports the appropriately sampled KEN as `mem_cacheable`. When it reports a cacheable first transfer, it must return all 32 data bits regardless of the requested byte enables. Subsequent fill transfers request all four bytes. A flush can cancel installation while an accepted transfer drains. Reset cancels outstanding controller work and requires the bus adapter to reset as well.
 
-The controller serializes architectural accesses and commits write-through stores after external completion. The 32-bit pin wrapper translates these transfers into native bus cycles. Dynamic 8/16-bit transfers and hardware write buffering remain open. The execution core must enforce legal CR0 encodings and supply effective paging cache controls.
+The controller serializes architectural accesses and commits write-through stores after external completion. The pin wrapper translates these transfers into 8-, 16- or 32-bit native bus cycles. Hardware write buffering remains open. The execution core must enforce legal CR0 encodings and supply effective paging cache controls.
 
 ## Execution and numeric units
 
@@ -45,7 +45,7 @@ The shared x87 engine takes operands over an internal link, with no external cop
 - The 386 connection supplies byte-addressed operations and holds them until acknowledged. The i486 top splits accesses at word boundaries, applies byte lanes, reassembles reads and forwards external cycle attributes.
 - BSWAP with a 16-bit operand size has an undefined result. This model performs the 32-bit operation in that case.
 - The x87 implementation reuses the 387 sequencer and arithmetic. Reset without BIST, complete instruction and exception equivalence, and native numeric error timing require separate checks.
-- The pin-level profile below covers 32-bit transfers. The software smoke tests qualify the exercised CPU and bus paths.
+- The pin-level profile below covers dynamic bus sizing. The software smoke tests qualify the exercised CPU and bus paths.
 
 ## Paging, write protection and alignment
 
@@ -73,27 +73,42 @@ original linear address before the data transfer. The i486 profile
 carries AC through the 32-bit flags and exception paths. See Intel's
 programmer's reference §9.9.16 and Table 9-6.
 
-The translation engine retains the shared model's conservative TLB
-flush on MOV to CR0 and its transactional page-table updates. Intel
-240440-002 §4.5.5 also specifies locked re-reads before accessed/dirty
-updates. The shared engine currently writes from the original read. The
+The i486 page walker rereads a PDE or PTE under LOCK before updating
+its accessed or dirty bits. It checks the new value for presence and
+permissions, uses the new address fields, and merges the update into
+the reread entry. LOCK stays asserted through the acknowledged write.
+See Intel 240440-002 §4.5.5. The model retains conservative TLB
+invalidation on MOV to CR0. The
 alignment implementation covers scalar accesses. Composite operands,
 x87 alignment, diagnostic cache/TLB registers and native page-table
 update bus timing need separate work.
 
-## Native 32-bit bus profile
+## Native bus profile
 
 The pin wrapper implements the T1 address strobe, T2 wait and data phase,
 RDY#/BRDY# completion, KEN# sampling on the clock before completion,
 BLAST# end-of-transfer indication and the Table 7.7 cache burst order.
 During a continuing line fill, RDY# starts the next word with a new ADS#.
 BRDY# continues the burst without another ADS#. RDY# takes precedence
-when both are asserted. HOLD grants ownership between transfers when
+when both are asserted. BS8# and BS16# are sampled one clock before
+completion. They can vary between subcycles, with BS8# taking priority.
+Byte enables identify the lanes still pending in the current aligned
+word, and each transfer uses its original physical data lanes. KEN#
+expands the first cacheable operand to a full word, and the bus adapter
+finishes that word before proceeding to the next burst address.
+BOFF# takes priority over either ready input. It releases the bus
+without HLDA and restarts the interrupted subcycle with a new ADS#.
+Data from earlier subcycles stays latched. BREQ reports a pending request
+during both HOLD and BOFF#.
+HOLD grants ownership between transfers when
 LOCK# is inactive. Separate output-enable signals represent floating pins.
 
 The [Intel i486 data sheet](https://bitsavers.trailing-edge.com/components/intel/80486/240440-002_i486_Microprocessor_Nov89.pdf)
-§§6.2, 7.2.1–7.2.4 and 7.2.9 define these cycles. The wrapper assumes a
-32-bit bus and receives snoop addresses through a separate sampled port.
-Dynamic sizing, AHOLD, BOFF#, parity, A20M#, PLOCK#, the dual interrupt
-acknowledge sequence, BIST and physical timing still need implementation
+§§6.2, 7.2.1–7.2.4 and 7.2.9 define these cycles. The wrapper uses a
+physical 32-bit pin bus and receives snoop addresses through a separate
+sampled port. A20M# masks physical address bit 20 in real mode before
+cache lookup or an external memory cycle, as defined in Intel 240440-002
+§6.2.15. I/O and special cycles retain their addresses.
+AHOLD, parity, PLOCK#, the dual interrupt acknowledge sequence, BIST
+and physical timing still need implementation
 or qualification.

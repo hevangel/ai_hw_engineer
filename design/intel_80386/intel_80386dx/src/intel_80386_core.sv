@@ -31,6 +31,13 @@
   ret_state <= state; ret_step <= 6'(NEXT); state <= S_XLATE; xstep <= 3'd0; end
 `define C_FAULTE(V,E) begin fault_vec <= 8'(V); fault_err <= 16'(E); state <= S_FAULT; end
 `define C_FAULT(V) `C_FAULTE(V, 16'd0)
+// Faulting fetch bytes are deferred until the decoder consumes them.
+`define C_PAGE_FAULT(PRESENT) begin \
+  if (mem_fetch) begin \
+    if (ipf == 16'b0) begin ipf_lin <= x_lin; ipf_err <= {13'b0, x_user, 1'b0, (PRESENT)}; end \
+    ipf[fpos[3:0]] <= 1'b1; fpos <= fpos + 5'd1; mem_fetch <= 1'b0; state <= S_FETCH; \
+  end else begin cr2 <= x_lin; `C_FAULTE(14, {13'b0, x_user, x_write, (PRESENT)}) end \
+end
 // Segmented data access: S_CHK performs the segment checks and adds the
 // base once for every call site.
 `define C_DMEMX(SEG,OFF,SZ,WE,WD,NEXT,RMW) begin \
@@ -177,8 +184,13 @@ module intel_80386_core #(
   logic [1:0]  tlb_cache_ctl [0:31];
   logic [2:0]  tlb_lru [0:7];
   logic [1:0]  x_cache_ctl, part0_cache_ctl, part1_cache_ctl;
-  logic [2:0]  wstep;
-  logic        w_req, w_we;
+  typedef enum logic [3:0] {
+    WALK_PDE, WALK_PTE, WALK_CHECK, WALK_386_PTE_UPDATE, WALK_FILL,
+    WALK_PDE_REREAD, WALK_PDE_UPDATE, WALK_PDE_DONE,
+    WALK_PTE_REREAD, WALK_PTE_UPDATE, WALK_PTE_DONE
+  } walk_step_t;
+  walk_step_t wstep;
+  logic w_req, w_we, walk_pte_bus, walk_locked;
   logic [31:0] w_addr, w_wdata;
 
   // Exception and interrupt delivery.
@@ -314,8 +326,13 @@ module intel_80386_core #(
   assign locked_exec = ((lock && lockable()) || (opx[8:1] == 8'b0_1000011 && is_mem)) &&
                        (state == S_EXEC || ((state == S_CHK || state == S_XLATE ||
                          state == S_WALK || state == S_MEM) && ret_state == S_EXEC));
-  assign lock_o = locked_exec ||
-                  (state == S_WALK && w_we) ||
+  assign walk_locked = state == S_WALK && (w_we ||
+                       wstep == WALK_PDE_REREAD || wstep == WALK_PDE_UPDATE ||
+                       wstep == WALK_PTE_REREAD || wstep == WALK_PTE_UPDATE);
+  assign walk_pte_bus = state == S_WALK &&
+                        (wstep == WALK_PTE || wstep == WALK_386_PTE_UPDATE ||
+                         wstep == WALK_PTE_REREAD || wstep == WALK_PTE_UPDATE);
+  assign lock_o = locked_exec || walk_locked ||
                   (state == S_MEM && mem_sys && mem_we && mem_size == 3'd1);
   assign addr_o = (state == S_WALK) ? w_addr : part_addr;
   assign size_o = (state == S_WALK) ? 3'd4 : part_size;
@@ -427,7 +444,7 @@ module intel_80386_core #(
     for (di = 0; di < 4; di = di + 1) dbg_state_o[(50+di)*32 +: 32] = dr[di];
     // The i486 transaction top samples the effective {PCD,PWT}.
     if (I486_PROFILE) begin
-      if (state == S_WALK && (wstep == 3'd1 || wstep == 3'd3))
+      if (walk_pte_bus)
         dbg_state_o[54*32 +: 2] = w_pde[4:3];
       else if (state == S_MEM && pg && (mem_split || mem_part))
         dbg_state_o[54*32 +: 2] = mem_split && mem_part ? part1_cache_ctl : part0_cache_ctl;
@@ -605,6 +622,7 @@ module intel_80386_core #(
   logic [16:0] x_tag;
   logic tlb_hit, tlb_match, x_user, x_write, x_check_write, x_unaligned;
   logic [1:0] walked_access;
+  logic pte_fault, pte_needs_update;
   logic [1:0] tlb_victim;
 
   always_comb begin
@@ -634,6 +652,8 @@ module intel_80386_core #(
     x_write = mem_we || mem_rmw;
     x_check_write = x_write && (x_user || (I486_PROFILE && cr0[16]));
     walked_access = w_pde[2:1] & w_pte[2:1];
+    pte_fault = !w_pte[0] || (x_user && !walked_access[1]) ||
+                (x_check_write && !walked_access[0]);
     tlb_hit = tlb_match && (!x_user || tlb_u[tlb_idx]) &&
               (!x_check_write || tlb_w[tlb_idx]) && (!x_write || tlb_d[tlb_idx]);
 
@@ -643,6 +663,7 @@ module intel_80386_core #(
                   !(ret_state == S_EXEC && opx[8:3] == 6'b0_11011) &&
                   ((mem_size == 3'd2 && mem_addr[0]) ||
                    (mem_size == 3'd4 && mem_addr[1:0] != 2'b00));
+    pte_needs_update = !w_pte[5] || (x_write && !x_unaligned && !w_pte[6]);
   end
 
   task automatic touch_tlb(input logic [4:0] entry);
@@ -737,7 +758,7 @@ module intel_80386_core #(
       mdata_lo <= 32'b0;
       x_lin <= 32'b0; x_pa <= 32'b0; x_second <= 1'b0; w_pde <= 32'b0; w_pte <= 32'b0;
       x_cache_ctl <= '0; part0_cache_ctl <= '0; part1_cache_ctl <= '0;
-      wstep <= 3'd0; w_req <= 1'b0; w_we <= 1'b0; w_addr <= 32'b0; w_wdata <= 32'b0;
+      wstep <= WALK_PDE; w_req <= 1'b0; w_we <= 1'b0; w_addr <= 32'b0; w_wdata <= 32'b0;
       invalidate_all_tlb();
       chk_seg <= 3'd0; chk_off <= 32'b0;
       mul_a <= 32'b0; mul_b <= 32'b0; mul_sgn <= 1'b0; mul_sz <= 2'd0;
@@ -937,7 +958,7 @@ module intel_80386_core #(
                 x_cache_ctl <= tlb_cache_ctl[tlb_idx];
                 touch_tlb(tlb_idx);
               end else begin
-                state <= S_WALK; wstep <= 3'd0;
+                state <= S_WALK; wstep <= WALK_PDE;
               end
             end
             default: begin
@@ -964,59 +985,63 @@ module intel_80386_core #(
           endcase
         end
 
-        // Page walk: PDE, PTE, then accessed/dirty updates. The 386 has no
-        // CR0.WP: supervisor accesses ignore the U/S and R/W bits.
+        // Intel 240440-002 §4.5.5. On the i486, acquire LOCK before
+        // rereading an entry whose A/D bits need updating. Use the value
+        // obtained under LOCK for the update and the resulting translation.
         S_WALK: begin
           if (w_req) begin
             if (ack_i) begin
               w_req <= 1'b0;
               case (wstep)
-                3'd0: w_pde <= rdata_i;
-                3'd1: w_pte <= rdata_i;
+                WALK_PDE, WALK_PDE_REREAD: w_pde <= rdata_i;
+                WALK_PTE, WALK_PTE_REREAD: w_pte <= rdata_i;
                 default: ;
               endcase
-              wstep <= wstep + 3'd1;
+              wstep <= walk_step_t'(wstep + 4'd1);
             end
           end else case (wstep)
-            3'd0: begin
-              w_addr <= {cr3[31:12], x_lin[31:22], 2'b00}; w_we <= 1'b0; w_req <= 1'b1;
+            WALK_PDE, WALK_PDE_REREAD: begin
+              w_addr <= {cr3[31:12], x_lin[31:22], 2'b00};
+              w_we <= 1'b0; w_req <= 1'b1;
             end
-            3'd1: begin
-              if (!w_pde[0]) begin
-                if (mem_fetch) begin
-                  // Fetch byte whose translation faults: recorded, raised
-                  // only if the instruction needs it.
-                  if (ipf == 16'b0) begin ipf_lin <= x_lin; ipf_err <= {13'b0, x_user, 2'b00}; end
-                  ipf[fpos[3:0]] <= 1'b1;
-                  fpos <= fpos + 5'd1;
-                  mem_fetch <= 1'b0;
-                  state <= S_FETCH;
-                end else begin cr2 <= x_lin; `C_FAULTE(14, {13'b0, x_user, x_write, 1'b0}) end
-              end else begin
-                w_addr <= {w_pde[31:12], x_lin[21:12], 2'b00}; w_we <= 1'b0; w_req <= 1'b1;
+            WALK_PTE: begin
+              if (!w_pde[0]) `C_PAGE_FAULT(1'b0)
+              else if (I486_PROFILE && !w_pde[5]) wstep <= WALK_PDE_REREAD;
+              else begin
+                w_addr <= {w_pde[31:12], x_lin[21:12], 2'b00};
+                w_we <= 1'b0; w_req <= 1'b1;
               end
             end
-            3'd2: begin
-              if (!w_pte[0] || (x_user && !walked_access[1]) ||
-                  (x_check_write && !walked_access[0])) begin
-                if (mem_fetch) begin
-                  if (ipf == 16'b0) begin ipf_lin <= x_lin; ipf_err <= {13'b0, x_user, 1'b0, w_pte[0]}; end
-                  ipf[fpos[3:0]] <= 1'b1;
-                  fpos <= fpos + 5'd1;
-                  mem_fetch <= 1'b0;
-                  state <= S_FETCH;
-                end else begin cr2 <= x_lin; `C_FAULTE(14, {13'b0, x_user, x_write, w_pte[0]}) end
-              end else if (!w_pde[5]) begin
+            WALK_CHECK: begin
+              if (pte_fault) `C_PAGE_FAULT(w_pte[0])
+              else if (I486_PROFILE) wstep <= pte_needs_update ? WALK_PTE_REREAD : WALK_FILL;
+              else if (!w_pde[5]) begin
                 w_addr <= {cr3[31:12], x_lin[31:22], 2'b00}; w_we <= 1'b1;
                 w_wdata <= w_pde | 32'h20; w_req <= 1'b1;
-              end else wstep <= 3'd3;
+              end else wstep <= WALK_386_PTE_UPDATE;
             end
-            3'd3: begin
-              if (!w_pte[5] || (x_write && !x_unaligned && !w_pte[6])) begin
+            WALK_PDE_UPDATE: begin
+              if (!w_pde[0]) `C_PAGE_FAULT(1'b0)
+              else if (w_pde[5]) wstep <= WALK_PTE;
+              else begin
+                w_wdata <= w_pde | 32'h20;
+                w_pde[5] <= 1'b1;
+                w_we <= 1'b1; w_req <= 1'b1;
+              end
+            end
+            WALK_PDE_DONE: begin w_we <= 1'b0; wstep <= WALK_PTE; end
+            WALK_PTE_REREAD: begin
+              w_addr <= {w_pde[31:12], x_lin[21:12], 2'b00};
+              w_we <= 1'b0; w_req <= 1'b1;
+            end
+            WALK_386_PTE_UPDATE, WALK_PTE_UPDATE: begin
+              if (I486_PROFILE && pte_fault) `C_PAGE_FAULT(w_pte[0])
+              else if (pte_needs_update) begin
                 w_addr <= {w_pde[31:12], x_lin[21:12], 2'b00}; w_we <= 1'b1;
                 w_wdata <= w_pte | 32'h20 | (x_write && !x_unaligned ? 32'h40 : 32'h0); w_req <= 1'b1;
-              end else wstep <= 3'd4;
+              end else wstep <= WALK_FILL;
             end
+            WALK_PTE_DONE: begin w_we <= 1'b0; wstep <= WALK_FILL; end
             default: begin
               tlb_v[tlb_fill_idx] <= 1'b1;
               tlb_tag[tlb_fill_idx] <= x_tag;

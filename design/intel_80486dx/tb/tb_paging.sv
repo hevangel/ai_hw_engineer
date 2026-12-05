@@ -4,6 +4,7 @@ module tb_paging;
     logic intr = 0;
     logic nmi = 0;
     logic ignne_n = 1;
+    logic a20m_n = 1;
     logic ferr_n;
     logic flush = 0;
     logic snoop_valid = 0;
@@ -22,6 +23,8 @@ module tb_paging;
     int walk_a, walk_b, walk_c, walk_d, walk_e;
     int faults_pf, faults_ac, faults_gp;
     int cached_reads, inhibited_reads, split_reads;
+    logic edit_pde, edit_pte, lock_pending, pde_verified, pte_verified;
+    logic [31:0] locked_address;
 
     // Linker addresses of handler and phase entry points. They are passed
     // from the assembled image to keep the monitor tied to that exact ROM.
@@ -67,7 +70,15 @@ module tb_paging;
             inhibited_reads <= 0;
             split_reads <= 0;
             in_user_phase <= 0;
+            edit_pde <= 0;
+            edit_pte <= 0;
+            lock_pending <= 0;
+            pde_verified <= 0;
+            pte_verified <= 0;
+            locked_address <= '0;
         end else begin
+            if (lock_pending)
+                assert (mem_locked) else $fatal(1, "LOCK released between page-table read and write");
             if (retire && ip == user_entry)
                 in_user_phase <= 1;
             // Count first instruction bytes as accepted on the transaction
@@ -87,7 +98,7 @@ module tb_paging;
                     assert (mem_pcd && !mem_pwt && (!mem_write || mem_locked)) else $fatal(1, "PDE must use CR3 PCD/PWT");
                 if (byte_address >= 'h2000 && byte_address <= 'h2100 && !mem_write)
                     assert (mem_pcd && mem_pwt) else $fatal(1, "PTE must use PDE PCD/PWT");
-                if (byte_address == 'h3ffc && !mem_write) begin
+                if (byte_address == 'hbffc && !mem_write) begin
                     assert (mem_be == 4'b1000 && mem_pcd && !mem_pwt && !mem_fill_first)
                         else $fatal(1, "wrong lower page of split access");
                     split_reads <= split_reads + 1;
@@ -112,7 +123,7 @@ module tb_paging;
                 if (mem_write)
                     assert (byte_address != 'he000) else $fatal(1, "faulting store reached memory");
 
-                if (!mem_write && !in_user_phase) begin
+                if (!mem_write && !mem_locked && !in_user_phase) begin
                     case (byte_address)
                         'h2040: walk_a <= walk_a + 1;
                         'h2060: walk_b <= walk_b + 1;
@@ -121,6 +132,36 @@ module tb_paging;
                         'h20c0: walk_e <= walk_e + 1;
                         default: ;
                     endcase
+                end
+                // Emulate another bus master changing entries after the
+                // initial read and before the processor's locked reread.
+                if (!mem_write && !mem_locked) begin
+                    if (byte_address == 'h1000 && !edit_pde) begin
+                        ram[16'h1001] <= 8'h22;
+                        edit_pde <= 1;
+                    end
+                    if (byte_address == 'h204c && !edit_pte) begin
+                        ram[16'h204d] <= 8'hb4;
+                        edit_pte <= 1;
+                    end
+                end
+                if ((byte_address == 'h1000 && !pde_verified) ||
+                    (byte_address == 'h204c && !pte_verified)) begin
+                    if (!mem_write && mem_locked) begin
+                        lock_pending <= 1;
+                        locked_address <= byte_address;
+                    end
+                    if (mem_write) begin
+                        assert (lock_pending && mem_locked && locked_address == byte_address)
+                            else $fatal(1, "page table update without a locked reread");
+                        assert (mem_wdata == (byte_address == 'h1000 ? 32'h223f : 32'hb437))
+                            else $fatal(1, "page table update lost the reread value: %08x", mem_wdata);
+                        lock_pending <= 0;
+                        if (byte_address == 'h1000)
+                            pde_verified <= 1;
+                        else
+                            pte_verified <= 1;
+                    end
                 end
                 if (mem_write && byte_address[31:16] == 0) begin
                     for (int lane = 0; lane < 4; lane++)
@@ -156,10 +197,12 @@ module tb_paging;
         assert (faults_pf == 3 && faults_ac == 2 && faults_gp == 1)
             else $fatal(1, "unexpected handler counts: PF=%0d AC=%0d GP=%0d",
                         faults_pf, faults_ac, faults_gp);
+        assert (pde_verified && pte_verified && !lock_pending)
+            else $fatal(1, "locked page-table scenarios did not run");
         assert (cached_reads == 1 && inhibited_reads == 3 && split_reads == 2 && read_ram('h2040) == 32'he037 &&
                 read_ram('hf000) == 32'h76543210)
             else $fatal(1, "wrong cache read counts, accessed/dirty state or WP result");
-        $display("PASS: i486 protected-mode paging, TLB walks 2/1/2/1/1 and PF/AC/GP counts 3/2/1");
+        $display("PASS: i486 locked page updates, TLB walks 2/1/2/1/1 and PF/AC/GP counts 3/2/1");
         $finish;
     end
 endmodule

@@ -1,4 +1,4 @@
-// Pin-facing 32-bit profile with explicit output enables for shared buses.
+// Pin-facing 486 DX profile with explicit output enables for shared buses.
 module intel_80486dx_native32 #(
     parameter logic [7:0] STEPPING = 8'h00
 ) (
@@ -7,16 +7,21 @@ module intel_80486dx_native32 #(
     input  logic         intr,
     input  logic         nmi,
     input  logic         ignne_n,
+    input  logic         a20m_n,
     output logic         ferr_n,
     input  logic         flush_n,
     input  logic         snoop_valid,
     input  logic [31:4]  snoop_addr,
     input  logic         ken_n,
+    input  logic         bs8_n,
+    input  logic         bs16_n,
     input  logic         ready_n,
     input  logic         brdy_n,
     input  logic         hold,
+    input  logic         boff_n,
     input  logic [31:0]  d_i,
     output logic         hlda,
+    output logic         breq,
     output logic         bus_oe,
     output logic         ads_n,
     output logic         blast_n,

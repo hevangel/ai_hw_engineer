@@ -27,8 +27,6 @@
     .long 0xe007                    /* linear 0x30000 */
 .org 0x20e0
     .long 0xf011                    /* linear 0x38000, supervisor read-only */
-.org 0x3fff
-    .byte 0xaa
 .org 0x4000
     .long 0, 0x9000, 0x10           /* TSS: ESP0, SS0 */
     .zero 90
@@ -232,6 +230,8 @@ idt_ptr:
     .long 0xa0a0a0a0
 .org 0xb000
     .long 0xb0b0b0b0
+.org 0xbfff
+    .byte 0xaa
 .org 0xc000
     .long 0xc0c0c0c0
 .org 0xd000

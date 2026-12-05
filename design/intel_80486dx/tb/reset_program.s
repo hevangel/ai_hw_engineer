@@ -31,4 +31,12 @@
     fdivp
     fwait
     fnclex
+    movl $0x11223344, 0x180
+    movl 0x180, %edi
+    movw $0xffff, %ax
+    movw %ax, %ds
+    movl 0x190, %edx                /* A20 enabled: physical 0x100180. */
+    movl 0x190, %ebp                /* A20 masked: cached physical 0x180. */
+    xorw %ax, %ax
+    movw %ax, %ds
     hlt
