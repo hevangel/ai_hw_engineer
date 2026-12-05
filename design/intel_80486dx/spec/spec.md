@@ -43,10 +43,43 @@ The shared x87 engine takes operands over an internal link, with no external cop
 ### Integration assumptions and limits
 
 - The 386 connection supplies byte-addressed operations and holds them until acknowledged. The i486 top splits accesses at word boundaries, applies byte lanes, reassembles reads and forwards external cycle attributes.
-- The current top inhibits new cache allocations during paged accesses pending effective PCD/PWT propagation from page-table entries. The core retains the shared 386 translation behavior. i486-specific paging, alignment checks and test registers remain open.
 - BSWAP with a 16-bit operand size has an undefined result. This model performs the 32-bit operation in that case.
 - The x87 implementation reuses the 387 sequencer and arithmetic. Reset without BIST, complete instruction and exception equivalence, and native numeric error timing require separate checks.
 - The pin-level profile below covers 32-bit transfers. The software smoke tests qualify the exercised CPU and bus paths.
+
+## Paging, write protection and alignment
+
+The i486 profile has a 32-entry, four-way TLB for 4 KiB pages. A refill
+prefers an invalid way, then uses the tree pseudo-LRU policy from Intel
+240440-002 §§4.5.5 and 5.8. Permission or dirty-bit misses refill the
+matching way. INVLPG invalidates the matching linear page without
+reading the operand, and its memory form requires CPL 0 in protected
+mode. MOV to CR3 invalidates all entries.
+
+CR0.WP makes supervisor writes respect both levels of the page table.
+User access requires the U/S bit at both levels, and protected writes
+require R/W at both levels. The effective cache controls come from CR3
+for directory accesses and unpaged or bypass cycles, the PDE for table
+accesses and the PTE for translated data and instruction accesses.
+PCD/PWT travel separately for each half of a page-split request.
+CR0.CD forces PCD high. These paths follow Intel 240440-002
+§§4.5.3–4.5.5 and 5.6. The combined user-permission and INVLPG privilege
+rules follow Table 6-4 and §26 of the [1992 Intel486 Programmer’s Reference Manual](https://bitsavers.trailing-edge.com/components/intel/80486/1992_Intel_486_Programmers_Reference_Manual.pdf).
+
+When CPL is 3 and CR0.AM and EFLAGS.AC are both set, an unaligned
+scalar word or dword raises #AC with error code zero. Segment faults
+and faults translating either page take precedence. The check uses the
+original linear address before the data transfer. The i486 profile
+carries AC through the 32-bit flags and exception paths. See Intel's
+programmer's reference §9.9.16 and Table 9-6.
+
+The translation engine retains the shared model's conservative TLB
+flush on MOV to CR0 and its transactional page-table updates. Intel
+240440-002 §4.5.5 also specifies locked re-reads before accessed/dirty
+updates. The shared engine currently writes from the original read. The
+alignment implementation covers scalar accesses. Composite operands,
+x87 alignment, diagnostic cache/TLB registers and native page-table
+update bus timing need separate work.
 
 ## Native 32-bit bus profile
 

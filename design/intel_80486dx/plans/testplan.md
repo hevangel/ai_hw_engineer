@@ -17,3 +17,10 @@ Run the reset program through both the word interface and pin sequencer.
 Check an unmasked x87 exception, FERR#, and WAIT resuming with IGNNE#.
 On the native sequencer, test wait states, simultaneous RDY#/BRDY#, fresh
 ADS# on non-burst beats, continued BRDY# transfers, and HOLD versus LOCK#.
+
+The protected-mode paging ROM checks the exact saved EIP and error
+code on supervisor write-protect, user permission, nonpresent page,
+alignment and privileged INVLPG faults. Monitor page walks to verify
+four-way replacement and page-local invalidation. Check PCD/PWT
+on both halves of a page-split access and run from CPL 0 into CPL 3
+through the programmed GDT, IDT and TSS.

@@ -46,3 +46,17 @@ verilator --binary --timing --assert -Wall -j 2 --top-module tb_processor -I"$sh
 verilator --lint-only -Wall --top-module intel_80486dx_native32 -I"$shared" -I"$x87" \
     "${shared_rtl[@]}" "$cache" "$controller" src/intel_80486dx.sv \
     src/intel_80486dx_bus32.sv src/intel_80486dx_native32.sv
+
+as --32 tb/paging_program.s -o "$build_dir/paging.o"
+ld -m elf_i386 -Ttext=0 --entry=0x6000 "$build_dir/paging.o" -o "$build_dir/paging.elf"
+objcopy -O binary -j .text "$build_dir/paging.elf" "$build_dir/paging.bin"
+od -An -v -tx1 "$build_dir/paging.bin" > "$build_dir/paging.hex"
+program_symbol() {
+    nm -n "$build_dir/paging.elf" | awk -v name="$1" '$3 == name { print $1 }'
+}
+verilator --binary --timing --assert -Wall -j 2 --top-module tb_paging -I"$shared" -I"$x87" \
+    --Mdir "$build_dir/tb_paging" "${shared_rtl[@]}" "$cache" "$controller" \
+    src/intel_80486dx.sv tb/tb_paging.sv
+"$build_dir/tb_paging/Vtb_paging" "+rom=$build_dir/paging.hex" \
+    "+pf=$(program_symbol pf_handler)" "+ac=$(program_symbol ac_handler)" \
+    "+gp=$(program_symbol gp_handler)" "+user=$(program_symbol user_mode)"

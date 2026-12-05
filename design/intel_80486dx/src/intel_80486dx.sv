@@ -46,8 +46,8 @@ module intel_80486dx #(
     logic internal_fpu, fpu_cmd, fpu_request, fpu_busy_n, fpu_error_n;
     logic [15:0] unused_fpu_cw, unused_fpu_sw, unused_fpu_tw;
     logic [639:0] unused_fpu_registers;
-    logic [4:3] first_page_control;
-    logic [31:29] cache_control;
+    logic [1:0] page_control;
+    logic [30:29] cache_control;
     logic cache_req, cache_ready, cache_rsp, cache_rsp_ready;
     logic second_word, crossing, control_flush;
     logic [7:0] lanes;
@@ -85,12 +85,10 @@ module intel_80486dx #(
         .regs_o(unused_fpu_registers)
     );
 
-    assign cache_control = debug_state[34*32 + 29 +: 3];
-    assign first_page_control = debug_state[36*32 + 3 +: 2];
-    // ASSUMPTION: Disable allocation for all paged accesses until the core
-    // exposes the effective PCD/PWT bits. CR3 supplies them with paging off.
-    assign mem_pcd = cache_control[30] || cache_control[31] || first_page_control[4];
-    assign mem_pwt = first_page_control[3];
+    assign cache_control = debug_state[34*32 + 29 +: 2];
+    assign page_control = debug_state[54*32 +: 2];
+    assign mem_pcd = cache_control[30] || page_control[1];
+    assign mem_pwt = page_control[0];
 
     // The core holds its request until ack. Requests that span an aligned word
     // are issued in two parts, with the second response completing the request.
