@@ -22,7 +22,7 @@ module tb_irq;
     logic [31:0] d_i;
     logic [3:0] dp_i, dp_o;
     logic dp_oe, pchk_n;
-    logic hlda, breq, bus_oe, addr_oe, ads_n, blast_n, lock_n;
+    logic hlda, breq, bus_oe, addr_oe, ads_n, blast_n, plock_n, lock_n;
     logic [31:2] a_o;
     logic [3:0] be_n;
     logic mio_o, dc_o, wr_o, pcd_o, pwt_o;
@@ -84,7 +84,7 @@ module tb_irq;
             if (!eads_n)
                 external_line <= 32'haabb_ccdd;
             if (!ready_n) begin
-                assert (breq && bus_oe && !hlda && (!ken_n || !blast_n) &&
+                assert (breq && bus_oe && !hlda && (!ken_n || !blast_n) && plock_n == !blast_n &&
                         pcd_o == debug_state[34*32+30] && !pwt_o)
                     else $fatal(1, "wrong pin state at the acknowledged data edge");
                 if (inta) begin

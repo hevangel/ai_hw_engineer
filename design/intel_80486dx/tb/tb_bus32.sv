@@ -29,7 +29,7 @@ module tb_bus32;
     logic [31:0] d_i = 32'h44332211;
     logic [3:0] dp_i = 0, dp_o;
     logic dp_oe, pchk_n;
-    logic hlda, breq, bus_oe, addr_oe, ads_n, blast_n, lock_n;
+    logic hlda, breq, bus_oe, addr_oe, ads_n, blast_n, plock_n, lock_n;
     logic [31:2] a_o;
     logic [3:0] be_n;
     logic mio_o, dc_o, wr_o, pcd_o, pwt_o;
@@ -46,6 +46,8 @@ module tb_bus32;
     task automatic status(input logic ads, input logic blast,
                           input logic ack, input logic cacheable);
         #1;
+        if (dut.pin_ready)
+            assert (plock_n == !blast_n) else $fatal(1, "wrong PLOCK on data edge");
         assert ({ads_n, blast_n, mem_ready, mem_cacheable} == {ads, blast, ack, cacheable})
             else $fatal(1, "ADS#/BLAST#/ack/KEN %b%b%b%b vs %b%b%b%b",
                         ads_n, blast_n, mem_ready, mem_cacheable, ads, blast, ack, cacheable);
@@ -314,7 +316,7 @@ module tb_bus32;
         brdy_n = 1;
         tick();
         assert (hlda && !bus_oe && !addr_oe);
-        $display("PASS: native 32/16/8-bit ADS, BLAST, KEN, READY/BRDY, HOLD, LOCK, BOFF, AHOLD, INTA and parity");
+        $display("PASS: native 32/16/8-bit ADS, BLAST, KEN, READY/BRDY, HOLD, LOCK, BOFF, AHOLD, INTA, parity and PLOCK");
         $finish;
     end
 endmodule

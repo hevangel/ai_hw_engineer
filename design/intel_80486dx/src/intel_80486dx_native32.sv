@@ -30,6 +30,7 @@ module intel_80486dx_native32 #(
     output logic         addr_oe,
     output logic         ads_n,
     output logic         blast_n,
+    output logic         plock_n,
     output logic         lock_n,
     output logic [31:2]  a_o,
     output logic [3:0]   be_n,

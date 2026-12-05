@@ -37,6 +37,7 @@ module intel_80486dx_bus32 (
     output logic        addr_oe,
     output logic        ads_n,
     output logic        blast_n,
+    output logic        plock_n,
     output logic        lock_n,
     output logic [31:2] a_o,
     output logic [3:0]  be_n,
@@ -96,6 +97,9 @@ module intel_80486dx_bus32 (
     assign bus_oe = rst_n && !hlda && state != BACKOFF;
     assign addr_oe = bus_oe && !address_held;
     assign ads_n = !(rst_n && mem_valid && (state == T1));
+    // Intel 240440-002 §7.2.7. Cache fills and bus-sized retries
+    // share the same continuation as BLAST#, with opposite polarity.
+    assign plock_n = !(bus_oe && state == T2 && mem_valid && more_data);
     assign blast_n = !(rst_n && state == T2 && mem_valid && !more_data);
     assign lock_n = !(bus_oe && (mem_locked || mem_inta));
     assign a_o = mem_inta ? {29'b0, !inta_second} : mem_addr;

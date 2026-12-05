@@ -8,4 +8,4 @@ Run `bash scripts/run_all.sh` from this directory with Verilator, Yosys, a C++ t
 
 To include the firmware smoke test, supply `I486_POST_ROM` as the absolute
 path to the pinned 64 KiB Bochs legacy BIOS. The suite checks the image's
-SHA-256 before use. The test stops at PIT initialization. [Pinned BIOS image](https://raw.githubusercontent.com/bochs-emu/Bochs/21643e717a713369c246095d49a422fea3c6ed80/bochs/bios/BIOS-bochs-legacy)
+SHA-256 before use. The test runs through PIC initialization with modeled keyboard-controller and RTC responses. [Pinned BIOS image](https://raw.githubusercontent.com/bochs-emu/Bochs/21643e717a713369c246095d49a422fea3c6ed80/bochs/bios/BIOS-bochs-legacy)

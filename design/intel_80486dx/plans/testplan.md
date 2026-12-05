@@ -38,8 +38,13 @@ AHOLD/EADS# invalidation and checks the new value after the reload.
 
 The optional Bochs legacy BIOS ROM uses the unmodified image from the
 pinned Bochs revision. Check the high reset vector, the exact instruction
-offsets of 11 DMA/CMOS/PIT transactions, the cleared BIOS data area and
-the installed timer interrupt vector at the end of PIT initialization.
+offsets of 45 DMA, CMOS, PIT, port-probe, RTC and PIC transactions, the
+cleared BIOS data area, timer and video vector installation, and the
+BIOS tick count for a fixed RTC time. Check the keyboard controller
+command order, response consumption and buffer polling.
+
+The native pin tests check PLOCK# against BLAST# on accepted cache-fill
+and narrow-bus beats.
 
 Parity tests check even write parity, ignore a mismatch on inactive
 narrow-bus lanes and on an aborted read, and observe a one-clock PCHK#

@@ -121,4 +121,8 @@ with bad parity on a transferred lane. It stays inactive for aborted
 beats, writes and interrupt acknowledges. Parity status does not
 change the data or raise a CPU exception. See Intel 240440-002 §6.2.4.
 
-PLOCK#, BIST and physical timing still need implementation or qualification.
+PLOCK# reports a pending continuation during a cache line fill or a
+word split by BS8# or BS16#. It is valid on the data-completion edge,
+with polarity opposite BLAST# for those transfers. Pseudo-locking for
+processor-issued multiword x87 and descriptor operands, BIST, and
+physical timing still need implementation or qualification.
