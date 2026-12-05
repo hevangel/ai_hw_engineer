@@ -1,13 +1,21 @@
-# Intel i486 DX cache array verification
+# Intel i486 DX verification
 
 From the design directory, run `bash scripts/run_all.sh` with Verilator,
-a C++ toolchain and Yosys on the path.
+Yosys, a C++ toolchain and GNU binutils on the path. Results below use
+Verilator 5.048 and Yosys 0.52.
 
 | Check | Result |
 | --- | --- |
-| `bash scripts/run_formal.sh` | Yosys 0.52 proved the assertions by temporal induction for representative set zero and found a reachable reset → fill → hit trace. |
-| `bash scripts/run_sim.sh` | Verilator 5.032 passed `--lint-only -Wall` and 3,115 directed lookup checks. The test fills and reads every way, set and word and exercises all 16 store masks. |
-| `bash scripts/run_synth.sh` | Yosys 0.52 generic synthesis and structural checks passed with four tag memories and four data memories inferred. |
+| Cache array | 3,115 directed lookups passed across all ways and sets, including all 16 store masks. Yosys proved the invariants at representative set zero and found a reachable fill followed by a hit. |
+| Cache controller | Directed fill, replacement, store, bypass, snoop and stalled-transfer cases passed. Eight-step SAT checks passed against an abstracted array, with a reachable fill. |
+| Native 32-bit sequencer | The pin-level simulation passed wait-state, cache-burst, READY#/BRDY#, HOLD and LOCK# checks. Eight-step SAT checks passed with a reachable transfer. |
+| Processor reset program | Both interfaces reached HLT with 33 exact post-instruction addresses and 53 instruction bus words. The program checked reset, BSWAP, XADD, CMPXCHG, misaligned transfers, INVD, WBINVD, x87 arithmetic, FERR# and IGNNE#. |
+| Lint and synthesis | Both processor tops passed Verilator lint. The cache controller and native bus sequencer passed Yosys generic synthesis and structural checks. |
 
-The cache controller, processor integration, historical software,
-native bus timing and physical hardware remain future milestones.
+The shared core also passed the existing 386 lint and review scripts in
+`design/intel_80386/intel_80386dx/scripts/`. The DX review passed 86 checks and the SX
+review passed 15 checks.
+
+The reset program is a directed test ROM. Historical BIOS and DOS runs,
+full integer and x87 instruction coverage, i486-specific paging, remaining
+native bus behavior and physical validation are still open.

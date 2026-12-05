@@ -1,6 +1,6 @@
 # Intel i486 DX specification
 
-The first target is Intel's original 32-bit i486 with an integrated floating-point unit and an 8 KiB on-chip cache. The [November 1989 Intel data sheet](https://bitsavers.trailing-edge.com/components/intel/80486/240440-002_i486_Microprocessor_Nov89.pdf) (240440-002), §§5.1–5.3, pp. 73–74, defines a unified, physically addressed, four-way cache with 128 sets, 16-byte lines and one valid bit per line. In normal write-through operation, a store updates the cache on a hit and never allocates on a miss. The external write itself belongs to the future bus controller.
+The first target is Intel's original 32-bit i486 with an integrated floating-point unit and an 8 KiB on-chip cache. The [November 1989 Intel data sheet](https://bitsavers.trailing-edge.com/components/intel/80486/240440-002_i486_Microprocessor_Nov89.pdf) (240440-002), §§5.1–5.3, pp. 73–74, defines a unified, physically addressed, four-way cache with 128 sets, 16-byte lines and one valid bit per line. In normal write-through operation, a store updates the cache on a hit and never allocates on a miss. The cache controller forwards write-through transactions to the external bus interface.
 
 ## Cache array interface
 
@@ -15,6 +15,52 @@ One physical byte address drives combinational lookup and identifies the target 
 
 ## Assumption ledger
 
-The word interface, atomic fill, external victim selection, combinational lookup and operation priority are implementation choices for the standalone array. They model the stable cache state between transactions and require validation when the array is connected to the core and native bus. Intel §5.3 specifies the replacement policy and line-fill behavior that the future controller must implement.
+The word interface, atomic fill, external victim selection, combinational lookup and operation priority are implementation choices for the standalone array. They model the stable cache state between transactions and require validation when the array is connected to the core and native bus. The cache controller applies Intel’s line-fill and replacement policy above this interface.
 
-Instruction execution, paging, CR0 cache policy, KEN#, bus bursts, write buffering, external snoop timing, integrated x87 and physical timing belong to later milestones.
+## Cache controller
+
+Intel 240440-002 §§5.2–5.6, §6.3, §§7.2.3–7.2.4 and §7.2.8 specify cache policy and bus interaction.
+
+- With CD clear, a normal memory read miss can begin a four-word fill if PCD is clear and the bus reports KEN asserted at the first transfer. Request the critical word first and XOR its word index with 0, 1, 2 and 3 for the Table 7.7 transfer order. Sample KEN again at the final word before installing the line.
+- Read hits use the stored word even with cache fills disabled. Locked reads and non-memory cycles use the bus. A write miss uses the bus without allocation. A write hit updates enabled bytes and also uses the bus unless NW suppresses write-through.
+- Select the lowest invalid way. If all ways are valid, use the three-bit tree in Figure 5.2. Update the tree on hits and completed allocations. Reset and flush clear all tree bits.
+- When NW allows snooping, invalidate any matching line. A same-line snoop concurrent with the first transfer or later prevents installation. The initiating requester still receives the first word. The bus side supplies coherent data when invalidation precedes the first transfer.
+
+### Transaction interface assumptions
+
+The controller accepts aligned word requests with byte enables over a ready/valid interface and returns one response per request. The bus adapter completes one 32-bit word at a time and reports the appropriately sampled KEN as `mem_cacheable`. When it reports a cacheable first transfer, it must return all 32 data bits regardless of the requested byte enables. Subsequent fill transfers request all four bytes. A flush can cancel installation while an accepted transfer drains. Reset cancels outstanding controller work and requires the bus adapter to reset as well.
+
+The controller serializes architectural accesses and commits write-through stores after external completion. The 32-bit pin wrapper translates these transfers into native bus cycles. Dynamic 8/16-bit transfers and hardware write buffering remain open. The execution core must enforce legal CR0 encodings and supply effective paging cache controls.
+
+## Execution and numeric units
+
+The transaction top uses the shared 386 execution RTL with the i486 profile selected. Intel 240440-002 Table 6.2 defines reset EIP and CR0. The EDX stepping byte is configurable because it varies by physical chip. MOV to CR0 rejects NW with CD clear and PG with PE clear as specified in Tables 2.2 and 2.3.
+
+The i486 profile adds BSWAP, XADD, CMPXCHG, INVD and WBINVD. Encodings follow Intel 240440-002 §10.1 and its November 1989 CMPXCHG revision. The [Intel programmer's reference](https://bitsavers.trailing-edge.com/components/intel/80486/i486_Processor_Programmers_Reference_Manual_1990.pdf), §12.2.2 and the individual instruction entries, defines the operations. INVD emits Flush, while WBINVD emits Write Back followed by Flush, using the Table 7.8 byte lanes. The transaction top invalidates its array when it acknowledges the Flush cycle.
+
+The shared x87 engine takes operands over an internal link, with no external coprocessor I/O transactions. FERR# indicates the x87 error summary. CR0.NE selects exception 16 at the next waiting floating-point instruction. In compatibility mode an unmasked error stalls waiting operations unless IGNNE# is asserted, and no-wait control operations can still execute. These controls follow Intel 240440-002 §2.1.2 and the numeric error pin descriptions.
+
+### Integration assumptions and limits
+
+- The 386 connection supplies byte-addressed operations and holds them until acknowledged. The i486 top splits accesses at word boundaries, applies byte lanes, reassembles reads and forwards external cycle attributes.
+- The current top inhibits new cache allocations during paged accesses pending effective PCD/PWT propagation from page-table entries. The core retains the shared 386 translation behavior. i486-specific paging, alignment checks and test registers remain open.
+- BSWAP with a 16-bit operand size has an undefined result. This model performs the 32-bit operation in that case.
+- The x87 implementation reuses the 387 sequencer and arithmetic. Reset without BIST, complete instruction and exception equivalence, and native numeric error timing require separate checks.
+- The pin-level profile below covers 32-bit transfers. The software smoke tests qualify the exercised CPU and bus paths.
+
+## Native 32-bit bus profile
+
+The pin wrapper implements the T1 address strobe, T2 wait and data phase,
+RDY#/BRDY# completion, KEN# sampling on the clock before completion,
+BLAST# end-of-transfer indication and the Table 7.7 cache burst order.
+During a continuing line fill, RDY# starts the next word with a new ADS#.
+BRDY# continues the burst without another ADS#. RDY# takes precedence
+when both are asserted. HOLD grants ownership between transfers when
+LOCK# is inactive. Separate output-enable signals represent floating pins.
+
+The [Intel i486 data sheet](https://bitsavers.trailing-edge.com/components/intel/80486/240440-002_i486_Microprocessor_Nov89.pdf)
+§§6.2, 7.2.1–7.2.4 and 7.2.9 define these cycles. The wrapper assumes a
+32-bit bus and receives snoop addresses through a separate sampled port.
+Dynamic sizing, AHOLD, BOFF#, parity, A20M#, PLOCK#, the dual interrupt
+acknowledge sequence, BIST and physical timing still need implementation
+or qualification.

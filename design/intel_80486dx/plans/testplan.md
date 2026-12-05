@@ -3,3 +3,17 @@
 Check reset and flush, all 128 sets and four ways, every word offset, conflicting tags, replacement isolation, refresh of resident lines, partial and empty store masks, store miss, and line invalidation including an address within the line. Check command priority with coincident inputs. Expected values come from the written line, with independent byte-by-byte construction of store results.
 
 Full CPU qualification requires historical software and an independent execution and bus oracle. Cache array tests do not exercise those paths.
+
+The controller test checks critical-word order, KEN sampling, invalid-first
+and pseudo-LRU allocation, write-through and write-around, CD/NW and PCD,
+locked and non-memory bypasses, stalled transfers, and snoops during fills.
+
+The processor test uses an assembled ROM loaded at reset. Check every
+post-instruction EIP, reset signature, 486 integer instructions, misaligned
+memory transfers, cache special cycles and x87 arithmetic. Assert the x87
+result in memory and inspect the external bus for leaked coprocessor cycles.
+
+Run the reset program through both the word interface and pin sequencer.
+Check an unmasked x87 exception, FERR#, and WAIT resuming with IGNNE#.
+On the native sequencer, test wait states, simultaneous RDY#/BRDY#, fresh
+ADS# on non-burst beats, continued BRDY# transfers, and HOLD versus LOCK#.

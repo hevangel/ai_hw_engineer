@@ -4,6 +4,8 @@ module intel_80486dx_cache (
     input  logic         rst_n,
     input  logic [31:2]  addr,
     output logic         hit,
+    output logic [1:0]   hit_way,
+    output logic [3:0]   valid_ways,
     output logic [31:0]  read_data,
     input  logic         flush,
     input  logic         invalidate,
@@ -31,10 +33,13 @@ module intel_80486dx_cache (
     assign hit = |way_hit;
 
     always_comb begin
+        hit_way = '0;
         read_data = '0;
         for (int way = 0; way < WAYS; way++) begin
-            if (way_hit[way])
+            if (way_hit[way]) begin
+                hit_way = 2'(way);
                 read_data = way_data[32 * way +: 32];
+            end
         end
     end
 
@@ -48,7 +53,8 @@ module intel_80486dx_cache (
         logic write_word;
         logic [127:0] updated_line;
 
-        assign way_hit[way] = valid[set_index] && tags[set_index] == addr[31:11];
+        assign valid_ways[way] = valid[set_index];
+        assign way_hit[way] = valid_ways[way] && tags[set_index] == addr[31:11];
         assign way_data[32 * way +: 32] = lines[set_index][word_offset +: 32];
         assign write_line = rst_n && !flush && !invalidate && fill
                             && (hit ? way_hit[way] : fill_way == 2'(way));

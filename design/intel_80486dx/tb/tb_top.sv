@@ -3,6 +3,8 @@ module tb_top;
     logic rst_n = 0;
     logic [31:2] addr = '0;
     logic hit;
+    logic [1:0] hit_way;
+    logic [3:0] valid_ways;
     logic [31:0] read_data;
     logic flush = 0;
     logic invalidate = 0;
@@ -28,6 +30,8 @@ module tb_top;
         assert (hit === want_hit && read_data === want_data)
             else $fatal(1, "address %08x hit=%b data=%08x expected hit=%b data=%08x",
                         {addr, 2'b00}, hit, read_data, want_hit, want_data);
+        if (want_hit)
+            assert (valid_ways[hit_way]) else $fatal(1, "hit way must be valid");
         checks++;
     endtask
 

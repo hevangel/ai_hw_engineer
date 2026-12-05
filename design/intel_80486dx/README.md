@@ -1,8 +1,7 @@
 # Intel i486 DX (1989)
 
-Intel's i486 combined a 32-bit x86 core, an on-chip floating-point unit and a unified 8 KiB cache. The [April 1989 Intel data sheet](https://bitsavers.trailing-edge.com/components/intel/80486/i486_Data_Sheet_Apr89.pdf) dates the original i486 profile.
+Intel's i486 combined a 32-bit x86 core, an on-chip floating-point unit and a unified 8 KiB cache. The [April 1989 Intel data sheet](https://bitsavers.trailing-edge.com/components/intel/80486/i486_Data_Sheet_Apr89.pdf) dates the original i486 profile. The implementation targets the revised encodings and cache controls documented in Intel 240440-002, November 1989.
 
-This first milestone implements the four-way physical cache array. See the [specification](spec/spec.md), [implementation plan](plans/implementation_plan.md), [test plan](plans/testplan.md) and [verification report](report/final_report.md).
+The model runs from the reset vector to HLT with the cache controller, shared x86 execution core and integrated x87 arithmetic. It provides a word-transaction top and a 32-bit pin-facing wrapper. See the [specification](spec/spec.md), [implementation plan](plans/implementation_plan.md), [test plan](plans/testplan.md) and [verification report](report/final_report.md).
 
-Run `bash scripts/run_all.sh` from this directory for formal checks, lint,
-directed simulation and generic synthesis.
+Run `bash scripts/run_all.sh` from this directory with Verilator, Yosys, a C++ toolchain and GNU binutils.

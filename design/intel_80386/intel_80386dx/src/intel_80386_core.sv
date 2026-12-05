@@ -73,7 +73,10 @@
 `define C_DESC(SL,NEXT) begin d_sel <= 16'(SL); d_ret_state <= state; d_ret_step <= 6'(NEXT); \
   state <= S_DESC; dstep <= 6'd0; end
 
-module intel_80386_core (
+module intel_80386_core #(
+    parameter bit I486_PROFILE = 1'b0,
+    parameter logic [7:0] I486_STEPPING = 8'h00
+) (
     input  logic        clk,
     input  logic        rst_n,
     // Transaction port (physical addresses)
@@ -264,7 +267,7 @@ module intel_80386_core (
     iopl = eflags[13:12];
   end
 
-  intel_80386_decode u_decode (
+  intel_80386_decode #(.I486_PROFILE(I486_PROFILE)) u_decode (
       .window_i(ibuf), .code32_i(sattr[1][14]),
       .prefix_len_o(dc_prefix_len), .seg_override_o(dc_seg_override), .seg_o(dc_seg),
       .opsize32_o(dc_o32), .addrsize32_o(dc_a32), .lock_o(dc_lock), .rep_o(dc_rep),
@@ -338,7 +341,8 @@ module intel_80386_core (
     // FNSTSW, FNSTSW AX, FNCLEX, FNINIT).
     esc_ctl = (esc_mem && (opx[2:0] == 3'd1 || opx[2:0] == 3'd5) && modrm_q[5:4] == 2'b11) ||
               (opx[2:0] == 3'd7 && modrm_q == 8'hE0) ||
-              (opx[2:0] == 3'd3 && (modrm_q == 8'hE2 || modrm_q == 8'hE3));
+              (opx[2:0] == 3'd3 && (modrm_q == 8'hE2 || modrm_q == 8'hE3 ||
+                 (I486_PROFILE && (modrm_q == 8'hE0 || modrm_q == 8'hE1 || modrm_q == 8'hE4))));
     // Forms that leave the pointers unchanged (the processor-control set).
     esc_noptr = (opx[2:0] == 3'd3 && !esc_mem) || (opx[2:0] == 3'd7 && modrm_q == 8'hE0) ||
                 (esc_mem && (opx[2:0] == 3'd1 || opx[2:0] == 3'd5) && modrm_q[5]);
@@ -605,6 +609,7 @@ module intel_80386_core (
   logic xcont, xneg_a, xneg_b, xbig;
   logic [7:0] xq8, xr8;
   logic [1:0] sz;
+  logic [2:0] src_index, dst_index;
   logic [31:0] lhs, rhs, res, fl;
   integer lk;
   logic [63:0] alu_out;
@@ -638,7 +643,7 @@ module intel_80386_core (
       // table: CS=F000h with base FFFF0000h, EIP=FFF0h, EFLAGS=2, CR0 with
       // PE/MP/EM/TS/PG clear. DX holds the component identifier 0303h.
       for (lk = 0; lk < 8; lk = lk + 1) gpr[lk] <= 32'b0;
-      gpr[2] <= 32'h0000_0303;
+      gpr[2] <= I486_PROFILE ? {24'h000004, I486_STEPPING} : 32'h0000_0303;
       for (lk = 0; lk < 8; lk = lk + 1) begin
         sel[lk] <= 16'b0; sbase[lk] <= 32'b0; slimit[lk] <= 32'h0000_FFFF; sattr[lk] <= 17'h10093;
       end
@@ -648,7 +653,7 @@ module intel_80386_core (
       eip <= 32'h0000_FFF0;
       eflags <= 32'h0000_0002;
       // PRM 10.1: CR0.ET (bit 4) is set at reset when an 80387 is present.
-      cr0 <= {27'b0, cp_present_i, 4'b0};
+      cr0 <= I486_PROFILE ? 32'h6000_0000 : {27'b0, cp_present_i, 4'b0};
       cr2 <= 32'b0; cr3 <= 32'b0; dr6 <= 32'hFFFF_0FF0; dr7 <= 32'h0000_0400;
       for (lk = 0; lk < 4; lk = lk + 1) dr[lk] <= 32'b0;
       tr6 <= 32'b0; tr7 <= 32'b0;
@@ -1423,7 +1428,7 @@ module intel_80386_core (
             9'b0_10011011: begin
               if (cr0[1] && cr0[3]) `C_FAULT(7)
               else if (!cp_present_i) `C_DONE(next_eip)
-              else if (!cp_busy_n_i) begin
+              else if (!cp_busy_n_i || (I486_PROFILE && !cr0[5] && !cp_error_n_i)) begin
                 if ((nmi_pend && !nmi_block) || (intr_i && eflags[intel_80386_pkg::FLAG_IF])) begin
                   fpos <= 5'd0; ibuf <= '0; ibad <= '0; ipf <= '0;
                   state <= S_BOUND;
@@ -1767,12 +1772,12 @@ module intel_80386_core (
               xb = {25'b0, esc_len(opx[2:0], modrm_q, o32)};
               case (step)
                 5'd0: begin
-                  if (cr0[2] || cr0[3]) `C_FAULT(7)
+                  if (cr0[2] || cr0[3] || (I486_PROFILE && !cp_present_i)) `C_FAULT(7)
                   else if (!cp_present_i) `C_DONE(next_eip)
                   else step <= 5'd6;
                 end
                 5'd6: begin
-                  if (!cp_busy_n_i) begin
+                  if (!cp_busy_n_i || (I486_PROFILE && !esc_ctl && !cr0[5] && !cp_error_n_i)) begin
                     if ((nmi_pend && !nmi_block) || (intr_i && eflags[intel_80386_pkg::FLAG_IF])) begin
                       fpos <= 5'd0; ibuf <= '0; ibad <= '0; ipf <= '0;
                       state <= S_BOUND;
@@ -2207,6 +2212,91 @@ module intel_80386_core (
               endcase
             end
 
+            // i486 additions from Intel 240440-002, §§5.7, 7.2.11 and 10.1.
+            9'b1_0000100?: begin
+              if (!I486_PROFILE) `C_UD
+              else if (pe && cpl != 2'd0) `C_FAULT(13)
+              else if (step == 5'd0 || (opx[0] && step == 5'd1)) begin
+                // Byte lanes select Write Back (3) and Flush (1).
+                mem_addr <= (opx[0] && step == 5'd0) ? 32'd3 : 32'd1;
+                mem_size <= 3'd1; mem_we <= 1'b1; mem_io <= 1'b1;
+                mem_wdata <= 32'b0; mem_fetch <= 1'b0;
+                mem_split <= 1'b0; mem_part <= 1'b0; mem_special <= 1'b1;
+                ret_state <= S_EXEC; ret_step <= {1'b0, step} + 6'd1; state <= S_MEM;
+              end else `C_DONE(next_eip)
+            end
+
+            9'b1_11001???: begin // BSWAP r32
+              if (!I486_PROFILE) `C_UD
+              else begin
+                // ASSUMPTION: The undefined 16-bit operand form uses the 32-bit result.
+                xv = gpr[opx[2:0]];
+                gpr[opx[2:0]] <= {xv[7:0], xv[15:8], xv[23:16], xv[31:24]};
+                `C_DONE(next_eip)
+              end
+            end
+
+            9'b1_1100000?: begin // XADD r/m, reg
+              sz = opx[0] ? osz : 2'd0;
+              if (!I486_PROFILE) `C_UD
+              else if (step == 5'd0) begin
+                `RD_RMW(`C_SIZE(sz))
+              end else if (step == 5'd1) begin
+                xa = rm_value(sz);
+                xb = getr(rg, sz);
+                alu_out = intel_80386_pkg::alu(intel_80386_pkg::ALU_ADD, sz, xa, xb, 1'b0);
+                fl = fmerge(intel_80386_pkg::STATUS_FLAGS, alu_out[63:32]);
+                if (is_mem) begin
+                  t0 <= xa;
+                  t1 <= fl;
+                  `C_DMEM(seg, ea, `C_SIZE(sz), 1'b1, alu_out[31:0], 5'd2)
+                end else begin
+                  // Merge both writes when AL/AH (or identical operands) share a register.
+                  src_index = ridx(rg, sz);
+                  dst_index = ridx(rm, sz);
+                  xv = merge_reg(gpr[src_index], rhigh(rg, sz), sz, xa);
+                  if (src_index != dst_index)
+                    gpr[src_index] <= xv;
+                  gpr[dst_index] <= merge_reg(src_index == dst_index ? xv : gpr[dst_index],
+                                             rhigh(rm, sz), sz, alu_out[31:0]);
+                  eflags <= fl;
+                  `C_DONE(next_eip)
+                end
+              end else begin
+                `C_SETR(rg, sz, t0)
+                eflags <= t1;
+                `C_DONE(next_eip)
+              end
+            end
+
+            9'b1_1011000?: begin // CMPXCHG r/m, reg (November 1989 encoding)
+              sz = opx[0] ? osz : 2'd0;
+              if (!I486_PROFILE) `C_UD
+              else if (step == 5'd0) begin
+                `RD_RMW(`C_SIZE(sz))
+              end else if (step == 5'd1) begin
+                xa = rm_value(sz);
+                alu_out = intel_80386_pkg::alu(intel_80386_pkg::ALU_SUB, sz, getr(3'd0, sz), xa, 1'b0);
+                fl = fmerge(intel_80386_pkg::STATUS_FLAGS, alu_out[63:32]);
+                if (is_mem) begin
+                  // The write cycle occurs even when comparison fails.
+                  t0 <= xa;
+                  t1 <= fl;
+                  `C_DMEM(seg, ea, `C_SIZE(sz), 1'b1,
+                          fl[intel_80386_pkg::FLAG_ZF] ? getr(rg, sz) : xa, 5'd2)
+                end else begin
+                  if (fl[intel_80386_pkg::FLAG_ZF]) begin `SET_RM(sz, getr(rg, sz)) end
+                  else begin `C_SETR(3'd0, sz, xa) end
+                  eflags <= fl;
+                  `C_DONE(next_eip)
+                end
+              end else begin
+                if (!t1[intel_80386_pkg::FLAG_ZF]) begin `C_SETR(3'd0, sz, t0) end
+                eflags <= t1;
+                `C_DONE(next_eip)
+              end
+            end
+
             // CLTS (0F 06)
             9'b1_00000110: begin
               if (pe && cpl != 2'd0) `C_FAULT(13)
@@ -2219,6 +2309,9 @@ module intel_80386_core (
               if (pe && cpl != 2'd0) `C_FAULT(13)
               // DR7.GD: any MOV to or from a debug register raises #DB
               // (fault) with DR6.BD; GD is cleared on entry.
+              else if (I486_PROFILE && opx[7:0] == 8'h22 && rg == 3'd0 &&
+                       ((!gpr[rm][30] && gpr[rm][29]) || (gpr[rm][31] && !gpr[rm][0])))
+                `C_FAULT(13)
               else if (opx[0] && dr7[13]) begin
                 dr6 <= (dr6 & 32'hFFFF_6FF0) | 32'h0000_2000;
                 dr7[13] <= 1'b0;
@@ -2610,6 +2703,7 @@ module intel_80386_core (
       9'b0_1111111?: ok = (rg == 3'd0 || rg == 3'd1);
       9'b1_10101011, 9'b1_10110011, 9'b1_10111011: ok = 1'b1;
       9'b1_10111010: ok = (rg >= 3'd5);
+      9'b1_1011000?, 9'b1_1100000?: ok = I486_PROFILE;
       default: ok = 1'b0;
     endcase
     lockable = ok && is_mem;

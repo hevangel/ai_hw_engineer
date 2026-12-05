@@ -1,6 +1,6 @@
 # Implementation plan
 
-1. Build and verify the physically addressed cache array against Intel 240440-002 §§5.1–5.3.
-2. Add the cache controller for replacement, cacheability, line fills, write-through, write buffering and snoop ordering. Use Intel's native bus timing diagrams for the external interface.
-3. Audit the existing [80386 execution core](../../intel_80386/) for portable logic. Implement the 486-specific instruction, exception, paging, reset and x87 contracts against the 486 manuals.
-4. Qualify the integrated processor with independent traces, exact instruction addresses, historical BIOS and DOS runs, and a separate native bus and hardware acceptance pass.
+1. Implement the physically addressed cache array and controller against Intel 240440-002. The transaction model now covers replacement, line fills, write-through and invalidation.
+2. Bring up the shared x86 execution engine and internal x87 with the i486 reset profile and first instruction deltas. Extend the profile with remaining paging, alignment, bus and exception semantics. Verify the full integer and floating-point behavior against independent traces.
+3. Extend the 32-bit native sequencer with dynamic bus sizing, full arbitration, write buffering, interrupt acknowledge and BIST. Use Intel’s timing diagrams to qualify pin-level behavior.
+4. Run an authentic i486 BIOS and DOS regression with exact instruction addresses. Qualify the integrated design with native bus and physical-hardware evidence.
