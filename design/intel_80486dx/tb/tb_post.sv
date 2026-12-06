@@ -24,7 +24,7 @@ module tb_post;
     logic vga_attr_data, vga_retrace;
     int vga_writes;
     logic pic_done, vga_entered, banner_done, int19_entered, boot_sector_entered;
-    logic disk_present, ata_selected, read_mbr;
+    logic disk_present, ata_selected, read_mbr, unused_ata_irq;
     logic [31:0] ata_rdata;
     int identifies, sectors_read;
     string disk_path;
@@ -103,7 +103,7 @@ module tb_post;
         .clk, .rst_n, .enabled(disk_present), .image_path(disk_path),
         .valid(mem_ready && mem_io), .write_cycle(mem_write), .address(address[15:0]),
         .be(mem_be), .wdata(mem_wdata), .selected(ata_selected), .rdata(ata_rdata),
-        .identifies, .sectors_read, .read_mbr
+        .identifies, .sectors_read, .read_mbr, .irq(unused_ata_irq)
     );
 
     assign address = {mem_addr, 2'b00};

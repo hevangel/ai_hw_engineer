@@ -23,3 +23,6 @@ It verifies the image's SHA-256 and prepares a temporary copy with a
 minimal `FDCONFIG.SYS` and `FDAUTO.BAT`. The firmware, boot sectors,
 FreeDOS kernel, and FreeCOM binaries come from the pinned upstream
 images. [FreeDOS 1.4 LiteUSB archive](https://download.freedos.org/1.4/FD14-LiteUSB.zip)
+
+Run the shared [Linux 1.2.13 bring-up test](../../system/linux_1_2_13/README.md)
+for the i386DX and i486DX.

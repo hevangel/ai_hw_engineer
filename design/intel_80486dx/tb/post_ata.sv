@@ -9,7 +9,7 @@ module post_ata (
     output logic selected,
     output logic [31:0] rdata,
     output int identifies, sectors_read,
-    output logic read_mbr
+    output logic read_mbr, irq
 );
     // Geometry from the FreeDOS LiteUSB image's VMDK descriptor.
     localparam int CYLINDERS = 65, HEADS = 16, SECTORS_PER_TRACK = 63;
@@ -17,11 +17,12 @@ module post_ata (
     logic [7:0] disk [DISK_SECTORS * SECTOR_BYTES];
     typedef enum logic [1:0] {Idle, Identify, ReadSectors} command_t;
     command_t transfer;
-    logic reset_busy;
+    logic reset_busy, irq_pending, irq_disabled;
     logic [7:0] count_reg, sector_reg, cyl_lo, cyl_hi, head_reg;
     logic [7:0] status;
     int lba, remaining, word_index;
 
+    assign irq = enabled && irq_pending && !irq_disabled;
     assign selected = address == 16'h1f0 || address == 16'h1f4 || address == 16'h3f4;
     assign status = head_reg[4] ? 8'h00 : reset_busy ? 8'h80 :
                     transfer == Idle ? 8'h50 : 8'h58;
@@ -87,6 +88,8 @@ module post_ata (
             end
             transfer <= Idle;
             reset_busy <= 0;
+            irq_pending <= 0;
+            irq_disabled <= 1;
             count_reg <= 1;
             sector_reg <= 1;
             cyl_lo <= 0;
@@ -105,12 +108,14 @@ module post_ata (
                 case (address)
                     16'h3f4: if (be[2]) begin
                         reset_busy <= wdata[18];
+                        irq_disabled <= wdata[17];
                         if (wdata[18]) begin
                             count_reg <= 1;
                             sector_reg <= 1;
                             cyl_lo <= 0;
                             cyl_hi <= 0;
                             transfer <= Idle;
+                            irq_pending <= 0;
                         end
                     end
                     // Task-file parameter writes reach both device positions.
@@ -127,7 +132,8 @@ module post_ata (
                                 else $fatal(1, "ATA command while busy");
                             word_index <= 0;
                             case (wdata[31:24])
-                                8'hec: transfer <= Identify;
+                                8'hec: begin transfer <= Identify; irq_pending <= 1; end
+                                8'h10, 8'h91: irq_pending <= 1; // Recalibrate and initialize parameters.
                                 8'h20: begin
                                     int start_lba, count;
                                     count = count_reg == 0 ? 256 : int'(count_reg);
@@ -144,6 +150,7 @@ module post_ata (
                                     lba <= start_lba;
                                     remaining <= count;
                                     transfer <= ReadSectors;
+                                    irq_pending <= 1;
                                 end
                                 default: $fatal(1, "unsupported ATA command %02x", wdata[31:24]);
                             endcase
@@ -151,6 +158,8 @@ module post_ata (
                     end
                     default: ;
                 endcase
+            end else if (address == 16'h1f4 && be[3]) begin
+                irq_pending <= 0;
             end else if (address == 16'h1f0 && be[0]) begin
                 assert (be == 4'b0011 && transfer != Idle && !head_reg[4])
                     else $fatal(1, "unexpected ATA data read");
@@ -166,6 +175,7 @@ module post_ata (
                         else begin
                             lba <= lba + 1;
                             remaining <= remaining - 1;
+                            irq_pending <= 1;
                         end
                     end
                 end else begin
