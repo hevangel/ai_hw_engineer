@@ -26,3 +26,11 @@ images. [FreeDOS 1.4 LiteUSB archive](https://download.freedos.org/1.4/FD14-Lite
 
 Run the shared [Linux 1.2.13 bring-up test](../../system/linux_1_2_13/README.md)
 for the i386DX and i486DX.
+
+For the Windows 3.1 standard-mode regression, set `I486_WINDOWS_DISK`
+to the absolute path of the pinned PCjs Windows 3.1 demo disk JSON,
+alongside the two Bochs ROM paths. The script converts the image into
+a temporary ATA disk and prepares PC DOS to load HIMEM and run `WIN /S`.
+The i486DX word-transaction fixture and i386DX pin fixture check for
+Program Manager window messages and writes to the VGA planar aperture.
+[PCjs Windows 3.1 demo disk](https://harddisks.pcjs.org/pcx86/20mb/PCDOS330-WIN310-VGA.json)

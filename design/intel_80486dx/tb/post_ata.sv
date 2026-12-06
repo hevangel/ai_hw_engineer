@@ -1,5 +1,9 @@
 // Primary ATA master for the boot fixture. The firmware uses polled PIO16.
-module post_ata (
+module post_ata #(
+    parameter int CYLINDERS = 65, HEADS = 16, SECTORS_PER_TRACK = 63,
+    parameter int DISK_SECTORS = 65536,
+    parameter bit WRITABLE = 0
+) (
     input logic clk, rst_n, enabled,
     input string image_path,
     input logic valid, write_cycle,
@@ -11,11 +15,9 @@ module post_ata (
     output int identifies, sectors_read,
     output logic read_mbr, irq
 );
-    // Geometry from the FreeDOS LiteUSB image's VMDK descriptor.
-    localparam int CYLINDERS = 65, HEADS = 16, SECTORS_PER_TRACK = 63;
-    localparam int DISK_SECTORS = 65536, SECTOR_BYTES = 512;
+    localparam int SECTOR_BYTES = 512;
     logic [7:0] disk [DISK_SECTORS * SECTOR_BYTES];
-    typedef enum logic [1:0] {Idle, Identify, ReadSectors} command_t;
+    typedef enum logic [1:0] {Idle, Identify, ReadSectors, WriteSectors} command_t;
     command_t transfer;
     logic reset_busy, irq_pending, irq_disabled;
     logic [7:0] count_reg, sector_reg, cyl_lo, cyl_hi, head_reg;
@@ -76,6 +78,16 @@ module post_ata (
         end
     end
 
+    task automatic advance_sector;
+        if (remaining == 1)
+            transfer <= Idle;
+        else begin
+            lba <= lba + 1;
+            remaining <= remaining - 1;
+        end
+        irq_pending <= 1;
+    endtask
+
     always @(posedge clk) begin
         if (!rst_n) begin
             if (enabled) begin
@@ -102,7 +114,18 @@ module post_ata (
             remaining <= 0;
             word_index <= 0;
         end else if (enabled && valid && selected) begin
-            if (write_cycle) begin
+            if (write_cycle && address == 16'h1f0 && be == 4'b0011) begin
+                assert (WRITABLE && transfer == WriteSectors && !head_reg[4])
+                    else $fatal(1, "unexpected ATA data write");
+                disk[lba*SECTOR_BYTES + 2*word_index] <= wdata[7:0];
+                disk[lba*SECTOR_BYTES + 2*word_index + 1] <= wdata[15:8];
+                if (word_index == SECTOR_BYTES/2 - 1) begin
+                    word_index <= 0;
+                    advance_sector();
+                end else begin
+                    word_index <= word_index + 1;
+                end
+            end else if (write_cycle) begin
                 assert ($onehot(be) && !(address == 16'h1f0 && be[0]))
                     else $fatal(1, "unsupported ATA write at %04x with byte enables %b", address, be);
                 case (address)
@@ -134,8 +157,10 @@ module post_ata (
                             case (wdata[31:24])
                                 8'hec: begin transfer <= Identify; irq_pending <= 1; end
                                 8'h10, 8'h91: irq_pending <= 1; // Recalibrate and initialize parameters.
-                                8'h20: begin
+                                8'h20, 8'h30: begin
                                     int start_lba, count;
+                                    assert (WRITABLE || wdata[31:24] == 8'h20)
+                                        else $fatal(1, "ATA write command on a read-only disk");
                                     count = count_reg == 0 ? 256 : int'(count_reg);
                                     if (head_reg[6]) begin
                                         start_lba = int'({head_reg[3:0], cyl_hi, cyl_lo, sector_reg});
@@ -149,8 +174,8 @@ module post_ata (
                                         else $fatal(1, "ATA read beyond disk: LBA %0d count %0d", start_lba, count);
                                     lba <= start_lba;
                                     remaining <= count;
-                                    transfer <= ReadSectors;
-                                    irq_pending <= 1;
+                                    transfer <= wdata[31:24] == 8'h20 ? ReadSectors : WriteSectors;
+                                    irq_pending <= wdata[31:24] == 8'h20;
                                 end
                                 default: $fatal(1, "unsupported ATA command %02x", wdata[31:24]);
                             endcase

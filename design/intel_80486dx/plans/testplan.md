@@ -57,6 +57,13 @@ output in VGA text memory and IRQ0 delivery through the BIOS timer
 handler. The fixture supplies a simulated PIT and a read-only ATA disk
 with CHS and LBA28 PIO16 reads.
 
+The optional Windows 3.1 standard-mode run uses the PCjs demo disk
+on its original ATA geometry. Check BIOS POST and the disk handoff
+before PC DOS loads HIMEM and launches `WIN /S`. Identify the archived
+Program Manager's window procedure in protected mode, verify creation
+and paint messages, and observe VGA graphics writes. Run the same
+disk on the i486DX transaction interface and i386DX pins.
+
 The native pin tests check PLOCK# against BLAST# on accepted cache-fill
 and narrow-bus beats.
 

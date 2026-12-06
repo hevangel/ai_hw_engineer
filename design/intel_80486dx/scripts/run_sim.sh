@@ -9,6 +9,10 @@ if [[ -n ${I486_DOS_DISK:-} && -z ${I486_VGA_ROM:-} ]]; then
     printf '%s\n' "I486_DOS_DISK requires I486_VGA_ROM and I486_POST_ROM" >&2
     exit 1
 fi
+if [[ -n ${I486_WINDOWS_DISK:-} && -z ${I486_VGA_ROM:-} ]]; then
+    printf '%s\n' "I486_WINDOWS_DISK requires I486_VGA_ROM and I486_POST_ROM" >&2
+    exit 1
+fi
 build_dir=$(mktemp -d)
 trap 'rm -rf "$build_dir"' EXIT
 cache=src/intel_80486dx_cache.sv
@@ -98,12 +102,23 @@ if [[ -n ${I486_POST_ROM:-} ]]; then
         od -An -v -tx1 "$I486_VGA_ROM" > "$build_dir/bochs-vga.hex"
         post_args+=("+vga=$build_dir/bochs-vga.hex")
     fi
+    dos_args=("${post_args[@]}")
     if [[ -n ${I486_DOS_DISK:-} ]]; then
         python3 scripts/prepare_dos_disk.py "$I486_DOS_DISK" "$build_dir/freedos.img"
-        post_args+=("+disk=$build_dir/freedos.img")
+        dos_args+=("+disk=$build_dir/freedos.img")
     fi
     verilator --binary --timing --assert -Wall -j 2 --top-module tb_post -I"$shared" -I"$x87" \
         --Mdir "$build_dir/tb_post" "${shared_rtl[@]}" "$cache" "$controller" \
-        src/intel_80486dx.sv tb/post_ata.sv tb/tb_post.sv
-    "$build_dir/tb_post/Vtb_post" "${post_args[@]}"
+        src/intel_80486dx.sv tb/post_ata.sv tb/post_vga_planes.sv tb/tb_post.sv
+    "$build_dir/tb_post/Vtb_post" "${dos_args[@]}"
+    if [[ -n ${I486_WINDOWS_DISK:-} ]]; then
+        python3 -B scripts/prepare_windows_disk.py "$I486_WINDOWS_DISK" "$build_dir/windows.img"
+        for cpu in 486 386; do
+            verilator --binary --timing --assert -Wall -j 2 --top-module tb_post -GWINDOWS_DISK=1 -GCPU="$cpu" \
+                -I"$shared" -I"$x87" --Mdir "$build_dir/tb_windows$cpu" \
+                "${shared_rtl[@]}" "$shared"/intel_80386{_pfq,dx_bus,dx}.sv "$cache" "$controller" \
+                src/intel_80486dx.sv tb/post_ata.sv tb/post_vga_planes.sv tb/tb_post.sv
+            "$build_dir/tb_windows$cpu/Vtb_post" "${post_args[@]}" "+disk=$build_dir/windows.img"
+        done
+    fi
 fi

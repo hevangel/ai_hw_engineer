@@ -15,10 +15,7 @@ STARTUP = {
 }
 
 
-def prepare(source, destination):
-    disk = bytearray(source.read_bytes())
-    if hashlib.sha256(disk).hexdigest() != IMAGE_SHA256:
-        raise SystemExit("I486_DOS_DISK does not match the pinned FreeDOS 1.4 LiteUSB disk")
+def replace_startup_files(disk, startup):
     volume = struct.unpack_from("<I", disk, 0x1C6)[0] * 512
     sector_size, spc, reserved, fats, entries = struct.unpack_from("<HBHBH", disk, volume + 11)
     fat_sectors = struct.unpack_from("<H", disk, volume + 22)[0]
@@ -28,18 +25,25 @@ def prepare(source, destination):
     updated = set()
     for entry in range(root, root + entries * 32, 32):
         name = bytes(disk[entry:entry + 11])
-        if name not in STARTUP:
+        if name not in startup:
             continue
         cluster, old_size = struct.unpack_from("<HI", disk, entry + 26)
-        contents = STARTUP[name]
+        contents = startup[name]
         if not (cluster >= 2 and len(contents) <= old_size <= spc * sector_size):
             raise SystemExit(f"unexpected startup file allocation: {name!r}")
         offset = data + (cluster - 2) * spc * sector_size
         disk[offset:offset + old_size] = contents.ljust(old_size, b"\0")
         struct.pack_into("<I", disk, entry + 28, len(contents))
         updated.add(name)
-    if updated != STARTUP.keys():
-        raise SystemExit("missing startup files in FreeDOS disk")
+    if updated != startup.keys():
+        raise SystemExit("missing startup files in boot disk")
+
+
+def prepare(source, destination):
+    disk = bytearray(source.read_bytes())
+    if hashlib.sha256(disk).hexdigest() != IMAGE_SHA256:
+        raise SystemExit("I486_DOS_DISK does not match the pinned FreeDOS 1.4 LiteUSB disk")
+    replace_startup_files(disk, STARTUP)
     destination.write_bytes(disk)
 
 

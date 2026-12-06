@@ -1,17 +1,19 @@
 // Bochs legacy BIOS cold POST and optional VGA and FreeDOS boot.
-module tb_post;
+module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486);
+    localparam bit WINDOWS = WINDOWS_DISK != 0;
+    localparam int RAM_SIZE = WINDOWS ? 8 * 1024 * 1024 : 1024 * 1024;
+    localparam int RAM_ADDRESS_BITS = $clog2(RAM_SIZE);
     logic clk = 0;
     logic rst_n = 0;
-    logic intr, nmi = 0, ignne_n = 1, a20m_n;
-    logic ferr_n, flush = 0, snoop_valid = 0;
-    logic [31:4] snoop_addr = 0;
+    logic intr, nmi = 0, a20m_n;
+    logic ferr_n;
     logic mem_valid, mem_fill_first, mem_fill_follow, mem_fill_last;
     logic [31:2] mem_addr;
     logic mem_write;
     logic [3:0] mem_be;
     logic [31:0] mem_wdata, mem_rdata;
     logic mem_io, mem_fetch, mem_locked, mem_inta, mem_special, mem_pcd, mem_pwt;
-    logic mem_ready, mem_cacheable;
+    logic mem_ready, inta_first;
     logic retire, halted, shutdown;
     logic [1791:0] debug_state;
 
@@ -28,12 +30,19 @@ module tb_post;
     logic [31:0] ata_rdata;
     int identifies, sectors_read;
     string disk_path;
-    logic [7:0] pic_mask;
+    logic [7:0] pic_mask, slave_mask;
+    logic pic_read_isr;
     logic timer_in_service;
     int timer_divider, timer_irqs;
     // Scale time for the simulator while leaving room to service each tick.
     localparam int PIT_CLOCKS_PER_IRQ = 50_000;
-    logic [7:0] ram [1048576];
+    logic [7:0] ram [RAM_SIZE];
+    logic kbd_next_mode, kbd_next_output;
+    bit windows_start, windows_desktop, progman_started, trace_io;
+    int graphics_writes;
+    logic vga_aperture;
+    logic [31:0] vga_plane_data;
+    bit seen_port [65536];
     logic [31:0] address;
     logic [7:0] cmos_index;
     int io_event, retired;
@@ -97,9 +106,58 @@ module tb_post;
         {16'ha2b1, 16'h00a1, 1'b1, 8'h8f}
     };
 
-    intel_80486dx dut (.*);
+    if (CPU == 486) begin : dx486
+        logic mem_cacheable;
+        logic ignne_n = 1, flush = 0, snoop_valid = 0;
+        logic [31:4] snoop_addr = 0;
+        assign mem_cacheable = 0;
+        assign inta_first = 0;
+        assign mem_ready = mem_valid;
+        intel_80486dx dut (.*);
+    end else begin : dx386
+        logic ads_n, mio, dc, lock_n, unused_doe, unused_hlda, unused_boundary;
+        logic [31:2] native_address;
+        logic [3:0] be_n;
+        always_ff @(posedge clk) begin
+            if (!rst_n)
+                mem_valid <= 0;
+            else
+                mem_valid <= !ads_n;
+        end
+        assign mem_ready = mem_valid;
+        assign mem_addr = {native_address[31:21],
+                           native_address[20] && (a20m_n || !mio || mem_special),
+                           native_address[19:2]};
+        assign mem_io = !mio;
+        assign mem_inta = !mio && !dc && !mem_write;
+        assign inta_first = mem_inta && native_address == 1;
+        assign mem_special = mio && !dc && mem_write;
+        assign mem_fetch = mio && !dc && !mem_write;
+        assign mem_be = ~be_n;
+        assign mem_fill_first = 0;
+        assign mem_fill_follow = 0;
+        assign mem_fill_last = 0;
+        assign mem_locked = !lock_n;
+        assign mem_pcd = 0;
+        assign mem_pwt = 0;
+        assign ferr_n = 1;
+        // The pin top keeps retirement as a simulation-only observation.
+        assign retire = dut.retire_unused;
+        intel_80386dx dut (
+            .clk, .rst_n, .ads_n, .a_o(native_address), .be_n, .mio_o(mio), .dc_o(dc),
+            .wr_o(mem_write), .lock_n(lock_n), .d_o(mem_wdata), .d_oe(unused_doe),
+            .d_i(mem_rdata), .ready_n(1'b0), .na_n(1'b1), .bs16_n(1'b1), .hold(1'b0),
+            .hlda(unused_hlda), .cp_present_i(1'b0), .pereq_i(1'b0), .busy_n(1'b1),
+            .error_n(1'b1), .intr_i(intr), .nmi_i(nmi), .rep_stop_i(1'b0),
+            .dbg_load_i(1'b0), .dbg_idx_i('0), .dbg_data_i('0), .pf_flush_i(1'b0),
+            .dbg_state_o(debug_state), .boundary_o(unused_boundary), .halted_o(halted),
+            .shutdown_o(shutdown)
+        );
+    end
 
-    post_ata ata (
+    post_ata #(.CYLINDERS(WINDOWS ? 615 : 65), .HEADS(WINDOWS ? 4 : 16),
+               .SECTORS_PER_TRACK(WINDOWS ? 17 : 63),
+               .DISK_SECTORS(WINDOWS ? 41820 : 65536), .WRITABLE(WINDOWS)) ata (
         .clk, .rst_n, .enabled(disk_present), .image_path(disk_path),
         .valid(mem_ready && mem_io), .write_cycle(mem_write), .address(address[15:0]),
         .be(mem_be), .wdata(mem_wdata), .selected(ata_selected), .rdata(ata_rdata),
@@ -107,9 +165,20 @@ module tb_post;
     );
 
     assign address = {mem_addr, 2'b00};
-    assign mem_ready = mem_valid;
-    assign mem_cacheable = 1'b0;
-
+    assign vga_aperture = WINDOWS && vga_present && !mem_io && address[31:16] == 16'h000a;
+    if (WINDOWS) begin : vga_planes
+        post_vga_planes planes (
+            .clk, .valid(mem_ready && vga_aperture), .write_cycle(mem_write),
+            .address(address[15:2]), .be(mem_be), .wdata(mem_wdata), .map_mask(vga_seq[2][3:0]),
+            .set_reset(vga_gc[0][3:0]), .enable_set_reset(vga_gc[1][3:0]),
+            .compare_color(vga_gc[2][3:0]), .compare_mask(vga_gc[7][3:0]),
+            .bit_mask(vga_gc[8]), .rotate(vga_gc[3][2:0]), .operation(vga_gc[3][4:3]),
+            .write_mode(vga_gc[5][1:0]), .read_map(vga_gc[4][1:0]), .read_mode(vga_gc[5][3]),
+            .rdata(vga_plane_data)
+        );
+    end else begin : flat_vga
+        assign vga_plane_data = '0;
+    end
     function automatic logic [31:0] state_word(input int index);
         return debug_state[32 * index +: 32];
     endfunction
@@ -121,6 +190,9 @@ module tb_post;
             8'h02: return 8'h02;
             8'h04: return 8'h01;
             8'h14: return 8'h02;
+            8'h15: return WINDOWS ? 8'h80 : 8'h00;
+            8'h16: return WINDOWS ? 8'h02 : 8'h00;
+            8'h18, 8'h31: return WINDOWS ? 8'h1c : 8'h00;
             8'h3d: return disk_present ? 8'h02 : 8'h00; // Hard disk first.
             8'h3f: return disk_present ? 8'h01 : 8'h00; // Skip the boot menu delay.
             default: return 8'h00;
@@ -129,7 +201,10 @@ module tb_post;
 
     function automatic logic [7:0] io_read(input logic [15:0] port);
         case (port)
+            16'h20: return {7'b0, pic_read_isr ? timer_in_service : intr};
             16'h21: return pic_mask;
+            16'ha0: return 0;
+            16'ha1: return slave_mask;
             16'h60: return keyboard_response[7:0];
             16'h64: return {7'b0, keyboard_pending != 0};
             16'h71: return cmos_value(cmos_index);
@@ -157,8 +232,10 @@ module tb_post;
                 mem_rdata[8 * lane +: 8] = rom[{address[15:2], 2'(lane)}];
             else if (vga_present && address[31:15] == 17'h18)
                 mem_rdata[8 * lane +: 8] = vga_rom[{address[14:2], 2'(lane)}];
-            else if (address[31:20] == 0)
-                mem_rdata[8 * lane +: 8] = ram[{address[19:2], 2'(lane)}];
+            else if (vga_aperture)
+                mem_rdata[8 * lane +: 8] = vga_plane_data[8 * lane +: 8];
+            else if (address < RAM_SIZE)
+                mem_rdata[8 * lane +: 8] = ram[{address[RAM_ADDRESS_BITS-1:2], 2'(lane)}];
         end
     end
 
@@ -166,6 +243,7 @@ module tb_post;
         if (!rst_n) begin
             intr <= 0;
             timer_in_service <= 0;
+            pic_read_isr <= 0;
             timer_divider <= 0;
             timer_irqs <= 0;
         end else begin
@@ -178,7 +256,7 @@ module tb_post;
                     timer_divider <= timer_divider + 1;
                 end
             end
-            if (mem_ready && mem_inta) begin
+            if (mem_ready && mem_inta && !inta_first) begin
                 assert (boot_sector_entered && intr && !timer_in_service && !mem_write &&
                         mem_be == 4'b0001 && address == 0)
                     else $fatal(1, "unexpected PIC interrupt acknowledge");
@@ -188,9 +266,16 @@ module tb_post;
             end
             if (boot_sector_entered && mem_ready && mem_io && !mem_inta &&
                 address == 32'h20 && mem_be[0]) begin
-                assert (mem_write && mem_wdata[7:0] == 8'h20 && timer_in_service)
-                    else $fatal(1, "unexpected PIC EOI");
-                timer_in_service <= 0;
+                if (WINDOWS) begin
+                    if (mem_write && mem_wdata[4:3] == 2'b01 && mem_wdata[1])
+                        pic_read_isr <= mem_wdata[0];
+                    if (mem_write && mem_wdata[5] && !mem_wdata[4])
+                        timer_in_service <= 0;
+                end else begin
+                    assert (mem_write && mem_wdata[7:0] == 8'h20 && timer_in_service)
+                        else $fatal(1, "unexpected PIC EOI");
+                    timer_in_service <= 0;
+                end
             end
         end
     end
@@ -201,6 +286,7 @@ module tb_post;
             cmos_index <= '0;
             a20m_n <= 1;
             pic_mask <= '1;
+            slave_mask <= '1;
             keyboard_command <= 0;
             keyboard_reads <= 0;
             flush_polls <= 0;
@@ -208,6 +294,9 @@ module tb_post;
             keyboard_response <= '0;
             keyboard_mode <= '0;
             keyboard_done <= 0;
+            graphics_writes <= 0;
+            kbd_next_mode <= 0;
+            kbd_next_output <= 0;
             seq_index <= '0;
             crtc_index <= '0;
             gc_index <= '0;
@@ -224,10 +313,13 @@ module tb_post;
                 vga_attr[i] <= '0;
             end
         end else if (mem_ready && !mem_inta) begin
-            assert (!mem_special && !mem_locked && !mem_pwt &&
+            assert ((WINDOWS && boot_sector_entered || !mem_special && !mem_locked && !mem_pwt) &&
                     !mem_fill_follow && !mem_fill_last && (!mem_pcd || !mem_fill_first))
                 else $fatal(1, "unexpected bus cycle at %08x", state_word(8));
-            if (mem_io && disk_present && banner_done && ata_selected) begin
+            if (mem_special) begin
+                assert (WINDOWS && boot_sector_entered && mem_be == 4'b0100)
+                    else $fatal(1, "unexpected special cycle at %08x", state_word(8));
+            end else if (mem_io && disk_present && banner_done && ata_selected) begin
                 assert (address[15:0] != 16'h3f4 || mem_be == 4'b0100)
                     else $fatal(1, "unexpected I/O at ATA device control");
             end else if (mem_io) begin
@@ -237,9 +329,36 @@ module tb_post;
                     port = address[15:0] + 16'(lane);
                     data = mem_write ? mem_wdata[8 * lane +: 8] : mem_rdata[8 * lane +: 8];
                     if (mem_be[lane]) begin
+                        if (trace_io && WINDOWS && boot_sector_entered && !seen_port[port]) begin
+                            $display("Windows I/O port %04x write=%b data=%02x at %08x:%08x",
+                                     port, mem_write, data, state_word(17), state_word(8));
+                            seen_port[port] <= 1;
+                        end
                         case (port)
                             16'h60, 16'h64: begin
-                                if (mem_write) begin
+                                if (WINDOWS && boot_sector_entered) begin
+                                    if (mem_write && port == 16'h64) begin
+                                        case (data)
+                                            8'h20: begin keyboard_response <= {8'b0, keyboard_mode}; keyboard_pending <= 1; end
+                                            8'h60: kbd_next_mode <= 1;
+                                            8'hd0: begin keyboard_response <= {14'b0, a20m_n, 1'b1}; keyboard_pending <= 1; end
+                                            8'hd1: kbd_next_output <= 1;
+                                            8'hdf: a20m_n <= 1;
+                                            8'hdd: a20m_n <= 0;
+                                            default: ;
+                                        endcase
+                                    end else if (mem_write && kbd_next_mode) begin
+                                        keyboard_mode <= data;
+                                        kbd_next_mode <= 0;
+                                    end else if (mem_write && kbd_next_output) begin
+                                        a20m_n <= data[1];
+                                        kbd_next_output <= 0;
+                                    end else if (mem_write) begin
+                                        keyboard_response <= 16'h00fa;
+                                        keyboard_pending <= 1;
+                                    end else if (port == 16'h60)
+                                        keyboard_pending <= 0;
+                                end else if (mem_write) begin
                                     assert (keyboard_pending == 0 && keyboard_command < KEYBOARD_COMMANDS &&
                                             {port == 16'h64, data} == EXPECTED_KEYBOARD[keyboard_command])
                                         else $fatal(1, "unexpected keyboard command %04x:%02x", port, data);
@@ -330,10 +449,13 @@ module tb_post;
                                 end else if (boot_sector_entered && port == 16'h21) begin
                                     if (mem_write)
                                         pic_mask <= data;
+                                end else if (WINDOWS && boot_sector_entered && port == 16'ha1) begin
+                                    if (mem_write)
+                                        slave_mask <= data;
                                 end else if (disk_present && banner_done && (port == 16'h70 || port == 16'h71)) begin
                                     if (port == 16'h70 && mem_write)
                                         cmos_index <= data;
-                                end else begin
+                                end else if (!(WINDOWS && boot_sector_entered)) begin
                                     assert (io_event < IO_EVENTS &&
                                             {16'(state_word(8)), port, mem_write, data} == expected_io[io_event])
                                         else $fatal(1, "wrong POST I/O at IP=%04x port=%04x write=%b data=%02x, index=%0d",
@@ -343,16 +465,21 @@ module tb_post;
                                         cmos_index <= data;
                                     if (port == 16'h21)
                                         pic_mask <= data;
+                                    if (port == 16'ha1)
+                                        slave_mask <= data;
                                 end
                             end
                         endcase
                     end
                 end
-            end else if (mem_write && address[31:20] == 0 && address[19:16] != 4'hf &&
+            end else if (mem_write && vga_aperture) begin
+                if (windows_start && ram['h449] == 8'h12)
+                    graphics_writes <= graphics_writes + 1;
+            end else if (mem_write && address < RAM_SIZE && address[31:16] != 16'h000f &&
                          !(vga_present && address[31:15] == 17'h18)) begin
                 for (int lane = 0; lane < 4; lane++)
                     if (mem_be[lane])
-                        ram[{address[19:2], 2'(lane)}] <= mem_wdata[8 * lane +: 8];
+                        ram[{address[RAM_ADDRESS_BITS-1:2], 2'(lane)}] <= mem_wdata[8 * lane +: 8];
             end
             if (mem_fetch && state_word(8) == 32'hfff0)
                 assert (address[31:4] == 28'hfffffff) else $fatal(1, "wrong high reset alias");
@@ -378,6 +505,7 @@ module tb_post;
 
     initial begin
         string image_path, vga_path;
+        int max_cycles;
         assert ($value$plusargs("rom=%s", image_path)) else $fatal(1, "missing BIOS path");
         $readmemh(image_path, rom);
         vga_present = $value$plusargs("vga=%s", vga_path);
@@ -385,6 +513,12 @@ module tb_post;
             $readmemh(vga_path, vga_rom);
         disk_present = $value$plusargs("disk=%s", disk_path);
         assert (!disk_present || vga_present) else $fatal(1, "ATA boot requires VGA");
+        if (!$value$plusargs("max_cycles=%d", max_cycles))
+            max_cycles = WINDOWS ? 600_000_000 : disk_present ? 100_000_000 : 30_000_000;
+        windows_start = 0;
+        windows_desktop = 0;
+        progman_started = 0;
+        trace_io = $test$plusargs("trace_io");
         ram['h470] = 8'hff;
         #1 clk = 1;
         #1 clk = 0;
@@ -397,12 +531,15 @@ module tb_post;
         int19_entered = 0;
         boot_sector_entered = 0;
 
-        for (int cycle = 0; cycle < (disk_present ? 100_000_000 : 30_000_000); cycle++) begin
+        for (int cycle = 0; cycle < max_cycles; cycle++) begin
             #1 clk = 1;
             #1 clk = 0;
-            assert (!halted && !shutdown && ferr_n)
+            assert ((!halted || (WINDOWS && boot_sector_entered)) && !shutdown && (WINDOWS || ferr_n))
                 else $fatal(1, "POST stopped at %08x:%08x, HLT=%b shutdown=%b, retired=%0d, sectors=%0d",
                             state_word(17), state_word(8), halted, shutdown, retired, sectors_read);
+            if (trace_io && WINDOWS && cycle % 5_000_000 == 0)
+                $display("Windows clock %0d: CS base=%08x EIP=%08x CR0=%08x sectors=%0d VGA writes=%0d",
+                         cycle, state_word(17), state_word(8), state_word(34), sectors_read, graphics_writes);
             if (retire) begin
                 if (retired == 0)
                     assert (state_word(8) == 32'he05b && state_word(17) == 32'hf0000)
@@ -448,18 +585,51 @@ module tb_post;
                     boot_sector_entered = 1;
                     $display("BIOS handed drive 80h to the MBR at 0000:7C00");
                 end
-                if (boot_sector_entered && retired % 1024 == 0 && text_contains("I486 DOS BOOT OK", 80))
-                    break;
+                // Window-procedure offset and prologue from the PCjs disk's
+                // PROGMAN.EXE module map, segment 2. The stack holds the Win16 message.
+                if (WINDOWS && windows_start && (state_word(34) & 1) != 0 && state_word(8) == 32'h2229) begin
+                    int pc, message;
+                    pc = int'(state_word(17)) + 'h2229;
+                    message = int'(state_word(18)) + (int'(state_word(4)) & 'hffff) + 10;
+                    // Windows can patch the first three bytes of a Win16 export thunk.
+                    if (pc >= 0 && pc + 18 < RAM_SIZE && message >= 0 && message + 1 < RAM_SIZE &&
+                        {ram[pc+3], ram[pc+4], ram[pc+5], ram[pc+6], ram[pc+7], ram[pc+8],
+                         ram[pc+9], ram[pc+10], ram[pc+11], ram[pc+12], ram[pc+13], ram[pc+14],
+                         ram[pc+15], ram[pc+16], ram[pc+17], ram[pc+18]} ==
+                        128'h45558bec1e8ed881ec8e0057568b760e) begin
+                        if ({ram[message+1], ram[message]} == 16'h0001) begin
+                            progman_started = 1;
+                            $display("Windows Program Manager received WM_CREATE at %0d retirements", retired);
+                        end
+                        if (progman_started && {ram[message+1], ram[message]} == 16'h000f &&
+                            graphics_writes > 0) begin
+                            windows_desktop = 1;
+                            break;
+                        end
+                    end
+                end
+                if (boot_sector_entered && retired % 1024 == 0) begin
+                    if (WINDOWS) begin
+                        if (!windows_start && text_contains("STARTING WINDOWS 3.1", 80)) begin
+                            windows_start = 1;
+                            $display("PC DOS startup reached WIN /S at %0d retired instructions", retired);
+                        end
+                    end else if (text_contains("I486 DOS BOOT OK", 80))
+                        break;
+                end
             end
         end
         assert (pic_done && timer_done && io_event == IO_EVENTS)
             else $fatal(1, "POST did not complete PIC setup, last IP=%08x, I/O=%0d, keyboard polls=%0d", state_word(8), io_event, flush_polls);
         assert (keyboard_done && keyboard_command == KEYBOARD_COMMANDS && keyboard_reads == 6 &&
-                keyboard_pending == 0 && keyboard_mode == 8'h61 && flush_polls == 8191)
+                flush_polls == 8191 && (WINDOWS || (keyboard_pending == 0 && keyboard_mode == 8'h61)))
             else $fatal(1, "incomplete keyboard initialization: commands=%0d reads=%0d polls=%0d",
                         keyboard_command, keyboard_reads, flush_polls);
-        if (disk_present) begin
-            assert (boot_sector_entered && text_contains("I486 DOS BOOT OK", 80)) else begin
+        if (WINDOWS && windows_desktop) begin
+            $display("PASS: i%0d Windows 3.1 Program Manager received WM_PAINT, %0d retirements and %0d VGA writes",
+                     CPU, retired, graphics_writes);
+        end else if (disk_present) begin
+            assert (!WINDOWS && boot_sector_entered && text_contains("I486 DOS BOOT OK", 80)) else begin
                 for (int row = 0; row < 25; row++) begin
                     for (int col = 0; col < 80; col++) begin
                         logic [7:0] ch;
@@ -468,8 +638,8 @@ module tb_post;
                     end
                     $write("\n");
                 end
-                $fatal(1, "DOS boot incomplete at %08x:%08x, retired=%0d, sectors=%0d, timer IRQs=%0d, ticks=%0d, PIC mask=%02x",
-                       state_word(17), state_word(8), retired, sectors_read, timer_irqs,
+                $fatal(1, "%s boot incomplete at %08x:%08x, retired=%0d, sectors=%0d, timer IRQs=%0d, ticks=%0d, PIC mask=%02x",
+                       WINDOWS ? "Windows" : "DOS", state_word(17), state_word(8), retired, sectors_read, timer_irqs,
                        {ram['h46f], ram['h46e], ram['h46d], ram['h46c]}, pic_mask);
             end
             assert (timer_irqs > 0 && {ram['h46f], ram['h46e], ram['h46d], ram['h46c]} > 32'd67782)
