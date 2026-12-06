@@ -34,3 +34,16 @@ a temporary ATA disk and prepares PC DOS to load HIMEM and run `WIN /S`.
 The i486DX word-transaction fixture and i386DX pin fixture check for
 Program Manager window messages and writes to the VGA planar aperture.
 [PCjs Windows 3.1 demo disk](https://harddisks.pcjs.org/pcx86/20mb/PCDOS330-WIN310-VGA.json)
+
+## Browser front panel
+
+From this directory, run `bash scripts/run_front_panel.sh` with Verilator,
+GNU binutils, a C++ toolchain, and Python 3. Open port 3000 in your local
+browser. Use `--port` to select another port.
+
+The script runs the existing reset diagnostics through the Verilated
+i486DX transaction interface and serves the recorded RTL trace. The page
+can replay, pause, step through, and scrub all 41 retired instructions.
+Register values, flags, diagnostic memory, and bus transactions follow the
+selected instruction. The boot results section summarizes the separate
+FreeDOS, Linux 1.2.13, and Windows 3.1 regressions.
