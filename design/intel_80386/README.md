@@ -12,3 +12,6 @@ The DX and SX run the same 32-bit architecture. They differ in their external bu
 The IBM 386SLC is a separate chip issue and is not the Intel 386SL. The 486 and later opcodes are out of scope.
 
 Historical dates, sources, verification evidence and limits are kept in the member READMEs and in the [design index](../README.md).
+
+Run the shared [Linux 1.2.13 bring-up test](../../system/linux_1_2_13/README.md)
+for the i386DX and i486DX.

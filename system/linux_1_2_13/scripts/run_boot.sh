@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${LINUX12_BOOT_DISK:?Set LINUX12_BOOT_DISK to the archived Slackware 3.0 bare image}"
+: "${LINUX12_ROOT_DISK:?Set LINUX12_ROOT_DISK to the archived Slackware 3.0 color.gz image}"
+export LINUX12_BOOT_DISK=$(realpath "$LINUX12_BOOT_DISK")
+export LINUX12_ROOT_DISK=$(realpath "$LINUX12_ROOT_DISK")
+
+cd "$(dirname "$0")/../../.."
+build=$(mktemp -d)
+trap 'rm -rf "$build"' EXIT
+testbench=system/linux_1_2_13/tb
+shared=design/intel_80386/intel_80386dx/src
+cpu486=design/intel_80486dx/src
+cpi=design/intel_80387/intel_80387dx/src
+x87=design/intel_8087/src
+
+as --32 "$testbench/init.S" -o "$build/init.o"
+ld -m elf_i386 --no-warn-rwx-segments -N -o "$build/init" "$build/init.o"
+as --32 "$testbench/reset.S" -o "$build/reset.o"
+ld -m elf_i386 -e 0 -Ttext 0 --oformat binary -o "$build/reset.bin" "$build/reset.o"
+python3 system/linux_1_2_13/scripts/prepare_media.py \
+    "$LINUX12_BOOT_DISK" "$LINUX12_ROOT_DISK" "$build/init" "$build"
+
+for cpu in 386 486; do
+    verilator --binary --timing --assert -Wall -j 2 --top-module tb_linux -GCPU="$cpu" \
+        -I"$shared" -I"$x87" --Mdir "$build/obj$cpu" \
+        "$shared"/intel_80386_{pkg,decode,divider,core,pfq}.sv "$shared"/intel_80386dx{,_bus}.sv \
+        "$x87"/intel_8087{,_alu,_trans}.sv "$cpi/intel_80387_cpi.sv" \
+        "$cpu486"/intel_80486dx{,_cache,_cache_controller}.sv \
+        design/intel_80486dx/tb/post_ata.sv "$testbench/tb_linux.sv"
+    "$build/obj$cpu/Vtb_linux" "+media=$build" "$@"
+done

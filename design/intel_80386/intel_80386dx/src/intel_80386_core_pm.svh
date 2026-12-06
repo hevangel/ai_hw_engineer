@@ -571,7 +571,7 @@
             6'd24: begin g_hi <= mdata; `C_POP(3'd4, 25) end
             6'd25: begin f_esp0 <= mdata; `C_POP(3'd4, 26) end
             6'd26: begin
-              eflags <= (t2 & 32'h0003_7FD5) | 32'h2;
+              eflags <= (t2 & (I486_PROFILE ? 32'h0007_7FD5 : 32'h0003_7FD5)) | 32'h2;
               nmi_block <= 1'b0;
               cpl <= 2'd3;
               xv = {16'b0, mdata[15:0]};
@@ -675,7 +675,7 @@
             6'd21: begin
               if (nt_attr[3]) begin
                 case (f_count)
-                  5'd0: begin cr3 <= mdata; for (lk = 0; lk < 32; lk = lk + 1) tlb_v[lk] <= 1'b0; end
+                  5'd0: begin cr3 <= mdata; invalidate_all_tlb(); end
                   5'd1: n_eip <= mdata;
                   5'd2: t2 <= mdata;
                   5'd3, 5'd4, 5'd5, 5'd6, 5'd7, 5'd8, 5'd9, 5'd10: gpr[3'(f_count - 5'd3)] <= mdata;
@@ -703,7 +703,7 @@
               // Commit point: a fault from here on is taken in the new task
               // and reports its first instruction (PRM 7.6).
               eip <= n_eip;
-              eflags <= (t2 & 32'h0003_7FD7) | 32'h2 | ((t_kind == 2'd1 || t_kind == 2'd3) ? 32'h4000 : 32'h0);
+              eflags <= (t2 & (I486_PROFILE && nt_attr[3] ? 32'h0007_7FD7 : 32'h0003_7FD7)) | 32'h2 | ((t_kind == 2'd1 || t_kind == 2'd3) ? 32'h4000 : 32'h0);
               if (!nt_attr[3]) begin sel[4] <= 16'b0; sel[5] <= 16'b0; end
               for (lk = 0; lk < 6; lk = lk + 1) sattr[lk][16] <= 1'b0;
               tstep <= 6'd31;

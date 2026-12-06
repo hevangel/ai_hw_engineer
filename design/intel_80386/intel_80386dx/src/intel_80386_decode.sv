@@ -7,7 +7,7 @@
 // (opcode map). The decoder does not read registers; it reports which
 // registers form the effective address so the core can evaluate it with
 // the values current at execution time.
-module intel_80386_decode (
+module intel_80386_decode #(parameter bit I486_PROFILE = 1'b0) (
     input  logic [127:0] window_i,     // byte k at bits [8k+7:8k]
     input  logic         code32_i,     // CS default operand/address size (D bit)
     output logic [3:0]   prefix_len_o,
@@ -62,6 +62,7 @@ module intel_80386_decode (
         8'b1001????: r = 1'b1;              // SETcc
         8'hA3, 8'hA4, 8'hA5, 8'hAB, 8'hAC, 8'hAD, 8'hAF: r = 1'b1;
         8'b1011001?, 8'b101101??: r = 1'b1; // B2-B7
+        8'hB0, 8'hB1, 8'hC0, 8'hC1: r = I486_PROFILE; // CMPXCHG, XADD
         8'hBA, 8'hBB: r = 1'b1;
         8'b101111??: r = 1'b1;              // BC-BF
         default: r = 1'b0;
