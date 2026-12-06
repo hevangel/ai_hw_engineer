@@ -5,6 +5,10 @@ if [[ -n ${I486_VGA_ROM:-} && -z ${I486_POST_ROM:-} ]]; then
     printf '%s\n' "I486_VGA_ROM requires I486_POST_ROM" >&2
     exit 1
 fi
+if [[ -n ${I486_DOS_DISK:-} && -z ${I486_VGA_ROM:-} ]]; then
+    printf '%s\n' "I486_DOS_DISK requires I486_VGA_ROM and I486_POST_ROM" >&2
+    exit 1
+fi
 build_dir=$(mktemp -d)
 trap 'rm -rf "$build_dir"' EXIT
 cache=src/intel_80486dx_cache.sv
@@ -94,8 +98,12 @@ if [[ -n ${I486_POST_ROM:-} ]]; then
         od -An -v -tx1 "$I486_VGA_ROM" > "$build_dir/bochs-vga.hex"
         post_args+=("+vga=$build_dir/bochs-vga.hex")
     fi
+    if [[ -n ${I486_DOS_DISK:-} ]]; then
+        python3 scripts/prepare_dos_disk.py "$I486_DOS_DISK" "$build_dir/freedos.img"
+        post_args+=("+disk=$build_dir/freedos.img")
+    fi
     verilator --binary --timing --assert -Wall -j 2 --top-module tb_post -I"$shared" -I"$x87" \
         --Mdir "$build_dir/tb_post" "${shared_rtl[@]}" "$cache" "$controller" \
-        src/intel_80486dx.sv tb/tb_post.sv
+        src/intel_80486dx.sv tb/post_ata.sv tb/tb_post.sv
     "$build_dir/tb_post/Vtb_post" "${post_args[@]}"
 fi

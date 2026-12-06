@@ -15,13 +15,17 @@ the ROM fixtures for the optional firmware checks. [i486DX issue](https://github
 | Hardware IRQ and snoop ROM | The native pins delivered the second INTA byte as the vector and used four recovery clocks. The handler returned through IRET with the expected stack frame. AHOLD/EADS# invalidated a cached line and exposed the externally updated memory. |
 | Bochs legacy BIOS | The pinned 64 KiB image reached PIC initialization after 313,882 retirements. The bench matched 45 I/O transactions at their exact instruction offsets and verified keyboard initialization, the RTC-derived tick count, and timer and video vectors. |
 | Bochs VGA option ROM | The pinned 32 KiB image entered at `C000:0003` and installed INT 10h at `C000:0147`. The BIOS data area showed 80-column mode 3, and the bench found the system BIOS banner in text memory after returning to `F000:E232` at 554,272 retirements. |
+| Bochs POST and FreeDOS 1.4 | POST completed at INT 19h after 596,332 retirements with one ATA disk detected. The BIOS loaded the MBR at `0000:7C00` with DL=`80h`. FreeCOM printed `I486 DOS BOOT OK` after 3,241,984 retirements, 370 ATA sector reads, and 1,016 timer IRQs. |
 | Lint and synthesis | Both processor tops passed Verilator lint. The cache controller and native bus sequencer passed Yosys generic synthesis and structural checks. |
 
 The shared core also passed the existing 386 lint and review scripts in
 `design/intel_80386/intel_80386dx/scripts/`. The DX review passed 86 checks and the SX
 review passed 15 checks.
 
-The VGA fixture models register accesses and text memory. Full BIOS POST and
-DOS boot, full integer and x87 instruction coverage, composite-operand
-alignment, remaining native bus behavior and physical validation are still
-open.
+The boot test uses the word-transaction interface with modeled peripherals.
+The ATA fixture exercises read-only PIO16, and the simulated PIT uses an
+accelerated IRQ0 period. The DOS disk copy runs a minimal conventional-memory
+startup with the upstream kernel and command interpreter.
+
+Full integer and x87 instruction coverage, composite-operand alignment,
+remaining native bus behavior and physical validation are still open.

@@ -49,6 +49,14 @@ area. Check the system BIOS banner in the character bytes at `B8000`
 after returning to `F000:E232`. The fixture supplies indexed VGA
 registers and text memory for POST.
 
+For the FreeDOS disk run, check the primary master ATA reset and IDENTIFY
+flow, the BIOS disk count, and entry to INT 19h. Check the MBR signature
+at `0000:7C00` and drive `80h` in DL at the boot handoff. Follow the boot
+through the FreeDOS kernel and FreeCOM. Check the startup batch file's
+output in VGA text memory and IRQ0 delivery through the BIOS timer
+handler. The fixture supplies a simulated PIT and a read-only ATA disk
+with CHS and LBA28 PIO16 reads.
+
 The native pin tests check PLOCK# against BLAST# on accepted cache-fill
 and narrow-bus beats.
 

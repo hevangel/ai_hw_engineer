@@ -1,8 +1,8 @@
-// Bochs legacy BIOS cold POST, optionally with an LGPL VGA option ROM.
+// Bochs legacy BIOS cold POST and optional VGA and FreeDOS boot.
 module tb_post;
     logic clk = 0;
     logic rst_n = 0;
-    logic intr = 0, nmi = 0, ignne_n = 1, a20m_n = 1;
+    logic intr, nmi = 0, ignne_n = 1, a20m_n;
     logic ferr_n, flush = 0, snoop_valid = 0;
     logic [31:4] snoop_addr = 0;
     logic mem_valid, mem_fill_first, mem_fill_follow, mem_fill_last;
@@ -23,7 +23,16 @@ module tb_post;
     logic [7:0] vga_misc, vga_mask;
     logic vga_attr_data, vga_retrace;
     int vga_writes;
-    logic pic_done, vga_entered;
+    logic pic_done, vga_entered, banner_done, int19_entered, boot_sector_entered;
+    logic disk_present, ata_selected, read_mbr;
+    logic [31:0] ata_rdata;
+    int identifies, sectors_read;
+    string disk_path;
+    logic [7:0] pic_mask;
+    logic timer_in_service;
+    int timer_divider, timer_irqs;
+    // Scale time for the simulator while leaving room to service each tick.
+    localparam int PIT_CLOCKS_PER_IRQ = 50_000;
     logic [7:0] ram [1048576];
     logic [31:0] address;
     logic [7:0] cmos_index;
@@ -90,6 +99,13 @@ module tb_post;
 
     intel_80486dx dut (.*);
 
+    post_ata ata (
+        .clk, .rst_n, .enabled(disk_present), .image_path(disk_path),
+        .valid(mem_ready && mem_io), .write_cycle(mem_write), .address(address[15:0]),
+        .be(mem_be), .wdata(mem_wdata), .selected(ata_selected), .rdata(ata_rdata),
+        .identifies, .sectors_read, .read_mbr
+    );
+
     assign address = {mem_addr, 2'b00};
     assign mem_ready = mem_valid;
     assign mem_cacheable = 1'b0;
@@ -105,15 +121,19 @@ module tb_post;
             8'h02: return 8'h02;
             8'h04: return 8'h01;
             8'h14: return 8'h02;
+            8'h3d: return disk_present ? 8'h02 : 8'h00; // Hard disk first.
+            8'h3f: return disk_present ? 8'h01 : 8'h00; // Skip the boot menu delay.
             default: return 8'h00;
         endcase
     endfunction
 
     function automatic logic [7:0] io_read(input logic [15:0] port);
         case (port)
+            16'h21: return pic_mask;
             16'h60: return keyboard_response[7:0];
             16'h64: return {7'b0, keyboard_pending != 0};
             16'h71: return cmos_value(cmos_index);
+            16'h92: return {6'b0, a20m_n, 1'b0};
             16'h3c1: return vga_attr[attr_index];
             16'h3c5: return vga_seq[seq_index];
             16'h3c6: return vga_mask;
@@ -127,9 +147,12 @@ module tb_post;
 
     always_comb begin
         mem_rdata = '1;
-        for (int lane = 0; lane < 4; lane++) begin
+        if (mem_inta)
+            mem_rdata[7:0] = 8'h08;
+        else for (int lane = 0; lane < 4; lane++) begin
             if (mem_io)
-                mem_rdata[8 * lane +: 8] = io_read(address[15:0] + 16'(lane));
+                mem_rdata[8 * lane +: 8] = ata_selected && disk_present ?
+                    ata_rdata[8 * lane +: 8] : io_read(address[15:0] + 16'(lane));
             else if (address[31:16] == 16'hffff || address[31:16] == 16'h000f)
                 mem_rdata[8 * lane +: 8] = rom[{address[15:2], 2'(lane)}];
             else if (vga_present && address[31:15] == 17'h18)
@@ -141,8 +164,43 @@ module tb_post;
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin
+            intr <= 0;
+            timer_in_service <= 0;
+            timer_divider <= 0;
+            timer_irqs <= 0;
+        end else begin
+            if (boot_sector_entered) begin
+                if (timer_divider == PIT_CLOCKS_PER_IRQ - 1) begin
+                    timer_divider <= 0;
+                    if (!pic_mask[0] && !timer_in_service)
+                        intr <= 1;
+                end else begin
+                    timer_divider <= timer_divider + 1;
+                end
+            end
+            if (mem_ready && mem_inta) begin
+                assert (boot_sector_entered && intr && !timer_in_service && !mem_write &&
+                        mem_be == 4'b0001 && address == 0)
+                    else $fatal(1, "unexpected PIC interrupt acknowledge");
+                intr <= 0;
+                timer_in_service <= 1;
+                timer_irqs <= timer_irqs + 1;
+            end
+            if (boot_sector_entered && mem_ready && mem_io && !mem_inta &&
+                address == 32'h20 && mem_be[0]) begin
+                assert (mem_write && mem_wdata[7:0] == 8'h20 && timer_in_service)
+                    else $fatal(1, "unexpected PIC EOI");
+                timer_in_service <= 0;
+            end
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
             io_event <= 0;
             cmos_index <= '0;
+            a20m_n <= 1;
+            pic_mask <= '1;
             keyboard_command <= 0;
             keyboard_reads <= 0;
             flush_polls <= 0;
@@ -165,11 +223,14 @@ module tb_post;
                 vga_gc[i] <= '0;
                 vga_attr[i] <= '0;
             end
-        end else if (mem_ready) begin
-            assert (!mem_inta && !mem_special && !mem_locked && !mem_pwt &&
+        end else if (mem_ready && !mem_inta) begin
+            assert (!mem_special && !mem_locked && !mem_pwt &&
                     !mem_fill_follow && !mem_fill_last && (!mem_pcd || !mem_fill_first))
                 else $fatal(1, "unexpected bus cycle at %08x", state_word(8));
-            if (mem_io) begin
+            if (mem_io && disk_present && banner_done && ata_selected) begin
+                assert (address[15:0] != 16'h3f4 || mem_be == 4'b0100)
+                    else $fatal(1, "unexpected I/O at ATA device control");
+            end else if (mem_io) begin
                 for (int lane = 0; lane < 4; lane++) begin
                     logic [15:0] port;
                     logic [7:0] data;
@@ -196,6 +257,14 @@ module tb_post;
                                     keyboard_pending <= keyboard_pending - 1'b1;
                                     keyboard_response <= {8'b0, keyboard_response[15:8]};
                                     keyboard_reads <= keyboard_reads + 1;
+                                end
+                            end
+                            16'h92: begin
+                                assert (disk_present && banner_done)
+                                    else $fatal(1, "unexpected A20 access");
+                                if (mem_write) begin
+                                    assert (!data[0]) else $fatal(1, "unexpected system reset");
+                                    a20m_n <= data[1];
                                 end
                             end
                             16'h80: begin
@@ -243,18 +312,38 @@ module tb_post;
                             16'hcfc, 16'hcfd, 16'hcfe, 16'hcff,
                             16'h1ce, 16'h1cf, 16'h1d0, 16'h1d1:
                                 assert (vga_present && pic_done) else $fatal(1, "unexpected expansion I/O");
+                            16'h0a, 16'h170, 16'h171, 16'h172, 16'h173,
+                            16'h174, 16'h175, 16'h176, 16'h177, 16'h376,
+                            16'h1e8, 16'h1e9, 16'h1ea, 16'h1eb,
+                            16'h1ec, 16'h1ed, 16'h1ee, 16'h1ef, 16'h3e6,
+                            16'h168, 16'h169, 16'h16a, 16'h16b,
+                            16'h16c, 16'h16d, 16'h16e, 16'h16f, 16'h366:
+                                assert (disk_present && banner_done)
+                                    else $fatal(1, "unexpected disk probe at %04x", port);
                             16'h400, 16'h401, 16'h402, 16'h403: ;
                             16'h500:
                                 assert (vga_present && vga_entered && mem_write && state_word(17) == 32'hc0000)
                                     else $fatal(1, "unexpected VGA debug console access");
                             default: begin
-                                assert (io_event < IO_EVENTS &&
-                                        {16'(state_word(8)), port, mem_write, data} == expected_io[io_event])
-                                    else $fatal(1, "wrong POST I/O at IP=%04x port=%04x write=%b data=%02x, index=%0d",
-                                                16'(state_word(8)), port, mem_write, data, io_event);
-                                io_event <= io_event + 1;
-                                if (port == 16'h70)
-                                    cmos_index <= data;
+                                if (boot_sector_entered && port == 16'h20) begin
+                                    // IRQ0 end of interrupt is checked by the timer model.
+                                end else if (boot_sector_entered && port == 16'h21) begin
+                                    if (mem_write)
+                                        pic_mask <= data;
+                                end else if (disk_present && banner_done && (port == 16'h70 || port == 16'h71)) begin
+                                    if (port == 16'h70 && mem_write)
+                                        cmos_index <= data;
+                                end else begin
+                                    assert (io_event < IO_EVENTS &&
+                                            {16'(state_word(8)), port, mem_write, data} == expected_io[io_event])
+                                        else $fatal(1, "wrong POST I/O at IP=%04x port=%04x write=%b data=%02x, index=%0d",
+                                                    16'(state_word(8)), port, mem_write, data, io_event);
+                                    io_event <= io_event + 1;
+                                    if (port == 16'h70)
+                                        cmos_index <= data;
+                                    if (port == 16'h21)
+                                        pic_mask <= data;
+                                end
                             end
                         endcase
                     end
@@ -270,10 +359,9 @@ module tb_post;
         end
     end
 
-    function automatic bit text_has_banner();
+    function automatic bit text_contains(input string banner, input int stride = 1);
         // A mode 3 text cell is a character byte followed by its attribute.
-        const string banner = "Bochs 3.1.devel BIOS - build:";
-        for (int i = 0; i <= 80 * 25 - banner.len(); i++) begin
+        for (int i = 0; i <= 80 * 25 - banner.len(); i += stride) begin
             bit banner_match;
             banner_match = 1;
             for (int j = 0; j < banner.len(); j++) begin
@@ -295,6 +383,8 @@ module tb_post;
         vga_present = $value$plusargs("vga=%s", vga_path);
         if (vga_present)
             $readmemh(vga_path, vga_rom);
+        disk_present = $value$plusargs("disk=%s", disk_path);
+        assert (!disk_present || vga_present) else $fatal(1, "ATA boot requires VGA");
         ram['h470] = 8'hff;
         #1 clk = 1;
         #1 clk = 0;
@@ -303,12 +393,16 @@ module tb_post;
         timer_done = 0;
         pic_done = 0;
         vga_entered = 0;
+        banner_done = 0;
+        int19_entered = 0;
+        boot_sector_entered = 0;
 
-        for (int cycle = 0; cycle < 30_000_000; cycle++) begin
+        for (int cycle = 0; cycle < (disk_present ? 100_000_000 : 30_000_000); cycle++) begin
             #1 clk = 1;
             #1 clk = 0;
             assert (!halted && !shutdown && ferr_n)
-                else $fatal(1, "POST stopped at IP=%08x", state_word(8));
+                else $fatal(1, "POST stopped at %08x:%08x, HLT=%b shutdown=%b, retired=%0d, sectors=%0d",
+                            state_word(17), state_word(8), halted, shutdown, retired, sectors_read);
             if (retire) begin
                 if (retired == 0)
                     assert (state_word(8) == 32'he05b && state_word(17) == 32'hf0000)
@@ -331,7 +425,30 @@ module tb_post;
                     if (!vga_present)
                         break;
                 end
-                if (vga_present && state_word(17) == 32'hf0000 && state_word(8) == 32'he232)
+                if (vga_present && state_word(17) == 32'hf0000 && state_word(8) == 32'he232) begin
+                    assert (vga_entered && vga_writes > 0 &&
+                            {ram['h43], ram['h42], ram['h41], ram['h40]} == 32'hc000_0147 &&
+                            ram['h449] == 8'h03 && {ram['h44b], ram['h44a]} == 16'd80 &&
+                            text_contains("Bochs 3.1.devel BIOS - build:"))
+                        else $fatal(1, "VGA POST incomplete");
+                    banner_done = 1;
+                    if (!disk_present)
+                        break;
+                end
+                if (disk_present && state_word(17) == 32'hf0000 && state_word(8) == 32'he6f2) begin
+                    assert (banner_done && identifies == 1 && ram['h475] == 1)
+                        else $fatal(1, "POST reached INT 19h without identifying the ATA disk");
+                    int19_entered = 1;
+                    $display("Bochs POST completed at INT 19h after %0d retirements", retired);
+                end
+                if (disk_present && state_word(17) == 0 && state_word(8) == 32'h7c00 && !boot_sector_entered) begin
+                    assert (int19_entered && read_mbr && {ram['h7dff], ram['h7dfe]} == 16'haa55 &&
+                            8'(state_word(2)) == 8'h80)
+                        else $fatal(1, "incorrect BIOS boot-sector handoff");
+                    boot_sector_entered = 1;
+                    $display("BIOS handed drive 80h to the MBR at 0000:7C00");
+                end
+                if (boot_sector_entered && retired % 1024 == 0 && text_contains("I486 DOS BOOT OK", 80))
                     break;
             end
         end
@@ -341,14 +458,26 @@ module tb_post;
                 keyboard_pending == 0 && keyboard_mode == 8'h61 && flush_polls == 8191)
             else $fatal(1, "incomplete keyboard initialization: commands=%0d reads=%0d polls=%0d",
                         keyboard_command, keyboard_reads, flush_polls);
-        if (vga_present) begin
-            assert (state_word(8) == 32'he232 && state_word(17) == 32'hf0000 && vga_entered &&
-                    vga_writes > 0 && {ram['h43], ram['h42], ram['h41], ram['h40]} == 32'hc000_0147 &&
-                    ram['h449] == 8'h03 && {ram['h44b], ram['h44a]} == 16'd80 && text_has_banner())
-                else $fatal(1, "VGA POST incomplete: IP=%08x, CS base=%08x, ROM entered=%b, writes=%0d, INT10=%04x:%04x, mode=%02x, columns=%0d, banner=%b",
-                            state_word(8), state_word(17), vga_entered, vga_writes,
-                            {ram['h43], ram['h42]}, {ram['h41], ram['h40]}, ram['h449],
-                            {ram['h44b], ram['h44a]}, text_has_banner());
+        if (disk_present) begin
+            assert (boot_sector_entered && text_contains("I486 DOS BOOT OK", 80)) else begin
+                for (int row = 0; row < 25; row++) begin
+                    for (int col = 0; col < 80; col++) begin
+                        logic [7:0] ch;
+                        ch = ram['hb8000 + 2*(row*80 + col)];
+                        $write("%c", ch >= 32 && ch <= 126 ? ch : 8'h20);
+                    end
+                    $write("\n");
+                end
+                $fatal(1, "DOS boot incomplete at %08x:%08x, retired=%0d, sectors=%0d, timer IRQs=%0d, ticks=%0d, PIC mask=%02x",
+                       state_word(17), state_word(8), retired, sectors_read, timer_irqs,
+                       {ram['h46f], ram['h46e], ram['h46d], ram['h46c]}, pic_mask);
+            end
+            assert (timer_irqs > 0 && {ram['h46f], ram['h46e], ram['h46d], ram['h46c]} > 32'd67782)
+                else $fatal(1, "DOS boot did not use the emulated PIT interrupt");
+            $display("PASS: Bochs POST and FreeDOS shell booted, %0d retirements, %0d ATA sectors and %0d timer IRQs",
+                     retired, sectors_read, timer_irqs);
+        end else if (vga_present) begin
+            assert (banner_done) else $fatal(1, "VGA POST timed out");
             $display("PASS: Bochs BIOS and VGA option ROM returned after banner, %0d retirements", retired);
         end else begin
             $display("PASS: Bochs legacy BIOS reached PIC initialization, %0d retirements and %0d exact I/O events",

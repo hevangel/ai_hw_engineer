@@ -15,3 +15,11 @@ alongside `I486_POST_ROM` to extend the test through the system BIOS banner.
 The test checks the option ROM entry, INT 10h installation, mode 3 setup
 and the banner in VGA text memory. The suite also checks this ROM's
 SHA-256. [Pinned VGA BIOS image](https://raw.githubusercontent.com/bochs-emu/Bochs/21643e717a713369c246095d49a422fea3c6ed80/bochs/bios/VGABIOS-lgpl/VGABIOS-lgpl-latest.bin)
+
+For the disk and DOS regression, download the FreeDOS 1.4 LiteUSB archive
+and extract `FD14LITE.img`. Supply its absolute path as `I486_DOS_DISK`
+alongside both BIOS images. The suite requires Python 3 for this run.
+It verifies the image's SHA-256 and prepares a temporary copy with a
+minimal `FDCONFIG.SYS` and `FDAUTO.BAT`. The firmware, boot sectors,
+FreeDOS kernel, and FreeCOM binaries come from the pinned upstream
+images. [FreeDOS 1.4 LiteUSB archive](https://download.freedos.org/1.4/FD14-LiteUSB.zip)
