@@ -24,6 +24,12 @@ module tb_top;
   logic [7:0]  kb_data, tty_data, ptr_data, ptp_data;
   logic        kb_valid, kb_ready, kb_take, tty_valid, ptr_valid, ptr_take, ptp_valid;
 
+  logic        clk_tick;
+  logic [6:0]  lpt_data;
+  logic        lpt_valid;
+  int          tickn = 0, tickc = 0, lptf;
+  string       lpt_path;
+
   logic        load_we;
   logic [11:0] load_addr, load_data;
 
@@ -44,12 +50,23 @@ module tb_top;
       .tty_data_o(tty_data), .tty_valid_o(tty_valid),
       .ptr_data_i(ptr_data), .ptr_valid_i(ptr_valid), .ptr_take_o(ptr_take),
       .ptp_data_o(ptp_data), .ptp_valid_o(ptp_valid),
+      .clk_tick_i(clk_tick), .lpt_data_o(lpt_data), .lpt_valid_o(lpt_valid),
       .load_we_i(load_we), .load_addr_i(load_addr), .load_data_i(load_data),
       .dbg_pc_o(dbg_pc), .dbg_ac_o(dbg_ac), .dbg_l_o(dbg_l),
       .dbg_retire_o(dbg_retire)
   );
 
   always #5 clk = ~clk;
+
+  // Optional line-frequency tick every +tick=N clock cycles.
+  always @(posedge clk) begin
+    clk_tick <= 1'b0;
+    if (tickn > 0) begin
+      if (tickc + 1 >= tickn) begin tickc <= 0; clk_tick <= 1'b1; end
+      else tickc <= tickc + 1;
+    end
+  end
+  always @(posedge clk) if (lpt_valid && lptf != 0) $fwrite(lptf, "%c", lpt_data);
 
   logic [11:0] prog[0:4095];
   logic [7:0]  kb_mem[0:65535];
@@ -72,6 +89,9 @@ module tb_top;
     end
     if (!$value$plusargs("trace=%s", trace_path)) trace_path = "trace.txt";
     void'($value$plusargs("tracemax=%d", tmax));
+    void'($value$plusargs("tick=%d", tickn));
+    lptf = 0;
+    if ($value$plusargs("lpt=%s", lpt_path)) lptf = $fopen(lpt_path, "w");
     if (!$value$plusargs("tty=%s", tty_path)) tty_path = "tty.bin";
     if (!$value$plusargs("ptp=%s", ptp_path)) ptp_path = "ptp.bin";
     kb_len = 0;
@@ -151,6 +171,7 @@ module tb_top;
       $display("PASS: stopped after %0d cycles", cycles);
     $display("LAST rows=%0d pc=%0d", nrows, last_pc);
     $fclose(tf); $fclose(ttyf); $fclose(ptpf);
+    if (lptf != 0) $fclose(lptf);
     $finish;
   end
 

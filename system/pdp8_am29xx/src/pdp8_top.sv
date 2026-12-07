@@ -33,6 +33,9 @@ module pdp8_top (
     output logic        ptr_take_o,
     output logic [7:0]  ptp_data_o,
     output logic        ptp_valid_o,
+    input  logic        clk_tick_i,
+    output logic [6:0]  lpt_data_o,
+    output logic        lpt_valid_o,
     // program load port (debug/bootstrap, not present on the original machine)
     input  logic        load_we_i,
     input  logic [11:0] load_addr_i,
@@ -53,7 +56,7 @@ module pdp8_top (
   logic        l, ion, run, retire;
   logic [1:0]  iot_ph;
   logic [11:0] iot_data;
-  logic        iot_clr_ac, iot_data_we, iot_skip, ion_set, iof_set, int_req;
+  logic        iot_clr_ac, iot_data_we, iot_skip_con, iot_skip_per, iot_skip, ion_set, iof_set, int_req_con, int_req_per, int_req;
   logic        l_clr, l_ld, l_val;
 
   logic        pc_we, master_clear, run_set, stop, step;
@@ -110,7 +113,7 @@ module pdp8_top (
       .iot_data_o     (iot_data),
       .iot_clr_ac_o   (iot_clr_ac),
       .iot_data_we_o  (iot_data_we),
-      .iot_skip_o     (iot_skip),
+      .iot_skip_o     (iot_skip_con),
       .ion_set_o      (ion_set),
       .iof_set_o      (iof_set),
       .ion_i          (ion),
@@ -118,7 +121,7 @@ module pdp8_top (
       .l_clr_o        (l_clr),
       .l_ld_o         (l_ld),
       .l_val_o        (l_val),
-      .int_req_o      (int_req),
+      .int_req_o      (int_req_con),
       .kb_data_i      (kb_data_i),
       .kb_valid_i     (kb_valid_i),
       .kb_ready_o     (kb_ready_o),
@@ -131,6 +134,22 @@ module pdp8_top (
       .ptp_data_o     (ptp_data_o),
       .ptp_valid_o    (ptp_valid_o)
   );
+
+  pdp8_periph u_periph (
+      .clk_i       (clk_i),
+      .rst_n_i     (rst_n_i),
+      .ir_i        (ir),
+      .iot_ph_i    (iot_ph),
+      .y_i         (y),
+      .iot_skip_o  (iot_skip_per),
+      .int_req_o   (int_req_per),
+      .tick_i      (clk_tick_i),
+      .lpt_data_o  (lpt_data_o),
+      .lpt_valid_o (lpt_valid_o)
+  );
+
+  assign iot_skip = iot_skip_con | iot_skip_per;
+  assign int_req  = int_req_con | int_req_per;
 
   pdp8_panel u_panel (
       .clk_i           (clk_i),
