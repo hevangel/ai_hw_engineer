@@ -176,6 +176,11 @@ query_protected:
     jnz bad_scan
     verw %bx
     jz bad_scan
+    movw $query_far_target, 0x24c
+    movw $8, 0x24e
+    lcall *0x24c
+    cmpw $0x4321, %ax
+    jne bad_scan
     movl %cr0, %eax
     andl $-2, %eax
     movl %eax, %cr0
@@ -190,6 +195,10 @@ query_done:
     popw %ax
     movw %ax, 0x200
     iret
+
+query_far_target:
+    movw $0x4321, %ax
+    lret
 
 nm_handler:
     movw %sp, %bx

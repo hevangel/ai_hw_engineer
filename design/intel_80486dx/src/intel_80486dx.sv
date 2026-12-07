@@ -1608,7 +1608,8 @@ module intel_80486dx #(
                 end
                 if (ex.op == LTR && read_step == 1) pending_descriptor_high <= data_rdata;
                 if ((ex.op == LGDT || ex.op == LIDT) && !final_read) pending_limit <= data_rdata[15:0];
-                if (pointer_read && !read_step[0]) pointer_offset <= data_rdata;
+                if (pointer_read && !read_step[0])
+                    pointer_offset <= ex.operand32 ? data_rdata : {16'b0, data_rdata[15:0]};
                 if ((pointer_read && read_step[0]) || segment_operand_read || query_operand_read)
                     pointer_selector <= data_rdata[15:0];
             end
