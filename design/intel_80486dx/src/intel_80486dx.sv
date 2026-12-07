@@ -26,11 +26,12 @@ module intel_80486dx #(
     output logic [31:0]  eip,
     output logic [15:0]  cs,
     output logic [31:0]  eflags,
+    output logic [31:0]  cr0,
     output logic [255:0] registers
 );
     typedef enum logic [3:0] {
         INVALID, NOP, MOV_IMM, MOV_REG, LOAD, STORE, ADD, XOR_REG,
-        JMP_SHORT, JMP_FAR, HALT
+        JMP_SHORT, JMP_FAR, HALT, READ_CR0, WRITE_CR0
     } operation_t;
 
     typedef struct packed {
@@ -82,7 +83,7 @@ module intel_80486dx #(
     writeback_t wb, ex_result;
     logic d1_valid, ex_valid, wb_valid;
     logic memory_op, ex_done, ex_writes, control_retire, redirect, stop_fetch;
-    logic data_request_ready, write_buffer_empty;
+    logic data_request_ready, write_buffer_empty, serializing, bad_cr0;
     logic advance_d1, accept_decode;
     logic [31:0] redirect_addr, d2_address, d2_source, d2_destination;
     logic [63:0] alu_result;
@@ -122,7 +123,23 @@ module intel_80486dx #(
         decode.scale = scale;
         decode.uses_base = base_valid;
         decode.uses_index = index_valid;
-        if (!two_byte && !too_long && !lock_prefix && !seg_override && rep_prefix == 0) begin
+        if (two_byte && !too_long && !lock_prefix && !seg_override && rep_prefix == 0 &&
+            modrm_mode == 2'b11 && reg_field == 0) begin
+            case (opcode)
+                8'h20: begin
+                    decode.op = READ_CR0;
+                    decode.operand32 = 1'b1;
+                    decode.dst = rm_field;
+                    decode.writes_reg = 1'b1;
+                end
+                8'h22: begin
+                    decode.op = WRITE_CR0;
+                    decode.operand32 = 1'b1;
+                    decode.src = rm_field;
+                end
+                default: ;
+            endcase
+        end else if (!two_byte && !too_long && !lock_prefix && !seg_override && rep_prefix == 0) begin
             casez (opcode)
                 8'h90: decode.op = NOP;
                 8'b10111???: begin
@@ -140,6 +157,11 @@ module intel_80486dx #(
                         decode.op = LOAD;
                         decode.writes_reg = 1'b1;
                     end else decode.op = STORE;
+                end
+                8'ha1, 8'ha3: begin
+                    decode.op = opcode[1] ? STORE : LOAD;
+                    decode.displacement = immediate;
+                    decode.writes_reg = !opcode[1];
                 end
                 8'h01, 8'h03, 8'h31, 8'h33: begin
                     if (has_modrm && modrm_mode == 2'b11) begin
@@ -171,13 +193,18 @@ module intel_80486dx #(
         .empty(write_buffer_empty), .*
     );
 
+    assign serializing = ex.op == READ_CR0 || ex.op == WRITE_CR0;
+    // This real-address subset implements the cache controls in CR0.
+    assign bad_cr0 = ex.op == WRITE_CR0 &&
+                     ((ex.source & ~32'h6000_0000) != 0 || ex.source[30:29] == 2'b01);
     assign ex_done = ex_valid && (!memory_op || data_request_ready) &&
-                     (ex.op != HALT || write_buffer_empty);
+                     ((ex.op != HALT && !serializing) || write_buffer_empty);
     assign ex_writes = ex_done && ex.writes_reg;
 
-    assign redirect = ex_done && (ex.op == JMP_SHORT || ex.op == JMP_FAR);
+    assign redirect = ex_valid && (ex.op == JMP_SHORT || ex.op == JMP_FAR ||
+                                   (serializing && write_buffer_empty && !bad_cr0));
     assign redirect_addr = (ex.op == JMP_FAR ? ({16'b0, ex.segment} << 4) : cs_base) + ex.next_ip;
-    assign stop_fetch = (ex_valid && (ex.op == HALT || ex.op == INVALID)) ||
+    assign stop_fetch = (ex_valid && (ex.op == HALT || ex.op == INVALID || bad_cr0)) ||
                         (wb_valid && (wb.op == HALT || wb.op == INVALID));
     assign control_retire = redirect || stop_fetch;
 
@@ -216,7 +243,7 @@ module intel_80486dx #(
             ex.operand32 ? 2'd2 : 2'd1, ex.destination, ex.source, 1'b0
         );
         ex_result = '0;
-        ex_result.op = ex.op;
+        ex_result.op = bad_cr0 ? INVALID : ex.op;
         ex_result.writes_reg = ex.writes_reg;
         ex_result.writes_flags = ex.op == ADD || ex.op == XOR_REG;
         ex_result.flags = alu_result[63:32];
@@ -228,6 +255,7 @@ module intel_80486dx #(
             MOV_REG: ex_result.result = ex.source;
             MOV_IMM: ex_result.result = ex.address;
             LOAD: ex_result.result = data_rdata;
+            READ_CR0: ex_result.result = cr0;
             default: ex_result.result = alu_result[31:0];
         endcase
         if (!ex.operand32)
@@ -247,6 +275,7 @@ module intel_80486dx #(
             cs <= 16'hf000;
             cs_base <= 32'hffff_0000;
             eflags <= 32'h0000_0002;
+            cr0 <= 32'h6000_0000;
             for (int i = 0; i < 8; i++) gpr[i] <= '0;
             gpr[2] <= {24'h000004, STEPPING};
             halted <= 1'b0;
@@ -286,6 +315,7 @@ module intel_80486dx #(
             if (control_retire) d1_valid <= 1'b0;
             if (redirect) begin
                 fetch_ip <= ex.next_ip;
+                if (ex.op == WRITE_CR0) cr0 <= ex.source;
                 if (ex.op == JMP_FAR) cs_base <= {12'b0, ex.segment, 4'b0};
             end
         end

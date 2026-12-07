@@ -22,3 +22,17 @@ for mode in normal invalid; do
         "+nops=$(symbol warm_nops)" "+end_nops=$(symbol after_nops)" \
         "+end_adds=$(symbol after_adds)" "+halt=$(symbol halt)" "+$mode"
 done
+
+as --32 tb/cache_rom.s -o "$build/cache.o"
+objcopy -O binary -j .text "$build/cache.o" "$build/cache.bin"
+od -An -v -tx1 "$build/cache.bin" > "$build/cache.hex"
+
+array=../i486_reference/src/i486_reference_cache.sv
+verilator --binary --timing --assert -Wall -j 2 --top-module tb_i486_cached \
+    --Mdir "$build/cached" "$shared"/intel_80386_{pkg,decode}.sv "$array" \
+    src/intel_80486dx{_prefetch,_write_buffer,,_l1,_cached}.sv tb/tb_i486_cached.sv
+"$build/cached/Vtb_i486_cached" "+rom=$build/cache.hex"
+
+verilator --binary --timing --assert -Wall -j 2 --top-module tb_i486_l1 \
+    --Mdir "$build/l1" "$array" src/intel_80486dx_l1.sv tb/tb_i486_l1.sv
+"$build/l1/Vtb_i486_l1"

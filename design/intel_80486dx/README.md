@@ -7,12 +7,13 @@ and integrated the cache and x87 numeric unit.
 
 This implementation starts with a pipelined real-address-mode integer
 subset, a 32-byte prefetch queue, dedicated effective-address generation
-and a four-entry posted-write buffer. The access interfaces model the
-internal fetch and data sides. The [486 transaction reference](../i486_reference/)
+and a four-entry posted-write buffer. The `intel_80486dx_cached` top
+connects the pipeline to an 8 KiB unified write-through L1 and exposes a
+word-transaction memory bus. The [486 transaction reference](../i486_reference/)
 contains the earlier implementation and the historical software results
 for that model.
 
-From the repository root, run the pipeline ROM with Verilator, GNU
+From the repository root, run the pipeline and cache tests with Verilator, GNU
 binutils and a C++ toolchain.
 
 ```sh

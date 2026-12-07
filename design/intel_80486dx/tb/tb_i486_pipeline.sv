@@ -6,7 +6,7 @@ module tb_i486_pipeline;
     logic [2:0] data_size;
     logic [31:0] data_addr, data_wdata, data_rdata;
     logic retire, halted, unsupported, agi_stall;
-    logic [31:0] retire_ip, eip, eflags;
+    logic [31:0] retire_ip, eip, eflags, cr0;
     logic [15:0] cs;
     logic [255:0] unused_registers;
     logic [7:0] rom [128];
@@ -114,7 +114,7 @@ module tb_i486_pipeline;
 
         #1 clk = 1;
         #1 clk = 0;
-        assert (cs == 16'hf000 && eip == 32'hfff0 && eflags == 32'h2 &&
+        assert (cs == 16'hf000 && eip == 32'hfff0 && eflags == 32'h2 && cr0 == 32'h6000_0000 &&
                 unused_registers[2*32 +: 32] == 32'h400)
             else $fatal(1, "wrong reset state");
         rst_n = 1;

@@ -22,14 +22,40 @@ instruction-cache port. A request holds its address until acknowledged and
 a taken branch discards a pending response from the old path. The data port
 accepts byte addresses with returned data in the low bits, supports 16- and
 32-bit MOV operands, and holds stalled requests. These are internal test
-interfaces. Paging, protection, precise exception delivery, the unified
-cache and its arbitration, the integrated x87 unit and
-physical pins are subsequent milestones.
+interfaces. The cached CPU top connects both to the shared L1 described
+below. Paging, protection, precise exception delivery, the integrated
+x87 unit and physical pins are subsequent milestones.
 
 Four posted writes can leave EX before the data port acknowledges them.
 When the buffer is empty, a ready port accepts a write directly. Queued
 writes drain in order. A full buffer interlocks EX, and a concurrent
 dequeue frees the head slot for the next write. Loads and HLT currently
 drain the queue. Intel's conditional one-miss read bypass needs the
-unified cache's hit information.
+write-buffer entries to track cache hits, which remains open.
 [Intel 240440-002 §6.3](https://bitsavers.trailing-edge.com/components/intel/80486/240440-002_i486_Microprocessor_Nov89.pdf)
+
+## Unified cache integration
+
+The cached top arbitrates the instruction queue and the posted data
+port against one physically indexed and tagged L1. There are 128 sets,
+four ways, 16-byte lines, and tree pseudo-LRU replacement. A warm hit
+completes in one lookup. Data requests have priority when selecting
+among new requests. A selected miss or write holds ownership to
+completion. Data operands crossing an aligned word use two transactions.
+
+MOV CR0 serializes this real-address subset and discards stale prefetch.
+Control writes that would select an unsupported mode enter the
+unsupported-instruction stop.
+The implemented CR0 controls are CD and NW, reset to one. CD suppresses
+new fills. In the CD=1, NW=1 mode a store hit updates the resident word
+and suppresses its external write. Write misses never allocate. The cache
+requests fills in critical-word-first XOR order and uses the bus's
+cacheability indication at the first and last beats. Matching snoops
+and flushes prevent a pending line from being installed. A snoop
+invalidates resident lines when NW allows it.
+
+The current arbiter holds a fill until all beats complete and drains
+posted writes before loads. Cache-hit stores update the shared array
+when selected by the arbiter. Page-derived PCD/PWT, early restart,
+reordered read misses, and native pin timing remain open.
+[Intel 240440-002 §§5.1–5.6, 6.3 and 7.2.3](https://bitsavers.trailing-edge.com/components/intel/80486/240440-002_i486_Microprocessor_Nov89.pdf)

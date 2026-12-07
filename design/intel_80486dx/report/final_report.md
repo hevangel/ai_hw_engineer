@@ -25,6 +25,23 @@ for block in prefetch write_buffer; do
 done
 ```
 
-These are internal-interface instruction tests. The unified cache,
-paging, architectural exception delivery, x87, native pins, and the
-historical boot workloads remain to be qualified on this core.
+## Unified L1 verification
+
+The integrated cache ROM retired 14 instructions. It read reset CR0
+`60000000h`, enabled cache fills, and read an instruction-cache line
+through the data port. The trace matched 16 external data read beats
+across four fills and three enabled-byte write beats for two stores.
+It exercised unaligned accesses, a cache-hit write-through, and a write
+miss with no allocation. A second bench passed four-way tree
+replacement, CD/NW, snoop, rejected final-beat KEN, and flush checks.
+
+Yosys 0.52 passed hierarchy and structural checks on the L1 controller
+with the shared tag and storage array.
+
+```sh
+yosys -p 'read_verilog -sv design/i486_reference/src/i486_reference_cache.sv design/intel_80486dx/src/intel_80486dx_l1.sv; hierarchy -check -top intel_80486dx_l1; proc; opt; check -assert'
+```
+
+The cached top exposes word transactions. Paging, architectural
+exception delivery, x87, native pins, and historical boot workloads
+remain to be qualified on this core.

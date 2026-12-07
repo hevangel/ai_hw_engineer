@@ -21,3 +21,16 @@ instruction preserves its PC and suppresses the younger instruction.
 Keep the earlier reference simulation, firmware and OS evidence
 with the transaction reference. Requalify those workloads when the
 pipelined core supports their instructions and interfaces.
+
+## Unified L1 verification
+
+Boot with CD and NW set, read CR0, enable fills and verify sharing an
+instruction line with a data load. Count external read and write beats
+while a ROM exercises a split store, a split load crossing two lines,
+a warm reread, and a store miss followed by a load. Require XOR burst
+ordering and reject any write allocation.
+
+Run the cache-only checks for four-way tree replacement, controller
+ownership as request selection changes, CD and NW behavior, flush, snoop
+invalidation, and in-flight fill cancellation on a matching snoop or
+negated final-beat KEN.

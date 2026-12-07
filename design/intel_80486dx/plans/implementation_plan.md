@@ -5,7 +5,10 @@
    interlock and four posted writes. Verify the first integer subset at documented
    stage boundaries.
 2. Add shared instruction/data cache arbitration, the original write-through
-   cache and the documented cache-dependent read bypass, I/O and lock drains.
+   cache, and CR0 cache-mode controls. Verify reset with fills disabled,
+   shared code and data hits, bus beat ordering, snoop cancellation and
+   write-through. Cache-dependent read bypass, I/O and lock drains follow
+   once the write buffer exposes hit history and the core issues those cycles.
 3. Extend x86 decode and execution, add precise interrupts and exceptions,
    segmentation and paging, and integrate x87 arithmetic through an on-chip
    operand and exception path.
