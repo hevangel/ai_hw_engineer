@@ -61,9 +61,11 @@ reordered read misses, and native pin timing remain open.
 
 LGDT and LIDT read the operand image through the memory port. SGDT and
 SIDT store the full 16-bit limit and 32-bit base. Real-mode
-segment loads form a base by shifting the selector. Protected-mode code
-and data loads currently recognize present ring-0 descriptors in the GDT.
-Their cached base and size select instruction, stack and data addresses.
+segment loads form a base by shifting the selector. Protected-mode
+segment loads consult the GDT or LDT and validate the selector privilege,
+descriptor type and presence. Readable code descriptors can load into
+data registers. The cached base and size select instruction, stack and
+data addresses.
 The core acknowledges maskable external interrupts between instructions,
 honors the inhibition after STI and stack-segment loads, and wakes HLT
 when an interrupt is accepted. Real-mode INT and IRET use the interrupt
@@ -74,7 +76,10 @@ reads the destination stack from the current TSS and saves the old SS
 and stack pointer before the flags, CS and instruction pointer. IRET
 restores the outer stack and loads the code and stack caches. LTR accepts
 available 16-bit and 32-bit TSS descriptors and marks them busy.
-Conforming code, task gates and virtual-8086 returns remain open.
+Protected far calls support direct same-ring code targets or a call gate
+with zero parameter slots. Far returns can restore a caller's outer
+stack. Conforming code transfers, call-gate parameter copying, task gates
+and virtual-8086 returns remain open.
 Real-mode startup also supports ENTER with nesting level zero.
 
 The page walker uses CR3 to read a 4 KiB page directory and table. It

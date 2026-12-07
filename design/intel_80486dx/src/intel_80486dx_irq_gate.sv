@@ -1,10 +1,10 @@
-// Protected-mode interrupt gates and IRET frames.
+// Protected-mode interrupt gates, far calls and returns.
 module intel_80486dx_irq_gate (
     input  logic        clk, rst_n,
-    input  logic        start, returning, operand32, stack32, has_error, software, tss_32bit,
+    input  logic        start, returning, far_call, far_return, operand32, stack32, has_error, software, tss_32bit,
     input  logic [7:0]  vector,
-    input  logic [15:0] cs, ss, idtr_limit, gdt_limit,
-    input  logic [31:0] idtr_base, ss_base, esp, eip, eflags, error_code,
+    input  logic [15:0] cs, ss, idtr_limit, gdt_limit, call_selector, discard_bytes,
+    input  logic [31:0] idtr_base, ss_base, esp, eip, eflags, error_code, call_offset,
     input  logic [31:0] gdt_base, ldt_base, ldt_limit, tss_base, tss_limit,
     output logic        active, done, invalid,
     output logic [31:0] target_ip, target_flags, target_esp, target_cs_base, target_ss_base,
@@ -19,7 +19,7 @@ module intel_80486dx_irq_gate (
     typedef enum logic [4:0] {
         IDLE, GATE_LOW, GATE_HIGH, PUSH_FLAGS, PUSH_CS, PUSH_IP, PUSH_ERROR,
         POP_IP, POP_CS, POP_FLAGS, POP_SP, POP_SS,
-        CODE_LOW, CODE_HIGH, STACK_LOW, STACK_HIGH, TSS_SP, TSS_SS, PUSH_SS, PUSH_SP
+        CODE_LOW, CODE_HIGH, STACK_LOW, STACK_HIGH, TSS_SP, TSS_SS, PUSH_SS, PUSH_SP, CALL_LOW, CALL_HIGH
     } state_t;
     state_t state;
     logic [15:0] vector_offset;
@@ -36,7 +36,7 @@ module intel_80486dx_irq_gate (
     );
         logic [31:0] adjusted;
         adjusted = pointer + adjustment;
-        return wide ? adjusted : {pointer[31:16], adjusted[15:0]};
+        stack_adjust = wide ? adjusted : {pointer[31:16], adjusted[15:0]};
     endfunction
 
     assign source_ring = cs[1:0];
@@ -60,7 +60,7 @@ module intel_80486dx_irq_gate (
     assign active = state != IDLE;
     assign stack_read = state == POP_IP || state == POP_CS || state == POP_FLAGS ||
                         state == POP_SP || state == POP_SS;
-    assign valid = active && (!(state == CODE_LOW || state == STACK_LOW) || selector_valid);
+    assign valid = active && (!(state == CODE_LOW || state == STACK_LOW || state == CALL_LOW) || selector_valid);
     always_comb begin
         address = idtr_base + 32'(vector_offset);
         wdata = '0;
@@ -70,9 +70,9 @@ module intel_80486dx_irq_gate (
         stack_offset = 0;
         case (state)
             GATE_HIGH: address += 4;
-            CODE_LOW, CODE_HIGH, STACK_LOW, STACK_HIGH:
+            CODE_LOW, CODE_HIGH, STACK_LOW, STACK_HIGH, CALL_LOW, CALL_HIGH:
                 address = (descriptor_selector[2] ? ldt_base : gdt_base) + 32'(descriptor_offset) +
-                          ((state == CODE_HIGH || state == STACK_HIGH) ? 32'd4 : 32'd0);
+                          ((state == CODE_HIGH || state == STACK_HIGH || state == CALL_HIGH) ? 32'd4 : 32'd0);
             TSS_SP, TSS_SS: begin
                 size = (state == TSS_SP && tss_32bit) ? 3'd4 : 3'd2;
                 address = tss_base + tss_stack_offset +
@@ -85,8 +85,8 @@ module intel_80486dx_irq_gate (
                     PUSH_SS: begin push_offset = slot; wdata = {16'b0, ss}; end
                     PUSH_SP: wdata = esp;
                     PUSH_FLAGS: begin push_offset = -slot; wdata = eflags; end
-                    PUSH_CS: begin push_offset = -(slot << 1); wdata = {16'b0, cs}; end
-                    PUSH_IP: begin push_offset = -(slot * 3); wdata = eip; end
+                    PUSH_CS: begin push_offset = far_call ? -slot : -(slot << 1); wdata = {16'b0, cs}; end
+                    PUSH_IP: begin push_offset = far_call ? -(slot << 1) : -(slot * 3); wdata = eip; end
                     default: begin push_offset = -(slot << 2); wdata = error_code; end
                 endcase
                 stack_offset = stack_adjust(frame_top, push_offset, frame_stack32);
@@ -97,8 +97,8 @@ module intel_80486dx_irq_gate (
                 case (state)
                     POP_CS: stack_offset = slot;
                     POP_FLAGS: stack_offset = slot << 1;
-                    POP_SP: stack_offset = slot * 3;
-                    POP_SS: stack_offset = slot << 2;
+                    POP_SP: stack_offset = far_return ? (slot << 1) + 32'(discard_bytes) : slot * 3;
+                    POP_SS: stack_offset = far_return ? slot * 3 + 32'(discard_bytes) : slot << 2;
                     default: ;
                 endcase
                 stack_offset = stack_adjust(esp, stack_offset, stack32);
@@ -133,13 +133,16 @@ module intel_80486dx_irq_gate (
             if (state == IDLE && start) begin
                 change_code <= 0;
                 change_stack <= 0;
-                target_cs <= cs;
+                target_cs <= far_call ? call_selector : cs;
+                target_ip <= call_offset;
                 target_ss <= ss;
                 frame32 <= operand32;
-                invalid <= returning ? eflags[14] : (vector_offset | 16'd7) > idtr_limit;
-                if (returning ? eflags[14] : (vector_offset | 16'd7) > idtr_limit)
+                invalid <= 0;
+                if ((!far_return && returning && eflags[14]) ||
+                    (!far_call && !returning && (vector_offset | 16'd7) > idtr_limit)) begin
+                    invalid <= 1;
                     done <= 1;
-                else state <= returning ? POP_IP : GATE_LOW;
+                end else state <= far_call ? CALL_LOW : returning ? POP_IP : GATE_LOW;
             end else if (active && (!valid || ready)) begin
                 if (!valid || fault) begin
                     invalid <= 1;
@@ -167,9 +170,35 @@ module intel_80486dx_irq_gate (
                             state <= gate_low[31:16] == cs ? PUSH_FLAGS : CODE_LOW;
                         end
                     end
-                    CODE_LOW, STACK_LOW: begin
+                    CODE_LOW, STACK_LOW, CALL_LOW: begin
                         descriptor_low <= rdata;
-                        state <= state == CODE_LOW ? CODE_HIGH : STACK_HIGH;
+                        case (state)
+                            CALL_LOW: state <= CALL_HIGH;
+                            CODE_LOW: state <= CODE_HIGH;
+                            default: state <= STACK_HIGH;
+                        endcase
+                    end
+                    CALL_HIGH: begin
+                        change_code <= 1;
+                        if (!rdata[15] ||
+                            (rdata[12] && (rdata[11:10] != 2'b10 || rdata[14:13] != source_ring ||
+                                          target_ring > source_ring || target_ip > descriptor_limit)) ||
+                            (!rdata[12] && (rdata[10:8] != 3'b100 || source_ring > rdata[14:13] ||
+                                           target_ring > rdata[14:13] || rdata[7:0] != 0))) begin
+                            invalid <= 1;
+                            state <= IDLE;
+                            done <= 1;
+                        end else if (rdata[12]) begin
+                            target_cs[1:0] <= source_ring;
+                            target_cs_base <= descriptor_base;
+                            target_code32 <= rdata[22];
+                            state <= PUSH_CS;
+                        end else begin
+                            target_cs <= descriptor_low[31:16];
+                            target_ip <= {rdata[11] ? rdata[31:16] : 16'b0, descriptor_low[15:0]};
+                            frame32 <= rdata[11];
+                            state <= CODE_LOW;
+                        end
                     end
                     CODE_HIGH: begin
                         if (!rdata[15] || !rdata[12] || !rdata[11] || rdata[10] ||
@@ -190,7 +219,8 @@ module intel_80486dx_irq_gate (
                                 state <= rdata[14:13] == source_ring ? IDLE : POP_SP;
                                 done <= rdata[14:13] == source_ring;
                             end
-                            else state <= rdata[14:13] == source_ring ? PUSH_FLAGS : TSS_SP;
+                            else if (rdata[14:13] != source_ring) state <= TSS_SP;
+                            else state <= far_call ? PUSH_CS : PUSH_FLAGS;
                         end
                     end
                     TSS_SP: begin target_stack_top <= tss_32bit ? rdata : {16'b0, rdata[15:0]}; state <= TSS_SS; end
@@ -199,7 +229,7 @@ module intel_80486dx_irq_gate (
                         if (!rdata[15] || !rdata[12] || rdata[11] || rdata[10] || !rdata[9] ||
                             target_ss[1:0] != target_ring || rdata[14:13] != target_ring ||
                             stack_top > descriptor_limit ||
-                            (!returning && stack_top < slot * (has_error ? 32'd6 : 32'd5))) begin
+                            (!returning && stack_top < slot * (far_call ? 32'd4 : has_error ? 32'd6 : 32'd5))) begin
                             invalid <= 1;
                             state <= IDLE;
                             done <= 1;
@@ -207,20 +237,20 @@ module intel_80486dx_irq_gate (
                             target_ss_base <= descriptor_base;
                             target_stack32 <= rdata[22];
                             if (returning) begin
-                                target_esp <= target_stack_top;
+                                target_esp <= stack_adjust(target_stack_top, far_return ? 32'(discard_bytes) : 32'd0, rdata[22]);
                                 state <= IDLE;
                                 done <= 1;
                             end else state <= PUSH_SS;
                         end
                     end
                     PUSH_SS: state <= PUSH_SP;
-                    PUSH_SP: state <= PUSH_FLAGS;
+                    PUSH_SP: state <= far_call ? PUSH_CS : PUSH_FLAGS;
                     PUSH_FLAGS: state <= PUSH_CS;
                     PUSH_CS: state <= PUSH_IP;
                     PUSH_IP, PUSH_ERROR: begin
                         if (state == PUSH_IP && has_error) state <= PUSH_ERROR;
                         else begin
-                            target_esp <= stack_adjust(frame_top, -(slot * (has_error ? 32'd4 : 32'd3)), frame_stack32);
+                            target_esp <= stack_adjust(frame_top, -(slot * (far_call ? 32'd2 : has_error ? 32'd4 : 32'd3)), frame_stack32);
                             state <= IDLE;
                             done <= 1;
                         end
@@ -229,7 +259,14 @@ module intel_80486dx_irq_gate (
                     POP_CS: begin
                         target_cs <= rdata[15:0];
                         change_code <= rdata[15:0] != cs;
-                        state <= POP_FLAGS;
+                        if (far_return) begin
+                            target_esp <= stack_adjust(esp, (slot << 1) + 32'(discard_bytes), stack32);
+                            if (rdata[1:0] < source_ring || rdata[15:0] == cs) begin
+                                invalid <= rdata[1:0] < source_ring;
+                                state <= IDLE;
+                                done <= 1;
+                            end else state <= CODE_LOW;
+                        end else state <= POP_FLAGS;
                     end
                     POP_FLAGS: begin
                         target_flags <= (rdata & 32'h0007_7fd5) | 32'h2;

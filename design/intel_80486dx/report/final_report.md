@@ -62,12 +62,15 @@ kernel confirmed supervisor write protection, loaded its task register
 and completed hardware task switches. It mounted the Minix root, ran
 the syscall, demand-paging, fork and copy-on-write tests, and executed
 the original Slackware shell. The shell printed `LINUX BRINGUP OK`.
+The separate Intel 386DX fixture passed the same checks at 83,279,872
+clocks with 2,272 timer interrupts, 455 disk interrupts and 452 sectors.
 
 The Windows fixture passes Bochs POST, boots the master and volume
 boot records, and runs PC DOS through `WIN /S`. The loader passed SMSW,
 ENTER, SIDT and LTR with a 16-bit TSS. It reached the first protected
-16-bit IRET at `0002AE00h` after 538 sectors. The Program Manager
-paint event remains open.
+16-bit IRET at `0002AE00h` and continued in ring 3. The next
+stop was a readable code selector loaded into DS at `0002D844h`
+after 538 sectors. The Program Manager paint event remains open.
 
 `scripts/run_sim.sh` checks nonidentity 4 KiB paging, accessed and dirty
 updates, read-only page handling with CR0.WP set and clear, absent-page
@@ -78,7 +81,8 @@ XCHG, ENTER and LEAVE, signed IDIV, REPNE SCAS and repeated 16-bit port transfer
 
 The IRQ gate test checks 16-bit and 32-bit interrupt frames, exact IRET state,
 trap-gate IF preservation, the exception error-code frame, IDT bounds,
-gate DPL and both directions of a ring-0/ring-3 transition.
+gate DPL, protected far call and return frames, and both directions of
+a ring-0/ring-3 transition.
 The task-switch test checks rejection of a busy destination, the exact
 saved EIP and context, activation and descriptor updates, two CR3
 reloads and round-trip register restoration. Yosys structurally checked

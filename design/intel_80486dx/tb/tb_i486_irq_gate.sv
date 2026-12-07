@@ -1,9 +1,11 @@
 module tb_i486_irq_gate;
     logic clk = 0, rst_n = 0;
-    logic start, returning, operand32 = 1, stack32 = 1, has_error = 0, software = 0, tss_32bit = 1;
+    logic start, returning, far_call = 0, far_return = 0, operand32 = 1, stack32 = 1, has_error = 0, software = 0, tss_32bit = 1;
     logic [7:0] vector = 8'h20;
     logic [15:0] cs = 16'h10, idtr_limit = 16'h207;
     logic [31:0] idtr_base = 32'h100, ss_base = 32'h400, esp = 32'h100;
+    logic [15:0] call_selector = 'h2b, discard_bytes = 0;
+    logic [31:0] call_offset = 0;
     logic [15:0] ss = 16'h18, gdt_limit = 16'h3f;
     logic [31:0] gdt_base = 'h38, ldt_base = 'h80, ldt_limit = 'h17, tss_base = 'h208, tss_limit = 'h67;
     logic [15:0] target_cs, target_ss;
@@ -146,7 +148,30 @@ module tb_i486_irq_gate;
                 target_esp == 'h44 && target_flags == eflags && !target_stack32 && writes == 20)
             else $fatal(1, "incorrect 16-bit IRET result");
 
-        $display("PASS: 16-bit and 32-bit protected interrupt frames, DPL checks and ring returns");
+        // A zero-parameter 286 call gate saves IP, CS, SP and SS without FLAGS.
+        far_call = 1;
+        cs = target_cs;
+        ss = target_ss;
+        ss_base = target_ss_base;
+        esp = target_esp;
+        memory['h18] = 32'h0010_0333;
+        memory['h19] = 32'h0000_e400;
+        run(0, 0);
+        assert (target_ip == 'h333 && target_esp == 'hf8 && writes == 24 &&
+                memory['h13f] == 32'h0017_0044 && memory['h13e] == 32'h000f_0222)
+            else $fatal(1, "incorrect protected call-gate frame");
+        far_call = 0;
+        far_return = 1;
+        cs = target_cs;
+        ss = target_ss;
+        ss_base = target_ss_base;
+        esp = target_esp;
+        run(1, 0);
+        assert (target_cs == 'hf && target_ss == 'h17 && target_ip == 'h222 &&
+                target_esp == 'h44 && !target_stack32 && writes == 24)
+            else $fatal(1, "incorrect protected far return");
+
+        $display("PASS: protected interrupt, call and return frames across privilege levels");
         $finish;
     end
 endmodule
