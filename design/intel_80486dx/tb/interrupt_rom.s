@@ -25,6 +25,10 @@ handler:
     xchgw %bx, %dx
     movw $near_target, %ax
     call *%ax
+    movw $0x1234, %cx
+    xchgb %ch, %cl
+    cmpw $0x3412, %cx
+    jne bad_scan
     movl $-17, %eax
     cltd
     movl $5, %ecx
@@ -42,6 +46,16 @@ handler:
     cmpw $0x9c36, %ax
     jne bad_scan
     testw %dx, %dx
+    jne bad_scan
+    movw $0xabcd, %ax
+    xchgw %ax, 0x228
+    cmpw $0x3412, %ax
+    jne bad_scan
+    cmpw $0xabcd, 0x228
+    jne bad_scan
+    movw $0x100, %cx
+    bsfw %cx, %dx
+    cmpw $8, %dx
     jne bad_scan
     movw $0x005a, 0x204
     movw $0x204, %di
@@ -61,6 +75,14 @@ scan_done:
     movw $0x220, %si
     movw $2, %cx
     rep outsw
+    movw $0x220, %si
+    movw %si, %di
+    movw $2, %cx
+    repe cmpsw
+    jne bad_scan
+    jcxz strings_done
+    jmp bad_scan
+strings_done:
     popal
     pushfw
     popw %ax

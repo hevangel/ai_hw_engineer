@@ -76,6 +76,7 @@ module i486_boot_bus (
             debug_state[(16+seg)*32 +: 32] = seg == 1 ? cpu.pipeline.cs_base : cpu.pipeline.segment_base[seg];
         end
         debug_state[34*32 +: 32] = cr0;
+        debug_state[35*32 +: 32] = cpu.pipeline.cr2;
         debug_state[36*32 +: 32] = cpu.pipeline.cr3;
         debug_state[39*32 +: 32] = cpu.pipeline.idtr_base;
         debug_state[40*32 +: 16] = cpu.pipeline.idtr_limit;

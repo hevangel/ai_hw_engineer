@@ -73,15 +73,16 @@ transitions remain open.
 
 The page walker uses CR3 to read a 4 KiB page directory and table. It
 checks present and ring-0 write protection and updates accessed and dirty
-bits. Paged INS checks write permission on the destination before
+bits. Ring-0 data translation faults write CR2 and enter the page-fault
+gate with the faulting instruction pointer and the P/W error bits. Paged INS checks write permission on the destination before
 consuming a port value. The prevalidation updates accessed bits without
 writing the destination or setting its dirty bit. The walker caches the
 most recent usable translation and clears it on
 MOV CR3 or a paging transition. A paged store waits for the memory
 response. Split-page stores stop before the first write until both pages
-can be prevalidated. Failed translations stop bring-up at the instruction.
-The current path does not deliver a page-fault exception or apply
-page-level cache attributes.
+can be prevalidated. Instruction-fetch faults, faults in x87 memory
+operands and faults during gate delivery stop bring-up at the instruction.
+The current path omits page-level cache attributes.
 
 The numeric unit receives escape instructions directly from EX and reads
 or writes operands through the data port. The Linux probe exercises

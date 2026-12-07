@@ -1,10 +1,10 @@
 // Same-privilege 32-bit protected-mode interrupt gates and IRETD frames.
 module intel_80486dx_irq_gate (
     input  logic        clk, rst_n,
-    input  logic        start, returning, stack32,
+    input  logic        start, returning, stack32, has_error,
     input  logic [7:0]  vector,
     input  logic [15:0] cs, idtr_limit,
-    input  logic [31:0] idtr_base, ss_base, esp, eip, eflags,
+    input  logic [31:0] idtr_base, ss_base, esp, eip, eflags, error_code,
     output logic        active, done, invalid,
     output logic [31:0] target_ip, target_flags, target_esp,
     output logic        valid, writing,
@@ -13,7 +13,7 @@ module intel_80486dx_irq_gate (
     input  logic [31:0] rdata
 );
     typedef enum logic [3:0] {
-        IDLE, GATE_LOW, GATE_HIGH, PUSH_FLAGS, PUSH_CS, PUSH_IP,
+        IDLE, GATE_LOW, GATE_HIGH, PUSH_FLAGS, PUSH_CS, PUSH_IP, PUSH_ERROR,
         POP_IP, POP_CS, POP_FLAGS
     } state_t;
     state_t state;
@@ -29,12 +29,13 @@ module intel_80486dx_irq_gate (
         writing = 1'b0;
         case (state)
             GATE_HIGH: address += 4;
-            PUSH_FLAGS, PUSH_CS, PUSH_IP: begin
+            PUSH_FLAGS, PUSH_CS, PUSH_IP, PUSH_ERROR: begin
                 writing = 1'b1;
                 case (state)
                     PUSH_FLAGS: begin address = ss_base + esp - 4; wdata = eflags; end
                     PUSH_CS: begin address = ss_base + esp - 8; wdata = {16'b0, cs}; end
-                    default: begin address = ss_base + esp - 12; wdata = eip; end
+                    PUSH_IP: begin address = ss_base + esp - 12; wdata = eip; end
+                    default: begin address = ss_base + esp - 16; wdata = error_code; end
                 endcase
             end
             POP_IP: address = ss_base + esp;
@@ -86,10 +87,13 @@ module intel_80486dx_irq_gate (
                     end
                     PUSH_FLAGS: state <= PUSH_CS;
                     PUSH_CS: state <= PUSH_IP;
-                    PUSH_IP: begin
-                        target_esp <= esp - 12;
-                        state <= IDLE;
-                        done <= 1;
+                    PUSH_IP, PUSH_ERROR: begin
+                        if (state == PUSH_IP && has_error) state <= PUSH_ERROR;
+                        else begin
+                            target_esp <= esp - (has_error ? 32'd16 : 32'd12);
+                            state <= IDLE;
+                            done <= 1;
+                        end
                     end
                     POP_IP: begin target_ip <= rdata; state <= POP_CS; end
                     POP_CS: begin

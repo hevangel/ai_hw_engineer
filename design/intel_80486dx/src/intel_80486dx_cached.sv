@@ -46,6 +46,9 @@ module intel_80486dx_cached #(
 );
     logic fetch_valid, fetch_ready, data_valid, data_write, data_ready;
     logic fetch_fault, data_fault, data_probe, rsp_fault, invalidate_translation;
+    logic rsp_fault_present, data_fault_present, data_walk_fault;
+    logic [31:0] fault_address;
+    logic [31:0] unused_cr2;
     /* verilator lint_off UNUSEDSIGNAL */
     logic [31:0] cr3;
     logic [31:0] unused_idtr_base;
@@ -70,7 +73,7 @@ module intel_80486dx_cached #(
 
     intel_80486dx #(.STEPPING(STEPPING)) pipeline (
         .fetch_addr({fetch_word_addr, unused_fetch_low}),
-        .idtr_base(unused_idtr_base), .idtr_limit(unused_idtr_limit),
+        .cr2(unused_cr2), .idtr_base(unused_idtr_base), .idtr_limit(unused_idtr_limit),
         .ldtr(unused_ldtr), .ldtr_base(unused_ldtr_base), .ldtr_limit(unused_ldtr_limit),
         .tr(unused_tr), .tr_base(unused_tr_base), .tr_limit(unused_tr_limit), .*
     );
@@ -85,7 +88,10 @@ module intel_80486dx_cached #(
     assign store_words = {32'b0, data_wdata} << {data_addr[1:0], 3'b000};
     assign data_word_ready = rsp_ready && rsp_data_port && !split_page_store;
     assign data_ready = split_page_store || (data_word_ready && (!crosses_word || second_word || rsp_fault));
-    assign data_fault = split_page_store || (data_word_ready && rsp_fault);
+    assign data_walk_fault = data_word_ready && rsp_fault;
+    assign data_fault = split_page_store || data_walk_fault;
+    assign data_fault_present = rsp_fault_present;
+    assign fault_address = second_word ? {data_word_addr, 2'b0} : data_addr;
     assign fetch_fault = fetch_ready && rsp_fault;
     assign data_rdata = 32'((second_word ? {rsp_rdata, first_word} : {32'b0, rsp_rdata})
                       >> {data_addr[1:0], 3'b000});

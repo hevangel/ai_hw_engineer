@@ -8,7 +8,7 @@ module intel_80486dx_page_walk (
     input  logic [31:2]  req_addr,
     input  logic [3:0]   req_be,
     input  logic [31:0]  req_wdata,
-    output logic         rsp_ready, rsp_data, rsp_fault,
+    output logic         rsp_ready, rsp_data, rsp_fault, rsp_fault_present,
     output logic [31:0]  rsp_rdata,
 
     output logic         physical_valid, physical_data, physical_write,
@@ -28,7 +28,7 @@ module intel_80486dx_page_walk (
     logic [31:12] frame, last_page, last_frame;
     logic data_port, writing, probing, writable, translated, last_dirty, last_writable;
     logic [3:0] enable_bytes;
-    logic permitted, hit;
+    logic permitted, hit, fault_present;
 
     assign table_addr = {table_entry[31:12], linear[21:12]};
     assign permitted = !write_protect || !writing || (writable && physical_rdata[1]);
@@ -45,6 +45,7 @@ module intel_80486dx_page_walk (
         rsp_ready = physical_ready;
         rsp_data = physical_owner;
         rsp_fault = 1'b0;
+        rsp_fault_present = 1'b0;
         rsp_rdata = physical_rdata;
         if (paging) begin
             physical_valid = state != IDLE && state != FAULT && !(state == ACCESS && probing);
@@ -56,6 +57,7 @@ module intel_80486dx_page_walk (
             rsp_ready = (state == ACCESS && (physical_ready || probing)) || state == FAULT;
             rsp_data = data_port;
             rsp_fault = state == FAULT;
+            rsp_fault_present = state == FAULT && fault_present;
             case (state)
                 DIRECTORY_ACCESSED: begin
                     physical_write = 1'b1;
@@ -89,6 +91,7 @@ module intel_80486dx_page_walk (
             data_port <= 0;
             writing <= 0;
             probing <= 0;
+            fault_present <= 0;
             enable_bytes <= '0;
             original_value <= '0;
             value <= '0;
@@ -114,12 +117,14 @@ module intel_80486dx_page_walk (
                 end
                 DIRECTORY_READ: if (physical_ready) begin
                     table_entry <= physical_rdata;
+                    fault_present <= physical_rdata[0];
                     writable <= physical_rdata[1];
                     if (!physical_rdata[0] || physical_rdata[7]) state <= FAULT;
                     else state <= physical_rdata[5] ? TABLE_READ : DIRECTORY_ACCESSED;
                 end
                 DIRECTORY_ACCESSED: if (physical_ready) state <= TABLE_READ;
                 TABLE_READ: if (physical_ready) begin
+                    fault_present <= physical_rdata[0];
                     if (!physical_rdata[0] || !permitted) state <= FAULT;
                     else begin
                         frame <= physical_rdata[31:12];

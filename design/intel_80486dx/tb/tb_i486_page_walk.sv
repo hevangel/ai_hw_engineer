@@ -2,7 +2,7 @@ module tb_i486_page_walk;
     logic clk = 0, rst_n = 0;
     logic paging = 1, write_protect = 1, invalidate = 0;
     logic [31:12] directory = 20'h1;
-    logic req_valid, req_data, req_write, req_probe = 0, rsp_ready, rsp_data, rsp_fault;
+    logic req_valid, req_data, req_write, req_probe = 0, rsp_ready, rsp_data, rsp_fault, rsp_fault_present;
     logic [31:2] req_addr, physical_addr;
     logic [3:0] req_be = 4'b1111, physical_be;
     logic [31:0] req_wdata, rsp_rdata, physical_rdata, physical_wdata;
@@ -42,7 +42,8 @@ module tb_i486_page_walk;
         req_wdata = value;
         step();
         for (int i = 0; i < 12 && !rsp_ready; i++) step();
-        assert (rsp_ready && rsp_fault == fault && rsp_data == data_port)
+        assert (rsp_ready && rsp_fault == fault && rsp_data == data_port &&
+                rsp_fault_present == (fault && address == 32'h0040_5000))
             else $fatal(1, "wrong translation response at %h", address);
         if (!write_request && !fault)
             assert (rsp_rdata == value) else $fatal(1, "wrong physical data at %h", address);

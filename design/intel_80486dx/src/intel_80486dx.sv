@@ -19,6 +19,9 @@ module intel_80486dx #(
     output logic [31:0]  data_wdata,
     input  logic         data_ready,
     input  logic         data_fault,
+    input  logic         data_walk_fault,
+    input  logic         data_fault_present,
+    input  logic [31:0]  fault_address,
     input  logic [31:0]  data_rdata,
 
     output logic         io_valid,
@@ -43,7 +46,7 @@ module intel_80486dx #(
     output logic [15:0]  cs,
     output logic [31:0]  eflags,
     output logic [31:0]  cr0,
-    output logic [31:0]  cr3,
+    output logic [31:0]  cr2, cr3,
     output logic [31:0]  idtr_base,
     output logic [15:0]  idtr_limit,
     output logic [15:0]  ldtr, tr,
@@ -57,7 +60,7 @@ module intel_80486dx #(
         LOAD_SEG, LGDT, OR_OP, CMP_OP, JCC, CLI, STI, CLD, LOAD_POINTER, STOS, CALL_NEAR, SUB, STD, PUSH, POP, RET_NEAR, LEA, INC, DEC, AND_OP, TEST_OP, PUSHF, POPF, READ_SEG, CMP_MEM, MOVS,
         MOV_EXTEND, CLTS, FPU, WAIT_FPU, PUSH_SEG, POP_SEG, READ_CR3, WRITE_CR3,
         SHIFT, LIDT, LLDT, LOOP_BRANCH, NOT_OP, NEG, INT_REAL, IRET_REAL,
-        RET_FAR, LODS, SCAS, ADC, SBB, MUL, IMUL_IMMEDIATE, LTR, BIT_OP, LEAVE, PUSHA, POPA, XCHG, CALL_FAR, IMUL, DIV, SIGN_EXTEND, INS, OUTS, IRQ_GATE, IRET_PROT, READ_DR, WRITE_DR, CARRY_FLAG
+        RET_FAR, LODS, SCAS, ADC, SBB, MUL, IMUL_IMMEDIATE, LTR, BIT_OP, LEAVE, PUSHA, POPA, XCHG, CALL_FAR, IMUL, DIV, SIGN_EXTEND, INS, OUTS, IRQ_GATE, IRET_PROT, READ_DR, WRITE_DR, CARRY_FLAG, BIT_SCAN, CMPS, READ_CR2, WRITE_CR2
     } operation_t;
 
     typedef struct packed {
@@ -75,6 +78,7 @@ module intel_80486dx #(
         logic operand32, address32, writes_reg, byte_op, high_dst, repeat_string, memory_destination, memory_source, hardware_irq;
         logic [2:0] dst;
         logic [31:0] source, destination, address, ip, next_ip, auxiliary;
+        logic has_error;
         logic [15:0] segment, string_port;
     } execute_t;
 
@@ -113,13 +117,13 @@ module intel_80486dx #(
     logic [2:0] request_size;
     logic [3:0] alu_op;
     logic string_op, string_access, string_write, string_source_read, string_read_once;
-    logic scan_enabled, scan_repeat, scan_more;
+    logic scan_enabled, scan_repeat, scan_more, cmps_source, cmps_target;
     logic string_port_in, string_port_out, string_port_transfer, ins_probe;
     logic [15:0] d2_port;
     logic direction, push_stack, pop_stack, push_operand_read, indirect_near, indirect_read;
     logic rmw_access, rmw_read, loop_taken;
     logic real_transfer, real_write, real_final, bad_vector, far_pointer_read;
-    logic interrupt_shadow, irq_pending, irq_accept, protected_irq;
+    logic interrupt_shadow, irq_pending, irq_accept, protected_irq, deliver_page_fault;
     logic gate_active, gate_done, gate_invalid, gate_valid, gate_writing;
     logic [31:0] gate_address, gate_wdata, gate_ip, gate_flags, gate_esp;
     logic segment_store;
@@ -149,7 +153,7 @@ module intel_80486dx #(
     logic [63:0] dividend_value, dividend_magnitude, quotient_magnitude, quotient_limit;
     logic [31:0] divisor_value, divisor_magnitude, remainder_magnitude, quotient_value, remainder_value;
     logic [4:0] bit_index;
-    logic [31:0] bit_mask, bit_old, bit_modified;
+    logic [31:0] bit_mask, bit_old, bit_modified, scan_source, scan_index;
     logic signed [31:0] d2_bit_index;
     logic [127:0] window;
     logic [5:0] queued_bytes;
@@ -257,6 +261,14 @@ module intel_80486dx #(
             decode.segment = 16'd2;
             decode.dst = reg_field;
             decode.writes_reg = 1'b1;
+        end else if (two_byte && !too_long && !lock_prefix && rep_prefix == 0 &&
+                     (opcode == 8'hbc || opcode == 8'hbd)) begin
+            decode.op = BIT_SCAN;
+            decode.segment = 16'(opcode[0]);
+            decode.src = rm_field;
+            decode.dst = reg_field;
+            decode.memory_source = modrm_mode != 2'b11;
+            decode.writes_reg = 1'b1;
         end else if (two_byte && !too_long && !lock_prefix && rep_prefix == 0 && opcode == 8'haf) begin
             decode.op = IMUL;
             decode.src = rm_field;
@@ -279,16 +291,16 @@ module intel_80486dx #(
             decode.byte_op = !opcode[0];
             decode.repeat_string = rep_prefix != 0;
         end else if (two_byte && !too_long && !lock_prefix && !seg_override && rep_prefix == 0 &&
-            modrm_mode == 2'b11 && (reg_field == 0 || reg_field == 3)) begin
+            modrm_mode == 2'b11 && (reg_field == 0 || reg_field == 2 || reg_field == 3)) begin
             case (opcode)
                 8'h20: begin
-                    decode.op = reg_field == 0 ? READ_CR0 : READ_CR3;
+                    decode.op = reg_field == 0 ? READ_CR0 : reg_field == 2 ? READ_CR2 : READ_CR3;
                     decode.operand32 = 1'b1;
                     decode.dst = rm_field;
                     decode.writes_reg = 1'b1;
                 end
                 8'h22: begin
-                    decode.op = reg_field == 0 ? WRITE_CR0 : WRITE_CR3;
+                    decode.op = reg_field == 0 ? WRITE_CR0 : reg_field == 2 ? WRITE_CR2 : WRITE_CR3;
                     decode.operand32 = 1'b1;
                     decode.src = rm_field;
                 end
@@ -300,12 +312,12 @@ module intel_80486dx #(
             decode.byte_op = !opcode[0];
             decode.repeat_string = rep_prefix != 0;
         end else if (!two_byte && !too_long && !lock_prefix &&
-                     (opcode == 8'hae || opcode == 8'haf)) begin
-            decode.op = SCAS;
+                     (opcode == 8'ha6 || opcode == 8'ha7 || opcode == 8'hae || opcode == 8'haf)) begin
+            decode.op = opcode[3] ? SCAS : CMPS;
             decode.byte_op = !opcode[0];
             decode.repeat_string = rep_prefix != 0;
             decode.segment = 16'(rep_prefix[0]);
-            decode.memory_segment = 3'd0;
+            if (opcode[3]) decode.memory_segment = 3'd0;
         end else if (!two_byte && !too_long && !lock_prefix && rep_prefix == 0) begin
             casez (opcode)
                 8'hac, 8'had: begin
@@ -443,10 +455,15 @@ module intel_80486dx #(
                     if (opcode[4]) decode.immediate = 1;
                 end
                 8'h60, 8'h61: if (!cr0[0]) decode.op = opcode[0] ? POPA : PUSHA;
-                8'h87: if (modrm_mode == 2'b11) begin
+                8'h86, 8'h87: begin
                     decode.op = XCHG;
-                    decode.src = reg_field;
-                    decode.dst = rm_field;
+                    decode.byte_op = !opcode[0];
+                    decode.src = opcode[0] ? reg_field : {1'b0, reg_field[1:0]};
+                    decode.memory_destination = modrm_mode != 2'b11;
+                    decode.dst = decode.memory_destination ? decode.src :
+                                 opcode[0] ? rm_field : {1'b0, rm_field[1:0]};
+                    decode.high_src = !opcode[0] && reg_field[2];
+                    decode.high_dst = !opcode[0] && (decode.memory_destination ? reg_field[2] : rm_field[2]);
                     decode.segment = 16'(reg_field);
                     decode.writes_reg = 1'b1;
                 end
@@ -483,8 +500,9 @@ module intel_80486dx #(
                     if (!cr0[0] && !operand32) decode.op = IRET_REAL;
                     if (cr0[0] && operand32) decode.op = IRET_PROT;
                 end
-                8'hcc, 8'hcd: if (!cr0[0] && !operand32) begin
-                    decode.op = INT_REAL;
+                8'hcc, 8'hcd: begin
+                    if (!cr0[0] && !operand32) decode.op = INT_REAL;
+                    if (cr0[0] && code32) decode.op = IRQ_GATE;
                     decode.segment = opcode[0] ? 16'(immediate[7:0]) : 16'd3;
                 end
                 8'h98, 8'h99: begin
@@ -696,7 +714,7 @@ module intel_80486dx #(
                         (ex.op == ADD || ex.op == OR_OP || ex.op == ADC || ex.op == SBB ||
                          ex.op == AND_OP || ex.op == SUB ||
                          ex.op == XOR_OP || ex.op == INC || ex.op == DEC || ex.op == NOT_OP ||
-                         ex.op == NEG || ex.op == SHIFT || (ex.op == BIT_OP && ex.segment[1:0] != 0));
+                         ex.op == NEG || ex.op == SHIFT || ex.op == XCHG || (ex.op == BIT_OP && ex.segment[1:0] != 0));
     assign rmw_read = rmw_access && read_step == 0;
     assign rmw_result = intel_80386_pkg::alu(
         alu_op, ex.byte_op ? 2'd0 : ex.operand32 ? 2'd2 : 2'd1,
@@ -738,9 +756,11 @@ module intel_80486dx #(
         stack_pointer = pop_stack ? ex.destination + 32'(io_size) : ex.destination - 32'(io_size);
         if (!stack32) stack_pointer[31:16] = ex.destination[31:16];
     end
-    assign scan_repeat = ex.op == SCAS && ex.repeat_string;
-    assign scan_enabled = ex.op == SCAS && (!scan_repeat ||
+    assign scan_repeat = (ex.op == SCAS || ex.op == CMPS) && ex.repeat_string;
+    assign scan_enabled = (ex.op == SCAS || ex.op == CMPS) && (!scan_repeat ||
                           (ex.address32 ? ex.auxiliary != 0 : ex.auxiliary[15:0] != 0));
+    assign cmps_source = scan_enabled && ex.op == CMPS && read_step == 0;
+    assign cmps_target = scan_enabled && ex.op == CMPS && read_step != 0;
     assign scan_more = scan_repeat && scan_enabled && alu_result[38] == ex.segment[0] &&
                        (ex.address32 ? string_remaining != 0 : string_remaining[15:0] != 0);
     assign string_read_once = ex.op == LODS || scan_enabled;
@@ -809,8 +829,9 @@ module intel_80486dx #(
     intel_80486dx_irq_gate protected_gate (
         .clk, .rst_n, .start(ex_valid && protected_irq && !gate_active && !gate_done),
         .returning(ex.op == IRET_PROT), .stack32, .vector(ex.segment[7:0]),
+        .has_error(ex.has_error), .error_code(ex.auxiliary),
         .cs, .idtr_limit, .idtr_base, .ss_base(segment_base[2]), .esp(ex.destination),
-        .eip(ex.ip), .eflags(architectural_flags), .active(gate_active), .done(gate_done),
+        .eip(ex.hardware_irq ? ex.ip : ex.next_ip), .eflags(architectural_flags), .active(gate_active), .done(gate_done),
         .invalid(gate_invalid), .target_ip(gate_ip), .target_flags(gate_flags), .target_esp(gate_esp),
         .valid(gate_valid), .writing(gate_writing), .address(gate_address), .wdata(gate_wdata),
         .ready(data_request_ready), .fault(data_fault), .rdata(data_rdata)
@@ -845,6 +866,8 @@ module intel_80486dx #(
             request_size = 3'd2;
         end else if (ex.op == MOV_EXTEND) begin
             request_size = ex.segment[0] ? 3'd2 : 3'd1;
+        end else if (cmps_target) begin
+            request_address = segment_base[0] + (ex.address32 ? ex.destination : 32'(ex.destination[15:0]));
         end else if (string_source_read || string_read_once) begin
             request_address = ex.address + (ex.address32 ? ex.source : 32'(ex.source[15:0]));
         end else if (string_write || ins_probe) begin
@@ -894,12 +917,13 @@ module intel_80486dx #(
             LTR: request_wdata = pending_descriptor_high | 32'h200;
             BIT_OP: request_wdata = bit_modified;
             SHIFT: request_wdata = shift_result[31:0];
+            XCHG: request_wdata = ex.source;
             PUSHA: request_wdata = stack_all_step == 4 ? ex.destination : read_wb(stack_all_step);
             default: request_wdata = rmw_access ? rmw_result[31:0] : ex.source;
         endcase
     end
     intel_80486dx_write_buffer write_buffer (
-        .allow_post(!cr0[31] && !protected_irq), .request_valid(ex_valid && memory_op),
+        .allow_post(!cr0[31] && !protected_irq && !(ex.op == XCHG && ex.memory_destination)), .request_valid(ex_valid && memory_op),
         .request_write(ex.op == STORE || string_write || ins_probe || push_stack || segment_store ||
                        (protected_irq && gate_writing) ||
                        (rmw_access && !rmw_read) || real_write || set_busy || ex.op == PUSHA || (fpu_mem_valid && fpu_mem_write)),
@@ -965,10 +989,11 @@ module intel_80486dx #(
     assign io_size = ex.byte_op ? 3'd1 : ex.operand32 ? 3'd4 : 3'd2;
     assign io_wdata = string_port_out ? string_read_value : ex.source;
     assign serializing = ex.op == READ_CR0 || ex.op == WRITE_CR0 || ex.op == CLTS ||
-                         ex.op == READ_CR3 || ex.op == WRITE_CR3 || ex.op == READ_DR || ex.op == WRITE_DR ||
+                         ex.op == READ_CR2 || ex.op == WRITE_CR2 || ex.op == READ_CR3 ||
+                         ex.op == WRITE_CR3 || ex.op == READ_DR || ex.op == WRITE_DR ||
                          load_segment || ex.op == LGDT || ex.op == LIDT || ex.op == LLDT || ex.op == LTR ||
                          push_stack || pop_stack || real_transfer || string_read_once || stack_all ||
-                         ex.op == MUL || ex.op == XCHG || ex.op == SCAS || ex.op == DIV || protected_irq;
+                         ex.op == MUL || ex.op == XCHG || ex.op == SCAS || ex.op == CMPS || ex.op == DIV || protected_irq;
     // Finish any old fetch before changing the interpretation of physical requests.
     assign drain_fetch = ex_valid && (ex.op == WRITE_CR3 ||
                                      (ex.op == WRITE_CR0 && cr0[31] != ex.source[31]));
@@ -980,10 +1005,11 @@ module intel_80486dx #(
                      ((ex.source & ~32'he005_003f) != 0 || ex.source[30:29] == 2'b01 ||
                       (ex.source[31] && !ex.source[0]));
     assign bad_data = ex_valid && memory_op && !protected_irq && data_request_ready && data_fault;
+    assign deliver_page_fault = bad_data && data_walk_fault && ex.op != FPU;
     assign ex_done = bad_data || (ex_valid && bad_descriptor) || (ex_valid && (!drain_fetch || !fetch_valid) &&
                      (!memory_op || (data_request_ready && (!second_operand_read || final_read))) &&
                      (!real_transfer || real_final || bad_vector) && (!stack_all || stack_all_step == 7) &&
-                     !scan_more && (ex.op != DIV || divide_done || divide_bad) &&
+                     !scan_more && !cmps_source && (ex.op != DIV || divide_done || divide_bad) &&
                      (!protected_irq || gate_done) &&
                      !string_source_read && !push_operand_read && !indirect_read && !rmw_read && (ex.op != FPU || fpu_done || fpu_blocked) &&
                      !string_port_in && !ins_probe &&
@@ -1073,15 +1099,19 @@ module intel_80486dx #(
         if (d1.high_src) d2_source = {24'b0, d2_source[15:8]};
         if (d1.immediate_src) d2_source = d1.immediate;
         d2_destination = read_forwarded(d1.dst);
-        d2_auxiliary = read_forwarded(d1.op == POP || d1.op == LEAVE ? d1.dst : (d1.op == MUL || d1.op == DIV) ? 3'd2 : 3'd1);
+        if (d1.op == XCHG) d2_auxiliary = read_forwarded(d1.src);
+        else d2_auxiliary = read_forwarded(d1.op == POP || d1.op == LEAVE ? d1.dst :
+                                          (d1.op == MUL || d1.op == DIV) ? 3'd2 : 3'd1);
         d2_multiplier = d1.immediate;
         d2_port = 16'(read_forwarded(3'd2));
-        if (d1.op == STOS || d1.op == MOVS || d1.op == INS) d2_destination = read_forwarded(3'd7);
-        if (d1.op == MOVS || d1.op == LODS || d1.op == OUTS) d2_source = read_forwarded(3'd6);
+        if (d1.op == STOS || d1.op == MOVS || d1.op == INS || d1.op == CMPS)
+            d2_destination = read_forwarded(3'd7);
+        if (d1.op == MOVS || d1.op == LODS || d1.op == OUTS || d1.op == CMPS)
+            d2_source = read_forwarded(3'd6);
         if (d1.op == SCAS) d2_source = read_forwarded(3'd7);
         if (d1.op == CALL_NEAR || d1.op == PUSH || d1.op == POP || d1.op == RET_NEAR ||
             d1.op == PUSHF || d1.op == POPF || d1.op == PUSH_SEG || d1.op == POP_SEG ||
-            d1.op == INT_REAL || d1.op == IRET_REAL || d1.op == IRET_PROT || d1.op == RET_FAR || d1.op == CALL_FAR ||
+            d1.op == INT_REAL || d1.op == IRQ_GATE || d1.op == IRET_REAL || d1.op == IRET_PROT || d1.op == RET_FAR || d1.op == CALL_FAR ||
             d1.op == PUSHA || d1.op == POPA)
             d2_destination = read_forwarded(3'd4);
         if (d1.op == LEAVE) begin
@@ -1102,7 +1132,8 @@ module intel_80486dx #(
             d1.op == CMP_MEM || d1.op == MOV_EXTEND || d1.op == FPU || d1.memory_source ||
             d1.memory_destination)
             d2_address += d2_string_base;
-        if (d1.op == MOVS || d1.op == LODS || d1.op == SCAS || d1.op == OUTS) d2_address = d2_string_base;
+        if (d1.op == MOVS || d1.op == LODS || d1.op == SCAS || d1.op == OUTS || d1.op == CMPS)
+            d2_address = d2_string_base;
     end
 
     always_comb begin
@@ -1112,7 +1143,7 @@ module intel_80486dx #(
             SBB: alu_op = intel_80386_pkg::ALU_SBB;
             OR_OP: alu_op = intel_80386_pkg::ALU_OR;
             AND_OP, TEST_OP: alu_op = intel_80386_pkg::ALU_AND;
-            CMP_OP, CMP_MEM, SUB, DEC, NEG, SCAS: alu_op = intel_80386_pkg::ALU_SUB;
+            CMP_OP, CMP_MEM, SUB, DEC, NEG, SCAS, CMPS: alu_op = intel_80386_pkg::ALU_SUB;
             default: alu_op = intel_80386_pkg::ALU_XOR;
         endcase
     end
@@ -1158,16 +1189,26 @@ module intel_80486dx #(
         ex.source[7:0], architectural_flags
     );
 
+    always_comb begin
+        scan_source = ex.memory_source ? data_rdata : ex.source;
+        if (!ex.operand32) scan_source[31:16] = 0;
+        scan_index = ex.destination;
+        for (int i = 0; i < 32; i++) begin
+            if (ex.segment[0] && scan_source[i]) scan_index = 32'(i);
+            if (!ex.segment[0] && scan_source[31-i]) scan_index = 32'(31-i);
+        end
+    end
+
     logic [31:0] alu_destination;
     always_comb begin
         alu_destination = ex.high_dst ? {24'b0, ex.destination[15:8]} : ex.destination;
         alu_result = intel_80386_pkg::alu(
             alu_op, ex.byte_op ? 2'd0 : ex.operand32 ? 2'd2 : 2'd1,
-            ex.op == NEG ? 32'b0 :
+            ex.op == NEG ? 32'b0 : ex.op == CMPS ? string_read_value :
                 ex.memory_source && ex.op == TEST_OP || ex.op == CMP_MEM && ex.memory_destination ?
                 data_rdata : alu_destination,
             ex.op == NEG ? alu_destination :
-                (ex.op == CMP_MEM && !ex.memory_destination) || ex.op == SCAS ||
+                (ex.op == CMP_MEM && !ex.memory_destination) || ex.op == SCAS || ex.op == CMPS ||
                 (ex.memory_source && ex.op != TEST_OP) ? data_rdata : ex.source, condition_flags[0]
         );
         ex_result = '0;
@@ -1176,7 +1217,7 @@ module intel_80486dx #(
         ex_result.writes_reg = ex.writes_reg && ex_result.op != INVALID &&
                                (ex.op != FPU || fpu_ax_write);
         case (ex.op)
-            ADD, XOR_OP, OR_OP, CMP_OP, CMP_MEM, SUB, INC, DEC, AND_OP, TEST_OP, NEG, SCAS, ADC, SBB:
+            ADD, XOR_OP, OR_OP, CMP_OP, CMP_MEM, SUB, INC, DEC, AND_OP, TEST_OP, NEG, SCAS, CMPS, ADC, SBB:
                 ex_result.writes_flags = 1'b1;
             default: ;
         endcase
@@ -1185,6 +1226,11 @@ module intel_80486dx #(
             ex_result.writes_flags = |shift_result[95:64];
             ex_result.flags = (architectural_flags & ~shift_result[95:64]) |
                               (shift_result[63:32] & shift_result[95:64]);
+        end
+        if (ex.op == BIT_SCAN) begin
+            ex_result.writes_flags = 1'b1;
+            ex_result.flags = architectural_flags;
+            ex_result.flags[6] = scan_source == 0;
         end
         if (ex.op == BIT_OP) begin
             ex_result.writes_flags = 1'b1;
@@ -1200,7 +1246,7 @@ module intel_80486dx #(
         end
         if (ex.op == POPF) ex_result.writes_flags = ex.operand32;
         if (ex.op == INC || ex.op == DEC) ex_result.flags[0] = condition_flags[0];
-        if (ex_result.op == INVALID || (ex.op == SCAS && !scan_enabled)) ex_result.writes_flags = 1'b0;
+        if (ex_result.op == INVALID || ((ex.op == SCAS || ex.op == CMPS) && !scan_enabled)) ex_result.writes_flags = 1'b0;
         ex_result.dst = ex.dst;
         ex_result.ip = ex.ip;
         ex_result.next_ip = ((ex.op == JCC && !condition(ex.segment[3:0], condition_flags)) ||
@@ -1208,12 +1254,14 @@ module intel_80486dx #(
         ex_result.segment = real_transfer ? transfer_cs : ex.segment;
         ex_result.hardware_irq = ex.hardware_irq;
         case (ex.op)
-            MOV_REG, XCHG: ex_result.result = ex.source;
+            MOV_REG: ex_result.result = ex.source;
+            XCHG: ex_result.result = ex.memory_destination ? pointer_offset : ex.source;
             MOV_IMM, LEA: ex_result.result = ex.address;
             LOAD, LODS: ex_result.result = data_rdata;
             SHIFT: ex_result.result = shift_result[31:0];
             NOT_OP: ex_result.result = ~alu_destination;
             BIT_OP: ex_result.result = bit_modified;
+            BIT_SCAN: ex_result.result = scan_index;
             MUL, IMUL, IMUL_IMMEDIATE: ex_result.result = product[31:0];
             LOOP_BRANCH: ex_result.result = loop_count;
             POP, LEAVE: ex_result.result = ex.operand32 ? data_rdata : {ex.auxiliary[31:16], data_rdata[15:0]};
@@ -1230,6 +1278,7 @@ module intel_80486dx #(
             LOAD_POINTER: ex_result.result = pointer_offset;
             IO_IN: ex_result.result = io_rdata;
             READ_CR0: ex_result.result = cr0;
+            READ_CR2: ex_result.result = cr2;
             READ_CR3: ex_result.result = cr3;
             READ_DR: ex_result.result = debug_register[ex.segment[2:0]];
             default: ex_result.result = alu_result[31:0];
@@ -1255,11 +1304,23 @@ module intel_80486dx #(
             else ex_result.result[31:8] = ex.destination[31:8];
         end else if (!ex.operand32 && ex.op != POP && ex.op != LEAVE)
             ex_result.result[31:16] = ex.destination[31:16];
-        if (ex.op == XCHG) begin
+        if (ex.op == XCHG && !ex.memory_destination) begin
             ex_result.writes_secondary = 1'b1;
             ex_result.secondary_dst = ex.segment[2:0];
             ex_result.secondary_result = ex.operand32 ? ex.destination :
                                                          {ex.source[31:16], ex.destination[15:0]};
+            if (ex.byte_op) begin
+                ex_result.secondary_dst = {1'b0, ex.segment[1:0]};
+                if (ex_result.secondary_dst == ex.dst) begin
+                    ex_result.writes_secondary = 1'b0;
+                    if (ex.segment[2]) ex_result.result[15:8] = alu_destination[7:0];
+                    else ex_result.result[7:0] = alu_destination[7:0];
+                end else begin
+                    ex_result.secondary_result = ex.auxiliary;
+                    if (ex.segment[2]) ex_result.secondary_result[15:8] = alu_destination[7:0];
+                    else ex_result.secondary_result[7:0] = alu_destination[7:0];
+                end
+            end
         end
     end
 
@@ -1306,6 +1367,7 @@ module intel_80486dx #(
             string_read_value <= '0;
             eflags <= 32'h0000_0002;
             cr0 <= 32'h6000_0010;
+            cr2 <= '0;
             cr3 <= '0;
             fpu_started <= 1'b0;
             divide_started <= 1'b0;
@@ -1414,8 +1476,17 @@ module intel_80486dx #(
             end
             if (ex_done && !bad_data && !invalid_segment && (push_stack || pop_stack)) gpr[4] <= stack_pointer;
             if (ex_done && !bad_data && ex.op == LODS) gpr[6] <= string_source_index;
-            if (ex_valid && scan_enabled && data_request_ready && !bad_data) begin
-                gpr[7] <= string_source_index;
+            if (ex_valid && cmps_source && data_request_ready && !bad_data) begin
+                read_step <= 1;
+                string_read_value <= data_rdata;
+            end
+            if (ex_valid && scan_enabled && !cmps_source && data_request_ready && !bad_data) begin
+                if (ex.op == CMPS) begin
+                    read_step <= 0;
+                    gpr[6] <= string_source_index;
+                    gpr[7] <= string_index;
+                    ex.destination <= string_index;
+                end else gpr[7] <= string_source_index;
                 ex.source <= string_source_index;
                 if (scan_repeat) begin
                     gpr[1] <= string_remaining;
@@ -1425,8 +1496,8 @@ module intel_80486dx #(
                     eflags <= (architectural_flags & ~intel_80386_pkg::STATUS_FLAGS) |
                               (ex_result.flags & intel_80386_pkg::STATUS_FLAGS);
             end
-            wb_valid <= ex_done;
-            if (ex_done) wb <= ex_result;
+            wb_valid <= ex_done && !deliver_page_fault;
+            if (ex_done && !deliver_page_fault) wb <= ex_result;
             if (ex_done) ex_valid <= 1'b0;
             if (advance_d1) begin
                 ex_valid <= 1'b1;
@@ -1436,7 +1507,7 @@ module intel_80486dx #(
                         repeat_string: d1.repeat_string,
                         auxiliary: d1.op == IMUL_IMMEDIATE ? d2_multiplier : d2_auxiliary,
                         memory_destination: d1.memory_destination, memory_source: d1.memory_source,
-                        hardware_irq: 1'b0,
+                        hardware_irq: 1'b0, has_error: 1'b0,
                         address: (d1.op == MOV_IMM || d1.op == JCC || d1.op == LOOP_BRANCH ||
                                   (d1.op == CALL_NEAR && !d1.segment[15])) ? d1.immediate : d2_address,
                         ip: d1.ip, next_ip: d1.next_ip, segment: d1.segment, string_port: d2_port};
@@ -1449,7 +1520,20 @@ module intel_80486dx #(
                 fetch_ip <= code32 ? fetch_ip + 32'(length) : {16'b0, fetch_ip[15:0] + 16'(length)};
             end
             if (control_retire) d1_valid <= 1'b0;
-            if (irq_accept) begin
+            if (deliver_page_fault) begin
+                cr2 <= fault_address;
+                d1_valid <= 1'b0;
+                ex_valid <= 1'b1;
+                ex <= '0;
+                ex.op <= IRQ_GATE;
+                ex.ip <= ex.ip;
+                ex.operand32 <= 1'b1;
+                ex.segment <= 16'd14;
+                ex.destination <= read_wb(3'd4);
+                ex.auxiliary <= {30'b0, data_write, data_fault_present};
+                ex.hardware_irq <= 1'b1;
+                ex.has_error <= 1'b1;
+            end else if (irq_accept) begin
                 d1_valid <= 1'b0;
                 halted <= 1'b0;
                 ex_valid <= 1'b1;
@@ -1465,6 +1549,7 @@ module intel_80486dx #(
             if (redirect) begin
                 fetch_ip <= next_ip;
                 if (ex.op == WRITE_CR0) cr0 <= ex.source | 32'h10;
+                if (ex.op == WRITE_CR2) cr2 <= ex.source;
                 if (ex.op == WRITE_CR3) cr3 <= ex.source & 32'hffff_f018;
                 if (ex.op == WRITE_DR) begin
                     case (ex.segment[2:0])

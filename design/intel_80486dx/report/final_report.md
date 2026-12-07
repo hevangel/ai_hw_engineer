@@ -58,9 +58,10 @@ their existing end-to-end checks for Linux user-space tests and the
 Windows 3.1 Program Manager paint event. The pipeline has yet to meet
 those checks. The Linux kernel sets up paging, loads its task register
 and completes delay-loop calibration. The full fixture reported
-0.74 BogoMips and serviced timer and IDE interrupts. The Windows
-boot fixture passes Bochs POST, reads the system disk's master boot
-record and transfers control to it at `0000:7C00`.
+0.74 BogoMips, reported the IDE disk as `hda`, and accepted the
+supervisor write-protection test after handling a data page fault.
+The Windows fixture passes Bochs POST, executes the master and volume
+boot records, and reads 129 sectors before the DOS startup stops.
 The transaction reference ran the Linux shell and tests and previously
 reached Windows Program Manager in its own regression.
 
@@ -72,7 +73,8 @@ The same ROM exercises near and far calls, PUSHA and POPA, register
 XCHG, LEAVE, signed IDIV, REPNE SCAS and repeated 16-bit port transfers.
 
 The IRQ gate test checks the 32-bit interrupt frame, exact IRETD state,
-trap-gate IF preservation and IDT bounds. Yosys structurally checked
+trap-gate IF preservation, the exception error-code frame, and IDT bounds.
+Yosys structurally checked
 the IRQ gate as a standalone module.
 
 Ring-3 permissions and transitions, architectural fault delivery and

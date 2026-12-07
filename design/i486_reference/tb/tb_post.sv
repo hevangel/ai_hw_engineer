@@ -549,6 +549,23 @@ module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486);
         for (int cycle = 0; cycle < max_cycles; cycle++) begin
             #1 clk = 1;
             #1 clk = 0;
+            if (CPU == 80486 && shutdown && (state_word(34) & 32'h8000_0000) == 0) begin
+                logic [31:0] pc;
+                logic [31:0] next_bytes;
+                pc = state_word(17) + state_word(8);
+                for (int i = 0; i < 4; i++) begin
+                    logic [31:0] byte_address;
+                    byte_address = pc + 32'(i);
+                    if (byte_address[31:16] == 16'h000f || byte_address[31:16] == 16'hffff)
+                        next_bytes[31-8*i -: 8] = rom[byte_address[15:0]];
+                    else if (vga_present && byte_address[31:15] == 17'h18)
+                        next_bytes[31-8*i -: 8] = vga_rom[byte_address[14:0]];
+                    else if (byte_address < RAM_SIZE)
+                        next_bytes[31-8*i -: 8] = ram[byte_address[RAM_ADDRESS_BITS-1:0]];
+                    else next_bytes[31-8*i -: 8] = 8'hff;
+                end
+                $display("Pipeline stop physical=%08x bytes=%08x", pc, next_bytes);
+            end
             assert ((!halted || (WINDOWS && boot_sector_entered)) && !shutdown && (WINDOWS || ferr_n))
                 else $fatal(1, "POST stopped at %08x:%08x, HLT=%b shutdown=%b, retired=%0d, sectors=%0d",
                             state_word(17), state_word(8), halted, shutdown, retired, sectors_read);
