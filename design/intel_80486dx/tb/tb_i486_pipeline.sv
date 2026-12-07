@@ -19,7 +19,16 @@ module tb_i486_pipeline;
     localparam logic [15:0] EXPECTED_WRITES [6] =
         '{16'h166, 16'h100, 16'h166, 16'h000, 16'h120, 16'h5678};
 
-    intel_80486dx dut (.registers(unused_registers), .*);
+    /* verilator lint_off PINCONNECTEMPTY */
+    intel_80486dx dut (
+        .io_valid(), .io_write(), .io_port(), .io_size(), .io_wdata(),
+        .io_ready(1'b0), .io_rdata('0), .fetch_fault(1'b0), .data_fault(1'b0),
+        .cr3(), .idtr_base(), .idtr_limit(), .invalidate_translation(),
+        .ldtr(), .ldtr_base(), .ldtr_limit(), .tr(), .tr_base(), .tr_limit(),
+        .registers(unused_registers), .*
+    );
+
+    /* verilator lint_on PINCONNECTEMPTY */
 
     assign fetch_ready = fetch_addr != 32'hffff_fff8 || wrong_path_wait >= 8;
     assign data_ready = data_valid && data_wait == 20;
@@ -114,7 +123,7 @@ module tb_i486_pipeline;
 
         #1 clk = 1;
         #1 clk = 0;
-        assert (cs == 16'hf000 && eip == 32'hfff0 && eflags == 32'h2 && cr0 == 32'h6000_0000 &&
+        assert (cs == 16'hf000 && eip == 32'hfff0 && eflags == 32'h2 && cr0 == 32'h6000_0010 &&
                 unused_registers[2*32 +: 32] == 32'h400)
             else $fatal(1, "wrong reset state");
         rst_n = 1;

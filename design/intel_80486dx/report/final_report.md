@@ -1,4 +1,4 @@
-# First Intel i486DX pipeline verification
+# Intel i486DX pipeline verification
 
 The two reset ROM runs passed on Verilator 5.048.
 
@@ -17,10 +17,10 @@ design/intel_80486dx/scripts/run_sim.sh
 ```
 
 Yosys 0.52 synthesized and passed structural checks on the prefetch
-queue and write-buffer modules.
+queue, write buffer and page walker.
 
 ```sh
-for block in prefetch write_buffer; do
+for block in prefetch write_buffer page_walk; do
     yosys -p "read_verilog -sv design/intel_80486dx/src/intel_80486dx_$block.sv; synth -noabc -top intel_80486dx_$block; check -assert"
 done
 ```
@@ -28,7 +28,7 @@ done
 ## Unified L1 verification
 
 The integrated cache ROM retired 14 instructions. It read reset CR0
-`60000000h`, enabled cache fills, and read an instruction-cache line
+`60000010h`, enabled cache fills, and read an instruction-cache line
 through the data port. The trace matched 16 external data read beats
 across four fills and three enabled-byte write beats for two stores.
 It exercised unaligned accesses, a cache-hit write-through, and a write
@@ -42,6 +42,29 @@ with the shared tag and storage array.
 yosys -p 'read_verilog -sv design/i486_reference/src/i486_reference_cache.sv design/intel_80486dx/src/intel_80486dx_l1.sv; hierarchy -check -top intel_80486dx_l1; proc; opt; check -assert'
 ```
 
-The cached top exposes word transactions. Paging, architectural
-exception delivery, x87, native pins, and historical boot workloads
-remain to be qualified on this core.
+## OS bring-up
+
+`scripts/run_boot_probe.sh` checks fixed instruction and machine-state
+checkpoints using the archived Linux kernel and Bochs system BIOS.
+The Linux checkpoint requires the ten PIC writes, the expected initial
+page directory and page-table endpoints, the loaded CR3, paging enabled
+and the exact branch into the C kernel entry point. The BIOS checkpoint
+requires the cold-start DMA and CMOS I/O, clearance of seeded BIOS
+data-area RAM, the final string registers and the first POST call target.
+
+`scripts/run_os_boot.sh` connects the pipeline to the existing Linux
+motherboard and the Windows POST, VGA and ATA fixture. Both runs keep
+their existing end-to-end checks for Linux user-space tests and the
+Windows 3.1 Program Manager paint event. The pipeline has yet to meet
+those checks. The transaction reference ran the Linux shell and tests
+and previously reached Windows Program Manager in its own regression.
+
+`scripts/run_sim.sh` checks nonidentity 4 KiB paging, accessed and dirty
+updates, read-only page handling with CR0.WP set and clear, absent-page
+rejection and invalidation. A separate ROM checks the exact software INT
+and IRET addresses, the FLAGS/CS/IP stack frame and IF in both contexts.
+
+External IRQ acknowledgement, protected-mode interrupt gates, ring-3
+permissions and transition, architectural fault delivery, and native pin
+timing remain open. The complete CPU was simulated with Verilator.
+The Yosys results cover the modules listed above.

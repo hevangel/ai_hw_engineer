@@ -2,6 +2,7 @@
 module intel_80486dx_write_buffer (
     input  logic         clk,
     input  logic         rst_n,
+    input  logic         allow_post,
     input  logic         request_valid,
     input  logic         request_write,
     input  logic [31:0]  request_addr,
@@ -37,11 +38,11 @@ module intel_80486dx_write_buffer (
     assign data_size = empty ? request_size : head_entry.size;
     assign data_wdata = empty ? request_wdata : head_entry.value;
     assign pop = !empty && data_ready;
-    assign push = request_valid && request_write && request_ready && (!empty || !data_ready);
+    assign push = allow_post && request_valid && request_write && request_ready && (!empty || !data_ready);
 
     // Until the unified cache supplies hit status, drain pending writes before
     // a read. The conditional read-miss bypass belongs in the cache arbiter.
-    assign request_ready = request_write ? (count < 3'd4 || pop) : (empty && data_ready);
+    assign request_ready = request_write && allow_post ? (count < 3'd4 || pop) : (empty && data_ready);
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin

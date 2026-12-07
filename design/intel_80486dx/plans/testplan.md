@@ -1,4 +1,4 @@
-# First pipeline verification
+# Pipeline verification
 
 Run the assembled ROM from the architectural reset vector. Hold an
 old-path fetch through a far jump and check that the returned bytes are
@@ -34,3 +34,15 @@ Run the cache-only checks for four-way tree replacement, controller
 ownership as request selection changes, CD and NW behavior, flush, snoop
 invalidation, and in-flight fill cancellation on a matching snoop or
 negated final-beat KEN.
+
+## Historical software and system instructions
+
+Run the directed page-walk test for nonidentity mapping, A/D updates,
+write protection, absent pages and translation invalidation. Check
+software INT uses the vector, pushes the expected three words, clears
+IF for the handler, and restores the exact CS:IP and flags with IRET.
+
+Run the archive checkpoint probe for the Linux page-table handoff and
+the Bochs first POST call. Run the full board fixtures for Linux
+kernel and user-space startup and Windows Program Manager. The boot
+probes can pass while the full board fixtures still report incomplete.

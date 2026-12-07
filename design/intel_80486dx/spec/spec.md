@@ -20,11 +20,10 @@ register. [Intel 240440-002 §§6.5 and 10.1](https://bitsavers.trailing-edge.co
 The fetch interface requests aligned little-endian words from a modeled
 instruction-cache port. A request holds its address until acknowledged and
 a taken branch discards a pending response from the old path. The data port
-accepts byte addresses with returned data in the low bits, supports 16- and
-32-bit MOV operands, and holds stalled requests. These are internal test
-interfaces. The cached CPU top connects both to the shared L1 described
-below. Paging, protection, precise exception delivery, the integrated
-x87 unit and physical pins are subsequent milestones.
+accepts byte addresses with returned data in the low bits and holds stalled
+requests. The cached CPU top translates and arbitrates instruction and data
+requests before the shared L1. A separate port handles byte, word and dword
+I/O after older stores drain.
 
 Four posted writes can leave EX before the data port acknowledges them.
 When the buffer is empty, a ready port accepts a write directly. Queued
@@ -43,10 +42,8 @@ completes in one lookup. Data requests have priority when selecting
 among new requests. A selected miss or write holds ownership to
 completion. Data operands crossing an aligned word use two transactions.
 
-MOV CR0 serializes this real-address subset and discards stale prefetch.
-Control writes that would select an unsupported mode enter the
-unsupported-instruction stop.
-The implemented CR0 controls are CD and NW, reset to one. CD suppresses
+MOV CR0 serializes the pipeline and discards stale prefetch. ET is fixed
+high for the integrated numeric unit. CD and NW reset to one. CD suppresses
 new fills. In the CD=1, NW=1 mode a store hit updates the resident word
 and suppresses its external write. Write misses never allocate. The cache
 requests fills in critical-word-first XOR order and uses the bus's
@@ -59,3 +56,28 @@ posted writes before loads. Cache-hit stores update the shared array
 when selected by the arbiter. Page-derived PCD/PWT, early restart,
 reordered read misses, and native pin timing remain open.
 [Intel 240440-002 §§5.1–5.6, 6.3 and 7.2.3](https://bitsavers.trailing-edge.com/components/intel/80486/240440-002_i486_Microprocessor_Nov89.pdf)
+
+## Protected-mode boot subset
+
+LGDT and LIDT read the operand image through the memory port. Real-mode
+segment loads form a base by shifting the selector. Protected-mode code
+and data loads currently recognize present ring-0 descriptors in the GDT.
+Their cached base and size select instruction, stack and data addresses.
+The core supports real-mode software INT and IRET through the interrupt
+vector table. External interrupt acknowledgement, protected-mode gate
+delivery, descriptor limits and privilege transitions remain open.
+
+The page walker uses CR3 to read a 4 KiB page directory and table. It
+checks present and ring-0 write protection and updates accessed and dirty
+bits. It caches the most recent usable translation and clears it on
+MOV CR3 or a paging transition. A paged store waits for the memory
+response. Split-page stores stop before the first write until both pages
+can be prevalidated. Failed translations stop bring-up at the instruction.
+The current path does not deliver a page-fault exception or apply
+page-level cache attributes.
+
+The numeric unit receives escape instructions directly from EX and reads
+or writes operands through the data port. The Linux probe exercises
+FNINIT, FNSTSW and the legacy FNSETPM instruction. Numeric exception
+delivery remains open.
+[Intel i486 Programmer's Reference Manual, Chapters 4, 6 and 9](https://bitsavers.trailing-edge.com/components/intel/80486/)

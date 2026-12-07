@@ -11,6 +11,8 @@ module intel_80486dx_prefetch (
     output logic         fetch_valid,
     output logic [31:0]  fetch_addr,
     input  logic         fetch_ready,
+    input  logic         fetch_fault,
+    output logic         fetch_blocked,
     input  logic [31:0]  fetch_rdata
 );
     logic [7:0] bytes [32];
@@ -21,10 +23,10 @@ module intel_80486dx_prefetch (
     logic accepted, append;
     logic [2:0] append_count;
 
-    assign fetch_valid = pending || (enable && !redirect && queued_bytes <= 6'd28);
+    assign fetch_valid = pending || (enable && !fetch_blocked && queued_bytes <= 6'd28);
     assign fetch_addr = pending ? held_addr : next_addr;
     assign accepted = fetch_valid && fetch_ready;
-    assign append = accepted && !redirect && !(pending && discard);
+    assign append = accepted && !fetch_fault && !redirect && !(pending && discard);
     assign append_count = append ? (3'd4 - {1'b0, skip}) : 3'd0;
 
     always_comb begin
@@ -42,6 +44,7 @@ module intel_80486dx_prefetch (
             tail <= '0;
             pending <= 1'b0;
             discard <= 1'b0;
+            fetch_blocked <= 1'b0;
         end else begin
             pending <= fetch_valid && !fetch_ready;
             if (!pending && fetch_valid && !fetch_ready)
@@ -49,13 +52,15 @@ module intel_80486dx_prefetch (
             if (accepted)
                 discard <= 1'b0;
 
+            if (accepted && fetch_fault && !(pending && discard)) fetch_blocked <= 1'b1;
             if (redirect) begin
+                fetch_blocked <= 1'b0;
                 queued_bytes <= '0;
                 next_addr <= {redirect_addr[31:2], 2'b00};
                 skip <= redirect_addr[1:0];
                 head <= '0;
                 tail <= '0;
-                discard <= pending && !fetch_ready;
+                discard <= fetch_valid && !fetch_ready;
             end else begin
                 queued_bytes <= queued_bytes - {1'b0, consume} + {3'b0, append_count};
                 head <= head + consume;

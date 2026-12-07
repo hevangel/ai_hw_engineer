@@ -106,7 +106,22 @@ module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486);
         {16'ha2b1, 16'h00a1, 1'b1, 8'h8f}
     };
 
-    if (CPU == 486) begin : dx486
+    logic [31:0] transaction_ip;
+    if (CPU == 80486) begin : pipeline486
+        assign mem_ready = mem_valid;
+        assign {mem_fill_first, mem_fill_follow, mem_fill_last, mem_locked,
+                mem_inta, mem_special, mem_pcd, mem_pwt, inta_first} = '0;
+        assign ferr_n = 1;
+        i486_boot_bus dut (
+            .clk, .rst_n, .a20m_n, .mem_rdata, .mem_valid, .mem_write, .mem_io,
+            .mem_fetch, .mem_addr, .mem_be, .mem_wdata, .io_ip(transaction_ip),
+            .retire, .halted, .unsupported(shutdown), .debug_state
+        );
+        // The pipeline bus has no interrupt or NMI handshake yet.
+        logic unused_interrupts;
+        assign unused_interrupts = intr || nmi;
+    end else if (CPU == 486) begin : dx486
+        assign transaction_ip = state_word(8);
         logic mem_cacheable;
         logic ignne_n = 1, flush = 0, snoop_valid = 0;
         logic [31:4] snoop_addr = 0;
@@ -115,6 +130,7 @@ module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486);
         assign mem_ready = mem_valid;
         i486_reference dut (.*);
     end else begin : dx386
+        assign transaction_ip = state_word(8);
         logic ads_n, mio, dc, lock_n, unused_doe, unused_hlda, unused_boundary;
         logic [31:2] native_address;
         logic [3:0] be_n;
@@ -457,9 +473,9 @@ module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486);
                                         cmos_index <= data;
                                 end else if (!(WINDOWS && boot_sector_entered)) begin
                                     assert (io_event < IO_EVENTS &&
-                                            {16'(state_word(8)), port, mem_write, data} == expected_io[io_event])
-                                        else $fatal(1, "wrong POST I/O at IP=%04x port=%04x write=%b data=%02x, index=%0d",
-                                                    16'(state_word(8)), port, mem_write, data, io_event);
+                                            {16'(transaction_ip), port, mem_write, data} == expected_io[io_event])
+                                        else $fatal(1, "wrong POST I/O at IP=%08x port=%04x write=%b data=%02x, index=%0d",
+                                                    transaction_ip, port, mem_write, data, io_event);
                                     io_event <= io_event + 1;
                                     if (port == 16'h70)
                                         cmos_index <= data;

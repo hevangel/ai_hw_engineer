@@ -18,11 +18,16 @@ module tb_i486_cached;
         'h130, 'h134, 'h138, 'h13c, 'h150, 'h154, 'h158, 'h15c
     };
 
+    /* verilator lint_off PINCONNECTEMPTY */
     intel_80486dx_cached dut (
+        .io_valid(), .io_write(), .io_port(), .io_size(), .io_wdata(),
+        .io_ready(1'b0), .io_rdata('0),
         .flush_l1(1'b0), .snoop_valid(1'b0), .snoop_addr('0),
         .agi_stall(unused_agi), .retire_ip(unused_retire_ip), .eip(unused_eip),
         .eflags(unused_eflags), .cs(unused_cs), .registers(unused_registers), .*
     );
+
+    /* verilator lint_on PINCONNECTEMPTY */
 
     assign mem_ready = mem_valid && wait_count == 2;
     assign mem_cacheable = mem_addr[31:12] != 20'hfffff;
@@ -96,7 +101,7 @@ module tb_i486_cached;
         retired = 0;
         #1 clk = 1;
         #1 clk = 0;
-        assert (cr0 == 32'h6000_0000) else $fatal(1, "wrong CR0 at reset");
+        assert (cr0 == 32'h6000_0010) else $fatal(1, "wrong CR0 at reset");
         rst_n = 1;
         for (int cyc = 0; cyc < 500 && !halted; cyc++) begin
             #1 clk = 1;
@@ -105,10 +110,10 @@ module tb_i486_cached;
             assert (!unsupported) else $fatal(1, "cache ROM stopped on unsupported opcode");
         end
         assert (halted && retired == 14 && data_reads == 16 && data_writes == 3 &&
-                code_line_fills == 1 && cr0 == 0)
+                code_line_fills == 1 && cr0 == 32'h10)
             else $fatal(1, "wrong halt or transaction totals (%0d, %0d, %0d, %0d)",
                         retired, data_reads, data_writes, code_line_fills);
-        assert (unused_registers[32*7 +: 32] == 32'h6000_0000 &&
+        assert (unused_registers[32*7 +: 32] == 32'h6000_0010 &&
                 unused_registers[32*6 +: 32] == 32'h7766_5544 &&
                 unused_registers[32*2 +: 32] == 32'ha1b2_c3d4 &&
                 unused_registers[32*1 +: 32] == 32'h8877_eedd &&
