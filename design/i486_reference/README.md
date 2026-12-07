@@ -2,7 +2,8 @@
 
 This functional reference uses a 386 execution state machine, a 387-style
 internal interface and modeled 486 cache and bus transactions. Its operating
-system and firmware results belong to this reference implementation.
+system and firmware results belong to this reference implementation. The
+[pipelined Intel design](../intel_80486dx/) is tracked separately.
 
 Intel's i486 combined a 32-bit x86 core, an on-chip floating-point unit and a unified 8 KiB cache. The [April 1989 Intel data sheet](https://bitsavers.trailing-edge.com/components/intel/80486/i486_Data_Sheet_Apr89.pdf) dates the original i486 profile. The implementation targets the revised encodings and cache controls documented in Intel 240440-002, November 1989.
 

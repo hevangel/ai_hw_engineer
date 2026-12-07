@@ -146,6 +146,8 @@ pipeline and posted writes.
 
 ## Intel microarchitecture requirements
 
+The [pipelined Intel project](../../intel_80486dx/) tracks this implementation separately.
+
 Intel architect John Crawford described parallel address generation
 as an explicit design decision for fast cached memory operations. He
 also described reusing 387 arithmetic hardware and removing much of its
