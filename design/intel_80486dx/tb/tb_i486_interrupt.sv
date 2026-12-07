@@ -8,7 +8,7 @@ module tb_i486_interrupt;
     logic [31:0] retire_ip, eip, eflags;
     logic [15:0] cs;
     logic [255:0] registers;
-    logic [7:0] rom [512];
+    logic [7:0] rom [1024];
     logic [31:0] ram [256];
     logic io_valid, io_write;
     logic [15:0] io_port;
@@ -51,9 +51,9 @@ module tb_i486_interrupt;
             30'h3fff_fffc: mem_rdata = 32'h0000_00ea;
             30'h3fff_fffd: mem_rdata = 32'h0000_00f0;
             default: begin
-                if (mem_addr[31:9] == 23'h780)
+                if (mem_addr[31:10] == 22'h3c0)
                     for (int lane = 0; lane < 4; lane++)
-                        mem_rdata[8*lane +: 8] = rom[{mem_addr[8:2], 2'(lane)}];
+                        mem_rdata[8*lane +: 8] = rom[{mem_addr[9:2], 2'(lane)}];
                 if (mem_addr[31:10] == 0) mem_rdata = ram[mem_addr[9:2]];
             end
         endcase
@@ -77,7 +77,7 @@ module tb_i486_interrupt;
         #1 clk = 1;
         #1 clk = 0;
         rst_n = 1;
-        for (int cycle = 0; cycle < 1500 && !unsupported && !halted; cycle++) begin
+        for (int cycle = 0; cycle < 1800 && !unsupported && !halted; cycle++) begin
             #1 clk = 1;
             #1 clk = 0;
             if (retire && !halted && eip == handler_ip) begin
@@ -95,7 +95,7 @@ module tb_i486_interrupt;
                 ram['h88] == 32'h5678_1234 &&
                 registers == {32'd0, 32'd0, 32'd0, 32'h80, 32'd0, 32'h400, 32'd0, 32'h46})
             else $fatal(1, "wrong INT/IRET state at %h with stack %h %h", eip, ram['h1e], ram['h1f]);
-        $display("PASS: INT/IRET, near and far calls, PUSHA/POPA, XCHG, ENTER/LEAVE, IDIV, REPNE SCAS, memory ALU, REP port transfers, SGDT/SIDT and x87 fault retry");
+        $display("PASS: INT/IRET, near and far calls, PUSHA/POPA, XCHG, ENTER/LEAVE, IDIV, REPNE SCAS, memory ALU, REP port transfers, descriptor queries and x87 fault retry");
         $finish;
     end
 endmodule

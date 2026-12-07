@@ -65,7 +65,9 @@ segment loads form a base by shifting the selector. Protected-mode
 segment loads consult the GDT or LDT and validate the selector privilege,
 descriptor type and presence. Readable code descriptors can load into
 data registers. The cached base and size select instruction, stack and
-data addresses. Setting CR0.PE preserves the cached code privilege even if
+data addresses. LAR, LSL, VERR and VERW report descriptor visibility
+and type through ZF. A failed LAR or LSL leaves its destination intact.
+Setting CR0.PE preserves the cached code privilege even if
 the real-mode CS value has nonzero low bits.
 The core acknowledges maskable external interrupts between instructions,
 honors the inhibition after STI and stack-segment loads, and wakes HLT

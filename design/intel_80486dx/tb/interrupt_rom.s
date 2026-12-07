@@ -139,6 +139,42 @@ nm_retry:
     fnstcw 0x244
     cmpw $0x037f, 0x244
     jne bad_scan
+    ljmp $0xf001, $query_real_entry - 16
+query_real_entry:
+    lgdt %cs:query_gdt_pointer - 16
+    movw $1, %ax
+    lmsw %ax
+    ljmp $8, $query_protected
+query_protected:
+    movw $0x10, %bx
+    lsl %bx, %ax
+    jnz bad_scan
+    cmpw $0x1234, %ax
+    jne bad_scan
+    larl %bx, %eax
+    jnz bad_scan
+    cmpl $0x9200, %eax
+    jne bad_scan
+    movw %bx, 0x248
+    lsl 0x248, %cx
+    jnz bad_scan
+    cmpw $0x1234, %cx
+    jne bad_scan
+    xorw %bx, %bx
+    lsl %bx, %ax
+    jz bad_scan
+    cmpw $0x9200, %ax
+    jne bad_scan
+    movw $8, %bx
+    verr %bx
+    jnz bad_scan
+    verw %bx
+    jz bad_scan
+    movl %cr0, %eax
+    andl $-2, %eax
+    movl %eax, %cr0
+    ljmp $0xf000, $query_done
+query_done:
     pushw $0xface
     popw 0x22c
     cmpw $0xface, 0x22c
@@ -173,3 +209,12 @@ direct_far:
     ljmp *0x68
 direct_far_return:
     lret
+
+.p2align 3
+query_gdt:
+    .long 0, 0
+    .long 0x0000ffff, 0x00009a0f
+    .long 0x00001234, 0x00009200
+query_gdt_pointer:
+    .word 23
+    .long 0xf0000 + query_gdt
