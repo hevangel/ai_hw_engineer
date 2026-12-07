@@ -1,6 +1,7 @@
 module tb_i486_irq_gate;
     logic clk = 0, rst_n = 0;
     logic start, returning, far_call = 0, far_return = 0, operand32 = 1, stack32 = 1, has_error = 0, software = 0, tss_32bit = 1;
+    logic [1:0] cpl;
     logic [7:0] vector = 8'h20;
     logic [15:0] cs = 16'h10, idtr_limit = 16'h207;
     logic [31:0] idtr_base = 32'h100, ss_base = 32'h400, esp = 32'h100;
@@ -19,6 +20,7 @@ module tb_i486_irq_gate;
     int writes;
 
     intel_80486dx_irq_gate dut (.*);
+    assign cpl = cs[1:0];
     assign ready = valid;
     assign rdata = memory[address[10:2]] >> {address[1:0], 3'b000};
     always @(posedge clk) if (rst_n && stack_read) assert (returning && valid && !writing);

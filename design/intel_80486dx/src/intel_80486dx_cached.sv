@@ -44,7 +44,7 @@ module intel_80486dx_cached #(
     output logic [31:0]  cr0,
     output logic [255:0] registers
 );
-    logic fetch_valid, fetch_ready, data_valid, data_write, data_ready;
+    logic fetch_valid, fetch_ready, data_valid, data_write, data_ready, user_mode;
     logic fetch_fault, fetch_fault_present, data_fault, data_probe, data_user, rsp_fault, invalidate_translation;
     logic rsp_fault_present, data_fault_present, data_walk_fault;
     logic [31:0] fault_address;
@@ -114,7 +114,7 @@ module intel_80486dx_cached #(
         .directory(cr3[31:12]),
         .req_valid((data_valid && !split_page_store) || (fetch_valid && !data_valid)), .req_data(data_valid),
         .req_addr(data_valid ? data_word_addr : fetch_word_addr),
-        .req_user(data_valid ? data_user : (cr0[0] && cs[1:0] == 3)),
+        .req_user(data_valid ? data_user : user_mode),
         .req_write(data_valid && data_write), .req_probe(data_valid && data_probe),
         .req_be(data_valid ? (second_word ? lanes[7:4] : lanes[3:0]) : 4'b1111),
         .req_wdata(second_word ? store_words[63:32] : store_words[31:0]),

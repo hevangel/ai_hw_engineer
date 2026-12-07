@@ -3,6 +3,7 @@ module intel_80486dx_irq_gate (
     input  logic        clk, rst_n,
     input  logic        start, returning, far_call, far_return, operand32, stack32, has_error, software, tss_32bit,
     input  logic [7:0]  vector,
+    input  logic [1:0]  cpl,
     input  logic [15:0] cs, ss, idtr_limit, gdt_limit, call_selector, discard_bytes,
     input  logic [31:0] idtr_base, ss_base, esp, eip, eflags, error_code, call_offset,
     input  logic [31:0] gdt_base, ldt_base, ldt_limit, tss_base, tss_limit,
@@ -27,7 +28,7 @@ module intel_80486dx_irq_gate (
     logic [31:0] frame_base, frame_top, descriptor_base, descriptor_limit;
     logic [15:2] descriptor_selector;
     logic [15:0] descriptor_offset;
-    logic [1:0] source_ring, target_ring;
+    logic [1:0] target_ring;
     logic selector_valid, frame32, frame_stack32;
     logic [31:0] slot, push_offset, stack_offset, stack_top, tss_stack_offset;
 
@@ -39,7 +40,6 @@ module intel_80486dx_irq_gate (
         stack_adjust = wide ? adjusted : {pointer[31:16], adjusted[15:0]};
     endfunction
 
-    assign source_ring = cs[1:0];
     assign target_ring = target_cs[1:0];
     assign descriptor_selector = (state == STACK_LOW || state == STACK_HIGH) ? target_ss[15:2] : target_cs[15:2];
     assign descriptor_offset = {descriptor_selector[15:3], 3'b0};
@@ -155,7 +155,7 @@ module intel_80486dx_irq_gate (
                     end
                     GATE_HIGH: begin
                         if (!rdata[15] || rdata[12] || rdata[10:9] != 2'b11 ||
-                            rdata[7:0] != 0 || (software && source_ring > rdata[14:13])) begin
+                            rdata[7:0] != 0 || (software && cpl > rdata[14:13])) begin
                             invalid <= 1;
                             state <= IDLE;
                             done <= 1;
@@ -181,15 +181,15 @@ module intel_80486dx_irq_gate (
                     CALL_HIGH: begin
                         change_code <= 1;
                         if (!rdata[15] ||
-                            (rdata[12] && (rdata[11:10] != 2'b10 || rdata[14:13] != source_ring ||
-                                          target_ring > source_ring || target_ip > descriptor_limit)) ||
-                            (!rdata[12] && (rdata[10:8] != 3'b100 || source_ring > rdata[14:13] ||
+                            (rdata[12] && (rdata[11:10] != 2'b10 || rdata[14:13] != cpl ||
+                                          target_ring > cpl || target_ip > descriptor_limit)) ||
+                            (!rdata[12] && (rdata[10:8] != 3'b100 || cpl > rdata[14:13] ||
                                            target_ring > rdata[14:13] || rdata[7:0] != 0))) begin
                             invalid <= 1;
                             state <= IDLE;
                             done <= 1;
                         end else if (rdata[12]) begin
-                            target_cs[1:0] <= source_ring;
+                            target_cs[1:0] <= cpl;
                             target_cs_base <= descriptor_base;
                             target_code32 <= rdata[22];
                             state <= PUSH_CS;
@@ -203,8 +203,8 @@ module intel_80486dx_irq_gate (
                     CODE_HIGH: begin
                         if (!rdata[15] || !rdata[12] || !rdata[11] || rdata[10] ||
                             target_ip > descriptor_limit ||
-                            (returning ? rdata[14:13] != target_ring : rdata[14:13] > source_ring) ||
-                            (!returning && rdata[14:13] < source_ring &&
+                            (returning ? rdata[14:13] != target_ring : rdata[14:13] > cpl) ||
+                            (!returning && rdata[14:13] < cpl &&
                              tss_limit < (tss_32bit ? 32'd9 + (32'(rdata[14:13]) << 3) :
                                                      32'd5 + (32'(rdata[14:13]) << 2)))) begin
                             invalid <= 1;
@@ -214,12 +214,12 @@ module intel_80486dx_irq_gate (
                             target_cs[1:0] <= rdata[14:13];
                             target_cs_base <= descriptor_base;
                             target_code32 <= rdata[22];
-                            change_stack <= rdata[14:13] != source_ring;
+                            change_stack <= rdata[14:13] != cpl;
                             if (returning) begin
-                                state <= rdata[14:13] == source_ring ? IDLE : POP_SP;
-                                done <= rdata[14:13] == source_ring;
+                                state <= rdata[14:13] == cpl ? IDLE : POP_SP;
+                                done <= rdata[14:13] == cpl;
                             end
-                            else if (rdata[14:13] != source_ring) state <= TSS_SP;
+                            else if (rdata[14:13] != cpl) state <= TSS_SP;
                             else state <= far_call ? PUSH_CS : PUSH_FLAGS;
                         end
                     end
@@ -261,8 +261,8 @@ module intel_80486dx_irq_gate (
                         change_code <= rdata[15:0] != cs;
                         if (far_return) begin
                             target_esp <= stack_adjust(esp, (slot << 1) + 32'(discard_bytes), stack32);
-                            if (rdata[1:0] < source_ring || rdata[15:0] == cs) begin
-                                invalid <= rdata[1:0] < source_ring;
+                            if (rdata[1:0] < cpl || rdata[15:0] == cs) begin
+                                invalid <= rdata[1:0] < cpl;
                                 state <= IDLE;
                                 done <= 1;
                             end else state <= CODE_LOW;
@@ -271,10 +271,10 @@ module intel_80486dx_irq_gate (
                     POP_FLAGS: begin
                         target_flags <= (rdata & 32'h0007_7fd5) | 32'h2;
                         if (!frame32) target_flags[31:16] <= eflags[31:16];
-                        if (source_ring != 0) target_flags[13:12] <= eflags[13:12];
-                        if (source_ring > eflags[13:12]) target_flags[9] <= eflags[9];
+                        if (cpl != 0) target_flags[13:12] <= eflags[13:12];
+                        if (cpl > eflags[13:12]) target_flags[9] <= eflags[9];
                         target_esp <= stack_adjust(esp, slot * 3, stack32);
-                        if ((frame32 && rdata[17]) || target_ring < source_ring) begin
+                        if ((frame32 && rdata[17]) || target_ring < cpl) begin
                             invalid <= 1;
                             state <= IDLE;
                             done <= 1;
