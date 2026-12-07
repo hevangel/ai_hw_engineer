@@ -100,7 +100,7 @@ module ibm_s360_1403 #(
       L_WRITE: dev_wr_ready = (col_cnt_q < LINE_COLS[7:0]);
       L_SENSE: begin
         dev_rd_valid = 1'b1;
-        dev_rd_data  = sense_q;
+        dev_rd_data  = sense_q | (!online ? 8'h40 : 8'h00);
       end
       L_FINISH: begin
         dev_done   = 1'b1;
@@ -159,7 +159,7 @@ module ibm_s360_1403 #(
             if (dev_wr_valid && (col_cnt_q < LINE_COLS[7:0])) begin
               col_cnt_q  <= col_cnt_q + 8'd1;
               idle_cnt_q <= 3'd0;
-            end else if ((col_cnt_q == LINE_COLS[7:0]) || (idle_cnt_q == 3'd5)) begin
+            end else if ((col_cnt_q == LINE_COLS[7:0]) || (idle_cnt_q == 3'd6)) begin
               eol_q      <= 1'b1;
               space_q    <= ctl_space;
               ff_q       <= ctl_ff;

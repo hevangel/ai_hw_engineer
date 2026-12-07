@@ -32,6 +32,7 @@
 module ibm_s360_psw (
     input  logic        clk,
     input  logic        rst_n,
+    input  logic        sys_reset = 1'b0,
     input  logic [23:0] reset_ia,
     // Whole-word load (LOAD PSW / interruption entry).
     input  logic        load,
@@ -61,7 +62,7 @@ module ibm_s360_psw (
   `include "ibm_s360_defs.svh"
 
   always_ff @(posedge clk) begin
-    if (!rst_n) begin
+    if (!rst_n || sys_reset) begin
       psw_q <= {40'd0, reset_ia};
     end else if (load) begin
       // Interruption code (bits 16-31) and ILC (bits 32-33) are not retained.

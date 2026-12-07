@@ -135,29 +135,10 @@ module ibm_s360_fpu (
   assign eb_norm = $signed({2'b00, eb}) - $signed({5'd0, clz_b});
 
   // ---------------------------------------------------------------------------
-  // Combinational Compare (CDR/CD/CER/CE, p. 46)
-  // ---------------------------------------------------------------------------
-  logic [1:0] cmp_cc;
-  always_comb begin
-    if ((fa == 56'd0) && (fb == 56'd0)) begin
-      cmp_cc = 2'd0;
-    end else if (fa == 56'd0) begin
-      cmp_cc = sb ? 2'd2 : 2'd1;
-    end else if (fb == 56'd0) begin
-      cmp_cc = sa ? 2'd1 : 2'd2;
-    end else if (sa != sb) begin
-      cmp_cc = sa ? 2'd1 : 2'd2;
-    end else if ((ea_norm == eb_norm) && (fa_norm == fb_norm)) begin
-      cmp_cc = 2'd0;
-    end else if ((ea_norm < eb_norm) || ((ea_norm == eb_norm) && (fa_norm < fb_norm))) begin
-      cmp_cc = sa ? 2'd2 : 2'd1;
-    end else begin
-      cmp_cc = sa ? 2'd1 : 2'd2;
-    end
-  end
-
-  // ---------------------------------------------------------------------------
-  // Combinational Add / Subtract (normalized and unnormalized, pp. 44-46)
+  // Combinational Add / Subtract (normalized and unnormalized, pp. 44-47)
+  // Also computes Compare (CER/CE/CDR/CD) using the guard-digit subtraction
+  // rule of A22-6821-7 pp. 46-47: operands are equal iff the intermediate sum
+  // including the guard digit is zero; otherwise sign of (a - b) sets CC.
   // ---------------------------------------------------------------------------
   logic        add_sub, add_norm;
   logic        sb_eff;
@@ -181,7 +162,7 @@ module ibm_s360_fpu (
   logic [55:0] add_final_f;
   logic        add_final_zero;
 
-  assign add_sub  = (op == FPU_SUBN) || (op == FPU_SUBU);
+  assign add_sub  = (op == FPU_SUBN) || (op == FPU_SUBU) || (op == FPU_CMP);
   assign add_norm = (op == FPU_ADDN) || (op == FPU_SUBN);
   assign sb_eff   = add_sub ? ~sb : sb;
   assign swap_ab  = (ea < eb);
@@ -239,6 +220,26 @@ module ibm_s360_fpu (
     add_final_f    = is_long ? add_norm_mag[59:4] : {add_norm_mag[59:36], 32'd0};
     add_final_zero = (add_final_f == 56'd0);
   end
+
+  // Compare condition code from guard-digit subtraction (pp. 46-47).
+  logic [1:0] cmp_cc;
+  assign cmp_cc = add_zero_inter ? 2'd0 : (add_res_s ? 2'd1 : 2'd2);
+
+  // Combinational Halve (HDR/HER, A22-6821-7 p. 48):
+  // Shift fraction right 1 bit into P+1 hex digits (preserving guard digit),
+  // normalize with the guard digit participating, and route through underflow.
+  logic [59:0]       hlv_mag;
+  logic [3:0]        hlv_clz;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [59:0]       hlv_norm_mag;
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic signed [8:0] hlv_norm_e;
+  logic [55:0]       hlv_final_f;
+  assign hlv_mag      = {1'b0, fb, 3'b000};
+  assign hlv_clz      = hex_clz15(hlv_mag);
+  assign hlv_norm_mag = hlv_mag << ({2'd0, hlv_clz} << 2);
+  assign hlv_norm_e   = $signed({2'b00, eb}) - $signed({5'd0, hlv_clz});
+  assign hlv_final_f  = is_long ? hlv_norm_mag[59:4] : {hlv_norm_mag[59:36], 32'd0};
 
   // ---------------------------------------------------------------------------
   // Iterative Multiply & Divide state machine
@@ -427,16 +428,22 @@ module ibm_s360_fpu (
                 exc_suppress_q <= 1'b0;
               end
               FPU_HLV: begin
-                // A22-6821-7 p. 49: fraction shifted right 1 bit, no
-                // normalization, no zero-fraction test, CC unchanged.
-                done_q         <= 1'b1;
-                wr_fpr_q       <= 1'b1;
-                set_cc_q       <= 1'b0;
-                result_q       <= fp_pack(sb, eb, {1'b0, fb[55:1]}, is_long, a[31:0]);
-                cc_q           <= 2'd0;
-                exc_valid_q    <= 1'b0;
-                exc_code_q     <= 16'd0;
-                exc_suppress_q <= 1'b0;
+                // A22-6821-7 p. 48: shift right 1 bit into P+1 digits (guard
+                // digit), normalize with guard digit participating, true zero
+                // on zero fraction, underflow via common path, CC unchanged.
+                if (hlv_mag == 60'd0) begin
+                  done_q         <= 1'b1;
+                  wr_fpr_q       <= 1'b1;
+                  set_cc_q       <= 1'b0;
+                  result_q       <= fp_pack(1'b0, 7'd0, 56'd0, is_long, a[31:0]);
+                  cc_q           <= 2'd0;
+                  exc_valid_q    <= 1'b0;
+                  exc_code_q     <= 16'd0;
+                  exc_suppress_q <= 1'b0;
+                end else begin
+                  finish_result(sb, hlv_norm_e, hlv_final_f,
+                                is_long, a[31:0], 1'b0, unf_mask);
+                end
               end
               FPU_CMP: begin
                 done_q         <= 1'b1;

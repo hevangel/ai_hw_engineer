@@ -24,6 +24,7 @@ module ibm_s360_2540 #(
 ) (
     input  logic       clk,
     input  logic       rst_n,
+    input  logic       sys_reset = 1'b0,
 
     // Channel device adapter interface
     output logic       dev_ready,
@@ -95,7 +96,7 @@ module ibm_s360_2540 #(
     case (state)
       P_READ: begin
         if (byte_cnt_q < CARD_LEN[6:0]) begin
-          dev_rd_valid = (idle_cnt_q < 3'd5);
+          dev_rd_valid = (idle_cnt_q < 3'd6);
           dev_rd_data  = deck_mem[rd_pos_q];
         end else begin
           dev_rd_eof = 1'b1;
@@ -108,7 +109,7 @@ module ibm_s360_2540 #(
       end
       P_SENSE: begin
         dev_rd_valid = 1'b1;
-        dev_rd_data  = sense_q;
+        dev_rd_data  = sense_q | (!dev_ready ? 8'h40 : 8'h00);
       end
       P_FINISH: begin
         dev_done   = 1'b1;
@@ -130,6 +131,20 @@ module ibm_s360_2540 #(
       byte_cnt_q    <= 7'd0;
       cards_q       <= 3'd0;
       eof_latched_q <= 1'b0;
+    end else if (sys_reset) begin
+      // System Reset / LOAD resets controller state without emptying hopper (#39).
+      // If a card read was in progress, advance rd_pos_q to the next card boundary (#35).
+      if (!IS_PUNCH && (state == P_READ) && (byte_cnt_q < CARD_LEN[6:0])) begin
+        logic [9:0] rem_pos;
+        rem_pos = {1'b0, rd_pos_q} + {3'd0, (CARD_LEN[6:0] - byte_cnt_q)};
+        rd_pos_q <= (rem_pos >= DECK_BYTES[9:0]) ? (rem_pos[8:0] - DECK_BYTES[8:0]) : rem_pos[8:0];
+      end
+      state        <= P_IDLE;
+      sense_q      <= 8'd0;
+      fin_stat_q   <= 8'd0;
+      idle_cnt_q   <= 3'd0;
+      punch_done_q <= 1'b0;
+      byte_cnt_q   <= 7'd0;
     end else begin
       punch_done_q <= 1'b0;
 
@@ -147,6 +162,11 @@ module ibm_s360_2540 #(
       end
 
       if (dev_halt_req) begin
+        if (!IS_PUNCH && (state == P_READ) && (byte_cnt_q < CARD_LEN[6:0])) begin
+          logic [9:0] rem_pos;
+          rem_pos = {1'b0, rd_pos_q} + {3'd0, (CARD_LEN[6:0] - byte_cnt_q)};
+          rd_pos_q <= (rem_pos >= DECK_BYTES[9:0]) ? (rem_pos[8:0] - DECK_BYTES[8:0]) : rem_pos[8:0];
+        end
         state <= P_IDLE;
       end else begin
         case (state)
@@ -184,11 +204,11 @@ module ibm_s360_2540 #(
 
           P_READ: begin
             if (byte_cnt_q < CARD_LEN[6:0]) begin
-              if (dev_rd_req && (idle_cnt_q < 3'd5)) begin
+              if (dev_rd_req && (idle_cnt_q < 3'd6)) begin
                 rd_pos_q   <= (rd_pos_q == (DECK_BYTES[8:0] - 9'd1)) ? 9'd0 : (rd_pos_q + 9'd1);
                 byte_cnt_q <= byte_cnt_q + 7'd1;
                 idle_cnt_q <= 3'd0;
-              end else if (idle_cnt_q == 3'd5) begin
+              end else if (idle_cnt_q == 3'd6) begin
                 // Channel terminated read early (e.g. 24-byte Card IPL): advance past remaining columns
                 rd_pos_q   <= (rd_pos_q == (DECK_BYTES[8:0] - 9'd1)) ? 9'd0 : (rd_pos_q + 9'd1);
                 byte_cnt_q <= byte_cnt_q + 7'd1;
@@ -204,7 +224,7 @@ module ibm_s360_2540 #(
             if (dev_wr_valid && (byte_cnt_q < CARD_LEN[6:0])) begin
               byte_cnt_q <= byte_cnt_q + 7'd1;
               idle_cnt_q <= 3'd0;
-            end else if ((byte_cnt_q == CARD_LEN[6:0]) || (idle_cnt_q == 3'd5)) begin
+            end else if ((byte_cnt_q == CARD_LEN[6:0]) || (idle_cnt_q == 3'd6)) begin
               punch_done_q <= 1'b1;
               fin_stat_q   <= US_CE | US_DE;
               state        <= P_FINISH;

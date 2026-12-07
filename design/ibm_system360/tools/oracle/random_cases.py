@@ -60,10 +60,6 @@ def make_cases(count=24, seed=36054):
             code += bytes([op, i2, (disp >> 8) & 0xF, disp & 0xFF])
         elif kind == "SS":
             op, length = rng.choice(SS), rng.randrange(8)
-            # The reference sets CC on NC/OC/XC; A22-6821-7 pp. 55-56 says the
-            # code is unchanged for these three, so the comparison ignores CC
-            # for those cases and the report records the difference.
-            ignore_cc = op in (0xD4, 0xD6, 0xD7)
             d1 = 0x200 + 4 * rng.randrange(8)
             d2 = 0x200 + 4 * rng.randrange(8)
             code += bytes([op, length, (d1 >> 8) & 0xF, d1 & 0xFF,
@@ -80,7 +76,5 @@ def make_cases(count=24, seed=36054):
 
         case = dict(name=f"rnd{index:02d}", note=f"{kind} random case",
                     words=_pack(code), steps=9, data=data)
-        if kind == "SS" and ignore_cc:
-            case["ignore_cc"] = True
         cases.append(case)
     return cases

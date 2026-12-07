@@ -31,6 +31,7 @@ module ibm_s360_2311 #(
 ) (
     input  logic        clk,
     input  logic        rst_n,
+    input  logic        ch_busy = 1'b1,
 
     // Channel device adapter interface
     output logic        dev_ready,
@@ -65,7 +66,8 @@ module ibm_s360_2311 #(
     D_RD_DATA   = 4'd4,  // stream record data or count bytes to channel
     D_WR_DATA   = 4'd5,  // receive write data bytes from channel into disk store
     D_SENSE     = 4'd6,  // stream 6-byte 2841 sense array
-    D_FINISH    = 4'd7
+    D_FINISH    = 4'd7,
+    D_RD_HA     = 4'd8   // stream 5-byte Home Address (Flag, CCHH) for 0x1A
   } d2311_state_e;
 
   d2311_state_e state;
@@ -73,7 +75,9 @@ module ibm_s360_2311 #(
   // Drive geometry & orientation state
   logic [15:0] cyl_q;
   logic [15:0] head_q;
+  /* verilator lint_off UNUSEDSIGNAL */
   logic [7:0]  file_mask_q;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic [15:0] rec_off_q;     // offset within track of current/next record
   logic [15:0] next_off_q;    // offset within track of following record
   logic        oriented_q;    // 1 if head is positioned on rec_off_q after Search/ReadCnt
@@ -139,8 +143,24 @@ module ibm_s360_2311 #(
       end
       D_RD_DATA: begin
         if (xfer_rem_q != 16'd0) begin
-          dev_rd_valid = 1'b1;
+          dev_rd_valid = (idle_cnt_q < 3'd6);
           dev_rd_data  = disk_rdata;
+        end else begin
+          dev_rd_eof = 1'b1;
+          dev_done   = 1'b1;
+          dev_status = US_CE | US_DE;
+        end
+      end
+      D_RD_HA: begin
+        if (sense_idx_q < 3'd5) begin
+          dev_rd_valid = (idle_cnt_q < 3'd6);
+          case (sense_idx_q)
+            3'd0:    dev_rd_data = 8'h00;          // Track flag (good)
+            3'd1:    dev_rd_data = cyl_q[15:8];
+            3'd2:    dev_rd_data = cyl_q[7:0];
+            3'd3:    dev_rd_data = head_q[15:8];
+            default: dev_rd_data = head_q[7:0];
+          endcase
         end else begin
           dev_rd_eof = 1'b1;
           dev_done   = 1'b1;
@@ -152,8 +172,9 @@ module ibm_s360_2311 #(
       end
       D_SENSE: begin
         if (sense_idx_q < 3'd6) begin
-          dev_rd_valid = 1'b1;
-          dev_rd_data  = sense_q[sense_idx_q];
+          dev_rd_valid = (idle_cnt_q < 3'd6);
+          dev_rd_data  = (sense_idx_q == 3'd0) ? (sense_q[0] | (!online ? 8'h40 : 8'h00))
+                                               : sense_q[sense_idx_q];
         end else begin
           dev_rd_eof = 1'b1;
           dev_done   = 1'b1;
@@ -195,8 +216,13 @@ module ibm_s360_2311 #(
         cnt_buf[i] <= 8'd0;
       end
     end else if (dev_halt_req) begin
-      state <= D_IDLE;
+      state       <= D_IDLE;
+      file_mask_q <= 8'd0;
     end else begin
+      // 2841 manual p. 14: file mask is reset at the end of a channel command chain.
+      if (!ch_busy && (state == D_IDLE)) begin
+        file_mask_q <= 8'd0;
+      end
       case (state)
         D_IDLE: begin
           if (dev_cmd_valid) begin
@@ -223,7 +249,7 @@ module ibm_s360_2311 #(
                 arg_len_q <= 3'd6;
                 state     <= D_RX_ARG;
               end
-              8'h13, 8'h17: begin // Recalibrate / Restore
+              8'h13: begin // Recalibrate
                 cyl_q      <= 16'd0;
                 head_q     <= 16'd0;
                 rec_off_q  <= 16'd0;
@@ -232,6 +258,10 @@ module ibm_s360_2311 #(
                 rev_q      <= 2'd0;
                 fin_stat_q <= US_CE | US_DE;
                 state      <= D_FINISH;
+              end
+              8'h1A: begin // Read Home Address (5 bytes: Flag, CC, HH)
+                sense_idx_q <= 3'd0;
+                state       <= D_RD_HA;
               end
               8'h31, 8'h51, 8'h71: begin // Search ID Eq / Hi / Hi-Eq (5 bytes)
                 arg_len_q <= 3'd5;
@@ -271,9 +301,10 @@ module ibm_s360_2311 #(
                 end
               end
               8'h05: begin // Write Data
-                if ((file_mask_q & 8'h0C) != 8'd0) begin
-                  sense_q[0] <= 8'h02; // Write inhibited
-                  sense_q[1] <= 8'h00;
+                // 2841 manual p. 14: file mask bits 0-1 == 01 (0x40) inhibits all writes.
+                if (file_mask_q[7:6] == 2'b01) begin
+                  sense_q[0] <= 8'h80; // Command Reject
+                  sense_q[1] <= 8'h04; // File Protected
                   fin_stat_q <= US_CE | US_DE | US_UC;
                   state      <= D_FINISH;
                 end else if (oriented_q) begin
@@ -306,9 +337,15 @@ module ibm_s360_2311 #(
           end else begin
             case (cmd_q)
               8'h1F: begin
-                file_mask_q <= arg_buf[0];
-                fin_stat_q  <= US_CE | US_DE;
-                state       <= D_FINISH;
+                // 2841 manual p. 14: bit 2 (0x20) and bits 5-7 (0x07) must be zero.
+                if ((arg_buf[0] & 8'h27) != 8'd0) begin
+                  sense_q[0] <= 8'h80; // Command Reject
+                  fin_stat_q <= US_CE | US_DE | US_UC;
+                end else begin
+                  file_mask_q <= arg_buf[0];
+                  fin_stat_q  <= US_CE | US_DE;
+                end
+                state <= D_FINISH;
               end
               8'h07, 8'h0B, 8'h1B: begin
                 logic [15:0] new_c;
@@ -316,7 +353,7 @@ module ibm_s360_2311 #(
                 new_c = (cmd_q == 8'h1B) ? cyl_q : {arg_buf[2], arg_buf[3]};
                 new_h = {arg_buf[4], arg_buf[5]};
                 if ((new_c >= NUM_CYLS[15:0]) || (new_h >= NUM_HEADS[15:0])) begin
-                  sense_q[0] <= 8'h20; // Seek Check
+                  sense_q[0] <= 8'h01; // Seek Check (2841 Sense Byte 0 bit 7)
                   fin_stat_q <= US_CE | US_DE | US_UC;
                 end else begin
                   cyl_q      <= new_c;
@@ -441,9 +478,32 @@ module ibm_s360_2311 #(
 
         D_RD_DATA: begin
           if (xfer_rem_q != 16'd0) begin
-            if (dev_rd_req) begin
+            if (dev_rd_req && (idle_cnt_q < 3'd6)) begin
               xfer_off_q <= xfer_off_q + 16'd1;
               xfer_rem_q <= xfer_rem_q - 16'd1;
+              idle_cnt_q <= 3'd0;
+            end else if (idle_cnt_q == 3'd6) begin
+              // Channel stopped reading early (e.g. 24-byte Disk IPL): finish record (#19).
+              fin_stat_q <= US_CE | US_DE;
+              state      <= D_FINISH;
+            end else begin
+              idle_cnt_q <= idle_cnt_q + 3'd1;
+            end
+          end else begin
+            state <= D_IDLE;
+          end
+        end
+
+        D_RD_HA: begin
+          if (sense_idx_q < 3'd5) begin
+            if (dev_rd_req && (idle_cnt_q < 3'd6)) begin
+              sense_idx_q <= sense_idx_q + 3'd1;
+              idle_cnt_q  <= 3'd0;
+            end else if (idle_cnt_q == 3'd6) begin
+              fin_stat_q <= US_CE | US_DE;
+              state      <= D_FINISH;
+            end else begin
+              idle_cnt_q <= idle_cnt_q + 3'd1;
             end
           end else begin
             state <= D_IDLE;
@@ -455,7 +515,7 @@ module ibm_s360_2311 #(
             xfer_off_q <= xfer_off_q + 16'd1;
             xfer_rem_q <= xfer_rem_q - 16'd1;
             idle_cnt_q <= 3'd0;
-          end else if ((xfer_rem_q == 16'd0) || (idle_cnt_q == 3'd5)) begin
+          end else if ((xfer_rem_q == 16'd0) || (idle_cnt_q == 3'd6)) begin
             fin_stat_q <= US_CE | US_DE;
             state      <= D_FINISH;
           end else begin
@@ -465,10 +525,10 @@ module ibm_s360_2311 #(
 
         D_SENSE: begin
           if (sense_idx_q < 3'd6) begin
-            if (dev_rd_req) begin
+            if (dev_rd_req && (idle_cnt_q < 3'd6)) begin
               sense_idx_q <= sense_idx_q + 3'd1;
               idle_cnt_q  <= 3'd0;
-            end else if (idle_cnt_q == 3'd5) begin
+            end else if (idle_cnt_q == 3'd6) begin
               for (int i = 0; i < 6; i++) sense_q[i] <= 8'd0;
               fin_stat_q <= US_CE | US_DE;
               state      <= D_FINISH;
