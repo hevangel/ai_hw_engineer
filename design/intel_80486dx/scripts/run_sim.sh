@@ -18,7 +18,7 @@ symbol() {
 
 verilator --binary --timing --assert -Wall -j 2 --top-module tb_i486_pipeline \
     --Mdir "$build/obj" "$shared"/intel_80386_{pkg,decode,divider}.sv "${fpu[@]}" \
-    src/intel_80486dx{_prefetch,_write_buffer,}.sv tb/tb_i486_pipeline.sv
+    src/intel_80486dx{_prefetch,_write_buffer,_irq_gate,}.sv tb/tb_i486_pipeline.sv
 for mode in normal invalid; do
     "$build/obj/Vtb_i486_pipeline" "+rom=$build/rom.hex" \
         "+nops=$(symbol "$build/rom.elf" warm_nops)" "+end_nops=$(symbol "$build/rom.elf" after_nops)" \
@@ -32,7 +32,7 @@ od -An -v -tx1 "$build/cache.bin" > "$build/cache.hex"
 array=../i486_reference/src/i486_reference_cache.sv
 verilator --binary --timing --assert -Wall -j 2 --top-module tb_i486_cached \
     --Mdir "$build/cached" "$shared"/intel_80386_{pkg,decode,divider}.sv "${fpu[@]}" "$array" \
-    src/intel_80486dx{_prefetch,_write_buffer,,_l1,_page_walk,_cached}.sv tb/tb_i486_cached.sv
+    src/intel_80486dx{_prefetch,_write_buffer,_irq_gate,,_l1,_page_walk,_cached}.sv tb/tb_i486_cached.sv
 "$build/cached/Vtb_i486_cached" "+rom=$build/cache.hex"
 
 verilator --binary --timing --assert -Wall -j 2 --top-module tb_i486_l1 \
@@ -49,7 +49,11 @@ objcopy -O binary -j .text "$build/interrupt.elf" "$build/interrupt.bin"
 od -An -v -tx1 "$build/interrupt.bin" > "$build/interrupt.hex"
 verilator --binary --timing --assert -Wall -j 2 --top-module tb_i486_interrupt \
     --Mdir "$build/interrupt" "$shared"/intel_80386_{pkg,decode,divider}.sv "${fpu[@]}" "$array" \
-    src/intel_80486dx{_prefetch,_write_buffer,,_l1,_page_walk,_cached}.sv tb/tb_i486_interrupt.sv
+    src/intel_80486dx{_prefetch,_write_buffer,_irq_gate,,_l1,_page_walk,_cached}.sv tb/tb_i486_interrupt.sv
 "$build/interrupt/Vtb_i486_interrupt" "+rom=$build/interrupt.hex" \
     "+resume=$(symbol "$build/interrupt.elf" after_interrupt)" "+handler=$(symbol "$build/interrupt.elf" handler)" \
     "+stop=$(symbol "$build/interrupt.elf" stop)" "+finished=$(symbol "$build/interrupt.elf" finished)"
+
+verilator --binary --timing --assert -Wall -j 2 --top-module tb_i486_irq_gate \
+    --Mdir "$build/irq_gate" src/intel_80486dx_irq_gate.sv tb/tb_i486_irq_gate.sv
+"$build/irq_gate/Vtb_i486_irq_gate"

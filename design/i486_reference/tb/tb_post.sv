@@ -110,16 +110,15 @@ module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486);
     if (CPU == 80486) begin : pipeline486
         assign mem_ready = mem_valid;
         assign {mem_fill_first, mem_fill_follow, mem_fill_last, mem_locked,
-                mem_inta, mem_special, mem_pcd, mem_pwt, inta_first} = '0;
+                mem_special, mem_pcd, mem_pwt, inta_first} = '0;
         assign ferr_n = 1;
         i486_boot_bus dut (
-            .clk, .rst_n, .a20m_n, .mem_rdata, .mem_valid, .mem_write, .mem_io,
+            .clk, .rst_n, .intr, .a20m_n, .mem_inta, .mem_rdata, .mem_valid, .mem_write, .mem_io,
             .mem_fetch, .mem_addr, .mem_be, .mem_wdata, .io_ip(transaction_ip),
             .retire, .halted, .unsupported(shutdown), .debug_state
         );
-        // The pipeline bus has no interrupt or NMI handshake yet.
-        logic unused_interrupts;
-        assign unused_interrupts = intr || nmi;
+        logic unused_nmi;
+        assign unused_nmi = nmi;
     end else if (CPU == 486) begin : dx486
         assign transaction_ip = state_word(8);
         logic mem_cacheable;

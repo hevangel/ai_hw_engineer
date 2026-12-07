@@ -24,7 +24,8 @@ module tb_i486_cached;
         .io_ready(1'b0), .io_rdata('0),
         .flush_l1(1'b0), .snoop_valid(1'b0), .snoop_addr('0),
         .agi_stall(unused_agi), .retire_ip(unused_retire_ip), .eip(unused_eip),
-        .eflags(unused_eflags), .cs(unused_cs), .registers(unused_registers), .*
+        .eflags(unused_eflags), .cs(unused_cs), .registers(unused_registers), .*,
+        .intr(1'b0), .irq_request(), .irq_ready(1'b0), .irq_vector('0)
     );
 
     /* verilator lint_on PINCONNECTEMPTY */

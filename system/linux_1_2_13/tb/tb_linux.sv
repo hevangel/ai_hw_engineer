@@ -52,18 +52,15 @@ module tb_linux #(
                         timer_request ? Timer : keyboard_request ? Keyboard : Disk;
 
     if (CPU == 80486) begin : pipeline486
-        assign {inta, inta_first, special} = '0;
+        assign {inta_first, special} = '0;
         /* verilator lint_off PINCONNECTEMPTY */
         i486_boot_bus cpu (
-            .clk, .rst_n, .a20m_n(1'b1), .mem_rdata(rdata), .mem_valid(valid),
+            .clk, .rst_n, .intr, .a20m_n(1'b1), .mem_rdata(rdata), .mem_valid(valid), .mem_inta(inta),
             .mem_write(write_cycle), .mem_io(io_cycle), .mem_fetch(), .mem_addr(word_addr),
             .mem_be(be), .mem_wdata(wdata), .io_ip(), .retire(), .halted,
             .unsupported(shutdown), .debug_state(state_data)
         );
         /* verilator lint_on PINCONNECTEMPTY */
-        // The pipeline bus has no interrupt handshake yet.
-        logic unused_intr;
-        assign unused_intr = intr;
     end else if (I486) begin : dx486
         logic unused_first, unused_follow, unused_last, unused_fetch;
         logic unused_lock, unused_pcd, unused_pwt, unused_retire, unused_ferr;

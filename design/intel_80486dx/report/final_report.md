@@ -57,9 +57,10 @@ motherboard and the Windows POST, VGA and ATA fixture. Both runs keep
 their existing end-to-end checks for Linux user-space tests and the
 Windows 3.1 Program Manager paint event. The pipeline has yet to meet
 those checks. The Linux kernel sets up paging, loads its task register
-and reaches `Calibrating delay loop..`. It polls the kernel tick count
-without receiving a timer IRQ. The Windows boot fixture
-executes the Bochs keyboard and RTC setup and enters the VGA option ROM.
+and completes delay-loop calibration. The full fixture reported
+0.74 BogoMips and serviced timer and IDE interrupts. The Windows
+boot fixture passes Bochs POST, reads the system disk's master boot
+record and transfers control to it at `0000:7C00`.
 The transaction reference ran the Linux shell and tests and previously
 reached Windows Program Manager in its own regression.
 
@@ -70,7 +71,10 @@ and IRET addresses, the FLAGS/CS/IP stack frame and IF in both contexts.
 The same ROM exercises near and far calls, PUSHA and POPA, register
 XCHG, LEAVE, signed IDIV, REPNE SCAS and repeated 16-bit port transfers.
 
-External IRQ acknowledgement, protected-mode interrupt gates, ring-3
-permissions and transition, architectural fault delivery, and native pin
-timing remain open. The complete CPU was simulated with Verilator.
+The IRQ gate test checks the 32-bit interrupt frame, exact IRETD state,
+trap-gate IF preservation and IDT bounds. Yosys structurally checked
+the IRQ gate as a standalone module.
+
+Ring-3 permissions and transitions, architectural fault delivery and
+native pin timing remain open. The complete CPU was simulated with Verilator.
 The Yosys results cover the modules listed above.

@@ -63,13 +63,20 @@ LGDT and LIDT read the operand image through the memory port. Real-mode
 segment loads form a base by shifting the selector. Protected-mode code
 and data loads currently recognize present ring-0 descriptors in the GDT.
 Their cached base and size select instruction, stack and data addresses.
-The core supports real-mode software INT and IRET through the interrupt
-vector table. External interrupt acknowledgement, protected-mode gate
-delivery, descriptor limits and privilege transitions remain open.
+The core acknowledges maskable external interrupts between instructions,
+honors the inhibition after STI and stack-segment loads, and wakes HLT
+when an interrupt is accepted. Real-mode INT and IRET use the interrupt
+vector table. Protected 32-bit interrupt and trap gates target the current
+ring-0 code segment and use 32-bit stack frames. IRETD restores those
+frames. NMI, descriptor-limit checking, cross-segment gates and privilege
+transitions remain open.
 
 The page walker uses CR3 to read a 4 KiB page directory and table. It
 checks present and ring-0 write protection and updates accessed and dirty
-bits. It caches the most recent usable translation and clears it on
+bits. Paged INS checks write permission on the destination before
+consuming a port value. The prevalidation updates accessed bits without
+writing the destination or setting its dirty bit. The walker caches the
+most recent usable translation and clears it on
 MOV CR3 or a paging transition. A paged store waits for the memory
 response. Split-page stores stop before the first write until both pages
 can be prevalidated. Failed translations stop bring-up at the instruction.

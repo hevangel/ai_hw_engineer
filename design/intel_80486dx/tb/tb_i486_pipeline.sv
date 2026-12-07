@@ -23,9 +23,10 @@ module tb_i486_pipeline;
     intel_80486dx dut (
         .io_valid(), .io_write(), .io_port(), .io_size(), .io_wdata(),
         .io_ready(1'b0), .io_rdata('0), .fetch_fault(1'b0), .data_fault(1'b0),
-        .cr3(), .idtr_base(), .idtr_limit(), .invalidate_translation(),
+        .data_probe(), .cr3(), .idtr_base(), .idtr_limit(), .invalidate_translation(),
         .ldtr(), .ldtr_base(), .ldtr_limit(), .tr(), .tr_base(), .tr_limit(),
-        .registers(unused_registers), .*
+        .registers(unused_registers), .*,
+        .intr(1'b0), .irq_request(), .irq_ready(1'b0), .irq_vector('0)
     );
 
     /* verilator lint_on PINCONNECTEMPTY */

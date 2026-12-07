@@ -31,7 +31,8 @@ module tb_i486_boot_probe;
     /* verilator lint_off PINCONNECTEMPTY */
     intel_80486dx_cached dut (
         .flush_l1(1'b0), .snoop_valid(1'b0), .snoop_addr('0), .mem_cacheable(1'b1),
-        .mem_fill_first(), .mem_fill_follow(), .mem_fill_last(), .agi_stall(), .*
+        .mem_fill_first(), .mem_fill_follow(), .mem_fill_last(), .agi_stall(), .*,
+        .intr(1'b0), .irq_request(), .irq_ready(1'b0), .irq_vector('0)
     );
     /* verilator lint_on PINCONNECTEMPTY */
 

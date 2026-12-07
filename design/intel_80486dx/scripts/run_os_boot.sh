@@ -24,7 +24,7 @@ common=(
     -I"$x87" "$x87"/intel_8087{,_alu,_trans}.sv
     "$shared"/intel_80386_{pkg,decode,divider}.sv
     "$reference/src/i486_reference_cache.sv"
-    "$pipeline"/src/intel_80486dx{_prefetch,_write_buffer,,_l1,_page_walk,_cached}.sv
+    "$pipeline"/src/intel_80486dx{_prefetch,_write_buffer,_irq_gate,,_l1,_page_walk,_cached}.sv
     "$pipeline/tb/i486_boot_bus.sv"
     "$reference/tb/post_ata.sv"
 )

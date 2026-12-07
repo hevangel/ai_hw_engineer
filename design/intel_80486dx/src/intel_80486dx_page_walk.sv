@@ -4,7 +4,7 @@ module intel_80486dx_page_walk (
     input  logic         paging, write_protect, invalidate,
     input  logic [31:12] directory,
 
-    input  logic         req_valid, req_data, req_write,
+    input  logic         req_valid, req_data, req_write, req_probe,
     input  logic [31:2]  req_addr,
     input  logic [3:0]   req_be,
     input  logic [31:0]  req_wdata,
@@ -26,14 +26,14 @@ module intel_80486dx_page_walk (
     logic [31:2] linear, table_addr;
     logic [31:0] table_entry, value;
     logic [31:12] frame, last_page, last_frame;
-    logic data_port, writing, writable, translated, last_dirty, last_writable;
+    logic data_port, writing, probing, writable, translated, last_dirty, last_writable;
     logic [3:0] enable_bytes;
     logic permitted, hit;
 
     assign table_addr = {table_entry[31:12], linear[21:12]};
     assign permitted = !write_protect || !writing || (writable && physical_rdata[1]);
     assign hit = translated && !invalidate && req_addr[31:12] == last_page &&
-                 (!req_write || (last_dirty && (!write_protect || last_writable)));
+                 (!req_write || ((req_probe || last_dirty) && (!write_protect || last_writable)));
 
     always_comb begin
         physical_valid = req_valid;
@@ -47,13 +47,13 @@ module intel_80486dx_page_walk (
         rsp_fault = 1'b0;
         rsp_rdata = physical_rdata;
         if (paging) begin
-            physical_valid = state != IDLE && state != FAULT;
+            physical_valid = state != IDLE && state != FAULT && !(state == ACCESS && probing);
             physical_data = state == ACCESS ? data_port : 1'b1;
             physical_write = 1'b0;
             physical_addr = {directory, linear[31:22]};
             physical_be = 4'b1111;
             physical_wdata = '0;
-            rsp_ready = (state == ACCESS && physical_ready) || state == FAULT;
+            rsp_ready = (state == ACCESS && (physical_ready || probing)) || state == FAULT;
             rsp_data = data_port;
             rsp_fault = state == FAULT;
             case (state)
@@ -88,6 +88,7 @@ module intel_80486dx_page_walk (
             linear <= '0;
             data_port <= 0;
             writing <= 0;
+            probing <= 0;
             enable_bytes <= '0;
             original_value <= '0;
             value <= '0;
@@ -104,6 +105,7 @@ module intel_80486dx_page_walk (
                     linear <= req_addr;
                     data_port <= req_data;
                     writing <= req_write;
+                    probing <= req_probe;
                     enable_bytes <= req_be;
                     original_value <= req_wdata;
                     value <= req_wdata;
@@ -124,10 +126,10 @@ module intel_80486dx_page_walk (
                         last_frame <= physical_rdata[31:12];
                         last_page <= linear[31:12];
                         last_writable <= writable && physical_rdata[1];
-                        last_dirty <= physical_rdata[6] || writing;
+                        last_dirty <= physical_rdata[6] || (writing && !probing);
                         translated <= 1'b1;
-                        if (!physical_rdata[5] || (writing && !physical_rdata[6])) begin
-                            value <= {20'b0, physical_rdata[11:0]} | (writing ? 32'h60 : 32'h20);
+                        if (!physical_rdata[5] || (writing && !probing && !physical_rdata[6])) begin
+                            value <= {20'b0, physical_rdata[11:0]} | (writing && !probing ? 32'h60 : 32'h20);
                             state <= TABLE_UPDATE;
                         end else state <= ACCESS;
                     end
@@ -136,7 +138,7 @@ module intel_80486dx_page_walk (
                     value <= original_value;
                     state <= ACCESS;
                 end
-                ACCESS: if (physical_ready) state <= IDLE;
+                ACCESS: if (physical_ready || probing) state <= IDLE;
                 FAULT: state <= IDLE;
                 default: state <= IDLE;
             endcase

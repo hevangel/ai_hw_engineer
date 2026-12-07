@@ -2,7 +2,7 @@ module tb_i486_page_walk;
     logic clk = 0, rst_n = 0;
     logic paging = 1, write_protect = 1, invalidate = 0;
     logic [31:12] directory = 20'h1;
-    logic req_valid, req_data, req_write, rsp_ready, rsp_data, rsp_fault;
+    logic req_valid, req_data, req_write, req_probe = 0, rsp_ready, rsp_data, rsp_fault;
     logic [31:2] req_addr, physical_addr;
     logic [3:0] req_be = 4'b1111, physical_be;
     logic [31:0] req_wdata, rsp_rdata, physical_rdata, physical_wdata;
@@ -64,6 +64,12 @@ module tb_i486_page_walk;
             else $fatal(1, "instruction translation did not set PDE/PTE accessed bits");
         access_page(32'h0040_4000, 1, 0, 0, 32'h1122_3344);
         assert (transfers == 6) else $fatal(1, "translation did not hit for the same page");
+        req_probe = 1;
+        access_page(32'h0040_4000, 1, 1, 0, 32'hdead_beef);
+        assert (transfers == 6 && memory['h804] == 32'h3023 && memory['hc00] == 32'h1122_3344)
+            else $fatal(1, "write prevalidation accessed or dirtied the physical destination");
+        access_page(32'h0040_5000, 1, 1, 1, 0);
+        req_probe = 0;
         access_page(32'h0040_4000, 1, 1, 0, 32'h99aa_bbcc);
         assert (memory['hc00] == 32'h99aa_bbcc && memory['h804] == 32'h3063)
             else $fatal(1, "write translation did not set dirty and update physical RAM");

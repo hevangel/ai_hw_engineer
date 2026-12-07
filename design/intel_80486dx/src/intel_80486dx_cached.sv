@@ -28,6 +28,11 @@ module intel_80486dx_cached #(
     input  logic         io_ready,
     input  logic [31:0]  io_rdata,
 
+    input  logic         intr,
+    output logic         irq_request,
+    input  logic         irq_ready,
+    input  logic [7:0]   irq_vector,
+
     output logic         retire,
     output logic [31:0]  retire_ip,
     output logic         halted,
@@ -40,7 +45,7 @@ module intel_80486dx_cached #(
     output logic [255:0] registers
 );
     logic fetch_valid, fetch_ready, data_valid, data_write, data_ready;
-    logic fetch_fault, data_fault, rsp_fault, invalidate_translation;
+    logic fetch_fault, data_fault, data_probe, rsp_fault, invalidate_translation;
     /* verilator lint_off UNUSEDSIGNAL */
     logic [31:0] cr3;
     logic [31:0] unused_idtr_base;
@@ -102,7 +107,7 @@ module intel_80486dx_cached #(
         .directory(cr3[31:12]),
         .req_valid((data_valid && !split_page_store) || (fetch_valid && !data_valid)), .req_data(data_valid),
         .req_addr(data_valid ? data_word_addr : fetch_word_addr),
-        .req_write(data_valid && data_write),
+        .req_write(data_valid && data_write), .req_probe(data_valid && data_probe),
         .req_be(data_valid ? (second_word ? lanes[7:4] : lanes[3:0]) : 4'b1111),
         .req_wdata(second_word ? store_words[63:32] : store_words[31:0]),
         .rsp_data(rsp_data_port), .*
