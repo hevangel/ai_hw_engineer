@@ -60,6 +60,34 @@ handler:
     movw $3, %ax
     testw %ax, 0x228
     jz bad_scan
+    movw $0x204, %bx
+    movw $0x5500, %ax
+    movw $0x005a, 0x204
+    xlat
+    cmpw $0x555a, %ax
+    jne bad_scan
+    movw $direct_far, %bx
+    xorw %ax, %ax
+    cs xlat
+    cmpb $0xff, %al
+    jne bad_scan
+    movw $0x811a, %ax
+    sahf
+    jnc bad_scan
+    jns bad_scan
+    lahf
+    cmpw $0x831a, %ax
+    jne bad_scan
+    smsw %bx
+    testw $1, %bx
+    jnz bad_scan
+    setz %ah
+    cmpb $1, %ah
+    jne bad_scan
+    cmpb $0, %ah
+    setne 0x22e
+    cmpb $1, 0x22e
+    jne bad_scan
     movw $0x100, %cx
     bsfw %cx, %dx
     cmpw $8, %dx

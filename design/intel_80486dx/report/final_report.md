@@ -60,12 +60,12 @@ those checks. The Linux kernel sets up paging, loads its task register
 and completes delay-loop calibration. The full fixture reported
 0.74 BogoMips, reported the IDE disk as `hda`, and accepted the
 supervisor write-protection test after handling a data page fault.
-It entered the first `INT 80h` and reached the scheduler's indirect
-far jump at `0010:00115913`. That jump selects a new TSS and requires
-hardware task switching.
+It entered the first `INT 80h`, completed the scheduler's indirect
+far task jump, and continued partition checking with CR3 at
+`0009B000h`.
 The Windows fixture passes Bochs POST, executes the master and volume
-boot records, and reads 234 sectors into PC DOS startup. The traced
-stop is a CS-overridden XLAT at linear address `000078D2h`.
+boot records, and runs PC DOS through `WIN /S`. The Windows loader
+reached SMSW after 435 sectors had been read.
 The transaction reference ran the Linux shell and tests and previously
 reached Windows Program Manager in its own regression.
 
@@ -78,8 +78,10 @@ XCHG, LEAVE, signed IDIV, REPNE SCAS and repeated 16-bit port transfers.
 
 The IRQ gate test checks the 32-bit interrupt frame, exact IRETD state,
 trap-gate IF preservation, the exception error-code frame, and IDT bounds.
-Yosys structurally checked
-the IRQ gate as a standalone module.
+The task-switch test checks rejection of a busy destination, the exact
+saved EIP and context, activation and descriptor updates, two CR3
+reloads and round-trip register restoration. Yosys structurally checked
+the IRQ gate and task-switch sequencer as standalone modules.
 
 Ring-3 permissions and transitions, architectural fault delivery and
 native pin timing remain open. The complete CPU was simulated with Verilator.

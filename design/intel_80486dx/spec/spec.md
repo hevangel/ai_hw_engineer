@@ -89,3 +89,14 @@ or writes operands through the data port. The Linux probe exercises
 FNINIT, FNSTSW and the legacy FNSETPM instruction. Numeric exception
 delivery remains open.
 [Intel i486 Programmer's Reference Manual, Chapters 4, 6 and 9](https://bitsavers.trailing-edge.com/components/intel/80486/)
+
+### Indirect JMP through a TSS
+
+The protected 32-bit indirect far JMP accepts an available 32-bit TSS
+descriptor in the GDT. The task switch saves the outgoing return EIP,
+EFLAGS, registers and selectors, updates both busy bits, sets CR0.TS,
+and reloads CR3 before validating the incoming LDTR and segment caches.
+The implemented path supports ring-0 destination code and stack
+segments. Task gates, task calls, nested task returns, privilege changes
+and architectural delivery of faults during the task switch remain open.
+[Intel i486 Programmer's Reference Manual §§7.1–7.6](https://bitsavers.trailing-edge.com/components/intel/80486/)
