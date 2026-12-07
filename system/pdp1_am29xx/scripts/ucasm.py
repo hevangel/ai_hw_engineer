@@ -51,6 +51,7 @@ FIELDS = [
     ("ma_load", 1),
     ("ov_upd", 1),
     ("ov_clr", 1),
+    ("ov_cap", 1),
     ("halt", 1),
     ("skip", 1),
     ("mem_op", 2),
@@ -275,6 +276,8 @@ def assemble(source: str) -> tuple[list[Word], dict[str, int], str]:
                 values["ov_upd"] = 1
             elif key == "ov_clr":
                 values["ov_clr"] = 1
+            elif key == "ov_cap":
+                values["ov_cap"] = 1
             elif key == "halt":
                 values["halt"] = 1
             elif key == "skip":

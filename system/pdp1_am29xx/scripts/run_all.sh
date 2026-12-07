@@ -10,7 +10,7 @@ cd "$ROOT"
 sh "$SYSTEM/scripts/run_lint.sh"
 sh "$SYSTEM/scripts/build_sim.sh"
 
-for test in smoke arith logic shift jumps skip index operate demo; do
+for test in smoke arith logic shift jumps skip index operate eac demo; do
   python3 "$SYSTEM/scripts/pdp1asm.py" "$SYSTEM/tests/$test.pdp1" \
       --hex "$SYSTEM/work/$test.hex" --listing "$SYSTEM/work/$test.lst" > /dev/null
   "$SYSTEM/work/obj/Vpdp1_am29xx" --batch \

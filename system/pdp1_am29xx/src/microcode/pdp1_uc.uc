@@ -48,15 +48,19 @@ SBS3:       a=ZERO, b=TMP1, d=PC, src=DZ, fn=ADD, cn=0, dest=3, mem=WRITE, core
 SBS4:       pc_load, d=IMM, imm=2, sbs_vec, src=DZ, dest=1, seq=JMAP, next=F1
 
 ; ------------------------------------- end-around-carry repair subroutine
-; AC holds the un-repaired sum; bit 18 is the carry out of bit 17. Adding
-; one can carry again only when the low 18 bits were all ones, so the loop
-; runs at most twice.
-ADD_FIX:    a=AC, b=AC, d=ONE, src=DA, fn=ADD, cn=0, dest=3
-FIX_TEST:   seq=CJP, cc=EAC, next=ADD_FIX
-            seq=CRTN, cc=TRUE
+; AC holds the un-repaired sum; bit 18 is the carry out of bit 17. The
+; carry bit is stripped (AC &= 0o777777) before the +1: adding one to a sum
+; that already carried out of bit 17 cannot carry again (the low 18 bits are
+; at most 0o777776), so a single pass is exact. The previous loop kept bit 18
+; set and re-added one until the guard bits overflowed (defect 2).
+ADD_FIX:    a=AC, b=AC, d=ONES, src=DA, fn=AND, cn=0, dest=3
+            a=AC, b=AC, d=ONE, src=DA, fn=ADD, cn=0, dest=3, seq=CRTN, cc=TRUE
 
 ; ------------------------------------------------------------- helpers
 SKIP_TAKEN: skip, src=DZ, dest=1, seq=JMAP, next=F0
+; The saved link word is OV'PC (handbook; SIMH EPC_WORD): jsp, jda and cal
+; deposit the overflow flag in AC bit 0 (numeric bit 17) above the return PC.
+SUB_ORV:    a=AC, b=AC, d=IMM, imm=0o400000, src=DA, fn=OR, cn=0, dest=3, seq=CRTN, cc=TRUE
 CLR_OV:     ov_clr, src=DZ, dest=1, seq=CRTN, cc=TRUE
 HALT_WAIT:  seq=CJP, cc=HALTED, next=HALT_WAIT
             seq=JMAP, next=F0
@@ -175,6 +179,7 @@ H_CAL:      seq=CJP, cc=IR_A12, next=H_JDA
 H_JDA:      ma_load, d=ADDR, src=DZ, dest=1
             a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
             a=ZERO, b=AC, d=PC, src=DZ, fn=ADD, cn=0, dest=3
+            seq=CJS, cc=OV, next=SUB_ORV
             pc_load, d=ADDR1, src=DZ, dest=1
             seq=JMAP, next=F0, src=DZ, dest=1
 
@@ -198,7 +203,7 @@ H_DAP:      ma_load, d=ADDR, src=DZ, dest=1
             mb_load, mem=READ, core
             a=ZERO, b=TMP1, d=MB, src=DZ, fn=ADD, cn=0, dest=3
             a=AC, b=TMP0, d=IMM, imm=0o7777, src=DA, fn=AND, cn=0, dest=3
-            a=TMP1, b=TMP1, d=IMM, imm=0o777700, src=DA, fn=AND, cn=0, dest=3
+            a=TMP1, b=TMP1, d=IMM, imm=0o770000, src=DA, fn=AND, cn=0, dest=3
             a=TMP0, b=TMP1, src=AB, fn=OR, cn=0, dest=3
             a=TMP1, b=TMP1, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
             seq=JMAP, next=F0, src=DZ, dest=1
@@ -208,7 +213,7 @@ H_DAP:      ma_load, d=ADDR, src=DZ, dest=1
 H_DIP:      ma_load, d=ADDR, src=DZ, dest=1
             mb_load, mem=READ, core
             a=ZERO, b=TMP1, d=MB, src=DZ, fn=ADD, cn=0, dest=3
-            a=AC, b=TMP0, d=IMM, imm=0o777700, src=DA, fn=AND, cn=0, dest=3
+            a=AC, b=TMP0, d=IMM, imm=0o770000, src=DA, fn=AND, cn=0, dest=3
             a=TMP1, b=TMP1, d=IMM, imm=0o7777, src=DA, fn=AND, cn=0, dest=3
             a=TMP0, b=TMP1, src=AB, fn=OR, cn=0, dest=3
             a=TMP1, b=TMP1, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
@@ -228,20 +233,30 @@ H_DZM:      ma_load, d=ADDR, src=DZ, dest=1
 @org 0x501
 H_ADD:      ma_load, d=ADDR, src=DZ, dest=1
             mb_load, mem=READ, core
-            a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=0, dest=3, ov_upd, seq=CJS, cc=EAC, next=ADD_FIX
+            a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=0, dest=3, ov_cap, seq=CJS, cc=EAC, next=ADD_FIX
+            ov_upd, src=DZ, dest=1
+            a=AC, b=TMP1, d=ONES, src=DA, fn=XOR, cn=0, dest=1, seq=CJP, cc=RESULT_ZERO, next=NEG_ZERO_CLEAN
             seq=JMAP, next=F0, src=DZ, dest=1
 
+; Minus-zero cleanup shared by ADD: AC = 0o777777 becomes +0 (SIMH and the
+; handbook's add logic both leave -0 only from the complement path).
+NEG_ZERO_CLEAN: a=ZERO, b=AC, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, seq=JMAP, next=F0
+
+; SUB: complement AC, add M[Y] with end-around carry, complement again. This
+; is the machine's own subtract (-AC + M) and is why a - a is +0, not -0.
 @org 0x511
 H_SUB:      ma_load, d=ADDR, src=DZ, dest=1
             mb_load, mem=READ, core
-            a=AC, b=AC, d=MB, src=DA, fn=SUB, cn=0, dest=3, ov_upd, seq=CJS, cc=EAC, next=ADD_FIX
-            seq=JMAP, next=F0, src=DZ, dest=1
+            a=AC, b=AC, d=ONES, src=DA, fn=XOR, cn=0, dest=3
+            a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=0, dest=3, ov_cap, seq=CJS, cc=EAC, next=ADD_FIX
+            ov_upd, src=DZ, dest=1
+            a=AC, b=AC, d=ONES, src=DA, fn=XOR, cn=0, dest=3, seq=JMAP, next=F0
 
-; IDX: M[Y] <- M[Y]+1, AC <- M[Y]+1. No overflow indication.
 @org 0x521
 H_IDX:      ma_load, d=ADDR, src=DZ, dest=1
             mb_load, mem=READ, core
             a=ZERO, b=AC, d=MB, src=DA, fn=ADD, cn=1, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
+            a=AC, b=TMP1, d=ONES, src=DA, fn=XOR, cn=0, dest=1, seq=CJS, cc=RESULT_ZERO, next=SUB_CLA
             a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
             seq=JMAP, next=F0, src=DZ, dest=1
 
@@ -250,6 +265,7 @@ H_IDX:      ma_load, d=ADDR, src=DZ, dest=1
 H_ISP:      ma_load, d=ADDR, src=DZ, dest=1
             mb_load, mem=READ, core
             a=ZERO, b=AC, d=MB, src=DA, fn=ADD, cn=1, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
+            a=AC, b=TMP1, d=ONES, src=DA, fn=XOR, cn=0, dest=1, seq=CJS, cc=RESULT_ZERO, next=SUB_CLA
             a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core, seq=CJP, cc=AC_SIGN, cc_inv, next=SKIP_TAKEN
             seq=JMAP, next=F0, src=DZ, dest=1
 
@@ -273,8 +289,8 @@ H_MUS:      ma_load, d=ADDR, src=DZ, dest=1
             mb_load, mem=READ, core
             seq=CJP, cc=IO_LSB, next=MUS_ADD
             seq=JMAP, next=MUS_SHIFT
-MUS_ADD:    a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=0, dest=3, ov_upd, seq=CJS, cc=EAC, next=ADD_FIX
-            seq=JMAP, next=MUS_SHIFT
+MUS_ADD:    a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=0, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
+            seq=JMAP, next=MUS_SHIFT, src=DZ, dest=1
 MUS_SHIFT:  a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, shf=RIGHT, cap=A
             a=IO, b=IO, d=SHF, shf=RIGHT, fill=EXT_A, src=DZ, fn=ADD, cn=0, dest=2
             a=AC, b=AC, d=SHF, shf=RIGHT, fill=ZERO, src=DZ, fn=ADD, cn=0, dest=2
@@ -290,9 +306,13 @@ DIS_INIT_B: a=IO, b=IO, d=Y, src=ZA, fn=ADD, cn=0, dest=2, shf=LEFT, cap=B
             a=AC, b=AC, d=SHF, shf=LEFT, fill=EXT_B, src=DZ, fn=ADD, cn=0, dest=2
             a=IO, b=IO, d=ONE, src=DA, fn=XOR, cn=0, dest=3
             seq=CJP, cc=IO_LSB, next=DIS_SUB
-            a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=1, dest=3, ov_upd, seq=CJS, cc=EAC, next=ADD_FIX
+            a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=1, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
+            a=AC, b=TMP1, d=ONES, src=DA, fn=XOR, cn=0, dest=1, seq=CJP, cc=RESULT_ZERO, next=NEG_ZERO_CLEAN
             seq=JMAP, next=F0, src=DZ, dest=1
-DIS_SUB:    a=AC, b=AC, d=MB, src=DA, fn=SUB, cn=0, dest=3, ov_upd, seq=CJS, cc=EAC, next=ADD_FIX
+; Quotient bit 1 (IO<0> set, previous AC sign positive): AC + ~M[Y]. The
+; divide step changes neither OV nor the program flags.
+DIS_SUB:    a=AC, b=AC, d=MB, d_inv, src=DA, fn=ADD, cn=0, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
+            a=AC, b=TMP1, d=ONES, src=DA, fn=XOR, cn=0, dest=1, seq=CJP, cc=RESULT_ZERO, next=NEG_ZERO_CLEAN
             seq=JMAP, next=F0, src=DZ, dest=1
 
 ; ---------------------------------------------------------------- jumps
@@ -301,13 +321,18 @@ H_JMP:      pc_load, d=ADDR, src=DZ, dest=1, seq=JMAP, next=F0
 
 @org 0x591
 H_JSP:      a=ZERO, b=AC, d=PC, src=DZ, fn=ADD, cn=0, dest=3
+            seq=CJS, cc=OV, next=SUB_ORV
             pc_load, d=ADDR, src=DZ, dest=1, seq=JMAP, next=F0
 
 ; ---------------------------------------------------------- skip group
 @org 0x5A1
-H_SKP:      seq=CJS, cc=IR_A9, next=CLR_OV
-            seq=CJP, cc=SKIP_ANY, next=SKIP_TAKEN
+; The skip test must see OV before szo clears it (szo skips on OV == 0 and
+; always clears OV), so the test comes first and both exits clear OV.
+H_SKP:      seq=CJP, cc=SKIP_ANY, next=SKP_YES
+            seq=CJS, cc=IR_A9, next=CLR_OV
             seq=JMAP, next=F0, src=DZ, dest=1
+SKP_YES:    seq=CJS, cc=IR_A9, next=CLR_OV
+            skip, src=DZ, dest=1, seq=JMAP, next=F0
 
 ; -------------------------------------------------------- shift / rotate
 @org 0x5B1

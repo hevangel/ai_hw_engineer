@@ -1,0 +1,41 @@
+; Regression for the two defects the SIMH oracle first found: spurious OV on
+; 0o370000+0o4000, and the end-around-carry repair loop on 0o1235-1; plus the
+; signed-zero and sticky-overflow rules, DAP/DIP masks and the OV'PC link word.
+        lac 20
+        add 21          ; 370000+4000: no overflow
+        lac 22
+        sub 23          ; 1235-1 = 1234
+        lac 24
+        sub 24          ; a-a = +0
+        lac 25
+        add 26          ; -0 + 0 -> +0
+        lac 27
+        add 27          ; 377777 + 377777: positive overflow (OV set)
+        lac 22
+        add 23          ; OV stays set (sticky)
+        szo             ; OV set: no skip, clears OV
+        law 1
+        szo             ; OV now clear: skip
+        law 2
+        lac 30
+        dap 31          ; address field only
+        lac 32
+        dip 31          ; top six bits only
+        lac 27
+        add 27          ; set OV again
+        jsp 40          ; AC <- OV'PC
+        hlt
+.org 0o20
+        .word 370000
+        .word 4000
+        .word 1235
+        .word 1
+        .word 1234
+        .word 777777
+        .word 0
+        .word 377777
+        .word 123456
+        .word 7000
+        .word 765432
+.org 0o40
+        hlt

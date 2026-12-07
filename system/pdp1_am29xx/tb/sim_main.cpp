@@ -195,6 +195,11 @@ int main(int argc, char **argv) {
 
   if (!image.empty()) {
     std::string err;
+    // Hold the CPU in reset while the image is written: a running CPU would
+    // execute (and store into) a half-loaded image, so results would depend on
+    // the image length.
+    m.top->rst_n_i = 0;
+    m.top->resume_i = 1;
     if (!load_hex(m, image, err)) {
       std::cerr << err << "\n";
       return 1;

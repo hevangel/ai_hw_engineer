@@ -52,6 +52,7 @@ module pdp1_datapath (
   logic        fill_bit;
   logic        ext_a_q, ext_b_q;
   logic [19:0] ac_q, io_q;
+  logic        sgn_a_q, sgn_d_q;
   logic [19:0] writeback;
   logic        ac_we, io_we;
 
@@ -192,7 +193,10 @@ module pdp1_datapath (
   // One's-complement overflow: the A operand is the accumulator for every
   // micro-op that reports overflow, so its sign comes from the mirror.
   // (The slice OVR pin observes bit 19 and is unusable here, ASSUMPTION A3.)
-  assign ov_next_o = (ac_q[17] ^ y_bus[17]) & (d_eff[17] ^ ac_q[17]);
+  // Evaluated one step after the add (ov_cap on the add, ov_upd after the
+  // end-around-carry repair), so the result sign is the final one: overflow
+  // is "operands share a sign, result does not" (handbook, SIMH).
+  assign ov_next_o = ~(sgn_a_q ^ sgn_d_q) & (sgn_a_q ^ ac_q[17]);
 
   // Architectural mirrors: exact because every AC/IO write passes through a
   // known writeback path (shf_value for destination 2, Y = F otherwise).
@@ -200,9 +204,15 @@ module pdp1_datapath (
   // rising edge would race the transparent address latches.
   always_ff @(negedge clk_i or negedge rst_n_i) begin
     if (!rst_n_i) begin
+      sgn_a_q <= 1'b0;
+      sgn_d_q <= 1'b0;
       ac_q <= 20'd0;
       io_q <= 20'd0;
     end else begin
+      if (uc_i.ov_cap) begin
+        sgn_a_q <= ac_q[17];
+        sgn_d_q <= d_eff[17];
+      end
       if (ac_we) ac_q <= writeback;
       if (io_we) io_q <= writeback;
     end

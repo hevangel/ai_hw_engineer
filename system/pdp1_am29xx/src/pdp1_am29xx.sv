@@ -350,7 +350,7 @@ module pdp1_am29xx (
       if (uc.mb_load) mb_q <= mem_rdata;
 
       if (uc.ov_clr) ov_q <= 1'b0;
-      else if (uc.ov_upd) ov_q <= ov_next;
+      else if (uc.ov_upd) ov_q <= ov_q | ov_next;  // sticky until szo/clear
 
       if (uc.nfc_load) nfc_q <= nfc_next;
       else if (uc.nfc_dec) nfc_q <= nfc_q - 4'd1;
