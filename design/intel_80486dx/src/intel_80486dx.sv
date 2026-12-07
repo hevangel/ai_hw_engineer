@@ -1,6 +1,9 @@
 // Transaction-level i486 DX with the shared execution and x87 engines.
 module intel_80486dx #(
-    parameter logic [7:0] STEPPING = 8'h00
+    parameter logic [7:0] STEPPING = 8'h00,
+    parameter logic [7:0] RESET_ID = STEPPING,
+    parameter bit HAS_FPU = 1'b1,
+    parameter bit FIXED_ET = 1'b0
 ) (
     input  logic         clk,
     input  logic         rst_n,
@@ -45,8 +48,6 @@ module intel_80486dx #(
     logic [31:0] first_word, cache_core_rdata, fpu_data;
     logic [15:0] fpu_status;
     logic internal_fpu, fpu_cmd, fpu_request, fpu_busy_n, fpu_error_n;
-    logic [15:0] unused_fpu_cw, unused_fpu_sw, unused_fpu_tw;
-    logic [639:0] unused_fpu_registers;
     logic [1:0] page_control;
     logic [30:29] cache_control;
     logic cache_req, cache_ready, cache_rsp, cache_rsp_ready;
@@ -59,33 +60,51 @@ module intel_80486dx #(
     logic [639:0] unused_state;
     logic unused_boundary;
 
-    intel_80386_core #(.I486_PROFILE(1'b1), .I486_STEPPING(STEPPING)) core (
+    intel_80386_core #(
+        .I486_PROFILE(1'b1), .I486_STEPPING(RESET_ID), .I486_FIXED_ET(FIXED_ET)
+    ) core (
         .clk(clk), .rst_n(rst_n), .req_o(core_req), .we_o(core_write), .io_o(mem_io),
         .fetch_o(mem_fetch), .addr_o(core_addr), .size_o(core_size), .wdata_o(core_wdata),
         .ack_i(core_ack), .rdata_i(core_rdata), .inta_o(mem_inta), .special_o(mem_special),
         .lock_o(mem_locked), .intr_i(intr), .nmi_i(nmi), .rep_stop_i(1'b0),
-        .cp_present_i(1'b1), .cp_pereq_i(fpu_request), .cp_busy_n_i(fpu_busy_n),
+        .cp_present_i(HAS_FPU), .cp_pereq_i(fpu_request), .cp_busy_n_i(fpu_busy_n),
         .cp_error_n_i(fpu_error_n),
         .load_i(1'b0), .load_idx_i('0), .load_data_i('0), .state_o(unused_state),
         .dbg_load_i(1'b0), .dbg_idx_i('0), .dbg_data_i('0), .dbg_state_o(debug_state),
         .retire_o(retire), .boundary_o(unused_boundary), .halted_o(halted), .shutdown_o(shutdown)
     );
 
-    // ASSUMPTION: Reuse the 387 internal operand handoff and x87 arithmetic
-    // engine. These two pseudo-port transactions never reach the external bus.
-    assign internal_fpu = core_req && mem_io && !mem_special && !mem_inta &&
-                          (core_addr == 32'h800000f8 || core_addr == 32'h800000fc);
-    assign fpu_cmd = !core_addr[2];
-    assign fpu_error_n = ferr_n || (!debug_state[34*32 + 5] && !ignne_n);
+    if (HAS_FPU) begin : with_fpu
+        logic [15:0] unused_fpu_cw, unused_fpu_sw, unused_fpu_tw;
+        logic [639:0] unused_fpu_registers;
 
-    intel_80387_cpi fpu (
-        .clk(clk), .rst_n(rst_n), .wr_i(internal_fpu && core_write),
-        .rd_i(internal_fpu && !core_write), .cmd_i(fpu_cmd),
-        .wdata_i(core_wdata), .rdata_o(fpu_data), .status_o(fpu_status),
-        .pereq_o(fpu_request), .busy_n_o(fpu_busy_n), .error_n_o(ferr_n),
-        .cw_o(unused_fpu_cw), .sw_o(unused_fpu_sw), .tw_o(unused_fpu_tw),
-        .regs_o(unused_fpu_registers)
-    );
+        // ASSUMPTION: Reuse the 387 internal operand handoff and x87 arithmetic
+        // engine. These two pseudo-port transactions never reach the external bus.
+        assign internal_fpu = core_req && mem_io && !mem_special && !mem_inta &&
+                              (core_addr == 32'h800000f8 || core_addr == 32'h800000fc);
+        assign fpu_cmd = !core_addr[2];
+        assign fpu_error_n = ferr_n || (!debug_state[34*32 + 5] && !ignne_n);
+
+        intel_80387_cpi fpu (
+            .clk(clk), .rst_n(rst_n), .wr_i(internal_fpu && core_write),
+            .rd_i(internal_fpu && !core_write), .cmd_i(fpu_cmd),
+            .wdata_i(core_wdata), .rdata_o(fpu_data), .status_o(fpu_status),
+            .pereq_o(fpu_request), .busy_n_o(fpu_busy_n), .error_n_o(ferr_n),
+            .cw_o(unused_fpu_cw), .sw_o(unused_fpu_sw), .tw_o(unused_fpu_tw),
+            .regs_o(unused_fpu_registers)
+        );
+    end else begin : without_fpu
+        logic unused_ignne_n;
+        assign unused_ignne_n = ignne_n;
+        assign internal_fpu = 1'b0;
+        assign fpu_cmd = 1'b0;
+        assign fpu_data = '0;
+        assign fpu_status = '0;
+        assign fpu_request = 1'b0;
+        assign fpu_busy_n = 1'b1;
+        assign fpu_error_n = 1'b1;
+        assign ferr_n = 1'b1;
+    end
 
     assign cache_control = debug_state[34*32 + 29 +: 2];
     assign page_control = debug_state[54*32 +: 2];

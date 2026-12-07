@@ -82,7 +82,8 @@ end
 
 module intel_80386_core #(
     parameter bit I486_PROFILE = 1'b0,
-    parameter logic [7:0] I486_STEPPING = 8'h00
+    parameter logic [7:0] I486_STEPPING = 8'h00,
+    parameter bit I486_FIXED_ET = 1'b0
 ) (
     input  logic        clk,
     input  logic        rst_n,
@@ -131,6 +132,7 @@ module intel_80386_core #(
     S_FETCH, S_DECODE, S_EXEC, S_CHK, S_MEM, S_INT, S_DIV, S_HALT, S_SHUTDOWN,
     S_BOUND, S_XLATE, S_WALK, S_FAULT, S_SEG, S_DESC, S_FAR, S_IOCHK, S_TASK
   } state_t;
+  localparam logic [31:0] CR0_FIXED_BITS = I486_FIXED_ET ? 32'h0000_0010 : 32'b0;
   localparam logic [1:0] K_EXC = 2'd0, K_SOFT = 2'd1, K_EXT = 2'd2, K_NMI = 2'd3;
   state_t state, ret_state, d_ret_state;
   logic [4:0] step, sg_ret_step, io_ret_step;
@@ -737,7 +739,8 @@ module intel_80386_core #(
       eip <= 32'h0000_FFF0;
       eflags <= 32'h0000_0002;
       // PRM 10.1: CR0.ET (bit 4) is set at reset when an 80387 is present.
-      cr0 <= I486_PROFILE ? 32'h6000_0000 : {27'b0, cp_present_i, 4'b0};
+      cr0 <= I486_PROFILE ? (32'h6000_0000 | CR0_FIXED_BITS)
+                          : {27'b0, cp_present_i, 4'b0};
       cr2 <= 32'b0; cr3 <= 32'b0; dr6 <= 32'hFFFF_0FF0; dr7 <= 32'h0000_0400;
       for (lk = 0; lk < 4; lk = lk + 1) dr[lk] <= 32'b0;
       tr6 <= 32'b0; tr7 <= 32'b0;
@@ -1865,16 +1868,27 @@ module intel_80386_core #(
             // memory read then I/O write for loads, I/O read then memory
             // write for stores. FNSTSW AX reads the status port. The 386
             // then records the pointers (A19).
-            // ASSUMPTION: A8. Without a coprocessor the escape completes as a
-            // no-op without an operand transfer.
+            // ASSUMPTION: A8. A 386 without a coprocessor completes ESC
+            // without an operand transfer. With EM and TS clear, the
+            // early 486SX accepts FPU detection forms with an all-ones
+            // status/control word. Other unmodeled SX escapes take #NM.
             9'b0_11011???: begin
               xb = {25'b0, esc_len(opx[2:0], modrm_q, o32)};
               case (step)
                 5'd0: begin
-                  if (cr0[2] || cr0[3] || (I486_PROFILE && !cp_present_i)) `C_FAULT(7)
-                  else if (!cp_present_i) `C_DONE(next_eip)
-                  else step <= 5'd6;
+                  if (cr0[2] || cr0[3]) `C_FAULT(7)
+                  else if (cp_present_i) step <= 5'd6;
+                  else if (!I486_PROFILE || (opx[2:0] == 3'd3 && modrm_q == 8'he3))
+                    `C_DONE(next_eip)
+                  else if (opx[2:0] == 3'd7 && modrm_q == 8'he0) begin
+                    gpr[0][15:0] <= 16'hffff;
+                    `C_DONE(next_eip)
+                  end else if (is_mem && (opx[2:0] == 3'd1 || opx[2:0] == 3'd5) &&
+                               modrm_q[5:3] == 3'd7)
+                    `C_DMEM(seg, ea, 3'd2, 1'b1, 32'h0000_ffff, 5'd2)
+                  else `C_FAULT(7)
                 end
+                5'd2: `C_DONE(next_eip)
                 5'd6: begin
                   if (!cp_busy_n_i || (I486_PROFILE && !esc_ctl && !cr0[5] && !cp_error_n_i)) begin
                     if ((nmi_pend && !nmi_block) || (intr_i && eflags[intel_80386_pkg::FLAG_IF])) begin
@@ -2442,7 +2456,7 @@ module intel_80386_core #(
               end else begin
                 case ({opx[0], rg})
                   4'b0_000: begin
-                    cr0 <= gpr[rm];
+                    cr0 <= gpr[rm] | CR0_FIXED_BITS;
                     invalidate_all_tlb();
                     // Clearing PE: CPL 0, and the CS cache becomes a present
                     // read/write segment as after any real-mode load (the

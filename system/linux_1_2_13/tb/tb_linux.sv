@@ -1,5 +1,10 @@
 // Minimal PC motherboard for Linux 1.2.13 bring-up.
-module tb_linux #(parameter int CPU = 486);
+module tb_linux #(
+    parameter int CPU = 486,
+    parameter logic [7:0] RESET_ID = 8'h00,
+    parameter bit HAS_FPU = 1'b1,
+    parameter bit FIXED_ET = 1'b0
+);
     localparam bit I486 = CPU == 486;
     localparam int RAM_BYTES = 8 * 1024 * 1024;
     localparam int DEFAULT_TICK_PERIOD = 32768;
@@ -47,7 +52,7 @@ module tb_linux #(parameter int CPU = 486);
         logic unused_first, unused_follow, unused_last, unused_fetch;
         logic unused_lock, unused_pcd, unused_pwt, unused_retire, unused_ferr;
         assign inta_first = 0;
-        intel_80486dx cpu (
+        intel_80486dx #(.RESET_ID(RESET_ID), .HAS_FPU(HAS_FPU), .FIXED_ET(FIXED_ET)) cpu (
             .clk, .rst_n, .intr, .nmi(1'b0), .ignne_n(1'b1), .a20m_n(1'b1),
             .ferr_n(unused_ferr), .flush(1'b0), .snoop_valid(1'b0), .snoop_addr('0),
             .mem_valid(valid), .mem_fill_first(unused_first),

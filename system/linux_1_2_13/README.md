@@ -1,7 +1,7 @@
 # Linux 1.2.13 bring-up
 
 The shared boot test runs the Slackware 3.0 Linux 1.2.13 kernel and its
-archived shell on the i386DX and i486DX models. It checks `uname`, ATA
+archived shell on the 386 and 486 models. It checks `uname`, ATA
 root mounting, file I/O, demand paging, fork and wait, and copy-on-write. See the
 [fixture specification](spec/spec.md) and [bring-up checks](plans/testplan.md).
 
@@ -15,12 +15,15 @@ LINUX12_BOOT_DISK=/path/to/bare LINUX12_ROOT_DISK=/path/to/color.gz \
   bash system/linux_1_2_13/scripts/run_boot.sh
 ```
 
+To run the early Intel i486SX and AMD Am486DX Bx configurations, set
+`LINUX12_CPUS='486sx am486dx'` on the same invocation.
+
 [Slackware 3.0 bare boot image](https://www.ibiblio.org/pub/historic-linux/distributions/slackware-3.0/bootdsks.144/bare)
  · [Slackware 3.0 color root image](https://www.ibiblio.org/pub/historic-linux/distributions/slackware-3.0/rootdsks/color.gz)
 
 ## Verification
 
-Both simulations mounted the Minix partition at `/dev/hda1`, ran the test
+The simulations mounted the Minix partition at `/dev/hda1`, ran the test
 init, and printed `LINUX BRINGUP OK`. The archived `uname` reported release
 `1.2.13` and the matching processor on each run.
 
@@ -28,6 +31,8 @@ init, and printed `LINUX BRINGUP OK`. The archived `uname` reported release
 | --- | --- | ---: | ---: | ---: | ---: |
 | i386DX | Native pins | 83,279,872 | 2,272 | 455 | 452 |
 | i486DX | Word transactions | 77,463,552 | 2,134 | 455 | 452 |
+| i486SX | Word transactions | 77,463,552 | 2,134 | 455 | 452 |
+| Am486DX Bx | Word transactions | 77,463,552 | 2,134 | 455 | 452 |
 
 The i386 lint and directed review passed, with 86 DX and 15 SX checks.
 The i486 full suite also passed, including the existing Bochs and FreeDOS
