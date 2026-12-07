@@ -1,6 +1,6 @@
 module tb_i486_irq_gate;
     logic clk = 0, rst_n = 0;
-    logic start, returning, stack32 = 1, has_error = 0, software = 0;
+    logic start, returning, operand32 = 1, stack32 = 1, has_error = 0, software = 0, tss_32bit = 1;
     logic [7:0] vector = 8'h20;
     logic [15:0] cs = 16'h10, idtr_limit = 16'h207;
     logic [31:0] idtr_base = 32'h100, ss_base = 32'h400, esp = 32'h100;
@@ -11,22 +11,25 @@ module tb_i486_irq_gate;
     logic change_code, change_stack, target_code32, target_stack32;
     logic [31:0] eip = 32'hc010_2468, eflags = 32'h302, error_code = 3;
     logic active, done, invalid, valid, writing, stack_read, ready, fault = 0;
+    logic [2:0] size;
     logic [31:0] address, wdata, rdata, target_ip, target_flags, target_esp;
     logic [31:0] memory [512];
     int writes;
 
     intel_80486dx_irq_gate dut (.*);
     assign ready = valid;
-    assign rdata = memory[address[10:2]];
+    assign rdata = memory[address[10:2]] >> {address[1:0], 3'b000};
     always @(posedge clk) if (rst_n && stack_read) assert (returning && valid && !writing);
 
     always_ff @(posedge clk) begin
         if (!rst_n) writes <= 0;
         else if (valid) begin
-            assert (address[31:11] == 0 && address[1:0] == 0)
+            assert (address[31:11] == 0 && (size == 2 ? !address[0] : address[1:0] == 0))
                 else $fatal(1, "invalid gate bus address %h", address);
             if (writing) begin
-                memory[address[10:2]] <= wdata;
+                for (int lane = 0; lane < 4; lane++)
+                    if (lane >= int'(address[1:0]) && lane < int'(address[1:0]) + int'(size))
+                        memory[address[10:2]][8*lane +: 8] <= wdata[8*(lane-int'(address[1:0])) +: 8];
                 writes <= writes + 1;
             end
         end
@@ -116,7 +119,34 @@ module tb_i486_irq_gate;
                 change_code && change_stack && writes == 15)
             else $fatal(1, "incorrect kernel-to-user IRETD frame");
 
-        $display("PASS: protected IRQ gates, DPL checks and IRETD across rings");
+        // A word gate uses a 286 TSS and word-sized stack slots at both privilege levels.
+        operand32 = 0;
+        stack32 = 0;
+        tss_32bit = 0;
+        cs = 'hf;
+        ss = 'h17;
+        ss_base = 'h700;
+        esp = 'hfedc_0044;
+        memory['h15] = 32'h0000_9300;
+        memory['h25] = 32'h0000_f300;
+        memory['h82] = 32'h0100_0000;
+        memory['h83] = 32'h18;
+        memory['h101] = 32'h0000_e600;
+        run(0, 0);
+        assert (target_ip == 'h8765 && target_cs == 'h10 && target_ss == 'h18 && !target_stack32 &&
+                target_esp == 'hf6 && memory['h13f] == 32'h0017_0044 &&
+                memory['h13e] == {eflags[15:0], 16'hf} && memory['h13d][31:16] == 'h222)
+            else $fatal(1, "incorrect 16-bit interrupt frame");
+        cs = target_cs;
+        ss = target_ss;
+        ss_base = target_ss_base;
+        esp = target_esp;
+        run(1, 0);
+        assert (target_cs == 'hf && target_ss == 'h17 && target_ip == 'h222 &&
+                target_esp == 'h44 && target_flags == eflags && !target_stack32 && writes == 20)
+            else $fatal(1, "incorrect 16-bit IRET result");
+
+        $display("PASS: 16-bit and 32-bit protected interrupt frames, DPL checks and ring returns");
         $finish;
     end
 endmodule

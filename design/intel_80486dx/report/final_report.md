@@ -55,23 +55,19 @@ data-area RAM, the final string registers and the first POST call target.
 `scripts/run_os_boot.sh` connects the pipeline to the existing Linux
 motherboard and the Windows POST, VGA and ATA fixture. Both runs keep
 their existing end-to-end checks for Linux user-space tests and the
-Windows 3.1 Program Manager paint event. The pipeline has yet to meet
-those checks. The Linux kernel sets up paging, loads its task register
-and completes delay-loop calibration. The full fixture reported
-0.74 BogoMips, reported the IDE disk as `hda`, and accepted the
-supervisor write-protection test after handling a data page fault.
-It entered the first `INT 80h`, completed the scheduler's indirect
-far task jump, and checked partitions with CR3 at `0009B000h`.
-It found `hda1`, read 36 sectors and mounted its Minix root filesystem.
-The privilege-transition build returned from the page-fault handler
-to ring 3 and subsequently entered the kernel's exec path. It stopped
-at a null FS load at `0010:0010F662h`. The pipeline now accepts null
-selectors for data segments during the exec path.
-The Windows fixture passes Bochs POST, executes the master and volume
-boot records, and runs PC DOS through `WIN /S`. The Windows loader
-passed SMSW and reached ENTER after 536 sectors had been read.
-The transaction reference ran the Linux shell and tests and previously
-reached Windows Program Manager in its own regression.
+Windows 3.1 Program Manager paint event. The standalone Intel pipeline
+passed the Linux 1.2.13 user-space checks at 35,999,744 clocks with
+1,045 timer interrupts, 455 disk interrupts and 452 sectors read. The
+kernel confirmed supervisor write protection, loaded its task register
+and completed hardware task switches. It mounted the Minix root, ran
+the syscall, demand-paging, fork and copy-on-write tests, and executed
+the original Slackware shell. The shell printed `LINUX BRINGUP OK`.
+
+The Windows fixture passes Bochs POST, boots the master and volume
+boot records, and runs PC DOS through `WIN /S`. The loader passed SMSW,
+ENTER, SIDT and LTR with a 16-bit TSS. It reached the first protected
+16-bit IRET at `0002AE00h` after 538 sectors. The Program Manager
+paint event remains open.
 
 `scripts/run_sim.sh` checks nonidentity 4 KiB paging, accessed and dirty
 updates, read-only page handling with CR0.WP set and clear, absent-page
@@ -80,7 +76,7 @@ and IRET addresses, the FLAGS/CS/IP stack frame and IF in both contexts.
 The same ROM exercises near and far calls, PUSHA and POPA, register
 XCHG, ENTER and LEAVE, signed IDIV, REPNE SCAS and repeated 16-bit port transfers.
 
-The IRQ gate test checks the 32-bit interrupt frame, exact IRETD state,
+The IRQ gate test checks 16-bit and 32-bit interrupt frames, exact IRET state,
 trap-gate IF preservation, the exception error-code frame, IDT bounds,
 gate DPL and both directions of a ring-0/ring-3 transition.
 The task-switch test checks rejection of a busy destination, the exact

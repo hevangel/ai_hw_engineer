@@ -59,21 +59,23 @@ reordered read misses, and native pin timing remain open.
 
 ## Protected-mode boot subset
 
-LGDT and LIDT read the operand image through the memory port. Real-mode
+LGDT and LIDT read the operand image through the memory port. SGDT and
+SIDT store the full 16-bit limit and 32-bit base. Real-mode
 segment loads form a base by shifting the selector. Protected-mode code
 and data loads currently recognize present ring-0 descriptors in the GDT.
 Their cached base and size select instruction, stack and data addresses.
 The core acknowledges maskable external interrupts between instructions,
 honors the inhibition after STI and stack-segment loads, and wakes HLT
 when an interrupt is accepted. Real-mode INT and IRET use the interrupt
-vector table. Protected 32-bit interrupt and trap gates can transfer to
-another nonconforming code segment through the GDT or LDT. Software INT
-checks the gate DPL. A transfer to a more privileged ring reads the
-destination stack from the current 32-bit TSS and saves the old SS and ESP
-before the usual EFLAGS, CS and EIP frame. IRETD reads the outer stack
-from that frame and restores the code and stack caches. This path supports
-32-bit stacks. It leaves 16-bit gates, conforming code and virtual-8086
-returns open. Real-mode startup also supports ENTER with nesting level zero.
+vector table. Protected 16-bit and 32-bit interrupt and trap gates can
+transfer to another nonconforming code segment through the GDT or LDT.
+Software INT checks the gate DPL. A transfer to a more privileged ring
+reads the destination stack from the current TSS and saves the old SS
+and stack pointer before the flags, CS and instruction pointer. IRET
+restores the outer stack and loads the code and stack caches. LTR accepts
+available 16-bit and 32-bit TSS descriptors and marks them busy.
+Conforming code, task gates and virtual-8086 returns remain open.
+Real-mode startup also supports ENTER with nesting level zero.
 
 The page walker uses CR3 to read a 4 KiB page directory and table. It
 checks presence, user/supervisor access and write permissions at both
@@ -93,8 +95,9 @@ The current path omits page-level cache attributes.
 
 The numeric unit receives escape instructions directly from EX and reads
 or writes operands through the data port. The Linux probe exercises
-FNINIT, FNSTSW and the legacy FNSETPM instruction. Numeric exception
-delivery remains open.
+FNINIT, FNSTSW and the legacy FNSETPM instruction. EM and TS cause
+a device-not-available fault on x87 opcodes, and MP with TS does so
+for WAIT. Unmasked numeric error delivery remains open.
 [Intel i486 Programmer's Reference Manual, Chapters 4, 6 and 9](https://bitsavers.trailing-edge.com/components/intel/80486/)
 
 ### Indirect JMP through a TSS

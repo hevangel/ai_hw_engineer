@@ -77,7 +77,7 @@ module tb_i486_interrupt;
         #1 clk = 1;
         #1 clk = 0;
         rst_n = 1;
-        for (int cycle = 0; cycle < 1000 && !unsupported && !halted; cycle++) begin
+        for (int cycle = 0; cycle < 1500 && !unsupported && !halted; cycle++) begin
             #1 clk = 1;
             #1 clk = 0;
             if (retire && !halted && eip == handler_ip) begin
@@ -95,7 +95,7 @@ module tb_i486_interrupt;
                 ram['h88] == 32'h5678_1234 &&
                 registers == {32'd0, 32'd0, 32'd0, 32'h80, 32'd0, 32'h400, 32'd0, 32'h46})
             else $fatal(1, "wrong INT/IRET state at %h with stack %h %h", eip, ram['h1e], ram['h1f]);
-        $display("PASS: INT/IRET, near and far calls, PUSHA/POPA, XCHG, LEAVE, IDIV, REPNE SCAS, memory ALU and REP port transfers");
+        $display("PASS: INT/IRET, near and far calls, PUSHA/POPA, XCHG, ENTER/LEAVE, IDIV, REPNE SCAS, memory ALU, REP port transfers, SGDT/SIDT and x87 fault retry");
         $finish;
     end
 endmodule

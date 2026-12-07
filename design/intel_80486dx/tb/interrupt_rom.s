@@ -118,6 +118,27 @@ scan_done:
     jcxz strings_done
     jmp bad_scan
 strings_done:
+    sidt 0x230
+    cmpw $0x03ff, 0x230
+    jne bad_scan
+    cmpl $0, 0x232
+    jne bad_scan
+    movw $0x1234, 0x238
+    movl $0x87654321, 0x23a
+    data32 lgdt 0x238
+    sgdt 0x23e
+    cmpw $0x1234, 0x23e
+    jne bad_scan
+    cmpl $0x87654321, 0x240
+    jne bad_scan
+    movw $nm_handler, 0x1c
+    movw $0xf000, 0x1e
+    movw $4, %ax
+    lmsw %ax
+nm_retry:
+    fnstcw 0x244
+    cmpw $0x037f, 0x244
+    jne bad_scan
     pushw $0xface
     popw 0x22c
     cmpw $0xface, 0x22c
@@ -126,6 +147,14 @@ strings_done:
     pushfw
     popw %ax
     movw %ax, 0x200
+    iret
+
+nm_handler:
+    movw %sp, %bx
+    cmpw $nm_retry, (%bx)
+    jne bad_scan
+    xorw %ax, %ax
+    lmsw %ax
     iret
 
 stack_frame:
