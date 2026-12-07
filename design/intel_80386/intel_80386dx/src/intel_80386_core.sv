@@ -83,7 +83,8 @@ end
 module intel_80386_core #(
     parameter bit I486_PROFILE = 1'b0,
     parameter logic [7:0] I486_STEPPING = 8'h00,
-    parameter bit I486_FIXED_ET = 1'b0
+    parameter bit I486_FIXED_ET = 1'b0,
+    parameter bit I486_LEGACY_CMPXCHG = 1'b0
 ) (
     input  logic        clk,
     input  logic        rst_n,
@@ -284,7 +285,9 @@ module intel_80386_core #(
     iopl = eflags[13:12];
   end
 
-  intel_80386_decode #(.I486_PROFILE(I486_PROFILE)) u_decode (
+  intel_80386_decode #(
+      .I486_PROFILE(I486_PROFILE), .I486_LEGACY_CMPXCHG(I486_LEGACY_CMPXCHG)
+  ) u_decode (
       .window_i(ibuf), .code32_i(sattr[1][14]),
       .prefix_len_o(dc_prefix_len), .seg_override_o(dc_seg_override), .seg_o(dc_seg),
       .opsize32_o(dc_o32), .addrsize32_o(dc_a32), .lock_o(dc_lock), .rep_o(dc_rep),
@@ -2391,9 +2394,11 @@ module intel_80386_core #(
               end
             end
 
-            9'b1_1011000?: begin // CMPXCHG r/m, reg (November 1989 encoding)
+            // CMPXCHG r/m, reg. In the A-step encoding (A6/A7) bit 4
+            // is clear; in the revised encoding (B0/B1) it is set.
+            9'b1_1010011?, 9'b1_1011000?: begin
               sz = opx[0] ? osz : 2'd0;
-              if (!I486_PROFILE) `C_UD
+              if (!I486_PROFILE || opx[4] == I486_LEGACY_CMPXCHG) `C_UD
               else if (step == 5'd0) begin
                 `RD_RMW(`C_SIZE(sz))
               end else if (step == 5'd1) begin
@@ -2825,7 +2830,9 @@ module intel_80386_core #(
       9'b0_1111111?: ok = (rg == 3'd0 || rg == 3'd1);
       9'b1_10101011, 9'b1_10110011, 9'b1_10111011: ok = 1'b1;
       9'b1_10111010: ok = (rg >= 3'd5);
-      9'b1_1011000?, 9'b1_1100000?: ok = I486_PROFILE;
+      9'b1_1010011?: ok = I486_PROFILE && I486_LEGACY_CMPXCHG;
+      9'b1_1011000?: ok = I486_PROFILE && !I486_LEGACY_CMPXCHG;
+      9'b1_1100000?: ok = I486_PROFILE;
       default: ok = 1'b0;
     endcase
     lockable = ok && is_mem;

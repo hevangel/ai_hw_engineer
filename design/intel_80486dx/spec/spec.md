@@ -41,6 +41,14 @@ The transaction top uses the shared 386 execution RTL with the i486 profile sele
 
 The i486 profile adds BSWAP, XADD, CMPXCHG, INVD and WBINVD. Encodings follow Intel 240440-002 §10.1 and its November 1989 CMPXCHG revision. The [Intel programmer's reference](https://bitsavers.trailing-edge.com/components/intel/80486/i486_Processor_Programmers_Reference_Manual_1990.pdf), §12.2.2 and the individual instruction entries, defines the operations. INVD emits Flush, while WBINVD emits Write Back followed by Flush, using the Table 7.8 byte lanes. The transaction top invalidates its array when it acknowledges the Flush cycle.
 
+The Intel transaction and native tops expose `A_STEP` for the early
+CMPXCHG encoding. That profile accepts `0F A6/A7` and raises #UD on
+`0F B0/B1`. The default Intel profile, early SX profile, and AMD Bx
+profile use `0F B0/B1` and raise #UD on `0F A6/A7`. The option covers the
+opcode change and uses the existing Intel reset model.
+[Intel 240440-002 §14](https://www.bitsavers.org/components/intel/80486/240440-002_i486_Microprocessor_Nov89.pdf#page=171)
+ · [Borland A-stepping opcode note](https://bitsavers.org/pdf/borland/turbo_assembler/Turbo_Assembler_4.1_for_OS2_Quick_Reference_1993.pdf#page=88)
+
 The shared x87 engine takes operands over an internal link, with no external coprocessor I/O transactions. FERR# indicates the x87 error summary. CR0.NE selects exception 16 at the next waiting floating-point instruction. In compatibility mode an unmasked error stalls waiting operations unless IGNNE# is asserted, and no-wait control operations can still execute. These controls follow Intel 240440-002 §2.1.2 and the numeric error pin descriptions.
 
 ### Integration assumptions and limits

@@ -3,7 +3,7 @@
 The transaction-level `intel_80486sx` top uses the 486 integer and
 write-through cache RTL. The x87 engine is omitted during elaboration.
 
-The reset ROM passed on Verilator 5.048. The first physical fetch was
+The initial reset ROM passed on Verilator 5.048. The first physical fetch was
 `FFFFFFF0h`, EDX read `00000420h`, and CR0 read `60000010h` even after a
 software attempt to clear ET. EFLAGS.ID stayed clear. CPUID raised #UD at
 `F000:003C` and WAIT with MP and TS set raised #NM at `F000:0063`.

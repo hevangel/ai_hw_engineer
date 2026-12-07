@@ -39,7 +39,7 @@ wait_fault:
     movl %eax, %cr0
 
     cmpl $0x420, 0x100
-    jne amd_x87
+    jne dx_x87
 
     fninit
     movl $0x12340000, %eax
@@ -53,11 +53,38 @@ wait_fault:
 sx_fault:
     flds 0x124
     jmp done
-amd_x87:
+dx_x87:
     fninit
     fld1
     fstps 0x120
 done:
+    /* Probe both sides of the A-step CMPXCHG opcode change. */
+    movw $0x1234, %ax
+    movw $0x5678, %bx
+    movw %ax, %cx
+    .byte 0x0f, 0xa6, 0xd9       /* CMPXCHG CL, BL (A-step) */
+    movb %cl, 0x130
+    movw %ax, %cx
+legacy_word:
+    .byte 0x0f, 0xa7, 0xd9       /* CMPXCHG CX, BX (A-step) */
+    movw %cx, 0x132
+    movw %ax, %cx
+    .byte 0x0f, 0xb0, 0xd9       /* CMPXCHG CL, BL */
+    movb %cl, 0x134
+    movw %ax, %cx
+revised_word:
+    .byte 0x0f, 0xb1, 0xd9       /* CMPXCHG CX, BX */
+    movw %cx, 0x136
+
+    movw %ax, 0x140
+    cmpl $0x400, 0x100
+    jne revised_lock
+    .byte 0xf0, 0x0f, 0xa7, 0x1e /* LOCK CMPXCHG word [0140h], BX */
+    .word 0x140
+    jmp finish
+revised_lock:
+    lock cmpxchgw %bx, 0x140
+finish:
     fwait
     hlt
 after_halt:
@@ -67,9 +94,17 @@ ud_handler:
     movw %sp, %bp
     pushw %ax
     movw 2(%bp), %ax
+    cmpw $cpuid_fault, %ax
+    jne ud_cmpxchg
     movw %ax, 0x110
     incw 0x112
     addw $2, 2(%bp)
+    jmp ud_return
+ud_cmpxchg:
+    movw %ax, 0x138
+    incw 0x13a
+    addw $3, 2(%bp)
+ud_return:
     popw %ax
     popw %bp
     iret

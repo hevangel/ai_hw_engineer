@@ -15,8 +15,9 @@ LINUX12_BOOT_DISK=/path/to/bare LINUX12_ROOT_DISK=/path/to/color.gz \
   bash system/linux_1_2_13/scripts/run_boot.sh
 ```
 
-To run the early Intel i486SX and AMD Am486DX Bx configurations, set
-`LINUX12_CPUS='486sx am486dx'` on the same invocation.
+To select variant configurations, set `LINUX12_CPUS` on the same
+invocation. The names are `486a` for the Intel i486DX A-step opcode map,
+`486sx` for the early Intel i486SX, and `am486dx` for the AMD Am486DX Bx.
 
 [Slackware 3.0 bare boot image](https://www.ibiblio.org/pub/historic-linux/distributions/slackware-3.0/bootdsks.144/bare)
  · [Slackware 3.0 color root image](https://www.ibiblio.org/pub/historic-linux/distributions/slackware-3.0/rootdsks/color.gz)
@@ -31,6 +32,7 @@ init, and printed `LINUX BRINGUP OK`. The archived `uname` reported release
 | --- | --- | ---: | ---: | ---: | ---: |
 | i386DX | Native pins | 83,279,872 | 2,272 | 455 | 452 |
 | i486DX | Word transactions | 77,463,552 | 2,134 | 455 | 452 |
+| i486DX A-step opcode profile | Word transactions | 77,463,552 | 2,134 | 455 | 452 |
 | i486SX | Word transactions | 77,463,552 | 2,134 | 455 | 452 |
 | Am486DX Bx | Word transactions | 77,463,552 | 2,134 | 455 | 452 |
 

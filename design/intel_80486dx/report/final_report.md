@@ -19,6 +19,16 @@ the ROM fixtures for the optional firmware checks. [i486DX issue](https://github
 | Windows 3.1 standard mode | The PCjs disk booted PC DOS 3.30, loaded HIMEM, and launched `WIN /S`. Program Manager received `WM_CREATE` and `WM_PAINT` on both cores. The i486DX word interface reached the paint check after 13,857,826 retirements. The i386DX pins reached it after 14,487,930 retirements. Both observed 95,834 VGA aperture writes. |
 | Lint and synthesis | Both processor tops passed Verilator lint. The cache controller and native bus sequencer passed Yosys generic synthesis and structural checks. |
 
+The shared variant ROM also passed with the Intel `A_STEP` option.
+The Intel A-step accepted `0F A6/A7` for byte and word CMPXCHG and
+reported #UD at `F000:00C7` on the rejected revised word form. The
+Am486DX Bx and Intel i486SX took #UD on the older forms, including the
+word form at `F000:00B5`. Each profile completed a locked CMPXCHG read
+and write on its supported encoding and retired HLT at successor
+offset `00ECh`. The A-step opcode profile also passed the Slackware
+Linux 1.2.13 boot, including ATA I/O and copy-on-write.
+[Linux fixture and results](../../../system/linux_1_2_13/README.md)
+
 The shared core also passed the existing 386 lint and review scripts in
 `design/intel_80386/intel_80386dx/scripts/`. The DX review passed 86 checks and the SX
 review passed 15 checks.

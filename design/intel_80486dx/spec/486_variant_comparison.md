@@ -19,7 +19,8 @@ and low-power features need their own part specifications.
 The manuals' cache-hit timing tables also agree on a sample of 486
 instructions. Register BSWAP takes one clock, XADD takes three, and CMPXCHG
 takes six under the table assumptions. Intel's revision history moves CMPXCHG
-to the same `0F B0/B1` encodings shown in the AMD table. These comparisons
+to the same `0F B0/B1` encodings shown in the AMD table. The selectable
+Intel A-step profile uses the earlier `0F A6/A7` form. These comparisons
 cover the published behavior of selected operations.
 [Intel 240440-002, opening diagram and §§4.5.5, 5.1–5.8, 6.3, 10.1 and 14](https://bitsavers.trailing-edge.com/components/intel/80486/240440-002_i486_Microprocessor_Nov89.pdf)
  · [Intel 240552-001, internal architecture and pipeline](https://www.ardent-tool.com/CPU/docs/Intel/486/manuals/240552-001.pdf#page=49)
@@ -86,7 +87,7 @@ and its transaction-level write-through path waits for bus completion.
 Overlapping pipeline stages, the autonomous prefetch queue and the four
 posted write buffers remain outside the model. The identical Linux clock totals come from this shared
 simulation. Hardware timing comparisons would need bus traces and
-instruction timing tests on identified steppings. The documented AMD TAP
-and IDCODE are separately testable at the package interface.
+instruction timing tests on identified steppings. The AMD native package model exposes the separately testable TAP,
+104-cell boundary register, and Bx IDCODE.
 [Shared execution RTL](../../intel_80386/intel_80386dx/src/intel_80386_core.sv)
  · [Transaction interface specification](spec.md)

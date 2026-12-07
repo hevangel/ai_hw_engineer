@@ -28,6 +28,7 @@ for profile in "${profiles[@]}"; do
     variant=()
     case "$profile" in
         386|486) cpu=$profile ;;
+        486a) cpu=486; variant=("-GA_STEP=1'b1") ;;
         486sx) cpu=486; variant=("-GRESET_ID=8'h20" "-GHAS_FPU=1'b0" "-GFIXED_ET=1'b1") ;;
         am486dx) cpu=486; variant=("-GRESET_ID=8'h11" "-GFIXED_ET=1'b1") ;;
         *) printf 'Unknown Linux CPU profile %s\n' "$profile" >&2; exit 1 ;;

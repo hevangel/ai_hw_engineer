@@ -1,6 +1,7 @@
 // Pin-facing 486 DX profile with explicit output enables for shared buses.
 module intel_80486dx_native32 #(
-    parameter logic [7:0] STEPPING = 8'h00
+    parameter logic [7:0] STEPPING = 8'h00,
+    parameter bit A_STEP = 1'b0
 ) (
     input  logic         clk,
     input  logic         rst_n,
@@ -59,7 +60,7 @@ module intel_80486dx_native32 #(
 
     assign flush = !flush_n;
 
-    intel_80486dx #(.STEPPING(STEPPING)) processor (
+    intel_80486dx #(.STEPPING(STEPPING), .A_STEP(A_STEP)) processor (
         .snoop_valid(snoop_valid || !eads_n),
         .snoop_addr(eads_n ? snoop_addr : addr_oe ? a_o[31:4] : a_i),
         .*

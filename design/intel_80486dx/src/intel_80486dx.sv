@@ -3,7 +3,8 @@ module intel_80486dx #(
     parameter logic [7:0] STEPPING = 8'h00,
     parameter logic [7:0] RESET_ID = STEPPING,
     parameter bit HAS_FPU = 1'b1,
-    parameter bit FIXED_ET = 1'b0
+    parameter bit FIXED_ET = 1'b0,
+    parameter bit A_STEP = 1'b0
 ) (
     input  logic         clk,
     input  logic         rst_n,
@@ -61,7 +62,8 @@ module intel_80486dx #(
     logic unused_boundary;
 
     intel_80386_core #(
-        .I486_PROFILE(1'b1), .I486_STEPPING(RESET_ID), .I486_FIXED_ET(FIXED_ET)
+        .I486_PROFILE(1'b1), .I486_STEPPING(RESET_ID), .I486_FIXED_ET(FIXED_ET),
+        .I486_LEGACY_CMPXCHG(A_STEP)
     ) core (
         .clk(clk), .rst_n(rst_n), .req_o(core_req), .we_o(core_write), .io_o(mem_io),
         .fetch_o(mem_fetch), .addr_o(core_addr), .size_o(core_size), .wdata_o(core_wdata),
