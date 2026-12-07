@@ -11,6 +11,9 @@ reset_entry:
     movw $0xf000, 0x66
     pushw $0xbabe
     lcall *0x64
+    movw $direct_far_return, 0x68
+    movw $0xf000, 0x6a
+    lcall $0xf000, $direct_far
     sti
     int $0x18
 after_interrupt:
@@ -54,6 +57,9 @@ handler:
     jne bad_scan
     cmpw $0xabcd, 0x228
     jne bad_scan
+    movw $3, %ax
+    testw %ax, 0x228
+    jz bad_scan
     movw $0x100, %cx
     bsfw %cx, %dx
     cmpw $8, %dx
@@ -103,3 +109,8 @@ stack_frame:
 
 near_target:
     ret
+
+direct_far:
+    ljmp *0x68
+direct_far_return:
+    lret

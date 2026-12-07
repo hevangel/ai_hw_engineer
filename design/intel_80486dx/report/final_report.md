@@ -64,7 +64,8 @@ It entered the first `INT 80h` and reached the scheduler's indirect
 far jump at `0010:00115913`. That jump selects a new TSS and requires
 hardware task switching.
 The Windows fixture passes Bochs POST, executes the master and volume
-boot records, and reads 129 sectors before the DOS startup stops.
+boot records, and reads 234 sectors into PC DOS startup. The traced
+stop is a CS-overridden XLAT at linear address `000078D2h`.
 The transaction reference ran the Linux shell and tests and previously
 reached Windows Program Manager in its own regression.
 
