@@ -133,7 +133,11 @@ module ibm_s360_model30 #(
   logic [1:0]  load_req_cnt_q;
   logic [10:0] load_unit_q;
   logic [31:0] timer_cnt_q;
-  logic        timer_tick_q;
+  logic        timer_tick;
+  logic        timer_irq_q;
+
+  assign timer_tick = (TIMER_PERIOD != 32'd0) && cpu_run_q && !ipl_active && !ipl_failed &&
+                      (timer_cnt_q + 32'd1 == TIMER_PERIOD);
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
@@ -142,13 +146,17 @@ module ibm_s360_model30 #(
       load_req_cnt_q <= 2'd0;
       load_unit_q    <= 11'h00C;
       timer_cnt_q    <= 32'd0;
-      timer_tick_q   <= 1'b0;
+      timer_irq_q    <= 1'b0;
     end else begin
-      timer_tick_q <= 1'b0;
-      if (TIMER_PERIOD != 32'd0 && cpu_run_q) begin
+      timer_irq_q <= 1'b0;
+      if (TIMER_PERIOD != 32'd0 && cpu_run_q && !ipl_active && !ipl_failed) begin
         if (timer_cnt_q + 32'd1 == TIMER_PERIOD) begin
-          timer_cnt_q  <= 32'd0;
-          timer_tick_q <= 1'b1;
+          timer_cnt_q <= 32'd0;
+          // A22-6821-7 pp. 17, 81: timer at 0x50 decrements bit 23 (0x100);
+          // external interruption (0x0080) fires when sign transitions 0 -> 1.
+          if (!core_mem[20][31] && (core_mem[20] - 32'h0000_0100) >= 32'h8000_0000) begin
+            timer_irq_q <= 1'b1;
+          end
         end else begin
           timer_cnt_q <= timer_cnt_q + 32'd1;
         end
@@ -161,8 +169,8 @@ module ibm_s360_model30 #(
         load_rst_cnt_q <= 2'd0;
         load_req_cnt_q <= 2'd0;
       end else if (panel_load_pulse) begin
-        // Hold CPU in reset for 2 cycles, then release with ipl_req asserted
-        // for 2 cycles so ibm_s360_cpu enters Standalone IPL cleanly.
+        // A22-6821-7 p. 123: LOAD performs a System Reset (preserving GPR/FPR
+        // and card hopper) for 2 cycles, then asserts ipl_req for 2 cycles.
         cpu_run_q      <= 1'b1;
         load_unit_q    <= panel_load_unit;
         load_rst_cnt_q <= 2'd2;
@@ -183,11 +191,10 @@ module ibm_s360_model30 #(
     end
   end
 
-  wire cpu_rst_n    = rst_n && !panel_sys_reset_pulse && cpu_run_q && (load_rst_cnt_q == 2'd0);
-  wire mux_rst_n    = rst_n && !panel_sys_reset_pulse && (load_rst_cnt_q == 2'd0);
-  wire periph_rst_n = rst_n && !panel_sys_reset_pulse;
-  wire ipl_req_sig  = (load_rst_cnt_q == 2'd0) && (load_req_cnt_q != 2'd0);
-  wire ext_int_sig  = panel_ext_int_pulse || timer_tick_q;
+  wire sys_reset_sig = panel_sys_reset_pulse || (load_rst_cnt_q != 2'd0);
+  wire mux_rst_n     = rst_n && !sys_reset_sig;
+  wire periph_rst_n  = rst_n && !sys_reset_sig;
+  wire ipl_req_sig   = (load_rst_cnt_q == 2'd0) && (load_req_cnt_q != 2'd0);
 
   // ---------------------------------------------------------------------------
   // 64 KiB Core Main Storage (byte write-enables + MANUAL panel DISPLAY/ALTER)
@@ -200,20 +207,28 @@ module ibm_s360_model30 #(
   logic [3:0]  mem_wbe;
   logic [31:0] mem_rdata;
 
-  wire [MEM_AW-1:0] cpu_word_idx   = mem_addr[MEM_AW+1:2];
-  wire [MEM_AW-1:0] panel_word_idx = panel_addr[MEM_AW+1:2];
+  wire [MEM_AW-1:0] cpu_word_idx     = mem_addr[MEM_AW+1:2];
+  wire [MEM_AW-1:0] panel_word_idx   = panel_addr[MEM_AW+1:2];
+  wire              panel_addr_valid = (panel_addr < MEM_SIZE_BYTES[23:0]);
+  wire              panel_addr_align = (panel_addr[1:0] == 2'b00);
 
   assign mem_rdata      = core_mem[cpu_word_idx];
-  assign panel_data_out = core_mem[panel_word_idx];
+  assign panel_data_out = panel_addr_valid ? core_mem[panel_word_idx] : 32'h0000_0000;
 
   always_ff @(posedge clk) begin
-    if (!cpu_run_q && panel_store_btn) begin
+    if (!cpu_run_q && panel_store_btn && panel_addr_valid && panel_addr_align) begin
       core_mem[panel_word_idx] <= panel_data_in;
-    end else if (cpu_run_q && mem_we) begin
-      if (mem_wbe[0]) core_mem[cpu_word_idx][7:0]   <= mem_wdata[7:0];
-      if (mem_wbe[1]) core_mem[cpu_word_idx][15:8]  <= mem_wdata[15:8];
-      if (mem_wbe[2]) core_mem[cpu_word_idx][23:16] <= mem_wdata[23:16];
-      if (mem_wbe[3]) core_mem[cpu_word_idx][31:24] <= mem_wdata[31:24];
+    end else begin
+      if (mem_we) begin
+        if (mem_wbe[0]) core_mem[cpu_word_idx][7:0]   <= mem_wdata[7:0];
+        if (mem_wbe[1]) core_mem[cpu_word_idx][15:8]  <= mem_wdata[15:8];
+        if (mem_wbe[2]) core_mem[cpu_word_idx][23:16] <= mem_wdata[23:16];
+        if (mem_wbe[3]) core_mem[cpu_word_idx][31:24] <= mem_wdata[31:24];
+      end
+      // Update interval timer at location 0x50 (word 20) on timer tick unless CPU writes it.
+      if (timer_tick && !(mem_we && (cpu_word_idx == MEM_AW'(20)))) begin
+        core_mem[20] <= core_mem[20] - 32'h0000_0100;
+      end
     end
   end
 
@@ -221,6 +236,9 @@ module ibm_s360_model30 #(
   // Shared IBM System/360 CPU + Channel Subsystem
   // ---------------------------------------------------------------------------
   logic        ipl_active;
+  logic        ipl_failed;
+  logic        cpu_stopped;
+  logic        io_ch_busy;
   logic [6:0]  io_chan_present;
   logic        io_dev_present;
   logic        io_dev_ready;
@@ -245,11 +263,17 @@ module ibm_s360_model30 #(
       .MEM_SIZE_BYTES (MEM_SIZE_BYTES[23:0])
   ) u_cpu (
       .clk               (clk),
-      .rst_n             (cpu_rst_n),
-      .ext_timer_req     (ext_int_sig),
+      .rst_n             (rst_n),
+      .sys_reset         (sys_reset_sig),
+      .stop_req          (!cpu_run_q),
+      .ext_timer_req     (timer_irq_q),
+      .ext_int_key_req   (panel_ext_int_pulse),
       .ipl_req           (ipl_req_sig),
       .ipl_dev_addr      (load_unit_q),
       .ipl_active        (ipl_active),
+      .ipl_failed        (ipl_failed),
+      .stopped           (cpu_stopped),
+      .io_ch_busy        (io_ch_busy),
       .io_chan_present   (io_chan_present),
       .io_dev_present    (io_dev_present),
       .io_dev_ready      (io_dev_ready),
@@ -287,10 +311,10 @@ module ibm_s360_model30 #(
       .fpr_dbg           (fpr_dbg)
   );
 
-  assign lamp_system = cpu_run_q && !in_wait_state;
-  assign lamp_manual = !cpu_run_q;
-  assign lamp_wait   = cpu_run_q && in_wait_state;
-  assign lamp_load   = ipl_active;
+  assign lamp_system = cpu_run_q && !in_wait_state && !ipl_failed;
+  assign lamp_manual = !cpu_run_q || ipl_failed;
+  assign lamp_wait   = cpu_run_q && in_wait_state && !ipl_failed;
+  assign lamp_load   = ipl_active || ipl_failed;
 
   // ---------------------------------------------------------------------------
   // 6-Device Channel Multiplexer (Ch 0: 00C, 00D, 00E, 01F; Ch 1: 180, 190)
@@ -350,7 +374,8 @@ module ibm_s360_model30 #(
   logic [7:0] cr_punch_data_unused;
   ibm_s360_2540 #(.IS_PUNCH(1'b0), .CARD_LEN(80)) u_2540_rd (
       .clk           (clk),
-      .rst_n         (periph_rst_n),
+      .rst_n         (rst_n),
+      .sys_reset     (sys_reset_sig),
       .dev_ready     (dev_ready[0]),
       .dev_cmd_valid (dev_cmd_valid[0]),
       .dev_cmd_code  (dev_cmd_code),
@@ -493,6 +518,7 @@ module ibm_s360_model30 #(
   ) u_2311 (
       .clk           (clk),
       .rst_n         (periph_rst_n),
+      .ch_busy       (io_ch_busy),
       .dev_ready     (dev_ready[5]),
       .dev_cmd_valid (dev_cmd_valid[5]),
       .dev_cmd_code  (dev_cmd_code),
@@ -514,7 +540,7 @@ module ibm_s360_model30 #(
   );
 
   /* verilator lint_off UNUSEDSIGNAL */
-  wire _unused_ok = &{1'b0, ovf_pending, mem_addr, panel_addr,
+  wire _unused_ok = &{1'b0, ovf_pending, cpu_stopped, mem_addr, panel_addr,
                       cr_punch_valid_unused, cr_punch_done_unused,
                       cr_punch_data_unused, cp_cards_unused};
   /* verilator lint_on UNUSEDSIGNAL */

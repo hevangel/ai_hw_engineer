@@ -32,8 +32,8 @@
 //     when R1 is odd; no overflow is possible (p. 30).
 //   - MH multiplies a fullword by a sign-extended halfword and keeps the low
 //     32 bits, without overflow indication (p. 32).
-//   - DR/D divide the 64-bit even/odd pair by the divisor, placing the quotient
-//     in the even register and the remainder in the odd register; the dividend
+//   - DR/D divide the 64-bit even/odd pair by the divisor, placing the remainder
+//     in the even register and the quotient in the odd register; the dividend
 //     is unchanged when the quotient does not fit, including division by zero
 //     (pp. 31, 34).
 //   - Shift amounts are the low six bits of the second-operand address, which
@@ -45,9 +45,7 @@
 // Storage interface: combinational read of the aligned word, one-cycle write.
 // Access timing, interleaving and channel contention are not modelled.
 //
-// Not implemented: SET STORAGE KEY/INSERT STORAGE KEY, instruction-fetch
-// protection, DAT, I/O and machine-check interruptions, ED/EDMK and floating
-// point.
+// Not implemented: DAT (Model 67), machine-check interruptions, timing.
 `ifndef IBM_S360_CPU_SV
 `define IBM_S360_CPU_SV
 
@@ -61,12 +59,23 @@ module ibm_s360_cpu #(
 ) (
     input  logic        clk,
     input  logic        rst_n,
-    // External-interruption request (interval timer). Held until taken.
+    // System reset (A22-6821-7 p. 123): resets PSW, CPU/channel state, and
+    // pending interruptions while preserving general and floating-point registers.
+    input  logic        sys_reset = 1'b0,
+    // Manual STOP request (p. 125): pauses CPU at instruction boundary without
+    // resetting registers, PSW, or channel.
+    input  logic        stop_req = 1'b0,
+    // External-interruption requests: interval timer (bit 24 = 0x0080) and
+    // console interrupt key (bit 25 = 0x0040, p. 82). Held/latched until taken.
     input  logic        ext_timer_req,
-    // Standalone Initial Program Loading (IPL) request (A22-6821-7 pp. 105-107).
+    input  logic        ext_int_key_req = 1'b0,
+    // Standalone Initial Program Loading (IPL) request (A22-6821-7 p. 123).
     input  logic        ipl_req,
     input  logic [10:0] ipl_dev_addr,
     output logic        ipl_active,
+    output logic        ipl_failed,
+    output logic        stopped,
+    output logic        io_ch_busy,
     // Pluggable channel device adapter bus (M13).
     input  logic [6:0]  io_chan_present,
     input  logic        io_dev_present,
@@ -133,7 +142,6 @@ module ibm_s360_cpu #(
   localparam logic [15:0] CODE_DEC_OVERFLOW= 16'd10;
   localparam logic [15:0] CODE_DEC_DIVIDE  = 16'd11;
   localparam int KEY_BLOCKS = 64;   // 2 KiB blocks covering 128 KiB
-  localparam logic [15:0] CODE_TIMER       = 16'h0080;
   localparam logic [23:0] EXTERNAL_OLD_PSW = 24'h00_0018;
   localparam logic [23:0] EXTERNAL_NEW_PSW = 24'h00_0058;
 
@@ -184,7 +192,8 @@ module ibm_s360_cpu #(
     S_IPL_DEV   = 6'd37,  // store IPL device address to storage 0x02-0x03
     S_IPL_PSW0  = 6'd38,  // read IPL PSW word 0 from 0x00
     S_IPL_PSW1  = 6'd39,  // read IPL PSW word 1 from 0x04
-    S_IPL_LOAD  = 6'd40   // load IPL PSW and begin execution
+    S_IPL_LOAD  = 6'd40,  // load IPL PSW and begin execution
+    S_IPL_FAIL  = 6'd41   // failed IPL: CPU idles with load light on (p. 123)
   } state_e;
 
   state_e state;
@@ -202,11 +211,15 @@ module ibm_s360_cpu #(
   logic        ch_io_int_ack_q;
   logic [63:0] csw_buf_q;
   logic        csw_then_int_q;
+  logic        csw_status_only_q;
   logic        ipl_active_q;
+  logic        ipl_failed_q;
+  logic        stopped_q;
 
   logic        ch_cpu_done;
   logic [1:0]  ch_cpu_cc;
   logic        ch_cpu_store_csw;
+  logic        ch_cpu_csw_status_only;
   logic [63:0] ch_cpu_csw;
   logic        ch_ipl_done;
   logic        ch_ipl_err;
@@ -284,6 +297,7 @@ module ibm_s360_cpu #(
   logic [8:0]  ss_i_q;
   logic [7:0]  ss_b1_q;
   logic [7:0]  ss_b2_q;
+  logic        ss_any_nz_q;
 
   // ---------------------------------------------------------------------------
   // EDIT / EDIT AND MARK datapath (M10, A22-6821-7 pp. 58-60)
@@ -336,10 +350,12 @@ module ibm_s360_cpu #(
   logic       ed_nonzero_next;
   logic       ed_use_lo_next;
   logic       ed_fetch_raise;
-  // The indicator turns on when a starter sees a valid digit or a selector
-  // sees a nonzero digit, unless the examined byte carries a plus code in its
-  // low nibble; a plus code always turns it off; a minus leaves it (p. 58).
-  assign ed_sig_next = ed_plus_lo ? 1'b0
+  // The indicator is always off after the field separator (0x22, p. 58); it
+  // turns on when a starter sees a valid digit or a selector sees a nonzero
+  // digit, unless the examined byte carries a plus code in its low nibble;
+  // a plus code always turns it off; a minus leaves it (p. 58).
+  assign ed_sig_next = (ss_b1_q == 8'h22) ? 1'b0
+                     : ed_plus_lo ? 1'b0
                      : (!ed_examine || ed_hi_sign) ? ed_sig_q
                      : ((ss_b1_q == 8'h21) || (ed_digit != 4'd0)) ? 1'b1
                      : ed_sig_q;
@@ -532,7 +548,7 @@ module ibm_s360_cpu #(
     for (int i = 0; i < DEC_ACC_DIGITS; i++) begin
       if (i >= off) begin
         s = {1'b0, p[4*i +: 4]} + {1'b0, pp[4*(i-off) +: 4]} + {4'd0, cin};
-        dec_mul_step[4*i +: 4] = s[3:0];
+        dec_mul_step[4*i +: 4] = (s >= 5'd10) ? (s[3:0] - 4'd10) : s[3:0];
         cin = (s >= 5'd10);
       end else begin
         dec_mul_step[4*i +: 4] = p[4*i +: 4];
@@ -553,7 +569,12 @@ module ibm_s360_cpu #(
   logic [31:0] lpsw_hi_q;
 
   logic        ovf_q;
-  logic        ext_pending_q;   // timer request waiting for an unmasked entry
+  logic        ext_timer_pending_q; // timer request (bit 24 -> 0x0080)
+  logic        ext_key_pending_q;   // interrupt key request (bit 25 -> 0x0040)
+  logic        ext_any_pending;
+  logic [15:0] ext_int_code;
+  assign ext_any_pending = ext_timer_pending_q || ext_key_pending_q;
+  assign ext_int_code    = {8'h00, ext_timer_pending_q, ext_key_pending_q, 6'b000000};
 
   // ---------------------------------------------------------------------------
   // Decode
@@ -625,6 +646,7 @@ module ibm_s360_cpu #(
   logic dec_mp_dp;        // MULTIPLY/DECIMAL DIVIDE (specification checks)
   logic lm_stm_op;        // LM / STM multi-word register load/store
   logic ssk_isk_op;       // SSK / ISK storage-key instructions
+  logic is_fullword_op;       // L/ST/A/S/C/CL/N/O/X/AL/SL/M/D fullword alignment
   logic needs_operand_fetch;  // fetches a storage operand (not an instruction)
   logic needs_store;          // writes storage
 
@@ -632,7 +654,15 @@ module ibm_s360_cpu #(
     is_halfword_op = (dec.op == OP_LH) || (dec.op == OP_STH) ||
                      (dec.op == OP_AH) || (dec.op == OP_SH) ||
                      (dec.op == OP_CH) || (dec.op == OP_MH);
+    is_fullword_op = (dec.op == OP_L)  || (dec.op == OP_ST) ||
+                     (dec.op == OP_A)  || (dec.op == OP_S)  ||
+                     (dec.op == OP_C)  || (dec.op == OP_CL) ||
+                     (dec.op == OP_N)  || (dec.op == OP_O)  ||
+                     (dec.op == OP_X)  || (dec.op == OP_AL) ||
+                     (dec.op == OP_SL) || (dec.op == OP_M)  ||
+                     (dec.op == OP_D);
     is_pair_op     = (dec.op == OP_MR) || (dec.op == OP_DR) ||
+                     (dec.op == OP_M)  || (dec.op == OP_D)  ||
                      (dec.op == OP_SLDA) || (dec.op == OP_SRDA) ||
                      (dec.op == OP_SLDL) || (dec.op == OP_SRDL);
     is_divide_op   = (dec.op == OP_DR) || (dec.op == OP_D);
@@ -680,11 +710,11 @@ module ibm_s360_cpu #(
   end
 
   // ---------------------------------------------------------------------------
-  // Program-check detection (A22-6821-7 pp. 31, 34, 71-74)
+  // Program-check detection (A22-6821-7 pp. 17, 31, 34, 68-74)
   // ---------------------------------------------------------------------------
   // Storage keys: one 4-bit key and a fetch-protection bit per 2 KiB block
-  // (A22-6821-7 pp. 68-70). Reset to zero, which marks every block
-  // unprotected, so behaviour is unchanged until a test loads keys.
+  // (A22-6821-7 pp. 17, 70): keys match when storage key == PSW key OR
+  // when PSW protection key == 0 (supervisor key 0 matches all blocks).
   logic [4:0] st_key [0:KEY_BLOCKS-1];
 
   logic [3:0] psw_key;
@@ -698,13 +728,13 @@ module ibm_s360_cpu #(
   function automatic logic fetch_permitted(input logic [23:0] a);
     logic [4:0] k;
     k = st_key[key_index(a)];
-    fetch_permitted = (k[3:0] == 4'd0) || (k[3:0] == psw_key) || !k[4];
+    fetch_permitted = (psw_key == 4'd0) || (k[3:0] == psw_key) || !k[4];
   endfunction
 
   function automatic logic store_permitted(input logic [23:0] a);
     logic [4:0] k;
     k = st_key[key_index(a)];
-    store_permitted = (k[3:0] == 4'd0) || (k[3:0] == psw_key);
+    store_permitted = (psw_key == 4'd0) || (k[3:0] == psw_key);
   endfunction
   /* verilator lint_on UNUSEDSIGNAL */
 
@@ -801,6 +831,7 @@ module ibm_s360_cpu #(
   logic privileged;
   logic odd_pair_register;
   logic odd_halfword_address;
+  logic fullword_unaligned;
   logic ex_odd_address;
   logic ex_of_ex;
   logic suppress;
@@ -808,19 +839,18 @@ module ibm_s360_cpu #(
 
   // Whole-field range check for SS operations, evaluated when the instruction
   // is about to start (deviation A-8: the core suppresses instead of
-  // terminating part way).
+  // terminating part way). TR/TRT check each referenced table byte in S_SS_B
+  // (p. 51); ED/EDMK check each fetched source byte in S_SS_B (p. 59).
   logic [23:0] ss_last1, ss_last2;
   logic        ss_range_bad;
-  assign ss_last1 = ss_addr1 + {15'd0, ib[1]};
-  // EDIT has no second length: only the source's first byte is checked up
-  // front; consumed bytes are checked as they are fetched.
-  assign ss_last2 = ed_op ? ss_addr2 : (ss_addr2 + {15'd0, ib[1]});
+  logic        tr_trt_op;
+  assign tr_trt_op = (dec.op == OP_TR) || (dec.op == OP_TRT);
+  assign ss_last1  = ss_addr1 + {15'd0, ib[1]};
+  assign ss_last2  = ss_addr2 + {15'd0, ib[1]};
   always_comb begin
     ss_range_bad = ss_op && (out_of_range(ss_addr1) || out_of_range(ss_last1) ||
-                             out_of_range(ss_addr2) || out_of_range(ss_last2));
-    if ((dec.op == OP_TR) || (dec.op == OP_TRT)) begin
-      ss_range_bad = ss_range_bad || out_of_range(ss_addr2 + 24'h00_00FF);
-    end
+                             (!tr_trt_op && !ed_op &&
+                              (out_of_range(ss_addr2) || out_of_range(ss_last2))));
   end
 
   logic io_op;
@@ -829,7 +859,7 @@ module ibm_s360_cpu #(
 
   assign privileged = (dec.op == OP_LPSW) || (dec.op == OP_SSM) ||
                       (dec.op == OP_SSK)  || (dec.op == OP_ISK) ||
-                      io_op;
+                      (dec.op == OP_DIAG) || io_op;
 
   // Channel DMA storage protection check (key 0 matches all blocks; pp. 68-70).
   always_comb begin
@@ -847,56 +877,59 @@ module ibm_s360_cpu #(
   ibm_s360_channel #(
       .MEM_SIZE_BYTES(MEM_SIZE_BYTES)
   ) u_chan (
-      .clk            (clk),
-      .rst_n          (rst_n),
-      .cpu_req        (ch_cpu_req_q),
-      .cpu_op         (ch_cpu_op_q),
-      .cpu_io_addr    (ch_cpu_addr_q),
-      .cpu_caw        (ch_cpu_caw_q),
-      .cpu_done       (ch_cpu_done),
-      .cpu_cc         (ch_cpu_cc),
-      .cpu_store_csw  (ch_cpu_store_csw),
-      .cpu_csw        (ch_cpu_csw),
-      .ipl_start      (ch_ipl_start_q),
-      .ipl_addr       (ch_ipl_addr_q),
-      .ipl_done       (ch_ipl_done),
-      .ipl_err        (ch_ipl_err),
-      .io_int_pending (ch_io_int_pending),
-      .io_int_addr    (ch_io_int_addr),
-      .io_int_csw     (ch_io_int_csw),
-      .io_int_ack     (ch_io_int_ack_q),
-      .ch_mem_req     (ch_mem_req),
-      .ch_mem_addr    (ch_mem_addr),
-      .ch_mem_we      (ch_mem_we),
-      .ch_mem_is_write(ch_mem_is_write),
-      .ch_mem_wdata   (ch_mem_wdata),
-      .ch_mem_wbe     (ch_mem_wbe),
-      .ch_mem_key     (ch_mem_key),
-      .ch_mem_rdata   (mem_rdata),
-      .ch_mem_prot_err(ch_mem_prot_err),
-      .io_chan_present(io_chan_present),
-      .io_dev_present (io_dev_present),
-      .io_dev_ready   (io_dev_ready),
-      .io_dev_addr    (io_dev_addr),
-      .io_cmd_valid   (io_cmd_valid),
-      .io_cmd_code    (io_cmd_code),
-      .io_wr_valid    (io_wr_valid),
-      .io_wr_data     (io_wr_data),
-      .io_wr_ready    (io_wr_ready),
-      .io_rd_req      (io_rd_req),
-      .io_rd_valid    (io_rd_valid),
-      .io_rd_data     (io_rd_data),
-      .io_rd_eof      (io_rd_eof),
-      .io_dev_done    (io_dev_done),
-      .io_dev_status  (io_dev_status),
-      .io_halt_req    (io_halt_req),
-      .busy           (ch_busy)
+      .clk                (clk),
+      .rst_n              (rst_n),
+      .sys_reset          (sys_reset),
+      .cpu_req            (ch_cpu_req_q),
+      .cpu_op             (ch_cpu_op_q),
+      .cpu_io_addr        (ch_cpu_addr_q),
+      .cpu_caw            (ch_cpu_caw_q),
+      .cpu_done           (ch_cpu_done),
+      .cpu_cc             (ch_cpu_cc),
+      .cpu_store_csw      (ch_cpu_store_csw),
+      .cpu_csw_status_only(ch_cpu_csw_status_only),
+      .cpu_csw            (ch_cpu_csw),
+      .ipl_start          (ch_ipl_start_q),
+      .ipl_addr           (ch_ipl_addr_q),
+      .ipl_done           (ch_ipl_done),
+      .ipl_err            (ch_ipl_err),
+      .io_int_pending     (ch_io_int_pending),
+      .io_int_addr        (ch_io_int_addr),
+      .io_int_csw         (ch_io_int_csw),
+      .io_int_ack         (ch_io_int_ack_q),
+      .ch_mem_req         (ch_mem_req),
+      .ch_mem_addr        (ch_mem_addr),
+      .ch_mem_we          (ch_mem_we),
+      .ch_mem_is_write    (ch_mem_is_write),
+      .ch_mem_wdata       (ch_mem_wdata),
+      .ch_mem_wbe         (ch_mem_wbe),
+      .ch_mem_key         (ch_mem_key),
+      .ch_mem_rdata       (mem_rdata),
+      .ch_mem_prot_err    (ch_mem_prot_err),
+      .io_chan_present    (io_chan_present),
+      .io_dev_present     (io_dev_present),
+      .io_dev_ready       (io_dev_ready),
+      .io_dev_addr        (io_dev_addr),
+      .io_cmd_valid       (io_cmd_valid),
+      .io_cmd_code        (io_cmd_code),
+      .io_wr_valid        (io_wr_valid),
+      .io_wr_data         (io_wr_data),
+      .io_wr_ready        (io_wr_ready),
+      .io_rd_req          (io_rd_req),
+      .io_rd_valid        (io_rd_valid),
+      .io_rd_data         (io_rd_data),
+      .io_rd_eof          (io_rd_eof),
+      .io_dev_done        (io_dev_done),
+      .io_dev_status      (io_dev_status),
+      .io_halt_req        (io_halt_req),
+      .busy               (ch_busy)
   );
-  assign lpsw_unaligned = (dec.op == OP_LPSW) && (ea[2:0] != 3'b000);
-  assign odd_pair_register = is_pair_op && r1_f[0];
+  assign lpsw_unaligned       = (dec.op == OP_LPSW) && (ea[2:0] != 3'b000);
+  assign odd_pair_register    = is_pair_op && r1_f[0];
   assign odd_halfword_address = is_halfword_op && ea[0];
-  assign ex_odd_address = (dec.op == OP_EX) && ea[0];
-  assign ex_of_ex      = (dec.op == OP_EX) && ex_active_q;
+  assign fullword_unaligned   = is_fullword_op && (ea[1:0] != 2'b00);
+  assign ex_odd_address       = (dec.op == OP_EX) && ea[0];
+  assign ex_of_ex             = (dec.op == OP_EX) && ex_active_q;
 
   always_comb begin
     suppress      = 1'b0;
@@ -920,8 +953,8 @@ module ibm_s360_cpu #(
       suppress      = 1'b1;
       suppress_code = CODE_PROTECTION;
     end else if (lpsw_unaligned || odd_pair_register || odd_halfword_address ||
-                 ex_odd_address || cvb_cvd_unaligned || lm_unaligned ||
-                 ssk_isk_spec_bad || fp_reg_bad || fp_align_bad) begin
+                 fullword_unaligned || ex_odd_address || cvb_cvd_unaligned ||
+                 lm_unaligned || ssk_isk_spec_bad || fp_reg_bad || fp_align_bad) begin
       suppress      = 1'b1;
       suppress_code = CODE_SPECIF;
     end
@@ -933,6 +966,13 @@ module ibm_s360_cpu #(
                                psw_word[29:24],
                                ex_active_q ? ex_return_ia_q
                                            : (ia_cur + {20'd0, len})};
+
+  // Post-decode raise helper (A22-6821-7 p. 67): when EXECUTE's subject
+  // instruction interrupts, old PSW records EXECUTE's ILC (2) and return IA.
+  logic [1:0]  raise_ilc;
+  logic [23:0] raise_ia;
+  assign raise_ilc = ex_active_q ? 2'd2 : ilc_q;
+  assign raise_ia  = ex_active_q ? ex_return_ia_q : (ia_cur + {20'd0, len_q});
 
   // ---------------------------------------------------------------------------
   // PSW
@@ -961,9 +1001,10 @@ module ibm_s360_cpu #(
   logic [7:0]  psw_sysmask_in;
 
   ibm_s360_psw u_psw (
-      .clk       (clk),
-      .rst_n     (rst_n),
-      .reset_ia  (RESET_IA),
+      .clk        (clk),
+      .rst_n      (rst_n),
+      .sys_reset  (sys_reset),
+      .reset_ia   (RESET_IA),
       .load      (psw_load),
       .load_data (psw_load_data),
       .set_ia    (psw_set_ia),
@@ -1196,11 +1237,11 @@ module ibm_s360_cpu #(
   logic [63:0]  srdl_result;
   logic [63:0]  sldl_result;
 
-  assign sla_wide  = {65'd0, gpr[r1_f][30:0]} << shift_count;
+  assign sla_wide  = {{65{gpr[r1_f][31]}}, gpr[r1_f][30:0]} << shift_count;
   assign sla_ovf   = |(sla_wide[95:31] ^ {65{gpr[r1_f][31]}});
   assign sla_result = {gpr[r1_f][31], sla_wide[30:0]};
 
-  assign slda_wide = {65'd0, gpr[r1_f][30:0], gpr[r1_f | 4'd1]} << shift_count;
+  assign slda_wide = {{65{gpr[r1_f][31]}}, gpr[r1_f][30:0], gpr[r1_f | 4'd1]} << shift_count;
   assign slda_ovf  = |(slda_wide[127:63] ^ {65{gpr[r1_f][31]}});
   assign slda_result = {gpr[r1_f][31], slda_wide[62:0]};
 
@@ -1347,13 +1388,13 @@ module ibm_s360_cpu #(
 
   // Whole-field protection for the character SS group. A field of at most 256
   // bytes spans at most two 2 KiB blocks, so its two end bytes cover it.
+  // TR/TRT check each referenced table byte in S_SS_B (p. 51); ED/EDMK check
+  // each fetched source byte in S_SS_B (p. 59).
   logic ss_prot_bad;
   assign ss_prot_bad = ss_op &&
       ((ss_writes && !dec_range_perm(ss_addr1, ss_last1, 1'b1)) ||
        !dec_range_perm(ss_addr1, ss_last1, 1'b0) ||
-       !dec_range_perm(ss_addr2, ss_last2, 1'b0) ||
-       (((dec.op == OP_TR) || (dec.op == OP_TRT)) &&
-        !dec_range_perm(ss_addr2, ss_addr2 + 24'h00_00FF, 1'b0)));
+       (!tr_trt_op && !ed_op && !dec_range_perm(ss_addr2, ss_last2, 1'b0)));
 
   // ---------------------------------------------------------------------------
   // Decimal field checks (pp. 34, 38-40), evaluated before the first byte.
@@ -1739,7 +1780,7 @@ module ibm_s360_cpu #(
     end
     dec_mp_lead_ok = 1'b1;
     for (int i = 0; i < DEC_ACC_DIGITS; i++) begin
-      if ((i >= 2*(dec_n1_i - dec_n2_i)) && (i <= 2*dec_n1_i - 2)) begin
+      if ((i >= 2*(dec_n1_i - dec_n2_i) - 1) && (i <= 2*dec_n1_i - 2)) begin
         dec_mp_lead_ok &= (dec_acc1_q[4*i +: 4] == 4'd0);
       end
     end
@@ -1881,10 +1922,11 @@ module ibm_s360_cpu #(
         mem_addr  = CSW_ADDR + 24'd4;
         mem_we    = 1'b1;
         mem_wdata = csw_buf_q[31:0];
-        mem_wbe   = 4'hF;
+        // SIO/HIO CC 1 stores only the CSW status field (bytes 4-5, p. 119).
+        mem_wbe   = csw_status_only_q ? 4'b1100 : 4'hF;
       end
       S_IPL_DEV: begin
-        // Store IPL device address into storage halfword 0x000002-0x000003 (p. 106).
+        // Store IPL device address into storage halfword 0x000002-0x000003 (p. 123).
         mem_addr  = 24'h00_0000;
         mem_we    = 1'b1;
         mem_wdata = {16'd0, 5'd0, ch_ipl_addr_q};
@@ -1922,7 +1964,7 @@ module ibm_s360_cpu #(
   assign len_of_first_byte = s360_len_bytes(read_byte[7:6]);
 
   always_ff @(posedge clk) begin
-    if (!rst_n) begin
+    if (!rst_n || sys_reset) begin
       state        <= S_CHECK;
       ia_cur       <= RESET_IA;
       cnt          <= 3'd0;
@@ -1973,6 +2015,7 @@ module ibm_s360_cpu #(
       ss_i_q       <= 9'd0;
       ss_b1_q      <= 8'd0;
       ss_b2_q      <= 8'd0;
+      ss_any_nz_q  <= 1'b0;
       ed_fill_q    <= 8'd0;
       ed_src_q     <= 24'd0;
       ed_byte_q    <= 8'd0;
@@ -2020,23 +2063,31 @@ module ibm_s360_cpu #(
       new_hi_q     <= 32'd0;
       lpsw_lo_q    <= 32'd0;
       lpsw_hi_q    <= 32'd0;
-      ovf_q           <= 1'b0;
-      ext_pending_q   <= 1'b0;
-      ch_cpu_req_q    <= 1'b0;
-      ch_cpu_op_q     <= 2'd0;
-      ch_cpu_addr_q   <= 11'd0;
-      ch_cpu_caw_q    <= 32'd0;
-      ch_ipl_start_q  <= 1'b0;
-      ch_ipl_addr_q   <= 11'd0;
-      ch_io_int_ack_q <= 1'b0;
-      csw_buf_q       <= 64'd0;
-      csw_then_int_q  <= 1'b0;
-      ipl_active_q    <= 1'b0;
-      for (int i = 0; i < GPR_COUNT; i++) begin
-        gpr[i] <= 32'd0;
-      end
-      for (int i = 0; i < 4; i++) begin
-        fpr[i] <= 64'd0;
+      ovf_q               <= 1'b0;
+      ext_timer_pending_q <= 1'b0;
+      ext_key_pending_q   <= 1'b0;
+      ch_cpu_req_q        <= 1'b0;
+      ch_cpu_op_q         <= 2'd0;
+      ch_cpu_addr_q       <= 11'd0;
+      ch_cpu_caw_q        <= 32'd0;
+      ch_ipl_start_q      <= 1'b0;
+      ch_ipl_addr_q       <= 11'd0;
+      ch_io_int_ack_q     <= 1'b0;
+      csw_buf_q           <= 64'd0;
+      csw_then_int_q      <= 1'b0;
+      csw_status_only_q   <= 1'b0;
+      ipl_active_q        <= 1'b0;
+      ipl_failed_q        <= 1'b0;
+      stopped_q           <= 1'b0;
+      // A22-6821-7 p. 123: general and floating-point registers remain
+      // unchanged across System Reset / LOAD; only power-on rst_n clears them.
+      if (!rst_n) begin
+        for (int i = 0; i < GPR_COUNT; i++) begin
+          gpr[i] <= 32'd0;
+        end
+        for (int i = 0; i < 4; i++) begin
+          fpr[i] <= 64'd0;
+        end
       end
       for (int i = 0; i < 6; i++) begin
         ib[i] <= 8'd0;
@@ -2047,51 +2098,67 @@ module ibm_s360_cpu #(
       ch_ipl_start_q  <= 1'b0;
       ch_io_int_ack_q <= 1'b0;
       if (ext_timer_req) begin
-        ext_pending_q <= 1'b1;
+        ext_timer_pending_q <= 1'b1;
+      end
+      if (ext_int_key_req) begin
+        ext_key_pending_q <= 1'b1;
       end
       if (key_we) begin
         st_key[key_block] <= {key_fetch_protect, key_data};
       end
       // Cycle-stealing DMA: pause CPU states that use the storage port while
-      // the channel owns the bus, except wait states that only watch channel done.
-      if (!ch_mem_req || (state == S_IO_WAIT) || (state == S_IPL_WAIT)) begin
+      // the channel owns the bus, except wait states that do not use storage
+      // (including S_FP_WAIT so 1-cycle fpu_done is never missed, #20).
+      if (!ch_mem_req || (state == S_IO_WAIT) || (state == S_IPL_WAIT) ||
+          (state == S_FP_WAIT) || (state == S_IPL_FAIL)) begin
       unique case (state)
         S_CHECK: begin
-          // Standalone IPL request (A22-6821-7 pp. 105-107).
+          stopped_q <= 1'b0;
+          // Standalone IPL request (A22-6821-7 p. 123).
           if (ipl_req && !ch_busy) begin
-            ch_ipl_start_q <= 1'b1;
-            ch_ipl_addr_q  <= ipl_dev_addr;
-            ipl_active_q   <= 1'b1;
-            ext_pending_q  <= 1'b0;
-            int_pending_q  <= 1'b0;
-            state          <= S_IPL_WAIT;
+            ch_ipl_start_q      <= 1'b1;
+            ch_ipl_addr_q       <= ipl_dev_addr;
+            ipl_active_q        <= 1'b1;
+            ipl_failed_q        <= 1'b0;
+            ext_timer_pending_q <= 1'b0;
+            ext_key_pending_q   <= 1'b0;
+            int_pending_q       <= 1'b0;
+            state               <= S_IPL_WAIT;
+          end else if (int_pending_q) begin
+            // A22-6821-7 p. 83: Program / SVC interruption is ALWAYS taken first,
+            // before external or I/O interruptions.
+            state <= S_INT_OLD0;
+          end else if (stop_req) begin
+            // Manual STOP key (p. 125): pause at instruction boundary without
+            // resetting registers, PSW, or channel; external requests keep latching.
+            stopped_q <= 1'b1;
+            state     <= S_CHECK;
+          end else if (ext_any_pending && psw_word[56]) begin
+            // A22-6821-7 pp. 82-83: External interruption (timer 0080, interrupt
+            // key 0040) is taken after Program/SVC and before I/O; also ends wait.
+            int_code_q          <= ext_int_code;
+            int_psw_q           <= {psw_word[63:48], ext_int_code, psw_word[31:0]};
+            int_old_addr_q      <= EXTERNAL_OLD_PSW;
+            int_new_addr_q      <= EXTERNAL_NEW_PSW;
+            ext_timer_pending_q <= 1'b0;
+            ext_key_pending_q   <= 1'b0;
+            state               <= S_INT_OLD0;
           end else if (ch_io_int_pending && (ch_io_int_addr[10:8] < 3'd7) &&
                        psw_word[63 - {3'd0, ch_io_int_addr[10:8]}]) begin
-            // Enabled I/O interruption (A22-6821-7 pp. 15-17, 98-100):
-            // store pending CSW at 0x40, then swap PSWs at 0x38/0x78 with
+            // Enabled I/O interruption (A22-6821-7 pp. 15-17, 83, 98-100):
+            // store pending full CSW at 0x40, then swap PSWs at 0x38/0x78 with
             // interruption code = 11-bit I/O address and ILC = 0.
-            csw_buf_q       <= ch_io_int_csw;
-            csw_then_int_q  <= 1'b1;
-            ch_io_int_ack_q <= 1'b1;
-            int_code_q      <= {5'd0, ch_io_int_addr};
-            int_psw_q       <= {psw_word[63:48], 5'd0, ch_io_int_addr, 2'd0, psw_word[29:0]};
-            int_old_addr_q  <= IO_OLD_PSW;
-            int_new_addr_q  <= IO_NEW_PSW;
-            state           <= S_CSW_W0;
-          end else if (ext_pending_q && psw_word[56]) begin
-            // An external (timer) interruption is accepted before any fetch and
-            // also ends the wait state (A22-6821-7 p. 17). A masked request
-            // stays pending until the system-mask bit 7 is set.
-            int_code_q     <= CODE_TIMER;
-            int_psw_q      <= {psw_word[63:48], CODE_TIMER, psw_word[31:0]};
-            int_old_addr_q <= EXTERNAL_OLD_PSW;
-            int_new_addr_q <= EXTERNAL_NEW_PSW;
-            ext_pending_q  <= 1'b0;
-            state          <= S_INT_OLD0;
+            csw_buf_q         <= ch_io_int_csw;
+            csw_then_int_q    <= 1'b1;
+            csw_status_only_q <= 1'b0;
+            ch_io_int_ack_q   <= 1'b1;
+            int_code_q        <= {5'd0, ch_io_int_addr};
+            int_psw_q         <= {psw_word[63:48], 5'd0, ch_io_int_addr, 2'd0, psw_word[29:0]};
+            int_old_addr_q    <= IO_OLD_PSW;
+            int_new_addr_q    <= IO_NEW_PSW;
+            state             <= S_CSW_W0;
           end else if (psw_wait) begin
             state <= S_CHECK;
-          end else if (int_pending_q) begin
-            state <= S_INT_OLD0;
           end else if (out_of_range(psw_ia)) begin
             // Instruction halfword outside installed storage (p. 72). No
             // instruction was fetched, so the old PSW keeps the instruction
@@ -2205,16 +2272,16 @@ module ibm_s360_cpu #(
           // operations are checked with their fields below.
           if (needs_store && !ss_op && !store_permitted(ea_q)) begin
             int_code_q     <= CODE_PROTECTION;
-            int_psw_q      <= {psw_word[63:48], CODE_PROTECTION, ilc_q,
-                               psw_word[29:24], (ia_cur + {20'd0, len_q})};
+            int_psw_q      <= {psw_word[63:48], CODE_PROTECTION, raise_ilc,
+                               psw_word[29:24], raise_ia};
             int_pending_q  <= 1'b1;
             int_old_addr_q <= PROGRAM_OLD_PSW;
             int_new_addr_q <= PROGRAM_NEW_PSW;
             state          <= S_CHECK;
           end else if (is_divide_op && div_overflow) begin
             int_code_q     <= CODE_DIVIDE;
-            int_psw_q      <= {psw_word[63:48], CODE_DIVIDE, ilc_q,
-                               psw_word[29:24], (ia_cur + {20'd0, len_q})};
+            int_psw_q      <= {psw_word[63:48], CODE_DIVIDE, raise_ilc,
+                               psw_word[29:24], raise_ia};
             int_pending_q  <= 1'b1;
             int_old_addr_q <= PROGRAM_OLD_PSW;
             int_new_addr_q <= PROGRAM_NEW_PSW;
@@ -2223,8 +2290,8 @@ module ibm_s360_cpu #(
             // Supervisor-call interruption: instruction bits 8-15 become old
             // PSW bits 24-31, bits 16-23 are zero, old/new PSWs at 0x20/0x60.
             int_code_q     <= {8'h00, b1};
-            int_psw_q      <= {psw_word[63:48], 8'h00, b1, ilc_q,
-                               psw_word[29:24], (ia_cur + {20'd0, len_q})};
+            int_psw_q      <= {psw_word[63:48], 8'h00, b1, raise_ilc,
+                               psw_word[29:24], raise_ia};
             int_pending_q  <= 1'b1;
             int_old_addr_q <= SUPERVISOR_OLD_PSW;
             int_new_addr_q <= SUPERVISOR_NEW_PSW;
@@ -2364,12 +2431,11 @@ module ibm_s360_cpu #(
               OP_SPM: begin
                 // "Bits 2-7 of the general register specified by the R1 field
                 // replace the condition code and the program mask bits of the
-                // current psw" (p. 72): register bit 2 -> PSW bit 34 (CC high),
-                // register bit 4 -> PSW bit 36 (fixed-point-overflow mask).
+                // current psw" (A22-6821-7 p. 73): manual bit 2 is Verilog bit 29.
                 spm_cc_en_q <= 1'b1;
-                spm_cc_q    <= {gpr[r1_f][2], gpr[r1_f][3]};
+                spm_cc_q    <= gpr[r1_f][29:28];
                 pmask_en_q  <= 1'b1;
-                pmask_q     <= {gpr[r1_f][4], gpr[r1_f][5], gpr[r1_f][6], gpr[r1_f][7]};
+                pmask_q     <= gpr[r1_f][27:24];
               end
               OP_SSM: begin
                 sysmask_en_q <= 1'b1;
@@ -2541,8 +2607,7 @@ module ibm_s360_cpu #(
               int_code_q     <= ss_range_bad ? CODE_ADDRESSING : CODE_PROTECTION;
               int_psw_q      <= {psw_word[63:48],
                                  ss_range_bad ? CODE_ADDRESSING : CODE_PROTECTION,
-                                 ilc_q, psw_word[29:24],
-                                 (ia_cur + {20'd0, len_q})};
+                                 raise_ilc, psw_word[29:24], raise_ia};
               int_pending_q  <= 1'b1;
               int_old_addr_q <= PROGRAM_OLD_PSW;
               int_new_addr_q <= PROGRAM_NEW_PSW;
@@ -2558,8 +2623,7 @@ module ibm_s360_cpu #(
                                  dec_range_bad ? CODE_ADDRESSING
                                : dec_prot_bad  ? CODE_PROTECTION
                                                : CODE_SPECIF,
-                                 ilc_q, psw_word[29:24],
-                                 (ia_cur + {20'd0, len_q})};
+                                 raise_ilc, psw_word[29:24], raise_ia};
               int_pending_q  <= 1'b1;
               int_old_addr_q <= PROGRAM_OLD_PSW;
               int_new_addr_q <= PROGRAM_NEW_PSW;
@@ -2568,8 +2632,7 @@ module ibm_s360_cpu #(
               int_code_q     <= cvb_cvd_range_bad ? CODE_ADDRESSING : CODE_PROTECTION;
               int_psw_q      <= {psw_word[63:48],
                                  cvb_cvd_range_bad ? CODE_ADDRESSING : CODE_PROTECTION,
-                                 ilc_q, psw_word[29:24],
-                                 (ia_cur + {20'd0, len_q})};
+                                 raise_ilc, psw_word[29:24], raise_ia};
               int_pending_q  <= 1'b1;
               int_old_addr_q <= PROGRAM_OLD_PSW;
               int_new_addr_q <= PROGRAM_NEW_PSW;
@@ -2590,7 +2653,8 @@ module ibm_s360_cpu #(
                          (fp_rx_short_op && (dec.op != OP_LE) && (dec.op != OP_STE))) begin
               state <= S_FP_WAIT;
             end else if (ss_op) begin
-              state <= S_SS_A;
+              ss_any_nz_q <= 1'b0;
+              state       <= S_SS_A;
             end else if (dec_ss_op || cvb_cvd_op) begin
               // Decimal entry: field geometry, loop indices and flags.
               dec_addr1_q   <= ss_addr1;
@@ -2735,37 +2799,56 @@ module ibm_s360_cpu #(
           if (ed_op) begin
             // EDIT: compute the result character and the new indicator
             // state from the pattern byte and the examined source byte.
-            ss_b2_q       <= ed_out;
-            ed_sig_q      <= ed_sig_next;
-            ed_nonzero_q  <= ed_nonzero_next;
-            ed_term_q     <= ed_hi_sign;
-            if (ed_fetch) begin
-              ed_byte_q <= read_byte;
-              ed_src_q  <= ed_src_q + 24'd1;
-            end
-            ed_use_lo_q   <= ed_use_lo_next;
-            if (ed_mark) begin
-              // The address of each first significant result character goes
-              // into general register 1, bits 8-31 (p. 60).
-              wr_en_q  <= 1'b1;
-              wr_idx_q <= 4'd1;
-              res_q    <= {gpr[1][31:24], ss_a1_cur};
-            end
             if (ed_fetch_raise) begin
               int_code_q     <= out_of_range(ed_src_q) ? CODE_ADDRESSING
                                                        : CODE_PROTECTION;
               int_psw_q      <= {psw_word[63:48],
                                  out_of_range(ed_src_q) ? CODE_ADDRESSING
                                                         : CODE_PROTECTION,
-                                 ilc_q, psw_word[29:24],
-                                 (ia_cur + {20'd0, len_q})};
+                                 raise_ilc, psw_word[29:24], raise_ia};
+              int_pending_q  <= 1'b1;
+              int_old_addr_q <= PROGRAM_OLD_PSW;
+              int_new_addr_q <= PROGRAM_NEW_PSW;
+              state          <= S_CHECK;
+            end else if (ed_hi_sign) begin
+              // A22-6821-7 pp. 57, 61: sign code in high nibble of source byte
+              // causes a data exception (code 7), operation terminated.
+              int_code_q     <= CODE_DATA;
+              int_psw_q      <= {psw_word[63:48], CODE_DATA,
+                                 raise_ilc, psw_word[29:24], raise_ia};
               int_pending_q  <= 1'b1;
               int_old_addr_q <= PROGRAM_OLD_PSW;
               int_new_addr_q <= PROGRAM_NEW_PSW;
               state          <= S_CHECK;
             end else begin
+              ss_b2_q       <= ed_out;
+              ed_sig_q      <= ed_sig_next;
+              ed_nonzero_q  <= ed_nonzero_next;
+              ed_term_q     <= 1'b0;
+              if (ed_fetch) begin
+                ed_byte_q <= read_byte;
+                ed_src_q  <= ed_src_q + 24'd1;
+              end
+              ed_use_lo_q   <= ed_use_lo_next;
+              if (ed_mark) begin
+                // The address of each first significant result character goes
+                // into general register 1, bits 8-31 (p. 60).
+                wr_en_q  <= 1'b1;
+                wr_idx_q <= 4'd1;
+                res_q    <= {gpr[1][31:24], ss_a1_cur};
+              end
               state <= S_SS_C;
             end
+          end else if (tr_trt_op && (out_of_range(ss_a2_cur) || !fetch_permitted(ss_a2_cur))) begin
+            // A22-6821-7 p. 51: TR/TRT only check table bytes actually referenced.
+            int_code_q     <= out_of_range(ss_a2_cur) ? CODE_ADDRESSING : CODE_PROTECTION;
+            int_psw_q      <= {psw_word[63:48],
+                               out_of_range(ss_a2_cur) ? CODE_ADDRESSING : CODE_PROTECTION,
+                               raise_ilc, psw_word[29:24], raise_ia};
+            int_pending_q  <= 1'b1;
+            int_old_addr_q <= PROGRAM_OLD_PSW;
+            int_new_addr_q <= PROGRAM_NEW_PSW;
+            state          <= S_CHECK;
           end else begin
             ss_b2_q <= read_byte;
             state   <= S_SS_C;
@@ -2805,6 +2888,19 @@ module ibm_s360_cpu #(
               cc_q    <= 2'd0;
               state   <= S_COMMIT;
             end else begin
+              ss_i_q <= ss_i_q + 9'd1;
+              state  <= S_SS_A;
+            end
+          end else if ((dec.op == OP_NC) || (dec.op == OP_OC) || (dec.op == OP_XC)) begin
+            // A22-6821-7 pp. 55-56: CC = 0 if result field is all zero, else 1.
+            if (ss_i_q == {1'b0, ss_len_q}) begin
+              cc_we_q <= 1'b1;
+              cc_q    <= (ss_any_nz_q || (ss_merged_byte != 8'd0)) ? 2'd1 : 2'd0;
+              state   <= S_COMMIT;
+            end else begin
+              if (ss_merged_byte != 8'd0) begin
+                ss_any_nz_q <= 1'b1;
+              end
               ss_i_q <= ss_i_q + 9'd1;
               state  <= S_SS_A;
             end
@@ -2880,8 +2976,8 @@ module ibm_s360_cpu #(
               dec_dbl_q[31:0] <= read_word;
               if (dec_cvb_bad) begin
                 int_code_q     <= CODE_DATA;
-                int_psw_q      <= {psw_word[63:48], CODE_DATA, ilc_q,
-                                   psw_word[29:24], (ia_cur + {20'd0, len_q})};
+                int_psw_q      <= {psw_word[63:48], CODE_DATA, raise_ilc,
+                                   psw_word[29:24], raise_ia};
                 int_pending_q  <= 1'b1;
                 int_old_addr_q <= PROGRAM_OLD_PSW;
                 int_new_addr_q <= PROGRAM_NEW_PSW;
@@ -2962,13 +3058,20 @@ module ibm_s360_cpu #(
               end else if (!dec_pass2_q) begin
                 if (dec_add_bad) begin
                   int_code_q     <= CODE_DATA;
-                  int_psw_q      <= {psw_word[63:48], CODE_DATA, ilc_q,
-                                     psw_word[29:24], (ia_cur + {20'd0, len_q})};
+                  int_psw_q      <= {psw_word[63:48], CODE_DATA, raise_ilc,
+                                     psw_word[29:24], raise_ia};
                   int_pending_q  <= 1'b1;
                   int_old_addr_q <= PROGRAM_OLD_PSW;
                   int_new_addr_q <= PROGRAM_NEW_PSW;
                   state          <= S_CHECK;
                 end else begin
+                  logic dec_zero_next_same;
+                  logic dec_diff_next;
+                  dec_zero_next_same = dec_zero_q && (dec_d2[3:0] == 4'd0) &&
+                                       ((dec_k_q == 5'd0) || (dec_d1[3:0] == 4'd0));
+                  dec_diff_next      = dec_diff_q ||
+                                       ((dec_k_q != 5'd0) && (dec_a_lo != dec_b_lo)) ||
+                                       (dec_a_hi != dec_b_hi);
                   if (dec_k_q == 5'd0) begin
                     dec_s1_q <= dec_a_lo;
                     dec_s2_q <= dec_b_lo;
@@ -2981,8 +3084,7 @@ module ibm_s360_cpu #(
                                    ((dec_b_hi != 4'd0) ||
                                     ((dec_k_q != 5'd0) && (dec_b_lo != 4'd0))));
                   end else if (dec_same_now) begin
-                    dec_zero_q  <= dec_zero_q && (dec_d2[3:0] == 4'd0) &&
-                                   ((dec_k_q == 5'd0) || (dec_d1[3:0] == 4'd0));
+                    dec_zero_q  <= dec_zero_next_same;
                     dec_ovf_q   <= dec_ovf_q ||
                                    (dec_c2 && ((dec_k_q + 5'd1) >= dec_n1_w)) ||
                                    ((dec_k_q >= dec_n1_w) &&
@@ -3007,7 +3109,8 @@ module ibm_s360_cpu #(
                     dec_carry_q <= 1'b0;
                     dec_k_q     <= 5'd0;
                     if (dec.op != OP_ZAP) begin
-                      dec_zero_q <= dec_same_now ? dec_zero_q : !dec_diff_q;
+                      // Fold current byte's zero/diff into dec_zero_q (#10).
+                      dec_zero_q <= dec_same_now ? dec_zero_next_same : !dec_diff_next;
                     end
                     state <= S_DEC_A;          // pass 2 refetches byte 0
                   end else begin
@@ -3040,16 +3143,17 @@ module ibm_s360_cpu #(
               if (dec_fin_q) begin
                 // Finalize: 0 equal, 1 first low, 2 first high (p. 38); a
                 // zero value compares equal regardless of the sign nibble.
+                // When both operands are negative, larger magnitude is smaller (#9).
                 cc_we_q <= 1'b1;
                 cc_q    <= dec_zero_q ? 2'd0
                          : (dec_min1 != dec_min2_eff) ?
                            (dec_min1 ? 2'd1 : 2'd2)
-                         : (dec_diff_q ? (dec_big_a_q ? 2'd2 : 2'd1) : 2'd0);
+                         : (dec_diff_q ? ((dec_big_a_q ^ dec_min1) ? 2'd2 : 2'd1) : 2'd0);
                 state   <= S_COMMIT;
               end else if (dec_add_bad) begin
                 int_code_q     <= CODE_DATA;
-                int_psw_q      <= {psw_word[63:48], CODE_DATA, ilc_q,
-                                   psw_word[29:24], (ia_cur + {20'd0, len_q})};
+                int_psw_q      <= {psw_word[63:48], CODE_DATA, raise_ilc,
+                                   psw_word[29:24], raise_ia};
                 int_pending_q  <= 1'b1;
                 int_old_addr_q <= PROGRAM_OLD_PSW;
                 int_new_addr_q <= PROGRAM_NEW_PSW;
@@ -3117,9 +3221,8 @@ module ibm_s360_cpu #(
                   // Invalid sign or digit code, or a multiplicand without
                   // the required high-order zeros: data exception (p. 40).
                   int_code_q     <= CODE_DATA;
-                  int_psw_q      <= {psw_word[63:48], CODE_DATA, ilc_q,
-                                     psw_word[29:24],
-                                     (ia_cur + {20'd0, len_q})};
+                  int_psw_q      <= {psw_word[63:48], CODE_DATA, raise_ilc,
+                                     psw_word[29:24], raise_ia};
                   int_pending_q  <= 1'b1;
                   int_old_addr_q <= PROGRAM_OLD_PSW;
                   int_new_addr_q <= PROGRAM_NEW_PSW;
@@ -3128,9 +3231,8 @@ module ibm_s360_cpu #(
                   // Division by zero: decimal-divide exception, suppressed
                   // (pp. 39-40).
                   int_code_q     <= CODE_DEC_DIVIDE;
-                  int_psw_q      <= {psw_word[63:48], CODE_DEC_DIVIDE, ilc_q,
-                                     psw_word[29:24],
-                                     (ia_cur + {20'd0, len_q})};
+                  int_psw_q      <= {psw_word[63:48], CODE_DEC_DIVIDE, raise_ilc,
+                                     psw_word[29:24], raise_ia};
                   int_pending_q  <= 1'b1;
                   int_old_addr_q <= PROGRAM_OLD_PSW;
                   int_new_addr_q <= PROGRAM_NEW_PSW;
@@ -3241,8 +3343,8 @@ module ibm_s360_cpu #(
             // exception; the operation is suppressed (pp. 39-40).
             if (({1'b0, dec_step_q} >= dec_qlen) && (dec_j_q != 5'd0)) begin
               int_code_q     <= CODE_DEC_DIVIDE;
-              int_psw_q      <= {psw_word[63:48], CODE_DEC_DIVIDE, ilc_q,
-                                 psw_word[29:24], (ia_cur + {20'd0, len_q})};
+              int_psw_q      <= {psw_word[63:48], CODE_DEC_DIVIDE, raise_ilc,
+                                 psw_word[29:24], raise_ia};
               int_pending_q  <= 1'b1;
               int_old_addr_q <= PROGRAM_OLD_PSW;
               int_new_addr_q <= PROGRAM_NEW_PSW;
@@ -3317,9 +3419,7 @@ module ibm_s360_cpu #(
               // Suppressed FP divide exception (code 15): FPR and CC unchanged.
               int_code_q     <= fpu_exc_code;
               int_psw_q      <= {psw_word[63:48], fpu_exc_code,
-                                 (ex_active_q ? 2'd2 : ilc_q), psw_word[29:24],
-                                 (ex_active_q ? ex_return_ia_q
-                                              : (ia_cur + {20'd0, len_q}))};
+                                 raise_ilc, psw_word[29:24], raise_ia};
               int_pending_q  <= 1'b1;
               int_old_addr_q <= PROGRAM_OLD_PSW;
               int_new_addr_q <= PROGRAM_NEW_PSW;
@@ -3354,9 +3454,10 @@ module ibm_s360_cpu #(
             cc_we_q <= 1'b1;
             cc_q    <= ch_cpu_cc;
             if (ch_cpu_store_csw) begin
-              csw_buf_q      <= ch_cpu_csw;
-              csw_then_int_q <= 1'b0;
-              state          <= S_CSW_W0;
+              csw_buf_q         <= ch_cpu_csw;
+              csw_then_int_q    <= 1'b0;
+              csw_status_only_q <= ch_cpu_csw_status_only;
+              state             <= ch_cpu_csw_status_only ? S_CSW_W1 : S_CSW_W0;
             end else begin
               state <= S_COMMIT;
             end
@@ -3376,11 +3477,27 @@ module ibm_s360_cpu #(
         S_IPL_WAIT: begin
           if (ch_ipl_done) begin
             if (ch_ipl_err) begin
+              // A22-6821-7 p. 123: failed IPL leaves CPU idle with load light on (#34).
               ipl_active_q <= 1'b0;
-              state        <= S_CHECK;
+              ipl_failed_q <= 1'b1;
+              state        <= S_IPL_FAIL;
             end else begin
               state <= S_IPL_DEV;
             end
+          end
+        end
+
+        S_IPL_FAIL: begin
+          // Remain idle with load light on until sys_reset, rst_n, or a new IPL request.
+          if (ipl_req && !ch_busy) begin
+            ch_ipl_start_q      <= 1'b1;
+            ch_ipl_addr_q       <= ipl_dev_addr;
+            ipl_active_q        <= 1'b1;
+            ipl_failed_q        <= 1'b0;
+            ext_timer_pending_q <= 1'b0;
+            ext_key_pending_q   <= 1'b0;
+            int_pending_q       <= 1'b0;
+            state               <= S_IPL_WAIT;
           end
         end
 
@@ -3424,14 +3541,18 @@ module ibm_s360_cpu #(
                      ((state == S_EXEC) && ((is_divide_op && div_overflow) ||
                                             (dec.op == OP_SVC))) ||
                      dec_raise ||
-                     ((state == S_SS_B) && ed_fetch_raise) ||
+                     ((state == S_SS_B) && (ed_fetch_raise || ed_hi_sign ||
+                                            (tr_trt_op && (out_of_range(ss_a2_cur) ||
+                                                           !fetch_permitted(ss_a2_cur))))) ||
                      ((state == S_FP_WAIT) && fpu_done && fpu_exc_valid && fpu_exc_suppress) ||
                      ((state == S_COMMIT) && (ovf_int_q || fp_exc_valid_q));
   assign int_raise_cc_same = ((state == S_DECODE) && suppress) ||
                              ((state == S_EXEC) && ((is_divide_op && div_overflow) ||
                                                     (dec.op == OP_SVC))) ||
                              dec_raise ||
-                             ((state == S_SS_B) && ed_fetch_raise) ||
+                             ((state == S_SS_B) && (ed_fetch_raise || ed_hi_sign ||
+                                                    (tr_trt_op && (out_of_range(ss_a2_cur) ||
+                                                                   !fetch_permitted(ss_a2_cur))))) ||
                              ((state == S_FP_WAIT) && fpu_done && fpu_exc_valid && fpu_exc_suppress);
   assign int_raise_len = ((state == S_DECODE) && suppress) ? len : len_q;
 `endif
@@ -3440,6 +3561,9 @@ module ibm_s360_cpu #(
   // Outputs
   // ---------------------------------------------------------------------------
   assign ipl_active    = ipl_active_q;
+  assign ipl_failed    = ipl_failed_q;
+  assign stopped       = stopped_q || (state == S_IPL_FAIL);
+  assign io_ch_busy    = ch_busy;
   assign ovf_pending   = ovf_q;
   assign int_code_dbg  = int_code_dbg_q;
   assign int_taken     = !ch_mem_req && (state == S_INT_LOAD);
@@ -3485,12 +3609,15 @@ module ibm_s360_cpu #(
   ibm_s360_cpu_props formal_properties (
       .clk             (clk),
       .rst_n           (rst_n),
+      .sys_reset       (sys_reset),
       .state           (state),
       .ch_mem_req      (ch_mem_req),
       .dec_valid       (dec.valid),
       .op              (dec.op),
       .len_q           (len_q),
       .ilc_q           (ilc_q),
+      .ex_active       (ex_active_q),
+      .ex_return_ia    (ex_return_ia_q),
       .ia_cur          (ia_cur),
       .next_ia_q       (next_ia_q),
       .branch_target   (branch_target),

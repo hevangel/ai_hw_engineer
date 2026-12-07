@@ -79,6 +79,8 @@ module tb_ibm_s360_periph;
   logic [511:0] gpr_dbg;
   logic [255:0] fpr_dbg;
 
+  logic ipl_failed_tb, stopped_tb, io_ch_busy_tb;
+
   ibm_s360_cpu #(.RESET_IA(24'h00_0100)) u_cpu (
       .clk             (clk),
       .rst_n           (cpu_rst_n),
@@ -86,6 +88,9 @@ module tb_ibm_s360_periph;
       .ipl_req         (ipl_req),
       .ipl_dev_addr    (ipl_dev_addr),
       .ipl_active      (ipl_active),
+      .ipl_failed      (ipl_failed_tb),
+      .stopped         (stopped_tb),
+      .io_ch_busy      (io_ch_busy_tb),
       .io_chan_present (io_chan_present),
       .io_dev_present  (io_dev_present),
       .io_dev_ready    (io_dev_ready),
@@ -289,6 +294,7 @@ module tb_ibm_s360_periph;
   ibm_s360_2311 #(.NUM_CYLS(4), .NUM_HEADS(2), .TRACK_BYTES(1024)) u_2311 (
       .clk          (clk),
       .rst_n        (rst_n),
+      .ch_busy      (io_ch_busy_tb),
       .dev_ready    (dev_ready[3]),
       .dev_cmd_valid(dev_cmd_valid[3]),
       .dev_cmd_code (dev_cmd_code),
@@ -573,10 +579,10 @@ module tb_ibm_s360_periph;
     // Search ID arg (5 bytes at 0x248): CC=0001, HH=0001, R=02
     poke_word(24'h00_0248, 32'h0001_0001);
     poke_word(24'h00_024C, 32'h0200_0000);
-    // Write payload (8 bytes at 0x250) + File Mask write-inhibit 0x0C at 0x258
+    // Write payload (8 bytes at 0x250) + File Mask write-inhibit 0x40 (2841 p. 14) at 0x258
     poke_word(24'h00_0250, 32'hCAFE_BABE);
     poke_word(24'h00_0254, 32'hFEED_FACE);
-    poke_word(24'h00_0258, 32'h0C00_0000);
+    poke_word(24'h00_0258, 32'h4000_0000);
 
     // Channel program 1 (0x200): Seek -> Search ID R2 -> TIC 0x208 -> Read Data -> 0x260
     poke_dw(24'h00_0200, 64'h0700_0240_4000_0006); // Seek, CC=1
@@ -590,7 +596,7 @@ module tb_ibm_s360_periph;
     poke_dw(24'h00_0230, 64'h0800_0228_0000_0000);
     poke_dw(24'h00_0238, 64'h0500_0250_0000_0008); // Write Data 8B
 
-    // Channel program 3 (0x280): Set File Mask (0x0C) -> Write Data (inhibited -> UC!)
+    // Channel program 3 (0x280): Set File Mask (0x40) -> Write Data (inhibited -> UC!)
     poke_dw(24'h00_0280, 64'h1F00_0258_4000_0001);
     poke_dw(24'h00_0288, 64'h0500_0250_0000_0008);
     // Channel program 4 (0x290): Sense 6 bytes -> 0x2A0
@@ -612,7 +618,7 @@ module tb_ibm_s360_periph;
     check({disk_img[3*1024 + 28], disk_img[3*1024 + 29],
            disk_img[3*1024 + 30], disk_img[3*1024 + 31]} === 32'hFEED_FACE,
           "2311 Write Data updated disk image word 1");
-    check_word(24'h00_02A0, 32'h0200_0000, "2311 6-byte Sense byte 0 = 0x02 (write inhibit)");
+    check_word(24'h00_02A0, 32'h8004_0000, "2311 6-byte Sense = 0x8004 (Command Reject + File Protected)");
 
     // =========================================================================
     // Test 5: End-to-End Standalone Disk IPL from 2311 (0x190) booting a real

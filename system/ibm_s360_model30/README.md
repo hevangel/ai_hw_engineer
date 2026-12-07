@@ -27,30 +27,19 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -p 8080:8080 \
 
 Then open `http://localhost:8080/` in your browser. Use the **Quick IPL Demos** (`Card IPL`, `Disk IPL`, `Tape IPL`), the **2030 Operator Control Panel** (`LOAD`, `START`, `STOP`, `SYSTEM RESET`, `INTERRUPT`, `DISPLAY`/`ALTER`), the **1052 Console** / **2540 Card** / **2400 Tape Ring** controls, and **Capture FST** to inspect live Model 30 RTL waveforms in Surfer.
 
-To run all headless verification gates (lint, system simulation, persistent simulator build, HTTP backend + media bridge + FST waveform test, and Yosys synthesis):
-A browser web front panel and waveform capture (`host/` + `assets/web-interface-waveform.jpg`) are **not yet implemented** in this initial RTL system integration milestone (tracked in `#413`); therefore no screenshot is included. All hardware verification currently runs headlessly via Verilator and Yosys.
-
-## Run
-
-Run all Model 30 verification gates (strict Verilator `-Wall` lint, self-checking system simulation across all 6 peripherals and Card/Disk/Tape IPL, and Yosys synthesis + latch check) from the repository root using the project Docker image:
+To run all headless verification gates (strict Verilator `-Wall` lint, self-checking system simulation across all 6 peripherals and Card/Disk/Tape IPL, persistent simulator build, HTTP backend + media bridge + FST waveform + security tests, and Yosys synthesis):
 
 ```sh
 docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/work" -w /work/system/ibm_s360_model30 \
     ai-hw-engineer:latest sh ./scripts/run_all.sh
 ```
 
-No external copyrighted IBM firmware or OS images are required; the testbench and built-in IPL demos use original hand-assembled S/360 programs.
+No external copyrighted IBM firmware or OS images are required; the testbench (`tb/tb_ibm_s360_model30.sv`) and built-in IPL demos use original hand-assembled S/360 programs.
 
 ## Verification and boundaries
 
-- **Verified**: 2030 front-panel `MANUAL` `ALTER`/`DISPLAY`, `START`/`STOP`, `WAIT` lamp, `INTERRUPT` key external interruption (`0x18`/`0x58`), standalone **Card IPL (`0x00C`)** driving 1052 Console + 2540 Punch, standalone **Disk IPL (`0x190`)** reading 2311 CKD records and printing on 1403, standalone **Tape IPL (`0x180`)** printing on 1403 with Form Feed, persistent Verilator FST simulator + HTTP host media bridge (`scripts/test_backend.py`), and Yosys structural synthesis with zero latches.
+- **Verified**: 2030 front-panel `MANUAL` `ALTER`/`DISPLAY` (with out-of-range bounds check), `START`/`STOP` resume preserving PSW and GPRs, `SYSTEM RESET` preserving the 2540 card hopper, `WAIT` lamp, `INTERRUPT` key external interruption (`0x0040`, latched while stopped), location `0x50` interval timer decrement (`0x0080`), failed-IPL `LOAD` lamp retention, standalone **Card IPL (`0x00C`)** driving 1052 Console + 2540 Punch, standalone **Disk IPL (`0x190`)** reading 2311 CKD records and printing on 1403, standalone **Tape IPL (`0x180`)** printing on 1403 with Form Feed, persistent Verilator FST simulator + HTTP host media bridge with input/Origin/Content-Type validation (`scripts/test_backend.py`), and Yosys structural synthesis (`MEM_WORDS=256` smoke, zero latches).
 - **Not yet implemented / boundaries**: 2030 CCROS microcode and 1.5 µs core timing (`#388`), and historical BOS/360 / DOS/360 OS boot regressions (`#429`).
-No external copyrighted IBM firmware or OS images are required; the self-checking system testbench (`tb/tb_ibm_s360_model30.sv`) uses original hand-assembled S/360 programs.
-
-## Verification and boundaries
-
-- **Verified**: 2030 front-panel `MANUAL` `ALTER`/`DISPLAY`, `START`/`STOP`, `WAIT` lamp, `INTERRUPT` key external interruption (`0x18`/`0x58`), standalone **Card IPL (`0x00C`)** driving 1052 Console + 2540 Punch, standalone **Disk IPL (`0x190`)** reading 2311 CKD records and printing on 1403, standalone **Tape IPL (`0x180`)** printing on 1403 with Form Feed, and Yosys structural synthesis with zero latches.
-- **Not yet implemented / boundaries**: 2030 CCROS microcode and 1.5 µs core timing (`#388`), browser front panel and waveform viewer (`#413`), and historical BOS/360 / DOS/360 OS boot regressions (`#429`).
 
 - [Specification](spec/spec.md)
 - [Implementation plan](plans/implementation_plan.md)
