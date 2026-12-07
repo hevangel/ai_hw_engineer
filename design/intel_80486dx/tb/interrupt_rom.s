@@ -9,6 +9,7 @@ reset_entry:
     movw $0xf000, 0x62
     movw $stack_frame, 0x64
     movw $0xf000, 0x66
+    pushw $0xbabe
     lcall *0x64
     sti
     int $0x18
@@ -83,6 +84,10 @@ scan_done:
     jcxz strings_done
     jmp bad_scan
 strings_done:
+    pushw $0xface
+    popw 0x22c
+    cmpw $0xface, 0x22c
+    jne bad_scan
     popal
     pushfw
     popw %ax
@@ -94,7 +99,7 @@ stack_frame:
     movw %sp, %bp
     leaw -2(%bp), %sp
     leave
-    lret
+    lret $2
 
 near_target:
     ret

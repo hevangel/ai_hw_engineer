@@ -121,6 +121,7 @@ module intel_80486dx #(
     logic string_port_in, string_port_out, string_port_transfer, ins_probe;
     logic [15:0] d2_port;
     logic direction, push_stack, pop_stack, push_operand_read, indirect_near, indirect_read;
+    logic pop_memory, pop_operand_read, pop_operand_write;
     logic rmw_access, rmw_read, loop_taken;
     logic real_transfer, real_write, real_final, bad_vector, far_pointer_read;
     logic interrupt_shadow, irq_pending, irq_accept, protected_irq, deliver_page_fault;
@@ -489,13 +490,27 @@ module intel_80486dx #(
                     decode.dst = opcode[2:0];
                     decode.writes_reg = 1'b1;
                 end
-                8'hc3: decode.op = RET_NEAR;
+                8'h8f: if (reg_field == 0) begin
+                    decode.op = POP;
+                    decode.dst = rm_field;
+                    decode.memory_destination = modrm_mode != 2'b11;
+                    decode.writes_reg = !decode.memory_destination;
+                    // A SIB base of ESP observes the incremented stack pointer.
+                    decode.segment[15] = address32 && base_valid && base_reg == 3'd4;
+                end
+                8'hc2, 8'hc3: begin
+                    decode.op = RET_NEAR;
+                    decode.segment = immediate[15:0];
+                end
                 8'hc9: begin
                     decode.op = LEAVE;
                     decode.dst = 3'd5;
                     decode.writes_reg = 1'b1;
                 end
-                8'hcb: if (!cr0[0] && !operand32) decode.op = RET_FAR;
+                8'hca, 8'hcb: if (!cr0[0] && !operand32) begin
+                    decode.op = RET_FAR;
+                    decode.segment = immediate[15:0];
+                end
                 8'hcf: begin
                     if (!cr0[0] && !operand32) decode.op = IRET_REAL;
                     if (cr0[0] && operand32) decode.op = IRET_PROT;
@@ -725,6 +740,9 @@ module intel_80486dx #(
     assign push_operand_read = ex.op == PUSH && ex.memory_destination && read_step == 0;
     assign push_stack = (ex.op == PUSH && !push_operand_read) ||
                         (ex.op == CALL_NEAR && !indirect_read) || ex.op == PUSHF || ex.op == PUSH_SEG;
+    assign pop_memory = ex.op == POP && ex.memory_destination;
+    assign pop_operand_read = pop_memory && read_step == 0;
+    assign pop_operand_write = pop_memory && read_step != 0;
     assign pop_stack = ex.op == POP || ex.op == RET_NEAR || ex.op == POPF || ex.op == POP_SEG || ex.op == LEAVE;
     assign popf_mask = wb.writes_flags ? 32'h0004_7fd5 : 32'h0000_7fd5;
     always_comb begin
@@ -754,6 +772,7 @@ module intel_80486dx #(
             string_remaining[31:16] = ex.auxiliary[31:16];
         end
         stack_pointer = pop_stack ? ex.destination + 32'(io_size) : ex.destination - 32'(io_size);
+        if (ex.op == RET_NEAR) stack_pointer += 32'(ex.segment);
         if (!stack32) stack_pointer[31:16] = ex.destination[31:16];
     end
     assign scan_repeat = (ex.op == SCAS || ex.op == CMPS) && ex.repeat_string;
@@ -793,6 +812,7 @@ module intel_80486dx #(
             INT_REAL: real_stack_final = ex.destination[15:0] - 16'd6;
             CALL_FAR: real_stack_final = ex.destination[15:0] - 16'd4;
             IRET_REAL: real_stack_final = ex.destination[15:0] + 16'd6;
+            RET_FAR: real_stack_final = ex.destination[15:0] + 16'd4 + ex.segment;
             default: real_stack_final = ex.destination[15:0] + 16'd4;
         endcase
     end
@@ -877,6 +897,8 @@ module intel_80486dx #(
             request_size = 3'd1;
         end else if (segment_operand_read && ex.op == LOAD_SEG) begin
             request_size = 3'd2;
+        end else if (pop_operand_write) begin
+            request_address = ex.address + (ex.segment[15] ? stack_pointer - ex.destination : 32'd0);
         end else if (stack_all) begin
             request_address = segment_base[2] + stack_all_offset;
         end else if (real_transfer) begin
@@ -915,6 +937,7 @@ module intel_80486dx #(
             FPU: request_wdata = {24'b0, fpu_mem_wdata};
             NOT_OP: request_wdata = ~pointer_offset;
             LTR: request_wdata = pending_descriptor_high | 32'h200;
+            POP: request_wdata = pointer_offset;
             BIT_OP: request_wdata = bit_modified;
             SHIFT: request_wdata = shift_result[31:0];
             XCHG: request_wdata = ex.source;
@@ -923,8 +946,10 @@ module intel_80486dx #(
         endcase
     end
     intel_80486dx_write_buffer write_buffer (
-        .allow_post(!cr0[31] && !protected_irq && !(ex.op == XCHG && ex.memory_destination)), .request_valid(ex_valid && memory_op),
+        .allow_post(!cr0[31] && !protected_irq && !pop_memory &&
+                    !(ex.op == XCHG && ex.memory_destination)), .request_valid(ex_valid && memory_op),
         .request_write(ex.op == STORE || string_write || ins_probe || push_stack || segment_store ||
+                       pop_operand_write ||
                        (protected_irq && gate_writing) ||
                        (rmw_access && !rmw_read) || real_write || set_busy || ex.op == PUSHA || (fpu_mem_valid && fpu_mem_write)),
         .request_addr(request_address), .request_size(request_size),
@@ -1011,7 +1036,7 @@ module intel_80486dx #(
                      (!real_transfer || real_final || bad_vector) && (!stack_all || stack_all_step == 7) &&
                      !scan_more && !cmps_source && (ex.op != DIV || divide_done || divide_bad) &&
                      (!protected_irq || gate_done) &&
-                     !string_source_read && !push_operand_read && !indirect_read && !rmw_read && (ex.op != FPU || fpu_done || fpu_blocked) &&
+                     !string_source_read && !push_operand_read && !pop_operand_read && !indirect_read && !rmw_read && (ex.op != FPU || fpu_done || fpu_blocked) &&
                      !string_port_in && !ins_probe &&
                      ((!string_write && !string_port_out) || !ex.repeat_string ||
                       (ex.address32 ? string_remaining == 0 : string_remaining[15:0] == 0)) &&
@@ -1430,7 +1455,7 @@ module intel_80486dx #(
                     else pointer_selector <= data_rdata[15:0];
                 end
             end
-            if (ex_valid && (push_operand_read || indirect_read || divide_read || rmw_read) &&
+            if (ex_valid && (push_operand_read || pop_operand_read || indirect_read || divide_read || rmw_read) &&
                 data_request_ready) begin
                 read_step <= 1;
                 pointer_offset <= data_rdata;

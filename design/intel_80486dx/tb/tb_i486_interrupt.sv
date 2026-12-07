@@ -8,7 +8,7 @@ module tb_i486_interrupt;
     logic [31:0] retire_ip, eip, eflags;
     logic [15:0] cs;
     logic [255:0] registers;
-    logic [7:0] rom [256];
+    logic [7:0] rom [512];
     logic [31:0] ram [256];
     logic io_valid, io_write;
     logic [15:0] io_port;
@@ -51,9 +51,9 @@ module tb_i486_interrupt;
             30'h3fff_fffc: mem_rdata = 32'h0000_00ea;
             30'h3fff_fffd: mem_rdata = 32'h0000_00f0;
             default: begin
-                if (mem_addr[31:8] == 24'h0f00)
+                if (mem_addr[31:9] == 23'h780)
                     for (int lane = 0; lane < 4; lane++)
-                        mem_rdata[8*lane +: 8] = rom[{mem_addr[7:2], 2'(lane)}];
+                        mem_rdata[8*lane +: 8] = rom[{mem_addr[8:2], 2'(lane)}];
                 if (mem_addr[31:10] == 0) mem_rdata = ram[mem_addr[9:2]];
             end
         endcase
