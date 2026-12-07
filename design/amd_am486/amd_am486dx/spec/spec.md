@@ -15,7 +15,7 @@ The word-transaction interface reuses the shared integer, cache and x87
 RTL. A separate native package model adds the AMD test port described below.
 DX2, DX4 and Enhanced Am486 revisions need separate profiles.
 
-The [486 architecture comparison](../../../intel_80486dx/spec/486_variant_comparison.md) records the evidence for reusing the execution, cache and x87 RTL.
+The [486 architecture comparison](../../../i486_reference/spec/486_variant_comparison.md) records the evidence for reusing the execution, cache and x87 RTL.
 
 ## Native package and test access
 

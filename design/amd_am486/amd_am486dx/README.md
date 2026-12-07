@@ -12,7 +12,7 @@ top adds the package bus pins and AMD boundary-scan TAP.
 Run the variant reset ROM and package diagnostic from the repository root.
 
 ```sh
-design/intel_80486dx/scripts/run_variants.sh
+design/i486_reference/scripts/run_variants.sh
 design/amd_am486/amd_am486dx/scripts/run_package.sh
 ```
 

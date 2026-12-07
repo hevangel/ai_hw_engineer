@@ -11,7 +11,7 @@ and traps x87 instructions for software emulation.
 Run the variant reset ROM from the repository root.
 
 ```sh
-design/intel_80486dx/scripts/run_variants.sh
+design/i486_reference/scripts/run_variants.sh
 ```
 
 [Specification](spec/spec.md) ·

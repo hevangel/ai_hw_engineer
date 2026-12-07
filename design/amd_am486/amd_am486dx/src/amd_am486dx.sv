@@ -35,7 +35,7 @@ module amd_am486dx (
     output logic         shutdown,
     output logic [1791:0] debug_state
 );
-    intel_80486dx #(
+    i486_reference #(
         .RESET_ID(8'h11), .HAS_FPU(1'b1), .FIXED_ET(1'b1)
     ) processor (.*);
 endmodule

@@ -12,7 +12,7 @@ coprocessor cycle. The test reached HLT with a successor offset of
 `00A6h`.
 
 ```sh
-design/intel_80486dx/scripts/run_variants.sh
+design/i486_reference/scripts/run_variants.sh
 ```
 
 The extended variant ROM verified the revised byte and word CMPXCHG

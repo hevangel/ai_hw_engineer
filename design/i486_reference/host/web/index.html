@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#f5f7fb">
+  <title>486 Reference Workbench</title>
+  <link rel="stylesheet" href="panel.css">
+  <script type="module" src="panel.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container masthead">
+      <a href="#" class="brand"><span class="brand-icon" aria-hidden="true">▦</span><span>i486<span class="brand-dx">DX</span> Workbench</span></a>
+      <nav aria-label="Main navigation">
+        <a href="#front-panel" class="active">Front panel</a>
+        <a href="#boot-results">Boot results</a>
+      </nav>
+      <a class="source" href="https://github.com/hevangel/ai_hw_engineer/tree/design/intel-80486dx/design/i486_reference">Source <span class="outbound" aria-hidden="true"></span></a>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero" aria-labelledby="title">
+      <div class="hero-content">
+        <div class="hero-label"><span></span> RTL SIMULATION</div>
+        <h1 id="title">486 <span>Reference</span></h1>
+        <p>Follow the CPU from its reset vector to HLT. Step through the diagnostic ROM and inspect registers, memory, and bus activity.</p>
+        <a href="#front-panel" class="hero-link">Open front panel <span class="down-arrow" aria-hidden="true"></span></a>
+      </div>
+      <div class="hero-specs" aria-label="Processor features"><span>32-bit x86</span><span>8 KiB unified cache</span><span>Integrated x87</span></div>
+    </section>
+
+    <section id="front-panel" class="workspace" aria-labelledby="panel-title">
+      <div class="section-header">
+        <div><h2 id="panel-title">Front panel</h2><p>Reset diagnostics <span class="separator">·</span> Verilated hardware trace</p></div>
+        <span class="status" id="status" role="status"><i></i><span>Loading trace</span></span>
+      </div>
+
+      <div class="controls">
+        <div class="buttons">
+          <button id="run" class="button primary" type="button" disabled><span class="play-icon" aria-hidden="true"></span> Run</button>
+          <button id="step" class="button" type="button" disabled><span aria-hidden="true">▸|</span> Step</button>
+          <button id="reset" class="button quiet" type="button" disabled><span aria-hidden="true">↻</span> Reset</button>
+        </div>
+        <div class="position">
+          <label for="position">Instruction <strong id="position-label">0 / —</strong></label>
+          <input id="position" type="range" min="0" max="1" value="0" disabled>
+        </div>
+        <label class="speed" for="speed">Speed
+          <select id="speed"><option value="900">0.5×</option><option value="450" selected>1×</option><option value="225">2×</option><option value="90">5×</option></select>
+        </label>
+      </div>
+      <p class="error" id="error" hidden>Unable to load the RTL trace. <button id="retry" type="button">Retry</button></p>
+
+      <div class="panels">
+        <section class="trace" aria-labelledby="trace-title">
+          <div class="trace-header">
+            <div class="trace-name"><span aria-hidden="true">›_</span><h3 id="trace-title">Execution trace</h3></div>
+            <div class="tabs" aria-label="Trace view">
+              <button type="button" data-view="instructions" aria-pressed="true">Instructions</button>
+              <button type="button" data-view="bus" aria-pressed="false">Bus</button>
+            </div>
+          </div>
+          <div class="terminal" id="terminal" tabindex="0" aria-label="Execution log"></div>
+          <div class="trace-footer"><span><i></i> RTL trace</span><span id="trace-count">Waiting for data</span></div>
+        </section>
+
+        <section class="state" aria-labelledby="state-title">
+          <div class="state-header"><h3 id="state-title">CPU state</h3><span id="mode">—</span></div>
+          <dl class="registers" id="registers"></dl>
+          <div class="address-row"><span>EIP</span><strong id="eip">—</strong><span>CS</span><strong id="cs">—</strong></div>
+          <div class="address-row"><span>EFLAGS</span><strong id="eflags">—</strong><span>CR0</span><strong id="cr0">—</strong></div>
+          <div class="flags" id="flags" aria-label="Individual flags"></div>
+        </section>
+      </div>
+
+      <section class="diagnostics" aria-labelledby="diagnostics-title">
+        <div class="diagnostic-title"><h3 id="diagnostics-title">Diagnostic memory</h3><p>Little-endian values from the trace</p></div>
+        <dl class="memory">
+          <div><dt>Unaligned operation <small>0x0103</small></dt><dd id="unaligned">—</dd></div>
+          <div><dt>x87 result <small>0x010B</small></dt><dd id="x87">—</dd></div>
+          <div><dt>A20 alias <small>0x0180</small></dt><dd id="a20">—</dd></div>
+        </dl>
+      </section>
+    </section>
+
+    <section id="boot-results" class="boot" aria-labelledby="boot-title">
+      <div class="section-header">
+        <div><h2 id="boot-title">Boot results</h2><p>Recorded regression results from the transaction reference suite</p></div>
+        <a href="https://github.com/hevangel/ai_hw_engineer/blob/design/intel-80486dx/design/i486_reference/report/final_report.md">Verification report <span class="outbound" aria-hidden="true"></span></a>
+      </div>
+      <ul class="boot-list">
+        <li><strong>Bochs BIOS + FreeDOS 1.4</strong><span>ATA initialization, POST, and FreeCOM startup batch</span><span class="pass">Passed</span></li>
+        <li><strong>Linux 1.2.13</strong><span>Minix root mount, <code>uname</code>, paging, and copy-on-write</span><span class="pass">Passed</span></li>
+        <li><strong>Windows 3.1</strong><span>Standard mode, Program Manager, and VGA writes</span><span class="pass">Passed</span></li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="page-footer"><div class="container"><span>486 Reference Workbench</span><span>ai_hw_engineer</span></div></footer>
+</body>
+</html>

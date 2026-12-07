@@ -27,4 +27,4 @@ The first top exposes the word-transaction interface. Native package
 pins, the Intel487 SX upgrade socket, later CPUID-capable steppings,
 BIST and physical qualification remain open.
 
-The [486 architecture comparison](../../../intel_80486dx/spec/486_variant_comparison.md) describes the early and later SX die layouts.
+The [486 architecture comparison](../../../i486_reference/spec/486_variant_comparison.md) describes the early and later SX die layouts.

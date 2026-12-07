@@ -1,7 +1,7 @@
 # Linux 1.2.13 bring-up
 
 The shared boot test runs the Slackware 3.0 Linux 1.2.13 kernel and its
-archived shell on the 386 and 486 models. It checks `uname`, ATA
+archived shell on the 386 model and the 486 transaction reference profiles. It checks `uname`, ATA
 root mounting, file I/O, demand paging, fork and wait, and copy-on-write. See the
 [fixture specification](spec/spec.md) and [bring-up checks](plans/testplan.md).
 
@@ -24,18 +24,18 @@ invocation. The names are `486a` for the Intel i486DX A-step opcode map,
 
 ## Verification
 
-The simulations mounted the Minix partition at `/dev/hda1`, ran the test
+The reference simulations mounted the Minix partition at `/dev/hda1`, ran the test
 init, and printed `LINUX BRINGUP OK`. The archived `uname` reported release
 `1.2.13` and the matching processor on each run.
 
 | CPU | Test interface | Clocks | Timer IRQs | Disk IRQs | ATA sectors read |
 | --- | --- | ---: | ---: | ---: | ---: |
 | i386DX | Native pins | 83,279,872 | 2,272 | 455 | 452 |
-| i486DX | Word transactions | 77,463,552 | 2,134 | 455 | 452 |
-| i486DX A-step opcode profile | Word transactions | 77,463,552 | 2,134 | 455 | 452 |
+| 486 transaction reference | Word transactions | 77,463,552 | 2,134 | 455 | 452 |
+| 486 reference with Intel A-step opcodes | Word transactions | 77,463,552 | 2,134 | 455 | 452 |
 | i486SX | Word transactions | 77,463,552 | 2,134 | 455 | 452 |
 | Am486DX Bx | Word transactions | 77,463,552 | 2,134 | 455 | 452 |
 
 The i386 lint and directed review passed, with 86 DX and 15 SX checks.
-The i486 full suite also passed, including the existing Bochs and FreeDOS
+The 486 reference suite also passed, including the existing Bochs and FreeDOS
 boot regression.

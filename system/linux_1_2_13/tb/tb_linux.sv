@@ -53,7 +53,7 @@ module tb_linux #(
         logic unused_first, unused_follow, unused_last, unused_fetch;
         logic unused_lock, unused_pcd, unused_pwt, unused_retire, unused_ferr;
         assign inta_first = 0;
-        intel_80486dx #(
+        i486_reference #(
             .RESET_ID(RESET_ID), .HAS_FPU(HAS_FPU), .FIXED_ET(FIXED_ET), .A_STEP(A_STEP)
         ) cpu (
             .clk, .rst_n, .intr, .nmi(1'b0), .ignne_n(1'b1), .a20m_n(1'b1),

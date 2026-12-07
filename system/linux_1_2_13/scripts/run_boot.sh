@@ -11,7 +11,7 @@ build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
 testbench=system/linux_1_2_13/tb
 shared=design/intel_80386/intel_80386dx/src
-cpu486=design/intel_80486dx/src
+cpu486=design/i486_reference/src
 cpi=design/intel_80387/intel_80387dx/src
 x87=design/intel_8087/src
 
@@ -38,7 +38,7 @@ for profile in "${profiles[@]}"; do
         "${variant[@]}" -I"$shared" -I"$x87" --Mdir "$build/obj$profile" \
         "$shared"/intel_80386_{pkg,decode,divider,core,pfq}.sv "$shared"/intel_80386dx{,_bus}.sv \
         "$x87"/intel_8087{,_alu,_trans}.sv "$cpi/intel_80387_cpi.sv" \
-        "$cpu486"/intel_80486dx{,_cache,_cache_controller}.sv \
-        design/intel_80486dx/tb/post_ata.sv "$testbench/tb_linux.sv"
+        "$cpu486"/i486_reference{,_cache,_cache_controller}.sv \
+        design/i486_reference/tb/post_ata.sv "$testbench/tb_linux.sv"
     "$build/obj$profile/Vtb_linux" "+media=$build" "$@"
 done

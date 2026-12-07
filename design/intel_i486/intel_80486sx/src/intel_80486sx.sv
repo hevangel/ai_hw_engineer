@@ -35,7 +35,7 @@ module intel_80486sx (
 );
     logic unused_ferr_n;
 
-    intel_80486dx #(
+    i486_reference #(
         .RESET_ID(8'h20), .HAS_FPU(1'b0), .FIXED_ET(1'b1)
     ) processor (.ignne_n(1'b1), .ferr_n(unused_ferr_n), .*);
 endmodule

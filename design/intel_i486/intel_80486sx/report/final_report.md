@@ -13,7 +13,7 @@ accessing the operand. The test reached HLT with a successor offset of
 `00A6h`.
 
 ```sh
-design/intel_80486dx/scripts/run_variants.sh
+design/i486_reference/scripts/run_variants.sh
 ```
 
 The [Linux 1.2.13 fixture](../../../../system/linux_1_2_13/README.md)

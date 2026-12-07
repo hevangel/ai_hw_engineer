@@ -104,7 +104,7 @@ module amd_am486dx_native32 (
     assign snoop_addr = core_addr_oe ? core_address[31:4] : a_i[31:4];
 
     amd_am486dx processor (.ferr_n(core_ferr_n), .*);
-    intel_80486dx_bus32 bus (
+    i486_reference_bus32 bus (
         .boff_n(boff_n && !extest_active),
         .hlda(core_hlda), .breq(core_breq), .bus_oe(core_bus_oe), .addr_oe(core_addr_oe),
         .ads_n(core_ads_n), .blast_n(core_blast_n), .plock_n(core_plock_n), .lock_n(core_lock_n),
