@@ -15,3 +15,5 @@ The word-transaction interface reuses the shared integer, cache and x87
 RTL. Vendor-specific boundary scan, package pins, BIST and electrical
 timing remain open. DX2, DX4 and Enhanced Am486 revisions need separate
 profiles.
+
+The [486 architecture comparison](../../../intel_80486dx/spec/486_variant_comparison.md) records the evidence for reusing the execution, cache and x87 RTL.
