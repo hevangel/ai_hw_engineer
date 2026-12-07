@@ -14,7 +14,7 @@ x87=../intel_8087/src
 fpu=(-I"$x87" "$x87"/intel_8087{,_alu,_trans}.sv)
 
 verilator --binary --timing --assert -Wall -j 2 --top-module tb_i486_boot_probe \
-    --Mdir "$build/obj" "$shared"/intel_80386_{pkg,decode}.sv "${fpu[@]}" \
+    --Mdir "$build/obj" "$shared"/intel_80386_{pkg,decode,divider}.sv "${fpu[@]}" \
     ../i486_reference/src/i486_reference_cache.sv \
     src/intel_80486dx{_prefetch,_write_buffer,,_l1,_page_walk,_cached}.sv tb/tb_i486_boot_probe.sv
 

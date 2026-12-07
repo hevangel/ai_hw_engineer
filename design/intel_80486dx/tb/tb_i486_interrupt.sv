@@ -8,8 +8,13 @@ module tb_i486_interrupt;
     logic [31:0] retire_ip, eip, eflags;
     logic [15:0] cs;
     logic [255:0] registers;
-    logic [7:0] rom [128];
+    logic [7:0] rom [256];
     logic [31:0] ram [256];
+    logic io_valid, io_write;
+    logic [15:0] io_port;
+    logic [2:0] io_size;
+    logic [31:0] io_wdata, io_rdata;
+    int io_reads, io_writes;
 
     /* verilator lint_off PINCONNECTEMPTY */
     intel_80486dx_cached dut (
@@ -17,11 +22,27 @@ module tb_i486_interrupt;
         .mem_valid, .mem_addr, .mem_be, .mem_write, .mem_wdata,
         .mem_rdata, .mem_ready(mem_valid), .mem_cacheable(1'b0),
         .mem_fill_first(), .mem_fill_follow(), .mem_fill_last(),
-        .io_valid(), .io_port(), .io_size(), .io_write(), .io_wdata(),
-        .io_ready(1'b0), .io_rdata('0), .retire, .retire_ip, .halted, .unsupported,
+        .io_valid, .io_port, .io_size, .io_write, .io_wdata,
+        .io_ready(io_valid), .io_rdata, .retire, .retire_ip, .halted, .unsupported,
         .eip, .eflags, .cr0(), .cs, .registers, .agi_stall()
     );
     /* verilator lint_on PINCONNECTEMPTY */
+
+    assign io_rdata = io_reads == 0 ? 32'h1234 : 32'h5678;
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            io_reads <= 0;
+            io_writes <= 0;
+        end else if (io_valid) begin
+            assert (io_port == 16'h1f0 && io_size == 2) else $fatal(1, "wrong string I/O port or size");
+            if (io_write) begin
+                assert (io_reads == 2 && io_writes < 2 &&
+                        io_wdata[15:0] == (io_writes == 0 ? 16'h1234 : 16'h5678))
+                    else $fatal(1, "wrong string I/O ordering or data %08h", io_wdata);
+                io_writes <= io_writes + 1;
+            end else io_reads <= io_reads + 1;
+        end
+    end
 
     always_comb begin
         mem_rdata = '0;
@@ -29,9 +50,9 @@ module tb_i486_interrupt;
             30'h3fff_fffc: mem_rdata = 32'h0000_00ea;
             30'h3fff_fffd: mem_rdata = 32'h0000_00f0;
             default: begin
-                if (mem_addr[31:7] == 25'h1e00)
+                if (mem_addr[31:8] == 24'h0f00)
                     for (int lane = 0; lane < 4; lane++)
-                        mem_rdata[8*lane +: 8] = rom[{mem_addr[6:2], 2'(lane)}];
+                        mem_rdata[8*lane +: 8] = rom[{mem_addr[7:2], 2'(lane)}];
                 if (mem_addr[31:10] == 0) mem_rdata = ram[mem_addr[9:2]];
             end
         endcase
@@ -55,7 +76,7 @@ module tb_i486_interrupt;
         #1 clk = 1;
         #1 clk = 0;
         rst_n = 1;
-        for (int cycle = 0; cycle < 500 && !unsupported && !halted; cycle++) begin
+        for (int cycle = 0; cycle < 750 && !unsupported && !halted; cycle++) begin
             #1 clk = 1;
             #1 clk = 0;
             if (retire && !halted && eip == handler_ip) begin
@@ -69,10 +90,11 @@ module tb_i486_interrupt;
         end
         assert (halted && !unsupported && entered && returned && retire_ip == halt_ip && eip == final_ip &&
                 ram['h1e][31:16] == resume_ip[15:0] && ram['h1f] == 32'h0246_f000 &&
-                eflags == 32'h246 &&
+                eflags == 32'h246 && io_reads == 2 && io_writes == 2 &&
+                ram['h88] == 32'h5678_1234 &&
                 registers == {32'd0, 32'd0, 32'd0, 32'h80, 32'd0, 32'h400, 32'd0, 32'h46})
             else $fatal(1, "wrong INT/IRET state at %h with stack %h %h", eip, ram['h1e], ram['h1f]);
-        $display("PASS: INT/IRET, near and far calls, PUSHA/POPA, XCHG, LEAVE and REPNE SCAS");
+        $display("PASS: INT/IRET, near and far calls, PUSHA/POPA, XCHG, LEAVE, IDIV, REPNE SCAS and REP port transfers");
         $finish;
     end
 endmodule

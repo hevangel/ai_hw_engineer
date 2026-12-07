@@ -19,12 +19,20 @@ stop:
 finished:
 
 handler:
-    pusha
+    pushal
     movw $0xffff, %ax
     movw $0x5678, %dx
     xchgw %bx, %dx
     movw $near_target, %ax
     call *%ax
+    movl $-17, %eax
+    cltd
+    movl $5, %ecx
+    idivl %ecx
+    cmpl $-3, %eax
+    jne bad_scan
+    cmpl $-2, %edx
+    jne bad_scan
     movw $0x005a, 0x204
     movw $0x204, %di
     movw $2, %cx
@@ -36,7 +44,14 @@ handler:
 bad_scan:
     ud2
 scan_done:
-    popa
+    movw $0x220, %di
+    movw $0x1f0, %dx
+    movw $2, %cx
+    rep insw
+    movw $0x220, %si
+    movw $2, %cx
+    rep outsw
+    popal
     pushfw
     popw %ax
     movw %ax, 0x200

@@ -22,7 +22,7 @@ shared=design/intel_80386/intel_80386dx/src
 x87=design/intel_8087/src
 common=(
     -I"$x87" "$x87"/intel_8087{,_alu,_trans}.sv
-    "$shared"/intel_80386_{pkg,decode}.sv
+    "$shared"/intel_80386_{pkg,decode,divider}.sv
     "$reference/src/i486_reference_cache.sv"
     "$pipeline"/src/intel_80486dx{_prefetch,_write_buffer,,_l1,_page_walk,_cached}.sv
     "$pipeline/tb/i486_boot_bus.sv"
@@ -49,7 +49,7 @@ verilator --binary --timing --assert -Wall -j 2 --top-module tb_linux -GCPU=8048
     "$build/linux/Vtb_linux" "+media=$build" "$@" || result=1
 verilator --binary --timing --assert -Wall -j 2 --top-module tb_post -GCPU=80486 -GWINDOWS_DISK=1 \
     --Mdir "$build/windows" "${common[@]}" -I"$shared" \
-    "$shared"/intel_80386{_divider,_core,_pfq,dx_bus,dx}.sv \
+    "$shared"/intel_80386{_core,_pfq,dx_bus,dx}.sv \
     "$reference/tb/post_vga_planes.sv" "$reference/tb/tb_post.sv" &&
     "$build/windows/Vtb_post" "+rom=$build/post.hex" "+vga=$build/vga.hex" "+disk=$build/windows.img" "$@" ||
     result=1

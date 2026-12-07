@@ -56,8 +56,9 @@ data-area RAM, the final string registers and the first POST call target.
 motherboard and the Windows POST, VGA and ATA fixture. Both runs keep
 their existing end-to-end checks for Linux user-space tests and the
 Windows 3.1 Program Manager paint event. The pipeline has yet to meet
-those checks. The Linux kernel sets up paging and loads its task
-register before configuring early drivers. The Windows boot fixture
+those checks. The Linux kernel sets up paging, loads its task register
+and reaches `Calibrating delay loop..`. It polls the kernel tick count
+without receiving a timer IRQ. The Windows boot fixture
 executes the Bochs keyboard and RTC setup and enters the VGA option ROM.
 The transaction reference ran the Linux shell and tests and previously
 reached Windows Program Manager in its own regression.
@@ -67,7 +68,7 @@ updates, read-only page handling with CR0.WP set and clear, absent-page
 rejection and invalidation. A separate ROM checks the exact software INT
 and IRET addresses, the FLAGS/CS/IP stack frame and IF in both contexts.
 The same ROM exercises near and far calls, PUSHA and POPA, register
-XCHG, LEAVE and REPNE SCAS.
+XCHG, LEAVE, signed IDIV, REPNE SCAS and repeated 16-bit port transfers.
 
 External IRQ acknowledgement, protected-mode interrupt gates, ring-3
 permissions and transition, architectural fault delivery, and native pin
