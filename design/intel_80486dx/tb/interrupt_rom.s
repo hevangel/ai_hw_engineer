@@ -33,6 +33,16 @@ handler:
     jne bad_scan
     cmpl $-2, %edx
     jne bad_scan
+    movw $0x1234, 0x228
+    rolw $8, 0x228
+    cmpw $0x3412, 0x228
+    jne bad_scan
+    movw $3, %ax
+    mulw 0x228
+    cmpw $0x9c36, %ax
+    jne bad_scan
+    testw %dx, %dx
+    jne bad_scan
     movw $0x005a, 0x204
     movw $0x204, %di
     movw $2, %cx

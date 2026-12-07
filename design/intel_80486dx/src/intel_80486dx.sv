@@ -387,8 +387,9 @@ module intel_80486dx #(
                         decode.immediate_src = decode.op == TEST_OP;
                         decode.memory_source = decode.op == TEST_OP && modrm_mode != 2'b11;
                         decode.memory_destination = decode.op != TEST_OP && modrm_mode != 2'b11;
-                    end else if (reg_field[2:1] == 2'b10 && modrm_mode == 2'b11) begin
+                    end else if (reg_field[2:1] == 2'b10) begin
                         decode.op = MUL;
+                        decode.memory_source = modrm_mode != 2'b11;
                         decode.segment = 16'(reg_field[0]);
                         decode.byte_op = !opcode[0];
                         decode.src = decode.byte_op ? {1'b0, rm_field[1:0]} : rm_field;
@@ -429,12 +430,13 @@ module intel_80486dx #(
                         decode.immediate = 1;
                     end
                 end
-                8'hc0, 8'hc1, 8'hd0, 8'hd1, 8'hd2, 8'hd3: if (modrm_mode == 2'b11) begin
+                8'hc0, 8'hc1, 8'hd0, 8'hd1, 8'hd2, 8'hd3: begin
                     decode.op = SHIFT;
                     decode.dst = opcode[0] ? rm_field : {1'b0, rm_field[1:0]};
                     decode.byte_op = !opcode[0];
-                    decode.high_dst = !opcode[0] && rm_field[2];
-                    decode.writes_reg = 1'b1;
+                    decode.high_dst = !opcode[0] && rm_field[2] && modrm_mode == 2'b11;
+                    decode.memory_destination = modrm_mode != 2'b11;
+                    decode.writes_reg = !decode.memory_destination;
                     decode.src = 3'd1;
                     decode.segment = 16'(reg_field);
                     decode.immediate_src = !opcode[4] || !opcode[1];
@@ -694,7 +696,7 @@ module intel_80486dx #(
                         (ex.op == ADD || ex.op == OR_OP || ex.op == ADC || ex.op == SBB ||
                          ex.op == AND_OP || ex.op == SUB ||
                          ex.op == XOR_OP || ex.op == INC || ex.op == DEC || ex.op == NOT_OP ||
-                         ex.op == NEG || (ex.op == BIT_OP && ex.segment[1:0] != 0));
+                         ex.op == NEG || ex.op == SHIFT || (ex.op == BIT_OP && ex.segment[1:0] != 0));
     assign rmw_read = rmw_access && read_step == 0;
     assign rmw_result = intel_80386_pkg::alu(
         alu_op, ex.byte_op ? 2'd0 : ex.operand32 ? 2'd2 : 2'd1,
@@ -820,7 +822,8 @@ module intel_80486dx #(
                        (ex.op == BIT_OP && ex.memory_destination) ||
                        ex.memory_source ||
                        push_stack || push_operand_read || indirect_read || (pop_stack && ex.op != POP_SEG) ||
-                       second_operand_read || string_source_read || string_write || fpu_mem_valid || rmw_access ||
+                       second_operand_read || string_source_read || string_write || fpu_mem_valid ||
+                       (rmw_access && (rmw_read || ex.op != SHIFT || |shift_result[95:64])) ||
                        (real_transfer && !bad_vector) || string_read_once || stack_all_access || divide_read || ins_probe ||
                        (protected_irq && gate_valid) || segment_store;
     always_comb begin
@@ -890,6 +893,7 @@ module intel_80486dx #(
             NOT_OP: request_wdata = ~pointer_offset;
             LTR: request_wdata = pending_descriptor_high | 32'h200;
             BIT_OP: request_wdata = bit_modified;
+            SHIFT: request_wdata = shift_result[31:0];
             PUSHA: request_wdata = stack_all_step == 4 ? ex.destination : read_wb(stack_all_step);
             default: request_wdata = rmw_access ? rmw_result[31:0] : ex.source;
         endcase
@@ -1126,26 +1130,33 @@ module intel_80486dx #(
             end
         end else if (ex.segment[0]) begin
             if (ex.byte_op) begin
-                product = 64'($signed(ex.source[7:0]) * $signed(ex.destination[7:0]));
+                product = 64'($signed(factor_a[7:0]) * $signed(ex.destination[7:0]));
                 multiply_overflow = product[15:8] != {8{product[7]}};
             end else if (ex.operand32) begin
-                product = $signed(ex.source) * $signed(ex.destination);
+                product = $signed(factor_a) * $signed(ex.destination);
                 multiply_overflow = product[63:32] != {32{product[31]}};
             end else begin
-                product = 64'($signed(ex.source[15:0]) * $signed(ex.destination[15:0]));
+                product = 64'($signed(factor_a[15:0]) * $signed(ex.destination[15:0]));
                 multiply_overflow = product[31:16] != {16{product[15]}};
             end
         end else if (ex.byte_op) begin
-            product = 64'(ex.source[7:0]) * 64'(ex.destination[7:0]);
+            product = 64'(factor_a[7:0]) * 64'(ex.destination[7:0]);
             multiply_overflow = product[15:8] != 0;
         end else if (ex.operand32) begin
-            product = 64'(ex.source) * 64'(ex.destination);
+            product = 64'(factor_a) * 64'(ex.destination);
             multiply_overflow = product[63:32] != 0;
         end else begin
-            product = 64'(ex.source[15:0]) * 64'(ex.destination[15:0]);
+            product = 64'(factor_a[15:0]) * 64'(ex.destination[15:0]);
             multiply_overflow = product[31:16] != 0;
         end
     end
+
+    assign shift_result = intel_80386_pkg::shift(
+        ex.segment[2:0], ex.byte_op ? 2'd0 : ex.operand32 ? 2'd2 : 2'd1,
+        ex.memory_destination ? pointer_offset :
+            ex.high_dst ? {24'b0, ex.destination[15:8]} : ex.destination,
+        ex.source[7:0], architectural_flags
+    );
 
     logic [31:0] alu_destination;
     always_comb begin
@@ -1158,11 +1169,6 @@ module intel_80486dx #(
             ex.op == NEG ? alu_destination :
                 (ex.op == CMP_MEM && !ex.memory_destination) || ex.op == SCAS ||
                 (ex.memory_source && ex.op != TEST_OP) ? data_rdata : ex.source, condition_flags[0]
-        );
-        shift_result = intel_80386_pkg::shift(
-            ex.segment[2:0], ex.byte_op ? 2'd0 : ex.operand32 ? 2'd2 : 2'd1,
-            ex.high_dst ? {24'b0, ex.destination[15:8]} : ex.destination,
-            ex.source[7:0], architectural_flags
         );
         ex_result = '0;
         ex_result.op = bad_cr0 || invalid_segment || fpu_blocked || bad_data || divide_bad ||
@@ -1238,7 +1244,7 @@ module intel_80486dx #(
             else ex_result.result = ex.operand32 ? quotient_value :
                                                   {ex.destination[31:16], quotient_value[15:0]};
         end else if (ex.op == MUL) begin
-            ex_result.writes_secondary = !ex.byte_op;
+            ex_result.writes_secondary = !ex.byte_op && ex_result.op != INVALID;
             ex_result.secondary_dst = 3'd2;
             ex_result.secondary_result = ex.operand32 ? product[63:32] :
                                                          {ex.auxiliary[31:16], product[31:16]};
