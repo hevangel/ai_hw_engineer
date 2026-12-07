@@ -55,6 +55,8 @@ module tb_top;
   logic [7:0]  kb_mem[0:65535];
   logic [7:0]  ptr_mem[0:65535];
 
+  longint nrows = 0, tmax = 64'h7fffffffffffffff;
+  int last_pc = 0;
   string prog_path, trace_path, tty_path, ptp_path, kb_path, ptr_path;
   int    start_addr, maxcyc, switch_value;
   int    kb_len, ptr_len, kb_pos, ptr_pos;
@@ -69,6 +71,7 @@ module tb_top;
       $finish;
     end
     if (!$value$plusargs("trace=%s", trace_path)) trace_path = "trace.txt";
+    void'($value$plusargs("tracemax=%d", tmax));
     if (!$value$plusargs("tty=%s", tty_path)) tty_path = "tty.bin";
     if (!$value$plusargs("ptp=%s", ptp_path)) ptp_path = "ptp.bin";
     kb_len = 0;
@@ -146,13 +149,17 @@ module tb_top;
       $display("FAIL: watchdog expired after %0d cycles", cycles);
     else
       $display("PASS: stopped after %0d cycles", cycles);
+    $display("LAST rows=%0d pc=%0d", nrows, last_pc);
     $fclose(tf); $fclose(ttyf); $fclose(ptpf);
     $finish;
   end
 
   always @(posedge clk) begin
-    if (tracing && dbg_retire)
-      $fdisplay(tf, "%0d %0d %0d", dbg_pc, dbg_ac, dbg_l);
+    if (tracing && dbg_retire) begin
+      if (nrows < tmax) $fdisplay(tf, "%0d %0d %0d", dbg_pc, dbg_ac, dbg_l);
+      nrows <= nrows + 1;
+      last_pc <= dbg_pc;
+    end
   end
 
   always @(posedge clk) begin

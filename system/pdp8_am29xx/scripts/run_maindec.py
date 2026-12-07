@@ -55,7 +55,7 @@ def main(names) -> int:
         run(args)
         trace = WORK / f"md_{name}.trace"
         r = run([str(TB), f"+prog={hexf}", "+start=128", f"+sw={sr}", "+maxcyc=2000000000",
-                 f"+trace={trace}", f"+tty={WORK / ('md_' + name + '.tty')}"], timeout=36000)
+                 f"+trace={trace}", "+tracemax=200000", f"+tty={WORK / ('md_' + name + '.tty')}"], timeout=36000)
         stopped = "PASS: stopped" in r.stdout
         rows = [tuple(int(x) for x in l.split()) for l in trace.read_text().splitlines() if l.strip()]
         # The RTL trace logs the boundary at which an interrupt is taken as a
@@ -63,7 +63,9 @@ def main(names) -> int:
         # drop the row that is immediately followed by the vector at 0001.
         rows = [r for i, r in enumerate(rows)
                 if not (i + 1 < len(rows) and rows[i + 1][0] == 1 and r[0] != 1)]
-        halt_pc = (rows[-1][0] + 1) & 0o7777 if rows else -1
+        mm = re.search(r"LAST rows=(\d+) pc=(\d+)", r.stdout)
+        total = int(mm.group(1)) if mm else len(rows)
+        halt_pc = (int(mm.group(2)) + 1) & 0o7777 if mm else -1
         # SIMH: same patches, run to halt for the final state, and history for the prefix.
         pre = "set cpu 4k\nload {}\n".format(diags / tape)
         for a, v in patches.items():
@@ -82,7 +84,7 @@ def main(names) -> int:
                     if rows[i] != sim_rows[i]), None)
         ok = stopped and halt_pc == want_pc and simh_pc == want_pc and bad is None \
             and len(sim_rows) >= n
-        print(f"{name}: {'PASS' if ok else 'FAIL'}  instructions={len(rows)} halt_pc={halt_pc:04o} "
+        print(f"{name}: {'PASS' if ok else 'FAIL'}  instructions={total} halt_pc={halt_pc:04o} "
               f"expected={want_pc:04o} simh_pc={simh_pc:04o} lockstep_rows={n} "
               f"{'' if bad is None else 'first mismatch at %d rtl=%s simh=%s' % (bad, rows[bad], sim_rows[bad] if bad < len(sim_rows) else None)}")
         rc |= 0 if ok else 1
