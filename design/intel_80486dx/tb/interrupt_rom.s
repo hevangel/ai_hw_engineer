@@ -186,6 +186,13 @@ query_protected:
     movl %eax, %cr0
     ljmp $0xf000, $query_done
 query_done:
+    movw $ud_handler, 0x18
+    movw $0xf000, 0x1a
+    xorw %dx, %dx
+ud_instruction:
+    .byte 0x0f, 0xff
+    cmpw $0x2468, %dx
+    jne bad_scan
     pushw $0xface
     popw 0x22c
     cmpw $0xface, 0x22c
@@ -194,6 +201,14 @@ query_done:
     pushfw
     popw %ax
     movw %ax, 0x200
+    iret
+
+ud_handler:
+    movw %sp, %bx
+    cmpw $ud_instruction, (%bx)
+    jne bad_scan
+    addw $2, (%bx)
+    movw $0x2468, %dx
     iret
 
 query_far_target:

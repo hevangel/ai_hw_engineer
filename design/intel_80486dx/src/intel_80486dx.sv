@@ -60,7 +60,7 @@ module intel_80486dx #(
         LOAD_SEG, LGDT, OR_OP, CMP_OP, JCC, CLI, STI, CLD, LOAD_POINTER, STOS, CALL_NEAR, SUB, STD, PUSH, POP, RET_NEAR, LEA, INC, DEC, AND_OP, TEST_OP, PUSHF, POPF, READ_SEG, CMP_MEM, MOVS,
         MOV_EXTEND, CLTS, FPU, WAIT_FPU, PUSH_SEG, POP_SEG, READ_CR3, WRITE_CR3,
         SHIFT, LIDT, LLDT, LOOP_BRANCH, NOT_OP, NEG, INT_REAL, IRET_REAL,
-        RET_FAR, LODS, SCAS, ADC, SBB, MUL, IMUL_IMMEDIATE, LTR, BIT_OP, LEAVE, PUSHA, POPA, XCHG, CALL_FAR, IMUL, DIV, SIGN_EXTEND, INS, OUTS, IRQ_GATE, IRET_PROT, READ_DR, WRITE_DR, CARRY_FLAG, BIT_SCAN, CMPS, READ_CR2, WRITE_CR2, JMP_FAR_MEM, XLAT, TASK_JMP, LAHF, SAHF, SETCC, SMSW, LMSW, ENTER, FETCH_FAULT, SGDT, SIDT, CALL_PROT, RET_FAR_PROT, QUERY_DESC
+        RET_FAR, LODS, SCAS, ADC, SBB, MUL, IMUL_IMMEDIATE, LTR, BIT_OP, LEAVE, PUSHA, POPA, XCHG, CALL_FAR, IMUL, DIV, SIGN_EXTEND, INS, OUTS, IRQ_GATE, IRET_PROT, READ_DR, WRITE_DR, CARRY_FLAG, BIT_SCAN, CMPS, READ_CR2, WRITE_CR2, JMP_FAR_MEM, XLAT, TASK_JMP, LAHF, SAHF, SETCC, SMSW, LMSW, ENTER, FETCH_FAULT, SGDT, SIDT, CALL_PROT, RET_FAR_PROT, QUERY_DESC, RAISE_UD
     } operation_t;
 
     typedef struct packed {
@@ -136,7 +136,7 @@ module intel_80486dx #(
     logic pop_memory, pop_operand_read, pop_operand_write;
     logic rmw_access, rmw_read, loop_taken;
     logic real_transfer, real_write, real_final, bad_vector, far_pointer_read;
-    logic interrupt_shadow, irq_pending, irq_accept, protected_irq, deliver_page_fault, deliver_nm, deliver_fault;
+    logic interrupt_shadow, irq_pending, irq_accept, protected_irq, deliver_page_fault, deliver_nm, deliver_ud, deliver_fault;
     logic gate_active, gate_done, gate_invalid, gate_valid, gate_writing;
     logic [31:0] gate_address, gate_wdata, gate_ip, gate_flags, gate_esp, gate_cs_base, gate_ss_base;
     logic [15:0] gate_cs, gate_ss;
@@ -234,7 +234,9 @@ module intel_80486dx #(
         decode.scale = scale;
         decode.uses_base = base_valid;
         decode.uses_index = index_valid;
-        if (two_byte && !too_long && !lock_prefix && rep_prefix == 0 && opcode[7:4] == 4'h9) begin
+        if (two_byte && !too_long && opcode == 8'hff) begin
+            decode.op = RAISE_UD;
+        end else if (two_byte && !too_long && !lock_prefix && rep_prefix == 0 && opcode[7:4] == 4'h9) begin
             decode.op = SETCC;
             decode.segment = {12'b0, opcode[3:0]};
             decode.byte_op = 1'b1;
@@ -1183,7 +1185,8 @@ module intel_80486dx #(
     assign deliver_page_fault = (bad_data && data_walk_fault && ex.op != FPU) ||
                                 (ex_valid && ex.op == FETCH_FAULT);
     assign deliver_nm = ex_valid && fpu_unavailable;
-    assign deliver_fault = deliver_page_fault || deliver_nm;
+    assign deliver_ud = ex_valid && ex.op == RAISE_UD;
+    assign deliver_fault = deliver_page_fault || deliver_nm || deliver_ud;
     assign ex_done = bad_data || (ex_valid && bad_descriptor) || (ex_valid && (!drain_fetch || !fetch_valid) &&
                      (!memory_op || (data_request_ready && (!sequenced_operand || final_read))) &&
                      (!real_transfer || real_final || bad_vector) && (!stack_all || stack_all_step == 7) &&
@@ -1740,7 +1743,7 @@ module intel_80486dx #(
                 ex.ip <= ex.ip;
                 ex.next_ip <= ex.ip;
                 ex.operand32 <= cr0[0];
-                ex.segment <= deliver_page_fault ? 16'd14 : 16'd7;
+                ex.segment <= deliver_page_fault ? 16'd14 : deliver_nm ? 16'd7 : 16'd6;
                 ex.destination <= read_wb(3'd4);
                 ex.auxiliary <= {29'b0, ex.op == FETCH_FAULT ? (cpl == 3) : data_user,
                                  ex.op != FETCH_FAULT && data_write,

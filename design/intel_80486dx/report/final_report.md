@@ -71,10 +71,10 @@ ENTER, SIDT and LTR with a 16-bit TSS. It reached the first protected
 16-bit IRET at `0002AE00h` and continued in ring 3. With readable
 code selectors supported for data reads, DOSX relocated itself above
 1 MiB and passed LSL at `0011097Ah` and protected-mode PUSHA at
-`001121F9h`. It read 683 sectors and reached a 16-bit indirect far
-call at `0009ADB5h`. A directed ROM checks an indirect far call through
-an aligned memory pointer and the matching far return. The Program
-Manager paint event remains open.
+`001121F9h`. It read 683 sectors and passed the 16-bit indirect
+far call at `0009ADB5h` after the offset-width fix. Windows then
+executed an intentional invalid opcode at `00028A75h` to invoke an
+exception handler. The Program Manager paint event remains open.
 
 `scripts/run_sim.sh` checks nonidentity 4 KiB paging, accessed and dirty
 updates, read-only page handling with CR0.WP set and clear, absent-page
