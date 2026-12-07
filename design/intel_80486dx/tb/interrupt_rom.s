@@ -7,6 +7,9 @@ reset_entry:
     movw $0x80, %sp
     movw $handler, 0x60
     movw $0xf000, 0x62
+    movw $stack_frame, 0x64
+    movw $0xf000, 0x66
+    lcall *0x64
     sti
     int $0x18
 after_interrupt:
@@ -16,7 +19,35 @@ stop:
 finished:
 
 handler:
+    pusha
+    movw $0xffff, %ax
+    movw $0x5678, %dx
+    xchgw %bx, %dx
+    movw $near_target, %ax
+    call *%ax
+    movw $0x005a, 0x204
+    movw $0x204, %di
+    movw $2, %cx
+    xorw %ax, %ax
+    repne scasb
+    cmpw $0x206, %di
+    jne bad_scan
+    jcxz scan_done
+bad_scan:
+    ud2
+scan_done:
+    popa
     pushfw
     popw %ax
     movw %ax, 0x200
     iret
+
+stack_frame:
+    pushw %bp
+    movw %sp, %bp
+    leaw -2(%bp), %sp
+    leave
+    lret
+
+near_target:
+    ret

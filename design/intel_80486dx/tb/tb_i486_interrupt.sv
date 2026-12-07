@@ -8,7 +8,7 @@ module tb_i486_interrupt;
     logic [31:0] retire_ip, eip, eflags;
     logic [15:0] cs;
     logic [255:0] registers;
-    logic [7:0] rom [64];
+    logic [7:0] rom [128];
     logic [31:0] ram [256];
 
     /* verilator lint_off PINCONNECTEMPTY */
@@ -29,9 +29,9 @@ module tb_i486_interrupt;
             30'h3fff_fffc: mem_rdata = 32'h0000_00ea;
             30'h3fff_fffd: mem_rdata = 32'h0000_00f0;
             default: begin
-                if (mem_addr[31:6] == 26'h3c00)
+                if (mem_addr[31:7] == 25'h1e00)
                     for (int lane = 0; lane < 4; lane++)
-                        mem_rdata[8*lane +: 8] = rom[{mem_addr[5:2], 2'(lane)}];
+                        mem_rdata[8*lane +: 8] = rom[{mem_addr[6:2], 2'(lane)}];
                 if (mem_addr[31:10] == 0) mem_rdata = ram[mem_addr[9:2]];
             end
         endcase
@@ -72,7 +72,7 @@ module tb_i486_interrupt;
                 eflags == 32'h246 &&
                 registers == {32'd0, 32'd0, 32'd0, 32'h80, 32'd0, 32'h400, 32'd0, 32'h46})
             else $fatal(1, "wrong INT/IRET state at %h with stack %h %h", eip, ram['h1e], ram['h1f]);
-        $display("PASS: real-mode INT vector, FLAGS/CS/IP frame, handler IF, and exact IRET target");
+        $display("PASS: INT/IRET, near and far calls, PUSHA/POPA, XCHG, LEAVE and REPNE SCAS");
         $finish;
     end
 endmodule
