@@ -11,8 +11,8 @@ module intel_80486dx_prefetch (
     output logic         fetch_valid,
     output logic [31:0]  fetch_addr,
     input  logic         fetch_ready,
-    input  logic         fetch_fault,
-    output logic         fetch_blocked,
+    input  logic         fetch_fault, fetch_fault_present,
+    output logic         fetch_blocked, blocked_present,
     input  logic [31:0]  fetch_rdata
 );
     logic [7:0] bytes [32];
@@ -45,6 +45,7 @@ module intel_80486dx_prefetch (
             pending <= 1'b0;
             discard <= 1'b0;
             fetch_blocked <= 1'b0;
+            blocked_present <= 1'b0;
         end else begin
             pending <= fetch_valid && !fetch_ready;
             if (!pending && fetch_valid && !fetch_ready)
@@ -52,7 +53,10 @@ module intel_80486dx_prefetch (
             if (accepted)
                 discard <= 1'b0;
 
-            if (accepted && fetch_fault && !(pending && discard)) fetch_blocked <= 1'b1;
+            if (accepted && fetch_fault && !(pending && discard)) begin
+                fetch_blocked <= 1'b1;
+                blocked_present <= fetch_fault_present;
+            end
             if (redirect) begin
                 fetch_blocked <= 1'b0;
                 queued_bytes <= '0;

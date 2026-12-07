@@ -2,7 +2,7 @@ module tb_i486_page_walk;
     logic clk = 0, rst_n = 0;
     logic paging = 1, write_protect = 1, invalidate = 0;
     logic [31:12] directory = 20'h1;
-    logic req_valid, req_data, req_write, req_probe = 0, rsp_ready, rsp_data, rsp_fault, rsp_fault_present;
+    logic req_valid, req_data, req_write, req_user = 0, req_probe = 0, rsp_ready, rsp_data, rsp_fault, rsp_fault_present;
     logic [31:2] req_addr, physical_addr;
     logic [3:0] req_be = 4'b1111, physical_be;
     logic [31:0] req_wdata, rsp_rdata, physical_rdata, physical_wdata;
@@ -43,7 +43,7 @@ module tb_i486_page_walk;
         step();
         for (int i = 0; i < 12 && !rsp_ready; i++) step();
         assert (rsp_ready && rsp_fault == fault && rsp_data == data_port &&
-                rsp_fault_present == (fault && address == 32'h0040_5000))
+                rsp_fault_present == (fault && address != 32'h0040_6000))
             else $fatal(1, "wrong translation response at %h", address);
         if (!write_request && !fault)
             assert (rsp_rdata == value) else $fatal(1, "wrong physical data at %h", address);
@@ -89,6 +89,18 @@ module tb_i486_page_walk;
         step();
         invalidate = 0;
         access_page(32'h0040_5000, 1, 0, 0, 32'h99aa_bbcc);
+        // A cached supervisor translation cannot satisfy a user request.
+        req_user = 1;
+        access_page(32'h0040_5000, 0, 0, 1, 0);
+        memory['h401] |= 4;
+        memory['h805] = 32'h0000_3005;
+        invalidate = 1;
+        step();
+        invalidate = 0;
+        access_page(32'h0040_5000, 0, 0, 0, 32'h99aa_bbcc);
+        access_page(32'h0040_5000, 1, 1, 1, 0);
+        assert (memory['hc00] == 32'h99aa_bbcc && memory['h805] == 32'h3025)
+            else $fatal(1, "user write bypassed a read-only page with WP clear");
         $display("PASS: i486 page walk, nonidentity fetch, A/D updates, WP, missing page and invalidation");
         $finish;
     end

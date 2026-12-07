@@ -1,11 +1,16 @@
 module tb_i486_irq_gate;
     logic clk = 0, rst_n = 0;
-    logic start, returning, stack32 = 1, has_error = 0;
+    logic start, returning, stack32 = 1, has_error = 0, software = 0;
     logic [7:0] vector = 8'h20;
     logic [15:0] cs = 16'h10, idtr_limit = 16'h207;
     logic [31:0] idtr_base = 32'h100, ss_base = 32'h400, esp = 32'h100;
+    logic [15:0] ss = 16'h18, gdt_limit = 16'h3f;
+    logic [31:0] gdt_base = 'h38, ldt_base = 'h80, ldt_limit = 'h17, tss_base = 'h208, tss_limit = 'h67;
+    logic [15:0] target_cs, target_ss;
+    logic [31:0] target_cs_base, target_ss_base;
+    logic change_code, change_stack, target_code32, target_stack32;
     logic [31:0] eip = 32'hc010_2468, eflags = 32'h302, error_code = 3;
-    logic active, done, invalid, valid, writing, ready, fault = 0;
+    logic active, done, invalid, valid, writing, stack_read, ready, fault = 0;
     logic [31:0] address, wdata, rdata, target_ip, target_flags, target_esp;
     logic [31:0] memory [512];
     int writes;
@@ -13,6 +18,7 @@ module tb_i486_irq_gate;
     intel_80486dx_irq_gate dut (.*);
     assign ready = valid;
     assign rdata = memory[address[10:2]];
+    always @(posedge clk) if (rst_n && stack_read) assert (returning && valid && !writing);
 
     always_ff @(posedge clk) begin
         if (!rst_n) writes <= 0;
@@ -36,7 +42,7 @@ module tb_i486_irq_gate;
         start = 1;
         step();
         start = 0;
-        for (int i = 0; i < 12 && !done; i++) step();
+        for (int i = 0; i < 24 && !done; i++) step();
         assert (done && !active && invalid == expect_invalid)
             else $fatal(1, "wrong gate completion returning=%0b invalid=%0b", returning, invalid);
     endtask
@@ -68,7 +74,49 @@ module tb_i486_irq_gate;
         run(0, 1);
         assert (writes == 10) else $fatal(1, "out-of-limit gate modified the stack");
 
-        $display("PASS: protected IRQ gate, 32-bit stack frame, IRETD, trap IF and IDT bounds");
+        // User selectors reside in the LDT. The ring-0 stack comes from ESP0 and SS0.
+        memory['h12] = 32'h0000_ffff;
+        memory['h13] = 32'h00cf_9b00;
+        memory['h14] = 32'h0400_ffff;
+        memory['h15] = 32'h00cf_9300;
+        memory['h22] = 32'h0600_ffff;
+        memory['h23] = 32'h00cf_fb00;
+        memory['h24] = 32'h0700_ffff;
+        memory['h25] = 32'h00cf_f300;
+        idtr_limit = 16'h207;
+        idtr_base = 'h300;
+        memory['h100] = 32'h0010_8765;
+        memory['h101] = 32'h0000_ee00;
+        memory['h83] = 32'h100;
+        memory['h84] = 32'h18;
+        cs = 16'h0f;
+        ss = 16'h17;
+        esp = 'h44;
+        ss_base = 'h700;
+        eip = 'h222;
+        software = 1;
+        has_error = 0;
+        memory['h101] = 32'h0000_8e00;
+        run(0, 1);
+        assert (writes == 10) else $fatal(1, "denied software interrupt modified the stack");
+        memory['h101] = 32'h0000_ee00;
+        run(0, 0);
+        assert (target_cs == 16'h10 && target_ss == 16'h18 && change_code && change_stack &&
+                target_code32 && target_stack32 && target_cs_base == 0 && target_ss_base == 'h400 &&
+                target_esp == 'hec && memory['h13b] == 'h222 && memory['h13c] == 'hf &&
+                memory['h13d] == eflags && memory['h13e] == 'h44 && memory['h13f] == 'h17)
+            else $fatal(1, "incorrect user-to-kernel gate frame");
+        cs = target_cs;
+        ss = target_ss;
+        esp = target_esp;
+        ss_base = target_ss_base;
+        run(1, 0);
+        assert (target_cs == 'hf && target_ss == 'h17 && target_cs_base == 'h600 && target_ss_base == 'h700 &&
+                target_esp == 'h44 && target_ip == 'h222 && target_flags == eflags &&
+                change_code && change_stack && writes == 15)
+            else $fatal(1, "incorrect kernel-to-user IRETD frame");
+
+        $display("PASS: protected IRQ gates, DPL checks and IRETD across rings");
         $finish;
     end
 endmodule

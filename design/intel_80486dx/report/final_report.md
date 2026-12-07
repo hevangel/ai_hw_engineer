@@ -61,28 +61,33 @@ and completes delay-loop calibration. The full fixture reported
 0.74 BogoMips, reported the IDE disk as `hda`, and accepted the
 supervisor write-protection test after handling a data page fault.
 It entered the first `INT 80h`, completed the scheduler's indirect
-far task jump, and continued partition checking with CR3 at
-`0009B000h`.
+far task jump, and checked partitions with CR3 at `0009B000h`.
+It found `hda1`, read 36 sectors and mounted its Minix root filesystem.
+The privilege-transition build returned from the page-fault handler
+to ring 3 and subsequently entered the kernel's exec path. It stopped
+at a null FS load at `0010:0010F662h`. The pipeline now accepts null
+selectors for data segments during the exec path.
 The Windows fixture passes Bochs POST, executes the master and volume
 boot records, and runs PC DOS through `WIN /S`. The Windows loader
-reached SMSW after 435 sectors had been read.
+passed SMSW and reached ENTER after 536 sectors had been read.
 The transaction reference ran the Linux shell and tests and previously
 reached Windows Program Manager in its own regression.
 
 `scripts/run_sim.sh` checks nonidentity 4 KiB paging, accessed and dirty
 updates, read-only page handling with CR0.WP set and clear, absent-page
-rejection and invalidation. A separate ROM checks the exact software INT
+rejection, invalidation and user-page permissions. A separate ROM checks the exact software INT
 and IRET addresses, the FLAGS/CS/IP stack frame and IF in both contexts.
 The same ROM exercises near and far calls, PUSHA and POPA, register
-XCHG, LEAVE, signed IDIV, REPNE SCAS and repeated 16-bit port transfers.
+XCHG, ENTER and LEAVE, signed IDIV, REPNE SCAS and repeated 16-bit port transfers.
 
 The IRQ gate test checks the 32-bit interrupt frame, exact IRETD state,
-trap-gate IF preservation, the exception error-code frame, and IDT bounds.
+trap-gate IF preservation, the exception error-code frame, IDT bounds,
+gate DPL and both directions of a ring-0/ring-3 transition.
 The task-switch test checks rejection of a busy destination, the exact
 saved EIP and context, activation and descriptor updates, two CR3
 reloads and round-trip register restoration. Yosys structurally checked
 the IRQ gate and task-switch sequencer as standalone modules.
 
-Ring-3 permissions and transitions, architectural fault delivery and
-native pin timing remain open. The complete CPU was simulated with Verilator.
+General segmentation privilege checks, complete architectural fault
+delivery and native pin timing remain open. The complete CPU was simulated with Verilator.
 The Yosys results cover the modules listed above.

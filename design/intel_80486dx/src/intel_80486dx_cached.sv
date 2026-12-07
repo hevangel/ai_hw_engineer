@@ -45,7 +45,7 @@ module intel_80486dx_cached #(
     output logic [255:0] registers
 );
     logic fetch_valid, fetch_ready, data_valid, data_write, data_ready;
-    logic fetch_fault, data_fault, data_probe, rsp_fault, invalidate_translation;
+    logic fetch_fault, fetch_fault_present, data_fault, data_probe, data_user, rsp_fault, invalidate_translation;
     logic rsp_fault_present, data_fault_present, data_walk_fault;
     logic [31:0] fault_address;
     logic [31:0] unused_cr2;
@@ -93,6 +93,7 @@ module intel_80486dx_cached #(
     assign data_fault_present = rsp_fault_present;
     assign fault_address = second_word ? {data_word_addr, 2'b0} : data_addr;
     assign fetch_fault = fetch_ready && rsp_fault;
+    assign fetch_fault_present = rsp_fault_present;
     assign data_rdata = 32'((second_word ? {rsp_rdata, first_word} : {32'b0, rsp_rdata})
                       >> {data_addr[1:0], 3'b000});
     assign fetch_ready = rsp_ready && !rsp_data_port;
@@ -113,6 +114,7 @@ module intel_80486dx_cached #(
         .directory(cr3[31:12]),
         .req_valid((data_valid && !split_page_store) || (fetch_valid && !data_valid)), .req_data(data_valid),
         .req_addr(data_valid ? data_word_addr : fetch_word_addr),
+        .req_user(data_valid ? data_user : (cr0[0] && cs[1:0] == 3)),
         .req_write(data_valid && data_write), .req_probe(data_valid && data_probe),
         .req_be(data_valid ? (second_word ? lanes[7:4] : lanes[3:0]) : 4'b1111),
         .req_wdata(second_word ? store_words[63:32] : store_words[31:0]),

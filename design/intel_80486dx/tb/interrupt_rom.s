@@ -129,9 +129,11 @@ strings_done:
     iret
 
 stack_frame:
-    pushw %bp
-    movw %sp, %bp
-    leaw -2(%bp), %sp
+    enter $0x28, $0
+    movw %bp, %ax
+    subw %sp, %ax
+    cmpw $0x28, %ax
+    jne bad_scan
     leave
     lret $2
 

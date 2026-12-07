@@ -1,10 +1,10 @@
-// i486 two-level, 4 KiB protected-mode translation for the current ring-0 core.
+// i486 two-level, 4 KiB protected-mode translation.
 module intel_80486dx_page_walk (
     input  logic         clk, rst_n,
     input  logic         paging, write_protect, invalidate,
     input  logic [31:12] directory,
 
-    input  logic         req_valid, req_data, req_write, req_probe,
+    input  logic         req_valid, req_data, req_write, req_probe, req_user,
     input  logic [31:2]  req_addr,
     input  logic [3:0]   req_be,
     input  logic [31:0]  req_wdata,
@@ -27,13 +27,16 @@ module intel_80486dx_page_walk (
     logic [31:0] table_entry, value;
     logic [31:12] frame, last_page, last_frame;
     logic data_port, writing, probing, writable, translated, last_dirty, last_writable;
+    logic user_access, user_page, last_user;
     logic [3:0] enable_bytes;
     logic permitted, hit, fault_present;
 
     assign table_addr = {table_entry[31:12], linear[21:12]};
-    assign permitted = !write_protect || !writing || (writable && physical_rdata[1]);
+    assign permitted = (!user_access || (user_page && physical_rdata[2])) &&
+                       ((!write_protect && !user_access) || !writing || (writable && physical_rdata[1]));
     assign hit = translated && !invalidate && req_addr[31:12] == last_page &&
-                 (!req_write || ((req_probe || last_dirty) && (!write_protect || last_writable)));
+                 (!req_user || last_user) && (!req_write || ((req_probe || last_dirty) &&
+                 ((!write_protect && !req_user) || last_writable)));
 
     always_comb begin
         physical_valid = req_valid;
@@ -102,6 +105,9 @@ module intel_80486dx_page_walk (
             last_frame <= '0;
             last_dirty <= 0;
             last_writable <= 0;
+            user_access <= 0;
+            user_page <= 0;
+            last_user <= 0;
         end else begin
             case (state)
                 IDLE: if (req_valid && !invalidate) begin
@@ -109,6 +115,7 @@ module intel_80486dx_page_walk (
                     data_port <= req_data;
                     writing <= req_write;
                     probing <= req_probe;
+                    user_access <= req_user;
                     enable_bytes <= req_be;
                     original_value <= req_wdata;
                     value <= req_wdata;
@@ -119,6 +126,7 @@ module intel_80486dx_page_walk (
                     table_entry <= physical_rdata;
                     fault_present <= physical_rdata[0];
                     writable <= physical_rdata[1];
+                    user_page <= physical_rdata[2];
                     if (!physical_rdata[0] || physical_rdata[7]) state <= FAULT;
                     else state <= physical_rdata[5] ? TABLE_READ : DIRECTORY_ACCESSED;
                 end
@@ -131,6 +139,7 @@ module intel_80486dx_page_walk (
                         last_frame <= physical_rdata[31:12];
                         last_page <= linear[31:12];
                         last_writable <= writable && physical_rdata[1];
+                        last_user <= user_page && physical_rdata[2];
                         last_dirty <= physical_rdata[6] || (writing && !probing);
                         translated <= 1'b1;
                         if (!physical_rdata[5] || (writing && !probing && !physical_rdata[6])) begin

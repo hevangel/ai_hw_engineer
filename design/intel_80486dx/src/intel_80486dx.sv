@@ -8,12 +8,12 @@ module intel_80486dx #(
     output logic         fetch_valid,
     output logic [31:0]  fetch_addr,
     input  logic         fetch_ready,
-    input  logic         fetch_fault,
+    input  logic         fetch_fault, fetch_fault_present,
     input  logic [31:0]  fetch_rdata,
 
     output logic         data_valid,
     output logic         data_write,
-    output logic         data_probe,
+    output logic         data_probe, data_user,
     output logic [31:0]  data_addr,
     output logic [2:0]   data_size,
     output logic [31:0]  data_wdata,
@@ -60,7 +60,7 @@ module intel_80486dx #(
         LOAD_SEG, LGDT, OR_OP, CMP_OP, JCC, CLI, STI, CLD, LOAD_POINTER, STOS, CALL_NEAR, SUB, STD, PUSH, POP, RET_NEAR, LEA, INC, DEC, AND_OP, TEST_OP, PUSHF, POPF, READ_SEG, CMP_MEM, MOVS,
         MOV_EXTEND, CLTS, FPU, WAIT_FPU, PUSH_SEG, POP_SEG, READ_CR3, WRITE_CR3,
         SHIFT, LIDT, LLDT, LOOP_BRANCH, NOT_OP, NEG, INT_REAL, IRET_REAL,
-        RET_FAR, LODS, SCAS, ADC, SBB, MUL, IMUL_IMMEDIATE, LTR, BIT_OP, LEAVE, PUSHA, POPA, XCHG, CALL_FAR, IMUL, DIV, SIGN_EXTEND, INS, OUTS, IRQ_GATE, IRET_PROT, READ_DR, WRITE_DR, CARRY_FLAG, BIT_SCAN, CMPS, READ_CR2, WRITE_CR2, JMP_FAR_MEM, XLAT, TASK_JMP, LAHF, SAHF, SETCC, SMSW, LMSW
+        RET_FAR, LODS, SCAS, ADC, SBB, MUL, IMUL_IMMEDIATE, LTR, BIT_OP, LEAVE, PUSHA, POPA, XCHG, CALL_FAR, IMUL, DIV, SIGN_EXTEND, INS, OUTS, IRQ_GATE, IRET_PROT, READ_DR, WRITE_DR, CARRY_FLAG, BIT_SCAN, CMPS, READ_CR2, WRITE_CR2, JMP_FAR_MEM, XLAT, TASK_JMP, LAHF, SAHF, SETCC, SMSW, LMSW, ENTER, FETCH_FAULT
     } operation_t;
 
     typedef struct packed {
@@ -135,7 +135,9 @@ module intel_80486dx #(
     logic real_transfer, real_write, real_final, bad_vector, far_pointer_read;
     logic interrupt_shadow, irq_pending, irq_accept, protected_irq, deliver_page_fault;
     logic gate_active, gate_done, gate_invalid, gate_valid, gate_writing;
-    logic [31:0] gate_address, gate_wdata, gate_ip, gate_flags, gate_esp;
+    logic [31:0] gate_address, gate_wdata, gate_ip, gate_flags, gate_esp, gate_cs_base, gate_ss_base;
+    logic [15:0] gate_cs, gate_ss;
+    logic gate_change_code, gate_change_stack, gate_code32, gate_stack32, gate_stack_read;
     logic segment_store, control_operand_store;
     logic [15:0] segment_value;
     logic [15:0] real_stack_offset, real_stack_final, transfer_cs;
@@ -145,7 +147,7 @@ module intel_80486dx #(
     logic [95:0] shift_result;
     logic [31:0] string_source_index, string_read_value, architectural_flags;
     logic [31:0] popf_mask;
-    logic load_segment, segment_operand_read;
+    logic load_segment, segment_operand_read, null_data_segment;
     logic fpu_valid, fpu_ready, fpu_started, fpu_done, fpu_unsupported, fpu_exception, fpu_blocked;
     logic fpu_mem_valid, fpu_mem_write, fpu_ax_write;
     logic [15:0] fpu_ax;
@@ -187,7 +189,7 @@ module intel_80486dx #(
     logic d1_valid, ex_valid, wb_valid;
     logic memory_op, ex_done, ex_writes, control_retire, redirect, stop_fetch;
     logic data_request_ready, write_buffer_empty, serializing, bad_cr0, drain_fetch;
-    logic advance_d1, accept_decode, fetch_blocked, decode_incomplete, bad_data;
+    logic advance_d1, accept_decode, fetch_blocked, blocked_present, decode_incomplete, bad_data;
     logic [31:0] redirect_addr, d2_address, d2_source, d2_destination;
     logic [63:0] alu_result;
 
@@ -551,6 +553,13 @@ module intel_80486dx #(
                     decode.op = RET_NEAR;
                     decode.segment = immediate[15:0];
                 end
+                8'hc8: if (immediate2[4:0] == 0) begin
+                    decode.op = ENTER;
+                    decode.src = 3'd5;
+                    decode.dst = 3'd5;
+                    decode.segment = immediate[15:0];
+                    decode.writes_reg = 1'b1;
+                end
                 8'hc9: begin
                     decode.op = LEAVE;
                     decode.dst = 3'd5;
@@ -736,15 +745,16 @@ module intel_80486dx #(
                                  (ex.op == LOAD_POINTER || ex.op == POP_SEG || ex.memory_destination) ?
                                  pointer_selector : ex.source[15:0];
     assign descriptor_offset = {descriptor_selector[15:3], 3'b000};
+    assign null_data_segment = load_segment && ex.segment[2:0] != 3'd2 && descriptor_selector[15:2] == 0;
     assign null_ldt = ex.op == LLDT && ex.source[15:2] == 0;
     assign task_descriptor = ex.op == LTR || (ex.op == LLDT && !null_ldt);
     assign set_busy = ex.op == LTR && read_step == 2;
-    assign bad_selector = descriptor_selector[2] ||
+    assign bad_selector = !null_data_segment && (descriptor_selector[2] ||
                           ((ex.op == JMP_FAR || (load_segment && ex.segment[2:0] == 3'd2)) &&
                            descriptor_selector[1:0] != 0) ||
-                          descriptor_offset == 0 || (descriptor_offset | 16'd7) > gdtr_limit;
+                          descriptor_offset == 0 || (descriptor_offset | 16'd7) > gdtr_limit);
     assign pointer_read = ex.op == LOAD_POINTER && !read_step[1];
-    assign descriptor_read = cr0[0] && !bad_selector &&
+    assign descriptor_read = cr0[0] && !bad_selector && !null_data_segment &&
                              (ex.op == JMP_FAR || task_descriptor || (load_segment && !pointer_read && !segment_operand_read));
     assign second_operand_read = descriptor_read || pointer_read || ex.op == LGDT || ex.op == LIDT || segment_operand_read;
     assign final_read = ex.op == LTR ? read_step == 2 : ex.op == LOAD_POINTER ? (cr0[0] ? read_step == 3 : read_step == 1) :
@@ -789,7 +799,7 @@ module intel_80486dx #(
     assign indirect_read = indirect_near && ex.memory_destination && read_step == 0;
     assign push_operand_read = ex.op == PUSH && ex.memory_destination && read_step == 0;
     assign push_stack = (ex.op == PUSH && !push_operand_read) ||
-                        (ex.op == CALL_NEAR && !indirect_read) || ex.op == PUSHF || ex.op == PUSH_SEG;
+                        (ex.op == CALL_NEAR && !indirect_read) || ex.op == PUSHF || ex.op == PUSH_SEG || ex.op == ENTER;
     assign pop_memory = ex.op == POP && ex.memory_destination;
     assign pop_operand_read = pop_memory && read_step == 0;
     assign pop_operand_write = pop_memory && read_step != 0;
@@ -904,14 +914,21 @@ module intel_80486dx #(
     intel_80486dx_irq_gate protected_gate (
         .clk, .rst_n, .start(ex_valid && protected_irq && !gate_active && !gate_done),
         .returning(ex.op == IRET_PROT), .stack32, .vector(ex.segment[7:0]),
-        .has_error(ex.has_error), .error_code(ex.auxiliary),
-        .cs, .idtr_limit, .idtr_base, .ss_base(segment_base[2]), .esp(ex.destination),
+        .has_error(ex.has_error), .error_code(ex.auxiliary), .software(!ex.hardware_irq),
+        .cs, .ss(segment_selector[2]), .idtr_limit, .idtr_base, .ss_base(segment_base[2]), .esp(ex.destination),
+        .gdt_base(gdtr_base), .gdt_limit(gdtr_limit), .ldt_base(ldtr_base), .ldt_limit(ldtr_limit),
+        .tss_base(tr_base), .tss_limit(tr_limit),
         .eip(ex.hardware_irq ? ex.ip : ex.next_ip), .eflags(architectural_flags), .active(gate_active), .done(gate_done),
         .invalid(gate_invalid), .target_ip(gate_ip), .target_flags(gate_flags), .target_esp(gate_esp),
-        .valid(gate_valid), .writing(gate_writing), .address(gate_address), .wdata(gate_wdata),
+        .target_cs(gate_cs), .target_ss(gate_ss), .change_code(gate_change_code), .change_stack(gate_change_stack),
+        .target_cs_base(gate_cs_base), .target_ss_base(gate_ss_base),
+        .target_code32(gate_code32), .target_stack32(gate_stack32),
+        .valid(gate_valid), .writing(gate_writing), .stack_read(gate_stack_read), .address(gate_address), .wdata(gate_wdata),
         .ready(data_request_ready), .fault(data_fault), .rdata(data_rdata)
     );
     assign task_jump = ex.op == TASK_JMP;
+    assign data_user = cr0[0] && cs[1:0] == 3 && !task_jump && (!protected_irq || gate_stack_read) &&
+                       (!(load_segment || task_descriptor) || pointer_read || segment_operand_read);
     assign task_source_selectors = {segment_selector[5], segment_selector[4],
                                     segment_selector[3], segment_selector[2], cs, segment_selector[0]};
     assign task_cr3_ready = task_load_cr3 && !fetch_valid;
@@ -1112,7 +1129,8 @@ module intel_80486dx #(
                      ((ex.source & ~32'he005_003f) != 0 || ex.source[30:29] == 2'b01 ||
                       (ex.source[31] && !ex.source[0]));
     assign bad_data = ex_valid && memory_op && !protected_irq && !task_jump && data_request_ready && data_fault;
-    assign deliver_page_fault = bad_data && data_walk_fault && ex.op != FPU;
+    assign deliver_page_fault = (bad_data && data_walk_fault && ex.op != FPU) ||
+                                (ex_valid && ex.op == FETCH_FAULT);
     assign ex_done = bad_data || (ex_valid && bad_descriptor) || (ex_valid && (!drain_fetch || !fetch_valid) &&
                      (!memory_op || (data_request_ready && (!second_operand_read || final_read))) &&
                      (!real_transfer || real_final || bad_vector) && (!stack_all || stack_all_step == 7) &&
@@ -1173,13 +1191,14 @@ module intel_80486dx #(
             if (!ex.operand32) next_ip[31:16] = 0;
         end
     end
-    assign redirect_addr = (task_jump ? task_bases[63:32] : (real_transfer || ex.op == JMP_FAR_MEM) ? {12'b0, transfer_cs, 4'b0} :
+    assign redirect_addr = (task_jump ? task_bases[63:32] : (protected_irq && gate_change_code) ? gate_cs_base :
+                            (real_transfer || ex.op == JMP_FAR_MEM) ? {12'b0, transfer_cs, 4'b0} :
                             ex.op == JMP_FAR ? (cr0[0] ? new_segment_base : {12'b0, ex.segment, 4'b0}) :
                             cs_base) + next_ip;
     assign stop_fetch = (ex_valid && (ex.op == HALT || ex.op == INVALID || bad_cr0 ||
                                      fpu_blocked || (ex.op == FPU && fpu_unsupported))) ||
                         (wb_valid && (wb.op == HALT || wb.op == INVALID));
-    assign control_retire = redirect || stop_fetch || bad_data ||
+    assign control_retire = redirect || stop_fetch || bad_data || deliver_page_fault ||
                             (ex_valid && (invalid_segment || divide_bad));
 
     // Address operands from the immediately preceding EX stage interlock.
@@ -1221,7 +1240,7 @@ module intel_80486dx #(
         if (d1.op == CALL_NEAR || d1.op == PUSH || d1.op == POP || d1.op == RET_NEAR ||
             d1.op == PUSHF || d1.op == POPF || d1.op == PUSH_SEG || d1.op == POP_SEG ||
             d1.op == INT_REAL || d1.op == IRQ_GATE || d1.op == IRET_REAL || d1.op == IRET_PROT || d1.op == RET_FAR || d1.op == CALL_FAR ||
-            d1.op == PUSHA || d1.op == POPA)
+            d1.op == PUSHA || d1.op == POPA || d1.op == ENTER)
             d2_destination = read_forwarded(3'd4);
         if (d1.op == LEAVE) begin
             d2_destination = read_forwarded(3'd4);
@@ -1381,6 +1400,8 @@ module intel_80486dx #(
             IRQ_GATE, IRET_PROT: ex_result.result = gate_flags;
             MOV_EXTEND: ex_result.result = extended_move;
             FPU: ex_result.result = {16'b0, fpu_ax};
+            ENTER: ex_result.result = ex.operand32 ? stack_pointer :
+                                      {ex.source[31:16], stack_pointer[15:0]};
             LAHF: ex_result.result = (architectural_flags & 32'hd5) | 32'h2;
             SAHF: ex_result.result = ex.source;
             SETCC: ex_result.result = {31'b0, condition(ex.segment[3:0], condition_flags)};
@@ -1417,7 +1438,7 @@ module intel_80486dx #(
             if (ex.high_dst)
                 ex_result.result = {ex.destination[31:16], ex_result.result[7:0], ex.destination[7:0]};
             else ex_result.result[31:8] = ex.destination[31:8];
-        end else if (!ex.operand32 && ex.op != POP && ex.op != LEAVE)
+        end else if (!ex.operand32 && ex.op != POP && ex.op != LEAVE && ex.op != ENTER)
             ex_result.result[31:16] = ex.destination[31:16];
         if (ex.op == XCHG && !ex.memory_destination) begin
             ex_result.writes_secondary = 1'b1;
@@ -1589,7 +1610,13 @@ module intel_80486dx #(
                     ex.auxiliary <= string_remaining;
                 end
             end
-            if (ex_done && !bad_data && !invalid_segment && (push_stack || pop_stack)) gpr[4] <= stack_pointer;
+            if (ex_done && !bad_data && !invalid_segment && (push_stack || pop_stack)) begin
+                gpr[4] <= stack_pointer;
+                if (ex.op == ENTER) begin
+                    if (stack32) gpr[4] <= stack_pointer - 32'(ex.segment);
+                    else gpr[4][15:0] <= stack_pointer[15:0] - ex.segment;
+                end
+            end
             if (ex_done && !bad_data && ex.op == LODS) gpr[6] <= string_source_index;
             if (ex_valid && cmps_source && data_request_ready && !bad_data) begin
                 read_step <= 1;
@@ -1624,20 +1651,24 @@ module intel_80486dx #(
                                    d2_multiplier : d2_auxiliary,
                         memory_destination: d1.memory_destination, memory_source: d1.memory_source,
                         hardware_irq: 1'b0, has_error: 1'b0,
-                        address: (d1.op == MOV_IMM || d1.op == JCC || d1.op == LOOP_BRANCH ||
+                        address: (d1.op == MOV_IMM || d1.op == FETCH_FAULT || d1.op == JCC || d1.op == LOOP_BRANCH ||
                                   (d1.op == CALL_NEAR && !d1.segment[15])) ? d1.immediate : d2_address,
                         ip: d1.ip, next_ip: d1.next_ip, segment: d1.segment, string_port: d2_port};
                 d1_valid <= 1'b0;
             end
             if (accept_decode) begin
                 d1 <= decode;
-                if (decode_incomplete) d1.op <= INVALID;
+                if (decode_incomplete) begin
+                    d1.op <= cr0[31] ? FETCH_FAULT : INVALID;
+                    d1.immediate <= cs_base + fetch_ip + 32'(queued_bytes);
+                    d1.segment <= {15'b0, blocked_present};
+                end
                 d1_valid <= 1'b1;
                 fetch_ip <= code32 ? fetch_ip + 32'(length) : {16'b0, fetch_ip[15:0] + 16'(length)};
             end
             if (control_retire) d1_valid <= 1'b0;
             if (deliver_page_fault) begin
-                cr2 <= fault_address;
+                cr2 <= ex.op == FETCH_FAULT ? ex.address : fault_address;
                 d1_valid <= 1'b0;
                 ex_valid <= 1'b1;
                 ex <= '0;
@@ -1646,7 +1677,9 @@ module intel_80486dx #(
                 ex.operand32 <= 1'b1;
                 ex.segment <= 16'd14;
                 ex.destination <= read_wb(3'd4);
-                ex.auxiliary <= {30'b0, data_write, data_fault_present};
+                ex.auxiliary <= {29'b0, ex.op == FETCH_FAULT ? (cs[1:0] == 3) : data_user,
+                                 ex.op != FETCH_FAULT && data_write,
+                                 ex.op == FETCH_FAULT ? ex.segment[0] : data_fault_present};
                 ex.hardware_irq <= 1'b1;
                 ex.has_error <= 1'b1;
             end else if (irq_accept) begin
@@ -1704,7 +1737,19 @@ module intel_80486dx #(
                     code32 <= !real_transfer && cr0[0] && data_rdata[22];
                 end
                 if (real_transfer) gpr[4][15:0] <= real_stack_final;
-                if (protected_irq) gpr[4] <= gate_esp;
+                if (protected_irq) begin
+                    gpr[4] <= gate_esp;
+                    if (gate_change_code) begin
+                        cs <= gate_cs;
+                        cs_base <= gate_cs_base;
+                        code32 <= gate_code32;
+                    end
+                    if (gate_change_stack) begin
+                        segment_selector[2] <= gate_ss;
+                        segment_base[2] <= gate_ss_base;
+                        stack32 <= gate_stack32;
+                    end
+                end
                 if (stack_all) gpr[4] <= stack_all_final;
                 if (ex.op == LGDT) begin
                     gdtr_base <= ex.operand32 ? data_rdata : {8'b0, data_rdata[23:0]};
@@ -1728,7 +1773,7 @@ module intel_80486dx #(
                     segment_selector[ex.segment[2:0]] <=
                         !cr0[0] && (ex.op == LOAD_POINTER || segment_operand_read) ?
                         data_rdata[15:0] : descriptor_selector;
-                    segment_base[ex.segment[2:0]] <= cr0[0] ? new_segment_base :
+                    segment_base[ex.segment[2:0]] <= cr0[0] ? (null_data_segment ? 0 : new_segment_base) :
                         {12'b0, (ex.op == LOAD_POINTER || segment_operand_read) ?
                                 data_rdata[15:0] : descriptor_selector, 4'b0};
                     if (ex.segment[2:0] == 3'd2) stack32 <= cr0[0] && data_rdata[22];

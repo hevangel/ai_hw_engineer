@@ -66,22 +66,29 @@ Their cached base and size select instruction, stack and data addresses.
 The core acknowledges maskable external interrupts between instructions,
 honors the inhibition after STI and stack-segment loads, and wakes HLT
 when an interrupt is accepted. Real-mode INT and IRET use the interrupt
-vector table. Protected 32-bit interrupt and trap gates target the current
-ring-0 code segment and use 32-bit stack frames. IRETD restores those
-frames. NMI, descriptor-limit checking, cross-segment gates and privilege
-transitions remain open.
+vector table. Protected 32-bit interrupt and trap gates can transfer to
+another nonconforming code segment through the GDT or LDT. Software INT
+checks the gate DPL. A transfer to a more privileged ring reads the
+destination stack from the current 32-bit TSS and saves the old SS and ESP
+before the usual EFLAGS, CS and EIP frame. IRETD reads the outer stack
+from that frame and restores the code and stack caches. This path supports
+32-bit stacks. It leaves 16-bit gates, conforming code and virtual-8086
+returns open. Real-mode startup also supports ENTER with nesting level zero.
 
 The page walker uses CR3 to read a 4 KiB page directory and table. It
-checks present and ring-0 write protection and updates accessed and dirty
-bits. Ring-0 data translation faults write CR2 and enter the page-fault
-gate with the faulting instruction pointer and the P/W error bits. Paged INS checks write permission on the destination before
+checks presence, user/supervisor access and write permissions at both
+levels, and updates accessed and dirty bits. A data or instruction-fetch
+translation fault writes CR2 and enters the page-fault gate with the
+faulting instruction pointer and the P/W/U error bits. Fetch faults enter
+the pipeline only when decoding needs the unavailable bytes. Paged INS
+checks write permission on the destination before
 consuming a port value. The prevalidation updates accessed bits without
 writing the destination or setting its dirty bit. The walker caches the
 most recent usable translation and clears it on
 MOV CR3 or a paging transition. A paged store waits for the memory
 response. Split-page stores stop before the first write until both pages
-can be prevalidated. Instruction-fetch faults, faults in x87 memory
-operands and faults during gate delivery stop bring-up at the instruction.
+can be prevalidated. Faults in x87 memory operands and during gate
+delivery stop bring-up at the instruction.
 The current path omits page-level cache attributes.
 
 The numeric unit receives escape instructions directly from EX and reads

@@ -1,46 +1,78 @@
-// Same-privilege 32-bit protected-mode interrupt gates and IRETD frames.
+// 32-bit protected-mode interrupt gates and IRETD frames.
 module intel_80486dx_irq_gate (
     input  logic        clk, rst_n,
-    input  logic        start, returning, stack32, has_error,
+    input  logic        start, returning, stack32, has_error, software,
     input  logic [7:0]  vector,
-    input  logic [15:0] cs, idtr_limit,
+    input  logic [15:0] cs, ss, idtr_limit, gdt_limit,
     input  logic [31:0] idtr_base, ss_base, esp, eip, eflags, error_code,
+    input  logic [31:0] gdt_base, ldt_base, ldt_limit, tss_base, tss_limit,
     output logic        active, done, invalid,
-    output logic [31:0] target_ip, target_flags, target_esp,
-    output logic        valid, writing,
+    output logic [31:0] target_ip, target_flags, target_esp, target_cs_base, target_ss_base,
+    output logic [15:0] target_cs, target_ss,
+    output logic        change_code, change_stack, target_code32, target_stack32,
+    output logic        valid, writing, stack_read,
     output logic [31:0] address, wdata,
     input  logic        ready, fault,
     input  logic [31:0] rdata
 );
-    typedef enum logic [3:0] {
+    typedef enum logic [4:0] {
         IDLE, GATE_LOW, GATE_HIGH, PUSH_FLAGS, PUSH_CS, PUSH_IP, PUSH_ERROR,
-        POP_IP, POP_CS, POP_FLAGS
+        POP_IP, POP_CS, POP_FLAGS, POP_SP, POP_SS,
+        CODE_LOW, CODE_HIGH, STACK_LOW, STACK_HIGH, TSS_SP, TSS_SS, PUSH_SS, PUSH_SP
     } state_t;
     state_t state;
     logic [15:0] vector_offset;
-    logic [31:0] gate_low;
+    logic [31:0] gate_low, descriptor_low, target_stack_top;
+    logic [31:0] frame_base, frame_top, descriptor_base, descriptor_limit;
+    logic [15:2] descriptor_selector;
+    logic [15:0] descriptor_offset;
+    logic [1:0] source_ring, target_ring;
+    logic selector_valid;
+
+    assign source_ring = cs[1:0];
+    assign target_ring = target_cs[1:0];
+    assign descriptor_selector = (state == STACK_LOW || state == STACK_HIGH) ? target_ss[15:2] : target_cs[15:2];
+    assign descriptor_offset = {descriptor_selector[15:3], 3'b0};
+    assign selector_valid = descriptor_selector != 0 &&
+        32'(descriptor_offset | 16'd7) <= (descriptor_selector[2] ? ldt_limit : 32'(gdt_limit));
+    assign descriptor_base = {rdata[31:24], rdata[7:0], descriptor_low[31:16]};
+    assign descriptor_limit = rdata[23] ? {rdata[19:16], descriptor_low[15:0], 12'hfff} :
+                                             {12'b0, rdata[19:16], descriptor_low[15:0]};
+    assign frame_base = change_stack ? target_ss_base : ss_base;
+    assign frame_top = change_stack ? target_stack_top - 8 : esp;
 
     assign vector_offset = {5'b0, vector, 3'b0};
     assign active = state != IDLE;
-    assign valid = active;
+    assign stack_read = state == POP_IP || state == POP_CS || state == POP_FLAGS ||
+                        state == POP_SP || state == POP_SS;
+    assign valid = active && (!(state == CODE_LOW || state == STACK_LOW) || selector_valid);
     always_comb begin
         address = idtr_base + 32'(vector_offset);
         wdata = '0;
         writing = 1'b0;
         case (state)
             GATE_HIGH: address += 4;
-            PUSH_FLAGS, PUSH_CS, PUSH_IP, PUSH_ERROR: begin
+            CODE_LOW, CODE_HIGH, STACK_LOW, STACK_HIGH:
+                address = (descriptor_selector[2] ? ldt_base : gdt_base) + 32'(descriptor_offset) +
+                          ((state == CODE_HIGH || state == STACK_HIGH) ? 32'd4 : 32'd0);
+            TSS_SP: address = tss_base + 4 + (32'(target_ring) << 3);
+            TSS_SS: address = tss_base + 8 + (32'(target_ring) << 3);
+            PUSH_SS, PUSH_SP, PUSH_FLAGS, PUSH_CS, PUSH_IP, PUSH_ERROR: begin
                 writing = 1'b1;
                 case (state)
-                    PUSH_FLAGS: begin address = ss_base + esp - 4; wdata = eflags; end
-                    PUSH_CS: begin address = ss_base + esp - 8; wdata = {16'b0, cs}; end
-                    PUSH_IP: begin address = ss_base + esp - 12; wdata = eip; end
-                    default: begin address = ss_base + esp - 16; wdata = error_code; end
+                    PUSH_SS: begin address = frame_base + frame_top + 4; wdata = {16'b0, ss}; end
+                    PUSH_SP: begin address = frame_base + frame_top; wdata = esp; end
+                    PUSH_FLAGS: begin address = frame_base + frame_top - 4; wdata = eflags; end
+                    PUSH_CS: begin address = frame_base + frame_top - 8; wdata = {16'b0, cs}; end
+                    PUSH_IP: begin address = frame_base + frame_top - 12; wdata = eip; end
+                    default: begin address = frame_base + frame_top - 16; wdata = error_code; end
                 endcase
             end
             POP_IP: address = ss_base + esp;
             POP_CS: address = ss_base + esp + 4;
             POP_FLAGS: address = ss_base + esp + 8;
+            POP_SP: address = ss_base + esp + 12;
+            POP_SS: address = ss_base + esp + 16;
             default: ;
         endcase
     end
@@ -54,15 +86,29 @@ module intel_80486dx_irq_gate (
             target_ip <= 0;
             target_flags <= 0;
             target_esp <= 0;
+            target_cs <= 0;
+            target_ss <= 0;
+            target_cs_base <= 0;
+            target_ss_base <= 0;
+            target_code32 <= 0;
+            target_stack32 <= 0;
+            target_stack_top <= 0;
+            descriptor_low <= 0;
+            change_code <= 0;
+            change_stack <= 0;
         end else begin
             done <= 0;
             if (state == IDLE && start) begin
-                invalid <= !stack32 || cs[1:0] != 0 || (!returning && (vector_offset | 16'd7) > idtr_limit);
-                if (!stack32 || cs[1:0] != 0 || (!returning && (vector_offset | 16'd7) > idtr_limit))
+                change_code <= 0;
+                change_stack <= 0;
+                target_cs <= cs;
+                target_ss <= ss;
+                invalid <= !stack32 || (!returning && (vector_offset | 16'd7) > idtr_limit);
+                if (!stack32 || (!returning && (vector_offset | 16'd7) > idtr_limit))
                     done <= 1;
                 else state <= returning ? POP_IP : GATE_LOW;
-            end else if (active && ready) begin
-                if (fault) begin
+            end else if (active && (!valid || ready)) begin
+                if (!valid || fault) begin
                     invalid <= 1;
                     state <= IDLE;
                     done <= 1;
@@ -72,8 +118,8 @@ module intel_80486dx_irq_gate (
                         state <= GATE_HIGH;
                     end
                     GATE_HIGH: begin
-                        if (gate_low[31:16] != cs || !rdata[15] || (rdata[12:8] != 5'b01110 &&
-                            rdata[12:8] != 5'b01111) || rdata[7:0] != 0) begin
+                        if (!rdata[15] || (rdata[12:8] != 5'b01110 && rdata[12:8] != 5'b01111) ||
+                            rdata[7:0] != 0 || (software && source_ring > rdata[14:13])) begin
                             invalid <= 1;
                             state <= IDLE;
                             done <= 1;
@@ -82,34 +128,91 @@ module intel_80486dx_irq_gate (
                             // Clear TF, NT, RF and VM. An interrupt gate also clears IF.
                             target_flags <= (eflags & ~32'h0003_4100) & (rdata[8] ? 32'hffff_ffff :
                                                                                   32'hffff_fdff);
-                            state <= PUSH_FLAGS;
+                            target_cs <= gate_low[31:16];
+                            change_code <= gate_low[31:16] != cs;
+                            state <= gate_low[31:16] == cs ? PUSH_FLAGS : CODE_LOW;
                         end
                     end
+                    CODE_LOW, STACK_LOW: begin
+                        descriptor_low <= rdata;
+                        state <= state == CODE_LOW ? CODE_HIGH : STACK_HIGH;
+                    end
+                    CODE_HIGH: begin
+                        if (!rdata[15] || !rdata[12] || !rdata[11] || rdata[10] ||
+                            target_ip > descriptor_limit ||
+                            (returning ? rdata[14:13] != target_ring : rdata[14:13] > source_ring) ||
+                            (!returning && rdata[14:13] < source_ring &&
+                             tss_limit < 32'd11 + (32'(rdata[14:13]) << 3))) begin
+                            invalid <= 1;
+                            state <= IDLE;
+                            done <= 1;
+                        end else begin
+                            target_cs[1:0] <= rdata[14:13];
+                            target_cs_base <= descriptor_base;
+                            target_code32 <= rdata[22];
+                            change_stack <= rdata[14:13] != source_ring;
+                            if (returning) begin
+                                state <= rdata[14:13] == source_ring ? IDLE : POP_SP;
+                                done <= rdata[14:13] == source_ring;
+                            end
+                            else state <= rdata[14:13] == source_ring ? PUSH_FLAGS : TSS_SP;
+                        end
+                    end
+                    TSS_SP: begin target_stack_top <= rdata; state <= TSS_SS; end
+                    TSS_SS: begin target_ss <= rdata[15:0]; state <= STACK_LOW; end
+                    STACK_HIGH: begin
+                        if (!rdata[15] || !rdata[12] || rdata[11] || rdata[10] || !rdata[9] ||
+                            !rdata[22] || target_ss[1:0] != target_ring || rdata[14:13] != target_ring ||
+                            target_stack_top > descriptor_limit ||
+                            (!returning && target_stack_top < (has_error ? 32'd24 : 32'd20))) begin
+                            invalid <= 1;
+                            state <= IDLE;
+                            done <= 1;
+                        end else begin
+                            target_ss_base <= descriptor_base;
+                            target_stack32 <= rdata[22];
+                            if (returning) begin
+                                target_esp <= target_stack_top;
+                                state <= IDLE;
+                                done <= 1;
+                            end else state <= PUSH_SS;
+                        end
+                    end
+                    PUSH_SS: state <= PUSH_SP;
+                    PUSH_SP: state <= PUSH_FLAGS;
                     PUSH_FLAGS: state <= PUSH_CS;
                     PUSH_CS: state <= PUSH_IP;
                     PUSH_IP, PUSH_ERROR: begin
                         if (state == PUSH_IP && has_error) state <= PUSH_ERROR;
                         else begin
-                            target_esp <= esp - (has_error ? 32'd16 : 32'd12);
+                            target_esp <= frame_top - (has_error ? 32'd16 : 32'd12);
                             state <= IDLE;
                             done <= 1;
                         end
                     end
                     POP_IP: begin target_ip <= rdata; state <= POP_CS; end
                     POP_CS: begin
-                        if (rdata[15:0] != cs) begin
+                        target_cs <= rdata[15:0];
+                        change_code <= rdata[15:0] != cs;
+                        state <= POP_FLAGS;
+                    end
+                    POP_FLAGS: begin
+                        target_flags <= (rdata & 32'h0007_7fd5) | 32'h2;
+                        if (source_ring != 0) target_flags[13:12] <= eflags[13:12];
+                        if (source_ring > eflags[13:12]) target_flags[9] <= eflags[9];
+                        target_esp <= esp + 12;
+                        if (rdata[17] || rdata[14] || target_ring < source_ring) begin
                             invalid <= 1;
                             state <= IDLE;
                             done <= 1;
-                        end else state <= POP_FLAGS;
+                        end else if (change_code) state <= CODE_LOW;
+                        else begin
+                            state <= IDLE;
+                            done <= 1;
+                        end
                     end
-                    POP_FLAGS: begin
-                        invalid <= rdata[17] || rdata[14];
-                        target_flags <= (rdata & 32'h0007_7fd5) | 32'h2;
-                        target_esp <= esp + 12;
-                        state <= IDLE;
-                        done <= 1;
-                    end
+                    POP_SP: begin target_stack_top <= rdata; state <= POP_SS; end
+                    POP_SS: begin target_ss <= rdata[15:0]; state <= STACK_LOW; end
                     default: state <= IDLE;
                 endcase
             end
