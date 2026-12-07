@@ -80,12 +80,14 @@ These are recorded rather than hidden:
    issue (binary paper-tape loader, FOCAL-69, the *Lunar Lander* listing and
    its transcript) is **not done**. The console and reader are exercised only
    by the short directed programs above.
-2. **No DEC MAINDEC diagnostic has been run.** Agreement with SIMH is not the
+2. **MAINDEC-8E D0AB/D0BB/D0DB/D0EB/D0GC pass** (D0CC is a very long run and is not yet confirmed; halt at the expected
+   address and match SIMH instruction by instruction; D0FC, which needs the
+   interactive console, is not run). Agreement with SIMH is not the
    same as agreement with the hardware. The assumption ledger in the
    specification lists every behaviour where only one external source pins the
    answer.
-3. **No EAE.** Group 3 is a no-op, which is correct for a machine without the
-   option, but it means this reconstruction cannot run software that requires
+3. **No EAE.** Group 3 implements CLA/MQA/MQL/SWP only; BSW and the processor
+   IOTs were added because the diagnostics use them. This means this reconstruction cannot run software that requires
    the EAE.
 4. **Not cycle accurate.** A memory-reference instruction takes roughly 12-18
    clock cycles in this microcode; the original takes two or three memory

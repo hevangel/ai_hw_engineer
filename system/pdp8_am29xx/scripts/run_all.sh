@@ -20,6 +20,11 @@ python3 "$SYSTEM/scripts/run_isa_tests.py" --binary "$SYSTEM/work/obj_tb_top/Vtb
 echo "== Front panel and interrupt"
 "$SYSTEM/work/obj_tb_panel/Vtb_panel"
 
+if [ -n "${SIMH_PDP8:-}" ] && [ -n "${SIMH_DIAGS:-}" ]; then
+    echo "== MAINDEC-8E diagnostics vs SIMH"
+    python3 "$SYSTEM/scripts/run_maindec.py" d0ab d0bb d0db d0eb d0gc
+fi
+
 echo "== Synthesis"
 sh "$SYSTEM/scripts/run_synth.sh"
 

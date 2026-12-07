@@ -91,10 +91,11 @@ Latest results: **47 passed, 0 failed; panel and interrupt PASS; synthesis
 
 Known boundaries, recorded in full in the [report](report/final_report.md):
 
-- **No historical software booted yet.** FOCAL-69, the *Lunar Lander* listing
-  and DEC MAINDEC diagnostics are future work; the reader and console are
-  exercised by short directed programs only.
-- **No EAE**, so group 3 is a no-op (correct for a machine without the option).
+- **DEC MAINDEC-8E diagnostics D0AB, D0BB, D0DB, D0EB and D0GC run to
+  their expected halts in lockstep with SIMH** (`scripts/run_maindec.py`,
+  needs a SIMH build). FOCAL-69 and *Lunar Lander* are not yet run.
+- **No EAE**: group 3 provides only CLA/MQA/MQL/SWP; BSW and the processor
+  IOTs (SKON, SRQ, GTF, RTF, SGT, CAF) are PDP-8/E-compatible additions.
 - **Not cycle accurate**: a memory-reference instruction is roughly 12-18
   microcycles; character timing is instantaneous.
 - **Interrupt coverage is directed**, not exhaustive.

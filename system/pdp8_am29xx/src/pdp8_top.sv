@@ -54,6 +54,7 @@ module pdp8_top (
   logic [1:0]  iot_ph;
   logic [11:0] iot_data;
   logic        iot_clr_ac, iot_data_we, iot_skip, ion_set, iof_set, int_req;
+  logic        l_clr, l_ld, l_val;
 
   logic        pc_we, master_clear, run_set, stop, step;
   logic [11:0] pc_out;
@@ -86,6 +87,9 @@ module pdp8_top (
       .iot_skip_i     (iot_skip),
       .ion_set_i      (ion_set),
       .iof_set_i      (iof_set),
+      .l_clr_i        (l_clr),
+      .l_ld_i         (l_ld),
+      .l_val_i        (l_val),
       .int_req_i      (int_req),
       .pc_o           (pc),
       .ac_o           (ac),
@@ -109,6 +113,11 @@ module pdp8_top (
       .iot_skip_o     (iot_skip),
       .ion_set_o      (ion_set),
       .iof_set_o      (iof_set),
+      .ion_i          (ion),
+      .l_i            (l),
+      .l_clr_o        (l_clr),
+      .l_ld_o         (l_ld),
+      .l_val_o        (l_val),
       .int_req_o      (int_req),
       .kb_data_i      (kb_data_i),
       .kb_valid_i     (kb_valid_i),

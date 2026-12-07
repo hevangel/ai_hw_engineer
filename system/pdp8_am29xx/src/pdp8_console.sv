@@ -1,6 +1,7 @@
 // Console and paper-tape peripherals for the PDP-8 reconstruction.
 //
-//   device 00  CPU        ION (6001), IOF (6002)
+//   device 00  CPU        SKON (6000), ION (6001), IOF (6002), SRQ (6003),
+//                         GTF (6004), RTF (6005), SGT (6006), CAF (6007)
 //   device 01  reader     PRS (6011), RRB (6012), RFC (6014)
 //   device 02  punch      PPS (6021), PPB (6022)
 //   device 03  keyboard   KSF (6031), KCC (6032), KRS (6034), KRB (6036)
@@ -27,6 +28,11 @@ module pdp8_console (
     output logic        iot_skip_o,
     output logic        ion_set_o,
     output logic        iof_set_o,
+    input  logic        ion_i,
+    input  logic        l_i,
+    output logic        l_clr_o,
+    output logic        l_ld_o,
+    output logic        l_val_o,
     output logic        int_req_o,
     // host interfaces
     input  logic [7:0]  kb_data_i,
@@ -46,25 +52,39 @@ module pdp8_console (
   assign dev   = ir_i[8:3];
   assign pulse = ir_i[2:0];
 
-  logic [7:0] kb_buf, ptr_buf, data_latch;
+  logic [7:0] kb_buf, ptr_buf;
+  logic [11:0] data_latch;
+  logic       skon_hit;
   logic [7:0] tty_buf, ptp_buf;
   logic       kb_flag, ptr_flag, tty_flag, ptp_flag;
 
   assign kb_ready_o = ~kb_flag;
-  assign int_req_o  = kb_flag | ptr_flag | tty_flag | ptp_flag;
+  logic tt_en;     // KIE (6055) interrupt enable for keyboard and printer
+  assign int_req_o  = ((kb_flag | tty_flag) & tt_en) | ptr_flag | ptp_flag;
 
   // Data presented to the accumulator in the second I/O cycle.
-  assign iot_data_o    = {4'b0000, data_latch};
+  assign iot_data_o    = data_latch;
   assign iot_data_we_o = (iot_ph_i == 2'd2) &&
-                         ((dev == 6'd1 && pulse[1]) || (dev == 6'd3 && pulse[2]));
-  assign iot_clr_ac_o  = (iot_ph_i == 2'd1) && (dev == 6'd3) && pulse[1];
+                         ((dev == 6'd1 && pulse[1]) || (dev == 6'd3 && pulse[2]) ||
+                          (dev == 6'd0 && pulse == 3'o4));
+  assign iot_clr_ac_o  = (iot_ph_i == 2'd1) &&
+                         ((dev == 6'd3 && pulse[1]) ||
+                          (dev == 6'd0 && (pulse == 3'o4 || pulse == 3'o7)));
   assign iot_skip_o    = (iot_ph_i == 2'd2) &&
                          ((dev == 6'd1 && pulse[0] && ptr_flag) ||
                           (dev == 6'd2 && pulse[0] && ptp_flag) ||
                           (dev == 6'd3 && pulse[0] && kb_flag) ||
-                          (dev == 6'd4 && pulse[0] && tty_flag));
-  assign ion_set_o     = (iot_ph_i == 2'd1) && (dev == 6'd0) && (pulse == 3'o1);
-  assign iof_set_o     = (iot_ph_i == 2'd1) && (dev == 6'd0) && (pulse == 3'o2);
+                          (dev == 6'd4 && pulse[0] && tty_flag) ||
+                          (dev == 6'd0 && pulse == 3'o0 && skon_hit) ||
+                          (dev == 6'd0 && pulse == 3'o3 && int_req_o));
+  assign ion_set_o     = (iot_ph_i == 2'd1) && (dev == 6'd0) && (pulse == 3'o1 || pulse == 3'o5);
+  // SKON and CAF turn the interrupt system off as IOF does; RTF turns it on.
+  assign iof_set_o     = (iot_ph_i == 2'd1) && (dev == 6'd0) &&
+                         (pulse == 3'o2 || pulse == 3'o0 || pulse == 3'o7);
+  // RTF restores the link from AC<0>; CAF clears it.
+  assign l_clr_o       = (iot_ph_i == 2'd1) && (dev == 6'd0) && (pulse == 3'o7);
+  assign l_ld_o        = (iot_ph_i == 2'd1) && (dev == 6'd0) && (pulse == 3'o5);
+  assign l_val_o       = y_i[11];
 
   assign kb_take_o  = (iot_ph_i == 2'd1) && (dev == 6'd3) && pulse[2] && kb_valid_i;
   assign ptr_take_o = (iot_ph_i == 2'd1) && (dev == 6'd1) && pulse[2] && ptr_valid_i;
@@ -83,7 +103,9 @@ module pdp8_console (
       ptp_buf    <= 8'h00;
       tty_valid_o <= 1'b0;
       ptp_valid_o <= 1'b0;
-      data_latch <= 8'h00;
+      data_latch <= 12'h000;
+      skon_hit   <= 1'b0;
+      tt_en      <= 1'b1;
     end else begin
       tty_valid_o <= 1'b0;
       ptp_valid_o <= 1'b0;
@@ -97,10 +119,14 @@ module pdp8_console (
       if (iot_ph_i == 2'd1) begin
         // Capture the byte that the second cycle returns, before any update.
         case (dev)
-          6'd1:    data_latch <= ptr_buf;
-          6'd3:    data_latch <= kb_buf;
-          default: data_latch <= 8'h00;
+          6'd1:    data_latch <= {4'b0, ptr_buf};
+          6'd3:    data_latch <= {4'b0, kb_buf};
+          // GTF: link, (GT = 0 without extended memory), interrupt request,
+          // interrupt enable; the save field is zero on a 4K machine.
+          6'd0:    data_latch <= {l_i, 1'b0, int_req_o, 1'b0, ion_i, 7'b0};
+          default: data_latch <= 12'h000;
         endcase
+        if (dev == 6'd0) skon_hit <= ion_i;
 
         case (dev)
           6'd1: begin
@@ -119,13 +145,25 @@ module pdp8_console (
           end
           6'd3: begin
             if (pulse[1]) kb_flag <= 1'b0;
+            if (pulse == 3'o5) tt_en <= y_i[0];
           end
           6'd4: begin
+            if (pulse == 3'o0) tty_flag <= 1'b1;   // TFL (6040)
             if (pulse[1]) tty_flag <= 1'b0;
             if (pulse[2]) begin
               tty_buf     <= y_i[7:0];
               tty_valid_o <= 1'b1;
               tty_flag    <= 1'b1;
+            end
+          end
+          6'd0: begin
+            // CAF: clear every device flag, the printer's included.
+            if (pulse == 3'o7) begin
+              kb_flag  <= 1'b0;
+              ptr_flag <= 1'b0;
+              ptp_flag <= 1'b0;
+              tty_flag <= 1'b0;
+              tt_en    <= 1'b1;
             end
           end
           default: ;
