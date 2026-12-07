@@ -146,6 +146,12 @@ query_real_entry:
     lmsw %ax
     ljmp $8, $query_protected
 query_protected:
+    movw $0x1357, %dx
+    pusha
+    xorw %dx, %dx
+    popa
+    cmpw $0x1357, %dx
+    jne bad_scan
     movw $0x10, %bx
     lsl %bx, %ax
     jnz bad_scan

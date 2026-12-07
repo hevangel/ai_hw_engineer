@@ -70,8 +70,9 @@ boot records, and runs PC DOS through `WIN /S`. The loader passed SMSW,
 ENTER, SIDT and LTR with a 16-bit TSS. It reached the first protected
 16-bit IRET at `0002AE00h` and continued in ring 3. With readable
 code selectors supported for data reads, DOSX relocated itself above
-1 MiB and reached LSL at `0011097Ah` after 538 sectors. The Program
-Manager paint event remains open.
+1 MiB and passed LSL at `0011097Ah`. It reached protected-mode PUSHA
+at `001121F9h` after 538 sectors. The Program Manager paint event
+remains open.
 
 `scripts/run_sim.sh` checks nonidentity 4 KiB paging, accessed and dirty
 updates, read-only page handling with CR0.WP set and clear, absent-page

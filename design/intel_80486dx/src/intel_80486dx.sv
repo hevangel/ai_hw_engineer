@@ -521,7 +521,8 @@ module intel_80486dx #(
                     decode.immediate_src = !opcode[4] || !opcode[1];
                     if (opcode[4]) decode.immediate = 1;
                 end
-                8'h60, 8'h61: if (!cr0[0]) decode.op = opcode[0] ? POPA : PUSHA;
+                // Paged frames need an all-or-nothing access check before committing.
+                8'h60, 8'h61: if (!cr0[31]) decode.op = opcode[0] ? POPA : PUSHA;
                 8'h86, 8'h87: begin
                     decode.op = XCHG;
                     decode.byte_op = !opcode[0];

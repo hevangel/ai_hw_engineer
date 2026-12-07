@@ -84,6 +84,7 @@ with zero parameter slots. Far returns can restore a caller's outer
 stack. Conforming code transfers, call-gate parameter copying, task gates
 and virtual-8086 returns remain open.
 Real-mode startup also supports ENTER with nesting level zero.
+PUSHA and POPA support both real and protected modes with paging off.
 
 The page walker uses CR3 to read a 4 KiB page directory and table. It
 checks presence, user/supervisor access and write permissions at both
