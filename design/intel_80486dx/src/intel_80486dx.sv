@@ -136,8 +136,8 @@ module intel_80486dx #(
     logic pop_memory, pop_operand_read, pop_operand_write;
     logic rmw_access, rmw_read, loop_taken;
     logic real_transfer, real_write, real_final, bad_vector, far_pointer_read;
-    logic interrupt_shadow, irq_pending, irq_accept, protected_irq, deliver_page_fault, deliver_nm, deliver_ud, deliver_fault;
-    logic gate_active, gate_done, gate_invalid, gate_valid, gate_writing;
+    logic interrupt_shadow, irq_pending, irq_accept, protected_irq, deliver_page_fault, deliver_nm, deliver_ud, deliver_fault, deliver_return_gp;
+    logic gate_active, gate_done, gate_invalid, gate_valid, gate_writing, gate_return_privilege_fault;
     logic [31:0] gate_address, gate_wdata, gate_ip, gate_flags, gate_esp, gate_cs_base, gate_ss_base;
     logic [15:0] gate_cs, gate_ss;
     logic [2:0] gate_size;
@@ -772,7 +772,6 @@ module intel_80486dx #(
     assign set_busy = ex.op == LTR && read_step == 2;
     assign bad_selector = !null_data_segment &&
                           ((task_descriptor && descriptor_selector[2]) ||
-                           (ex.op == JMP_FAR && descriptor_selector[1:0] > cpl) ||
                            (load_segment && ex.segment[2:0] == 3'd2 && descriptor_selector[1:0] != cpl) ||
                            descriptor_selector[15:2] == 0 ||
                            32'(descriptor_offset | 16'd7) > (descriptor_selector[2] ? ldtr_limit : 32'(gdtr_limit)));
@@ -803,7 +802,9 @@ module intel_80486dx #(
             else if (!task_descriptor && final_read) begin
                 bad_descriptor = !data_rdata[15] || !data_rdata[12];
                 if (ex.op == JMP_FAR)
-                    bad_descriptor |= data_rdata[14:13] != cpl || data_rdata[11:10] != 2'b10;
+                    bad_descriptor |= !data_rdata[11] ||
+                        (data_rdata[10] ? data_rdata[14:13] > cpl :
+                                         (data_rdata[14:13] != cpl || descriptor_selector[1:0] > cpl));
                 else if (ex.segment[2:0] == 3'd2)
                     bad_descriptor |= data_rdata[14:13] != cpl || data_rdata[11] || !data_rdata[9];
                 else
@@ -965,7 +966,7 @@ module intel_80486dx #(
         .gdt_base(gdtr_base), .gdt_limit(gdtr_limit), .ldt_base(ldtr_base), .ldt_limit(ldtr_limit),
         .tss_base(tr_base), .tss_limit(tr_limit), .tss_32bit(tr_32bit),
         .eip(ex.hardware_irq ? ex.ip : ex.next_ip), .eflags(architectural_flags), .active(gate_active), .done(gate_done),
-        .invalid(gate_invalid), .target_ip(gate_ip), .target_flags(gate_flags), .target_esp(gate_esp),
+        .invalid(gate_invalid), .return_privilege_fault(gate_return_privilege_fault), .target_ip(gate_ip), .target_flags(gate_flags), .target_esp(gate_esp),
         .target_cs(gate_cs), .target_ss(gate_ss), .change_code(gate_change_code), .change_stack(gate_change_stack),
         .target_cs_base(gate_cs_base), .target_ss_base(gate_ss_base),
         .target_code32(gate_code32), .target_stack32(gate_stack32),
@@ -1186,7 +1187,8 @@ module intel_80486dx #(
                                 (ex_valid && ex.op == FETCH_FAULT);
     assign deliver_nm = ex_valid && fpu_unavailable;
     assign deliver_ud = ex_valid && ex.op == RAISE_UD;
-    assign deliver_fault = deliver_page_fault || deliver_nm || deliver_ud;
+    assign deliver_return_gp = ex_valid && ex.op == RET_FAR_PROT && gate_done && gate_return_privilege_fault;
+    assign deliver_fault = deliver_page_fault || deliver_nm || deliver_ud || deliver_return_gp;
     assign ex_done = bad_data || (ex_valid && bad_descriptor) || (ex_valid && (!drain_fetch || !fetch_valid) &&
                      (!memory_op || (data_request_ready && (!sequenced_operand || final_read))) &&
                      (!real_transfer || real_final || bad_vector) && (!stack_all || stack_all_step == 7) &&
@@ -1743,13 +1745,15 @@ module intel_80486dx #(
                 ex.ip <= ex.ip;
                 ex.next_ip <= ex.ip;
                 ex.operand32 <= cr0[0];
-                ex.segment <= deliver_page_fault ? 16'd14 : deliver_nm ? 16'd7 : 16'd6;
+                ex.segment <= deliver_page_fault ? 16'd14 : deliver_return_gp ? 16'd13 :
+                              deliver_nm ? 16'd7 : 16'd6;
                 ex.destination <= read_wb(3'd4);
-                ex.auxiliary <= {29'b0, ex.op == FETCH_FAULT ? (cpl == 3) : data_user,
+                ex.auxiliary <= deliver_return_gp ? {16'b0, gate_cs[15:2], 2'b0} :
+                                {29'b0, ex.op == FETCH_FAULT ? (cpl == 3) : data_user,
                                  ex.op != FETCH_FAULT && data_write,
                                  ex.op == FETCH_FAULT ? ex.segment[0] : data_fault_present};
                 ex.hardware_irq <= 1'b1;
-                ex.has_error <= deliver_page_fault;
+                ex.has_error <= deliver_page_fault || deliver_return_gp;
             end else if (irq_accept) begin
                 d1_valid <= 1'b0;
                 halted <= 1'b0;

@@ -73,8 +73,10 @@ code selectors supported for data reads, DOSX relocated itself above
 1 MiB and passed LSL at `0011097Ah` and protected-mode PUSHA at
 `001121F9h`. It read 683 sectors and passed the 16-bit indirect
 far call at `0009ADB5h` after the offset-width fix. Windows then
-executed an intentional invalid opcode at `00028A75h` to invoke an
-exception handler. The Program Manager paint event remains open.
+executed an intentional invalid opcode at `00028A75h` and entered
+its exception handler. The handler's far return at `00028AA1h` selected
+`00E0:140Ch` from ring 3, a deliberate general-protection trap used
+by the DPMI host. The Program Manager paint event remains open.
 
 `scripts/run_sim.sh` checks nonidentity 4 KiB paging, accessed and dirty
 updates, read-only page handling with CR0.WP set and clear, absent-page

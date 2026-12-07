@@ -73,7 +73,7 @@ The core acknowledges maskable external interrupts between instructions,
 honors the inhibition after STI and stack-segment loads, and wakes HLT
 when an interrupt is accepted. Real-mode INT and IRET use the interrupt
 vector table. Protected 16-bit and 32-bit interrupt and trap gates can
-transfer to another nonconforming code segment through the GDT or LDT.
+transfer to another code segment through the GDT or LDT.
 Software INT checks the gate DPL. A transfer to a more privileged ring
 reads the destination stack from the current TSS and saves the old SS
 and stack pointer before the flags, CS and instruction pointer. IRET
@@ -81,8 +81,10 @@ restores the outer stack and loads the code and stack caches. LTR accepts
 available 16-bit and 32-bit TSS descriptors and marks them busy.
 Protected far calls support direct same-ring code targets or a call gate
 with zero parameter slots. Far returns can restore a caller's outer
-stack. Conforming code transfers, call-gate parameter copying, task gates
-and virtual-8086 returns remain open.
+stack. Transfers to conforming code validate DPL without lowering the
+current privilege on same-ring transfers. A far return that attempts to
+enter a more privileged ring raises #GP with the selector error code.
+Call-gate parameter copying, task gates and virtual-8086 returns remain open.
 Real-mode startup also supports ENTER with nesting level zero.
 PUSHA and POPA support both real and protected modes with paging off.
 

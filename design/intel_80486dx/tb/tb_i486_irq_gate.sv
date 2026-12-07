@@ -13,7 +13,7 @@ module tb_i486_irq_gate;
     logic [31:0] target_cs_base, target_ss_base;
     logic change_code, change_stack, target_code32, target_stack32;
     logic [31:0] eip = 32'hc010_2468, eflags = 32'h302, error_code = 3;
-    logic active, done, invalid, valid, writing, stack_read, ready, fault = 0;
+    logic active, done, invalid, return_privilege_fault, valid, writing, stack_read, ready, fault = 0;
     logic [2:0] size;
     logic [31:0] address, wdata, rdata, target_ip, target_flags, target_esp;
     logic [31:0] memory [512];
@@ -172,6 +172,24 @@ module tb_i486_irq_gate;
         assert (target_cs == 'hf && target_ss == 'h17 && target_ip == 'h222 &&
                 target_esp == 'h44 && !target_stack32 && writes == 24)
             else $fatal(1, "incorrect protected far return");
+
+        // Ring 3 can return within its ring through a conforming DPL 0 descriptor.
+        cs = target_cs;
+        ss = target_ss;
+        ss_base = target_ss_base;
+        esp = target_esp;
+        memory['h16] = 32'h0000_ffff;
+        memory['h17] = 32'h0000_9e00;
+        memory['h1d1] = 32'h0023_0222;
+        run(1, 0);
+        assert (target_cs == 'h23 && target_ip == 'h222 && target_esp == 'h48 &&
+                !change_stack && writes == 24)
+            else $fatal(1, "incorrect return to conforming code");
+
+        memory['h1d1] = 32'h0010_0222;
+        run(1, 1);
+        assert (return_privilege_fault && target_cs == 'h10 && target_ip == 'h222 && writes == 24)
+            else $fatal(1, "far return to an inner ring must fault without changing the frame");
 
         $display("PASS: protected interrupt, call and return frames across privilege levels");
         $finish;
