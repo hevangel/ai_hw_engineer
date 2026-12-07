@@ -1,11 +1,12 @@
-# Intel i486DX, early i486SX, and AMD Am486DX Bx
+# Intel, AMD, and Cyrix 486 architecture comparison
 
 This comparison uses the November 1989 Intel i486DX specification and the
-1993 single-clock, write-through Am486DX Bx. Both manufacturers reused the
-486 brand across die revisions, so later clock multipliers, write-back caches,
-and low-power features need their own part specifications.
+1993 single-clock, write-through Am486DX Bx. The Cyrix comparison
+covers the 386-socket Cx486SLC/DLC and the later 486-socket Cx486DX/DX2
+(M7). Feature and timing claims apply to the named parts and reference
+revisions.
 
-## Common architecture
+## Intel i486DX and original Am486DX
 
 | Hardware | Intel i486DX | AMD Am486DX Bx |
 | --- | --- | --- |
@@ -70,24 +71,96 @@ layout, physical implementation and undocumented timing open.
   · [Later SX679 die](https://commons.wikimedia.org/wiki/File:Intel_486SX_SX679.jpg)
   · [Detection probes measured on physical hardware](https://www.os2museum.com/wp/learn-something-old-every-day-part-xviii-how-does-fpu-detection-work/)
 
-## RTL implications
+## Cyrix SLC/DLC and DX/DX2
 
-Reuse the 386 execution blocks and 387 arithmetic as the functional
-foundation. The shared 486 path already adds integrated x87 transport,
-486 opcodes, cache controls, TLB replacement, and a 486 bus adapter. The
-named wrappers supply reset identity and numeric-unit differences. A
-387-versus-486 distinction belongs in that integration: FNINIT clears
-the instruction and data pointers on both 486DX implementations. The
-vendor manuals distinguish the standalone 387 behavior.
-[Intel instruction reference, FINIT/FNINIT](https://datasheets.chipdb.org/Intel/x86/Intel%20Architecture/24319101.pdf#page=162)
- · [AMD software manual §2.81](https://www.ardent-tool.com/CPU/docs/AMD/486_5x86/18497_1.pdf#page=167)
+| Cyrix design | CPU and bus | L1 and floating point |
+| --- | --- | --- |
+| Cx486SLC / Cx486DLC | 386SX-compatible 16-bit or 386DX-compatible 32-bit bus. The DLC has overlapping fetch, decode, microcode access, execute and write-back stages, with a 16-byte prefetch queue. | 1 KiB unified write-through cache with four-byte lines. The DLC supports direct-mapped and two-way organization. Numeric instructions use a separate 387-compatible coprocessor when fitted. |
+| Cx486DX / Cx486DX2 (M7) | 486 package and bus with write-back extensions, including dirty-line inquiry and burst write-back. Cyrix supplied its own integer core and FasMath-derived on-chip FPU. | 8 KiB unified four-way cache with 16-byte lines. The family supports write-through and write-back, with dirty state tracked by doubleword. |
 
-The current executor fetches and executes through a state machine,
-and its transaction-level write-through path waits for bus completion.
-Overlapping pipeline stages, the autonomous prefetch queue and the four
-posted write buffers remain outside the model. The identical Linux clock totals come from this shared
-simulation. Hardware timing comparisons would need bus traces and
-instruction timing tests on identified steppings. The AMD native package model exposes the separately testable TAP,
-104-cell boundary register, and Bx IDCODE.
+Cyrix's Cx486DX/DX2 data sheet establishes the integrated FPU and the
+write-back cache. The launch report describes the M7's effective-address
+path as lacking Intel's dedicated address adder and reports a cycle cost
+for address-dependent instructions. That is a useful hypothesis for
+part-specific timing tests. The launch report and the later ST486 core
+manual describe deeper write buffering, while Apple's note for its 66 MHz
+Cx486DX2 board lists a one-longword write buffer. With these different
+references, avoid assigning a single buffer-depth contract to all M7 parts.
+[Cyrix DLC data sheet §§1.2–1.3](https://www.dosdays.co.uk/media/cyrix/Cyrix_Cx486DLC_Data_Sheet_May92.pdf#page=8)
+ · [Cyrix DX/DX2 data sheet](https://datasheet.octopart.com/CX486DX2-V66QP-Cyrix-datasheet-180483413.pdf#page=1)
+ · [Contemporary M7 briefing](https://www.cecs.uci.edu/~papers/mpr/MPR/ARTICLES/071101.pdf)
+ · [ST486 core manual, Figure 1-1](https://www.ardent-tool.com/CPU/docs/ST/486_5x86/st486.pdf#page=1)
+ · [Apple Cx486DX2 board notes](https://leopard-adc.pepas.com/documentation/Hardware/Developer_Notes/Macintosh_CPUs-68K_Desktop/Mac_630_DOS_Compatibles.pdf#page=26)
+
+Cyrix also exposes model identification through indexed I/O ports
+`22h/23h` on the documented pre-CPUID parts that have DIRs.
+The Cx486DX has DIR0 `1Ah` and the Cx486DX2 has `1Bh`.
+The BIOS can first probe the flags after dividing 5 by 2, then
+read the device registers. Some early SLC/DLC steppings lack the DIRs.
+[Cyrix detection guide and Appendix A](https://www.ardent-tool.com/CPU/docs/Cyrix/detect.pdf#page=14)
+ · [Cyrix BIOS writer's guide](https://dosdays.co.uk/media/cyrix/5x86/5XBIOSGD.PDF#page=6)
+
+## Audit of the current RTL
+
+The current Intel and AMD DX models implement tested 486 software behavior
+with the `intel_80386_core` state machine. Fetch requests one byte at a
+time until the decoder can form an instruction. Decode calculates the
+effective address, execution waits on data transactions, and each
+instruction retires before the next goes through those states. The
+cache controller acknowledges write-through stores after the external
+transaction. The 486 top intercepts the 386 coprocessor's pseudo-I/O
+addresses and routes them to `intel_80387_cpi`. That keeps the protocol
+off the external bus while retaining the 387-side request sequencing.
 [Shared execution RTL](../../intel_80386/intel_80386dx/src/intel_80386_core.sv)
- · [Transaction interface specification](spec.md)
+ · [i486 transaction top](../src/intel_80486dx.sv)
+ · [Cache controller](../src/intel_80486dx_cache_controller.sv)
+
+A fresh Verilator run using the existing reset ROM and trace harness
+measured **16 clocks** between retirements for register BSWAP at ROM
+offset `0012h` and **21 clocks** for register XADD at `001Bh`. Neither
+interval contained an external transfer. Intel's cache-hit table gives
+one and three clocks respectively under its stated conditions. The
+firmware and Linux results qualify software behavior on the model.
+[Intel 240440-002 §10.1](https://bitsavers.trailing-edge.com/components/intel/80486/240440-002_i486_Microprocessor_Nov89.pdf)
+ · [Reset ROM](../tb/reset_program.s)
+ · [Trace harness](../host/trace.cpp)
+
+A separate reset ROM cleared the arithmetic flags with SAHF, divided
+AX=5 by BL=2, then read the flags with LAHF. In the default Intel RTL
+and a re-elaboration of the shared top with the Am486DX Bx reset ID and
+fixed ET settings, EFLAGS stayed at `00000002h` and LAHF returned
+AH=`02h`. That matches the divide-flags
+test published by Cyrix and used by Linux's pre-CPUID identification
+routine. The Intel manual marks those arithmetic flags undefined for
+DIV. Record this as a vendor-identification mismatch and measure flags
+on the selected Intel and AMD steppings before assigning their values.
+[Cyrix 5/2 test](https://www.ardent-tool.com/CPU/docs/Cyrix/detect.pdf#page=14)
+ · [Linux Cyrix detection](https://kernel.googlesource.com/pub/scm/linux/kernel/git/jic23/iio/%2B/1da177e4c3f41524e886b7f1b8a0c1fc7321cac2/arch/i386/kernel/cpu/cyrix.c)
+ · [Intel programmer's reference, DIV](https://bitsavers.trailing-edge.com/components/intel/80486/i486_Processor_Programmers_Reference_Manual_1990.pdf)
+
+The measured DIV behavior resembles Cyrix. The model's 486-class burst
+bus, 8 KiB write-through cache and internal x87 interface differ from
+the 386-socket DLC. Its cache also lacks the M7's dirty-line write-back
+path and Cyrix configuration registers. Even the DLC has an overlapping
+pipeline and posted writes.
+
+## Intel microarchitecture requirements
+
+Intel architect John Crawford described parallel address generation
+as an explicit design decision for fast cached memory operations. He
+also described reusing 387 arithmetic hardware and removing much of its
+standalone command and data-transfer overhead. This supports retaining
+arithmetic blocks and proven instruction semantics while implementing an
+Intel 486 fetch/decode/address-generation pipeline and an integrated x87
+issue, operand-transfer and exception path.
+[Crawford oral history, pp. 29 and 32](https://archive.computerhistory.org/resources/access/text/2014/07/102746866-05-01-acc.pdf#page=29)
+ · [Intel pipeline paper](https://doi.org/10.1109/CMPCON.1990.63682)
+
+Use Intel's documented behavior as separate acceptance checks for
+steady-state register retirement and cached base-address loads, the
+32-byte autonomous prefetch queue and its branch redirects, the
+address-generation interlock, four posted write buffers and locked/I/O
+drain rules, and integer/x87 overlap with precise exceptions. Running an
+OS remains a compatibility regression alongside these timing and bus
+traces. The original Am486DX can reuse behavior supported by its manual
+with independent checks for its stepping, pinout and test interface.
