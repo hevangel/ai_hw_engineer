@@ -29,6 +29,7 @@
 
 static unsigned long sbs_every = 0;
 static FILE *lpt_fp = nullptr;
+static unsigned long tick_every = 0;
 
 namespace {
 
@@ -89,8 +90,10 @@ struct Machine {
     if (top->kbd_pop_o && !keys.empty()) keys.pop_front();
   }
 
+  unsigned long tick_cnt = 0;
   void step_cycle() {
     feed_io();
+    top->tick_i = (tick_every && (++tick_cnt % tick_every) == 0);
     clock_cycle();
     if (top->dpy_stb_o) {
       plots.push_back({(int)top->dpy_x_o, (int)top->dpy_y_o, (int)top->dpy_int_o});
@@ -184,6 +187,7 @@ int main(int argc, char **argv) {
     else if (a == "--max-micro" && i + 1 < argc) max_micro = std::strtoul(argv[++i], nullptr, 0);
     else if (a == "--tw" && i + 1 < argc) tw = std::strtoul(argv[++i], nullptr, 8);
     else if (a == "--ss" && i + 1 < argc) ss = std::strtoul(argv[++i], nullptr, 8);
+    else if (a == "--tick" && i + 1 < argc) tick_every = std::strtoul(argv[++i], nullptr, 0);
     else if (a == "--lpt" && i + 1 < argc) lpt_fp = std::fopen(argv[++i], "wb");
     else if (a == "--sbs-every" && i + 1 < argc) sbs_every = std::strtoul(argv[++i], nullptr, 0);
     else if (a == "--batch") batch = true;

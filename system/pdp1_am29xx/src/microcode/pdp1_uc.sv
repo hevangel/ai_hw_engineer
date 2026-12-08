@@ -164,6 +164,9 @@ module pdp1_uc (
       12'h2b5: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
       12'h2b8: word_o = 104'h000e008e000000000400000000;  // IO_CBS io_strobe, src=DZ, dest=1
       12'h2b9: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
+      12'h2c8: word_o = 104'h000e008e000000000400000000;  // IO_CLK io_strobe, src=DZ, dest=1
+      12'h2c9: word_o = 104'h000e018e823c00000000000000;  //  a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3
+      12'h2ca: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
       12'h300: word_o = 104'h000e008e000000000000800000;  //  illegal, src=DZ, dest=1
       12'h301: word_o = 104'h01720080000000000000000000;  //  seq=JMAP, next=ILLEGAL
       12'h308: word_o = 104'h000e010e0030c0000001000000;  // SFT_RAL a=AC, b=AC, d=SHF, shf=LEFT, fill=ROT, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec

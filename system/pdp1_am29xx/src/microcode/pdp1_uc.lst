@@ -102,6 +102,9 @@
 2b5  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
 2b8  000e008e000000000400000000  IO_CBS           io_strobe, src=DZ, dest=1
 2b9  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
+2c8  000e008e000000000400000000  IO_CLK           io_strobe, src=DZ, dest=1
+2c9  000e018e823c00000000000000                   a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3
+2ca  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
 300  000e008e000000000000800000                   illegal, src=DZ, dest=1
 301  01720080000000000000000000                   seq=JMAP, next=ILLEGAL
 308  000e010e0030c0000001000000  SFT_RAL          a=AC, b=AC, d=SHF, shf=LEFT, fill=ROT, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec

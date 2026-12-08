@@ -31,6 +31,7 @@ module pdp1_am29xx (
     output logic        dpy_stb_o,
     // Sequence-break request from a device model (display frame).
     input  logic        sbs_req_i,
+    input  logic        tick_i,
     // Architectural state for the panel and the oracle trace.
     output logic [11:0] pc_o,
     output logic [17:0] ac_o,
@@ -177,6 +178,7 @@ module pdp1_am29xx (
       .sbs_clr_i(1'b0),
       .sbs_enb_o(sbs_enb_o),
       .sbs_req_i(sbs_req_i),
+      .tick_i(tick_i),
       .sbs_pending_o(sbs_pending_o),
       .sbs_ack_i(uc.sbs_vec),
       .sbs_dbk_i(sbs_dbk),

@@ -16,6 +16,7 @@ module pdp1_io (
     input  logic [5:0]  ss_i,
     // Device strobe from the microcode.
     input  logic        dev_strobe_i,
+    input  logic        tick_i,
     input  logic [5:0]  dev_i,
     input  logic [5:0]  pulse_i,
     input  logic [17:0] io_i,
@@ -62,6 +63,8 @@ module pdp1_io (
   localparam logic [5:0] DEV_READBUF = 6'o30;
   localparam logic [5:0] DEV_STATUS  = 6'o33;
   localparam logic [5:0] DEV_LPT     = 6'o45;
+  localparam logic [5:0] DEV_CLOCK   = 6'o32;
+  logic [15:0] clk_cnt_q;   // 1 ms counter, 0..59999 (SIMH Type 32 model)
   localparam logic [5:0] DEV_LSM     = 6'o54;
   localparam logic [5:0] DEV_ESM     = 6'o55;
   localparam logic [5:0] DEV_CBS     = 6'o56;
@@ -290,7 +293,9 @@ module pdp1_io (
       kbd_pop_q <= 1'b0;
       tape_pop_q <= 1'b0;
       devdata_q <= 18'd0;
+      clk_cnt_q <= 16'd0;
     end else begin
+      if (tick_i) clk_cnt_q <= (clk_cnt_q == 16'd59999) ? 16'd0 : clk_cnt_q + 16'd1;
       tty_stb_q <= 1'b0;
       punch_stb_q <= 1'b0;
       dpy_stb_q <= 1'b0;
@@ -333,6 +338,7 @@ module pdp1_io (
             dpy_stb_q <= 1'b1;
           end
           DEV_CONTROL: devdata_q <= tw_i;
+          DEV_CLOCK: devdata_q <= {2'd0, clk_cnt_q};
           DEV_STATUS: begin
             devdata_q <= {14'd0, sbs_pend_q, sbs_enb_q, tape_valid_i, kbd_valid_i};
           end

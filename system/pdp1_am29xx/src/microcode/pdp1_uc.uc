@@ -501,6 +501,11 @@ IO_CTL:     io_strobe, src=DZ, dest=1                         ; device 011
             a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3
             seq=JMAP, next=F0, src=DZ, dest=1
 
+@org 0x2C8
+IO_CLK:     io_strobe, src=DZ, dest=1                         ; device 032
+            a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3
+            seq=JMAP, next=F0, src=DZ, dest=1
+
 @org 0x260
 IO_RRB:     seq=CJP, cc=IO_READY, cc_inv, next=IO_RRB         ; device 030
             io_strobe, src=DZ, dest=1
