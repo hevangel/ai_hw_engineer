@@ -59,3 +59,31 @@ verilator --binary --timing -Wall -I"$HERE/src" -Wno-BLKSEQ -Wno-PROCASSINIT -Wn
 cat "$HERE/work/sim/verilator_dat.log"
 grep -q 'IBM S360 M17 DAT TESTS PASSED' "$HERE/work/sim/verilator_dat.log"
 echo "=== ibm_s360 M17 DAT simulation passed ==="
+
+echo "=== ibm_s360 M18 cache simulation (Verilator) ==="
+verilator --binary --timing -Wall -I"$HERE/src" -j 4 --top-module tb_ibm_s360_cache \
+    --Mdir "$HERE/work/sim/obj_cache" \
+    "$HERE/src/ibm_s360_cache.sv" "$HERE/tb/tb_ibm_s360_cache.sv" \
+    > "$HERE/work/sim/build_cache.log" 2>&1
+(cd "$HERE" && ./work/sim/obj_cache/Vtb_ibm_s360_cache > work/sim/verilator_cache.log 2>&1)
+cat "$HERE/work/sim/verilator_cache.log"
+grep -q 'IBM S360 M18 CACHE TESTS PASSED' "$HERE/work/sim/verilator_cache.log"
+
+echo "=== ibm_s360 M19 Tomasulo FP simulation (Verilator) ==="
+verilator --binary --timing -Wall -Wno-PROCASSINIT -Wno-UNUSEDSIGNAL -I"$HERE/src" -j 4 \
+    --top-module tb_ibm_s360_tomasulo_fp --Mdir "$HERE/work/sim/obj_tomasulo" \
+    "$HERE/src/ibm_s360_fpu.sv" "$HERE/src/ibm_s360_tomasulo_fp.sv" \
+    "$HERE/tb/tb_ibm_s360_tomasulo_fp.sv" \
+    > "$HERE/work/sim/build_tomasulo.log" 2>&1
+(cd "$HERE" && ./work/sim/obj_tomasulo/Vtb_ibm_s360_tomasulo_fp > work/sim/verilator_tomasulo.log 2>&1)
+cat "$HERE/work/sim/verilator_tomasulo.log"
+grep -q 'IBM S360 M19 TOMASULO FP TESTS PASSED' "$HERE/work/sim/verilator_tomasulo.log"
+
+echo "=== ibm_s360 M20 Model 20 CPU simulation (Verilator) ==="
+verilator --binary --timing -Wall -j 4 --top-module tb_ibm_s360_m20_cpu \
+    --Mdir "$HERE/work/sim/obj_m20" \
+    "$HERE/src/ibm_s360_m20_cpu.sv" "$HERE/tb/tb_ibm_s360_m20_cpu.sv" \
+    > "$HERE/work/sim/build_m20.log" 2>&1
+(cd "$HERE" && ./work/sim/obj_m20/Vtb_ibm_s360_m20_cpu > work/sim/verilator_m20.log 2>&1)
+cat "$HERE/work/sim/verilator_m20.log"
+grep -q 'IBM S360 MODEL 20 CPU TESTS PASSED' "$HERE/work/sim/verilator_m20.log"

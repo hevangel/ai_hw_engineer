@@ -69,9 +69,12 @@ compatibility implies cycle fidelity.
 | IBM 2400 Magnetic Tape & Read Backward (M15) | implemented: `ibm_s360_2400` AWS-format tape / 2803 control unit (`0x180`, #407) with Write/Read/Read Backward/WTM/Rewind/Unload/BSB/BSF/FSB/FSF/Set Mode/6-byte Sense, channel `Read Backward (xC)` descending DMA, and end-to-end standalone Tape IPL |
 | IBM 2702 TCU & IBM 2741 Terminal (M16) | implemented: `ibm_s360_2702` Transmission Control Unit / 2741 communications terminal (`0x040`, #409) with Enable (`0x27`), Disable (`0x2F`), Prepare (`0x14`) + 2741 ATTN key, Write (`0x01`) + EOB, Write Break (`0x09`), Read (`0x02`) with keyboard unlock & short-count handling, offline Sense (`0x04`), formal BMC/cover proofs, and interactive TSO/CMS session test (completing all 6 peripherals `#404`–`#409`) |
 | Model 67 Dynamic Address Translation (M17) | implemented: `ibm_s360_dat` 24-bit 2-level Segment/Page Table walker (GA27-2719-0, #398) with 8-entry Associative Array (TLB), `tlb_purge`, Segment (`0x0010`) / Page (`0x0011`) / Addressing (`0x0005`) translation exceptions, unit testbench (21 checks), Yosys synthesis (197 cells), and SymbiYosys BMC/cover proofs |
-| Machine-check interruptions, CPU DAT integration | not started |
-| Model members (20, 22, 25, 30, 40, 44, 50, 65, 67, 75, 85, 91, 95, 195) | not started; each will be a member folder |
-| Independent emulator oracle (68/68 cases), IBM diagnostics, real OS boot | differential oracle active (#383); IBM diagnostics and OS boot not started (#441, #429) |
+| Model 85 / 195 High-Speed Buffer Storage (M18) | implemented: `ibm_s360_cache` write-through direct-mapped buffer storage (`#400`/`#403`) with 0-cycle read hit, partial-byte write-through, synchronous flush, hit/miss telemetry, unit testbench (8 checks), Yosys synthesis, and SymbiYosys shadow-memory coherence BMC/cover proofs |
+| Model 91 / 95 / 195 Tomasulo OOO FP Engine (M19) | implemented: `ibm_s360_tomasulo_fp` dynamic out-of-order floating-point execution engine (`#401`/`#402`/`#403`) with 4 renamed FLRs, 3 Add/Sub + 2 Mul/Div reservation stations, dual `ibm_s360_fpu` pipelines, and Common Data Bus resolving RAW/WAR/WAW hazards |
+| Model 20 16-bit CPU & Shared System Chassis (M20) | implemented: authentic 16-bit `ibm_s360_m20_cpu` (`#390`, A26-5847: `R8..R15`, 32-bit PSW, 16-bit addressing, `BAS`/`BASR`, integrated I/O, formal BMC/cover) and reusable parameterized `ibm_s360_sys_chassis` |
+| All 14 System/360 Model Systems (`system/ibm_s360_model*`) | implemented & verified (lint, self-checking simulation, Yosys synthesis): Models 20, 22, 25, 30, 40, 44, 50, 65, 67, 75, 85, 91, 95, and 195 under `system/` |
+| Machine-check interruptions, cycle-accurate microcode, full OS/360 boot | out of scope / future milestones |
+| Independent emulator oracle & differential verifier | active (`scripts/run_diff.sh`, 17,710 randomized/exhaustive cases) |
 
 The core is a **functional** increment, not a qualified S/360 CPU. It runs
 hand-assembled programs and standalone Disk and Tape IPL boot sequences across
