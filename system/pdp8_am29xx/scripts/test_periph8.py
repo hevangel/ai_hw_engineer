@@ -255,9 +255,86 @@ def rk_test():
         ok = ok and same and mem_ok
     return ok
 
+def mt_program():
+    w = {}
+    pc = [0o200]
+    zp = [0o20]
+    consts = {}
+    def const(v):
+        if v not in consts:
+            consts[v] = zp[0]; w[zp[0]] = v; zp[0] += 1
+        return consts[v]
+    def emit(x):
+        w[pc[0]] = x; pc[0] += 1
+    def op(code, v):
+        emit(0o7200); emit(0o1000 | const(v & 0o7777)); emit(code)
+    def mt(cu, fn, wc, ca, wait="done"):
+        op(0o6705, cu); op(0o6701, -wc); op(0o6703, ca); op(0o6706, fn)
+        if wait == "done":
+            emit(0o6723); emit(jmp(pc[0] - 1))     # SKJD
+        else:
+            emit(0o6724); emit(jmp(pc[0] - 1))     # SKTR (rewind complete)
+    GO = 0o100
+    mt(0o0001, (4 << 9) | GO, 8, 0o0777)            # write A, 8 words unpacked
+    mt(0o0000, (4 << 9) | GO, 4, 0o1077)            # write B, 4 words packed
+    mt(0o0001, (5 << 9) | GO, 0, 0)                 # write tapemark
+    mt(0o0000, (1 << 9) | GO, 0, 0, wait="tr")      # rewind
+    mt(0o0001, (2 << 9) | GO, 8, 0o1777)            # read A -> 2000
+    mt(0o0000, (2 << 9) | GO, 4, 0o2077)            # read B -> 2100
+    mt(0o0000, (2 << 9) | GO, 4, 0o2177)            # read tapemark (RLE/EOF)
+    emit(0o7200); emit(0o6714); emit(0o3000 | 0o40)  # RMSR; DCA 40 (status)
+    mt(0o0000, (7 << 9) | GO, 1, 0)                 # space reverse 1 (over tapemark)
+    mt(0o0000, (6 << 9) | GO, 1, 0)                 # space forward 1
+    emit(0o7402)
+    for i in range(8):
+        w[0o1000 + i] = 0o0101 * (i + 1) & 0o377
+    for i in range(4):
+        w[0o1100 + i] = (0o1234 + i * 0o111) & 0o7777
+    return w
+
+def mt_test():
+    w = mt_program()
+    img = WORK / "mt.hex"; r.write_image(img, w)
+    tape = WORK / "mt0.hex"
+    tape.write_text("\n".join(["00"] * 4096) + "\n")
+    out = WORK / "mt0_out.hex"
+    res = subprocess.run([TB, f"+prog={img}", f"+trace={WORK/'mt.trace'}", f"+mt0={tape}",
+                          f"+mt0out={out}", f"+memout={WORK/'mt_mem.hex'}", "+start=128",
+                          "+maxcyc=2000000"], capture_output=True, text=True)
+    ok = "PASS: stopped" in res.stdout
+    m = re.search(r"MTEND (\d+)", res.stdout)
+    end = int(m.group(1)) if m else 0
+    rtl_tape = bytes(int(x, 16) for x in out.read_text().split())[:end]
+    mem = [int(x, 16) if x != "xxx" else None for x in (WORK / "mt_mem.hex").read_text().split()]
+    print(f"mt run: {'PASS' if ok else 'FAIL'} tape_end={end}")
+    if SIMH:
+        timg = WORK / "mt0_simh.tap"; timg.write_bytes(b"")
+        lines = ["set cpu 4k", "set mt enabled", f"attach mt0 {timg}"]
+        for a, v in sorted(w.items()):
+            lines.append(f"dep {a:o} {v:o}")
+        lines += ["dep pc 200", "step 3000", "ex 2000-2203", "ex 40", "detach mt0", "exit"]
+        sc = WORK / "mt.simh"; sc.write_text("\n".join(lines) + "\n")
+        o = subprocess.run([SIMH, str(sc)], capture_output=True, text=True).stdout
+        sim_tape = timg.read_bytes()
+        same = sim_tape == rtl_tape
+        print(f"mt tape image vs SIMH: {'PASS' if same else 'FAIL'} (simh {len(sim_tape)} bytes, rtl {len(rtl_tape)})")
+        simmem = {}; last = None
+        for line in o.splitlines():
+            mm = re.match(r"^([0-7]{4}):\s+([0-7]{4})\s*$", line)
+            if mm: last = int(mm.group(2), 8); simmem[int(mm.group(1), 8)] = last; continue
+            mm = re.match(r"^([0-7]{4}): thru ([0-7]{4}): same as above", line)
+            if mm and last is not None:
+                for a_ in range(int(mm.group(1), 8), int(mm.group(2), 8) + 1): simmem[a_] = last
+        bad = [a for a in simmem if mem[a] != simmem[a]]
+        mem_ok = len(simmem) > 100 and not bad
+        print(f"mt read-back memory vs SIMH: {'PASS' if mem_ok else 'FAIL'} ({len(simmem)} words, {len(bad)} differ; first {[ (oct(a), oct(simmem[a]), oct(mem[a]) if mem[a] is not None else None) for a in bad[:4]]})")
+        ok = ok and same and mem_ok
+    return ok
+
 if __name__ == "__main__":
     ok = lpt_test()
     ok = clock_test() and ok
     ok = rx_test() and ok
     ok = rk_test() and ok
+    ok = mt_test() and ok
     sys.exit(0 if ok else 1)

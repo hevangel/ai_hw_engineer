@@ -17,6 +17,7 @@ $SYSTEM/src/pdp8_console.sv \
 $SYSTEM/src/pdp8_periph.sv \
 $SYSTEM/src/pdp8_rx.sv \
 $SYSTEM/src/pdp8_rk.sv \
+$SYSTEM/src/pdp8_mt.sv \
 $SYSTEM/src/pdp8_panel.sv \
 $SYSTEM/src/pdp8_top.sv"
 

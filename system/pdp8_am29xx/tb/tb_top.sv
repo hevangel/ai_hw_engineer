@@ -48,6 +48,69 @@ module tb_top;
   assign rk_rdata = rkmem[rk_addr[20:0]];
   always @(posedge clk) if (rk_wr) rkmem[rk_addr[20:0]] <= rk_wdata;
 
+  // ---- magnetic tape model (SIMH .tap container, one drive)
+  logic        mt_att = 1'b0, mt_wrp = 1'b0;
+  logic        mt_go, mt_we, mt_ack = 1'b0, mt_eot = 1'b0;
+  logic [2:0]  mt_cmd, mt_res = 3'd0;
+  logic [15:0] mt_len, mt_rlen = 16'd0, mt_addr;
+  logic [7:0]  mt_wdata, mt_rdata;
+  logic [7:0]  tapemem [0:1048575];
+  logic [7:0]  stage   [0:65535];
+  int          tape_pos = 0, tape_end = 0;
+  string       mt_path, mto_path;
+  assign mt_rdata = stage[mt_addr];
+  always @(posedge clk) if (mt_we) stage[mt_addr] <= mt_wdata;
+  function automatic int tape_len32(input int at);
+    tape_len32 = {tapemem[at+3], tapemem[at+2], tapemem[at+1], tapemem[at]};
+  endfunction
+  always @(posedge clk) begin
+    mt_ack <= 1'b0;
+    if (mt_go) begin
+      mt_ack <= 1'b1; mt_res <= 3'd0; mt_rlen <= 16'd0;
+      case (mt_cmd)
+        3'd1, 3'd4: begin   // read / space forward
+          if (tape_pos + 4 > tape_end) mt_res <= 3'd2;
+          else begin
+            int l;
+            l = tape_len32(tape_pos);
+            if (l == 0) begin tape_pos = tape_pos + 4; mt_res <= 3'd1; end
+            else begin
+              if (mt_cmd == 3'd1) for (int k = 0; k < l; k++) stage[k] = tapemem[tape_pos + 4 + k];
+              mt_rlen <= l[15:0];
+              tape_pos = tape_pos + 8 + ((l + 1) & ~1);
+            end
+          end
+        end
+        3'd2: begin         // write record
+          int l;
+          l = mt_len;
+          {tapemem[tape_pos+3], tapemem[tape_pos+2], tapemem[tape_pos+1], tapemem[tape_pos]} = l;
+          for (int k = 0; k < l; k++) tapemem[tape_pos + 4 + k] = stage[k];
+          if (l & 1) tapemem[tape_pos + 4 + l] = 8'h00;
+          {tapemem[tape_pos+7+((l+1)&~1)], tapemem[tape_pos+6+((l+1)&~1)],
+           tapemem[tape_pos+5+((l+1)&~1)], tapemem[tape_pos+4+((l+1)&~1)]} = l;
+          tape_pos = tape_pos + 8 + ((l + 1) & ~1);
+          tape_end = tape_pos;
+        end
+        3'd3: begin         // write tape mark
+          {tapemem[tape_pos+3], tapemem[tape_pos+2], tapemem[tape_pos+1], tapemem[tape_pos]} = 32'd0;
+          tape_pos = tape_pos + 4; tape_end = tape_pos;
+        end
+        3'd5: begin         // space reverse
+          if (tape_pos == 0) mt_res <= 3'd3;
+          else begin
+            int l;
+            l = tape_len32(tape_pos - 4);
+            if (l == 0) begin tape_pos = tape_pos - 4; mt_res <= 3'd1; end
+            else tape_pos = tape_pos - 8 - ((l + 1) & ~1);
+          end
+        end
+        3'd6: tape_pos = 0;
+        default: ;
+      endcase
+    end
+  end
+
   logic        load_we;
   logic [11:0] load_addr, load_data;
 
@@ -72,6 +135,10 @@ module tb_top;
       .rx_media_addr_o(rx_addr), .rx_media_wdata_o(rx_wdata), .rx_media_rdata_i(rx_rdata),
       .rk_att_i(rk_att), .rk_media_rd_o(rk_rd), .rk_media_wr_o(rk_wr),
       .rk_media_addr_o(rk_addr), .rk_media_wdata_o(rk_wdata), .rk_media_rdata_i(rk_rdata),
+      .mt_att_i(mt_att), .mt_wrp_i(mt_wrp), .mt_tape_go_o(mt_go), .mt_tape_cmd_o(mt_cmd),
+      .mt_tape_len_o(mt_len), .mt_tape_ack_i(mt_ack), .mt_tape_res_i(mt_res),
+      .mt_tape_rlen_i(mt_rlen), .mt_tape_eot_i(mt_eot), .mt_tape_addr_o(mt_addr),
+      .mt_tape_wdata_o(mt_wdata), .mt_tape_we_o(mt_we), .mt_tape_rdata_i(mt_rdata),
       .clk_tick_i(clk_tick), .lpt_data_o(lpt_data), .lpt_valid_o(lpt_valid),
       .load_we_i(load_we), .load_addr_i(load_addr), .load_data_i(load_data),
       .dbg_pc_o(dbg_pc), .dbg_ac_o(dbg_ac), .dbg_l_o(dbg_l),
@@ -121,6 +188,13 @@ module tb_top;
     if ($value$plusargs("rk0=%s", rk_path)) begin
       $readmemh(rk_path, rkmem);
       rk_att = 4'b0001;
+    end
+    for (int q = 0; q < 1048576; q++) tapemem[q] = 8'h00;
+    if ($value$plusargs("mt0=%s", mt_path)) begin
+      int tl;
+      $readmemh(mt_path, tapemem);
+      mt_att = 1'b1;
+      if ($value$plusargs("mt0len=%d", tl)) tape_end = tl;
     end
     lptf = 0;
     if ($value$plusargs("lpt=%s", lpt_path)) lptf = $fopen(lpt_path, "w");
@@ -205,6 +279,8 @@ module tb_top;
     $fclose(tf); $fclose(ttyf); $fclose(ptpf);
     if (lptf != 0) $fclose(lptf);
     if ($value$plusargs("memout=%s", memo_path)) $writememh(memo_path, dut.u_core.mem);
+    if ($value$plusargs("mt0out=%s", mto_path)) $writememh(mto_path, tapemem);
+    if (mt_att) $display("MTEND %0d", tape_end);
     if ($value$plusargs("rk0out=%s", rko_path)) $writememh(rko_path, rkmem);
     if ($value$plusargs("rx0out=%s", rxo_path)) $writememh(rxo_path, rxmem);
     $finish;
