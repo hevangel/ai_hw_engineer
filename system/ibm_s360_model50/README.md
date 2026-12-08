@@ -12,8 +12,13 @@ Announced by IBM on **7 April 1964** and first delivered in **1965** as the mid-
 
 ## Web interface and waveform
 
-A browser web front panel and FST waveform capture (`host/` + `assets/web-interface-waveform.jpg`) are **not yet implemented** in this initial Model 50 RTL system integration milestone; therefore no screenshot is included. All hardware verification runs headlessly via Verilator and Yosys.
+Launch the local web front panel, Verilator RTL backend, and FST waveform server:
 
+```sh
+sh system/ibm_s360_model50/scripts/run_system.sh
+```
+
+The server binds to `http://127.0.0.1:8350` (configurable via `MODEL50_PORT`), serves the interactive front panel (`host/web/`), exposes `/waveform.fst` for FST waveform capture (and `/surfer/?load_url=/waveform.fst` when Surfer is installed in `/opt/surfer/webapp`), and is verified end-to-end by `python3 system/ibm_s360_model50/scripts/test_backend.py`. Browser screenshot assets are not yet checked in under `assets/`.
 ## Run
 
 Run all Model 50 verification gates (strict Verilator `-Wall` lint, self-checking 4-test system simulation across all 3 channels and 8 peripherals, and Yosys synthesis + zero-latch check) from the repository root using the project Docker image:
