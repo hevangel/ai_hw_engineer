@@ -13,7 +13,7 @@ module tb_i486_irq_gate;
     logic [31:0] target_cs_base, target_ss_base;
     logic change_code, change_stack, target_code32, target_stack32;
     logic [31:0] eip = 32'hc010_2468, eflags = 32'h302, error_code = 3;
-    logic active, done, invalid, return_privilege_fault, valid, writing, stack_read, ready, fault = 0;
+    logic active, done, invalid, return_privilege_fault, target_not_present, valid, writing, stack_read, ready, fault = 0;
     logic [2:0] size;
     logic [31:0] address, wdata, rdata, target_ip, target_flags, target_esp;
     logic [31:0] memory [512];
@@ -206,6 +206,13 @@ module tb_i486_irq_gate;
         assert (target_cs == 'h10 && target_ip == 'h333 && target_esp == 'hfc &&
                 memory['h13f] == 32'h0010_0222 && !change_stack && writes == 28)
             else $fatal(1, "same-ring call gate copied parameters");
+
+        call_selector = 'h20;
+        call_offset = 'h123;
+        memory['h17] = 32'h0000_1a00;
+        run(0, 1);
+        assert (target_not_present && target_cs == 'h20 && target_ip == 'h123 && writes == 28)
+            else $fatal(1, "nonpresent target modified a call frame");
 
         $display("PASS: protected interrupt, call and return frames across privilege levels");
         $finish;

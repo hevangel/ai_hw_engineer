@@ -7,7 +7,7 @@ module intel_80486dx_irq_gate (
     input  logic [15:0] cs, ss, idtr_limit, gdt_limit, call_selector, discard_bytes,
     input  logic [31:0] idtr_base, ss_base, esp, eip, eflags, error_code, call_offset,
     input  logic [31:0] gdt_base, ldt_base, ldt_limit, tss_base, tss_limit,
-    output logic        active, done, invalid, return_privilege_fault,
+    output logic        active, done, invalid, return_privilege_fault, target_not_present,
     output logic [31:0] target_ip, target_flags, target_esp, target_cs_base, target_ss_base,
     output logic [15:0] target_cs, target_ss,
     output logic        change_code, change_stack, target_code32, target_stack32,
@@ -29,7 +29,7 @@ module intel_80486dx_irq_gate (
     logic [15:2] descriptor_selector;
     logic [15:0] descriptor_offset;
     logic [1:0] target_ring, destination_ring;
-    logic selector_valid, frame32, frame_stack32;
+    logic selector_valid, frame32, frame_stack32, far_target_valid, code_target_valid;
     logic [31:0] slot, push_offset, stack_offset, stack_top, tss_stack_offset;
     logic [4:0] parameter_count, parameter_index;
     logic [31:0] parameter_bytes, parameter_data;
@@ -48,6 +48,12 @@ module intel_80486dx_irq_gate (
     assign descriptor_offset = {descriptor_selector[15:3], 3'b0};
     assign selector_valid = descriptor_selector != 0 &&
         32'(descriptor_offset | 16'd7) <= (descriptor_selector[2] ? ldt_limit : 32'(gdt_limit));
+    assign far_target_valid = rdata[12] ?
+        (rdata[11] && (rdata[10] ? rdata[14:13] <= cpl : rdata[14:13] == cpl && target_ring <= cpl)) :
+        (rdata[10:8] == 3'b100 && cpl <= rdata[14:13] && target_ring <= rdata[14:13] && rdata[7:5] == 0);
+    assign code_target_valid = rdata[12] && rdata[11] && (!far_jump || destination_ring == cpl) &&
+        (returning && !rdata[10] ? rdata[14:13] == target_ring :
+                                  rdata[14:13] <= (returning ? target_ring : cpl));
     assign descriptor_base = {rdata[31:24], rdata[7:0], descriptor_low[31:16]};
     assign descriptor_limit = rdata[23] ? {rdata[19:16], descriptor_low[15:0], 12'hfff} :
                                              {12'b0, rdata[19:16], descriptor_low[15:0]};
@@ -125,6 +131,7 @@ module intel_80486dx_irq_gate (
             done <= 0;
             invalid <= 0;
             return_privilege_fault <= 0;
+            target_not_present <= 0;
             gate_low <= 0;
             frame32 <= 0;
             target_ip <= 0;
@@ -155,6 +162,7 @@ module intel_80486dx_irq_gate (
                 parameter_count <= 0;
                 invalid <= 0;
                 return_privilege_fault <= 0;
+                target_not_present <= 0;
                 if ((!far_return && returning && eflags[14]) ||
                     (!far_call && !far_jump && !returning && (vector_offset | 16'd7) > idtr_limit)) begin
                     invalid <= 1;
@@ -197,12 +205,8 @@ module intel_80486dx_irq_gate (
                     end
                     CALL_HIGH: begin
                         change_code <= 1;
-                        if (!rdata[15] ||
-                            (rdata[12] && (!rdata[11] || target_ip > descriptor_limit ||
-                                           (rdata[10] ? rdata[14:13] > cpl :
-                                                        (rdata[14:13] != cpl || target_ring > cpl)))) ||
-                            (!rdata[12] && (rdata[10:8] != 3'b100 || cpl > rdata[14:13] ||
-                                           target_ring > rdata[14:13] || rdata[7:5] != 0))) begin
+                        if (!rdata[15] || !far_target_valid || (rdata[12] && target_ip > descriptor_limit)) begin
+                            target_not_present <= !rdata[15] && far_target_valid;
                             invalid <= 1;
                             state <= IDLE;
                             done <= 1;
@@ -222,13 +226,11 @@ module intel_80486dx_irq_gate (
                         end
                     end
                     CODE_HIGH: begin
-                        if (!rdata[15] || !rdata[12] || !rdata[11] || target_ip > descriptor_limit ||
-                            (far_jump && destination_ring != cpl) ||
-                            (returning && !rdata[10] ? rdata[14:13] != target_ring :
-                                                       rdata[14:13] > (returning ? target_ring : cpl)) ||
+                        if (!rdata[15] || !code_target_valid || target_ip > descriptor_limit ||
                             (!returning && destination_ring < cpl &&
                              tss_limit < (tss_32bit ? 32'd9 + (32'(destination_ring) << 3) :
                                                      32'd5 + (32'(destination_ring) << 2)))) begin
+                            target_not_present <= !rdata[15] && code_target_valid;
                             invalid <= 1;
                             state <= IDLE;
                             done <= 1;

@@ -78,9 +78,10 @@ its exception handler. The handler's far return at `00028AA1h` selected
 `00E0:140Ch` from ring 3, a deliberate general-protection trap used
 by the DPMI host. The call-gate fix let Windows continue through
 driver probes and passed the memory-source IMUL at `007F0BACh`.
-It read 1,538 sectors and reached a protected indirect far jump at
-`0002EED0h` after 6,893,059 retirements. The Program Manager paint
-event remains open.
+It read 1,538 sectors, passed the protected indirect far jump at
+`0002EED0h`, and reached a far call to nonpresent selector `06E7h`.
+Windows uses that fault to load a discarded code segment. The
+Program Manager paint event remains open.
 
 `scripts/run_sim.sh` checks nonidentity 4 KiB paging, accessed and dirty
 updates, read-only page handling with CR0.WP set and clear, absent-page

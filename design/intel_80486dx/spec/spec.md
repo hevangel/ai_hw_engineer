@@ -87,6 +87,9 @@ parameters onto the destination stack. Far returns can discard the
 parameters from both stacks and restore the caller's outer stack. Transfers to conforming code validate DPL without lowering the
 current privilege on same-ring transfers. A far return that attempts to
 enter a more privileged ring raises #GP with the selector error code.
+Far calls, far returns and 16-bit indirect far jumps raise #NP when
+their target descriptor is valid and nonpresent. The error code gives
+the selector so an operating system can load the target and retry.
 Task gates and virtual-8086 returns remain open.
 Real-mode startup also supports ENTER with nesting level zero.
 PUSHA and POPA support both real and protected modes with paging off.
