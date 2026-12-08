@@ -36,6 +36,12 @@ module pdp8_top (
     input  logic        clk_tick_i,
     output logic [6:0]  lpt_data_o,
     output logic        lpt_valid_o,
+    input  logic [1:0]  rx_att_i,
+    output logic        rx_media_rd_o,
+    output logic        rx_media_wr_o,
+    output logic [18:0] rx_media_addr_o,
+    output logic [7:0]  rx_media_wdata_o,
+    input  logic [7:0]  rx_media_rdata_i,
     // program load port (debug/bootstrap, not present on the original machine)
     input  logic        load_we_i,
     input  logic [11:0] load_addr_i,
@@ -56,7 +62,9 @@ module pdp8_top (
   logic        l, ion, run, retire;
   logic [1:0]  iot_ph;
   logic [11:0] iot_data;
-  logic        iot_clr_ac, iot_data_we, iot_skip_con, iot_skip_per, iot_skip, ion_set, iof_set, int_req_con, int_req_per, int_req;
+  logic        iot_clr_ac, iot_data_we, iot_skip_con, iot_skip_per, iot_skip_rx, iot_skip, ion_set, iof_set, int_req_con, int_req_per, int_req_rx, int_req;
+  logic [11:0] iot_data_con, iot_data_rx;
+  logic        iot_data_we_con, iot_data_we_rx, iot_clr_ac_con, iot_clr_ac_rx;
   logic        l_clr, l_ld, l_val;
 
   logic        pc_we, master_clear, run_set, stop, step;
@@ -110,9 +118,9 @@ module pdp8_top (
       .ir_i           (ir),
       .iot_ph_i       (iot_ph),
       .y_i            (y),
-      .iot_data_o     (iot_data),
-      .iot_clr_ac_o   (iot_clr_ac),
-      .iot_data_we_o  (iot_data_we),
+      .iot_data_o     (iot_data_con),
+      .iot_clr_ac_o   (iot_clr_ac_con),
+      .iot_data_we_o  (iot_data_we_con),
       .iot_skip_o     (iot_skip_con),
       .ion_set_o      (ion_set),
       .iof_set_o      (iof_set),
@@ -148,8 +156,30 @@ module pdp8_top (
       .lpt_valid_o (lpt_valid_o)
   );
 
-  assign iot_skip = iot_skip_con | iot_skip_per;
-  assign int_req  = int_req_con | int_req_per;
+  pdp8_rx u_rx (
+      .clk_i         (clk_i),
+      .rst_n_i       (rst_n_i),
+      .ir_i          (ir),
+      .iot_ph_i      (iot_ph),
+      .y_i           (y),
+      .iot_data_o    (iot_data_rx),
+      .iot_data_we_o (iot_data_we_rx),
+      .iot_clr_ac_o  (iot_clr_ac_rx),
+      .iot_skip_o    (iot_skip_rx),
+      .int_req_o     (int_req_rx),
+      .att_i         (rx_att_i),
+      .media_rd_o    (rx_media_rd_o),
+      .media_wr_o    (rx_media_wr_o),
+      .media_addr_o  (rx_media_addr_o),
+      .media_wdata_o (rx_media_wdata_o),
+      .media_rdata_i (rx_media_rdata_i)
+  );
+
+  assign iot_skip    = iot_skip_con | iot_skip_per | iot_skip_rx;
+  assign int_req     = int_req_con | int_req_per | int_req_rx;
+  assign iot_data    = iot_data_con | iot_data_rx;
+  assign iot_data_we = iot_data_we_con | iot_data_we_rx;
+  assign iot_clr_ac  = iot_clr_ac_con | iot_clr_ac_rx;
 
   pdp8_panel u_panel (
       .clk_i           (clk_i),

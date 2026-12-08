@@ -99,7 +99,90 @@ def clock_test():
     print(f"clock interrupt: {'PASS' if ok else 'FAIL'} handler_entries={sum(1 for x in rows if x[0]==0o300)} rows={len(rows)}")
     return ok
 
+def rx_program():
+    w = {}
+    pc = [0o200]
+    def emit(x):
+        w[pc[0]] = x; pc[0] += 1
+    def str_wait():
+        emit(0o6753); emit(jmp(pc[0] - 1))
+    def sdn_wait():
+        emit(0o6755); emit(jmp(pc[0] - 1))
+    def lcd(addr):
+        emit(0o7200); emit(0o1000 | addr); emit(0o6751)
+    def xdr_from(addr):
+        str_wait(); emit(0o7200); emit(0o1000 | addr); emit(0o6752)
+    def setcount():
+        emit(0o7200); emit(0o1021); emit(0o3027)
+    def fill(ptr):
+        emit(0o7200); emit(0o1030 + (ptr - 0o10)); emit(0o3000 | ptr)   # TAD init; DCA ptr
+        setcount()
+        loop = pc[0]
+        str_wait(); emit(0o1410); emit(0o6752); emit(0o7200)             # TAD I 10; XDR; CLA
+        emit(0o2027); emit(jmp(loop))
+    zp = {0o20: 0o0000, 0o21: 0o7700, 0o22: 0o0004, 0o23: 5, 0o24: 3,
+          0o25: 0o0002, 0o26: 0o0006, 0o30: 0o0777, 0o31: 0o1077}
+    w.update(zp)
+    w[0o32] = 0o1177
+    # fill with pattern A (0o1000..), write sector 5 track 3
+    emit(0o7300)
+    emit(0o7200); emit(0o1030); emit(0o3010)
+    lcd(0o20); fill(0o10); sdn_wait()
+    lcd(0o22); xdr_from(0o23); xdr_from(0o24); sdn_wait()
+    # fill with pattern B, read sector back, empty into 0o1100..
+    emit(0o7200); emit(0o1032); emit(0o3010)
+    lcd(0o20); fill(0o10); sdn_wait()
+    lcd(0o26); xdr_from(0o23); xdr_from(0o24); sdn_wait()
+    emit(0o7200); emit(0o1031); emit(0o3011)
+    lcd(0o25); setcount()
+    loop = pc[0]
+    str_wait(); emit(0o6752); emit(0o3411); emit(0o7200); emit(0o2027); emit(jmp(loop))
+    sdn_wait(); emit(0o7402)
+    for i in range(64):
+        w[0o1000 + i] = (0o1111 * (i % 7) + i) & 0o7777        # pattern A
+        w[0o1200 + i] = (0o0707 ^ (i * 0o101)) & 0o7777         # pattern B
+    return w
+
+def rx_test():
+    w = rx_program()
+    img = WORK / "rx.hex"; r.write_image(img, w)
+    disk = WORK / "rx0.hex"
+    disk.write_text("\n".join(["00"] * 256256) + "\n")
+    out = WORK / "rx0_out.hex"
+    res = subprocess.run([TB, f"+prog={img}", f"+trace={WORK/'rx.trace'}", f"+rx0={disk}",
+                          f"+rx0out={out}", f"+memout={WORK/'rx_mem.hex'}", "+start=128", "+maxcyc=2000000"], capture_output=True, text=True)
+    rtl_disk = bytes(int(x, 16) for x in out.read_text().split()[:256256])
+    ok = "PASS: stopped" in res.stdout
+    sec = (3 * 26 + 4) * 128
+    nz = sum(1 for b in rtl_disk[sec:sec + 96] if b)
+    print(f"rx write/read: {'PASS' if ok else 'FAIL'} sector bytes nonzero={nz} {res.stdout.strip()[-60:]}")
+    ok = ok and nz > 0
+    if SIMH:
+        dimg = WORK / "rx0_simh.dsk"; dimg.write_bytes(bytes(256256))
+        lines = ["set cpu 4k", "set rx enabled", f"attach rx0 {dimg}"]
+        for a, v in sorted(w.items()):
+            lines.append(f"dep {a:o} {v:o}")
+        lines += ["dep pc 200", "go", "ex 1100-1177", "exit"]
+        sc = WORK / "rx.simh"; sc.write_text("\n".join(lines) + "\n")
+        o = subprocess.run([SIMH, str(sc)], capture_output=True, text=True).stdout
+        sim_disk = dimg.read_bytes()
+        same = sim_disk == rtl_disk
+        mem = [int(x, 16) if x != "xxx" else None for x in (WORK / "rx_mem.hex").read_text().split()]
+        exp = [w[0o1000 + i] for i in range(64)]
+        got = mem[0o1100:0o1100 + 64]
+        mem_ok = got == exp
+        print(f"rx read-back to memory: {'PASS' if mem_ok else 'FAIL'}")
+        ok = ok and mem_ok
+        print(f"rx disk image vs SIMH: {'PASS' if same else 'FAIL'}")
+        if not same:
+            for i, (a, b) in enumerate(zip(sim_disk, rtl_disk)):
+                if a != b:
+                    print(f"  first diff byte {i}: simh={a:02x} rtl={b:02x}"); break
+        ok = ok and same
+    return ok
+
 if __name__ == "__main__":
     ok = lpt_test()
     ok = clock_test() and ok
+    ok = rx_test() and ok
     sys.exit(0 if ok else 1)

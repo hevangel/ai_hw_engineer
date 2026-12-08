@@ -30,6 +30,15 @@ module tb_top;
   int          tickn = 0, tickc = 0, lptf;
   string       lpt_path;
 
+  logic [1:0]  rx_att = 2'b00;
+  logic        rx_rd, rx_wr;
+  logic [18:0] rx_addr;
+  logic [7:0]  rx_wdata, rx_rdata;
+  logic [7:0]  rxmem [0:524287];
+  string       rx_path, rxo_path, memo_path;
+  assign rx_rdata = rxmem[rx_addr];
+  always @(posedge clk) if (rx_wr) rxmem[rx_addr] <= rx_wdata;
+
   logic        load_we;
   logic [11:0] load_addr, load_data;
 
@@ -50,6 +59,8 @@ module tb_top;
       .tty_data_o(tty_data), .tty_valid_o(tty_valid),
       .ptr_data_i(ptr_data), .ptr_valid_i(ptr_valid), .ptr_take_o(ptr_take),
       .ptp_data_o(ptp_data), .ptp_valid_o(ptp_valid),
+      .rx_att_i(rx_att), .rx_media_rd_o(rx_rd), .rx_media_wr_o(rx_wr),
+      .rx_media_addr_o(rx_addr), .rx_media_wdata_o(rx_wdata), .rx_media_rdata_i(rx_rdata),
       .clk_tick_i(clk_tick), .lpt_data_o(lpt_data), .lpt_valid_o(lpt_valid),
       .load_we_i(load_we), .load_addr_i(load_addr), .load_data_i(load_data),
       .dbg_pc_o(dbg_pc), .dbg_ac_o(dbg_ac), .dbg_l_o(dbg_l),
@@ -90,6 +101,11 @@ module tb_top;
     if (!$value$plusargs("trace=%s", trace_path)) trace_path = "trace.txt";
     void'($value$plusargs("tracemax=%d", tmax));
     void'($value$plusargs("tick=%d", tickn));
+    for (int q = 0; q < 524288; q++) rxmem[q] = 8'h00;
+    if ($value$plusargs("rx0=%s", rx_path)) begin
+      $readmemh(rx_path, rxmem);
+      rx_att = 2'b01;
+    end
     lptf = 0;
     if ($value$plusargs("lpt=%s", lpt_path)) lptf = $fopen(lpt_path, "w");
     if (!$value$plusargs("tty=%s", tty_path)) tty_path = "tty.bin";
@@ -172,6 +188,8 @@ module tb_top;
     $display("LAST rows=%0d pc=%0d", nrows, last_pc);
     $fclose(tf); $fclose(ttyf); $fclose(ptpf);
     if (lptf != 0) $fclose(lptf);
+    if ($value$plusargs("memout=%s", memo_path)) $writememh(memo_path, dut.u_core.mem);
+    if ($value$plusargs("rx0out=%s", rxo_path)) $writememh(rxo_path, rxmem);
     $finish;
   end
 

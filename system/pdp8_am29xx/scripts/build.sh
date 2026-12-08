@@ -15,6 +15,7 @@ $SYSTEM/src/pdp8_cpu.sv \
 $SYSTEM/src/pdp8_core.sv \
 $SYSTEM/src/pdp8_console.sv \
 $SYSTEM/src/pdp8_periph.sv \
+$SYSTEM/src/pdp8_rx.sv \
 $SYSTEM/src/pdp8_panel.sv \
 $SYSTEM/src/pdp8_top.sv"
 
