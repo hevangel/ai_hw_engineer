@@ -79,12 +79,13 @@ reads the destination stack from the current TSS and saves the old SS
 and stack pointer before the flags, CS and instruction pointer. IRET
 restores the outer stack and loads the code and stack caches. LTR accepts
 available 16-bit and 32-bit TSS descriptors and marks them busy.
-Protected far calls support direct same-ring code targets or a call gate
-with zero parameter slots. Far returns can restore a caller's outer
-stack. Transfers to conforming code validate DPL without lowering the
+Protected far calls support direct same-ring code targets and 16-bit or
+32-bit call gates. On a privilege change, a call gate copies its declared
+parameters onto the destination stack. Far returns can discard the
+parameters from both stacks and restore the caller's outer stack. Transfers to conforming code validate DPL without lowering the
 current privilege on same-ring transfers. A far return that attempts to
 enter a more privileged ring raises #GP with the selector error code.
-Call-gate parameter copying, task gates and virtual-8086 returns remain open.
+Task gates and virtual-8086 returns remain open.
 Real-mode startup also supports ENTER with nesting level zero.
 PUSHA and POPA support both real and protected modes with paging off.
 

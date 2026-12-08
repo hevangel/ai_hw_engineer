@@ -23,7 +23,7 @@ module tb_i486_irq_gate;
     assign cpl = cs[1:0];
     assign ready = valid;
     assign rdata = memory[address[10:2]] >> {address[1:0], 3'b000};
-    always @(posedge clk) if (rst_n && stack_read) assert (returning && valid && !writing);
+    always @(posedge clk) if (rst_n && stack_read) assert ((returning || far_call) && valid && !writing);
 
     always_ff @(posedge clk) begin
         if (!rst_n) writes <= 0;
@@ -150,46 +150,62 @@ module tb_i486_irq_gate;
                 target_esp == 'h44 && target_flags == eflags && !target_stack32 && writes == 20)
             else $fatal(1, "incorrect 16-bit IRET result");
 
-        // A zero-parameter 286 call gate saves IP, CS, SP and SS without FLAGS.
+        // A 286 call gate copies two parameters between the saved code and stack pointers.
         far_call = 1;
         cs = target_cs;
         ss = target_ss;
         ss_base = target_ss_base;
         esp = target_esp;
         memory['h18] = 32'h0010_0333;
-        memory['h19] = 32'h0000_e400;
+        memory['h19] = 32'h0000_e402;
+        memory['h1d1] = 32'h2222_1111;
         run(0, 0);
-        assert (target_ip == 'h333 && target_esp == 'hf8 && writes == 24 &&
-                memory['h13f] == 32'h0017_0044 && memory['h13e] == 32'h000f_0222)
+        assert (target_ip == 'h333 && target_esp == 'hf4 && writes == 26 &&
+                memory['h13f] == 32'h0017_0044 && memory['h13e] == 32'h2222_1111 &&
+                memory['h13d] == 32'h000f_0222)
             else $fatal(1, "incorrect protected call-gate frame");
         far_call = 0;
         far_return = 1;
+        discard_bytes = 4;
         cs = target_cs;
         ss = target_ss;
         ss_base = target_ss_base;
         esp = target_esp;
         run(1, 0);
         assert (target_cs == 'hf && target_ss == 'h17 && target_ip == 'h222 &&
-                target_esp == 'h44 && !target_stack32 && writes == 24)
+                target_esp == 'h48 && !target_stack32 && writes == 26)
             else $fatal(1, "incorrect protected far return");
 
         // Ring 3 can return within its ring through a conforming DPL 0 descriptor.
         cs = target_cs;
         ss = target_ss;
         ss_base = target_ss_base;
-        esp = target_esp;
+        esp = 'h44;
+        discard_bytes = 0;
         memory['h16] = 32'h0000_ffff;
         memory['h17] = 32'h0000_9e00;
         memory['h1d1] = 32'h0023_0222;
         run(1, 0);
         assert (target_cs == 'h23 && target_ip == 'h222 && target_esp == 'h48 &&
-                !change_stack && writes == 24)
+                !change_stack && writes == 26)
             else $fatal(1, "incorrect return to conforming code");
 
         memory['h1d1] = 32'h0010_0222;
         run(1, 1);
-        assert (return_privilege_fault && target_cs == 'h10 && target_ip == 'h222 && writes == 24)
+        assert (return_privilege_fault && target_cs == 'h10 && target_ip == 'h222 && writes == 26)
             else $fatal(1, "far return to an inner ring must fault without changing the frame");
+
+        // The same descriptor ignores its parameter count for a same-ring call.
+        far_return = 0;
+        far_call = 1;
+        cs = 'h10;
+        ss = 'h18;
+        esp = 'h100;
+        ss_base = 'h400;
+        run(0, 0);
+        assert (target_cs == 'h10 && target_ip == 'h333 && target_esp == 'hfc &&
+                memory['h13f] == 32'h0010_0222 && !change_stack && writes == 28)
+            else $fatal(1, "same-ring call gate copied parameters");
 
         $display("PASS: protected interrupt, call and return frames across privilege levels");
         $finish;
