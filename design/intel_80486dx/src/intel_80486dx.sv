@@ -60,7 +60,7 @@ module intel_80486dx #(
         LOAD_SEG, LGDT, OR_OP, CMP_OP, JCC, CLI, STI, CLD, LOAD_POINTER, STOS, CALL_NEAR, SUB, STD, PUSH, POP, RET_NEAR, LEA, INC, DEC, AND_OP, TEST_OP, PUSHF, POPF, READ_SEG, CMP_MEM, MOVS,
         MOV_EXTEND, CLTS, FPU, WAIT_FPU, PUSH_SEG, POP_SEG, READ_CR3, WRITE_CR3,
         SHIFT, LIDT, LLDT, LOOP_BRANCH, NOT_OP, NEG, INT_REAL, IRET_REAL,
-        RET_FAR, LODS, SCAS, ADC, SBB, MUL, IMUL_IMMEDIATE, LTR, BIT_OP, LEAVE, PUSHA, POPA, XCHG, CALL_FAR, IMUL, DIV, SIGN_EXTEND, INS, OUTS, IRQ_GATE, IRET_PROT, READ_DR, WRITE_DR, CARRY_FLAG, BIT_SCAN, CMPS, READ_CR2, WRITE_CR2, JMP_FAR_MEM, XLAT, TASK_JMP, LAHF, SAHF, SETCC, SMSW, LMSW, ENTER, FETCH_FAULT, SGDT, SIDT, CALL_PROT, RET_FAR_PROT, QUERY_DESC, RAISE_UD
+        RET_FAR, LODS, SCAS, ADC, SBB, MUL, IMUL_IMMEDIATE, LTR, BIT_OP, LEAVE, PUSHA, POPA, XCHG, CALL_FAR, IMUL, DIV, SIGN_EXTEND, INS, OUTS, IRQ_GATE, IRET_PROT, READ_DR, WRITE_DR, CARRY_FLAG, BIT_SCAN, CMPS, READ_CR2, WRITE_CR2, JMP_FAR_MEM, XLAT, TASK_JMP, LAHF, SAHF, SETCC, SMSW, LMSW, ENTER, FETCH_FAULT, SGDT, SIDT, CALL_PROT, RET_FAR_PROT, QUERY_DESC, RAISE_UD, JMP_FAR_PROT
     } operation_t;
 
     typedef struct packed {
@@ -489,8 +489,8 @@ module intel_80486dx #(
                         decode.src = rm_field;
                         decode.memory_destination = modrm_mode != 2'b11;
                     end else if (opcode[0] && reg_field == 3'd5 &&
-                                 cr0[0] && operand32 && modrm_mode != 2'b11) begin
-                        decode.op = TASK_JMP;
+                                 cr0[0] && modrm_mode != 2'b11) begin
+                        decode.op = operand32 ? TASK_JMP : JMP_FAR_PROT;
                         decode.memory_destination = 1'b1;
                     end else if (opcode[0] && reg_field == 3'd5 &&
                                  !cr0[0] && !operand32 && modrm_mode != 2'b11) begin
@@ -776,7 +776,8 @@ module intel_80486dx #(
                            (load_segment && ex.segment[2:0] == 3'd2 && descriptor_selector[1:0] != cpl) ||
                            descriptor_selector[15:2] == 0 ||
                            32'(descriptor_offset | 16'd7) > (descriptor_selector[2] ? ldtr_limit : 32'(gdtr_limit)));
-    assign pointer_read = (ex.op == LOAD_POINTER || (ex.op == CALL_PROT && ex.memory_destination)) &&
+    assign pointer_read = (ex.op == LOAD_POINTER || ex.op == JMP_FAR_PROT ||
+                           (ex.op == CALL_PROT && ex.memory_destination)) &&
                           !read_step[1];
     assign descriptor_read = cr0[0] && !bad_selector && !null_data_segment &&
                              (ex.op == JMP_FAR || task_descriptor || (load_segment && !pointer_read && !segment_operand_read) ||
@@ -954,11 +955,12 @@ module intel_80486dx #(
     assign irq_pending = intr && eflags[9] && !interrupt_shadow && !unsupported;
     assign irq_request = irq_pending && !ex_valid && !wb_valid && write_buffer_empty;
     assign irq_accept = irq_request && irq_ready;
-    assign protected_irq = ex.op == IRQ_GATE || ex.op == IRET_PROT || ex.op == CALL_PROT || ex.op == RET_FAR_PROT;
+    assign protected_irq = ex.op == IRQ_GATE || ex.op == IRET_PROT || ex.op == CALL_PROT ||
+                           ex.op == RET_FAR_PROT || ex.op == JMP_FAR_PROT;
     intel_80486dx_irq_gate protected_gate (
         .clk, .rst_n, .start(ex_valid && protected_irq && !pointer_read && !gate_active && !gate_done),
         .returning(ex.op == IRET_PROT || ex.op == RET_FAR_PROT),
-        .far_call(ex.op == CALL_PROT), .far_return(ex.op == RET_FAR_PROT),
+        .far_call(ex.op == CALL_PROT), .far_return(ex.op == RET_FAR_PROT), .far_jump(ex.op == JMP_FAR_PROT),
         .call_selector(ex.memory_destination ? pointer_selector : ex.segment),
         .call_offset(ex.memory_destination ? pointer_offset : ex.auxiliary), .discard_bytes(ex.segment),
         .operand32(ex.operand32), .stack32, .vector(ex.segment[7:0]),
@@ -1068,7 +1070,7 @@ module intel_80486dx #(
     always_comb begin
         case (ex.op)
             TASK_JMP: request_wdata = task_wdata;
-            IRQ_GATE, IRET_PROT, CALL_PROT, RET_FAR_PROT: request_wdata = gate_wdata;
+            IRQ_GATE, IRET_PROT, CALL_PROT, RET_FAR_PROT, JMP_FAR_PROT: request_wdata = gate_wdata;
             READ_SEG: request_wdata = {16'b0, segment_value};
             SETCC: request_wdata = {31'b0, condition(ex.segment[3:0], condition_flags)};
             SMSW: request_wdata = cr0;
@@ -1238,7 +1240,7 @@ module intel_80486dx #(
     always_comb begin
         case (ex.op)
             TASK_JMP: next_ip = task_ip;
-            IRQ_GATE, IRET_PROT, CALL_PROT, RET_FAR_PROT: next_ip = gate_ip;
+            IRQ_GATE, IRET_PROT, CALL_PROT, RET_FAR_PROT, JMP_FAR_PROT: next_ip = gate_ip;
             RET_NEAR: next_ip = ex.operand32 ? data_rdata : 32'(data_rdata[15:0]);
             IRET_REAL, RET_FAR: next_ip = pointer_offset;
             CALL_FAR: next_ip = ex.memory_destination ? pointer_offset : 32'(ex.auxiliary[15:0]);
@@ -1299,7 +1301,8 @@ module intel_80486dx #(
         if (d1.op == CALL_NEAR || d1.op == PUSH || d1.op == POP || d1.op == RET_NEAR ||
             d1.op == PUSHF || d1.op == POPF || d1.op == PUSH_SEG || d1.op == POP_SEG ||
             d1.op == INT_REAL || d1.op == IRQ_GATE || d1.op == IRET_REAL || d1.op == IRET_PROT || d1.op == RET_FAR || d1.op == CALL_FAR ||
-            d1.op == PUSHA || d1.op == POPA || d1.op == ENTER || d1.op == CALL_PROT || d1.op == RET_FAR_PROT)
+            d1.op == PUSHA || d1.op == POPA || d1.op == ENTER || d1.op == CALL_PROT ||
+            d1.op == RET_FAR_PROT || d1.op == JMP_FAR_PROT)
             d2_destination = read_forwarded(3'd4);
         if (d1.op == LEAVE) begin
             d2_destination = read_forwarded(3'd4);

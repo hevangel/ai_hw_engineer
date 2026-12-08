@@ -79,6 +79,8 @@ reads the destination stack from the current TSS and saves the old SS
 and stack pointer before the flags, CS and instruction pointer. IRET
 restores the outer stack and loads the code and stack caches. LTR accepts
 available 16-bit and 32-bit TSS descriptors and marks them busy.
+Protected indirect far jumps with a 16-bit offset resolve code targets
+through the GDT or LDT and leave the stack pointer intact.
 Protected far calls support direct same-ring code targets and 16-bit or
 32-bit call gates. On a privilege change, a call gate copies its declared
 parameters onto the destination stack. Far returns can discard the

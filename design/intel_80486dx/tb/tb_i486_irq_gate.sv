@@ -1,6 +1,6 @@
 module tb_i486_irq_gate;
     logic clk = 0, rst_n = 0;
-    logic start, returning, far_call = 0, far_return = 0, operand32 = 1, stack32 = 1, has_error = 0, software = 0, tss_32bit = 1;
+    logic start, returning, far_call = 0, far_return = 0, far_jump = 0, operand32 = 1, stack32 = 1, has_error = 0, software = 0, tss_32bit = 1;
     logic [1:0] cpl;
     logic [7:0] vector = 8'h20;
     logic [15:0] cs = 16'h10, idtr_limit = 16'h207;

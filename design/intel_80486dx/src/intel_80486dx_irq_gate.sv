@@ -1,7 +1,7 @@
 // Protected-mode interrupt gates, far calls and returns.
 module intel_80486dx_irq_gate (
     input  logic        clk, rst_n,
-    input  logic        start, returning, far_call, far_return, operand32, stack32, has_error, software, tss_32bit,
+    input  logic        start, returning, far_call, far_return, far_jump, operand32, stack32, has_error, software, tss_32bit,
     input  logic [7:0]  vector,
     input  logic [1:0]  cpl,
     input  logic [15:0] cs, ss, idtr_limit, gdt_limit, call_selector, discard_bytes,
@@ -148,7 +148,7 @@ module intel_80486dx_irq_gate (
             if (state == IDLE && start) begin
                 change_code <= 0;
                 change_stack <= 0;
-                target_cs <= far_call ? call_selector : cs;
+                target_cs <= (far_call || far_jump) ? call_selector : cs;
                 target_ip <= call_offset;
                 target_ss <= ss;
                 frame32 <= operand32;
@@ -156,10 +156,10 @@ module intel_80486dx_irq_gate (
                 invalid <= 0;
                 return_privilege_fault <= 0;
                 if ((!far_return && returning && eflags[14]) ||
-                    (!far_call && !returning && (vector_offset | 16'd7) > idtr_limit)) begin
+                    (!far_call && !far_jump && !returning && (vector_offset | 16'd7) > idtr_limit)) begin
                     invalid <= 1;
                     done <= 1;
-                end else state <= far_call ? CALL_LOW : returning ? POP_IP : GATE_LOW;
+                end else state <= (far_call || far_jump) ? CALL_LOW : returning ? POP_IP : GATE_LOW;
             end else if (active && (!valid || ready)) begin
                 if (!valid || fault) begin
                     invalid <= 1;
@@ -210,7 +210,9 @@ module intel_80486dx_irq_gate (
                             target_cs[1:0] <= cpl;
                             target_cs_base <= descriptor_base;
                             target_code32 <= rdata[22];
-                            state <= PUSH_CS;
+                            target_esp <= esp;
+                            state <= far_jump ? IDLE : PUSH_CS;
+                            done <= far_jump;
                         end else begin
                             target_cs <= descriptor_low[31:16];
                             target_ip <= {rdata[11] ? rdata[31:16] : 16'b0, descriptor_low[15:0]};
@@ -221,6 +223,7 @@ module intel_80486dx_irq_gate (
                     end
                     CODE_HIGH: begin
                         if (!rdata[15] || !rdata[12] || !rdata[11] || target_ip > descriptor_limit ||
+                            (far_jump && destination_ring != cpl) ||
                             (returning && !rdata[10] ? rdata[14:13] != target_ring :
                                                        rdata[14:13] > (returning ? target_ring : cpl)) ||
                             (!returning && destination_ring < cpl &&
@@ -234,7 +237,11 @@ module intel_80486dx_irq_gate (
                             target_cs_base <= descriptor_base;
                             target_code32 <= rdata[22];
                             change_stack <= destination_ring != cpl;
-                            if (returning) begin
+                            if (far_jump) begin
+                                target_esp <= esp;
+                                state <= IDLE;
+                                done <= 1;
+                            end else if (returning) begin
                                 state <= destination_ring == cpl ? IDLE : POP_SP;
                                 done <= destination_ring == cpl;
                             end

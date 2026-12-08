@@ -192,6 +192,13 @@ query_protected:
     lcall *0x24c
     cmpw $0x4321, %ax
     jne bad_scan
+    movw %sp, %dx
+    movw $query_far_jump_target, 0x24c
+    ljmp *0x24c
+    jmp bad_scan
+query_far_jump_target:
+    cmpw %dx, %sp
+    jne bad_scan
     movl %cr0, %eax
     andl $-2, %eax
     movl %eax, %cr0
