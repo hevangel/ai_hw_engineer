@@ -68,7 +68,8 @@ compatibility implies cycle fidelity.
 | Pluggable peripheral controllers (M14) | implemented: `ibm_s360_dev_mux` N-device channel multiplexer, `ibm_s360_1052` operator console (`0x01F`, #404), `ibm_s360_2540` card reader/punch (`0x00C`/`0x00D`, #405), `ibm_s360_1403` line printer (`0x00E`, #406), and `ibm_s360_2311` CKD disk / 2841 control unit (`0x190`, #408) with end-to-end standalone Disk IPL |
 | IBM 2400 Magnetic Tape & Read Backward (M15) | implemented: `ibm_s360_2400` AWS-format tape / 2803 control unit (`0x180`, #407) with Write/Read/Read Backward/WTM/Rewind/Unload/BSB/BSF/FSB/FSF/Set Mode/6-byte Sense, channel `Read Backward (xC)` descending DMA, and end-to-end standalone Tape IPL |
 | IBM 2702 TCU & IBM 2741 Terminal (M16) | implemented: `ibm_s360_2702` Transmission Control Unit / 2741 communications terminal (`0x040`, #409) with Enable (`0x27`), Disable (`0x2F`), Prepare (`0x14`) + 2741 ATTN key, Write (`0x01`) + EOB, Write Break (`0x09`), Read (`0x02`) with keyboard unlock & short-count handling, offline Sense (`0x04`), formal BMC/cover proofs, and interactive TSO/CMS session test (completing all 6 peripherals `#404`–`#409`) |
-| DAT, machine-check interruptions | not started |
+| Model 67 Dynamic Address Translation (M17) | implemented: `ibm_s360_dat` 24-bit 2-level Segment/Page Table walker (GA27-2719-0, #398) with 8-entry Associative Array (TLB), `tlb_purge`, Segment (`0x0010`) / Page (`0x0011`) / Addressing (`0x0005`) translation exceptions, unit testbench (21 checks), Yosys synthesis (197 cells), and SymbiYosys BMC/cover proofs |
+| Machine-check interruptions, CPU DAT integration | not started |
 | Model members (20, 22, 25, 30, 40, 44, 50, 65, 67, 75, 85, 91, 95, 195) | not started; each will be a member folder |
 | Independent emulator oracle (68/68 cases), IBM diagnostics, real OS boot | differential oracle active (#383); IBM diagnostics and OS boot not started (#441, #429) |
 

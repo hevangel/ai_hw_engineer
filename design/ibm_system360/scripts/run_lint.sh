@@ -40,6 +40,14 @@ verilator --lint-only -Wall -I"$HERE/src" --top-module ibm_s360_2400 \
     "$HERE/src/periph/ibm_s360_2400.sv"
 verilator --lint-only -Wall -I"$HERE/src" --top-module ibm_s360_2702 \
     "$HERE/src/periph/ibm_s360_2702.sv"
+verilator --lint-only -Wall -I"$HERE/src" --top-module ibm_s360_dat \
+    "$HERE/src/ibm_s360_dat.sv"
+
+echo "=== ibm_s360 M17 DAT testbench lint ==="
+verilator --lint-only -Wall -I"$HERE/src" -Wno-BLKSEQ -Wno-PROCASSINIT -Wno-UNUSEDSIGNAL \
+    --timing --top-module tb_ibm_s360_dat \
+    "$HERE/src/ibm_s360_dat.sv" \
+    "$HERE/tb/tb_ibm_s360_dat.sv"
 
 echo "=== ibm_s360 M16 peripheral testbench lint ==="
 verilator --lint-only -Wall -I"$HERE/src" -Wno-BLKSEQ -Wno-PROCASSINIT -Wno-UNUSEDSIGNAL \
