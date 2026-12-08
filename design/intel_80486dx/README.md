@@ -7,8 +7,9 @@ and integrated the cache and x87 numeric unit.
 
 This implementation has a 32-byte prefetch queue, dedicated effective-address
 generation and a four-entry posted-write buffer. The boot subset executes
-real-address and ring-0 protected-mode code, supports 4 KiB page translation,
-and connects the pipeline to a shared x87 execution unit. The `intel_80486dx_cached` top
+real-address and protected-mode code, supports 4 KiB paging and ring
+transitions, and connects the pipeline to a shared x87 execution unit.
+The `intel_80486dx_cached` top
 connects the pipeline to an 8 KiB unified write-through L1 and exposes a
 word-transaction memory bus. The [486 transaction reference](../i486_reference/)
 contains the earlier implementation and the historical software results
@@ -23,8 +24,9 @@ design/intel_80486dx/scripts/run_sim.sh
 
 The OS boot command uses the archived Slackware 3.0 and PC DOS/Windows
 3.1 fixtures. It returns a failing status if either workload misses its
-end-to-end checks. Linux currently enters the paged kernel, and the Windows
-path executes historical BIOS POST.
+end-to-end checks. Linux 1.2.13 runs the original Slackware shell and
+passes its user-space tests. Windows 3.1 boots from Bochs POST through
+PC DOS and reaches the Program Manager paint event.
 
 ```sh
 export LINUX12_BOOT_DISK=/path/to/bare
@@ -39,7 +41,7 @@ Follow the [Linux media instructions](../../system/linux_1_2_13/)
 and the [Windows media instructions](../i486_reference/) for pinned inputs.
 With the same inputs, `scripts/run_all.sh` runs the directed and OS regressions.
 The [verification report](report/final_report.md) records boot checkpoints
-and the remaining stops.
+and the remaining hardware and ISA work.
 
 [Specification](spec/spec.md) · [Implementation plan](plans/implementation_plan.md)
  · [Test plan](plans/testplan.md) · [Verification report](report/final_report.md)
