@@ -76,7 +76,10 @@ far call at `0009ADB5h` after the offset-width fix. Windows then
 executed an intentional invalid opcode at `00028A75h` and entered
 its exception handler. The handler's far return at `00028AA1h` selected
 `00E0:140Ch` from ring 3, a deliberate general-protection trap used
-by the DPMI host. The Program Manager paint event remains open.
+by the DPMI host. The call-gate fix let Windows continue through
+driver probes and read 1,196 sectors. It reached the memory-source
+IMUL at `007F0BACh` after 5,865,989 retirements. The Program Manager
+paint event remains open.
 
 `scripts/run_sim.sh` checks nonidentity 4 KiB paging, accessed and dirty
 updates, read-only page handling with CR0.WP set and clear, absent-page

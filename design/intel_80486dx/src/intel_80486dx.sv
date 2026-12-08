@@ -542,10 +542,11 @@ module intel_80486dx #(
                     decode.dst = opcode[2:0];
                     decode.writes_reg = opcode[2:0] != 0;
                 end
-                8'h69, 8'h6b: if (modrm_mode == 2'b11) begin
+                8'h69, 8'h6b: begin
                     decode.op = IMUL_IMMEDIATE;
                     decode.src = rm_field;
                     decode.dst = reg_field;
+                    decode.memory_source = modrm_mode != 2'b11;
                     decode.writes_reg = 1'b1;
                     if (opcode[1]) decode.immediate = {{24{immediate[7]}}, immediate[7:0]};
                 end
