@@ -120,6 +120,10 @@ h3 { font-size: 15px; letter-spacing: -.02em; }
 .boot-list li + li { border-top: 1px solid #e7edf4; }
 .boot-list li > span:nth-child(2) { color: var(--muted); }
 .pass { background: #eaf6ef; color: #176546; border-radius: 5px; padding: 4px 7px; font: 600 11px var(--mono); }
+.boot-capture { margin: 16px 0 0; padding: 18px; border: 1px solid var(--line); border-radius: 13px; background: white; scroll-margin-top: 20px; }
+.boot-capture figcaption { margin-bottom: 14px; }
+.boot-capture p { margin-top: 5px; color: var(--muted); font-size: 13px; }
+.boot-capture img { display: block; width: min(100%, 640px); height: auto; image-rendering: pixelated; }
 .page-footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 .page-footer .container { padding-block: 17px; display: flex; justify-content: space-between; }
 

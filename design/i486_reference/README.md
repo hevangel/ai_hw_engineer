@@ -42,6 +42,14 @@ Program Manager window messages and writes to the VGA planar aperture.
 
 ## Browser front panel
 
+![486 Reference Workbench with the completed reset trace and Windows 3.1 Program Manager](assets/front-panel-windows-31.jpg)
+
+The browser capture shows the completed 41-instruction reset trace and the
+Windows 3.1 Program Manager window during startup. The VGA frame was captured
+at 640 × 480 after the first paint in the [standalone Intel i486DX boot
+simulation](../intel_80486dx/README.md). On the page, select **Program Manager**
+under **Boot results** to jump to the capture.
+
 From this directory, run `bash scripts/run_front_panel.sh` with Verilator,
 GNU binutils, a C++ toolchain, and Python 3. Open port 3000 in your local
 browser. Use `--port` to select another port.
