@@ -39,6 +39,15 @@ module tb_top;
   assign rx_rdata = rxmem[rx_addr];
   always @(posedge clk) if (rx_wr) rxmem[rx_addr] <= rx_wdata;
 
+  logic [3:0]  rk_att = 4'b0000;
+  logic        rk_rd, rk_wr;
+  logic [22:0] rk_addr;
+  logic [15:0] rk_wdata, rk_rdata;
+  logic [15:0] rkmem [0:2097151];
+  string       rk_path, rko_path;
+  assign rk_rdata = rkmem[rk_addr[20:0]];
+  always @(posedge clk) if (rk_wr) rkmem[rk_addr[20:0]] <= rk_wdata;
+
   logic        load_we;
   logic [11:0] load_addr, load_data;
 
@@ -61,6 +70,8 @@ module tb_top;
       .ptp_data_o(ptp_data), .ptp_valid_o(ptp_valid),
       .rx_att_i(rx_att), .rx_media_rd_o(rx_rd), .rx_media_wr_o(rx_wr),
       .rx_media_addr_o(rx_addr), .rx_media_wdata_o(rx_wdata), .rx_media_rdata_i(rx_rdata),
+      .rk_att_i(rk_att), .rk_media_rd_o(rk_rd), .rk_media_wr_o(rk_wr),
+      .rk_media_addr_o(rk_addr), .rk_media_wdata_o(rk_wdata), .rk_media_rdata_i(rk_rdata),
       .clk_tick_i(clk_tick), .lpt_data_o(lpt_data), .lpt_valid_o(lpt_valid),
       .load_we_i(load_we), .load_addr_i(load_addr), .load_data_i(load_data),
       .dbg_pc_o(dbg_pc), .dbg_ac_o(dbg_ac), .dbg_l_o(dbg_l),
@@ -105,6 +116,11 @@ module tb_top;
     if ($value$plusargs("rx0=%s", rx_path)) begin
       $readmemh(rx_path, rxmem);
       rx_att = 2'b01;
+    end
+    for (int q = 0; q < 2097152; q++) rkmem[q] = 16'h0000;
+    if ($value$plusargs("rk0=%s", rk_path)) begin
+      $readmemh(rk_path, rkmem);
+      rk_att = 4'b0001;
     end
     lptf = 0;
     if ($value$plusargs("lpt=%s", lpt_path)) lptf = $fopen(lpt_path, "w");
@@ -189,6 +205,7 @@ module tb_top;
     $fclose(tf); $fclose(ttyf); $fclose(ptpf);
     if (lptf != 0) $fclose(lptf);
     if ($value$plusargs("memout=%s", memo_path)) $writememh(memo_path, dut.u_core.mem);
+    if ($value$plusargs("rk0out=%s", rko_path)) $writememh(rko_path, rkmem);
     if ($value$plusargs("rx0out=%s", rxo_path)) $writememh(rxo_path, rxmem);
     $finish;
   end

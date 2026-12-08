@@ -181,8 +181,83 @@ def rx_test():
         ok = ok and same
     return ok
 
+def rk_program():
+    w = {}
+    pc = [0o200]
+    zp = [0o20]
+    consts = {}
+    def const(v):
+        if v not in consts:
+            consts[v] = zp[0]; w[zp[0]] = v; zp[0] += 1
+        return consts[v]
+    def emit(x):
+        w[pc[0]] = x; pc[0] += 1
+    def op(code, v):
+        emit(0o7200); emit(0o1000 | const(v)); emit(code)
+    def rk(ma, cmd, da):
+        op(0o6744, ma); op(0o6746, cmd); op(0o6743, da)
+        emit(0o6741); emit(jmp(pc[0] - 1))          # DSKP wait
+    rk(0o1000, 0o4000, 0o0143)       # write full sector A
+    rk(0o1400, 0o4100, 0o0144)       # write half sector B (HALF)
+    rk(0o2000, 0o0000, 0o0143)       # read full
+    rk(0o2400, 0o0100, 0o0144)       # read half
+    rk(0o3000, 0o0000, 0o0145)       # read an unwritten sector (zeros)
+    emit(0o7200); emit(0o6745)       # DRST -> AC
+    emit(0o3000 | const(0) if False else 0o7402)
+    for i in range(256):
+        w[0o1000 + i] = (0o1357 * i + 0o11) & 0o7777
+        w[0o1400 + i] = (0o2461 + i * 0o31) & 0o7777
+    return w
+
+def rk_test():
+    w = rk_program()
+    img = WORK / "rk.hex"; r.write_image(img, w)
+    disk = WORK / "rk0.hex"
+    disk.write_text("\n".join(["0000"] * 2097152) + "\n")
+    out = WORK / "rk0_out.hex"
+    res = subprocess.run([TB, f"+prog={img}", f"+trace={WORK/'rk.trace'}", f"+rk0={disk}",
+                          f"+rk0out={out}", f"+memout={WORK/'rk_mem.hex'}", "+start=128",
+                          "+maxcyc=3000000"], capture_output=True, text=True)
+    ok = "PASS: stopped" in res.stdout
+    rtl_disk = [int(x, 16) for x in out.read_text().split()[:0o10000]]
+    mem = [int(x, 16) if x != "xxx" else None for x in (WORK / "rk_mem.hex").read_text().split()]
+    print(f"rk transfers: {'PASS' if ok else 'FAIL'} {res.stdout.strip().splitlines()[-2:][0][:60] if res.stdout.strip() else ''}")
+    if SIMH:
+        dimg = WORK / "rk0_simh.dsk"; dimg.write_bytes(b"")
+        lines = ["set cpu 4k", "set rk enabled", f"attach rk0 {dimg}"]
+        for a, v in sorted(w.items()):
+            lines.append(f"dep {a:o} {v:o}")
+        lines += ["dep pc 200", "go"]
+        lines += [f"ex 2000-2777", "ex 3000-3377", "exit"]
+        sc = WORK / "rk.simh"; sc.write_text("\n".join(lines) + "\n")
+        o = subprocess.run([SIMH, str(sc)], capture_output=True, text=True).stdout
+        raw = dimg.read_bytes()
+        sim_words = [int.from_bytes(raw[i:i+2], "little") & 0o7777 for i in range(0, len(raw) - 1, 2)]
+        sim_words += [0] * (0o10000 - len(sim_words))
+        same = sim_words[:0o10000] == rtl_disk[:0o10000]
+        print(f"rk disk image vs SIMH: {'PASS' if same else 'FAIL'} (simh words {len(raw)//2})")
+        if not same:
+            for i,(a,b) in enumerate(zip(sim_words, rtl_disk)):
+                if a != b: print(f"  first diff word {i:o}: simh={a:04o} rtl={b:04o}"); break
+        # memory read-back regions
+        simmem = {}
+        last = None
+        for line in o.splitlines():
+            m = re.match(r"^([0-7]{4}):\s+([0-7]{4})\s*$", line)
+            if m:
+                last = int(m.group(2), 8); simmem[int(m.group(1), 8)] = last; continue
+            m = re.match(r"^([0-7]{4}): thru ([0-7]{4}): same as above", line)
+            if m and last is not None:
+                for a_ in range(int(m.group(1), 8), int(m.group(2), 8) + 1): simmem[a_] = last
+        bad = [a for a in simmem if mem[a] != simmem[a]]
+        mem_ok = len(simmem) > 100 and not bad
+        print(f"rk read-back memory vs SIMH: {'PASS' if mem_ok else 'FAIL'} ({len(simmem)} words compared, {len(bad)} differ)")
+        ok = ok and same and mem_ok
+    return ok
+
 if __name__ == "__main__":
     ok = lpt_test()
     ok = clock_test() and ok
     ok = rx_test() and ok
+    ok = rk_test() and ok
     sys.exit(0 if ok else 1)

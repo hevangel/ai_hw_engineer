@@ -42,6 +42,12 @@ module pdp8_top (
     output logic [18:0] rx_media_addr_o,
     output logic [7:0]  rx_media_wdata_o,
     input  logic [7:0]  rx_media_rdata_i,
+    input  logic [3:0]  rk_att_i,
+    output logic        rk_media_rd_o,
+    output logic        rk_media_wr_o,
+    output logic [22:0] rk_media_addr_o,
+    output logic [15:0] rk_media_wdata_o,
+    input  logic [15:0] rk_media_rdata_i,
     // program load port (debug/bootstrap, not present on the original machine)
     input  logic        load_we_i,
     input  logic [11:0] load_addr_i,
@@ -63,7 +69,10 @@ module pdp8_top (
   logic [1:0]  iot_ph;
   logic [11:0] iot_data;
   logic        iot_clr_ac, iot_data_we, iot_skip_con, iot_skip_per, iot_skip_rx, iot_skip, ion_set, iof_set, int_req_con, int_req_per, int_req_rx, int_req;
-  logic [11:0] iot_data_con, iot_data_rx;
+  logic [11:0] iot_data_con, iot_data_rx, iot_data_rk;
+  logic        iot_data_we_rk, iot_clr_ac_rk, iot_skip_rk, int_req_rk;
+  logic        dma_we, dma_re;
+  logic [11:0] dma_waddr, dma_wdata, dma_raddr, dma_rdata;
   logic        iot_data_we_con, iot_data_we_rx, iot_clr_ac_con, iot_clr_ac_rx;
   logic        l_clr, l_ld, l_val;
 
@@ -175,11 +184,36 @@ module pdp8_top (
       .media_rdata_i (rx_media_rdata_i)
   );
 
-  assign iot_skip    = iot_skip_con | iot_skip_per | iot_skip_rx;
-  assign int_req     = int_req_con | int_req_per | int_req_rx;
-  assign iot_data    = iot_data_con | iot_data_rx;
-  assign iot_data_we = iot_data_we_con | iot_data_we_rx;
-  assign iot_clr_ac  = iot_clr_ac_con | iot_clr_ac_rx;
+  pdp8_rk u_rk (
+      .clk_i         (clk_i),
+      .rst_n_i       (rst_n_i),
+      .ir_i          (ir),
+      .iot_ph_i      (iot_ph),
+      .y_i           (y),
+      .iot_data_o    (iot_data_rk),
+      .iot_data_we_o (iot_data_we_rk),
+      .iot_clr_ac_o  (iot_clr_ac_rk),
+      .iot_skip_o    (iot_skip_rk),
+      .int_req_o     (int_req_rk),
+      .att_i         (rk_att_i),
+      .dma_we_o      (dma_we),
+      .dma_waddr_o   (dma_waddr),
+      .dma_wdata_o   (dma_wdata),
+      .dma_re_o      (dma_re),
+      .dma_raddr_o   (dma_raddr),
+      .dma_rdata_i   (dma_rdata),
+      .media_rd_o    (rk_media_rd_o),
+      .media_wr_o    (rk_media_wr_o),
+      .media_addr_o  (rk_media_addr_o),
+      .media_wdata_o (rk_media_wdata_o),
+      .media_rdata_i (rk_media_rdata_i)
+  );
+
+  assign iot_skip    = iot_skip_con | iot_skip_per | iot_skip_rx | iot_skip_rk;
+  assign int_req     = int_req_con | int_req_per | int_req_rx | int_req_rk;
+  assign iot_data    = iot_data_con | iot_data_rx | iot_data_rk;
+  assign iot_data_we = iot_data_we_con | iot_data_we_rx | iot_data_we_rk;
+  assign iot_clr_ac  = iot_clr_ac_con | iot_clr_ac_rx | iot_clr_ac_rk;
 
   pdp8_panel u_panel (
       .clk_i           (clk_i),
@@ -226,9 +260,12 @@ module pdp8_top (
       .waddr_i     (mem_waddr),
       .we_i        (mem_we),
       .wdata_i     (mem_wdata),
-      .init_we_i   (load_we_i),
-      .init_addr_i (load_addr_i),
-      .init_data_i (load_data_i),
+      .init_we_i   (load_we_i | dma_we),
+      .init_addr_i (load_we_i ? load_addr_i : dma_waddr),
+      .init_data_i (load_we_i ? load_data_i : dma_wdata),
+      .dma_re_i    (dma_re),
+      .dma_raddr_i (dma_raddr),
+      .dma_rdata_o (dma_rdata),
       .rdata_o     (mem_rdata)
   );
 
