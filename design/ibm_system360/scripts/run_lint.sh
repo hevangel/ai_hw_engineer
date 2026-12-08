@@ -38,8 +38,10 @@ verilator --lint-only -Wall -I"$HERE/src" --top-module ibm_s360_2311 \
     "$HERE/src/periph/ibm_s360_2311.sv"
 verilator --lint-only -Wall -I"$HERE/src" --top-module ibm_s360_2400 \
     "$HERE/src/periph/ibm_s360_2400.sv"
+verilator --lint-only -Wall -I"$HERE/src" --top-module ibm_s360_2702 \
+    "$HERE/src/periph/ibm_s360_2702.sv"
 
-echo "=== ibm_s360 M15 peripheral testbench lint ==="
+echo "=== ibm_s360 M16 peripheral testbench lint ==="
 verilator --lint-only -Wall -I"$HERE/src" -Wno-BLKSEQ -Wno-PROCASSINIT -Wno-UNUSEDSIGNAL \
     --timing --top-module tb_ibm_s360_periph \
     "$HERE/src/ibm_s360_alu.sv" \
@@ -54,6 +56,7 @@ verilator --lint-only -Wall -I"$HERE/src" -Wno-BLKSEQ -Wno-PROCASSINIT -Wno-UNUS
     "$HERE/src/periph/ibm_s360_1403.sv" \
     "$HERE/src/periph/ibm_s360_2311.sv" \
     "$HERE/src/periph/ibm_s360_2400.sv" \
+    "$HERE/src/periph/ibm_s360_2702.sv" \
     "$HERE/tb/tb_ibm_s360_periph.sv"
 
 echo "lint clean"

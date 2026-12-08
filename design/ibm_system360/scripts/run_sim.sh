@@ -38,10 +38,11 @@ verilator --binary --timing -Wall -I"$HERE/src" -Wno-BLKSEQ -Wno-PROCASSINIT -Wn
     "$HERE/src/periph/ibm_s360_1403.sv" \
     "$HERE/src/periph/ibm_s360_2311.sv" \
     "$HERE/src/periph/ibm_s360_2400.sv" \
+    "$HERE/src/periph/ibm_s360_2702.sv" \
     "$HERE/tb/tb_ibm_s360_periph.sv" \
     > "$HERE/work/sim/build_periph.log" 2>&1
 
 (cd "$HERE" && ./work/sim/obj_periph/Vtb_ibm_s360_periph > work/sim/verilator_periph.log 2>&1)
 cat "$HERE/work/sim/verilator_periph.log"
-grep -q 'IBM S360 M15 PERIPHERAL TESTS PASSED' "$HERE/work/sim/verilator_periph.log"
-echo "=== ibm_s360 M15 peripheral simulation passed ==="
+grep -q 'IBM S360 M16 PERIPHERAL TESTS PASSED' "$HERE/work/sim/verilator_periph.log"
+echo "=== ibm_s360 M16 peripheral simulation passed ==="
