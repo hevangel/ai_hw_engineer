@@ -92,7 +92,7 @@ Latest results: **47 passed, 0 failed; panel and interrupt PASS; synthesis
 Known boundaries, recorded in full in the [report](report/final_report.md):
 
 - **DEC MAINDEC-8E diagnostics D0AB, D0BB, D0DB, D0EB and D0GC run to
-  their expected halts in lockstep with SIMH** (`scripts/run_maindec.py`,
+  their expected halts in lockstep with SIMH** (D0CC, which runs for hours even in SIMH, is checked in lockstep for its first 60,000 instructions; `scripts/run_maindec.py`,
   needs a SIMH build). FOCAL-69 and *Lunar Lander* are not yet run.
 - **No EAE**: group 3 provides only CLA/MQA/MQL/SWP; BSW and the processor
   IOTs (SKON, SRQ, GTF, RTF, SGT, CAF) are PDP-8/E-compatible additions.

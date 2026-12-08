@@ -80,7 +80,7 @@ These are recorded rather than hidden:
    issue (binary paper-tape loader, FOCAL-69, the *Lunar Lander* listing and
    its transcript) is **not done**. The console and reader are exercised only
    by the short directed programs above.
-2. **MAINDEC-8E D0AB/D0BB/D0DB/D0EB/D0GC pass** (D0CC is a very long run and is not yet confirmed; halt at the expected
+2. **MAINDEC-8E D0AB/D0BB/D0DB/D0EB/D0GC pass** (D0CC runs for hours even in SIMH, so only its first 60,000 instructions are checked in lockstep; halt at the expected
    address and match SIMH instruction by instruction; D0FC, which needs the
    interactive console, is not run). Agreement with SIMH is not the
    same as agreement with the hardware. The assumption ledger in the

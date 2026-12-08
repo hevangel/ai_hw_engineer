@@ -22,7 +22,7 @@ echo "== Front panel and interrupt"
 
 if [ -n "${SIMH_PDP8:-}" ] && [ -n "${SIMH_DIAGS:-}" ]; then
     echo "== MAINDEC-8E diagnostics vs SIMH"
-    python3 "$SYSTEM/scripts/run_maindec.py" d0ab d0bb d0db d0eb d0gc
+    python3 "$SYSTEM/scripts/run_maindec.py" d0ab d0bb d0cc d0db d0eb d0gc
 fi
 
 echo "== Synthesis"
