@@ -155,6 +155,9 @@ module pdp1_uc (
       12'h26c: word_o = 104'h000e008e000000000400000000;  // IO_STA io_strobe, src=DZ, dest=1
       12'h26d: word_o = 104'h000e018e823c00000000000000;  //  a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3
       12'h26e: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
+      12'h294: word_o = 104'h29435480000000000000000000;  // IO_LPT seq=CJP, cc=IO_READY, cc_inv, next=IO_LPT
+      12'h295: word_o = 104'h000e008e000000000400000000;  //  io_strobe, src=DZ, dest=1
+      12'h296: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
       12'h2b0: word_o = 104'h000e008e000000000400000000;  // IO_LSM io_strobe, src=DZ, dest=1
       12'h2b1: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
       12'h2b4: word_o = 104'h000e008e000000000400000000;  // IO_ESM io_strobe, src=DZ, dest=1

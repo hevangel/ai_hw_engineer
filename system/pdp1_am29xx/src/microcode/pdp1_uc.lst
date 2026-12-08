@@ -93,6 +93,9 @@
 26c  000e008e000000000400000000  IO_STA           io_strobe, src=DZ, dest=1
 26d  000e018e823c00000000000000                   a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3
 26e  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
+294  29435480000000000000000000  IO_LPT           seq=CJP, cc=IO_READY, cc_inv, next=IO_LPT
+295  000e008e000000000400000000                   io_strobe, src=DZ, dest=1
+296  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
 2b0  000e008e000000000400000000  IO_LSM           io_strobe, src=DZ, dest=1
 2b1  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
 2b4  000e008e000000000400000000  IO_ESM           io_strobe, src=DZ, dest=1

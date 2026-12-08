@@ -23,6 +23,8 @@ module pdp1_am29xx (
     output logic        tty_stb_o,
     output logic [17:0] punch_data_o,
     output logic        punch_stb_o,
+    output logic [7:0]  lpt_char_o,
+    output logic        lpt_stb_o,
     output logic [9:0]  dpy_x_o,
     output logic [9:0]  dpy_y_o,
     output logic [2:0]  dpy_int_o,
@@ -93,6 +95,7 @@ module pdp1_am29xx (
   logic [5:0]  flag_set, flag_clr;
   logic [17:0] devdata;
   logic        io_ready;
+  logic        lpt_busy;
   logic        skip_cond, skip_true;
   logic        mr_indirect;
   logic [3:0]  nfc_next;
@@ -160,6 +163,9 @@ module pdp1_am29xx (
       .tty_stb_o(tty_stb_o),
       .punch_data_o(punch_data_o),
       .punch_stb_o(punch_stb_o),
+      .lpt_char_o(lpt_char_o),
+      .lpt_stb_o(lpt_stb_o),
+      .lpt_busy_o(lpt_busy),
       .dpy_x_o(dpy_x_o),
       .dpy_y_o(dpy_y_o),
       .dpy_int_o(dpy_int_o),
@@ -289,6 +295,7 @@ module pdp1_am29xx (
     unique case (ir_q[5:0])
       6'o01, 6'o02, 6'o30: io_ready = tape_valid_i;
       6'o04: io_ready = kbd_valid_i;
+      6'o45: io_ready = !lpt_busy;
       default: io_ready = 1'b1;
     endcase
   end

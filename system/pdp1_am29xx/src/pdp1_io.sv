@@ -31,6 +31,9 @@ module pdp1_io (
     output logic        tty_stb_o,
     output logic [17:0] punch_data_o,
     output logic        punch_stb_o,
+    output logic [7:0]  lpt_char_o,
+    output logic        lpt_stb_o,
+    output logic        lpt_busy_o,
     output logic [9:0]  dpy_x_o,
     output logic [9:0]  dpy_y_o,
     output logic [2:0]  dpy_int_o,
@@ -58,6 +61,7 @@ module pdp1_io (
   localparam logic [5:0] DEV_CONTROL = 6'o11;
   localparam logic [5:0] DEV_READBUF = 6'o30;
   localparam logic [5:0] DEV_STATUS  = 6'o33;
+  localparam logic [5:0] DEV_LPT     = 6'o45;
   localparam logic [5:0] DEV_LSM     = 6'o54;
   localparam logic [5:0] DEV_ESM     = 6'o55;
   localparam logic [5:0] DEV_CBS     = 6'o56;
@@ -109,6 +113,165 @@ module pdp1_io (
 
   assign dpy_x_c = dac_scale(ac_i[17:8]);
   assign dpy_y_c = dac_scale(io_i[17:8]);
+
+  // ------------------------------------------------------- Type 64 line printer
+  // IOT 45: pulse<5:3> = 1 fill (IO -> three characters), 2 space (count in
+  // pulse<2:0>), 0 print. Print and space stream ASCII to the host one
+  // character per clock; the IOT microcode waits while busy, which stands in
+  // for the completion pulse. Translation table and format control follow the
+  // SIMH Type 64 model.
+  function automatic logic [7:0] lpt_trans(input logic [5:0] c);
+    unique case (c)
+      6'd0: lpt_trans = 8'h20;
+      6'd1: lpt_trans = 8'h31;
+      6'd2: lpt_trans = 8'h32;
+      6'd3: lpt_trans = 8'h33;
+      6'd4: lpt_trans = 8'h34;
+      6'd5: lpt_trans = 8'h35;
+      6'd6: lpt_trans = 8'h36;
+      6'd7: lpt_trans = 8'h37;
+      6'd8: lpt_trans = 8'h38;
+      6'd9: lpt_trans = 8'h39;
+      6'd10: lpt_trans = 8'h27;
+      6'd11: lpt_trans = 8'h7e;
+      6'd12: lpt_trans = 8'h23;
+      6'd13: lpt_trans = 8'h56;
+      6'd14: lpt_trans = 8'h5e;
+      6'd15: lpt_trans = 8'h3c;
+      6'd16: lpt_trans = 8'h30;
+      6'd17: lpt_trans = 8'h2f;
+      6'd18: lpt_trans = 8'h53;
+      6'd19: lpt_trans = 8'h54;
+      6'd20: lpt_trans = 8'h55;
+      6'd21: lpt_trans = 8'h56;
+      6'd22: lpt_trans = 8'h57;
+      6'd23: lpt_trans = 8'h58;
+      6'd24: lpt_trans = 8'h59;
+      6'd25: lpt_trans = 8'h5a;
+      6'd26: lpt_trans = 8'h22;
+      6'd27: lpt_trans = 8'h2c;
+      6'd28: lpt_trans = 8'h3e;
+      6'd29: lpt_trans = 8'h5e;
+      6'd30: lpt_trans = 8'h2d;
+      6'd31: lpt_trans = 8'h3f;
+      6'd32: lpt_trans = 8'h40;
+      6'd33: lpt_trans = 8'h4a;
+      6'd34: lpt_trans = 8'h4b;
+      6'd35: lpt_trans = 8'h4c;
+      6'd36: lpt_trans = 8'h4d;
+      6'd37: lpt_trans = 8'h4e;
+      6'd38: lpt_trans = 8'h4f;
+      6'd39: lpt_trans = 8'h50;
+      6'd40: lpt_trans = 8'h51;
+      6'd41: lpt_trans = 8'h52;
+      6'd42: lpt_trans = 8'h24;
+      6'd43: lpt_trans = 8'h3d;
+      6'd44: lpt_trans = 8'h2d;
+      6'd45: lpt_trans = 8'h29;
+      6'd46: lpt_trans = 8'h2d;
+      6'd47: lpt_trans = 8'h28;
+      6'd48: lpt_trans = 8'h5f;
+      6'd49: lpt_trans = 8'h41;
+      6'd50: lpt_trans = 8'h42;
+      6'd51: lpt_trans = 8'h43;
+      6'd52: lpt_trans = 8'h44;
+      6'd53: lpt_trans = 8'h45;
+      6'd54: lpt_trans = 8'h46;
+      6'd55: lpt_trans = 8'h47;
+      6'd56: lpt_trans = 8'h48;
+      6'd57: lpt_trans = 8'h49;
+      6'd58: lpt_trans = 8'h2a;
+      6'd59: lpt_trans = 8'h2e;
+      6'd60: lpt_trans = 8'h2b;
+      6'd61: lpt_trans = 8'h5d;
+      6'd62: lpt_trans = 8'h7c;
+      6'd63: lpt_trans = 8'h5b;
+      default: lpt_trans = 8'h20;
+    endcase
+  endfunction
+
+  logic [17:0] lpt_buf [0:39];
+  logic [5:0]  lpt_bptr_q;
+  logic [5:0]  lpt_hi_q;      // words filled (<= 40)
+  logic        lpt_ovr_q;
+  logic        lpt_busy_q;
+  logic [1:0]  lpt_ph_q;
+  logic [5:0]  lpt_idx_q, lpt_end_q;
+  logic [5:0]  lpt_nl_q;      // newlines left to emit (space)
+  logic        lpt_cr_q;      // overprint CR pending
+  logic        lpt_ff_q;
+  logic        lpt_prt_q;     // printing buffer
+  logic [7:0]  lpt_char_q;
+  logic        lpt_stb_q;
+  logic [17:0] lpt_word;
+  logic [5:0]  lpt_sel;
+  assign lpt_word = lpt_buf[lpt_idx_q < 6'd40 ? lpt_idx_q : 6'd0];
+  always_comb begin
+    unique case (lpt_ph_q)
+      2'd0: lpt_sel = lpt_word[17:12];
+      2'd1: lpt_sel = lpt_word[11:6];
+      default: lpt_sel = lpt_word[5:0];
+    endcase
+  end
+  assign lpt_char_o = lpt_char_q;
+  assign lpt_stb_o = lpt_stb_q;
+  assign lpt_busy_o = lpt_busy_q;
+
+  always_ff @(posedge clk_i or negedge rst_n_i) begin
+    if (!rst_n_i) begin
+      lpt_bptr_q <= 6'd0; lpt_hi_q <= 6'd0; lpt_ovr_q <= 1'b0; lpt_busy_q <= 1'b0;
+      lpt_ph_q <= 2'd0; lpt_idx_q <= 6'd0; lpt_end_q <= 6'd0; lpt_nl_q <= 6'd0;
+      lpt_cr_q <= 1'b0; lpt_ff_q <= 1'b0; lpt_prt_q <= 1'b0;
+      lpt_char_q <= 8'd0; lpt_stb_q <= 1'b0;
+    end else begin
+      lpt_stb_q <= 1'b0;
+      if (dev_strobe_i && dev_i == DEV_LPT && !lpt_busy_q) begin
+        if (pulse_i[5:3] == 3'd1) begin
+          if (lpt_bptr_q < 6'd40) begin
+            lpt_buf[lpt_bptr_q] <= io_i;
+            if (lpt_bptr_q + 6'd1 > lpt_hi_q) lpt_hi_q <= lpt_bptr_q + 6'd1;
+          end
+          lpt_bptr_q <= lpt_bptr_q + 6'd1;   // 6-bit: wraps at 64
+        end else if (pulse_i[5:3] == 3'd2) begin
+          lpt_busy_q <= 1'b1;
+          lpt_prt_q <= 1'b0;
+          lpt_ff_q <= (pulse_i[2:0] == 3'd7);
+          lpt_nl_q <= (pulse_i[2:0] == 3'd0) ? 6'd1 : (pulse_i[2:0] == 3'd1) ? 6'd2 :
+                      (pulse_i[2:0] == 3'd2) ? 6'd3 : (pulse_i[2:0] == 3'd3) ? 6'd6 :
+                      (pulse_i[2:0] == 3'd4) ? 6'd11 : (pulse_i[2:0] == 3'd5) ? 6'd22 :
+                      (pulse_i[2:0] == 3'd6) ? 6'd33 : 6'd0;
+          lpt_ovr_q <= 1'b0;
+        end else if (pulse_i[5:3] == 3'd0) begin
+          lpt_busy_q <= 1'b1;
+          lpt_prt_q <= 1'b1;
+          lpt_cr_q <= lpt_ovr_q;
+          lpt_idx_q <= 6'd0;
+          lpt_ph_q <= 2'd0;
+          lpt_end_q <= lpt_hi_q;
+          lpt_nl_q <= 6'd0; lpt_ff_q <= 1'b0;
+        end
+      end else if (lpt_busy_q) begin
+        if (lpt_prt_q) begin
+          if (lpt_cr_q) begin
+            lpt_char_q <= 8'h0d; lpt_stb_q <= 1'b1; lpt_cr_q <= 1'b0;
+          end else if (lpt_idx_q < lpt_end_q) begin
+            lpt_char_q <= lpt_trans(lpt_sel); lpt_stb_q <= 1'b1;
+            if (lpt_ph_q == 2'd2) begin lpt_ph_q <= 2'd0; lpt_idx_q <= lpt_idx_q + 6'd1; end
+            else lpt_ph_q <= lpt_ph_q + 2'd1;
+          end else begin
+            lpt_busy_q <= 1'b0; lpt_prt_q <= 1'b0;
+            lpt_bptr_q <= 6'd0; lpt_hi_q <= 6'd0; lpt_ovr_q <= 1'b1;
+          end
+        end else if (lpt_ff_q) begin
+          lpt_char_q <= 8'h0c; lpt_stb_q <= 1'b1; lpt_ff_q <= 1'b0;
+        end else if (lpt_nl_q != 6'd0) begin
+          lpt_char_q <= 8'h0a; lpt_stb_q <= 1'b1; lpt_nl_q <= lpt_nl_q - 6'd1;
+        end else begin
+          lpt_busy_q <= 1'b0;
+        end
+      end
+    end
+  end
 
   always_ff @(posedge clk_i or negedge rst_n_i) begin
     if (!rst_n_i) begin

@@ -27,6 +27,9 @@
 #include "verilated_fst_c.h"
 #endif
 
+static unsigned long sbs_every = 0;
+static FILE *lpt_fp = nullptr;
+
 namespace {
 
 constexpr int kMemWords = 4096;
@@ -93,6 +96,7 @@ struct Machine {
       plots.push_back({(int)top->dpy_x_o, (int)top->dpy_y_o, (int)top->dpy_int_o});
       if (plots.size() > 20000) plots.erase(plots.begin(), plots.begin() + 10000);
     }
+    if (top->lpt_stb_o && lpt_fp) std::fputc((int)top->lpt_char_o, lpt_fp);
     if (top->tty_stb_o) {
       tty_codes.push_back((unsigned)top->tty_data_o & 0x3fff);
       if (tty_codes.size() > 4000) tty_codes.erase(tty_codes.begin(), tty_codes.begin() + 2000);
@@ -160,7 +164,6 @@ void run_cycles(Machine &m, unsigned long cycles) {
 
 }  // namespace
 
-static unsigned long sbs_every = 0;
 
 int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
@@ -181,6 +184,7 @@ int main(int argc, char **argv) {
     else if (a == "--max-micro" && i + 1 < argc) max_micro = std::strtoul(argv[++i], nullptr, 0);
     else if (a == "--tw" && i + 1 < argc) tw = std::strtoul(argv[++i], nullptr, 8);
     else if (a == "--ss" && i + 1 < argc) ss = std::strtoul(argv[++i], nullptr, 8);
+    else if (a == "--lpt" && i + 1 < argc) lpt_fp = std::fopen(argv[++i], "wb");
     else if (a == "--sbs-every" && i + 1 < argc) sbs_every = std::strtoul(argv[++i], nullptr, 0);
     else if (a == "--batch") batch = true;
   }

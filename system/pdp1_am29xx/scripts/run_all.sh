@@ -20,6 +20,7 @@ for test in smoke arith logic shift jumps skip index operate eac demo; do
 done
 
 python3 "$SYSTEM/scripts/test_sbs.py"
+python3 "$SYSTEM/scripts/test_lpt.py"
 
 sh "$SYSTEM/scripts/run_synth.sh"
 echo "regression complete"
