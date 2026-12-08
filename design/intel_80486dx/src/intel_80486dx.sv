@@ -124,7 +124,7 @@ module intel_80486dx #(
     logic [31:0] new_segment_base;
     logic [4:0] condition_flags;
     logic [15:0] descriptor_offset;
-    logic descriptor_read, sequenced_operand, bad_selector, bad_descriptor;
+    logic descriptor_read, sequenced_operand, bad_selector, bad_descriptor, bad_segment_type;
     logic [31:0] request_address;
     logic [2:0] request_size;
     logic [3:0] alu_op;
@@ -136,7 +136,7 @@ module intel_80486dx #(
     logic pop_memory, pop_operand_read, pop_operand_write;
     logic rmw_access, rmw_read, loop_taken;
     logic real_transfer, real_write, real_final, bad_vector, far_pointer_read;
-    logic interrupt_shadow, irq_pending, irq_accept, protected_irq, deliver_page_fault, deliver_nm, deliver_ud, deliver_fault, deliver_return_gp, deliver_target_np;
+    logic interrupt_shadow, irq_pending, irq_accept, protected_irq, deliver_page_fault, deliver_nm, deliver_ud, deliver_fault, deliver_return_gp, deliver_target_np, deliver_load_np;
     logic gate_active, gate_done, gate_invalid, gate_valid, gate_writing, gate_return_privilege_fault, gate_target_not_present;
     logic [31:0] gate_address, gate_wdata, gate_ip, gate_flags, gate_esp, gate_cs_base, gate_ss_base;
     logic [15:0] gate_cs, gate_ss;
@@ -796,26 +796,30 @@ module intel_80486dx #(
                                                      {12'b0, descriptor_limit_high, pending_limit};
     // Descriptor type and privilege checks for direct code, stack and data loads.
     always_comb begin
+        bad_segment_type = !data_rdata[12];
+        if (ex.op == JMP_FAR)
+            bad_segment_type |= !data_rdata[11] ||
+                (data_rdata[10] ? data_rdata[14:13] > cpl :
+                                 (data_rdata[14:13] != cpl || descriptor_selector[1:0] > cpl));
+        else if (ex.segment[2:0] == 3'd2)
+            bad_segment_type |= data_rdata[14:13] != cpl || data_rdata[11] || !data_rdata[9];
+        else
+            bad_segment_type |= (data_rdata[11] && !data_rdata[9]) ||
+                (!(data_rdata[11] && data_rdata[10]) &&
+                 (data_rdata[14:13] < cpl || data_rdata[14:13] < descriptor_selector[1:0]));
+    end
+
+    always_comb begin
         bad_descriptor = 1'b0;
         if (descriptor_read && !segment_query && data_request_ready) begin
             if (task_descriptor && (ex.op == LTR ? read_step == 1 : final_read))
                 bad_descriptor = !data_rdata[15] || data_rdata[12] ||
                                  (ex.op == LTR ? data_rdata[10:8] != 3'b001 : data_rdata[11:8] != 4'h2);
-            else if (!task_descriptor && final_read) begin
-                bad_descriptor = !data_rdata[15] || !data_rdata[12];
-                if (ex.op == JMP_FAR)
-                    bad_descriptor |= !data_rdata[11] ||
-                        (data_rdata[10] ? data_rdata[14:13] > cpl :
-                                         (data_rdata[14:13] != cpl || descriptor_selector[1:0] > cpl));
-                else if (ex.segment[2:0] == 3'd2)
-                    bad_descriptor |= data_rdata[14:13] != cpl || data_rdata[11] || !data_rdata[9];
-                else
-                    bad_descriptor |= (data_rdata[11] && !data_rdata[9]) ||
-                        (!(data_rdata[11] && data_rdata[10]) &&
-                         (data_rdata[14:13] < cpl || data_rdata[14:13] < descriptor_selector[1:0]));
-            end
+            else if (!task_descriptor && final_read)
+                bad_descriptor = !data_rdata[15] || bad_segment_type;
         end
     end
+
     // Descriptor probes signal an invisible selector with ZF clear.
     always_comb begin
         case (ex.segment[1:0])
@@ -1193,7 +1197,10 @@ module intel_80486dx #(
     assign deliver_ud = ex_valid && ex.op == RAISE_UD;
     assign deliver_return_gp = ex_valid && ex.op == RET_FAR_PROT && gate_done && gate_return_privilege_fault;
     assign deliver_target_np = ex_valid && protected_irq && ex.op != IRQ_GATE && gate_done && gate_target_not_present;
-    assign deliver_fault = deliver_page_fault || deliver_nm || deliver_ud || deliver_return_gp || deliver_target_np;
+    assign deliver_load_np = ex_valid && load_segment && descriptor_read && final_read &&
+                             data_request_ready && !data_fault && !bad_segment_type && !data_rdata[15];
+    assign deliver_fault = deliver_page_fault || deliver_nm || deliver_ud ||
+                           deliver_return_gp || deliver_target_np || deliver_load_np;
     assign ex_done = bad_data || (ex_valid && bad_descriptor) || (ex_valid && (!drain_fetch || !fetch_valid) &&
                      (!memory_op || (data_request_ready && (!sequenced_operand || final_read))) &&
                      (!real_transfer || real_final || bad_vector) && (!stack_all || stack_all_step == 7) &&
@@ -1752,14 +1759,16 @@ module intel_80486dx #(
                 ex.next_ip <= ex.ip;
                 ex.operand32 <= cr0[0];
                 ex.segment <= deliver_page_fault ? 16'd14 : deliver_return_gp ? 16'd13 :
-                              deliver_target_np ? 16'd11 : deliver_nm ? 16'd7 : 16'd6;
+                              deliver_load_np && ex.segment[2:0] == 3'd2 ? 16'd12 :
+                              (deliver_target_np || deliver_load_np) ? 16'd11 : deliver_nm ? 16'd7 : 16'd6;
                 ex.destination <= read_wb(3'd4);
-                ex.auxiliary <= (deliver_return_gp || deliver_target_np) ? {16'b0, gate_cs[15:2], 2'b0} :
+                ex.auxiliary <= deliver_load_np ? {16'b0, descriptor_selector[15:2], 2'b0} :
+                                (deliver_return_gp || deliver_target_np) ? {16'b0, gate_cs[15:2], 2'b0} :
                                 {29'b0, ex.op == FETCH_FAULT ? (cpl == 3) : data_user,
                                  ex.op != FETCH_FAULT && data_write,
                                  ex.op == FETCH_FAULT ? ex.segment[0] : data_fault_present};
                 ex.hardware_irq <= 1'b1;
-                ex.has_error <= deliver_page_fault || deliver_return_gp || deliver_target_np;
+                ex.has_error <= deliver_page_fault || deliver_return_gp || deliver_target_np || deliver_load_np;
             end else if (irq_accept) begin
                 d1_valid <= 1'b0;
                 halted <= 1'b0;

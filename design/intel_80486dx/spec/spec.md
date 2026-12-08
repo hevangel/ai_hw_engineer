@@ -90,6 +90,8 @@ enter a more privileged ring raises #GP with the selector error code.
 Far calls, far returns and 16-bit indirect far jumps raise #NP when
 their target descriptor is valid and nonpresent. The error code gives
 the selector so an operating system can load the target and retry.
+Loads of valid nonpresent data and stack segments raise #NP and #SS,
+respectively, with the selector error code.
 Task gates and virtual-8086 returns remain open.
 Real-mode startup also supports ENTER with nesting level zero.
 PUSHA and POPA support both real and protected modes with paging off.

@@ -199,6 +199,26 @@ query_protected:
 query_far_jump_target:
     cmpw %dx, %sp
     jne bad_scan
+    movw $23, 0x270
+    movl $0x280, 0x272
+    lgdt 0x270
+    movl $0x00001234, 0x290
+    movl $0x00001200, 0x294
+    movw $0x5f, 0x276
+    movl $0x300, 0x278
+    movw $np_handler, 0x358
+    movw $8, 0x35a
+    movl $0x8600, 0x35c
+    lidt 0x276
+    movw $0x10, %ax
+np_retry:
+    movw %ax, %es
+    movw %es, %dx
+    cmpw $0x10, %dx
+    jne bad_scan
+    movw $0x3ff, 0x276
+    movl $0, 0x278
+    lidt 0x276
     movl %cr0, %eax
     andl $-2, %eax
     movl %eax, %cr0
@@ -207,6 +227,7 @@ query_done:
     movw $ud_handler, 0x18
     movw $0xf000, 0x1a
     xorw %dx, %dx
+    movw %dx, %es
 ud_instruction:
     .byte 0x0f, 0xff
     cmpw $0x2468, %dx
@@ -219,6 +240,16 @@ ud_instruction:
     pushfw
     popw %ax
     movw %ax, 0x200
+    iret
+
+np_handler:
+    movw %sp, %bx
+    cmpw $0x10, (%bx)
+    jne bad_scan
+    cmpw $np_retry, 2(%bx)
+    jne bad_scan
+    orl $0x8000, 0x294
+    addw $2, %sp
     iret
 
 ud_handler:
