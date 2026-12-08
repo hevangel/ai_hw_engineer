@@ -25,6 +25,7 @@ and a host bridge for external storage, media and user input.
 | Nintendo Entertainment System (NTSC/PAL) | 1983 | Ricoh 2A03/2A07 CPU+APU, 2C02/2C07 PPU, 2 KiB RAM, CIRAM, NROM/MMC1/UxROM/CNROM cartridges, two pads | [nes/](nes/) |
 | Super Nintendo Entertainment System (NTSC/PAL) | 1990 | Ricoh 5A22 (65C816) CPU, 5C77/5C78 PPUs, Sony S-SMP (SPC700) and S-DSP, 128 KiB work RAM, 64 KiB VRAM and audio RAM, LoROM/HiROM cartridges, two pads | [snes/](snes/) |
 | IBM System/360 Model 30 (2030F functional RTL system) | 1965 | Shared S/360 CPU + Channel Subsystem (140 ops), 64 KiB core storage, 2030 control panel, 2540 reader/punch, 1403 printer, 1052 console, 2400 tape, 2311 disk | [ibm_s360_model30/](ibm_s360_model30/) |
+| IBM System/360 Model 50 (2050G functional RTL system) | 1965 | Shared S/360 CPU + 3-Channel Subsystem (Ch 0 Mux + Ch 1/2 Selectors), 128 KiB core storage, 2050 control panel, 2540 reader/punch, 1403 printer, 1052 console, 2× 2311 disks, 2× 2400 tapes | [ibm_s360_model50/](ibm_s360_model50/) |
 
 The requested Atari 2600 reconstruction is tracked in the
 [MOS series ledger](../plans/mos_historical_series.md); the Commodore 64,
