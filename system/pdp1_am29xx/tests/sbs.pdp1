@@ -1,0 +1,20 @@
+; Sequence break: enable breaks, run a counting loop while the host requests
+; breaks, count each break in the handler and dismiss with JMP I 1.
+; M[100] counts breaks, M[101] counts main-loop passes, M[102] is the limit.
+.org 0
+        jmp main        ; entry (M[0] and M[1] are overwritten by breaks)
+.org 2
+hand:   idx brk         ; count this break (clobbers AC)
+        lac 0           ; restore AC saved by the break
+        jmp i 1         ; dismiss: also clears break-in-progress
+.org 0o100
+brk:    .word 0
+pass:   .word 0
+limit:  .word 100
+.org 0o200
+main:   iot esm         ; enter sequence break mode
+loop:   idx pass
+        sas limit       ; skip when pass == limit
+        jmp loop
+        iot lsm         ; leave sequence break mode
+        hlt

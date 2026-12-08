@@ -39,7 +39,7 @@ the Type 30 point-plot display.**
 | Arithmetic | one's complement with end-around carry; overflow flip-flop | F-15B "Add"/"Subtract" |
 | Extended arithmetic | `mus` (multiply step), `dis` (divide step) | F-15B pp. 12 |
 | Console | test word (18), sense switches (6), program flags (6), start/stop/continue, single step | F-15B §II "Manual Controls" |
-| Sequence break | one channel; AC→M[0], PC→M[1], PC←2 | F-15B §III; SIMH `pdp1_cpu.c` sbs path |
+| Sequence break | one channel; AC→M[0], PC→M[1], PC←2; a break in progress blocks further breaks until JMP I 1 (dismiss); IOT 054/055/056 = leave/enter/clear. M[1] holds the PC only (no OV/extend bits) | F-15B §III; SIMH `pdp1_cpu.c` sbs path |
 | I/O devices | reader 01/02/030, typewriter 03/04, punch 05/06, display 07, status 033, ESM 055 / LSM 054 | F-16 "In-Out Transfer Group" |
 | Display | Type 30 point plot: X from AC[17:8], Y from IO[17:8], intensity from IOT pulse bits | F-16 `dpy 730007`; SIMH `pdp1_dpy.c` |
 

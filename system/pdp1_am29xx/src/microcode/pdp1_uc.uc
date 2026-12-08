@@ -41,9 +41,9 @@ IND3:       seq=JMAP, disp=OP
 
 ; -------------------------------------------------------- sequence break
 ; One-channel break: M[0] <- AC, M[1] <- PC, PC <- 2.
-SBS0:       ma_load, d=ZERO, src=DZ, dest=1, mem=WRITE, core
+SBS0:       ma_load, d=ZERO, src=DZ, dest=1
 SBS1:       a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
-SBS2:       ma_load, d=ONE, src=DZ, dest=1, mem=WRITE, core
+SBS2:       ma_load, d=ONE, src=DZ, dest=1
 SBS3:       a=ZERO, b=TMP1, d=PC, src=DZ, fn=ADD, cn=0, dest=3, mem=WRITE, core
 SBS4:       pc_load, d=IMM, imm=2, sbs_vec, src=DZ, dest=1, seq=JMAP, next=F1
 
@@ -518,4 +518,8 @@ IO_LSM:     io_strobe, src=DZ, dest=1                         ; device 054
 
 @org 0x2B4
 IO_ESM:     io_strobe, src=DZ, dest=1                         ; device 055
+            seq=JMAP, next=F0, src=DZ, dest=1
+
+@org 0x2B8
+IO_CBS:     io_strobe, src=DZ, dest=1                         ; device 056
             seq=JMAP, next=F0, src=DZ, dest=1

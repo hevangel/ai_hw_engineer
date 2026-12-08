@@ -160,6 +160,8 @@ void run_cycles(Machine &m, unsigned long cycles) {
 
 }  // namespace
 
+static unsigned long sbs_every = 0;
+
 int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   Machine m;
@@ -179,6 +181,7 @@ int main(int argc, char **argv) {
     else if (a == "--max-micro" && i + 1 < argc) max_micro = std::strtoul(argv[++i], nullptr, 0);
     else if (a == "--tw" && i + 1 < argc) tw = std::strtoul(argv[++i], nullptr, 8);
     else if (a == "--ss" && i + 1 < argc) ss = std::strtoul(argv[++i], nullptr, 8);
+    else if (a == "--sbs-every" && i + 1 < argc) sbs_every = std::strtoul(argv[++i], nullptr, 0);
     else if (a == "--batch") batch = true;
   }
 
@@ -208,7 +211,18 @@ int main(int argc, char **argv) {
   }
 
   if (batch) {
-    run_cycles(m, max_micro);
+    if (sbs_every == 0) {
+      run_cycles(m, max_micro);
+    } else {
+      // Host sequence-break requests: one pulse every sbs_every micro-cycles.
+      for (unsigned long done = 0; done < max_micro; done += sbs_every) {
+        m.top->sbs_req_i = 1;
+        run_cycles(m, 1);
+        m.top->sbs_req_i = 0;
+        run_cycles(m, sbs_every - 1);
+        if (m.top->halted_o) break;
+      }
+    }
     if (!trace_path.empty()) {
       std::ofstream out(trace_path);
       for (auto &line : m.trace_lines) out << line;

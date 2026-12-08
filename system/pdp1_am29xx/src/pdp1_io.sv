@@ -44,6 +44,7 @@ module pdp1_io (
     input  logic        sbs_req_i,
     output logic        sbs_pending_o,
     input  logic        sbs_ack_i,
+    input  logic        sbs_dbk_i,
     output logic [17:0] status_o
 );
 
@@ -59,6 +60,7 @@ module pdp1_io (
   localparam logic [5:0] DEV_STATUS  = 6'o33;
   localparam logic [5:0] DEV_LSM     = 6'o54;
   localparam logic [5:0] DEV_ESM     = 6'o55;
+  localparam logic [5:0] DEV_CBS     = 6'o56;
 
   logic [17:0] tty_q, punch_q;
   logic        tty_stb_q, punch_stb_q;
@@ -67,6 +69,7 @@ module pdp1_io (
   logic        dpy_stb_q;
   logic        sbs_enb_q;
   logic        sbs_pend_q;
+  logic        sbs_ip_q;     // break in progress (SIMH SB_IP): blocks further breaks until dismissed
   logic [5:0]  flag_q;
   logic        kbd_pop_q, tape_pop_q;
   logic [17:0] devdata_q;
@@ -74,7 +77,7 @@ module pdp1_io (
 
   assign flag_o = flag_q;
   assign sbs_enb_o = sbs_enb_q;
-  assign sbs_pending_o = sbs_pend_q && sbs_enb_q;
+  assign sbs_pending_o = sbs_pend_q && sbs_enb_q && !sbs_ip_q;
   assign tty_data_o = tty_q;
   assign tty_stb_o = tty_stb_q;
   assign punch_data_o = punch_q;
@@ -119,6 +122,7 @@ module pdp1_io (
       dpy_stb_q <= 1'b0;
       sbs_enb_q <= 1'b0;
       sbs_pend_q <= 1'b0;
+      sbs_ip_q <= 1'b0;
       flag_q <= 6'd0;
       kbd_pop_q <= 1'b0;
       tape_pop_q <= 1'b0;
@@ -134,7 +138,8 @@ module pdp1_io (
       if (sbs_set_i) sbs_enb_q <= 1'b1;
       if (sbs_clr_i) sbs_enb_q <= 1'b0;
       if (sbs_req_i) sbs_pend_q <= 1'b1;
-      if (sbs_ack_i) sbs_pend_q <= 1'b0;
+      if (sbs_ack_i) begin sbs_pend_q <= 1'b0; sbs_ip_q <= 1'b1; end
+      if (sbs_dbk_i) sbs_ip_q <= 1'b0;
 
       if (dev_strobe_i) begin
         unique case (dev_i)
@@ -170,6 +175,7 @@ module pdp1_io (
           end
           DEV_ESM: sbs_enb_q <= 1'b1;
           DEV_LSM: sbs_enb_q <= 1'b0;
+          DEV_CBS: begin sbs_enb_q <= 1'b0; sbs_pend_q <= 1'b0; sbs_ip_q <= 1'b0; end
           default: ;
         endcase
       end

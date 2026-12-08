@@ -9,9 +9,9 @@
 008  000e0080000000201000400000  IND1             ir_ind, mem=READ, core
 009  00731080000000000000000000  IND2             seq=CJP, cc=IR_IND, next=IND0
 00a  00020080000000000000040000  IND3             seq=JMAP, disp=OP
-00b  000e008e000000082000400000  SBS0             ma_load, d=ZERO, src=DZ, dest=1, mem=WRITE, core
+00b  000e008e000000080000000000  SBS0             ma_load, d=ZERO, src=DZ, dest=1
 00c  000e0108002c00002000400000  SBS1             a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
-00d  000e008e000400082000400000  SBS2             ma_load, d=ONE, src=DZ, dest=1, mem=WRITE, core
+00d  000e008e000400080000000000  SBS2             ma_load, d=ONE, src=DZ, dest=1
 00e  000e018e861c00002000400000  SBS3             a=ZERO, b=TMP1, d=PC, src=DZ, fn=ADD, cn=0, dest=3, mem=WRITE, core
 00f  0032008e003400800100000002  SBS4             pc_load, d=IMM, imm=2, sbs_vec, src=DZ, dest=1, seq=JMAP, next=F1
 010  000e01ca000800000000000000  ADD_FIX          a=AC, b=AC, d=ONES, src=DA, fn=AND, cn=0, dest=3
@@ -97,6 +97,8 @@
 2b1  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
 2b4  000e008e000000000400000000  IO_ESM           io_strobe, src=DZ, dest=1
 2b5  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
+2b8  000e008e000000000400000000  IO_CBS           io_strobe, src=DZ, dest=1
+2b9  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
 300  000e008e000000000000800000                   illegal, src=DZ, dest=1
 301  01720080000000000000000000                   seq=JMAP, next=ILLEGAL
 308  000e010e0030c0000001000000  SFT_RAL          a=AC, b=AC, d=SHF, shf=LEFT, fill=ROT, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec

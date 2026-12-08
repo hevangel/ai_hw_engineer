@@ -77,6 +77,11 @@ module pdp1_am29xx (
   logic        trace_q;
   logic [11:0] trace_pc_q;
   logic [17:0] trace_ir_q, trace_ac_q, trace_io_q;
+  // Break dismissal: JMP I 0001 executed (SIMH 1-channel DBK test on the
+  // instruction word captured at instruction start).
+  logic sbs_dbk;
+  assign sbs_dbk = uc.pc_load && (trace_ir_q[17:13] == 5'o30) && trace_ir_q[12] &&
+                   ((trace_ir_q[11:0] & 12'o7703) == 12'o0001) && (trace_ir_q[5:2] == 4'd0);
   logic        trace_ov_q;
   logic [5:0]  trace_pf_q;
   logic [31:0] trace_micro_q;
@@ -168,6 +173,7 @@ module pdp1_am29xx (
       .sbs_req_i(sbs_req_i),
       .sbs_pending_o(sbs_pending_o),
       .sbs_ack_i(uc.sbs_vec),
+      .sbs_dbk_i(sbs_dbk),
       .status_o()
   );
 

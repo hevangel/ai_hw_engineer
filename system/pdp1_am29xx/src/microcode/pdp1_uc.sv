@@ -71,9 +71,9 @@ module pdp1_uc (
       12'h008: word_o = 104'h000e0080000000201000400000;  // IND1 ir_ind, mem=READ, core
       12'h009: word_o = 104'h00731080000000000000000000;  // IND2 seq=CJP, cc=IR_IND, next=IND0
       12'h00a: word_o = 104'h00020080000000000000040000;  // IND3 seq=JMAP, disp=OP
-      12'h00b: word_o = 104'h000e008e000000082000400000;  // SBS0 ma_load, d=ZERO, src=DZ, dest=1, mem=WRITE, core
+      12'h00b: word_o = 104'h000e008e000000080000000000;  // SBS0 ma_load, d=ZERO, src=DZ, dest=1
       12'h00c: word_o = 104'h000e0108002c00002000400000;  // SBS1 a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
-      12'h00d: word_o = 104'h000e008e000400082000400000;  // SBS2 ma_load, d=ONE, src=DZ, dest=1, mem=WRITE, core
+      12'h00d: word_o = 104'h000e008e000400080000000000;  // SBS2 ma_load, d=ONE, src=DZ, dest=1
       12'h00e: word_o = 104'h000e018e861c00002000400000;  // SBS3 a=ZERO, b=TMP1, d=PC, src=DZ, fn=ADD, cn=0, dest=3, mem=WRITE, core
       12'h00f: word_o = 104'h0032008e003400800100000002;  // SBS4 pc_load, d=IMM, imm=2, sbs_vec, src=DZ, dest=1, seq=JMAP, next=F1
       12'h010: word_o = 104'h000e01ca000800000000000000;  // ADD_FIX a=AC, b=AC, d=ONES, src=DA, fn=AND, cn=0, dest=3
@@ -159,6 +159,8 @@ module pdp1_uc (
       12'h2b1: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
       12'h2b4: word_o = 104'h000e008e000000000400000000;  // IO_ESM io_strobe, src=DZ, dest=1
       12'h2b5: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
+      12'h2b8: word_o = 104'h000e008e000000000400000000;  // IO_CBS io_strobe, src=DZ, dest=1
+      12'h2b9: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
       12'h300: word_o = 104'h000e008e000000000000800000;  //  illegal, src=DZ, dest=1
       12'h301: word_o = 104'h01720080000000000000000000;  //  seq=JMAP, next=ILLEGAL
       12'h308: word_o = 104'h000e010e0030c0000001000000;  // SFT_RAL a=AC, b=AC, d=SHF, shf=LEFT, fill=ROT, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec
