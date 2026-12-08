@@ -54,7 +54,7 @@
   localparam logic [4:0] CC_IR_A5_3 = 5'd21;
   localparam logic [4:0] CC_PF_ALL_ZERO = 5'd22;
   localparam logic [4:0] CC_SS_ALL_ZERO = 5'd23;
-  localparam logic [4:0] CC_SBS_ACTIVE = 5'd24;
+  localparam logic [4:0] CC_IO_SKIP = 5'd24;
   localparam logic [4:0] CC_IR_A5 = 5'd25;
   localparam logic [4:0] CC_IO_ZERO = 5'd26;
   localparam logic [4:0] CC_MEM_IDLE = 5'd27;

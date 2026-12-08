@@ -1,0 +1,53 @@
+; Type 24 serial drum: fill 256 words at 0o1000, write them to sectors 3 and
+; 0o501, read both back to 0o2000 and 0o3000 (memory and drum image are
+; compared with SIMH by scripts/test_drum.py).
+.org 0
+        jmp main
+.org 0o100
+ptr:    .word 0o1000
+endp:   .word 0o1400
+val:    .word 0o123
+step:   .word 0o1001
+src:    .word 0o1000
+dst1:   .word 0o2000
+dst2:   .word 0o3000
+sect3:  .word 3
+sect5:  .word 0o501
+.org 0o200
+main:   lac val
+fill:   dac i ptr
+        add step
+        dac val
+        idx ptr
+        lac ptr
+        sad endp
+        jmp wr
+        lac val
+        jmp fill
+wr:     lio src
+        iot 0o61 0o11         ; DWR memory address 1000
+        lio sect3
+        iot 0o62 1            ; DBL sector 3
+w1:     iot 0o63 1            ; DTD skip when done
+        jmp w1
+        lio src
+        iot 0o61 0o11
+        lio sect5
+        iot 0o62 1
+w2:     iot 0o63 1
+        jmp w2
+        lio dst1
+        iot 0o61 1            ; DRD to 2000
+        lio sect3
+        iot 0o62 1
+w3:     iot 0o63 1
+        jmp w3
+        lio dst2
+        iot 0o61 1
+        lio sect5
+        iot 0o62 1
+w4:     iot 0o63 1
+        jmp w4
+        iot 0o64 1            ; DSE: skip when no error
+        hlt
+        hlt

@@ -17,6 +17,16 @@ module pdp1_io (
     // Device strobe from the microcode.
     input  logic        dev_strobe_i,
     input  logic        tick_i,
+    output logic        io_skip_o,
+    output logic        drm_dma_o,
+    output logic [11:0] drm_addr_o,
+    output logic [17:0] drm_wdata_o,
+    output logic        drm_we_o,
+    input  logic [17:0] drm_rdata_i,
+    output logic [16:0] drm_maddr_o,
+    input  logic [17:0] drm_mrdata_i,
+    output logic [17:0] drm_mwdata_o,
+    output logic        drm_mwe_o,
     input  logic [5:0]  dev_i,
     input  logic [5:0]  pulse_i,
     input  logic [17:0] io_i,
@@ -272,6 +282,47 @@ module pdp1_io (
         end else begin
           lpt_busy_q <= 1'b0;
         end
+      end
+    end
+  end
+
+  // ------------------------------------------------ Type 24 serial drum
+  // IOT 61 (pulse 1 = DRD, 11 = DWR) loads the memory address and direction
+  // from IO; IOT 62 (DBL loads sector from IO<9 bits>, DCN keeps it) starts a
+  // 256-word transfer through the memory host port, one word per clock; IOT 63
+  // skips when done, IOT 64 skips when no error (DSP, pulse 11, always).
+  logic [11:0] drm_ma_q;
+  logic [8:0]  drm_da_q;
+  logic        drm_wr_q, drm_run_q, drm_done_q, drm_err_q;
+  logic [7:0]  drm_i_q;
+  assign drm_dma_o = drm_run_q;
+  assign drm_addr_o = drm_ma_q;
+  assign drm_wdata_o = drm_mrdata_i;
+  assign drm_we_o = drm_run_q && !drm_wr_q;
+  assign drm_maddr_o = {drm_da_q, drm_i_q};
+  assign drm_mwdata_o = drm_rdata_i;
+  assign drm_mwe_o = drm_run_q && drm_wr_q;
+  always_comb begin
+    io_skip_o = 1'b0;
+    if (dev_i == 6'o63) io_skip_o = drm_done_q;
+    else if (dev_i == 6'o64) io_skip_o = !drm_err_q || pulse_i[3];
+  end
+  always_ff @(posedge clk_i or negedge rst_n_i) begin
+    if (!rst_n_i) begin
+      drm_ma_q <= 12'd0; drm_da_q <= 9'd0; drm_wr_q <= 1'b0; drm_run_q <= 1'b0;
+      drm_done_q <= 1'b0; drm_err_q <= 1'b0; drm_i_q <= 8'd0;
+    end else if (drm_run_q) begin
+      drm_ma_q <= drm_ma_q + 12'd1;
+      drm_i_q <= drm_i_q + 8'd1;
+      if (drm_i_q == 8'd255) begin
+        drm_run_q <= 1'b0; drm_done_q <= 1'b1; drm_da_q <= drm_da_q + 9'd1;
+      end
+    end else if (dev_strobe_i && (pulse_i == 6'o01 || pulse_i == 6'o11)) begin
+      if (dev_i == 6'o61) begin
+        drm_ma_q <= io_i[11:0]; drm_wr_q <= pulse_i[3];
+      end else if (dev_i == 6'o62) begin
+        if (!pulse_i[3]) drm_da_q <= io_i[8:0];
+        drm_done_q <= 1'b0; drm_err_q <= 1'b0; drm_run_q <= 1'b1; drm_i_q <= 8'd0;
       end
     end
   end

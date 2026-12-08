@@ -501,7 +501,7 @@ IO_CTL:     io_strobe, src=DZ, dest=1                         ; device 011
             a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3
             seq=JMAP, next=F0, src=DZ, dest=1
 
-@org 0x2C8
+@org 0x268
 IO_CLK:     io_strobe, src=DZ, dest=1                         ; device 032
             a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3
             seq=JMAP, next=F0, src=DZ, dest=1
@@ -520,6 +520,22 @@ IO_STA:     io_strobe, src=DZ, dest=1                         ; device 033
 @org 0x294
 IO_LPT:     seq=CJP, cc=IO_READY, cc_inv, next=IO_LPT         ; device 045
             io_strobe, src=DZ, dest=1
+            seq=JMAP, next=F0, src=DZ, dest=1
+
+@org 0x2C4
+IO_DRW:     io_strobe, src=DZ, dest=1                         ; device 061 DRD/DWR
+            seq=JMAP, next=F0, src=DZ, dest=1
+
+@org 0x2C8
+IO_DBL:     io_strobe, src=DZ, dest=1                         ; device 062 DBL/DCN
+            seq=JMAP, next=F0, src=DZ, dest=1
+
+@org 0x2CC
+IO_DTD:     seq=CJP, cc=IO_SKIP, next=SKIP_TAKEN              ; device 063 DTD
+            seq=JMAP, next=F0, src=DZ, dest=1
+
+@org 0x2D0
+IO_DSE:     seq=CJP, cc=IO_SKIP, next=SKIP_TAKEN              ; device 064 DSE/DSP
             seq=JMAP, next=F0, src=DZ, dest=1
 
 @org 0x2B0

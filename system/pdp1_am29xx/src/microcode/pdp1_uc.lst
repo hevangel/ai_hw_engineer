@@ -90,6 +90,9 @@
 261  000e008e000000000400000000                   io_strobe, src=DZ, dest=1
 262  000e018e823c00000000000000                   a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3
 263  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
+268  000e008e000000000400000000  IO_CLK           io_strobe, src=DZ, dest=1
+269  000e018e823c00000000000000                   a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3
+26a  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
 26c  000e008e000000000400000000  IO_STA           io_strobe, src=DZ, dest=1
 26d  000e018e823c00000000000000                   a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3
 26e  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
@@ -102,9 +105,14 @@
 2b5  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
 2b8  000e008e000000000400000000  IO_CBS           io_strobe, src=DZ, dest=1
 2b9  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
-2c8  000e008e000000000400000000  IO_CLK           io_strobe, src=DZ, dest=1
-2c9  000e018e823c00000000000000                   a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3
-2ca  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
+2c4  000e008e000000000400000000  IO_DRW           io_strobe, src=DZ, dest=1
+2c5  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
+2c8  000e008e000000000400000000  IO_DBL           io_strobe, src=DZ, dest=1
+2c9  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
+2cc  0123c080000000000000000000  IO_DTD           seq=CJP, cc=IO_SKIP, next=SKIP_TAKEN
+2cd  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
+2d0  0123c080000000000000000000  IO_DSE           seq=CJP, cc=IO_SKIP, next=SKIP_TAKEN
+2d1  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
 300  000e008e000000000000800000                   illegal, src=DZ, dest=1
 301  01720080000000000000000000                   seq=JMAP, next=ILLEGAL
 308  000e010e0030c0000001000000  SFT_RAL          a=AC, b=AC, d=SHF, shf=LEFT, fill=ROT, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec

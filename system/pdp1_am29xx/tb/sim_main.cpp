@@ -30,6 +30,8 @@
 static unsigned long sbs_every = 0;
 static FILE *lpt_fp = nullptr;
 static unsigned long tick_every = 0;
+static std::vector<uint32_t> drum(131072, 0);
+static std::string drum_path, memout_path;
 
 namespace {
 
@@ -82,6 +84,11 @@ struct Machine {
   }
 
   void feed_io() {
+    {
+      unsigned a = top->drm_maddr_o & 0x1ffff;
+      if (top->drm_mwe_o) drum[a] = top->drm_mwdata_o & 0x3ffff;
+      top->drm_mrdata_i = drum[a];
+    }
     top->tape_valid_i = !tape.empty();
     top->tape_data_i = tape.empty() ? 0 : tape.front();
     top->kbd_valid_i = !keys.empty();
@@ -188,6 +195,8 @@ int main(int argc, char **argv) {
     else if (a == "--tw" && i + 1 < argc) tw = std::strtoul(argv[++i], nullptr, 8);
     else if (a == "--ss" && i + 1 < argc) ss = std::strtoul(argv[++i], nullptr, 8);
     else if (a == "--tick" && i + 1 < argc) tick_every = std::strtoul(argv[++i], nullptr, 0);
+    else if (a == "--drum" && i + 1 < argc) drum_path = argv[++i];
+    else if (a == "--memout" && i + 1 < argc) memout_path = argv[++i];
     else if (a == "--lpt" && i + 1 < argc) lpt_fp = std::fopen(argv[++i], "wb");
     else if (a == "--sbs-every" && i + 1 < argc) sbs_every = std::strtoul(argv[++i], nullptr, 0);
     else if (a == "--batch") batch = true;
@@ -218,6 +227,10 @@ int main(int argc, char **argv) {
     m.reset();
   }
 
+  if (!drum_path.empty()) {
+    FILE *f = std::fopen(drum_path.c_str(), "rb");
+    if (f) { size_t n = std::fread(drum.data(), 4, drum.size(), f); (void)n; std::fclose(f); }
+  }
   if (batch) {
     if (sbs_every == 0) {
       run_cycles(m, max_micro);
@@ -234,6 +247,14 @@ int main(int argc, char **argv) {
     if (!trace_path.empty()) {
       std::ofstream out(trace_path);
       for (auto &line : m.trace_lines) out << line;
+    }
+    if (!drum_path.empty()) {
+      FILE *f = std::fopen(drum_path.c_str(), "wb");
+      if (f) { std::fwrite(drum.data(), 4, drum.size(), f); std::fclose(f); }
+    }
+    if (!memout_path.empty()) {
+      FILE *f = std::fopen(memout_path.c_str(), "w");
+      if (f) { for (unsigned a = 0; a < 4096; a++) std::fprintf(f, "%06o\n", m.read_word(a)); std::fclose(f); }
     }
     std::printf("%s\n", json_state(m).c_str());
     std::printf("TRACES %zu\n", m.trace_lines.size());

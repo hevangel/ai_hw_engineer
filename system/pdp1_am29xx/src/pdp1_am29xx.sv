@@ -32,6 +32,10 @@ module pdp1_am29xx (
     // Sequence-break request from a device model (display frame).
     input  logic        sbs_req_i,
     input  logic        tick_i,
+    output logic [16:0] drm_maddr_o,
+    input  logic [17:0] drm_mrdata_i,
+    output logic [17:0] drm_mwdata_o,
+    output logic        drm_mwe_o,
     // Architectural state for the panel and the oracle trace.
     output logic [11:0] pc_o,
     output logic [17:0] ac_o,
@@ -97,6 +101,10 @@ module pdp1_am29xx (
   logic [17:0] devdata;
   logic        io_ready;
   logic        lpt_busy;
+  logic        io_skip;
+  logic        drm_dma, drm_we_o;
+  logic [11:0] drm_addr_o;
+  logic [17:0] drm_wdata_o;
   logic        skip_cond, skip_true;
   logic        mr_indirect;
   logic [3:0]  nfc_next;
@@ -113,9 +121,9 @@ module pdp1_am29xx (
       .cpu_wdata_i(y_bus[17:0]),
       .cpu_we_i(cpu_we),
       .cpu_rdata_o(mem_rdata),
-      .host_addr_i(host_addr_i),
-      .host_wdata_i(host_wdata_i),
-      .host_we_i(host_we_i),
+      .host_addr_i(drm_dma ? drm_addr_o : host_addr_i),
+      .host_wdata_i(drm_dma ? drm_wdata_o : host_wdata_i),
+      .host_we_i(drm_dma ? drm_we_o : host_we_i),
       .host_rdata_o(host_rdata_o)
   );
 
@@ -179,6 +187,16 @@ module pdp1_am29xx (
       .sbs_enb_o(sbs_enb_o),
       .sbs_req_i(sbs_req_i),
       .tick_i(tick_i),
+      .io_skip_o(io_skip),
+      .drm_dma_o(drm_dma),
+      .drm_addr_o(drm_addr_o),
+      .drm_wdata_o(drm_wdata_o),
+      .drm_we_o(drm_we_o),
+      .drm_rdata_i(host_rdata_o),
+      .drm_maddr_o(drm_maddr_o),
+      .drm_mrdata_i(drm_mrdata_i),
+      .drm_mwdata_o(drm_mwdata_o),
+      .drm_mwe_o(drm_mwe_o),
       .sbs_pending_o(sbs_pending_o),
       .sbs_ack_i(uc.sbs_vec),
       .sbs_dbk_i(sbs_dbk),
@@ -243,7 +261,7 @@ module pdp1_am29xx (
       CC_EAC:        cond = ac_mirror[18];
       CC_IO_READY:   cond = io_ready;
       CC_SBS_REQ:    cond = sbs_pending_o;
-      CC_SBS_ACTIVE: cond = sbs_pending_o;
+      CC_IO_SKIP:    cond = io_skip;
       CC_IR_A7:      cond = ir_q[7];
       CC_IR_A8:      cond = ir_q[8];
       CC_IR_A9:      cond = ir_q[9];
