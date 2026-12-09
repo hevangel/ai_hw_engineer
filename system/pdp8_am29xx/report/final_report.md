@@ -102,6 +102,16 @@ These are recorded rather than hidden:
    of separate address/data rows; no switch bounce, no lamp driver delays.
 8. **No formal properties for the system.** `formal/` is empty; the reused
    chip models carry their own proofs.
+9. **TC08 DECtape: unit 0 only, 12b format.** `test_dt8.py` matches SIMH on core
+   memory, the tape image and the poll count of every DTSF wait (so event timing
+   agrees to the instruction) across search, write, reverse read, a direction
+   change and read-all through block headers, trailers and the checksum. Off-reel,
+   write lock, units 1-7 and CAF are not modelled. A read-all in reverse stores
+   the 12-bit word of the reverse checksum; SIMH keeps 16 bits in its core array
+   there.
+10. **IOT read latches were OR-ed from every device.** The top level now passes a
+   device's read latch to the accumulator only while that device asserts its data
+   enable; before, a stale RK8E/RX8E/TM8E latch could leak into a later read.
 
 ### Synthesis note
 

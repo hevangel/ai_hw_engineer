@@ -99,17 +99,17 @@ module pdp1_dt (
     add1c = s[18] ? s[17:0] + 18'd1 : s[17:0];
   endfunction
   // C integer division/remainder (truncation toward zero)
-  function automatic int lin2bl(input int p);
+  function automatic integer lin2bl(input integer p);
     lin2bl = (p - EZLIN) / LPERB;
   endfunction
-  function automatic int lin2of(input int p);
+  function automatic integer lin2of(input integer p);
     lin2of = (p - EZLIN) % LPERB;
   endfunction
-  function automatic int iabs(input int v);
+  function automatic integer iabs(input integer v);
     iabs = v < 0 ? -v : v;
   endfunction
 
-  task automatic activate(input int delay);
+  task automatic activate(input integer delay);
     if (!w_act) begin w_act = 1'b1; w_evt = w_t + 32'(delay); end
   endtask
   task automatic cancel();
@@ -118,22 +118,22 @@ module pdp1_dt (
 
   task automatic setpos();
     logic [31:0] ut, ulin;
-    int mot, d;
+    integer mot, d;
     ut = w_t - w_lastt;
     if (ut != 0) begin
       w_lastt = w_t;
-      mot = int'(w_st[5:3]);
+      mot = 32'(w_st[5:3]);
       d = 0;
       case (mot & ~1)
         S_DECF: begin
           ulin = ut / LTIME;
-          d = int'(((ulin * 32'(DCTIME / LTIME) * 2) - (ulin * ulin)) / 32'(2 * (DCTIME / LTIME)));
+          d = 32'(((ulin * 32'(DCTIME / LTIME) * 2) - (ulin * ulin)) / 32'(2 * (DCTIME / LTIME)));
         end
         S_ACCF: begin
           ulin = ut / LTIME;
-          d = int'((ulin * ulin) / 32'(2 * (ACCTIME / LTIME)));
+          d = 32'((ulin * ulin) / 32'(2 * (ACCTIME / LTIME)));
         end
-        S_ATSF: d = int'(ut / LTIME);
+        S_ATSF: d = 32'(ut / LTIME);
         default: d = 0;
       endcase
       if (mot[0]) w_pos = w_pos - d; else w_pos = w_pos + d;
@@ -141,11 +141,11 @@ module pdp1_dt (
   endtask
 
   task automatic seterr(input logic [17:0] e, input logic ours);
-    int mot;
+    integer mot;
     w_sa = w_sa & ~A_STSTP;
     w_sb = w_sb | B_ERF | e;
     if (ours) begin
-      mot = int'(w_st[5:3]);
+      mot = 32'(w_st[5:3]);
       if (mot >= S_ACCF) begin
         cancel();
         setpos();
@@ -160,13 +160,13 @@ module pdp1_dt (
 
   task automatic newfnc(input logic [17:0] newsta);
     logic signed [31:0] oldpos;
-    int fnc, blk, newpos;
+    integer fnc, blk, newpos;
     logic dir;
     logic qrez, qfez;
     oldpos = w_pos;
     setpos();
     w_st = newsta;
-    fnc = int'(w_st[2:0]);
+    fnc = 32'(w_st[2:0]);
     dir = w_st[3];
     if (oldpos == w_pos) w_pos = dir ? w_pos - 1 : w_pos + 1;
     blk = lin2bl(w_pos);
@@ -203,14 +203,14 @@ module pdp1_dt (
   endtask
 
   task automatic newsa();
-    int prev_mot, prev_dir, new_dir, new_fnc;
+    integer prev_mot, prev_dir, new_dir, new_fnc;
     logic prev_mving, new_mving;
-    prev_mot = int'(w_st[5:3]);
+    prev_mot = 32'(w_st[5:3]);
     prev_mving = prev_mot != S_STOP;
     prev_dir = prev_mot & 1;
     new_mving = (w_sa & A_STSTP) != 0;
-    new_dir = int'(w_sa[4]);
-    new_fnc = int'(w_sa[2:0]);
+    new_dir = 32'(w_sa[4]);
+    new_fnc = 32'(w_sa[2:0]);
     if (!prev_mving && !new_mving) begin
       // stop to stop
     end else if (new_mving && !prev_mving) begin
@@ -245,8 +245,8 @@ module pdp1_dt (
     end
   endtask
 
-  function automatic logic [17:0] gethdr(input int blk, input int relpos);
-    int wrd;
+  function automatic logic [17:0] gethdr(input integer blk, input integer relpos);
+    integer wrd;
     wrd = relpos / WSIZE;
     if (wrd == BLKWD) gethdr = 18'(blk);
     else if (wrd == CSMWD) gethdr = 18'o777777;
@@ -256,12 +256,12 @@ module pdp1_dt (
   endfunction
 
   task automatic svc();
-    int mot, fnc, blk, wrd, relpos, ma;
+    integer mot, fnc, blk, wrd, relpos, ma;
     logic dir;
     logic [17:0] hdr;
-    mot = int'(w_st[5:3]);
+    mot = 32'(w_st[5:3]);
     dir = w_st[3];
-    fnc = int'(w_st[2:0]);
+    fnc = 32'(w_st[2:0]);
     if ((mot & ~1) == S_DECF) begin
       setpos();
       w_st = w_st >> 6;
@@ -340,10 +340,10 @@ module pdp1_dt (
   always_ff @(posedge clk_i or negedge rst_n_i) begin
     logic [17:0] dat;
     logic ours;
-    int fnc;
+    integer fnc;
     if (!rst_n_i) begin
       dtsa_q <= '0; dtsb_q <= '0; dtdb_q <= '0; state_q <= '0;
-      pos_q <= 32'sd0; lastt_q <= '0; now_q <= '0; evt_q <= '0; act_q <= 1'b0;
+      pos_q <= 32'(EZLIN); lastt_q <= '0; now_q <= '0; evt_q <= '0; act_q <= 1'b0;  // pos: SIMH attach, beyond the leader
       data_q <= '0; req_q <= 1'b0; maddr_q <= '0; mwdata_q <= '0;
       mrd_q <= 1'b0; mwe_q <= 1'b0; mrd_rev_q <= 1'b0;
       csum_blk_q <= '0; csum_want_q <= '0; csum_valid_q <= 1'b0; csum_run_q <= 1'b0;
@@ -372,7 +372,7 @@ module pdp1_dt (
           if (pulse_i == 5'o04) begin                       // MLC: load control
             w_sa = (w_sa & ~18'o77) | (dat & 18'o77);
             w_sb = w_sb & ~(B_DTF | B_BEF | B_ERF | B_ALLERR);
-            fnc = int'(w_sa[2:0]);
+            fnc = 32'(w_sa[2:0]);
             ours = (w_sa[15:12] == 4'd1);
             if (w_sa[15:12] == 4'd0 || w_sa[15:12] > 4'd8) seterr(B_SEL, 1'b0);  // invalid unit
             else if (!ours || fnc >= F_WMRK) seterr(B_SEL, ours);
@@ -390,7 +390,7 @@ module pdp1_dt (
             w_sb = w_sb & ~(B_REV | B_GO);
             if (w_sa[15:12] == 4'd1) begin
               if (w_st[3]) w_sb = w_sb | B_REV;
-              if (int'(w_st[5:3]) >= S_ACCF || (w_st & 18'o777700) != 0) w_sb = w_sb | B_GO;
+              if (32'(w_st[5:3]) >= S_ACCF || (w_st & 18'o777700) != 0) w_sb = w_sb | B_GO;
             end
             dat = w_sb;
           end

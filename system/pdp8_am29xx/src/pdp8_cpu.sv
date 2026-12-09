@@ -58,7 +58,11 @@ module pdp8_cpu (
     output logic        l_o,
     output logic        ion_o,
     output logic        run_o,
-    output logic        retire_o
+    output logic        retire_o,
+    // tape event hold at the instruction boundary (TC08 DECtape)
+    input  logic        hold_i,
+    output logic        inst_o,
+    output logic        bnd_o
 );
   localparam logic [3:0] REG_AC = 4'd0;
   localparam logic [3:0] SEQ_JZ = 4'h0;
@@ -330,7 +334,7 @@ module pdp8_cpu (
       4'd12: cc_pass = ir[2];
       4'd13: cc_pass = ai;
       4'd14: cc_pass = iot_skip_i;
-      default: cc_pass = run_ff;
+      default: cc_pass = run_ff & ~hold_i;
     endcase
   end
 
@@ -351,6 +355,9 @@ module pdp8_cpu (
   assign mem_we_o    = u_mem_wr;
   assign iot_ph_o    = u_iot_ph;
   assign retire_o    = u_retire;
+  assign inst_o      = u_ir_ld;
+  // HALTLOOP+1 is the boundary run test (`cjp go, FETCH`).
+  assign bnd_o       = (mpc == 12'd1);
 
   // ------------------------------------------------------- link and state
   always_ff @(posedge clk_i or negedge rst_n_i) begin

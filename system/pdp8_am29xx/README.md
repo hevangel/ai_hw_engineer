@@ -42,9 +42,12 @@ established ([chip profile](../../design/amd_am29xx/amd_am2910/README.md)).
 | RX8E / RX01 floppy | 075 | disk image and memory vs SIMH |
 | RK8E / RK05 disk (DMA) | 074 | disk image and memory vs SIMH |
 | TM8E / TU10 tape (one drive) | 070-072 | tape image and memory vs SIMH |
+| TC08 / TU56 DECtape (unit 0, 12b format) | 076-077 | search, write, reverse read, read-all with headers and checksum; memory, tape image and per-wait poll counts (instruction-level timing) vs SIMH (`test_dt8.py`) |
 
-Run with `TB=work/obj_new/Vtb_top python3 scripts/test_periph8.py` after `. work/env.sh`.
-Not built: TC08 DECtape. Simplifications: RK8E ignores memory-extension fields, RX8E has no
+Run with `TB=work/obj_new/Vtb_top python3 scripts/test_periph8.py` (and `scripts/test_dt8.py`) after `. work/env.sh`.
+TC08 timing uses SIMH's time base, one tick per instruction; a due tape event holds the
+processor at its instruction-boundary test while the data-break cycles (7754/7755) run.
+Not built: TC08 units 1-7, off-reel and write lock. Simplifications: RK8E ignores memory-extension fields, RX8E has no
 RX02 or timing, TM8E compare mode only reads and units 1-7 are absent. MAINDEC-8E D0AB, D0BB,
 D0DB, D0EB and D0GC pass in full lockstep with SIMH; D0CC passes the first 60,000 instructions.
 

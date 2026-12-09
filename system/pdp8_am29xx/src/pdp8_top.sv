@@ -61,6 +61,11 @@ module pdp8_top (
     output logic [7:0]  mt_tape_wdata_o,
     output logic        mt_tape_we_o,
     input  logic [7:0]  mt_tape_rdata_i,
+    input  logic        dt_att_i,
+    output logic [17:0] dt_media_addr_o,
+    input  logic [11:0] dt_media_rdata_i,
+    output logic [11:0] dt_media_wdata_o,
+    output logic        dt_media_we_o,
     // program load port (debug/bootstrap, not present on the original machine)
     input  logic        load_we_i,
     input  logic [11:0] load_addr_i,
@@ -87,7 +92,10 @@ module pdp8_top (
   logic        dma_we, dma_re, dma_we_rk, dma_re_rk, dma_we_mt, dma_re_mt;
   logic [11:0] dma_waddr, dma_wdata, dma_raddr, dma_rdata;
   logic [11:0] dma_waddr_rk, dma_wdata_rk, dma_raddr_rk, dma_waddr_mt, dma_wdata_mt, dma_raddr_mt;
-  logic [11:0] iot_data_mt;
+  logic [11:0] iot_data_mt, iot_data_dt;
+  logic        iot_data_we_dt, iot_clr_ac_dt, iot_skip_dt, int_req_dt;
+  logic        dma_we_dt, dma_re_dt, dt_hold, cpu_inst, cpu_bnd;
+  logic [11:0] dma_waddr_dt, dma_wdata_dt, dma_raddr_dt;
   logic        iot_data_we_mt, iot_clr_ac_mt, iot_skip_mt, int_req_mt;
   logic        iot_data_we_con, iot_data_we_rx, iot_clr_ac_con, iot_clr_ac_rx;
   logic        l_clr, l_ld, l_val;
@@ -134,7 +142,10 @@ module pdp8_top (
       .l_o            (l),
       .ion_o          (ion),
       .run_o          (run),
-      .retire_o       (retire)
+      .retire_o       (retire),
+      .hold_i         (dt_hold),
+      .inst_o         (cpu_inst),
+      .bnd_o          (cpu_bnd)
   );
 
   pdp8_console u_console (
@@ -257,19 +268,50 @@ module pdp8_top (
       .tape_rdata_i  (mt_tape_rdata_i)
   );
 
+  pdp8_dt u_dt (
+      .clk_i         (clk_i),
+      .rst_n_i       (rst_n_i),
+      .ir_i          (ir),
+      .iot_ph_i      (iot_ph),
+      .y_i           (y),
+      .iot_data_o    (iot_data_dt),
+      .iot_data_we_o (iot_data_we_dt),
+      .iot_clr_ac_o  (iot_clr_ac_dt),
+      .iot_skip_o    (iot_skip_dt),
+      .int_req_o     (int_req_dt),
+      .inst_i        (cpu_inst),
+      .bnd_i         (cpu_bnd),
+      .hold_o        (dt_hold),
+      .att_i         (dt_att_i),
+      .dma_we_o      (dma_we_dt),
+      .dma_waddr_o   (dma_waddr_dt),
+      .dma_wdata_o   (dma_wdata_dt),
+      .dma_re_o      (dma_re_dt),
+      .dma_raddr_o   (dma_raddr_dt),
+      .dma_rdata_i   (dma_rdata),
+      .media_addr_o  (dt_media_addr_o),
+      .media_rdata_i (dt_media_rdata_i),
+      .media_wdata_o (dt_media_wdata_o),
+      .media_we_o    (dt_media_we_o)
+  );
+
   // The disk and tape controllers share the core's DMA ports; they never
   // transfer at the same time in the supported configurations.
-  assign dma_we    = dma_we_rk | dma_we_mt;
-  assign dma_waddr = dma_we_mt ? dma_waddr_mt : dma_waddr_rk;
-  assign dma_wdata = dma_we_mt ? dma_wdata_mt : dma_wdata_rk;
-  assign dma_re    = dma_re_rk | dma_re_mt;
-  assign dma_raddr = dma_re_mt ? dma_raddr_mt : dma_raddr_rk;
+  assign dma_we    = dma_we_rk | dma_we_mt | dma_we_dt;
+  assign dma_waddr = dma_we_dt ? dma_waddr_dt : dma_we_mt ? dma_waddr_mt : dma_waddr_rk;
+  assign dma_wdata = dma_we_dt ? dma_wdata_dt : dma_we_mt ? dma_wdata_mt : dma_wdata_rk;
+  assign dma_re    = dma_re_rk | dma_re_mt | dma_re_dt;
+  assign dma_raddr = dma_re_dt ? dma_raddr_dt : dma_re_mt ? dma_raddr_mt : dma_raddr_rk;
 
-  assign iot_skip    = iot_skip_con | iot_skip_per | iot_skip_rx | iot_skip_rk | iot_skip_mt;
-  assign int_req     = int_req_con | int_req_per | int_req_rx | int_req_rk | int_req_mt;
-  assign iot_data    = iot_data_con | iot_data_rx | iot_data_rk | iot_data_mt;
-  assign iot_data_we = iot_data_we_con | iot_data_we_rx | iot_data_we_rk | iot_data_we_mt;
-  assign iot_clr_ac  = iot_clr_ac_con | iot_clr_ac_rx | iot_clr_ac_rk | iot_clr_ac_mt;
+  assign iot_skip    = iot_skip_con | iot_skip_per | iot_skip_rx | iot_skip_rk | iot_skip_mt | iot_skip_dt;
+  assign int_req     = int_req_con | int_req_per | int_req_rx | int_req_rk | int_req_mt | int_req_dt;
+  // Each device's read latch holds its last value; only the device that
+  // asserts its data enable this cycle may drive the accumulator.
+  assign iot_data    = (iot_data_we_con ? iot_data_con : 12'd0) | (iot_data_we_rx ? iot_data_rx : 12'd0) |
+                       (iot_data_we_rk ? iot_data_rk : 12'd0) | (iot_data_we_mt ? iot_data_mt : 12'd0) |
+                       (iot_data_we_dt ? iot_data_dt : 12'd0);
+  assign iot_data_we = iot_data_we_con | iot_data_we_rx | iot_data_we_rk | iot_data_we_mt | iot_data_we_dt;
+  assign iot_clr_ac  = iot_clr_ac_con | iot_clr_ac_rx | iot_clr_ac_rk | iot_clr_ac_mt | iot_clr_ac_dt;
 
   pdp8_panel u_panel (
       .clk_i           (clk_i),
