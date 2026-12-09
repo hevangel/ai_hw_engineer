@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Run a PDP-7 test program on the RTL and on SIMH and compare.
+
+Compares, instruction by instruction, the SIMH history columns
+PC L AC MQ (state before each instruction), then the final PC/L/AC/MQ and
+every word of memory.
+
+Usage: SIMH_PDP7=<pdp7> python3 scripts/oracle.py tests/NAME.s [--sr N] [--max N]
+"""
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+SYSTEM = Path(__file__).resolve().parent.parent
+SIM = SYSTEM / "work/obj/Vpdp7_am29xx"
+SIMH = os.environ.get("SIMH_PDP7", "pdp7")
+
+
+def run_rtl(img, work, sr, extra):
+    trace = work / "rtl.trace"
+    mem = work / "rtl.mem"
+    out = subprocess.run([str(SIM), "--image", str(img), "--trace", str(trace),
+                          "--memout", str(mem), "--sr", f"{sr:o}"] + extra,
+                         capture_output=True, text=True, timeout=600).stdout
+    rows = []
+    for line in trace.read_text().splitlines():
+        f = line.split()
+        rows.append(tuple(int(x, 8) for x in f[:4]))
+    m = re.search(r"pc=(\d+) l=(\d) ac=(\d+) mq=(\d+)", out)
+    final = tuple(int(x, 8) for x in m.groups())
+    memory = {}
+    for line in mem.read_text().splitlines():
+        a, w = line.split()
+        memory[int(a, 8)] = int(w, 8)
+    return rows, final, memory, out.strip()
+
+
+def run_simh(script, work, sr, maxi, pre=""):
+    cmd = work / "simh.cmd"
+    cmd.write_text(pre + script.read_text() +
+                   f"dep sr {sr:o}\nset cpu history={min(maxi + 10, 65536)}\nstep {maxi}\n"
+                   "show cpu history\nex pc\nex l\nex ac\nex mq\nex 0-77777\nquit\n")
+    out = subprocess.run([SIMH], stdin=open(cmd), capture_output=True, text=True,
+                         timeout=600).stdout
+    rows = []
+    regs = {}
+    memory = {}
+    last = 0
+    for line in out.splitlines():
+        m = re.match(r"^([0-7]+): thru ([0-7]+): same as above", line)
+        if m:
+            if last:
+                for a in range(int(m.group(1), 8), int(m.group(2), 8) + 1):
+                    memory[a] = last
+            continue
+        m = re.match(r"^([0-7]{6})  ([01]) ([0-7]{6})  ([0-7]{6})  ", line)
+        if m:
+            rows.append(tuple(int(x, 8) for x in m.groups()))
+            continue
+        m = re.match(r"^(PC|L|AC|MQ):\s+([0-7]+)", line)
+        if m:
+            regs[m.group(1)] = int(m.group(2), 8)
+            continue
+        m = re.match(r"^([0-7]+):\s+([0-7]+)", line)
+        if m:
+            last = int(m.group(2), 8)
+            if last:
+                memory[int(m.group(1), 8)] = last
+    final = (regs["PC"], regs["L"], regs["AC"], regs["MQ"])
+    return rows, final, memory, out
+
+
+def main(argv):
+    src = Path(argv[1])
+    sr = 0
+    maxi = 200000
+    extra = []
+    pre = ""
+    i = 2
+    while i < len(argv):
+        if argv[i] == "--sr":
+            sr = int(argv[i + 1], 8); i += 2
+        elif argv[i] == "--max":
+            maxi = int(argv[i + 1]); i += 2
+        elif argv[i] == "--tape":
+            tape = Path(argv[i + 1]).resolve()
+            extra += ["--tape", str(tape)]
+            pre += f"attach ptr {tape}\n"
+            i += 2
+        elif argv[i] == "--simh-pre":
+            pre += argv[i + 1].replace(";", "\n") + "\n"; i += 2
+        else:
+            extra.append(argv[i]); i += 1
+    work = SYSTEM / "work" / src.stem
+    work.mkdir(parents=True, exist_ok=True)
+    for f in ("rtl.ptp", "simh.ptp"):
+        (work / f).unlink(missing_ok=True)
+    extra += ["--punch", str(work / "rtl.ptp")]
+    pre += f"attach ptp {work / 'simh.ptp'}\n"
+    img = work / "prog.img"
+    sim_script = work / "prog.sim"
+    subprocess.run([sys.executable, str(SYSTEM / "scripts/pdp7asm.py"), str(src),
+                    str(img), str(sim_script)], check=True)
+    r_rows, r_final, r_mem, r_out = run_rtl(img, work, sr, extra)
+    s_rows, s_final, s_mem, s_out = run_simh(sim_script, work, sr, maxi, pre)
+    ok = True
+    if len(s_rows) == 65536 and len(r_rows) > 65536:
+        # SIMH keeps the last 64K history entries: align the tails.
+        r_rows = r_rows[len(r_rows) - 65536:]
+    n = min(len(r_rows), len(s_rows))
+    for k in range(n):
+        if r_rows[k] != s_rows[k]:
+            print(f"{src.stem}: instruction {k} differs")
+            for j in range(max(0, k - 3), min(n, k + 2)):
+                print(f"  rtl  {' '.join(f'{x:o}' for x in r_rows[j])}")
+                print(f"  simh {' '.join(f'{x:o}' for x in s_rows[j])}")
+            ok = False
+            break
+    if ok and len(r_rows) != len(s_rows):
+        print(f"{src.stem}: length rtl={len(r_rows)} simh={len(s_rows)}")
+        ok = False
+    if ok and r_final != s_final:
+        print(f"{src.stem}: final state rtl={r_final} simh={s_final}")
+        ok = False
+    if ok:
+        diff = [a for a in set(r_mem) | set(s_mem) if r_mem.get(a, 0) != s_mem.get(a, 0)]
+        if diff:
+            a = min(diff)
+            print(f"{src.stem}: {len(diff)} memory words differ, first {a:o}: "
+                  f"rtl {r_mem.get(a, 0):o} simh {s_mem.get(a, 0):o}")
+            ok = False
+    if ok:
+        rp = (work / "rtl.ptp").read_bytes() if (work / "rtl.ptp").exists() else b""
+        sp = (work / "simh.ptp").read_bytes() if (work / "simh.ptp").exists() else b""
+        if rp != sp:
+            print(f"{src.stem}: punch output differs rtl={rp.hex()} simh={sp.hex()}")
+            ok = False
+        elif rp:
+            print(f"{src.stem}: punch output matches ({len(rp)} frames)")
+    print(f"{src.stem}: {'PASS' if ok else 'FAIL'} ({len(r_rows)} instructions; {r_out})")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

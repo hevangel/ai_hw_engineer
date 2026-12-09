@@ -1,0 +1,96 @@
+# DEC PDP-7 — Am29xx bit-slice reconstruction
+
+**First introduced: December 1964.** The PDP-7 was DEC's third 18-bit
+computer and the first PDP built from Flip-Chip modules; about 120 were made.
+It is the machine on which Ken Thompson wrote the first UNIX in 1969. The
+introduction date is from the DEC timeline hosted by the Computer History
+Museum ([DEC 18-bit timeline](https://archive.computerhistory.org/resources/text/DEC/dec.digital_(DEC)_timeline_1957-1997.102630354/18-bit.htm);
+CHM catalogue record [102691359](https://www.computerhistory.org/collections/catalog/102691359/)).
+
+This system rebuilds the PDP-7 on **five AMD Am2901 four-bit slices and one
+Am2910 microsequencer** (the same chip set as the PDP-1 reconstruction next
+door). The 18-bit word lives in a 20-bit slice chain. The microcode drives the
+real slice models: AC and MQ are slice registers, every add, subtract,
+compare and shift goes through the slice ALU, and the Am2910 sequences a
+97-bit control store. The link, program counter, effective-address register,
+the extend-mode and interrupt flip-flops and the EAE step counter are glue
+logic, as they would be on a bit-slice board.
+
+The original was built from DEC Flip-Chip modules, a decade before the
+Am2900 family existed. Nothing here claims electrical or timing fidelity to
+the 1964 machine; the reference for behaviour is the SIMH PDP-7 simulator
+(`pdp18b_cpu.c` / `pdp18b_stddev.c` built with `-DPDP7`). See
+[the specification](spec/spec.md) and [the report](report/final_report.md).
+
+## Status
+
+| Area | State |
+| --- | --- |
+| Instruction set (CAL, DAC, JMS, DZM, LAC, XOR, ADD, TAD, XCT, ISZ, AND, SAD, JMP, OPR, LAW, IOT) | microcoded; one-level indirect, autoindex 10-17; matches SIMH instruction by instruction |
+| Type 177 EAE (MUL/DIV signed and unsigned, NORM, LRS, LLS, ALS, setup group) | microcoded loops on the slices; matches SIMH, including divide overflow, 64-step normalise and shift counts 0-63 |
+| Extend mode, 32K words (Type 148) | SEM/EEM/EMIR/LEM, 15-bit indirect pointers, CAL to field 0 in extend mode, EMIR leaving extend mode on `JMP I` |
+| Program interrupt | ION (one-instruction delay), IOF, interrupt to location 1 with L'EM'PC saved in 0, IORS status word |
+| Teleprinter (03/04) | output timing as SIMH (1000 instructions for the first character, then 100); keyboard via the host bridge with SIMH's KSR conversion |
+| Paper-tape reader (01) and punch (02) | alphanumeric and binary read, alphanumeric and binary punch; timing and punched output identical to SIMH |
+| Real-time clock (00) | CLON/CLOF/CLSF, location 7 incremented by microcode on each host tick, overflow flag and interrupt (functional test; SIMH runs its clock from wall time) |
+| CAF, device-33 skips | as SIMH `reset_all(1)` |
+| Random-program regression | 40 seeds x 2,000 operations (memory reference, OPR, LAW, EAE) identical to SIMH |
+| Verilator lint | clean (`-Wall` with documented waivers) |
+| Synthesis | 8,929 cells, 360 latch bits, all inside the five Am2901 slices (Yosys 0.33, generic gates, core memory as a stub) |
+| Web front panel | lamps, switches, START/STOP/CONTINUE/SINGLE STEP/EXAMINE/DEPOSIT, teletype in and out; driven by the RTL |
+| Waveform capture | `--fst FILE` on the simulator writes an FST of the first N microcycles; no in-browser viewer |
+| Not built | Type 647 line printer (reported absent in IORS as SIMH does when unattached), DECtape, drum, display |
+
+## Web interface and waveform
+
+![PDP-7 Am29xx front panel after the demonstration program](assets/web-interface.jpg)
+
+The panel after **LOAD DEMO**, **START** and typing `hi` into the teletype
+box: `tests/demo.s` prints a banner, a table of squares computed with the EAE
+`mul` instruction, then echoes the keyboard. The lamps show the RTL machine's
+PC, MA, MB, AC, L, MQ, IR, SC, interrupt and extend-mode state; the run was
+stopped with **STOP**. The panel shows no waveform: the web page has no
+viewer. A waveform of the same program is written by the simulator instead:
+
+```bash
+sh scripts/build_sim.sh
+```
+
+```bash
+python3 scripts/pdp7asm.py tests/demo.s work/demo.img
+```
+
+```bash
+work/obj/Vpdp7_am29xx --image work/demo.img --max-micro 20000 --fst work/waveform.fst --fst-cycles 4000
+```
+
+`work/waveform.fst` holds the first 4,000 microcycles (top level and one level
+down: the slices' Y bus, the Am2910 microaddress, PC, IR, MA, the memory
+strobes) and opens in Surfer or GTKWave.
+
+Reproduce the panel (port 8097, `PDP7_PORT` overrides it):
+
+```bash
+sh scripts/run_panel.sh
+```
+
+Open <http://127.0.0.1:8097/>, press **LOAD DEMO**, then **START**, and type
+into the teletype box.
+
+## Running
+
+```bash
+sh scripts/build_sim.sh
+```
+
+```bash
+SIMH_PDP7=/path/to/pdp7 sh scripts/run_all.sh
+```
+
+`scripts/oracle.py tests/NAME.s` assembles a test with `scripts/pdp7asm.py`
+(SIMH's PDP-7 symbol table), runs it on the RTL and on SIMH, and compares the
+SIMH history columns (PC, L, AC, MQ before every instruction), the final
+registers, all of memory and the punched tape.
+
+- [Specification](spec/spec.md)
+- [Verification report](report/final_report.md)

@@ -105,7 +105,9 @@ instruction-set agreement tests (exhaustive operate encodings, directed
 addressing/control, 40 random programs) against the independent model in
 `scripts/pdp8_ref.py`, the panel/interrupt sequence, and Yosys synthesis.
 Latest results: **47 passed, 0 failed; panel and interrupt PASS; synthesis
-5,365 cells (4,829 LUT4, 216 latches, 319 flip-flops)**.
+5,365 cells (4,829 LUT4, 216 latches, 319 flip-flops)** for the CPU-only
+build; with every peripheral the generic-gate netlist is 162,214 cells (see
+the report).
 
 Known boundaries, recorded in full in the [report](report/final_report.md):
 

@@ -30,7 +30,7 @@ ledger and the stated limits.
 | 1961 instruction set (27 legal opcodes incl. `mus`/`dis`) | implemented in microcode and verified |
 | External oracle comparison | 148 instructions of nine directed programs match the SIMH PDP-1 exactly (PC/AC/IO/OV/program flags); two arithmetic defects remain (see below) |
 | Verilator lint | clean (`-Wall` with documented local waivers) |
-| Synthesis | 6,350 cells, 360 latch bits, all inside the five Am2901 slices |
+| Synthesis | 65,258 cells with every peripheral (Yosys 0.33); 360 latch bits, all inside the five Am2901 slices |
 | Console, typewriter, paper tape, Type 30 display | functional models, exercised by the panel demo |
 | Sequence break | one channel and 16-channel (`--sbs16`, SIMH `set cpu sbs`); block 4*level gets AC, OV'PC, IO, entry at +3, `JMP I` 4l+1 dismisses and restores OV. Nesting test (`test_sbs.py`), device-completion breaks (`test_drumsbs.py`) and 16-channel priority/ISB/ASC/DSC/CAC (`test_sbs16.py`) checked against SIMH |
 | Type 64 line printer (IOT 45) | output byte-identical to SIMH (`test_lpt.py`) |

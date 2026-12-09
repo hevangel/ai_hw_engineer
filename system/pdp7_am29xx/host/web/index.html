@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDP-7 Am29xx Panel</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>DEC PDP-7 <span>Am2901 × 5 · Am2910 · EAE · 32K</span></h1>
+  <div class="status"><span id="run-lamp" class="lamp"></span><span id="status-text">stopped</span><span id="cycle-text"></span></div>
+</header>
+<main>
+  <section class="panel console">
+    <h2>Indicators</h2>
+    <div class="lamps" id="lamps"></div>
+    <h2>Switches</h2>
+    <div class="row"><label>Address</label><div id="addr-bits" class="bits"></div><output id="addr-value">00000</output></div>
+    <div class="row"><label>Accumulator</label><div id="sr-bits" class="bits"></div><output id="sr-value">000000</output></div>
+    <div class="buttons">
+      <button id="start">START</button>
+      <button id="stop">STOP</button>
+      <button id="cont">CONTINUE</button>
+      <button id="step">SINGLE STEP</button>
+      <button id="exam">EXAMINE</button>
+      <button id="dep">DEPOSIT</button>
+      <button id="demo">LOAD DEMO</button>
+    </div>
+    <p class="hint" id="memline">Octal throughout. EXAMINE/DEPOSIT use the address switches; DEPOSIT writes the accumulator switches.</p>
+  </section>
+  <section class="panel tty">
+    <h2>Teletype</h2>
+    <pre id="terminal"></pre>
+    <div class="keys"><input id="key-input" placeholder="type here, Enter sends"><button id="send">SEND</button></div>
+  </section>
+</main>
+<script id="bootstrap" type="application/json">{}</script>
+<script src="app.js"></script>
+</body>
+</html>

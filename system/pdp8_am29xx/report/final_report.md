@@ -115,11 +115,13 @@ These are recorded rather than hidden:
 
 ### Synthesis note
 
-In the cloud session used for the peripheral work, `run_synth.sh` stops in the distribution Yosys 0.33
-while elaborating `amd_am2901.sv` (`always_latch` register file: "No latch inferred ... mem2reg"). The
-repository `Dockerfile` pins a source build of Yosys 0.69; the Am2901 chip's own `run_synth.sh` fails the
-same way under 0.33, and so did the commit before any peripheral was added. The peripheral modules have
-therefore not been synthesised yet and need `scripts/run_all.sh` in the project image.
+Yosys 0.33 used to stop while elaborating `amd_am2901.sv` ("No latch inferred
+... mem2reg" on the `always_latch` register file). The shared Am2901 now reads
+its register file through combinational assigns and latches only the read
+data, which 0.33 handles; the chip's own simulation (98,304 cases) and lint are
+unchanged. With that fix `scripts/run_synth.sh` completes for the whole system
+with every peripheral: **162,214 cells, 216 latch bits** (the three slices'
+A/B latches), `check -assert` clean.
 
 ## 5. Reproduction
 
