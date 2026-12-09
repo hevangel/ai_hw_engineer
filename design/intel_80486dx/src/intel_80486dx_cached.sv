@@ -69,7 +69,7 @@ module intel_80486dx_cached #(
     logic [31:2] data_word_addr;
     logic [7:0] lanes;
     logic [63:0] store_words;
-    logic crosses_word, second_word, split_page_store;
+    logic crosses_word, second_word, probe_split_store, split_store_checked;
 
     intel_80486dx #(.STEPPING(STEPPING)) pipeline (
         .fetch_addr({fetch_word_addr, unused_fetch_low}),
@@ -78,18 +78,17 @@ module intel_80486dx_cached #(
         .tr(unused_tr), .tr_base(unused_tr_base), .tr_limit(unused_tr_limit), .*
     );
 
-    // Reject split-page stores before either word reaches memory. Completing
-    // these requests needs prevalidation of both translations.
-    assign split_page_store = cr0[31] && data_valid && data_write &&
-                              data_addr[11:2] == 10'h3ff && crosses_word;
+    // A fault on either page must arrive before any part of the store.
+    assign probe_split_store = cr0[31] && data_write && !data_probe && !split_store_checked &&
+                               data_addr[11:2] == 10'h3ff && crosses_word;
     assign data_word_addr = data_addr[31:2] + 30'(second_word);
     assign lanes = ((8'd1 << data_size) - 8'd1) << data_addr[1:0];
     assign crosses_word = |lanes[7:4];
     assign store_words = {32'b0, data_wdata} << {data_addr[1:0], 3'b000};
-    assign data_word_ready = rsp_ready && rsp_data_port && !split_page_store;
-    assign data_ready = split_page_store || (data_word_ready && (!crosses_word || second_word || rsp_fault));
+    assign data_word_ready = rsp_ready && rsp_data_port;
+    assign data_ready = data_word_ready && (rsp_fault || (!probe_split_store && (!crosses_word || second_word)));
     assign data_walk_fault = data_word_ready && rsp_fault;
-    assign data_fault = split_page_store || data_walk_fault;
+    assign data_fault = data_walk_fault;
     assign data_fault_present = rsp_fault_present;
     assign fault_address = second_word ? {data_word_addr, 2'b0} : data_addr;
     assign fetch_fault = fetch_ready && rsp_fault;
@@ -102,9 +101,11 @@ module intel_80486dx_cached #(
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             second_word <= 1'b0;
+            split_store_checked <= 1'b0;
             first_word <= '0;
         end else if (data_word_ready) begin
             second_word <= !rsp_fault && crosses_word && !second_word;
+            if (second_word || rsp_fault) split_store_checked <= probe_split_store && !rsp_fault;
             first_word <= rsp_rdata;
         end
     end
@@ -112,10 +113,10 @@ module intel_80486dx_cached #(
     intel_80486dx_page_walk page_walk (
         .paging(cr0[31]), .write_protect(cr0[16]), .invalidate(invalidate_translation),
         .directory(cr3[31:12]),
-        .req_valid((data_valid && !split_page_store) || (fetch_valid && !data_valid)), .req_data(data_valid),
+        .req_valid(data_valid || fetch_valid), .req_data(data_valid),
         .req_addr(data_valid ? data_word_addr : fetch_word_addr),
         .req_user(data_valid ? data_user : user_mode),
-        .req_write(data_valid && data_write), .req_probe(data_valid && data_probe),
+        .req_write(data_valid && data_write), .req_probe(data_valid && (data_probe || probe_split_store)),
         .req_be(data_valid ? (second_word ? lanes[7:4] : lanes[3:0]) : 4'b1111),
         .req_wdata(second_word ? store_words[63:32] : store_words[31:0]),
         .rsp_data(rsp_data_port), .*

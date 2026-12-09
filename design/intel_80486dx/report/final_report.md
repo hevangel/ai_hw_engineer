@@ -76,18 +76,49 @@ instructions. The fixture recorded 95,834 VGA writes.
 updates, read-only page handling with CR0.WP set and clear, absent-page
 rejection, invalidation and user-page permissions. A separate ROM checks
 the software INT and IRET addresses, the FLAGS/CS/IP stack frame and IF
-in both contexts. It also checks far-pointer widths, descriptor queries,
-memory-source IMUL, #UD and #NP fault delivery, x87 fault retry, and
-repeated 16-bit port transfers.
+in both contexts. It also checks far-pointer widths, a protected far
+jump through a 32-bit pointer, a round trip through immediate task
+jumps, and PUSHAD and POPAD on a paged 16-bit stack. The ROM checks
+writes across noncontiguous physical pages and
+verifies that an absent second page raises #PF before the first half is
+written. Existing checks include descriptor queries, memory-source IMUL,
+#UD and #NP fault delivery, x87 fault retry, and repeated 16-bit port
+transfers.
 
 The IRQ gate test checks 16-bit and 32-bit interrupt frames, exact IRET state,
 trap-gate IF preservation, the exception error-code frame, IDT bounds,
-gate DPL, call-gate parameter copying, and both directions of a
-ring-0/ring-3 transition.
+gate DPL, call-gate parameter copying, both directions of a ring-0/ring-3
+transition, and privilege checks when a far jump names an available TSS.
 The task-switch test checks rejection of a busy destination, the exact
 saved EIP and context, activation and descriptor updates, two CR3
-reloads and round-trip register restoration. Yosys structurally checked
+reloads and round-trip register restoration between rings 0 and 3.
+Yosys structurally checked
 the IRQ gate and task-switch sequencer as standalone modules.
+
+The original DOS POV-Ray 3.1g release booted through PC DOS in the Bochs
+fixture and rendered a self-contained sphere at 8 × 6 pixels. The
+renderer returned successfully after 31,158 x87 instruction completions
+and zero rejected x87 opcodes. Its Targa file matched the DOSBox
+reference byte for byte, with SHA-256
+`32779813bfb1952fa91d70e9eb4d2a801c5e5ff079f159696b98c393b18d99d2`.
+A separate run of the bundled `TORUS1.POV` scene reached parsing and
+completed 15,807 x87 instructions within 120 million cycles.
+
+Quake 1.06 shareware under FreeDOS initialized 320 × 200 VGA, began
+`demo1.dem` playback and loaded the Necropolis. The original DOS
+executable ran with `-mem 8 -nosound -nomouse -nojoy -nocdaudio -condebug
++timedemo demo1`. The 400-million-cycle run completed 146,723 x87 instructions
+with zero rejected opcodes. It stopped during demo playback before printing
+a timedemo score. The DOSBox reference run completed 969 frames.
+
+A 16-bit far jump through a TSS had previously substituted the upper
+half of the old ESP for the incoming EFLAGS. Correcting that writeback
+left CWSDPMI in the mode specified by the task. The fixture delivers
+vector `88h` after CWSDPMI reprograms the master PIC, supplies a
+latched PIT count and handles chain-four VGA addressing. Directed tests
+cover virtual-8086 task entry, an extended interrupt frame and IRETD,
+and one allowed and one denied I/O port. The Linux 1.2.13 and Windows
+3.1 boot regressions passed with these changes.
 
 Full segmentation checks, architectural fault coverage and native pin
 timing remain open. Verilator ran the complete CPU. The Yosys results

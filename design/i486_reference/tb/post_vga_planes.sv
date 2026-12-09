@@ -8,7 +8,7 @@ module post_vga_planes (
     input logic [7:0] bit_mask,
     input logic [2:0] rotate,
     input logic [1:0] operation, write_mode, read_map,
-    input logic read_mode,
+    input logic read_mode, chain_four,
     output logic [31:0] rdata
 );
     logic [7:0] plane [4][65536];
@@ -19,8 +19,11 @@ module post_vga_planes (
             logic [15:0] offset;
             logic [7:0] value;
             offset = {address, 2'(lane)};
-            value = plane[read_map][offset];
-            if (read_mode) begin
+            if (chain_four)
+                value = plane[lane][{2'b0, address}];
+            else
+                value = plane[read_map][offset];
+            if (read_mode && !chain_four) begin
                 value = '1;
                 for (int p = 0; p < 4; p++)
                     if (compare_mask[p])
@@ -36,13 +39,13 @@ module post_vga_planes (
                 if (be[lane]) begin
                     logic [15:0] offset;
                     logic [7:0] data, rotated;
-                    offset = {address, 2'(lane)};
+                    offset = chain_four ? {2'b0, address} : {address, 2'(lane)};
                     data = wdata[8*lane +: 8];
                     rotated = (data >> rotate) | (data << (8 - int'(rotate)));
                     for (int p = 0; p < 4; p++)
                         if (!write_cycle)
                             latches[p] <= plane[p][offset];
-                        else if (map_mask[p]) begin
+                        else if (map_mask[p] && (!chain_four || lane == p)) begin
                             logic [7:0] source, mask;
                             source = rotated;
                             mask = bit_mask;

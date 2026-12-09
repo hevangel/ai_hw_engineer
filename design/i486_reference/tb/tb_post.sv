@@ -31,11 +31,16 @@ module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486);
     int identifies, sectors_read;
     string disk_path;
     logic [7:0] pic_mask, slave_mask;
+    logic [7:3] pic_irq_base;
+    logic [1:0] pic_init_word;
+    logic pic_cascaded, pic_has_icw4;
     logic pic_read_isr;
     logic timer_in_service;
     int timer_divider, timer_irqs;
     // Scale time for the simulator while leaving room to service each tick.
     localparam int PIT_CLOCKS_PER_IRQ = 50_000;
+    logic [15:0] pit_latch;
+    logic pit_high_byte;
     logic [7:0] ram [RAM_SIZE];
     logic kbd_next_mode, kbd_next_output;
     bit windows_start, windows_desktop, progman_started, trace_io;
@@ -189,6 +194,7 @@ module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486);
             .compare_color(vga_gc[2][3:0]), .compare_mask(vga_gc[7][3:0]),
             .bit_mask(vga_gc[8]), .rotate(vga_gc[3][2:0]), .operation(vga_gc[3][4:3]),
             .write_mode(vga_gc[5][1:0]), .read_map(vga_gc[4][1:0]), .read_mode(vga_gc[5][3]),
+            .chain_four(vga_seq[4][3]),
             .rdata(vga_plane_data)
         );
     end else begin : flat_vga
@@ -218,6 +224,7 @@ module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486);
         case (port)
             16'h20: return {7'b0, pic_read_isr ? timer_in_service : intr};
             16'h21: return pic_mask;
+            16'h40: return pit_high_byte ? pit_latch[15:8] : pit_latch[7:0];
             16'ha0: return 0;
             16'ha1: return slave_mask;
             16'h60: return keyboard_response[7:0];
@@ -238,7 +245,7 @@ module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486);
     always_comb begin
         mem_rdata = '1;
         if (mem_inta)
-            mem_rdata[7:0] = 8'h08;
+            mem_rdata[7:0] = {pic_irq_base, 3'b0};
         else for (int lane = 0; lane < 4; lane++) begin
             if (mem_io)
                 mem_rdata[8 * lane +: 8] = ata_selected && disk_present ?
@@ -259,13 +266,19 @@ module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486);
             intr <= 0;
             timer_in_service <= 0;
             pic_read_isr <= 0;
+            pic_irq_base <= 5'd1;
+            pic_init_word <= 0;
+            pic_cascaded <= 0;
+            pic_has_icw4 <= 0;
             timer_divider <= 0;
             timer_irqs <= 0;
+            pit_latch <= 0;
+            pit_high_byte <= 0;
         end else begin
             if (boot_sector_entered) begin
                 if (timer_divider == PIT_CLOCKS_PER_IRQ - 1) begin
                     timer_divider <= 0;
-                    if (!pic_mask[0] && !timer_in_service)
+                    if (!pic_mask[0] && !timer_in_service && pic_init_word == 0)
                         intr <= 1;
                 end else begin
                     timer_divider <= timer_divider + 1;
@@ -291,6 +304,35 @@ module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486);
                         else $fatal(1, "unexpected PIC EOI");
                     timer_in_service <= 0;
                 end
+            end
+            if (WINDOWS && boot_sector_entered && mem_ready && mem_io && !mem_inta &&
+                address == 32'h20 && mem_write) begin
+                if (mem_be[0] && mem_wdata[4]) begin
+                    pic_init_word <= 1;
+                    pic_cascaded <= !mem_wdata[1];
+                    pic_has_icw4 <= mem_wdata[0];
+                    intr <= 0;
+                    timer_in_service <= 0;
+                end else if (mem_be[1]) begin
+                    case (pic_init_word)
+                        1: begin
+                            pic_irq_base <= mem_wdata[15:11];
+                            pic_init_word <= pic_cascaded ? 2'd2 : pic_has_icw4 ? 2'd3 : 2'd0;
+                        end
+                        2: pic_init_word <= pic_has_icw4 ? 2'd3 : 2'd0;
+                        3: pic_init_word <= 0;
+                        default: ;
+                    endcase
+                end
+            end
+            if (WINDOWS && boot_sector_entered && mem_ready && mem_io && !mem_inta &&
+                address == 32'h40) begin
+                if (mem_write && mem_be[3] && mem_wdata[31:28] == 0) begin
+                    // The count represents the same timer interval as IRQ0.
+                    pit_latch <= 16'(0 - (64'(timer_divider) * 64'd65536 / 64'(PIT_CLOCKS_PER_IRQ)));
+                    pit_high_byte <= 0;
+                end else if (!mem_write && mem_be[0])
+                    pit_high_byte <= !pit_high_byte;
             end
         end
     end
@@ -462,7 +504,7 @@ module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486);
                                 if (boot_sector_entered && port == 16'h20) begin
                                     // IRQ0 end of interrupt is checked by the timer model.
                                 end else if (boot_sector_entered && port == 16'h21) begin
-                                    if (mem_write)
+                                    if (mem_write && pic_init_word == 0)
                                         pic_mask <= data;
                                 end else if (WINDOWS && boot_sector_entered && port == 16'ha1) begin
                                     if (mem_write)

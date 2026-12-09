@@ -8,13 +8,13 @@ module tb_i486_interrupt;
     logic [31:0] retire_ip, eip, eflags;
     logic [15:0] cs;
     logic [255:0] registers;
-    logic [7:0] rom [1024];
-    logic [31:0] ram [256];
+    logic [7:0] rom [2048];
+    logic [31:0] ram [8192];
     logic io_valid, io_write;
     logic [15:0] io_port;
     logic [2:0] io_size;
     logic [31:0] io_wdata, io_rdata;
-    int io_reads, io_writes;
+    int io_reads, io_writes, vm_reads;
 
     /* verilator lint_off PINCONNECTEMPTY */
     intel_80486dx_cached dut (
@@ -29,19 +29,26 @@ module tb_i486_interrupt;
     );
     /* verilator lint_on PINCONNECTEMPTY */
 
-    assign io_rdata = io_reads == 0 ? 32'h1234 : 32'h5678;
+    assign io_rdata = io_port == 16'h80 ? 32'h5a : io_reads == 0 ? 32'h1234 : 32'h5678;
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             io_reads <= 0;
             io_writes <= 0;
+            vm_reads <= 0;
         end else if (io_valid) begin
-            assert (io_port == 16'h1f0 && io_size == 2) else $fatal(1, "wrong string I/O port or size");
-            if (io_write) begin
+            if (io_port == 16'h80) begin
+                assert (!io_write && io_size == 1) else $fatal(1, "wrong VM86 I/O transfer");
+                vm_reads <= vm_reads + 1;
+            end else if (io_write) begin
+                assert (io_port == 16'h1f0 && io_size == 2) else $fatal(1, "wrong string I/O port or size");
                 assert (io_reads == 2 && io_writes < 2 &&
                         io_wdata[15:0] == (io_writes == 0 ? 16'h1234 : 16'h5678))
                     else $fatal(1, "wrong string I/O ordering or data %08h", io_wdata);
                 io_writes <= io_writes + 1;
-            end else io_reads <= io_reads + 1;
+            end else begin
+                assert (io_port == 16'h1f0 && io_size == 2) else $fatal(1, "wrong string I/O port or size");
+                io_reads <= io_reads + 1;
+            end
         end
     end
 
@@ -51,19 +58,19 @@ module tb_i486_interrupt;
             30'h3fff_fffc: mem_rdata = 32'h0000_00ea;
             30'h3fff_fffd: mem_rdata = 32'h0000_00f0;
             default: begin
-                if (mem_addr[31:10] == 22'h3c0)
+                if (mem_addr[31:11] == 21'h1e0)
                     for (int lane = 0; lane < 4; lane++)
-                        mem_rdata[8*lane +: 8] = rom[{mem_addr[9:2], 2'(lane)}];
-                if (mem_addr[31:10] == 0) mem_rdata = ram[mem_addr[9:2]];
+                        mem_rdata[8*lane +: 8] = rom[{mem_addr[10:2], 2'(lane)}];
+                if (mem_addr[31:15] == 0) mem_rdata = ram[mem_addr[14:2]];
             end
         endcase
     end
 
     always_ff @(posedge clk)
         if (rst_n && mem_valid && mem_write) begin
-            assert (mem_addr[31:10] == 0) else $fatal(1, "non-RAM write in interrupt ROM");
+            assert (mem_addr[31:15] == 0) else $fatal(1, "non-RAM write in interrupt ROM");
             for (int lane = 0; lane < 4; lane++)
-                if (mem_be[lane]) ram[mem_addr[9:2]][8*lane +: 8] <= mem_wdata[lane*8 +: 8];
+                if (mem_be[lane]) ram[mem_addr[14:2]][8*lane +: 8] <= mem_wdata[lane*8 +: 8];
         end
 
     initial begin
@@ -74,10 +81,15 @@ module tb_i486_interrupt;
                 $value$plusargs("handler=%h", handler_ip) && $value$plusargs("stop=%h", halt_ip) &&
                 $value$plusargs("finished=%h", final_ip)) else $fatal(1, "missing interrupt ROM symbols");
         $readmemh(rom_file, rom);
+        ram['h400] = 32'h0000_2003;
+        ram['h800] = 32'h0000_0003;
+        ram['h804] = 32'h0000_3003;
+        ram['h805] = 32'h0000_5003;
+        ram['h8f0] = 32'h000f_0003;
         #1 clk = 1;
         #1 clk = 0;
         rst_n = 1;
-        for (int cycle = 0; cycle < 2200 && !unsupported && !halted; cycle++) begin
+        for (int cycle = 0; cycle < 5000 && !unsupported && !halted; cycle++) begin
             #1 clk = 1;
             #1 clk = 0;
             if (retire && !halted && eip == handler_ip) begin
@@ -91,11 +103,13 @@ module tb_i486_interrupt;
         end
         assert (halted && !unsupported && entered && returned && retire_ip == halt_ip && eip == final_ip &&
                 ram['h1e][31:16] == resume_ip[15:0] && ram['h1f] == 32'h0246_f000 &&
-                eflags == 32'h246 && io_reads == 2 && io_writes == 2 &&
-                ram['h88] == 32'h5678_1234 &&
+                eflags == 32'h246 && io_reads == 2 && io_writes == 2 && vm_reads == 1 &&
+                ram['h88] == 32'h5678_1234 && ram['hc0b] == 32'hdead_beef &&
+                ram['hfff][31:16] == 16'h5678 && ram['h1400][15:0] == 16'h1234 &&
+                ram['h17ff][31:16] == 16'hbeef &&
                 registers == {32'd0, 32'd0, 32'd0, 32'h80, 32'd0, 32'h400, 32'd0, 32'h46})
             else $fatal(1, "wrong INT/IRET state at %h with stack %h %h", eip, ram['h1e], ram['h1f]);
-        $display("PASS: INT/IRET, near and far calls, PUSHA/POPA, XCHG, ENTER/LEAVE, IDIV, REPNE SCAS, memory ALU, REP port transfers, descriptor queries, #UD delivery and #NP/x87 fault retry");
+        $display("PASS: INT/IRET, far jumps and calls, paged PUSHAD/POPAD, split-page stores and #PF prevalidation, PUSHA/POPA, XCHG, ENTER/LEAVE, IDIV, REPNE SCAS, memory ALU, REP port transfers, descriptor queries, #UD delivery and #NP/x87 fault retry");
         $finish;
     end
 endmodule

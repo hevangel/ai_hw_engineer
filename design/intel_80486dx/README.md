@@ -9,6 +9,9 @@ This implementation has a 32-byte prefetch queue, dedicated effective-address
 generation and a four-entry posted-write buffer. The boot subset executes
 real-address and protected-mode code, supports 4 KiB paging and ring
 transitions, and connects the pipeline to a shared x87 execution unit.
+Paged memory supports split-page writes and the PUSHA and POPA
+instruction families. Protected indirect far jumps select the code
+transfer or task-switch path from the destination descriptor.
 The `intel_80486dx_cached` top
 connects the pipeline to an 8 KiB unified write-through L1 and exposes a
 word-transaction memory bus. The [486 transaction reference](../i486_reference/)

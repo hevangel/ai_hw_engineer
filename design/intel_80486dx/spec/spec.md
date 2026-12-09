@@ -87,14 +87,25 @@ parameters onto the destination stack. Far returns can discard the
 parameters from both stacks and restore the caller's outer stack. Transfers to conforming code validate DPL without lowering the
 current privilege on same-ring transfers. A far return that attempts to
 enter a more privileged ring raises #GP with the selector error code.
-Far calls, far returns and 16-bit indirect far jumps raise #NP when
+Far calls, far returns and indirect far jumps raise #NP when
 their target descriptor is valid and nonpresent. The error code gives
 the selector so an operating system can load the target and retry.
 Loads of valid nonpresent data and stack segments raise #NP and #SS,
 respectively, with the selector error code.
-Task gates and virtual-8086 returns remain open.
+Virtual-8086 tasks use paragraph segment bases with 16-bit default code
+and stack sizes. A 32-bit interrupt gate to ring 0 saves the task's
+data selectors in the extended frame. Ring-0 IRETD restores those selectors
+and the virtual stack from the frame. Virtual-8086 I/O always checks the
+32-bit TSS bitmap. Protected-mode I/O checks it when CPL exceeds IOPL.
+Denied port operations and IOPL-sensitive virtual-8086 operations raise
+#GP before touching the port or stack.
+Task gates and the later virtual-mode extensions remain open.
 Real-mode startup also supports ENTER with nesting level zero.
-PUSHA and POPA support both real and protected modes with paging off.
+PUSHA and POPA use the same stack sequence with paging enabled or
+disabled. Operand size selects the register width and stack size
+selects the width of the stack pointer arithmetic. POPA skips the
+saved stack-pointer slot and commits registers after the final read.
+A fault resets the sequence so a retry starts at the first slot.
 
 The page walker uses CR3 to read a 4 KiB page directory and table. It
 checks presence, user/supervisor access and write permissions at both
@@ -107,8 +118,9 @@ consuming a port value. The prevalidation updates accessed bits without
 writing the destination or setting its dirty bit. The walker caches the
 most recent usable translation and clears it on
 MOV CR3 or a paging transition. A paged store waits for the memory
-response. Split-page stores stop before the first write until both pages
-can be prevalidated. Faults in x87 memory operands and during gate
+response. A split-page store checks write permission on both pages
+before issuing either write. A failed check reports the faulting linear
+address without writing either half. Faults in x87 memory operands and during gate
 delivery stop bring-up at the instruction.
 The current path omits page-level cache attributes.
 
@@ -119,13 +131,17 @@ a device-not-available fault on x87 opcodes, and MP with TS does so
 for WAIT. Unmasked numeric error delivery remains open.
 [Intel i486 Programmer's Reference Manual, Chapters 4, 6 and 9](https://bitsavers.trailing-edge.com/components/intel/80486/)
 
-### Indirect JMP through a TSS
+### Protected far jumps
 
-The protected 32-bit indirect far JMP accepts an available 32-bit TSS
-descriptor in the GDT. The task switch saves the outgoing return EIP,
+The immediate or memory operand supplies the offset and selector.
+The selector's descriptor determines whether to jump to code or switch
+to an available 32-bit TSS in the GDT. The task switch saves the outgoing return EIP,
 EFLAGS, registers and selectors, updates both busy bits, sets CR0.TS,
 and reloads CR3 before validating the incoming LDTR and segment caches.
-The implemented path supports ring-0 destination code and stack
-segments. Task gates, task calls, nested task returns, privilege changes
-and architectural delivery of faults during the task switch remain open.
+The incoming CS selector supplies the privilege level for validating
+the code, stack and data segments unless the incoming task sets VM.
+Task and gate transitions transfer the sequencer's full flags value
+independently of the operand width of the triggering instruction.
+Task gates, task calls, nested task
+returns and architectural delivery of faults during the task switch remain open.
 [Intel i486 Programmer's Reference Manual §§7.1–7.6](https://bitsavers.trailing-edge.com/components/intel/80486/)

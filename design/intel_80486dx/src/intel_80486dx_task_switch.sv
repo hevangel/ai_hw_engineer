@@ -1,8 +1,8 @@
 // Intel i486 PRM §7.5. A 32-bit JMP through a GDT TSS descriptor.
 module intel_80486dx_task_switch (
     input  logic clk, rst_n, start,
-    input  logic [31:0] pointer, gdt_base, old_tss_base, old_tss_limit,
-    input  logic [15:0] gdt_limit,
+    input  logic [31:0] gdt_base, old_tss_base, old_tss_limit,
+    input  logic [15:0] task_selector, gdt_limit,
     input  logic [12:0] old_task_index,
     input  logic [31:0] old_next_ip, old_flags,
     input  logic [255:0] old_gpr,
@@ -25,7 +25,7 @@ module intel_80486dx_task_switch (
     output logic new_code32, new_stack32
 );
     typedef enum logic [3:0] {
-        IDLE, POINTER_OFFSET, POINTER_SELECTOR, TSS_LOW, TSS_HIGH, OLD_ACCESS, SAVE_TASK,
+        IDLE, TSS_LOW, TSS_HIGH, OLD_ACCESS, SAVE_TASK,
         CLEAR_BUSY, SET_BUSY, READ_TASK, CHANGE_CR3, CHECK_SEGMENT,
         SEGMENT_LOW, SEGMENT_HIGH, SET_ACCESSED
     } state_t;
@@ -34,6 +34,7 @@ module intel_80486dx_task_switch (
     logic [4:0] field;
     // Validate LDTR first, then CS and SS, then the remaining data selectors.
     logic [2:0] segment_step, segment_index;
+    logic [1:0] incoming_cpl;
     logic [15:0] selector, descriptor_offset;
     logic [31:0] descriptor_low, descriptor_address, decoded_base, decoded_limit;
     logic [7:0] old_access, new_access, segment_access;
@@ -42,6 +43,7 @@ module intel_80486dx_task_switch (
     assign active = state != IDLE;
     assign enter_task = state == SET_BUSY && ready && !fault;
     assign load_cr3 = state == CHANGE_CR3;
+    assign incoming_cpl = new_selectors[17:16];
     assign decoded_base = {rdata[31:24], rdata[7:0], descriptor_low[31:16]};
     assign decoded_limit = rdata[23] ? {rdata[19:16], descriptor_low[15:0], 12'hfff} :
                                          {12'b0, rdata[19:16], descriptor_low[15:0]};
@@ -64,12 +66,13 @@ module intel_80486dx_task_switch (
         segment_valid = rdata[15];
         case (segment_step)
             0: segment_valid &= rdata[12:8] == 5'h02;
-            1: segment_valid &= selector[1:0] == 0 && rdata[14:13] == 0 &&
+            1: segment_valid &= (rdata[10] ? rdata[14:13] <= incoming_cpl : rdata[14:13] == incoming_cpl) &&
                                 rdata[12:11] == 2'b11 && new_ip <= decoded_limit;
-            2: segment_valid &= selector[1:0] == 0 && rdata[14:13] == 0 &&
+            2: segment_valid &= selector[1:0] == incoming_cpl && rdata[14:13] == incoming_cpl &&
                                 rdata[12:11] == 2'b10 && rdata[9];
             default: segment_valid &= rdata[12] && (!rdata[11] || rdata[9]) &&
-                                      ((rdata[11] && rdata[10]) || selector[1:0] <= rdata[14:13]);
+                                      ((rdata[11] && rdata[10]) ||
+                                       (selector[1:0] <= rdata[14:13] && incoming_cpl <= rdata[14:13]));
         endcase
     end
 
@@ -80,8 +83,6 @@ module intel_80486dx_task_switch (
         wdata = '0;
         size = 4;
         case (state)
-            POINTER_OFFSET: address = pointer;
-            POINTER_SELECTOR: begin address = pointer + 4; size = 2; end
             TSS_LOW: address = gdt_base + {16'b0, new_tr[15:3], 3'b000};
             TSS_HIGH: address = gdt_base + {16'b0, new_tr[15:3], 3'b100};
             OLD_ACCESS: begin address = gdt_base + {16'b0, old_task_index, 3'b101}; size = 1; end
@@ -154,11 +155,16 @@ module intel_80486dx_task_switch (
             done <= 0;
             if (state == IDLE && start) begin
                 invalid <= 0;
-                if (old_task_index == 0 || old_tss_limit < 32'h67 ||
+                if (task_selector[15:2] == 0 || task_selector[2] ||
+                    ({task_selector[15:3], 3'b000} | 16'd7) > gdt_limit ||
+                    old_task_index == 0 || old_tss_limit < 32'h67 ||
                     ({old_task_index, 3'b000} | 16'd7) > gdt_limit) begin
                     invalid <= 1;
                     done <= 1;
-                end else state <= POINTER_OFFSET;
+                end else begin
+                    new_tr <= task_selector & 16'hfffc;
+                    state <= TSS_LOW;
+                end
             end else if (state == CHANGE_CR3 && cr3_ready) begin
                 field <= 1;
                 state <= READ_TASK;
@@ -166,6 +172,12 @@ module intel_80486dx_task_switch (
                 if (segment_step == 7) begin
                     state <= IDLE;
                     done <= 1;
+                end else if (new_flags[17] && segment_step != 0) begin
+                    // VM86 segment registers contain real-mode paragraph addresses.
+                    new_bases[32*segment_index +: 32] <= {12'b0, selector, 4'b0};
+                    new_code32 <= 0;
+                    new_stack32 <= 0;
+                    segment_step <= segment_step + 1;
                 end else if (null_selector && segment_step != 1 && segment_step != 2) begin
                     if (segment_step == 0) begin
                         new_ldt_base <= 0;
@@ -186,16 +198,6 @@ module intel_80486dx_task_switch (
                     done <= 1;
                     invalid <= 1;
                 end else case (state)
-                    POINTER_OFFSET: state <= POINTER_SELECTOR;
-                    POINTER_SELECTOR: begin
-                        new_tr <= {rdata[15:2], 2'b00};
-                        if (rdata[15:2] == 0 || rdata[2] ||
-                            ({rdata[15:3], 3'b000} | 16'd7) > gdt_limit) begin
-                            state <= IDLE;
-                            done <= 1;
-                            invalid <= 1;
-                        end else state <= TSS_LOW;
-                    end
                     TSS_LOW: begin descriptor_low <= rdata; state <= TSS_HIGH; end
                     TSS_HIGH: begin
                         if (!rdata[15] || rdata[12:8] != 5'h09 || decoded_limit < 32'h67) begin
@@ -231,14 +233,7 @@ module intel_80486dx_task_switch (
                         case (field)
                             0: begin new_cr3 <= rdata & 32'hffff_f018; state <= CHANGE_CR3; end
                             1: new_ip <= rdata;
-                            2: begin
-                                new_flags <= (rdata & 32'h0005_3fd5) | 32'h2;
-                                if (rdata[17]) begin
-                                    state <= IDLE;
-                                    invalid <= 1;
-                                    done <= 1;
-                                end
-                            end
+                            2: new_flags <= (rdata & 32'h0007_3fd5) | 32'h2;
                             3, 4, 5, 6, 7, 8, 9, 10: new_gpr[32*3'(field-3) +: 32] <= rdata;
                             11, 12, 13, 14, 15, 16: new_selectors[16*3'(field-11) +: 16] <= rdata[15:0];
                             17: new_ldtr <= rdata[15:0];

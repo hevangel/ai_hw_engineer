@@ -2,6 +2,7 @@ module tb_i486_irq_gate;
     logic clk = 0, rst_n = 0;
     logic start, returning, far_call = 0, far_return = 0, far_jump = 0, operand32 = 1, stack32 = 1, has_error = 0, software = 0, tss_32bit = 1;
     logic [1:0] cpl;
+    logic [63:0] vm_data_segments = 0, returned_vm_segments;
     logic [7:0] vector = 8'h20;
     logic [15:0] cs = 16'h10, idtr_limit = 16'h207;
     logic [31:0] idtr_base = 32'h100, ss_base = 32'h400, esp = 32'h100;
@@ -13,14 +14,15 @@ module tb_i486_irq_gate;
     logic [31:0] target_cs_base, target_ss_base;
     logic change_code, change_stack, target_code32, target_stack32;
     logic [31:0] eip = 32'hc010_2468, eflags = 32'h302, error_code = 3;
-    logic active, done, invalid, return_privilege_fault, target_not_present, valid, writing, stack_read, ready, fault = 0;
+    logic active, done, invalid, return_privilege_fault, target_not_present, task_target;
+    logic valid, writing, stack_read, ready, fault = 0;
     logic [2:0] size;
     logic [31:0] address, wdata, rdata, target_ip, target_flags, target_esp;
     logic [31:0] memory [512];
     int writes;
 
     intel_80486dx_irq_gate dut (.*);
-    assign cpl = cs[1:0];
+    assign cpl = eflags[17] ? 2'd3 : cs[1:0];
     assign ready = valid;
     assign rdata = memory[address[10:2]] >> {address[1:0], 3'b000};
     always @(posedge clk) if (rst_n && stack_read) assert ((returning || far_call) && valid && !writing);
@@ -213,6 +215,56 @@ module tb_i486_irq_gate;
         run(0, 1);
         assert (target_not_present && target_cs == 'h20 && target_ip == 'h123 && writes == 28)
             else $fatal(1, "nonpresent target modified a call frame");
+
+        far_call = 0;
+        far_jump = 1;
+        memory['h17] = 32'h0000_8900;
+        run(0, 0);
+        assert (task_target && writes == 28)
+            else $fatal(1, "available TSS did not dispatch a task switch");
+        call_selector = 'h23;
+        run(0, 1);
+        assert (!task_target && writes == 28)
+            else $fatal(1, "insufficient privilege dispatched a task switch");
+
+        // Exceptions from VM86 save all four data segments before the outer stack.
+        far_jump = 0;
+        operand32 = 1;
+        tss_32bit = 1;
+        software = 0;
+        has_error = 1;
+        eflags = 'h20202;
+        cs = 'h1234;
+        ss = 'h2345;
+        esp = 'heeee_0100;
+        vm_data_segments = 64'h6789_5678_4567_3456;
+        memory['h83] = 'h100;
+        memory['h84] = 'h18;
+        memory['h15] = 'h00cf_9300;
+        memory['h101] = 'h0000_8e00;
+        run(0, 0);
+        assert (target_esp == 'hd8 && target_flags == 2 && writes == 38 &&
+                memory['h136] == error_code && memory['h137] == eip &&
+                memory['h138] == 'h1234 && memory['h139] == eflags &&
+                memory['h13a] == esp && memory['h13b] == 'h2345 &&
+                memory['h13c] == 'h3456 && memory['h13d] == 'h4567 &&
+                memory['h13e] == 'h5678 && memory['h13f] == 'h6789)
+            else $fatal(1, "incorrect VM86 exception frame");
+
+        cs = target_cs;
+        ss = target_ss;
+        esp = target_esp + 4;
+        ss_base = target_ss_base;
+        stack32 = 1;
+        eflags = target_flags;
+        has_error = 0;
+        run(1, 0);
+        assert (target_ip == eip && target_cs == 'h1234 && target_ss == 'h2345 &&
+                target_cs_base == 'h12340 && target_ss_base == 'h23450 &&
+                target_esp == 'heeee_0100 && target_flags == 'h20202 &&
+                change_code && change_stack && !target_stack32 && !target_code32 &&
+                returned_vm_segments == vm_data_segments)
+            else $fatal(1, "incorrect return to VM86");
 
         $display("PASS: protected interrupt, call and return frames across privilege levels");
         $finish;
