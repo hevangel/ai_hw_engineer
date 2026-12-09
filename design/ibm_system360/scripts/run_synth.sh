@@ -48,4 +48,23 @@ for mod in ibm_s360_dev_mux ibm_s360_1052 ibm_s360_2540 ibm_s360_1403 ibm_s360_2
     fi
 done
 echo "no peripheral latches inferred"
+
+echo "=== ibm_s360 M17 DAT synthesis (Yosys) ==="
+dat_log="$HERE/work/synth/yosys_ibm_s360_dat.log"
+(cd "$HERE/src" && yosys -p "
+    read_verilog -sv ibm_s360_dat.sv
+    hierarchy -check -top ibm_s360_dat
+    synth -top ibm_s360_dat -run begin:fine
+    check
+    stat
+") > "$dat_log" 2>&1
+dat_cells=$(grep -E '^[[:space:]]+[0-9]+ cells$' "$dat_log" | tail -1 | tr -d ' ')
+dat_probs=$(grep -E 'Found and reported' "$dat_log" | tail -1)
+echo "  ibm_s360_dat: ${dat_cells} (${dat_probs})"
+if grep -qE 'Latch inferred' "$dat_log"; then
+    echo "ERROR: latches inferred in ibm_s360_dat:"
+    grep -E 'Latch inferred' "$dat_log"
+    exit 1
+fi
+echo "no DAT latches inferred"
 echo "=== synthesis completed (logs: work/synth/yosys*.log) ==="
