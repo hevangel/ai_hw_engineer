@@ -59,7 +59,7 @@
   localparam logic [4:0] CC_IO_SKIP = 5'd24;
   localparam logic [4:0] CC_IR_A5 = 5'd25;
   localparam logic [4:0] CC_IO_ZERO = 5'd26;
-  localparam logic [4:0] CC_MEM_IDLE = 5'd27;
+  localparam logic [4:0] CC_DT_DUE = 5'd27;
   localparam logic [4:0] CC_HALTED = 5'd28;
   localparam logic [4:0] CC_RESULT_ZERO = 5'd29;
   localparam logic [4:0] CC_IR_A12 = 5'd30;

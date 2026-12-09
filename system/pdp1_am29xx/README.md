@@ -37,7 +37,8 @@ ledger and the stated limits.
 | Type 32 clock (IOT 32) | 1 ms counter with host tick (`test_clock.py`); no SIMH comparison (SIMH uses wall time) |
 | Type 24 serial drum (IOT 61-64) | memory and drum image identical to SIMH (`test_drum.py`) |
 | Spacewar! 3.1 | boots through the RIM loader and paper-tape reader (RPB I); core image at start equals SIMH's (`test_spacewar.py`), then runs 3M micro-cycles without an illegal instruction; **no instruction-level lockstep** (SIMH history drops rows) and no display/controls check |
-| Not built | Type 550 DECtape, Type 23 parallel drum, light pen |
+| Type 550 DECtape (IOT 01 pulses 03-07) | one transport (unit 1); SIMH motion/position model with an instruction time base; search, read, write, read-all, checksum, reverse complement-obverse. Memory and tape image identical to SIMH over a 1.4M-instruction run (`test_dectape.py`) |
+| Not built | Type 23 parallel drum, light pen |
 
 What runs today: the machine boots from the front panel, executes the full
 1961 instruction set, plots points on the Type 30 model, types concise-coded

@@ -17,6 +17,7 @@ module pdp1_io (
     // Device strobe from the microcode.
     input  logic        dev_strobe_i,
     input  logic        tick_i,
+    input  logic        dt_req_i,
     output logic        io_skip_o,
     output logic        drm_dma_o,
     output logic [11:0] drm_addr_o,
@@ -356,7 +357,7 @@ module pdp1_io (
     if (!rst_n_i) kbd_valid_d <= 1'b0; else kbd_valid_d <= kbd_valid_i;
   // SIMH stddev: typewriter output and punch completions and keyboard input
   // request a break (paper-tape reader only without wait, not modelled).
-  assign sbs_dev_req = (lpt_busy_d && !lpt_busy_q) || drm_fin_c ||
+  assign sbs_dev_req = (lpt_busy_d && !lpt_busy_q) || drm_fin_c || dt_req_i ||
                        tty_stb_q || punch_stb_q || (kbd_valid_i && !kbd_valid_d) ||
                        (tick_i && (((clk_cnt_q + 16'd1) & 16'd31) == 16'd0));
 
@@ -408,7 +409,7 @@ module pdp1_io (
       if (dev_strobe_i) begin
         unique case (dev_i)
           DEV_READER, DEV_READER2, DEV_READBUF: begin
-            if (tape_valid_i) begin
+            if (tape_valid_i && !(dev_i == DEV_READER && pulse_i[4:0] != 5'd0)) begin
               devdata_q <= tape_data_i;
               tape_pop_q <= 1'b1;
             end

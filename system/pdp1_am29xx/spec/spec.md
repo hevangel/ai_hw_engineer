@@ -272,6 +272,7 @@ Shift subcodes (`IR[12:9]`): 1 RAL, 2 RIL, 3 RCL, 5 SAL, 6 SIL, 7 SCL,
 | 05, 06 | paper-tape punch | punched output queue (binary/alphanumeric) |
 | 07 | Type 30 display point plot | X = AC[17:8], Y = IO[17:8], intensity = pulse bits |
 | 032 | clock: 1 ms counter 0-59999 (host tick), returned in IO | SIMH `pdp1_clk.c` |
+| 01 (pulse 03-07) | Type 550 DECtape: MSE, MLC, MRD, MWR, MRS; one TU55 as unit 1; time base = instructions | SIMH `pdp1_dt.c` |
 | 045 | Type 64 line printer: pulse 1x fill, 2x space, 0 print | SIMH `pdp1_lp.c` |
 | 061-064 | Type 24 serial drum: DRD/DWR, DBL/DCN, DTD skip, DSE/DSP skip | SIMH `pdp1_drm.c` |
 | 033 | check status | I/O status word incl. sequence-break bit |

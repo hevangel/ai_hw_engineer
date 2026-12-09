@@ -33,6 +33,11 @@ module pdp1_am29xx (
     input  logic        sbs_req_i,
     input  logic        sbs16_i,
     input  logic        tick_i,
+    output logic [17:0] dt_maddr_o,
+    input  logic [17:0] dt_mrdata_i,
+    output logic [17:0] dt_mwdata_o,
+    output logic        dt_mwe_o,
+    output logic        dt_csum_miss_o,
     output logic [16:0] drm_maddr_o,
     input  logic [17:0] drm_mrdata_i,
     output logic [17:0] drm_mwdata_o,
@@ -106,6 +111,22 @@ module pdp1_am29xx (
   logic [17:0] devdata;
   logic        io_ready;
   logic        lpt_busy;
+  // ------------------------------------------------ Type 550 DECtape
+  logic        dt_strobe, dt_due, dt_req, dt_sel_q;
+  logic [17:0] dt_data, io_devdata;
+  assign dt_strobe = uc.io_strobe && ir_q[5:0] == 6'o01 && ir_q[10:6] != 5'd0;
+  pdp1_dt dectape (
+      .clk_i(clk_i), .rst_n_i(rst_n_i),
+      .inst_i(uc.ir_load && uc.pc_inc),
+      .strobe_i(dt_strobe), .pulse_i(ir_q[10:6]), .io_i(io_mirror[17:0]),
+      .data_o(dt_data), .due_o(dt_due),
+      .ph_a_i(micro_addr == 12'h0F0), .ph_b_i(micro_addr == 12'h0F1),
+      .req_o(dt_req),
+      .maddr_o(dt_maddr_o), .mrdata_i(dt_mrdata_i), .mwdata_o(dt_mwdata_o), .mwe_o(dt_mwe_o),
+      .csum_miss_o(dt_csum_miss_o));
+  always_ff @(posedge clk_i or negedge rst_n_i)
+    if (!rst_n_i) dt_sel_q <= 1'b0; else if (uc.io_strobe) dt_sel_q <= dt_strobe;
+  assign devdata = dt_sel_q ? dt_data : io_devdata;
   logic        io_skip;
   logic        drm_dma, drm_we_o;
   logic [11:0] drm_addr_o;
@@ -167,7 +188,7 @@ module pdp1_am29xx (
       .pulse_i(ir_q[11:6]),
       .io_i(io_mirror[17:0]),
       .ac_i(ac_mirror[17:0]),
-      .devdata_o(devdata),
+      .devdata_o(io_devdata),
       .kbd_valid_i(kbd_valid_i),
       .kbd_data_i(kbd_data_i),
       .kbd_pop_o(kbd_pop_o),
@@ -193,6 +214,7 @@ module pdp1_am29xx (
       .sbs_enb_o(sbs_enb_o),
       .sbs_req_i(sbs_req_i),
       .tick_i(tick_i),
+      .dt_req_i(dt_req),
       .io_skip_o(io_skip),
       .drm_dma_o(drm_dma),
       .drm_addr_o(drm_addr_o),
@@ -270,7 +292,8 @@ module pdp1_am29xx (
       CC_NFC_ZERO:   cond = (nfc_q == 4'd0);
       CC_EAC:        cond = ac_mirror[18];
       CC_IO_READY:   cond = io_ready;
-      CC_SBS_REQ:    cond = sbs_pending_o;
+      CC_SBS_REQ:    cond = sbs_pending_o || dt_due;
+      CC_DT_DUE:     cond = dt_due;
       CC_IO_SKIP:    cond = io_skip;
       CC_IR_A7:      cond = ir_q[7];
       CC_IR_A8:      cond = ir_q[8];
@@ -288,7 +311,6 @@ module pdp1_am29xx (
       CC_SKIP_ANY:   cond = skip_true;
       CC_HALTED:     cond = halted_q;
       CC_RESULT_ZERO: cond = alu_zero;
-      CC_MEM_IDLE:   cond = 1'b1;
       default:       cond = 1'b0;
     endcase
   end
@@ -323,7 +345,8 @@ module pdp1_am29xx (
   // host bridge supplies a character or tape word.
   always_comb begin
     unique case (ir_q[5:0])
-      6'o01, 6'o02, 6'o30: io_ready = tape_valid_i;
+      6'o01:         io_ready = (ir_q[10:6] != 5'd0) || tape_valid_i;
+      6'o02, 6'o30:  io_ready = tape_valid_i;
       6'o04: io_ready = kbd_valid_i;
       6'o45: io_ready = !lpt_busy;
       default: io_ready = 1'b1;

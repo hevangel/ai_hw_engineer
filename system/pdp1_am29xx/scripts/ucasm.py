@@ -93,7 +93,7 @@ CC = {
     "IR_A11": 16, "IR_A3": 17, "IR_A6": 18, "SKIP_ANY": 19,
     "IR_A12": 30,
     "IR_A2_0": 20, "IR_A5_3": 21, "PF_ALL_ZERO": 22, "SS_ALL_ZERO": 23,
-    "IO_SKIP": 24, "IR_A5": 25, "IO_ZERO": 26, "MEM_IDLE": 27,
+    "IO_SKIP": 24, "IR_A5": 25, "IO_ZERO": 26, "DT_DUE": 27,
     "HALTED": 28, "RESULT_ZERO": 29, "ALWAYS": 31,
 }
 

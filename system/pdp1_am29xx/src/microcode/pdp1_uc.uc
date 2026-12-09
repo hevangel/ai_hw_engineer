@@ -15,6 +15,10 @@
 ; Power-up vector: JZ clears the Am2910 stack and jumps to microaddress 0,
 ; where the reset sequence begins. The store is held at this vector while
 ; rst_n is low, so the first executed word after release is RESET1.
+@org 0x0F0
+DTEV0:      src=DZ, dest=1                                    ; DECtape event phase A
+DTEV1:      seq=JMAP, next=F0, src=DZ, dest=1                 ; phase B (media data)
+
 @org 0x0F8
 JZ:         seq=JZ
 
@@ -25,7 +29,7 @@ RESET2:     a=IO, b=IO, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3
 ; ---------------------------------------------------------------- fetch
 ; Fetch is three microinstructions (address, read, decode) and one core
 ; cycle. The trace pulse marks the instruction start for the oracle diff.
-F0:         seq=CJP, cc=SBS_REQ, next=SBS0
+F0:         seq=CJP, cc=SBS_REQ, next=EVT
 F1:         ma_load, d=PC, src=DZ, dest=1
 F2:         ir_load, pc_inc, mem=READ, core
 F3:         seq=CJP, cc=IR_IND, next=IND0, trace
@@ -43,6 +47,9 @@ IND3:       seq=JMAP, disp=OP
 ; SIMH pdp1_cpu.c break sequence (both 1- and 16-channel): block B = 4*level
 ; (level 0 on the one-channel system); M[B] <- AC, M[B+1] <- OV'PC,
 ; M[B+2] <- IO, PC <- B+3, OV <- 0. D=STATUS is B + imm<1:0>.
+; A due DECtape event is serviced first (SIMH processes events before its
+; break test), then the boundary is re-entered.
+EVT:        seq=CJP, cc=DT_DUE, next=DTEV0
 SBS0:       ma_load, d=STATUS, imm=0, src=DZ, dest=1
 SBS1:       a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
 SBS2:       ma_load, d=STATUS, imm=1, src=DZ, dest=1

@@ -90,8 +90,10 @@ silent fall-through that only a real program exposed.
 - **Device oracle coverage.** Line printer, serial drum, completion breaks and the paper-tape
   boot of Spacewar! 3.1 are compared with SIMH (`test_lpt/drum/drumsbs/spacewar.py`); the
   clock is checked against its host tick only. Typewriter, punch and the Type 30 point plot
-  are functional models checked through the panel demo. DECtape (Type 550), the parallel
-  drum and the light pen are not built.
+  are functional models checked through the panel demo. The parallel drum and the light pen are not built.
+- **Type 550 DECtape** is compared with SIMH (`test_dectape.py`): memory and tape image are identical
+  after search, write, reverse search, read-all and read with checksum. One transport only; off-reel,
+  deselect-while-moving and write lock are not modelled.
 - **Sequence break** follows SIMH: AC, OV'PC and IO are saved at 4*level..+2 and the handler
   is entered at +3 (the earlier two-word AC/PC, entry-at-2 model was corrected).
 - **Formal properties** for the guard-bit/EAC/overflow/shift contracts are

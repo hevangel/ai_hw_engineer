@@ -34,6 +34,8 @@ static bool sbs16 = false;
 static std::string tape_path;
 static long stop_pc = -1;
 static std::vector<uint32_t> drum(131072, 0);
+static std::vector<uint32_t> dtape(578 * 256, 0);
+static std::string dt_path;
 static std::string drum_path, memout_path;
 
 namespace {
@@ -91,6 +93,11 @@ struct Machine {
       unsigned a = top->drm_maddr_o & 0x1ffff;
       if (top->drm_mwe_o) drum[a] = top->drm_mwdata_o & 0x3ffff;
       top->drm_mrdata_i = drum[a];
+    }
+    {
+      unsigned a = top->dt_maddr_o % dtape.size();
+      if (top->dt_mwe_o) dtape[a] = top->dt_mwdata_o & 0x3ffff;
+      top->dt_mrdata_i = dtape[a];
     }
     top->tape_valid_i = !tape.empty();
     top->tape_data_i = tape.empty() ? 0 : tape.front();
@@ -202,6 +209,7 @@ int main(int argc, char **argv) {
     else if (a == "--tick" && i + 1 < argc) tick_every = std::strtoul(argv[++i], nullptr, 0);
     else if (a == "--tape" && i + 1 < argc) tape_path = argv[++i];
     else if (a == "--stop-pc" && i + 1 < argc) stop_pc = std::strtol(argv[++i], nullptr, 8);
+    else if (a == "--dt" && i + 1 < argc) dt_path = argv[++i];
     else if (a == "--drum" && i + 1 < argc) drum_path = argv[++i];
     else if (a == "--memout" && i + 1 < argc) memout_path = argv[++i];
     else if (a == "--lpt" && i + 1 < argc) lpt_fp = std::fopen(argv[++i], "wb");
@@ -246,6 +254,10 @@ int main(int argc, char **argv) {
       std::fclose(f);
     }
   }
+  if (!dt_path.empty()) {
+    FILE *f = std::fopen(dt_path.c_str(), "rb");
+    if (f) { size_t n = std::fread(dtape.data(), 4, dtape.size(), f); (void)n; std::fclose(f); }
+  }
   if (!drum_path.empty()) {
     FILE *f = std::fopen(drum_path.c_str(), "rb");
     if (f) { size_t n = std::fread(drum.data(), 4, drum.size(), f); (void)n; std::fclose(f); }
@@ -270,6 +282,11 @@ int main(int argc, char **argv) {
     if (!drum_path.empty()) {
       FILE *f = std::fopen(drum_path.c_str(), "wb");
       if (f) { std::fwrite(drum.data(), 4, drum.size(), f); std::fclose(f); }
+    }
+    if (!dt_path.empty()) {
+      FILE *f = std::fopen(dt_path.c_str(), "wb");
+      if (f) { std::fwrite(dtape.data(), 4, dtape.size(), f); std::fclose(f); }
+      if (m.top->dt_csum_miss_o) std::fprintf(stderr, "DT checksum needed before ready\n");
     }
     if (!memout_path.empty()) {
       FILE *f = std::fopen(memout_path.c_str(), "w");
