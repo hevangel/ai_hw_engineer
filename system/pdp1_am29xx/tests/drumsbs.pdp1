@@ -1,0 +1,29 @@
+; Completion breaks: drum write then read with sequence break enabled; the
+; handler counts breaks (M[100]). Two drum operations -> two breaks.
+.org 0
+        jmp main
+.org 2
+        cla             ; RTL enters at 2; SIMH stores IO at 2 and enters at 3
+hand:   idx brk
+        lac 0
+        jmp i 1
+.org 0o100
+brk:    .word 0
+src:    .word 0o1000
+sect:   .word 7
+.org 0o200
+main:   iot esm
+        lio src
+        iot 0o61 0o11
+        lio sect
+        iot 0o62 1
+w1:     iot 0o63 1
+        jmp w1
+        lio src
+        iot 0o61 1
+        lio sect
+        iot 0o62 1
+w2:     iot 0o63 1
+        jmp w2
+        iot lsm
+        hlt

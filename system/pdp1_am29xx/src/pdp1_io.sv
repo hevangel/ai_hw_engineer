@@ -74,6 +74,8 @@ module pdp1_io (
   localparam logic [5:0] DEV_STATUS  = 6'o33;
   localparam logic [5:0] DEV_LPT     = 6'o45;
   localparam logic [5:0] DEV_CLOCK   = 6'o32;
+  logic        lpt_busy_d, drm_fin_c;
+  logic        sbs_dev_req;     // device completion break requests (SIMH dev_req_int)
   logic [15:0] clk_cnt_q;   // 1 ms counter, 0..59999 (SIMH Type 32 model)
   localparam logic [5:0] DEV_LSM     = 6'o54;
   localparam logic [5:0] DEV_ESM     = 6'o55;
@@ -327,6 +329,12 @@ module pdp1_io (
     end
   end
 
+  always_ff @(posedge clk_i or negedge rst_n_i)
+    if (!rst_n_i) lpt_busy_d <= 1'b0; else lpt_busy_d <= lpt_busy_q;
+  assign drm_fin_c = drm_run_q && drm_i_q == 8'd255;
+  assign sbs_dev_req = (lpt_busy_d && !lpt_busy_q) || drm_fin_c ||
+                       (tick_i && (((clk_cnt_q + 16'd1) & 16'd31) == 16'd0));
+
   always_ff @(posedge clk_i or negedge rst_n_i) begin
     if (!rst_n_i) begin
       tty_q <= 18'd0;
@@ -356,7 +364,7 @@ module pdp1_io (
 
       if (sbs_set_i) sbs_enb_q <= 1'b1;
       if (sbs_clr_i) sbs_enb_q <= 1'b0;
-      if (sbs_req_i) sbs_pend_q <= 1'b1;
+      if (sbs_req_i || sbs_dev_req) sbs_pend_q <= 1'b1;
       if (sbs_ack_i) begin sbs_pend_q <= 1'b0; sbs_ip_q <= 1'b1; end
       if (sbs_dbk_i) sbs_ip_q <= 1'b0;
 
