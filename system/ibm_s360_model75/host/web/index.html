@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>IBM System/360 Model 75 (2075) — Front Panel</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="ibm-header">
+    <div class="brand">
+      <div class="ibm-badge">IBM</div>
+      <div>
+        <h1>SYSTEM/360 MODEL 75</h1>
+        <p class="subtitle">2075 High-Speed Scientific CPU · Apollo RTCC / Waterloo Profile</p>
+      </div>
+    </div>
+    <div class="status-strip">
+      <div class="lamp" id="lamp-system">SYSTEM</div>
+      <div class="lamp" id="lamp-manual">MANUAL</div>
+      <div class="lamp" id="lamp-wait">WAIT</div>
+      <div class="lamp" id="lamp-load">LOAD</div>
+      <span class="cycle-counter" id="cycles">CYC: 0</span>
+    </div>
+  </header>
+  <main class="grid">
+    <section class="card">
+      <h2>2075 Operator Control Panel</h2>
+      <div class="row">
+        <button onclick="panel('DEMO_CARD')">LOAD &amp; RUN CARD IPL (00C)</button>
+        <button onclick="panel('START')">START</button>
+        <button class="secondary" onclick="panel('STOP')">STOP</button>
+        <button class="secondary" onclick="panel('INTERRUPT')">INTERRUPT</button>
+        <button class="danger" onclick="panel('SYSRESET')">SYSTEM RESET</button>
+      </div>
+      <div class="row">
+        <label>ADDR: <input type="text" id="addr" value="000400" maxlength="6" /></label>
+        <label>DATA: <input type="text" id="data" value="41100020" maxlength="8" /></label>
+        <button class="secondary" onclick="displayMem()">DISPLAY</button>
+        <button class="secondary" onclick="alterMem()">ALTER</button>
+        <span class="mono" id="panel-data">DATA: --------</span>
+      </div>
+      <div class="metric-strip">
+        <span>64-bit PSW: <strong id="psw">0000000000000000</strong></span>
+      </div>
+    </section>
+    <section class="card">
+      <h2>General &amp; Floating-Point Registers</h2>
+      <div class="reg-grid" id="gprs"></div>
+      <div class="reg-grid" id="fprs" style="margin-top:8px;"></div>
+    </section>
+    <section class="card">
+      <h2>IBM 2702 TCU / 2741 Terminal (0x040)</h2>
+      <pre class="console" id="t2741"></pre>
+    </section>
+    <section class="card">
+      <h2>IBM 1403 Line Printer (0x00E) &amp; 1052 Console (0x01F)</h2>
+      <pre class="console" id="printer"></pre>
+      <pre class="console" id="console"></pre>
+    </section>
+    <section class="card">
+      <h2>FST Waveform Capture</h2>
+      <div class="row">
+        <button onclick="captureFst()">CAPTURE 200 CYCLES (FST)</button>
+        <a class="btn-link" href="/surfer/?load_url=/waveform.fst" target="_blank">OPEN IN SURFER</a>
+        <span class="mono" id="fst-ver">v0</span>
+      </div>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

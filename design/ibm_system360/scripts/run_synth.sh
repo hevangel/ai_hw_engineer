@@ -67,4 +67,26 @@ if grep -qE 'Latch inferred' "$dat_log"; then
     exit 1
 fi
 echo "no DAT latches inferred"
+
+echo "=== ibm_s360 M18-M20 cache, Tomasulo FP, and Model 20 CPU synthesis (Yosys) ==="
+for entry in "ibm_s360_cache:ibm_s360_cache.sv" "ibm_s360_tomasulo_fp:ibm_s360_fpu.sv ibm_s360_tomasulo_fp.sv" "ibm_s360_m20_cpu:ibm_s360_m20_cpu.sv"; do
+    mod="${entry%%:*}"
+    files="${entry#*:}"
+    log="$HERE/work/synth/yosys_${mod}.log"
+    (cd "$HERE/src" && yosys -p "
+        read_verilog -sv ${files}
+        hierarchy -check -top ${mod}
+        synth -top ${mod} -run begin:fine
+        check
+        stat
+    ") > "$log" 2>&1
+    cells=$(grep -E '^[[:space:]]+[0-9]+ cells$' "$log" | tail -1 | tr -d ' ')
+    probs=$(grep -E 'Found and reported' "$log" | tail -1)
+    echo "  ${mod}: ${cells} (${probs})"
+    if grep -qE 'Latch inferred' "$log"; then
+        echo "ERROR: latches inferred in ${mod}:"
+        grep -E 'Latch inferred' "$log"
+        exit 1
+    fi
+done
 echo "=== synthesis completed (logs: work/synth/yosys*.log) ==="

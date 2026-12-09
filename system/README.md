@@ -24,8 +24,20 @@ and a host bridge for external storage, media and user input.
 | IBM PS/2 Model 30 | 1987 | Native 8086, planar gate arrays, 8259, 8253, 8237, 8272, MM58167-compatible RTC, MCGA, integrated DBA fixed-disk controller | [ibm_ps2_model30/](ibm_ps2_model30/) |
 | Nintendo Entertainment System (NTSC/PAL) | 1983 | Ricoh 2A03/2A07 CPU+APU, 2C02/2C07 PPU, 2 KiB RAM, CIRAM, NROM/MMC1/UxROM/CNROM cartridges, two pads | [nes/](nes/) |
 | Super Nintendo Entertainment System (NTSC/PAL) | 1990 | Ricoh 5A22 (65C816) CPU, 5C77/5C78 PPUs, Sony S-SMP (SPC700) and S-DSP, 128 KiB work RAM, 64 KiB VRAM and audio RAM, LoROM/HiROM cartridges, two pads | [snes/](snes/) |
+| IBM System/360 Model 20 (2020 16-bit functional RTL system) | 1966 | Authentic 16-bit Model 20 CPU (`R8..R15`, 32-bit PSW, `BAS`/`BASR`), 16 KiB core, 2020 control panel, integrated 2560 MFCM & 2203 printer | [ibm_s360_model20/](ibm_s360_model20/) |
+| IBM System/360 Model 22 (2022E functional RTL system) | 1971 | Shared S/360 CPU + Channel Subsystem, 32 KiB core storage, Ch 0 Mux + Ch 1 Sel (2540, 1403, 1052, 2311) | [ibm_s360_model22/](ibm_s360_model22/) |
+| IBM System/360 Model 25 (2025E functional RTL system) | 1968 | Shared S/360 CPU + Channel Subsystem, 48 KiB core storage, integrated attachments + dual 2311 disks | [ibm_s360_model25/](ibm_s360_model25/) |
 | IBM System/360 Model 30 (2030F functional RTL system) | 1965 | Shared S/360 CPU + Channel Subsystem (140 ops), 64 KiB core storage, 2030 control panel, 2540 reader/punch, 1403 printer, 1052 console, 2400 tape, 2311 disk | [ibm_s360_model30/](ibm_s360_model30/) |
+| IBM System/360 Model 40 (2040G functional RTL system) | 1965 | Shared S/360 CPU + 3-Channel Subsystem, 128 KiB core storage, 2540, 1403, 1052, 2702/2741, 2× 2311 disks, 2× 2400 tapes | [ibm_s360_model40/](ibm_s360_model40/) |
+| IBM System/360 Model 44 (2044G scientific functional RTL system) | 1966 | Shared S/360 CPU + scientific FP, 128 KiB core storage, Ch 0 Mux + dual 2311 disks + 2400 tape | [ibm_s360_model44/](ibm_s360_model44/) |
 | IBM System/360 Model 50 (2050G functional RTL system) | 1965 | Shared S/360 CPU + 3-Channel Subsystem (Ch 0 Mux + Ch 1/2 Selectors), 128 KiB core storage, 2050 control panel, 2540 reader/punch, 1403 printer, 1052 console, 2× 2311 disks, 2× 2400 tapes | [ibm_s360_model50/](ibm_s360_model50/) |
+| IBM System/360 Model 65 (2065 functional RTL system) | 1965 | Shared S/360 CPU + 3-Channel Subsystem, 128 KiB sim core, 2540, 1403, 1052, 2702/2741, 2× 2311 disks, 2× 2400 tapes | [ibm_s360_model65/](ibm_s360_model65/) |
+| IBM System/360 Model 67 (2067 virtual-memory functional RTL system) | 1966 | Shared S/360 CPU + 24-bit DAT & 8-entry TLB (`ibm_s360_dat`), 128 KiB sim core, 3 channels, 2702/2741 timesharing | [ibm_s360_model67/](ibm_s360_model67/) |
+| IBM System/360 Model 75 (2075 scientific functional RTL system) | 1966 | Shared S/360 CPU + 3-Channel Subsystem, 128 KiB sim core, scientific FP, 2540, 1403, 1052, 2702/2741, 2× 2311, 2× 2400 | [ibm_s360_model75/](ibm_s360_model75/) |
+| IBM System/360 Model 85 (2085 cached functional RTL system) | 1969 | Shared S/360 CPU + write-through High-Speed Buffer Storage (`ibm_s360_cache`), 128 KiB sim core, 3 channels, 2702/2741 | [ibm_s360_model85/](ibm_s360_model85/) |
+| IBM System/360 Model 91 (2091 Tomasulo OOO functional RTL system) | 1967 | Shared S/360 CPU + Tomasulo out-of-order FP unit (`ibm_s360_tomasulo_fp`), 128 KiB sim core, 3 channels, 2702/2741 | [ibm_s360_model91/](ibm_s360_model91/) |
+| IBM System/360 Model 95 (2095 NASA Goddard functional RTL system) | 1968 | Shared S/360 CPU + Tomasulo out-of-order FP unit (`ibm_s360_tomasulo_fp`), 128 KiB sim core, 3 channels, 2702/2741 | [ibm_s360_model95/](ibm_s360_model95/) |
+| IBM System/360 Model 195 (2195 flagship functional RTL system) | 1971 | Shared S/360 CPU + High-Speed Buffer Storage (`ibm_s360_cache`) + Tomasulo OOO FP (`ibm_s360_tomasulo_fp`), 128 KiB sim core, 3 channels, 2702/2741 | [ibm_s360_model195/](ibm_s360_model195/) |
 
 The requested Atari 2600 reconstruction is tracked in the
 [MOS series ledger](../plans/mos_historical_series.md); the Commodore 64,

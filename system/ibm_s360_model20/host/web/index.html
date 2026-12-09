@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>IBM System/360 Model 20 (2020) — Front Panel</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="ibm-header">
+    <div class="brand">
+      <div class="ibm-badge">IBM</div>
+      <div>
+        <h1>SYSTEM/360 MODEL 20</h1>
+        <p class="subtitle">2020 16-bit CPU · R8–R15 · 32-bit PSW · 16 KiB Core · 2560 MFCM &amp; 2203 Printer</p>
+      </div>
+    </div>
+    <div class="status-strip">
+      <div class="lamp" id="lamp-system">SYSTEM</div>
+      <div class="lamp" id="lamp-manual">MANUAL</div>
+      <div class="lamp" id="lamp-wait">WAIT</div>
+      <div class="lamp err" id="lamp-check">CHECK</div>
+      <span class="cycle-counter" id="cycles">CYC: 0</span>
+    </div>
+  </header>
+  <main class="grid">
+    <section class="card">
+      <h2>2020 Operator Control Panel</h2>
+      <div class="row">
+        <button onclick="panel('DEMO')">LOAD &amp; RUN DEMO</button>
+        <button onclick="panel('START')">START</button>
+        <button class="secondary" onclick="panel('STOP')">STOP</button>
+        <button class="danger" onclick="panel('SYSRESET')">SYSTEM RESET</button>
+      </div>
+      <div class="row">
+        <label>ADDR (16b): <input type="text" id="addr" value="0210" maxlength="4" /></label>
+        <label>BYTE (8b): <input type="text" id="data" value="19" maxlength="2" /></label>
+        <button class="secondary" onclick="displayMem()">DISPLAY</button>
+        <button class="secondary" onclick="alterMem()">ALTER</button>
+        <span class="mono" id="panel-data">DATA: --</span>
+      </div>
+      <div class="metric-strip">
+        <span>32-bit PSW: <strong id="psw">00000000</strong></span>
+        <span>INSNS: <strong id="insns">0</strong></span>
+      </div>
+    </section>
+    <section class="card">
+      <h2>16-bit General Registers (R8–R15)</h2>
+      <div class="reg-grid" id="gprs"></div>
+    </section>
+    <section class="card">
+      <h2>IBM 2203 Line Printer (0x0E)</h2>
+      <pre class="console" id="printer"></pre>
+    </section>
+    <section class="card">
+      <h2>FST Waveform Capture</h2>
+      <div class="row">
+        <button onclick="captureFst()">CAPTURE 200 CYCLES (FST)</button>
+        <a class="btn-link" id="surfer-link" href="/surfer/?load_url=/waveform.fst" target="_blank">OPEN IN SURFER</a>
+        <span class="mono" id="fst-ver">v0</span>
+      </div>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
