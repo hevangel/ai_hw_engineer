@@ -30,6 +30,7 @@
 static unsigned long sbs_every = 0;
 static FILE *lpt_fp = nullptr;
 static unsigned long tick_every = 0;
+static bool sbs16 = false;
 static std::string tape_path;
 static long stop_pc = -1;
 static std::vector<uint32_t> drum(131072, 0);
@@ -197,6 +198,7 @@ int main(int argc, char **argv) {
     else if (a == "--max-micro" && i + 1 < argc) max_micro = std::strtoul(argv[++i], nullptr, 0);
     else if (a == "--tw" && i + 1 < argc) tw = std::strtoul(argv[++i], nullptr, 8);
     else if (a == "--ss" && i + 1 < argc) ss = std::strtoul(argv[++i], nullptr, 8);
+    else if (a == "--sbs16") sbs16 = true;
     else if (a == "--tick" && i + 1 < argc) tick_every = std::strtoul(argv[++i], nullptr, 0);
     else if (a == "--tape" && i + 1 < argc) tape_path = argv[++i];
     else if (a == "--stop-pc" && i + 1 < argc) stop_pc = std::strtol(argv[++i], nullptr, 8);
@@ -212,6 +214,7 @@ int main(int argc, char **argv) {
   m.top->tape_valid_i = 0;
   m.top->kbd_valid_i = 0;
   m.top->sbs_req_i = 0;
+  m.top->sbs16_i = sbs16;
   m.top->host_we_i = 0;
   m.top->rst_n_i = 0;
   m.top->resume_i = 0;

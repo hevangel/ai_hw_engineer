@@ -109,7 +109,7 @@ REG = {"AC": 0, "IO": 1, "TMP0": 2, "TMP1": 3, "ZERO": 4}
 D = {
     "ZERO": 0, "ONE": 1, "ONES": 2, "MB": 3, "MEM": 4, "ADDR": 5,
     "ADDR1": 6, "PC": 7, "MA": 8, "TW": 9, "SS": 10, "Y": 11,
-    "SHF": 12, "IMM": 13, "STATUS": 14, "DEVDATA": 15,
+    "SHF": 12, "IMM": 13, "STATUS": 14, "DEVDATA": 15, "EPC": 16,
 }
 
 SHF = {"NONE": 0, "LEFT": 1, "RIGHT": 2}

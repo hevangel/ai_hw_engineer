@@ -27,6 +27,7 @@ module pdp1_datapath (
     input  logic [17:0]            tw_i,
     input  logic [5:0]             ss_i,
     input  logic [17:0]            status_i,
+    input  logic [17:0]            epc_i,
     input  logic [17:0]            devdata_i,
     output logic [19:0]            y_o,
     output logic [17:0]            shf_o,
@@ -134,6 +135,7 @@ module pdp1_datapath (
       D_IMM:     d_value = uc_i.imm;
       D_STATUS:  d_value = status_i;
       D_DEVDATA: d_value = devdata_i;
+      D_EPC:     d_value = epc_i;
       default:   d_value = 18'd0;
     endcase
   end

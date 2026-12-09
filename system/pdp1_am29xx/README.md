@@ -32,12 +32,12 @@ ledger and the stated limits.
 | Verilator lint | clean (`-Wall` with documented local waivers) |
 | Synthesis | 6,350 cells, 360 latch bits, all inside the five Am2901 slices |
 | Console, typewriter, paper tape, Type 30 display | functional models, exercised by the panel demo |
-| Sequence break | one channel; nesting/dismiss test (`test_sbs.py`) and device-completion breaks checked against SIMH (`test_drumsbs.py`) |
+| Sequence break | one channel and 16-channel (`--sbs16`, SIMH `set cpu sbs`); block 4*level gets AC, OV'PC, IO, entry at +3, `JMP I` 4l+1 dismisses and restores OV. Nesting test (`test_sbs.py`), device-completion breaks (`test_drumsbs.py`) and 16-channel priority/ISB/ASC/DSC/CAC (`test_sbs16.py`) checked against SIMH |
 | Type 64 line printer (IOT 45) | output byte-identical to SIMH (`test_lpt.py`) |
 | Type 32 clock (IOT 32) | 1 ms counter with host tick (`test_clock.py`); no SIMH comparison (SIMH uses wall time) |
 | Type 24 serial drum (IOT 61-64) | memory and drum image identical to SIMH (`test_drum.py`) |
 | Spacewar! 3.1 | boots through the RIM loader and paper-tape reader (RPB I); core image at start equals SIMH's (`test_spacewar.py`), then runs 3M micro-cycles without an illegal instruction; **no instruction-level lockstep** (SIMH history drops rows) and no display/controls check |
-| Not built | Type 550 DECtape, Type 23 parallel drum, light pen, 16-channel sequence break |
+| Not built | Type 550 DECtape, Type 23 parallel drum, light pen |
 
 What runs today: the machine boots from the front panel, executes the full
 1961 instruction set, plots points on the Type 30 model, types concise-coded

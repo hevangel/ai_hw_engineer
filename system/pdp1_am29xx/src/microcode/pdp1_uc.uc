@@ -40,12 +40,16 @@ IND2:       seq=CJP, cc=IR_IND, next=IND0
 IND3:       seq=JMAP, disp=OP
 
 ; -------------------------------------------------------- sequence break
-; One-channel break: M[0] <- AC, M[1] <- PC, PC <- 2.
-SBS0:       ma_load, d=ZERO, src=DZ, dest=1
+; SIMH pdp1_cpu.c break sequence (both 1- and 16-channel): block B = 4*level
+; (level 0 on the one-channel system); M[B] <- AC, M[B+1] <- OV'PC,
+; M[B+2] <- IO, PC <- B+3, OV <- 0. D=STATUS is B + imm<1:0>.
+SBS0:       ma_load, d=STATUS, imm=0, src=DZ, dest=1
 SBS1:       a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
-SBS2:       ma_load, d=ONE, src=DZ, dest=1
-SBS3:       a=ZERO, b=TMP1, d=PC, src=DZ, fn=ADD, cn=0, dest=3, mem=WRITE, core
-SBS4:       pc_load, d=IMM, imm=2, sbs_vec, src=DZ, dest=1, seq=JMAP, next=F1
+SBS2:       ma_load, d=STATUS, imm=1, src=DZ, dest=1
+SBS3:       a=ZERO, b=TMP1, d=EPC, src=DZ, fn=ADD, cn=0, dest=3, mem=WRITE, core
+SBS4:       ma_load, d=STATUS, imm=2, src=DZ, dest=1
+SBS5:       a=IO, b=IO, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
+SBS6:       pc_load, d=STATUS, imm=3, sbs_vec, ov_clr, src=DZ, dest=1, seq=JMAP, next=F1
 
 ; ------------------------------------- end-around-carry repair subroutine
 ; AC holds the un-repaired sum; bit 18 is the carry out of bit 17. The

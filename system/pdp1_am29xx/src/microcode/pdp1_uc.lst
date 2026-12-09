@@ -9,34 +9,36 @@
 008  000e0080000000201000400000  IND1             ir_ind, mem=READ, core
 009  00731080000000000000000000  IND2             seq=CJP, cc=IR_IND, next=IND0
 00a  00020080000000000000040000  IND3             seq=JMAP, disp=OP
-00b  000e008e000000080000000000  SBS0             ma_load, d=ZERO, src=DZ, dest=1
+00b  000e008e003800080000000000  SBS0             ma_load, d=STATUS, imm=0, src=DZ, dest=1
 00c  000e0108002c00002000400000  SBS1             a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
-00d  000e008e000400080000000000  SBS2             ma_load, d=ONE, src=DZ, dest=1
-00e  000e018e861c00002000400000  SBS3             a=ZERO, b=TMP1, d=PC, src=DZ, fn=ADD, cn=0, dest=3, mem=WRITE, core
-00f  0032008e003400800100000002  SBS4             pc_load, d=IMM, imm=2, sbs_vec, src=DZ, dest=1, seq=JMAP, next=F1
-010  000e01ca000800000000000000  ADD_FIX          a=AC, b=AC, d=ONES, src=DA, fn=AND, cn=0, dest=3
-011  000a098a000400000000000000                   a=AC, b=AC, d=ONE, src=DA, fn=ADD, cn=0, dest=3, seq=CRTN, cc=TRUE
-012  0022008e000000004000000000  SKIP_TAKEN       skip, src=DZ, dest=1, seq=JMAP, next=F0
-013  000a09ba003400000000020000  SUB_ORV          a=AC, b=AC, d=IMM, imm=0o400000, src=DA, fn=OR, cn=0, dest=3, seq=CRTN, cc=TRUE
-014  000a088e000000020000000000  CLR_OV           ov_clr, src=DZ, dest=1, seq=CRTN, cc=TRUE
-015  0153e080000000000000000000  HALT_WAIT        seq=CJP, cc=HALTED, next=HALT_WAIT
-016  00220080000000000000000000                   seq=JMAP, next=F0
-017  000e008e000000000000800000  ILLEGAL          illegal, src=DZ, dest=1
-018  01830880000000000000000000  ILLEGAL_L        seq=CJP, cc=TRUE, next=ILLEGAL_L
-019  000a098e800000000000000000  SUB_CLA          a=ZERO, b=AC, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, seq=CRTN, cc=TRUE
-01a  000a098e820000000000000000  SUB_CLI          a=ZERO, b=IO, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, seq=CRTN, cc=TRUE
-01b  000a09ea000800000000000000  SUB_CMA          a=AC, b=AC, d=ONES, src=DA, fn=XOR, cn=0, dest=3, seq=CRTN, cc=TRUE
-01c  000a09ba002400000000000000  SUB_LAT          a=AC, b=AC, d=TW, src=DA, fn=OR, cn=0, dest=3, seq=CRTN, cc=TRUE
-01d  000a088e000000000084000000  SUB_FLAGS        flag_we, flag_dyn, src=DZ, dest=1, seq=CRTN, cc=TRUE
-01e  0152008e000000008000000000  SUB_HALT         halt, src=DZ, dest=1, seq=JMAP, next=HALT_WAIT
+00d  000e008e003800080000000001  SBS2             ma_load, d=STATUS, imm=1, src=DZ, dest=1
+00e  000e018e864000002000400000  SBS3             a=ZERO, b=TMP1, d=EPC, src=DZ, fn=ADD, cn=0, dest=3, mem=WRITE, core
+00f  000e008e003800080000000002  SBS4             ma_load, d=STATUS, imm=2, src=DZ, dest=1
+010  000e0108222c00002000400000  SBS5             a=IO, b=IO, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
+011  0032008e003800820100000003  SBS6             pc_load, d=STATUS, imm=3, sbs_vec, ov_clr, src=DZ, dest=1, seq=JMAP, next=F1
+012  000e01ca000800000000000000  ADD_FIX          a=AC, b=AC, d=ONES, src=DA, fn=AND, cn=0, dest=3
+013  000a098a000400000000000000                   a=AC, b=AC, d=ONE, src=DA, fn=ADD, cn=0, dest=3, seq=CRTN, cc=TRUE
+014  0022008e000000004000000000  SKIP_TAKEN       skip, src=DZ, dest=1, seq=JMAP, next=F0
+015  000a09ba003400000000020000  SUB_ORV          a=AC, b=AC, d=IMM, imm=0o400000, src=DA, fn=OR, cn=0, dest=3, seq=CRTN, cc=TRUE
+016  000a088e000000020000000000  CLR_OV           ov_clr, src=DZ, dest=1, seq=CRTN, cc=TRUE
+017  0173e080000000000000000000  HALT_WAIT        seq=CJP, cc=HALTED, next=HALT_WAIT
+018  00220080000000000000000000                   seq=JMAP, next=F0
+019  000e008e000000000000800000  ILLEGAL          illegal, src=DZ, dest=1
+01a  01a30880000000000000000000  ILLEGAL_L        seq=CJP, cc=TRUE, next=ILLEGAL_L
+01b  000a098e800000000000000000  SUB_CLA          a=ZERO, b=AC, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, seq=CRTN, cc=TRUE
+01c  000a098e820000000000000000  SUB_CLI          a=ZERO, b=IO, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, seq=CRTN, cc=TRUE
+01d  000a09ea000800000000000000  SUB_CMA          a=AC, b=AC, d=ONES, src=DA, fn=XOR, cn=0, dest=3, seq=CRTN, cc=TRUE
+01e  000a09ba002400000000000000  SUB_LAT          a=AC, b=AC, d=TW, src=DA, fn=OR, cn=0, dest=3, seq=CRTN, cc=TRUE
+01f  000a088e000000000084000000  SUB_FLAGS        flag_we, flag_dyn, src=DZ, dest=1, seq=CRTN, cc=TRUE
+020  0172008e000000008000000000  SUB_HALT         halt, src=DZ, dest=1, seq=JMAP, next=HALT_WAIT
 0f8  00000080000000000000000000  JZ               seq=JZ
-100  01720080000000000000000000  SLOT_00          seq=JMAP, next=ILLEGAL
+100  01920080000000000000000000  SLOT_00          seq=JMAP, next=ILLEGAL
 108  40120080000000000000000000  SLOT_01          seq=JMAP, next=H_AND
 110  41120080000000000000000000  SLOT_02          seq=JMAP, next=H_IOR
 118  42120080000000000000000000  SLOT_03          seq=JMAP, next=H_XOR
 120  43120080000000000000000000  SLOT_04          seq=JMAP, next=H_XCT
-128  01720080000000000000000000  SLOT_05          seq=JMAP, next=ILLEGAL
-130  01720080000000000000000000  SLOT_06          seq=JMAP, next=ILLEGAL
+128  01920080000000000000000000  SLOT_05          seq=JMAP, next=ILLEGAL
+130  01920080000000000000000000  SLOT_06          seq=JMAP, next=ILLEGAL
 138  45120080000000000000000000  SLOT_07          seq=JMAP, next=H_CAL
 140  48120080000000000000000000  SLOT_10          seq=JMAP, next=H_LAC
 148  49120080000000000000000000  SLOT_11          seq=JMAP, next=H_LIO
@@ -45,7 +47,7 @@
 160  4c120080000000000000000000  SLOT_14          seq=JMAP, next=H_DIP
 168  4d120080000000000000000000  SLOT_15          seq=JMAP, next=H_DIO
 170  4e120080000000000000000000  SLOT_16          seq=JMAP, next=H_DZM
-178  01720080000000000000000000  SLOT_17          seq=JMAP, next=ILLEGAL
+178  01920080000000000000000000  SLOT_17          seq=JMAP, next=ILLEGAL
 180  50120080000000000000000000  SLOT_20          seq=JMAP, next=H_ADD
 188  51120080000000000000000000  SLOT_21          seq=JMAP, next=H_SUB
 190  52120080000000000000000000  SLOT_22          seq=JMAP, next=H_IDX
@@ -60,7 +62,7 @@
 1d8  5b120080000000000000000000  SLOT_33          seq=JMAP, next=H_SFT
 1e0  5c120080000000000000000000  SLOT_34          seq=JMAP, next=H_LAW
 1e8  5d120080000000000000000000  SLOT_35          seq=JMAP, next=H_IOT
-1f0  01720080000000000000000000  SLOT_36          seq=JMAP, next=ILLEGAL
+1f0  01920080000000000000000000  SLOT_36          seq=JMAP, next=ILLEGAL
 1f8  5e120080000000000000000000  SLOT_37          seq=JMAP, next=H_OPR
 200  0022008e000000000000000000  IO_WAIT          seq=JMAP, next=F0, src=DZ, dest=1
 204  20435480000000000000000000  IO_RDR           seq=CJP, cc=IO_READY, cc_inv, next=IO_RDR
@@ -109,12 +111,12 @@
 2c5  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
 2c8  000e008e000000000400000000  IO_DBL           io_strobe, src=DZ, dest=1
 2c9  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
-2cc  0123c080000000000000000000  IO_DTD           seq=CJP, cc=IO_SKIP, next=SKIP_TAKEN
+2cc  0143c080000000000000000000  IO_DTD           seq=CJP, cc=IO_SKIP, next=SKIP_TAKEN
 2cd  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
-2d0  0123c080000000000000000000  IO_DSE           seq=CJP, cc=IO_SKIP, next=SKIP_TAKEN
+2d0  0143c080000000000000000000  IO_DSE           seq=CJP, cc=IO_SKIP, next=SKIP_TAKEN
 2d1  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
 300  000e008e000000000000800000                   illegal, src=DZ, dest=1
-301  01720080000000000000000000                   seq=JMAP, next=ILLEGAL
+301  01920080000000000000000000                   seq=JMAP, next=ILLEGAL
 308  000e010e0030c0000001000000  SFT_RAL          a=AC, b=AC, d=SHF, shf=LEFT, fill=ROT, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec
 309  00234080000000000000000000  SFT_RAL_T        seq=CJP, cc=NFC_ZERO, next=F0
 30a  3082008e000000000000000000                   seq=JMAP, next=SFT_RAL, src=DZ, dest=1
@@ -185,7 +187,7 @@
 457  000e008e001400080000000000  H_JDA            ma_load, d=ADDR, src=DZ, dest=1
 458  000e0108002c00002000400000                   a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
 459  000e018e801c00000000000000                   a=ZERO, b=AC, d=PC, src=DZ, fn=ADD, cn=0, dest=3
-45a  01313880000000000000000000                   seq=CJS, cc=OV, next=SUB_ORV
+45a  01513880000000000000000000                   seq=CJS, cc=OV, next=SUB_ORV
 45b  000e008e001800800000000000                   pc_load, d=ADDR1, src=DZ, dest=1
 45c  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
 481  000e008e001400080000000000  H_LAC            ma_load, d=ADDR, src=DZ, dest=1
@@ -219,7 +221,7 @@
 4e3  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
 501  000e008e001400080000000000  H_ADD            ma_load, d=ADDR, src=DZ, dest=1
 502  000e0080000000101000400000                   mb_load, mem=READ, core
-503  0101498a000c00010000000000                   a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=0, dest=3, ov_cap, seq=CJS, cc=EAC, next=ADD_FIX
+503  0121498a000c00010000000000                   a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=0, dest=3, ov_cap, seq=CJS, cc=EAC, next=ADD_FIX
 504  000e008e000000040000000000                   ov_upd, src=DZ, dest=1
 505  5073e8ea060800000000000000                   a=AC, b=TMP1, d=ONES, src=DA, fn=XOR, cn=0, dest=1, seq=CJP, cc=RESULT_ZERO, next=NEG_ZERO_CLEAN
 506  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
@@ -227,34 +229,34 @@
 511  000e008e001400080000000000  H_SUB            ma_load, d=ADDR, src=DZ, dest=1
 512  000e0080000000101000400000                   mb_load, mem=READ, core
 513  000e01ea000800000000000000                   a=AC, b=AC, d=ONES, src=DA, fn=XOR, cn=0, dest=3
-514  0101498a000c00010000000000                   a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=0, dest=3, ov_cap, seq=CJS, cc=EAC, next=ADD_FIX
+514  0121498a000c00010000000000                   a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=0, dest=3, ov_cap, seq=CJS, cc=EAC, next=ADD_FIX
 515  000e008e000000040000000000                   ov_upd, src=DZ, dest=1
 516  002201ea000800000000000000                   a=AC, b=AC, d=ONES, src=DA, fn=XOR, cn=0, dest=3, seq=JMAP, next=F0
 521  000e008e001400080000000000  H_IDX            ma_load, d=ADDR, src=DZ, dest=1
 522  000e0080000000101000400000                   mb_load, mem=READ, core
-523  0101498a808c00000000000000                   a=ZERO, b=AC, d=MB, src=DA, fn=ADD, cn=1, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
-524  0191e8ea060800000000000000                   a=AC, b=TMP1, d=ONES, src=DA, fn=XOR, cn=0, dest=1, seq=CJS, cc=RESULT_ZERO, next=SUB_CLA
+523  0121498a808c00000000000000                   a=ZERO, b=AC, d=MB, src=DA, fn=ADD, cn=1, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
+524  01b1e8ea060800000000000000                   a=AC, b=TMP1, d=ONES, src=DA, fn=XOR, cn=0, dest=1, seq=CJS, cc=RESULT_ZERO, next=SUB_CLA
 525  000e0108002c00002000400000                   a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
 526  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
 531  000e008e001400080000000000  H_ISP            ma_load, d=ADDR, src=DZ, dest=1
 532  000e0080000000101000400000                   mb_load, mem=READ, core
-533  0101498a808c00000000000000                   a=ZERO, b=AC, d=MB, src=DA, fn=ADD, cn=1, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
-534  0191e8ea060800000000000000                   a=AC, b=TMP1, d=ONES, src=DA, fn=XOR, cn=0, dest=1, seq=CJS, cc=RESULT_ZERO, next=SUB_CLA
-535  01232508002c00002000400000                   a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core, seq=CJP, cc=AC_SIGN, cc_inv, next=SKIP_TAKEN
+533  0121498a808c00000000000000                   a=ZERO, b=AC, d=MB, src=DA, fn=ADD, cn=1, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
+534  01b1e8ea060800000000000000                   a=AC, b=TMP1, d=ONES, src=DA, fn=XOR, cn=0, dest=1, seq=CJS, cc=RESULT_ZERO, next=SUB_CLA
+535  01432508002c00002000400000                   a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core, seq=CJP, cc=AC_SIGN, cc_inv, next=SKIP_TAKEN
 536  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
 541  000e008e001400080000000000  H_SAD            ma_load, d=ADDR, src=DZ, dest=1
 542  000e0080000000101000400000                   mb_load, mem=READ, core
-543  0123ecea060c00000000000000                   a=AC, b=TMP1, d=MB, src=DA, fn=XOR, cn=0, dest=1, seq=CJP, cc=RESULT_ZERO, cc_inv, next=SKIP_TAKEN
+543  0143ecea060c00000000000000                   a=AC, b=TMP1, d=MB, src=DA, fn=XOR, cn=0, dest=1, seq=CJP, cc=RESULT_ZERO, cc_inv, next=SKIP_TAKEN
 544  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
 551  000e008e001400080000000000  H_SAS            ma_load, d=ADDR, src=DZ, dest=1
 552  000e0080000000101000400000                   mb_load, mem=READ, core
-553  0123e8ea060c00000000000000                   a=AC, b=TMP1, d=MB, src=DA, fn=XOR, cn=0, dest=1, seq=CJP, cc=RESULT_ZERO, next=SKIP_TAKEN
+553  0143e8ea060c00000000000000                   a=AC, b=TMP1, d=MB, src=DA, fn=XOR, cn=0, dest=1, seq=CJP, cc=RESULT_ZERO, next=SKIP_TAKEN
 554  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
 561  000e008e001400080000000000  H_MUS            ma_load, d=ADDR, src=DZ, dest=1
 562  000e0080000000101000400000                   mb_load, mem=READ, core
 563  56533080000000000000000000                   seq=CJP, cc=IO_LSB, next=MUS_ADD
 564  56720080000000000000000000                   seq=JMAP, next=MUS_SHIFT
-565  0101498a000c00000000000000  MUS_ADD          a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=0, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
+565  0121498a000c00000000000000  MUS_ADD          a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=0, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
 566  5672008e000000000000000000                   seq=JMAP, next=MUS_SHIFT, src=DZ, dest=1
 567  000e0108002d02000000000000  MUS_SHIFT        a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, shf=RIGHT, cap=A
 568  000e010e223120000000000000                   a=IO, b=IO, d=SHF, shf=RIGHT, fill=EXT_A, src=DZ, fn=ADD, cn=0, dest=2
@@ -268,20 +270,20 @@
 576  000e010e0030b0000000000000                   a=AC, b=AC, d=SHF, shf=LEFT, fill=EXT_B, src=DZ, fn=ADD, cn=0, dest=2
 577  000e01ea220400000000000000                   a=IO, b=IO, d=ONE, src=DA, fn=XOR, cn=0, dest=3
 578  57c33080000000000000000000                   seq=CJP, cc=IO_LSB, next=DIS_SUB
-579  0101498a008c00000000000000                   a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=1, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
+579  0121498a008c00000000000000                   a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=1, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
 57a  5073e8ea060800000000000000                   a=AC, b=TMP1, d=ONES, src=DA, fn=XOR, cn=0, dest=1, seq=CJP, cc=RESULT_ZERO, next=NEG_ZERO_CLEAN
 57b  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
-57c  0101498a000e00000000000000  DIS_SUB          a=AC, b=AC, d=MB, d_inv, src=DA, fn=ADD, cn=0, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
+57c  0121498a000e00000000000000  DIS_SUB          a=AC, b=AC, d=MB, d_inv, src=DA, fn=ADD, cn=0, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
 57d  5073e8ea060800000000000000                   a=AC, b=TMP1, d=ONES, src=DA, fn=XOR, cn=0, dest=1, seq=CJP, cc=RESULT_ZERO, next=NEG_ZERO_CLEAN
 57e  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
 581  0022008e001400800000000000  H_JMP            pc_load, d=ADDR, src=DZ, dest=1, seq=JMAP, next=F0
 591  000e018e801c00000000000000  H_JSP            a=ZERO, b=AC, d=PC, src=DZ, fn=ADD, cn=0, dest=3
-592  01313880000000000000000000                   seq=CJS, cc=OV, next=SUB_ORV
+592  01513880000000000000000000                   seq=CJS, cc=OV, next=SUB_ORV
 593  0022008e001400800000000000                   pc_load, d=ADDR, src=DZ, dest=1, seq=JMAP, next=F0
 5a1  5a439880000000000000000000  H_SKP            seq=CJP, cc=SKIP_ANY, next=SKP_YES
-5a2  01417080000000000000000000                   seq=CJS, cc=IR_A9, next=CLR_OV
+5a2  01617080000000000000000000                   seq=CJS, cc=IR_A9, next=CLR_OV
 5a3  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
-5a4  01417080000000000000000000  SKP_YES          seq=CJS, cc=IR_A9, next=CLR_OV
+5a4  01617080000000000000000000  SKP_YES          seq=CJS, cc=IR_A9, next=CLR_OV
 5a5  0022008e000000004000000000                   skip, src=DZ, dest=1, seq=JMAP, next=F0
 5b1  000e008e000000000002000000  H_SFT            nfc_load, src=DZ, dest=1
 5b2  00234080000000000000000000                   seq=CJP, cc=NFC_ZERO, next=F0
@@ -290,10 +292,10 @@
 5c2  0022018e801400000000000000                   a=ZERO, b=AC, d=ADDR, src=DZ, fn=ADD, cn=0, dest=3, seq=JMAP, next=F0
 5c3  0022018e801600000000000000  LAW_NEG          a=ZERO, b=AC, d=ADDR, d_inv, src=DZ, fn=ADD, cn=0, dest=3, seq=JMAP, next=F0
 5d1  0002008e000000000000080000  H_IOT            seq=JMAP, disp=DEV, src=DZ, dest=1
-5e1  01916080000000000000000000  H_OPR            seq=CJS, cc=IR_A7, next=SUB_CLA
-5e2  01c17880000000000000000000                   seq=CJS, cc=IR_A10, next=SUB_LAT
-5e3  01b17080000000000000000000                   seq=CJS, cc=IR_A9, next=SUB_CMA
-5e4  01a18080000000000000000000                   seq=CJS, cc=IR_A11, next=SUB_CLI
-5e5  01d18880000000000000000000                   seq=CJS, cc=IR_A3, next=SUB_FLAGS
-5e6  01e16880000000000000000000                   seq=CJS, cc=IR_A8, next=SUB_HALT
+5e1  01b16080000000000000000000  H_OPR            seq=CJS, cc=IR_A7, next=SUB_CLA
+5e2  01e17880000000000000000000                   seq=CJS, cc=IR_A10, next=SUB_LAT
+5e3  01d17080000000000000000000                   seq=CJS, cc=IR_A9, next=SUB_CMA
+5e4  01c18080000000000000000000                   seq=CJS, cc=IR_A11, next=SUB_CLI
+5e5  01f18880000000000000000000                   seq=CJS, cc=IR_A3, next=SUB_FLAGS
+5e6  02016880000000000000000000                   seq=CJS, cc=IR_A8, next=SUB_HALT
 5e7  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1

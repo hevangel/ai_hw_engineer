@@ -3,7 +3,7 @@
 .org 0
         jmp main
 .org 2
-        cla             ; RTL enters at 2; SIMH stores IO at 2 and enters at 3
+        cla             ; M[2] receives IO; the handler is entered at 3
 hand:   idx brk
         lac 0
         jmp i 1

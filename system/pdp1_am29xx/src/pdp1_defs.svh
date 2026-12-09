@@ -28,6 +28,8 @@
   localparam logic [4:0] D_IMM = 5'd13;
   localparam logic [4:0] D_STATUS = 5'd14;
   localparam logic [4:0] D_DEVDATA = 5'd15;
+  localparam logic [4:0] D_EPC = 5'd16;     // OV'PC break word
+  // D_STATUS = sequence-break block address 4*level + imm<1:0>
 
   // Microcode conditions. Must match scripts/ucasm.py `CC`.
   localparam logic [4:0] CC_FALSE = 5'd0;

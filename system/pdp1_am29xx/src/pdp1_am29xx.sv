@@ -31,6 +31,7 @@ module pdp1_am29xx (
     output logic        dpy_stb_o,
     // Sequence-break request from a device model (display frame).
     input  logic        sbs_req_i,
+    input  logic        sbs16_i,
     input  logic        tick_i,
     output logic [16:0] drm_maddr_o,
     input  logic [17:0] drm_mrdata_i,
@@ -87,8 +88,12 @@ module pdp1_am29xx (
   // Break dismissal: JMP I 0001 executed (SIMH 1-channel DBK test on the
   // instruction word captured at instruction start).
   logic sbs_dbk;
-  assign sbs_dbk = uc.pc_load && (trace_ir_q[17:13] == 5'o30) && trace_ir_q[12] &&
-                   ((trace_ir_q[11:0] & 12'o7703) == 12'o0001) && (trace_ir_q[5:2] == 4'd0);
+  logic [3:0] sbs_lvl;
+  logic       sbs_on, ind_ov_q;
+  // SIMH: JMP I 00x1 with SBS on (16-ch: any level x; 1-ch: x = 0) dismisses
+  // the break and restores OV from bit 0 of the saved word.
+  assign sbs_dbk = uc.pc_load && sbs_on && (trace_ir_q[17:13] == 5'o30) && trace_ir_q[12] &&
+                   ((trace_ir_q[11:0] & 12'o7703) == 12'o0001) && (sbs16_i || trace_ir_q[5:2] == 4'd0);
   logic        trace_ov_q;
   logic [5:0]  trace_pf_q;
   logic [31:0] trace_micro_q;
@@ -139,7 +144,8 @@ module pdp1_am29xx (
       .ma_i(ma_q),
       .tw_i(tw_i),
       .ss_i(ss_i),
-      .status_i(18'd0),
+      .status_i({12'd0, sbs_lvl, 2'b00} | {16'd0, uc.imm[1:0]}),
+      .epc_i({ov_q, 5'd0, pc_q}),
       .devdata_i(devdata),
       .y_o(y_bus),
       .shf_o(shf_value),
@@ -200,6 +206,10 @@ module pdp1_am29xx (
       .sbs_pending_o(sbs_pending_o),
       .sbs_ack_i(uc.sbs_vec),
       .sbs_dbk_i(sbs_dbk),
+      .sbs_dbk_lvl_i(trace_ir_q[5:2]),
+      .sbs16_i(sbs16_i),
+      .sbs_lvl_o(sbs_lvl),
+      .sbs_on_o(sbs_on),
       .status_o()
   );
 
@@ -348,6 +358,7 @@ module pdp1_am29xx (
       ir_q <= 18'd0;
       mb_q <= 18'd0;
       ov_q <= 1'b0;
+      ind_ov_q <= 1'b0;
       halted_q <= 1'b0;
       illegal_q <= 1'b0;
       nfc_q <= 4'd0;
@@ -382,7 +393,9 @@ module pdp1_am29xx (
       if (uc.ir_ind) ir_q <= {ir_q[17:13], mem_rdata[12:0]};
       if (uc.mb_load) mb_q <= mem_rdata;
 
-      if (uc.ov_clr) ov_q <= 1'b0;
+      if (uc.ir_ind) ind_ov_q <= mem_rdata[17];
+      if (sbs_dbk) ov_q <= ind_ov_q;
+      else if (uc.ov_clr) ov_q <= 1'b0;
       else if (uc.ov_upd) ov_q <= ov_q | ov_next;  // sticky until szo/clear
 
       if (uc.nfc_load) nfc_q <= nfc_next;

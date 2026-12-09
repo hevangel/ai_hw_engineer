@@ -16,20 +16,20 @@ for every in (97, 211, 1000):
     rows = [l.split() for l in tr.read_text().splitlines()]
     pcs = [int(r[0], 8) for r in rows]
     irs = [int(r[1], 8) for r in rows]
-    breaks = sum(1 for p in pcs if p == 2)
+    breaks = sum(1 for p in pcs if p == 3)
     halted = '"halted":1' in out
-    # no nesting: between two entries at pc 2 there must be a JMP I 1 (610001)
+    # no nesting: between two entries at pc 3 there must be a JMP I 1 (610001)
     nest_ok = True
     in_handler = False
     for p, ir in zip(pcs, irs):
-        if p == 2:
+        if p == 3:
             if in_handler:
                 nest_ok = False
             in_handler = True
         elif in_handler and ir == 0o610001:
             in_handler = False
-    # the handler's own idx executes once per break
-    idx_rows = sum(1 for p in pcs if p == 3)
+    # the handler's lac 0 (pc 4) executes once per break
+    idx_rows = sum(1 for p in pcs if p == 4)
     good = halted and breaks > 0 and nest_ok and idx_rows == breaks
     print(f"sbs every {every}: {'PASS' if good else 'FAIL'} breaks={breaks} nested_ok={nest_ok} halted={halted}")
     ok = ok and good

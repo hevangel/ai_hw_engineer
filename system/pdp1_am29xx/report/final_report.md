@@ -91,10 +91,9 @@ silent fall-through that only a real program exposed.
   boot of Spacewar! 3.1 are compared with SIMH (`test_lpt/drum/drumsbs/spacewar.py`); the
   clock is checked against its host tick only. Typewriter, punch and the Type 30 point plot
   are functional models checked through the panel demo. DECtape (Type 550), the parallel
-  drum, light pen and the 16-channel sequence break are not built.
-- **SIMH's one-channel break saves AC, PC and IO to words 0-2 and enters at 3**; this RTL
-  follows the handbook (AC to 0, PC to 1, enter at 2). The drum-break test is written to run
-  under both.
+  drum and the light pen are not built.
+- **Sequence break** follows SIMH: AC, OV'PC and IO are saved at 4*level..+2 and the handler
+  is entered at +3 (the earlier two-word AC/PC, entry-at-2 model was corrected).
 - **Formal properties** for the guard-bit/EAC/overflow/shift contracts are
   written into the specification but not yet in an SBY task.
 

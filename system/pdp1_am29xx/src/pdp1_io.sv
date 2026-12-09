@@ -59,6 +59,10 @@ module pdp1_io (
     output logic        sbs_pending_o,
     input  logic        sbs_ack_i,
     input  logic        sbs_dbk_i,
+    input  logic [3:0]  sbs_dbk_lvl_i,
+    input  logic        sbs16_i,        // 1 = 16-channel sequence break (SIMH default), 0 = one channel
+    output logic [3:0]  sbs_lvl_o,      // level being entered (block at 4*lvl)
+    output logic        sbs_on_o,
     output logic [17:0] status_o
 );
 
@@ -96,7 +100,22 @@ module pdp1_io (
 
   assign flag_o = flag_q;
   assign sbs_enb_o = sbs_enb_q;
-  assign sbs_pending_o = sbs_pend_q && sbs_enb_q && !sbs_ip_q;
+  // 16-channel system (SIMH sbs_enb/sbs_req/sbs_act; level 0 = bit 15 = highest).
+  logic [15:0] sbs16_enb_q, sbs16_req_q, sbs16_act_q;
+  logic [4:0]  ffo_req, ffo_act;
+  function automatic logic [4:0] ffo16(input logic [15:0] m);
+    ffo16 = 5'd16;
+    for (int k = 15; k >= 0; k--) if (m[k] && ffo16 == 5'd16) ffo16 = 5'(15 - k);
+  endfunction
+  assign ffo_req = ffo16(sbs16_req_q);
+  assign ffo_act = ffo16(sbs16_act_q);
+  function automatic logic [15:0] lvl_mask(input logic [3:0] l);
+    lvl_mask = 16'h8000 >> l;
+  endfunction
+  assign sbs_pending_o = sbs16_i ? (sbs_enb_q && ffo_req != 5'd16 && ffo_req < ffo_act)
+                                 : (sbs_pend_q && sbs_enb_q && !sbs_ip_q);
+  assign sbs_lvl_o = sbs16_i ? ffo_req[3:0] : 4'd0;
+  assign sbs_on_o = sbs16_i ? sbs_enb_q : (sbs_enb_q | sbs_pend_q | sbs_ip_q);
   assign tty_data_o = tty_q;
   assign tty_stb_o = tty_stb_q;
   assign punch_data_o = punch_q;
@@ -332,7 +351,13 @@ module pdp1_io (
   always_ff @(posedge clk_i or negedge rst_n_i)
     if (!rst_n_i) lpt_busy_d <= 1'b0; else lpt_busy_d <= lpt_busy_q;
   assign drm_fin_c = drm_run_q && drm_i_q == 8'd255;
+  logic kbd_valid_d;
+  always_ff @(posedge clk_i or negedge rst_n_i)
+    if (!rst_n_i) kbd_valid_d <= 1'b0; else kbd_valid_d <= kbd_valid_i;
+  // SIMH stddev: typewriter output and punch completions and keyboard input
+  // request a break (paper-tape reader only without wait, not modelled).
   assign sbs_dev_req = (lpt_busy_d && !lpt_busy_q) || drm_fin_c ||
+                       tty_stb_q || punch_stb_q || (kbd_valid_i && !kbd_valid_d) ||
                        (tick_i && (((clk_cnt_q + 16'd1) & 16'd31) == 16'd0));
 
   always_ff @(posedge clk_i or negedge rst_n_i) begin
@@ -348,6 +373,7 @@ module pdp1_io (
       sbs_enb_q <= 1'b0;
       sbs_pend_q <= 1'b0;
       sbs_ip_q <= 1'b0;
+      sbs16_enb_q <= 16'd0; sbs16_req_q <= 16'd0; sbs16_act_q <= 16'd0;
       flag_q <= 6'd0;
       kbd_pop_q <= 1'b0;
       tape_pop_q <= 1'b0;
@@ -364,9 +390,20 @@ module pdp1_io (
 
       if (sbs_set_i) sbs_enb_q <= 1'b1;
       if (sbs_clr_i) sbs_enb_q <= 1'b0;
-      if (sbs_req_i || sbs_dev_req) sbs_pend_q <= 1'b1;
-      if (sbs_ack_i) begin sbs_pend_q <= 1'b0; sbs_ip_q <= 1'b1; end
-      if (sbs_dbk_i) sbs_ip_q <= 1'b0;
+      if (sbs_req_i || sbs_dev_req) begin
+        sbs_pend_q <= 1'b1;
+        // devices and the host request level 0; only an enabled level latches
+        if (sbs16_enb_q[15]) sbs16_req_q[15] <= 1'b1;
+      end
+      if (sbs_ack_i) begin
+        sbs_pend_q <= 1'b0; sbs_ip_q <= 1'b1;
+        sbs16_req_q[15 - ffo_req[3:0]] <= 1'b0;
+        sbs16_act_q[15 - ffo_req[3:0]] <= 1'b1;
+      end
+      if (sbs_dbk_i) begin
+        sbs_ip_q <= 1'b0;
+        sbs16_act_q <= sbs16_act_q & ~lvl_mask(sbs_dbk_lvl_i);
+      end
 
       if (dev_strobe_i) begin
         unique case (dev_i)
@@ -403,7 +440,14 @@ module pdp1_io (
           end
           DEV_ESM: sbs_enb_q <= 1'b1;
           DEV_LSM: sbs_enb_q <= 1'b0;
-          DEV_CBS: begin sbs_enb_q <= 1'b0; sbs_pend_q <= 1'b0; sbs_ip_q <= 1'b0; end
+          DEV_CBS: begin
+            sbs_enb_q <= 1'b0; sbs_pend_q <= 1'b0; sbs_ip_q <= 1'b0;
+            sbs16_enb_q <= 16'd0; sbs16_req_q <= 16'd0; sbs16_act_q <= 16'd0;
+          end
+          6'o50: if (sbs16_i) sbs16_enb_q <= sbs16_enb_q & ~lvl_mask(pulse_i[3:0]);   // DSC
+          6'o51: if (sbs16_i) sbs16_enb_q <= sbs16_enb_q | lvl_mask(pulse_i[3:0]);    // ASC
+          6'o52: if (sbs16_i) sbs16_req_q <= sbs16_req_q | lvl_mask(pulse_i[3:0]);    // ISB
+          6'o53: if (sbs16_i) sbs16_enb_q <= 16'd0;                                    // CAC
           default: ;
         endcase
       end
