@@ -1,124 +1,63 @@
 #!/usr/bin/env bash
-set -eu
+set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ -n ${I486_VGA_ROM:-} && -z ${I486_POST_ROM:-} ]]; then
-    printf '%s\n' "I486_VGA_ROM requires I486_POST_ROM" >&2
-    exit 1
-fi
-if [[ -n ${I486_DOS_DISK:-} && -z ${I486_VGA_ROM:-} ]]; then
-    printf '%s\n' "I486_DOS_DISK requires I486_VGA_ROM and I486_POST_ROM" >&2
-    exit 1
-fi
-if [[ -n ${I486_WINDOWS_DISK:-} && -z ${I486_VGA_ROM:-} ]]; then
-    printf '%s\n' "I486_WINDOWS_DISK requires I486_VGA_ROM and I486_POST_ROM" >&2
-    exit 1
-fi
-build_dir=$(mktemp -d)
-trap 'rm -rf "$build_dir"' EXIT
-cache=src/intel_80486dx_cache.sv
-controller=src/intel_80486dx_cache_controller.sv
-
-run_test() {
-    local top=$1
-    shift
-    verilator --binary --timing --assert -Wall --top-module "$top" \
-        --Mdir "$build_dir/$top" "$@" "tb/$top.sv"
-    "$build_dir/$top/V$top"
-}
-
-verilator --lint-only -Wall "$cache" "$controller"
-run_test tb_top "$cache"
-run_test tb_cache_controller "$cache" "$controller"
-run_test tb_bus32 src/intel_80486dx_bus32.sv
-
+build=$(mktemp -d)
+trap 'rm -rf "$build"' EXIT
 shared=../intel_80386/intel_80386dx/src
-cpi=../intel_80387/intel_80387dx/src
 x87=../intel_8087/src
-shared_rtl=(
-    "$shared/intel_80386_pkg.sv"
-    "$shared/intel_80386_decode.sv"
-    "$shared/intel_80386_divider.sv"
-    "$shared/intel_80386_core.sv"
-    "$x87/intel_8087_alu.sv"
-    "$x87/intel_8087_trans.sv"
-    "$x87/intel_8087.sv"
-    "$cpi/intel_80387_cpi.sv"
-)
-as --32 tb/reset_program.s -o "$build_dir/reset_program.o"
-objcopy -O binary -j .text "$build_dir/reset_program.o" "$build_dir/reset_program.bin"
-od -An -v -tx1 "$build_dir/reset_program.bin" > "$build_dir/reset_program.hex"
-verilator --lint-only -Wall --top-module intel_80486dx -I"$shared" -I"$x87" \
-    "${shared_rtl[@]}" "$cache" "$controller" src/intel_80486dx.sv
-verilator --binary --timing --assert -Wall -j 2 --top-module tb_processor -I"$shared" -I"$x87" \
-    --Mdir "$build_dir/tb_processor" "${shared_rtl[@]}" "$cache" "$controller" \
-    src/intel_80486dx.sv src/intel_80486dx_bus32.sv tb/tb_processor.sv
-"$build_dir/tb_processor/Vtb_processor" "+rom=$build_dir/reset_program.hex"
-"$build_dir/tb_processor/Vtb_processor" "+rom=$build_dir/reset_program.hex" +native
-"$build_dir/tb_processor/Vtb_processor" "+rom=$build_dir/reset_program.hex" +native +bus8
-"$build_dir/tb_processor/Vtb_processor" "+rom=$build_dir/reset_program.hex" +native +bus16
+fpu=(-I"$x87" "$x87"/intel_8087{,_alu,_trans}.sv)
 
-verilator --lint-only -Wall --top-module intel_80486dx_native32 -I"$shared" -I"$x87" \
-    "${shared_rtl[@]}" "$cache" "$controller" src/intel_80486dx.sv \
-    src/intel_80486dx_bus32.sv src/intel_80486dx_native32.sv
+as --32 tb/pipeline_rom.s -o "$build/rom.o"
+ld -m elf_i386 -Ttext=0 "$build/rom.o" -o "$build/rom.elf"
+objcopy -O binary -j .text "$build/rom.elf" "$build/rom.bin"
+od -An -v -tx1 "$build/rom.bin" > "$build/rom.hex"
 
-as --32 tb/paging_program.s -o "$build_dir/paging.o"
-ld -m elf_i386 -Ttext=0 --entry=0x6000 "$build_dir/paging.o" -o "$build_dir/paging.elf"
-objcopy -O binary -j .text "$build_dir/paging.elf" "$build_dir/paging.bin"
-od -An -v -tx1 "$build_dir/paging.bin" > "$build_dir/paging.hex"
-program_symbol() {
-    nm -n "$build_dir/paging.elf" | awk -v name="$1" '$3 == name { print $1 }'
+symbol() {
+    nm "$1" | awk -v name="$2" '$3 == name { print $1 }'
 }
-verilator --binary --timing --assert -Wall -j 2 --top-module tb_paging -I"$shared" -I"$x87" \
-    --Mdir "$build_dir/tb_paging" "${shared_rtl[@]}" "$cache" "$controller" \
-    src/intel_80486dx.sv tb/tb_paging.sv
-"$build_dir/tb_paging/Vtb_paging" "+rom=$build_dir/paging.hex" \
-    "+pf=$(program_symbol pf_handler)" "+ac=$(program_symbol ac_handler)" \
-    "+gp=$(program_symbol gp_handler)" "+user=$(program_symbol user_mode)"
 
-as --32 tb/irq_program.s -o "$build_dir/irq.o"
-objcopy -O binary -j .text "$build_dir/irq.o" "$build_dir/irq.bin"
-od -An -v -tx1 "$build_dir/irq.bin" > "$build_dir/irq.hex"
-verilator --binary --timing --assert -Wall -j 2 --top-module tb_irq -I"$shared" -I"$x87" \
-    --Mdir "$build_dir/tb_irq" "${shared_rtl[@]}" "$cache" "$controller" \
-    src/intel_80486dx.sv src/intel_80486dx_bus32.sv src/intel_80486dx_native32.sv tb/tb_irq.sv
-"$build_dir/tb_irq/Vtb_irq" "+rom=$build_dir/irq.hex"
+verilator --binary --timing --assert -Wall -j 2 --top-module tb_i486_pipeline \
+    --Mdir "$build/obj" "$shared"/intel_80386_{pkg,decode,divider}.sv "${fpu[@]}" \
+    src/intel_80486dx{_prefetch,_write_buffer,_irq_gate,_task_switch,}.sv tb/tb_i486_pipeline.sv
+for mode in normal invalid; do
+    "$build/obj/Vtb_i486_pipeline" "+rom=$build/rom.hex" \
+        "+nops=$(symbol "$build/rom.elf" warm_nops)" "+end_nops=$(symbol "$build/rom.elf" after_nops)" \
+        "+end_adds=$(symbol "$build/rom.elf" after_adds)" "+halt=$(symbol "$build/rom.elf" halt)" "+$mode"
+done
 
-if [[ -n ${I486_POST_ROM:-} ]]; then
-    expected_rom=ea664bfc414327ee0eff5b62484804774ccf95ddebf87c1e982d3d63aceeef62
-    actual_rom=$(sha256sum -- "$I486_POST_ROM")
-    if [[ ${actual_rom%% *} != "$expected_rom" ]]; then
-        printf '%s\n' "I486_POST_ROM does not match the pinned Bochs legacy BIOS" >&2
-        exit 1
-    fi
-    od -An -v -tx1 "$I486_POST_ROM" > "$build_dir/bochs-post.hex"
-    post_args=("+rom=$build_dir/bochs-post.hex")
-    if [[ -n ${I486_VGA_ROM:-} ]]; then
-        expected_vga=157ee2e631c429114e48a8051c029ee79f1dc5adae59dd18178a6c6673c7cf37
-        actual_vga=$(sha256sum -- "$I486_VGA_ROM")
-        if [[ ${actual_vga%% *} != "$expected_vga" ]]; then
-            printf '%s\n' "I486_VGA_ROM does not match the pinned Bochs VGA BIOS" >&2
-            exit 1
-        fi
-        od -An -v -tx1 "$I486_VGA_ROM" > "$build_dir/bochs-vga.hex"
-        post_args+=("+vga=$build_dir/bochs-vga.hex")
-    fi
-    dos_args=("${post_args[@]}")
-    if [[ -n ${I486_DOS_DISK:-} ]]; then
-        python3 scripts/prepare_dos_disk.py "$I486_DOS_DISK" "$build_dir/freedos.img"
-        dos_args+=("+disk=$build_dir/freedos.img")
-    fi
-    verilator --binary --timing --assert -Wall -j 2 --top-module tb_post -I"$shared" -I"$x87" \
-        --Mdir "$build_dir/tb_post" "${shared_rtl[@]}" "$cache" "$controller" \
-        src/intel_80486dx.sv tb/post_ata.sv tb/post_vga_planes.sv tb/tb_post.sv
-    "$build_dir/tb_post/Vtb_post" "${dos_args[@]}"
-    if [[ -n ${I486_WINDOWS_DISK:-} ]]; then
-        python3 -B scripts/prepare_windows_disk.py "$I486_WINDOWS_DISK" "$build_dir/windows.img"
-        for cpu in 486 386; do
-            verilator --binary --timing --assert -Wall -j 2 --top-module tb_post -GWINDOWS_DISK=1 -GCPU="$cpu" \
-                -I"$shared" -I"$x87" --Mdir "$build_dir/tb_windows$cpu" \
-                "${shared_rtl[@]}" "$shared"/intel_80386{_pfq,dx_bus,dx}.sv "$cache" "$controller" \
-                src/intel_80486dx.sv tb/post_ata.sv tb/post_vga_planes.sv tb/tb_post.sv
-            "$build_dir/tb_windows$cpu/Vtb_post" "${post_args[@]}" "+disk=$build_dir/windows.img"
-        done
-    fi
-fi
+as --32 tb/cache_rom.s -o "$build/cache.o"
+objcopy -O binary -j .text "$build/cache.o" "$build/cache.bin"
+od -An -v -tx1 "$build/cache.bin" > "$build/cache.hex"
+
+array=../i486_reference/src/i486_reference_cache.sv
+verilator --binary --timing --assert -Wall -j 2 --top-module tb_i486_cached \
+    --Mdir "$build/cached" "$shared"/intel_80386_{pkg,decode,divider}.sv "${fpu[@]}" "$array" \
+    src/intel_80486dx{_prefetch,_write_buffer,_irq_gate,_task_switch,,_l1,_page_walk,_cached}.sv tb/tb_i486_cached.sv
+"$build/cached/Vtb_i486_cached" "+rom=$build/cache.hex"
+
+verilator --binary --timing --assert -Wall -j 2 --top-module tb_i486_l1 \
+    --Mdir "$build/l1" "$array" src/intel_80486dx_l1.sv tb/tb_i486_l1.sv
+"$build/l1/Vtb_i486_l1"
+
+verilator --binary --timing --assert -Wall -j 2 --top-module tb_i486_page_walk \
+    --Mdir "$build/page_walk" src/intel_80486dx_page_walk.sv tb/tb_i486_page_walk.sv
+"$build/page_walk/Vtb_i486_page_walk"
+
+as --32 tb/interrupt_rom.s -o "$build/interrupt.o"
+ld -m elf_i386 -Ttext=0 -e reset_entry "$build/interrupt.o" -o "$build/interrupt.elf"
+objcopy -O binary -j .text "$build/interrupt.elf" "$build/interrupt.bin"
+od -An -v -tx1 "$build/interrupt.bin" > "$build/interrupt.hex"
+verilator --binary --timing --assert -Wall -j 2 --top-module tb_i486_interrupt \
+    --Mdir "$build/interrupt" "$shared"/intel_80386_{pkg,decode,divider}.sv "${fpu[@]}" "$array" \
+    src/intel_80486dx{_prefetch,_write_buffer,_irq_gate,_task_switch,,_l1,_page_walk,_cached}.sv tb/tb_i486_interrupt.sv
+"$build/interrupt/Vtb_i486_interrupt" "+rom=$build/interrupt.hex" \
+    "+resume=$(symbol "$build/interrupt.elf" after_interrupt)" "+handler=$(symbol "$build/interrupt.elf" handler)" \
+    "+stop=$(symbol "$build/interrupt.elf" stop)" "+finished=$(symbol "$build/interrupt.elf" finished)"
+
+verilator --binary --timing --assert -Wall -j 2 --top-module tb_i486_irq_gate \
+    --Mdir "$build/irq_gate" src/intel_80486dx_irq_gate.sv tb/tb_i486_irq_gate.sv
+"$build/irq_gate/Vtb_i486_irq_gate"
+
+verilator --binary --timing --assert -Wall -j 2 --top-module tb_i486_task_switch \
+    --Mdir "$build/task_switch" src/intel_80486dx_task_switch.sv tb/tb_i486_task_switch.sv
+"$build/task_switch/Vtb_i486_task_switch"

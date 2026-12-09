@@ -1,6 +1,14 @@
 // Minimal PC motherboard for Linux 1.2.13 bring-up.
-module tb_linux #(parameter int CPU = 486);
-    localparam bit I486 = CPU == 486;
+module tb_linux #(
+    parameter int CPU = 486,
+    /* verilator lint_off UNUSEDPARAM */
+    parameter logic [7:0] RESET_ID = 8'h00,
+    parameter bit HAS_FPU = 1'b1,
+    parameter bit FIXED_ET = 1'b0,
+    parameter bit A_STEP = 1'b0
+    /* verilator lint_on UNUSEDPARAM */
+);
+    localparam bit I486 = CPU != 386;
     localparam int RAM_BYTES = 8 * 1024 * 1024;
     localparam int DEFAULT_TICK_PERIOD = 32768;
     logic clk = 0, rst_n = 0;
@@ -43,11 +51,23 @@ module tb_linux #(parameter int CPU = 486);
     assign irq_source = (!I486 && !inta_first) ? irq_latched :
                         timer_request ? Timer : keyboard_request ? Keyboard : Disk;
 
-    if (I486) begin : dx486
+    if (CPU == 80486) begin : pipeline486
+        assign {inta_first, special} = '0;
+        /* verilator lint_off PINCONNECTEMPTY */
+        i486_boot_bus cpu (
+            .clk, .rst_n, .intr, .a20m_n(1'b1), .mem_rdata(rdata), .mem_valid(valid), .mem_inta(inta),
+            .mem_write(write_cycle), .mem_io(io_cycle), .mem_fetch(), .mem_addr(word_addr),
+            .mem_be(be), .mem_wdata(wdata), .io_ip(), .retire(), .halted,
+            .unsupported(shutdown), .debug_state(state_data)
+        );
+        /* verilator lint_on PINCONNECTEMPTY */
+    end else if (I486) begin : dx486
         logic unused_first, unused_follow, unused_last, unused_fetch;
         logic unused_lock, unused_pcd, unused_pwt, unused_retire, unused_ferr;
         assign inta_first = 0;
-        intel_80486dx cpu (
+        i486_reference #(
+            .RESET_ID(RESET_ID), .HAS_FPU(HAS_FPU), .FIXED_ET(FIXED_ET), .A_STEP(A_STEP)
+        ) cpu (
             .clk, .rst_n, .intr, .nmi(1'b0), .ignne_n(1'b1), .a20m_n(1'b1),
             .ferr_n(unused_ferr), .flush(1'b0), .snoop_valid(1'b0), .snoop_addr('0),
             .mem_valid(valid), .mem_fill_first(unused_first),
@@ -319,9 +339,9 @@ module tb_linux #(parameter int CPU = 486);
         end
         if (!passed) begin
             dump_screen();
-            $fatal(1, "i%0d Linux boot stopped: CS=%04x EIP=%08x CR0=%08x CR2=%08x IRQs=%0d/%0d ATA=%0d/%0d masks=%02x/%02x",
+            $fatal(1, "i%0d Linux boot stopped: CS=%04x EIP=%08x CR0=%08x CR2=%08x CR3=%08x IRQs=%0d/%0d ATA=%0d/%0d masks=%02x/%02x",
                    CPU, state_data[11*32 +: 16], state_data[8*32 +: 32],
-                   state_data[34*32 +: 32], state_data[35*32 +: 32],
+                   state_data[34*32 +: 32], state_data[35*32 +: 32], state_data[36*32 +: 32],
                    timer_irqs, disk_irqs, identifies, sectors_read, master_mask, slave_mask);
         end
         $finish;

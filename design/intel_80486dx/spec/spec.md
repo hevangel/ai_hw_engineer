@@ -1,128 +1,147 @@
-# Intel i486 DX specification
+# Intel i486DX pipeline
 
-The first target is Intel's original 32-bit i486 with an integrated floating-point unit and an 8 KiB on-chip cache. The [November 1989 Intel data sheet](https://bitsavers.trailing-edge.com/components/intel/80486/240440-002_i486_Microprocessor_Nov89.pdf) (240440-002), §§5.1–5.3, pp. 73–74, defines a unified, physically addressed, four-way cache with 128 sets, 16-byte lines and one valid bit per line. In normal write-through operation, a store updates the cache on a hit and never allocates on a miss. The cache controller forwards write-through transactions to the external bus interface.
+This implementation targets Intel's original, single-clock write-through
+i486DX. Intel describes overlapping instruction fetch, first decode, second
+decode with effective-address generation, execution, and register write-back.
+Its documented front end has 32 bytes of instruction prefetch storage.
+[Intel hardware manual §2 and Figure 2-2](https://www.ardent-tool.com/CPU/docs/Intel/486/manuals/240552-001.pdf#page=49)
+ · [Intel i486 microarchitecture paper](https://doi.org/10.1109/ICCD.1989.63352)
 
-## Cache array interface
+The first milestone implements those stages for a real-address-mode subset.
+RESET starts at EIP FFF0h with CS F000h and hidden CS base FFFF0000h.
+A far jump loads a real-mode CS base. The pipeline admits register moves,
+ADD and XOR, aligned or unaligned word/dword MOV memory operands, short
+jumps, immediate far jumps, NOP and HLT. The package exposes an unsupported
+instruction stop so the incomplete instruction set is visible to tests and
+integrators. Tests use the 1989 reset convention and the documented
+address-generation interlock when a preceding instruction supplies a base
+register. [Intel 240440-002 §§6.5 and 10.1](https://bitsavers.trailing-edge.com/components/intel/80486/240440-002_i486_Microprocessor_Nov89.pdf)
 
-One physical byte address drives combinational lookup and identifies the target of any clocked operation. Bits [31:11] are the tag, [10:4] select the set and [3:2] select the 32-bit word. The word contains bytes in little-endian order. The `addr` port carries bits [31:2]. The caller aligns store data and byte enables to word lanes and splits accesses that cross a word boundary.
+The fetch interface requests aligned little-endian words from a modeled
+instruction-cache port. A request holds its address until acknowledged and
+a taken branch discards a pending response from the old path. The data port
+accepts byte addresses with returned data in the low bits and holds stalled
+requests. The cached CPU top translates and arbitrates instruction and data
+requests before the shared L1. A separate port handles byte, word and dword
+I/O after older stores drain.
 
-- A hit returns the cached word. A miss returns zero and deasserts the hit signal.
-- A synchronous active-low reset or a flush clears all valid bits at the rising edge. Tag and data contents are irrelevant for invalid lines.
-- Invalidate clears the matching line, regardless of which byte within the line is addressed. An absent line causes no change.
-- Fill installs the entire 16-byte line atomically. The caller supplies the victim way on a miss. A fill for a resident address refreshes its existing way, preserving the uniqueness of valid tags in each set.
-- A store updates the enabled byte lanes of the selected word only on a hit. An all-zero mask leaves the line intact.
-- Reset and flush take priority, followed by invalidate, fill and store. Reads reflect current array contents and observe writes after the clock edge.
+Four posted writes can leave EX before the data port acknowledges them.
+When the buffer is empty, a ready port accepts a write directly. Queued
+writes drain in order. A full buffer interlocks EX, and a concurrent
+dequeue frees the head slot for the next write. Loads and HLT currently
+drain the queue. Intel's conditional one-miss read bypass needs the
+write-buffer entries to track cache hits, which remains open.
+[Intel 240440-002 §6.3](https://bitsavers.trailing-edge.com/components/intel/80486/240440-002_i486_Microprocessor_Nov89.pdf)
 
-## Assumption ledger
+## Unified cache integration
 
-The word interface, atomic fill, external victim selection, combinational lookup and operation priority are implementation choices for the standalone array. They model the stable cache state between transactions and require validation when the array is connected to the core and native bus. The cache controller applies Intel’s line-fill and replacement policy above this interface.
+The cached top arbitrates the instruction queue and the posted data
+port against one physically indexed and tagged L1. There are 128 sets,
+four ways, 16-byte lines, and tree pseudo-LRU replacement. A warm hit
+completes in one lookup. Data requests have priority when selecting
+among new requests. A selected miss or write holds ownership to
+completion. Data operands crossing an aligned word use two transactions.
 
-## Cache controller
+MOV CR0 serializes the pipeline and discards stale prefetch. ET is fixed
+high for the integrated numeric unit. CD and NW reset to one. CD suppresses
+new fills. In the CD=1, NW=1 mode a store hit updates the resident word
+and suppresses its external write. Write misses never allocate. The cache
+requests fills in critical-word-first XOR order and uses the bus's
+cacheability indication at the first and last beats. Matching snoops
+and flushes prevent a pending line from being installed. A snoop
+invalidates resident lines when NW allows it.
 
-Intel 240440-002 §§5.2–5.6, §6.3, §§7.2.3–7.2.4 and §7.2.8 specify cache policy and bus interaction.
+The current arbiter holds a fill until all beats complete and drains
+posted writes before loads. Cache-hit stores update the shared array
+when selected by the arbiter. Page-derived PCD/PWT, early restart,
+reordered read misses, and native pin timing remain open.
+[Intel 240440-002 §§5.1–5.6, 6.3 and 7.2.3](https://bitsavers.trailing-edge.com/components/intel/80486/240440-002_i486_Microprocessor_Nov89.pdf)
 
-- With CD clear, a normal memory read miss can begin a four-word fill if PCD is clear and the bus reports KEN asserted at the first transfer. Request the critical word first and XOR its word index with 0, 1, 2 and 3 for the Table 7.7 transfer order. Sample KEN again at the final word before installing the line.
-- Read hits use the stored word even with cache fills disabled. Locked reads and non-memory cycles use the bus. A write miss uses the bus without allocation. A write hit updates enabled bytes and also uses the bus unless NW suppresses write-through.
-- Select the lowest invalid way. If all ways are valid, use the three-bit tree in Figure 5.2. Update the tree on hits and completed allocations. Reset and flush clear all tree bits.
-- When NW allows snooping, invalidate any matching line. A same-line snoop concurrent with the first transfer or later prevents installation. The initiating requester still receives the first word. The bus side supplies coherent data when invalidation precedes the first transfer.
+## Protected-mode boot subset
 
-### Transaction interface assumptions
+LGDT and LIDT read the operand image through the memory port. SGDT and
+SIDT store the full 16-bit limit and 32-bit base. Real-mode
+segment loads form a base by shifting the selector. Protected-mode
+segment loads consult the GDT or LDT and validate the selector privilege,
+descriptor type and presence. Readable code descriptors can load into
+data registers. The cached base and size select instruction, stack and
+data addresses. LAR, LSL, VERR and VERW report descriptor visibility
+and type through ZF. A failed LAR or LSL leaves its destination intact.
+Setting CR0.PE preserves the cached code privilege even if
+the real-mode CS value has nonzero low bits.
+The core acknowledges maskable external interrupts between instructions,
+honors the inhibition after STI and stack-segment loads, and wakes HLT
+when an interrupt is accepted. Real-mode INT and IRET use the interrupt
+vector table. Protected 16-bit and 32-bit interrupt and trap gates can
+transfer to another code segment through the GDT or LDT.
+Software INT checks the gate DPL. A transfer to a more privileged ring
+reads the destination stack from the current TSS and saves the old SS
+and stack pointer before the flags, CS and instruction pointer. IRET
+restores the outer stack and loads the code and stack caches. LTR accepts
+available 16-bit and 32-bit TSS descriptors and marks them busy.
+Protected indirect far jumps with a 16-bit offset resolve code targets
+through the GDT or LDT and leave the stack pointer intact.
+Protected far calls support direct same-ring code targets and 16-bit or
+32-bit call gates. On a privilege change, a call gate copies its declared
+parameters onto the destination stack. Far returns can discard the
+parameters from both stacks and restore the caller's outer stack. Transfers to conforming code validate DPL without lowering the
+current privilege on same-ring transfers. A far return that attempts to
+enter a more privileged ring raises #GP with the selector error code.
+Far calls, far returns and indirect far jumps raise #NP when
+their target descriptor is valid and nonpresent. The error code gives
+the selector so an operating system can load the target and retry.
+Loads of valid nonpresent data and stack segments raise #NP and #SS,
+respectively, with the selector error code.
+Virtual-8086 tasks use paragraph segment bases with 16-bit default code
+and stack sizes. A 32-bit interrupt gate to ring 0 saves the task's
+data selectors in the extended frame. Ring-0 IRETD restores those selectors
+and the virtual stack from the frame. Virtual-8086 I/O always checks the
+32-bit TSS bitmap. Protected-mode I/O checks it when CPL exceeds IOPL.
+Denied port operations and IOPL-sensitive virtual-8086 operations raise
+#GP before touching the port or stack.
+Task gates and the later virtual-mode extensions remain open.
+Real-mode startup also supports ENTER with nesting level zero.
+PUSHA and POPA use the same stack sequence with paging enabled or
+disabled. Operand size selects the register width and stack size
+selects the width of the stack pointer arithmetic. POPA skips the
+saved stack-pointer slot and commits registers after the final read.
+A fault resets the sequence so a retry starts at the first slot.
 
-The controller accepts aligned word requests with byte enables over a ready/valid interface and returns one response per request. The bus adapter completes one 32-bit word at a time and reports the appropriately sampled KEN as `mem_cacheable`. When it reports a cacheable first transfer, it must return all 32 data bits regardless of the requested byte enables. Subsequent fill transfers request all four bytes. A flush can cancel installation while an accepted transfer drains. Reset cancels outstanding controller work and requires the bus adapter to reset as well.
+The page walker uses CR3 to read a 4 KiB page directory and table. It
+checks presence, user/supervisor access and write permissions at both
+levels, and updates accessed and dirty bits. A data or instruction-fetch
+translation fault writes CR2 and enters the page-fault gate with the
+faulting instruction pointer and the P/W/U error bits. Fetch faults enter
+the pipeline only when decoding needs the unavailable bytes. Paged INS
+checks write permission on the destination before
+consuming a port value. The prevalidation updates accessed bits without
+writing the destination or setting its dirty bit. The walker caches the
+most recent usable translation and clears it on
+MOV CR3 or a paging transition. A paged store waits for the memory
+response. A split-page store checks write permission on both pages
+before issuing either write. A failed check reports the faulting linear
+address without writing either half. Faults in x87 memory operands and during gate
+delivery stop bring-up at the instruction.
+The current path omits page-level cache attributes.
 
-The controller serializes architectural accesses and commits write-through stores after external completion. The pin wrapper translates these transfers into 8-, 16- or 32-bit native bus cycles. Hardware write buffering remains open. The execution core must enforce legal CR0 encodings and supply effective paging cache controls.
+The numeric unit receives escape instructions directly from EX and reads
+or writes operands through the data port. The Linux probe exercises
+FNINIT, FNSTSW and the legacy FNSETPM instruction. EM and TS cause
+a device-not-available fault on x87 opcodes, and MP with TS does so
+for WAIT. Unmasked numeric error delivery remains open.
+[Intel i486 Programmer's Reference Manual, Chapters 4, 6 and 9](https://bitsavers.trailing-edge.com/components/intel/80486/)
 
-## Execution and numeric units
+### Protected far jumps
 
-The transaction top uses the shared 386 execution RTL with the i486 profile selected. Intel 240440-002 Table 6.2 defines reset EIP and CR0. The EDX stepping byte is configurable because it varies by physical chip. MOV to CR0 rejects NW with CD clear and PG with PE clear as specified in Tables 2.2 and 2.3.
-
-The i486 profile adds BSWAP, XADD, CMPXCHG, INVD and WBINVD. Encodings follow Intel 240440-002 §10.1 and its November 1989 CMPXCHG revision. The [Intel programmer's reference](https://bitsavers.trailing-edge.com/components/intel/80486/i486_Processor_Programmers_Reference_Manual_1990.pdf), §12.2.2 and the individual instruction entries, defines the operations. INVD emits Flush, while WBINVD emits Write Back followed by Flush, using the Table 7.8 byte lanes. The transaction top invalidates its array when it acknowledges the Flush cycle.
-
-The shared x87 engine takes operands over an internal link, with no external coprocessor I/O transactions. FERR# indicates the x87 error summary. CR0.NE selects exception 16 at the next waiting floating-point instruction. In compatibility mode an unmasked error stalls waiting operations unless IGNNE# is asserted, and no-wait control operations can still execute. These controls follow Intel 240440-002 §2.1.2 and the numeric error pin descriptions.
-
-### Integration assumptions and limits
-
-- The 386 connection supplies byte-addressed operations and holds them until acknowledged. The i486 top splits accesses at word boundaries, applies byte lanes, reassembles reads and forwards external cycle attributes.
-- BSWAP with a 16-bit operand size has an undefined result. This model performs the 32-bit operation in that case.
-- The x87 implementation reuses the 387 sequencer and arithmetic. Reset without BIST, complete instruction and exception equivalence, and native numeric error timing require separate checks.
-- The pin-level profile below covers dynamic bus sizing. The software smoke tests qualify the exercised CPU and bus paths.
-
-## Paging, write protection and alignment
-
-The i486 profile has a 32-entry, four-way TLB for 4 KiB pages. A refill
-prefers an invalid way, then uses the tree pseudo-LRU policy from Intel
-240440-002 §§4.5.5 and 5.8. Permission or dirty-bit misses refill the
-matching way. INVLPG invalidates the matching linear page without
-reading the operand, and its memory form requires CPL 0 in protected
-mode. MOV to CR3 invalidates all entries.
-
-CR0.WP makes supervisor writes respect both levels of the page table.
-User access requires the U/S bit at both levels, and protected writes
-require R/W at both levels. The effective cache controls come from CR3
-for directory accesses and unpaged or bypass cycles, the PDE for table
-accesses and the PTE for translated data and instruction accesses.
-PCD/PWT travel separately for each half of a page-split request.
-CR0.CD forces PCD high. These paths follow Intel 240440-002
-§§4.5.3–4.5.5 and 5.6. The combined user-permission and INVLPG privilege
-rules follow Table 6-4 and §26 of the [1992 Intel486 Programmer’s Reference Manual](https://bitsavers.trailing-edge.com/components/intel/80486/1992_Intel_486_Programmers_Reference_Manual.pdf).
-
-When CPL is 3 and CR0.AM and EFLAGS.AC are both set, an unaligned
-scalar word or dword raises #AC with error code zero. Segment faults
-and faults translating either page take precedence. The check uses the
-original linear address before the data transfer. The i486 profile
-carries AC through the 32-bit flags and exception paths. See Intel's
-programmer's reference §9.9.16 and Table 9-6.
-
-The i486 page walker rereads a PDE or PTE under LOCK before updating
-its accessed or dirty bits. It checks the new value for presence and
-permissions, uses the new address fields, and merges the update into
-the reread entry. LOCK stays asserted through the acknowledged write.
-See Intel 240440-002 §4.5.5. The model retains conservative TLB
-invalidation on MOV to CR0. Alignment checks cover scalar accesses. Composite operands,
-x87 alignment, diagnostic cache/TLB registers and native page-table
-update bus timing need separate work.
-
-## Native bus profile
-
-The pin wrapper implements the T1 address strobe, T2 wait and data phase,
-RDY#/BRDY# completion, KEN# sampling on the clock before completion,
-BLAST# end-of-transfer indication and the Table 7.7 cache burst order.
-During a continuing line fill, RDY# starts the next word with a new ADS#.
-BRDY# continues the burst without another ADS#. RDY# takes precedence
-when both are asserted. BS8# and BS16# are sampled one clock before
-completion. They can vary between subcycles, with BS8# taking priority.
-Byte enables identify the lanes still pending in the current aligned
-word, and each transfer uses its original physical data lanes. KEN#
-expands the first cacheable operand to a full word, and the bus adapter
-finishes that word before proceeding to the next burst address.
-BOFF# takes priority over either ready input. It releases the bus
-without HLDA and restarts the interrupted subcycle with a new ADS#.
-Data from earlier subcycles stays latched. BREQ reports a pending request
-during both HOLD and BOFF#.
-HOLD grants ownership between transfers when LOCK# is inactive.
-AHOLD releases only the address bus. Data can complete on an existing
-cycle, and a new ADS# waits for the address bus. EADS# samples the
-address on that bus to invalidate a matching cache line. The wrapper
-also accepts explicitly addressed snoops for transaction-based systems.
-
-Interrupt acknowledge uses two locked cycles with four recovery clocks
-between them. The first cycle drives byte address 4 and discards data.
-The second drives byte address 0 and returns the vector in D7–D0. Both
-cycles assert BE0# and accept RDY# or BRDY#.
-
-The [Intel i486 data sheet](https://bitsavers.trailing-edge.com/components/intel/80486/240440-002_i486_Microprocessor_Nov89.pdf)
-§§6.2 and 7.2 define these cycles. The wrapper uses a
-physical 32-bit pin bus. A20M# masks physical address bit 20 in real mode before
-cache lookup or an external memory cycle, as defined in Intel 240440-002
-§6.2.15. I/O and special cycles retain their addresses.
-DP0–DP3 provide even parity per physical byte lane and are driven with
-write data. PCHK# goes low in the clock after an accepted read beat
-with bad parity on a transferred lane. It stays inactive for aborted
-beats, writes and interrupt acknowledges. Parity status does not
-change the data or raise a CPU exception. See Intel 240440-002 §6.2.4.
-
-PLOCK# reports a pending continuation during a cache line fill or a
-word split by BS8# or BS16#. It is valid on the data-completion edge,
-with polarity opposite BLAST# for those transfers. Pseudo-locking for
-processor-issued multiword x87 and descriptor operands, BIST, and
-physical timing still need implementation or qualification.
+The immediate or memory operand supplies the offset and selector.
+The selector's descriptor determines whether to jump to code or switch
+to an available 32-bit TSS in the GDT. The task switch saves the outgoing return EIP,
+EFLAGS, registers and selectors, updates both busy bits, sets CR0.TS,
+and reloads CR3 before validating the incoming LDTR and segment caches.
+The incoming CS selector supplies the privilege level for validating
+the code, stack and data segments unless the incoming task sets VM.
+Task and gate transitions transfer the sequencer's full flags value
+independently of the operand width of the triggering instruction.
+Task gates, task calls, nested task
+returns and architectural delivery of faults during the task switch remain open.
+[Intel i486 Programmer's Reference Manual §§7.1–7.6](https://bitsavers.trailing-edge.com/components/intel/80486/)

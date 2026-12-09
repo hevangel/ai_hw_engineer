@@ -1,32 +1,125 @@
-# Intel i486 DX verification
+# Intel i486DX pipeline verification
 
-From the design directory, run `bash scripts/run_all.sh` with Verilator,
-Yosys, a C++ toolchain and GNU binutils on the path. Results below use
-Verilator 5.048 and Yosys 0.52. The [design README](../README.md) lists
-the ROM fixtures for the optional firmware checks. [i486DX issue](https://github.com/hevangel/ai_hw_engineer/issues/399)
+The two reset ROM runs passed on Verilator 5.048.
 
-| Check | Result |
-| --- | --- |
-| Cache array | 3,115 directed lookups passed across all ways and sets, including all 16 store masks. Yosys proved the invariants at representative set zero and found a reachable fill followed by a hit. |
-| Cache controller | Directed fill, replacement, store, bypass, snoop and stalled-transfer cases passed. Eight-step SAT checks passed against an abstracted array, with a reachable fill. |
-| Native bus sequencer | The pin-level simulation passed wait-state, cache-burst, dynamic width and physical lane checks, plus READY#/BRDY#, HOLD, LOCK#, BOFF# restart, AHOLD, the two-cycle INTA handshake, data parity on accepted physical lanes, and PLOCK# during cache-fill and narrow-bus continuations. Eight-step SAT checks passed with a reachable transfer. |
-| Processor reset program | The transaction top and native bus with 32-, 16-, and 8-bit reads reached HLT with 41 exact post-instruction addresses and 61 instruction bus words per run. The program checked reset, BSWAP, XADD, CMPXCHG, misaligned transfers, INVD, WBINVD, x87 arithmetic, FERR#, IGNNE# and A20M# cache aliasing. |
-| Protected-mode paging ROM | Passed with exact faulting EIPs and error codes for three #PF, two #AC and one #GP. PTE read counts were 2/1/2/1/1 across one TLB set, exercising replacement and single-page INVLPG. The bus monitor verified PCD/PWT on both halves of a split read and observed no data write for the faulting unaligned store. It also verified that locked PDE and PTE rereads preserve concurrent changes and use the updated page frame. |
-| Hardware IRQ and snoop ROM | The native pins delivered the second INTA byte as the vector and used four recovery clocks. The handler returned through IRET with the expected stack frame. AHOLD/EADS# invalidated a cached line and exposed the externally updated memory. |
-| Bochs legacy BIOS | The pinned 64 KiB image reached PIC initialization after 313,882 retirements. The bench matched 45 I/O transactions at their exact instruction offsets and verified keyboard initialization, the RTC-derived tick count, and timer and video vectors. |
-| Bochs VGA option ROM | The pinned 32 KiB image entered at `C000:0003` and installed INT 10h at `C000:0147`. The BIOS data area showed 80-column mode 3, and the bench found the system BIOS banner in text memory after returning to `F000:E232` at 554,272 retirements. |
-| Bochs POST and FreeDOS 1.4 | POST completed at INT 19h after 596,332 retirements with one ATA disk detected. The BIOS loaded the MBR at `0000:7C00` with DL=`80h`. FreeCOM printed `I486 DOS BOOT OK` after 3,241,984 retirements, 370 ATA sector reads, and 1,016 timer IRQs. |
-| Windows 3.1 standard mode | The PCjs disk booted PC DOS 3.30, loaded HIMEM, and launched `WIN /S`. Program Manager received `WM_CREATE` and `WM_PAINT` on both cores. The i486DX word interface reached the paint check after 13,857,826 retirements. The i386DX pins reached it after 14,487,930 retirements. Both observed 95,834 VGA aperture writes. |
-| Lint and synthesis | Both processor tops passed Verilator lint. The cache controller and native bus sequencer passed Yosys generic synthesis and structural checks. |
+- The normal ROM jumped from physical `FFFFFFF0h`, discarded a pending
+  wrong-path fetch, and retired 35 instructions through HLT. Twelve
+  NOPs and four dependent register ADDs retired on consecutive clocks.
+- The instruction queue reached 32 bytes during a stalled load. The
+  base-register dependency introduced one address-generation stall.
+- The write buffer reached four entries, drained six writes in order,
+  and the load after those writes returned the last stored value.
+- The second ROM stopped on an unsupported instruction with the older
+  retirements and faulting instruction pointer intact.
 
-The shared core also passed the existing 386 lint and review scripts in
-`design/intel_80386/intel_80386dx/scripts/`. The DX review passed 86 checks and the SX
-review passed 15 checks.
+```sh
+design/intel_80486dx/scripts/run_sim.sh
+```
 
-The boot test uses the word-transaction interface with modeled peripherals.
-The ATA fixture exercises read-only PIO16, and the simulated PIT uses an
-accelerated IRQ0 period. The DOS disk copy runs a minimal conventional-memory
-startup with the upstream kernel and command interpreter.
+Yosys 0.52 synthesized and passed structural checks on the prefetch
+queue, write buffer and page walker.
 
-Full integer and x87 instruction coverage, composite-operand alignment,
-remaining native bus behavior and physical validation are still open.
+```sh
+for block in prefetch write_buffer page_walk; do
+    yosys -p "read_verilog -sv design/intel_80486dx/src/intel_80486dx_$block.sv; synth -noabc -top intel_80486dx_$block; check -assert"
+done
+```
+
+## Unified L1 verification
+
+The integrated cache ROM retired 14 instructions. It read reset CR0
+`60000010h`, enabled cache fills, and read an instruction-cache line
+through the data port. The trace matched 16 external data read beats
+across four fills and three enabled-byte write beats for two stores.
+It exercised unaligned accesses, a cache-hit write-through, and a write
+miss with no allocation. A second bench passed four-way tree
+replacement, CD/NW, snoop, rejected final-beat KEN, and flush checks.
+
+Yosys 0.52 passed hierarchy and structural checks on the L1 controller
+with the shared tag and storage array.
+
+```sh
+yosys -p 'read_verilog -sv design/i486_reference/src/i486_reference_cache.sv design/intel_80486dx/src/intel_80486dx_l1.sv; hierarchy -check -top intel_80486dx_l1; proc; opt; check -assert'
+```
+
+## OS bring-up
+
+`scripts/run_boot_probe.sh` checks fixed instruction and machine-state
+checkpoints using the archived Linux kernel and Bochs system BIOS.
+The Linux checkpoint requires the ten PIC writes, the expected initial
+page directory and page-table endpoints, the loaded CR3, paging enabled
+and the exact branch into the C kernel entry point. The BIOS checkpoint
+requires the cold-start DMA and CMOS I/O, clearance of seeded BIOS
+data-area RAM, the final string registers and the first POST call target.
+
+`scripts/run_os_boot.sh` connects the pipeline to the existing Linux
+motherboard and the Windows POST, VGA and ATA fixture. Both runs keep
+their existing end-to-end checks for Linux user-space tests and the
+Windows 3.1 Program Manager paint event. The standalone Intel pipeline
+passed the Linux 1.2.13 user-space checks at 35,999,744 clocks with
+1,045 timer interrupts, 455 disk interrupts and 452 sectors read. The
+kernel confirmed supervisor write protection, loaded its task register
+and completed hardware task switches. It mounted the Minix root, ran
+the syscall, demand-paging, fork and copy-on-write tests, and executed
+the original Slackware shell. The shell printed `LINUX BRINGUP OK`.
+The separate Intel 386DX fixture passed the same checks at 83,279,872
+clocks with 2,272 timer interrupts, 455 disk interrupts and 452 sectors.
+
+The Windows 3.1 fixture passed Bochs POST, booted the master and volume
+boot records and ran PC DOS through `WIN /S`. DOSX brought up protected
+mode and DPMI. The loader resumed after code and data segment faults
+and initialized the display. Program Manager received `WM_CREATE` at
+11,739,463 retired instructions and `WM_PAINT` at 11,876,222 retired
+instructions. The fixture recorded 95,834 VGA writes.
+
+`scripts/run_sim.sh` checks nonidentity 4 KiB paging, accessed and dirty
+updates, read-only page handling with CR0.WP set and clear, absent-page
+rejection, invalidation and user-page permissions. A separate ROM checks
+the software INT and IRET addresses, the FLAGS/CS/IP stack frame and IF
+in both contexts. It also checks far-pointer widths, a protected far
+jump through a 32-bit pointer, a round trip through immediate task
+jumps, and PUSHAD and POPAD on a paged 16-bit stack. The ROM checks
+writes across noncontiguous physical pages and
+verifies that an absent second page raises #PF before the first half is
+written. Existing checks include descriptor queries, memory-source IMUL,
+#UD and #NP fault delivery, x87 fault retry, and repeated 16-bit port
+transfers.
+
+The IRQ gate test checks 16-bit and 32-bit interrupt frames, exact IRET state,
+trap-gate IF preservation, the exception error-code frame, IDT bounds,
+gate DPL, call-gate parameter copying, both directions of a ring-0/ring-3
+transition, and privilege checks when a far jump names an available TSS.
+The task-switch test checks rejection of a busy destination, the exact
+saved EIP and context, activation and descriptor updates, two CR3
+reloads and round-trip register restoration between rings 0 and 3.
+Yosys structurally checked
+the IRQ gate and task-switch sequencer as standalone modules.
+
+The original DOS POV-Ray 3.1g release booted through PC DOS in the Bochs
+fixture and rendered a self-contained sphere at 8 × 6 pixels. The
+renderer returned successfully after 31,158 x87 instruction completions
+and zero rejected x87 opcodes. Its Targa file matched the DOSBox
+reference byte for byte, with SHA-256
+`32779813bfb1952fa91d70e9eb4d2a801c5e5ff079f159696b98c393b18d99d2`.
+A separate run of the bundled `TORUS1.POV` scene reached parsing and
+completed 15,807 x87 instructions within 120 million cycles.
+
+Quake 1.06 shareware under FreeDOS initialized 320 × 200 VGA, began
+`demo1.dem` playback and loaded the Necropolis. The original DOS
+executable ran with `-mem 8 -nosound -nomouse -nojoy -nocdaudio -condebug
++timedemo demo1`. The 400-million-cycle run completed 146,723 x87 instructions
+with zero rejected opcodes. It stopped during demo playback before printing
+a timedemo score. The DOSBox reference run completed 969 frames.
+
+A 16-bit far jump through a TSS had previously substituted the upper
+half of the old ESP for the incoming EFLAGS. Correcting that writeback
+left CWSDPMI in the mode specified by the task. The fixture delivers
+vector `88h` after CWSDPMI reprograms the master PIC, supplies a
+latched PIT count and handles chain-four VGA addressing. Directed tests
+cover virtual-8086 task entry, an extended interrupt frame and IRETD,
+and one allowed and one denied I/O port. The Linux 1.2.13 and Windows
+3.1 boot regressions passed with these changes.
+
+Full segmentation checks, architectural fault coverage and native pin
+timing remain open. Verilator ran the complete CPU. The Yosys results
+cover the modules listed above.
