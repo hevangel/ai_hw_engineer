@@ -103,6 +103,13 @@ These are recorded rather than hidden:
 8. **No formal properties for the system.** `formal/` is empty; the reused
    chip models carry their own proofs.
 
+### Synthesis note
+
+`run_synth.sh` stops in Yosys 0.33 while elaborating `amd_am2901.sv` (`always_latch` register file:
+"No latch inferred ... mem2reg"). The same failure occurs at the commit before any peripheral was
+added, so it is a toolchain issue with the shared Am2901 model, not with the new devices; the
+peripheral modules themselves have not been through synthesis in this environment.
+
 ## 5. Reproduction
 
 ```

@@ -33,6 +33,21 @@ The Am2901 slice first appeared in **1975** (contemporary August 1975
 is documented as existing **by 1978**, with its exact introduction year not
 established ([chip profile](../../design/amd_am29xx/amd_am2910/README.md)).
 
+## Peripherals (host-media ports, checked against SIMH)
+
+| Device | Code | Check |
+| --- | --- | --- |
+| LP08 line printer | 066 | output vs SIMH |
+| DK8-EA clock | 013 | register/skip behaviour; tick from host |
+| RX8E / RX01 floppy | 075 | disk image and memory vs SIMH |
+| RK8E / RK05 disk (DMA) | 074 | disk image and memory vs SIMH |
+| TM8E / TU10 tape (one drive) | 070-072 | tape image and memory vs SIMH |
+
+Run with `TB=work/obj_new/Vtb_top python3 scripts/test_periph8.py` after `. work/env.sh`.
+Not built: TC08 DECtape. Simplifications: RK8E ignores memory-extension fields, RX8E has no
+RX02 or timing, TM8E compare mode only reads and units 1-7 are absent. MAINDEC-8E D0AB, D0BB,
+D0DB, D0EB and D0GC pass in full lockstep with SIMH; D0CC passes the first 60,000 instructions.
+
 ## Web interface and waveform
 
 ![PDP-8 web front panel and live waveform](assets/web-interface-waveform.png)
