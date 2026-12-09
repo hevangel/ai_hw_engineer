@@ -77,6 +77,9 @@ module pdp1_dt (
   assign mwdata_o = mwdata_q;
   assign mwe_o = mwe_q && ph_b_i;
 
+  // The engine works on a set of blocking temporaries copied from the
+  // registers at the top of the cycle (SIMH globals); the waiver is local.
+  /* verilator lint_off BLKSEQ */
   // ---- working set (combinational temporaries of the engine block; every
   // one is loaded from the registers at the top of each active cycle)
   logic [17:0] w_sa, w_sb, w_db, w_st, w_maddr, w_mwdata;
@@ -157,13 +160,14 @@ module pdp1_dt (
 
   task automatic newfnc(input logic [17:0] newsta);
     logic signed [31:0] oldpos;
-    int fnc, dir, blk, newpos;
+    int fnc, blk, newpos;
+    logic dir;
     logic qrez, qfez;
     oldpos = w_pos;
     setpos();
     w_st = newsta;
     fnc = int'(w_st[2:0]);
-    dir = int'(w_st[3]);
+    dir = w_st[3];
     if (oldpos == w_pos) w_pos = dir ? w_pos - 1 : w_pos + 1;
     blk = lin2bl(w_pos);
     qrez = w_pos < EZLIN;
@@ -252,10 +256,11 @@ module pdp1_dt (
   endfunction
 
   task automatic svc();
-    int mot, dir, fnc, blk, wrd, relpos, ma;
+    int mot, fnc, blk, wrd, relpos, ma;
+    logic dir;
     logic [17:0] hdr;
     mot = int'(w_st[5:3]);
-    dir = mot & 1;
+    dir = w_st[3];
     fnc = int'(w_st[2:0]);
     if ((mot & ~1) == S_DECF) begin
       setpos();
@@ -290,7 +295,7 @@ module pdp1_dt (
               wrd = (relpos - HTLIN) / WSIZE;
               w_maddr = 18'(blk * BSIZE + wrd);
               w_mrd = 1'b1;               // dtdb <- fbuf[ba] in phase B
-              w_mrev = dir != 0;
+              w_mrev = dir;
               w_sb = w_sb | B_DTF;
             end else begin
               ma = 2 * HTWRD + BSIZE - CSMWD - 1;
@@ -422,6 +427,7 @@ module pdp1_dt (
       end
     end
   end
+  /* verilator lint_on BLKSEQ */
 endmodule
 
 `endif
