@@ -33,6 +33,10 @@ module pdp1_am29xx (
     input  logic        sbs_req_i,
     input  logic        sbs16_i,
     input  logic        tick_i,
+    input  logic [17:0] ctl_i,
+    input  logic        pen_en_i,
+    input  logic [9:0]  pen_x_i,
+    input  logic [9:0]  pen_y_i,
     output logic [17:0] dt_maddr_o,
     input  logic [17:0] dt_mrdata_i,
     output logic [17:0] dt_mwdata_o,
@@ -214,6 +218,10 @@ module pdp1_am29xx (
       .sbs_enb_o(sbs_enb_o),
       .sbs_req_i(sbs_req_i),
       .tick_i(tick_i),
+      .ctl_i(ctl_i),
+      .pen_en_i(pen_en_i),
+      .pen_x_i(pen_x_i),
+      .pen_y_i(pen_y_i),
       .dt_req_i(dt_req),
       .io_skip_o(io_skip),
       .drm_dma_o(drm_dma),
@@ -363,8 +371,9 @@ module pdp1_am29xx (
         if (flag_sel_eff == 3'd7 || flag_sel_eff == 3'(i + 1)) flag_mask[i] = 1'b1;
       end
     end
-    flag_set = (uc.flag_we && uc.flag_set) ? flag_mask : 6'd0;
-    flag_clr = (uc.flag_we && !uc.flag_set) ? flag_mask : 6'd0;
+    // operate group: IR bit 3 selects set (stf) or clear (clf)
+    flag_set = (uc.flag_we && (uc.flag_dyn ? ir_q[3] : uc.flag_set)) ? flag_mask : 6'd0;
+    flag_clr = (uc.flag_we && !(uc.flag_dyn ? ir_q[3] : uc.flag_set)) ? flag_mask : 6'd0;
   end
 
   // Shift count = number of ONE bits in IR<8:0>.

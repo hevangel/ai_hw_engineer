@@ -1,0 +1,39 @@
+; Light pen and Spacewar! controls: plot three points, the pen is over the
+; second one (host --pen), so only that plot sets program flag 3; IOT 11 reads
+; the control boxes (host --ctl). M[100..102] = flag 3 after each plot,
+; M[103] = control word.
+.org 0
+        jmp main
+.org 0o200
+main:   clf 3
+        lac p1x
+        lio p1y
+        iot 7           ; plot (0,0) -> screen 511,511
+        jsp rec
+        lac p2x
+        lio p2y
+        iot 7           ; plot (+100,+40)
+        jsp rec
+        lac p3x
+        lio p3y
+        iot 7           ; plot (-200,-200)
+        jsp rec
+        iot 0o11        ; control boxes into IO
+        dio 0o103
+        hlt
+rec:    dap rret        ; store flag 3 into the next result word, clear it
+        cla
+        szf 3
+        lac one
+        dac i rptr
+        idx rptr
+        clf 3
+rret:   jmp 0
+rptr:   .word 0o100
+one:    .word 1
+p1x:    .word 0
+p1y:    .word 0
+p2x:    .word 0o062000  ; +100 in AC<0:9> (bits 17:8)
+p2y:    .word 0o024000  ; +40
+p3x:    .word 0o634000  ; -200 (ones' complement 10-bit)
+p3y:    .word 0o634000

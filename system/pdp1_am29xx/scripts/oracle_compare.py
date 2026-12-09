@@ -24,6 +24,8 @@ def read_rtl(path: Path):
         if len(parts) < 6:
             continue
         pc, ir, ac, io, ov, pf = (int(x, 8) for x in parts[:6])
+        # RTL flag word holds flag n in bit n-1; SIMH prints flag 1 as 040.
+        pf = int(f"{pf:06b}"[::-1], 2)
         rows.append({"pc": pc, "ir": ir, "ac": ac, "io": io, "ov": ov, "pf": pf})
     return rows
 
@@ -56,17 +58,17 @@ def main(names):
             a, b = rtl[index], simh[index]
             # SIMH history does not print the instruction word on one line in a
             # machine-readable column, so IR is compared only when available.
-            if (a["pc"], a["ac"], a["io"], a["ov"]) != (b["pc"], b["ac"], b["io"], b["ov"]):
+            if (a["pc"], a["ac"], a["io"], a["ov"], a["pf"]) != (b["pc"], b["ac"], b["io"], b["ov"], b["pf"]):
                 mismatch = index
                 break
         if mismatch is None:
-            print(f"{name}: {count} instructions match SIMH (pc/ac/io/ov); "
+            print(f"{name}: {count} instructions match SIMH (pc/ac/io/ov/pf); "
                   f"rtl={len(rtl)} simh={len(simh)}")
         else:
             a, b = rtl[mismatch], simh[mismatch]
             print(f"{name}: MISMATCH at instruction {mismatch}")
-            print(f"  rtl : pc={a['pc']:04o} ac={a['ac']:06o} io={a['io']:06o} ov={a['ov']}")
-            print(f"  simh: pc={b['pc']:04o} ac={b['ac']:06o} io={b['io']:06o} ov={b['ov']}")
+            print(f"  rtl : pc={a['pc']:04o} ac={a['ac']:06o} io={a['io']:06o} ov={a['ov']} pf={a['pf']:02o}")
+            print(f"  simh: pc={b['pc']:04o} ac={b['ac']:06o} io={b['io']:06o} ov={b['ov']} pf={b['pf']:02o}")
             failures += 1
     return 1 if failures else 0
 

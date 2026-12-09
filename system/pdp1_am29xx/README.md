@@ -28,7 +28,7 @@ ledger and the stated limits.
 | Area | State |
 | --- | --- |
 | 1961 instruction set (27 legal opcodes incl. `mus`/`dis`) | implemented in microcode and verified |
-| External oracle comparison | 100/100 instructions of seven directed programs match the SIMH PDP-1 exactly (PC/AC/IO/OV); two arithmetic defects remain (see below) |
+| External oracle comparison | 148 instructions of nine directed programs match the SIMH PDP-1 exactly (PC/AC/IO/OV/program flags); two arithmetic defects remain (see below) |
 | Verilator lint | clean (`-Wall` with documented local waivers) |
 | Synthesis | 6,350 cells, 360 latch bits, all inside the five Am2901 slices |
 | Console, typewriter, paper tape, Type 30 display | functional models, exercised by the panel demo |
@@ -38,7 +38,9 @@ ledger and the stated limits.
 | Type 24 serial drum (IOT 61-64) | memory and drum image identical to SIMH (`test_drum.py`) |
 | Spacewar! 3.1 | boots through the RIM loader and paper-tape reader (RPB I); core image at start equals SIMH's (`test_spacewar.py`), then runs 3M micro-cycles without an illegal instruction; **no instruction-level lockstep** (SIMH history drops rows) and no display/controls check |
 | Type 550 DECtape (IOT 01 pulses 03-07) | one transport (unit 1); SIMH motion/position model with an instruction time base; search, read, write, read-all, checksum, reverse complement-obverse. Memory and tape image identical to SIMH over a 1.4M-instruction run (`test_dectape.py`) |
-| Not built | Type 23 parallel drum, light pen |
+| Type 32 light pen, Spacewar! control boxes | pen sets flag 3 when a plot lands within 16 screen units of the host pen position (`--pen x,y`); IOT 11 reads the host control word (`--ctl`), as SIMH's `spacewar_switches` (`test_pen.py`, no SIMH run: SIMH needs its display library) |
+| Program flags, `lap` | `stf/clf n` (n = 7 all), `szf`, `lap` compared with SIMH (`tests/flags.pdp1`); fixed an assembler off-by-one in `stf/clf`, flags that could only be cleared, missing `lap`, and wrong Type 30 scaling for negative coordinates |
+| Not built | Type 23 parallel drum |
 
 What runs today: the machine boots from the front panel, executes the full
 1961 instruction set, plots points on the Type 30 model, types concise-coded

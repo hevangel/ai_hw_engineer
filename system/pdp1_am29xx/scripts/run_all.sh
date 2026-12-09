@@ -10,7 +10,7 @@ cd "$ROOT"
 sh "$SYSTEM/scripts/run_lint.sh"
 sh "$SYSTEM/scripts/build_sim.sh"
 
-for test in smoke arith logic shift jumps skip index operate eac demo; do
+for test in smoke arith logic shift jumps skip index operate flags eac demo; do
   python3 "$SYSTEM/scripts/pdp1asm.py" "$SYSTEM/tests/$test.pdp1" \
       --hex "$SYSTEM/work/$test.hex" --listing "$SYSTEM/work/$test.lst" > /dev/null
   "$SYSTEM/work/obj/Vpdp1_am29xx" --batch \
@@ -27,6 +27,7 @@ python3 "$SYSTEM/scripts/test_drum.py"
 python3 "$SYSTEM/scripts/test_drumsbs.py"
 python3 "$SYSTEM/scripts/test_dectape.py"
 python3 "$SYSTEM/scripts/test_spacewar.py"
+python3 "$SYSTEM/scripts/test_pen.py"
 
 sh "$SYSTEM/scripts/run_synth.sh"
 echo "regression complete"

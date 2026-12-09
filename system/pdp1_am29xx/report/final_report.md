@@ -90,7 +90,7 @@ silent fall-through that only a real program exposed.
 - **Device oracle coverage.** Line printer, serial drum, completion breaks and the paper-tape
   boot of Spacewar! 3.1 are compared with SIMH (`test_lpt/drum/drumsbs/spacewar.py`); the
   clock is checked against its host tick only. Typewriter, punch and the Type 30 point plot
-  are functional models checked through the panel demo. The parallel drum and the light pen are not built.
+  are functional models checked through the panel demo. The light pen and control boxes are checked against expected values (`test_pen.py`; SIMH's pen needs its display library). The parallel drum is not built.
 - **Type 550 DECtape** is compared with SIMH (`test_dectape.py`): memory and tape image are identical
   after search, write, reverse search, read-all and read with checksum. One transport only; off-reel,
   deselect-while-moving and write lock are not modelled.
@@ -119,15 +119,15 @@ silent fall-through that only a real program exposed.
 sh system/pdp1_am29xx/scripts/build_sim.sh
 # 2. run the directed programs on the RTL
 docker run --rm -v "$PWD:/work" -w /work ai-hw-engineer:latest \
-    bash system/pdp1_am29xx/scripts/run_all.sh arith logic shift jumps skip index operate smoke demo
+    bash system/pdp1_am29xx/scripts/run_all.sh arith logic shift jumps skip index operate flags smoke demo
 # 3. run the same images on the pinned SIMH container
 sh system/pdp1_am29xx/scripts/build_oracle.sh     # builds work/bin_pdp1
 mkdir -p work/oracle && cp work/bin_pdp1 system/pdp1_am29xx/scripts/oracle.Dockerfile work/oracle/
 docker build -f work/oracle/oracle.Dockerfile -t pdp1-oracle:local work/oracle
 docker run --rm -v "$PWD:/work" -w /work pdp1-oracle:local \
-    bash system/pdp1_am29xx/scripts/oracle_simh.sh arith logic shift jumps skip index operate smoke demo
+    bash system/pdp1_am29xx/scripts/oracle_simh.sh arith logic shift jumps skip index operate flags smoke demo
 # 4. compare
-python3 system/pdp1_am29xx/scripts/oracle_compare.py arith logic shift jumps skip index operate smoke demo
+python3 system/pdp1_am29xx/scripts/oracle_compare.py arith logic shift jumps skip index operate flags smoke demo
 ```
 
 The oracle container is built from Ubuntu 24.04 with SIMH built at commit

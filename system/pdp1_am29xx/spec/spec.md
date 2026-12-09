@@ -277,7 +277,8 @@ Shift subcodes (`IR[12:9]`): 1 RAL, 2 RIL, 3 RCL, 5 SAL, 6 SIL, 7 SCL,
 | 061-064 | Type 24 serial drum: DRD/DWR, DBL/DCN, DTD skip, DSE/DSP skip | SIMH `pdp1_drm.c` |
 | 033 | check status | I/O status word incl. sequence-break bit |
 | 054 / 055 | leave / enter sequence break mode | SBS enable flip-flop |
-| 011 | control word (Spacewar!) | test word switches, per the CHM revision comment |
+| 011 | control word (Spacewar!) | host control boxes into IO, as SIMH `spacewar_switches` |
+| 007 (pen) | light pen | a plot within 16 units of the pen sets program flag 3 |
 
 Sequence break: when enabled and a device raises a break request, the
 machine finishes the current instruction and executes the documented

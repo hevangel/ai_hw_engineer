@@ -83,7 +83,10 @@ SUB_CLA:    a=ZERO, b=AC, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, seq=CRTN, cc=TRU
 SUB_CLI:    a=ZERO, b=IO, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, seq=CRTN, cc=TRUE
 SUB_CMA:    a=AC, b=AC, d=ONES, src=DA, fn=XOR, cn=0, dest=3, seq=CRTN, cc=TRUE
 SUB_LAT:    a=AC, b=AC, d=TW, src=DA, fn=OR, cn=0, dest=3, seq=CRTN, cc=TRUE
+; flag n = IR<2:0> (7 = all), set when IR bit 3 (010) is one, else clear
 SUB_FLAGS:  flag_we, flag_dyn, src=DZ, dest=1, seq=CRTN, cc=TRUE
+; lap: AC |= OV'PC (SIMH EPC_WORD)
+SUB_LAP:    a=AC, b=AC, d=EPC, src=DA, fn=OR, cn=0, dest=3, seq=CRTN, cc=TRUE
 SUB_HALT:   halt, src=DZ, dest=1, seq=JMAP, next=HALT_WAIT
 
 ; --------------------------------------------------------------- opcodes
@@ -368,9 +371,10 @@ H_IOT:      seq=JMAP, disp=DEV, src=DZ, dest=1
 @org 0x5E1
 H_OPR:      seq=CJS, cc=IR_A7, next=SUB_CLA
             seq=CJS, cc=IR_A10, next=SUB_LAT
+            seq=CJS, cc=IR_A6, next=SUB_LAP
             seq=CJS, cc=IR_A9, next=SUB_CMA
             seq=CJS, cc=IR_A11, next=SUB_CLI
-            seq=CJS, cc=IR_A3, next=SUB_FLAGS
+            seq=CJS, cc=IR_A2_0, next=SUB_FLAGS
             seq=CJS, cc=IR_A8, next=SUB_HALT
             seq=JMAP, next=F0, src=DZ, dest=1
 

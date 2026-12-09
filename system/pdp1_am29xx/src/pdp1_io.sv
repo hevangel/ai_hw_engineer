@@ -17,6 +17,10 @@ module pdp1_io (
     // Device strobe from the microcode.
     input  logic        dev_strobe_i,
     input  logic        tick_i,
+    input  logic [17:0] ctl_i,          // Spacewar! control boxes (IOT 11)
+    input  logic        pen_en_i,       // light pen over the screen
+    input  logic [9:0]  pen_x_i,        // pen position, display coordinates 0..1022
+    input  logic [9:0]  pen_y_i,
     input  logic        dt_req_i,
     output logic        io_skip_o,
     output logic        drm_dma_o,
@@ -140,13 +144,21 @@ module pdp1_io (
   // independent SIMH Type 30 model.
   function automatic logic [9:0] dac_scale(input logic [9:0] value);
     if (value[9]) begin
-      dac_scale = {1'b0, value[8:0]} ^ 10'h100;
+      dac_scale = {1'b0, value[8:0]};          // SIMH: x ^= 01000 (clear the sign)
     end else begin
       dac_scale = value + 10'd511;
     end
   endfunction
 
   assign dpy_x_c = dac_scale(ac_i[17:8]);
+  // Light pen (SIMH display_point): a plotted point within a 4-pixel radius of
+  // the pen on the half-resolution screen sets program flag 3.
+  logic        pen_hit;
+  logic signed [10:0] pen_dx, pen_dy;
+  assign pen_dx = {2'b00, dpy_x_c[9:1]} - {2'b00, pen_x_i[9:1]};
+  assign pen_dy = {2'b00, dpy_y_c[9:1]} - {2'b00, pen_y_i[9:1]};
+  assign pen_hit = dev_strobe_i && dev_i == DEV_DPY && pen_en_i &&
+                   (32'(pen_dx * pen_dx) + 32'(pen_dy * pen_dy) <= 32'd16);
   assign dpy_y_c = dac_scale(io_i[17:8]);
 
   // ------------------------------------------------------- Type 64 line printer
@@ -387,7 +399,7 @@ module pdp1_io (
       dpy_stb_q <= 1'b0;
       kbd_pop_q <= 1'b0;
       tape_pop_q <= 1'b0;
-      flag_q <= (flag_q & ~flag_clr_i) | flag_set_i;
+      flag_q <= (flag_q & ~flag_clr_i) | flag_set_i | {3'b000, pen_hit, 2'b00};
 
       if (sbs_set_i) sbs_enb_q <= 1'b1;
       if (sbs_clr_i) sbs_enb_q <= 1'b0;
@@ -434,7 +446,7 @@ module pdp1_io (
             dpy_int_q <= pulse_i[2:0];
             dpy_stb_q <= 1'b1;
           end
-          DEV_CONTROL: devdata_q <= tw_i;
+          DEV_CONTROL: devdata_q <= ctl_i;
           DEV_CLOCK: devdata_q <= {2'd0, clk_cnt_q};
           DEV_STATUS: begin
             devdata_q <= {14'd0, sbs_pend_q, sbs_enb_q, tape_valid_i, kbd_valid_i};

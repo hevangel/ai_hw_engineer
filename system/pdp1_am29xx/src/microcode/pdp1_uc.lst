@@ -31,7 +31,8 @@
 01e  000a09ea000800000000000000  SUB_CMA          a=AC, b=AC, d=ONES, src=DA, fn=XOR, cn=0, dest=3, seq=CRTN, cc=TRUE
 01f  000a09ba002400000000000000  SUB_LAT          a=AC, b=AC, d=TW, src=DA, fn=OR, cn=0, dest=3, seq=CRTN, cc=TRUE
 020  000a088e000000000084000000  SUB_FLAGS        flag_we, flag_dyn, src=DZ, dest=1, seq=CRTN, cc=TRUE
-021  0182008e000000008000000000  SUB_HALT         halt, src=DZ, dest=1, seq=JMAP, next=HALT_WAIT
+021  000a09ba004000000000000000  SUB_LAP          a=AC, b=AC, d=EPC, src=DA, fn=OR, cn=0, dest=3, seq=CRTN, cc=TRUE
+022  0182008e000000008000000000  SUB_HALT         halt, src=DZ, dest=1, seq=JMAP, next=HALT_WAIT
 0f0  000e008e000000000000000000  DTEV0            src=DZ, dest=1
 0f1  0022008e000000000000000000  DTEV1            seq=JMAP, next=F0, src=DZ, dest=1
 0f8  00000080000000000000000000  JZ               seq=JZ
@@ -297,8 +298,9 @@
 5d1  0002008e000000000000080000  H_IOT            seq=JMAP, disp=DEV, src=DZ, dest=1
 5e1  01c16080000000000000000000  H_OPR            seq=CJS, cc=IR_A7, next=SUB_CLA
 5e2  01f17880000000000000000000                   seq=CJS, cc=IR_A10, next=SUB_LAT
-5e3  01e17080000000000000000000                   seq=CJS, cc=IR_A9, next=SUB_CMA
-5e4  01d18080000000000000000000                   seq=CJS, cc=IR_A11, next=SUB_CLI
-5e5  02018880000000000000000000                   seq=CJS, cc=IR_A3, next=SUB_FLAGS
-5e6  02116880000000000000000000                   seq=CJS, cc=IR_A8, next=SUB_HALT
-5e7  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
+5e3  02119080000000000000000000                   seq=CJS, cc=IR_A6, next=SUB_LAP
+5e4  01e17080000000000000000000                   seq=CJS, cc=IR_A9, next=SUB_CMA
+5e5  01d18080000000000000000000                   seq=CJS, cc=IR_A11, next=SUB_CLI
+5e6  0201a080000000000000000000                   seq=CJS, cc=IR_A2_0, next=SUB_FLAGS
+5e7  02216880000000000000000000                   seq=CJS, cc=IR_A8, next=SUB_HALT
+5e8  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1

@@ -31,6 +31,8 @@ static unsigned long sbs_every = 0;
 static FILE *lpt_fp = nullptr;
 static unsigned long tick_every = 0;
 static bool sbs16 = false;
+static unsigned ctl_word = 0;
+static int pen_x = -1, pen_y = -1;
 static std::string tape_path;
 static long stop_pc = -1;
 static std::vector<uint32_t> drum(131072, 0);
@@ -206,6 +208,8 @@ int main(int argc, char **argv) {
     else if (a == "--tw" && i + 1 < argc) tw = std::strtoul(argv[++i], nullptr, 8);
     else if (a == "--ss" && i + 1 < argc) ss = std::strtoul(argv[++i], nullptr, 8);
     else if (a == "--sbs16") sbs16 = true;
+    else if (a == "--ctl" && i + 1 < argc) ctl_word = std::strtoul(argv[++i], nullptr, 8);
+    else if (a == "--pen" && i + 1 < argc) std::sscanf(argv[++i], "%d,%d", &pen_x, &pen_y);
     else if (a == "--tick" && i + 1 < argc) tick_every = std::strtoul(argv[++i], nullptr, 0);
     else if (a == "--tape" && i + 1 < argc) tape_path = argv[++i];
     else if (a == "--stop-pc" && i + 1 < argc) stop_pc = std::strtol(argv[++i], nullptr, 8);
@@ -223,6 +227,10 @@ int main(int argc, char **argv) {
   m.top->kbd_valid_i = 0;
   m.top->sbs_req_i = 0;
   m.top->sbs16_i = sbs16;
+  m.top->ctl_i = ctl_word;
+  m.top->pen_en_i = pen_x >= 0;
+  m.top->pen_x_i = pen_x < 0 ? 0 : pen_x;
+  m.top->pen_y_i = pen_y < 0 ? 0 : pen_y;
   m.top->host_we_i = 0;
   m.top->rst_n_i = 0;
   m.top->resume_i = 0;

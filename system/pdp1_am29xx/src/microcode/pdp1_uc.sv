@@ -93,7 +93,8 @@ module pdp1_uc (
       12'h01e: word_o = 104'h000a09ea000800000000000000;  // SUB_CMA a=AC, b=AC, d=ONES, src=DA, fn=XOR, cn=0, dest=3, seq=CRTN, cc=TRUE
       12'h01f: word_o = 104'h000a09ba002400000000000000;  // SUB_LAT a=AC, b=AC, d=TW, src=DA, fn=OR, cn=0, dest=3, seq=CRTN, cc=TRUE
       12'h020: word_o = 104'h000a088e000000000084000000;  // SUB_FLAGS flag_we, flag_dyn, src=DZ, dest=1, seq=CRTN, cc=TRUE
-      12'h021: word_o = 104'h0182008e000000008000000000;  // SUB_HALT halt, src=DZ, dest=1, seq=JMAP, next=HALT_WAIT
+      12'h021: word_o = 104'h000a09ba004000000000000000;  // SUB_LAP a=AC, b=AC, d=EPC, src=DA, fn=OR, cn=0, dest=3, seq=CRTN, cc=TRUE
+      12'h022: word_o = 104'h0182008e000000008000000000;  // SUB_HALT halt, src=DZ, dest=1, seq=JMAP, next=HALT_WAIT
       12'h0f0: word_o = 104'h000e008e000000000000000000;  // DTEV0 src=DZ, dest=1
       12'h0f1: word_o = 104'h0022008e000000000000000000;  // DTEV1 seq=JMAP, next=F0, src=DZ, dest=1
       12'h0f8: word_o = 104'h00000080000000000000000000;  // JZ seq=JZ
@@ -359,11 +360,12 @@ module pdp1_uc (
       12'h5d1: word_o = 104'h0002008e000000000000080000;  // H_IOT seq=JMAP, disp=DEV, src=DZ, dest=1
       12'h5e1: word_o = 104'h01c16080000000000000000000;  // H_OPR seq=CJS, cc=IR_A7, next=SUB_CLA
       12'h5e2: word_o = 104'h01f17880000000000000000000;  //  seq=CJS, cc=IR_A10, next=SUB_LAT
-      12'h5e3: word_o = 104'h01e17080000000000000000000;  //  seq=CJS, cc=IR_A9, next=SUB_CMA
-      12'h5e4: word_o = 104'h01d18080000000000000000000;  //  seq=CJS, cc=IR_A11, next=SUB_CLI
-      12'h5e5: word_o = 104'h02018880000000000000000000;  //  seq=CJS, cc=IR_A3, next=SUB_FLAGS
-      12'h5e6: word_o = 104'h02116880000000000000000000;  //  seq=CJS, cc=IR_A8, next=SUB_HALT
-      12'h5e7: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
+      12'h5e3: word_o = 104'h02119080000000000000000000;  //  seq=CJS, cc=IR_A6, next=SUB_LAP
+      12'h5e4: word_o = 104'h01e17080000000000000000000;  //  seq=CJS, cc=IR_A9, next=SUB_CMA
+      12'h5e5: word_o = 104'h01d18080000000000000000000;  //  seq=CJS, cc=IR_A11, next=SUB_CLI
+      12'h5e6: word_o = 104'h0201a080000000000000000000;  //  seq=CJS, cc=IR_A2_0, next=SUB_FLAGS
+      12'h5e7: word_o = 104'h02216880000000000000000000;  //  seq=CJS, cc=IR_A8, next=SUB_HALT
+      12'h5e8: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
       default: ;
     endcase
   end

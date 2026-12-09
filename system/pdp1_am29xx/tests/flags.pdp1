@@ -1,0 +1,27 @@
+; Program flags and lap: stf/clf on single flags and all (7), szf tests,
+; lap (AC |= OV'PC). Compared instruction by instruction with SIMH (PC, AC,
+; IO, OV and the program-flag word).
+.org 0
+        jmp main
+.org 0o100
+big:    .word 0o377777
+one:    .word 1
+.org 0o200
+main:   stf 1
+        stf 3
+        stf 6
+        szf 3           ; skip if flag 3 is zero: not taken
+        clf 3
+        szf 3           ; taken
+        hlt
+        stf 7           ; all flags
+        clf 1
+        szf i 1         ; skip if flag 1 is one: not taken
+        clf 7
+        cla
+        lap             ; AC = PC of the next instruction (OV = 0)
+        lac big
+        add one         ; OV on
+        cla lap         ; AC = OV'PC with OV in bit 0
+        szo
+        hlt
