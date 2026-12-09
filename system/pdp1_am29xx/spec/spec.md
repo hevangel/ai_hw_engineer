@@ -271,14 +271,17 @@ Shift subcodes (`IR[12:9]`): 1 RAL, 2 RIL, 3 RCL, 5 SAL, 6 SIL, 7 SCL,
 | 04 | typewriter keyboard input | panel key queue, `tyi` returns the character |
 | 05, 06 | paper-tape punch | punched output queue (binary/alphanumeric) |
 | 07 | Type 30 display point plot | X = AC[17:8], Y = IO[17:8], intensity = pulse bits |
+| 032 | clock: 1 ms counter 0-59999 (host tick), returned in IO | SIMH `pdp1_clk.c` |
+| 045 | Type 64 line printer: pulse 1x fill, 2x space, 0 print | SIMH `pdp1_lp.c` |
+| 061-064 | Type 24 serial drum: DRD/DWR, DBL/DCN, DTD skip, DSE/DSP skip | SIMH `pdp1_drm.c` |
 | 033 | check status | I/O status word incl. sequence-break bit |
 | 054 / 055 | leave / enter sequence break mode | SBS enable flip-flop |
 | 011 | control word (Spacewar!) | test word switches, per the CHM revision comment |
 
 Sequence break: when enabled and a device raises a break request, the
 machine finishes the current instruction and executes the documented
-four-cycle sequence: `M[0] ← AC`, `M[1] ← PC`, `PC ← 2`. The device model
-raises break requests on display frame completion and on typewriter input.
+four-cycle sequence: `M[0] ← AC`, `M[1] ← PC`, `PC ← 2`. Drum transfer end, line-printer
+print/space end and the clock's 32 ms tick request a break; display and typewriter do not.
 This is the one-channel system; the 16-channel option is out of profile.
 
 Paper-tape format: the RIM loader format used by the DEC "read-in mode" is

@@ -78,7 +78,7 @@ silent fall-through that only a real program exposed.
 
 ## What was not verified
 
-- **Spacewar! 4.1 is not run.** `sw41f.rim` is archived with provenance
+- **Spacewar! 3.1 boots (core image at start equals SIMH's) but has no instruction lockstep or display check; Spacewar! 4.1 is not run.** `sw41f.rim` is archived with provenance
   (bitsavers, CHM 2005 modification of the 2/20/63 source). Booting it needs
   the paper-tape read-in path and the display break timing, which are open.
   SIMH itself needs the tape attached to its PTR device to boot the RIM image,
@@ -87,10 +87,14 @@ silent fall-through that only a real program exposed.
   same opcodes; this machine implements the 1961 handbook's multiply/divide
   *step* definitions, so those two instructions are excluded from the diff.
   They are covered by the handbook rule and by directed runs only.
-- **I/O devices have no external oracle.** Typewriter, reader, punch and the
-  Type 30 point plot are functional models checked through the panel demo; no
-  independent device model was compared.
-- **Sequence break** is implemented but not exercised by authentic software.
+- **Device oracle coverage.** Line printer, serial drum, completion breaks and the paper-tape
+  boot of Spacewar! 3.1 are compared with SIMH (`test_lpt/drum/drumsbs/spacewar.py`); the
+  clock is checked against its host tick only. Typewriter, punch and the Type 30 point plot
+  are functional models checked through the panel demo. DECtape (Type 550), the parallel
+  drum, light pen and the 16-channel sequence break are not built.
+- **SIMH's one-channel break saves AC, PC and IO to words 0-2 and enters at 3**; this RTL
+  follows the handbook (AC to 0, PC to 1, enter at 2). The drum-break test is written to run
+  under both.
 - **Formal properties** for the guard-bit/EAC/overflow/shift contracts are
   written into the specification but not yet in an SBY task.
 

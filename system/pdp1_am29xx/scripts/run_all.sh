@@ -24,6 +24,7 @@ python3 "$SYSTEM/scripts/test_lpt.py"
 python3 "$SYSTEM/scripts/test_clock.py"
 python3 "$SYSTEM/scripts/test_drum.py"
 python3 "$SYSTEM/scripts/test_drumsbs.py"
+python3 "$SYSTEM/scripts/test_spacewar.py"
 
 sh "$SYSTEM/scripts/run_synth.sh"
 echo "regression complete"

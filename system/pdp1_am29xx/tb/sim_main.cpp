@@ -30,6 +30,8 @@
 static unsigned long sbs_every = 0;
 static FILE *lpt_fp = nullptr;
 static unsigned long tick_every = 0;
+static std::string tape_path;
+static long stop_pc = -1;
 static std::vector<uint32_t> drum(131072, 0);
 static std::string drum_path, memout_path;
 
@@ -169,6 +171,7 @@ void run_cycles(Machine &m, unsigned long cycles) {
       m.trace_lines.emplace_back(buf);
     }
     if (m.top->halted_o) break;
+    if (stop_pc >= 0 && m.top->trace_o && (long)(m.top->trace_pc_o & 0xfff) == stop_pc) break;
   }
 }
 
@@ -195,6 +198,8 @@ int main(int argc, char **argv) {
     else if (a == "--tw" && i + 1 < argc) tw = std::strtoul(argv[++i], nullptr, 8);
     else if (a == "--ss" && i + 1 < argc) ss = std::strtoul(argv[++i], nullptr, 8);
     else if (a == "--tick" && i + 1 < argc) tick_every = std::strtoul(argv[++i], nullptr, 0);
+    else if (a == "--tape" && i + 1 < argc) tape_path = argv[++i];
+    else if (a == "--stop-pc" && i + 1 < argc) stop_pc = std::strtol(argv[++i], nullptr, 8);
     else if (a == "--drum" && i + 1 < argc) drum_path = argv[++i];
     else if (a == "--memout" && i + 1 < argc) memout_path = argv[++i];
     else if (a == "--lpt" && i + 1 < argc) lpt_fp = std::fopen(argv[++i], "wb");
@@ -227,6 +232,17 @@ int main(int argc, char **argv) {
     m.reset();
   }
 
+  if (!tape_path.empty()) {
+    // Binary-mode reader: bytes with bit 8 set contribute 6 bits, three per word.
+    FILE *f = std::fopen(tape_path.c_str(), "rb");
+    if (f) {
+      int c; unsigned w = 0; int n = 0;
+      while ((c = std::fgetc(f)) != EOF) {
+        if (c & 0200) { w = (w << 6) | (c & 077); if (++n == 3) { m.tape.push_back(w & 0x3ffff); w = 0; n = 0; } }
+      }
+      std::fclose(f);
+    }
+  }
   if (!drum_path.empty()) {
     FILE *f = std::fopen(drum_path.c_str(), "rb");
     if (f) { size_t n = std::fread(drum.data(), 4, drum.size(), f); (void)n; std::fclose(f); }
