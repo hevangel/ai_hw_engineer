@@ -38,7 +38,7 @@ from pathlib import Path
 FIELDS = [
     ("next", 12),
     ("seq", 4),
-    ("cc", 6),
+    ("cc", 7),
     ("cc_inv", 1),
     ("disp", 1),
     ("dest", 3),
@@ -58,9 +58,9 @@ FIELDS = [
     ("ir_load", 1),
     ("flg", 5),
     ("sc", 4),
-    ("f1", 3),
-    ("f3", 3),
-    ("f2", 3),
+    ("f1", 4),
+    ("f3", 4),
+    ("f2", 4),
     ("alux", 2),
     ("pi", 4),
     ("misc", 4),
@@ -94,6 +94,10 @@ CC = {
     "CSKIP": 46, "IOI": 47,
     **{f"IR{n}": 48 + n for n in range(13)},
     "SC_ONE": 61,
+    # Floating point (H = high word of the fraction pair, SIMH bit n of its
+    # 64-bit AR is H bit n-34): y28 = bit 62, y27 = bit 61, y26 = bit 60.
+    "FOVB": 64, "FNORM": 65, "FHALF": 66, "SC_B8": 67, "SC_FXU": 68,
+    "SC_FXU6": 69, "Y_B7": 70, "Y_BIT8": 71, "UFA": 72, "FSC": 73,
 }
 
 FN = {"ADD": 0, "SUBR": 1, "SUBS": 2, "OR": 3, "AND": 4, "NOTRS": 5, "XOR": 6, "XNOR": 7}
@@ -111,6 +115,7 @@ D = {
     "IMML": 6, "IMMB": 7, "PCW": 8, "PC": 9, "E": 10, "SWAP": 11, "YP": 12,
     "SC": 13, "UUOW": 14, "DEV": 15, "SW": 16, "MASK": 17, "PNEW": 18,
     "IRW": 19, "PC1": 20, "PIW": 21, "ONES": 22, "SIGNX": 23, "SIGN": 24,
+    "SCEXP": 25, "SCEXPN": 26, "TEXP": 27, "EXP9": 28, "FRAC": 29, "FMSK": 30,
 }
 
 CN = {"ZERO": 0, "ONE": 1, "WRAP": 2, "CYQ": 3}
@@ -126,11 +131,12 @@ FLG = {
     "NONE": 0, "ADD": 1, "NEG": 2, "AOS": 3, "OVR": 4, "OVRG": 5, "DCK": 6,
     "CLR_BYTI": 7, "SET_BYTI": 8, "JRST": 9, "JFCL": 10, "CLR_USER_UP": 11,
     "SET_USER": 12, "CLR_BYTI_USER": 13, "FOV": 14, "FXU": 15, "FOVG": 16,
-    "FXUG": 17, "CRY1": 18, "DCKG": 19,
+    "FXUG": 17, "CRY1": 18, "DCKG": 19, "FDCKG": 20,
 }
 SCOP = {"NONE": 0, "Y": 1, "DEC": 2, "IMM": 3, "P": 4, "S": 5, "INC": 6,
         "SHC": 7, "SHCR": 8, "Y8": 9}
-FOP = {"NONE": 0, "CLR": 1, "SET": 2, "TGL": 3, "YNEG": 4, "XYNEG": 5, "CY0": 6, "ASHOV": 7}
+FOP = {"NONE": 0, "CLR": 1, "SET": 2, "TGL": 3, "YNEG": 4, "XYNEG": 5, "CY0": 6, "ASHOV": 7,
+       "YB9": 8}
 ALUX = {"NONE": 0, "MULQ": 1, "DIVQ": 2}
 PI = {"NONE": 0, "START": 1, "HOLD_END": 2, "HOLD_OV": 3, "DISMISS": 4,
       "CLR_OVHOLD": 5, "SET_OV": 6, "RESTORE_REQ": 7, "RESTORE": 8, "REVECT": 9}

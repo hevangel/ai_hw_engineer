@@ -32,6 +32,7 @@ GROUPS = {
     "byte": [0o133, 0o134, 0o135, 0o136, 0o137],
     "stack": [0o261, 0o262],
     "misc": [0o264, 0o265, 0o266, 0o256, 0o257],
+    "fp": [0o130, 0o131, 0o132] + list(range(0o140, 0o200)),
 }
 
 FMASK = (1 << 36) - 1
@@ -50,6 +51,32 @@ def rand_word(r):
     return r.getrandbits(36)
 
 
+def rand_fp(r):
+    """A floating-point operand: mostly normalized, plus zeros, unnormalized
+    fractions, extreme exponents and negative words with a zero fraction."""
+    c = r.random()
+    if c < 0.08:
+        return 0
+    if c < 0.16:
+        return r.getrandbits(36)
+    if c < 0.22:                                       # -2^k forms
+        return SIGN | (r.getrandbits(8) << 27)
+    if c < 0.30:                                       # unnormalized
+        frac = r.getrandbits(r.randrange(1, 27))
+    else:
+        frac = (1 << 26) | r.getrandbits(26)
+        if r.random() < 0.2:
+            frac &= ~((1 << r.randrange(0, 26)) - 1)   # short fractions
+    if r.random() < 0.15:
+        exp = r.choice([0, 1, 2, 0o176, 0o177, 0o200, 0o201, 0o375, 0o376, 0o377])
+    else:
+        exp = r.randrange(0o160, 0o220)
+    w = (exp << 27) | frac
+    if r.random() < 0.45:
+        w = (-w) & FMASK
+    return w
+
+
 def word(op, ac, ind, x, y):
     return (op << 27) | (ac << 23) | (ind << 22) | (x << 18) | (y & 0o777777)
 
@@ -57,12 +84,14 @@ def word(op, ac, ind, x, y):
 def gen(seed, n, groups):
     r = random.Random(seed)
     img = {}
+    fp = "fp" in groups
+    rw = (lambda: rand_fp(r) if r.random() < 0.7 else rand_word(r)) if fp else (lambda: rand_word(r))
     for a in range(0o16):
-        img[a] = rand_word(r)
+        img[a] = rw()
     img[0o16] = r.randrange(0, 0o40)
     img[0o17] = r.randrange(0, 0o20)
     for a in range(0o2000, 0o2100):
-        img[a] = rand_word(r)
+        img[a] = rw()
     for a in range(0o2100, 0o2120):
         img[a] = word(0, 0, 0, r.choice([0, 0, 0o16, 0o17]), 0o2000 + r.randrange(0, 0o30))
     for a in range(0o2120, 0o2130):
@@ -90,6 +119,9 @@ def gen(seed, n, groups):
                 k = r.randrange(0, 29)
             else:
                 k = r.randrange(0, 0o400)
+            y = k if r.random() < 0.5 else (-k) & 0o777777
+        elif op == 0o132:                                  # FSC scale
+            k = r.randrange(0, 0o400)
             y = k if r.random() < 0.5 else (-k) & 0o777777
         elif op in GROUPS["byte"]:
             y = 0o2120 + r.randrange(0, 0o10)

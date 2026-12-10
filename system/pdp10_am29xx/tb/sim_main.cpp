@@ -303,6 +303,7 @@ int main(int argc, char **argv) {
     if (!image.empty()) m.load(image);
     m.reset(m.start);
     if (m.tick_every == 0) m.tick_every = 16667;   // 60 Hz at 1 MHz microcycles
+    m.top->tty_fast_i = 1;   // the panel is not a SIMH comparison: fast teletype
     return serve(m);
   }
   if (image.empty()) {

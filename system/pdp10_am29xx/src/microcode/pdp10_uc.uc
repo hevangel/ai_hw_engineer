@@ -507,20 +507,325 @@ IOCS:   d=DEV io=CONI b=T0 dest=RAMF
 IOCSO:  d=E fn=AND src=DA a=T0 seq=CJP cc=Y_ZERO next=LAST
         pc=INC seq=CJP cc=TRUE next=LAST
 
-; Floating point is not microcoded yet: halt with PC at the instruction.
-FPNI:   misc=HALT pc=INH seq=CJP cc=TRUE next=LAST
+; ------------------------------------------------------------ floating point
+; Single-precision KA10 floating point (SIMH kx10_cpu.c, KA build).
+;
+; FAD/FSB/UFA/FSC/FMP carry SIMH's 64-bit working fraction AR as a pair:
+; H (slice register T0) = AR >> 34, sign-extended to 36 bits, and L (the Q
+; register) = (AR & (2^34-1)) << 2. So SIMH bit 62 is H bit 28 (cc=FOVB
+; compares it with bit 61), the rounding bit 33 is Q[35] and adding 1<<34 is
+; H+1. SC holds the 9-bit exponent, F1 is SIMH flag1 (result sign), F2 is
+; nrf (already rounded) and F3 is fxu_hold_set.
+;
+; Modes (IR bits 2-0): 0 AC, 1 long (AC, AC+1), 2 memory, 3 both, 4-7 the
+; same with rounding, except 5, which takes E,,0 as the operand.
+
+; FGET: MB <- operand: E,,0 for mode 5, else memory.
+FGET:   seq=CJP cc=IR5 next=FGM
+        seq=CJP cc=IR6 cc_inv next=FGM
+        seq=CJP cc=IR4 cc_inv next=FGM
+        d=E
+        d=SWAP b=MB dest=RAMF seq=CRTN cc=TRUE
+FGM:    d=MEM cnt=MEM b=MB dest=RAMF seq=CRTN cc=TRUE
+
+; 130 UFA, 140 FAD: operand in MB, AC in BR. 150 FSB negates the operand.
+FAD:    f1=CLR f2=CLR f3=CLR seq=CJS cc=TRUE next=FGET
+        seq=CJP cc=TRUE next=FADD
+FSB:    f1=CLR f2=CLR f3=CLR seq=CJS cc=TRUE next=FGET
+        fn=SUBS src=ZA a=MB b=MB dest=RAMF cn=ONE
+; T3/T1 = exponent/H of the operand, T4/T2 of AC. The operand with the
+; larger exponent goes to T0, the other to T6, and T3 becomes the distance.
+FADD:   src=ZA a=MB
+        d=TEXP b=T3 dest=RAMF
+        src=ZA a=MB
+        d=FRAC b=T1 dest=RAMF
+        src=ZA a=BR
+        d=TEXP b=T4 dest=RAMF
+        src=ZA a=BR
+        d=FRAC b=T2 dest=RAMF
+        fn=SUBR src=AB a=T4 b=T3 cn=ONE seq=CJP cc=Y_NEG next=FADB
+        src=ZA a=T1 b=T0 dest=RAMF
+        src=ZA a=T2 b=T6 dest=RAMF
+        src=ZA a=T3 b=T8 dest=RAMF
+        fn=SUBR src=AB a=T4 b=T3 cn=ONE dest=RAMF seq=CJP cc=TRUE next=FALGN
+FADB:   src=ZA a=T2 b=T0 dest=RAMF
+        src=ZA a=T1 b=T6 dest=RAMF
+        src=ZA a=T4 b=T8 dest=RAMF
+        fn=SUBR src=AB a=T3 b=T4 cn=ONE dest=RAMF
+        src=ZA a=T4 b=T3 dest=RAMF
+; Align: arithmetic right shift of T6:Q by T3; 65 or more gives zero.
+FALGN:  d=ZERO dest=QREG
+        d=IMMR imm=65 fn=SUBR src=DA a=T3 cn=ONE seq=CJP cc=Y_NEG next=FAL1
+        d=ZERO b=T6 dest=RAMF seq=CJP cc=TRUE next=FSUM
+FAL1:   src=ZA a=T3 sc=Y seq=CJP cc=Y_ZERO next=FSUM
+FALP:   src=ZB b=T6 dest=RAMQD rfill=SIGN qfill=RX sc=DEC seq=CJP cc=SC_ONE cc_inv next=FALP
+        d=IMMR imm=3 fn=NOTRS src=DQ dest=QREG
+FSUM:   fn=ADD src=AB a=T6 b=T0 dest=RAMF f1=YNEG
+        src=ZA a=T8 sc=Y
+
+; FNORM: SIMH fnorm/fnormx on T0:Q with SC.
+FNORM:  src=ZB b=T0 seq=CJP cc=FOVB cc_inv next=FN1
+        src=ZB b=T0 dest=RAMQD rfill=SIGN qfill=RX sc=INC
+FN1:    src=ZB b=T0 seq=CJP cc=Y_ZERO cc_inv next=FNNZ
+        src=ZQ seq=CJP cc=Y_ZERO next=FZERO
+FNNZ:   d=IMMR imm=0o377 fn=NOTRS src=DQ dest=QREG
+        seq=CJP cc=SC_FXU cc_inv next=FN2
+        f3=SET
+FN2:    src=ZB b=T0 seq=CJP cc=Y_ZERO cc_inv next=FN3
+        src=ZQ seq=CJP cc=Y_ZERO next=FNDONE
+FN3:    seq=CJP cc=UFA next=FNDONE
+; Normalize left. The word tests the unshifted Y, so the exit undoes one
+; shift.
+FNX:    src=ZB b=T0 dest=RAMQU rfill=QX qfill=ZERO sc=DEC seq=CJP cc=FNORM cc_inv next=FNX
+        src=ZB b=T0 dest=RAMQD rfill=SIGN qfill=RX sc=INC
+        src=ZB b=T0 seq=CJP cc=FHALF cc_inv next=FN4
+        src=ZB b=T0 dest=RAMQD rfill=SIGN qfill=RX sc=INC
+        d=IMMR imm=3 fn=NOTRS src=DQ dest=QREG
+; Round once (modes 4-7) when bit 33 is set, except a negative exact half.
+FN4:    seq=CJP cc=F2 next=FNDONE
+        seq=CJP cc=IR6 cc_inv next=FNDONE
+        src=ZQ seq=CJP cc=Y_NEG cc_inv next=FNDONE
+        src=ZB b=T0 seq=CJP cc=Y_NEG cc_inv next=FRND
+        src=ZQ seq=CJP cc=Y_ISSIGN next=FRNX
+FRND:   src=ZA a=T0 b=T9 dest=RAMF
+        d=IMMR imm=1 src=DA a=T0 b=T0 dest=RAMF
+        d=ZERO dest=QREG f2=SET
+        fn=XOR src=AB a=T9 b=T0 seq=CJP cc=Y_B9 cc_inv next=FNX
+        src=ZB b=T0 dest=RAMQD rfill=SIGN qfill=RX sc=INC seq=CJP cc=TRUE next=FNX
+FRNX:   d=ZERO dest=QREG f2=SET seq=CJP cc=TRUE next=FNX
+; Exponent overflow/underflow, then pack sign, exponent and fraction.
+FNDONE: seq=CJP cc=SC_B8 cc_inv next=FN5
+        seq=CJP cc=PI_CYCLE next=FN5
+        seq=CJP cc=F3 cc_inv next=FNXU
+        flg=FOV seq=CJP cc=TRUE next=FN5
+FNXU:   flg=FXU d=ZERO dest=QREG
+FN5:    d=FMSK fn=AND src=DA a=T0 b=T0 dest=RAMF seq=CJP cc=Y_ZERO next=FSTORE
+        seq=CJP cc=F1 cc_inv next=FN6
+        d=SCEXPN fn=OR src=DA a=T0 b=T0 dest=RAMF
+        d=SIGN fn=OR src=DA a=T0 b=T0 dest=RAMF seq=CJP cc=TRUE next=FSTORE
+FN6:    d=SCEXP fn=OR src=DA a=T0 b=T0 dest=RAMF seq=CJP cc=TRUE next=FSTORE
+FZERO:  sc=IMM imm=0
+FSTORE: seq=CJP cc=UFA next=FSUFA
+        seq=CJP cc=FSC next=FSFSC
+        seq=CJP cc=IR4 cc_inv next=FST2
+        seq=CJP cc=IR5 next=FST2
+        seq=CJP cc=IR6 next=FST2
+; Long mode: AC+1 <- (MQ >> 7) with exponent SC-27 (SIMH keeps it positive).
+        seq=LDCT next=8
+FLSH:   src=ZB b=T12 dest=RAMQD rfill=ZERO qfill=ZERO seq=RPCT next=FLSH
+        d=SC b=T5 dest=RAMF
+        d=IMMR imm=27 fn=SUBR src=DA a=T5 cn=ONE sc=Y
+        seq=CJP cc=SC_B8 cc_inv next=FL2
+        d=ZERO dest=QREG
+FL2:    src=ZQ seq=CJP cc=Y_ZERO next=FL3
+        d=SCEXP fn=OR src=DQ dest=QREG
+FL3:    src=ZQ fm=AC1
+FST2:   src=ZA a=T0 seq=CJP cc=TRUE next=PUTRES
+FSUFA:  src=ZA a=T0 fm=AC1 seq=CJP cc=TRUE next=LAST
+FSFSC:  src=ZA a=T0 fm=AC seq=CJP cc=TRUE next=LAST
+
+; 132 FSC: exponent += E (bit 18 and bits 28-35), then normalize.
+FSC:    f1=CLR f2=CLR f3=CLR d=E b=T1 dest=RAMF seq=CJP cc=Y_B18 cc_inv next=FSC1
+        d=IMMR imm=0o377 fn=AND src=DA a=T1 b=T1 dest=RAMF
+        d=IMMR imm=0o400 fn=OR src=DA a=T1 b=T1 dest=RAMF seq=CJP cc=TRUE next=FSC2
+FSC1:   d=IMMR imm=0o377 fn=AND src=DA a=T1 b=T1 dest=RAMF
+FSC2:   src=ZA a=BR
+        d=TEXP src=DA a=T1 sc=Y
+        src=ZA a=BR f1=YNEG
+        d=FRAC b=T0 dest=RAMF
+        d=ZERO dest=QREG seq=CJP cc=TRUE next=FNORM
+
+; 131 DFN: AC <- -AC with a borrow only when the fraction of -(E) is zero;
+; (E) <- exponent of (E), fraction of -(E).
+DFN:    d=MEM cnt=MEM b=MB dest=RAMF
+        fn=SUBS src=ZA a=MB b=T1 dest=RAMF cn=ONE
+        d=FMSK fn=AND src=DA a=T1 seq=CJP cc=Y_ZERO next=DFNZ
+        fn=XNOR src=ZA a=BR fm=AC seq=CJP cc=TRUE next=DFN2
+DFNZ:   fn=SUBS src=ZA a=BR cn=ONE fm=AC
+DFN2:   d=FMSK fn=NOTRS src=DA a=MB b=T2 dest=RAMF
+        d=FMSK fn=AND src=DA a=T1 b=T1 dest=RAMF
+        fn=OR src=AB a=T1 b=T2 mem_we cnt=MEM seq=CJP cc=TRUE next=LAST
+
+; 160 FMP: 27 x 27 magnitude multiply; H:L = product << 7 as SIMH has it.
+; T3 = exponent sum - 128. A negative operand with a zero fraction is
+; taken as 1/2 with the exponent one higher.
+FMP:    f1=CLR f2=CLR f3=CLR seq=CJS cc=TRUE next=FGET
+        src=ZA a=MB
+        d=TEXP b=T3 dest=RAMF
+        src=ZA a=BR
+        d=TEXP src=DA a=T3 b=T3 dest=RAMF
+        d=IMMR imm=0o600 src=DA a=T3 b=T3 dest=RAMF
+        src=ZA a=MB seq=CJP cc=Y_NEG cc_inv next=FMP1
+        d=FMSK fn=AND src=DA a=MB seq=CJP cc=Y_ZERO next=FMPZ1
+        fn=SUBS src=ZA a=MB b=T1 dest=RAMF cn=ONE f1=TGL
+        d=FMSK fn=AND src=DA a=T1 b=T1 dest=RAMF seq=CJP cc=TRUE next=FMP2
+FMPZ1:  d=IMML imm=0o400 b=T1 dest=RAMF f1=TGL
+        d=IMMR imm=1 src=DA a=T3 b=T3 dest=RAMF seq=CJP cc=TRUE next=FMP2
+FMP1:   d=FMSK fn=AND src=DA a=MB b=T1 dest=RAMF
+FMP2:   src=ZA a=BR seq=CJP cc=Y_NEG cc_inv next=FMP3
+        d=FMSK fn=AND src=DA a=BR seq=CJP cc=Y_ZERO next=FMPZ2
+        fn=SUBS src=ZA a=BR b=T2 dest=RAMF cn=ONE f1=TGL
+        d=FMSK fn=AND src=DA a=T2 b=T2 dest=RAMF seq=CJP cc=TRUE next=FMP4
+FMPZ2:  d=IMML imm=0o400 b=T2 dest=RAMF f1=TGL
+        d=IMMR imm=1 src=DA a=T3 b=T3 dest=RAMF seq=CJP cc=TRUE next=FMP4
+FMP3:   d=FMSK fn=AND src=DA a=BR b=T2 dest=RAMF
+FMP4:   src=ZA a=T1 dest=QREG
+        d=ZERO b=T0 dest=RAMF seq=LDCT next=26
+FMLP:   alux=MULQ src=AB a=T2 b=T0 dest=RAMQD rfill=CY qfill=RX seq=RPCT next=FMLP
+        seq=CJP cc=F1 cc_inv next=FMP5
+        fn=SUBS src=ZQ cn=ONE dest=QREG
+        fn=SUBS src=ZA a=T0 b=T0 dest=RAMF cn=CYQ
+FMP5:   src=ZA a=T3 sc=Y seq=CJP cc=TRUE next=FNORM
+
+; 170 FDV: q = (|AC| << 28) / |operand| in 29 non-restoring steps.
+FDV:    f1=CLR f2=CLR f3=CLR seq=CJS cc=TRUE next=FGET
+        src=ZA a=BR
+        d=TEXP b=T3 dest=RAMF
+        src=ZA a=MB
+        d=TEXP b=T4 dest=RAMF
+        src=ZA a=BR
+        d=FMSK fn=AND src=DA a=BR seq=CJP cc=Y_ZERO cc_inv next=FDV1
+        src=ZA a=BR seq=CJP cc=Y_ISSIGN cc_inv next=LAST
+        d=IMML imm=0o400 b=T2 dest=RAMF
+        d=ONES src=DA a=T3 b=T3 dest=RAMF seq=CJP cc=TRUE next=FDV2
+FDV1:   src=ZA a=BR seq=CJP cc=Y_NEG cc_inv next=FDV1P
+        fn=SUBS src=ZA a=BR b=T2 dest=RAMF cn=ONE f1=SET
+        d=FMSK fn=AND src=DA a=T2 b=T2 dest=RAMF seq=CJP cc=TRUE next=FDV2
+FDV1P:  d=FMSK fn=AND src=DA a=BR b=T2 dest=RAMF
+FDV2:   src=ZA a=MB seq=CJP cc=Y_NEG cc_inv next=FDV3P
+        d=FMSK fn=AND src=DA a=MB seq=CJP cc=Y_ZERO next=FDVAZ
+        fn=SUBS src=ZA a=MB b=T1 dest=RAMF cn=ONE f1=TGL
+        d=FMSK fn=AND src=DA a=T1 b=T1 dest=RAMF seq=CJP cc=TRUE next=FDV4
+FDVAZ:  d=IMML imm=0o400 b=T1 dest=RAMF f1=TGL
+        d=ONES src=DA a=T3 b=T3 dest=RAMF seq=CJP cc=TRUE next=FDV4
+FDV3P:  d=FMSK fn=AND src=DA a=MB b=T1 dest=RAMF
+FDV4:   fn=SUBR src=AB a=T4 b=T3 cn=ONE dest=RAMF
+        d=IMMR imm=0o201 src=DA a=T3 sc=Y
+        fn=SUBR src=AB a=T1 b=T2 cn=ONE
+        d=YP fn=SUBS src=DA a=T1 cn=ONE seq=CJP cc=Y_NEG cc_inv next=FDVCK
+        d=IMMR imm=1 dest=QREG seq=LDCT next=27
+FDVLP:  alux=DIVQ src=AB a=T1 b=T2 dest=RAMQU rfill=QX qfill=NOTY0 seq=RPCT next=FDVLP
+        alux=DIVQ src=AB a=T1 b=T2 dest=RAMF f2=YNEG
+        src=ZB b=T12 dest=RAMQU qfill=NF2
+        d=IMML imm=0o004000 fn=NOTRS src=DQ dest=QREG
+        src=ZQ b=T0 dest=RAMF seq=CJP cc=Y_ZERO next=FDVQ0
+        src=ZB b=T0 seq=CJP cc=Y_B7 cc_inv next=FDV5
+        src=ZB b=T0 dest=RAMD rfill=ZERO seq=CJP cc=TRUE next=FDV6
+FDV5:   sc=DEC
+FDV6:   seq=CJP cc=SC_FXU6 cc_inv next=FDV7
+        f3=SET
+FDV7:   seq=CJP cc=IR6 cc_inv next=FDV8
+        d=IMMR imm=1 src=DA a=T0 b=T0 dest=RAMF
+FDV8:   src=ZB b=T0 dest=RAMD rfill=ZERO
+FDVN:   src=ZB b=T0 seq=CJP cc=Y_B9 next=FDVF
+        src=ZB b=T0 dest=RAMU rfill=ZERO sc=DEC seq=CJP cc=TRUE next=FDVN
+FDVQ0:  seq=CJP cc=F1 next=FDVQ1
+        sc=IMM imm=0 seq=CJP cc=TRUE next=FDVF
+FDVQ1:  d=IMML imm=0o400400 b=T0 dest=RAMF sc=INC f1=CLR
+FDVF:   seq=CJP cc=SC_B8 cc_inv next=FDV9
+        seq=CJP cc=PI_CYCLE next=FDV9
+        seq=CJP cc=F3 cc_inv next=FDVXU
+        flg=FOV seq=CJP cc=TRUE next=FDV9
+FDVXU:  flg=FXU
+FDV9:   seq=CJP cc=F1 cc_inv next=FDV10
+        fn=SUBS src=ZA a=T0 b=T0 dest=RAMF cn=ONE
+        d=FMSK fn=AND src=DA a=T0 b=T0 dest=RAMF
+        d=SIGN fn=OR src=DA a=T0 b=T0 dest=RAMF
+FDV10:  src=ZA a=T0 seq=CJP cc=Y_NEG cc_inv next=FDV11
+        d=SCEXPN fn=OR src=DA a=T0 b=T0 dest=RAMF seq=CJP cc=TRUE next=FST2
+FDV11:  d=SCEXP fn=OR src=DA a=T0 b=T0 dest=RAMF seq=CJP cc=TRUE next=FST2
+FDVCK:  flg=FDCKG seq=CJP cc=TRUE next=LAST
+
+; 171 FDVL: (AC,AC+1) / (E). With N = |B|*2^27 + M, halved unless B < A,
+; T0 <- N / A (27 bits, normalized after) and T2 <- N mod A, the low word's
+; fraction.
+; T7 = FE, the low word's exponent.
+FDVL:   f1=CLR f2=CLR f3=CLR d=MEM cnt=MEM b=MB dest=RAMF
+        d=FMAC1 dest=QREG
+        src=ZA a=BR
+        d=TEXP b=T3 dest=RAMF
+        src=ZA a=MB
+        d=TEXP b=T4 dest=RAMF
+        d=IMMR imm=26 fn=SUBR src=DA a=T3 b=T7 dest=RAMF cn=ONE
+        src=ZA a=BR seq=CJP cc=Y_NEG cc_inv next=FDL1P
+        fn=SUBS src=ZQ cn=ONE dest=QREG f1=SET
+        d=FMSK fn=AND src=DQ dest=QREG seq=CJP cc=Y_ZERO next=FDLZ
+        fn=XNOR src=ZA a=BR b=T2 dest=RAMF seq=CJP cc=TRUE next=FDL1
+FDLZ:   fn=SUBS src=ZA a=BR b=T2 dest=RAMF cn=ONE seq=CJP cc=TRUE next=FDL1
+FDL1P:  d=FMSK fn=AND src=DQ dest=QREG
+        d=FMSK fn=AND src=DA a=BR b=T2 dest=RAMF seq=CJP cc=TRUE next=FDL2
+FDL1:   d=FMSK fn=AND src=DA a=T2 b=T2 dest=RAMF
+FDL2:   src=ZA a=MB seq=CJP cc=Y_NEG cc_inv next=FDL3P
+        fn=SUBS src=ZA a=MB b=T1 dest=RAMF cn=ONE f1=TGL
+        d=FMSK fn=AND src=DA a=T1 b=T1 dest=RAMF seq=CJP cc=TRUE next=FDL4
+FDL3P:  d=FMSK fn=AND src=DA a=MB b=T1 dest=RAMF
+FDL4:   fn=SUBR src=AB a=T1 b=T2 cn=ONE
+        d=YP fn=SUBS src=DA a=T1 cn=ONE seq=CJP cc=Y_NEG cc_inv next=FDVCK
+        fn=SUBR src=AB a=T4 b=T3 cn=ONE dest=RAMF
+        d=IMMR imm=0o201 src=DA a=T3 b=T3 dest=RAMF seq=LDCT next=8
+FDLS:   src=ZB b=T12 dest=RAMQU rfill=ZERO qfill=ZERO seq=RPCT next=FDLS
+        fn=SUBR src=AB a=T1 b=T2 cn=ONE seq=CJP cc=Y_NEG cc_inv next=FDL5
+        src=ZB b=T2 dest=RAMQU rfill=QX qfill=ZERO
+        d=ONES src=DA a=T3 b=T3 dest=RAMF
+        d=ONES src=DA a=T7 b=T7 dest=RAMF seq=CJP cc=TRUE next=FDL6
+FDL5:   d=IMMR imm=0o1000 fn=NOTRS src=DQ dest=QREG
+FDL6:   d=IMMR imm=1 fn=OR src=DQ dest=QREG seq=LDCT next=25
+FDLLP:  alux=DIVQ src=AB a=T1 b=T2 dest=RAMQU rfill=QX qfill=NOTY0 seq=RPCT next=FDLLP
+        alux=DIVQ src=AB a=T1 b=T2 dest=RAMF f2=YNEG
+        src=ZB b=T12 dest=RAMQU qfill=NF2
+        seq=CJP cc=F2 cc_inv next=FDL7
+        fn=ADD src=AB a=T1 b=T2 dest=RAMF
+FDL7:   d=IMML imm=0o001000 fn=NOTRS src=DQ b=T0 dest=RAMF
+        src=ZA a=T3 sc=Y
+        src=ZB b=T0 seq=CJP cc=Y_ZERO next=FDLQ0
+FDLN:   src=ZB b=T0 seq=CJP cc=Y_B9 next=FDLN2
+        src=ZB b=T0 dest=RAMU rfill=ZERO sc=DEC seq=CJP cc=TRUE next=FDLN
+FDLQ0:  sc=IMM imm=0 d=ZERO b=T7 dest=RAMF seq=CJP cc=TRUE next=FDL9
+FDLN2:  seq=CJP cc=SC_FXU cc_inv next=FDL8
+        f3=SET
+FDL8:   seq=CJP cc=F1 cc_inv next=FDL9
+        fn=SUBS src=ZA a=T0 b=T0 dest=RAMF cn=ONE
+        d=FMSK fn=AND src=DA a=T0 b=T0 dest=RAMF
+        d=SIGN fn=OR src=DA a=T0 b=T0 dest=RAMF
+FDL9:   seq=CJP cc=SC_B8 cc_inv next=FDL10
+        seq=CJP cc=PI_CYCLE next=FDL10
+        seq=CJP cc=F3 cc_inv next=FDLXU
+        flg=FOV seq=CJP cc=TRUE next=FDL10
+FDLXU:  flg=FXU
+FDL10:  src=ZA a=T0 seq=CJP cc=Y_NEG cc_inv next=FDL11
+        d=SCEXPN fn=OR src=DA a=T0 b=T0 dest=RAMF seq=CJP cc=TRUE next=FDL12
+FDL11:  d=SCEXP fn=OR src=DA a=T0 b=T0 dest=RAMF
+FDL12:  src=ZA a=T2 seq=CJP cc=Y_ZERO next=FDL15
+        src=ZA a=BR seq=CJP cc=Y_NEG cc_inv next=FDL13
+        fn=SUBS src=ZA a=T2 b=T2 dest=RAMF cn=ONE
+        d=FMSK fn=AND src=DA a=T2 b=T2 dest=RAMF
+        d=SIGN fn=OR src=DA a=T2 b=T2 dest=RAMF
+FDL13:  src=ZA a=T7 sc=Y seq=CJP cc=Y_NEG cc_inv next=FDL14
+        d=ZERO b=T2 dest=RAMF seq=CJP cc=TRUE next=FDL15
+FDL14:  src=ZA a=BR seq=CJP cc=Y_NEG cc_inv next=FDL16
+        d=SCEXPN fn=OR src=DA a=T2 b=T2 dest=RAMF seq=CJP cc=TRUE next=FDL15
+FDL16:  d=SCEXP fn=OR src=DA a=T2 b=T2 dest=RAMF
+FDL15:  src=ZA a=T2 fm=AC1
+        src=ZA a=T0 fm=AC seq=CJP cc=TRUE next=LAST
 
 ; ------------------------------------------------------------ opcode map
 @map 0o000 MUUO
 @map 0o001-0o037 LUUO
 @map 0o040-0o077 MUUO
 @map 0o100-0o127 UNASG
-@map 0o130-0o132 FPNI
+@map 0o130 FAD
+@map 0o131 DFN
+@map 0o132 FSC
 @map 0o133-0o134 INCB
 @map 0o135 LDBX
 @map 0o136 INCB
 @map 0o137 LDBX
-@map 0o140-0o177 FPNI
+@map 0o140-0o147 FAD
+@map 0o150-0o157 FSB
+@map 0o160-0o167 FMP
+@map 0o170 FDV
+@map 0o171 FDVL
+@map 0o172-0o177 FDV
 @map 0o200 MOVE
 @map 0o201 MOVEI
 @map 0o202 MOVEM

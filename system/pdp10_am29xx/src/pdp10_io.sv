@@ -31,6 +31,7 @@ module pdp10_io #(
     output logic        tape_pop_o,
     output logic [7:0]  punch_data_o,
     output logic        punch_stb_o,
+    input  logic        tty_fast_i,     // front panel: 100-count teletype
     input  logic [1:0]  count_i
 );
 
@@ -120,7 +121,7 @@ module pdp10_io #(
             tel_rdy <= 1'b0;
             tel_bsy <= 1'b1;
             if (!key_rdy) cty_irq <= 1'b0;
-            tel_due <= now_q + 32'(CTY_WAIT);
+            tel_due <= now_q + (tty_fast_i ? 32'd100 : 32'(CTY_WAIT));
           end
           default: ;
         endcase

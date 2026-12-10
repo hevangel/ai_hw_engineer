@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KA10 Am29xx Panel</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>DEC PDP-10 KA10 <span>Am2901 × 9 · Am2910 · 256K × 36</span></h1>
+  <div class="status"><span id="run-lamp" class="lamp"></span><span id="status-text">stopped</span><span id="cycle-text"></span></div>
+</header>
+<main>
+  <section class="panel console">
+    <h2>Indicators</h2>
+    <div class="lamps" id="lamps"></div>
+    <h2>Switches</h2>
+    <div class="row"><label>Address</label><div id="addr-bits" class="bits"></div><output id="addr-value">000000</output></div>
+    <div class="row"><label>Data</label><div id="sw-bits" class="bits"></div><output id="sw-value">000000000000</output></div>
+    <div class="buttons">
+      <button id="start">START</button>
+      <button id="stop">STOP</button>
+      <button id="cont">CONTINUE</button>
+      <button id="step">SINGLE INST</button>
+      <button id="exam">EXAMINE</button>
+      <button id="dep">DEPOSIT</button>
+      <button id="demo">LOAD DEMO</button>
+    </div>
+    <p class="hint" id="memline">Octal throughout. EXAMINE/DEPOSIT use the address switches; DEPOSIT writes the data switches, which are also the console data switches read by DATAI APR.</p>
+    <h2>Accumulators</h2>
+    <table class="acs" id="acs"></table>
+  </section>
+  <section class="panel tty">
+    <h2>Console teletype (CTY 120)</h2>
+    <pre id="terminal"></pre>
+    <div class="keys"><input id="key-input" placeholder="type here, Enter sends"><button id="send">SEND</button></div>
+  </section>
+</main>
+<script id="bootstrap" type="application/json">{}</script>
+<script src="app.js"></script>
+</body>
+</html>

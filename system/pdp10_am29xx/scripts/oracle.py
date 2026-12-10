@@ -12,6 +12,7 @@ Usage: SIMH_PDP10=<pdp10-ka> python3 scripts/oracle.py FILE [--max N]
            [--check LO-HI] [--sw N] [--quiet]
 """
 import os
+import shutil
 import re
 import subprocess
 import sys
@@ -130,7 +131,8 @@ def fmt(row):
 
 
 def compare(img, maxi=20000, sw=0, extra=None, quiet=False):
-    work = SYSTEM / "work" / "oracle"
+    # One directory per run so parallel sweeps do not share files.
+    work = SYSTEM / "work" / "oracle" / str(os.getpid())
     work.mkdir(parents=True, exist_ok=True)
     words, start = load_image(img)
     ranges = ranges_of(words, extra or [])
@@ -187,11 +189,12 @@ def main(argv):
         else:
             raise SystemExit(f"unknown option {argv[i]}")
     if img.suffix == ".s":
-        out = SYSTEM / "work" / (img.stem + ".img")
+        out = SYSTEM / "work" / f"{img.stem}.{os.getpid()}.img"
         subprocess.run([sys.executable, str(SYSTEM / "scripts/pdp10asm.py"), str(img), str(out)],
                        check=True)
         img = out
     errors = compare(img, maxi, sw, extra, quiet)
+    shutil.rmtree(SYSTEM / "work" / "oracle" / str(os.getpid()), ignore_errors=True)
     if errors:
         print("FAIL")
         print("\n".join(errors))

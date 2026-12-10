@@ -24,6 +24,7 @@ module pdp10_am29xx (
     input  logic [35:0] sw_i,          // console data switches (DATAI APR)
     input  logic        resume_i,      // CONTINUE after a halt
     input  logic        tick_i,        // line-frequency clock tick
+    input  logic        tty_fast_i,    // console output in 100 counts, not SIMH's 10000
     input  logic        kbd_valid_i,
     input  logic [7:0]  kbd_data_i,
     output logic        kbd_pop_o,
@@ -95,7 +96,7 @@ module pdp10_am29xx (
 
   // ------------------------------------------------------------ datapath
   logic [35:0] y_bus, y_q, y_p, d_val, mem_rdata, io_rdata;
-  logic        cy0, ovr, cy0_q, ovr_q;
+  logic        cy0, ovr, cy0_q, ovr_q, cy0_p;
   logic        rmsb, rlsb, qmsb, qlsb, rmsb_q, rlsb_q;
   logic        cn, cond;
 
@@ -109,7 +110,7 @@ module pdp10_am29xx (
       CN_ZERO: cn = 1'b0;
       CN_ONE:  cn = 1'b1;
       CN_WRAP: cn = (bp_p_q < bp_s_q);
-      CN_CYQ:  cn = cy0_q;
+      CN_CYQ:  cn = cy0_p;     // previous word's carry, held all cycle
       default: cn = 1'b0;
     endcase
   end
@@ -147,8 +148,13 @@ module pdp10_am29xx (
   end
 
   always_ff @(posedge clk_i or negedge rst_n_i) begin
-    if (!rst_n_i) y_p <= 36'd0;
-    else y_p <= y_q;
+    if (!rst_n_i) begin
+      y_p <= 36'd0;
+      cy0_p <= 1'b0;
+    end else begin
+      y_p <= y_q;
+      cy0_p <= cy0_q;
+    end
   end
 
   // ------------------------------------------------------------ memory
@@ -239,6 +245,7 @@ module pdp10_am29xx (
       .tape_pop_o(tape_pop_o),
       .punch_data_o(punch_data_o),
       .punch_stb_o(punch_stb_o),
+      .tty_fast_i(tty_fast_i),
       .count_i((uc.cnt == CNT_TICK) ? 2'd1 :
                (fm_sel ? 2'd0 : ((uc.cnt == CNT_MEM) ? 2'd1 : ((uc.cnt == CNT_MEM2) ? 2'd2 : 2'd0))))
   );
@@ -256,7 +263,7 @@ module pdp10_am29xx (
   logic [35:0] bp_mask;
   always_comb begin
     bp_mask = 36'd0;
-    for (int i = 0; i < 36; i++) if (i < int'(bp_s_q)) bp_mask[i] = 1'b1;
+    for (int i = 0; i < 36; i++) if (6'(i) < bp_s_q) bp_mask[i] = 1'b1;
   end
   wire [17:0] pc_plus = pc_q + {17'd0, !pi_cycle_q};
 
@@ -285,6 +292,15 @@ module pdp10_am29xx (
       D_PC1:   d_val = {18'd0, pc_q + 18'd1};
       D_ONES:  d_val = {36{1'b1}};
       D_SIGN:  d_val = {1'b1, 35'd0};
+      // Floating-point field glue: exponent insert from SC, the true
+      // exponent and the raw 9-bit exponent field of the previous Y, and the
+      // sign-extended fraction of the previous Y.
+      D_SCEXP:  d_val = {1'b0, sc_q[7:0], 27'd0};
+      D_SCEXPN: d_val = {1'b0, ~sc_q[7:0], 27'd0};
+      D_TEXP:   d_val = {27'd0, y_p[35] ? ~y_p[35:27] : y_p[35:27]};
+      D_EXP9:   d_val = {27'd0, y_p[35:27]};
+      D_FRAC:   d_val = {{9{y_p[35]}}, y_p[26:0]};
+      D_FMSK:   d_val = 36'o000777777777;
       default: d_val = 36'd0;
     endcase
   end
@@ -357,8 +373,18 @@ module pdp10_am29xx (
       CC_Y_MAGZERO:  cond = (y_q[34:0] == 35'd0);
       CC_CSKIP:      cond = cskip_c;
       CC_SC_ONE:     cond = (sc_q == 9'd1);
+      CC_FOVB:       cond = y_q[28] ^ y_q[27];
+      CC_FNORM:      cond = (y_q[28] ^ y_q[27]) | (y_q[27] ^ y_q[26]);
+      CC_FHALF:      cond = (y_q[28:0] == 29'o3000000000);
+      CC_SC_B8:      cond = sc_q[8];
+      CC_SC_FXU:     cond = sc_q[8] ^ sc_q[7];
+      CC_SC_FXU6:    cond = (sc_q[8] ^ sc_q[7]) | (sc_q == 9'o600);
+      CC_Y_B7:       cond = y_q[28];
+      CC_Y_BIT8:     cond = y_q[8];
+      CC_UFA:        cond = (opcode == 9'o130);
+      CC_FSC:        cond = (opcode == 9'o132);
       default: begin
-        if (uc.cc >= 6'd48 && uc.cc <= 6'd60) cond = ir_q[4'(uc.cc - 6'd48)];
+        if (uc.cc >= 7'd48 && uc.cc <= 7'd60) cond = ir_q[4'(uc.cc - 7'd48)];
         else cond = 1'b0;
       end
     endcase
@@ -510,6 +536,7 @@ module pdp10_am29xx (
         FLG_FOVG: if (!pi_cycle_q) begin fl_ovr <= 1'b1; fl_fov <= 1'b1; end
         FLG_FXUG: if (!pi_cycle_q) begin fl_ovr <= 1'b1; fl_fov <= 1'b1; fl_fxu <= 1'b1; end
         FLG_CRY1: if (cy1_q) fl_cry1 <= 1'b1;
+        FLG_FDCKG: if (!pi_cycle_q) begin fl_ovr <= 1'b1; fl_dck <= 1'b1; fl_fov <= 1'b1; end
         default: ;
       endcase
 
@@ -534,6 +561,7 @@ module pdp10_am29xx (
         FOP_XYNEG: f1_q <= f1_q ^ y_q[35];
         FOP_CY0:   f1_q <= cy0_q;
         FOP_ASHOV: f1_q <= f1_q | (y_q[34] ^ f1_q);
+        FOP_YB9:   f1_q <= y_q[26];
         default: ;
       endcase
       unique case (uc.f3)
@@ -544,6 +572,7 @@ module pdp10_am29xx (
         FOP_XYNEG: f3_q <= f3_q ^ y_q[35];
         FOP_CY0:   f3_q <= cy0_q;
         FOP_ASHOV: f3_q <= f3_q | (y_q[34] ^ f1_q);
+        FOP_YB9:   f3_q <= y_q[26];
         default: ;
       endcase
       unique case (uc.f2)
@@ -554,6 +583,7 @@ module pdp10_am29xx (
         FOP_XYNEG: f2_q <= f2_q ^ y_q[35];
         FOP_CY0:   f2_q <= cy0_q;
         FOP_ASHOV: f2_q <= f2_q | (y_q[34] ^ f1_q);
+        FOP_YB9:   f2_q <= y_q[26];
         default: ;
       endcase
 
