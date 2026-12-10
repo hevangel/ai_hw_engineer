@@ -1,0 +1,356 @@
+// Host harness for the PDP-10 Am29xx machine.
+//
+// Batch mode:
+//   Vpdp10_am29xx --image FILE [--trace FILE] [--max-micro N] [--sw N]
+//                [--memout FILE] [--tape FILE] [--punch FILE] [--tty FILE]
+//                [--kbd TEXT] [--kbd-every N] [--tick-every N]
+//                [--fst FILE [--fst-cycles N]]
+// Server mode (--server): one command per line on stdin, one JSON object per
+// line on stdout; used by the web front panel (host/server.py).
+//
+// The image is "addr word" octal pairs, one per line, plus "start ADDR".
+// The trace has one line per instruction in SIMH history order (after the
+// effective address, before execution): PC AC EA FLAGS IR, octal. FLAGS is
+// SIMH's history encoding (flags << 5 | push overflow << 3). A byte
+// instruction's second pass is marked "B" and has no IR. A batch run ends
+// at a halt or at --max-micro.
+//
+// A microcycle is one clock period: the rising edge updates the glue
+// registers and the Am2910, the slice latches read during the high phase and
+// the slice RAM writes on the low phase.
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "Vpdp10_am29xx.h"
+#include "verilated.h"
+#include "verilated_fst_c.h"
+
+namespace {
+
+struct Machine {
+  VerilatedContext *ctx = nullptr;
+  Vpdp10_am29xx *top = nullptr;
+  std::deque<unsigned> tape, keys;
+  std::string tty_out;
+  FILE *ftr = nullptr, *fpu = nullptr, *ftt = nullptr;
+  unsigned long kbd_every = 0, tick_every = 0;
+  unsigned long long micro = 0, insts = 0, last_key = 0;
+  unsigned start = 0;
+  VerilatedFstC *fst = nullptr;
+  unsigned long long fst_left = 0;
+  uint64_t ts = 0;
+
+  // Waveform dumping is limited to the first --fst-cycles microcycles.
+  void cycle() {
+    top->clk_i = 1;
+    top->eval();
+    dump();
+    top->clk_i = 0;
+    top->eval();
+    dump();
+    if (fst && fst_left && --fst_left == 0) { fst->close(); delete fst; fst = nullptr; }
+  }
+
+  void dump() {
+    ts += 5;
+    if (fst) fst->dump(ts);
+  }
+
+  // Power-up: hold reset (the sequencer sits at its JZ vector), release,
+  // and load the PC from the START address.
+  void reset(unsigned pc) {
+    top->rst_n_i = 0;
+    top->resume_i = 0;
+    for (int i = 0; i < 4; i++) cycle();
+    top->rst_n_i = 1;
+    set_pc(pc);
+  }
+
+  void set_pc(unsigned pc) {
+    top->host_pc_we_i = 1;
+    top->host_wdata_i = pc & 0777777;
+    cycle();
+    top->host_pc_we_i = 0;
+  }
+
+  void deposit(unsigned a, uint64_t w) {
+    top->host_addr_i = a & 0777777;
+    top->host_wdata_i = w & 0777777777777ULL;
+    top->host_we_i = 1;
+    cycle();
+    top->host_we_i = 0;
+  }
+
+  uint64_t examine(unsigned a) {
+    top->host_addr_i = a & 0777777;
+    top->eval();
+    return top->host_rdata_o & 0777777777777ULL;
+  }
+
+  bool load(const std::string &path) {
+    FILE *fi = std::fopen(path.c_str(), "r");
+    if (!fi) return false;
+    char line[256];
+    while (std::fgets(line, sizeof line, fi)) {
+      unsigned a;
+      unsigned long long w;
+      if (std::sscanf(line, "start %o", &a) == 1) { start = a; continue; }
+      if (std::sscanf(line, "%o %llo", &a, &w) == 2) deposit(a, w);
+    }
+    std::fclose(fi);
+    return true;
+  }
+
+  void add_keys(const std::string &text) {
+    for (char c : text) {
+      unsigned k = (unsigned char)c & 0177;
+      if (k == '\n') k = '\r';
+      keys.push_back(k);
+    }
+  }
+
+  // One microcycle with the host devices attached.
+  void step() {
+    top->tape_valid_i = !tape.empty();
+    top->tape_data_i = tape.empty() ? 0 : tape.front();
+    top->kbd_valid_i = !keys.empty() && (kbd_every == 0 || insts >= last_key + kbd_every);
+    top->kbd_data_i = keys.empty() ? 0 : keys.front();
+    top->tick_i = tick_every && micro && (micro % tick_every) == 0;
+    cycle();
+    micro++;
+    if (top->tape_pop_o && !tape.empty()) tape.pop_front();
+    if (top->kbd_pop_o && !keys.empty()) { keys.pop_front(); last_key = insts; }
+    if (top->punch_stb_o && fpu) std::fputc(top->punch_data_o, fpu);
+    if (top->tty_stb_o) {
+      char c = top->tty_data_o & 0177;
+      if (ftt) std::fputc(c, ftt);
+      tty_out.push_back(c);
+    }
+    if (top->trace_o) {
+      insts++;
+      if (ftr) {
+        unsigned fl = ((unsigned)top->trace_flags_o << 5) | ((unsigned)top->trace_pushovf_o << 3);
+        if (top->trace_byf5_o)
+          std::fprintf(ftr, "B %06o %012llo %06o %06o\n", (unsigned)top->trace_pc_o,
+                       (unsigned long long)top->trace_ac_o, (unsigned)top->trace_ea_o, fl);
+        else
+          std::fprintf(ftr, "I %06o %012llo %06o %06o %012llo\n", (unsigned)top->trace_pc_o,
+                       (unsigned long long)top->trace_ac_o, (unsigned)top->trace_ea_o, fl,
+                       (unsigned long long)top->trace_ir_o);
+      }
+    }
+  }
+
+  // Stopped: halted, and the microcode has finished the halting
+  // instruction and is waiting in its idle loop (word 1).
+  bool stopped() { return top->halted_o && top->microaddr_o == 1; }
+
+  std::string json() {
+    char buf[1024];
+    std::string acs;
+    for (unsigned a = 0; a < 16; a++) {
+      char b[24];
+      std::snprintf(b, sizeof b, "%s%llu", a ? "," : "", (unsigned long long)examine(a));
+      acs += b;
+    }
+    std::snprintf(buf, sizeof buf,
+                  "{\"pc\":%u,\"ir\":%llu,\"ma\":%u,\"flags\":%u,\"pih\":%u,\"pie\":%u,"
+                  "\"pion\":%u,\"halted\":%u,\"microaddr\":%u,\"microcycles\":%llu,"
+                  "\"instructions\":%llu,\"ac\":[%s]}",
+                  (unsigned)top->pc_o, (unsigned long long)top->ir_o, (unsigned)top->ma_o,
+                  (unsigned)top->flags_o, (unsigned)top->pih_o, (unsigned)top->pie_o,
+                  (unsigned)top->pi_on_o, (unsigned)top->halted_o, (unsigned)top->microaddr_o,
+                  micro, insts, acs.c_str());
+    return buf;
+  }
+};
+
+std::string json_escape(const std::string &s) {
+  std::string o;
+  for (unsigned char c : s) {
+    if (c == '"' || c == '\\') { o += '\\'; o += (char)c; }
+    else if (c == '\n') o += "\\n";
+    else if (c == '\r') o += "\\r";
+    else if (c < 040 || c >= 0177) { char b[8]; std::snprintf(b, sizeof b, "\\u%04x", c); o += b; }
+    else o += (char)c;
+  }
+  return o;
+}
+
+int serve(Machine &m) {
+  std::string line;
+  while (std::getline(std::cin, line)) {
+    std::istringstream iss(line);
+    std::string cmd;
+    iss >> cmd;
+    std::string reply;
+    if (cmd == "STATE") {
+      reply = m.json();
+    } else if (cmd == "RUN") {           // RUN n: up to n microcycles or a halt
+      unsigned long n = 0;
+      iss >> n;
+      for (unsigned long i = 0; i < n && !m.stopped(); i++) m.step();
+      reply = m.json();
+    } else if (cmd == "STEP") {          // STEP n: n instructions
+      unsigned long n = 1;
+      iss >> n;
+      unsigned long long target = m.insts + n;
+      // Stop at the start of the next instruction (its trace pulse).
+      for (unsigned long guard = 0; guard < 2000000 && !m.stopped(); guard++) {
+        m.step();
+        if (m.insts > target) break;
+      }
+      reply = m.json();
+    } else if (cmd == "RESET") {
+      unsigned pc = m.start;
+      std::string a;
+      if (iss >> a) pc = std::strtoul(a.c_str(), nullptr, 8);
+      m.reset(pc);
+      m.tty_out.clear();
+      reply = m.json();
+    } else if (cmd == "CONT") {
+      m.top->resume_i = 1;
+      m.cycle();
+      m.top->resume_i = 0;
+      reply = m.json();
+    } else if (cmd == "LOAD") {
+      std::string path;
+      iss >> path;
+      reply = m.load(path) ? m.json() : "{\"ok\":false,\"error\":\"cannot open image\"}";
+    } else if (cmd == "SW") {
+      std::string v;
+      iss >> v;
+      m.top->sw_i = std::strtoull(v.c_str(), nullptr, 8) & 0777777777777ULL;
+      reply = m.json();
+    } else if (cmd == "DEPOSIT") {
+      std::string a, w;
+      iss >> a >> w;
+      m.deposit(std::strtoul(a.c_str(), nullptr, 8), std::strtoull(w.c_str(), nullptr, 8));
+      reply = m.json();
+    } else if (cmd == "EXAMINE") {
+      std::string a;
+      iss >> a;
+      unsigned addr = std::strtoul(a.c_str(), nullptr, 8);
+      char buf[64];
+      std::snprintf(buf, sizeof buf, "{\"addr\":%u,\"word\":%llu}", addr,
+                    (unsigned long long)m.examine(addr));
+      reply = buf;
+    } else if (cmd == "KEY") {           // KEY hex-encoded text
+      std::string hex, text;
+      iss >> hex;
+      for (size_t i = 0; i + 1 < hex.size(); i += 2)
+        text.push_back((char)std::strtoul(hex.substr(i, 2).c_str(), nullptr, 16));
+      m.add_keys(text);
+      reply = m.json();
+    } else if (cmd == "TTY") {
+      reply = "{\"tty\":\"" + json_escape(m.tty_out) + "\"}";
+    } else if (cmd == "QUIT") {
+      break;
+    } else {
+      reply = "{\"ok\":false,\"error\":\"unknown command\"}";
+    }
+    std::cout << reply << "\n";
+    std::cout.flush();
+  }
+  return 0;
+}
+
+}  // namespace
+
+int main(int argc, char **argv) {
+  Verilated::commandArgs(argc, argv);
+  std::string fst_path;
+  unsigned long long fst_cycles = 4000;
+  std::string image, trace_path, memout, tape_path, punch_path, tty_path, kbd;
+  unsigned long long max_micro = 200000000ULL;
+  unsigned long long sw = 0;
+  bool server = false;
+  Machine m;
+  for (int i = 1; i < argc; i++) {
+    std::string a = argv[i];
+    auto next = [&]() -> std::string { return (i + 1 < argc) ? argv[++i] : ""; };
+    if (a == "--image") image = next();
+    else if (a == "--trace") trace_path = next();
+    else if (a == "--max-micro") max_micro = std::strtoull(next().c_str(), nullptr, 0);
+    else if (a == "--sw") sw = std::strtoull(next().c_str(), nullptr, 8);
+    else if (a == "--memout") memout = next();
+    else if (a == "--tape") tape_path = next();
+    else if (a == "--punch") punch_path = next();
+    else if (a == "--tty") tty_path = next();
+    else if (a == "--kbd") kbd = next();
+    else if (a == "--kbd-every") m.kbd_every = std::strtoul(next().c_str(), nullptr, 0);
+    else if (a == "--tick-every") m.tick_every = std::strtoul(next().c_str(), nullptr, 0);
+    else if (a == "--server") server = true;
+    else if (a == "--fst") fst_path = next();
+    else if (a == "--fst-cycles") fst_cycles = std::strtoull(next().c_str(), nullptr, 0);
+  }
+
+  m.ctx = new VerilatedContext;
+  if (!fst_path.empty()) m.ctx->traceEverOn(true);
+  m.top = new Vpdp10_am29xx{m.ctx};
+  m.top->sw_i = sw & 0777777777777ULL;
+  m.top->rst_n_i = 0;
+  for (int i = 0; i < 4; i++) m.cycle();
+
+  if (server) {
+    if (!image.empty()) m.load(image);
+    m.reset(m.start);
+    if (m.tick_every == 0) m.tick_every = 16667;   // 60 Hz at 1 MHz microcycles
+    return serve(m);
+  }
+  if (image.empty()) {
+    std::fprintf(stderr, "usage: %s --image FILE ... | --server\n", argv[0]);
+    return 2;
+  }
+  // Load while reset holds the sequencer at its power-up vector.
+  if (!m.load(image)) { std::perror(image.c_str()); return 2; }
+  if (!tape_path.empty()) {
+    FILE *ft = std::fopen(tape_path.c_str(), "rb");
+    if (!ft) { std::perror(tape_path.c_str()); return 2; }
+    int c;
+    while ((c = std::fgetc(ft)) != EOF) m.tape.push_back((unsigned)c & 0377);
+    std::fclose(ft);
+  }
+  m.add_keys(kbd);
+  m.ftr = trace_path.empty() ? nullptr : std::fopen(trace_path.c_str(), "w");
+  m.fpu = punch_path.empty() ? nullptr : std::fopen(punch_path.c_str(), "wb");
+  m.ftt = tty_path.empty() ? nullptr : std::fopen(tty_path.c_str(), "wb");
+
+  if (!fst_path.empty()) {
+    m.fst = new VerilatedFstC;
+    m.top->trace(m.fst, 2);
+    m.fst->open(fst_path.c_str());
+    m.fst_left = fst_cycles;
+  }
+  m.top->rst_n_i = 1;
+  m.set_pc(m.start);
+  while (m.micro < max_micro) {
+    m.step();
+    if (m.stopped()) break;
+  }
+  std::printf("%s pc=%06o flags=%05o insts=%llu micro=%llu\n",
+              m.top->halted_o ? "HALT" : "LIMIT", (unsigned)m.top->pc_o,
+              (unsigned)m.top->flags_o, m.insts, m.micro);
+  if (!memout.empty()) {
+    FILE *fm = std::fopen(memout.c_str(), "w");
+    for (unsigned a = 0; a < 01000000; a++) {
+      uint64_t w = m.examine(a);
+      if (w || a < 020) std::fprintf(fm, "%06o %012llo\n", a, (unsigned long long)w);
+    }
+    std::fclose(fm);
+  }
+  if (m.fst) { m.fst->close(); delete m.fst; }
+  if (m.ftr) std::fclose(m.ftr);
+  if (m.fpu) std::fclose(m.fpu);
+  if (m.ftt) std::fclose(m.ftt);
+  delete m.top;
+  delete m.ctx;
+  return 0;
+}
