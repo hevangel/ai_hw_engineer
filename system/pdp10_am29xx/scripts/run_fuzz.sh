@@ -3,7 +3,7 @@
 set -eu
 SYSTEM=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 SEEDS=${1:-40}
-COUNT=${2:-2000}
+COUNT=${2:-400}
 mkdir -p "$SYSTEM/work/fuzz"
 fail=0
 s=1

@@ -26,7 +26,7 @@ result in this report.
 | --- | --- | --- |
 | Lint | `sh scripts/run_lint.sh` | clean (`verilator --lint-only -Wall`, documented waivers) |
 | Directed tests vs SIMH | `scripts/oracle.py tests/NAME.s` | all PASS (table below) |
-| Random integer programs vs SIMH | `sh scripts/run_fuzz.sh 40 2000` | RESULT_FUZZ |
+| Random integer programs vs SIMH | `sh scripts/run_fuzz.sh 200 400` | RESULT_FUZZ |
 | Random floating-point instructions vs SIMH | `gen_fuzz.py SEED 1 --groups fp`, seeds 1-1800 | 1,800 / 1,800 identical |
 | Random floating-point programs vs SIMH | `gen_fuzz.py SEED 200 --groups fp`, seeds 1-40 | 40 / 40 identical |
 | Random mixed programs vs SIMH | all groups, 300 instructions, seeds 1-20 | 20 / 20 identical |

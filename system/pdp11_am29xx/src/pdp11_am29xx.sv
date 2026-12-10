@@ -1,0 +1,464 @@
+`timescale 1ns/1ps
+// DEC PDP-11/20 (KA11 processor) reconstructed from four Am2901 slices and
+// one Am2910 microsequencer. See spec/spec.md for the sourced contract and
+// the assumption ledger.
+//
+// Clocking. One microcycle is one period of clk_i. The Am2901 latches its
+// A/B operands while the clock is high and writes its register file while it
+// is low; the Am2910, the control-store pipeline and all glue registers
+// advance on the rising edge. The glue samples falling-edge copies of Y and
+// of the carry, overflow and shift-out pins (y_q ...), and a value that
+// feeds back from Y into D goes through the rising-edge copy y_p (the race
+// rule of the PDP-10 reconstruction, which uses the same slice model).
+//
+// Slice registers: R0-R7 (R6 = SP, R7 = PC), SRC, DST and six temporaries.
+// Q holds the constant 2 from power-up on, so an instruction fetch can add
+// 2 to the PC while the D bus carries the instruction word.
+//
+// Bus aborts. A microword that reads (D = MEM/MEMX) or writes memory checks
+// the address in the same cycle: a word access to an odd address, or an
+// I/O-page address with no device, is an abort. The abort suppresses every
+// write of that microword (slice RAM and Q, glue registers, memory, device
+// registers), latches the trap request and forces the next microaddress to
+// the abort word, which restarts the fetch/trap loop with a cleared Am2910
+// stack. Condition codes are committed in the same microword as the result
+// write, so an aborted write leaves them unchanged.
+`ifndef PDP11_AM29XX_SV
+`define PDP11_AM29XX_SV
+
+module pdp11_am29xx (
+    input  logic         clk_i,
+    input  logic         rst_n_i,
+    input  logic [15:0]  sw_i,          // console switch register (177570)
+    input  logic         start_i,       // console START at start_addr_i
+    input  logic [15:0]  start_addr_i,
+    input  logic         halt_i,        // console HALT (level)
+    input  logic         cont_i,        // console CONTINUE (pulse)
+    input  logic         tick_i,        // line-frequency clock tick
+    input  logic         tty_fast_i,
+    input  logic         kbd_valid_i,
+    input  logic [7:0]   kbd_data_i,
+    output logic         kbd_pop_o,
+    output logic [7:0]   tty_data_o,
+    output logic         tty_stb_o,
+    // Architectural state for the panel and the oracle.
+    output logic [15:0]  ir_o,
+    output logic [15:0]  mar_o,
+    output logic [7:0]   psw_o,
+    output logic [15:0]  dr_o,          // display register (177570 write)
+    output logic         halted_o,
+    output logic [9:0]   microaddr_o,
+    output logic [15:0]  y_o,
+    output logic [127:0] regs_o,        // R0-R7 (simulation view)
+    // Instruction trace, SIMH history order: PC, SP and PSW at the fetch.
+    output logic         trace_o,
+    output logic [15:0]  trace_pc_o,
+    output logic [15:0]  trace_sp_o,
+    output logic [7:0]   trace_psw_o,
+    output logic [15:0]  trace_ir_o,
+    // Host access to memory (word address).
+    input  logic [14:0]  host_addr_i,
+    input  logic [15:0]  host_wdata_i,
+    input  logic         host_we_i,
+    output logic [15:0]  host_rdata_o
+);
+
+  `include "pdp11_defs.svh"
+
+  pdp11_uc_pkg::pdp11_uc_t uc, uc_rom;
+  logic [9:0] micro_addr;
+
+  // ------------------------------------------------------------ state
+  logic [15:0] ir_q, mar_q, start_addr_q, dr_q;
+  logic [7:0]  psw_q;                 // {IPL[2:0], T, N, Z, V, C}
+  logic [3:0]  ccp_q;                 // pending N Z V C
+  logic        shc_q;                 // captured shift-out
+  logic [9:0]  trq_q;                 // trap requests, highest priority first
+  logic [7:0]  vec_q;
+  logic        yel_svc_q, halted_q, start_req_q, init_done_q;
+
+  // Trap request bits (SIMH TRAP_V_* order among the 11/20's traps).
+  localparam int TR_ODD = 0, TR_NXM = 1, TR_PRV = 2, TR_ILL = 3, TR_BPT = 4,
+                 TR_IOT = 5, TR_EMT = 6, TR_TRAP = 7, TR_TRC = 8, TR_YEL = 9;
+
+  // ------------------------------------------------------------ datapath
+  logic [15:0] y_bus, y_q, y_p, d_val;
+  logic        cy_w, cy_b, ovr_w, ovr_b, shout;
+  logic        cy_w_q, cy_b_q, ovr_w_q, ovr_b_q, shout_q;
+  logic        cn, cond, kill, byte_eff, ir_byte;
+  logic [3:0]  a_addr, b_addr;
+  logic [255:0] slice_regs;
+
+  wire [15:0] ir_map = uc.ir_load ? d_val : ir_q;   // dispatch from the word being loaded
+
+  assign ir_byte = ir_q[15] && (ir_q[14:12] != 3'o6);
+  always_comb begin
+    unique case (uc.bm)
+      BM_IR:   byte_eff = ir_byte;
+      BM_BYTE: byte_eff = 1'b1;
+      default: byte_eff = 1'b0;
+    endcase
+  end
+
+  always_comb begin
+    unique case (uc.asel)
+      RS_IRS:  a_addr = {1'b0, ir_q[8:6]};
+      RS_IRD:  a_addr = {1'b0, ir_q[2:0]};
+      default: a_addr = uc.a;
+    endcase
+    unique case (uc.bsel)
+      RS_IRS:  b_addr = {1'b0, ir_q[8:6]};
+      RS_IRD:  b_addr = {1'b0, ir_q[2:0]};
+      default: b_addr = uc.b;
+    endcase
+  end
+
+  always_comb begin
+    unique case (uc.cn)
+      CN_ZERO: cn = 1'b0;
+      CN_ONE:  cn = 1'b1;
+      CN_C:    cn = psw_q[0];
+      CN_NOTC: cn = !psw_q[0];
+      default: cn = 1'b0;
+    endcase
+  end
+
+  pdp11_datapath datapath (
+      .clk_i(clk_i),
+      .rst_n_i(rst_n_i),
+      .uc_i(uc),
+      .kill_i(kill),
+      .a_i(a_addr),
+      .b_i(b_addr),
+      .d_i(d_val),
+      .cn_i(cn),
+      .byte_i(byte_eff),
+      .c_i(psw_q[0]),
+      .y_o(y_bus),
+      .cy_w_o(cy_w),
+      .cy_b_o(cy_b),
+      .ovr_w_o(ovr_w),
+      .ovr_b_o(ovr_b),
+      .shout_o(shout),
+      .regs_o(slice_regs)
+  );
+
+  always_ff @(negedge clk_i or negedge rst_n_i) begin
+    if (!rst_n_i) begin
+      y_q <= 16'd0;
+      cy_w_q <= 1'b0; cy_b_q <= 1'b0; ovr_w_q <= 1'b0; ovr_b_q <= 1'b0; shout_q <= 1'b0;
+    end else begin
+      y_q <= y_bus;
+      cy_w_q <= cy_w; cy_b_q <= cy_b; ovr_w_q <= ovr_w; ovr_b_q <= ovr_b; shout_q <= shout;
+    end
+  end
+
+  always_ff @(posedge clk_i or negedge rst_n_i) begin
+    if (!rst_n_i) y_p <= 16'd0;
+    else y_p <= y_q;
+  end
+
+  // ------------------------------------------------------------ bus
+  logic        rd_acc, wr_acc, word_acc, mem_sel, io_page, io_hit, psw_sel, sr_sel;
+  logic        odd_abort, nxm_abort;
+  logic [15:0] mem_rdata, dev_rdata, io_rdata, rd16;
+  logic        dev_hit;
+
+  assign rd_acc = (uc.d == D_MEM) || (uc.d == D_MEMX);
+  assign wr_acc = (uc.mem != MEM_NONE);
+  assign word_acc = (rd_acc && (uc.d == D_MEM || !byte_eff)) ||
+                    (wr_acc && (uc.mem == MEM_WRW || !byte_eff));
+  assign mem_sel = (mar_q < 16'o160000);
+  assign io_page = !mem_sel;
+  // The 11/20 PSW answers at 177776 only: a byte reference to 177777 times
+  // out (ASSUMPTION A3, from MAINDEC-CQKC's processor-type check).
+  assign psw_sel = (mar_q == 16'o177776);
+  assign sr_sel = (mar_q[15:1] == 15'(16'o177570 >> 1));
+  assign io_hit = psw_sel || sr_sel || dev_hit;
+  assign odd_abort = (rd_acc || wr_acc) && word_acc && mar_q[0];
+  assign nxm_abort = (rd_acc || wr_acc) && !odd_abort && io_page && !io_hit;
+  assign kill = rst_n_i && (odd_abort || nxm_abort);
+
+  always_comb begin
+    io_rdata = dev_rdata;
+    if (psw_sel) io_rdata = {8'd0, psw_q};
+    if (sr_sel) io_rdata = sw_i;
+  end
+  assign rd16 = mem_sel ? mem_rdata : io_rdata;
+
+  logic [1:0] mem_be;
+  always_comb begin
+    mem_be = 2'b00;
+    if (wr_acc && mem_sel && !kill) begin
+      if (uc.mem == MEM_WRW || !byte_eff) mem_be = 2'b11;
+      else mem_be = mar_q[0] ? 2'b10 : 2'b01;
+    end
+  end
+  wire wr_byte = (uc.mem == MEM_WRX) && byte_eff;
+
+  pdp11_memory memory (
+      .clk_i(clk_i),
+      .cpu_addr_i(mar_q[15:1] < 15'd28672 ? mar_q[15:1] : 15'd0),
+      .cpu_wdata_i(wr_byte ? {y_q[7:0], y_q[7:0]} : y_q),
+      .cpu_be_i(mem_be),
+      .cpu_rdata_o(mem_rdata),
+      .host_addr_i(host_addr_i),
+      .host_wdata_i(host_wdata_i),
+      .host_we_i(host_we_i),
+      .host_rdata_o(host_rdata_o)
+  );
+
+  // ------------------------------------------------------------ devices
+  logic [2:0] irq_level;
+  logic [7:0] irq_vec;
+  logic       int_ok, int_ack, bus_reset;
+
+  assign int_ok = (irq_level > psw_q[7:5]);
+  assign int_ack = (uc.misc == MISC_TRAPACK) && (trq_q == 10'd0) && !kill;
+  assign bus_reset = ((uc.misc == MISC_RESET) || (uc.misc == MISC_STARTED)) && !kill;
+
+  pdp11_io io (
+      .clk_i(clk_i),
+      .rst_n_i(rst_n_i),
+      .bus_reset_i(bus_reset),
+      .addr_i(mar_q),
+      .rd_i(rd_acc && io_page && !kill),
+      .we_i(wr_acc && io_page && !kill),
+      .byte_i(wr_acc ? wr_byte : (uc.d == D_MEMX && byte_eff)),
+      .wdata_i(y_q),
+      .rdata_o(dev_rdata),
+      .hit_o(dev_hit),
+      .irq_level_o(irq_level),
+      .irq_vec_o(irq_vec),
+      .int_ack_i(int_ack),
+      .count_i(uc.cnt && !kill),
+      .tick_i(tick_i),
+      .tty_fast_i(tty_fast_i),
+      .kbd_valid_i(kbd_valid_i),
+      .kbd_data_i(kbd_data_i),
+      .kbd_pop_o(kbd_pop_o),
+      .tty_data_o(tty_data_o),
+      .tty_stb_o(tty_stb_o)
+  );
+
+  // ------------------------------------------------------------ traps
+  logic [3:0]  trap_sel;      // index of the highest trap request
+  logic [7:0]  trap_vec;
+  logic [9:0]  trap_clr;
+  always_comb begin
+    trap_sel = 4'd15;
+    for (int i = 9; i >= 0; i--) if (trq_q[i]) trap_sel = 4'(i);
+    unique case (trap_sel)
+      4'(TR_ODD): begin trap_vec = 8'o004; trap_clr = 10'b11_0000_0011; end
+      4'(TR_NXM): begin trap_vec = 8'o004; trap_clr = 10'b11_0000_0010; end
+      4'(TR_PRV): begin trap_vec = 8'o004; trap_clr = 10'b01_0000_0100; end
+      4'(TR_ILL): begin trap_vec = 8'o010; trap_clr = 10'b01_0000_1000; end
+      4'(TR_BPT): begin trap_vec = 8'o014; trap_clr = 10'b01_0001_0000; end
+      4'(TR_IOT): begin trap_vec = 8'o020; trap_clr = 10'b01_0010_0000; end
+      4'(TR_EMT): begin trap_vec = 8'o030; trap_clr = 10'b01_0100_0000; end
+      4'(TR_TRAP): begin trap_vec = 8'o034; trap_clr = 10'b01_1000_0000; end
+      4'(TR_TRC): begin trap_vec = 8'o014; trap_clr = 10'b01_0000_0000; end
+      4'(TR_YEL): begin trap_vec = 8'o004; trap_clr = 10'b10_0000_0000; end
+      default: begin trap_vec = 8'o000; trap_clr = 10'd0; end
+    endcase
+  end
+
+  // ------------------------------------------------------------ D bus
+  logic [3:0] step_reg;
+  assign step_reg = (uc.asel == RS_IRS) ? {1'b0, ir_q[8:6]} : {1'b0, ir_q[2:0]};
+
+  always_comb begin
+    unique case (uc.d)
+      D_ZERO:  d_val = 16'd0;
+      D_IMM:   d_val = uc.imm;
+      D_MEM:   d_val = rd16;
+      D_MEMX:  d_val = byte_eff ? {8'd0, mar_q[0] ? rd16[15:8] : rd16[7:0]} : rd16;
+      D_PSW:   d_val = {8'd0, psw_q};
+      D_STEP:  d_val = (byte_eff && step_reg < 4'd6) ? 16'd1 : 16'd2;
+      D_VEC:   d_val = {8'd0, vec_q};
+      D_IRBR:  d_val = {{7{ir_q[7]}}, ir_q[7:0], 1'b0};
+      D_YSXB:  d_val = {{8{y_p[7]}}, y_p[7:0]};
+      D_YSWAB: d_val = {y_p[7:0], y_p[15:8]};
+      D_MAR:   d_val = mar_q;
+      D_START: d_val = start_addr_q;
+      D_YLO:   d_val = {8'd0, y_p[7:0]};
+      default: d_val = 16'd0;
+    endcase
+  end
+
+  // ------------------------------------------------------------ conditions
+  logic n_f, z_f, v_f, c_f, br_c;
+  assign n_f = psw_q[3];
+  assign z_f = psw_q[2];
+  assign v_f = psw_q[1];
+  assign c_f = psw_q[0];
+  always_comb begin
+    // Branches: bits 15 and 10-8 pick the test, bit 8 of a pair inverts it.
+    unique case ({ir_q[15], ir_q[10:9]})
+      3'b000: br_c = 1'b1;                       // BR (and the 0004xx-0007xx group)
+      3'b001: br_c = !z_f;                       // BNE / BEQ
+      3'b010: br_c = !(n_f ^ v_f);               // BGE / BLT
+      3'b011: br_c = !(z_f | (n_f ^ v_f));       // BGT / BLE
+      3'b100: br_c = !n_f;                       // BPL / BMI
+      3'b101: br_c = !(c_f | z_f);               // BHI / BLOS
+      3'b110: br_c = !v_f;                       // BVC / BVS
+      default: br_c = !c_f;                      // BCC / BCS
+    endcase
+    // BR is 0004xx-0007xx: bit 8 is part of the opcode there.
+    if (!({ir_q[15], ir_q[10:9]} == 3'b000)) br_c = br_c ^ ir_q[8];
+  end
+
+  always_comb begin
+    unique case (uc.cc)
+      CC_FALSE:    cond = 1'b0;
+      CC_TRUE:     cond = 1'b1;
+      CC_SERVICE:  cond = (trq_q != 10'd0) || int_ok || halt_i;
+      CC_TRAPPEND: cond = (trq_q != 10'd0) || int_ok;
+      CC_SRCREG:   cond = (ir_q[11:9] == 3'd0);
+      CC_DSTREG:   cond = (ir_q[5:3] == 3'd0);
+      CC_SDSD:     cond = (ir_q[11:9] == 3'd0) && (ir_q[5:3] != 3'd0);
+      CC_BRANCH:   cond = br_c;
+      CC_DMODE2:   cond = (ir_q[5:3] == 3'd2);
+      CC_DREG6:    cond = (ir_q[2:0] == 3'd6);
+      CC_DREG7:    cond = (ir_q[2:0] == 3'd7);
+      CC_RUN:      cond = !halted_q;
+      CC_START:    cond = start_req_q;
+      CC_INIT:     cond = init_done_q;
+      CC_BYTE:     cond = ir_byte;
+      CC_Y_ZERO:   cond = (y_q == 16'd0);
+      CC_HALTREQ:  cond = halt_i;
+      default:     cond = 1'b0;
+    endcase
+  end
+
+  // ------------------------------------------------------------ sequencer
+  pdp11_microseq seq (
+      .clk_i(clk_i),
+      .rst_n_i(rst_n_i),
+      .uc_i(uc),
+      .cond_i(cond),
+      .abort_i(kill),
+      .ir_i(ir_map),
+      .uc_o(uc_rom),
+      .addr_o(micro_addr)
+  );
+
+  // Control-word pipeline register. Reset loads all zeros, which decodes as
+  // JZ (jump to word 0, clear the stack) with no side effects.
+  always_ff @(posedge clk_i or negedge rst_n_i) begin
+    if (!rst_n_i) uc <= '0;
+    else uc <= uc_rom;
+  end
+
+  // ------------------------------------------------------------ condition codes
+  logic       cy_e, ovr_e, n_e, z_e;
+  logic [3:0] cc_new;
+  assign cy_e = byte_eff ? cy_b_q : cy_w_q;
+  assign ovr_e = byte_eff ? ovr_b_q : ovr_w_q;
+  assign n_e = byte_eff ? y_q[7] : y_q[15];
+  assign z_e = byte_eff ? (y_q[7:0] == 8'd0) : (y_q == 16'd0);
+  always_comb begin
+    unique case (uc.ccop)
+      CCOP_NZ0:   cc_new = {n_e, z_e, 1'b0, c_f};
+      CCOP_NZ00:  cc_new = {n_e, z_e, 1'b0, 1'b0};
+      CCOP_NZ01:  cc_new = {n_e, z_e, 1'b0, 1'b1};
+      CCOP_ADD:   cc_new = {n_e, z_e, ovr_e, cy_e};
+      CCOP_SUB:   cc_new = {n_e, z_e, ovr_e, !cy_e};
+      CCOP_NZV:   cc_new = {n_e, z_e, ovr_e, c_f};
+      CCOP_SHIFT: cc_new = {n_e, z_e, n_e ^ shc_q, shc_q};
+      // SWAB: N and Z from the new low byte, C cleared, V unchanged on the
+      // 11/20 (SIMH; MAINDEC-CQKC "11/20 SWAB does not change V").
+      CCOP_SWAB:  cc_new = {y_q[7], y_q[7:0] == 8'd0, v_f, 1'b0};
+      CCOP_SCC:   cc_new = ir_q[4] ? (psw_q[3:0] | ir_q[3:0]) : (psw_q[3:0] & ~ir_q[3:0]);
+      default:    cc_new = ccp_q;
+    endcase
+  end
+
+  // ------------------------------------------------------------ glue registers
+  wire        psw_bus_we = wr_acc && psw_sel && !kill;
+  wire        y_low = (y_q < 16'o400);
+
+  always_ff @(posedge clk_i or negedge rst_n_i) begin
+    if (!rst_n_i) begin
+      ir_q <= 16'd0; mar_q <= 16'd0; start_addr_q <= 16'd0; dr_q <= 16'd0;
+      psw_q <= 8'd0; ccp_q <= 4'd0; shc_q <= 1'b0; trq_q <= 10'd0; vec_q <= 8'd0;
+      yel_svc_q <= 1'b0; halted_q <= 1'b1; start_req_q <= 1'b0; init_done_q <= 1'b0;
+    end else begin
+      if (start_i) begin
+        start_req_q <= 1'b1;
+        start_addr_q <= start_addr_i;
+      end
+      if (cont_i) halted_q <= 1'b0;
+
+      if (kill) begin
+        trq_q[odd_abort ? TR_ODD : TR_NXM] <= 1'b1;
+      end else begin
+        if (uc.ma) mar_q <= y_q;
+        if (uc.ir_load) ir_q <= d_val;
+        if (uc.shcap) shc_q <= shout_q;
+        if (uc.ccop != CCOP_NONE && uc.ccop != CCOP_PSW) ccp_q <= cc_new;
+
+        // PSW: bus writes take priority over the instruction's own codes.
+        if (psw_bus_we) psw_q <= y_q[7:0];
+        else if (uc.ccop == CCOP_PSW) psw_q <= y_q[7:0];
+        else if (uc.ccw) psw_q[3:0] <= cc_new;
+
+        if (wr_acc && sr_sel) dr_q <= y_q;
+
+        unique case (uc.misc)
+          MISC_TBIT:    if (psw_q[4]) trq_q[TR_TRC] <= 1'b1;
+          MISC_TRAPIR: begin
+            if (ir_q == 16'o000003) trq_q[TR_BPT] <= 1'b1;
+            else if (ir_q == 16'o000004) trq_q[TR_IOT] <= 1'b1;
+            else if (ir_q[8]) trq_q[TR_TRAP] <= 1'b1;
+            else trq_q[TR_EMT] <= 1'b1;
+          end
+          MISC_ILL:     trq_q[TR_ILL] <= 1'b1;
+          MISC_PRV:     trq_q[TR_PRV] <= 1'b1;
+          MISC_TRAPACK: begin
+            if (trq_q != 10'd0) begin
+              vec_q <= trap_vec;
+              trq_q <= trq_q & ~trap_clr;
+              yel_svc_q <= (trap_sel == 4'(TR_YEL));
+            end else begin
+              vec_q <= irq_vec;
+              yel_svc_q <= 1'b0;
+            end
+          end
+          MISC_YELS:    if (ir_q[8:6] == 3'd6 && y_low) trq_q[TR_YEL] <= 1'b1;
+          MISC_YELD:    if (ir_q[2:0] == 3'd6 && y_low) trq_q[TR_YEL] <= 1'b1;
+          MISC_YEL:     if (y_low) trq_q[TR_YEL] <= 1'b1;
+          MISC_YELTRAP: if (y_low && !yel_svc_q) trq_q[TR_YEL] <= 1'b1;
+          MISC_HALT:    halted_q <= 1'b1;
+          MISC_STARTED: begin
+            start_req_q <= 1'b0;
+            halted_q <= 1'b0;
+            trq_q <= 10'd0;
+          end
+          MISC_INITDONE: init_done_q <= 1'b1;
+          MISC_CLRHALT: halted_q <= 1'b0;
+          default: ;
+        endcase
+      end
+    end
+  end
+
+  // ------------------------------------------------------------ outputs
+  assign ir_o = ir_q;
+  assign mar_o = mar_q;
+  assign psw_o = psw_q;
+  assign dr_o = dr_q;
+  assign halted_o = halted_q;
+  assign microaddr_o = micro_addr;
+  assign y_o = y_q;
+  assign regs_o = slice_regs[127:0];
+
+  assign trace_o = uc.trace && !kill;
+  assign trace_pc_o = y_q;
+  assign trace_sp_o = slice_regs[6*16 +: 16];
+  assign trace_psw_o = psw_q;
+  assign trace_ir_o = d_val;
+
+endmodule
+
+`endif

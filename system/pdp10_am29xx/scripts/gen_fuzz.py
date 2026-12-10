@@ -160,6 +160,9 @@ def gen(seed, n, groups):
 
 def main(argv):
     seed, n, out = int(argv[1]), int(argv[2]), argv[3]
+    if n > 0o700:
+        # Code runs from 1000 up to the data block at 2000, plus the HALTs.
+        sys.exit(f"gen_fuzz: at most {0o700} instructions per program (code area 1000-1777)")
     groups = list(GROUPS)
     if len(argv) > 5 and argv[4] == "--groups":
         groups = argv[5].split(",")

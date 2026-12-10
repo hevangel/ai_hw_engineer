@@ -11,6 +11,6 @@ for t in smoke jrst uuo user fp; do
   $O "$SYSTEM/tests/$t.s" | tail -1 | tee /dev/stderr | grep -q PASS
 done
 $O "$SYSTEM/tests/pi.s" --max 200000 | tail -1 | tee /dev/stderr | grep -q PASS
-sh "$SYSTEM/scripts/run_fuzz.sh" 40 2000
+sh "$SYSTEM/scripts/run_fuzz.sh" 200 400
 sh "$SYSTEM/scripts/run_synth.sh"
 echo "regression complete"

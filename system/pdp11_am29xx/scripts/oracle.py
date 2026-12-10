@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Run a PDP-11 program on the RTL and on SIMH's PDP-11/20 and compare.
+
+Compares, instruction by instruction, SIMH's history columns PC, SP and PSW
+(the state at each instruction fetch), then R0-R7, the PSW and every memory
+word in the checked ranges at the end.
+
+The input is an image ("addr word" octal pairs plus "start ADDR", see
+tb/sim_main.cpp) or a .s source, assembled first with scripts/pdp11asm.py.
+Both machines start with all memory and registers zero and PSW 0.
+
+Usage: SIMH_PDP11=<pdp11> python3 scripts/oracle.py FILE [--max N]
+           [--check LO-HI] [--sw N] [--quiet]
+"""
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+SYSTEM = Path(__file__).resolve().parent.parent
+SIM = SYSTEM / "work/obj/Vpdp11_am29xx"
+SIMH = os.environ.get("SIMH_PDP11", "pdp11")
+
+
+def load_image(path):
+    words = {}
+    start = 0o200
+    for line in Path(path).read_text().splitlines():
+        f = line.split()
+        if not f:
+            continue
+        if f[0] == "start":
+            start = int(f[1], 8)
+        else:
+            words[int(f[0], 8)] = int(f[1], 8)
+    return words, start
+
+
+def ranges_of(words, extra):
+    """Address ranges to compare: each image word's 64-word block, plus extras."""
+    blocks = sorted({a & ~0o177 for a in words})
+    out = []
+    for b in blocks:
+        if out and b <= out[-1][1] + 2:
+            out[-1] = (out[-1][0], max(out[-1][1], b + 0o176))
+        else:
+            out.append((b, b + 0o176))
+    return out + extra
+
+
+def run_rtl(img, work, maxi, sw):
+    trace, mem, regf = work / "rtl.trace", work / "rtl.mem", work / "rtl.reg"
+    out = subprocess.run([str(SIM), "--image", str(img), "--trace", str(trace),
+                          "--memout", str(mem), "--regout", str(regf), "--sw", f"{sw:o}",
+                          "--max-insts", str(maxi), "--max-micro", str(maxi * 200 + 10000)],
+                         capture_output=True, text=True, timeout=1200).stdout
+    rows = []
+    for line in trace.read_text().splitlines():
+        pc, sp, psw, _ir = (int(x, 8) for x in line.split())
+        rows.append((pc, sp, psw))
+    regs = {}
+    for line in regf.read_text().splitlines():
+        k, v = line.split()
+        regs[k] = int(v, 8)
+    memory = {}
+    for line in mem.read_text().splitlines():
+        a, w = line.split()
+        memory[int(a, 8)] = int(w, 8)
+    return rows[:maxi], regs, memory, out.strip()
+
+
+def run_simh(words, start, work, maxi, sw, ranges):
+    cmd = work / "simh.cmd"
+    lines = ["set cpu 11/20", f"set cpu history={min(maxi + 10, 500000)}"]
+    for a in sorted(words):
+        if words[a]:
+            lines.append(f"dep {a:o} {words[a]:o}")
+    lines += [f"dep sr {sw:o}", "dep psw 0", f"dep pc {start:o}", f"step {maxi}",
+              "show cpu history", "ex r0-r5", "ex sp", "ex pc", "ex psw"]
+    for lo, hi in ranges:
+        lines.append(f"ex {lo:o}-{hi:o}")
+    lines.append("quit")
+    cmd.write_text("\n".join(lines) + "\n")
+    out = subprocess.run([SIMH, str(cmd)], capture_output=True, text=True, timeout=1200,
+                         stdin=subprocess.DEVNULL).stdout
+    rows, regs, memory = [], {}, {}
+    last = 0
+    for line in out.splitlines():
+        m = re.match(r"^([0-7]+): thru ([0-7]+): same as above", line)
+        if m:
+            for a in range(int(m.group(1), 8), int(m.group(2), 8) + 1, 2):
+                memory[a] = last
+            continue
+        m = re.match(r"^([0-7]{6}) ([0-7]{6}) ([0-7]{6})\|", line)
+        if m:
+            rows.append(tuple(int(x, 8) for x in m.groups()))
+            continue
+        m = re.match(r"^(R[0-5]|SP|PC|PSW):\s+([0-7]+)", line)
+        if m:
+            k = {"SP": "R6", "PC": "R7"}.get(m.group(1), m.group(1))
+            regs[k] = int(m.group(2), 8)
+            continue
+        m = re.match(r"^([0-7]+):\s+([0-7]+)", line)
+        if m:
+            last = int(m.group(2), 8)
+            memory[int(m.group(1), 8)] = last
+    return rows, regs, memory, out
+
+
+def compare(img, maxi=20000, sw=0, extra=None, quiet=False):
+    work = SYSTEM / "work" / "oracle" / str(os.getpid())
+    work.mkdir(parents=True, exist_ok=True)
+    words, start = load_image(img)
+    ranges = ranges_of(words, extra or [])
+    rrows, rregs, rmem, rout = run_rtl(img, work, maxi, sw)
+    srows, sregs, smem, sout = run_simh(words, start, work, maxi, sw, ranges)
+    errors = []
+    for i in range(min(len(rrows), len(srows))):
+        if rrows[i] != srows[i]:
+            ctx = "".join(f"\n   ok   {srows[j][0]:06o} {srows[j][1]:06o} {srows[j][2]:03o}"
+                          for j in range(max(0, i - 4), i))
+            errors.append(f"inst {i}: rtl pc={rrows[i][0]:06o} sp={rrows[i][1]:06o} "
+                          f"psw={rrows[i][2]:03o}  simh pc={srows[i][0]:06o} "
+                          f"sp={srows[i][1]:06o} psw={srows[i][2]:03o}{ctx}")
+            break
+    if len(rrows) != len(srows):
+        errors.append(f"instruction count: rtl {len(rrows)} simh {len(srows)}")
+    if not errors:
+        for k in [f"R{i}" for i in range(8)] + ["PSW"]:
+            if rregs.get(k) != sregs.get(k):
+                errors.append(f"{k}: rtl {rregs.get(k, 0):06o} simh {sregs.get(k, -1):06o}")
+        for a in sorted(smem):
+            if a < 0o160000 and rmem.get(a, 0) != smem[a]:
+                errors.append(f"mem {a:06o}: rtl {rmem.get(a, 0):06o} simh {smem[a]:06o}")
+                if len(errors) > 12:
+                    break
+    if not quiet:
+        for e in errors[:14]:
+            print(e)
+    status = "PASS" if not errors else "FAIL"
+    print(f"{status} {img}: {len(rrows)} instructions, {len(smem)} words checked")
+    return not errors
+
+
+def main():
+    args = sys.argv[1:]
+    if not args:
+        print(__doc__)
+        sys.exit(2)
+    path = Path(args[0])
+    maxi, sw, extra, quiet = 20000, 0, [], False
+    i = 1
+    while i < len(args):
+        if args[i] == "--max":
+            maxi = int(args[i + 1]); i += 2
+        elif args[i] == "--sw":
+            sw = int(args[i + 1], 8); i += 2
+        elif args[i] == "--check":
+            lo, hi = args[i + 1].split("-")
+            extra.append((int(lo, 8), int(hi, 8))); i += 2
+        elif args[i] == "--quiet":
+            quiet = True; i += 1
+        else:
+            print(f"unknown option {args[i]}"); sys.exit(2)
+    if path.suffix == ".s":
+        img = SYSTEM / "work" / "oracle" / (path.stem + ".img")
+        img.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run([sys.executable, str(SYSTEM / "scripts/pdp11asm.py"), str(path),
+                        str(img)], check=True)
+        path = img
+    sys.exit(0 if compare(path, maxi, sw, extra, quiet) else 1)
+
+
+if __name__ == "__main__":
+    main()
