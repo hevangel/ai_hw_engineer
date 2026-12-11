@@ -1,18 +1,20 @@
 #!/bin/sh
 # Full regression: lint, build, directed tests against SIMH (needs
 # SIMH_PDP11), the device tests, DEC's MAINDEC-CQKC instruction exerciser,
-# the random-program sweep, then synthesis.
+# the paper-tape tests (DEC Absolute Loader loading CQKC, a tape copy), the
+# random-program sweep, then synthesis.
 set -eu
 SYSTEM=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 mkdir -p "$SYSTEM/work/t"
 sh "$SYSTEM/scripts/run_lint.sh"
 sh "$SYSTEM/scripts/build_sim.sh"
 O="python3 $SYSTEM/scripts/oracle.py"
-for t in traps ttyint; do
+for t in traps ttyint rsv; do
   $O "$SYSTEM/tests/$t.s" | tail -1 | tee /dev/stderr | grep -q PASS
 done
 sh "$SYSTEM/scripts/run_devices.sh"
 sh "$SYSTEM/scripts/run_cqkc.sh"
+sh "$SYSTEM/scripts/run_ptload.sh"
 sh "$SYSTEM/scripts/run_fuzz.sh" 200 300
 sh "$SYSTEM/scripts/run_synth.sh"
 echo "regression complete"

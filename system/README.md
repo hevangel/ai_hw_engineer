@@ -8,6 +8,7 @@ and a host bridge for external storage, media and user input.
 
 | System | Year | Chips used | Folder |
 |---|---|---|---|
+| DEC PDP-11/20 (Am29xx bit-slice reconstruction) | 1970 | 4× Am2901, Am2910, 28K×16 memory, KL11 console, KW11-L clock, PC11 paper-tape reader and punch | [pdp11_am29xx/](pdp11_am29xx/) |
 | DEC PDP-10 KA10 (Am29xx bit-slice reconstruction) | 1967 | 9× Am2901, Am2910, 256K×36 core, 16 fast-memory ACs, KA10 floating point, PI, relocation, console TTY | [pdp10_am29xx/](pdp10_am29xx/) |
 | DEC PDP-8 (Am29xx bit-slice reconstruction) | 1965 | 3× Am2901, Am2910, 4K×12 core, ASR-33 console, paper tape | [pdp8_am29xx/](pdp8_am29xx/) |
 | DEC PDP-7 (Am29xx bit-slice reconstruction) | 1964 | 5× Am2901, Am2910, 32K×18 core, Type 177 EAE, teleprinter, paper tape, clock | [pdp7_am29xx/](pdp7_am29xx/) |

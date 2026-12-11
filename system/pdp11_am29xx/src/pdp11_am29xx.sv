@@ -182,6 +182,7 @@ module pdp11_am29xx (
   // out (ASSUMPTION A3, from MAINDEC-CQKC's processor-type check).
   assign psw_sel = (mar_q == 16'o177776);
   assign sr_sel = (mar_q[15:1] == 15'(16'o177570 >> 1));
+  // ASSUMPTION A10: any other I/O-page address times out.
   assign io_hit = psw_sel || sr_sel || dev_hit;
   assign odd_abort = (rd_acc || wr_acc) && word_acc && mar_q[0];
   assign nxm_abort = (rd_acc || wr_acc) && !odd_abort && io_page && !io_hit;
@@ -399,12 +400,16 @@ module pdp11_am29xx (
       psw_q <= 8'd0; ccp_q <= 4'd0; shc_q <= 1'b0; trq_q <= 10'd0; vec_q <= 8'd0;
       yel_svc_q <= 1'b0; halted_q <= 1'b1; start_req_q <= 1'b0; init_done_q <= 1'b0;
     end else begin
+      // ASSUMPTION A7: the microcode honours START only from the halted idle
+      // loop; CONTINUE with HALT down runs one instruction (FETCHC).
       if (start_i) begin
         start_req_q <= 1'b1;
         start_addr_q <= start_addr_i;
       end
       if (cont_i) halted_q <= 1'b0;
 
+      // ASSUMPTION A2: an aborted write never reaches its ccw word, so the
+      // condition codes keep their old values (MAINDEC-CQKC; SIMH differs).
       if (kill) begin
         trq_q[odd_abort ? TR_ODD : TR_NXM] <= 1'b1;
       end else begin

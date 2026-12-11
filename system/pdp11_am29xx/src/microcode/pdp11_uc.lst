@@ -106,88 +106,89 @@
 069  03a60811c0000000180000  ILLOP          misc=ILL goto=FETCH
 06a  03a60811c0000000200000  PRVTRAP        misc=PRV goto=FETCH
 06b  02c60811c0000000580000  HALT           misc=HALT goto=IDLE
-06c  03a61011c0000000000000  WAIT           seq=CJP cc=SERVICE next=FETCH
-06d  0d860811c0000000010000                 cnt goto=WAIT
-06e  03a60811c0000000600000  RESET          misc=RESET goto=FETCH
-06f  03a60811c0000000100000  TRAPI          misc=TRAPIR goto=FETCH
-070  03a60811c0000013000000  SCC            ccop=SCC ccw goto=FETCH
-071  001c001706000080000000  RTI            a=SP src=ZA fn=OR ma
-072  001c0037c02c2000000000                 d=MEM src=DZ fn=OR dest=RAMF b=T1
-073  001c001146001080000002                 a=SP d=IMM imm=2 src=DA fn=ADD ma
-074  001c0037c0302000000000                 d=MEM src=DZ fn=OR dest=RAMF b=T2
-075  001c003146181000000004                 a=SP b=SP d=IMM imm=4 src=DA fn=ADD dest=RAMF
-076  001c00370b1c0000000000                 a=T1 b=PC src=ZA fn=OR dest=RAMF
-077  03a608170c000014000000                 a=T2 src=ZA fn=OR ccop=PSW goto=FETCH
-078  001c0037201c0000000000  RTS            asel=IRD b=PC src=ZA fn=OR dest=RAMF
-079  001c001706000080000000                 a=SP src=ZA fn=OR ma
-07a  001c0037c0802000000000                 d=MEM bsel=IRD src=DZ fn=OR dest=RAMF
-07b  03a64011c0000000000000                 seq=CJP cc=DREG6 next=FETCH
-07c  03a6083146181000000002                 a=SP b=SP d=IMM imm=2 src=DA fn=ADD dest=RAMF goto=FETCH
-07d  03a63411c0000000000000  BRANCH         seq=CJP cc=BRANCH cc_inv next=FETCH
-07e  03a60831471c7000000000                 a=PC b=PC d=IRBR src=DA fn=ADD dest=RAMF goto=FETCH
-07f  0d462011c0000000000000  JMP            seq=CJP cc=DSTREG next=PRVTRAP
-080  00020a11c0000000000000                 callmap=DST
-081  10663811c0000000000000                 seq=CJP cc=DMODE2 next=JMP2
-082  03a60837c01ca000000000                 d=MAR src=DZ fn=OR dest=RAMF b=PC goto=FETCH
-083  03a60837201c0000000000  JMP2           asel=IRD b=PC src=ZA fn=OR dest=RAMF goto=FETCH
-084  0d462011c0000000000000  JSR            seq=CJP cc=DSTREG next=PRVTRAP
-085  00020a11c0000000000000                 callmap=DST
-086  11063811c0000000000000                 seq=CJP cc=DMODE2 next=JSR2
-087  11260837c028a000000000                 d=MAR src=DZ fn=OR dest=RAMF b=T0 goto=JSR3
-088  001c003720280000000000  JSR2           asel=IRD b=T0 src=ZA fn=OR dest=RAMF
-089  001c003346191080480002  JSR3           a=SP b=SP d=IMM imm=2 src=DA fn=SUBR cn=ONE dest=RAMF ma misc=YEL
-08a  001c001710000040000000                 asel=IRS src=ZA fn=OR mem=WRW
-08b  001c003707400000000000                 a=PC bsel=IRS src=ZA fn=OR dest=RAMF
-08c  03a608370a1c0000000000                 a=T0 b=PC src=ZA fn=OR dest=RAMF goto=FETCH
-08d  12062011c0000000000000  CLR            seq=CJP cc=DSTREG next=CLR_R
-08e  00020a11c0000000000000                 callmap=DST
-08f  03a60817c0000125000000                 d=ZERO src=DZ fn=OR mem=WRX bm=IR ccop=NZ00 ccw goto=FETCH
-090  0c460837c0240104000000  CLR_R          d=ZERO src=DZ fn=OR dest=RAMF b=DST bm=IR ccop=NZ00 goto=WB_R
-091  0ba20811c0000000000000  COM            call=SOPR
-092  0c06083d4924110600ffff                 a=DST b=DST d=IMM imm=0o177777 src=DA fn=XOR dest=RAMF bm=IR ccop=NZ01 goto=WB
-093  0ba20811c0000000000000  INC            call=SOPR
-094  0c0608314924110c000001                 a=DST b=DST d=IMM imm=1 src=DA fn=ADD dest=RAMF bm=IR ccop=NZV goto=WB
-095  0ba20811c0000000000000  DEC            call=SOPR
-096  0c0608334925110c000001                 a=DST b=DST d=IMM imm=1 src=DA fn=SUBR cn=ONE dest=RAMF bm=IR ccop=NZV goto=WB
-097  0ba20811c0000000000000  NEG            call=SOPR
-098  0c0608350925010a000000                 a=DST b=DST src=ZA fn=SUBS cn=ONE dest=RAMF bm=IR ccop=SUB goto=WB
-099  0ba20811c0000000000000  ADC            call=SOPR
-09a  0c06083109260108000000                 a=DST b=DST src=ZA fn=ADD cn=C dest=RAMF bm=IR ccop=ADD goto=WB
-09b  0ba20811c0000000000000  SBC            call=SOPR
-09c  0c0608330927010a000000                 a=DST b=DST src=ZA fn=SUBR cn=NOTC dest=RAMF bm=IR ccop=SUB goto=WB
-09d  0ba20811c0000000000000  TST            call=SOPR
-09e  03a6081709000105000000                 a=DST src=ZA fn=OR bm=IR ccop=NZ00 ccw goto=FETCH
-09f  0ba20811c0000000000000  ROR            call=SOPR
-0a0  001c005709240500040000                 a=DST b=DST src=ZA fn=OR dest=RAMD fill=C bm=IR shcap
-0a1  0c0608170900010e000000                 a=DST src=ZA fn=OR bm=IR ccop=SHIFT goto=WB
-0a2  0ba20811c0000000000000  ROL            call=SOPR
-0a3  001c007709240500040000                 a=DST b=DST src=ZA fn=OR dest=RAMU fill=C bm=IR shcap
-0a4  0c0608170900010e000000                 a=DST src=ZA fn=OR bm=IR ccop=SHIFT goto=WB
-0a5  0ba20811c0000000000000  ASR            call=SOPR
-0a6  001c005709240900040000                 a=DST b=DST src=ZA fn=OR dest=RAMD fill=SIGN bm=IR shcap
-0a7  0c0608170900010e000000                 a=DST src=ZA fn=OR bm=IR ccop=SHIFT goto=WB
-0a8  0ba20811c0000000000000  ASL            call=SOPR
-0a9  001c007709240100040000                 a=DST b=DST src=ZA fn=OR dest=RAMU fill=ZERO bm=IR shcap
-0aa  0c0608170900010e000000                 a=DST src=ZA fn=OR bm=IR ccop=SHIFT goto=WB
-0ab  0ba20811c0000000000000  SWAB           call=SOPR
-0ac  001c001709000000000000                 a=DST src=ZA fn=OR
-0ad  0c060837c0249010000000                 d=YSWAB src=DZ fn=OR dest=RAMF b=DST ccop=SWAB goto=WB
-0ae  0ac20811c0000000000000  MOV            call=DOPW
-0af  16262011c0000000000000                 seq=CJP cc=DSTREG next=MOV_R
-0b0  03a6081708000123000000                 a=SRC src=ZA fn=OR mem=WRX bm=IR ccop=NZ0 ccw goto=FETCH
-0b1  16666011c0000000000000  MOV_R          seq=CJP cc=BYTE next=MOVB_R
-0b2  03a6083708800003000000                 a=SRC bsel=IRD src=ZA fn=OR dest=RAMF ccop=NZ0 ccw goto=FETCH
-0b3  001c001708000202000000  MOVB_R         a=SRC src=ZA fn=OR bm=BYTE ccop=NZ0
-0b4  03a60837c0808001000000                 d=YSXB bsel=IRD src=DZ fn=OR dest=RAMF ccw goto=FETCH
-0b5  09a20811c0000000000000  CMP            call=DOPR
-0b6  03a608144825010b000000                 a=SRC b=DST src=AB fn=SUBS cn=ONE bm=IR ccop=SUB ccw goto=FETCH
-0b7  09a20811c0000000000000  BIT            call=DOPR
-0b8  03a6081848240103000000                 a=SRC b=DST src=AB fn=AND bm=IR ccop=NZ0 ccw goto=FETCH
-0b9  09a20811c0000000000000  BIC            call=DOPR
-0ba  0c06083a48240102000000                 a=SRC b=DST src=AB fn=NOTRS dest=RAMF bm=IR ccop=NZ0 goto=WB
-0bb  09a20811c0000000000000  BIS            call=DOPR
-0bc  0c06083648240102000000                 a=SRC b=DST src=AB fn=OR dest=RAMF bm=IR ccop=NZ0 goto=WB
-0bd  09a20811c0000000000000  ADD            call=DOPR
-0be  0c06083048240008000000                 a=SRC b=DST src=AB fn=ADD dest=RAMF ccop=ADD goto=WB
-0bf  09a20811c0000000000000  SUB            call=DOPR
-0c0  0c0608324825000a000000                 a=SRC b=DST src=AB fn=SUBR cn=ONE dest=RAMF ccop=SUB goto=WB
+06c  001c0011c0000000000000  WAIT           seq=CONT
+06d  03a61011c0000000000000                 seq=CJP cc=SERVICE next=FETCH
+06e  0d860811c0000000010000                 cnt goto=WAIT
+06f  03a60811c0000000600000  RESET          misc=RESET goto=FETCH
+070  03a60811c0000000100000  TRAPI          misc=TRAPIR goto=FETCH
+071  03a60811c0000013000000  SCC            ccop=SCC ccw goto=FETCH
+072  001c001706000080000000  RTI            a=SP src=ZA fn=OR ma
+073  001c0037c02c2000000000                 d=MEM src=DZ fn=OR dest=RAMF b=T1
+074  001c001146001080000002                 a=SP d=IMM imm=2 src=DA fn=ADD ma
+075  001c0037c0302000000000                 d=MEM src=DZ fn=OR dest=RAMF b=T2
+076  001c003146181000000004                 a=SP b=SP d=IMM imm=4 src=DA fn=ADD dest=RAMF
+077  001c00370b1c0000000000                 a=T1 b=PC src=ZA fn=OR dest=RAMF
+078  03a608170c000014000000                 a=T2 src=ZA fn=OR ccop=PSW goto=FETCH
+079  001c0037201c0000000000  RTS            asel=IRD b=PC src=ZA fn=OR dest=RAMF
+07a  001c001706000080000000                 a=SP src=ZA fn=OR ma
+07b  001c0037c0802000000000                 d=MEM bsel=IRD src=DZ fn=OR dest=RAMF
+07c  03a64011c0000000000000                 seq=CJP cc=DREG6 next=FETCH
+07d  03a6083146181000000002                 a=SP b=SP d=IMM imm=2 src=DA fn=ADD dest=RAMF goto=FETCH
+07e  03a63411c0000000000000  BRANCH         seq=CJP cc=BRANCH cc_inv next=FETCH
+07f  03a60831471c7000000000                 a=PC b=PC d=IRBR src=DA fn=ADD dest=RAMF goto=FETCH
+080  0d462011c0000000000000  JMP            seq=CJP cc=DSTREG next=PRVTRAP
+081  00020a11c0000000000000                 callmap=DST
+082  10863811c0000000000000                 seq=CJP cc=DMODE2 next=JMP2
+083  03a60837c01ca000000000                 d=MAR src=DZ fn=OR dest=RAMF b=PC goto=FETCH
+084  03a60837201c0000000000  JMP2           asel=IRD b=PC src=ZA fn=OR dest=RAMF goto=FETCH
+085  0d462011c0000000000000  JSR            seq=CJP cc=DSTREG next=PRVTRAP
+086  00020a11c0000000000000                 callmap=DST
+087  11263811c0000000000000                 seq=CJP cc=DMODE2 next=JSR2
+088  11460837c028a000000000                 d=MAR src=DZ fn=OR dest=RAMF b=T0 goto=JSR3
+089  001c003720280000000000  JSR2           asel=IRD b=T0 src=ZA fn=OR dest=RAMF
+08a  001c003346191080480002  JSR3           a=SP b=SP d=IMM imm=2 src=DA fn=SUBR cn=ONE dest=RAMF ma misc=YEL
+08b  001c001710000040000000                 asel=IRS src=ZA fn=OR mem=WRW
+08c  001c003707400000000000                 a=PC bsel=IRS src=ZA fn=OR dest=RAMF
+08d  03a608370a1c0000000000                 a=T0 b=PC src=ZA fn=OR dest=RAMF goto=FETCH
+08e  12262011c0000000000000  CLR            seq=CJP cc=DSTREG next=CLR_R
+08f  00020a11c0000000000000                 callmap=DST
+090  03a60817c0000125000000                 d=ZERO src=DZ fn=OR mem=WRX bm=IR ccop=NZ00 ccw goto=FETCH
+091  0c460837c0240104000000  CLR_R          d=ZERO src=DZ fn=OR dest=RAMF b=DST bm=IR ccop=NZ00 goto=WB_R
+092  0ba20811c0000000000000  COM            call=SOPR
+093  0c06083d4924110600ffff                 a=DST b=DST d=IMM imm=0o177777 src=DA fn=XOR dest=RAMF bm=IR ccop=NZ01 goto=WB
+094  0ba20811c0000000000000  INC            call=SOPR
+095  0c0608314924110c000001                 a=DST b=DST d=IMM imm=1 src=DA fn=ADD dest=RAMF bm=IR ccop=NZV goto=WB
+096  0ba20811c0000000000000  DEC            call=SOPR
+097  0c0608334925110c000001                 a=DST b=DST d=IMM imm=1 src=DA fn=SUBR cn=ONE dest=RAMF bm=IR ccop=NZV goto=WB
+098  0ba20811c0000000000000  NEG            call=SOPR
+099  0c0608350925010a000000                 a=DST b=DST src=ZA fn=SUBS cn=ONE dest=RAMF bm=IR ccop=SUB goto=WB
+09a  0ba20811c0000000000000  ADC            call=SOPR
+09b  0c06083109260108000000                 a=DST b=DST src=ZA fn=ADD cn=C dest=RAMF bm=IR ccop=ADD goto=WB
+09c  0ba20811c0000000000000  SBC            call=SOPR
+09d  0c0608330927010a000000                 a=DST b=DST src=ZA fn=SUBR cn=NOTC dest=RAMF bm=IR ccop=SUB goto=WB
+09e  0ba20811c0000000000000  TST            call=SOPR
+09f  03a6081709000105000000                 a=DST src=ZA fn=OR bm=IR ccop=NZ00 ccw goto=FETCH
+0a0  0ba20811c0000000000000  ROR            call=SOPR
+0a1  001c005709240500040000                 a=DST b=DST src=ZA fn=OR dest=RAMD fill=C bm=IR shcap
+0a2  0c0608170900010e000000                 a=DST src=ZA fn=OR bm=IR ccop=SHIFT goto=WB
+0a3  0ba20811c0000000000000  ROL            call=SOPR
+0a4  001c007709240500040000                 a=DST b=DST src=ZA fn=OR dest=RAMU fill=C bm=IR shcap
+0a5  0c0608170900010e000000                 a=DST src=ZA fn=OR bm=IR ccop=SHIFT goto=WB
+0a6  0ba20811c0000000000000  ASR            call=SOPR
+0a7  001c005709240900040000                 a=DST b=DST src=ZA fn=OR dest=RAMD fill=SIGN bm=IR shcap
+0a8  0c0608170900010e000000                 a=DST src=ZA fn=OR bm=IR ccop=SHIFT goto=WB
+0a9  0ba20811c0000000000000  ASL            call=SOPR
+0aa  001c007709240100040000                 a=DST b=DST src=ZA fn=OR dest=RAMU fill=ZERO bm=IR shcap
+0ab  0c0608170900010e000000                 a=DST src=ZA fn=OR bm=IR ccop=SHIFT goto=WB
+0ac  0ba20811c0000000000000  SWAB           call=SOPR
+0ad  001c001709000000000000                 a=DST src=ZA fn=OR
+0ae  0c060837c0249010000000                 d=YSWAB src=DZ fn=OR dest=RAMF b=DST ccop=SWAB goto=WB
+0af  0ac20811c0000000000000  MOV            call=DOPW
+0b0  16462011c0000000000000                 seq=CJP cc=DSTREG next=MOV_R
+0b1  03a6081708000123000000                 a=SRC src=ZA fn=OR mem=WRX bm=IR ccop=NZ0 ccw goto=FETCH
+0b2  16866011c0000000000000  MOV_R          seq=CJP cc=BYTE next=MOVB_R
+0b3  03a6083708800003000000                 a=SRC bsel=IRD src=ZA fn=OR dest=RAMF ccop=NZ0 ccw goto=FETCH
+0b4  001c001708000202000000  MOVB_R         a=SRC src=ZA fn=OR bm=BYTE ccop=NZ0
+0b5  03a60837c0808001000000                 d=YSXB bsel=IRD src=DZ fn=OR dest=RAMF ccw goto=FETCH
+0b6  09a20811c0000000000000  CMP            call=DOPR
+0b7  03a608144825010b000000                 a=SRC b=DST src=AB fn=SUBS cn=ONE bm=IR ccop=SUB ccw goto=FETCH
+0b8  09a20811c0000000000000  BIT            call=DOPR
+0b9  03a6081848240103000000                 a=SRC b=DST src=AB fn=AND bm=IR ccop=NZ0 ccw goto=FETCH
+0ba  09a20811c0000000000000  BIC            call=DOPR
+0bb  0c06083a48240102000000                 a=SRC b=DST src=AB fn=NOTRS dest=RAMF bm=IR ccop=NZ0 goto=WB
+0bc  09a20811c0000000000000  BIS            call=DOPR
+0bd  0c06083648240102000000                 a=SRC b=DST src=AB fn=OR dest=RAMF bm=IR ccop=NZ0 goto=WB
+0be  09a20811c0000000000000  ADD            call=DOPR
+0bf  0c06083048240008000000                 a=SRC b=DST src=AB fn=ADD dest=RAMF ccop=ADD goto=WB
+0c0  09a20811c0000000000000  SUB            call=DOPR
+0c1  0c0608324825000a000000                 a=SRC b=DST src=AB fn=SUBR cn=ONE dest=RAMF ccop=SUB goto=WB

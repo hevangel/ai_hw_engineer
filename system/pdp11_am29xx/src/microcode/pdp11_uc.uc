@@ -242,7 +242,12 @@ ILLOP:   misc=ILL goto=FETCH
 PRVTRAP: misc=PRV goto=FETCH
 
 HALT:    misc=HALT goto=IDLE
-WAIT:    seq=CJP cc=SERVICE next=FETCH
+; WAIT idles one count per pass, as SIMH's idle loop decrements its
+; interval once per pass. A device completes in the cycle after the count
+; that makes it due and its request is visible one cycle later, so the
+; service check sits two words after each count (and after the fetch's).
+WAIT:    seq=CONT
+         seq=CJP cc=SERVICE next=FETCH
          cnt goto=WAIT
 RESET:   misc=RESET goto=FETCH
 TRAPI:   misc=TRAPIR goto=FETCH

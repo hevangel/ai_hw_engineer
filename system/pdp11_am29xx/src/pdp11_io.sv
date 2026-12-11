@@ -15,6 +15,9 @@
 // completes (SERIAL_IN_WAIT, 100 counts after GO); the punch hands the host
 // a byte 100 counts after a buffer write. "Attached" inputs say whether a
 // tape is mounted: without one the device reports ERR at once, as SIMH does.
+// ASSUMPTION A6: 100-count completion times as SIMH; keyboard and line clock
+// are host-timed and not in lockstep with SIMH's wall-clock sources.
+// ASSUMPTION A11: PC11 register semantics as SIMH pdp11_pt.c.
 `ifndef PDP11_IO_SV
 `define PDP11_IO_SV
 

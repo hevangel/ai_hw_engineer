@@ -1,0 +1,75 @@
+# PDP-11/20 (KA11) Am29xx — specification
+
+## 1. Profile
+
+* KA11 processor (PDP-11/20): 16-bit words, byte addressing, eight general
+  registers (R6 = SP, R7 = PC), the full 11/20 instruction set (double and
+  single operand, byte and word forms, branches, JMP/JSR/RTS,
+  EMT/TRAP/BPT/IOT, RTI, HALT/WAIT/RESET, condition-code operators, SWAB)
+  in all eight addressing modes. The later additions (SOB, MARK, SXT, XOR,
+  RTT, EIS) are not part of the 11/20 and trap as reserved instructions.
+* 28K words of memory (000000-157777), the I/O page at 160000-177777.
+* Traps: bus error (odd address, non-existent memory) to 004, reserved
+  instruction to 010, BPT 014, IOT 020, EMT 030, TRAP 034, T-bit, stack
+  limit (yellow zone, below 400) to 004.
+* Devices: console switch register (177570), PSW (177776), KL11 console
+  teletype (177560-177566, vectors 060/064, BR4), KW11-L line clock
+  (177546, vector 100, BR6), PC11 paper-tape reader (177550-177552,
+  vector 070, BR4) and punch (177554-177556, vector 074, BR4).
+* Behavioural reference: SIMH 4 `PDP11` with `set cpu 11/20`
+  (`pdp11_cpu.c`, `pdp11_stddev.c`, `pdp11_pt.c`). Where SIMH departs from
+  the hardware and DEC's own diagnostic proves it, the hardware wins and the
+  difference is listed below (A2, A3).
+
+## 2. Architecture
+
+* Instruction decode: four mapping PROMs indexed by the instruction —
+  OP (bits 15-6), SUB (special groups), SRC (source mode) and DST
+  (destination mode) — give Am2910 jump addresses, so an instruction
+  reaches its source fetch, destination fetch and operation in one
+  map jump each.
+* Condition codes are computed in the word that produces the result
+  (`ccop`) into a pending register and committed by `ccw`. A write that
+  aborts with a bus error never reaches `ccw`, so N/Z/V/C keep their old
+  values (A2).
+* Bus abort: an odd word address or a reference to an unanswered I/O-page
+  address raises `kill` in the same microcycle; the destination write is
+  suppressed and the sequencer is forced to the ABORT word, which starts
+  the trap through 004.
+* Interrupts are sampled between instructions, after trap requests, in
+  priority order KW11-L (BR6) then TTI, TTO, PTR, PTP (BR4), each against
+  the processor priority PSW[7:5].
+
+## 3. Implementation
+
+* Datapath: four Am2901 slices = 16 bits. Slice registers R0-R7, SRC, DST
+  and T0-T5. Q holds the constant 2 for autoincrement/decrement of words.
+  Byte operands are aligned and sign-extended by glue on the D input.
+* Control store: 194 words of 87 bits (`src/microcode/pdp11_uc.uc`,
+  assembled by `scripts/ucasm.py`), one pipeline register between the
+  Am2910 and the datapath. The same race rule as the other Am29xx systems
+  holds: glue registers sampled from the slices use the falling-edge copy
+  of Y (`y_q`); words reading the previous result use the rising-edge copy
+  (`y_p`).
+* Console: the front panel drives `halt_i`, `start_i` (with a load address),
+  `cont_i`, deposit/examine through the memory port, and the switch
+  register. With HALT down, CONTINUE executes one instruction (FETCHC).
+* Device time base: one count per instruction and one per idle pass of
+  WAIT, as SIMH decrements `sim_interval`. Device completions are checked
+  between instructions.
+
+## 4. Assumption ledger
+
+| Id | Assumption |
+| --- | --- |
+| A1 | Memory: 28K words, combinational read, one-cycle write, zero at power-up (SIMH's default). No parity, no memory management. |
+| A2 | A write that aborts (odd address or non-existent memory) leaves the condition codes as they were. SIMH sets them before the write; MAINDEC-CQKC's trap tests require the hardware behaviour, so the RTL follows the diagnostic and random programs avoid aborting writes whose condition codes are later inspected. |
+| A3 | The 11/20 PSW answers only at the even address 177776; a byte reference to 177777 times out. SIMH answers both; CQKC uses the timeout to identify an 11/20. |
+| A4 | Other SIMH 11/20 behaviours are the contract, and the random-program sweep compares them instruction by instruction: initial PSW 0 on START, the SBC/ADC/NEG flag rules, trap and interrupt ordering. |
+| A5 | Traps and interrupts are taken only between instructions (bus-error aborts excepted, A2); the order of pending trap, T-bit and interrupt service is SIMH's, checked by `tests/traps.s` and the sweep. |
+| A6 | KL11 output and PC11 completions occur 100 counts after the register write (SIMH's `SERIAL_OUT_WAIT` and PTR/PTP `wait`). The keyboard and the line clock come from host inputs and are not in lockstep with SIMH's wall-clock sources, so they are compared functionally. |
+| A7 | The console START switch acts only while the processor is halted; the harness halts it first. CONTINUE with HALT down executes one instruction. |
+| A8 | A double bus error during a trap push (stack in non-existent memory) is not modelled beyond SIMH's red-zone halt; it is not tested. |
+| A9 | Microcycle counts per instruction are a property of this microcode, not of KA11 timing; only instruction-count timing is compared. |
+| A10 | The I/O page contains only the listed registers; every other I/O-page address times out. |
+| A11 | PC11 semantics follow SIMH `pdp11_pt.c`: the reader reports ERR at end of tape or with no tape; the punch sets DONE (and ERR when no tape is attached) on completion; enabling IE with DONE or ERR set requests an interrupt. |
