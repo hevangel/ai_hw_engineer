@@ -50,19 +50,22 @@ INIT1:   d=ZERO src=DZ fn=OR dest=RAMF b=R0
 
 ; ------------------------------------------------------------ console
 ; Halted: wait for START (load PC, bus INIT, clear PSW) or CONTINUE.
+; CONTINUE always runs at least one instruction, so with the HALT switch
+; down it single-steps (the halt is seen at the next fetch).
 IDLE:    seq=CJP cc=START next=START0
-         seq=CJP cc=RUN next=FETCH
+         seq=CJP cc=RUN next=FETCHC
          goto=IDLE
 START0:  d=START src=DZ fn=OR dest=RAMF b=PC misc=STARTED
          d=ZERO src=DZ fn=OR ccop=PSW goto=FETCH
 HALTED:  misc=HALT goto=IDLE
+FETCHC:  a=PC src=ZA fn=OR ma goto=F1
 
 ; ------------------------------------------------------------ fetch
 ; Traps and interrupts are taken between instructions. The fetch adds 2
 ; to the PC through Q while D carries the word; an odd PC aborts the
 ; fetch before the PC changes. The dispatch reads the word being loaded.
 FETCH:   seq=CJP cc=SERVICE next=SVC a=PC src=ZA fn=OR ma
-         d=MEM ir_load a=PC b=PC src=AQ fn=ADD dest=RAMA misc=TBIT trace cnt seq=JMAP disp=OP
+F1:      d=MEM ir_load a=PC b=PC src=AQ fn=ADD dest=RAMA misc=TBIT trace cnt seq=JMAP disp=OP
 
 ; ------------------------------------------------------------ traps and interrupts
 ; Read the new PC and PSW from the vector, push the old PSW and PC, load

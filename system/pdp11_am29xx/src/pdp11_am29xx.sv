@@ -41,6 +41,14 @@ module pdp11_am29xx (
     output logic         kbd_pop_o,
     output logic [7:0]   tty_data_o,
     output logic         tty_stb_o,
+    // PC11 paper tape: reader input and punch output (host side).
+    input  logic         ptr_attached_i,
+    input  logic         ptr_valid_i,
+    input  logic [7:0]   ptr_data_i,
+    output logic         ptr_pop_o,
+    input  logic         ptp_attached_i,
+    output logic [7:0]   ptp_data_o,
+    output logic         ptp_stb_o,
     // Architectural state for the panel and the oracle.
     output logic [15:0]  ir_o,
     output logic [15:0]  mar_o,
@@ -238,7 +246,14 @@ module pdp11_am29xx (
       .kbd_data_i(kbd_data_i),
       .kbd_pop_o(kbd_pop_o),
       .tty_data_o(tty_data_o),
-      .tty_stb_o(tty_stb_o)
+      .tty_stb_o(tty_stb_o),
+      .ptr_attached_i(ptr_attached_i),
+      .ptr_valid_i(ptr_valid_i),
+      .ptr_data_i(ptr_data_i),
+      .ptr_pop_o(ptr_pop_o),
+      .ptp_attached_i(ptp_attached_i),
+      .ptp_data_o(ptp_data_o),
+      .ptp_stb_o(ptp_stb_o)
   );
 
   // ------------------------------------------------------------ traps

@@ -5,7 +5,7 @@ Layout:
   0-17       accumulators; AC16/AC17 hold small index offsets and are never
              written (instructions use AC fields 0-14)
   1000-      code: random instructions, then a run of HALTs
-  2000-2077  data operands
+  2000-2077  data operands (direct addresses 2000-2037, plus an index below 040)
   2100-2117  indirect words pointing back into the data block
   2120-2127  byte pointers into 2000-2057
   2200-2277  stack for PUSH/POP
@@ -136,7 +136,7 @@ def gen(seed, n, groups):
             y = 0o3000 + (pc & 0o777)
             img[y] = img_x
         else:
-            y = 0o2000 + r.randrange(0, 0o60)
+            y = 0o2000 + r.randrange(0, 0o40)    # + index (< 040) stays below the indirect words
             c = r.random()
             if c < 0.15:
                 ind = 1

@@ -26,7 +26,7 @@ result in this report.
 | --- | --- | --- |
 | Lint | `sh scripts/run_lint.sh` | clean (`verilator --lint-only -Wall`, documented waivers) |
 | Directed tests vs SIMH | `scripts/oracle.py tests/NAME.s` | all PASS (table below) |
-| Random integer programs vs SIMH | `sh scripts/run_fuzz.sh 200 400` | RESULT_FUZZ |
+| Random integer programs vs SIMH | `sh scripts/run_fuzz.sh 200 400` | 200 / 200 identical (5 min 32 s) |
 | Random floating-point instructions vs SIMH | `gen_fuzz.py SEED 1 --groups fp`, seeds 1-1800 | 1,800 / 1,800 identical |
 | Random floating-point programs vs SIMH | `gen_fuzz.py SEED 200 --groups fp`, seeds 1-40 | 40 / 40 identical |
 | Random mixed programs vs SIMH | all groups, 300 instructions, seeds 1-20 | 20 / 20 identical |
@@ -50,6 +50,16 @@ normalized numbers, with zeros, random words, unnormalized fractions, extreme
 exponents and negative words with a zero fraction mixed in. `scripts/run_all.sh`
 runs lint, the build, the directed tests, the fuzz sweep and synthesis, and
 ends with "regression complete".
+
+The generator lays code out from 1000 to 1777, so a program holds at most
+448 instructions; `gen_fuzz.py` now refuses larger counts. An earlier
+regression asked for 2000, which ran code over the data block and the
+indirect words. Separately, a direct data address (up to 2057) plus an
+index (up to 037) could reach the indirect words at 2100-2117 and overwrite
+one with a word whose indirect bit pointed back into the accumulators.
+Either way the program could build an endless indirect chain, which hangs
+SIMH, the RTL and a real KA10 alike. Direct data addresses now stay in
+2000-2037. Both faults were in the generator, not the machine.
 
 ## Findings
 

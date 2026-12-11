@@ -44,7 +44,7 @@ module pdp11_uc (
   always_comb begin
     w = 87'h001c0011c0000000000000;
     case (addr_i)
-      10'h000: w = 87'h03865811c0000000000000;  // RESET0 seq=CJP cc=INIT next=FETCH
+      10'h000: w = 87'h03a65811c0000000000000;  // RESET0 seq=CJP cc=INIT next=FETCH
       10'h001: w = 87'h00660811c0000000000000;  // goto=INIT1
       10'h002: w = 87'h00000011c0000000000000;  // ABORT seq=JZ
       10'h003: w = 87'h001c0037c0000000000000;  // INIT1 d=ZERO src=DZ fn=OR dest=RAMF b=R0
@@ -67,175 +67,176 @@ module pdp11_uc (
       10'h014: w = 87'h001c0017c0000014000000;  // d=ZERO src=DZ fn=OR ccop=PSW
       10'h015: w = 87'h02c60811c0000000700000;  // misc=INITDONE goto=IDLE
       10'h016: w = 87'h03265011c0000000000000;  // IDLE seq=CJP cc=START next=START0
-      10'h017: w = 87'h03864811c0000000000000;  // seq=CJP cc=RUN next=FETCH
+      10'h017: w = 87'h03864811c0000000000000;  // seq=CJP cc=RUN next=FETCHC
       10'h018: w = 87'h02c60811c0000000000000;  // goto=IDLE
       10'h019: w = 87'h001c0037c01cb000680000;  // START0 d=START src=DZ fn=OR dest=RAMF b=PC misc=STARTED
-      10'h01a: w = 87'h03860817c0000014000000;  // d=ZERO src=DZ fn=OR ccop=PSW goto=FETCH
+      10'h01a: w = 87'h03a60817c0000014000000;  // d=ZERO src=DZ fn=OR ccop=PSW goto=FETCH
       10'h01b: w = 87'h02c60811c0000000580000;  // HALTED misc=HALT goto=IDLE
-      10'h01c: w = 87'h03c6101707000080000000;  // FETCH seq=CJP cc=SERVICE next=SVC a=PC src=ZA fn=OR ma
-      10'h01d: w = 87'h000400a0071c20008b0000;  // d=MEM ir_load a=PC b=PC src=AQ fn=ADD dest=RAMA misc=TBIT trace cnt seq=JMAP disp=OP
-      10'h01e: w = 87'h03667c11c0000000000000;  // SVC seq=CJP cc=TRAPPEND cc_inv next=HALTED
-      10'h01f: w = 87'h001c0037c0284000280000;  // misc=TRAPACK d=PSW src=DZ fn=OR dest=RAMF b=T0
-      10'h020: w = 87'h001c0037c0346080000000;  // d=VEC src=DZ fn=OR dest=RAMF b=T3 ma
-      10'h021: w = 87'h001c0037c02c2000000000;  // d=MEM src=DZ fn=OR dest=RAMF b=T1
-      10'h022: w = 87'h001c00114d001080000002;  // a=T3 d=IMM imm=2 src=DA fn=ADD ma
-      10'h023: w = 87'h001c0037c0302000000000;  // d=MEM src=DZ fn=OR dest=RAMF b=T2
-      10'h024: w = 87'h001c003346191080000002;  // a=SP b=SP d=IMM imm=2 src=DA fn=SUBR cn=ONE dest=RAMF ma
-      10'h025: w = 87'h001c00170a000040000000;  // a=T0 src=ZA fn=OR mem=WRW
-      10'h026: w = 87'h001c003346191080000002;  // a=SP b=SP d=IMM imm=2 src=DA fn=SUBR cn=ONE dest=RAMF ma
-      10'h027: w = 87'h001c001707000040000000;  // a=PC src=ZA fn=OR mem=WRW
-      10'h028: w = 87'h001c00370b1c0000000000;  // a=T1 b=PC src=ZA fn=OR dest=RAMF
-      10'h029: w = 87'h001c00170c000014000000;  // a=T2 src=ZA fn=OR ccop=PSW
-      10'h02a: w = 87'h0386081706000000500000;  // a=SP src=ZA fn=OR misc=YELTRAP goto=FETCH
-      10'h02b: w = 87'h00140811c0000000000000;  // DM0 ret
-      10'h02c: w = 87'h0014081720000080000000;  // DM1 asel=IRD src=ZA fn=OR ma ret
-      10'h02d: w = 87'h0014082160805180000000;  // DM2 asel=IRD bsel=IRD d=STEP bm=IR src=DA fn=ADD dest=RAMA ma ret
-      10'h02e: w = 87'h001c002160801080000002;  // DM3 asel=IRD bsel=IRD d=IMM imm=2 src=DA fn=ADD dest=RAMA ma
-      10'h02f: w = 87'h00140817c0002080000000;  // d=MEM src=DZ fn=OR ma ret
-      10'h030: w = 87'h0014083360815180400000;  // DM4 asel=IRD bsel=IRD d=STEP bm=IR src=DA fn=SUBR cn=ONE dest=RAMF ma misc=YELD ret
-      10'h031: w = 87'h001c003360811080400002;  // DM5 asel=IRD bsel=IRD d=IMM imm=2 src=DA fn=SUBR cn=ONE dest=RAMF ma misc=YELD
-      10'h032: w = 87'h00140817c0002080000000;  // d=MEM src=DZ fn=OR ma ret
-      10'h033: w = 87'h001c0020071c0080000000;  // DM6 a=PC b=PC src=AQ fn=ADD dest=RAMA ma
-      10'h034: w = 87'h0014081160002080000000;  // asel=IRD d=MEM src=DA fn=ADD ma ret
-      10'h035: w = 87'h001c0020071c0080000000;  // DM7 a=PC b=PC src=AQ fn=ADD dest=RAMA ma
-      10'h036: w = 87'h001c001160002080000000;  // asel=IRD d=MEM src=DA fn=ADD ma
-      10'h037: w = 87'h00140817c0002080000000;  // d=MEM src=DZ fn=OR ma ret
-      10'h038: w = 87'h0014083710200000000000;  // SM0 asel=IRS src=ZA fn=OR dest=RAMF b=SRC ret
-      10'h039: w = 87'h001c001710000080000000;  // SM1 asel=IRS src=ZA fn=OR ma
-      10'h03a: w = 87'h00140837c0203100000000;  // d=MEMX bm=IR src=DZ fn=OR dest=RAMF b=SRC ret
-      10'h03b: w = 87'h001c002150405180000000;  // SM2 asel=IRS bsel=IRS d=STEP bm=IR src=DA fn=ADD dest=RAMA ma
-      10'h03c: w = 87'h00140837c0203100000000;  // d=MEMX bm=IR src=DZ fn=OR dest=RAMF b=SRC ret
-      10'h03d: w = 87'h001c002150401080000002;  // SM3 asel=IRS bsel=IRS d=IMM imm=2 src=DA fn=ADD dest=RAMA ma
-      10'h03e: w = 87'h001c0017c0002080000000;  // d=MEM src=DZ fn=OR ma
-      10'h03f: w = 87'h00140837c0203100000000;  // d=MEMX bm=IR src=DZ fn=OR dest=RAMF b=SRC ret
-      10'h040: w = 87'h001c003350415180380000;  // SM4 asel=IRS bsel=IRS d=STEP bm=IR src=DA fn=SUBR cn=ONE dest=RAMF ma misc=YELS
-      10'h041: w = 87'h00140837c0203100000000;  // d=MEMX bm=IR src=DZ fn=OR dest=RAMF b=SRC ret
-      10'h042: w = 87'h001c003350411080380002;  // SM5 asel=IRS bsel=IRS d=IMM imm=2 src=DA fn=SUBR cn=ONE dest=RAMF ma misc=YELS
-      10'h043: w = 87'h001c0017c0002080000000;  // d=MEM src=DZ fn=OR ma
-      10'h044: w = 87'h00140837c0203100000000;  // d=MEMX bm=IR src=DZ fn=OR dest=RAMF b=SRC ret
-      10'h045: w = 87'h001c0020071c0080000000;  // SM6 a=PC b=PC src=AQ fn=ADD dest=RAMA ma
-      10'h046: w = 87'h001c001150002080000000;  // asel=IRS d=MEM src=DA fn=ADD ma
-      10'h047: w = 87'h00140837c0203100000000;  // d=MEMX bm=IR src=DZ fn=OR dest=RAMF b=SRC ret
-      10'h048: w = 87'h001c0020071c0080000000;  // SM7 a=PC b=PC src=AQ fn=ADD dest=RAMA ma
-      10'h049: w = 87'h001c001150002080000000;  // asel=IRS d=MEM src=DA fn=ADD ma
-      10'h04a: w = 87'h001c0017c0002080000000;  // d=MEM src=DZ fn=OR ma
-      10'h04b: w = 87'h00140837c0203100000000;  // d=MEMX bm=IR src=DZ fn=OR dest=RAMF b=SRC ret
-      10'h04c: w = 87'h0a462811c0000000000000;  // DOPR seq=CJP cc=SDSD next=DOPR_RM
-      10'h04d: w = 87'h00020991c0000000000000;  // callmap=SRC
-      10'h04e: w = 87'h0a262011c0000000000000;  // seq=CJP cc=DSTREG next=OPR_R
-      10'h04f: w = 87'h00020a11c0000000000000;  // callmap=DST
-      10'h050: w = 87'h00140837c0243100000000;  // d=MEMX bm=IR src=DZ fn=OR dest=RAMF b=DST ret
-      10'h051: w = 87'h0014083720240000000000;  // OPR_R asel=IRD src=ZA fn=OR dest=RAMF b=DST ret
-      10'h052: w = 87'h00020a11c0000000000000;  // DOPR_RM callmap=DST
-      10'h053: w = 87'h001c0037c0243100000000;  // d=MEMX bm=IR src=DZ fn=OR dest=RAMF b=DST
-      10'h054: w = 87'h0014083710200000000000;  // asel=IRS src=ZA fn=OR dest=RAMF b=SRC ret
-      10'h055: w = 87'h0b462811c0000000000000;  // DOPW seq=CJP cc=SDSD next=DOPW_RM
-      10'h056: w = 87'h00020991c0000000000000;  // callmap=SRC
-      10'h057: w = 87'h0b262011c0000000000000;  // seq=CJP cc=DSTREG next=RETW
-      10'h058: w = 87'h00020a11c0000000000000;  // callmap=DST
-      10'h059: w = 87'h00140811c0000000000000;  // RETW ret
-      10'h05a: w = 87'h00020a11c0000000000000;  // DOPW_RM callmap=DST
-      10'h05b: w = 87'h0014083710200000000000;  // asel=IRS src=ZA fn=OR dest=RAMF b=SRC ret
-      10'h05c: w = 87'h0a262011c0000000000000;  // SOPR seq=CJP cc=DSTREG next=OPR_R
-      10'h05d: w = 87'h00020a11c0000000000000;  // callmap=DST
-      10'h05e: w = 87'h00140837c0243100000000;  // d=MEMX bm=IR src=DZ fn=OR dest=RAMF b=DST ret
-      10'h05f: w = 87'h0c262011c0000000000000;  // WB seq=CJP cc=DSTREG next=WB_R
-      10'h060: w = 87'h0386081709000121000000;  // a=DST src=ZA fn=OR mem=WRX bm=IR ccw goto=FETCH
-      10'h061: w = 87'h0c666011c0000000000000;  // WB_R seq=CJP cc=BYTE next=WB_RB
-      10'h062: w = 87'h0386083709800001000000;  // a=DST bsel=IRD src=ZA fn=OR dest=RAMF ccw goto=FETCH
-      10'h063: w = 87'h001c0039492810000000ff;  // WB_RB a=DST b=T0 d=IMM imm=0o377 src=DA fn=AND dest=RAMF
-      10'h064: w = 87'h001c00396080100000ff00;  // asel=IRD bsel=IRD d=IMM imm=0o177400 src=DA fn=AND dest=RAMF
-      10'h065: w = 87'h038608364a800001000000;  // a=T0 bsel=IRD src=AB fn=OR dest=RAMF ccw goto=FETCH
-      10'h066: w = 87'h00040111c0000000000000;  // OP0 seq=JMAP disp=SUB
-      10'h067: w = 87'h00040111c0000000000000;  // OP2 seq=JMAP disp=SUB
-      10'h068: w = 87'h03860811c0000000180000;  // ILLOP misc=ILL goto=FETCH
-      10'h069: w = 87'h03860811c0000000200000;  // PRVTRAP misc=PRV goto=FETCH
-      10'h06a: w = 87'h02c60811c0000000580000;  // HALT misc=HALT goto=IDLE
-      10'h06b: w = 87'h03861011c0000000000000;  // WAIT seq=CJP cc=SERVICE next=FETCH
-      10'h06c: w = 87'h0d660811c0000000010000;  // cnt goto=WAIT
-      10'h06d: w = 87'h03860811c0000000600000;  // RESET misc=RESET goto=FETCH
-      10'h06e: w = 87'h03860811c0000000100000;  // TRAPI misc=TRAPIR goto=FETCH
-      10'h06f: w = 87'h03860811c0000013000000;  // SCC ccop=SCC ccw goto=FETCH
-      10'h070: w = 87'h001c001706000080000000;  // RTI a=SP src=ZA fn=OR ma
-      10'h071: w = 87'h001c0037c02c2000000000;  // d=MEM src=DZ fn=OR dest=RAMF b=T1
-      10'h072: w = 87'h001c001146001080000002;  // a=SP d=IMM imm=2 src=DA fn=ADD ma
-      10'h073: w = 87'h001c0037c0302000000000;  // d=MEM src=DZ fn=OR dest=RAMF b=T2
-      10'h074: w = 87'h001c003146181000000004;  // a=SP b=SP d=IMM imm=4 src=DA fn=ADD dest=RAMF
-      10'h075: w = 87'h001c00370b1c0000000000;  // a=T1 b=PC src=ZA fn=OR dest=RAMF
-      10'h076: w = 87'h038608170c000014000000;  // a=T2 src=ZA fn=OR ccop=PSW goto=FETCH
-      10'h077: w = 87'h001c0037201c0000000000;  // RTS asel=IRD b=PC src=ZA fn=OR dest=RAMF
-      10'h078: w = 87'h001c001706000080000000;  // a=SP src=ZA fn=OR ma
-      10'h079: w = 87'h001c0037c0802000000000;  // d=MEM bsel=IRD src=DZ fn=OR dest=RAMF
-      10'h07a: w = 87'h03864011c0000000000000;  // seq=CJP cc=DREG6 next=FETCH
-      10'h07b: w = 87'h0386083146181000000002;  // a=SP b=SP d=IMM imm=2 src=DA fn=ADD dest=RAMF goto=FETCH
-      10'h07c: w = 87'h03863411c0000000000000;  // BRANCH seq=CJP cc=BRANCH cc_inv next=FETCH
-      10'h07d: w = 87'h03860831471c7000000000;  // a=PC b=PC d=IRBR src=DA fn=ADD dest=RAMF goto=FETCH
-      10'h07e: w = 87'h0d262011c0000000000000;  // JMP seq=CJP cc=DSTREG next=PRVTRAP
-      10'h07f: w = 87'h00020a11c0000000000000;  // callmap=DST
-      10'h080: w = 87'h10463811c0000000000000;  // seq=CJP cc=DMODE2 next=JMP2
-      10'h081: w = 87'h03860837c01ca000000000;  // d=MAR src=DZ fn=OR dest=RAMF b=PC goto=FETCH
-      10'h082: w = 87'h03860837201c0000000000;  // JMP2 asel=IRD b=PC src=ZA fn=OR dest=RAMF goto=FETCH
-      10'h083: w = 87'h0d262011c0000000000000;  // JSR seq=CJP cc=DSTREG next=PRVTRAP
-      10'h084: w = 87'h00020a11c0000000000000;  // callmap=DST
-      10'h085: w = 87'h10e63811c0000000000000;  // seq=CJP cc=DMODE2 next=JSR2
-      10'h086: w = 87'h11060837c028a000000000;  // d=MAR src=DZ fn=OR dest=RAMF b=T0 goto=JSR3
-      10'h087: w = 87'h001c003720280000000000;  // JSR2 asel=IRD b=T0 src=ZA fn=OR dest=RAMF
-      10'h088: w = 87'h001c003346191080480002;  // JSR3 a=SP b=SP d=IMM imm=2 src=DA fn=SUBR cn=ONE dest=RAMF ma misc=YEL
-      10'h089: w = 87'h001c001710000040000000;  // asel=IRS src=ZA fn=OR mem=WRW
-      10'h08a: w = 87'h001c003707400000000000;  // a=PC bsel=IRS src=ZA fn=OR dest=RAMF
-      10'h08b: w = 87'h038608370a1c0000000000;  // a=T0 b=PC src=ZA fn=OR dest=RAMF goto=FETCH
-      10'h08c: w = 87'h11e62011c0000000000000;  // CLR seq=CJP cc=DSTREG next=CLR_R
-      10'h08d: w = 87'h00020a11c0000000000000;  // callmap=DST
-      10'h08e: w = 87'h03860817c0000125000000;  // d=ZERO src=DZ fn=OR mem=WRX bm=IR ccop=NZ00 ccw goto=FETCH
-      10'h08f: w = 87'h0c260837c0240104000000;  // CLR_R d=ZERO src=DZ fn=OR dest=RAMF b=DST bm=IR ccop=NZ00 goto=WB_R
-      10'h090: w = 87'h0b820811c0000000000000;  // COM call=SOPR
-      10'h091: w = 87'h0be6083d4924110600ffff;  // a=DST b=DST d=IMM imm=0o177777 src=DA fn=XOR dest=RAMF bm=IR ccop=NZ01 goto=WB
-      10'h092: w = 87'h0b820811c0000000000000;  // INC call=SOPR
-      10'h093: w = 87'h0be608314924110c000001;  // a=DST b=DST d=IMM imm=1 src=DA fn=ADD dest=RAMF bm=IR ccop=NZV goto=WB
-      10'h094: w = 87'h0b820811c0000000000000;  // DEC call=SOPR
-      10'h095: w = 87'h0be608334925110c000001;  // a=DST b=DST d=IMM imm=1 src=DA fn=SUBR cn=ONE dest=RAMF bm=IR ccop=NZV goto=WB
-      10'h096: w = 87'h0b820811c0000000000000;  // NEG call=SOPR
-      10'h097: w = 87'h0be608350925010a000000;  // a=DST b=DST src=ZA fn=SUBS cn=ONE dest=RAMF bm=IR ccop=SUB goto=WB
-      10'h098: w = 87'h0b820811c0000000000000;  // ADC call=SOPR
-      10'h099: w = 87'h0be6083109260108000000;  // a=DST b=DST src=ZA fn=ADD cn=C dest=RAMF bm=IR ccop=ADD goto=WB
-      10'h09a: w = 87'h0b820811c0000000000000;  // SBC call=SOPR
-      10'h09b: w = 87'h0be608330927010a000000;  // a=DST b=DST src=ZA fn=SUBR cn=NOTC dest=RAMF bm=IR ccop=SUB goto=WB
-      10'h09c: w = 87'h0b820811c0000000000000;  // TST call=SOPR
-      10'h09d: w = 87'h0386081709000105000000;  // a=DST src=ZA fn=OR bm=IR ccop=NZ00 ccw goto=FETCH
-      10'h09e: w = 87'h0b820811c0000000000000;  // ROR call=SOPR
-      10'h09f: w = 87'h001c005709240500040000;  // a=DST b=DST src=ZA fn=OR dest=RAMD fill=C bm=IR shcap
-      10'h0a0: w = 87'h0be608170900010e000000;  // a=DST src=ZA fn=OR bm=IR ccop=SHIFT goto=WB
-      10'h0a1: w = 87'h0b820811c0000000000000;  // ROL call=SOPR
-      10'h0a2: w = 87'h001c007709240500040000;  // a=DST b=DST src=ZA fn=OR dest=RAMU fill=C bm=IR shcap
-      10'h0a3: w = 87'h0be608170900010e000000;  // a=DST src=ZA fn=OR bm=IR ccop=SHIFT goto=WB
-      10'h0a4: w = 87'h0b820811c0000000000000;  // ASR call=SOPR
-      10'h0a5: w = 87'h001c005709240900040000;  // a=DST b=DST src=ZA fn=OR dest=RAMD fill=SIGN bm=IR shcap
-      10'h0a6: w = 87'h0be608170900010e000000;  // a=DST src=ZA fn=OR bm=IR ccop=SHIFT goto=WB
-      10'h0a7: w = 87'h0b820811c0000000000000;  // ASL call=SOPR
-      10'h0a8: w = 87'h001c007709240100040000;  // a=DST b=DST src=ZA fn=OR dest=RAMU fill=ZERO bm=IR shcap
-      10'h0a9: w = 87'h0be608170900010e000000;  // a=DST src=ZA fn=OR bm=IR ccop=SHIFT goto=WB
-      10'h0aa: w = 87'h0b820811c0000000000000;  // SWAB call=SOPR
-      10'h0ab: w = 87'h001c001709000000000000;  // a=DST src=ZA fn=OR
-      10'h0ac: w = 87'h0be60837c0249010000000;  // d=YSWAB src=DZ fn=OR dest=RAMF b=DST ccop=SWAB goto=WB
-      10'h0ad: w = 87'h0aa20811c0000000000000;  // MOV call=DOPW
-      10'h0ae: w = 87'h16062011c0000000000000;  // seq=CJP cc=DSTREG next=MOV_R
-      10'h0af: w = 87'h0386081708000123000000;  // a=SRC src=ZA fn=OR mem=WRX bm=IR ccop=NZ0 ccw goto=FETCH
-      10'h0b0: w = 87'h16466011c0000000000000;  // MOV_R seq=CJP cc=BYTE next=MOVB_R
-      10'h0b1: w = 87'h0386083708800003000000;  // a=SRC bsel=IRD src=ZA fn=OR dest=RAMF ccop=NZ0 ccw goto=FETCH
-      10'h0b2: w = 87'h001c001708000202000000;  // MOVB_R a=SRC src=ZA fn=OR bm=BYTE ccop=NZ0
-      10'h0b3: w = 87'h03860837c0808001000000;  // d=YSXB bsel=IRD src=DZ fn=OR dest=RAMF ccw goto=FETCH
-      10'h0b4: w = 87'h09820811c0000000000000;  // CMP call=DOPR
-      10'h0b5: w = 87'h038608144825010b000000;  // a=SRC b=DST src=AB fn=SUBS cn=ONE bm=IR ccop=SUB ccw goto=FETCH
-      10'h0b6: w = 87'h09820811c0000000000000;  // BIT call=DOPR
-      10'h0b7: w = 87'h0386081848240103000000;  // a=SRC b=DST src=AB fn=AND bm=IR ccop=NZ0 ccw goto=FETCH
-      10'h0b8: w = 87'h09820811c0000000000000;  // BIC call=DOPR
-      10'h0b9: w = 87'h0be6083a48240102000000;  // a=SRC b=DST src=AB fn=NOTRS dest=RAMF bm=IR ccop=NZ0 goto=WB
-      10'h0ba: w = 87'h09820811c0000000000000;  // BIS call=DOPR
-      10'h0bb: w = 87'h0be6083648240102000000;  // a=SRC b=DST src=AB fn=OR dest=RAMF bm=IR ccop=NZ0 goto=WB
-      10'h0bc: w = 87'h09820811c0000000000000;  // ADD call=DOPR
-      10'h0bd: w = 87'h0be6083048240008000000;  // a=SRC b=DST src=AB fn=ADD dest=RAMF ccop=ADD goto=WB
-      10'h0be: w = 87'h09820811c0000000000000;  // SUB call=DOPR
-      10'h0bf: w = 87'h0be608324825000a000000;  // a=SRC b=DST src=AB fn=SUBR cn=ONE dest=RAMF ccop=SUB goto=WB
+      10'h01c: w = 87'h03c6081707000080000000;  // FETCHC a=PC src=ZA fn=OR ma goto=F1
+      10'h01d: w = 87'h03e6101707000080000000;  // FETCH seq=CJP cc=SERVICE next=SVC a=PC src=ZA fn=OR ma
+      10'h01e: w = 87'h000400a0071c20008b0000;  // F1 d=MEM ir_load a=PC b=PC src=AQ fn=ADD dest=RAMA misc=TBIT trace cnt seq=JMAP disp=OP
+      10'h01f: w = 87'h03667c11c0000000000000;  // SVC seq=CJP cc=TRAPPEND cc_inv next=HALTED
+      10'h020: w = 87'h001c0037c0284000280000;  // misc=TRAPACK d=PSW src=DZ fn=OR dest=RAMF b=T0
+      10'h021: w = 87'h001c0037c0346080000000;  // d=VEC src=DZ fn=OR dest=RAMF b=T3 ma
+      10'h022: w = 87'h001c0037c02c2000000000;  // d=MEM src=DZ fn=OR dest=RAMF b=T1
+      10'h023: w = 87'h001c00114d001080000002;  // a=T3 d=IMM imm=2 src=DA fn=ADD ma
+      10'h024: w = 87'h001c0037c0302000000000;  // d=MEM src=DZ fn=OR dest=RAMF b=T2
+      10'h025: w = 87'h001c003346191080000002;  // a=SP b=SP d=IMM imm=2 src=DA fn=SUBR cn=ONE dest=RAMF ma
+      10'h026: w = 87'h001c00170a000040000000;  // a=T0 src=ZA fn=OR mem=WRW
+      10'h027: w = 87'h001c003346191080000002;  // a=SP b=SP d=IMM imm=2 src=DA fn=SUBR cn=ONE dest=RAMF ma
+      10'h028: w = 87'h001c001707000040000000;  // a=PC src=ZA fn=OR mem=WRW
+      10'h029: w = 87'h001c00370b1c0000000000;  // a=T1 b=PC src=ZA fn=OR dest=RAMF
+      10'h02a: w = 87'h001c00170c000014000000;  // a=T2 src=ZA fn=OR ccop=PSW
+      10'h02b: w = 87'h03a6081706000000500000;  // a=SP src=ZA fn=OR misc=YELTRAP goto=FETCH
+      10'h02c: w = 87'h00140811c0000000000000;  // DM0 ret
+      10'h02d: w = 87'h0014081720000080000000;  // DM1 asel=IRD src=ZA fn=OR ma ret
+      10'h02e: w = 87'h0014082160805180000000;  // DM2 asel=IRD bsel=IRD d=STEP bm=IR src=DA fn=ADD dest=RAMA ma ret
+      10'h02f: w = 87'h001c002160801080000002;  // DM3 asel=IRD bsel=IRD d=IMM imm=2 src=DA fn=ADD dest=RAMA ma
+      10'h030: w = 87'h00140817c0002080000000;  // d=MEM src=DZ fn=OR ma ret
+      10'h031: w = 87'h0014083360815180400000;  // DM4 asel=IRD bsel=IRD d=STEP bm=IR src=DA fn=SUBR cn=ONE dest=RAMF ma misc=YELD ret
+      10'h032: w = 87'h001c003360811080400002;  // DM5 asel=IRD bsel=IRD d=IMM imm=2 src=DA fn=SUBR cn=ONE dest=RAMF ma misc=YELD
+      10'h033: w = 87'h00140817c0002080000000;  // d=MEM src=DZ fn=OR ma ret
+      10'h034: w = 87'h001c0020071c0080000000;  // DM6 a=PC b=PC src=AQ fn=ADD dest=RAMA ma
+      10'h035: w = 87'h0014081160002080000000;  // asel=IRD d=MEM src=DA fn=ADD ma ret
+      10'h036: w = 87'h001c0020071c0080000000;  // DM7 a=PC b=PC src=AQ fn=ADD dest=RAMA ma
+      10'h037: w = 87'h001c001160002080000000;  // asel=IRD d=MEM src=DA fn=ADD ma
+      10'h038: w = 87'h00140817c0002080000000;  // d=MEM src=DZ fn=OR ma ret
+      10'h039: w = 87'h0014083710200000000000;  // SM0 asel=IRS src=ZA fn=OR dest=RAMF b=SRC ret
+      10'h03a: w = 87'h001c001710000080000000;  // SM1 asel=IRS src=ZA fn=OR ma
+      10'h03b: w = 87'h00140837c0203100000000;  // d=MEMX bm=IR src=DZ fn=OR dest=RAMF b=SRC ret
+      10'h03c: w = 87'h001c002150405180000000;  // SM2 asel=IRS bsel=IRS d=STEP bm=IR src=DA fn=ADD dest=RAMA ma
+      10'h03d: w = 87'h00140837c0203100000000;  // d=MEMX bm=IR src=DZ fn=OR dest=RAMF b=SRC ret
+      10'h03e: w = 87'h001c002150401080000002;  // SM3 asel=IRS bsel=IRS d=IMM imm=2 src=DA fn=ADD dest=RAMA ma
+      10'h03f: w = 87'h001c0017c0002080000000;  // d=MEM src=DZ fn=OR ma
+      10'h040: w = 87'h00140837c0203100000000;  // d=MEMX bm=IR src=DZ fn=OR dest=RAMF b=SRC ret
+      10'h041: w = 87'h001c003350415180380000;  // SM4 asel=IRS bsel=IRS d=STEP bm=IR src=DA fn=SUBR cn=ONE dest=RAMF ma misc=YELS
+      10'h042: w = 87'h00140837c0203100000000;  // d=MEMX bm=IR src=DZ fn=OR dest=RAMF b=SRC ret
+      10'h043: w = 87'h001c003350411080380002;  // SM5 asel=IRS bsel=IRS d=IMM imm=2 src=DA fn=SUBR cn=ONE dest=RAMF ma misc=YELS
+      10'h044: w = 87'h001c0017c0002080000000;  // d=MEM src=DZ fn=OR ma
+      10'h045: w = 87'h00140837c0203100000000;  // d=MEMX bm=IR src=DZ fn=OR dest=RAMF b=SRC ret
+      10'h046: w = 87'h001c0020071c0080000000;  // SM6 a=PC b=PC src=AQ fn=ADD dest=RAMA ma
+      10'h047: w = 87'h001c001150002080000000;  // asel=IRS d=MEM src=DA fn=ADD ma
+      10'h048: w = 87'h00140837c0203100000000;  // d=MEMX bm=IR src=DZ fn=OR dest=RAMF b=SRC ret
+      10'h049: w = 87'h001c0020071c0080000000;  // SM7 a=PC b=PC src=AQ fn=ADD dest=RAMA ma
+      10'h04a: w = 87'h001c001150002080000000;  // asel=IRS d=MEM src=DA fn=ADD ma
+      10'h04b: w = 87'h001c0017c0002080000000;  // d=MEM src=DZ fn=OR ma
+      10'h04c: w = 87'h00140837c0203100000000;  // d=MEMX bm=IR src=DZ fn=OR dest=RAMF b=SRC ret
+      10'h04d: w = 87'h0a662811c0000000000000;  // DOPR seq=CJP cc=SDSD next=DOPR_RM
+      10'h04e: w = 87'h00020991c0000000000000;  // callmap=SRC
+      10'h04f: w = 87'h0a462011c0000000000000;  // seq=CJP cc=DSTREG next=OPR_R
+      10'h050: w = 87'h00020a11c0000000000000;  // callmap=DST
+      10'h051: w = 87'h00140837c0243100000000;  // d=MEMX bm=IR src=DZ fn=OR dest=RAMF b=DST ret
+      10'h052: w = 87'h0014083720240000000000;  // OPR_R asel=IRD src=ZA fn=OR dest=RAMF b=DST ret
+      10'h053: w = 87'h00020a11c0000000000000;  // DOPR_RM callmap=DST
+      10'h054: w = 87'h001c0037c0243100000000;  // d=MEMX bm=IR src=DZ fn=OR dest=RAMF b=DST
+      10'h055: w = 87'h0014083710200000000000;  // asel=IRS src=ZA fn=OR dest=RAMF b=SRC ret
+      10'h056: w = 87'h0b662811c0000000000000;  // DOPW seq=CJP cc=SDSD next=DOPW_RM
+      10'h057: w = 87'h00020991c0000000000000;  // callmap=SRC
+      10'h058: w = 87'h0b462011c0000000000000;  // seq=CJP cc=DSTREG next=RETW
+      10'h059: w = 87'h00020a11c0000000000000;  // callmap=DST
+      10'h05a: w = 87'h00140811c0000000000000;  // RETW ret
+      10'h05b: w = 87'h00020a11c0000000000000;  // DOPW_RM callmap=DST
+      10'h05c: w = 87'h0014083710200000000000;  // asel=IRS src=ZA fn=OR dest=RAMF b=SRC ret
+      10'h05d: w = 87'h0a462011c0000000000000;  // SOPR seq=CJP cc=DSTREG next=OPR_R
+      10'h05e: w = 87'h00020a11c0000000000000;  // callmap=DST
+      10'h05f: w = 87'h00140837c0243100000000;  // d=MEMX bm=IR src=DZ fn=OR dest=RAMF b=DST ret
+      10'h060: w = 87'h0c462011c0000000000000;  // WB seq=CJP cc=DSTREG next=WB_R
+      10'h061: w = 87'h03a6081709000121000000;  // a=DST src=ZA fn=OR mem=WRX bm=IR ccw goto=FETCH
+      10'h062: w = 87'h0c866011c0000000000000;  // WB_R seq=CJP cc=BYTE next=WB_RB
+      10'h063: w = 87'h03a6083709800001000000;  // a=DST bsel=IRD src=ZA fn=OR dest=RAMF ccw goto=FETCH
+      10'h064: w = 87'h001c0039492810000000ff;  // WB_RB a=DST b=T0 d=IMM imm=0o377 src=DA fn=AND dest=RAMF
+      10'h065: w = 87'h001c00396080100000ff00;  // asel=IRD bsel=IRD d=IMM imm=0o177400 src=DA fn=AND dest=RAMF
+      10'h066: w = 87'h03a608364a800001000000;  // a=T0 bsel=IRD src=AB fn=OR dest=RAMF ccw goto=FETCH
+      10'h067: w = 87'h00040111c0000000000000;  // OP0 seq=JMAP disp=SUB
+      10'h068: w = 87'h00040111c0000000000000;  // OP2 seq=JMAP disp=SUB
+      10'h069: w = 87'h03a60811c0000000180000;  // ILLOP misc=ILL goto=FETCH
+      10'h06a: w = 87'h03a60811c0000000200000;  // PRVTRAP misc=PRV goto=FETCH
+      10'h06b: w = 87'h02c60811c0000000580000;  // HALT misc=HALT goto=IDLE
+      10'h06c: w = 87'h03a61011c0000000000000;  // WAIT seq=CJP cc=SERVICE next=FETCH
+      10'h06d: w = 87'h0d860811c0000000010000;  // cnt goto=WAIT
+      10'h06e: w = 87'h03a60811c0000000600000;  // RESET misc=RESET goto=FETCH
+      10'h06f: w = 87'h03a60811c0000000100000;  // TRAPI misc=TRAPIR goto=FETCH
+      10'h070: w = 87'h03a60811c0000013000000;  // SCC ccop=SCC ccw goto=FETCH
+      10'h071: w = 87'h001c001706000080000000;  // RTI a=SP src=ZA fn=OR ma
+      10'h072: w = 87'h001c0037c02c2000000000;  // d=MEM src=DZ fn=OR dest=RAMF b=T1
+      10'h073: w = 87'h001c001146001080000002;  // a=SP d=IMM imm=2 src=DA fn=ADD ma
+      10'h074: w = 87'h001c0037c0302000000000;  // d=MEM src=DZ fn=OR dest=RAMF b=T2
+      10'h075: w = 87'h001c003146181000000004;  // a=SP b=SP d=IMM imm=4 src=DA fn=ADD dest=RAMF
+      10'h076: w = 87'h001c00370b1c0000000000;  // a=T1 b=PC src=ZA fn=OR dest=RAMF
+      10'h077: w = 87'h03a608170c000014000000;  // a=T2 src=ZA fn=OR ccop=PSW goto=FETCH
+      10'h078: w = 87'h001c0037201c0000000000;  // RTS asel=IRD b=PC src=ZA fn=OR dest=RAMF
+      10'h079: w = 87'h001c001706000080000000;  // a=SP src=ZA fn=OR ma
+      10'h07a: w = 87'h001c0037c0802000000000;  // d=MEM bsel=IRD src=DZ fn=OR dest=RAMF
+      10'h07b: w = 87'h03a64011c0000000000000;  // seq=CJP cc=DREG6 next=FETCH
+      10'h07c: w = 87'h03a6083146181000000002;  // a=SP b=SP d=IMM imm=2 src=DA fn=ADD dest=RAMF goto=FETCH
+      10'h07d: w = 87'h03a63411c0000000000000;  // BRANCH seq=CJP cc=BRANCH cc_inv next=FETCH
+      10'h07e: w = 87'h03a60831471c7000000000;  // a=PC b=PC d=IRBR src=DA fn=ADD dest=RAMF goto=FETCH
+      10'h07f: w = 87'h0d462011c0000000000000;  // JMP seq=CJP cc=DSTREG next=PRVTRAP
+      10'h080: w = 87'h00020a11c0000000000000;  // callmap=DST
+      10'h081: w = 87'h10663811c0000000000000;  // seq=CJP cc=DMODE2 next=JMP2
+      10'h082: w = 87'h03a60837c01ca000000000;  // d=MAR src=DZ fn=OR dest=RAMF b=PC goto=FETCH
+      10'h083: w = 87'h03a60837201c0000000000;  // JMP2 asel=IRD b=PC src=ZA fn=OR dest=RAMF goto=FETCH
+      10'h084: w = 87'h0d462011c0000000000000;  // JSR seq=CJP cc=DSTREG next=PRVTRAP
+      10'h085: w = 87'h00020a11c0000000000000;  // callmap=DST
+      10'h086: w = 87'h11063811c0000000000000;  // seq=CJP cc=DMODE2 next=JSR2
+      10'h087: w = 87'h11260837c028a000000000;  // d=MAR src=DZ fn=OR dest=RAMF b=T0 goto=JSR3
+      10'h088: w = 87'h001c003720280000000000;  // JSR2 asel=IRD b=T0 src=ZA fn=OR dest=RAMF
+      10'h089: w = 87'h001c003346191080480002;  // JSR3 a=SP b=SP d=IMM imm=2 src=DA fn=SUBR cn=ONE dest=RAMF ma misc=YEL
+      10'h08a: w = 87'h001c001710000040000000;  // asel=IRS src=ZA fn=OR mem=WRW
+      10'h08b: w = 87'h001c003707400000000000;  // a=PC bsel=IRS src=ZA fn=OR dest=RAMF
+      10'h08c: w = 87'h03a608370a1c0000000000;  // a=T0 b=PC src=ZA fn=OR dest=RAMF goto=FETCH
+      10'h08d: w = 87'h12062011c0000000000000;  // CLR seq=CJP cc=DSTREG next=CLR_R
+      10'h08e: w = 87'h00020a11c0000000000000;  // callmap=DST
+      10'h08f: w = 87'h03a60817c0000125000000;  // d=ZERO src=DZ fn=OR mem=WRX bm=IR ccop=NZ00 ccw goto=FETCH
+      10'h090: w = 87'h0c460837c0240104000000;  // CLR_R d=ZERO src=DZ fn=OR dest=RAMF b=DST bm=IR ccop=NZ00 goto=WB_R
+      10'h091: w = 87'h0ba20811c0000000000000;  // COM call=SOPR
+      10'h092: w = 87'h0c06083d4924110600ffff;  // a=DST b=DST d=IMM imm=0o177777 src=DA fn=XOR dest=RAMF bm=IR ccop=NZ01 goto=WB
+      10'h093: w = 87'h0ba20811c0000000000000;  // INC call=SOPR
+      10'h094: w = 87'h0c0608314924110c000001;  // a=DST b=DST d=IMM imm=1 src=DA fn=ADD dest=RAMF bm=IR ccop=NZV goto=WB
+      10'h095: w = 87'h0ba20811c0000000000000;  // DEC call=SOPR
+      10'h096: w = 87'h0c0608334925110c000001;  // a=DST b=DST d=IMM imm=1 src=DA fn=SUBR cn=ONE dest=RAMF bm=IR ccop=NZV goto=WB
+      10'h097: w = 87'h0ba20811c0000000000000;  // NEG call=SOPR
+      10'h098: w = 87'h0c0608350925010a000000;  // a=DST b=DST src=ZA fn=SUBS cn=ONE dest=RAMF bm=IR ccop=SUB goto=WB
+      10'h099: w = 87'h0ba20811c0000000000000;  // ADC call=SOPR
+      10'h09a: w = 87'h0c06083109260108000000;  // a=DST b=DST src=ZA fn=ADD cn=C dest=RAMF bm=IR ccop=ADD goto=WB
+      10'h09b: w = 87'h0ba20811c0000000000000;  // SBC call=SOPR
+      10'h09c: w = 87'h0c0608330927010a000000;  // a=DST b=DST src=ZA fn=SUBR cn=NOTC dest=RAMF bm=IR ccop=SUB goto=WB
+      10'h09d: w = 87'h0ba20811c0000000000000;  // TST call=SOPR
+      10'h09e: w = 87'h03a6081709000105000000;  // a=DST src=ZA fn=OR bm=IR ccop=NZ00 ccw goto=FETCH
+      10'h09f: w = 87'h0ba20811c0000000000000;  // ROR call=SOPR
+      10'h0a0: w = 87'h001c005709240500040000;  // a=DST b=DST src=ZA fn=OR dest=RAMD fill=C bm=IR shcap
+      10'h0a1: w = 87'h0c0608170900010e000000;  // a=DST src=ZA fn=OR bm=IR ccop=SHIFT goto=WB
+      10'h0a2: w = 87'h0ba20811c0000000000000;  // ROL call=SOPR
+      10'h0a3: w = 87'h001c007709240500040000;  // a=DST b=DST src=ZA fn=OR dest=RAMU fill=C bm=IR shcap
+      10'h0a4: w = 87'h0c0608170900010e000000;  // a=DST src=ZA fn=OR bm=IR ccop=SHIFT goto=WB
+      10'h0a5: w = 87'h0ba20811c0000000000000;  // ASR call=SOPR
+      10'h0a6: w = 87'h001c005709240900040000;  // a=DST b=DST src=ZA fn=OR dest=RAMD fill=SIGN bm=IR shcap
+      10'h0a7: w = 87'h0c0608170900010e000000;  // a=DST src=ZA fn=OR bm=IR ccop=SHIFT goto=WB
+      10'h0a8: w = 87'h0ba20811c0000000000000;  // ASL call=SOPR
+      10'h0a9: w = 87'h001c007709240100040000;  // a=DST b=DST src=ZA fn=OR dest=RAMU fill=ZERO bm=IR shcap
+      10'h0aa: w = 87'h0c0608170900010e000000;  // a=DST src=ZA fn=OR bm=IR ccop=SHIFT goto=WB
+      10'h0ab: w = 87'h0ba20811c0000000000000;  // SWAB call=SOPR
+      10'h0ac: w = 87'h001c001709000000000000;  // a=DST src=ZA fn=OR
+      10'h0ad: w = 87'h0c060837c0249010000000;  // d=YSWAB src=DZ fn=OR dest=RAMF b=DST ccop=SWAB goto=WB
+      10'h0ae: w = 87'h0ac20811c0000000000000;  // MOV call=DOPW
+      10'h0af: w = 87'h16262011c0000000000000;  // seq=CJP cc=DSTREG next=MOV_R
+      10'h0b0: w = 87'h03a6081708000123000000;  // a=SRC src=ZA fn=OR mem=WRX bm=IR ccop=NZ0 ccw goto=FETCH
+      10'h0b1: w = 87'h16666011c0000000000000;  // MOV_R seq=CJP cc=BYTE next=MOVB_R
+      10'h0b2: w = 87'h03a6083708800003000000;  // a=SRC bsel=IRD src=ZA fn=OR dest=RAMF ccop=NZ0 ccw goto=FETCH
+      10'h0b3: w = 87'h001c001708000202000000;  // MOVB_R a=SRC src=ZA fn=OR bm=BYTE ccop=NZ0
+      10'h0b4: w = 87'h03a60837c0808001000000;  // d=YSXB bsel=IRD src=DZ fn=OR dest=RAMF ccw goto=FETCH
+      10'h0b5: w = 87'h09a20811c0000000000000;  // CMP call=DOPR
+      10'h0b6: w = 87'h03a608144825010b000000;  // a=SRC b=DST src=AB fn=SUBS cn=ONE bm=IR ccop=SUB ccw goto=FETCH
+      10'h0b7: w = 87'h09a20811c0000000000000;  // BIT call=DOPR
+      10'h0b8: w = 87'h03a6081848240103000000;  // a=SRC b=DST src=AB fn=AND bm=IR ccop=NZ0 ccw goto=FETCH
+      10'h0b9: w = 87'h09a20811c0000000000000;  // BIC call=DOPR
+      10'h0ba: w = 87'h0c06083a48240102000000;  // a=SRC b=DST src=AB fn=NOTRS dest=RAMF bm=IR ccop=NZ0 goto=WB
+      10'h0bb: w = 87'h09a20811c0000000000000;  // BIS call=DOPR
+      10'h0bc: w = 87'h0c06083648240102000000;  // a=SRC b=DST src=AB fn=OR dest=RAMF bm=IR ccop=NZ0 goto=WB
+      10'h0bd: w = 87'h09a20811c0000000000000;  // ADD call=DOPR
+      10'h0be: w = 87'h0c06083048240008000000;  // a=SRC b=DST src=AB fn=ADD dest=RAMF ccop=ADD goto=WB
+      10'h0bf: w = 87'h09a20811c0000000000000;  // SUB call=DOPR
+      10'h0c0: w = 87'h0c0608324825000a000000;  // a=SRC b=DST src=AB fn=SUBR cn=ONE dest=RAMF ccop=SUB goto=WB
       default: ;
     endcase
   end
@@ -248,1030 +249,1030 @@ module pdp11_opmap (
 );
   always_comb begin
     case (i_i)
-      10'o0: addr_o = 10'h066;
-      10'o1: addr_o = 10'h07e;
-      10'o2: addr_o = 10'h067;
-      10'o3: addr_o = 10'h0aa;
-      10'o4: addr_o = 10'h07c;
-      10'o5: addr_o = 10'h07c;
-      10'o6: addr_o = 10'h07c;
-      10'o7: addr_o = 10'h07c;
-      10'o10: addr_o = 10'h07c;
-      10'o11: addr_o = 10'h07c;
-      10'o12: addr_o = 10'h07c;
-      10'o13: addr_o = 10'h07c;
-      10'o14: addr_o = 10'h07c;
-      10'o15: addr_o = 10'h07c;
-      10'o16: addr_o = 10'h07c;
-      10'o17: addr_o = 10'h07c;
-      10'o20: addr_o = 10'h07c;
-      10'o21: addr_o = 10'h07c;
-      10'o22: addr_o = 10'h07c;
-      10'o23: addr_o = 10'h07c;
-      10'o24: addr_o = 10'h07c;
-      10'o25: addr_o = 10'h07c;
-      10'o26: addr_o = 10'h07c;
-      10'o27: addr_o = 10'h07c;
-      10'o30: addr_o = 10'h07c;
-      10'o31: addr_o = 10'h07c;
-      10'o32: addr_o = 10'h07c;
-      10'o33: addr_o = 10'h07c;
-      10'o34: addr_o = 10'h07c;
-      10'o35: addr_o = 10'h07c;
-      10'o36: addr_o = 10'h07c;
-      10'o37: addr_o = 10'h07c;
-      10'o40: addr_o = 10'h083;
-      10'o41: addr_o = 10'h083;
-      10'o42: addr_o = 10'h083;
-      10'o43: addr_o = 10'h083;
-      10'o44: addr_o = 10'h083;
-      10'o45: addr_o = 10'h083;
-      10'o46: addr_o = 10'h083;
-      10'o47: addr_o = 10'h083;
-      10'o50: addr_o = 10'h08c;
-      10'o51: addr_o = 10'h090;
-      10'o52: addr_o = 10'h092;
-      10'o53: addr_o = 10'h094;
-      10'o54: addr_o = 10'h096;
-      10'o55: addr_o = 10'h098;
-      10'o56: addr_o = 10'h09a;
-      10'o57: addr_o = 10'h09c;
-      10'o60: addr_o = 10'h09e;
-      10'o61: addr_o = 10'h0a1;
-      10'o62: addr_o = 10'h0a4;
-      10'o63: addr_o = 10'h0a7;
-      10'o64: addr_o = 10'h068;
-      10'o65: addr_o = 10'h068;
-      10'o66: addr_o = 10'h068;
-      10'o67: addr_o = 10'h068;
-      10'o70: addr_o = 10'h068;
-      10'o71: addr_o = 10'h068;
-      10'o72: addr_o = 10'h068;
-      10'o73: addr_o = 10'h068;
-      10'o74: addr_o = 10'h068;
-      10'o75: addr_o = 10'h068;
-      10'o76: addr_o = 10'h068;
-      10'o77: addr_o = 10'h068;
-      10'o100: addr_o = 10'h0ad;
-      10'o101: addr_o = 10'h0ad;
-      10'o102: addr_o = 10'h0ad;
-      10'o103: addr_o = 10'h0ad;
-      10'o104: addr_o = 10'h0ad;
-      10'o105: addr_o = 10'h0ad;
-      10'o106: addr_o = 10'h0ad;
-      10'o107: addr_o = 10'h0ad;
-      10'o110: addr_o = 10'h0ad;
-      10'o111: addr_o = 10'h0ad;
-      10'o112: addr_o = 10'h0ad;
-      10'o113: addr_o = 10'h0ad;
-      10'o114: addr_o = 10'h0ad;
-      10'o115: addr_o = 10'h0ad;
-      10'o116: addr_o = 10'h0ad;
-      10'o117: addr_o = 10'h0ad;
-      10'o120: addr_o = 10'h0ad;
-      10'o121: addr_o = 10'h0ad;
-      10'o122: addr_o = 10'h0ad;
-      10'o123: addr_o = 10'h0ad;
-      10'o124: addr_o = 10'h0ad;
-      10'o125: addr_o = 10'h0ad;
-      10'o126: addr_o = 10'h0ad;
-      10'o127: addr_o = 10'h0ad;
-      10'o130: addr_o = 10'h0ad;
-      10'o131: addr_o = 10'h0ad;
-      10'o132: addr_o = 10'h0ad;
-      10'o133: addr_o = 10'h0ad;
-      10'o134: addr_o = 10'h0ad;
-      10'o135: addr_o = 10'h0ad;
-      10'o136: addr_o = 10'h0ad;
-      10'o137: addr_o = 10'h0ad;
-      10'o140: addr_o = 10'h0ad;
-      10'o141: addr_o = 10'h0ad;
-      10'o142: addr_o = 10'h0ad;
-      10'o143: addr_o = 10'h0ad;
-      10'o144: addr_o = 10'h0ad;
-      10'o145: addr_o = 10'h0ad;
-      10'o146: addr_o = 10'h0ad;
-      10'o147: addr_o = 10'h0ad;
-      10'o150: addr_o = 10'h0ad;
-      10'o151: addr_o = 10'h0ad;
-      10'o152: addr_o = 10'h0ad;
-      10'o153: addr_o = 10'h0ad;
-      10'o154: addr_o = 10'h0ad;
-      10'o155: addr_o = 10'h0ad;
-      10'o156: addr_o = 10'h0ad;
-      10'o157: addr_o = 10'h0ad;
-      10'o160: addr_o = 10'h0ad;
-      10'o161: addr_o = 10'h0ad;
-      10'o162: addr_o = 10'h0ad;
-      10'o163: addr_o = 10'h0ad;
-      10'o164: addr_o = 10'h0ad;
-      10'o165: addr_o = 10'h0ad;
-      10'o166: addr_o = 10'h0ad;
-      10'o167: addr_o = 10'h0ad;
-      10'o170: addr_o = 10'h0ad;
-      10'o171: addr_o = 10'h0ad;
-      10'o172: addr_o = 10'h0ad;
-      10'o173: addr_o = 10'h0ad;
-      10'o174: addr_o = 10'h0ad;
-      10'o175: addr_o = 10'h0ad;
-      10'o176: addr_o = 10'h0ad;
-      10'o177: addr_o = 10'h0ad;
-      10'o200: addr_o = 10'h0b4;
-      10'o201: addr_o = 10'h0b4;
-      10'o202: addr_o = 10'h0b4;
-      10'o203: addr_o = 10'h0b4;
-      10'o204: addr_o = 10'h0b4;
-      10'o205: addr_o = 10'h0b4;
-      10'o206: addr_o = 10'h0b4;
-      10'o207: addr_o = 10'h0b4;
-      10'o210: addr_o = 10'h0b4;
-      10'o211: addr_o = 10'h0b4;
-      10'o212: addr_o = 10'h0b4;
-      10'o213: addr_o = 10'h0b4;
-      10'o214: addr_o = 10'h0b4;
-      10'o215: addr_o = 10'h0b4;
-      10'o216: addr_o = 10'h0b4;
-      10'o217: addr_o = 10'h0b4;
-      10'o220: addr_o = 10'h0b4;
-      10'o221: addr_o = 10'h0b4;
-      10'o222: addr_o = 10'h0b4;
-      10'o223: addr_o = 10'h0b4;
-      10'o224: addr_o = 10'h0b4;
-      10'o225: addr_o = 10'h0b4;
-      10'o226: addr_o = 10'h0b4;
-      10'o227: addr_o = 10'h0b4;
-      10'o230: addr_o = 10'h0b4;
-      10'o231: addr_o = 10'h0b4;
-      10'o232: addr_o = 10'h0b4;
-      10'o233: addr_o = 10'h0b4;
-      10'o234: addr_o = 10'h0b4;
-      10'o235: addr_o = 10'h0b4;
-      10'o236: addr_o = 10'h0b4;
-      10'o237: addr_o = 10'h0b4;
-      10'o240: addr_o = 10'h0b4;
-      10'o241: addr_o = 10'h0b4;
-      10'o242: addr_o = 10'h0b4;
-      10'o243: addr_o = 10'h0b4;
-      10'o244: addr_o = 10'h0b4;
-      10'o245: addr_o = 10'h0b4;
-      10'o246: addr_o = 10'h0b4;
-      10'o247: addr_o = 10'h0b4;
-      10'o250: addr_o = 10'h0b4;
-      10'o251: addr_o = 10'h0b4;
-      10'o252: addr_o = 10'h0b4;
-      10'o253: addr_o = 10'h0b4;
-      10'o254: addr_o = 10'h0b4;
-      10'o255: addr_o = 10'h0b4;
-      10'o256: addr_o = 10'h0b4;
-      10'o257: addr_o = 10'h0b4;
-      10'o260: addr_o = 10'h0b4;
-      10'o261: addr_o = 10'h0b4;
-      10'o262: addr_o = 10'h0b4;
-      10'o263: addr_o = 10'h0b4;
-      10'o264: addr_o = 10'h0b4;
-      10'o265: addr_o = 10'h0b4;
-      10'o266: addr_o = 10'h0b4;
-      10'o267: addr_o = 10'h0b4;
-      10'o270: addr_o = 10'h0b4;
-      10'o271: addr_o = 10'h0b4;
-      10'o272: addr_o = 10'h0b4;
-      10'o273: addr_o = 10'h0b4;
-      10'o274: addr_o = 10'h0b4;
-      10'o275: addr_o = 10'h0b4;
-      10'o276: addr_o = 10'h0b4;
-      10'o277: addr_o = 10'h0b4;
-      10'o300: addr_o = 10'h0b6;
-      10'o301: addr_o = 10'h0b6;
-      10'o302: addr_o = 10'h0b6;
-      10'o303: addr_o = 10'h0b6;
-      10'o304: addr_o = 10'h0b6;
-      10'o305: addr_o = 10'h0b6;
-      10'o306: addr_o = 10'h0b6;
-      10'o307: addr_o = 10'h0b6;
-      10'o310: addr_o = 10'h0b6;
-      10'o311: addr_o = 10'h0b6;
-      10'o312: addr_o = 10'h0b6;
-      10'o313: addr_o = 10'h0b6;
-      10'o314: addr_o = 10'h0b6;
-      10'o315: addr_o = 10'h0b6;
-      10'o316: addr_o = 10'h0b6;
-      10'o317: addr_o = 10'h0b6;
-      10'o320: addr_o = 10'h0b6;
-      10'o321: addr_o = 10'h0b6;
-      10'o322: addr_o = 10'h0b6;
-      10'o323: addr_o = 10'h0b6;
-      10'o324: addr_o = 10'h0b6;
-      10'o325: addr_o = 10'h0b6;
-      10'o326: addr_o = 10'h0b6;
-      10'o327: addr_o = 10'h0b6;
-      10'o330: addr_o = 10'h0b6;
-      10'o331: addr_o = 10'h0b6;
-      10'o332: addr_o = 10'h0b6;
-      10'o333: addr_o = 10'h0b6;
-      10'o334: addr_o = 10'h0b6;
-      10'o335: addr_o = 10'h0b6;
-      10'o336: addr_o = 10'h0b6;
-      10'o337: addr_o = 10'h0b6;
-      10'o340: addr_o = 10'h0b6;
-      10'o341: addr_o = 10'h0b6;
-      10'o342: addr_o = 10'h0b6;
-      10'o343: addr_o = 10'h0b6;
-      10'o344: addr_o = 10'h0b6;
-      10'o345: addr_o = 10'h0b6;
-      10'o346: addr_o = 10'h0b6;
-      10'o347: addr_o = 10'h0b6;
-      10'o350: addr_o = 10'h0b6;
-      10'o351: addr_o = 10'h0b6;
-      10'o352: addr_o = 10'h0b6;
-      10'o353: addr_o = 10'h0b6;
-      10'o354: addr_o = 10'h0b6;
-      10'o355: addr_o = 10'h0b6;
-      10'o356: addr_o = 10'h0b6;
-      10'o357: addr_o = 10'h0b6;
-      10'o360: addr_o = 10'h0b6;
-      10'o361: addr_o = 10'h0b6;
-      10'o362: addr_o = 10'h0b6;
-      10'o363: addr_o = 10'h0b6;
-      10'o364: addr_o = 10'h0b6;
-      10'o365: addr_o = 10'h0b6;
-      10'o366: addr_o = 10'h0b6;
-      10'o367: addr_o = 10'h0b6;
-      10'o370: addr_o = 10'h0b6;
-      10'o371: addr_o = 10'h0b6;
-      10'o372: addr_o = 10'h0b6;
-      10'o373: addr_o = 10'h0b6;
-      10'o374: addr_o = 10'h0b6;
-      10'o375: addr_o = 10'h0b6;
-      10'o376: addr_o = 10'h0b6;
-      10'o377: addr_o = 10'h0b6;
-      10'o400: addr_o = 10'h0b8;
-      10'o401: addr_o = 10'h0b8;
-      10'o402: addr_o = 10'h0b8;
-      10'o403: addr_o = 10'h0b8;
-      10'o404: addr_o = 10'h0b8;
-      10'o405: addr_o = 10'h0b8;
-      10'o406: addr_o = 10'h0b8;
-      10'o407: addr_o = 10'h0b8;
-      10'o410: addr_o = 10'h0b8;
-      10'o411: addr_o = 10'h0b8;
-      10'o412: addr_o = 10'h0b8;
-      10'o413: addr_o = 10'h0b8;
-      10'o414: addr_o = 10'h0b8;
-      10'o415: addr_o = 10'h0b8;
-      10'o416: addr_o = 10'h0b8;
-      10'o417: addr_o = 10'h0b8;
-      10'o420: addr_o = 10'h0b8;
-      10'o421: addr_o = 10'h0b8;
-      10'o422: addr_o = 10'h0b8;
-      10'o423: addr_o = 10'h0b8;
-      10'o424: addr_o = 10'h0b8;
-      10'o425: addr_o = 10'h0b8;
-      10'o426: addr_o = 10'h0b8;
-      10'o427: addr_o = 10'h0b8;
-      10'o430: addr_o = 10'h0b8;
-      10'o431: addr_o = 10'h0b8;
-      10'o432: addr_o = 10'h0b8;
-      10'o433: addr_o = 10'h0b8;
-      10'o434: addr_o = 10'h0b8;
-      10'o435: addr_o = 10'h0b8;
-      10'o436: addr_o = 10'h0b8;
-      10'o437: addr_o = 10'h0b8;
-      10'o440: addr_o = 10'h0b8;
-      10'o441: addr_o = 10'h0b8;
-      10'o442: addr_o = 10'h0b8;
-      10'o443: addr_o = 10'h0b8;
-      10'o444: addr_o = 10'h0b8;
-      10'o445: addr_o = 10'h0b8;
-      10'o446: addr_o = 10'h0b8;
-      10'o447: addr_o = 10'h0b8;
-      10'o450: addr_o = 10'h0b8;
-      10'o451: addr_o = 10'h0b8;
-      10'o452: addr_o = 10'h0b8;
-      10'o453: addr_o = 10'h0b8;
-      10'o454: addr_o = 10'h0b8;
-      10'o455: addr_o = 10'h0b8;
-      10'o456: addr_o = 10'h0b8;
-      10'o457: addr_o = 10'h0b8;
-      10'o460: addr_o = 10'h0b8;
-      10'o461: addr_o = 10'h0b8;
-      10'o462: addr_o = 10'h0b8;
-      10'o463: addr_o = 10'h0b8;
-      10'o464: addr_o = 10'h0b8;
-      10'o465: addr_o = 10'h0b8;
-      10'o466: addr_o = 10'h0b8;
-      10'o467: addr_o = 10'h0b8;
-      10'o470: addr_o = 10'h0b8;
-      10'o471: addr_o = 10'h0b8;
-      10'o472: addr_o = 10'h0b8;
-      10'o473: addr_o = 10'h0b8;
-      10'o474: addr_o = 10'h0b8;
-      10'o475: addr_o = 10'h0b8;
-      10'o476: addr_o = 10'h0b8;
-      10'o477: addr_o = 10'h0b8;
-      10'o500: addr_o = 10'h0ba;
-      10'o501: addr_o = 10'h0ba;
-      10'o502: addr_o = 10'h0ba;
-      10'o503: addr_o = 10'h0ba;
-      10'o504: addr_o = 10'h0ba;
-      10'o505: addr_o = 10'h0ba;
-      10'o506: addr_o = 10'h0ba;
-      10'o507: addr_o = 10'h0ba;
-      10'o510: addr_o = 10'h0ba;
-      10'o511: addr_o = 10'h0ba;
-      10'o512: addr_o = 10'h0ba;
-      10'o513: addr_o = 10'h0ba;
-      10'o514: addr_o = 10'h0ba;
-      10'o515: addr_o = 10'h0ba;
-      10'o516: addr_o = 10'h0ba;
-      10'o517: addr_o = 10'h0ba;
-      10'o520: addr_o = 10'h0ba;
-      10'o521: addr_o = 10'h0ba;
-      10'o522: addr_o = 10'h0ba;
-      10'o523: addr_o = 10'h0ba;
-      10'o524: addr_o = 10'h0ba;
-      10'o525: addr_o = 10'h0ba;
-      10'o526: addr_o = 10'h0ba;
-      10'o527: addr_o = 10'h0ba;
-      10'o530: addr_o = 10'h0ba;
-      10'o531: addr_o = 10'h0ba;
-      10'o532: addr_o = 10'h0ba;
-      10'o533: addr_o = 10'h0ba;
-      10'o534: addr_o = 10'h0ba;
-      10'o535: addr_o = 10'h0ba;
-      10'o536: addr_o = 10'h0ba;
-      10'o537: addr_o = 10'h0ba;
-      10'o540: addr_o = 10'h0ba;
-      10'o541: addr_o = 10'h0ba;
-      10'o542: addr_o = 10'h0ba;
-      10'o543: addr_o = 10'h0ba;
-      10'o544: addr_o = 10'h0ba;
-      10'o545: addr_o = 10'h0ba;
-      10'o546: addr_o = 10'h0ba;
-      10'o547: addr_o = 10'h0ba;
-      10'o550: addr_o = 10'h0ba;
-      10'o551: addr_o = 10'h0ba;
-      10'o552: addr_o = 10'h0ba;
-      10'o553: addr_o = 10'h0ba;
-      10'o554: addr_o = 10'h0ba;
-      10'o555: addr_o = 10'h0ba;
-      10'o556: addr_o = 10'h0ba;
-      10'o557: addr_o = 10'h0ba;
-      10'o560: addr_o = 10'h0ba;
-      10'o561: addr_o = 10'h0ba;
-      10'o562: addr_o = 10'h0ba;
-      10'o563: addr_o = 10'h0ba;
-      10'o564: addr_o = 10'h0ba;
-      10'o565: addr_o = 10'h0ba;
-      10'o566: addr_o = 10'h0ba;
-      10'o567: addr_o = 10'h0ba;
-      10'o570: addr_o = 10'h0ba;
-      10'o571: addr_o = 10'h0ba;
-      10'o572: addr_o = 10'h0ba;
-      10'o573: addr_o = 10'h0ba;
-      10'o574: addr_o = 10'h0ba;
-      10'o575: addr_o = 10'h0ba;
-      10'o576: addr_o = 10'h0ba;
-      10'o577: addr_o = 10'h0ba;
-      10'o600: addr_o = 10'h0bc;
-      10'o601: addr_o = 10'h0bc;
-      10'o602: addr_o = 10'h0bc;
-      10'o603: addr_o = 10'h0bc;
-      10'o604: addr_o = 10'h0bc;
-      10'o605: addr_o = 10'h0bc;
-      10'o606: addr_o = 10'h0bc;
-      10'o607: addr_o = 10'h0bc;
-      10'o610: addr_o = 10'h0bc;
-      10'o611: addr_o = 10'h0bc;
-      10'o612: addr_o = 10'h0bc;
-      10'o613: addr_o = 10'h0bc;
-      10'o614: addr_o = 10'h0bc;
-      10'o615: addr_o = 10'h0bc;
-      10'o616: addr_o = 10'h0bc;
-      10'o617: addr_o = 10'h0bc;
-      10'o620: addr_o = 10'h0bc;
-      10'o621: addr_o = 10'h0bc;
-      10'o622: addr_o = 10'h0bc;
-      10'o623: addr_o = 10'h0bc;
-      10'o624: addr_o = 10'h0bc;
-      10'o625: addr_o = 10'h0bc;
-      10'o626: addr_o = 10'h0bc;
-      10'o627: addr_o = 10'h0bc;
-      10'o630: addr_o = 10'h0bc;
-      10'o631: addr_o = 10'h0bc;
-      10'o632: addr_o = 10'h0bc;
-      10'o633: addr_o = 10'h0bc;
-      10'o634: addr_o = 10'h0bc;
-      10'o635: addr_o = 10'h0bc;
-      10'o636: addr_o = 10'h0bc;
-      10'o637: addr_o = 10'h0bc;
-      10'o640: addr_o = 10'h0bc;
-      10'o641: addr_o = 10'h0bc;
-      10'o642: addr_o = 10'h0bc;
-      10'o643: addr_o = 10'h0bc;
-      10'o644: addr_o = 10'h0bc;
-      10'o645: addr_o = 10'h0bc;
-      10'o646: addr_o = 10'h0bc;
-      10'o647: addr_o = 10'h0bc;
-      10'o650: addr_o = 10'h0bc;
-      10'o651: addr_o = 10'h0bc;
-      10'o652: addr_o = 10'h0bc;
-      10'o653: addr_o = 10'h0bc;
-      10'o654: addr_o = 10'h0bc;
-      10'o655: addr_o = 10'h0bc;
-      10'o656: addr_o = 10'h0bc;
-      10'o657: addr_o = 10'h0bc;
-      10'o660: addr_o = 10'h0bc;
-      10'o661: addr_o = 10'h0bc;
-      10'o662: addr_o = 10'h0bc;
-      10'o663: addr_o = 10'h0bc;
-      10'o664: addr_o = 10'h0bc;
-      10'o665: addr_o = 10'h0bc;
-      10'o666: addr_o = 10'h0bc;
-      10'o667: addr_o = 10'h0bc;
-      10'o670: addr_o = 10'h0bc;
-      10'o671: addr_o = 10'h0bc;
-      10'o672: addr_o = 10'h0bc;
-      10'o673: addr_o = 10'h0bc;
-      10'o674: addr_o = 10'h0bc;
-      10'o675: addr_o = 10'h0bc;
-      10'o676: addr_o = 10'h0bc;
-      10'o677: addr_o = 10'h0bc;
-      10'o700: addr_o = 10'h068;
-      10'o701: addr_o = 10'h068;
-      10'o702: addr_o = 10'h068;
-      10'o703: addr_o = 10'h068;
-      10'o704: addr_o = 10'h068;
-      10'o705: addr_o = 10'h068;
-      10'o706: addr_o = 10'h068;
-      10'o707: addr_o = 10'h068;
-      10'o710: addr_o = 10'h068;
-      10'o711: addr_o = 10'h068;
-      10'o712: addr_o = 10'h068;
-      10'o713: addr_o = 10'h068;
-      10'o714: addr_o = 10'h068;
-      10'o715: addr_o = 10'h068;
-      10'o716: addr_o = 10'h068;
-      10'o717: addr_o = 10'h068;
-      10'o720: addr_o = 10'h068;
-      10'o721: addr_o = 10'h068;
-      10'o722: addr_o = 10'h068;
-      10'o723: addr_o = 10'h068;
-      10'o724: addr_o = 10'h068;
-      10'o725: addr_o = 10'h068;
-      10'o726: addr_o = 10'h068;
-      10'o727: addr_o = 10'h068;
-      10'o730: addr_o = 10'h068;
-      10'o731: addr_o = 10'h068;
-      10'o732: addr_o = 10'h068;
-      10'o733: addr_o = 10'h068;
-      10'o734: addr_o = 10'h068;
-      10'o735: addr_o = 10'h068;
-      10'o736: addr_o = 10'h068;
-      10'o737: addr_o = 10'h068;
-      10'o740: addr_o = 10'h068;
-      10'o741: addr_o = 10'h068;
-      10'o742: addr_o = 10'h068;
-      10'o743: addr_o = 10'h068;
-      10'o744: addr_o = 10'h068;
-      10'o745: addr_o = 10'h068;
-      10'o746: addr_o = 10'h068;
-      10'o747: addr_o = 10'h068;
-      10'o750: addr_o = 10'h068;
-      10'o751: addr_o = 10'h068;
-      10'o752: addr_o = 10'h068;
-      10'o753: addr_o = 10'h068;
-      10'o754: addr_o = 10'h068;
-      10'o755: addr_o = 10'h068;
-      10'o756: addr_o = 10'h068;
-      10'o757: addr_o = 10'h068;
-      10'o760: addr_o = 10'h068;
-      10'o761: addr_o = 10'h068;
-      10'o762: addr_o = 10'h068;
-      10'o763: addr_o = 10'h068;
-      10'o764: addr_o = 10'h068;
-      10'o765: addr_o = 10'h068;
-      10'o766: addr_o = 10'h068;
-      10'o767: addr_o = 10'h068;
-      10'o770: addr_o = 10'h068;
-      10'o771: addr_o = 10'h068;
-      10'o772: addr_o = 10'h068;
-      10'o773: addr_o = 10'h068;
-      10'o774: addr_o = 10'h068;
-      10'o775: addr_o = 10'h068;
-      10'o776: addr_o = 10'h068;
-      10'o777: addr_o = 10'h068;
-      10'o1000: addr_o = 10'h07c;
-      10'o1001: addr_o = 10'h07c;
-      10'o1002: addr_o = 10'h07c;
-      10'o1003: addr_o = 10'h07c;
-      10'o1004: addr_o = 10'h07c;
-      10'o1005: addr_o = 10'h07c;
-      10'o1006: addr_o = 10'h07c;
-      10'o1007: addr_o = 10'h07c;
-      10'o1010: addr_o = 10'h07c;
-      10'o1011: addr_o = 10'h07c;
-      10'o1012: addr_o = 10'h07c;
-      10'o1013: addr_o = 10'h07c;
-      10'o1014: addr_o = 10'h07c;
-      10'o1015: addr_o = 10'h07c;
-      10'o1016: addr_o = 10'h07c;
-      10'o1017: addr_o = 10'h07c;
-      10'o1020: addr_o = 10'h07c;
-      10'o1021: addr_o = 10'h07c;
-      10'o1022: addr_o = 10'h07c;
-      10'o1023: addr_o = 10'h07c;
-      10'o1024: addr_o = 10'h07c;
-      10'o1025: addr_o = 10'h07c;
-      10'o1026: addr_o = 10'h07c;
-      10'o1027: addr_o = 10'h07c;
-      10'o1030: addr_o = 10'h07c;
-      10'o1031: addr_o = 10'h07c;
-      10'o1032: addr_o = 10'h07c;
-      10'o1033: addr_o = 10'h07c;
-      10'o1034: addr_o = 10'h07c;
-      10'o1035: addr_o = 10'h07c;
-      10'o1036: addr_o = 10'h07c;
-      10'o1037: addr_o = 10'h07c;
-      10'o1040: addr_o = 10'h06e;
-      10'o1041: addr_o = 10'h06e;
-      10'o1042: addr_o = 10'h06e;
-      10'o1043: addr_o = 10'h06e;
-      10'o1044: addr_o = 10'h06e;
-      10'o1045: addr_o = 10'h06e;
-      10'o1046: addr_o = 10'h06e;
-      10'o1047: addr_o = 10'h06e;
-      10'o1050: addr_o = 10'h08c;
-      10'o1051: addr_o = 10'h090;
-      10'o1052: addr_o = 10'h092;
-      10'o1053: addr_o = 10'h094;
-      10'o1054: addr_o = 10'h096;
-      10'o1055: addr_o = 10'h098;
-      10'o1056: addr_o = 10'h09a;
-      10'o1057: addr_o = 10'h09c;
-      10'o1060: addr_o = 10'h09e;
-      10'o1061: addr_o = 10'h0a1;
-      10'o1062: addr_o = 10'h0a4;
-      10'o1063: addr_o = 10'h0a7;
-      10'o1064: addr_o = 10'h068;
-      10'o1065: addr_o = 10'h068;
-      10'o1066: addr_o = 10'h068;
-      10'o1067: addr_o = 10'h068;
-      10'o1070: addr_o = 10'h068;
-      10'o1071: addr_o = 10'h068;
-      10'o1072: addr_o = 10'h068;
-      10'o1073: addr_o = 10'h068;
-      10'o1074: addr_o = 10'h068;
-      10'o1075: addr_o = 10'h068;
-      10'o1076: addr_o = 10'h068;
-      10'o1077: addr_o = 10'h068;
-      10'o1100: addr_o = 10'h0ad;
-      10'o1101: addr_o = 10'h0ad;
-      10'o1102: addr_o = 10'h0ad;
-      10'o1103: addr_o = 10'h0ad;
-      10'o1104: addr_o = 10'h0ad;
-      10'o1105: addr_o = 10'h0ad;
-      10'o1106: addr_o = 10'h0ad;
-      10'o1107: addr_o = 10'h0ad;
-      10'o1110: addr_o = 10'h0ad;
-      10'o1111: addr_o = 10'h0ad;
-      10'o1112: addr_o = 10'h0ad;
-      10'o1113: addr_o = 10'h0ad;
-      10'o1114: addr_o = 10'h0ad;
-      10'o1115: addr_o = 10'h0ad;
-      10'o1116: addr_o = 10'h0ad;
-      10'o1117: addr_o = 10'h0ad;
-      10'o1120: addr_o = 10'h0ad;
-      10'o1121: addr_o = 10'h0ad;
-      10'o1122: addr_o = 10'h0ad;
-      10'o1123: addr_o = 10'h0ad;
-      10'o1124: addr_o = 10'h0ad;
-      10'o1125: addr_o = 10'h0ad;
-      10'o1126: addr_o = 10'h0ad;
-      10'o1127: addr_o = 10'h0ad;
-      10'o1130: addr_o = 10'h0ad;
-      10'o1131: addr_o = 10'h0ad;
-      10'o1132: addr_o = 10'h0ad;
-      10'o1133: addr_o = 10'h0ad;
-      10'o1134: addr_o = 10'h0ad;
-      10'o1135: addr_o = 10'h0ad;
-      10'o1136: addr_o = 10'h0ad;
-      10'o1137: addr_o = 10'h0ad;
-      10'o1140: addr_o = 10'h0ad;
-      10'o1141: addr_o = 10'h0ad;
-      10'o1142: addr_o = 10'h0ad;
-      10'o1143: addr_o = 10'h0ad;
-      10'o1144: addr_o = 10'h0ad;
-      10'o1145: addr_o = 10'h0ad;
-      10'o1146: addr_o = 10'h0ad;
-      10'o1147: addr_o = 10'h0ad;
-      10'o1150: addr_o = 10'h0ad;
-      10'o1151: addr_o = 10'h0ad;
-      10'o1152: addr_o = 10'h0ad;
-      10'o1153: addr_o = 10'h0ad;
-      10'o1154: addr_o = 10'h0ad;
-      10'o1155: addr_o = 10'h0ad;
-      10'o1156: addr_o = 10'h0ad;
-      10'o1157: addr_o = 10'h0ad;
-      10'o1160: addr_o = 10'h0ad;
-      10'o1161: addr_o = 10'h0ad;
-      10'o1162: addr_o = 10'h0ad;
-      10'o1163: addr_o = 10'h0ad;
-      10'o1164: addr_o = 10'h0ad;
-      10'o1165: addr_o = 10'h0ad;
-      10'o1166: addr_o = 10'h0ad;
-      10'o1167: addr_o = 10'h0ad;
-      10'o1170: addr_o = 10'h0ad;
-      10'o1171: addr_o = 10'h0ad;
-      10'o1172: addr_o = 10'h0ad;
-      10'o1173: addr_o = 10'h0ad;
-      10'o1174: addr_o = 10'h0ad;
-      10'o1175: addr_o = 10'h0ad;
-      10'o1176: addr_o = 10'h0ad;
-      10'o1177: addr_o = 10'h0ad;
-      10'o1200: addr_o = 10'h0b4;
-      10'o1201: addr_o = 10'h0b4;
-      10'o1202: addr_o = 10'h0b4;
-      10'o1203: addr_o = 10'h0b4;
-      10'o1204: addr_o = 10'h0b4;
-      10'o1205: addr_o = 10'h0b4;
-      10'o1206: addr_o = 10'h0b4;
-      10'o1207: addr_o = 10'h0b4;
-      10'o1210: addr_o = 10'h0b4;
-      10'o1211: addr_o = 10'h0b4;
-      10'o1212: addr_o = 10'h0b4;
-      10'o1213: addr_o = 10'h0b4;
-      10'o1214: addr_o = 10'h0b4;
-      10'o1215: addr_o = 10'h0b4;
-      10'o1216: addr_o = 10'h0b4;
-      10'o1217: addr_o = 10'h0b4;
-      10'o1220: addr_o = 10'h0b4;
-      10'o1221: addr_o = 10'h0b4;
-      10'o1222: addr_o = 10'h0b4;
-      10'o1223: addr_o = 10'h0b4;
-      10'o1224: addr_o = 10'h0b4;
-      10'o1225: addr_o = 10'h0b4;
-      10'o1226: addr_o = 10'h0b4;
-      10'o1227: addr_o = 10'h0b4;
-      10'o1230: addr_o = 10'h0b4;
-      10'o1231: addr_o = 10'h0b4;
-      10'o1232: addr_o = 10'h0b4;
-      10'o1233: addr_o = 10'h0b4;
-      10'o1234: addr_o = 10'h0b4;
-      10'o1235: addr_o = 10'h0b4;
-      10'o1236: addr_o = 10'h0b4;
-      10'o1237: addr_o = 10'h0b4;
-      10'o1240: addr_o = 10'h0b4;
-      10'o1241: addr_o = 10'h0b4;
-      10'o1242: addr_o = 10'h0b4;
-      10'o1243: addr_o = 10'h0b4;
-      10'o1244: addr_o = 10'h0b4;
-      10'o1245: addr_o = 10'h0b4;
-      10'o1246: addr_o = 10'h0b4;
-      10'o1247: addr_o = 10'h0b4;
-      10'o1250: addr_o = 10'h0b4;
-      10'o1251: addr_o = 10'h0b4;
-      10'o1252: addr_o = 10'h0b4;
-      10'o1253: addr_o = 10'h0b4;
-      10'o1254: addr_o = 10'h0b4;
-      10'o1255: addr_o = 10'h0b4;
-      10'o1256: addr_o = 10'h0b4;
-      10'o1257: addr_o = 10'h0b4;
-      10'o1260: addr_o = 10'h0b4;
-      10'o1261: addr_o = 10'h0b4;
-      10'o1262: addr_o = 10'h0b4;
-      10'o1263: addr_o = 10'h0b4;
-      10'o1264: addr_o = 10'h0b4;
-      10'o1265: addr_o = 10'h0b4;
-      10'o1266: addr_o = 10'h0b4;
-      10'o1267: addr_o = 10'h0b4;
-      10'o1270: addr_o = 10'h0b4;
-      10'o1271: addr_o = 10'h0b4;
-      10'o1272: addr_o = 10'h0b4;
-      10'o1273: addr_o = 10'h0b4;
-      10'o1274: addr_o = 10'h0b4;
-      10'o1275: addr_o = 10'h0b4;
-      10'o1276: addr_o = 10'h0b4;
-      10'o1277: addr_o = 10'h0b4;
-      10'o1300: addr_o = 10'h0b6;
-      10'o1301: addr_o = 10'h0b6;
-      10'o1302: addr_o = 10'h0b6;
-      10'o1303: addr_o = 10'h0b6;
-      10'o1304: addr_o = 10'h0b6;
-      10'o1305: addr_o = 10'h0b6;
-      10'o1306: addr_o = 10'h0b6;
-      10'o1307: addr_o = 10'h0b6;
-      10'o1310: addr_o = 10'h0b6;
-      10'o1311: addr_o = 10'h0b6;
-      10'o1312: addr_o = 10'h0b6;
-      10'o1313: addr_o = 10'h0b6;
-      10'o1314: addr_o = 10'h0b6;
-      10'o1315: addr_o = 10'h0b6;
-      10'o1316: addr_o = 10'h0b6;
-      10'o1317: addr_o = 10'h0b6;
-      10'o1320: addr_o = 10'h0b6;
-      10'o1321: addr_o = 10'h0b6;
-      10'o1322: addr_o = 10'h0b6;
-      10'o1323: addr_o = 10'h0b6;
-      10'o1324: addr_o = 10'h0b6;
-      10'o1325: addr_o = 10'h0b6;
-      10'o1326: addr_o = 10'h0b6;
-      10'o1327: addr_o = 10'h0b6;
-      10'o1330: addr_o = 10'h0b6;
-      10'o1331: addr_o = 10'h0b6;
-      10'o1332: addr_o = 10'h0b6;
-      10'o1333: addr_o = 10'h0b6;
-      10'o1334: addr_o = 10'h0b6;
-      10'o1335: addr_o = 10'h0b6;
-      10'o1336: addr_o = 10'h0b6;
-      10'o1337: addr_o = 10'h0b6;
-      10'o1340: addr_o = 10'h0b6;
-      10'o1341: addr_o = 10'h0b6;
-      10'o1342: addr_o = 10'h0b6;
-      10'o1343: addr_o = 10'h0b6;
-      10'o1344: addr_o = 10'h0b6;
-      10'o1345: addr_o = 10'h0b6;
-      10'o1346: addr_o = 10'h0b6;
-      10'o1347: addr_o = 10'h0b6;
-      10'o1350: addr_o = 10'h0b6;
-      10'o1351: addr_o = 10'h0b6;
-      10'o1352: addr_o = 10'h0b6;
-      10'o1353: addr_o = 10'h0b6;
-      10'o1354: addr_o = 10'h0b6;
-      10'o1355: addr_o = 10'h0b6;
-      10'o1356: addr_o = 10'h0b6;
-      10'o1357: addr_o = 10'h0b6;
-      10'o1360: addr_o = 10'h0b6;
-      10'o1361: addr_o = 10'h0b6;
-      10'o1362: addr_o = 10'h0b6;
-      10'o1363: addr_o = 10'h0b6;
-      10'o1364: addr_o = 10'h0b6;
-      10'o1365: addr_o = 10'h0b6;
-      10'o1366: addr_o = 10'h0b6;
-      10'o1367: addr_o = 10'h0b6;
-      10'o1370: addr_o = 10'h0b6;
-      10'o1371: addr_o = 10'h0b6;
-      10'o1372: addr_o = 10'h0b6;
-      10'o1373: addr_o = 10'h0b6;
-      10'o1374: addr_o = 10'h0b6;
-      10'o1375: addr_o = 10'h0b6;
-      10'o1376: addr_o = 10'h0b6;
-      10'o1377: addr_o = 10'h0b6;
-      10'o1400: addr_o = 10'h0b8;
-      10'o1401: addr_o = 10'h0b8;
-      10'o1402: addr_o = 10'h0b8;
-      10'o1403: addr_o = 10'h0b8;
-      10'o1404: addr_o = 10'h0b8;
-      10'o1405: addr_o = 10'h0b8;
-      10'o1406: addr_o = 10'h0b8;
-      10'o1407: addr_o = 10'h0b8;
-      10'o1410: addr_o = 10'h0b8;
-      10'o1411: addr_o = 10'h0b8;
-      10'o1412: addr_o = 10'h0b8;
-      10'o1413: addr_o = 10'h0b8;
-      10'o1414: addr_o = 10'h0b8;
-      10'o1415: addr_o = 10'h0b8;
-      10'o1416: addr_o = 10'h0b8;
-      10'o1417: addr_o = 10'h0b8;
-      10'o1420: addr_o = 10'h0b8;
-      10'o1421: addr_o = 10'h0b8;
-      10'o1422: addr_o = 10'h0b8;
-      10'o1423: addr_o = 10'h0b8;
-      10'o1424: addr_o = 10'h0b8;
-      10'o1425: addr_o = 10'h0b8;
-      10'o1426: addr_o = 10'h0b8;
-      10'o1427: addr_o = 10'h0b8;
-      10'o1430: addr_o = 10'h0b8;
-      10'o1431: addr_o = 10'h0b8;
-      10'o1432: addr_o = 10'h0b8;
-      10'o1433: addr_o = 10'h0b8;
-      10'o1434: addr_o = 10'h0b8;
-      10'o1435: addr_o = 10'h0b8;
-      10'o1436: addr_o = 10'h0b8;
-      10'o1437: addr_o = 10'h0b8;
-      10'o1440: addr_o = 10'h0b8;
-      10'o1441: addr_o = 10'h0b8;
-      10'o1442: addr_o = 10'h0b8;
-      10'o1443: addr_o = 10'h0b8;
-      10'o1444: addr_o = 10'h0b8;
-      10'o1445: addr_o = 10'h0b8;
-      10'o1446: addr_o = 10'h0b8;
-      10'o1447: addr_o = 10'h0b8;
-      10'o1450: addr_o = 10'h0b8;
-      10'o1451: addr_o = 10'h0b8;
-      10'o1452: addr_o = 10'h0b8;
-      10'o1453: addr_o = 10'h0b8;
-      10'o1454: addr_o = 10'h0b8;
-      10'o1455: addr_o = 10'h0b8;
-      10'o1456: addr_o = 10'h0b8;
-      10'o1457: addr_o = 10'h0b8;
-      10'o1460: addr_o = 10'h0b8;
-      10'o1461: addr_o = 10'h0b8;
-      10'o1462: addr_o = 10'h0b8;
-      10'o1463: addr_o = 10'h0b8;
-      10'o1464: addr_o = 10'h0b8;
-      10'o1465: addr_o = 10'h0b8;
-      10'o1466: addr_o = 10'h0b8;
-      10'o1467: addr_o = 10'h0b8;
-      10'o1470: addr_o = 10'h0b8;
-      10'o1471: addr_o = 10'h0b8;
-      10'o1472: addr_o = 10'h0b8;
-      10'o1473: addr_o = 10'h0b8;
-      10'o1474: addr_o = 10'h0b8;
-      10'o1475: addr_o = 10'h0b8;
-      10'o1476: addr_o = 10'h0b8;
-      10'o1477: addr_o = 10'h0b8;
-      10'o1500: addr_o = 10'h0ba;
-      10'o1501: addr_o = 10'h0ba;
-      10'o1502: addr_o = 10'h0ba;
-      10'o1503: addr_o = 10'h0ba;
-      10'o1504: addr_o = 10'h0ba;
-      10'o1505: addr_o = 10'h0ba;
-      10'o1506: addr_o = 10'h0ba;
-      10'o1507: addr_o = 10'h0ba;
-      10'o1510: addr_o = 10'h0ba;
-      10'o1511: addr_o = 10'h0ba;
-      10'o1512: addr_o = 10'h0ba;
-      10'o1513: addr_o = 10'h0ba;
-      10'o1514: addr_o = 10'h0ba;
-      10'o1515: addr_o = 10'h0ba;
-      10'o1516: addr_o = 10'h0ba;
-      10'o1517: addr_o = 10'h0ba;
-      10'o1520: addr_o = 10'h0ba;
-      10'o1521: addr_o = 10'h0ba;
-      10'o1522: addr_o = 10'h0ba;
-      10'o1523: addr_o = 10'h0ba;
-      10'o1524: addr_o = 10'h0ba;
-      10'o1525: addr_o = 10'h0ba;
-      10'o1526: addr_o = 10'h0ba;
-      10'o1527: addr_o = 10'h0ba;
-      10'o1530: addr_o = 10'h0ba;
-      10'o1531: addr_o = 10'h0ba;
-      10'o1532: addr_o = 10'h0ba;
-      10'o1533: addr_o = 10'h0ba;
-      10'o1534: addr_o = 10'h0ba;
-      10'o1535: addr_o = 10'h0ba;
-      10'o1536: addr_o = 10'h0ba;
-      10'o1537: addr_o = 10'h0ba;
-      10'o1540: addr_o = 10'h0ba;
-      10'o1541: addr_o = 10'h0ba;
-      10'o1542: addr_o = 10'h0ba;
-      10'o1543: addr_o = 10'h0ba;
-      10'o1544: addr_o = 10'h0ba;
-      10'o1545: addr_o = 10'h0ba;
-      10'o1546: addr_o = 10'h0ba;
-      10'o1547: addr_o = 10'h0ba;
-      10'o1550: addr_o = 10'h0ba;
-      10'o1551: addr_o = 10'h0ba;
-      10'o1552: addr_o = 10'h0ba;
-      10'o1553: addr_o = 10'h0ba;
-      10'o1554: addr_o = 10'h0ba;
-      10'o1555: addr_o = 10'h0ba;
-      10'o1556: addr_o = 10'h0ba;
-      10'o1557: addr_o = 10'h0ba;
-      10'o1560: addr_o = 10'h0ba;
-      10'o1561: addr_o = 10'h0ba;
-      10'o1562: addr_o = 10'h0ba;
-      10'o1563: addr_o = 10'h0ba;
-      10'o1564: addr_o = 10'h0ba;
-      10'o1565: addr_o = 10'h0ba;
-      10'o1566: addr_o = 10'h0ba;
-      10'o1567: addr_o = 10'h0ba;
-      10'o1570: addr_o = 10'h0ba;
-      10'o1571: addr_o = 10'h0ba;
-      10'o1572: addr_o = 10'h0ba;
-      10'o1573: addr_o = 10'h0ba;
-      10'o1574: addr_o = 10'h0ba;
-      10'o1575: addr_o = 10'h0ba;
-      10'o1576: addr_o = 10'h0ba;
-      10'o1577: addr_o = 10'h0ba;
-      10'o1600: addr_o = 10'h0be;
-      10'o1601: addr_o = 10'h0be;
-      10'o1602: addr_o = 10'h0be;
-      10'o1603: addr_o = 10'h0be;
-      10'o1604: addr_o = 10'h0be;
-      10'o1605: addr_o = 10'h0be;
-      10'o1606: addr_o = 10'h0be;
-      10'o1607: addr_o = 10'h0be;
-      10'o1610: addr_o = 10'h0be;
-      10'o1611: addr_o = 10'h0be;
-      10'o1612: addr_o = 10'h0be;
-      10'o1613: addr_o = 10'h0be;
-      10'o1614: addr_o = 10'h0be;
-      10'o1615: addr_o = 10'h0be;
-      10'o1616: addr_o = 10'h0be;
-      10'o1617: addr_o = 10'h0be;
-      10'o1620: addr_o = 10'h0be;
-      10'o1621: addr_o = 10'h0be;
-      10'o1622: addr_o = 10'h0be;
-      10'o1623: addr_o = 10'h0be;
-      10'o1624: addr_o = 10'h0be;
-      10'o1625: addr_o = 10'h0be;
-      10'o1626: addr_o = 10'h0be;
-      10'o1627: addr_o = 10'h0be;
-      10'o1630: addr_o = 10'h0be;
-      10'o1631: addr_o = 10'h0be;
-      10'o1632: addr_o = 10'h0be;
-      10'o1633: addr_o = 10'h0be;
-      10'o1634: addr_o = 10'h0be;
-      10'o1635: addr_o = 10'h0be;
-      10'o1636: addr_o = 10'h0be;
-      10'o1637: addr_o = 10'h0be;
-      10'o1640: addr_o = 10'h0be;
-      10'o1641: addr_o = 10'h0be;
-      10'o1642: addr_o = 10'h0be;
-      10'o1643: addr_o = 10'h0be;
-      10'o1644: addr_o = 10'h0be;
-      10'o1645: addr_o = 10'h0be;
-      10'o1646: addr_o = 10'h0be;
-      10'o1647: addr_o = 10'h0be;
-      10'o1650: addr_o = 10'h0be;
-      10'o1651: addr_o = 10'h0be;
-      10'o1652: addr_o = 10'h0be;
-      10'o1653: addr_o = 10'h0be;
-      10'o1654: addr_o = 10'h0be;
-      10'o1655: addr_o = 10'h0be;
-      10'o1656: addr_o = 10'h0be;
-      10'o1657: addr_o = 10'h0be;
-      10'o1660: addr_o = 10'h0be;
-      10'o1661: addr_o = 10'h0be;
-      10'o1662: addr_o = 10'h0be;
-      10'o1663: addr_o = 10'h0be;
-      10'o1664: addr_o = 10'h0be;
-      10'o1665: addr_o = 10'h0be;
-      10'o1666: addr_o = 10'h0be;
-      10'o1667: addr_o = 10'h0be;
-      10'o1670: addr_o = 10'h0be;
-      10'o1671: addr_o = 10'h0be;
-      10'o1672: addr_o = 10'h0be;
-      10'o1673: addr_o = 10'h0be;
-      10'o1674: addr_o = 10'h0be;
-      10'o1675: addr_o = 10'h0be;
-      10'o1676: addr_o = 10'h0be;
-      10'o1677: addr_o = 10'h0be;
-      10'o1700: addr_o = 10'h068;
-      10'o1701: addr_o = 10'h068;
-      10'o1702: addr_o = 10'h068;
-      10'o1703: addr_o = 10'h068;
-      10'o1704: addr_o = 10'h068;
-      10'o1705: addr_o = 10'h068;
-      10'o1706: addr_o = 10'h068;
-      10'o1707: addr_o = 10'h068;
-      10'o1710: addr_o = 10'h068;
-      10'o1711: addr_o = 10'h068;
-      10'o1712: addr_o = 10'h068;
-      10'o1713: addr_o = 10'h068;
-      10'o1714: addr_o = 10'h068;
-      10'o1715: addr_o = 10'h068;
-      10'o1716: addr_o = 10'h068;
-      10'o1717: addr_o = 10'h068;
-      10'o1720: addr_o = 10'h068;
-      10'o1721: addr_o = 10'h068;
-      10'o1722: addr_o = 10'h068;
-      10'o1723: addr_o = 10'h068;
-      10'o1724: addr_o = 10'h068;
-      10'o1725: addr_o = 10'h068;
-      10'o1726: addr_o = 10'h068;
-      10'o1727: addr_o = 10'h068;
-      10'o1730: addr_o = 10'h068;
-      10'o1731: addr_o = 10'h068;
-      10'o1732: addr_o = 10'h068;
-      10'o1733: addr_o = 10'h068;
-      10'o1734: addr_o = 10'h068;
-      10'o1735: addr_o = 10'h068;
-      10'o1736: addr_o = 10'h068;
-      10'o1737: addr_o = 10'h068;
-      10'o1740: addr_o = 10'h068;
-      10'o1741: addr_o = 10'h068;
-      10'o1742: addr_o = 10'h068;
-      10'o1743: addr_o = 10'h068;
-      10'o1744: addr_o = 10'h068;
-      10'o1745: addr_o = 10'h068;
-      10'o1746: addr_o = 10'h068;
-      10'o1747: addr_o = 10'h068;
-      10'o1750: addr_o = 10'h068;
-      10'o1751: addr_o = 10'h068;
-      10'o1752: addr_o = 10'h068;
-      10'o1753: addr_o = 10'h068;
-      10'o1754: addr_o = 10'h068;
-      10'o1755: addr_o = 10'h068;
-      10'o1756: addr_o = 10'h068;
-      10'o1757: addr_o = 10'h068;
-      10'o1760: addr_o = 10'h068;
-      10'o1761: addr_o = 10'h068;
-      10'o1762: addr_o = 10'h068;
-      10'o1763: addr_o = 10'h068;
-      10'o1764: addr_o = 10'h068;
-      10'o1765: addr_o = 10'h068;
-      10'o1766: addr_o = 10'h068;
-      10'o1767: addr_o = 10'h068;
-      10'o1770: addr_o = 10'h068;
-      10'o1771: addr_o = 10'h068;
-      10'o1772: addr_o = 10'h068;
-      10'o1773: addr_o = 10'h068;
-      10'o1774: addr_o = 10'h068;
-      10'o1775: addr_o = 10'h068;
-      10'o1776: addr_o = 10'h068;
-      10'o1777: addr_o = 10'h068;
+      10'o0: addr_o = 10'h067;
+      10'o1: addr_o = 10'h07f;
+      10'o2: addr_o = 10'h068;
+      10'o3: addr_o = 10'h0ab;
+      10'o4: addr_o = 10'h07d;
+      10'o5: addr_o = 10'h07d;
+      10'o6: addr_o = 10'h07d;
+      10'o7: addr_o = 10'h07d;
+      10'o10: addr_o = 10'h07d;
+      10'o11: addr_o = 10'h07d;
+      10'o12: addr_o = 10'h07d;
+      10'o13: addr_o = 10'h07d;
+      10'o14: addr_o = 10'h07d;
+      10'o15: addr_o = 10'h07d;
+      10'o16: addr_o = 10'h07d;
+      10'o17: addr_o = 10'h07d;
+      10'o20: addr_o = 10'h07d;
+      10'o21: addr_o = 10'h07d;
+      10'o22: addr_o = 10'h07d;
+      10'o23: addr_o = 10'h07d;
+      10'o24: addr_o = 10'h07d;
+      10'o25: addr_o = 10'h07d;
+      10'o26: addr_o = 10'h07d;
+      10'o27: addr_o = 10'h07d;
+      10'o30: addr_o = 10'h07d;
+      10'o31: addr_o = 10'h07d;
+      10'o32: addr_o = 10'h07d;
+      10'o33: addr_o = 10'h07d;
+      10'o34: addr_o = 10'h07d;
+      10'o35: addr_o = 10'h07d;
+      10'o36: addr_o = 10'h07d;
+      10'o37: addr_o = 10'h07d;
+      10'o40: addr_o = 10'h084;
+      10'o41: addr_o = 10'h084;
+      10'o42: addr_o = 10'h084;
+      10'o43: addr_o = 10'h084;
+      10'o44: addr_o = 10'h084;
+      10'o45: addr_o = 10'h084;
+      10'o46: addr_o = 10'h084;
+      10'o47: addr_o = 10'h084;
+      10'o50: addr_o = 10'h08d;
+      10'o51: addr_o = 10'h091;
+      10'o52: addr_o = 10'h093;
+      10'o53: addr_o = 10'h095;
+      10'o54: addr_o = 10'h097;
+      10'o55: addr_o = 10'h099;
+      10'o56: addr_o = 10'h09b;
+      10'o57: addr_o = 10'h09d;
+      10'o60: addr_o = 10'h09f;
+      10'o61: addr_o = 10'h0a2;
+      10'o62: addr_o = 10'h0a5;
+      10'o63: addr_o = 10'h0a8;
+      10'o64: addr_o = 10'h069;
+      10'o65: addr_o = 10'h069;
+      10'o66: addr_o = 10'h069;
+      10'o67: addr_o = 10'h069;
+      10'o70: addr_o = 10'h069;
+      10'o71: addr_o = 10'h069;
+      10'o72: addr_o = 10'h069;
+      10'o73: addr_o = 10'h069;
+      10'o74: addr_o = 10'h069;
+      10'o75: addr_o = 10'h069;
+      10'o76: addr_o = 10'h069;
+      10'o77: addr_o = 10'h069;
+      10'o100: addr_o = 10'h0ae;
+      10'o101: addr_o = 10'h0ae;
+      10'o102: addr_o = 10'h0ae;
+      10'o103: addr_o = 10'h0ae;
+      10'o104: addr_o = 10'h0ae;
+      10'o105: addr_o = 10'h0ae;
+      10'o106: addr_o = 10'h0ae;
+      10'o107: addr_o = 10'h0ae;
+      10'o110: addr_o = 10'h0ae;
+      10'o111: addr_o = 10'h0ae;
+      10'o112: addr_o = 10'h0ae;
+      10'o113: addr_o = 10'h0ae;
+      10'o114: addr_o = 10'h0ae;
+      10'o115: addr_o = 10'h0ae;
+      10'o116: addr_o = 10'h0ae;
+      10'o117: addr_o = 10'h0ae;
+      10'o120: addr_o = 10'h0ae;
+      10'o121: addr_o = 10'h0ae;
+      10'o122: addr_o = 10'h0ae;
+      10'o123: addr_o = 10'h0ae;
+      10'o124: addr_o = 10'h0ae;
+      10'o125: addr_o = 10'h0ae;
+      10'o126: addr_o = 10'h0ae;
+      10'o127: addr_o = 10'h0ae;
+      10'o130: addr_o = 10'h0ae;
+      10'o131: addr_o = 10'h0ae;
+      10'o132: addr_o = 10'h0ae;
+      10'o133: addr_o = 10'h0ae;
+      10'o134: addr_o = 10'h0ae;
+      10'o135: addr_o = 10'h0ae;
+      10'o136: addr_o = 10'h0ae;
+      10'o137: addr_o = 10'h0ae;
+      10'o140: addr_o = 10'h0ae;
+      10'o141: addr_o = 10'h0ae;
+      10'o142: addr_o = 10'h0ae;
+      10'o143: addr_o = 10'h0ae;
+      10'o144: addr_o = 10'h0ae;
+      10'o145: addr_o = 10'h0ae;
+      10'o146: addr_o = 10'h0ae;
+      10'o147: addr_o = 10'h0ae;
+      10'o150: addr_o = 10'h0ae;
+      10'o151: addr_o = 10'h0ae;
+      10'o152: addr_o = 10'h0ae;
+      10'o153: addr_o = 10'h0ae;
+      10'o154: addr_o = 10'h0ae;
+      10'o155: addr_o = 10'h0ae;
+      10'o156: addr_o = 10'h0ae;
+      10'o157: addr_o = 10'h0ae;
+      10'o160: addr_o = 10'h0ae;
+      10'o161: addr_o = 10'h0ae;
+      10'o162: addr_o = 10'h0ae;
+      10'o163: addr_o = 10'h0ae;
+      10'o164: addr_o = 10'h0ae;
+      10'o165: addr_o = 10'h0ae;
+      10'o166: addr_o = 10'h0ae;
+      10'o167: addr_o = 10'h0ae;
+      10'o170: addr_o = 10'h0ae;
+      10'o171: addr_o = 10'h0ae;
+      10'o172: addr_o = 10'h0ae;
+      10'o173: addr_o = 10'h0ae;
+      10'o174: addr_o = 10'h0ae;
+      10'o175: addr_o = 10'h0ae;
+      10'o176: addr_o = 10'h0ae;
+      10'o177: addr_o = 10'h0ae;
+      10'o200: addr_o = 10'h0b5;
+      10'o201: addr_o = 10'h0b5;
+      10'o202: addr_o = 10'h0b5;
+      10'o203: addr_o = 10'h0b5;
+      10'o204: addr_o = 10'h0b5;
+      10'o205: addr_o = 10'h0b5;
+      10'o206: addr_o = 10'h0b5;
+      10'o207: addr_o = 10'h0b5;
+      10'o210: addr_o = 10'h0b5;
+      10'o211: addr_o = 10'h0b5;
+      10'o212: addr_o = 10'h0b5;
+      10'o213: addr_o = 10'h0b5;
+      10'o214: addr_o = 10'h0b5;
+      10'o215: addr_o = 10'h0b5;
+      10'o216: addr_o = 10'h0b5;
+      10'o217: addr_o = 10'h0b5;
+      10'o220: addr_o = 10'h0b5;
+      10'o221: addr_o = 10'h0b5;
+      10'o222: addr_o = 10'h0b5;
+      10'o223: addr_o = 10'h0b5;
+      10'o224: addr_o = 10'h0b5;
+      10'o225: addr_o = 10'h0b5;
+      10'o226: addr_o = 10'h0b5;
+      10'o227: addr_o = 10'h0b5;
+      10'o230: addr_o = 10'h0b5;
+      10'o231: addr_o = 10'h0b5;
+      10'o232: addr_o = 10'h0b5;
+      10'o233: addr_o = 10'h0b5;
+      10'o234: addr_o = 10'h0b5;
+      10'o235: addr_o = 10'h0b5;
+      10'o236: addr_o = 10'h0b5;
+      10'o237: addr_o = 10'h0b5;
+      10'o240: addr_o = 10'h0b5;
+      10'o241: addr_o = 10'h0b5;
+      10'o242: addr_o = 10'h0b5;
+      10'o243: addr_o = 10'h0b5;
+      10'o244: addr_o = 10'h0b5;
+      10'o245: addr_o = 10'h0b5;
+      10'o246: addr_o = 10'h0b5;
+      10'o247: addr_o = 10'h0b5;
+      10'o250: addr_o = 10'h0b5;
+      10'o251: addr_o = 10'h0b5;
+      10'o252: addr_o = 10'h0b5;
+      10'o253: addr_o = 10'h0b5;
+      10'o254: addr_o = 10'h0b5;
+      10'o255: addr_o = 10'h0b5;
+      10'o256: addr_o = 10'h0b5;
+      10'o257: addr_o = 10'h0b5;
+      10'o260: addr_o = 10'h0b5;
+      10'o261: addr_o = 10'h0b5;
+      10'o262: addr_o = 10'h0b5;
+      10'o263: addr_o = 10'h0b5;
+      10'o264: addr_o = 10'h0b5;
+      10'o265: addr_o = 10'h0b5;
+      10'o266: addr_o = 10'h0b5;
+      10'o267: addr_o = 10'h0b5;
+      10'o270: addr_o = 10'h0b5;
+      10'o271: addr_o = 10'h0b5;
+      10'o272: addr_o = 10'h0b5;
+      10'o273: addr_o = 10'h0b5;
+      10'o274: addr_o = 10'h0b5;
+      10'o275: addr_o = 10'h0b5;
+      10'o276: addr_o = 10'h0b5;
+      10'o277: addr_o = 10'h0b5;
+      10'o300: addr_o = 10'h0b7;
+      10'o301: addr_o = 10'h0b7;
+      10'o302: addr_o = 10'h0b7;
+      10'o303: addr_o = 10'h0b7;
+      10'o304: addr_o = 10'h0b7;
+      10'o305: addr_o = 10'h0b7;
+      10'o306: addr_o = 10'h0b7;
+      10'o307: addr_o = 10'h0b7;
+      10'o310: addr_o = 10'h0b7;
+      10'o311: addr_o = 10'h0b7;
+      10'o312: addr_o = 10'h0b7;
+      10'o313: addr_o = 10'h0b7;
+      10'o314: addr_o = 10'h0b7;
+      10'o315: addr_o = 10'h0b7;
+      10'o316: addr_o = 10'h0b7;
+      10'o317: addr_o = 10'h0b7;
+      10'o320: addr_o = 10'h0b7;
+      10'o321: addr_o = 10'h0b7;
+      10'o322: addr_o = 10'h0b7;
+      10'o323: addr_o = 10'h0b7;
+      10'o324: addr_o = 10'h0b7;
+      10'o325: addr_o = 10'h0b7;
+      10'o326: addr_o = 10'h0b7;
+      10'o327: addr_o = 10'h0b7;
+      10'o330: addr_o = 10'h0b7;
+      10'o331: addr_o = 10'h0b7;
+      10'o332: addr_o = 10'h0b7;
+      10'o333: addr_o = 10'h0b7;
+      10'o334: addr_o = 10'h0b7;
+      10'o335: addr_o = 10'h0b7;
+      10'o336: addr_o = 10'h0b7;
+      10'o337: addr_o = 10'h0b7;
+      10'o340: addr_o = 10'h0b7;
+      10'o341: addr_o = 10'h0b7;
+      10'o342: addr_o = 10'h0b7;
+      10'o343: addr_o = 10'h0b7;
+      10'o344: addr_o = 10'h0b7;
+      10'o345: addr_o = 10'h0b7;
+      10'o346: addr_o = 10'h0b7;
+      10'o347: addr_o = 10'h0b7;
+      10'o350: addr_o = 10'h0b7;
+      10'o351: addr_o = 10'h0b7;
+      10'o352: addr_o = 10'h0b7;
+      10'o353: addr_o = 10'h0b7;
+      10'o354: addr_o = 10'h0b7;
+      10'o355: addr_o = 10'h0b7;
+      10'o356: addr_o = 10'h0b7;
+      10'o357: addr_o = 10'h0b7;
+      10'o360: addr_o = 10'h0b7;
+      10'o361: addr_o = 10'h0b7;
+      10'o362: addr_o = 10'h0b7;
+      10'o363: addr_o = 10'h0b7;
+      10'o364: addr_o = 10'h0b7;
+      10'o365: addr_o = 10'h0b7;
+      10'o366: addr_o = 10'h0b7;
+      10'o367: addr_o = 10'h0b7;
+      10'o370: addr_o = 10'h0b7;
+      10'o371: addr_o = 10'h0b7;
+      10'o372: addr_o = 10'h0b7;
+      10'o373: addr_o = 10'h0b7;
+      10'o374: addr_o = 10'h0b7;
+      10'o375: addr_o = 10'h0b7;
+      10'o376: addr_o = 10'h0b7;
+      10'o377: addr_o = 10'h0b7;
+      10'o400: addr_o = 10'h0b9;
+      10'o401: addr_o = 10'h0b9;
+      10'o402: addr_o = 10'h0b9;
+      10'o403: addr_o = 10'h0b9;
+      10'o404: addr_o = 10'h0b9;
+      10'o405: addr_o = 10'h0b9;
+      10'o406: addr_o = 10'h0b9;
+      10'o407: addr_o = 10'h0b9;
+      10'o410: addr_o = 10'h0b9;
+      10'o411: addr_o = 10'h0b9;
+      10'o412: addr_o = 10'h0b9;
+      10'o413: addr_o = 10'h0b9;
+      10'o414: addr_o = 10'h0b9;
+      10'o415: addr_o = 10'h0b9;
+      10'o416: addr_o = 10'h0b9;
+      10'o417: addr_o = 10'h0b9;
+      10'o420: addr_o = 10'h0b9;
+      10'o421: addr_o = 10'h0b9;
+      10'o422: addr_o = 10'h0b9;
+      10'o423: addr_o = 10'h0b9;
+      10'o424: addr_o = 10'h0b9;
+      10'o425: addr_o = 10'h0b9;
+      10'o426: addr_o = 10'h0b9;
+      10'o427: addr_o = 10'h0b9;
+      10'o430: addr_o = 10'h0b9;
+      10'o431: addr_o = 10'h0b9;
+      10'o432: addr_o = 10'h0b9;
+      10'o433: addr_o = 10'h0b9;
+      10'o434: addr_o = 10'h0b9;
+      10'o435: addr_o = 10'h0b9;
+      10'o436: addr_o = 10'h0b9;
+      10'o437: addr_o = 10'h0b9;
+      10'o440: addr_o = 10'h0b9;
+      10'o441: addr_o = 10'h0b9;
+      10'o442: addr_o = 10'h0b9;
+      10'o443: addr_o = 10'h0b9;
+      10'o444: addr_o = 10'h0b9;
+      10'o445: addr_o = 10'h0b9;
+      10'o446: addr_o = 10'h0b9;
+      10'o447: addr_o = 10'h0b9;
+      10'o450: addr_o = 10'h0b9;
+      10'o451: addr_o = 10'h0b9;
+      10'o452: addr_o = 10'h0b9;
+      10'o453: addr_o = 10'h0b9;
+      10'o454: addr_o = 10'h0b9;
+      10'o455: addr_o = 10'h0b9;
+      10'o456: addr_o = 10'h0b9;
+      10'o457: addr_o = 10'h0b9;
+      10'o460: addr_o = 10'h0b9;
+      10'o461: addr_o = 10'h0b9;
+      10'o462: addr_o = 10'h0b9;
+      10'o463: addr_o = 10'h0b9;
+      10'o464: addr_o = 10'h0b9;
+      10'o465: addr_o = 10'h0b9;
+      10'o466: addr_o = 10'h0b9;
+      10'o467: addr_o = 10'h0b9;
+      10'o470: addr_o = 10'h0b9;
+      10'o471: addr_o = 10'h0b9;
+      10'o472: addr_o = 10'h0b9;
+      10'o473: addr_o = 10'h0b9;
+      10'o474: addr_o = 10'h0b9;
+      10'o475: addr_o = 10'h0b9;
+      10'o476: addr_o = 10'h0b9;
+      10'o477: addr_o = 10'h0b9;
+      10'o500: addr_o = 10'h0bb;
+      10'o501: addr_o = 10'h0bb;
+      10'o502: addr_o = 10'h0bb;
+      10'o503: addr_o = 10'h0bb;
+      10'o504: addr_o = 10'h0bb;
+      10'o505: addr_o = 10'h0bb;
+      10'o506: addr_o = 10'h0bb;
+      10'o507: addr_o = 10'h0bb;
+      10'o510: addr_o = 10'h0bb;
+      10'o511: addr_o = 10'h0bb;
+      10'o512: addr_o = 10'h0bb;
+      10'o513: addr_o = 10'h0bb;
+      10'o514: addr_o = 10'h0bb;
+      10'o515: addr_o = 10'h0bb;
+      10'o516: addr_o = 10'h0bb;
+      10'o517: addr_o = 10'h0bb;
+      10'o520: addr_o = 10'h0bb;
+      10'o521: addr_o = 10'h0bb;
+      10'o522: addr_o = 10'h0bb;
+      10'o523: addr_o = 10'h0bb;
+      10'o524: addr_o = 10'h0bb;
+      10'o525: addr_o = 10'h0bb;
+      10'o526: addr_o = 10'h0bb;
+      10'o527: addr_o = 10'h0bb;
+      10'o530: addr_o = 10'h0bb;
+      10'o531: addr_o = 10'h0bb;
+      10'o532: addr_o = 10'h0bb;
+      10'o533: addr_o = 10'h0bb;
+      10'o534: addr_o = 10'h0bb;
+      10'o535: addr_o = 10'h0bb;
+      10'o536: addr_o = 10'h0bb;
+      10'o537: addr_o = 10'h0bb;
+      10'o540: addr_o = 10'h0bb;
+      10'o541: addr_o = 10'h0bb;
+      10'o542: addr_o = 10'h0bb;
+      10'o543: addr_o = 10'h0bb;
+      10'o544: addr_o = 10'h0bb;
+      10'o545: addr_o = 10'h0bb;
+      10'o546: addr_o = 10'h0bb;
+      10'o547: addr_o = 10'h0bb;
+      10'o550: addr_o = 10'h0bb;
+      10'o551: addr_o = 10'h0bb;
+      10'o552: addr_o = 10'h0bb;
+      10'o553: addr_o = 10'h0bb;
+      10'o554: addr_o = 10'h0bb;
+      10'o555: addr_o = 10'h0bb;
+      10'o556: addr_o = 10'h0bb;
+      10'o557: addr_o = 10'h0bb;
+      10'o560: addr_o = 10'h0bb;
+      10'o561: addr_o = 10'h0bb;
+      10'o562: addr_o = 10'h0bb;
+      10'o563: addr_o = 10'h0bb;
+      10'o564: addr_o = 10'h0bb;
+      10'o565: addr_o = 10'h0bb;
+      10'o566: addr_o = 10'h0bb;
+      10'o567: addr_o = 10'h0bb;
+      10'o570: addr_o = 10'h0bb;
+      10'o571: addr_o = 10'h0bb;
+      10'o572: addr_o = 10'h0bb;
+      10'o573: addr_o = 10'h0bb;
+      10'o574: addr_o = 10'h0bb;
+      10'o575: addr_o = 10'h0bb;
+      10'o576: addr_o = 10'h0bb;
+      10'o577: addr_o = 10'h0bb;
+      10'o600: addr_o = 10'h0bd;
+      10'o601: addr_o = 10'h0bd;
+      10'o602: addr_o = 10'h0bd;
+      10'o603: addr_o = 10'h0bd;
+      10'o604: addr_o = 10'h0bd;
+      10'o605: addr_o = 10'h0bd;
+      10'o606: addr_o = 10'h0bd;
+      10'o607: addr_o = 10'h0bd;
+      10'o610: addr_o = 10'h0bd;
+      10'o611: addr_o = 10'h0bd;
+      10'o612: addr_o = 10'h0bd;
+      10'o613: addr_o = 10'h0bd;
+      10'o614: addr_o = 10'h0bd;
+      10'o615: addr_o = 10'h0bd;
+      10'o616: addr_o = 10'h0bd;
+      10'o617: addr_o = 10'h0bd;
+      10'o620: addr_o = 10'h0bd;
+      10'o621: addr_o = 10'h0bd;
+      10'o622: addr_o = 10'h0bd;
+      10'o623: addr_o = 10'h0bd;
+      10'o624: addr_o = 10'h0bd;
+      10'o625: addr_o = 10'h0bd;
+      10'o626: addr_o = 10'h0bd;
+      10'o627: addr_o = 10'h0bd;
+      10'o630: addr_o = 10'h0bd;
+      10'o631: addr_o = 10'h0bd;
+      10'o632: addr_o = 10'h0bd;
+      10'o633: addr_o = 10'h0bd;
+      10'o634: addr_o = 10'h0bd;
+      10'o635: addr_o = 10'h0bd;
+      10'o636: addr_o = 10'h0bd;
+      10'o637: addr_o = 10'h0bd;
+      10'o640: addr_o = 10'h0bd;
+      10'o641: addr_o = 10'h0bd;
+      10'o642: addr_o = 10'h0bd;
+      10'o643: addr_o = 10'h0bd;
+      10'o644: addr_o = 10'h0bd;
+      10'o645: addr_o = 10'h0bd;
+      10'o646: addr_o = 10'h0bd;
+      10'o647: addr_o = 10'h0bd;
+      10'o650: addr_o = 10'h0bd;
+      10'o651: addr_o = 10'h0bd;
+      10'o652: addr_o = 10'h0bd;
+      10'o653: addr_o = 10'h0bd;
+      10'o654: addr_o = 10'h0bd;
+      10'o655: addr_o = 10'h0bd;
+      10'o656: addr_o = 10'h0bd;
+      10'o657: addr_o = 10'h0bd;
+      10'o660: addr_o = 10'h0bd;
+      10'o661: addr_o = 10'h0bd;
+      10'o662: addr_o = 10'h0bd;
+      10'o663: addr_o = 10'h0bd;
+      10'o664: addr_o = 10'h0bd;
+      10'o665: addr_o = 10'h0bd;
+      10'o666: addr_o = 10'h0bd;
+      10'o667: addr_o = 10'h0bd;
+      10'o670: addr_o = 10'h0bd;
+      10'o671: addr_o = 10'h0bd;
+      10'o672: addr_o = 10'h0bd;
+      10'o673: addr_o = 10'h0bd;
+      10'o674: addr_o = 10'h0bd;
+      10'o675: addr_o = 10'h0bd;
+      10'o676: addr_o = 10'h0bd;
+      10'o677: addr_o = 10'h0bd;
+      10'o700: addr_o = 10'h069;
+      10'o701: addr_o = 10'h069;
+      10'o702: addr_o = 10'h069;
+      10'o703: addr_o = 10'h069;
+      10'o704: addr_o = 10'h069;
+      10'o705: addr_o = 10'h069;
+      10'o706: addr_o = 10'h069;
+      10'o707: addr_o = 10'h069;
+      10'o710: addr_o = 10'h069;
+      10'o711: addr_o = 10'h069;
+      10'o712: addr_o = 10'h069;
+      10'o713: addr_o = 10'h069;
+      10'o714: addr_o = 10'h069;
+      10'o715: addr_o = 10'h069;
+      10'o716: addr_o = 10'h069;
+      10'o717: addr_o = 10'h069;
+      10'o720: addr_o = 10'h069;
+      10'o721: addr_o = 10'h069;
+      10'o722: addr_o = 10'h069;
+      10'o723: addr_o = 10'h069;
+      10'o724: addr_o = 10'h069;
+      10'o725: addr_o = 10'h069;
+      10'o726: addr_o = 10'h069;
+      10'o727: addr_o = 10'h069;
+      10'o730: addr_o = 10'h069;
+      10'o731: addr_o = 10'h069;
+      10'o732: addr_o = 10'h069;
+      10'o733: addr_o = 10'h069;
+      10'o734: addr_o = 10'h069;
+      10'o735: addr_o = 10'h069;
+      10'o736: addr_o = 10'h069;
+      10'o737: addr_o = 10'h069;
+      10'o740: addr_o = 10'h069;
+      10'o741: addr_o = 10'h069;
+      10'o742: addr_o = 10'h069;
+      10'o743: addr_o = 10'h069;
+      10'o744: addr_o = 10'h069;
+      10'o745: addr_o = 10'h069;
+      10'o746: addr_o = 10'h069;
+      10'o747: addr_o = 10'h069;
+      10'o750: addr_o = 10'h069;
+      10'o751: addr_o = 10'h069;
+      10'o752: addr_o = 10'h069;
+      10'o753: addr_o = 10'h069;
+      10'o754: addr_o = 10'h069;
+      10'o755: addr_o = 10'h069;
+      10'o756: addr_o = 10'h069;
+      10'o757: addr_o = 10'h069;
+      10'o760: addr_o = 10'h069;
+      10'o761: addr_o = 10'h069;
+      10'o762: addr_o = 10'h069;
+      10'o763: addr_o = 10'h069;
+      10'o764: addr_o = 10'h069;
+      10'o765: addr_o = 10'h069;
+      10'o766: addr_o = 10'h069;
+      10'o767: addr_o = 10'h069;
+      10'o770: addr_o = 10'h069;
+      10'o771: addr_o = 10'h069;
+      10'o772: addr_o = 10'h069;
+      10'o773: addr_o = 10'h069;
+      10'o774: addr_o = 10'h069;
+      10'o775: addr_o = 10'h069;
+      10'o776: addr_o = 10'h069;
+      10'o777: addr_o = 10'h069;
+      10'o1000: addr_o = 10'h07d;
+      10'o1001: addr_o = 10'h07d;
+      10'o1002: addr_o = 10'h07d;
+      10'o1003: addr_o = 10'h07d;
+      10'o1004: addr_o = 10'h07d;
+      10'o1005: addr_o = 10'h07d;
+      10'o1006: addr_o = 10'h07d;
+      10'o1007: addr_o = 10'h07d;
+      10'o1010: addr_o = 10'h07d;
+      10'o1011: addr_o = 10'h07d;
+      10'o1012: addr_o = 10'h07d;
+      10'o1013: addr_o = 10'h07d;
+      10'o1014: addr_o = 10'h07d;
+      10'o1015: addr_o = 10'h07d;
+      10'o1016: addr_o = 10'h07d;
+      10'o1017: addr_o = 10'h07d;
+      10'o1020: addr_o = 10'h07d;
+      10'o1021: addr_o = 10'h07d;
+      10'o1022: addr_o = 10'h07d;
+      10'o1023: addr_o = 10'h07d;
+      10'o1024: addr_o = 10'h07d;
+      10'o1025: addr_o = 10'h07d;
+      10'o1026: addr_o = 10'h07d;
+      10'o1027: addr_o = 10'h07d;
+      10'o1030: addr_o = 10'h07d;
+      10'o1031: addr_o = 10'h07d;
+      10'o1032: addr_o = 10'h07d;
+      10'o1033: addr_o = 10'h07d;
+      10'o1034: addr_o = 10'h07d;
+      10'o1035: addr_o = 10'h07d;
+      10'o1036: addr_o = 10'h07d;
+      10'o1037: addr_o = 10'h07d;
+      10'o1040: addr_o = 10'h06f;
+      10'o1041: addr_o = 10'h06f;
+      10'o1042: addr_o = 10'h06f;
+      10'o1043: addr_o = 10'h06f;
+      10'o1044: addr_o = 10'h06f;
+      10'o1045: addr_o = 10'h06f;
+      10'o1046: addr_o = 10'h06f;
+      10'o1047: addr_o = 10'h06f;
+      10'o1050: addr_o = 10'h08d;
+      10'o1051: addr_o = 10'h091;
+      10'o1052: addr_o = 10'h093;
+      10'o1053: addr_o = 10'h095;
+      10'o1054: addr_o = 10'h097;
+      10'o1055: addr_o = 10'h099;
+      10'o1056: addr_o = 10'h09b;
+      10'o1057: addr_o = 10'h09d;
+      10'o1060: addr_o = 10'h09f;
+      10'o1061: addr_o = 10'h0a2;
+      10'o1062: addr_o = 10'h0a5;
+      10'o1063: addr_o = 10'h0a8;
+      10'o1064: addr_o = 10'h069;
+      10'o1065: addr_o = 10'h069;
+      10'o1066: addr_o = 10'h069;
+      10'o1067: addr_o = 10'h069;
+      10'o1070: addr_o = 10'h069;
+      10'o1071: addr_o = 10'h069;
+      10'o1072: addr_o = 10'h069;
+      10'o1073: addr_o = 10'h069;
+      10'o1074: addr_o = 10'h069;
+      10'o1075: addr_o = 10'h069;
+      10'o1076: addr_o = 10'h069;
+      10'o1077: addr_o = 10'h069;
+      10'o1100: addr_o = 10'h0ae;
+      10'o1101: addr_o = 10'h0ae;
+      10'o1102: addr_o = 10'h0ae;
+      10'o1103: addr_o = 10'h0ae;
+      10'o1104: addr_o = 10'h0ae;
+      10'o1105: addr_o = 10'h0ae;
+      10'o1106: addr_o = 10'h0ae;
+      10'o1107: addr_o = 10'h0ae;
+      10'o1110: addr_o = 10'h0ae;
+      10'o1111: addr_o = 10'h0ae;
+      10'o1112: addr_o = 10'h0ae;
+      10'o1113: addr_o = 10'h0ae;
+      10'o1114: addr_o = 10'h0ae;
+      10'o1115: addr_o = 10'h0ae;
+      10'o1116: addr_o = 10'h0ae;
+      10'o1117: addr_o = 10'h0ae;
+      10'o1120: addr_o = 10'h0ae;
+      10'o1121: addr_o = 10'h0ae;
+      10'o1122: addr_o = 10'h0ae;
+      10'o1123: addr_o = 10'h0ae;
+      10'o1124: addr_o = 10'h0ae;
+      10'o1125: addr_o = 10'h0ae;
+      10'o1126: addr_o = 10'h0ae;
+      10'o1127: addr_o = 10'h0ae;
+      10'o1130: addr_o = 10'h0ae;
+      10'o1131: addr_o = 10'h0ae;
+      10'o1132: addr_o = 10'h0ae;
+      10'o1133: addr_o = 10'h0ae;
+      10'o1134: addr_o = 10'h0ae;
+      10'o1135: addr_o = 10'h0ae;
+      10'o1136: addr_o = 10'h0ae;
+      10'o1137: addr_o = 10'h0ae;
+      10'o1140: addr_o = 10'h0ae;
+      10'o1141: addr_o = 10'h0ae;
+      10'o1142: addr_o = 10'h0ae;
+      10'o1143: addr_o = 10'h0ae;
+      10'o1144: addr_o = 10'h0ae;
+      10'o1145: addr_o = 10'h0ae;
+      10'o1146: addr_o = 10'h0ae;
+      10'o1147: addr_o = 10'h0ae;
+      10'o1150: addr_o = 10'h0ae;
+      10'o1151: addr_o = 10'h0ae;
+      10'o1152: addr_o = 10'h0ae;
+      10'o1153: addr_o = 10'h0ae;
+      10'o1154: addr_o = 10'h0ae;
+      10'o1155: addr_o = 10'h0ae;
+      10'o1156: addr_o = 10'h0ae;
+      10'o1157: addr_o = 10'h0ae;
+      10'o1160: addr_o = 10'h0ae;
+      10'o1161: addr_o = 10'h0ae;
+      10'o1162: addr_o = 10'h0ae;
+      10'o1163: addr_o = 10'h0ae;
+      10'o1164: addr_o = 10'h0ae;
+      10'o1165: addr_o = 10'h0ae;
+      10'o1166: addr_o = 10'h0ae;
+      10'o1167: addr_o = 10'h0ae;
+      10'o1170: addr_o = 10'h0ae;
+      10'o1171: addr_o = 10'h0ae;
+      10'o1172: addr_o = 10'h0ae;
+      10'o1173: addr_o = 10'h0ae;
+      10'o1174: addr_o = 10'h0ae;
+      10'o1175: addr_o = 10'h0ae;
+      10'o1176: addr_o = 10'h0ae;
+      10'o1177: addr_o = 10'h0ae;
+      10'o1200: addr_o = 10'h0b5;
+      10'o1201: addr_o = 10'h0b5;
+      10'o1202: addr_o = 10'h0b5;
+      10'o1203: addr_o = 10'h0b5;
+      10'o1204: addr_o = 10'h0b5;
+      10'o1205: addr_o = 10'h0b5;
+      10'o1206: addr_o = 10'h0b5;
+      10'o1207: addr_o = 10'h0b5;
+      10'o1210: addr_o = 10'h0b5;
+      10'o1211: addr_o = 10'h0b5;
+      10'o1212: addr_o = 10'h0b5;
+      10'o1213: addr_o = 10'h0b5;
+      10'o1214: addr_o = 10'h0b5;
+      10'o1215: addr_o = 10'h0b5;
+      10'o1216: addr_o = 10'h0b5;
+      10'o1217: addr_o = 10'h0b5;
+      10'o1220: addr_o = 10'h0b5;
+      10'o1221: addr_o = 10'h0b5;
+      10'o1222: addr_o = 10'h0b5;
+      10'o1223: addr_o = 10'h0b5;
+      10'o1224: addr_o = 10'h0b5;
+      10'o1225: addr_o = 10'h0b5;
+      10'o1226: addr_o = 10'h0b5;
+      10'o1227: addr_o = 10'h0b5;
+      10'o1230: addr_o = 10'h0b5;
+      10'o1231: addr_o = 10'h0b5;
+      10'o1232: addr_o = 10'h0b5;
+      10'o1233: addr_o = 10'h0b5;
+      10'o1234: addr_o = 10'h0b5;
+      10'o1235: addr_o = 10'h0b5;
+      10'o1236: addr_o = 10'h0b5;
+      10'o1237: addr_o = 10'h0b5;
+      10'o1240: addr_o = 10'h0b5;
+      10'o1241: addr_o = 10'h0b5;
+      10'o1242: addr_o = 10'h0b5;
+      10'o1243: addr_o = 10'h0b5;
+      10'o1244: addr_o = 10'h0b5;
+      10'o1245: addr_o = 10'h0b5;
+      10'o1246: addr_o = 10'h0b5;
+      10'o1247: addr_o = 10'h0b5;
+      10'o1250: addr_o = 10'h0b5;
+      10'o1251: addr_o = 10'h0b5;
+      10'o1252: addr_o = 10'h0b5;
+      10'o1253: addr_o = 10'h0b5;
+      10'o1254: addr_o = 10'h0b5;
+      10'o1255: addr_o = 10'h0b5;
+      10'o1256: addr_o = 10'h0b5;
+      10'o1257: addr_o = 10'h0b5;
+      10'o1260: addr_o = 10'h0b5;
+      10'o1261: addr_o = 10'h0b5;
+      10'o1262: addr_o = 10'h0b5;
+      10'o1263: addr_o = 10'h0b5;
+      10'o1264: addr_o = 10'h0b5;
+      10'o1265: addr_o = 10'h0b5;
+      10'o1266: addr_o = 10'h0b5;
+      10'o1267: addr_o = 10'h0b5;
+      10'o1270: addr_o = 10'h0b5;
+      10'o1271: addr_o = 10'h0b5;
+      10'o1272: addr_o = 10'h0b5;
+      10'o1273: addr_o = 10'h0b5;
+      10'o1274: addr_o = 10'h0b5;
+      10'o1275: addr_o = 10'h0b5;
+      10'o1276: addr_o = 10'h0b5;
+      10'o1277: addr_o = 10'h0b5;
+      10'o1300: addr_o = 10'h0b7;
+      10'o1301: addr_o = 10'h0b7;
+      10'o1302: addr_o = 10'h0b7;
+      10'o1303: addr_o = 10'h0b7;
+      10'o1304: addr_o = 10'h0b7;
+      10'o1305: addr_o = 10'h0b7;
+      10'o1306: addr_o = 10'h0b7;
+      10'o1307: addr_o = 10'h0b7;
+      10'o1310: addr_o = 10'h0b7;
+      10'o1311: addr_o = 10'h0b7;
+      10'o1312: addr_o = 10'h0b7;
+      10'o1313: addr_o = 10'h0b7;
+      10'o1314: addr_o = 10'h0b7;
+      10'o1315: addr_o = 10'h0b7;
+      10'o1316: addr_o = 10'h0b7;
+      10'o1317: addr_o = 10'h0b7;
+      10'o1320: addr_o = 10'h0b7;
+      10'o1321: addr_o = 10'h0b7;
+      10'o1322: addr_o = 10'h0b7;
+      10'o1323: addr_o = 10'h0b7;
+      10'o1324: addr_o = 10'h0b7;
+      10'o1325: addr_o = 10'h0b7;
+      10'o1326: addr_o = 10'h0b7;
+      10'o1327: addr_o = 10'h0b7;
+      10'o1330: addr_o = 10'h0b7;
+      10'o1331: addr_o = 10'h0b7;
+      10'o1332: addr_o = 10'h0b7;
+      10'o1333: addr_o = 10'h0b7;
+      10'o1334: addr_o = 10'h0b7;
+      10'o1335: addr_o = 10'h0b7;
+      10'o1336: addr_o = 10'h0b7;
+      10'o1337: addr_o = 10'h0b7;
+      10'o1340: addr_o = 10'h0b7;
+      10'o1341: addr_o = 10'h0b7;
+      10'o1342: addr_o = 10'h0b7;
+      10'o1343: addr_o = 10'h0b7;
+      10'o1344: addr_o = 10'h0b7;
+      10'o1345: addr_o = 10'h0b7;
+      10'o1346: addr_o = 10'h0b7;
+      10'o1347: addr_o = 10'h0b7;
+      10'o1350: addr_o = 10'h0b7;
+      10'o1351: addr_o = 10'h0b7;
+      10'o1352: addr_o = 10'h0b7;
+      10'o1353: addr_o = 10'h0b7;
+      10'o1354: addr_o = 10'h0b7;
+      10'o1355: addr_o = 10'h0b7;
+      10'o1356: addr_o = 10'h0b7;
+      10'o1357: addr_o = 10'h0b7;
+      10'o1360: addr_o = 10'h0b7;
+      10'o1361: addr_o = 10'h0b7;
+      10'o1362: addr_o = 10'h0b7;
+      10'o1363: addr_o = 10'h0b7;
+      10'o1364: addr_o = 10'h0b7;
+      10'o1365: addr_o = 10'h0b7;
+      10'o1366: addr_o = 10'h0b7;
+      10'o1367: addr_o = 10'h0b7;
+      10'o1370: addr_o = 10'h0b7;
+      10'o1371: addr_o = 10'h0b7;
+      10'o1372: addr_o = 10'h0b7;
+      10'o1373: addr_o = 10'h0b7;
+      10'o1374: addr_o = 10'h0b7;
+      10'o1375: addr_o = 10'h0b7;
+      10'o1376: addr_o = 10'h0b7;
+      10'o1377: addr_o = 10'h0b7;
+      10'o1400: addr_o = 10'h0b9;
+      10'o1401: addr_o = 10'h0b9;
+      10'o1402: addr_o = 10'h0b9;
+      10'o1403: addr_o = 10'h0b9;
+      10'o1404: addr_o = 10'h0b9;
+      10'o1405: addr_o = 10'h0b9;
+      10'o1406: addr_o = 10'h0b9;
+      10'o1407: addr_o = 10'h0b9;
+      10'o1410: addr_o = 10'h0b9;
+      10'o1411: addr_o = 10'h0b9;
+      10'o1412: addr_o = 10'h0b9;
+      10'o1413: addr_o = 10'h0b9;
+      10'o1414: addr_o = 10'h0b9;
+      10'o1415: addr_o = 10'h0b9;
+      10'o1416: addr_o = 10'h0b9;
+      10'o1417: addr_o = 10'h0b9;
+      10'o1420: addr_o = 10'h0b9;
+      10'o1421: addr_o = 10'h0b9;
+      10'o1422: addr_o = 10'h0b9;
+      10'o1423: addr_o = 10'h0b9;
+      10'o1424: addr_o = 10'h0b9;
+      10'o1425: addr_o = 10'h0b9;
+      10'o1426: addr_o = 10'h0b9;
+      10'o1427: addr_o = 10'h0b9;
+      10'o1430: addr_o = 10'h0b9;
+      10'o1431: addr_o = 10'h0b9;
+      10'o1432: addr_o = 10'h0b9;
+      10'o1433: addr_o = 10'h0b9;
+      10'o1434: addr_o = 10'h0b9;
+      10'o1435: addr_o = 10'h0b9;
+      10'o1436: addr_o = 10'h0b9;
+      10'o1437: addr_o = 10'h0b9;
+      10'o1440: addr_o = 10'h0b9;
+      10'o1441: addr_o = 10'h0b9;
+      10'o1442: addr_o = 10'h0b9;
+      10'o1443: addr_o = 10'h0b9;
+      10'o1444: addr_o = 10'h0b9;
+      10'o1445: addr_o = 10'h0b9;
+      10'o1446: addr_o = 10'h0b9;
+      10'o1447: addr_o = 10'h0b9;
+      10'o1450: addr_o = 10'h0b9;
+      10'o1451: addr_o = 10'h0b9;
+      10'o1452: addr_o = 10'h0b9;
+      10'o1453: addr_o = 10'h0b9;
+      10'o1454: addr_o = 10'h0b9;
+      10'o1455: addr_o = 10'h0b9;
+      10'o1456: addr_o = 10'h0b9;
+      10'o1457: addr_o = 10'h0b9;
+      10'o1460: addr_o = 10'h0b9;
+      10'o1461: addr_o = 10'h0b9;
+      10'o1462: addr_o = 10'h0b9;
+      10'o1463: addr_o = 10'h0b9;
+      10'o1464: addr_o = 10'h0b9;
+      10'o1465: addr_o = 10'h0b9;
+      10'o1466: addr_o = 10'h0b9;
+      10'o1467: addr_o = 10'h0b9;
+      10'o1470: addr_o = 10'h0b9;
+      10'o1471: addr_o = 10'h0b9;
+      10'o1472: addr_o = 10'h0b9;
+      10'o1473: addr_o = 10'h0b9;
+      10'o1474: addr_o = 10'h0b9;
+      10'o1475: addr_o = 10'h0b9;
+      10'o1476: addr_o = 10'h0b9;
+      10'o1477: addr_o = 10'h0b9;
+      10'o1500: addr_o = 10'h0bb;
+      10'o1501: addr_o = 10'h0bb;
+      10'o1502: addr_o = 10'h0bb;
+      10'o1503: addr_o = 10'h0bb;
+      10'o1504: addr_o = 10'h0bb;
+      10'o1505: addr_o = 10'h0bb;
+      10'o1506: addr_o = 10'h0bb;
+      10'o1507: addr_o = 10'h0bb;
+      10'o1510: addr_o = 10'h0bb;
+      10'o1511: addr_o = 10'h0bb;
+      10'o1512: addr_o = 10'h0bb;
+      10'o1513: addr_o = 10'h0bb;
+      10'o1514: addr_o = 10'h0bb;
+      10'o1515: addr_o = 10'h0bb;
+      10'o1516: addr_o = 10'h0bb;
+      10'o1517: addr_o = 10'h0bb;
+      10'o1520: addr_o = 10'h0bb;
+      10'o1521: addr_o = 10'h0bb;
+      10'o1522: addr_o = 10'h0bb;
+      10'o1523: addr_o = 10'h0bb;
+      10'o1524: addr_o = 10'h0bb;
+      10'o1525: addr_o = 10'h0bb;
+      10'o1526: addr_o = 10'h0bb;
+      10'o1527: addr_o = 10'h0bb;
+      10'o1530: addr_o = 10'h0bb;
+      10'o1531: addr_o = 10'h0bb;
+      10'o1532: addr_o = 10'h0bb;
+      10'o1533: addr_o = 10'h0bb;
+      10'o1534: addr_o = 10'h0bb;
+      10'o1535: addr_o = 10'h0bb;
+      10'o1536: addr_o = 10'h0bb;
+      10'o1537: addr_o = 10'h0bb;
+      10'o1540: addr_o = 10'h0bb;
+      10'o1541: addr_o = 10'h0bb;
+      10'o1542: addr_o = 10'h0bb;
+      10'o1543: addr_o = 10'h0bb;
+      10'o1544: addr_o = 10'h0bb;
+      10'o1545: addr_o = 10'h0bb;
+      10'o1546: addr_o = 10'h0bb;
+      10'o1547: addr_o = 10'h0bb;
+      10'o1550: addr_o = 10'h0bb;
+      10'o1551: addr_o = 10'h0bb;
+      10'o1552: addr_o = 10'h0bb;
+      10'o1553: addr_o = 10'h0bb;
+      10'o1554: addr_o = 10'h0bb;
+      10'o1555: addr_o = 10'h0bb;
+      10'o1556: addr_o = 10'h0bb;
+      10'o1557: addr_o = 10'h0bb;
+      10'o1560: addr_o = 10'h0bb;
+      10'o1561: addr_o = 10'h0bb;
+      10'o1562: addr_o = 10'h0bb;
+      10'o1563: addr_o = 10'h0bb;
+      10'o1564: addr_o = 10'h0bb;
+      10'o1565: addr_o = 10'h0bb;
+      10'o1566: addr_o = 10'h0bb;
+      10'o1567: addr_o = 10'h0bb;
+      10'o1570: addr_o = 10'h0bb;
+      10'o1571: addr_o = 10'h0bb;
+      10'o1572: addr_o = 10'h0bb;
+      10'o1573: addr_o = 10'h0bb;
+      10'o1574: addr_o = 10'h0bb;
+      10'o1575: addr_o = 10'h0bb;
+      10'o1576: addr_o = 10'h0bb;
+      10'o1577: addr_o = 10'h0bb;
+      10'o1600: addr_o = 10'h0bf;
+      10'o1601: addr_o = 10'h0bf;
+      10'o1602: addr_o = 10'h0bf;
+      10'o1603: addr_o = 10'h0bf;
+      10'o1604: addr_o = 10'h0bf;
+      10'o1605: addr_o = 10'h0bf;
+      10'o1606: addr_o = 10'h0bf;
+      10'o1607: addr_o = 10'h0bf;
+      10'o1610: addr_o = 10'h0bf;
+      10'o1611: addr_o = 10'h0bf;
+      10'o1612: addr_o = 10'h0bf;
+      10'o1613: addr_o = 10'h0bf;
+      10'o1614: addr_o = 10'h0bf;
+      10'o1615: addr_o = 10'h0bf;
+      10'o1616: addr_o = 10'h0bf;
+      10'o1617: addr_o = 10'h0bf;
+      10'o1620: addr_o = 10'h0bf;
+      10'o1621: addr_o = 10'h0bf;
+      10'o1622: addr_o = 10'h0bf;
+      10'o1623: addr_o = 10'h0bf;
+      10'o1624: addr_o = 10'h0bf;
+      10'o1625: addr_o = 10'h0bf;
+      10'o1626: addr_o = 10'h0bf;
+      10'o1627: addr_o = 10'h0bf;
+      10'o1630: addr_o = 10'h0bf;
+      10'o1631: addr_o = 10'h0bf;
+      10'o1632: addr_o = 10'h0bf;
+      10'o1633: addr_o = 10'h0bf;
+      10'o1634: addr_o = 10'h0bf;
+      10'o1635: addr_o = 10'h0bf;
+      10'o1636: addr_o = 10'h0bf;
+      10'o1637: addr_o = 10'h0bf;
+      10'o1640: addr_o = 10'h0bf;
+      10'o1641: addr_o = 10'h0bf;
+      10'o1642: addr_o = 10'h0bf;
+      10'o1643: addr_o = 10'h0bf;
+      10'o1644: addr_o = 10'h0bf;
+      10'o1645: addr_o = 10'h0bf;
+      10'o1646: addr_o = 10'h0bf;
+      10'o1647: addr_o = 10'h0bf;
+      10'o1650: addr_o = 10'h0bf;
+      10'o1651: addr_o = 10'h0bf;
+      10'o1652: addr_o = 10'h0bf;
+      10'o1653: addr_o = 10'h0bf;
+      10'o1654: addr_o = 10'h0bf;
+      10'o1655: addr_o = 10'h0bf;
+      10'o1656: addr_o = 10'h0bf;
+      10'o1657: addr_o = 10'h0bf;
+      10'o1660: addr_o = 10'h0bf;
+      10'o1661: addr_o = 10'h0bf;
+      10'o1662: addr_o = 10'h0bf;
+      10'o1663: addr_o = 10'h0bf;
+      10'o1664: addr_o = 10'h0bf;
+      10'o1665: addr_o = 10'h0bf;
+      10'o1666: addr_o = 10'h0bf;
+      10'o1667: addr_o = 10'h0bf;
+      10'o1670: addr_o = 10'h0bf;
+      10'o1671: addr_o = 10'h0bf;
+      10'o1672: addr_o = 10'h0bf;
+      10'o1673: addr_o = 10'h0bf;
+      10'o1674: addr_o = 10'h0bf;
+      10'o1675: addr_o = 10'h0bf;
+      10'o1676: addr_o = 10'h0bf;
+      10'o1677: addr_o = 10'h0bf;
+      10'o1700: addr_o = 10'h069;
+      10'o1701: addr_o = 10'h069;
+      10'o1702: addr_o = 10'h069;
+      10'o1703: addr_o = 10'h069;
+      10'o1704: addr_o = 10'h069;
+      10'o1705: addr_o = 10'h069;
+      10'o1706: addr_o = 10'h069;
+      10'o1707: addr_o = 10'h069;
+      10'o1710: addr_o = 10'h069;
+      10'o1711: addr_o = 10'h069;
+      10'o1712: addr_o = 10'h069;
+      10'o1713: addr_o = 10'h069;
+      10'o1714: addr_o = 10'h069;
+      10'o1715: addr_o = 10'h069;
+      10'o1716: addr_o = 10'h069;
+      10'o1717: addr_o = 10'h069;
+      10'o1720: addr_o = 10'h069;
+      10'o1721: addr_o = 10'h069;
+      10'o1722: addr_o = 10'h069;
+      10'o1723: addr_o = 10'h069;
+      10'o1724: addr_o = 10'h069;
+      10'o1725: addr_o = 10'h069;
+      10'o1726: addr_o = 10'h069;
+      10'o1727: addr_o = 10'h069;
+      10'o1730: addr_o = 10'h069;
+      10'o1731: addr_o = 10'h069;
+      10'o1732: addr_o = 10'h069;
+      10'o1733: addr_o = 10'h069;
+      10'o1734: addr_o = 10'h069;
+      10'o1735: addr_o = 10'h069;
+      10'o1736: addr_o = 10'h069;
+      10'o1737: addr_o = 10'h069;
+      10'o1740: addr_o = 10'h069;
+      10'o1741: addr_o = 10'h069;
+      10'o1742: addr_o = 10'h069;
+      10'o1743: addr_o = 10'h069;
+      10'o1744: addr_o = 10'h069;
+      10'o1745: addr_o = 10'h069;
+      10'o1746: addr_o = 10'h069;
+      10'o1747: addr_o = 10'h069;
+      10'o1750: addr_o = 10'h069;
+      10'o1751: addr_o = 10'h069;
+      10'o1752: addr_o = 10'h069;
+      10'o1753: addr_o = 10'h069;
+      10'o1754: addr_o = 10'h069;
+      10'o1755: addr_o = 10'h069;
+      10'o1756: addr_o = 10'h069;
+      10'o1757: addr_o = 10'h069;
+      10'o1760: addr_o = 10'h069;
+      10'o1761: addr_o = 10'h069;
+      10'o1762: addr_o = 10'h069;
+      10'o1763: addr_o = 10'h069;
+      10'o1764: addr_o = 10'h069;
+      10'o1765: addr_o = 10'h069;
+      10'o1766: addr_o = 10'h069;
+      10'o1767: addr_o = 10'h069;
+      10'o1770: addr_o = 10'h069;
+      10'o1771: addr_o = 10'h069;
+      10'o1772: addr_o = 10'h069;
+      10'o1773: addr_o = 10'h069;
+      10'o1774: addr_o = 10'h069;
+      10'o1775: addr_o = 10'h069;
+      10'o1776: addr_o = 10'h069;
+      10'o1777: addr_o = 10'h069;
       default: addr_o = 10'h000;
     endcase
   end
@@ -1284,134 +1285,134 @@ module pdp11_submap (
 );
   always_comb begin
     case (i_i)
-      7'o0: addr_o = 10'h06a;
-      7'o1: addr_o = 10'h06b;
-      7'o2: addr_o = 10'h070;
-      7'o3: addr_o = 10'h06e;
-      7'o4: addr_o = 10'h06e;
-      7'o5: addr_o = 10'h06d;
-      7'o6: addr_o = 10'h068;
-      7'o7: addr_o = 10'h068;
-      7'o10: addr_o = 10'h068;
-      7'o11: addr_o = 10'h068;
-      7'o12: addr_o = 10'h068;
-      7'o13: addr_o = 10'h068;
-      7'o14: addr_o = 10'h068;
-      7'o15: addr_o = 10'h068;
-      7'o16: addr_o = 10'h068;
-      7'o17: addr_o = 10'h068;
-      7'o20: addr_o = 10'h068;
-      7'o21: addr_o = 10'h068;
-      7'o22: addr_o = 10'h068;
-      7'o23: addr_o = 10'h068;
-      7'o24: addr_o = 10'h068;
-      7'o25: addr_o = 10'h068;
-      7'o26: addr_o = 10'h068;
-      7'o27: addr_o = 10'h068;
-      7'o30: addr_o = 10'h068;
-      7'o31: addr_o = 10'h068;
-      7'o32: addr_o = 10'h068;
-      7'o33: addr_o = 10'h068;
-      7'o34: addr_o = 10'h068;
-      7'o35: addr_o = 10'h068;
-      7'o36: addr_o = 10'h068;
-      7'o37: addr_o = 10'h068;
-      7'o40: addr_o = 10'h068;
-      7'o41: addr_o = 10'h068;
-      7'o42: addr_o = 10'h068;
-      7'o43: addr_o = 10'h068;
-      7'o44: addr_o = 10'h068;
-      7'o45: addr_o = 10'h068;
-      7'o46: addr_o = 10'h068;
-      7'o47: addr_o = 10'h068;
-      7'o50: addr_o = 10'h068;
-      7'o51: addr_o = 10'h068;
-      7'o52: addr_o = 10'h068;
-      7'o53: addr_o = 10'h068;
-      7'o54: addr_o = 10'h068;
-      7'o55: addr_o = 10'h068;
-      7'o56: addr_o = 10'h068;
-      7'o57: addr_o = 10'h068;
-      7'o60: addr_o = 10'h068;
-      7'o61: addr_o = 10'h068;
-      7'o62: addr_o = 10'h068;
-      7'o63: addr_o = 10'h068;
-      7'o64: addr_o = 10'h068;
-      7'o65: addr_o = 10'h068;
-      7'o66: addr_o = 10'h068;
-      7'o67: addr_o = 10'h068;
-      7'o70: addr_o = 10'h068;
-      7'o71: addr_o = 10'h068;
-      7'o72: addr_o = 10'h068;
-      7'o73: addr_o = 10'h068;
-      7'o74: addr_o = 10'h068;
-      7'o75: addr_o = 10'h068;
-      7'o76: addr_o = 10'h068;
-      7'o77: addr_o = 10'h068;
-      7'o100: addr_o = 10'h077;
-      7'o101: addr_o = 10'h077;
-      7'o102: addr_o = 10'h077;
-      7'o103: addr_o = 10'h077;
-      7'o104: addr_o = 10'h077;
-      7'o105: addr_o = 10'h077;
-      7'o106: addr_o = 10'h077;
-      7'o107: addr_o = 10'h077;
-      7'o110: addr_o = 10'h068;
-      7'o111: addr_o = 10'h068;
-      7'o112: addr_o = 10'h068;
-      7'o113: addr_o = 10'h068;
-      7'o114: addr_o = 10'h068;
-      7'o115: addr_o = 10'h068;
-      7'o116: addr_o = 10'h068;
-      7'o117: addr_o = 10'h068;
-      7'o120: addr_o = 10'h068;
-      7'o121: addr_o = 10'h068;
-      7'o122: addr_o = 10'h068;
-      7'o123: addr_o = 10'h068;
-      7'o124: addr_o = 10'h068;
-      7'o125: addr_o = 10'h068;
-      7'o126: addr_o = 10'h068;
-      7'o127: addr_o = 10'h068;
-      7'o130: addr_o = 10'h068;
-      7'o131: addr_o = 10'h068;
-      7'o132: addr_o = 10'h068;
-      7'o133: addr_o = 10'h068;
-      7'o134: addr_o = 10'h068;
-      7'o135: addr_o = 10'h068;
-      7'o136: addr_o = 10'h068;
-      7'o137: addr_o = 10'h068;
-      7'o140: addr_o = 10'h06f;
-      7'o141: addr_o = 10'h06f;
-      7'o142: addr_o = 10'h06f;
-      7'o143: addr_o = 10'h06f;
-      7'o144: addr_o = 10'h06f;
-      7'o145: addr_o = 10'h06f;
-      7'o146: addr_o = 10'h06f;
-      7'o147: addr_o = 10'h06f;
-      7'o150: addr_o = 10'h06f;
-      7'o151: addr_o = 10'h06f;
-      7'o152: addr_o = 10'h06f;
-      7'o153: addr_o = 10'h06f;
-      7'o154: addr_o = 10'h06f;
-      7'o155: addr_o = 10'h06f;
-      7'o156: addr_o = 10'h06f;
-      7'o157: addr_o = 10'h06f;
-      7'o160: addr_o = 10'h06f;
-      7'o161: addr_o = 10'h06f;
-      7'o162: addr_o = 10'h06f;
-      7'o163: addr_o = 10'h06f;
-      7'o164: addr_o = 10'h06f;
-      7'o165: addr_o = 10'h06f;
-      7'o166: addr_o = 10'h06f;
-      7'o167: addr_o = 10'h06f;
-      7'o170: addr_o = 10'h06f;
-      7'o171: addr_o = 10'h06f;
-      7'o172: addr_o = 10'h06f;
-      7'o173: addr_o = 10'h06f;
-      7'o174: addr_o = 10'h06f;
-      7'o175: addr_o = 10'h06f;
-      7'o176: addr_o = 10'h06f;
-      7'o177: addr_o = 10'h06f;
+      7'o0: addr_o = 10'h06b;
+      7'o1: addr_o = 10'h06c;
+      7'o2: addr_o = 10'h071;
+      7'o3: addr_o = 10'h06f;
+      7'o4: addr_o = 10'h06f;
+      7'o5: addr_o = 10'h06e;
+      7'o6: addr_o = 10'h069;
+      7'o7: addr_o = 10'h069;
+      7'o10: addr_o = 10'h069;
+      7'o11: addr_o = 10'h069;
+      7'o12: addr_o = 10'h069;
+      7'o13: addr_o = 10'h069;
+      7'o14: addr_o = 10'h069;
+      7'o15: addr_o = 10'h069;
+      7'o16: addr_o = 10'h069;
+      7'o17: addr_o = 10'h069;
+      7'o20: addr_o = 10'h069;
+      7'o21: addr_o = 10'h069;
+      7'o22: addr_o = 10'h069;
+      7'o23: addr_o = 10'h069;
+      7'o24: addr_o = 10'h069;
+      7'o25: addr_o = 10'h069;
+      7'o26: addr_o = 10'h069;
+      7'o27: addr_o = 10'h069;
+      7'o30: addr_o = 10'h069;
+      7'o31: addr_o = 10'h069;
+      7'o32: addr_o = 10'h069;
+      7'o33: addr_o = 10'h069;
+      7'o34: addr_o = 10'h069;
+      7'o35: addr_o = 10'h069;
+      7'o36: addr_o = 10'h069;
+      7'o37: addr_o = 10'h069;
+      7'o40: addr_o = 10'h069;
+      7'o41: addr_o = 10'h069;
+      7'o42: addr_o = 10'h069;
+      7'o43: addr_o = 10'h069;
+      7'o44: addr_o = 10'h069;
+      7'o45: addr_o = 10'h069;
+      7'o46: addr_o = 10'h069;
+      7'o47: addr_o = 10'h069;
+      7'o50: addr_o = 10'h069;
+      7'o51: addr_o = 10'h069;
+      7'o52: addr_o = 10'h069;
+      7'o53: addr_o = 10'h069;
+      7'o54: addr_o = 10'h069;
+      7'o55: addr_o = 10'h069;
+      7'o56: addr_o = 10'h069;
+      7'o57: addr_o = 10'h069;
+      7'o60: addr_o = 10'h069;
+      7'o61: addr_o = 10'h069;
+      7'o62: addr_o = 10'h069;
+      7'o63: addr_o = 10'h069;
+      7'o64: addr_o = 10'h069;
+      7'o65: addr_o = 10'h069;
+      7'o66: addr_o = 10'h069;
+      7'o67: addr_o = 10'h069;
+      7'o70: addr_o = 10'h069;
+      7'o71: addr_o = 10'h069;
+      7'o72: addr_o = 10'h069;
+      7'o73: addr_o = 10'h069;
+      7'o74: addr_o = 10'h069;
+      7'o75: addr_o = 10'h069;
+      7'o76: addr_o = 10'h069;
+      7'o77: addr_o = 10'h069;
+      7'o100: addr_o = 10'h078;
+      7'o101: addr_o = 10'h078;
+      7'o102: addr_o = 10'h078;
+      7'o103: addr_o = 10'h078;
+      7'o104: addr_o = 10'h078;
+      7'o105: addr_o = 10'h078;
+      7'o106: addr_o = 10'h078;
+      7'o107: addr_o = 10'h078;
+      7'o110: addr_o = 10'h069;
+      7'o111: addr_o = 10'h069;
+      7'o112: addr_o = 10'h069;
+      7'o113: addr_o = 10'h069;
+      7'o114: addr_o = 10'h069;
+      7'o115: addr_o = 10'h069;
+      7'o116: addr_o = 10'h069;
+      7'o117: addr_o = 10'h069;
+      7'o120: addr_o = 10'h069;
+      7'o121: addr_o = 10'h069;
+      7'o122: addr_o = 10'h069;
+      7'o123: addr_o = 10'h069;
+      7'o124: addr_o = 10'h069;
+      7'o125: addr_o = 10'h069;
+      7'o126: addr_o = 10'h069;
+      7'o127: addr_o = 10'h069;
+      7'o130: addr_o = 10'h069;
+      7'o131: addr_o = 10'h069;
+      7'o132: addr_o = 10'h069;
+      7'o133: addr_o = 10'h069;
+      7'o134: addr_o = 10'h069;
+      7'o135: addr_o = 10'h069;
+      7'o136: addr_o = 10'h069;
+      7'o137: addr_o = 10'h069;
+      7'o140: addr_o = 10'h070;
+      7'o141: addr_o = 10'h070;
+      7'o142: addr_o = 10'h070;
+      7'o143: addr_o = 10'h070;
+      7'o144: addr_o = 10'h070;
+      7'o145: addr_o = 10'h070;
+      7'o146: addr_o = 10'h070;
+      7'o147: addr_o = 10'h070;
+      7'o150: addr_o = 10'h070;
+      7'o151: addr_o = 10'h070;
+      7'o152: addr_o = 10'h070;
+      7'o153: addr_o = 10'h070;
+      7'o154: addr_o = 10'h070;
+      7'o155: addr_o = 10'h070;
+      7'o156: addr_o = 10'h070;
+      7'o157: addr_o = 10'h070;
+      7'o160: addr_o = 10'h070;
+      7'o161: addr_o = 10'h070;
+      7'o162: addr_o = 10'h070;
+      7'o163: addr_o = 10'h070;
+      7'o164: addr_o = 10'h070;
+      7'o165: addr_o = 10'h070;
+      7'o166: addr_o = 10'h070;
+      7'o167: addr_o = 10'h070;
+      7'o170: addr_o = 10'h070;
+      7'o171: addr_o = 10'h070;
+      7'o172: addr_o = 10'h070;
+      7'o173: addr_o = 10'h070;
+      7'o174: addr_o = 10'h070;
+      7'o175: addr_o = 10'h070;
+      7'o176: addr_o = 10'h070;
+      7'o177: addr_o = 10'h070;
       default: addr_o = 10'h000;
     endcase
   end
@@ -1424,14 +1425,14 @@ module pdp11_srcmap (
 );
   always_comb begin
     case (i_i)
-      3'o0: addr_o = 10'h038;
-      3'o1: addr_o = 10'h039;
-      3'o2: addr_o = 10'h03b;
-      3'o3: addr_o = 10'h03d;
-      3'o4: addr_o = 10'h040;
-      3'o5: addr_o = 10'h042;
-      3'o6: addr_o = 10'h045;
-      3'o7: addr_o = 10'h048;
+      3'o0: addr_o = 10'h039;
+      3'o1: addr_o = 10'h03a;
+      3'o2: addr_o = 10'h03c;
+      3'o3: addr_o = 10'h03e;
+      3'o4: addr_o = 10'h041;
+      3'o5: addr_o = 10'h043;
+      3'o6: addr_o = 10'h046;
+      3'o7: addr_o = 10'h049;
       default: addr_o = 10'h000;
     endcase
   end
@@ -1444,14 +1445,14 @@ module pdp11_dstmap (
 );
   always_comb begin
     case (i_i)
-      3'o0: addr_o = 10'h02b;
-      3'o1: addr_o = 10'h02c;
-      3'o2: addr_o = 10'h02d;
-      3'o3: addr_o = 10'h02e;
-      3'o4: addr_o = 10'h030;
-      3'o5: addr_o = 10'h031;
-      3'o6: addr_o = 10'h033;
-      3'o7: addr_o = 10'h035;
+      3'o0: addr_o = 10'h02c;
+      3'o1: addr_o = 10'h02d;
+      3'o2: addr_o = 10'h02e;
+      3'o3: addr_o = 10'h02f;
+      3'o4: addr_o = 10'h031;
+      3'o5: addr_o = 10'h032;
+      3'o6: addr_o = 10'h034;
+      3'o7: addr_o = 10'h036;
       default: addr_o = 10'h000;
     endcase
   end

@@ -1,14 +1,20 @@
 `timescale 1ns/1ps
 // Unibus devices of the baseline 11/20: the KL11 console teletype
 // (DL11-compatible registers at 177560-177566, vectors 060/064, BR4) and the
-// KW11-L line clock (177546, vector 100, BR6). Register behaviour follows
-// SIMH pdp11_stddev.c, the independent reference model.
+// KW11-L line clock (177546, vector 100, BR6), and the PC11 high-speed
+// paper-tape reader (177550-177552, vector 070) and punch (177554-177556,
+// vector 074), both BR4. Register behaviour follows SIMH pdp11_stddev.c and
+// pdp11_pt.c, the independent reference model.
 //
 // Timing reference: the microcode raises count_i where SIMH decrements its
 // instruction counter (each instruction fetch and each WAIT idle pass), so
 // "the output completes 100 counts after the buffer write" (SIMH
 // SERIAL_OUT_WAIT) is reproduced exactly. tty_fast_i shortens that for the
 // panel. The keyboard is a host FIFO taken when the receiver is not done.
+// The paper-tape reader asks the host for the next byte when its read
+// completes (SERIAL_IN_WAIT, 100 counts after GO); the punch hands the host
+// a byte 100 counts after a buffer write. "Attached" inputs say whether a
+// tape is mounted: without one the device reports ERR at once, as SIMH does.
 `ifndef PDP11_IO_SV
 `define PDP11_IO_SV
 
@@ -35,7 +41,14 @@ module pdp11_io #(
     input  logic [7:0]  kbd_data_i,
     output logic        kbd_pop_o,
     output logic [7:0]  tty_data_o,
-    output logic        tty_stb_o
+    output logic        tty_stb_o,
+    input  logic        ptr_attached_i, // a tape is mounted in the reader
+    input  logic        ptr_valid_i,    // the next tape byte is available
+    input  logic [7:0]  ptr_data_i,
+    output logic        ptr_pop_o,      // the reader took ptr_data_i
+    input  logic        ptp_attached_i, // the punch has tape
+    output logic [7:0]  ptp_data_o,
+    output logic        ptp_stb_o
 );
 
   logic       tti_done, tti_ie, tti_req;
@@ -44,16 +57,28 @@ module pdp11_io #(
   logic [7:0] tto_buf;
   logic       clk_done, clk_ie, clk_req;
   logic [31:0] now_q, tto_due;
+  // PC11: CSR bits ERR 15, BUSY 11 (reader), DONE 7, IE 6, GO 0 (reader).
+  logic       ptr_err, ptr_busy, ptr_done, ptr_ie, ptr_req;
+  logic [7:0] ptr_buf;
+  logic [31:0] ptr_due;
+  logic       ptp_err, ptp_busy, ptp_done, ptp_ie, ptp_req;
+  logic [7:0] ptp_buf;
+  logic [31:0] ptp_due;
 
   wire sel_tks = addr_i[15:1] == 15'(16'o177560 >> 1);
   wire sel_tkb = addr_i[15:1] == 15'(16'o177562 >> 1);
   wire sel_tps = addr_i[15:1] == 15'(16'o177564 >> 1);
   wire sel_tpb = addr_i[15:1] == 15'(16'o177566 >> 1);
   wire sel_lks = addr_i[15:1] == 15'(16'o177546 >> 1);
+  wire sel_prs = addr_i[15:1] == 15'(16'o177550 >> 1);
+  wire sel_prb = addr_i[15:1] == 15'(16'o177552 >> 1);
+  wire sel_pps = addr_i[15:1] == 15'(16'o177554 >> 1);
+  wire sel_ppb = addr_i[15:1] == 15'(16'o177556 >> 1);
   // Byte writes to the odd (high) byte of a CSR change nothing (SIMH).
   wire even = !byte_i || !addr_i[0];
 
-  assign hit_o = sel_tks | sel_tkb | sel_tps | sel_tpb | sel_lks;
+  assign hit_o = sel_tks | sel_tkb | sel_tps | sel_tpb | sel_lks |
+                 sel_prs | sel_prb | sel_pps | sel_ppb;
 
   always_comb begin
     rdata_o = 16'd0;
@@ -62,16 +87,22 @@ module pdp11_io #(
     if (sel_tps) rdata_o = {8'd0, tto_done, tto_ie, 6'd0};
     if (sel_tpb) rdata_o = {8'd0, tto_buf};
     if (sel_lks) rdata_o = {8'd0, clk_done, clk_ie, 6'd0};
+    if (sel_prs) rdata_o = {ptr_err, 3'd0, ptr_busy, 3'd0, ptr_done, ptr_ie, 6'd0};
+    if (sel_prb) rdata_o = {8'd0, ptr_buf};
+    if (sel_pps) rdata_o = {ptp_err, 7'd0, ptp_done, ptp_ie, 6'd0};
+    if (sel_ppb) rdata_o = {8'd0, ptp_buf};
   end
 
   // Bus request priority: BR6 (clock) above BR4; within BR4 the SIMH
-  // interrupt-bit order TTI, TTO.
+  // interrupt-bit order TTI, TTO, PTR, PTP.
   always_comb begin
     irq_level_o = 3'd0;
     irq_vec_o = 8'd0;
     if (clk_req) begin irq_level_o = 3'd6; irq_vec_o = 8'o100; end
     else if (tti_req) begin irq_level_o = 3'd4; irq_vec_o = 8'o060; end
     else if (tto_req) begin irq_level_o = 3'd4; irq_vec_o = 8'o064; end
+    else if (ptr_req) begin irq_level_o = 3'd4; irq_vec_o = 8'o070; end
+    else if (ptp_req) begin irq_level_o = 3'd4; irq_vec_o = 8'o074; end
   end
 
   always_ff @(posedge clk_i or negedge rst_n_i) begin
@@ -81,9 +112,15 @@ module pdp11_io #(
       clk_done <= 1'b1; clk_ie <= 1'b0; clk_req <= 1'b0;
       now_q <= 32'd0; tto_due <= 32'd0;
       kbd_pop_o <= 1'b0; tty_stb_o <= 1'b0; tty_data_o <= 8'd0;
+      ptr_err <= 1'b1; ptr_busy <= 1'b0; ptr_done <= 1'b0; ptr_ie <= 1'b0; ptr_req <= 1'b0;
+      ptr_buf <= 8'd0; ptr_due <= 32'd0; ptr_pop_o <= 1'b0;
+      ptp_err <= 1'b1; ptp_busy <= 1'b0; ptp_done <= 1'b1; ptp_ie <= 1'b0; ptp_req <= 1'b0;
+      ptp_buf <= 8'd0; ptp_due <= 32'd0; ptp_stb_o <= 1'b0; ptp_data_o <= 8'd0;
     end else begin
       kbd_pop_o <= 1'b0;
       tty_stb_o <= 1'b0;
+      ptr_pop_o <= 1'b0;
+      ptp_stb_o <= 1'b0;
       now_q <= now_q + {31'd0, count_i};
 
       // Interrupt acknowledge clears the request flip-flop (SIMH get_vector).
@@ -91,6 +128,36 @@ module pdp11_io #(
         if (irq_vec_o == 8'o100) clk_req <= 1'b0;
         if (irq_vec_o == 8'o060) tti_req <= 1'b0;
         if (irq_vec_o == 8'o064) tto_req <= 1'b0;
+        if (irq_vec_o == 8'o070) ptr_req <= 1'b0;
+        if (irq_vec_o == 8'o074) ptp_req <= 1'b0;
+      end
+
+      // Reader service (SIMH ptr_svc): ERR and the interrupt first; a byte,
+      // if there is one, then sets DONE and clears ERR. At the end of the
+      // tape ERR stays set.
+      if (ptr_busy && now_q >= ptr_due) begin
+        ptr_busy <= 1'b0;
+        ptr_err <= 1'b1;
+        if (ptr_ie) ptr_req <= 1'b1;
+        if (ptr_attached_i && ptr_valid_i) begin
+          ptr_done <= 1'b1;
+          ptr_err <= 1'b0;
+          ptr_buf <= ptr_data_i;
+          ptr_pop_o <= 1'b1;
+        end
+      end
+
+      // Punch service (SIMH ptp_svc): DONE, ERR and the interrupt; the byte
+      // goes out and ERR clears when tape is fitted.
+      if (ptp_busy && now_q >= ptp_due) begin
+        ptp_busy <= 1'b0;
+        ptp_done <= 1'b1;
+        ptp_err <= !ptp_attached_i;
+        if (ptp_ie) ptp_req <= 1'b1;
+        if (ptp_attached_i) begin
+          ptp_data_o <= ptp_buf;
+          ptp_stb_o <= 1'b1;
+        end
       end
 
       // Teleprinter completion.
@@ -120,6 +187,10 @@ module pdp11_io #(
         tti_done <= 1'b0;
         tti_req <= 1'b0;
       end
+      if (rd_i && sel_prb) begin
+        ptr_done <= 1'b0;
+        ptr_req <= 1'b0;
+      end
 
       if (we_i && even) begin
         if (sel_tks) begin
@@ -137,6 +208,31 @@ module pdp11_io #(
           if (!wdata_i[7]) clk_done <= 1'b0;
           if (!wdata_i[6] || !(clk_done && wdata_i[7])) clk_req <= 1'b0;
         end
+        if (sel_prs) begin
+          if (!wdata_i[6]) ptr_req <= 1'b0;
+          else if (!ptr_ie && (ptr_err || ptr_done)) ptr_req <= 1'b1;
+          ptr_ie <= wdata_i[6];
+          if (wdata_i[0]) begin           // GO: read the next frame
+            ptr_done <= 1'b0;
+            ptr_busy <= 1'b1;
+            ptr_req <= 1'b0;
+            ptr_due <= now_q + (ptr_attached_i ? 32'd100 : 32'd0);
+          end
+        end
+        if (sel_pps) begin
+          if (!wdata_i[6]) ptp_req <= 1'b0;
+          else if (!ptp_ie && (ptp_err || ptp_done)) ptp_req <= 1'b1;
+          ptp_ie <= wdata_i[6];
+        end
+      end
+      // Punch buffer: either byte starts a punch cycle, an even write loads
+      // the byte (SIMH ptp_wr).
+      if (we_i && sel_ppb) begin
+        if (even) ptp_buf <= wdata_i[7:0];
+        ptp_done <= 1'b0;
+        ptp_req <= 1'b0;
+        ptp_busy <= 1'b1;
+        ptp_due <= now_q + (ptp_attached_i ? 32'd100 : 32'd0);
       end
       // A write to either byte of the printer buffer starts output; only an
       // even-byte or word write loads the character (SIMH tto_wr).
@@ -152,6 +248,10 @@ module pdp11_io #(
         tti_done <= 1'b0; tti_ie <= 1'b0; tti_req <= 1'b0; tti_buf <= 8'd0;
         tto_done <= 1'b1; tto_ie <= 1'b0; tto_req <= 1'b0; tto_busy <= 1'b0; tto_buf <= 8'd0;
         clk_done <= 1'b1; clk_ie <= 1'b0; clk_req <= 1'b0;
+        ptr_err <= !ptr_attached_i; ptr_busy <= 1'b0; ptr_done <= 1'b0; ptr_ie <= 1'b0;
+        ptr_req <= 1'b0; ptr_buf <= 8'd0;
+        ptp_err <= !ptp_attached_i; ptp_busy <= 1'b0; ptp_done <= 1'b1; ptp_ie <= 1'b0;
+        ptp_req <= 1'b0; ptp_buf <= 8'd0;
       end
     end
   end

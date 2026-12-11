@@ -66,6 +66,8 @@ class Assembler:
         tok = tok.strip()
         if tok == ".":
             return self.loc
+        if re.fullmatch(r"[0-9]+\$", tok):
+            tok = f"{tok}@{self.block}"
         if tok.startswith("'") and len(tok) >= 2:
             return ord(tok[1])
         if re.fullmatch(r"[0-9]+\.", tok):
@@ -85,7 +87,7 @@ class Assembler:
         text = text.strip()
         if not text:
             raise AsmError("missing expression")
-        toks = re.findall(r"'.|[A-Za-z_$.][A-Za-z0-9_$.]*|[0-9]+\.?|[-+*/&!()]", text)
+        toks = re.findall(r"'.|[0-9]+\$|[A-Za-z_$.][A-Za-z0-9_$.]*|[0-9]+\.?|[-+*/&!()]", text)
         pos = 0
 
         def term():
@@ -199,10 +201,14 @@ class Assembler:
     def statement(self, line, final):
         code = line.split(";", 1)[0].rstrip()
         while True:
-            m = re.match(r"\s*([A-Za-z_$.][A-Za-z0-9_$.]*)\s*:(?!=)", code)
+            m = re.match(r"\s*([0-9]+\$|[A-Za-z_$.][A-Za-z0-9_$.]*)\s*:(?!=)", code)
             if not m:
                 break
             name = m.group(1).upper()
+            if name[0].isdigit():
+                name = f"{name}@{self.block}"      # local label, scoped by the last label
+            else:
+                self.block += 1
             if not final and name in self.sym and self.sym[name] != self.loc:
                 raise AsmError(f"label {name} redefined")
             self.sym[name] = self.loc
@@ -285,6 +291,7 @@ class Assembler:
     def assemble(self, lines):
         for final in (False, True):
             self.loc = 0
+            self.block = 0
             self.words = {}
             self.first = None
             for n, line in enumerate(lines, 1):

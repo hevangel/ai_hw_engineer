@@ -3,7 +3,7 @@
 // Batch mode:
 //   Vpdp11_am29xx --image FILE [--trace FILE] [--max-micro N] [--max-insts N]
 //                [--sw N] [--memout FILE] [--regout FILE] [--tty FILE]
-//                [--kbd TEXT] [--kbd-every N] [--tick-every N] [--tty-fast]
+//                [--tape FILE] [--punch FILE] [--kbd TEXT] [--kbd-every MICROCYCLES] [--tick-every N] [--tty-fast]
 //                [--fst FILE [--fst-cycles N]]
 // Server mode (--server): one command per line on stdin, one JSON object per
 // line on stdout; used by the web front panel (host/server.py).
@@ -31,7 +31,9 @@ namespace {
 struct Machine {
   VerilatedContext *ctx = nullptr;
   Vpdp11_am29xx *top = nullptr;
-  std::deque<unsigned> keys;
+  std::deque<unsigned> keys, tape;
+  bool tape_mounted = false;
+  FILE *fpu = nullptr;
   std::string tty_out;
   FILE *ftr = nullptr, *ftt = nullptr;
   unsigned long kbd_every = 0, tick_every = 0;
@@ -40,6 +42,12 @@ struct Machine {
   VerilatedFstC *fst = nullptr;
   unsigned long long fst_left = 0;
   uint64_t ts = 0;
+  // Debug history for the panel: the last instructions (trace pulses) and
+  // the last microcycles (sequencer address, Y bus, MAR, PSW, IR).
+  struct Inst { unsigned pc, sp, psw, ir; unsigned long long n; };
+  struct Micro { unsigned ua, y, mar, psw, ir, tr; };
+  std::deque<Inst> ihist;
+  std::deque<Micro> mhist;
 
   void cycle() {
     top->clk_i = 1;
@@ -66,11 +74,24 @@ struct Machine {
   }
 
   // Console START: bus INIT, PSW 0, PC <- addr, run.
+  // The console acts only while the processor is halted: halt it first, as
+  // an operator would before pressing START or loading a program.
+  void halt_now() {
+    if (top->halted_o) return;
+    unsigned keep = top->halt_i;
+    top->halt_i = 1;
+    for (int i = 0; i < 100000 && !top->halted_o; i++) step();
+    top->halt_i = keep;
+  }
+
   void start_at(unsigned pc) {
+    halt_now();
     top->start_addr_i = pc & 0177777;
     top->start_i = 1;
     cycle();
     top->start_i = 0;
+    // The console loop sees the request, runs bus INIT and leaves the halt.
+    for (int i = 0; i < 100 && top->halted_o; i++) step();
   }
 
   void deposit(unsigned a, unsigned w) {
@@ -113,19 +134,31 @@ struct Machine {
   }
 
   void step() {
-    top->kbd_valid_i = !keys.empty() && (kbd_every == 0 || insts >= last_key + kbd_every);
+    top->kbd_valid_i = !keys.empty() && (kbd_every == 0 || micro >= last_key + kbd_every);
     top->kbd_data_i = keys.empty() ? 0 : keys.front();
     top->tick_i = tick_every && micro && (micro % tick_every) == 0;
+    top->ptr_attached_i = tape_mounted;
+    top->ptr_valid_i = !tape.empty();
+    top->ptr_data_i = tape.empty() ? 0 : tape.front();
+    top->ptp_attached_i = fpu != nullptr;
     cycle();
+    if (top->ptr_pop_o && !tape.empty()) tape.pop_front();
+    if (top->ptp_stb_o && fpu) std::fputc(top->ptp_data_o, fpu);
     micro++;
-    if (top->kbd_pop_o && !keys.empty()) { keys.pop_front(); last_key = insts; }
+    if (top->kbd_pop_o && !keys.empty()) { keys.pop_front(); last_key = micro; }
     if (top->tty_stb_o) {
       char c = top->tty_data_o & 0177;
       if (ftt) std::fputc(c, ftt);
       tty_out.push_back(c);
     }
+    mhist.push_back({(unsigned)top->microaddr_o, (unsigned)top->y_o, (unsigned)top->mar_o,
+                     (unsigned)top->psw_o, (unsigned)top->ir_o, (unsigned)top->trace_o});
+    if (mhist.size() > 96) mhist.pop_front();
     if (top->trace_o) {
       insts++;
+      ihist.push_back({(unsigned)top->trace_pc_o, (unsigned)top->trace_sp_o,
+                       (unsigned)top->trace_psw_o, (unsigned)top->trace_ir_o, insts});
+      if (ihist.size() > 64) ihist.pop_front();
       if (ftr)
         std::fprintf(ftr, "%06o %06o %03o %06o\n", (unsigned)top->trace_pc_o,
                      (unsigned)top->trace_sp_o, (unsigned)top->trace_psw_o,
@@ -200,8 +233,9 @@ int serve(Machine &m) {
       unsigned pc = m.start;
       std::string a;
       if (iss >> a) pc = std::strtoul(a.c_str(), nullptr, 8);
-      m.start_at(pc);
+      m.halt_now();
       m.tty_out.clear();
+      m.start_at(pc);
       reply = m.json();
     } else if (cmd == "HALT") {
       std::string v;
@@ -216,6 +250,7 @@ int serve(Machine &m) {
     } else if (cmd == "LOAD") {
       std::string path;
       iss >> path;
+      m.halt_now();
       reply = m.load(path) ? m.json() : "{\"ok\":false,\"error\":\"cannot open image\"}";
     } else if (cmd == "SW") {
       std::string v;
@@ -241,6 +276,22 @@ int serve(Machine &m) {
         text.push_back((char)std::strtoul(hex.substr(i, 2).c_str(), nullptr, 16));
       m.add_keys(text);
       reply = m.json();
+    } else if (cmd == "HIST") {          // instruction and microcycle history
+      std::string o = "{\"inst\":[";
+      char b[96];
+      for (size_t i = 0; i < m.ihist.size(); i++) {
+        const auto &h = m.ihist[i];
+        std::snprintf(b, sizeof b, "%s[%llu,%u,%u,%u,%u]", i ? "," : "", h.n, h.pc, h.sp, h.psw, h.ir);
+        o += b;
+      }
+      o += "],\"micro\":[";
+      for (size_t i = 0; i < m.mhist.size(); i++) {
+        const auto &h = m.mhist[i];
+        std::snprintf(b, sizeof b, "%s[%u,%u,%u,%u,%u,%u]", i ? "," : "", h.ua, h.y, h.mar, h.psw,
+                      h.ir, h.tr);
+        o += b;
+      }
+      reply = o + "]}";
     } else if (cmd == "TTY") {
       reply = "{\"tty\":\"" + json_escape(m.tty_out) + "\"}";
     } else if (cmd == "QUIT") {
@@ -260,7 +311,7 @@ int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   std::string fst_path;
   unsigned long long fst_cycles = 4000;
-  std::string image, trace_path, memout, regout, tty_path, kbd;
+  std::string image, trace_path, memout, regout, tty_path, kbd, tape_path, punch_path;
   unsigned long long max_micro = 400000000ULL, max_insts = 0;
   unsigned sw = 0;
   bool server = false, tty_fast = false;
@@ -276,6 +327,8 @@ int main(int argc, char **argv) {
     else if (a == "--memout") memout = next();
     else if (a == "--regout") regout = next();
     else if (a == "--tty") tty_path = next();
+    else if (a == "--tape") tape_path = next();
+    else if (a == "--punch") punch_path = next();
     else if (a == "--kbd") kbd = next();
     else if (a == "--kbd-every") m.kbd_every = std::strtoul(next().c_str(), nullptr, 0);
     else if (a == "--tick-every") m.tick_every = std::strtoul(next().c_str(), nullptr, 0);
@@ -309,12 +362,20 @@ int main(int argc, char **argv) {
     return 2;
   }
   if (!m.load(image)) { std::perror(image.c_str()); return 2; }
+  if (!tape_path.empty()) {
+    FILE *ft = std::fopen(tape_path.c_str(), "rb");
+    if (!ft) { std::perror(tape_path.c_str()); return 2; }
+    int c;
+    while ((c = std::fgetc(ft)) != EOF) m.tape.push_back((unsigned)c & 0377);
+    std::fclose(ft);
+    m.tape_mounted = true;
+  }
+  m.fpu = punch_path.empty() ? nullptr : std::fopen(punch_path.c_str(), "wb");
   m.add_keys(kbd);
   m.ftr = trace_path.empty() ? nullptr : std::fopen(trace_path.c_str(), "w");
   m.ftt = tty_path.empty() ? nullptr : std::fopen(tty_path.c_str(), "wb");
 
   m.start_at(m.start);
-  for (int i = 0; i < 8; i++) m.step();   // leave the console loop
   bool limit = true;
   while (m.micro < max_micro) {
     if (max_insts && m.insts >= max_insts) m.top->halt_i = 1;   // console HALT
@@ -340,6 +401,7 @@ int main(int argc, char **argv) {
   if (m.fst) { m.fst->close(); delete m.fst; }
   if (m.ftr) std::fclose(m.ftr);
   if (m.ftt) std::fclose(m.ftt);
+  if (m.fpu) std::fclose(m.fpu);
   delete m.top;
   delete m.ctx;
   return 0;

@@ -10,7 +10,9 @@ tb/sim_main.cpp) or a .s source, assembled first with scripts/pdp11asm.py.
 Both machines start with all memory and registers zero and PSW 0.
 
 Usage: SIMH_PDP11=<pdp11> python3 scripts/oracle.py FILE [--max N]
-           [--check LO-HI] [--sw N] [--quiet]
+           [--check LO-HI] [--sw N] [--tape FILE] [--quiet]
+
+--tape mounts a file in the PC11 paper-tape reader of both machines.
 """
 import os
 import re
@@ -21,6 +23,7 @@ from pathlib import Path
 SYSTEM = Path(__file__).resolve().parent.parent
 SIM = SYSTEM / "work/obj/Vpdp11_am29xx"
 SIMH = os.environ.get("SIMH_PDP11", "pdp11")
+HIST_MAX = 262144          # SIMH's largest instruction history
 
 
 def load_image(path):
@@ -49,11 +52,12 @@ def ranges_of(words, extra):
     return out + extra
 
 
-def run_rtl(img, work, maxi, sw):
+def run_rtl(img, work, maxi, sw, tape=None):
     trace, mem, regf = work / "rtl.trace", work / "rtl.mem", work / "rtl.reg"
     out = subprocess.run([str(SIM), "--image", str(img), "--trace", str(trace),
                           "--memout", str(mem), "--regout", str(regf), "--sw", f"{sw:o}",
-                          "--max-insts", str(maxi), "--max-micro", str(maxi * 200 + 10000)],
+                          "--max-insts", str(maxi), "--max-micro", str(maxi * 200 + 10000)]
+                         + (["--tape", str(tape)] if tape else []),
                          capture_output=True, text=True, timeout=1200).stdout
     rows = []
     for line in trace.read_text().splitlines():
@@ -70,9 +74,11 @@ def run_rtl(img, work, maxi, sw):
     return rows[:maxi], regs, memory, out.strip()
 
 
-def run_simh(words, start, work, maxi, sw, ranges):
+def run_simh(words, start, work, maxi, sw, ranges, tape=None):
     cmd = work / "simh.cmd"
-    lines = ["set cpu 11/20", f"set cpu history={min(maxi + 10, 500000)}"]
+    lines = ["set cpu 11/20", f"set cpu history={min(maxi + 10, HIST_MAX)}"]
+    if tape:
+        lines += ["set ptr enabled", f"attach ptr {Path(tape).resolve()}"]
     for a in sorted(words):
         if words[a]:
             lines.append(f"dep {a:o} {words[a]:o}")
@@ -108,14 +114,21 @@ def run_simh(words, start, work, maxi, sw, ranges):
     return rows, regs, memory, out
 
 
-def compare(img, maxi=20000, sw=0, extra=None, quiet=False):
+def compare(img, maxi=20000, sw=0, extra=None, quiet=False, tape=None):
     work = SYSTEM / "work" / "oracle" / str(os.getpid())
     work.mkdir(parents=True, exist_ok=True)
     words, start = load_image(img)
     ranges = ranges_of(words, extra or [])
-    rrows, rregs, rmem, rout = run_rtl(img, work, maxi, sw)
-    srows, sregs, smem, sout = run_simh(words, start, work, maxi, sw, ranges)
+    rrows, rregs, rmem, rout = run_rtl(img, work, maxi, sw, tape)
+    srows, sregs, smem, sout = run_simh(words, start, work, maxi, sw, ranges, tape)
     errors = []
+    tail = ""
+    if len(srows) == HIST_MAX and len(rrows) > HIST_MAX:
+        # A run longer than SIMH's history: compare the final state and the
+        # last HIST_MAX instructions.
+        tail = f" (last {HIST_MAX} compared)"
+        rrows_all = len(rrows)
+        rrows = rrows[-HIST_MAX:]
     for i in range(min(len(rrows), len(srows))):
         if rrows[i] != srows[i]:
             ctx = "".join(f"\n   ok   {srows[j][0]:06o} {srows[j][1]:06o} {srows[j][2]:03o}"
@@ -139,7 +152,8 @@ def compare(img, maxi=20000, sw=0, extra=None, quiet=False):
         for e in errors[:14]:
             print(e)
     status = "PASS" if not errors else "FAIL"
-    print(f"{status} {img}: {len(rrows)} instructions, {len(smem)} words checked")
+    n = rrows_all if tail else len(rrows)
+    print(f"{status} {img}: {n} instructions{tail}, {len(smem)} words checked")
     return not errors
 
 
@@ -149,7 +163,7 @@ def main():
         print(__doc__)
         sys.exit(2)
     path = Path(args[0])
-    maxi, sw, extra, quiet = 20000, 0, [], False
+    maxi, sw, extra, quiet, tape = 20000, 0, [], False, None
     i = 1
     while i < len(args):
         if args[i] == "--max":
@@ -159,6 +173,8 @@ def main():
         elif args[i] == "--check":
             lo, hi = args[i + 1].split("-")
             extra.append((int(lo, 8), int(hi, 8))); i += 2
+        elif args[i] == "--tape":
+            tape = args[i + 1]; i += 2
         elif args[i] == "--quiet":
             quiet = True; i += 1
         else:
@@ -169,7 +185,7 @@ def main():
         subprocess.run([sys.executable, str(SYSTEM / "scripts/pdp11asm.py"), str(path),
                         str(img)], check=True)
         path = img
-    sys.exit(0 if compare(path, maxi, sw, extra, quiet) else 1)
+    sys.exit(0 if compare(path, maxi, sw, extra, quiet, tape) else 1)
 
 
 if __name__ == "__main__":
