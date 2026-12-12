@@ -10,7 +10,9 @@ for uncached reads and 32-byte line fills. [p5_decode](src/p5_decode.sv)
 collects real-mode instructions. [p5_scalar](src/p5_scalar.sv) executes
 a single-issue subset with [16-bit effective addressing](src/p5_ea16.sv),
 segment transfers, REP STOSW, stack operations and near calls and returns.
-The Bochs legacy BIOS reaches F000:093E (INC SP). Data operations use
+The Bochs legacy BIOS emits its build date and initializes interrupt
+vectors using 32-bit shifts and repeated dword stores. The current stop
+is F000:04F7 (IN AL,DX) during keyboard initialization. Data operations use
 a separate stalled memory interface. No 386 or 486 core is instantiated.
 
 ## Reproduce

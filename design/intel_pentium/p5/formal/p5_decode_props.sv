@@ -4,14 +4,15 @@ module p5_decode_props (
     input logic [31:0] byte_addr
 );
     logic byte_ready, valid, unsupported;
-    logic [31:0] pc, operand;
+    logic [31:0] pc;
+    logic [39:0] operand;
     logic [7:0] op;
     logic [2:0] length;
     p5_decode dut (.*);
 
     logic started = 0;
     logic hold, clear;
-    logic [76:0] previous;
+    logic [84:0] previous;
     logic [2:0] received;
     logic [31:0] first_addr;
     logic [7:0] first_op;
@@ -32,7 +33,7 @@ module p5_decode_props (
     always_comb begin
         if (!started) assume (!rst_n);
         else begin
-            assert (received <= 5);
+            assert (received <= 6);
             if (hold) assert ({valid, unsupported, pc, operand, op, length} == previous);
             if (clear) assert (byte_ready && !valid && !unsupported);
             if (valid || unsupported) begin
@@ -40,7 +41,7 @@ module p5_decode_props (
                 assert (received == length && length != 0);
                 assert (pc == first_addr && op == first_op);
             end
-            if (received == 5) assert (valid && op == 8'hea);
+            if (received == 6) assert (op == 8'hc7);
         end
     end
 endmodule

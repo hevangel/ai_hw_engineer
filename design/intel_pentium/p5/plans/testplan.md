@@ -40,3 +40,13 @@ descending and empty string operations and a call/return pair. The address
 fixture stores and reloads a word through all 24 memory ModR/M combinations,
 including signed disp8, wrapped offsets and direct disp16. It also checks
 segment moves through memory and signed ADD overflow.
+
+## Formatter and vector table
+
+Use the same pinned ROM for data and instruction reads. Compare full DX
+port addresses and every emitted byte, including the BIOS build date on
+port 0402h. Check the upper halves of all eight registers and 32-bit writes
+from REP STOSD. The oracle tracks flags with undefined results across
+subsequent instructions until they are defined again. The conditions
+fixture checks short and near branches against arithmetic flag patterns,
+INC/DEC carry preservation, overflow and masked shift counts.

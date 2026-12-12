@@ -3,9 +3,10 @@ module p5_ea16 (
     input logic [1:0] mode,
     input logic [2:0] rm,
     input logic [15:0] disp, bx, bp, si, di, ds, ss,
+    output logic [15:0] offset,
     output logic [31:0] address
 );
-    logic [15:0] origin, offset;
+    logic [15:0] origin;
     logic stack;
     always_comb begin
         stack = 0;

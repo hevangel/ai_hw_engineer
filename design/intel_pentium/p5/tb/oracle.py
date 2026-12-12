@@ -7,8 +7,8 @@ from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_INSN, UC_HOOK_MEM_READ,
 from unicorn import x86_const as x
 
 ROM_HASH = "ea664bfc414327ee0eff5b62484804774ccf95ddebf87c1e982d3d63aceeef62"
-REGS = [x.UC_X86_REG_AX, x.UC_X86_REG_CX, x.UC_X86_REG_DX, x.UC_X86_REG_BX,
-        x.UC_X86_REG_SP, x.UC_X86_REG_BP, x.UC_X86_REG_SI, x.UC_X86_REG_DI]
+REGS = [x.UC_X86_REG_EAX, x.UC_X86_REG_ECX, x.UC_X86_REG_EDX, x.UC_X86_REG_EBX,
+        x.UC_X86_REG_ESP, x.UC_X86_REG_EBP, x.UC_X86_REG_ESI, x.UC_X86_REG_EDI]
 
 
 def generate(rom, name, response, stop):
@@ -33,7 +33,8 @@ def generate(rom, name, response, stop):
     pc = 0xffff0  # Unicorn real mode lacks the hidden high reset CS base.
     read = cpu.reg_read
     rows = []
-    for n in range(100):
+    mask = 0xffff
+    for n in range(10000):
         if pc == stop:
             break
         opcode = cpu.mem_read(pc, 1)[0]
@@ -48,12 +49,23 @@ def generate(rom, name, response, stop):
         cs = read(x.UC_X86_REG_CS)
         ip = read(x.UC_X86_REG_IP)
         after = (cs << 4) + ip
-        regs = sum(read(reg) << (16*i) for i, reg in enumerate(REGS))
+        regs = sum((read(reg) & 0xffff) << (16*i) for i, reg in enumerate(REGS))
+        high = sum((read(reg) >> 16) << (16*i) for i, reg in enumerate(REGS))
+        if opcode in (0x24, 0x30, 0x31, 0x84, 0x85):
+            mask = 0xffef
+        elif opcode == 0x66:
+            sub, _, count = cpu.mem_read(pc+1, 3)
+            if sub == 0x31 or count & 31 == 1:
+                mask = 0xffef
+            elif count & 31:
+                mask = 0xf7ef
+        elif opcode in (0x3c, 0x80, 0x81, 0x83) or 0x40 <= opcode <= 0x4f:
+            mask = 0xffff
         port, value = writes[0] if writes else (0, 0)
         rows.append((pc if n else 0xfffffff0, opcode, after, cs, ip, regs,
                      read(x.UC_X86_REG_EFLAGS), len(writes), port, value,
                      read(x.UC_X86_REG_DS), read(x.UC_X86_REG_ES), read(x.UC_X86_REG_SS),
-                     len(transactions)))
+                     len(transactions), high, mask))
         pc = after
     else:
         raise RuntimeError("oracle did not reach expected stop")
@@ -68,8 +80,8 @@ def generate(rom, name, response, stop):
 bios = Path(sys.argv[1]).read_bytes()
 if hashlib.sha256(bios).hexdigest() != ROM_HASH:
     sys.exit("Expected pinned BIOS-bochs-legacy, see README.md")
-generate(bios, "cold", 0, 0xf093e)
-generate(bios, "warm", 13, 0xf093e)
+generate(bios, "cold", 0, 0xf04f7)
+generate(bios, "warm", 13, 0xf04f7)
 # Cross a quadword boundary, exercise AH/CH, negative rel8, signed overflow,
 # a skipped unsupported byte, and stop at an invalid MOV to CS.
 fixture = bytearray(65536)
@@ -104,3 +116,14 @@ for mod in range(3):
 code.append(0xf4)
 fixture[0x107:0x107+len(code)] = code
 generate(bytes(fixture), "address", 0, 0xf0107 + len(code) - 1)
+
+# Both outcomes of each condition across complementary arithmetic cases.
+# All branch targets land on a supported instruction, including fall-through.
+code = bytearray()
+for al, immediate in ((0, 0), (0, 1), (0x80, 1), (0x7f, 0xff), (4, 1)):
+    code.extend((0xb0, al, 0x3c, immediate))
+    for cc in range(16):
+        code.extend((0x70 + cc, 1, 0x90, 0x0f, 0x80 + cc, 1, 0, 0x90))
+code.extend(bytes.fromhex("b8 ff 7f 40 48 b8 ff ff 40 48 66 c1 e0 01 66 c1 e0 20 f4"))
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "conditions", 0, 0xf0107 + len(code) - 1)

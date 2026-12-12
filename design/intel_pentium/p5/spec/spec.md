@@ -104,3 +104,24 @@ For the BIOS subroutine prologues include 83 /0 register ADD with a
 sign-extended byte and all six arithmetic flags, PUSH DS (1E), and
 MOV between segment registers and r/m16 (8C/8E). Allow ES, SS, DS and
 reading CS. Reject writes to CS and unsupported segment indices.
+
+## Firmware formatter path
+
+Intel 241430-004 ch. 25 entries INC, DEC, LEA, AND, XOR, TEST, Jcc,
+PUSH, POP, LDS and OUT. Support 40–4F with CF preserved, LEA uses the
+wrapped offset, 24 imm8, 30/84/85 register forms, all short and near
+16-bit conditional jumps, FF /6 memory PUSH, 1F POP DS, C5 memory LDS,
+and EE byte output to DX. PUSH memory samples the source before updating
+SP. LDS reads offset then selector before publishing either register.
+ASSUMPTION: split these two-access operations across two independent
+ready/valid transactions, with no intervening interrupt or exception.
+
+## Interrupt vector initialization
+
+Intel 241430-004 ch. 25 SHL, XOR, REP, STOS, LOOP, MOV and ADD.
+Retain high halves of the integer registers across 16-bit writes. Support
+66 C1 /4 register shifts and 66 31 register XOR, F3 66 AB using CX and
+DI, E2 LOOP, 81 /0 register ADD, A2/A3 and direct C6/C7 /0 stores.
+Data writes can transfer a full dword. Shift counts are masked to five
+bits. Preserve flags for count zero and compare only defined flags after
+shifts. No general 32-bit address-size handling yet.

@@ -27,3 +27,24 @@ introducing a second decode slot or overlapping writes.
 Decode 16-bit addressing, then connect segment state, stack and string
 operations to a stalled data interface. Check each accepted transaction
 against emulator memory hooks before integrating a data cache.
+
+### BIOS formatter
+
+Exercise two-access instructions with stalled RAM, ROM data reads and
+16-bit I/O port addresses. Compare each branch and firmware output byte
+to the independent trace before tackling operand-size overrides.
+
+### Remaining chip and system gates
+
+* Continue independent firmware traces through keyboard, timer, PIC and
+  disk initialization. Introduce a separate machine harness for the
+  motherboard and attached media. Keep processor RTL in issue #414.
+* Exercise native pairs, stalls, branch recovery and precise faults before
+  claiming superscalar operation. Check protected and virtual-8086 modes,
+  descriptor and paging faults, interrupts, x87, cache coherence and bus
+  timing against the member specification. Record unsupported errata.
+* After chip verification, retain distinct machine runs for DOS boot and
+  command output, Doom E1M1 gameplay, Windows 3.1 Program Manager and a
+  Windows 95 desktop. Record media hashes, commands, logs and smoke-test
+  evidence. Use copies of authorized disks and exclude media from Git.
+  Results from other CPU models cannot satisfy these checks.
