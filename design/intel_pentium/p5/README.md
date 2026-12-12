@@ -9,10 +9,14 @@ Its 8 KiB two-way code cache uses [p5_code_read](src/p5_code_read.sv)
 for uncached reads and 32-byte line fills. [p5_decode](src/p5_decode.sv)
 collects real-mode instructions. [p5_scalar](src/p5_scalar.sv) executes
 a single-issue subset with [16-bit effective addressing](src/p5_ea16.sv),
-segment transfers, REP STOSW, stack operations and near calls and returns.
+segment transfers, repeated stores, [stack frames](src/p5_stack_sequence.sv),
+near and far calls and real-mode software interrupts.
 The Bochs legacy BIOS emits its build date and initializes interrupt
 vectors using 32-bit shifts and repeated dword stores. It completes keyboard and PIC initialization and scans an empty PCI bus.
-With a VGA ROM, it reaches the checksum routine at F000:A0E5. Data operations use
+With the pinned VGA ROM, the BIOS checksums the image and calls its
+entry at C000:0003. VGA firmware installs INT 10h and starts mode 3.
+Execution currently stops at C000:3C49 during mode programming.
+Data operations use
 a separate stalled memory interface. No 386 or 486 core is instantiated.
 
 ## Reproduce
@@ -35,7 +39,7 @@ tests. The generated ROM images and traces stay under ignored `work/`.
 
 ### Optional VGA ROM probe
 
-To exercise the signature-match path, use the same Bochs revision as
+To execute the option ROM, use the same Bochs revision as
 the main BIOS. Set both ROM variables before running the suite.
 
 ```sh

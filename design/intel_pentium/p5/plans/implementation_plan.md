@@ -62,3 +62,16 @@ Check the complete absent-device probe with width-qualified I/O,
 32-bit stack round trips and the real VGA ROM header. Keep peripheral
 responses in the testbench. Require an exact stop at the ROM checksum
 routine when the optional ROM is present.
+
+### VGA entry
+
+Check the 32 KiB checksum loop, PUSHA/POPA and far transfers under
+memory stalls. Route fetches to the separate option ROM and verify
+VGA initialization writes and the installed INT 10h vector. Keep a
+separate missing-ROM regression.
+
+### First software video interrupt
+
+Use a manufacturer-derived INT entry oracle, Unicorn handler execution
+and exact stack/IVT transactions. Follow VGA mode selection into the
+attribute register writes. Check IRET with the no-video BIOS stub.

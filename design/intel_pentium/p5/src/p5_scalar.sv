@@ -61,6 +61,25 @@ module p5_scalar (
     logic [15:0] logical_word;
     logic [6:0] byte_index, src_index;
 
+    logic multi, far_transfer, sequence_last, sequence_write;
+    logic [31:0] sequence_addr;
+    logic [15:0] sequence_data, target_ip, target_cs;
+    logic [127:0] sequence_gpr;
+    logic [7:0] byte_a, byte_b;
+    logic [6:0] add_index;
+    logic byte_load, code_load;
+    logic [4:0] word_count;
+    logic [7:0] byte_inc, modrm;
+    logic [15:0] displacement;
+    assign far_transfer = op == 8'hcd || op == 8'hcf || (op == 8'hff && src == 3) || op == 8'hcb;
+    assign multi = far_transfer || op == 8'h60 || op == 8'h61;
+    p5_stack_sequence stack (
+        .clk, .rst_n, .advance(multi && mem_valid && mem_ready),
+        .op, .vector(operand[7:0]), .gpr, .ss, .cs, .flags, .sequential, .data_in(mem_in[15:0]), .ea,
+        .last(sequence_last), .write(sequence_write), .address(sequence_addr),
+        .data_out(sequence_data), .target_ip, .target_cs, .next_gpr(sequence_gpr)
+    );
+
     p5_fetch fetch (
         .clk, .rst_n, .redirect, .target(next_pc),
         .fill_we(1'b0), .fill_enable(1'b0),
@@ -77,15 +96,16 @@ module p5_scalar (
     assign wide_in = op == 8'h66 && operand[7:0] == 8'hed;
     assign wide_out = op == 8'h66 && operand[7:0] == 8'hef;
     assign io_valid = rst_n && valid && (op == 8'he4 || op == 8'he6 ||
-                      op == 8'hec || op == 8'hed || op == 8'hee || wide_in || wide_out);
+                      op == 8'hec || op == 8'hed || op == 8'hee || op == 8'hef || wide_in || wide_out);
     assign io_write = wide_out || (!wide_in && op[1]);
     assign port = op[3] || wide_in || wide_out ? gpr[47:32] : {8'b0, operand[7:0]};
-    assign io_size = wide_in || wide_out ? 4 : op == 8'hed ? 2 : 1;
-    assign io_out = wide_out ? {gpr_hi[15:0], gpr[15:0]} : {24'b0,gpr[7:0]};
+    assign io_size = wide_in || wide_out ? 4 : (op == 8'hed || op == 8'hef) ? 2 : 1;
+    assign io_out = wide_out ? {gpr_hi[15:0], gpr[15:0]} :
+                    op == 8'hef ? {16'b0,gpr[15:0]} : {24'b0,gpr[7:0]};
     assign sp = gpr[79:64];
     assign cx = gpr[31:16];
     assign di = gpr[127:112];
-    assign push = wide_push || op == 8'h0e || op[7:3] == 5'b01010 || op == 8'he8 || op == 8'h1e || (op == 8'hff && second);
+    assign push = op == 8'h9c || op == 8'h68 || op == 8'h6a || wide_push || op == 8'h0e || op[7:3] == 5'b01010 || op == 8'he8 || op == 8'h1e || (op == 8'hff && second);
     assign pop = wide_pop || op == 8'hc9 || op[7:3] == 5'b01011 || op == 8'hc3 || op == 8'h1f;
     assign stack_offset = op == 8'hc9 ? gpr[95:80] :
                           push ? sp - (wide_push ? 16'd4 : 16'd2) : sp;
@@ -100,10 +120,20 @@ module p5_scalar (
     assign shift_count = operand[20:16];
     assign shifted = {1'b0, wide_dst} << shift_count;
     assign wide_sum = {1'b0, wide_dst} + {1'b0, wide_src};
-    assign byte_sum = {1'b0, gpr[byte_index +: 8]} + {1'b0, gpr[src_index +: 8]};
+    assign code_load = op == 8'h2e;
+    assign modrm = code_load ? operand[15:8] : operand[7:0];
+    assign displacement = code_load ? operand[31:16] : operand[23:8];
+    assign byte_inc = gpr[byte_index +: 8] + 1'b1;
+    assign byte_load = op == 8'h02 && operand[7:6] != 3;
+    assign add_index = op == 8'h02 ? src_index : byte_index;
+    assign byte_a = gpr[add_index +: 8];
+    assign byte_b = byte_load ? mem_in[7:0] : op == 8'h02 ?
+                    gpr[byte_index +: 8] : gpr[src_index +: 8];
+    assign byte_sum = {1'b0, byte_a} + {1'b0, byte_b};
     assign byte_product = gpr[7:0] * gpr[byte_index +: 8];
     assign right_shift = {gpr[byte_index +: 8], 1'b0} >> operand[12:8];
-    assign left_shift = {1'b0, gpr[dst*16 +: 16]} << operand[12:8];
+    assign word_count = op == 8'hd1 ? 5'd1 : op == 8'hd3 ? cx[4:0] : operand[12:8];
+    assign left_shift = {1'b0, gpr[dst*16 +: 16]} << word_count;
     // ASSUMPTION: combinational products, pending pipeline timing.
     assign product = {gpr_hi[15:0], gpr[15:0]} * wide_dst;
     assign signed_product = $signed(wide_dst) * $signed(operand[23:16]);
@@ -152,13 +182,13 @@ module p5_scalar (
     assign add_rhs = op == 8'h81 ? operand[23:8] : {{8{operand[15]}}, operand[15:8]};
     assign sum = {1'b0, add_lhs} + {1'b0, add_rhs};
     p5_ea16 addressing (
-        .mode(operand[7:6]), .rm(dst), .disp(operand[23:8]),
+        .mode(modrm[7:6]), .rm(dst), .disp(displacement),
         .bx(gpr[63:48]), .bp(gpr[95:80]), .si(gpr[111:96]), .di, .ds, .ss,
         .offset, .address(ea)
     );
 
     // ASSUMPTION: retain the first read until the second access completes.
-    assign paired_access = op == 8'hff || op == 8'hc5;
+    assign paired_access = (op == 8'hff && src == 6) || op == 8'hc5;
     always_ff @(posedge clk) begin
         if (!rst_n || retire) second <= 0;
         else if (paired_access && mem_valid && mem_ready) begin
@@ -169,14 +199,19 @@ module p5_scalar (
 
     // ASSUMPTION: one outstanding logical data access, separate from fetch.
     assign mem_valid = rst_n && valid &&
-        (cmp_mem || direct_load || wide_store || direct_store || imm_store || paired_access || push || pop || memory_mov || (string_store && cx != 0));
+        (multi || code_load || byte_load || cmp_mem || direct_load || wide_store || direct_store || imm_store || paired_access || push || pop || memory_mov || (string_store && cx != 0));
     assign mem_dword = wide_push || wide_pop || wide_store || (string_store && operand[7:0] == 8'h66);
     assign step = mem_dword ? 16'd4 : 16'd2;
-    assign mem_word = (direct_load || direct_store || imm_store) ? op[0] : !memory_mov || segment_mov || op[0];
-    assign mem_write = wide_store || direct_store || imm_store || push || string_store || (memory_mov && !op[1]);
+    assign mem_word = code_load || byte_load ? 0 : (direct_load || direct_store || imm_store) ? op[0] : !memory_mov || segment_mov || op[0];
+    assign mem_write = (multi && sequence_write) || wide_store || direct_store || imm_store || push || string_store || (memory_mov && !op[1]);
     always_comb begin
         mem_out = 0;
-        if (op == 8'hc6 && operand[7:6] == 1) begin
+        if (code_load) begin
+            mem_addr = base + {16'b0, offset};
+        end else if (multi) begin
+            mem_addr = sequence_addr;
+            mem_out[15:0] = sequence_data;
+        end else if (op == 8'hc6 && operand[7:6] == 1) begin
             mem_addr = ea;
             mem_out[7:0] = operand[23:16];
         end else if (wide_store) begin
@@ -190,6 +225,9 @@ module p5_scalar (
             mem_addr = {12'b0, ss, 4'b0} + {16'b0, stack_offset};
             if (wide_push)
                 mem_out = {gpr_hi[operand[2:0]*16 +: 16], gpr[operand[2:0]*16 +: 16]};
+            else if (op == 8'h9c) mem_out[15:0] = flags;
+            else if (op == 8'h68) mem_out[15:0] = operand[15:0];
+            else if (op == 8'h6a) mem_out[15:0] = {{8{operand[7]}},operand[7:0]};
             else mem_out[15:0] = op == 8'h0e ? cs : op == 8'he8 ? sequential :
                       op == 8'hff ? saved_word : op == 8'h1e ? ds : gpr[op[2:0]*16 +: 16];
         end else if (string_store) begin
@@ -202,7 +240,7 @@ module p5_scalar (
         end
     end
     assign retire = rst_n && valid && (!io_valid || io_ready) &&
-                    (!mem_valid || mem_ready) && (!paired_access || second) && (!string_store || cx <= 1);
+                    (!mem_valid || mem_ready) && (!multi || sequence_last) && (!paired_access || second) && (!string_store || cx <= 1);
     p5_condition branch (
         .code(op == 8'h0f ? operand[3:0] : op[3:0]),
         .oflag(flags[11]), .sf(flags[7]), .zf(flags[6]), .pf(flags[2]), .cf(flags[0]),
@@ -212,7 +250,8 @@ module p5_scalar (
     always_comb begin
         next_ip = sequential;
         taken = 1;
-        case (op)
+        if (far_transfer) next_ip = target_ip;
+        else case (op)
             8'hea: next_ip = operand[15:0];
             8'hc3: next_ip = mem_in[15:0];
             8'he8, 8'he9: next_ip = sequential + operand[15:0];
@@ -228,23 +267,25 @@ module p5_scalar (
             end
         endcase
     end
-    assign next_pc = (op == 8'hea ? {12'b0, operand[31:16], 4'b0} : base)
+    assign next_pc = (far_transfer ? {12'b0,target_cs,4'b0} : op == 8'hea ? {12'b0, operand[31:16], 4'b0} : base)
                      + {16'b0, next_ip};
     assign redirect = retire && taken;
-    assign src = operand[5:3];
-    assign dst = op[7:4] == 4'hb ? op[2:0] : operand[2:0];
+    assign src = modrm[5:3];
+    assign dst = op[7:4] == 4'hb ? op[2:0] : modrm[2:0];
     assign result = gpr[dst*16 +: 16] ^ gpr[src*16 +: 16];
-    assign logical_word = op == 8'h25 ? gpr[15:0] & operand[15:0] :
+    assign logical_word = op == 8'h0d ? gpr[15:0] | operand[15:0] :
+                          op == 8'h25 ? gpr[15:0] & operand[15:0] :
                           op == 8'h09 ? gpr[dst*16 +: 16] | gpr[src*16 +: 16] :
                           op == 8'h85 ? gpr[dst*16 +: 16] & gpr[src*16 +: 16] : result;
-    assign logical_byte = op == 8'h08 ? gpr[byte_index +: 8] | gpr[src_index +: 8] :
+    assign logical_byte = op == 8'ha8 ? gpr[7:0] & operand[7:0] :
+                          op == 8'h08 ? gpr[byte_index +: 8] | gpr[src_index +: 8] :
                           op == 8'h24 ? gpr[7:0] & operand[7:0] :
                           op == 8'h84 ? gpr[byte_index +: 8] & gpr[src_index +: 8] :
                                         gpr[byte_index +: 8] ^ gpr[src_index +: 8];
     assign inc_input = gpr[op[2:0]*16 +: 16];
     assign inc_result = op[3] ? inc_input - 16'd1 : inc_input + 16'd1;
-    assign lhs = op == 8'h80 ? gpr[byte_index +: 8] : gpr[7:0];
-    assign rhs = op == 8'h80 ? operand[15:8] : operand[7:0];
+    assign lhs = op == 8'h80 || op == 8'h38 ? gpr[byte_index +: 8] : gpr[7:0];
+    assign rhs = op == 8'h38 ? gpr[src_index +: 8] : op == 8'h80 ? operand[15:8] : operand[7:0];
     assign diff = {1'b0,lhs} - {1'b0,rhs};
     assign byte_index = {1'b0, dst[1:0], dst[2], 3'b0};
     assign src_index = {1'b0, src[1:0], src[2], 3'b0};
@@ -267,10 +308,27 @@ module p5_scalar (
             if (retire) ip <= sequential;
         end else if (retire) begin
             ip <= next_ip;
-            case (op)
+            if (multi) begin
+                gpr <= sequence_gpr;
+                if (op == 8'hcd) flags[9:8] <= 0;
+                if (op == 8'hcf) flags <= (mem_in[15:0] & 16'h7fd5) | 16'h0002;
+                if (far_transfer) begin
+                    cs <= target_cs;
+                    base <= {12'b0,target_cs,4'b0};
+                end
+            end else case (op)
                 8'hea: begin
                     cs <= operand[31:16];
                     base <= {12'b0,operand[31:16],4'b0};
+                end
+                8'h2e: gpr[src_index +: 8] <= mem_in[7:0];
+                8'hfe: begin
+                    gpr[byte_index +: 8] <= byte_inc;
+                    flags[11] <= byte_inc == 8'h80;
+                    flags[7] <= byte_inc[7];
+                    flags[6] <= byte_inc == 0;
+                    flags[4] <= byte_inc[3:0] == 0;
+                    flags[2] <= ~^byte_inc;
                 end
                 8'hfa: flags[9] <= 0;
                 8'ha0: gpr[7:0] <= mem_in[7:0];
@@ -320,13 +378,13 @@ module p5_scalar (
                         default: ;
                     endcase
                 end
-                8'h00: begin
-                    gpr[byte_index +: 8] <= byte_sum[7:0];
-                    flags[11] <= (gpr[byte_index+7] == gpr[src_index+7]) &&
-                                 (byte_sum[7] != gpr[byte_index+7]);
+                8'h00, 8'h02: begin
+                    gpr[add_index +: 8] <= byte_sum[7:0];
+                    flags[11] <= (byte_a[7] == byte_b[7]) &&
+                                 (byte_sum[7] != byte_a[7]);
                     flags[7] <= byte_sum[7];
                     flags[6] <= byte_sum[7:0] == 0;
-                    flags[4] <= byte_sum[4] ^ gpr[byte_index+4] ^ gpr[src_index+4];
+                    flags[4] <= byte_sum[4] ^ byte_a[4] ^ byte_b[4];
                     flags[2] <= ~^byte_sum[7:0];
                     flags[0] <= byte_sum[8];
                 end
@@ -340,7 +398,7 @@ module p5_scalar (
                         {gpr[byte_index+7], right_shift[8], right_shift[8:1] == 0,
                          ~^right_shift[8:1], right_shift[0]};
                 end
-                8'hc1: if (operand[12:8] != 0) begin
+                8'hc1, 8'hd1, 8'hd3: if (word_count != 0) begin
                     gpr[dst*16 +: 16] <= left_shift[15:0];
                     {flags[11],flags[7],flags[6],flags[2],flags[0]} <=
                         {left_shift[16] ^ left_shift[15], left_shift[15], left_shift[15:0] == 0,
@@ -384,19 +442,19 @@ module p5_scalar (
                 8'h8b: gpr[src*16 +: 16] <= rm_word;
                 8'he8: gpr[79:64] <= stack_offset;
                 8'hc3: gpr[79:64] <= sp + 16'd2;
-                8'h08, 8'h24, 8'h30, 8'h84: begin
+                8'ha8, 8'h08, 8'h24, 8'h30, 8'h84: begin
                     if (op == 8'h24) gpr[7:0] <= logical_byte;
                     if (op == 8'h30 || op == 8'h08) gpr[byte_index +: 8] <= logical_byte;
                     {flags[11],flags[7],flags[6],flags[4],flags[2],flags[0]}
                         <= {1'b0,logical_byte[7],logical_byte == 0,1'b0,~^logical_byte,1'b0};
                 end
-                8'h09, 8'h25, 8'h31, 8'h85: begin
-                    if (op == 8'h25) gpr[15:0] <= logical_word;
+                8'h0d, 8'h09, 8'h25, 8'h31, 8'h85: begin
+                    if (op == 8'h25 || op == 8'h0d) gpr[15:0] <= logical_word;
                     if (op == 8'h09 || op == 8'h31) gpr[dst*16 +: 16] <= logical_word;
                     {flags[11],flags[7],flags[6],flags[4],flags[2],flags[0]}
                         <= {1'b0,logical_word[15],logical_word == 0,1'b0,~^logical_word[7:0],1'b0};
                 end
-                8'h3c, 8'h80: if (op == 8'h80 && src == 4) begin
+                8'h38, 8'h3c, 8'h80: if (op == 8'h80 && src == 4) begin
                     gpr[byte_index +: 8] <= lhs & rhs;
                     {flags[11],flags[7],flags[6],flags[4],flags[2],flags[0]} <=
                         {1'b0, lhs[7] & rhs[7], (lhs & rhs) == 0, 1'b0, ~^(lhs & rhs), 1'b0};

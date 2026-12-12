@@ -45,7 +45,12 @@ module tb_scalar;
         logic [1:0] event_type;
         logic [15:0] replies;
         logic [7:0] cmos_index;
-        integer pending, commands, pic_count;
+        integer pending, commands, pic_count, attributes, checksum_reads;
+        logic with_vga;
+        with_vga = $test$plusargs("vga") && (name == "cold" || name == "warm");
+        attributes = 0;
+        checksum_reads = 0;
+        for (int i=0; i<983040; i++) ram[i] = 0;
         $readmemh({"work/",name,".hex"}, rom);
         for (int i=0; i<65536; i++) ram[983040+i] = rom[i];
         fd = $fopen({"work/",name,".trace"}, "r");
@@ -58,7 +63,7 @@ module tb_scalar;
         pic_count = 0;
         replies = 0;
         cmos_index = 0;
-        if (stop == 32'hfa0e5)
+        if (with_vga)
             $readmemh("work/vga.hex", ram, 786432, 819199);
         transactions = 0;
         waits = 0;
@@ -74,10 +79,10 @@ module tb_scalar;
                 cycles++;
                 if (cycles > 10000000) $fatal(1, "timeout %s %d", name,n);
                 if (!ads_n && (!cache_n || be_n != 0 ||
-                    (addr[31:16] != 16'hffff && addr[31:16] != 16'h000f)))
+                    (addr[31:16] != 16'hffff && addr[31:16] != 16'h000f && addr[31:15] != 17'h18)))
                     $fatal(1, "bad ROM read %h", addr);
                 for (int i=0; i<8; i++)
-                    data_in[8*i +: 8] = rom[{addr[15:3],i[2:0]}];
+                    data_in[8*i +: 8] = addr[31:16] == 16'hffff ? rom[{addr[15:3],i[2:0]}] : ram[{addr[19:3],i[2:0]}];
                 brdy_n = cycles % 3 == 0;
                 if (mem_valid) begin
                     if (waits == 0 && $fscanf(mfd,"%h %h %h %h %h",owner,write_mem,
@@ -101,6 +106,11 @@ module tb_scalar;
                                       mem_dword ? ram[mem_addr[19:0]+2] : 8'b0,
                                       mem_word ? ram[mem_addr[19:0]+1] : 8'b0,
                                       ram[mem_addr[19:0]]};
+                            if (pc == 32'hfa0fc) begin
+                                if (mem_addr != 32'hc0000 + checksum_reads || size != 1)
+                                    $fatal(1,"checksum address %h",mem_addr);
+                                checksum_reads++;
+                            end
                             if (mem_in != value) $fatal(1,"RAM read mismatch %h",mem_addr);
                         end
                         transactions++;
@@ -150,6 +160,7 @@ module tb_scalar;
                 $fatal(1,"I/O mismatch %h port %h",pc,port);
             if (io_valid && io_write) begin
                 case (port)
+                    16'h3c0: attributes++;
                     16'h70: cmos_index = io_out[7:0] & 8'h7f;
                     16'h60, 16'h64: begin
                         if (pending != 0 || commands >= 9 ||
@@ -190,6 +201,9 @@ module tb_scalar;
         if ((name == "cold" || name == "warm") &&
             (commands != 9 || pending != 0 || pic_count != 10))
             $fatal(1,"incomplete keyboard or PIC initialization");
+        if (with_vga && (checksum_reads != 32768 || attributes != 42 ||
+            {ram[67], ram[66], ram[65], ram[64]} != 32'hc0000147))
+            $fatal(1,"missing checksum, INT 10h vector or attribute writes");
         $fclose(fd);
         $fclose(mfd);
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
@@ -202,6 +216,7 @@ module tb_scalar;
         run("address", 0);
         run("conditions", 0);
         run("arithmetic", 0);
+        run("frames", 0);
         $finish;
     end
 endmodule

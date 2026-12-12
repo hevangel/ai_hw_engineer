@@ -68,4 +68,24 @@ Compare byte, word and dword I/O widths and payloads. Both traces probe
 an empty PCI bus using CF8h and CFCh. With P5_VGA_ROM set, load the
 pinned 32 KiB ROM as data at C0000h in both memories. Check both signature
 comparisons and entry to the checksum routine. Without it, check the
-missing-signature branch. Neither path yet executes VGA firmware.
+missing-signature branch. The VGA execution checks below extend this probe.
+
+## VGA execution and stack frames
+
+The VGA run now checks 32,768 consecutive byte reads in the checksum
+loop and follows the far call into C000:0003. Verify the four bytes of
+the installed vector at 0040h, the INT 10h transfer to C000:0147 and
+42 attribute-controller writes. With the ROM absent, exercise the
+system BIOS IRET stub and follow the missing-video error path.
+
+Unicorn 2.1.4 delegates INT to its caller. The oracle implements the
+real-address entry procedure from Intel 241430-004 ch. 25 and records
+the three pushes and two table reads. The rest of the handler is run by
+Unicorn. The oracle normalizes PUSHA's eight writes into descending
+stack order because the emulator reports them from lowest address up.
+The directed frames case verifies the saved SP, skipped POPA slot,
+far call and RETF. Unicorn single-stepping can pop the correct return
+words but leave IP on RETF. For RETF and IRET the oracle reads the saved
+IP before stepping and restores it only when the emulator leaves the old
+IP unchanged. Any other mismatch fails. These cases rely on the manual
+as well as the emulator.

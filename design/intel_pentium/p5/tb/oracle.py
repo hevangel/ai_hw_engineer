@@ -3,7 +3,7 @@ import hashlib
 from pathlib import Path
 import sys
 
-from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_INSN, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_WRITE
+from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_INSN, UC_HOOK_INTR, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_WRITE
 from unicorn import x86_const as x
 
 ROM_HASH = "ea664bfc414327ee0eff5b62484804774ccf95ddebf87c1e982d3d63aceeef62"
@@ -60,6 +60,26 @@ def generate(rom, name, response, stop, vga=None):
             value = int.from_bytes(uc.mem_read(address, size), "little")
         transactions.append((len(rows), int(write), address, size, value))
 
+    def real_mode_int(uc, vector, user):
+        # Unicorn delegates INT entry. Intel 241430-004 ch. 25,
+        # INT/INTO REAL-ADDRESS-MODE PROC. API memory calls bypass hooks.
+        sp = uc.reg_read(x.UC_X86_REG_SP)
+        base = uc.reg_read(x.UC_X86_REG_SS) << 4
+        flags = uc.reg_read(x.UC_X86_REG_EFLAGS)
+        for word in (flags & 0xffff, uc.reg_read(x.UC_X86_REG_CS), uc.reg_read(x.UC_X86_REG_IP)):
+            sp = (sp - 2) & 0xffff
+            uc.mem_write(base+sp, word.to_bytes(2, "little"))
+            transactions.append((len(rows), 1, base+sp, 2, word))
+        uc.reg_write(x.UC_X86_REG_SP, sp)
+        uc.reg_write(x.UC_X86_REG_EFLAGS, flags & ~0x40300)
+        entry = vector * 4
+        for reg in (x.UC_X86_REG_IP, x.UC_X86_REG_CS):
+            word = int.from_bytes(uc.mem_read(entry, 2), "little")
+            transactions.append((len(rows), 0, entry, 2, word))
+            uc.reg_write(reg, word)
+            entry += 2
+
+    cpu.hook_add(UC_HOOK_INTR, real_mode_int)
     cpu.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, memory)
     cpu.hook_add(UC_HOOK_INSN, port_out, None, 1, 0, x.UC_X86_INS_OUT)
     pc = 0xffff0  # Unicorn real mode lacks the hidden high reset CS base.
@@ -73,17 +93,33 @@ def generate(rom, name, response, stop, vga=None):
         events.clear()
         # Unicorn single-steps REP iterations. Group them into one retirement.
         for _ in range(65537):
+            if opcode in (0xcb, 0xcf):
+                stack = (read(x.UC_X86_REG_SS) << 4) + read(x.UC_X86_REG_SP)
+                return_ip = int.from_bytes(cpu.mem_read(stack, 2), "little")
             cpu.emu_start(pc, 0, count=1)
+            if opcode in (0xcb, 0xcf):
+                # Unicorn 2.1.4 can leave IP at RETF after popping both
+                # words. Intel 241430-004 RET/IRET specifies the saved IP.
+                observed = read(x.UC_X86_REG_IP)
+                if observed != return_ip:
+                    assert observed == (pc & 0xffff)
+                    cpu.reg_write(x.UC_X86_REG_IP, return_ip)
             if opcode != 0xf3 or read(x.UC_X86_REG_IP) != (pc & 0xffff):
                 break
         else:
             raise RuntimeError("REP did not complete")
+        if opcode == 0x60:
+            # Unicorn writes the PUSHA frame low to high. Compare the same
+            # eight address/value pairs in Intel 241430-004 p. 25-256 order.
+            frame = transactions[-8:]
+            assert len(frame) == 8 and all(t[:2] == (n, 1) for t in frame)
+            transactions[-8:] = sorted(frame, key=lambda t: t[2], reverse=True)
         cs = read(x.UC_X86_REG_CS)
         ip = read(x.UC_X86_REG_IP)
         after = (cs << 4) + ip
         regs = sum((read(reg) & 0xffff) << (16*i) for i, reg in enumerate(REGS))
         high = sum((read(reg) >> 16) << (16*i) for i, reg in enumerate(REGS))
-        if opcode in (0x08, 0x09, 0x24, 0x25, 0x30, 0x31, 0x84, 0x85) or (
+        if opcode in (0x08, 0x09, 0x0d, 0xa8, 0x24, 0x25, 0x30, 0x31, 0x84, 0x85) or (
                 opcode == 0x80 and cpu.mem_read(pc+1, 1)[0] >> 3 & 7 == 4):
             mask = 0xffef
         elif opcode in (0xc0, 0xc1, 0x66):
@@ -103,9 +139,15 @@ def generate(rom, name, response, stop, vga=None):
                     mask &= ~1
         elif opcode == 0xf6:
             mask = 0xff2b
-        elif opcode in (0, 0x3b, 0x3c, 0x3d, 0x80, 0x81, 0x83):
+        elif opcode == 0xd3:
+            count = read(x.UC_X86_REG_CL) & 31
+            if count:
+                mask = 0xffef if count == 1 else 0xf7ef
+                if count >= 16:
+                    mask &= ~1
+        elif opcode in (0, 2, 0x38, 0xd1, 0x3b, 0x3c, 0x3d, 0x80, 0x81, 0x83):
             mask = 0xffff
-        elif 0x40 <= opcode <= 0x4f:
+        elif 0x40 <= opcode <= 0x4f or opcode == 0xfe:
             mask |= 0x8d4
         event, port, value, size = events[0] if events else (0, 0, 0, 0)
         rows.append((pc if n else 0xfffffff0, opcode, after, cs, ip, regs,
@@ -133,7 +175,7 @@ if vga is not None and hashlib.sha256(vga).hexdigest() != (
 if vga:
     Path("work/vga.hex").write_text("".join(f"{b:02x}\n" for b in vga))
 for name, response in (("cold", 0), ("warm", 13)):
-    generate(bios, name, response, 0xfa0e5 if vga else 0xfe209, vga)
+    generate(bios, name, response, 0xc3c49 if vga else 0xf0c47, vga)
 # Cross a quadword boundary, exercise AH/CH, negative rel8, signed overflow,
 # a skipped unsupported byte, and stop at an invalid MOV to CS.
 fixture = bytearray(65536)
@@ -191,3 +233,14 @@ code = bytes.fromhex("""
 """)
 fixture[0x107:0x107+len(code)] = code
 generate(bytes(fixture), "arithmetic", 0, 0xf0107 + len(code) - 1)
+
+# Preserve a nontrivial saved SP, check its skipped POPA slot and issue
+# a far call through a pointer in RAM. The callee executes RETF.
+code = bytes.fromhex("""
+    bc 00 20 b8 00 01 bb 22 22 b9 33 33 ba 44 44 bd 55 55 be 66 66 bf 77 77
+    60 31 c0 31 db 31 c9 31 d2 31 ed 31 f6 31 ff 61
+    c7 06 00 02 00 03 c7 06 02 02 00 f0 ff 1e 00 02 f4
+""")
+fixture[0x107:0x107+len(code)] = code
+fixture[0x300:0x304] = bytes.fromhex("6a ff 58 cb")
+generate(bytes(fixture), "frames", 0, 0xf0107 + len(code) - 1)

@@ -11,3 +11,10 @@ For D1, count accepted bytes and retain the first address and opcode
 independently. Check reset, acceptance, stalled packet stability, maximum
 length and unsupported stops over ten steps with arbitrary input and
 backpressure after initial reset. This checks packet control only.
+
+The interrupt-frame harness drives CD imm8 with arbitrary reset,
+acceptance, vector, stack, flag and data values after an initial reset.
+Compare the sequence to an independent five-state one-hot model through
+ten steps. Check FLAGS, CS, IP write addresses and payloads, vector reads,
+the retained target IP, final CS and SP and unaffected GPRs. This is a
+local check on the stack sequencer, not the interrupt system as a whole.

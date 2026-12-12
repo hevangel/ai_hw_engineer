@@ -152,3 +152,28 @@ operations update SP modulo 65536, retaining high ESP except for POP ESP.
 ASSUMPTION: The external I/O port interface conveys a byte count and
 32-bit data. The test machine has no PCI devices and returns FFFFh
 on vendor ID reads. Its optional VGA image occupies C0000h–C7FFFh.
+
+## Option ROM checksum and dispatch
+
+Intel 241430-004, ch. 25, PUSHA (25-256), POPA (25-250), CALL
+(25-50), RET (25-271), PUSH, SHL, ADD, TEST, OR and OUT. PUSHA
+stores AX,CX,DX,BX,original SP,BP,SI,DI on a descending 16-bit stack.
+POPA skips the saved SP slot. FF /3 reads a 16:16 pointer before
+pushing old CS and sequential IP. CB restores IP and CS. Use the new
+real-mode CS base for the very next fetch. Add PUSH immediate (68/6A),
+D1 /4 register SHL, 02 byte ADD, A8 TEST, 0D OR and EF word output.
+
+ASSUMPTION: Serialize stack word transactions and commit register state
+only after the final accepted transfer. PUSHA store order follows Intel
+pseudocode. No stack faults, interruption or speculative rollback. A
+partial store sequence may leave writes visible if reset intervenes.
+
+## Real-mode software interrupts
+
+Intel 241430-004 ch. 25 INT/INTO, IRET, PUSHF, SHL, INC, CMP and MOV.
+CD imm8 pushes FLAGS, CS and sequential IP, clears IF and TF and loads
+the offset and selector from vector*4. CF restores the three words. Model
+only the low FLAGS word and the reset interrupt table base. AC, VM,
+interrupt gates and exceptions are outside this checkpoint. Add 9C,
+2E 8A memory loads, 38 register CMP, FE /0 register INC and D3 /4
+register shifts. No asynchronous interrupt delivery is implied.
