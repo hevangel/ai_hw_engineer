@@ -1,0 +1,17 @@
+# PDP-7 RIM loader (DEC DIGITAL-7-13-I), the 13 words an operator toggles in
+# at 17762-17776 before reading a RIM tape; start at 17770. Word values as in
+# SIMH's PDP-7 bootstrap (PDP18B/pdp18b_stddev.c, boot_rom r1b..g).
+017762 000000
+017763 700101
+017764 617763
+017765 700112
+017766 700144
+017767 637762
+017770 700144
+017771 117762
+017772 057775
+017773 417775
+017774 117762
+017775 000000
+017776 617771
+start 017770

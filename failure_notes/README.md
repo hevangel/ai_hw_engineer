@@ -31,6 +31,9 @@ author is the same agent in every session — the useful question is never
   parity-enable checks; the SIMH oracle ran at full 256K memory, so no check
   reached the non-existent-memory boundary. DEC's 21 diagnostics now run in
   the regression.
+- [2026-12-12 - PDP-7: IORS did not report clock enable](2026-12-12-pdp7-iors-clock-enable.md)
+  DEC's CONTEST II halted at "CLON did not turn on enable flag"; SIMH defines
+  but never sets IORS bit 7, and the RTL had copied SIMH.
 
 - [2026-12-04 - Am9512 rounding and bus handshake defects found by external review](2026-12-04-amd-am9512-review.md)
   The old arithmetic oracle shared the RTL's missing sticky bit. Directed pin tests now also catch stack corruption during division and a half-clock END pulse.

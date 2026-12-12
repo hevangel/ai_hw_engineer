@@ -29,14 +29,15 @@ the 1964 machine; the reference for behaviour is the SIMH PDP-7 simulator
 | Instruction set (CAL, DAC, JMS, DZM, LAC, XOR, ADD, TAD, XCT, ISZ, AND, SAD, JMP, OPR, LAW, IOT) | microcoded; one-level indirect, autoindex 10-17; matches SIMH instruction by instruction |
 | Type 177 EAE (MUL/DIV signed and unsigned, NORM, LRS, LLS, ALS, setup group) | microcoded loops on the slices; matches SIMH, including divide overflow, 64-step normalise and shift counts 0-63 |
 | Extend mode, 32K words (Type 148) | SEM/EEM/EMIR/LEM, 15-bit indirect pointers, CAL to field 0 in extend mode, EMIR leaving extend mode on `JMP I` |
-| Program interrupt | ION (one-instruction delay), IOF, interrupt to location 1 with L'EM'PC saved in 0, IORS status word |
+| Program interrupt | ION (one-instruction delay), IOF, interrupt to location 1 with L'EM'PC saved in 0, IORS status word (including the clock-enable bit that SIMH leaves out) |
 | Teleprinter (03/04) | output timing as SIMH (1000 instructions for the first character, then 100); keyboard via the host bridge with SIMH's KSR conversion |
 | Paper-tape reader (01) and punch (02) | alphanumeric and binary read, alphanumeric and binary punch; timing and punched output identical to SIMH |
 | Real-time clock (00) | CLON/CLOF/CLSF, location 7 incremented by microcode on each host tick, overflow flag and interrupt (functional test; SIMH runs its clock from wall time) |
 | CAF, device-33 skips | as SIMH `reset_all(1)` |
+| DEC diagnostics | MAINDEC 701 instruction test (1966) and CONTEST II, read from DEC's paper tapes through the RIM loader: the 701 load and full test series match SIMH, CONTEST II matches SIMH for 25 million instructions and reaches its FINAL STOP with the clock test on the RTL |
 | Random-program regression | 40 seeds x 2,000 operations (memory reference, OPR, LAW, EAE) identical to SIMH |
 | Verilator lint | clean (`-Wall` with documented waivers) |
-| Synthesis | 8,929 cells, 360 latch bits, all inside the five Am2901 slices (Yosys 0.33, generic gates, core memory as a stub) |
+| Synthesis | 8,931 cells, 360 latch bits, all inside the five Am2901 slices (Yosys 0.33, generic gates, core memory as a stub) |
 | Web front panel | lamps, switches, START/STOP/CONTINUE/SINGLE STEP/EXAMINE/DEPOSIT, teletype in and out; driven by the RTL |
 | Waveform capture | `--fst FILE` on the simulator writes an FST of the first N microcycles; no in-browser viewer |
 | Not built | Type 647 line printer (reported absent in IORS as SIMH does when unattached), DECtape, drum, display |
@@ -90,7 +91,14 @@ SIMH_PDP7=/path/to/pdp7 sh scripts/run_all.sh
 `scripts/oracle.py tests/NAME.s` assembles a test with `scripts/pdp7asm.py`
 (SIMH's PDP-7 symbol table), runs it on the RTL and on SIMH, and compares the
 SIMH history columns (PC, L, AC, MQ before every instruction), the final
-registers, all of memory and the punched tape.
+registers, all of memory and the punched tape. A memory image
+(`NAME.img`) can be given instead of a source file.
+
+`scripts/run_maindec.sh` fetches DEC's MAINDEC 701 and CONTEST II tapes from
+the bitsavers archive (they are not stored here), toggles in the RIM loader
+(`tests/rim_loader.img`) and reads each tape on the RTL, comparing with SIMH
+where SIMH can follow.
 
 - [Specification](spec/spec.md)
 - [Verification report](report/final_report.md)
+- [Test plan](plans/testplan.md)

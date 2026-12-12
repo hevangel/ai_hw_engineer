@@ -87,8 +87,11 @@ module pdp7_io #(
   logic [17:0] iors;
   // Bit 000002 is the Type 647 line printer's error status: no printer is
   // fitted, which reads like SIMH's unattached printer (lp647_err).
+  // ASSUMPTION A7: bit 7 (002000) is clock enable, as in the PDP-7 Users
+  // Handbook (F-75, Figure 16) and as DEC's CONTEST II checks after CLON.
+  // SIMH defines IOS_CLKON but never reports it.
   assign iors = {ion_i, ptr_flag_q, ptp_flag_q, tti_flag_q, tto_flag_q, 1'b0,
-                 clk_flag_q, 9'd0, 2'b10};
+                 clk_flag_q, clk_on_q, 8'd0, 2'b10};
 
   always_ff @(posedge clk_i or negedge rst_n_i) begin
     if (!rst_n_i) begin

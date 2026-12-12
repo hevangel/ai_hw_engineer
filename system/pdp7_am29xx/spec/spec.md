@@ -64,3 +64,4 @@
 | A4 | Clock and keyboard are paced by the host (SIMH uses wall time and console polling). |
 | A5 | IORS bit 000002 reads 1: no Type 647 printer, as SIMH reports an unattached printer. |
 | A6 | Unknown IOT devices are no-ops (SIMH `stop_inst = 0`). |
+| A7 | IORS bit 7 (002000) reads 1 while the clock is enabled (CLON), as in the PDP-7 Users Handbook (F-75, Figure 16) and as DEC's CONTEST II checks. SIMH defines `IOS_CLKON` but never sets it, so this is the one IORS bit where the RTL and SIMH differ; no lockstep test reads IORS with the clock on. |

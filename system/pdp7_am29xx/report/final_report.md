@@ -24,9 +24,10 @@ rather than from the RTL author's reading of the handbook.
 | --- | --- | --- |
 | Lint | `sh scripts/run_lint.sh` | clean (`verilator --lint-only -Wall`, documented waivers) |
 | Directed tests vs SIMH | `scripts/oracle.py tests/NAME.s` | all PASS (table below) |
+| DEC diagnostics | `sh scripts/run_maindec.sh` | PASS: MAINDEC 701 and CONTEST II (table below), 2 min 37 s |
 | Random programs vs SIMH | `sh scripts/run_fuzz.sh 40 2000` | 40 / 40 seeds identical (memory reference, OPR, LAW, EAE mixes) |
 | Keyboard and clock | `python3 scripts/test_io.py` | PASS (functional: SIMH paces both from wall time) |
-| Synthesis | `sh scripts/run_synth.sh` | 8,929 cells, 360 latch bits (the five slices' A/B latches), `check -assert` clean, Yosys 0.33 |
+| Synthesis | `sh scripts/run_synth.sh` | 8,931 cells, 360 latch bits (the five slices' A/B latches), `check -assert` clean, Yosys 0.33 |
 | Front panel | `sh scripts/run_panel.sh`, LOAD DEMO, START, type `hi` | banner, squares table and echo `HI` on the teletype; screenshot in `assets/` |
 | Waveform | `Vpdp7_am29xx --fst work/waveform.fst --fst-cycles 4000` | FST written (28 KB for 4,000 microcycles of the demo) |
 
@@ -40,13 +41,24 @@ rather than from the RTL author's reading of the handbook.
 | `intr` | ION delay, interrupt entry, IORS, teleprinter completion | 1,340 |
 | `tape` | reader (alpha and binary) and punch, timing and output frames | 1,594 (4 punched frames identical) |
 
+| DEC diagnostic (paper tape) | How it runs | Result |
+| --- | --- | --- |
+| MAINDEC 701 instruction test (DIGITAL-7-54-M, 1966), RIM load | RIM loader at 17770 reads the tape; the tape's own loader loads the test and halts at 17667 | 753,914 instructions; final state and memory identical to SIMH |
+| MAINDEC 701, one test series | start 201, switches 000002 | normal halt at 2623 after 17,829,932 instructions; final state, memory and the last 65,536 instructions identical to SIMH |
+| CONTEST II (DIGITAL-4-15A-M), switches 300003 | RIM load and run, compared with SIMH | first 25,000,000 instructions identical (load, instruction tests, checkerboard) |
+| CONTEST II, whole program | RTL alone with 60 Hz ticks | FINAL STOP at 17726 after 33,463,881 instructions |
+
+As a check that MAINDEC 701 detects faults on this RTL, SAD's XOR was changed
+to OR in the microcode. The test halted at 765, in its SAD test, after 201,039
+instructions. The microcode was then restored.
+
 `scripts/run_all.sh` runs all of the above in order and ends with
-"regression complete".
+"regression complete" (3 min 28 s on this container).
 
 ## Findings
 
-These came up during bring-up. Each was found by the SIMH comparison or by a
-tool, not by reading the RTL.
+These came up during bring-up. Each was found by the SIMH comparison, by
+DEC's diagnostics or by a tool, not by reading the RTL.
 
 1. **Rising-edge race through the Am2901 A latch.** TAD and RAL produced the
    wrong link. The slice RAM writes during the low phase, and at the next
@@ -77,6 +89,15 @@ tool, not by reading the RTL.
    synthesises to 72 latch bits, and the PDP-1 and PDP-8 systems now
    synthesise too (65,258 and 162,214 cells).
 
+7. **IORS clock-enable bit (found by DEC's CONTEST II).** CONTEST II halted
+   at 17246, which its writeup lists as "CLON did not turn on enable flag".
+   The PDP-7 Users Handbook (F-75, Figure 16) gives IORS bit 7 (002000) as
+   clock enable. SIMH defines that bit (`IOS_CLKON`) but never sets it, and
+   the RTL had copied SIMH, so the SIMH comparison could not catch it. The
+   RTL now reports the bit (A7). CONTEST II then passes its clock interrupt
+   test and reaches its FINAL STOP. Post-mortem:
+   `failure_notes/2026-12-12-pdp7-iors-clock-enable.md`.
+
 Two pre-existing problems in the Am2901 folder are unchanged by this work:
 the cascade testbench lint warns UNOPTFLAT on `carry`, and the chip's formal
 run does not complete under Yosys 0.33 (an `int` declaration in the ALU
@@ -87,9 +108,14 @@ properties is rejected). Both behave the same with the original file.
 * The Type 647 line printer, DECtape, drum and display are not built.
 * The real-time clock and the keyboard are tested functionally only. SIMH
   runs both from wall time, so there is no exact trace to compare.
-* No real PDP-7 software has been run yet: the original PDP-7 UNIX and
-  DECsys tapes need peripherals that are not built. The regression uses
-  directed and random programs compared instruction by instruction with SIMH.
+* The real software run is DEC's MAINDEC 701 and CONTEST II diagnostics.
+  CONTEST II runs with its reader, punch and teleprinter tests switched off
+  (switches 1, 2 and 16 up); MAINDEC 701 starts at 201, after the console
+  lamp checks at 170-200 that need an operator. PDP-7 UNIX and DECsys need
+  peripherals that are not built (DECtape, drum, display).
+* After CONTEST II's clock test starts, the RTL is judged by the
+  diagnostic's own checks, not by SIMH: SIMH has no clock-enable bit in
+  IORS and runs its clock from wall time.
 * There is no formal property set for the system.
 * Nothing claims timing fidelity to the 1964 machine. The microcycle count
   per instruction is a property of this microcode, not of the original.

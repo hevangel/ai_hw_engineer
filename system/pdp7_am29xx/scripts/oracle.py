@@ -6,6 +6,7 @@ PC L AC MQ (state before each instruction), then the final PC/L/AC/MQ and
 every word of memory.
 
 Usage: SIMH_PDP7=<pdp7> python3 scripts/oracle.py tests/NAME.s [--sr N] [--max N]
+NAME may also be a memory image (NAME.img: "addr word" lines and "start ADDR").
 """
 import os
 import re
@@ -40,7 +41,7 @@ def run_rtl(img, work, sr, extra):
 def run_simh(script, work, sr, maxi, pre=""):
     cmd = work / "simh.cmd"
     cmd.write_text(pre + script.read_text() +
-                   f"dep sr {sr:o}\nset cpu history={min(maxi + 10, 65536)}\nstep {maxi}\n"
+                   f"dep sr {sr:o}\nset cpu history={max(64, min(maxi + 10, 65536))}\nstep {maxi}\n"
                    "show cpu history\nex pc\nex l\nex ac\nex mq\nex 0-77777\nquit\n")
     out = subprocess.run([SIMH], stdin=open(cmd), capture_output=True, text=True,
                          timeout=600).stdout
@@ -93,7 +94,7 @@ def main(argv):
             pre += argv[i + 1].replace(";", "\n") + "\n"; i += 2
         else:
             extra.append(argv[i]); i += 1
-    work = SYSTEM / "work" / src.stem
+    work = SYSTEM / "work" / os.environ.get("ORACLE_WORK", src.stem)
     work.mkdir(parents=True, exist_ok=True)
     for f in ("rtl.ptp", "simh.ptp"):
         (work / f).unlink(missing_ok=True)
@@ -101,8 +102,21 @@ def main(argv):
     pre += f"attach ptp {work / 'simh.ptp'}\n"
     img = work / "prog.img"
     sim_script = work / "prog.sim"
-    subprocess.run([sys.executable, str(SYSTEM / "scripts/pdp7asm.py"), str(src),
-                    str(img), str(sim_script)], check=True)
+    if src.suffix == ".img":
+        # A ready-made memory image ("addr word" lines plus "start ADDR").
+        text = src.read_text()
+        img.write_text(text)
+        deps = []
+        for line in text.splitlines():
+            f = line.split("#")[0].split()
+            if len(f) == 2 and f[0] == "start":
+                deps.append(f"dep pc {int(f[1], 8):o}")
+            elif len(f) == 2:
+                deps.append(f"dep {int(f[0], 8):o} {int(f[1], 8):o}")
+        sim_script.write_text("\n".join(deps) + "\n")
+    else:
+        subprocess.run([sys.executable, str(SYSTEM / "scripts/pdp7asm.py"), str(src),
+                        str(img), str(sim_script)], check=True)
     r_rows, r_final, r_mem, r_out = run_rtl(img, work, sr, extra)
     s_rows, s_final, s_mem, s_out = run_simh(sim_script, work, sr, maxi, pre)
     ok = True

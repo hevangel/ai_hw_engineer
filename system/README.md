@@ -11,7 +11,7 @@ and a host bridge for external storage, media and user input.
 | DEC PDP-11/20 (Am29xx bit-slice reconstruction) | 1970 | 4× Am2901, Am2910, 28K×16 memory, KL11 console, KW11-L clock, PC11 paper-tape reader and punch | [pdp11_am29xx/](pdp11_am29xx/) |
 | DEC PDP-10 KA10 (Am29xx bit-slice reconstruction; runs DEC's KA10 diagnostics) | 1967 | 9× Am2901, Am2910, 16K-256K×36 core, 16 fast-memory ACs, KA10 floating point, PI, relocation, console TTY | [pdp10_am29xx/](pdp10_am29xx/) |
 | DEC PDP-8 (Am29xx bit-slice reconstruction) | 1965 | 3× Am2901, Am2910, 4K×12 core, ASR-33 console, paper tape | [pdp8_am29xx/](pdp8_am29xx/) |
-| DEC PDP-7 (Am29xx bit-slice reconstruction) | 1964 | 5× Am2901, Am2910, 32K×18 core, Type 177 EAE, teleprinter, paper tape, clock | [pdp7_am29xx/](pdp7_am29xx/) |
+| DEC PDP-7 (Am29xx bit-slice reconstruction) | 1964 | 5× Am2901, Am2910, 32K×18 core, Type 177 EAE, teleprinter, paper tape, clock; runs DEC's MAINDEC 701 and CONTEST II tapes | [pdp7_am29xx/](pdp7_am29xx/) |
 | DEC PDP-1 (Am29xx bit-slice reconstruction) | 1959 | 5× Am2901, Am2910, 4096-word core, Type 30 display, paper tape, typewriter | [pdp1_am29xx/](pdp1_am29xx/) |
 | MITS Altair 8800 | 1975 | Intel 8080, 88-SIO, front panel, 16 KiB RAM | [altair_8800/](altair_8800/) |
 | Space Invaders arcade | 1978 | Intel 8080, hardware shift register, 8 KiB ROM, 1 KiB RAM + 7 KiB VRAM | [space_invaders/](space_invaders/) |

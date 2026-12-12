@@ -1,7 +1,7 @@
 // Host harness for the PDP-7 Am29xx machine.
 //
 // Batch mode:
-//   Vpdp7_am29xx --image FILE [--trace FILE] [--max-micro N] [--sr N]
+//   Vpdp7_am29xx --image FILE [--trace FILE] [--max-micro N] [--max-insts N] [--sr N]
 //                [--memout FILE] [--tape FILE] [--punch FILE] [--tty FILE]
 //                [--kbd TEXT] [--kbd-every N] [--tick-every N]
 //                [--fst FILE [--fst-cycles N]]
@@ -39,6 +39,8 @@ struct Machine {
   FILE *ftr = nullptr, *fpu = nullptr, *ftt = nullptr;
   unsigned long kbd_every = 0, tick_every = 0;
   unsigned long long micro = 0, insts = 0, last_key = 0;
+  unsigned long long max_insts = 0;   // 0: no instruction limit
+  bool stop = false;
   unsigned start = 0;
   VerilatedFstC *fst = nullptr;
   unsigned long long fst_left = 0;
@@ -131,6 +133,9 @@ struct Machine {
       tty_out.push_back(c);
     }
     if (top->trace_o) {
+      // --max-insts N: stop at the start of instruction N+1, where SIMH's
+      // "step N" stops; that start is not logged.
+      if (max_insts && insts == max_insts) { stop = true; return; }
       insts++;
       if (ftr)
         std::fprintf(ftr, "%06o  %o %06o  %06o  %06o\n", (unsigned)top->trace_pc_o,
@@ -268,6 +273,7 @@ int main(int argc, char **argv) {
     else if (a == "--kbd") kbd = next();
     else if (a == "--kbd-every") m.kbd_every = std::strtoul(next().c_str(), nullptr, 0);
     else if (a == "--tick-every") m.tick_every = std::strtoul(next().c_str(), nullptr, 0);
+    else if (a == "--max-insts") m.max_insts = std::strtoull(next().c_str(), nullptr, 0);
     else if (a == "--server") server = true;
     else if (a == "--fst") fst_path = next();
     else if (a == "--fst-cycles") fst_cycles = std::strtoull(next().c_str(), nullptr, 0);
@@ -314,10 +320,11 @@ int main(int argc, char **argv) {
   m.set_pc(m.start);
   while (m.micro < max_micro) {
     m.step();
-    if (m.top->halted_o) break;
+    if (m.top->halted_o || m.stop) break;
   }
   std::printf("%s pc=%06o l=%o ac=%06o mq=%06o sc=%02o insts=%llu micro=%llu\n",
-              m.top->halted_o ? "HALT" : "LIMIT", (unsigned)m.top->pc_o, (unsigned)m.top->l_o,
+              m.top->halted_o ? "HALT" : "LIMIT",
+              m.stop ? (unsigned)m.top->trace_pc_o : (unsigned)m.top->pc_o, (unsigned)m.top->l_o,
               (unsigned)m.top->ac_o, (unsigned)m.top->mq_o, (unsigned)m.top->sc_o, m.insts, m.micro);
   if (!memout.empty()) {
     FILE *fm = std::fopen(memout.c_str(), "w");
