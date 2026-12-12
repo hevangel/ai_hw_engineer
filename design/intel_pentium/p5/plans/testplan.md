@@ -24,4 +24,19 @@ including the final unsupported instruction. Stall I/O before accepting it.
 
 Use port 71h responses 00h and 0Dh for two BIOS paths. The directed
 fixture checks high-byte registers, overflow, a backwards rel8, a near
-jump and refusal to execute a memory MOV. No motherboard is simulated.
+jump and refusal to load CS via MOV. No motherboard is simulated.
+
+## Data and stack checks
+
+Use Unicorn memory hooks to record instruction index, direction, byte
+address, size and value of each data transfer. Group repeated STOSW
+iterations into one retirement. Compare DS, ES, SS and the cumulative
+transfer count after each instruction. Hold the RTL data port stalled for
+two clocks per transaction and check its request throughout. Return reads
+from testbench RAM populated by accepted writes.
+
+The stack fixture includes distinct segments, unaligned words, PUSH/POP SP,
+descending and empty string operations and a call/return pair. The address
+fixture stores and reloads a word through all 24 memory ModR/M combinations,
+including signed disp8, wrapped offsets and direct disp16. It also checks
+segment moves through memory and signed ADD overflow.

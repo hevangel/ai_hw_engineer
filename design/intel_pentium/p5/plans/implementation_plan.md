@@ -21,3 +21,9 @@ Separate the D1 byte collector from scalar writeback. Use a completed
 packet as the stall boundary for port I/O. Redirect physical fetch on
 taken branches and compare BIOS retirement against Unicorn before
 introducing a second decode slot or overlapping writes.
+
+### Data access checkpoint
+
+Decode 16-bit addressing, then connect segment state, stack and string
+operations to a stalled data interface. Check each accepted transaction
+against emulator memory hooks before integrating a data cache.

@@ -9,6 +9,10 @@ module tb_scalar;
     logic [15:0] cs, ip, flags;
     logic [127:0] gpr;
     logic [7:0] rom [65536];
+    logic mem_valid, mem_write, mem_word, mem_ready = 0;
+    logic [31:0] mem_addr;
+    logic [15:0] mem_out, mem_in, ds, es, ss;
+    logic [7:0] ram [0:1048575];
     p5_scalar dut (.*);
 
     task automatic tick;
@@ -17,7 +21,11 @@ module tb_scalar;
     endtask
 
     task automatic run(input string name, input logic [7:0] response);
-        integer fd, count, cycles, stalled;
+        integer fd, count, cycles, stalled, mfd, transactions, expected_count;
+        integer owner, size, waits;
+        logic write_mem;
+        logic [31:0] location;
+        logic [15:0] value, expected_ds, expected_es, expected_ss;
         logic [31:0] expected_pc, expected_next, stop;
         logic [15:0] expected_cs, expected_ip, expected_flags;
         logic [127:0] expected_gpr;
@@ -27,6 +35,11 @@ module tb_scalar;
         fd = $fopen({"work/",name,".trace"}, "r");
         if (fd == 0 || $fscanf(fd,"%d %h %h",count,stop,stop_op) != 3)
             $fatal(1, "missing trace %s", name);
+        mfd = $fopen({"work/",name,".mem"}, "r");
+        if (mfd == 0) $fatal(1, "missing memory trace");
+        transactions = 0;
+        waits = 0;
+        mem_ready = 0;
         rst_n = 0;
         tick();
         rst_n = 1;
@@ -43,12 +56,38 @@ module tb_scalar;
                 for (int i=0; i<8; i++)
                     data_in[8*i +: 8] = rom[{addr[15:3],i[2:0]}];
                 brdy_n = cycles % 3 == 0;
+                if (mem_valid) begin
+                    if (waits == 0 && $fscanf(mfd,"%h %h %h %h %h",owner,write_mem,
+                        location,size,value) != 5) $fatal(1,"extra data request at %h",pc);
+                    if (owner != n || mem_write != write_mem || location != mem_addr ||
+                        size != (mem_word ? 2 : 1) || (write_mem && value != mem_out))
+                        $fatal(1,"%s step %d data %h expected %h at %h expected %h",
+                               name,n,mem_out,value,mem_addr,location);
+                    waits++;
+                    if (waits == 3) begin
+                        mem_ready = 1;
+                        if (write_mem) begin
+                            ram[mem_addr[19:0]] = mem_out[7:0];
+                            if (mem_word) ram[mem_addr[19:0]+1] = mem_out[15:8];
+                        end else begin
+                            mem_in = {mem_word ? ram[mem_addr[19:0]+1] : 8'b0,
+                                      ram[mem_addr[19:0]]};
+                            if (mem_in != value) $fatal(1,"RAM read mismatch %h",mem_addr);
+                        end
+                        transactions++;
+                        waits = 0;
+                    end
+                end else if (waits != 0) $fatal(1,"request dropped");
                 if (io_valid) begin
                     stalled++;
                     if (stalled == 3) io_ready = 1;
                 end
                 #1;
-                if (!retire) tick();
+                if (!retire) begin
+                    tick();
+                    mem_ready = 0;
+                    #1;
+                end
             end
             if (n == count) begin
                 if (!unsupported || retire || pc != stop || op != stop_op)
@@ -57,9 +96,10 @@ module tb_scalar;
                 if (!unsupported || retire || pc != stop) $fatal(1,"stop not sticky");
                 break;
             end
-            if ($fscanf(fd,"%h %h %h %h %h %h %h %h %h %h",expected_pc,opcode,
+            if ($fscanf(fd,"%h %h %h %h %h %h %h %h %h %h %h %h %h %h",expected_pc,opcode,
                 expected_next,expected_cs,expected_ip,expected_gpr,expected_flags,
-                write_expected,out_port,out_value) != 10) $fatal(1,"short trace");
+                write_expected,out_port,out_value,expected_ds,expected_es,expected_ss,
+                expected_count) != 14) $fatal(1,"short trace");
             if (!retire || unsupported || pc != expected_pc || next_pc != expected_next ||
                 op != opcode) $fatal(1,"%s step %d PC %h opcode %h next %h",name,n,pc,op,next_pc);
             if ((io_valid && io_write) != write_expected ||
@@ -67,19 +107,26 @@ module tb_scalar;
                 (opcode == 8'he4 && (!io_valid || io_write || port != 8'h71)) ||
                 (io_valid && stalled != 3)) $fatal(1,"I/O mismatch %h",pc);
             tick();
+            mem_ready = 0;
             io_ready = 0;
+            if (ds != expected_ds || es != expected_es || ss != expected_ss ||
+                transactions != expected_count || waits != 0)
+                $fatal(1,"%s step %d segments or data count mismatch", name,n);
             stalled = 0;
             if (cs != expected_cs || ip != expected_ip || gpr != expected_gpr ||
                 ((flags ^ expected_flags) & (opcode == 8'h31 ? 16'hffef : 16'hffff)) != 0)
                 $fatal(1,"%s step %d CS:IP %h:%h GPR %h FLAGS %h",name,n,cs,ip,gpr,flags);
         end
         $fclose(fd);
+        $fclose(mfd);
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
     endtask
     initial begin
         run("cold", 0);
         run("warm", 13);
         run("directed", 0);
+        run("stack", 0);
+        run("address", 0);
         $finish;
     end
 endmodule

@@ -1,4 +1,4 @@
-// Unprefixed real-mode subset, Intel 241430-004 ch. 25.
+// Scalar real-mode subset, Intel 241430-004 ch. 25.
 module p5_decode (
     input logic clk, rst_n,
     input logic byte_valid,
@@ -19,15 +19,30 @@ module p5_decode (
         known = 1;
         case (op)
             8'hea: length = 5;
-            8'he9, 8'hb8, 8'hb9, 8'hba, 8'hbb, 8'hbc, 8'hbd, 8'hbe, 8'hbf:
+            8'he8, 8'he9, 8'hb8, 8'hb9, 8'hba, 8'hbb, 8'hbc, 8'hbd, 8'hbe, 8'hbf:
                 length = 3;
-            8'h31, 8'h88, 8'h89, 8'h3c, 8'he4, 8'he6, 8'heb, 8'h73, 8'h74, 8'h75,
+            8'h31, 8'h3c, 8'he4, 8'he6, 8'heb, 8'h73, 8'h74, 8'h75,
             8'hb0, 8'hb1, 8'hb2, 8'hb3, 8'hb4, 8'hb5, 8'hb6, 8'hb7:
                 length = 2;
-            8'hfa, 8'h90: length = 1;
+            8'h88, 8'h89, 8'h8a, 8'h8b, 8'h8c, 8'h8e: begin
+                case (operand[7:6])
+                    0: length = operand[2:0] == 6 ? 4 : 2;
+                    1: length = 3;
+                    2: length = 4;
+                    default: length = 2;
+                endcase
+                if (op == 8'h8c || op == 8'h8e)
+                    known = !operand[5] && !(op == 8'h8e && operand[5:3] == 1);
+            end
+            8'h83: begin length = 3; known = operand[7:3] == 5'b11000; end
+            8'h80: begin length = 3; known = operand[7:3] == 5'b11111; end
+            8'hf3: begin length = 2; known = operand[7:0] == 8'hab; end
+            8'h50, 8'h51, 8'h52, 8'h53, 8'h54, 8'h55, 8'h56, 8'h57,
+            8'h58, 8'h59, 8'h5a, 8'h5b, 8'h5c, 8'h5d, 8'h5e, 8'h5f,
+            8'h1e, 8'hc3, 8'hfc, 8'hfd, 8'hfa, 8'h90: length = 1;
             default: begin length = 1; known = 0; end
         endcase
-        if ((op == 8'h31 || op == 8'h88 || op == 8'h89) && operand[7:6] != 3)
+        if (op == 8'h31 && operand[7:6] != 3)
             known = 0;
     end
     assign byte_ready = count == 0 || count < length;

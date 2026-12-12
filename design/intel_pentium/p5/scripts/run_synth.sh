@@ -10,7 +10,7 @@ yosys -p 'read_verilog -sv src/p5_code_read.sv src/p5_fetch.sv
   synth -top p5_fetch -run :fine
   check -assert
   stat'
-yosys -p 'read_verilog -sv src/p5_code_read.sv src/p5_fetch.sv src/p5_decode.sv src/p5_scalar.sv
+yosys -p 'read_verilog -sv src/p5_code_read.sv src/p5_fetch.sv src/p5_decode.sv src/p5_ea16.sv src/p5_scalar.sv
   synth -top p5_scalar -run :fine
   check -assert
   stat'

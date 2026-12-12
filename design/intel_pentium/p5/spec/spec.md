@@ -77,6 +77,30 @@ Relative branches use the IP after the entire instruction as their base.
 ASSUMPTION: Single-issue functional execution with 16-bit register state,
 a serialized byte collector and ready/valid byte port I/O. No P5 cycle
 timing or dual issue is inferred. The testbench supplies port responses.
-No memory operands, interrupts, protected mode, prefix handling, segment
+No interrupts, protected mode, general prefix handling, segment
 limit faults or exception delivery. The implementation covers execution
 within a real-mode segment, excluding sequential segment wrap.
+
+## Real-mode data and stack transactions
+
+Intel 241430-004 ch. 25 (MOV, CMP, CLD/STD, REP, STOS, PUSH, POP,
+CALL and RET) defines these 16-bit operations. Decode 8E register sources
+for ES, SS and DS, 88–8B register or memory MOV with 16-bit ModR/M,
+80 /7 register CMP, FC/FD, F3 AB, 50–5F, E8 and C3. Use DS except for
+BP-based addressing (SS), stack (SS) and string destinations (ES).
+Compute offsets modulo 65536 before adding the segment shifted left four.
+CALL pushes the sequential IP. PUSH SP stores the pre-decrement value,
+and POP SP uses the loaded value. REP STOSW updates CX and DI once per
+accepted store and retires once, including a zero-trip case.
+
+ASSUMPTION: A separate internal ready/valid data interface transfers a
+byte or little-endian word at a physical byte address, including unaligned
+words. Hold requests until accepted. Read data is valid on acceptance.
+This precedes cache and external bus integration. Exclude segment crossings,
+faults, interrupt inhibition after loading SS, A20 masking and code/data
+coherence. No general prefix or protected-mode support.
+
+For the BIOS subroutine prologues include 83 /0 register ADD with a
+sign-extended byte and all six arithmetic flags, PUSH DS (1E), and
+MOV between segment registers and r/m16 (8C/8E). Allow ES, SS, DS and
+reading CS. Reject writes to CS and unsupported segment indices.
