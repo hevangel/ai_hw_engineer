@@ -1,8 +1,8 @@
 # Intel Pentium family
 
 [Family tracker #385](https://github.com/hevangel/ai_hw_engineer/issues/385)
-covers the processor chips. The first implementation is a [P5 physical fetch path](p5/).
-No system, firmware, FPGA target or functioning CPU is included.
+covers the processor chips. The first implementation is a [P5 scalar subset](p5/).
+The firmware regression runs externally supplied bytes. Full CPU and system support remain open.
 
 ## Desktop member ledger
 

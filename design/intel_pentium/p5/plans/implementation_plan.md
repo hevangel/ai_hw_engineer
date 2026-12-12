@@ -14,3 +14,10 @@
 5. Compare retired state, exact next EIP and next instruction with an
    independent emulator and run historical software in a separate harness.
    Require that regression in run_all before claiming CPU verification.
+
+### First scalar checkpoint
+
+Separate the D1 byte collector from scalar writeback. Use a completed
+packet as the stall boundary for port I/O. Redirect physical fetch on
+taken branches and compare BIOS retirement against Unicorn before
+introducing a second decode slot or overlapping writes.

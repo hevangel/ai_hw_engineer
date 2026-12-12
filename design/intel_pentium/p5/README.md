@@ -6,8 +6,26 @@
 
 [p5_fetch](src/p5_fetch.sv) starts at physical FFFFFFF0h after reset.
 Its 8 KiB two-way code cache uses [p5_code_read](src/p5_code_read.sv)
-for uncached reads and 32-byte line fills. The output is a byte stream
-with backpressure and redirects. No instructions execute yet.
+for uncached reads and 32-byte line fills. [p5_decode](src/p5_decode.sv)
+collects unprefixed real-mode instructions. [p5_scalar](src/p5_scalar.sv)
+executes a small single-issue subset, including the reset far jump and
+the first conditional branch in the Bochs legacy BIOS. It stops before
+loading DS at F000:E0AB. No 386 or 486 core is instantiated.
 
-Run `./scripts/run_all.sh` here with Yosys, Verilator, Make and a C++
-compiler. The design has no dependency on the 386 or 486 cores.
+## Reproduce
+
+Use Yosys, Verilator, Make, a C++ compiler and Python 3 with Unicorn 2.1.4.
+From this directory, in a Python virtual environment, run
+
+```sh
+python3 -m pip install unicorn==2.1.4
+mkdir -p work
+curl -fL https://raw.githubusercontent.com/bochs-emu/Bochs/21643e717a713369c246095d49a422fea3c6ed80/bochs/bios/BIOS-bochs-legacy -o work/BIOS-bochs-legacy
+export P5_BIOS="$PWD/work/BIOS-bochs-legacy"
+./scripts/run_all.sh
+```
+
+Alternatively set `P5_BIOS` to an existing copy. The oracle checks SHA-256
+`ea664bfc414327ee0eff5b62484804774ccf95ddebf87c1e982d3d63aceeef62`.
+Use `./scripts/run_scalar.sh` for only the firmware and directed instruction
+tests. The generated ROM images and traces stay under ignored `work/`.

@@ -1,0 +1,46 @@
+module p5_decode_props (
+    input logic clk, rst_n, byte_valid, accept,
+    input logic [7:0] byte_data,
+    input logic [31:0] byte_addr
+);
+    logic byte_ready, valid, unsupported;
+    logic [31:0] pc, operand;
+    logic [7:0] op;
+    logic [2:0] length;
+    p5_decode dut (.*);
+
+    logic started = 0;
+    logic hold, clear;
+    logic [76:0] previous;
+    logic [2:0] received;
+    logic [31:0] first_addr;
+    logic [7:0] first_op;
+    always_ff @(posedge clk) begin
+        started <= 1;
+        hold <= rst_n && (unsupported || (valid && !accept));
+        clear <= !rst_n || (valid && accept);
+        previous <= {valid, unsupported, pc, operand, op, length};
+        if (!rst_n || (valid && accept)) received <= 0;
+        else if (byte_valid && byte_ready) begin
+            received <= received + 1'b1;
+            if (received == 0) begin
+                first_addr <= byte_addr;
+                first_op <= byte_data;
+            end
+        end
+    end
+    always_comb begin
+        if (!started) assume (!rst_n);
+        else begin
+            assert (received <= 5);
+            if (hold) assert ({valid, unsupported, pc, operand, op, length} == previous);
+            if (clear) assert (byte_ready && !valid && !unsupported);
+            if (valid || unsupported) begin
+                assert (!byte_ready && valid != unsupported);
+                assert (received == length && length != 0);
+                assert (pc == first_addr && op == first_op);
+            end
+            if (received == 5) assert (valid && op == 8'hea);
+        end
+    end
+endmodule

@@ -57,3 +57,26 @@ Choose invalid way 0 first, update LRU on hits and fills, and wait for the
 whole burst before delivering bytes. These are integration choices, not
 claims about cycle timing. No snoops, INIT, page attributes, segment limit
 checks, full reset register file or instruction decoding are modeled.
+
+## Real-mode D1 and first scalar execution path
+
+Intel [241430-004](https://www.ardent-tool.com/CPU/docs/Intel/Pentium/241430-004.pdf)
+vol. 3 ch. 25, entries JMP, Jcc, MOV, XOR, CMP, CLI, IN, OUT and NOP
+define encodings and effects. Vol. 1 table 4-2 and §4.3 give the reset
+CS cache and the first far transfer. Start CS:IP at F000:FFF0 with hidden
+base FFFF0000h, FLAGS=2 and low GPR words zero except DX=0517h (D1).
+An immediate far jump reloads the base even if CS is unchanged.
+
+Accept unprefixed EA ptr16:16, E9 rel16, EB/74/75/73 rel8, B0–BF
+immediates, register-only 88/89/31, 3C imm8, E4/E6 imm8, FA and 90.
+The decoder holds a complete packet while stalled. Unsupported encodings
+stop at their starting PC without retiring. This is a model boundary,
+not a hardware exception. XOR leaves undefined AF clear in this model.
+Relative branches use the IP after the entire instruction as their base.
+
+ASSUMPTION: Single-issue functional execution with 16-bit register state,
+a serialized byte collector and ready/valid byte port I/O. No P5 cycle
+timing or dual issue is inferred. The testbench supplies port responses.
+No memory operands, interrupts, protected mode, prefix handling, segment
+limit faults or exception delivery. The implementation covers execution
+within a real-mode segment, excluding sequential segment wrap.
