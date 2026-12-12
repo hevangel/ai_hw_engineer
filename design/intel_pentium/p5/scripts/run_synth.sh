@@ -5,3 +5,8 @@ yosys -p 'read_verilog -sv src/p5_code_read.sv
   synth -noabc -top p5_code_read
   check -assert
   stat'
+# Keep the two data and tag arrays as memories.
+yosys -p 'read_verilog -sv src/p5_code_read.sv src/p5_fetch.sv
+  synth -top p5_fetch -run :fine
+  check -assert
+  stat'

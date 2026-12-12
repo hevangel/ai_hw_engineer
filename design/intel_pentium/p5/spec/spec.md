@@ -36,3 +36,24 @@ No external reset timing, address pipelining, backoff, parity, snoops,
 exceptions, cache policy generation, tag installation or instruction
 execution yet. Recheck the interface against real instruction streams before
 CPU sign-off.
+
+## p5_fetch
+
+Intel 241428-003 §4.3 table 4-2 gives CS base FFFF0000h plus EIP
+FFF0h after RESET. Start the physical byte cursor at FFFFFFF0h. CR0 resets
+to 60000010h so line allocation starts disabled. Per §3.7.3 table 3-2,
+disabling fills still permits hits. Section 3.7.1 specifies 128 sets of
+two 32-byte lines with a valid bit per code line and LRU per set.
+Use address bits 31:12 as tag, 11:5 as set, 4:3 as quadword and 2:0
+as byte. RESET invalidates all lines.
+
+ASSUMPTION: Physical address redirects and fill_enable writes are internal
+inputs pending decode, translation and CR0 integration. Apply fill_we on a
+clock edge to change policy for subsequent requests. The byte stream uses
+valid/ready and advances by one on acceptance. Redirect overrides acceptance
+and immediately masks stale bytes. Drain any outstanding bus transaction
+without installing its result, including when redirect coincides with done.
+Choose invalid way 0 first, update LRU on hits and fills, and wait for the
+whole burst before delivering bytes. These are integration choices, not
+claims about cycle timing. No snoops, INIT, page attributes, segment limit
+checks, full reset register file or instruction decoding are modeled.
