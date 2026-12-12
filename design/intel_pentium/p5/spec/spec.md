@@ -125,3 +125,19 @@ DI, E2 LOOP, 81 /0 register ADD, A2/A3 and direct C6/C7 /0 stores.
 Data writes can transfer a full dword. Shift counts are masked to five
 bits. Preserve flags for count zero and compare only defined flags after
 shifts. No general 32-bit address-size handling yet.
+
+## Keyboard, clock and interrupt-controller initialization
+
+Intel 241430-004 ch. 25 IN, MOV, SHL/SHR, ADD, AND, OR, MUL and IMUL.
+EC reads a byte from the full DX port into AL on acceptance. A0/A1 use
+DS with a direct 16-bit offset. Add register forms of 00, 09, 80 /4,
+C0 /5, C1 /4, F6 /4 and accumulator AND 25. Operand-size override 66
+supports register 01, 89, 6B, F7 /4, B8–BF and direct 89 stores.
+IMUL sign-extends imm8, truncates to 32 bits and sets CF and OF when
+the signed product does not fit. MUL publishes the unsigned double-width
+product with CF and OF indicating a nonzero upper half. Other arithmetic
+flags after multiply are undefined.
+
+ASSUMPTION: multiply is combinational for scalar testing. The testbench
+models keyboard responses and fixed BCD CMOS time, without physical
+peripheral timing, and returns zero for absent serial and parallel ports.

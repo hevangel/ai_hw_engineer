@@ -48,3 +48,10 @@ to the independent trace before tackling operand-size overrides.
   Windows 95 desktop. Record media hashes, commands, logs and smoke-test
   evidence. Use copies of authorized disks and exclude media from Git.
   Results from other CPU models cannot satisfy these checks.
+
+### Keyboard and interrupt-controller checkpoint
+
+Exercise full DX byte input, independent keyboard response queues, RTC
+conversion and PIC programming. Use the exact delay loops in both BIOS
+paths. Check port direction, number and value against the emulator, plus
+explicit command sequences and arithmetic edge cases.

@@ -50,3 +50,14 @@ from REP STOSD. The oracle tracks flags with undefined results across
 subsequent instructions until they are defined again. The conditions
 fixture checks short and near branches against arithmetic flag patterns,
 INC/DEC carry preservation, overflow and masked shift counts.
+
+## Keyboard, RTC and PIC
+
+Run all 8,191 keyboard delay iterations without patching the ROM or
+skipping retirements. The Python oracle responds to port commands, while
+the RTL testbench independently checks a nine-command sequence and queues
+six response bytes. Require all responses consumed. Verify every I/O
+event against the trace, including the DX port and returned value. Require
+the ten PIC programming writes in order. Model RTC time 12:34:56 BCD and
+check the resulting tick count via the memory trace. Separately test
+signed and unsigned multiply, shift counts, register halves and DX input.

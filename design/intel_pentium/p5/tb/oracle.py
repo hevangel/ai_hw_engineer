@@ -17,8 +17,37 @@ def generate(rom, name, response, stop):
     cpu.mem_write(0xf0000, rom)
     cpu.reg_write(x.UC_X86_REG_CS, 0xf000)
     cpu.reg_write(x.UC_X86_REG_DX, 0x517)
-    cpu.hook_add(UC_HOOK_INSN, lambda *args: response, None, 1, 0, x.UC_X86_INS_IN)
-    writes = []
+    # The port model supplies a deterministic RTC and an empty keyboard
+    # until a controller or keyboard command queues its response.
+    events = []
+    pending = []
+    cmos = 0
+
+    def port_in(uc, port, size, user):
+        if port == 0x64:
+            value = int(bool(pending))
+        elif port == 0x60:
+            value = pending.pop(0)
+        elif port == 0x71:
+            value = {15: response, 4: 0x12, 2: 0x34, 0: 0x56}.get(cmos, 0)
+        else:
+            value = 0
+        events.append((1, port, value))
+        return value
+
+    def port_out(uc, port, size, value, user):
+        nonlocal cmos
+        if port == 0x70:
+            cmos = value & 127
+        if port in (0x60, 0x64):
+            pending.extend({
+                (0x64, 0xaa): [0x55], (0x64, 0xab): [0],
+                (0x60, 0xff): [0xfa, 0xaa], (0x60, 0xf5): [0xfa],
+                (0x60, 0xf4): [0xfa],
+            }.get((port, value), []))
+        events.append((2, port, value))
+
+    cpu.hook_add(UC_HOOK_INSN, port_in, None, 1, 0, x.UC_X86_INS_IN)
     transactions = []
 
     def memory(uc, access, address, size, value, user):
@@ -28,17 +57,16 @@ def generate(rom, name, response, stop):
         transactions.append((len(rows), int(write), address, size, value))
 
     cpu.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, memory)
-    cpu.hook_add(UC_HOOK_INSN, lambda uc, port, size, val, user: writes.append((port, val)),
-                 None, 1, 0, x.UC_X86_INS_OUT)
+    cpu.hook_add(UC_HOOK_INSN, port_out, None, 1, 0, x.UC_X86_INS_OUT)
     pc = 0xffff0  # Unicorn real mode lacks the hidden high reset CS base.
     read = cpu.reg_read
     rows = []
     mask = 0xffff
-    for n in range(10000):
+    for n in range(500000):
         if pc == stop:
             break
         opcode = cpu.mem_read(pc, 1)[0]
-        writes.clear()
+        events.clear()
         # Unicorn single-steps REP iterations. Group them into one retirement.
         for _ in range(65537):
             cpu.emu_start(pc, 0, count=1)
@@ -51,19 +79,33 @@ def generate(rom, name, response, stop):
         after = (cs << 4) + ip
         regs = sum((read(reg) & 0xffff) << (16*i) for i, reg in enumerate(REGS))
         high = sum((read(reg) >> 16) << (16*i) for i, reg in enumerate(REGS))
-        if opcode in (0x24, 0x30, 0x31, 0x84, 0x85):
+        if opcode in (0x09, 0x24, 0x25, 0x30, 0x31, 0x84, 0x85) or (
+                opcode == 0x80 and cpu.mem_read(pc+1, 1)[0] >> 3 & 7 == 4):
             mask = 0xffef
-        elif opcode == 0x66:
+        elif opcode in (0xc0, 0xc1, 0x66):
             sub, _, count = cpu.mem_read(pc+1, 3)
-            if sub == 0x31 or count & 31 == 1:
+            if opcode != 0x66:
+                count = cpu.mem_read(pc+2, 1)[0]
+                sub = opcode
+            if sub == 0x31:
                 mask = 0xffef
-            elif count & 31:
-                mask = 0xf7ef
-        elif opcode in (0x3c, 0x80, 0x81, 0x83) or 0x40 <= opcode <= 0x4f:
+            elif sub == 0x01:
+                mask = 0xffff
+            elif sub in (0xf7, 0x6b):
+                mask = 0xff2b
+            elif sub in (0xc0, 0xc1) and count & 31:
+                mask = 0xffef if count & 31 == 1 else 0xf7ef
+                if count & 31 >= {0xc0: 8, 0xc1: 16, 0x66: 32}[opcode]:
+                    mask &= ~1
+        elif opcode == 0xf6:
+            mask = 0xff2b
+        elif opcode in (0, 0x3c, 0x80, 0x81, 0x83):
             mask = 0xffff
-        port, value = writes[0] if writes else (0, 0)
+        elif 0x40 <= opcode <= 0x4f:
+            mask |= 0x8d4
+        event, port, value = events[0] if events else (0, 0, 0)
         rows.append((pc if n else 0xfffffff0, opcode, after, cs, ip, regs,
-                     read(x.UC_X86_REG_EFLAGS), len(writes), port, value,
+                     read(x.UC_X86_REG_EFLAGS), event, port, value,
                      read(x.UC_X86_REG_DS), read(x.UC_X86_REG_ES), read(x.UC_X86_REG_SS),
                      len(transactions), high, mask))
         pc = after
@@ -80,8 +122,8 @@ def generate(rom, name, response, stop):
 bios = Path(sys.argv[1]).read_bytes()
 if hashlib.sha256(bios).hexdigest() != ROM_HASH:
     sys.exit("Expected pinned BIOS-bochs-legacy, see README.md")
-generate(bios, "cold", 0, 0xf04f7)
-generate(bios, "warm", 13, 0xf04f7)
+generate(bios, "cold", 0, 0xf9ec6)
+generate(bios, "warm", 13, 0xf9ec6)
 # Cross a quadword boundary, exercise AH/CH, negative rel8, signed overflow,
 # a skipped unsupported byte, and stop at an invalid MOV to CS.
 fixture = bytearray(65536)
@@ -127,3 +169,15 @@ for al, immediate in ((0, 0), (0, 1), (0x80, 1), (0x7f, 0xff), (4, 1)):
 code.extend(bytes.fromhex("b8 ff 7f 40 48 b8 ff ff 40 48 66 c1 e0 01 66 c1 e0 20 f4"))
 fixture[0x107:0x107+len(code)] = code
 generate(bytes(fixture), "conditions", 0, 0xf0107 + len(code) - 1)
+
+# DX-port input with a nonzero high byte. Exercise signed truncation,
+# full EDX:EAX products, addition flags and shifts.
+code = bytes.fromhex("""
+    ba 64 12 b8 ff ff ec b0 ff b3 02 f6 e3 00 d8
+    b8 01 80 c1 e0 01 c1 e0 20 b0 81 c0 e8 01 c0 e8 08
+    66 b8 ff ff ff 7f 66 6b c8 fe 66 6b d1 ff
+    66 b8 ff ff ff ff 66 bb ff ff ff ff 66 f7 e3
+    66 01 d0 66 89 c1 66 89 0e 80 04 a0 81 04 a1 82 04 f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "arithmetic", 0, 0xf0107 + len(code) - 1)

@@ -14,6 +14,13 @@ module tb_scalar;
     logic [31:0] mem_addr, mem_out;
     logic [15:0] mem_in, ds, es, ss;
     logic [7:0] ram [0:1048575];
+    localparam logic [8:0] COMMANDS [9] = '{
+        9'h1aa, 9'h1ab, 9'h1ae, 9'h1a8, 9'h0ff, 9'h0f5, 9'h160, 9'h061, 9'h0f4
+    };
+    localparam logic [15:0] PIC [10] = '{
+        16'h2011, 16'ha011, 16'h2108, 16'ha170, 16'h2104,
+        16'ha102, 16'h2101, 16'ha101, 16'h21b8, 16'ha18f
+    };
     p5_scalar dut (.*);
 
     task automatic tick;
@@ -32,7 +39,10 @@ module tb_scalar;
         logic [15:0] expected_cs, expected_ip, expected_flags;
         logic [127:0] expected_gpr, expected_high;
         logic [7:0] opcode, stop_op, out_value;
-        logic write_expected;
+        logic [1:0] event_type;
+        logic [15:0] replies;
+        logic [7:0] cmos_index;
+        integer pending, commands, pic_count;
         $readmemh({"work/",name,".hex"}, rom);
         for (int i=0; i<65536; i++) ram[983040+i] = rom[i];
         fd = $fopen({"work/",name,".trace"}, "r");
@@ -40,6 +50,11 @@ module tb_scalar;
             $fatal(1, "missing trace %s", name);
         mfd = $fopen({"work/",name,".mem"}, "r");
         if (mfd == 0) $fatal(1, "missing memory trace");
+        pending = 0;
+        commands = 0;
+        pic_count = 0;
+        replies = 0;
+        cmos_index = 0;
         transactions = 0;
         waits = 0;
         mem_ready = 0;
@@ -52,7 +67,7 @@ module tb_scalar;
         for (int n=0; n<=count; n++) begin
             while (!retire && !unsupported) begin
                 cycles++;
-                if (cycles > 200000) $fatal(1, "timeout %s %d", name,n);
+                if (cycles > 10000000) $fatal(1, "timeout %s %d", name,n);
                 if (!ads_n && (!cache_n || be_n != 0 ||
                     (addr[31:16] != 16'hffff && addr[31:16] != 16'h000f)))
                     $fatal(1, "bad ROM read %h", addr);
@@ -86,6 +101,18 @@ module tb_scalar;
                     end
                 end else if (waits != 0) $fatal(1,"request dropped");
                 if (io_valid) begin
+                    case (port)
+                        16'h64: io_in = {7'b0, pending != 0};
+                        16'h60: io_in = replies[7:0];
+                        16'h71: case (cmos_index)
+                            15: io_in = response;
+                            4: io_in = 8'h12;
+                            2: io_in = 8'h34;
+                            0: io_in = 8'h56;
+                            default: io_in = 0;
+                        endcase
+                        default: io_in = 0;
+                    endcase
                     stalled++;
                     if (stalled == 3) io_ready = 1;
                 end
@@ -105,14 +132,42 @@ module tb_scalar;
             end
             if ($fscanf(fd,"%h %h %h %h %h %h %h %h %h %h %h %h %h %h %h %h",expected_pc,opcode,
                 expected_next,expected_cs,expected_ip,expected_gpr,expected_flags,
-                write_expected,out_port,out_value,expected_ds,expected_es,expected_ss,
+                event_type,out_port,out_value,expected_ds,expected_es,expected_ss,
                 expected_count,expected_high,mask) != 16) $fatal(1,"short trace");
             if (!retire || unsupported || pc != expected_pc || next_pc != expected_next ||
                 op != opcode) $fatal(1,"%s step %d PC %h opcode %h next %h",name,n,pc,op,next_pc);
-            if ((io_valid && io_write) != write_expected ||
-                (write_expected && (port != out_port || io_out != out_value)) ||
-                (opcode == 8'he4 && (!io_valid || io_write || port != 16'h71)) ||
-                (io_valid && stalled != 3)) $fatal(1,"I/O mismatch %h",pc);
+            if (io_valid != (event_type != 0) ||
+                (io_valid && (io_write != (event_type == 2) || port != out_port ||
+                 (io_write ? io_out : io_in) != out_value || stalled != 3)))
+                $fatal(1,"I/O mismatch %h port %h",pc,port);
+            if (io_valid && io_write) begin
+                case (port)
+                    16'h70: cmos_index = io_out & 8'h7f;
+                    16'h60, 16'h64: begin
+                        if (pending != 0 || commands >= 9 ||
+                            COMMANDS[commands] != {port[2],io_out})
+                            $fatal(1,"unexpected keyboard command %h at %h",io_out,pc);
+                        case (commands)
+                            0: begin replies = 16'h55; pending = 1; end
+                            1: begin replies = 0; pending = 1; end
+                            4: begin replies = 16'haafa; pending = 2; end
+                            5,8: begin replies = 16'hfa; pending = 1; end
+                            default: ;
+                        endcase
+                        commands++;
+                    end
+                    16'h20, 16'h21, 16'ha0, 16'ha1: begin
+                        if (pic_count >= 10 || PIC[pic_count] != {port[7:0],io_out})
+                            $fatal(1,"unexpected PIC write %h:%h",port,io_out);
+                        pic_count++;
+                    end
+                    default: ;
+                endcase
+            end else if (io_valid && port == 16'h60) begin
+                if (pending == 0) $fatal(1,"keyboard response underflow");
+                pending--;
+                replies = replies >> 8;
+            end
             tick();
             mem_ready = 0;
             io_ready = 0;
@@ -124,6 +179,9 @@ module tb_scalar;
                 gpr_hi != expected_high || ((flags ^ expected_flags) & mask) != 0)
                 $fatal(1,"%s step %d CS:IP %h:%h GPR %h FLAGS %h",name,n,cs,ip,gpr,flags);
         end
+        if ((name == "cold" || name == "warm") &&
+            (commands != 9 || pending != 0 || pic_count != 10))
+            $fatal(1,"incomplete keyboard or PIC initialization");
         $fclose(fd);
         $fclose(mfd);
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
@@ -135,6 +193,7 @@ module tb_scalar;
         run("stack", 0);
         run("address", 0);
         run("conditions", 0);
+        run("arithmetic", 0);
         $finish;
     end
 endmodule
