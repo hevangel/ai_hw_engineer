@@ -194,3 +194,12 @@ For cursor setup, implement Intel 241430-004 ch. 25 IMUL F7 /5
 Set OF and CF if the result cannot be sign extended from AX. SF, ZF,
 AF and PF are undefined. Include SHL C0 /4 on byte registers with a
 masked immediate count. Zero count preserves flags and destination.
+
+## Font transfer
+
+Intel 241430-004 ch. 25 specifies SUB AL/AX,imm (2C/2D), ADD
+r16,r/m16 (03), near indirect JMP through CS memory (2E FF /4)
+and REP MOVSB (F3 A4). For each iteration, read DS:SI then write
+ES:DI, adjust both offsets by +1 or -1 according to DF and decrement
+CX. With zero count, perform no data transfer. Preserve arithmetic
+flags on the jump and string copy. Fault restart remains open.

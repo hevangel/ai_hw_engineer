@@ -145,7 +145,7 @@ def generate(rom, name, response, stop, vga=None):
                 mask = 0xffef if count == 1 else 0xf7ef
                 if count >= 16:
                     mask &= ~1
-        elif opcode in (0, 1, 2, 5, 0x38, 0x3a, 0x3b, 0x3c, 0x3d, 0x80, 0x81, 0x83):
+        elif opcode in (0, 1, 2, 3, 5, 0x2c, 0x2d, 0x38, 0x3a, 0x3b, 0x3c, 0x3d, 0x80, 0x81, 0x83):
             mask = 0xffff
         elif 0x40 <= opcode <= 0x4f or opcode == 0xfe:
             mask |= 0x8d4
@@ -175,7 +175,7 @@ if vga is not None and hashlib.sha256(vga).hexdigest() != (
 if vga:
     Path("work/vga.hex").write_text("".join(f"{b:02x}\n" for b in vga))
 for name, response in (("cold", 0), ("warm", 13)):
-    generate(bios, name, response, 0xc385f if vga else 0xf0c47, vga)
+    generate(bios, name, response, 0xc0234 if vga else 0xf0c47, vga)
 # Cross a quadword boundary, exercise AH/CH, negative rel8, signed overflow,
 # a skipped unsupported byte, and stop at an invalid MOV to CS.
 fixture = bytearray(65536)
@@ -258,3 +258,14 @@ code = bytes.fromhex("""
 """)
 fixture[0x107:0x107+len(code)] = code
 generate(bytes(fixture), "palette", 0, 0xf0107 + len(code) - 1)
+
+# REP MOVSB with overlap, zero count and backward traversal. Jump
+# through CS:[BX] to skip HLT. Check subtractions across signed limits.
+code = bytes.fromhex("""
+    b8 00 80 2d 01 00 b0 80 2c 01 bb 00 03 89 07 03 07
+    be 00 03 bf 01 03 b9 04 00 fc f3 a4 f3 a4 fd
+    b9 03 00 bf 10 03 f3 a4 fc bb 00 04 2e ff 27 f4 90 f4
+""")
+fixture[0x107:0x107+len(code)] = code
+fixture[0x400:0x402] = (0x107 + len(code) - 2).to_bytes(2, "little")
+generate(bytes(fixture), "font", 0, 0xf0107 + len(code) - 1)

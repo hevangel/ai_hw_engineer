@@ -95,3 +95,8 @@ For the VGA path, count 768 accepted DAC bytes and verify each of the
 and width in the BIOS data area. Run directed TEST and LODSB fixtures,
 signed IMUL cases with and without overflow and byte shifts including
 a masked zero count. Ignore undefined flags until overwritten.
+
+Check overlapping forward copies, reverse copies and zero count under
+wait states. Verify an indirect jump reads CS and skips a sentinel.
+Expect 256 glyphs of 16 bytes each with 32-byte spacing, comparing the
+destination addresses and bytes to the ROM in addition to the trace.

@@ -45,12 +45,13 @@ module tb_scalar;
         logic [1:0] event_type;
         logic [15:0] replies;
         logic [7:0] cmos_index;
-        integer pending, commands, pic_count, attributes, dac_bytes, cells, checksum_reads;
+        integer pending, commands, pic_count, attributes, dac_bytes, cells, font_bytes, checksum_reads;
         logic with_vga;
         with_vga = $test$plusargs("vga") && (name == "cold" || name == "warm");
         attributes = 0;
         dac_bytes = 0;
         cells = 0;
+        font_bytes = 0;
         checksum_reads = 0;
         for (int i=0; i<983040; i++) ram[i] = 0;
         $readmemh({"work/",name,".hex"}, rom);
@@ -97,6 +98,12 @@ module tb_scalar;
                     if (waits == 3) begin
                         mem_ready = 1;
                         if (write_mem) begin
+                            if (with_vga && mem_addr >= 32'ha0000 && mem_addr < 32'hb0000) begin
+                                if (mem_addr != 32'ha0000 + (font_bytes/16)*32 + font_bytes%16 ||
+                                    size != 1 || mem_out[7:0] != ram[32'hc258a + font_bytes])
+                                    $fatal(1,"bad glyph byte %d at %h",font_bytes,mem_addr);
+                                font_bytes++;
+                            end
                             if (with_vga && mem_addr >= 32'hb8000 && mem_addr < 32'hc0000) begin
                                 if (mem_addr != 32'hb8000 + cells*2 || size != 2 || mem_out != 32'h720)
                                     $fatal(1,"bad text clear at %h",mem_addr);
@@ -219,6 +226,7 @@ module tb_scalar;
             ram[20'h449] != 3 || {ram[20'h44b],ram[20'h44a]} != 80))
             $fatal(1,"bad mode %h columns %h DAC %d cells %d",
                    ram[20'h449],ram[20'h44a],dac_bytes,cells);
+        if (with_vga && font_bytes != 4096) $fatal(1,"font length %d",font_bytes);
         $fclose(fd);
         $fclose(mfd);
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
@@ -233,6 +241,7 @@ module tb_scalar;
         run("arithmetic", 0);
         run("frames", 0);
         run("palette", 0);
+        run("font", 0);
         $finish;
     end
 endmodule

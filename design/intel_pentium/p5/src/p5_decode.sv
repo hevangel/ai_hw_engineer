@@ -19,12 +19,12 @@ module p5_decode (
         known = 1;
         case (op)
             8'hea: length = 5;
-            8'h05, 8'h68, 8'h0d, 8'h3d, 8'h25, 8'ha0, 8'ha1, 8'ha2, 8'ha3, 8'he8, 8'he9, 8'hb8, 8'hb9, 8'hba, 8'hbb, 8'hbc, 8'hbd, 8'hbe, 8'hbf:
+            8'h2d, 8'h05, 8'h68, 8'h0d, 8'h3d, 8'h25, 8'ha0, 8'ha1, 8'ha2, 8'ha3, 8'he8, 8'he9, 8'hb8, 8'hb9, 8'hba, 8'hbb, 8'hbc, 8'hbd, 8'hbe, 8'hbf:
                 length = 3;
-            8'h01, 8'h0c, 8'hcd, 8'h38, 8'h6a, 8'ha8, 8'h00, 8'h08, 8'h09, 8'he2, 8'h30, 8'h31, 8'h84, 8'h85, 8'h24, 8'h3c, 8'he4, 8'he6, 8'heb,
+            8'h2c, 8'h01, 8'h0c, 8'hcd, 8'h38, 8'h6a, 8'ha8, 8'h00, 8'h08, 8'h09, 8'he2, 8'h30, 8'h31, 8'h84, 8'h85, 8'h24, 8'h3c, 8'he4, 8'he6, 8'heb,
             8'hb0, 8'hb1, 8'hb2, 8'hb3, 8'hb4, 8'hb5, 8'hb6, 8'hb7:
                 length = 2;
-            8'h02, 8'h3a, 8'h3b, 8'h88, 8'h89, 8'h8a, 8'h8b, 8'h8c, 8'h8e, 8'h8d, 8'hff, 8'hc5: begin
+            8'h02, 8'h03, 8'h3a, 8'h3b, 8'h88, 8'h89, 8'h8a, 8'h8b, 8'h8c, 8'h8e, 8'h8d, 8'hff, 8'hc5: begin
                 case (operand[7:6])
                     0: length = operand[2:0] == 6 ? 4 : 2;
                     1: length = 3;
@@ -61,7 +61,8 @@ module p5_decode (
             8'hc0: begin length = 3; known = operand[7:4] == 4'b1110; end
             8'h2e: begin
                 length = 3;
-                known = operand[7:0] == 8'h8a && operand[15:14] != 3;
+                known = operand[15:14] != 3 && (operand[7:0] == 8'h8a ||
+                        (operand[7:0] == 8'hff && operand[13:11] == 4));
                 case (operand[15:14])
                     0: if (operand[10:8] == 6) length = 5;
                     1: length = 4;
@@ -98,7 +99,7 @@ module p5_decode (
             8'h80: begin length = 3; known = operand[7:3] == 5'b11111 || operand[7:3] == 5'b11100; end
             8'hf3: begin
                 length = operand[7:0] == 8'h66 ? 3 : 2;
-                known = operand[7:0] == 8'hab || operand[15:0] == 16'hab66;
+                known = operand[7:0] == 8'ha4 || operand[7:0] == 8'hab || operand[15:0] == 16'hab66;
             end
             8'h50, 8'h51, 8'h52, 8'h53, 8'h54, 8'h55, 8'h56, 8'h57,
             8'h58, 8'h59, 8'h5a, 8'h5b, 8'h5c, 8'h5d, 8'h5e, 8'h5f,

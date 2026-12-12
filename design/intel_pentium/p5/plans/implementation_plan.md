@@ -85,3 +85,9 @@ a single read and preserves the destination for all displacement lengths.
 
 Exercise cursor arithmetic through the start of nested INT 10h font
 selection. Compare signed IMUL boundary cases and high-byte shifts.
+
+### VGA font transfer
+
+Reuse the two-access latch for MOVSB. Advance the indices on accepted
+writes only. Follow the firmware's CS-relative jump table and check
+font transfers at A0000h. Stop at POPF before returning from INT 10h.
