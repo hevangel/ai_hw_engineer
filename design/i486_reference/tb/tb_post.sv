@@ -1,7 +1,7 @@
 // Bochs legacy BIOS cold POST and optional VGA and FreeDOS boot.
-module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486);
-    localparam bit WINDOWS = WINDOWS_DISK != 0;
-    localparam int RAM_SIZE = WINDOWS ? 8 * 1024 * 1024 : 1024 * 1024;
+module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486, parameter bit DOOM = 0);
+    localparam bit WINDOWS = WINDOWS_DISK != 0 || DOOM;
+    localparam int RAM_SIZE = (DOOM ? 16 : WINDOWS ? 8 : 1) * 1024 * 1024;
     localparam int RAM_ADDRESS_BITS = $clog2(RAM_SIZE);
     logic clk = 0;
     logic rst_n = 0;
@@ -25,6 +25,13 @@ module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486);
     logic [7:0] vga_misc, vga_mask;
     logic vga_attr_data, vga_retrace;
     int vga_writes;
+    int cycle;
+    int dac_index;
+    // The optional Doom capture is the only reader of these values.
+    /* verilator lint_off UNUSEDSIGNAL */
+    string frame_prefix;
+    logic [7:0] vga_palette [768];
+    /* verilator lint_on UNUSEDSIGNAL */
     logic pic_done, vga_entered, banner_done, int19_entered, boot_sector_entered;
     logic disk_present, ata_selected, read_mbr, unused_ata_irq;
     logic [31:0] ata_rdata;
@@ -197,6 +204,23 @@ module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486);
             .chain_four(vga_seq[4][3]),
             .rdata(vga_plane_data)
         );
+        if (DOOM) begin : capture
+            always @(negedge clk) begin
+                if (rst_n && ram['h449] == 8'h13 && cycle % 2_500_000 == 0) begin
+                    int fd;
+                    fd = $fopen($sformatf("%s-%09d.raw", frame_prefix, cycle), "wb");
+                    assert (fd != 0) else $fatal(1, "could not create VGA capture");
+                    // Sequencer, CRTC, 256 RGB DAC entries, then four 64 KiB planes.
+                    for (int i = 0; i < 32; i++) $fwrite(fd, "%c", vga_seq[i]);
+                    for (int i = 0; i < 32; i++) $fwrite(fd, "%c", vga_crtc[i]);
+                    for (int i = 0; i < 768; i++) $fwrite(fd, "%c", vga_palette[i]);
+                    for (int p = 0; p < 4; p++)
+                        for (int i = 0; i < 65536; i++)
+                            $fwrite(fd, "%c", planes.plane[p][i]);
+                    $fclose(fd);
+                end
+            end
+        end
     end else begin : flat_vga
         assign vga_plane_data = '0;
     end
@@ -213,7 +237,7 @@ module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486);
             8'h14: return 8'h02;
             8'h15: return WINDOWS ? 8'h80 : 8'h00;
             8'h16: return WINDOWS ? 8'h02 : 8'h00;
-            8'h18, 8'h31: return WINDOWS ? 8'h1c : 8'h00;
+            8'h18, 8'h31: return DOOM ? 8'h3c : WINDOWS ? 8'h1c : 8'h00;
             8'h3d: return disk_present ? 8'h02 : 8'h00; // Hard disk first.
             8'h3f: return disk_present ? 8'h01 : 8'h00; // Skip the boot menu delay.
             default: return 8'h00;
@@ -363,6 +387,7 @@ module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486);
             vga_attr_data <= 0;
             vga_retrace <= 0;
             vga_writes <= 0;
+            dac_index <= 0;
             for (int i = 0; i < 32; i++) begin
                 vga_seq[i] <= '0;
                 vga_crtc[i] <= '0;
@@ -467,6 +492,11 @@ module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486);
                                         16'h3c4: seq_index <= data[4:0];
                                         16'h3c5: vga_seq[mem_be[0] ? mem_wdata[4:0] : seq_index] <= data;
                                         16'h3c6: vga_mask <= data;
+                                        16'h3c8: if (DOOM) dac_index <= 3 * int'(data);
+                                        16'h3c9: if (DOOM) begin
+                                            vga_palette[dac_index] <= data;
+                                            dac_index <= dac_index == 767 ? 0 : dac_index + 1;
+                                        end
                                         16'h3ce: gc_index <= data[4:0];
                                         16'h3cf: vga_gc[mem_be[2] ? mem_wdata[20:16] : gc_index] <= data;
                                         16'h3b4, 16'h3d4: crtc_index <= data[4:0];
@@ -563,6 +593,9 @@ module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486);
     initial begin
         string image_path, vga_path;
         int max_cycles;
+        if (DOOM)
+            assert ($value$plusargs("frame=%s", frame_prefix))
+                else $fatal(1, "Doom capture requires a frame prefix");
         assert ($value$plusargs("rom=%s", image_path)) else $fatal(1, "missing BIOS path");
         $readmemh(image_path, rom);
         vga_present = $value$plusargs("vga=%s", vga_path);
@@ -588,7 +621,7 @@ module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486);
         int19_entered = 0;
         boot_sector_entered = 0;
 
-        for (int cycle = 0; cycle < max_cycles; cycle++) begin
+        for (cycle = 0; cycle < max_cycles; cycle++) begin
             #1 clk = 1;
             #1 clk = 0;
             if (CPU == 80486 && shutdown && (state_word(34) & 32'h8000_0000) == 0) begin
@@ -611,7 +644,10 @@ module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486);
             assert ((!halted || (WINDOWS && boot_sector_entered)) && !shutdown && (WINDOWS || ferr_n))
                 else $fatal(1, "POST stopped at %08x:%08x, HLT=%b shutdown=%b, retired=%0d, sectors=%0d",
                             state_word(17), state_word(8), halted, shutdown, retired, sectors_read);
-            if (trace_io && WINDOWS && cycle % 5_000_000 == 0)
+            if (DOOM && cycle % 5_000_000 == 0)
+                $display("Doom clock %0d: CS base=%08x EIP=%08x sectors=%0d mode=%02x",
+                         cycle, state_word(17), state_word(8), sectors_read, ram['h449]);
+            else if (trace_io && WINDOWS && cycle % 5_000_000 == 0)
                 $display("Windows clock %0d: CS base=%08x EIP=%08x CR0=%08x sectors=%0d VGA writes=%0d",
                          cycle, state_word(17), state_word(8), state_word(34), sectors_read, graphics_writes);
             if (retire) begin
@@ -682,7 +718,7 @@ module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486);
                         end
                     end
                 end
-                if (boot_sector_entered && retired % 1024 == 0) begin
+                if (!DOOM && boot_sector_entered && retired % 1024 == 0) begin
                     if (WINDOWS) begin
                         if (!windows_start && text_contains("STARTING WINDOWS 3.1", 80)) begin
                             windows_start = 1;
@@ -699,7 +735,11 @@ module tb_post #(parameter int WINDOWS_DISK = 0, CPU = 486);
                 flush_polls == 8191 && (WINDOWS || (keyboard_pending == 0 && keyboard_mode == 8'h61)))
             else $fatal(1, "incomplete keyboard initialization: commands=%0d reads=%0d polls=%0d",
                         keyboard_command, keyboard_reads, flush_polls);
-        if (WINDOWS && windows_desktop) begin
+        if (DOOM) begin
+            assert (boot_sector_entered) else $fatal(1, "Doom disk did not boot");
+            $display("Run stopped at %08x:%08x, retired=%0d, ATA sectors=%0d, timer IRQs=%0d",
+                     state_word(17), state_word(8), retired, sectors_read, timer_irqs);
+        end else if (WINDOWS && windows_desktop) begin
             $display("PASS: i%0d Windows 3.1 Program Manager received WM_PAINT, %0d retirements and %0d VGA writes",
                      CPU, retired, graphics_writes);
         end else if (disk_present) begin

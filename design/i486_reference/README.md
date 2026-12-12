@@ -60,3 +60,24 @@ can replay, pause, step through, and scrub all 41 retired instructions.
 Register values, flags, diagnostic memory, and bus transactions follow the
 selected instruction. The boot results section summarizes the separate
 FreeDOS, Linux 1.2.13, and Windows 3.1 regressions.
+
+### Doom VGA
+
+Set `I486_POST_ROM` and `I486_VGA_ROM` to the pinned ROMs above. Set
+`I486_DOOM_DISK` to a bootable PC DOS disk image with 615 cylinders, four
+heads, and 17 sectors per track. Install Doom 1.9 shareware on the disk and
+set `AUTOEXEC.BAT` to launch `DOOM -warp 1 1 -nosound -nomouse -nojoy`.
+The ROMs, DOS image, and game files are supplied separately.
+
+From the repository root, start the standalone Intel i486DX simulation in
+one terminal, then serve the workbench in another once `run.log` appears.
+
+```sh
+bash design/intel_80486dx/scripts/run_doom.sh /tmp/i486-doom
+bash design/i486_reference/scripts/run_front_panel.sh --doom-run /tmp/i486-doom
+```
+
+Open the **Doom** section to view the captured VGA pages as the simulation
+runs. The panel keeps the last frame after the run ends. The cycle budget
+defaults to 600 million and can be set with `I486_DOOM_MAX_CYCLES`.
+The console streams video only.
