@@ -1,0 +1,60 @@
+# First Edition UNIX session: log in, build the missing C runtime start-off
+# (/usr/lib/crt0.o, absent from the 2008 disk images; source from the
+# unix-jun72 restoration, src/lib/crt0.s), then compile and run a C program
+# with the 1972 C compiler.
+# Lines: "expect TEXT" waits for TEXT on the console, "send TEXT" types it
+# (\r RETURN, \t TAB, \\ backslash). Each ed session waits for ed's first
+# reply so that typed input never interleaves with output.
+expect login: 
+send root\r
+expect # 
+send ed crt0.s\r
+expect ?
+send a\r
+send / C runtime startoff\r
+send \r
+send .globl\tretrn\r
+send \r
+send .globl\t_main\r
+send \r
+send start:\r
+send \tmov\t$mq,r4\r
+send \tmov\tsp,r0\r
+send \tmov\t(r0),-(sp)\r
+send \ttst\t(r0)+\r
+send \tmov\tr0,2(sp)\r
+send \tjsr\tpc,*_main\r
+send \tclr\tr0\r
+send \tsys\texit\r
+send \r
+send retrn:\r
+send \tmov\tr5,sp\r
+send \tmov\t(sp)+,r5\r
+send \trts\tpc\r
+send \r
+send .\r
+send w\r
+expect 196
+send q\r
+expect # 
+send as crt0.s\r
+expect # 
+send cp a.out /usr/lib/crt0.o\r
+expect # 
+send ed hello.c\r
+expect ?
+send a\r
+send main() {\r
+send \tprintf("hello, world\\n");\r
+send }\r
+send .\r
+send w\r
+expect 38
+send q\r
+expect # 
+send cc hello.c\r
+expect # 
+send a.out\r
+expect # 
+send ls /usr/lib\r
+expect # 

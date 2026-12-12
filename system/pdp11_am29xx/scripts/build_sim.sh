@@ -12,6 +12,9 @@ verilator --cc --exe --build -O2 \
     "$SYSTEM/src/microcode/pdp11_uc.sv" \
     "$SYSTEM/src/pdp11_memory.sv" \
     "$SYSTEM/src/pdp11_io.sv" \
+    "$SYSTEM/src/pdp11_ke11.sv" \
+    "$SYSTEM/src/pdp11_dc11.sv" \
+    "$SYSTEM/src/pdp11_disk.sv" \
     "$SYSTEM/src/pdp11_datapath.sv" \
     "$SYSTEM/src/pdp11_microseq.sv" \
     "$SYSTEM/src/pdp11_am29xx.sv" \

@@ -11,6 +11,9 @@ yosys -p "
     system/pdp11_am29xx/src/microcode/pdp11_uc.sv \
     system/pdp11_am29xx/synth/pdp11_memory_stub.sv \
     system/pdp11_am29xx/src/pdp11_io.sv \
+    system/pdp11_am29xx/src/pdp11_ke11.sv \
+    system/pdp11_am29xx/src/pdp11_dc11.sv \
+    system/pdp11_am29xx/src/pdp11_disk.sv \
     system/pdp11_am29xx/src/pdp11_datapath.sv \
     system/pdp11_am29xx/src/pdp11_microseq.sv \
     system/pdp11_am29xx/src/pdp11_am29xx.sv \

@@ -49,6 +49,18 @@ module pdp11_am29xx (
     input  logic         ptp_attached_i,
     output logic [7:0]   ptp_data_o,
     output logic         ptp_stb_o,
+    // Installed memory in bytes (at most 0160000, 28K words).
+    input  logic [17:0]  mem_bytes_i,
+    // RF11 and RK11 disk surfaces (host side): a read is answered on
+    // dsk_rdata_i in the next cycle.
+    input  logic         rf_attached_i,
+    input  logic         rk_attached_i,
+    output logic         dsk_unit_o,
+    output logic [21:0]  dsk_addr_o,
+    output logic         dsk_rd_o,
+    output logic         dsk_we_o,
+    output logic [15:0]  dsk_wdata_o,
+    input  logic [15:0]  dsk_rdata_i,
     // Architectural state for the panel and the oracle.
     output logic [15:0]  ir_o,
     output logic [15:0]  mar_o,
@@ -72,6 +84,13 @@ module pdp11_am29xx (
 );
 
   `include "pdp11_defs.svh"
+
+  // NPR hold: a disk controller stops the processor clock while it moves a
+  // block (ASSUMPTION A13). hold changes just after a rising edge of clk_i,
+  // while clk_i is high, so cpu_clk has no glitch: it stays high for the
+  // held cycles and the processor's next edge is the first one after.
+  logic hold;
+  wire  cpu_clk = clk_i | hold;
 
   pdp11_uc_pkg::pdp11_uc_t uc, uc_rom;
   logic [9:0] micro_addr;
@@ -132,7 +151,7 @@ module pdp11_am29xx (
   end
 
   pdp11_datapath datapath (
-      .clk_i(clk_i),
+      .clk_i(cpu_clk),
       .rst_n_i(rst_n_i),
       .uc_i(uc),
       .kill_i(kill),
@@ -151,7 +170,7 @@ module pdp11_am29xx (
       .regs_o(slice_regs)
   );
 
-  always_ff @(negedge clk_i or negedge rst_n_i) begin
+  always_ff @(negedge cpu_clk or negedge rst_n_i) begin
     if (!rst_n_i) begin
       y_q <= 16'd0;
       cy_w_q <= 1'b0; cy_b_q <= 1'b0; ovr_w_q <= 1'b0; ovr_b_q <= 1'b0; shout_q <= 1'b0;
@@ -161,7 +180,7 @@ module pdp11_am29xx (
     end
   end
 
-  always_ff @(posedge clk_i or negedge rst_n_i) begin
+  always_ff @(posedge cpu_clk or negedge rst_n_i) begin
     if (!rst_n_i) y_p <= 16'd0;
     else y_p <= y_q;
   end
@@ -170,26 +189,39 @@ module pdp11_am29xx (
   logic        rd_acc, wr_acc, word_acc, mem_sel, io_page, io_hit, psw_sel, sr_sel;
   logic        odd_abort, nxm_abort;
   logic [15:0] mem_rdata, dev_rdata, io_rdata, rd16;
-  logic        dev_hit;
+  logic        dev_hit, ke_hit, dc_hit, dk_hit;
+  logic [15:0] ke_rdata, dc_rdata, dk_rdata;
+  logic [14:0] dma_addr;
+  logic [15:0] dma_wdata, dma_rdata;
+  logic        dma_we;
+  // Bus strobes to devices, held off while the processor is held.
+  wire bus_rd = rd_acc && io_page && !kill && !hold;
+  wire bus_we = wr_acc && io_page && !kill && !hold;
+  wire bus_byte = wr_acc ? ((uc.mem == MEM_WRX) && byte_eff) : (uc.d == D_MEMX && byte_eff);
+  wire bus_count = uc.cnt && !kill && !hold;
 
   assign rd_acc = (uc.d == D_MEM) || (uc.d == D_MEMX);
   assign wr_acc = (uc.mem != MEM_NONE);
   assign word_acc = (rd_acc && (uc.d == D_MEM || !byte_eff)) ||
                     (wr_acc && (uc.mem == MEM_WRW || !byte_eff));
-  assign mem_sel = (mar_q < 16'o160000);
-  assign io_page = !mem_sel;
+  assign io_page = (mar_q >= 16'o160000);
+  assign mem_sel = ({2'b00, mar_q} < mem_bytes_i);
   // The 11/20 PSW answers at 177776 only: a byte reference to 177777 times
   // out (ASSUMPTION A3, from MAINDEC-CQKC's processor-type check).
   assign psw_sel = (mar_q == 16'o177776);
   assign sr_sel = (mar_q[15:1] == 15'(16'o177570 >> 1));
   // ASSUMPTION A10: any other I/O-page address times out.
-  assign io_hit = psw_sel || sr_sel || dev_hit;
+  assign io_hit = psw_sel || sr_sel || dev_hit || ke_hit || dc_hit || dk_hit;
   assign odd_abort = (rd_acc || wr_acc) && word_acc && mar_q[0];
-  assign nxm_abort = (rd_acc || wr_acc) && !odd_abort && io_page && !io_hit;
+  assign nxm_abort = (rd_acc || wr_acc) && !odd_abort &&
+                     (io_page ? !io_hit : !mem_sel);
   assign kill = rst_n_i && (odd_abort || nxm_abort);
 
   always_comb begin
     io_rdata = dev_rdata;
+    if (ke_hit) io_rdata = ke_rdata;
+    if (dc_hit) io_rdata = dc_rdata;
+    if (dk_hit) io_rdata = dk_rdata;
     if (psw_sel) io_rdata = {8'd0, psw_q};
     if (sr_sel) io_rdata = sw_i;
   end
@@ -198,7 +230,7 @@ module pdp11_am29xx (
   logic [1:0] mem_be;
   always_comb begin
     mem_be = 2'b00;
-    if (wr_acc && mem_sel && !kill) begin
+    if (wr_acc && mem_sel && !kill && !hold) begin
       if (uc.mem == MEM_WRW || !byte_eff) mem_be = 2'b11;
       else mem_be = mar_q[0] ? 2'b10 : 2'b01;
     end
@@ -211,6 +243,10 @@ module pdp11_am29xx (
       .cpu_wdata_i(wr_byte ? {y_q[7:0], y_q[7:0]} : y_q),
       .cpu_be_i(mem_be),
       .cpu_rdata_o(mem_rdata),
+      .dma_addr_i(dma_addr),
+      .dma_wdata_i(dma_wdata),
+      .dma_we_i(dma_we),
+      .dma_rdata_o(dma_rdata),
       .host_addr_i(host_addr_i),
       .host_wdata_i(host_wdata_i),
       .host_we_i(host_we_i),
@@ -218,29 +254,47 @@ module pdp11_am29xx (
   );
 
   // ------------------------------------------------------------ devices
-  logic [2:0] irq_level;
-  logic [7:0] irq_vec;
+  logic [2:0] irq_level, io_level;
+  logic [7:0] irq_vec, io_vec;
   logic       int_ok, int_ack, bus_reset;
+  logic       rk_req, rf_req, dci_req, dco_req;
+  logic [7:0] dci_vec, dco_vec;
+  logic [2:0] irq_src;          // 0 io, 1 rk, 2 rf, 3 dci, 4 dco
+
+  // Request priority (SIMH's order): the clock at BR6; RK then RF at BR5;
+  // the console and paper tape, then the DC11 receivers and transmitters,
+  // at BR4.
+  always_comb begin
+    irq_level = io_level; irq_vec = io_vec; irq_src = 3'd0;
+    if (io_level != 3'd6) begin
+      if (rk_req) begin irq_level = 3'd5; irq_vec = 8'o220; irq_src = 3'd1; end
+      else if (rf_req) begin irq_level = 3'd5; irq_vec = 8'o204; irq_src = 3'd2; end
+      else if (io_level == 3'd0) begin
+        if (dci_req) begin irq_level = 3'd4; irq_vec = dci_vec; irq_src = 3'd3; end
+        else if (dco_req) begin irq_level = 3'd4; irq_vec = dco_vec; irq_src = 3'd4; end
+      end
+    end
+  end
 
   assign int_ok = (irq_level > psw_q[7:5]);
-  assign int_ack = (uc.misc == MISC_TRAPACK) && (trq_q == 10'd0) && !kill;
-  assign bus_reset = ((uc.misc == MISC_RESET) || (uc.misc == MISC_STARTED)) && !kill;
+  assign int_ack = (uc.misc == MISC_TRAPACK) && (trq_q == 10'd0) && !kill && !hold;
+  assign bus_reset = ((uc.misc == MISC_RESET) || (uc.misc == MISC_STARTED)) && !kill && !hold;
 
   pdp11_io io (
       .clk_i(clk_i),
       .rst_n_i(rst_n_i),
       .bus_reset_i(bus_reset),
       .addr_i(mar_q),
-      .rd_i(rd_acc && io_page && !kill),
-      .we_i(wr_acc && io_page && !kill),
-      .byte_i(wr_acc ? wr_byte : (uc.d == D_MEMX && byte_eff)),
+      .rd_i(bus_rd),
+      .we_i(bus_we),
+      .byte_i(bus_byte),
       .wdata_i(y_q),
       .rdata_o(dev_rdata),
       .hit_o(dev_hit),
-      .irq_level_o(irq_level),
-      .irq_vec_o(irq_vec),
-      .int_ack_i(int_ack),
-      .count_i(uc.cnt && !kill),
+      .irq_level_o(io_level),
+      .irq_vec_o(io_vec),
+      .int_ack_i(int_ack && irq_src == 3'd0),
+      .count_i(bus_count),
       .tick_i(tick_i),
       .tty_fast_i(tty_fast_i),
       .kbd_valid_i(kbd_valid_i),
@@ -255,6 +309,69 @@ module pdp11_am29xx (
       .ptp_attached_i(ptp_attached_i),
       .ptp_data_o(ptp_data_o),
       .ptp_stb_o(ptp_stb_o)
+  );
+
+  pdp11_ke11 ke11 (
+      .clk_i(clk_i),
+      .rst_n_i(rst_n_i),
+      .bus_reset_i(bus_reset),
+      .addr_i(mar_q),
+      .we_i(bus_we),
+      .byte_i(bus_byte),
+      .wdata_i(y_q),
+      .rdata_o(ke_rdata),
+      .hit_o(ke_hit)
+  );
+
+  pdp11_dc11 dc11 (
+      .clk_i(clk_i),
+      .rst_n_i(rst_n_i),
+      .bus_reset_i(bus_reset),
+      .addr_i(mar_q),
+      .rd_i(bus_rd),
+      .we_i(bus_we),
+      .byte_i(bus_byte),
+      .wdata_i(y_q),
+      .rdata_o(dc_rdata),
+      .hit_o(dc_hit),
+      .count_i(bus_count),
+      .dci_req_o(dci_req),
+      .dco_req_o(dco_req),
+      .dci_vec_o(dci_vec),
+      .dco_vec_o(dco_vec),
+      .dci_ack_i(int_ack && irq_src == 3'd3),
+      .dco_ack_i(int_ack && irq_src == 3'd4)
+  );
+
+  pdp11_disk disk (
+      .clk_i(clk_i),
+      .rst_n_i(rst_n_i),
+      .bus_reset_i(bus_reset),
+      .addr_i(mar_q),
+      .we_i(bus_we),
+      .byte_i(bus_byte),
+      .wdata_i(y_q),
+      .rdata_o(dk_rdata),
+      .hit_o(dk_hit),
+      .count_i(bus_count),
+      .mem_bytes_i(mem_bytes_i),
+      .rk_req_o(rk_req),
+      .rf_req_o(rf_req),
+      .rk_ack_i(int_ack && irq_src == 3'd1),
+      .rf_ack_i(int_ack && irq_src == 3'd2),
+      .hold_o(hold),
+      .dma_addr_o(dma_addr),
+      .dma_we_o(dma_we),
+      .dma_wdata_o(dma_wdata),
+      .dma_rdata_i(dma_rdata),
+      .rf_attached_i(rf_attached_i),
+      .rk_attached_i(rk_attached_i),
+      .dsk_unit_o(dsk_unit_o),
+      .dsk_addr_o(dsk_addr_o),
+      .dsk_rd_o(dsk_rd_o),
+      .dsk_we_o(dsk_we_o),
+      .dsk_wdata_o(dsk_wdata_o),
+      .dsk_rdata_i(dsk_rdata_i)
   );
 
   // ------------------------------------------------------------ traps
@@ -349,7 +466,7 @@ module pdp11_am29xx (
 
   // ------------------------------------------------------------ sequencer
   pdp11_microseq seq (
-      .clk_i(clk_i),
+      .clk_i(cpu_clk),
       .rst_n_i(rst_n_i),
       .uc_i(uc),
       .cond_i(cond),
@@ -361,7 +478,7 @@ module pdp11_am29xx (
 
   // Control-word pipeline register. Reset loads all zeros, which decodes as
   // JZ (jump to word 0, clear the stack) with no side effects.
-  always_ff @(posedge clk_i or negedge rst_n_i) begin
+  always_ff @(posedge cpu_clk or negedge rst_n_i) begin
     if (!rst_n_i) uc <= '0;
     else uc <= uc_rom;
   end
@@ -394,7 +511,7 @@ module pdp11_am29xx (
   wire        psw_bus_we = wr_acc && psw_sel && !kill;
   wire        y_low = (y_q < 16'o400);
 
-  always_ff @(posedge clk_i or negedge rst_n_i) begin
+  always_ff @(posedge cpu_clk or negedge rst_n_i) begin
     if (!rst_n_i) begin
       ir_q <= 16'd0; mar_q <= 16'd0; start_addr_q <= 16'd0; dr_q <= 16'd0;
       psw_q <= 8'd0; ccp_q <= 4'd0; shc_q <= 1'b0; trq_q <= 10'd0; vec_q <= 8'd0;
@@ -473,7 +590,7 @@ module pdp11_am29xx (
   assign y_o = y_q;
   assign regs_o = slice_regs[127:0];
 
-  assign trace_o = uc.trace && !kill;
+  assign trace_o = uc.trace && !kill && !hold;
   assign trace_pc_o = y_q;
   assign trace_sp_o = slice_regs[6*16 +: 16];
   assign trace_psw_o = psw_q;

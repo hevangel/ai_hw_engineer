@@ -4,7 +4,8 @@
 //   Vpdp11_am29xx --image FILE [--trace FILE] [--max-micro N] [--max-insts N]
 //                [--sw N] [--memout FILE] [--regout FILE] [--tty FILE]
 //                [--tape FILE] [--punch FILE] [--kbd TEXT] [--kbd-every MICROCYCLES] [--tick-every N] [--tty-fast]
-//                [--fst FILE [--fst-cycles N]]
+//                [--fst FILE [--fst-cycles N]] [--memk K] [--rf FILE [--rf-platters N]]
+//                [--rk FILE] [--script FILE] [--tick-insts FILE]
 // Server mode (--server): one command per line on stdin, one JSON object per
 // line on stdout; used by the web front panel (host/server.py).
 //
@@ -21,6 +22,7 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "Vpdp11_am29xx.h"
 #include "verilated.h"
@@ -46,6 +48,21 @@ struct Machine {
   // the last microcycles (sequencer address, Y bus, MAR, PSW, IR).
   struct Inst { unsigned pc, sp, psw, ir; unsigned long long n; };
   struct Micro { unsigned ua, y, mar, psw, ir, tr; };
+  // RF11 (unit 0) and RK11 (unit 1) surfaces, 16-bit words; written back
+  // to their files at exit when attached.
+  std::vector<uint16_t> disk[2];
+  std::string disk_path[2];
+  bool disk_dirty[2] = {false, false};
+  // Console script: "expect TEXT" waits until TEXT appears in the output
+  // after the previous match, "send TEXT" queues keys (\n is RETURN).
+  // Line clock ticks at given instruction counts (--tick-insts): the tick
+  // is raised once the trace count reaches each entry, for lockstep runs
+  // against a SIMH history.
+  std::vector<unsigned long long> tick_at;
+  size_t tick_ix = 0;
+  struct ScriptLine { bool expect; std::string text; };
+  std::deque<ScriptLine> script;
+  size_t script_pos = 0;
   std::deque<Inst> ihist;
   std::deque<Micro> mhist;
 
@@ -137,6 +154,7 @@ struct Machine {
     top->kbd_valid_i = !keys.empty() && (kbd_every == 0 || micro >= last_key + kbd_every);
     top->kbd_data_i = keys.empty() ? 0 : keys.front();
     top->tick_i = tick_every && micro && (micro % tick_every) == 0;
+    if (tick_ix < tick_at.size() && insts >= tick_at[tick_ix]) { top->tick_i = 1; tick_ix++; }
     top->ptr_attached_i = tape_mounted;
     top->ptr_valid_i = !tape.empty();
     top->ptr_data_i = tape.empty() ? 0 : tape.front();
@@ -144,12 +162,25 @@ struct Machine {
     cycle();
     if (top->ptr_pop_o && !tape.empty()) tape.pop_front();
     if (top->ptp_stb_o && fpu) std::fputc(top->ptp_data_o, fpu);
+    if (top->dsk_we_o) {
+      auto &d = disk[top->dsk_unit_o];
+      if (top->dsk_addr_o < d.size()) { d[top->dsk_addr_o] = top->dsk_wdata_o; disk_dirty[top->dsk_unit_o] = true; }
+    }
+    if (top->dsk_rd_o) {
+      auto &d = disk[top->dsk_unit_o];
+      top->dsk_rdata_i = top->dsk_addr_o < d.size() ? d[top->dsk_addr_o] : 0;
+    }
     micro++;
     if (top->kbd_pop_o && !keys.empty()) { keys.pop_front(); last_key = micro; }
-    if (top->tty_stb_o) {
-      char c = top->tty_data_o & 0177;
+    // Console printer as SIMH's default TTO mode 7P: seven bits, and
+    // nonprinting characters other than BEL, BS, HT, LF and CR suppressed
+    // (UNIX sends 0200-0377 fill characters after CR and NL).
+    unsigned pc7 = top->tty_data_o & 0177;
+    if (top->tty_stb_o && pc7 != 0177 && (pc7 >= 040 || ((0x2780u >> pc7) & 1))) {
+      char c = (char)pc7;
       if (ftt) std::fputc(c, ftt);
       tty_out.push_back(c);
+      run_script();
     }
     mhist.push_back({(unsigned)top->microaddr_o, (unsigned)top->y_o, (unsigned)top->mar_o,
                      (unsigned)top->psw_o, (unsigned)top->ir_o, (unsigned)top->trace_o});
@@ -163,6 +194,69 @@ struct Machine {
         std::fprintf(ftr, "%06o %06o %03o %06o\n", (unsigned)top->trace_pc_o,
                      (unsigned)top->trace_sp_o, (unsigned)top->trace_psw_o,
                      (unsigned)top->trace_ir_o);
+    }
+  }
+
+  void run_script() {
+    while (!script.empty()) {
+      ScriptLine &l = script.front();
+      if (l.expect) {
+        size_t f = tty_out.find(l.text, script_pos);
+        if (f == std::string::npos) return;
+        script_pos = f + l.text.size();
+      } else {
+        add_keys(l.text);
+      }
+      script.pop_front();
+    }
+  }
+
+  bool load_script(const std::string &path) {
+    FILE *fi = std::fopen(path.c_str(), "r");
+    if (!fi) return false;
+    char line[1024];
+    while (std::fgets(line, sizeof line, fi)) {
+      std::string t = line;
+      while (!t.empty() && (t.back() == '\n' || t.back() == '\r')) t.pop_back();
+      bool ex = t.rfind("expect ", 0) == 0, se = t.rfind("send ", 0) == 0;
+      if (!ex && !se) continue;
+      std::string body = t.substr(ex ? 7 : 5), o;
+      for (size_t i = 0; i < body.size(); i++) {
+        if (body[i] == '\\' && i + 1 < body.size()) {
+          char n = body[++i];
+          o.push_back(n == 'n' ? '\n' : n == 'r' ? '\r' : n == 't' ? '\t' : n);
+        } else {
+          o.push_back(body[i]);
+        }
+      }
+      script.push_back({ex, o});
+    }
+    std::fclose(fi);
+    return true;
+  }
+
+  bool attach(int unit, const std::string &path, size_t words) {
+    disk[unit].assign(words, 0);
+    disk_path[unit] = path;
+    FILE *fd = std::fopen(path.c_str(), "rb");
+    if (fd) {
+      size_t n = std::fread(disk[unit].data(), 2, words, fd);
+      (void)n;
+      std::fclose(fd);
+    }
+    return true;
+  }
+
+  void detach_all() {
+    for (int u = 0; u < 2; u++) {
+      if (disk_path[u].empty() || !disk_dirty[u]) continue;
+      // Write back up to the last nonzero word, as SIMH leaves a file.
+      size_t n = disk[u].size();
+      while (n && disk[u][n - 1] == 0) n--;
+      FILE *fd = std::fopen(disk_path[u].c_str(), "wb");
+      if (!fd) { std::perror(disk_path[u].c_str()); continue; }
+      std::fwrite(disk[u].data(), 2, n, fd);
+      std::fclose(fd);
     }
   }
 
@@ -311,6 +405,9 @@ int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   std::string fst_path;
   unsigned long long fst_cycles = 4000;
+  std::string rf_path, rk_path, script_path;
+  unsigned mem_k = 56;
+  int rf_platters = 1;
   std::string image, trace_path, memout, regout, tty_path, kbd, tape_path, punch_path;
   unsigned long long max_micro = 400000000ULL, max_insts = 0;
   unsigned sw = 0;
@@ -333,6 +430,17 @@ int main(int argc, char **argv) {
     else if (a == "--kbd-every") m.kbd_every = std::strtoul(next().c_str(), nullptr, 0);
     else if (a == "--tick-every") m.tick_every = std::strtoul(next().c_str(), nullptr, 0);
     else if (a == "--tty-fast") tty_fast = true;
+    else if (a == "--memk") mem_k = std::strtoul(next().c_str(), nullptr, 0);
+    else if (a == "--rf") rf_path = next();
+    else if (a == "--rf-platters") rf_platters = std::atoi(next().c_str());
+    else if (a == "--rk") rk_path = next();
+    else if (a == "--script") script_path = next();
+    else if (a == "--tick-insts") {
+      FILE *ft = std::fopen(next().c_str(), "r");
+      unsigned long long k;
+      while (ft && std::fscanf(ft, "%llu", &k) == 1) m.tick_at.push_back(k);
+      if (ft) std::fclose(ft);
+    }
     else if (a == "--server") server = true;
     else if (a == "--fst") fst_path = next();
     else if (a == "--fst-cycles") fst_cycles = std::strtoull(next().c_str(), nullptr, 0);
@@ -343,6 +451,17 @@ int main(int argc, char **argv) {
   m.top = new Vpdp11_am29xx{m.ctx};
   m.top->sw_i = sw & 0177777;
   m.top->tty_fast_i = tty_fast;
+  // Installed memory in K bytes, as SIMH "set cpu 32K" (16K words); the I/O
+  // page caps it at 56K bytes (28K words), the default.
+  {
+    unsigned long b = (unsigned long)mem_k * 1024UL;
+    m.top->mem_bytes_i = b > 0160000 ? 0160000 : b;
+  }
+  if (!rf_path.empty()) m.attach(0, rf_path, (size_t)rf_platters * 262144);
+  if (!rk_path.empty()) m.attach(1, rk_path, (size_t)203 * 2 * 12 * 256);
+  m.top->rf_attached_i = !rf_path.empty();
+  m.top->rk_attached_i = !rk_path.empty();
+  if (!script_path.empty() && !m.load_script(script_path)) { std::perror(script_path.c_str()); return 2; }
   if (!fst_path.empty()) {
     m.fst = new VerilatedFstC;
     m.top->trace(m.fst, 2);
@@ -375,14 +494,21 @@ int main(int argc, char **argv) {
   m.ftr = trace_path.empty() ? nullptr : std::fopen(trace_path.c_str(), "w");
   m.ftt = tty_path.empty() ? nullptr : std::fopen(tty_path.c_str(), "wb");
 
+  m.run_script();
   m.start_at(m.start);
   bool limit = true;
+  bool script_mode = !script_path.empty();
+  unsigned long long script_done = 0;
   while (m.micro < max_micro) {
+    // A script run ends a while after its last line has been consumed.
+    if (script_mode && m.script.empty() && !script_done) script_done = m.micro;
+    if (script_done && m.micro - script_done > 20000000ULL) break;
     if (max_insts && m.insts >= max_insts) m.top->halt_i = 1;   // console HALT
     m.step();
     if (m.stopped()) { limit = false; break; }
   }
-  std::printf("%s pc=%06o psw=%03o insts=%llu micro=%llu\n", limit ? "LIMIT" : "HALT",
+  std::printf("%s pc=%06o psw=%03o insts=%llu micro=%llu\n",
+              script_done ? "SCRIPT-DONE" : limit ? "LIMIT" : "HALT",
               m.reg(7), (unsigned)m.top->psw_o, m.insts, m.micro);
   if (!regout.empty()) {
     FILE *fr = std::fopen(regout.c_str(), "w");
@@ -398,6 +524,10 @@ int main(int argc, char **argv) {
     }
     std::fclose(fm);
   }
+  m.detach_all();
+  if (!m.script.empty())
+    std::printf("SCRIPT stuck at %s \"%s\"\n", m.script.front().expect ? "expect" : "send",
+                m.script.front().text.c_str());
   if (m.fst) { m.fst->close(); delete m.fst; }
   if (m.ftr) std::fclose(m.ftr);
   if (m.ftt) std::fclose(m.ftt);

@@ -8,7 +8,9 @@
   EMT/TRAP/BPT/IOT, RTI, HALT/WAIT/RESET, condition-code operators, SWAB)
   in all eight addressing modes. The later additions (SOB, MARK, SXT, XOR,
   RTT, EIS) are not part of the 11/20 and trap as reserved instructions.
-* 28K words of memory (000000-157777), the I/O page at 160000-177777.
+* Up to 28K words of memory (000000-157777; the installed size is a host
+  input, SIMH's `set cpu NK`), the I/O page at 160000-177777. A reference
+  above the installed memory times out.
 * Traps: bus error (odd address, non-existent memory) to 004, reserved
   instruction to 010, BPT 014, IOT 020, EMT 030, TRAP 034, T-bit, stack
   limit (yellow zone, below 400) to 004.
@@ -16,6 +18,19 @@
   teletype (177560-177566, vectors 060/064, BR4), KW11-L line clock
   (177546, vector 100, BR6), PC11 paper-tape reader (177550-177552,
   vector 070, BR4) and punch (177554-177556, vector 074, BR4).
+* Devices First Edition UNIX needs:
+  * KE11-A extended arithmetic element (177300-177316: DIV, AC, MQ, MUL,
+    SC/SR, NOR, LSH, ASH), as SIMH `pdp11_ke.c`.
+  * RF11 fixed-head disk with two RS11 platters (177460-177476, vector 204,
+    BR5; 524,288 words), as SIMH `pdp11_rf.c`.
+  * RK11 with an RK05 on drive 0 (177400-177412, vector 220, BR5;
+    1,247,232 words), as SIMH `pdp11_rk.c`.
+  * DC11 with eight lines (174000-174077, vectors 300 + 010 n receive and
+    304 + 010 n transmit, BR4), as SIMH `pdp11_dc.c` with no line
+    connected.
+  * The disks move data by direct memory access (NPR): the controller
+    holds the processor clock and transfers the whole word count through a
+    memory port (A13).
 * Behavioural reference: SIMH 4 `PDP11` with `set cpu 11/20`
   (`pdp11_cpu.c`, `pdp11_stddev.c`, `pdp11_pt.c`). Where SIMH departs from
   the hardware and DEC's own diagnostic proves it, the hardware wins and the
@@ -37,8 +52,9 @@
   suppressed and the sequencer is forced to the ABORT word, which starts
   the trap through 004.
 * Interrupts are sampled between instructions, after trap requests, in
-  priority order KW11-L (BR6) then TTI, TTO, PTR, PTP (BR4), each against
-  the processor priority PSW[7:5].
+  priority order KW11-L (BR6), RK11 then RF11 (BR5), then TTI, TTO, PTR,
+  PTP, DC11 receive, DC11 transmit (BR4), each against the processor
+  priority PSW[7:5]; SIMH's order.
 
 ## 3. Implementation
 
@@ -56,20 +72,27 @@
   register. With HALT down, CONTINUE executes one instruction (FETCHC).
 * Device time base: one count per instruction and one per idle pass of
   WAIT, as SIMH decrements `sim_interval`. Device completions are checked
-  between instructions.
+  between instructions. The disks keep the absolute count for the RF11's
+  rotational position (`(time / 10) mod 2048`, SIMH's `GET_POS`) and
+  schedule seeks and transfers in counts as SIMH's `sim_activate`.
 
 ## 4. Assumption ledger
 
 | Id | Assumption |
 | --- | --- |
-| A1 | Memory: 28K words, combinational read, one-cycle write, zero at power-up (SIMH's default). No parity, no memory management. |
+| A1 | Memory: up to 28K words (default 28K, UNIX runs with 16K as in the TUHS configuration), combinational read, one-cycle write, zero at power-up (SIMH's default). No parity, no memory management. |
 | A2 | A write that aborts (odd address or non-existent memory) leaves the condition codes as they were. SIMH sets them before the write; MAINDEC-CQKC's trap tests require the hardware behaviour, so the RTL follows the diagnostic and random programs avoid aborting writes whose condition codes are later inspected. |
 | A3 | The 11/20 PSW answers only at the even address 177776; a byte reference to 177777 times out. SIMH answers both; CQKC uses the timeout to identify an 11/20. |
 | A4 | Other SIMH 11/20 behaviours are the contract, and the random-program sweep compares them instruction by instruction: initial PSW 0 on START, the SBC/ADC/NEG flag rules, trap and interrupt ordering. |
 | A5 | Traps and interrupts are taken only between instructions (bus-error aborts excepted, A2); the order of pending trap, T-bit and interrupt service is SIMH's, checked by `tests/traps.s` and the sweep. |
-| A6 | KL11 output and PC11 completions occur 100 counts after the register write (SIMH's `SERIAL_OUT_WAIT` and PTR/PTP `wait`). The keyboard and the line clock come from host inputs and are not in lockstep with SIMH's wall-clock sources, so they are compared functionally. |
+| A6 | KL11 output and PC11 completions occur 100 counts after the register write (SIMH's `SERIAL_OUT_WAIT` and PTR/PTP `wait`). The keyboard and the line clock come from host inputs and are not in lockstep with SIMH's wall-clock sources, so they are compared functionally, except in the UNIX boot lockstep, where the RTL's ticks are placed at the instructions where SIMH's clock interrupts arrived. |
 | A7 | The console START switch acts only while the processor is halted; the harness halts it first. CONTINUE with HALT down executes one instruction. |
 | A8 | A double bus error during a trap push (stack in non-existent memory) is not modelled beyond SIMH's red-zone halt; it is not tested. |
 | A9 | Microcycle counts per instruction are a property of this microcode, not of KA11 timing; only instruction-count timing is compared. |
 | A10 | The I/O page contains only the listed registers; every other I/O-page address times out. |
 | A11 | PC11 semantics follow SIMH `pdp11_pt.c`: the reader reports ERR at end of tape or with no tape; the punch sets DONE (and ERR when no tape is attached) on completion; enabling IE with DONE or ERR set requests an interrupt. |
+| A12 | A KE11-A operation completes within the bus write that starts it (SIMH completes it at once), so the processor never sees the unit busy. The real KE11-A stretched the bus cycle while it stepped; here the arithmetic is combinational. |
+| A13 | A disk transfer holds the processor (its clock is gated) while the whole word count moves, then sets DONE, so the burst and the interrupt fall between two counts as in SIMH's event service. A real NPR device interleaves its bus cycles with the processor's. |
+| A14 | RKDS reports sector counter 0 (SIMH draws it from `rand()`); the RK11 format and inhibit-increment modes are not modelled; drives 1-7 are present but not attached. First Edition UNIX uses none of these. |
+| A15 | The DC11 lines have no terminals; the paths that need a connection (ring, carrier, received characters) are never exercised. UNIX initialises them but no terminal ever answers. |
+| A16 | Simulated time starts at 16667 counts, SIMH's value when the first instruction runs (its clock set-up advances the time by 1/60 s), so the RF11 platter starts at the same rotational position and the boot ROM's first transfer finishes on the same instruction. |
