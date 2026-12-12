@@ -55,3 +55,10 @@ Exercise full DX byte input, independent keyboard response queues, RTC
 conversion and PIC programming. Use the exact delay loops in both BIOS
 paths. Check port direction, number and value against the emulator, plus
 explicit command sequences and arithmetic edge cases.
+
+### PCI and ROM signature
+
+Check the complete absent-device probe with width-qualified I/O,
+32-bit stack round trips and the real VGA ROM header. Keep peripheral
+responses in the testbench. Require an exact stop at the ROM checksum
+routine when the optional ROM is present.

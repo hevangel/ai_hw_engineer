@@ -8,14 +8,15 @@ module p5_scalar (
     input logic [63:0] data_in,
     output logic io_valid, io_write,
     output logic [15:0] port,
-    output logic [7:0] io_out,
+    output logic [31:0] io_out,
+    output logic [2:0] io_size,
     input logic io_ready,
-    input logic [7:0] io_in,
+    input logic [31:0] io_in,
     output logic mem_valid, mem_write, mem_word, mem_dword,
     output logic [31:0] mem_addr,
     output logic [31:0] mem_out,
     input logic mem_ready,
-    input logic [15:0] mem_in,
+    input logic [31:0] mem_in,
     output logic [15:0] ds, es, ss,
     output logic retire, unsupported,
     output logic [31:0] pc, next_pc,
@@ -33,6 +34,9 @@ module p5_scalar (
     logic [15:0] add_lhs, add_rhs, segment_value, rm_word;
     logic [16:0] sum;
     logic segment_mov, direct_store, direct_load, imm_store, wide_store;
+    logic wide_push, wide_pop, wide_in, wide_out, cmp_mem;
+    logic [15:0] cmp_left, cmp_right;
+    logic [16:0] difference;
     logic [15:0] byte_product;
     logic [8:0] byte_sum, right_shift;
     logic [16:0] left_shift;
@@ -68,16 +72,23 @@ module p5_scalar (
         .valid, .unsupported, .accept(retire), .pc, .op, .operand, .length
     );
 
-    assign io_valid = rst_n && valid && (op == 8'he4 || op == 8'he6 || op == 8'hec || op == 8'hee);
-    assign io_write = op[1];
-    assign port = op[3] ? gpr[47:32] : {8'b0, operand[7:0]};
-    assign io_out = gpr[7:0];
+    assign wide_push = op == 8'h66 && operand[7:3] == 5'b01010;
+    assign wide_pop = op == 8'h66 && operand[7:3] == 5'b01011;
+    assign wide_in = op == 8'h66 && operand[7:0] == 8'hed;
+    assign wide_out = op == 8'h66 && operand[7:0] == 8'hef;
+    assign io_valid = rst_n && valid && (op == 8'he4 || op == 8'he6 ||
+                      op == 8'hec || op == 8'hed || op == 8'hee || wide_in || wide_out);
+    assign io_write = wide_out || (!wide_in && op[1]);
+    assign port = op[3] || wide_in || wide_out ? gpr[47:32] : {8'b0, operand[7:0]};
+    assign io_size = wide_in || wide_out ? 4 : op == 8'hed ? 2 : 1;
+    assign io_out = wide_out ? {gpr_hi[15:0], gpr[15:0]} : {24'b0,gpr[7:0]};
     assign sp = gpr[79:64];
     assign cx = gpr[31:16];
     assign di = gpr[127:112];
-    assign push = op[7:3] == 5'b01010 || op == 8'he8 || op == 8'h1e || (op == 8'hff && second);
-    assign pop = op[7:3] == 5'b01011 || op == 8'hc3 || op == 8'h1f;
-    assign stack_offset = push ? sp - 16'd2 : sp;
+    assign push = wide_push || op == 8'h0e || op[7:3] == 5'b01010 || op == 8'he8 || op == 8'h1e || (op == 8'hff && second);
+    assign pop = wide_pop || op == 8'hc9 || op[7:3] == 5'b01011 || op == 8'hc3 || op == 8'h1f;
+    assign stack_offset = op == 8'hc9 ? gpr[95:80] :
+                          push ? sp - (wide_push ? 16'd4 : 16'd2) : sp;
     assign string_store = op == 8'hf3;
     assign direct_load = op[7:1] == 7'h50;
     assign wide_store = op == 8'h66 && operand[7:0] == 8'h89 && operand[15:14] == 0;
@@ -120,7 +131,15 @@ module p5_scalar (
     end
     assign segment_mov = op == 8'h8c || op == 8'h8e;
     assign memory_mov = (op[7:2] == 6'b100010 || segment_mov) && operand[7:6] != 3;
-    assign rm_word = memory_mov ? mem_in : gpr[dst*16 +: 16];
+    assign cmp_mem = (op == 8'h3b || op == 8'h81) && operand[7:6] != 3;
+    assign cmp_left = op == 8'h3d ? gpr[15:0] : op == 8'h3b ? gpr[src*16 +: 16] :
+                      cmp_mem ? mem_in[15:0] : gpr[dst*16 +: 16];
+    assign cmp_right = op == 8'h3d ? operand[15:0] :
+                       op == 8'h3b ? (cmp_mem ? mem_in[15:0] : gpr[dst*16 +: 16]) :
+                       length == 6 ? operand[39:24] :
+                       length == 5 ? operand[31:16] : operand[23:8];
+    assign difference = {1'b0,cmp_left} - {1'b0,cmp_right};
+    assign rm_word = memory_mov ? mem_in[15:0] : gpr[dst*16 +: 16];
     always_comb begin
         case (src)
             0: segment_value = es;
@@ -144,20 +163,23 @@ module p5_scalar (
         if (!rst_n || retire) second <= 0;
         else if (paired_access && mem_valid && mem_ready) begin
             second <= 1;
-            saved_word <= mem_in;
+            saved_word <= mem_in[15:0];
         end
     end
 
     // ASSUMPTION: one outstanding logical data access, separate from fetch.
     assign mem_valid = rst_n && valid &&
-        (direct_load || wide_store || direct_store || imm_store || paired_access || push || pop || memory_mov || (string_store && cx != 0));
-    assign mem_dword = wide_store || (string_store && operand[7:0] == 8'h66);
+        (cmp_mem || direct_load || wide_store || direct_store || imm_store || paired_access || push || pop || memory_mov || (string_store && cx != 0));
+    assign mem_dword = wide_push || wide_pop || wide_store || (string_store && operand[7:0] == 8'h66);
     assign step = mem_dword ? 16'd4 : 16'd2;
     assign mem_word = (direct_load || direct_store || imm_store) ? op[0] : !memory_mov || segment_mov || op[0];
     assign mem_write = wide_store || direct_store || imm_store || push || string_store || (memory_mov && !op[1]);
     always_comb begin
         mem_out = 0;
-        if (wide_store) begin
+        if (op == 8'hc6 && operand[7:6] == 1) begin
+            mem_addr = ea;
+            mem_out[7:0] = operand[23:16];
+        end else if (wide_store) begin
             mem_addr = {12'b0, ds, 4'b0} + {16'b0, operand[31:16]};
             mem_out = wide_src;
         end else if (direct_load || direct_store || imm_store) begin
@@ -166,7 +188,9 @@ module p5_scalar (
             if (!op[0]) mem_out[15:8] = 0;
         end else if (push || pop) begin
             mem_addr = {12'b0, ss, 4'b0} + {16'b0, stack_offset};
-            mem_out[15:0] = op == 8'he8 ? sequential :
+            if (wide_push)
+                mem_out = {gpr_hi[operand[2:0]*16 +: 16], gpr[operand[2:0]*16 +: 16]};
+            else mem_out[15:0] = op == 8'h0e ? cs : op == 8'he8 ? sequential :
                       op == 8'hff ? saved_word : op == 8'h1e ? ds : gpr[op[2:0]*16 +: 16];
         end else if (string_store) begin
             mem_addr = {12'b0, es, 4'b0} + {16'b0, di};
@@ -190,7 +214,7 @@ module p5_scalar (
         taken = 1;
         case (op)
             8'hea: next_ip = operand[15:0];
-            8'hc3: next_ip = mem_in;
+            8'hc3: next_ip = mem_in[15:0];
             8'he8, 8'he9: next_ip = sequential + operand[15:0];
             8'he2: begin
                 taken = cx != 1;
@@ -213,7 +237,8 @@ module p5_scalar (
     assign logical_word = op == 8'h25 ? gpr[15:0] & operand[15:0] :
                           op == 8'h09 ? gpr[dst*16 +: 16] | gpr[src*16 +: 16] :
                           op == 8'h85 ? gpr[dst*16 +: 16] & gpr[src*16 +: 16] : result;
-    assign logical_byte = op == 8'h24 ? gpr[7:0] & operand[7:0] :
+    assign logical_byte = op == 8'h08 ? gpr[byte_index +: 8] | gpr[src_index +: 8] :
+                          op == 8'h24 ? gpr[7:0] & operand[7:0] :
                           op == 8'h84 ? gpr[byte_index +: 8] & gpr[src_index +: 8] :
                                         gpr[byte_index +: 8] ^ gpr[src_index +: 8];
     assign inc_input = gpr[op[2:0]*16 +: 16];
@@ -249,11 +274,25 @@ module p5_scalar (
                 end
                 8'hfa: flags[9] <= 0;
                 8'ha0: gpr[7:0] <= mem_in[7:0];
-                8'ha1: gpr[15:0] <= mem_in;
-                8'he4, 8'hec: gpr[7:0] <= io_in;
+                8'ha1: gpr[15:0] <= mem_in[15:0];
+                8'he4, 8'hec: gpr[7:0] <= io_in[7:0];
+                8'hed: gpr[15:0] <= io_in[15:0];
+                8'hc9: begin
+                    gpr[79:64] <= stack_offset + 16'd2;
+                    gpr[95:80] <= mem_in[15:0];
+                end
                 8'hfc, 8'hfd: flags[10] <= op[0];
                 8'he2: gpr[31:16] <= cx - 1'b1;
-                8'h66: if (!wide_store) begin
+                8'h66: if (wide_in) begin
+                    gpr[15:0] <= io_in[15:0];
+                    gpr_hi[15:0] <= io_in[31:16];
+                end else if (wide_push) begin
+                    gpr[79:64] <= stack_offset;
+                end else if (wide_pop) begin
+                    if (operand[2:0] != 4) gpr[79:64] <= sp + 16'd4;
+                    gpr[operand[2:0]*16 +: 16] <= mem_in[15:0];
+                    gpr_hi[operand[2:0]*16 +: 16] <= mem_in[31:16];
+                end else if (!wide_store && !wide_out) begin
                     gpr[wide_target*16 +: 16] <= wide_result[15:0];
                     gpr_hi[wide_target*16 +: 16] <= wide_result[31:16];
                     case (operand[7:0])
@@ -307,7 +346,14 @@ module p5_scalar (
                         {left_shift[16] ^ left_shift[15], left_shift[15], left_shift[15:0] == 0,
                          ~^left_shift[7:0], left_shift[16]};
                 end
-                8'h81, 8'h83: begin
+                8'h3b, 8'h3d, 8'h81, 8'h83: if (op == 8'h3b || op == 8'h3d || src == 7) begin
+                    flags[11] <= (cmp_left[15] ^ cmp_right[15]) && (cmp_left[15] ^ difference[15]);
+                    flags[7] <= difference[15];
+                    flags[6] <= difference[15:0] == 0;
+                    flags[4] <= cmp_left[3:0] < cmp_right[3:0];
+                    flags[2] <= ~^difference[7:0];
+                    flags[0] <= difference[16];
+                end else begin
                     gpr[dst*16 +: 16] <= sum[15:0];
                     flags[11] <= !(add_lhs[15] ^ add_rhs[15]) && (sum[15] ^ add_lhs[15]);
                     flags[7] <= sum[15];
@@ -319,10 +365,10 @@ module p5_scalar (
                 8'h8d: gpr[src*16 +: 16] <= offset;
                 8'hc5: begin
                     gpr[src*16 +: 16] <= saved_word;
-                    ds <= mem_in;
+                    ds <= mem_in[15:0];
                 end
                 8'h1f: begin
-                    ds <= mem_in;
+                    ds <= mem_in[15:0];
                     gpr[79:64] <= sp + 16'd2;
                 end
                 8'h8c: if (!memory_mov) gpr[dst*16 +: 16] <= segment_value;
@@ -338,9 +384,9 @@ module p5_scalar (
                 8'h8b: gpr[src*16 +: 16] <= rm_word;
                 8'he8: gpr[79:64] <= stack_offset;
                 8'hc3: gpr[79:64] <= sp + 16'd2;
-                8'h24, 8'h30, 8'h84: begin
+                8'h08, 8'h24, 8'h30, 8'h84: begin
                     if (op == 8'h24) gpr[7:0] <= logical_byte;
-                    if (op == 8'h30) gpr[byte_index +: 8] <= logical_byte;
+                    if (op == 8'h30 || op == 8'h08) gpr[byte_index +: 8] <= logical_byte;
                     {flags[11],flags[7],flags[6],flags[4],flags[2],flags[0]}
                         <= {1'b0,logical_byte[7],logical_byte == 0,1'b0,~^logical_byte,1'b0};
                 end
@@ -376,7 +422,7 @@ module p5_scalar (
                     gpr[79:64] <= stack_offset;
                 end else if (pop) begin
                     if (op[2:0] != 4) gpr[79:64] <= sp + 16'd2;
-                    gpr[op[2:0]*16 +: 16] <= mem_in;
+                    gpr[op[2:0]*16 +: 16] <= mem_in[15:0];
                 end
             endcase
         end

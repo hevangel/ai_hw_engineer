@@ -141,3 +141,14 @@ flags after multiply are undefined.
 ASSUMPTION: multiply is combinational for scalar testing. The testbench
 models keyboard responses and fixed BCD CMOS time, without physical
 peripheral timing, and returns zero for absent serial and parallel ports.
+
+## PCI probe and ROM signature
+
+Intel 241430-004 ch. 25 IN/OUT, PUSH/POP, LEAVE, OR, MOV and CMP.
+Add 66 50–5F with the 16-bit stack pointer, PUSH CS, LEAVE, byte OR,
+word DX input, dword DX output and the comparison forms used by the
+firmware (3D, 3B, 81 /7). Support C6 /0 disp8 stores. For stack
+operations update SP modulo 65536, retaining high ESP except for POP ESP.
+ASSUMPTION: The external I/O port interface conveys a byte count and
+32-bit data. The test machine has no PCI devices and returns FFFFh
+on vendor ID reads. Its optional VGA image occupies C0000h–C7FFFh.

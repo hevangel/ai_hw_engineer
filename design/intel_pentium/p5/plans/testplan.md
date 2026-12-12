@@ -61,3 +61,11 @@ event against the trace, including the DX port and returned value. Require
 the ten PIC programming writes in order. Model RTC time 12:34:56 BCD and
 check the resulting tick count via the memory trace. Separately test
 signed and unsigned multiply, shift counts, register halves and DX input.
+
+## PCI and optional VGA header
+
+Compare byte, word and dword I/O widths and payloads. Both traces probe
+an empty PCI bus using CF8h and CFCh. With P5_VGA_ROM set, load the
+pinned 32 KiB ROM as data at C0000h in both memories. Check both signature
+comparisons and entry to the checksum routine. Without it, check the
+missing-signature branch. Neither path yet executes VGA firmware.

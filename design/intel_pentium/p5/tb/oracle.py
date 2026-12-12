@@ -11,10 +11,12 @@ REGS = [x.UC_X86_REG_EAX, x.UC_X86_REG_ECX, x.UC_X86_REG_EDX, x.UC_X86_REG_EBX,
         x.UC_X86_REG_ESP, x.UC_X86_REG_EBP, x.UC_X86_REG_ESI, x.UC_X86_REG_EDI]
 
 
-def generate(rom, name, response, stop):
+def generate(rom, name, response, stop, vga=None):
     cpu = Uc(UC_ARCH_X86, UC_MODE_16)
     cpu.mem_map(0, 1 << 20)
     cpu.mem_write(0xf0000, rom)
+    if vga:
+        cpu.mem_write(0xc0000, vga)
     cpu.reg_write(x.UC_X86_REG_CS, 0xf000)
     cpu.reg_write(x.UC_X86_REG_DX, 0x517)
     # The port model supplies a deterministic RTC and an empty keyboard
@@ -24,7 +26,9 @@ def generate(rom, name, response, stop):
     cmos = 0
 
     def port_in(uc, port, size, user):
-        if port == 0x64:
+        if port == 0xcfc:
+            value = 0xffff
+        elif port == 0x64:
             value = int(bool(pending))
         elif port == 0x60:
             value = pending.pop(0)
@@ -32,7 +36,7 @@ def generate(rom, name, response, stop):
             value = {15: response, 4: 0x12, 2: 0x34, 0: 0x56}.get(cmos, 0)
         else:
             value = 0
-        events.append((1, port, value))
+        events.append((1, port, value, size))
         return value
 
     def port_out(uc, port, size, value, user):
@@ -45,7 +49,7 @@ def generate(rom, name, response, stop):
                 (0x60, 0xff): [0xfa, 0xaa], (0x60, 0xf5): [0xfa],
                 (0x60, 0xf4): [0xfa],
             }.get((port, value), []))
-        events.append((2, port, value))
+        events.append((2, port, value, size))
 
     cpu.hook_add(UC_HOOK_INSN, port_in, None, 1, 0, x.UC_X86_INS_IN)
     transactions = []
@@ -79,7 +83,7 @@ def generate(rom, name, response, stop):
         after = (cs << 4) + ip
         regs = sum((read(reg) & 0xffff) << (16*i) for i, reg in enumerate(REGS))
         high = sum((read(reg) >> 16) << (16*i) for i, reg in enumerate(REGS))
-        if opcode in (0x09, 0x24, 0x25, 0x30, 0x31, 0x84, 0x85) or (
+        if opcode in (0x08, 0x09, 0x24, 0x25, 0x30, 0x31, 0x84, 0x85) or (
                 opcode == 0x80 and cpu.mem_read(pc+1, 1)[0] >> 3 & 7 == 4):
             mask = 0xffef
         elif opcode in (0xc0, 0xc1, 0x66):
@@ -99,15 +103,15 @@ def generate(rom, name, response, stop):
                     mask &= ~1
         elif opcode == 0xf6:
             mask = 0xff2b
-        elif opcode in (0, 0x3c, 0x80, 0x81, 0x83):
+        elif opcode in (0, 0x3b, 0x3c, 0x3d, 0x80, 0x81, 0x83):
             mask = 0xffff
         elif 0x40 <= opcode <= 0x4f:
             mask |= 0x8d4
-        event, port, value = events[0] if events else (0, 0, 0)
+        event, port, value, size = events[0] if events else (0, 0, 0, 0)
         rows.append((pc if n else 0xfffffff0, opcode, after, cs, ip, regs,
                      read(x.UC_X86_REG_EFLAGS), event, port, value,
                      read(x.UC_X86_REG_DS), read(x.UC_X86_REG_ES), read(x.UC_X86_REG_SS),
-                     len(transactions), high, mask))
+                     len(transactions), high, mask, size))
         pc = after
     else:
         raise RuntimeError("oracle did not reach expected stop")
@@ -122,8 +126,14 @@ def generate(rom, name, response, stop):
 bios = Path(sys.argv[1]).read_bytes()
 if hashlib.sha256(bios).hexdigest() != ROM_HASH:
     sys.exit("Expected pinned BIOS-bochs-legacy, see README.md")
-generate(bios, "cold", 0, 0xf9ec6)
-generate(bios, "warm", 13, 0xf9ec6)
+vga = Path(sys.argv[2]).read_bytes() if len(sys.argv) > 2 else None
+if vga is not None and hashlib.sha256(vga).hexdigest() != (
+        "157ee2e631c429114e48a8051c029ee79f1dc5adae59dd18178a6c6673c7cf37"):
+    sys.exit("Expected pinned VGA BIOS, see README.md")
+if vga:
+    Path("work/vga.hex").write_text("".join(f"{b:02x}\n" for b in vga))
+for name, response in (("cold", 0), ("warm", 13)):
+    generate(bios, name, response, 0xfa0e5 if vga else 0xfe209, vga)
 # Cross a quadword boundary, exercise AH/CH, negative rel8, signed overflow,
 # a skipped unsupported byte, and stop at an invalid MOV to CS.
 fixture = bytearray(65536)

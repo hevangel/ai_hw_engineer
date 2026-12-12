@@ -11,8 +11,8 @@ collects real-mode instructions. [p5_scalar](src/p5_scalar.sv) executes
 a single-issue subset with [16-bit effective addressing](src/p5_ea16.sv),
 segment transfers, REP STOSW, stack operations and near calls and returns.
 The Bochs legacy BIOS emits its build date and initializes interrupt
-vectors using 32-bit shifts and repeated dword stores. It completes keyboard and PIC initialization and stops
-at F000:9EC6 (32-bit PUSH EAX). Data operations use
+vectors using 32-bit shifts and repeated dword stores. It completes keyboard and PIC initialization and scans an empty PCI bus.
+With a VGA ROM, it reaches the checksum routine at F000:A0E5. Data operations use
 a separate stalled memory interface. No 386 or 486 core is instantiated.
 
 ## Reproduce
@@ -32,3 +32,18 @@ Alternatively set `P5_BIOS` to an existing copy. The oracle checks SHA-256
 `ea664bfc414327ee0eff5b62484804774ccf95ddebf87c1e982d3d63aceeef62`.
 Use `./scripts/run_scalar.sh` for only the firmware and directed instruction
 tests. The generated ROM images and traces stay under ignored `work/`.
+
+### Optional VGA ROM probe
+
+To exercise the signature-match path, use the same Bochs revision as
+the main BIOS. Set both ROM variables before running the suite.
+
+```sh
+curl -fL https://raw.githubusercontent.com/bochs-emu/Bochs/21643e717a713369c246095d49a422fea3c6ed80/bochs/bios/VGABIOS-lgpl/VGABIOS-lgpl-latest.bin -o work/vga.bin
+export P5_VGA_ROM="$PWD/work/vga.bin"
+./scripts/run_all.sh
+```
+
+Expected VGA SHA-256 is
+`157ee2e631c429114e48a8051c029ee79f1dc5adae59dd18178a6c6673c7cf37`.
+Leave `P5_VGA_ROM` unset to exercise the absent-ROM path.
