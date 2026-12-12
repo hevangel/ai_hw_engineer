@@ -2,8 +2,9 @@
 
 ## 1. Profile
 
-* KA10 processor: 36-bit words, 18-bit addresses (256K words of core, SIMH's
-  default size), sixteen fast-memory accumulators at addresses 0-17, the
+* KA10 processor: 36-bit words, 18-bit addresses (256K words of core by
+  default, SIMH's default size; 16K-256K selectable with `mem_size_i`,
+  `--memk` on the simulator and the oracle), sixteen fast-memory accumulators at addresses 0-17, the
   KA10 single-precision floating point with the long (FxxL) forms, two-segment
   relocation and protection, the seven-channel priority interrupt (PI)
   system, the APR, and the console teletype (CTY, device 120).
@@ -30,8 +31,9 @@
   through 60/61.
 * Relocation: DATAO APR loads PL, RL (low segment) and PH, RH (high segment,
   addresses with bit 0 set) and the high-segment write-protect flag. User
-  references above the limits set the memory-protection flag and abort the
-  write. Fast memory is never relocated.
+  references above the limits set the memory-protection flag; references
+  to core that is not there set the non-existent-memory flag. Either way
+  the instruction is abandoned (A9). Fast memory is never relocated.
 
 ## 3. Implementation
 
@@ -72,3 +74,5 @@
 | A6 | SIMH's arithmetic quirks are the contract: ASH/ASHC overflow detection uses 64-bit C shifts (random tests keep counts below 29), FADL's low word keeps a positive exponent, FDV/FDVM with a zero-fraction dividend store nothing. |
 | A7 | No KA10 console address-stop, MA-trap or repeat switches; the panel offers start, stop, continue, single instruction, examine and deposit. |
 | A8 | Microcycle counts per instruction are a property of this microcode, not of the KA10's timing. |
+| A9 | A failed memory reference (protection or non-existent memory) abandons the instruction as SIMH's KA10 does: the referencing microword is replaced by a no-op that jumps to LAST, or for an instruction fetch to FABORT, which first takes a pending interrupt. The real KA10 timed out a non-existent reference and continued with zeros; DEC's diagnostics DAKAH and DAKBD behave the same on SIMH and on the RTL. |
+| A10 | The CPA parity-interrupt enable (CONO PI bits 21/20, CONI PI bit 20) is a flag only; no parity errors occur. |

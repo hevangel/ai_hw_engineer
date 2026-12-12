@@ -25,6 +25,7 @@ module pdp10_am29xx (
     input  logic        resume_i,      // CONTINUE after a halt
     input  logic        tick_i,        // line-frequency clock tick
     input  logic        tty_fast_i,    // console output in 100 counts, not SIMH's 10000
+    input  logic [18:0] mem_size_i,    // words of core present (1000000 = 256K)
     input  logic        kbd_valid_i,
     input  logic [7:0]  kbd_data_i,
     output logic        kbd_pop_o,
@@ -66,7 +67,10 @@ module pdp10_am29xx (
 
   `include "pdp10_defs.svh"
 
-  pdp10_uc_pkg::pdp10_uc_t uc, uc_rom;
+  // uc_q is the control-word pipeline register; uc is the word the machine
+  // executes, which a failed memory reference replaces (see mem_kill).
+  pdp10_uc_pkg::pdp10_uc_t uc, uc_q, uc_rom;
+  logic        mem_kill, mem_nxm;
   logic [11:0] micro_addr;
 
   // ------------------------------------------------------------ state
@@ -172,11 +176,32 @@ module pdp10_am29xx (
     prot_ok = 1'b1;
     if (fl_user && !exec_ref) begin
       if (ma_q <= pl_q) phys = ma_q + rl_q;
-      else if (ma_q[17] && ma_q <= ph_q && (!pflag_q || !uc.mem_we)) phys = ma_q + rh_q;
+      else if (ma_q[17] && ma_q <= ph_q && (!pflag_q || !uc_q.mem_we)) phys = ma_q + rh_q;
       else prot_ok = 1'b0;
     end
   end
   assign fm_sel = (ma_q < 18'o20);
+
+  // A reference outside the relocation limits, or to core that is not
+  // there, abandons the instruction as SIMH's KA10 does (Mem_read_ka /
+  // Mem_write_ka return 1 and the instruction goes to "last"): the word
+  // making the reference is replaced by one with no effects that jumps to
+  // LAST (FABORT for an instruction fetch, which first takes a pending
+  // interrupt), and the APR protection or non-existent-memory flag is set.
+  // ASSUMPTION A9: SIMH's abort is the contract; the real KA10 timed out a
+  // non-existent reference and continued with a word of zeros.
+  assign mem_nxm = ({1'b0, phys} >= mem_size_i);
+  assign mem_kill = rst_n_i && ((uc_q.d == D_MEM) || uc_q.mem_we) && !fm_sel &&
+                    (!prot_ok || mem_nxm);
+  always_comb begin
+    uc = uc_q;
+    if (mem_kill) begin
+      uc = '0;
+      uc.seq = SEQ_CJP;
+      uc.cc = CC_TRUE;
+      uc.next = uc_q.ir_load ? pdp10_uc_pkg::UA_FABORT : pdp10_uc_pkg::UA_LAST;
+    end
+  end
 
   logic [35:0] host_mem_rdata;
   pdp10_memory memory (
@@ -222,9 +247,12 @@ module pdp10_am29xx (
   // ------------------------------------------------------------ I/O
   wire [6:0] dev = {ir_q[9:4], ir_q[3]};
   logic [35:0] apr_coni, pi_coni;
+  logic        par_en_q;
   assign apr_coni = {18'd0, 1'b0, push_ovf_q, fl_userio, 1'b0, mem_prot_q, nxm_q, 1'b0,
                      clk_en_q, clk_flg_q, 1'b0, fov_irq_q, fl_fov, 1'b0, ov_irq_q, fl_ovr, apr_irq_q};
-  assign pi_coni = {18'd0, 2'b00, 1'b0, pih_q, pi_en_q, pie_q};
+  // Bit 15 (DEC bit 20) is the CPA parity-interrupt enable. No parity
+  // errors occur in this model, so it is a flag only, as in SIMH.
+  assign pi_coni = {18'd0, 2'b00, par_en_q, pih_q, pi_en_q, pie_q};
 
   logic [35:0] dev_rdata;
   pdp10_io io (
@@ -404,8 +432,8 @@ module pdp10_am29xx (
   // Control-word pipeline register. Reset loads all zeros, which decodes as
   // JZ (jump to word 0, clear the stack) with no side effects.
   always_ff @(posedge clk_i or negedge rst_n_i) begin
-    if (!rst_n_i) uc <= '0;
-    else uc <= uc_rom;
+    if (!rst_n_i) uc_q <= '0;
+    else uc_q <= uc_rom;
   end
 
   // ------------------------------------------------------------ glue registers
@@ -424,6 +452,7 @@ module pdp10_am29xx (
       fl_ovr <= 1'b0; fl_cry0 <= 1'b0; fl_cry1 <= 1'b0; fl_fov <= 1'b0; fl_byti <= 1'b0;
       fl_user <= 1'b0; fl_userio <= 1'b0; fl_fxu <= 1'b0; fl_dck <= 1'b0;
       pir_q <= 7'd0; pih_q <= 7'd0; pie_q <= 7'd0; pi_en_q <= 1'b0; pi_pending_q <= 1'b0;
+      par_en_q <= 1'b0;
       pi_cycle_q <= 1'b0; pi_ov_q <= 1'b0; pi_hold_q <= 1'b0; pi_restore_q <= 1'b0;
       pi_vect_q <= 6'd0;
       pc_inh_q <= 1'b0; uuo_cycle_q <= 1'b0; byf5_q <= 1'b0; inst_fetch_q <= 1'b1;
@@ -444,7 +473,8 @@ module pdp10_am29xx (
       if (uc.cc == CC_PI_RQ && !pi_cycle_q && pi_pending_q && pi_en_q && iob_pi == 7'd0)
         pi_pending_q <= 1'b0;
 
-      if (uc.mem_we && !fm_sel && !prot_ok) mem_prot_q <= 1'b1;
+      if (mem_kill && !prot_ok) mem_prot_q <= 1'b1;
+      else if (mem_kill) nxm_q <= 1'b1;
 
       unique case (uc.ma)
         MA_Y:     ma_q <= y_q[17:0];
@@ -663,12 +693,14 @@ module pdp10_am29xx (
         logic [6:0] nir, nih, nie;
         logic       nen;
         nir = pir_q; nih = pih_q; nie = pie_q; nen = pi_en_q;
-        if (y_q[12]) begin nir = 7'd0; nih = 7'd0; nie = 7'd0; nen = 1'b0; end
+        if (y_q[12]) begin nir = 7'd0; nih = 7'd0; nie = 7'd0; nen = 1'b0; par_en_q <= 1'b0; end
         if (y_q[7]) nen = 1'b1;
         if (y_q[8]) nen = 1'b0;
         if (y_q[9]) nie = nie & ~y_q[6:0];
         if (y_q[10]) nie = nie | y_q[6:0];
         if (y_q[11]) begin nir = nir | y_q[6:0]; pi_pending_q <= 1'b1; end
+        if (y_q[14]) par_en_q <= 1'b1;
+        if (y_q[15]) par_en_q <= 1'b0;
         pir_q <= nir; pih_q <= nih; pie_q <= nie; pi_en_q <= nen;
       end
     end

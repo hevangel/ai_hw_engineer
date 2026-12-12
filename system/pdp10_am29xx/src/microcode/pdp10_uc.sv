@@ -39,6 +39,298 @@ package pdp10_uc_pkg;
     logic [1:0] cnt;
     logic [17:0] imm;
   } pdp10_uc_t;
+  // Control-store address of every label, for glue that forces a jump.
+  localparam logic [11:0] UA_RESET = 12'd0;
+  localparam logic [11:0] UA_IDLE = 12'd1;
+  localparam logic [11:0] UA_FETCH = 12'd2;
+  localparam logic [11:0] UA_FETCHM = 12'd3;
+  localparam logic [11:0] UA_EALOOP = 12'd4;
+  localparam logic [11:0] UA_EA2 = 12'd6;
+  localparam logic [11:0] UA_DISP = 12'd7;
+  localparam logic [11:0] UA_EAX = 12'd8;
+  localparam logic [11:0] UA_EAI = 12'd10;
+  localparam logic [11:0] UA_STPI = 12'd12;
+  localparam logic [11:0] UA_FABORT = 12'd14;
+  localparam logic [11:0] UA_LAST = 12'd18;
+  localparam logic [11:0] UA_LEND = 12'd19;
+  localparam logic [11:0] UA_LRST = 12'd21;
+  localparam logic [11:0] UA_LASTX = 12'd22;
+  localparam logic [11:0] UA_LASTB = 12'd25;
+  localparam logic [11:0] UA_LB2 = 12'd28;
+  localparam logic [11:0] UA_LPI = 12'd29;
+  localparam logic [11:0] UA_LPI2 = 12'd34;
+  localparam logic [11:0] UA_LPI3 = 12'd35;
+  localparam logic [11:0] UA_LPIO = 12'd36;
+  localparam logic [11:0] UA_LPIX = 12'd38;
+  localparam logic [11:0] UA_GETOP = 12'd39;
+  localparam logic [11:0] UA_GOMEM = 12'd42;
+  localparam logic [11:0] UA_PUTRES = 12'd43;
+  localparam logic [11:0] UA_PUTM = 12'd45;
+  localparam logic [11:0] UA_DSTORE = 12'd47;
+  localparam logic [11:0] UA_MUUO = 12'd49;
+  localparam logic [11:0] UA_LUUO = 12'd50;
+  localparam logic [11:0] UA_UNASG = 12'd52;
+  localparam logic [11:0] UA_MOVE = 12'd54;
+  localparam logic [11:0] UA_MOVEI = 12'd55;
+  localparam logic [11:0] UA_MOVEM = 12'd56;
+  localparam logic [11:0] UA_MOVES = 12'd57;
+  localparam logic [11:0] UA_MOVS = 12'd58;
+  localparam logic [11:0] UA_MOVSI = 12'd60;
+  localparam logic [11:0] UA_MOVSM = 12'd62;
+  localparam logic [11:0] UA_MOVSS = 12'd64;
+  localparam logic [11:0] UA_MOVN = 12'd66;
+  localparam logic [11:0] UA_MOVNI = 12'd67;
+  localparam logic [11:0] UA_MOVNM = 12'd68;
+  localparam logic [11:0] UA_MOVNS = 12'd69;
+  localparam logic [11:0] UA_MOVM = 12'd70;
+  localparam logic [11:0] UA_MOVMI = 12'd72;
+  localparam logic [11:0] UA_MOVMM = 12'd73;
+  localparam logic [11:0] UA_MOVMS = 12'd75;
+  localparam logic [11:0] UA_MUL = 12'd77;
+  localparam logic [11:0] UA_MU1 = 12'd81;
+  localparam logic [11:0] UA_MU2 = 12'd84;
+  localparam logic [11:0] UA_MU3 = 12'd86;
+  localparam logic [11:0] UA_MULLP = 12'd87;
+  localparam logic [11:0] UA_IMOV = 12'd94;
+  localparam logic [11:0] UA_IMN = 12'd95;
+  localparam logic [11:0] UA_MULL = 12'd98;
+  localparam logic [11:0] UA_ML1 = 12'd100;
+  localparam logic [11:0] UA_ML2 = 12'd104;
+  localparam logic [11:0] UA_ML3 = 12'd105;
+  localparam logic [11:0] UA_MZERO = 12'd110;
+  localparam logic [11:0] UA_MULST = 12'd112;
+  localparam logic [11:0] UA_MS1 = 12'd114;
+  localparam logic [11:0] UA_MS2 = 12'd116;
+  localparam logic [11:0] UA_DIV = 12'd117;
+  localparam logic [11:0] UA_DVN1 = 12'd122;
+  localparam logic [11:0] UA_DV1 = 12'd123;
+  localparam logic [11:0] UA_DV2 = 12'd125;
+  localparam logic [11:0] UA_DVN2 = 12'd128;
+  localparam logic [11:0] UA_DV3 = 12'd129;
+  localparam logic [11:0] UA_DV3N = 12'd132;
+  localparam logic [11:0] UA_DV4 = 12'd133;
+  localparam logic [11:0] UA_DVLP = 12'd134;
+  localparam logic [11:0] UA_DV4N = 12'd140;
+  localparam logic [11:0] UA_DV5 = 12'd141;
+  localparam logic [11:0] UA_DV6 = 12'd143;
+  localparam logic [11:0] UA_DV7 = 12'd146;
+  localparam logic [11:0] UA_DVNQ = 12'd147;
+  localparam logic [11:0] UA_DV8 = 12'd148;
+  localparam logic [11:0] UA_DV9 = 12'd151;
+  localparam logic [11:0] UA_DVOV = 12'd153;
+  localparam logic [11:0] UA_ASH = 12'd154;
+  localparam logic [11:0] UA_ASHL = 12'd157;
+  localparam logic [11:0] UA_ASHFIX = 12'd158;
+  localparam logic [11:0] UA_ASH2 = 12'd160;
+  localparam logic [11:0] UA_ASH3 = 12'd162;
+  localparam logic [11:0] UA_ASHR = 12'd163;
+  localparam logic [11:0] UA_ROT = 12'd165;
+  localparam logic [11:0] UA_ROTL = 12'd168;
+  localparam logic [11:0] UA_ROTR = 12'd170;
+  localparam logic [11:0] UA_LSH = 12'd172;
+  localparam logic [11:0] UA_LSHL = 12'd175;
+  localparam logic [11:0] UA_LSHR = 12'd177;
+  localparam logic [11:0] UA_JFFO = 12'd179;
+  localparam logic [11:0] UA_JFL = 12'd181;
+  localparam logic [11:0] UA_JFD = 12'd183;
+  localparam logic [11:0] UA_JF0 = 12'd184;
+  localparam logic [11:0] UA_ASHC = 12'd185;
+  localparam logic [11:0] UA_ASHCL = 12'd190;
+  localparam logic [11:0] UA_ASHCR = 12'd192;
+  localparam logic [11:0] UA_ASHCE = 12'd193;
+  localparam logic [11:0] UA_ASHC2 = 12'd196;
+  localparam logic [11:0] UA_ROTC = 12'd198;
+  localparam logic [11:0] UA_ROTCL = 12'd202;
+  localparam logic [11:0] UA_ROTCR = 12'd204;
+  localparam logic [11:0] UA_LSHC = 12'd206;
+  localparam logic [11:0] UA_LSHCL = 12'd210;
+  localparam logic [11:0] UA_LSHCR = 12'd212;
+  localparam logic [11:0] UA_EXCH = 12'd214;
+  localparam logic [11:0] UA_BLT = 12'd217;
+  localparam logic [11:0] UA_BLTLP = 12'd218;
+  localparam logic [11:0] UA_BLTINT = 12'd227;
+  localparam logic [11:0] UA_AOBJP = 12'd228;
+  localparam logic [11:0] UA_AOBJN = 12'd230;
+  localparam logic [11:0] UA_JRST = 12'd232;
+  localparam logic [11:0] UA_JR1 = 12'd236;
+  localparam logic [11:0] UA_JR2 = 12'd239;
+  localparam logic [11:0] UA_JR3 = 12'd241;
+  localparam logic [11:0] UA_JFCL = 12'd243;
+  localparam logic [11:0] UA_JF1 = 12'd245;
+  localparam logic [11:0] UA_XCT = 12'd246;
+  localparam logic [11:0] UA_NOOP = 12'd247;
+  localparam logic [11:0] UA_PUSHJ = 12'd248;
+  localparam logic [11:0] UA_PJ1 = 12'd250;
+  localparam logic [11:0] UA_PUSH = 12'd252;
+  localparam logic [11:0] UA_PU1 = 12'd255;
+  localparam logic [11:0] UA_POP = 12'd257;
+  localparam logic [11:0] UA_PO1 = 12'd261;
+  localparam logic [11:0] UA_POPJ = 12'd262;
+  localparam logic [11:0] UA_JSR = 12'd266;
+  localparam logic [11:0] UA_JSP = 12'd268;
+  localparam logic [11:0] UA_JSA = 12'd269;
+  localparam logic [11:0] UA_JRA = 12'd273;
+  localparam logic [11:0] UA_ADD = 12'd275;
+  localparam logic [11:0] UA_SUB = 12'd277;
+  localparam logic [11:0] UA_CAI = 12'd279;
+  localparam logic [11:0] UA_CAM = 12'd280;
+  localparam logic [11:0] UA_CAX = 12'd281;
+  localparam logic [11:0] UA_JUMP = 12'd283;
+  localparam logic [11:0] UA_SKIP = 12'd285;
+  localparam logic [11:0] UA_AOJ = 12'd287;
+  localparam logic [11:0] UA_SOJ = 12'd289;
+  localparam logic [11:0] UA_AOS = 12'd291;
+  localparam logic [11:0] UA_SOS = 12'd293;
+  localparam logic [11:0] UA_SETZ = 12'd296;
+  localparam logic [11:0] UA_SETA = 12'd297;
+  localparam logic [11:0] UA_SETCA = 12'd298;
+  localparam logic [11:0] UA_SETO = 12'd299;
+  localparam logic [11:0] UA_SETM = 12'd300;
+  localparam logic [11:0] UA_AND = 12'd302;
+  localparam logic [11:0] UA_ANDCA = 12'd304;
+  localparam logic [11:0] UA_ANDCM = 12'd306;
+  localparam logic [11:0] UA_XOR = 12'd308;
+  localparam logic [11:0] UA_IOR = 12'd310;
+  localparam logic [11:0] UA_ANDCB = 12'd312;
+  localparam logic [11:0] UA_EQV = 12'd315;
+  localparam logic [11:0] UA_ORCA = 12'd317;
+  localparam logic [11:0] UA_SETCM = 12'd320;
+  localparam logic [11:0] UA_ORCM = 12'd322;
+  localparam logic [11:0] UA_ORCB = 12'd325;
+  localparam logic [11:0] UA_HW = 12'd328;
+  localparam logic [11:0] UA_HWI = 12'd331;
+  localparam logic [11:0] UA_HWD0 = 12'd332;
+  localparam logic [11:0] UA_HWM = 12'd333;
+  localparam logic [11:0] UA_HWS = 12'd337;
+  localparam logic [11:0] UA_HWSW = 12'd339;
+  localparam logic [11:0] UA_HWOP = 12'd342;
+  localparam logic [11:0] UA_HWLOE = 12'd347;
+  localparam logic [11:0] UA_HWLO = 12'd349;
+  localparam logic [11:0] UA_HWR = 12'd350;
+  localparam logic [11:0] UA_HWROE = 12'd354;
+  localparam logic [11:0] UA_HWRO = 12'd356;
+  localparam logic [11:0] UA_HWPUT = 12'd357;
+  localparam logic [11:0] UA_HWPM = 12'd359;
+  localparam logic [11:0] UA_HWPS = 12'd361;
+  localparam logic [11:0] UA_TEST = 12'd362;
+  localparam logic [11:0] UA_TSTM = 12'd364;
+  localparam logic [11:0] UA_TST1 = 12'd365;
+  localparam logic [11:0] UA_TST2 = 12'd368;
+  localparam logic [11:0] UA_TST3 = 12'd370;
+  localparam logic [11:0] UA_TSTCO = 12'd373;
+  localparam logic [11:0] UA_TSTO = 12'd375;
+  localparam logic [11:0] UA_INCB = 12'd376;
+  localparam logic [11:0] UA_LDBX = 12'd382;
+  localparam logic [11:0] UA_LDBR = 12'd384;
+  localparam logic [11:0] UA_LDBP = 12'd385;
+  localparam logic [11:0] UA_BYTE2 = 12'd387;
+  localparam logic [11:0] UA_LDB3 = 12'd391;
+  localparam logic [11:0] UA_LDB4 = 12'd392;
+  localparam logic [11:0] UA_DPB2 = 12'd393;
+  localparam logic [11:0] UA_DPB3 = 12'd396;
+  localparam logic [11:0] UA_DPB4 = 12'd397;
+  localparam logic [11:0] UA_IOT = 12'd400;
+  localparam logic [11:0] UA_BLK1 = 12'd406;
+  localparam logic [11:0] UA_BLK2 = 12'd408;
+  localparam logic [11:0] UA_IODI = 12'd409;
+  localparam logic [11:0] UA_IODT = 12'd410;
+  localparam logic [11:0] UA_IODO = 12'd411;
+  localparam logic [11:0] UA_IOC = 12'd412;
+  localparam logic [11:0] UA_IOCI = 12'd415;
+  localparam logic [11:0] UA_IOCS = 12'd416;
+  localparam logic [11:0] UA_IOCSO = 12'd420;
+  localparam logic [11:0] UA_FGET = 12'd422;
+  localparam logic [11:0] UA_FGM = 12'd427;
+  localparam logic [11:0] UA_FAD = 12'd428;
+  localparam logic [11:0] UA_FSB = 12'd430;
+  localparam logic [11:0] UA_FADD = 12'd432;
+  localparam logic [11:0] UA_FADB = 12'd445;
+  localparam logic [11:0] UA_FALGN = 12'd450;
+  localparam logic [11:0] UA_FAL1 = 12'd453;
+  localparam logic [11:0] UA_FALP = 12'd454;
+  localparam logic [11:0] UA_FSUM = 12'd456;
+  localparam logic [11:0] UA_FNORM = 12'd458;
+  localparam logic [11:0] UA_FN1 = 12'd460;
+  localparam logic [11:0] UA_FNNZ = 12'd462;
+  localparam logic [11:0] UA_FN2 = 12'd465;
+  localparam logic [11:0] UA_FN3 = 12'd467;
+  localparam logic [11:0] UA_FNX = 12'd468;
+  localparam logic [11:0] UA_FN4 = 12'd473;
+  localparam logic [11:0] UA_FRND = 12'd478;
+  localparam logic [11:0] UA_FRNX = 12'd483;
+  localparam logic [11:0] UA_FNDONE = 12'd484;
+  localparam logic [11:0] UA_FNXU = 12'd488;
+  localparam logic [11:0] UA_FN5 = 12'd489;
+  localparam logic [11:0] UA_FN6 = 12'd493;
+  localparam logic [11:0] UA_FZERO = 12'd494;
+  localparam logic [11:0] UA_FSTORE = 12'd495;
+  localparam logic [11:0] UA_FLSH = 12'd501;
+  localparam logic [11:0] UA_FL2 = 12'd506;
+  localparam logic [11:0] UA_FL3 = 12'd508;
+  localparam logic [11:0] UA_FST2 = 12'd509;
+  localparam logic [11:0] UA_FSUFA = 12'd510;
+  localparam logic [11:0] UA_FSFSC = 12'd511;
+  localparam logic [11:0] UA_FSC = 12'd512;
+  localparam logic [11:0] UA_FSC1 = 12'd515;
+  localparam logic [11:0] UA_FSC2 = 12'd516;
+  localparam logic [11:0] UA_DFN = 12'd521;
+  localparam logic [11:0] UA_DFNZ = 12'd525;
+  localparam logic [11:0] UA_DFN2 = 12'd526;
+  localparam logic [11:0] UA_FMP = 12'd529;
+  localparam logic [11:0] UA_FMPZ1 = 12'd539;
+  localparam logic [11:0] UA_FMP1 = 12'd541;
+  localparam logic [11:0] UA_FMP2 = 12'd542;
+  localparam logic [11:0] UA_FMPZ2 = 12'd546;
+  localparam logic [11:0] UA_FMP3 = 12'd548;
+  localparam logic [11:0] UA_FMP4 = 12'd549;
+  localparam logic [11:0] UA_FMLP = 12'd551;
+  localparam logic [11:0] UA_FMP5 = 12'd555;
+  localparam logic [11:0] UA_FDV = 12'd556;
+  localparam logic [11:0] UA_FDV1 = 12'd566;
+  localparam logic [11:0] UA_FDV1P = 12'd569;
+  localparam logic [11:0] UA_FDV2 = 12'd570;
+  localparam logic [11:0] UA_FDVAZ = 12'd574;
+  localparam logic [11:0] UA_FDV3P = 12'd576;
+  localparam logic [11:0] UA_FDV4 = 12'd577;
+  localparam logic [11:0] UA_FDVLP = 12'd582;
+  localparam logic [11:0] UA_FDV5 = 12'd589;
+  localparam logic [11:0] UA_FDV6 = 12'd590;
+  localparam logic [11:0] UA_FDV7 = 12'd592;
+  localparam logic [11:0] UA_FDV8 = 12'd594;
+  localparam logic [11:0] UA_FDVN = 12'd595;
+  localparam logic [11:0] UA_FDVQ0 = 12'd597;
+  localparam logic [11:0] UA_FDVQ1 = 12'd599;
+  localparam logic [11:0] UA_FDVF = 12'd600;
+  localparam logic [11:0] UA_FDVXU = 12'd604;
+  localparam logic [11:0] UA_FDV9 = 12'd605;
+  localparam logic [11:0] UA_FDV10 = 12'd609;
+  localparam logic [11:0] UA_FDV11 = 12'd611;
+  localparam logic [11:0] UA_FDVCK = 12'd612;
+  localparam logic [11:0] UA_FDVL = 12'd613;
+  localparam logic [11:0] UA_FDLZ = 12'd624;
+  localparam logic [11:0] UA_FDL1P = 12'd625;
+  localparam logic [11:0] UA_FDL1 = 12'd627;
+  localparam logic [11:0] UA_FDL2 = 12'd628;
+  localparam logic [11:0] UA_FDL3P = 12'd631;
+  localparam logic [11:0] UA_FDL4 = 12'd632;
+  localparam logic [11:0] UA_FDLS = 12'd636;
+  localparam logic [11:0] UA_FDL5 = 12'd641;
+  localparam logic [11:0] UA_FDL6 = 12'd642;
+  localparam logic [11:0] UA_FDLLP = 12'd643;
+  localparam logic [11:0] UA_FDL7 = 12'd648;
+  localparam logic [11:0] UA_FDLN = 12'd651;
+  localparam logic [11:0] UA_FDLQ0 = 12'd653;
+  localparam logic [11:0] UA_FDLN2 = 12'd654;
+  localparam logic [11:0] UA_FDL8 = 12'd656;
+  localparam logic [11:0] UA_FDL9 = 12'd660;
+  localparam logic [11:0] UA_FDLXU = 12'd664;
+  localparam logic [11:0] UA_FDL10 = 12'd665;
+  localparam logic [11:0] UA_FDL11 = 12'd667;
+  localparam logic [11:0] UA_FDL12 = 12'd668;
+  localparam logic [11:0] UA_FDL13 = 12'd673;
+  localparam logic [11:0] UA_FDL14 = 12'd675;
+  localparam logic [11:0] UA_FDL16 = 12'd677;
+  localparam logic [11:0] UA_FDL15 = 12'd678;
 endpackage
 
 module pdp10_uc (
@@ -64,668 +356,672 @@ module pdp10_uc (
       12'h00b: w = 122'h0010c24470000000000000000080000;  // cnt=TICK seq=CJP cc=PI_RQ cc_inv next=EALOOP
       12'h00c: w = 122'h0003800470000000000000010000000;  // STPI pi=START
       12'h00d: w = 122'h000cc08470000060000000000000000;  // ma=PIVEC seq=CJP cc=TRUE next=FETCHM
-      12'h00e: w = 122'h0064c8847000000c000000000000000;  // LAST pc=INCNP seq=CJP cc=PI_CYCLE next=LPI
-      12'h00f: w = 122'h0044cf8470000000000000000080000;  // LEND cnt=TICK seq=CJP cc=PI_RESTORE next=LRST
-      12'h010: w = 122'h0004c08470000000000000000000000;  // seq=CJP cc=TRUE next=IDLE
-      12'h011: w = 122'h0004c08470000000000000080000000;  // LRST pi=RESTORE seq=CJP cc=TRUE next=IDLE
-      12'h012: w = 122'h0064c8847000000c000000000000000;  // LASTX pc=INCNP seq=CJP cc=PI_CYCLE next=LPI
-      12'h013: w = 122'h000ccfc470000000000000000080000;  // cnt=TICK seq=CJP cc=PI_RESTORE cc_inv next=FETCHM
-      12'h014: w = 122'h000cc08470000000000000080000000;  // pi=RESTORE seq=CJP cc=TRUE next=FETCHM
-      12'h015: w = 122'h0064c88470000000000000000000000;  // LASTB seq=CJP cc=PI_CYCLE next=LPI
-      12'h016: w = 122'h0060cfc440000000000000000080000;  // cnt=TICK src=ZA a=AR seq=CJP cc=PI_RESTORE cc_inv next=LB2
-      12'h017: w = 122'h0003800440000000000000080000000;  // pi=RESTORE src=ZA a=AR
-      12'h018: w = 122'h0010c08c70018000100000000000000;  // LB2 d=YP b=AR dest=RAMF eaop=CAP seq=CJP cc=TRUE next=EALOOP
-      12'h019: w = 122'h0080ca8470000000000000000000000;  // LPI seq=CJP cc=IO_BLK next=LPIO
-      12'h01a: w = 122'h007cc9c470000000000000000000000;  // seq=CJP cc=PI_HOLD cc_inv next=LPI3
-      12'h01b: w = 122'h007cc90470000000000000000000000;  // seq=CJP cc=PC_INH next=LPI3
-      12'h01c: w = 122'h0078d7c470000000000000000000000;  // seq=CJP cc=IOI cc_inv next=LPI2
-      12'h01d: w = 122'h0003800470000000000000090000000;  // pi=REVECT
-      12'h01e: w = 122'h000cc08470000060000000050000000;  // LPI2 ma=PIVEC pi=CLR_OVHOLD seq=CJP cc=TRUE next=FETCHM
-      12'h01f: w = 122'h003cc08470000000000000020000000;  // LPI3 pi=HOLD_END seq=CJP cc=TRUE next=LEND
-      12'h020: w = 122'h0088ca0470000000000000030000000;  // LPIO pi=HOLD_OV seq=CJP cc=PI_OV next=LPIX
-      12'h021: w = 122'h003cc08470000000000000040000000;  // pi=DISMISS seq=CJP cc=TRUE next=LEND
-      12'h022: w = 122'h000cc08470000060000000000000000;  // LPIX ma=PIVEC seq=CJP cc=TRUE next=FETCHM
-      12'h023: w = 122'h0098da4470000000000000000000000;  // GETOP seq=CJP cc=IR4 cc_inv next=GOMEM
-      12'h024: w = 122'h0098da8470000000000000000000000;  // seq=CJP cc=IR5 next=GOMEM
-      12'h025: w = 122'h0002808c70214000000000000000000;  // d=E b=MB dest=RAMF seq=CRTN cc=TRUE
-      12'h026: w = 122'h0002808c70202000000000000040000;  // GOMEM d=MEM cnt=MEM b=MB dest=RAMF seq=CRTN cc=TRUE
-      12'h027: w = 122'h00a4da8470018000000000000000000;  // PUTRES d=YP seq=CJP cc=IR5 next=PUTM
-      12'h028: w = 122'h0038c08470018000800000000000000;  // d=YP fm=AC seq=CJP cc=TRUE next=LAST
-      12'h029: w = 122'h0038da4470018000400000000040000;  // PUTM d=YP mem_we cnt=MEM seq=CJP cc=IR4 cc_inv next=LAST
-      12'h02a: w = 122'h0038c08470018000800000000000000;  // d=YP fm=AC seq=CJP cc=TRUE next=LAST
-      12'h02b: w = 122'h0003800443000000800000000000000;  // DSTORE src=ZA a=T0 fm=AC
-      12'h02c: w = 122'h0038c08420000001000000000000000;  // src=ZQ fm=AC1 seq=CJP cc=TRUE next=LAST
-      12'h02d: w = 122'h0003800470000000000000002000000;  // MUUO misc=UUO
-      12'h02e: w = 122'h0003800470000030000000000000020;  // LUUO ma=IMM imm=0o40
-      12'h02f: w = 122'h0048c0847001c078400000000040000;  // d=UUOW mem_we cnt=MEM ma=INC pc=INH seq=CJP cc=TRUE next=LASTX
-      12'h030: w = 122'h0003800470000030000000002000030;  // UNASG misc=UUO ma=IMM imm=0o60
-      12'h031: w = 122'h0048c0847001c070400000000040000;  // d=UUOW mem_we cnt=MEM ma=INC seq=CJP cc=TRUE next=LASTX
-      12'h032: w = 122'h0038c08470002000800000000040000;  // MOVE d=MEM cnt=MEM fm=AC seq=CJP cc=TRUE next=LAST
-      12'h033: w = 122'h0038c08470014000800000000000000;  // MOVEI d=E fm=AC seq=CJP cc=TRUE next=LAST
-      12'h034: w = 122'h0038c08470004000400000000040000;  // MOVEM d=FMAC mem_we cnt=MEM seq=CJP cc=TRUE next=LAST
-      12'h035: w = 122'h0038c08470002001c000000000c0000;  // MOVES d=MEM mem_we cnt=MEM2 fm=ACNZ seq=CJP cc=TRUE next=LAST
-      12'h036: w = 122'h0003800470002000000000000040000;  // MOVS d=MEM cnt=MEM
-      12'h037: w = 122'h0038c08470016000800000000000000;  // d=SWAP fm=AC seq=CJP cc=TRUE next=LAST
-      12'h038: w = 122'h0003800470014000000000000000000;  // MOVSI d=E
-      12'h039: w = 122'h0038c08470016000800000000000000;  // d=SWAP fm=AC seq=CJP cc=TRUE next=LAST
-      12'h03a: w = 122'h0003800470004000000000000000000;  // MOVSM d=FMAC
-      12'h03b: w = 122'h0038c08470016000400000000040000;  // d=SWAP mem_we cnt=MEM seq=CJP cc=TRUE next=LAST
-      12'h03c: w = 122'h0003800470002000000000000040000;  // MOVSS d=MEM cnt=MEM
-      12'h03d: w = 122'h0038c08470016001c00000000040000;  // d=SWAP mem_we cnt=MEM fm=ACNZ seq=CJP cc=TRUE next=LAST
-      12'h03e: w = 122'h0038c084f0042000808000000040000;  // MOVN d=MEM cnt=MEM fn=SUBR cn=ONE flg=NEG fm=AC seq=CJP cc=TRUE next=LAST
-      12'h03f: w = 122'h0038c084f0054000808000000000000;  // MOVNI d=E fn=SUBR cn=ONE flg=NEG fm=AC seq=CJP cc=TRUE next=LAST
-      12'h040: w = 122'h0038c084f0044000408000000040000;  // MOVNM d=FMAC fn=SUBR cn=ONE flg=NEG mem_we cnt=MEM seq=CJP cc=TRUE next=LAST
-      12'h041: w = 122'h0038c084f0042001c080000000c0000;  // MOVNS d=MEM fn=SUBR cn=ONE flg=NEG mem_we cnt=MEM2 fm=ACNZ seq=CJP cc=TRUE next=LAST
-      12'h042: w = 122'h0038c34470002000800000000040000;  // MOVM d=MEM cnt=MEM fm=AC seq=CJP cc=Y_NEG cc_inv next=LAST
-      12'h043: w = 122'h0038c084f0058000808000000000000;  // d=YP fn=SUBR cn=ONE flg=NEG fm=AC seq=CJP cc=TRUE next=LAST
-      12'h044: w = 122'h0038c08470014000800000000000000;  // MOVMI d=E fm=AC seq=CJP cc=TRUE next=LAST
-      12'h045: w = 122'h0038c34470004000400000000040000;  // MOVMM d=FMAC mem_we cnt=MEM seq=CJP cc=Y_NEG cc_inv next=LAST
-      12'h046: w = 122'h0038c084f0058000408000000000000;  // d=YP fn=SUBR cn=ONE flg=NEG mem_we seq=CJP cc=TRUE next=LAST
-      12'h047: w = 122'h0038c34470002001c000000000c0000;  // MOVMS d=MEM mem_we cnt=MEM2 fm=ACNZ seq=CJP cc=Y_NEG cc_inv next=LAST
-      12'h048: w = 122'h0038c084f0058001c08000000000000;  // d=YP fn=SUBR cn=ONE flg=NEG mem_we fm=ACNZ seq=CJP cc=TRUE next=LAST
-      12'h049: w = 122'h008c408470000000000000000000000;  // MUL seq=CJS cc=TRUE next=GETOP
-      12'h04a: w = 122'h01a8c28442000000000100000000000;  // src=ZA a=MB f1=YNEG seq=CJP cc=Y_ZERO next=MZERO
-      12'h04b: w = 122'h0134c34c42300000000000000000000;  // src=ZA a=MB b=T0 dest=RAMF seq=CJP cc=Y_NEG cc_inv next=MU1
-      12'h04c: w = 122'h0003800d42340000000000000000000;  // fn=SUBS src=ZA a=MB b=T0 dest=RAMF cn=ONE
-      12'h04d: w = 122'h01a8c28041000000000140000000000;  // MU1 src=ZA a=BR dest=QREG f1=XYNEG seq=CJP cc=Y_ZERO next=MZERO
-      12'h04e: w = 122'h0140c34441000000000000000000000;  // src=ZA a=BR seq=CJP cc=Y_NEG cc_inv next=MU2
-      12'h04f: w = 122'h0003800141040000000000000000000;  // fn=SUBS src=ZA a=BR cn=ONE dest=QREG
-      12'h050: w = 122'h0148d2c441000000000000000000000;  // MU2 src=ZA a=BR seq=CJP cc=Y_ISSIGN cc_inv next=MU3
-      12'h051: w = 122'h00038004700000000000c0000000000;  // f1=TGL
-      12'h052: w = 122'h008f000c70400000000000000000000;  // MU3 d=ZERO b=T1 dest=RAMF seq=LDCT next=35
-      12'h053: w = 122'h014e401013401d80000000100000000;  // MULLP alux=MULQ src=AB a=T0 b=T1 dest=RAMQD rfill=CY qfill=RX seq=RPCT next=MULLP
-      12'h054: w = 122'h0003801830400c00000000000000000;  // src=ZB b=T1 dest=RAMQU rfill=QX qfill=ZERO
-      12'h055: w = 122'h0003801030f00000000000000000000;  // src=ZB b=T12 dest=RAMQD rfill=ZERO qfill=ZERO
-      12'h056: w = 122'h0178db0470000000000000000000000;  // seq=CJP cc=IR6 next=MULL
-      12'h057: w = 122'h016cc28444000000000000000000000;  // src=ZA a=T1 seq=CJP cc=Y_ZERO next=IMN
-      12'h058: w = 122'h0168c74470000000000000000000000;  // seq=CJP cc=F1 cc_inv next=IMOV
-      12'h059: w = 122'h016cc2875400a000000000000000001;  // d=IMMR imm=1 fn=XOR src=DA a=T1 seq=CJP cc=Y_ZERO next=IMN
-      12'h05a: w = 122'h0003800470000000014000000000000;  // IMOV flg=OVRG
-      12'h05b: w = 122'h01b0c74c20000000000000000000000;  // IMN src=ZQ b=AR dest=RAMF seq=CJP cc=F1 cc_inv next=MULST
-      12'h05c: w = 122'h0003800d20040000000000000000000;  // fn=SUBS src=ZQ cn=ONE b=AR dest=RAMF
-      12'h05d: w = 122'h01b0c08dd0030000000000000000000;  // d=SIGN fn=OR src=DA a=AR b=AR dest=RAMF seq=CJP cc=TRUE next=MULST
-      12'h05e: w = 122'h0180c34444000000000000000000000;  // MULL src=ZA a=T1 seq=CJP cc=Y_NEG cc_inv next=ML1
-      12'h05f: w = 122'h0003800470000000014000000000000;  // flg=OVRG
-      12'h060: w = 122'h0194c74470000000000000000000000;  // ML1 seq=CJP cc=F1 cc_inv next=ML3
-      12'h061: w = 122'h0190d68120040000000000000000000;  // fn=SUBS src=ZQ cn=ONE dest=QREG seq=CJP cc=Y_MAGZERO next=ML2
-      12'h062: w = 122'h0003800fc4400000000000000000000;  // fn=XNOR src=ZA a=T1 b=T1 dest=RAMF
-      12'h063: w = 122'h0194c082e0030000000000000000000;  // d=SIGN fn=NOTRS src=DQ dest=QREG seq=CJP cc=TRUE next=ML3
-      12'h064: w = 122'h0003800d44440000000000000000000;  // ML2 fn=SUBS src=ZA a=T1 b=T1 cn=ONE dest=RAMF
-      12'h065: w = 122'h00038002e0030000000000000000000;  // ML3 d=SIGN fn=NOTRS src=DQ dest=QREG
-      12'h066: w = 122'h01b0c34c44000000000000000000000;  // src=ZA a=T1 b=AR dest=RAMF seq=CJP cc=Y_NEG cc_inv next=MULST
-      12'h067: w = 122'h00038001e0030000000000000000000;  // d=SIGN fn=OR src=DQ dest=QREG
-      12'h068: w = 122'h01b0d2c441000000000000000000000;  // src=ZA a=BR seq=CJP cc=Y_ISSIGN cc_inv next=MULST
-      12'h069: w = 122'h01b0c08470000000010000000000000;  // flg=OVR seq=CJP cc=TRUE next=MULST
-      12'h06a: w = 122'h0003800c70000000000000000000000;  // MZERO d=ZERO b=AR dest=RAMF
-      12'h06b: w = 122'h0003800070000000000000000000000;  // d=ZERO dest=QREG
-      12'h06c: w = 122'h01b8dac470000000000000000000000;  // MULST seq=CJP cc=IR5 cc_inv next=MS1
-      12'h06d: w = 122'h0038da4440000000400000000040000;  // src=ZA a=AR mem_we cnt=MEM seq=CJP cc=IR4 cc_inv next=LAST
-      12'h06e: w = 122'h01c0db4470000000000000000000000;  // MS1 seq=CJP cc=IR6 cc_inv next=MS2
-      12'h06f: w = 122'h0003800420000001000000000000000;  // src=ZQ fm=AC1
-      12'h070: w = 122'h0038c08440000000800000000000000;  // MS2 src=ZA a=AR fm=AC seq=CJP cc=TRUE next=LAST
-      12'h071: w = 122'h008c408470000000000000000000000;  // DIV seq=CJS cc=TRUE next=GETOP
-      12'h072: w = 122'h0003800c42500000000010000000000;  // src=ZA a=MB b=T2 dest=RAMF f3=YNEG
-      12'h073: w = 122'h01dcdb0470000000000000000000000;  // seq=CJP cc=IR6 next=DV1
-      12'h074: w = 122'h01d8c30041000000000000000000000;  // src=ZA a=BR dest=QREG seq=CJP cc=Y_NEG next=DVN1
-      12'h075: w = 122'h01e4c08c70400000000000000000000;  // d=ZERO b=T1 dest=RAMF seq=CJP cc=TRUE next=DV2
-      12'h076: w = 122'h01e4c08c7042c000000000000000000;  // DVN1 d=ONES b=T1 dest=RAMF seq=CJP cc=TRUE next=DV2
-      12'h077: w = 122'h0003800070006000000000000000000;  // DV1 d=FMAC1 dest=QREG
-      12'h078: w = 122'h0003800c41400000000000000000000;  // src=ZA a=BR b=T1 dest=RAMF
-      12'h079: w = 122'h01f4c34444000000000100000000000;  // DV2 src=ZA a=T1 f1=YNEG seq=CJP cc=Y_NEG cc_inv next=DV3
-      12'h07a: w = 122'h01f0d68120040000000000000000000;  // fn=SUBS src=ZQ cn=ONE dest=QREG seq=CJP cc=Y_MAGZERO next=DVN2
-      12'h07b: w = 122'h01f4c08fc4400000000000000000000;  // fn=XNOR src=ZA a=T1 b=T1 dest=RAMF seq=CJP cc=TRUE next=DV3
-      12'h07c: w = 122'h0003800d44440000000000000000000;  // DVN2 fn=SUBS src=ZA a=T1 b=T1 cn=ONE dest=RAMF
-      12'h07d: w = 122'h0200c78470000000000000000000000;  // DV3 seq=CJP cc=F3 next=DV3N
-      12'h07e: w = 122'h0254c34495440000000000000000000;  // fn=SUBR src=AB a=T2 b=T1 cn=ONE seq=CJP cc=Y_NEG cc_inv next=DVOV
-      12'h07f: w = 122'h0204c08470000000000000000000000;  // seq=CJP cc=TRUE next=DV4
-      12'h080: w = 122'h0254c34415400000000000000000000;  // DV3N fn=ADD src=AB a=T2 b=T1 seq=CJP cc=Y_NEG cc_inv next=DVOV
-      12'h081: w = 122'h008b001830f00080000000000000000;  // DV4 src=ZB b=T12 dest=RAMQU qfill=ONE seq=LDCT next=34
-      12'h082: w = 122'h020a401815400e00000000200000000;  // DVLP alux=DIVQ src=AB a=T2 b=T1 dest=RAMQU rfill=QX qfill=NOTY0 seq=RPCT next=DVLP
-      12'h083: w = 122'h0003800c15400000000001200000000;  // alux=DIVQ src=AB a=T2 b=T1 dest=RAMF f2=YNEG
-      12'h084: w = 122'h0003801830f00380000000000000000;  // src=ZB b=T12 dest=RAMQU qfill=NF2
-      12'h085: w = 122'h0224c34444000000000000000000000;  // src=ZA a=T1 seq=CJP cc=Y_NEG cc_inv next=DV5
-      12'h086: w = 122'h0220c78470000000000000000000000;  // seq=CJP cc=F3 next=DV4N
-      12'h087: w = 122'h0224c08c15400000000000000000000;  // fn=ADD src=AB a=T2 b=T1 dest=RAMF seq=CJP cc=TRUE next=DV5
-      12'h088: w = 122'h0003800c95440000000000000000000;  // DV4N fn=SUBR src=AB a=T2 b=T1 cn=ONE dest=RAMF
-      12'h089: w = 122'h022cc74470000000000000000000000;  // DV5 seq=CJP cc=F1 cc_inv next=DV6
-      12'h08a: w = 122'h0003800d44440000000000000000000;  // fn=SUBS src=ZA a=T1 b=T1 cn=ONE dest=RAMF
-      12'h08b: w = 122'h0238c70470000000000000000000000;  // DV6 seq=CJP cc=F1 next=DV7
-      12'h08c: w = 122'h0240c7c470000000000000000000000;  // seq=CJP cc=F3 cc_inv next=DV8
-      12'h08d: w = 122'h023cc08470000000000000000000000;  // seq=CJP cc=TRUE next=DVNQ
-      12'h08e: w = 122'h0240c78470000000000000000000000;  // DV7 seq=CJP cc=F3 next=DV8
-      12'h08f: w = 122'h0003800120040000000000000000000;  // DVNQ fn=SUBS src=ZQ cn=ONE dest=QREG
-      12'h090: w = 122'h0003800c20000000000000000000000;  // DV8 src=ZQ b=AR dest=RAMF
-      12'h091: w = 122'h024cdac470000000000000000000000;  // seq=CJP cc=IR5 cc_inv next=DV9
-      12'h092: w = 122'h0038da4440000000400000000040000;  // src=ZA a=AR mem_we cnt=MEM seq=CJP cc=IR4 cc_inv next=LAST
-      12'h093: w = 122'h0003800440000000800000000000000;  // DV9 src=ZA a=AR fm=AC
-      12'h094: w = 122'h0038c08444000001000000000000000;  // src=ZA a=T1 fm=AC1 seq=CJP cc=TRUE next=LAST
-      12'h095: w = 122'h0038c08470000000018000000000000;  // DVOV flg=DCK seq=CJP cc=TRUE next=LAST
-      12'h096: w = 122'h0003800470014000001c00000000000;  // ASH d=E sc=SHC
-      12'h097: w = 122'h0038c68c41300000000100400000000;  // src=ZA a=BR b=T0 dest=RAMF f1=YNEG f2=CLR seq=CJP cc=SC_ZERO next=LAST
-      12'h098: w = 122'h027cc40470014000000000000000000;  // d=E seq=CJP cc=Y_B18 next=ASHR
-      12'h099: w = 122'h0264dedc30300000000801c00000000;  // ASHL src=ZB b=T0 dest=RAMU rfill=ZERO f2=ASHOV sc=DEC seq=CJP cc=SC_ONE cc_inv next=ASHL
-      12'h09a: w = 122'h0270c74ed3330000000000000000000;  // ASHFIX d=SIGN fn=NOTRS src=DA a=T0 b=T0 dest=RAMF seq=CJP cc=F1 cc_inv next=ASH2
-      12'h09b: w = 122'h0003800dd3330000000000000000000;  // d=SIGN fn=OR src=DA a=T0 b=T0 dest=RAMF
-      12'h09c: w = 122'h0278d44470000000000000000000000;  // ASH2 seq=CJP cc=F2 cc_inv next=ASH3
-      12'h09d: w = 122'h0003800470000000010000000000000;  // flg=OVR
-      12'h09e: w = 122'h0038c08443000000800000000000000;  // ASH3 src=ZA a=T0 fm=AC seq=CJP cc=TRUE next=LAST
-      12'h09f: w = 122'h027cded430301000000800000000000;  // ASHR src=ZB b=T0 dest=RAMD rfill=SIGN sc=DEC seq=CJP cc=SC_ONE cc_inv next=ASHR
-      12'h0a0: w = 122'h0278c08470000000000000000000000;  // seq=CJP cc=TRUE next=ASH3
-      12'h0a1: w = 122'h0003800470014000002000000000000;  // ROT d=E sc=SHCR
-      12'h0a2: w = 122'h0038c68c41300000000000000000000;  // src=ZA a=BR b=T0 dest=RAMF seq=CJP cc=SC_ZERO next=LAST
-      12'h0a3: w = 122'h0298c40470014000000000000000000;  // d=E seq=CJP cc=Y_B18 next=ROTR
-      12'h0a4: w = 122'h0290dedc30300800000800000000000;  // ROTL src=ZB b=T0 dest=RAMU rfill=ROT sc=DEC seq=CJP cc=SC_ONE cc_inv next=ROTL
-      12'h0a5: w = 122'h0278c08470000000000000000000000;  // seq=CJP cc=TRUE next=ASH3
-      12'h0a6: w = 122'h0298ded430300800000800000000000;  // ROTR src=ZB b=T0 dest=RAMD rfill=ROT sc=DEC seq=CJP cc=SC_ONE cc_inv next=ROTR
-      12'h0a7: w = 122'h0278c08470000000000000000000000;  // seq=CJP cc=TRUE next=ASH3
-      12'h0a8: w = 122'h0003800470014000001c00000000000;  // LSH d=E sc=SHC
-      12'h0a9: w = 122'h0038c68c41300000000000000000000;  // src=ZA a=BR b=T0 dest=RAMF seq=CJP cc=SC_ZERO next=LAST
-      12'h0aa: w = 122'h02b4c40470014000000000000000000;  // d=E seq=CJP cc=Y_B18 next=LSHR
-      12'h0ab: w = 122'h02acdedc30300000000800000000000;  // LSHL src=ZB b=T0 dest=RAMU rfill=ZERO sc=DEC seq=CJP cc=SC_ONE cc_inv next=LSHL
-      12'h0ac: w = 122'h0278c08470000000000000000000000;  // seq=CJP cc=TRUE next=ASH3
-      12'h0ad: w = 122'h02b4ded430300000000800000000000;  // LSHR src=ZB b=T0 dest=RAMD rfill=ZERO sc=DEC seq=CJP cc=SC_ONE cc_inv next=LSHR
-      12'h0ae: w = 122'h0278c08470000000000000000000000;  // seq=CJP cc=TRUE next=ASH3
-      12'h0af: w = 122'h02d0c28c41300000000c00000000000;  // JFFO src=ZA a=BR b=T0 dest=RAMF sc=IMM imm=0 seq=CJP cc=Y_ZERO next=JF0
-      12'h0b0: w = 122'h0003800470000006000000000000000;  // pc=E
-      12'h0b1: w = 122'h02ccc30443000000000000000000000;  // JFL src=ZA a=T0 seq=CJP cc=Y_NEG next=JFD
-      12'h0b2: w = 122'h02c4c09c30300000001800000000000;  // src=ZB b=T0 dest=RAMU rfill=ZERO sc=INC seq=CJP cc=TRUE next=JFL
-      12'h0b3: w = 122'h0038c0847001a001000000000000000;  // JFD d=SC fm=AC1 seq=CJP cc=TRUE next=LAST
-      12'h0b4: w = 122'h0038c08470000001000000000000000;  // JF0 d=ZERO fm=AC1 seq=CJP cc=TRUE next=LAST
-      12'h0b5: w = 122'h0003800470014000001c00000000000;  // ASHC d=E sc=SHC
-      12'h0b6: w = 122'h0038c68c41300000000100400000000;  // src=ZA a=BR b=T0 dest=RAMF f1=YNEG f2=CLR seq=CJP cc=SC_ZERO next=LAST
-      12'h0b7: w = 122'h0003800070006000000000000000000;  // d=FMAC1 dest=QREG
-      12'h0b8: w = 122'h0003801830f00000000000000000000;  // src=ZB b=T12 dest=RAMQU qfill=ZERO
-      12'h0b9: w = 122'h02f0c40470014000000000000000000;  // d=E seq=CJP cc=Y_B18 next=ASHCR
-      12'h0ba: w = 122'h02e8ded830300c00000801c00000000;  // ASHCL src=ZB b=T0 dest=RAMQU rfill=QX qfill=ZERO f2=ASHOV sc=DEC seq=CJP cc=SC_ONE cc_inv 
-      12'h0bb: w = 122'h02f4c08470000000000000000000000;  // seq=CJP cc=TRUE next=ASHCE
-      12'h0bc: w = 122'h02f0ded030301580000800000000000;  // ASHCR src=ZB b=T0 dest=RAMQD rfill=F1 qfill=RX sc=DEC seq=CJP cc=SC_ONE cc_inv next=ASHCR
-      12'h0bd: w = 122'h0003801030f00280000000000000000;  // ASHCE src=ZB b=T12 dest=RAMQD qfill=F1
-      12'h0be: w = 122'h0300c74ed3330000000000000000000;  // d=SIGN fn=NOTRS src=DA a=T0 b=T0 dest=RAMF seq=CJP cc=F1 cc_inv next=ASHC2
-      12'h0bf: w = 122'h0003800dd3330000000000000000000;  // d=SIGN fn=OR src=DA a=T0 b=T0 dest=RAMF
-      12'h0c0: w = 122'h00acd44470000000000000000000000;  // ASHC2 seq=CJP cc=F2 cc_inv next=DSTORE
-      12'h0c1: w = 122'h00acc08470000000010000000000000;  // flg=OVR seq=CJP cc=TRUE next=DSTORE
-      12'h0c2: w = 122'h0003800470014000002000000000000;  // ROTC d=E sc=SHCR
-      12'h0c3: w = 122'h0038c68c41300000000000000000000;  // src=ZA a=BR b=T0 dest=RAMF seq=CJP cc=SC_ZERO next=LAST
-      12'h0c4: w = 122'h0003800070006000000000000000000;  // d=FMAC1 dest=QREG
-      12'h0c5: w = 122'h0320c40470014000000000000000000;  // d=E seq=CJP cc=Y_B18 next=ROTCR
-      12'h0c6: w = 122'h0318ded830300d80000800000000000;  // ROTCL src=ZB b=T0 dest=RAMQU rfill=QX qfill=RX sc=DEC seq=CJP cc=SC_ONE cc_inv next=ROTCL
-      12'h0c7: w = 122'h00acc08470000000000000000000000;  // seq=CJP cc=TRUE next=DSTORE
-      12'h0c8: w = 122'h0320ded030300d80000800000000000;  // ROTCR src=ZB b=T0 dest=RAMQD rfill=QX qfill=RX sc=DEC seq=CJP cc=SC_ONE cc_inv next=ROTCR
-      12'h0c9: w = 122'h00acc08470000000000000000000000;  // seq=CJP cc=TRUE next=DSTORE
-      12'h0ca: w = 122'h0003800470014000001c00000000000;  // LSHC d=E sc=SHC
-      12'h0cb: w = 122'h0038c68c41300000000000000000000;  // src=ZA a=BR b=T0 dest=RAMF seq=CJP cc=SC_ZERO next=LAST
-      12'h0cc: w = 122'h0003800070006000000000000000000;  // d=FMAC1 dest=QREG
-      12'h0cd: w = 122'h0340c40470014000000000000000000;  // d=E seq=CJP cc=Y_B18 next=LSHCR
-      12'h0ce: w = 122'h0338ded830300c00000800000000000;  // LSHCL src=ZB b=T0 dest=RAMQU rfill=QX qfill=ZERO sc=DEC seq=CJP cc=SC_ONE cc_inv next=LSHC
-      12'h0cf: w = 122'h00acc08470000000000000000000000;  // seq=CJP cc=TRUE next=DSTORE
-      12'h0d0: w = 122'h0340ded030300180000800000000000;  // LSHCR src=ZB b=T0 dest=RAMQD rfill=ZERO qfill=RX sc=DEC seq=CJP cc=SC_ONE cc_inv next=LSHC
-      12'h0d1: w = 122'h00acc08470000000000000000000000;  // seq=CJP cc=TRUE next=DSTORE
-      12'h0d2: w = 122'h0003800c70202000000000000040000;  // EXCH d=MEM cnt=MEM b=MB dest=RAMF
-      12'h0d3: w = 122'h0003800470004000400000000040000;  // d=FMAC mem_we cnt=MEM
-      12'h0d4: w = 122'h0038c08442000000800000000000000;  // src=ZA a=MB fm=AC seq=CJP cc=TRUE next=LAST
-      12'h0d5: w = 122'h0003800c41400000000000000000000;  // BLT src=ZA a=BR b=T1 dest=RAMF
-      12'h0d6: w = 122'h037cc20470000000000000000000000;  // BLTLP seq=CJP cc=PI_RQ next=BLTINT
-      12'h0d7: w = 122'h0003800444000050000000000000000;  // src=ZA a=T1 ma=YL
-      12'h0d8: w = 122'h0003800c70202000000000000040000;  // d=MEM cnt=MEM b=MB dest=RAMF
-      12'h0d9: w = 122'h0003800444000010000000000000000;  // src=ZA a=T1 ma=Y
-      12'h0da: w = 122'h0003800442000000400000000040000;  // src=ZA a=MB mem_we cnt=MEM
-      12'h0db: w = 122'h0003800e5450a00000000000003ffff;  // d=IMMR imm=0o777777 fn=AND src=DA a=T1 b=T2 dest=RAMF
-      12'h0dc: w = 122'h00038004d5054000000001000000000;  // d=E fn=SUBR src=DA a=T2 cn=ONE f2=YNEG
-      12'h0dd: w = 122'h0358d40c5440e000000000000000001;  // d=IMMB imm=1 src=DA a=T1 b=T1 dest=RAMF seq=CJP cc=F2 next=BLTLP
-      12'h0de: w = 122'h0038c08470000000000000000000000;  // seq=CJP cc=TRUE next=LAST
-      12'h0df: w = 122'h0038c08444000008800000000000000;  // BLTINT src=ZA a=T1 fm=AC pc=INH seq=CJP cc=TRUE next=LAST
-      12'h0e0: w = 122'h0038c3045100e000800000000000001;  // AOBJP d=IMMB imm=1 src=DA a=BR fm=AC seq=CJP cc=Y_NEG next=LAST
-      12'h0e1: w = 122'h0038c08470000006000000000000000;  // pc=E seq=CJP cc=TRUE next=LAST
-      12'h0e2: w = 122'h0038c3445100e000800000000000001;  // AOBJN d=IMMB imm=1 src=DA a=BR fm=AC seq=CJP cc=Y_NEG cc_inv next=LAST
-      12'h0e3: w = 122'h0038c08470000006000000000000000;  // pc=E seq=CJP cc=TRUE next=LAST
-      12'h0e4: w = 122'h000380047000000002c000000000000;  // JRST flg=CLR_USER_UP
-      12'h0e5: w = 122'h03a0d9c470000000000000000000000;  // seq=CJP cc=IR3 cc_inv next=JR1
-      12'h0e6: w = 122'h00b4cc8470000000000000000000000;  // seq=CJP cc=IO_TRAP next=MUUO
-      12'h0e7: w = 122'h0003800470000000000000070000000;  // pi=RESTORE_REQ
-      12'h0e8: w = 122'h03acd94470000000000000000000000;  // JR1 seq=CJP cc=IR2 cc_inv next=JR2
-      12'h0e9: w = 122'h00b4cc8470000000000000000000000;  // seq=CJP cc=IO_TRAP next=MUUO
-      12'h0ea: w = 122'h0003800470000000000000006000000;  // misc=HALT
-      12'h0eb: w = 122'h03b4d8c470000006000000000000000;  // JR2 pc=E seq=CJP cc=IR1 cc_inv next=JR3
-      12'h0ec: w = 122'h0003800440000000024000000000000;  // src=ZA a=AR flg=JRST
-      12'h0ed: w = 122'h0038d84470000000000000000000000;  // JR3 seq=CJP cc=IR0 cc_inv next=LAST
-      12'h0ee: w = 122'h0038c08470000000030000000000000;  // flg=SET_USER seq=CJP cc=TRUE next=LAST
-      12'h0ef: w = 122'h03c4d04470000000000000000000000;  // JFCL seq=CJP cc=JFCL cc_inv next=JF1
-      12'h0f0: w = 122'h0003800470000006000000000000000;  // pc=E
-      12'h0f1: w = 122'h0038c08470000000028000000000000;  // JF1 flg=JFCL seq=CJP cc=TRUE next=LAST
-      12'h0f2: w = 122'h0048c08470000048000000000000000;  // XCT ma=E pc=INH seq=CJP cc=TRUE next=LASTX
-      12'h0f3: w = 122'h0038c08470000000000000000000000;  // NOOP seq=CJP cc=TRUE next=LAST
-      12'h0f4: w = 122'h03d8c5cc5110e010000000000000001;  // PUSHJ d=IMMB imm=1 src=DA a=BR b=BR dest=RAMF ma=Y seq=CJP cc=CY0 cc_inv next=PJ1
-      12'h0f5: w = 122'h0003800470000000000000007000000;  // misc=PUSHOVF
-      12'h0f6: w = 122'h0003800470010006434000000040000;  // PJ1 d=PCW mem_we cnt=MEM flg=CLR_BYTI_USER pc=E
-      12'h0f7: w = 122'h0038c08441000000800000000000000;  // src=ZA a=BR fm=AC seq=CJP cc=TRUE next=LAST
-      12'h0f8: w = 122'h0003800c70202000000000000040000;  // PUSH d=MEM cnt=MEM b=MB dest=RAMF
-      12'h0f9: w = 122'h03ecc5cc5110e010000000000000001;  // d=IMMB imm=1 src=DA a=BR b=BR dest=RAMF ma=Y seq=CJP cc=CY0 cc_inv next=PU1
-      12'h0fa: w = 122'h0003800470000000000000007000000;  // misc=PUSHOVF
-      12'h0fb: w = 122'h0003800442000000400000000040000;  // PU1 src=ZA a=MB mem_we cnt=MEM
-      12'h0fc: w = 122'h0038c08441000000800000000000000;  // src=ZA a=BR fm=AC seq=CJP cc=TRUE next=LAST
-      12'h0fd: w = 122'h0003800441000010000000000000000;  // POP src=ZA a=BR ma=Y
-      12'h0fe: w = 122'h0003800c70202040000000000040000;  // d=MEM cnt=MEM b=MB dest=RAMF ma=E
-      12'h0ff: w = 122'h0404c58cd114e000800000000000001;  // d=IMMB imm=1 fn=SUBR src=DA cn=ONE a=BR b=BR dest=RAMF fm=AC seq=CJP cc=CY0 next=PO1
-      12'h100: w = 122'h0003800470000000000000007000000;  // misc=PUSHOVF
-      12'h101: w = 122'h0038c08442000000400000000040000;  // PO1 src=ZA a=MB mem_we cnt=MEM seq=CJP cc=TRUE next=LAST
-      12'h102: w = 122'h0003800441000010000000000000000;  // POPJ src=ZA a=BR ma=Y
-      12'h103: w = 122'h0003800470002004000000000040000;  // d=MEM cnt=MEM pc=Y
-      12'h104: w = 122'h0038c584d104e000800000000000001;  // d=IMMB imm=1 fn=SUBR src=DA cn=ONE a=BR fm=AC seq=CJP cc=CY0 next=LAST
-      12'h105: w = 122'h0038c08470000000000000007000000;  // misc=PUSHOVF seq=CJP cc=TRUE next=LAST
-      12'h106: w = 122'h0003800470010000434000000040000;  // JSR d=PCW mem_we cnt=MEM flg=CLR_BYTI_USER
-      12'h107: w = 122'h0038c08470054004000000000000000;  // d=E cn=ONE pc=Y seq=CJP cc=TRUE next=LAST
-      12'h108: w = 122'h0038c08470010006834000000000000;  // JSP d=PCW fm=AC flg=CLR_BYTI_USER pc=E seq=CJP cc=TRUE next=LAST
-      12'h109: w = 122'h0003800470014000000000000000000;  // JSA d=E
-      12'h10a: w = 122'h0003800c70316000000000000000000;  // d=SWAP b=T0 dest=RAMF
-      12'h10b: w = 122'h00038005d302800082c000000000000;  // d=PC1 fn=OR src=DA a=T0 fm=AC flg=CLR_USER_UP
-      12'h10c: w = 122'h0038c0844100000e400000000040000;  // src=ZA a=BR mem_we cnt=MEM pc=ENI seq=CJP cc=TRUE next=LAST
-      12'h10d: w = 122'h0003800441000050000000000000000;  // JRA src=ZA a=BR ma=YL
-      12'h10e: w = 122'h0038c08470002006800000000040000;  // d=MEM cnt=MEM fm=AC pc=E seq=CJP cc=TRUE next=LAST
-      12'h10f: w = 122'h008c408470000000000000000000000;  // ADD seq=CJS cc=TRUE next=GETOP
-      12'h110: w = 122'h009cc08412100000004000000000000;  // fn=ADD src=AB a=MB b=BR flg=ADD seq=CJP cc=TRUE next=PUTRES
-      12'h111: w = 122'h008c408470000000000000000000000;  // SUB seq=CJS cc=TRUE next=GETOP
-      12'h112: w = 122'h009cc08492140000004000000000000;  // fn=SUBR cn=ONE src=AB a=MB b=BR flg=ADD seq=CJP cc=TRUE next=PUTRES
-      12'h113: w = 122'h0454c08c70214000000000000000000;  // CAI d=E b=MB dest=RAMF seq=CJP cc=TRUE next=CAX
-      12'h114: w = 122'h0003800c70202000000000000040000;  // CAM d=MEM cnt=MEM b=MB dest=RAMF
-      12'h115: w = 122'h0038d74492140000000000000000000;  // CAX fn=SUBR cn=ONE src=AB a=MB b=BR seq=CJP cc=CSKIP cc_inv next=LAST
-      12'h116: w = 122'h0038c08470000002000000000000000;  // pc=INC seq=CJP cc=TRUE next=LAST
-      12'h117: w = 122'h0038c4c441000000000000000000000;  // JUMP src=ZA a=BR seq=CJP cc=SKIP cc_inv next=LAST
-      12'h118: w = 122'h0038c08470000006000000000000000;  // pc=E seq=CJP cc=TRUE next=LAST
-      12'h119: w = 122'h0038c4c470002001800000000040000;  // SKIP d=MEM cnt=MEM fm=ACNZ seq=CJP cc=SKIP cc_inv next=LAST
-      12'h11a: w = 122'h0038c08470000002000000000000000;  // pc=INC seq=CJP cc=TRUE next=LAST
-      12'h11b: w = 122'h0038c4c45100a00080c000000000001;  // AOJ d=IMMR imm=1 src=DA a=BR fm=AC flg=AOS seq=CJP cc=SKIP cc_inv next=LAST
-      12'h11c: w = 122'h0038c08470000006000000000000000;  // pc=E seq=CJP cc=TRUE next=LAST
-      12'h11d: w = 122'h0038c4c45102c00080c000000000000;  // SOJ d=ONES src=DA a=BR fm=AC flg=AOS seq=CJP cc=SKIP cc_inv next=LAST
-      12'h11e: w = 122'h0038c08470000006000000000000000;  // pc=E seq=CJP cc=TRUE next=LAST
-      12'h11f: w = 122'h0038c4c470042001c0c0000000c0000;  // AOS d=MEM cn=ONE mem_we cnt=MEM2 fm=ACNZ flg=AOS seq=CJP cc=SKIP cc_inv next=LAST
-      12'h120: w = 122'h0038c08470000002000000000000000;  // pc=INC seq=CJP cc=TRUE next=LAST
-      12'h121: w = 122'h0003800c7030a000000000000000001;  // SOS d=IMMR imm=1 b=T0 dest=RAMF
-      12'h122: w = 122'h0038c4c553042001c0c0000000c0000;  // d=MEM fn=SUBS src=DA a=T0 cn=ONE mem_we cnt=MEM2 fm=ACNZ flg=AOS seq=CJP cc=SKIP cc_inv ne
-      12'h123: w = 122'h0038c08470000002000000000000000;  // pc=INC seq=CJP cc=TRUE next=LAST
-      12'h124: w = 122'h009cc08470000000000000000000000;  // SETZ d=ZERO seq=CJP cc=TRUE next=PUTRES
-      12'h125: w = 122'h009cc08441000000000000000000000;  // SETA src=ZA a=BR seq=CJP cc=TRUE next=PUTRES
-      12'h126: w = 122'h009cc087c1000000000000000000000;  // SETCA fn=XNOR src=ZA a=BR seq=CJP cc=TRUE next=PUTRES
-      12'h127: w = 122'h009cc0847002c000000000000000000;  // SETO d=ONES seq=CJP cc=TRUE next=PUTRES
-      12'h128: w = 122'h008c408470000000000000000000000;  // SETM seq=CJS cc=TRUE next=GETOP
-      12'h129: w = 122'h009cc08442000000000000000000000;  // src=ZA a=MB seq=CJP cc=TRUE next=PUTRES
-      12'h12a: w = 122'h008c408470000000000000000000000;  // AND seq=CJS cc=TRUE next=GETOP
-      12'h12b: w = 122'h009cc08612100000000000000000000;  // fn=AND src=AB a=MB b=BR seq=CJP cc=TRUE next=PUTRES
-      12'h12c: w = 122'h008c408470000000000000000000000;  // ANDCA seq=CJS cc=TRUE next=GETOP
-      12'h12d: w = 122'h009cc08691200000000000000000000;  // fn=NOTRS src=AB a=BR b=MB seq=CJP cc=TRUE next=PUTRES
-      12'h12e: w = 122'h008c408470000000000000000000000;  // ANDCM seq=CJS cc=TRUE next=GETOP
-      12'h12f: w = 122'h009cc08692100000000000000000000;  // fn=NOTRS src=AB a=MB b=BR seq=CJP cc=TRUE next=PUTRES
-      12'h130: w = 122'h008c408470000000000000000000000;  // XOR seq=CJS cc=TRUE next=GETOP
-      12'h131: w = 122'h009cc08712100000000000000000000;  // fn=XOR src=AB a=MB b=BR seq=CJP cc=TRUE next=PUTRES
-      12'h132: w = 122'h008c408470000000000000000000000;  // IOR seq=CJS cc=TRUE next=GETOP
-      12'h133: w = 122'h009cc08592100000000000000000000;  // fn=OR src=AB a=MB b=BR seq=CJP cc=TRUE next=PUTRES
-      12'h134: w = 122'h008c408470000000000000000000000;  // ANDCB seq=CJS cc=TRUE next=GETOP
-      12'h135: w = 122'h0003800d92100000000000000000000;  // fn=OR src=AB a=MB b=BR dest=RAMF
-      12'h136: w = 122'h009cc087b0100000000000000000000;  // fn=XNOR src=ZB b=BR seq=CJP cc=TRUE next=PUTRES
-      12'h137: w = 122'h008c408470000000000000000000000;  // EQV seq=CJS cc=TRUE next=GETOP
-      12'h138: w = 122'h009cc08792100000000000000000000;  // fn=XNOR src=AB a=MB b=BR seq=CJP cc=TRUE next=PUTRES
-      12'h139: w = 122'h008c408470000000000000000000000;  // ORCA seq=CJS cc=TRUE next=GETOP
-      12'h13a: w = 122'h0003800e92100000000000000000000;  // fn=NOTRS src=AB a=MB b=BR dest=RAMF
-      12'h13b: w = 122'h009cc087b0100000000000000000000;  // fn=XNOR src=ZB b=BR seq=CJP cc=TRUE next=PUTRES
-      12'h13c: w = 122'h008c408470000000000000000000000;  // SETCM seq=CJS cc=TRUE next=GETOP
-      12'h13d: w = 122'h009cc087c2000000000000000000000;  // fn=XNOR src=ZA a=MB seq=CJP cc=TRUE next=PUTRES
-      12'h13e: w = 122'h008c408470000000000000000000000;  // ORCM seq=CJS cc=TRUE next=GETOP
-      12'h13f: w = 122'h0003800e91200000000000000000000;  // fn=NOTRS src=AB a=BR b=MB dest=RAMF
-      12'h140: w = 122'h009cc087b0200000000000000000000;  // fn=XNOR src=ZB b=MB seq=CJP cc=TRUE next=PUTRES
-      12'h141: w = 122'h008c408470000000000000000000000;  // ORCB seq=CJS cc=TRUE next=GETOP
-      12'h142: w = 122'h0003800e12100000000000000000000;  // fn=AND src=AB a=MB b=BR dest=RAMF
-      12'h143: w = 122'h009cc087b0100000000000000000000;  // fn=XNOR src=ZB b=BR seq=CJP cc=TRUE next=PUTRES
-      12'h144: w = 122'h0524da8470000000000000000000000;  // HW seq=CJP cc=IR5 next=HWM
-      12'h145: w = 122'h051cda0470000000000000000000000;  // seq=CJP cc=IR4 next=HWI
-      12'h146: w = 122'h0520c08c70202000000000000040000;  // d=MEM cnt=MEM b=MB dest=RAMF seq=CJP cc=TRUE next=HWD0
-      12'h147: w = 122'h0003800c70214000000000000000000;  // HWI d=E b=MB dest=RAMF
-      12'h148: w = 122'h053cc08c41300000000000000000000;  // HWD0 src=ZA a=BR b=T0 dest=RAMF seq=CJP cc=TRUE next=HWSW
-      12'h149: w = 122'h0534da0470000000000000000000000;  // HWM seq=CJP cc=IR4 next=HWS
-      12'h14a: w = 122'h053cdb8c41200000000000000000000;  // src=ZA a=BR b=MB dest=RAMF seq=CJP cc=IR7 next=HWSW
-      12'h14b: w = 122'h053cdc0470000000000000000000000;  // seq=CJP cc=IR8 next=HWSW
-      12'h14c: w = 122'h053cc08c70302000000000000040000;  // d=MEM cnt=MEM b=T0 dest=RAMF seq=CJP cc=TRUE next=HWSW
-      12'h14d: w = 122'h0003800c70202000000000000040000;  // HWS d=MEM cnt=MEM b=MB dest=RAMF
-      12'h14e: w = 122'h0003800c42300000000000000000000;  // src=ZA a=MB b=T0 dest=RAMF
-      12'h14f: w = 122'h0548db4470000000000000000000000;  // HWSW seq=CJP cc=IR6 cc_inv next=HWOP
-      12'h150: w = 122'h0003800442000000000000000000000;  // src=ZA a=MB
-      12'h151: w = 122'h0003800c70216000000000000000000;  // d=SWAP b=MB dest=RAMF
-      12'h152: w = 122'h0568dc8470000000000000000000000;  // HWOP seq=CJP cc=IR9 next=HWR
-      12'h153: w = 122'h055cdc0e5220c00000000000003ffff;  // d=IMML imm=0o777777 fn=AND src=DA a=MB b=MB dest=RAMF seq=CJP cc=IR8 next=HWLOE
-      12'h154: w = 122'h0584db8470000000000000000000000;  // seq=CJP cc=IR7 next=HWPUT
-      12'h155: w = 122'h0003800e5330a00000000000003ffff;  // d=IMMR imm=0o777777 fn=AND src=DA a=T0 b=T0 dest=RAMF
-      12'h156: w = 122'h0584c08d93200000000000000000000;  // fn=OR src=AB a=T0 b=MB dest=RAMF seq=CJP cc=TRUE next=HWPUT
-      12'h157: w = 122'h0564dbc470000000000000000000000;  // HWLOE seq=CJP cc=IR7 cc_inv next=HWLO
-      12'h158: w = 122'h0584c34442000000000000000000000;  // src=ZA a=MB seq=CJP cc=Y_NEG cc_inv next=HWPUT
-      12'h159: w = 122'h0584c08dd220a00000000000003ffff;  // HWLO d=IMMR imm=0o777777 fn=OR src=DA a=MB b=MB dest=RAMF seq=CJP cc=TRUE next=HWPUT
-      12'h15a: w = 122'h0578dc0e5220a00000000000003ffff;  // HWR d=IMMR imm=0o777777 fn=AND src=DA a=MB b=MB dest=RAMF seq=CJP cc=IR8 next=HWROE
-      12'h15b: w = 122'h0584db8470000000000000000000000;  // seq=CJP cc=IR7 next=HWPUT
-      12'h15c: w = 122'h0003800e5330c00000000000003ffff;  // d=IMML imm=0o777777 fn=AND src=DA a=T0 b=T0 dest=RAMF
-      12'h15d: w = 122'h0584c08d93200000000000000000000;  // fn=OR src=AB a=T0 b=MB dest=RAMF seq=CJP cc=TRUE next=HWPUT
-      12'h15e: w = 122'h0580dbc470000000000000000000000;  // HWROE seq=CJP cc=IR7 cc_inv next=HWRO
-      12'h15f: w = 122'h0584c44442000000000000000000000;  // src=ZA a=MB seq=CJP cc=Y_B18 cc_inv next=HWPUT
-      12'h160: w = 122'h0003800dd220c00000000000003ffff;  // HWRO d=IMML imm=0o777777 fn=OR src=DA a=MB b=MB dest=RAMF
-      12'h161: w = 122'h058cda8470000000000000000000000;  // HWPUT seq=CJP cc=IR5 next=HWPM
-      12'h162: w = 122'h0038c08442000000800000000000000;  // src=ZA a=MB fm=AC seq=CJP cc=TRUE next=LAST
-      12'h163: w = 122'h0594da0470000000000000000000000;  // HWPM seq=CJP cc=IR4 next=HWPS
-      12'h164: w = 122'h0038c08442000000400000000040000;  // src=ZA a=MB mem_we cnt=MEM seq=CJP cc=TRUE next=LAST
-      12'h165: w = 122'h0038c08442000001c00000000040000;  // HWPS src=ZA a=MB mem_we cnt=MEM fm=ACNZ seq=CJP cc=TRUE next=LAST
-      12'h166: w = 122'h05a0db8470000000000000000000000;  // TEST seq=CJP cc=IR7 next=TSTM
-      12'h167: w = 122'h05a4c08c70214000000000000000000;  // d=E b=MB dest=RAMF seq=CJP cc=TRUE next=TST1
-      12'h168: w = 122'h0003800c70202000000000000040000;  // TSTM d=MEM cnt=MEM b=MB dest=RAMF
-      12'h169: w = 122'h05b0da4470000000000000000000000;  // TST1 seq=CJP cc=IR4 cc_inv next=TST2
-      12'h16a: w = 122'h0003800442000000000000000000000;  // src=ZA a=MB
-      12'h16b: w = 122'h0003800c70216000000000000000000;  // d=SWAP b=MB dest=RAMF
-      12'h16c: w = 122'h05b8c54612100000000000000000000;  // TST2 fn=AND src=AB a=MB b=BR seq=CJP cc=TSKIP cc_inv next=TST3
-      12'h16d: w = 122'h0003800470000002000000000000000;  // pc=INC
-      12'h16e: w = 122'h05c4dc8470000000000000000000000;  // TST3 seq=CJP cc=IR9 next=TSTCO
-      12'h16f: w = 122'h0038dc4470000000000000000000000;  // seq=CJP cc=IR8 cc_inv next=LAST
-      12'h170: w = 122'h0038c08692100000800000000000000;  // fn=NOTRS src=AB a=MB b=BR fm=AC seq=CJP cc=TRUE next=LAST
-      12'h171: w = 122'h05ccdc0470000000000000000000000;  // TSTCO seq=CJP cc=IR8 next=TSTO
-      12'h172: w = 122'h0038c08712100000800000000000000;  // fn=XOR src=AB a=MB b=BR fm=AC seq=CJP cc=TRUE next=LAST
-      12'h173: w = 122'h0038c08592100000800000000000000;  // TSTO fn=OR src=AB a=MB b=BR fm=AC seq=CJP cc=TRUE next=LAST
-      12'h174: w = 122'h05e8cb0470000000000000000000000;  // INCB seq=CJP cc=FPD next=LDBX
-      12'h175: w = 122'h0003800c70002000000000005040000;  // d=MEM cnt=MEM b=AR dest=RAMF misc=BPCAP
-      12'h176: w = 122'h0003800c40080000000000000000000;  // src=ZA a=AR b=AR dest=RAMF cn=WRAP
-      12'h177: w = 122'h0003800ed000c00000000000003f000;  // d=IMML imm=0o770000 fn=NOTRS src=DA a=AR b=AR dest=RAMF
-      12'h178: w = 122'h05f4db0dd0024000400000000040000;  // d=PNEW fn=OR src=DA a=AR b=AR dest=RAMF mem_we cnt=MEM seq=CJP cc=IR6 next=LDBP
-      12'h179: w = 122'h0038c08470000000000000000000000;  // seq=CJP cc=TRUE next=LAST
-      12'h17a: w = 122'h05f0cb4470000000000000000000000;  // LDBX seq=CJP cc=FPD cc_inv next=LDBR
-      12'h17b: w = 122'h05fccb8470000000000000000000000;  // seq=CJP cc=BYF5 next=BYTE2
-      12'h17c: w = 122'h0003800c70002000000000000040000;  // LDBR d=MEM cnt=MEM b=AR dest=RAMF
-      12'h17d: w = 122'h0003800440000000020000005000000;  // LDBP src=ZA a=AR misc=BPCAP flg=SET_BYTI
-      12'h17e: w = 122'h0054c08470000008000000003000000;  // misc=SET_BYF5 pc=INH seq=CJP cc=TRUE next=LASTB
-      12'h17f: w = 122'h0614db4470000000000000000000000;  // BYTE2 seq=CJP cc=IR6 cc_inv next=DPB2
-      12'h180: w = 122'h0614da8470000000000000000000000;  // seq=CJP cc=IR5 next=DPB2
-      12'h181: w = 122'h0003800c70302000001000000040000;  // d=MEM cnt=MEM b=T0 dest=RAMF sc=P
-      12'h182: w = 122'h0610c68470000000000000000000000;  // seq=CJP cc=SC_ZERO next=LDB4
-      12'h183: w = 122'h060cded430300000000800000000000;  // LDB3 src=ZB b=T0 dest=RAMD rfill=ZERO sc=DEC seq=CJP cc=SC_ONE cc_inv next=LDB3
-      12'h184: w = 122'h0038c0865302200081c000004000000;  // LDB4 d=MASK fn=AND src=DA a=T0 fm=AC flg=CLR_BYTI misc=CLR_BYF5 seq=CJP cc=TRUE next=LAST
-      12'h185: w = 122'h0003800e51422000001000000000000;  // DPB2 d=MASK fn=AND src=DA a=BR b=T1 dest=RAMF sc=P
-      12'h186: w = 122'h0003800070022000000000000000000;  // d=MASK dest=QREG
-      12'h187: w = 122'h0624c68470000000000000000000000;  // seq=CJP cc=SC_ZERO next=DPB4
-      12'h188: w = 122'h0620ded830400000000800000000000;  // DPB3 src=ZB b=T1 dest=RAMQU rfill=ZERO qfill=ZERO sc=DEC seq=CJP cc=SC_ONE cc_inv next=DPB
-      12'h189: w = 122'h0003800f6052c000000000000000000;  // DPB4 d=ONES fn=XOR src=DQ b=T2 dest=RAMF
-      12'h18a: w = 122'h0003800e55502000000000000040000;  // d=MEM cnt=MEM fn=AND src=DA a=T2 b=T2 dest=RAMF
-      12'h18b: w = 122'h0038c0859450000041c000004040000;  // fn=OR src=AB a=T1 b=T2 mem_we cnt=MEM flg=CLR_BYTI misc=CLR_BYF5 seq=CJP cc=TRUE next=LAST
-      12'h18c: w = 122'h00b4cc8470000000000000000000000;  // IOT seq=CJP cc=IO_TRAP next=MUUO
-      12'h18d: w = 122'h0660d90470000000000000000000000;  // seq=CJP cc=IR2 next=IOC
-      12'h18e: w = 122'h0658d80470000000000000000000000;  // seq=CJP cc=IR0 next=IODT
-      12'h18f: w = 122'h0003800c70302000000000000040000;  // d=MEM cnt=MEM b=T0 dest=RAMF
-      12'h190: w = 122'h0648c5cc5330e010400000000040001;  // d=IMMB imm=1 src=DA a=T0 b=T0 dest=RAMF mem_we cnt=MEM ma=Y seq=CJP cc=CY0 cc_inv next=BLK
-      12'h191: w = 122'h0650c08470000000000000060000000;  // pi=SET_OV seq=CJP cc=TRUE next=BLK2
-      12'h192: w = 122'h0650c88470000000000000000000000;  // BLK1 seq=CJP cc=PI_CYCLE next=BLK2
-      12'h193: w = 122'h0003800470000002000000000000000;  // pc=INC
-      12'h194: w = 122'h065cd88470000000000000000000000;  // BLK2 seq=CJP cc=IR1 next=IODO
-      12'h195: w = 122'h0038c0847001e000400000000240000;  // IODI d=DEV io=DATAI mem_we cnt=MEM seq=CJP cc=TRUE next=LAST
-      12'h196: w = 122'h0654d8c470000000000000000000000;  // IODT seq=CJP cc=IR1 cc_inv next=IODI
-      12'h197: w = 122'h0038c08470002000000000000440000;  // IODO d=MEM cnt=MEM io=DATAO seq=CJP cc=TRUE next=LAST
-      12'h198: w = 122'h0670d88470000000000000000000000;  // IOC seq=CJP cc=IR1 next=IOCS
-      12'h199: w = 122'h066cd80470000000000000000000000;  // seq=CJP cc=IR0 next=IOCI
-      12'h19a: w = 122'h0038c08470014000000000000800000;  // d=E io=CONO seq=CJP cc=TRUE next=LAST
-      12'h19b: w = 122'h0038c0847001e000400000000640000;  // IOCI d=DEV io=CONI mem_we cnt=MEM seq=CJP cc=TRUE next=LAST
-      12'h19c: w = 122'h0003800c7031e000000000000600000;  // IOCS d=DEV io=CONI b=T0 dest=RAMF
-      12'h19d: w = 122'h0680d80470000000000000000000000;  // seq=CJP cc=IR0 next=IOCSO
-      12'h19e: w = 122'h0038c2c653014000000000000000000;  // d=E fn=AND src=DA a=T0 seq=CJP cc=Y_ZERO cc_inv next=LAST
-      12'h19f: w = 122'h0038c08470000002000000000000000;  // pc=INC seq=CJP cc=TRUE next=LAST
-      12'h1a0: w = 122'h0038c28653014000000000000000000;  // IOCSO d=E fn=AND src=DA a=T0 seq=CJP cc=Y_ZERO next=LAST
-      12'h1a1: w = 122'h0038c08470000002000000000000000;  // pc=INC seq=CJP cc=TRUE next=LAST
-      12'h1a2: w = 122'h069cda8470000000000000000000000;  // FGET seq=CJP cc=IR5 next=FGM
-      12'h1a3: w = 122'h069cdb4470000000000000000000000;  // seq=CJP cc=IR6 cc_inv next=FGM
-      12'h1a4: w = 122'h069cda4470000000000000000000000;  // seq=CJP cc=IR4 cc_inv next=FGM
-      12'h1a5: w = 122'h0003800470014000000000000000000;  // d=E
-      12'h1a6: w = 122'h0002808c70216000000000000000000;  // d=SWAP b=MB dest=RAMF seq=CRTN cc=TRUE
-      12'h1a7: w = 122'h0002808c70202000000000000040000;  // FGM d=MEM cnt=MEM b=MB dest=RAMF seq=CRTN cc=TRUE
-      12'h1a8: w = 122'h0688408470000000000044400000000;  // FAD f1=CLR f2=CLR f3=CLR seq=CJS cc=TRUE next=FGET
-      12'h1a9: w = 122'h06b0c08470000000000000000000000;  // seq=CJP cc=TRUE next=FADD
-      12'h1aa: w = 122'h0688408470000000000044400000000;  // FSB f1=CLR f2=CLR f3=CLR seq=CJS cc=TRUE next=FGET
-      12'h1ab: w = 122'h0003800d42240000000000000000000;  // fn=SUBS src=ZA a=MB b=MB dest=RAMF cn=ONE
-      12'h1ac: w = 122'h0003800442000000000000000000000;  // FADD src=ZA a=MB
-      12'h1ad: w = 122'h0003800c70636000000000000000000;  // d=TEXP b=T3 dest=RAMF
-      12'h1ae: w = 122'h0003800442000000000000000000000;  // src=ZA a=MB
-      12'h1af: w = 122'h0003800c7043a000000000000000000;  // d=FRAC b=T1 dest=RAMF
-      12'h1b0: w = 122'h0003800441000000000000000000000;  // src=ZA a=BR
-      12'h1b1: w = 122'h0003800c70736000000000000000000;  // d=TEXP b=T4 dest=RAMF
-      12'h1b2: w = 122'h0003800441000000000000000000000;  // src=ZA a=BR
-      12'h1b3: w = 122'h0003800c7053a000000000000000000;  // d=FRAC b=T2 dest=RAMF
-      12'h1b4: w = 122'h06e4c30497640000000000000000000;  // fn=SUBR src=AB a=T4 b=T3 cn=ONE seq=CJP cc=Y_NEG next=FADB
-      12'h1b5: w = 122'h0003800c44300000000000000000000;  // src=ZA a=T1 b=T0 dest=RAMF
-      12'h1b6: w = 122'h0003800c45900000000000000000000;  // src=ZA a=T2 b=T6 dest=RAMF
-      12'h1b7: w = 122'h0003800c46b00000000000000000000;  // src=ZA a=T3 b=T8 dest=RAMF
-      12'h1b8: w = 122'h06f8c08c97640000000000000000000;  // fn=SUBR src=AB a=T4 b=T3 cn=ONE dest=RAMF seq=CJP cc=TRUE next=FALGN
-      12'h1b9: w = 122'h0003800c45300000000000000000000;  // FADB src=ZA a=T2 b=T0 dest=RAMF
-      12'h1ba: w = 122'h0003800c44900000000000000000000;  // src=ZA a=T1 b=T6 dest=RAMF
-      12'h1bb: w = 122'h0003800c47b00000000000000000000;  // src=ZA a=T4 b=T8 dest=RAMF
-      12'h1bc: w = 122'h0003800c96740000000000000000000;  // fn=SUBR src=AB a=T3 b=T4 cn=ONE dest=RAMF
-      12'h1bd: w = 122'h0003800c47600000000000000000000;  // src=ZA a=T4 b=T3 dest=RAMF
-      12'h1be: w = 122'h0003800070000000000000000000000;  // FALGN d=ZERO dest=QREG
-      12'h1bf: w = 122'h0704c304d604a000000000000000041;  // d=IMMR imm=65 fn=SUBR src=DA a=T3 cn=ONE seq=CJP cc=Y_NEG next=FAL1
-      12'h1c0: w = 122'h0710c08c70900000000000000000000;  // d=ZERO b=T6 dest=RAMF seq=CJP cc=TRUE next=FSUM
-      12'h1c1: w = 122'h0710c28446000000000400000000000;  // FAL1 src=ZA a=T3 sc=Y seq=CJP cc=Y_ZERO next=FSUM
-      12'h1c2: w = 122'h0708ded030901180000800000000000;  // FALP src=ZB b=T6 dest=RAMQD rfill=SIGN qfill=RX sc=DEC seq=CJP cc=SC_ONE cc_inv next=FALP
-      12'h1c3: w = 122'h00038002e000a000000000000000003;  // d=IMMR imm=3 fn=NOTRS src=DQ dest=QREG
-      12'h1c4: w = 122'h0003800c19300000000100000000000;  // FSUM fn=ADD src=AB a=T6 b=T0 dest=RAMF f1=YNEG
-      12'h1c5: w = 122'h000380044b000000000400000000000;  // src=ZA a=T8 sc=Y
-      12'h1c6: w = 122'h0720e04430300000000000000000000;  // FNORM src=ZB b=T0 seq=CJP cc=FOVB cc_inv next=FN1
-      12'h1c7: w = 122'h0003801030301180001800000000000;  // src=ZB b=T0 dest=RAMQD rfill=SIGN qfill=RX sc=INC
-      12'h1c8: w = 122'h0728c2c430300000000000000000000;  // FN1 src=ZB b=T0 seq=CJP cc=Y_ZERO cc_inv next=FNNZ
-      12'h1c9: w = 122'h07a8c28420000000000000000000000;  // src=ZQ seq=CJP cc=Y_ZERO next=FZERO
-      12'h1ca: w = 122'h00038002e000a0000000000000000ff;  // FNNZ d=IMMR imm=0o377 fn=NOTRS src=DQ dest=QREG
-      12'h1cb: w = 122'h0734e24470000000000000000000000;  // seq=CJP cc=SC_FXU cc_inv next=FN2
-      12'h1cc: w = 122'h0003800470000000000008000000000;  // f3=SET
-      12'h1cd: w = 122'h073cc2c430300000000000000000000;  // FN2 src=ZB b=T0 seq=CJP cc=Y_ZERO cc_inv next=FN3
-      12'h1ce: w = 122'h0780c28420000000000000000000000;  // src=ZQ seq=CJP cc=Y_ZERO next=FNDONE
-      12'h1cf: w = 122'h0780e40470000000000000000000000;  // FN3 seq=CJP cc=UFA next=FNDONE
-      12'h1d0: w = 122'h0740e0d830300c00000800000000000;  // FNX src=ZB b=T0 dest=RAMQU rfill=QX qfill=ZERO sc=DEC seq=CJP cc=FNORM cc_inv next=FNX
-      12'h1d1: w = 122'h0003801030301180001800000000000;  // src=ZB b=T0 dest=RAMQD rfill=SIGN qfill=RX sc=INC
-      12'h1d2: w = 122'h0754e14430300000000000000000000;  // src=ZB b=T0 seq=CJP cc=FHALF cc_inv next=FN4
-      12'h1d3: w = 122'h0003801030301180001800000000000;  // src=ZB b=T0 dest=RAMQD rfill=SIGN qfill=RX sc=INC
-      12'h1d4: w = 122'h00038002e000a000000000000000003;  // d=IMMR imm=3 fn=NOTRS src=DQ dest=QREG
-      12'h1d5: w = 122'h0780d40470000000000000000000000;  // FN4 seq=CJP cc=F2 next=FNDONE
-      12'h1d6: w = 122'h0780db4470000000000000000000000;  // seq=CJP cc=IR6 cc_inv next=FNDONE
-      12'h1d7: w = 122'h0780c34420000000000000000000000;  // src=ZQ seq=CJP cc=Y_NEG cc_inv next=FNDONE
-      12'h1d8: w = 122'h0768c34430300000000000000000000;  // src=ZB b=T0 seq=CJP cc=Y_NEG cc_inv next=FRND
-      12'h1d9: w = 122'h077cd28420000000000000000000000;  // src=ZQ seq=CJP cc=Y_ISSIGN next=FRNX
-      12'h1da: w = 122'h0003800c43c00000000000000000000;  // FRND src=ZA a=T0 b=T9 dest=RAMF
-      12'h1db: w = 122'h0003800c5330a000000000000000001;  // d=IMMR imm=1 src=DA a=T0 b=T0 dest=RAMF
-      12'h1dc: w = 122'h0003800070000000000000800000000;  // d=ZERO dest=QREG f2=SET
-      12'h1dd: w = 122'h0740d6471c300000000000000000000;  // fn=XOR src=AB a=T9 b=T0 seq=CJP cc=Y_B9 cc_inv next=FNX
-      12'h1de: w = 122'h0740c09030301180001800000000000;  // src=ZB b=T0 dest=RAMQD rfill=SIGN qfill=RX sc=INC seq=CJP cc=TRUE next=FNX
-      12'h1df: w = 122'h0740c08070000000000000800000000;  // FRNX d=ZERO dest=QREG f2=SET seq=CJP cc=TRUE next=FNX
-      12'h1e0: w = 122'h0794e1c470000000000000000000000;  // FNDONE seq=CJP cc=SC_B8 cc_inv next=FN5
-      12'h1e1: w = 122'h0794c88470000000000000000000000;  // seq=CJP cc=PI_CYCLE next=FN5
-      12'h1e2: w = 122'h0790c7c470000000000000000000000;  // seq=CJP cc=F3 cc_inv next=FNXU
-      12'h1e3: w = 122'h0794c08470000000038000000000000;  // flg=FOV seq=CJP cc=TRUE next=FN5
-      12'h1e4: w = 122'h000380007000000003c000000000000;  // FNXU flg=FXU d=ZERO dest=QREG
-      12'h1e5: w = 122'h07acc28e5333c000000000000000000;  // FN5 d=FMSK fn=AND src=DA a=T0 b=T0 dest=RAMF seq=CJP cc=Y_ZERO next=FSTORE
-      12'h1e6: w = 122'h07a4c74470000000000000000000000;  // seq=CJP cc=F1 cc_inv next=FN6
-      12'h1e7: w = 122'h0003800dd3334000000000000000000;  // d=SCEXPN fn=OR src=DA a=T0 b=T0 dest=RAMF
-      12'h1e8: w = 122'h07acc08dd3330000000000000000000;  // d=SIGN fn=OR src=DA a=T0 b=T0 dest=RAMF seq=CJP cc=TRUE next=FSTORE
-      12'h1e9: w = 122'h07acc08dd3332000000000000000000;  // FN6 d=SCEXP fn=OR src=DA a=T0 b=T0 dest=RAMF seq=CJP cc=TRUE next=FSTORE
-      12'h1ea: w = 122'h0003800470000000000c00000000000;  // FZERO sc=IMM imm=0
-      12'h1eb: w = 122'h07e8e40470000000000000000000000;  // FSTORE seq=CJP cc=UFA next=FSUFA
-      12'h1ec: w = 122'h07ece48470000000000000000000000;  // seq=CJP cc=FSC next=FSFSC
-      12'h1ed: w = 122'h07e4da4470000000000000000000000;  // seq=CJP cc=IR4 cc_inv next=FST2
-      12'h1ee: w = 122'h07e4da8470000000000000000000000;  // seq=CJP cc=IR5 next=FST2
-      12'h1ef: w = 122'h07e4db0470000000000000000000000;  // seq=CJP cc=IR6 next=FST2
-      12'h1f0: w = 122'h0023000470000000000000000000000;  // seq=LDCT next=8
-      12'h1f1: w = 122'h07c6401030f00000000000000000000;  // FLSH src=ZB b=T12 dest=RAMQD rfill=ZERO qfill=ZERO seq=RPCT next=FLSH
-      12'h1f2: w = 122'h0003800c7081a000000000000000000;  // d=SC b=T5 dest=RAMF
-      12'h1f3: w = 122'h00038004d804a00000040000000001b;  // d=IMMR imm=27 fn=SUBR src=DA a=T5 cn=ONE sc=Y
-      12'h1f4: w = 122'h07d8e1c470000000000000000000000;  // seq=CJP cc=SC_B8 cc_inv next=FL2
-      12'h1f5: w = 122'h0003800070000000000000000000000;  // d=ZERO dest=QREG
-      12'h1f6: w = 122'h07e0c28420000000000000000000000;  // FL2 src=ZQ seq=CJP cc=Y_ZERO next=FL3
-      12'h1f7: w = 122'h00038001e0032000000000000000000;  // d=SCEXP fn=OR src=DQ dest=QREG
-      12'h1f8: w = 122'h0003800420000001000000000000000;  // FL3 src=ZQ fm=AC1
-      12'h1f9: w = 122'h009cc08443000000000000000000000;  // FST2 src=ZA a=T0 seq=CJP cc=TRUE next=PUTRES
-      12'h1fa: w = 122'h0038c08443000001000000000000000;  // FSUFA src=ZA a=T0 fm=AC1 seq=CJP cc=TRUE next=LAST
-      12'h1fb: w = 122'h0038c08443000000800000000000000;  // FSFSC src=ZA a=T0 fm=AC seq=CJP cc=TRUE next=LAST
-      12'h1fc: w = 122'h07fcc44c70414000000044400000000;  // FSC f1=CLR f2=CLR f3=CLR d=E b=T1 dest=RAMF seq=CJP cc=Y_B18 cc_inv next=FSC1
-      12'h1fd: w = 122'h0003800e5440a0000000000000000ff;  // d=IMMR imm=0o377 fn=AND src=DA a=T1 b=T1 dest=RAMF
-      12'h1fe: w = 122'h0800c08dd440a000000000000000100;  // d=IMMR imm=0o400 fn=OR src=DA a=T1 b=T1 dest=RAMF seq=CJP cc=TRUE next=FSC2
-      12'h1ff: w = 122'h0003800e5440a0000000000000000ff;  // FSC1 d=IMMR imm=0o377 fn=AND src=DA a=T1 b=T1 dest=RAMF
-      12'h200: w = 122'h0003800441000000000000000000000;  // FSC2 src=ZA a=BR
-      12'h201: w = 122'h0003800454036000000400000000000;  // d=TEXP src=DA a=T1 sc=Y
-      12'h202: w = 122'h0003800441000000000100000000000;  // src=ZA a=BR f1=YNEG
-      12'h203: w = 122'h0003800c7033a000000000000000000;  // d=FRAC b=T0 dest=RAMF
-      12'h204: w = 122'h0718c08070000000000000000000000;  // d=ZERO dest=QREG seq=CJP cc=TRUE next=FNORM
-      12'h205: w = 122'h0003800c70202000000000000040000;  // DFN d=MEM cnt=MEM b=MB dest=RAMF
-      12'h206: w = 122'h0003800d42440000000000000000000;  // fn=SUBS src=ZA a=MB b=T1 dest=RAMF cn=ONE
-      12'h207: w = 122'h0824c2865403c000000000000000000;  // d=FMSK fn=AND src=DA a=T1 seq=CJP cc=Y_ZERO next=DFNZ
-      12'h208: w = 122'h0828c087c1000000800000000000000;  // fn=XNOR src=ZA a=BR fm=AC seq=CJP cc=TRUE next=DFN2
-      12'h209: w = 122'h0003800541040000800000000000000;  // DFNZ fn=SUBS src=ZA a=BR cn=ONE fm=AC
-      12'h20a: w = 122'h0003800ed253c000000000000000000;  // DFN2 d=FMSK fn=NOTRS src=DA a=MB b=T2 dest=RAMF
-      12'h20b: w = 122'h0003800e5443c000000000000000000;  // d=FMSK fn=AND src=DA a=T1 b=T1 dest=RAMF
-      12'h20c: w = 122'h0038c08594500000400000000040000;  // fn=OR src=AB a=T1 b=T2 mem_we cnt=MEM seq=CJP cc=TRUE next=LAST
-      12'h20d: w = 122'h0688408470000000000044400000000;  // FMP f1=CLR f2=CLR f3=CLR seq=CJS cc=TRUE next=FGET
-      12'h20e: w = 122'h0003800442000000000000000000000;  // src=ZA a=MB
-      12'h20f: w = 122'h0003800c70636000000000000000000;  // d=TEXP b=T3 dest=RAMF
-      12'h210: w = 122'h0003800441000000000000000000000;  // src=ZA a=BR
-      12'h211: w = 122'h0003800c56636000000000000000000;  // d=TEXP src=DA a=T3 b=T3 dest=RAMF
-      12'h212: w = 122'h0003800c5660a000000000000000180;  // d=IMMR imm=0o600 src=DA a=T3 b=T3 dest=RAMF
-      12'h213: w = 122'h0864c34442000000000000000000000;  // src=ZA a=MB seq=CJP cc=Y_NEG cc_inv next=FMP1
-      12'h214: w = 122'h085cc2865203c000000000000000000;  // d=FMSK fn=AND src=DA a=MB seq=CJP cc=Y_ZERO next=FMPZ1
-      12'h215: w = 122'h0003800d424400000000c0000000000;  // fn=SUBS src=ZA a=MB b=T1 dest=RAMF cn=ONE f1=TGL
-      12'h216: w = 122'h0868c08e5443c000000000000000000;  // d=FMSK fn=AND src=DA a=T1 b=T1 dest=RAMF seq=CJP cc=TRUE next=FMP2
-      12'h217: w = 122'h0003800c7040c0000000c0000000100;  // FMPZ1 d=IMML imm=0o400 b=T1 dest=RAMF f1=TGL
-      12'h218: w = 122'h0868c08c5660a000000000000000001;  // d=IMMR imm=1 src=DA a=T3 b=T3 dest=RAMF seq=CJP cc=TRUE next=FMP2
-      12'h219: w = 122'h0003800e5243c000000000000000000;  // FMP1 d=FMSK fn=AND src=DA a=MB b=T1 dest=RAMF
-      12'h21a: w = 122'h0880c34441000000000000000000000;  // FMP2 src=ZA a=BR seq=CJP cc=Y_NEG cc_inv next=FMP3
-      12'h21b: w = 122'h0878c2865103c000000000000000000;  // d=FMSK fn=AND src=DA a=BR seq=CJP cc=Y_ZERO next=FMPZ2
-      12'h21c: w = 122'h0003800d415400000000c0000000000;  // fn=SUBS src=ZA a=BR b=T2 dest=RAMF cn=ONE f1=TGL
-      12'h21d: w = 122'h0884c08e5553c000000000000000000;  // d=FMSK fn=AND src=DA a=T2 b=T2 dest=RAMF seq=CJP cc=TRUE next=FMP4
-      12'h21e: w = 122'h0003800c7050c0000000c0000000100;  // FMPZ2 d=IMML imm=0o400 b=T2 dest=RAMF f1=TGL
-      12'h21f: w = 122'h0884c08c5660a000000000000000001;  // d=IMMR imm=1 src=DA a=T3 b=T3 dest=RAMF seq=CJP cc=TRUE next=FMP4
-      12'h220: w = 122'h0003800e5153c000000000000000000;  // FMP3 d=FMSK fn=AND src=DA a=BR b=T2 dest=RAMF
-      12'h221: w = 122'h0003800044000000000000000000000;  // FMP4 src=ZA a=T1 dest=QREG
-      12'h222: w = 122'h006b000c70300000000000000000000;  // d=ZERO b=T0 dest=RAMF seq=LDCT next=26
-      12'h223: w = 122'h088e401015301d80000000100000000;  // FMLP alux=MULQ src=AB a=T2 b=T0 dest=RAMQD rfill=CY qfill=RX seq=RPCT next=FMLP
-      12'h224: w = 122'h089cc74470000000000000000000000;  // seq=CJP cc=F1 cc_inv next=FMP5
-      12'h225: w = 122'h0003800120040000000000000000000;  // fn=SUBS src=ZQ cn=ONE dest=QREG
-      12'h226: w = 122'h0003800d433c0000000000000000000;  // fn=SUBS src=ZA a=T0 b=T0 dest=RAMF cn=CYQ
-      12'h227: w = 122'h0718c08446000000000400000000000;  // FMP5 src=ZA a=T3 sc=Y seq=CJP cc=TRUE next=FNORM
-      12'h228: w = 122'h0688408470000000000044400000000;  // FDV f1=CLR f2=CLR f3=CLR seq=CJS cc=TRUE next=FGET
-      12'h229: w = 122'h0003800441000000000000000000000;  // src=ZA a=BR
-      12'h22a: w = 122'h0003800c70636000000000000000000;  // d=TEXP b=T3 dest=RAMF
-      12'h22b: w = 122'h0003800442000000000000000000000;  // src=ZA a=MB
-      12'h22c: w = 122'h0003800c70736000000000000000000;  // d=TEXP b=T4 dest=RAMF
+      12'h00e: w = 122'h0003800470000000000000000000000;  // FABORT nop
+      12'h00f: w = 122'h0003800470000000000000000000000;  // nop
+      12'h010: w = 122'h0030c20470000000000000000000000;  // seq=CJP cc=PI_RQ next=STPI
+      12'h011: w = 122'h0048c08470000000000000000000000;  // seq=CJP cc=TRUE next=LAST
+      12'h012: w = 122'h0074c8847000000c000000000000000;  // LAST pc=INCNP seq=CJP cc=PI_CYCLE next=LPI
+      12'h013: w = 122'h0054cf8470000000000000000080000;  // LEND cnt=TICK seq=CJP cc=PI_RESTORE next=LRST
+      12'h014: w = 122'h0004c08470000000000000000000000;  // seq=CJP cc=TRUE next=IDLE
+      12'h015: w = 122'h0004c08470000000000000080000000;  // LRST pi=RESTORE seq=CJP cc=TRUE next=IDLE
+      12'h016: w = 122'h0074c8847000000c000000000000000;  // LASTX pc=INCNP seq=CJP cc=PI_CYCLE next=LPI
+      12'h017: w = 122'h000ccfc470000000000000000080000;  // cnt=TICK seq=CJP cc=PI_RESTORE cc_inv next=FETCHM
+      12'h018: w = 122'h000cc08470000000000000080000000;  // pi=RESTORE seq=CJP cc=TRUE next=FETCHM
+      12'h019: w = 122'h0074c88470000000000000000000000;  // LASTB seq=CJP cc=PI_CYCLE next=LPI
+      12'h01a: w = 122'h0070cfc440000000000000000080000;  // cnt=TICK src=ZA a=AR seq=CJP cc=PI_RESTORE cc_inv next=LB2
+      12'h01b: w = 122'h0003800440000000000000080000000;  // pi=RESTORE src=ZA a=AR
+      12'h01c: w = 122'h0010c08c70018000100000000000000;  // LB2 d=YP b=AR dest=RAMF eaop=CAP seq=CJP cc=TRUE next=EALOOP
+      12'h01d: w = 122'h0090ca8470000000000000000000000;  // LPI seq=CJP cc=IO_BLK next=LPIO
+      12'h01e: w = 122'h008cc9c470000000000000000000000;  // seq=CJP cc=PI_HOLD cc_inv next=LPI3
+      12'h01f: w = 122'h008cc90470000000000000000000000;  // seq=CJP cc=PC_INH next=LPI3
+      12'h020: w = 122'h0088d7c470000000000000000000000;  // seq=CJP cc=IOI cc_inv next=LPI2
+      12'h021: w = 122'h0003800470000000000000090000000;  // pi=REVECT
+      12'h022: w = 122'h000cc08470000060000000050000000;  // LPI2 ma=PIVEC pi=CLR_OVHOLD seq=CJP cc=TRUE next=FETCHM
+      12'h023: w = 122'h004cc08470000000000000020000000;  // LPI3 pi=HOLD_END seq=CJP cc=TRUE next=LEND
+      12'h024: w = 122'h0098ca0470000000000000030000000;  // LPIO pi=HOLD_OV seq=CJP cc=PI_OV next=LPIX
+      12'h025: w = 122'h004cc08470000000000000040000000;  // pi=DISMISS seq=CJP cc=TRUE next=LEND
+      12'h026: w = 122'h000cc08470000060000000000000000;  // LPIX ma=PIVEC seq=CJP cc=TRUE next=FETCHM
+      12'h027: w = 122'h00a8da4470000000000000000000000;  // GETOP seq=CJP cc=IR4 cc_inv next=GOMEM
+      12'h028: w = 122'h00a8da8470000000000000000000000;  // seq=CJP cc=IR5 next=GOMEM
+      12'h029: w = 122'h0002808c70214000000000000000000;  // d=E b=MB dest=RAMF seq=CRTN cc=TRUE
+      12'h02a: w = 122'h0002808c70202000000000000040000;  // GOMEM d=MEM cnt=MEM b=MB dest=RAMF seq=CRTN cc=TRUE
+      12'h02b: w = 122'h00b4da8470018000000000000000000;  // PUTRES d=YP seq=CJP cc=IR5 next=PUTM
+      12'h02c: w = 122'h0048c08470018000800000000000000;  // d=YP fm=AC seq=CJP cc=TRUE next=LAST
+      12'h02d: w = 122'h0048da4470018000400000000040000;  // PUTM d=YP mem_we cnt=MEM seq=CJP cc=IR4 cc_inv next=LAST
+      12'h02e: w = 122'h0048c08470018000800000000000000;  // d=YP fm=AC seq=CJP cc=TRUE next=LAST
+      12'h02f: w = 122'h0003800443000000800000000000000;  // DSTORE src=ZA a=T0 fm=AC
+      12'h030: w = 122'h0048c08420000001000000000000000;  // src=ZQ fm=AC1 seq=CJP cc=TRUE next=LAST
+      12'h031: w = 122'h0003800470000000000000002000000;  // MUUO misc=UUO
+      12'h032: w = 122'h0003800470000030000000000000020;  // LUUO ma=IMM imm=0o40
+      12'h033: w = 122'h0058c0847001c078400000000040000;  // d=UUOW mem_we cnt=MEM ma=INC pc=INH seq=CJP cc=TRUE next=LASTX
+      12'h034: w = 122'h0003800470000030000000002000030;  // UNASG misc=UUO ma=IMM imm=0o60
+      12'h035: w = 122'h0058c0847001c070400000000040000;  // d=UUOW mem_we cnt=MEM ma=INC seq=CJP cc=TRUE next=LASTX
+      12'h036: w = 122'h0048c08470002000800000000040000;  // MOVE d=MEM cnt=MEM fm=AC seq=CJP cc=TRUE next=LAST
+      12'h037: w = 122'h0048c08470014000800000000000000;  // MOVEI d=E fm=AC seq=CJP cc=TRUE next=LAST
+      12'h038: w = 122'h0048c08470004000400000000040000;  // MOVEM d=FMAC mem_we cnt=MEM seq=CJP cc=TRUE next=LAST
+      12'h039: w = 122'h0048c08470002001c000000000c0000;  // MOVES d=MEM mem_we cnt=MEM2 fm=ACNZ seq=CJP cc=TRUE next=LAST
+      12'h03a: w = 122'h0003800470002000000000000040000;  // MOVS d=MEM cnt=MEM
+      12'h03b: w = 122'h0048c08470016000800000000000000;  // d=SWAP fm=AC seq=CJP cc=TRUE next=LAST
+      12'h03c: w = 122'h0003800470014000000000000000000;  // MOVSI d=E
+      12'h03d: w = 122'h0048c08470016000800000000000000;  // d=SWAP fm=AC seq=CJP cc=TRUE next=LAST
+      12'h03e: w = 122'h0003800470004000000000000000000;  // MOVSM d=FMAC
+      12'h03f: w = 122'h0048c08470016000400000000040000;  // d=SWAP mem_we cnt=MEM seq=CJP cc=TRUE next=LAST
+      12'h040: w = 122'h0003800470002000000000000040000;  // MOVSS d=MEM cnt=MEM
+      12'h041: w = 122'h0048c08470016001c00000000040000;  // d=SWAP mem_we cnt=MEM fm=ACNZ seq=CJP cc=TRUE next=LAST
+      12'h042: w = 122'h0048c084f0042000808000000040000;  // MOVN d=MEM cnt=MEM fn=SUBR cn=ONE flg=NEG fm=AC seq=CJP cc=TRUE next=LAST
+      12'h043: w = 122'h0048c084f0054000808000000000000;  // MOVNI d=E fn=SUBR cn=ONE flg=NEG fm=AC seq=CJP cc=TRUE next=LAST
+      12'h044: w = 122'h0048c084f0044000408000000040000;  // MOVNM d=FMAC fn=SUBR cn=ONE flg=NEG mem_we cnt=MEM seq=CJP cc=TRUE next=LAST
+      12'h045: w = 122'h0048c084f0042001c080000000c0000;  // MOVNS d=MEM fn=SUBR cn=ONE flg=NEG mem_we cnt=MEM2 fm=ACNZ seq=CJP cc=TRUE next=LAST
+      12'h046: w = 122'h0048c34470002000800000000040000;  // MOVM d=MEM cnt=MEM fm=AC seq=CJP cc=Y_NEG cc_inv next=LAST
+      12'h047: w = 122'h0048c084f0058000808000000000000;  // d=YP fn=SUBR cn=ONE flg=NEG fm=AC seq=CJP cc=TRUE next=LAST
+      12'h048: w = 122'h0048c08470014000800000000000000;  // MOVMI d=E fm=AC seq=CJP cc=TRUE next=LAST
+      12'h049: w = 122'h0048c34470004000400000000040000;  // MOVMM d=FMAC mem_we cnt=MEM seq=CJP cc=Y_NEG cc_inv next=LAST
+      12'h04a: w = 122'h0048c084f0058000408000000000000;  // d=YP fn=SUBR cn=ONE flg=NEG mem_we seq=CJP cc=TRUE next=LAST
+      12'h04b: w = 122'h0048c34470002001c000000000c0000;  // MOVMS d=MEM mem_we cnt=MEM2 fm=ACNZ seq=CJP cc=Y_NEG cc_inv next=LAST
+      12'h04c: w = 122'h0048c084f0058001c08000000000000;  // d=YP fn=SUBR cn=ONE flg=NEG mem_we fm=ACNZ seq=CJP cc=TRUE next=LAST
+      12'h04d: w = 122'h009c408470000000000000000000000;  // MUL seq=CJS cc=TRUE next=GETOP
+      12'h04e: w = 122'h01b8c28442000000000100000000000;  // src=ZA a=MB f1=YNEG seq=CJP cc=Y_ZERO next=MZERO
+      12'h04f: w = 122'h0144c34c42300000000000000000000;  // src=ZA a=MB b=T0 dest=RAMF seq=CJP cc=Y_NEG cc_inv next=MU1
+      12'h050: w = 122'h0003800d42340000000000000000000;  // fn=SUBS src=ZA a=MB b=T0 dest=RAMF cn=ONE
+      12'h051: w = 122'h01b8c28041000000000140000000000;  // MU1 src=ZA a=BR dest=QREG f1=XYNEG seq=CJP cc=Y_ZERO next=MZERO
+      12'h052: w = 122'h0150c34441000000000000000000000;  // src=ZA a=BR seq=CJP cc=Y_NEG cc_inv next=MU2
+      12'h053: w = 122'h0003800141040000000000000000000;  // fn=SUBS src=ZA a=BR cn=ONE dest=QREG
+      12'h054: w = 122'h0158d2c441000000000000000000000;  // MU2 src=ZA a=BR seq=CJP cc=Y_ISSIGN cc_inv next=MU3
+      12'h055: w = 122'h00038004700000000000c0000000000;  // f1=TGL
+      12'h056: w = 122'h008f000c70400000000000000000000;  // MU3 d=ZERO b=T1 dest=RAMF seq=LDCT next=35
+      12'h057: w = 122'h015e401013401d80000000100000000;  // MULLP alux=MULQ src=AB a=T0 b=T1 dest=RAMQD rfill=CY qfill=RX seq=RPCT next=MULLP
+      12'h058: w = 122'h0003801830400c00000000000000000;  // src=ZB b=T1 dest=RAMQU rfill=QX qfill=ZERO
+      12'h059: w = 122'h0003801030f00000000000000000000;  // src=ZB b=T12 dest=RAMQD rfill=ZERO qfill=ZERO
+      12'h05a: w = 122'h0188db0470000000000000000000000;  // seq=CJP cc=IR6 next=MULL
+      12'h05b: w = 122'h017cc28444000000000000000000000;  // src=ZA a=T1 seq=CJP cc=Y_ZERO next=IMN
+      12'h05c: w = 122'h0178c74470000000000000000000000;  // seq=CJP cc=F1 cc_inv next=IMOV
+      12'h05d: w = 122'h017cc2875400a000000000000000001;  // d=IMMR imm=1 fn=XOR src=DA a=T1 seq=CJP cc=Y_ZERO next=IMN
+      12'h05e: w = 122'h0003800470000000014000000000000;  // IMOV flg=OVRG
+      12'h05f: w = 122'h01c0c74c20000000000000000000000;  // IMN src=ZQ b=AR dest=RAMF seq=CJP cc=F1 cc_inv next=MULST
+      12'h060: w = 122'h0003800d20040000000000000000000;  // fn=SUBS src=ZQ cn=ONE b=AR dest=RAMF
+      12'h061: w = 122'h01c0c08dd0030000000000000000000;  // d=SIGN fn=OR src=DA a=AR b=AR dest=RAMF seq=CJP cc=TRUE next=MULST
+      12'h062: w = 122'h0190c34444000000000000000000000;  // MULL src=ZA a=T1 seq=CJP cc=Y_NEG cc_inv next=ML1
+      12'h063: w = 122'h0003800470000000014000000000000;  // flg=OVRG
+      12'h064: w = 122'h01a4c74470000000000000000000000;  // ML1 seq=CJP cc=F1 cc_inv next=ML3
+      12'h065: w = 122'h01a0d68120040000000000000000000;  // fn=SUBS src=ZQ cn=ONE dest=QREG seq=CJP cc=Y_MAGZERO next=ML2
+      12'h066: w = 122'h0003800fc4400000000000000000000;  // fn=XNOR src=ZA a=T1 b=T1 dest=RAMF
+      12'h067: w = 122'h01a4c082e0030000000000000000000;  // d=SIGN fn=NOTRS src=DQ dest=QREG seq=CJP cc=TRUE next=ML3
+      12'h068: w = 122'h0003800d44440000000000000000000;  // ML2 fn=SUBS src=ZA a=T1 b=T1 cn=ONE dest=RAMF
+      12'h069: w = 122'h00038002e0030000000000000000000;  // ML3 d=SIGN fn=NOTRS src=DQ dest=QREG
+      12'h06a: w = 122'h01c0c34c44000000000000000000000;  // src=ZA a=T1 b=AR dest=RAMF seq=CJP cc=Y_NEG cc_inv next=MULST
+      12'h06b: w = 122'h00038001e0030000000000000000000;  // d=SIGN fn=OR src=DQ dest=QREG
+      12'h06c: w = 122'h01c0d2c441000000000000000000000;  // src=ZA a=BR seq=CJP cc=Y_ISSIGN cc_inv next=MULST
+      12'h06d: w = 122'h01c0c08470000000010000000000000;  // flg=OVR seq=CJP cc=TRUE next=MULST
+      12'h06e: w = 122'h0003800c70000000000000000000000;  // MZERO d=ZERO b=AR dest=RAMF
+      12'h06f: w = 122'h0003800070000000000000000000000;  // d=ZERO dest=QREG
+      12'h070: w = 122'h01c8dac470000000000000000000000;  // MULST seq=CJP cc=IR5 cc_inv next=MS1
+      12'h071: w = 122'h0048da4440000000400000000040000;  // src=ZA a=AR mem_we cnt=MEM seq=CJP cc=IR4 cc_inv next=LAST
+      12'h072: w = 122'h01d0db4470000000000000000000000;  // MS1 seq=CJP cc=IR6 cc_inv next=MS2
+      12'h073: w = 122'h0003800420000001000000000000000;  // src=ZQ fm=AC1
+      12'h074: w = 122'h0048c08440000000800000000000000;  // MS2 src=ZA a=AR fm=AC seq=CJP cc=TRUE next=LAST
+      12'h075: w = 122'h009c408470000000000000000000000;  // DIV seq=CJS cc=TRUE next=GETOP
+      12'h076: w = 122'h0003800c42500000000010000000000;  // src=ZA a=MB b=T2 dest=RAMF f3=YNEG
+      12'h077: w = 122'h01ecdb0470000000000000000000000;  // seq=CJP cc=IR6 next=DV1
+      12'h078: w = 122'h01e8c30041000000000000000000000;  // src=ZA a=BR dest=QREG seq=CJP cc=Y_NEG next=DVN1
+      12'h079: w = 122'h01f4c08c70400000000000000000000;  // d=ZERO b=T1 dest=RAMF seq=CJP cc=TRUE next=DV2
+      12'h07a: w = 122'h01f4c08c7042c000000000000000000;  // DVN1 d=ONES b=T1 dest=RAMF seq=CJP cc=TRUE next=DV2
+      12'h07b: w = 122'h0003800070006000000000000000000;  // DV1 d=FMAC1 dest=QREG
+      12'h07c: w = 122'h0003800c41400000000000000000000;  // src=ZA a=BR b=T1 dest=RAMF
+      12'h07d: w = 122'h0204c34444000000000100000000000;  // DV2 src=ZA a=T1 f1=YNEG seq=CJP cc=Y_NEG cc_inv next=DV3
+      12'h07e: w = 122'h0200d68120040000000000000000000;  // fn=SUBS src=ZQ cn=ONE dest=QREG seq=CJP cc=Y_MAGZERO next=DVN2
+      12'h07f: w = 122'h0204c08fc4400000000000000000000;  // fn=XNOR src=ZA a=T1 b=T1 dest=RAMF seq=CJP cc=TRUE next=DV3
+      12'h080: w = 122'h0003800d44440000000000000000000;  // DVN2 fn=SUBS src=ZA a=T1 b=T1 cn=ONE dest=RAMF
+      12'h081: w = 122'h0210c78470000000000000000000000;  // DV3 seq=CJP cc=F3 next=DV3N
+      12'h082: w = 122'h0264c34495440000000000000000000;  // fn=SUBR src=AB a=T2 b=T1 cn=ONE seq=CJP cc=Y_NEG cc_inv next=DVOV
+      12'h083: w = 122'h0214c08470000000000000000000000;  // seq=CJP cc=TRUE next=DV4
+      12'h084: w = 122'h0264c34415400000000000000000000;  // DV3N fn=ADD src=AB a=T2 b=T1 seq=CJP cc=Y_NEG cc_inv next=DVOV
+      12'h085: w = 122'h008b001830f00080000000000000000;  // DV4 src=ZB b=T12 dest=RAMQU qfill=ONE seq=LDCT next=34
+      12'h086: w = 122'h021a401815400e00000000200000000;  // DVLP alux=DIVQ src=AB a=T2 b=T1 dest=RAMQU rfill=QX qfill=NOTY0 seq=RPCT next=DVLP
+      12'h087: w = 122'h0003800c15400000000001200000000;  // alux=DIVQ src=AB a=T2 b=T1 dest=RAMF f2=YNEG
+      12'h088: w = 122'h0003801830f00380000000000000000;  // src=ZB b=T12 dest=RAMQU qfill=NF2
+      12'h089: w = 122'h0234c34444000000000000000000000;  // src=ZA a=T1 seq=CJP cc=Y_NEG cc_inv next=DV5
+      12'h08a: w = 122'h0230c78470000000000000000000000;  // seq=CJP cc=F3 next=DV4N
+      12'h08b: w = 122'h0234c08c15400000000000000000000;  // fn=ADD src=AB a=T2 b=T1 dest=RAMF seq=CJP cc=TRUE next=DV5
+      12'h08c: w = 122'h0003800c95440000000000000000000;  // DV4N fn=SUBR src=AB a=T2 b=T1 cn=ONE dest=RAMF
+      12'h08d: w = 122'h023cc74470000000000000000000000;  // DV5 seq=CJP cc=F1 cc_inv next=DV6
+      12'h08e: w = 122'h0003800d44440000000000000000000;  // fn=SUBS src=ZA a=T1 b=T1 cn=ONE dest=RAMF
+      12'h08f: w = 122'h0248c70470000000000000000000000;  // DV6 seq=CJP cc=F1 next=DV7
+      12'h090: w = 122'h0250c7c470000000000000000000000;  // seq=CJP cc=F3 cc_inv next=DV8
+      12'h091: w = 122'h024cc08470000000000000000000000;  // seq=CJP cc=TRUE next=DVNQ
+      12'h092: w = 122'h0250c78470000000000000000000000;  // DV7 seq=CJP cc=F3 next=DV8
+      12'h093: w = 122'h0003800120040000000000000000000;  // DVNQ fn=SUBS src=ZQ cn=ONE dest=QREG
+      12'h094: w = 122'h0003800c20000000000000000000000;  // DV8 src=ZQ b=AR dest=RAMF
+      12'h095: w = 122'h025cdac470000000000000000000000;  // seq=CJP cc=IR5 cc_inv next=DV9
+      12'h096: w = 122'h0048da4440000000400000000040000;  // src=ZA a=AR mem_we cnt=MEM seq=CJP cc=IR4 cc_inv next=LAST
+      12'h097: w = 122'h0003800440000000800000000000000;  // DV9 src=ZA a=AR fm=AC
+      12'h098: w = 122'h0048c08444000001000000000000000;  // src=ZA a=T1 fm=AC1 seq=CJP cc=TRUE next=LAST
+      12'h099: w = 122'h0048c08470000000018000000000000;  // DVOV flg=DCK seq=CJP cc=TRUE next=LAST
+      12'h09a: w = 122'h0003800470014000001c00000000000;  // ASH d=E sc=SHC
+      12'h09b: w = 122'h0048c68c41300000000100400000000;  // src=ZA a=BR b=T0 dest=RAMF f1=YNEG f2=CLR seq=CJP cc=SC_ZERO next=LAST
+      12'h09c: w = 122'h028cc40470014000000000000000000;  // d=E seq=CJP cc=Y_B18 next=ASHR
+      12'h09d: w = 122'h0274dedc30300000000801c00000000;  // ASHL src=ZB b=T0 dest=RAMU rfill=ZERO f2=ASHOV sc=DEC seq=CJP cc=SC_ONE cc_inv next=ASHL
+      12'h09e: w = 122'h0280c74ed3330000000000000000000;  // ASHFIX d=SIGN fn=NOTRS src=DA a=T0 b=T0 dest=RAMF seq=CJP cc=F1 cc_inv next=ASH2
+      12'h09f: w = 122'h0003800dd3330000000000000000000;  // d=SIGN fn=OR src=DA a=T0 b=T0 dest=RAMF
+      12'h0a0: w = 122'h0288d44470000000000000000000000;  // ASH2 seq=CJP cc=F2 cc_inv next=ASH3
+      12'h0a1: w = 122'h0003800470000000010000000000000;  // flg=OVR
+      12'h0a2: w = 122'h0048c08443000000800000000000000;  // ASH3 src=ZA a=T0 fm=AC seq=CJP cc=TRUE next=LAST
+      12'h0a3: w = 122'h028cded430301000000800000000000;  // ASHR src=ZB b=T0 dest=RAMD rfill=SIGN sc=DEC seq=CJP cc=SC_ONE cc_inv next=ASHR
+      12'h0a4: w = 122'h0288c08470000000000000000000000;  // seq=CJP cc=TRUE next=ASH3
+      12'h0a5: w = 122'h0003800470014000002000000000000;  // ROT d=E sc=SHCR
+      12'h0a6: w = 122'h0048c68c41300000000000000000000;  // src=ZA a=BR b=T0 dest=RAMF seq=CJP cc=SC_ZERO next=LAST
+      12'h0a7: w = 122'h02a8c40470014000000000000000000;  // d=E seq=CJP cc=Y_B18 next=ROTR
+      12'h0a8: w = 122'h02a0dedc30300800000800000000000;  // ROTL src=ZB b=T0 dest=RAMU rfill=ROT sc=DEC seq=CJP cc=SC_ONE cc_inv next=ROTL
+      12'h0a9: w = 122'h0288c08470000000000000000000000;  // seq=CJP cc=TRUE next=ASH3
+      12'h0aa: w = 122'h02a8ded430300800000800000000000;  // ROTR src=ZB b=T0 dest=RAMD rfill=ROT sc=DEC seq=CJP cc=SC_ONE cc_inv next=ROTR
+      12'h0ab: w = 122'h0288c08470000000000000000000000;  // seq=CJP cc=TRUE next=ASH3
+      12'h0ac: w = 122'h0003800470014000001c00000000000;  // LSH d=E sc=SHC
+      12'h0ad: w = 122'h0048c68c41300000000000000000000;  // src=ZA a=BR b=T0 dest=RAMF seq=CJP cc=SC_ZERO next=LAST
+      12'h0ae: w = 122'h02c4c40470014000000000000000000;  // d=E seq=CJP cc=Y_B18 next=LSHR
+      12'h0af: w = 122'h02bcdedc30300000000800000000000;  // LSHL src=ZB b=T0 dest=RAMU rfill=ZERO sc=DEC seq=CJP cc=SC_ONE cc_inv next=LSHL
+      12'h0b0: w = 122'h0288c08470000000000000000000000;  // seq=CJP cc=TRUE next=ASH3
+      12'h0b1: w = 122'h02c4ded430300000000800000000000;  // LSHR src=ZB b=T0 dest=RAMD rfill=ZERO sc=DEC seq=CJP cc=SC_ONE cc_inv next=LSHR
+      12'h0b2: w = 122'h0288c08470000000000000000000000;  // seq=CJP cc=TRUE next=ASH3
+      12'h0b3: w = 122'h02e0c28c41300000000c00000000000;  // JFFO src=ZA a=BR b=T0 dest=RAMF sc=IMM imm=0 seq=CJP cc=Y_ZERO next=JF0
+      12'h0b4: w = 122'h0003800470000006000000000000000;  // pc=E
+      12'h0b5: w = 122'h02dcc30443000000000000000000000;  // JFL src=ZA a=T0 seq=CJP cc=Y_NEG next=JFD
+      12'h0b6: w = 122'h02d4c09c30300000001800000000000;  // src=ZB b=T0 dest=RAMU rfill=ZERO sc=INC seq=CJP cc=TRUE next=JFL
+      12'h0b7: w = 122'h0048c0847001a001000000000000000;  // JFD d=SC fm=AC1 seq=CJP cc=TRUE next=LAST
+      12'h0b8: w = 122'h0048c08470000001000000000000000;  // JF0 d=ZERO fm=AC1 seq=CJP cc=TRUE next=LAST
+      12'h0b9: w = 122'h0003800470014000001c00000000000;  // ASHC d=E sc=SHC
+      12'h0ba: w = 122'h0048c68c41300000000100400000000;  // src=ZA a=BR b=T0 dest=RAMF f1=YNEG f2=CLR seq=CJP cc=SC_ZERO next=LAST
+      12'h0bb: w = 122'h0003800070006000000000000000000;  // d=FMAC1 dest=QREG
+      12'h0bc: w = 122'h0003801830f00000000000000000000;  // src=ZB b=T12 dest=RAMQU qfill=ZERO
+      12'h0bd: w = 122'h0300c40470014000000000000000000;  // d=E seq=CJP cc=Y_B18 next=ASHCR
+      12'h0be: w = 122'h02f8ded830300c00000801c00000000;  // ASHCL src=ZB b=T0 dest=RAMQU rfill=QX qfill=ZERO f2=ASHOV sc=DEC seq=CJP cc=SC_ONE cc_inv 
+      12'h0bf: w = 122'h0304c08470000000000000000000000;  // seq=CJP cc=TRUE next=ASHCE
+      12'h0c0: w = 122'h0300ded030301580000800000000000;  // ASHCR src=ZB b=T0 dest=RAMQD rfill=F1 qfill=RX sc=DEC seq=CJP cc=SC_ONE cc_inv next=ASHCR
+      12'h0c1: w = 122'h0003801030f00280000000000000000;  // ASHCE src=ZB b=T12 dest=RAMQD qfill=F1
+      12'h0c2: w = 122'h0310c74ed3330000000000000000000;  // d=SIGN fn=NOTRS src=DA a=T0 b=T0 dest=RAMF seq=CJP cc=F1 cc_inv next=ASHC2
+      12'h0c3: w = 122'h0003800dd3330000000000000000000;  // d=SIGN fn=OR src=DA a=T0 b=T0 dest=RAMF
+      12'h0c4: w = 122'h00bcd44470000000000000000000000;  // ASHC2 seq=CJP cc=F2 cc_inv next=DSTORE
+      12'h0c5: w = 122'h00bcc08470000000010000000000000;  // flg=OVR seq=CJP cc=TRUE next=DSTORE
+      12'h0c6: w = 122'h0003800470014000002000000000000;  // ROTC d=E sc=SHCR
+      12'h0c7: w = 122'h0048c68c41300000000000000000000;  // src=ZA a=BR b=T0 dest=RAMF seq=CJP cc=SC_ZERO next=LAST
+      12'h0c8: w = 122'h0003800070006000000000000000000;  // d=FMAC1 dest=QREG
+      12'h0c9: w = 122'h0330c40470014000000000000000000;  // d=E seq=CJP cc=Y_B18 next=ROTCR
+      12'h0ca: w = 122'h0328ded830300d80000800000000000;  // ROTCL src=ZB b=T0 dest=RAMQU rfill=QX qfill=RX sc=DEC seq=CJP cc=SC_ONE cc_inv next=ROTCL
+      12'h0cb: w = 122'h00bcc08470000000000000000000000;  // seq=CJP cc=TRUE next=DSTORE
+      12'h0cc: w = 122'h0330ded030300d80000800000000000;  // ROTCR src=ZB b=T0 dest=RAMQD rfill=QX qfill=RX sc=DEC seq=CJP cc=SC_ONE cc_inv next=ROTCR
+      12'h0cd: w = 122'h00bcc08470000000000000000000000;  // seq=CJP cc=TRUE next=DSTORE
+      12'h0ce: w = 122'h0003800470014000001c00000000000;  // LSHC d=E sc=SHC
+      12'h0cf: w = 122'h0048c68c41300000000000000000000;  // src=ZA a=BR b=T0 dest=RAMF seq=CJP cc=SC_ZERO next=LAST
+      12'h0d0: w = 122'h0003800070006000000000000000000;  // d=FMAC1 dest=QREG
+      12'h0d1: w = 122'h0350c40470014000000000000000000;  // d=E seq=CJP cc=Y_B18 next=LSHCR
+      12'h0d2: w = 122'h0348ded830300c00000800000000000;  // LSHCL src=ZB b=T0 dest=RAMQU rfill=QX qfill=ZERO sc=DEC seq=CJP cc=SC_ONE cc_inv next=LSHC
+      12'h0d3: w = 122'h00bcc08470000000000000000000000;  // seq=CJP cc=TRUE next=DSTORE
+      12'h0d4: w = 122'h0350ded030300180000800000000000;  // LSHCR src=ZB b=T0 dest=RAMQD rfill=ZERO qfill=RX sc=DEC seq=CJP cc=SC_ONE cc_inv next=LSHC
+      12'h0d5: w = 122'h00bcc08470000000000000000000000;  // seq=CJP cc=TRUE next=DSTORE
+      12'h0d6: w = 122'h0003800c70202000000000000040000;  // EXCH d=MEM cnt=MEM b=MB dest=RAMF
+      12'h0d7: w = 122'h0003800470004000400000000040000;  // d=FMAC mem_we cnt=MEM
+      12'h0d8: w = 122'h0048c08442000000800000000000000;  // src=ZA a=MB fm=AC seq=CJP cc=TRUE next=LAST
+      12'h0d9: w = 122'h0003800c41400000000000000000000;  // BLT src=ZA a=BR b=T1 dest=RAMF
+      12'h0da: w = 122'h038cc20470000000000000000000000;  // BLTLP seq=CJP cc=PI_RQ next=BLTINT
+      12'h0db: w = 122'h0003800444000050000000000000000;  // src=ZA a=T1 ma=YL
+      12'h0dc: w = 122'h0003800c70202000000000000040000;  // d=MEM cnt=MEM b=MB dest=RAMF
+      12'h0dd: w = 122'h0003800444000010000000000000000;  // src=ZA a=T1 ma=Y
+      12'h0de: w = 122'h0003800442000000400000000040000;  // src=ZA a=MB mem_we cnt=MEM
+      12'h0df: w = 122'h0003800e5450a00000000000003ffff;  // d=IMMR imm=0o777777 fn=AND src=DA a=T1 b=T2 dest=RAMF
+      12'h0e0: w = 122'h00038004d5054000000001000000000;  // d=E fn=SUBR src=DA a=T2 cn=ONE f2=YNEG
+      12'h0e1: w = 122'h0368d40c5440e000000000000000001;  // d=IMMB imm=1 src=DA a=T1 b=T1 dest=RAMF seq=CJP cc=F2 next=BLTLP
+      12'h0e2: w = 122'h0048c08470000000000000000000000;  // seq=CJP cc=TRUE next=LAST
+      12'h0e3: w = 122'h0048c08444000008800000000000000;  // BLTINT src=ZA a=T1 fm=AC pc=INH seq=CJP cc=TRUE next=LAST
+      12'h0e4: w = 122'h0048c3045100e000800000000000001;  // AOBJP d=IMMB imm=1 src=DA a=BR fm=AC seq=CJP cc=Y_NEG next=LAST
+      12'h0e5: w = 122'h0048c08470000006000000000000000;  // pc=E seq=CJP cc=TRUE next=LAST
+      12'h0e6: w = 122'h0048c3445100e000800000000000001;  // AOBJN d=IMMB imm=1 src=DA a=BR fm=AC seq=CJP cc=Y_NEG cc_inv next=LAST
+      12'h0e7: w = 122'h0048c08470000006000000000000000;  // pc=E seq=CJP cc=TRUE next=LAST
+      12'h0e8: w = 122'h000380047000000002c000000000000;  // JRST flg=CLR_USER_UP
+      12'h0e9: w = 122'h03b0d9c470000000000000000000000;  // seq=CJP cc=IR3 cc_inv next=JR1
+      12'h0ea: w = 122'h00c4cc8470000000000000000000000;  // seq=CJP cc=IO_TRAP next=MUUO
+      12'h0eb: w = 122'h0003800470000000000000070000000;  // pi=RESTORE_REQ
+      12'h0ec: w = 122'h03bcd94470000000000000000000000;  // JR1 seq=CJP cc=IR2 cc_inv next=JR2
+      12'h0ed: w = 122'h00c4cc8470000000000000000000000;  // seq=CJP cc=IO_TRAP next=MUUO
+      12'h0ee: w = 122'h0003800470000000000000006000000;  // misc=HALT
+      12'h0ef: w = 122'h03c4d8c470000006000000000000000;  // JR2 pc=E seq=CJP cc=IR1 cc_inv next=JR3
+      12'h0f0: w = 122'h0003800440000000024000000000000;  // src=ZA a=AR flg=JRST
+      12'h0f1: w = 122'h0048d84470000000000000000000000;  // JR3 seq=CJP cc=IR0 cc_inv next=LAST
+      12'h0f2: w = 122'h0048c08470000000030000000000000;  // flg=SET_USER seq=CJP cc=TRUE next=LAST
+      12'h0f3: w = 122'h03d4d04470000000000000000000000;  // JFCL seq=CJP cc=JFCL cc_inv next=JF1
+      12'h0f4: w = 122'h0003800470000006000000000000000;  // pc=E
+      12'h0f5: w = 122'h0048c08470000000028000000000000;  // JF1 flg=JFCL seq=CJP cc=TRUE next=LAST
+      12'h0f6: w = 122'h0058c08470000048000000000000000;  // XCT ma=E pc=INH seq=CJP cc=TRUE next=LASTX
+      12'h0f7: w = 122'h0048c08470000000000000000000000;  // NOOP seq=CJP cc=TRUE next=LAST
+      12'h0f8: w = 122'h03e8c5cc5110e010000000000000001;  // PUSHJ d=IMMB imm=1 src=DA a=BR b=BR dest=RAMF ma=Y seq=CJP cc=CY0 cc_inv next=PJ1
+      12'h0f9: w = 122'h0003800470000000000000007000000;  // misc=PUSHOVF
+      12'h0fa: w = 122'h0003800470010006434000000040000;  // PJ1 d=PCW mem_we cnt=MEM flg=CLR_BYTI_USER pc=E
+      12'h0fb: w = 122'h0048c08441000000800000000000000;  // src=ZA a=BR fm=AC seq=CJP cc=TRUE next=LAST
+      12'h0fc: w = 122'h0003800c70202000000000000040000;  // PUSH d=MEM cnt=MEM b=MB dest=RAMF
+      12'h0fd: w = 122'h03fcc5cc5110e010000000000000001;  // d=IMMB imm=1 src=DA a=BR b=BR dest=RAMF ma=Y seq=CJP cc=CY0 cc_inv next=PU1
+      12'h0fe: w = 122'h0003800470000000000000007000000;  // misc=PUSHOVF
+      12'h0ff: w = 122'h0003800442000000400000000040000;  // PU1 src=ZA a=MB mem_we cnt=MEM
+      12'h100: w = 122'h0048c08441000000800000000000000;  // src=ZA a=BR fm=AC seq=CJP cc=TRUE next=LAST
+      12'h101: w = 122'h0003800441000010000000000000000;  // POP src=ZA a=BR ma=Y
+      12'h102: w = 122'h0003800c70202040000000000040000;  // d=MEM cnt=MEM b=MB dest=RAMF ma=E
+      12'h103: w = 122'h0414c58cd114e000800000000000001;  // d=IMMB imm=1 fn=SUBR src=DA cn=ONE a=BR b=BR dest=RAMF fm=AC seq=CJP cc=CY0 next=PO1
+      12'h104: w = 122'h0003800470000000000000007000000;  // misc=PUSHOVF
+      12'h105: w = 122'h0048c08442000000400000000040000;  // PO1 src=ZA a=MB mem_we cnt=MEM seq=CJP cc=TRUE next=LAST
+      12'h106: w = 122'h0003800441000010000000000000000;  // POPJ src=ZA a=BR ma=Y
+      12'h107: w = 122'h0003800470002004000000000040000;  // d=MEM cnt=MEM pc=Y
+      12'h108: w = 122'h0048c584d104e000800000000000001;  // d=IMMB imm=1 fn=SUBR src=DA cn=ONE a=BR fm=AC seq=CJP cc=CY0 next=LAST
+      12'h109: w = 122'h0048c08470000000000000007000000;  // misc=PUSHOVF seq=CJP cc=TRUE next=LAST
+      12'h10a: w = 122'h0003800470010000434000000040000;  // JSR d=PCW mem_we cnt=MEM flg=CLR_BYTI_USER
+      12'h10b: w = 122'h0048c08470054004000000000000000;  // d=E cn=ONE pc=Y seq=CJP cc=TRUE next=LAST
+      12'h10c: w = 122'h0048c08470010006834000000000000;  // JSP d=PCW fm=AC flg=CLR_BYTI_USER pc=E seq=CJP cc=TRUE next=LAST
+      12'h10d: w = 122'h0003800470014000000000000000000;  // JSA d=E
+      12'h10e: w = 122'h0003800c70316000000000000000000;  // d=SWAP b=T0 dest=RAMF
+      12'h10f: w = 122'h00038005d302800082c000000000000;  // d=PC1 fn=OR src=DA a=T0 fm=AC flg=CLR_USER_UP
+      12'h110: w = 122'h0048c0844100000e400000000040000;  // src=ZA a=BR mem_we cnt=MEM pc=ENI seq=CJP cc=TRUE next=LAST
+      12'h111: w = 122'h0003800441000050000000000000000;  // JRA src=ZA a=BR ma=YL
+      12'h112: w = 122'h0048c08470002006800000000040000;  // d=MEM cnt=MEM fm=AC pc=E seq=CJP cc=TRUE next=LAST
+      12'h113: w = 122'h009c408470000000000000000000000;  // ADD seq=CJS cc=TRUE next=GETOP
+      12'h114: w = 122'h00acc08412100000004000000000000;  // fn=ADD src=AB a=MB b=BR flg=ADD seq=CJP cc=TRUE next=PUTRES
+      12'h115: w = 122'h009c408470000000000000000000000;  // SUB seq=CJS cc=TRUE next=GETOP
+      12'h116: w = 122'h00acc08492140000004000000000000;  // fn=SUBR cn=ONE src=AB a=MB b=BR flg=ADD seq=CJP cc=TRUE next=PUTRES
+      12'h117: w = 122'h0464c08c70214000000000000000000;  // CAI d=E b=MB dest=RAMF seq=CJP cc=TRUE next=CAX
+      12'h118: w = 122'h0003800c70202000000000000040000;  // CAM d=MEM cnt=MEM b=MB dest=RAMF
+      12'h119: w = 122'h0048d74492140000000000000000000;  // CAX fn=SUBR cn=ONE src=AB a=MB b=BR seq=CJP cc=CSKIP cc_inv next=LAST
+      12'h11a: w = 122'h0048c08470000002000000000000000;  // pc=INC seq=CJP cc=TRUE next=LAST
+      12'h11b: w = 122'h0048c4c441000000000000000000000;  // JUMP src=ZA a=BR seq=CJP cc=SKIP cc_inv next=LAST
+      12'h11c: w = 122'h0048c08470000006000000000000000;  // pc=E seq=CJP cc=TRUE next=LAST
+      12'h11d: w = 122'h0048c4c470002001800000000040000;  // SKIP d=MEM cnt=MEM fm=ACNZ seq=CJP cc=SKIP cc_inv next=LAST
+      12'h11e: w = 122'h0048c08470000002000000000000000;  // pc=INC seq=CJP cc=TRUE next=LAST
+      12'h11f: w = 122'h0048c4c45100a00080c000000000001;  // AOJ d=IMMR imm=1 src=DA a=BR fm=AC flg=AOS seq=CJP cc=SKIP cc_inv next=LAST
+      12'h120: w = 122'h0048c08470000006000000000000000;  // pc=E seq=CJP cc=TRUE next=LAST
+      12'h121: w = 122'h0048c4c45102c00080c000000000000;  // SOJ d=ONES src=DA a=BR fm=AC flg=AOS seq=CJP cc=SKIP cc_inv next=LAST
+      12'h122: w = 122'h0048c08470000006000000000000000;  // pc=E seq=CJP cc=TRUE next=LAST
+      12'h123: w = 122'h0048c4c470042001c0c0000000c0000;  // AOS d=MEM cn=ONE mem_we cnt=MEM2 fm=ACNZ flg=AOS seq=CJP cc=SKIP cc_inv next=LAST
+      12'h124: w = 122'h0048c08470000002000000000000000;  // pc=INC seq=CJP cc=TRUE next=LAST
+      12'h125: w = 122'h0003800c7030a000000000000000001;  // SOS d=IMMR imm=1 b=T0 dest=RAMF
+      12'h126: w = 122'h0048c4c553042001c0c0000000c0000;  // d=MEM fn=SUBS src=DA a=T0 cn=ONE mem_we cnt=MEM2 fm=ACNZ flg=AOS seq=CJP cc=SKIP cc_inv ne
+      12'h127: w = 122'h0048c08470000002000000000000000;  // pc=INC seq=CJP cc=TRUE next=LAST
+      12'h128: w = 122'h00acc08470000000000000000000000;  // SETZ d=ZERO seq=CJP cc=TRUE next=PUTRES
+      12'h129: w = 122'h00acc08441000000000000000000000;  // SETA src=ZA a=BR seq=CJP cc=TRUE next=PUTRES
+      12'h12a: w = 122'h00acc087c1000000000000000000000;  // SETCA fn=XNOR src=ZA a=BR seq=CJP cc=TRUE next=PUTRES
+      12'h12b: w = 122'h00acc0847002c000000000000000000;  // SETO d=ONES seq=CJP cc=TRUE next=PUTRES
+      12'h12c: w = 122'h009c408470000000000000000000000;  // SETM seq=CJS cc=TRUE next=GETOP
+      12'h12d: w = 122'h00acc08442000000000000000000000;  // src=ZA a=MB seq=CJP cc=TRUE next=PUTRES
+      12'h12e: w = 122'h009c408470000000000000000000000;  // AND seq=CJS cc=TRUE next=GETOP
+      12'h12f: w = 122'h00acc08612100000000000000000000;  // fn=AND src=AB a=MB b=BR seq=CJP cc=TRUE next=PUTRES
+      12'h130: w = 122'h009c408470000000000000000000000;  // ANDCA seq=CJS cc=TRUE next=GETOP
+      12'h131: w = 122'h00acc08691200000000000000000000;  // fn=NOTRS src=AB a=BR b=MB seq=CJP cc=TRUE next=PUTRES
+      12'h132: w = 122'h009c408470000000000000000000000;  // ANDCM seq=CJS cc=TRUE next=GETOP
+      12'h133: w = 122'h00acc08692100000000000000000000;  // fn=NOTRS src=AB a=MB b=BR seq=CJP cc=TRUE next=PUTRES
+      12'h134: w = 122'h009c408470000000000000000000000;  // XOR seq=CJS cc=TRUE next=GETOP
+      12'h135: w = 122'h00acc08712100000000000000000000;  // fn=XOR src=AB a=MB b=BR seq=CJP cc=TRUE next=PUTRES
+      12'h136: w = 122'h009c408470000000000000000000000;  // IOR seq=CJS cc=TRUE next=GETOP
+      12'h137: w = 122'h00acc08592100000000000000000000;  // fn=OR src=AB a=MB b=BR seq=CJP cc=TRUE next=PUTRES
+      12'h138: w = 122'h009c408470000000000000000000000;  // ANDCB seq=CJS cc=TRUE next=GETOP
+      12'h139: w = 122'h0003800d92100000000000000000000;  // fn=OR src=AB a=MB b=BR dest=RAMF
+      12'h13a: w = 122'h00acc087b0100000000000000000000;  // fn=XNOR src=ZB b=BR seq=CJP cc=TRUE next=PUTRES
+      12'h13b: w = 122'h009c408470000000000000000000000;  // EQV seq=CJS cc=TRUE next=GETOP
+      12'h13c: w = 122'h00acc08792100000000000000000000;  // fn=XNOR src=AB a=MB b=BR seq=CJP cc=TRUE next=PUTRES
+      12'h13d: w = 122'h009c408470000000000000000000000;  // ORCA seq=CJS cc=TRUE next=GETOP
+      12'h13e: w = 122'h0003800e92100000000000000000000;  // fn=NOTRS src=AB a=MB b=BR dest=RAMF
+      12'h13f: w = 122'h00acc087b0100000000000000000000;  // fn=XNOR src=ZB b=BR seq=CJP cc=TRUE next=PUTRES
+      12'h140: w = 122'h009c408470000000000000000000000;  // SETCM seq=CJS cc=TRUE next=GETOP
+      12'h141: w = 122'h00acc087c2000000000000000000000;  // fn=XNOR src=ZA a=MB seq=CJP cc=TRUE next=PUTRES
+      12'h142: w = 122'h009c408470000000000000000000000;  // ORCM seq=CJS cc=TRUE next=GETOP
+      12'h143: w = 122'h0003800e91200000000000000000000;  // fn=NOTRS src=AB a=BR b=MB dest=RAMF
+      12'h144: w = 122'h00acc087b0200000000000000000000;  // fn=XNOR src=ZB b=MB seq=CJP cc=TRUE next=PUTRES
+      12'h145: w = 122'h009c408470000000000000000000000;  // ORCB seq=CJS cc=TRUE next=GETOP
+      12'h146: w = 122'h0003800e12100000000000000000000;  // fn=AND src=AB a=MB b=BR dest=RAMF
+      12'h147: w = 122'h00acc087b0100000000000000000000;  // fn=XNOR src=ZB b=BR seq=CJP cc=TRUE next=PUTRES
+      12'h148: w = 122'h0534da8470000000000000000000000;  // HW seq=CJP cc=IR5 next=HWM
+      12'h149: w = 122'h052cda0470000000000000000000000;  // seq=CJP cc=IR4 next=HWI
+      12'h14a: w = 122'h0530c08c70202000000000000040000;  // d=MEM cnt=MEM b=MB dest=RAMF seq=CJP cc=TRUE next=HWD0
+      12'h14b: w = 122'h0003800c70214000000000000000000;  // HWI d=E b=MB dest=RAMF
+      12'h14c: w = 122'h054cc08c41300000000000000000000;  // HWD0 src=ZA a=BR b=T0 dest=RAMF seq=CJP cc=TRUE next=HWSW
+      12'h14d: w = 122'h0544da0470000000000000000000000;  // HWM seq=CJP cc=IR4 next=HWS
+      12'h14e: w = 122'h054cdb8c41200000000000000000000;  // src=ZA a=BR b=MB dest=RAMF seq=CJP cc=IR7 next=HWSW
+      12'h14f: w = 122'h054cdc0470000000000000000000000;  // seq=CJP cc=IR8 next=HWSW
+      12'h150: w = 122'h054cc08c70302000000000000040000;  // d=MEM cnt=MEM b=T0 dest=RAMF seq=CJP cc=TRUE next=HWSW
+      12'h151: w = 122'h0003800c70202000000000000040000;  // HWS d=MEM cnt=MEM b=MB dest=RAMF
+      12'h152: w = 122'h0003800c42300000000000000000000;  // src=ZA a=MB b=T0 dest=RAMF
+      12'h153: w = 122'h0558db4470000000000000000000000;  // HWSW seq=CJP cc=IR6 cc_inv next=HWOP
+      12'h154: w = 122'h0003800442000000000000000000000;  // src=ZA a=MB
+      12'h155: w = 122'h0003800c70216000000000000000000;  // d=SWAP b=MB dest=RAMF
+      12'h156: w = 122'h0578dc8470000000000000000000000;  // HWOP seq=CJP cc=IR9 next=HWR
+      12'h157: w = 122'h056cdc0e5220c00000000000003ffff;  // d=IMML imm=0o777777 fn=AND src=DA a=MB b=MB dest=RAMF seq=CJP cc=IR8 next=HWLOE
+      12'h158: w = 122'h0594db8470000000000000000000000;  // seq=CJP cc=IR7 next=HWPUT
+      12'h159: w = 122'h0003800e5330a00000000000003ffff;  // d=IMMR imm=0o777777 fn=AND src=DA a=T0 b=T0 dest=RAMF
+      12'h15a: w = 122'h0594c08d93200000000000000000000;  // fn=OR src=AB a=T0 b=MB dest=RAMF seq=CJP cc=TRUE next=HWPUT
+      12'h15b: w = 122'h0574dbc470000000000000000000000;  // HWLOE seq=CJP cc=IR7 cc_inv next=HWLO
+      12'h15c: w = 122'h0594c34442000000000000000000000;  // src=ZA a=MB seq=CJP cc=Y_NEG cc_inv next=HWPUT
+      12'h15d: w = 122'h0594c08dd220a00000000000003ffff;  // HWLO d=IMMR imm=0o777777 fn=OR src=DA a=MB b=MB dest=RAMF seq=CJP cc=TRUE next=HWPUT
+      12'h15e: w = 122'h0588dc0e5220a00000000000003ffff;  // HWR d=IMMR imm=0o777777 fn=AND src=DA a=MB b=MB dest=RAMF seq=CJP cc=IR8 next=HWROE
+      12'h15f: w = 122'h0594db8470000000000000000000000;  // seq=CJP cc=IR7 next=HWPUT
+      12'h160: w = 122'h0003800e5330c00000000000003ffff;  // d=IMML imm=0o777777 fn=AND src=DA a=T0 b=T0 dest=RAMF
+      12'h161: w = 122'h0594c08d93200000000000000000000;  // fn=OR src=AB a=T0 b=MB dest=RAMF seq=CJP cc=TRUE next=HWPUT
+      12'h162: w = 122'h0590dbc470000000000000000000000;  // HWROE seq=CJP cc=IR7 cc_inv next=HWRO
+      12'h163: w = 122'h0594c44442000000000000000000000;  // src=ZA a=MB seq=CJP cc=Y_B18 cc_inv next=HWPUT
+      12'h164: w = 122'h0003800dd220c00000000000003ffff;  // HWRO d=IMML imm=0o777777 fn=OR src=DA a=MB b=MB dest=RAMF
+      12'h165: w = 122'h059cda8470000000000000000000000;  // HWPUT seq=CJP cc=IR5 next=HWPM
+      12'h166: w = 122'h0048c08442000000800000000000000;  // src=ZA a=MB fm=AC seq=CJP cc=TRUE next=LAST
+      12'h167: w = 122'h05a4da0470000000000000000000000;  // HWPM seq=CJP cc=IR4 next=HWPS
+      12'h168: w = 122'h0048c08442000000400000000040000;  // src=ZA a=MB mem_we cnt=MEM seq=CJP cc=TRUE next=LAST
+      12'h169: w = 122'h0048c08442000001c00000000040000;  // HWPS src=ZA a=MB mem_we cnt=MEM fm=ACNZ seq=CJP cc=TRUE next=LAST
+      12'h16a: w = 122'h05b0db8470000000000000000000000;  // TEST seq=CJP cc=IR7 next=TSTM
+      12'h16b: w = 122'h05b4c08c70214000000000000000000;  // d=E b=MB dest=RAMF seq=CJP cc=TRUE next=TST1
+      12'h16c: w = 122'h0003800c70202000000000000040000;  // TSTM d=MEM cnt=MEM b=MB dest=RAMF
+      12'h16d: w = 122'h05c0da4470000000000000000000000;  // TST1 seq=CJP cc=IR4 cc_inv next=TST2
+      12'h16e: w = 122'h0003800442000000000000000000000;  // src=ZA a=MB
+      12'h16f: w = 122'h0003800c70216000000000000000000;  // d=SWAP b=MB dest=RAMF
+      12'h170: w = 122'h05c8c54612100000000000000000000;  // TST2 fn=AND src=AB a=MB b=BR seq=CJP cc=TSKIP cc_inv next=TST3
+      12'h171: w = 122'h0003800470000002000000000000000;  // pc=INC
+      12'h172: w = 122'h05d4dc8470000000000000000000000;  // TST3 seq=CJP cc=IR9 next=TSTCO
+      12'h173: w = 122'h0048dc4470000000000000000000000;  // seq=CJP cc=IR8 cc_inv next=LAST
+      12'h174: w = 122'h0048c08692100000800000000000000;  // fn=NOTRS src=AB a=MB b=BR fm=AC seq=CJP cc=TRUE next=LAST
+      12'h175: w = 122'h05dcdc0470000000000000000000000;  // TSTCO seq=CJP cc=IR8 next=TSTO
+      12'h176: w = 122'h0048c08712100000800000000000000;  // fn=XOR src=AB a=MB b=BR fm=AC seq=CJP cc=TRUE next=LAST
+      12'h177: w = 122'h0048c08592100000800000000000000;  // TSTO fn=OR src=AB a=MB b=BR fm=AC seq=CJP cc=TRUE next=LAST
+      12'h178: w = 122'h05f8cb0470000000000000000000000;  // INCB seq=CJP cc=FPD next=LDBX
+      12'h179: w = 122'h0003800c70002000000000005040000;  // d=MEM cnt=MEM b=AR dest=RAMF misc=BPCAP
+      12'h17a: w = 122'h0003800c40080000000000000000000;  // src=ZA a=AR b=AR dest=RAMF cn=WRAP
+      12'h17b: w = 122'h0003800ed000c00000000000003f000;  // d=IMML imm=0o770000 fn=NOTRS src=DA a=AR b=AR dest=RAMF
+      12'h17c: w = 122'h0604db0dd0024000400000000040000;  // d=PNEW fn=OR src=DA a=AR b=AR dest=RAMF mem_we cnt=MEM seq=CJP cc=IR6 next=LDBP
+      12'h17d: w = 122'h0048c08470000000000000000000000;  // seq=CJP cc=TRUE next=LAST
+      12'h17e: w = 122'h0600cb4470000000000000000000000;  // LDBX seq=CJP cc=FPD cc_inv next=LDBR
+      12'h17f: w = 122'h060ccb8470000000000000000000000;  // seq=CJP cc=BYF5 next=BYTE2
+      12'h180: w = 122'h0003800c70002000000000000040000;  // LDBR d=MEM cnt=MEM b=AR dest=RAMF
+      12'h181: w = 122'h0003800440000000020000005000000;  // LDBP src=ZA a=AR misc=BPCAP flg=SET_BYTI
+      12'h182: w = 122'h0064c08470000008000000003000000;  // misc=SET_BYF5 pc=INH seq=CJP cc=TRUE next=LASTB
+      12'h183: w = 122'h0624db4470000000000000000000000;  // BYTE2 seq=CJP cc=IR6 cc_inv next=DPB2
+      12'h184: w = 122'h0624da8470000000000000000000000;  // seq=CJP cc=IR5 next=DPB2
+      12'h185: w = 122'h0003800c70302000001000000040000;  // d=MEM cnt=MEM b=T0 dest=RAMF sc=P
+      12'h186: w = 122'h0620c68470000000000000000000000;  // seq=CJP cc=SC_ZERO next=LDB4
+      12'h187: w = 122'h061cded430300000000800000000000;  // LDB3 src=ZB b=T0 dest=RAMD rfill=ZERO sc=DEC seq=CJP cc=SC_ONE cc_inv next=LDB3
+      12'h188: w = 122'h0048c0865302200081c000004000000;  // LDB4 d=MASK fn=AND src=DA a=T0 fm=AC flg=CLR_BYTI misc=CLR_BYF5 seq=CJP cc=TRUE next=LAST
+      12'h189: w = 122'h0003800e51422000001000000000000;  // DPB2 d=MASK fn=AND src=DA a=BR b=T1 dest=RAMF sc=P
+      12'h18a: w = 122'h0003800070022000000000000000000;  // d=MASK dest=QREG
+      12'h18b: w = 122'h0634c68470000000000000000000000;  // seq=CJP cc=SC_ZERO next=DPB4
+      12'h18c: w = 122'h0630ded830400000000800000000000;  // DPB3 src=ZB b=T1 dest=RAMQU rfill=ZERO qfill=ZERO sc=DEC seq=CJP cc=SC_ONE cc_inv next=DPB
+      12'h18d: w = 122'h0003800f6052c000000000000000000;  // DPB4 d=ONES fn=XOR src=DQ b=T2 dest=RAMF
+      12'h18e: w = 122'h0003800e55502000000000000040000;  // d=MEM cnt=MEM fn=AND src=DA a=T2 b=T2 dest=RAMF
+      12'h18f: w = 122'h0048c0859450000041c000004040000;  // fn=OR src=AB a=T1 b=T2 mem_we cnt=MEM flg=CLR_BYTI misc=CLR_BYF5 seq=CJP cc=TRUE next=LAST
+      12'h190: w = 122'h00c4cc8470000000000000000000000;  // IOT seq=CJP cc=IO_TRAP next=MUUO
+      12'h191: w = 122'h0670d90470000000000000000000000;  // seq=CJP cc=IR2 next=IOC
+      12'h192: w = 122'h0668d80470000000000000000000000;  // seq=CJP cc=IR0 next=IODT
+      12'h193: w = 122'h0003800c70302000000000000040000;  // d=MEM cnt=MEM b=T0 dest=RAMF
+      12'h194: w = 122'h0658c5cc5330e010400000000040001;  // d=IMMB imm=1 src=DA a=T0 b=T0 dest=RAMF mem_we cnt=MEM ma=Y seq=CJP cc=CY0 cc_inv next=BLK
+      12'h195: w = 122'h0660c08470000000000000060000000;  // pi=SET_OV seq=CJP cc=TRUE next=BLK2
+      12'h196: w = 122'h0660c88470000000000000000000000;  // BLK1 seq=CJP cc=PI_CYCLE next=BLK2
+      12'h197: w = 122'h0003800470000002000000000000000;  // pc=INC
+      12'h198: w = 122'h066cd88470000000000000000000000;  // BLK2 seq=CJP cc=IR1 next=IODO
+      12'h199: w = 122'h0048c0847001e000400000000240000;  // IODI d=DEV io=DATAI mem_we cnt=MEM seq=CJP cc=TRUE next=LAST
+      12'h19a: w = 122'h0664d8c470000000000000000000000;  // IODT seq=CJP cc=IR1 cc_inv next=IODI
+      12'h19b: w = 122'h0048c08470002000000000000440000;  // IODO d=MEM cnt=MEM io=DATAO seq=CJP cc=TRUE next=LAST
+      12'h19c: w = 122'h0680d88470000000000000000000000;  // IOC seq=CJP cc=IR1 next=IOCS
+      12'h19d: w = 122'h067cd80470000000000000000000000;  // seq=CJP cc=IR0 next=IOCI
+      12'h19e: w = 122'h0048c08470014000000000000800000;  // d=E io=CONO seq=CJP cc=TRUE next=LAST
+      12'h19f: w = 122'h0048c0847001e000400000000640000;  // IOCI d=DEV io=CONI mem_we cnt=MEM seq=CJP cc=TRUE next=LAST
+      12'h1a0: w = 122'h0003800c7031e000000000000600000;  // IOCS d=DEV io=CONI b=T0 dest=RAMF
+      12'h1a1: w = 122'h0690d80470000000000000000000000;  // seq=CJP cc=IR0 next=IOCSO
+      12'h1a2: w = 122'h0048c2c653014000000000000000000;  // d=E fn=AND src=DA a=T0 seq=CJP cc=Y_ZERO cc_inv next=LAST
+      12'h1a3: w = 122'h0048c08470000002000000000000000;  // pc=INC seq=CJP cc=TRUE next=LAST
+      12'h1a4: w = 122'h0048c28653014000000000000000000;  // IOCSO d=E fn=AND src=DA a=T0 seq=CJP cc=Y_ZERO next=LAST
+      12'h1a5: w = 122'h0048c08470000002000000000000000;  // pc=INC seq=CJP cc=TRUE next=LAST
+      12'h1a6: w = 122'h06acda8470000000000000000000000;  // FGET seq=CJP cc=IR5 next=FGM
+      12'h1a7: w = 122'h06acdb4470000000000000000000000;  // seq=CJP cc=IR6 cc_inv next=FGM
+      12'h1a8: w = 122'h06acda4470000000000000000000000;  // seq=CJP cc=IR4 cc_inv next=FGM
+      12'h1a9: w = 122'h0003800470014000000000000000000;  // d=E
+      12'h1aa: w = 122'h0002808c70216000000000000000000;  // d=SWAP b=MB dest=RAMF seq=CRTN cc=TRUE
+      12'h1ab: w = 122'h0002808c70202000000000000040000;  // FGM d=MEM cnt=MEM b=MB dest=RAMF seq=CRTN cc=TRUE
+      12'h1ac: w = 122'h0698408470000000000044400000000;  // FAD f1=CLR f2=CLR f3=CLR seq=CJS cc=TRUE next=FGET
+      12'h1ad: w = 122'h06c0c08470000000000000000000000;  // seq=CJP cc=TRUE next=FADD
+      12'h1ae: w = 122'h0698408470000000000044400000000;  // FSB f1=CLR f2=CLR f3=CLR seq=CJS cc=TRUE next=FGET
+      12'h1af: w = 122'h0003800d42240000000000000000000;  // fn=SUBS src=ZA a=MB b=MB dest=RAMF cn=ONE
+      12'h1b0: w = 122'h0003800442000000000000000000000;  // FADD src=ZA a=MB
+      12'h1b1: w = 122'h0003800c70636000000000000000000;  // d=TEXP b=T3 dest=RAMF
+      12'h1b2: w = 122'h0003800442000000000000000000000;  // src=ZA a=MB
+      12'h1b3: w = 122'h0003800c7043a000000000000000000;  // d=FRAC b=T1 dest=RAMF
+      12'h1b4: w = 122'h0003800441000000000000000000000;  // src=ZA a=BR
+      12'h1b5: w = 122'h0003800c70736000000000000000000;  // d=TEXP b=T4 dest=RAMF
+      12'h1b6: w = 122'h0003800441000000000000000000000;  // src=ZA a=BR
+      12'h1b7: w = 122'h0003800c7053a000000000000000000;  // d=FRAC b=T2 dest=RAMF
+      12'h1b8: w = 122'h06f4c30497640000000000000000000;  // fn=SUBR src=AB a=T4 b=T3 cn=ONE seq=CJP cc=Y_NEG next=FADB
+      12'h1b9: w = 122'h0003800c44300000000000000000000;  // src=ZA a=T1 b=T0 dest=RAMF
+      12'h1ba: w = 122'h0003800c45900000000000000000000;  // src=ZA a=T2 b=T6 dest=RAMF
+      12'h1bb: w = 122'h0003800c46b00000000000000000000;  // src=ZA a=T3 b=T8 dest=RAMF
+      12'h1bc: w = 122'h0708c08c97640000000000000000000;  // fn=SUBR src=AB a=T4 b=T3 cn=ONE dest=RAMF seq=CJP cc=TRUE next=FALGN
+      12'h1bd: w = 122'h0003800c45300000000000000000000;  // FADB src=ZA a=T2 b=T0 dest=RAMF
+      12'h1be: w = 122'h0003800c44900000000000000000000;  // src=ZA a=T1 b=T6 dest=RAMF
+      12'h1bf: w = 122'h0003800c47b00000000000000000000;  // src=ZA a=T4 b=T8 dest=RAMF
+      12'h1c0: w = 122'h0003800c96740000000000000000000;  // fn=SUBR src=AB a=T3 b=T4 cn=ONE dest=RAMF
+      12'h1c1: w = 122'h0003800c47600000000000000000000;  // src=ZA a=T4 b=T3 dest=RAMF
+      12'h1c2: w = 122'h0003800070000000000000000000000;  // FALGN d=ZERO dest=QREG
+      12'h1c3: w = 122'h0714c304d604a000000000000000041;  // d=IMMR imm=65 fn=SUBR src=DA a=T3 cn=ONE seq=CJP cc=Y_NEG next=FAL1
+      12'h1c4: w = 122'h0720c08c70900000000000000000000;  // d=ZERO b=T6 dest=RAMF seq=CJP cc=TRUE next=FSUM
+      12'h1c5: w = 122'h0720c28446000000000400000000000;  // FAL1 src=ZA a=T3 sc=Y seq=CJP cc=Y_ZERO next=FSUM
+      12'h1c6: w = 122'h0718ded030901180000800000000000;  // FALP src=ZB b=T6 dest=RAMQD rfill=SIGN qfill=RX sc=DEC seq=CJP cc=SC_ONE cc_inv next=FALP
+      12'h1c7: w = 122'h00038002e000a000000000000000003;  // d=IMMR imm=3 fn=NOTRS src=DQ dest=QREG
+      12'h1c8: w = 122'h0003800c19300000000100000000000;  // FSUM fn=ADD src=AB a=T6 b=T0 dest=RAMF f1=YNEG
+      12'h1c9: w = 122'h000380044b000000000400000000000;  // src=ZA a=T8 sc=Y
+      12'h1ca: w = 122'h0730e04430300000000000000000000;  // FNORM src=ZB b=T0 seq=CJP cc=FOVB cc_inv next=FN1
+      12'h1cb: w = 122'h0003801030301180001800000000000;  // src=ZB b=T0 dest=RAMQD rfill=SIGN qfill=RX sc=INC
+      12'h1cc: w = 122'h0738c2c430300000000000000000000;  // FN1 src=ZB b=T0 seq=CJP cc=Y_ZERO cc_inv next=FNNZ
+      12'h1cd: w = 122'h07b8c28420000000000000000000000;  // src=ZQ seq=CJP cc=Y_ZERO next=FZERO
+      12'h1ce: w = 122'h00038002e000a0000000000000000ff;  // FNNZ d=IMMR imm=0o377 fn=NOTRS src=DQ dest=QREG
+      12'h1cf: w = 122'h0744e24470000000000000000000000;  // seq=CJP cc=SC_FXU cc_inv next=FN2
+      12'h1d0: w = 122'h0003800470000000000008000000000;  // f3=SET
+      12'h1d1: w = 122'h074cc2c430300000000000000000000;  // FN2 src=ZB b=T0 seq=CJP cc=Y_ZERO cc_inv next=FN3
+      12'h1d2: w = 122'h0790c28420000000000000000000000;  // src=ZQ seq=CJP cc=Y_ZERO next=FNDONE
+      12'h1d3: w = 122'h0790e40470000000000000000000000;  // FN3 seq=CJP cc=UFA next=FNDONE
+      12'h1d4: w = 122'h0750e0d830300c00000800000000000;  // FNX src=ZB b=T0 dest=RAMQU rfill=QX qfill=ZERO sc=DEC seq=CJP cc=FNORM cc_inv next=FNX
+      12'h1d5: w = 122'h0003801030301180001800000000000;  // src=ZB b=T0 dest=RAMQD rfill=SIGN qfill=RX sc=INC
+      12'h1d6: w = 122'h0764e14430300000000000000000000;  // src=ZB b=T0 seq=CJP cc=FHALF cc_inv next=FN4
+      12'h1d7: w = 122'h0003801030301180001800000000000;  // src=ZB b=T0 dest=RAMQD rfill=SIGN qfill=RX sc=INC
+      12'h1d8: w = 122'h00038002e000a000000000000000003;  // d=IMMR imm=3 fn=NOTRS src=DQ dest=QREG
+      12'h1d9: w = 122'h0790d40470000000000000000000000;  // FN4 seq=CJP cc=F2 next=FNDONE
+      12'h1da: w = 122'h0790db4470000000000000000000000;  // seq=CJP cc=IR6 cc_inv next=FNDONE
+      12'h1db: w = 122'h0790c34420000000000000000000000;  // src=ZQ seq=CJP cc=Y_NEG cc_inv next=FNDONE
+      12'h1dc: w = 122'h0778c34430300000000000000000000;  // src=ZB b=T0 seq=CJP cc=Y_NEG cc_inv next=FRND
+      12'h1dd: w = 122'h078cd28420000000000000000000000;  // src=ZQ seq=CJP cc=Y_ISSIGN next=FRNX
+      12'h1de: w = 122'h0003800c43c00000000000000000000;  // FRND src=ZA a=T0 b=T9 dest=RAMF
+      12'h1df: w = 122'h0003800c5330a000000000000000001;  // d=IMMR imm=1 src=DA a=T0 b=T0 dest=RAMF
+      12'h1e0: w = 122'h0003800070000000000000800000000;  // d=ZERO dest=QREG f2=SET
+      12'h1e1: w = 122'h0750d6471c300000000000000000000;  // fn=XOR src=AB a=T9 b=T0 seq=CJP cc=Y_B9 cc_inv next=FNX
+      12'h1e2: w = 122'h0750c09030301180001800000000000;  // src=ZB b=T0 dest=RAMQD rfill=SIGN qfill=RX sc=INC seq=CJP cc=TRUE next=FNX
+      12'h1e3: w = 122'h0750c08070000000000000800000000;  // FRNX d=ZERO dest=QREG f2=SET seq=CJP cc=TRUE next=FNX
+      12'h1e4: w = 122'h07a4e1c470000000000000000000000;  // FNDONE seq=CJP cc=SC_B8 cc_inv next=FN5
+      12'h1e5: w = 122'h07a4c88470000000000000000000000;  // seq=CJP cc=PI_CYCLE next=FN5
+      12'h1e6: w = 122'h07a0c7c470000000000000000000000;  // seq=CJP cc=F3 cc_inv next=FNXU
+      12'h1e7: w = 122'h07a4c08470000000038000000000000;  // flg=FOV seq=CJP cc=TRUE next=FN5
+      12'h1e8: w = 122'h000380007000000003c000000000000;  // FNXU flg=FXU d=ZERO dest=QREG
+      12'h1e9: w = 122'h07bcc28e5333c000000000000000000;  // FN5 d=FMSK fn=AND src=DA a=T0 b=T0 dest=RAMF seq=CJP cc=Y_ZERO next=FSTORE
+      12'h1ea: w = 122'h07b4c74470000000000000000000000;  // seq=CJP cc=F1 cc_inv next=FN6
+      12'h1eb: w = 122'h0003800dd3334000000000000000000;  // d=SCEXPN fn=OR src=DA a=T0 b=T0 dest=RAMF
+      12'h1ec: w = 122'h07bcc08dd3330000000000000000000;  // d=SIGN fn=OR src=DA a=T0 b=T0 dest=RAMF seq=CJP cc=TRUE next=FSTORE
+      12'h1ed: w = 122'h07bcc08dd3332000000000000000000;  // FN6 d=SCEXP fn=OR src=DA a=T0 b=T0 dest=RAMF seq=CJP cc=TRUE next=FSTORE
+      12'h1ee: w = 122'h0003800470000000000c00000000000;  // FZERO sc=IMM imm=0
+      12'h1ef: w = 122'h07f8e40470000000000000000000000;  // FSTORE seq=CJP cc=UFA next=FSUFA
+      12'h1f0: w = 122'h07fce48470000000000000000000000;  // seq=CJP cc=FSC next=FSFSC
+      12'h1f1: w = 122'h07f4da4470000000000000000000000;  // seq=CJP cc=IR4 cc_inv next=FST2
+      12'h1f2: w = 122'h07f4da8470000000000000000000000;  // seq=CJP cc=IR5 next=FST2
+      12'h1f3: w = 122'h07f4db0470000000000000000000000;  // seq=CJP cc=IR6 next=FST2
+      12'h1f4: w = 122'h0023000470000000000000000000000;  // seq=LDCT next=8
+      12'h1f5: w = 122'h07d6401030f00000000000000000000;  // FLSH src=ZB b=T12 dest=RAMQD rfill=ZERO qfill=ZERO seq=RPCT next=FLSH
+      12'h1f6: w = 122'h0003800c7081a000000000000000000;  // d=SC b=T5 dest=RAMF
+      12'h1f7: w = 122'h00038004d804a00000040000000001b;  // d=IMMR imm=27 fn=SUBR src=DA a=T5 cn=ONE sc=Y
+      12'h1f8: w = 122'h07e8e1c470000000000000000000000;  // seq=CJP cc=SC_B8 cc_inv next=FL2
+      12'h1f9: w = 122'h0003800070000000000000000000000;  // d=ZERO dest=QREG
+      12'h1fa: w = 122'h07f0c28420000000000000000000000;  // FL2 src=ZQ seq=CJP cc=Y_ZERO next=FL3
+      12'h1fb: w = 122'h00038001e0032000000000000000000;  // d=SCEXP fn=OR src=DQ dest=QREG
+      12'h1fc: w = 122'h0003800420000001000000000000000;  // FL3 src=ZQ fm=AC1
+      12'h1fd: w = 122'h00acc08443000000000000000000000;  // FST2 src=ZA a=T0 seq=CJP cc=TRUE next=PUTRES
+      12'h1fe: w = 122'h0048c08443000001000000000000000;  // FSUFA src=ZA a=T0 fm=AC1 seq=CJP cc=TRUE next=LAST
+      12'h1ff: w = 122'h0048c08443000000800000000000000;  // FSFSC src=ZA a=T0 fm=AC seq=CJP cc=TRUE next=LAST
+      12'h200: w = 122'h080cc44c70414000000044400000000;  // FSC f1=CLR f2=CLR f3=CLR d=E b=T1 dest=RAMF seq=CJP cc=Y_B18 cc_inv next=FSC1
+      12'h201: w = 122'h0003800e5440a0000000000000000ff;  // d=IMMR imm=0o377 fn=AND src=DA a=T1 b=T1 dest=RAMF
+      12'h202: w = 122'h0810c08dd440a000000000000000100;  // d=IMMR imm=0o400 fn=OR src=DA a=T1 b=T1 dest=RAMF seq=CJP cc=TRUE next=FSC2
+      12'h203: w = 122'h0003800e5440a0000000000000000ff;  // FSC1 d=IMMR imm=0o377 fn=AND src=DA a=T1 b=T1 dest=RAMF
+      12'h204: w = 122'h0003800441000000000000000000000;  // FSC2 src=ZA a=BR
+      12'h205: w = 122'h0003800454036000000400000000000;  // d=TEXP src=DA a=T1 sc=Y
+      12'h206: w = 122'h0003800441000000000100000000000;  // src=ZA a=BR f1=YNEG
+      12'h207: w = 122'h0003800c7033a000000000000000000;  // d=FRAC b=T0 dest=RAMF
+      12'h208: w = 122'h0728c08070000000000000000000000;  // d=ZERO dest=QREG seq=CJP cc=TRUE next=FNORM
+      12'h209: w = 122'h0003800c70202000000000000040000;  // DFN d=MEM cnt=MEM b=MB dest=RAMF
+      12'h20a: w = 122'h0003800d42440000000000000000000;  // fn=SUBS src=ZA a=MB b=T1 dest=RAMF cn=ONE
+      12'h20b: w = 122'h0834c2865403c000000000000000000;  // d=FMSK fn=AND src=DA a=T1 seq=CJP cc=Y_ZERO next=DFNZ
+      12'h20c: w = 122'h0838c087c1000000800000000000000;  // fn=XNOR src=ZA a=BR fm=AC seq=CJP cc=TRUE next=DFN2
+      12'h20d: w = 122'h0003800541040000800000000000000;  // DFNZ fn=SUBS src=ZA a=BR cn=ONE fm=AC
+      12'h20e: w = 122'h0003800ed253c000000000000000000;  // DFN2 d=FMSK fn=NOTRS src=DA a=MB b=T2 dest=RAMF
+      12'h20f: w = 122'h0003800e5443c000000000000000000;  // d=FMSK fn=AND src=DA a=T1 b=T1 dest=RAMF
+      12'h210: w = 122'h0048c08594500000400000000040000;  // fn=OR src=AB a=T1 b=T2 mem_we cnt=MEM seq=CJP cc=TRUE next=LAST
+      12'h211: w = 122'h0698408470000000000044400000000;  // FMP f1=CLR f2=CLR f3=CLR seq=CJS cc=TRUE next=FGET
+      12'h212: w = 122'h0003800442000000000000000000000;  // src=ZA a=MB
+      12'h213: w = 122'h0003800c70636000000000000000000;  // d=TEXP b=T3 dest=RAMF
+      12'h214: w = 122'h0003800441000000000000000000000;  // src=ZA a=BR
+      12'h215: w = 122'h0003800c56636000000000000000000;  // d=TEXP src=DA a=T3 b=T3 dest=RAMF
+      12'h216: w = 122'h0003800c5660a000000000000000180;  // d=IMMR imm=0o600 src=DA a=T3 b=T3 dest=RAMF
+      12'h217: w = 122'h0874c34442000000000000000000000;  // src=ZA a=MB seq=CJP cc=Y_NEG cc_inv next=FMP1
+      12'h218: w = 122'h086cc2865203c000000000000000000;  // d=FMSK fn=AND src=DA a=MB seq=CJP cc=Y_ZERO next=FMPZ1
+      12'h219: w = 122'h0003800d424400000000c0000000000;  // fn=SUBS src=ZA a=MB b=T1 dest=RAMF cn=ONE f1=TGL
+      12'h21a: w = 122'h0878c08e5443c000000000000000000;  // d=FMSK fn=AND src=DA a=T1 b=T1 dest=RAMF seq=CJP cc=TRUE next=FMP2
+      12'h21b: w = 122'h0003800c7040c0000000c0000000100;  // FMPZ1 d=IMML imm=0o400 b=T1 dest=RAMF f1=TGL
+      12'h21c: w = 122'h0878c08c5660a000000000000000001;  // d=IMMR imm=1 src=DA a=T3 b=T3 dest=RAMF seq=CJP cc=TRUE next=FMP2
+      12'h21d: w = 122'h0003800e5243c000000000000000000;  // FMP1 d=FMSK fn=AND src=DA a=MB b=T1 dest=RAMF
+      12'h21e: w = 122'h0890c34441000000000000000000000;  // FMP2 src=ZA a=BR seq=CJP cc=Y_NEG cc_inv next=FMP3
+      12'h21f: w = 122'h0888c2865103c000000000000000000;  // d=FMSK fn=AND src=DA a=BR seq=CJP cc=Y_ZERO next=FMPZ2
+      12'h220: w = 122'h0003800d415400000000c0000000000;  // fn=SUBS src=ZA a=BR b=T2 dest=RAMF cn=ONE f1=TGL
+      12'h221: w = 122'h0894c08e5553c000000000000000000;  // d=FMSK fn=AND src=DA a=T2 b=T2 dest=RAMF seq=CJP cc=TRUE next=FMP4
+      12'h222: w = 122'h0003800c7050c0000000c0000000100;  // FMPZ2 d=IMML imm=0o400 b=T2 dest=RAMF f1=TGL
+      12'h223: w = 122'h0894c08c5660a000000000000000001;  // d=IMMR imm=1 src=DA a=T3 b=T3 dest=RAMF seq=CJP cc=TRUE next=FMP4
+      12'h224: w = 122'h0003800e5153c000000000000000000;  // FMP3 d=FMSK fn=AND src=DA a=BR b=T2 dest=RAMF
+      12'h225: w = 122'h0003800044000000000000000000000;  // FMP4 src=ZA a=T1 dest=QREG
+      12'h226: w = 122'h006b000c70300000000000000000000;  // d=ZERO b=T0 dest=RAMF seq=LDCT next=26
+      12'h227: w = 122'h089e401015301d80000000100000000;  // FMLP alux=MULQ src=AB a=T2 b=T0 dest=RAMQD rfill=CY qfill=RX seq=RPCT next=FMLP
+      12'h228: w = 122'h08acc74470000000000000000000000;  // seq=CJP cc=F1 cc_inv next=FMP5
+      12'h229: w = 122'h0003800120040000000000000000000;  // fn=SUBS src=ZQ cn=ONE dest=QREG
+      12'h22a: w = 122'h0003800d433c0000000000000000000;  // fn=SUBS src=ZA a=T0 b=T0 dest=RAMF cn=CYQ
+      12'h22b: w = 122'h0728c08446000000000400000000000;  // FMP5 src=ZA a=T3 sc=Y seq=CJP cc=TRUE next=FNORM
+      12'h22c: w = 122'h0698408470000000000044400000000;  // FDV f1=CLR f2=CLR f3=CLR seq=CJS cc=TRUE next=FGET
       12'h22d: w = 122'h0003800441000000000000000000000;  // src=ZA a=BR
-      12'h22e: w = 122'h08c8c2c65103c000000000000000000;  // d=FMSK fn=AND src=DA a=BR seq=CJP cc=Y_ZERO cc_inv next=FDV1
-      12'h22f: w = 122'h0038d2c441000000000000000000000;  // src=ZA a=BR seq=CJP cc=Y_ISSIGN cc_inv next=LAST
-      12'h230: w = 122'h0003800c7050c000000000000000100;  // d=IMML imm=0o400 b=T2 dest=RAMF
-      12'h231: w = 122'h08d8c08c5662c000000000000000000;  // d=ONES src=DA a=T3 b=T3 dest=RAMF seq=CJP cc=TRUE next=FDV2
-      12'h232: w = 122'h08d4c34441000000000000000000000;  // FDV1 src=ZA a=BR seq=CJP cc=Y_NEG cc_inv next=FDV1P
-      12'h233: w = 122'h0003800d41540000000080000000000;  // fn=SUBS src=ZA a=BR b=T2 dest=RAMF cn=ONE f1=SET
-      12'h234: w = 122'h08d8c08e5553c000000000000000000;  // d=FMSK fn=AND src=DA a=T2 b=T2 dest=RAMF seq=CJP cc=TRUE next=FDV2
-      12'h235: w = 122'h0003800e5153c000000000000000000;  // FDV1P d=FMSK fn=AND src=DA a=BR b=T2 dest=RAMF
-      12'h236: w = 122'h08f0c34442000000000000000000000;  // FDV2 src=ZA a=MB seq=CJP cc=Y_NEG cc_inv next=FDV3P
-      12'h237: w = 122'h08e8c2865203c000000000000000000;  // d=FMSK fn=AND src=DA a=MB seq=CJP cc=Y_ZERO next=FDVAZ
-      12'h238: w = 122'h0003800d424400000000c0000000000;  // fn=SUBS src=ZA a=MB b=T1 dest=RAMF cn=ONE f1=TGL
-      12'h239: w = 122'h08f4c08e5443c000000000000000000;  // d=FMSK fn=AND src=DA a=T1 b=T1 dest=RAMF seq=CJP cc=TRUE next=FDV4
-      12'h23a: w = 122'h0003800c7040c0000000c0000000100;  // FDVAZ d=IMML imm=0o400 b=T1 dest=RAMF f1=TGL
-      12'h23b: w = 122'h08f4c08c5662c000000000000000000;  // d=ONES src=DA a=T3 b=T3 dest=RAMF seq=CJP cc=TRUE next=FDV4
-      12'h23c: w = 122'h0003800e5243c000000000000000000;  // FDV3P d=FMSK fn=AND src=DA a=MB b=T1 dest=RAMF
-      12'h23d: w = 122'h0003800c97640000000000000000000;  // FDV4 fn=SUBR src=AB a=T4 b=T3 cn=ONE dest=RAMF
-      12'h23e: w = 122'h000380045600a000000400000000081;  // d=IMMR imm=0o201 src=DA a=T3 sc=Y
-      12'h23f: w = 122'h0003800494540000000000000000000;  // fn=SUBR src=AB a=T1 b=T2 cn=ONE
-      12'h240: w = 122'h0980c34554058000000000000000000;  // d=YP fn=SUBS src=DA a=T1 cn=ONE seq=CJP cc=Y_NEG cc_inv next=FDVCK
-      12'h241: w = 122'h006f00007000a000000000000000001;  // d=IMMR imm=1 dest=QREG seq=LDCT next=27
-      12'h242: w = 122'h090a401814500e00000000200000000;  // FDVLP alux=DIVQ src=AB a=T1 b=T2 dest=RAMQU rfill=QX qfill=NOTY0 seq=RPCT next=FDVLP
-      12'h243: w = 122'h0003800c14500000000001200000000;  // alux=DIVQ src=AB a=T1 b=T2 dest=RAMF f2=YNEG
-      12'h244: w = 122'h0003801830f00380000000000000000;  // src=ZB b=T12 dest=RAMQU qfill=NF2
-      12'h245: w = 122'h00038002e000c000000000000000800;  // d=IMML imm=0o004000 fn=NOTRS src=DQ dest=QREG
-      12'h246: w = 122'h0944c28c20300000000000000000000;  // src=ZQ b=T0 dest=RAMF seq=CJP cc=Y_ZERO next=FDVQ0
-      12'h247: w = 122'h0924e34430300000000000000000000;  // src=ZB b=T0 seq=CJP cc=Y_B7 cc_inv next=FDV5
-      12'h248: w = 122'h0928c09430300000000000000000000;  // src=ZB b=T0 dest=RAMD rfill=ZERO seq=CJP cc=TRUE next=FDV6
-      12'h249: w = 122'h0003800470000000000800000000000;  // FDV5 sc=DEC
-      12'h24a: w = 122'h0930e2c470000000000000000000000;  // FDV6 seq=CJP cc=SC_FXU6 cc_inv next=FDV7
-      12'h24b: w = 122'h0003800470000000000008000000000;  // f3=SET
-      12'h24c: w = 122'h0938db4470000000000000000000000;  // FDV7 seq=CJP cc=IR6 cc_inv next=FDV8
-      12'h24d: w = 122'h0003800c5330a000000000000000001;  // d=IMMR imm=1 src=DA a=T0 b=T0 dest=RAMF
-      12'h24e: w = 122'h0003801430300000000000000000000;  // FDV8 src=ZB b=T0 dest=RAMD rfill=ZERO
-      12'h24f: w = 122'h0950d60430300000000000000000000;  // FDVN src=ZB b=T0 seq=CJP cc=Y_B9 next=FDVF
-      12'h250: w = 122'h093cc09c30300000000800000000000;  // src=ZB b=T0 dest=RAMU rfill=ZERO sc=DEC seq=CJP cc=TRUE next=FDVN
-      12'h251: w = 122'h094cc70470000000000000000000000;  // FDVQ0 seq=CJP cc=F1 next=FDVQ1
-      12'h252: w = 122'h0950c08470000000000c00000000000;  // sc=IMM imm=0 seq=CJP cc=TRUE next=FDVF
-      12'h253: w = 122'h0003800c7030c000001840000020100;  // FDVQ1 d=IMML imm=0o400400 b=T0 dest=RAMF sc=INC f1=CLR
-      12'h254: w = 122'h0964e1c470000000000000000000000;  // FDVF seq=CJP cc=SC_B8 cc_inv next=FDV9
-      12'h255: w = 122'h0964c88470000000000000000000000;  // seq=CJP cc=PI_CYCLE next=FDV9
-      12'h256: w = 122'h0960c7c470000000000000000000000;  // seq=CJP cc=F3 cc_inv next=FDVXU
-      12'h257: w = 122'h0964c08470000000038000000000000;  // flg=FOV seq=CJP cc=TRUE next=FDV9
-      12'h258: w = 122'h000380047000000003c000000000000;  // FDVXU flg=FXU
-      12'h259: w = 122'h0974c74470000000000000000000000;  // FDV9 seq=CJP cc=F1 cc_inv next=FDV10
-      12'h25a: w = 122'h0003800d43340000000000000000000;  // fn=SUBS src=ZA a=T0 b=T0 dest=RAMF cn=ONE
-      12'h25b: w = 122'h0003800e5333c000000000000000000;  // d=FMSK fn=AND src=DA a=T0 b=T0 dest=RAMF
-      12'h25c: w = 122'h0003800dd3330000000000000000000;  // d=SIGN fn=OR src=DA a=T0 b=T0 dest=RAMF
-      12'h25d: w = 122'h097cc34443000000000000000000000;  // FDV10 src=ZA a=T0 seq=CJP cc=Y_NEG cc_inv next=FDV11
-      12'h25e: w = 122'h07e4c08dd3334000000000000000000;  // d=SCEXPN fn=OR src=DA a=T0 b=T0 dest=RAMF seq=CJP cc=TRUE next=FST2
-      12'h25f: w = 122'h07e4c08dd3332000000000000000000;  // FDV11 d=SCEXP fn=OR src=DA a=T0 b=T0 dest=RAMF seq=CJP cc=TRUE next=FST2
-      12'h260: w = 122'h0038c08470000000050000000000000;  // FDVCK flg=FDCKG seq=CJP cc=TRUE next=LAST
-      12'h261: w = 122'h0003800c70202000000044400040000;  // FDVL f1=CLR f2=CLR f3=CLR d=MEM cnt=MEM b=MB dest=RAMF
-      12'h262: w = 122'h0003800070006000000000000000000;  // d=FMAC1 dest=QREG
-      12'h263: w = 122'h0003800441000000000000000000000;  // src=ZA a=BR
-      12'h264: w = 122'h0003800c70636000000000000000000;  // d=TEXP b=T3 dest=RAMF
-      12'h265: w = 122'h0003800442000000000000000000000;  // src=ZA a=MB
-      12'h266: w = 122'h0003800c70736000000000000000000;  // d=TEXP b=T4 dest=RAMF
-      12'h267: w = 122'h0003800cd6a4a00000000000000001a;  // d=IMMR imm=26 fn=SUBR src=DA a=T3 b=T7 dest=RAMF cn=ONE
-      12'h268: w = 122'h09b4c34441000000000000000000000;  // src=ZA a=BR seq=CJP cc=Y_NEG cc_inv next=FDL1P
-      12'h269: w = 122'h0003800120040000000080000000000;  // fn=SUBS src=ZQ cn=ONE dest=QREG f1=SET
-      12'h26a: w = 122'h09b0c2826003c000000000000000000;  // d=FMSK fn=AND src=DQ dest=QREG seq=CJP cc=Y_ZERO next=FDLZ
-      12'h26b: w = 122'h09bcc08fc1500000000000000000000;  // fn=XNOR src=ZA a=BR b=T2 dest=RAMF seq=CJP cc=TRUE next=FDL1
-      12'h26c: w = 122'h09bcc08d41540000000000000000000;  // FDLZ fn=SUBS src=ZA a=BR b=T2 dest=RAMF cn=ONE seq=CJP cc=TRUE next=FDL1
-      12'h26d: w = 122'h000380026003c000000000000000000;  // FDL1P d=FMSK fn=AND src=DQ dest=QREG
-      12'h26e: w = 122'h09c0c08e5153c000000000000000000;  // d=FMSK fn=AND src=DA a=BR b=T2 dest=RAMF seq=CJP cc=TRUE next=FDL2
-      12'h26f: w = 122'h0003800e5553c000000000000000000;  // FDL1 d=FMSK fn=AND src=DA a=T2 b=T2 dest=RAMF
-      12'h270: w = 122'h09ccc34442000000000000000000000;  // FDL2 src=ZA a=MB seq=CJP cc=Y_NEG cc_inv next=FDL3P
-      12'h271: w = 122'h0003800d424400000000c0000000000;  // fn=SUBS src=ZA a=MB b=T1 dest=RAMF cn=ONE f1=TGL
-      12'h272: w = 122'h09d0c08e5443c000000000000000000;  // d=FMSK fn=AND src=DA a=T1 b=T1 dest=RAMF seq=CJP cc=TRUE next=FDL4
-      12'h273: w = 122'h0003800e5243c000000000000000000;  // FDL3P d=FMSK fn=AND src=DA a=MB b=T1 dest=RAMF
-      12'h274: w = 122'h0003800494540000000000000000000;  // FDL4 fn=SUBR src=AB a=T1 b=T2 cn=ONE
-      12'h275: w = 122'h0980c34554058000000000000000000;  // d=YP fn=SUBS src=DA a=T1 cn=ONE seq=CJP cc=Y_NEG cc_inv next=FDVCK
-      12'h276: w = 122'h0003800c97640000000000000000000;  // fn=SUBR src=AB a=T4 b=T3 cn=ONE dest=RAMF
-      12'h277: w = 122'h0023000c5660a000000000000000081;  // d=IMMR imm=0o201 src=DA a=T3 b=T3 dest=RAMF seq=LDCT next=8
-      12'h278: w = 122'h09e2401830f00000000000000000000;  // FDLS src=ZB b=T12 dest=RAMQU rfill=ZERO qfill=ZERO seq=RPCT next=FDLS
-      12'h279: w = 122'h09f4c34494540000000000000000000;  // fn=SUBR src=AB a=T1 b=T2 cn=ONE seq=CJP cc=Y_NEG cc_inv next=FDL5
-      12'h27a: w = 122'h0003801830500c00000000000000000;  // src=ZB b=T2 dest=RAMQU rfill=QX qfill=ZERO
-      12'h27b: w = 122'h0003800c5662c000000000000000000;  // d=ONES src=DA a=T3 b=T3 dest=RAMF
-      12'h27c: w = 122'h09f8c08c5aa2c000000000000000000;  // d=ONES src=DA a=T7 b=T7 dest=RAMF seq=CJP cc=TRUE next=FDL6
-      12'h27d: w = 122'h00038002e000a000000000000000200;  // FDL5 d=IMMR imm=0o1000 fn=NOTRS src=DQ dest=QREG
-      12'h27e: w = 122'h00670001e000a000000000000000001;  // FDL6 d=IMMR imm=1 fn=OR src=DQ dest=QREG seq=LDCT next=25
-      12'h27f: w = 122'h09fe401814500e00000000200000000;  // FDLLP alux=DIVQ src=AB a=T1 b=T2 dest=RAMQU rfill=QX qfill=NOTY0 seq=RPCT next=FDLLP
-      12'h280: w = 122'h0003800c14500000000001200000000;  // alux=DIVQ src=AB a=T1 b=T2 dest=RAMF f2=YNEG
-      12'h281: w = 122'h0003801830f00380000000000000000;  // src=ZB b=T12 dest=RAMQU qfill=NF2
-      12'h282: w = 122'h0a10d44470000000000000000000000;  // seq=CJP cc=F2 cc_inv next=FDL7
-      12'h283: w = 122'h0003800c14500000000000000000000;  // fn=ADD src=AB a=T1 b=T2 dest=RAMF
-      12'h284: w = 122'h0003800ee030c000000000000000200;  // FDL7 d=IMML imm=0o001000 fn=NOTRS src=DQ b=T0 dest=RAMF
-      12'h285: w = 122'h0003800446000000000400000000000;  // src=ZA a=T3 sc=Y
-      12'h286: w = 122'h0a24c28430300000000000000000000;  // src=ZB b=T0 seq=CJP cc=Y_ZERO next=FDLQ0
-      12'h287: w = 122'h0a28d60430300000000000000000000;  // FDLN src=ZB b=T0 seq=CJP cc=Y_B9 next=FDLN2
-      12'h288: w = 122'h0a1cc09c30300000000800000000000;  // src=ZB b=T0 dest=RAMU rfill=ZERO sc=DEC seq=CJP cc=TRUE next=FDLN
-      12'h289: w = 122'h0a40c08c70a00000000c00000000000;  // FDLQ0 sc=IMM imm=0 d=ZERO b=T7 dest=RAMF seq=CJP cc=TRUE next=FDL9
-      12'h28a: w = 122'h0a30e24470000000000000000000000;  // FDLN2 seq=CJP cc=SC_FXU cc_inv next=FDL8
-      12'h28b: w = 122'h0003800470000000000008000000000;  // f3=SET
-      12'h28c: w = 122'h0a40c74470000000000000000000000;  // FDL8 seq=CJP cc=F1 cc_inv next=FDL9
-      12'h28d: w = 122'h0003800d43340000000000000000000;  // fn=SUBS src=ZA a=T0 b=T0 dest=RAMF cn=ONE
-      12'h28e: w = 122'h0003800e5333c000000000000000000;  // d=FMSK fn=AND src=DA a=T0 b=T0 dest=RAMF
-      12'h28f: w = 122'h0003800dd3330000000000000000000;  // d=SIGN fn=OR src=DA a=T0 b=T0 dest=RAMF
-      12'h290: w = 122'h0a54e1c470000000000000000000000;  // FDL9 seq=CJP cc=SC_B8 cc_inv next=FDL10
-      12'h291: w = 122'h0a54c88470000000000000000000000;  // seq=CJP cc=PI_CYCLE next=FDL10
-      12'h292: w = 122'h0a50c7c470000000000000000000000;  // seq=CJP cc=F3 cc_inv next=FDLXU
-      12'h293: w = 122'h0a54c08470000000038000000000000;  // flg=FOV seq=CJP cc=TRUE next=FDL10
-      12'h294: w = 122'h000380047000000003c000000000000;  // FDLXU flg=FXU
-      12'h295: w = 122'h0a5cc34443000000000000000000000;  // FDL10 src=ZA a=T0 seq=CJP cc=Y_NEG cc_inv next=FDL11
-      12'h296: w = 122'h0a60c08dd3334000000000000000000;  // d=SCEXPN fn=OR src=DA a=T0 b=T0 dest=RAMF seq=CJP cc=TRUE next=FDL12
-      12'h297: w = 122'h0003800dd3332000000000000000000;  // FDL11 d=SCEXP fn=OR src=DA a=T0 b=T0 dest=RAMF
-      12'h298: w = 122'h0a88c28445000000000000000000000;  // FDL12 src=ZA a=T2 seq=CJP cc=Y_ZERO next=FDL15
-      12'h299: w = 122'h0a74c34441000000000000000000000;  // src=ZA a=BR seq=CJP cc=Y_NEG cc_inv next=FDL13
-      12'h29a: w = 122'h0003800d45540000000000000000000;  // fn=SUBS src=ZA a=T2 b=T2 dest=RAMF cn=ONE
-      12'h29b: w = 122'h0003800e5553c000000000000000000;  // d=FMSK fn=AND src=DA a=T2 b=T2 dest=RAMF
-      12'h29c: w = 122'h0003800dd5530000000000000000000;  // d=SIGN fn=OR src=DA a=T2 b=T2 dest=RAMF
-      12'h29d: w = 122'h0a7cc3444a000000000400000000000;  // FDL13 src=ZA a=T7 sc=Y seq=CJP cc=Y_NEG cc_inv next=FDL14
-      12'h29e: w = 122'h0a88c08c70500000000000000000000;  // d=ZERO b=T2 dest=RAMF seq=CJP cc=TRUE next=FDL15
-      12'h29f: w = 122'h0a84c34441000000000000000000000;  // FDL14 src=ZA a=BR seq=CJP cc=Y_NEG cc_inv next=FDL16
-      12'h2a0: w = 122'h0a88c08dd5534000000000000000000;  // d=SCEXPN fn=OR src=DA a=T2 b=T2 dest=RAMF seq=CJP cc=TRUE next=FDL15
-      12'h2a1: w = 122'h0003800dd5532000000000000000000;  // FDL16 d=SCEXP fn=OR src=DA a=T2 b=T2 dest=RAMF
-      12'h2a2: w = 122'h0003800445000001000000000000000;  // FDL15 src=ZA a=T2 fm=AC1
-      12'h2a3: w = 122'h0038c08443000000800000000000000;  // src=ZA a=T0 fm=AC seq=CJP cc=TRUE next=LAST
+      12'h22e: w = 122'h0003800c70636000000000000000000;  // d=TEXP b=T3 dest=RAMF
+      12'h22f: w = 122'h0003800442000000000000000000000;  // src=ZA a=MB
+      12'h230: w = 122'h0003800c70736000000000000000000;  // d=TEXP b=T4 dest=RAMF
+      12'h231: w = 122'h0003800441000000000000000000000;  // src=ZA a=BR
+      12'h232: w = 122'h08d8c2c65103c000000000000000000;  // d=FMSK fn=AND src=DA a=BR seq=CJP cc=Y_ZERO cc_inv next=FDV1
+      12'h233: w = 122'h0048d2c441000000000000000000000;  // src=ZA a=BR seq=CJP cc=Y_ISSIGN cc_inv next=LAST
+      12'h234: w = 122'h0003800c7050c000000000000000100;  // d=IMML imm=0o400 b=T2 dest=RAMF
+      12'h235: w = 122'h08e8c08c5662c000000000000000000;  // d=ONES src=DA a=T3 b=T3 dest=RAMF seq=CJP cc=TRUE next=FDV2
+      12'h236: w = 122'h08e4c34441000000000000000000000;  // FDV1 src=ZA a=BR seq=CJP cc=Y_NEG cc_inv next=FDV1P
+      12'h237: w = 122'h0003800d41540000000080000000000;  // fn=SUBS src=ZA a=BR b=T2 dest=RAMF cn=ONE f1=SET
+      12'h238: w = 122'h08e8c08e5553c000000000000000000;  // d=FMSK fn=AND src=DA a=T2 b=T2 dest=RAMF seq=CJP cc=TRUE next=FDV2
+      12'h239: w = 122'h0003800e5153c000000000000000000;  // FDV1P d=FMSK fn=AND src=DA a=BR b=T2 dest=RAMF
+      12'h23a: w = 122'h0900c34442000000000000000000000;  // FDV2 src=ZA a=MB seq=CJP cc=Y_NEG cc_inv next=FDV3P
+      12'h23b: w = 122'h08f8c2865203c000000000000000000;  // d=FMSK fn=AND src=DA a=MB seq=CJP cc=Y_ZERO next=FDVAZ
+      12'h23c: w = 122'h0003800d424400000000c0000000000;  // fn=SUBS src=ZA a=MB b=T1 dest=RAMF cn=ONE f1=TGL
+      12'h23d: w = 122'h0904c08e5443c000000000000000000;  // d=FMSK fn=AND src=DA a=T1 b=T1 dest=RAMF seq=CJP cc=TRUE next=FDV4
+      12'h23e: w = 122'h0003800c7040c0000000c0000000100;  // FDVAZ d=IMML imm=0o400 b=T1 dest=RAMF f1=TGL
+      12'h23f: w = 122'h0904c08c5662c000000000000000000;  // d=ONES src=DA a=T3 b=T3 dest=RAMF seq=CJP cc=TRUE next=FDV4
+      12'h240: w = 122'h0003800e5243c000000000000000000;  // FDV3P d=FMSK fn=AND src=DA a=MB b=T1 dest=RAMF
+      12'h241: w = 122'h0003800c97640000000000000000000;  // FDV4 fn=SUBR src=AB a=T4 b=T3 cn=ONE dest=RAMF
+      12'h242: w = 122'h000380045600a000000400000000081;  // d=IMMR imm=0o201 src=DA a=T3 sc=Y
+      12'h243: w = 122'h0003800494540000000000000000000;  // fn=SUBR src=AB a=T1 b=T2 cn=ONE
+      12'h244: w = 122'h0990c34554058000000000000000000;  // d=YP fn=SUBS src=DA a=T1 cn=ONE seq=CJP cc=Y_NEG cc_inv next=FDVCK
+      12'h245: w = 122'h006f00007000a000000000000000001;  // d=IMMR imm=1 dest=QREG seq=LDCT next=27
+      12'h246: w = 122'h091a401814500e00000000200000000;  // FDVLP alux=DIVQ src=AB a=T1 b=T2 dest=RAMQU rfill=QX qfill=NOTY0 seq=RPCT next=FDVLP
+      12'h247: w = 122'h0003800c14500000000001200000000;  // alux=DIVQ src=AB a=T1 b=T2 dest=RAMF f2=YNEG
+      12'h248: w = 122'h0003801830f00380000000000000000;  // src=ZB b=T12 dest=RAMQU qfill=NF2
+      12'h249: w = 122'h00038002e000c000000000000000800;  // d=IMML imm=0o004000 fn=NOTRS src=DQ dest=QREG
+      12'h24a: w = 122'h0954c28c20300000000000000000000;  // src=ZQ b=T0 dest=RAMF seq=CJP cc=Y_ZERO next=FDVQ0
+      12'h24b: w = 122'h0934e34430300000000000000000000;  // src=ZB b=T0 seq=CJP cc=Y_B7 cc_inv next=FDV5
+      12'h24c: w = 122'h0938c09430300000000000000000000;  // src=ZB b=T0 dest=RAMD rfill=ZERO seq=CJP cc=TRUE next=FDV6
+      12'h24d: w = 122'h0003800470000000000800000000000;  // FDV5 sc=DEC
+      12'h24e: w = 122'h0940e2c470000000000000000000000;  // FDV6 seq=CJP cc=SC_FXU6 cc_inv next=FDV7
+      12'h24f: w = 122'h0003800470000000000008000000000;  // f3=SET
+      12'h250: w = 122'h0948db4470000000000000000000000;  // FDV7 seq=CJP cc=IR6 cc_inv next=FDV8
+      12'h251: w = 122'h0003800c5330a000000000000000001;  // d=IMMR imm=1 src=DA a=T0 b=T0 dest=RAMF
+      12'h252: w = 122'h0003801430300000000000000000000;  // FDV8 src=ZB b=T0 dest=RAMD rfill=ZERO
+      12'h253: w = 122'h0960d60430300000000000000000000;  // FDVN src=ZB b=T0 seq=CJP cc=Y_B9 next=FDVF
+      12'h254: w = 122'h094cc09c30300000000800000000000;  // src=ZB b=T0 dest=RAMU rfill=ZERO sc=DEC seq=CJP cc=TRUE next=FDVN
+      12'h255: w = 122'h095cc70470000000000000000000000;  // FDVQ0 seq=CJP cc=F1 next=FDVQ1
+      12'h256: w = 122'h0960c08470000000000c00000000000;  // sc=IMM imm=0 seq=CJP cc=TRUE next=FDVF
+      12'h257: w = 122'h0003800c7030c000001840000020100;  // FDVQ1 d=IMML imm=0o400400 b=T0 dest=RAMF sc=INC f1=CLR
+      12'h258: w = 122'h0974e1c470000000000000000000000;  // FDVF seq=CJP cc=SC_B8 cc_inv next=FDV9
+      12'h259: w = 122'h0974c88470000000000000000000000;  // seq=CJP cc=PI_CYCLE next=FDV9
+      12'h25a: w = 122'h0970c7c470000000000000000000000;  // seq=CJP cc=F3 cc_inv next=FDVXU
+      12'h25b: w = 122'h0974c08470000000038000000000000;  // flg=FOV seq=CJP cc=TRUE next=FDV9
+      12'h25c: w = 122'h000380047000000003c000000000000;  // FDVXU flg=FXU
+      12'h25d: w = 122'h0984c74470000000000000000000000;  // FDV9 seq=CJP cc=F1 cc_inv next=FDV10
+      12'h25e: w = 122'h0003800d43340000000000000000000;  // fn=SUBS src=ZA a=T0 b=T0 dest=RAMF cn=ONE
+      12'h25f: w = 122'h0003800e5333c000000000000000000;  // d=FMSK fn=AND src=DA a=T0 b=T0 dest=RAMF
+      12'h260: w = 122'h0003800dd3330000000000000000000;  // d=SIGN fn=OR src=DA a=T0 b=T0 dest=RAMF
+      12'h261: w = 122'h098cc34443000000000000000000000;  // FDV10 src=ZA a=T0 seq=CJP cc=Y_NEG cc_inv next=FDV11
+      12'h262: w = 122'h07f4c08dd3334000000000000000000;  // d=SCEXPN fn=OR src=DA a=T0 b=T0 dest=RAMF seq=CJP cc=TRUE next=FST2
+      12'h263: w = 122'h07f4c08dd3332000000000000000000;  // FDV11 d=SCEXP fn=OR src=DA a=T0 b=T0 dest=RAMF seq=CJP cc=TRUE next=FST2
+      12'h264: w = 122'h0048c08470000000050000000000000;  // FDVCK flg=FDCKG seq=CJP cc=TRUE next=LAST
+      12'h265: w = 122'h0003800c70202000000044400040000;  // FDVL f1=CLR f2=CLR f3=CLR d=MEM cnt=MEM b=MB dest=RAMF
+      12'h266: w = 122'h0003800070006000000000000000000;  // d=FMAC1 dest=QREG
+      12'h267: w = 122'h0003800441000000000000000000000;  // src=ZA a=BR
+      12'h268: w = 122'h0003800c70636000000000000000000;  // d=TEXP b=T3 dest=RAMF
+      12'h269: w = 122'h0003800442000000000000000000000;  // src=ZA a=MB
+      12'h26a: w = 122'h0003800c70736000000000000000000;  // d=TEXP b=T4 dest=RAMF
+      12'h26b: w = 122'h0003800cd6a4a00000000000000001a;  // d=IMMR imm=26 fn=SUBR src=DA a=T3 b=T7 dest=RAMF cn=ONE
+      12'h26c: w = 122'h09c4c34441000000000000000000000;  // src=ZA a=BR seq=CJP cc=Y_NEG cc_inv next=FDL1P
+      12'h26d: w = 122'h0003800120040000000080000000000;  // fn=SUBS src=ZQ cn=ONE dest=QREG f1=SET
+      12'h26e: w = 122'h09c0c2826003c000000000000000000;  // d=FMSK fn=AND src=DQ dest=QREG seq=CJP cc=Y_ZERO next=FDLZ
+      12'h26f: w = 122'h09ccc08fc1500000000000000000000;  // fn=XNOR src=ZA a=BR b=T2 dest=RAMF seq=CJP cc=TRUE next=FDL1
+      12'h270: w = 122'h09ccc08d41540000000000000000000;  // FDLZ fn=SUBS src=ZA a=BR b=T2 dest=RAMF cn=ONE seq=CJP cc=TRUE next=FDL1
+      12'h271: w = 122'h000380026003c000000000000000000;  // FDL1P d=FMSK fn=AND src=DQ dest=QREG
+      12'h272: w = 122'h09d0c08e5153c000000000000000000;  // d=FMSK fn=AND src=DA a=BR b=T2 dest=RAMF seq=CJP cc=TRUE next=FDL2
+      12'h273: w = 122'h0003800e5553c000000000000000000;  // FDL1 d=FMSK fn=AND src=DA a=T2 b=T2 dest=RAMF
+      12'h274: w = 122'h09dcc34442000000000000000000000;  // FDL2 src=ZA a=MB seq=CJP cc=Y_NEG cc_inv next=FDL3P
+      12'h275: w = 122'h0003800d424400000000c0000000000;  // fn=SUBS src=ZA a=MB b=T1 dest=RAMF cn=ONE f1=TGL
+      12'h276: w = 122'h09e0c08e5443c000000000000000000;  // d=FMSK fn=AND src=DA a=T1 b=T1 dest=RAMF seq=CJP cc=TRUE next=FDL4
+      12'h277: w = 122'h0003800e5243c000000000000000000;  // FDL3P d=FMSK fn=AND src=DA a=MB b=T1 dest=RAMF
+      12'h278: w = 122'h0003800494540000000000000000000;  // FDL4 fn=SUBR src=AB a=T1 b=T2 cn=ONE
+      12'h279: w = 122'h0990c34554058000000000000000000;  // d=YP fn=SUBS src=DA a=T1 cn=ONE seq=CJP cc=Y_NEG cc_inv next=FDVCK
+      12'h27a: w = 122'h0003800c97640000000000000000000;  // fn=SUBR src=AB a=T4 b=T3 cn=ONE dest=RAMF
+      12'h27b: w = 122'h0023000c5660a000000000000000081;  // d=IMMR imm=0o201 src=DA a=T3 b=T3 dest=RAMF seq=LDCT next=8
+      12'h27c: w = 122'h09f2401830f00000000000000000000;  // FDLS src=ZB b=T12 dest=RAMQU rfill=ZERO qfill=ZERO seq=RPCT next=FDLS
+      12'h27d: w = 122'h0a04c34494540000000000000000000;  // fn=SUBR src=AB a=T1 b=T2 cn=ONE seq=CJP cc=Y_NEG cc_inv next=FDL5
+      12'h27e: w = 122'h0003801830500c00000000000000000;  // src=ZB b=T2 dest=RAMQU rfill=QX qfill=ZERO
+      12'h27f: w = 122'h0003800c5662c000000000000000000;  // d=ONES src=DA a=T3 b=T3 dest=RAMF
+      12'h280: w = 122'h0a08c08c5aa2c000000000000000000;  // d=ONES src=DA a=T7 b=T7 dest=RAMF seq=CJP cc=TRUE next=FDL6
+      12'h281: w = 122'h00038002e000a000000000000000200;  // FDL5 d=IMMR imm=0o1000 fn=NOTRS src=DQ dest=QREG
+      12'h282: w = 122'h00670001e000a000000000000000001;  // FDL6 d=IMMR imm=1 fn=OR src=DQ dest=QREG seq=LDCT next=25
+      12'h283: w = 122'h0a0e401814500e00000000200000000;  // FDLLP alux=DIVQ src=AB a=T1 b=T2 dest=RAMQU rfill=QX qfill=NOTY0 seq=RPCT next=FDLLP
+      12'h284: w = 122'h0003800c14500000000001200000000;  // alux=DIVQ src=AB a=T1 b=T2 dest=RAMF f2=YNEG
+      12'h285: w = 122'h0003801830f00380000000000000000;  // src=ZB b=T12 dest=RAMQU qfill=NF2
+      12'h286: w = 122'h0a20d44470000000000000000000000;  // seq=CJP cc=F2 cc_inv next=FDL7
+      12'h287: w = 122'h0003800c14500000000000000000000;  // fn=ADD src=AB a=T1 b=T2 dest=RAMF
+      12'h288: w = 122'h0003800ee030c000000000000000200;  // FDL7 d=IMML imm=0o001000 fn=NOTRS src=DQ b=T0 dest=RAMF
+      12'h289: w = 122'h0003800446000000000400000000000;  // src=ZA a=T3 sc=Y
+      12'h28a: w = 122'h0a34c28430300000000000000000000;  // src=ZB b=T0 seq=CJP cc=Y_ZERO next=FDLQ0
+      12'h28b: w = 122'h0a38d60430300000000000000000000;  // FDLN src=ZB b=T0 seq=CJP cc=Y_B9 next=FDLN2
+      12'h28c: w = 122'h0a2cc09c30300000000800000000000;  // src=ZB b=T0 dest=RAMU rfill=ZERO sc=DEC seq=CJP cc=TRUE next=FDLN
+      12'h28d: w = 122'h0a50c08c70a00000000c00000000000;  // FDLQ0 sc=IMM imm=0 d=ZERO b=T7 dest=RAMF seq=CJP cc=TRUE next=FDL9
+      12'h28e: w = 122'h0a40e24470000000000000000000000;  // FDLN2 seq=CJP cc=SC_FXU cc_inv next=FDL8
+      12'h28f: w = 122'h0003800470000000000008000000000;  // f3=SET
+      12'h290: w = 122'h0a50c74470000000000000000000000;  // FDL8 seq=CJP cc=F1 cc_inv next=FDL9
+      12'h291: w = 122'h0003800d43340000000000000000000;  // fn=SUBS src=ZA a=T0 b=T0 dest=RAMF cn=ONE
+      12'h292: w = 122'h0003800e5333c000000000000000000;  // d=FMSK fn=AND src=DA a=T0 b=T0 dest=RAMF
+      12'h293: w = 122'h0003800dd3330000000000000000000;  // d=SIGN fn=OR src=DA a=T0 b=T0 dest=RAMF
+      12'h294: w = 122'h0a64e1c470000000000000000000000;  // FDL9 seq=CJP cc=SC_B8 cc_inv next=FDL10
+      12'h295: w = 122'h0a64c88470000000000000000000000;  // seq=CJP cc=PI_CYCLE next=FDL10
+      12'h296: w = 122'h0a60c7c470000000000000000000000;  // seq=CJP cc=F3 cc_inv next=FDLXU
+      12'h297: w = 122'h0a64c08470000000038000000000000;  // flg=FOV seq=CJP cc=TRUE next=FDL10
+      12'h298: w = 122'h000380047000000003c000000000000;  // FDLXU flg=FXU
+      12'h299: w = 122'h0a6cc34443000000000000000000000;  // FDL10 src=ZA a=T0 seq=CJP cc=Y_NEG cc_inv next=FDL11
+      12'h29a: w = 122'h0a70c08dd3334000000000000000000;  // d=SCEXPN fn=OR src=DA a=T0 b=T0 dest=RAMF seq=CJP cc=TRUE next=FDL12
+      12'h29b: w = 122'h0003800dd3332000000000000000000;  // FDL11 d=SCEXP fn=OR src=DA a=T0 b=T0 dest=RAMF
+      12'h29c: w = 122'h0a98c28445000000000000000000000;  // FDL12 src=ZA a=T2 seq=CJP cc=Y_ZERO next=FDL15
+      12'h29d: w = 122'h0a84c34441000000000000000000000;  // src=ZA a=BR seq=CJP cc=Y_NEG cc_inv next=FDL13
+      12'h29e: w = 122'h0003800d45540000000000000000000;  // fn=SUBS src=ZA a=T2 b=T2 dest=RAMF cn=ONE
+      12'h29f: w = 122'h0003800e5553c000000000000000000;  // d=FMSK fn=AND src=DA a=T2 b=T2 dest=RAMF
+      12'h2a0: w = 122'h0003800dd5530000000000000000000;  // d=SIGN fn=OR src=DA a=T2 b=T2 dest=RAMF
+      12'h2a1: w = 122'h0a8cc3444a000000000400000000000;  // FDL13 src=ZA a=T7 sc=Y seq=CJP cc=Y_NEG cc_inv next=FDL14
+      12'h2a2: w = 122'h0a98c08c70500000000000000000000;  // d=ZERO b=T2 dest=RAMF seq=CJP cc=TRUE next=FDL15
+      12'h2a3: w = 122'h0a94c34441000000000000000000000;  // FDL14 src=ZA a=BR seq=CJP cc=Y_NEG cc_inv next=FDL16
+      12'h2a4: w = 122'h0a98c08dd5534000000000000000000;  // d=SCEXPN fn=OR src=DA a=T2 b=T2 dest=RAMF seq=CJP cc=TRUE next=FDL15
+      12'h2a5: w = 122'h0003800dd5532000000000000000000;  // FDL16 d=SCEXP fn=OR src=DA a=T2 b=T2 dest=RAMF
+      12'h2a6: w = 122'h0003800445000001000000000000000;  // FDL15 src=ZA a=T2 fm=AC1
+      12'h2a7: w = 122'h0048c08443000000800000000000000;  // src=ZA a=T0 fm=AC seq=CJP cc=TRUE next=LAST
       default: ;
     endcase
   end
@@ -738,518 +1034,518 @@ module pdp10_map (
 );
   always_comb begin
     case (op_i)
-      9'o000: addr_o = 12'h02d;
-      9'o001: addr_o = 12'h02e;
-      9'o002: addr_o = 12'h02e;
-      9'o003: addr_o = 12'h02e;
-      9'o004: addr_o = 12'h02e;
-      9'o005: addr_o = 12'h02e;
-      9'o006: addr_o = 12'h02e;
-      9'o007: addr_o = 12'h02e;
-      9'o010: addr_o = 12'h02e;
-      9'o011: addr_o = 12'h02e;
-      9'o012: addr_o = 12'h02e;
-      9'o013: addr_o = 12'h02e;
-      9'o014: addr_o = 12'h02e;
-      9'o015: addr_o = 12'h02e;
-      9'o016: addr_o = 12'h02e;
-      9'o017: addr_o = 12'h02e;
-      9'o020: addr_o = 12'h02e;
-      9'o021: addr_o = 12'h02e;
-      9'o022: addr_o = 12'h02e;
-      9'o023: addr_o = 12'h02e;
-      9'o024: addr_o = 12'h02e;
-      9'o025: addr_o = 12'h02e;
-      9'o026: addr_o = 12'h02e;
-      9'o027: addr_o = 12'h02e;
-      9'o030: addr_o = 12'h02e;
-      9'o031: addr_o = 12'h02e;
-      9'o032: addr_o = 12'h02e;
-      9'o033: addr_o = 12'h02e;
-      9'o034: addr_o = 12'h02e;
-      9'o035: addr_o = 12'h02e;
-      9'o036: addr_o = 12'h02e;
-      9'o037: addr_o = 12'h02e;
-      9'o040: addr_o = 12'h02d;
-      9'o041: addr_o = 12'h02d;
-      9'o042: addr_o = 12'h02d;
-      9'o043: addr_o = 12'h02d;
-      9'o044: addr_o = 12'h02d;
-      9'o045: addr_o = 12'h02d;
-      9'o046: addr_o = 12'h02d;
-      9'o047: addr_o = 12'h02d;
-      9'o050: addr_o = 12'h02d;
-      9'o051: addr_o = 12'h02d;
-      9'o052: addr_o = 12'h02d;
-      9'o053: addr_o = 12'h02d;
-      9'o054: addr_o = 12'h02d;
-      9'o055: addr_o = 12'h02d;
-      9'o056: addr_o = 12'h02d;
-      9'o057: addr_o = 12'h02d;
-      9'o060: addr_o = 12'h02d;
-      9'o061: addr_o = 12'h02d;
-      9'o062: addr_o = 12'h02d;
-      9'o063: addr_o = 12'h02d;
-      9'o064: addr_o = 12'h02d;
-      9'o065: addr_o = 12'h02d;
-      9'o066: addr_o = 12'h02d;
-      9'o067: addr_o = 12'h02d;
-      9'o070: addr_o = 12'h02d;
-      9'o071: addr_o = 12'h02d;
-      9'o072: addr_o = 12'h02d;
-      9'o073: addr_o = 12'h02d;
-      9'o074: addr_o = 12'h02d;
-      9'o075: addr_o = 12'h02d;
-      9'o076: addr_o = 12'h02d;
-      9'o077: addr_o = 12'h02d;
-      9'o100: addr_o = 12'h030;
-      9'o101: addr_o = 12'h030;
-      9'o102: addr_o = 12'h030;
-      9'o103: addr_o = 12'h030;
-      9'o104: addr_o = 12'h030;
-      9'o105: addr_o = 12'h030;
-      9'o106: addr_o = 12'h030;
-      9'o107: addr_o = 12'h030;
-      9'o110: addr_o = 12'h030;
-      9'o111: addr_o = 12'h030;
-      9'o112: addr_o = 12'h030;
-      9'o113: addr_o = 12'h030;
-      9'o114: addr_o = 12'h030;
-      9'o115: addr_o = 12'h030;
-      9'o116: addr_o = 12'h030;
-      9'o117: addr_o = 12'h030;
-      9'o120: addr_o = 12'h030;
-      9'o121: addr_o = 12'h030;
-      9'o122: addr_o = 12'h030;
-      9'o123: addr_o = 12'h030;
-      9'o124: addr_o = 12'h030;
-      9'o125: addr_o = 12'h030;
-      9'o126: addr_o = 12'h030;
-      9'o127: addr_o = 12'h030;
-      9'o130: addr_o = 12'h1a8;
-      9'o131: addr_o = 12'h205;
-      9'o132: addr_o = 12'h1fc;
-      9'o133: addr_o = 12'h174;
-      9'o134: addr_o = 12'h174;
-      9'o135: addr_o = 12'h17a;
-      9'o136: addr_o = 12'h174;
-      9'o137: addr_o = 12'h17a;
-      9'o140: addr_o = 12'h1a8;
-      9'o141: addr_o = 12'h1a8;
-      9'o142: addr_o = 12'h1a8;
-      9'o143: addr_o = 12'h1a8;
-      9'o144: addr_o = 12'h1a8;
-      9'o145: addr_o = 12'h1a8;
-      9'o146: addr_o = 12'h1a8;
-      9'o147: addr_o = 12'h1a8;
-      9'o150: addr_o = 12'h1aa;
-      9'o151: addr_o = 12'h1aa;
-      9'o152: addr_o = 12'h1aa;
-      9'o153: addr_o = 12'h1aa;
-      9'o154: addr_o = 12'h1aa;
-      9'o155: addr_o = 12'h1aa;
-      9'o156: addr_o = 12'h1aa;
-      9'o157: addr_o = 12'h1aa;
-      9'o160: addr_o = 12'h20d;
-      9'o161: addr_o = 12'h20d;
-      9'o162: addr_o = 12'h20d;
-      9'o163: addr_o = 12'h20d;
-      9'o164: addr_o = 12'h20d;
-      9'o165: addr_o = 12'h20d;
-      9'o166: addr_o = 12'h20d;
-      9'o167: addr_o = 12'h20d;
-      9'o170: addr_o = 12'h228;
-      9'o171: addr_o = 12'h261;
-      9'o172: addr_o = 12'h228;
-      9'o173: addr_o = 12'h228;
-      9'o174: addr_o = 12'h228;
-      9'o175: addr_o = 12'h228;
-      9'o176: addr_o = 12'h228;
-      9'o177: addr_o = 12'h228;
-      9'o200: addr_o = 12'h032;
-      9'o201: addr_o = 12'h033;
-      9'o202: addr_o = 12'h034;
-      9'o203: addr_o = 12'h035;
-      9'o204: addr_o = 12'h036;
-      9'o205: addr_o = 12'h038;
-      9'o206: addr_o = 12'h03a;
-      9'o207: addr_o = 12'h03c;
-      9'o210: addr_o = 12'h03e;
-      9'o211: addr_o = 12'h03f;
-      9'o212: addr_o = 12'h040;
-      9'o213: addr_o = 12'h041;
-      9'o214: addr_o = 12'h042;
-      9'o215: addr_o = 12'h044;
-      9'o216: addr_o = 12'h045;
-      9'o217: addr_o = 12'h047;
-      9'o220: addr_o = 12'h049;
-      9'o221: addr_o = 12'h049;
-      9'o222: addr_o = 12'h049;
-      9'o223: addr_o = 12'h049;
-      9'o224: addr_o = 12'h049;
-      9'o225: addr_o = 12'h049;
-      9'o226: addr_o = 12'h049;
-      9'o227: addr_o = 12'h049;
-      9'o230: addr_o = 12'h071;
-      9'o231: addr_o = 12'h071;
-      9'o232: addr_o = 12'h071;
-      9'o233: addr_o = 12'h071;
-      9'o234: addr_o = 12'h071;
-      9'o235: addr_o = 12'h071;
-      9'o236: addr_o = 12'h071;
-      9'o237: addr_o = 12'h071;
-      9'o240: addr_o = 12'h096;
-      9'o241: addr_o = 12'h0a1;
-      9'o242: addr_o = 12'h0a8;
-      9'o243: addr_o = 12'h0af;
-      9'o244: addr_o = 12'h0b5;
-      9'o245: addr_o = 12'h0c2;
-      9'o246: addr_o = 12'h0ca;
-      9'o247: addr_o = 12'h030;
-      9'o250: addr_o = 12'h0d2;
-      9'o251: addr_o = 12'h0d5;
-      9'o252: addr_o = 12'h0e0;
-      9'o253: addr_o = 12'h0e2;
-      9'o254: addr_o = 12'h0e4;
-      9'o255: addr_o = 12'h0ef;
-      9'o256: addr_o = 12'h0f2;
-      9'o257: addr_o = 12'h0f3;
-      9'o260: addr_o = 12'h0f4;
-      9'o261: addr_o = 12'h0f8;
-      9'o262: addr_o = 12'h0fd;
-      9'o263: addr_o = 12'h102;
-      9'o264: addr_o = 12'h106;
-      9'o265: addr_o = 12'h108;
-      9'o266: addr_o = 12'h109;
-      9'o267: addr_o = 12'h10d;
-      9'o270: addr_o = 12'h10f;
-      9'o271: addr_o = 12'h10f;
-      9'o272: addr_o = 12'h10f;
-      9'o273: addr_o = 12'h10f;
-      9'o274: addr_o = 12'h111;
-      9'o275: addr_o = 12'h111;
-      9'o276: addr_o = 12'h111;
-      9'o277: addr_o = 12'h111;
-      9'o300: addr_o = 12'h113;
-      9'o301: addr_o = 12'h113;
-      9'o302: addr_o = 12'h113;
-      9'o303: addr_o = 12'h113;
-      9'o304: addr_o = 12'h113;
-      9'o305: addr_o = 12'h113;
-      9'o306: addr_o = 12'h113;
-      9'o307: addr_o = 12'h113;
-      9'o310: addr_o = 12'h114;
-      9'o311: addr_o = 12'h114;
-      9'o312: addr_o = 12'h114;
-      9'o313: addr_o = 12'h114;
-      9'o314: addr_o = 12'h114;
-      9'o315: addr_o = 12'h114;
-      9'o316: addr_o = 12'h114;
-      9'o317: addr_o = 12'h114;
-      9'o320: addr_o = 12'h117;
-      9'o321: addr_o = 12'h117;
-      9'o322: addr_o = 12'h117;
-      9'o323: addr_o = 12'h117;
-      9'o324: addr_o = 12'h117;
-      9'o325: addr_o = 12'h117;
-      9'o326: addr_o = 12'h117;
-      9'o327: addr_o = 12'h117;
-      9'o330: addr_o = 12'h119;
-      9'o331: addr_o = 12'h119;
-      9'o332: addr_o = 12'h119;
-      9'o333: addr_o = 12'h119;
-      9'o334: addr_o = 12'h119;
-      9'o335: addr_o = 12'h119;
-      9'o336: addr_o = 12'h119;
-      9'o337: addr_o = 12'h119;
-      9'o340: addr_o = 12'h11b;
-      9'o341: addr_o = 12'h11b;
-      9'o342: addr_o = 12'h11b;
-      9'o343: addr_o = 12'h11b;
-      9'o344: addr_o = 12'h11b;
-      9'o345: addr_o = 12'h11b;
-      9'o346: addr_o = 12'h11b;
-      9'o347: addr_o = 12'h11b;
-      9'o350: addr_o = 12'h11f;
-      9'o351: addr_o = 12'h11f;
-      9'o352: addr_o = 12'h11f;
-      9'o353: addr_o = 12'h11f;
-      9'o354: addr_o = 12'h11f;
-      9'o355: addr_o = 12'h11f;
-      9'o356: addr_o = 12'h11f;
-      9'o357: addr_o = 12'h11f;
-      9'o360: addr_o = 12'h11d;
-      9'o361: addr_o = 12'h11d;
-      9'o362: addr_o = 12'h11d;
-      9'o363: addr_o = 12'h11d;
-      9'o364: addr_o = 12'h11d;
-      9'o365: addr_o = 12'h11d;
-      9'o366: addr_o = 12'h11d;
-      9'o367: addr_o = 12'h11d;
-      9'o370: addr_o = 12'h121;
-      9'o371: addr_o = 12'h121;
-      9'o372: addr_o = 12'h121;
-      9'o373: addr_o = 12'h121;
-      9'o374: addr_o = 12'h121;
-      9'o375: addr_o = 12'h121;
-      9'o376: addr_o = 12'h121;
-      9'o377: addr_o = 12'h121;
-      9'o400: addr_o = 12'h124;
-      9'o401: addr_o = 12'h124;
-      9'o402: addr_o = 12'h124;
-      9'o403: addr_o = 12'h124;
-      9'o404: addr_o = 12'h12a;
-      9'o405: addr_o = 12'h12a;
-      9'o406: addr_o = 12'h12a;
-      9'o407: addr_o = 12'h12a;
-      9'o410: addr_o = 12'h12c;
-      9'o411: addr_o = 12'h12c;
-      9'o412: addr_o = 12'h12c;
-      9'o413: addr_o = 12'h12c;
-      9'o414: addr_o = 12'h128;
-      9'o415: addr_o = 12'h128;
-      9'o416: addr_o = 12'h128;
-      9'o417: addr_o = 12'h032;
-      9'o420: addr_o = 12'h12e;
-      9'o421: addr_o = 12'h12e;
-      9'o422: addr_o = 12'h12e;
-      9'o423: addr_o = 12'h12e;
-      9'o424: addr_o = 12'h125;
-      9'o425: addr_o = 12'h125;
-      9'o426: addr_o = 12'h125;
-      9'o427: addr_o = 12'h125;
-      9'o430: addr_o = 12'h130;
-      9'o431: addr_o = 12'h130;
-      9'o432: addr_o = 12'h130;
-      9'o433: addr_o = 12'h130;
-      9'o434: addr_o = 12'h132;
-      9'o435: addr_o = 12'h132;
-      9'o436: addr_o = 12'h132;
-      9'o437: addr_o = 12'h132;
-      9'o440: addr_o = 12'h134;
-      9'o441: addr_o = 12'h134;
-      9'o442: addr_o = 12'h134;
-      9'o443: addr_o = 12'h134;
-      9'o444: addr_o = 12'h137;
-      9'o445: addr_o = 12'h137;
-      9'o446: addr_o = 12'h137;
-      9'o447: addr_o = 12'h137;
-      9'o450: addr_o = 12'h126;
-      9'o451: addr_o = 12'h126;
-      9'o452: addr_o = 12'h126;
-      9'o453: addr_o = 12'h126;
-      9'o454: addr_o = 12'h139;
-      9'o455: addr_o = 12'h139;
-      9'o456: addr_o = 12'h139;
-      9'o457: addr_o = 12'h139;
-      9'o460: addr_o = 12'h13c;
-      9'o461: addr_o = 12'h13c;
-      9'o462: addr_o = 12'h13c;
-      9'o463: addr_o = 12'h13c;
-      9'o464: addr_o = 12'h13e;
-      9'o465: addr_o = 12'h13e;
-      9'o466: addr_o = 12'h13e;
-      9'o467: addr_o = 12'h13e;
-      9'o470: addr_o = 12'h141;
-      9'o471: addr_o = 12'h141;
-      9'o472: addr_o = 12'h141;
-      9'o473: addr_o = 12'h141;
-      9'o474: addr_o = 12'h127;
-      9'o475: addr_o = 12'h127;
-      9'o476: addr_o = 12'h127;
-      9'o477: addr_o = 12'h127;
-      9'o500: addr_o = 12'h144;
-      9'o501: addr_o = 12'h144;
-      9'o502: addr_o = 12'h144;
-      9'o503: addr_o = 12'h144;
-      9'o504: addr_o = 12'h144;
-      9'o505: addr_o = 12'h144;
-      9'o506: addr_o = 12'h144;
-      9'o507: addr_o = 12'h144;
-      9'o510: addr_o = 12'h144;
-      9'o511: addr_o = 12'h144;
-      9'o512: addr_o = 12'h144;
-      9'o513: addr_o = 12'h144;
-      9'o514: addr_o = 12'h144;
-      9'o515: addr_o = 12'h144;
-      9'o516: addr_o = 12'h144;
-      9'o517: addr_o = 12'h144;
-      9'o520: addr_o = 12'h144;
-      9'o521: addr_o = 12'h144;
-      9'o522: addr_o = 12'h144;
-      9'o523: addr_o = 12'h144;
-      9'o524: addr_o = 12'h144;
-      9'o525: addr_o = 12'h144;
-      9'o526: addr_o = 12'h144;
-      9'o527: addr_o = 12'h144;
-      9'o530: addr_o = 12'h144;
-      9'o531: addr_o = 12'h144;
-      9'o532: addr_o = 12'h144;
-      9'o533: addr_o = 12'h144;
-      9'o534: addr_o = 12'h144;
-      9'o535: addr_o = 12'h144;
-      9'o536: addr_o = 12'h144;
-      9'o537: addr_o = 12'h144;
-      9'o540: addr_o = 12'h144;
-      9'o541: addr_o = 12'h144;
-      9'o542: addr_o = 12'h144;
-      9'o543: addr_o = 12'h144;
-      9'o544: addr_o = 12'h144;
-      9'o545: addr_o = 12'h144;
-      9'o546: addr_o = 12'h144;
-      9'o547: addr_o = 12'h144;
-      9'o550: addr_o = 12'h144;
-      9'o551: addr_o = 12'h144;
-      9'o552: addr_o = 12'h144;
-      9'o553: addr_o = 12'h144;
-      9'o554: addr_o = 12'h144;
-      9'o555: addr_o = 12'h144;
-      9'o556: addr_o = 12'h144;
-      9'o557: addr_o = 12'h144;
-      9'o560: addr_o = 12'h144;
-      9'o561: addr_o = 12'h144;
-      9'o562: addr_o = 12'h144;
-      9'o563: addr_o = 12'h144;
-      9'o564: addr_o = 12'h144;
-      9'o565: addr_o = 12'h144;
-      9'o566: addr_o = 12'h144;
-      9'o567: addr_o = 12'h144;
-      9'o570: addr_o = 12'h144;
-      9'o571: addr_o = 12'h144;
-      9'o572: addr_o = 12'h144;
-      9'o573: addr_o = 12'h144;
-      9'o574: addr_o = 12'h144;
-      9'o575: addr_o = 12'h144;
-      9'o576: addr_o = 12'h144;
-      9'o577: addr_o = 12'h144;
-      9'o600: addr_o = 12'h166;
-      9'o601: addr_o = 12'h166;
-      9'o602: addr_o = 12'h166;
-      9'o603: addr_o = 12'h166;
-      9'o604: addr_o = 12'h166;
-      9'o605: addr_o = 12'h166;
-      9'o606: addr_o = 12'h166;
-      9'o607: addr_o = 12'h166;
-      9'o610: addr_o = 12'h166;
-      9'o611: addr_o = 12'h166;
-      9'o612: addr_o = 12'h166;
-      9'o613: addr_o = 12'h166;
-      9'o614: addr_o = 12'h166;
-      9'o615: addr_o = 12'h166;
-      9'o616: addr_o = 12'h166;
-      9'o617: addr_o = 12'h166;
-      9'o620: addr_o = 12'h166;
-      9'o621: addr_o = 12'h166;
-      9'o622: addr_o = 12'h166;
-      9'o623: addr_o = 12'h166;
-      9'o624: addr_o = 12'h166;
-      9'o625: addr_o = 12'h166;
-      9'o626: addr_o = 12'h166;
-      9'o627: addr_o = 12'h166;
-      9'o630: addr_o = 12'h166;
-      9'o631: addr_o = 12'h166;
-      9'o632: addr_o = 12'h166;
-      9'o633: addr_o = 12'h166;
-      9'o634: addr_o = 12'h166;
-      9'o635: addr_o = 12'h166;
-      9'o636: addr_o = 12'h166;
-      9'o637: addr_o = 12'h166;
-      9'o640: addr_o = 12'h166;
-      9'o641: addr_o = 12'h166;
-      9'o642: addr_o = 12'h166;
-      9'o643: addr_o = 12'h166;
-      9'o644: addr_o = 12'h166;
-      9'o645: addr_o = 12'h166;
-      9'o646: addr_o = 12'h166;
-      9'o647: addr_o = 12'h166;
-      9'o650: addr_o = 12'h166;
-      9'o651: addr_o = 12'h166;
-      9'o652: addr_o = 12'h166;
-      9'o653: addr_o = 12'h166;
-      9'o654: addr_o = 12'h166;
-      9'o655: addr_o = 12'h166;
-      9'o656: addr_o = 12'h166;
-      9'o657: addr_o = 12'h166;
-      9'o660: addr_o = 12'h166;
-      9'o661: addr_o = 12'h166;
-      9'o662: addr_o = 12'h166;
-      9'o663: addr_o = 12'h166;
-      9'o664: addr_o = 12'h166;
-      9'o665: addr_o = 12'h166;
-      9'o666: addr_o = 12'h166;
-      9'o667: addr_o = 12'h166;
-      9'o670: addr_o = 12'h166;
-      9'o671: addr_o = 12'h166;
-      9'o672: addr_o = 12'h166;
-      9'o673: addr_o = 12'h166;
-      9'o674: addr_o = 12'h166;
-      9'o675: addr_o = 12'h166;
-      9'o676: addr_o = 12'h166;
-      9'o677: addr_o = 12'h166;
-      9'o700: addr_o = 12'h18c;
-      9'o701: addr_o = 12'h18c;
-      9'o702: addr_o = 12'h18c;
-      9'o703: addr_o = 12'h18c;
-      9'o704: addr_o = 12'h18c;
-      9'o705: addr_o = 12'h18c;
-      9'o706: addr_o = 12'h18c;
-      9'o707: addr_o = 12'h18c;
-      9'o710: addr_o = 12'h18c;
-      9'o711: addr_o = 12'h18c;
-      9'o712: addr_o = 12'h18c;
-      9'o713: addr_o = 12'h18c;
-      9'o714: addr_o = 12'h18c;
-      9'o715: addr_o = 12'h18c;
-      9'o716: addr_o = 12'h18c;
-      9'o717: addr_o = 12'h18c;
-      9'o720: addr_o = 12'h18c;
-      9'o721: addr_o = 12'h18c;
-      9'o722: addr_o = 12'h18c;
-      9'o723: addr_o = 12'h18c;
-      9'o724: addr_o = 12'h18c;
-      9'o725: addr_o = 12'h18c;
-      9'o726: addr_o = 12'h18c;
-      9'o727: addr_o = 12'h18c;
-      9'o730: addr_o = 12'h18c;
-      9'o731: addr_o = 12'h18c;
-      9'o732: addr_o = 12'h18c;
-      9'o733: addr_o = 12'h18c;
-      9'o734: addr_o = 12'h18c;
-      9'o735: addr_o = 12'h18c;
-      9'o736: addr_o = 12'h18c;
-      9'o737: addr_o = 12'h18c;
-      9'o740: addr_o = 12'h18c;
-      9'o741: addr_o = 12'h18c;
-      9'o742: addr_o = 12'h18c;
-      9'o743: addr_o = 12'h18c;
-      9'o744: addr_o = 12'h18c;
-      9'o745: addr_o = 12'h18c;
-      9'o746: addr_o = 12'h18c;
-      9'o747: addr_o = 12'h18c;
-      9'o750: addr_o = 12'h18c;
-      9'o751: addr_o = 12'h18c;
-      9'o752: addr_o = 12'h18c;
-      9'o753: addr_o = 12'h18c;
-      9'o754: addr_o = 12'h18c;
-      9'o755: addr_o = 12'h18c;
-      9'o756: addr_o = 12'h18c;
-      9'o757: addr_o = 12'h18c;
-      9'o760: addr_o = 12'h18c;
-      9'o761: addr_o = 12'h18c;
-      9'o762: addr_o = 12'h18c;
-      9'o763: addr_o = 12'h18c;
-      9'o764: addr_o = 12'h18c;
-      9'o765: addr_o = 12'h18c;
-      9'o766: addr_o = 12'h18c;
-      9'o767: addr_o = 12'h18c;
-      9'o770: addr_o = 12'h18c;
-      9'o771: addr_o = 12'h18c;
-      9'o772: addr_o = 12'h18c;
-      9'o773: addr_o = 12'h18c;
-      9'o774: addr_o = 12'h18c;
-      9'o775: addr_o = 12'h18c;
-      9'o776: addr_o = 12'h18c;
-      9'o777: addr_o = 12'h18c;
+      9'o000: addr_o = 12'h031;
+      9'o001: addr_o = 12'h032;
+      9'o002: addr_o = 12'h032;
+      9'o003: addr_o = 12'h032;
+      9'o004: addr_o = 12'h032;
+      9'o005: addr_o = 12'h032;
+      9'o006: addr_o = 12'h032;
+      9'o007: addr_o = 12'h032;
+      9'o010: addr_o = 12'h032;
+      9'o011: addr_o = 12'h032;
+      9'o012: addr_o = 12'h032;
+      9'o013: addr_o = 12'h032;
+      9'o014: addr_o = 12'h032;
+      9'o015: addr_o = 12'h032;
+      9'o016: addr_o = 12'h032;
+      9'o017: addr_o = 12'h032;
+      9'o020: addr_o = 12'h032;
+      9'o021: addr_o = 12'h032;
+      9'o022: addr_o = 12'h032;
+      9'o023: addr_o = 12'h032;
+      9'o024: addr_o = 12'h032;
+      9'o025: addr_o = 12'h032;
+      9'o026: addr_o = 12'h032;
+      9'o027: addr_o = 12'h032;
+      9'o030: addr_o = 12'h032;
+      9'o031: addr_o = 12'h032;
+      9'o032: addr_o = 12'h032;
+      9'o033: addr_o = 12'h032;
+      9'o034: addr_o = 12'h032;
+      9'o035: addr_o = 12'h032;
+      9'o036: addr_o = 12'h032;
+      9'o037: addr_o = 12'h032;
+      9'o040: addr_o = 12'h031;
+      9'o041: addr_o = 12'h031;
+      9'o042: addr_o = 12'h031;
+      9'o043: addr_o = 12'h031;
+      9'o044: addr_o = 12'h031;
+      9'o045: addr_o = 12'h031;
+      9'o046: addr_o = 12'h031;
+      9'o047: addr_o = 12'h031;
+      9'o050: addr_o = 12'h031;
+      9'o051: addr_o = 12'h031;
+      9'o052: addr_o = 12'h031;
+      9'o053: addr_o = 12'h031;
+      9'o054: addr_o = 12'h031;
+      9'o055: addr_o = 12'h031;
+      9'o056: addr_o = 12'h031;
+      9'o057: addr_o = 12'h031;
+      9'o060: addr_o = 12'h031;
+      9'o061: addr_o = 12'h031;
+      9'o062: addr_o = 12'h031;
+      9'o063: addr_o = 12'h031;
+      9'o064: addr_o = 12'h031;
+      9'o065: addr_o = 12'h031;
+      9'o066: addr_o = 12'h031;
+      9'o067: addr_o = 12'h031;
+      9'o070: addr_o = 12'h031;
+      9'o071: addr_o = 12'h031;
+      9'o072: addr_o = 12'h031;
+      9'o073: addr_o = 12'h031;
+      9'o074: addr_o = 12'h031;
+      9'o075: addr_o = 12'h031;
+      9'o076: addr_o = 12'h031;
+      9'o077: addr_o = 12'h031;
+      9'o100: addr_o = 12'h034;
+      9'o101: addr_o = 12'h034;
+      9'o102: addr_o = 12'h034;
+      9'o103: addr_o = 12'h034;
+      9'o104: addr_o = 12'h034;
+      9'o105: addr_o = 12'h034;
+      9'o106: addr_o = 12'h034;
+      9'o107: addr_o = 12'h034;
+      9'o110: addr_o = 12'h034;
+      9'o111: addr_o = 12'h034;
+      9'o112: addr_o = 12'h034;
+      9'o113: addr_o = 12'h034;
+      9'o114: addr_o = 12'h034;
+      9'o115: addr_o = 12'h034;
+      9'o116: addr_o = 12'h034;
+      9'o117: addr_o = 12'h034;
+      9'o120: addr_o = 12'h034;
+      9'o121: addr_o = 12'h034;
+      9'o122: addr_o = 12'h034;
+      9'o123: addr_o = 12'h034;
+      9'o124: addr_o = 12'h034;
+      9'o125: addr_o = 12'h034;
+      9'o126: addr_o = 12'h034;
+      9'o127: addr_o = 12'h034;
+      9'o130: addr_o = 12'h1ac;
+      9'o131: addr_o = 12'h209;
+      9'o132: addr_o = 12'h200;
+      9'o133: addr_o = 12'h178;
+      9'o134: addr_o = 12'h178;
+      9'o135: addr_o = 12'h17e;
+      9'o136: addr_o = 12'h178;
+      9'o137: addr_o = 12'h17e;
+      9'o140: addr_o = 12'h1ac;
+      9'o141: addr_o = 12'h1ac;
+      9'o142: addr_o = 12'h1ac;
+      9'o143: addr_o = 12'h1ac;
+      9'o144: addr_o = 12'h1ac;
+      9'o145: addr_o = 12'h1ac;
+      9'o146: addr_o = 12'h1ac;
+      9'o147: addr_o = 12'h1ac;
+      9'o150: addr_o = 12'h1ae;
+      9'o151: addr_o = 12'h1ae;
+      9'o152: addr_o = 12'h1ae;
+      9'o153: addr_o = 12'h1ae;
+      9'o154: addr_o = 12'h1ae;
+      9'o155: addr_o = 12'h1ae;
+      9'o156: addr_o = 12'h1ae;
+      9'o157: addr_o = 12'h1ae;
+      9'o160: addr_o = 12'h211;
+      9'o161: addr_o = 12'h211;
+      9'o162: addr_o = 12'h211;
+      9'o163: addr_o = 12'h211;
+      9'o164: addr_o = 12'h211;
+      9'o165: addr_o = 12'h211;
+      9'o166: addr_o = 12'h211;
+      9'o167: addr_o = 12'h211;
+      9'o170: addr_o = 12'h22c;
+      9'o171: addr_o = 12'h265;
+      9'o172: addr_o = 12'h22c;
+      9'o173: addr_o = 12'h22c;
+      9'o174: addr_o = 12'h22c;
+      9'o175: addr_o = 12'h22c;
+      9'o176: addr_o = 12'h22c;
+      9'o177: addr_o = 12'h22c;
+      9'o200: addr_o = 12'h036;
+      9'o201: addr_o = 12'h037;
+      9'o202: addr_o = 12'h038;
+      9'o203: addr_o = 12'h039;
+      9'o204: addr_o = 12'h03a;
+      9'o205: addr_o = 12'h03c;
+      9'o206: addr_o = 12'h03e;
+      9'o207: addr_o = 12'h040;
+      9'o210: addr_o = 12'h042;
+      9'o211: addr_o = 12'h043;
+      9'o212: addr_o = 12'h044;
+      9'o213: addr_o = 12'h045;
+      9'o214: addr_o = 12'h046;
+      9'o215: addr_o = 12'h048;
+      9'o216: addr_o = 12'h049;
+      9'o217: addr_o = 12'h04b;
+      9'o220: addr_o = 12'h04d;
+      9'o221: addr_o = 12'h04d;
+      9'o222: addr_o = 12'h04d;
+      9'o223: addr_o = 12'h04d;
+      9'o224: addr_o = 12'h04d;
+      9'o225: addr_o = 12'h04d;
+      9'o226: addr_o = 12'h04d;
+      9'o227: addr_o = 12'h04d;
+      9'o230: addr_o = 12'h075;
+      9'o231: addr_o = 12'h075;
+      9'o232: addr_o = 12'h075;
+      9'o233: addr_o = 12'h075;
+      9'o234: addr_o = 12'h075;
+      9'o235: addr_o = 12'h075;
+      9'o236: addr_o = 12'h075;
+      9'o237: addr_o = 12'h075;
+      9'o240: addr_o = 12'h09a;
+      9'o241: addr_o = 12'h0a5;
+      9'o242: addr_o = 12'h0ac;
+      9'o243: addr_o = 12'h0b3;
+      9'o244: addr_o = 12'h0b9;
+      9'o245: addr_o = 12'h0c6;
+      9'o246: addr_o = 12'h0ce;
+      9'o247: addr_o = 12'h034;
+      9'o250: addr_o = 12'h0d6;
+      9'o251: addr_o = 12'h0d9;
+      9'o252: addr_o = 12'h0e4;
+      9'o253: addr_o = 12'h0e6;
+      9'o254: addr_o = 12'h0e8;
+      9'o255: addr_o = 12'h0f3;
+      9'o256: addr_o = 12'h0f6;
+      9'o257: addr_o = 12'h0f7;
+      9'o260: addr_o = 12'h0f8;
+      9'o261: addr_o = 12'h0fc;
+      9'o262: addr_o = 12'h101;
+      9'o263: addr_o = 12'h106;
+      9'o264: addr_o = 12'h10a;
+      9'o265: addr_o = 12'h10c;
+      9'o266: addr_o = 12'h10d;
+      9'o267: addr_o = 12'h111;
+      9'o270: addr_o = 12'h113;
+      9'o271: addr_o = 12'h113;
+      9'o272: addr_o = 12'h113;
+      9'o273: addr_o = 12'h113;
+      9'o274: addr_o = 12'h115;
+      9'o275: addr_o = 12'h115;
+      9'o276: addr_o = 12'h115;
+      9'o277: addr_o = 12'h115;
+      9'o300: addr_o = 12'h117;
+      9'o301: addr_o = 12'h117;
+      9'o302: addr_o = 12'h117;
+      9'o303: addr_o = 12'h117;
+      9'o304: addr_o = 12'h117;
+      9'o305: addr_o = 12'h117;
+      9'o306: addr_o = 12'h117;
+      9'o307: addr_o = 12'h117;
+      9'o310: addr_o = 12'h118;
+      9'o311: addr_o = 12'h118;
+      9'o312: addr_o = 12'h118;
+      9'o313: addr_o = 12'h118;
+      9'o314: addr_o = 12'h118;
+      9'o315: addr_o = 12'h118;
+      9'o316: addr_o = 12'h118;
+      9'o317: addr_o = 12'h118;
+      9'o320: addr_o = 12'h11b;
+      9'o321: addr_o = 12'h11b;
+      9'o322: addr_o = 12'h11b;
+      9'o323: addr_o = 12'h11b;
+      9'o324: addr_o = 12'h11b;
+      9'o325: addr_o = 12'h11b;
+      9'o326: addr_o = 12'h11b;
+      9'o327: addr_o = 12'h11b;
+      9'o330: addr_o = 12'h11d;
+      9'o331: addr_o = 12'h11d;
+      9'o332: addr_o = 12'h11d;
+      9'o333: addr_o = 12'h11d;
+      9'o334: addr_o = 12'h11d;
+      9'o335: addr_o = 12'h11d;
+      9'o336: addr_o = 12'h11d;
+      9'o337: addr_o = 12'h11d;
+      9'o340: addr_o = 12'h11f;
+      9'o341: addr_o = 12'h11f;
+      9'o342: addr_o = 12'h11f;
+      9'o343: addr_o = 12'h11f;
+      9'o344: addr_o = 12'h11f;
+      9'o345: addr_o = 12'h11f;
+      9'o346: addr_o = 12'h11f;
+      9'o347: addr_o = 12'h11f;
+      9'o350: addr_o = 12'h123;
+      9'o351: addr_o = 12'h123;
+      9'o352: addr_o = 12'h123;
+      9'o353: addr_o = 12'h123;
+      9'o354: addr_o = 12'h123;
+      9'o355: addr_o = 12'h123;
+      9'o356: addr_o = 12'h123;
+      9'o357: addr_o = 12'h123;
+      9'o360: addr_o = 12'h121;
+      9'o361: addr_o = 12'h121;
+      9'o362: addr_o = 12'h121;
+      9'o363: addr_o = 12'h121;
+      9'o364: addr_o = 12'h121;
+      9'o365: addr_o = 12'h121;
+      9'o366: addr_o = 12'h121;
+      9'o367: addr_o = 12'h121;
+      9'o370: addr_o = 12'h125;
+      9'o371: addr_o = 12'h125;
+      9'o372: addr_o = 12'h125;
+      9'o373: addr_o = 12'h125;
+      9'o374: addr_o = 12'h125;
+      9'o375: addr_o = 12'h125;
+      9'o376: addr_o = 12'h125;
+      9'o377: addr_o = 12'h125;
+      9'o400: addr_o = 12'h128;
+      9'o401: addr_o = 12'h128;
+      9'o402: addr_o = 12'h128;
+      9'o403: addr_o = 12'h128;
+      9'o404: addr_o = 12'h12e;
+      9'o405: addr_o = 12'h12e;
+      9'o406: addr_o = 12'h12e;
+      9'o407: addr_o = 12'h12e;
+      9'o410: addr_o = 12'h130;
+      9'o411: addr_o = 12'h130;
+      9'o412: addr_o = 12'h130;
+      9'o413: addr_o = 12'h130;
+      9'o414: addr_o = 12'h12c;
+      9'o415: addr_o = 12'h12c;
+      9'o416: addr_o = 12'h12c;
+      9'o417: addr_o = 12'h036;
+      9'o420: addr_o = 12'h132;
+      9'o421: addr_o = 12'h132;
+      9'o422: addr_o = 12'h132;
+      9'o423: addr_o = 12'h132;
+      9'o424: addr_o = 12'h129;
+      9'o425: addr_o = 12'h129;
+      9'o426: addr_o = 12'h129;
+      9'o427: addr_o = 12'h129;
+      9'o430: addr_o = 12'h134;
+      9'o431: addr_o = 12'h134;
+      9'o432: addr_o = 12'h134;
+      9'o433: addr_o = 12'h134;
+      9'o434: addr_o = 12'h136;
+      9'o435: addr_o = 12'h136;
+      9'o436: addr_o = 12'h136;
+      9'o437: addr_o = 12'h136;
+      9'o440: addr_o = 12'h138;
+      9'o441: addr_o = 12'h138;
+      9'o442: addr_o = 12'h138;
+      9'o443: addr_o = 12'h138;
+      9'o444: addr_o = 12'h13b;
+      9'o445: addr_o = 12'h13b;
+      9'o446: addr_o = 12'h13b;
+      9'o447: addr_o = 12'h13b;
+      9'o450: addr_o = 12'h12a;
+      9'o451: addr_o = 12'h12a;
+      9'o452: addr_o = 12'h12a;
+      9'o453: addr_o = 12'h12a;
+      9'o454: addr_o = 12'h13d;
+      9'o455: addr_o = 12'h13d;
+      9'o456: addr_o = 12'h13d;
+      9'o457: addr_o = 12'h13d;
+      9'o460: addr_o = 12'h140;
+      9'o461: addr_o = 12'h140;
+      9'o462: addr_o = 12'h140;
+      9'o463: addr_o = 12'h140;
+      9'o464: addr_o = 12'h142;
+      9'o465: addr_o = 12'h142;
+      9'o466: addr_o = 12'h142;
+      9'o467: addr_o = 12'h142;
+      9'o470: addr_o = 12'h145;
+      9'o471: addr_o = 12'h145;
+      9'o472: addr_o = 12'h145;
+      9'o473: addr_o = 12'h145;
+      9'o474: addr_o = 12'h12b;
+      9'o475: addr_o = 12'h12b;
+      9'o476: addr_o = 12'h12b;
+      9'o477: addr_o = 12'h12b;
+      9'o500: addr_o = 12'h148;
+      9'o501: addr_o = 12'h148;
+      9'o502: addr_o = 12'h148;
+      9'o503: addr_o = 12'h148;
+      9'o504: addr_o = 12'h148;
+      9'o505: addr_o = 12'h148;
+      9'o506: addr_o = 12'h148;
+      9'o507: addr_o = 12'h148;
+      9'o510: addr_o = 12'h148;
+      9'o511: addr_o = 12'h148;
+      9'o512: addr_o = 12'h148;
+      9'o513: addr_o = 12'h148;
+      9'o514: addr_o = 12'h148;
+      9'o515: addr_o = 12'h148;
+      9'o516: addr_o = 12'h148;
+      9'o517: addr_o = 12'h148;
+      9'o520: addr_o = 12'h148;
+      9'o521: addr_o = 12'h148;
+      9'o522: addr_o = 12'h148;
+      9'o523: addr_o = 12'h148;
+      9'o524: addr_o = 12'h148;
+      9'o525: addr_o = 12'h148;
+      9'o526: addr_o = 12'h148;
+      9'o527: addr_o = 12'h148;
+      9'o530: addr_o = 12'h148;
+      9'o531: addr_o = 12'h148;
+      9'o532: addr_o = 12'h148;
+      9'o533: addr_o = 12'h148;
+      9'o534: addr_o = 12'h148;
+      9'o535: addr_o = 12'h148;
+      9'o536: addr_o = 12'h148;
+      9'o537: addr_o = 12'h148;
+      9'o540: addr_o = 12'h148;
+      9'o541: addr_o = 12'h148;
+      9'o542: addr_o = 12'h148;
+      9'o543: addr_o = 12'h148;
+      9'o544: addr_o = 12'h148;
+      9'o545: addr_o = 12'h148;
+      9'o546: addr_o = 12'h148;
+      9'o547: addr_o = 12'h148;
+      9'o550: addr_o = 12'h148;
+      9'o551: addr_o = 12'h148;
+      9'o552: addr_o = 12'h148;
+      9'o553: addr_o = 12'h148;
+      9'o554: addr_o = 12'h148;
+      9'o555: addr_o = 12'h148;
+      9'o556: addr_o = 12'h148;
+      9'o557: addr_o = 12'h148;
+      9'o560: addr_o = 12'h148;
+      9'o561: addr_o = 12'h148;
+      9'o562: addr_o = 12'h148;
+      9'o563: addr_o = 12'h148;
+      9'o564: addr_o = 12'h148;
+      9'o565: addr_o = 12'h148;
+      9'o566: addr_o = 12'h148;
+      9'o567: addr_o = 12'h148;
+      9'o570: addr_o = 12'h148;
+      9'o571: addr_o = 12'h148;
+      9'o572: addr_o = 12'h148;
+      9'o573: addr_o = 12'h148;
+      9'o574: addr_o = 12'h148;
+      9'o575: addr_o = 12'h148;
+      9'o576: addr_o = 12'h148;
+      9'o577: addr_o = 12'h148;
+      9'o600: addr_o = 12'h16a;
+      9'o601: addr_o = 12'h16a;
+      9'o602: addr_o = 12'h16a;
+      9'o603: addr_o = 12'h16a;
+      9'o604: addr_o = 12'h16a;
+      9'o605: addr_o = 12'h16a;
+      9'o606: addr_o = 12'h16a;
+      9'o607: addr_o = 12'h16a;
+      9'o610: addr_o = 12'h16a;
+      9'o611: addr_o = 12'h16a;
+      9'o612: addr_o = 12'h16a;
+      9'o613: addr_o = 12'h16a;
+      9'o614: addr_o = 12'h16a;
+      9'o615: addr_o = 12'h16a;
+      9'o616: addr_o = 12'h16a;
+      9'o617: addr_o = 12'h16a;
+      9'o620: addr_o = 12'h16a;
+      9'o621: addr_o = 12'h16a;
+      9'o622: addr_o = 12'h16a;
+      9'o623: addr_o = 12'h16a;
+      9'o624: addr_o = 12'h16a;
+      9'o625: addr_o = 12'h16a;
+      9'o626: addr_o = 12'h16a;
+      9'o627: addr_o = 12'h16a;
+      9'o630: addr_o = 12'h16a;
+      9'o631: addr_o = 12'h16a;
+      9'o632: addr_o = 12'h16a;
+      9'o633: addr_o = 12'h16a;
+      9'o634: addr_o = 12'h16a;
+      9'o635: addr_o = 12'h16a;
+      9'o636: addr_o = 12'h16a;
+      9'o637: addr_o = 12'h16a;
+      9'o640: addr_o = 12'h16a;
+      9'o641: addr_o = 12'h16a;
+      9'o642: addr_o = 12'h16a;
+      9'o643: addr_o = 12'h16a;
+      9'o644: addr_o = 12'h16a;
+      9'o645: addr_o = 12'h16a;
+      9'o646: addr_o = 12'h16a;
+      9'o647: addr_o = 12'h16a;
+      9'o650: addr_o = 12'h16a;
+      9'o651: addr_o = 12'h16a;
+      9'o652: addr_o = 12'h16a;
+      9'o653: addr_o = 12'h16a;
+      9'o654: addr_o = 12'h16a;
+      9'o655: addr_o = 12'h16a;
+      9'o656: addr_o = 12'h16a;
+      9'o657: addr_o = 12'h16a;
+      9'o660: addr_o = 12'h16a;
+      9'o661: addr_o = 12'h16a;
+      9'o662: addr_o = 12'h16a;
+      9'o663: addr_o = 12'h16a;
+      9'o664: addr_o = 12'h16a;
+      9'o665: addr_o = 12'h16a;
+      9'o666: addr_o = 12'h16a;
+      9'o667: addr_o = 12'h16a;
+      9'o670: addr_o = 12'h16a;
+      9'o671: addr_o = 12'h16a;
+      9'o672: addr_o = 12'h16a;
+      9'o673: addr_o = 12'h16a;
+      9'o674: addr_o = 12'h16a;
+      9'o675: addr_o = 12'h16a;
+      9'o676: addr_o = 12'h16a;
+      9'o677: addr_o = 12'h16a;
+      9'o700: addr_o = 12'h190;
+      9'o701: addr_o = 12'h190;
+      9'o702: addr_o = 12'h190;
+      9'o703: addr_o = 12'h190;
+      9'o704: addr_o = 12'h190;
+      9'o705: addr_o = 12'h190;
+      9'o706: addr_o = 12'h190;
+      9'o707: addr_o = 12'h190;
+      9'o710: addr_o = 12'h190;
+      9'o711: addr_o = 12'h190;
+      9'o712: addr_o = 12'h190;
+      9'o713: addr_o = 12'h190;
+      9'o714: addr_o = 12'h190;
+      9'o715: addr_o = 12'h190;
+      9'o716: addr_o = 12'h190;
+      9'o717: addr_o = 12'h190;
+      9'o720: addr_o = 12'h190;
+      9'o721: addr_o = 12'h190;
+      9'o722: addr_o = 12'h190;
+      9'o723: addr_o = 12'h190;
+      9'o724: addr_o = 12'h190;
+      9'o725: addr_o = 12'h190;
+      9'o726: addr_o = 12'h190;
+      9'o727: addr_o = 12'h190;
+      9'o730: addr_o = 12'h190;
+      9'o731: addr_o = 12'h190;
+      9'o732: addr_o = 12'h190;
+      9'o733: addr_o = 12'h190;
+      9'o734: addr_o = 12'h190;
+      9'o735: addr_o = 12'h190;
+      9'o736: addr_o = 12'h190;
+      9'o737: addr_o = 12'h190;
+      9'o740: addr_o = 12'h190;
+      9'o741: addr_o = 12'h190;
+      9'o742: addr_o = 12'h190;
+      9'o743: addr_o = 12'h190;
+      9'o744: addr_o = 12'h190;
+      9'o745: addr_o = 12'h190;
+      9'o746: addr_o = 12'h190;
+      9'o747: addr_o = 12'h190;
+      9'o750: addr_o = 12'h190;
+      9'o751: addr_o = 12'h190;
+      9'o752: addr_o = 12'h190;
+      9'o753: addr_o = 12'h190;
+      9'o754: addr_o = 12'h190;
+      9'o755: addr_o = 12'h190;
+      9'o756: addr_o = 12'h190;
+      9'o757: addr_o = 12'h190;
+      9'o760: addr_o = 12'h190;
+      9'o761: addr_o = 12'h190;
+      9'o762: addr_o = 12'h190;
+      9'o763: addr_o = 12'h190;
+      9'o764: addr_o = 12'h190;
+      9'o765: addr_o = 12'h190;
+      9'o766: addr_o = 12'h190;
+      9'o767: addr_o = 12'h190;
+      9'o770: addr_o = 12'h190;
+      9'o771: addr_o = 12'h190;
+      9'o772: addr_o = 12'h190;
+      9'o773: addr_o = 12'h190;
+      9'o774: addr_o = 12'h190;
+      9'o775: addr_o = 12'h190;
+      9'o776: addr_o = 12'h190;
+      9'o777: addr_o = 12'h190;
       default: addr_o = 12'h000;
     endcase
   end

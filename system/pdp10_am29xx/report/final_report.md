@@ -1,6 +1,6 @@
 # Verification report — PDP-10 (KA10) Am29xx reconstruction
 
-Date: 2026-12-10. Issue [hevangel/ai_engineer#469](https://github.com/hevangel/ai_engineer/issues/469).
+Date: 2026-12-10, DEC diagnostics added 2026-12-12. Issue [hevangel/ai_engineer#469](https://github.com/hevangel/ai_engineer/issues/469).
 
 ## Reference
 
@@ -20,6 +20,15 @@ result in this report.
 * the accumulators and every 64-word block of memory that the program image
   touches.
 
+The second reference is DEC's own **KA10 processor diagnostics**
+(MAINDEC-10-DAKAA..DAKDB, January 1977, from the KLAD pack hosted at
+[pdp-10.trailing-edge.com](https://pdp-10.trailing-edge.com/klad_sources/index.html)),
+which check their own results and halt or print a fault report. Their
+assembled MACRO-10 listings are fetched at test time (they are DEC
+software and not stored here) and turned into memory images by
+`scripts/lst10img.py`; the diagnostics from DAKAI on run under DEC's
+Subroutine Program (MAINDEC-10-DDQDA, SUBRTN), loaded the same way.
+
 ## Results
 
 | Check | Command | Result |
@@ -30,7 +39,9 @@ result in this report.
 | Random floating-point instructions vs SIMH | `gen_fuzz.py SEED 1 --groups fp`, seeds 1-1800 | 1,800 / 1,800 identical |
 | Random floating-point programs vs SIMH | `gen_fuzz.py SEED 200 --groups fp`, seeds 1-40 | 40 / 40 identical |
 | Random mixed programs vs SIMH | all groups, 300 instructions, seeds 1-20 | 20 / 20 identical |
-| Synthesis | `sh scripts/run_synth.sh` | 20,832 cells, 648 latch bits (the nine slices' A/B latches), `check` clean, Yosys 0.33 |
+| DEC KA10 diagnostics | `sh scripts/run_diags.sh` | 21 / 21 PASS in 2 min 59 s (table below) |
+| Mutation check | JFFO of zero made to store ones in AC+1 | DAKAM reports `C(AC+1) FAILED`, fault AM30101; microcode restored |
+| Synthesis | `sh scripts/run_synth.sh` | 21,106 cells, 648 latch bits (the nine slices' A/B latches), `check` clean, Yosys 0.33 |
 | Front panel | `sh scripts/run_panel.sh`, LOAD DEMO, START, type `hi` | banner, 1!..12!, H(10) × 1000 = 2928 and the echo on the teletype |
 | Waveform | `Vpdp10_am29xx --fst work/waveform.fst --fst-cycles 4000` | FST written |
 
@@ -48,8 +59,9 @@ groups (move, boolean, half-word, test, arithmetic, jumps, multiply/divide,
 shifts, bytes, stack, misc) plus `fp`. Its floating-point operands are mostly
 normalized numbers, with zeros, random words, unnormalized fractions, extreme
 exponents and negative words with a zero fraction mixed in. `scripts/run_all.sh`
-runs lint, the build, the directed tests, the fuzz sweep and synthesis, and
-ends with "regression complete".
+runs lint, the build, the directed tests, DEC's diagnostics, the fuzz sweep
+and synthesis, and ends with "regression complete" (7 min 34 s on
+2026-12-12).
 
 The generator lays code out from 1000 to 1777, so a program holds at most
 448 instructions; `gen_fuzz.py` now refuses larger counts. An earlier
@@ -60,6 +72,25 @@ one with a word whose indirect bit pointed back into the accumulators.
 Either way the program could build an endless indirect chain, which hangs
 SIMH, the RTL and a real KA10 alike. Direct data addresses now stay in
 2000-2037. Both faults were in the generator, not the machine.
+
+| Diagnostic | Content | Result |
+| --- | --- | --- |
+| DAKAA-DAKAG | basic instruction diagnostics 1-7 (stand-alone) | 3 iterations each, ending at the planted HALT; identical to SIMH instruction by instruction |
+| DAKAH | basic instruction diagnostic 8: APR, PI, clock, non-existent memory, protection, user mode | 3 iterations with 128K words and host clock ticks (RTL only: SIMH's clock is wall time; SIMH also completes 3 iterations at 128K) |
+| DAKAI-DAKAM | basic instruction diagnostics 9-13 (9 and 10: shift and rotate), under SUBRTN | 262-489 error-free passes each in 30 M microcycles |
+| DAKBA-DAKBC | basic instruction reliability tests 1-3, under SUBRTN | 3-6 error-free passes |
+| DAKCA, DAKCB | advanced instruction diagnostics (FSC, FAD/FSB, UFA; FMP/FDV, DFN) | 378 and 726 error-free passes |
+| DAKDA | arithmetic reliability diagnostic | 2 error-free passes |
+| DAKDB | random instruction reliability diagnostic | 406 error-free passes |
+| DAKBD | reliability test 4 (memory and both modes) | stops in the Subroutine Program's memory sizing with "NON-EX MEMORY"; SIMH stops identically (teletype output equal line for line), so this is a configuration question shared with the reference, not an RTL difference |
+
+The stand-alone diagnostics are started at 30000 with MONTEN set (as if
+DIAMON had loaded them), three iterations, and RETURN pointed at a HALT at
+27000. Under SUBRTN the programs run forever; errors are reported on the
+teletype, so a pass is "at least two passes counted in PASCNT and nothing
+printed after the banner". The diagnostics read the line clock (SIMH's runs
+from wall time), so those under SUBRTN are compared by their own checks,
+not in lockstep.
 
 ## Findings
 
@@ -104,6 +135,26 @@ tool, not by reading the RTL.
 11. **Yosys 0.33.** The byte-mask loop's `int'()` cast was rejected; it now
     compares a sized cast of the loop index.
 
+Found by DEC's diagnostics after the first report (post-mortem in
+[failure_notes/2026-12-12-pdp10-ka10-nxm-and-parity-flag.md](../../../failure_notes/2026-12-12-pdp10-ka10-nxm-and-parity-flag.md)):
+
+12. **Non-existent memory was not modelled.** Core was always 256K words and
+    the NXM flag was never set; DAKAH's MOD53 halts. Memory size is now
+    selectable (`mem_size_i`, `--memk`), and a reference above it sets the
+    flag and abandons the instruction as SIMH does (A9). A failed read in
+    user mode outside the relocation limits now aborts the same way (before,
+    only failed writes were caught).
+13. **Fetch failure skipped the interrupt.** With the abort going straight
+    to LAST, a failed instruction fetch refetched forever instead of taking
+    the APR interrupt (DAKAH MOD180). Fetch failures now go through FABORT,
+    which takes a pending interrupt first, as SIMH's fetch does.
+14. **CPA parity-interrupt enable missing from PI.** CONO PI bits 21/20 and
+    CONI PI bit 20 (DAKAH MOD60) are now a flag (A10).
+15. **Listing extraction.** Two first attempts failed in the tooling, not the
+    machine: lines flagged with MACRO-10 error letters ("6298Q") were
+    skipped, leaving zero words in DAKAC; and the Subroutine Program's
+    listing holds a second, user-mode assembly that had to be cut off.
+
 ## SIMH behaviours reproduced, and ones avoided
 
 * ASH and ASHC detect overflow with 64-bit C shifts, which lose bits for
@@ -121,9 +172,9 @@ tool, not by reading the RTL.
 ## Boundaries
 
 * Devices: only APR, PI and the console teletype. The paper-tape reader and
-  punch, line printer, DECtape and disks are not built, so no DEC diagnostic
-  or monitor has been run; validation is against SIMH with directed and
-  random programs.
+  punch, line printer, DECtape and disks are not built, so DEC's diagnostics
+  are loaded directly into memory from their listings rather than read in
+  from tape, and no monitor has been run.
 * The APR clock is tested functionally only (SIMH runs it from wall time).
 * There is no formal property set for the system.
 * Nothing claims timing fidelity to the 1967 machine. The microcycle count

@@ -353,7 +353,7 @@ def assemble(source: str):
     return words, labels, mapping
 
 
-def emit_sv(words, mapping) -> str:
+def emit_sv(words, mapping, labels=None) -> str:
     layout = "\n".join(f"    logic [{w - 1}:0] {n};" for n, w in FIELDS)
     nib = (WIDTH + 3) // 4
     lines = [
@@ -367,6 +367,9 @@ def emit_sv(words, mapping) -> str:
         "  typedef struct packed {",
         layout,
         "  } pdp10_uc_t;",
+        "  // Control-store address of every label, for glue that forces a jump.",
+        *[f"  localparam logic [11:0] UA_{name} = 12'd{at};"
+          for name, at in sorted((labels or {}).items(), key=lambda kv: kv[1])],
         "endpackage",
         "",
         "module pdp10_uc (",
@@ -446,7 +449,7 @@ def main(argv: list[str]) -> int:
         print(f"ucasm: {exc}", file=sys.stderr)
         return 1
     out = Path(argv[2])
-    out.write_text(emit_sv(words, mapping), encoding="utf-8", newline="\n")
+    out.write_text(emit_sv(words, mapping, labels), encoding="utf-8", newline="\n")
     (out.parent / "pdp10_defs.svh").write_text(emit_defs(), encoding="utf-8", newline="\n")
     out.with_suffix(".lst").write_text(emit_listing(words, labels), encoding="utf-8", newline="\n")
     print(f"assembled {len(words)} microinstructions, {len(labels)} labels, "

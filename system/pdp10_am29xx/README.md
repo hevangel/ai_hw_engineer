@@ -36,8 +36,10 @@ the KA). See [the specification](spec/spec.md) and
 | APR | flags, clock flag/enable from the host tick, overflow and floating-overflow interrupt enables, console data switches by DATAI APR |
 | Console teletype (CTY 120) | output and keyboard with SIMH's 10,000-count output wait; interrupt-driven output matches SIMH to the instruction |
 | Random-program regression | integer and floating-point mixes identical to SIMH (see the report) |
+| DEC diagnostics | the 21 KA10 processor diagnostics of the KLAD pack (MAINDEC-10-DAKAA..DAKDB: basic instruction 1-13, reliability 1-4, advanced 1-2, arithmetic, random instruction) run under DEC's Subroutine Program where required; 20 run error-free, DAKAA-DAKAG identical to SIMH instruction by instruction, and DAKBD stops in memory sizing exactly as on SIMH (`scripts/run_diags.sh`) |
+| Memory size | 16K-256K words (`--memk`); references above it set the non-existent-memory flag |
 | Verilator lint | clean (`-Wall`, documented waivers) |
-| Synthesis | 20,832 cells, 648 latch bits (the nine slices' A/B latches), Yosys 0.33, core memory as a stub |
+| Synthesis | 21,106 cells, 648 latch bits (the nine slices' A/B latches), Yosys 0.33, core memory as a stub |
 | Web front panel | lamps (PC, IR, MA, flags, PI), 16 ACs, address and data switches, START/STOP/CONTINUE/SINGLE INST/EXAMINE/DEPOSIT, teletype in and out; driven by the RTL |
 | Waveform capture | `--fst FILE` on the simulator writes an FST of the first N microcycles |
 | Not built | paper-tape reader/punch, line printer, DECtape, disks, the KA10 "MA trap" console address switches |
@@ -90,5 +92,11 @@ with the RTL's instruction trace row by row, then the final PC and flags,
 the accumulators and memory. `scripts/gen_fuzz.py` makes random programs for
 the same comparison.
 
+`scripts/run_diags.sh` fetches DEC's KA10 diagnostic listings from the
+KLAD pack at pdp-10.trailing-edge.com (not stored here), extracts them with
+`scripts/lst10img.py`, and runs them on the RTL, under DEC's Subroutine
+Program where they need it.
+
 - [Specification](spec/spec.md)
+- [Plans](plans/implementation_plan.md) and [test plan](plans/testplan.md)
 - [Verification report](report/final_report.md)

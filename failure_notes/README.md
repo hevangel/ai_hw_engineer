@@ -26,6 +26,12 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-12 - PDP-10 KA10: non-existent memory, fetch abort and PI parity flag missing](2026-12-12-pdp10-ka10-nxm-and-parity-flag.md)
+  DEC's KA10 diagnostic DAKAH, run for the first time, halted on NXM and
+  parity-enable checks; the SIMH oracle ran at full 256K memory, so no check
+  reached the non-existent-memory boundary. DEC's 21 diagnostics now run in
+  the regression.
+
 - [2026-12-04 - Am9512 rounding and bus handshake defects found by external review](2026-12-04-amd-am9512-review.md)
   The old arithmetic oracle shared the RTL's missing sticky bit. Directed pin tests now also catch stack corruption during division and a half-clock END pulse.
 

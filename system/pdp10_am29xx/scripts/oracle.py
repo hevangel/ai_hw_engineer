@@ -9,7 +9,10 @@ The image is "addr word" octal pairs plus "start ADDR" (see tb/sim_main.cpp).
 A .s source is assembled first with scripts/pdp10asm.py.
 
 Usage: SIMH_PDP10=<pdp10-ka> python3 scripts/oracle.py FILE [--max N]
-           [--check LO-HI] [--sw N] [--quiet]
+           [--check LO-HI] [--sw N] [--memk K] [--quiet]
+
+--memk K runs both machines with K thousand words of core (16-256, a
+multiple of 16; default 256), so references above it are non-existent.
 """
 import os
 import shutil
@@ -26,6 +29,7 @@ SIMH = os.environ.get("SIMH_PDP10", "pdp10-ka")
 # clk_flg << 2 | nxm << 1. The clock flag runs on SIMH's own timer, so it
 # and the two bits the RTL does not trace are masked off.
 FLAG_MASK = ~0o27 & 0o777777
+MEMK = 256
 
 
 def load_image(path):
@@ -58,7 +62,7 @@ def run_rtl(img, work, maxi, sw):
     trace = work / "rtl.trace"
     mem = work / "rtl.mem"
     out = subprocess.run([str(SIM), "--image", str(img), "--trace", str(trace),
-                          "--memout", str(mem), "--sw", f"{sw:o}",
+                          "--memout", str(mem), "--sw", f"{sw:o}", "--memk", str(MEMK),
                           "--max-micro", str(maxi * 400 + 10000)],
                          capture_output=True, text=True, timeout=1200).stdout
     rows = []
@@ -80,7 +84,8 @@ def run_rtl(img, work, maxi, sw):
 
 def run_simh(words, start, work, maxi, sw, ranges):
     cmd = work / "simh.cmd"
-    lines = [f"set cpu history={min(maxi + 10, 500000)}", "dep 0-777777 0"]
+    lines = [f"set cpu {MEMK}K", f"set cpu history={min(maxi + 10, 500000)}",
+             f"dep 0-{MEMK * 1024 - 1:o} 0"]
     for a in sorted(words):
         lines.append(f"dep {a:o} {words[a]:o}")
     lines.append(f"dep sw {sw:o}")
@@ -184,6 +189,9 @@ def main(argv):
             sw = int(argv[i + 1], 8); i += 2
         elif argv[i] == "--check":
             lo, hi = argv[i + 1].split("-"); extra.append((int(lo, 8), int(hi, 8))); i += 2
+        elif argv[i] == "--memk":
+            global MEMK
+            MEMK = int(argv[i + 1]); i += 2
         elif argv[i] == "--quiet":
             quiet = True; i += 1
         else:

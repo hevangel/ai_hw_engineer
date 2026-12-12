@@ -29,6 +29,14 @@ EAI:    d=MEM b=AR dest=RAMF eaop=CAP cnt=MEM
         cnt=TICK seq=CJP cc=PI_RQ cc_inv next=EALOOP
 STPI:   pi=START
         ma=PIVEC seq=CJP cc=TRUE next=FETCHM
+; FABORT: the instruction fetch failed (protection or non-existent memory;
+; the glue replaced the fetch word). As SIMH's KA10, take a pending
+; interrupt, else end the instruction. The flag set by the failed fetch
+; reaches the PI request check two words later.
+FABORT: nop
+        nop
+        seq=CJP cc=PI_RQ next=STPI
+        seq=CJP cc=TRUE next=LAST
 
 ; ------------------------------------------------------------ instruction end
 ; LAST: normal end (SIMH f_load_pc = f_inst_fetch = 1).

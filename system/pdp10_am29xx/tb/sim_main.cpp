@@ -1,7 +1,7 @@
 // Host harness for the PDP-10 Am29xx machine.
 //
 // Batch mode:
-//   Vpdp10_am29xx --image FILE [--trace FILE] [--max-micro N] [--sw N]
+//   Vpdp10_am29xx --image FILE [--trace FILE] [--max-micro N] [--sw N] [--memk K]
 //                [--memout FILE] [--tape FILE] [--punch FILE] [--tty FILE]
 //                [--kbd TEXT] [--kbd-every N] [--tick-every N]
 //                [--fst FILE [--fst-cycles N]]
@@ -271,6 +271,7 @@ int main(int argc, char **argv) {
   std::string image, trace_path, memout, tape_path, punch_path, tty_path, kbd;
   unsigned long long max_micro = 200000000ULL;
   unsigned long long sw = 0;
+  unsigned memk = 256;
   bool server = false;
   Machine m;
   for (int i = 1; i < argc; i++) {
@@ -280,6 +281,7 @@ int main(int argc, char **argv) {
     else if (a == "--trace") trace_path = next();
     else if (a == "--max-micro") max_micro = std::strtoull(next().c_str(), nullptr, 0);
     else if (a == "--sw") sw = std::strtoull(next().c_str(), nullptr, 8);
+    else if (a == "--memk") memk = std::strtoul(next().c_str(), nullptr, 10);
     else if (a == "--memout") memout = next();
     else if (a == "--tape") tape_path = next();
     else if (a == "--punch") punch_path = next();
@@ -296,6 +298,7 @@ int main(int argc, char **argv) {
   if (!fst_path.empty()) m.ctx->traceEverOn(true);
   m.top = new Vpdp10_am29xx{m.ctx};
   m.top->sw_i = sw & 0777777777777ULL;
+  m.top->mem_size_i = (memk >= 256 ? 256 : memk) * 1024;
   m.top->rst_n_i = 0;
   for (int i = 0; i < 4; i++) m.cycle();
 
