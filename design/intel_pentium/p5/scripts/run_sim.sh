@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p work
+verilator --lint-only -Wall src/p5_code_read.sv
+verilator --binary --timing -Wall --top-module tb_top --Mdir work/obj \
+    src/p5_code_read.sv tb/tb_top.sv
+work/obj/Vtb_top

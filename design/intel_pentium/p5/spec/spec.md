@@ -1,0 +1,38 @@
+# P5 code read contract
+
+Initial target is Intel's original 60 MHz SX948, D1, family/model/stepping
+5/1/7, 273-pin PGA, 4.75–5.25 V, 60 MHz external clock. See the
+[family ledger](../../README.md) for Intel 243326-001 p. 4 and
+241595-002. This slice implements only the ordinary non-pipelined code read
+common to the 60/66 MHz parts. It makes no stepping-specific errata claim.
+
+## p5_code_read
+
+Source [Intel 241428-003](https://www.ardent-tool.com/CPU/docs/Intel/Pentium/241428-003.pdf),
+vol. 1, ch. 5 BRDY#, CACHE# and KEN#, table 6-10, table 6-12 and figs. 6-8/9.
+
+* On a rising clk edge with req_valid and req_ready accept the aligned
+  physical quadword req_addr[31:3] and internal req_cacheable. Drive T1
+  for one clock with ads_n low, addr[31:3] equal to the accepted address,
+  be_n[7:0] zero and cache_n inverse of eligibility. M/IO#, D/C#, W/R#
+  are implicitly 1,0,0. T2 follows with ads_n high. Ignore brdy_n in T1.
+* In T2 sample data_in[63:0] only on brdy_n low. With NA# inactive,
+  sample ken_n on the first such transfer only. If both cache_n and ken_n
+  are low complete after four transfers, otherwise after one. Waits can
+  intervene anywhere. Only the starting address is strobed externally.
+* Assemble accepted quadwords into line_data[255:0], bits 63:0 at the
+  lowest address. Starting slots 0,1,2,3 respectively use sequences
+  0123, 1032, 2301, 3210. On completion pulse done for one clock with
+  line_valid high for a full fill only. For a single read only the starting
+  slot is meaningful. Keep addr stable through completion.
+
+## Assumptions and boundaries
+
+ASSUMPTION: Internal synchronous active-low rst_n aborts a request and
+clears completion. A single outstanding request, registered completion,
+and an always-consuming client are local integration choices. req_ready is
+high in idle, including during done, and requests during reset are ignored.
+No external reset timing, address pipelining, backoff, parity, snoops,
+exceptions, cache policy generation, tag installation or instruction
+execution yet. Recheck the interface against real instruction streams before
+CPU sign-off.

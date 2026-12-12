@@ -206,6 +206,7 @@ first-shipment month is asserted.
 | 1989 (Publication # 09114 Rev. C Amendment /0, October 1989) | AMD Am29027 | Floating-point accelerator for the 29K buses: 57 arithmetic/logic instructions over IEEE SP/DP, DEC D/G and IBM H/D plus 32/64-bit integers, input sign-change blocks and output sign block, on-chip constants, flow-through and 4-stage pipelined timing, save state, master/slave compare; exact-rational ALU differential 250k+ randomized-sign cases clean (600k+ total), 2740-case bus lockstep TEST PASSED | [amd_am29027](amd_am29xxx/members/am29027/) |
 | 1989 (Intel data sheet) | Intel i486 DX | Five-stage Intel pipeline with x87, protected-mode paging, and Linux and Windows 3.1 boot regressions | [intel_80486dx](intel_80486dx/) |
 | 1991 (Intel annual report) | Intel i486SX | 486 integer core and 8 KiB write-through cache with software x87 emulation | [intel_80486sx](intel_i486/intel_80486sx/) |
+| 1993 (Intel 243326-001 p. 4, note 4) | Intel Pentium P5 | Original 60/66 MHz family, code-read bus slice only | [intel_pentium](intel_pentium/p5/) |
 | 1993 (AMD annual filing) | AMD Am486DX | Original single-clock 486 with an 8 KiB write-through cache and integrated x87 | [amd_am486dx](amd_am486/amd_am486dx/) |
 | 1993* (Pub. # 09075 Rev. E, Feb 1993) | AMD Am29005 | Cost-reduced 32-bit three-bus 29K RISC processor: Am29000 core without MMU/TLB or BTC (`mpgm_o` forced `00`); 4-stage oracle + 1997 G11 boot ROM simulation PASS, SBY bmc/prove/cover PASS, Yosys synthesis clean | [amd_am29005](amd_am29xxx/members/am29005/) |
 | 1991* (29K Programming Guide; Pub. # 18150 Rev. A, Aug 1993) | AMD Am29030 | Two-bus 32-bit 29K RISC processor: 8 KB 2-way synchronous-SRAM instruction cache, 8/16/32-bit dynamic bus sizing, IEEE 1149.1 JTAG (`IDCODE=0x00029030`); 3-stage oracle + cache benchmark + G11 boot ROM PASS, SBY PASS, Yosys synthesis clean | [amd_am29030](amd_am29xxx/members/am29030/) |
@@ -1780,6 +1781,7 @@ Family issues own the corresponding root folder; physical chips use member sub-i
 - [intel_i486](intel_i486/README.md)
 - [intel_mcs4](intel_mcs4/README.md)
 - [intel_mcs8](intel_mcs8/README.md)
+- [intel_pentium](intel_pentium/README.md)
 - [mos_6502_family](mos_6502_family/README.md)
 
 The numbered 74-series parts stay in the single [ttl_74xx](ttl_74xx/README.md) library folder, which owns the RTL, formal and testbench files for every implemented 74xx number. The identified physical packages that a board actually used keep member profiles under [ttl_74xx/members/](ttl_74xx/members/README.md); those profiles link the shared model instead of copying it.
