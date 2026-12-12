@@ -75,7 +75,7 @@ missing-signature branch. The VGA execution checks below extend this probe.
 The VGA run now checks 32,768 consecutive byte reads in the checksum
 loop and follows the far call into C000:0003. Verify the four bytes of
 the installed vector at 0040h, the INT 10h transfer to C000:0147 and
-42 attribute-controller writes. With the ROM absent, exercise the
+43 attribute-controller writes. With the ROM absent, exercise the
 system BIOS IRET stub and follow the missing-video error path.
 
 Unicorn 2.1.4 delegates INT to its caller. The oracle implements the
@@ -89,3 +89,9 @@ words but leave IP on RETF. For RETF and IRET the oracle reads the saved
 IP before stepping and restores it only when the emulator leaves the old
 IP unchanged. Any other mismatch fails. These cases rely on the manual
 as well as the emulator.
+
+For the VGA path, count 768 accepted DAC bytes and verify each of the
+16,384 text words cleared to 0720h in order. Compare the mode byte
+and width in the BIOS data area. Run directed TEST and LODSB fixtures,
+signed IMUL cases with and without overflow and byte shifts including
+a masked zero count. Ignore undefined flags until overwritten.

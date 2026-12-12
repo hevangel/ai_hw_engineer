@@ -45,10 +45,12 @@ module tb_scalar;
         logic [1:0] event_type;
         logic [15:0] replies;
         logic [7:0] cmos_index;
-        integer pending, commands, pic_count, attributes, checksum_reads;
+        integer pending, commands, pic_count, attributes, dac_bytes, cells, checksum_reads;
         logic with_vga;
         with_vga = $test$plusargs("vga") && (name == "cold" || name == "warm");
         attributes = 0;
+        dac_bytes = 0;
+        cells = 0;
         checksum_reads = 0;
         for (int i=0; i<983040; i++) ram[i] = 0;
         $readmemh({"work/",name,".hex"}, rom);
@@ -95,6 +97,11 @@ module tb_scalar;
                     if (waits == 3) begin
                         mem_ready = 1;
                         if (write_mem) begin
+                            if (with_vga && mem_addr >= 32'hb8000 && mem_addr < 32'hc0000) begin
+                                if (mem_addr != 32'hb8000 + cells*2 || size != 2 || mem_out != 32'h720)
+                                    $fatal(1,"bad text clear at %h",mem_addr);
+                                cells++;
+                            end
                             if (mem_dword) begin
                                 ram[mem_addr[19:0]+2] = mem_out[23:16];
                                 ram[mem_addr[19:0]+3] = mem_out[31:24];
@@ -161,6 +168,10 @@ module tb_scalar;
             if (io_valid && io_write) begin
                 case (port)
                     16'h3c0: attributes++;
+                    16'h3c9: begin
+                        if (io_size != 1) $fatal(1,"expected byte DAC write");
+                        dac_bytes++;
+                    end
                     16'h70: cmos_index = io_out[7:0] & 8'h7f;
                     16'h60, 16'h64: begin
                         if (pending != 0 || commands >= 9 ||
@@ -201,9 +212,13 @@ module tb_scalar;
         if ((name == "cold" || name == "warm") &&
             (commands != 9 || pending != 0 || pic_count != 10))
             $fatal(1,"incomplete keyboard or PIC initialization");
-        if (with_vga && (checksum_reads != 32768 || attributes != 42 ||
+        if (with_vga && (checksum_reads != 32768 || attributes != 43 ||
             {ram[67], ram[66], ram[65], ram[64]} != 32'hc0000147))
             $fatal(1,"missing checksum, INT 10h vector or attribute writes");
+        if (with_vga && (dac_bytes != 768 || cells != 16384 ||
+            ram[20'h449] != 3 || {ram[20'h44b],ram[20'h44a]} != 80))
+            $fatal(1,"bad mode %h columns %h DAC %d cells %d",
+                   ram[20'h449],ram[20'h44a],dac_bytes,cells);
         $fclose(fd);
         $fclose(mfd);
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
@@ -217,6 +232,7 @@ module tb_scalar;
         run("conditions", 0);
         run("arithmetic", 0);
         run("frames", 0);
+        run("palette", 0);
         $finish;
     end
 endmodule

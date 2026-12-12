@@ -75,3 +75,13 @@ separate missing-ROM regression.
 Use a manufacturer-derived INT entry oracle, Unicorn handler execution
 and exact stack/IVT transactions. Follow VGA mode selection into the
 attribute register writes. Check IRET with the no-video BIOS stub.
+
+### VGA palette and text buffer
+
+Use the existing bus wait-state checks on palette loads, string reads and
+the text fill. Verify palette I/O count and the initialized text cells
+before relying on cursor bookkeeping. Check that immediate TEST performs
+a single read and preserves the destination for all displacement lengths.
+
+Exercise cursor arithmetic through the start of nested INT 10h font
+selection. Compare signed IMUL boundary cases and high-byte shifts.

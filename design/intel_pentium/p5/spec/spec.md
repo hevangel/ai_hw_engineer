@@ -177,3 +177,20 @@ only the low FLAGS word and the reset interrupt table base. AC, VM,
 interrupt gates and exceptions are outside this checkpoint. Add 9C,
 2E 8A memory loads, 38 register CMP, FE /0 register INC and D3 /4
 register shifts. No asynchronous interrupt delivery is implied.
+
+## VGA palette and text memory
+
+Intel 241430-004 ch. 25 TEST F6/F7 /0 reads a byte or word, ANDs
+it with the immediate for flags and never writes the operand. CF and
+OF clear, AF is undefined. Include ADD 01 register and 05 AX, OR 0C,
+AND 81 /4 register, CMP 3A, byte DEC FE /1, word SHR C1/D1/D3 /5,
+ES push/pop and LODSB. LODSB reads DS:SI into AL, then advances or
+decrements SI according to DF on successful transfer. ModR/M immediate
+loads follow the displacement. Mask shift counts to five bits. Preserve
+CF on INC and DEC. No additional device timing is inferred.
+
+For cursor setup, implement Intel 241430-004 ch. 25 IMUL F7 /5
+(register source). Write the full signed AX times r16 product to DX:AX.
+Set OF and CF if the result cannot be sign extended from AX. SF, ZF,
+AF and PF are undefined. Include SHL C0 /4 on byte registers with a
+masked immediate count. Zero count preserves flags and destination.

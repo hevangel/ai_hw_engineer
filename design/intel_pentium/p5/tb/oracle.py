@@ -119,8 +119,8 @@ def generate(rom, name, response, stop, vga=None):
         after = (cs << 4) + ip
         regs = sum((read(reg) & 0xffff) << (16*i) for i, reg in enumerate(REGS))
         high = sum((read(reg) >> 16) << (16*i) for i, reg in enumerate(REGS))
-        if opcode in (0x08, 0x09, 0x0d, 0xa8, 0x24, 0x25, 0x30, 0x31, 0x84, 0x85) or (
-                opcode == 0x80 and cpu.mem_read(pc+1, 1)[0] >> 3 & 7 == 4):
+        if opcode in (0x08, 0x09, 0x0c, 0x0d, 0xa8, 0x24, 0x25, 0x30, 0x31, 0x84, 0x85) or (
+                opcode in (0x80, 0x81) and cpu.mem_read(pc+1, 1)[0] >> 3 & 7 == 4):
             mask = 0xffef
         elif opcode in (0xc0, 0xc1, 0x66):
             sub, _, count = cpu.mem_read(pc+1, 3)
@@ -137,15 +137,15 @@ def generate(rom, name, response, stop, vga=None):
                 mask = 0xffef if count & 31 == 1 else 0xf7ef
                 if count & 31 >= {0xc0: 8, 0xc1: 16, 0x66: 32}[opcode]:
                     mask &= ~1
-        elif opcode == 0xf6:
-            mask = 0xff2b
-        elif opcode == 0xd3:
-            count = read(x.UC_X86_REG_CL) & 31
+        elif opcode in (0xf6, 0xf7):
+            mask = 0xffef if (cpu.mem_read(pc+1, 1)[0] & 0x38) == 0 else 0xff2b
+        elif opcode in (0xd1, 0xd3):
+            count = 1 if opcode == 0xd1 else read(x.UC_X86_REG_CL) & 31
             if count:
                 mask = 0xffef if count == 1 else 0xf7ef
                 if count >= 16:
                     mask &= ~1
-        elif opcode in (0, 2, 0x38, 0xd1, 0x3b, 0x3c, 0x3d, 0x80, 0x81, 0x83):
+        elif opcode in (0, 1, 2, 5, 0x38, 0x3a, 0x3b, 0x3c, 0x3d, 0x80, 0x81, 0x83):
             mask = 0xffff
         elif 0x40 <= opcode <= 0x4f or opcode == 0xfe:
             mask |= 0x8d4
@@ -175,7 +175,7 @@ if vga is not None and hashlib.sha256(vga).hexdigest() != (
 if vga:
     Path("work/vga.hex").write_text("".join(f"{b:02x}\n" for b in vga))
 for name, response in (("cold", 0), ("warm", 13)):
-    generate(bios, name, response, 0xc3c49 if vga else 0xf0c47, vga)
+    generate(bios, name, response, 0xc385f if vga else 0xf0c47, vga)
 # Cross a quadword boundary, exercise AH/CH, negative rel8, signed overflow,
 # a skipped unsupported byte, and stop at an invalid MOV to CS.
 fixture = bytearray(65536)
@@ -244,3 +244,17 @@ code = bytes.fromhex("""
 fixture[0x107:0x107+len(code)] = code
 fixture[0x300:0x304] = bytes.fromhex("6a ff 58 cb")
 generate(bytes(fixture), "frames", 0, 0xf0107 + len(code) - 1)
+
+# Non-destructive TEST of register, direct and indexed operands, ES stack
+# round-trip and both directions of LODSB across word boundaries.
+code = bytes.fromhex("""
+    bc 00 20 b8 80 81 bb 07 01 89 07 f7 07 01 80 f6 07 80
+    f7 06 07 01 01 00 f6 c4 80 f7 c0 00 80 f6 47 01 02
+    f7 87 00 00 00 ff 8b 17 8e c0 06 31 c0 8e c0 07
+    be 07 01 fc ac ac fd ac ac fc b0 80 fe c8 fe c0
+    b8 01 80 d1 e8 c1 e8 0f 05 ff ff 01 c0
+    b8 00 80 b9 ff ff f7 e9 b8 ff ff f7 e9 b8 ff 7f f7 e8
+    b8 a5 81 c0 e4 01 c0 e0 20 c0 e0 05 f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "palette", 0, 0xf0107 + len(code) - 1)

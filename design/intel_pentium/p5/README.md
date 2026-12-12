@@ -15,7 +15,8 @@ The Bochs legacy BIOS emits its build date and initializes interrupt
 vectors using 32-bit shifts and repeated dword stores. It completes keyboard and PIC initialization and scans an empty PCI bus.
 With the pinned VGA ROM, the BIOS checksums the image and calls its
 entry at C000:0003. VGA firmware installs INT 10h and starts mode 3.
-Execution currently stops at C000:3C49 during mode programming.
+It loads the DAC, clears 32 KiB of text memory and programs the cursor.
+Execution stops at C000:385F during nested INT 10h font selection.
 Data operations use
 a separate stalled memory interface. No 386 or 486 core is instantiated.
 
