@@ -115,8 +115,15 @@ module intel_8087_trans #(
                 case(op_i)
                     0:phase<=1;
                     1:begin
-                        x<={1'b0,15'h3fff,x_i[63:0]};
-                        base_exp<=fp_integer($signed({49'b0,x_i[78:64]})-64'sd16383);
+                        // Reduce x to [sqrt(2)/2, sqrt(2)] so x near 1.0 keeps
+                        // base_exp == 0 and avoids significand cancellation.
+                        if(x_i[63:0]>=64'hb504f333f9de6484) begin
+                            x<={1'b0,15'h3ffe,x_i[63:0]};
+                            base_exp<=fp_integer($signed({49'b0,x_i[78:64]})-64'sd16382);
+                        end else begin
+                            x<={1'b0,15'h3fff,x_i[63:0]};
+                            base_exp<=fp_integer($signed({49'b0,x_i[78:64]})-64'sd16383);
+                        end
                         phase<=10;
                     end
                     2,5,6,7:begin

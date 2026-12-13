@@ -378,13 +378,14 @@ module intel_8087 #(
                 if(!flags[0]&&!unordered&&((st0[78:64]==0&&st0[63:0]!=0)||(other[78:64]==0&&other[63:0]!=0))) flags[1]=1;
             end else begin
                 if((st0[63:0]==0&&!fp_zero(st0))||(other[63:0]==0&&!fp_zero(other))||fp_nan(st0)||fp_nan(other)||
-                    (!cw_q[12]&&(fp_inf(st0)||fp_inf(other)))) flags[0]=1;
+                    (!cw_q[12]&&(fp_inf(st0)^fp_inf(other)))) flags[0]=1;
                 if((!st0[63]&&!fp_zero(st0))||(!other[63]&&!fp_zero(other))) flags[1]=1;
             end
             // 80387: an unordered or invalid compare does not report D.
             if(VARIANT==2&&(flags[0]||unordered)) flags[1]=0;
             if(flags[0]||unordered) begin next_sw[14]=1; next_sw[10]=1; next_sw[8]=1; end
             else if((fp_zero(st0)&&fp_zero(other))||
+                (VARIANT!=2&&!cw_q[12]&&fp_inf(st0)&&fp_inf(other))||
                 (st0[79]==other[79]&&ea_cmp==eb_cmp&&ma_cmp==mb_cmp)) next_sw[14]=1;
             else if((st0[79]!=other[79]&&st0[79]) ||
                 (st0[79]==other[79]&&(st0[79] ?

@@ -26,6 +26,12 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-09 - x87 core: FYL2X lost precision for arguments just below 1.0](2026-12-09-x87-fyl2x-near-one-cancellation.md)
+  Paranoia's `X^((X+1)/(X-1))` test found a `1.18e-2` error because `FYL2X` normalized `[0.5, 1)` to `[1, 2)` before subtracting `1`, causing 53-bit significand cancellation near `1.0`.
+
+- [2026-12-09 - x87 core: projective infinity comparison raised IE instead of equal](2026-12-09-x87-projective-infinity-compare.md)
+  DOS 8087 detection failed because `compare_value()` raised Invalid Operation on projective `±∞ : ±∞` instead of returning `C3=1` (equal) per Intel 121586-001 Table S-27.
+
 - [2026-12-07 - IBM System/360 and Model 30 defects found by external review](2026-12-07-ibm-system360-fable-review.md)
   External review against A22-6821-7 and component manuals found 48 defects across storage key 0, `SPM`, `SLA`/`SLDA`, interruption priority, `EX` old PSW, `MP`/`CP`/`AP`/`NC`/`OC`/`XC`/`ED`/`TR`, `HDR`/`HER`/`CER`, channel/DMA hangs, Model 30 panel/timer behavior, and host command injection; fixed with a 12,010-case FPU and randomized/exhaustive CPU differential suite (`scripts/run_diff.sh`).
 
