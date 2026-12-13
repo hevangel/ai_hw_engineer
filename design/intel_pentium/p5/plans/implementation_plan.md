@@ -161,3 +161,9 @@ and the ES direct offset path for 26 A3 during DOS PSP setup.
 
 Share the CS pointer sequence with ES and use the segment immediate
 extractor for TEST, distinguishing F7 /0 from unsigned MUL /4.
+
+Share SS pointer reads between LES and LDS. Select width and direction
+from A0..A3 and share byte increment arithmetic for CS and SS.
+
+Use the existing far CALL stack write phases for 9A without indirect
+pointer reads. Supply the immediate pointer on the unused EA input.

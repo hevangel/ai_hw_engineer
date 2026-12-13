@@ -189,7 +189,7 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             mask = 0xffff
         elif opcode in (0x26, 0x2e) and cpu.mem_read(pc+1, 1)[0] in (0x80, 0x81, 0x3b, 0x03, 0x13, 0x38, 0x29, 0x3a, 0x2b):
             mask = 0xffff
-        elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] in (0xc5, 0xff, 0x89, 0x8c, 0x8a, 0xa3, 0xc6, 0xc7):
+        elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] in (0xc4, 0xc5, 0xff, 0x89, 0x8c, 0x8a, 0xa0, 0xa1, 0xa2, 0xa3, 0xc6, 0xc7):
             pass  # LDS, far CALL and MOV preserve flags
         elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] == 0x0b:
             mask = 0xffef
@@ -203,7 +203,7 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             mask = 0xffef
         elif opcode == 0x2e and cpu.mem_read(pc+1, 1)[0] == 1:
             mask = 0xffff
-        elif opcode in (0x26, 0x2e) and (cpu.mem_read(pc+1, 1)[0] == 0xfe or (
+        elif opcode in (0x26, 0x2e, 0x36) and (cpu.mem_read(pc+1, 1)[0] == 0xfe or (
                 cpu.mem_read(pc+1, 1)[0] == 0xff and cpu.mem_read(pc+2, 1)[0] & 0x38 == 0)):
             mask |= 0x8d4
         elif opcode == 0xf8:
@@ -263,7 +263,7 @@ if len(sys.argv) == 4:
     image = Path(sys.argv[3]).read_bytes()
     if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
         sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-    generate(bios, "disk", 0, 0x9e5ce, vga, Drive(image))
+    generate(bios, "disk", 0, 0x38d7, vga, Drive(image))
     sys.exit(0)
 for name, response in (("cold", 0), ("warm", 13)):
     generate(bios, name, response, 0xf0c47, vga)
@@ -554,3 +554,17 @@ code = bytes.fromhex("""
 """)
 fixture[0x107:0x107+len(code)] = code
 generate(bytes(fixture), "handles", 0, 0xf0107 + len(code) - 1)
+
+code = bytes.fromhex("""
+    b8 00 01 8e d0 b8 7f 12 36 a3 01 c0 36 a2 03 c0
+    f9 36 fe 06 03 c0 36 a0 03 c0 36 a1 01 c0
+    36 c6 06 03 c0 ff 36 fe 06 03 c0 36 c4 3e 01 c0 f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "directories", 0, 0xf0107 + len(code) - 1)
+
+# Direct CALL to F010:0100, with the frame below a wrapped SP.
+code = bytes.fromhex("bc 00 00 f9 9a 00 01 10 f0 f4")
+fixture[0x107:0x107+len(code)] = code
+fixture[0x200:0x204] = bytes.fromhex("b8 34 12 cb")
+generate(bytes(fixture), "far_call", 0, 0xf0107 + len(code) - 1)

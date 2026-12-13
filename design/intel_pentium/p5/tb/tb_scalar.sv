@@ -131,7 +131,7 @@ module tb_scalar;
                     (addr[31:16] != 16'hffff && addr[31:16] != 16'h000f && addr[31:15] != 17'h18 &&
                      !(disk && (addr[31:9] == 23'h3 || addr[31:9] == 23'h4 || (addr[31:9] >= 23'h8 && addr[31:9] <= 23'hb) || addr[31:9] == 23'h10 || addr[31:9] == 23'h6 ||
                                 (addr[31:9] >= 23'h17 && addr[31:9] <= 23'h1d) || (addr[31:9] >= 23'h21 && addr[31:9] <= 23'h24) ||
-                                addr[31:9] == 23'h45 || addr[31:9] == 23'h2c || addr[31:9] == 23'h4f2 || addr[31:9] == 23'h11 ||
+                                addr[31:9] == 23'h45 || addr[31:9] == 23'h2c || (addr[31:9] >= 23'h4f2 && addr[31:9] <= 23'h4f5) || addr[31:9] == 23'h11 ||
                                 addr[31:9] == 23'h20 || addr[31:9] == 23'h14 || addr[31:9] == 23'h38 || addr[31:9] == 23'h4b || addr[31:9] == 23'h4a || addr[31:9] == 23'h4c || addr[31:9] == 23'h3e || addr[31:9] == 23'h3f)))))
                     $fatal(1, "bad ROM read %h", addr);
                 for (int i=0; i<8; i++)
@@ -226,8 +226,8 @@ module tb_scalar;
             if (n == count) begin
                 if (disk) begin
                     if (identifies != 1 || reads != 28 || pio_words != 234*256 ||
-                        ata_command != 0 || bio_entries != 2 || cs != 16'h9dc4 || ip != 16'h098e)
-                        $fatal(1,"incomplete DOS kernel return");
+                        ata_command != 0 || bio_entries != 2 || cs != 16'h23a || ip != 16'h1537)
+                        $fatal(1,"incomplete DOS dispatch");
                     if (resident_reads != 2) $fatal(1,"missing resident transfers");
                     if (ram32('h80) != 'h023a143f || ram32('h84) != 'h023a1460 ||
                         ram32('h2710) != 'h9fc020cd || ram32('h2744) != 'h02710018 ||
@@ -239,6 +239,21 @@ module tb_scalar;
                     for (int k=0; k<20; k++)
                         if (ram['h9848+k] != (k<3 ? 8'h00 : 8'hff))
                             $fatal(1,"inherited handle %d",k);
+                    if (ram32('h23dc) != 'h9da30000 || ram['h23e7] != 3 ||
+                        ram['h9e459] != "A") $fatal(1,"DOS directory table");
+                    for (int drive=0; drive<3; drive++) begin
+                        int a;
+                        a = 'h9da30 + drive*81;
+                        if (ram32(a) != 'h005c3a41 + drive ||
+                            {ram[a+68],ram[a+67]} != 'h4000 ||
+                            ram32(a+69) != 'h023a7420 + drive*32 ||
+                            ram32(a+73) != 'hffffffff || ram32(a+77) != 'h0002ffff)
+                            $fatal(1,"DOS directory entry %d",drive);
+                    end
+                    if (ram32('hbc) != 'h0070180c || ram32('h1fd8) != 'h023a172f ||
+                        {ram['h267f],ram['h267e]} != 'h9db4 ||
+                        ram32('h9db74) != 'h9db40018)
+                        $fatal(1,"INT 2Fh chain or INT 21h PSP switch");
                     $fclose(disk_fd);
                 end
                 if (stop_op == 8'hf4) begin
@@ -579,10 +594,10 @@ module tb_scalar;
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
     endtask
     initial begin
-        string cases [34];
+        string cases [36];
         cases = '{"cold", "warm", "directed", "stack", "address", "conditions",
                   "arithmetic", "frames", "palette", "font", "scan", "probe",
-                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "handles", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
+                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "handles", "directories", "far_call", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
                   "byte_zero", "byte_overflow", "divide_zero", "divide_overflow"};
         if ($value$plusargs("disk=%s",disk_path)) run("disk",0);
         else foreach (cases[i]) run(cases[i], cases[i] == "warm" ? 8'd13 : 8'd0);

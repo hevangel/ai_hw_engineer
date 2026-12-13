@@ -213,3 +213,10 @@ through its inherited handle table lookup and device checks.
 
 Check ES INC with carry set and both signed overflow and wrap to zero.
 Verify the inherited handles, parent link and the first DOS memory block.
+
+Exercise SS direct byte and word loads and stores with nonzero SS,
+high offset bytes, and a preserved AH. Check SS INC carry preservation,
+overflow and wrap. Validate each DOS current directory structure.
+
+Run a direct far call and RETF across distinct code segments with a
+wrapped stack. Check INT 2Fh installation and the INT 21h PSP switch.

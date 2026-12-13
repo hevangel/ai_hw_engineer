@@ -375,3 +375,12 @@ words using the old ES before committing the offset and segment.
 
 INC word ptr ES:[effective address] uses the word read from ES,
 preserves CF and updates OF, SF, ZF, AF and PF (Intel 241430-004).
+
+IBMBIO drive setup uses SS overrides for LES, accumulator MOV at
+direct byte and word offsets, and INC m8. Per Intel 241430-004
+chapter 25, LES commits ES and the offset together, MOV AL preserves
+AH and INC preserves CF while updating OF, SF, ZF, AF and PF.
+
+For real-mode 9A ptr16:16, push CS then the sequential IP on SS:SP,
+decrementing SP by two per word. Load the immediate segment and
+offset, preserving flags (Intel 241430-004 chapter 25, CALL).

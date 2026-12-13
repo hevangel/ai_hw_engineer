@@ -15,8 +15,8 @@ module p5_stack_sequence (
     logic [15:0] sp, offset, saved_ip, saved_cs;
     logic [127:0] restored;
     assign sp = gpr[79:64];
-    assign target_ip = saved_ip;
-    assign target_cs = op == 8'hcb || op == 8'hcd ? data_in : saved_cs;
+    assign target_ip = op == 8'h9a ? ea[15:0] : saved_ip;
+    assign target_cs = op == 8'h9a ? ea[31:16] : op == 8'hcb || op == 8'hcd ? data_in : saved_cs;
 
     always_comb begin
         next_gpr = gpr;
@@ -53,9 +53,9 @@ module p5_stack_sequence (
                 last = step == 1;
                 next_gpr[79:64] = sp + 16'd4;
             end
-            default: begin // FF /3
-                last = step == 3;
-                write = step[1];
+            default: begin // FF /3 reads the pointer first, 9A supplies it on ea
+                last = op == 8'h9a ? step == 1 : step == 3;
+                write = op == 8'h9a || step[1];
                 offset = sp - (step[0] ? 16'd4 : 16'd2);
                 data_out = step[0] ? sequential : cs;
                 next_gpr[79:64] = sp - 16'd4;

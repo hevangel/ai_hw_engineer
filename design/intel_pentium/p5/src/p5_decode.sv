@@ -18,7 +18,7 @@ module p5_decode (
     always_comb begin
         known = 1;
         case (op)
-            8'hea: length = 5;
+            8'h9a, 8'hea: length = 5;
             8'hca, 8'h2d, 8'h05, 8'h68, 8'h0d, 8'h3d, 8'h25, 8'ha0, 8'ha1, 8'ha2, 8'ha3, 8'he8, 8'he9, 8'hb8, 8'hb9, 8'hba, 8'hbb, 8'hbc, 8'hbd, 8'hbe, 8'hbf:
                 length = 3;
             8'h2c, 8'h0c, 8'hcd, 8'h6a, 8'ha8, 8'h00, 8'he2, 8'he3, 8'h30, 8'h31, 8'h84, 8'h85, 8'h24, 8'h3c, 8'he4, 8'he6, 8'heb,
@@ -79,7 +79,8 @@ module p5_decode (
                              operand[7:0] == 8'h00 || operand[7:0] == 8'h3b ||
                              operand[7:0] == 8'h8a || (operand[7:0] == 8'hff && operand[13:11] == 3) ||
                              operand[7:0] == 8'h89 || (operand[7:0] == 8'h8c && !operand[13]) ||
-                             operand[7:0] == 8'hc5 || operand[7:0] == 8'h0b || operand[7:0] == 8'h2b || operand[7:0] == 8'h1b) &&
+                             (operand[7:0] == 8'hfe && operand[13:11] == 0) ||
+                             operand[7:1] == 7'h62 || operand[7:0] == 8'h0b || operand[7:0] == 8'h2b || operand[7:0] == 8'h1b) &&
                             operand[15:14] != 3;
                     case (operand[15:14])
                         0: length = operand[10:8] == 6 ? 5 : 3;
@@ -88,7 +89,7 @@ module p5_decode (
                         default: length = 3;
                     endcase
                     if (operand[7:1] == 7'h63) length = length + (operand[0] ? 3'd2 : 3'd1);
-                    if (operand[7:0] == 8'ha3) begin
+                    if (operand[7:2] == 6'h28) begin
                         known = 1;
                         length = 4;
                     end

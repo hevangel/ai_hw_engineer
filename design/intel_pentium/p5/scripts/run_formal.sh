@@ -13,3 +13,7 @@ yosys -p 'read_verilog -formal -sv src/p5_stack_sequence.sv formal/p5_int_props.
   prep -top p5_int_props -flatten
   chformal -lower
   sat -seq 10 -set-assumes -prove-asserts -verify'
+yosys -p 'read_verilog -formal -sv src/p5_stack_sequence.sv formal/p5_far_call_props.sv
+  prep -top p5_far_call_props -flatten
+  chformal -lower
+  sat -seq 10 -set-assumes -prove-asserts -verify'

@@ -5,11 +5,11 @@ The following checks passed locally with Yosys 0.52 and Verilator 5.048.
 
 | Check | Observed result |
 |---|---|
-| `run_formal.sh` | Code-read controller, decoder and INT frame sequencer, Yosys SAT, 10 steps, no counterexample to the [bounded properties](../plans/formal_plan.md) |
+| `run_formal.sh` | Code-read controller, decoder, INT and direct far CALL frame sequencing, Yosys SAT, 10 steps, no counterexample to the [bounded properties](../plans/formal_plan.md) |
 | `run_sim.sh` | Verilator lint clean, [32 combinations](../plans/testplan.md) passed, including consecutive transfers and waits. Partial fill abort and uncached retry passed. |
 | `tb_fetch` via `run_sim.sh` | Passed reset vector, stalled byte output, crossing quadwords and sets, LRU conflicts, fill suppression, redirects and reset invalidation |
 | `run_synth.sh` | Bus controller synthesized to 368 generic cells without ABC. Integrated fetch passed coarse synthesis with four memory cells for tags and data. Scalar integration also passed coarse synthesis. All structural checks reported zero problems. |
-| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 892 instructions across 32 directed runs. |
+| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 911 instructions across 34 directed runs. |
 
 See the [setup](../README.md) and [oracle methodology](../plans/testplan.md).
 CMOS port 71h responses 00h and 0Dh take different paths to F000:E0A3.
@@ -60,7 +60,7 @@ checks return IP against the saved stack word as detailed in the test plan.
 ### PC DOS disk path
 
 The additional cold run with VGA and a read-only 21,411,840-byte
-DOS disk matched 680,266 instruction retirements and 524,503 data
+DOS disk matched 680,506 instruction retirements and 525,112 data
 transactions. The local image SHA-256 was
 `5f33e86c4609e0a48179fb3c9273f7843863254dad1aad78c1716b7e6a91d378`.
 
@@ -139,8 +139,18 @@ first inherited handle through the system file table at 023A:009E
 to device 0070:016E. The child PSP recorded parent 0271h and a table
 at 0983:0018 with three entries set to zero and 17 unused entries.
 DOS created a final free memory control block at 0982:0000 with
-963Dh paragraphs and returned to IBMBIO.COM at 9DC4:096F. Execution
-stopped at 9DC4:098E before LES DI,SS:[07F4h].
+963Dh paragraphs and returned to IBMBIO.COM at 9DC4:096F.
+IBMBIO built three 81-byte current directory structures at 9DA3:0000.
+The bench checked each root path, flags, drive parameter pointer and
+trailing fields. A direct far CALL to 0070:1AA6 saved the old INT 2Fh
+handler at 0070:18D8 and installed 0070:180C. DOS function 50h switched
+the current PSP to 9DB4h. Execution stopped at 023A:1537 before
+XCHG [057Ch],BX during INT 21h function 25h for vector 24h.
+
+The directed far CALL and RETF test starts at SP=0000h. At SP=0002h
+Unicorn 2.1.4 returned to segment zero despite a saved F000h segment
+at offset zero. The bounded CALL properties include that SP value.
+The RETF crossing of offset zero remains unverified by Unicorn.
 
 The primary master accepted one IDENTIFY and 28 CHS read commands.
 These delivered 234 blocks including IDENTIFY, or 59,904 PIO words.
