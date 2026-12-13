@@ -131,3 +131,6 @@ and follow both system file name checks to the IBMBIO.COM entry.
 
 Follow IBMBIO through its FAT16 cluster walk, copying the resident code
 down over the initial loader and jumping back to the replaced entry.
+
+Extend the scalar decoder and reuse the stalled two-transfer path for
+byte updates during resident DOS vector installation.

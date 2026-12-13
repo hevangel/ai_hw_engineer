@@ -180,7 +180,7 @@ def generate(rom, name, response, stop, vga=None, drive=None):
                 mask = 0xffef if group == 0 else 0xff2b
         elif opcode in (0xf2, 0xf3) and cpu.mem_read(pc+1, 1)[0] in (0xae, 0xa6) and len(transactions) > before:
             mask = 0xffff
-        elif opcode == 0x26 and cpu.mem_read(pc+1, 1)[0] == 0x80:
+        elif opcode in (0x26, 0x2e) and cpu.mem_read(pc+1, 1)[0] in (0x80, 0x3b):
             mask = 0xffff
         elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] == 0xc5:
             pass  # LDS preserves flags
@@ -188,6 +188,10 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             mask = 0xffef
         elif opcode == 0x36 and cpu.mem_read(pc+1, 2) == b'\x66\xff':
             mask |= 0x8d4
+        elif opcode == 0x2e and cpu.mem_read(pc+1, 1)[0] == 0xfe:
+            mask |= 0x8d4
+        elif opcode == 0xd0 and cpu.mem_read(pc+1, 1)[0] >> 3 & 7 == 0:
+            mask |= 0x801
         elif opcode == 0xd1 and cpu.mem_read(pc+1, 1)[0] >> 3 & 7 in (2, 3):
             mask |= 0x801
         elif opcode == 0x23:
@@ -241,7 +245,7 @@ if len(sys.argv) == 4:
     image = Path(sys.argv[3]).read_bytes()
     if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
         sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-    generate(bios, "disk", 0, 0x31c0, vga, Drive(image))
+    generate(bios, "disk", 0, 0x3b0c, vga, Drive(image))
     sys.exit(0)
 for name, response in (("cold", 0), ("warm", 13)):
     generate(bios, name, response, 0xf0c47, vga)
@@ -407,3 +411,17 @@ for name, value in (("mem_zero", 0), ("mem_overflow", 1)):
     with Path(f"work/{name}.mem").open("a") as stream:
         # Reset jump, MOV BX, MOV DX, MOV [BX].
         stream.write(f"4 0 300 2 {value:x}\n")
+
+code = bytes.fromhex("""
+    b8 7f 80 2e a3 00 08 f9 2e fe 06 00 08 d0 c4 d0 c0
+    2e a2 02 08 bb 00 08 2e 89 47 04 2e 8a 07 93 97 97
+    bf 04 03 fd ab 93 ab fc 80 65 02 80 80 25 00 26 3b 45 02 2e 80 3f 80 f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "vectors", 0, 0xf0107 + len(code) - 1)
+
+for name, divisor in (("byte_zero", 0), ("byte_overflow", 1)):
+    # 01FFh / BH=2 gives FFh with remainder 1. AH=1 at the second DIV.
+    code = bytes.fromhex("b8 ff 01 b7 02 f6 f7 b3") + bytes([divisor, 0xf6, 0xf3])
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), name, 0, 0xf0107 + len(code) - 2)

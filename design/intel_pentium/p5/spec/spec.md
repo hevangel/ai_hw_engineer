@@ -284,3 +284,16 @@ the completed write. Memory divide errors stop before retirement.
 Implement SUB 29 and INC FF /0 word memory using the stalled read and
 write sequence. INC preserves CF. See Intel 241430-004 ch. 25. Fetch
 the relocated loader and then the new bytes at the original entry.
+
+## Resident DOS interrupt setup
+
+Follow Intel 241430-004 ch. 25 for CS-relative MOV stores and INC r/m8,
+AND r/m8,imm8, ROL r8,1, STOSW and XCHG AX,r16. Preserve CF on INC
+and update only CF and OF on a one-bit rotate. Address STOSW via ES:DI.
+
+Support CS-prefixed CMP byte memory with an immediate and ES-prefixed
+CMP r16,m16 through the existing subtraction flag paths.
+
+DIV r8 shares the unsigned divider. Divide AX by the selected byte,
+return AH remainder and AL quotient, and use the existing fault stop
+when AH is at least the divisor, including zero.

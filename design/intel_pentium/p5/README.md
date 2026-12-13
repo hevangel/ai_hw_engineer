@@ -78,5 +78,9 @@ export P5_DISK=/path/to/doom.img
 The extra run selects the hard disk first and skips the F12 delay.
 It verifies the MBR, volume loader, root directory and IBMBIO.COM.
 After following the FAT16 chain and relocating the resident code,
-execution reaches 0070:2AC0. The disk image is external. Generated traces and memory logs can contain disk bytes
+DOS saves the BIOS vectors, installs handlers, copies the diskette
+parameter table and queries memory and the clock. The current stop
+is 0070:340C, before the DOS prompt.
+
+The disk image is external. Generated traces and memory logs can contain disk bytes
 and stay under ignored `work/`.

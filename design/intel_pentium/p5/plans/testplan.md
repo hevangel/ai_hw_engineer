@@ -148,3 +148,13 @@ a stable stop at the faulting PC with no repeated data request.
 At the second 0070:0000 entry, verify the resident image matches the
 disk from byte 01EFh of IBMBIO through its cluster padding. Check
 execution of the new near jump and the following IVT read.
+
+Check saved BIOS vectors against the original IVT, replacement vectors,
+equipment and configuration service results and port initialization.
+Exercise rotate, memory updates, reverse STOSW and exchanges separately.
+
+Verify conventional memory reported by INT 12h and the time returned
+by INT 1Ah before DOS programs the RTC.
+
+Check byte DIV with a high-byte divisor, largest valid quotient,
+divide by zero and the first overflowing quotient.

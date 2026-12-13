@@ -1,4 +1,4 @@
-# P5 DOS volume loader and IBMBIO relocation milestone
+# P5 resident IBMBIO initialization milestone
 
 Run `design/intel_pentium/p5/scripts/run_all.sh` from the repository root.
 The following checks passed locally with Yosys 0.52 and Verilator 5.048.
@@ -9,7 +9,7 @@ The following checks passed locally with Yosys 0.52 and Verilator 5.048.
 | `run_sim.sh` | Verilator lint clean, [32 combinations](../plans/testplan.md) passed, including consecutive transfers and waits. Partial fill abort and uncached retry passed. |
 | `tb_fetch` via `run_sim.sh` | Passed reset vector, stalled byte output, crossing quadwords and sets, LRU conflicts, fill suppression, redirects and reset invalidation |
 | `run_synth.sh` | Bus controller synthesized to 368 generic cells without ABC. Integrated fetch passed coarse synthesis with four memory cells for tags and data. Scalar integration also passed coarse synthesis. All structural checks reported zero problems. |
-| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 666 instructions across seventeen directed runs. |
+| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 700 instructions across twenty directed runs. |
 
 See the [setup](../README.md) and [oracle methodology](../plans/testplan.md).
 CMOS port 71h responses 00h and 0Dh take different paths to F000:E0A3.
@@ -60,7 +60,7 @@ checks return IP against the saved stack word as detailed in the test plan.
 ### PC DOS disk path
 
 The additional cold run with VGA and a read-only 21,411,840-byte
-DOS disk matched 655,893 instruction retirements and 433,317 data
+DOS disk matched 656,601 instruction retirements and 433,874 data
 transactions. The local image SHA-256 was
 `5f33e86c4609e0a48179fb3c9273f7843863254dad1aad78c1716b7e6a91d378`.
 
@@ -74,9 +74,15 @@ the root sector at LBA 100. It loaded 44 sectors from LBA 132 at
 then read the FAT, followed the cluster chain and replaced the original
 entry code. At the second 0070:0000 entry the bench compared 22,033
 bytes from offset 01EFh of the disk extent. The opcode changed from
-CLI to a near jump to 0070:2AB8. The run reached 0070:2AC0 after
-reading the INT 13h offset. The next instruction is a CS-overridden
-store (2E A3 B0 00).
+CLI to a near jump to 0070:2AB8. The bench checked the original
+INT 13h and INT 19h entries and their saved copies. DOS installed
+0070:0F7A and 0070:18E0 respectively. It read the BIOS configuration,
+made four serial and three printer BIOS calls and copied the 11-byte
+diskette parameter table to 0000:0522. INT 12h returned 639 KiB and
+DOS recorded segment 9FC0h. With the fixed 12-hour CMOS fixture,
+INT 1Ah returned CX=0034h and DX=5600h with CF clear. The clock
+routine exercised DIV BL. Execution stopped at 0070:340C before
+the CS-relative immediate store (2E C6 06 B0 08 01).
 
 The primary master accepted one IDENTIFY and 23 CHS read commands.
 These delivered 130 blocks including IDENTIFY, or 33,280 PIO words.

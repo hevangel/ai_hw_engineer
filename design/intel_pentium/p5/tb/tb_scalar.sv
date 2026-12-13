@@ -29,6 +29,10 @@ module tb_scalar;
     `include "tb/ata.svh"
     p5_scalar dut (.*);
 
+    function automatic logic [31:0] ram32(input int a);
+        return {ram[a+3],ram[a+2],ram[a+1],ram[a]};
+    endfunction
+
     task automatic tick;
         #5 clk = 1;
         #5 clk = 0;
@@ -61,9 +65,12 @@ module tb_scalar;
         logic [7:0] cmos_index;
         integer pending, commands, pic_count, attributes, dac_bytes, cells, font_bytes, checksum_reads;
         logic with_vga, vga_returned, disk;
-        integer selections, wakes, eois, bio_entries;
+        integer selections, wakes, eois, bio_entries, serial_calls, printer_calls, dos_eois;
         logic [15:0] ide_ports [4];
         bio_entries = 0;
+        serial_calls = 0;
+        printer_calls = 0;
+        dos_eois = 0;
         wakes = 0;
         eois = 0;
         ide_ports = '{16'h1f6,16'h176,16'h1ee,16'h16e};
@@ -109,7 +116,7 @@ module tb_scalar;
                 if (!ads_n && (!cache_n || be_n != 0 ||
                     (addr[31:16] != 16'hffff && addr[31:16] != 16'h000f && addr[31:15] != 17'h18 &&
                      !(disk && (addr[31:9] == 23'h3 || addr[31:9] == 23'h4 ||
-                                addr[31:9] == 23'h18 || addr[31:9] == 23'h3e || addr[31:9] == 23'h3f)))))
+                                (addr[31:9] >= 23'h18 && addr[31:9] <= 23'h1d) || addr[31:9] == 23'h3e || addr[31:9] == 23'h3f)))))
                     $fatal(1, "bad ROM read %h", addr);
                 for (int i=0; i<8; i++)
                     data_in[8*i +: 8] = addr[31:16] == 16'hffff ? rom[{addr[15:3],i[2:0]}] : ram[{addr[19:3],i[2:0]}];
@@ -197,8 +204,16 @@ module tb_scalar;
             if (n == count) begin
                 if (disk) begin
                     if (identifies != 1 || reads != 23 || pio_words != 130*256 ||
-                        ata_command != 0 || bio_entries != 2 || cs != 16'h70 || ip != 16'h2ac0)
+                        ata_command != 0 || bio_entries != 2 || cs != 16'h70 || ip != 16'h340c)
                         $fatal(1,"incomplete IBMBIO relocation");
+                    if (ram32('h7b0) != 'hf000e3fe || ram32('h7b4) != 'hf000e3fe ||
+                        ram32('h1f66) != 'hf000e6f2 || ram32('h64) != 'h007018e0 ||
+                        ram32('h78) != 'h522) $fatal(1,"incorrect DOS vectors");
+                    for (int j=0; j<11; j++)
+                        if (ram['h522+j] != ram['h7c2b+j]) $fatal(1,"diskette table copy");
+                    if (ram['h3108] != rom['he6f7] || ram['h3109] != rom['he6f8] ||
+                        serial_calls != 4 || printer_calls != 3 || dos_eois != 1)
+                        $fatal(1,"DOS BIOS configuration");
                     $fclose(disk_fd);
                 end
                 if (stop_op == 8'hf4) begin
@@ -234,6 +249,14 @@ module tb_scalar;
                 (io_valid && (io_write != (event_type == 2) || port != out_port || io_size != expected_size ||
                  (io_write ? io_out : io_in) != out_value || stalled != 3)))
                 $fatal(1,"I/O mismatch %h port %h",pc,port);
+            if (disk && pc == 'h32ea && gpr[15:0] != 639) $fatal(1,"INT 12h memory size");
+            if (disk && pc == 'h3af5 && (flags[0] || gpr[47:16] != 32'h56000034 ||
+                {ram['h439d],ram['h439c]} != 16'h9fc0)) $fatal(1,"INT 1Ah or top of memory");
+            if (disk && pc == 'h31c0 &&
+                (ram32('h4c) != 'hf000e3fe || ram32('h64) != 'hf000e6f2))
+                $fatal(1,"unexpected original BIOS vectors");
+            if (disk && pc == 'h3982 && next_pc == 'hfe739) serial_calls++;
+            if (disk && pc == 'h3979 && next_pc == 'hfefd2) printer_calls++;
             if (disk && pc == 32'h7c00) begin
                 if (reads == 1 && pio_words == 512) compare_disk(0,32'h7c00,1);
                 else if (reads == 2 && pio_words == 768) compare_disk(17,32'h7c00,1);
@@ -303,8 +326,11 @@ module tb_scalar;
                     end
                     16'h20, 16'h21, 16'ha0, 16'ha1: begin
                         if (port == 16'h20 && io_out == 32'h20 && pic_count == 10) begin
-                            if (wakes != eois + 1) $fatal(1,"unexpected timer EOI");
-                            eois++;
+                            if (disk && pc == 'h324f) dos_eois++;
+                            else begin
+                                if (wakes != eois + 1) $fatal(1,"unexpected timer EOI");
+                                eois++;
+                            end
                         end else begin
                             if (pic_count >= 10 || PIC[pic_count] != {port[7:0],io_out[7:0]})
                                 $fatal(1,"unexpected PIC write %h:%h",port,io_out);
@@ -362,7 +388,7 @@ module tb_scalar;
                    ram[20'h449],ram[20'h44a],dac_bytes,cells);
         if (with_vga) begin
             if (!vga_returned || selections != (disk ? 6 : 8) ||
-                {ram[79],ram[78],ram[77],ram[76]} != 32'hf000e3fe)
+                ram32('h4c) != (disk ? 32'h00700f7a : 32'hf000e3fe))
                 $fatal(1,"missing VGA return, ATA probes or INT 13h");
             check_line(0,"Bochs 3.1.devel BIOS - build: 11/28/26",7);
             check_line(1,"Options: apmbios pcibios pnpbios eltorito",7);
@@ -375,11 +401,11 @@ module tb_scalar;
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
     endtask
     initial begin
-        string cases [19];
+        string cases [22];
         cases = '{"cold", "warm", "directed", "stack", "address", "conditions",
                   "arithmetic", "frames", "palette", "font", "scan", "probe",
-                  "wake", "delay", "volume", "mem_zero", "mem_overflow",
-                  "divide_zero", "divide_overflow"};
+                  "wake", "delay", "vectors", "volume", "mem_zero", "mem_overflow",
+                  "byte_zero", "byte_overflow", "divide_zero", "divide_overflow"};
         if ($value$plusargs("disk=%s",disk_path)) run("disk",0);
         else foreach (cases[i]) run(cases[i], cases[i] == "warm" ? 8'd13 : 8'd0);
         $finish;
