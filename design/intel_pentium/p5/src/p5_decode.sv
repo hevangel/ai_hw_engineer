@@ -98,7 +98,8 @@ module p5_decode (
                 length = 3;
                 known = operand[15:14] != 3 && (operand[7:0] == 8'h8a ||
                         (operand[7:1] == 7'h40 && operand[13:11] == 7) ||
-                        (op == 8'h26 && (operand[7:0] == 8'h2b || operand[7:0] == 8'h88 ||
+                        (op == 8'h26 && ((operand[7:0] == 8'hff && operand[13:11] == 0) ||
+                         operand[7:0] == 8'h2b || operand[7:0] == 8'h88 || operand[7:1] == 7'h62 ||
                          (operand[7:1] == 7'h63 && operand[13:11] == 0) ||
                          (operand[7:0] == 8'h8c && !operand[13]) ||
                          operand[7:0] == 8'h38 || operand[7:0] == 8'h89 ||
@@ -125,6 +126,10 @@ module p5_decode (
                 if (operand[7:0] == 8'h81) length = length + 3'd2;
                 if (operand[7:1] == 7'h63)
                     length = length + (operand[0] ? 3'd2 : 3'd1);
+                if (operand[7:1] == 7'h7b && operand[13:11] == 0) begin
+                    known = operand[15:14] != 3;
+                    length = length + (operand[0] ? 3'd2 : 3'd1);
+                end
                 if ((op == 8'h2e && operand[7:1] == 7'h51) || operand[7:0] == 8'ha1 || operand[7:0] == 8'ha3) begin
                     known = 1;
                     length = 4;

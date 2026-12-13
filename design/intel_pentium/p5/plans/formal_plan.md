@@ -24,3 +24,6 @@ displacement, 81h with a displacement, C6h or C7h. Only CS/SS/ES-prefixed C7h
 or CS/ES-prefixed 81h with a 16-bit displacement can reach seven bytes.
 Check the prefix, opcode and addressing mode even for unsupported groups.
 Include the final byte in stall checks.
+
+Extend the six and seven byte prefix checks to CS/ES TEST /0. Only
+the word form with a 16-bit displacement can consume seven bytes.

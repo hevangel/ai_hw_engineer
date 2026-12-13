@@ -206,3 +206,10 @@ Cover NEG zero and signed minimum, address overrides and carry.
 Check sign extension at both byte boundaries, signed overflow and
 borrow. Verify ES direct AX stores with a nonzero segment and an odd
 offset. Check the DOS vector table and program segment prefix (PSP).
+
+Exercise both TEST widths, direct and displaced forms, and ES pointer
+loads with different source and destination segments. Follow DOS
+through its inherited handle table lookup and device checks.
+
+Check ES INC with carry set and both signed overflow and wrap to zero.
+Verify the inherited handles, parent link and the first DOS memory block.

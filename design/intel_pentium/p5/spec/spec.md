@@ -367,3 +367,11 @@ Per Intel 241430-004 chapter 25, SUB r16,imm8 sign extends the
 immediate before subtraction and updates all six arithmetic flags.
 MOV ES:moffs16,AX writes a word at the specified ES offset and
 preserves AX and flags.
+
+Use Intel 241430-004 chapter 25 for CS/ES TEST m8,imm8 and m16,imm16.
+Leave memory alone, clear OF and CF and set SF, ZF and PF from the
+masked value. AF is undefined. ES-overridden LES and LDS fetch both
+words using the old ES before committing the offset and segment.
+
+INC word ptr ES:[effective address] uses the word read from ES,
+preserves CF and updates OF, SF, ZF, AF and PF (Intel 241430-004).

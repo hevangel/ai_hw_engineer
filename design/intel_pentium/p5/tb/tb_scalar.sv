@@ -131,7 +131,7 @@ module tb_scalar;
                     (addr[31:16] != 16'hffff && addr[31:16] != 16'h000f && addr[31:15] != 17'h18 &&
                      !(disk && (addr[31:9] == 23'h3 || addr[31:9] == 23'h4 || (addr[31:9] >= 23'h8 && addr[31:9] <= 23'hb) || addr[31:9] == 23'h10 || addr[31:9] == 23'h6 ||
                                 (addr[31:9] >= 23'h17 && addr[31:9] <= 23'h1d) || (addr[31:9] >= 23'h21 && addr[31:9] <= 23'h24) ||
-                                addr[31:9] == 23'h4f2 || addr[31:9] == 23'h11 ||
+                                addr[31:9] == 23'h45 || addr[31:9] == 23'h2c || addr[31:9] == 23'h4f2 || addr[31:9] == 23'h11 ||
                                 addr[31:9] == 23'h20 || addr[31:9] == 23'h14 || addr[31:9] == 23'h38 || addr[31:9] == 23'h4b || addr[31:9] == 23'h4a || addr[31:9] == 23'h4c || addr[31:9] == 23'h3e || addr[31:9] == 23'h3f)))))
                     $fatal(1, "bad ROM read %h", addr);
                 for (int i=0; i<8; i++)
@@ -226,15 +226,19 @@ module tb_scalar;
             if (n == count) begin
                 if (disk) begin
                     if (identifies != 1 || reads != 28 || pio_words != 234*256 ||
-                        ata_command != 0 || bio_entries != 2 || cs != 16'h23a || ip != 16'h1d25)
-                        $fatal(1,"incomplete DOS PSP copy");
+                        ata_command != 0 || bio_entries != 2 || cs != 16'h9dc4 || ip != 16'h098e)
+                        $fatal(1,"incomplete DOS kernel return");
                     if (resident_reads != 2) $fatal(1,"missing resident transfers");
                     if (ram32('h80) != 'h023a143f || ram32('h84) != 'h023a1460 ||
                         ram32('h2710) != 'h9fc020cd || ram32('h2744) != 'h02710018 ||
                         {ram['h2762],ram['h2761],ram['h2760]} != 'hcb21cd)
                         $fatal(1,"DOS vectors or initial PSP");
-                    for (int k=0; k<256; k++)
-                        if (ram['h9830+k] != ram['h2710+k]) $fatal(1,"PSP copy at %h",k);
+                    if (ram32('h9820) != 'h3d00005a || ram['h9824] != 'h96 ||
+                        {ram['h9847],ram['h9846]} != 'h0271 || ram32('h9864) != 'h09830018)
+                        $fatal(1,"DOS MCB or PSP parent and handle table");
+                    for (int k=0; k<20; k++)
+                        if (ram['h9848+k] != (k<3 ? 8'h00 : 8'hff))
+                            $fatal(1,"inherited handle %d",k);
                     $fclose(disk_fd);
                 end
                 if (stop_op == 8'hf4) begin
@@ -270,6 +274,15 @@ module tb_scalar;
                 (io_valid && (io_write != (event_type == 2) || port != out_port || io_size != expected_size ||
                  (io_write ? io_out : io_in) != out_value || stalled != 3)))
                 $fatal(1,"I/O mismatch %h port %h",pc,port);
+            if (disk && pc == 'h40c5) begin
+                for (int k=0; k<256; k++)
+                    if (ram['h9830+k] != ram['h2710+k]) $fatal(1,"PSP copy at %h",k);
+            end
+            if (disk && pc == 'h597f) begin
+                if (ram32('h28d6) != 'h023a009e || ram32('h2445) != 'h0070016e ||
+                    ram['h2728] != 0 || es != 'h23a || gpr[127:112] != 'h9e)
+                    $fatal(1,"first inherited handle or device pointer");
+            end
             if (disk && pc == 'h96f0) begin
                 if (device_requests != 12 || ram['h23e6] != 3 ||
                     {ram['h23d7],ram['h23d6]} != 512)
@@ -566,10 +579,10 @@ module tb_scalar;
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
     endtask
     initial begin
-        string cases [33];
+        string cases [34];
         cases = '{"cold", "warm", "directed", "stack", "address", "conditions",
                   "arithmetic", "frames", "palette", "font", "scan", "probe",
-                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
+                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "handles", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
                   "byte_zero", "byte_overflow", "divide_zero", "divide_overflow"};
         if ($value$plusargs("disk=%s",disk_path)) run("disk",0);
         else foreach (cases[i]) run(cases[i], cases[i] == "warm" ? 8'd13 : 8'd0);

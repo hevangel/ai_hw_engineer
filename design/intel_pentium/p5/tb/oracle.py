@@ -195,13 +195,15 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             mask = 0xffef
         elif opcode == 0x36 and cpu.mem_read(pc+1, 2) == b'\x66\xff':
             mask |= 0x8d4
+        elif opcode in (0x26, 0x2e) and cpu.mem_read(pc+1, 1)[0] in (0xf6, 0xf7) and not cpu.mem_read(pc+2, 1)[0] & 0x38:
+            mask = 0xffef
         elif opcode == 0x26 and cpu.mem_read(pc+1, 1)[0] == 0xf7:
             mask = 0xff2b
         elif opcode == 0x2e and cpu.mem_read(pc+1, 1)[0] == 0x0a:
             mask = 0xffef
         elif opcode == 0x2e and cpu.mem_read(pc+1, 1)[0] == 1:
             mask = 0xffff
-        elif opcode == 0x2e and (cpu.mem_read(pc+1, 1)[0] == 0xfe or (
+        elif opcode in (0x26, 0x2e) and (cpu.mem_read(pc+1, 1)[0] == 0xfe or (
                 cpu.mem_read(pc+1, 1)[0] == 0xff and cpu.mem_read(pc+2, 1)[0] & 0x38 == 0)):
             mask |= 0x8d4
         elif opcode == 0xf8:
@@ -261,7 +263,7 @@ if len(sys.argv) == 4:
     image = Path(sys.argv[3]).read_bytes()
     if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
         sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-    generate(bios, "disk", 0, 0x40c5, vga, Drive(image))
+    generate(bios, "disk", 0, 0x9e5ce, vga, Drive(image))
     sys.exit(0)
 for name, response in (("cold", 0), ("warm", 13)):
     generate(bios, name, response, 0xf0c47, vga)
@@ -542,3 +544,13 @@ code = bytes.fromhex("""
 """)
 fixture[0x107:0x107+len(code)] = code
 generate(bytes(fixture), "psp", 0, 0xf0107 + len(code) - 1)
+
+code = bytes.fromhex("""
+    b8 00 01 8e c0 bb 00 03 26 c7 07 80 80 26 c7 47 02 00 02
+    26 f6 07 80 26 f7 47 00 01 00 26 f7 87 00 00 80 80
+    2e f6 06 f0 ff f0 2e f7 06 f0 ff 00 80
+    26 c7 07 ff 7f f9 26 ff 07 26 c7 07 ff ff 26 ff 07
+    26 c5 37 26 c4 3f f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "handles", 0, 0xf0107 + len(code) - 1)

@@ -158,3 +158,6 @@ branch redirect to run driver strategy and interrupt routines.
 
 Reuse the immediate compare subtractor for 83 /5 register destinations
 and the ES direct offset path for 26 A3 during DOS PSP setup.
+
+Share the CS pointer sequence with ES and use the segment immediate
+extractor for TEST, distinguishing F7 /0 from unsigned MUL /4.

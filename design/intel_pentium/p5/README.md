@@ -92,8 +92,9 @@ chain for IBMDOS.COM. The loader reads the kernel into 05B9:0000 and
 relocates it to 023A:0000. The bench checks all 60 sectors at both
 locations. IBMDOS.COM completes 12 device initialization requests and
 links three drive parameter blocks. DOS installs INT 20h and INT 21h,
-builds its initial PSP and copies it to 0983:0000. The current stop is 023A:1D25
-in kernel initialization, before the DOS prompt.
+builds its initial PSP, copies it to 0983:0000 and inherits three handles.
+The kernel creates a free memory block at 0982:0000 and returns to
+IBMBIO.COM. The current stop is 9DC4:098E, before the DOS prompt.
 
 The disk image is external. Generated traces and memory logs can contain disk bytes
 and stay under ignored `work/`.
