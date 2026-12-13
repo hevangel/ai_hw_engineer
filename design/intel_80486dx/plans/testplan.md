@@ -1,72 +1,48 @@
-# Cache array test plan
+# Pipeline verification
 
-Check reset and flush, all 128 sets and four ways, every word offset, conflicting tags, replacement isolation, refresh of resident lines, partial and empty store masks, store miss, and line invalidation including an address within the line. Check command priority with coincident inputs. Expected values come from the written line, with independent byte-by-byte construction of store results.
+Run the assembled ROM from the architectural reset vector. Hold an
+old-path fetch through a far jump and check that the returned bytes are
+discarded. Check a later short jump to an unaligned target and verify
+that wrong-path instructions leave no architectural side effects.
 
-Full CPU qualification requires historical software and an independent execution and bus oracle. Cache array tests do not exercise those paths.
+Count each retirement in a warm run of twelve NOPs followed by four
+dependent register ADDs. Require consecutive clocks throughout the
+sequence and verify the forwarded register value. Check that an immediate
+write to the base register introduces one address-generation bubble
+for the succeeding load. Hold the data response and measure the
+32-byte prefetch high-water mark.
 
-The controller test checks critical-word order, KEN sampling, invalid-first
-and pseudo-LRU allocation, write-through and write-around, CD/NW and PCD,
-locked and non-memory bypasses, stalled transfers, and snoops during fills.
+Fill the four posted-write entries with a stalled data port and check
+FIFO order for six writes. A following load must wait for all older
+writes and return the final stored value. Check HLT after all older
+writes have completed. In a second boot, check that an unsupported
+instruction preserves its PC and suppresses the younger instruction.
 
-The processor test uses an assembled ROM loaded at reset. Check every
-post-instruction EIP, reset signature, 486 integer instructions, misaligned
-memory transfers, cache special cycles and x87 arithmetic. Assert the x87
-result in memory and inspect the external bus for leaked coprocessor cycles.
+Keep the earlier reference simulation, firmware and OS evidence
+with the transaction reference. Requalify those workloads when the
+pipelined core supports their instructions and interfaces.
 
-Run the reset program through both the word interface and pin sequencer.
-Check an unmasked x87 exception, FERR#, and WAIT resuming with IGNNE#.
-On the native sequencer, test wait states, simultaneous RDY#/BRDY#, fresh
-ADS# on non-burst beats, continued BRDY# transfers, and HOLD versus LOCK#.
+## Unified L1 verification
 
-The protected-mode paging ROM checks the exact saved EIP and error
-code on supervisor write-protect, user permission, nonpresent page,
-alignment and privileged INVLPG faults. Monitor page walks to verify
-four-way replacement and page-local invalidation. Check PCD/PWT
-on both halves of a page-split access and run from CPL 0 into CPL 3
-through the programmed GDT, IDT and TSS.
+Boot with CD and NW set, read CR0, enable fills and verify sharing an
+instruction line with a data load. Count external read and write beats
+while a ROM exercises a split store, a split load crossing two lines,
+a warm reread, and a store miss followed by a load. Require XOR burst
+ordering and reject any write allocation.
 
-The narrow-bus tests vary BS8# and BS16# between data edges, check
-physical byte lanes, and exercise 8- and 16-bit cache fills. The paging
-ROM simulates a second bus master changing both a PDE and a PTE before
-the locked rereads. Check preserved software bits, the new page frame,
-and continued LOCK across each read/write pair.
+Run the cache-only checks for four-way tree replacement, controller
+ownership as request selection changes, CD and NW behavior, flush, snoop
+invalidation, and in-flight fill cancellation on a matching snoop or
+negated final-beat KEN.
 
-The hardware IRQ ROM verifies the second INTA vector, the interrupted
-program's exact return address, CS and flags on the stack, and the IRET
-return. It then modifies a cached word with an externally addressed
-AHOLD/EADS# invalidation and checks the new value after the reload.
+## Historical software and system instructions
 
-The optional Bochs legacy BIOS ROM uses the unmodified image from the
-pinned Bochs revision. Check the high reset vector, the exact instruction
-offsets of 45 DMA, CMOS, PIT, port-probe, RTC and PIC transactions, the
-cleared BIOS data area, timer and video vector installation, and the
-BIOS tick count for a fixed RTC time. Check the keyboard controller
-command order, response consumption and buffer polling.
+Run the directed page-walk test for nonidentity mapping, A/D updates,
+write protection, absent pages and translation invalidation. Check
+software INT uses the vector, pushes the expected three words, clears
+IF for the handler, and restores the exact CS:IP and flags with IRET.
 
-With the pinned VGA option ROM, check entry at `C000:0003`, the exact
-INT 10h vector `C000:0147`, and mode 3 with 80 columns in the BIOS data
-area. Check the system BIOS banner in the character bytes at `B8000`
-after returning to `F000:E232`. The fixture supplies indexed VGA
-registers and text memory for POST.
-
-For the FreeDOS disk run, check the primary master ATA reset and IDENTIFY
-flow, the BIOS disk count, and entry to INT 19h. Check the MBR signature
-at `0000:7C00` and drive `80h` in DL at the boot handoff. Follow the boot
-through the FreeDOS kernel and FreeCOM. Check the startup batch file's
-output in VGA text memory and IRQ0 delivery through the BIOS timer
-handler. The fixture supplies a simulated PIT and a read-only ATA disk
-with CHS and LBA28 PIO16 reads.
-
-The optional Windows 3.1 standard-mode run uses the PCjs demo disk
-on its original ATA geometry. Check BIOS POST and the disk handoff
-before PC DOS loads HIMEM and launches `WIN /S`. Identify the archived
-Program Manager's window procedure in protected mode, verify creation
-and paint messages, and observe VGA graphics writes. Run the same
-disk on the i486DX transaction interface and i386DX pins.
-
-The native pin tests check PLOCK# against BLAST# on accepted cache-fill
-and narrow-bus beats.
-
-Parity tests check even write parity, ignore a mismatch on inactive
-narrow-bus lanes and on an aborted read, and observe a one-clock PCHK#
-pulse after an accepted bad byte.
+Run the archive checkpoint probe for the Linux page-table handoff and
+the Bochs first POST call. Run the full board fixtures for Linux
+kernel and user-space startup and Windows Program Manager. The boot
+probes can pass while the full board fixtures still report incomplete.

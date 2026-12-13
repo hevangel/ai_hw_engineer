@@ -24,12 +24,15 @@
 module ibm_s360_cpu_props (
     input logic        clk,
     input logic        rst_n,
+    input logic        sys_reset,
     input logic [5:0]  state,
     input logic        ch_mem_req,
     input logic        dec_valid,
     input logic [7:0]  op,
     input logic [3:0]  len_q,
     input logic [1:0]  ilc_q,
+    input logic        ex_active,
+    input logic [23:0] ex_return_ia,
     input logic [23:0] ia_cur,
     input logic [23:0] next_ia_q,
     input logic [23:0] branch_target,
@@ -89,21 +92,34 @@ module ibm_s360_cpu_props (
   // Assertions only apply once a reset has actually been observed. The counter
   // is forced to zero in the initial state so an unconstrained start cannot
   // enable the checks, and it is cleared whenever reset is asserted.
-  logic       raise_d;
-  logic [3:0] raise_len_d;
-  logic [1:0] raise_cc_d;
-  logic       raise_cc_same_d;
+  logic        raise_d;
+  logic [3:0]  raise_len_d;
+  logic [1:0]  raise_cc_d;
+  logic        raise_cc_same_d;
+  logic        raise_ex_d;
+  logic [23:0] raise_ex_ia_d;
 
   always_ff @(posedge clk) begin
-    raise_d        <= int_raise;
-    raise_len_d    <= int_raise_len;
-    raise_cc_d     <= psw[PSW_CC_MSB -: 2];
-    raise_cc_same_d <= int_raise_cc_same;
+    if (!rst_n || sys_reset) begin
+      raise_d         <= 1'b0;
+      raise_len_d     <= 4'd0;
+      raise_cc_d      <= 2'd0;
+      raise_cc_same_d <= 1'b0;
+      raise_ex_d      <= 1'b0;
+      raise_ex_ia_d   <= 24'd0;
+    end else begin
+      raise_d         <= int_raise && (!ch_mem_req || (state == 6'd29));
+      raise_len_d     <= int_raise_len;
+      raise_cc_d      <= psw[PSW_CC_MSB -: 2];
+      raise_cc_same_d <= int_raise_cc_same;
+      raise_ex_d      <= ex_active;
+      raise_ex_ia_d   <= ex_return_ia;
+    end
   end
 
   logic [2:0] rst_count;
   always_ff @(posedge clk) begin
-    if ($initstate || !rst_n) begin
+    if ($initstate || !rst_n || sys_reset) begin
       rst_count <= 3'd0;
     end else if (rst_count != 3'd7) begin
       rst_count <= rst_count + 3'd1;
@@ -111,14 +127,16 @@ module ibm_s360_cpu_props (
   end
 
   always_ff @(posedge clk) begin
-    if ((rst_count >= 3'd3) && rst_n) begin
+    if ((rst_count >= 3'd3) && rst_n && !sys_reset) begin
       // ---- Retirement contract --------------------------------------------
       if ($past(retire) && ($past(op) != OP_LPSW)) begin
-        assert (psw[PSW_ILC_MSB -: 2] == $past(ilc_q));
-        assert ($past(retire_len) == ({2'b00, $past(ilc_q)} << 1));
+        assert (psw[PSW_ILC_MSB -: 2] == ($past(ex_active) ? 2'd2 : $past(ilc_q)));
+        assert ($past(retire_len) == ({2'b00, ($past(ex_active) ? 2'd2 : $past(ilc_q))} << 1));
         assert (psw[PSW_IA_MSB:PSW_IA_LSB] == $past(next_ia_q));
         if ($past(is_branch) && $past(branch_taken)) begin
           assert ($past(next_ia_q) == $past(branch_target));
+        end else if ($past(ex_active)) begin
+          assert ($past(next_ia_q) == $past(ex_return_ia));
         end else begin
           assert ($past(next_ia_q) == ($past(ia_cur) + {20'd0, $past(len_q)}));
         end
@@ -144,7 +162,12 @@ module ibm_s360_cpu_props (
         assert (state == ST_CHECK);
         assert (int_pending);
         assert (int_psw[PSW_INTCODE_MSB -: 16] == int_code);
-        assert (int_psw[PSW_IA_MSB:PSW_IA_LSB] == (ia_cur + {20'd0, raise_len_d}));
+        if (raise_ex_d) begin
+          assert (int_psw[PSW_IA_MSB:PSW_IA_LSB] == raise_ex_ia_d);
+          assert (int_psw[PSW_ILC_MSB -: 2] == 2'd2);
+        end else begin
+          assert (int_psw[PSW_IA_MSB:PSW_IA_LSB] == (ia_cur + {20'd0, raise_len_d}));
+        end
         if (raise_cc_same_d) begin
           assert (int_psw[PSW_CC_MSB -: 2] == raise_cc_d);
         end

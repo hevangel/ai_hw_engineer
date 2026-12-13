@@ -1,6 +1,35 @@
 # Implementation plan
 
-1. Implement the physically addressed cache array and controller against Intel 240440-002. The transaction model now covers replacement, line fills, write-through and invalidation.
-2. Bring up the shared x86 execution engine and internal x87 with the i486 reset profile and first instruction deltas. The protected-mode profile includes TLB replacement, page controls, write protection and scalar alignment checks and locked page-table rereads. Extend composite alignment, diagnostic registers and remaining exception semantics. Verify the full integer and floating-point behavior against independent traces.
-3. Extend the 32-bit native sequencer with remaining arbitration timing, write buffering, PLOCK# for processor-issued multiword operands and BIST. Use Intel’s timing diagrams to qualify pin-level behavior.
-4. Run an authentic i486 BIOS and DOS regression with exact instruction addresses. Qualify the integrated design with native bus and physical-hardware evidence.
+1. Establish the overlapped five-stage integer pipeline, autonomous 32-byte
+   fetch queue, reset and redirect path, forwarding, and address-generation
+   interlock and four posted writes. Verify the first integer subset at documented
+   stage boundaries.
+2. Add shared instruction/data cache arbitration, the original write-through
+   cache, and CR0 cache-mode controls. Verify reset with fills disabled,
+   shared code and data hits, bus beat ordering, snoop cancellation and
+   write-through. Cache-dependent read bypass, I/O and lock drains follow
+   once the write buffer exposes hit history and the core issues those cycles.
+3. Extend x86 decode and execution, add precise interrupts and exceptions,
+   segmentation and paging, and integrate x87 arithmetic through an on-chip
+   operand and exception path.
+4. Qualify native bus timing and run the reference model's BIOS, DOS, Linux
+   and Windows workloads on this implementation.
+
+## Hardware task switching
+
+Linux 1.2.13 reaches a far indirect JMP through its scheduler's TSS
+pointer. Decode the memory far pointer and distinguish a GDT TSS
+descriptor from a code-segment descriptor before beginning the transfer.
+Verify present, available and minimum-limit checks in the outgoing
+task. Save the outgoing task's next EIP and register state, clear its
+busy bit for JMP, and load the incoming TSS with the new busy bit set
+and CR0.TS set. Reload CR3 and validate the incoming LDTR and segment
+descriptors under the incoming address space. Use the incoming task
+context for faults after the task-switch commit point.
+
+Test both directions of an indirect task JMP and require exact saved EIP,
+TR and descriptor busy bits, the new CR3, and the first instruction
+executed in each task. Check outgoing and incoming fault contexts
+against the different checks in Intel's task-switch table before running
+the Linux scheduler again.
+[Intel i486 Programmer's Reference Manual §7.5 and Tables 7-1 and 7-2](https://bitsavers.trailing-edge.com/components/intel/80486/)

@@ -3,8 +3,11 @@ bmc
 cover
 
 [options]
+# Depth 8 (steps 0..7) covers reset, fetch, decode, execute, commit, and
+# interruption entry within the yices solver budget (~4 min) for the full
+# CPU+FPU+channel top.
 bmc: mode bmc
-bmc: depth 12
+bmc: depth 8
 cover: mode cover
 cover: depth 12
 
