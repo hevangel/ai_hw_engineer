@@ -24,6 +24,7 @@ h1, h2, h3, p, dl, dd { margin: 0; }
 .brand-dx { color: var(--blue); }
 nav { display: flex; align-self: stretch; gap: 26px; align-items: center; }
 nav a { color: var(--muted); font-size: 14px; font-weight: 600; align-self: stretch; display: flex; align-items: center; position: relative; white-space: nowrap; }
+nav a[hidden] { display: none; }
 nav a.active { color: #184ebd; }
 nav a.active::after { content: ""; position: absolute; inset: auto 0 0; height: 2px; background: #2a63df; border-radius: 2px; }
 .source { margin-left: auto; white-space: nowrap; font-size: 13px; color: #485a73; }
@@ -124,6 +125,10 @@ h3 { font-size: 15px; letter-spacing: -.02em; }
 .boot-capture figcaption { margin-bottom: 14px; }
 .boot-capture p { margin-top: 5px; color: var(--muted); font-size: 13px; }
 .boot-capture img { display: block; width: min(100%, 640px); height: auto; image-rendering: pixelated; }
+.doom-screen { position: relative; width: min(100%, 800px); background: black; }
+.doom-screen canvas { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; image-rendering: pixelated; }
+.doom-screen p { position: absolute; inset: 0; place-content: center; margin: 0; padding: 18px; text-align: center; color: white; }
+.doom-screen p:not([hidden]) { display: grid; }
 .page-footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 .page-footer .container { padding-block: 17px; display: flex; justify-content: space-between; }
 

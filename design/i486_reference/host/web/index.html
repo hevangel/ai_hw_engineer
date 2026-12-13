@@ -16,6 +16,7 @@
       <nav aria-label="Main navigation">
         <a href="#front-panel" class="active">Front panel</a>
         <a href="#boot-results">Boot results</a>
+        <a href="#doom" id="doom-link" hidden>Doom</a>
       </nav>
       <a class="source" href="https://github.com/hevangel/ai_hw_engineer/tree/design/intel-80486dx/design/i486_reference">Source <span class="outbound" aria-hidden="true"></span></a>
     </div>
@@ -84,6 +85,21 @@
           <div><dt>A20 alias <small>0x0180</small></dt><dd id="a20">—</dd></div>
         </dl>
       </section>
+    </section>
+
+    <section id="doom" class="boot-capture" aria-labelledby="doom-title" hidden>
+      <div class="section-header">
+        <div>
+          <h2 id="doom-title">Doom 1.9</h2>
+          <p>PC DOS · Intel i486DX RTL · VGA</p>
+        </div>
+        <span class="status" id="doom-status" role="status">Connecting</span>
+      </div>
+      <div class="doom-screen">
+        <canvas id="doom-screen" width="320" height="200" aria-label="Doom VGA output"></canvas>
+        <p id="doom-wait">Waiting for the guest to enter VGA graphics mode.</p>
+      </div>
+      <p id="doom-cycle"></p>
     </section>
 
     <section id="boot-results" class="boot" aria-labelledby="boot-title">

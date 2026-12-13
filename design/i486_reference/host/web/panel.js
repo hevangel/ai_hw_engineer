@@ -222,7 +222,7 @@ byId("retry").addEventListener("click", load);
 load();
 
 function markCurrentSection() {
-  const active = location.hash === "#boot-results" ? "#boot-results" : "#front-panel";
+  const active = ["#boot-results", "#doom"].includes(location.hash) ? location.hash : "#front-panel";
   document.querySelectorAll("nav a").forEach((link) => {
     const current = link.hash === active;
     link.classList.toggle("active", current);
@@ -232,3 +232,65 @@ function markCurrentSection() {
 }
 window.addEventListener("hashchange", markCurrentSection);
 markCurrentSection();
+
+const doom = byId("doom");
+const doomCanvas = byId("doom-screen");
+const doomContext = doomCanvas.getContext("2d", { alpha: false });
+const doomPixels = doomContext.createImageData(doomCanvas.width, doomCanvas.height);
+let doomFrame = null;
+
+function drawDoomFrame(raw) {
+  const planeSize = 65536;
+  const paletteOffset = 64;
+  const planeOffset = paletteOffset + 768;
+  if (raw.length !== planeOffset + 4 * planeSize) throw new Error("Incomplete VGA frame");
+  // Doom uses planar 256-color VGA and flips pages by changing the CRTC start.
+  const start = (raw[44] << 8) | raw[45];
+  const stride = 2 * raw[51];
+  for (let y = 0; y < doomCanvas.height; y++) {
+    for (let x = 0; x < doomCanvas.width; x++) {
+      const address = (start + y * stride + (x >> 2)) & 0xffff;
+      const color = raw[planeOffset + (x & 3) * planeSize + address];
+      const pixel = (y * doomCanvas.width + x) * 4;
+      for (let component = 0; component < 3; component++) {
+        const dac = raw[paletteOffset + 3 * color + component] & 63;
+        doomPixels.data[pixel + component] = Math.floor(dac * 255 / 63);
+      }
+      doomPixels.data[pixel + 3] = 255;
+    }
+  }
+  doomContext.putImageData(doomPixels, 0, 0);
+}
+
+async function updateDoom() {
+  try {
+    const response = await fetch("./api/doom");
+    if (response.status === 404 && doom.hidden) return;
+    if (!response.ok) throw new Error("Doom run unavailable");
+    const state = await response.json();
+    if (doom.hidden) {
+      doom.hidden = false;
+      byId("doom-link").hidden = false;
+      if (location.hash === "#doom") doom.scrollIntoView();
+    }
+    const status = byId("doom-status");
+    status.textContent = state.failed ? "Simulation error" :
+      state.running ? (state.frame ? "Live VGA" : "Starting Doom") : "Simulation stopped";
+    status.dataset.state = state.failed ? "error" : state.running ? "running" : "halted";
+    if (state.frame && state.frame !== doomFrame) {
+      const frameResponse = await fetch(`./api/doom/${state.frame}`);
+      if (!frameResponse.ok) throw new Error("VGA frame unavailable");
+      drawDoomFrame(new Uint8Array(await frameResponse.arrayBuffer()));
+      doomFrame = state.frame;
+      byId("doom-wait").hidden = true;
+    }
+    const cycle = Number(doomFrame ?? state.cycle);
+    byId("doom-cycle").textContent = `${doomFrame ? "VGA frame at" : "Simulation at"} cycle ${cycle.toLocaleString()}`;
+    if (!state.running) return;
+  } catch {
+    if (!doom.hidden) byId("doom-status").textContent = "Reconnecting";
+  }
+  setTimeout(updateDoom, 1500);
+}
+
+updateDoom();
