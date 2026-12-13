@@ -2,7 +2,7 @@
 //
 // Batch mode:
 //   Vpdp11_am29xx --image FILE [--trace FILE] [--max-micro N] [--max-insts N]
-//                [--sw N] [--memout FILE] [--regout FILE] [--tty FILE]
+//                [--sw N] [--memout FILE] [--regout FILE] [--tty FILE] [--kt11]
 //                [--tape FILE] [--punch FILE] [--kbd TEXT] [--kbd-every MICROCYCLES] [--tick-every N] [--tty-fast]
 //                [--fst FILE [--fst-cycles N]] [--memk K] [--rf FILE [--rf-platters N]]
 //                [--rk FILE] [--script FILE] [--tick-insts FILE] [--line N SCRIPT OUT]...
@@ -48,6 +48,7 @@ struct Machine {
   // Debug history for the panel: the last instructions (trace pulses) and
   // the last microcycles (sequencer address, Y bus, MAR, PSW, IR).
   struct Inst { unsigned pc, sp, psw, ir; unsigned long long n; };
+  unsigned long mem_bytes = 0160000;
   struct Micro { unsigned ua, y, mar, psw, ir, tr; };
   // RF11 (unit 0) and RK11 (unit 1) surfaces, 16-bit words; written back
   // to their files at exit when attached.
@@ -138,7 +139,7 @@ struct Machine {
   }
 
   void deposit(unsigned a, unsigned w) {
-    top->host_addr_i = (a >> 1) & 077777;
+    top->host_addr_i = (a >> 1) & 0377777;
     top->host_wdata_i = w & 0177777;
     top->host_we_i = 1;
     cycle();
@@ -146,7 +147,7 @@ struct Machine {
   }
 
   unsigned examine(unsigned a) {
-    top->host_addr_i = (a >> 1) & 077777;
+    top->host_addr_i = (a >> 1) & 0377777;
     top->eval();
     return top->host_rdata_o & 0177777;
   }
@@ -553,7 +554,7 @@ int main(int argc, char **argv) {
   std::string image, trace_path, memout, regout, tty_path, kbd, tape_path, punch_path;
   unsigned long long max_micro = 400000000ULL, max_insts = 0;
   unsigned sw = 0;
-  bool server = false, tty_fast = false;
+  bool server = false, tty_fast = false, kt11 = false;
   Machine m;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
@@ -572,6 +573,7 @@ int main(int argc, char **argv) {
     else if (a == "--kbd-every") m.kbd_every = std::strtoul(next().c_str(), nullptr, 0);
     else if (a == "--tick-every") m.tick_every = std::strtoul(next().c_str(), nullptr, 0);
     else if (a == "--tty-fast") tty_fast = true;
+    else if (a == "--kt11") kt11 = true;
     else if (a == "--memk") mem_k = std::strtoul(next().c_str(), nullptr, 0);
     else if (a == "--rf") rf_path = next();
     else if (a == "--rf-platters") rf_platters = std::atoi(next().c_str());
@@ -605,12 +607,15 @@ int main(int argc, char **argv) {
   m.top = new Vpdp11_am29xx{m.ctx};
   m.top->sw_i = sw & 0177777;
   m.top->tty_fast_i = tty_fast;
-  // Installed memory in K bytes, as SIMH "set cpu 32K" (16K words); the I/O
-  // page caps it at 56K bytes (28K words), the default.
+  // Installed memory in K bytes, as SIMH "set cpu 32K" (16K words). The
+  // 11/20 addresses at most 56K bytes (28K words, the default); with the
+  // KT11-D (--kt11) up to 248K bytes, below the I/O page at 760000.
   {
-    unsigned long b = (unsigned long)mem_k * 1024UL;
-    m.top->mem_bytes_i = b > 0160000 ? 0160000 : b;
+    unsigned long b = (unsigned long)mem_k * 1024UL, cap = kt11 ? 0760000 : 0160000;
+    m.top->mem_bytes_i = b > cap ? cap : b;
+    m.mem_bytes = m.top->mem_bytes_i;
   }
+  m.top->mmu_i = kt11;
   if (!rf_path.empty()) m.attach(0, rf_path, (size_t)rf_platters * 262144);
   if (!rk_path.empty()) m.attach(1, rk_path, (size_t)203 * 2 * 12 * 256);
   m.top->rf_attached_i = !rf_path.empty();
@@ -677,7 +682,7 @@ int main(int argc, char **argv) {
   }
   if (!memout.empty()) {
     FILE *fm = std::fopen(memout.c_str(), "w");
-    for (unsigned a = 0; a < 0160000; a += 2) {
+    for (unsigned a = 0; a < m.mem_bytes; a += 2) {
       unsigned w = m.examine(a);
       if (w) std::fprintf(fm, "%06o %06o\n", a, w);
     }

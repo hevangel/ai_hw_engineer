@@ -21,7 +21,8 @@ Issue [hevangel/ai_engineer#470](https://github.com/hevangel/ai_engineer/issues/
 | 15 | KE11-A rebuilt as a stepping unit (one 17-bit adder, AC:MQ shift register, SC counter; restoring divide, Booth multiply, one-place shifts) holding the processor while it steps; the one-step model kept as `tb/ref/pdp11_ke11_ref.sv` for the unit test `scripts/run_ke11_unit.sh`; directed test `tests/ke11.s` against SIMH | done |
 | 16 | Terminals on the DC11 lines: modem control (ring, carrier, DTR answer and hang-up), receive with parity and overrun, transmit to the host; bench `--line N SCRIPT OUT` and the console-script step `connect N`; `pty_drive.py` drives SIMH's lines over TCP; UNIX terminal stage in `run_unix.sh` | done |
 | 17 | TC11 DECtape with a TU56 (units 0, 1): SIMH's commands, errors, motion and timing; position counters and serial divider instead of a multiplier; NPR data; events at the processor's service check; bench `--dt N FILE`, oracle `--dt`, `scripts/mkdt.py`; directed test `tests/tc11.s` (`run_tc11.sh`); UNIX `tap` stage in `run_unix.sh` (`pty_drive.py --quit` flushes SIMH's tape) | done |
+| 18 | KT11-D memory management as on the 11/40 (option `mmu_i`, bench `--kt11`): PSW modes, user SP in a spare slice register, page registers, relocation to 18 bits (memory up to 124K words), aborts through 250 with MMR0 freeze and MMR2, MFPI/MTPI/MFPD/MTPD, protected RTI, user-mode HALT and RESET, kernel-space trap entry; microcode `space` field (current, previous, kernel); oracle `--kt11` against SIMH's 11/40; directed test `tests/kt11.s` | done |
 
-Not planned: memory management (KT11), EIS/FIS options,
+Not planned: EIS/FIS options,
 the LA30/VT05 terminals, multiple-processor
 bus arbitration, NPR cycles interleaved with processor cycles (A13).

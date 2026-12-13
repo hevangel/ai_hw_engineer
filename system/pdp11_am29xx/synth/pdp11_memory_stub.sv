@@ -8,15 +8,15 @@
 `timescale 1ns/1ps
 module pdp11_memory (
     input  logic        clk_i,
-    input  logic [14:0] cpu_addr_i,
+    input  logic [16:0] cpu_addr_i,
     input  logic [15:0] cpu_wdata_i,
     input  logic [1:0]  cpu_be_i,
     output logic [15:0] cpu_rdata_o,
-    input  logic [14:0] dma_addr_i,
+    input  logic [16:0] dma_addr_i,
     input  logic [15:0] dma_wdata_i,
     input  logic        dma_we_i,
     output logic [15:0] dma_rdata_o,
-    input  logic [14:0] host_addr_i,
+    input  logic [16:0] host_addr_i,
     input  logic [15:0] host_wdata_i,
     input  logic        host_we_i,
     output logic [15:0] host_rdata_o

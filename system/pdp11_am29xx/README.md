@@ -42,7 +42,8 @@ in [the specification](spec/spec.md)).
 | Verilator lint | clean (`-Wall`, documented waivers) |
 | Synthesis | 53,033 cells (TC11 30,076; disks 7,574; DC11 5,984; KE11-A 1,646), 288 latch bits (the four slices' A/B latches), 2,346 flip-flops, Yosys 0.33, memory as a stub |
 | Web front panel | lamps (address, data, IR, PSW), 16 switches, HALT/ENABLE, LOAD ADDR, EXAM, DEP, CONT, START, single instruction, teletype, microcycle waveform, instruction trace |
-| Not built | memory management, EIS/FIS options, line printer |
+| Memory management (KT11-D, option) | the 11/40's KT11-D: kernel and user modes, eight pages each, relocation to 18 bits (up to 124K words), aborts through 250 with MMR0/MMR2, MFPI/MTPI; a directed test matches SIMH's 11/40 instruction by instruction |
+| Not built | EIS/FIS options, line printer, the rest of the 11/40 instruction set (SOB, SXT, XOR, MARK, RTT) |
 
 ## Web interface and waveform
 

@@ -30,7 +30,9 @@ DOUBLE = {"MOV": 0o010000, "CMP": 0o020000, "BIT": 0o030000, "BIC": 0o040000,
 SINGLE = {"CLR": 0o005000, "COM": 0o005100, "INC": 0o005200, "DEC": 0o005300,
           "NEG": 0o005400, "ADC": 0o005500, "SBC": 0o005600, "TST": 0o005700,
           "ROR": 0o006000, "ROL": 0o006100, "ASR": 0o006200, "ASL": 0o006300,
-          "JMP": 0o000100, "SWAB": 0o000300}
+          "JMP": 0o000100, "SWAB": 0o000300,
+          # KT11-D (11/40): move from/to previous space
+          "MFPI": 0o006500, "MTPI": 0o006600, "MFPD": 0o106500, "MTPD": 0o106600}
 for _k, _v in list(SINGLE.items()):
     if _v & 0o177000 == 0o005000 or _v & 0o177000 == 0o006000:
         SINGLE[_k + "B"] = _v | 0o100000

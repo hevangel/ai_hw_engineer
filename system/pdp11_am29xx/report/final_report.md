@@ -1,6 +1,6 @@
 # Verification report — PDP-11/20 (KA11) Am29xx reconstruction
 
-Date: 2026-12-11; First Edition UNIX added 2026-12-13. Issue [hevangel/ai_engineer#470](https://github.com/hevangel/ai_engineer/issues/470).
+Date: 2026-12-11; First Edition UNIX added 2026-12-13; KT11-D memory management 2026-12-13. Issue [hevangel/ai_engineer#470](https://github.com/hevangel/ai_engineer/issues/470).
 
 ## Reference
 
@@ -19,6 +19,9 @@ Two independent references:
   transcription at commit `834712b`, assembled for the 11/20 by
   `scripts/txt2abs.py`), which checks its own results and reports errors on
   the teletype. It is fetched at test time, not stored here.
+* For the KT11-D option the same oracle runs SIMH as an 11/40
+  (`oracle.py --kt11`: `set cpu 11/40`, `set cpu 128K`), comparing the user
+  stack pointer in user mode.
 
 DEC's PDP-11 Absolute Loader (DEC-11-UABLA-A-LA, VA07.00) is taken from the
 listing in [jaylogue/pdp11-absolute-loader](https://github.com/jaylogue/pdp11-absolute-loader)
@@ -49,6 +52,7 @@ ended with "regression complete" in 6 min 0 s (wall clock).
 | UNIX DC11 terminal vs SIMH | `sh scripts/run_unix.sh` | console (29 lines) and line 0 (66 lines) transcripts identical: login on tty0, messages both ways between tty0 and the console, `ls /bin`, logout and a new login; RTL run 194 M microcycles, 2.4 M instructions |
 | TC11 DECtape vs SIMH | `sh scripts/run_tc11.sh` | 1,480,126 instructions; the last 262,144 identical (a separate chunked run: all identical); per-step records and checked memory identical; both tape images identical |
 | UNIX DECtape vs SIMH | `sh scripts/run_unix.sh` | `tap rc`, `tap t`, `tap x` on a blank tape: transcripts identical (43 lines), tape images identical (30 blocks) |
+| KT11-D vs SIMH 11/40 | `scripts/oracle.py tests/kt11.s --kt11 --check 30000-30776` | 615 instructions identical (kernel and user mode); 107 recorded words (registers, MMR0/MMR2 after 15 aborts, stacked PC/PSW, user SP) and the checked memory identical |
 | Synthesis | `sh scripts/run_synth.sh` | 53,033 cells (TC11 30,076, disks 7,574, DC11 5,984, KE11-A 1,646), 288 latch bits (the four slices' A/B latches), 2,346 flip-flops, `check` clean, Yosys 0.33 |
 | Mutation check | SWAB made to leave V unchanged | CQKC reports an error at VPC 011144; RTL restored |
 
@@ -57,6 +61,7 @@ ended with "regression complete" in 6 min 0 s (wall clock).
 | `traps` | 18 traps: odd address, unanswered address and JMP to a register (004), illegal instruction (010), BPT and trace (014), IOT, EMT, TRAP, yellow-zone stack, trace set by RTI, odd PC fetch | 118 |
 | `ttyint` | interrupt-driven KL11 output, WAIT, priority | 147 |
 | `rsv` | SOB, SXT, XOR, MARK, RTT, MUL trap through 010 on the 11/20 | 22 |
+| `kt11` (`--kt11`) | KT11-D registers, relocation, every abort kind, freeze, MFPI/MTPI/MFPD/MTPD, a user program with TRAP, protected RTI, RESET, HALT, aborts and an interrupt | 615 |
 
 The random generator (`scripts/gen_fuzz.py`) builds programs from blocks:
 double and single operand instructions in all modes (byte and word), branch
@@ -145,6 +150,22 @@ fourth UNIX stage runs `tap` on a blank tape. SIMH is told to quit at the
 end (`pty_drive.py --quit`) so it writes its tape back, and the two tape
 images are compared byte for byte.
 
+**Memory management.** The KT11-D (A20, A21) is an option of the same
+processor (`mmu_i`). The PSW grows its mode fields; the user stack pointer
+lives in slice register 14, so the register-address multiplexer swaps it in
+for R6 in user mode (or for a previous-mode reference by MFPI/MTPI). Each
+microword names an address space (current, previous or kernel), so trap
+vectors are read in kernel space and MFPI/MTPI reach the previous mode.
+`src/pdp11_kt11.sv` holds the 32 page registers and relocates in the cycle
+the address leaves the processor: a 12-bit add of PAR and VA<12:6>, and
+the length compare. An abort kills the reference like a bus error and
+queues trap 250 between the odd-address and non-existent-memory traps,
+SIMH's priority. The directed test checks each abort's MMR0 and MMR2 and
+runs a user program copied above 64K. Its first version passed with two
+length cases that never aborted: a page length field of 3 allows four
+blocks, not two, and both machines agreed; the records showed it, and the
+lengths were corrected.
+
 ## Differences from SIMH (by design)
 
 * **Condition codes on an aborted write (A2).** SIMH sets N/Z/V/C before the
@@ -215,5 +236,9 @@ declared complete.
   through this work; folding it into a sequenced single datapath with the
   unit's state loaded into working registers would shrink it a lot. The
   behaviour is verified; the size is not yet realistic.
+* KT11-D: the 11/40's other instructions (SOB, SXT, XOR, MARK, RTT) are not
+  built, so no 11/40 diagnostic or operating system runs; the check is the
+  directed test against SIMH's 11/40, not real software. Supervisor mode
+  and MMR1 do not exist (A20).
 * Double bus errors during a trap push are not tested (A8).
 * Microcycle counts are not KA11 timing (A9).

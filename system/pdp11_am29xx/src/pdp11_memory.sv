@@ -1,6 +1,7 @@
 `timescale 1ns/1ps
-// Up to 28K x 16 core memory, byte addresses 000000-157777 (the most an 11/20
-// can address below the I/O page). Combinational read, single-cycle write
+// Up to 124K x 16 core memory, byte addresses 000000-757777: the 11/20
+// reaches the first 28K words (below its I/O page at 160000), the KT11-D's
+// 18-bit physical addresses the rest. Combinational read, single-cycle write
 // with byte enables; the core read/restore cycle is not modelled
 // electrically. A second port serves NPR (DMA) transfers; the processor is
 // held while a controller uses it, so the two never collide.
@@ -9,23 +10,23 @@
 
 module pdp11_memory (
     input  logic        clk_i,
-    input  logic [14:0] cpu_addr_i,     // word address
+    input  logic [16:0] cpu_addr_i,     // word address
     input  logic [15:0] cpu_wdata_i,
     input  logic [1:0]  cpu_be_i,       // byte enables: [1] high byte, [0] low byte
     output logic [15:0] cpu_rdata_o,
-    input  logic [14:0] dma_addr_i,     // NPR port (disk controllers)
+    input  logic [16:0] dma_addr_i,     // NPR port (disk controllers)
     input  logic [15:0] dma_wdata_i,
     input  logic        dma_we_i,
     output logic [15:0] dma_rdata_o,
-    input  logic [14:0] host_addr_i,
+    input  logic [16:0] host_addr_i,
     input  logic [15:0] host_wdata_i,
     input  logic        host_we_i,
     output logic [15:0] host_rdata_o
 );
   // ASSUMPTION: power-up core contents are undefined; start at zero, as
   // SIMH does.
-  logic [7:0] mem_lo [0:28671];
-  logic [7:0] mem_hi [0:28671];
+  logic [7:0] mem_lo [0:126975];
+  logic [7:0] mem_hi [0:126975];
 
   assign cpu_rdata_o = {mem_hi[cpu_addr_i], mem_lo[cpu_addr_i]};
   assign host_rdata_o = {mem_hi[host_addr_i], mem_lo[host_addr_i]};

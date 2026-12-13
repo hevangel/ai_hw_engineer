@@ -11,13 +11,17 @@ Both machines start with all memory and registers zero and PSW 0.
 
 Usage: SIMH_PDP11=<pdp11> python3 scripts/oracle.py FILE [--max N]
            [--check LO-HI] [--sw N] [--tape FILE] [--punch] [--dt FILE]...
-           [--quiet]
+           [--kt11] [--quiet]
 
 --tape mounts a file in the PC11 paper-tape reader of both machines;
 --punch fits tape to both punches and compares what they punch;
 --dt mounts a DECtape image (16-bit format) on TC11 unit 0, the next on
 unit 1: each machine gets its own copy, and the copies must be identical
 afterwards.
+--kt11 gives the RTL its KT11-D memory management and 128K bytes of memory
+and runs SIMH as an 11/40 (which has the same KT11-D) with 128K bytes;
+programs must then avoid the 11/40's other instructions (EIS, SOB, XOR,
+SXT, MARK, RTT) and the A2/A3 differences.
 """
 import os
 import re
@@ -29,6 +33,8 @@ SYSTEM = Path(__file__).resolve().parent.parent
 SIM = SYSTEM / "work/obj/Vpdp11_am29xx"
 SIMH = os.environ.get("SIMH_PDP11", "pdp11")
 HIST_MAX = 262144          # SIMH's largest instruction history
+KT11 = False               # --kt11: KT11-D, 11/40 oracle, 128K bytes
+KT11_MEMK = 128
 
 
 def load_image(path):
@@ -62,6 +68,7 @@ def run_rtl(img, work, maxi, sw, tape=None, punch=False, dts=()):
     out = subprocess.run([str(SIM), "--image", str(img), "--trace", str(trace),
                           "--memout", str(mem), "--regout", str(regf), "--sw", f"{sw:o}",
                           "--max-insts", str(maxi), "--max-micro", str(maxi * 200 + 10000)]
+                         + (["--kt11", "--memk", str(KT11_MEMK)] if KT11 else [])
                          + (["--tape", str(tape)] if tape else [])
                          + (["--punch", str(work / "rtl.ptp")] if punch else [])
                          + [x for u, f in enumerate(dts) for x in ("--dt", str(u), str(f))],
@@ -84,7 +91,11 @@ def run_rtl(img, work, maxi, sw, tape=None, punch=False, dts=()):
 def run_simh(words, start, work, maxi, sw, ranges, tape=None, punch=False, dts=()):
     cmd = work / "simh.cmd"
     # The RTL always has the KE11-A at 177300; so does SIMH here.
-    lines = ["set cpu 11/20", "set ke enabled", f"set cpu history={min(maxi + 10, HIST_MAX)}"]
+    if KT11:
+        lines = ["set cpu 11/40", f"set cpu {KT11_MEMK}K"]
+    else:
+        lines = ["set cpu 11/20", "set ke enabled"]
+    lines.append(f"set cpu history={min(maxi + 10, HIST_MAX)}")
     if tape:
         # End of tape sets ERR; SIMH's default also stops the simulator.
         lines += ["set ptr enabled", f"attach ptr {Path(tape).resolve()}", "dep ptr stop_ioe 0"]
@@ -163,7 +174,7 @@ def compare(img, maxi=20000, sw=0, extra=None, quiet=False, tape=None, punch=Fal
             if rregs.get(k) != sregs.get(k):
                 errors.append(f"{k}: rtl {rregs.get(k, 0):06o} simh {sregs.get(k, -1):06o}")
         for a in sorted(smem):
-            if a < 0o160000 and rmem.get(a, 0) != smem[a]:
+            if a < (KT11_MEMK * 1024 if KT11 else 0o160000) and rmem.get(a, 0) != smem[a]:
                 errors.append(f"mem {a:06o}: rtl {rmem.get(a, 0):06o} simh {smem[a]:06o}")
                 if len(errors) > 12:
                     break
@@ -210,6 +221,9 @@ def main():
             dts.append(args[i + 1]); i += 2
         elif args[i] == "--punch":
             punch = True; i += 1
+        elif args[i] == "--kt11":
+            global KT11
+            KT11 = True; i += 1
         elif args[i] == "--quiet":
             quiet = True; i += 1
         else:

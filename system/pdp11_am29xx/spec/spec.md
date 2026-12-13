@@ -45,6 +45,27 @@
     SIMH's equations through incremental counters and a serial divider (no
     multiplier); data moves by NPR one word per word time (A17-A19). The
     tape images sit on the host side of a word port.
+* Memory management (an option, the bench's `--kt11`; off, the machine is
+  the 11/20 above): a KT11-D as on the PDP-11/40, following SIMH's
+  `set cpu 11/40` (`pdp11_cpu.c`):
+  * PSW <15:14> current mode and <13:12> previous mode (kernel 00, user
+    11); a separate user stack pointer; with the option installed the
+    memory can grow to 124K words (000000-757777, SIMH's `set cpu 128K`).
+  * Kernel and user page registers: PAR (172340-172356, 177640-177656,
+    mask 007777), PDR (172300-172316, 177600-177616, mask 077516: length,
+    W, expansion direction, access control), MMR0 (177572) and MMR2
+    (177576). With MMR0 bit 0 set, PA = PAR x 64 + VA<12:0> (18 bits); PA
+    760000 and up is the I/O page.
+  * Aborts (non-resident, read-only, page length) trap through 250 after
+    an odd-address check and before the non-existent-memory check; MMR0
+    records the error bits, mode and page and freezes; MMR2 holds the
+    virtual address of each instruction fetch until frozen.
+  * MFPI/MTPI (0065/0066) and MFPD/MTPD (1065/1066, the same with no D
+    space) move a word between the current stack and the previous mode's
+    space. In user mode HALT traps to 010, RESET does nothing and RTI cannot
+    raise the mode or the priority. Traps and interrupts read their vector
+    in kernel space and push on the kernel stack.
+  * The rest of the processor stays an 11/20 (A21).
   * The disks move data by direct memory access (NPR): the controller
     holds the processor clock and transfers the whole word count through a
     memory port (A13). The KE11-A uses the same hold while it steps (A12).
@@ -97,7 +118,7 @@
 
 | Id | Assumption |
 | --- | --- |
-| A1 | Memory: up to 28K words (default 28K, UNIX runs with 16K as in the TUHS configuration), combinational read, one-cycle write, zero at power-up (SIMH's default). No parity, no memory management. |
+| A1 | Memory: up to 28K words (default 28K, UNIX runs with 16K as in the TUHS configuration), combinational read, one-cycle write, zero at power-up (SIMH's default). No parity. With the KT11-D option the memory can be up to 124K words (UNIX does not use it). |
 | A2 | A write that aborts (odd address or non-existent memory) leaves the condition codes as they were. SIMH sets them before the write; MAINDEC-CQKC's trap tests require the hardware behaviour, so the RTL follows the diagnostic and random programs avoid aborting writes whose condition codes are later inspected. |
 | A3 | The 11/20 PSW answers only at the even address 177776; a byte reference to 177777 times out. SIMH answers both; CQKC uses the timeout to identify an 11/20. |
 | A4 | Other SIMH 11/20 behaviours are the contract, and the random-program sweep compares them instruction by instruction: initial PSW 0 on START, the SBC/ADC/NEG flag rules, trap and interrupt ordering. |
@@ -116,3 +137,5 @@
 | A17 | The TC11 has one TU56 (units 0 and 1); units 2-7 read as not attached (select error), as SIMH's are with nothing attached. No write lock. A unit that runs off the reel reads as not attached until power-up. |
 | A18 | The TC11 motion counters stop at the longest acceleration (2,500 lines) and deceleration (3,333 lines); SIMH's equations are never asked for longer ones, since each motion ends with an event at exactly that time. A read stores 0 in TCST's extended-data bits (SIMH takes them from the buffer word indexed by the memory address, 0 in 16-bit format). |
 | A19 | A TC11 event that falls due during an instruction is processed while the processor sits at its service check before the next fetch, so a poll in that instruction sees the old state and an interrupt the event raises is taken before the next fetch, as in SIMH's loop. (The disks finish in the cycle after the count; UNIX does not poll them, so it does not show.) |
+| A20 | KT11-D mode decoding: modes 01 and 10 of the PSW (supervisor and the unused mode, absent on the 11/40) have no page registers, so with management on every reference in them aborts as non-resident; SIMH's zeroed supervisor registers do the same. MMR1 (177574) and the D-space register addresses are not answered: the KT11-D has no MMR1 and no D space. |
+| A21 | With the KT11-D the processor is an 11/20 with the 11/40's memory-management behaviour, not a full 11/40: SOB, SXT, XOR, MARK, RTT and EIS still trap as reserved, and SWAB's V follows the 11/20 build. With the option installed the 11/40's rules for the PSW apply: the mode fields, the protected RTI in user mode, an RTI that sets T traps before the next instruction, and an explicit PSW write keeps T. The KT11 test avoids the instructions that differ. A2 applies to writes that abort through the map as well: SIMH sets the condition codes before such a write. |

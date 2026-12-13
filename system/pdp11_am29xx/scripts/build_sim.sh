@@ -15,6 +15,7 @@ verilator --cc --exe --build -O2 \
     "$SYSTEM/src/pdp11_ke11.sv" \
     "$SYSTEM/src/pdp11_dc11.sv" \
     "$SYSTEM/src/pdp11_tc11.sv" \
+    "$SYSTEM/src/pdp11_kt11.sv" \
     "$SYSTEM/src/pdp11_disk.sv" \
     "$SYSTEM/src/pdp11_datapath.sv" \
     "$SYSTEM/src/pdp11_microseq.sv" \

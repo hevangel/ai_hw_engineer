@@ -60,10 +60,11 @@ FIELDS = [
     ("ccop", 4),
     ("ccw", 1),
     ("ir_load", 1),
-    ("misc", 4),
+    ("misc", 5),
     ("shcap", 1),
     ("trace", 1),
     ("cnt", 1),
+    ("space", 2),
     ("imm", 16),
 ]
 
@@ -82,6 +83,7 @@ CC = {
     "FALSE": 0, "TRUE": 1, "SERVICE": 2, "SRCREG": 3, "DSTREG": 4, "SDSD": 5,
     "BRANCH": 6, "DMODE2": 7, "DREG6": 8, "RUN": 9, "START": 10, "INIT": 11,
     "BYTE": 12, "Y_ZERO": 13, "HALTREQ": 14, "TRAPPEND": 15, "DREG7": 16,
+    "KERNEL": 17, "MMU": 18,
 }
 
 FN = {"ADD": 0, "SUBR": 1, "SUBS": 2, "OR": 3, "AND": 4, "NOTRS": 5, "XOR": 6, "XNOR": 7}
@@ -110,25 +112,28 @@ MEM = {"NONE": 0, "WRX": 1, "WRW": 2}
 # Condition-code computation (into the pending codes; ccw commits them).
 CCOP = {
     "NONE": 0, "NZ0": 1, "NZ00": 2, "NZ01": 3, "ADD": 4, "SUB": 5, "NZV": 6,
-    "SHIFT": 7, "SWAB": 8, "SCC": 9, "PSW": 10,
+    "SHIFT": 7, "SWAB": 8, "SCC": 9, "PSW": 10, "TRAPPSW": 11, "RTI": 12,
 }
 MISC = {
     "NONE": 0, "TBIT": 1, "TRAPIR": 2, "ILL": 3, "PRV": 4, "TRAPACK": 5,
     "INTACK": 6, "YELS": 7, "YELD": 8, "YEL": 9, "YELTRAP": 10, "HALT": 11,
-    "RESET": 12, "STARTED": 13, "INITDONE": 14, "CLRHALT": 15,
+    "RESET": 12, "STARTED": 13, "INITDONE": 14, "CLRHALT": 15, "RTIT": 16,
 }
+# Address space of the word's memory reference and of R6 (KT11-D): the
+# current mode, the previous mode (MFPI/MTPI), or kernel (trap vectors).
+SPACE = {"CUR": 0, "PREV": 1, "KERN": 2}
 DISP = {"UC": 0, "OP": 1, "SUB": 2, "SRC": 3, "DST": 4}
 
 ENUMS = {
     "seq": SEQ, "cc": CC, "fn": FN, "src": SRC, "a": REG, "b": REG, "dest": DEST,
     "asel": RSEL, "bsel": RSEL, "d": D, "cn": CN, "fill": FILL, "bm": BM,
-    "mem": MEM, "ccop": CCOP, "misc": MISC, "disp": DISP,
+    "mem": MEM, "ccop": CCOP, "misc": MISC, "disp": DISP, "space": SPACE,
 }
 # Prefixes for the generated localparams.
 PREFIX = {
     "seq": "SEQ", "cc": "CC", "fn": "FN", "src": "SRC", "a": "REG", "dest": "DEST",
     "asel": "RS", "d": "D", "cn": "CN", "fill": "FILL", "bm": "BM", "mem": "MEM",
-    "ccop": "CCOP", "misc": "MISC", "disp": "DISP",
+    "ccop": "CCOP", "misc": "MISC", "disp": "DISP", "space": "SPACE",
 }
 
 

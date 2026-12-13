@@ -49,8 +49,12 @@ module pdp11_am29xx (
     input  logic         ptp_attached_i,
     output logic [7:0]   ptp_data_o,
     output logic         ptp_stb_o,
-    // Installed memory in bytes (at most 0160000, 28K words).
+    // Installed memory in bytes (at most 0160000, 28K words, without the
+    // KT11-D; up to 0760000 with it).
     input  logic [17:0]  mem_bytes_i,
+    // KT11-D memory management installed (11/40-style kernel and user
+    // modes, MFPI/MTPI); without it the processor is a plain 11/20.
+    input  logic         mmu_i,
     // RF11 and RK11 disk surfaces (host side): a read is answered on
     // dsk_rdata_i in the next cycle.
     input  logic         rf_attached_i,
@@ -82,7 +86,7 @@ module pdp11_am29xx (
     // Architectural state for the panel and the oracle.
     output logic [15:0]  ir_o,
     output logic [15:0]  mar_o,
-    output logic [7:0]   psw_o,
+    output logic [15:0]  psw_o,
     output logic [15:0]  dr_o,          // display register (177570 write)
     output logic         halted_o,
     output logic [9:0]   microaddr_o,
@@ -92,10 +96,10 @@ module pdp11_am29xx (
     output logic         trace_o,
     output logic [15:0]  trace_pc_o,
     output logic [15:0]  trace_sp_o,
-    output logic [7:0]   trace_psw_o,
+    output logic [15:0]  trace_psw_o,
     output logic [15:0]  trace_ir_o,
     // Host access to memory (word address).
-    input  logic [14:0]  host_addr_i,
+    input  logic [16:0]  host_addr_i,
     input  logic [15:0]  host_wdata_i,
     input  logic         host_we_i,
     output logic [15:0]  host_rdata_o
@@ -119,16 +123,28 @@ module pdp11_am29xx (
 
   // ------------------------------------------------------------ state
   logic [15:0] ir_q, mar_q, start_addr_q, dr_q;
-  logic [7:0]  psw_q;                 // {IPL[2:0], T, N, Z, V, C}
+  logic [15:0] psw_q;                 // {CM, PM, 0000, IPL[2:0], T, N, Z, V, C}
   logic [3:0]  ccp_q;                 // pending N Z V C
   logic        shc_q;                 // captured shift-out
-  logic [9:0]  trq_q;                 // trap requests, highest priority first
+  logic [10:0] trq_q;                 // trap requests, highest priority first
   logic [7:0]  vec_q;
   logic        yel_svc_q, halted_q, start_req_q, init_done_q;
 
-  // Trap request bits (SIMH TRAP_V_* order among the 11/20's traps).
-  localparam int TR_ODD = 0, TR_NXM = 1, TR_PRV = 2, TR_ILL = 3, TR_BPT = 4,
-                 TR_IOT = 5, TR_EMT = 6, TR_TRAP = 7, TR_TRC = 8, TR_YEL = 9;
+  // Trap request bits (SIMH TRAP_V_* order among the 11/20's traps and the
+  // KT11-D's abort).
+  localparam int TR_ODD = 0, TR_NXM = 1, TR_MME = 2, TR_PRV = 3, TR_ILL = 4,
+                 TR_BPT = 5, TR_IOT = 6, TR_EMT = 7, TR_TRAP = 8, TR_TRC = 9,
+                 TR_YEL = 10;
+
+  // Processor modes (KT11-D): current and previous mode from the PSW; R6
+  // is banked, the user SP living in slice register T4 (the KD11-A also
+  // kept it in its scratchpad). A word's space field picks the mode of
+  // its memory reference and of R6: current, previous (MFPI/MTPI) or
+  // kernel (trap vectors).
+  wire [1:0]  cm = psw_q[15:14];
+  wire [1:0]  pm = psw_q[13:12];
+  wire        mode_user = (cm == 2'b11);
+  wire [15:0] psw_mask = mmu_i ? 16'o170377 : 16'o000377;
 
   // ------------------------------------------------------------ datapath
   logic [15:0] y_bus, y_q, y_p, d_val;
@@ -140,7 +156,9 @@ module pdp11_am29xx (
 
   wire [15:0] ir_map = uc.ir_load ? d_val : ir_q;   // dispatch from the word being loaded
 
-  assign ir_byte = ir_q[15] && (ir_q[14:12] != 3'o6);
+  // MFPD/MTPD (1065, 1066) are word instructions.
+  assign ir_byte = ir_q[15] && (ir_q[14:12] != 3'o6) &&
+                   (ir_q[14:6] != 9'o065) && (ir_q[14:6] != 9'o066);
   always_comb begin
     unique case (uc.bm)
       BM_IR:   byte_eff = ir_byte;
@@ -149,7 +167,13 @@ module pdp11_am29xx (
     endcase
   end
 
+  logic [1:0] reg_mode, ref_mode;
   always_comb begin
+    unique case (uc.space)
+      SPACE_PREV: begin reg_mode = pm; ref_mode = pm; end
+      SPACE_KERN: begin reg_mode = cm; ref_mode = 2'b00; end
+      default:    begin reg_mode = cm; ref_mode = cm; end
+    endcase
     unique case (uc.asel)
       RS_IRS:  a_addr = {1'b0, ir_q[8:6]};
       RS_IRD:  a_addr = {1'b0, ir_q[2:0]};
@@ -160,6 +184,10 @@ module pdp11_am29xx (
       RS_IRD:  b_addr = {1'b0, ir_q[2:0]};
       default: b_addr = uc.b;
     endcase
+    if (mmu_i && reg_mode == 2'b11) begin
+      if (a_addr == 4'd6) a_addr = 4'd14;
+      if (b_addr == 4'd6) b_addr = 4'd14;
+    end
   end
 
   always_comb begin
@@ -232,18 +260,31 @@ module pdp11_am29xx (
   assign wr_acc = (uc.mem != MEM_NONE);
   assign word_acc = (rd_acc && (uc.d == D_MEM || !byte_eff)) ||
                     (wr_acc && (uc.mem == MEM_WRW || !byte_eff));
-  assign io_page = (mar_q >= 16'o160000);
-  assign mem_sel = ({2'b00, mar_q} < mem_bytes_i);
+  // Relocation (KT11-D, ASSUMPTION A20): the 16-bit virtual address in MAR
+  // becomes an 18-bit physical address; 760000 and up is the I/O page, and
+  // the devices decode its low 16 bits as before. Without management (or
+  // the KT11-D) 160000-177777 is the I/O page, as on the 11/20.
+  logic [17:0] pa;
+  logic [15:0] pa16;
+  logic        mme_raw, mme_abort, kt_hit;
+  logic [15:0] kt_rdata;
+  assign pa16 = pa[15:0];
+  assign io_page = (pa[17:13] == 5'h1f);
+  assign mem_sel = !io_page && (pa < mem_bytes_i);
   // The 11/20 PSW answers at 177776 only: a byte reference to 177777 times
   // out (ASSUMPTION A3, from MAINDEC-CQKC's processor-type check).
-  assign psw_sel = (mar_q == 16'o177776);
-  assign sr_sel = (mar_q[15:1] == 15'(16'o177570 >> 1));
+  assign psw_sel = io_page && (pa16 == 16'o177776);
+  assign sr_sel = io_page && (pa16[15:1] == 15'(16'o177570 >> 1));
   // ASSUMPTION A10: any other I/O-page address times out.
-  assign io_hit = psw_sel || sr_sel || dev_hit || ke_hit || dc_hit || dk_hit || tc_hit;
+  assign io_hit = psw_sel || sr_sel || dev_hit || ke_hit || dc_hit || dk_hit || tc_hit || kt_hit;
+  // Order of the checks (SIMH ReadW/WriteW): odd address, relocation,
+  // then the physical reference.
   assign odd_abort = (rd_acc || wr_acc) && word_acc && mar_q[0];
-  assign nxm_abort = (rd_acc || wr_acc) && !odd_abort &&
+  assign mme_abort = !odd_abort && mme_raw;
+  assign nxm_abort = (rd_acc || wr_acc) && !odd_abort && !mme_abort &&
                      (io_page ? !io_hit : !mem_sel);
-  assign kill = rst_n_i && (odd_abort || nxm_abort);
+  assign kill = rst_n_i && (odd_abort || mme_abort || nxm_abort);
+
 
   always_comb begin
     io_rdata = dev_rdata;
@@ -251,7 +292,8 @@ module pdp11_am29xx (
     if (dc_hit) io_rdata = dc_rdata;
     if (dk_hit) io_rdata = dk_rdata;
     if (tc_hit) io_rdata = tc_rdata;
-    if (psw_sel) io_rdata = {8'd0, psw_q};
+    if (kt_hit) io_rdata = kt_rdata;
+    if (psw_sel) io_rdata = psw_q;
     if (sr_sel) io_rdata = sw_i;
   end
   assign rd16 = mem_sel ? mem_rdata : io_rdata;
@@ -268,11 +310,11 @@ module pdp11_am29xx (
 
   pdp11_memory memory (
       .clk_i(clk_i),
-      .cpu_addr_i(mar_q[15:1] < 15'd28672 ? mar_q[15:1] : 15'd0),
+      .cpu_addr_i(pa[17:1] < 17'(18'o760000 >> 1) ? pa[17:1] : 17'd0),
       .cpu_wdata_i(wr_byte ? {y_q[7:0], y_q[7:0]} : y_q),
       .cpu_be_i(mem_be),
       .cpu_rdata_o(mem_rdata),
-      .dma_addr_i(dma_addr),
+      .dma_addr_i({2'b00, dma_addr}),
       .dma_wdata_i(dma_wdata),
       .dma_we_i(dma_we),
       .dma_rdata_o(dma_rdata),
@@ -308,14 +350,14 @@ module pdp11_am29xx (
   end
 
   assign int_ok = (irq_level > psw_q[7:5]);
-  assign int_ack = (uc.misc == MISC_TRAPACK) && (trq_q == 10'd0) && !kill && !hold;
+  assign int_ack = (uc.misc == MISC_TRAPACK) && (trq_q == 11'd0) && !kill && !hold;
   assign bus_reset = ((uc.misc == MISC_RESET) || (uc.misc == MISC_STARTED)) && !kill && !hold;
 
   pdp11_io io (
       .clk_i(clk_i),
       .rst_n_i(rst_n_i),
       .bus_reset_i(bus_reset),
-      .addr_i(mar_q),
+      .addr_i(pa16),
       .rd_i(bus_rd),
       .we_i(bus_we),
       .byte_i(bus_byte),
@@ -346,7 +388,7 @@ module pdp11_am29xx (
       .clk_i(clk_i),
       .rst_n_i(rst_n_i),
       .bus_reset_i(bus_reset),
-      .addr_i(mar_q),
+      .addr_i(pa16),
       .we_i(bus_we),
       .byte_i(bus_byte),
       .wdata_i(y_q),
@@ -359,7 +401,7 @@ module pdp11_am29xx (
       .clk_i(clk_i),
       .rst_n_i(rst_n_i),
       .bus_reset_i(bus_reset),
-      .addr_i(mar_q),
+      .addr_i(pa16),
       .rd_i(bus_rd),
       .we_i(bus_we),
       .byte_i(bus_byte),
@@ -387,7 +429,7 @@ module pdp11_am29xx (
       .clk_i(clk_i),
       .rst_n_i(rst_n_i),
       .bus_reset_i(bus_reset),
-      .addr_i(mar_q),
+      .addr_i(pa16),
       .we_i(bus_we),
       .byte_i(bus_byte),
       .wdata_i(y_q),
@@ -419,7 +461,7 @@ module pdp11_am29xx (
       .clk_i(clk_i),
       .rst_n_i(rst_n_i),
       .bus_reset_i(bus_reset),
-      .addr_i(mar_q),
+      .addr_i(pa16),
       .rd_i(bus_rd),
       .we_i(bus_we),
       .byte_i(bus_byte),
@@ -446,25 +488,53 @@ module pdp11_am29xx (
       .tap_rdata_i(tap_rdata_i)
   );
 
+  // ------------------------------------------------------------ KT11-D
+  pdp11_kt11 kt11 (
+      .clk_i(cpu_clk),
+      .rst_n_i(rst_n_i),
+      .mmu_i(mmu_i),
+      .va_i(mar_q),
+      .mode_i(ref_mode),
+      .acc_i(rd_acc || wr_acc),
+      .wr_i(wr_acc),
+      .pa_o(pa),
+      .abort_o(mme_raw),
+      .abort_commit_i(mme_abort && rst_n_i),
+      .w_commit_i(wr_acc && !odd_abort && !mme_abort),
+      .fetch_i(uc.trace),
+      .reset_i(bus_reset),
+      .io_addr_i(pa16),
+      .io_page_i(io_page),
+      .hit_o(kt_hit),
+      .rdata_o(kt_rdata),
+      .we_i(wr_acc && io_page && !kill),
+      .byte_i(bus_byte),
+      .wdata_i(wr_byte ? {y_q[7:0], y_q[7:0]} : y_q)
+  );
+
   // ------------------------------------------------------------ traps
   logic [3:0]  trap_sel;      // index of the highest trap request
   logic [7:0]  trap_vec;
-  logic [9:0]  trap_clr;
+  logic [10:0] trap_clr;
+  // Taking a trap clears it and the requests it supersedes (SIMH
+  // trap_clear): an abort clears the lower aborts, the yellow-zone and
+  // trace traps; an instruction trap clears itself and the trace trap.
   always_comb begin
     trap_sel = 4'd15;
-    for (int i = 9; i >= 0; i--) if (trq_q[i]) trap_sel = 4'(i);
+    for (int i = 10; i >= 0; i--) if (trq_q[i]) trap_sel = 4'(i);
     unique case (trap_sel)
-      4'(TR_ODD): begin trap_vec = 8'o004; trap_clr = 10'b11_0000_0011; end
-      4'(TR_NXM): begin trap_vec = 8'o004; trap_clr = 10'b11_0000_0010; end
-      4'(TR_PRV): begin trap_vec = 8'o004; trap_clr = 10'b01_0000_0100; end
-      4'(TR_ILL): begin trap_vec = 8'o010; trap_clr = 10'b01_0000_1000; end
-      4'(TR_BPT): begin trap_vec = 8'o014; trap_clr = 10'b01_0001_0000; end
-      4'(TR_IOT): begin trap_vec = 8'o020; trap_clr = 10'b01_0010_0000; end
-      4'(TR_EMT): begin trap_vec = 8'o030; trap_clr = 10'b01_0100_0000; end
-      4'(TR_TRAP): begin trap_vec = 8'o034; trap_clr = 10'b01_1000_0000; end
-      4'(TR_TRC): begin trap_vec = 8'o014; trap_clr = 10'b01_0000_0000; end
-      4'(TR_YEL): begin trap_vec = 8'o004; trap_clr = 10'b10_0000_0000; end
-      default: begin trap_vec = 8'o000; trap_clr = 10'd0; end
+      4'(TR_ODD):  begin trap_vec = 8'o004; trap_clr = 11'b110_0000_0111; end
+      4'(TR_NXM):  begin trap_vec = 8'o004; trap_clr = 11'b110_0000_0110; end
+      4'(TR_MME):  begin trap_vec = 8'o250; trap_clr = 11'b110_0000_0100; end
+      4'(TR_PRV):  begin trap_vec = 8'o004; trap_clr = 11'b010_0000_1000; end
+      4'(TR_ILL):  begin trap_vec = 8'o010; trap_clr = 11'b010_0001_0000; end
+      4'(TR_BPT):  begin trap_vec = 8'o014; trap_clr = 11'b010_0010_0000; end
+      4'(TR_IOT):  begin trap_vec = 8'o020; trap_clr = 11'b010_0100_0000; end
+      4'(TR_EMT):  begin trap_vec = 8'o030; trap_clr = 11'b010_1000_0000; end
+      4'(TR_TRAP): begin trap_vec = 8'o034; trap_clr = 11'b011_0000_0000; end
+      4'(TR_TRC):  begin trap_vec = 8'o014; trap_clr = 11'b010_0000_0000; end
+      4'(TR_YEL):  begin trap_vec = 8'o004; trap_clr = 11'b100_0000_0000; end
+      default:     begin trap_vec = 8'o000; trap_clr = 11'd0; end
     endcase
   end
 
@@ -478,7 +548,7 @@ module pdp11_am29xx (
       D_IMM:   d_val = uc.imm;
       D_MEM:   d_val = rd16;
       D_MEMX:  d_val = byte_eff ? {8'd0, mar_q[0] ? rd16[15:8] : rd16[7:0]} : rd16;
-      D_PSW:   d_val = {8'd0, psw_q};
+      D_PSW:   d_val = psw_q;
       D_STEP:  d_val = (byte_eff && step_reg < 4'd6) ? 16'd1 : 16'd2;
       D_VEC:   d_val = {8'd0, vec_q};
       D_IRBR:  d_val = {{7{ir_q[7]}}, ir_q[7:0], 1'b0};
@@ -517,8 +587,8 @@ module pdp11_am29xx (
     unique case (uc.cc)
       CC_FALSE:    cond = 1'b0;
       CC_TRUE:     cond = 1'b1;
-      CC_SERVICE:  cond = (trq_q != 10'd0) || int_ok || halt_i;
-      CC_TRAPPEND: cond = (trq_q != 10'd0) || int_ok;
+      CC_SERVICE:  cond = (trq_q != 11'd0) || int_ok || halt_i;
+      CC_TRAPPEND: cond = (trq_q != 11'd0) || int_ok;
       CC_SRCREG:   cond = (ir_q[11:9] == 3'd0);
       CC_DSTREG:   cond = (ir_q[5:3] == 3'd0);
       CC_SDSD:     cond = (ir_q[11:9] == 3'd0) && (ir_q[5:3] != 3'd0);
@@ -532,6 +602,8 @@ module pdp11_am29xx (
       CC_BYTE:     cond = ir_byte;
       CC_Y_ZERO:   cond = (y_q == 16'd0);
       CC_HALTREQ:  cond = halt_i;
+      CC_KERNEL:   cond = (cm == 2'b00);
+      CC_MMU:      cond = mmu_i;
       default:     cond = 1'b0;
     endcase
   end
@@ -586,7 +658,7 @@ module pdp11_am29xx (
   always_ff @(posedge cpu_clk or negedge rst_n_i) begin
     if (!rst_n_i) begin
       ir_q <= 16'd0; mar_q <= 16'd0; start_addr_q <= 16'd0; dr_q <= 16'd0;
-      psw_q <= 8'd0; ccp_q <= 4'd0; shc_q <= 1'b0; trq_q <= 10'd0; vec_q <= 8'd0;
+      psw_q <= 16'd0; ccp_q <= 4'd0; shc_q <= 1'b0; trq_q <= 11'd0; vec_q <= 8'd0;
       yel_svc_q <= 1'b0; halted_q <= 1'b1; start_req_q <= 1'b0; init_done_q <= 1'b0;
     end else begin
       // ASSUMPTION A7: the microcode honours START only from the halted idle
@@ -600,16 +672,36 @@ module pdp11_am29xx (
       // ASSUMPTION A2: an aborted write never reaches its ccw word, so the
       // condition codes keep their old values (MAINDEC-CQKC; SIMH differs).
       if (kill) begin
-        trq_q[odd_abort ? TR_ODD : TR_NXM] <= 1'b1;
+        trq_q[odd_abort ? TR_ODD : mme_abort ? TR_MME : TR_NXM] <= 1'b1;
       end else begin
         if (uc.ma) mar_q <= y_q;
         if (uc.ir_load) ir_q <= d_val;
         if (uc.shcap) shc_q <= shout_q;
-        if (uc.ccop != CCOP_NONE && uc.ccop != CCOP_PSW) ccp_q <= cc_new;
+        if (uc.ccop != CCOP_NONE && uc.ccop != CCOP_PSW && uc.ccop != CCOP_TRAPPSW &&
+            uc.ccop != CCOP_RTI) ccp_q <= cc_new;
 
         // PSW: bus writes take priority over the instruction's own codes.
-        if (psw_bus_we) psw_q <= y_q[7:0];
-        else if (uc.ccop == CCOP_PSW) psw_q <= y_q[7:0];
+        // A byte write reaches the low byte (177777 itself times out, A3);
+        // the 11/40 keeps T on an explicit write (SIMH HAS_EXPT), the 11/20
+        // does not.
+        if (psw_bus_we) begin
+          logic [15:0] v;
+          v = bus_byte ? {psw_q[15:8], y_q[7:0]} : (y_q & psw_mask);
+          if (mmu_i) v[4] = psw_q[4];
+          psw_q <= v;
+        end
+        else if (uc.ccop == CCOP_PSW) psw_q <= y_q & psw_mask;
+        // Trap entry: the vector's PSW with the old current mode as the
+        // previous mode.
+        else if (uc.ccop == CCOP_TRAPPSW)
+          psw_q <= mmu_i ? {y_q[15:14], cm, 4'd0, y_q[7:0]} : {8'd0, y_q[7:0]};
+        // RTI outside kernel mode can only add mode bits, not lower them
+        // or change the priority (SIMH put_PSW with prot).
+        else if (uc.ccop == CCOP_RTI) begin
+          if (mmu_i && cm != 2'b00)
+            psw_q <= {cm | y_q[15:14], pm | y_q[13:12], 4'd0, psw_q[7:5], y_q[4:0]};
+          else psw_q <= y_q & psw_mask;
+        end
         else if (uc.ccw) psw_q[3:0] <= cc_new;
 
         if (wr_acc && sr_sel) dr_q <= y_q;
@@ -625,7 +717,7 @@ module pdp11_am29xx (
           MISC_ILL:     trq_q[TR_ILL] <= 1'b1;
           MISC_PRV:     trq_q[TR_PRV] <= 1'b1;
           MISC_TRAPACK: begin
-            if (trq_q != 10'd0) begin
+            if (trq_q != 11'd0) begin
               vec_q <= trap_vec;
               trq_q <= trq_q & ~trap_clr;
               yel_svc_q <= (trap_sel == 4'(TR_YEL));
@@ -634,15 +726,18 @@ module pdp11_am29xx (
               yel_svc_q <= 1'b0;
             end
           end
-          MISC_YELS:    if (ir_q[8:6] == 3'd6 && y_low) trq_q[TR_YEL] <= 1'b1;
-          MISC_YELD:    if (ir_q[2:0] == 3'd6 && y_low) trq_q[TR_YEL] <= 1'b1;
-          MISC_YEL:     if (y_low) trq_q[TR_YEL] <= 1'b1;
-          MISC_YELTRAP: if (y_low && !yel_svc_q) trq_q[TR_YEL] <= 1'b1;
+          // Yellow-zone checks apply to the kernel stack only (SIMH).
+          MISC_YELS:    if (ir_q[8:6] == 3'd6 && y_low && cm == 2'b00) trq_q[TR_YEL] <= 1'b1;
+          MISC_YELD:    if (ir_q[2:0] == 3'd6 && y_low && cm == 2'b00) trq_q[TR_YEL] <= 1'b1;
+          MISC_YEL:     if (y_low && cm == 2'b00) trq_q[TR_YEL] <= 1'b1;
+          MISC_YELTRAP: if (y_low && !yel_svc_q && cm == 2'b00) trq_q[TR_YEL] <= 1'b1;
+          // RTI setting T traps at once on the 11/40 (SIMH HAS_RTT).
+          MISC_RTIT:    if (mmu_i && y_q[4]) trq_q[TR_TRC] <= 1'b1;
           MISC_HALT:    halted_q <= 1'b1;
           MISC_STARTED: begin
             start_req_q <= 1'b0;
             halted_q <= 1'b0;
-            trq_q <= 10'd0;
+            trq_q <= 11'd0;
           end
           MISC_INITDONE: init_done_q <= 1'b1;
           MISC_CLRHALT: halted_q <= 1'b0;
@@ -664,7 +759,7 @@ module pdp11_am29xx (
 
   assign trace_o = uc.trace && !kill && !hold;
   assign trace_pc_o = y_q;
-  assign trace_sp_o = slice_regs[6*16 +: 16];
+  assign trace_sp_o = (mmu_i && mode_user) ? slice_regs[14*16 +: 16] : slice_regs[6*16 +: 16];
   assign trace_psw_o = psw_q;
   assign trace_ir_o = d_val;
 

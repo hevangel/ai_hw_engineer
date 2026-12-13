@@ -68,21 +68,23 @@ FETCH:   seq=CJP cc=SERVICE next=SVC a=PC src=ZA fn=OR ma
 F1:      d=MEM ir_load a=PC b=PC src=AQ fn=ADD dest=RAMA misc=TBIT trace cnt seq=JMAP disp=OP
 
 ; ------------------------------------------------------------ traps and interrupts
-; Read the new PC and PSW from the vector, push the old PSW and PC, load
-; the new ones. A trap other than the yellow-zone trap itself (and any
-; interrupt) leaving SP below 400 requests a yellow-zone trap (SIMH).
+; Read the new PC and PSW from the vector (kernel space), load the new PSW
+; (its previous mode is the old current mode), push the old PSW and PC on
+; the new mode's stack, load the new PC. A trap other than the yellow-zone
+; trap itself (and any interrupt) leaving the kernel SP below 400 requests
+; a yellow-zone trap (SIMH).
 SVC:     seq=CJP cc=TRAPPEND cc_inv next=HALTED
          misc=TRAPACK d=PSW src=DZ fn=OR dest=RAMF b=T0
          d=VEC src=DZ fn=OR dest=RAMF b=T3 ma
-         d=MEM src=DZ fn=OR dest=RAMF b=T1
+         d=MEM space=KERN src=DZ fn=OR dest=RAMF b=T1
          a=T3 d=IMM imm=2 src=DA fn=ADD ma
-         d=MEM src=DZ fn=OR dest=RAMF b=T2
+         d=MEM space=KERN src=DZ fn=OR dest=RAMF b=T2
+         a=T2 src=ZA fn=OR ccop=TRAPPSW
          a=SP b=SP d=IMM imm=2 src=DA fn=SUBR cn=ONE dest=RAMF ma
          a=T0 src=ZA fn=OR mem=WRW
          a=SP b=SP d=IMM imm=2 src=DA fn=SUBR cn=ONE dest=RAMF ma
          a=PC src=ZA fn=OR mem=WRW
          a=T1 b=PC src=ZA fn=OR dest=RAMF
-         a=T2 src=ZA fn=OR ccop=PSW
          a=SP src=ZA fn=OR misc=YELTRAP goto=FETCH
 
 ; ------------------------------------------------------------ addressing
@@ -196,6 +198,8 @@ WB_RB:   a=DST b=T0 d=IMM imm=0o377 src=DA fn=AND dest=RAMF
 @op 0o0061 ROL
 @op 0o0062 ASR
 @op 0o0063 ASL
+@op 0o0065 MFPI
+@op 0o0066 MTPI
 @op 0o0100-0o0177 MOV
 @op 0o0200-0o0277 CMP
 @op 0o0300-0o0377 BIT
@@ -216,14 +220,17 @@ WB_RB:   a=DST b=T0 d=IMM imm=0o377 src=DA fn=AND dest=RAMF
 @op 0o1061 ROL
 @op 0o1062 ASR
 @op 0o1063 ASL
+@op 0o1065 MFPI
+@op 0o1066 MTPI
 @op 0o1100-0o1177 MOV
 @op 0o1200-0o1277 CMP
 @op 0o1300-0o1377 BIT
 @op 0o1400-0o1477 BIC
 @op 0o1500-0o1577 BIS
 @op 0o1600-0o1677 SUB
-; Everything else (MARK, MFPI, MTPI, SXT, EIS, XOR, SOB, FIS, FPP, MTPS,
-; MFPD, MTPD, MFPS) is a reserved instruction on the 11/20.
+; MFPI/MTPI (and MFPD/MTPD, the same without D space) exist only with the
+; KT11-D. Everything else (MARK, SXT, EIS, XOR, SOB, FIS, FPP, MTPS, MFPS)
+; is a reserved instruction on the 11/20.
 
 @sub 0o000 HALT
 @sub 0o001 WAIT
@@ -241,7 +248,10 @@ OP2:     seq=JMAP disp=SUB
 ILLOP:   misc=ILL goto=FETCH
 PRVTRAP: misc=PRV goto=FETCH
 
-HALT:    misc=HALT goto=IDLE
+; HALT and RESET outside kernel mode: an illegal instruction and a no-op
+; (11/40; the 11/20 is always in kernel mode).
+HALT:    seq=CJP cc=KERNEL cc_inv next=ILLOP
+         misc=HALT goto=IDLE
 ; WAIT idles one count per pass, as SIMH's idle loop decrements its
 ; interval once per pass. A device completes in the cycle after the count
 ; that makes it due and its request is visible one cycle later, so the
@@ -249,7 +259,8 @@ HALT:    misc=HALT goto=IDLE
 WAIT:    seq=CONT
          seq=CJP cc=SERVICE next=FETCH
          cnt goto=WAIT
-RESET:   misc=RESET goto=FETCH
+RESET:   seq=CJP cc=KERNEL cc_inv next=FETCH
+         misc=RESET goto=FETCH
 TRAPI:   misc=TRAPIR goto=FETCH
 SCC:     ccop=SCC ccw goto=FETCH
 
@@ -259,7 +270,7 @@ RTI:     a=SP src=ZA fn=OR ma
          d=MEM src=DZ fn=OR dest=RAMF b=T2
          a=SP b=SP d=IMM imm=4 src=DA fn=ADD dest=RAMF
          a=T1 b=PC src=ZA fn=OR dest=RAMF
-         a=T2 src=ZA fn=OR ccop=PSW goto=FETCH
+         a=T2 src=ZA fn=OR ccop=RTI misc=RTIT goto=FETCH
 
 ; RTS R: PC <- R, R <- (SP)+ (no increment when R is SP).
 RTS:     asel=IRD b=PC src=ZA fn=OR dest=RAMF
@@ -345,3 +356,27 @@ ADD:     call=DOPR
          a=SRC b=DST src=AB fn=ADD dest=RAMF ccop=ADD goto=WB
 SUB:     call=DOPR
          a=SRC b=DST src=AB fn=SUBR cn=ONE dest=RAMF ccop=SUB goto=WB
+
+; ------------------------------------------------------------ KT11-D
+; MFPI src: push a word of the previous mode's space (or its register; R6
+; is the previous mode's SP). The address is formed with the current
+; registers; only the reference uses the previous mode's map. N, Z from
+; the word, V cleared, C kept (SIMH), committed before the push.
+MFPI:    seq=CJP cc=MMU cc_inv next=ILLOP
+         seq=CJP cc=DSTREG next=MFPI_R
+         callmap=DST
+         d=MEM space=PREV src=DZ fn=OR dest=RAMF b=DST goto=MFPI_P
+MFPI_R:  asel=IRD space=PREV src=ZA fn=OR dest=RAMF b=DST
+MFPI_P:  a=DST src=ZA fn=OR ccop=NZ0 ccw
+         a=SP b=SP d=IMM imm=2 src=DA fn=SUBR cn=ONE dest=RAMF ma misc=YEL
+         a=DST src=ZA fn=OR mem=WRW goto=FETCH
+; MTPI dst: pop a word and store it in the previous mode's space (or
+; register); the pop comes first, so -(SP) and (SP)+ see the new SP.
+MTPI:    seq=CJP cc=MMU cc_inv next=ILLOP
+         a=SP src=ZA fn=OR ma
+         d=MEM src=DZ fn=OR dest=RAMF b=SRC ccop=NZ0 ccw
+         a=SP b=SP d=IMM imm=2 src=DA fn=ADD dest=RAMF
+         seq=CJP cc=DSTREG next=MTPI_R
+         callmap=DST
+         a=SRC src=ZA fn=OR mem=WRW space=PREV goto=FETCH
+MTPI_R:  a=SRC bsel=IRD space=PREV src=ZA fn=OR dest=RAMF goto=FETCH
