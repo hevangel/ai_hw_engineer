@@ -85,7 +85,10 @@ DOS computes 5,478 days since January 1, 1980 and calls the saved BIOS
 handler through its INT 13h hook to query drive geometry. DOS builds both
 floppy entries and rereads the MBR and FAT16 boot sector through INT 13h.
 The bench checks the hard disk entry against the volume parameters.
-The current stop is 0070:1A52, before the DOS prompt.
+DOS links the hard disk to the two floppy entries and scans all four
+partition slots. Its resident driver reads the first FAT into 9AA0:0000.
+The bench compares all 41 sectors with the image. The current stop is
+0070:0E75, before the DOS prompt.
 
 The disk image is external. Generated traces and memory logs can contain disk bytes
 and stay under ignored `work/`.

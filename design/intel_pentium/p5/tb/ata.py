@@ -25,8 +25,9 @@ class Drive:
                 count, sector, low, high, device = self.reg[2:7]
                 assert count > 0 and not device & 64
                 cylinder, head = high * 256 + low, device & 15
-                assert cylinder < 615 and head < 4 and 1 <= sector <= 18 - count
+                assert cylinder < 615 and head < 4 and 1 <= sector <= 17
                 lba = (cylinder * 4 + head) * 17 + sector - 1
+                assert lba + count <= 41820
                 self.data = self.image[lba*512:(lba+count)*512]
                 assert len(self.data) == 512 * count
             else:

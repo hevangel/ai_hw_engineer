@@ -330,3 +330,13 @@ carry or borrow in the result and auxiliary carry (Intel 241430-004).
 
 Implement OR m8,r8 using the paired byte path and ADC r16,imm8
 using the word adder with sign extension and carry input.
+
+## Resident drive list
+
+Implement CS-relative LES, ES-relative CMP m8,r8 and MOV m16,r16,
+INC/DEC byte memory, ADD m16,imm16 and unprefixed CMPSB. LES publishes
+both destination registers after the second read. CMPSB advances SI
+and DI once and leaves CX alone. INC/DEC retain CF (Intel 241430-004).
+
+Support LODSW with direction-sensitive SI, CS MOV m8,r8 and CS OR
+r8,m8. Use the original source register even for high-byte encodings.

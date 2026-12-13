@@ -185,7 +185,7 @@ def generate(rom, name, response, stop, vga=None, drive=None):
                 mask = 0xffef if group == 0 else 0xff2b
         elif opcode in (0xf2, 0xf3) and cpu.mem_read(pc+1, 1)[0] in (0xae, 0xa6) and len(transactions) > before:
             mask = 0xffff
-        elif opcode in (0x26, 0x2e) and cpu.mem_read(pc+1, 1)[0] in (0x80, 0x81, 0x3b, 0x03, 0x13):
+        elif opcode in (0x26, 0x2e) and cpu.mem_read(pc+1, 1)[0] in (0x80, 0x81, 0x3b, 0x03, 0x13, 0x38):
             mask = 0xffff
         elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] == 0xc5:
             pass  # LDS preserves flags
@@ -193,6 +193,8 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             mask = 0xffef
         elif opcode == 0x36 and cpu.mem_read(pc+1, 2) == b'\x66\xff':
             mask |= 0x8d4
+        elif opcode == 0x2e and cpu.mem_read(pc+1, 1)[0] == 0x0a:
+            mask = 0xffef
         elif opcode == 0x2e and cpu.mem_read(pc+1, 1)[0] == 1:
             mask = 0xffff
         elif opcode == 0x2e and (cpu.mem_read(pc+1, 1)[0] == 0xfe or (
@@ -212,7 +214,7 @@ def generate(rom, name, response, stop, vga=None, drive=None):
                 mask = 0xffef if count == 1 else 0xf7ef
                 if count >= (8 if opcode == 0xd2 else 16):
                     mask &= ~1
-        elif opcode in (0x28, 0x29, 0x2a, 0x2b, 0x36, 0x9d, 0, 1, 2, 3, 5, 0x2c, 0x2d, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x80, 0x81, 0x83):
+        elif opcode in (0xa6, 0x28, 0x29, 0x2a, 0x2b, 0x36, 0x9d, 0, 1, 2, 3, 5, 0x2c, 0x2d, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x80, 0x81, 0x83):
             mask = 0xffff
         elif 0x40 <= opcode <= 0x4f or opcode == 0xfe or (
                 opcode == 0xff and cpu.mem_read(pc+1, 1)[0] & 0x38 == 0):
@@ -255,7 +257,7 @@ if len(sys.argv) == 4:
     image = Path(sys.argv[3]).read_bytes()
     if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
         sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-    generate(bios, "disk", 0, 0x2152, vga, Drive(image))
+    generate(bios, "disk", 0, 0x1575, vga, Drive(image))
     sys.exit(0)
 for name, response in (("cold", 0), ("warm", 13)):
     generate(bios, name, response, 0xf0c47, vga)
@@ -482,3 +484,21 @@ code = bytes.fromhex("""
 """)
 fixture[0x107:0x107+len(code)] = code
 generate(bytes(fixture), "bounds", 0, 0xf0107 + len(code) - 1)
+
+# LES reads a far pointer from CS. Compare through ES with and without
+# a count and exercise overflow, carry preservation and address modes.
+code = bytes.fromhex("""
+    bb 00 08 2e c7 07 00 04 2e c7 47 02 00 10 2e c4 37
+    b8 7f ff 26 89 04 26 38 24 89 f7 89 04 33 c9 fc a6
+    b9 03 00 fd a6 fc f9 fe 04 fe 4c 01 81 04 80 00
+    81 44 02 ff ff 81 84 02 00 01 00 f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "link", 0, 0xf0107 + len(code) - 1)
+
+code = bytes.fromhex("""
+    bb 00 08 c7 07 12 34 c7 47 02 56 78 be 02 08 fd ad fc ad
+    2e 88 67 04 b4 81 2e 0a 67 04 f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "driver", 0, 0xf0107 + len(code) - 1)

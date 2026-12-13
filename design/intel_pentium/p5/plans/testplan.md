@@ -182,3 +182,10 @@ overflow and ROR with the independent instruction oracle.
 Save the diskette table at the copy boundary because the DOS volume
 read reuses the boot buffer. Verify the preserved copy at completion.
 Check returned hard disk parameters after the partition scan.
+
+Check drive list termination and the second DOS MBR scan. Verify
+single CMPSB with zero and nonzero CX, displaced INC/DEC, word ADD
+and CS LES independently of the boot stream.
+
+Validate the DOS FAT read request at the boundary between the resident
+driver and the BIOS and compare transferred bytes with the disk.

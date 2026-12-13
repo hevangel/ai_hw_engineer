@@ -143,3 +143,9 @@ two-transfer string copy path for unprefixed MOVS.
 
 Reuse stalled word updates for drive flags and extend the ES decoder
 for the signature comparison and partition reads.
+
+Extend pointer loads and memory arithmetic with segment overrides.
+Follow resident drive linking and extended partition enumeration.
+
+Allow the read-only ATA fixture to cross CHS tracks while rejecting
+invalid starting coordinates and ranges past sector 41,819.

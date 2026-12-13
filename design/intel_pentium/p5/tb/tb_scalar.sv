@@ -63,7 +63,7 @@ module tb_scalar;
         logic [1:0] event_type;
         logic [15:0] replies;
         logic [7:0] cmos_index, rtc_a, rtc_b;
-        integer rtc_writes;
+        integer rtc_writes, mbr_checks, partition_slots;
         logic [7:0] diskette_table [11];
         logic copied_table;
         integer pending, commands, pic_count, attributes, dac_bytes, cells, font_bytes, checksum_reads;
@@ -103,6 +103,8 @@ module tb_scalar;
         rtc_a = 0;
         rtc_b = 0;
         rtc_writes = 0;
+        mbr_checks = 0;
+        partition_slots = 0;
         copied_table = 0;
         if (with_vga)
             $readmemh("work/vga.hex", ram, 786432, 819199);
@@ -122,7 +124,7 @@ module tb_scalar;
                 if (cycles > 10000000) $fatal(1, "timeout %s %d", name,n);
                 if (!ads_n && (!cache_n || be_n != 0 ||
                     (addr[31:16] != 16'hffff && addr[31:16] != 16'h000f && addr[31:15] != 17'h18 &&
-                     !(disk && (addr[31:9] == 23'h3 || addr[31:9] == 23'h4 || addr[31:9] == 23'hb || addr[31:9] == 23'h10 ||
+                     !(disk && (addr[31:9] == 23'h3 || addr[31:9] == 23'h4 || (addr[31:9] >= 23'h8 && addr[31:9] <= 23'hb) || addr[31:9] == 23'h10 ||
                                 (addr[31:9] >= 23'h17 && addr[31:9] <= 23'h1d) || addr[31:9] == 23'h3e || addr[31:9] == 23'h3f)))))
                     $fatal(1, "bad ROM read %h", addr);
                 for (int i=0; i<8; i++)
@@ -216,8 +218,8 @@ module tb_scalar;
             end
             if (n == count) begin
                 if (disk) begin
-                    if (identifies != 1 || reads != 25 || pio_words != 132*256 ||
-                        ata_command != 0 || bio_entries != 2 || cs != 16'h70 || ip != 16'h1a52)
+                    if (identifies != 1 || reads != 27 || pio_words != 174*256 ||
+                        ata_command != 0 || bio_entries != 2 || cs != 16'h70 || ip != 16'h0e75)
                         $fatal(1,"incomplete IBMBIO relocation");
                     if (ram32('h7b0) != 'hf000e3fe || ram32('h7b4) != 'hf000e3fe ||
                         ram32('h1f66) != 'hf000e6f2 || ram32('h64) != 'h007018e0 ||
@@ -247,6 +249,11 @@ module tb_scalar;
                     if (ram['h2262] != ram['h7c0d] || ram32('h2266) != ram32('h7c11) ||
                         ram32('h226b) != ram32('h7c16) || ram32('h226f) != ram32('h7c1a))
                         $fatal(1,"DOS drive table disagrees with the volume BPB");
+                    if (ram32('h94c) != 'h00700482 || ram32('hb82) != 'h007004d4 ||
+                        ram32('hbd4) != 'h00701b5a || {ram['h225b],ram['h225a]} != 'hffff ||
+                        ram['h8c0] != 3 || mbr_checks != 2 || partition_slots != 4)
+                        $fatal(1,"drive chain or partition scan");
+                    compare_disk(18,'h9aa00,41);
                     $fclose(disk_fd);
                 end
                 if (stop_op == 8'hf4) begin
@@ -290,6 +297,11 @@ module tb_scalar;
                 end
                 copied_table = 1;
             end
+            if (disk && pc == 'h161c &&
+                (gpr[63:0] != 64'h0000018000020229 || es != 'h9aa0))
+                $fatal(1,"expected 41 FAT sectors from CHS 0/1/2");
+            if (disk && pc == 'h161e && (flags[0] || gpr[15:0] != 41))
+                $fatal(1,"FAT read failed");
             if (disk && pc == 'h3758 &&
                 ({gpr[47:32],gpr[15:0]} != ram32('h7fc6) + ram32('h7fca) - 1 ||
                  {gpr[47:32],gpr[15:0]} >= 41820))
@@ -302,8 +314,14 @@ module tb_scalar;
                 compare_disk(17,'h7c00,1);
             end
             if (disk && pc == 'h36e2) begin
-                if (reads != 24 || flags[0] || es != 'h7c0) $fatal(1,"DOS MBR read");
+                if (reads != 24 + 2*mbr_checks || flags[0] || es != 'h7c0) $fatal(1,"DOS MBR read");
                 compare_disk(0,'h7e00,1);
+                mbr_checks++;
+            end
+            if (disk && pc == 'h3a17) begin
+                if (es != 'h7c0 || int'(gpr[63:48]) != 'h3c2 + 16*partition_slots)
+                    $fatal(1,"unexpected partition slot");
+                partition_slots++;
             end
             if (disk && pc == 'h338d && (next_pc != 'h167a || gpr[15:8] != 8 || gpr[39:32] != 'h80))
                 $fatal(1,"DOS INT 13h geometry request");
@@ -473,10 +491,10 @@ module tb_scalar;
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
     endtask
     initial begin
-        string cases [27];
+        string cases [29];
         cases = '{"cold", "warm", "directed", "stack", "address", "conditions",
                   "arithmetic", "frames", "palette", "font", "scan", "probe",
-                  "wake", "delay", "vectors", "clock", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
+                  "wake", "delay", "vectors", "clock", "link", "driver", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
                   "byte_zero", "byte_overflow", "divide_zero", "divide_overflow"};
         if ($value$plusargs("disk=%s",disk_path)) run("disk",0);
         else foreach (cases[i]) run(cases[i], cases[i] == "warm" ? 8'd13 : 8'd0);

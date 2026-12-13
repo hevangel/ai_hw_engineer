@@ -92,9 +92,10 @@ task automatic ata_output(input logic [15:0] p, input logic [7:0] v);
                 number = int'(ata_regs[3]);
                 ata_remaining = int'(ata_regs[2]);
                 if (ata_regs[6][6] || cylinder >= 615 || head >= 4 || number < 1 ||
-                    ata_remaining == 0 || number + ata_remaining > 18)
+                    ata_remaining == 0 || number > 17)
                     $fatal(1,"invalid CHS request");
                 ata_lba = (cylinder*4 + head)*17 + number - 1;
+                if (ata_lba + ata_remaining > 41820) $fatal(1,"ATA read past disk end");
                 load_sector();
                 reads++;
             end
