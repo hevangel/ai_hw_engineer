@@ -20,7 +20,7 @@ the retained target IP, final CS and SP and unaffected GPRs. This is a
 local check on the stack sequencer, not the interrupt system as a whole.
 
 A CS-prefixed packet reaching six bytes must use 80h with a 16-bit
-displacement, 81h with a displacement, C6h or C7h. Only CS-prefixed C7h
+displacement, 81h with a displacement, C6h or C7h. Only CS/SS/ES-prefixed C7h
 or CS/ES-prefixed 81h with a 16-bit displacement can reach seven bytes.
 Check the prefix, opcode and addressing mode even for unsupported groups.
 Include the final byte in stall checks.

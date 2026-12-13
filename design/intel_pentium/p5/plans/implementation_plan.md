@@ -152,3 +152,6 @@ invalid starting coordinates and ranges past sector 41,819.
 
 Share word arithmetic and multiplication for segment overrides.
 Extend disk verification through the DOS loader relocation.
+
+Extend the real-mode segment override paths and reuse the indirect
+branch redirect to run driver strategy and interrupt routines.

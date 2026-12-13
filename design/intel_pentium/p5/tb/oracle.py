@@ -179,15 +179,17 @@ def generate(rom, name, response, stop, vga=None, drive=None):
                     mask &= ~1
         elif opcode in (0xf6, 0xf7):
             group = cpu.mem_read(pc+1, 1)[0] >> 3 & 7
-            if group == 6:
+            if group == 3:
+                mask = 0xffff
+            elif group == 6:
                 mask = 0xf72a
             elif group != 2:  # NOT preserves all flags
                 mask = 0xffef if group == 0 else 0xff2b
         elif opcode in (0xf2, 0xf3) and cpu.mem_read(pc+1, 1)[0] in (0xae, 0xa6) and len(transactions) > before:
             mask = 0xffff
-        elif opcode in (0x26, 0x2e) and cpu.mem_read(pc+1, 1)[0] in (0x80, 0x81, 0x3b, 0x03, 0x13, 0x38, 0x29):
+        elif opcode in (0x26, 0x2e) and cpu.mem_read(pc+1, 1)[0] in (0x80, 0x81, 0x3b, 0x03, 0x13, 0x38, 0x29, 0x3a, 0x2b):
             mask = 0xffff
-        elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] in (0xc5, 0xff, 0x89, 0x8c):
+        elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] in (0xc5, 0xff, 0x89, 0x8c, 0x8a, 0xa3, 0xc6, 0xc7):
             pass  # LDS, far CALL and MOV preserve flags
         elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] == 0x0b:
             mask = 0xffef
@@ -259,7 +261,7 @@ if len(sys.argv) == 4:
     image = Path(sys.argv[3]).read_bytes()
     if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
         sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-    generate(bios, "disk", 0, 0x981c, vga, Drive(image))
+    generate(bios, "disk", 0, 0x96e9, vga, Drive(image))
     sys.exit(0)
 for name, response in (("cold", 0), ("warm", 13)):
     generate(bios, name, response, 0xf0c47, vga)
@@ -513,3 +515,23 @@ code = bytes.fromhex("""
 """)
 fixture[0x107:0x107+len(code)] = code
 generate(bytes(fixture), "kernel", 0, 0xf0107 + len(code) - 1)
+
+# Separate stack, data and extra segments, then jump via DS:[BX].
+code = bytes.fromhex("""
+    b8 00 10 8e d0 b8 00 20 8e c0 bb 00 04
+    36 c6 07 81 36 c7 47 02 34 12 36 c7 87 04 00 78 56
+    36 8a 27 36 a3 06 04 26 88 27 26 8c 57 02
+    2e c6 07 80 2e 3a 27
+""")
+target = 0x107 + len(code) + 7
+code += b'\xc7\x07' + target.to_bytes(2, 'little') + bytes.fromhex('ff 27 fa f4')
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "devices", 0, 0xf0000 + target)
+
+code = bytes.fromhex("""
+    33 c0 f7 d8 b8 00 80 f7 d8 bb 00 04 36 c6 07 ff b5 01
+    36 00 2f 36 3b 07 26 c7 47 02 01 00 26 2b 47 02
+    26 c7 87 04 00 00 80 26 2b 47 04 f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "dpb", 0, 0xf0107 + len(code) - 1)

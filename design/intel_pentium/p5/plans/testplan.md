@@ -195,3 +195,10 @@ relocation and check the return into high conventional memory.
 
 Check the kernel image after its overlapping forward copy, the far
 call target and the kernel stack and INT 2Ah vector.
+
+Check the DOS device request header, strategy and interrupt calls,
+completion status and stack restoration. Exercise SS distinct from
+DS with both immediate widths and high-byte moves.
+
+Check all three drive parameter blocks and the largest sector size.
+Cover NEG zero and signed minimum, address overrides and carry.

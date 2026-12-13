@@ -351,3 +351,14 @@ write before publishing flags.
 Handle ES MOV AX,moffs16, CS LDS, SS indirect far CALL and SS word
 stores from a general or segment register during kernel startup.
 Use the old SS for both pointer reads and return-frame writes.
+
+## DOS driver initialization
+
+Use Intel 241430-004 ch. 25 semantics for SS-relative immediate and AX
+stores, SS byte loads, ES byte and segment stores, CS CMP r8,m8 and
+near indirect JMP m16. JMP reads the destination from the effective
+address without touching the stack. MOV and JMP preserve flags.
+
+For drive parameter construction support SS ADD m8,r8 and CMP r16,m16,
+ES SUB r16,m16 and immediate MOV stores, and NEG r16. NEG is zero
+minus its operand and sets CF iff the original operand was nonzero.
