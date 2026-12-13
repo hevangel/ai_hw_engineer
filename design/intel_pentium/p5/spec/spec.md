@@ -362,3 +362,8 @@ address without touching the stack. MOV and JMP preserve flags.
 For drive parameter construction support SS ADD m8,r8 and CMP r16,m16,
 ES SUB r16,m16 and immediate MOV stores, and NEG r16. NEG is zero
 minus its operand and sets CF iff the original operand was nonzero.
+
+Per Intel 241430-004 chapter 25, SUB r16,imm8 sign extends the
+immediate before subtraction and updates all six arithmetic flags.
+MOV ES:moffs16,AX writes a word at the specified ES offset and
+preserves AX and flags.

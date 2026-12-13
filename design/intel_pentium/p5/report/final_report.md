@@ -9,7 +9,7 @@ The following checks passed locally with Yosys 0.52 and Verilator 5.048.
 | `run_sim.sh` | Verilator lint clean, [32 combinations](../plans/testplan.md) passed, including consecutive transfers and waits. Partial fill abort and uncached retry passed. |
 | `tb_fetch` via `run_sim.sh` | Passed reset vector, stalled byte output, crossing quadwords and sets, LRU conflicts, fill suppression, redirects and reset invalidation |
 | `run_synth.sh` | Bus controller synthesized to 368 generic cells without ABC. Integrated fetch passed coarse synthesis with four memory cells for tags and data. Scalar integration also passed coarse synthesis. All structural checks reported zero problems. |
-| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 862 instructions across thirty directed runs. |
+| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 874 instructions across 31 directed runs. |
 
 See the [setup](../README.md) and [oracle methodology](../plans/testplan.md).
 CMOS port 71h responses 00h and 0Dh take different paths to F000:E0A3.
@@ -60,7 +60,7 @@ checks return IP against the saved stack word as detailed in the test plan.
 ### PC DOS disk path
 
 The additional cold run with VGA and a read-only 21,411,840-byte
-DOS disk matched 679,183 instruction retirements and 523,300 data
+DOS disk matched 679,508 instruction retirements and 524,013 data
 transactions. The local image SHA-256 was
 `5f33e86c4609e0a48179fb3c9273f7843863254dad1aad78c1716b7e6a91d378`.
 
@@ -130,8 +130,12 @@ a BIOS parameter block pointer array at 0070:18A4. DOS constructed
 three 32-byte drive parameter blocks starting at 023A:75A6. Each
 reported 512-byte sectors. The hard disk block specified four sectors
 per cluster, 41 sectors per FAT, root sector 83 and first data sector
-115 relative to the volume. Execution stopped at 023A:7349 before
-SUB DI,0020h (83 EF 20).
+115 relative to the volume. The next offsets were 7440h, 7460h and FFFFh
+before DOS moved the table. DOS installed INT 20h at 023A:143F and
+INT 21h at 023A:1460. The bench checked the initial PSP at 0271:0000,
+including its allocation limit, handle table pointer and interrupt
+stubs, then compared all 256 bytes at 0983:0000. Execution stopped
+at 023A:1D25 before TEST byte ptr CS:[0350h],FFh.
 
 The primary master accepted one IDENTIFY and 28 CHS read commands.
 These delivered 234 blocks including IDENTIFY, or 59,904 PIO words.

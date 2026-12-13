@@ -202,3 +202,7 @@ DS with both immediate widths and high-byte moves.
 
 Check all three drive parameter blocks and the largest sector size.
 Cover NEG zero and signed minimum, address overrides and carry.
+
+Check sign extension at both byte boundaries, signed overflow and
+borrow. Verify ES direct AX stores with a nonzero segment and an odd
+offset. Check the DOS vector table and program segment prefix (PSP).

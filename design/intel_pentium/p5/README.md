@@ -91,7 +91,8 @@ The bench compares all 41 sectors with the image and checks the FAT
 chain for IBMDOS.COM. The loader reads the kernel into 05B9:0000 and
 relocates it to 023A:0000. The bench checks all 60 sectors at both
 locations. IBMDOS.COM completes 12 device initialization requests and
-builds three drive parameter blocks. The current stop is 023A:7349
+links three drive parameter blocks. DOS installs INT 20h and INT 21h,
+builds its initial PSP and copies it to 0983:0000. The current stop is 023A:1D25
 in kernel initialization, before the DOS prompt.
 
 The disk image is external. Generated traces and memory logs can contain disk bytes

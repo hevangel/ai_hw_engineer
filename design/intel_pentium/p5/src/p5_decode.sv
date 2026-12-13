@@ -125,7 +125,7 @@ module p5_decode (
                 if (operand[7:0] == 8'h81) length = length + 3'd2;
                 if (operand[7:1] == 7'h63)
                     length = length + (operand[0] ? 3'd2 : 3'd1);
-                if ((op == 8'h2e && operand[7:1] == 7'h51) || operand[7:0] == 8'ha1) begin
+                if ((op == 8'h2e && operand[7:1] == 7'h51) || operand[7:0] == 8'ha1 || operand[7:0] == 8'ha3) begin
                     known = 1;
                     length = 4;
                 end
@@ -172,7 +172,7 @@ module p5_decode (
             8'h83, 8'h80: begin
                 if (op == 8'h83)
                     known = operand[7:3] == 5'b11000 || operand[7:3] == 5'b11010 ||
-                            operand[7:3] == 5'b11011 || operand[5:3] == 7;
+                            operand[7:3] == 5'b11011 || operand[7:3] == 5'b11101 || operand[5:3] == 7;
                 else known = operand[5:3] == 1 || operand[7:3] == 5'b11010 ||
                         operand[5:3] == 7 || operand[5:3] == 4 || operand[7:3] == 5'b11110;
                 case (operand[7:6])

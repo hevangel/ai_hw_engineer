@@ -132,7 +132,7 @@ module tb_scalar;
                      !(disk && (addr[31:9] == 23'h3 || addr[31:9] == 23'h4 || (addr[31:9] >= 23'h8 && addr[31:9] <= 23'hb) || addr[31:9] == 23'h10 || addr[31:9] == 23'h6 ||
                                 (addr[31:9] >= 23'h17 && addr[31:9] <= 23'h1d) || (addr[31:9] >= 23'h21 && addr[31:9] <= 23'h24) ||
                                 addr[31:9] == 23'h4f2 || addr[31:9] == 23'h11 ||
-                                addr[31:9] == 23'h20 || addr[31:9] == 23'h38 || addr[31:9] == 23'h4b || addr[31:9] == 23'h4a || addr[31:9] == 23'h4c || addr[31:9] == 23'h3e || addr[31:9] == 23'h3f)))))
+                                addr[31:9] == 23'h20 || addr[31:9] == 23'h14 || addr[31:9] == 23'h38 || addr[31:9] == 23'h4b || addr[31:9] == 23'h4a || addr[31:9] == 23'h4c || addr[31:9] == 23'h3e || addr[31:9] == 23'h3f)))))
                     $fatal(1, "bad ROM read %h", addr);
                 for (int i=0; i<8; i++)
                     data_in[8*i +: 8] = addr[31:16] == 16'hffff ? rom[{addr[15:3],i[2:0]}] : ram[{addr[19:3],i[2:0]}];
@@ -226,23 +226,15 @@ module tb_scalar;
             if (n == count) begin
                 if (disk) begin
                     if (identifies != 1 || reads != 28 || pio_words != 234*256 ||
-                        ata_command != 0 || bio_entries != 2 || cs != 16'h23a || ip != 16'h7349)
-                        $fatal(1,"incomplete IBMBIO relocation");
+                        ata_command != 0 || bio_entries != 2 || cs != 16'h23a || ip != 16'h1d25)
+                        $fatal(1,"incomplete DOS PSP copy");
                     if (resident_reads != 2) $fatal(1,"missing resident transfers");
-                    if (device_requests != 12 || ram['h23e6] != 3 ||
-                        {ram['h23d7],ram['h23d6]} != 512)
-                        $fatal(1,"driver count, units or maximum sector size");
-                    for (int unit=0; unit<3; unit++) begin
-                        int a;
-                        a = 'h9946 + unit*32;
-                        if (ram[a] != unit[7:0] || ram[a+1] != unit[7:0] ||
-                            {ram[a+3],ram[a+2]} != 512 || ram32(a+18) != 'h007001b6)
-                            $fatal(1,"invalid drive parameter block %d",unit);
-                    end
-                    if (ram['h998a] != 3 || ram['h998b] != 2 ||
-                        {ram['h9992],ram['h9991]} != 115 || ram['h9995] != 41 ||
-                        {ram['h9997],ram['h9996]} != 83)
-                        $fatal(1,"hard disk parameter block");
+                    if (ram32('h80) != 'h023a143f || ram32('h84) != 'h023a1460 ||
+                        ram32('h2710) != 'h9fc020cd || ram32('h2744) != 'h02710018 ||
+                        {ram['h2762],ram['h2761],ram['h2760]} != 'hcb21cd)
+                        $fatal(1,"DOS vectors or initial PSP");
+                    for (int k=0; k<256; k++)
+                        if (ram['h9830+k] != ram['h2710+k]) $fatal(1,"PSP copy at %h",k);
                     $fclose(disk_fd);
                 end
                 if (stop_op == 8'hf4) begin
@@ -278,6 +270,26 @@ module tb_scalar;
                 (io_valid && (io_write != (event_type == 2) || port != out_port || io_size != expected_size ||
                  (io_write ? io_out : io_in) != out_value || stalled != 3)))
                 $fatal(1,"I/O mismatch %h port %h",pc,port);
+            if (disk && pc == 'h96f0) begin
+                if (device_requests != 12 || ram['h23e6] != 3 ||
+                    {ram['h23d7],ram['h23d6]} != 512)
+                    $fatal(1,"driver count, units or maximum sector size");
+                for (int unit=0; unit<3; unit++) begin
+                    int a;
+                    a = 'h9946 + unit*32;
+                    if (ram[a] != unit[7:0] || ram[a+1] != unit[7:0] ||
+                        {ram[a+3],ram[a+2]} != 512 || ram32(a+18) != 'h007001b6)
+                        $fatal(1,"invalid drive parameter block %d",unit);
+                end
+                if (ram['h998a] != 3 || ram['h998b] != 2 ||
+                    {ram['h9992],ram['h9991]} != 115 || ram['h9995] != 41 ||
+                    {ram['h9997],ram['h9996]} != 83)
+                    $fatal(1,"hard disk parameter block");
+                if ({ram['h995f],ram['h995e]} != 'h7440 ||
+                    {ram['h997f],ram['h997e]} != 'h7460 ||
+                    {ram['h999f],ram['h999e]} != 'hffff)
+                    $fatal(1,"drive parameter links");
+            end
             if (disk && pc == 'h981c && device_requests == 0) begin
                     if (ss != 'h23a || gpr[79:64] != 'h75a2 || ram32('ha8) != 'h023a7210 ||
                         ram32('h23e8) != 'h0070016e || ram32('h2808) != 'h9dc40966)
@@ -554,10 +566,10 @@ module tb_scalar;
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
     endtask
     initial begin
-        string cases [32];
+        string cases [33];
         cases = '{"cold", "warm", "directed", "stack", "address", "conditions",
                   "arithmetic", "frames", "palette", "font", "scan", "probe",
-                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
+                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
                   "byte_zero", "byte_overflow", "divide_zero", "divide_overflow"};
         if ($value$plusargs("disk=%s",disk_path)) run("disk",0);
         else foreach (cases[i]) run(cases[i], cases[i] == "warm" ? 8'd13 : 8'd0);
