@@ -11,7 +11,7 @@ REGS = [x.UC_X86_REG_EAX, x.UC_X86_REG_ECX, x.UC_X86_REG_EDX, x.UC_X86_REG_EBX,
         x.UC_X86_REG_ESP, x.UC_X86_REG_EBP, x.UC_X86_REG_ESI, x.UC_X86_REG_EDI]
 
 
-def generate(rom, name, response, stop, vga=None):
+def generate(rom, name, response, stop, vga=None, drive=None):
     cpu = Uc(UC_ARCH_X86, UC_MODE_16)
     cpu.mem_map(0, 1 << 20)
     cpu.mem_write(0xf0000, rom)
@@ -26,7 +26,9 @@ def generate(rom, name, response, stop, vga=None):
     cmos = 0
 
     def port_in(uc, port, size, user):
-        if port == 0xcfc:
+        if drive and (0x1f0 <= port <= 0x1f7 or port == 0x3f6):
+            value = drive.read(port)
+        elif port == 0xcfc:
             value = (1 << (8*size)) - 1
         elif port == 0x64:
             value = int(bool(pending))
@@ -34,6 +36,8 @@ def generate(rom, name, response, stop, vga=None):
             value = pending.pop(0)
         elif port == 0x71:
             value = {15: response, 4: 0x12, 2: 0x34, 0: 0x56}.get(cmos, 0)
+            if drive:
+                value = {0x3d: 2, 0x3f: 1}.get(cmos, value)
         else:
             value = 0
         events.append((1, port, value, size))
@@ -41,6 +45,8 @@ def generate(rom, name, response, stop, vga=None):
 
     def port_out(uc, port, size, value, user):
         nonlocal cmos
+        if drive and (0x1f0 <= port <= 0x1f7 or port == 0x3f6):
+            drive.write(port, value)
         if port == 0x70:
             cmos = value & 127
         if port in (0x60, 0x64):
@@ -86,9 +92,13 @@ def generate(rom, name, response, stop, vga=None):
     read = cpu.reg_read
     rows = []
     mask = 0xffff
+    mbr_seen = False
     for n in range(750000):
         if pc == stop:
-            break
+            if not drive or mbr_seen:
+                break
+            assert cpu.mem_read(stop, 512) == drive.image[:512]
+            mbr_seen = True
         opcode = cpu.mem_read(pc, 1)[0]
         events.clear()
         before = len(transactions)
@@ -109,6 +119,14 @@ def generate(rom, name, response, stop, vga=None):
                 break
         else:
             raise RuntimeError("REP did not complete")
+        if opcode == 0xf3 and cpu.mem_read(pc+1, 1)[0] == 0x6d:
+            writes = transactions[before:]
+            assert len(writes) == 2 * len(events)
+            for probe, data, event in zip(writes[::2], writes[1::2], events):
+                assert probe == (*data[:4], 0) and data[0:2] == (n, 1)
+                assert data[3] == 2 and event == (1, 0x1f0, data[4], 2)
+            transactions[before:] = writes[1::2]
+            events.clear()
         if opcode == 0x60:
             # Unicorn writes the PUSHA frame low to high. Compare the same
             # eight address/value pairs in Intel 241430-004 p. 25-256 order.
@@ -120,7 +138,7 @@ def generate(rom, name, response, stop, vga=None):
         after = (cs << 4) + ip
         regs = sum((read(reg) & 0xffff) << (16*i) for i, reg in enumerate(REGS))
         high = sum((read(reg) >> 16) << (16*i) for i, reg in enumerate(REGS))
-        if opcode in (0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0xa8, 0x24, 0x25, 0x30, 0x31, 0x32, 0x84, 0x85) or (
+        if opcode in (0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0xa8, 0x24, 0x25, 0x30, 0x31, 0x32, 0x33, 0x84, 0x85) or (
                 opcode in (0x80, 0x81) and (cpu.mem_read(pc+1, 1)[0] >> 3 & 7) in (1, 4)):
             mask = 0xffef
         elif opcode in (0xc0, 0xc1, 0x66):
@@ -128,7 +146,9 @@ def generate(rom, name, response, stop, vga=None):
             if opcode != 0x66:
                 count = cpu.mem_read(pc+2, 1)[0]
                 sub = opcode
-            if 0x40 <= sub <= 0x47:
+            if sub == 0x85:
+                mask = 0xffef
+            elif 0x40 <= sub <= 0x47:
                 mask |= 0x8d4
             elif sub in (0x09, 0x25, 0x31):
                 mask = 0xffef
@@ -142,17 +162,27 @@ def generate(rom, name, response, stop, vga=None):
                     mask &= ~1
         elif opcode in (0xf6, 0xf7):
             group = cpu.mem_read(pc+1, 1)[0] >> 3 & 7
-            if group != 2:  # NOT preserves all flags
+            if group == 6:
+                mask = 0xf72a
+            elif group != 2:  # NOT preserves all flags
                 mask = 0xffef if group == 0 else 0xff2b
-        elif opcode == 0xf2 and len(transactions) > before:
+        elif opcode == 0xf2 and cpu.mem_read(pc+1, 1)[0] == 0xae and len(transactions) > before:
             mask = 0xffff
+        elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] == 0x0b:
+            mask = 0xffef
+        elif opcode == 0x36 and cpu.mem_read(pc+1, 2) == b'\x66\xff':
+            mask |= 0x8d4
+        elif opcode == 0xd1 and cpu.mem_read(pc+1, 1)[0] >> 3 & 7 in (2, 3):
+            mask |= 0x801
+        elif opcode == 0x23:
+            mask = 0xffef
         elif opcode in (0xd0, 0xd1, 0xd3):
             count = 1 if opcode != 0xd3 else read(x.UC_X86_REG_CL) & 31
             if count:
                 mask = 0xffef if count == 1 else 0xf7ef
                 if count >= 16:
                     mask &= ~1
-        elif opcode in (0x36, 0x9d, 0, 1, 2, 3, 5, 0x2c, 0x2d, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x80, 0x81, 0x83):
+        elif opcode in (0x28, 0x2b, 0x36, 0x9d, 0, 1, 2, 3, 5, 0x2c, 0x2d, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x80, 0x81, 0x83):
             mask = 0xffff
         elif 0x40 <= opcode <= 0x4f or opcode == 0xfe:
             mask |= 0x8d4
@@ -170,6 +200,9 @@ def generate(rom, name, response, stop, vga=None):
             pc = (read(x.UC_X86_REG_CS) << 4) + read(x.UC_X86_REG_IP)
     else:
         raise RuntimeError("oracle did not reach expected stop")
+    if drive:
+        assert cpu.mem_read(0x600, 512) == drive.image[:512]
+        assert cpu.mem_read(stop, 512) == drive.image[17*512:18*512]
     Path(f"work/{name}.mem").write_text(
         "".join(" ".join(f"{v:x}" for v in row) + "\n" for row in transactions))
     Path(f"work/{name}.hex").write_text("".join(f"{b:02x}\n" for b in rom))
@@ -187,6 +220,13 @@ if vga is not None and hashlib.sha256(vga).hexdigest() != (
     sys.exit("Expected pinned VGA BIOS, see README.md")
 if vga:
     Path("work/vga.hex").write_text("".join(f"{b:02x}\n" for b in vga))
+if len(sys.argv) == 4:
+    from ata import Drive
+    image = Path(sys.argv[3]).read_bytes()
+    if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
+        sys.exit("Expected a 615/4/17 raw disk with MBR signature")
+    generate(bios, "disk", 0, 0x7c00, vga, Drive(image))
+    sys.exit(0)
 for name, response in (("cold", 0), ("warm", 13)):
     generate(bios, name, response, 0xf0c47, vga)
 # Cross a quadword boundary, exercise AH/CH, negative rel8, signed overflow,
@@ -322,3 +362,13 @@ code = bytes.fromhex("""
 """)
 fixture[0x107:0x107+len(code)] = code
 generate(bytes(fixture), "delay", 0, 0xf0107 + len(code) - 1)
+
+# DX:AX / BX, including a quotient of FFFFh. Stop before invalid DIV.
+for name, tail in (("divide_zero", "31 db"), ("divide_overflow", "89 da")):
+    code = bytes.fromhex("""
+        b8 ff ff ba 01 00 bb 02 00 f7 f3 f9 d1 d0 d1 d8
+        99 28 e4 81 e8 34 12 33 c9 23 c8 2b c1
+        66 85 c0 b9 00 00 f3 6d
+    """ + tail + " f7 f3")
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), name, 0, 0xf0107 + len(code) - 2)

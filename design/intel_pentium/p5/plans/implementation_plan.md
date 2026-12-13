@@ -113,3 +113,13 @@ the firmware delay arithmetic.
 
 Follow the entire firmware timeout with a deterministic wakeup at
 each enabled HLT, then trace the empty boot device path.
+
+### Primary master PIO
+
+Keep the empty machine regression. Add an optional read-only primary
+master with 615 cylinders, four heads and 17 sectors per track. Exercise
+IDENTIFY and one-sector PIO reads, through the first MBR instruction
+boundary. Keep media outside the repository.
+
+Execute the DOS MBR in RAM through relocation to 0600h and active
+partition selection. Read the volume boot record at LBA 17 via INT 13h.

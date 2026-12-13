@@ -26,6 +26,7 @@ module tb_scalar;
         16'h2011, 16'ha011, 16'h2108, 16'ha170, 16'h2104,
         16'ha102, 16'h2101, 16'ha101, 16'h21b8, 16'ha18f
     };
+    `include "tb/ata.svh"
     p5_scalar dut (.*);
 
     task automatic tick;
@@ -59,7 +60,7 @@ module tb_scalar;
         logic [15:0] replies;
         logic [7:0] cmos_index;
         integer pending, commands, pic_count, attributes, dac_bytes, cells, font_bytes, checksum_reads;
-        logic with_vga, vga_returned;
+        logic with_vga, vga_returned, disk;
         integer selections, wakes, eois;
         logic [15:0] ide_ports [4];
         wakes = 0;
@@ -67,7 +68,9 @@ module tb_scalar;
         ide_ports = '{16'h1f6,16'h176,16'h1ee,16'h16e};
         selections = 0;
         vga_returned = 0;
-        with_vga = $test$plusargs("vga") && (name == "cold" || name == "warm");
+        disk = name == "disk";
+        if (disk) ata_reset();
+        with_vga = disk || $test$plusargs("vga") && (name == "cold" || name == "warm");
         attributes = 0;
         dac_bytes = 0;
         cells = 0;
@@ -102,8 +105,14 @@ module tb_scalar;
             while (!retire && !unsupported) begin
                 cycles++;
                 if (cycles > 10000000) $fatal(1, "timeout %s %d", name,n);
+                if (disk && n == count && !ads_n && addr == 29'hf80) begin
+                    if (cs != 0 || ip != 16'h7c00 || gpr[39:32] != 8'h80 || stop != 32'h7c00)
+                        $fatal(1,"bad volume entry");
+                    break;
+                end
                 if (!ads_n && (!cache_n || be_n != 0 ||
-                    (addr[31:16] != 16'hffff && addr[31:16] != 16'h000f && addr[31:15] != 17'h18)))
+                    (addr[31:16] != 16'hffff && addr[31:16] != 16'h000f && addr[31:15] != 17'h18 &&
+                     !(disk && (addr[31:9] == 23'h3 || addr[31:9] == 23'h3e)))))
                     $fatal(1, "bad ROM read %h", addr);
                 for (int i=0; i<8; i++)
                     data_in[8*i +: 8] = addr[31:16] == 16'hffff ? rom[{addr[15:3],i[2:0]}] : ram[{addr[19:3],i[2:0]}];
@@ -153,11 +162,15 @@ module tb_scalar;
                     end
                 end else if (waits != 0) $fatal(1,"request dropped");
                 if (io_valid) begin
-                    case (port)
+                    if (disk && (port[15:3] == 13'h3e || port == 16'h3f6))
+                        io_in = {16'b0,ata_input(port)};
+                    else case (port)
                         16'hcfc: io_in = io_size == 4 ? 32'hffffffff : io_size == 2 ? 32'hffff : 32'hff;
                         16'h64: io_in = {31'b0, pending != 0};
                         16'h60: io_in = {24'b0,replies[7:0]};
                         16'h71: case (cmos_index)
+                            61: io_in = disk ? 2 : 0;
+                            63: io_in = disk ? 1 : 0;
                             15: io_in = {24'b0,response};
                             4: io_in = 32'h12;
                             2: io_in = 32'h34;
@@ -171,12 +184,30 @@ module tb_scalar;
                 end
                 #1;
                 if (!retire) begin
+                    if (io_valid && io_ready) begin
+                        if (!disk || op != 8'hf3 || port != 16'h1f0 || io_size != 2 ||
+                            io_write || ata_command == 0 || stalled != 3)
+                            $fatal(1,"invalid PIO transfer");
+                        ata_index++;
+                        pio_words++;
+                        if (ata_index == 256) ata_command = 0;
+                        stalled = 0;
+                    end
                     tick();
+                    io_ready = 0;
                     mem_ready = 0;
                     #1;
                 end
             end
             if (n == count) begin
+                if (disk) begin
+                    if (identifies != 1 || reads != 2 || pio_words != 768 || ata_command != 0 ||
+                        ads_n || addr != 29'hf80 || sector[0] != stop_op) $fatal(1,"missing volume fetch");
+                    for (int j=0;j<512;j++)
+                        if (ram[32'h7c00+j] != sector[j]) $fatal(1,"volume byte %d",j);
+                    $fclose(disk_fd);
+                    break;
+                end
                 if (stop_op == 8'hf4) begin
                     if (!retire || op != stop_op || pc != stop || unsupported)
                         $fatal(1,"missing terminal HLT %s at %h",name,pc);
@@ -207,6 +238,12 @@ module tb_scalar;
                 (io_valid && (io_write != (event_type == 2) || port != out_port || io_size != expected_size ||
                  (io_write ? io_out : io_in) != out_value || stalled != 3)))
                 $fatal(1,"I/O mismatch %h port %h",pc,port);
+            if (disk && (pc == 32'h7c00 || pc == 32'h61d)) begin
+                if (reads != 1 || pio_words != 512) $fatal(1,"missing MBR");
+                for (int j=0;j<512;j++)
+                    if (ram[(pc == 32'h7c00 ? 32'h7c00 : 32'h600)+j] != sector[j])
+                        $fatal(1,"MBR byte %d",j);
+            end
             if (with_vga && pc == 32'hc0146) begin
                 if (vga_returned || next_pc != 32'hfa209 || cells != 16384 ||
                     attributes != 43 || dac_bytes != 768 || font_bytes != 4096)
@@ -226,10 +263,12 @@ module tb_scalar;
                 check_line(7,"NO Bochs VBE Support available!",12);
             end
             if (io_valid && io_write) begin
-                case (port)
+                if (disk && (port[15:3] == 13'h3e || port == 16'h3f6))
+                    ata_output(port,io_out[7:0]);
+                else case (port)
                     16'h1f6,16'h176,16'h1ee,16'h16e: begin
-                        if (selections >= 8 || port != ide_ports[selections[2:1]] ||
-                            io_size != 1 || io_out != (selections[0] ? 32'hb0 : 32'ha0))
+                        if (!disk && (selections >= 8 || port != ide_ports[selections[2:1]] ||
+                            io_size != 1 || io_out != (selections[0] ? 32'hb0 : 32'ha0)))
                             $fatal(1,"bad ATA selection %d", selections);
                         selections++;
                     end
@@ -300,9 +339,9 @@ module tb_scalar;
         if ((name == "cold" || name == "warm") &&
             (commands != 9 || pending != 0 || pic_count != 10))
             $fatal(1,"incomplete keyboard or PIC initialization");
-        if (wakes != (with_vga ? 55 : name == "wake" ? 1 : 0) ||
-            eois != (with_vga ? 55 : 0)) $fatal(1,"incorrect interrupt count");
-        if (with_vga && {ram[1135],ram[1134],ram[1133],ram[1132]} != 32'h000c95a0)
+        if (wakes != (with_vga && !disk ? 55 : name == "wake" ? 1 : 0) ||
+            eois != (with_vga && !disk ? 55 : 0)) $fatal(1,"incorrect interrupt count");
+        if (with_vga && !disk && {ram[1135],ram[1134],ram[1133],ram[1132]} != 32'h000c95a0)
             $fatal(1,"BIOS tick not incremented");
         if (with_vga && (checksum_reads != 32768 || attributes != 43 ||
             {ram[67], ram[66], ram[65], ram[64]} != 32'hc0000147))
@@ -312,13 +351,13 @@ module tb_scalar;
             $fatal(1,"bad mode %h columns %h DAC %d cells %d",
                    ram[20'h449],ram[20'h44a],dac_bytes,cells);
         if (with_vga) begin
-            if (!vga_returned || selections != 8 ||
+            if (!vga_returned || selections != (disk ? 6 : 8) ||
                 {ram[79],ram[78],ram[77],ram[76]} != 32'hf000e3fe)
                 $fatal(1,"missing VGA return, ATA probes or INT 13h");
             check_line(0,"Bochs 3.1.devel BIOS - build: 11/28/26",7);
             check_line(1,"Options: apmbios pcibios pnpbios eltorito",7);
-            check_line(4,"Press F12 for boot menu.",7);
-            check_line(6,"FATAL: No bootable device.",7);
+            if (!disk) check_line(4,"Press F12 for boot menu.",7);
+            if (!disk) check_line(6,"FATAL: No bootable device.",7);
         end
         if (with_vga && font_bytes != 4096) $fatal(1,"font length %d",font_bytes);
         $fclose(fd);
@@ -326,20 +365,25 @@ module tb_scalar;
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
     endtask
     initial begin
-        run("cold", 0);
-        run("warm", 13);
-        run("directed", 0);
-        run("stack", 0);
-        run("address", 0);
-        run("conditions", 0);
-        run("arithmetic", 0);
-        run("frames", 0);
-        run("palette", 0);
-        run("font", 0);
-        run("scan", 0);
-        run("probe", 0);
-        run("wake", 0);
-        run("delay", 0);
+        if ($value$plusargs("disk=%s",disk_path)) run("disk",0);
+        else begin
+            run("cold", 0);
+            run("warm", 13);
+            run("directed", 0);
+            run("stack", 0);
+            run("address", 0);
+            run("conditions", 0);
+            run("arithmetic", 0);
+            run("frames", 0);
+            run("palette", 0);
+            run("font", 0);
+            run("scan", 0);
+            run("probe", 0);
+            run("wake", 0);
+            run("delay", 0);
+            run("divide_zero", 0);
+            run("divide_overflow", 0);
+        end
         $finish;
     end
 endmodule

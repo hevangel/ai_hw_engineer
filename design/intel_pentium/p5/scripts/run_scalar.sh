@@ -13,3 +13,7 @@ if [ -n "${P5_VGA_ROM:-}" ]; then
 else
     work/scalar/Vtb_scalar
 fi
+if [ -n "${P5_DISK:-}" ]; then
+    python3 tb/oracle.py "$P5_BIOS" "${P5_VGA_ROM:?disk requires VGA}" "$P5_DISK"
+    work/scalar/Vtb_scalar +vga "+disk=$P5_DISK"
+fi

@@ -1,4 +1,4 @@
-# P5 timer wakeup and empty boot milestone
+# P5 ATA and DOS partition handoff milestone
 
 Run `design/intel_pentium/p5/scripts/run_all.sh` from the repository root.
 The following checks passed locally with Yosys 0.52 and Verilator 5.048.
@@ -9,7 +9,7 @@ The following checks passed locally with Yosys 0.52 and Verilator 5.048.
 | `run_sim.sh` | Verilator lint clean, [32 combinations](../plans/testplan.md) passed, including consecutive transfers and waits. Partial fill abort and uncached retry passed. |
 | `tb_fetch` via `run_sim.sh` | Passed reset vector, stalled byte output, crossing quadwords and sets, LRU conflicts, fill suppression, redirects and reset invalidation |
 | `run_synth.sh` | Bus controller synthesized to 368 generic cells without ABC. Integrated fetch passed coarse synthesis with four memory cells for tags and data. Scalar integration also passed coarse synthesis. All structural checks reported zero problems. |
-| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 589 instructions across twelve directed runs. |
+| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 625 instructions across fourteen directed runs. |
 
 See the [setup](../README.md) and [oracle methodology](../plans/testplan.md).
 CMOS port 71h responses 00h and 0Dh take different paths to F000:E0A3.
@@ -56,6 +56,22 @@ during normal execution and PIT scheduling are still open.
 
 The oracle uses manual-derived INT entry, normalizes PUSHA order and
 checks return IP against the saved stack word as detailed in the test plan.
+
+### DOS master boot record
+
+The additional cold run with VGA and a read-only 21,411,840-byte
+DOS disk matched 623,327 instruction retirements and 378,159 data
+transactions. The local image SHA-256 was
+`5f33e86c4609e0a48179fb3c9273f7843863254dad1aad78c1716b7e6a91d378`.
+
+The BIOS issued IDENTIFY and read CHS 0/0/1. At 0000:7C00 the MBR
+executed CLI and relocated 512 bytes to 0600h using F2 A5. The active
+partition read via INT 13h selected CHS 0/1/1. The bench compared the
+original and relocated MBR and all 512 volume bytes with the disk.
+Three PIO transfers delivered 768 words in total under wait states.
+The final far jump reached the volume's first fetch at 0000:7C00,
+opcode EBh. The volume loader has not executed yet. The fixture only
+serves these two sectors and does not implement writes.
 
 The testbench supplies I/O and data RAM. Full POST, unified external
 bus arbitration, data cache, dual issue and silicon timing remain open.

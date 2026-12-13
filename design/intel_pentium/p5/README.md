@@ -22,7 +22,8 @@ Firmware reinstalls mode 3, probes eight empty ATA device slots and
 writes the F12 boot menu prompt. The harness injects IRQ0 at 55 enabled
 halts. The BIOS advances its clock, reports no bootable device in text
 RAM and halts with IF clear at F000:0C47. The test checks memory and
-port traffic. It has no display controller, disk or timed PIT model.
+port traffic. There is no display controller or timed PIT model. The optional ATA
+fixture also executes the DOS master boot record.
 Data operations use
 a separate stalled memory interface. No 386 or 486 core is instantiated.
 
@@ -58,3 +59,21 @@ export P5_VGA_ROM="$PWD/work/vga.bin"
 Expected VGA SHA-256 is
 `157ee2e631c429114e48a8051c029ee79f1dc5adae59dd18178a6c6673c7cf37`.
 Leave `P5_VGA_ROM` unset to exercise the absent-ROM path.
+
+### Optional read-only DOS disk
+
+With both ROM paths set, point `P5_DISK` at an authorized raw disk.
+This fixture expects 615 cylinders, four heads, 17 sectors per track,
+512-byte sectors and a DOS MBR that relocates to 0600h and boots the
+active partition at LBA 17. The image is opened read-only.
+
+```sh
+export P5_DISK=/path/to/doom.img
+./scripts/run_scalar.sh
+```
+
+The extra run selects the hard disk first and skips the F12 delay.
+It verifies the MBR, its relocated copy and the volume boot sector,
+then stops at the volume's first fetch at 0000:7C00. The disk image
+is external. Generated traces and memory logs can contain disk bytes
+and stay under ignored `work/`.

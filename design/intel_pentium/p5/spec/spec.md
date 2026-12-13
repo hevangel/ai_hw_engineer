@@ -246,3 +246,23 @@ Intel 241430-004 ch. 25. Include 66 25 AND EAX,imm32, 66 09 OR
 r32,r32 and 0B OR r16,r/m16. Implement SS override for memory SUB
 2B, SBB 1B and 66 3B CMP, with 16-bit addressing. SBB includes
 incoming CF in the subtraction, including nibble and full borrows.
+
+## ATA boot-sector transfer
+
+Intel 241430-004 ch. 25 INS and REP require one word from DX per
+completed ES:DI store for F3 6D. Honor DF, no access for zero count,
+and decrement CX only after the write. ASSUMPTION: separately stalled
+logical I/O and memory interfaces, with one buffered input word.
+No fault or interrupt restart within REP yet.
+
+Add SS overrides for OR r16,m16 and INC m32, CWD, TEST r32,r32,
+SUB 28 register, 81 /5 register and 2B, 23 AND, single-bit RCL/RCR
+and unsigned DIV register word. Stop on divide faults until #DE
+delivery exists. INC preserves carry. Rotate changes only OF and CF.
+
+## MBR relocation
+
+Add 33 XOR r16,r/m16, 80 /7 CMP byte memory, and repeated MOVSW.
+Accept F2 A5 as an unconditional count-controlled copy for compatibility
+with the DOS MBR and Unicorn. ASSUMPTION: like F3 A5, the F2 encoding
+ignores ZF here. Intel 241430-004 ch. 25 defines REP MOVS with F3.

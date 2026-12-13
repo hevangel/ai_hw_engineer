@@ -122,3 +122,15 @@ overflow, carry preservation and wraparound.
 Repeat the IRQ0 checks through the timeout. Verify one EOI and tick
 increment for each wakeup, then a stable final halt. Exercise SS
 overrides with DS different from SS and incoming CF for SBB.
+
+Run a separate disk trace with CMOS hard disk first and boot menu delay
+disabled. Compare two independently implemented task files. Stall each
+PIO word and memory write. Check IDENTIFY, CHS sector one, 256 input
+words per command, and the physical 7C00h image against sector zero.
+Unicorn 2.1.4 reports a zero write probe before each INSW data write.
+Require and remove only that probe after checking its address and size
+and the real write's value against the I/O event.
+
+Compare the first sector before execution and after relocation. Require
+a second read of CHS 0/1/1 and compare the new contents of 7C00h with
+the volume boot sector before executing its first instruction.
