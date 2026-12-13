@@ -158,3 +158,7 @@ by INT 1Ah before DOS programs the RTC.
 
 Check byte DIV with a high-byte divisor, largest valid quotient,
 divide by zero and the first overflowing quotient.
+
+Use a fixed BCD date of 1994-12-31 on the disk path. Check RTC register
+A/B writes, the INT 1Ah date result and the converted binary fields.
+Exercise both carry inputs and all CS immediate displacement lengths.

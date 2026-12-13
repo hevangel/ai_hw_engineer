@@ -19,5 +19,9 @@ ten steps. Check FLAGS, CS, IP write addresses and payloads, vector reads,
 the retained target IP, final CS and SP and unaffected GPRs. This is a
 local check on the stack sequencer, not the interrupt system as a whole.
 
-The six-byte CS override requires opcode 80h and a 16-bit displacement.
+A CS-prefixed packet reaching six bytes must have opcode 80h with a
+16-bit displacement, C6h or C7h.
 This length check includes unsupported ModR/M groups.
+
+Count up to seven bytes. Only CS-prefixed C7 with a 16-bit displacement
+may collect a seventh byte. Include the final byte in stall checks.

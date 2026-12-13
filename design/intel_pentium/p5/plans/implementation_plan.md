@@ -134,3 +134,6 @@ down over the initial loader and jumping back to the replaced entry.
 
 Extend the scalar decoder and reuse the stalled two-transfer path for
 byte updates during resident DOS vector installation.
+
+Widen the real-mode packet by one byte, extend CS-relative stores and
+rotate handling and exercise the RTC through DOS date conversion.

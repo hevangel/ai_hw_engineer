@@ -9,7 +9,7 @@ The following checks passed locally with Yosys 0.52 and Verilator 5.048.
 | `run_sim.sh` | Verilator lint clean, [32 combinations](../plans/testplan.md) passed, including consecutive transfers and waits. Partial fill abort and uncached retry passed. |
 | `tb_fetch` via `run_sim.sh` | Passed reset vector, stalled byte output, crossing quadwords and sets, LRU conflicts, fill suppression, redirects and reset invalidation |
 | `run_synth.sh` | Bus controller synthesized to 368 generic cells without ABC. Integrated fetch passed coarse synthesis with four memory cells for tags and data. Scalar integration also passed coarse synthesis. All structural checks reported zero problems. |
-| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 700 instructions across twenty directed runs. |
+| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 715 instructions across twenty-one directed runs. |
 
 See the [setup](../README.md) and [oracle methodology](../plans/testplan.md).
 CMOS port 71h responses 00h and 0Dh take different paths to F000:E0A3.
@@ -60,7 +60,7 @@ checks return IP against the saved stack word as detailed in the test plan.
 ### PC DOS disk path
 
 The additional cold run with VGA and a read-only 21,411,840-byte
-DOS disk matched 656,601 instruction retirements and 433,874 data
+DOS disk matched 657,047 instruction retirements and 434,094 data
 transactions. The local image SHA-256 was
 `5f33e86c4609e0a48179fb3c9273f7843863254dad1aad78c1716b7e6a91d378`.
 
@@ -81,8 +81,13 @@ made four serial and three printer BIOS calls and copied the 11-byte
 diskette parameter table to 0000:0522. INT 12h returned 639 KiB and
 DOS recorded segment 9FC0h. With the fixed 12-hour CMOS fixture,
 INT 1Ah returned CX=0034h and DX=5600h with CF clear. The clock
-routine exercised DIV BL. Execution stopped at 0070:340C before
-the CS-relative immediate store (2E C6 06 B0 08 01).
+routine exercised DIV BL. DOS wrote 26h and 00h to RTC registers
+A and B. The BIOS read these values back and returned CX=1994h,
+DX=1231h with CF clear from INT 1Ah function 04h. DOS checked the
+BCD digits and converted them to decimal fields 19, 94, 12 and 31
+at physical 2238h. The test fixture holds time and date fixed.
+Execution stopped at 0070:28C0 before ADD word ptr CS:[1B54h],AX
+during the calculation of days since 1980.
 
 The primary master accepted one IDENTIFY and 23 CHS read commands.
 These delivered 130 blocks including IDENTIFY, or 33,280 PIO words.

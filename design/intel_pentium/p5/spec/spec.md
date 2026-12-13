@@ -297,3 +297,10 @@ CMP r16,m16 through the existing subtraction flag paths.
 DIV r8 shares the unsigned divider. Divide AX by the selected byte,
 return AH remainder and AL quotient, and use the existing fault stop
 when AH is at least the divisor, including zero.
+
+## Clock and date setup
+
+Implement RCR r8,1 with the old carry entering bit 7, bit 0 entering
+CF and the new top two bits defining OF. CLC clears only CF. Support
+CS-relative MOV r/m8,imm8 and MOV r/m16,imm16 with memory operands
+(Intel 241430-004 ch. 25). The latter needs up to seven instruction bytes.

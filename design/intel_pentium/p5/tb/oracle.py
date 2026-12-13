@@ -24,6 +24,7 @@ def generate(rom, name, response, stop, vga=None, drive=None):
     events = []
     pending = []
     cmos = 0
+    rtc_control = {0x0a: 0, 0x0b: 0}
 
     def port_in(uc, port, size, user):
         if drive and (0x1f0 <= port <= 0x1f7 or port == 0x3f6):
@@ -35,9 +36,11 @@ def generate(rom, name, response, stop, vga=None, drive=None):
         elif port == 0x60:
             value = pending.pop(0)
         elif port == 0x71:
+            # Fixed time and date, with writable RTC control registers.
             value = {15: response, 4: 0x12, 2: 0x34, 0: 0x56}.get(cmos, 0)
+            value = rtc_control.get(cmos, value)
             if drive:
-                value = {0x3d: 2, 0x3f: 1}.get(cmos, value)
+                value = {0x3d: 2, 0x3f: 1, 0x32: 0x19, 9: 0x94, 8: 0x12, 7: 0x31}.get(cmos, value)
         else:
             value = 0
         events.append((1, port, value, size))
@@ -49,6 +52,8 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             drive.write(port, value)
         if port == 0x70:
             cmos = value & 127
+        elif port == 0x71 and cmos in rtc_control:
+            rtc_control[cmos] = value & (0x7f if cmos == 0x0a else 0xff)
         if port in (0x60, 0x64):
             pending.extend({
                 (0x64, 0xaa): [0x55], (0x64, 0xab): [0],
@@ -190,7 +195,9 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             mask |= 0x8d4
         elif opcode == 0x2e and cpu.mem_read(pc+1, 1)[0] == 0xfe:
             mask |= 0x8d4
-        elif opcode == 0xd0 and cpu.mem_read(pc+1, 1)[0] >> 3 & 7 == 0:
+        elif opcode == 0xf8:
+            mask |= 1
+        elif opcode == 0xd0 and cpu.mem_read(pc+1, 1)[0] >> 3 & 7 in (0, 3):
             mask |= 0x801
         elif opcode == 0xd1 and cpu.mem_read(pc+1, 1)[0] >> 3 & 7 in (2, 3):
             mask |= 0x801
@@ -245,7 +252,7 @@ if len(sys.argv) == 4:
     image = Path(sys.argv[3]).read_bytes()
     if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
         sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-    generate(bios, "disk", 0, 0x3b0c, vga, Drive(image))
+    generate(bios, "disk", 0, 0x2fc0, vga, Drive(image))
     sys.exit(0)
 for name, response in (("cold", 0), ("warm", 13)):
     generate(bios, name, response, 0xf0c47, vga)
@@ -425,3 +432,12 @@ for name, divisor in (("byte_zero", 0), ("byte_overflow", 1)):
     code = bytes.fromhex("b8 ff 01 b7 02 f6 f7 b3") + bytes([divisor, 0xf6, 0xf3])
     fixture[0x107:0x107+len(code)] = code
     generate(bytes(fixture), name, 0, 0xf0107 + len(code) - 2)
+
+# CS overrides, including a seven-byte store and both carry inputs.
+code = bytes.fromhex("""
+    bb 00 08 2e c6 07 81 2e c6 47 01 11 2e c6 87 02 00 55
+    2e c7 07 34 12 2e c7 47 02 78 56 2e c7 87 04 00 bc 9a
+    2e 8a 07 2e 8a 67 05 f8 d0 dc f9 d0 d8 d0 d8 f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "clock", 0, 0xf0107 + len(code) - 1)

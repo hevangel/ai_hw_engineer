@@ -38,7 +38,7 @@ module p5_scalar (
     logic byte_valid, byte_ready, valid, redirect;
     logic [7:0] byte_data;
     logic [31:0] byte_addr, base;
-    logic [39:0] operand;
+    logic [47:0] operand;
     logic [2:0] length;
     logic [15:0] sequential, next_ip, result;
     logic [8:0] diff;
@@ -57,7 +57,7 @@ module p5_scalar (
     logic [7:0] test_imm8;
     logic test_mem, read_byte, scan, adc, logic_mem, pointer_load, store_byte;
     logic [7:0] logic_result, logic_input;
-    logic code_moffs, code_inc, code_store, segment_cmp, es_word;
+    logic code_imm, code_moffs, code_inc, code_store, segment_cmp, es_word;
     logic [5:0] word_cmp_flags;
     logic [4:0] byte_count;
     logic [5:0] byte_sub_flags, byte_add_flags;
@@ -207,7 +207,8 @@ module p5_scalar (
     assign es_word = es_read && operand[7:0] == 8'h3b;
     assign code_moffs = code_load && operand[7:1] == 7'h51;
     assign code_inc = code_load && operand[7:0] == 8'hfe;
-    assign code_store = code_moffs || (code_load && operand[7:0] == 8'h89);
+    assign code_imm = code_load && operand[7:1] == 7'h63;
+    assign code_store = code_imm || code_moffs || (code_load && operand[7:0] == 8'h89);
     assign code_jump = code_load && operand[7:0] == 8'hff;
     assign string_copy = string_store && operand[7:1] == 7'h52;
     assign copy_byte = string_copy && !operand[0];
@@ -364,6 +365,10 @@ module p5_scalar (
         end else if (code_load) begin
             mem_addr = base + {16'b0, code_moffs ? operand[23:8] : offset};
             if (code_inc) mem_out[7:0] = byte_inc;
+            else if (code_imm && operand[0])
+                mem_out[15:0] = length == 7 ? operand[47:32] :
+                                length == 6 ? operand[39:24] : operand[31:16];
+            else if (code_imm) mem_out[7:0] = length == 6 ? operand[39:32] : test_imm8;
             else if (code_moffs) mem_out[15:0] = operand[0] ? gpr[15:0] : {8'b0,gpr[7:0]};
             else if (code_store) mem_out[15:0] = gpr[src*16 +: 16];
         end else if (multi) begin
@@ -537,7 +542,7 @@ module p5_scalar (
                     {flags[11],flags[7],flags[6],flags[4],flags[2],flags[0]} <=
                         es_word ? word_cmp_flags : byte_sub_flags;
                 8'hfa, 8'hfb: flags[9] <= op[0];
-                8'hf9: flags[0] <= 1;
+                8'hf8, 8'hf9: flags[0] <= op[0];
                 8'ha0: gpr[7:0] <= mem_in[7:0];
                 8'ha1: gpr[15:0] <= mem_in[15:0];
                 8'he4, 8'hec: gpr[7:0] <= io_in[7:0];
@@ -657,6 +662,10 @@ module p5_scalar (
                     gpr[byte_index +: 8] <= {gpr[byte_index +: 7],gpr[byte_index+7]};
                     flags[0] <= gpr[byte_index+7];
                     flags[11] <= gpr[byte_index+7] ^ gpr[byte_index+6];
+                end else if (src == 3) begin
+                    gpr[byte_index +: 8] <= {flags[0],gpr[byte_index+1 +: 7]};
+                    flags[0] <= gpr[byte_index];
+                    flags[11] <= flags[0] ^ gpr[byte_index+7];
                 end else if (byte_count != 0 && src == 4) begin
                     gpr[byte_index +: 8] <= byte_left[7:0];
                     {flags[11],flags[7],flags[6],flags[2],flags[0]} <=

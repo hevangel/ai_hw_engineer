@@ -62,7 +62,8 @@ module tb_scalar;
         logic [7:0] opcode, stop_op;
         logic [1:0] event_type;
         logic [15:0] replies;
-        logic [7:0] cmos_index;
+        logic [7:0] cmos_index, rtc_a, rtc_b;
+        integer rtc_writes;
         integer pending, commands, pic_count, attributes, dac_bytes, cells, font_bytes, checksum_reads;
         logic with_vga, vga_returned, disk;
         integer selections, wakes, eois, bio_entries, serial_calls, printer_calls, dos_eois;
@@ -97,6 +98,9 @@ module tb_scalar;
         pic_count = 0;
         replies = 0;
         cmos_index = 0;
+        rtc_a = 0;
+        rtc_b = 0;
+        rtc_writes = 0;
         if (with_vga)
             $readmemh("work/vga.hex", ram, 786432, 819199);
         transactions = 0;
@@ -116,7 +120,7 @@ module tb_scalar;
                 if (!ads_n && (!cache_n || be_n != 0 ||
                     (addr[31:16] != 16'hffff && addr[31:16] != 16'h000f && addr[31:15] != 17'h18 &&
                      !(disk && (addr[31:9] == 23'h3 || addr[31:9] == 23'h4 ||
-                                (addr[31:9] >= 23'h18 && addr[31:9] <= 23'h1d) || addr[31:9] == 23'h3e || addr[31:9] == 23'h3f)))))
+                                (addr[31:9] >= 23'h17 && addr[31:9] <= 23'h1d) || addr[31:9] == 23'h3e || addr[31:9] == 23'h3f)))))
                     $fatal(1, "bad ROM read %h", addr);
                 for (int i=0; i<8; i++)
                     data_in[8*i +: 8] = addr[31:16] == 16'hffff ? rom[{addr[15:3],i[2:0]}] : ram[{addr[19:3],i[2:0]}];
@@ -175,6 +179,12 @@ module tb_scalar;
                         16'h71: case (cmos_index)
                             61: io_in = disk ? 2 : 0;
                             63: io_in = disk ? 1 : 0;
+                            10: io_in = {24'b0,rtc_a};
+                            11: io_in = {24'b0,rtc_b};
+                            50: io_in = disk ? 32'h19 : 0;
+                            9: io_in = disk ? 32'h94 : 0;
+                            8: io_in = disk ? 32'h12 : 0;
+                            7: io_in = disk ? 32'h31 : 0;
                             15: io_in = {24'b0,response};
                             4: io_in = 32'h12;
                             2: io_in = 32'h34;
@@ -204,7 +214,7 @@ module tb_scalar;
             if (n == count) begin
                 if (disk) begin
                     if (identifies != 1 || reads != 23 || pio_words != 130*256 ||
-                        ata_command != 0 || bio_entries != 2 || cs != 16'h70 || ip != 16'h340c)
+                        ata_command != 0 || bio_entries != 2 || cs != 16'h70 || ip != 16'h28c0)
                         $fatal(1,"incomplete IBMBIO relocation");
                     if (ram32('h7b0) != 'hf000e3fe || ram32('h7b4) != 'hf000e3fe ||
                         ram32('h1f66) != 'hf000e6f2 || ram32('h64) != 'h007018e0 ||
@@ -214,6 +224,9 @@ module tb_scalar;
                     if (ram['h3108] != rom['he6f7] || ram['h3109] != rom['he6f8] ||
                         serial_calls != 4 || printer_calls != 3 || dos_eois != 1)
                         $fatal(1,"DOS BIOS configuration");
+                    if (rtc_writes != 2 || rtc_a != 8'h26 || rtc_b != 0 ||
+                        ram32('h2238) != 32'h1f0c5e13 || ram['hfb0] != 1)
+                        $fatal(1,"RTC setup or DOS binary date");
                     $fclose(disk_fd);
                 end
                 if (stop_op == 8'hf4) begin
@@ -249,6 +262,8 @@ module tb_scalar;
                 (io_valid && (io_write != (event_type == 2) || port != out_port || io_size != expected_size ||
                  (io_write ? io_out : io_in) != out_value || stalled != 3)))
                 $fatal(1,"I/O mismatch %h port %h",pc,port);
+            if (disk && pc == 'h2f5c && (flags[0] || gpr[47:16] != 32'h12311994))
+                $fatal(1,"INT 1Ah BCD date");
             if (disk && pc == 'h32ea && gpr[15:0] != 639) $fatal(1,"INT 12h memory size");
             if (disk && pc == 'h3af5 && (flags[0] || gpr[47:16] != 32'h56000034 ||
                 {ram['h439d],ram['h439c]} != 16'h9fc0)) $fatal(1,"INT 1Ah or top of memory");
@@ -311,6 +326,11 @@ module tb_scalar;
                         dac_bytes++;
                     end
                     16'h70: cmos_index = io_out[7:0] & 8'h7f;
+                    16'h71: if (cmos_index == 10 || cmos_index == 11) begin
+                        if (cmos_index == 10) rtc_a = {1'b0,io_out[6:0]};
+                        else rtc_b = io_out[7:0];
+                        rtc_writes++;
+                    end
                     16'h60, 16'h64: begin
                         if (pending != 0 || commands >= 9 ||
                             COMMANDS[commands] != {port[2],io_out[7:0]})
@@ -401,10 +421,10 @@ module tb_scalar;
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
     endtask
     initial begin
-        string cases [22];
+        string cases [23];
         cases = '{"cold", "warm", "directed", "stack", "address", "conditions",
                   "arithmetic", "frames", "palette", "font", "scan", "probe",
-                  "wake", "delay", "vectors", "volume", "mem_zero", "mem_overflow",
+                  "wake", "delay", "vectors", "clock", "volume", "mem_zero", "mem_overflow",
                   "byte_zero", "byte_overflow", "divide_zero", "divide_overflow"};
         if ($value$plusargs("disk=%s",disk_path)) run("disk",0);
         else foreach (cases[i]) run(cases[i], cases[i] == "warm" ? 8'd13 : 8'd0);

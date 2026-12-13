@@ -79,8 +79,9 @@ The extra run selects the hard disk first and skips the F12 delay.
 It verifies the MBR, volume loader, root directory and IBMBIO.COM.
 After following the FAT16 chain and relocating the resident code,
 DOS saves the BIOS vectors, installs handlers, copies the diskette
-parameter table and queries memory and the clock. The current stop
-is 0070:340C, before the DOS prompt.
+parameter table and queries memory and the clock. It programs RTC control registers
+A and B, then checks and converts the fixed date of December 31, 1994.
+The current stop is 0070:28C0, before the DOS prompt.
 
 The disk image is external. Generated traces and memory logs can contain disk bytes
 and stay under ignored `work/`.
