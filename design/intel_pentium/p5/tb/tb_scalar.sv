@@ -64,6 +64,8 @@ module tb_scalar;
         logic [15:0] replies;
         logic [7:0] cmos_index, rtc_a, rtc_b;
         integer rtc_writes;
+        logic [7:0] diskette_table [11];
+        logic copied_table;
         integer pending, commands, pic_count, attributes, dac_bytes, cells, font_bytes, checksum_reads;
         logic with_vga, vga_returned, disk;
         integer selections, wakes, eois, bio_entries, serial_calls, printer_calls, dos_eois;
@@ -101,6 +103,7 @@ module tb_scalar;
         rtc_a = 0;
         rtc_b = 0;
         rtc_writes = 0;
+        copied_table = 0;
         if (with_vga)
             $readmemh("work/vga.hex", ram, 786432, 819199);
         transactions = 0;
@@ -119,7 +122,7 @@ module tb_scalar;
                 if (cycles > 10000000) $fatal(1, "timeout %s %d", name,n);
                 if (!ads_n && (!cache_n || be_n != 0 ||
                     (addr[31:16] != 16'hffff && addr[31:16] != 16'h000f && addr[31:15] != 17'h18 &&
-                     !(disk && (addr[31:9] == 23'h3 || addr[31:9] == 23'h4 || addr[31:9] == 23'hb ||
+                     !(disk && (addr[31:9] == 23'h3 || addr[31:9] == 23'h4 || addr[31:9] == 23'hb || addr[31:9] == 23'h10 ||
                                 (addr[31:9] >= 23'h17 && addr[31:9] <= 23'h1d) || addr[31:9] == 23'h3e || addr[31:9] == 23'h3f)))))
                     $fatal(1, "bad ROM read %h", addr);
                 for (int i=0; i<8; i++)
@@ -213,14 +216,14 @@ module tb_scalar;
             end
             if (n == count) begin
                 if (disk) begin
-                    if (identifies != 1 || reads != 23 || pio_words != 130*256 ||
-                        ata_command != 0 || bio_entries != 2 || cs != 16'h70 || ip != 16'h2d9a)
+                    if (identifies != 1 || reads != 25 || pio_words != 132*256 ||
+                        ata_command != 0 || bio_entries != 2 || cs != 16'h70 || ip != 16'h1a52)
                         $fatal(1,"incomplete IBMBIO relocation");
                     if (ram32('h7b0) != 'hf000e3fe || ram32('h7b4) != 'hf000e3fe ||
                         ram32('h1f66) != 'hf000e6f2 || ram32('h64) != 'h007018e0 ||
                         ram32('h78) != 'h522) $fatal(1,"incorrect DOS vectors");
                     for (int j=0; j<11; j++)
-                        if (ram['h522+j] != ram['h7c2b+j]) $fatal(1,"diskette table copy");
+                        if (!copied_table || ram['h522+j] != diskette_table[j]) $fatal(1,"diskette table copy");
                     if (ram['h3108] != rom['he6f7] || ram['h3109] != rom['he6f8] ||
                         serial_calls != 4 || printer_calls != 3 || dos_eois != 1)
                         $fatal(1,"DOS BIOS configuration");
@@ -234,6 +237,16 @@ module tb_scalar;
                     if (ram['h2257] != 1 || ram['hbad] != 40 ||
                         ram32('hbbc) != 32'h00020009)
                         $fatal(1,"disk count or floppy fallback geometry");
+                    if (ram['hbab] != 'h30 || ram['hbfd] != 'h10 || ram['hbd9] != 1 ||
+                        ram['hbff] != 40 || ram32('hc0e) != 32'h00020009)
+                        $fatal(1,"DOS floppy entries");
+                    if (ram['h225e] != 'h80 || ram['h225f] != 2 ||
+                        ram['h226f] != 4 || ram['h226d] != 17 ||
+                        ram['h7fc2] != 4 || ram32('h7fc6) != 17)
+                        $fatal(1,"DOS disk entry or FAT16 partition");
+                    if (ram['h2262] != ram['h7c0d] || ram32('h2266) != ram32('h7c11) ||
+                        ram32('h226b) != ram32('h7c16) || ram32('h226f) != ram32('h7c1a))
+                        $fatal(1,"DOS drive table disagrees with the volume BPB");
                     $fclose(disk_fd);
                 end
                 if (stop_op == 8'hf4) begin
@@ -269,6 +282,29 @@ module tb_scalar;
                 (io_valid && (io_write != (event_type == 2) || port != out_port || io_size != expected_size ||
                  (io_write ? io_out : io_in) != out_value || stalled != 3)))
                 $fatal(1,"I/O mismatch %h port %h",pc,port);
+            // The next volume read overwrites the original table at 7C2Bh.
+            if (disk && pc == 'h32d5) begin
+                for (int j=0; j<11; j++) begin
+                    diskette_table[j] = ram['h7c2b+j];
+                    if (ram['h522+j] != diskette_table[j]) $fatal(1,"diskette table copy");
+                end
+                copied_table = 1;
+            end
+            if (disk && pc == 'h3758 &&
+                ({gpr[47:32],gpr[15:0]} != ram32('h7fc6) + ram32('h7fca) - 1 ||
+                 {gpr[47:32],gpr[15:0]} >= 41820))
+                $fatal(1,"FAT16 end outside disk or wrong last sector");
+            if (disk && pc == 'h37a2 &&
+                (gpr[63:0] != 64'h0000018000010201 || es != 'h7c0))
+                $fatal(1,"expected CHS 0/1/1 volume request");
+            if (disk && pc == 'h37a4) begin
+                if (reads != 25 || flags[0]) $fatal(1,"DOS volume read");
+                compare_disk(17,'h7c00,1);
+            end
+            if (disk && pc == 'h36e2) begin
+                if (reads != 24 || flags[0] || es != 'h7c0) $fatal(1,"DOS MBR read");
+                compare_disk(0,'h7e00,1);
+            end
             if (disk && pc == 'h338d && (next_pc != 'h167a || gpr[15:8] != 8 || gpr[39:32] != 'h80))
                 $fatal(1,"DOS INT 13h geometry request");
             if (disk && pc == 'h16aa && next_pc != 'hfe3fe) $fatal(1,"BIOS chaining");
@@ -437,10 +473,10 @@ module tb_scalar;
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
     endtask
     initial begin
-        string cases [25];
+        string cases [27];
         cases = '{"cold", "warm", "directed", "stack", "address", "conditions",
                   "arithmetic", "frames", "palette", "font", "scan", "probe",
-                  "wake", "delay", "vectors", "clock", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
+                  "wake", "delay", "vectors", "clock", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
                   "byte_zero", "byte_overflow", "divide_zero", "divide_overflow"};
         if ($value$plusargs("disk=%s",disk_path)) run("disk",0);
         else foreach (cases[i]) run(cases[i], cases[i] == "warm" ? 8'd13 : 8'd0);

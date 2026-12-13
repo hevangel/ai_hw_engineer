@@ -317,3 +317,16 @@ CALL m16:16. The return frame still uses SS:SP.
 Support CS-relative PUSH and POP m16, MOV AX,moffs16 and MOV Sreg,m16
 for ES, DS and SS. RETF imm16 reads the saved IP and CS and advances
 SP by four plus the immediate modulo 65536 (Intel 241430-004 ch. 25).
+
+## DOS disk tables and partition scan
+
+Implement OR r16,imm16, OR r/m16,r16 and XOR r8,imm8. Clear CF
+and OF and derive SF, ZF and PF from the result. Support ES-relative
+CMP m16,imm16 and MOV r16,m16 (Intel 241430-004 ch. 25).
+
+For partition bounds implement SBB r16,imm8, ES ADD/ADC r16,m16,
+CMP m16,imm8 and ROR r8,1. Sign extend the imm8 and include incoming
+carry or borrow in the result and auxiliary carry (Intel 241430-004).
+
+Implement OR m8,r8 using the paired byte path and ADC r16,imm8
+using the word adder with sign extension and carry input.

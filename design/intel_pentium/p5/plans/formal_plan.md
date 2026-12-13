@@ -23,5 +23,6 @@ A CS-prefixed packet reaching six bytes must have opcode 80h with a
 16-bit displacement, C6h or C7h.
 This length check includes unsupported ModR/M groups.
 
-Count up to seven bytes. Only CS-prefixed C7 with a 16-bit displacement
+Only CS-prefixed C7h and ES-prefixed 81h with a 16-bit displacement
 may collect a seventh byte. Include the final byte in stall checks.
+Verify the prefix, opcode and addressing mode even for unsupported groups.

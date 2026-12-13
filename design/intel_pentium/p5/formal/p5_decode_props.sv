@@ -35,7 +35,8 @@ module p5_decode_props (
         else begin
             if (received == 7) begin
                 assert (valid || unsupported);
-                assert (op == 8'h2e && operand[7:0] == 8'hc7 &&
+                assert (((op == 8'h2e && operand[7:0] == 8'hc7) ||
+                         (op == 8'h26 && operand[7:0] == 8'h81)) &&
                     (operand[15:14] == 2 || (operand[15:14] == 0 && operand[10:8] == 6)));
             end
             if (hold) assert ({valid, unsupported, pc, operand, op, length} == previous);

@@ -156,7 +156,7 @@ def generate(rom, name, response, stop, vga=None, drive=None):
         regs = sum((read(reg) & 0xffff) << (16*i) for i, reg in enumerate(REGS))
         high = sum((read(reg) >> 16) << (16*i) for i, reg in enumerate(REGS))
         if opcode in (0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0xa8, 0x24, 0x25, 0x30, 0x31, 0x32, 0x33, 0x84, 0x85) or (
-                opcode in (0x80, 0x81) and (cpu.mem_read(pc+1, 1)[0] >> 3 & 7) in (1, 4)):
+                opcode in (0x80, 0x81) and (cpu.mem_read(pc+1, 1)[0] >> 3 & 7) in (1, 4, 6)):
             mask = 0xffef
         elif opcode in (0xc0, 0xc1, 0x66):
             sub, _, count = cpu.mem_read(pc+1, 3)
@@ -185,7 +185,7 @@ def generate(rom, name, response, stop, vga=None, drive=None):
                 mask = 0xffef if group == 0 else 0xff2b
         elif opcode in (0xf2, 0xf3) and cpu.mem_read(pc+1, 1)[0] in (0xae, 0xa6) and len(transactions) > before:
             mask = 0xffff
-        elif opcode in (0x26, 0x2e) and cpu.mem_read(pc+1, 1)[0] in (0x80, 0x3b):
+        elif opcode in (0x26, 0x2e) and cpu.mem_read(pc+1, 1)[0] in (0x80, 0x81, 0x3b, 0x03, 0x13):
             mask = 0xffff
         elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] == 0xc5:
             pass  # LDS preserves flags
@@ -200,7 +200,7 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             mask |= 0x8d4
         elif opcode == 0xf8:
             mask |= 1
-        elif opcode == 0xd0 and cpu.mem_read(pc+1, 1)[0] >> 3 & 7 in (0, 3):
+        elif opcode == 0xd0 and cpu.mem_read(pc+1, 1)[0] >> 3 & 7 in (0, 1, 3):
             mask |= 0x801
         elif opcode == 0xd1 and cpu.mem_read(pc+1, 1)[0] >> 3 & 7 in (2, 3):
             mask |= 0x801
@@ -255,7 +255,7 @@ if len(sys.argv) == 4:
     image = Path(sys.argv[3]).read_bytes()
     if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
         sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-    generate(bios, "disk", 0, 0x349a, vga, Drive(image))
+    generate(bios, "disk", 0, 0x2152, vga, Drive(image))
     sys.exit(0)
 for name, response in (("cold", 0), ("warm", 13)):
     generate(bios, name, response, 0xf0c47, vga)
@@ -464,3 +464,21 @@ target = 0x107 + len(code) + 7
 code += b'\xb8' + target.to_bytes(2, 'little') + bytes.fromhex('50 ca 06 00 f4')
 fixture[0x107:0x107+len(code)] = code
 generate(bytes(fixture), "cleanup", 0, 0xf0000 + target)
+
+# Word OR with displaced memory, high byte XOR, ES comparison and load.
+code = bytes.fromhex("""
+    bb 00 04 b9 00 10 81 c9 ff 00 80 f5 90 c7 47 02 00 01 09 4f 02
+    26 81 3f 00 00 26 81 7f 02 ff 81 26 81 bf 02 00 00 82
+    26 8b 57 02 26 8b 07 26 8b b7 02 00 f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "partition", 0, 0xf0107 + len(code) - 1)
+
+# Carry into 7FFFh, borrow from 8000h, unsigned wrap and sign extension.
+code = bytes.fromhex("""
+    bb 00 04 c7 07 00 00 b8 ff 7f f9 26 13 07 f9 83 d8 00
+    83 d8 ff f9 83 d0 ff b8 ff ff f9 26 13 07 26 03 07 c7 47 02 80 ff
+    83 7f 02 80 83 bf 02 00 ff b4 81 d0 cc d0 cc 08 67 02 f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "bounds", 0, 0xf0107 + len(code) - 1)

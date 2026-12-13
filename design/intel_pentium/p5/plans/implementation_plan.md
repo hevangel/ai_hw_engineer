@@ -140,3 +140,6 @@ rotate handling and exercise the RTC through DOS date conversion.
 
 Reuse the word read-modify-write path with CS addressing, and the
 two-transfer string copy path for unprefixed MOVS.
+
+Reuse stalled word updates for drive flags and extend the ES decoder
+for the signature comparison and partition reads.

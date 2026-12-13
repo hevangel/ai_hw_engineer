@@ -170,3 +170,15 @@ CS arithmetic overflow and carry, and both directions of single MOVS.
 Verify BIOS geometry on return through DOS RETF 2, with the original
 SP restored. Check disk count, the floppy fallback parameters and
 a separate RETF with an immediate larger than two.
+
+Check the two floppy entries, the DOS hard disk request and the
+entire reread MBR against the disk. Exercise displaced memory OR,
+byte XOR and ES reads with all displacement sizes.
+
+Check the partition ending LBA, encoded CHS request and the 512-byte
+volume sector. Cover sign extension, carry and borrow at bit 4, signed
+overflow and ROR with the independent instruction oracle.
+
+Save the diskette table at the copy boundary because the DOS volume
+read reuses the boot buffer. Verify the preserved copy at completion.
+Check returned hard disk parameters after the partition scan.

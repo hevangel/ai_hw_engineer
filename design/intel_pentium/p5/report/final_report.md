@@ -9,7 +9,7 @@ The following checks passed locally with Yosys 0.52 and Verilator 5.048.
 | `run_sim.sh` | Verilator lint clean, [32 combinations](../plans/testplan.md) passed, including consecutive transfers and waits. Partial fill abort and uncached retry passed. |
 | `tb_fetch` via `run_sim.sh` | Passed reset vector, stalled byte output, crossing quadwords and sets, LRU conflicts, fill suppression, redirects and reset invalidation |
 | `run_synth.sh` | Bus controller synthesized to 368 generic cells without ABC. Integrated fetch passed coarse synthesis with four memory cells for tags and data. Scalar integration also passed coarse synthesis. All structural checks reported zero problems. |
-| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 749 instructions across twenty-three directed runs. |
+| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 784 instructions across twenty-five directed runs. |
 
 See the [setup](../README.md) and [oracle methodology](../plans/testplan.md).
 CMOS port 71h responses 00h and 0Dh take different paths to F000:E0A3.
@@ -60,7 +60,7 @@ checks return IP against the saved stack word as detailed in the test plan.
 ### PC DOS disk path
 
 The additional cold run with VGA and a read-only 21,411,840-byte
-DOS disk matched 658,152 instruction retirements and 434,923 data
+DOS disk matched 660,291 instruction retirements and 436,827 data
 transactions. The local image SHA-256 was
 `5f33e86c4609e0a48179fb3c9273f7843863254dad1aad78c1716b7e6a91d378`.
 
@@ -94,11 +94,20 @@ called the saved handler at F000:E3FE. DOS saved and restored the
 geometry result and returned via RETF 2 with SP restored to 0700h.
 CX=6691h and DX=0301h encode one disk with 615 cylinders, four heads
 and 17 sectors per track. DOS then set floppy fallback parameters of
-40 cylinders, two heads and nine sectors per track. Execution stopped
-at 0070:2D9A before OR CX,0010h (81 C9 10 00).
+40 cylinders, two heads and nine sectors per track.
 
-The primary master accepted one IDENTIFY and 23 CHS read commands.
-These delivered 130 blocks including IDENTIFY, or 33,280 PIO words.
+DOS reread the MBR to physical 7E00h and the volume sector to 7C00h.
+The bench compared both 512-byte buffers with the disk and checked
+the type 04h partition spanning LBAs 17 through 41,751 inclusive.
+The DOS entry matched the volume parameters including four sectors
+per cluster, 512 root entries, 41,735 sectors and 41 sectors per FAT.
+The original diskette parameter table at 7C2Bh was overwritten by
+the volume read, so the bench checks the relocated copy against bytes
+saved at relocation. Execution stopped at 0070:1A52 before the
+CS-relative LES instruction (2E C4 36 4C 02).
+
+The primary master accepted one IDENTIFY and 25 CHS read commands.
+These delivered 132 blocks including IDENTIFY, or 33,792 PIO words.
 The fixture models read-only transfers within a track. The disk test
 uses the firmware option to skip the F12 delay.
 
