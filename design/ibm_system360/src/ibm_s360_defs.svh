@@ -216,11 +216,13 @@ typedef enum logic [7:0] {
   OP_DE   = 8'd134, // 7D
   OP_AU   = 8'd135, // 7E
   OP_SU   = 8'd136, // 7F
-  // Channel I/O instructions, SI format (pp. 80-85)
+  // Channel I/O instructions, SI format (A22-6821-7 pp. 90-98)
   OP_SIO  = 8'd137, // 9C
   OP_TIO  = 8'd138, // 9D
   OP_HIO  = 8'd139, // 9E
-  OP_TCH  = 8'd140  // 9F
+  OP_TCH  = 8'd140, // 9F
+  // Diagnose, SI format (A22-6821-7 p. 76, privileged)
+  OP_DIAG = 8'd141  // 83
 } s360_op_e;
 
 // Floating-point unit operation selector (ibm_s360_fpu.sv).
@@ -229,7 +231,7 @@ typedef enum logic [3:0] {
   FPU_LN   = 4'd1,  // Load Negative
   FPU_LT   = 4'd2,  // Load and Test
   FPU_LC   = 4'd3,  // Load Complement
-  FPU_HLV  = 4'd4,  // Halve (unnormalized >> 1)
+  FPU_HLV  = 4'd4,  // Halve (>> 1 with guard digit + normalize, p. 48)
   FPU_CMP  = 4'd5,  // Compare
   FPU_ADDN = 4'd6,  // Add Normalized
   FPU_SUBN = 4'd7,  // Subtract Normalized
@@ -239,7 +241,7 @@ typedef enum logic [3:0] {
   FPU_DIV  = 4'd11  // Divide
 } s360_fpu_op_e;
 
-// Channel I/O constants (A22-6821-7 pp. 86-98).
+// Channel I/O constants (A22-6821-7 pp. 86-119).
 // Unit status bits (CSW byte 4, bits 32-39):
 localparam logic [7:0] US_ATTN = 8'h80; // Attention
 localparam logic [7:0] US_SM   = 8'h40; // Status Modifier
@@ -473,11 +475,13 @@ function automatic s360_dec_t s360_decode(input logic [7:0] opcode);
     8'h7D: d.op = OP_DE;
     8'h7E: d.op = OP_AU;
     8'h7F: d.op = OP_SU;
-    // ---- Channel I/O instructions, pp. 80-85 --------------------------------
+    // ---- Channel I/O instructions, A22-6821-7 pp. 90-98 ---------------------
     8'h9C: d.op = OP_SIO;
     8'h9D: d.op = OP_TIO;
     8'h9E: d.op = OP_HIO;
     8'h9F: d.op = OP_TCH;
+    // ---- Diagnose, p. 76 (privileged; model-dependent in supervisor) --------
+    8'h83: d.op = OP_DIAG;
     default: begin
       d.valid = 1'b0;
       d.op    = OP_ILLEGAL;

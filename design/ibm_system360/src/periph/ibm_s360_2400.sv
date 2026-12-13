@@ -474,16 +474,18 @@ module ibm_s360_2400 #(
 
           T_RD_DATA: begin
             if (xfer_idx_q < rec_len_q) begin
-              if (dev_rd_req) begin
+              if (dev_rd_req && (idle_cnt_q < 3'd6)) begin
                 xfer_idx_q <= xfer_idx_q + 16'd1;
                 idle_cnt_q <= 3'd0;
-              end else if (idle_cnt_q == 3'd5) begin
-                // Channel terminated early (CCW count < rec_len_q)
+              end else if (idle_cnt_q == 3'd6) begin
+                // Channel terminated early (CCW count < rec_len_q, e.g. 24-byte Tape IPL):
+                // advance past record and signal CE|DE so channel completes cleanly (#19).
                 if (cmd_q == 8'h02) begin
                   pos_q      <= pos_q + 20'd6 + {4'd0, rec_len_q};
                   prev_len_q <= rec_len_q;
                 end
-                state <= T_IDLE;
+                fin_stat_q <= US_CE | US_DE;
+                state      <= T_FINISH;
               end else begin
                 idle_cnt_q <= idle_cnt_q + 3'd1;
               end
@@ -501,7 +503,7 @@ module ibm_s360_2400 #(
             if (dev_wr_valid) begin
               xfer_idx_q <= xfer_idx_q + 16'd1;
               idle_cnt_q <= 3'd0;
-            end else if (idle_cnt_q == 3'd5) begin
+            end else if (idle_cnt_q == 3'd6) begin
               rec_len_q <= xfer_idx_q;
               hdr_idx_q <= 3'd0;
               state     <= T_WR_HDR;
@@ -533,12 +535,13 @@ module ibm_s360_2400 #(
 
           T_SENSE: begin
             if (hdr_idx_q < 3'd6) begin
-              if (dev_rd_req) begin
+              if (dev_rd_req && (idle_cnt_q < 3'd6)) begin
                 hdr_idx_q  <= hdr_idx_q + 3'd1;
                 idle_cnt_q <= 3'd0;
-              end else if (idle_cnt_q == 3'd5) begin
-                sense0_q <= 8'd0;
-                state    <= T_IDLE;
+              end else if (idle_cnt_q == 3'd6) begin
+                sense0_q   <= 8'd0;
+                fin_stat_q <= US_CE | US_DE;
+                state      <= T_FINISH;
               end else begin
                 idle_cnt_q <= idle_cnt_q + 3'd1;
               end

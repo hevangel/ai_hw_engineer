@@ -7,6 +7,11 @@ from test_software import screen,SCAN,SHIFT
 SCAN['\\']=43
 SHIFT['>']='.'
 SHIFT['<']=','
+SHIFT['@']='2'
+SHIFT['_']='-'
+SPECIAL_SCAN={'ESC':1,'BS':14,'TAB':15,'ENTER':28,'F1':59,'F2':60,'F3':61,'F4':62,'F5':63,
+              'F6':64,'F7':65,'F8':66,'F9':67,'F10':68,'HOME':71,'UP':72,'PGUP':73,
+              'LEFT':75,'RIGHT':77,'END':79,'DOWN':80,'PGDN':81}
 class Console:
  def __init__(self,log='console.log'):
   self.log=(ROOT/'work'/log).open('w')
@@ -28,8 +33,11 @@ class Console:
    if shifted:self.cmd('KEY 42')
    self.cmd(f'KEY {key}');self.cmd(f'KEY {key|128}')
    if shifted:self.cmd('KEY 170')
+ def send_scan(self,name):
+  code=SPECIAL_SCAN[name] if isinstance(name,str) else int(name)
+  self.cmd(f'KEY {code}');self.cmd(f'KEY {code|128}')
  def wait(self,predicate,limit=180000000,label='screen'):
-  end=self.state['cycles']+limit;history=''
+  end=self.state['cycles']+limit;history='';last_bucket=self.state['cycles']//10000000
   while True:
    text=screen(self.state);history+=text+'\n'
    if 'ERROR. (RESUME' in text:
@@ -39,7 +47,9 @@ class Console:
     print('PASS',label,'at',self.state['cycles'],'clocks',flush=True);return text
    if self.state['cycles']>=end:raise RuntimeError(f'{label} timeout at {self.state["cs"]:04x}:{self.state["ip"]:04x}\n{text}\n'+str({k:self.state[k] for k in ('hdCommands','hdReads','hdWrites','fpuCommands','fpuControl','fpuStatus')}))
    self.cmd('RUN 1000000')
-   if self.state['cycles']%10000000==0:
+   bucket=self.state['cycles']//10000000
+   if bucket!=last_bucket:
+    last_bucket=bucket
     print(label,self.state['cycles'],f'{self.state["cs"]:04x}:{self.state["ip"]:04x}',
           'HD',self.state['hdCommands'],'FPU',self.state['fpuCommands'],flush=True)
  def close(self):

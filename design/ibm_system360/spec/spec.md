@@ -223,7 +223,7 @@ Notes that the implementation depends on:
 | MVC | `L,B1,D1,B2,D2` | copy `L+1` bytes from operand 2 to operand 1, left to right, overlapping fields allowed | unchanged |
 | MVN | same | low four bits of each source byte into the low four bits of the destination byte | unchanged |
 | MVZ | same | high four bits of each source byte into the high four bits of the destination byte | unchanged |
-| NC / OC / XC | same | AND / OR / exclusive OR of corresponding bytes into the first operand | unchanged |
+| NC / OC / XC | same | AND / OR / exclusive OR of corresponding bytes into the first operand | 0 if result all zero, 1 if nonzero (p. 56) |
 | CLC | same | binary comparison, left to right, stops at the first inequality | 0 equal, 1 first low, 2 first high |
 | TM | `I2,B1,D1` | tests the storage byte against the mask `I2` | 0 selected bits all zero or mask zero, 3 all selected bits one, 1 mixed |
 | IC | `R1,X2,B2,D2` | byte into bits 24-31 of `R1`, other bits unchanged | unchanged |
@@ -618,10 +618,10 @@ checks, unaligned fixed-point RX word operands are not detected.
 | `D1` | MVN | SS | move numerics | unchanged |
 | `D2` | MVC | SS | move characters | unchanged |
 | `D3` | MVZ | SS | move zones | unchanged |
-| `D4` | NC | SS | AND characters | unchanged |
+| `D4` | NC | SS | AND characters | set (0/1) |
 | `D5` | CLC | SS | compare logical characters | set |
-| `D6` | OC | SS | OR characters | unchanged |
-| `D7` | XC | SS | exclusive OR characters | unchanged |
+| `D6` | OC | SS | OR characters | set (0/1) |
+| `D7` | XC | SS | exclusive OR characters | set (0/1) |
 | `DC` | TR | SS | translate | unchanged |
 | `DD` | TRT | SS | translate and test | set |
 | `DE` | ED | SS L | edit under a pattern | set |
@@ -692,9 +692,9 @@ These are deliberate and must not be presented as architectural behaviour.
 | A-5 | The interruption sequence is treated as atomic (no priority nesting). | The manual describes priority ordering between classes (p. 16); with only program interruptions there is no competing request. | Re-check when I/O and external interruptions exist. |
 | A-10 | A fetch violation is suppressed (no register or storage change) instead of terminating the instruction. | The manual terminates a fetch-protected operation and calls the results unpredictable (pp. 34, 69); suppression is deterministic. | Revisit when partial-completion cases can be compared against the oracle. |
 | A-11 | Decimal data and decimal-divide exceptions leave storage, registers and the condition code unchanged. | The manual terminates these operations with unpredictable results (p. 40); validating the captured operands before the first store is deterministic. | Compare terminated decimal cases against the oracle when its driver is event-aligned. |
-| A-12 | EDIT never raises the data exception listed in its instruction summary: an examined high-order sign code terminates the operation (p. 58) instead. The independent emulator raises code 7 there (z/Architecture behaviour), so the oracle case set keeps selectors equal to digits and never exercises the boundary. | The -7 text is the source of record for this design; z/Architecture refines it into a data exception. | Validate against IBM diagnostics (#441) or a Hercules-class oracle. |
+| A-12 | Resolved (2026-12-07): an examined high-order sign code in `ED`/`EDMK` raises a Data Exception (code 7, operation terminated, A22-6821-7 pp. 57, 61), matching both the manual and the independent emulator. | Previously misread as silent termination. | Verified by directed testbench checks. |
 | A-13 | An EDIT addressing or protection violation on a consumed source byte raises mid-operation, leaving earlier result stores in place. | The manual terminates the instruction with unpredictable results (pp. 34, 72); stores happen per pattern byte, so the partial field is the deterministic choice. | Compare terminated edit cases against an event-aligned oracle driver. |
-| A-14 | Floating-point multiply/divide leave CC unchanged (pp. 48-49) and `HDR`/`HER` do not normalize (p. 49). The independent emulator (`src/fp.js`) deviates from A22-6821-7 by setting CC via `fpStore` on multiply/divide and normalizing `HDR`/`HER`; the oracle suite sets `ignore_cc=True` on FP mul/div cases and uses pre-normalized operands for `HDR`/`HER`, while the self-checking testbench directly checks both architectural rules. | Resolved in favour of the primary IBM manual (A22-6821-7); documented so the oracle difference is never mistaken for an RTL defect. | Cross-check against IBM FP diagnostics (#441) or Hercules. |
+| A-14 | Floating-point multiply/divide leave CC unchanged (A22-6821-7 pp. 48–49); `HDR`/`HER` shift right 1 bit into the guard digit, normalize with the guard digit participating, produce true zero on zero fraction, and check exponent underflow (p. 48, corrected 2026-12-07). | The independent JS emulator (`src/fp.js`) deviates on mul/div CC (`ignore_cc=True` kept for mul/div only). | Verified by 12,010-case `fpu_diff` suite against an independent A22-6821-7 HFP model. |
 | A-9 | An unfetchable instruction (address outside storage, or an odd address) stores ILC 0 in the old PSW. | The manual updates the stored address by the ILC (p. 72) but no instruction length exists when nothing could be fetched. | Validate against the oracle's interrupt-entry mode when it exists. |
 | A-8 | An SS operation whose field leaves installed storage is suppressed before its first byte. | The manual terminates such an operation part way, leaving results unpredictable (p. 34); a deterministic suppression is easier to verify. | Revisit when the oracle can compare partial-store cases. |
 | A-7 | `TRT` writes general registers 1 and 2 (it has no register fields), and `EXECUTE` stores ILC 2 with the address advanced by four — including when the subject instruction raises an exception. | The manual names "general register 1/2" and states the EXECUTE address rule (p. 67), but OCR damage to the TRT format figure leaves the register encoding to be confirmed. | Validate against the independent oracle (#383). |
