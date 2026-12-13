@@ -97,8 +97,9 @@ The kernel creates a free memory block at 0982:0000 and returns to
 IBMBIO.COM. The loader builds current directories for A, B and C,
 hooks INT 2Fh and switches the current PSP via INT 21h function 50h.
 DOS installs INT 24h, allocates conventional memory, selects C and
-requests a read-only open of `\CONFIG.SYS`. Execution stops inside the
-open routine at 023A:7119, before the file result or the DOS prompt.
+requests a read-only open of `\CONFIG.SYS`. DOS reserves handle 3 and
+checks drive C through the block driver. Execution stops at 023A:5CB7
+before the file result or the DOS prompt.
 
 The disk image is external. Generated traces and memory logs can contain disk bytes
 and stay under ignored `work/`.

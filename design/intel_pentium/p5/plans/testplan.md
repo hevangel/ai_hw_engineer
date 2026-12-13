@@ -232,3 +232,13 @@ INT 21h AH=48h failure size, successful retry and block ownership.
 
 Exercise SS TEST byte and CMP high byte with DS distinct from SS.
 Check drive C selection and the switch character returned by DOS.
+
+Check SS high-byte stores and word reloads, ES negative immediate
+comparisons with both displacement widths, CMC in both directions,
+and CS indirect far JMP to a distinct segment with no stack writes.
+Track the first free DOS file table entry and the INT 2Fh chain.
+
+Exchange low and high bytes through distinct SS and ES bases and
+check both the lock and neighboring bytes. Verify the DOS media check
+packet, strategy pointer and completion status independently of the
+initial device requests.

@@ -178,3 +178,10 @@ byte of each prefixed immediate regardless of displacement length.
 
 Share the existing segment TEST flag update and byte compare datapath
 with SS. Retain the SS base and one byte data request.
+
+Generalize SS register MOV width selection and the signed immediate
+comparison path. Reuse paired reads for the CS far pointer and
+publish the redirect only on acceptance of its second word.
+
+Use existing segment addressing and the two-phase exchange path for
+byte operations. Keep the register unchanged until the write completes.

@@ -399,3 +399,12 @@ and leave AF undefined. MOV preserves flags.
 
 Use Intel 241430-004 chapter 25 TEST m8,imm8 and CMP r8,m8
 semantics with SS overrides during DOS default drive selection.
+
+For DOS file lookup, support SS MOV m8,r8 and r16,m16, ES CMP
+m16,imm8 with sign extension, CMC and CS JMP m16:16. Per Intel
+241430-004 chapter 25, CMC toggles only CF. The far jump reads
+offset then segment from the original CS and leaves SP unchanged.
+
+SS and ES XCHG m8,r8 use the same implicit lock as word XCHG.
+Only the selected byte lane of the register changes and flags are
+preserved (Intel 241430-004 chapter 25).
