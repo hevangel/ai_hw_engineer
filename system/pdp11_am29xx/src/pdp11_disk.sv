@@ -71,7 +71,11 @@ module pdp11_disk #(
 );
   // ---------------------------------------------------------------- time
   logic [39:0] now_q;
-  wire [10:0] rf_pos = 11'((now_q / 40'd10) % 40'd2048);
+  // RF11 rotational position, (now_q / 10) mod 2048 as SIMH's GET_POS,
+  // kept by a divide-by-ten prescaler and a word counter instead of a
+  // divider (now_q advances by at most one count per cycle).
+  logic [3:0]  rf_sub_q;
+  logic [10:0] rf_pos;
 
   // ---------------------------------------------------------------- RF11
   localparam logic [15:0] RFCS_ERR = 16'o100000, RFCS_FRZ = 16'o040000,
@@ -187,6 +191,8 @@ module pdp11_disk #(
   always_ff @(posedge clk_i or negedge rst_n_i) begin
     if (!rst_n_i) begin
       now_q <= 40'(TIME0);
+      rf_sub_q <= 4'(TIME0 % 10);
+      rf_pos <= 11'((TIME0 / 10) % 2048);
       rf_cs <= RFCS_DONE; rf_wc <= 16'd0; rf_cma <= 16'd0; rf_da <= 16'd0;
       rf_dae <= 16'd0; rf_dbr <= 16'd0; rf_maint <= 16'd0; rf_func <= 2'd0;
       rf_busy <= 1'b0; rf_req <= 1'b0; rf_due <= 40'd0;
@@ -200,6 +206,14 @@ module pdp11_disk #(
       dsk_wdata_o <= 16'd0;
     end else begin
       now_q <= now_q + {39'd0, count_i};
+      if (count_i) begin
+        if (rf_sub_q == 4'd9) begin
+          rf_sub_q <= 4'd0;
+          rf_pos <= rf_pos + 11'd1;
+        end else begin
+          rf_sub_q <= rf_sub_q + 4'd1;
+        end
+      end
       dsk_rd_o <= 1'b0;
       dsk_we_o <= 1'b0;
 

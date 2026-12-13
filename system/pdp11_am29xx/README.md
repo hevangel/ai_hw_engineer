@@ -31,14 +31,17 @@ in [the specification](spec/spec.md)).
 | Instruction set (11/20: double and single operand, byte and word, branches, JMP/JSR/RTS, EMT/TRAP/BPT/IOT, RTI, HALT/WAIT/RESET, CC operators, SWAB) | microcoded; identical to SIMH instruction by instruction, PSW included |
 | Addressing modes | all eight, source and destination, byte and word, PC and SP special cases |
 | Traps | odd address, bus timeout, reserved instruction (incl. SOB, SXT, XOR, MARK, RTT, EIS), yellow-zone stack limit, T bit |
-| Real software | DEC MAINDEC-11-DCQKC instruction exerciser runs error-free and identifies the CPU as an 11/20 |
+| Real software | DEC MAINDEC-11-DCQKC instruction exerciser runs error-free and identifies the CPU as an 11/20; **First Edition UNIX (1972) boots from the TUHS restoration disk images and its C compiler builds and runs "hello, world"** |
 | Console teletype (KL11) | output and keyboard interrupts, SIMH's 100-count output time |
 | Line clock (KW11-L) | BR6 interrupts from a host tick |
 | Paper tape (PC11) | reader and punch with interrupts; DEC's Absolute Loader loads the CQKC tape identically to SIMH |
+| KE11-A arithmetic element | multiply, divide, normalize, shifts, as SIMH `pdp11_ke.c` |
+| Disks (RF11, RK11) | RF11 with two RS11 platters and RK11 with an RK05, NPR transfers (the processor is held during a burst), SIMH's seek and rotational timing |
+| DC11 | eight lines, registers and interrupts, no terminals attached |
 | Verilator lint | clean (`-Wall`, documented waivers) |
-| Synthesis | 7,403 cells, 288 latch bits (the four slices' A/B latches), 542 flip-flops, Yosys 0.33, memory as a stub |
+| Synthesis | 35,184 cells (KE11-A 15,432, its combinational divider; disks 7,532; DC11 4,548), 288 latch bits (the four slices' A/B latches), 1,613 flip-flops, Yosys 0.33, memory as a stub |
 | Web front panel | lamps (address, data, IR, PSW), 16 switches, HALT/ENABLE, LOAD ADDR, EXAM, DEP, CONT, START, single instruction, teletype, microcycle waveform, instruction trace |
-| Not built | memory management, EIS/FIS options, disks, DECtape, line printer, NPR (DMA) |
+| Not built | memory management, EIS/FIS options, DECtape, line printer, terminals on the DC11 lines |
 
 ## Web interface and waveform
 
@@ -76,6 +79,54 @@ python3 scripts/pdp11asm.py tests/demo.s work/demo.img
 ```bash
 work/obj/Vpdp11_am29xx --image work/demo.img --max-micro 20000 --fst work/waveform.fst --fst-cycles 4000
 ```
+
+## First Edition UNIX and C
+
+`scripts/run_unix.sh` boots the TUHS restoration of First Edition UNIX
+(the unix-jun72 disk images of 2008, fetched at test time and checked by
+SHA-256) with the configuration UNIX was restored on: 16K words, RF11 root,
+RK05 /usr, KE11-A, DC11. The boot ROM at 073700 reads the kernel from the
+RF11; UNIX starts init, which prints the login prompt. That boot (about
+837,000 instructions) is compared with SIMH instruction by instruction.
+
+The script then logs in as root and types a session at the console. The
+2008 images lack the C runtime start-off `/usr/lib/crt0.o`, so the session
+enters `crt0.s` (from the restoration's `src/lib`) with ed, assembles it
+and installs it, then writes and compiles a C program with the 1972
+compiler (`cc` runs `c0`, `c1`, `as` and `ld`):
+
+```text
+# ed hello.c
+?
+a
+main() {
+	printf("hello, world\n");
+}
+.
+w
+38
+q
+# cc hello.c
+I
+II
+# a.out
+hello, world
+```
+
+SIMH runs the same script through a pseudo-terminal and must produce the
+same transcript. The RTL run takes about 116 million microcycles (3.2
+million instructions), 95 seconds under Verilator.
+
+```bash
+SIMH_PDP11=/path/to/BIN/pdp11 sh scripts/run_unix.sh
+```
+
+To use UNIX interactively on the RTL, convert the boot ROM with
+`scripts/abs2img.py`, add `start 073700`, and run the bench with
+`--sw 173700 --memk 32 --rf rf0.dsk --rf-platters 2 --rk rk0.dsk
+--tick-every 100000 --kbd-every 200000` and a `--script` of `expect` and
+`send` lines (see `tests/unix_cc.script`). The disk images are written
+back when the run ends.
 
 ## Running
 

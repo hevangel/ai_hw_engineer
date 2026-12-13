@@ -45,6 +45,9 @@ def main():
     lines = ["set cpu 11/20", "set cpu 32K", "set rk0 enabled", "att rk0 rk0.dsk",
              "set rf 2p", "set rf enabled", "att rf rf0.dsk", "set ke enabled",
              "set dci enabled", "set dci lines=8",
+             # Controllers whose addresses clash with the RF11, as simh.cfg.
+             "set hk disabled", "set tm disabled", "set rx disabled", "set rl disabled",
+             "set tq disabled",
              f"load {images / 'm792low.load'}", "dep system sr 173700", "dep pc 73700"]
     for _ in range((steps + CHUNK - 1) // CHUNK):
         lines += ["set cpu history=0", f"set cpu history={CHUNK}", f"step {CHUNK}",

@@ -15,7 +15,10 @@ Issue [hevangel/ai_engineer#470](https://github.com/hevangel/ai_engineer/issues/
 | 9 | PC11 paper-tape reader and punch; DEC Absolute Loader loading CQKC from tape; tape-copy program | done |
 | 10 | Web front panel: lamps, switches, console keys, teletype, microcycle waveform, instruction trace | done |
 | 11 | Synthesis with Yosys; documentation | done |
+| 12 | First Edition UNIX devices: KE11-A EAE, DC11 (8 lines), RF11 (2 platters) and RK11 with NPR DMA (processor held during a burst), memory DMA port, installed-memory size input | done |
+| 13 | Bench: disk images with write-back, console expect/send scripts, ticks at given instruction counts, SIMH's 7P console filter; `scripts/abs2img.py` for absolute-loader tapes | done |
+| 14 | UNIX regression `scripts/run_unix.sh`: boot lockstep against SIMH (`scripts/unix_lockstep.py`), C session on both machines (`tests/unix_cc.script`, `scripts/pty_drive.py`) | done |
 
-Not planned in this round: memory management (KT11), EIS/FIS options, RK05
-or other mass storage, the LA30/VT05 terminals, multiple-processor bus
-arbitration, UNIBUS NPR (DMA).
+Not planned: memory management (KT11), EIS/FIS options, DECtape (TC11),
+the LA30/VT05 terminals, terminals on the DC11 lines, multiple-processor
+bus arbitration, NPR cycles interleaved with processor cycles (A13).

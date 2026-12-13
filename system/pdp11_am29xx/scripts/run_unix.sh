@@ -26,7 +26,7 @@ W=$SYSTEM/work/unix
 SIMH=${SIMH_PDP11:-pdp11}
 mkdir -p "$EXT" "$W"
 if [ ! -s "$EXT/images.tgz" ]; then
-  curl -sSf "$URL" -o "$EXT/images.tgz.part"
+  curl -sSf --retry 4 --retry-all-errors "$URL" -o "$EXT/images.tgz.part"
   mv "$EXT/images.tgz.part" "$EXT/images.tgz"
 fi
 echo "$SHA  $EXT/images.tgz" | sha256sum -c --quiet
@@ -56,6 +56,11 @@ att rf rf0.dsk
 set ke enabled
 set dci enabled
 set dci lines=8
+set hk disabled
+set tm disabled
+set rx disabled
+set rl disabled
+set tq disabled
 load $IMG/m792low.load
 dep system sr 173700
 go 73700

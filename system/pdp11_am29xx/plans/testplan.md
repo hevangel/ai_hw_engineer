@@ -14,6 +14,8 @@ the RTL shares no code with it.
 | Real software | `run_cqkc.sh` | DEC MAINDEC-11-DCQKC self-checks | OPT.CP = 001402 (11/20), ≥ 2 passes, no error reports |
 | Paper tape | `run_ptload.sh` | SIMH, per instruction, and the tape | DEC Absolute Loader loads CQKC (1.74 M instructions) identically; tape copy punches the input byte for byte |
 | Keyboard, clock, console | `run_devices.sh` | expected output | echo, clock priority masking, HALT/CONT/single step/START |
+| First Edition UNIX boot | `run_unix.sh` (`unix_lockstep.py`) | SIMH, per instruction | boot ROM, kernel load from the RF11, start-up, init and login prompt: every instruction's PC/SP/PSW identical, RTL clock ticks placed where SIMH's clock interrupts arrived; both consoles print `:login:` |
+| UNIX C session | `run_unix.sh` (`tests/unix_cc.script`) | SIMH driven by the same script | log in, build `/usr/lib/crt0.o` with ed and as, compile `hello.c` with cc, run it: transcripts identical, `a.out` prints "hello, world" |
 | Synthesis | `run_synth.sh` | Yosys `check` | no errors |
 
 Mutation check: a deliberately wrong SWAB (V not cleared) must make CQKC fail.

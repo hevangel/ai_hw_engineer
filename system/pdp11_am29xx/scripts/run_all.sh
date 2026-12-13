@@ -2,7 +2,8 @@
 # Full regression: lint, build, directed tests against SIMH (needs
 # SIMH_PDP11), the device tests, DEC's MAINDEC-CQKC instruction exerciser,
 # the paper-tape tests (DEC Absolute Loader loading CQKC, a tape copy), the
-# random-program sweep, then synthesis.
+# random-program sweep, First Edition UNIX (boot lockstep and a C session),
+# then synthesis.
 set -eu
 SYSTEM=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 mkdir -p "$SYSTEM/work/t"
@@ -16,5 +17,6 @@ sh "$SYSTEM/scripts/run_devices.sh"
 sh "$SYSTEM/scripts/run_cqkc.sh"
 sh "$SYSTEM/scripts/run_ptload.sh"
 sh "$SYSTEM/scripts/run_fuzz.sh" 200 300
+sh "$SYSTEM/scripts/run_unix.sh"
 sh "$SYSTEM/scripts/run_synth.sh"
 echo "regression complete"
