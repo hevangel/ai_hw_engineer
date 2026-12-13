@@ -304,3 +304,16 @@ Implement RCR r8,1 with the old carry entering bit 7, bit 0 entering
 CF and the new top two bits defining OF. CLC clears only CF. Support
 CS-relative MOV r/m8,imm8 and MOV r/m16,imm16 with memory operands
 (Intel 241430-004 ch. 25). The latter needs up to seven instruction bytes.
+
+## DOS day count and disk handler entry
+
+Follow Intel 241430-004 ch. 25 for CS overrides on ADD r/m16,r16,
+INC r/m16 and MOV r16,r/m16. Preserve carry for INC. Unprefixed MOVSB
+and MOVSW transfer one element even when CX is zero and preserve CX.
+
+CS overrides also apply to MOV m16,Sreg and the pointer read for
+CALL m16:16. The return frame still uses SS:SP.
+
+Support CS-relative PUSH and POP m16, MOV AX,moffs16 and MOV Sreg,m16
+for ES, DS and SS. RETF imm16 reads the saved IP and CS and advances
+SP by four plus the immediate modulo 65536 (Intel 241430-004 ch. 25).

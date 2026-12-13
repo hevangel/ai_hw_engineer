@@ -9,7 +9,7 @@ The following checks passed locally with Yosys 0.52 and Verilator 5.048.
 | `run_sim.sh` | Verilator lint clean, [32 combinations](../plans/testplan.md) passed, including consecutive transfers and waits. Partial fill abort and uncached retry passed. |
 | `tb_fetch` via `run_sim.sh` | Passed reset vector, stalled byte output, crossing quadwords and sets, LRU conflicts, fill suppression, redirects and reset invalidation |
 | `run_synth.sh` | Bus controller synthesized to 368 generic cells without ABC. Integrated fetch passed coarse synthesis with four memory cells for tags and data. Scalar integration also passed coarse synthesis. All structural checks reported zero problems. |
-| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 715 instructions across twenty-one directed runs. |
+| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 749 instructions across twenty-three directed runs. |
 
 See the [setup](../README.md) and [oracle methodology](../plans/testplan.md).
 CMOS port 71h responses 00h and 0Dh take different paths to F000:E0A3.
@@ -60,7 +60,7 @@ checks return IP against the saved stack word as detailed in the test plan.
 ### PC DOS disk path
 
 The additional cold run with VGA and a read-only 21,411,840-byte
-DOS disk matched 657,047 instruction retirements and 434,094 data
+DOS disk matched 658,152 instruction retirements and 434,923 data
 transactions. The local image SHA-256 was
 `5f33e86c4609e0a48179fb3c9273f7843863254dad1aad78c1716b7e6a91d378`.
 
@@ -86,8 +86,16 @@ A and B. The BIOS read these values back and returned CX=1994h,
 DX=1231h with CF clear from INT 1Ah function 04h. DOS checked the
 BCD digits and converted them to decimal fields 19, 94, 12 and 31
 at physical 2238h. The test fixture holds time and date fixed.
-Execution stopped at 0070:28C0 before ADD word ptr CS:[1B54h],AX
-during the calculation of days since 1980.
+
+DOS wrote 5,478 days since January 1, 1980 to physical 2254h and 0CDAh.
+The bench checks 15 years of 365 days plus four leap days minus one.
+The INT 13h function 08h request for drive 80h entered 0070:0F7A and
+called the saved handler at F000:E3FE. DOS saved and restored the
+geometry result and returned via RETF 2 with SP restored to 0700h.
+CX=6691h and DX=0301h encode one disk with 615 cylinders, four heads
+and 17 sectors per track. DOS then set floppy fallback parameters of
+40 cylinders, two heads and nine sectors per track. Execution stopped
+at 0070:2D9A before OR CX,0010h (81 C9 10 00).
 
 The primary master accepted one IDENTIFY and 23 CHS read commands.
 These delivered 130 blocks including IDENTIFY, or 33,280 PIO words.

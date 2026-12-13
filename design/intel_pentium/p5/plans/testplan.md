@@ -162,3 +162,11 @@ divide by zero and the first overflowing quotient.
 Use a fixed BCD date of 1994-12-31 on the disk path. Check RTC register
 A/B writes, the INT 1Ah date result and the converted binary fields.
 Exercise both carry inputs and all CS immediate displacement lengths.
+
+Compare DOS days since 1980 against calendar arithmetic and require
+INT 13h function 08h to enter the installed DOS handler. Exercise
+CS arithmetic overflow and carry, and both directions of single MOVS.
+
+Verify BIOS geometry on return through DOS RETF 2, with the original
+SP restored. Check disk count, the floppy fallback parameters and
+a separate RETF with an immediate larger than two.

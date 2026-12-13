@@ -137,3 +137,6 @@ byte updates during resident DOS vector installation.
 
 Widen the real-mode packet by one byte, extend CS-relative stores and
 rotate handling and exercise the RTC through DOS date conversion.
+
+Reuse the word read-modify-write path with CS addressing, and the
+two-transfer string copy path for unprefixed MOVS.

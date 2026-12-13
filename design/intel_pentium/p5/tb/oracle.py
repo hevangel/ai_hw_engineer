@@ -121,11 +121,11 @@ def generate(rom, name, response, stop, vga=None, drive=None):
         before = len(transactions)
         # Unicorn single-steps REP iterations. Group them into one retirement.
         for _ in range(65537):
-            if opcode in (0xcb, 0xcf):
+            if opcode in (0xca, 0xcb, 0xcf):
                 stack = (read(x.UC_X86_REG_SS) << 4) + read(x.UC_X86_REG_SP)
                 return_ip = int.from_bytes(cpu.mem_read(stack, 2), "little")
             cpu.emu_start(pc, 0, count=1)
-            if opcode in (0xcb, 0xcf):
+            if opcode in (0xca, 0xcb, 0xcf):
                 # Unicorn 2.1.4 can leave IP at RETF after popping both
                 # words. Intel 241430-004 RET/IRET specifies the saved IP.
                 observed = read(x.UC_X86_REG_IP)
@@ -193,7 +193,10 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             mask = 0xffef
         elif opcode == 0x36 and cpu.mem_read(pc+1, 2) == b'\x66\xff':
             mask |= 0x8d4
-        elif opcode == 0x2e and cpu.mem_read(pc+1, 1)[0] == 0xfe:
+        elif opcode == 0x2e and cpu.mem_read(pc+1, 1)[0] == 1:
+            mask = 0xffff
+        elif opcode == 0x2e and (cpu.mem_read(pc+1, 1)[0] == 0xfe or (
+                cpu.mem_read(pc+1, 1)[0] == 0xff and cpu.mem_read(pc+2, 1)[0] & 0x38 == 0)):
             mask |= 0x8d4
         elif opcode == 0xf8:
             mask |= 1
@@ -252,7 +255,7 @@ if len(sys.argv) == 4:
     image = Path(sys.argv[3]).read_bytes()
     if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
         sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-    generate(bios, "disk", 0, 0x2fc0, vga, Drive(image))
+    generate(bios, "disk", 0, 0x349a, vga, Drive(image))
     sys.exit(0)
 for name, response in (("cold", 0), ("warm", 13)):
     generate(bios, name, response, 0xf0c47, vga)
@@ -441,3 +444,23 @@ code = bytes.fromhex("""
 """)
 fixture[0x107:0x107+len(code)] = code
 generate(bytes(fixture), "clock", 0, 0xf0107 + len(code) - 1)
+
+# CS differs from DS. Exercise signed and unsigned overflow, carry
+# preservation, then single copies with zero and nonzero CX.
+code = bytes.fromhex("""
+    bb 00 08 2e c7 07 ff 7f f9 2e ff 07 b8 00 80 2e 01 07
+    2e 8b 0f 2e 8c 4f 02 c7 07 12 34 be 00 08 bf 00 09
+    fc a5 b9 03 00 fd a4 a4 a5 fc f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "calendar", 0, 0xf0107 + len(code) - 1)
+
+# Save and restore through CS memory, then RETF with six bytes of cleanup.
+code = bytes.fromhex("""
+    bc 00 04 bb 00 08 b8 34 12 50 2e 8f 07 2e ff 37 5a
+    2e a1 00 08 2e 8e 07 0e
+""")
+target = 0x107 + len(code) + 7
+code += b'\xb8' + target.to_bytes(2, 'little') + bytes.fromhex('50 ca 06 00 f4')
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "cleanup", 0, 0xf0000 + target)

@@ -119,7 +119,7 @@ module tb_scalar;
                 if (cycles > 10000000) $fatal(1, "timeout %s %d", name,n);
                 if (!ads_n && (!cache_n || be_n != 0 ||
                     (addr[31:16] != 16'hffff && addr[31:16] != 16'h000f && addr[31:15] != 17'h18 &&
-                     !(disk && (addr[31:9] == 23'h3 || addr[31:9] == 23'h4 ||
+                     !(disk && (addr[31:9] == 23'h3 || addr[31:9] == 23'h4 || addr[31:9] == 23'hb ||
                                 (addr[31:9] >= 23'h17 && addr[31:9] <= 23'h1d) || addr[31:9] == 23'h3e || addr[31:9] == 23'h3f)))))
                     $fatal(1, "bad ROM read %h", addr);
                 for (int i=0; i<8; i++)
@@ -214,7 +214,7 @@ module tb_scalar;
             if (n == count) begin
                 if (disk) begin
                     if (identifies != 1 || reads != 23 || pio_words != 130*256 ||
-                        ata_command != 0 || bio_entries != 2 || cs != 16'h70 || ip != 16'h28c0)
+                        ata_command != 0 || bio_entries != 2 || cs != 16'h70 || ip != 16'h2d9a)
                         $fatal(1,"incomplete IBMBIO relocation");
                     if (ram32('h7b0) != 'hf000e3fe || ram32('h7b4) != 'hf000e3fe ||
                         ram32('h1f66) != 'hf000e6f2 || ram32('h64) != 'h007018e0 ||
@@ -227,6 +227,13 @@ module tb_scalar;
                     if (rtc_writes != 2 || rtc_a != 8'h26 || rtc_b != 0 ||
                         ram32('h2238) != 32'h1f0c5e13 || ram['hfb0] != 1)
                         $fatal(1,"RTC setup or DOS binary date");
+                    // 15 full years, four leap days, one day before 1995.
+                    if ({ram['h2255],ram['h2254]} != 15*365+4-1 ||
+                        {ram['hcdb],ram['hcda]} != 15*365+4-1)
+                        $fatal(1,"DOS day count since 1980");
+                    if (ram['h2257] != 1 || ram['hbad] != 40 ||
+                        ram32('hbbc) != 32'h00020009)
+                        $fatal(1,"disk count or floppy fallback geometry");
                     $fclose(disk_fd);
                 end
                 if (stop_op == 8'hf4) begin
@@ -262,6 +269,15 @@ module tb_scalar;
                 (io_valid && (io_write != (event_type == 2) || port != out_port || io_size != expected_size ||
                  (io_write ? io_out : io_in) != out_value || stalled != 3)))
                 $fatal(1,"I/O mismatch %h port %h",pc,port);
+            if (disk && pc == 'h338d && (next_pc != 'h167a || gpr[15:8] != 8 || gpr[39:32] != 'h80))
+                $fatal(1,"DOS INT 13h geometry request");
+            if (disk && pc == 'h16aa && next_pc != 'hfe3fe) $fatal(1,"BIOS chaining");
+            if (disk && pc == 'h338f && (gpr[79:64] != 'h700 ||
+                ram32('h1668) != 32'h03016691 || ram32('h1672) != 32'h00700070))
+                $fatal(1,"saved BIOS geometry, segment registers or SP");
+            if (disk && pc == 'h338f && (flags[0] || gpr[15:8] != 0 ||
+                {gpr[23:22],gpr[31:24]} != 614 || gpr[21:16] != 17 ||
+                gpr[47:40] != 3 || gpr[39:32] != 1)) $fatal(1,"expected one 615/4/17 drive");
             if (disk && pc == 'h2f5c && (flags[0] || gpr[47:16] != 32'h12311994))
                 $fatal(1,"INT 1Ah BCD date");
             if (disk && pc == 'h32ea && gpr[15:0] != 639) $fatal(1,"INT 12h memory size");
@@ -421,10 +437,10 @@ module tb_scalar;
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
     endtask
     initial begin
-        string cases [23];
+        string cases [25];
         cases = '{"cold", "warm", "directed", "stack", "address", "conditions",
                   "arithmetic", "frames", "palette", "font", "scan", "probe",
-                  "wake", "delay", "vectors", "clock", "volume", "mem_zero", "mem_overflow",
+                  "wake", "delay", "vectors", "clock", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
                   "byte_zero", "byte_overflow", "divide_zero", "divide_overflow"};
         if ($value$plusargs("disk=%s",disk_path)) run("disk",0);
         else foreach (cases[i]) run(cases[i], cases[i] == "warm" ? 8'd13 : 8'd0);
