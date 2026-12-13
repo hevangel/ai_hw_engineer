@@ -31,6 +31,17 @@ module tb_scalar;
         #5 clk = 0;
     endtask
 
+    task automatic check_line(input int row, input string line, input logic [7:0] color);
+        for (int col=0; col<80; col++) begin
+            int cell_addr;
+            logic [15:0] expected;
+            cell_addr = 32'hb8000 + 160*row + 2*col;
+            expected = col < line.len() ? {color,line[col]} : 16'h0720;
+            if ({ram[cell_addr+1],ram[cell_addr]} != expected)
+                $fatal(1,"unexpected VGA cell at row %d column %d",row,col);
+        end
+    endtask
+
     task automatic run(input string name, input logic [7:0] response);
         integer fd, count, cycles, stalled, mfd, transactions, expected_count;
         integer owner, size, waits;
@@ -46,7 +57,12 @@ module tb_scalar;
         logic [15:0] replies;
         logic [7:0] cmos_index;
         integer pending, commands, pic_count, attributes, dac_bytes, cells, font_bytes, checksum_reads;
-        logic with_vga;
+        logic with_vga, vga_returned;
+        integer selections;
+        logic [15:0] ide_ports [4];
+        ide_ports = '{16'h1f6,16'h176,16'h1ee,16'h16e};
+        selections = 0;
+        vga_returned = 0;
         with_vga = $test$plusargs("vga") && (name == "cold" || name == "warm");
         attributes = 0;
         dac_bytes = 0;
@@ -104,7 +120,7 @@ module tb_scalar;
                                     $fatal(1,"bad glyph byte %d at %h",font_bytes,mem_addr);
                                 font_bytes++;
                             end
-                            if (with_vga && mem_addr >= 32'hb8000 && mem_addr < 32'hc0000) begin
+                            if (with_vga && cells < 16384 && mem_addr >= 32'hb8000 && mem_addr < 32'hc0000) begin
                                 if (mem_addr != 32'hb8000 + cells*2 || size != 2 || mem_out != 32'h720)
                                     $fatal(1,"bad text clear at %h",mem_addr);
                                 cells++;
@@ -133,7 +149,7 @@ module tb_scalar;
                 end else if (waits != 0) $fatal(1,"request dropped");
                 if (io_valid) begin
                     case (port)
-                        16'hcfc: io_in = 32'hffff;
+                        16'hcfc: io_in = io_size == 4 ? 32'hffffffff : io_size == 2 ? 32'hffff : 32'hff;
                         16'h64: io_in = {31'b0, pending != 0};
                         16'h60: io_in = {24'b0,replies[7:0]};
                         16'h71: case (cmos_index)
@@ -172,8 +188,32 @@ module tb_scalar;
                 (io_valid && (io_write != (event_type == 2) || port != out_port || io_size != expected_size ||
                  (io_write ? io_out : io_in) != out_value || stalled != 3)))
                 $fatal(1,"I/O mismatch %h port %h",pc,port);
+            if (with_vga && pc == 32'hc0146) begin
+                if (vga_returned || next_pc != 32'hfa209 || cells != 16384 ||
+                    attributes != 43 || dac_bytes != 768 || font_bytes != 4096)
+                    $fatal(1,"incomplete VGA option ROM return");
+                vga_returned = 1;
+                cells = 0;
+                attributes = 0;
+                dac_bytes = 0;
+                font_bytes = 0;
+                check_line(0,"Bochs VGABios (PCI) 0.9d 07 Aug 2026",11);
+                check_line(1,"This VGA/VBE Bios is released under the GNU LGPL",11);
+                check_line(2,"",7);
+                check_line(3,"Please visit :",11);
+                check_line(4," . https://bochs.sourceforge.io",11);
+                check_line(5," . https://www.nongnu.org/vgabios",11);
+                check_line(6,"",7);
+                check_line(7,"NO Bochs VBE Support available!",12);
+            end
             if (io_valid && io_write) begin
                 case (port)
+                    16'h1f6,16'h176,16'h1ee,16'h16e: begin
+                        if (selections >= 8 || port != ide_ports[selections[2:1]] ||
+                            io_size != 1 || io_out != (selections[0] ? 32'hb0 : 32'ha0))
+                            $fatal(1,"bad ATA selection %d", selections);
+                        selections++;
+                    end
                     16'h3c0: attributes++;
                     16'h3c9: begin
                         if (io_size != 1) $fatal(1,"expected byte DAC write");
@@ -226,6 +266,14 @@ module tb_scalar;
             ram[20'h449] != 3 || {ram[20'h44b],ram[20'h44a]} != 80))
             $fatal(1,"bad mode %h columns %h DAC %d cells %d",
                    ram[20'h449],ram[20'h44a],dac_bytes,cells);
+        if (with_vga) begin
+            if (!vga_returned || selections != 8 ||
+                {ram[79],ram[78],ram[77],ram[76]} != 32'hf000e3fe)
+                $fatal(1,"missing VGA return, ATA probes or INT 13h");
+            check_line(0,"Bochs 3.1.devel BIOS - build: 11/28/26",7);
+            check_line(1,"Options: apmbios pcibios pnpbios eltorito",7);
+            check_line(4,"Press F12 for boot menu.",7);
+        end
         if (with_vga && font_bytes != 4096) $fatal(1,"font length %d",font_bytes);
         $fclose(fd);
         $fclose(mfd);
@@ -242,6 +290,8 @@ module tb_scalar;
         run("frames", 0);
         run("palette", 0);
         run("font", 0);
+        run("scan", 0);
+        run("probe", 0);
         $finish;
     end
 endmodule

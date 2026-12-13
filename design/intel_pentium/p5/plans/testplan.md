@@ -100,3 +100,13 @@ Check overlapping forward copies, reverse copies and zero count under
 wait states. Verify an indirect jump reads CS and skips a sentinel.
 Expect 256 glyphs of 16 bytes each with 32-byte spacing, comparing the
 destination addresses and bytes to the ROM in addition to the trace.
+
+Check POPF round trips, NOT flag preservation, ADC carry and overflow,
+OR high-byte destinations and SHR carry. Compare REPNE SCASB with
+Unicorn on zero count, early match, exhausted search, backward traversal
+and a first-byte match. Check the banner bytes and attributes directly
+in RAM at the first system firmware checkpoint after VGA RETF.
+
+Check the INT 13h vector and ATA device selections. Compare directed
+JCXZ, LES, STOSB, carry and interrupt flags, XOR and byte OR results,
+including paired data accesses with two stall cycles on each request.

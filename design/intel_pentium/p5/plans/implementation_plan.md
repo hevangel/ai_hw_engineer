@@ -91,3 +91,15 @@ selection. Compare signed IMUL boundary cases and high-byte shifts.
 Reuse the two-access latch for MOVSB. Advance the indices on accepted
 writes only. Follow the firmware's CS-relative jump table and check
 font transfers at A0000h. Stop at POPF before returning from INT 10h.
+
+### Option ROM return
+
+Retire REPNE as one instruction while accepting reads individually.
+Follow the mode-setting interrupt through the VGA banner, then RETF
+to system firmware. Check the text cells and return address.
+
+### System BIOS disk probes
+
+Check the VGA banner on RETF before system firmware reselects mode 3.
+Exercise the empty IDE channels and firmware keyboard check, and stop
+on the first HLT in the BIOS delay loop. No disk is attached yet.

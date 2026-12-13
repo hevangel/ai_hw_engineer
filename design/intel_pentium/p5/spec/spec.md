@@ -203,3 +203,25 @@ and REP MOVSB (F3 A4). For each iteration, read DS:SI then write
 ES:DI, adjust both offsets by +1 or -1 according to DF and decrement
 CX. With zero count, perform no data transfer. Preserve arithmetic
 flags on the jump and string copy. Fault restart remains open.
+
+## Option ROM return and text output
+
+Implement real-mode POPF (9D) with the same writable low flags as
+IRET and SP increment by two. NOT F7 /2 register preserves flags.
+REPNE SCASB (F2 AE) compares AL minus ES:[DI] with SUB flags. Advance
+DI by one according to DF, decrement CX, and stop on equality or count
+exhaustion. Zero count leaves flags and DI unchanged. Support ADC
+80 /2 registers with carry input, OR 0A r8,r/m8 and D0 /5 SHR r8,1.
+See Intel 241430-004 ch. 25, especially pp. 25-252 and 25-283.
+
+## System firmware disk probe and timer wait
+
+Intel 241430-004 ch. 25 governs CMP 39, JCXZ E3, LES C4, REP STOSB,
+STC, STI, XOR 32 and OR 80 /1. Read the LES offset and segment before
+committing either. Use ES:DI for byte stores and update DI by one per
+completed write. JCXZ preserves CX. For memory OR, hold the operand
+across the stalled read/write pair and update flags on the write.
+STI sets IF. Interrupt inhibition and external IRQ delivery remain open.
+
+Include CMP EAX,imm32 (66 3D) and register CMP r16,imm8 (83 /7),
+sign extending the byte before subtraction. Preserve the destination.

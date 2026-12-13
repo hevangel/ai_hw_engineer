@@ -27,7 +27,7 @@ def generate(rom, name, response, stop, vga=None):
 
     def port_in(uc, port, size, user):
         if port == 0xcfc:
-            value = 0xffff
+            value = (1 << (8*size)) - 1
         elif port == 0x64:
             value = int(bool(pending))
         elif port == 0x60:
@@ -86,11 +86,12 @@ def generate(rom, name, response, stop, vga=None):
     read = cpu.reg_read
     rows = []
     mask = 0xffff
-    for n in range(500000):
+    for n in range(650000):
         if pc == stop:
             break
         opcode = cpu.mem_read(pc, 1)[0]
         events.clear()
+        before = len(transactions)
         # Unicorn single-steps REP iterations. Group them into one retirement.
         for _ in range(65537):
             if opcode in (0xcb, 0xcf):
@@ -104,7 +105,7 @@ def generate(rom, name, response, stop, vga=None):
                 if observed != return_ip:
                     assert observed == (pc & 0xffff)
                     cpu.reg_write(x.UC_X86_REG_IP, return_ip)
-            if opcode != 0xf3 or read(x.UC_X86_REG_IP) != (pc & 0xffff):
+            if opcode not in (0xf2, 0xf3) or read(x.UC_X86_REG_IP) != (pc & 0xffff):
                 break
         else:
             raise RuntimeError("REP did not complete")
@@ -119,8 +120,8 @@ def generate(rom, name, response, stop, vga=None):
         after = (cs << 4) + ip
         regs = sum((read(reg) & 0xffff) << (16*i) for i, reg in enumerate(REGS))
         high = sum((read(reg) >> 16) << (16*i) for i, reg in enumerate(REGS))
-        if opcode in (0x08, 0x09, 0x0c, 0x0d, 0xa8, 0x24, 0x25, 0x30, 0x31, 0x84, 0x85) or (
-                opcode in (0x80, 0x81) and cpu.mem_read(pc+1, 1)[0] >> 3 & 7 == 4):
+        if opcode in (0x08, 0x09, 0x0a, 0x0c, 0x0d, 0xa8, 0x24, 0x25, 0x30, 0x31, 0x32, 0x84, 0x85) or (
+                opcode in (0x80, 0x81) and (cpu.mem_read(pc+1, 1)[0] >> 3 & 7) in (1, 4)):
             mask = 0xffef
         elif opcode in (0xc0, 0xc1, 0x66):
             sub, _, count = cpu.mem_read(pc+1, 3)
@@ -129,7 +130,7 @@ def generate(rom, name, response, stop, vga=None):
                 sub = opcode
             if sub == 0x31:
                 mask = 0xffef
-            elif sub == 0x01:
+            elif sub in (0x01, 0x3d):
                 mask = 0xffff
             elif sub in (0xf7, 0x6b):
                 mask = 0xff2b
@@ -138,14 +139,18 @@ def generate(rom, name, response, stop, vga=None):
                 if count & 31 >= {0xc0: 8, 0xc1: 16, 0x66: 32}[opcode]:
                     mask &= ~1
         elif opcode in (0xf6, 0xf7):
-            mask = 0xffef if (cpu.mem_read(pc+1, 1)[0] & 0x38) == 0 else 0xff2b
-        elif opcode in (0xd1, 0xd3):
-            count = 1 if opcode == 0xd1 else read(x.UC_X86_REG_CL) & 31
+            group = cpu.mem_read(pc+1, 1)[0] >> 3 & 7
+            if group != 2:  # NOT preserves all flags
+                mask = 0xffef if group == 0 else 0xff2b
+        elif opcode == 0xf2 and len(transactions) > before:
+            mask = 0xffff
+        elif opcode in (0xd0, 0xd1, 0xd3):
+            count = 1 if opcode != 0xd3 else read(x.UC_X86_REG_CL) & 31
             if count:
                 mask = 0xffef if count == 1 else 0xf7ef
                 if count >= 16:
                     mask &= ~1
-        elif opcode in (0, 1, 2, 3, 5, 0x2c, 0x2d, 0x38, 0x3a, 0x3b, 0x3c, 0x3d, 0x80, 0x81, 0x83):
+        elif opcode in (0x9d, 0, 1, 2, 3, 5, 0x2c, 0x2d, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x80, 0x81, 0x83):
             mask = 0xffff
         elif 0x40 <= opcode <= 0x4f or opcode == 0xfe:
             mask |= 0x8d4
@@ -175,7 +180,7 @@ if vga is not None and hashlib.sha256(vga).hexdigest() != (
 if vga:
     Path("work/vga.hex").write_text("".join(f"{b:02x}\n" for b in vga))
 for name, response in (("cold", 0), ("warm", 13)):
-    generate(bios, name, response, 0xc0234 if vga else 0xf0c47, vga)
+    generate(bios, name, response, 0xf0869 if vga else 0xf0c47, vga)
 # Cross a quadword boundary, exercise AH/CH, negative rel8, signed overflow,
 # a skipped unsupported byte, and stop at an invalid MOV to CS.
 fixture = bytearray(65536)
@@ -269,3 +274,24 @@ code = bytes.fromhex("""
 fixture[0x107:0x107+len(code)] = code
 fixture[0x400:0x402] = (0x107 + len(code) - 2).to_bytes(2, "little")
 generate(bytes(fixture), "font", 0, 0xf0107 + len(code) - 1)
+
+code = bytes.fromhex("""
+    bc 00 20 b8 00 7f 3c 01 9c 31 c9 9d 80 d4 00
+    b0 ff 3c 01 80 d0 01 80 d0 ff f7 d1 0a e0 d0 ec
+    bb 00 03 b8 61 62 89 07 bf 00 03 b0 62 b9 03 00
+    fc f2 ae b9 00 00 f2 ae bf 01 03 fd b9 03 00 f2 ae
+    b0 63 b9 02 00 f2 ae fc f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "scan", 0, 0xf0107 + len(code) - 1)
+
+code = bytes.fromhex("""
+    bb 00 03 b8 00 01 89 07 b8 20 00 89 47 02 c4 3f
+    b9 00 00 e3 01 f4 f3 aa b9 03 00 e3 01 fd b0 a5 f3 aa fc
+    39 07 39 c3 32 27 32 e0 80 0f 81 80 4f 01 20
+    80 8f 02 00 01 80 0e 03 03 40 80 cc 80 f9 fb fa
+    66 b8 00 00 00 80 66 3d 01 00 00 00 66 3d 00 00 00 80
+    83 f8 ff 83 f8 01 f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "probe", 0, 0xf0107 + len(code) - 1)
