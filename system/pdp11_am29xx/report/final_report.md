@@ -53,7 +53,7 @@ ended with "regression complete" in 6 min 0 s (wall clock).
 | TC11 DECtape vs SIMH | `sh scripts/run_tc11.sh` | 1,480,126 instructions; the last 262,144 identical (a separate chunked run: all identical); per-step records and checked memory identical; both tape images identical |
 | UNIX DECtape vs SIMH | `sh scripts/run_unix.sh` | `tap rc`, `tap t`, `tap x` on a blank tape: transcripts identical (43 lines), tape images identical (30 blocks) |
 | KT11-D vs SIMH 11/40 | `scripts/oracle.py tests/kt11.s --kt11 --check 30000-30776` | 615 instructions identical (kernel and user mode); 107 recorded words (registers, MMR0/MMR2 after 15 aborts, stacked PC/PSW, user SP) and the checked memory identical |
-| Synthesis | `sh scripts/run_synth.sh` | 53,033 cells (TC11 30,076, disks 7,574, DC11 5,984, KE11-A 1,646), 288 latch bits (the four slices' A/B latches), 2,346 flip-flops, `check` clean, Yosys 0.33 |
+| Synthesis | `sh scripts/run_synth.sh` | 57,512 cells (TC11 30,063, disks 7,575, DC11 5,985, KT11-D 4,082 with 474 flip-flops for its 32 page registers and MMR0/MMR2, KE11-A 1,648), 288 latch bits (the four slices' A/B latches), 2,828 flip-flops, `check` clean, Yosys 0.33 |
 | Mutation check | SWAB made to leave V unchanged | CQKC reports an error at VPC 011144; RTL restored |
 
 | Directed test | Covers | Instructions compared |
@@ -220,6 +220,11 @@ declared complete.
   apart), so `unix_lockstep.py` repeats a failed run with fresh ticks, up
   to three attempts. SIMH's `set clock nocalibrate` does not fix it: the
   tick period becomes fixed but its phase still depends on the host.
+* The DC11 terminal stage feeds SIMH's line over TCP on wall-clock time.
+  Once (on the KT11-D build's first full regression) SIMH's line 0 lost
+  the first two keys of `ls /bin`, which SIMH's transcript shows as
+  ` /bin` and "No command"; the RTL's transcript was correct, and a rerun
+  passed every UNIX stage.
 * RKDS sector counter and RK11 format mode are not modelled (A14). DC11
   terminals are checked on line 0 only, by transcript; the hang-up path
   (UNIX clearing DTR on a connected line) and overrun are not exercised by
