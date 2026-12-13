@@ -189,13 +189,13 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             mask = 0xffff
         elif opcode in (0x26, 0x2e) and cpu.mem_read(pc+1, 1)[0] in (0x80, 0x81, 0x3b, 0x03, 0x13, 0x38, 0x29, 0x3a, 0x2b):
             mask = 0xffff
-        elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] in (0xc4, 0xc5, 0xff, 0x89, 0x8c, 0x8a, 0xa0, 0xa1, 0xa2, 0xa3, 0xc6, 0xc7):
+        elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] in (0xc4, 0xc5, 0xff, 0x8e, 0x89, 0x8c, 0x8a, 0xa0, 0xa1, 0xa2, 0xa3, 0xc6, 0xc7):
             pass  # LDS, far CALL and MOV preserve flags
         elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] == 0x0b:
             mask = 0xffef
         elif opcode == 0x36 and cpu.mem_read(pc+1, 2) == b'\x66\xff':
             mask |= 0x8d4
-        elif opcode in (0x26, 0x2e) and cpu.mem_read(pc+1, 1)[0] in (0xf6, 0xf7) and not cpu.mem_read(pc+2, 1)[0] & 0x38:
+        elif opcode in (0x26, 0x2e, 0x36) and cpu.mem_read(pc+1, 1)[0] in (0xf6, 0xf7) and not cpu.mem_read(pc+2, 1)[0] & 0x38:
             mask = 0xffef
         elif opcode == 0x26 and cpu.mem_read(pc+1, 1)[0] == 0xf7:
             mask = 0xff2b
@@ -263,7 +263,7 @@ if len(sys.argv) == 4:
     image = Path(sys.argv[3]).read_bytes()
     if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
         sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-    generate(bios, "disk", 0, 0x38d7, vga, Drive(image))
+    generate(bios, "disk", 0, 0x94b9, vga, Drive(image))
     sys.exit(0)
 for name, response in (("cold", 0), ("warm", 13)):
     generate(bios, name, response, 0xf0c47, vga)
@@ -568,3 +568,29 @@ code = bytes.fromhex("bc 00 00 f9 9a 00 01 10 f0 f4")
 fixture[0x107:0x107+len(code)] = code
 fixture[0x200:0x204] = bytes.fromhex("b8 34 12 cb")
 generate(bytes(fixture), "far_call", 0, 0xf0107 + len(code) - 1)
+
+# The near CALL reads the old target at SS:03FE before pushing there.
+code = bytes.fromhex("""
+    bb 01 03 c7 07 34 12 f9 87 1f 87 d8 87 c0
+    b8 00 01 8e d0 bc 00 04 36 c7 06 fe 03 00 02
+    36 ff 16 fe 03 f4
+""")
+fixture[0x107:0x107+len(code)] = code
+fixture[0x200:0x206] = bytes.fromhex("2e fe 0e 00 03 c3")
+fixture[0x300] = 0x80
+generate(bytes(fixture), "exchange", 0, 0xf0107 + len(code) - 1)
+
+code = bytes.fromhex("""
+    b8 00 01 8e d0 bb 01 03 36 c7 07 80 ff 36 83 3f 80
+    36 80 7f 01 ff 36 83 bf 00 00 7f 36 8e 07
+    c7 47 02 01 00 81 4f 02 00 80 81 a7 02 00 fe 7f f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "allocate", 0, 0xf0107 + len(code) - 1)
+
+code = bytes.fromhex("""
+    b8 00 01 8e d0 bb 01 03 36 c6 07 80 36 f6 07 80
+    36 3a 27 36 f6 47 00 7f 36 f6 06 01 03 ff f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "drive", 0, 0xf0107 + len(code) - 1)

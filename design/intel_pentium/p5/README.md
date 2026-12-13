@@ -96,7 +96,9 @@ builds its initial PSP, copies it to 0983:0000 and inherits three handles.
 The kernel creates a free memory block at 0982:0000 and returns to
 IBMBIO.COM. The loader builds current directories for A, B and C,
 hooks INT 2Fh and switches the current PSP via INT 21h function 50h.
-Execution stops at 023A:1537 during function 25h, before the DOS prompt.
+DOS installs INT 24h, allocates conventional memory, selects C and
+requests a read-only open of `\CONFIG.SYS`. Execution stops inside the
+open routine at 023A:7119, before the file result or the DOS prompt.
 
 The disk image is external. Generated traces and memory logs can contain disk bytes
 and stay under ignored `work/`.

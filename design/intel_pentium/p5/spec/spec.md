@@ -384,3 +384,18 @@ AH and INC preserves CF while updating OF, SF, ZF, AF and PF.
 For real-mode 9A ptr16:16, push CS then the sequential IP on SS:SP,
 decrementing SP by two per word. Load the immediate segment and
 offset, preserving flags (Intel 241430-004 chapter 25, CALL).
+
+Per Intel 241430-004 chapter 25, XCHG r/m16,r16 preserves flags and
+implicitly locks memory forms. On the scalar data interface mem_lock
+covers both transfers, including wait cycles. System arbitration and
+physical LOCK# signaling remain outside this interface. SS CALL m16
+reads the target before pushing sequential IP and preserves CS. CS
+DEC m8 updates the INC flag set while preserving CF.
+
+DOS allocation uses SS CMP m8,imm8 and CMP m16,imm8 (sign extended),
+SS MOV Sreg,m16 excluding CS, and OR/AND m16,imm16. Apply Intel
+241430-004 chapter 25 flag rules. Logical writes clear CF and OF
+and leave AF undefined. MOV preserves flags.
+
+Use Intel 241430-004 chapter 25 TEST m8,imm8 and CMP r8,m8
+semantics with SS overrides during DOS default drive selection.

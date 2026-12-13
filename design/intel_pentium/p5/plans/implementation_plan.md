@@ -167,3 +167,14 @@ from A0..A3 and share byte increment arithmetic for CS and SS.
 
 Use the existing far CALL stack write phases for 9A without indirect
 pointer reads. Supply the immediate pointer on the unused EA input.
+
+Reuse the two-transfer data sequencer for memory exchange and SS
+near indirect CALL. Keep source registers unchanged until the write
+completes, including when an exchanged register supplies the address.
+
+Share unprefixed word logical writeback with immediate memory forms.
+Use the existing segment compare paths for SS and extract the last
+byte of each prefixed immediate regardless of displacement length.
+
+Share the existing segment TEST flag update and byte compare datapath
+with SS. Retain the SS base and one byte data request.

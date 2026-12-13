@@ -14,7 +14,7 @@ module tb_scalar;
     logic [15:0] cs, ip, flags;
     logic [127:0] gpr, gpr_hi;
     logic [7:0] rom [65536];
-    logic mem_valid, mem_write, mem_word, mem_dword, mem_ready = 0;
+    logic mem_lock, mem_valid, mem_write, mem_word, mem_dword, mem_ready = 0;
     logic [31:0] mem_addr, mem_out;
     logic [31:0] mem_in;
     logic [15:0] ds, es, ss;
@@ -131,12 +131,14 @@ module tb_scalar;
                     (addr[31:16] != 16'hffff && addr[31:16] != 16'h000f && addr[31:15] != 17'h18 &&
                      !(disk && (addr[31:9] == 23'h3 || addr[31:9] == 23'h4 || (addr[31:9] >= 23'h8 && addr[31:9] <= 23'hb) || addr[31:9] == 23'h10 || addr[31:9] == 23'h6 ||
                                 (addr[31:9] >= 23'h17 && addr[31:9] <= 23'h1d) || (addr[31:9] >= 23'h21 && addr[31:9] <= 23'h24) ||
-                                addr[31:9] == 23'h45 || addr[31:9] == 23'h2c || (addr[31:9] >= 23'h4f2 && addr[31:9] <= 23'h4f5) || addr[31:9] == 23'h11 ||
-                                addr[31:9] == 23'h20 || addr[31:9] == 23'h14 || addr[31:9] == 23'h38 || addr[31:9] == 23'h4b || addr[31:9] == 23'h4a || addr[31:9] == 23'h4c || addr[31:9] == 23'h3e || addr[31:9] == 23'h3f)))))
+                                (addr[31:9] >= 23'h43 && addr[31:9] <= 23'h46) || addr[31:9] == 23'h1f || addr[31:9] == 23'h2c || (addr[31:9] >= 23'h4f2 && addr[31:9] <= 23'h4f6) || addr[31:9] == 23'h11 ||
+                                addr[31:9] == 23'h20 || addr[31:9] == 23'h14 || addr[31:9] == 23'h38 || (addr[31:9] >= 23'h49 && addr[31:9] <= 23'h4b) || addr[31:9] == 23'h4c || addr[31:9] == 23'h3e || addr[31:9] == 23'h3f)))))
                     $fatal(1, "bad ROM read %h", addr);
                 for (int i=0; i<8; i++)
                     data_in[8*i +: 8] = addr[31:16] == 16'hffff ? rom[{addr[15:3],i[2:0]}] : ram[{addr[19:3],i[2:0]}];
                 brdy_n = cycles % 3 == 0;
+                if (mem_lock != (mem_valid && op == 8'h87))
+                    $fatal(1,"XCHG lock at %h",pc);
                 if (mem_valid) begin
                     if (waits == 0 && $fscanf(mfd,"%h %h %h %h %h",owner,write_mem,
                         location,size,value) != 5) $fatal(1,"extra data request at %h",pc);
@@ -226,14 +228,14 @@ module tb_scalar;
             if (n == count) begin
                 if (disk) begin
                     if (identifies != 1 || reads != 28 || pio_words != 234*256 ||
-                        ata_command != 0 || bio_entries != 2 || cs != 16'h23a || ip != 16'h1537)
+                        ata_command != 0 || bio_entries != 2 || cs != 16'h23a || ip != 16'h7119)
                         $fatal(1,"incomplete DOS dispatch");
                     if (resident_reads != 2) $fatal(1,"missing resident transfers");
                     if (ram32('h80) != 'h023a143f || ram32('h84) != 'h023a1460 ||
                         ram32('h2710) != 'h9fc020cd || ram32('h2744) != 'h02710018 ||
                         {ram['h2762],ram['h2761],ram['h2760]} != 'hcb21cd)
                         $fatal(1,"DOS vectors or initial PSP");
-                    if (ram32('h9820) != 'h3d00005a || ram['h9824] != 'h96 ||
+                    if (ram32('h9820) != 'h3d9db45a || ram['h9824] != 'h96 ||
                         {ram['h9847],ram['h9846]} != 'h0271 || ram32('h9864) != 'h09830018)
                         $fatal(1,"DOS MCB or PSP parent and handle table");
                     for (int k=0; k<20; k++)
@@ -254,6 +256,9 @@ module tb_scalar;
                         {ram['h267f],ram['h267e]} != 'h9db4 ||
                         ram32('h9db74) != 'h9db40018)
                         $fatal(1,"INT 2Fh chain or INT 21h PSP switch");
+                    if (ram32('h90) != 'h9dc41c09 || {ram['h9e49c],ram['h9e49b]} != 'h983 ||
+                        {ram['h9e498],ram['h9e497]} != 'h983)
+                        $fatal(1,"INT 24h vector or allocated DOS segment");
                     $fclose(disk_fd);
                 end
                 if (stop_op == 8'hf4) begin
@@ -289,6 +294,19 @@ module tb_scalar;
                 (io_valid && (io_write != (event_type == 2) || port != out_port || io_size != expected_size ||
                  (io_write ? io_out : io_in) != out_value || stalled != 3)))
                 $fatal(1,"I/O mismatch %h port %h",pc,port);
+            if (disk && pc == 'h9e637 && (ram['h2684] != 2 || gpr[7:0] != 3 ||
+                ram32('h28da) != 'h9da300a2))
+                $fatal(1,"DOS default drive C");
+            if (disk && pc == 'h9edd2 && (ram['h9e45e] != "/" || gpr[15:0] != 'h3d00 ||
+                ds != 'h9dc4 || gpr[47:32] != 'h1c2c ||
+                {ram32('h9f874),ram32('h9f870),ram32('h9f86c)} != 96'h005359532e4749464e4f435c))
+                $fatal(1,"DOS switch character or CONFIG.SYS open request");
+            if (disk && pc == 'h9e61d && (!flags[0] || gpr[15:0] != 8 ||
+                gpr[63:48] != 'h963d || ram32('h9820) != 'h3d00005a))
+                $fatal(1,"DOS maximum allocation probe");
+            if (disk && pc == 'h9e621 && (flags[0] || gpr[15:0] != 'h983 ||
+                ram32('h9820) != 'h3d9db45a))
+                $fatal(1,"DOS allocation retry");
             if (disk && pc == 'h40c5) begin
                 for (int k=0; k<256; k++)
                     if (ram['h9830+k] != ram['h2710+k]) $fatal(1,"PSP copy at %h",k);
@@ -594,10 +612,10 @@ module tb_scalar;
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
     endtask
     initial begin
-        string cases [36];
+        string cases [39];
         cases = '{"cold", "warm", "directed", "stack", "address", "conditions",
                   "arithmetic", "frames", "palette", "font", "scan", "probe",
-                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "handles", "directories", "far_call", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
+                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "handles", "directories", "far_call", "exchange", "allocate", "drive", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
                   "byte_zero", "byte_overflow", "divide_zero", "divide_overflow"};
         if ($value$plusargs("disk=%s",disk_path)) run("disk",0);
         else foreach (cases[i]) run(cases[i], cases[i] == "warm" ? 8'd13 : 8'd0);

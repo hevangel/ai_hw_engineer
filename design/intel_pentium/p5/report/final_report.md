@@ -9,7 +9,7 @@ The following checks passed locally with Yosys 0.52 and Verilator 5.048.
 | `run_sim.sh` | Verilator lint clean, [32 combinations](../plans/testplan.md) passed, including consecutive transfers and waits. Partial fill abort and uncached retry passed. |
 | `tb_fetch` via `run_sim.sh` | Passed reset vector, stalled byte output, crossing quadwords and sets, LRU conflicts, fill suppression, redirects and reset invalidation |
 | `run_synth.sh` | Bus controller synthesized to 368 generic cells without ABC. Integrated fetch passed coarse synthesis with four memory cells for tags and data. Scalar integration also passed coarse synthesis. All structural checks reported zero problems. |
-| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 911 instructions across 34 directed runs. |
+| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 946 instructions across 37 directed runs. |
 
 See the [setup](../README.md) and [oracle methodology](../plans/testplan.md).
 CMOS port 71h responses 00h and 0Dh take different paths to F000:E0A3.
@@ -60,7 +60,7 @@ checks return IP against the saved stack word as detailed in the test plan.
 ### PC DOS disk path
 
 The additional cold run with VGA and a read-only 21,411,840-byte
-DOS disk matched 680,506 instruction retirements and 525,112 data
+DOS disk matched 681,523 instruction retirements and 525,766 data
 transactions. The local image SHA-256 was
 `5f33e86c4609e0a48179fb3c9273f7843863254dad1aad78c1716b7e6a91d378`.
 
@@ -144,8 +144,17 @@ IBMBIO built three 81-byte current directory structures at 9DA3:0000.
 The bench checked each root path, flags, drive parameter pointer and
 trailing fields. A direct far CALL to 0070:1AA6 saved the old INT 2Fh
 handler at 0070:18D8 and installed 0070:180C. DOS function 50h switched
-the current PSP to 9DB4h. Execution stopped at 023A:1537 before
-XCHG [057Ch],BX during INT 21h function 25h for vector 24h.
+the current PSP to 9DB4h. Function 25h installed INT 24h at 9DC4:1C09.
+The dispatcher used a memory XCHG and an SS-relative near CALL.
+The bench checked the scalar lock indication through stalled reads
+and writes. External LOCK# and competing bus masters remain untested.
+
+The FFFFh paragraph request failed with carry set, AX=8 and BX=963Dh.
+The retry returned 0983h with carry clear and assigned the block at
+0982h to PSP 9DB4h. DOS selected drive C with directory 9DA3:00A2,
+returned '/' as the switch character and entered INT 21h AH=3Dh
+with AL=0 and DS:DX pointing at `\CONFIG.SYS`. Execution stopped at
+023A:7119 before MOV SS:[0508h],CL. The open result remains unknown.
 
 The directed far CALL and RETF test starts at SP=0000h. At SP=0002h
 Unicorn 2.1.4 returned to segment zero despite a saved F000h segment

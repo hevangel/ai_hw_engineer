@@ -220,3 +220,15 @@ overflow and wrap. Validate each DOS current directory structure.
 
 Run a direct far call and RETF across distinct code segments with a
 wrapped stack. Check INT 2Fh installation and the INT 21h PSP switch.
+
+Exercise word exchange with register aliasing and an odd memory address
+based on the source register. Check lock throughout both stalled data
+cycles. Verify SS indirect CALL with the target overlapping its return
+slot, CS decrement overflow and carry preservation, and INT 24h setup.
+
+Test SS byte and signed immediate word comparisons, segment loads,
+and both word logical memory operations with displacements. Check
+INT 21h AH=48h failure size, successful retry and block ownership.
+
+Exercise SS TEST byte and CMP high byte with DS distinct from SS.
+Check drive C selection and the switch character returned by DOS.

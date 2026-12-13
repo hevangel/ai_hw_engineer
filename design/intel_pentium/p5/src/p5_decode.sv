@@ -24,7 +24,7 @@ module p5_decode (
             8'h2c, 8'h0c, 8'hcd, 8'h6a, 8'ha8, 8'h00, 8'he2, 8'he3, 8'h30, 8'h31, 8'h84, 8'h85, 8'h24, 8'h3c, 8'he4, 8'he6, 8'heb,
             8'hb0, 8'hb1, 8'hb2, 8'hb3, 8'hb4, 8'hb5, 8'hb6, 8'hb7:
                 length = 2;
-            8'hfe, 8'h08, 8'h09, 8'h29, 8'h28, 8'h2a, 8'h01, 8'h38, 8'h33, 8'h23, 8'h2b, 8'h0b, 8'h32, 8'h39, 8'hc4, 8'h0a, 8'h02, 8'h03, 8'h3a, 8'h3b, 8'h88, 8'h89, 8'h8a, 8'h8b, 8'h8c, 8'h8e, 8'h8d, 8'hff, 8'hc5: begin
+            8'h87, 8'hfe, 8'h08, 8'h09, 8'h29, 8'h28, 8'h2a, 8'h01, 8'h38, 8'h33, 8'h23, 8'h2b, 8'h0b, 8'h32, 8'h39, 8'hc4, 8'h0a, 8'h02, 8'h03, 8'h3a, 8'h3b, 8'h88, 8'h89, 8'h8a, 8'h8b, 8'h8c, 8'h8e, 8'h8d, 8'hff, 8'hc5: begin
                 case (operand[7:6])
                     0: length = operand[2:0] == 6 ? 4 : 2;
                     1: length = 3;
@@ -76,8 +76,8 @@ module p5_decode (
                     endcase
                 end else begin
                     known = ((operand[7:1] == 7'h63 && operand[13:11] == 0) ||
-                             operand[7:0] == 8'h00 || operand[7:0] == 8'h3b ||
-                             operand[7:0] == 8'h8a || (operand[7:0] == 8'hff && operand[13:11] == 3) ||
+                             operand[7:0] == 8'h00 || operand[7:0] == 8'h3a || operand[7:0] == 8'h3b ||
+                             operand[7:0] == 8'h8a || (operand[7:0] == 8'hff && operand[13:12] == 1) ||
                              operand[7:0] == 8'h89 || (operand[7:0] == 8'h8c && !operand[13]) ||
                              (operand[7:0] == 8'hfe && operand[13:11] == 0) ||
                              operand[7:1] == 7'h62 || operand[7:0] == 8'h0b || operand[7:0] == 8'h2b || operand[7:0] == 8'h1b) &&
@@ -89,6 +89,13 @@ module p5_decode (
                         default: length = 3;
                     endcase
                     if (operand[7:1] == 7'h63) length = length + (operand[0] ? 3'd2 : 3'd1);
+                    if (((operand[7:0] == 8'h80 || operand[7:0] == 8'h83) && operand[13:11] == 7) ||
+                        (operand[7:0] == 8'hf6 && operand[13:11] == 0)) begin
+                        known = operand[15:14] != 3;
+                        length = length + 1'b1;
+                    end
+                    if (operand[7:0] == 8'h8e)
+                        known = operand[15:14] != 3 && !operand[13] && operand[13:11] != 1;
                     if (operand[7:2] == 6'h28) begin
                         known = 1;
                         length = 4;
@@ -114,7 +121,7 @@ module p5_decode (
                          (operand[7:0] == 8'h8e && !operand[13] && operand[13:11] != 1) ||
                          (operand[7:0] == 8'h8c && !operand[13]) ||
                          (operand[7:1] == 7'h63 && operand[13:11] == 0) ||
-                         (operand[7:0] == 8'hfe && operand[13:11] == 0) ||
+                         (operand[7:0] == 8'hfe && operand[13:12] == 0) ||
                          (operand[7:0] == 8'hff && (operand[13:11] == 0 ||
                           operand[13:11] == 3 || operand[13:11] == 4 || operand[13:11] == 6)))));
                 case (operand[15:14])
@@ -161,7 +168,8 @@ module p5_decode (
                     default: length = 4;
                 endcase
                 if (op == 8'h81)
-                    known = operand[5:3] == 0 || operand[7:3] == 5'b11001 || operand[7:4] == 4'b1110 ||
+                    known = operand[5:3] == 0 || operand[5:3] == 1 || operand[5:3] == 4 ||
+                            operand[7:3] == 5'b11101 ||
                             operand[5:3] == 7;
                 else if (op == 8'hf7 && (operand[5:3] == 4 || operand[5:3] == 6))
                     length = length - 3'd2;
