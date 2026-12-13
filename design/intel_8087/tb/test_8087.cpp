@@ -155,6 +155,18 @@ static void architecture(Bench &b) {
     require(std::isnan(b.top())&&(b.d.status_o&1),"projective infinity + infinity");
     b.init();b.cw(0x13ff);b.load(INFINITY);b.load(INFINITY);b.cmd(0xd8,0xc1);
     require(std::isinf(b.top())&&!(b.d.status_o&1),"affine infinity + infinity");
+    // Intel 121586-001 Table S-27: projective (IC=0) compares +/-inf as equal
+    // (C3=1, C2=0, C0=0, no IE); inf vs finite and FTST inf are unordered (IE).
+    b.init();b.load(INFINITY);b.load(-INFINITY);b.cmd(0xd8,0xd9);
+    require((b.d.status_o&0x4501)==0x4000,"projective -inf == +inf");
+    b.init();b.load(INFINITY);b.load(INFINITY);b.cmd(0xd8,0xd9);
+    require((b.d.status_o&0x4501)==0x4000,"projective +inf == +inf");
+    b.init();b.load(1.0L);b.load(INFINITY);b.cmd(0xd8,0xd9);
+    require((b.d.status_o&0x4501)==0x4501,"projective +inf vs finite");
+    b.init();b.load(INFINITY);b.cmd(0xd9,0xe4);
+    require((b.d.status_o&0x4501)==0x4501,"projective FTST +inf");
+    b.init();b.cw(0x13ff);b.load(INFINITY);b.load(-INFINITY);b.cmd(0xd8,0xd9);
+    require((b.d.status_o&0x4501)==0x0100,"affine -inf < +inf");
     // Escaped defects (failure_notes/2026-11-27-x87-zero-denormal-compare.md).
     // Intel 387PRM App. C.4: the 8087/80287 load constants without rounding
     // control, giving the chop values.
@@ -322,6 +334,20 @@ static void transcendental(Bench &b) {
         b.init();b.load(x);b.load(1);b.cmd(0xd9,0xf3);close(std::atan(x),"FPATAN");
         b.init();b.load(3);b.load(1+x);b.cmd(0xd9,0xf1);close(3*std::log2(1+x),"FYL2X");
         if(x<0.29L) {b.init();b.load(3);b.load(x);b.cmd(0xd9,0xf9);close(3*std::log1p(x)/std::log(2.0L),"FYL2XP1");}
+    }
+    // Near-one cancellation check (failure_notes/2026-12-09-x87-fyl2x-near-one-cancellation.md).
+    {
+        auto close=[&](long double wanted,const std::string &name) {
+            long double err=std::fabs(b.top()-wanted);
+            require(err<=std::fabs(wanted)*4e-18L+1e-25L,name+" numerical error");
+        };
+        const long double y_par=-std::ldexp(1.0L,54);
+        const long double x_par=1.0L-std::ldexp(1.0L,-53);
+        b.init();b.load(y_par);b.load(x_par);b.cmd(0xd9,0xf1);close(y_par*std::log2(x_par),"FYL2X 1-2^-53");
+        const long double x_m30=1.0L-std::ldexp(1.0L,-30);
+        b.init();b.load(3);b.load(x_m30);b.cmd(0xd9,0xf1);close(3*std::log2(x_m30),"FYL2X 1-2^-30");
+        const long double x_p52=1.0L+std::ldexp(1.0L,-52);
+        b.init();b.load(3);b.load(x_p52);b.cmd(0xd9,0xf1);close(3*std::log2(x_p52),"FYL2X 1+2^-52");
     }
     std::cout<<"PASS reduced-domain transcendental accuracy samples (4e-18 relative tolerance)\n";
 }
