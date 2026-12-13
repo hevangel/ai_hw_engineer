@@ -86,7 +86,7 @@ def generate(rom, name, response, stop, vga=None):
     read = cpu.reg_read
     rows = []
     mask = 0xffff
-    for n in range(650000):
+    for n in range(750000):
         if pc == stop:
             break
         opcode = cpu.mem_read(pc, 1)[0]
@@ -120,7 +120,7 @@ def generate(rom, name, response, stop, vga=None):
         after = (cs << 4) + ip
         regs = sum((read(reg) & 0xffff) << (16*i) for i, reg in enumerate(REGS))
         high = sum((read(reg) >> 16) << (16*i) for i, reg in enumerate(REGS))
-        if opcode in (0x08, 0x09, 0x0a, 0x0c, 0x0d, 0xa8, 0x24, 0x25, 0x30, 0x31, 0x32, 0x84, 0x85) or (
+        if opcode in (0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0xa8, 0x24, 0x25, 0x30, 0x31, 0x32, 0x84, 0x85) or (
                 opcode in (0x80, 0x81) and (cpu.mem_read(pc+1, 1)[0] >> 3 & 7) in (1, 4)):
             mask = 0xffef
         elif opcode in (0xc0, 0xc1, 0x66):
@@ -128,7 +128,9 @@ def generate(rom, name, response, stop, vga=None):
             if opcode != 0x66:
                 count = cpu.mem_read(pc+2, 1)[0]
                 sub = opcode
-            if sub == 0x31:
+            if 0x40 <= sub <= 0x47:
+                mask |= 0x8d4
+            elif sub in (0x09, 0x25, 0x31):
                 mask = 0xffef
             elif sub in (0x01, 0x3d):
                 mask = 0xffff
@@ -150,7 +152,7 @@ def generate(rom, name, response, stop, vga=None):
                 mask = 0xffef if count == 1 else 0xf7ef
                 if count >= 16:
                     mask &= ~1
-        elif opcode in (0x9d, 0, 1, 2, 3, 5, 0x2c, 0x2d, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x80, 0x81, 0x83):
+        elif opcode in (0x36, 0x9d, 0, 1, 2, 3, 5, 0x2c, 0x2d, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x80, 0x81, 0x83):
             mask = 0xffff
         elif 0x40 <= opcode <= 0x4f or opcode == 0xfe:
             mask |= 0x8d4
@@ -160,6 +162,12 @@ def generate(rom, name, response, stop, vga=None):
                      read(x.UC_X86_REG_DS), read(x.UC_X86_REG_ES), read(x.UC_X86_REG_SS),
                      len(transactions), high, mask, size))
         pc = after
+        if opcode == 0xf4:
+            # The next trace row owns the interrupt frame accesses.
+            assert read(x.UC_X86_REG_EFLAGS) & 0x200
+            assert after == rows[-1][0] + 1
+            real_mode_int(cpu, 0x31 if name == "wake" else 8, None)
+            pc = (read(x.UC_X86_REG_CS) << 4) + read(x.UC_X86_REG_IP)
     else:
         raise RuntimeError("oracle did not reach expected stop")
     Path(f"work/{name}.mem").write_text(
@@ -180,7 +188,7 @@ if vga is not None and hashlib.sha256(vga).hexdigest() != (
 if vga:
     Path("work/vga.hex").write_text("".join(f"{b:02x}\n" for b in vga))
 for name, response in (("cold", 0), ("warm", 13)):
-    generate(bios, name, response, 0xf0869 if vga else 0xf0c47, vga)
+    generate(bios, name, response, 0xf0c47, vga)
 # Cross a quadword boundary, exercise AH/CH, negative rel8, signed overflow,
 # a skipped unsupported byte, and stop at an invalid MOV to CS.
 fixture = bytearray(65536)
@@ -295,3 +303,22 @@ code = bytes.fromhex("""
 """)
 fixture[0x107:0x107+len(code)] = code
 generate(bytes(fixture), "probe", 0, 0xf0107 + len(code) - 1)
+
+# Vector 31h -> F000:0500. A masked second halt ends this test.
+code = bytes.fromhex("""
+    bc 00 20 b8 00 05 a3 c4 00 b8 00 f0 a3 c6 00
+    66 b8 ff ff ff 7f f9 66 40 66 a3 10 03 66 a1 10 03
+    66 bb ff ff ff ff 66 43 fb f4 fa f4
+""")
+fixture[0x107:0x107+len(code)] = code
+fixture[0x500:0x502] = bytes.fromhex("41 cf")
+generate(bytes(fixture), "wake", 0, 0xf0107 + len(code) - 1)
+
+code = bytes.fromhex("""
+    b8 10 00 8e d0 bf 00 02 bb 00 03 b8 ff ff 89 07
+    b8 00 80 89 47 02 66 b8 ff ff ff 7f 66 25 ff ff 00 00
+    66 b9 00 00 00 80 66 09 c8 36 66 3b 05 36 2b 05
+    f9 36 1b 05 36 1b 4d 02 0b 47 02 0b c1 f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "delay", 0, 0xf0107 + len(code) - 1)

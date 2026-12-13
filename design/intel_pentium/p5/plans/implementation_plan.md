@@ -103,3 +103,13 @@ to system firmware. Check the text cells and return address.
 Check the VGA banner on RETF before system firmware reselects mode 3.
 Exercise the empty IDE channels and firmware keyboard check, and stop
 on the first HLT in the BIOS delay loop. No disk is attached yet.
+
+### Timer wakeup
+
+Hold the decoded halt until reset or a completed interrupt entry.
+Reuse the INT stack sequencer with a latched vector and post-HLT IP.
+Compare BIOS IRQ0, INT 1Ch, EOI, IRET and tick counter before extending
+the firmware delay arithmetic.
+
+Follow the entire firmware timeout with a deterministic wakeup at
+each enabled HLT, then trace the empty boot device path.

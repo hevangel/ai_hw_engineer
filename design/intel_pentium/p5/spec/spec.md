@@ -225,3 +225,24 @@ STI sets IF. Interrupt inhibition and external IRQ delivery remain open.
 
 Include CMP EAX,imm32 (66 3D) and register CMP r16,imm8 (83 /7),
 sign extending the byte before subtraction. Preserve the destination.
+
+## Real-mode HLT and maskable wakeup
+
+Intel 241430-004 ch. 25 HLT, STI, INT and IRET. Retire HLT once,
+saving the following instruction address. Remain halted until reset
+or an enabled interrupt. When IF is set, latch the supplied vector
+on acknowledgment, push FLAGS, CS and the post-HLT IP, clear IF and
+TF, and load the real-mode vector. No instruction retires for entry.
+ASSUMPTION: the platform provides a vector with its interrupt request
+and accepts a one-clock acknowledge. This checkpoint handles halted
+boundaries only. Running interrupt sampling, NMI, bus acknowledge
+cycles, power management and interrupt inhibition remain open.
+Implement 66 A1/A3 dword transfers at DS:moffs16 and 66 40-47 dword
+INC with CF preserved and OF/SF/ZF/AF/PF updated.
+
+## BIOS tick arithmetic
+
+Intel 241430-004 ch. 25. Include 66 25 AND EAX,imm32, 66 09 OR
+r32,r32 and 0B OR r16,r/m16. Implement SS override for memory SUB
+2B, SBB 1B and 66 3B CMP, with 16-bit addressing. SBB includes
+incoming CF in the subtraction, including nibble and full borrows.

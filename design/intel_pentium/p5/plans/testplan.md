@@ -20,7 +20,7 @@ FFFF0h to the P5 physical FFFFFFF0h. Both fetch the same ROM bytes. The
 far jump reloads the ordinary real-mode base. Check every retired physical
 PC, opcode, next PC, CS:IP, eight low register words, FLAGS (ignore AF on
 XOR), and port writes. Require the exact following opcode at every step,
-including the final unsupported instruction. Stall I/O before accepting it.
+including the terminal HLT or unsupported instruction. Stall I/O before accepting it.
 
 Use port 71h responses 00h and 0Dh for two BIOS paths. The directed
 fixture checks high-byte registers, overflow, a backwards rel8, a near
@@ -110,3 +110,15 @@ in RAM at the first system firmware checkpoint after VGA RETF.
 Check the INT 13h vector and ATA device selections. Compare directed
 JCXZ, LES, STOSB, carry and interrupt flags, XOR and byte OR results,
 including paired data accesses with two stall cycles on each request.
+
+Retire HLT, wait with no request, then inject a single vector 08h.
+Change the vector bus after acknowledgment. Compare the five interrupt
+frame transfers as a prefix to the first handler instruction's data
+trace. Compare handler execution with Unicorn and require one PIC EOI,
+increment at 046Ch and IRET to F000:086A. Test a different vector in
+a directed STI/HLT case, plus masked halt and reset. Check dword INC
+overflow, carry preservation and wraparound.
+
+Repeat the IRQ0 checks through the timeout. Verify one EOI and tick
+increment for each wakeup, then a stable final halt. Exercise SS
+overrides with DS different from SS and incoming CF for SBB.

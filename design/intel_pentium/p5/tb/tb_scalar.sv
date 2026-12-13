@@ -1,4 +1,6 @@
 module tb_scalar;
+    logic intr = 0, intr_ack, halted;
+    logic [7:0] intr_vector = 0;
     logic clk = 0, rst_n = 0;
     logic ads_n, cache_n, brdy_n = 1, ken_n = 0;
     logic [31:3] addr;
@@ -58,8 +60,10 @@ module tb_scalar;
         logic [7:0] cmos_index;
         integer pending, commands, pic_count, attributes, dac_bytes, cells, font_bytes, checksum_reads;
         logic with_vga, vga_returned;
-        integer selections;
+        integer selections, wakes, eois;
         logic [15:0] ide_ports [4];
+        wakes = 0;
+        eois = 0;
         ide_ports = '{16'h1f6,16'h176,16'h1ee,16'h16e};
         selections = 0;
         vga_returned = 0;
@@ -89,6 +93,7 @@ module tb_scalar;
         mem_ready = 0;
         rst_n = 0;
         tick();
+        if (halted || intr_ack) $fatal(1,"reset did not clear halt");
         rst_n = 1;
         io_in = {24'b0,response};
         cycles = 0;
@@ -172,6 +177,20 @@ module tb_scalar;
                 end
             end
             if (n == count) begin
+                if (stop_op == 8'hf4) begin
+                    if (!retire || op != stop_op || pc != stop || unsupported)
+                        $fatal(1,"missing terminal HLT %s at %h",name,pc);
+                    tick();
+                    intr = name == "wake";
+                    repeat (4) begin
+                        #1;
+                        if (!halted || retire || intr_ack || mem_valid || io_valid ||
+                            ip != stop[15:0] + 16'd1) $fatal(1,"halt changed %s",name);
+                        tick();
+                    end
+                    intr = 0;
+                    break;
+                end
                 if (!unsupported || retire || pc != stop || op != stop_op)
                     $fatal(1, "%s incorrect stop at %h op=%h", name,pc,op);
                 repeat (3) tick();
@@ -234,9 +253,14 @@ module tb_scalar;
                         commands++;
                     end
                     16'h20, 16'h21, 16'ha0, 16'ha1: begin
-                        if (pic_count >= 10 || PIC[pic_count] != {port[7:0],io_out[7:0]})
-                            $fatal(1,"unexpected PIC write %h:%h",port,io_out);
-                        pic_count++;
+                        if (port == 16'h20 && io_out == 32'h20 && pic_count == 10) begin
+                            if (wakes != eois + 1) $fatal(1,"unexpected timer EOI");
+                            eois++;
+                        end else begin
+                            if (pic_count >= 10 || PIC[pic_count] != {port[7:0],io_out[7:0]})
+                                $fatal(1,"unexpected PIC write %h:%h",port,io_out);
+                            pic_count++;
+                        end
                     end
                     default: ;
                 endcase
@@ -248,6 +272,23 @@ module tb_scalar;
             tick();
             mem_ready = 0;
             io_ready = 0;
+            if (opcode == 8'hf4) begin
+                repeat (4) begin
+                    if (!halted || retire || mem_valid || io_valid || intr_ack)
+                        $fatal(1,"HLT did not quiesce");
+                    tick();
+                end
+                intr_vector = name == "wake" ? 8'h31 : 8'h08;
+                intr = 1;
+                #1;
+                if (!intr_ack) $fatal(1,"no interrupt acknowledgment");
+                tick();
+                intr = 0;
+                intr_vector = 8'hff;
+                #1;
+                if (intr_ack || halted || retire) $fatal(1,"invalid IRQ entry");
+                wakes++;
+            end
             if (ds != expected_ds || es != expected_es || ss != expected_ss ||
                 transactions != expected_count || waits != 0)
                 $fatal(1,"%s step %d segments or data count mismatch", name,n);
@@ -259,6 +300,10 @@ module tb_scalar;
         if ((name == "cold" || name == "warm") &&
             (commands != 9 || pending != 0 || pic_count != 10))
             $fatal(1,"incomplete keyboard or PIC initialization");
+        if (wakes != (with_vga ? 55 : name == "wake" ? 1 : 0) ||
+            eois != (with_vga ? 55 : 0)) $fatal(1,"incorrect interrupt count");
+        if (with_vga && {ram[1135],ram[1134],ram[1133],ram[1132]} != 32'h000c95a0)
+            $fatal(1,"BIOS tick not incremented");
         if (with_vga && (checksum_reads != 32768 || attributes != 43 ||
             {ram[67], ram[66], ram[65], ram[64]} != 32'hc0000147))
             $fatal(1,"missing checksum, INT 10h vector or attribute writes");
@@ -273,6 +318,7 @@ module tb_scalar;
             check_line(0,"Bochs 3.1.devel BIOS - build: 11/28/26",7);
             check_line(1,"Options: apmbios pcibios pnpbios eltorito",7);
             check_line(4,"Press F12 for boot menu.",7);
+            check_line(6,"FATAL: No bootable device.",7);
         end
         if (with_vga && font_bytes != 4096) $fatal(1,"font length %d",font_bytes);
         $fclose(fd);
@@ -292,6 +338,8 @@ module tb_scalar;
         run("font", 0);
         run("scan", 0);
         run("probe", 0);
+        run("wake", 0);
+        run("delay", 0);
         $finish;
     end
 endmodule

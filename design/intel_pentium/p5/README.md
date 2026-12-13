@@ -19,9 +19,10 @@ It loads the DAC, clears 32 KiB of text memory and programs the cursor.
 The nested INT 10h loads 256 font glyphs using REP MOVSB. The option
 ROM writes its banner to text memory and returns to the system BIOS.
 Firmware reinstalls mode 3, probes eight empty ATA device slots and
-writes the F12 boot menu prompt. The current checkpoint is F000:0869,
-the first HLT in a timer wait. The harness checks RAM and port traffic.
-There is no display controller, disk image or timer interrupt yet.
+writes the F12 boot menu prompt. The harness injects IRQ0 at 55 enabled
+halts. The BIOS advances its clock, reports no bootable device in text
+RAM and halts with IF clear at F000:0C47. The test checks memory and
+port traffic. It has no display controller, disk or timed PIT model.
 Data operations use
 a separate stalled memory interface. No 386 or 486 core is instantiated.
 

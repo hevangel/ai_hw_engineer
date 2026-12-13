@@ -1,4 +1,4 @@
-# P5 VGA return and empty ATA probe milestone
+# P5 timer wakeup and empty boot milestone
 
 Run `design/intel_pentium/p5/scripts/run_all.sh` from the repository root.
 The following checks passed locally with Yosys 0.52 and Verilator 5.048.
@@ -9,7 +9,7 @@ The following checks passed locally with Yosys 0.52 and Verilator 5.048.
 | `run_sim.sh` | Verilator lint clean, [32 combinations](../plans/testplan.md) passed, including consecutive transfers and waits. Partial fill abort and uncached retry passed. |
 | `tb_fetch` via `run_sim.sh` | Passed reset vector, stalled byte output, crossing quadwords and sets, LRU conflicts, fill suppression, redirects and reset invalidation |
 | `run_synth.sh` | Bus controller synthesized to 368 generic cells without ABC. Integrated fetch passed coarse synthesis with four memory cells for tags and data. Scalar integration also passed coarse synthesis. All structural checks reported zero problems. |
-| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 551 instructions across ten directed runs. |
+| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 589 instructions across twelve directed runs. |
 
 See the [setup](../README.md) and [oracle methodology](../plans/testplan.md).
 CMOS port 71h responses 00h and 0Dh take different paths to F000:E0A3.
@@ -21,10 +21,10 @@ The empty PCI bus returns all ones at the requested width. There are
 249 configuration address writes before VGA entry and four more on the
 path to the boot menu.
 
-| Configuration | Cold / alternate retirements | Data transfers per run | First unsupported instruction |
+| Configuration | Cold / alternate traced retirements | Data transfers per run | Terminal instruction |
 |---|---:|---:|---|
 | No VGA image | 324,871 / 324,873 | 186,977 | F000:0C47 HLT (missing-video error path) |
-| Pinned VGA ROM | 589,665 / 589,667 | 358,578 | F000:0869 HLT (timer wait) |
+| Pinned VGA ROM | 607,374 / 607,376 | 369,457 | F000:0C47 HLT (no bootable device) |
 
 The VGA run reads the entire 32 KiB image, accepts the checksum and
 calls C000:0003. It emits both VGA and VBE identification strings to
@@ -42,8 +42,17 @@ returns to F000:A209. The system BIOS then sets mode 3 again. The same
 palette, clear and glyph checks run a second time. Firmware installs
 INT 13h at F000:E3FE and selects master and slave on each of four IDE
 channels. All eight probes see absent devices. The final text checks
-cover the system BIOS build, options and F12 prompt. Execution stops
-before HLT with IF set. Timer wakeup and actual disk I/O remain open.
+cover the system BIOS build, options, F12 prompt and no-device message.
+The traces exclude the terminal HLT, which the bench retires separately
+and checks for a stable halt with post-instruction IP 0C48h.
+
+The VGA path includes 55 HLT wakeups at F000:0869. The harness presents
+vector 08h after four idle clocks at each halt. Each handler calls INT
+1Ch, sends an EOI to port 20h and returns to F000:086A. The BIOS tick
+count advances from 000C9569h to 000C95A0h. The directed wake test
+also exercises vector 31h and checks that a masked request cannot wake
+the CPU. Acknowledge timing is a test interface assumption. Interrupts
+during normal execution and PIT scheduling are still open.
 
 The oracle uses manual-derived INT entry, normalizes PUSHA order and
 checks return IP against the saved stack word as detailed in the test plan.
