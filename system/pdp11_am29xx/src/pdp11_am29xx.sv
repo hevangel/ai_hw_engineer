@@ -61,6 +61,15 @@ module pdp11_am29xx (
     output logic         dsk_we_o,
     output logic [15:0]  dsk_wdata_o,
     input  logic [15:0]  dsk_rdata_i,
+    // Terminals on the DC11 lines (host side).
+    input  logic [7:0]   dcl_conn_i,
+    input  logic         dcl_rx_stb_i,
+    input  logic [2:0]   dcl_rx_line_i,
+    input  logic [7:0]   dcl_rx_data_i,
+    output logic [7:0]   dcl_tx_stb_o,
+    output logic [63:0]  dcl_tx_data_o,
+    output logic         dcl_hup_stb_o,
+    output logic [2:0]   dcl_hup_line_o,
     // Architectural state for the panel and the oracle.
     output logic [15:0]  ir_o,
     output logic [15:0]  mar_o,
@@ -344,7 +353,15 @@ module pdp11_am29xx (
       .dci_vec_o(dci_vec),
       .dco_vec_o(dco_vec),
       .dci_ack_i(int_ack && irq_src == 3'd3),
-      .dco_ack_i(int_ack && irq_src == 3'd4)
+      .dco_ack_i(int_ack && irq_src == 3'd4),
+      .conn_i(dcl_conn_i),
+      .rx_stb_i(dcl_rx_stb_i),
+      .rx_line_i(dcl_rx_line_i),
+      .rx_data_i(dcl_rx_data_i),
+      .tx_stb_o(dcl_tx_stb_o),
+      .tx_data_o(dcl_tx_data_o),
+      .hup_stb_o(dcl_hup_stb_o),
+      .hup_line_o(dcl_hup_line_o)
   );
 
   pdp11_disk disk (

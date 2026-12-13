@@ -5,7 +5,7 @@
 //                [--sw N] [--memout FILE] [--regout FILE] [--tty FILE]
 //                [--tape FILE] [--punch FILE] [--kbd TEXT] [--kbd-every MICROCYCLES] [--tick-every N] [--tty-fast]
 //                [--fst FILE [--fst-cycles N]] [--memk K] [--rf FILE [--rf-platters N]]
-//                [--rk FILE] [--script FILE] [--tick-insts FILE]
+//                [--rk FILE] [--script FILE] [--tick-insts FILE] [--line N SCRIPT OUT]...
 // Server mode (--server): one command per line on stdin, one JSON object per
 // line on stdout; used by the web front panel (host/server.py).
 //
@@ -54,15 +54,32 @@ struct Machine {
   std::string disk_path[2];
   bool disk_dirty[2] = {false, false};
   // Console script: "expect TEXT" waits until TEXT appears in the output
-  // after the previous match, "send TEXT" queues keys (\n is RETURN).
+  // after the previous match, "send TEXT" queues keys (\n is RETURN,
+  // \^X is control-X).
   // Line clock ticks at given instruction counts (--tick-insts): the tick
   // is raised once the trace count reaches each entry, for lockstep runs
   // against a SIMH history.
   std::vector<unsigned long long> tick_at;
   size_t tick_ix = 0;
-  struct ScriptLine { bool expect; std::string text; };
+  struct ScriptLine { bool expect; std::string text; int conn = -1; };   // conn: "connect N"
   std::deque<ScriptLine> script;
   size_t script_pos = 0;
+  // Terminals on the DC11 lines (--line N SCRIPT OUT): connected when the
+  // console script reaches "connect N" (a dial-in after the system is up),
+  // driven by a script like the console's; they send even
+  // parity (SIMH's default terminal) and print 7 bits (SIMH "set dco 7b",
+  // the restoration's configuration).
+  struct Line {
+    bool conn = false;
+    std::deque<ScriptLine> script;
+    size_t pos = 0;
+    std::string out;
+    std::deque<unsigned> keys;
+    FILE *f = nullptr;
+    unsigned long long last_key = 0;
+  };
+  Line line[8];
+  unsigned rx_rr = 0;
   std::deque<Inst> ihist;
   std::deque<Micro> mhist;
 
@@ -155,6 +172,27 @@ struct Machine {
     top->kbd_data_i = keys.empty() ? 0 : keys.front();
     top->tick_i = tick_every && micro && (micro % tick_every) == 0;
     if (tick_ix < tick_at.size() && insts >= tick_at[tick_ix]) { top->tick_i = 1; tick_ix++; }
+    // One character from a line terminal per cycle, lines in turn, each
+    // paced like the console keyboard.
+    top->dcl_rx_stb_i = 0;
+    unsigned cm = 0;
+    for (unsigned i = 0; i < 8; i++) cm |= (line[i].conn ? 1u : 0u) << i;
+    top->dcl_conn_i = cm;
+    for (unsigned k = 0; k < 8; k++) {
+      unsigned i = (rx_rr + k) & 7;
+      Line &l = line[i];
+      if (l.conn && !l.keys.empty() && (kbd_every == 0 || micro >= l.last_key + kbd_every)) {
+        unsigned c = l.keys.front() & 0177;
+        if (__builtin_parity(c)) c |= 0200;      // even parity
+        top->dcl_rx_stb_i = 1;
+        top->dcl_rx_line_i = i;
+        top->dcl_rx_data_i = c;
+        l.keys.pop_front();
+        l.last_key = micro;
+        rx_rr = i + 1;
+        break;
+      }
+    }
     top->ptr_attached_i = tape_mounted;
     top->ptr_valid_i = !tape.empty();
     top->ptr_data_i = tape.empty() ? 0 : tape.front();
@@ -182,6 +220,15 @@ struct Machine {
       tty_out.push_back(c);
       run_script();
     }
+    for (unsigned i = 0; i < 8; i++) {
+      if (!((top->dcl_tx_stb_o >> i) & 1)) continue;
+      line_out(i, std::string(1, (char)((top->dcl_tx_data_o >> (8 * i)) & 0177)));
+    }
+    if (top->dcl_hup_stb_o) {
+      // SIMH's multiplexer says goodbye and drops the connection.
+      line_out(top->dcl_hup_line_o, "\r\nLine hangup\r\n");
+      line[top->dcl_hup_line_o].conn = false;
+    }
     mhist.push_back({(unsigned)top->microaddr_o, (unsigned)top->y_o, (unsigned)top->mar_o,
                      (unsigned)top->psw_o, (unsigned)top->ir_o, (unsigned)top->trace_o});
     if (mhist.size() > 96) mhist.pop_front();
@@ -197,10 +244,44 @@ struct Machine {
     }
   }
 
+  void line_out(unsigned i, const std::string &t) {
+    Line &l = line[i];
+    l.out += t;
+    if (l.f) std::fwrite(t.data(), 1, t.size(), l.f);
+    run_line_script(i);
+  }
+
+  void run_line_script(unsigned i) {
+    Line &l = line[i];
+    while (!l.script.empty()) {
+      ScriptLine &s = l.script.front();
+      if (s.expect) {
+        size_t f = l.out.find(s.text, l.pos);
+        if (f == std::string::npos) return;
+        l.pos = f + s.text.size();
+      } else {
+        for (char c : s.text) {
+          unsigned k = (unsigned char)c & 0177;
+          if (k == '\n') k = '\r';
+          l.keys.push_back(k);
+        }
+      }
+      l.script.pop_front();
+    }
+  }
+
+  bool scripts_done() {
+    if (!script.empty()) return false;
+    for (auto &l : line) if (!l.script.empty()) return false;
+    return true;
+  }
+
   void run_script() {
     while (!script.empty()) {
       ScriptLine &l = script.front();
-      if (l.expect) {
+      if (l.conn >= 0) {
+        line[l.conn & 7].conn = true;
+      } else if (l.expect) {
         size_t f = tty_out.find(l.text, script_pos);
         if (f == std::string::npos) return;
         script_pos = f + l.text.size();
@@ -211,7 +292,9 @@ struct Machine {
     }
   }
 
-  bool load_script(const std::string &path) {
+  bool load_script(const std::string &path) { return read_script(path, script); }
+
+  static bool read_script(const std::string &path, std::deque<ScriptLine> &script) {
     FILE *fi = std::fopen(path.c_str(), "r");
     if (!fi) return false;
     char line[1024];
@@ -219,10 +302,19 @@ struct Machine {
       std::string t = line;
       while (!t.empty() && (t.back() == '\n' || t.back() == '\r')) t.pop_back();
       bool ex = t.rfind("expect ", 0) == 0, se = t.rfind("send ", 0) == 0;
+      if (t.rfind("connect ", 0) == 0) {
+        ScriptLine c{false, ""};
+        c.conn = std::atoi(t.c_str() + 8);
+        script.push_back(c);
+        continue;
+      }
       if (!ex && !se) continue;
       std::string body = t.substr(ex ? 7 : 5), o;
       for (size_t i = 0; i < body.size(); i++) {
-        if (body[i] == '\\' && i + 1 < body.size()) {
+        if (body[i] == '\\' && i + 2 < body.size() && body[i + 1] == '^') {
+          o.push_back((char)(body[i + 2] & 037));   // \^D: control character
+          i += 2;
+        } else if (body[i] == '\\' && i + 1 < body.size()) {
           char n = body[++i];
           o.push_back(n == 'n' ? '\n' : n == 'r' ? '\r' : n == 't' ? '\t' : n);
         } else {
@@ -406,6 +498,7 @@ int main(int argc, char **argv) {
   std::string fst_path;
   unsigned long long fst_cycles = 4000;
   std::string rf_path, rk_path, script_path;
+  bool line_scripts = false;
   unsigned mem_k = 56;
   int rf_platters = 1;
   std::string image, trace_path, memout, regout, tty_path, kbd, tape_path, punch_path;
@@ -435,6 +528,14 @@ int main(int argc, char **argv) {
     else if (a == "--rf-platters") rf_platters = std::atoi(next().c_str());
     else if (a == "--rk") rk_path = next();
     else if (a == "--script") script_path = next();
+    else if (a == "--line") {
+      unsigned n = std::strtoul(next().c_str(), nullptr, 0) & 7;
+      std::string sp = next(), op = next();
+      if (!Machine::read_script(sp, m.line[n].script)) { std::perror(sp.c_str()); return 2; }
+      m.line[n].f = std::fopen(op.c_str(), "wb");
+      if (m.line[n].f) std::setvbuf(m.line[n].f, nullptr, _IONBF, 0);   // readable while running
+      line_scripts = true;
+    }
     else if (a == "--tick-insts") {
       FILE *ft = std::fopen(next().c_str(), "r");
       unsigned long long k;
@@ -493,15 +594,17 @@ int main(int argc, char **argv) {
   m.add_keys(kbd);
   m.ftr = trace_path.empty() ? nullptr : std::fopen(trace_path.c_str(), "w");
   m.ftt = tty_path.empty() ? nullptr : std::fopen(tty_path.c_str(), "wb");
+  if (m.ftt) std::setvbuf(m.ftt, nullptr, _IONBF, 0);
 
   m.run_script();
+  for (unsigned i = 0; i < 8; i++) m.run_line_script(i);
   m.start_at(m.start);
   bool limit = true;
-  bool script_mode = !script_path.empty();
+  bool script_mode = !script_path.empty() || line_scripts;
   unsigned long long script_done = 0;
   while (m.micro < max_micro) {
     // A script run ends a while after its last line has been consumed.
-    if (script_mode && m.script.empty() && !script_done) script_done = m.micro;
+    if (script_mode && m.scripts_done() && !script_done) script_done = m.micro;
     if (script_done && m.micro - script_done > 20000000ULL) break;
     if (max_insts && m.insts >= max_insts) m.top->halt_i = 1;   // console HALT
     m.step();
@@ -528,6 +631,12 @@ int main(int argc, char **argv) {
   if (!m.script.empty())
     std::printf("SCRIPT stuck at %s \"%s\"\n", m.script.front().expect ? "expect" : "send",
                 m.script.front().text.c_str());
+  for (unsigned i = 0; i < 8; i++) {
+    if (!m.line[i].script.empty())
+      std::printf("LINE %u stuck at %s \"%s\"\n", i, m.line[i].script.front().expect ? "expect" : "send",
+                  m.line[i].script.front().text.c_str());
+    if (m.line[i].f) std::fclose(m.line[i].f);
+  }
   if (m.fst) { m.fst->close(); delete m.fst; }
   if (m.ftr) std::fclose(m.ftr);
   if (m.ftt) std::fclose(m.ftt);

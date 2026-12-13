@@ -30,8 +30,12 @@
   * RK11 with an RK05 on drive 0 (177400-177412, vector 220, BR5;
     1,247,232 words), as SIMH `pdp11_rk.c`.
   * DC11 with eight lines (174000-174077, vectors 300 + 010 n receive and
-    304 + 010 n transmit, BR4), as SIMH `pdp11_dc.c` with no line
-    connected.
+    304 + 010 n transmit, BR4), as SIMH `pdp11_dc.c` with its default
+    modem control: a terminal's connection rings (or, with DTR set, raises
+    carrier), setting DTR answers, clearing DTR hangs up, a received
+    character sets DONE (OVR if DONE was still set) and PAR for odd
+    parity. The terminals sit on the host side of a port per line
+    (connect, receive strobe, transmit strobe, hang-up strobe).
   * The disks move data by direct memory access (NPR): the controller
     holds the processor clock and transfers the whole word count through a
     memory port (A13). The KE11-A uses the same hold while it steps (A12).
@@ -98,5 +102,5 @@
 | A12 | While the KE11-A steps through an operation it holds the processor clock, as the real unit stretched the Unibus cycle that started it. No instruction or device count passes during the steps, so the instruction stream matches SIMH, which completes the operation at once. Results (AC, MQ, SC, SR) are SIMH's, including the divide that overflows after one step with SC = 15. |
 | A13 | A disk transfer holds the processor (its clock is gated) while the whole word count moves, then sets DONE, so the burst and the interrupt fall between two counts as in SIMH's event service. A real NPR device interleaves its bus cycles with the processor's. |
 | A14 | RKDS reports sector counter 0 (SIMH draws it from `rand()`); the RK11 format and inhibit-increment modes are not modelled; drives 1-7 are present but not attached. First Edition UNIX uses none of these. |
-| A15 | The DC11 lines have no terminals; the paths that need a connection (ring, carrier, received characters) are never exercised. UNIX initialises them but no terminal ever answers. |
+| A15 | Host-side terminals are always ready to accept output (SIMH's transmit flow control never stalls a line), and characters arrive at a pace the host chooses, not on SIMH's polling schedule. A received character or connection change that arrives while the processor is reading or writing a DC11 register waits one cycle. |
 | A16 | Simulated time starts at 16667 counts, SIMH's value when the first instruction runs (its clock set-up advances the time by 1/60 s), so the RF11 platter starts at the same rotational position and the boot ROM's first transfer finishes on the same instruction. |

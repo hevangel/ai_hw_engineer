@@ -37,11 +37,11 @@ in [the specification](spec/spec.md)).
 | Paper tape (PC11) | reader and punch with interrupts; DEC's Absolute Loader loads the CQKC tape identically to SIMH |
 | KE11-A arithmetic element | multiply, divide, normalize, shifts, stepping one bit at a time through one 17-bit adder as the 1970 unit did (divide up to 21 cycles, multiply 16, shifts up to 33), holding the processor meanwhile; results as SIMH `pdp11_ke.c` |
 | Disks (RF11, RK11) | RF11 with two RS11 platters and RK11 with an RK05, NPR transfers (the processor is held during a burst), SIMH's seek and rotational timing |
-| DC11 | eight lines, registers and interrupts, no terminals attached |
+| DC11 | eight lines with modem control; terminals on the bench's line ports: UNIX login on line 0 next to the console, transcripts identical to SIMH's |
 | Verilator lint | clean (`-Wall`, documented waivers) |
-| Synthesis | 21,401 cells (disks 7,536; DC11 4,548; KE11-A 1,638), 288 latch bits (the four slices' A/B latches), 1,652 flip-flops, Yosys 0.33, memory as a stub |
+| Synthesis | 22,829 cells (disks 7,538; DC11 5,982; KE11-A 1,638), 288 latch bits (the four slices' A/B latches), 1,812 flip-flops, Yosys 0.33, memory as a stub |
 | Web front panel | lamps (address, data, IR, PSW), 16 switches, HALT/ENABLE, LOAD ADDR, EXAM, DEP, CONT, START, single instruction, teletype, microcycle waveform, instruction trace |
-| Not built | memory management, EIS/FIS options, DECtape, line printer, terminals on the DC11 lines |
+| Not built | memory management, EIS/FIS options, DECtape, line printer |
 
 ## Web interface and waveform
 

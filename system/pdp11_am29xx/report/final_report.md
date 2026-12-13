@@ -46,7 +46,8 @@ ended with "regression complete" in 6 min 0 s (wall clock).
 | Keyboard, clock, console | `sh scripts/run_devices.sh` | echo, clock, console PASS |
 | First Edition UNIX boot vs SIMH | `sh scripts/run_unix.sh` | 837,237 instructions identical (boot ROM, kernel load from the RF11, start-up, init, login prompt), 98 clock interrupts (the count varies by a few hundred instructions between runs with SIMH's wall-clock ticks); `:login:` on both consoles |
 | UNIX C session vs SIMH | `sh scripts/run_unix.sh` | transcripts identical (59 lines): crt0.o built with ed and as, `cc hello.c`, `a.out` prints "hello, world"; RTL run 116 M microcycles, 3.2 M instructions |
-| Synthesis | `sh scripts/run_synth.sh` | 21,401 cells (disks 7,536, DC11 4,548, KE11-A 1,638), 288 latch bits (the four slices' A/B latches), 1,652 flip-flops, `check` clean, Yosys 0.33 |
+| UNIX DC11 terminal vs SIMH | `sh scripts/run_unix.sh` | console (29 lines) and line 0 (66 lines) transcripts identical: login on tty0, messages both ways between tty0 and the console, `ls /bin`, logout and a new login; RTL run 194 M microcycles, 2.4 M instructions |
+| Synthesis | `sh scripts/run_synth.sh` | 22,829 cells (disks 7,538, DC11 5,982, KE11-A 1,638), 288 latch bits (the four slices' A/B latches), 1,812 flip-flops, `check` clean, Yosys 0.33 |
 | Mutation check | SWAB made to leave V unchanged | CQKC reports an error at VPC 011144; RTL restored |
 
 | Directed test | Covers | Instructions compared |
@@ -86,7 +87,7 @@ accumulate the carry and overflow tests as they go. The unit holds the
 processor clock while it steps (A12), so the instruction stream is still
 SIMH's. The one-step model is kept as the reference for a unit test
 (`tb/ref/pdp11_ke11_ref.sv`); `tests/ke11.s` checks the unit against SIMH
-directly. The unit is now 1,638 cells and the whole design 21,401.
+directly. The unit is now 1,638 cells (the whole design was then 21,401).
 
 **Boot lockstep** (`scripts/unix_lockstep.py`). SIMH steps 30 million times
 in chunks of 250,000 with its history cleared between chunks, which records
@@ -110,6 +111,18 @@ prints the console like SIMH's default 7P mode: UNIX sends fill characters
 
 The 2008 disk images lack `/usr/lib/crt0.o`, which `cc` links into every
 program; the session types it from the restoration's `src/lib/crt0.s`.
+
+**Terminals.** The third stage puts a terminal on DC11 line 0 next to the
+console. On SIMH the line is a raw TCP socket (`attach dci PORT;notelnet`,
+`set dco 7b` as the restoration configures it), driven by `pty_drive.py`;
+on the RTL it is the bench's line port. The console script's `connect 0`
+step dials in once the console shows `:login:`. Connecting earlier hangs
+line 0 on both machines: UNIX's open routine sets DTR and then sleeps
+waiting for carrier, and with a terminal already connected the carrier
+interrupt arrives between the two, so its wakeup is lost. SIMH avoids that
+only because its socket connects late in wall-clock time. Two expect lines
+wait for `echo`'s trailing space and newline: `echo` writes them with a
+separate system call, so a reply typed at once could land between them.
 
 ## Differences from SIMH (by design)
 
@@ -146,7 +159,9 @@ declared complete.
   UNIX boot lockstep.
 * The UNIX session is compared by transcript, not instruction by
   instruction: keys reach SIMH from a pseudo-terminal on wall-clock time.
-* RKDS sector counter, RK11 format mode and DC11 terminals are not modelled
-  or not exercised (A14, A15).
+* RKDS sector counter and RK11 format mode are not modelled (A14). DC11
+  terminals are checked on line 0 only, by transcript; the hang-up path
+  (UNIX clearing DTR on a connected line) and overrun are not exercised by
+  UNIX's session (A15).
 * Double bus errors during a trap push are not tested (A8).
 * Microcycle counts are not KA11 timing (A9).

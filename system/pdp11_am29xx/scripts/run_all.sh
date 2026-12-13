@@ -3,7 +3,8 @@
 # SIMH_PDP11), the KE11-A unit test against its reference model, the device
 # tests, DEC's MAINDEC-CQKC instruction exerciser,
 # the paper-tape tests (DEC Absolute Loader loading CQKC, a tape copy), the
-# random-program sweep, First Edition UNIX (boot lockstep and a C session),
+# random-program sweep, First Edition UNIX (boot lockstep, a C session, a
+# terminal on a DC11 line),
 # then synthesis.
 set -eu
 SYSTEM=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)

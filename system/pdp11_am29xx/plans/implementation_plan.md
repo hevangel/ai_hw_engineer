@@ -19,7 +19,8 @@ Issue [hevangel/ai_engineer#470](https://github.com/hevangel/ai_engineer/issues/
 | 13 | Bench: disk images with write-back, console expect/send scripts, ticks at given instruction counts, SIMH's 7P console filter; `scripts/abs2img.py` for absolute-loader tapes | done |
 | 14 | UNIX regression `scripts/run_unix.sh`: boot lockstep against SIMH (`scripts/unix_lockstep.py`), C session on both machines (`tests/unix_cc.script`, `scripts/pty_drive.py`) | done |
 | 15 | KE11-A rebuilt as a stepping unit (one 17-bit adder, AC:MQ shift register, SC counter; restoring divide, Booth multiply, one-place shifts) holding the processor while it steps; the one-step model kept as `tb/ref/pdp11_ke11_ref.sv` for the unit test `scripts/run_ke11_unit.sh`; directed test `tests/ke11.s` against SIMH | done |
+| 16 | Terminals on the DC11 lines: modem control (ring, carrier, DTR answer and hang-up), receive with parity and overrun, transmit to the host; bench `--line N SCRIPT OUT` and the console-script step `connect N`; `pty_drive.py` drives SIMH's lines over TCP; UNIX terminal stage in `run_unix.sh` | done |
 
 Not planned: memory management (KT11), EIS/FIS options, DECtape (TC11),
-the LA30/VT05 terminals, terminals on the DC11 lines, multiple-processor
+the LA30/VT05 terminals, multiple-processor
 bus arbitration, NPR cycles interleaved with processor cycles (A13).

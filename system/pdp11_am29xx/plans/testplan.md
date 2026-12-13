@@ -18,6 +18,7 @@ the RTL shares no code with it.
 | Keyboard, clock, console | `run_devices.sh` | expected output | echo, clock priority masking, HALT/CONT/single step/START |
 | First Edition UNIX boot | `run_unix.sh` (`unix_lockstep.py`) | SIMH, per instruction | boot ROM, kernel load from the RF11, start-up, init and login prompt: every instruction's PC/SP/PSW identical, RTL clock ticks placed where SIMH's clock interrupts arrived; both consoles print `:login:` |
 | UNIX C session | `run_unix.sh` (`tests/unix_cc.script`) | SIMH driven by the same script | log in, build `/usr/lib/crt0.o` with ed and as, compile `hello.c` with cc, run it: transcripts identical, `a.out` prints "hello, world" |
+| UNIX DC11 terminal | `run_unix.sh` (`tests/unix_dc11_console.script`, `tests/unix_dc11_line.script`) | SIMH with a TCP terminal on its DC11 line 0, driven by the same scripts | a terminal dials in once UNIX is up, logs in on tty0, writes "hello, console" to the console; the console's user logs in and writes "hello, line" back to tty0; tty0 lists /bin and logs out with control-D, init offers a new login. Console and line transcripts identical (control characters other than NL and TAB dropped) |
 | Synthesis | `run_synth.sh` | Yosys `check` | no errors |
 
 Mutation check: a deliberately wrong SWAB (V not cleared) must make CQKC fail.
