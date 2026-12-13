@@ -123,3 +123,11 @@ boundary. Keep media outside the repository.
 
 Execute the DOS MBR in RAM through relocation to 0600h and active
 partition selection. Read the volume boot record at LBA 17 via INT 13h.
+
+### DOS volume bootstrap
+
+Support track-bounded multisector CHS reads. Run the volume boot code
+and follow both system file name checks to the IBMBIO.COM entry.
+
+Follow IBMBIO through its FAT16 cluster walk, copying the resident code
+down over the initial loader and jumping back to the replaced entry.

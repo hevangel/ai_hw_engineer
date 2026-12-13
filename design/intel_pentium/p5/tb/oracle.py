@@ -92,14 +92,26 @@ def generate(rom, name, response, stop, vga=None, drive=None):
     read = cpu.reg_read
     rows = []
     mask = 0xffff
-    mbr_seen = False
+    entries = 0
+    bio_entries = 0
     for n in range(750000):
         if pc == stop:
-            if not drive or mbr_seen:
-                break
-            assert cpu.mem_read(stop, 512) == drive.image[:512]
-            mbr_seen = True
+            break
+        if drive and pc == 0x7c00:
+            lba = (0, 17)[entries]
+            assert cpu.mem_read(pc, 512) == drive.image[lba*512:(lba+1)*512]
+            entries += 1
+        if drive and pc == 0x61d:
+            assert cpu.mem_read(0x600, 512) == drive.image[:512]
+        if drive and pc == 0x700:
+            if bio_entries == 0:
+                assert cpu.mem_read(0x500, 512) == drive.image[100*512:101*512]
+                assert cpu.mem_read(0x700, 44*512) == drive.image[132*512:176*512]
+            else:
+                assert cpu.mem_read(0x700, 44*512-0x1ef) == drive.image[132*512+0x1ef:176*512]
+            bio_entries += 1
         opcode = cpu.mem_read(pc, 1)[0]
+        start_ip = (pc - (read(x.UC_X86_REG_CS) << 4)) & 0xffff
         events.clear()
         before = len(transactions)
         # Unicorn single-steps REP iterations. Group them into one retirement.
@@ -113,9 +125,9 @@ def generate(rom, name, response, stop, vga=None, drive=None):
                 # words. Intel 241430-004 RET/IRET specifies the saved IP.
                 observed = read(x.UC_X86_REG_IP)
                 if observed != return_ip:
-                    assert observed == (pc & 0xffff)
+                    assert observed == start_ip
                     cpu.reg_write(x.UC_X86_REG_IP, return_ip)
-            if opcode not in (0xf2, 0xf3) or read(x.UC_X86_REG_IP) != (pc & 0xffff):
+            if opcode not in (0xf2, 0xf3) or read(x.UC_X86_REG_IP) != start_ip:
                 break
         else:
             raise RuntimeError("REP did not complete")
@@ -166,8 +178,12 @@ def generate(rom, name, response, stop, vga=None, drive=None):
                 mask = 0xf72a
             elif group != 2:  # NOT preserves all flags
                 mask = 0xffef if group == 0 else 0xff2b
-        elif opcode == 0xf2 and cpu.mem_read(pc+1, 1)[0] == 0xae and len(transactions) > before:
+        elif opcode in (0xf2, 0xf3) and cpu.mem_read(pc+1, 1)[0] in (0xae, 0xa6) and len(transactions) > before:
             mask = 0xffff
+        elif opcode == 0x26 and cpu.mem_read(pc+1, 1)[0] == 0x80:
+            mask = 0xffff
+        elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] == 0xc5:
+            pass  # LDS preserves flags
         elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] == 0x0b:
             mask = 0xffef
         elif opcode == 0x36 and cpu.mem_read(pc+1, 2) == b'\x66\xff':
@@ -176,15 +192,16 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             mask |= 0x801
         elif opcode == 0x23:
             mask = 0xffef
-        elif opcode in (0xd0, 0xd1, 0xd3):
-            count = 1 if opcode != 0xd3 else read(x.UC_X86_REG_CL) & 31
+        elif opcode in (0xd0, 0xd1, 0xd2, 0xd3):
+            count = 1 if opcode < 0xd2 else read(x.UC_X86_REG_CL) & 31
             if count:
                 mask = 0xffef if count == 1 else 0xf7ef
-                if count >= 16:
+                if count >= (8 if opcode == 0xd2 else 16):
                     mask &= ~1
-        elif opcode in (0x28, 0x2b, 0x36, 0x9d, 0, 1, 2, 3, 5, 0x2c, 0x2d, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x80, 0x81, 0x83):
+        elif opcode in (0x28, 0x29, 0x2a, 0x2b, 0x36, 0x9d, 0, 1, 2, 3, 5, 0x2c, 0x2d, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x80, 0x81, 0x83):
             mask = 0xffff
-        elif 0x40 <= opcode <= 0x4f or opcode == 0xfe:
+        elif 0x40 <= opcode <= 0x4f or opcode == 0xfe or (
+                opcode == 0xff and cpu.mem_read(pc+1, 1)[0] & 0x38 == 0):
             mask |= 0x8d4
         event, port, value, size = events[0] if events else (0, 0, 0, 0)
         rows.append((pc if n else 0xfffffff0, opcode, after, cs, ip, regs,
@@ -201,8 +218,7 @@ def generate(rom, name, response, stop, vga=None, drive=None):
     else:
         raise RuntimeError("oracle did not reach expected stop")
     if drive:
-        assert cpu.mem_read(0x600, 512) == drive.image[:512]
-        assert cpu.mem_read(stop, 512) == drive.image[17*512:18*512]
+        assert entries == 2 and bio_entries == 2
     Path(f"work/{name}.mem").write_text(
         "".join(" ".join(f"{v:x}" for v in row) + "\n" for row in transactions))
     Path(f"work/{name}.hex").write_text("".join(f"{b:02x}\n" for b in rom))
@@ -225,7 +241,7 @@ if len(sys.argv) == 4:
     image = Path(sys.argv[3]).read_bytes()
     if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
         sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-    generate(bios, "disk", 0, 0x7c00, vga, Drive(image))
+    generate(bios, "disk", 0, 0x31c0, vga, Drive(image))
     sys.exit(0)
 for name, response in (("cold", 0), ("warm", 13)):
     generate(bios, name, response, 0xf0c47, vga)
@@ -372,3 +388,22 @@ for name, tail in (("divide_zero", "31 db"), ("divide_overflow", "89 da")):
     """ + tail + " f7 f3")
     fixture[0x107:0x107+len(code)] = code
     generate(bytes(fixture), name, 0, 0xf0107 + len(code) - 2)
+
+code = bytes.fromhex("""
+    bb 00 03 c7 07 41 42 c7 47 02 41 43 be 00 03 bf 02 03
+    b9 04 00 fc f3 a6 b9 00 00 f3 a6 fd be 02 03 bf 00 03
+    b9 01 00 f3 a6 fc b0 80 98 01 07 28 07 38 07 2a 07
+    b1 00 d2 e0 b1 08 d2 e0 86 e0 31 d2 b8 07 00
+    c7 87 02 00 03 00 f7 67 02 f7 77 02 f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "volume", 0, 0xf0107 + len(code) - 1)
+
+# The faulting DIV never retires. Check its memory read separately.
+for name, value in (("mem_zero", 0), ("mem_overflow", 1)):
+    code = bytes.fromhex("bb 00 03 ba 01 00 c7 07") + bytes([value, 0, 0xf7, 0x37])
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), name, 0, 0xf0107 + len(code) - 2)
+    with Path(f"work/{name}.mem").open("a") as stream:
+        # Reset jump, MOV BX, MOV DX, MOV [BX].
+        stream.write(f"4 0 300 2 {value:x}\n")

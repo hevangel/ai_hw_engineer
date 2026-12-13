@@ -266,3 +266,21 @@ Add 33 XOR r16,r/m16, 80 /7 CMP byte memory, and repeated MOVSW.
 Accept F2 A5 as an unconditional count-controlled copy for compatibility
 with the DOS MBR and Unicorn. ASSUMPTION: like F3 A5, the F2 encoding
 ignores ZF here. Intel 241430-004 ch. 25 defines REP MOVS with F3.
+
+## DOS volume bootstrap
+
+Follow Intel 241430-004 ch. 25 for PUSH SS, SS-overridden LDS, ES
+byte MOV load and immediate CMP, STOSB without REP, C7 immediate
+stores, CBW, MUL/DIV word memory, ADD 01 and SUB 28 memory, SUB 2A,
+CMP 38, SHL D2 /4, XCHG register bytes and REPE CMPSB. Read the
+destination and source for CMPSB, set flags from DS:SI minus ES:DI,
+and adjust both indices according to DF. Stop on mismatch or exhausted
+CX, with no reads or flag changes at zero count. ASSUMPTION: stall
+read-modify-write operations between accesses and commit flags on
+the completed write. Memory divide errors stop before retirement.
+
+## IBMBIO relocation
+
+Implement SUB 29 and INC FF /0 word memory using the stalled read and
+write sequence. INC preserves CF. See Intel 241430-004 ch. 25. Fetch
+the relocated loader and then the new bytes at the original entry.

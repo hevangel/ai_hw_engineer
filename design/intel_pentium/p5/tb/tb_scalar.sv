@@ -61,8 +61,9 @@ module tb_scalar;
         logic [7:0] cmos_index;
         integer pending, commands, pic_count, attributes, dac_bytes, cells, font_bytes, checksum_reads;
         logic with_vga, vga_returned, disk;
-        integer selections, wakes, eois;
+        integer selections, wakes, eois, bio_entries;
         logic [15:0] ide_ports [4];
+        bio_entries = 0;
         wakes = 0;
         eois = 0;
         ide_ports = '{16'h1f6,16'h176,16'h1ee,16'h16e};
@@ -105,14 +106,10 @@ module tb_scalar;
             while (!retire && !unsupported) begin
                 cycles++;
                 if (cycles > 10000000) $fatal(1, "timeout %s %d", name,n);
-                if (disk && n == count && !ads_n && addr == 29'hf80) begin
-                    if (cs != 0 || ip != 16'h7c00 || gpr[39:32] != 8'h80 || stop != 32'h7c00)
-                        $fatal(1,"bad volume entry");
-                    break;
-                end
                 if (!ads_n && (!cache_n || be_n != 0 ||
                     (addr[31:16] != 16'hffff && addr[31:16] != 16'h000f && addr[31:15] != 17'h18 &&
-                     !(disk && (addr[31:9] == 23'h3 || addr[31:9] == 23'h3e)))))
+                     !(disk && (addr[31:9] == 23'h3 || addr[31:9] == 23'h4 ||
+                                addr[31:9] == 23'h18 || addr[31:9] == 23'h3e || addr[31:9] == 23'h3f)))))
                     $fatal(1, "bad ROM read %h", addr);
                 for (int i=0; i<8; i++)
                     data_in[8*i +: 8] = addr[31:16] == 16'hffff ? rom[{addr[15:3],i[2:0]}] : ram[{addr[19:3],i[2:0]}];
@@ -188,9 +185,7 @@ module tb_scalar;
                         if (!disk || op != 8'hf3 || port != 16'h1f0 || io_size != 2 ||
                             io_write || ata_command == 0 || stalled != 3)
                             $fatal(1,"invalid PIO transfer");
-                        ata_index++;
-                        pio_words++;
-                        if (ata_index == 256) ata_command = 0;
+                        finish_word();
                         stalled = 0;
                     end
                     tick();
@@ -201,12 +196,10 @@ module tb_scalar;
             end
             if (n == count) begin
                 if (disk) begin
-                    if (identifies != 1 || reads != 2 || pio_words != 768 || ata_command != 0 ||
-                        ads_n || addr != 29'hf80 || sector[0] != stop_op) $fatal(1,"missing volume fetch");
-                    for (int j=0;j<512;j++)
-                        if (ram[32'h7c00+j] != sector[j]) $fatal(1,"volume byte %d",j);
+                    if (identifies != 1 || reads != 23 || pio_words != 130*256 ||
+                        ata_command != 0 || bio_entries != 2 || cs != 16'h70 || ip != 16'h2ac0)
+                        $fatal(1,"incomplete IBMBIO relocation");
                     $fclose(disk_fd);
-                    break;
                 end
                 if (stop_op == 8'hf4) begin
                     if (!retire || op != stop_op || pc != stop || unsupported)
@@ -224,6 +217,9 @@ module tb_scalar;
                 end
                 if (!unsupported || retire || pc != stop || op != stop_op)
                     $fatal(1, "%s incorrect stop at %h op=%h", name,pc,op);
+                if ((name == "mem_zero" || name == "mem_overflow") &&
+                    (transactions != expected_count + 1 || mem_valid))
+                    $fatal(1,"missing or repeated faulting read");
                 repeat (3) tick();
                 if (!unsupported || retire || pc != stop) $fatal(1,"stop not sticky");
                 break;
@@ -238,12 +234,26 @@ module tb_scalar;
                 (io_valid && (io_write != (event_type == 2) || port != out_port || io_size != expected_size ||
                  (io_write ? io_out : io_in) != out_value || stalled != 3)))
                 $fatal(1,"I/O mismatch %h port %h",pc,port);
-            if (disk && (pc == 32'h7c00 || pc == 32'h61d)) begin
-                if (reads != 1 || pio_words != 512) $fatal(1,"missing MBR");
-                for (int j=0;j<512;j++)
-                    if (ram[(pc == 32'h7c00 ? 32'h7c00 : 32'h600)+j] != sector[j])
-                        $fatal(1,"MBR byte %d",j);
+            if (disk && pc == 32'h7c00) begin
+                if (reads == 1 && pio_words == 512) compare_disk(0,32'h7c00,1);
+                else if (reads == 2 && pio_words == 768) compare_disk(17,32'h7c00,1);
+                else $fatal(1,"unexpected boot sector entry");
             end
+            if (disk && pc == 32'h700) begin
+                if (cs != 16'h70 || ip != 0 || gpr[39:32] != 8'h80)
+                    $fatal(1,"bad IBMBIO entry");
+                if (bio_entries == 0) begin
+                    if (reads != 7 || pio_words != 48*256 || op != 8'hfa)
+                        $fatal(1,"missing volume handoff");
+                    compare_disk(100,32'h500,1);
+                    compare_disk(132,32'h700,44);
+                end else begin
+                    if (op != 8'he9) $fatal(1,"stale IBMBIO entry");
+                    compare_disk(132,32'h700,44,495);
+                end
+                bio_entries++;
+            end
+            if (disk && pc == 32'h61d) compare_disk(0,32'h600,1);
             if (with_vga && pc == 32'hc0146) begin
                 if (vga_returned || next_pc != 32'hfa209 || cells != 16384 ||
                     attributes != 43 || dac_bytes != 768 || font_bytes != 4096)
@@ -365,25 +375,13 @@ module tb_scalar;
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
     endtask
     initial begin
+        string cases [19];
+        cases = '{"cold", "warm", "directed", "stack", "address", "conditions",
+                  "arithmetic", "frames", "palette", "font", "scan", "probe",
+                  "wake", "delay", "volume", "mem_zero", "mem_overflow",
+                  "divide_zero", "divide_overflow"};
         if ($value$plusargs("disk=%s",disk_path)) run("disk",0);
-        else begin
-            run("cold", 0);
-            run("warm", 13);
-            run("directed", 0);
-            run("stack", 0);
-            run("address", 0);
-            run("conditions", 0);
-            run("arithmetic", 0);
-            run("frames", 0);
-            run("palette", 0);
-            run("font", 0);
-            run("scan", 0);
-            run("probe", 0);
-            run("wake", 0);
-            run("delay", 0);
-            run("divide_zero", 0);
-            run("divide_overflow", 0);
-        end
+        else foreach (cases[i]) run(cases[i], cases[i] == "warm" ? 8'd13 : 8'd0);
         $finish;
     end
 endmodule

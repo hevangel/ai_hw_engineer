@@ -23,7 +23,8 @@ writes the F12 boot menu prompt. The harness injects IRQ0 at 55 enabled
 halts. The BIOS advances its clock, reports no bootable device in text
 RAM and halts with IF clear at F000:0C47. The test checks memory and
 port traffic. There is no display controller or timed PIT model. The optional ATA
-fixture also executes the DOS master boot record.
+fixture executes the DOS master boot record, the partition loader and
+the first stage of IBMBIO.COM.
 Data operations use
 a separate stalled memory interface. No 386 or 486 core is instantiated.
 
@@ -65,7 +66,9 @@ Leave `P5_VGA_ROM` unset to exercise the absent-ROM path.
 With both ROM paths set, point `P5_DISK` at an authorized raw disk.
 This fixture expects 615 cylinders, four heads, 17 sectors per track,
 512-byte sectors and a DOS MBR that relocates to 0600h and boots the
-active partition at LBA 17. The image is opened read-only.
+active partition at LBA 17. The checks depend on the PC DOS disk layout
+and file version in the [test report](report/final_report.md). The image
+is opened read-only.
 
 ```sh
 export P5_DISK=/path/to/doom.img
@@ -73,7 +76,7 @@ export P5_DISK=/path/to/doom.img
 ```
 
 The extra run selects the hard disk first and skips the F12 delay.
-It verifies the MBR, its relocated copy and the volume boot sector,
-then stops at the volume's first fetch at 0000:7C00. The disk image
-is external. Generated traces and memory logs can contain disk bytes
+It verifies the MBR, volume loader, root directory and IBMBIO.COM.
+After following the FAT16 chain and relocating the resident code,
+execution reaches 0070:2AC0. The disk image is external. Generated traces and memory logs can contain disk bytes
 and stay under ignored `work/`.

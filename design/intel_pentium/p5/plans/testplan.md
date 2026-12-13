@@ -134,3 +134,17 @@ and the real write's value against the I/O event.
 Compare the first sector before execution and after relocation. Require
 a second read of CHS 0/1/1 and compare the new contents of 7C00h with
 the volume boot sector before executing its first instruction.
+
+Check the LBA 100 root sector, IBMBIO.COM and IBMDOS.COM entries,
+and all 44 sectors from LBA 132 at 0070:0000 against the original
+image. Compare each PIO transfer and the final CS:IP. Validate the
+two earlier sectors before the loader reuses RAM.
+
+Directed cases cover equal, unequal, reverse and zero-count CMPSB,
+memory arithmetic, sign extension, and divide faults with a stalled
+memory operand. For faults compare the one divisor read and require
+a stable stop at the faulting PC with no repeated data request.
+
+At the second 0070:0000 entry, verify the resident image matches the
+disk from byte 01EFh of IBMBIO through its cluster padding. Check
+execution of the new near jump and the following IVT read.

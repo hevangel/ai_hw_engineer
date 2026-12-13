@@ -23,12 +23,12 @@ class Drive:
                 self.data = self.data[:54] + b"5P" + b" " * 38 + self.data[94:]
             elif value == 0x20:
                 count, sector, low, high, device = self.reg[2:7]
-                assert count == 1 and not device & 64
+                assert count > 0 and not device & 64
                 cylinder, head = high * 256 + low, device & 15
-                assert cylinder < 615 and head < 4 and 1 <= sector <= 17
+                assert cylinder < 615 and head < 4 and 1 <= sector <= 18 - count
                 lba = (cylinder * 4 + head) * 17 + sector - 1
-                self.data = self.image[lba*512:(lba+1)*512]
-                assert len(self.data) == 512
+                self.data = self.image[lba*512:(lba+count)*512]
+                assert len(self.data) == 512 * count
             else:
                 raise ValueError(f"Unsupported ATA command {value:#x}")
         elif 0x1f0 <= port < 0x1f7:

@@ -1,4 +1,4 @@
-# P5 ATA and DOS partition handoff milestone
+# P5 DOS volume loader and IBMBIO relocation milestone
 
 Run `design/intel_pentium/p5/scripts/run_all.sh` from the repository root.
 The following checks passed locally with Yosys 0.52 and Verilator 5.048.
@@ -9,7 +9,7 @@ The following checks passed locally with Yosys 0.52 and Verilator 5.048.
 | `run_sim.sh` | Verilator lint clean, [32 combinations](../plans/testplan.md) passed, including consecutive transfers and waits. Partial fill abort and uncached retry passed. |
 | `tb_fetch` via `run_sim.sh` | Passed reset vector, stalled byte output, crossing quadwords and sets, LRU conflicts, fill suppression, redirects and reset invalidation |
 | `run_synth.sh` | Bus controller synthesized to 368 generic cells without ABC. Integrated fetch passed coarse synthesis with four memory cells for tags and data. Scalar integration also passed coarse synthesis. All structural checks reported zero problems. |
-| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 625 instructions across fourteen directed runs. |
+| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 666 instructions across seventeen directed runs. |
 
 See the [setup](../README.md) and [oracle methodology](../plans/testplan.md).
 CMOS port 71h responses 00h and 0Dh take different paths to F000:E0A3.
@@ -57,10 +57,10 @@ during normal execution and PIT scheduling are still open.
 The oracle uses manual-derived INT entry, normalizes PUSHA order and
 checks return IP against the saved stack word as detailed in the test plan.
 
-### DOS master boot record
+### PC DOS disk path
 
 The additional cold run with VGA and a read-only 21,411,840-byte
-DOS disk matched 623,327 instruction retirements and 378,159 data
+DOS disk matched 655,893 instruction retirements and 433,317 data
 transactions. The local image SHA-256 was
 `5f33e86c4609e0a48179fb3c9273f7843863254dad1aad78c1716b7e6a91d378`.
 
@@ -68,12 +68,23 @@ The BIOS issued IDENTIFY and read CHS 0/0/1. At 0000:7C00 the MBR
 executed CLI and relocated 512 bytes to 0600h using F2 A5. The active
 partition read via INT 13h selected CHS 0/1/1. The bench compared the
 original and relocated MBR and all 512 volume bytes with the disk.
-Three PIO transfers delivered 768 words in total under wait states.
-The final far jump reached the volume's first fetch at 0000:7C00,
-opcode EBh. The volume loader has not executed yet. The fixture only
-serves these two sectors and does not implement writes.
+The volume loader compared both IBMBIO.COM and IBMDOS.COM names in
+the root sector at LBA 100. It loaded 44 sectors from LBA 132 at
+0070:0000. The harness verified all 22,528 bytes. The IBMBIO loader
+then read the FAT, followed the cluster chain and replaced the original
+entry code. At the second 0070:0000 entry the bench compared 22,033
+bytes from offset 01EFh of the disk extent. The opcode changed from
+CLI to a near jump to 0070:2AB8. The run reached 0070:2AC0 after
+reading the INT 13h offset. The next instruction is a CS-overridden
+store (2E A3 B0 00).
+
+The primary master accepted one IDENTIFY and 23 CHS read commands.
+These delivered 130 blocks including IDENTIFY, or 33,280 PIO words.
+The fixture models read-only transfers within a track. The disk test
+uses the firmware option to skip the F12 delay.
 
 The testbench supplies I/O and data RAM. Full POST, unified external
 bus arbitration, data cache, dual issue and silicon timing remain open.
 The bounded properties cover bus and decoder control, not execution.
-DOS, Doom, Windows 3.1 and Windows 95 have not run on this P5.
+The DOS command prompt, Doom gameplay and usable Windows 3.1 and
+Windows 95 desktops remain unverified.
