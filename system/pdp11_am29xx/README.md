@@ -35,11 +35,11 @@ in [the specification](spec/spec.md)).
 | Console teletype (KL11) | output and keyboard interrupts, SIMH's 100-count output time |
 | Line clock (KW11-L) | BR6 interrupts from a host tick |
 | Paper tape (PC11) | reader and punch with interrupts; DEC's Absolute Loader loads the CQKC tape identically to SIMH |
-| KE11-A arithmetic element | multiply, divide, normalize, shifts, as SIMH `pdp11_ke.c` |
+| KE11-A arithmetic element | multiply, divide, normalize, shifts, stepping one bit at a time through one 17-bit adder as the 1970 unit did (divide up to 21 cycles, multiply 16, shifts up to 33), holding the processor meanwhile; results as SIMH `pdp11_ke.c` |
 | Disks (RF11, RK11) | RF11 with two RS11 platters and RK11 with an RK05, NPR transfers (the processor is held during a burst), SIMH's seek and rotational timing |
 | DC11 | eight lines, registers and interrupts, no terminals attached |
 | Verilator lint | clean (`-Wall`, documented waivers) |
-| Synthesis | 35,184 cells (KE11-A 15,432, its combinational divider; disks 7,532; DC11 4,548), 288 latch bits (the four slices' A/B latches), 1,613 flip-flops, Yosys 0.33, memory as a stub |
+| Synthesis | 21,401 cells (disks 7,536; DC11 4,548; KE11-A 1,638), 288 latch bits (the four slices' A/B latches), 1,652 flip-flops, Yosys 0.33, memory as a stub |
 | Web front panel | lamps (address, data, IR, PSW), 16 switches, HALT/ENABLE, LOAD ADDR, EXAM, DEP, CONT, START, single instruction, teletype, microcycle waveform, instruction trace |
 | Not built | memory management, EIS/FIS options, DECtape, line printer, terminals on the DC11 lines |
 

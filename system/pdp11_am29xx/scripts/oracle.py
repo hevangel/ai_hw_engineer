@@ -78,7 +78,8 @@ def run_rtl(img, work, maxi, sw, tape=None, punch=False):
 
 def run_simh(words, start, work, maxi, sw, ranges, tape=None, punch=False):
     cmd = work / "simh.cmd"
-    lines = ["set cpu 11/20", f"set cpu history={min(maxi + 10, HIST_MAX)}"]
+    # The RTL always has the KE11-A at 177300; so does SIMH here.
+    lines = ["set cpu 11/20", "set ke enabled", f"set cpu history={min(maxi + 10, HIST_MAX)}"]
     if tape:
         # End of tape sets ERR; SIMH's default also stops the simulator.
         lines += ["set ptr enabled", f"attach ptr {Path(tape).resolve()}", "dep ptr stop_ioe 0"]

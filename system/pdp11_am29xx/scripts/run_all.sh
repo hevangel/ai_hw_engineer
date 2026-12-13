@@ -1,6 +1,7 @@
 #!/bin/sh
 # Full regression: lint, build, directed tests against SIMH (needs
-# SIMH_PDP11), the device tests, DEC's MAINDEC-CQKC instruction exerciser,
+# SIMH_PDP11), the KE11-A unit test against its reference model, the device
+# tests, DEC's MAINDEC-CQKC instruction exerciser,
 # the paper-tape tests (DEC Absolute Loader loading CQKC, a tape copy), the
 # random-program sweep, First Edition UNIX (boot lockstep and a C session),
 # then synthesis.
@@ -13,6 +14,8 @@ O="python3 $SYSTEM/scripts/oracle.py"
 for t in traps ttyint rsv; do
   $O "$SYSTEM/tests/$t.s" | tail -1 | tee /dev/stderr | grep -q PASS
 done
+$O "$SYSTEM/tests/ke11.s" --check 20000-21776 | tail -1 | tee /dev/stderr | grep -q PASS
+sh "$SYSTEM/scripts/run_ke11_unit.sh" 2000000
 sh "$SYSTEM/scripts/run_devices.sh"
 sh "$SYSTEM/scripts/run_cqkc.sh"
 sh "$SYSTEM/scripts/run_ptload.sh"

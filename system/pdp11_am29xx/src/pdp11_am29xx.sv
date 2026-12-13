@@ -85,11 +85,14 @@ module pdp11_am29xx (
 
   `include "pdp11_defs.svh"
 
-  // NPR hold: a disk controller stops the processor clock while it moves a
-  // block (ASSUMPTION A13). hold changes just after a rising edge of clk_i,
-  // while clk_i is high, so cpu_clk has no glitch: it stays high for the
-  // held cycles and the processor's next edge is the first one after.
-  logic hold;
+  // Processor hold: a disk controller stops the processor clock while it
+  // moves a block (NPR, ASSUMPTION A13), and the KE11-A while it steps
+  // through an operation (ASSUMPTION A12). Both holds change only just
+  // after a rising edge of clk_i, while clk_i is high, so cpu_clk has no
+  // glitch: it stays high for the held cycles and the processor's next edge
+  // is the first one after.
+  logic hold, dk_hold, ke_hold;
+  assign hold = dk_hold | ke_hold;
   wire  cpu_clk = clk_i | hold;
 
   pdp11_uc_pkg::pdp11_uc_t uc, uc_rom;
@@ -320,7 +323,8 @@ module pdp11_am29xx (
       .byte_i(bus_byte),
       .wdata_i(y_q),
       .rdata_o(ke_rdata),
-      .hit_o(ke_hit)
+      .hit_o(ke_hit),
+      .hold_o(ke_hold)
   );
 
   pdp11_dc11 dc11 (
@@ -359,7 +363,7 @@ module pdp11_am29xx (
       .rf_req_o(rf_req),
       .rk_ack_i(int_ack && irq_src == 3'd1),
       .rf_ack_i(int_ack && irq_src == 3'd2),
-      .hold_o(hold),
+      .hold_o(dk_hold),
       .dma_addr_o(dma_addr),
       .dma_we_o(dma_we),
       .dma_wdata_o(dma_wdata),

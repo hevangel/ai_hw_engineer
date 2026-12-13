@@ -31,7 +31,7 @@ m792low boot ROM), fetched at test time.
 ## Results
 
 `SIMH_PDP11=.../BIN/pdp11 sh scripts/run_all.sh` ran every row below and
-ended with "regression complete" in 7 min 20 s (wall clock).
+ended with "regression complete" in 6 min 0 s (wall clock).
 
 | Check | Command | Result |
 | --- | --- | --- |
@@ -41,10 +41,12 @@ ended with "regression complete" in 7 min 20 s (wall clock).
 | MAINDEC-CQKC | `sh scripts/run_cqkc.sh` | PASS: OPT.CP = 001402 (KW11-L, console, CPU type 11/20), 3 error-free passes in 12 M microcycles; a separate 200 M-microcycle run completed 56 passes |
 | Absolute Loader loads CQKC from tape vs SIMH | `sh scripts/run_ptload.sh` | 1,741,907 instructions; last 262,144 identical, first 262,000 identical; 6,920 memory words identical; halts at the loader's 157710 HALT |
 | Tape copy vs SIMH | `sh scripts/run_ptload.sh` | 6,929 instructions identical; 300-byte punched tape equals the input |
+| KE11-A vs SIMH | `scripts/oracle.py tests/ke11.s --check 20000-21776` | 1,410 instructions identical; 104 operations (56 operand sets, word and byte writes) and their 312 result words identical |
+| KE11-A stepping unit vs reference | `sh scripts/run_ke11_unit.sh 2000000` | 2,000,000 random and corner-case operations identical (20,000,000 in a longer run); divide 13.3 steps on average, 22 at most; planted divide errors caught |
 | Keyboard, clock, console | `sh scripts/run_devices.sh` | echo, clock, console PASS |
-| First Edition UNIX boot vs SIMH | `sh scripts/run_unix.sh` | 837,261 instructions identical (boot ROM, kernel load from the RF11, start-up, init, login prompt), 97 clock interrupts (the count varies by a few hundred instructions between runs with SIMH's wall-clock ticks); `:login:` on both consoles |
+| First Edition UNIX boot vs SIMH | `sh scripts/run_unix.sh` | 837,237 instructions identical (boot ROM, kernel load from the RF11, start-up, init, login prompt), 98 clock interrupts (the count varies by a few hundred instructions between runs with SIMH's wall-clock ticks); `:login:` on both consoles |
 | UNIX C session vs SIMH | `sh scripts/run_unix.sh` | transcripts identical (59 lines): crt0.o built with ed and as, `cc hello.c`, `a.out` prints "hello, world"; RTL run 116 M microcycles, 3.2 M instructions |
-| Synthesis | `sh scripts/run_synth.sh` | 35,184 cells (KE11-A 15,432, disks 7,532, DC11 4,548), 288 latch bits (the four slices' A/B latches), 1,613 flip-flops, `check` clean, Yosys 0.33 |
+| Synthesis | `sh scripts/run_synth.sh` | 21,401 cells (disks 7,536, DC11 4,548, KE11-A 1,638), 288 latch bits (the four slices' A/B latches), 1,652 flip-flops, `check` clean, Yosys 0.33 |
 | Mutation check | SWAB made to leave V unchanged | CQKC reports an error at VPC 011144; RTL restored |
 
 | Directed test | Covers | Instructions compared |
@@ -70,6 +72,21 @@ and the DONE interrupt land between the same two instructions as SIMH's
 event service. The disks count time as SIMH's `sim_interval` does
 (instructions and idle WAIT passes); the RF11's rotational position is
 `(time / 10) mod 2048` from a prescaler and a counter.
+
+**KE11-A.** The first version did each operation in one combinational
+step (15,432 cells, 44% of the design). It is now built the way the 1970
+unit worked: AC and MQ form a 32-bit shift register, SC counts, an operand
+register holds the divisor or multiplier, and one 17-bit adder/subtractor
+serves every step. Divide checks for overflow through the adder, makes the
+operands positive, runs 16 restoring steps (one quotient bit each) and
+fixes the quotient and remainder signs; an overflowing divide takes one
+hardware step and stops with SC = 15, which is what SIMH reports. Multiply
+is 16 Booth steps; normalize and the shifts move one place per step and
+accumulate the carry and overflow tests as they go. The unit holds the
+processor clock while it steps (A12), so the instruction stream is still
+SIMH's. The one-step model is kept as the reference for a unit test
+(`tb/ref/pdp11_ke11_ref.sv`); `tests/ke11.s` checks the unit against SIMH
+directly. The unit is now 1,638 cells and the whole design 21,401.
 
 **Boot lockstep** (`scripts/unix_lockstep.py`). SIMH steps 30 million times
 in chunks of 250,000 with its history cleared between chunks, which records
@@ -129,8 +146,6 @@ declared complete.
   UNIX boot lockstep.
 * The UNIX session is compared by transcript, not instruction by
   instruction: keys reach SIMH from a pseudo-terminal on wall-clock time.
-* The KE11-A is combinational (A12), most of the synthesized area. A
-  sequential divider would need the processor held for the steps.
 * RKDS sector counter, RK11 format mode and DC11 terminals are not modelled
   or not exercised (A14, A15).
 * Double bus errors during a trap push are not tested (A8).

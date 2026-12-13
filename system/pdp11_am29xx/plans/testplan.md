@@ -13,6 +13,8 @@ the RTL shares no code with it.
 | Instruction set and modes | `run_fuzz.sh 200 300` | SIMH, per instruction | 200 random programs identical (operations, branches, subroutines, JMP, stack, traps, PSW writes, T bit) |
 | Real software | `run_cqkc.sh` | DEC MAINDEC-11-DCQKC self-checks | OPT.CP = 001402 (11/20), ≥ 2 passes, no error reports |
 | Paper tape | `run_ptload.sh` | SIMH, per instruction, and the tape | DEC Absolute Loader loads CQKC (1.74 M instructions) identically; tape copy punches the input byte for byte |
+| KE11-A against SIMH | `oracle.py tests/ke11.s` | SIMH, per instruction | 56 operand sets (DIV signs, remainders, quotient overflow, divide fail, divide by zero; MUL extremes; NOR special cases; LSH/ASH both directions, 32, overflow), word and byte writes (104 operations): every instruction, the 312 result words and the rest of the checked memory identical |
+| KE11-A stepping unit | `run_ke11_unit.sh 2000000` | one-step reference model written from SIMH `pdp11_ke.c` | 2 million random and corner-case operations: AC, MQ, SR, SC identical; a planted divide-overflow or sign error is caught |
 | Keyboard, clock, console | `run_devices.sh` | expected output | echo, clock priority masking, HALT/CONT/single step/START |
 | First Edition UNIX boot | `run_unix.sh` (`unix_lockstep.py`) | SIMH, per instruction | boot ROM, kernel load from the RF11, start-up, init and login prompt: every instruction's PC/SP/PSW identical, RTL clock ticks placed where SIMH's clock interrupts arrived; both consoles print `:login:` |
 | UNIX C session | `run_unix.sh` (`tests/unix_cc.script`) | SIMH driven by the same script | log in, build `/usr/lib/crt0.o` with ed and as, compile `hello.c` with cc, run it: transcripts identical, `a.out` prints "hello, world" |

@@ -18,6 +18,7 @@ Issue [hevangel/ai_engineer#470](https://github.com/hevangel/ai_engineer/issues/
 | 12 | First Edition UNIX devices: KE11-A EAE, DC11 (8 lines), RF11 (2 platters) and RK11 with NPR DMA (processor held during a burst), memory DMA port, installed-memory size input | done |
 | 13 | Bench: disk images with write-back, console expect/send scripts, ticks at given instruction counts, SIMH's 7P console filter; `scripts/abs2img.py` for absolute-loader tapes | done |
 | 14 | UNIX regression `scripts/run_unix.sh`: boot lockstep against SIMH (`scripts/unix_lockstep.py`), C session on both machines (`tests/unix_cc.script`, `scripts/pty_drive.py`) | done |
+| 15 | KE11-A rebuilt as a stepping unit (one 17-bit adder, AC:MQ shift register, SC counter; restoring divide, Booth multiply, one-place shifts) holding the processor while it steps; the one-step model kept as `tb/ref/pdp11_ke11_ref.sv` for the unit test `scripts/run_ke11_unit.sh`; directed test `tests/ke11.s` against SIMH | done |
 
 Not planned: memory management (KT11), EIS/FIS options, DECtape (TC11),
 the LA30/VT05 terminals, terminals on the DC11 lines, multiple-processor

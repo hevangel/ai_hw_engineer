@@ -20,7 +20,11 @@
   vector 070, BR4) and punch (177554-177556, vector 074, BR4).
 * Devices First Edition UNIX needs:
   * KE11-A extended arithmetic element (177300-177316: DIV, AC, MQ, MUL,
-    SC/SR, NOR, LSH, ASH), as SIMH `pdp11_ke.c`.
+    SC/SR, NOR, LSH, ASH), results as SIMH `pdp11_ke.c`. Like the 1970
+    unit it steps one bit at a time through one 17-bit adder, with AC:MQ as
+    a shift register and SC counting: divide 16 restoring steps (up to 21
+    cycles with the overflow check and sign fix-ups), multiply 16 Booth
+    steps, normalize and shifts one place per step (up to 33 cycles).
   * RF11 fixed-head disk with two RS11 platters (177460-177476, vector 204,
     BR5; 524,288 words), as SIMH `pdp11_rf.c`.
   * RK11 with an RK05 on drive 0 (177400-177412, vector 220, BR5;
@@ -30,7 +34,7 @@
     connected.
   * The disks move data by direct memory access (NPR): the controller
     holds the processor clock and transfers the whole word count through a
-    memory port (A13).
+    memory port (A13). The KE11-A uses the same hold while it steps (A12).
 * Behavioural reference: SIMH 4 `PDP11` with `set cpu 11/20`
   (`pdp11_cpu.c`, `pdp11_stddev.c`, `pdp11_pt.c`). Where SIMH departs from
   the hardware and DEC's own diagnostic proves it, the hardware wins and the
@@ -91,7 +95,7 @@
 | A9 | Microcycle counts per instruction are a property of this microcode, not of KA11 timing; only instruction-count timing is compared. |
 | A10 | The I/O page contains only the listed registers; every other I/O-page address times out. |
 | A11 | PC11 semantics follow SIMH `pdp11_pt.c`: the reader reports ERR at end of tape or with no tape; the punch sets DONE (and ERR when no tape is attached) on completion; enabling IE with DONE or ERR set requests an interrupt. |
-| A12 | A KE11-A operation completes within the bus write that starts it (SIMH completes it at once), so the processor never sees the unit busy. The real KE11-A stretched the bus cycle while it stepped; here the arithmetic is combinational. |
+| A12 | While the KE11-A steps through an operation it holds the processor clock, as the real unit stretched the Unibus cycle that started it. No instruction or device count passes during the steps, so the instruction stream matches SIMH, which completes the operation at once. Results (AC, MQ, SC, SR) are SIMH's, including the divide that overflows after one step with SC = 15. |
 | A13 | A disk transfer holds the processor (its clock is gated) while the whole word count moves, then sets DONE, so the burst and the interrupt fall between two counts as in SIMH's event service. A real NPR device interleaves its bus cycles with the processor's. |
 | A14 | RKDS reports sector counter 0 (SIMH draws it from `rand()`); the RK11 format and inhibit-increment modes are not modelled; drives 1-7 are present but not attached. First Edition UNIX uses none of these. |
 | A15 | The DC11 lines have no terminals; the paths that need a connection (ring, carrier, received characters) are never exercised. UNIX initialises them but no terminal ever answers. |
