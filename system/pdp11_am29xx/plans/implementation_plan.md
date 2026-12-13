@@ -20,7 +20,8 @@ Issue [hevangel/ai_engineer#470](https://github.com/hevangel/ai_engineer/issues/
 | 14 | UNIX regression `scripts/run_unix.sh`: boot lockstep against SIMH (`scripts/unix_lockstep.py`), C session on both machines (`tests/unix_cc.script`, `scripts/pty_drive.py`) | done |
 | 15 | KE11-A rebuilt as a stepping unit (one 17-bit adder, AC:MQ shift register, SC counter; restoring divide, Booth multiply, one-place shifts) holding the processor while it steps; the one-step model kept as `tb/ref/pdp11_ke11_ref.sv` for the unit test `scripts/run_ke11_unit.sh`; directed test `tests/ke11.s` against SIMH | done |
 | 16 | Terminals on the DC11 lines: modem control (ring, carrier, DTR answer and hang-up), receive with parity and overrun, transmit to the host; bench `--line N SCRIPT OUT` and the console-script step `connect N`; `pty_drive.py` drives SIMH's lines over TCP; UNIX terminal stage in `run_unix.sh` | done |
+| 17 | TC11 DECtape with a TU56 (units 0, 1): SIMH's commands, errors, motion and timing; position counters and serial divider instead of a multiplier; NPR data; events at the processor's service check; bench `--dt N FILE`, oracle `--dt`, `scripts/mkdt.py`; directed test `tests/tc11.s` (`run_tc11.sh`); UNIX `tap` stage in `run_unix.sh` (`pty_drive.py --quit` flushes SIMH's tape) | done |
 
-Not planned: memory management (KT11), EIS/FIS options, DECtape (TC11),
+Not planned: memory management (KT11), EIS/FIS options,
 the LA30/VT05 terminals, multiple-processor
 bus arbitration, NPR cycles interleaved with processor cycles (A13).

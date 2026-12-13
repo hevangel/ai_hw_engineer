@@ -36,6 +36,15 @@
     character sets DONE (OVR if DONE was still set) and PAR for odd
     parity. The terminals sit on the host side of a port per line
     (connect, receive strobe, transmit strobe, hang-up strobe).
+* DECtape (beyond what the boot needs; UNIX's `tap` uses it):
+  * TC11 control (177340-177350, vector 214, BR6) with one TU56 dual
+    transport (units 0 and 1), as SIMH `pdp11_tc.c`: search, read, write,
+    read all and write all in both directions, the error bits, motion with
+    SIMH's acceleration (30,000 counts), deceleration (40,000) and line
+    time (12 counts), end zones and running off the reel. Positions follow
+    SIMH's equations through incremental counters and a serial divider (no
+    multiplier); data moves by NPR one word per word time (A17-A19). The
+    tape images sit on the host side of a word port.
   * The disks move data by direct memory access (NPR): the controller
     holds the processor clock and transfers the whole word count through a
     memory port (A13). The KE11-A uses the same hold while it steps (A12).
@@ -60,7 +69,7 @@
   suppressed and the sequencer is forced to the ABORT word, which starts
   the trap through 004.
 * Interrupts are sampled between instructions, after trap requests, in
-  priority order KW11-L (BR6), RK11 then RF11 (BR5), then TTI, TTO, PTR,
+  priority order KW11-L then TC11 (BR6), RK11 then RF11 (BR5), then TTI, TTO, PTR,
   PTP, DC11 receive, DC11 transmit (BR4), each against the processor
   priority PSW[7:5]; SIMH's order.
 
@@ -104,3 +113,6 @@
 | A14 | RKDS reports sector counter 0 (SIMH draws it from `rand()`); the RK11 format and inhibit-increment modes are not modelled; drives 1-7 are present but not attached. First Edition UNIX uses none of these. |
 | A15 | Host-side terminals are always ready to accept output (SIMH's transmit flow control never stalls a line), and characters arrive at a pace the host chooses, not on SIMH's polling schedule. A received character or connection change that arrives while the processor is reading or writing a DC11 register waits one cycle. |
 | A16 | Simulated time starts at 16667 counts, SIMH's value when the first instruction runs (its clock set-up advances the time by 1/60 s), so the RF11 platter starts at the same rotational position and the boot ROM's first transfer finishes on the same instruction. |
+| A17 | The TC11 has one TU56 (units 0 and 1); units 2-7 read as not attached (select error), as SIMH's are with nothing attached. No write lock. A unit that runs off the reel reads as not attached until power-up. |
+| A18 | The TC11 motion counters stop at the longest acceleration (2,500 lines) and deceleration (3,333 lines); SIMH's equations are never asked for longer ones, since each motion ends with an event at exactly that time. A read stores 0 in TCST's extended-data bits (SIMH takes them from the buffer word indexed by the memory address, 0 in 16-bit format). |
+| A19 | A TC11 event that falls due during an instruction is processed while the processor sits at its service check before the next fetch, so a poll in that instruction sees the old state and an interrupt the event raises is taken before the next fetch, as in SIMH's loop. (The disks finish in the cycle after the count; UNIX does not poll them, so it does not show.) |

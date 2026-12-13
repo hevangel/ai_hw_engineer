@@ -44,10 +44,12 @@ ended with "regression complete" in 6 min 0 s (wall clock).
 | KE11-A vs SIMH | `scripts/oracle.py tests/ke11.s --check 20000-21776` | 1,410 instructions identical; 104 operations (56 operand sets, word and byte writes) and their 312 result words identical |
 | KE11-A stepping unit vs reference | `sh scripts/run_ke11_unit.sh 2000000` | 2,000,000 random and corner-case operations identical (20,000,000 in a longer run); divide 13.3 steps on average, 22 at most; planted divide errors caught |
 | Keyboard, clock, console | `sh scripts/run_devices.sh` | echo, clock, console PASS |
-| First Edition UNIX boot vs SIMH | `sh scripts/run_unix.sh` | 837,237 instructions identical (boot ROM, kernel load from the RF11, start-up, init, login prompt), 98 clock interrupts (the count varies by a few hundred instructions between runs with SIMH's wall-clock ticks); `:login:` on both consoles |
+| First Edition UNIX boot vs SIMH | `sh scripts/run_unix.sh` | 837,230 instructions identical (boot ROM, kernel load from the RF11, start-up, init, login prompt), 98 clock interrupts (the count varies by a few hundred instructions between runs with SIMH's wall-clock ticks); `:login:` on both consoles |
 | UNIX C session vs SIMH | `sh scripts/run_unix.sh` | transcripts identical (59 lines): crt0.o built with ed and as, `cc hello.c`, `a.out` prints "hello, world"; RTL run 116 M microcycles, 3.2 M instructions |
 | UNIX DC11 terminal vs SIMH | `sh scripts/run_unix.sh` | console (29 lines) and line 0 (66 lines) transcripts identical: login on tty0, messages both ways between tty0 and the console, `ls /bin`, logout and a new login; RTL run 194 M microcycles, 2.4 M instructions |
-| Synthesis | `sh scripts/run_synth.sh` | 22,829 cells (disks 7,538, DC11 5,982, KE11-A 1,638), 288 latch bits (the four slices' A/B latches), 1,812 flip-flops, `check` clean, Yosys 0.33 |
+| TC11 DECtape vs SIMH | `sh scripts/run_tc11.sh` | 1,480,126 instructions; the last 262,144 identical (a separate chunked run: all identical); per-step records and checked memory identical; both tape images identical |
+| UNIX DECtape vs SIMH | `sh scripts/run_unix.sh` | `tap rc`, `tap t`, `tap x` on a blank tape: transcripts identical (43 lines), tape images identical (30 blocks) |
+| Synthesis | `sh scripts/run_synth.sh` | 53,033 cells (TC11 30,076, disks 7,574, DC11 5,984, KE11-A 1,646), 288 latch bits (the four slices' A/B latches), 2,346 flip-flops, `check` clean, Yosys 0.33 |
 | Mutation check | SWAB made to leave V unchanged | CQKC reports an error at VPC 011144; RTL restored |
 
 | Directed test | Covers | Instructions compared |
@@ -67,7 +69,7 @@ address so the program continues.
 ## First Edition UNIX
 
 The devices UNIX needs follow SIMH's sources: the KE11-A (A12), RF11 and
-RK11 (A13, A14) and DC11 (A15). A disk transfer holds the processor's clock
+RK11 (A13, A14) and DC11 (A15); the TC11 DECtape (A17-A19) goes beyond them for `tap`. A disk transfer holds the processor's clock
 and moves the whole word count through a second memory port, so the burst
 and the DONE interrupt land between the same two instructions as SIMH's
 event service. The disks count time as SIMH's `sim_interval` does
@@ -124,6 +126,25 @@ only because its socket connects late in wall-clock time. Two expect lines
 wait for `echo`'s trailing space and newline: `echo` writes them with a
 separate system call, so a reply typed at once could land between them.
 
+**DECtape.** The TC11 (A17-A19) follows SIMH's `pdp11_tc.c`, which models
+the tape by position in lines and schedules an event for the next thing that
+happens on a unit. The RTL keeps the same state per unit and the same
+equations without a multiplier. Counters advance with the instruction count
+since the position was last brought up to date: lines at speed (one per 12
+counts), and the two acceleration and deceleration quotients, each a
+quotient and remainder stepped by the numerator's increment. A serial
+divider turns the line into a block (10 steps by 1,596) and a word (9 steps
+by 6). While the control works it holds the processor, as the disks do.
+Getting the tape timing to match SIMH needed one more rule (A19). SIMH
+processes due events at the top of its instruction loop, so an event that
+falls due during an instruction lands after it. The TC11 therefore starts a
+tape event only while the processor waits at its service check before the
+next fetch. `tests/tc11.s` records how many 3-instruction polling passes
+each step takes, so a one-count shift shows up as a different record. The
+fourth UNIX stage runs `tap` on a blank tape. SIMH is told to quit at the
+end (`pty_drive.py --quit`) so it writes its tape back, and the two tape
+images are compared byte for byte.
+
 ## Differences from SIMH (by design)
 
 * **Condition codes on an aborted write (A2).** SIMH sets N/Z/V/C before the
@@ -147,6 +168,18 @@ declared complete.
   tape-copy comparison caught it: with two completions due close together
   the RTL took the punch interrupt one instruction before SIMH. WAIT now
   idles one count per pass with the service check placed as in the fetch.
+* TC11 events fired in the cycle after the count that made them due, one
+  instruction before SIMH processes them. The directed tape test caught it:
+  a status poll saw DONE one pass early after a forward write. Events now
+  start at the service check (A19).
+* The TC11 checksum loop started its pipelined tape-port reads one word
+  late, so the read-all checksum word covered words 1-256 of the block
+  instead of 0-255. The final-memory comparison of the reverse read-all
+  buffer caught it.
+* Test-program fault: the byte-write step used `MOVB (R1)+`, which steps R1
+  by one byte, so the table walk took an odd-address trap halfway through
+  and half the steps never ran. Both machines agreed, so it surfaced only as
+  an empty second tape image.
 * Generator faults, not RTL faults: a subroutine body could overwrite its
   own link register, JSR/JMP with (R)+ jumped two bytes off, mid-instruction
   trap returns hit the A2 difference, and SUB was classed as a byte
@@ -159,9 +192,28 @@ declared complete.
   UNIX boot lockstep.
 * The UNIX session is compared by transcript, not instruction by
   instruction: keys reach SIMH from a pseudo-terminal on wall-clock time.
+* The boot lockstep places SIMH's wall-clock ticks by instruction number.
+  When a tick ends a WAIT while a device completion is pending, the
+  number of idle passes before it is unknown, and the completion can move.
+  This was seen once in about five runs (console output 14 instructions
+  apart), so `unix_lockstep.py` repeats a failed run with fresh ticks, up
+  to three attempts. SIMH's `set clock nocalibrate` does not fix it: the
+  tick period becomes fixed but its phase still depends on the host.
 * RKDS sector counter and RK11 format mode are not modelled (A14). DC11
   terminals are checked on line 0 only, by transcript; the hang-up path
   (UNIX clearing DTR on a connected line) and overrun are not exercised by
   UNIX's session (A15).
+* DECtape: only units 0 and 1 exist (A17). Write lock, and SIMH's
+  extended-data bits on reads (A18), are not modelled. The directed test
+  compares the whole trace with SIMH only in a separate chunked run; the
+  regression compares the last 262,144 instructions, the per-step records
+  (polling counts and registers) and the tape images.
+* The TC11 is large for what it does (30,076 cells, 534 flip-flops,
+  13,000 of the cells multiplexers): SIMH's procedures (the TCCM write,
+  the tape service, the position update) are written as one-cycle
+  procedures over per-unit arrays, inlined at each call. A real TC11 steps
+  through this work; folding it into a sequenced single datapath with the
+  unit's state loaded into working registers would shrink it a lot. The
+  behaviour is verified; the size is not yet realistic.
 * Double bus errors during a trap push are not tested (A8).
 * Microcycle counts are not KA11 timing (A9).

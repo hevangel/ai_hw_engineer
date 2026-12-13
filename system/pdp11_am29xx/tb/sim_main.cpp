@@ -6,6 +6,7 @@
 //                [--tape FILE] [--punch FILE] [--kbd TEXT] [--kbd-every MICROCYCLES] [--tick-every N] [--tty-fast]
 //                [--fst FILE [--fst-cycles N]] [--memk K] [--rf FILE [--rf-platters N]]
 //                [--rk FILE] [--script FILE] [--tick-insts FILE] [--line N SCRIPT OUT]...
+//                [--dt N FILE]...
 // Server mode (--server): one command per line on stdin, one JSON object per
 // line on stdout; used by the web front panel (host/server.py).
 //
@@ -53,6 +54,14 @@ struct Machine {
   std::vector<uint16_t> disk[2];
   std::string disk_path[2];
   bool disk_dirty[2] = {false, false};
+  // DECtape images (--dt N FILE), SIMH's 16-bit format: 578 blocks of 256
+  // words, buffered as 18-bit words; written back up to the high-water
+  // mark (whole blocks) when anything was written, as SIMH's dt_flush.
+  static constexpr size_t DT_WORDS = 578 * 256;
+  std::vector<uint32_t> dt[8];
+  std::string dt_path[8];
+  size_t dt_hw[8] = {};
+  bool dt_dirty[8] = {};
   // Console script: "expect TEXT" waits until TEXT appears in the output
   // after the previous match, "send TEXT" queues keys (\n is RETURN,
   // \^X is control-X).
@@ -204,6 +213,18 @@ struct Machine {
       auto &d = disk[top->dsk_unit_o];
       if (top->dsk_addr_o < d.size()) { d[top->dsk_addr_o] = top->dsk_wdata_o; disk_dirty[top->dsk_unit_o] = true; }
     }
+    if (top->tap_we_o) {
+      unsigned u = top->tap_unit_o;
+      if (!dt[u].empty() && top->tap_addr_o < DT_WORDS) {
+        dt[u][top->tap_addr_o] = top->tap_wdata_o;
+        dt_dirty[u] = true;
+        if (top->tap_addr_o + 1 > dt_hw[u]) dt_hw[u] = top->tap_addr_o + 1;
+      }
+    }
+    if (top->tap_rd_o) {
+      unsigned u = top->tap_unit_o;
+      top->tap_rdata_i = (!dt[u].empty() && top->tap_addr_o < DT_WORDS) ? dt[u][top->tap_addr_o] : 0;
+    }
     if (top->dsk_rd_o) {
       auto &d = disk[top->dsk_unit_o];
       top->dsk_rdata_i = top->dsk_addr_o < d.size() ? d[top->dsk_addr_o] : 0;
@@ -339,7 +360,35 @@ struct Machine {
     return true;
   }
 
+  bool attach_dt(unsigned u, const std::string &path) {
+    dt[u].assign(DT_WORDS, 0);
+    dt_path[u] = path;
+    FILE *fd = std::fopen(path.c_str(), "rb");
+    size_t n = 0;
+    if (fd) {
+      std::vector<uint16_t> w(DT_WORDS, 0);
+      n = std::fread(w.data(), 2, DT_WORDS, fd);
+      std::fclose(fd);
+      for (size_t i = 0; i < n; i++) dt[u][i] = w[i];
+    }
+    dt_hw[u] = (n + 255) / 256 * 256;
+    return true;
+  }
+
   void detach_all() {
+    for (int u = 0; u < 8; u++) {
+      if (dt_path[u].empty() || !dt_dirty[u] || !dt_hw[u]) continue;
+      // Rewrite from the start, whole blocks up to the high-water mark,
+      // without truncating the file.
+      FILE *fd = std::fopen(dt_path[u].c_str(), "r+b");
+      if (!fd) fd = std::fopen(dt_path[u].c_str(), "wb");
+      if (!fd) { std::perror(dt_path[u].c_str()); continue; }
+      size_t n = (dt_hw[u] + 255) / 256 * 256;
+      std::vector<uint16_t> w(n);
+      for (size_t i = 0; i < n; i++) w[i] = (uint16_t)dt[u][i];
+      std::fwrite(w.data(), 2, n, fd);
+      std::fclose(fd);
+    }
     for (int u = 0; u < 2; u++) {
       if (disk_path[u].empty() || !disk_dirty[u]) continue;
       // Write back up to the last nonzero word, as SIMH leaves a file.
@@ -527,6 +576,10 @@ int main(int argc, char **argv) {
     else if (a == "--rf") rf_path = next();
     else if (a == "--rf-platters") rf_platters = std::atoi(next().c_str());
     else if (a == "--rk") rk_path = next();
+    else if (a == "--dt") {
+      unsigned n = std::strtoul(next().c_str(), nullptr, 0) & 7;
+      m.attach_dt(n, next());
+    }
     else if (a == "--script") script_path = next();
     else if (a == "--line") {
       unsigned n = std::strtoul(next().c_str(), nullptr, 0) & 7;
@@ -562,6 +615,9 @@ int main(int argc, char **argv) {
   if (!rk_path.empty()) m.attach(1, rk_path, (size_t)203 * 2 * 12 * 256);
   m.top->rf_attached_i = !rf_path.empty();
   m.top->rk_attached_i = !rk_path.empty();
+  m.top->dt_att_i = 0;
+  for (unsigned u = 0; u < 8; u++)
+    if (!m.dt_path[u].empty()) m.top->dt_att_i |= 1u << u;
   if (!script_path.empty() && !m.load_script(script_path)) { std::perror(script_path.c_str()); return 2; }
   if (!fst_path.empty()) {
     m.fst = new VerilatedFstC;

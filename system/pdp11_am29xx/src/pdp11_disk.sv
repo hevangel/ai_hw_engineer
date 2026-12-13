@@ -53,7 +53,9 @@ module pdp11_disk #(
     output logic        rf_req_o,
     input  logic        rk_ack_i,
     input  logic        rf_ack_i,
-    // NPR memory port and processor hold
+    // NPR memory port and processor hold; a due transfer waits while
+    // another controller holds the processor (defer_i)
+    input  logic        defer_i,
     output logic        hold_o,
     output logic [14:0] dma_addr_o,           // word address
     output logic        dma_we_o,
@@ -233,7 +235,9 @@ module pdp11_disk #(
       // ------------------------------------------------ transfer engine
       unique case (xs)
         X_IDLE: begin
-          if (rk_busy && now_q >= rk_due) begin
+          if (defer_i) begin
+            // the TC11 has the memory port
+          end else if (rk_busy && now_q >= rk_due) begin
             rk_busy <= 1'b0;
             if (rk_ufunc == F_SEEK) begin
               rkcs <= rkcs | RKCS_SCP;

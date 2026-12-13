@@ -17,6 +17,13 @@ the history: each entry into the clock handler (the address in the 0100
 vector) marks a tick, and the RTL gets its tick (bench --tick-insts) at
 the same instruction count. Every instruction's PC, SP and PSW must then
 agree, and both consoles must have printed the login prompt.
+
+The history cannot show how many idle WAIT passes SIMH made before a tick
+that ends a WAIT, so the RTL takes such a tick after fewer or more passes.
+That matters only when a device completion (such as console output) is
+pending across the tick: the completion then moves by those passes. Such a
+run is repeated with fresh SIMH ticks, up to three attempts; a fault in the
+RTL diverges on every attempt.
 """
 import os
 import shutil
@@ -31,6 +38,17 @@ CHUNK = 250000
 
 
 def main():
+    for attempt in range(1, 4):
+        r = run_once()
+        if r == 0:
+            if attempt > 1:
+                print(f"(passed on attempt {attempt})")
+            return 0
+        print(f"attempt {attempt} failed")
+    return 1
+
+
+def run_once():
     images, work = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
     steps = 30000000
     if "--steps" in sys.argv:

@@ -10,10 +10,14 @@ tb/sim_main.cpp) or a .s source, assembled first with scripts/pdp11asm.py.
 Both machines start with all memory and registers zero and PSW 0.
 
 Usage: SIMH_PDP11=<pdp11> python3 scripts/oracle.py FILE [--max N]
-           [--check LO-HI] [--sw N] [--tape FILE] [--punch] [--quiet]
+           [--check LO-HI] [--sw N] [--tape FILE] [--punch] [--dt FILE]...
+           [--quiet]
 
 --tape mounts a file in the PC11 paper-tape reader of both machines;
---punch fits tape to both punches and compares what they punch.
+--punch fits tape to both punches and compares what they punch;
+--dt mounts a DECtape image (16-bit format) on TC11 unit 0, the next on
+unit 1: each machine gets its own copy, and the copies must be identical
+afterwards.
 """
 import os
 import re
@@ -53,13 +57,14 @@ def ranges_of(words, extra):
     return out + extra
 
 
-def run_rtl(img, work, maxi, sw, tape=None, punch=False):
+def run_rtl(img, work, maxi, sw, tape=None, punch=False, dts=()):
     trace, mem, regf = work / "rtl.trace", work / "rtl.mem", work / "rtl.reg"
     out = subprocess.run([str(SIM), "--image", str(img), "--trace", str(trace),
                           "--memout", str(mem), "--regout", str(regf), "--sw", f"{sw:o}",
                           "--max-insts", str(maxi), "--max-micro", str(maxi * 200 + 10000)]
                          + (["--tape", str(tape)] if tape else [])
-                         + (["--punch", str(work / "rtl.ptp")] if punch else []),
+                         + (["--punch", str(work / "rtl.ptp")] if punch else [])
+                         + [x for u, f in enumerate(dts) for x in ("--dt", str(u), str(f))],
                          capture_output=True, text=True, timeout=1200).stdout
     rows = []
     for line in trace.read_text().splitlines():
@@ -76,13 +81,15 @@ def run_rtl(img, work, maxi, sw, tape=None, punch=False):
     return rows[:maxi], regs, memory, out.strip()
 
 
-def run_simh(words, start, work, maxi, sw, ranges, tape=None, punch=False):
+def run_simh(words, start, work, maxi, sw, ranges, tape=None, punch=False, dts=()):
     cmd = work / "simh.cmd"
     # The RTL always has the KE11-A at 177300; so does SIMH here.
     lines = ["set cpu 11/20", "set ke enabled", f"set cpu history={min(maxi + 10, HIST_MAX)}"]
     if tape:
         # End of tape sets ERR; SIMH's default also stops the simulator.
         lines += ["set ptr enabled", f"attach ptr {Path(tape).resolve()}", "dep ptr stop_ioe 0"]
+    if dts:
+        lines += ["set tc enabled"] + [f"attach tc{u} {Path(f).resolve()}" for u, f in enumerate(dts)]
     if punch:
         (work / "simh.ptp").unlink(missing_ok=True)
         lines += ["set ptp enabled", f"attach ptp {(work / 'simh.ptp').resolve()}"]
@@ -121,13 +128,18 @@ def run_simh(words, start, work, maxi, sw, ranges, tape=None, punch=False):
     return rows, regs, memory, out
 
 
-def compare(img, maxi=20000, sw=0, extra=None, quiet=False, tape=None, punch=False):
+def compare(img, maxi=20000, sw=0, extra=None, quiet=False, tape=None, punch=False, dts=()):
     work = SYSTEM / "work" / "oracle" / str(os.getpid())
     work.mkdir(parents=True, exist_ok=True)
     words, start = load_image(img)
     ranges = ranges_of(words, extra or [])
-    rrows, rregs, rmem, rout = run_rtl(img, work, maxi, sw, tape, punch)
-    srows, sregs, smem, sout = run_simh(words, start, work, maxi, sw, ranges, tape, punch)
+    rdts, sdts = [work / f"rtl{u}.dt" for u in range(len(dts))], [work / f"simh{u}.dt" for u in range(len(dts))]
+    for f, r, s_ in zip(dts, rdts, sdts):
+        data = Path(f).read_bytes()
+        r.write_bytes(data)
+        s_.write_bytes(data)
+    rrows, rregs, rmem, rout = run_rtl(img, work, maxi, sw, tape, punch, rdts)
+    srows, sregs, smem, sout = run_simh(words, start, work, maxi, sw, ranges, tape, punch, sdts)
     errors = []
     tail = ""
     if len(srows) == HIST_MAX and len(rrows) > HIST_MAX:
@@ -161,6 +173,12 @@ def compare(img, maxi=20000, sw=0, extra=None, quiet=False, tape=None, punch=Fal
             errors.append(f"punch output: rtl {len(rp)} bytes, simh {len(sp)} bytes, differ")
         if os.environ.get("ORACLE_PUNCH_OUT"):
             Path(os.environ["ORACLE_PUNCH_OUT"]).write_bytes(rp)
+    for u, (r, s_) in enumerate(zip(rdts, sdts)):
+        rb, sb = r.read_bytes(), s_.read_bytes()
+        if rb != sb:
+            k = next((i for i in range(min(len(rb), len(sb))) if rb[i] != sb[i]), min(len(rb), len(sb)))
+            errors.append(f"DECtape {u}: rtl {len(rb)} bytes, simh {len(sb)} bytes, first difference "
+                          f"at word {k // 2} (block {k // 512}, word {(k // 2) % 256})")
     if not quiet:
         for e in errors[:14]:
             print(e)
@@ -176,7 +194,7 @@ def main():
         print(__doc__)
         sys.exit(2)
     path = Path(args[0])
-    maxi, sw, extra, quiet, tape, punch = 20000, 0, [], False, None, False
+    maxi, sw, extra, quiet, tape, punch, dts = 20000, 0, [], False, None, False, []
     i = 1
     while i < len(args):
         if args[i] == "--max":
@@ -188,6 +206,8 @@ def main():
             extra.append((int(lo, 8), int(hi, 8))); i += 2
         elif args[i] == "--tape":
             tape = args[i + 1]; i += 2
+        elif args[i] == "--dt":
+            dts.append(args[i + 1]); i += 2
         elif args[i] == "--punch":
             punch = True; i += 1
         elif args[i] == "--quiet":
@@ -200,7 +220,7 @@ def main():
         subprocess.run([sys.executable, str(SYSTEM / "scripts/pdp11asm.py"), str(path),
                         str(img)], check=True)
         path = img
-    sys.exit(0 if compare(path, maxi, sw, extra, quiet, tape, punch) else 1)
+    sys.exit(0 if compare(path, maxi, sw, extra, quiet, tape, punch, dts) else 1)
 
 
 if __name__ == "__main__":

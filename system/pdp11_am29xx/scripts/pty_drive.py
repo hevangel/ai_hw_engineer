@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drive SIMH's console, and terminals on its DC11 lines, with scripts.
 
-Usage: pty_drive.py SCRIPT OUT [--line PORT SCRIPT OUT]... -- SIMH_COMMAND...
+Usage: pty_drive.py [--quit] SCRIPT OUT [--line PORT SCRIPT OUT]... -- SIMH_COMMAND...
 
 The console runs through a pseudo-terminal. Each --line connects a socket
 to PORT, where SIMH's DC11 listens without telnet negotiation (SIMH
@@ -15,7 +15,10 @@ waits for TEXT in that terminal's output after its previous match, "send
 TEXT" types TEXT (escapes \\r, \\n, \\t, \\\\, \\^X for control-X), one
 character every 20 ms; other lines are ignored. The scripts run side by
 side. Everything each terminal prints goes to its OUT. Exits 1 if an expect times out
-(PTY_TIMEOUT seconds, default 300).
+(PTY_TIMEOUT seconds, default 300). With --quit, once the scripts are
+done SIMH is stopped (^E) and told to quit, so it writes attached files
+back (a DECtape image is flushed only on detach); what it prints from the
+^E on is left out of OUT.
 """
 import os
 import pty
@@ -122,6 +125,9 @@ class Line(Term):
 def main():
     k = sys.argv.index('--')
     args, cmd = sys.argv[1:k], sys.argv[k + 1:]
+    quit_simh = bool(args) and args[0] == '--quit'
+    if quit_simh:
+        args = args[1:]
     timeout = float(os.environ.get('PTY_TIMEOUT', '300'))
     pid, fd = pty.fork()
     if pid == 0:
@@ -180,8 +186,37 @@ def main():
                 d = b''
             if d:
                 (con if f == fd else next(ln for ln in lines if ln.sock and ln.fd() == f)).feed(d)
-    os.kill(pid, 9)
-    os.waitpid(pid, 0)
+    if quit_simh and status == 0:
+        con.fo.close()
+        os.write(fd, b'\x05')
+        buf, end, sent = b'', time.time() + 30, False
+        while time.time() < end:
+            r, _, _ = select.select([fd], [], [], 0.2)
+            if not r:
+                continue
+            try:
+                d = os.read(fd, 4096)
+            except OSError:
+                d = b''
+            if not d:
+                break                    # SIMH has exited
+            buf += d
+            if not sent and b'sim>' in buf:
+                os.write(fd, b'quit\r')
+                sent = True
+        exited, end = False, time.time() + 5
+        while not exited and time.time() < end:
+            exited = os.waitpid(pid, os.WNOHANG) != (0, 0)
+            if not exited:
+                time.sleep(0.1)
+        if not exited:
+            sys.stderr.write('pty_drive: SIMH did not quit\n')
+            status = 1
+            os.kill(pid, 9)
+            os.waitpid(pid, 0)
+    else:
+        os.kill(pid, 9)
+        os.waitpid(pid, 0)
     for t in terms:
         t.fo.close()
     sys.exit(status)

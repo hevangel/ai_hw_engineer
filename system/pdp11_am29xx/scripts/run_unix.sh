@@ -21,6 +21,10 @@
 #    and logs out; init answers with a fresh login. SIMH's line is a TCP
 #    socket; the RTL's is the bench's line port. Both terminals' transcripts
 #    must match SIMH's.
+# 4. DECtape (tests/unix_tap.script): tap writes two files to a blank tape
+#    on TC11 unit 0, lists it and extracts one back. SIMH is told to quit
+#    at the end so it writes the tape back; the transcripts and the tape
+#    images must match.
 #
 # Usage: sh scripts/run_unix.sh     (needs SIMH_PDP11)
 set -eu
@@ -45,7 +49,7 @@ python3 "$SYSTEM/scripts/unix_lockstep.py" "$IMG" "$W/lock" | tee "$W/lock.log"
 grep -q "^PASS" "$W/lock.log"
 
 # 2. The C session on both machines.
-for d in rtl simh rtl_dc simh_dc; do
+for d in rtl simh rtl_dc simh_dc rtl_tc simh_tc; do
   mkdir -p "$W/$d"
   cp "$IMG/rf0.dsk" "$IMG/rk0.dsk" "$W/$d/"
 done
@@ -130,4 +134,36 @@ for f, want in (('con.tty', 'hello, console \n'), ('line0.tty', 'hello, line \n'
     print(('PASS' if good else 'FAIL') + ' UNIX DC11 terminal: %s identical (%d lines)' % (f, r.count('\n')))
     ok = ok and good
 sys.exit(0 if ok else 1)
+EOP
+
+# 4. DECtape.
+: > "$W/simh_tc/tape.dt"
+: > "$W/rtl_tc/tape.dt"
+sed 's/^set ke enabled$/set ke enabled\nset tc enabled\natt tc0 tape.dt/' \
+    "$W/simh/boot.ini" > "$W/simh_tc/boot.ini"
+(cd "$W/simh_tc" && python3 "$SYSTEM/scripts/pty_drive.py" --quit "$SYSTEM/tests/unix_tap.script" \
+    simh.tty -- "$SIMH" boot.ini) &
+psimh=$!
+(cd "$W/rtl_tc" && "$SYSTEM/work/obj/Vpdp11_am29xx" --image "$W/boot.img" --sw 173700 \
+    --memk 32 --rf rf0.dsk --rf-platters 2 --rk rk0.dsk --dt 0 tape.dt \
+    --script "$SYSTEM/tests/unix_tap.script" \
+    --tick-every 100000 --kbd-every 200000 --tty rtl.tty --max-micro 4000000000 > rtl.out)
+wait $psimh
+cat "$W/rtl_tc/rtl.out"
+python3 - "$W/simh_tc" "$W/rtl_tc" <<'EOP'
+import sys
+def session(p):
+    t = open(p, 'rb').read().decode('latin-1').replace('\r', '')
+    i = t.find(':login:')
+    return t[i:].rstrip() if i >= 0 else ''
+s, r = session(sys.argv[1] + '/simh.tty'), session(sys.argv[2] + '/rtl.tty')
+st, rt = open(sys.argv[1] + '/tape.dt', 'rb').read(), open(sys.argv[2] + '/tape.dt', 'rb').read()
+ok = s != '' and s == r and '/tmp/pw\n/bin/ls\n' in r and 'root::0:/:' in r
+if not ok:
+    import difflib
+    sys.stdout.writelines(difflib.unified_diff(s.splitlines(True), r.splitlines(True), 'simh', 'rtl'))
+tape = st == rt and len(rt) > 0
+print(('PASS' if ok else 'FAIL') + ' UNIX DECtape: transcripts identical (%d lines), tap wrote, listed and extracted' % r.count('\n'))
+print(('PASS' if tape else 'FAIL') + ' UNIX DECtape: tape images identical (%d blocks)' % (len(rt) // 512))
+sys.exit(0 if ok and tape else 1)
 EOP

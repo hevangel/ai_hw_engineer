@@ -70,6 +70,15 @@ module pdp11_am29xx (
     output logic [63:0]  dcl_tx_data_o,
     output logic         dcl_hup_stb_o,
     output logic [2:0]   dcl_hup_line_o,
+    // DECtape images (TC11 units 0-1); a read is answered on tap_rdata_i
+    // in the next cycle.
+    input  logic [7:0]   dt_att_i,
+    output logic [2:0]   tap_unit_o,
+    output logic [17:0]  tap_addr_o,
+    output logic         tap_rd_o,
+    output logic         tap_we_o,
+    output logic [17:0]  tap_wdata_o,
+    input  logic [17:0]  tap_rdata_i,
     // Architectural state for the panel and the oracle.
     output logic [15:0]  ir_o,
     output logic [15:0]  mar_o,
@@ -96,12 +105,13 @@ module pdp11_am29xx (
 
   // Processor hold: a disk controller stops the processor clock while it
   // moves a block (NPR, ASSUMPTION A13), and the KE11-A while it steps
-  // through an operation (ASSUMPTION A12). Both holds change only just
+  // through an operation (ASSUMPTION A12), and the TC11 while it acts on a
+  // command or a tape event. The holds change only just
   // after a rising edge of clk_i, while clk_i is high, so cpu_clk has no
   // glitch: it stays high for the held cycles and the processor's next edge
   // is the first one after.
-  logic hold, dk_hold, ke_hold;
-  assign hold = dk_hold | ke_hold;
+  logic hold, dk_hold, ke_hold, tc_hold;
+  assign hold = dk_hold | ke_hold | tc_hold;
   wire  cpu_clk = clk_i | hold;
 
   pdp11_uc_pkg::pdp11_uc_t uc, uc_rom;
@@ -201,11 +211,17 @@ module pdp11_am29xx (
   logic        rd_acc, wr_acc, word_acc, mem_sel, io_page, io_hit, psw_sel, sr_sel;
   logic        odd_abort, nxm_abort;
   logic [15:0] mem_rdata, dev_rdata, io_rdata, rd16;
-  logic        dev_hit, ke_hit, dc_hit, dk_hit;
-  logic [15:0] ke_rdata, dc_rdata, dk_rdata;
-  logic [14:0] dma_addr;
-  logic [15:0] dma_wdata, dma_rdata;
-  logic        dma_we;
+  logic        dev_hit, ke_hit, dc_hit, dk_hit, tc_hit;
+  logic [15:0] ke_rdata, dc_rdata, dk_rdata, tc_rdata;
+  logic [14:0] dma_addr, dk_dma_addr, tc_dma_addr;
+  logic [15:0] dma_wdata, dma_rdata, dk_dma_wdata, tc_dma_wdata;
+  logic        dma_we, dk_dma_we, tc_dma_we;
+  // One NPR memory port: the disks or the TC11, whichever holds the
+  // processor (the TC11 waits while a disk transfers, and a disk waits
+  // while the TC11 works).
+  assign dma_addr = tc_hold ? tc_dma_addr : dk_dma_addr;
+  assign dma_we = tc_hold ? tc_dma_we : dk_dma_we;
+  assign dma_wdata = tc_hold ? tc_dma_wdata : dk_dma_wdata;
   // Bus strobes to devices, held off while the processor is held.
   wire bus_rd = rd_acc && io_page && !kill && !hold;
   wire bus_we = wr_acc && io_page && !kill && !hold;
@@ -223,7 +239,7 @@ module pdp11_am29xx (
   assign psw_sel = (mar_q == 16'o177776);
   assign sr_sel = (mar_q[15:1] == 15'(16'o177570 >> 1));
   // ASSUMPTION A10: any other I/O-page address times out.
-  assign io_hit = psw_sel || sr_sel || dev_hit || ke_hit || dc_hit || dk_hit;
+  assign io_hit = psw_sel || sr_sel || dev_hit || ke_hit || dc_hit || dk_hit || tc_hit;
   assign odd_abort = (rd_acc || wr_acc) && word_acc && mar_q[0];
   assign nxm_abort = (rd_acc || wr_acc) && !odd_abort &&
                      (io_page ? !io_hit : !mem_sel);
@@ -234,6 +250,7 @@ module pdp11_am29xx (
     if (ke_hit) io_rdata = ke_rdata;
     if (dc_hit) io_rdata = dc_rdata;
     if (dk_hit) io_rdata = dk_rdata;
+    if (tc_hit) io_rdata = tc_rdata;
     if (psw_sel) io_rdata = {8'd0, psw_q};
     if (sr_sel) io_rdata = sw_i;
   end
@@ -269,17 +286,19 @@ module pdp11_am29xx (
   logic [2:0] irq_level, io_level;
   logic [7:0] irq_vec, io_vec;
   logic       int_ok, int_ack, bus_reset;
-  logic       rk_req, rf_req, dci_req, dco_req;
+  logic       rk_req, rf_req, dci_req, dco_req, tc_req;
   logic [7:0] dci_vec, dco_vec;
-  logic [2:0] irq_src;          // 0 io, 1 rk, 2 rf, 3 dci, 4 dco
+  logic [2:0] irq_src;          // 0 io, 1 rk, 2 rf, 3 dci, 4 dco, 5 tc
 
-  // Request priority (SIMH's order): the clock at BR6; RK then RF at BR5;
+  // Request priority (SIMH's order): the clock, then the TC11 at BR6; RK
+  // then RF at BR5;
   // the console and paper tape, then the DC11 receivers and transmitters,
   // at BR4.
   always_comb begin
     irq_level = io_level; irq_vec = io_vec; irq_src = 3'd0;
     if (io_level != 3'd6) begin
-      if (rk_req) begin irq_level = 3'd5; irq_vec = 8'o220; irq_src = 3'd1; end
+      if (tc_req) begin irq_level = 3'd6; irq_vec = 8'o214; irq_src = 3'd5; end
+      else if (rk_req) begin irq_level = 3'd5; irq_vec = 8'o220; irq_src = 3'd1; end
       else if (rf_req) begin irq_level = 3'd5; irq_vec = 8'o204; irq_src = 3'd2; end
       else if (io_level == 3'd0) begin
         if (dci_req) begin irq_level = 3'd4; irq_vec = dci_vec; irq_src = 3'd3; end
@@ -380,10 +399,11 @@ module pdp11_am29xx (
       .rf_req_o(rf_req),
       .rk_ack_i(int_ack && irq_src == 3'd1),
       .rf_ack_i(int_ack && irq_src == 3'd2),
+      .defer_i(tc_hold),
       .hold_o(dk_hold),
-      .dma_addr_o(dma_addr),
-      .dma_we_o(dma_we),
-      .dma_wdata_o(dma_wdata),
+      .dma_addr_o(dk_dma_addr),
+      .dma_we_o(dk_dma_we),
+      .dma_wdata_o(dk_dma_wdata),
       .dma_rdata_i(dma_rdata),
       .rf_attached_i(rf_attached_i),
       .rk_attached_i(rk_attached_i),
@@ -393,6 +413,37 @@ module pdp11_am29xx (
       .dsk_we_o(dsk_we_o),
       .dsk_wdata_o(dsk_wdata_o),
       .dsk_rdata_i(dsk_rdata_i)
+  );
+
+  pdp11_tc11 tc11 (
+      .clk_i(clk_i),
+      .rst_n_i(rst_n_i),
+      .bus_reset_i(bus_reset),
+      .addr_i(mar_q),
+      .rd_i(bus_rd),
+      .we_i(bus_we),
+      .byte_i(bus_byte),
+      .wdata_i(y_q),
+      .rdata_o(tc_rdata),
+      .hit_o(tc_hit),
+      .count_i(bus_count),
+      .svc_i(uc.cc == CC_SERVICE),
+      .req_o(tc_req),
+      .ack_i(int_ack && irq_src == 3'd5),
+      .defer_i(dk_hold),
+      .hold_o(tc_hold),
+      .mem_bytes_i(mem_bytes_i),
+      .dma_addr_o(tc_dma_addr),
+      .dma_we_o(tc_dma_we),
+      .dma_wdata_o(tc_dma_wdata),
+      .dma_rdata_i(dma_rdata),
+      .att_i(dt_att_i),
+      .tap_unit_o(tap_unit_o),
+      .tap_addr_o(tap_addr_o),
+      .tap_rd_o(tap_rd_o),
+      .tap_we_o(tap_we_o),
+      .tap_wdata_o(tap_wdata_o),
+      .tap_rdata_i(tap_rdata_i)
   );
 
   // ------------------------------------------------------------ traps
