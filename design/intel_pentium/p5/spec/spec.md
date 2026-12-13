@@ -418,3 +418,19 @@ applies to both pointer reads, even with BP addressing.
 TEST AX,imm16 sets SF, ZF and PF from the masked word, clears OF
 and CF and leaves AX unchanged. PUSH ES:[m16] reads through ES
 before decrementing SP and writing through SS (Intel 241430-004 ch. 25).
+
+For DOS pathname parsing, ES TEST m16,r16 sets SF, ZF and PF from
+the masked word, clears OF and CF, and writes neither operand.
+PUSH SS:m16 and POP m16 preserve flags and use 16-bit stack offsets.
+CS XLAT loads AL using the original BX plus unsigned AL, wrapping
+the offset at 16 bits (Intel 241430-004 chapter 25).
+
+LAHF copies SF, ZF, AF, PF and CF into AH with bit 1 set and
+bits 3 and 5 clear. SAHF restores only these five flags. Near CALL
+r16 pushes sequential IP and branches to the pre-push value of the
+register, including SP (Intel 241430-004 chapter 25).
+
+CMPSW subtracts ES:DI from DS:SI and advances both indices by two
+according to DF. REPE CMPSW consumes one CX per completed pair and
+stops at the first mismatch or CX zero. An initially empty repeat
+preserves flags and indices (Intel 241430-004 chapter 25).

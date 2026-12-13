@@ -57,15 +57,16 @@ module p5_scalar (
     logic [7:0] test_imm8;
     logic test_mem, read_byte, scan, adc, logic_mem, pointer_load, store_byte;
     logic [7:0] logic_result, logic_input;
-    logic segment_push, code_pop, segment_ax, es_ax_store, segment_load;
+    logic segment_push, memory_pop, segment_ax, es_ax_store, segment_load;
     logic ss_add_byte, es_imm, es_sub, negate;
     logic ss_imm, ss_moffs, ss_byte, ss_byte_store, es_byte, segment_cmp_reg, indirect_jump;
     logic [15:0] prefixed_imm, masked_value;
-    logic segment_test;
-    logic exchange_byte, exchange_mem, ss_near_call;
+    logic segment_test, es_test_reg, code_xlat;
+    logic exchange_byte, exchange_mem, ss_near_call, reg_call;
     logic ss_store, ss_call, code_call, code_segment, single_copy;
     logic [5:0] word_add_flags;
-    logic ds_pointer, es_cmp_mem, code_or, segment_pointer, es_store, es_cmp_reg, byte_update, single_cmps;
+    logic ds_pointer, es_cmp_mem, code_or, segment_pointer, es_store, es_cmp_reg, byte_update, single_cmps, cmps_word;
+    logic [15:0] compare_step;
     logic [7:0] update_input, segment_imm8;
     logic es_mul, es_add, sbb_imm, word_logic_mem, segment_cmp_word;
     logic code_imm, code_moffs, segment_byte_update, code_store, segment_cmp, es_word;
@@ -176,12 +177,15 @@ module p5_scalar (
     assign sp = gpr[79:64];
     assign cx = gpr[31:16];
     assign di = gpr[127:112];
-    assign push = (ss_near_call && second) || op == 8'h16 || op == 8'h06 || op == 8'h9c || op == 8'h68 || op == 8'h6a || wide_push || op == 8'h0e || op[7:3] == 5'b01010 || op == 8'he8 || op == 8'h1e || (op == 8'hff && src == 6 && second);
+    assign reg_call = op == 8'hff && modrm[7:3] == 5'b11010;
+    assign push = reg_call || (ss_near_call && second) || op == 8'h16 || op == 8'h06 || op == 8'h9c || op == 8'h68 || op == 8'h6a || wide_push || op == 8'h0e || op[7:3] == 5'b01010 || op == 8'he8 || op == 8'h1e || (op == 8'hff && src == 6 && second);
     assign pop = op == 8'h9d || op == 8'h07 || wide_pop || op == 8'hc9 || op[7:3] == 5'b01011 || op == 8'hc3 || op == 8'h1f;
     assign stack_offset = op == 8'hc9 ? gpr[95:80] :
                           push ? sp - (wide_push ? 16'd4 : 16'd2) : sp;
-    assign single_cmps = op == 8'ha6;
-    assign cmps = single_cmps || (op == 8'hf3 && operand[7:0] == 8'ha6);
+    assign single_cmps = op[7:1] == 7'h53;
+    assign cmps = single_cmps || (op == 8'hf3 && operand[7:1] == 7'h53);
+    assign cmps_word = cmps && (single_cmps ? op[0] : operand[0]);
+    assign compare_step = cmps_word ? 16'd2 : 16'd1;
     assign single_stos = op[7:1] == 7'h55;
     assign single_copy = op[7:1] == 7'h52;
     assign string_store = single_copy || (op == 8'hf3 && !cmps) || (op == 8'hf2 && operand[7:0] == 8'ha5);
@@ -251,8 +255,9 @@ module p5_scalar (
     assign es_word = es_read && (es_cmp_mem || es_sub || es_mul || es_add || operand[7:0] == 8'h3b || operand[7:0] == 8'h8b || segment_cmp_word);
     assign code_moffs = code_load && operand[7:1] == 7'h51;
     assign segment_byte_update = (code_load || ss_read) && operand[7:0] == 8'hfe;
-    assign segment_push = (code_load || es_read) && operand[7:0] == 8'hff && src == 6;
-    assign code_pop = code_load && operand[7:0] == 8'h8f;
+    assign segment_push = (code_load || es_read || ss_read) && operand[7:0] == 8'hff && src == 6;
+    assign memory_pop = op == 8'h8f || (code_load && operand[7:0] == 8'h8f);
+    assign code_xlat = code_load && operand[7:0] == 8'hd7;
     assign segment_ax = (code_load || es_read) && operand[7:0] == 8'ha1;
     assign segment_load = (code_load || ss_read) && operand[7:0] == 8'h8e;
     assign code_imm = code_load && operand[7:1] == 7'h63;
@@ -331,9 +336,9 @@ module p5_scalar (
     assign test_input = test_mem ? mem_in[15:0] : op[0] ?
                         gpr[dst*16 +: 16] : {8'b0, gpr[byte_index +: 8]};
     assign cmp_mem = (op == 8'h2b || op == 8'h39 || op == 8'h3b || op == 8'h81 || op == 8'h83) && operand[7:6] != 3;
-    assign cmp_left = negate ? 0 : (es_cmp_mem || segment_cmp_word) ? mem_in[15:0] : sub_word_write ? saved_word : (ss_read || es_word) ? gpr[src*16 +: 16] : (op == 8'h3d || op == 8'h2d) ? gpr[15:0] : (op == 8'h2b || op == 8'h3b) ? gpr[src*16 +: 16] :
+    assign cmp_left = cmps_word ? mem_in[15:0] : negate ? 0 : (es_cmp_mem || segment_cmp_word) ? mem_in[15:0] : sub_word_write ? saved_word : (ss_read || es_word) ? gpr[src*16 +: 16] : (op == 8'h3d || op == 8'h2d) ? gpr[15:0] : (op == 8'h2b || op == 8'h3b) ? gpr[src*16 +: 16] :
                       cmp_mem ? mem_in[15:0] : gpr[dst*16 +: 16];
-    assign cmp_right = negate ? gpr[dst*16 +: 16] : es_cmp_mem ? gpr[src*16 +: 16] : segment_cmp_word ?
+    assign cmp_right = cmps_word ? saved_word : negate ? gpr[dst*16 +: 16] : es_cmp_mem ? gpr[src*16 +: 16] : segment_cmp_word ?
                        (operand[1] ? {{8{segment_imm8[7]}},segment_imm8} : prefixed_imm) : (ss_read || es_word) ? mem_in[15:0] : op == 8'h83 ? {{8{test_imm8[7]}},test_imm8} :
                        (sub_word_write || op == 8'h29 || op == 8'h39) ? gpr[src*16 +: 16] :
                        (op == 8'h3d || op == 8'h2d) ? operand[15:0] :
@@ -381,7 +386,7 @@ module p5_scalar (
     assign logic_result = op == 8'h20 ? logic_input & gpr[src_index +: 8] :
                           op == 8'h08 ? logic_input | gpr[src_index +: 8] :
                           src == 6 ? logic_input ^ test_imm8 : src == 4 ? logic_input & test_imm8 : logic_input | test_imm8;
-    assign paired_access = exchange_mem || ss_near_call || ss_add_byte || byte_update || word_logic_mem || segment_push || code_pop || segment_byte_update || inc_write || sub_word_write || add_write || sub_write || ss_inc || (op == 8'hff && src == 6) || pointer_load || logic_mem;
+    assign paired_access = exchange_mem || ss_near_call || ss_add_byte || byte_update || word_logic_mem || segment_push || memory_pop || segment_byte_update || inc_write || sub_word_write || add_write || sub_write || ss_inc || (op == 8'hff && src == 6) || pointer_load || logic_mem;
     always_ff @(posedge clk) begin
         if (!rst_n || retire) second <= 0;
         else if (insw && io_valid && io_ready) begin
@@ -395,8 +400,9 @@ module p5_scalar (
     end
 
     // ASSUMPTION: one outstanding logical data access, separate from fetch.
-    assign segment_test = (es_read || code_load || ss_read) && operand[7:1] == 7'h7b && src == 0;
-    assign masked_value = mem_in[15:0] & prefixed_imm;
+    assign es_test_reg = es_read && operand[7:0] == 8'h85;
+    assign segment_test = es_test_reg || (es_read || code_load || ss_read) && operand[7:1] == 7'h7b && src == 0;
+    assign masked_value = mem_in[15:0] & (es_test_reg ? gpr[src*16 +: 16] : prefixed_imm);
     assign segment_imm8 = length == 6 ? operand[39:32] : test_imm8;
     assign prefixed_imm = operand[0] ?
         (length == 7 ? operand[47:32] : length == 6 ? operand[39:24] : operand[31:16]) :
@@ -406,10 +412,10 @@ module p5_scalar (
     assign mem_dword = ss_wide || wide_moffs || wide_push || wide_pop || wide_store || (string_store && operand[7:0] == 8'h66);
     assign step = (store_byte || copy_byte) ? 16'd1 : mem_dword ? 16'd4 : 16'd2;
     assign mem_word = (exchange_byte || segment_cmp_reg || (segment_test && !operand[0]) || segment_cmp || segment_byte_update || (ss_moffs && !operand[0]) || ss_add_byte || ss_byte_store || ss_byte || es_byte || ((ss_imm || es_imm) && !operand[0])) ? 0 :
-        segment_push || inc_write || (segment_test && operand[0]) || segment_ax || segment_cmp_word || sub_word_write || segment_pointer || es_store || es_word || (single_stos ? op[0] : code_load ?
-        (code_pop || segment_load || operand[7:0] == 8'hff || operand[7:0] == 8'h8b || code_segment || add_write || (code_store && operand[0])) :
+        cmps_word || segment_push || inc_write || (segment_test && operand[0]) || segment_ax || segment_cmp_word || sub_word_write || segment_pointer || es_store || es_word || (single_stos ? op[0] : code_load ?
+        (memory_pop || segment_load || operand[7:0] == 8'hff || operand[7:0] == 8'h8b || code_segment || add_write || (code_store && operand[0])) :
          logic_mem || store_byte || copy_byte || read_byte || byte_load ? 0 : (direct_load || direct_store || imm_store) ? op[0] : !memory_mov || segment_mov || op[0]);
-    assign mem_write = (exchange_mem && second) || (ss_add_byte && second) || ss_store || es_store || code_store || ((byte_update || segment_push || code_pop || segment_byte_update) && second) || single_stos || ((inc_write || sub_word_write || add_write || sub_write || ss_inc) && second) || (wide_moffs && operand[1]) || ((logic_mem || word_logic_mem) && second) || (multi && sequence_write) || wide_store || direct_store || imm_store || push || (string_store && (!(string_copy || insw) || second)) || (memory_mov && !op[1]);
+    assign mem_write = (exchange_mem && second) || (ss_add_byte && second) || ss_store || es_store || code_store || ((byte_update || segment_push || memory_pop || segment_byte_update) && second) || single_stos || ((inc_write || sub_word_write || add_write || sub_write || ss_inc) && second) || (wide_moffs && operand[1]) || ((logic_mem || word_logic_mem) && second) || (multi && sequence_write) || wide_store || direct_store || imm_store || push || (string_store && (!(string_copy || insw) || second)) || (memory_mov && !op[1]);
     always_comb begin
         mem_out = 0;
         if (single_stos || (cmps && !second)) begin
@@ -431,7 +437,7 @@ module p5_scalar (
             else if (es_store) mem_out[15:0] = operand[7:0] == 8'h8c ? segment_value : gpr[src*16 +: 16];
             mem_addr = {12'b0,es,4'b0} + {16'b0,(segment_ax || es_ax_store) ? operand[23:8] : offset} +
                        (segment_pointer && second ? 32'd2 : 0);
-        end else if (ss_read && !ss_call && !push) begin
+        end else if (ss_read && !ss_call && !push && !(segment_push && second)) begin
             if (ss_add_byte) mem_out[7:0] = byte_sum[7:0];
             else if (ss_byte_store || exchange_byte) mem_out[7:0] = gpr[src_index +: 8];
             else if (ss_imm) mem_out[15:0] = prefixed_imm;
@@ -453,14 +459,18 @@ module p5_scalar (
             mem_addr = {12'b0, es, 4'b0} + {16'b0, di};
         end else if (op[7:1] == 7'h56 || (string_copy && !second)) begin
             mem_addr = {12'b0,ds,4'b0} + {16'b0,gpr[111:96]};
-        end else if ((code_pop && !second) || (segment_push && second)) begin
+        end else if ((memory_pop && !second) || (segment_push && second)) begin
             mem_addr = {12'b0,ss,4'b0} + {16'b0, segment_push ? sp - 16'd2 : sp};
             mem_out[15:0] = saved_word;
+        end else if (memory_pop) begin
+            mem_addr = code_load ? base + {16'b0,offset} : ea;
+            mem_out[15:0] = saved_word;
+        end else if (code_xlat) begin
+            mem_addr = base + {16'b0,(gpr[63:48] + {8'b0,gpr[7:0]})};
         end else if (code_load && !code_call) begin
             mem_addr = base + {16'b0, (code_moffs || segment_ax) ? operand[23:8] : offset} +
                        (pointer_load && second ? 32'd2 : 0);
-            if (code_pop) mem_out[15:0] = saved_word;
-            else if (segment_byte_update) mem_out[7:0] = byte_inc;
+            if (segment_byte_update) mem_out[7:0] = byte_inc;
             else if (code_segment) mem_out[15:0] = segment_value;
             else if (code_imm) mem_out[15:0] = prefixed_imm;
             else if (code_moffs) mem_out[15:0] = operand[0] ? gpr[15:0] : {8'b0,gpr[7:0]};
@@ -494,7 +504,7 @@ module p5_scalar (
             else if (op == 8'h9c) mem_out[15:0] = flags;
             else if (op == 8'h68) mem_out[15:0] = operand[15:0];
             else if (op == 8'h6a) mem_out[15:0] = {{8{operand[7]}},operand[7:0]};
-            else mem_out[15:0] = op == 8'h0e ? cs : (op == 8'he8 || ss_near_call) ? sequential :
+            else mem_out[15:0] = op == 8'h0e ? cs : (op == 8'he8 || ss_near_call || reg_call) ? sequential :
                       op == 8'hff ? saved_word : op == 8'h1e ? ds : gpr[op[2:0]*16 +: 16];
         end else if (string_store) begin
             mem_addr = {12'b0, es, 4'b0} + {16'b0, di};
@@ -509,7 +519,8 @@ module p5_scalar (
     assign retire = rst_n && valid && !fault_stop && !div_fault && !halted && !entering && (!io_valid || io_ready) &&
                     (!mem_valid || mem_ready) && (!multi || sequence_last) && (!paired_access || second) && (!string_store || single_copy || cx <= 1) &&
                     (!(string_copy || insw) || (!single_copy && cx == 0) || second) &&
-                    (!cmps || (!single_cmps && cx == 0) || (second && (single_cmps || cx == 1 || diff[7:0] != 0))) &&
+                    (!cmps || (!single_cmps && cx == 0) || (second && (single_cmps || cx == 1 ||
+                     (cmps_word ? difference[15:0] != 0 : diff[7:0] != 0)))) &&
                     (!scan || cx <= 1 || diff[7:0] == 0);
     p5_condition branch (
         .code(op == 8'h0f ? operand[3:0] : op[3:0]),
@@ -527,7 +538,9 @@ module p5_scalar (
             8'h2e: if (code_far_jump) next_ip = saved_word;
                    else if (code_jump) next_ip = mem_in[15:0];
                    else taken = 0;
-            8'hff: if (indirect_jump) next_ip = mem_in[15:0]; else taken = 0;
+            8'hff: if (reg_call) next_ip = gpr[dst*16 +: 16];
+                   else if (indirect_jump) next_ip = mem_in[15:0];
+                   else taken = 0;
             8'hc3: next_ip = mem_in[15:0];
             8'he8, 8'he9: next_ip = sequential + operand[15:0];
             8'he2, 8'he3: begin
@@ -607,10 +620,11 @@ module p5_scalar (
             gpr_hi <= 0;
             gpr <= 128'h0000_0000_0000_0000_0000_0517_0000_0000;
         end else if ((scan || (cmps && second)) && mem_valid && mem_ready) begin
-            if (cmps) gpr[111:96] <= flags[10] ? gpr[111:96] - 16'd1 : gpr[111:96] + 16'd1;
+            if (cmps) gpr[111:96] <= flags[10] ? gpr[111:96] - compare_step : gpr[111:96] + compare_step;
             if (!single_cmps) gpr[31:16] <= cx - 1'b1;
-            gpr[127:112] <= flags[10] ? di - 16'd1 : di + 16'd1;
-            {flags[11],flags[7],flags[6],flags[4],flags[2],flags[0]} <= byte_sub_flags;
+            gpr[127:112] <= flags[10] ? di - compare_step : di + compare_step;
+            {flags[11],flags[7],flags[6],flags[4],flags[2],flags[0]} <=
+                cmps_word ? word_cmp_flags : byte_sub_flags;
             if (retire) ip <= sequential;
         end else if (string_store && mem_valid && mem_ready && mem_write) begin
             if (string_copy)
@@ -634,6 +648,10 @@ module p5_scalar (
             end else if (code_far_jump) begin
                 cs <= mem_in[15:0];
                 base <= {12'b0,mem_in[15:0],4'b0};
+            end else if (segment_push || memory_pop) begin
+                gpr[79:64] <= segment_push ? sp - 16'd2 : sp + 16'd2;
+            end else if (code_xlat) begin
+                gpr[7:0] <= mem_in[7:0];
             end else if (segment_test) begin
                 {flags[11],flags[7],flags[6],flags[2],flags[0]} <=
                     {1'b0,operand[0] ? masked_value[15] : masked_value[7],
@@ -658,7 +676,6 @@ module p5_scalar (
                     base <= {12'b0,operand[31:16],4'b0};
                 end
                 8'h26, 8'h2e, 8'h3e: if (operand[7:0] == 8'h8a) gpr[src_index +: 8] <= mem_in[7:0];
-                else if (segment_push || code_pop) gpr[79:64] <= segment_push ? sp - 16'd2 : sp + 16'd2;
                 else if (code_or) begin
                     gpr[src_index +: 8] <= logical_byte;
                     {flags[11],flags[7],flags[6],flags[4],flags[2],flags[0]} <=
@@ -684,6 +701,9 @@ module p5_scalar (
                     {flags[11],flags[7],flags[6],flags[4],flags[2],flags[0]} <=
                         (segment_cmp || segment_cmp_reg || es_cmp_reg) ? byte_sub_flags : word_cmp_flags;
                 8'hfa, 8'hfb: flags[9] <= op[0];
+                8'h9e: {flags[7:6],flags[4],flags[2],flags[0]} <=
+                    {gpr[15:14],gpr[12],gpr[10],gpr[8]};
+                8'h9f: gpr[15:8] <= {flags[7:6],1'b0,flags[4],1'b0,flags[2],1'b1,flags[0]};
                 8'hf5: flags[0] <= !flags[0];
                 8'hf8, 8'hf9: flags[0] <= op[0];
                 8'ha0: gpr[7:0] <= mem_in[7:0];

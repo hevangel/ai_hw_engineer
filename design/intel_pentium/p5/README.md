@@ -99,8 +99,9 @@ hooks INT 2Fh and switches the current PSP via INT 21h function 50h.
 DOS installs INT 24h, allocates conventional memory, selects C and
 requests a read-only open of `\CONFIG.SYS`. DOS reserves handle 3 and
 checks drive C through the block driver. DOS reads the first FAT sector
-and rebuilds the drive parameters. Execution stops at 023A:5B02 before
-the file result or the DOS prompt.
+and rebuilds the drive parameters. The bench checks the padded 8.3
+name, the absolute path `C:\CONFIG.SYS` and the device name search.
+Execution stops at 023A:4BE1 before the file result or the DOS prompt.
 
 The disk image is external. Generated traces and memory logs can contain disk bytes
 and stay under ignored `work/`.

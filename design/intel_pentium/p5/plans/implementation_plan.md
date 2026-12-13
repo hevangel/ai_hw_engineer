@@ -191,3 +191,14 @@ flags. Extend the paired pointer reader to explicit DS addressing.
 
 Reuse the accumulator AND result for TEST without register writeback
 and share the prefixed PUSH stack phase between CS and ES.
+
+Share the TEST flag path and two-phase stack transfers. Select the
+default effective address for unprefixed memory POP. Select CS and
+a wrapped BX+AL offset for the two-byte XLAT packet.
+
+Use the existing stack push and redirect paths for FF /2 register
+targets. Share the low flags representation with LAHF and SAHF.
+
+Reuse the CMPSB two-read sequence, selecting the word subtractor and
+its zero result for word comparisons. Update indices only after
+the second transfer is accepted.

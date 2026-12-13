@@ -249,3 +249,15 @@ and compare the transferred sector with the disk.
 
 Check TEST AX with sign and zero results, ES indirect pushes with
 distinct SS, and the build-BPB request following the FAT read.
+
+Test ES masked words, SS push and memory pop with independent
+segments and CS XLAT with wrapping and AH preserved. Check DOS
+8.3 name padding and the reconstructed CONFIG.SYS component.
+
+Check SAHF with reserved bits set, OF preserved, and LAHF readback.
+Use CALL SP with a known target and verify the return to sequential IP.
+Check the DOS indirect file-open dispatch and its filename argument.
+
+Exercise equal, high-byte mismatch, reverse, zero-count and single
+word comparisons. Check the device name search against the padded
+filename before DOS passes control to its filesystem lookup.
