@@ -185,3 +185,9 @@ publish the redirect only on acceptance of its second word.
 
 Use existing segment addressing and the two-phase exchange path for
 byte operations. Keep the register unchanged until the write completes.
+
+Share the existing byte logic read and write phases and word compare
+flags. Extend the paired pointer reader to explicit DS addressing.
+
+Reuse the accumulator AND result for TEST without register writeback
+and share the prefixed PUSH stack phase between CS and ES.

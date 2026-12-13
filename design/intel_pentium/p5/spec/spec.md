@@ -408,3 +408,13 @@ offset then segment from the original CS and leaves SP unchanged.
 SS and ES XCHG m8,r8 use the same implicit lock as word XCHG.
 Only the selected byte lane of the register changes and flags are
 preserved (Intel 241430-004 chapter 25).
+
+For the DOS disk buffer path implement AND r/m8,r8, ES CMP m16,r16
+and DS LDS/LES m16:16 per Intel 241430-004 chapter 25. AND clears
+CF and OF, updates SF, ZF and PF and leaves AF undefined. CMP subtracts
+the register from memory without writeback. The explicit DS override
+applies to both pointer reads, even with BP addressing.
+
+TEST AX,imm16 sets SF, ZF and PF from the masked word, clears OF
+and CF and leaves AX unchanged. PUSH ES:[m16] reads through ES
+before decrementing SP and writing through SS (Intel 241430-004 ch. 25).

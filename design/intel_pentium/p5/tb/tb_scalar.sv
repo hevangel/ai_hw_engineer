@@ -63,7 +63,7 @@ module tb_scalar;
         logic [1:0] event_type;
         logic [15:0] replies;
         logic [7:0] cmos_index, rtc_a, rtc_b;
-        integer resident_reads, device_requests, media_checks;
+        integer resident_reads, device_requests, block_requests;
         logic [15:0] device_sp;
         integer rtc_writes, mbr_checks, partition_slots;
         logic [7:0] diskette_table [11];
@@ -106,7 +106,7 @@ module tb_scalar;
         rtc_b = 0;
         resident_reads = 0;
         device_requests = 0;
-        media_checks = 0;
+        block_requests = 0;
         device_sp = 0;
         rtc_writes = 0;
         mbr_checks = 0;
@@ -130,7 +130,7 @@ module tb_scalar;
                 if (cycles > 10000000) $fatal(1, "timeout %s %d", name,n);
                 if (!ads_n && (!cache_n || be_n != 0 ||
                     (addr[31:16] != 16'hffff && addr[31:16] != 16'h000f && addr[31:15] != 17'h18 &&
-                     !(disk && (addr[31:9] == 23'h40 || addr[31:9] == 23'h3 || addr[31:9] == 23'h4 || (addr[31:9] >= 23'h8 && addr[31:9] <= 23'hb) || addr[31:9] == 23'h10 || addr[31:9] == 23'h6 ||
+                     !(disk && (addr[31:9] == 23'h32 || addr[31:9] == 23'h41 || addr[31:9] == 23'h40 || addr[31:9] == 23'h3 || addr[31:9] == 23'h4 || (addr[31:9] >= 23'h8 && addr[31:9] <= 23'hb) || addr[31:9] == 23'h10 || addr[31:9] == 23'h6 ||
                                 (addr[31:9] >= 23'h17 && addr[31:9] <= 23'h1d) || (addr[31:9] >= 23'h21 && addr[31:9] <= 23'h24) ||
                                 (addr[31:9] >= 23'h43 && addr[31:9] <= 23'h48) || addr[31:9] == 23'h1f || addr[31:9] == 23'h2c || (addr[31:9] >= 23'h4f2 && addr[31:9] <= 23'h4f6) || addr[31:9] == 23'h11 ||
                                 addr[31:9] == 23'h20 || addr[31:9] == 23'h14 || addr[31:9] == 23'h38 || addr[31:9] == 23'h37 || addr[31:9] == 23'h3c || addr[31:9] == 23'hf || (addr[31:9] >= 23'h49 && addr[31:9] <= 23'h4b) || addr[31:9] == 23'h4c || addr[31:9] == 23'h3e || addr[31:9] == 23'h3f)))))
@@ -229,11 +229,14 @@ module tb_scalar;
             end
             if (n == count) begin
                 if (disk) begin
-                    if (identifies != 1 || reads != 28 || pio_words != 234*256 ||
-                        ata_command != 0 || bio_entries != 2 || cs != 16'h23a || ip != 16'h5cb7)
+                    if (identifies != 1 || reads != 29 || pio_words != 235*256 ||
+                        ata_command != 0 || bio_entries != 2 || cs != 16'h23a || ip != 16'h5b02)
                         $fatal(1,"incomplete DOS dispatch");
-                    if (media_checks != 1) $fatal(1,"missing disk media check");
-                    if (resident_reads != 2) $fatal(1,"missing resident transfers");
+                    if (block_requests != 3 || ram32('h9802) != 'h02030200 ||
+                        ram32('h980b) != 'h28a60073 || ram['h980f] != 41 ||
+                        {ram['h9811],ram['h9810]} != 83 || ram['h9816] != 'hf8)
+                        $fatal(1,"rebuilt drive parameters");
+                    if (resident_reads != 3) $fatal(1,"missing resident transfers");
                     if (ram32('h80) != 'h023a143f || ram32('h84) != 'h023a1460 ||
                         ram32('h2710) != 'h9fc020cd || ram32('h2744) != 'h02710018 ||
                         {ram['h2762],ram['h2761],ram['h2760]} != 'hcb21cd)
@@ -358,21 +361,35 @@ module tb_scalar;
                     $fatal(1,"device strategy call");
                 if (device_requests < 12) begin
                     if (ram32('h26a6) != 'h1a) $fatal(1,"device initialization packet");
-                end else if (ram32('h26a6) != 'h0001020f || ram['h26b3] != 'hf8)
-                    $fatal(1,"C drive media check packet");
+                end else if (block_requests == 0) begin
+                    if (ram32('h26a6) != 'h0001020f || ram['h26b3] != 'hf8)
+                        $fatal(1,"C drive media check packet");
+                end else begin
+                    if (ram['h26b3] != 'hf8 || ram32('h26b4) != 'h095b0010)
+                        $fatal(1,"C drive media or buffer");
+                    case (block_requests)
+                        1: if (ram32('h26a6) != 'h00040216 || ram32('h26b8) != 'h00010001)
+                               $fatal(1,"C drive FAT read packet");
+                        2: if (ram32('h26a6) != 'h00020216)
+                               $fatal(1,"C drive build BPB packet");
+                        default: $fatal(1,"unexpected block request");
+                    endcase
+                end
             end
             if (disk && pc == 'h71be && ram32('h7b8) != 'h023a0306)
                 $fatal(1,"strategy did not save request pointer");
             if (disk && pc == 'h71c3) begin
                 if (gpr[79:64] != device_sp || {ram['h26aa],ram['h26a9]} !=
-                    (device_requests < 12 ? 16'h100 : 16'h102))
+                    (device_requests == 12 && block_requests != 1 ? 16'h102 : 16'h100))
                     $fatal(1,"device status or SP");
                 if (device_requests == 4 && (ram['h26b3] != 3 || ram32('h26b8) != 'h007018a4))
                     $fatal(1,"DOS block driver initialization");
                 if (device_requests < 12) device_requests++;
                 else begin
-                    if (ram['h26b4] != 1) $fatal(1,"hard disk media changed");
-                    media_checks++;
+                    if (block_requests == 0 && ram['h26b4] != 1) $fatal(1,"hard disk media changed");
+                    if (block_requests == 2 && ram32('h26b8) != 'h00701b60)
+                        $fatal(1,"returned BPB pointer");
+                    block_requests++;
                 end
             end
             if (disk && pc == 'h9e582) begin
@@ -393,13 +410,15 @@ module tb_scalar;
                 copied_table = 1;
             end
             if (disk && pc == 'h161c) begin
+                if (resident_reads == 2 && (gpr[63:0] != 64'h0010018000020201 || es != 'h95b))
+                    $fatal(1,"expected first FAT sector from CHS 0/1/2");
                 if (resident_reads == 0 && (gpr[63:0] != 64'h0000018000020229 || es != 'h9aa0))
                     $fatal(1,"expected 41 FAT sectors from CHS 0/1/2");
                 if (resident_reads == 1 && (gpr[63:0] != 64'h000002800207023c || es != 'h5b9))
                     $fatal(1,"expected 60 kernel sectors from CHS 2/2/7");
             end
             if (disk && pc == 'h161e) begin
-                if (flags[0] || gpr[15:0] != (resident_reads == 0 ? 41 : 60))
+                if (flags[0] || gpr[15:0] != (resident_reads == 0 ? 41 : resident_reads == 1 ? 60 : 1))
                     $fatal(1,"resident disk read failed");
                 resident_reads++;
                 if (resident_reads == 1) begin
@@ -442,7 +461,8 @@ module tb_scalar;
                     for (int c=13; c<=27; c++)
                         if ({ram['h9aa01+2*c],ram['h9aa00+2*c]} != (c == 27 ? 16'hffff : 16'(c+1)))
                             $fatal(1,"unexpected IBMDOS.COM chain at %d",c);
-                end else compare_disk(176,'h5b90,60);
+                end else if (resident_reads == 2) compare_disk(176,'h5b90,60);
+                else compare_disk(18,'h95c0,1);
             end
             if (disk && pc == 'h3758 &&
                 ({gpr[47:32],gpr[15:0]} != ram32('h7fc6) + ram32('h7fca) - 1 ||
@@ -633,10 +653,10 @@ module tb_scalar;
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
     endtask
     initial begin
-        string cases [41];
+        string cases [43];
         cases = '{"cold", "warm", "directed", "stack", "address", "conditions",
                   "arithmetic", "frames", "palette", "font", "scan", "probe",
-                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "handles", "directories", "far_call", "exchange", "allocate", "drive", "file_slot", "media", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
+                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "handles", "directories", "far_call", "exchange", "allocate", "drive", "file_slot", "media", "buffer", "bpb", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
                   "byte_zero", "byte_overflow", "divide_zero", "divide_overflow"};
         if ($value$plusargs("disk=%s",disk_path)) run("disk",0);
         else foreach (cases[i]) run(cases[i], cases[i] == "warm" ? 8'd13 : 8'd0);

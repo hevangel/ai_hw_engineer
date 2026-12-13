@@ -242,3 +242,10 @@ Exchange low and high bytes through distinct SS and ES bases and
 check both the lock and neighboring bytes. Verify the DOS media check
 packet, strategy pointer and completion status independently of the
 initial device requests.
+
+Check register and memory byte AND, reversed compare operands and DS
+pointer loads with BP and distinct SS. Check the DOS block read request
+and compare the transferred sector with the disk.
+
+Check TEST AX with sign and zero results, ES indirect pushes with
+distinct SS, and the build-BPB request following the FAT read.
