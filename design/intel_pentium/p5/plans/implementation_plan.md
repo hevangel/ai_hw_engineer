@@ -149,3 +149,6 @@ Follow resident drive linking and extended partition enumeration.
 
 Allow the read-only ATA fixture to cross CHS tracks while rejecting
 invalid starting coordinates and ranges past sector 41,819.
+
+Share word arithmetic and multiplication for segment overrides.
+Extend disk verification through the DOS loader relocation.

@@ -185,14 +185,16 @@ def generate(rom, name, response, stop, vga=None, drive=None):
                 mask = 0xffef if group == 0 else 0xff2b
         elif opcode in (0xf2, 0xf3) and cpu.mem_read(pc+1, 1)[0] in (0xae, 0xa6) and len(transactions) > before:
             mask = 0xffff
-        elif opcode in (0x26, 0x2e) and cpu.mem_read(pc+1, 1)[0] in (0x80, 0x81, 0x3b, 0x03, 0x13, 0x38):
+        elif opcode in (0x26, 0x2e) and cpu.mem_read(pc+1, 1)[0] in (0x80, 0x81, 0x3b, 0x03, 0x13, 0x38, 0x29):
             mask = 0xffff
-        elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] == 0xc5:
-            pass  # LDS preserves flags
+        elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] in (0xc5, 0xff, 0x89, 0x8c):
+            pass  # LDS, far CALL and MOV preserve flags
         elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] == 0x0b:
             mask = 0xffef
         elif opcode == 0x36 and cpu.mem_read(pc+1, 2) == b'\x66\xff':
             mask |= 0x8d4
+        elif opcode == 0x26 and cpu.mem_read(pc+1, 1)[0] == 0xf7:
+            mask = 0xff2b
         elif opcode == 0x2e and cpu.mem_read(pc+1, 1)[0] == 0x0a:
             mask = 0xffef
         elif opcode == 0x2e and cpu.mem_read(pc+1, 1)[0] == 1:
@@ -257,7 +259,7 @@ if len(sys.argv) == 4:
     image = Path(sys.argv[3]).read_bytes()
     if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
         sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-    generate(bios, "disk", 0, 0x1575, vga, Drive(image))
+    generate(bios, "disk", 0, 0x981c, vga, Drive(image))
     sys.exit(0)
 for name, response in (("cold", 0), ("warm", 13)):
     generate(bios, name, response, 0xf0c47, vga)
@@ -502,3 +504,12 @@ code = bytes.fromhex("""
 """)
 fixture[0x107:0x107+len(code)] = code
 generate(bytes(fixture), "driver", 0, 0xf0107 + len(code) - 1)
+
+# CS word arithmetic with DS distinct and ES-relative products.
+code = bytes.fromhex("""
+    bb 00 08 2e c7 07 00 80 b8 01 00 2e 29 07
+    2e 81 3f ff 7f 2e 81 7f 00 00 80 2e 81 bf 00 00 01 00
+    c7 07 ff ff 26 f7 27 b8 02 00 26 f7 67 00 f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "kernel", 0, 0xf0107 + len(code) - 1)

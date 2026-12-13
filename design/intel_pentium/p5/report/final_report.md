@@ -9,7 +9,7 @@ The following checks passed locally with Yosys 0.52 and Verilator 5.048.
 | `run_sim.sh` | Verilator lint clean, [32 combinations](../plans/testplan.md) passed, including consecutive transfers and waits. Partial fill abort and uncached retry passed. |
 | `tb_fetch` via `run_sim.sh` | Passed reset vector, stalled byte output, crossing quadwords and sets, LRU conflicts, fill suppression, redirects and reset invalidation |
 | `run_synth.sh` | Bus controller synthesized to 368 generic cells without ABC. Integrated fetch passed coarse synthesis with four memory cells for tags and data. Scalar integration also passed coarse synthesis. All structural checks reported zero problems. |
-| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 819 instructions across twenty-seven directed runs. |
+| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 831 instructions across twenty-eight directed runs. |
 
 See the [setup](../README.md) and [oracle methodology](../plans/testplan.md).
 CMOS port 71h responses 00h and 0Dh take different paths to F000:E0A3.
@@ -60,7 +60,7 @@ checks return IP against the saved stack word as detailed in the test plan.
 ### PC DOS disk path
 
 The additional cold run with VGA and a read-only 21,411,840-byte
-DOS disk matched 668,286 instruction retirements and 452,506 data
+DOS disk matched 677,888 instruction retirements and 522,182 data
 transactions. The local image SHA-256 was
 `5f33e86c4609e0a48179fb3c9273f7843863254dad1aad78c1716b7e6a91d378`.
 
@@ -110,11 +110,22 @@ at 0070:1B5A and terminated it with FFFFh. It reread the MBR and
 checked all four slots for an extended partition. The resident driver
 requested 41 sectors at CHS 0/1/2. The bench compared all 20,992 bytes
 at physical 9AA00h against the first FAT at LBAs 18 through 58.
-Execution stopped at 0070:0E75 before CMP word ptr CS:[0256h],0103h
-(2E 81 3E 56 02 03 01).
 
-The primary master accepted one IDENTIFY and 27 CHS read commands.
-These delivered 174 blocks including IDENTIFY, or 44,544 PIO words.
+The second root entry describes IBMDOS.COM (30,159 bytes). The bench
+checked clusters 13 through 27 and the FFFFh end marker. DOS requested
+60 sectors at CHS 2/2/7. All 30,720 bytes including cluster padding
+matched LBAs 176 through 235 at physical 05B90h. The loader relocated
+8,118 bytes from 03B90h to 9DC40h and returned to 9DC4:0942. A forward
+REP MOVSW copied 40,960 bytes to 023A:0000, overlapping the source.
+The bench rechecked the kernel against the disk at its new entry.
+
+The far call through SS:[07F8h] entered 023A:0000. IBMDOS.COM jumped
+to 023A:7211, switched stacks and installed INT 2Ah at 023A:7210.
+Execution stopped at 023A:747C before MOV byte ptr SS:[0306h],1Ah
+(36 C6 06 06 03 1A).
+
+The primary master accepted one IDENTIFY and 28 CHS read commands.
+These delivered 234 blocks including IDENTIFY, or 59,904 PIO words.
 The read-only fixture accepts consecutive sectors across track boundaries.
 Three Python ATA tests cover crossing a cylinder, reading the last sector
 and rejecting invalid coordinates or out-of-range transfers. The disk test

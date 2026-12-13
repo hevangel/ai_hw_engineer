@@ -189,3 +189,9 @@ and CS LES independently of the boot stream.
 
 Validate the DOS FAT read request at the boundary between the resident
 driver and the BIOS and compare transferred bytes with the disk.
+
+Follow the FAT16 chain for IBMDOS.COM, verify loaded bytes before
+relocation and check the return into high conventional memory.
+
+Check the kernel image after its overlapping forward copy, the far
+call target and the kernel stack and INT 2Ah vector.

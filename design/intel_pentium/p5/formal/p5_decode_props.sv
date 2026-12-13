@@ -36,7 +36,7 @@ module p5_decode_props (
             if (received == 7) begin
                 assert (valid || unsupported);
                 assert (((op == 8'h2e && operand[7:0] == 8'hc7) ||
-                         (op == 8'h26 && operand[7:0] == 8'h81)) &&
+                         ((op == 8'h26 || op == 8'h2e) && operand[7:0] == 8'h81)) &&
                     (operand[15:14] == 2 || (operand[15:14] == 0 && operand[10:8] == 6)));
             end
             if (hold) assert ({valid, unsupported, pc, operand, op, length} == previous);
@@ -47,8 +47,9 @@ module p5_decode_props (
                 assert (pc == first_addr && op == first_op);
             end
             if (received == 6) assert ((op == 8'h2e && operand[7:1] == 7'h63) ||
-                (op == 8'h2e && operand[7:0] == 8'h80 &&
-                (operand[15:14] == 2 || (operand[15:14] == 0 && operand[10:8] == 6))) ||
+                (op == 8'h2e && operand[7:1] == 7'h40 &&
+                (operand[15:14] == 2 || (operand[15:14] == 0 && operand[10:8] == 6) ||
+                 (operand[0] && operand[15:14] == 1))) ||
                 op == 8'h26 || op == 8'h36 || op == 8'hc7 || op == 8'h66 || op == 8'h81 || op == 8'hf7);
         end
     end

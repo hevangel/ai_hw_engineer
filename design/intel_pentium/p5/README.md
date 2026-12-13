@@ -87,8 +87,11 @@ floppy entries and rereads the MBR and FAT16 boot sector through INT 13h.
 The bench checks the hard disk entry against the volume parameters.
 DOS links the hard disk to the two floppy entries and scans all four
 partition slots. Its resident driver reads the first FAT into 9AA0:0000.
-The bench compares all 41 sectors with the image. The current stop is
-0070:0E75, before the DOS prompt.
+The bench compares all 41 sectors with the image and checks the FAT
+chain for IBMDOS.COM. The loader reads the kernel into 05B9:0000 and
+relocates it to 023A:0000. The bench checks all 60 sectors at both
+locations. The current stop is 023A:747C in early kernel initialization,
+before the DOS prompt.
 
 The disk image is external. Generated traces and memory logs can contain disk bytes
 and stay under ignored `work/`.

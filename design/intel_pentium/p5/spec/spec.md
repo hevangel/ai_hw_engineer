@@ -340,3 +340,14 @@ and DI once and leaves CX alone. INC/DEC retain CF (Intel 241430-004).
 
 Support LODSW with direction-sensitive SI, CS MOV m8,r8 and CS OR
 r8,m8. Use the original source register even for high-byte encodings.
+
+## Kernel loading
+
+Implement CS-relative CMP m16,imm16 and SUB m16,r16, and ES-relative
+MUL m16 using Intel 241430-004 ch. 25. The multiplier produces DX:AX
+and sets CF and OF iff DX is nonzero. SUB must complete its memory
+write before publishing flags.
+
+Handle ES MOV AX,moffs16, CS LDS, SS indirect far CALL and SS word
+stores from a general or segment register during kernel startup.
+Use the old SS for both pointer reads and return-frame writes.
