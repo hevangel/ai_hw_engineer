@@ -1,4 +1,4 @@
-// TC08 DECtape control (devices 076, 077) with one TU56 transport (unit 0).
+// TC08 DECtape control (devices 076, 077) with eight TU56 transports.
 //
 //   076: DTRA 6761 (AC |= status A), DTCA 6762 (clear A), DTXA 6764
 //        (A ^= AC, clear the error/DECtape flags unless AC<10>/<11>, AC = 0)
@@ -19,11 +19,18 @@
 // engine runs its memory and media cycles, so, as in SIMH, the event's
 // effects land before the next interrupt test and fetch.
 //
-// Not modelled: units 1-7 (they read as unattached and give a select error,
-// as SIMH does when only DT0 is attached), deselecting a moving unit and
-// running off the reel (SIMH "off reel"), write lock, the 18b/16b formats,
-// memory fields above 0 (a transfer outside field 0 is dropped, as SIMH's
-// MEM_ADDR_OK does in a 4K machine), CAF.
+// Units 0-7 each have their own motion state, position and pending event,
+// as SIMH's units: a deselected unit keeps moving, and one deselected at
+// speed runs off the reel (SIMH's DTS_OFR function), after which it reads as
+// unattached; any unit driven past either end of the tape is detached the
+// same way (dt_setpos). A write or write-all on a write-locked unit gives a
+// select error. ASSUMPTION (A13): when two units' events fall due at the
+// same boundary, the lower-numbered unit is served first (SIMH serves them
+// in the order they were scheduled).
+//
+// Not modelled: the 18b/16b formats, memory fields above 0 (a transfer
+// outside field 0 is dropped, as SIMH's MEM_ADDR_OK does in a 4K machine),
+// CAF.
 `timescale 1ns/1ps
 module pdp8_dt (
     input  logic        clk_i,
@@ -39,7 +46,8 @@ module pdp8_dt (
     input  logic        inst_i,          // one pulse per instruction fetch
     input  logic        bnd_i,           // processor is at its boundary test
     output logic        hold_o,          // keep the processor at the boundary
-    input  logic        att_i,           // unit 0 attached
+    input  logic [7:0]  att_i,           // units attached (by the host)
+    input  logic [7:0]  wlk_i,           // units write-locked
     // data break to core memory
     output logic        dma_we_o,
     output logic [11:0] dma_waddr_o,
@@ -48,7 +56,7 @@ module pdp8_dt (
     output logic [11:0] dma_raddr_o,
     input  logic [11:0] dma_rdata_i,
     // tape medium (word-addressed, 12-bit words)
-    output logic [17:0] media_addr_o,
+    output logic [20:0] media_addr_o,    // unit * 190146 + word
     input  logic [11:0] media_rdata_i,
     output logic [11:0] media_wdata_o,
     output logic        media_we_o
@@ -73,11 +81,14 @@ module pdp8_dt (
 
   // ---- architectural state
   logic [11:0] dtsa_q, dtsb_q;
-  logic [17:0] state_q;
+  logic [17:0] st_a [8];               // per-unit motion state (SIMH STATE)
   logic [1:0]  sub_q;
-  logic signed [31:0] pos_q;
-  logic [31:0] lastt_q, now_q, evt_q;
-  logic        act_q;
+  logic signed [31:0] pos_a [8];       // per-unit position in lines
+  logic [31:0] lastt_a [8], evt_a [8];
+  logic [31:0] now_q;
+  logic [7:0]  act_a;                  // per-unit event pending
+  logic [7:0]  offr_q;                 // detached by running off the reel
+  logic [2:0]  cur_q;                  // unit of the event in progress
   logic [11:0] data_q;
   logic        skip_q;
 
@@ -103,7 +114,16 @@ module pdp8_dt (
   wire [5:0] dev = ir_i[8:3];
   wire [2:0] pulse = ir_i[2:0];
   wire sel76 = (dev == 6'o76), sel77 = (dev == 6'o77);
-  wire due = act_q && (now_q >= evt_q);
+  logic [7:0] due_v;
+  logic [2:0] due_u;
+  always_comb begin
+    due_u = 3'd0;
+    for (int k = 7; k >= 0; k--) begin
+      due_v[k] = act_a[k] && (now_q >= evt_a[k]);
+      if (due_v[k]) due_u = 3'(k);
+    end
+  end
+  wire due = |due_v;
 
   assign hold_o = (es != E_IDLE) || due;
   assign int_req_o = ((dtsa_q & A_ENB) != 0) && ((dtsb_q & (B_ERF | B_DTF)) != 0);
@@ -118,7 +138,8 @@ module pdp8_dt (
   assign dma_we_o    = (es == E_WWC) || (es == E_WCA) || (es == E_MEMWR);
   assign dma_waddr_o = (es == E_WWC) ? WC_ADDR : (es == E_WCA) ? CA_ADDR : ma_q;
   assign dma_wdata_o = (es == E_WWC) ? wc_q : (es == E_WCA) ? ca_q : dat_q;
-  assign media_addr_o = (es == E_CSUM) ? cs_base_q + 18'(cs_i_q) : ba_q;
+  assign media_addr_o = 21'(cur_q) * 21'(TSIZE * BSIZE) +
+                        ((es == E_CSUM) ? 21'(cs_base_q) + 21'(cs_i_q) : 21'(ba_q));
   assign media_wdata_o = dat_q;
   assign media_we_o  = (es == E_MEDWR);
 
@@ -143,6 +164,30 @@ module pdp8_dt (
     iabs = v < 0 ? -v : v;
   endfunction
 
+  // dt_setpos distance: lines moved since the unit's last update. Only the
+  // first setpos after a unit is loaded sees a nonzero interval (it then sets
+  // lastt to now), and the motion state is unchanged until that call, so the
+  // distance is computed once per loaded unit (old and new unit of an IOT,
+  // the unit of a tape event) rather than at every setpos call site.
+  function automatic integer movdist(input logic [2:0] mot, input logic [31:0] ut);
+    logic [31:0] ulin;
+    integer m;
+    m = 32'(mot) & ~1;
+    ulin = ut / LTIME;
+    case (m)
+      S_DECF: movdist = 32'(((ulin * 32'(DCTIME / LTIME) * 2) - (ulin * ulin)) / 32'(2 * (DCTIME / LTIME)));
+      S_ACCF: movdist = 32'((ulin * ulin) / 32'(2 * (ACCTIME / LTIME)));
+      S_ATSF: movdist = 32'(ulin);
+      default: movdist = 0;
+    endcase
+  endfunction
+  wire [2:0]  u_old = dtsa_q[11:9];
+  wire [2:0]  ac_iot = y_i[11:9] | (pulse[0] ? dtsa_q[11:9] : 3'd0);
+  wire [2:0]  u_new = (pulse[1] ? 3'd0 : dtsa_q[11:9]) ^ (pulse[2] ? ac_iot : 3'd0);
+  wire [31:0] dist_old = movdist(st_a[u_old][5:3], now_q - lastt_a[u_old]);
+  wire [31:0] dist_new = movdist(st_a[u_new][5:3], now_q - lastt_a[u_new]);
+  wire [31:0] dist_cur = movdist(st_a[cur_q][5:3], now_q - lastt_a[cur_q]);
+
   // The engine works on blocking temporaries copied from the registers at
   // the top of the cycle (the SIMH globals); the waiver is local.
   /* verilator lint_off BLKSEQ */
@@ -152,6 +197,32 @@ module pdp8_dt (
   logic signed [31:0] w_pos;
   logic [31:0] w_lastt, w_evt, w_t;
   logic        w_act, w_st_m, w_wr_m, w_med, w_mem, w_rev;
+  // the unit being worked on, the attached units and the off-reel result
+  integer      w_u;
+  logic [7:0]  w_att;
+  logic        w_offr;
+  integer      w_dist;
+  // copies of the per-unit registers
+  logic [17:0] c_st [8];
+  logic signed [31:0] c_pos [8];
+  logic [31:0] c_lastt [8], c_evt [8];
+  logic [7:0]  c_act;
+
+  task automatic cp_in();
+    for (int k = 0; k < 8; k++) begin
+      c_st[k] = st_a[k]; c_pos[k] = pos_a[k]; c_lastt[k] = lastt_a[k]; c_evt[k] = evt_a[k];
+    end
+    c_act = act_a;
+    w_att = att_i & ~offr_q;
+  endtask
+  task automatic ld(input integer u, input integer dd);
+    w_u = u; w_dist = dd;
+    w_st = c_st[u]; w_pos = c_pos[u]; w_lastt = c_lastt[u]; w_evt = c_evt[u]; w_act = c_act[u];
+  endtask
+  task automatic sv();
+    c_st[w_u] = w_st; c_pos[w_u] = w_pos; c_lastt[w_u] = w_lastt; c_evt[w_u] = w_evt;
+    c_act[w_u] = w_act;
+  endtask
 
   task automatic activate(input integer delay);
     if (!w_act) begin w_act = 1'b1; w_evt = w_t + 32'(delay); end
@@ -161,26 +232,23 @@ module pdp8_dt (
   endtask
 
   task automatic setpos();
-    logic [31:0] ut, ulin;
-    integer mot, d;
+    logic [31:0] ut;
+    integer d;
+    w_offr = 1'b0;
     ut = w_t - w_lastt;
     if (ut != 0) begin
       w_lastt = w_t;
-      mot = 32'(w_st[5:3]);
-      d = 0;
-      case (mot & ~1)
-        S_DECF: begin
-          ulin = ut / LTIME;
-          d = 32'(((ulin * 32'(DCTIME / LTIME) * 2) - (ulin * ulin)) / 32'(2 * (DCTIME / LTIME)));
+      d = w_dist;                                       // movdist() at ld()
+      if (w_st[3]) w_pos = w_pos - d; else w_pos = w_pos + d;
+      if (w_pos < 0 || w_pos > FWDEZ + EZLIN) begin   // off the reel: detach
+        w_att[w_u] = 1'b0;
+        w_st = '0; w_pos = 0;
+        if (w_u == 32'(w_sa[11:9])) begin              // selected: select error
+          w_sa = w_sa & ~A_STSTP;
+          w_sb = w_sb | B_ERF | B_SEL;
         end
-        S_ACCF: begin
-          ulin = ut / LTIME;
-          d = 32'((ulin * ulin) / 32'(2 * (ACCTIME / LTIME)));
-        end
-        S_ATSF: d = 32'(ut / LTIME);
-        default: d = 0;
-      endcase
-      if (mot[0]) w_pos = w_pos - d; else w_pos = w_pos + d;
+        w_offr = 1'b1;
+      end
     end
   endtask
 
@@ -194,8 +262,10 @@ module pdp8_dt (
       if (mot >= S_ACCF) begin
         cancel();
         setpos();
-        activate(DCTIME);
-        w_st = 18'((S_DECF | (mot & 1)) << 3);
+        if (!w_offr) begin
+          activate(DCTIME);
+          w_st = 18'((S_DECF | (mot & 1)) << 3);
+        end
       end else begin
         w_st = 18'(mot << 3);
       end
@@ -214,6 +284,7 @@ module pdp8_dt (
     logic dir, qrez, qfez, ok;
     oldpos = w_pos;
     setpos();
+    if (!w_offr) begin
     w_st = newsta;
     fnc = 32'(w_st[2:0]);
     dir = w_st[3];
@@ -248,17 +319,21 @@ module pdp8_dt (
             newpos = blk2ln(relpos < HTLIN ? blk : blk + 1) + HTLIN + (WSIZE - 1);
           end
         end
+      end else if (fnc == 7) begin                       // off reel
+        newpos = dir ? -1000 : FWDEZ + EZLIN + 1000;
       end else begin
         seterr(B_SEL, 1'b1);
         ok = 1'b0;
       end
       if (ok) activate(iabs(newpos - w_pos) * LTIME);
     end
+    end
   endtask
 
   task automatic newsa();
     integer prev_mot, prev_dir, new_dir, new_fnc;
     logic prev_mving, new_mving;
+    w_offr = 1'b0;
     prev_mot = 32'(w_st[5:3]);
     prev_mving = prev_mot != S_STOP;
     prev_dir = prev_mot & 1;
@@ -269,34 +344,39 @@ module pdp8_dt (
       // stop to stop
     end else if (new_mving && !prev_mving) begin
       setpos();
-      cancel();
-      activate(ACCTIME);
-      w_st = 18'((S_ACCF | new_dir) << 3) | 18'((((S_ATSF | new_dir) << 3) | new_fnc) << 6);
+      if (!w_offr) begin cancel(); activate(ACCTIME); end
+      if (!w_offr) w_st = 18'((S_ACCF | new_dir) << 3) | 18'((((S_ATSF | new_dir) << 3) | new_fnc) << 6);
     end else if (prev_mving && !new_mving) begin
       if ((prev_mot & ~1) != S_DECF) begin
         setpos();
-        cancel();
-        activate(DCTIME);
+        if (!w_offr) begin cancel(); activate(DCTIME); end
       end
-      w_st = 18'((S_DECF | prev_dir) << 3);
+      if (!w_offr) w_st = 18'((S_DECF | prev_dir) << 3);
     end else if (prev_dir != new_dir) begin
       if ((prev_mot & ~1) != S_DECF) begin
         setpos();
-        cancel();
-        activate(DCTIME);
+        if (!w_offr) begin cancel(); activate(DCTIME); end
       end
-      w_st = 18'((S_DECF | prev_dir) << 3) | 18'(((S_ACCF | new_dir) << 3) << 6) |
+      if (!w_offr) w_st = 18'((S_DECF | prev_dir) << 3) | 18'(((S_ACCF | new_dir) << 3) << 6) |
              18'((((S_ATSF | new_dir) << 3) | new_fnc) << 12);
     end else if (prev_mot < S_ACCF) begin
       setpos();
-      cancel();
-      activate(ACCTIME);
-      w_st = 18'((S_ACCF | new_dir) << 3) | 18'((((S_ATSF | new_dir) << 3) | new_fnc) << 6);
+      if (!w_offr) begin cancel(); activate(ACCTIME); end
+      if (!w_offr) w_st = 18'((S_ACCF | new_dir) << 3) | 18'((((S_ATSF | new_dir) << 3) | new_fnc) << 6);
     end else if (prev_mot < S_ATSF) begin
       w_st = (w_st & 18'o77) | 18'((((S_ATSF | new_dir) << 3) | new_fnc) << 6);
     end else begin
       newfnc(18'(((S_ATSF | new_dir) << 3) | new_fnc));
     end
+  endtask
+
+  // dt_deselect: a unit deselected at speed runs off the reel; one still
+  // accelerating does so once at speed.
+  task automatic deselect();
+    integer om;
+    om = 32'(w_st[5:3]);
+    if (om >= S_ATSF) newfnc(18'((om << 3) | 7));
+    else if (om >= S_ACCF) w_st = (w_st & 18'o77) | 18'((((S_ATSF | (om & 1)) << 3) | 7) << 6);
   endtask
 
   // Header/trailer word for read-all (dt_gethdr). A checksum word returns 0
@@ -340,13 +420,16 @@ module pdp8_dt (
     fnc = 32'(w_st[2:0]);
     if ((mot & ~1) == S_DECF) begin
       setpos();
-      w_st = w_st >> 6;
-      if (w_st != 0) activate(ACCTIME);
+      if (!w_offr) begin
+        w_st = w_st >> 6;
+        if (w_st != 0) activate(ACCTIME);
+      end
     end else if ((mot & ~1) == S_ACCF) begin
       newfnc(w_st >> 6);
     end else if ((mot & ~1) == S_ATSF) begin
       setpos();
-      if (w_pos < EZLIN || w_pos >= FWDEZ) begin
+      if (w_offr) begin
+      end else if (w_pos < EZLIN || w_pos >= FWDEZ) begin
         seterr(B_END, 1'b1);
       end else begin
         blk = lin2bl(w_pos);
@@ -464,6 +547,10 @@ module pdp8_dt (
               schedez(dir);
             end
           end
+          7: begin                                        // off reel: detach
+            w_att[w_u] = 1'b0;
+            w_st = '0; w_pos = 0;
+          end
           default: seterr(B_SEL, 1'b1);
         endcase
       end
@@ -480,8 +567,12 @@ module pdp8_dt (
     logic [11:0] ac, old_sa;
     logic ours;
     if (!rst_n_i) begin
-      dtsa_q <= '0; dtsb_q <= '0; state_q <= '0; sub_q <= '0;
-      pos_q <= 32'(EZLIN); lastt_q <= '0; now_q <= '0; evt_q <= '0; act_q <= 1'b0;  // pos: SIMH attach, beyond the leader
+      dtsa_q <= '0; dtsb_q <= '0; sub_q <= '0; now_q <= '0;
+      for (int k = 0; k < 8; k++) begin
+        st_a[k] <= '0; pos_a[k] <= 32'(EZLIN);              // pos: SIMH attach, beyond the leader
+        lastt_a[k] <= '0; evt_a[k] <= '0;
+      end
+      act_a <= '0; offr_q <= '0; cur_q <= '0;
       data_q <= '0; skip_q <= 1'b0; es <= E_IDLE;
       wc_q <= '0; ca_q <= '0; st_q <= 1'b0; wr_q <= 1'b0; med_src_q <= 1'b0;
       mem_src_q <= 1'b0; rev_q <= 1'b0; cs_use_q <= '0; ma_q <= '0; dat_q <= '0;
@@ -491,8 +582,9 @@ module pdp8_dt (
 
       // ---- IOTs (dt76 / dt77), on the strobe phase with AC on y_i
       if (iot_ph_i == 2'd1 && (sel76 || sel77)) begin
-        w_sa = dtsa_q; w_sb = dtsb_q; w_st = state_q; w_pos = pos_q; w_sub = sub_q;
-        w_lastt = lastt_q; w_evt = evt_q; w_act = act_q; w_t = now_q;
+        w_sa = dtsa_q; w_sb = dtsb_q; w_sub = sub_q; w_t = now_q;
+        cp_in();
+        ld(32'(dtsa_q[11:9]), dist_old);
         ac = y_i;
         if (sel76) begin
           old_sa = w_sa;
@@ -505,10 +597,18 @@ module pdp8_dt (
               if ((ac & A_CDTF) == 0) w_sb = w_sb & ~B_DTF;
               w_sa = w_sa ^ (ac & A_RW);
             end
-            ours = ((w_sa & A_UNIT) == 12'd0) && att_i;
-            if (32'(w_sa[5:3]) >= F_WMRK) seterr(B_SEL, ours);
+            if (((old_sa ^ w_sa) & A_UNIT) != 0) begin       // dt_deselect(old)
+              deselect();
+              sv();
+              ld(32'(w_sa[11:9]), dist_new);
+            end
+            ours = w_att[w_u];
+            if (32'(w_sa[5:3]) >= F_WMRK ||
+                ((32'(w_sa[5:3]) == F_WRIT || 32'(w_sa[5:3]) == F_WALL) && wlk_i[w_u]))
+              seterr(B_SEL, ours);
             else if (!ours) seterr(B_SEL, 1'b0);
             else newsa();
+            sv();
           end
         end else begin
           skip_q <= pulse[0] && ((w_sb & (B_ERF | B_DTF)) != 0);   // DTSF
@@ -516,26 +616,36 @@ module pdp8_dt (
           data_q <= w_sb;
           if (pulse[2]) w_sb = (w_sb & ~B_MEX) | (ac & B_MEX);     // DTLB
         end
-        dtsa_q <= w_sa; dtsb_q <= w_sb; state_q <= w_st; pos_q <= w_pos; sub_q <= w_sub;
-        lastt_q <= w_lastt; evt_q <= w_evt; act_q <= w_act;
+        dtsa_q <= w_sa; dtsb_q <= w_sb; sub_q <= w_sub;
+        for (int k = 0; k < 8; k++) begin
+          st_a[k] <= c_st[k]; pos_a[k] <= c_pos[k]; lastt_a[k] <= c_lastt[k]; evt_a[k] <= c_evt[k];
+        end
+        act_a <= c_act;
+        offr_q <= offr_q | (att_i & ~w_att);
       end
 
       // ---- tape event at the instruction boundary
       case (es)
-        E_IDLE: if (due && bnd_i) es <= E_RWC;
+        E_IDLE: if (due && bnd_i) begin cur_q <= due_u; es <= E_RWC; end
         E_RWC: es <= E_RCA;
         E_RCA: begin wc_q <= dma_rdata_i; es <= E_RCAX; end
         E_RCAX: begin ca_q <= dma_rdata_i; es <= E_SVC; end
         E_SVC: begin
-          w_sa = dtsa_q; w_sb = dtsb_q; w_st = state_q; w_pos = pos_q; w_sub = sub_q;
-          w_lastt = lastt_q; w_evt = evt_q; w_t = now_q;
+          w_sa = dtsa_q; w_sb = dtsb_q; w_sub = sub_q; w_t = now_q;
+          cp_in();
+          ld(32'(cur_q), dist_cur);
           w_act = 1'b0;                                     // event consumed
           w_wc = wc_q; w_ca = ca_q; w_ma = ma_q; w_ba = ba_q; w_dat = 12'd0;
           w_st_m = 1'b0; w_wr_m = 1'b0; w_med = 1'b0; w_mem = 1'b0; w_rev = 1'b0;
           w_csu = 2'd0;
           svc();
-          dtsa_q <= w_sa; dtsb_q <= w_sb; state_q <= w_st; pos_q <= w_pos; sub_q <= w_sub;
-          lastt_q <= w_lastt; evt_q <= w_evt; act_q <= w_act;
+          sv();
+          dtsa_q <= w_sa; dtsb_q <= w_sb; sub_q <= w_sub;
+          for (int k = 0; k < 8; k++) begin
+            st_a[k] <= c_st[k]; pos_a[k] <= c_pos[k]; lastt_a[k] <= c_lastt[k]; evt_a[k] <= c_evt[k];
+          end
+          act_a <= c_act;
+          offr_q <= offr_q | (att_i & ~w_att);
           wc_q <= w_wc; ca_q <= w_ca; ma_q <= w_ma; ba_q <= w_ba; dat_q <= w_dat;
           st_q <= w_st_m; wr_q <= w_wr_m; med_src_q <= w_med; mem_src_q <= w_mem;
           rev_q <= w_rev; cs_use_q <= w_csu;

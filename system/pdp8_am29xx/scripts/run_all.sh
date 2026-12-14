@@ -30,6 +30,7 @@ TB="$SYSTEM/work/obj_tb_top/Vtb_top" python3 "$SYSTEM/scripts/test_periph8.py"
 
 echo "== TC08 DECtape (vs SIMH when SIMH_PDP8 is set)"
 TB="$SYSTEM/work/obj_tb_top/Vtb_top" python3 "$SYSTEM/scripts/test_dt8.py"
+TB="$SYSTEM/work/obj_tb_top/Vtb_top" python3 "$SYSTEM/scripts/test_dt8_units.py"
 
 echo "== Synthesis"
 sh "$SYSTEM/scripts/run_synth.sh"

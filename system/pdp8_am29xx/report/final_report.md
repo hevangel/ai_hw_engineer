@@ -102,13 +102,25 @@ These are recorded rather than hidden:
    of separate address/data rows; no switch bounce, no lamp driver delays.
 8. **No formal properties for the system.** `formal/` is empty; the reused
    chip models carry their own proofs.
-9. **TC08 DECtape: unit 0 only, 12b format.** `test_dt8.py` matches SIMH on core
+9. **TC08 DECtape: 12b format, no CAF.** `test_dt8.py` matches SIMH on core
    memory, the tape image and the poll count of every DTSF wait (so event timing
    agrees to the instruction) across search, write, reverse read, a direction
-   change and read-all through block headers, trailers and the checksum. Off-reel,
-   write lock, units 1-7 and CAF are not modelled. A read-all in reverse stores
-   the 12-bit word of the reverse checksum; SIMH keeps 16 bits in its core array
-   there.
+   change and read-all through block headers, trailers and the checksum.
+   `test_dt8_units.py` attaches units 0-2 with distinct images (unit 2
+   write-locked) and matches SIMH on memory, all three tapes and status B after:
+   a read on unit 1, deselecting unit 1 at speed so it runs off the reel and
+   detaches, a read on unit 0, then selecting the detached unit, writing the
+   locked unit, selecting unattached unit 3 (all select errors, 4400) and a read
+   on unit 2. Each unit keeps its own motion state and position; when several
+   tape events fall due together the lowest unit is served first (ASSUMPTION
+   A13). CAF, the 18b/16b formats and memory fields above 0 are not modelled. A
+   read-all in reverse stores the 12-bit word of the reverse checksum; SIMH keeps
+   16 bits in its core array there. Each unit's position update (dt_setpos)
+   needs dividers; the controller computes that distance once for each unit it
+   loads (the old and new unit of an IOT and the unit of a tape event) instead of
+   at every call site, which keeps Yosys 0.33 within memory. The controller is
+   172,774 of the system's 243,336 generic cells, mostly the eight units' 32-bit
+   position and timer registers and their multiplexers.
 10. **IOT read latches were OR-ed from every device.** The top level now passes a
    device's read latch to the accumulator only while that device asserts its data
    enable; before, a stale RK8E/RX8E/TM8E latch could leak into a later read.
@@ -120,7 +132,7 @@ Yosys 0.33 used to stop while elaborating `amd_am2901.sv` ("No latch inferred
 its register file through combinational assigns and latches only the read
 data, which 0.33 handles; the chip's own simulation (98,304 cases) and lint are
 unchanged. With that fix `scripts/run_synth.sh` completes for the whole system
-with every peripheral: **162,214 cells, 216 latch bits** (the three slices'
+with every peripheral: **243,336 cells, 216 latch bits** (the three slices'
 A/B latches), `check -assert` clean.
 
 ## 5. Reproduction

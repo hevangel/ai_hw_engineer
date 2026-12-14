@@ -235,6 +235,7 @@ state, or a deliberate simplification. Each is also marked in the RTL.
 | A10 | The core memory has independent read and write addresses | Lets the defer state's read-modify-write auto-index complete in one cycle | Program-visible order is unchanged; the real core is single-ported. |
 | A11 | The Am2910's CI input is driven as an increment enable (1 = advance, 0 = branch) by the adapter | The Am2910 model loads micro-PC with Y+CI; the adapter documents the derivation and is unit-tested | None observed; `tb_seq` checks jump/call/return order. |
 | A12 | Interrupt entry is modelled as three micro-operations; the return address is the next instruction | DEC: "an interrupt is a JMS to location zero" | None. |
+| A13 | When tape events for several TC08 units fall due on the same instruction, the lowest unit number is served first | SIMH orders simultaneous events by queue insertion; the controller serves one unit per instruction boundary | Only status of deselected units decelerating or running off the reel could differ by a few instructions; `test_dt8_units.py` matches SIMH. |
 
 ## 9. Provenance
 

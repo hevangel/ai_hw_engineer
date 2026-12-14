@@ -113,14 +113,18 @@ module tb_top;
   end
 
   // ---- DECtape model (12b format: 1474 blocks x 129 words, unit 0)
-  logic        dt_att = 1'b0;
-  logic [17:0] dt_addr;
+  // Units 0-7: +dtN=hex attaches unit N, +dtNout=hex writes it back,
+  // +dtwlk=MASK write-locks units (bit N = unit N).
+  localparam int DTW = 190146;
+  logic [7:0]  dt_att = 8'd0, dt_wlk = 8'd0;
+  logic [20:0] dt_addr;
   logic [11:0] dt_wdata, dt_rdata;
   logic        dt_we;
-  logic [11:0] dtmem [0:190145];
+  logic [11:0] dtmem [0:8*DTW-1];
+  logic [11:0] dtone [0:DTW-1];
   string       dt_path, dto_path;
-  assign dt_rdata = (dt_addr < 18'd190146) ? dtmem[dt_addr] : 12'd0;
-  always @(posedge clk) if (dt_we && dt_addr < 18'd190146) dtmem[dt_addr] <= dt_wdata;
+  assign dt_rdata = (dt_addr < 21'(8 * DTW)) ? dtmem[dt_addr] : 12'd0;
+  always @(posedge clk) if (dt_we && dt_addr < 21'(8 * DTW)) dtmem[dt_addr] <= dt_wdata;
 
   logic        load_we;
   logic [11:0] load_addr, load_data;
@@ -150,7 +154,7 @@ module tb_top;
       .mt_tape_len_o(mt_len), .mt_tape_ack_i(mt_ack), .mt_tape_res_i(mt_res),
       .mt_tape_rlen_i(mt_rlen), .mt_tape_eot_i(mt_eot), .mt_tape_addr_o(mt_addr),
       .mt_tape_wdata_o(mt_wdata), .mt_tape_we_o(mt_we), .mt_tape_rdata_i(mt_rdata),
-      .dt_att_i(dt_att), .dt_media_addr_o(dt_addr), .dt_media_rdata_i(dt_rdata),
+      .dt_att_i(dt_att), .dt_wlk_i(dt_wlk), .dt_media_addr_o(dt_addr), .dt_media_rdata_i(dt_rdata),
       .dt_media_wdata_o(dt_wdata), .dt_media_we_o(dt_we),
       .clk_tick_i(clk_tick), .lpt_data_o(lpt_data), .lpt_valid_o(lpt_valid),
       .load_we_i(load_we), .load_addr_i(load_addr), .load_data_i(load_data),
@@ -209,10 +213,18 @@ module tb_top;
       mt_att = 1'b1;
       if ($value$plusargs("mt0len=%d", tl)) tape_end = tl;
     end
-    for (int q = 0; q < 190146; q++) dtmem[q] = 12'd0;
-    if ($value$plusargs("dt0=%s", dt_path)) begin
-      $readmemh(dt_path, dtmem);
-      dt_att = 1'b1;
+    for (int q = 0; q < 8 * DTW; q++) dtmem[q] = 12'd0;
+    for (int u = 0; u < 8; u++) begin
+      if ($value$plusargs($sformatf("dt%0d=%%s", u), dt_path)) begin
+        for (int q = 0; q < DTW; q++) dtone[q] = 12'd0;
+        $readmemh(dt_path, dtone);
+        for (int q = 0; q < DTW; q++) dtmem[u * DTW + q] = dtone[q];
+        dt_att[u] = 1'b1;
+      end
+    end
+    begin
+      int wl;
+      if ($value$plusargs("dtwlk=%d", wl)) dt_wlk = 8'(wl);
     end
     lptf = 0;
     if ($value$plusargs("lpt=%s", lpt_path)) lptf = $fopen(lpt_path, "w");
@@ -299,7 +311,11 @@ module tb_top;
     if ($value$plusargs("memout=%s", memo_path)) $writememh(memo_path, dut.u_core.mem);
     if ($value$plusargs("mt0out=%s", mto_path)) $writememh(mto_path, tapemem);
     if (mt_att) $display("MTEND %0d", tape_end);
-    if ($value$plusargs("dt0out=%s", dto_path)) $writememh(dto_path, dtmem);
+    for (int u = 0; u < 8; u++)
+      if ($value$plusargs($sformatf("dt%0dout=%%s", u), dto_path)) begin
+        for (int q = 0; q < DTW; q++) dtone[q] = dtmem[u * DTW + q];
+        $writememh(dto_path, dtone);
+      end
     if ($value$plusargs("rk0out=%s", rko_path)) $writememh(rko_path, rkmem);
     if ($value$plusargs("rx0out=%s", rxo_path)) $writememh(rxo_path, rxmem);
     $finish;
