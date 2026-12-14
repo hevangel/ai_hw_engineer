@@ -252,8 +252,10 @@ Am2901 model writes its RAM in the low clock phase. At the rising edge its
 read latches open on the word just written, and F changes in the same
 evaluation in which Q clocks. Q15's input, alone among the Q inputs, comes
 from F (bit 0 of the sum), so Q sampled the next step's bit. On the chip,
-Q's setup time ends before that edge. A falling-edge flip-flop now holds
-F0 for Q15, as the glue already does for Y. After that the 223 cases
+Q's setup time ends before that edge. A falling-edge flip-flop held
+F0 for Q15 at first; later the Am2901 model itself was fixed to keep F
+settled through Q's edge (see the Am2901 report), and Q15 now takes the
+slice's RAM0 pin directly. After that the 223 cases
 matched SIMH, and CQKC built for an EIS machine found the option and
 passed its EIS tests (873 EIS instructions per pass).
 

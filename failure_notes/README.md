@@ -41,6 +41,9 @@ author is the same agent in every session — the useful question is never
 - [2026-12-09 - x87 core: FYL2X lost precision for arguments just below 1.0](2026-12-09-x87-fyl2x-near-one-cancellation.md)
   Paranoia's `X^((X+1)/(X-1))` test found a `1.18e-2` error because `FYL2X` normalized `[0.5, 1)` to `[1, 2)` before subtracting `1`, causing 53-bit significand cancellation near `1.0`.
 
+- [2026-12-14 - Am2901 model: F changed in the step Q sampled](2026-12-14-am2901-q-edge-race.md)
+  The slice's read latches reopened at Q's edge; worked around in the fixture, the PDP-10 and the PDP-11 until fixed in the model.
+
 - [2026-12-09 - x87 core: projective infinity comparison raised IE instead of equal](2026-12-09-x87-projective-infinity-compare.md)
   DOS 8087 detection failed because `compare_value()` raised Invalid Operation on projective `±∞ : ±∞` instead of returning `C3=1` (equal) per Intel 121586-001 Table S-27.
 

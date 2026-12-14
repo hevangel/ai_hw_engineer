@@ -50,12 +50,27 @@ RTL is unchanged. Legal setup/hold inputs are stable across clock transitions;
 they remain arbitrary during either transparent phase. Covers reach actual
 writes, unrelated writes, three Q update modes and RAMA's differing output.
 
-Original microcode first exposed a zero-delay board-fixture race: Q3's
-externally generated F0 could change as read latches reopened at the Q edge.
-Holding the pre-edge external shift value across that edge satisfies the
-documented physical input timing. Re-running the full flow passes. The
-assumption ledger's timing contract is validated by this original program
-and dedicated native-phase tests; it remains the user's board obligation.
+Original microcode first exposed a zero-delay race: at the rising edge the
+read latches reopened onto the word written in the low phase, so F changed in
+the same evaluation in which Q sampled, and Q3 (fed from F0 on a down shift)
+took the next step's bit. The chip's Q setup and hold times prevent this. At
+first only the test fixture worked around it, by holding the pre-edge shift
+value across the edge, and the PDP-10 and PDP-11 systems built on the model
+each carried a falling-edge copy for the same reason. The model now fixes
+it itself: in simulation a signal `cp_late` follows CP one scheduling step
+behind, the read latches open only when both are high and the RAM write
+latch only when both are low, so F holds through Q's edge. Synthesis and
+formal keep CP (identical storage: 4 Q flip-flops and 72 latches). The
+fixture adapter and the system workarounds are removed, and the multiply
+program passes with Q3 wired directly to RAM0 (69,732 products); the old
+model fails that wiring at the first product. Lint, `run_sim.sh` (98,304
+cases), `run_software.sh` and `run_synth.sh` pass. Under the older Yosys
+0.33 available for this re-run, ABC maps 655 cells (654 for the unchanged
+source under the same tool); the 604 figure above is Yosys 0.69. That Yosys
+cannot parse the ALU property file, so the formal re-run was ABC directly on
+the prove model: `bmc3` 16 frames clean and `pdr` proved; the formal source
+path is unchanged by the fix. See
+`failure_notes/2026-12-14-am2901-q-edge-race.md`.
 
 This reconstructs the documented Am2901A digital interface. Analog delays,
 electrical characteristics, unspecified power-up contents and a separate
