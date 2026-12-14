@@ -188,7 +188,9 @@ def generate(rom, name, response, stop, vga=None, drive=None):
                 mask = 0xffef if group == 0 else 0xff2b
         elif opcode in (0xf2, 0xf3) and cpu.mem_read(pc+1, 1)[0] in (0xae, 0xa6, 0xa7) and len(transactions) > before:
             mask = 0xffff
-        elif opcode in (0x26, 0x2e) and cpu.mem_read(pc+1, 1)[0] in (0x80, 0x81, 0x83, 0x3b, 0x03, 0x13, 0x38, 0x39, 0x29, 0x3a, 0x2b):
+        elif opcode == 0x26 and cpu.mem_read(pc+1, 1)[0] == 0x80 and (cpu.mem_read(pc+2, 1)[0] >> 3 & 7) == 1:
+            mask = 0xffef
+        elif opcode in (0x26, 0x2e) and cpu.mem_read(pc+1, 1)[0] in (0x01, 0x80, 0x81, 0x83, 0x3b, 0x03, 0x13, 0x38, 0x39, 0x29, 0x3a, 0x2b):
             mask = 0xffff
         elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] in (0xc4, 0xc5, 0xff, 0x8e, 0x86, 0x88, 0x8b, 0x89, 0x8c, 0x8a, 0xa0, 0xa1, 0xa2, 0xa3, 0xc6, 0xc7):
             pass  # LDS, far CALL and MOV preserve flags
@@ -200,10 +202,10 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             mask |= 0x8d4
         elif opcode in (0x26, 0x2e, 0x36) and cpu.mem_read(pc+1, 1)[0] in (0xf6, 0xf7) and not cpu.mem_read(pc+2, 1)[0] & 0x38:
             mask = 0xffef
-        elif opcode == 0x26 and cpu.mem_read(pc+1, 1)[0] == 0x85:
+        elif opcode == 0x26 and cpu.mem_read(pc+1, 1)[0] in (0x85, 0x22):
             mask = 0xffef
         elif opcode == 0x26 and cpu.mem_read(pc+1, 1)[0] == 0xf7:
-            mask = 0xff2b
+            mask = 0xf72a if (cpu.mem_read(pc+2, 1)[0] >> 3 & 7) == 6 else 0xff2b
         elif opcode == 0x2e and cpu.mem_read(pc+1, 1)[0] == 0x0a:
             mask = 0xffef
         elif opcode == 0x2e and cpu.mem_read(pc+1, 1)[0] == 1:
@@ -233,7 +235,7 @@ def generate(rom, name, response, stop, vga=None, drive=None):
                 mask = 0xffef if count == 1 else 0xf7ef
                 if count >= (8 if opcode == 0xd2 else 16):
                     mask &= ~1
-        elif opcode in (0xa6, 0xa7, 0x28, 0x29, 0x2a, 0x2b, 0x36, 0x9d, 0, 1, 2, 3, 5, 0x2c, 0x2d, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x80, 0x81, 0x83):
+        elif opcode in (0x1b, 0xa6, 0xa7, 0x28, 0x29, 0x2a, 0x2b, 0x36, 0x9d, 0, 1, 2, 3, 5, 0x2c, 0x2d, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x80, 0x81, 0x83):
             mask = 0xffff
         elif 0x40 <= opcode <= 0x4f or opcode == 0xfe or (
                 opcode == 0xff and cpu.mem_read(pc+1, 1)[0] & 0x38 == 0):
@@ -276,7 +278,7 @@ if len(sys.argv) == 4:
     image = Path(sys.argv[3]).read_bytes()
     if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
         sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-    generate(bios, "disk", 0, 0x650e, vga, Drive(image))
+    generate(bios, "disk", 0, 0x5e32, vga, Drive(image))
     sys.exit(0)
 for name, response in (("cold", 0), ("warm", 13)):
     generate(bios, name, response, 0xf0c47, vga)
@@ -679,3 +681,17 @@ code = bytes.fromhex("""
 """)
 fixture[0x107:0x107+len(code)] = code
 generate(bytes(fixture), "root", 0, 0xf0107 + len(code) - 1)
+
+code = bytes.fromhex("""
+    b8 00 01 8e c0 bb 00 03 26 c7 07 ff ff 26 c7 47 02 00 80
+    b9 01 00 26 01 0f 26 83 57 02 ff 26 80 0f 03 26 22 67 02
+    ba 00 00 b8 0a 00 26 f7 37 f9 1b c1 f8 c7 07 04 00 1b 07 f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "file_read", 0, 0xf0107 + len(code) - 1)
+
+code = bytes.fromhex("b8 00 01 8e c0 bb 00 03 26 c7 07 00 00 26 f7 37")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "es_zero", 0, 0xf0107 + len(code) - 3)
+with Path("work/es_zero.mem").open("a") as stream:
+    stream.write("5 0 1300 2 0\n")

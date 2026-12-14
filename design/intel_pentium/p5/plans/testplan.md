@@ -268,3 +268,7 @@ fallback after the device name search.
 
 Exercise ROL counts 0, 1, 16, 31 and 32, NOT on both byte halves and
 register and memory AND. Check the root directory transfer and DOS open.
+
+Compare CONFIG.SYS data with the external disk at cluster 0C7Ah.
+Check both borrow inputs, ES addressing, carry propagation, unsigned
+division and a faulting ES divisor with a single accepted read.

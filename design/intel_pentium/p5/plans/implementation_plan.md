@@ -207,3 +207,6 @@ Reuse the byte logical read/modify/write phases for SS overrides,
 selecting the trailing immediate after the displacement.
 
 Extend U-path byte logic and word rotate for the CONFIG.SYS directory lookup.
+
+Reuse the U-path arithmetic, memory updates and unsigned divider for
+DOS file reads. Verify the read data before close.

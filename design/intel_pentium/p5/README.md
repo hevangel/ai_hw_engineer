@@ -102,8 +102,9 @@ checks drive C through the block driver. DOS reads the first FAT sector
 and rebuilds the drive parameters. The bench checks the padded 8.3
 name, the absolute path `C:\CONFIG.SYS` and the device name search.
 The root directory read returns CONFIG.SYS in slot 3. DOS returns
-handle 3, seeks to byte 22, rewinds and requests all 22 bytes.
-Execution stops inside the read at 023A:416E, before the DOS prompt.
+handle 3, seeks to byte 22, rewinds and reads all 22 bytes. The
+bench compares the buffer with the sector read from disk LBA 12900.
+Execution stops inside the close at 023A:3A92, before the DOS prompt.
 
 The disk image is external. Generated traces and memory logs can contain disk bytes
 and stay under ignored `work/`.

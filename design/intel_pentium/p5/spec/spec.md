@@ -442,3 +442,9 @@ undefined (Intel 241430-004 chapter 25).
 ROL r16,CL masks CL to five bits. Zero preserves flags, otherwise CF
 receives bit zero of the rotated word and OF for count one is MSB XOR CF.
 NOT r8 preserves flags. AND r8,r/m8 uses the logical flags above.
+
+SBB r16,r/m16 subtracts the source and incoming borrow. ES overrides
+select the extra segment for AND r8,m8, OR m8,imm8, ADD m16,r16,
+ADC m16,imm8 and DIV m16. Sign extend the ADC immediate. DIV consumes
+DX:AX and returns quotient in AX and remainder in DX. Preserve the
+existing unsupported stop on divide error after one accepted read.
