@@ -72,7 +72,7 @@ module p5_decode (
                     end
                     default: begin
                         length = 4;
-                        known = operand[7:0] == 8'h8b && operand[15:14] == 1 && operand[10:8] != 4;
+                        known = (operand[7:0] == 8'h8b || operand[7:0] == 8'h89) && operand[15:14] == 1 && operand[10:8] != 4;
                     end
                 endcase
             end
@@ -82,7 +82,7 @@ module p5_decode (
                     8'h25, 8'h3d: length = 6;
                     8'ha1, 8'ha3: length = 4;
                     8'h40, 8'h41, 8'h42, 8'h43, 8'h44, 8'h45, 8'h46, 8'h47: length = 2;
-                    8'h60, 8'h9c, 8'h9d, 8'hed, 8'hef: length = 2;
+                    8'h60, 8'h61, 8'hcf, 8'h9c, 8'h9d, 8'hed, 8'hef: length = 2;
                     8'h0f: begin
                         length = operand[15:8] == 8'h01 ? 6 : (operand[15:8] == 8'hb7 || operand[15:8] == 2) ? 4 : 5;
                         known = (operand[15:8] == 8'h01 && (operand[23:16] == 8'h16 ||

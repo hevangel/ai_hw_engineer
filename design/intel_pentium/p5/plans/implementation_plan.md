@@ -240,3 +240,5 @@ Sequence same-CS interrupt gate reads before stack writes, then publish handler 
 Read descriptor access rights via the paired data port. Select SS for EBP-relative addresses.
 Use shared disp8 address generation and a two-transfer byte update.
 Cache DS limit and check DS-relative accesses before starting a data request.
+Stage the popped selector before GDT reads. Reuse the dword frame sequencer for POPAD and IRETD.
+Enable the protected register increment and descriptor stores used by DPMI function 0007h.

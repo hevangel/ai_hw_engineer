@@ -335,7 +335,7 @@ if len(sys.argv) == 4:
     image = Path(sys.argv[3]).read_bytes()
     if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
         sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-    generate(bios, "disk", 0, 0x244eb, vga, Drive(image))
+    generate(bios, "disk", 0, 0x253d1, vga, Drive(image))
     sys.exit(0)
 for name, response in (("cold", 0), ("warm", 13)):
     generate(bios, name, response, 0xf0c47, vga)
@@ -832,8 +832,10 @@ code += bytes.fromhex("""
 fixture[0x107:0x107+len(code)] = code
 entry = bytes.fromhex("ba 10 00 8e d2 8e da 8e c2 80 3e 00 03 55 cd 31")
 fixture[0x200:0x200+len(entry)] = entry
-fixture[0x240:0x245] = bytes.fromhex("66 60 06 1e cc")
-generate(bytes(fixture), "protected", 0, 0xf0244)
+fixture[0x200+len(entry)] = 0xcc
+handler = bytes.fromhex("66 60 06 1e bb 34 12 1f 07 66 61 66 cf")
+fixture[0x240:0x240+len(handler)] = handler
+generate(bytes(fixture), "protected", 0, 0xf0200 + len(entry))
 
 # A byte at the inclusive DS limit succeeds. A word at that offset must
 # stop before any request. Keep the stack in its inherited segment.

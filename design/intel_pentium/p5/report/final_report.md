@@ -9,7 +9,7 @@ The following checks passed locally with Yosys 0.52 and Verilator 5.048.
 | `run_sim.sh` | Verilator lint clean, [32 combinations](../plans/testplan.md) passed, including consecutive transfers and waits. Partial fill abort and uncached retry passed. |
 | `tb_fetch` via `run_sim.sh` | Passed reset vector, stalled byte output, crossing quadwords and sets, LRU conflicts, fill suppression, redirects and reset invalidation |
 | `run_synth.sh` | Bus controller synthesized to 368 generic cells without ABC. Integrated fetch passed coarse synthesis with four memory cells for tags and data. Scalar integration also passed coarse synthesis. All structural checks reported zero problems. |
-| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 1,298 instructions across 56 directed runs. |
+| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 1,303 instructions across 56 directed runs. |
 
 See the [setup](../README.md) and [oracle methodology](../plans/testplan.md).
 CMOS port 71h responses 00h and 0Dh take different paths to F000:E0A3.
@@ -60,7 +60,7 @@ checks return IP against the saved stack word as detailed in the test plan.
 ### PC DOS disk path
 
 The additional cold run with VGA and a read-only 21,411,840-byte
-DOS disk matched 956,238 instruction retirements and 823,113 data
+DOS disk matched 956,339 instruction retirements and 823,216 data
 transactions. The local image SHA-256 was
 `5f33e86c4609e0a48179fb3c9273f7843863254dad1aad78c1716b7e6a91d378`.
 
@@ -228,11 +228,18 @@ the IDT and GDT reads and dword pushes of EFLAGS, CS and return EIP.
 Unicorn resumed at 0070:448E. The handler saved registers, tested the
 stack width with LAR and BT, and dispatched the selector lookup.
 DS=0008h mapped the first 160 bytes of the GDT. The handler read 9Bh
-from the access byte of selector 0070h and stopped at 0070:452B before
-POP ES. This first DPMI request remains in progress.
+from the access byte of selector 0070h. POP ES loaded the short segment
+0050h for a byte lookup. The handler placed the base in the saved ECX
+and EDX slots and restored DS and ES. POPAD skipped the saved ESP slot.
+IRETD returned to 0070:540B with SP=1544h, CX:DX=0001:FFC0 and carry clear.
+
+The next INT 31h requested function 0007h for selector 0060h. The handler
+updated its descriptor using one word and two byte stores. The bench
+checked both descriptor halves at 16850h and 16854h, the restored stack
+pointer and carry clear. Execution stopped at 0070:5411 before MOV AX,[0050h].
 
 The protected fixture independently exercises the same-ring gate
-and nonzero stack base. A second fixture reads a byte at the inclusive
+and nonzero stack base through IRETD. A second fixture reads a byte at the inclusive
 DS limit and checks that a crossing word stops without a memory request.
 Unsupported descriptor forms stop the model. Privilege transitions,
 architectural fault delivery and paging remain open.

@@ -251,8 +251,11 @@ module tb_scalar;
             end
             if (n == count) begin
                 if (disk) begin
-                    if (!configured || !tables_ready || !shell_entered || !doom_entered || !fpu_seen || cs != 16'h70 || ip != 16'h452b)
+                    if (!configured || !tables_ready || !shell_entered || !doom_entered || !fpu_seen || cs != 16'h70 || ip != 16'h5411)
                         $fatal(1,"DOS allocation incomplete");
+                    if (flags[0] || gpr[79:64] != 'h1544 ||
+                        ram32('h16850) != 'hffc0ffff || ram32('h16854) != 'h9301)
+                        $fatal(1,"DPMI set segment base failed");
                     if (ldtr != 'h68 || ldtr_base != 0 || ldtr_limit != 'hffff ||
                         cr0 != 'h60000011 || gdtr_base != 'h167f0 || gdtr_limit != 'h2ff ||
                         idtr_base != 'h15ff0 || idtr_limit != 'h7ff)
@@ -295,6 +298,9 @@ module tb_scalar;
                 (io_valid && (io_write != (event_type == 2) || port != out_port || io_size != expected_size ||
                  (io_write ? io_out : io_in) != out_value || stalled != 3)))
                 $fatal(1,"I/O mismatch %h port %h",pc,port);
+            if (disk && pc == 'h253cb &&
+                (flags[0] || gpr[47:16] != 32'hffc00001 || gpr[79:64] != 'h1544))
+                $fatal(1,"DPMI get segment base failed");
             if (disk && !configured && pc == 'h9f5c0) begin
                 if (identifies != 1 || reads != 31 || pio_words != 237*256 ||
                     ata_command != 0 || bio_entries != 2 || cs != 16'h9dc4 || ip != 16'h1980)

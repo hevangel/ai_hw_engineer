@@ -308,3 +308,5 @@ Verify LAR, BT, SP extension and the saved CS read in the DPMI handler.
 Compare frame masks, flags update, CS-relative dispatch and saved selector reload with Unicorn.
 Verify a short DS covering the GDT and read its bound and the selected access byte.
 Read the last byte of DS, then attempt a word read there and require a precise stop.
+Round trip the directed gate with POP DS/ES, POPAD and IRETD. Verify the returned CX:DX base and SP in the first DOS extender request.
+Check both carry-clear returns and the updated base of selector 0060h in the GDT.

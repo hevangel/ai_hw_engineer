@@ -111,9 +111,11 @@ links the disk buffers and starts COMMAND.COM. AUTOEXEC.BAT prints
 `DOOM BOOT START` and runs `DOOM -warp 1 1 -skill 2 -nosound -nomouse -nojoy`.
 The bench checks the DOS executable entry, command tail, x87 probe and
 P5 CPUID signature. The DOS extender enters protected mode and dispatches
-INT 31h function 0006h to look up the base of selector 0070h. The run
-stops at 0070:452B before protected-mode POP ES. The DPMI call has yet
-to return. Gameplay and an interactive DOS prompt remain unverified.
+INT 31h function 0006h to look up the base of selector 0070h. Function
+0007h then sets selector 0060h to the returned base of 0001FFC0h.
+Both calls return with carry clear. Execution stops at 0070:5411 before
+the DS-relative load into AX. Gameplay and an interactive DOS prompt
+remain unverified.
 
 The disk image is external. Generated traces and memory logs can contain disk bytes
 and stay under ignored `work/`.

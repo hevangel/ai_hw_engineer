@@ -179,19 +179,33 @@ module p5_scalar (
     assign address_stop = address32 && offset32 > (and32_mem ? 32'hfffc : and8_mem ? 32'hffff : 32'hfffe);
     assign masked_byte = saved_word[7:0] & operand[31:24];
     assign masked_dword = {gpr_hi[modrm32[5:3]*16 +: 16],gpr[modrm32[5:3]*16 +: 16]} & mem_in;
-    assign descriptor_read = lar || protected_jump || protected_load || lldt;
-    assign selector = protected_jump ? operand[31:16] :
+    logic segment_pop, selector_ready, es_stop, store32addr;
+    logic [15:0] popped_selector, es_limit;
+    logic [2:0] segment_index;
+    assign store32addr = address32 && operand[7:0] == 8'h89;
+    assign segment_pop = cr0[0] && (op == 8'h07 || op == 8'h1f);
+    assign segment_index = segment_pop ? (op == 8'h07 ? 3'd0 : 3'd3) : src;
+    assign es_stop = cr0[0] && es_read && offset > es_limit;
+    always_ff @(posedge clk) begin
+        if (!rst_n || retire) selector_ready <= 0;
+        else if (segment_pop && !selector_ready && mem_valid && mem_ready) begin
+            popped_selector <= mem_in[15:0];
+            selector_ready <= 1;
+        end
+    end
+    assign descriptor_read = (segment_pop && selector_ready) || lar || protected_jump || protected_load || lldt;
+    assign selector = segment_pop ? popped_selector : protected_jump ? operand[31:16] :
                       lar ? gpr[operand[18:16]*16 +: 16] :
                       lldt ? gpr[operand[10:8]*16 +: 16] : gpr[dst*16 +: 16];
     assign bad_selector = descriptor_read && (!cr0[0] || selector[2:0] != 0 ||
                           selector == 0 || {selector[15:3],3'b111} > gdtr_limit);
     // Byte-granular ring-zero segments with accessed bit already set.
-    // Only DS currently supports a reduced limit.
+    // DS and ES support a reduced limit.
     assign bad_descriptor = valid && descriptor_read && second && mem_ready &&
                             (lar ? mem_in[14:12] != 3'b001 :
-                             mem_in[23:16] != 0 || (!lldt && !(protected_load && src == 3) && descriptor_low[15:0] != 16'hffff) ||
+                             mem_in[23:16] != 0 || (!lldt && !segment_pop && !(protected_load && src == 3) && descriptor_low[15:0] != 16'hffff) ||
                              (lldt ? mem_in[15:8] != 8'h82 :
-                              protected_load ? mem_in[15:8] != 8'h93 :
+                              (protected_load || segment_pop) ? mem_in[15:8] != 8'h93 :
                               (mem_in[15:8] & 8'hfd) != 8'h99));
     assign descriptor_base = {mem_in[31:24],mem_in[7:0],descriptor_low[31:16]};
     // Intel 241430-004 INT (same privilege) and PUSHAD.
@@ -202,19 +216,44 @@ module p5_scalar (
     logic [31:0] frame_addr, frame_data;
     assign gate_entry = cr0[0] && op == 8'hcd;
     assign pushad = op == 8'h66 && operand[7:0] == 8'h60;
-    assign frame_active = gate_entry || pushad;
-    assign frame_stop = (gate_entry && (!ss_loaded || sp < 12 ||
+    logic popad, iretd;
+    logic [15:0] return_flags;
+    logic return_ac, return_id;
+    logic [95:0] restored_low, restored_high;
+    assign popad = op == 8'h66 && operand[7:0] == 8'h61;
+    assign iretd = op == 8'h66 && operand[7:0] == 8'hcf;
+    assign frame_active = gate_entry || pushad || popad || iretd;
+    assign frame_stop = (segment_pop && sp == 16'hffff) ||
+                        (popad && sp > 16'hffe0) ||
+                        (iretd && (!cr0[0] || !ss_loaded || flags[14] || sp > 16'hfff4 ||
+                         cs[2:0] != 0 || {cs[15:3],3'b111} > gdtr_limit)) ||
+                        (gate_entry && (!ss_loaded || sp < 12 ||
                          {5'b0,operand[7:0],3'b111} > idtr_limit ||
                          cs[2:0] != 0 || {cs[15:3],3'b111} > gdtr_limit)) ||
                         (pushad && sp < 32);
-    assign frame_write = pushad || frame_step >= 4;
-    assign frame_last = frame_step == (pushad ? 7 : 6);
+    assign frame_write = pushad || (gate_entry && frame_step >= 4);
+    assign frame_last = frame_step == (iretd ? 4 : (pushad || popad) ? 7 : 6);
     assign frame_offset = sp - {11'b0,frame_step,2'b0} - 16'd4 + (gate_entry ? 16'd16 : 0);
     always_comb begin
         frame_addr = ss_base + {16'b0,frame_offset};
         frame_data = {gpr_hi[frame_step*16 +: 16],gpr[frame_step*16 +: 16]};
         bad_gate = 0;
-        if (gate_entry) begin
+        if (popad || iretd) begin
+            frame_addr = ss_base + {16'b0,sp} + {27'b0,frame_step,2'b0};
+            frame_data = 0;
+            if (iretd) begin
+                case (frame_step)
+                    0: bad_gate = mem_in[31:16] != 0;
+                    1: bad_gate = mem_in[15:0] != cs;
+                    2: bad_gate = mem_in[17] || mem_in[16] || mem_in[14];
+                    default: begin
+                        frame_addr = gdtr_base + {16'b0,cs} + (frame_step == 3 ? 0 : 4);
+                        bad_gate = frame_step == 3 ? mem_in != {base[15:0],16'hffff} :
+                            mem_in != {base[31:24],8'b0,8'h9b,base[23:16]};
+                    end
+                endcase
+            end
+        end else if (gate_entry) begin
             frame_data = 0;
             case (frame_step)
                 0, 1: begin
@@ -239,15 +278,28 @@ module p5_scalar (
         if (!rst_n || retire) frame_step <= 0;
         else if (frame_active && mem_valid && mem_ready) begin
             if (frame_step == 0) gate_ip <= mem_in[15:0];
-            frame_step <= frame_step + 1'b1;
+            if (iretd && frame_step == 2) begin
+                return_flags <= (mem_in[15:0] & 16'h7fd5) | 16'h0002;
+                return_ac <= mem_in[18];
+                return_id <= mem_in[21];
+            end
+            // POPAD skips the stored ESP slot and publishes all registers together.
+            if (popad && frame_step != 7) begin
+                restored_low <= {restored_low[79:0],mem_in[15:0]};
+                restored_high <= {restored_high[79:0],mem_in[31:16]};
+            end
+            frame_step <= popad && frame_step == 2 ? 3'd4 : frame_step + 1'b1;
         end
     end
-    assign mode_stop = cr0[0] && !(address32 || bt || op[7:4] == 7 || op == 8'h6a ||
+    assign mode_stop = cr0[0] && !(segment_pop || op[7:3] == 5'b01011 ||
+                       op == 8'h24 || op == 8'h3c || op == 8'hf8 || op == 8'hf9 || op == 8'he3 ||
+                       (es_read && operand[7:0] == 8'h8a) ||
+                       (op == 8'hc1 && operand[7:6] == 3) || address32 || bt || op[7:4] == 7 || op == 8'h6a ||
                        (op == 8'h66 && operand[15:0] == 16'hb70f) ||
                        op == 8'he8 || op == 8'hfc || (code_load && operand[7:0] == 8'h8b) ||
                        (operand[7:6] == 3 && (op == 8'h87 || op == 8'h32 || op == 8'h33 ||
-                        op == 8'h8a || op == 8'h8b || op == 8'h84 || op == 8'h3a || op == 8'hd1)) ||
-                       op == 8'h3b || op == 8'h8a ||
+                        op == 8'h84 || op == 8'h3a || op == 8'hd1)) ||
+                       op == 8'h3b || op[7:2] == 6'b100010 || op[7:4] == 4 ||
                        (op == 8'h83 && operand[7:3] == 5'b11100) ||
                        (op == 8'hf6 && operand[7:3] == 5'b11000) ||
                        (op == 8'h1b && operand[7:6] == 3) ||
@@ -263,6 +315,7 @@ module p5_scalar (
         if (!rst_n) begin
             ds_loaded <= 0;
             ds_limit <= 16'hffff;
+            es_limit <= 16'hffff;
             es_loaded <= 0;
             ss_loaded <= 0;
             ldtr <= 0;
@@ -272,16 +325,16 @@ module p5_scalar (
             ldtr <= selector;
             ldtr_base <= descriptor_base;
             ldtr_limit <= descriptor_low[15:0];
-        end else if (retire && protected_load) begin
-            case (src)
-                0: begin es_loaded <= 1; es_cache <= descriptor_base; end
+        end else if (retire && (protected_load || segment_pop)) begin
+            case (segment_index)
+                0: begin es_loaded <= 1; es_cache <= descriptor_base; es_limit <= descriptor_low[15:0]; end
                 2: begin ss_loaded <= 1; ss_cache <= descriptor_base; end
                 3: begin ds_loaded <= 1; ds_cache <= descriptor_base; ds_limit <= descriptor_low[15:0]; end
                 default: ;
             endcase
         end
     end
-    assign valid = decoded && !mode_stop && !ds_stop && !address_stop && !frame_stop && !bad_selector;
+    assign valid = decoded && !mode_stop && !es_stop && !ds_stop && !address_stop && !frame_stop && !bad_selector;
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             cr0 <= RESET_CR0;
@@ -430,7 +483,7 @@ module p5_scalar (
         else if (div_fault || bad_descriptor || bad_null || gate_fault) fault_stop <= 1;
     end
     assign unsupported = unknown_op || div_fault || fault_stop || bad_descriptor || bad_null || gate_fault ||
-                         (decoded && (mode_stop || ds_stop || address_stop || frame_stop || bad_selector));
+                         (decoded && (mode_stop || es_stop || ds_stop || address_stop || frame_stop || bad_selector));
     // ASSUMPTION: combinational division until the execution pipeline is timed.
     assign unsigned_product = gpr[15:0] * divisor;
     assign quotient = 16'(dividend / {16'b0,divisor});
@@ -645,11 +698,12 @@ module p5_scalar (
         cmps_word || segment_load || segment_push || es_or_word || (memory_pop && es_read) || es_exchange || (es_read && add_write) || inc_write || (segment_test && operand[0]) || segment_ax || segment_cmp_word || sub_word_write || segment_pointer || es_store || es_word || (single_stos ? op[0] : code_load ?
         (code_cmp || memory_pop || segment_load || operand[7:0] == 8'hff || operand[7:0] == 8'h8b || code_segment || add_write || (code_store && operand[0])) :
          logic_mem || store_byte || copy_byte || read_byte || byte_load ? 0 : (direct_load || direct_store || imm_store) ? op[0] : !memory_mov || segment_mov || op[0]);
-    assign mem_write = (and8_mem && second) || (frame_active && frame_write) || smsw_mem || (x87_memory && src == 7) || (exchange_mem && second) || (ss_add_byte && second) || ss_store || es_store || code_store || ((byte_update || segment_push || memory_pop || segment_byte_update) && second) || single_stos || ((inc_write || sub_word_write || add_write || sub_write || ss_inc) && second) || (wide_moffs && operand[1]) || ((logic_mem || word_logic_mem) && second) || (multi && sequence_write) || wide_store || direct_store || imm_store || push || (string_store && (!(string_copy || insw) || second)) || (memory_mov && !op[1]);
+    assign mem_write = store32addr || (and8_mem && second) || (frame_active && frame_write) || smsw_mem || (x87_memory && src == 7) || (exchange_mem && second) || (ss_add_byte && second) || ss_store || es_store || code_store || ((byte_update || segment_push || memory_pop || segment_byte_update) && second) || single_stos || ((inc_write || sub_word_write || add_write || sub_write || ss_inc) && second) || (wide_moffs && operand[1]) || ((logic_mem || word_logic_mem) && second) || (multi && sequence_write) || wide_store || direct_store || imm_store || push || (string_store && (!(string_copy || insw) || second)) || (memory_mov && !op[1]);
     always_comb begin
         mem_out = 0;
         if (address32) begin
             mem_addr = (modrm32[2:0] == 5 ? ss_base : ds_base) + offset32;
+            if (store32addr) mem_out[15:0] = gpr[modrm32[5:3]*16 +: 16];
             if (and8_mem) mem_out[7:0] = masked_byte;
         end else if (frame_active) begin
             mem_addr = frame_addr;
@@ -771,8 +825,8 @@ module p5_scalar (
                       op[0] ? gpr[src*16 +: 16] : {8'b0, gpr[src_index +: 8]};
         end
     end
-    assign retire = rst_n && valid && !fault_stop && !div_fault && !bad_descriptor && !bad_null && !halted && !entering && (!io_valid || io_ready) &&
-                    (!mem_valid || mem_ready) && (!frame_active || frame_last) && (!multi || sequence_last) && (!paired_access || second) && (!string_store || single_copy || cx <= 1) &&
+    assign retire = rst_n && valid && !fault_stop && !div_fault && !bad_descriptor && !bad_null && !gate_fault && !halted && !entering && (!io_valid || io_ready) &&
+                    (!mem_valid || mem_ready) && (!segment_pop || selector_ready) && (!frame_active || frame_last) && (!multi || sequence_last) && (!paired_access || second) && (!string_store || single_copy || cx <= 1) &&
                     (!(string_copy || insw) || (!single_copy && cx == 0) || second) &&
                     (!cmps || (!single_cmps && cx == 0) || (second && (single_cmps || cx == 1 ||
                      (cmps_word ? difference[15:0] != 0 : diff[7:0] != 0)))) &&
@@ -786,7 +840,7 @@ module p5_scalar (
     always_comb begin
         next_ip = sequential;
         taken = 1;
-        if (gate_entry) next_ip = gate_ip;
+        if (gate_entry || iretd) next_ip = gate_ip;
         else if (far_transfer) next_ip = target_ip;
         else case (op)
             8'hea: next_ip = operand[15:0];
@@ -908,7 +962,7 @@ module p5_scalar (
                     gpr[modrm32[5:3]*16 +: 16] <= masked_dword[15:0];
                     {flags[11],flags[7],flags[6],flags[4],flags[2],flags[0]} <=
                         {1'b0,masked_dword[31],masked_dword == 0,1'b0,~^masked_dword[7:0],1'b0};
-                end else begin
+                end else if (!store32addr) begin
                     gpr[modrm32[5:3]*16 +: 16] <= mem_in[15:0];
                     if (extend_mem) gpr_hi[modrm32[5:3]*16 +: 16] <= 0;
                 end
@@ -918,6 +972,14 @@ module p5_scalar (
                 flags[6] <= 1;
             end else if (bt) begin
                 flags[0] <= wide_dst[operand[28:24]];
+            end else if (popad) begin
+                gpr <= {restored_low[95:48],sp + 16'd32,restored_low[47:0],mem_in[15:0]};
+                gpr_hi <= {restored_high[95:48],gpr_hi[79:64],restored_high[47:0],mem_in[31:16]};
+            end else if (iretd) begin
+                gpr[79:64] <= sp + 16'd12;
+                flags <= return_flags;
+                ac_flag <= return_ac;
+                id_flag <= return_id;
             end else if (frame_active) begin
                 gpr[79:64] <= frame_offset;
                 if (gate_entry) flags[9:8] <= 0;
@@ -1242,8 +1304,8 @@ module p5_scalar (
                     gpr[79:64] <= sp + 16'd2;
                 end
                 8'h07, 8'h1f: begin
-                    if (op == 8'h07) es <= mem_in[15:0];
-                    else ds <= mem_in[15:0];
+                    if (op == 8'h07) es <= segment_pop ? popped_selector : mem_in[15:0];
+                    else ds <= segment_pop ? popped_selector : mem_in[15:0];
                     gpr[79:64] <= sp + 16'd2;
                 end
                 8'h8c: if (!memory_mov) gpr[dst*16 +: 16] <= segment_value;

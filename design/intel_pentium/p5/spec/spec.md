@@ -527,3 +527,10 @@ Extend non-SIB disp8 addressing to AND r32,m32, AND m8,imm8 and MOVZX r32,m16.
 
 Allow a shorter byte-granular DS limit on ring-zero writable segments.
 Check the complete effective offset range before issuing DS transfers.
+
+Support protected POP DS/ES for writable ring-zero descriptors, including
+short ES byte reads, MOV word stores with 32-bit disp8 addressing, POPAD
+and same-CS IRETD on a 16-bit stack. Keep register updates atomic, skip
+the saved ESP slot, and validate return CS and descriptor before commit.
+Reject task and VM86 returns. See Intel 241430-004 POP, POPA and IRET.
+Allow INC/DEC and byte and word MOV stores through protected DS with the same data limit checks as loads.
