@@ -320,3 +320,6 @@ past the RAM array. Leave the no-disk firmware fixtures unchanged.
 Check the alternating protected transfers against the independent trace including RAM above 1 MiB. Test near return with stack cleanup.
 Check JMP BX and RET 4 with an unchanged caller stack after two arguments.
 Check BP-relative selectors after the extended memory test and stop before the protected far return.
+Use Unicorn for the protected return without the real-mode IP workaround. Compare the stalled stack and descriptor reads and the cleanup of arguments.
+Check the DOS extender indirect far dispatch through selector 0070h and the following register jump.
+Compare stack loads, SIB addressing above 1 MiB, MOVSD transfers and both updated indices with Unicorn.

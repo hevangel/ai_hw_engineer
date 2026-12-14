@@ -47,7 +47,8 @@ module tb_scalar;
             [23'h3a:23'h3c], [23'h3e:23'h42], [23'h43:23'h4c],
             [23'ha8:23'haa], [23'hae:23'hb1], 23'hb5, 23'hba, [23'hc2:23'hc5], [23'hc7:23'hcb],
             [23'hcd:23'hd9], [23'hdc:23'he0], [23'he8:23'hf4],
-            [23'hf7:23'hf9], 23'h122, 23'h123, 23'h129, 23'h12a, [23'h4d7:23'h4dd],
+            [23'hf7:23'hf9], 23'h111, 23'h11f, 23'h122, 23'h123, 23'h129, 23'h12a,
+            [23'h4d7:23'h4dd],
             [23'h4e3:23'h4e6], [23'h4e9:23'h4ec], [23'h4f0:23'h4fc]
         };
     endfunction
@@ -178,8 +179,8 @@ module tb_scalar;
                         location,size,value) != 5) $fatal(1,"extra data request at %h",pc);
                     if (owner != n || mem_write != write_mem || location != mem_addr ||
                         size != (mem_dword ? 4 : mem_word ? 2 : 1) || (write_mem && value != mem_out))
-                        $fatal(1,"%s step %d data %h expected %h at %h expected %h",
-                               name,n,mem_out,value,mem_addr,location);
+                        $fatal(1,"%s step %d write=%b dword=%b word=%b data %h expected %h at %h expected %h",
+                               name,n,mem_write,mem_dword,mem_word,mem_out,value,mem_addr,location);
                     waits++;
                     if (waits == 3) begin
                         mem_ready = 1;
@@ -272,6 +273,9 @@ module tb_scalar;
                         $fatal(1,"extended memory or DPMI checks incomplete");
                     if (reads != 42 || pio_words != 416*256 || ata_command != 0)
                         $fatal(1,"incomplete ATA transfers");
+                    if (ram32('h100000) != 'h10038 || ram32('h16850) != 'h5f30ffff ||
+                        ram32('h16854) != 'h9201)
+                        $fatal(1,"extended allocation or selector 0060h");
                     check_line(6,"DOOM BOOT START",7);
                     $fclose(disk_fd);
                 end

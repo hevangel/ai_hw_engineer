@@ -556,3 +556,20 @@ element before its source transfer. Support 16-bit RET imm16 stack
 cleanup per Intel 241430-004 RET.
 FF /4 near register jumps redirect within CS without a memory read or stack change.
 Use a staged memory selector and descriptor fetch for protected MOV DS/ES,m16 with ring-zero writable data descriptors.
+
+For 16-bit protected RETF and RETF imm16 at CPL0, read IP and CS
+from the current word stack. Validate a same-level nonconforming code
+descriptor using the protected JMP checks. Publish SP, CS, cached base
+and IP together. Stop for a crossing stack frame or unsupported selector.
+See Intel 241430-004 RET.
+
+Support protected JMP m16:16 through a checked 16-bit effective address.
+Read both pointer words before reading the code descriptor. Permit
+16-bit frame allocation, argument pushes and pops at CPL0.
+
+Implement MOV r32 and MOVZX r32 from SS:[BP+disp8], and SHL/SHR
+on dword registers at CPL0. Accept an accessed writable flat ES
+descriptor with a 4 GiB limit. Support word loads using ES with
+unscaled 32-bit base and index, and a single address-size 32 MOVSD
+from SS to ES. Check the entire operand against the cached limit
+before access. Follow Intel 241430-004 MOV, MOVZX and MOVS.

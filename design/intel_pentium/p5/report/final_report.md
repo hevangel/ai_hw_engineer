@@ -9,7 +9,7 @@ The following checks passed locally with Yosys 0.52 and Verilator 5.048.
 | `run_sim.sh` | Verilator lint clean, [32 combinations](../plans/testplan.md) passed, including consecutive transfers and waits. Partial fill abort and uncached retry passed. |
 | `tb_fetch` via `run_sim.sh` | Passed reset vector, stalled byte output, crossing quadwords and sets, LRU conflicts, fill suppression, redirects and reset invalidation |
 | `run_synth.sh` | Bus controller synthesized to 368 generic cells without ABC. Integrated fetch passed coarse synthesis with four memory cells for tags and data. Scalar integration also passed coarse synthesis. All structural checks reported zero problems. |
-| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 1,326 instructions across 58 directed runs. |
+| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 1,370 instructions across 58 directed runs. |
 
 See the [setup](../README.md) and [oracle methodology](../plans/testplan.md).
 CMOS port 71h responses 00h and 0Dh take different paths to F000:E0A3.
@@ -60,7 +60,7 @@ checks return IP against the saved stack word as detailed in the test plan.
 ### PC DOS disk path
 
 The additional cold run with VGA and a read-only 21,411,840-byte
-DOS disk matched 1,371,727 instruction retirements and 1,222,877 data
+DOS disk matched 1,371,987 instruction retirements and 1,223,106 data
 transactions. The local image SHA-256 was
 `5f33e86c4609e0a48179fb3c9273f7843863254dad1aad78c1716b7e6a91d378`.
 
@@ -256,13 +256,21 @@ The disk trace includes 1,930 executions of MOV EAX,CR0 at 0018:287F.
 The next pair of DPMI calls used SP=152Ch. The bench checks each
 return against the stack pointer captured at its own INT 31h.
 
-After BP-relative loads of DS and ES, execution stopped at 0018:0DD4
-(physical 19084h) before RETF. The saved return address on the
-protected stack was 0018:1996. The real-mode RETF oracle workaround
-uses SS shifted left by four and cannot validate this protected return.
+After BP-relative loads of DS and ES, RETF at 0018:0DD4 read the
+return address 0018:1996 from the protected stack at 1744Eh.
+The oracle now leaves protected RETF to Unicorn and restricts its
+SS shifted left by four workaround to real mode. An indirect far jump
+through DS:[0AF2h] transferred control to 0070:3E5E. The extender
+loaded selector 0038h into ES, read words at 00100000h and 00100002h
+and copied 00010038h from SS:1504h to ES:00100000h using MOVSD.
+It rewrote selector 0060h with base 00015F30h and access byte 92h.
+Execution stopped at 0070:228C (physical 2224Ch) before LES BX,[BP-4].
+Loading this descriptor requires setting the accessed bit in the GDT.
 
 The protected fixture independently exercises the same-ring gate
-and nonzero stack base through IRETD. A second fixture reads a byte at the inclusive
+and nonzero stack base through IRETD. It returns with RETF imm16 to a
+different code base, jumps back through a memory pointer, copies a dword
+to 1 MiB and reads it back as two indexed words. A second fixture reads a byte at the inclusive
 DS limit and checks that a crossing word stops without a memory request.
 Unsupported descriptor forms stop the model. Privilege transitions,
 architectural fault delivery and paging remain open.

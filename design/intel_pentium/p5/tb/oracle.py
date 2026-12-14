@@ -150,7 +150,8 @@ def generate(rom, name, response, stop, vga=None, drive=None):
         opcode = cpu.mem_read(pc, 1)[0]
         # In UC_MODE_16 emu_start derives IP by subtracting CS << 4,
         # even after a protected-mode jump has loaded a descriptor base.
-        cs_bias = read(x.UC_X86_REG_CS) << 4
+        start_cs = read(x.UC_X86_REG_CS)
+        cs_bias = start_cs << 4
         start_ip = (pc - (cs_bias if protected_base is None else protected_base)) & 0xffff
         pre_eax = read(x.UC_X86_REG_EAX) if opcode == 0x0f else 0
         start_cl = read(x.UC_X86_REG_CL) if opcode == 0xd3 else 0
@@ -158,11 +159,11 @@ def generate(rom, name, response, stop, vga=None, drive=None):
         before = len(transactions)
         # Unicorn single-steps REP iterations. Group them into one retirement.
         for _ in range(65537):
-            if opcode in (0xca, 0xcb, 0xcf):
+            if protected_base is None and opcode in (0xca, 0xcb, 0xcf):
                 stack = (read(x.UC_X86_REG_SS) << 4) + read(x.UC_X86_REG_SP)
                 return_ip = int.from_bytes(cpu.mem_read(stack, 2), "little")
             cpu.emu_start(cs_bias + start_ip, 0, count=1)
-            if opcode in (0xca, 0xcb, 0xcf):
+            if protected_base is None and opcode in (0xca, 0xcb, 0xcf):
                 # Unicorn 2.1.4 can leave IP at RETF after popping both
                 # words. Intel 241430-004 RET/IRET specifies the saved IP.
                 observed = read(x.UC_X86_REG_IP)
@@ -200,7 +201,7 @@ def generate(rom, name, response, stop, vga=None, drive=None):
         ip = read(x.UC_X86_REG_IP)
         if opcode == 0xea and not read(x.UC_X86_REG_CR0) & 1:
             protected_base = None
-        if opcode == 0xea and read(x.UC_X86_REG_CR0) & 1:
+        if (cs != start_cs or opcode in (0xea, 0xca, 0xcb, 0xcf)) and read(x.UC_X86_REG_CR0) & 1:
             _, table, limit, _ = read(x.UC_X86_REG_GDTR)
             assert cs & 7 == 0 and cs + 7 <= limit
             desc = cpu.mem_read(table + cs, 8)
@@ -340,7 +341,7 @@ if len(sys.argv) == 4:
     image = Path(sys.argv[3]).read_bytes()
     if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
         sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-    generate(bios, "disk", 0, 0x19084, vga, Drive(image))
+    generate(bios, "disk", 0, 0x2224c, vga, Drive(image))
     sys.exit(0)
 for name, response in (("cold", 0), ("warm", 13)):
     generate(bios, name, response, 0xf0c47, vga)
@@ -823,10 +824,11 @@ generate(bytes(fixture), "frames32", 0, 0xf0107 + len(code) - 1)
 # A same-ring gate enters the handler with a dword frame on a word stack.
 code = bytearray()
 for address, words in (
-        (0x300, (0x17, 0x500, 0, 0x1ff, 0x600, 0)),
+        (0x300, (0x27, 0x500, 0, 0x1ff, 0x600, 0)),
         (0x508, (0xffff, 0, 0x9b0f, 0, 0xffff, 0x1200, 0x9300, 0)),
+        (0x518, (0xffff, 0x100, 0x9b0f, 0, 0xffff, 0, 0x9300, 0x8f)),
         (0x788, (0x240, 8, 0x8e00, 0)),
-        (0x1500, (0x55,))):
+        (0x1500, (0x55, 0x290, 8, 0, 1, 0))):
     for word in words:
         code += b"\xc7\x06" + address.to_bytes(2, "little") + word.to_bytes(2, "little")
         address += 2
@@ -837,9 +839,21 @@ code += bytes.fromhex("""
 fixture[0x107:0x107+len(code)] = code
 entry = bytes.fromhex("ba 10 00 8e d2 8e da 8e c2 80 3e 00 03 55 cd 31")
 fixture[0x200:0x200+len(entry)] = entry
-# Re-enter real mode after IRETD, using the still-cached CS until JMP.
+# RETF imm16 discards the first pushed argument. Return to another
+# selector whose cached base is F0100h, so IP=0180h reaches F0280h.
+ret = bytes.fromhex("6a 55 6a 18 b8 80 01 50 ca 02 00")
+fixture[0x210:0x210+len(ret)] = ret
+# Re-enter real mode after the far return, retaining cached CS until JMP.
 resume = bytes.fromhex("0f 20 c0 66 0f ba f0 20 0f 22 c0 ea 00 03 00 f0")
-fixture[0x210:0x210+len(resume)] = resume
+fixture[0x280:0x284] = bytes.fromhex("ff 2e 02 03")
+# Move a nonzero dword to 1 MiB, then read both words via ES:[EBX+ESI].
+transfer = bytes.fromhex("""
+    bd 02 03 66 8b 5e 04 66 c1 e3 04 66 8b 7e 04 66 c1 e7 04
+    b8 20 00 8e c0 be 00 03 67 66 36 a5 66 0f b7 76 08
+    26 67 8b 04 33 26 67 8b 54 33 02
+""")
+assert 0x107 + len(code) <= 0x200
+fixture[0x290:0x290+len(transfer+resume)] = transfer + resume
 fixture[0x300:0x30a] = bytes.fromhex("a1 00 03 8e da a1 00 03 9b cc")
 handler = bytes.fromhex("66 60 06 1e bb 34 12 1f 07 66 61 66 cf")
 fixture[0x240:0x240+len(handler)] = handler
