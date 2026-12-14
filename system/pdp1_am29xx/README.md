@@ -30,7 +30,7 @@ ledger and the stated limits.
 | 1961 instruction set (27 legal opcodes incl. `mus`/`dis`) | implemented in microcode and verified |
 | External oracle comparison | 148 instructions of nine directed programs match the SIMH PDP-1 exactly (PC/AC/IO/OV/program flags); two arithmetic defects remain (see below) |
 | Verilator lint | clean (`-Wall` with documented local waivers) |
-| Synthesis | 66,762 cells with every peripheral (Yosys 0.33); 360 latch bits, all inside the five Am2901 slices |
+| Synthesis | 66,790 cells with every peripheral (Yosys 0.33); 360 latch bits, all inside the five Am2901 slices |
 | Console, typewriter, paper tape, Type 30 display | functional models, exercised by the panel demo |
 | Sequence break | one channel and 16-channel (`--sbs16`, SIMH `set cpu sbs`); block 4*level gets AC, OV'PC, IO, entry at +3, `JMP I` 4l+1 dismisses and restores OV. Nesting test (`test_sbs.py`), device-completion breaks (`test_drumsbs.py`) and 16-channel priority/ISB/ASC/DSC/CAC (`test_sbs16.py`) checked against SIMH |
 | Type 64 line printer (IOT 45) | output byte-identical to SIMH (`test_lpt.py`) |
@@ -41,7 +41,8 @@ ledger and the stated limits.
 | Type 550 DECtape (IOT 01 pulses 03-07) | one transport (unit 1); SIMH motion/position model with an instruction time base; search, read, write, read-all, checksum, reverse complement-obverse. Memory and tape image identical to SIMH over a 1.4M-instruction run (`test_dectape.py`) |
 | Type 32 light pen, Spacewar! control boxes | pen sets flag 3 when a plot lands within 16 screen units of the host pen position (`--pen x,y`); IOT 11 reads the host control word (`--ctl`), as SIMH's `spacewar_switches` (`test_pen.py`, no SIMH run: SIMH needs its display library) |
 | Program flags, `lap` | `stf/clf n` (n = 7 all), `szf`, `lap` compared with SIMH (`tests/flags.pdp1`); fixed an assembler off-by-one in `stf/clf`, flags that could only be cleared, missing `lap`, and wrong Type 30 scaling for negative coordinates |
-| Not built | the 64K memory option and the light pen, punch and printer flags in the check-status word |
+| Check-status word (IOT 33) | every SIMH bit: light pen, reader, typewriter out/in, punch, serial drum, sequence break on, print and space done, parallel drum busy; compared with SIMH after punch, print and space completions (`test_cks.py`); light-pen bit checked in `test_pen.py` |
+| Not built | the 64K memory option |
 
 What runs today: the machine boots from the front panel, executes the full
 1961 instruction set, plots points on the Type 30 model, types concise-coded

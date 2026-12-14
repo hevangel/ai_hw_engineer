@@ -1,7 +1,8 @@
 ; Light pen and Spacewar! controls: plot three points, the pen is over the
 ; second one (host --pen), so only that plot sets program flag 3; IOT 11 reads
 ; the control boxes (host --ctl). M[100..102] = flag 3 after each plot,
-; M[103] = control word.
+; M[103] = control word, M[110..112] = check status after each plot (bit 0,
+; 400000, is the light pen: set only after the plot the pen saw).
 .org 0
         jmp main
 .org 0o200
@@ -21,7 +22,10 @@ main:   clf 3
         iot 0o11        ; control boxes into IO
         dio 0o103
         hlt
-rec:    dap rret        ; store flag 3 into the next result word, clear it
+rec:    dap rret        ; store status and flag 3 into the next result words
+        cks
+        dio i sptr
+        idx sptr
         cla
         szf 3
         lac one
@@ -30,6 +34,7 @@ rec:    dap rret        ; store flag 3 into the next result word, clear it
         clf 3
 rret:   jmp 0
 rptr:   .word 0o100
+sptr:   .word 0o110
 one:    .word 1
 p1x:    .word 0
 p1y:    .word 0

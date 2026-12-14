@@ -97,6 +97,7 @@ module pdp1_io (
 
   logic [17:0] tty_q, punch_q;
   logic        tty_stb_q, punch_stb_q;
+  logic        ptp_flag_q, lpn_flag_q;   // punch done, light pen (PDP-1 CKS bits 4, 0)
   logic [9:0]  dpy_x_q, dpy_y_q;
   logic [2:0]  dpy_int_q;
   logic        dpy_stb_q;
@@ -250,6 +251,7 @@ module pdp1_io (
   logic        lpt_prt_q;     // printing buffer
   logic [7:0]  lpt_char_q;
   logic        lpt_stb_q;
+  logic        lpt_pnt_q, lpt_spc_q;   // print done, space done (PDP-1 CKS bits 14, 15)
   logic [17:0] lpt_word;
   logic [5:0]  lpt_sel;
   assign lpt_word = lpt_buf[lpt_idx_q < 6'd40 ? lpt_idx_q : 6'd0];
@@ -270,6 +272,7 @@ module pdp1_io (
       lpt_ph_q <= 2'd0; lpt_idx_q <= 6'd0; lpt_end_q <= 6'd0; lpt_nl_q <= 6'd0;
       lpt_cr_q <= 1'b0; lpt_ff_q <= 1'b0; lpt_prt_q <= 1'b0;
       lpt_char_q <= 8'd0; lpt_stb_q <= 1'b0;
+      lpt_pnt_q <= 1'b0; lpt_spc_q <= 1'b0;
     end else begin
       lpt_stb_q <= 1'b0;
       if (dev_strobe_i && dev_i == DEV_LPT && !lpt_busy_q) begin
@@ -282,6 +285,7 @@ module pdp1_io (
         end else if (pulse_i[5:3] == 3'd2) begin
           lpt_busy_q <= 1'b1;
           lpt_prt_q <= 1'b0;
+          lpt_spc_q <= 1'b0;
           lpt_ff_q <= (pulse_i[2:0] == 3'd7);
           lpt_nl_q <= (pulse_i[2:0] == 3'd0) ? 6'd1 : (pulse_i[2:0] == 3'd1) ? 6'd2 :
                       (pulse_i[2:0] == 3'd2) ? 6'd3 : (pulse_i[2:0] == 3'd3) ? 6'd6 :
@@ -291,6 +295,7 @@ module pdp1_io (
         end else if (pulse_i[5:3] == 3'd0) begin
           lpt_busy_q <= 1'b1;
           lpt_prt_q <= 1'b1;
+          lpt_pnt_q <= 1'b0;
           lpt_cr_q <= lpt_ovr_q;
           lpt_idx_q <= 6'd0;
           lpt_ph_q <= 2'd0;
@@ -306,7 +311,7 @@ module pdp1_io (
             if (lpt_ph_q == 2'd2) begin lpt_ph_q <= 2'd0; lpt_idx_q <= lpt_idx_q + 6'd1; end
             else lpt_ph_q <= lpt_ph_q + 2'd1;
           end else begin
-            lpt_busy_q <= 1'b0; lpt_prt_q <= 1'b0;
+            lpt_busy_q <= 1'b0; lpt_prt_q <= 1'b0; lpt_pnt_q <= 1'b1;
             lpt_bptr_q <= 6'd0; lpt_hi_q <= 6'd0; lpt_ovr_q <= 1'b1;
           end
         end else if (lpt_ff_q) begin
@@ -314,7 +319,7 @@ module pdp1_io (
         end else if (lpt_nl_q != 6'd0) begin
           lpt_char_q <= 8'h0a; lpt_stb_q <= 1'b1; lpt_nl_q <= lpt_nl_q - 6'd1;
         end else begin
-          lpt_busy_q <= 1'b0;
+          lpt_busy_q <= 1'b0; lpt_spc_q <= 1'b1;
         end
       end
     end
@@ -379,11 +384,16 @@ module pdp1_io (
   // Check-status word (CKS), at the original positions (SIMH iosta; PDP-1
   // bit n is bit 17-n here): reader word available (bit 1), keyboard
   // character available (bit 3), serial drum done (bit 5), sequence break
-  // on (bit 6), parallel drum busy (bit 17). The typewriter has no
-  // mechanical timing, so its output-done flag (bit 2) is always set, as
-  // SIMH's is between characters. The light pen, punch and printer flags
-  // are not reported (A11).
-  assign cks = {1'b0, tape_valid_i, 1'b1, kbd_valid_i, 1'b0, drm_done_q, sbs_on_o, 10'd0, drp_busy};
+  // on (bit 6: the enable only, SIMH SB_ON; a request or a break in
+  // progress with the system off does not show), printer print done (bit 14) and space done (bit 15),
+  // parallel drum busy (bit 17). The typewriter and punch have no
+  // mechanical timing (A11): the typewriter's output-done flag (bit 2) is
+  // always set, as SIMH's is between characters, and the punch-done flag
+  // (bit 4) is set by the punch IOT itself (clear from power-up until the
+  // first punch, as SIMH's). The light-pen flag (bit 0) shows whether the
+  // pen saw the last point plotted (A14).
+  assign cks = {lpn_flag_q, tape_valid_i, 1'b1, kbd_valid_i, ptp_flag_q, drm_done_q, sbs_enb_q,
+                7'd0, lpt_pnt_q, lpt_spc_q, 1'b0, drp_busy};
   assign status_o = cks;
 
   always_ff @(posedge clk_i or negedge rst_n_i)
@@ -404,6 +414,7 @@ module pdp1_io (
       punch_q <= 18'd0;
       tty_stb_q <= 1'b0;
       punch_stb_q <= 1'b0;
+      ptp_flag_q <= 1'b0; lpn_flag_q <= 1'b0;
       dpy_x_q <= 10'd511;
       dpy_y_q <= 10'd511;
       dpy_int_q <= 3'd0;
@@ -464,12 +475,14 @@ module pdp1_io (
           DEV_PUNCH, DEV_PUNCH2: begin
             punch_q <= io_i;
             punch_stb_q <= 1'b1;
+            ptp_flag_q <= 1'b1;     // no punch timing (A11): done at once
           end
           DEV_DPY: begin
             dpy_x_q <= dpy_x_c;
             dpy_y_q <= dpy_y_c;
             dpy_int_q <= pulse_i[2:0];
             dpy_stb_q <= 1'b1;
+            lpn_flag_q <= pen_hit;
           end
           DEV_CONTROL: devdata_q <= ctl_i;
           // IOT 62 leaves IO alone except DRA on the parallel drum

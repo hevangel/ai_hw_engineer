@@ -26,6 +26,10 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-14 - PDP-1: check-status showed "break on" for a request](2026-12-14-pdp1-cks-sequence-break-bit.md)
+  CKS bit 6 was enable OR request OR in progress, so a device completion with
+  the break system off showed it on; SIMH shows the enable alone. Found by the
+  new check-status test, which reads CKS after every completion.
 - [2026-12-14 - PDP-8 TC08: units test passed while its last read never ran](2026-12-14-pdp8-tc08-units-test-ran-to-tape-end.md)
   A search for block 2 from rest could never succeed (acceleration passes
   blocks 0-2); RTL and SIMH ran to the tape end alike, so the comparison
