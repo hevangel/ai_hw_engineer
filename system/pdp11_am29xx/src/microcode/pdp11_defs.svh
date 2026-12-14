@@ -39,6 +39,9 @@
   localparam logic [5:0] CC_CARRY = 6'd20;
   localparam logic [5:0] CC_YNEG = 6'd21;
   localparam logic [5:0] CC_EIS = 6'd22;
+  localparam logic [5:0] CC_FIS = 6'd23;
+  localparam logic [5:0] CC_IR4 = 6'd24;
+  localparam logic [5:0] CC_IR3 = 6'd25;
   localparam logic [2:0] FN_ADD = 3'd0;
   localparam logic [2:0] FN_SUBR = 3'd1;
   localparam logic [2:0] FN_SUBS = 3'd2;
@@ -106,12 +109,15 @@
   localparam logic [2:0] CN_C = 3'd2;
   localparam logic [2:0] CN_NOTC = 3'd3;
   localparam logic [2:0] CN_QB = 3'd4;
+  localparam logic [2:0] CN_CY = 3'd5;
+  localparam logic [2:0] CN_NSTK = 3'd6;
   localparam logic [2:0] FILL_ZERO = 3'd0;
   localparam logic [2:0] FILL_C = 3'd1;
   localparam logic [2:0] FILL_SIGN = 3'd2;
   localparam logic [2:0] FILL_ONE = 3'd3;
   localparam logic [2:0] FILL_NXV = 3'd4;
   localparam logic [2:0] FILL_QB = 3'd5;
+  localparam logic [2:0] FILL_SHC = 3'd6;
   localparam logic [1:0] BM_WORD = 2'd0;
   localparam logic [1:0] BM_IR = 2'd1;
   localparam logic [1:0] BM_BYTE = 2'd2;
@@ -158,6 +164,9 @@
   localparam logic [4:0] MISC_SETQB = 5'd17;
   localparam logic [4:0] MISC_VACC = 5'd18;
   localparam logic [4:0] MISC_VCLR = 5'd19;
+  localparam logic [4:0] MISC_SETCY = 5'd20;
+  localparam logic [4:0] MISC_STKY = 5'd21;
+  localparam logic [4:0] MISC_FPE = 5'd22;
   localparam logic [2:0] DISP_UC = 3'd0;
   localparam logic [2:0] DISP_OP = 3'd1;
   localparam logic [2:0] DISP_SUB = 3'd2;

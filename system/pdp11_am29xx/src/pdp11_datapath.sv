@@ -35,6 +35,7 @@ module pdp11_datapath (
     input  logic                    byte_i,
     input  logic                    c_i,        // PSW C, for the rotate fill
     input  logic                    qb_i,       // QB flip-flop (divide step)
+    input  logic                    shc_i,      // captured shift-out (FIS step fill)
     output logic [15:0]             y_o,
     output logic                    cy_w_o,     // carry out of bit 15
     output logic                    cy_b_o,     // carry out of bit 7
@@ -140,6 +141,7 @@ module pdp11_datapath (
       FILL_ONE:  fill = 1'b1;
       FILL_NXV:  fill = y_o[15] ^ ovr_vec[3];          // true sign of the sum
       FILL_QB:   fill = qb_i;
+      FILL_SHC:  fill = shc_i;                       // FIS: bit out of the other word
       default:   fill = 1'b0;
     endcase
   end

@@ -1,5 +1,6 @@
 ; PDP-11/20 (KA11) microcode for four Am2901 slices and an Am2910, with the
-; 11/40 build's instructions and memory management (cc=MMU).
+; 11/40 build's instructions and memory management (cc=MMU) and its EIS
+; and FIS options.
 ;
 ; Reference semantics: SIMH pdp11_cpu.c with the 11/20 model (the
 ; independent oracle), the PDP-11/20 Processor Handbook (1971) and
@@ -216,6 +217,7 @@ WB_RB:   a=DST b=T0 d=IMM imm=0o377 src=DA fn=AND dest=RAMF
 @op 0o0720-0o0727 ASH
 @op 0o0730-0o0737 ASHC
 @op 0o0740-0o0747 XOR
+@op 0o0750 FIS
 @op 0o0770-0o0777 SOB
 @op 0o1000-0o1037 BRANCH
 @op 0o1040-0o1047 TRAPI
@@ -242,8 +244,9 @@ WB_RB:   a=DST b=T0 d=IMM imm=0o377 src=DA fn=AND dest=RAMF
 ; The 11/40 instructions (the build with the KT11-D, cc=MMU): MARK, SXT,
 ; XOR, SOB, RTT, and MFPI/MTPI (with MFPD/MTPD, the same without D space).
 ; Each is a reserved instruction on the 11/20. EIS (MUL, DIV, ASH, ASHC)
-; needs the KE11-E option on the 11/40 build (cc=EIS). FIS, FPP, MTPS,
-; MFPS, SPL and MFPT are reserved on both.
+; needs the KE11-E option on the 11/40 build (cc=EIS), FIS (FADD, FSUB,
+; FMUL, FDIV) the KE11-F (cc=FIS). FPP, MTPS, MFPS, SPL and MFPT are
+; reserved on both.
 
 @sub 0o000 HALT
 @sub 0o001 WAIT
@@ -516,3 +519,185 @@ ASHCE:   src=ZQ fn=OR ccop=NZ00
 ASHCR:   a=T1 d=IMM imm=0o77 src=DA fn=XOR seq=LDCT disp=CNT
 ASHCRL:  bsel=IRS src=ZB fn=OR dest=RAMQD fill=SIGN shcap seq=RPCT next=ASHCRL
          goto=ASHCE
+
+; ------------------------------------------------------------ KE11-F FIS
+; FADD, FSUB, FMUL, FDIV R (07500R-07503R; bit 5 set is reserved): the
+; operands are the two-word numbers at (R) (src) and (R)+4 (fac); the
+; result replaces fac and R pops by 4. The fraction (hidden bit and 23
+; bits) runs with three guard bits as a 27-bit value, high part in a slice
+; register and low part in another or in Q, one bit per microcycle; it is
+; rounded at the guard point and repacked. Results as SIMH fis11: zero
+; when an exponent is 0 (FADD/FSUB keep the other operand), the larger
+; operand when the exponents differ by 32 or more; overflow (exponent
+; above 377), underflow (exponent 0 or less) and divide by zero store
+; nothing, leave R and set the codes (V; N V; N V C), and trap to 244.
+;
+; Registers: SRC:T0 src (B), DST:T1 fac (A), T2 exponent of A and of the
+; result, T3 exponent of B, then the exponent difference or the product's
+; low word, T4 the result sign, T5 the sign difference, the product's
+; high word or the quotient's high word.
+FIS:     seq=CJP cc=FIS cc_inv next=ILLOP
+         asel=IRD src=ZA fn=OR ma
+         d=MEM src=DZ fn=OR dest=RAMF b=SRC
+         asel=IRD d=IMM imm=2 src=DA fn=ADD ma
+         d=MEM src=DZ fn=OR dest=RAMF b=T0
+         asel=IRD d=IMM imm=4 src=DA fn=ADD ma
+         d=MEM src=DZ fn=OR dest=RAMF b=DST
+         asel=IRD d=IMM imm=6 src=DA fn=ADD ma
+         d=MEM src=DZ fn=OR dest=RAMF b=T1
+; Exponents: bits 14-7, through a doubling and a byte swap.
+         a=DST b=DST src=AB fn=ADD
+         d=YSWAB src=DZ fn=OR
+         d=YLO src=DZ fn=OR dest=RAMF b=T2
+         a=SRC b=SRC src=AB fn=ADD
+         d=YSWAB src=DZ fn=OR
+         d=YLO src=DZ fn=OR dest=RAMF b=T3
+         seq=CJP cc=IR4 next=FMD
+         seq=CJP cc=IR3 cc_inv next=FAD
+         a=SRC b=SRC d=IMM imm=0o100000 src=DA fn=XOR dest=RAMF
+; FADD (FSUB with the src sign inverted). A zero exponent gives the other
+; operand (or 0); otherwise the larger magnitude goes to A.
+FAD:     a=T2 src=ZA fn=OR seq=CJP cc=Y_ZERO next=FADZ
+         a=T3 src=ZA fn=OR seq=CJP cc=Y_ZERO next=FRESA
+         a=DST d=IMM imm=0o77777 src=DA fn=AND dest=QREG
+         a=SRC d=IMM imm=0o77777 src=DA fn=AND dest=RAMF b=T5
+         a=T0 b=T1 src=AB fn=SUBR cn=ONE misc=SETCY
+         a=T5 src=AQ fn=SUBR cn=CY seq=CJP cc=CARRY next=FAD2
+         a=DST src=ZA fn=OR dest=QREG
+         a=SRC b=DST src=ZA fn=OR dest=RAMF
+         src=ZQ fn=OR dest=RAMF b=SRC
+         a=T1 src=ZA fn=OR dest=QREG
+         a=T0 b=T1 src=ZA fn=OR dest=RAMF
+         src=ZQ fn=OR dest=RAMF b=T0
+         a=T2 src=ZA fn=OR dest=QREG
+         a=T3 b=T2 src=ZA fn=OR dest=RAMF
+         src=ZQ fn=OR dest=RAMF b=T3
+FAD2:    a=T2 b=T3 src=AB fn=SUBS cn=ONE dest=RAMF
+         a=T3 d=IMM imm=0o177740 src=DA fn=AND seq=CJP cc=Y_ZERO cc_inv next=FRESA
+         a=DST d=IMM imm=0o100000 src=DA fn=AND dest=RAMF b=T4
+         a=DST src=ZA fn=OR dest=RAMF b=T5
+         a=SRC b=T5 src=AB fn=XOR dest=RAMF
+         call=FGA
+         call=FGB
+; Align B: shift SRC:Q right by the difference; the bits out of Q0 gather
+; in the sticky flip-flop, which borrows from a subtraction (SIMH keeps 64
+; bits, so they borrow from the guarded fraction).
+         a=T3 src=ZA fn=OR misc=VCLR seq=CJP cc=Y_ZERO next=FAD3
+         a=T3 d=IMM imm=1 src=DA fn=SUBR cn=ONE seq=LDCT disp=CNT
+FADL:    b=SRC src=ZB fn=OR dest=RAMQD fill=ZERO misc=STKY seq=RPCT next=FADL
+FAD3:    a=T5 src=ZA fn=OR seq=CJP cc=YNEG next=FSB
+         a=T1 src=AQ fn=ADD dest=QREG misc=SETCY
+         a=SRC b=DST src=AB fn=ADD cn=CY dest=RAMF
+         a=DST d=IMM imm=0o4000 src=DA fn=AND seq=CJP cc=Y_ZERO next=FNORM
+         b=DST src=ZB fn=OR dest=RAMQD fill=ZERO
+         a=T2 b=T2 d=IMM imm=1 src=DA fn=ADD dest=RAMF goto=FNORM
+FSB:     a=T1 b=T1 src=AQ fn=SUBS cn=NSTK dest=RAMF misc=SETCY
+         a=SRC b=DST src=AB fn=SUBR cn=CY dest=RAMF
+         a=T1 src=ZA fn=OR dest=QREG
+         a=DST src=AQ fn=OR seq=CJP cc=Y_ZERO next=FRESZ
+; Normalize (DST:Q, hidden bit at 26), round at the guard point, drop the
+; guard bits, check the exponent and pack.
+FNORM:   a=DST d=IMM imm=0o2000 src=DA fn=AND seq=CJP cc=Y_ZERO cc_inv next=FRND
+         b=DST src=ZB fn=OR dest=RAMQU fill=ZERO
+         a=T2 b=T2 d=IMM imm=1 src=DA fn=SUBR cn=ONE dest=RAMF goto=FNORM
+FRND:    d=IMM imm=4 src=DQ fn=ADD dest=QREG misc=SETCY
+         b=DST src=ZB fn=ADD cn=CY dest=RAMF
+         a=DST d=IMM imm=0o4000 src=DA fn=AND seq=CJP cc=Y_ZERO next=FGRD
+         b=DST src=ZB fn=OR dest=RAMQD fill=ZERO
+         a=T2 b=T2 d=IMM imm=1 src=DA fn=ADD dest=RAMF
+FGRD:    b=DST src=ZB fn=OR dest=RAMQD fill=ZERO
+         b=DST src=ZB fn=OR dest=RAMQD fill=ZERO
+         b=DST src=ZB fn=OR dest=RAMQD fill=ZERO
+         a=T2 d=IMM imm=0o400 src=DA fn=SUBR cn=ONE seq=CJP cc=YNEG cc_inv next=FOVF
+         a=T2 d=IMM imm=1 src=DA fn=SUBR cn=ONE seq=CJP cc=YNEG next=FUNF
+         a=T2 src=ZA fn=OR
+         d=YSWAB src=DZ fn=OR dest=RAMD fill=ZERO b=T2
+         a=DST b=DST d=IMM imm=0o177 src=DA fn=AND dest=RAMF
+         a=T2 b=DST src=AB fn=OR dest=RAMF
+         a=T4 b=DST src=AB fn=OR dest=RAMF
+; Store DST:Q at (R)+4, codes N Z 0 0 from the high word, R += 4.
+FWR:     asel=IRD d=IMM imm=4 src=DA fn=ADD ma
+         a=DST src=ZA fn=OR mem=WRW ccop=NZ00
+         asel=IRD d=IMM imm=6 src=DA fn=ADD ma
+         src=ZQ fn=OR mem=WRW ccw
+         asel=IRD bsel=IRD d=IMM imm=4 src=DA fn=ADD dest=RAMF
+         d=IMM imm=2 src=DZ fn=OR dest=QREG goto=FETCH
+FRESA:   a=T1 src=ZA fn=OR dest=QREG goto=FWR
+FADZ:    a=T3 src=ZA fn=OR seq=CJP cc=Y_ZERO next=FRESZ
+         a=SRC b=DST src=ZA fn=OR dest=RAMF
+         a=T0 src=ZA fn=OR dest=QREG goto=FWR
+FRESZ:   d=ZERO src=DZ fn=OR dest=RAMF b=DST
+         d=ZERO src=DZ fn=OR dest=QREG goto=FWR
+FOVF:    ccop=IMM imm=0o2 ccw misc=FPE
+         d=IMM imm=2 src=DZ fn=OR dest=QREG goto=FETCH
+FUNF:    ccop=IMM imm=0o12 ccw misc=FPE
+         d=IMM imm=2 src=DZ fn=OR dest=QREG goto=FETCH
+FDVZ:    ccop=IMM imm=0o13 ccw misc=FPE goto=FETCH
+
+; Unpack: hidden bit in, three guard bits below (A in DST:T1, B in SRC:Q).
+FGA:     a=DST b=DST d=IMM imm=0o177 src=DA fn=AND dest=RAMF
+         a=DST b=DST d=IMM imm=0o200 src=DA fn=OR dest=RAMF
+         a=T1 src=ZA fn=OR dest=QREG
+         b=DST src=ZB fn=OR dest=RAMQU fill=ZERO
+         b=DST src=ZB fn=OR dest=RAMQU fill=ZERO
+         b=DST src=ZB fn=OR dest=RAMQU fill=ZERO
+         src=ZQ fn=OR dest=RAMF b=T1 ret
+FGB:     a=SRC b=SRC d=IMM imm=0o177 src=DA fn=AND dest=RAMF
+         a=SRC b=SRC d=IMM imm=0o200 src=DA fn=OR dest=RAMF
+         a=T0 src=ZA fn=OR dest=QREG
+         b=SRC src=ZB fn=OR dest=RAMQU fill=ZERO
+         b=SRC src=ZB fn=OR dest=RAMQU fill=ZERO
+         b=SRC src=ZB fn=OR dest=RAMQU fill=ZERO ret
+FSGN:    a=DST src=ZA fn=OR dest=RAMF b=T4
+         a=SRC b=T4 src=AB fn=XOR dest=RAMF
+         a=T4 b=T4 d=IMM imm=0o100000 src=DA fn=AND dest=RAMF ret
+
+; FMUL: exponent EA + EB - 200; 24 shift-add steps of A's fraction (the
+; multiplier, through Q: low word, then the high eight bits) on B's
+; guarded fraction (SRC:T0), the sum in T5:T3 shifting right into Q.
+FMD:     seq=CJP cc=IR3 next=FDV
+         a=T2 src=ZA fn=OR seq=CJP cc=Y_ZERO next=FRESZ
+         a=T3 src=ZA fn=OR seq=CJP cc=Y_ZERO next=FRESZ
+         a=T3 b=T2 src=AB fn=ADD dest=RAMF
+         a=T2 b=T2 d=IMM imm=0o200 src=DA fn=SUBR cn=ONE dest=RAMF
+         call=FSGN
+         a=DST b=DST d=IMM imm=0o177 src=DA fn=AND dest=RAMF
+         a=DST b=DST d=IMM imm=0o200 src=DA fn=OR dest=RAMF
+         call=FGB
+         src=ZQ fn=OR dest=RAMF b=T0
+         d=ZERO src=DZ fn=OR dest=RAMF b=T3
+         d=ZERO src=DZ fn=OR dest=RAMF b=T5
+         a=T1 src=ZA fn=OR dest=QREG seq=LDCT next=15
+         call=FMLS
+         a=DST src=ZA fn=OR dest=QREG seq=LDCT next=7
+         call=FMLS
+         a=T5 b=DST src=ZA fn=OR dest=RAMF
+         a=T3 src=ZA fn=OR dest=QREG goto=FNORM
+FMLS:    a=T0 b=T3 csrc=Q0 fn=ADD dest=RAMF misc=SETCY
+         a=SRC b=T5 csrc=Q0 fn=ADD cn=CY dest=RAMD fill=ZERO shcap
+         b=T3 src=ZB fn=OR dest=RAMQD fill=SHC seq=RPCT next=FMLS
+         ret
+
+; FDIV: a zero divisor (exponent 0 and sign set or fraction 0) traps; a
+; zero dividend gives 0. Exponent EA - EB + 201; 27 restoring steps on
+; the guarded fractions: compare (borrow chain through CY, the result to
+; QB), subtract when it fits while shifting A left, shift QB into the
+; quotient T5:Q.
+FDV:     a=T3 src=ZA fn=OR seq=CJP cc=Y_ZERO cc_inv next=FDV1
+         a=SRC src=ZA fn=OR seq=CJP cc=YNEG next=FDVZ
+         a=SRC b=T0 src=AB fn=OR seq=CJP cc=Y_ZERO next=FDVZ
+FDV1:    a=T2 src=ZA fn=OR seq=CJP cc=Y_ZERO next=FRESZ
+         a=T3 b=T2 src=AB fn=SUBR cn=ONE dest=RAMF
+         a=T2 b=T2 d=IMM imm=0o201 src=DA fn=ADD dest=RAMF
+         call=FSGN
+         call=FGA
+         call=FGB
+         src=ZQ fn=OR dest=RAMF b=T0
+         d=ZERO src=DZ fn=OR dest=QREG
+         d=ZERO src=DZ fn=OR dest=RAMF b=T5 seq=LDCT next=26
+FDL:     a=T0 b=T1 src=AB fn=SUBR cn=ONE misc=SETCY
+         a=SRC b=DST src=AB fn=SUBR cn=CY misc=SETQB
+         a=T0 b=T1 csrc=QB fn=SUBR cn=ONE dest=RAMU fill=ZERO shcap misc=SETCY
+         a=SRC b=DST csrc=QB fn=SUBR cn=CY dest=RAMU fill=SHC
+         b=T5 src=ZB fn=OR dest=RAMQU fill=QB seq=RPCT next=FDL
+         a=T5 b=DST src=ZA fn=OR dest=RAMF goto=FNORM

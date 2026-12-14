@@ -60,6 +60,7 @@ module pdp11_am29xx (
     input  logic         mmu_i,
     input  logic         kj11_i,      // KJ11-A stack limit register (11/40 build)
     input  logic         eis_i,       // KE11-E EIS: MUL, DIV, ASH, ASHC (11/40 build)
+    input  logic         fis_i,       // KE11-F FIS: FADD, FSUB, FMUL, FDIV (11/40 build)
     // RF11 and RK11 disk surfaces (host side): a read is answered on
     // dsk_rdata_i in the next cycle.
     input  logic         rf_attached_i,
@@ -131,7 +132,7 @@ module pdp11_am29xx (
   logic [15:0] psw_q;                 // {CM, PM, 0000, IPL[2:0], T, N, Z, V, C}
   logic [3:0]  ccp_q;                 // pending N Z V C
   logic        shc_q;                 // captured shift-out
-  logic [10:0] trq_q;                 // trap requests, highest priority first
+  logic [11:0] trq_q;                 // trap requests, highest priority first
   logic [7:0]  vec_q;
   logic        yel_svc_q, halted_q, start_req_q, init_done_q;
 
@@ -139,7 +140,7 @@ module pdp11_am29xx (
   // KT11-D's abort).
   localparam int TR_ODD = 0, TR_NXM = 1, TR_MME = 2, TR_PRV = 3, TR_ILL = 4,
                  TR_BPT = 5, TR_IOT = 6, TR_EMT = 7, TR_TRAP = 8, TR_TRC = 9,
-                 TR_YEL = 10;
+                 TR_YEL = 10, TR_FPE = 11;
 
   // Processor modes (KT11-D): current and previous mode from the PSW; R6
   // is banked, the user SP living in slice register T4 (the KD11-A also
@@ -204,6 +205,8 @@ module pdp11_am29xx (
       CN_C:    cn = psw_q[0];
       CN_NOTC: cn = !psw_q[0];
       CN_QB:   cn = qb_q;                          // EIS: carry of an earlier word
+      CN_CY:   cn = cy_q;                          // FIS: carry of the low word
+      CN_NSTK: cn = !stky_q;                       // FIS: borrow of the bits shifted out
       default: cn = 1'b0;
     endcase
   end
@@ -220,6 +223,7 @@ module pdp11_am29xx (
       .byte_i(byte_eff),
       .c_i(psw_q[0]),
       .qb_i(qb_q),
+      .shc_i(shc_q),
       .y_o(y_bus),
       .cy_w_o(cy_w),
       .cy_b_o(cy_b),
@@ -355,6 +359,8 @@ module pdp11_am29xx (
   logic       stk_q;                  // the next write is a JSR/MFPI push
   logic       qb_q;                   // EIS: carry kept from a compare step
   logic       vacc_q;                 // EIS: a left shift changed the sign
+  logic       cy_q;                   // FIS: carry kept from a low word
+  logic       stky_q;                 // FIS: a 1 was shifted out of the aligned fraction
   logic [7:0] irq_vec, io_vec;
   logic       int_ok, int_ack, bus_reset;
   logic       rk_req, rf_req, dci_req, dco_req, tc_req;
@@ -379,7 +385,7 @@ module pdp11_am29xx (
   end
 
   assign int_ok = (irq_level > psw_q[7:5]);
-  assign int_ack = (uc.misc == MISC_TRAPACK) && (trq_q == 11'd0) && !kill && !hold;
+  assign int_ack = (uc.misc == MISC_TRAPACK) && (trq_q == 12'd0) && !kill && !hold;
   assign bus_reset = ((uc.misc == MISC_RESET) || (uc.misc == MISC_STARTED)) && !kill && !hold;
 
   pdp11_io io (
@@ -547,26 +553,27 @@ module pdp11_am29xx (
   // ------------------------------------------------------------ traps
   logic [3:0]  trap_sel;      // index of the highest trap request
   logic [7:0]  trap_vec;
-  logic [10:0] trap_clr;
+  logic [11:0] trap_clr;
   // Taking a trap clears it and the requests it supersedes (SIMH
   // trap_clear): an abort clears the lower aborts, the yellow-zone and
   // trace traps; an instruction trap clears itself and the trace trap.
   always_comb begin
     trap_sel = 4'd15;
-    for (int i = 10; i >= 0; i--) if (trq_q[i]) trap_sel = 4'(i);
+    for (int i = 11; i >= 0; i--) if (trq_q[i]) trap_sel = 4'(i);
     unique case (trap_sel)
-      4'(TR_ODD):  begin trap_vec = 8'o004; trap_clr = 11'b110_0000_0111; end
-      4'(TR_NXM):  begin trap_vec = 8'o004; trap_clr = 11'b110_0000_0110; end
-      4'(TR_MME):  begin trap_vec = 8'o250; trap_clr = 11'b110_0000_0100; end
-      4'(TR_PRV):  begin trap_vec = 8'o004; trap_clr = 11'b010_0000_1000; end
-      4'(TR_ILL):  begin trap_vec = 8'o010; trap_clr = 11'b010_0001_0000; end
-      4'(TR_BPT):  begin trap_vec = 8'o014; trap_clr = 11'b010_0010_0000; end
-      4'(TR_IOT):  begin trap_vec = 8'o020; trap_clr = 11'b010_0100_0000; end
-      4'(TR_EMT):  begin trap_vec = 8'o030; trap_clr = 11'b010_1000_0000; end
-      4'(TR_TRAP): begin trap_vec = 8'o034; trap_clr = 11'b011_0000_0000; end
-      4'(TR_TRC):  begin trap_vec = 8'o014; trap_clr = 11'b010_0000_0000; end
-      4'(TR_YEL):  begin trap_vec = 8'o004; trap_clr = 11'b100_0000_0000; end
-      default:     begin trap_vec = 8'o000; trap_clr = 11'd0; end
+      4'(TR_ODD):  begin trap_vec = 8'o004; trap_clr = 12'b0110_0000_0111; end
+      4'(TR_NXM):  begin trap_vec = 8'o004; trap_clr = 12'b0110_0000_0110; end
+      4'(TR_MME):  begin trap_vec = 8'o250; trap_clr = 12'b0110_0000_0100; end
+      4'(TR_PRV):  begin trap_vec = 8'o004; trap_clr = 12'b0010_0000_1000; end
+      4'(TR_ILL):  begin trap_vec = 8'o010; trap_clr = 12'b0010_0001_0000; end
+      4'(TR_BPT):  begin trap_vec = 8'o014; trap_clr = 12'b0010_0010_0000; end
+      4'(TR_IOT):  begin trap_vec = 8'o020; trap_clr = 12'b0010_0100_0000; end
+      4'(TR_EMT):  begin trap_vec = 8'o030; trap_clr = 12'b0010_1000_0000; end
+      4'(TR_TRAP): begin trap_vec = 8'o034; trap_clr = 12'b0011_0000_0000; end
+      4'(TR_TRC):  begin trap_vec = 8'o014; trap_clr = 12'b0010_0000_0000; end
+      4'(TR_YEL):  begin trap_vec = 8'o004; trap_clr = 12'b0100_0000_0000; end
+      4'(TR_FPE):  begin trap_vec = 8'o244; trap_clr = 12'b1000_0000_0000; end
+      default:     begin trap_vec = 8'o000; trap_clr = 12'd0; end
     endcase
   end
 
@@ -622,8 +629,8 @@ module pdp11_am29xx (
     unique case (uc.cc)
       CC_FALSE:    cond = 1'b0;
       CC_TRUE:     cond = 1'b1;
-      CC_SERVICE:  cond = (trq_q != 11'd0) || int_ok || halt_i;
-      CC_TRAPPEND: cond = (trq_q != 11'd0) || int_ok;
+      CC_SERVICE:  cond = (trq_q != 12'd0) || int_ok || halt_i;
+      CC_TRAPPEND: cond = (trq_q != 12'd0) || int_ok;
       CC_SRCREG:   cond = (ir_q[11:9] == 3'd0);
       CC_DSTREG:   cond = (ir_q[5:3] == 3'd0);
       CC_SDSD:     cond = (ir_q[11:9] == 3'd0) && (ir_q[5:3] != 3'd0);
@@ -645,6 +652,11 @@ module pdp11_am29xx (
       CC_CARRY:    cond = cy_w_q;
       CC_YNEG:     cond = y_q[15];
       CC_EIS:      cond = mmu_i && eis_i;
+      // ASSUMPTION A25: the KE11-F's FADD/FSUB/FMUL/FDIV (07500R-07503R);
+      // 07504R-07507R are reserved, as SIMH.
+      CC_FIS:      cond = mmu_i && fis_i && !ir_q[5];
+      CC_IR4:      cond = ir_q[4];
+      CC_IR3:      cond = ir_q[3];
       default:     cond = 1'b0;
     endcase
   end
@@ -715,8 +727,8 @@ module pdp11_am29xx (
   always_ff @(posedge cpu_clk or negedge rst_n_i) begin
     if (!rst_n_i) begin
       ir_q <= 16'd0; mar_q <= 16'd0; start_addr_q <= 16'd0; dr_q <= 16'd0;
-      psw_q <= 16'd0; ccp_q <= 4'd0; shc_q <= 1'b0; trq_q <= 11'd0; vec_q <= 8'd0;
-      yel_svc_q <= 1'b0; slr_q <= 8'd0; red_q <= 1'b0; stk_q <= 1'b0; qb_q <= 1'b0; vacc_q <= 1'b0; halted_q <= 1'b1; start_req_q <= 1'b0; init_done_q <= 1'b0;
+      psw_q <= 16'd0; ccp_q <= 4'd0; shc_q <= 1'b0; trq_q <= 12'd0; vec_q <= 8'd0;
+      yel_svc_q <= 1'b0; slr_q <= 8'd0; red_q <= 1'b0; stk_q <= 1'b0; qb_q <= 1'b0; vacc_q <= 1'b0; cy_q <= 1'b0; stky_q <= 1'b0; halted_q <= 1'b1; start_req_q <= 1'b0; init_done_q <= 1'b0;
     end else begin
       // ASSUMPTION A7: the microcode honours START only from the halted idle
       // loop; CONTINUE with HALT down runs one instruction (FETCHC).
@@ -795,7 +807,7 @@ module pdp11_am29xx (
           MISC_ILL:     trq_q[TR_ILL] <= 1'b1;
           MISC_PRV:     trq_q[TR_PRV] <= 1'b1;
           MISC_TRAPACK: begin
-            if (trq_q != 11'd0) begin
+            if (trq_q != 12'd0) begin
               vec_q <= trap_vec;
               trq_q <= trq_q & ~trap_clr;
               yel_svc_q <= (trap_sel == 4'(TR_YEL)) || red_q;
@@ -821,14 +833,19 @@ module pdp11_am29xx (
           // EIS step state.
           MISC_SETQB:   qb_q <= cy_w_q;
           MISC_VACC:    vacc_q <= vacc_q | (y_q[15] ^ y_q[14]);
-          MISC_VCLR:    begin vacc_q <= 1'b0; shc_q <= 1'b0; end
+          MISC_VCLR:    begin vacc_q <= 1'b0; shc_q <= 1'b0; stky_q <= 1'b0; end
+          // FIS step state and the floating-point trap (244, the lowest
+          // priority; ASSUMPTION A25: overflow, underflow, divide by zero).
+          MISC_SETCY:   cy_q <= cy_w_q;
+          MISC_STKY:    stky_q <= stky_q | shout_q;
+          MISC_FPE:     trq_q[TR_FPE] <= 1'b1;
           // RTI setting T traps at once on the 11/40 (SIMH HAS_RTT).
           MISC_RTIT:    if (mmu_i && y_q[4]) trq_q[TR_TRC] <= 1'b1;
           MISC_HALT:    halted_q <= 1'b1;
           MISC_STARTED: begin
             start_req_q <= 1'b0;
             halted_q <= 1'b0;
-            trq_q <= 11'd0;
+            trq_q <= 12'd0;
           end
           MISC_INITDONE: init_done_q <= 1'b1;
           MISC_CLRHALT: halted_q <= 1'b0;

@@ -295,6 +295,10 @@ class Assembler:
             self.emit_word(base | (r << 6) | d)
             if dx is not None:
                 self.emit_word(dx)
+        elif op in ("FADD", "FSUB", "FMUL", "FDIV"):
+            # FIS (KE11-F): R only.
+            r = self.reg(rest.strip())
+            self.emit_word(0o075000 | (("FADD", "FSUB", "FMUL", "FDIV").index(op) << 3) | r)
         elif op == "SOB":
             ops = self.split_operands(rest)
             r = self.reg(ops[0])

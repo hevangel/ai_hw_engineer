@@ -296,3 +296,147 @@
 127  0018029d42c002000000003f  ASHCR          a=T1 d=IMM imm=0o77 src=DA fn=XOR seq=LDCT disp=CNT
 128  25120046c010008000100000  ASHCRL         bsel=IRS src=ZB fn=OR dest=RAMQD fill=SIGN shcap seq=RPCT next=ASHCRL
 129  24660811c000000000000000                 goto=ASHCE
+12a  0d46bc11c000000000000000  FIS            seq=CJP cc=FIS cc_inv next=ILLOP
+12b  001c00170800000800000000                 asel=IRD src=ZA fn=OR ma
+12c  001c0037c008040000000000                 d=MEM src=DZ fn=OR dest=RAMF b=SRC
+12d  001c00114800020800000002                 asel=IRD d=IMM imm=2 src=DA fn=ADD ma
+12e  001c0037c00a040000000000                 d=MEM src=DZ fn=OR dest=RAMF b=T0
+12f  001c00114800020800000004                 asel=IRD d=IMM imm=4 src=DA fn=ADD ma
+130  001c0037c009040000000000                 d=MEM src=DZ fn=OR dest=RAMF b=DST
+131  001c00114800020800000006                 asel=IRD d=IMM imm=6 src=DA fn=ADD ma
+132  001c0037c00b040000000000                 d=MEM src=DZ fn=OR dest=RAMF b=T1
+133  001c00104249000000000000                 a=DST b=DST src=AB fn=ADD
+134  001c0017c000120000000000                 d=YSWAB src=DZ fn=OR
+135  001c0037c00c180000000000                 d=YLO src=DZ fn=OR dest=RAMF b=T2
+136  001c00104208000000000000                 a=SRC b=SRC src=AB fn=ADD
+137  001c0017c000120000000000                 d=YSWAB src=DZ fn=OR
+138  001c0037c00d180000000000                 d=YLO src=DZ fn=OR dest=RAMF b=T3
+139  3246c011c000000000000000                 seq=CJP cc=IR4 next=FMD
+13a  2786cc11c000000000000000                 seq=CJP cc=IR3 cc_inv next=FAD
+13b  001c003d4208020000008000                 a=SRC b=SRC d=IMM imm=0o100000 src=DA fn=XOR dest=RAMF
+13c  2f0668170300000000000000  FAD            a=T2 src=ZA fn=OR seq=CJP cc=Y_ZERO next=FADZ
+13d  2ee668170340000000000000                 a=T3 src=ZA fn=OR seq=CJP cc=Y_ZERO next=FRESA
+13e  001c00094240020000007fff                 a=DST d=IMM imm=0o77777 src=DA fn=AND dest=QREG
+13f  001c0039420f020000007fff                 a=SRC d=IMM imm=0o77777 src=DA fn=AND dest=RAMF b=T5
+140  001c0012428b200002800000                 a=T0 b=T1 src=AB fn=SUBR cn=ONE misc=SETCY
+141  2966a01203c0a00000000000                 a=T5 src=AQ fn=SUBR cn=CY seq=CJP cc=CARRY next=FAD2
+142  001c00070240000000000000                 a=DST src=ZA fn=OR dest=QREG
+143  001c00370209000000000000                 a=SRC b=DST src=ZA fn=OR dest=RAMF
+144  001c00368008000000000000                 src=ZQ fn=OR dest=RAMF b=SRC
+145  001c000702c0000000000000                 a=T1 src=ZA fn=OR dest=QREG
+146  001c0037028b000000000000                 a=T0 b=T1 src=ZA fn=OR dest=RAMF
+147  001c0036800a000000000000                 src=ZQ fn=OR dest=RAMF b=T0
+148  001c00070300000000000000                 a=T2 src=ZA fn=OR dest=QREG
+149  001c0037034c000000000000                 a=T3 b=T2 src=ZA fn=OR dest=RAMF
+14a  001c0036800d000000000000                 src=ZQ fn=OR dest=RAMF b=T3
+14b  001c0034430d200000000000  FAD2           a=T2 b=T3 src=AB fn=SUBS cn=ONE dest=RAMF
+14c  2ee66c19434002000000ffe0                 a=T3 d=IMM imm=0o177740 src=DA fn=AND seq=CJP cc=Y_ZERO cc_inv next=FRESA
+14d  001c0039424e020000008000                 a=DST d=IMM imm=0o100000 src=DA fn=AND dest=RAMF b=T4
+14e  001c0037024f000000000000                 a=DST src=ZA fn=OR dest=RAMF b=T5
+14f  001c003c420f000000000000                 a=SRC b=T5 src=AB fn=XOR dest=RAMF
+150  30420811c000000000000000                 call=FGA
+151  31220811c000000000000000                 call=FGB
+152  2aa668170340000002600000                 a=T3 src=ZA fn=OR misc=VCLR seq=CJP cc=Y_ZERO next=FAD3
+153  001802934340220000000001                 a=T3 d=IMM imm=1 src=DA fn=SUBR cn=ONE seq=LDCT disp=CNT
+154  2a920046c008000002a00000  FADL           b=SRC src=ZB fn=OR dest=RAMQD fill=ZERO misc=STKY seq=RPCT next=FADL
+155  2b66a81703c0000000000000  FAD3           a=T5 src=ZA fn=OR seq=CJP cc=YNEG next=FSB
+156  001c000002c0000002800000                 a=T1 src=AQ fn=ADD dest=QREG misc=SETCY
+157  001c00304209a00000000000                 a=SRC b=DST src=AB fn=ADD cn=CY dest=RAMF
+158  2be668194240020000000800                 a=DST d=IMM imm=0o4000 src=DA fn=AND seq=CJP cc=Y_ZERO next=FNORM
+159  001c0046c009000000000000                 b=DST src=ZB fn=OR dest=RAMQD fill=ZERO
+15a  2be60831430c020000000001                 a=T2 b=T2 d=IMM imm=1 src=DA fn=ADD dest=RAMF goto=FNORM
+15b  001c003402cbc00002800000  FSB            a=T1 b=T1 src=AQ fn=SUBS cn=NSTK dest=RAMF misc=SETCY
+15c  001c00324209a00000000000                 a=SRC b=DST src=AB fn=SUBR cn=CY dest=RAMF
+15d  001c000702c0000000000000                 a=T1 src=ZA fn=OR dest=QREG
+15e  2f6668160240000000000000                 a=DST src=AQ fn=OR seq=CJP cc=Y_ZERO next=FRESZ
+15f  2c466c194240020000000400  FNORM          a=DST d=IMM imm=0o2000 src=DA fn=AND seq=CJP cc=Y_ZERO cc_inv next=FRND
+160  001c0066c009000000000000                 b=DST src=ZB fn=OR dest=RAMQU fill=ZERO
+161  2be60833430c220000000001                 a=T2 b=T2 d=IMM imm=1 src=DA fn=SUBR cn=ONE dest=RAMF goto=FNORM
+162  001c00018000020002800004  FRND           d=IMM imm=4 src=DQ fn=ADD dest=QREG misc=SETCY
+163  001c0030c009a00000000000                 b=DST src=ZB fn=ADD cn=CY dest=RAMF
+164  2ce668194240020000000800                 a=DST d=IMM imm=0o4000 src=DA fn=AND seq=CJP cc=Y_ZERO next=FGRD
+165  001c0046c009000000000000                 b=DST src=ZB fn=OR dest=RAMQD fill=ZERO
+166  001c0031430c020000000001                 a=T2 b=T2 d=IMM imm=1 src=DA fn=ADD dest=RAMF
+167  001c0046c009000000000000  FGRD           b=DST src=ZB fn=OR dest=RAMQD fill=ZERO
+168  001c0046c009000000000000                 b=DST src=ZB fn=OR dest=RAMQD fill=ZERO
+169  001c0046c009000000000000                 b=DST src=ZB fn=OR dest=RAMQD fill=ZERO
+16a  2fa6ac134300220000000100                 a=T2 d=IMM imm=0o400 src=DA fn=SUBR cn=ONE seq=CJP cc=YNEG cc_inv next=FOVF
+16b  2fe6a8134300220000000001                 a=T2 d=IMM imm=1 src=DA fn=SUBR cn=ONE seq=CJP cc=YNEG next=FUNF
+16c  001c00170300000000000000                 a=T2 src=ZA fn=OR
+16d  001c0057c00c120000000000                 d=YSWAB src=DZ fn=OR dest=RAMD fill=ZERO b=T2
+16e  001c0039424902000000007f                 a=DST b=DST d=IMM imm=0o177 src=DA fn=AND dest=RAMF
+16f  001c00364309000000000000                 a=T2 b=DST src=AB fn=OR dest=RAMF
+170  001c00364389000000000000                 a=T4 b=DST src=AB fn=OR dest=RAMF
+171  001c00114800020800000004  FWR            asel=IRD d=IMM imm=4 src=DA fn=ADD ma
+172  001c00170240000420000000                 a=DST src=ZA fn=OR mem=WRW ccop=NZ00
+173  001c00114800020800000006                 asel=IRD d=IMM imm=6 src=DA fn=ADD ma
+174  001c00168000000408000000                 src=ZQ fn=OR mem=WRW ccw
+175  001c00314820020000000004                 asel=IRD bsel=IRD d=IMM imm=4 src=DA fn=ADD dest=RAMF
+176  03a60807c000020000000002                 d=IMM imm=2 src=DZ fn=OR dest=QREG goto=FETCH
+177  2e26080702c0000000000000  FRESA          a=T1 src=ZA fn=OR dest=QREG goto=FWR
+178  2f6668170340000000000000  FADZ           a=T3 src=ZA fn=OR seq=CJP cc=Y_ZERO next=FRESZ
+179  001c00370209000000000000                 a=SRC b=DST src=ZA fn=OR dest=RAMF
+17a  2e2608070280000000000000                 a=T0 src=ZA fn=OR dest=QREG goto=FWR
+17b  001c0037c009000000000000  FRESZ          d=ZERO src=DZ fn=OR dest=RAMF b=DST
+17c  2e260807c000000000000000                 d=ZERO src=DZ fn=OR dest=QREG goto=FWR
+17d  001c0011c00000013ac00002  FOVF           ccop=IMM imm=0o2 ccw misc=FPE
+17e  03a60807c000020000000002                 d=IMM imm=2 src=DZ fn=OR dest=QREG goto=FETCH
+17f  001c0011c00000013ac0000a  FUNF           ccop=IMM imm=0o12 ccw misc=FPE
+180  03a60807c000020000000002                 d=IMM imm=2 src=DZ fn=OR dest=QREG goto=FETCH
+181  03a60811c00000013ac0000b  FDVZ           ccop=IMM imm=0o13 ccw misc=FPE goto=FETCH
+182  001c0039424902000000007f  FGA            a=DST b=DST d=IMM imm=0o177 src=DA fn=AND dest=RAMF
+183  001c00374249020000000080                 a=DST b=DST d=IMM imm=0o200 src=DA fn=OR dest=RAMF
+184  001c000702c0000000000000                 a=T1 src=ZA fn=OR dest=QREG
+185  001c0066c009000000000000                 b=DST src=ZB fn=OR dest=RAMQU fill=ZERO
+186  001c0066c009000000000000                 b=DST src=ZB fn=OR dest=RAMQU fill=ZERO
+187  001c0066c009000000000000                 b=DST src=ZB fn=OR dest=RAMQU fill=ZERO
+188  00140836800b000000000000                 src=ZQ fn=OR dest=RAMF b=T1 ret
+189  001c0039420802000000007f  FGB            a=SRC b=SRC d=IMM imm=0o177 src=DA fn=AND dest=RAMF
+18a  001c00374208020000000080                 a=SRC b=SRC d=IMM imm=0o200 src=DA fn=OR dest=RAMF
+18b  001c00070280000000000000                 a=T0 src=ZA fn=OR dest=QREG
+18c  001c0066c008000000000000                 b=SRC src=ZB fn=OR dest=RAMQU fill=ZERO
+18d  001c0066c008000000000000                 b=SRC src=ZB fn=OR dest=RAMQU fill=ZERO
+18e  00140866c008000000000000                 b=SRC src=ZB fn=OR dest=RAMQU fill=ZERO ret
+18f  001c0037024e000000000000  FSGN           a=DST src=ZA fn=OR dest=RAMF b=T4
+190  001c003c420e000000000000                 a=SRC b=T4 src=AB fn=XOR dest=RAMF
+191  00140839438e020000008000                 a=T4 b=T4 d=IMM imm=0o100000 src=DA fn=AND dest=RAMF ret
+192  3506c811c000000000000000  FMD            seq=CJP cc=IR3 next=FDV
+193  2f6668170300000000000000                 a=T2 src=ZA fn=OR seq=CJP cc=Y_ZERO next=FRESZ
+194  2f6668170340000000000000                 a=T3 src=ZA fn=OR seq=CJP cc=Y_ZERO next=FRESZ
+195  001c0030434c000000000000                 a=T3 b=T2 src=AB fn=ADD dest=RAMF
+196  001c0033430c220000000080                 a=T2 b=T2 d=IMM imm=0o200 src=DA fn=SUBR cn=ONE dest=RAMF
+197  31e20811c000000000000000                 call=FSGN
+198  001c0039424902000000007f                 a=DST b=DST d=IMM imm=0o177 src=DA fn=AND dest=RAMF
+199  001c00374249020000000080                 a=DST b=DST d=IMM imm=0o200 src=DA fn=OR dest=RAMF
+19a  31220811c000000000000000                 call=FGB
+19b  001c0036800a000000000000                 src=ZQ fn=OR dest=RAMF b=T0
+19c  001c0037c00d000000000000                 d=ZERO src=DZ fn=OR dest=RAMF b=T3
+19d  001c0037c00f000000000000                 d=ZERO src=DZ fn=OR dest=RAMF b=T5
+19e  01f8000702c0000000000000                 a=T1 src=ZA fn=OR dest=QREG seq=LDCT next=15
+19f  34820811c000000000000000                 call=FMLS
+1a0  00f800070240000000000000                 a=DST src=ZA fn=OR dest=QREG seq=LDCT next=7
+1a1  34820811c000000000000000                 call=FMLS
+1a2  001c003703c9000000000000                 a=T5 b=DST src=ZA fn=OR dest=RAMF
+1a3  2be608070340000000000000                 a=T3 src=ZA fn=OR dest=QREG goto=FNORM
+1a4  001c0031d28d000002800000  FMLS           a=T0 b=T3 csrc=Q0 fn=ADD dest=RAMF misc=SETCY
+1a5  001c0051d20fa00000100000                 a=SRC b=T5 csrc=Q0 fn=ADD cn=CY dest=RAMD fill=ZERO shcap
+1a6  34920046c00d018000000000                 b=T3 src=ZB fn=OR dest=RAMQD fill=SHC seq=RPCT next=FMLS
+1a7  00140811c000000000000000                 ret
+1a8  35666c170340000000000000  FDV            a=T3 src=ZA fn=OR seq=CJP cc=Y_ZERO cc_inv next=FDV1
+1a9  3026a8170200000000000000                 a=SRC src=ZA fn=OR seq=CJP cc=YNEG next=FDVZ
+1aa  30266816420a000000000000                 a=SRC b=T0 src=AB fn=OR seq=CJP cc=Y_ZERO next=FDVZ
+1ab  2f6668170300000000000000  FDV1           a=T2 src=ZA fn=OR seq=CJP cc=Y_ZERO next=FRESZ
+1ac  001c0032434c200000000000                 a=T3 b=T2 src=AB fn=SUBR cn=ONE dest=RAMF
+1ad  001c0031430c020000000081                 a=T2 b=T2 d=IMM imm=0o201 src=DA fn=ADD dest=RAMF
+1ae  31e20811c000000000000000                 call=FSGN
+1af  30420811c000000000000000                 call=FGA
+1b0  31220811c000000000000000                 call=FGB
+1b1  001c0036800a000000000000                 src=ZQ fn=OR dest=RAMF b=T0
+1b2  001c0007c000000000000000                 d=ZERO src=DZ fn=OR dest=QREG
+1b3  03580037c00f000000000000                 d=ZERO src=DZ fn=OR dest=RAMF b=T5 seq=LDCT next=26
+1b4  001c0012428b200002800000  FDL            a=T0 b=T1 src=AB fn=SUBR cn=ONE misc=SETCY
+1b5  001c00124209a00002200000                 a=SRC b=DST src=AB fn=SUBR cn=CY misc=SETQB
+1b6  001c0073e28b200002900000                 a=T0 b=T1 csrc=QB fn=SUBR cn=ONE dest=RAMU fill=ZERO shcap misc=SETCY
+1b7  001c0073e209a18000000000                 a=SRC b=DST csrc=QB fn=SUBR cn=CY dest=RAMU fill=SHC
+1b8  36920066c00f014000000000                 b=T5 src=ZB fn=OR dest=RAMQU fill=QB seq=RPCT next=FDL
+1b9  2be6083703c9000000000000                 a=T5 b=DST src=ZA fn=OR dest=RAMF goto=FNORM

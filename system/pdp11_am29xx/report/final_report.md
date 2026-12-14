@@ -36,7 +36,7 @@ m792low boot ROM), fetched at test time.
 ## Results
 
 `SIMH_PDP11=.../BIN/pdp11 sh scripts/run_all.sh` ran every row below and
-ended with "regression complete" in 6 min 0 s (wall clock).
+ended with "regression complete" and exit status 0.
 
 | Check | Command | Result |
 | --- | --- | --- |
@@ -49,6 +49,8 @@ ended with "regression complete" in 6 min 0 s (wall clock).
 | CQKC with the KJ11-A | `sh scripts/run_cqkc.sh 30000000 40kj` | OPT.CP = 105404, 2 passes, no errors |
 | EIS vs SIMH 11/40 | `scripts/oracle.py tests/eis.s --eis --check 40000-42470` | 1,707 instructions, 223 cases (669 recorded words) identical |
 | EIS random sweep | `sh scripts/run_fuzz.sh 200 300 eis` | 200 programs identical to SIMH |
+| FIS vs SIMH 11/40 | `scripts/oracle.py tests/fis.s --fis --check 40000-64462` | 4,526 instructions, 876 cases (11,482 words: blocks, records, trap counts) identical; 62 floating-point traps, 4 reserved-instruction traps |
+| FIS random sweep | `sh scripts/run_fuzz.sh 200 300 fis` | 200 programs identical to SIMH |
 | CQKC with the EIS | `sh scripts/run_cqkc.sh 30000000 40eis` | OPT.CP = 141404, 2 passes, no errors |
 | Line printer vs SIMH | `scripts/oracle.py tests/lp11.s --lpt --check 4000-4176` | 818 instructions, records and the 28-character printout identical |
 | 11/40 instructions vs SIMH | `scripts/oracle.py tests/m40.s --kt11 --check 4000-5176` | 161 instructions, 45 recorded words and the checked memory identical |
@@ -64,7 +66,7 @@ ended with "regression complete" in 6 min 0 s (wall clock).
 | TC11 DECtape vs SIMH | `sh scripts/run_tc11.sh` | 1,480,126 instructions; the last 262,144 identical (a separate chunked run: all identical); per-step records and checked memory identical; both tape images identical |
 | UNIX DECtape vs SIMH | `sh scripts/run_unix.sh` | `tap rc`, `tap t`, `tap x` on a blank tape: transcripts identical (43 lines), tape images identical (30 blocks) |
 | KT11-D vs SIMH 11/40 | `scripts/oracle.py tests/kt11.s --kt11 --check 30000-30776` | 615 instructions identical (kernel and user mode); 107 recorded words (registers, MMR0/MMR2 after 15 aborts, stacked PC/PSW, user SP) and the checked memory identical |
-| Synthesis | `sh scripts/run_synth.sh` | 59,780 cells (TC11 30,064, disks 7,576, DC11 5,987, KT11-D 4,081 with 474 flip-flops for its 32 page registers and MMR0/MMR2, KE11-A 1,641), 288 latch bits (the four slices' A/B latches), 2,898 flip-flops, `check` clean, Yosys 0.33 |
+| Synthesis | `sh scripts/run_synth.sh` | 60,511 cells (TC11 30,077, disks 7,575, DC11 5,993, KT11-D 4,081 with 474 flip-flops for its 32 page registers and MMR0/MMR2, KE11-A 1,656), 288 latch bits (the four slices' A/B latches), 2,901 flip-flops, `check` clean, Yosys 0.33 |
 | Mutation check | SWAB made to leave V unchanged | CQKC reports an error at VPC 011144; RTL restored |
 
 | Directed test | Covers | Instructions compared |
@@ -255,6 +257,31 @@ F0 for Q15, as the glue already does for Y. After that the 223 cases
 matched SIMH, and CQKC built for an EIS machine found the option and
 passed its EIS tests (873 EIS instructions per pass).
 
+**The FIS.** The KE11-F's four instructions take the two-word numbers at
+(R) and (R)+4 (sign, 8-bit excess-200 exponent, 23-bit fraction with a
+hidden bit) and replace the second with the result. The microcode unpacks
+each fraction with three guard bits below it into a 27-bit value: the high
+part in a slice register, the low part in another register or in Q, so a
+RAMQU or RAMQD word shifts the whole fraction by one place. Three pieces
+of state were added to the glue: a flip-flop that keeps the low word's
+carry for the high word's carry-in (CY), a sticky flip-flop that ORs in
+every bit the alignment shifts out of Q, and a shift fill from the bit
+captured out of the other word (so a two-register value can shift
+through the slices one word at a time). FADD/FSUB orders the operands by
+magnitude, shifts the smaller right by the exponent difference (the
+Am2910 counter again), adds or subtracts (the sticky bit borrows, which is
+what SIMH's 64-bit fraction does), normalizes one place per pass and
+rounds at the guard point. FMUL is 24 shift-add steps of three words
+each: add the multiplicand's low word when Q0 is set, add the high word
+with CY and shift it right, shift the low word and Q right with the bit
+from the high word entering at the top. FDIV is 27 restoring steps: a
+two-word compare whose carry lands in QB, a conditional subtract with a
+left shift, and QB shifted into the quotient (a register and Q).
+
+The 876-case directed test matched SIMH on its first run. A mutation that
+drops the sticky borrow fails it on subtractions with a large exponent
+difference, as it should.
+
 ## Differences from SIMH (by design)
 
 * **Condition codes on an aborted write (A2).** SIMH sets N/Z/V/C before the
@@ -271,6 +298,11 @@ passed its EIS tests (873 EIS instructions per pass).
   11/40 SIMH comparisons keep the stack out of the yellow zone.
 * **EIS timing (A24).** Results and codes are SIMH's; the microcycle
   counts are this microcode's.
+* **FIS (A25).** Results, codes and traps are SIMH's; the microcycle
+  counts are this microcode's. SIMH checks the fac page for writing when
+  it reads it; here the store's own write aborts, which differs only when
+  fac straddles a page boundary into a read-only page or an error trap
+  would also be due.
 * **The KJ11-A's oracle (A23).** SIMH's 11/40 has no stack limit register,
   so the KJ11-A is compared with SIMH's 11/45, using only the stack
   references on which the 11/45's rule and A22 agree.
@@ -348,8 +380,9 @@ declared complete.
 * 11/40 build: CQKC is the only real 11/40 software run, with relocation
   inhibited (its switches), so it does not exercise the KT11-D; memory
   management is checked by the directed test against SIMH. No 11/40
-  operating system is run. EIS, FIS and the stack-limit register are not
-  built; supervisor mode and MMR1 do not exist (A20, A21). A22's rule comes
+  operating system is run, so the EIS, the FIS and the stack-limit
+  register are checked only by the directed tests, the random sweeps
+  and CQKC; supervisor mode and MMR1 do not exist (A20, A21). A22's rule comes
   from CQKC's expectations and its comments, not from a KD11-A drawing.
 * Double bus errors during a trap push are not tested (A8).
 * Microcycle counts are not KA11 timing (A9).

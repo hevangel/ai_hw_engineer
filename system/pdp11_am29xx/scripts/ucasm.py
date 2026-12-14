@@ -85,7 +85,7 @@ CC = {
     "BRANCH": 6, "DMODE2": 7, "DREG6": 8, "RUN": 9, "START": 10, "INIT": 11,
     "BYTE": 12, "Y_ZERO": 13, "HALTREQ": 14, "TRAPPEND": 15, "DREG7": 16,
     "KERNEL": 17, "MMU": 18, "RED": 19,
-    "CARRY": 20, "YNEG": 21, "EIS": 22,
+    "CARRY": 20, "YNEG": 21, "EIS": 22, "FIS": 23, "IR4": 24, "IR3": 25,
 }
 
 FN = {"ADD": 0, "SUBR": 1, "SUBS": 2, "OR": 3, "AND": 4, "NOTRS": 5, "XOR": 6, "XNOR": 7}
@@ -108,10 +108,10 @@ D = {
     "IRBR": 7, "YSXB": 8, "YSWAB": 9, "MAR": 10, "START": 11, "YLO": 12,
     "IRX": 13, "NSXT": 14, "YSXW": 15,
 }
-CN = {"ZERO": 0, "ONE": 1, "C": 2, "NOTC": 3, "QB": 4}
+CN = {"ZERO": 0, "ONE": 1, "C": 2, "NOTC": 3, "QB": 4, "CY": 5, "NSTK": 6}
 # Shift fill: for a down shift it enters the top of the active byte or
 # word, for an up shift bit 0.
-FILL = {"ZERO": 0, "C": 1, "SIGN": 2, "ONE": 3, "NXV": 4, "QB": 5}
+FILL = {"ZERO": 0, "C": 1, "SIGN": 2, "ONE": 3, "NXV": 4, "QB": 5, "SHC": 6}
 # Byte mode for flags, shifts, memory data and the autoincrement step.
 BM = {"WORD": 0, "IR": 1, "BYTE": 2}
 MEM = {"NONE": 0, "WRX": 1, "WRW": 2}
@@ -125,7 +125,7 @@ MISC = {
     "NONE": 0, "TBIT": 1, "TRAPIR": 2, "ILL": 3, "PRV": 4, "TRAPACK": 5,
     "INTACK": 6, "YELS": 7, "YELD": 8, "YEL": 9, "YELTRAP": 10, "HALT": 11,
     "RESET": 12, "STARTED": 13, "INITDONE": 14, "CLRHALT": 15, "RTIT": 16,
-    "SETQB": 17, "VACC": 18, "VCLR": 19,
+    "SETQB": 17, "VACC": 18, "VCLR": 19, "SETCY": 20, "STKY": 21, "FPE": 22,
 }
 # Address space of the word's memory reference and of R6 (KT11-D): the
 # current mode, the previous mode (MFPI/MTPI), or kernel (trap vectors).

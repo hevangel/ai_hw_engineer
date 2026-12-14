@@ -22,9 +22,11 @@ T), JMP/JSR (R)+ use the register before the increment, and the PSW's
 high byte at 177777 is read and cleared. With --eis (11/40 with the KE11-E,
 oracle.py --eis) MUL, DIV, ASH and ASHC join as well, on random register
 pairs (odd ones included) with any source mode, dividends that often fit,
-and small shift counts both ways.
+and small shift counts both ways. With --fis (oracle.py --fis) FADD, FSUB,
+FMUL and FDIV join too, on four-word blocks of random, near-exponent and
+zero operands, with a handler at 244 and the reserved forms (bit 5 set).
 
-Usage: python3 gen_fuzz.py [--eis | --m40] SEED COUNT OUT.img [OUT.s]
+Usage: python3 gen_fuzz.py [--fis | --eis | --m40] SEED COUNT OUT.img [OUT.s]
 """
 import random
 import subprocess
@@ -58,6 +60,7 @@ RESERVED40 = [0o000007, 0o000010, 0o000077, 0o000210, 0o000227, 0o000232,
               0o106400, 0o106700, 0o107000, 0o170000, 0o177777]
 M40 = False
 EIS = False                 # --eis: the KE11-E on the 11/40 build
+FIS = False                 # --fis: the KE11-F as well
 
 
 class Gen:
@@ -260,6 +263,8 @@ class Gen:
             pool = RESERVED40 if M40 else RESERVED
             if EIS:
                 pool = [x for x in pool if not 0o070000 <= x <= 0o073777]
+            if FIS:
+                pool = [x for x in pool if x != 0o075000] + [0o075040, 0o075067, 0o075100]
             self.emit(f".word {r.choice(pool):o}")
         elif k == 5:
             lab = self.label()
@@ -413,27 +418,56 @@ class Gen:
             self.out.append(f"{self.resume}:")
             self.odd = False
 
+    def fis_block(self):
+        """FADD, FSUB, FMUL, FDIV on a fresh four-word block."""
+        r = self.r
+        op = r.choice(["FADD", "FSUB", "FMUL", "FDIV"])
+        reg = r.randrange(6)
+
+        def num(ex):
+            return ((r.randrange(2) << 15) | ((ex & 0o377) << 7) | r.randrange(0o200),
+                    r.randrange(0o200000))
+        k = r.random()
+        ea = r.randrange(256)
+        if k < 0.4:
+            eb = r.randrange(256)
+        elif k < 0.85:
+            eb = min(255, max(0, ea + r.randrange(-30, 31)))
+        else:
+            eb = r.choice([0, 1, 255, ea])
+        src, fac = num(eb), num(ea)
+        if r.random() < 0.1:
+            src = r.choice([(0, 0), (0o100000, 0), fac])
+        self.emit(f"MOV #FBLK, R{reg}")
+        for i, w in enumerate(src + fac):
+            self.emit(f"MOV #{w:o}, @#FBLK+{2 * i}")
+        self.maybe_cc()
+        self.emit(f"{op} R{reg}")
+
     def program(self, count):
         r = self.r
         o = self.out
         o.append("        . = 0")
         o.append("        .word 0, 0")
-        for vec, h in ((4, "H4"), (0o10, "H10"), (0o14, "H14"), (0o20, "H20"),
-                       (0o30, "H30"), (0o34, "H34")):
+        vecs = ((4, "H4"), (0o10, "H10"), (0o14, "H14"), (0o20, "H20"),
+                (0o30, "H30"), (0o34, "H34")) + (((0o244, "H244"),) if FIS else ())
+        for vec, h in vecs:
             o.append(f"        . = {vec:o}")
             o.append(f"        .word {h}, {r.randrange(16):o}")
         o.append("        . = 400")
         ret = "RTT" if M40 else "RTI"
         o.append(f"H4:     MOV @#{RESUME:o}, (SP)")
         o.append(f"        {ret}")
-        for h in ("H10", "H14", "H20", "H30", "H34"):
+        for h in ("H10", "H14", "H20", "H30", "H34") + (("H244",) if FIS else ()):
             o.append(f"{h}:     {ret}")
         o.append("        . = 1000")
         o.append("START:  MOV #776, SP")
         for _ in range(count):
             k = r.random()
             if k < 0.55:
-                if EIS and r.random() < 0.2:
+                if FIS and r.random() < 0.2:
+                    self.fis_block()
+                elif EIS and r.random() < 0.2:
                     self.eis_block()
                 elif M40 and r.random() < 0.2:
                     self.m40_block()
@@ -463,12 +497,17 @@ class Gen:
         o.append(f"        . = {PTRS:o}")
         for _ in range(NPTR):
             o.append(f"        .word {DATA + 0o100 + 2 * r.randrange(0o300):o}")
+        if FIS:
+            o.append("FBLK:   .blkw 4")
         o.append("        .end START")
         return "\n".join(o) + "\n"
 
 
 def main():
-    global M40, EIS
+    global M40, EIS, FIS
+    if len(sys.argv) > 1 and sys.argv[1] == "--fis":
+        M40 = EIS = FIS = True
+        del sys.argv[1]
     if len(sys.argv) > 1 and sys.argv[1] == "--eis":
         M40 = EIS = True
         del sys.argv[1]
