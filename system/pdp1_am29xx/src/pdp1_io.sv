@@ -22,6 +22,10 @@ module pdp1_io (
     input  logic [9:0]  pen_x_i,        // pen position, display coordinates 0..1022
     input  logic [9:0]  pen_y_i,
     input  logic        dt_req_i,
+    input  logic        drp_sel_i,      // 1 = Type 23 parallel drum on IOT 61-63 (SIMH "set drp enabled")
+    input  logic        inst_i,         // one pulse per instruction fetch (drum time base)
+    input  logic        drp_go_i,       // the processor is at the event word (EVT)
+    output logic        drp_hold_o,     // a drum event is due or a transfer is running
     output logic        io_skip_o,
     output logic        drm_dma_o,
     output logic [11:0] drm_addr_o,
@@ -84,6 +88,7 @@ module pdp1_io (
   localparam logic [5:0] DEV_LPT     = 6'o45;
   localparam logic [5:0] DEV_CLOCK   = 6'o32;
   logic        lpt_busy_d, drm_fin_c;
+  logic [17:0] cks;
   logic        sbs_dev_req;     // device completion break requests (SIMH dev_req_int)
   logic [15:0] clk_cnt_q;   // 1 ms counter, 0..59999 (SIMH Type 32 model)
   localparam logic [5:0] DEV_LSM     = 6'o54;
@@ -133,11 +138,6 @@ module pdp1_io (
   assign tape_pop_o = tape_pop_q;
   assign devdata_o = devdata_q;
 
-  // Check-status word. Documented subset: bit 0 keyboard data available,
-  // bit 1 tape word available, bit 2 sequence break enabled, bit 3 break
-  // pending. Other original status bits (printer, punch, drum, channel
-  // flags) are out of profile.
-  assign status_o = {14'd0, sbs_pend_q, sbs_enb_q, tape_valid_i, kbd_valid_i};
 
   // Type 30 point plot: X from AC<8:17>, Y from IO<8:17>. The -511..+511 to
   // 0..1022 conversion follows the ten-bit DAC range as implemented by the
@@ -329,17 +329,32 @@ module pdp1_io (
   logic [8:0]  drm_da_q;
   logic        drm_wr_q, drm_run_q, drm_done_q, drm_err_q;
   logic [7:0]  drm_i_q;
-  assign drm_dma_o = drm_run_q;
-  assign drm_addr_o = drm_ma_q;
-  assign drm_wdata_o = drm_mrdata_i;
-  assign drm_we_o = drm_run_q && !drm_wr_q;
-  assign drm_maddr_o = {drm_da_q, drm_i_q};
-  assign drm_mwdata_o = drm_rdata_i;
-  assign drm_mwe_o = drm_run_q && drm_wr_q;
+  // Type 23 parallel drum (pdp1_drp.sv), selected instead of the Type 24 as
+  // SIMH enables one or the other.
+  logic        drp_busy, drp_req, drp_dma, drp_we, drp_mwe;
+  logic [8:0]  drp_pos;
+  logic [11:0] drp_addr;
+  logic [17:0] drp_wdata, drp_mwdata;
+  logic [16:0] drp_maddr;
+  pdp1_drp drp (
+      .clk_i(clk_i), .rst_n_i(rst_n_i), .inst_i(inst_i), .go_i(drp_go_i), .hold_o(drp_hold_o),
+      .strobe_i(dev_strobe_i && drp_sel_i), .dev_i(dev_i), .pulse_i(pulse_i), .io_i(io_i),
+      .pos_o(drp_pos), .busy_o(drp_busy), .req_o(drp_req),
+      .dma_o(drp_dma), .addr_o(drp_addr), .wdata_o(drp_wdata), .we_o(drp_we), .rdata_i(drm_rdata_i),
+      .maddr_o(drp_maddr), .mrdata_i(drm_mrdata_i), .mwdata_o(drp_mwdata), .mwe_o(drp_mwe));
+  assign drm_dma_o = drp_sel_i ? drp_dma : drm_run_q;
+  assign drm_addr_o = drp_sel_i ? drp_addr : drm_ma_q;
+  assign drm_wdata_o = drp_sel_i ? drp_wdata : drm_mrdata_i;
+  assign drm_we_o = drp_sel_i ? drp_we : (drm_run_q && !drm_wr_q);
+  assign drm_maddr_o = drp_sel_i ? drp_maddr : {drm_da_q, drm_i_q};
+  assign drm_mwdata_o = drp_sel_i ? drp_mwdata : drm_rdata_i;
+  assign drm_mwe_o = drp_sel_i ? drp_mwe : (drm_run_q && drm_wr_q);
   always_comb begin
     io_skip_o = 1'b0;
-    if (dev_i == 6'o63) io_skip_o = drm_done_q;
-    else if (dev_i == 6'o64) io_skip_o = !drm_err_q || pulse_i[3];
+    if (!drp_sel_i) begin
+      if (dev_i == 6'o63) io_skip_o = drm_done_q;
+      else if (dev_i == 6'o64) io_skip_o = !drm_err_q || pulse_i[3];
+    end
   end
   always_ff @(posedge clk_i or negedge rst_n_i) begin
     if (!rst_n_i) begin
@@ -351,7 +366,7 @@ module pdp1_io (
       if (drm_i_q == 8'd255) begin
         drm_run_q <= 1'b0; drm_done_q <= 1'b1; drm_da_q <= drm_da_q + 9'd1;
       end
-    end else if (dev_strobe_i && (pulse_i == 6'o01 || pulse_i == 6'o11)) begin
+    end else if (dev_strobe_i && !drp_sel_i && (pulse_i == 6'o01 || pulse_i == 6'o11)) begin
       if (dev_i == 6'o61) begin
         drm_ma_q <= io_i[11:0]; drm_wr_q <= pulse_i[3];
       end else if (dev_i == 6'o62) begin
@@ -361,6 +376,16 @@ module pdp1_io (
     end
   end
 
+  // Check-status word (CKS), at the original positions (SIMH iosta; PDP-1
+  // bit n is bit 17-n here): reader word available (bit 1), keyboard
+  // character available (bit 3), serial drum done (bit 5), sequence break
+  // on (bit 6), parallel drum busy (bit 17). The typewriter has no
+  // mechanical timing, so its output-done flag (bit 2) is always set, as
+  // SIMH's is between characters. The light pen, punch and printer flags
+  // are not reported (A11).
+  assign cks = {1'b0, tape_valid_i, 1'b1, kbd_valid_i, 1'b0, drm_done_q, sbs_on_o, 10'd0, drp_busy};
+  assign status_o = cks;
+
   always_ff @(posedge clk_i or negedge rst_n_i)
     if (!rst_n_i) lpt_busy_d <= 1'b0; else lpt_busy_d <= lpt_busy_q;
   assign drm_fin_c = drm_run_q && drm_i_q == 8'd255;
@@ -369,7 +394,7 @@ module pdp1_io (
     if (!rst_n_i) kbd_valid_d <= 1'b0; else kbd_valid_d <= kbd_valid_i;
   // SIMH stddev: typewriter output and punch completions and keyboard input
   // request a break (paper-tape reader only without wait, not modelled).
-  assign sbs_dev_req = (lpt_busy_d && !lpt_busy_q) || drm_fin_c || dt_req_i ||
+  assign sbs_dev_req = (lpt_busy_d && !lpt_busy_q) || drm_fin_c || drp_req || dt_req_i ||
                        tty_stb_q || punch_stb_q || (kbd_valid_i && !kbd_valid_d) ||
                        (tick_i && (((clk_cnt_q + 16'd1) & 16'd31) == 16'd0));
 
@@ -447,9 +472,11 @@ module pdp1_io (
             dpy_stb_q <= 1'b1;
           end
           DEV_CONTROL: devdata_q <= ctl_i;
+          // IOT 62 leaves IO alone except DRA on the parallel drum
+          6'o62: devdata_q <= (drp_sel_i && pulse_i[4]) ? {9'd0, drp_pos} : io_i;
           DEV_CLOCK: devdata_q <= {2'd0, clk_cnt_q};
           DEV_STATUS: begin
-            devdata_q <= {14'd0, sbs_pend_q, sbs_enb_q, tape_valid_i, kbd_valid_i};
+            devdata_q <= cks;
           end
           DEV_ESM: sbs_enb_q <= 1'b1;
           DEV_LSM: sbs_enb_q <= 1'b0;

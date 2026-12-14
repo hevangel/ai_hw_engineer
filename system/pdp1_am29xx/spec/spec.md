@@ -275,7 +275,8 @@ Shift subcodes (`IR[12:9]`): 1 RAL, 2 RIL, 3 RCL, 5 SAL, 6 SIL, 7 SCL,
 | 01 (pulse 03-07) | Type 550 DECtape: MSE, MLC, MRD, MWR, MRS; one TU55 as unit 1; time base = instructions | SIMH `pdp1_dt.c` |
 | 045 | Type 64 line printer: pulse 1x fill, 2x space, 0 print | SIMH `pdp1_lp.c` |
 | 061-064 | Type 24 serial drum: DRD/DWR, DBL/DCN, DTD skip, DSE/DSP skip | SIMH `pdp1_drm.c` |
-| 033 | check status | I/O status word incl. sequence-break bit |
+| 061-063 (`drp_sel_i`) | Type 23 parallel drum in place of the Type 24: DIA/DBA, DWC/DRA, DCL; 32 fields of 4096 words, read and write fields together, break on address; position from the instruction time base (A12) | SIMH `pdp1_drm.c` (`drp`) |
+| 033 | check status | SIMH's `iosta` positions: reader (bit 1), typewriter out done (bit 2, always set), keyboard (bit 3), serial drum done (bit 5), sequence break on (bit 6), parallel drum busy (bit 17) |
 | 054 / 055 | leave / enter sequence break mode | SBS enable flip-flop |
 | 011 | control word (Spacewar!) | host control boxes into IO, as SIMH `spacewar_switches` |
 | 007 (pen) | light pen | a plot within 16 units of the pen sets program flag 3 |
@@ -336,6 +337,7 @@ and is validated by the oracle comparison where observable.
 | A9 | Illegal opcodes (00, 05, 06, 17) halt with an illegal-instruction indication. | The 1961 list marks them unused. | Directed test; no authentic program uses them. |
 | A10 | Memory is modeled with one-microcycle read latency and unlimited endurance. | Core memory's destructive read and 5 µs cycle are not reproduced electrically. | Documented limit; visible timing is modeled in `core_cycles`. |
 | A11 | The typewriter and reader are functional models with no mechanical timing. | The originals are electromechanical. | Documented limit; program-visible status bits only. |
+| A12 | The Type 23 drum is always attached (error flag clear) and its transfer is one step between instructions, the processor waiting in the microcode's DRPW word while the words move, as SIMH moves them at one event. Its rotational position is SIMH's: instruction count / 2 modulo 512. | SIMH is the oracle; the real drum moved a word every 8.5 µs while the processor ran. | `test_drp.py`: memory, drum image, DRA positions and the break PC identical to SIMH. |
 
 ## 8. Fidelity limits (stated, not implied)
 

@@ -94,7 +94,8 @@ CC = {
     "IR_A12": 30,
     "IR_A2_0": 20, "IR_A5_3": 21, "PF_ALL_ZERO": 22, "SS_ALL_ZERO": 23,
     "IO_SKIP": 24, "IR_A5": 25, "IO_ZERO": 26, "DT_DUE": 27,
-    "HALTED": 28, "RESULT_ZERO": 29, "ALWAYS": 31,
+    "HALTED": 28, "RESULT_ZERO": 29,
+    "DRP_HOLD": 31,   # the Type 23 drum is due or moving core (was ALWAYS, unused)
 }
 
 FN = {"ADD": 0, "SUBR": 1, "SUB": 2, "OR": 3, "AND": 4, "ANDNOT": 5, "XOR": 6, "XNOR": 7}

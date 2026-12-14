@@ -9,7 +9,7 @@ Date: 2026-11-04. Issue [#184](https://github.com/hevangel/ai_engineer/issues/18
 | Lint | `sh scripts/run_lint.sh` | clean (`verilator --lint-only -Wall`, documented local waivers) |
 | Build | `sh scripts/build_sim.sh` | `work/obj/Vpdp1_am29xx` built |
 | Instruction-level oracle | `oracle_simh.sh` + `oracle_compare.py` | **100 / 100 instructions match SIMH exactly** (PC, AC, IO, OV) on seven programs; two programs reproduce known arithmetic defects |
-| Synthesis | `sh scripts/run_synth.sh` | 65,258 cells with all peripherals (6,350 for the original CPU-only build); 360 latch bits, all inside the five Am2901 slices |
+| Synthesis | `sh scripts/run_synth.sh` | 66,762 cells with all peripherals (6,350 for the original CPU-only build); 360 latch bits, all inside the five Am2901 slices |
 | Panel demo | `run_panel.sh`, LOAD DEMO → RUN | 64 display points, typewriter codes `P D P 1 CR`, machine halts |
 
 Per-program oracle results (RTl vs SIMH PDP-1, commit `698dc8a1`):
@@ -90,7 +90,7 @@ silent fall-through that only a real program exposed.
 - **Device oracle coverage.** Line printer, serial drum, completion breaks and the paper-tape
   boot of Spacewar! 3.1 are compared with SIMH (`test_lpt/drum/drumsbs/spacewar.py`); the
   clock is checked against its host tick only. Typewriter, punch and the Type 30 point plot
-  are functional models checked through the panel demo. The light pen and control boxes are checked against expected values (`test_pen.py`; SIMH's pen needs its display library). The parallel drum is not built.
+  are functional models checked through the panel demo. The light pen and control boxes are checked against expected values (`test_pen.py`; SIMH's pen needs its display library). The Type 23 parallel drum (`test_drp.py`) matches SIMH in memory, the whole drum image, the DRA positions and the PC saved by its break on address. Building it moved the check-status word (CKS) to SIMH's (and the real machine's) bit positions; it had been a four-bit subset at the low end.
 - **Type 550 DECtape** is compared with SIMH (`test_dectape.py`): memory and tape image are identical
   after search, write, reverse search, read-all and read with checksum. One transport only; off-reel,
   deselect-while-moving and write lock are not modelled.

@@ -48,8 +48,11 @@ IND3:       seq=JMAP, disp=OP
 ; (level 0 on the one-channel system); M[B] <- AC, M[B+1] <- OV'PC,
 ; M[B+2] <- IO, PC <- B+3, OV <- 0. D=STATUS is B + imm<1:0>.
 ; A due DECtape event is serviced first (SIMH processes events before its
-; break test), then the boundary is re-entered.
-EVT:        seq=CJP, cc=DT_DUE, next=DTEV0
+; break test), then the boundary is re-entered. A due Type 23 drum event
+; goes first: the drum moves its words while the processor waits in DRPW,
+; so the transfer is one step between instructions as in SIMH.
+EVT:        seq=CJP, cc=DRP_HOLD, next=DRPW
+            seq=CJP, cc=DT_DUE, next=DTEV0
 SBS0:       ma_load, d=STATUS, imm=0, src=DZ, dest=1
 SBS1:       a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
 SBS2:       ma_load, d=STATUS, imm=1, src=DZ, dest=1
@@ -57,6 +60,8 @@ SBS3:       a=ZERO, b=TMP1, d=EPC, src=DZ, fn=ADD, cn=0, dest=3, mem=WRITE, core
 SBS4:       ma_load, d=STATUS, imm=2, src=DZ, dest=1
 SBS5:       a=IO, b=IO, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
 SBS6:       pc_load, d=STATUS, imm=3, sbs_vec, ov_clr, src=DZ, dest=1, seq=JMAP, next=F1
+DRPW:       seq=CJP, cc=DRP_HOLD, next=DRPW
+            seq=JMAP, next=F0, src=DZ, dest=1
 
 ; ------------------------------------- end-around-carry repair subroutine
 ; AC holds the un-repaired sum; bit 18 is the carry out of bit 17. The
@@ -542,11 +547,13 @@ IO_DRW:     io_strobe, src=DZ, dest=1                         ; device 061 DRD/D
             seq=JMAP, next=F0, src=DZ, dest=1
 
 @org 0x2C8
-IO_DBL:     io_strobe, src=DZ, dest=1                         ; device 062 DBL/DCN
+IO_DBL:     io_strobe, src=DZ, dest=1                         ; device 062 DBL/DCN, DWC/DRA
+            a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3  ; IO unchanged but DRA
             seq=JMAP, next=F0, src=DZ, dest=1
 
 @org 0x2CC
-IO_DTD:     seq=CJP, cc=IO_SKIP, next=SKIP_TAKEN              ; device 063 DTD
+IO_DTD:     io_strobe, src=DZ, dest=1                         ; device 063 DTD, DCL
+            seq=CJP, cc=IO_SKIP, next=SKIP_TAKEN
             seq=JMAP, next=F0, src=DZ, dest=1
 
 @org 0x2D0

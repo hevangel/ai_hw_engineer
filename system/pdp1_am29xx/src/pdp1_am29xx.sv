@@ -32,6 +32,7 @@ module pdp1_am29xx (
     // Sequence-break request from a device model (display frame).
     input  logic        sbs_req_i,
     input  logic        sbs16_i,
+    input  logic        drp_sel_i,      // Type 23 parallel drum in place of the Type 24
     input  logic        tick_i,
     input  logic [17:0] ctl_i,
     input  logic        pen_en_i,
@@ -132,6 +133,8 @@ module pdp1_am29xx (
     if (!rst_n_i) dt_sel_q <= 1'b0; else if (uc.io_strobe) dt_sel_q <= dt_strobe;
   assign devdata = dt_sel_q ? dt_data : io_devdata;
   logic        io_skip;
+  logic        drp_hold;
+  localparam logic [11:0] EVT_ADDR = 12'h00B;   // microcode EVT (pdp1_uc.lst)
   logic        drm_dma, drm_we_o;
   logic [11:0] drm_addr_o;
   logic [17:0] drm_wdata_o;
@@ -223,6 +226,10 @@ module pdp1_am29xx (
       .pen_x_i(pen_x_i),
       .pen_y_i(pen_y_i),
       .dt_req_i(dt_req),
+      .drp_sel_i(drp_sel_i),
+      .drp_go_i(micro_addr == EVT_ADDR),
+      .drp_hold_o(drp_hold),
+      .inst_i(uc.ir_load && uc.pc_inc),
       .io_skip_o(io_skip),
       .drm_dma_o(drm_dma),
       .drm_addr_o(drm_addr_o),
@@ -289,7 +296,7 @@ module pdp1_am29xx (
     unique case (uc.cc)
       CC_FALSE:      cond = 1'b0;
       CC_TRUE:       cond = 1'b1;
-      CC_ALWAYS:     cond = 1'b1;
+      CC_DRP_HOLD:   cond = drp_hold;
       CC_IR_IND:     cond = mr_indirect;
       CC_AC_ZERO:    cond = (ac_mirror[17:0] == 18'd0);
       CC_AC_SIGN:    cond = ac_mirror[17];
@@ -300,7 +307,7 @@ module pdp1_am29xx (
       CC_NFC_ZERO:   cond = (nfc_q == 4'd0);
       CC_EAC:        cond = ac_mirror[18];
       CC_IO_READY:   cond = io_ready;
-      CC_SBS_REQ:    cond = sbs_pending_o || dt_due;
+      CC_SBS_REQ:    cond = sbs_pending_o || dt_due || drp_hold;
       CC_DT_DUE:     cond = dt_due;
       CC_IO_SKIP:    cond = io_skip;
       CC_IR_A7:      cond = ir_q[7];

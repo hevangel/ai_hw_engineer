@@ -63,7 +63,7 @@
   localparam logic [4:0] CC_HALTED = 5'd28;
   localparam logic [4:0] CC_RESULT_ZERO = 5'd29;
   localparam logic [4:0] CC_IR_A12 = 5'd30;
-  localparam logic [4:0] CC_ALWAYS = 5'd31;
+  localparam logic [4:0] CC_DRP_HOLD = 5'd31;   // Type 23 drum due or moving (was ALWAYS)
 
   // Slice register-file words. Must match scripts/ucasm.py `REG`.
   localparam logic [3:0] REG_AC = 4'd0;
