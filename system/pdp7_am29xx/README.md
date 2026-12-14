@@ -34,14 +34,15 @@ the 1964 machine; the reference for behaviour is the SIMH PDP-7 simulator
 | Paper-tape reader (01) and punch (02) | alphanumeric and binary read, alphanumeric and binary punch; timing and punched output identical to SIMH |
 | Real-time clock (00) | CLON/CLOF/CLSF, location 7 incremented by microcode on each host tick, overflow flag and interrupt (functional test; SIMH runs its clock from wall time) |
 | Type 24 serial drum (60-62) | DRLR/DRLW, DRSS/DRCS, DRSF/DRSN/DRCF; 256-word sector transfers through the memory port, drum position and completion time from the instruction count as SIMH, done flag in IORS and as an interrupt; image attached with `--drm FILE` (SIMH format) |
+| Type 647 line printer (65, 66) | LPCB with its initialisation time, LPB1/LPB2/LPB3 loads, print / space / print and space with the 8 spacing codes, LPSF/LPSE/LPCF, done in IORS and as an interrupt; the 120-character line buffer is on the printer side (host), printout written with `--lpt FILE` byte-identical to SIMH's |
 | CAF, device-33 skips | as SIMH `reset_all(1)` |
 | DEC diagnostics | MAINDEC 701 instruction test (1966) and CONTEST II, read from DEC's paper tapes through the RIM loader: the 701 load and full test series match SIMH, CONTEST II matches SIMH for 25 million instructions and reaches its FINAL STOP with the clock test on the RTL |
 | Random-program regression | 40 seeds x 2,000 operations (memory reference, OPR, LAW, EAE) identical to SIMH |
 | Verilator lint | clean (`-Wall` with documented waivers) |
-| Synthesis | 10,264 cells (1,294 in the drum control), 360 latch bits, all inside the five Am2901 slices (Yosys 0.33, generic gates, core memory as a stub) |
+| Synthesis | 11,049 cells (1,294 in the drum control, 765 in the printer control), 360 latch bits, all inside the five Am2901 slices (Yosys 0.33, generic gates, core memory as a stub) |
 | Web front panel | lamps, switches, START/STOP/CONTINUE/SINGLE STEP/EXAMINE/DEPOSIT, teletype in and out; driven by the RTL |
 | Waveform capture | `--fst FILE` on the simulator writes an FST of the first N microcycles; no in-browser viewer |
-| Not built | Type 647 line printer (reported absent in IORS as SIMH does when unattached), DECtape, display |
+| Not built | DECtape, display |
 
 ## Web interface and waveform
 

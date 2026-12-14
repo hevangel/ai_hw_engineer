@@ -15,5 +15,6 @@ results are in [the report](../report/final_report.md).
 | 7 | Harness, oracle against SIMH PDP-7, assembler, random generator | done |
 | 8 | Web front panel, FST waveform, synthesis, documentation | done |
 | 9 | Type 24 serial drum on the host memory port (`src/pdp7_drm.sv`) | done |
+| 10 | Type 647 line printer control, line buffer on the host side (`src/pdp7_lpt.sv`) | done |
 
-Not built: Type 647 line printer, DECtape, display.
+Not built: DECtape, display.

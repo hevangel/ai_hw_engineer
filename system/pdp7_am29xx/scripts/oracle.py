@@ -8,6 +8,7 @@ every word of memory.
 Usage: SIMH_PDP7=<pdp7> python3 scripts/oracle.py tests/NAME.s [--sr N] [--max N] [--drm]
 --drm attaches a Type 24 drum image (131,072 words, word n = n*1001+123
 mod 2^18) to both machines and compares the images afterwards.
+--lpt attaches a Type 647 printer file to both and compares the printout.
 NAME may also be a memory image (NAME.img: "addr word" lines and "start ADDR").
 """
 import os
@@ -43,9 +44,10 @@ def run_rtl(img, work, sr, extra):
 
 def run_simh(script, work, sr, maxi, pre=""):
     cmd = work / "simh.cmd"
-    post = "det drm\n" if "attach drm" in pre else ""
+    post = ("det drm\n" if "attach drm" in pre else "") + \
+        ("det lpt\n" if "attach lpt" in pre else "")
     # SIMH's first "step" starts the instruction clock at 16000 (its timer
-    # calibration), "run" at 0 as the RTL: device-position tests (the drum)
+    # calibration), "run" at 0 as the RTL: device timing tests (drum, printer)
     # run to their halt instead.
     go = "run" if post else f"step {maxi}"
     cmd.write_text(pre + script.read_text() +
@@ -88,6 +90,7 @@ def main(argv):
     extra = []
     pre = ""
     drum = False
+    printer = False
     i = 2
     while i < len(argv):
         if argv[i] == "--sr":
@@ -99,6 +102,8 @@ def main(argv):
             extra += ["--tape", str(tape)]
             pre += f"attach ptr {tape}\n"
             i += 2
+        elif argv[i] == "--lpt":
+            printer = True; i += 1
         elif argv[i] == "--drm":
             drum = True; i += 1
         elif argv[i] == "--simh-pre":
@@ -117,6 +122,11 @@ def main(argv):
             (work / f).write_bytes(struct.pack("<131072I", *words))
         extra += ["--drm", str(work / "rtl.drm")]
         pre += f"set drm enabled\nattach drm {work / 'simh.drm'}\n"
+    if printer:
+        for f in ("rtl.lpt", "simh.lpt"):
+            (work / f).unlink(missing_ok=True)
+        extra += ["--lpt", str(work / "rtl.lpt")]
+        pre += f"attach lpt {work / 'simh.lpt'}\n"
     img = work / "prog.img"
     sim_script = work / "prog.sim"
     if src.suffix == ".img":
@@ -162,6 +172,14 @@ def main(argv):
             print(f"{src.stem}: {len(diff)} memory words differ, first {a:o}: "
                   f"rtl {r_mem.get(a, 0):o} simh {s_mem.get(a, 0):o}")
             ok = False
+    if ok and printer:
+        rl = (work / "rtl.lpt").read_bytes()
+        sl = (work / "simh.lpt").read_bytes() if (work / "simh.lpt").exists() else b""
+        if rl != sl:
+            print(f"{src.stem}: printout differs rtl={rl!r} simh={sl!r}")
+            ok = False
+        else:
+            print(f"{src.stem}: printout matches ({len(rl)} bytes)")
     if ok and drum:
         rd = (work / "rtl.drm").read_bytes()
         sd = (work / "simh.drm").read_bytes()[:len(rd)]

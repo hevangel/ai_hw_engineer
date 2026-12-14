@@ -3,6 +3,7 @@
 // Batch mode:
 //   Vpdp7_am29xx --image FILE [--trace FILE] [--max-micro N] [--max-insts N] [--sr N]
 //                [--memout FILE] [--tape FILE] [--punch FILE] [--tty FILE] [--drm FILE]
+//                [--lpt FILE]
 //                [--kbd TEXT] [--kbd-every N] [--tick-every N]
 //                [--fst FILE [--fst-cycles N]]
 // Server mode (--server): one command per line on stdin, one JSON object per
@@ -38,6 +39,31 @@ struct Machine {
   // Type 24 drum image in SIMH's format: one little-endian 32-bit word per
   // 18-bit word, 131,072 words; written back at exit when --drm is given.
   std::vector<uint32_t> drum = std::vector<uint32_t>(131072, 0);
+  // Type 647 printer (--lpt): the 120-character line buffer and the paper,
+  // written as SIMH's lp647_svc writes its attached file.
+  FILE *flp = nullptr;
+  unsigned char lbuf[120] = {0};
+  int lbp = 0;
+  void lpt(unsigned cmd, unsigned w) {
+    static const char *cc[8] = {"\n", "\n\n", "\n\n\n", "\n\n\n\n\n\n",
+                                "\n\n\n\n\n\n\n\n\n\n\n",
+                                "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+                                "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+                                "\f"};
+    if (cmd >= 1 && cmd <= 3) {          // LPB1/2/3: characters high first
+      for (int k = (int)cmd - 1; k >= 0; k--)
+        if (lbp < 120) lbuf[lbp++] |= (w >> (6 * k)) & 077;
+    } else if (cmd == 4) {               // clear the buffer
+      std::memset(lbuf, 0, sizeof lbuf); lbp = 0;
+    } else if (cmd == 5 && flp) {        // print and/or space
+      if ((w & 020) == 0) {
+        for (int i = 0; i < lbp; i++) std::fputc(lbuf[i] | (lbuf[i] >= 040 ? 0 : 0100), flp);
+        if ((w & 060) == 0) std::fputc('\r', flp);
+        std::memset(lbuf, 0, sizeof lbuf); lbp = 0;
+      }
+      if (w & 060) std::fputs(cc[w & 07], flp);
+    }
+  }
   std::string tty_out;
   FILE *ftr = nullptr, *fpu = nullptr, *ftt = nullptr;
   unsigned long kbd_every = 0, tick_every = 0;
@@ -125,6 +151,7 @@ struct Machine {
       if (top->drm_we_o) drum[a] = top->drm_wdata_o & 0777777;
       top->drm_rdata_i = drum[a];
     }
+    top->lpt_online_i = flp != nullptr;
     top->tape_valid_i = !tape.empty();
     top->tape_data_i = tape.empty() ? 0 : tape.front();
     top->kbd_valid_i = !keys.empty() && (kbd_every == 0 || insts >= last_key + kbd_every);
@@ -134,6 +161,7 @@ struct Machine {
     micro++;
     if (top->tape_pop_o && !tape.empty()) tape.pop_front();
     if (top->kbd_pop_o && !keys.empty()) { keys.pop_front(); last_key = insts; }
+    if (top->lpt_stb_o) lpt(top->lpt_cmd_o, top->lpt_word_o);
     if (top->punch_stb_o && fpu) std::fputc(top->punch_data_o, fpu);
     if (top->tty_stb_o) {
       char c = top->tty_data_o & 0177;
@@ -262,7 +290,7 @@ int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   std::string fst_path;
   unsigned long long fst_cycles = 4000;
-  std::string image, trace_path, memout, tape_path, punch_path, tty_path, kbd, drm_path;
+  std::string image, trace_path, memout, tape_path, punch_path, tty_path, kbd, drm_path, lpt_path;
   unsigned long long max_micro = 200000000ULL;
   unsigned sr = 0;
   bool server = false;
@@ -278,6 +306,7 @@ int main(int argc, char **argv) {
     else if (a == "--tape") tape_path = next();
     else if (a == "--punch") punch_path = next();
     else if (a == "--drm") drm_path = next();
+    else if (a == "--lpt") lpt_path = next();
     else if (a == "--tty") tty_path = next();
     else if (a == "--kbd") kbd = next();
     else if (a == "--kbd-every") m.kbd_every = std::strtoul(next().c_str(), nullptr, 0);
@@ -322,6 +351,7 @@ int main(int argc, char **argv) {
   m.ftr = trace_path.empty() ? nullptr : std::fopen(trace_path.c_str(), "w");
   m.fpu = punch_path.empty() ? nullptr : std::fopen(punch_path.c_str(), "wb");
   m.ftt = tty_path.empty() ? nullptr : std::fopen(tty_path.c_str(), "wb");
+  m.flp = lpt_path.empty() ? nullptr : std::fopen(lpt_path.c_str(), "wb");
 
   if (!fst_path.empty()) {
     m.fst = new VerilatedFstC;
@@ -351,6 +381,7 @@ int main(int argc, char **argv) {
     FILE *fd = std::fopen(drm_path.c_str(), "wb");
     if (fd) { std::fwrite(m.drum.data(), 4, m.drum.size(), fd); std::fclose(fd); }
   }
+  if (m.flp) std::fclose(m.flp);
   if (m.fst) { m.fst->close(); delete m.fst; }
   if (m.ftr) std::fclose(m.ftr);
   if (m.fpu) std::fclose(m.fpu);

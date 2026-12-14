@@ -53,7 +53,12 @@ module pdp7_am29xx (
     output logic [16:0] drm_addr_o,
     input  logic [17:0] drm_rdata_i,
     output logic [17:0] drm_wdata_o,
-    output logic        drm_we_o
+    output logic        drm_we_o,
+    // Type 647 line printer (host holds the line buffer and the paper).
+    input  logic        lpt_online_i,
+    output logic        lpt_stb_o,
+    output logic [2:0]  lpt_cmd_o,
+    output logic [17:0] lpt_word_o
 );
 
   `include "pdp7_defs.svh"
@@ -75,6 +80,7 @@ module pdp7_am29xx (
   logic [17:0] io_data;
   logic        io_skip, io_int, io_evt, io_clkinc;
   logic        drm_evt, drm_done, drm_dma, drm_mwe;
+  logic        lpt_evt, lpt_done, lpt_err;
   logic [14:0] drm_maddr;
   logic [17:0] drm_mwdata;
 
@@ -140,6 +146,8 @@ module pdp7_am29xx (
       .evt_ack_i(uc.evt_ack),
       .y_zero_i(y_q[17:0] == 18'd0),
       .drm_done_i(drm_done),
+      .lpt_done_i(lpt_done),
+      .lpt_err_i(lpt_err),
       .evt_o(io_evt),
       .clk_inc_o(io_clkinc),
       .data_o(io_data),
@@ -166,6 +174,13 @@ module pdp7_am29xx (
       .dma_o(drm_dma), .addr_o(drm_maddr), .wdata_o(drm_mwdata), .we_o(drm_mwe),
       .rdata_i(host_rdata_o),
       .daddr_o(drm_addr_o), .drdata_i(drm_rdata_i), .dwdata_o(drm_wdata_o), .dwe_o(drm_we_o));
+
+  // ------------------------------------------------- Type 647 printer
+  pdp7_lpt lpt (
+      .clk_i(clk_i), .rst_n_i(rst_n_i), .inst_i(uc.trace), .strobe_i(uc.io_strobe),
+      .dev_i(ir_q[11:6]), .pulse_i({ir_q[5:4], 1'b0, ir_q[2:0]}), .ac_i(ac_m),
+      .evt_ack_i(uc.evt_ack), .evt_o(lpt_evt), .done_o(lpt_done), .err_o(lpt_err),
+      .online_i(lpt_online_i), .stb_o(lpt_stb_o), .cmd_o(lpt_cmd_o), .word_o(lpt_word_o));
 
   // --------------------------------------------------------- sequencer
   pdp7_microseq sequencer (
@@ -213,7 +228,7 @@ module pdp7_am29xx (
         CC_NORM:    cond = ac_m[17] ^ ac_m[16];
         CC_SGN:     cond = sgn_q;
         CC_SGNXLI:  cond = sgn_q ^ linit_q;
-        CC_EVT:     cond = io_evt || drm_evt;
+        CC_EVT:     cond = io_evt || drm_evt || lpt_evt;
         CC_CLKT:    cond = io_clkinc;
         default:    cond = 1'b0;
       endcase

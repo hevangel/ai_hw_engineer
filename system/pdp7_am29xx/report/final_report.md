@@ -27,7 +27,7 @@ rather than from the RTL author's reading of the handbook.
 | DEC diagnostics | `sh scripts/run_maindec.sh` | PASS: MAINDEC 701 and CONTEST II (table below), 2 min 37 s |
 | Random programs vs SIMH | `sh scripts/run_fuzz.sh 40 2000` | 40 / 40 seeds identical (memory reference, OPR, LAW, EAE mixes) |
 | Keyboard and clock | `python3 scripts/test_io.py` | PASS (functional: SIMH paces both from wall time) |
-| Synthesis | `sh scripts/run_synth.sh` | 10,264 cells (1,294 in the drum control), 360 latch bits (the five slices' A/B latches), `check -assert` clean, Yosys 0.33 |
+| Synthesis | `sh scripts/run_synth.sh` | 11,049 cells (1,294 in the drum control, 765 in the printer control), 360 latch bits (the five slices' A/B latches), `check -assert` clean, Yosys 0.33 |
 | Front panel | `sh scripts/run_panel.sh`, LOAD DEMO, START, type `hi` | banner, squares table and echo `HI` on the teletype; screenshot in `assets/` |
 | Waveform | `Vpdp7_am29xx --fst work/waveform.fst --fst-cycles 4000` | FST written (28 KB for 4,000 microcycles of the demo) |
 
@@ -40,6 +40,7 @@ rather than from the RTL author's reading of the handbook.
 | `misc` (`--sr 123456`) | autoindex, OAS, every OPR group, TAD/ADD link rules, LAW | 1,129 |
 | `intr` | ION delay, interrupt entry, IORS, teleprinter completion | 1,340 |
 | `tape` | reader (alpha and binary) and punch, timing and output frames | 1,594 (4 punched frames identical) |
+| `lpt` (`--lpt`) | Type 647 initialisation, 1-3 character loads, print / space / both, cancelled print, interrupt, LPSE, IORS | 1,551 (20-byte printout identical) |
 | `drum` (`--drm`) | Type 24 write, read back, read under interrupt, read to nonexistent memory, DRCS next sector, IORS | 15,368 (drum images identical) |
 
 | DEC diagnostic (paper tape) | How it runs | Result |
@@ -106,6 +107,13 @@ DEC's diagnostics or by a tool, not by reading the RTL.
    to the program's halt with `run`. A second fault was in the test: its
    interrupt handler turned interrupts back on, so later done flags were
    taken by the handler and the polling loop never saw them.
+9. **Printer done with no printer (found by DEC's CONTEST II).** With the
+   Type 647 control added, CONTEST II stopped reaching its FINAL STOP and
+   halted at 17311 with IORS 002006. Its flag-clearing sequence at 17215
+   includes LPCB (706502); the control set done 1000 instructions later, as
+   SIMH does even with no file attached, and the later IORS check found the
+   printer done bit. A machine without a printer has no control to raise the
+   flag, so with no printer fitted devices 65 and 66 now do nothing (A9).
 
 Two pre-existing problems in the Am2901 folder are unchanged by this work:
 the cascade testbench lint warns UNOPTFLAT on `carry`, and the chip's formal
@@ -114,7 +122,7 @@ properties is rejected). Both behave the same with the original file.
 
 ## Boundaries
 
-* The Type 647 line printer, DECtape and display are not built.
+* DECtape and the display are not built.
 * The real-time clock and the keyboard are tested functionally only. SIMH
   runs both from wall time, so there is no exact trace to compare.
 * The real software run is DEC's MAINDEC 701 and CONTEST II diagnostics.

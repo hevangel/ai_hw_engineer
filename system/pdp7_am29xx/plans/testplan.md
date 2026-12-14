@@ -13,6 +13,7 @@ PDP-7 binary, an independent C implementation).
 | Switches, CAF, skips, ION delay | `tests/misc.s --sr 123456` | SIMH | identical |
 | Teleprinter interrupt | `tests/intr.s` | SIMH | identical |
 | Paper tape | `tests/tape.s --tape tests/tape.ptr` | SIMH | identical, punched output included |
+| Type 647 printer | `tests/lpt.s --lpt` | SIMH (`run` to the halt) | trace, memory and the printed file identical |
 | Type 24 drum | `tests/drum.s --drm` | SIMH (`run` to the halt) | trace, memory and the drum image identical |
 | DEC MAINDEC 701 instruction test | `run_maindec.sh` (real tape, RIM loader) | SIMH; the test's own error halts | load and one series identical to SIMH; normal halt at 2623 |
 | DEC CONTEST II | `run_maindec.sh`, switches 300003 | SIMH for 25M instructions, then the program's own checks | identical to SIMH; FINAL STOP at 17726 with clock ticks |
