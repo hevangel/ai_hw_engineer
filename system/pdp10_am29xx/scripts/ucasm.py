@@ -67,6 +67,7 @@ FIELDS = [
     ("io", 3),
     ("trace", 1),
     ("cnt", 2),
+    ("rmw", 2),
     ("imm", 18),
 ]
 
@@ -143,9 +144,14 @@ PI = {"NONE": 0, "START": 1, "HOLD_END": 2, "HOLD_OV": 3, "DISMISS": 4,
       "CLR_OVHOLD": 5, "SET_OV": 6, "RESTORE_REQ": 7, "RESTORE": 8, "REVECT": 9}
 MISC = {"NONE": 0, "ISTART": 1, "UUO": 2, "SET_BYF5": 3, "CLR_BYF5": 4,
         "BPCAP": 5, "HALT": 6, "PUSHOVF": 7, "NOFETCH": 8, "FETCH": 9,
-        "CLR_UUO": 10, "DISP": 11, "RDEND": 12}
+        "CLR_UUO": 10, "DISP": 11, "RDEND": 12, "ASTOP": 13}
 IO = {"NONE": 0, "DATAI": 1, "DATAO": 2, "CONI": 3, "CONO": 4}
 CNT = {"NONE": 0, "MEM": 1, "TICK": 2, "MEM2": 3}
+# A memory read that SIMH makes with its "modify" argument set (the read of
+# a read-modify-write instruction). The console address-condition switches
+# class such a read as a write. IR5: only when IR5 (opcode bit 1, the
+# memory and both modes of the arithmetic and boolean groups) is set.
+RMW = {"NONE": 0, "ONE": 1, "IR5": 2}
 DISP = {"UC": 0, "MAP": 1}
 
 ENUMS = {
@@ -153,7 +159,7 @@ ENUMS = {
     "d": D, "cn": CN, "rfill": RFILL, "qfill": QFILL, "ma": MA, "pc": PC,
     "fm": FM, "eaop": EAOP, "flg": FLG, "sc": SCOP, "f1": FOP, "f3": FOP,
     "pi": PI, "misc": MISC, "io": IO, "cnt": CNT, "disp": DISP, "f2": FOP,
-    "alux": ALUX,
+    "alux": ALUX, "rmw": RMW,
 }
 # Prefixes for the generated localparams.
 PREFIX = {
@@ -161,6 +167,7 @@ PREFIX = {
     "d": "D", "cn": "CN", "rfill": "RF", "qfill": "QF", "ma": "MA", "pc": "PCO",
     "fm": "FMW", "eaop": "EA", "flg": "FLG", "sc": "SC", "f1": "FOP", "pi": "PIO",
     "misc": "MISC", "io": "IOF", "cnt": "CNT", "disp": "DISP", "alux": "ALUX",
+    "rmw": "RMW",
 }
 
 

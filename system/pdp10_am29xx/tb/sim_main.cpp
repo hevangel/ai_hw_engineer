@@ -4,6 +4,7 @@
 //   Vpdp10_am29xx --image FILE [--trace FILE] [--max-micro N] [--sw N] [--memk K]
 //                [--memout FILE] [--tape FILE] [--punch FILE] [--tty FILE] [--readin]
 //                [--lpt FILE] [--dt U:FILE]...
+//                [--as ADDR --acond C] [--cont N]
 //                [--kbd TEXT] [--kbd-every N] [--tick-every N]
 //                [--fst FILE [--fst-cycles N]]
 // Server mode (--server): one command per line on stdin, one JSON object per
@@ -14,7 +15,10 @@
 // effective address, before execution): PC AC EA FLAGS IR, octal. FLAGS is
 // SIMH's history encoding (flags << 5 | push overflow << 3). A byte
 // instruction's second pass is marked "B" and has no IR. A batch run ends
-// at a halt or at --max-micro.
+// at a halt or at --max-micro; --cont N continues after the first N halts.
+// --as and --acond set the console address switches and the address
+// condition switches (octal: 20 instruction fetch, 10 data fetch, 4 write,
+// 2 address stop, 1 address break), as SIMH's AS and ACOND registers.
 //
 // A microcycle is one clock period: the rising edge updates the glue
 // registers and the Am2910, the slice latches read during the high phase and
@@ -386,6 +390,7 @@ int main(int argc, char **argv) {
   unsigned long long sw = 0;
   unsigned memk = 256;
   bool server = false, readin = false;
+  unsigned long long as = 0, acond = 0, conts = 0;
   Machine m;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
@@ -400,6 +405,9 @@ int main(int argc, char **argv) {
     else if (a == "--readin") readin = true;
     else if (a == "--lpt") lpt_path = next();
     else if (a == "--punch") punch_path = next();
+    else if (a == "--as") as = std::strtoull(next().c_str(), nullptr, 8);
+    else if (a == "--acond") acond = std::strtoull(next().c_str(), nullptr, 8);
+    else if (a == "--cont") conts = std::strtoull(next().c_str(), nullptr, 0);
     else if (a == "--dt") {
       std::string v = next();
       unsigned u = v.size() > 2 && v[1] == ':' ? (unsigned)(v[0] - '0') : 8;
@@ -421,6 +429,8 @@ int main(int argc, char **argv) {
   if (!fst_path.empty()) m.ctx->traceEverOn(true);
   m.top = new Vpdp10_am29xx{m.ctx};
   m.top->sw_i = sw & 0777777777777ULL;
+  m.top->as_i = as & 0777777;
+  m.top->acond_i = acond & 037;
   m.top->mem_size_i = (memk >= 256 ? 256 : memk) * 1024;
   m.top->rst_n_i = 0;
   for (int i = 0; i < 4; i++) m.cycle();
@@ -476,9 +486,17 @@ int main(int argc, char **argv) {
   } else {
     m.set_pc(m.start);
   }
+  // --cont N: press CONTINUE after each of the first N halts (an address
+  // stop, or a HALT the program means to be continued from).
   while (m.micro < max_micro) {
     m.step();
-    if (m.stopped()) break;
+    if (m.stopped()) {
+      if (conts == 0) break;
+      conts--;
+      m.top->resume_i = 1;
+      m.step();
+      m.top->resume_i = 0;
+    }
   }
   std::printf("%s pc=%06o flags=%05o insts=%llu micro=%llu\n",
               m.top->halted_o ? "HALT" : "LIMIT", (unsigned)m.top->pc_o,

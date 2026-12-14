@@ -25,6 +25,15 @@ $O "$SYSTEM/work/ptape.img" --readin "$SYSTEM/work/ptape.ptr" --max 300000 | tai
 python3 "$SYSTEM/scripts/mkdtape.py" "$SYSTEM/work/dtape.dt" >/dev/null
 $O "$SYSTEM/tests/dtape.s" --dt "$SYSTEM/work/dtape.dt" --max 300000 | tail -1 \
   | tee /dev/stderr | grep -q PASS
+# Console address switches at TGT (2000): ADDRESS BREAK on data fetch,
+# write and instruction fetch; ADDRESS STOP on fetch and write (20 stops,
+# then the HALT) and on data fetch (14 continues, ending in the repeated
+# stop at ILDB's second pass, as SIMH).
+for c in 11 05 21; do
+  $O "$SYSTEM/tests/abrk.s" --as 2000 --acond $c | tail -1 | tee /dev/stderr | grep -q PASS
+done
+$O "$SYSTEM/tests/abrk.s" --as 2000 --acond 26 --cont 20 | tail -1 | tee /dev/stderr | grep -q PASS
+$O "$SYSTEM/tests/abrk.s" --as 2000 --acond 12 --cont 14 | tail -1 | tee /dev/stderr | grep -q PASS
 sh "$SYSTEM/scripts/run_diags.sh"
 sh "$SYSTEM/scripts/run_fuzz.sh" 200 400
 sh "$SYSTEM/scripts/run_synth.sh"

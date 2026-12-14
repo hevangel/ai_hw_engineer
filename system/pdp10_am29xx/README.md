@@ -37,6 +37,7 @@ the KA). See [the specification](spec/spec.md) and
 | Console teletype (CTY 120) | output and keyboard with SIMH's 10,000-count output wait; interrupt-driven output matches SIMH to the instruction |
 | Paper tape (PTR 104, PTP 100) and READ IN | ASCII and binary reading and punching, BLKI by interrupt, end of tape; READ IN loads a RIM10 block and starts it as SIMH's `boot ptr` (`--readin --tape T --punch P`, `scripts/mkptape.py` makes tapes) |
 | DECtape (TD10, DTC 320 / DTS 324) | eight TU55/TU56 transports with SIMH's motion timing: search, read, read all, write data, forward and reverse, job-done and data-request interrupts (`--dt U:FILE` on SIMH 18b/36b images, `scripts/mkdtape.py`) |
+| Console address switches | ADDRESS BREAK (APR flag and interrupt) and ADDRESS STOP on instruction fetch, data fetch or write at the address in the switches, as SIMH's AS/ACOND (`--as ADDR --acond C`, `--cont N` to continue after stops) |
 | Line printer (LP10, LPT 124) | controller with status, both interrupt levels, clear and SIMH's timing; the bench formats the page as SIMH does (`--lpt FILE`) |
 | Random-program regression | integer and floating-point mixes identical to SIMH (see the report) |
 | DEC diagnostics | the 21 KA10 processor diagnostics of the KLAD pack (MAINDEC-10-DAKAA..DAKDB: basic instruction 1-13, reliability 1-4, advanced 1-2, arithmetic, random instruction) run under DEC's Subroutine Program where required; 20 run error-free, DAKAA-DAKAG identical to SIMH instruction by instruction, and DAKBD stops in memory sizing exactly as on SIMH (`scripts/run_diags.sh`) |
@@ -45,7 +46,7 @@ the KA). See [the specification](spec/spec.md) and
 | Synthesis | 34,522 cells (the TD10 control is about a third), 648 latch bits (the nine slices' A/B latches), Yosys 0.33, core memory as a stub |
 | Web front panel | lamps (PC, IR, MA, flags, PI), 16 ACs, address and data switches, START/STOP/CONTINUE/SINGLE INST/EXAMINE/DEPOSIT, teletype in and out; driven by the RTL |
 | Waveform capture | `--fst FILE` on the simulator writes an FST of the first N microcycles |
-| Not built | disks, the KA10 "MA trap" console address switches; the panel has no READ IN key or printer view |
+| Not built | disks; the panel has no READ IN key, printer view or address-condition switches |
 
 ## Web interface and waveform
 

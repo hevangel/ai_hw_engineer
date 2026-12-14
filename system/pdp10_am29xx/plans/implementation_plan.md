@@ -21,6 +21,8 @@ results are in [the report](../report/final_report.md).
 | 12 | Oracle: SIMH at a pinned commit with its event catch-up fixed (`build_simh_oracle.sh`) | done |
 | 13 | TD10 DECtape control (DTC 320, DTS 324), eight transports, tape images in the host | done |
 
-Not built: disks, the console MA-trap and address-stop switches.
+| 14 | Console address switches: ADDRESS BREAK flag and interrupt, ADDRESS STOP, SIMH's modify-read classing (`rmw`) | done |
+
+Not built: disks.
 DEC's diagnostics are still loaded from their listings (see the report's
 boundaries).

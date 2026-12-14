@@ -22,6 +22,8 @@ module pdp10_am29xx (
     input  logic        clk_i,
     input  logic        rst_n_i,
     input  logic [35:0] sw_i,          // console data switches (DATAI APR)
+    input  logic [17:0] as_i,          // console address switches
+    input  logic [4:0]  acond_i,       // address condition switches (SIMH ACOND)
     input  logic        resume_i,      // CONTINUE after a halt
     input  logic        tick_i,        // line-frequency clock tick
     input  logic        tty_fast_i,    // console output in 100 counts, not SIMH's 10000
@@ -216,6 +218,32 @@ module pdp10_am29xx (
     end
   end
 
+  // Console address switches (SIMH page_lookup_ka / address_conditions).
+  // A reference to the virtual address in the address switches (not fast
+  // memory, not the READ IN sequence) whose kind is selected in the address
+  // condition switches (20 instruction fetch, 10 data fetch, 4 write) sets
+  // the address-break flag (switch 1: APR CONI bit 14, an APR interrupt,
+  // cleared by CONO APR 40000) and/or the address stop (switch 2): the
+  // machine halts at the end of the instruction, SIMH's watch_stop at the
+  // top of its loop. A read the instruction writes back (SIMH Mem_read with
+  // its modify argument, microcode field rmw) counts as a write. The check
+  // uses the word before the glue's abort, as SIMH checks before it
+  // relocates or finds the memory missing.
+  logic       adr_flag_q, wstop_q, a_mod, a_hit;
+  logic [4:0] a_kind;
+  always_comb begin
+    unique case (uc_q.rmw)
+      RMW_ONE: a_mod = 1'b1;
+      RMW_IR5: a_mod = ir_q[5];
+      default: a_mod = 1'b0;
+    endcase
+    a_kind = 5'd0;
+    if (uc_q.ir_load) a_kind = 5'o20;
+    else if (uc_q.d == D_MEM) a_kind = a_mod ? 5'o04 : 5'o10;
+    if (uc_q.mem_we) a_kind = a_kind | 5'o04;
+    a_hit = rst_n_i && !rdin_q && !fm_sel && ma_q == as_i && (a_kind & acond_i) != 5'd0;
+  end
+
   logic [35:0] host_mem_rdata;
   pdp10_memory memory (
       .clk_i(clk_i),
@@ -240,7 +268,8 @@ module pdp10_am29xx (
   logic [2:0] pi_enc;
   logic       apr_flg;
 
-  assign apr_flg = (fl_ovr & ov_irq_q) | (fl_fov & fov_irq_q) | nxm_q | mem_prot_q | push_ovf_q;
+  assign apr_flg = (fl_ovr & ov_irq_q) | (fl_fov & fov_irq_q) | nxm_q | mem_prot_q | push_ovf_q |
+                   adr_flag_q;
   always_comb begin
     iob_pi = dev_pi;
     if (pi_en_q && apr_irq_q != 3'd0 && apr_flg) iob_pi[7 - apr_irq_q] = 1'b1;
@@ -261,7 +290,7 @@ module pdp10_am29xx (
   wire [6:0] dev = {ir_q[9:4], ir_q[3]};
   logic [35:0] apr_coni, pi_coni;
   logic        par_en_q;
-  assign apr_coni = {18'd0, 1'b0, push_ovf_q, fl_userio, 1'b0, mem_prot_q, nxm_q, 1'b0,
+  assign apr_coni = {18'd0, 1'b0, push_ovf_q, fl_userio, adr_flag_q, mem_prot_q, nxm_q, 1'b0,
                      clk_en_q, clk_flg_q, 1'b0, fov_irq_q, fl_fov, 1'b0, ov_irq_q, fl_ovr, apr_irq_q};
   // Bit 15 (DEC bit 20) is the CPA parity-interrupt enable. No parity
   // errors occur in this model, so it is a flag only, as in SIMH.
@@ -490,14 +519,18 @@ module pdp10_am29xx (
       halted_q <= 1'b1; rdin_q <= 1'b0;
       apr_irq_q <= 3'd0; clk_flg_q <= 1'b0; clk_en_q <= 1'b0; ov_irq_q <= 1'b0;
       fov_irq_q <= 1'b0; nxm_q <= 1'b0; mem_prot_q <= 1'b0; push_ovf_q <= 1'b0;
+      adr_flag_q <= 1'b0; wstop_q <= 1'b0;
       rl_q <= 18'd0; rh_q <= 18'd0; pl_q <= 18'o1777; ph_q <= 18'o1777; pflag_q <= 1'b0;
     end else begin
       // Host access and the panel START address.
       if (host_pc_we_i) begin
         pc_q <= host_wdata_i[17:0];
         halted_q <= 1'b0;
+        wstop_q <= 1'b0;
       end
-      if (resume_i) halted_q <= 1'b0;
+      if (resume_i) begin halted_q <= 1'b0; wstop_q <= 1'b0; end
+      if (a_hit && acond_i[0]) adr_flag_q <= 1'b1;
+      if (a_hit && acond_i[1]) wstop_q <= 1'b1;
       // READ IN: the read-in sequence runs from the halt loop with IR set
       // to an I/O instruction for the reader.
       if (readin_i && halted_q) begin
@@ -664,6 +697,7 @@ module pdp10_am29xx (
         MISC_BPCAP:    begin bp_p_q <= y_q[35:30]; bp_s_q <= y_q[29:24]; end
         MISC_HALT:     halted_q <= 1'b1;
         MISC_RDEND:    begin halted_q <= 1'b0; rdin_q <= 1'b0; end
+        MISC_ASTOP:    if (wstop_q) begin halted_q <= 1'b1; wstop_q <= 1'b0; end
         MISC_PUSHOVF:  push_ovf_q <= 1'b1;
         MISC_NOFETCH:  inst_fetch_q <= 1'b0;
         MISC_FETCH:    inst_fetch_q <= 1'b1;
@@ -717,6 +751,7 @@ module pdp10_am29xx (
         if (y_q[11]) clk_en_q <= 1'b0;
         if (y_q[12]) nxm_q <= 1'b0;
         if (y_q[13]) mem_prot_q <= 1'b0;
+        if (y_q[14]) adr_flag_q <= 1'b0;
         if (y_q[17]) push_ovf_q <= 1'b0;
       end
       if (uc.io == IOF_DATAO && dev == 7'o000) begin

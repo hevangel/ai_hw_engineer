@@ -1,7 +1,7 @@
 # Verification report — PDP-10 (KA10) Am29xx reconstruction
 
 Date: 2026-12-10, DEC diagnostics added 2026-12-12, paper tape, READ IN, the
-line printer and DECtape added 2026-12-14. Issue [hevangel/ai_engineer#469](https://github.com/hevangel/ai_engineer/issues/469).
+line printer, DECtape and the console address switches added 2026-12-14. Issue [hevangel/ai_engineer#469](https://github.com/hevangel/ai_engineer/issues/469).
 
 ## Reference
 
@@ -64,6 +64,7 @@ Subroutine Program (MAINDEC-10-DDQDA, SUBRTN), loaded the same way.
 | `pi` (`--max 200000`) | interrupt-driven CTY output on channel 1: CONO/DATAO/CONSZ, JSR at 42, JEN, PI hold/restore | 14,328 |
 | `ptape` (`--readin`) | READ IN from a RIM10 tape; reader ASCII polled, binary by BLKI on channel 2 with the pointer counting out; punch ASCII and binary; reading past the end of the tape; DATAI with DONE clear | 134,865 |
 | `dtape` (`--dt`) | TD10 with a TU55 on unit 0: forward search with the block numbers by interrupt, READ of a block by BLKI, WRITE DATA of the next by BLKO, stop, reverse READ of a part block, job-done interrupts, select of a unit with no tape (ILLEGAL, SELECT ERROR), DATAI DTS | 151,365 |
+| `abrk` (`--as 2000 --acond C`) | console address switches at 2000: ADDRESS BREAK on data fetch, write and instruction fetch, each logging 25 kinds of reference (MOVE/MOVEM/ADD/ADDM, AOS, SKIP, EXCH, HRRM, HLL, TDNE, indirect and indexed, XCT, JRST, ILDB/LDB/IBP/DPB, PUSH/POP, BLT, MOVES, FADM, CONI) and taking the flag as an APR interrupt; ADDRESS STOP on fetch and write (20 stops continued) and on data fetch (14) | 260 / 260 / 251 / 241 / 150 |
 | `lpt` (`--lpt`) | LP10: clear, polled DATAO, tabs, CR/LF, form feed, DEL escape, a line past 132 columns, the vertical skip codes, DATAO while busy, clear mid-line, output by interrupt on channel 3 started by CONO with DONE set | 2,489 |
 
 The random generator (`scripts/gen_fuzz.py`) draws from eleven instruction
@@ -196,6 +197,13 @@ Found while adding the peripherals (post-mortem in
     when the read completes. The reader now prepares both answers while the
     read is in progress (A13).
 
+19. **IBP's pointer read is a modify read.** The first address-break run
+    classed IBP's read of its pointer as a data fetch; on the KA10 build
+    SIMH's IBP falls through into the ILDB code, which reads the pointer
+    with its modify argument set, so the read counts as a write. The
+    microcode now tags that read `rmw=ONE` for all three byte-increment
+    instructions. Found by the oracle while the feature was being built.
+
 ## SIMH behaviours reproduced, and ones avoided
 
 * ASH and ASHC detect overflow with 64-bit C shifts, which lose bits for
@@ -205,6 +213,9 @@ Found while adding the peripherals (post-mortem in
 * FDV, FDVR and so on store nothing when the dividend fraction is zero
   (except the word 400000,,0); divide check sets OVR, FOV and DCK and stores
   nothing.
+* After an address stop between ILDB's two passes, CONTINUE re-reads the
+  pointer (SIMH clears BYF5 when it starts), so a data-fetch stop on the
+  pointer stops again every time; the RTL does the same (A19).
 * SIMH's FDV loops forever when a rounded quotient reaches exactly 2^27
   (dividend just under twice the divisor). The RTL behaves the same way; the
   case needs a quotient within one unit of 2^29 and has not come up in the
@@ -214,7 +225,7 @@ Found while adding the peripherals (post-mortem in
 
 * Devices: APR, PI, the console teletype, the paper-tape reader and punch
   (with READ IN), the LP10 line printer and the TD10 DECtape control with
-  eight transports. Disks are not built, so DEC's diagnostics are loaded directly into memory from their
+  eight transports, and the console address switches. Disks are not built, so DEC's diagnostics are loaded directly into memory from their
   listings rather than read in from tape, and no monitor has been run.
 * The printer mechanism (132 columns, the 66-line form, the carriage-control
   codes) is modelled in the host bench, as SIMH models it in `lpt_svc`; the

@@ -48,7 +48,9 @@ FABORT: nop
 ; ------------------------------------------------------------ instruction end
 ; LAST: normal end (SIMH f_load_pc = f_inst_fetch = 1).
 LAST:   pc=INCNP seq=CJP cc=PI_CYCLE next=LPI
-LEND:   cnt=TICK seq=CJP cc=PI_RESTORE next=LRST
+; The end-of-instruction tick is SIMH's loop top: an address stop set
+; during the instruction halts the machine here (misc=ASTOP).
+LEND:   cnt=TICK misc=ASTOP seq=CJP cc=PI_RESTORE next=LRST
         seq=CJP cc=TRUE next=IDLE
 LRST:   pi=RESTORE seq=CJP cc=TRUE next=IDLE
 ; LASTX: next instruction comes from MA without loading PC (UUO, XCT).
@@ -57,8 +59,12 @@ LASTX:  pc=INCNP seq=CJP cc=PI_CYCLE next=LPI
         pi=RESTORE seq=CJP cc=TRUE next=FETCHM
 ; LASTB: byte pointer pass two; AR holds the pointer word.
 LASTB:  seq=CJP cc=PI_CYCLE next=LPI
-        cnt=TICK src=ZA a=AR seq=CJP cc=PI_RESTORE cc_inv next=LB2
-        pi=RESTORE src=ZA a=AR
+        cnt=TICK misc=ASTOP seq=CJP cc=PI_RESTORE cc_inv next=LB1
+        pi=RESTORE
+; An address stop after pass one halts with PC at the byte instruction
+; and BYTI set, so CONTINUE runs pass two.
+LB1:    src=ZA a=AR seq=CJP cc=RUN next=LB2
+        seq=CJP cc=TRUE next=IDLE
 LB2:    d=YP b=AR dest=RAMF eaop=CAP seq=CJP cc=TRUE next=EALOOP
 
 ; Interrupt-cycle end (SIMH "last:" with pi_cycle set).
@@ -78,7 +84,7 @@ LPIX:   ma=PIVEC seq=CJP cc=TRUE next=FETCHM
 GETOP:  seq=CJP cc=IR4 cc_inv next=GOMEM
         seq=CJP cc=IR5 next=GOMEM
         d=E b=MB dest=RAMF seq=CRTN cc=TRUE
-GOMEM:  d=MEM cnt=MEM b=MB dest=RAMF seq=CRTN cc=TRUE
+GOMEM:  d=MEM cnt=MEM rmw=IR5 b=MB dest=RAMF seq=CRTN cc=TRUE
 
 ; PUTRES: store the previous word's Y by mode: 0,1 AC; 2 memory; 3 both.
 ; Every word passes Y on through d=YP.
@@ -103,25 +109,25 @@ UNASG:  misc=UUO ma=IMM imm=0o60
 MOVE:   d=MEM cnt=MEM fm=AC seq=CJP cc=TRUE next=LAST
 MOVEI:  d=E fm=AC seq=CJP cc=TRUE next=LAST
 MOVEM:  d=FMAC mem_we cnt=MEM seq=CJP cc=TRUE next=LAST
-MOVES:  d=MEM mem_we cnt=MEM2 fm=ACNZ seq=CJP cc=TRUE next=LAST
+MOVES:  d=MEM mem_we cnt=MEM2 rmw=ONE fm=ACNZ seq=CJP cc=TRUE next=LAST
 MOVS:   d=MEM cnt=MEM
         d=SWAP fm=AC seq=CJP cc=TRUE next=LAST
 MOVSI:  d=E
         d=SWAP fm=AC seq=CJP cc=TRUE next=LAST
 MOVSM:  d=FMAC
         d=SWAP mem_we cnt=MEM seq=CJP cc=TRUE next=LAST
-MOVSS:  d=MEM cnt=MEM
+MOVSS:  d=MEM cnt=MEM rmw=ONE
         d=SWAP mem_we cnt=MEM fm=ACNZ seq=CJP cc=TRUE next=LAST
 MOVN:   d=MEM cnt=MEM fn=SUBR cn=ONE flg=NEG fm=AC seq=CJP cc=TRUE next=LAST
 MOVNI:  d=E fn=SUBR cn=ONE flg=NEG fm=AC seq=CJP cc=TRUE next=LAST
 MOVNM:  d=FMAC fn=SUBR cn=ONE flg=NEG mem_we cnt=MEM seq=CJP cc=TRUE next=LAST
-MOVNS:  d=MEM fn=SUBR cn=ONE flg=NEG mem_we cnt=MEM2 fm=ACNZ seq=CJP cc=TRUE next=LAST
+MOVNS:  d=MEM fn=SUBR cn=ONE flg=NEG mem_we cnt=MEM2 rmw=ONE fm=ACNZ seq=CJP cc=TRUE next=LAST
 MOVM:   d=MEM cnt=MEM fm=AC seq=CJP cc=Y_NEG cc_inv next=LAST
         d=YP fn=SUBR cn=ONE flg=NEG fm=AC seq=CJP cc=TRUE next=LAST
 MOVMI:  d=E fm=AC seq=CJP cc=TRUE next=LAST
 MOVMM:  d=FMAC mem_we cnt=MEM seq=CJP cc=Y_NEG cc_inv next=LAST
         d=YP fn=SUBR cn=ONE flg=NEG mem_we seq=CJP cc=TRUE next=LAST
-MOVMS:  d=MEM mem_we cnt=MEM2 fm=ACNZ seq=CJP cc=Y_NEG cc_inv next=LAST
+MOVMS:  d=MEM mem_we cnt=MEM2 rmw=ONE fm=ACNZ seq=CJP cc=Y_NEG cc_inv next=LAST
         d=YP fn=SUBR cn=ONE flg=NEG mem_we fm=ACNZ seq=CJP cc=TRUE next=LAST
 
 ; ------------------------------------------------------------ 220 IMUL/MUL
@@ -374,10 +380,10 @@ AOJ:    d=IMMR imm=1 src=DA a=BR fm=AC flg=AOS seq=CJP cc=SKIP cc_inv next=LAST
         pc=E seq=CJP cc=TRUE next=LAST
 SOJ:    d=ONES src=DA a=BR fm=AC flg=AOS seq=CJP cc=SKIP cc_inv next=LAST
         pc=E seq=CJP cc=TRUE next=LAST
-AOS:    d=MEM cn=ONE mem_we cnt=MEM2 fm=ACNZ flg=AOS seq=CJP cc=SKIP cc_inv next=LAST
+AOS:    d=MEM cn=ONE mem_we cnt=MEM2 rmw=ONE fm=ACNZ flg=AOS seq=CJP cc=SKIP cc_inv next=LAST
         pc=INC seq=CJP cc=TRUE next=LAST
 SOS:    d=IMMR imm=1 b=T0 dest=RAMF
-        d=MEM fn=SUBS src=DA a=T0 cn=ONE mem_we cnt=MEM2 fm=ACNZ flg=AOS seq=CJP cc=SKIP cc_inv next=LAST
+        d=MEM fn=SUBS src=DA a=T0 cn=ONE mem_we cnt=MEM2 rmw=ONE fm=ACNZ flg=AOS seq=CJP cc=SKIP cc_inv next=LAST
         pc=INC seq=CJP cc=TRUE next=LAST
 
 ; ------------------------------------------------------------ 400 boolean
@@ -426,8 +432,8 @@ HWD0:   src=ZA a=BR b=T0 dest=RAMF seq=CJP cc=TRUE next=HWSW
 HWM:    seq=CJP cc=IR4 next=HWS
         src=ZA a=BR b=MB dest=RAMF seq=CJP cc=IR7 next=HWSW
         seq=CJP cc=IR8 next=HWSW
-        d=MEM cnt=MEM b=T0 dest=RAMF seq=CJP cc=TRUE next=HWSW
-HWS:    d=MEM cnt=MEM b=MB dest=RAMF
+        d=MEM cnt=MEM rmw=ONE b=T0 dest=RAMF seq=CJP cc=TRUE next=HWSW
+HWS:    d=MEM cnt=MEM rmw=ONE b=MB dest=RAMF
         src=ZA a=MB b=T0 dest=RAMF
 HWSW:   seq=CJP cc=IR6 cc_inv next=HWOP
         src=ZA a=MB
@@ -473,7 +479,7 @@ TSTO:   fn=OR src=AB a=MB b=BR fm=AC seq=CJP cc=TRUE next=LAST
 
 ; ------------------------------------------------------------ 133-137 bytes
 INCB:   seq=CJP cc=FPD next=LDBX
-        d=MEM cnt=MEM b=AR dest=RAMF misc=BPCAP
+        d=MEM cnt=MEM rmw=ONE b=AR dest=RAMF misc=BPCAP
         src=ZA a=AR b=AR dest=RAMF cn=WRAP
         d=IMML imm=0o770000 fn=NOTRS src=DA a=AR b=AR dest=RAMF
         d=PNEW fn=OR src=DA a=AR b=AR dest=RAMF mem_we cnt=MEM seq=CJP cc=IR6 next=LDBP
@@ -494,7 +500,7 @@ DPB2:   d=MASK fn=AND src=DA a=BR b=T1 dest=RAMF sc=P
         seq=CJP cc=SC_ZERO next=DPB4
 DPB3:   src=ZB b=T1 dest=RAMQU rfill=ZERO qfill=ZERO sc=DEC seq=CJP cc=SC_ONE cc_inv next=DPB3
 DPB4:   d=ONES fn=XOR src=DQ b=T2 dest=RAMF
-        d=MEM cnt=MEM fn=AND src=DA a=T2 b=T2 dest=RAMF
+        d=MEM cnt=MEM rmw=ONE fn=AND src=DA a=T2 b=T2 dest=RAMF
         fn=OR src=AB a=T1 b=T2 mem_we cnt=MEM flg=CLR_BYTI misc=CLR_BYF5 seq=CJP cc=TRUE next=LAST
 
 ;  Halted: the console READ IN key starts the read-in sequence.
@@ -568,7 +574,7 @@ FGET:   seq=CJP cc=IR5 next=FGM
         seq=CJP cc=IR4 cc_inv next=FGM
         d=E
         d=SWAP b=MB dest=RAMF seq=CRTN cc=TRUE
-FGM:    d=MEM cnt=MEM b=MB dest=RAMF seq=CRTN cc=TRUE
+FGM:    d=MEM cnt=MEM rmw=IR5 b=MB dest=RAMF seq=CRTN cc=TRUE
 
 ; 130 UFA, 140 FAD: operand in MB, AC in BR. 150 FSB negates the operand.
 FAD:    f1=CLR f2=CLR f3=CLR seq=CJS cc=TRUE next=FGET

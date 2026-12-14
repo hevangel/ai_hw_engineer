@@ -10,11 +10,16 @@ A .s source is assembled first with scripts/pdp10asm.py.
 
 Usage: SIMH_PDP10=<pdp10-ka> python3 scripts/oracle.py FILE [--max N]
            [--check LO-HI] [--sw N] [--memk K] [--quiet] [--readin TAPE]
+           [--lpt] [--dt TAPE] [--as ADDR --acond C] [--cont N]
 
 --readin TAPE starts both machines with the console READ IN key from the
 paper tape TAPE (SIMH "boot ptr", which runs to the HALT) instead of
 depositing the image; the image then only names the ranges to check. The
 paper-tape punch output of the two runs must be identical.
+
+--as ADDR --acond C set the console address switches and the address
+condition switches (SIMH's AS and ACOND registers); --cont N continues both
+machines after each of the first N stops (an address stop or a HALT).
 
 --memk K runs both machines with K thousand words of core (16-256, a
 multiple of 16; default 256), so references above it are non-existent.
@@ -65,6 +70,8 @@ def ranges_of(words, extra):
 
 LPT = False
 DT = None          # DECtape image mounted on unit 0 (a copy per machine)
+AS = None          # (address switches, address condition switches)
+CONT = 0           # stops to continue from
 
 
 def run_rtl(img, work, maxi, sw, tape=None):
@@ -77,6 +84,10 @@ def run_rtl(img, work, maxi, sw, tape=None):
     if DT:
         shutil.copyfile(DT, work / "rtl.dt")
         src += ["--dt", f"0:{work / 'rtl.dt'}"]
+    if AS:
+        src += ["--as", f"{AS[0]:o}", "--acond", f"{AS[1]:o}"]
+    if CONT:
+        src += ["--cont", str(CONT)]
     out = subprocess.run([str(SIM)] + src + ["--trace", str(trace),
                           "--memout", str(mem), "--sw", f"{sw:o}", "--memk", str(MEMK),
                           "--max-micro", str(maxi * 400 + 10000 +
@@ -121,7 +132,11 @@ def run_simh(words, start, work, maxi, sw, ranges, tape=None):
         lines.append("detach ptp")
     else:
         lines.append(f"dep pc {start:o}")
-        lines.append(f"step {maxi}")
+        if AS:
+            lines.append(f"dep as {AS[0]:o}")
+            lines.append(f"dep acond {AS[1]:o}")
+        for _ in range(CONT + 1):
+            lines.append(f"step {maxi}")
     if LPT:
         lines.append("detach lpt")
     if DT:
@@ -259,6 +274,14 @@ def main(argv):
         elif argv[i] == "--dt":
             global DT
             DT = Path(argv[i + 1]).resolve(); i += 2
+        elif argv[i] == "--as":
+            global AS
+            if i + 3 >= len(argv) or argv[i + 2] != "--acond":
+                raise SystemExit("--as ADDR --acond C")
+            AS = (int(argv[i + 1], 8), int(argv[i + 3], 8)); i += 4
+        elif argv[i] == "--cont":
+            global CONT
+            CONT = int(argv[i + 1]); i += 2
         elif argv[i] == "--quiet":
             quiet = True; i += 1
         else:

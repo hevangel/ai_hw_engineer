@@ -267,6 +267,7 @@
   localparam logic [3:0] MISC_CLR_UUO = 4'd10;
   localparam logic [3:0] MISC_DISP = 4'd11;
   localparam logic [3:0] MISC_RDEND = 4'd12;
+  localparam logic [3:0] MISC_ASTOP = 4'd13;
   localparam logic [2:0] IOF_NONE = 3'd0;
   localparam logic [2:0] IOF_DATAI = 3'd1;
   localparam logic [2:0] IOF_DATAO = 3'd2;
@@ -281,3 +282,6 @@
   localparam logic [1:0] ALUX_NONE = 2'd0;
   localparam logic [1:0] ALUX_MULQ = 2'd1;
   localparam logic [1:0] ALUX_DIVQ = 2'd2;
+  localparam logic [1:0] RMW_NONE = 2'd0;
+  localparam logic [1:0] RMW_ONE = 2'd1;
+  localparam logic [1:0] RMW_IR5 = 2'd2;

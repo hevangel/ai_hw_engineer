@@ -10,7 +10,8 @@
   system, the APR, the console teletype (CTY, device 120), the paper-tape
   punch (PTP, 100) and reader (PTR, 104) with the console READ IN key, and
   the LP10 line printer controller (LPT, 124), and the TD10 DECtape control
-  (DTC 320, DTS 324) with eight TU55/TU56 transports.
+  (DTC 320, DTS 324) with eight TU55/TU56 transports, and the console
+  address switches with ADDRESS BREAK and ADDRESS STOP.
 * Behavioural reference: SIMH 4 `PDP10-KA` (`kx10_cpu.c` with `KA=1`,
   `kx10_cty.c`, `kx10_pt.c`, `kx10_lp.c`, `kx10_dt.c`), at the commit pinned in
   `scripts/build_simh_oracle.sh` with its event-queue patch (A12). Where SIMH and DEC documentation could differ, SIMH is the
@@ -90,6 +91,16 @@
   move, search, read, read all, write data; write all and write block take
   the timing of SIMH, which stores only the data words; write timing is
   illegal (as SIMH).
+* Console address switches (`as_i`, `acond_i`, SIMH's AS and ACOND): a
+  reference to the virtual address in the switches, not fast memory, whose
+  kind is selected (instruction fetch, data fetch, write) sets the
+  address-break flag (APR CONI bit 14, an APR interrupt, CONO APR 40000
+  clears it) and/or stops the machine at the end of the instruction. A
+  read the instruction writes back counts as a write, as SIMH's modify
+  reads (the AOS/SOS, self and memory modes, the byte pointer of
+  IBP/ILDB/IDPB, the byte word of DPB/IDPB): microcode field `rmw`. The stop
+  is taken at the end-of-instruction tick (`misc=ASTOP`), SIMH's loop top,
+  including after the first pass of ILDB/IDPB (A19).
 
 ## 4. Assumption ledger
 
@@ -101,7 +112,7 @@
 | A4 | The APR clock flag is set by a host tick input; SIMH runs its clock from calibrated wall time, so clock interrupts are tested functionally only. |
 | A5 | Unknown I/O devices read 0 and ignore writes (SIMH with no device attached). |
 | A6 | SIMH's arithmetic quirks are the contract: ASH/ASHC overflow detection uses 64-bit C shifts (random tests keep counts below 29), FADL's low word keeps a positive exponent, FDV/FDVM with a zero-fraction dividend store nothing. |
-| A7 | No KA10 console address-stop, MA-trap or repeat switches; the panel offers start, stop, continue, single instruction, examine and deposit. |
+| A7 | No KA10 console repeat switch; the panel offers start, stop, continue, single instruction, examine and deposit. The address switches and address condition switches are bench inputs (`--as`, `--acond`), not yet panel controls. |
 | A8 | Microcycle counts per instruction are a property of this microcode, not of the KA10's timing. |
 | A9 | A failed memory reference (protection or non-existent memory) abandons the instruction as SIMH's KA10 does: the referencing microword is replaced by a no-op that jumps to LAST, or for an instruction fetch to FABORT, which first takes a pending interrupt. The real KA10 timed out a non-existent reference and continued with zeros; DEC's diagnostics DAKAH and DAKBD behave the same on SIMH and on the RTL. |
 | A10 | The CPA parity-interrupt enable (CONO PI bits 21/20, CONI PI bit 20) is a flag only; no parity errors occur. |
@@ -112,4 +123,5 @@
 | A15 | A device unit started by DATAO counts from after the DATAO's memory read; one started by CONO, CONI or DATAI counts from before any memory write. This is where SIMH calls the device. |
 | A17 | DECtape transports that fall due at the same event check run lowest unit first (SIMH: queue order); two run within the check, a third at the next tick. |
 | A18 | DECtape write lock and the mark track are not modelled (SIMH keeps only data words and does not check the write-lock switch in its service routine). |
+| A19 | The address stop is taken at the normal end-of-instruction tick and at the tick after ILDB/IDPB's first pass (SIMH's loop top). ASSUMPTION: a stop set by a UUO's write of 40, or by an interrupt instruction that goes straight on to the next fetch, waits for the next of those ticks; these paths are not compared with SIMH. As SIMH (which clears BYF5 on every start), continuing after a stop between ILDB's passes re-reads the pointer, so a data-fetch stop on the pointer repeats (compared). |
 | A16 | The printer mechanism (columns, form, carriage control) is in the host bench, as SIMH formats in software; the LP10 controller and its status, interrupts and timing are in the RTL. The printer reports 96-character (C96) and no 128-character set. |
