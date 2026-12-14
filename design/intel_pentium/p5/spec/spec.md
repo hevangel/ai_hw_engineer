@@ -456,3 +456,36 @@ DEC m16 (FF /1) reads and writes one word at the same effective address.
 Use DS or SS according to the addressing mode, or the explicit CS or ES
 override. Subtract one modulo 65536, update OF, SF, ZF, AF and PF and
 preserve CF (Intel 241430-004 chapter 25).
+
+CS CMP r16,m16 compares the register against a word at CS base plus
+the 16-bit effective offset. SS ADD m16,r16 and SS INC/DEC m16 use
+SS even for non-BP addressing. INC/DEC preserve carry. ADD writes
+all six arithmetic flags (Intel 241430-004 chapter 25).
+
+XCHG r/m8,r8 uses the default address segment for memory operands
+and asserts lock across both transfers. Flags are unchanged.
+
+The shell loader uses ADD AL,imm8, ADC r16,r/m16, SHL r8,1,
+MOV m8,imm8, SS CMP m8,r8, ES CMP r8,m8, ES OR m16,imm16,
+ES POP m16 and ES MOV moffs8,AL. Apply the segment override only
+to the memory operand. POP reads SS:SP first and advances SP by two.
+
+For shell and batch processing support ES ADD m16,imm8, byte ADD/SUB
+register immediates, indirect far JMP m16:16, LOOPNE, DS MOV r16,m16,
+SS TEST m16,imm16, ES MOV Sreg,m16, ES INC/DEC m8 and SCASB.
+SCASB without REP performs one comparison and leaves CX unchanged.
+LOOPNE decrements CX then branches only if CX is nonzero and ZF clear.
+
+The real-mode startup subset includes ADC r/m16,r16 and SBB AX,imm16.
+SMSW r16 returns CR0[15:0] (0010h at reset). FNINIT initializes x87
+control to 037Fh and status to zero. FLDCW loads the control word and
+FNSTCW and FNSTSW store control and status as words. Only initialization
+and environment probes are in scope here. Arithmetic and exceptions
+remain open (Intel 241430-004 instruction descriptions).
+
+Intel 241430-004 pp. 25-73–74 specifies CPUID leaf 0 with max leaf 1
+and GenuineIntel, leaf 1 with signature 0517h for the selected stepping,
+zero EBX and ECX, EDX=01BFh. These are the chip target's feature bits.
+The RTL still implements a subset. The real-mode detection path supports
+PUSHFD/POPFD with ID and AC, MOV and XOR r32,r32, BTC r32,imm8 and
+SHR r32,imm8. The real-mode stack address size remains 16 bits.

@@ -279,3 +279,20 @@ with distinct DS and ES. Verify close and file table release.
 Check DEC m16 at zero, one, a nibble boundary and signed overflow, with
 both carry inputs, BP addressing and CS and ES overrides. Trace DOS
 consuming the CONFIG.SYS tokens and storing FILES and BUFFERS.
+
+Check CS compare and SS word updates with distinct segment bases.
+Trace the DOS file table extension and disk buffer list.
+
+Check the implicit lock on DOS memory block signature exchange.
+
+Verify COMMAND.COM reads against disk, including the partial final sector,
+and run a directed segment override and arithmetic test.
+
+Check unprefixed SCASB at zero CX, LOOPNE with ZF set and clear, and
+indirect far transfer. Check the disk contents and command line at EXEC.
+
+Check ADC and SBB with carry, SMSW and x87 control-word round trip
+followed by FNINIT. Verify the extender takes its FPU-present path.
+
+Check saved and restored ID and AC bits, both defined CPUID leaves,
+and the processor signature observed by the DOS extender.

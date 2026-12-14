@@ -13,11 +13,12 @@ REGS = [x.UC_X86_REG_EAX, x.UC_X86_REG_ECX, x.UC_X86_REG_EDX, x.UC_X86_REG_EBX,
 
 def generate(rom, name, response, stop, vga=None, drive=None):
     cpu = Uc(UC_ARCH_X86, UC_MODE_16)
-    cpu.mem_map(0, 1 << 20)
+    cpu.mem_map(0, 0x110000)  # Include real-mode addresses above 1 MiB.
     cpu.mem_write(0xf0000, rom)
     if vga:
         cpu.mem_write(0xc0000, vga)
     cpu.reg_write(x.UC_X86_REG_CS, 0xf000)
+    cpu.reg_write(x.UC_X86_REG_CR0, 0x60000010)  # P5 reset, Intel 241428-003 table 4-2
     cpu.reg_write(x.UC_X86_REG_DX, 0x517)
     # The port model supplies a deterministic RTC and an empty keyboard
     # until a controller or keyboard command queues its response.
@@ -99,7 +100,7 @@ def generate(rom, name, response, stop, vga=None, drive=None):
     mask = 0xffff
     entries = 0
     bio_entries = 0
-    for n in range(750000):
+    for n in range(950000):
         if pc == stop:
             break
         if drive and pc == 0x7c00:
@@ -117,6 +118,7 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             bio_entries += 1
         opcode = cpu.mem_read(pc, 1)[0]
         start_ip = (pc - (read(x.UC_X86_REG_CS) << 4)) & 0xffff
+        pre_eax = read(x.UC_X86_REG_EAX) if opcode == 0x0f else 0
         start_cl = read(x.UC_X86_REG_CL) if opcode == 0xd3 else 0
         events.clear()
         before = len(transactions)
@@ -137,6 +139,15 @@ def generate(rom, name, response, stop, vga=None, drive=None):
                 break
         else:
             raise RuntimeError("REP did not complete")
+        if opcode == 0x0f and cpu.mem_read(pc+1, 1)[0] == 0xa2:
+            # Unicorn identifies its own CPU. Intel 241430-004 pp. 25-73/74,
+            # SX948 D1 signature from Intel 243326-001.
+            leaf = pre_eax
+            values = {0: (1, 0x756e6547, 0x6c65746e, 0x49656e69),
+                      1: (0x517, 0, 0, 0x1bf)}[leaf]
+            for reg, value in zip((x.UC_X86_REG_EAX, x.UC_X86_REG_EBX,
+                                   x.UC_X86_REG_ECX, x.UC_X86_REG_EDX), values):
+                cpu.reg_write(reg, value)
         if opcode == 0xf3 and cpu.mem_read(pc+1, 1)[0] == 0x6d:
             writes = transactions[before:]
             assert len(writes) == 2 * len(events)
@@ -168,7 +179,11 @@ def generate(rom, name, response, stop, vga=None, drive=None):
                 mask = 0xffef
             elif 0x40 <= sub <= 0x47:
                 mask |= 0x8d4
-            elif sub in (0x09, 0x25, 0x31):
+            elif sub == 0x9d:
+                mask = 0xffff
+            elif sub == 0x0f and cpu.mem_read(pc+2, 1)[0] == 0xba:
+                mask = 0xf72b  # BTC defines CF only among arithmetic flags.
+            elif sub in (0x09, 0x25, 0x31, 0x33):
                 mask = 0xffef
             elif sub in (0x01, 0x3d):
                 mask = 0xffff
@@ -188,10 +203,12 @@ def generate(rom, name, response, stop, vga=None, drive=None):
                 mask = 0xffef if group == 0 else 0xff2b
         elif opcode in (0xf2, 0xf3) and cpu.mem_read(pc+1, 1)[0] in (0xae, 0xa6, 0xa7) and len(transactions) > before:
             mask = 0xffff
-        elif opcode == 0x26 and cpu.mem_read(pc+1, 1)[0] == 0x80 and (cpu.mem_read(pc+2, 1)[0] >> 3 & 7) == 1:
+        elif opcode == 0x26 and cpu.mem_read(pc+1, 1)[0] in (0x80, 0x81) and (cpu.mem_read(pc+2, 1)[0] >> 3 & 7) == 1:
             mask = 0xffef
         elif opcode in (0x26, 0x2e) and cpu.mem_read(pc+1, 1)[0] in (0x01, 0x80, 0x81, 0x83, 0x3b, 0x03, 0x13, 0x38, 0x39, 0x29, 0x3a, 0x2b):
             mask = 0xffff
+        elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] == 0xff and (cpu.mem_read(pc+2, 1)[0] & 0x30) == 0:
+            mask |= 0x8d4
         elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] in (0xc4, 0xc5, 0xff, 0x8e, 0x86, 0x88, 0x8b, 0x89, 0x8c, 0x8a, 0xa0, 0xa1, 0xa2, 0xa3, 0xc6, 0xc7):
             pass  # LDS, far CALL and MOV preserve flags
         elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] == 0x80 and (cpu.mem_read(pc+2, 1)[0] >> 3 & 7) in (1, 4, 6):
@@ -235,7 +252,7 @@ def generate(rom, name, response, stop, vga=None, drive=None):
                 mask = 0xffef if count == 1 else 0xf7ef
                 if count >= (8 if opcode == 0xd2 else 16):
                     mask &= ~1
-        elif opcode in (0x1b, 0xa6, 0xa7, 0x28, 0x29, 0x2a, 0x2b, 0x36, 0x9d, 0, 1, 2, 3, 5, 0x2c, 0x2d, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x80, 0x81, 0x83):
+        elif opcode in (0x11, 0x1d, 0xae, 0x04, 0x13, 0x1b, 0xa6, 0xa7, 0x28, 0x29, 0x2a, 0x2b, 0x36, 0x9d, 0, 1, 2, 3, 5, 0x2c, 0x2d, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x80, 0x81, 0x83):
             mask = 0xffff
         elif 0x40 <= opcode <= 0x4f or opcode == 0xfe or (
                 opcode == 0xff and cpu.mem_read(pc+1, 1)[0] & 0x30 == 0):
@@ -278,7 +295,7 @@ if len(sys.argv) == 4:
     image = Path(sys.argv[3]).read_bytes()
     if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
         sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-    generate(bios, "disk", 0, 0x9f5c0, vga, Drive(image))
+    generate(bios, "disk", 0, 0x1e4b3, vga, Drive(image))
     sys.exit(0)
 for name, response in (("cold", 0), ("warm", 13)):
     generate(bios, name, response, 0xf0c47, vga)
@@ -712,3 +729,38 @@ code = bytes.fromhex("""
 """)
 fixture[0x107:0x107+len(code)] = code
 generate(bytes(fixture), "dec_word", 0, 0xf0107 + len(code) - 1)
+
+code = bytes.fromhex("""
+    b8 00 01 8e d0 bb 01 03 36 c7 07 ff 7f b9 01 00 36 01 0f
+    36 ff 0f f9 36 ff 07 2e c7 07 01 00 2e 3b 0f
+    c7 07 34 12 86 2f f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "tables", 0, 0xf0107 + len(code) - 1)
+
+code = bytes.fromhex("""
+    bc 00 08 b8 00 01 8e c0 bb 01 03 26 c7 07 ff 7f 26 83 07 01
+    26 81 0f 01 00 26 3a 07 36 38 27 26 fe 07 26 fe 0f
+    50 26 8f 47 02 26 a2 10 03 c6 07 22 3e 8b 07 04 7f 80 c4 ff
+    80 e8 01 13 c0 d0 e0 bf 01 03 b9 00 00 ae b9 02 00 3c 00
+    e0 fe 33 c0 e0 fe 36 f7 07 01 00 f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "shell", 0, 0xf0107 + len(code) - 1)
+
+code = bytes.fromhex("""
+    bb 01 03 c7 07 ff ff ba 00 00 f9 11 17 b8 00 80 f9 1d 00 00
+    0f 01 e1 db e3 c7 07 7f 07 d9 2f d9 7f 02 db e3 d9 7f 04
+    dd 7f 06 c7 07 00 02 c7 47 02 00 f0 ff 2f
+""")
+fixture[0x107:0x107+len(code)] = code
+fixture[0x200] = 0xf4
+generate(bytes(fixture), "extender", 0, 0xf0200)
+
+code = bytes.fromhex("""
+    bc 00 08 66 9c 66 9c 66 5a 66 8b ca 66 0f ba fa 15 66 0f ba fa 12
+    66 52 66 9d 66 9c 66 5a 66 33 d1 66 c1 ea 13 66 9d
+    66 b8 00 00 00 00 0f a2 0f a2 f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "identify", 0, 0xf0107 + len(code) - 1)

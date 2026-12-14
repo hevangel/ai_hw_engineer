@@ -25,7 +25,7 @@ or CS/ES-prefixed 81h with a 16-bit displacement can reach seven bytes.
 Check the prefix, opcode and addressing mode even for unsupported groups.
 Include the final byte in stall checks.
 
-Extend the six and seven byte prefix checks to CS/ES TEST /0. Only
+Extend the six and seven byte prefix checks to CS/SS/ES TEST /0. Only
 the word form with a 16-bit displacement can consume seven bytes.
 
 Prove the direct far CALL stack write order, word addresses, destination

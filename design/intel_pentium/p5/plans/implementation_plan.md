@@ -215,3 +215,17 @@ Extend the locked word exchange path to ES for DOS file close.
 
 Use the existing memory subtraction sequence for DEC m16. Commit flags
 only after the write and leave the stack pointer unchanged.
+
+Extend segment overrides on the existing comparison and memory
+update paths for DOS table allocation.
+
+Extend byte/word arithmetic and segment overrides for COMMAND.COM loading.
+
+Use the existing indirect far pointer and string paths for shell startup.
+Check batch dispatch and the external program entry.
+
+Decode SMSW separately from near Jcc and exercise the DOS extender
+x87 initialization probe before CPU identification.
+
+Model ID and AC separately from low FLAGS. Verify CPUID against Intel
+241430-004, overriding the generic Unicorn model signature.

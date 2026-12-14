@@ -24,7 +24,7 @@ halts. The BIOS advances its clock, reports no bootable device in text
 RAM and halts with IF clear at F000:0C47. The test checks memory and
 port traffic. There is no display controller or timed PIT model. The optional ATA
 fixture executes the DOS master boot record, the partition loader and
-the first stage of IBMBIO.COM.
+PC DOS through COMMAND.COM and AUTOEXEC.BAT into DOOM.EXE startup.
 Data operations use
 a separate stalled memory interface. No 386 or 486 core is instantiated.
 
@@ -105,8 +105,12 @@ The root directory read returns CONFIG.SYS in slot 3. DOS returns
 handle 3, seeks to byte 22, rewinds and reads all 22 bytes. The
 bench compares the buffer with the sector read from disk LBA 12900.
 DOS closes the file, consumes all ten token bytes and stores the
-values for FILES=30 and BUFFERS=80. Execution stops at 9DC4:1980
-before the loader finishes allocating the tables or reaches the DOS prompt.
+values for FILES=30 and BUFFERS=80. The loader extends the file table,
+links the disk buffers and starts COMMAND.COM. AUTOEXEC.BAT prints
+`DOOM BOOT START` and runs `DOOM -warp 1 1 -skill 2 -nosound -nomouse -nojoy`.
+The bench checks the DOS executable entry, command tail, x87 probe and
+P5 CPUID signature. Execution stops at 17B0:69B3 during real-mode
+startup. The run has not reached gameplay or an interactive prompt.
 
 The disk image is external. Generated traces and memory logs can contain disk bytes
 and stay under ignored `work/`.

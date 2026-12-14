@@ -18,7 +18,7 @@ module tb_scalar;
     logic [31:0] mem_addr, mem_out;
     logic [31:0] mem_in;
     logic [15:0] ds, es, ss;
-    logic [7:0] ram [0:1048575];
+    logic [7:0] ram [0:1114111];
     localparam logic [8:0] COMMANDS [9] = '{
         9'h1aa, 9'h1ab, 9'h1ae, 9'h1a8, 9'h0ff, 9'h0f5, 9'h160, 9'h061, 9'h0f4
     };
@@ -36,10 +36,13 @@ module tb_scalar;
     // Physical 512-byte regions used by the disk boot path.
     function automatic logic dos_code_sector(input logic [31:9] region_id);
         return region_id inside {
-            23'h3, 23'h4, 23'h6, [23'h8:23'hb], [23'hf:23'h11], 23'h14,
-            [23'h17:23'h1d], [23'h1f:23'h24], 23'h28, [23'h2c:23'h38],
-            [23'h3a:23'h3c], [23'h3e:23'h41], [23'h43:23'h4c],
-            [23'h4f2:23'h4f7], [23'h4f8:23'h4fb]
+            23'h3, 23'h4, 23'h6, 23'h7, [23'h8:23'hb], [23'hf:23'h11], 23'h14,
+            [23'h17:23'h1e], [23'h1f:23'h24], 23'h28, 23'h29, [23'h2c:23'h38],
+            [23'h3a:23'h3c], [23'h3e:23'h42], [23'h43:23'h4c],
+            [23'ha8:23'haa], [23'hae:23'hb1], 23'hc3, 23'hc4, [23'hc9:23'hca],
+            [23'hcf:23'hd1], 23'hd2, 23'hd4, [23'hdc:23'he0], [23'hea:23'heb],
+            [23'hed:23'hf2], 23'hf4, 23'hf8, 23'hf9, [23'h4d7:23'h4dd],
+            [23'h4e3:23'h4e6], [23'h4e9:23'h4ec], [23'h4f0:23'h4fc]
         };
     endfunction
 
@@ -79,7 +82,7 @@ module tb_scalar;
         logic [7:0] diskette_table [11];
         logic copied_table;
         integer pending, commands, pic_count, attributes, dac_bytes, cells, font_bytes, checksum_reads;
-        logic with_vga, vga_returned, disk;
+        logic fpu_seen, doom_entered, shell_entered, configured, tables_ready, with_vga, vga_returned, disk;
         integer selections, wakes, eois, bio_entries, serial_calls, printer_calls, dos_eois;
         logic [15:0] ide_ports [4];
         bio_entries = 0;
@@ -92,6 +95,11 @@ module tb_scalar;
         selections = 0;
         vga_returned = 0;
         disk = name == "disk";
+        fpu_seen = 0;
+        doom_entered = 0;
+        shell_entered = 0;
+        configured = 0;
+        tables_ready = 0;
         if (disk) ata_reset();
         with_vga = disk || $test$plusargs("vga") && (name == "cold" || name == "warm");
         attributes = 0;
@@ -99,6 +107,7 @@ module tb_scalar;
         cells = 0;
         font_bytes = 0;
         checksum_reads = 0;
+        for (int i=1048576; i<1114112; i++) ram[i] = 0;
         for (int i=0; i<983040; i++) ram[i] = 0;
         $readmemh({"work/",name,".hex"}, rom);
         for (int i=0; i<65536; i++) ram[983040+i] = rom[i];
@@ -144,9 +153,9 @@ module tb_scalar;
                      !(disk && dos_code_sector(addr[31:9])))))
                     $fatal(1, "bad fetch at %h PC %h", {addr,3'b0},pc);
                 for (int i=0; i<8; i++)
-                    data_in[8*i +: 8] = addr[31:16] == 16'hffff ? rom[{addr[15:3],i[2:0]}] : ram[{addr[19:3],i[2:0]}];
+                    data_in[8*i +: 8] = addr[31:16] == 16'hffff ? rom[{addr[15:3],i[2:0]}] : ram[{addr[20:3],i[2:0]}];
                 brdy_n = cycles % 3 == 0;
-                if (mem_lock != (mem_valid && (op == 8'h87 ||
+                if (mem_lock != (mem_valid && (op == 8'h87 || op == 8'h86 ||
                     (op == 8'h26 && ram[pc[19:0]+1] == 8'h87) ||
                     ((op == 8'h36 || op == 8'h26) && ram[pc[19:0]+1] == 8'h86))))
                     $fatal(1,"XCHG lock at %h",pc);
@@ -173,16 +182,16 @@ module tb_scalar;
                                 cells++;
                             end
                             if (mem_dword) begin
-                                ram[mem_addr[19:0]+2] = mem_out[23:16];
-                                ram[mem_addr[19:0]+3] = mem_out[31:24];
+                                ram[mem_addr[20:0]+2] = mem_out[23:16];
+                                ram[mem_addr[20:0]+3] = mem_out[31:24];
                             end
-                            ram[mem_addr[19:0]] = mem_out[7:0];
-                            if (mem_word) ram[mem_addr[19:0]+1] = mem_out[15:8];
+                            ram[mem_addr[20:0]] = mem_out[7:0];
+                            if (mem_word) ram[mem_addr[20:0]+1] = mem_out[15:8];
                         end else begin
-                            mem_in = {mem_dword ? ram[mem_addr[19:0]+3] : 8'b0,
-                                      mem_dword ? ram[mem_addr[19:0]+2] : 8'b0,
-                                      mem_word ? ram[mem_addr[19:0]+1] : 8'b0,
-                                      ram[mem_addr[19:0]]};
+                            mem_in = {mem_dword ? ram[mem_addr[20:0]+3] : 8'b0,
+                                      mem_dword ? ram[mem_addr[20:0]+2] : 8'b0,
+                                      mem_word ? ram[mem_addr[20:0]+1] : 8'b0,
+                                      ram[mem_addr[20:0]]};
                             if (pc == 32'hfa0fc) begin
                                 if (mem_addr != 32'hc0000 + checksum_reads || size != 1)
                                     $fatal(1,"checksum address %h",mem_addr);
@@ -238,38 +247,9 @@ module tb_scalar;
             end
             if (n == count) begin
                 if (disk) begin
-                    if (identifies != 1 || reads != 31 || pio_words != 237*256 ||
-                        ata_command != 0 || bio_entries != 2 || cs != 16'h9dc4 || ip != 16'h1980)
-                        $fatal(1,"incomplete DOS dispatch");
-                    if (block_requests != 5 || ram32('h9802) != 'h02030200 ||
-                        ram32('h980b) != 'h28a60073 || ram['h980f] != 41 ||
-                        {ram['h9811],ram['h9810]} != 83 || ram['h9816] != 'hf8)
-                        $fatal(1,"rebuilt drive parameters");
-                    if (resident_reads != 5) $fatal(1,"missing resident transfers");
-                    if (ram32('h80) != 'h023a143f || ram32('h84) != 'h023a1460 ||
-                        ram32('h2710) != 'h9fc020cd || ram32('h2744) != 'h02710018 ||
-                        {ram['h2762],ram['h2761],ram['h2760]} != 'hcb21cd)
-                        $fatal(1,"DOS vectors or initial PSP");
-                    if (ram32('h9820) != 'h3d9db45a || ram['h9824] != 'h96 ||
-                        {ram['h9847],ram['h9846]} != 'h0271 || ram32('h9864) != 'h09830018)
-                        $fatal(1,"DOS MCB or PSP parent and handle table");
-                    for (int k=0; k<20; k++)
-                        if (ram['h9848+k] != (k<3 ? 8'h00 : 8'hff))
-                            $fatal(1,"inherited handle %d",k);
-                    if (ram32('hbc) != 'h0070180c || ram32('h1fd8) != 'h023a172f ||
-                        {ram['h267f],ram['h267e]} != 'h9db4 ||
-                        ram32('h9db74) != 'h9db40018)
-                        $fatal(1,"INT 2Fh chain or INT 21h PSP switch");
-                    if (ram32('h90) != 'h9dc41c09 || {ram['h9e49c],ram['h9e49b]} != 'h983 ||
-                        {ram['h9e498],ram['h9e497]} != 'h983)
-                        $fatal(1,"INT 24h vector or allocated DOS segment");
-                    if ({ram32('h288e),ram32('h288a),ram32('h2886)} != 96'h0053595320204749464e4f43 ||
-                        {ram32('h2709),ram32('h2705),ram32('h2701)} != 96'h5359532e4749464e4f435c3a ||
-                        ram['h2700] != "C" || ram['h270d] != 0)
-                        $fatal(1,"DOS padded name or absolute path");
-                    if (ram32('h9e48f) != 'h000a0000 || ram['h9e451] != 30 ||
-                        {ram['h9e450],ram['h9e44f]} != 80)
-                        $fatal(1,"CONFIG.SYS token cursor, FILES or BUFFERS");
+                    if (!configured || !tables_ready || !shell_entered || !doom_entered || !fpu_seen || cs != 16'h17b0 || ip != 16'h69b3)
+                        $fatal(1,"DOS allocation incomplete");
+                    check_line(6,"DOOM BOOT START",7);
                     $fclose(disk_fd);
                 end
                 if (stop_op == 8'hf4) begin
@@ -305,7 +285,83 @@ module tb_scalar;
                 (io_valid && (io_write != (event_type == 2) || port != out_port || io_size != expected_size ||
                  (io_write ? io_out : io_in) != out_value || stalled != 3)))
                 $fatal(1,"I/O mismatch %h port %h",pc,port);
-            if (disk && pc == 'h9e5eb) begin
+            if (disk && !configured && pc == 'h9f5c0) begin
+                if (identifies != 1 || reads != 31 || pio_words != 237*256 ||
+                    ata_command != 0 || bio_entries != 2 || cs != 16'h9dc4 || ip != 16'h1980)
+                    $fatal(1,"incomplete DOS dispatch");
+                if (block_requests != 5 || ram32('h9802) != 'h02030200 ||
+                    ram32('h980b) != 'h28a60073 || ram['h980f] != 41 ||
+                    {ram['h9811],ram['h9810]} != 83 || ram['h9816] != 'hf8)
+                    $fatal(1,"rebuilt drive parameters");
+                if (resident_reads != 5) $fatal(1,"missing resident transfers");
+                if (ram32('h80) != 'h023a143f || ram32('h84) != 'h023a1460 ||
+                    ram32('h2710) != 'h9fc020cd || ram32('h2744) != 'h02710018 ||
+                    {ram['h2762],ram['h2761],ram['h2760]} != 'hcb21cd)
+                    $fatal(1,"DOS vectors or initial PSP");
+                if (ram32('h9820) != 'h3d9db45a || ram['h9824] != 'h96 ||
+                    {ram['h9847],ram['h9846]} != 'h0271 || ram32('h9864) != 'h09830018)
+                    $fatal(1,"DOS MCB or PSP parent and handle table");
+                for (int k=0; k<20; k++)
+                    if (ram['h9848+k] != (k<3 ? 8'h00 : 8'hff))
+                        $fatal(1,"inherited handle %d",k);
+                if (ram32('hbc) != 'h0070180c || ram32('h1fd8) != 'h023a172f ||
+                    {ram['h267f],ram['h267e]} != 'h9db4 ||
+                    ram32('h9db74) != 'h9db40018)
+                    $fatal(1,"INT 2Fh chain or INT 21h PSP switch");
+                if (ram32('h90) != 'h9dc41c09 || {ram['h9e49c],ram['h9e49b]} != 'h983 ||
+                    {ram['h9e498],ram['h9e497]} != 'h983)
+                    $fatal(1,"INT 24h vector or allocated DOS segment");
+                if ({ram32('h288e),ram32('h288a),ram32('h2886)} != 96'h0053595320204749464e4f43 ||
+                    {ram32('h2709),ram32('h2705),ram32('h2701)} != 96'h5359532e4749464e4f435c3a ||
+                    ram['h2700] != "C" || ram['h270d] != 0)
+                    $fatal(1,"DOS padded name or absolute path");
+                if (ram32('h9e48f) != 'h000a0000 || ram['h9e451] != 30 ||
+                    {ram['h9e450],ram['h9e44f]} != 80)
+                    $fatal(1,"CONFIG.SYS token cursor, FILES or BUFFERS");
+                configured = 1;
+            end
+            if (disk && pc == 'h150c0 && !shell_entered) begin
+                if (cs != 'h14fc || ip != 'h100 || ds != cs || es != cs || ss != cs ||
+                    gpr[79:64] != 'hfffe || {ram['h14fc1],ram['h14fc0]} != 'h20cd)
+                    $fatal(1,"COMMAND.COM entry or PSP");
+                compare_disk(236,'h150c0,49);
+                shell_entered = 1;
+            end
+            if (disk && shell_entered && pc == 'h161e && gpr[15:0] == 121) begin
+                if (flags[0] || es != 'h15f3) $fatal(1,"DOOM.EXE load address");
+                compare_disk(3317,'h15f30,121);
+            end
+            if (disk && pc == 'h19e72 && !doom_entered) begin
+                string args;
+                args = " -warp 1 1 -skill 2 -nosound -nomouse -nojoy";
+                if (cs != 'h17b0 || ip != 'h2372 || ds != 'h15e3 || es != ds ||
+                    ss != 'h1714 || gpr[79:64] != 'h340 || ram['h15eb0] != 44 ||
+                    ram['h15edd] != 13) $fatal(1,"DOOM.EXE entry or PSP");
+                for (int j=0; j<args.len(); j++)
+                    if (ram['h15eb1+j] != args[j]) $fatal(1,"DOOM argument byte %d",j);
+                doom_entered = 1;
+            end
+            if (disk && pc == 'h1e12d &&
+                (gpr[63:0] != 64'h000001bf00000517 || gpr_hi[63:0] != 0))
+                $fatal(1,"DOS extender CPUID leaf 1");
+            if (disk && pc == 'h1ba1b) begin
+                if (!doom_entered || gpr[15:0] != 1) $fatal(1,"extender x87 detection");
+                fpu_seen = 1;
+            end
+            if (disk && pc == 'h9e985) begin
+                if (ram32('h2438) != 'h09830000 || {ram['h9831],ram['h9830]} != 'hffff ||
+                    {ram['h9835],ram['h9834]} != 25 || ram32('h23d8) != 'h13f30000)
+                    $fatal(1,"DOS file table extension or buffer head");
+                for (int k=0; k<79; k++) begin
+                    int buffer_addr;
+                    buffer_addr = 'h13f30 - k*528;
+                    if (ram32(buffer_addr) != (k == 78 ? 32'h095b0000 : ((buffer_addr-528)<<12)) ||
+                        ram[buffer_addr+4] != 'hff)
+                        $fatal(1,"DOS buffer link %d",k);
+                end
+                tables_ready = 1;
+            end
+            if (disk && !configured && pc == 'h9e5eb) begin
                 if (ram32('h23dc) != 'h9da30000 || ram['h23e7] != 3 ||
                     ram['h9e459] != "A") $fatal(1,"DOS directory table");
                 for (int drive=0; drive<3; drive++) begin
@@ -318,50 +374,50 @@ module tb_scalar;
                         $fatal(1,"DOS directory entry %d",drive);
                 end
             end
-            if (disk && pc == 'h6ec5 && ram32('h9db1b) != 'hffff0000)
+            if (disk && !configured && pc == 'h6ec5 && ram32('h9db1b) != 'hffff0000)
                 $fatal(1,"drive C root directory cluster");
-            if (disk && pc == 'h6dcd) begin
+            if (disk && !configured && pc == 'h6dcd) begin
                 if (flags[6] || (gpr[31:16] != 3 && gpr[31:16] != 2))
                     $fatal(1,"unexpected DOS device name match or count");
                 name_checks++;
             end
-            if (disk && pc == 'h6f41 && (name_checks != 12 || !flags[0] ||
+            if (disk && !configured && pc == 'h6f41 && (name_checks != 12 || !flags[0] ||
                 gpr[15:0] != 'hffff || next_pc != 'h6f76))
                 $fatal(1,"device name scan or filesystem fallback");
-            if (disk && pc == 'h9321 && (next_pc != 'h5a1a || gpr[63:48] != 'h367a ||
+            if (disk && !configured && pc == 'h9321 && (next_pc != 'h5a1a || gpr[63:48] != 'h367a ||
                 gpr[111:96] != 'hd3 || ds != 'h23a))
                 $fatal(1,"DOS open dispatch or system file table pointer");
-            if (disk && pc == 'h92e4 && (ram32('h28d6) != 'h023a00d3 ||
+            if (disk && !configured && pc == 'h92e4 && (ram32('h28d6) != 'h023a00d3 ||
                 ram32('h28e6) != 'h9db4001b || ram['h9db5b] != 1 ||
                 {ram['h2474],ram['h2473]} != 'hffff || ram32('h24a2) != 'h9db40000))
                 $fatal(1,"DOS file table reservation");
-            if (disk && pc == 'h212c && (next_pc != 'h3acf || gpr[15:0] != 'h1123))
+            if (disk && !configured && pc == 'h212c && (next_pc != 'h3acf || gpr[15:0] != 'h1123))
                 $fatal(1,"INT 2Fh redirector chain");
-            if (disk && pc == 'h8d3c && (!flags[0] || gpr[15:0] != 1))
+            if (disk && !configured && pc == 'h8d3c && (!flags[0] || gpr[15:0] != 1))
                 $fatal(1,"DOS redirector fallback");
-            if (disk && pc == 'h9e637 && (ram['h2684] != 2 || gpr[7:0] != 3 ||
+            if (disk && !configured && pc == 'h9e637 && (ram['h2684] != 2 || gpr[7:0] != 3 ||
                 ram32('h28da) != 'h9da300a2))
                 $fatal(1,"DOS default drive C");
-            if (disk && pc == 'h9edd2 && (ram['h9e45e] != "/" || gpr[15:0] != 'h3d00 ||
+            if (disk && !configured && pc == 'h9edd2 && (ram['h9e45e] != "/" || gpr[15:0] != 'h3d00 ||
                 ds != 'h9dc4 || gpr[47:32] != 'h1c2c ||
                 {ram32('h9f874),ram32('h9f870),ram32('h9f86c)} != 96'h005359532e4749464e4f435c))
                 $fatal(1,"DOS switch character or CONFIG.SYS open request");
-            if (disk && pc == 'h9e61d && (!flags[0] || gpr[15:0] != 8 ||
+            if (disk && !configured && pc == 'h9e61d && (!flags[0] || gpr[15:0] != 8 ||
                 gpr[63:48] != 'h963d || ram32('h9820) != 'h3d00005a))
                 $fatal(1,"DOS maximum allocation probe");
-            if (disk && pc == 'h9e621 && (flags[0] || gpr[15:0] != 'h983 ||
+            if (disk && !configured && pc == 'h9e621 && (flags[0] || gpr[15:0] != 'h983 ||
                 ram32('h9820) != 'h3d9db45a))
                 $fatal(1,"DOS allocation retry");
-            if (disk && pc == 'h40c5) begin
+            if (disk && !configured && pc == 'h40c5) begin
                 for (int k=0; k<256; k++)
                     if (ram['h9830+k] != ram['h2710+k]) $fatal(1,"PSP copy at %h",k);
             end
-            if (disk && pc == 'h597f) begin
+            if (disk && !configured && pc == 'h597f) begin
                 if (ram32('h28d6) != 'h023a009e || ram32('h2445) != 'h0070016e ||
                     ram['h2728] != 0 || es != 'h23a || gpr[127:112] != 'h9e)
                     $fatal(1,"first inherited handle or device pointer");
             end
-            if (disk && pc == 'h96f0) begin
+            if (disk && !configured && pc == 'h96f0) begin
                 if (device_requests != 12 || ram['h23e6] != 3 ||
                     {ram['h23d7],ram['h23d6]} != 512)
                     $fatal(1,"driver count, units or maximum sector size");
@@ -381,12 +437,12 @@ module tb_scalar;
                     {ram['h999f],ram['h999e]} != 'hffff)
                     $fatal(1,"drive parameter links");
             end
-            if (disk && pc == 'h981c && device_requests == 0) begin
+            if (disk && !configured && pc == 'h981c && device_requests == 0) begin
                     if (ss != 'h23a || gpr[79:64] != 'h75a2 || ram32('ha8) != 'h023a7210 ||
                         ram32('h23e8) != 'h0070016e || ram32('h2808) != 'h9dc40966)
                         $fatal(1,"kernel stack, vector or loader pointers");
             end
-            if (disk && pc == 'h71b2) begin
+            if (disk && !configured && pc == 'h71b2) begin
                 device_sp = gpr[79:64];
                 if (es != 'h23a || gpr[63:48] != 'h306 || next_pc != 'hcdc || ram['h26aa] != 0)
                     $fatal(1,"device strategy call");
@@ -411,9 +467,9 @@ module tb_scalar;
                     endcase
                 end
             end
-            if (disk && pc == 'h71be && ram32('h7b8) != 'h023a0306)
+            if (disk && !configured && pc == 'h71be && ram32('h7b8) != 'h023a0306)
                 $fatal(1,"strategy did not save request pointer");
-            if (disk && pc == 'h71c3) begin
+            if (disk && !configured && pc == 'h71c3) begin
                 if (gpr[79:64] != device_sp || {ram['h26aa],ram['h26a9]} !=
                     (device_requests == 12 && (block_requests == 0 || block_requests == 2) ? 16'h102 : 16'h100))
                     $fatal(1,"device status or SP");
@@ -427,31 +483,31 @@ module tb_scalar;
                     block_requests++;
                 end
             end
-            if (disk && pc == 'h9e582) begin
+            if (disk && !configured && pc == 'h9e582) begin
                 for (int j=0; j<'h1fb6; j++)
                     if (ram['h9dc40+j] != ram['h3b90+j]) $fatal(1,"loader relocation %h",j);
             end
-            if (disk && pc == 'h23a0) begin
+            if (disk && !configured && pc == 'h23a0) begin
                 if (cs != 'h23a || ip != 0 || next_pc != 'h95b1 ||
                     ram32('h9e5a6) != 'h9dc4096f) $fatal(1,"IBMDOS.COM entry");
                 compare_disk(176,'h23a0,60);
             end
             // The next volume read overwrites the original table at 7C2Bh.
-            if (disk && pc == 'h32d5) begin
+            if (disk && !configured && pc == 'h32d5) begin
                 for (int j=0; j<11; j++) begin
                     diskette_table[j] = ram['h7c2b+j];
                     if (ram['h522+j] != diskette_table[j]) $fatal(1,"diskette table copy");
                 end
                 copied_table = 1;
             end
-            if (disk && pc == 'h9edee && (flags[0] || gpr[47:32] != 0 ||
+            if (disk && !configured && pc == 'h9edee && (flags[0] || gpr[47:32] != 0 ||
                 gpr[15:0] != 22 || ram32('h2488) != 22)) $fatal(1,"CONFIG.SYS seek end");
-            if (disk && pc == 'h9edf8 && (flags[0] || gpr[47:32] != 0 ||
+            if (disk && !configured && pc == 'h9edf8 && (flags[0] || gpr[47:32] != 0 ||
                 gpr[15:0] != 0 || ram32('h2488) != 0)) $fatal(1,"CONFIG.SYS rewind");
-            if (disk && pc == 'h9ee1f && (gpr[15:8] != 'h3f ||
+            if (disk && !configured && pc == 'h9ee1f && (gpr[15:8] != 'h3f ||
                 gpr[63:16] != 48'h000300000016 || ds != 'h9db1))
                 $fatal(1,"CONFIG.SYS read request");
-            if (disk && pc == 'h9edd4) begin
+            if (disk && !configured && pc == 'h9edd4) begin
                 if (flags[0] || gpr[15:0] != 3 || ram32('h2484) != 22 ||
                     ram32('h2488) != 0 || {ram['h247f],ram['h247e]} != 'hc7a ||
                     ram['h2492] != 3)
@@ -459,21 +515,21 @@ module tb_scalar;
                 for (int k=0; k<11; k++)
                     if (ram['h2493+k] != ram['h9620+k]) $fatal(1,"CONFIG.SYS SFT name");
             end
-            if (disk && pc == 'h9ee21) begin
+            if (disk && !configured && pc == 'h9ee21) begin
                 if (flags[0] || gpr[15:0] != 22 || ram32('h2488) != 22)
                     $fatal(1,"CONFIG.SYS read result");
                 for (int k=0; k<22; k++)
                     if (ram['h9db10+k] != ram['h95c0+k]) $fatal(1,"CONFIG.SYS byte %d",k);
             end
-            if (disk && pc == 'h9ee45 && (gpr[15:8] != 'h3e || gpr[63:48] != 3))
+            if (disk && !configured && pc == 'h9ee45 && (gpr[15:8] != 'h3e || gpr[63:48] != 3))
                 $fatal(1,"CONFIG.SYS close request");
-            if (disk && pc == 'h9ee47 && (flags[0] || ram['h9db5b] != 'hff ||
+            if (disk && !configured && pc == 'h9ee47 && (flags[0] || ram['h9db5b] != 'hff ||
                 {ram['h2474],ram['h2473]} != 0)) $fatal(1,"CONFIG.SYS close result");
-            if (disk && pc == 'h9f55b && (ram32('h9e48f) != 10 ||
+            if (disk && !configured && pc == 'h9f55b && (ram32('h9e48f) != 10 ||
                 ram32('h9db10) != 'h00303346 || ram32('h9db15) != 'h00303842 ||
                 ram['h9db14] != 10 || ram['h9db19] != 10))
                 $fatal(1,"CONFIG.SYS FILES and BUFFERS tokens");
-            if (disk && pc == 'h161c) begin
+            if (disk && !configured && pc == 'h161c) begin
                 if (resident_reads == 4 && (gpr[63:0] != 64'h00100280bd0f0201 || es != 'h95b))
                     $fatal(1,"expected CONFIG.SYS from CHS 189/2/15");
                 if (resident_reads == 3 && (gpr[63:0] != 64'h0010018001100201 || es != 'h95b))
@@ -485,7 +541,7 @@ module tb_scalar;
                 if (resident_reads == 1 && (gpr[63:0] != 64'h000002800207023c || es != 'h5b9))
                     $fatal(1,"expected 60 kernel sectors from CHS 2/2/7");
             end
-            if (disk && pc == 'h161e) begin
+            if (disk && !configured && pc == 'h161e) begin
                 if (flags[0] || gpr[15:0] != (resident_reads == 0 ? 41 : resident_reads == 1 ? 60 : 1))
                     $fatal(1,"resident disk read failed");
                 resident_reads++;
@@ -534,52 +590,52 @@ module tb_scalar;
                 else if (resident_reads == 4) compare_disk(100,'h95c0,1);
                 else compare_disk(12900,'h95c0,1);
             end
-            if (disk && pc == 'h3758 &&
+            if (disk && !configured && pc == 'h3758 &&
                 ({gpr[47:32],gpr[15:0]} != ram32('h7fc6) + ram32('h7fca) - 1 ||
                  {gpr[47:32],gpr[15:0]} >= 41820))
                 $fatal(1,"FAT16 end outside disk or wrong last sector");
-            if (disk && pc == 'h37a2 &&
+            if (disk && !configured && pc == 'h37a2 &&
                 (gpr[63:0] != 64'h0000018000010201 || es != 'h7c0))
                 $fatal(1,"expected CHS 0/1/1 volume request");
-            if (disk && pc == 'h37a4) begin
+            if (disk && !configured && pc == 'h37a4) begin
                 if (reads != 25 || flags[0]) $fatal(1,"DOS volume read");
                 compare_disk(17,'h7c00,1);
             end
-            if (disk && pc == 'h36e2) begin
+            if (disk && !configured && pc == 'h36e2) begin
                 if (reads != 24 + 2*mbr_checks || flags[0] || es != 'h7c0) $fatal(1,"DOS MBR read");
                 compare_disk(0,'h7e00,1);
                 mbr_checks++;
             end
-            if (disk && pc == 'h3a17) begin
+            if (disk && !configured && pc == 'h3a17) begin
                 if (es != 'h7c0 || int'(gpr[63:48]) != 'h3c2 + 16*partition_slots)
                     $fatal(1,"unexpected partition slot");
                 partition_slots++;
             end
-            if (disk && pc == 'h338d && (next_pc != 'h167a || gpr[15:8] != 8 || gpr[39:32] != 'h80))
+            if (disk && !configured && pc == 'h338d && (next_pc != 'h167a || gpr[15:8] != 8 || gpr[39:32] != 'h80))
                 $fatal(1,"DOS INT 13h geometry request");
-            if (disk && pc == 'h16aa && next_pc != 'hfe3fe) $fatal(1,"BIOS chaining");
-            if (disk && pc == 'h338f && (gpr[79:64] != 'h700 ||
+            if (disk && !configured && pc == 'h16aa && next_pc != 'hfe3fe) $fatal(1,"BIOS chaining");
+            if (disk && !configured && pc == 'h338f && (gpr[79:64] != 'h700 ||
                 ram32('h1668) != 32'h03016691 || ram32('h1672) != 32'h00700070))
                 $fatal(1,"saved BIOS geometry, segment registers or SP");
-            if (disk && pc == 'h338f && (flags[0] || gpr[15:8] != 0 ||
+            if (disk && !configured && pc == 'h338f && (flags[0] || gpr[15:8] != 0 ||
                 {gpr[23:22],gpr[31:24]} != 614 || gpr[21:16] != 17 ||
                 gpr[47:40] != 3 || gpr[39:32] != 1)) $fatal(1,"expected one 615/4/17 drive");
-            if (disk && pc == 'h2f5c && (flags[0] || gpr[47:16] != 32'h12311994))
+            if (disk && !configured && pc == 'h2f5c && (flags[0] || gpr[47:16] != 32'h12311994))
                 $fatal(1,"INT 1Ah BCD date");
-            if (disk && pc == 'h32ea && gpr[15:0] != 639) $fatal(1,"INT 12h memory size");
-            if (disk && pc == 'h3af5 && (flags[0] || gpr[47:16] != 32'h56000034 ||
+            if (disk && !configured && pc == 'h32ea && gpr[15:0] != 639) $fatal(1,"INT 12h memory size");
+            if (disk && !configured && pc == 'h3af5 && (flags[0] || gpr[47:16] != 32'h56000034 ||
                 {ram['h439d],ram['h439c]} != 16'h9fc0)) $fatal(1,"INT 1Ah or top of memory");
-            if (disk && pc == 'h31c0 &&
+            if (disk && !configured && pc == 'h31c0 &&
                 (ram32('h4c) != 'hf000e3fe || ram32('h64) != 'hf000e6f2))
                 $fatal(1,"unexpected original BIOS vectors");
-            if (disk && pc == 'h3982 && next_pc == 'hfe739) serial_calls++;
-            if (disk && pc == 'h3979 && next_pc == 'hfefd2) printer_calls++;
-            if (disk && pc == 32'h7c00) begin
+            if (disk && !configured && pc == 'h3982 && next_pc == 'hfe739) serial_calls++;
+            if (disk && !configured && pc == 'h3979 && next_pc == 'hfefd2) printer_calls++;
+            if (disk && !configured && pc == 32'h7c00) begin
                 if (reads == 1 && pio_words == 512) compare_disk(0,32'h7c00,1);
                 else if (reads == 2 && pio_words == 768) compare_disk(17,32'h7c00,1);
                 else $fatal(1,"unexpected boot sector entry");
             end
-            if (disk && pc == 32'h700) begin
+            if (disk && !configured && pc == 32'h700) begin
                 if (cs != 16'h70 || ip != 0 || gpr[39:32] != 8'h80)
                     $fatal(1,"bad IBMBIO entry");
                 if (bio_entries == 0) begin
@@ -705,9 +761,9 @@ module tb_scalar;
             {ram[67], ram[66], ram[65], ram[64]} != 32'hc0000147))
             $fatal(1,"missing checksum, INT 10h vector or attribute writes");
         if (with_vga && (dac_bytes != 768 || cells != 16384 ||
-            ram[20'h449] != 3 || {ram[20'h44b],ram[20'h44a]} != 80))
+            ram[21'h449] != 3 || {ram[21'h44b],ram[21'h44a]} != 80))
             $fatal(1,"bad mode %h columns %h DAC %d cells %d",
-                   ram[20'h449],ram[20'h44a],dac_bytes,cells);
+                   ram[21'h449],ram[21'h44a],dac_bytes,cells);
         if (with_vga) begin
             if (!vga_returned || selections != (disk ? 6 : 8) ||
                 ram32('h4c) != (disk ? 32'h00700f7a : 32'hf000e3fe))
@@ -723,10 +779,10 @@ module tb_scalar;
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
     endtask
     initial begin
-        string cases [51];
+        string cases [55];
         cases = '{"cold", "warm", "directed", "stack", "address", "conditions",
                   "arithmetic", "frames", "palette", "font", "scan", "probe",
-                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "handles", "directories", "far_call", "exchange", "allocate", "drive", "file_slot", "media", "buffer", "bpb", "pathname", "dispatch", "compare_words", "root", "file_read", "file_close", "dec_word", "es_zero", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
+                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "handles", "directories", "far_call", "exchange", "allocate", "drive", "file_slot", "media", "buffer", "bpb", "pathname", "dispatch", "compare_words", "root", "file_read", "file_close", "dec_word", "tables", "shell", "extender", "identify", "es_zero", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
                   "byte_zero", "byte_overflow", "divide_zero", "divide_overflow"};
         if ($value$plusargs("disk=%s",disk_path)) run("disk",0);
         else foreach (cases[i]) run(cases[i], cases[i] == "warm" ? 8'd13 : 8'd0);
