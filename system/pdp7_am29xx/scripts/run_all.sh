@@ -17,6 +17,7 @@ $O "$SYSTEM/tests/intr.s" | tail -1 | tee /dev/stderr | grep -q PASS
 $O "$SYSTEM/tests/tape.s" --tape "$SYSTEM/tests/tape.ptr" | tail -1 | tee /dev/stderr | grep -q PASS
 $O "$SYSTEM/tests/drum.s" --drm | tail -1 | tee /dev/stderr | grep -q PASS
 $O "$SYSTEM/tests/lpt.s" --lpt | tail -1 | tee /dev/stderr | grep -q PASS
+$O "$SYSTEM/tests/dectape.s" --dt --max 5000000 | tail -1 | tee /dev/stderr | grep -q PASS
 sh "$SYSTEM/scripts/run_maindec.sh"
 sh "$SYSTEM/scripts/run_fuzz.sh" 40 2000
 python3 "$SYSTEM/scripts/test_io.py"

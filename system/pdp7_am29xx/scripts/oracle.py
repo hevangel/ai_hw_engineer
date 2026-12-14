@@ -9,6 +9,8 @@ Usage: SIMH_PDP7=<pdp7> python3 scripts/oracle.py tests/NAME.s [--sr N] [--max N
 --drm attaches a Type 24 drum image (131,072 words, word n = n*1001+123
 mod 2^18) to both machines and compares the images afterwards.
 --lpt attaches a Type 647 printer file to both and compares the printout.
+--dt attaches an empty DECtape image as unit 1 to both and compares the
+images afterwards.
 NAME may also be a memory image (NAME.img: "addr word" lines and "start ADDR").
 """
 import os
@@ -45,7 +47,8 @@ def run_rtl(img, work, sr, extra):
 def run_simh(script, work, sr, maxi, pre=""):
     cmd = work / "simh.cmd"
     post = ("det drm\n" if "attach drm" in pre else "") + \
-        ("det lpt\n" if "attach lpt" in pre else "")
+        ("det lpt\n" if "attach lpt" in pre else "") + \
+        ("echo DTBEGIN\nex dt1 0-443777\necho DTEND\ndet dt1\n" if "attach dt1" in pre else "")
     # SIMH's first "step" starts the instruction clock at 16000 (its timer
     # calibration), "run" at 0 as the RTL: device timing tests (drum, printer)
     # run to their halt instead.
@@ -59,6 +62,27 @@ def run_simh(script, work, sr, maxi, pre=""):
     regs = {}
     memory = {}
     last = 0
+    tape = None
+    # The DECtape buffer (ex dt1) goes to its own map: SIMH's Type 550 write
+    # path never marks the unit written, so its file is not flushed.
+    if "DTBEGIN" in out:
+        tape = {}
+        out, rest = out.split("DTBEGIN", 1)
+        dtext, _, tail = rest.partition("DTEND")
+        out = out + tail
+        tlast = 0
+        for line in dtext.splitlines():
+            m = re.match(r"^([0-7]+): thru ([0-7]+): same as above", line)
+            if m:
+                if tlast:
+                    for a in range(int(m.group(1), 8), int(m.group(2), 8) + 1):
+                        tape[a] = tlast
+                continue
+            m = re.match(r"^([0-7]+):\s+([0-7]+)", line)
+            if m:
+                tlast = int(m.group(2), 8)
+                if tlast:
+                    tape[int(m.group(1), 8)] = tlast
     for line in out.splitlines():
         m = re.match(r"^([0-7]+): thru ([0-7]+): same as above", line)
         if m:
@@ -80,6 +104,8 @@ def run_simh(script, work, sr, maxi, pre=""):
             if last:
                 memory[int(m.group(1), 8)] = last
     final = (regs["PC"], regs["L"], regs["AC"], regs["MQ"])
+    if tape is not None:
+        memory["tape"] = tape
     return rows, final, memory, out
 
 
@@ -91,6 +117,7 @@ def main(argv):
     pre = ""
     drum = False
     printer = False
+    dtape = False
     i = 2
     while i < len(argv):
         if argv[i] == "--sr":
@@ -102,6 +129,8 @@ def main(argv):
             extra += ["--tape", str(tape)]
             pre += f"attach ptr {tape}\n"
             i += 2
+        elif argv[i] == "--dt":
+            dtape = True; i += 1
         elif argv[i] == "--lpt":
             printer = True; i += 1
         elif argv[i] == "--drm":
@@ -122,6 +151,11 @@ def main(argv):
             (work / f).write_bytes(struct.pack("<131072I", *words))
         extra += ["--drm", str(work / "rtl.drm")]
         pre += f"set drm enabled\nattach drm {work / 'simh.drm'}\n"
+    if dtape:
+        for f in ("rtl.dt", "simh.dt"):
+            (work / f).unlink(missing_ok=True)
+        extra += ["--dt", str(work / "rtl.dt")]
+        pre += f"attach dt1 {work / 'simh.dt'}\n"
     if printer:
         for f in ("rtl.lpt", "simh.lpt"):
             (work / f).unlink(missing_ok=True)
@@ -146,6 +180,7 @@ def main(argv):
                         str(img), str(sim_script)], check=True)
     r_rows, r_final, r_mem, r_out = run_rtl(img, work, sr, extra)
     s_rows, s_final, s_mem, s_out = run_simh(sim_script, work, sr, maxi, pre)
+    s_tape = s_mem.pop("tape", {})
     ok = True
     if len(s_rows) == 65536 and len(r_rows) > 65536:
         # SIMH keeps the last 64K history entries: align the tails.
@@ -172,6 +207,17 @@ def main(argv):
             print(f"{src.stem}: {len(diff)} memory words differ, first {a:o}: "
                   f"rtl {r_mem.get(a, 0):o} simh {s_mem.get(a, 0):o}")
             ok = False
+    if ok and dtape:
+        rt = (work / "rtl.dt").read_bytes()
+        rw = {k: w for k, w in enumerate(struct.unpack(f"<{len(rt) // 4}I", rt)) if w}
+        sw = s_tape
+        diff = sorted(a for a in set(rw) | set(sw) if rw.get(a, 0) != sw.get(a, 0))
+        if diff:
+            print(f"{src.stem}: {len(diff)} tape words differ, first {diff[0]:o}: "
+                  f"rtl {rw.get(diff[0], 0):o} simh {sw.get(diff[0], 0):o}")
+            ok = False
+        else:
+            print(f"{src.stem}: tape images match ({len(rw)} nonzero words)")
     if ok and printer:
         rl = (work / "rtl.lpt").read_bytes()
         sl = (work / "simh.lpt").read_bytes() if (work / "simh.lpt").exists() else b""

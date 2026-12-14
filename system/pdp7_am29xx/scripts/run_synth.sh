@@ -11,7 +11,7 @@ yosys -p "
     system/pdp7_am29xx/src/microcode/pdp7_uc.sv \
     system/pdp7_am29xx/synth/pdp7_memory_stub.sv \
     system/pdp7_am29xx/src/pdp7_io.sv \
-    system/pdp7_am29xx/src/pdp7_drm.sv system/pdp7_am29xx/src/pdp7_lpt.sv \
+    system/pdp7_am29xx/src/pdp7_drm.sv system/pdp7_am29xx/src/pdp7_lpt.sv system/pdp7_am29xx/src/pdp7_dt.sv \
     system/pdp7_am29xx/src/pdp7_datapath.sv \
     system/pdp7_am29xx/src/pdp7_microseq.sv \
     system/pdp7_am29xx/src/pdp7_am29xx.sv \

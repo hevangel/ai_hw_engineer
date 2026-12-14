@@ -27,7 +27,7 @@ rather than from the RTL author's reading of the handbook.
 | DEC diagnostics | `sh scripts/run_maindec.sh` | PASS: MAINDEC 701 and CONTEST II (table below), 2 min 37 s |
 | Random programs vs SIMH | `sh scripts/run_fuzz.sh 40 2000` | 40 / 40 seeds identical (memory reference, OPR, LAW, EAE mixes) |
 | Keyboard and clock | `python3 scripts/test_io.py` | PASS (functional: SIMH paces both from wall time) |
-| Synthesis | `sh scripts/run_synth.sh` | 11,049 cells (1,294 in the drum control, 765 in the printer control), 360 latch bits (the five slices' A/B latches), `check -assert` clean, Yosys 0.33 |
+| Synthesis | `sh scripts/run_synth.sh` | 63,287 cells (52,235 in the DECtape control, mostly its position and block arithmetic; 1,294 in the drum and 765 in the printer control), 360 latch bits (the five slices' A/B latches), `check -assert` clean, Yosys 0.33 |
 | Front panel | `sh scripts/run_panel.sh`, LOAD DEMO, START, type `hi` | banner, squares table and echo `HI` on the teletype; screenshot in `assets/` |
 | Waveform | `Vpdp7_am29xx --fst work/waveform.fst --fst-cycles 4000` | FST written (28 KB for 4,000 microcycles of the demo) |
 
@@ -41,6 +41,7 @@ rather than from the RTL author's reading of the handbook.
 | `intr` | ION delay, interrupt entry, IORS, teleprinter completion | 1,340 |
 | `tape` | reader (alpha and binary) and punch, timing and output frames | 1,594 (4 punched frames identical) |
 | `lpt` (`--lpt`) | Type 647 initialisation, 1-3 character loads, print / space / both, cancelled print, interrupt, LPSE, IORS | 1,551 (20-byte printout identical) |
+| `dectape` (`--dt`) | Type 550: search, write, reverse search, read-all through a turnaround, read with checksum, interrupt, CAF while moving, MMRS+MMLC in one IOT, IORS, MMEF | 886,327 (the last 65,536 step by step; final state, all memory and the tape identical) |
 | `drum` (`--drm`) | Type 24 write, read back, read under interrupt, read to nonexistent memory, DRCS next sector, IORS | 15,368 (drum images identical) |
 
 | DEC diagnostic (paper tape) | How it runs | Result |
@@ -114,6 +115,16 @@ DEC's diagnostics or by a tool, not by reading the RTL.
    SIMH does even with no file attached, and the later IORS check found the
    printer done bit. A machine without a printer has no control to raise the
    flag, so with no printer fitted devices 65 and 66 now do nothing (A9).
+10. **IOT results are ORed into AC (DECtape).** The first DECtape comparison
+    differed at an MMRS+MMLC IOT without the AC-clear bit: SIMH ends every
+    IOT with `LAC = LAC | iot_data`, so a status read without the clear bit
+    gives AC OR status. The DECtape control, carried over from the PDP-1
+    (where the device result replaces IO), replaced AC. Its result is now
+    ORed in.
+11. **SIMH does not save a written Type 550 tape.** In `pdp18b_dt.c` only the
+    TC02 write path sets the unit's `WRITTEN` flag, so after a Type 550
+    write SIMH's detach leaves the file empty. The oracle reads SIMH's tape
+    buffer with `ex dt1 0-443777` instead of the file.
 
 Two pre-existing problems in the Am2901 folder are unchanged by this work:
 the cascade testbench lint warns UNOPTFLAT on `carry`, and the chip's formal
@@ -122,14 +133,15 @@ properties is rejected). Both behave the same with the original file.
 
 ## Boundaries
 
-* DECtape and the display are not built.
+* The display is not built; DECtape has unit 1 only, without off-reel or
+  write lock.
 * The real-time clock and the keyboard are tested functionally only. SIMH
   runs both from wall time, so there is no exact trace to compare.
 * The real software run is DEC's MAINDEC 701 and CONTEST II diagnostics.
   CONTEST II runs with its reader, punch and teleprinter tests switched off
   (switches 1, 2 and 16 up); MAINDEC 701 starts at 201, after the console
-  lamp checks at 170-200 that need an operator. PDP-7 UNIX and DECsys need
-  peripherals that are not built (DECtape, display).
+  lamp checks at 170-200 that need an operator. PDP-7 UNIX and DECsys have
+  not been run.
 * After CONTEST II's clock test starts, the RTL is judged by the
   diagnostic's own checks, not by SIMH: SIMH has no clock-enable bit in
   IORS and runs its clock from wall time.
