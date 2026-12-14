@@ -10,6 +10,7 @@ yosys -p "
   read_verilog -sv -I system/pdp10_am29xx/src -I system/pdp10_am29xx/src/microcode \
     system/pdp10_am29xx/src/microcode/pdp10_uc.sv \
     system/pdp10_am29xx/synth/pdp10_memory_stub.sv \
+    system/pdp10_am29xx/src/pdp10_rp10.sv \
     system/pdp10_am29xx/src/pdp10_td10.sv \
     system/pdp10_am29xx/src/pdp10_io.sv \
     system/pdp10_am29xx/src/pdp10_datapath.sv \

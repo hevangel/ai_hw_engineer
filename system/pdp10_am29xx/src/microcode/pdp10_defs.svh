@@ -89,6 +89,8 @@
   localparam logic [6:0] CC_UFA = 7'd72;
   localparam logic [6:0] CC_FSC = 7'd73;
   localparam logic [6:0] CC_RDIN = 7'd74;
+  localparam logic [6:0] CC_CHWAIT = 7'd75;
+  localparam logic [6:0] CC_RUNGO = 7'd76;
   localparam logic [2:0] FN_ADD = 3'd0;
   localparam logic [2:0] FN_SUBR = 3'd1;
   localparam logic [2:0] FN_SUBS = 3'd2;

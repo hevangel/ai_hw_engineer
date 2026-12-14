@@ -23,6 +23,8 @@ results are in [the report](../report/final_report.md).
 
 | 14 | Console address switches: ADDRESS BREAK flag and interrupt, ADDRESS STOP, SIMH's modify-read classing (`rmw`) | done |
 
-Not built: disks.
+| 15 | RP10 disk control (DP 250) with eight RP03 drives on a DF10 data channel with its own core port; packs in the host | done |
+
+Not built: other disks and the magnetic tape; no monitor has been run.
 DEC's diagnostics are still loaded from their listings (see the report's
 boundaries).

@@ -7,7 +7,7 @@ Syntax:
     START GO            start address of the image (also END GO)
     TAG: MOVE 1,@X(2)   label, then OP AC,@E(X); AC, @ and (X) are optional
     CONO PI,200         I/O instructions name a device (APR PI TTY PTR PTP
-                        LPT DTC DTS CLK or a number) in place of the AC
+                        LPT DTC DTS DP CLK or a number) in place of the AC
     HALT .              JRST 4, (also JRSTF, JEN)
     XWD L,R             data words; a bare expression is a data word too
     EXP A,B,C
@@ -88,7 +88,7 @@ IOS = {"BLKI": 0, "DATAI": 1, "BLKO": 2, "DATAO": 3, "CONO": 4, "CONI": 5,
 ALIAS = {"HALT": (0o254, 4), "JRSTF": (0o254, 2), "JEN": (0o254, 0o12),
          "JOV": (0o255, 0o10), "JCRY0": (0o255, 4), "JCRY1": (0o255, 2),
          "JCRY": (0o255, 6), "JFOV": (0o255, 1)}
-DEVICES = {"APR": 0, "PI": 4, "PTP": 0o100, "PTR": 0o104, "TTY": 0o120, "CTY": 0o120, "LPT": 0o124, "DTC": 0o320, "DTS": 0o324,
+DEVICES = {"APR": 0, "PI": 4, "PTP": 0o100, "PTR": 0o104, "TTY": 0o120, "CTY": 0o120, "LPT": 0o124, "DTC": 0o320, "DTS": 0o324, "DP": 0o250,
            "CLK": 0o70}
 
 

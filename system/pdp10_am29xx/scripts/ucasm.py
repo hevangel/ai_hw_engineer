@@ -100,6 +100,8 @@ CC = {
     "FOVB": 64, "FNORM": 65, "FHALF": 66, "SC_B8": 67, "SC_FXU": 68,
     "SC_FXU6": 69, "Y_B7": 70, "Y_BIT8": 71, "UFA": 72, "FSC": 73,
     "RDIN": 74,
+    # The RP10's data channel holds core (CHWAIT); running and not held (RUNGO).
+    "CHWAIT": 75, "RUNGO": 76,
 }
 
 FN = {"ADD": 0, "SUBR": 1, "SUBS": 2, "OR": 3, "AND": 4, "NOTRS": 5, "XOR": 6, "XNOR": 7}

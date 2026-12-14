@@ -18,6 +18,7 @@ implementation with its event catch-up fixed; see the report, finding 16).
 | Floating point, all modes | `tests/fp.s` | SIMH | identical |
 | Priority interrupt, CTY output | `tests/pi.s` | SIMH | identical over 14,328 instructions |
 | Paper tape and READ IN | `tests/ptape.s` on a tape from `mkptape.py`, `oracle.py --readin` | SIMH `boot ptr` | identical over 134,865 instructions, punched tapes identical |
+| RP10 disk | `tests/dpk.s` on a pack from `mkdisk.py`, `oracle.py --dp`, `--memk 64` | SIMH `attach dpa0` | identical over 20,918 instructions, pack images identical |
 | DECtape | `tests/dtape.s` on a tape from `mkdtape.py`, `oracle.py --dt` | SIMH `attach dt0` | identical over 151,365 instructions, tape images identical |
 | Line printer | `tests/lpt.s`, `oracle.py --lpt` | SIMH `attach lpt` | identical, printed files identical byte for byte |
 | Console address switches | `tests/abrk.s`, `oracle.py --as 2000 --acond C [--cont N]`: break on data fetch (11), write (05), instruction fetch (21); stop on fetch and write (26, 20 continues) and on data fetch (12, 14 continues) | SIMH `dep as`, `dep acond` | identical; the break log classifies 25 kinds of reference as SIMH does |

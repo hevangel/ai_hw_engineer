@@ -34,6 +34,13 @@ for c in 11 05 21; do
 done
 $O "$SYSTEM/tests/abrk.s" --as 2000 --acond 26 --cont 20 | tail -1 | tee /dev/stderr | grep -q PASS
 $O "$SYSTEM/tests/abrk.s" --as 2000 --acond 12 --cont 14 | tail -1 | tee /dev/stderr | grep -q PASS
+# RP10 disk on the DF10 channel, an RP03 pack on drive 0: seeks, transfers
+# from channel programs, the error conditions and missing core (64K); the
+# pack images are compared too.
+python3 "$SYSTEM/scripts/mkdisk.py" "$SYSTEM/work/dpk.dp" >/dev/null
+$O "$SYSTEM/tests/dpk.s" --dp "$SYSTEM/work/dpk.dp" --memk 64 --check 100-101 \
+  --check 3000-3177 --check 4000-4377 --check 5000-6777 --max 25000 | tail -1 \
+  | tee /dev/stderr | grep -q PASS
 sh "$SYSTEM/scripts/run_diags.sh"
 sh "$SYSTEM/scripts/run_fuzz.sh" 200 400
 sh "$SYSTEM/scripts/run_synth.sh"

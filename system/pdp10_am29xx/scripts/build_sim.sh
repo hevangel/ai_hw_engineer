@@ -13,6 +13,7 @@ verilator --cc --exe --build -O2 \
     --top-module pdp10_am29xx --Mdir "$OBJ" \
     "$SYSTEM/src/microcode/pdp10_uc.sv" \
     "$SYSTEM/src/pdp10_memory.sv" \
+    "$SYSTEM/src/pdp10_rp10.sv" \
     "$SYSTEM/src/pdp10_td10.sv" \
     "$SYSTEM/src/pdp10_io.sv" \
     "$SYSTEM/src/pdp10_datapath.sv" \

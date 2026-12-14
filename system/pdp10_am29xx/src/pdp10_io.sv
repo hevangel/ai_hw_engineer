@@ -5,6 +5,8 @@
 //   120 CTY  console teletype (SIMH kx10_cty.c)
 //   124 LPT  LP10 line printer controller (SIMH kx10_lp.c); the printer
 //            mechanism (columns, line and page formatting) is the host's
+//   250      RP10 disk control on a DF10 data channel (pdp10_rp10.sv,
+//            SIMH kx10_dp.c, kx10_df.c)
 //   320/324  TD10 DECtape control (pdp10_td10.sv, SIMH kx10_dt.c)
 //
 // Device numbers are the 7-bit field of an I/O instruction (bits 3-9), i.e.
@@ -66,6 +68,19 @@ module pdp10_io #(
     output logic        dt_wr_o,
     output logic [19:0] dt_wr_addr_o,
     output logic [35:0] dt_wr_data_o,
+    input  logic [7:0]  dp_att_i,       // RP03 drives with a pack
+    input  logic [7:0]  dp_wprt_i,      // write-protected drives
+    output logic [26:0] dp_rd_addr_o,   // {drive, word} to read
+    input  logic [35:0] dp_rd_data_i,   // that word, a cycle later
+    output logic        dp_wr_o,
+    output logic [26:0] dp_wr_addr_o,
+    output logic [35:0] dp_wr_data_o,
+    output logic [17:0] ch_addr_o,      // DF10 core port
+    input  logic [35:0] ch_rdata_i,
+    output logic        ch_we_o,
+    output logic [35:0] ch_wdata_o,
+    input  logic [18:0] mem_size_i,
+    output logic        ch_busy_o,      // the channel holds the processor
     input  logic        tty_fast_i,     // front panel: 100-count teletype
     input  logic [1:0]  count_i,
     input  logic        evchk_i         // a tick word: SIMH's event check
@@ -122,6 +137,18 @@ module pdp10_io #(
   logic [35:0] dt_rdata;
   logic        dt_sel, dt_keep, dt_firq, dt_dirq;
   logic [2:0]  dt_flvl, dt_dlvl;
+  logic [35:0] dp_rdata;
+  logic        dp_sel, dp_irq;
+  logic [2:0]  dp_lvl;
+  pdp10_rp10 rp10 (
+      .clk_i(clk_i), .rst_n_i(rst_n_i), .op_i(op_i), .dev_i(dev_i), .wdata_i(wdata_i),
+      .rdata_o(dp_rdata), .sel_o(dp_sel), .irq_o(dp_irq), .lvl_o(dp_lvl),
+      .att_i(dp_att_i), .wprt_i(dp_wprt_i), .rd_addr_o(dp_rd_addr_o), .rd_data_i(dp_rd_data_i),
+      .wr_o(dp_wr_o), .wr_addr_o(dp_wr_addr_o), .wr_data_o(dp_wr_data_o),
+      .ch_addr_o(ch_addr_o), .ch_rdata_i(ch_rdata_i), .ch_we_o(ch_we_o), .ch_wdata_o(ch_wdata_o),
+      .mem_size_i(mem_size_i), .now_i(now_q), .count_i(count_i), .evchk_i(evchk_i),
+      .busy_o(ch_busy_o));
+
   pdp10_td10 td10 (
       .clk_i(clk_i), .rst_n_i(rst_n_i), .op_i(op_i), .dev_i(dev_i), .wdata_i(wdata_i),
       .rdata_o(dt_rdata), .sel_o(dt_sel), .rkeep_o(dt_keep),
@@ -143,6 +170,8 @@ module pdp10_io #(
     end else if (dt_sel) begin
       rdata_o = dt_rdata;
       rkeep_o = dt_keep;
+    end else if (dp_sel) begin
+      rdata_o = dp_rdata;
     end else if (ptr) begin
       if (op_i == IOF_DATAI) begin
         if (pr_st[3]) rdata_o = pr_word;
@@ -159,6 +188,7 @@ module pdp10_io #(
     if (lp_irq && lp_lvl != 3'd0) pi_o[7 - lp_lvl] = 1'b1;
     if (dt_firq && dt_flvl != 3'd0) pi_o[7 - dt_flvl] = 1'b1;
     if (dt_dirq && dt_dlvl != 3'd0) pi_o[7 - dt_dlvl] = 1'b1;
+    if (dp_irq && dp_lvl != 3'd0) pi_o[7 - dp_lvl] = 1'b1;
   end
 
 

@@ -1,7 +1,7 @@
 # Verification report — PDP-10 (KA10) Am29xx reconstruction
 
 Date: 2026-12-10, DEC diagnostics added 2026-12-12, paper tape, READ IN, the
-line printer, DECtape and the console address switches added 2026-12-14. Issue [hevangel/ai_engineer#469](https://github.com/hevangel/ai_engineer/issues/469).
+line printer, DECtape, the console address switches and the RP10 disk added 2026-12-14. Issue [hevangel/ai_engineer#469](https://github.com/hevangel/ai_engineer/issues/469).
 
 ## Reference
 
@@ -27,7 +27,9 @@ result in this report.
   byte;
 * with `--lpt`, the printed files are compared byte for byte;
 * with `--dt TAPE`, both machines mount a copy of the DECtape image on unit
-  0, and the images are compared byte for byte after the run.
+  0, and the images are compared byte for byte after the run;
+* with `--dp DISK`, both machines mount a copy of the RP03 pack image on
+  RP10 drive 0, and the packs are compared byte for byte after the run.
 
 The second reference is DEC's own **KA10 processor diagnostics**
 (MAINDEC-10-DAKAA..DAKDB, January 1977, from the KLAD pack hosted at
@@ -50,7 +52,7 @@ Subroutine Program (MAINDEC-10-DDQDA, SUBRTN), loaded the same way.
 | Random mixed programs vs SIMH | all groups, 300 instructions, seeds 1-20 | 20 / 20 identical |
 | DEC KA10 diagnostics | `sh scripts/run_diags.sh` | 21 / 21 PASS in 2 min 59 s (table below) |
 | Mutation check | JFFO of zero made to store ones in AC+1 | DAKAM reports `C(AC+1) FAILED`, fault AM30101; microcode restored |
-| Synthesis | `sh scripts/run_synth.sh` | 34,522 cells (the TD10 control is about a third), 648 latch bits (the nine slices' A/B latches), `check` clean, Yosys 0.33 |
+| Synthesis | `sh scripts/run_synth.sh` | 63,377 cells (the RP10 with its eight drives' state is 28,489 of them, the TD10 9,269), 648 latch bits (the nine slices' A/B latches), `check` clean, Yosys 0.33 |
 | Front panel | `sh scripts/run_panel.sh`, LOAD DEMO, START, type `hi` | banner, 1!..12!, H(10) × 1000 = 2928 and the echo on the teletype |
 | Waveform | `Vpdp10_am29xx --fst work/waveform.fst --fst-cycles 4000` | FST written |
 
@@ -65,6 +67,7 @@ Subroutine Program (MAINDEC-10-DDQDA, SUBRTN), loaded the same way.
 | `ptape` (`--readin`) | READ IN from a RIM10 tape; reader ASCII polled, binary by BLKI on channel 2 with the pointer counting out; punch ASCII and binary; reading past the end of the tape; DATAI with DONE clear | 134,865 |
 | `dtape` (`--dt`) | TD10 with a TU55 on unit 0: forward search with the block numbers by interrupt, READ of a block by BLKI, WRITE DATA of the next by BLKO, stop, reverse READ of a part block, job-done interrupts, select of a unit with no tape (ILLEGAL, SELECT ERROR), DATAI DTS | 151,365 |
 | `abrk` (`--as 2000 --acond C`) | console address switches at 2000: ADDRESS BREAK on data fetch, write and instruction fetch, each logging 25 kinds of reference (MOVE/MOVEM/ADD/ADDM, AOS, SKIP, EXCH, HRRM, HLL, TDNE, indirect and indexed, XCT, JRST, ILDB/LDB/IBP/DPB, PUSH/POP, BLT, MOVES, FADM, CONI) and taking the flag as an APR interrupt; ADDRESS STOP on fetch and write (20 stops continued) and on data fetch (14) | 260 / 260 / 251 / 241 / 150 |
+| `dpk` (`--dp`, `--memk 64`) | RP10 with an RP03 on drive 0, every operation ending in an interrupt on channel 4 that logs CONI and DATAI: attention at start, seek, write of 192 words from a channel program with a jump (a short sector zero-filled), read back with 8 words skipped, search error, sector error, a drive with no pack, DATAO while busy, stop by CONO, control word stored by CONO, missing core (NXM), recalibrate, a seek past cylinder 256, read and write across the end of the cylinder, read of sector 0, write header refused, no-op | 20,918 |
 | `lpt` (`--lpt`) | LP10: clear, polled DATAO, tabs, CR/LF, form feed, DEL escape, a line past 132 columns, the vertical skip codes, DATAO while busy, clear mid-line, output by interrupt on channel 3 started by CONO with DONE set | 2,489 |
 
 The random generator (`scripts/gen_fuzz.py`) draws from eleven instruction
@@ -225,8 +228,10 @@ Found while adding the peripherals (post-mortem in
 
 * Devices: APR, PI, the console teletype, the paper-tape reader and punch
   (with READ IN), the LP10 line printer and the TD10 DECtape control with
-  eight transports, and the console address switches. Disks are not built, so DEC's diagnostics are loaded directly into memory from their
-  listings rather than read in from tape, and no monitor has been run.
+  eight transports, the RP10 disk control with eight RP03 drives on a DF10
+  channel, and the console address switches. No monitor has been run, and
+  DEC's diagnostics are still loaded directly into memory from their
+  listings rather than read in from tape or disk.
 * The printer mechanism (132 columns, the 66-line form, the carriage-control
   codes) is modelled in the host bench, as SIMH models it in `lpt_svc`; the
   RTL is the LP10 controller and hands over seven-bit characters.

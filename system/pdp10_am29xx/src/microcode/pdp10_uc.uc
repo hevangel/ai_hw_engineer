@@ -25,14 +25,16 @@ EALOOP: seq=CJP cc=IDX next=EAX
 ; end-of-instruction tick): a device completion falls due only on a tick
 ; word, and the interrupt check two words later sees what it raised.
 EA2:    cnt=TICK
-        nop
+; The word after a tick waits while the RP10's data channel finishes a
+; service that falls due at the tick (it holds core; pdp10_rp10.sv).
+EAW:    seq=CJP cc=CHWAIT next=EAW
         seq=CJP cc=PI_RQ next=STPI
 DISP:   trace d=FMAC b=BR dest=RAMF misc=DISP disp=MAP seq=JMAP
 EAX:    d=IMMR imm=0o777777 fn=AND src=DA a=AR b=AR dest=RAMF
         d=FMX src=DA a=AR b=AR dest=RAMF eaop=LOAD ma=Y seq=CJP cc=IND cc_inv next=EA2
 EAI:    d=MEM b=AR dest=RAMF eaop=CAP cnt=MEM
         cnt=TICK
-        nop
+EIW:    seq=CJP cc=CHWAIT next=EIW
         seq=CJP cc=PI_RQ cc_inv next=EALOOP
 STPI:   pi=START
         ma=PIVEC seq=CJP cc=TRUE next=FETCHM
@@ -51,20 +53,26 @@ LAST:   pc=INCNP seq=CJP cc=PI_CYCLE next=LPI
 ; The end-of-instruction tick is SIMH's loop top: an address stop set
 ; during the instruction halts the machine here (misc=ASTOP).
 LEND:   cnt=TICK misc=ASTOP seq=CJP cc=PI_RESTORE next=LRST
-        seq=CJP cc=TRUE next=IDLE
-LRST:   pi=RESTORE seq=CJP cc=TRUE next=IDLE
+LEW:    seq=CJP cc=CHWAIT cc_inv next=IDLE
+        seq=CJP cc=TRUE next=LEW
+LRST:   pi=RESTORE seq=CJP cc=CHWAIT cc_inv next=IDLE
+        seq=CJP cc=TRUE next=LEW
 ; LASTX: next instruction comes from MA without loading PC (UUO, XCT).
 LASTX:  pc=INCNP seq=CJP cc=PI_CYCLE next=LPI
-        cnt=TICK seq=CJP cc=PI_RESTORE cc_inv next=FETCHM
-        pi=RESTORE seq=CJP cc=TRUE next=FETCHM
+        cnt=TICK seq=CJP cc=PI_RESTORE next=LXR
+LXW:    seq=CJP cc=CHWAIT cc_inv next=FETCHM
+        seq=CJP cc=TRUE next=LXW
+LXR:    pi=RESTORE seq=CJP cc=CHWAIT cc_inv next=FETCHM
+        seq=CJP cc=TRUE next=LXW
 ; LASTB: byte pointer pass two; AR holds the pointer word.
 LASTB:  seq=CJP cc=PI_CYCLE next=LPI
         cnt=TICK misc=ASTOP seq=CJP cc=PI_RESTORE cc_inv next=LB1
         pi=RESTORE
 ; An address stop after pass one halts with PC at the byte instruction
 ; and BYTI set, so CONTINUE runs pass two.
-LB1:    src=ZA a=AR seq=CJP cc=RUN next=LB2
-        seq=CJP cc=TRUE next=IDLE
+LB1:    src=ZA a=AR seq=CJP cc=RUNGO next=LB2
+        seq=CJP cc=RUN cc_inv next=IDLE
+        seq=CJP cc=TRUE next=LB1
 LB2:    d=YP b=AR dest=RAMF eaop=CAP seq=CJP cc=TRUE next=EALOOP
 
 ; Interrupt-cycle end (SIMH "last:" with pi_cycle set).

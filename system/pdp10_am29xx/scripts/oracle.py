@@ -10,12 +10,15 @@ A .s source is assembled first with scripts/pdp10asm.py.
 
 Usage: SIMH_PDP10=<pdp10-ka> python3 scripts/oracle.py FILE [--max N]
            [--check LO-HI] [--sw N] [--memk K] [--quiet] [--readin TAPE]
-           [--lpt] [--dt TAPE] [--as ADDR --acond C] [--cont N]
+           [--lpt] [--dt TAPE] [--dp DISK] [--as ADDR --acond C] [--cont N]
 
 --readin TAPE starts both machines with the console READ IN key from the
 paper tape TAPE (SIMH "boot ptr", which runs to the HALT) instead of
 depositing the image; the image then only names the ranges to check. The
 paper-tape punch output of the two runs must be identical.
+
+--dp DISK mounts a copy of the RP03 pack image DISK (SIMH disk format) on
+RP10 unit 0 of each machine; the two packs must be identical afterwards.
 
 --as ADDR --acond C set the console address switches and the address
 condition switches (SIMH's AS and ACOND registers); --cont N continues both
@@ -70,6 +73,7 @@ def ranges_of(words, extra):
 
 LPT = False
 DT = None          # DECtape image mounted on unit 0 (a copy per machine)
+DP = None          # RP03 disk pack on RP10 unit 0 (a copy per machine)
 AS = None          # (address switches, address condition switches)
 CONT = 0           # stops to continue from
 
@@ -84,6 +88,9 @@ def run_rtl(img, work, maxi, sw, tape=None):
     if DT:
         shutil.copyfile(DT, work / "rtl.dt")
         src += ["--dt", f"0:{work / 'rtl.dt'}"]
+    if DP:
+        shutil.copyfile(DP, work / "rtl.dp")
+        src += ["--dp", f"0:{work / 'rtl.dp'}"]
     if AS:
         src += ["--as", f"{AS[0]:o}", "--acond", f"{AS[1]:o}"]
     if CONT:
@@ -123,6 +130,9 @@ def run_simh(words, start, work, maxi, sw, ranges, tape=None):
     if DT:
         shutil.copyfile(DT, work / "simh.dt")
         lines.append(f"attach dt0 {work / 'simh.dt'}")
+    if DP:
+        shutil.copyfile(DP, work / "simh.dp")
+        lines.append(f"attach dpa0 {work / 'simh.dp'}")
     if tape:
         punch = work / "simh.ptp"
         punch.unlink(missing_ok=True)
@@ -141,6 +151,8 @@ def run_simh(words, start, work, maxi, sw, ranges, tape=None):
         lines.append("detach lpt")
     if DT:
         lines.append("detach dt0")
+    if DP:
+        lines.append("detach dpa0")
     lines.append("show cpu history")
     lines.append("ex pc")
     lines.append("ex flags")
@@ -231,6 +243,14 @@ def compare(img, maxi=20000, sw=0, extra=None, quiet=False, tape=None):
                      min(len(rp), len(sp)))
             errors.append(f"DECtape image differs at byte {k} (block {k // 1024}, "
                           f"word {(k % 1024) // 8}; lengths {len(rp)}/{len(sp)})")
+    if not errors and DP:
+        rp = (work / "rtl.dp").read_bytes()
+        sp = (work / "simh.dp").read_bytes()
+        if rp != sp:
+            k = next((j for j in range(min(len(rp), len(sp))) if rp[j] != sp[j]),
+                     min(len(rp), len(sp)))
+            errors.append(f"disk pack differs at byte {k} (sector {k // 1024}, "
+                          f"word {(k % 1024) // 8}; lengths {len(rp)}/{len(sp)})")
     if not errors and len(rrows) != len(srows):
         errors.append(f"trace length rtl={len(rrows)} simh={len(srows)}")
     if not errors:
@@ -274,6 +294,9 @@ def main(argv):
         elif argv[i] == "--dt":
             global DT
             DT = Path(argv[i + 1]).resolve(); i += 2
+        elif argv[i] == "--dp":
+            global DP
+            DP = Path(argv[i + 1]).resolve(); i += 2
         elif argv[i] == "--as":
             global AS
             if i + 3 >= len(argv) or argv[i + 2] != "--acond":

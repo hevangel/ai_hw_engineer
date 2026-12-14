@@ -51,6 +51,13 @@ module pdp10_am29xx (
     output logic        dt_wr_o,       // DECtape word write
     output logic [19:0] dt_wr_addr_o,
     output logic [35:0] dt_wr_data_o,
+    input  logic [7:0]  dp_att_i,      // RP03 drives with a pack mounted
+    input  logic [7:0]  dp_wprt_i,     // write-protected drives
+    output logic [26:0] dp_rd_addr_o,  // disk word to read: {drive, word}
+    input  logic [35:0] dp_rd_data_i,  // that word, one cycle later
+    output logic        dp_wr_o,       // disk word write
+    output logic [26:0] dp_wr_addr_o,
+    output logic [35:0] dp_wr_data_o,
     // Architectural state for the panel and the oracle.
     output logic [17:0] pc_o,
     output logic [35:0] ir_o,
@@ -245,6 +252,11 @@ module pdp10_am29xx (
   end
 
   logic [35:0] host_mem_rdata;
+  // The RP10's DF10 data channel: its own core port, and it holds the
+  // processor (CC_CHWAIT) while a service references core.
+  logic [17:0] ch_addr;
+  logic [35:0] ch_wdata, ch_rdata;
+  logic        ch_we, ch_busy;
   pdp10_memory memory (
       .clk_i(clk_i),
       .cpu_addr_i(phys),
@@ -254,7 +266,11 @@ module pdp10_am29xx (
       .host_addr_i(host_addr_i),
       .host_wdata_i(host_wdata_i),
       .host_we_i(host_we_i && host_addr_i >= 18'o20),
-      .host_rdata_o(host_mem_rdata)
+      .host_rdata_o(host_mem_rdata),
+      .ch_addr_i(ch_addr),
+      .ch_wdata_i(ch_wdata),
+      .ch_we_i(ch_we),
+      .ch_rdata_o(ch_rdata)
   );
   assign host_rdata_o = (host_addr_i < 18'o20) ? fm[host_addr_i[3:0]] : host_mem_rdata;
 
@@ -330,6 +346,19 @@ module pdp10_am29xx (
       .dt_wr_o(dt_wr_o),
       .dt_wr_addr_o(dt_wr_addr_o),
       .dt_wr_data_o(dt_wr_data_o),
+      .dp_att_i(dp_att_i),
+      .dp_wprt_i(dp_wprt_i),
+      .dp_rd_addr_o(dp_rd_addr_o),
+      .dp_rd_data_i(dp_rd_data_i),
+      .dp_wr_o(dp_wr_o),
+      .dp_wr_addr_o(dp_wr_addr_o),
+      .dp_wr_data_o(dp_wr_data_o),
+      .ch_addr_o(ch_addr),
+      .ch_rdata_i(ch_rdata),
+      .ch_we_o(ch_we),
+      .ch_wdata_o(ch_wdata),
+      .mem_size_i(mem_size_i),
+      .ch_busy_o(ch_busy),
       .tty_fast_i(tty_fast_i),
       .count_i((uc.cnt == CNT_TICK) ? 2'd1 :
                (fm_sel ? 2'd0 : ((uc.cnt == CNT_MEM) ? 2'd1 : ((uc.cnt == CNT_MEM2) ? 2'd2 : 2'd0)))),
@@ -452,6 +481,8 @@ module pdp10_am29xx (
       CC_IOI:        cond = (opcode[8:6] == 3'd7);
       CC_F2:         cond = f2_q;
       CC_RUN:        cond = !halted_q;
+      CC_CHWAIT:     cond = ch_busy;
+      CC_RUNGO:      cond = !halted_q && !ch_busy;
       CC_RDIN:       cond = rdin_q;
       CC_INST_FETCH: cond = inst_fetch_q;
       CC_Y_SIGNDIFF: cond = y_q[35] != y_q[34];

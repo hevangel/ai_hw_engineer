@@ -3,7 +3,7 @@
 // Batch mode:
 //   Vpdp10_am29xx --image FILE [--trace FILE] [--max-micro N] [--sw N] [--memk K]
 //                [--memout FILE] [--tape FILE] [--punch FILE] [--tty FILE] [--readin]
-//                [--lpt FILE] [--dt U:FILE]...
+//                [--lpt FILE] [--dt U:FILE]... [--dp U:FILE]...
 //                [--as ADDR --acond C] [--cont N]
 //                [--kbd TEXT] [--kbd-every N] [--tick-every N]
 //                [--fst FILE [--fst-cycles N]]
@@ -138,12 +138,53 @@ struct DecTape {
   }
 };
 
+// A disk pack on an RP03 drive, as SIMH's disk image ("SIMH" format): one
+// little-endian 64-bit word per 36-bit word, sector after sector (128
+// words, 10 sectors per surface, 20 surfaces per cylinder). Words past the
+// end of the file read as zero; a write extends the file to the end of its
+// sector, as SIMH writes whole sectors. Written back on exit if written.
+struct DiskPack {
+  std::string path;
+  std::vector<uint64_t> w;
+  bool mounted = false, written = false;
+
+  bool mount(const std::string &p) {
+    path = p;
+    w.clear();
+    FILE *f = std::fopen(p.c_str(), "rb");
+    if (!f) return false;
+    uint64_t v;
+    while (std::fread(&v, sizeof v, 1, f) == 1) w.push_back(v);
+    std::fclose(f);
+    mounted = true;
+    return true;
+  }
+  uint64_t read(unsigned a) const {
+    return (mounted && a < w.size()) ? (w[a] & 0777777777777ULL) : 0;
+  }
+  void write(unsigned a, uint64_t v) {
+    if (!mounted) return;
+    size_t end = ((size_t)a / 128 + 1) * 128;
+    if (w.size() < end) w.resize(end, 0);
+    w[a] = v & 0777777777777ULL;
+    written = true;
+  }
+  void flush() {
+    if (!mounted || !written) return;
+    FILE *f = std::fopen(path.c_str(), "r+b");
+    if (!f) { std::perror(path.c_str()); return; }
+    std::fwrite(w.data(), sizeof(uint64_t), w.size(), f);
+    std::fclose(f);
+  }
+};
+
 struct Machine {
   VerilatedContext *ctx = nullptr;
   Vpdp10_am29xx *top = nullptr;
   std::deque<unsigned> keys;
   Printer lpt;
   DecTape dt[8];
+  DiskPack dp[8];
   std::vector<unsigned char> tape;
   std::string tty_out;
   FILE *ftr = nullptr, *fpu = nullptr, *ftt = nullptr;
@@ -231,6 +272,8 @@ struct Machine {
     {
       unsigned a = top->dt_rd_addr_o;
       top->dt_rd_data_i = dt[(a >> 17) & 7].read(a & 0377777);
+      unsigned d = top->dp_rd_addr_o;
+      top->dp_rd_data_i = dp[(d >> 24) & 7].read(d & 077777777);
     }
     top->kbd_valid_i = !keys.empty() && (kbd_every == 0 || insts >= last_key + kbd_every);
     top->kbd_data_i = keys.empty() ? 0 : keys.front();
@@ -242,6 +285,10 @@ struct Machine {
     if (top->dt_wr_o) {
       unsigned a = top->dt_wr_addr_o;
       dt[(a >> 17) & 7].write(a & 0377777, top->dt_wr_data_o);
+    }
+    if (top->dp_wr_o) {
+      unsigned a = top->dp_wr_addr_o;
+      dp[(a >> 24) & 7].write(a & 077777777, top->dp_wr_data_o);
     }
     if (top->lpt_clr_o) lpt.clear();
     if (top->lpt_stb_o) lpt.put((char)top->lpt_data_o);
@@ -416,6 +463,14 @@ int main(int argc, char **argv) {
         return 2;
       }
     }
+    else if (a == "--dp") {
+      std::string v = next();
+      unsigned u = v.size() > 2 && v[1] == ':' ? (unsigned)(v[0] - '0') : 8;
+      if (u > 7 || !m.dp[u].mount(v.substr(2))) {
+        std::fprintf(stderr, "--dp U:FILE: cannot mount %s\n", v.c_str());
+        return 2;
+      }
+    }
     else if (a == "--tty") tty_path = next();
     else if (a == "--kbd") kbd = next();
     else if (a == "--kbd-every") m.kbd_every = std::strtoul(next().c_str(), nullptr, 0);
@@ -474,6 +529,10 @@ int main(int argc, char **argv) {
     unsigned att = 0;
     for (int u = 0; u < 8; u++) if (m.dt[u].mounted) att |= 1u << u;
     m.top->dt_att_i = att;
+    att = 0;
+    for (int u = 0; u < 8; u++) if (m.dp[u].mounted) att |= 1u << u;
+    m.top->dp_att_i = att;
+    m.top->dp_wprt_i = 0;
   }
   m.top->rst_n_i = 1;
   if (readin) {
@@ -514,6 +573,7 @@ int main(int argc, char **argv) {
   if (m.fpu) std::fclose(m.fpu);
   if (m.lpt.f) std::fclose(m.lpt.f);
   for (auto &t : m.dt) t.flush();
+  for (auto &d : m.dp) d.flush();
   if (m.ftt) std::fclose(m.ftt);
   delete m.top;
   delete m.ctx;

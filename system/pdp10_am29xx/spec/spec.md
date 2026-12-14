@@ -10,10 +10,11 @@
   system, the APR, the console teletype (CTY, device 120), the paper-tape
   punch (PTP, 100) and reader (PTR, 104) with the console READ IN key, and
   the LP10 line printer controller (LPT, 124), and the TD10 DECtape control
-  (DTC 320, DTS 324) with eight TU55/TU56 transports, and the console
-  address switches with ADDRESS BREAK and ADDRESS STOP.
+  (DTC 320, DTS 324) with eight TU55/TU56 transports, the RP10 disk
+  control (DP 250) with eight RP03 drives on a DF10 data channel, and the
+  console address switches with ADDRESS BREAK and ADDRESS STOP.
 * Behavioural reference: SIMH 4 `PDP10-KA` (`kx10_cpu.c` with `KA=1`,
-  `kx10_cty.c`, `kx10_pt.c`, `kx10_lp.c`, `kx10_dt.c`), at the commit pinned in
+  `kx10_cty.c`, `kx10_pt.c`, `kx10_lp.c`, `kx10_dt.c`, `kx10_dp.c`, `kx10_df.c`), at the commit pinned in
   `scripts/build_simh_oracle.sh` with its event-queue patch (A12). Where SIMH and DEC documentation could differ, SIMH is the
   contract because it is the oracle the tests run against. SIMH's quirks are
   reproduced where the tests can reach them and listed in the report.
@@ -101,6 +102,18 @@
   IBP/ILDB/IDPB, the byte word of DPB/IDPB): microcode field `rmw`. The stop
   is taken at the end-of-instruction tick (`misc=ASTOP`), SIMH's loop top,
   including after the first pass of ILDB/IDPB (A19).
+* RP10 disk (`pdp10_rp10.sv`, device 250): CONO/CONI/DATAO/DATAI as SIMH's
+  `dp_devio`, the drive service as `dp_svc` (seek, recalibrate, read, write,
+  write header, clear, no-op), and the DF10 channel as `kx10_df.c`: the
+  channel program at the initial control word address (ICWA) from DATAO,
+  IOWD words (address 0 skips the words), jumps, the final control word
+  stored at ICWA+1, and a missing-core reference (NXM, CONI bit 12 on the
+  first fetch of a word). The DF10 has its own core port (A20). Drives are
+  RP03s (406 cylinders, 20 surfaces, 10 sectors of 128 words) whose packs
+  are host images in SIMH's format. Timing is SIMH's: 150 counts from
+  DATAO, 50 to a sector's first word, 25 per word, and SIMH's stepped seek
+  times. A service that references core holds the processor in the word
+  after the tick (`cc=CHWAIT`) until the channel finishes (A21).
 
 ## 4. Assumption ledger
 
@@ -124,4 +137,6 @@
 | A17 | DECtape transports that fall due at the same event check run lowest unit first (SIMH: queue order); two run within the check, a third at the next tick. |
 | A18 | DECtape write lock and the mark track are not modelled (SIMH keeps only data words and does not check the write-lock switch in its service routine). |
 | A19 | The address stop is taken at the normal end-of-instruction tick and at the tick after ILDB/IDPB's first pass (SIMH's loop top). ASSUMPTION: a stop set by a UUO's write of 40, or by an interrupt instruction that goes straight on to the next fetch, waits for the next of those ticks; these paths are not compared with SIMH. As SIMH (which clears BYF5 on every start), continuing after a stop between ILDB's passes re-reads the pointer, so a data-fetch stop on the pointer repeats (compared). |
+| A20 | The DF10 data channel has its own port on core (KA10 core memories had several ports, one of which a data channel used), so channel references never contend with the processor's. Only the first RP10 (250) is built; SIMH's second control (254) has no drives in its default configuration. Write protection (`wprt_i`) is tied off by the bench, as SIMH's unit has no write-lock switch in this path. |
+| A21 | ASSUMPTION: a drive service that falls due at a tick runs in full before the processor's next microword (the processor waits while `busy_o`), so it is one step as in SIMH's event loop rather than interleaved with the processor as a real DF10 would be. Drives due at the same check run in unit order (SIMH: queue order). The READ IN words do not wait (no drive can be started before the read-in program runs). |
 | A16 | The printer mechanism (columns, form, carriage control) is in the host bench, as SIMH formats in software; the LP10 controller and its status, interrupts and timing are in the RTL. The printer reports 96-character (C96) and no 128-character set. |
