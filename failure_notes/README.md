@@ -26,6 +26,10 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-14 - PDP-8 TC08: units test passed while its last read never ran](2026-12-14-pdp8-tc08-units-test-ran-to-tape-end.md)
+  A search for block 2 from rest could never succeed (acceleration passes
+  blocks 0-2); RTL and SIMH ran to the tape end alike, so the comparison
+  passed. Device tests now require the halt at the program's final HLT.
 - [2026-12-14 - PDP-10 KA10: a misdiagnosed SIMH flake and DATAO one count early](2026-12-14-pdp10-device-timing-oracle.md)
   A retry loop absorbed SIMH's late-event catch-up bug and hid a DATAO
   timing fault until the paper tape and LP10 tests exposed both; the oracle

@@ -118,7 +118,7 @@ iw,	lac iflag
 	mmef
 	skp
 	hlt
-	hlt
+end,	hlt
 hand,	dac sav		/ interrupts stay off after the first
 	mmrd
 	dac iblk

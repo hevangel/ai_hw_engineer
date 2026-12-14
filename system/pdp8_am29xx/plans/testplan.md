@@ -46,7 +46,7 @@ fails the test).
 | --- | --- |
 | `test_periph8.py` | line printer, clock, RX8E, RK8E, TM8E |
 | `test_dt8.py` | TC08 unit 0: search, write, reverse read, read-all; memory, tape image and per-wait poll counts |
-| `test_dt8_units.py` | TC08 units 0-2 with distinct images: unit select, deselect at speed running unit 1 off the reel, select errors for a detached, write-locked and unattached unit; memory, three tape images and SIMH's detach of unit 1 |
+| `test_dt8_units.py` | TC08 units 0-2 with distinct images: unit select, deselect at speed running unit 1 off the reel, select errors for a detached, write-locked and unattached unit, CAF with two units moving; halt at the final HLT, memory, three tape images and SIMH's detach of unit 1 |
 
 ## 5. Build gates
 

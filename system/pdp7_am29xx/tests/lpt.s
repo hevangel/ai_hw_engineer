@@ -60,7 +60,7 @@ w,	lac flag
 	hlt
 	iors
 	dac st2
-	hlt
+end,	hlt
 hand,	dac sav
 	lpcf
 	isz flag

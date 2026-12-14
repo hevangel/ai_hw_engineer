@@ -42,12 +42,12 @@ established ([chip profile](../../design/amd_am29xx/amd_am2910/README.md)).
 | RX8E / RX01 floppy | 075 | disk image and memory vs SIMH |
 | RK8E / RK05 disk (DMA) | 074 | disk image and memory vs SIMH |
 | TM8E / TU10 tape (one drive) | 070-072 | tape image and memory vs SIMH |
-| TC08 / TU56 DECtape (units 0-7, 12b format) | 076-077 | search, write, reverse read, read-all with headers and checksum; memory, tape image and per-wait poll counts (instruction-level timing) vs SIMH (`test_dt8.py`); unit select, a deselected tape running off the reel, write lock and unattached units vs SIMH (`test_dt8_units.py`) |
+| TC08 / TU56 DECtape (units 0-7, 12b format) | 076-077 | search, write, reverse read, read-all with headers and checksum; memory, tape image and per-wait poll counts (instruction-level timing) vs SIMH (`test_dt8.py`); unit select, a deselected tape running off the reel, write lock, unattached units and CAF decelerating every moving unit vs SIMH (`test_dt8_units.py`) |
 
 Run with `TB=work/obj_new/Vtb_top python3 scripts/test_periph8.py` (and `scripts/test_dt8.py`) after `. work/env.sh`.
 TC08 timing uses SIMH's time base, one tick per instruction; a due tape event holds the
 processor at its instruction-boundary test while the data-break cycles (7754/7755) run.
-Simplifications: TC08 CAF is not modelled; RK8E ignores memory-extension fields, RX8E has no
+Simplifications: RK8E ignores memory-extension fields, RX8E has no
 RX02 or timing, TM8E compare mode only reads and units 1-7 are absent. MAINDEC-8E D0AB, D0BB,
 D0DB, D0EB and D0GC pass in full lockstep with SIMH; D0CC passes the first 60,000 instructions.
 
@@ -106,7 +106,7 @@ addressing/control, 40 random programs) against the independent model in
 `scripts/pdp8_ref.py`, the panel/interrupt sequence, and Yosys synthesis.
 Latest results: **47 passed, 0 failed; panel and interrupt PASS; synthesis
 5,365 cells (4,829 LUT4, 216 latches, 319 flip-flops)** for the CPU-only
-build; with every peripheral the generic-gate netlist is 243,336 cells (see
+build; with every peripheral the generic-gate netlist is 250,099 cells (see
 the report).
 
 Known boundaries, recorded in full in the [report](report/final_report.md):

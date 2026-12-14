@@ -28,9 +28,13 @@
 // same boundary, the lower-numbered unit is served first (SIMH serves them
 // in the order they were scheduled).
 //
+// CAF (dt_reset while running) clears status A and B and decelerates every
+// unit that is accelerating or at speed; a unit already past the end of the
+// tape is detached instead. The engine sweeps units 0-7 one per clock with
+// the time of the CAF, holding the processor at its boundary meanwhile.
+//
 // Not modelled: the 18b/16b formats, memory fields above 0 (a transfer
-// outside field 0 is dropped, as SIMH's MEM_ADDR_OK does in a 4K machine),
-// CAF.
+// outside field 0 is dropped, as SIMH's MEM_ADDR_OK does in a 4K machine).
 `timescale 1ns/1ps
 module pdp8_dt (
     input  logic        clk_i,
@@ -95,7 +99,7 @@ module pdp8_dt (
   // ---- event engine
   typedef enum logic [3:0] {
     E_IDLE, E_RWC, E_RCA, E_RCAX, E_SVC, E_CSUM, E_WWC, E_WCA, E_MEDRD, E_MEMRD, E_MEMRDX,
-    E_MEMWR, E_MEDWR
+    E_MEMWR, E_MEDWR, E_CAF
   } estate_t;
   estate_t es;
   logic [11:0] wc_q, ca_q;            // core copies of 7754/7755
@@ -114,6 +118,9 @@ module pdp8_dt (
   wire [5:0] dev = ir_i[8:3];
   wire [2:0] pulse = ir_i[2:0];
   wire sel76 = (dev == 6'o76), sel77 = (dev == 6'o77);
+  wire caf = (iot_ph_i == 2'd1) && (dev == 6'o00) && (pulse == 3'o7);
+  logic        caf_pend_q;
+  logic [31:0] caf_t_q;
   logic [7:0] due_v;
   logic [2:0] due_u;
   always_comb begin
@@ -125,7 +132,7 @@ module pdp8_dt (
   end
   wire due = |due_v;
 
-  assign hold_o = (es != E_IDLE) || due;
+  assign hold_o = (es != E_IDLE) || due || caf_pend_q;
   assign int_req_o = ((dtsa_q & A_ENB) != 0) && ((dtsb_q & (B_ERF | B_DTF)) != 0);
   assign iot_skip_o = (iot_ph_i == 2'd2) && sel77 && skip_q;
   assign iot_data_o = data_q;
@@ -164,29 +171,21 @@ module pdp8_dt (
     iabs = v < 0 ? -v : v;
   endfunction
 
-  // dt_setpos distance: lines moved since the unit's last update. Only the
+  // dt_setpos distance (pdp8_dt_dist): lines moved since the unit's last update. Only the
   // first setpos after a unit is loaded sees a nonzero interval (it then sets
   // lastt to now), and the motion state is unchanged until that call, so the
   // distance is computed once per loaded unit (old and new unit of an IOT,
   // the unit of a tape event) rather than at every setpos call site.
-  function automatic integer movdist(input logic [2:0] mot, input logic [31:0] ut);
-    logic [31:0] ulin;
-    integer m;
-    m = 32'(mot) & ~1;
-    ulin = ut / LTIME;
-    case (m)
-      S_DECF: movdist = 32'(((ulin * 32'(DCTIME / LTIME) * 2) - (ulin * ulin)) / 32'(2 * (DCTIME / LTIME)));
-      S_ACCF: movdist = 32'((ulin * ulin) / 32'(2 * (ACCTIME / LTIME)));
-      S_ATSF: movdist = 32'(ulin);
-      default: movdist = 0;
-    endcase
-  endfunction
   wire [2:0]  u_old = dtsa_q[11:9];
   wire [2:0]  ac_iot = y_i[11:9] | (pulse[0] ? dtsa_q[11:9] : 3'd0);
   wire [2:0]  u_new = (pulse[1] ? 3'd0 : dtsa_q[11:9]) ^ (pulse[2] ? ac_iot : 3'd0);
-  wire [31:0] dist_old = movdist(st_a[u_old][5:3], now_q - lastt_a[u_old]);
-  wire [31:0] dist_new = movdist(st_a[u_new][5:3], now_q - lastt_a[u_new]);
-  wire [31:0] dist_cur = movdist(st_a[cur_q][5:3], now_q - lastt_a[cur_q]);
+  logic [31:0] dist_old;
+  pdp8_dt_dist u_dist_old (.mot_i(st_a[u_old][5:3]), .ut_i(now_q - lastt_a[u_old]), .dist_o(dist_old));
+  logic [31:0] dist_new;
+  pdp8_dt_dist u_dist_new (.mot_i(st_a[u_new][5:3]), .ut_i(now_q - lastt_a[u_new]), .dist_o(dist_new));
+  wire [31:0] t_cur = (es == E_CAF) ? caf_t_q : now_q;
+  logic [31:0] dist_cur;
+  pdp8_dt_dist u_dist_cur (.mot_i(st_a[cur_q][5:3]), .ut_i(t_cur - lastt_a[cur_q]), .dist_o(dist_cur));
 
   // The engine works on blocking temporaries copied from the registers at
   // the top of the cycle (the SIMH globals); the waiver is local.
@@ -572,7 +571,7 @@ module pdp8_dt (
         st_a[k] <= '0; pos_a[k] <= 32'(EZLIN);              // pos: SIMH attach, beyond the leader
         lastt_a[k] <= '0; evt_a[k] <= '0;
       end
-      act_a <= '0; offr_q <= '0; cur_q <= '0;
+      act_a <= '0; offr_q <= '0; cur_q <= '0; caf_pend_q <= 1'b0; caf_t_q <= '0;
       data_q <= '0; skip_q <= 1'b0; es <= E_IDLE;
       wc_q <= '0; ca_q <= '0; st_q <= 1'b0; wr_q <= 1'b0; med_src_q <= 1'b0;
       mem_src_q <= 1'b0; rev_q <= 1'b0; cs_use_q <= '0; ma_q <= '0; dat_q <= '0;
@@ -624,9 +623,37 @@ module pdp8_dt (
         offr_q <= offr_q | (att_i & ~w_att);
       end
 
+      // ---- CAF: clear status now, decelerate the units in the E_CAF sweep
+      if (caf) begin
+        dtsa_q <= '0; dtsb_q <= '0;
+        caf_pend_q <= 1'b1; caf_t_q <= now_q;
+      end
+
       // ---- tape event at the instruction boundary
       case (es)
-        E_IDLE: if (due && bnd_i) begin cur_q <= due_u; es <= E_RWC; end
+        E_IDLE:
+          if (caf_pend_q) begin cur_q <= 3'd0; caf_pend_q <= 1'b0; es <= E_CAF; end
+          else if (due && bnd_i) begin cur_q <= due_u; es <= E_RWC; end
+        E_CAF: begin                                        // dt_reset, unit cur_q
+          w_sa = dtsa_q; w_sb = dtsb_q; w_t = caf_t_q;      // status is not written back
+          cp_in();
+          ld(32'(cur_q), dist_cur);
+          if ((32'(w_st[5:3]) & ~1) > S_DECF) begin
+            setpos();
+            if (!w_offr) begin
+              cancel();
+              activate(DCTIME);
+              w_st = 18'((S_DECF | 32'(w_st[3])) << 3);
+            end
+          end
+          sv();
+          st_a[cur_q] <= c_st[cur_q]; pos_a[cur_q] <= c_pos[cur_q];
+          lastt_a[cur_q] <= c_lastt[cur_q]; evt_a[cur_q] <= c_evt[cur_q];
+          act_a[cur_q] <= c_act[cur_q];
+          offr_q <= offr_q | (att_i & ~w_att);
+          cur_q <= cur_q + 3'd1;
+          if (cur_q == 3'd7) es <= E_IDLE;
+        end
         E_RWC: es <= E_RCA;
         E_RCA: begin wc_q <= dma_rdata_i; es <= E_RCAX; end
         E_RCAX: begin ca_q <= dma_rdata_i; es <= E_SVC; end
@@ -686,4 +713,26 @@ module pdp8_dt (
     end
   end
   /* verilator lint_on BLKSEQ */
+endmodule
+
+// dt_setpos distance for one unit: lines moved in `ut` instruction times in
+// motion state `mot` (SIMH pdp8_dt.c). A module of its own so that synthesis
+// does not search the controller's control paths for sharing these dividers.
+module pdp8_dt_dist (
+    input  logic [2:0]  mot_i,
+    input  logic [31:0] ut_i,
+    output logic [31:0] dist_o
+);
+  localparam int LTIME = 12, DCTIME = 40000, ACCTIME = DCTIME - (DCTIME >> 2);
+  localparam int S_DECF = 2, S_ACCF = 4, S_ATSF = 6;
+  logic [31:0] ulin;
+  always_comb begin
+    ulin = ut_i / LTIME;
+    case (32'(mot_i) & ~1)
+      S_DECF: dist_o = ((ulin * 32'(DCTIME / LTIME) * 2) - (ulin * ulin)) / 32'(2 * (DCTIME / LTIME));
+      S_ACCF: dist_o = (ulin * ulin) / 32'(2 * (ACCTIME / LTIME));
+      S_ATSF: dist_o = ulin;
+      default: dist_o = '0;
+    endcase
+  end
 endmodule

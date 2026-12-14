@@ -57,7 +57,7 @@ w,	lac flag
 	drcf
 	iors
 	dac st3
-	hlt
+end,	hlt
 hand,	dac sav
 	drcf
 	isz flag

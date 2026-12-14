@@ -197,6 +197,15 @@ def main(argv):
     if ok and len(r_rows) != len(s_rows):
         print(f"{src.stem}: length rtl={len(r_rows)} simh={len(s_rows)}")
         ok = False
+    if src.suffix == ".s":
+        # A test that labels its last HLT "end," must stop there: agreement
+        # with SIMH on an error path is not a pass.
+        sys.path.insert(0, str(SYSTEM / "scripts"))
+        import pdp7asm
+        syms = pdp7asm.assemble(src.read_text())[2]
+        if "end" in syms and r_final[0] != (syms["end"] + 1) & 0o17777:
+            print(f"{src.stem}: halted at {r_final[0] - 1:o}, not at end ({syms['end']:o})")
+            ok = False
     if ok and r_final != s_final:
         print(f"{src.stem}: final state rtl={r_final} simh={s_final}")
         ok = False

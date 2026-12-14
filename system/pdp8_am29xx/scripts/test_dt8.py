@@ -119,6 +119,7 @@ def program():
     a.op("jms", "WAIT")
     a.op("cla"); a.op("dtrb"); a.op("dca", "sbsave")
     a.op("cla"); a.op("dtca")                    # stop
+    a.label("END")
     a.op("hlt")
 
     a.org(0o400)
@@ -161,12 +162,13 @@ def main():
     res = subprocess.run([TB, f"+prog={img}", f"+trace={WORK/'dt8.trace'}", "+tracemax=0",
                           f"+dt0={tin}", f"+dt0out={tout}", f"+memout={mem}", "+start=128",
                           "+maxcyc=60000000"], capture_output=True, text=True)
-    ok = "PASS: stopped" in res.stdout
+    mm = re.search(r"LAST rows=\d+ pc=(\d+)", res.stdout)
+    ok = "PASS: stopped" in res.stdout and mm is not None and int(mm.group(1)) == labels["END"]
     rmem = [int(x, 16) if x != "xxx" else 0 for x in mem.read_text().split()]
     rtape = [int(x, 16) for x in tout.read_text().split()]
     log = [x for x in rmem[0o600:0o1000]]
     nlog = sum(1 for x in log if x)
-    print(f"dt8 run: {'PASS' if ok else 'FAIL'} {res.stdout.strip().splitlines()[-2] if res.stdout.strip() else ''}"
+    print(f"dt8 run: {'PASS' if ok else 'FAIL'} {mm.group(0) if mm else ''} end={labels['END']:o}"
           f" sb={rmem[labels['sbsave']]:04o} waits={nlog}")
     if not SIMH:
         return ok
@@ -175,7 +177,7 @@ def main():
     lines = ["set cpu 4k", "set dt enabled", f"attach dt0 {simg}"]
     for ad, v in sorted(w.items()):
         lines.append(f"dep {ad:o} {v:o}")
-    lines += ["dep pc 200", "go", "ex 0-7777", "detach dt0", "exit"]
+    lines += ["dep pc 200", "go", "ex pc", "ex 0-7777", "detach dt0", "exit"]
     sc = WORK / "dt8.simh"; sc.write_text("\n".join(lines) + "\n")
     o = subprocess.run([SIMH, str(sc)], capture_output=True, text=True).stdout
     smem = {}
@@ -188,6 +190,9 @@ def main():
         if m and last is not None:
             for x in range(int(m.group(1), 8), int(m.group(2), 8) + 1):
                 smem[x] = last
+    pm = re.search(r"^PC:\s+([0-7]+)", o, re.M)
+    simh_end = pm is not None and int(pm.group(1), 8) == labels["END"] + 1
+    print(f"dt8 SIMH halt at END: {'PASS' if simh_end else 'FAIL'}")
     raw = simg.read_bytes()
     stape = [int.from_bytes(raw[i:i + 2], "little") & 0o7777 for i in range(0, len(raw) - 1, 2)]
     stape += [0] * (NWORDS - len(stape))
@@ -198,7 +203,7 @@ def main():
           f"{[(oct(x), oct(smem.get(x, 0)), oct(rmem[x])) for x in bad[:6]]})")
     print(f"dt8 tape image vs SIMH: {'PASS' if not tbad else 'FAIL'} ({len(tbad)} words differ)")
     print(f"dt8 poll log: simh={[oct(smem.get(0o600 + i, 0)) for i in range(nlog)]}")
-    return ok and not bad and not tbad and len(smem) > 4000
+    return ok and simh_end and not bad and not tbad and len(smem) > 4000
 
 
 if __name__ == "__main__":

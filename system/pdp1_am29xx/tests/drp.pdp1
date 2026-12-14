@@ -53,12 +53,14 @@ main:   lac b1                ; fill 1000-1377
         lac e1
         dac endp
         lac v1
+        dac val               ; first value (jsp replaces AC)
         jsp fill
         lac b2                ; fill 3000-3077
         dac ptr
         lac e2
         dac endp
         lac v2
+        dac val
         jsp fill
         lio dia1              ; write field 3
         iot 0o61 1
@@ -115,9 +117,8 @@ bgot:   iot lsm
         dio pos5
         hlt
 
-; fill: AC = first value, ptr..endp-1 get value, value+1001, ...
+; fill: val = first value, ptr..endp-1 get value, value+1001, ...
 fill:   dap fret
-        dac val
 floop:  lac val
         dac i ptr
         add step

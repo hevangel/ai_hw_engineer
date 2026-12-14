@@ -405,6 +405,11 @@ reference model cannot catch shared misreadings (see
 - **No land-tolerant CPU tests**: instruction tests assert the exact
   post-instruction PC and next-executed instruction; padding placed to
   absorb unknown PC landings is a defect in the test.
+- **Differential tests must prove the scenario ran**: agreement with the
+  oracle is not enough. A program-driven test also checks that both the
+  design and the oracle halted at the program's final HLT, so a run that
+  ended on an error path both share cannot pass
+  (`failure_notes/2026-12-14-pdp8-tc08-units-test-ran-to-tape-end.md`).
 - **286 descriptor contracts**: derive task-switch exceptions and error codes
   from Intel 210498-005 Tables 8-1/8-2, and distinguish behavior stated for
   the 286 from fields marked unused or required zero only for compatibility
