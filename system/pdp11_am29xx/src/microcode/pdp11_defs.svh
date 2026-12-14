@@ -35,6 +35,7 @@
   localparam logic [5:0] CC_DREG7 = 6'd16;
   localparam logic [5:0] CC_KERNEL = 6'd17;
   localparam logic [5:0] CC_MMU = 6'd18;
+  localparam logic [5:0] CC_RED = 6'd19;
   localparam logic [2:0] FN_ADD = 3'd0;
   localparam logic [2:0] FN_SUBR = 3'd1;
   localparam logic [2:0] FN_SUBS = 3'd2;

@@ -15,7 +15,9 @@
 # With a second argument "40", the listing is assembled as DEC wrote it
 # (for the 11/34, 11/40 and 11/45) and run on the 11/40 build (--kt11,
 # 124K words); the expected configuration is OPT.CP=101404 (memory
-# management, KW11-L, console TTY, CPU type 04 = 11/40).
+# management, KW11-L, console TTY, CPU type 04 = 11/40). With "40kj" the
+# 11/40 build also has the KJ11-A stack limit register (--kj11) and the
+# expected configuration is OPT.CP=105404 (stack limit option added).
 set -eu
 SYSTEM=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 REPO=https://github.com/jks-prv/MAINDEC-CQKC
@@ -26,6 +28,8 @@ MICRO=${1:-12000000}
 CPU=${2:-20}
 if [ "$CPU" = 40 ]; then
   DEF=""; RUN="--kt11 --memk 124"; OPT=101404; W=$SYSTEM/work/cqkc40
+elif [ "$CPU" = 40kj ]; then
+  DEF=""; RUN="--kj11 --memk 124"; OPT=105404; W=$SYSTEM/work/cqkc40kj
 else
   DEF="--def 11/20"; RUN=""; OPT=001402
 fi
@@ -44,7 +48,7 @@ passes=$(grep -c '^ DCQKC DONE$' "$W/rtl.txt" || true)
 other=$(grep -v -e '^ DCQKC DONE$' -e '^ THE QUICK BROWN FOX JUMPS OVER THE LAZY DOGS BACK 0123456789 PASS# 00[0-9][0-9]$' \
              -e "^OPT.CP= $OPT\$" "$W/rtl.txt" || true)
 if grep -q "^OPT.CP= $OPT\$" "$W/rtl.txt" && [ "$passes" -ge 2 ] && [ -z "$other" ]; then
-  echo "PASS MAINDEC-CQKC: OPT.CP=$OPT (11/$CPU), $passes passes, no errors"
+  echo "PASS MAINDEC-CQKC: OPT.CP=$OPT ($CPU), $passes passes, no errors"
 else
   echo "FAIL MAINDEC-CQKC: $passes passes"
   printf '%s\n' "$other" | head -20

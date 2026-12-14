@@ -45,6 +45,8 @@ ended with "regression complete" in 6 min 0 s (wall clock).
 | Random programs vs SIMH | `sh scripts/run_fuzz.sh 200 300` | 200 / 200 identical |
 | MAINDEC-CQKC on the 11/40 build | `sh scripts/run_cqkc.sh 30000000 40` | PASS: OPT.CP = 101404 (memory management, KW11-L, console, CPU type 11/40), 2 error-free passes in 30 M microcycles. A planted SXT Z error is reported (VPC 023642 and others); a SOB that never stops on zero prevents any pass |
 | 11/40 random programs vs SIMH | `sh scripts/run_fuzz.sh 200 300 m40` | 200 / 200 identical |
+| KJ11-A vs SIMH 11/45 | `scripts/oracle.py tests/kj11.s --kj11` | 97 instructions, records, the red-zone words at 0-2 and the stack area identical |
+| CQKC with the KJ11-A | `sh scripts/run_cqkc.sh 30000000 40kj` | OPT.CP = 105404, 2 passes, no errors |
 | Line printer vs SIMH | `scripts/oracle.py tests/lp11.s --lpt --check 4000-4176` | 818 instructions, records and the 28-character printout identical |
 | 11/40 instructions vs SIMH | `scripts/oracle.py tests/m40.s --kt11 --check 4000-5176` | 161 instructions, 45 recorded words and the checked memory identical |
 | MAINDEC-CQKC | `sh scripts/run_cqkc.sh` | PASS: OPT.CP = 001402 (KW11-L, console, CPU type 11/20), 3 error-free passes in 12 M microcycles; a separate 200 M-microcycle run completed 56 passes |
@@ -198,6 +200,21 @@ limit. The listing's comments spell out the 11/40's rule, which checks
 destination writes in modes 1, 2, 4 and 6 and nothing else (A22). With
 that rule CQKC runs error-free.
 
+**The KJ11-A.** The stack limit register is a second 11/40 option
+(`kj11_i`, bench `--kj11`). The yellow test compares the high byte of the
+address with the register, `addr<15:8> <= limit`, which for a limit of 0
+is the fixed 400 boundary, so the 11/20 and the 11/40 without the option
+share the comparator. SIMH has no 11/40 with the register; its 11/45 has
+one, and `oracle.py --kj11` runs the directed test against it (with its
+stop on red-zone traps turned off). The first CQKC run with the option found
+it (OPT.CP 105404) and reported one error per pass in the stack-limit test.
+The test sets the limit to its own address and clears a word at the limit
++ 336, expecting a red-zone abort: no write, SP = 4, the old PC and PSW at
+0 and 2. The yellow-only first version took a yellow trap instead. The
+red zone now aborts the write like a bus error; a microcode condition in
+the trap entry loads SP with 4 before the push (A23). CQKC then runs
+error-free.
+
 ## Differences from SIMH (by design)
 
 * **Condition codes on an aborted write (A2).** SIMH sets N/Z/V/C before the
@@ -212,6 +229,9 @@ that rule CQKC runs error-free.
   (modes 4 and 5) on all models; the 11/40 build checks destination writes
   in modes 1, 2, 4 and 6, as CQKC's 11/40 stack-overflow test requires. The
   11/40 SIMH comparisons keep the stack out of the yellow zone.
+* **The KJ11-A's oracle (A23).** SIMH's 11/40 has no stack limit register,
+  so the KJ11-A is compared with SIMH's 11/45, using only the stack
+  references on which the 11/45's rule and A22 agree.
 
 ## Defects found during bring-up
 

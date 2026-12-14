@@ -2,7 +2,7 @@
 //
 // Batch mode:
 //   Vpdp11_am29xx --image FILE [--trace FILE] [--max-micro N] [--max-insts N]
-//                [--sw N] [--memout FILE] [--regout FILE] [--tty FILE] [--kt11]
+//                [--sw N] [--memout FILE] [--regout FILE] [--tty FILE] [--kt11] [--kj11]
 //                [--tape FILE] [--punch FILE] [--lpt FILE] [--kbd TEXT] [--kbd-every MICROCYCLES] [--tick-every N] [--tty-fast]
 //                [--fst FILE [--fst-cycles N]] [--memk K] [--rf FILE [--rf-platters N]]
 //                [--rk FILE] [--script FILE] [--tick-insts FILE] [--line N SCRIPT OUT]...
@@ -557,7 +557,7 @@ int main(int argc, char **argv) {
   std::string image, trace_path, memout, regout, tty_path, kbd, tape_path, punch_path, lpt_path;
   unsigned long long max_micro = 400000000ULL, max_insts = 0;
   unsigned sw = 0;
-  bool server = false, tty_fast = false, kt11 = false;
+  bool server = false, tty_fast = false, kt11 = false, kj11 = false;
   Machine m;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
@@ -578,6 +578,7 @@ int main(int argc, char **argv) {
     else if (a == "--tick-every") m.tick_every = std::strtoul(next().c_str(), nullptr, 0);
     else if (a == "--tty-fast") tty_fast = true;
     else if (a == "--kt11") kt11 = true;
+    else if (a == "--kj11") kt11 = kj11 = true;
     else if (a == "--memk") mem_k = std::strtoul(next().c_str(), nullptr, 0);
     else if (a == "--rf") rf_path = next();
     else if (a == "--rf-platters") rf_platters = std::atoi(next().c_str());
@@ -620,6 +621,7 @@ int main(int argc, char **argv) {
     m.mem_bytes = m.top->mem_bytes_i;
   }
   m.top->mmu_i = kt11;
+  m.top->kj11_i = kj11;
   if (!rf_path.empty()) m.attach(0, rf_path, (size_t)rf_platters * 262144);
   if (!rk_path.empty()) m.attach(1, rk_path, (size_t)203 * 2 * 12 * 256);
   m.top->rf_attached_i = !rf_path.empty();

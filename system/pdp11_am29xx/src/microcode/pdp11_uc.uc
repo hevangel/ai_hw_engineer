@@ -73,15 +73,17 @@ F1:      d=MEM ir_load a=PC b=PC src=AQ fn=ADD dest=RAMA misc=TBIT trace cnt seq
 ; (its previous mode is the old current mode), push the old PSW and PC on
 ; the new mode's stack, load the new PC. A trap other than the yellow-zone
 ; trap itself (and any interrupt) leaving the kernel SP below 400 requests
-; a yellow-zone trap (SIMH).
+; a yellow-zone trap (SIMH). A red-zone abort (KJ11-A, A23) first sets the
+; kernel SP to 4, so the old PC and PSW land at 0 and 2.
 SVC:     seq=CJP cc=TRAPPEND cc_inv next=HALTED
          misc=TRAPACK d=PSW src=DZ fn=OR dest=RAMF b=T0
          d=VEC src=DZ fn=OR dest=RAMF b=T3 ma
          d=MEM space=KERN src=DZ fn=OR dest=RAMF b=T1
          a=T3 d=IMM imm=2 src=DA fn=ADD ma
          d=MEM space=KERN src=DZ fn=OR dest=RAMF b=T2
-         a=T2 src=ZA fn=OR ccop=TRAPPSW
-         a=SP b=SP d=IMM imm=2 src=DA fn=SUBR cn=ONE dest=RAMF ma
+         a=T2 src=ZA fn=OR ccop=TRAPPSW seq=CJP cc=RED cc_inv next=SVCP
+         b=SP d=IMM imm=4 src=DZ fn=OR dest=RAMF
+SVCP:    a=SP b=SP d=IMM imm=2 src=DA fn=SUBR cn=ONE dest=RAMF ma
          a=T0 src=ZA fn=OR mem=WRW
          a=SP b=SP d=IMM imm=2 src=DA fn=SUBR cn=ONE dest=RAMF ma
          a=PC src=ZA fn=OR mem=WRW

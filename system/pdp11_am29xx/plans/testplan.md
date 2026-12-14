@@ -10,6 +10,8 @@ the RTL shares no code with it.
 | Traps | `tests/traps.s` | SIMH, per instruction | PC/SP/PSW per instruction, final registers and memory identical; 18 traps incl. odd address, timeout, yellow zone, T bit via RTI |
 | Console TTY | `tests/ttyint.s` | SIMH, per instruction | identical; prints "HELLO, PDP-11" by output interrupts |
 | Device wait edge | `tests/ttwait.s` | SIMH, per instruction | polls through a 100-count teleprinter wait with three- and four-instruction loops: poll counts 042, 042, 042, 032 |
+| KJ11-A stack limit | `oracle.py tests/kj11.s --kj11` | SIMH 11/45, per instruction | register read/write by word and byte, yellow zone for -(SP), JSR and TRAP pushes, limit changes, red zone for -(SP) and JSR (no write, SP = 4, PC and PSW at 0 and 2), RESET |
+| KJ11-A with DEC software | `run_cqkc.sh 30000000 40kj` | DEC's expected results | OPT.CP = 105404, stack-limit and red-zone tests pass, no errors |
 | Line printer | `oracle.py tests/lp11.s --lpt` | SIMH, per instruction, and the printed file | polled printing (CR and LF wait, other characters none), odd-byte write, IE with DONE, interrupt-driven line, RESET; trace, records and the printed text identical |
 | Reserved instructions | `tests/rsv.s` | SIMH, per instruction | SOB, SXT, XOR, MARK, RTT, MUL each trap through 010 (R5 = 6) |
 | Instruction set and modes | `run_fuzz.sh 200 300` | SIMH, per instruction | 200 random programs identical (operations, branches, subroutines, JMP, stack, traps, PSW writes, T bit) |

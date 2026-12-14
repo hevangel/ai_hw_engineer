@@ -44,7 +44,8 @@ in [the specification](spec/spec.md)).
 | Synthesis | 57,512 cells (TC11 30,063; disks 7,575; DC11 5,985; KT11-D 4,082; KE11-A 1,648), 288 latch bits (the four slices' A/B latches), 2,828 flip-flops, Yosys 0.33, memory as a stub |
 | Web front panel | lamps (address, data, IR, PSW), 16 switches, HALT/ENABLE, LOAD ADDR, EXAM, DEP, CONT, START, single instruction, teletype, microcycle waveform, instruction trace |
 | PDP-11/40 build (option) | the 11/40's instruction set (SOB, SXT, XOR, MARK, RTT, MFPI/MTPI) and its rules for the older instructions, with a KT11-D: kernel and user modes, eight pages each, relocation to 18 bits (up to 124K words), aborts through 250 with MMR0/MMR2. MAINDEC-CQKC's 11/40 version runs error-free; directed tests and 200 random 11/40 programs match SIMH's 11/40 instruction by instruction |
-| Not built | the 11/40's EIS, FIS and stack-limit options |
+| KJ11-A stack limit (11/40 option) | limit register at 177774, yellow and red zones; MAINDEC-CQKC finds the option (OPT.CP 105404) and runs error-free; directed test matches SIMH's 11/45 instruction by instruction |
+| Not built | the 11/40's EIS and FIS options |
 
 ## Web interface and waveform
 

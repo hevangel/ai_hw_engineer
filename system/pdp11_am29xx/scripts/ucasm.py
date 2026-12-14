@@ -83,7 +83,7 @@ CC = {
     "FALSE": 0, "TRUE": 1, "SERVICE": 2, "SRCREG": 3, "DSTREG": 4, "SDSD": 5,
     "BRANCH": 6, "DMODE2": 7, "DREG6": 8, "RUN": 9, "START": 10, "INIT": 11,
     "BYTE": 12, "Y_ZERO": 13, "HALTREQ": 14, "TRAPPEND": 15, "DREG7": 16,
-    "KERNEL": 17, "MMU": 18,
+    "KERNEL": 17, "MMU": 18, "RED": 19,
 }
 
 FN = {"ADD": 0, "SUBR": 1, "SUBS": 2, "OR": 3, "AND": 4, "NOTRS": 5, "XOR": 6, "XNOR": 7}

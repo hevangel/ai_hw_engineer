@@ -58,6 +58,7 @@ module pdp11_am29xx (
     // KT11-D memory management installed (11/40-style kernel and user
     // modes, MFPI/MTPI); without it the processor is a plain 11/20.
     input  logic         mmu_i,
+    input  logic         kj11_i,      // KJ11-A stack limit register (11/40 build)
     // RF11 and RK11 disk surfaces (host side): a read is answered on
     // dsk_rdata_i in the next cycle.
     input  logic         rf_attached_i,
@@ -240,7 +241,7 @@ module pdp11_am29xx (
 
   // ------------------------------------------------------------ bus
   logic        rd_acc, wr_acc, word_acc, mem_sel, io_page, io_hit, psw_sel, sr_sel;
-  logic        odd_abort, nxm_abort;
+  logic        odd_abort, nxm_abort, red_abort;
   logic [15:0] mem_rdata, dev_rdata, io_rdata, rd16;
   logic        dev_hit, ke_hit, dc_hit, dk_hit, tc_hit;
   logic [15:0] ke_rdata, dc_rdata, dk_rdata, tc_rdata;
@@ -281,15 +282,26 @@ module pdp11_am29xx (
   assign psw_sel = io_page && (mmu_i ? (pa16[15:1] == 15'(16'o177776 >> 1))
                                      : (pa16 == 16'o177776));
   assign sr_sel = io_page && (pa16[15:1] == 15'(16'o177570 >> 1));
+  // KJ11-A stack limit register at 177774 (11/40 build with the option):
+  // the high byte holds the limit, the low byte reads 0.
+  wire   slr_sel = mmu_i && kj11_i && io_page && (pa16[15:1] == 15'(16'o177774 >> 1));
   // ASSUMPTION A10: any other I/O-page address times out.
-  assign io_hit = psw_sel || sr_sel || dev_hit || ke_hit || dc_hit || dk_hit || tc_hit || kt_hit;
+  assign io_hit = psw_sel || sr_sel || slr_sel || dev_hit || ke_hit || dc_hit || dk_hit || tc_hit || kt_hit;
   // Order of the checks (SIMH ReadW/WriteW): odd address, relocation,
   // then the physical reference.
   assign odd_abort = (rd_acc || wr_acc) && word_acc && mar_q[0];
   assign mme_abort = !odd_abort && mme_raw;
-  assign nxm_abort = (rd_acc || wr_acc) && !odd_abort && !mme_abort &&
+  // ASSUMPTION A23: with the KJ11-A, a kernel stack write (the A22 class
+  // or a JSR/MFPI push) below the limit + 340 is a red-zone abort: the
+  // write does not happen and the processor traps through 4 with SP = 4.
+  wire   stk_wr = wr_acc && cm == 2'b00 &&
+                  (stk_q || (uc.mem == MEM_WRX && ir_q[2:0] == 3'd6 &&
+                   (ir_q[5:3] == 3'd1 || ir_q[5:3] == 3'd2 || ir_q[5:3] == 3'd4 || ir_q[5:3] == 3'd6)));
+  assign red_abort = mmu_i && kj11_i && stk_wr && !odd_abort && !mme_abort &&
+                     (mar_q[15:8] < slr_q || (mar_q[15:8] == slr_q && mar_q[7:0] < 8'o340));
+  assign nxm_abort = (rd_acc || wr_acc) && !odd_abort && !mme_abort && !red_abort &&
                      (io_page ? !io_hit : !mem_sel);
-  assign kill = rst_n_i && (odd_abort || mme_abort || nxm_abort);
+  assign kill = rst_n_i && (odd_abort || mme_abort || red_abort || nxm_abort);
 
 
   always_comb begin
@@ -301,6 +313,7 @@ module pdp11_am29xx (
     if (kt_hit) io_rdata = kt_rdata;
     if (psw_sel) io_rdata = psw_q;
     if (sr_sel) io_rdata = sw_i;
+    if (slr_sel) io_rdata = {slr_q, 8'd0};
   end
   assign rd16 = mem_sel ? mem_rdata : io_rdata;
 
@@ -332,6 +345,9 @@ module pdp11_am29xx (
 
   // ------------------------------------------------------------ devices
   logic [2:0] irq_level, io_level;
+  logic [7:0] slr_q;                  // KJ11-A limit, bits 15:8 of 177774
+  logic       red_q;                  // red-zone abort being serviced
+  logic       stk_q;                  // the next write is a JSR/MFPI push
   logic [7:0] irq_vec, io_vec;
   logic       int_ok, int_ack, bus_reset;
   logic       rk_req, rf_req, dci_req, dco_req, tc_req;
@@ -617,6 +633,7 @@ module pdp11_am29xx (
       CC_HALTREQ:  cond = halt_i;
       CC_KERNEL:   cond = (cm == 2'b00);
       CC_MMU:      cond = mmu_i;
+      CC_RED:      cond = red_q;
       default:     cond = 1'b0;
     endcase
   end
@@ -669,13 +686,15 @@ module pdp11_am29xx (
 
   // ------------------------------------------------------------ glue registers
   wire        psw_bus_we = wr_acc && psw_sel && !kill;
-  wire        y_low = (y_q < 16'o400);
+  // Yellow zone: below the limit + 400 (ASSUMPTION A23: KJ11-A limit
+  // register; without it the limit is 0).
+  wire        y_low = (y_q[15:8] <= slr_q);
 
   always_ff @(posedge cpu_clk or negedge rst_n_i) begin
     if (!rst_n_i) begin
       ir_q <= 16'd0; mar_q <= 16'd0; start_addr_q <= 16'd0; dr_q <= 16'd0;
       psw_q <= 16'd0; ccp_q <= 4'd0; shc_q <= 1'b0; trq_q <= 11'd0; vec_q <= 8'd0;
-      yel_svc_q <= 1'b0; halted_q <= 1'b1; start_req_q <= 1'b0; init_done_q <= 1'b0;
+      yel_svc_q <= 1'b0; slr_q <= 8'd0; red_q <= 1'b0; stk_q <= 1'b0; halted_q <= 1'b1; start_req_q <= 1'b0; init_done_q <= 1'b0;
     end else begin
       // ASSUMPTION A7: the microcode honours START only from the halted idle
       // loop; CONTINUE with HALT down runs one instruction (FETCHC).
@@ -689,6 +708,8 @@ module pdp11_am29xx (
       // condition codes keep their old values (MAINDEC-CQKC; SIMH differs).
       if (kill) begin
         trq_q[odd_abort ? TR_ODD : mme_abort ? TR_MME : TR_NXM] <= 1'b1;
+        if (red_abort) red_q <= 1'b1;
+        stk_q <= 1'b0;
       end else begin
         if (uc.ma) mar_q <= y_q;
         if (uc.ir_load) ir_q <= d_val;
@@ -725,6 +746,11 @@ module pdp11_am29xx (
         else if (uc.ccw) psw_q[3:0] <= cc_new;
 
         if (wr_acc && sr_sel) dr_q <= y_q;
+        // KJ11-A: a word write or a write to the high byte (177775) sets
+        // the limit; RESET and power-up clear it (SIMH STKLIM).
+        if (wr_acc && slr_sel && (!bus_byte || pa16[0])) slr_q <= bus_byte ? y_q[7:0] : y_q[15:8];
+        if (wr_acc) stk_q <= 1'b0;
+        if (bus_reset) slr_q <= 8'd0;
 
         // ASSUMPTION A22: the 11/40's stack limit checks the destination
         // write of an instruction whose destination is R6 in mode 1, 2, 4
@@ -733,7 +759,7 @@ module pdp11_am29xx (
         // traps) are checked as on the 11/20. SIMH applies the 11/20 rule.
         if (mmu_i && wr_acc && uc.mem == MEM_WRX && cm == 2'b00 && ir_q[2:0] == 3'd6 &&
             (ir_q[5:3] == 3'd1 || ir_q[5:3] == 3'd2 || ir_q[5:3] == 3'd4 || ir_q[5:3] == 3'd6) &&
-            mar_q < 16'o400)
+            mar_q[15:8] <= slr_q)
           trq_q[TR_YEL] <= 1'b1;
 
         unique case (uc.misc)
@@ -750,7 +776,7 @@ module pdp11_am29xx (
             if (trq_q != 11'd0) begin
               vec_q <= trap_vec;
               trq_q <= trq_q & ~trap_clr;
-              yel_svc_q <= (trap_sel == 4'(TR_YEL));
+              yel_svc_q <= (trap_sel == 4'(TR_YEL)) || red_q;
             end else begin
               vec_q <= irq_vec;
               yel_svc_q <= 1'b0;
@@ -762,8 +788,14 @@ module pdp11_am29xx (
           // (below, A22).
           MISC_YELS:    if (!mmu_i && ir_q[8:6] == 3'd6 && y_low && cm == 2'b00) trq_q[TR_YEL] <= 1'b1;
           MISC_YELD:    if (!mmu_i && ir_q[2:0] == 3'd6 && y_low && cm == 2'b00) trq_q[TR_YEL] <= 1'b1;
-          MISC_YEL:     if (y_low && cm == 2'b00) trq_q[TR_YEL] <= 1'b1;
-          MISC_YELTRAP: if (y_low && !yel_svc_q && cm == 2'b00) trq_q[TR_YEL] <= 1'b1;
+          MISC_YEL:     begin
+                          if (y_low && cm == 2'b00) trq_q[TR_YEL] <= 1'b1;
+                          stk_q <= 1'b1;
+                        end
+          MISC_YELTRAP: begin
+                          if (y_low && !yel_svc_q && cm == 2'b00) trq_q[TR_YEL] <= 1'b1;
+                          red_q <= 1'b0;
+                        end
           // RTI setting T traps at once on the 11/40 (SIMH HAS_RTT).
           MISC_RTIT:    if (mmu_i && y_q[4]) trq_q[TR_TRC] <= 1'b1;
           MISC_HALT:    halted_q <= 1'b1;

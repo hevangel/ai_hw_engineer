@@ -11,7 +11,7 @@ Both machines start with all memory and registers zero and PSW 0.
 
 Usage: SIMH_PDP11=<pdp11> python3 scripts/oracle.py FILE [--max N]
            [--check LO-HI] [--sw N] [--tape FILE] [--punch] [--lpt] [--dt FILE]...
-           [--kt11] [--quiet]
+           [--kt11] [--kj11] [--quiet]
 
 --tape mounts a file in the PC11 paper-tape reader of both machines;
 --lpt loads paper in both LP11 printers and compares what they print;
@@ -23,6 +23,12 @@ afterwards.
 128K bytes of memory) against SIMH as an 11/40 without EIS with 128K
 bytes; programs must avoid the A2 difference and keep the kernel stack out
 of the yellow zone (A22).
+--kj11 adds the KJ11-A stack limit register to the 11/40 build and runs
+SIMH as an 11/45, the model whose STKLIM register SIMH implements: programs
+must use only what the two share (kernel mode, management off, no EIS),
+stay out of the 11/45's red zone (below the limit + 340) and use only the
+stack references on which A22 and SIMH's rule agree (pushes by -(SP),
+JSR and traps).
 """
 import os
 import re
@@ -36,6 +42,7 @@ SIMH = os.environ.get("SIMH_PDP11", "pdp11")
 HIST_MAX = 262144          # SIMH's largest instruction history
 KT11 = False               # --kt11: KT11-D, 11/40 oracle, 128K bytes
 KT11_MEMK = 128
+KJ11 = False               # --kj11: also the KJ11-A, SIMH's 11/45 as oracle
 LPT = False                # --lpt: compare the LP11 output
 
 
@@ -70,7 +77,7 @@ def run_rtl(img, work, maxi, sw, tape=None, punch=False, dts=()):
     out = subprocess.run([str(SIM), "--image", str(img), "--trace", str(trace),
                           "--memout", str(mem), "--regout", str(regf), "--sw", f"{sw:o}",
                           "--max-insts", str(maxi), "--max-micro", str(maxi * 200 + 10000)]
-                         + (["--kt11", "--memk", str(KT11_MEMK)] if KT11 else [])
+                         + ([("--kj11" if KJ11 else "--kt11"), "--memk", str(KT11_MEMK)] if KT11 else [])
                          + (["--tape", str(tape)] if tape else [])
                          + (["--punch", str(work / "rtl.ptp")] if punch else [])
                          + (["--lpt", str(work / "rtl.lpt")] if LPT else [])
@@ -94,7 +101,12 @@ def run_rtl(img, work, maxi, sw, tape=None, punch=False, dts=()):
 def run_simh(words, start, work, maxi, sw, ranges, tape=None, punch=False, dts=()):
     cmd = work / "simh.cmd"
     # The RTL always has the KE11-A at 177300; so does SIMH here.
-    if KT11:
+    if KJ11:
+        # SIMH's 11/40 has only the fixed limit; its 11/45 has the stack
+        # limit register at 177774 (STKLIM) with the same yellow zone.
+        # STOP_TRAPS bit 0 would stop SIMH at a red-zone trap.
+        lines = ["set cpu 11/45", f"set cpu {KT11_MEMK}K", "dep cpu stop_traps 0"]
+    elif KT11:
         # The 11/40 with the KT11-D, without the KE11-E EIS option.
         lines = ["set cpu 11/40", f"set cpu {KT11_MEMK}K", "set cpu noeis"]
     else:
@@ -238,6 +250,9 @@ def main():
         elif args[i] == "--kt11":
             global KT11
             KT11 = True; i += 1
+        elif args[i] == "--kj11":
+            global KJ11
+            KT11 = KJ11 = True; i += 1
         elif args[i] == "--quiet":
             quiet = True; i += 1
         else:
