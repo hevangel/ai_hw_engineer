@@ -9,7 +9,7 @@ The following checks passed locally with Yosys 0.52 and Verilator 5.048.
 | `run_sim.sh` | Verilator lint clean, [32 combinations](../plans/testplan.md) passed, including consecutive transfers and waits. Partial fill abort and uncached retry passed. |
 | `tb_fetch` via `run_sim.sh` | Passed reset vector, stalled byte output, crossing quadwords and sets, LRU conflicts, fill suppression, redirects and reset invalidation |
 | `run_synth.sh` | Bus controller synthesized to 368 generic cells without ABC. Integrated fetch passed coarse synthesis with four memory cells for tags and data. Scalar integration also passed coarse synthesis. All structural checks reported zero problems. |
-| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 1,112 instructions across 48 directed runs. |
+| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 1,131 instructions across 49 directed runs. |
 
 See the [setup](../README.md) and [oracle methodology](../plans/testplan.md).
 CMOS port 71h responses 00h and 0Dh take different paths to F000:E0A3.
@@ -60,7 +60,7 @@ checks return IP against the saved stack word as detailed in the test plan.
 ### PC DOS disk path
 
 The additional cold run with VGA and a read-only 21,411,840-byte
-DOS disk matched 689,161 instruction retirements and 531,680 data
+DOS disk matched 689,512 instruction retirements and 531,873 data
 transactions. The local image SHA-256 was
 `5f33e86c4609e0a48179fb3c9273f7843863254dad1aad78c1716b7e6a91d378`.
 
@@ -188,8 +188,11 @@ the sector prefix. The loader requested close of handle 3 via INT 21h
 function 3Eh. DOS exchanged the file table reference count under
 lock, released handle 3 and cleared the count. Close returned with
 carry clear. The loader tokenized FILES=30 and BUFFERS=80 into ten
-bytes. Execution stopped at 9DC4:16C4 before DEC word ptr [084Fh]
-during the first token read. Applying those settings remains unverified.
+bytes. The parser decremented the remaining length at 9DC4:084Fh
+twelve times and backed up the cursor twice using a CS override.
+The bench checked zero bytes remaining, cursor 10, FILES=30 at
+9DC4:0811h and BUFFERS=80 at 9DC4:080Fh. Execution stopped at
+9DC4:1980 before CMP AX,CS:[0817h]. Table allocation remains unverified.
 
 The directed far CALL and RETF test starts at SP=0000h. At SP=0002h
 Unicorn 2.1.4 returned to segment zero despite a saved F000h segment

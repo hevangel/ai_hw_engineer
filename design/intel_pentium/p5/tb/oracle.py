@@ -211,7 +211,7 @@ def generate(rom, name, response, stop, vga=None, drive=None):
         elif opcode == 0x2e and cpu.mem_read(pc+1, 1)[0] == 1:
             mask = 0xffff
         elif opcode in (0x26, 0x2e, 0x36) and (cpu.mem_read(pc+1, 1)[0] == 0xfe or (
-                cpu.mem_read(pc+1, 1)[0] == 0xff and cpu.mem_read(pc+2, 1)[0] & 0x38 == 0)):
+                cpu.mem_read(pc+1, 1)[0] == 0xff and cpu.mem_read(pc+2, 1)[0] & 0x30 == 0)):
             mask |= 0x8d4
         elif opcode == 0x9e:
             mask |= 0xd5
@@ -238,7 +238,7 @@ def generate(rom, name, response, stop, vga=None, drive=None):
         elif opcode in (0x1b, 0xa6, 0xa7, 0x28, 0x29, 0x2a, 0x2b, 0x36, 0x9d, 0, 1, 2, 3, 5, 0x2c, 0x2d, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x80, 0x81, 0x83):
             mask = 0xffff
         elif 0x40 <= opcode <= 0x4f or opcode == 0xfe or (
-                opcode == 0xff and cpu.mem_read(pc+1, 1)[0] & 0x38 == 0):
+                opcode == 0xff and cpu.mem_read(pc+1, 1)[0] & 0x30 == 0):
             mask |= 0x8d4
         event, port, value, size = events[0] if events else (0, 0, 0, 0)
         rows.append((pc if n else 0xfffffff0, opcode, after, cs, ip, regs,
@@ -278,7 +278,7 @@ if len(sys.argv) == 4:
     image = Path(sys.argv[3]).read_bytes()
     if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
         sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-    generate(bios, "disk", 0, 0x9f304, vga, Drive(image))
+    generate(bios, "disk", 0, 0x9f5c0, vga, Drive(image))
     sys.exit(0)
 for name, response in (("cold", 0), ("warm", 13)):
     generate(bios, name, response, 0xf0c47, vga)
@@ -702,3 +702,13 @@ code = bytes.fromhex("""
 """)
 fixture[0x107:0x107+len(code)] = code
 generate(bytes(fixture), "file_close", 0, 0xf0107 + len(code) - 1)
+
+code = bytes.fromhex("""
+    b8 00 01 8e d0 b8 00 02 8e c0 bb 01 03 bd 01 03
+    c7 07 00 00 f9 ff 0e 01 03
+    c7 46 00 01 00 f8 ff 4e 00
+    2e c7 07 00 80 f9 2e ff 0f
+    26 c7 87 02 00 10 00 f8 26 ff 8f 02 00 f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "dec_word", 0, 0xf0107 + len(code) - 1)

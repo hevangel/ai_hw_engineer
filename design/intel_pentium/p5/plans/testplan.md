@@ -275,3 +275,7 @@ division and a faulting ES divisor with a single accepted read.
 
 Check the lock and both exchanged values for an unaligned ES word
 with distinct DS and ES. Verify close and file table release.
+
+Check DEC m16 at zero, one, a nibble boundary and signed overflow, with
+both carry inputs, BP addressing and CS and ES overrides. Trace DOS
+consuming the CONFIG.SYS tokens and storing FILES and BUFFERS.

@@ -212,3 +212,6 @@ Reuse the U-path arithmetic, memory updates and unsigned divider for
 DOS file reads. Verify the read data before close.
 
 Extend the locked word exchange path to ES for DOS file close.
+
+Use the existing memory subtraction sequence for DEC m16. Commit flags
+only after the write and leave the stack pointer unchanged.

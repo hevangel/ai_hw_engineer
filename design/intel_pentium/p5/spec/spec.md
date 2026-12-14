@@ -451,3 +451,8 @@ existing unsupported stop on divide error after one accepted read.
 
 XCHG ES:m16,r16 exchanges the selected word and register without
 changing flags. Assert the implicit lock for both data transfers.
+
+DEC m16 (FF /1) reads and writes one word at the same effective address.
+Use DS or SS according to the addressing mode, or the explicit CS or ES
+override. Subtract one modulo 65536, update OF, SF, ZF, AF and PF and
+preserve CF (Intel 241430-004 chapter 25).

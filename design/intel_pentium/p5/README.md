@@ -104,9 +104,9 @@ name, the absolute path `C:\CONFIG.SYS` and the device name search.
 The root directory read returns CONFIG.SYS in slot 3. DOS returns
 handle 3, seeks to byte 22, rewinds and reads all 22 bytes. The
 bench compares the buffer with the sector read from disk LBA 12900.
-DOS closes the file and tokenizes FILES=30 and BUFFERS=80.
-Execution stops at 9DC4:16C4 before applying the settings or reaching
-the DOS prompt.
+DOS closes the file, consumes all ten token bytes and stores the
+values for FILES=30 and BUFFERS=80. Execution stops at 9DC4:1980
+before the loader finishes allocating the tables or reaches the DOS prompt.
 
 The disk image is external. Generated traces and memory logs can contain disk bytes
 and stay under ignored `work/`.
