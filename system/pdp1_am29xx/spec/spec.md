@@ -39,7 +39,7 @@ the Type 30 point-plot display.**
 | Arithmetic | one's complement with end-around carry; overflow flip-flop | F-15B "Add"/"Subtract" |
 | Extended arithmetic | `mus` (multiply step), `dis` (divide step) | F-15B pp. 12 |
 | Console | test word (18), sense switches (6), program flags (6), start/stop/continue, single step | F-15B §II "Manual Controls" |
-| Sequence break | one channel; AC→M[0], PC→M[1], PC←2 | F-15B §III; SIMH `pdp1_cpu.c` sbs path |
+| Sequence break | one or 16 channels (SIMH `pdp1_cpu.c`): block B = 4*level (B = 0 for one channel); AC→M[B], OV'PC→M[B+1], IO→M[B+2], PC←B+3, OV←0; JMP I B+1 dismisses and restores OV; IOT 050-053 DSC/ASC/ISB/CAC (16-ch), 054/055/056 off/on/clear | F-15B §III; SIMH `pdp1_cpu.c` sbs path |
 | I/O devices | reader 01/02/030, typewriter 03/04, punch 05/06, display 07, status 033, ESM 055 / LSM 054 | F-16 "In-Out Transfer Group" |
 | Display | Type 30 point plot: X from AC[17:8], Y from IO[17:8], intensity from IOT pulse bits | F-16 `dpy 730007`; SIMH `pdp1_dpy.c` |
 
@@ -271,15 +271,21 @@ Shift subcodes (`IR[12:9]`): 1 RAL, 2 RIL, 3 RCL, 5 SAL, 6 SIL, 7 SCL,
 | 04 | typewriter keyboard input | panel key queue, `tyi` returns the character |
 | 05, 06 | paper-tape punch | punched output queue (binary/alphanumeric) |
 | 07 | Type 30 display point plot | X = AC[17:8], Y = IO[17:8], intensity = pulse bits |
+| 032 | clock: 1 ms counter 0-59999 (host tick), returned in IO | SIMH `pdp1_clk.c` |
+| 01 (pulse 03-07) | Type 550 DECtape: MSE, MLC, MRD, MWR, MRS; one TU55 as unit 1; time base = instructions | SIMH `pdp1_dt.c` |
+| 045 | Type 64 line printer: pulse 1x fill, 2x space, 0 print | SIMH `pdp1_lp.c` |
+| 061-064 | Type 24 serial drum: DRD/DWR, DBL/DCN, DTD skip, DSE/DSP skip | SIMH `pdp1_drm.c` |
 | 033 | check status | I/O status word incl. sequence-break bit |
 | 054 / 055 | leave / enter sequence break mode | SBS enable flip-flop |
-| 011 | control word (Spacewar!) | test word switches, per the CHM revision comment |
+| 011 | control word (Spacewar!) | host control boxes into IO, as SIMH `spacewar_switches` |
+| 007 (pen) | light pen | a plot within 16 units of the pen sets program flag 3 |
 
 Sequence break: when enabled and a device raises a break request, the
 machine finishes the current instruction and executes the documented
-four-cycle sequence: `M[0] ← AC`, `M[1] ← PC`, `PC ← 2`. The device model
-raises break requests on display frame completion and on typewriter input.
-This is the one-channel system; the 16-channel option is out of profile.
+break sequence: `M[B] ← AC`, `M[B+1] ← OV'PC`, `M[B+2] ← IO`, `PC ← B+3`. Drum transfer end, line-printer
+print/space end, the clock's 32 ms tick, typewriter output, punch and keyboard input request a
+break (level 0 on the 16-channel system, only when that level is active).
+The 16-channel option is selected with the `sbs16_i` strap.
 
 Paper-tape format: the RIM loader format used by the DEC "read-in mode" is
 decoded by the host loader (word count/checksum per block); the RTL sees

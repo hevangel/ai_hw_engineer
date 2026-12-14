@@ -20,6 +20,17 @@ python3 "$SYSTEM/scripts/run_isa_tests.py" --binary "$SYSTEM/work/obj_tb_top/Vtb
 echo "== Front panel and interrupt"
 "$SYSTEM/work/obj_tb_panel/Vtb_panel"
 
+if [ -n "${SIMH_PDP8:-}" ] && [ -n "${SIMH_DIAGS:-}" ]; then
+    echo "== MAINDEC-8E diagnostics vs SIMH"
+    python3 "$SYSTEM/scripts/run_maindec.py" d0ab d0bb d0cc d0db d0eb d0gc
+fi
+
+echo "== Peripherals (line printer, clock, RX8E, RK8E, TM8E; vs SIMH when SIMH_PDP8 is set)"
+TB="$SYSTEM/work/obj_tb_top/Vtb_top" python3 "$SYSTEM/scripts/test_periph8.py"
+
+echo "== TC08 DECtape (vs SIMH when SIMH_PDP8 is set)"
+TB="$SYSTEM/work/obj_tb_top/Vtb_top" python3 "$SYSTEM/scripts/test_dt8.py"
+
 echo "== Synthesis"
 sh "$SYSTEM/scripts/run_synth.sh"
 

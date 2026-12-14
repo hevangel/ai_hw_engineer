@@ -26,6 +26,18 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-14 - PDP-11: device DONE one instruction early at the end of a wait](2026-12-14-pdp11-device-wait-edge.md)
+- [2026-12-14 - PDP-11: regression log truncated by `tee /dev/stderr`](2026-12-14-pdp11-regression-log-truncation.md)
+  Adding the LP11 showed polls through a 100-count wait seeing DONE one
+  instruction before SIMH; interrupt-driven tests could not see it.
+- [2026-12-12 - PDP-10 KA10: non-existent memory, fetch abort and PI parity flag missing](2026-12-12-pdp10-ka10-nxm-and-parity-flag.md)
+  DEC's KA10 diagnostic DAKAH, run for the first time, halted on NXM and
+  parity-enable checks; the SIMH oracle ran at full 256K memory, so no check
+  reached the non-existent-memory boundary. DEC's 21 diagnostics now run in
+  the regression.
+- [2026-12-12 - PDP-7: IORS did not report clock enable](2026-12-12-pdp7-iors-clock-enable.md)
+  DEC's CONTEST II halted at "CLON did not turn on enable flag"; SIMH defines
+  but never sets IORS bit 7, and the RTL had copied SIMH.
 - [2026-12-09 - x87 core: FYL2X lost precision for arguments just below 1.0](2026-12-09-x87-fyl2x-near-one-cancellation.md)
   Paranoia's `X^((X+1)/(X-1))` test found a `1.18e-2` error because `FYL2X` normalized `[0.5, 1)` to `[1, 2)` before subtracting `1`, causing 53-bit significand cancellation near `1.0`.
 

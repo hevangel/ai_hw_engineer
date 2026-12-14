@@ -1,0 +1,14 @@
+; Type 32 clock: wait until the 1 ms counter reads 5 (host tick), then halt.
+.org 0
+        jmp main
+.org 0o100
+t:      .word 0
+five:   .word 5
+.org 0o200
+main:   iot 0o32
+        dio t
+        lac t
+        sad five
+        jmp done
+        jmp main
+done:   hlt

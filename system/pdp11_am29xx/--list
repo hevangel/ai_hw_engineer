@@ -1,0 +1,285 @@
+000000                       ; KT11-D memory management against SIMH's 11/40 (oracle.py --kt11). The
+000000                       ; kernel records results at RES through R4. Covered: the page registers'
+000000                       ; masks and byte writes, MMR0 and MMR2, relocation above 64K, the I/O page
+000000                       ; through a mapping, the W bit, aborts (non-resident, both ACF values,
+000000                       ; read-only, page length upward and downward, combined errors), the MMR0
+000000                       ; freeze, an odd address before relocation, a non-existent physical page,
+000000                       ; MFPI/MTPI/MFPD/MTPD in kernel and to user space, and user mode: its own
+000000                       ; SP, a read-only page, RTI that cannot leave user mode, RESET as a no-op,
+000000                       ; HALT as an illegal instruction, user aborts (non-resident, length,
+000000                       ; read-only, the stack running below a downward page) and an interrupt
+000000                       ; taken from user mode.
+000000                       ; Abort handlers mask the stacked condition codes (A2: SIMH sets them
+000000                       ; before an aborted write) and restart at RESUME on a fresh kernel stack.
+000000                       KIPDR   = 172300
+000000                       KIPAR   = 172340
+000000                       UIPDR   = 177600
+000000                       UIPAR   = 177640
+000000                       MMR0    = 177572
+000000                       MMR2    = 177576
+000000                       PSW     = 177776
+000000                       TPS     = 177564
+000000                       TPB     = 177566
+000000                       KSTK    = 1000
+000000                       RW      = 77406                 ; full page, read/write
+000000                       RO      = 77402                 ; full page, read-only
+000000                       
+000000  000000 000000                . = 4
+000004  002320 000340                .word   T4H, 340
+000010  002350 000340                .word   T10H, 340
+000014  000000 000000 000000         . = 34
+000034  002364 000340                .word   TRPH, 340
+000040  000000 000000 000000         . = 64
+000064  002410 000340                .word   TTOH, 340
+000070  000000 000000 000000         . = 250
+000250  002250 000340                .word   MMH, 340
+000254                       
+000254  000000 000000 000000         . = 1000
+001000  012706 001000        START:  MOV     #KSTK, SP
+001004  012704 030004                MOV     #RES, R4
+001010                       ; --- registers with management off
+001010  012737 177777 172354         MOV     #177777, @#KIPAR+14
+001016  013724 172354                MOV     @#KIPAR+14, (R4)+       ; 007777
+001022  012737 177777 172314         MOV     #177777, @#KIPDR+14
+001030  013724 172314                MOV     @#KIPDR+14, (R4)+       ; 077416 (W cleared)
+001034  105037 172315                CLRB    @#KIPDR+15              ; byte write, high byte
+001040  013724 172314                MOV     @#KIPDR+14, (R4)+
+001044  112737 000252 177643         MOVB    #252, @#UIPAR+3         ; byte write, high byte
+001052  013724 177642                MOV     @#UIPAR+2, (R4)+
+001056  013724 177572                MOV     @#MMR0, (R4)+
+001062  013724 177576        MM2A:   MOV     @#MMR2, (R4)+           ; its own address
+001066  012737 177777 177616         MOV     #177777, @#UIPDR+16
+001074  013724 177616                MOV     @#UIPDR+16, (R4)+
+001100                       ; --- kernel map: pages 0-5 identity, 7 the I/O page, 6 a window
+001100  012700 172340                MOV     #KIPAR, R0
+001104  012701 172300                MOV     #KIPDR, R1
+001110  005002                       CLR     R2
+001112  010220               KMAP:   MOV     R2, (R0)+
+001114  012721 077406                MOV     #RW, (R1)+
+001120  062702 000200                ADD     #200, R2
+001124  020027 172360                CMP     R0, #KIPAR+20
+001130  103770                       BLO     KMAP
+001132  012737 007600 172356         MOV     #7600, @#KIPAR+16
+001140  012737 002000 172354         MOV     #2000, @#KIPAR+14       ; window on 200000
+001146  012737 000001 177572         MOV     #1, @#MMR0              ; management on
+001154  013724 177572                MOV     @#MMR0, (R4)+
+001160                       ; --- above 64K, the W bit
+001160  012737 123456 140000         MOV     #123456, @#140000       ; physical 200000
+001166  013724 172314                MOV     @#KIPDR+14, (R4)+       ; W set
+001172  012737 001777 172354         MOV     #1777, @#KIPAR+14       ; 140100 is now 200000
+001200  013724 172314                MOV     @#KIPDR+14, (R4)+       ; W cleared by the PAR write
+001204  013724 140100                MOV     @#140100, (R4)+         ; 123456
+001210  012737 007600 172354         MOV     #7600, @#KIPAR+14       ; window on the I/O page
+001216  013724 157572                MOV     @#157572, (R4)+         ; MMR0 through page 6
+001222  012737 002000 172354         MOV     #2000, @#KIPAR+14
+001230  112737 000252 140003         MOVB    #252, @#140003
+001236  113700 140003                MOVB    @#140003, R0
+001242  010024                       MOV     R0, (R4)+
+001244  013724 140002                MOV     @#140002, (R4)+
+001250                       ; --- aborts through page 6
+001250  012701 077400                MOV     #77400, R1              ; ACF 0
+001254  012702 001264                MOV     #A1, R2
+001260  000167 000730                JMP     TRYR
+001264  012701 077404        A1:     MOV     #77404, R1              ; ACF 2 (non-resident too)
+001270  012702 001300                MOV     #A2, R2
+001274  000167 000714                JMP     TRYR
+001300  012737 077402 172314 A2:     MOV     #RO, @#KIPDR+14
+001306  013724 140000                MOV     @#140000, (R4)+         ; reading a read-only page
+001312  012701 077402                MOV     #RO, R1
+001316  012702 001326                MOV     #A3, R2
+001322  000167 000704                JMP     TRYW                    ; writing it
+001326  012737 001406 172314 A3:     MOV     #1406, @#KIPDR+14       ; length 2 blocks
+001334  013724 140100                MOV     @#140100, (R4)+         ; block 1 is in
+001340  012737 001352 030000         MOV     #A4, @#RESUME
+001346  005737 140200                TST     @#140200                ; block 2 is not
+001352  012737 076416 172314 A4:     MOV     #175*400+16, @#KIPDR+14 ; downward, blocks 175-177
+001360  013724 157700                MOV     @#157700, (R4)+
+001364  012737 001376 030000         MOV     #A5, @#RESUME
+001372  005737 157400                TST     @#157400                ; block 174
+001376  012701 000400        A5:     MOV     #400, R1                ; ACF 0, 2 blocks: NR and PL
+001402  012702 001422                MOV     #A6, R2
+001406  010237 030000                MOV     R2, @#RESUME
+001412  010137 172314                MOV     R1, @#KIPDR+14
+001416  005737 140200                TST     @#140200
+001422  012737 001402 172314 A6:     MOV     #1402, @#KIPDR+14       ; read-only, 2 blocks: RO and PL
+001430  012737 001442 030000         MOV     #A7, @#RESUME
+001436  005037 140200                CLR     @#140200
+001442  012737 077400 172314 A7:     MOV     #77400, @#KIPDR+14      ; freeze: page 6 aborts, MMR0 kept
+001450  012737 000001 030002         MOV     #1, @#NOCLR
+001456  012737 001470 030000         MOV     #A8, @#RESUME
+001464  005737 140000        F1:     TST     @#140000
+001470  005037 172312        A8:     CLR     @#KIPDR+12              ; then page 5 aborts too
+001474  012737 001506 030000         MOV     #A9, @#RESUME
+001502  005737 120000                TST     @#120000
+001506  005037 030002        A9:     CLR     @#NOCLR
+001512  012737 077406 172312         MOV     #RW, @#KIPDR+12
+001520  012737 000001 177572         MOV     #1, @#MMR0
+001526  012737 001540 030000         MOV     #A10, @#RESUME
+001534  005737 140001                TST     @#140001                ; odd address first: trap 4
+001540  012737 077406 172314 A10:    MOV     #RW, @#KIPDR+14
+001546  012737 007000 172354         MOV     #7000, @#KIPAR+14       ; 700000: no memory there
+001554  012737 001566 030000         MOV     #A11, @#RESUME
+001562  005037 140000                CLR     @#140000                ; trap 4
+001566  013724 172314        A11:    MOV     @#KIPDR+14, (R4)+       ; W set all the same (SIMH)
+001572  012737 002000 172354         MOV     #2000, @#KIPAR+14
+001600  012737 077406 172314         MOV     #RW, @#KIPDR+14
+001606                       ; --- MFPI/MTPI with both modes kernel
+001606  006537 140000                MFPI    @#140000
+001612  012624                       MOV     (SP)+, (R4)+            ; 123456
+001614  012746 000765                MOV     #765, -(SP)
+001620  006637 140004                MTPI    @#140004
+001624  013724 140004                MOV     @#140004, (R4)+
+001630  012700 140004                MOV     #140004, R0
+001634  106520                       MFPD    (R0)+                   ; a word step
+001636  012624                       MOV     (SP)+, (R4)+
+001640  010024                       MOV     R0, (R4)+
+001642  012746 004321                MOV     #4321, -(SP)
+001646  106640                       MTPD    -(R0)
+001650  013724 140004                MOV     @#140004, (R4)+
+001654                       ; --- user space: copy the user program to 200000, map it
+001654  012700 002440                MOV     #UCODE, R0
+001660  012701 140000                MOV     #140000, R1
+001664  012021               UCOPY:  MOV     (R0)+, (R1)+
+001666  020027 002546                CMP     R0, #UEND
+001672  103774                       BLO     UCOPY
+001674  012737 002200 172354         MOV     #2200, @#KIPAR+14       ; the read-only page's word
+001702  012737 054321 140000         MOV     #54321, @#140000
+001710  012737 002000 172354         MOV     #2000, @#KIPAR+14
+001716  012737 002000 177640         MOV     #2000, @#UIPAR          ; page 0: code and data
+001724  012737 077406 177600         MOV     #RW, @#UIPDR
+001732  012737 002200 177642         MOV     #2200, @#UIPAR+2        ; page 1: read-only
+001740  012737 077402 177602         MOV     #RO, @#UIPDR+2
+001746  005037 177604                CLR     @#UIPDR+4               ; page 2: non-resident
+001752  012737 002400 177646         MOV     #2400, @#UIPAR+6        ; page 3: one block
+001760  012737 000406 177606         MOV     #406, @#UIPDR+6
+001766  012737 002600 177656         MOV     #2600, @#UIPAR+16       ; page 7: stack, blocks 170-177
+001774  012737 074016 177616         MOV     #170*400+16, @#UIPDR+16
+002002  012737 030000 177776         MOV     #30000, @#PSW           ; previous mode user
+002010  013724 177776                MOV     @#PSW, (R4)+
+002014  005046                       CLR     -(SP)
+002016  006606                       MTPI    SP                      ; user SP = 0
+002020  006506                       MFPI    SP
+002022  012624                       MOV     (SP)+, (R4)+
+002024  012746 011111                MOV     #11111, -(SP)
+002030  006637 004000                MTPI    @#4000                  ; user 4000 = physical 204000
+002034  006537 004000                MFPI    @#4000
+002040  012624                       MOV     (SP)+, (R4)+
+002042  013724 144000                MOV     @#144000, (R4)+
+002046  010624                       MOV     SP, (R4)+               ; kernel SP untouched
+002050                       ; --- run the user program from 0
+002050  012737 002070 030000         MOV     #K1, @#RESUME
+002056  005000                       CLR     R0
+002060  012746 170000        ENTER:  MOV     #170000, -(SP)
+002064  010046                       MOV     R0, -(SP)
+002066  000002                       RTI
+002070  012700 000056        K1:     MOV     #U4-UCODE, R0           ; after the non-resident abort
+002074  012737 002104 030000         MOV     #K2, @#RESUME
+002102  000766                       BR      ENTER
+002104  012700 000066        K2:     MOV     #U5-UCODE, R0
+002110  012737 002120 030000         MOV     #K3, @#RESUME
+002116  000760                       BR      ENTER
+002120  012700 000072        K3:     MOV     #U6-UCODE, R0
+002124  012737 002134 030000         MOV     #K4, @#RESUME
+002132  000752                       BR      ENTER
+002134  012700 000100        K4:     MOV     #U7-UCODE, R0
+002140  012737 002164 030000         MOV     #K5, @#RESUME
+002146  112737 000101 177566         MOVB    #101, @#TPB             ; output under way, interrupt on
+002154  012737 000100 177564         MOV     #100, @#TPS
+002162  000736                       BR      ENTER
+002164  005037 177564        K5:     CLR     @#TPS
+002170  013724 177572                MOV     @#MMR0, (R4)+
+002174  000005                       RESET                           ; clears MMR0
+002176  013724 177572                MOV     @#MMR0, (R4)+
+002202  013724 177776                MOV     @#PSW, (R4)+
+002206  012700 030004                MOV     #RES, R0                ; end marker
+002212  000000                       HALT
+002214                       
+002214                       ; Write the PDR in R1 for page 6, then read (TRYR) or write (TRYW) 140000;
+002214                       ; continue at R2.
+002214  010237 030000        TRYR:   MOV     R2, @#RESUME
+002220  010137 172314                MOV     R1, @#KIPDR+14
+002224  005737 140000                TST     @#140000
+002230  000112                       JMP     @R2
+002232  010237 030000        TRYW:   MOV     R2, @#RESUME
+002236  010137 172314                MOV     R1, @#KIPDR+14
+002242  005037 140000                CLR     @#140000
+002246  000112                       JMP     @R2
+002250                       
+002250                       ; Management abort: record MMR0, MMR2, the stacked PC and PSW (codes
+002250                       ; masked), clear the abort bits unless NOCLR, restart at RESUME.
+002250  013724 177572        MMH:    MOV     @#MMR0, (R4)+
+002254  013724 177576                MOV     @#MMR2, (R4)+
+002260  011624                       MOV     (SP), (R4)+
+002262  016600 000002                MOV     2(SP), R0
+002266  042700 000017                BIC     #17, R0
+002272  010024                       MOV     R0, (R4)+
+002274  005737 030002                TST     @#NOCLR
+002300  001003                       BNE     MMH1
+002302  012737 000001 177572         MOV     #1, @#MMR0
+002310  012706 001000        MMH1:   MOV     #KSTK, SP
+002314  000177 025460                JMP     @RESUME
+002320                       ; Trap 4: as above with a marker.
+002320  012724 000004        T4H:    MOV     #4, (R4)+
+002324  011624                       MOV     (SP), (R4)+
+002326  016600 000002                MOV     2(SP), R0
+002332  042700 000017                BIC     #17, R0
+002336  010024                       MOV     R0, (R4)+
+002340  012706 001000                MOV     #KSTK, SP
+002344  000177 025430                JMP     @RESUME
+002350                       ; Illegal instruction (user HALT): record and return.
+002350  012724 000010        T10H:   MOV     #10, (R4)+
+002354  011624                       MOV     (SP), (R4)+
+002356  016624 000002                MOV     2(SP), (R4)+
+002362  000002                       RTI
+002364                       ; TRAP from user mode: record the stacked PC and PSW, the kernel PSW, the
+002364                       ; user SP and R2, then return.
+002364  011624               TRPH:   MOV     (SP), (R4)+
+002366  016624 000002                MOV     2(SP), (R4)+
+002372  013724 177776                MOV     @#PSW, (R4)+
+002376  006506                       MFPI    SP
+002400  012624                       MOV     (SP)+, (R4)+
+002402  010224                       MOV     R2, (R4)+
+002404  010624                       MOV     SP, (R4)+
+002406  000002                       RTI
+002410                       ; Console output interrupt from user mode: record and finish there.
+002410  011624               TTOH:   MOV     (SP), (R4)+
+002412  016624 000002                MOV     2(SP), (R4)+
+002416  013724 177776                MOV     @#PSW, (R4)+
+002422  006506                       MFPI    SP
+002424  012624                       MOV     (SP)+, (R4)+
+002426  010324                       MOV     R3, (R4)+
+002430  012706 001000                MOV     #KSTK, SP
+002434  000177 025340                JMP     @RESUME
+002440                       
+002440                       ; The user program, copied to physical 200000 and run at virtual 0. It
+002440                       ; must not touch R4.
+002440  012700 000100        UCODE:  MOV     #100, R0
+002444  010046                       MOV     R0, -(SP)               ; user stack at 177776
+002446  012601                       MOV     (SP)+, R1
+002450  013702 020000                MOV     @#20000, R2             ; read-only page: 54321
+002454  112737 000007 004001         MOVB    #7, @#4001
+002462  104401                       TRAP    1
+002464  012746 000340                MOV     #340, -(SP)             ; RTI to kernel at priority 7:
+002470  012746 000036                MOV     #U1-UCODE, -(SP)        ; the mode stays user, the
+002474  000002                       RTI                             ; priority unchanged
+002476  104402               U1:     TRAP    2
+002500  000005                       RESET                           ; a no-op in user mode
+002502  000000                       HALT                            ; an illegal instruction
+002504  013702 004000                MOV     @#4000, R2
+002510  104403                       TRAP    3
+002512  005737 040000                TST     @#40000                 ; page 2: non-resident
+002516  005737 060000        U4:     TST     @#60000                 ; page 3, block 0: in
+002522  005737 060100                TST     @#60100                 ; block 1: beyond the length
+002526  005037 020000        U5:     CLR     @#20000                 ; read-only
+002532  012706 177000        U6:     MOV     #177000, SP             ; block 170, the stack's lowest
+002536  005746                       TST     -(SP)                   ; block 167: below a downward page
+002540  005003               U7:     CLR     R3                      ; wait for the console interrupt
+002542  005203               U71:    INC     R3
+002544  000776                       BR      U71
+002546                       UEND:
+002546                       
+002546  000000 000000 000000         . = 30000
+030000  000000               RESUME: .word   0
+030002  000000               NOCLR:  .word   0
+030004  000000 000000 000000 RES:    .blkw   200
+030404                               .end    START

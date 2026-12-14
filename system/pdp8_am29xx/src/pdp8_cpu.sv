@@ -46,6 +46,9 @@ module pdp8_cpu (
     input  logic        iot_skip_i,
     input  logic        ion_set_i,
     input  logic        iof_set_i,
+    input  logic        l_clr_i,
+    input  logic        l_ld_i,
+    input  logic        l_val_i,
     input  logic        int_req_i,
     // status
     output logic [11:0] pc_o,
@@ -55,7 +58,11 @@ module pdp8_cpu (
     output logic        l_o,
     output logic        ion_o,
     output logic        run_o,
-    output logic        retire_o
+    output logic        retire_o,
+    // tape event hold at the instruction boundary (TC08 DECtape)
+    input  logic        hold_i,
+    output logic        inst_o,
+    output logic        bnd_o
 );
   localparam logic [3:0] REG_AC = 4'd0;
   localparam logic [3:0] SEQ_JZ = 4'h0;
@@ -137,7 +144,7 @@ module pdp8_cpu (
   // ------------------------------------------------------------ registers
   logic [11:0] pc, ma, mb, ir;
   logic [11:7] pg;
-  logic        l_ff, l_hold, ion_ff, ion_delay, run_ff, step_ff, step_seen;
+  logic        l_ff, l_hold, ion_ff, ion_delay, ion_dly_age, run_ff, step_ff, step_seen;
 
   assign pc_o  = pc;
   assign ma_o  = ma;
@@ -178,7 +185,8 @@ module pdp8_cpu (
   assign mask_value[4] = ir[4];          // CML
   assign mask_value[5] = ir[0];          // IAC
   assign mask_value[6] = ir[3] | ir[2];  // RAR/RAL/RTR/RTL
-  assign mask_value[7] = ir[2];          // OSR
+  // OSR in group 2; in group 1 the BSW gate (IR<1> without RAR/RAL).
+  assign mask_value[7] = ir[8] ? ir[2] : (ir[1] & ~ir[2] & ~ir[3]);
 
   logic ac_en, l_en;
   assign ac_en = mask_value[u_acmask];
@@ -196,9 +204,16 @@ module pdp8_cpu (
     rb_eff   = u_rb;
 
     // OPR group 1 shift direction is selected by the instruction bits.
-    if (u_sh_ir) dest_eff = ir[3] ? 3'd4 : 3'd6;
+    // RAMD / RAMU (5 / 7): shift the RAM word only. Codes 4 / 6 also shift Q,
+    // which holds the MQ register.
+    if (u_sh_ir) dest_eff = ir[3] ? 3'd5 : 3'd7;
 
-    if (!ac_en) dest_eff = 3'd1;
+    if (!ac_en) begin
+      dest_eff = 3'd1;
+      // With the write gated off Y carries F, so the BSW swap path must not
+      // feed Y back into D (a combinational loop).
+      if (u_dsel == 3'd7) dsel_eff = 3'd0;
+    end
 
     // I/O transfer cycle 1: present the accumulator, or clear it for KCC.
     if (u_iot_ph == 2'd1) begin
@@ -232,7 +247,7 @@ module pdp8_cpu (
       3'd4: d_bus = sw_i;
       3'd5: d_bus = 12'h001;
       3'd6: d_bus = iot_data_i;
-      default: d_bus = 12'hfff;
+      default: d_bus = {y_o[5:0], y_o[11:6]};  // BSW: swap the AC halves
     endcase
   end
 
@@ -319,7 +334,7 @@ module pdp8_cpu (
       4'd12: cc_pass = ir[2];
       4'd13: cc_pass = ai;
       4'd14: cc_pass = iot_skip_i;
-      default: cc_pass = run_ff;
+      default: cc_pass = run_ff & ~hold_i;
     endcase
   end
 
@@ -340,6 +355,9 @@ module pdp8_cpu (
   assign mem_we_o    = u_mem_wr;
   assign iot_ph_o    = u_iot_ph;
   assign retire_o    = u_retire;
+  assign inst_o      = u_ir_ld;
+  // HALTLOOP+1 is the boundary run test (`cjp go, FETCH`).
+  assign bnd_o       = (mpc == 12'd1);
 
   // ------------------------------------------------------- link and state
   always_ff @(posedge clk_i or negedge rst_n_i) begin
@@ -350,6 +368,10 @@ module pdp8_cpu (
   always_ff @(negedge clk_i or negedge rst_n_i) begin
     if (!rst_n_i) begin
       l_ff <= 1'b0;
+    end else if (l_clr_i) begin
+      l_ff <= 1'b0;
+    end else if (l_ld_i) begin
+      l_ff <= l_val_i;
     end else begin
       if (l_en) begin
         case (u_lop)
@@ -375,6 +397,7 @@ module pdp8_cpu (
       ac_o <= 12'd0;
       ion_ff <= 1'b0;
       ion_delay <= 1'b0;
+      ion_dly_age <= 1'b0;
     end else begin
       if (pc_we_i) pc <= pc_in_i;
       else if (u_pc_ld) pc <= y_o;
@@ -391,8 +414,16 @@ module pdp8_cpu (
       // Interrupt enable, with the documented one-instruction ION delay.
       if (u_iof || iof_set_i) ion_ff <= 1'b0;
       else if (u_ion || ion_set_i) ion_ff <= 1'b1;
-      if (u_retire) ion_delay <= 1'b0;
-      else if (ion_set_i) ion_delay <= 1'b1;
+      // The delay must still hide the interrupt at the boundary that follows
+      // ION, so it is released one boundary later (the retire word's own
+      // update races with the sequencer's condition sample).
+      if (ion_set_i) begin
+        ion_delay <= 1'b1;
+        ion_dly_age <= 1'b0;
+      end else if (u_retire) begin
+        if (ion_dly_age) ion_delay <= 1'b0;
+        ion_dly_age <= ion_delay;
+      end
     end
   end
 

@@ -27,6 +27,19 @@
 #include "verilated_fst_c.h"
 #endif
 
+static unsigned long sbs_every = 0;
+static FILE *lpt_fp = nullptr;
+static unsigned long tick_every = 0;
+static bool sbs16 = false;
+static unsigned ctl_word = 0;
+static int pen_x = -1, pen_y = -1;
+static std::string tape_path;
+static long stop_pc = -1;
+static std::vector<uint32_t> drum(131072, 0);
+static std::vector<uint32_t> dtape(578 * 256, 0);
+static std::string dt_path;
+static std::string drum_path, memout_path;
+
 namespace {
 
 constexpr int kMemWords = 4096;
@@ -78,6 +91,16 @@ struct Machine {
   }
 
   void feed_io() {
+    {
+      unsigned a = top->drm_maddr_o & 0x1ffff;
+      if (top->drm_mwe_o) drum[a] = top->drm_mwdata_o & 0x3ffff;
+      top->drm_mrdata_i = drum[a];
+    }
+    {
+      unsigned a = top->dt_maddr_o % dtape.size();
+      if (top->dt_mwe_o) dtape[a] = top->dt_mwdata_o & 0x3ffff;
+      top->dt_mrdata_i = dtape[a];
+    }
     top->tape_valid_i = !tape.empty();
     top->tape_data_i = tape.empty() ? 0 : tape.front();
     top->kbd_valid_i = !keys.empty();
@@ -86,13 +109,16 @@ struct Machine {
     if (top->kbd_pop_o && !keys.empty()) keys.pop_front();
   }
 
+  unsigned long tick_cnt = 0;
   void step_cycle() {
     feed_io();
+    top->tick_i = (tick_every && (++tick_cnt % tick_every) == 0);
     clock_cycle();
     if (top->dpy_stb_o) {
       plots.push_back({(int)top->dpy_x_o, (int)top->dpy_y_o, (int)top->dpy_int_o});
       if (plots.size() > 20000) plots.erase(plots.begin(), plots.begin() + 10000);
     }
+    if (top->lpt_stb_o && lpt_fp) std::fputc((int)top->lpt_char_o, lpt_fp);
     if (top->tty_stb_o) {
       tty_codes.push_back((unsigned)top->tty_data_o & 0x3fff);
       if (tty_codes.size() > 4000) tty_codes.erase(tty_codes.begin(), tty_codes.begin() + 2000);
@@ -155,10 +181,12 @@ void run_cycles(Machine &m, unsigned long cycles) {
       m.trace_lines.emplace_back(buf);
     }
     if (m.top->halted_o) break;
+    if (stop_pc >= 0 && m.top->trace_o && (long)(m.top->trace_pc_o & 0xfff) == stop_pc) break;
   }
 }
 
 }  // namespace
+
 
 int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
@@ -179,6 +207,17 @@ int main(int argc, char **argv) {
     else if (a == "--max-micro" && i + 1 < argc) max_micro = std::strtoul(argv[++i], nullptr, 0);
     else if (a == "--tw" && i + 1 < argc) tw = std::strtoul(argv[++i], nullptr, 8);
     else if (a == "--ss" && i + 1 < argc) ss = std::strtoul(argv[++i], nullptr, 8);
+    else if (a == "--sbs16") sbs16 = true;
+    else if (a == "--ctl" && i + 1 < argc) ctl_word = std::strtoul(argv[++i], nullptr, 8);
+    else if (a == "--pen" && i + 1 < argc) std::sscanf(argv[++i], "%d,%d", &pen_x, &pen_y);
+    else if (a == "--tick" && i + 1 < argc) tick_every = std::strtoul(argv[++i], nullptr, 0);
+    else if (a == "--tape" && i + 1 < argc) tape_path = argv[++i];
+    else if (a == "--stop-pc" && i + 1 < argc) stop_pc = std::strtol(argv[++i], nullptr, 8);
+    else if (a == "--dt" && i + 1 < argc) dt_path = argv[++i];
+    else if (a == "--drum" && i + 1 < argc) drum_path = argv[++i];
+    else if (a == "--memout" && i + 1 < argc) memout_path = argv[++i];
+    else if (a == "--lpt" && i + 1 < argc) lpt_fp = std::fopen(argv[++i], "wb");
+    else if (a == "--sbs-every" && i + 1 < argc) sbs_every = std::strtoul(argv[++i], nullptr, 0);
     else if (a == "--batch") batch = true;
   }
 
@@ -187,6 +226,11 @@ int main(int argc, char **argv) {
   m.top->tape_valid_i = 0;
   m.top->kbd_valid_i = 0;
   m.top->sbs_req_i = 0;
+  m.top->sbs16_i = sbs16;
+  m.top->ctl_i = ctl_word;
+  m.top->pen_en_i = pen_x >= 0;
+  m.top->pen_x_i = pen_x < 0 ? 0 : pen_x;
+  m.top->pen_y_i = pen_y < 0 ? 0 : pen_y;
   m.top->host_we_i = 0;
   m.top->rst_n_i = 0;
   m.top->resume_i = 0;
@@ -195,6 +239,11 @@ int main(int argc, char **argv) {
 
   if (!image.empty()) {
     std::string err;
+    // Hold the CPU in reset while the image is written: a running CPU would
+    // execute (and store into) a half-loaded image, so results would depend on
+    // the image length.
+    m.top->rst_n_i = 0;
+    m.top->resume_i = 1;
     if (!load_hex(m, image, err)) {
       std::cerr << err << "\n";
       return 1;
@@ -202,11 +251,54 @@ int main(int argc, char **argv) {
     m.reset();
   }
 
+  if (!tape_path.empty()) {
+    // Binary-mode reader: bytes with bit 8 set contribute 6 bits, three per word.
+    FILE *f = std::fopen(tape_path.c_str(), "rb");
+    if (f) {
+      int c; unsigned w = 0; int n = 0;
+      while ((c = std::fgetc(f)) != EOF) {
+        if (c & 0200) { w = (w << 6) | (c & 077); if (++n == 3) { m.tape.push_back(w & 0x3ffff); w = 0; n = 0; } }
+      }
+      std::fclose(f);
+    }
+  }
+  if (!dt_path.empty()) {
+    FILE *f = std::fopen(dt_path.c_str(), "rb");
+    if (f) { size_t n = std::fread(dtape.data(), 4, dtape.size(), f); (void)n; std::fclose(f); }
+  }
+  if (!drum_path.empty()) {
+    FILE *f = std::fopen(drum_path.c_str(), "rb");
+    if (f) { size_t n = std::fread(drum.data(), 4, drum.size(), f); (void)n; std::fclose(f); }
+  }
   if (batch) {
-    run_cycles(m, max_micro);
+    if (sbs_every == 0) {
+      run_cycles(m, max_micro);
+    } else {
+      // Host sequence-break requests: one pulse every sbs_every micro-cycles.
+      for (unsigned long done = 0; done < max_micro; done += sbs_every) {
+        m.top->sbs_req_i = 1;
+        run_cycles(m, 1);
+        m.top->sbs_req_i = 0;
+        run_cycles(m, sbs_every - 1);
+        if (m.top->halted_o) break;
+      }
+    }
     if (!trace_path.empty()) {
       std::ofstream out(trace_path);
       for (auto &line : m.trace_lines) out << line;
+    }
+    if (!drum_path.empty()) {
+      FILE *f = std::fopen(drum_path.c_str(), "wb");
+      if (f) { std::fwrite(drum.data(), 4, drum.size(), f); std::fclose(f); }
+    }
+    if (!dt_path.empty()) {
+      FILE *f = std::fopen(dt_path.c_str(), "wb");
+      if (f) { std::fwrite(dtape.data(), 4, dtape.size(), f); std::fclose(f); }
+      if (m.top->dt_csum_miss_o) std::fprintf(stderr, "DT checksum needed before ready\n");
+    }
+    if (!memout_path.empty()) {
+      FILE *f = std::fopen(memout_path.c_str(), "w");
+      if (f) { for (unsigned a = 0; a < 4096; a++) std::fprintf(f, "%06o\n", m.read_word(a)); std::fclose(f); }
     }
     std::printf("%s\n", json_state(m).c_str());
     std::printf("TRACES %zu\n", m.trace_lines.size());

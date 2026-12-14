@@ -9,7 +9,7 @@ Date: 2026-11-04. Issue [#184](https://github.com/hevangel/ai_engineer/issues/18
 | Lint | `sh scripts/run_lint.sh` | clean (`verilator --lint-only -Wall`, documented local waivers) |
 | Build | `sh scripts/build_sim.sh` | `work/obj/Vpdp1_am29xx` built |
 | Instruction-level oracle | `oracle_simh.sh` + `oracle_compare.py` | **100 / 100 instructions match SIMH exactly** (PC, AC, IO, OV) on seven programs; two programs reproduce known arithmetic defects |
-| Synthesis | `sh scripts/run_synth.sh` | 6,350 cells; 360 latch bits, all inside the five Am2901 slices |
+| Synthesis | `sh scripts/run_synth.sh` | 65,258 cells with all peripherals (6,350 for the original CPU-only build); 360 latch bits, all inside the five Am2901 slices |
 | Panel demo | `run_panel.sh`, LOAD DEMO → RUN | 64 display points, typewriter codes `P D P 1 CR`, machine halts |
 
 Per-program oracle results (RTl vs SIMH PDP-1, commit `698dc8a1`):
@@ -78,7 +78,7 @@ silent fall-through that only a real program exposed.
 
 ## What was not verified
 
-- **Spacewar! 4.1 is not run.** `sw41f.rim` is archived with provenance
+- **Spacewar! 3.1 boots (core image at start equals SIMH's) but has no instruction lockstep or display check; Spacewar! 4.1 is not run.** `sw41f.rim` is archived with provenance
   (bitsavers, CHM 2005 modification of the 2/20/63 source). Booting it needs
   the paper-tape read-in path and the display break timing, which are open.
   SIMH itself needs the tape attached to its PTR device to boot the RIM image,
@@ -87,10 +87,15 @@ silent fall-through that only a real program exposed.
   same opcodes; this machine implements the 1961 handbook's multiply/divide
   *step* definitions, so those two instructions are excluded from the diff.
   They are covered by the handbook rule and by directed runs only.
-- **I/O devices have no external oracle.** Typewriter, reader, punch and the
-  Type 30 point plot are functional models checked through the panel demo; no
-  independent device model was compared.
-- **Sequence break** is implemented but not exercised by authentic software.
+- **Device oracle coverage.** Line printer, serial drum, completion breaks and the paper-tape
+  boot of Spacewar! 3.1 are compared with SIMH (`test_lpt/drum/drumsbs/spacewar.py`); the
+  clock is checked against its host tick only. Typewriter, punch and the Type 30 point plot
+  are functional models checked through the panel demo. The light pen and control boxes are checked against expected values (`test_pen.py`; SIMH's pen needs its display library). The parallel drum is not built.
+- **Type 550 DECtape** is compared with SIMH (`test_dectape.py`): memory and tape image are identical
+  after search, write, reverse search, read-all and read with checksum. One transport only; off-reel,
+  deselect-while-moving and write lock are not modelled.
+- **Sequence break** follows SIMH: AC, OV'PC and IO are saved at 4*level..+2 and the handler
+  is entered at +3 (the earlier two-word AC/PC, entry-at-2 model was corrected).
 - **Formal properties** for the guard-bit/EAC/overflow/shift contracts are
   written into the specification but not yet in an SBY task.
 
@@ -114,15 +119,15 @@ silent fall-through that only a real program exposed.
 sh system/pdp1_am29xx/scripts/build_sim.sh
 # 2. run the directed programs on the RTL
 docker run --rm -v "$PWD:/work" -w /work ai-hw-engineer:latest \
-    bash system/pdp1_am29xx/scripts/run_all.sh arith logic shift jumps skip index operate smoke demo
+    bash system/pdp1_am29xx/scripts/run_all.sh arith logic shift jumps skip index operate flags smoke demo
 # 3. run the same images on the pinned SIMH container
 sh system/pdp1_am29xx/scripts/build_oracle.sh     # builds work/bin_pdp1
 mkdir -p work/oracle && cp work/bin_pdp1 system/pdp1_am29xx/scripts/oracle.Dockerfile work/oracle/
 docker build -f work/oracle/oracle.Dockerfile -t pdp1-oracle:local work/oracle
 docker run --rm -v "$PWD:/work" -w /work pdp1-oracle:local \
-    bash system/pdp1_am29xx/scripts/oracle_simh.sh arith logic shift jumps skip index operate smoke demo
+    bash system/pdp1_am29xx/scripts/oracle_simh.sh arith logic shift jumps skip index operate flags smoke demo
 # 4. compare
-python3 system/pdp1_am29xx/scripts/oracle_compare.py arith logic shift jumps skip index operate smoke demo
+python3 system/pdp1_am29xx/scripts/oracle_compare.py arith logic shift jumps skip index operate flags smoke demo
 ```
 
 The oracle container is built from Ubuntu 24.04 with SIMH built at commit
