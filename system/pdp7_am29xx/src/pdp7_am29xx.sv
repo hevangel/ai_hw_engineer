@@ -59,8 +59,11 @@ module pdp7_am29xx (
     output logic        lpt_stb_o,
     output logic [2:0]  lpt_cmd_o,
     output logic [17:0] lpt_word_o,
-    // Type 550 DECtape, unit 1 (host holds the tape image).
-    output logic [17:0] dt_maddr_o,
+    // Type 550 DECtape, drives 0-7 (host holds the tape images, addressed
+    // {drive, block * 256 + word}).
+    input  logic [7:0]  dt_att_i,
+    input  logic [7:0]  dt_wlk_i,
+    output logic [20:0] dt_maddr_o,
     input  logic [17:0] dt_mrdata_i,
     output logic [17:0] dt_mwdata_o,
     output logic        dt_mwe_o,
@@ -197,7 +200,7 @@ module pdp7_am29xx (
       .clk_i(clk_i), .rst_n_i(rst_n_i), .inst_i(uc.trace), .strobe_i(uc.io_strobe),
       .dev_i(ir_q[11:6]), .pulse_i({ir_q[5:4], 1'b0, ir_q[2:0]}), .ac_i(ac_m),
       .data_o(dt_data), .skip_o(dt_skip), .evt_o(dt_evt), .evt_ack_i(uc.evt_ack),
-      .int_o(dt_int), .iors_o(dt_iors),
+      .int_o(dt_int), .iors_o(dt_iors), .att_i(dt_att_i), .wlk_i(dt_wlk_i),
       .maddr_o(dt_maddr_o), .mrdata_i(dt_mrdata_i), .mwdata_o(dt_mwdata_o), .mwe_o(dt_mwe_o),
       .csum_miss_o(dt_csum_miss_o));
   // The IOT result (AC and skip) comes from the DECtape control for its

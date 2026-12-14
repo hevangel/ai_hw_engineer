@@ -17,5 +17,6 @@ results are in [the report](../report/final_report.md).
 | 9 | Type 24 serial drum on the host memory port (`src/pdp7_drm.sv`) | done |
 | 10 | Type 647 line printer control, line buffer on the host side (`src/pdp7_lpt.sv`) | done |
 | 11 | Type 550 DECtape, unit 1, on the PDP-1 system's tape engine (`src/pdp7_dt.sv`) | done |
+| 12 | Type 550 drives 0-7, off-reel, write lock, CAF on every drive | done |
 
-Not built: DECtape units other than 1, off-reel, write lock; display.
+Not built: display.

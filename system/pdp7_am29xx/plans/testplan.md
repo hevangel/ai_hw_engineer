@@ -14,6 +14,7 @@ PDP-7 binary, an independent C implementation).
 | Teleprinter interrupt | `tests/intr.s` | SIMH | identical |
 | Paper tape | `tests/tape.s --tape tests/tape.ptr` | SIMH | identical, punched output included |
 | Type 550 DECtape | `tests/dectape.s --dt` | SIMH (`run` to the halt; tape from SIMH's buffer) | last 65,536 instructions, final state, memory and tape identical |
+| Type 550 drives | `tests/dtunits.s --dtunits 1035 --dtlock 3` | SIMH (drive 3 `set dt3 locked`, drive 4 not attached) | halts at `end`; last 65,536 instructions, final state, memory and all four tapes identical |
 | Type 647 printer | `tests/lpt.s --lpt` | SIMH (`run` to the halt) | trace, memory and the printed file identical |
 | Type 24 drum | `tests/drum.s --drm` | SIMH (`run` to the halt) | trace, memory and the drum image identical |
 | DEC MAINDEC 701 instruction test | `run_maindec.sh` (real tape, RIM loader) | SIMH; the test's own error halts | load and one series identical to SIMH; normal halt at 2623 |

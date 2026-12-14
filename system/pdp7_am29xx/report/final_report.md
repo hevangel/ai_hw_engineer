@@ -27,7 +27,7 @@ rather than from the RTL author's reading of the handbook.
 | DEC diagnostics | `sh scripts/run_maindec.sh` | PASS: MAINDEC 701 and CONTEST II (table below), 2 min 37 s |
 | Random programs vs SIMH | `sh scripts/run_fuzz.sh 40 2000` | 40 / 40 seeds identical (memory reference, OPR, LAW, EAE mixes) |
 | Keyboard and clock | `python3 scripts/test_io.py` | PASS (functional: SIMH paces both from wall time) |
-| Synthesis | `sh scripts/run_synth.sh` | 63,287 cells (52,235 in the DECtape control, mostly its position and block arithmetic; 1,294 in the drum and 765 in the printer control), 360 latch bits (the five slices' A/B latches), `check -assert` clean, Yosys 0.33 |
+| Synthesis | `sh scripts/run_synth.sh` | 86,467 cells (75,381 in the eight-drive DECtape control, mostly its per-drive position and block arithmetic, 24,046 of them in the two position-distance units; 1,275 in the drum and 764 in the printer control), 360 latch bits (the five slices' A/B latches), `check -assert` clean, Yosys 0.33 |
 | Front panel | `sh scripts/run_panel.sh`, LOAD DEMO, START, type `hi` | banner, squares table and echo `HI` on the teletype; screenshot in `assets/` |
 | Waveform | `Vpdp7_am29xx --fst work/waveform.fst --fst-cycles 4000` | FST written (28 KB for 4,000 microcycles of the demo) |
 
@@ -42,6 +42,7 @@ rather than from the RTL author's reading of the handbook.
 | `tape` | reader (alpha and binary) and punch, timing and output frames | 1,594 (4 punched frames identical) |
 | `lpt` (`--lpt`) | Type 647 initialisation, 1-3 character loads, print / space / both, cancelled print, interrupt, LPSE, IORS | 1,551 (20-byte printout identical) |
 | `dectape` (`--dt`) | Type 550: search, write, reverse search, read-all through a turnaround, read with checksum, interrupt, CAF while moving, MMRS+MMLC in one IOT, IORS, MMEF | 886,327 (the last 65,536 step by step; final state, all memory and the tape identical) |
+| `dtunits` (`--dtunits 1035 --dtlock 3`) | Type 550 drives: drive 1 writes while drive 0 (unit field 8) starts and writes, read back across drives, write lock, no tape, no drive, a drive deselected at speed runs off the reel and reports a select error when reselected, deselect while accelerating, CAF with two drives moving | 1,405,992 (halts at `end`; the last 65,536 step by step; final state, all memory and the four tapes identical) |
 | `drum` (`--drm`) | Type 24 write, read back, read under interrupt, read to nonexistent memory, DRCS next sector, IORS | 15,368 (drum images identical) |
 
 | DEC diagnostic (paper tape) | How it runs | Result |
@@ -133,8 +134,7 @@ properties is rejected). Both behave the same with the original file.
 
 ## Boundaries
 
-* The display is not built; DECtape has unit 1 only, without off-reel or
-  write lock.
+* The display is not built.
 * The real-time clock and the keyboard are tested functionally only. SIMH
   runs both from wall time, so there is no exact trace to compare.
 * The real software run is DEC's MAINDEC 701 and CONTEST II diagnostics.

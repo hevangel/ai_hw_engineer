@@ -35,15 +35,15 @@ the 1964 machine; the reference for behaviour is the SIMH PDP-7 simulator
 | Real-time clock (00) | CLON/CLOF/CLSF, location 7 incremented by microcode on each host tick, overflow flag and interrupt (functional test; SIMH runs its clock from wall time) |
 | Type 24 serial drum (60-62) | DRLR/DRLW, DRSS/DRCS, DRSF/DRSN/DRCF; 256-word sector transfers through the memory port, drum position and completion time from the instruction count as SIMH, done flag in IORS and as an interrupt; image attached with `--drm FILE` (SIMH format) |
 | Type 647 line printer (65, 66) | LPCB with its initialisation time, LPB1/LPB2/LPB3 loads, print / space / print and space with the 8 spacing codes, LPSF/LPSE/LPCF, done in IORS and as an interrupt; the 120-character line buffer is on the printer side (host), printout written with `--lpt FILE` byte-identical to SIMH's |
-| Type 550 DECtape (75, 76), TU55 unit 1 | MMSE/MMLC/MMRD/MMWR/MMRS and the flag skips; search, read, write, read-all, write-all with SIMH's motion, position and timing equations, headers, checksums, reverse-direction obverse words; interrupt and IORS bit; CAF stops a moving tape; image attached with `--dt FILE` (SIMH 18b format). The tape engine is the PDP-1 system's |
+| Type 550 DECtape (75, 76), TU55 drives 0-7 | MMSE/MMLC/MMRD/MMWR/MMRS and the flag skips; search, read, write, read-all, write-all with SIMH's motion, position and timing equations, headers, checksums, reverse-direction obverse words; interrupt and IORS bit; eight drives (unit field 1-7, 8 = drive 0), each with its own motion and position, so one tape decelerates while another starts; deselecting a moving drive sends it off the reel (detached; a selected drive reports a select error), write lock (`--dtwlk MASK`) and select errors for a drive with no tape or an invalid unit field; CAF decelerates every moving drive; images attached with `--dt FILE` (drive 1) or `--dtN FILE` (SIMH 18b format). The tape engine is the PDP-1 system's |
 | CAF, device-33 skips | as SIMH `reset_all(1)` |
 | DEC diagnostics | MAINDEC 701 instruction test (1966) and CONTEST II, read from DEC's paper tapes through the RIM loader: the 701 load and full test series match SIMH, CONTEST II matches SIMH for 25 million instructions and reaches its FINAL STOP with the clock test on the RTL |
 | Random-program regression | 40 seeds x 2,000 operations (memory reference, OPR, LAW, EAE) identical to SIMH |
 | Verilator lint | clean (`-Wall` with documented waivers) |
-| Synthesis | 63,287 cells (52,235 in the DECtape control, mostly its position and block arithmetic; 1,294 in the drum and 765 in the printer control), 360 latch bits, all inside the five Am2901 slices (Yosys 0.33, generic gates, core memory as a stub) |
+| Synthesis | 86,467 cells (75,381 in the eight-drive DECtape control, mostly its per-drive position and block arithmetic, 24,046 of them in the two position-distance units; 1,275 in the drum and 764 in the printer control), 360 latch bits, all inside the five Am2901 slices (Yosys 0.33, generic gates, core memory as a stub) |
 | Web front panel | lamps, switches, START/STOP/CONTINUE/SINGLE STEP/EXAMINE/DEPOSIT, teletype in and out; driven by the RTL |
 | Waveform capture | `--fst FILE` on the simulator writes an FST of the first N microcycles; no in-browser viewer |
-| Not built | DECtape units 0 and 2-7 (they give a select error), off-reel and write lock; the Type 340 display |
+| Not built | the Type 340 display |
 
 ## Web interface and waveform
 

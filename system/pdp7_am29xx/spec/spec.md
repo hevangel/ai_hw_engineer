@@ -77,8 +77,17 @@
   MMDF (41: MMEF), 02 MMRD, 04 MMWR; 76 pulse 01 MMBF, 02 MMRS, 44 MMSE,
   04 MMLC; pulses combine in SIMH's order. The tape engine (motion, position,
   search/read/write, headers, checksum) is the PDP-1 system's `pdp1_dt.sv`,
-  which follows the same SIMH model. Interrupt: data flag, block end or
-  error; IORS 000200: data flag or error. CAF decelerates a moving tape and
+  which follows the same SIMH model, extended to eight drives (unit field
+  1-7 is drive 1-7, 8 is drive 0, 0 and 9-15 select no drive); each drive
+  keeps its own motion state, position and pending event. MMSE to another
+  drive deselects the old one: at speed it continues to the end of the tape
+  in its direction and runs off the reel (SIMH `DTS_OFR`), and while
+  accelerating it does so once at speed. A drive past either end of the tape
+  is detached; if selected, it sets a select error. MMLC gives a select error
+  for no drive, write mark, write or write-all on a write-locked drive, and a
+  drive with no tape. Interrupt: data flag, block end or
+  error; IORS 000200: data flag or error. CAF decelerates every accelerating
+  or moving drive (one drive per cycle, the processor held meanwhile) and
   clears status A and B. Every device result is ORed into AC, as SIMH's
   `LAC = LAC | iot_data`.
 * Time base for devices: one tick per executed word (SIMH `sim_interval`).
@@ -98,4 +107,4 @@
 | A7 | IORS bit 7 (002000) reads 1 while the clock is enabled (CLON), as in the PDP-7 Users Handbook (F-75, Figure 16) and as DEC's CONTEST II checks. SIMH defines `IOS_CLKON` but never sets it, so this is the one IORS bit where the RTL and SIMH differ; no lockstep test reads IORS with the clock on. |
 | A8 | The drum is always attached and never write-locked, so its error flag stays clear and DRSN always skips (SIMH sets the error only for an unattached drum or a locked track). A drum write from a memory address above 77777 stores 0 (SIMH reads past its memory array there). |
 | A9 | Whether a line printer is fitted is fixed for a run (the host's `--lpt`). A fitted printer never reports an error. With none fitted the control is absent: devices 65 and 66 do nothing and only IORS 000002 reads 1. SIMH's unattached printer still sets done 1000 instructions after LPCB; DEC's CONTEST II clears all flags with LPCB (at 17225) and then halts at 17311 if IORS shows printer done, so the diagnostic expects the absent control. |
-| A10 | DECtape: only unit 1 is fitted; units 0 and 2-7 read as unattached and give a select error, as SIMH with only DT1 attached. Deselecting or running a moving tape off the reel and write lock are not modelled. |
+| A10 | DECtape: which drives hold a tape and which are write-locked is fixed for a run (the host's `--dtN` and `--dtwlk`). A drive that runs off the reel stays unattached until the end of the run (SIMH detaches it; there is no operator to remount it). When several drives have an event due at the same instruction boundary the lowest-numbered drive is served first; SIMH serves them in the order they were scheduled. No test has two drives due at the same instruction. |
