@@ -3,7 +3,7 @@
 // Batch mode:
 //   Vpdp11_am29xx --image FILE [--trace FILE] [--max-micro N] [--max-insts N]
 //                [--sw N] [--memout FILE] [--regout FILE] [--tty FILE] [--kt11]
-//                [--tape FILE] [--punch FILE] [--kbd TEXT] [--kbd-every MICROCYCLES] [--tick-every N] [--tty-fast]
+//                [--tape FILE] [--punch FILE] [--lpt FILE] [--kbd TEXT] [--kbd-every MICROCYCLES] [--tick-every N] [--tty-fast]
 //                [--fst FILE [--fst-cycles N]] [--memk K] [--rf FILE [--rf-platters N]]
 //                [--rk FILE] [--script FILE] [--tick-insts FILE] [--line N SCRIPT OUT]...
 //                [--dt N FILE]...
@@ -37,6 +37,7 @@ struct Machine {
   std::deque<unsigned> keys, tape;
   bool tape_mounted = false;
   FILE *fpu = nullptr;
+  FILE *flp = nullptr;   // LP11 output
   std::string tty_out;
   FILE *ftr = nullptr, *ftt = nullptr;
   unsigned long kbd_every = 0, tick_every = 0;
@@ -207,9 +208,11 @@ struct Machine {
     top->ptr_valid_i = !tape.empty();
     top->ptr_data_i = tape.empty() ? 0 : tape.front();
     top->ptp_attached_i = fpu != nullptr;
+    top->lpt_attached_i = flp != nullptr;
     cycle();
     if (top->ptr_pop_o && !tape.empty()) tape.pop_front();
     if (top->ptp_stb_o && fpu) std::fputc(top->ptp_data_o, fpu);
+    if (top->lpt_stb_o && flp) std::fputc(top->lpt_data_o, flp);
     if (top->dsk_we_o) {
       auto &d = disk[top->dsk_unit_o];
       if (top->dsk_addr_o < d.size()) { d[top->dsk_addr_o] = top->dsk_wdata_o; disk_dirty[top->dsk_unit_o] = true; }
@@ -551,7 +554,7 @@ int main(int argc, char **argv) {
   bool line_scripts = false;
   unsigned mem_k = 56;
   int rf_platters = 1;
-  std::string image, trace_path, memout, regout, tty_path, kbd, tape_path, punch_path;
+  std::string image, trace_path, memout, regout, tty_path, kbd, tape_path, punch_path, lpt_path;
   unsigned long long max_micro = 400000000ULL, max_insts = 0;
   unsigned sw = 0;
   bool server = false, tty_fast = false, kt11 = false;
@@ -569,6 +572,7 @@ int main(int argc, char **argv) {
     else if (a == "--tty") tty_path = next();
     else if (a == "--tape") tape_path = next();
     else if (a == "--punch") punch_path = next();
+    else if (a == "--lpt") lpt_path = next();
     else if (a == "--kbd") kbd = next();
     else if (a == "--kbd-every") m.kbd_every = std::strtoul(next().c_str(), nullptr, 0);
     else if (a == "--tick-every") m.tick_every = std::strtoul(next().c_str(), nullptr, 0);
@@ -652,6 +656,7 @@ int main(int argc, char **argv) {
     m.tape_mounted = true;
   }
   m.fpu = punch_path.empty() ? nullptr : std::fopen(punch_path.c_str(), "wb");
+  m.flp = lpt_path.empty() ? nullptr : std::fopen(lpt_path.c_str(), "wb");
   m.add_keys(kbd);
   m.ftr = trace_path.empty() ? nullptr : std::fopen(trace_path.c_str(), "w");
   m.ftt = tty_path.empty() ? nullptr : std::fopen(tty_path.c_str(), "wb");

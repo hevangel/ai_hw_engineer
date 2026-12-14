@@ -2,7 +2,7 @@
 # Full regression: lint, build, directed tests against SIMH (needs
 # SIMH_PDP11), the KE11-A unit test against its reference model, the device
 # tests, DEC's MAINDEC-CQKC instruction exerciser,
-# the 11/40 build (KT11-D memory management and the 11/40 instructions)
+# the LP11 line printer, the 11/40 build (KT11-D memory management and the 11/40 instructions)
 # against SIMH's 11/40, CQKC on the 11/40 build, the 11/40 random sweep,
 # the paper-tape tests (DEC Absolute Loader loading CQKC, a tape copy), the
 # random-program sweep, the TC11 DECtape test, First Edition UNIX (boot lockstep, a C session, a
@@ -14,13 +14,14 @@ mkdir -p "$SYSTEM/work/t"
 sh "$SYSTEM/scripts/run_lint.sh"
 sh "$SYSTEM/scripts/build_sim.sh"
 O="python3 $SYSTEM/scripts/oracle.py"
-for t in traps ttyint rsv; do
+for t in traps ttyint ttwait rsv; do
   $O "$SYSTEM/tests/$t.s" | tail -1 | tee /dev/stderr | grep -q PASS
 done
 $O "$SYSTEM/tests/ke11.s" --check 20000-21776 | tail -1 | tee /dev/stderr | grep -q PASS
 sh "$SYSTEM/scripts/run_ke11_unit.sh" 2000000
 $O "$SYSTEM/tests/kt11.s" --kt11 --check 30000-30776 | tail -1 | tee /dev/stderr | grep -q PASS
 $O "$SYSTEM/tests/m40.s" --kt11 --check 4000-5176 | tail -1 | tee /dev/stderr | grep -q PASS
+$O "$SYSTEM/tests/lp11.s" --lpt --check 4000-4176 | tail -1 | tee /dev/stderr | grep -q PASS
 sh "$SYSTEM/scripts/run_devices.sh"
 sh "$SYSTEM/scripts/run_cqkc.sh"
 sh "$SYSTEM/scripts/run_cqkc.sh" 30000000 40

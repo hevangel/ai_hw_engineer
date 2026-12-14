@@ -49,6 +49,9 @@ module pdp11_am29xx (
     input  logic         ptp_attached_i,
     output logic [7:0]   ptp_data_o,
     output logic         ptp_stb_o,
+    input  logic         lpt_attached_i,   // LP11 has paper (host file)
+    output logic [6:0]   lpt_data_o,
+    output logic         lpt_stb_o,
     // Installed memory in bytes (at most 0160000, 28K words, without the
     // KT11-D; up to 0760000 with it).
     input  logic [17:0]  mem_bytes_i,
@@ -384,7 +387,10 @@ module pdp11_am29xx (
       .ptr_pop_o(ptr_pop_o),
       .ptp_attached_i(ptp_attached_i),
       .ptp_data_o(ptp_data_o),
-      .ptp_stb_o(ptp_stb_o)
+      .ptp_stb_o(ptp_stb_o),
+      .lpt_attached_i(lpt_attached_i),
+      .lpt_data_o(lpt_data_o),
+      .lpt_stb_o(lpt_stb_o)
   );
 
   pdp11_ke11 ke11 (

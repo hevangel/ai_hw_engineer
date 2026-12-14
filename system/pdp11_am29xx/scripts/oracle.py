@@ -10,10 +10,11 @@ tb/sim_main.cpp) or a .s source, assembled first with scripts/pdp11asm.py.
 Both machines start with all memory and registers zero and PSW 0.
 
 Usage: SIMH_PDP11=<pdp11> python3 scripts/oracle.py FILE [--max N]
-           [--check LO-HI] [--sw N] [--tape FILE] [--punch] [--dt FILE]...
+           [--check LO-HI] [--sw N] [--tape FILE] [--punch] [--lpt] [--dt FILE]...
            [--kt11] [--quiet]
 
 --tape mounts a file in the PC11 paper-tape reader of both machines;
+--lpt loads paper in both LP11 printers and compares what they print;
 --punch fits tape to both punches and compares what they punch;
 --dt mounts a DECtape image (16-bit format) on TC11 unit 0, the next on
 unit 1: each machine gets its own copy, and the copies must be identical
@@ -35,6 +36,7 @@ SIMH = os.environ.get("SIMH_PDP11", "pdp11")
 HIST_MAX = 262144          # SIMH's largest instruction history
 KT11 = False               # --kt11: KT11-D, 11/40 oracle, 128K bytes
 KT11_MEMK = 128
+LPT = False                # --lpt: compare the LP11 output
 
 
 def load_image(path):
@@ -71,6 +73,7 @@ def run_rtl(img, work, maxi, sw, tape=None, punch=False, dts=()):
                          + (["--kt11", "--memk", str(KT11_MEMK)] if KT11 else [])
                          + (["--tape", str(tape)] if tape else [])
                          + (["--punch", str(work / "rtl.ptp")] if punch else [])
+                         + (["--lpt", str(work / "rtl.lpt")] if LPT else [])
                          + [x for u, f in enumerate(dts) for x in ("--dt", str(u), str(f))],
                          capture_output=True, text=True, timeout=1200).stdout
     rows = []
@@ -105,6 +108,9 @@ def run_simh(words, start, work, maxi, sw, ranges, tape=None, punch=False, dts=(
     if punch:
         (work / "simh.ptp").unlink(missing_ok=True)
         lines += ["set ptp enabled", f"attach ptp {(work / 'simh.ptp').resolve()}"]
+    if LPT:
+        (work / "simh.lpt").unlink(missing_ok=True)
+        lines += ["set lpt enabled", f"attach lpt {(work / 'simh.lpt').resolve()}"]
     for a in sorted(words):
         if words[a]:
             lines.append(f"dep {a:o} {words[a]:o}")
@@ -179,6 +185,10 @@ def compare(img, maxi=20000, sw=0, extra=None, quiet=False, tape=None, punch=Fal
                 errors.append(f"mem {a:06o}: rtl {rmem.get(a, 0):06o} simh {smem[a]:06o}")
                 if len(errors) > 12:
                     break
+    if LPT:
+        rp, sp = (work / "rtl.lpt").read_bytes(), (work / "simh.lpt").read_bytes()
+        if rp != sp or not rp:
+            errors.append(f"printer output: rtl {len(rp)} bytes, simh {len(sp)} bytes, differ")
     if punch:
         rp, sp = (work / "rtl.ptp").read_bytes(), (work / "simh.ptp").read_bytes()
         if rp != sp:
@@ -220,6 +230,9 @@ def main():
             tape = args[i + 1]; i += 2
         elif args[i] == "--dt":
             dts.append(args[i + 1]); i += 2
+        elif args[i] == "--lpt":
+            global LPT
+            LPT = True; i += 1
         elif args[i] == "--punch":
             punch = True; i += 1
         elif args[i] == "--kt11":

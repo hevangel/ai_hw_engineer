@@ -45,6 +45,7 @@ ended with "regression complete" in 6 min 0 s (wall clock).
 | Random programs vs SIMH | `sh scripts/run_fuzz.sh 200 300` | 200 / 200 identical |
 | MAINDEC-CQKC on the 11/40 build | `sh scripts/run_cqkc.sh 30000000 40` | PASS: OPT.CP = 101404 (memory management, KW11-L, console, CPU type 11/40), 2 error-free passes in 30 M microcycles. A planted SXT Z error is reported (VPC 023642 and others); a SOB that never stops on zero prevents any pass |
 | 11/40 random programs vs SIMH | `sh scripts/run_fuzz.sh 200 300 m40` | 200 / 200 identical |
+| Line printer vs SIMH | `scripts/oracle.py tests/lp11.s --lpt --check 4000-4176` | 818 instructions, records and the 28-character printout identical |
 | 11/40 instructions vs SIMH | `scripts/oracle.py tests/m40.s --kt11 --check 4000-5176` | 161 instructions, 45 recorded words and the checked memory identical |
 | MAINDEC-CQKC | `sh scripts/run_cqkc.sh` | PASS: OPT.CP = 001402 (KW11-L, console, CPU type 11/20), 3 error-free passes in 12 M microcycles; a separate 200 M-microcycle run completed 56 passes |
 | Absolute Loader loads CQKC from tape vs SIMH | `sh scripts/run_ptload.sh` | 1,741,907 instructions; last 262,144 identical, first 262,000 identical; 6,920 memory words identical; halts at the loader's 157710 HALT |
@@ -65,6 +66,7 @@ ended with "regression complete" in 6 min 0 s (wall clock).
 | --- | --- | --- |
 | `traps` | 18 traps: odd address, unanswered address and JMP to a register (004), illegal instruction (010), BPT and trace (014), IOT, EMT, TRAP, yellow-zone stack, trace set by RTI, odd PC fetch | 118 |
 | `ttyint` | interrupt-driven KL11 output, WAIT, priority | 147 |
+| `ttwait` | polling through a 100-count KL11 wait, both loop phases | 428 |
 | `rsv` | SOB, SXT, XOR, MARK, RTT, MUL trap through 010 on the 11/20 | 22 |
 | `m40` (`--kt11`) | SOB, SXT, XOR in every mode, MARK, RTI/RTT with T, SWAB V, JMP/JSR (R)+, PSW high byte, explicit T, 11 still-reserved instructions | 161 |
 | `kt11` (`--kt11`) | KT11-D registers, relocation, every abort kind, freeze, MFPI/MTPI/MFPD/MTPD, a user program with TRAP, protected RTI, RESET, HALT, aborts and an interrupt | 615 |
@@ -223,6 +225,12 @@ declared complete.
   tape-copy comparison caught it: with two completions due close together
   the RTL took the punch interrupt one instruction before SIMH. WAIT now
   idles one count per pass with the service check placed as in the fetch.
+* KL11, PC11 and LP11 completions showed DONE one instruction before SIMH
+  for a poll that lands on the 100th instruction after the write. A probe
+  written while adding the LP11 caught it (a four-instruction poll loop
+  counted one pass fewer); no earlier test polled across the edge. DONE
+  now shows from the 101st instruction, with the interrupt request raised
+  during the 100th so interrupts keep SIMH's timing (A6, `tests/ttwait.s`).
 * TC11 events fired in the cycle after the count that made them due, one
   instruction before SIMH processes them. The directed tape test caught it:
   a status poll saw DONE one pass early after a forward write. Events now

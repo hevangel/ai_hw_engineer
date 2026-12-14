@@ -23,7 +23,8 @@ Issue [hevangel/ai_engineer#470](https://github.com/hevangel/ai_engineer/issues/
 | 17 | TC11 DECtape with a TU56 (units 0, 1): SIMH's commands, errors, motion and timing; position counters and serial divider instead of a multiplier; NPR data; events at the processor's service check; bench `--dt N FILE`, oracle `--dt`, `scripts/mkdt.py`; directed test `tests/tc11.s` (`run_tc11.sh`); UNIX `tap` stage in `run_unix.sh` (`pty_drive.py --quit` flushes SIMH's tape) | done |
 | 18 | KT11-D memory management as on the 11/40 (option `mmu_i`, bench `--kt11`): PSW modes, user SP in a spare slice register, page registers, relocation to 18 bits (memory up to 124K words), aborts through 250 with MMR0 freeze and MMR2, MFPI/MTPI/MFPD/MTPD, protected RTI, user-mode HALT and RESET, kernel-space trap entry; microcode `space` field (current, previous, kernel); oracle `--kt11` against SIMH's 11/40; directed test `tests/kt11.s` | done |
 | 19 | The rest of the 11/40 on the same build: SOB, SXT, XOR, MARK, RTT in microcode (D sources for the MARK/SOB offset and the SXT word, an SXT code rule); 11/40 rules for SWAB, JMP/JSR (R)+, the PSW high byte, the stack limit at the destination write (A22); assembler mnemonics; `tests/m40.s`; `gen_fuzz.py --m40`, `run_fuzz.sh ... m40`; MAINDEC-CQKC built for the 11/40 (`run_cqkc.sh MICRO 40`) | done |
+| 20 | LP11 line printer (bench `--lpt FILE`, oracle `--lpt`, `tests/lp11.s`); KL11, PC11 and LP11 completion one count later with the interrupt request raised a count early (A6, `tests/ttwait.s`) | done |
 
-Not planned: EIS/FIS options,
+Not planned:
 the LA30/VT05 terminals, multiple-processor
 bus arbitration, NPR cycles interleaved with processor cycles (A13).

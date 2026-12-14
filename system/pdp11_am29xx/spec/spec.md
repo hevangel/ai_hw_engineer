@@ -18,7 +18,9 @@
 * Devices: console switch register (177570), PSW (177776), KL11 console
   teletype (177560-177566, vectors 060/064, BR4), KW11-L line clock
   (177546, vector 100, BR6), PC11 paper-tape reader (177550-177552,
-  vector 070, BR4) and punch (177554-177556, vector 074, BR4).
+  vector 070, BR4) and punch (177554-177556, vector 074, BR4), LP11 line
+  printer (177514-177516, vector 200, BR4; 7-bit characters, CR, LF and FF
+  take 100 counts, other characters none, as SIMH `pdp11_lp.c`).
 * Devices First Edition UNIX needs:
   * KE11-A extended arithmetic element (177300-177316: DIV, AC, MQ, MUL,
     SC/SR, NOR, LSH, ASH), results as SIMH `pdp11_ke.c`. Like the 1970
@@ -133,12 +135,12 @@
 | A3 | The 11/20 PSW answers only at the even address 177776; a byte reference to 177777 times out. SIMH answers both; CQKC uses the timeout to identify an 11/20. The 11/40 build answers both, as the 11/40 does. |
 | A4 | Other SIMH 11/20 behaviours are the contract, and the random-program sweep compares them instruction by instruction: initial PSW 0 on START, the SBC/ADC/NEG flag rules, trap and interrupt ordering. |
 | A5 | Traps and interrupts are taken only between instructions (bus-error aborts excepted, A2); the order of pending trap, T-bit and interrupt service is SIMH's, checked by `tests/traps.s` and the sweep. |
-| A6 | KL11 output and PC11 completions occur 100 counts after the register write (SIMH's `SERIAL_OUT_WAIT` and PTR/PTP `wait`). The keyboard and the line clock come from host inputs and are not in lockstep with SIMH's wall-clock sources, so they are compared functionally, except in the UNIX boot lockstep, where the RTL's ticks are placed at the instructions where SIMH's clock interrupts arrived. |
+| A6 | KL11 output, PC11 and LP11 completions occur 100 counts after the register write (SIMH's `SERIAL_OUT_WAIT` and PTR/PTP `wait`). The microcode counts an instruction at its fetch and SIMH when it ends, so the device shows DONE from the 101st instruction after the write on, while its interrupt request is raised during the 100th and taken ahead of the 101st, both as in SIMH (`tests/ttwait.s`, `tests/lp11.s`). A wait of 0 (LP11 printing characters) completes within the writing instruction. The keyboard and the line clock come from host inputs and are not in lockstep with SIMH's wall-clock sources, so they are compared functionally, except in the UNIX boot lockstep, where the RTL's ticks are placed at the instructions where SIMH's clock interrupts arrived. |
 | A7 | The console START switch acts only while the processor is halted; the harness halts it first. CONTINUE with HALT down executes one instruction. |
 | A8 | A double bus error during a trap push (stack in non-existent memory) is not modelled beyond SIMH's red-zone halt; it is not tested. |
 | A9 | Microcycle counts per instruction are a property of this microcode, not of KA11 timing; only instruction-count timing is compared. |
 | A10 | The I/O page contains only the listed registers; every other I/O-page address times out. |
-| A11 | PC11 semantics follow SIMH `pdp11_pt.c`: the reader reports ERR at end of tape or with no tape; the punch sets DONE (and ERR when no tape is attached) on completion; enabling IE with DONE or ERR set requests an interrupt. |
+| A11 | PC11 and LP11 semantics follow SIMH `pdp11_pt.c` and `pdp11_lp.c` (the LP11 reports ERR without paper, prints the old character on an odd-byte buffer write, and drops bit 7): the reader reports ERR at end of tape or with no tape; the punch sets DONE (and ERR when no tape is attached) on completion; enabling IE with DONE or ERR set requests an interrupt. |
 | A12 | While the KE11-A steps through an operation it holds the processor clock, as the real unit stretched the Unibus cycle that started it. No instruction or device count passes during the steps, so the instruction stream matches SIMH, which completes the operation at once. Results (AC, MQ, SC, SR) are SIMH's, including the divide that overflows after one step with SC = 15. |
 | A13 | A disk transfer holds the processor (its clock is gated) while the whole word count moves, then sets DONE, so the burst and the interrupt fall between two counts as in SIMH's event service. A real NPR device interleaves its bus cycles with the processor's. |
 | A14 | RKDS reports sector counter 0 (SIMH draws it from `rand()`); the RK11 format and inhibit-increment modes are not modelled; drives 1-7 are present but not attached. First Edition UNIX uses none of these. |

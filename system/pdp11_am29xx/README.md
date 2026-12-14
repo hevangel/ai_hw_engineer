@@ -34,6 +34,7 @@ in [the specification](spec/spec.md)).
 | Real software | DEC MAINDEC-11-DCQKC instruction exerciser runs error-free and identifies the CPU as an 11/20 (and, built as DEC wrote it, as an 11/40 on the 11/40 build); **First Edition UNIX (1972) boots from the TUHS restoration disk images and its C compiler builds and runs "hello, world"** |
 | Console teletype (KL11) | output and keyboard interrupts, SIMH's 100-count output time |
 | Line clock (KW11-L) | BR6 interrupts from a host tick |
+| Line printer (LP11) | CSR and buffer, SIMH's timing (CR, LF, FF 100 counts), interrupts; printed output identical to SIMH's (bench `--lpt FILE`) |
 | Paper tape (PC11) | reader and punch with interrupts; DEC's Absolute Loader loads the CQKC tape identically to SIMH |
 | KE11-A arithmetic element | multiply, divide, normalize, shifts, stepping one bit at a time through one 17-bit adder as the 1970 unit did (divide up to 21 cycles, multiply 16, shifts up to 33), holding the processor meanwhile; results as SIMH `pdp11_ke.c` |
 | Disks (RF11, RK11) | RF11 with two RS11 platters and RK11 with an RK05, NPR transfers (the processor is held during a burst), SIMH's seek and rotational timing |
@@ -43,7 +44,7 @@ in [the specification](spec/spec.md)).
 | Synthesis | 57,512 cells (TC11 30,063; disks 7,575; DC11 5,985; KT11-D 4,082; KE11-A 1,648), 288 latch bits (the four slices' A/B latches), 2,828 flip-flops, Yosys 0.33, memory as a stub |
 | Web front panel | lamps (address, data, IR, PSW), 16 switches, HALT/ENABLE, LOAD ADDR, EXAM, DEP, CONT, START, single instruction, teletype, microcycle waveform, instruction trace |
 | PDP-11/40 build (option) | the 11/40's instruction set (SOB, SXT, XOR, MARK, RTT, MFPI/MTPI) and its rules for the older instructions, with a KT11-D: kernel and user modes, eight pages each, relocation to 18 bits (up to 124K words), aborts through 250 with MMR0/MMR2. MAINDEC-CQKC's 11/40 version runs error-free; directed tests and 200 random 11/40 programs match SIMH's 11/40 instruction by instruction |
-| Not built | the 11/40's EIS, FIS and stack-limit options, line printer |
+| Not built | the 11/40's EIS, FIS and stack-limit options |
 
 ## Web interface and waveform
 
