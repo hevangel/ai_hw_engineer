@@ -573,3 +573,14 @@ descriptor with a 4 GiB limit. Support word loads using ES with
 unscaled 32-bit base and index, and a single address-size 32 MOVSD
 from SS to ES. Check the entire operand against the cached limit
 before access. Follow Intel 241430-004 MOV, MOVZX and MOVS.
+
+Protected LES/LDS m16:16 reads both words, checks the GDT and sets
+the accessed bit on a present ring-zero writable descriptor before
+publishing the register and segment. See Intel 241430-004 LDS/LES.
+Accept ES-relative word ADD and ADC to memory at CPL0.
+
+For ROR r16,imm8, mask the count to five bits then rotate through
+the low four count bits. Preserve flags for a masked count of zero.
+Otherwise CF receives result bit 15. For a count of one OF is the
+XOR of the two highest result bits. See Intel 241430-004 ROR.
+Allow protected word exchanges through checked DS, SS and ES operands.

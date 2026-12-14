@@ -170,7 +170,7 @@ module p5_decode (
                          (operand[7:0] == 8'h8e && !operand[13] && operand[13:11] != 1) ||
                          operand[7:0] == 8'h3a || (operand[7:0] == 8'h8f && operand[13:11] == 0) ||
                          (operand[7:0] == 8'h81 && operand[13:11] == 1) ||
-                         operand[7:0] == 8'h01 || operand[7:0] == 8'h22 || operand[7:0] == 8'h87 ||
+                         operand[7:0] == 8'h01 || operand[7:0] == 8'h11 || operand[7:0] == 8'h22 || operand[7:0] == 8'h87 ||
                          (operand[7:0] == 8'h80 && operand[13:11] == 1) ||
                          operand[7:0] == 8'h85 || operand[7:0] == 8'h86 || operand[7:0] == 8'h2b || operand[7:0] == 8'h88 || operand[7:1] == 7'h62 ||
                          (operand[7:1] == 7'h63 && operand[13:11] == 0) ||
@@ -235,7 +235,10 @@ module p5_decode (
                         (op == 8'hd3 && operand[7:3] == 5'b11000) ||
                         (op == 8'hd1 && operand[7:4] == 4'b1101);
             end
-            8'hc1: begin length = 3; known = operand[7:4] == 4'b1110; end
+            8'hc1: begin
+                length = 3;
+                known = operand[7:4] == 4'b1110 || operand[7:3] == 5'b11001;
+            end
             8'hc7: begin
                 known = operand[5:3] == 0 && operand[7:6] != 3;
                 case (operand[7:6])

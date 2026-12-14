@@ -217,7 +217,11 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             if opcode != 0x66:
                 count = cpu.mem_read(pc+2, 1)[0]
                 sub = opcode
-            if sub == 0x85:
+            if opcode == 0xc1 and cpu.mem_read(pc+1, 1)[0] >> 3 & 7 == 1:
+                if count & 31:
+                    mask |= 1
+                    mask = mask | 0x800 if count & 31 == 1 else mask & ~0x800
+            elif sub == 0x85:
                 mask = 0xffef
             elif 0x40 <= sub <= 0x47:
                 mask |= 0x8d4
@@ -341,7 +345,7 @@ if len(sys.argv) == 4:
     image = Path(sys.argv[3]).read_bytes()
     if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
         sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-    generate(bios, "disk", 0, 0x2224c, vga, Drive(image))
+    generate(bios, "disk", 0, 0x1d9a6, vga, Drive(image))
     sys.exit(0)
 for name, response in (("cold", 0), ("warm", 13)):
     generate(bios, name, response, 0xf0c47, vga)
@@ -826,9 +830,9 @@ code = bytearray()
 for address, words in (
         (0x300, (0x27, 0x500, 0, 0x1ff, 0x600, 0)),
         (0x508, (0xffff, 0, 0x9b0f, 0, 0xffff, 0x1200, 0x9300, 0)),
-        (0x518, (0xffff, 0x100, 0x9b0f, 0, 0xffff, 0, 0x9300, 0x8f)),
+        (0x518, (0xffff, 0x100, 0x9b0f, 0, 0xffff, 0, 0x9200, 0x8f)),
         (0x788, (0x240, 8, 0x8e00, 0)),
-        (0x1500, (0x55, 0x290, 8, 0, 1, 0))):
+        (0x1500, (0x55, 0x290, 8, 0, 1, 0, 0x300, 0x20))):
     for word in words:
         code += b"\xc7\x06" + address.to_bytes(2, "little") + word.to_bytes(2, "little")
         address += 2
@@ -848,8 +852,9 @@ resume = bytes.fromhex("0f 20 c0 66 0f ba f0 20 0f 22 c0 ea 00 03 00 f0")
 fixture[0x280:0x284] = bytes.fromhex("ff 2e 02 03")
 # Move a nonzero dword to 1 MiB, then read both words via ES:[EBX+ESI].
 transfer = bytes.fromhex("""
+    bb 03 80 c1 cb 01 c1 cb 04 c1 cb 10 c1 cb 20
     bd 02 03 66 8b 5e 04 66 c1 e3 04 66 8b 7e 04 66 c1 e7 04
-    b8 20 00 8e c0 be 00 03 67 66 36 a5 66 0f b7 76 08
+    c4 76 0a c4 76 0a 67 66 36 a5 66 0f b7 76 08
     26 67 8b 04 33 26 67 8b 54 33 02
 """)
 assert 0x107 + len(code) <= 0x200
@@ -867,6 +872,20 @@ fixture[0x107:0x107+len(short)] = short
 entry = bytes.fromhex("ba 10 00 8e da 8a 06 00 03 3b 06 00 03")
 fixture[0x200:0x200+len(entry)] = entry
 generate(bytes(fixture), "ds_limit", 0, 0xf0209)
+
+# The offset word fits in DS but the final selector byte does not.
+entry = bytes.fromhex("ba 10 00 8e da c4 1e fe 02")
+fixture[0x200:0x200+len(entry)] = entry
+generate(bytes(fixture), "les_limit", 0, 0xf0205)
+
+# With ES covering 4 GiB, the last two bytes of a dword at FFFFFFFEh
+# would wrap. Stop before even reading the SS source.
+wrap = code.replace(bytes.fromhex("c7 06 06 15 00 00"), bytes.fromhex("c7 06 06 15 fe ff"))
+wrap = wrap.replace(bytes.fromhex("c7 06 08 15 01 00"), bytes.fromhex("c7 06 08 15 ff ff"))
+fixture[0x107:0x107+len(wrap)] = wrap
+entry = bytes.fromhex("ba 10 00 8e d2 bd 02 03 66 8b 7e 04 c4 76 0a 67 66 36 a5")
+fixture[0x200:0x200+len(entry)] = entry
+generate(bytes(fixture), "movsd_limit", 0, 0xf020f)
 
 # Signed immediate multiply, including -32768 * -1 and -128 extension.
 code = bytes.fromhex("b9 00 80 6b d9 ff 6b c1 01 b9 00 01 6b d1 80 6b c9 7f cc")

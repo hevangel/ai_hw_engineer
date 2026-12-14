@@ -118,8 +118,9 @@ entries, returns to real mode and queries the BIOS for extended memory.
 The disk fixture models 16 MiB. DOS/16M writes and reads back its probe
 pattern at 00FFFFF0h, then repeats the DPMI calls with a different stack.
 The extender returns through the protected stack, jumps to selector
-0070h and updates extended memory at 00100000h. Execution stops at
-0070:228C before LES loads the newly written selector 0060h.
+0070h and updates extended memory at 00100000h. LES sets the accessed
+bit for selector 0060h. The extender returns to real mode and stops at
+182B:56F6 before a word shift in stack memory.
 Gameplay and an interactive DOS prompt remain unverified.
 
 The disk image is external. Generated traces and memory logs can contain disk bytes

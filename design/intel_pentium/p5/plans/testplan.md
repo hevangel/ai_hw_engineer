@@ -85,7 +85,7 @@ Unicorn. The oracle normalizes PUSHA's eight writes into descending
 stack order because the emulator reports them from lowest address up.
 The directed frames case verifies the saved SP, skipped POPA slot,
 far call and RETF. Unicorn single-stepping can pop the correct return
-words but leave IP on RETF. For RETF and IRET the oracle reads the saved
+words but leave IP on RETF. For real-mode RETF and IRET the oracle reads the saved
 IP before stepping and restores it only when the emulator leaves the old
 IP unchanged. Any other mismatch fails. These cases rely on the manual
 as well as the emulator.
@@ -319,7 +319,10 @@ at both AT CMOS pairs. Check the BIOS query and reject accesses extending
 past the RAM array. Leave the no-disk firmware fixtures unchanged.
 Check the alternating protected transfers against the independent trace including RAM above 1 MiB. Test near return with stack cleanup.
 Check JMP BX and RET 4 with an unchanged caller stack after two arguments.
-Check BP-relative selectors after the extended memory test and stop before the protected far return.
+Check BP-relative selectors after the extended memory test and validate the protected far return.
 Use Unicorn for the protected return without the real-mode IP workaround. Compare the stalled stack and descriptor reads and the cleanup of arguments.
 Check the DOS extender indirect far dispatch through selector 0070h and the following register jump.
 Compare stack loads, SIB addressing above 1 MiB, MOVSD transfers and both updated indices with Unicorn.
+Check the GDT high dword write on LES and absence of a repeat write on a second load.
+Check ROR by 1, 4, 16 and 32, preserving defined flags. Compare both protected exchanges against the trace.
+Reject a far pointer crossing the DS limit and an overflowing 32-bit MOVSD destination before any bus transfer.

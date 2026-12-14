@@ -274,7 +274,7 @@ module tb_scalar;
                     if (reads != 42 || pio_words != 416*256 || ata_command != 0)
                         $fatal(1,"incomplete ATA transfers");
                     if (ram32('h100000) != 'h10038 || ram32('h16850) != 'h5f30ffff ||
-                        ram32('h16854) != 'h9201)
+                        ram32('h16854) != 'h9301 || ram32('h15fd4) != 'h000effc8)
                         $fatal(1,"extended allocation or selector 0060h");
                     check_line(6,"DOOM BOOT START",7);
                     $fclose(disk_fd);
@@ -841,10 +841,10 @@ module tb_scalar;
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
     endtask
     initial begin
-        string cases [60];
+        string cases [62];
         cases = '{"cold", "warm", "directed", "stack", "address", "conditions",
                   "arithmetic", "frames", "palette", "font", "scan", "probe",
-                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "handles", "directories", "far_call", "exchange", "allocate", "drive", "file_slot", "media", "buffer", "bpb", "pathname", "dispatch", "compare_words", "root", "file_read", "file_close", "dec_word", "tables", "shell", "extender", "identify", "frames32", "protected", "ds_limit", "imul16", "jump_reg", "es_zero", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
+                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "handles", "directories", "far_call", "exchange", "allocate", "drive", "file_slot", "media", "buffer", "bpb", "pathname", "dispatch", "compare_words", "root", "file_read", "file_close", "dec_word", "tables", "shell", "extender", "identify", "frames32", "protected", "ds_limit", "les_limit", "movsd_limit", "imul16", "jump_reg", "es_zero", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
                   "byte_zero", "byte_overflow", "divide_zero", "divide_overflow"};
         if ($value$plusargs("disk=%s",disk_path)) run("disk",0);
         else foreach (cases[i]) run(cases[i], cases[i] == "warm" ? 8'd13 : 8'd0);

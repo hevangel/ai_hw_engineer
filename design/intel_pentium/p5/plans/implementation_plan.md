@@ -250,3 +250,5 @@ Reuse the POP segment selector stage for MOV from memory.
 Stage the return frame with the word stack sequencer, then reuse the GDT code lookup before redirecting.
 Use the staged protected code selector and offset for both stack and memory far transfers.
 Extend the scalar address and data paths for protected stack arguments and flat ES transfers.
+Reuse staged segment lookup for LES and LDS with a pending accessed-bit write.
+Reuse the word rotator with a reversed count for immediate ROR and the locked XCHG memory path at CPL0.
