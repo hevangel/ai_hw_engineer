@@ -274,12 +274,19 @@ files available for review; it does not establish toolchain compatibility.
 
 The Dockerfile builds a multi-stage image containing:
 
-- **Verilator 5.052** — built from the pinned published release.
-- **Yosys 0.69** — built from the pinned published release.
-- **SymbiYosys** — pinned source revision with the Z3 and ABC engines.
-- **Xezim 0.11.3** — pinned source revision with JIT support.
-- **Surfer 0.7.0** — pinned source revision.
-- **Verible** — pinned static release binaries.
+- **Verilator v5.054** — [official source](https://github.com/verilator/verilator/tree/v5.054).
+- **Yosys v0.71** — [official source](https://github.com/YosysHQ/yosys/releases/tag/v0.71).
+- **SBY snapshot `b1a1e98cba941ec8433f8dc27f416cd7bb7f14be` (retained; no standalone release)** — [official source](https://github.com/YosysHQ/sby).
+- **EQY snapshot `7a92d8441aa442dd1b5543458d6f1060a8f85dd1` (retained; no standalone release)** — [official source](https://github.com/YosysHQ/eqy).
+- **Yices yices-2.8.0** — [official source](https://github.com/SRI-CSL/yices2/releases/tag/yices-2.8.0).
+- **xezim 0.11.7** — [official source](https://github.com/aionhw/xezim/releases/tag/0.11.7).
+- **Surfer v0.7.0** — [official source](https://gitlab.com/surfer-project/surfer/-/releases/v0.7.0).
+- **Trunk 0.22.2** — [official source](https://github.com/trunk-rs/trunk/releases/tag/v0.22.2).
+- **Verible v0.0-4318-g18044dc8** — [official source](https://github.com/chipsalliance/verible/releases/tag/v0.0-4318-g18044dc8).
+- **Z3 5.5.0** — [official source](https://github.com/Z3Prover/z3/releases/tag/z3-5.5.0).
+- **Rust 1.100.1** — [official source](https://static.rust-lang.org/dist/channel-rust-stable.toml).
+- **rustup 1.29.3** — [official source](https://static.rust-lang.org/rustup/release-stable.toml).
+- **CMake 4.5.1** — [official source](https://pypi.org/project/cmake/4.5.1/).
 - **UVM** — the repository's pinned submodule copied to `/opt/uvm`.
 
 The [release manifest](docs/toolchain-releases.md) records all versions, upstream
