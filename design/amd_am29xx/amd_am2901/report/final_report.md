@@ -32,7 +32,9 @@ and OpenJDK 21 in the `ai-hw-am2901-verification` overlay of
   and full signed products pass.
 - Formal: all six BMC/prove/cover tasks pass. The ALU has depth-2 BMC,
   unbounded induction and ten reachable covers. Native storage has depth-16
-  ABC BMC, unbounded PDR and five reachable covers. The anyconst watched
+  BMC, an unbounded proof and five reachable covers. (The October run used
+  ABC `bmc3`/`pdr` for storage; since 2026-12-14 every task uses
+  `smtbmc --unroll z3`, k-induction for the proofs, see below.) The anyconst watched
   address, port-latch retention, transparent selected writes, unrelated-word
   retention, Q updates and pin enables are checked without a fabricated reset.
 - Yosys synthesis and `check -assert` pass: 604 cells including a 123-cell
@@ -66,11 +68,28 @@ program passes with Q3 wired directly to RAM0 (69,732 products); the old
 model fails that wiring at the first product. Lint, `run_sim.sh` (98,304
 cases), `run_software.sh` and `run_synth.sh` pass. Under the older Yosys
 0.33 available for this re-run, ABC maps 655 cells (654 for the unchanged
-source under the same tool); the 604 figure above is Yosys 0.69. That Yosys
-cannot parse the ALU property file, so the formal re-run was ABC directly on
-the prove model: `bmc3` 16 frames clean and `pdr` proved; the formal source
-path is unchanged by the fix. See
+source under the same tool); the 604 figure above is Yosys 0.69. The formal
+source path is unchanged by the fix. See
 `failure_notes/2026-12-14-am2901-q-edge-race.md`.
+
+The formal flow now re-runs as is on that older toolchain (Yosys 0.33, Z3
+4.8.12, a newer SBY), which needed three changes, none to a property:
+
+- the ALU property file used `int'()` casts, which Yosys 0.33 does not parse;
+  the operands are now assigned to the integers directly (zero-extended, the
+  same values);
+- that SBY reads an `asserts` list from Yosys's AIGER witness map, which
+  Yosys 0.33 does not write, so the ABC engines stop with a `KeyError`; the
+  storage BMC and proof now use `smtbmc`, and the proof is k-induction at
+  depth 16 in place of PDR;
+- Z3 4.8.12 does not finish even the first step of the ALU model in SBY's
+  default encoding (an uninterpreted state sort, under 400 SMT lines); with
+  `--unroll` each task takes under a second.
+
+`scripts/run_formal.sh` passes all six tasks with the same 10 and 5 covers
+reached. Two mutants check that the properties still bite: dropping a
+term from the ALU's carry into bit 3 fails the ALU BMC, and shifting Q3 in
+place of Q0 on the up shift fails the storage proof in its base case.
 
 This reconstructs the documented Am2901A digital interface. Analog delays,
 electrical characteristics, unspecified power-up contents and a separate
