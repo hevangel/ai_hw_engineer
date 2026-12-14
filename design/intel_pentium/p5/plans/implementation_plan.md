@@ -229,3 +229,14 @@ x87 initialization probe before CPU identification.
 
 Model ID and AC separately from low FLAGS. Verify CPUID against Intel
 241430-004, overriding the generic Unicorn model signature.
+
+Reuse paired data transfers for near CALL m16 and the word stack
+path for non-nested ENTER. Extend the real-mode system register probe.
+
+Read the descriptor tables through the stalled data port and load CS
+from its descriptor. Gate protected execution to verified forms.
+Route cached bases to address generation and stack sequences. Reuse descriptor reads for LLDT and data selectors.
+Sequence same-CS interrupt gate reads before stack writes, then publish handler state.
+Read descriptor access rights via the paired data port. Select SS for EBP-relative addresses.
+Use shared disp8 address generation and a two-transfer byte update.
+Cache DS limit and check DS-relative accesses before starting a data request.

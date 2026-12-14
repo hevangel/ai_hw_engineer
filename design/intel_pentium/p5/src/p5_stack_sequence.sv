@@ -4,7 +4,8 @@ module p5_stack_sequence (
     input logic clk, rst_n, advance,
     input logic [7:0] op, vector,
     input logic [127:0] gpr,
-    input logic [15:0] ss, cs, flags, sequential, data_in,
+    input logic [31:0] ss_base,
+    input logic [15:0] cs, flags, sequential, data_in,
     input logic [31:0] ea,
     output logic last, write,
     output logic [31:0] address,
@@ -61,7 +62,7 @@ module p5_stack_sequence (
                 next_gpr[79:64] = sp - 16'd4;
             end
         endcase
-        address = {12'b0,ss,4'b0} + {16'b0,offset};
+        address = ss_base + {16'b0,offset};
         if (op == 8'hcd && !write)
             address = {22'b0, vector, step == 4, 1'b0};
         if (op == 8'hff && !write) address = ea + (step[0] ? 32'd2 : 0);

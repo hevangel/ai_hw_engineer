@@ -9,7 +9,7 @@ The following checks passed locally with Yosys 0.52 and Verilator 5.048.
 | `run_sim.sh` | Verilator lint clean, [32 combinations](../plans/testplan.md) passed, including consecutive transfers and waits. Partial fill abort and uncached retry passed. |
 | `tb_fetch` via `run_sim.sh` | Passed reset vector, stalled byte output, crossing quadwords and sets, LRU conflicts, fill suppression, redirects and reset invalidation |
 | `run_synth.sh` | Bus controller synthesized to 368 generic cells without ABC. Integrated fetch passed coarse synthesis with four memory cells for tags and data. Scalar integration also passed coarse synthesis. All structural checks reported zero problems. |
-| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 1,215 instructions across 53 directed runs. |
+| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 1,298 instructions across 56 directed runs. |
 
 See the [setup](../README.md) and [oracle methodology](../plans/testplan.md).
 CMOS port 71h responses 00h and 0Dh take different paths to F000:E0A3.
@@ -60,7 +60,7 @@ checks return IP against the saved stack word as detailed in the test plan.
 ### PC DOS disk path
 
 The additional cold run with VGA and a read-only 21,411,840-byte
-DOS disk matched 935,995 instruction retirements and 755,178 data
+DOS disk matched 956,238 instruction retirements and 823,113 data
 transactions. The local image SHA-256 was
 `5f33e86c4609e0a48179fb3c9273f7843863254dad1aad78c1716b7e6a91d378`.
 
@@ -212,16 +212,38 @@ pp. 25-73–74 supplies the target CPUID values in the reference model.
 The bench checked signature 0517h and EDX=01BFh. These values describe
 the target silicon. Several advertised features still lack execution RTL.
 The harness supplies zero-initialized RAM from 100000h through 10FFFFh
-with A20 enabled. Port 92h is unmodeled. Execution stopped at 17B0:69B3
-before AND BX,2 during the A20 probe.
+with A20 enabled. Port 92h is unmodeled. The extender continued through
+its A20 probe under those conditions.
+
+LGDT and LIDT installed tables at 167F0h and 15FF0h with limits 02FFh
+and 07FFh. LMSW set CR0.PE. The far jump to 0018:0334 fetched from
+185E4h. SS, DS and ES loaded selector 0020h with base 15F30h. LLDT
+loaded selector 0068h. After POPA and RET the extender jumped to
+0070:5401 and issued INT 31h with AX=0006h and BX=0070h.
+
+Unicorn delegates software interrupt entry to a hook. The protected
+hook uses Intel 241430-004's same-privilege procedure for a 32-bit
+interrupt gate targeting the current code segment. The bench checked
+the IDT and GDT reads and dword pushes of EFLAGS, CS and return EIP.
+Unicorn resumed at 0070:448E. The handler saved registers, tested the
+stack width with LAR and BT, and dispatched the selector lookup.
+DS=0008h mapped the first 160 bytes of the GDT. The handler read 9Bh
+from the access byte of selector 0070h and stopped at 0070:452B before
+POP ES. This first DPMI request remains in progress.
+
+The protected fixture independently exercises the same-ring gate
+and nonzero stack base. A second fixture reads a byte at the inclusive
+DS limit and checks that a crossing word stops without a memory request.
+Unsupported descriptor forms stop the model. Privilege transitions,
+architectural fault delivery and paging remain open.
 
 The directed far CALL and RETF test starts at SP=0000h. At SP=0002h
 Unicorn 2.1.4 returned to segment zero despite a saved F000h segment
 at offset zero. The bounded CALL properties include that SP value.
 The RETF crossing of offset zero remains unverified by Unicorn.
 
-The primary master accepted one IDENTIFY and 41 CHS read commands.
-These delivered 415 blocks including IDENTIFY, or 106,240 PIO words.
+The primary master accepted one IDENTIFY and 42 CHS read commands.
+These delivered 416 blocks including IDENTIFY, or 106,496 PIO words.
 The read-only fixture accepts consecutive sectors across track boundaries.
 Three Python ATA tests cover crossing a cylinder, reading the last sector
 and rejecting invalid coordinates or out-of-range transfers. The disk test

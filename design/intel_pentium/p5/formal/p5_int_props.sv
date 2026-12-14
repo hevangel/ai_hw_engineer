@@ -9,7 +9,7 @@ module p5_int_props (
     logic [31:0] address;
     logic [15:0] data_out, target_ip, target_cs;
     logic [127:0] next_gpr;
-    p5_stack_sequence dut (.op(8'hcd), .ea(32'b0), .*);
+    p5_stack_sequence dut (.ss_base({12'b0,ss,4'b0}), .op(8'hcd), .ea(32'b0), .*);
 
     logic started = 0;
     logic [4:0] phase;

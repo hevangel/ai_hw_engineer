@@ -2,12 +2,13 @@
 module p5_ea16 (
     input logic [1:0] mode,
     input logic [2:0] rm,
-    input logic [15:0] disp, bx, bp, si, di, ds, ss,
+    input logic [15:0] disp, bx, bp, si, di,
+    input logic [31:0] ds_base, ss_base,
+    output logic stack,
     output logic [15:0] offset,
     output logic [31:0] address
 );
     logic [15:0] origin;
-    logic stack;
     always_comb begin
         stack = 0;
         case (rm)
@@ -25,6 +26,6 @@ module p5_ea16 (
             1: offset = origin + {{8{disp[7]}}, disp[7:0]};
             default: offset = origin + disp;
         endcase
-        address = {12'b0, (stack ? ss : ds), 4'b0} + {16'b0, offset};
+        address = (stack ? ss_base : ds_base) + {16'b0, offset};
     end
 endmodule

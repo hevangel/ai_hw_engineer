@@ -7,10 +7,11 @@
 [p5_fetch](src/p5_fetch.sv) starts at physical FFFFFFF0h after reset.
 Its 8 KiB two-way code cache uses [p5_code_read](src/p5_code_read.sv)
 for uncached reads and 32-byte line fills. [p5_decode](src/p5_decode.sv)
-collects real-mode instructions. [p5_scalar](src/p5_scalar.sv) executes
+collects instructions with 16-bit defaults. [p5_scalar](src/p5_scalar.sv) executes
 a single-issue subset with [16-bit effective addressing](src/p5_ea16.sv),
 segment transfers, repeated stores, [stack frames](src/p5_stack_sequence.sv),
-near and far calls and real-mode software interrupts.
+near and far calls, real-mode interrupts and a subset of ring-zero
+protected mode with paging disabled.
 The Bochs legacy BIOS emits its build date and initializes interrupt
 vectors using 32-bit shifts and repeated dword stores. It completes keyboard and PIC initialization and scans an empty PCI bus.
 With the pinned VGA ROM, the BIOS checksums the image and calls its
@@ -109,8 +110,10 @@ values for FILES=30 and BUFFERS=80. The loader extends the file table,
 links the disk buffers and starts COMMAND.COM. AUTOEXEC.BAT prints
 `DOOM BOOT START` and runs `DOOM -warp 1 1 -skill 2 -nosound -nomouse -nojoy`.
 The bench checks the DOS executable entry, command tail, x87 probe and
-P5 CPUID signature. Execution stops at 17B0:69B3 during real-mode
-startup. The run has not reached gameplay or an interactive prompt.
+P5 CPUID signature. The DOS extender enters protected mode and dispatches
+INT 31h function 0006h to look up the base of selector 0070h. The run
+stops at 0070:452B before protected-mode POP ES. The DPMI call has yet
+to return. Gameplay and an interactive DOS prompt remain unverified.
 
 The disk image is external. Generated traces and memory logs can contain disk bytes
 and stay under ignored `work/`.

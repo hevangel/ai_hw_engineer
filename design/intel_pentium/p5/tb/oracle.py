@@ -3,7 +3,7 @@ import hashlib
 from pathlib import Path
 import sys
 
-from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_INSN, UC_HOOK_INTR, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_WRITE
+from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_INSN, UC_HOOK_INTR, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ, UC_MEM_WRITE
 from unicorn import x86_const as x
 
 ROM_HASH = "ea664bfc414327ee0eff5b62484804774ccf95ddebf87c1e982d3d63aceeef62"
@@ -72,7 +72,36 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             value = int.from_bytes(uc.mem_read(address, size), "little")
         transactions.append((len(rows), int(write), address, size, value))
 
-    def real_mode_int(uc, vector, user):
+    def interrupt(uc, vector, user):
+        if uc.reg_read(x.UC_X86_REG_CR0) & 1:
+            # Intel 241430-004 INT, same privilege level, 32-bit gate.
+            # Unicorn delegates INT entry to the hook.
+            def descriptor(table, index):
+                _, base, limit, _ = uc.reg_read(table)
+                assert index + 7 <= limit
+                addr = base + index
+                for offset in (0, 4):
+                    memory(uc, UC_MEM_READ, addr + offset, 4, 0, None)
+                return uc.mem_read(addr, 8)
+
+            gate = descriptor(x.UC_X86_REG_IDTR, vector * 8)
+            cs = uc.reg_read(x.UC_X86_REG_CS)
+            assert int.from_bytes(gate[2:4], "little") == cs
+            assert gate[4:] == bytes.fromhex("00 8e 00 00")
+            code = descriptor(x.UC_X86_REG_GDTR, cs)
+            assert code[5:7] == bytes.fromhex("9b 00")
+            stack = uc.mem_read(uc.reg_read(x.UC_X86_REG_GDTR)[1] + uc.reg_read(x.UC_X86_REG_SS), 8)
+            stack_base = int.from_bytes(stack[2:5] + stack[7:8], "little")
+            sp = uc.reg_read(x.UC_X86_REG_SP)
+            flags = uc.reg_read(x.UC_X86_REG_EFLAGS)
+            for value in (flags, cs, uc.reg_read(x.UC_X86_REG_IP)):
+                sp -= 4
+                uc.mem_write(stack_base + sp, value.to_bytes(4, "little"))
+                transactions.append((len(rows), 1, stack_base + sp, 4, value))
+            uc.reg_write(x.UC_X86_REG_SP, sp)
+            uc.reg_write(x.UC_X86_REG_EFLAGS, flags & ~0x14300)
+            uc.reg_write(x.UC_X86_REG_IP, int.from_bytes(gate[:2], "little"))
+            return
         # Unicorn delegates INT entry. Intel 241430-004 ch. 25,
         # INT/INTO REAL-ADDRESS-MODE PROC. API memory calls bypass hooks.
         sp = uc.reg_read(x.UC_X86_REG_SP)
@@ -91,7 +120,7 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             uc.reg_write(reg, word)
             entry += 2
 
-    cpu.hook_add(UC_HOOK_INTR, real_mode_int)
+    cpu.hook_add(UC_HOOK_INTR, interrupt)
     cpu.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, memory)
     cpu.hook_add(UC_HOOK_INSN, port_out, None, 1, 0, x.UC_X86_INS_OUT)
     pc = 0xffff0  # Unicorn real mode lacks the hidden high reset CS base.
@@ -100,7 +129,8 @@ def generate(rom, name, response, stop, vga=None, drive=None):
     mask = 0xffff
     entries = 0
     bio_entries = 0
-    for n in range(950000):
+    protected_base = None
+    for n in range(1000000):
         if pc == stop:
             break
         if drive and pc == 0x7c00:
@@ -117,7 +147,10 @@ def generate(rom, name, response, stop, vga=None, drive=None):
                 assert cpu.mem_read(0x700, 44*512-0x1ef) == drive.image[132*512+0x1ef:176*512]
             bio_entries += 1
         opcode = cpu.mem_read(pc, 1)[0]
-        start_ip = (pc - (read(x.UC_X86_REG_CS) << 4)) & 0xffff
+        # In UC_MODE_16 emu_start derives IP by subtracting CS << 4,
+        # even after a protected-mode jump has loaded a descriptor base.
+        cs_bias = read(x.UC_X86_REG_CS) << 4
+        start_ip = (pc - (cs_bias if protected_base is None else protected_base)) & 0xffff
         pre_eax = read(x.UC_X86_REG_EAX) if opcode == 0x0f else 0
         start_cl = read(x.UC_X86_REG_CL) if opcode == 0xd3 else 0
         events.clear()
@@ -127,7 +160,7 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             if opcode in (0xca, 0xcb, 0xcf):
                 stack = (read(x.UC_X86_REG_SS) << 4) + read(x.UC_X86_REG_SP)
                 return_ip = int.from_bytes(cpu.mem_read(stack, 2), "little")
-            cpu.emu_start(pc, 0, count=1)
+            cpu.emu_start(cs_bias + start_ip, 0, count=1)
             if opcode in (0xca, 0xcb, 0xcf):
                 # Unicorn 2.1.4 can leave IP at RETF after popping both
                 # words. Intel 241430-004 RET/IRET specifies the saved IP.
@@ -156,7 +189,7 @@ def generate(rom, name, response, stop, vga=None, drive=None):
                 assert data[3] == 2 and event == (1, 0x1f0, data[4], 2)
             transactions[before:] = writes[1::2]
             events.clear()
-        if opcode == 0x60:
+        if opcode == 0x60 or (opcode == 0x66 and cpu.mem_read(pc+1, 1)[0] == 0x60):
             # Unicorn writes the PUSHA frame low to high. Compare the same
             # eight address/value pairs in Intel 241430-004 p. 25-256 order.
             frame = transactions[-8:]
@@ -164,11 +197,16 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             transactions[-8:] = sorted(frame, key=lambda t: t[2], reverse=True)
         cs = read(x.UC_X86_REG_CS)
         ip = read(x.UC_X86_REG_IP)
-        after = (cs << 4) + ip
+        if opcode == 0xea and read(x.UC_X86_REG_CR0) & 1:
+            _, table, limit, _ = read(x.UC_X86_REG_GDTR)
+            assert cs & 7 == 0 and cs + 7 <= limit
+            desc = cpu.mem_read(table + cs, 8)
+            protected_base = int.from_bytes(desc[2:5] + desc[7:8], "little")
+        after = ((cs << 4) if protected_base is None else protected_base) + ip
         regs = sum((read(reg) & 0xffff) << (16*i) for i, reg in enumerate(REGS))
         high = sum((read(reg) >> 16) << (16*i) for i, reg in enumerate(REGS))
         if opcode in (0x22, 0x20, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0xa8, 0xa9, 0x24, 0x25, 0x30, 0x31, 0x32, 0x33, 0x84, 0x85) or (
-                opcode in (0x80, 0x81) and (cpu.mem_read(pc+1, 1)[0] >> 3 & 7) in (1, 4, 6)):
+                opcode in (0x80, 0x81, 0x83) and (cpu.mem_read(pc+1, 1)[0] >> 3 & 7) in (1, 4, 6)):
             mask = 0xffef
         elif opcode in (0xc0, 0xc1, 0x66):
             sub, _, count = cpu.mem_read(pc+1, 3)
@@ -182,10 +220,10 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             elif sub == 0x9d:
                 mask = 0xffff
             elif sub == 0x0f and cpu.mem_read(pc+2, 1)[0] == 0xba:
-                mask = 0xf72b  # BTC defines CF only among arithmetic flags.
+                mask = 0xf72b  # BT and BTC define CF only among arithmetic flags.
             elif sub in (0x09, 0x25, 0x31, 0x33):
                 mask = 0xffef
-            elif sub in (0x01, 0x3d):
+            elif sub in (0x01, 0x03, 0x3d):
                 mask = 0xffff
             elif sub in (0xf7, 0x6b):
                 mask = 0xff2b
@@ -244,6 +282,8 @@ def generate(rom, name, response, stop, vga=None, drive=None):
                 mask = (mask | 1) & ~0x800
                 if count == 1:
                     mask |= 0x800
+        elif opcode == 0x67 and cpu.mem_read(pc+1, 2) in (b"\x66\x23", b"\x80\x65"):
+            mask = 0xffef
         elif opcode == 0x23:
             mask = 0xffef
         elif opcode in (0xd0, 0xd1, 0xd2, 0xd3):
@@ -267,7 +307,7 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             # The next trace row owns the interrupt frame accesses.
             assert read(x.UC_X86_REG_EFLAGS) & 0x200
             assert after == rows[-1][0] + 1
-            real_mode_int(cpu, 0x31 if name == "wake" else 8, None)
+            interrupt(cpu, 0x31 if name == "wake" else 8, None)
             pc = (read(x.UC_X86_REG_CS) << 4) + read(x.UC_X86_REG_IP)
     else:
         raise RuntimeError("oracle did not reach expected stop")
@@ -295,7 +335,7 @@ if len(sys.argv) == 4:
     image = Path(sys.argv[3]).read_bytes()
     if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
         sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-    generate(bios, "disk", 0, 0x1e4b3, vga, Drive(image))
+    generate(bios, "disk", 0, 0x244eb, vga, Drive(image))
     sys.exit(0)
 for name, response in (("cold", 0), ("warm", 13)):
     generate(bios, name, response, 0xf0c47, vga)
@@ -764,3 +804,42 @@ code = bytes.fromhex("""
 """)
 fixture[0x107:0x107+len(code)] = code
 generate(bytes(fixture), "identify", 0, 0xf0107 + len(code) - 1)
+
+code = bytes.fromhex("""
+    bc 00 08 bd 34 12 c8 20 00 00 c9 b8 23 01 8e e0 8e e8
+    8c 26 00 03 8c 2e 02 03 0f 01 26 04 03 83 e0 80
+    66 0f b7 d8 66 03 d8 c7 06 06 03 00 02 ff 16 06 03 f4
+""")
+fixture[0x107:0x107+len(code)] = code
+fixture[0x200] = 0xc3
+generate(bytes(fixture), "frames32", 0, 0xf0107 + len(code) - 1)
+
+# Distinct selector and base values expose accidental real-mode addressing.
+# A same-ring gate enters the handler with a dword frame on a word stack.
+code = bytearray()
+for address, words in (
+        (0x300, (0x17, 0x500, 0, 0x1ff, 0x600, 0)),
+        (0x508, (0xffff, 0, 0x9b0f, 0, 0xffff, 0x1200, 0x9300, 0)),
+        (0x788, (0x240, 8, 0x8e00, 0)),
+        (0x1500, (0x55,))):
+    for word in words:
+        code += b"\xc7\x06" + address.to_bytes(2, "little") + word.to_bytes(2, "little")
+        address += 2
+code += bytes.fromhex("""
+    bc 00 08 66 0f 01 16 00 03 0f 01 1e 06 03
+    0f 01 e0 0c 01 0f 01 f0 ea 00 02 08 00
+""")
+fixture[0x107:0x107+len(code)] = code
+entry = bytes.fromhex("ba 10 00 8e d2 8e da 8e c2 80 3e 00 03 55 cd 31")
+fixture[0x200:0x200+len(entry)] = entry
+fixture[0x240:0x245] = bytes.fromhex("66 60 06 1e cc")
+generate(bytes(fixture), "protected", 0, 0xf0244)
+
+# A byte at the inclusive DS limit succeeds. A word at that offset must
+# stop before any request. Keep the stack in its inherited segment.
+short = code.replace(bytes.fromhex("c7 06 10 05 ff ff"), bytes.fromhex("c7 06 10 05 00 03"))
+assert short != code
+fixture[0x107:0x107+len(short)] = short
+entry = bytes.fromhex("ba 10 00 8e da 8a 06 00 03 3b 06 00 03")
+fixture[0x200:0x200+len(entry)] = entry
+generate(bytes(fixture), "ds_limit", 0, 0xf0209)

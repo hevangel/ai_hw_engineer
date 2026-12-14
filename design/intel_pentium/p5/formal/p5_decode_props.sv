@@ -47,7 +47,8 @@ module p5_decode_props (
                 assert (received == length && length != 0);
                 assert (pc == first_addr && op == first_op);
             end
-            if (received == 6) assert ((op == 8'h2e && operand[7:1] == 7'h63) ||
+            if (received == 6) assert ((op == 8'h67 && operand[15:0] == 16'h0f66) ||
+                (op == 8'h2e && operand[7:1] == 7'h63) ||
                 (op == 8'h2e && (operand[7:1] == 7'h40 ||
                  (operand[7:1] == 7'h7b && operand[13:11] == 0)) &&
                 (operand[15:14] == 2 || (operand[15:14] == 0 && operand[10:8] == 6) ||

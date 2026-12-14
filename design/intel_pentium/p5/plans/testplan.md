@@ -296,3 +296,15 @@ followed by FNINIT. Verify the extender takes its FPU-present path.
 
 Check saved and restored ID and AC bits, both defined CPUID leaves,
 and the processor signature observed by the DOS extender.
+
+Exercise frame allocation, indirect CALL, FS/GS round trips and memory
+SMSW before the first protected-mode descriptor table load.
+
+Check GDTR, IDTR and PE, read both descriptor halves, and verify the
+linear address of protected execution with Unicorn.
+Check cached bases independent of selector values, LLDT, POPA, near return and a second protected jump through the first DPMI INT.
+Compare the DPMI interrupt gate reads and full dword frame with the Intel INT procedure and the handler prologue with Unicorn.
+Verify LAR, BT, SP extension and the saved CS read in the DPMI handler.
+Compare frame masks, flags update, CS-relative dispatch and saved selector reload with Unicorn.
+Verify a short DS covering the GDT and read its bound and the selected access byte.
+Read the last byte of DS, then attempt a word read there and require a precise stop.

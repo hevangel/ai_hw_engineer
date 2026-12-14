@@ -489,3 +489,41 @@ zero EBX and ECX, EDX=01BFh. These are the chip target's feature bits.
 The RTL still implements a subset. The real-mode detection path supports
 PUSHFD/POPFD with ID and AC, MOV and XOR r32,r32, BTC r32,imm8 and
 SHR r32,imm8. The real-mode stack address size remains 16 bits.
+
+The extender builds its protected-mode tables in real mode using
+AND r16,imm8 (sign extended), ENTER imm16,0, MOVZX r32,r16,
+ADD r32,r32, SMSW m16, near CALL m16 and FS/GS transfers. ENTER saves
+BP before allocating the local frame. Near CALL reads the target before
+pushing the return offset. FS and GS reset to zero.
+
+## First protected-mode transfer
+
+Support direct disp16 LGDT and LIDT (both operand sizes), register
+LMSW and the first immediate far jump. Store the pseudo-descriptor
+limit then base, masking the high base byte for operand size 16.
+LMSW updates CR0 bits 3:0 and cannot clear PE. Until a far transfer
+the cached CS base remains unchanged. Accept a non-null ring-zero GDT
+selector for present, accessed, nonconforming 16-bit code with 64 KiB
+limit. Stop on unsupported selectors or descriptors without committing
+CS or IP. Leave interrupts, paging and further segment loads out of
+this first transition. See Intel 241430-004 LGDT, LIDT, LMSW and JMP.
+
+Extend ring-zero execution to MOV SS/DS/ES from registers with present
+accessed writable 64 KiB data segments, null FS/GS from memory, and LLDT
+from a register with a present GDT LDT descriptor. Retain hidden bases
+across PE entry and use them for stack and data accesses. Unsupported
+descriptors stop before retirement. See Intel 241430-004 MOV and LLDT.
+
+For INT imm8 at CPL0, support a present 32-bit interrupt gate targeting
+the current protected CS with 16-bit offset and a loaded 16-bit stack.
+Validate IDT bounds, gate and target code descriptor before writing the
+three dwords. Clear IF and TF on entry. Support PUSHAD on this stack.
+See Intel 241430-004 INT and PUSHA/PUSHAD.
+
+Support successful LAR r32,r16 on ring-zero GDT code and data descriptors,
+BT r32,imm8, and MOV r16,[r32+disp8] without SIB within the current
+64 KiB segment. Stop on unsupported selectors or addressing forms.
+Extend non-SIB disp8 addressing to AND r32,m32, AND m8,imm8 and MOVZX r32,m16.
+
+Allow a shorter byte-granular DS limit on ring-zero writable segments.
+Check the complete effective offset range before issuing DS transfers.

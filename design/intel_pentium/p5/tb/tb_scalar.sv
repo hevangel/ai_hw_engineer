@@ -18,6 +18,10 @@ module tb_scalar;
     logic [31:0] mem_addr, mem_out;
     logic [31:0] mem_in;
     logic [15:0] ds, es, ss;
+    logic [31:0] cr0, gdtr_base, idtr_base;
+    logic [31:0] ldtr_base;
+    logic [15:0] ldtr, ldtr_limit;
+    logic [15:0] gdtr_limit, idtr_limit;
     logic [7:0] ram [0:1114111];
     localparam logic [8:0] COMMANDS [9] = '{
         9'h1aa, 9'h1ab, 9'h1ae, 9'h1a8, 9'h0ff, 9'h0f5, 9'h160, 9'h061, 9'h0f4
@@ -39,9 +43,9 @@ module tb_scalar;
             23'h3, 23'h4, 23'h6, 23'h7, [23'h8:23'hb], [23'hf:23'h11], 23'h14,
             [23'h17:23'h1e], [23'h1f:23'h24], 23'h28, 23'h29, [23'h2c:23'h38],
             [23'h3a:23'h3c], [23'h3e:23'h42], [23'h43:23'h4c],
-            [23'ha8:23'haa], [23'hae:23'hb1], 23'hc3, 23'hc4, [23'hc9:23'hca],
-            [23'hcf:23'hd1], 23'hd2, 23'hd4, [23'hdc:23'he0], [23'hea:23'heb],
-            [23'hed:23'hf2], 23'hf4, 23'hf8, 23'hf9, [23'h4d7:23'h4dd],
+            [23'ha8:23'haa], [23'hae:23'hb1], 23'hb5, [23'hc2:23'hc5], 23'hc7, [23'hc9:23'hca],
+            [23'hce:23'hd6], 23'hd9, [23'hdc:23'he0], [23'hea:23'heb],
+            [23'hed:23'hf2], 23'hf4, 23'hf8, 23'hf9, 23'h122, 23'h123, 23'h129, [23'h4d7:23'h4dd],
             [23'h4e3:23'h4e6], [23'h4e9:23'h4ec], [23'h4f0:23'h4fc]
         };
     endfunction
@@ -247,8 +251,14 @@ module tb_scalar;
             end
             if (n == count) begin
                 if (disk) begin
-                    if (!configured || !tables_ready || !shell_entered || !doom_entered || !fpu_seen || cs != 16'h17b0 || ip != 16'h69b3)
+                    if (!configured || !tables_ready || !shell_entered || !doom_entered || !fpu_seen || cs != 16'h70 || ip != 16'h452b)
                         $fatal(1,"DOS allocation incomplete");
+                    if (ldtr != 'h68 || ldtr_base != 0 || ldtr_limit != 'hffff ||
+                        cr0 != 'h60000011 || gdtr_base != 'h167f0 || gdtr_limit != 'h2ff ||
+                        idtr_base != 'h15ff0 || idtr_limit != 'h7ff)
+                        $fatal(1,"protected-mode transition");
+                    if (reads != 42 || pio_words != 416*256 || ata_command != 0)
+                        $fatal(1,"incomplete ATA transfers");
                     check_line(6,"DOOM BOOT START",7);
                     $fclose(disk_fd);
                 end
@@ -779,10 +789,10 @@ module tb_scalar;
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
     endtask
     initial begin
-        string cases [55];
+        string cases [58];
         cases = '{"cold", "warm", "directed", "stack", "address", "conditions",
                   "arithmetic", "frames", "palette", "font", "scan", "probe",
-                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "handles", "directories", "far_call", "exchange", "allocate", "drive", "file_slot", "media", "buffer", "bpb", "pathname", "dispatch", "compare_words", "root", "file_read", "file_close", "dec_word", "tables", "shell", "extender", "identify", "es_zero", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
+                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "handles", "directories", "far_call", "exchange", "allocate", "drive", "file_slot", "media", "buffer", "bpb", "pathname", "dispatch", "compare_words", "root", "file_read", "file_close", "dec_word", "tables", "shell", "extender", "identify", "frames32", "protected", "ds_limit", "es_zero", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
                   "byte_zero", "byte_overflow", "divide_zero", "divide_overflow"};
         if ($value$plusargs("disk=%s",disk_path)) run("disk",0);
         else foreach (cases[i]) run(cases[i], cases[i] == "warm" ? 8'd13 : 8'd0);
