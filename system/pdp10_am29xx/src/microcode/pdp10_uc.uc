@@ -14,19 +14,26 @@
 ; ------------------------------------------------------------ power-up, idle
 @org 0
 RESET:  nop
-IDLE:   seq=CJP cc=RUN cc_inv next=IDLE
+IDLE:   seq=CJP cc=RUN cc_inv next=IDLH
 
 ; ------------------------------------------------------------ fetch and EA
 FETCH:  ma=PC misc=ISTART
 FETCHM: d=MEM b=AR dest=RAMF ir_load eaop=CAP cnt=MEM misc=CLR_BYF5
 EALOOP: seq=CJP cc=IDX next=EAX
         src=ZA a=AR eaop=LOAD ma=Y seq=CJP cc=IND next=EAI
-EA2:    cnt=TICK seq=CJP cc=PI_RQ next=STPI
+; The EA tick is one of SIMH's two event-check points (the other is the
+; end-of-instruction tick): a device completion falls due only on a tick
+; word, and the interrupt check two words later sees what it raised.
+EA2:    cnt=TICK
+        nop
+        seq=CJP cc=PI_RQ next=STPI
 DISP:   trace d=FMAC b=BR dest=RAMF misc=DISP disp=MAP seq=JMAP
 EAX:    d=IMMR imm=0o777777 fn=AND src=DA a=AR b=AR dest=RAMF
         d=FMX src=DA a=AR b=AR dest=RAMF eaop=LOAD ma=Y seq=CJP cc=IND cc_inv next=EA2
 EAI:    d=MEM b=AR dest=RAMF eaop=CAP cnt=MEM
-        cnt=TICK seq=CJP cc=PI_RQ cc_inv next=EALOOP
+        cnt=TICK
+        nop
+        seq=CJP cc=PI_RQ cc_inv next=EALOOP
 STPI:   pi=START
         ma=PIVEC seq=CJP cc=TRUE next=FETCHM
 ; FABORT: the instruction fetch failed (protection or non-existent memory;
@@ -489,6 +496,33 @@ DPB3:   src=ZB b=T1 dest=RAMQU rfill=ZERO qfill=ZERO sc=DEC seq=CJP cc=SC_ONE cc
 DPB4:   d=ONES fn=XOR src=DQ b=T2 dest=RAMF
         d=MEM cnt=MEM fn=AND src=DA a=T2 b=T2 dest=RAMF
         fn=OR src=AB a=T1 b=T2 mem_we cnt=MEM flg=CLR_BYTI misc=CLR_BYF5 seq=CJP cc=TRUE next=LAST
+
+;  Halted: the console READ IN key starts the read-in sequence.
+IDLH:   seq=CJP cc=RDIN next=RDIN
+        seq=CJP cc=TRUE next=IDLE
+
+; ------------------------------------------------------------ READ IN
+; The console READ IN key, as SIMH's ptr_boot loads a paper tape: IR holds
+; an I/O instruction for the read-in device (the reader, 104). CONO 60
+; starts the reader in binary mode. The first word is a pointer -n,,a-1;
+; while its count is not zero the pointer is counted as BLKI counts it and
+; the next word stored at its right half (fast memory below 20). The last
+; word is stored again at the final address and its right half is the start
+; address. Each poll of the reader's DONE flag counts one time unit.
+RDIN:   d=IMMR imm=0o60 io=CONO
+RDW0:   cnt=TICK d=DEV io=CONI b=T0 dest=RAMF
+        d=IMMR imm=0o10 fn=AND src=DA a=T0 seq=CJP cc=Y_ZERO next=RDW0
+        d=DEV io=DATAI b=AR dest=RAMF
+        src=ZA a=AR b=MB dest=RAMF
+RDLP:   src=ZA a=AR seq=CJP cc=Y_LZERO next=RDE
+        d=IMMB imm=1 src=DA a=AR b=AR dest=RAMF ma=Y
+RDW1:   cnt=TICK d=DEV io=CONI b=T0 dest=RAMF
+        d=IMMR imm=0o10 fn=AND src=DA a=T0 seq=CJP cc=Y_ZERO next=RDW1
+        d=DEV io=DATAI b=MB dest=RAMF mem_we
+        seq=CJP cc=TRUE next=RDLP
+RDE:    src=ZA a=AR ma=Y
+        src=ZA a=MB mem_we
+        src=ZA a=MB pc=YNOINH misc=RDEND seq=CJP cc=TRUE next=IDLE
 
 ; ------------------------------------------------------------ 700 I/O
 IOT:    seq=CJP cc=IO_TRAP next=MUUO

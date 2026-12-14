@@ -98,6 +98,7 @@ CC = {
     # 64-bit AR is H bit n-34): y28 = bit 62, y27 = bit 61, y26 = bit 60.
     "FOVB": 64, "FNORM": 65, "FHALF": 66, "SC_B8": 67, "SC_FXU": 68,
     "SC_FXU6": 69, "Y_B7": 70, "Y_BIT8": 71, "UFA": 72, "FSC": 73,
+    "RDIN": 74,
 }
 
 FN = {"ADD": 0, "SUBR": 1, "SUBS": 2, "OR": 3, "AND": 4, "NOTRS": 5, "XOR": 6, "XNOR": 7}
@@ -142,7 +143,7 @@ PI = {"NONE": 0, "START": 1, "HOLD_END": 2, "HOLD_OV": 3, "DISMISS": 4,
       "CLR_OVHOLD": 5, "SET_OV": 6, "RESTORE_REQ": 7, "RESTORE": 8, "REVECT": 9}
 MISC = {"NONE": 0, "ISTART": 1, "UUO": 2, "SET_BYF5": 3, "CLR_BYF5": 4,
         "BPCAP": 5, "HALT": 6, "PUSHOVF": 7, "NOFETCH": 8, "FETCH": 9,
-        "CLR_UUO": 10, "DISP": 11}
+        "CLR_UUO": 10, "DISP": 11, "RDEND": 12}
 IO = {"NONE": 0, "DATAI": 1, "DATAO": 2, "CONI": 3, "CONO": 4}
 CNT = {"NONE": 0, "MEM": 1, "TICK": 2, "MEM2": 3}
 DISP = {"UC": 0, "MAP": 1}

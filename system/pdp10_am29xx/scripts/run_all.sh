@@ -1,7 +1,8 @@
 #!/bin/sh
 # Full regression: lint, build, every directed test against SIMH (needs
-# SIMH_PDP10), DEC's KA10 diagnostics (scripts/run_diags.sh), the
-# random-program sweep, then synthesis.
+# SIMH_PDP10: the oracle build from scripts/build_simh_oracle.sh), DEC's
+# KA10 diagnostics (scripts/run_diags.sh), the random-program sweep, then
+# synthesis.
 set -eu
 SYSTEM=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 mkdir -p "$SYSTEM/work"
@@ -11,17 +12,19 @@ O="python3 $SYSTEM/scripts/oracle.py"
 for t in smoke jrst uuo user fp; do
   $O "$SYSTEM/tests/$t.s" | tail -1 | tee /dev/stderr | grep -q PASS
 done
-# SIMH calibrates its clock from wall time, and a clock event that lands
-# near a CTY completion moves the interrupt by an instruction now and then
-# (report, issue 9). The RTL is deterministic, so a real fault fails every
-# try; up to three tries absorb SIMH's variation.
-pi_ok=0
-for try in 1 2 3; do
-  if $O "$SYSTEM/tests/pi.s" --max 200000 | tail -1 | tee /dev/stderr | grep -q PASS; then
-    pi_ok=1; break
-  fi
-done
-[ "$pi_ok" = 1 ]
+$O "$SYSTEM/tests/pi.s" --max 200000 | tail -1 | tee /dev/stderr | grep -q PASS
+$O "$SYSTEM/tests/lpt.s" --lpt --max 100000 | tail -1 | tee /dev/stderr | grep -q PASS
+# Paper tape: the program comes in by READ IN from a RIM10 tape.
+python3 "$SYSTEM/scripts/pdp10asm.py" "$SYSTEM/tests/ptape.s" "$SYSTEM/work/ptape.img"
+python3 "$SYSTEM/scripts/mkptape.py" "$SYSTEM/work/ptape.img" "$SYSTEM/work/ptape.ptr" --spare \
+  --text 'Paper tape\r\n' --words 123456654321,777000000777,1,400000000000
+$O "$SYSTEM/work/ptape.img" --readin "$SYSTEM/work/ptape.ptr" --max 300000 | tail -1 \
+  | tee /dev/stderr | grep -q PASS
+# DECtape: search, read, write and reverse read on unit 0; the tape images
+# are compared too.
+python3 "$SYSTEM/scripts/mkdtape.py" "$SYSTEM/work/dtape.dt" >/dev/null
+$O "$SYSTEM/tests/dtape.s" --dt "$SYSTEM/work/dtape.dt" --max 300000 | tail -1 \
+  | tee /dev/stderr | grep -q PASS
 sh "$SYSTEM/scripts/run_diags.sh"
 sh "$SYSTEM/scripts/run_fuzz.sh" 200 400
 sh "$SYSTEM/scripts/run_synth.sh"

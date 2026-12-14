@@ -16,6 +16,11 @@ results are in [the report](../report/final_report.md).
 | 8 | Harness, oracle against SIMH `pdp10-ka`, MACRO-10 subset assembler, random generator | done |
 | 9 | Web front panel, FST waveform, synthesis, documentation | done |
 
-Not built: paper-tape reader and punch, line printer, DECtape, disks, the
-console MA-trap and address-stop switches. Without the paper tape no DEC
-diagnostic has been loaded (see the report's boundaries).
+| 10 | Paper-tape reader (PTR 104) and punch (PTP 100), READ IN from a RIM10 tape, SIMH's `ptr_boot` end state | done |
+| 11 | LP10 line printer controller (LPT 124); printer mechanism in the host bench | done |
+| 12 | Oracle: SIMH at a pinned commit with its event catch-up fixed (`build_simh_oracle.sh`) | done |
+| 13 | TD10 DECtape control (DTC 320, DTS 324), eight transports, tape images in the host | done |
+
+Not built: disks, the console MA-trap and address-stop switches.
+DEC's diagnostics are still loaded from their listings (see the report's
+boundaries).

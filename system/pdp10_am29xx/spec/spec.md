@@ -7,9 +7,13 @@
   `--memk` on the simulator and the oracle), sixteen fast-memory accumulators at addresses 0-17, the
   KA10 single-precision floating point with the long (FxxL) forms, two-segment
   relocation and protection, the seven-channel priority interrupt (PI)
-  system, the APR, and the console teletype (CTY, device 120).
+  system, the APR, the console teletype (CTY, device 120), the paper-tape
+  punch (PTP, 100) and reader (PTR, 104) with the console READ IN key, and
+  the LP10 line printer controller (LPT, 124), and the TD10 DECtape control
+  (DTC 320, DTS 324) with eight TU55/TU56 transports.
 * Behavioural reference: SIMH 4 `PDP10-KA` (`kx10_cpu.c` with `KA=1`,
-  `kx10_cty.c`). Where SIMH and DEC documentation could differ, SIMH is the
+  `kx10_cty.c`, `kx10_pt.c`, `kx10_lp.c`, `kx10_dt.c`), at the commit pinned in
+  `scripts/build_simh_oracle.sh` with its event-queue patch (A12). Where SIMH and DEC documentation could differ, SIMH is the
   contract because it is the oracle the tests run against. SIMH's quirks are
   reproduced where the tests can reach them and listed in the report.
 
@@ -60,7 +64,32 @@
   to its routine.
 * Time base for devices: one count per executed instruction, per
   effective-address step and per core reference, where SIMH decrements
-  `sim_interval`.
+  `sim_interval`. A completion falls due a fixed number of counts after its
+  start and happens at the next tick word (end of instruction or an
+  effective-address step), where SIMH processes its event queue (A11).
+* Paper tape: PT_WAIT = 10,000 counts per frame (SIMH `ptr_unit.wait`,
+  `ptp_unit.wait`). The tape is host memory addressed by the reader's
+  position; the punch hands frames to the host.
+* READ IN (`readin_i` while halted; `--readin` on the simulator): as SIMH's `ptr_boot`, read the RIM10 block (pointer
+  -n,,a-1, then n words, then the start instruction) in binary mode, store
+  it, execute the last word, and leave the reader busy in binary mode with
+  the next read started.
+* Line printer: LP_WAIT = 100 counts per DATAO word (SIMH `lpt_unit.wait`).
+  The controller passes five seven-bit characters per word to the host,
+  which formats the page as SIMH's `lpt_svc` does: 132 columns, a 66-line
+  form with a 6-line margin, tab, CR, LF, FF, VT (013) and the skip codes
+  020-023, and DEL (177) printing the next character literally.
+* DECtape (`pdp10_td10.sv`): status registers A and B, the data buffer, and
+  per transport SIMH's motion state (end zone, block number, checksum, 128
+  data words, checksum, block number) with its times: 15,000 counts per
+  data word, 30,000 per mark word, 150,000 for the end zone, start, stop
+  and turn-around, 1,000 after select and 10,000 after a start request. A
+  function is taken from status A at the block-number and checksum marks.
+  The tape is host memory (SIMH's 18b/36b image, 578 blocks of 128 words);
+  reads arrive a cycle after the address, writes are a strobe. Functions:
+  move, search, read, read all, write data; write all and write block take
+  the timing of SIMH, which stores only the data words; write timing is
+  illegal (as SIMH).
 
 ## 4. Assumption ledger
 
@@ -76,3 +105,11 @@
 | A8 | Microcycle counts per instruction are a property of this microcode, not of the KA10's timing. |
 | A9 | A failed memory reference (protection or non-existent memory) abandons the instruction as SIMH's KA10 does: the referencing microword is replaced by a no-op that jumps to LAST, or for an instruction fetch to FABORT, which first takes a pending interrupt. The real KA10 timed out a non-existent reference and continued with zeros; DEC's diagnostics DAKAH and DAKBD behave the same on SIMH and on the RTL. |
 | A10 | The CPA parity-interrupt enable (CONO PI bits 21/20, CONI PI bit 20) is a flag only; no parity errors occur. |
+| A11 | Device completions happen only at tick words, SIMH's two event-check points; the interrupt check two words after the effective-address tick sees what a completion there raised. |
+| A12 | The oracle is SIMH with its event catch-up fixed (`scripts/simh_event_catchup.py`): an event processed late no longer delays the events after it. Unpatched SIMH moves device completions by the lateness of its wall-clock events, which varies run to run. |
+| A13 | A paper-tape read takes ASCII or binary according to the status register when it completes, as SIMH's `ptr_svc`; the RTL prepares both while the read is in progress. |
+| A14 | DATAI PTR while the reader is not DONE leaves the instruction's word 0,,E (SIMH's device returns without writing the data). |
+| A15 | A device unit started by DATAO counts from after the DATAO's memory read; one started by CONO, CONI or DATAI counts from before any memory write. This is where SIMH calls the device. |
+| A17 | DECtape transports that fall due at the same event check run lowest unit first (SIMH: queue order); two run within the check, a third at the next tick. |
+| A18 | DECtape write lock and the mark track are not modelled (SIMH keeps only data words and does not check the write-lock switch in its service routine). |
+| A16 | The printer mechanism (columns, form, carriage control) is in the host bench, as SIMH formats in software; the LP10 controller and its status, interrupts and timing are in the RTL. The printer reports 96-character (C96) and no 128-character set. |
