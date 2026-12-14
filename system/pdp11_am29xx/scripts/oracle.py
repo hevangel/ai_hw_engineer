@@ -18,10 +18,10 @@ Usage: SIMH_PDP11=<pdp11> python3 scripts/oracle.py FILE [--max N]
 --dt mounts a DECtape image (16-bit format) on TC11 unit 0, the next on
 unit 1: each machine gets its own copy, and the copies must be identical
 afterwards.
---kt11 gives the RTL its KT11-D memory management and 128K bytes of memory
-and runs SIMH as an 11/40 (which has the same KT11-D) with 128K bytes;
-programs must then avoid the 11/40's other instructions (EIS, SOB, XOR,
-SXT, MARK, RTT) and the A2/A3 differences.
+--kt11 runs the RTL's 11/40 build (the 11/40 instructions, the KT11-D,
+128K bytes of memory) against SIMH as an 11/40 without EIS with 128K
+bytes; programs must avoid the A2 difference and keep the kernel stack out
+of the yellow zone (A22).
 """
 import os
 import re
@@ -92,7 +92,8 @@ def run_simh(words, start, work, maxi, sw, ranges, tape=None, punch=False, dts=(
     cmd = work / "simh.cmd"
     # The RTL always has the KE11-A at 177300; so does SIMH here.
     if KT11:
-        lines = ["set cpu 11/40", f"set cpu {KT11_MEMK}K"]
+        # The 11/40 with the KT11-D, without the KE11-E EIS option.
+        lines = ["set cpu 11/40", f"set cpu {KT11_MEMK}K", "set cpu noeis"]
     else:
         lines = ["set cpu 11/20", "set ke enabled"]
     lines.append(f"set cpu history={min(maxi + 10, HIST_MAX)}")

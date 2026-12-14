@@ -101,6 +101,7 @@ RSEL = {"UC": 0, "IRS": 1, "IRD": 2}
 D = {
     "ZERO": 0, "IMM": 1, "MEM": 2, "MEMX": 3, "PSW": 4, "STEP": 5, "VEC": 6,
     "IRBR": 7, "YSXB": 8, "YSWAB": 9, "MAR": 10, "START": 11, "YLO": 12,
+    "IRX": 13, "NSXT": 14,
 }
 CN = {"ZERO": 0, "ONE": 1, "C": 2, "NOTC": 3}
 # Shift fill: for a down shift it enters the top of the active byte or
@@ -113,6 +114,7 @@ MEM = {"NONE": 0, "WRX": 1, "WRW": 2}
 CCOP = {
     "NONE": 0, "NZ0": 1, "NZ00": 2, "NZ01": 3, "ADD": 4, "SUB": 5, "NZV": 6,
     "SHIFT": 7, "SWAB": 8, "SCC": 9, "PSW": 10, "TRAPPSW": 11, "RTI": 12,
+    "SXT": 13,
 }
 MISC = {
     "NONE": 0, "TBIT": 1, "TRAPIR": 2, "ILL": 3, "PRV": 4, "TRAPACK": 5,

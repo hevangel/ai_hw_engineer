@@ -31,7 +31,7 @@ in [the specification](spec/spec.md)).
 | Instruction set (11/20: double and single operand, byte and word, branches, JMP/JSR/RTS, EMT/TRAP/BPT/IOT, RTI, HALT/WAIT/RESET, CC operators, SWAB) | microcoded; identical to SIMH instruction by instruction, PSW included |
 | Addressing modes | all eight, source and destination, byte and word, PC and SP special cases |
 | Traps | odd address, bus timeout, reserved instruction (incl. SOB, SXT, XOR, MARK, RTT, EIS), yellow-zone stack limit, T bit |
-| Real software | DEC MAINDEC-11-DCQKC instruction exerciser runs error-free and identifies the CPU as an 11/20; **First Edition UNIX (1972) boots from the TUHS restoration disk images and its C compiler builds and runs "hello, world"** |
+| Real software | DEC MAINDEC-11-DCQKC instruction exerciser runs error-free and identifies the CPU as an 11/20 (and, built as DEC wrote it, as an 11/40 on the 11/40 build); **First Edition UNIX (1972) boots from the TUHS restoration disk images and its C compiler builds and runs "hello, world"** |
 | Console teletype (KL11) | output and keyboard interrupts, SIMH's 100-count output time |
 | Line clock (KW11-L) | BR6 interrupts from a host tick |
 | Paper tape (PC11) | reader and punch with interrupts; DEC's Absolute Loader loads the CQKC tape identically to SIMH |
@@ -42,8 +42,8 @@ in [the specification](spec/spec.md)).
 | Verilator lint | clean (`-Wall`, documented waivers) |
 | Synthesis | 57,512 cells (TC11 30,063; disks 7,575; DC11 5,985; KT11-D 4,082; KE11-A 1,648), 288 latch bits (the four slices' A/B latches), 2,828 flip-flops, Yosys 0.33, memory as a stub |
 | Web front panel | lamps (address, data, IR, PSW), 16 switches, HALT/ENABLE, LOAD ADDR, EXAM, DEP, CONT, START, single instruction, teletype, microcycle waveform, instruction trace |
-| Memory management (KT11-D, option) | the 11/40's KT11-D: kernel and user modes, eight pages each, relocation to 18 bits (up to 124K words), aborts through 250 with MMR0/MMR2, MFPI/MTPI; a directed test matches SIMH's 11/40 instruction by instruction |
-| Not built | EIS/FIS options, line printer, the rest of the 11/40 instruction set (SOB, SXT, XOR, MARK, RTT) |
+| PDP-11/40 build (option) | the 11/40's instruction set (SOB, SXT, XOR, MARK, RTT, MFPI/MTPI) and its rules for the older instructions, with a KT11-D: kernel and user modes, eight pages each, relocation to 18 bits (up to 124K words), aborts through 250 with MMR0/MMR2. MAINDEC-CQKC's 11/40 version runs error-free; directed tests and 200 random 11/40 programs match SIMH's 11/40 instruction by instruction |
+| Not built | the 11/40's EIS, FIS and stack-limit options, line printer |
 
 ## Web interface and waveform
 

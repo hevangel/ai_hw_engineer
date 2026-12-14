@@ -93,6 +93,8 @@
   localparam logic [3:0] D_MAR = 4'd10;
   localparam logic [3:0] D_START = 4'd11;
   localparam logic [3:0] D_YLO = 4'd12;
+  localparam logic [3:0] D_IRX = 4'd13;
+  localparam logic [3:0] D_NSXT = 4'd14;
   localparam logic [1:0] CN_ZERO = 2'd0;
   localparam logic [1:0] CN_ONE = 2'd1;
   localparam logic [1:0] CN_C = 2'd2;
@@ -120,6 +122,7 @@
   localparam logic [3:0] CCOP_PSW = 4'd10;
   localparam logic [3:0] CCOP_TRAPPSW = 4'd11;
   localparam logic [3:0] CCOP_RTI = 4'd12;
+  localparam logic [3:0] CCOP_SXT = 4'd13;
   localparam logic [4:0] MISC_NONE = 5'd0;
   localparam logic [4:0] MISC_TBIT = 5'd1;
   localparam logic [4:0] MISC_TRAPIR = 5'd2;

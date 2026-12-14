@@ -14,7 +14,14 @@ spec/spec.md): writes that abort (odd word address, no device), byte
 access to 177777. Interrupts, WAIT and the console devices have directed
 tests instead.
 
-Usage: python3 gen_fuzz.py SEED COUNT OUT.img [OUT.s]
+With --m40 the programs are for the 11/40 build (oracle.py --kt11,
+management off): SOB, SXT, XOR, MARK, MFPI/MTPI and RTT join the mix, the
+handlers return with RTT (an RTI that sets T traps at once on the 11/40),
+the T bit is set and cleared through RTT/RTI (an explicit PSW write keeps
+T), JMP/JSR (R)+ use the register before the increment, and the PSW's
+high byte at 177777 is read and cleared.
+
+Usage: python3 gen_fuzz.py [--m40] SEED COUNT OUT.img [OUT.s]
 """
 import random
 import subprocess
@@ -41,6 +48,12 @@ RESERVED = [0o000006, 0o000007, 0o000010, 0o000077, 0o000210, 0o000227, 0o000232
             0o006400, 0o006500, 0o006600, 0o006700, 0o007000, 0o070000, 0o071000,
             0o072000, 0o073000, 0o074000, 0o077001, 0o075000, 0o106400, 0o106500,
             0o106600, 0o106700, 0o107000, 0o170000, 0o177777]
+# Still reserved on the 11/40 without EIS: MFPT, SPL, CSM, EIS, FIS, MTPS,
+# MFPS, FPP and the unused codes.
+RESERVED40 = [0o000007, 0o000010, 0o000077, 0o000210, 0o000227, 0o000232,
+              0o007000, 0o070000, 0o071000, 0o072000, 0o073000, 0o075000,
+              0o106400, 0o106700, 0o107000, 0o170000, 0o177777]
+M40 = False
 
 
 class Gen:
@@ -195,7 +208,7 @@ class Gen:
             self.emit(f"JSR {'PC' if link == 7 else 'R%d' % link}, (R{ptr})")
         elif how == 2:
             # JSR R,(R)+ uses the incremented register on the 11/20.
-            self.emit(f"MOV #{sub}-2, R{ptr}")
+            self.emit(f"MOV #{sub}{'' if M40 else '-2'}, R{ptr}")
             self.emit(f"JSR {'PC' if link == 7 else 'R%d' % link}, (R{ptr})+")
         else:
             self.emit(f"JSR {'PC' if link == 7 else 'R%d' % link}, @#{sub}")
@@ -212,7 +225,7 @@ class Gen:
             self.emit(f"JMP (R{ptr})")
         else:
             # JMP (R)+ jumps to the incremented register on the 11/20.
-            self.emit(f"MOV #{tgt}-2, R{ptr}")
+            self.emit(f"MOV #{tgt}{'' if M40 else '-2'}, R{ptr}")
             self.emit(f"JMP (R{ptr})+")
         self.emit("HALT")
         self.out.append(f"{tgt}:")
@@ -240,7 +253,7 @@ class Gen:
         elif k == 3:
             self.emit("BPT")
         elif k == 4:
-            self.emit(f".word {r.choice(RESERVED):o}")
+            self.emit(f".word {r.choice(RESERVED40 if M40 else RESERVED):o}")
         elif k == 5:
             lab = self.label()
             self.emit(f"MOV #{lab}, @#{RESUME:o}")
@@ -273,15 +286,101 @@ class Gen:
             self.emit(f"MOV #{r.randrange(16) | (r.randrange(8) << 5):o}, @#177776")
             self.emit(f"MOV @#177776, R{reg}")
             self.emit("CLR @#177776")
+        elif M40 and r.random() < 0.5:
+            # 11/40: the high byte answers at 177777.
+            self.emit(r.choice([f"MOVB @#177777, R{reg}", "CLRB @#177777",
+                                f"BITB #{r.randrange(256):o}, @#177777"]))
         else:
             self.emit(f"BISB #{r.randrange(16):o}, @#177776")
 
     def tbit_block(self):
+        if M40:
+            # Trace a few instructions: T set by RTT or RTI (which traps
+            # before the first one), cleared by RTI.
+            on, off = self.label(), self.label()
+            self.emit(f"MOV #{0o20 | self.r.randrange(16):o}, -(SP)")
+            self.emit(f"MOV #{on}, -(SP)")
+            self.emit(self.r.choice(["RTT", "RTI"]))
+            self.out.append(f"{on}:")
+            for _ in range(self.r.randrange(1, 4)):
+                self.op_block()
+            self.emit("CLR -(SP)")
+            self.emit(f"MOV #{off}, -(SP)")
+            self.emit("RTI")
+            self.out.append(f"{off}:")
+            return
         # Trace a few instructions: T set through an explicit PSW write.
         self.emit(f"MOV #{0o20 | self.r.randrange(16):o}, @#177776")
         for _ in range(self.r.randrange(1, 4)):
             self.op_block()
         self.emit("CLR @#177776")
+
+    def m40_block(self):
+        """The 11/40 instructions."""
+        r = self.r
+        k = r.randrange(6)
+        if k == 0:
+            regs = {}
+            d = self.operand(regs, False, True)
+            self.setup(regs)
+            self.maybe_cc()
+            self.emit(f"SXT {d}")
+        elif k == 1:
+            regs = {}
+            s = r.choice([x for x in range(6)])
+            regs[s] = ("val", self.word())
+            d = self.operand(regs, False, False)
+            self.setup(regs)
+            self.maybe_cc()
+            self.emit(f"XOR R{s}, {d}")
+        elif k == 2:
+            # SOB loop around a short body.
+            cnt, other = r.sample(range(6), 2)
+            lab = self.label()
+            self.emit(f"MOV #{r.randrange(1, 6)}, R{cnt}")
+            self.emit(f"MOV #{self.word():o}, R{other}")
+            self.maybe_cc()
+            self.out.append(f"{lab}:")
+            if r.random() < 0.7:
+                self.emit(r.choice([f"ADD R{cnt}, R{other}", f"INC R{other}",
+                                    f"ASL R{other}", f"COM R{other}"]))
+            self.emit(f"SOB R{cnt}, {lab}")
+        elif k == 3:
+            # MARK in DEC's calling sequence; the callee returns by RTS R5.
+            n = r.randrange(4)
+            sub, over = self.label(), self.label()
+            self.emit(f"BR {over}")
+            self.out.append(f"{sub}:")
+            self.avoid = {5}
+            self.op_block()
+            self.avoid = set()
+            self.emit("RTS R5")
+            self.out.append(f"{over}:")
+            self.emit(f"MOV #{self.word():o}, R5")
+            self.emit("MOV R5, -(SP)")
+            for _ in range(n):
+                self.emit(f"MOV #{self.word():o}, -(SP)")
+            self.emit(f"MOV #{0o6400 + n:o}, -(SP)")
+            self.emit("MOV SP, R5")
+            self.emit(f"JSR PC, {sub}")
+        elif k == 4:
+            # MFPI/MTPI with both modes kernel: a push and a pop.
+            regs = {}
+            s = self.operand(regs, False, False)
+            d = self.operand(regs, False, True)
+            self.setup(regs)
+            self.maybe_cc()
+            self.emit(f"{r.choice(['MFPI', 'MFPD'])} {s}")
+            self.emit(f"{r.choice(['MTPI', 'MTPD'])} {d}")
+        else:
+            regs = {}
+            d = self.operand(regs, False, False)
+            self.setup(regs)
+            self.emit("SEV")
+            self.emit(f"SWAB {d}")
+        if self.odd:
+            self.out.append(f"{self.resume}:")
+            self.odd = False
 
     def program(self, count):
         r = self.r
@@ -293,16 +392,20 @@ class Gen:
             o.append(f"        . = {vec:o}")
             o.append(f"        .word {h}, {r.randrange(16):o}")
         o.append("        . = 400")
+        ret = "RTT" if M40 else "RTI"
         o.append(f"H4:     MOV @#{RESUME:o}, (SP)")
-        o.append("        RTI")
+        o.append(f"        {ret}")
         for h in ("H10", "H14", "H20", "H30", "H34"):
-            o.append(f"{h}:     RTI")
+            o.append(f"{h}:     {ret}")
         o.append("        . = 1000")
         o.append("START:  MOV #776, SP")
         for _ in range(count):
             k = r.random()
             if k < 0.55:
-                self.op_block()
+                if M40 and r.random() < 0.2:
+                    self.m40_block()
+                else:
+                    self.op_block()
             elif k < 0.68:
                 self.branch_block()
             elif k < 0.75:
@@ -314,7 +417,10 @@ class Gen:
             elif k < 0.93:
                 self.trap_block()
             elif k < 0.98:
-                self.psw_block()
+                if M40 and r.random() < 0.6:
+                    self.m40_block()
+                else:
+                    self.psw_block()
             else:
                 self.tbit_block()
         self.emit("HALT")
@@ -329,6 +435,10 @@ class Gen:
 
 
 def main():
+    global M40
+    if len(sys.argv) > 1 and sys.argv[1] == "--m40":
+        M40 = True
+        del sys.argv[1]
     if len(sys.argv) < 4:
         print(__doc__)
         sys.exit(2)

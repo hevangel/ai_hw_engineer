@@ -1,4 +1,5 @@
-; PDP-11/20 (KA11) microcode for four Am2901 slices and an Am2910.
+; PDP-11/20 (KA11) microcode for four Am2901 slices and an Am2910, with the
+; 11/40 build's instructions and memory management (cc=MMU).
 ;
 ; Reference semantics: SIMH pdp11_cpu.c with the 11/20 model (the
 ; independent oracle), the PDP-11/20 Processor Handbook (1971) and
@@ -198,14 +199,18 @@ WB_RB:   a=DST b=T0 d=IMM imm=0o377 src=DA fn=AND dest=RAMF
 @op 0o0061 ROL
 @op 0o0062 ASR
 @op 0o0063 ASL
+@op 0o0064 MARK
 @op 0o0065 MFPI
 @op 0o0066 MTPI
+@op 0o0067 SXT
 @op 0o0100-0o0177 MOV
 @op 0o0200-0o0277 CMP
 @op 0o0300-0o0377 BIT
 @op 0o0400-0o0477 BIC
 @op 0o0500-0o0577 BIS
 @op 0o0600-0o0677 ADD
+@op 0o0740-0o0747 XOR
+@op 0o0770-0o0777 SOB
 @op 0o1000-0o1037 BRANCH
 @op 0o1040-0o1047 TRAPI
 @op 0o1050 CLR
@@ -228,9 +233,10 @@ WB_RB:   a=DST b=T0 d=IMM imm=0o377 src=DA fn=AND dest=RAMF
 @op 0o1400-0o1477 BIC
 @op 0o1500-0o1577 BIS
 @op 0o1600-0o1677 SUB
-; MFPI/MTPI (and MFPD/MTPD, the same without D space) exist only with the
-; KT11-D. Everything else (MARK, SXT, EIS, XOR, SOB, FIS, FPP, MTPS, MFPS)
-; is a reserved instruction on the 11/20.
+; The 11/40 instructions (the build with the KT11-D, cc=MMU): MARK, SXT,
+; XOR, SOB, RTT, and MFPI/MTPI (with MFPD/MTPD, the same without D space).
+; Each is a reserved instruction on the 11/20. EIS (the KE11-E option),
+; FIS, FPP, MTPS, MFPS, SPL and MFPT are reserved on both.
 
 @sub 0o000 HALT
 @sub 0o001 WAIT
@@ -238,9 +244,10 @@ WB_RB:   a=DST b=T0 d=IMM imm=0o377 src=DA fn=AND dest=RAMF
 @sub 0o003 TRAPI
 @sub 0o004 TRAPI
 @sub 0o005 RESET
+@sub 0o006 RTT
 @sub 0o200-0o207 RTS
 @sub 0o240-0o277 SCC
-; 000006 RTT, 000007 MFPT, 000010-000077, 000210-000237 (SPL): reserved.
+; 000006 RTT on the 11/20, 000007 MFPT, 000010-000077, 000210-000237 (SPL): reserved.
 
 OP0:     seq=JMAP disp=SUB
 OP2:     seq=JMAP disp=SUB
@@ -264,13 +271,19 @@ RESET:   seq=CJP cc=KERNEL cc_inv next=FETCH
 TRAPI:   misc=TRAPIR goto=FETCH
 SCC:     ccop=SCC ccw goto=FETCH
 
-RTI:     a=SP src=ZA fn=OR ma
+; RTI and RTT pop the PC and PSW. On the 11/40 an RTI that sets T traps
+; before the next instruction; RTT lets that instruction run first.
+RTI:     call=POPPS
+         a=T2 src=ZA fn=OR ccop=RTI misc=RTIT goto=FETCH
+RTT:     seq=CJP cc=MMU cc_inv next=ILLOP
+         call=POPPS
+         a=T2 src=ZA fn=OR ccop=RTI goto=FETCH
+POPPS:   a=SP src=ZA fn=OR ma
          d=MEM src=DZ fn=OR dest=RAMF b=T1
          a=SP d=IMM imm=2 src=DA fn=ADD ma
          d=MEM src=DZ fn=OR dest=RAMF b=T2
          a=SP b=SP d=IMM imm=4 src=DA fn=ADD dest=RAMF
-         a=T1 b=PC src=ZA fn=OR dest=RAMF
-         a=T2 src=ZA fn=OR ccop=RTI misc=RTIT goto=FETCH
+         a=T1 b=PC src=ZA fn=OR dest=RAMF ret
 
 ; RTS R: PC <- R, R <- (SP)+ (no increment when R is SP).
 RTS:     asel=IRD b=PC src=ZA fn=OR dest=RAMF
@@ -380,3 +393,27 @@ MTPI:    seq=CJP cc=MMU cc_inv next=ILLOP
          callmap=DST
          a=SRC src=ZA fn=OR mem=WRW space=PREV goto=FETCH
 MTPI_R:  a=SRC bsel=IRD space=PREV src=ZA fn=OR dest=RAMF goto=FETCH
+
+; ------------------------------------------------------------ 11/40
+; MARK n: SP <- PC + 2n, PC <- R5, R5 <- (SP)+.
+MARK:    seq=CJP cc=MMU cc_inv next=ILLOP
+         a=PC d=IRX src=DA fn=ADD dest=RAMF b=T0 ma
+         a=R5 b=PC src=ZA fn=OR dest=RAMF
+         d=MEM src=DZ fn=OR dest=RAMF b=R5
+         a=T0 b=SP d=IMM imm=2 src=DA fn=ADD dest=RAMF goto=FETCH
+; SXT dst: every bit of the word from N; Z = !N, V cleared. Written only.
+SXT:     seq=CJP cc=MMU cc_inv next=ILLOP
+         seq=CJP cc=DSTREG next=SXT_R
+         callmap=DST
+         d=NSXT src=DZ fn=OR mem=WRX ccop=SXT ccw goto=FETCH
+SXT_R:   d=NSXT bsel=IRD src=DZ fn=OR dest=RAMF ccop=SXT ccw goto=FETCH
+; XOR R,dst: word. With a memory destination the destination is read
+; before the register (SIMH IS_SDSD), so XOR R2,(R2)+ uses the new R2.
+XOR:     seq=CJP cc=MMU cc_inv next=ILLOP
+         call=SOPR
+         asel=IRS src=ZA fn=OR dest=RAMF b=SRC
+         a=SRC b=DST src=AB fn=XOR dest=RAMF ccop=NZ0 goto=WB
+; SOB R,n: R <- R - 1; unless zero, PC <- PC - 2n. Codes unchanged.
+SOB:     seq=CJP cc=MMU cc_inv next=ILLOP
+         asel=IRS bsel=IRS d=IMM imm=1 src=DA fn=SUBR cn=ONE dest=RAMF seq=CJP cc=Y_ZERO next=FETCH
+         a=PC b=PC d=IRX src=DA fn=SUBR cn=ONE dest=RAMF goto=FETCH

@@ -1,6 +1,6 @@
 # Verification report — PDP-11/20 (KA11) Am29xx reconstruction
 
-Date: 2026-12-11; First Edition UNIX added 2026-12-13; KT11-D memory management 2026-12-13. Issue [hevangel/ai_engineer#470](https://github.com/hevangel/ai_engineer/issues/470).
+Date: 2026-12-11; First Edition UNIX added 2026-12-13; KT11-D memory management 2026-12-13; the 11/40 instruction set 2026-12-14. Issue [hevangel/ai_engineer#470](https://github.com/hevangel/ai_engineer/issues/470).
 
 ## Reference
 
@@ -19,9 +19,11 @@ Two independent references:
   transcription at commit `834712b`, assembled for the 11/20 by
   `scripts/txt2abs.py`), which checks its own results and reports errors on
   the teletype. It is fetched at test time, not stored here.
-* For the KT11-D option the same oracle runs SIMH as an 11/40
-  (`oracle.py --kt11`: `set cpu 11/40`, `set cpu 128K`), comparing the user
-  stack pointer in user mode.
+* For the 11/40 build the same oracle runs SIMH as an 11/40
+  (`oracle.py --kt11`: `set cpu 11/40`, `set cpu 128K`, `set cpu noeis`),
+  comparing the user stack pointer in user mode. CQKC, assembled as DEC
+  wrote it for the 11/34, 11/40 and 11/45, is the 11/40 build's real
+  software.
 
 DEC's PDP-11 Absolute Loader (DEC-11-UABLA-A-LA, VA07.00) is taken from the
 listing in [jaylogue/pdp11-absolute-loader](https://github.com/jaylogue/pdp11-absolute-loader)
@@ -41,6 +43,9 @@ ended with "regression complete" in 6 min 0 s (wall clock).
 | Lint | `sh scripts/run_lint.sh` | clean (`verilator --lint-only -Wall`, documented waivers) |
 | Directed tests vs SIMH | `scripts/oracle.py tests/NAME.s` | all PASS (table below) |
 | Random programs vs SIMH | `sh scripts/run_fuzz.sh 200 300` | 200 / 200 identical |
+| MAINDEC-CQKC on the 11/40 build | `sh scripts/run_cqkc.sh 30000000 40` | PASS: OPT.CP = 101404 (memory management, KW11-L, console, CPU type 11/40), 2 error-free passes in 30 M microcycles. A planted SXT Z error is reported (VPC 023642 and others); a SOB that never stops on zero prevents any pass |
+| 11/40 random programs vs SIMH | `sh scripts/run_fuzz.sh 200 300 m40` | 200 / 200 identical |
+| 11/40 instructions vs SIMH | `scripts/oracle.py tests/m40.s --kt11 --check 4000-5176` | 161 instructions, 45 recorded words and the checked memory identical |
 | MAINDEC-CQKC | `sh scripts/run_cqkc.sh` | PASS: OPT.CP = 001402 (KW11-L, console, CPU type 11/20), 3 error-free passes in 12 M microcycles; a separate 200 M-microcycle run completed 56 passes |
 | Absolute Loader loads CQKC from tape vs SIMH | `sh scripts/run_ptload.sh` | 1,741,907 instructions; last 262,144 identical, first 262,000 identical; 6,920 memory words identical; halts at the loader's 157710 HALT |
 | Tape copy vs SIMH | `sh scripts/run_ptload.sh` | 6,929 instructions identical; 300-byte punched tape equals the input |
@@ -61,6 +66,7 @@ ended with "regression complete" in 6 min 0 s (wall clock).
 | `traps` | 18 traps: odd address, unanswered address and JMP to a register (004), illegal instruction (010), BPT and trace (014), IOT, EMT, TRAP, yellow-zone stack, trace set by RTI, odd PC fetch | 118 |
 | `ttyint` | interrupt-driven KL11 output, WAIT, priority | 147 |
 | `rsv` | SOB, SXT, XOR, MARK, RTT, MUL trap through 010 on the 11/20 | 22 |
+| `m40` (`--kt11`) | SOB, SXT, XOR in every mode, MARK, RTI/RTT with T, SWAB V, JMP/JSR (R)+, PSW high byte, explicit T, 11 still-reserved instructions | 161 |
 | `kt11` (`--kt11`) | KT11-D registers, relocation, every abort kind, freeze, MFPI/MTPI/MFPD/MTPD, a user program with TRAP, protected RTI, RESET, HALT, aborts and an interrupt | 615 |
 
 The random generator (`scripts/gen_fuzz.py`) builds programs from blocks:
@@ -166,6 +172,30 @@ length cases that never aborted: a page length field of 3 allows four
 blocks, not two, and both machines agreed; the records showed it, and the
 lengths were corrected.
 
+**The 11/40.** The same build then gained the rest of the 11/40's
+instruction set. SOB, SXT, XOR, MARK and RTT are a few microwords each
+(two new D-bus sources: the 6-bit MARK/SOB offset doubled, and N copied
+into every bit for SXT). Each starts with a jump to the reserved-instruction
+trap on the 11/20 build. SOB tests the decremented register in the same
+microword through the existing Y-zero condition. The 11/40 also changes
+some 11/20 instructions: SWAB clears V, JMP/JSR (R)+ use the register
+before the increment, and the PSW answers its high byte at 177777. A byte
+write there must still land the instruction's own condition codes in the
+low byte (`CLRB @#177777` sets Z); the directed test caught the first
+version, which let the PSW write win. On an 11/40, an RTI that returns
+with T set traps at once, and an explicit PSW write cannot set T, so the
+random generator's 11/40 mode returns from handlers with RTT and traces
+through RTT/RTI.
+
+CQKC's own listing is DEC's 11/34/40/45 exerciser. Built without the 11/20
+adaptations it identifies the build as an 11/40 (OPT.CP 101404). SIMH's
+11/40 gets 105406 (an 11/45 with a stack-limit register) and fails three
+CQKC tests per pass. The first run on the RTL failed one CQKC test, the
+stack-overflow test, and so does SIMH: both applied the 11/20's stack
+limit. The listing's comments spell out the 11/40's rule, which checks
+destination writes in modes 1, 2, 4 and 6 and nothing else (A22). With
+that rule CQKC runs error-free.
+
 ## Differences from SIMH (by design)
 
 * **Condition codes on an aborted write (A2).** SIMH sets N/Z/V/C before the
@@ -176,6 +206,10 @@ lengths were corrected.
 * **Byte reference to 177777 (A3).** SIMH answers it; on the 11/20 it times
   out, which CQKC uses to recognize the processor. Hence the RTL's OPT.CP
   is 001402 while SIMH reports 005406.
+* **The 11/40's stack limit (A22).** SIMH checks every R6 autodecrement
+  (modes 4 and 5) on all models; the 11/40 build checks destination writes
+  in modes 1, 2, 4 and 6, as CQKC's 11/40 stack-overflow test requires. The
+  11/40 SIMH comparisons keep the stack out of the yellow zone.
 
 ## Defects found during bring-up
 
@@ -241,9 +275,11 @@ declared complete.
   through this work; folding it into a sequenced single datapath with the
   unit's state loaded into working registers would shrink it a lot. The
   behaviour is verified; the size is not yet realistic.
-* KT11-D: the 11/40's other instructions (SOB, SXT, XOR, MARK, RTT) are not
-  built, so no 11/40 diagnostic or operating system runs; the check is the
-  directed test against SIMH's 11/40, not real software. Supervisor mode
-  and MMR1 do not exist (A20).
+* 11/40 build: CQKC is the only real 11/40 software run, with relocation
+  inhibited (its switches), so it does not exercise the KT11-D; memory
+  management is checked by the directed test against SIMH. No 11/40
+  operating system is run. EIS, FIS and the stack-limit register are not
+  built; supervisor mode and MMR1 do not exist (A20, A21). A22's rule comes
+  from CQKC's expectations and its comments, not from a KD11-A drawing.
 * Double bus errors during a trap push are not tested (A8).
 * Microcycle counts are not KA11 timing (A9).

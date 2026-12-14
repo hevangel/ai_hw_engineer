@@ -273,7 +273,10 @@ module pdp11_am29xx (
   assign mem_sel = !io_page && (pa < mem_bytes_i);
   // The 11/20 PSW answers at 177776 only: a byte reference to 177777 times
   // out (ASSUMPTION A3, from MAINDEC-CQKC's processor-type check).
-  assign psw_sel = io_page && (pa16 == 16'o177776);
+  // ASSUMPTION A3: the 11/20 answers the PSW only at 177776; the 11/40
+  // answers a byte reference to 177777 as well (its high byte).
+  assign psw_sel = io_page && (mmu_i ? (pa16[15:1] == 15'(16'o177776 >> 1))
+                                     : (pa16 == 16'o177776));
   assign sr_sel = io_page && (pa16[15:1] == 15'(16'o177570 >> 1));
   // ASSUMPTION A10: any other I/O-page address times out.
   assign io_hit = psw_sel || sr_sel || dev_hit || ke_hit || dc_hit || dk_hit || tc_hit || kt_hit;
@@ -557,6 +560,8 @@ module pdp11_am29xx (
       D_MAR:   d_val = mar_q;
       D_START: d_val = start_addr_q;
       D_YLO:   d_val = {8'd0, y_p[7:0]};
+      D_IRX:   d_val = {9'd0, ir_q[5:0], 1'b0};      // MARK and SOB offsets
+      D_NSXT:  d_val = {16{psw_q[3]}};               // SXT: N copied
       default: d_val = 16'd0;
     endcase
   end
@@ -593,7 +598,9 @@ module pdp11_am29xx (
       CC_DSTREG:   cond = (ir_q[5:3] == 3'd0);
       CC_SDSD:     cond = (ir_q[11:9] == 3'd0) && (ir_q[5:3] != 3'd0);
       CC_BRANCH:   cond = br_c;
-      CC_DMODE2:   cond = (ir_q[5:3] == 3'd2);
+      // JMP (R)+ and JSR R,(R)+ use the incremented register on the 11/20
+      // only (SIMH CPUT_05|CPUT_20).
+      CC_DMODE2:   cond = (ir_q[5:3] == 3'd2) && !mmu_i;
       CC_DREG6:    cond = (ir_q[2:0] == 3'd6);
       CC_DREG7:    cond = (ir_q[2:0] == 3'd7);
       CC_RUN:      cond = !halted_q;
@@ -644,8 +651,11 @@ module pdp11_am29xx (
       CCOP_NZV:   cc_new = {n_e, z_e, ovr_e, c_f};
       CCOP_SHIFT: cc_new = {n_e, z_e, n_e ^ shc_q, shc_q};
       // SWAB: N and Z from the new low byte, C cleared, V unchanged on the
-      // 11/20 (SIMH; MAINDEC-CQKC "11/20 SWAB does not change V").
-      CCOP_SWAB:  cc_new = {y_q[7], y_q[7:0] == 8'd0, v_f, 1'b0};
+      // 11/20 (SIMH; MAINDEC-CQKC "11/20 SWAB does not change V"), cleared
+      // on the 11/40.
+      CCOP_SWAB:  cc_new = {y_q[7], y_q[7:0] == 8'd0, v_f && !mmu_i, 1'b0};
+      // SXT: N kept, Z = !N, V cleared, C kept.
+      CCOP_SXT:   cc_new = {n_f, !n_f, 1'b0, c_f};
       CCOP_SCC:   cc_new = ir_q[4] ? (psw_q[3:0] | ir_q[3:0]) : (psw_q[3:0] & ~ir_q[3:0]);
       default:    cc_new = ccp_q;
     endcase
@@ -681,12 +691,16 @@ module pdp11_am29xx (
             uc.ccop != CCOP_RTI) ccp_q <= cc_new;
 
         // PSW: bus writes take priority over the instruction's own codes.
-        // A byte write reaches the low byte (177777 itself times out, A3);
+        // A byte write reaches its byte (177777 times out on the 11/20, A3);
         // the 11/40 keeps T on an explicit write (SIMH HAS_EXPT), the 11/20
         // does not.
         if (psw_bus_we) begin
           logic [15:0] v;
-          v = bus_byte ? {psw_q[15:8], y_q[7:0]} : (y_q & psw_mask);
+          v = !bus_byte ? (y_q & psw_mask)
+            // the high byte alone (11/40): the instruction's codes still
+            // land in the low byte
+            : pa16[0] ? ({y_q[7:0], psw_q[7:4], uc.ccw ? cc_new : psw_q[3:0]} & psw_mask)
+            : {psw_q[15:8], y_q[7:0]};
           if (mmu_i) v[4] = psw_q[4];
           psw_q <= v;
         end
@@ -705,6 +719,16 @@ module pdp11_am29xx (
         else if (uc.ccw) psw_q[3:0] <= cc_new;
 
         if (wr_acc && sr_sel) dr_q <= y_q;
+
+        // ASSUMPTION A22: the 11/40's stack limit checks the destination
+        // write of an instruction whose destination is R6 in mode 1, 2, 4
+        // or 6 (not reads, not deferred modes, not a source autodecrement),
+        // as MAINDEC-CQKC's 11/40 overflow test requires; pushes (JSR, MFPI,
+        // traps) are checked as on the 11/20. SIMH applies the 11/20 rule.
+        if (mmu_i && wr_acc && uc.mem == MEM_WRX && cm == 2'b00 && ir_q[2:0] == 3'd6 &&
+            (ir_q[5:3] == 3'd1 || ir_q[5:3] == 3'd2 || ir_q[5:3] == 3'd4 || ir_q[5:3] == 3'd6) &&
+            mar_q < 16'o400)
+          trq_q[TR_YEL] <= 1'b1;
 
         unique case (uc.misc)
           MISC_TBIT:    if (psw_q[4]) trq_q[TR_TRC] <= 1'b1;
@@ -726,9 +750,12 @@ module pdp11_am29xx (
               yel_svc_q <= 1'b0;
             end
           end
-          // Yellow-zone checks apply to the kernel stack only (SIMH).
-          MISC_YELS:    if (ir_q[8:6] == 3'd6 && y_low && cm == 2'b00) trq_q[TR_YEL] <= 1'b1;
-          MISC_YELD:    if (ir_q[2:0] == 3'd6 && y_low && cm == 2'b00) trq_q[TR_YEL] <= 1'b1;
+          // Yellow-zone checks apply to the kernel stack only (SIMH). On the
+          // 11/20, any SP autodecrement (modes 4 and 5, source or
+          // destination) is checked; the 11/40 checks at the write instead
+          // (below, A22).
+          MISC_YELS:    if (!mmu_i && ir_q[8:6] == 3'd6 && y_low && cm == 2'b00) trq_q[TR_YEL] <= 1'b1;
+          MISC_YELD:    if (!mmu_i && ir_q[2:0] == 3'd6 && y_low && cm == 2'b00) trq_q[TR_YEL] <= 1'b1;
           MISC_YEL:     if (y_low && cm == 2'b00) trq_q[TR_YEL] <= 1'b1;
           MISC_YELTRAP: if (y_low && !yel_svc_q && cm == 2'b00) trq_q[TR_YEL] <= 1'b1;
           // RTI setting T traps at once on the 11/40 (SIMH HAS_RTT).

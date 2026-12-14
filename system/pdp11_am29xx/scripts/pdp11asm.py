@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""A small two-pass PDP-11 assembler (a MACRO-11 subset) for the 11/20.
+"""A small two-pass PDP-11 assembler (a MACRO-11 subset) for the 11/20,
+with the 11/40's SOB, SXT, XOR, MARK, RTT, MFPI/MTPI and MFPD/MTPD.
 
 Syntax
   label:  OPCODE operands        ; comment
@@ -32,8 +33,12 @@ SINGLE = {"CLR": 0o005000, "COM": 0o005100, "INC": 0o005200, "DEC": 0o005300,
           "ROR": 0o006000, "ROL": 0o006100, "ASR": 0o006200, "ASL": 0o006300,
           "JMP": 0o000100, "SWAB": 0o000300,
           # KT11-D (11/40): move from/to previous space
-          "MFPI": 0o006500, "MTPI": 0o006600, "MFPD": 0o106500, "MTPD": 0o106600}
+          "MFPI": 0o006500, "MTPI": 0o006600, "MFPD": 0o106500, "MTPD": 0o106600,
+          # 11/40
+          "SXT": 0o006700}
 for _k, _v in list(SINGLE.items()):
+    if _v in (0o006500, 0o006600, 0o006700):
+        continue
     if _v & 0o177000 == 0o005000 or _v & 0o177000 == 0o006000:
         SINGLE[_k + "B"] = _v | 0o100000
 BRANCH = {"BR": 0o000400, "BNE": 0o001000, "BEQ": 0o001400, "BGE": 0o002000,
@@ -42,7 +47,7 @@ BRANCH = {"BR": 0o000400, "BNE": 0o001000, "BEQ": 0o001400, "BGE": 0o002000,
           "BVS": 0o102400, "BCC": 0o103000, "BCS": 0o103400, "BHIS": 0o103000,
           "BLO": 0o103400}
 NOOPND = {"HALT": 0o000000, "WAIT": 0o000001, "RTI": 0o000002, "BPT": 0o000003,
-          "IOT": 0o000004, "RESET": 0o000005, "NOP": 0o000240, "CLC": 0o000241,
+          "IOT": 0o000004, "RESET": 0o000005, "RTT": 0o000006, "NOP": 0o000240, "CLC": 0o000241,
           "CLV": 0o000242, "CLZ": 0o000244, "CLN": 0o000250, "CCC": 0o000257,
           "SEC": 0o000261, "SEV": 0o000262, "SEZ": 0o000264, "SEN": 0o000270,
           "SCC": 0o000277}
@@ -273,6 +278,25 @@ class Assembler:
             self.emit_word(0o004000 | (r << 6) | d)
             if dx is not None:
                 self.emit_word(dx)
+        elif op == "XOR":
+            ops = self.split_operands(rest)
+            r = self.reg(ops[0])
+            d, dx = self.operand(ops[1], final, self.loc + 2)
+            self.emit_word(0o074000 | (r << 6) | d)
+            if dx is not None:
+                self.emit_word(dx)
+        elif op == "SOB":
+            ops = self.split_operands(rest)
+            r = self.reg(ops[0])
+            off = (self.loc + 2 - self.expr(ops[1], final)) & 0o177777
+            if final and (off & 1 or off > 0o176):
+                raise AsmError(f"SOB out of range: {rest}")
+            self.emit_word(0o077000 | (r << 6) | ((off >> 1) & 0o77))
+        elif op == "MARK":
+            n = self.expr(rest, final)
+            if final and not 0 <= n <= 0o77:
+                raise AsmError(f"MARK out of range: {rest}")
+            self.emit_word(0o006400 | (n & 0o77))
         elif op == "RTS":
             self.emit_word(0o000200 | self.reg(rest))
         elif op in BRANCH:
