@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A small two-pass PDP-11 assembler (a MACRO-11 subset) for the 11/20,
-with the 11/40's SOB, SXT, XOR, MARK, RTT, MFPI/MTPI and MFPD/MTPD.
+with the 11/40's SOB, SXT, XOR, MARK, RTT, MFPI/MTPI and MFPD/MTPD, and
+the EIS (MUL, DIV, ASH, ASHC).
 
 Syntax
   label:  OPCODE operands        ; comment
@@ -283,6 +284,15 @@ class Assembler:
             r = self.reg(ops[0])
             d, dx = self.operand(ops[1], final, self.loc + 2)
             self.emit_word(0o074000 | (r << 6) | d)
+            if dx is not None:
+                self.emit_word(dx)
+        elif op in ("MUL", "DIV", "ASH", "ASHC"):
+            # EIS (KE11-E): src,R; the source operand in the low six bits.
+            ops = self.split_operands(rest)
+            r = self.reg(ops[1])
+            d, dx = self.operand(ops[0], final, self.loc + 2)
+            base = {"MUL": 0o070000, "DIV": 0o071000, "ASH": 0o072000, "ASHC": 0o073000}[op]
+            self.emit_word(base | (r << 6) | d)
             if dx is not None:
                 self.emit_word(dx)
         elif op == "SOB":

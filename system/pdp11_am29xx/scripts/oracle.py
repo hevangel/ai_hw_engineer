@@ -11,7 +11,7 @@ Both machines start with all memory and registers zero and PSW 0.
 
 Usage: SIMH_PDP11=<pdp11> python3 scripts/oracle.py FILE [--max N]
            [--check LO-HI] [--sw N] [--tape FILE] [--punch] [--lpt] [--dt FILE]...
-           [--kt11] [--kj11] [--quiet]
+           [--kt11] [--kj11] [--eis] [--quiet]
 
 --tape mounts a file in the PC11 paper-tape reader of both machines;
 --lpt loads paper in both LP11 printers and compares what they print;
@@ -23,6 +23,7 @@ afterwards.
 128K bytes of memory) against SIMH as an 11/40 without EIS with 128K
 bytes; programs must avoid the A2 difference and keep the kernel stack out
 of the yellow zone (A22).
+--eis adds the KE11-E EIS to the 11/40 build and SIMH's 11/40.
 --kj11 adds the KJ11-A stack limit register to the 11/40 build and runs
 SIMH as an 11/45, the model whose STKLIM register SIMH implements: programs
 must use only what the two share (kernel mode, management off, no EIS),
@@ -42,6 +43,7 @@ SIMH = os.environ.get("SIMH_PDP11", "pdp11")
 HIST_MAX = 262144          # SIMH's largest instruction history
 KT11 = False               # --kt11: KT11-D, 11/40 oracle, 128K bytes
 KT11_MEMK = 128
+EIS = False                # --eis: the KE11-E on the 11/40 build, SIMH 11/40 with EIS
 KJ11 = False               # --kj11: also the KJ11-A, SIMH's 11/45 as oracle
 LPT = False                # --lpt: compare the LP11 output
 
@@ -78,6 +80,7 @@ def run_rtl(img, work, maxi, sw, tape=None, punch=False, dts=()):
                           "--memout", str(mem), "--regout", str(regf), "--sw", f"{sw:o}",
                           "--max-insts", str(maxi), "--max-micro", str(maxi * 200 + 10000)]
                          + ([("--kj11" if KJ11 else "--kt11"), "--memk", str(KT11_MEMK)] if KT11 else [])
+                         + (["--eis"] if EIS else [])
                          + (["--tape", str(tape)] if tape else [])
                          + (["--punch", str(work / "rtl.ptp")] if punch else [])
                          + (["--lpt", str(work / "rtl.lpt")] if LPT else [])
@@ -108,7 +111,7 @@ def run_simh(words, start, work, maxi, sw, ranges, tape=None, punch=False, dts=(
         lines = ["set cpu 11/45", f"set cpu {KT11_MEMK}K", "dep cpu stop_traps 0"]
     elif KT11:
         # The 11/40 with the KT11-D, without the KE11-E EIS option.
-        lines = ["set cpu 11/40", f"set cpu {KT11_MEMK}K", "set cpu noeis"]
+        lines = ["set cpu 11/40", f"set cpu {KT11_MEMK}K", "set cpu eis" if EIS else "set cpu noeis"]
     else:
         lines = ["set cpu 11/20", "set ke enabled"]
     lines.append(f"set cpu history={min(maxi + 10, HIST_MAX)}")
@@ -250,6 +253,9 @@ def main():
         elif args[i] == "--kt11":
             global KT11
             KT11 = True; i += 1
+        elif args[i] == "--eis":
+            global EIS
+            KT11 = EIS = True; i += 1
         elif args[i] == "--kj11":
             global KJ11
             KT11 = KJ11 = True; i += 1

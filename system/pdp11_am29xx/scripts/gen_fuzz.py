@@ -19,9 +19,12 @@ management off): SOB, SXT, XOR, MARK, MFPI/MTPI and RTT join the mix, the
 handlers return with RTT (an RTI that sets T traps at once on the 11/40),
 the T bit is set and cleared through RTT/RTI (an explicit PSW write keeps
 T), JMP/JSR (R)+ use the register before the increment, and the PSW's
-high byte at 177777 is read and cleared.
+high byte at 177777 is read and cleared. With --eis (11/40 with the KE11-E,
+oracle.py --eis) MUL, DIV, ASH and ASHC join as well, on random register
+pairs (odd ones included) with any source mode, dividends that often fit,
+and small shift counts both ways.
 
-Usage: python3 gen_fuzz.py [--m40] SEED COUNT OUT.img [OUT.s]
+Usage: python3 gen_fuzz.py [--eis | --m40] SEED COUNT OUT.img [OUT.s]
 """
 import random
 import subprocess
@@ -54,6 +57,7 @@ RESERVED40 = [0o000007, 0o000010, 0o000077, 0o000210, 0o000227, 0o000232,
               0o007000, 0o070000, 0o071000, 0o072000, 0o073000, 0o075000,
               0o106400, 0o106700, 0o107000, 0o170000, 0o177777]
 M40 = False
+EIS = False                 # --eis: the KE11-E on the 11/40 build
 
 
 class Gen:
@@ -253,7 +257,10 @@ class Gen:
         elif k == 3:
             self.emit("BPT")
         elif k == 4:
-            self.emit(f".word {r.choice(RESERVED40 if M40 else RESERVED):o}")
+            pool = RESERVED40 if M40 else RESERVED
+            if EIS:
+                pool = [x for x in pool if not 0o070000 <= x <= 0o073777]
+            self.emit(f".word {r.choice(pool):o}")
         elif k == 5:
             lab = self.label()
             self.emit(f"MOV #{lab}, @#{RESUME:o}")
@@ -382,6 +389,30 @@ class Gen:
             self.out.append(f"{self.resume}:")
             self.odd = False
 
+    def eis_block(self):
+        """MUL, DIV, ASH, ASHC with a register pair and any source mode."""
+        r = self.r
+        op = r.choice(["MUL", "DIV", "ASH", "ASHC"])
+        reg = r.randrange(6)
+        regs = {}
+        hi, lo = self.word(), self.word()
+        if op == "DIV" and r.random() < 0.6:
+            # A dividend that often fits: the high word the low word's sign.
+            lo = r.choice([lo, lo & 0o777, -(lo & 0o777) & 0o177777])
+            hi = 0o177777 if lo & 0o100000 else 0
+        regs[reg] = ("val", hi)
+        regs[reg | 1] = ("val", lo)
+        src = self.operand(regs, False, False)
+        self.setup(regs)
+        if op in ("ASH", "ASHC") and r.random() < 0.5:
+            # Small counts both ways through an immediate.
+            src = f"#{r.choice([r.randrange(1, 20), 64 - r.randrange(1, 20)]):o}"
+        self.maybe_cc()
+        self.emit(f"{op} {src}, R{reg}")
+        if self.odd:
+            self.out.append(f"{self.resume}:")
+            self.odd = False
+
     def program(self, count):
         r = self.r
         o = self.out
@@ -402,7 +433,9 @@ class Gen:
         for _ in range(count):
             k = r.random()
             if k < 0.55:
-                if M40 and r.random() < 0.2:
+                if EIS and r.random() < 0.2:
+                    self.eis_block()
+                elif M40 and r.random() < 0.2:
                     self.m40_block()
                 else:
                     self.op_block()
@@ -435,7 +468,10 @@ class Gen:
 
 
 def main():
-    global M40
+    global M40, EIS
+    if len(sys.argv) > 1 and sys.argv[1] == "--eis":
+        M40 = EIS = True
+        del sys.argv[1]
     if len(sys.argv) > 1 and sys.argv[1] == "--m40":
         M40 = True
         del sys.argv[1]

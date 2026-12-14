@@ -12,6 +12,12 @@
 // The high byte of a byte-mode result is don't-care; the glue writes only the
 // low byte back.
 //
+// Double-length shifts (EIS): RAMQD moves bit 0 of the RAM result into Q15
+// and its shift-out is Q0; RAMQU moves Q15 into bit 0 of the RAM result and
+// the fill into Q0. The csrc field lets Q0 or the QB flip-flop pick the
+// ALU source (AB when 1, ZB when 0): the multiply's add-or-not and the
+// divide's subtract-or-not, as in AMD's Am2901 multiply and divide.
+//
 // A bus abort (odd address or bus timeout in this microcycle) forces the
 // destination code to NOP so the slices write neither their RAM nor Q.
 `ifndef PDP11_DATAPATH_SV
@@ -28,6 +34,7 @@ module pdp11_datapath (
     input  logic                    cn_i,
     input  logic                    byte_i,
     input  logic                    c_i,        // PSW C, for the rotate fill
+    input  logic                    qb_i,       // QB flip-flop (divide step)
     output logic [15:0]             y_o,
     output logic                    cy_w_o,     // carry out of bit 15
     output logic                    cy_b_o,     // carry out of bit 7
@@ -45,8 +52,16 @@ module pdp11_datapath (
   logic [3:0] r0_in, r3_in, q0_in, q3_in;
   logic [8:0] alu_i;
   logic       up, down, fill;
+  logic [2:0] src_eff;
 
-  assign alu_i = {kill_i ? DEST_NOP : uc_i.dest, uc_i.fn, uc_i.src};
+  always_comb begin
+    unique case (uc_i.csrc)
+      CSRC_Q0: src_eff = q0_out[0] ? SRC_AB : SRC_ZB;
+      CSRC_QB: src_eff = qb_i ? SRC_AB : SRC_ZB;
+      default: src_eff = uc_i.src;
+    endcase
+  end
+  assign alu_i = {kill_i ? DEST_NOP : uc_i.dest, uc_i.fn, src_eff};
   assign cn_chain[0] = cn_i;
   assign up = (uc_i.dest == DEST_RAMQU) || (uc_i.dest == DEST_RAMU);
   assign down = (uc_i.dest == DEST_RAMQD) || (uc_i.dest == DEST_RAMD);
@@ -101,10 +116,20 @@ module pdp11_datapath (
   assign q3_in[0] = q0_out[1];
   assign q3_in[1] = q0_out[2];
   assign q3_in[2] = q0_out[3];
-  assign q3_in[3] = 1'b0;
-  // Up-shift fill enters bit 0.
-  assign r0_in[0] = fill;
-  assign q0_in[0] = 1'b0;
+  // Q15 takes bit 0 of F through a flip-flop loaded at the falling edge,
+  // when F has settled: the slices' Q register clocks at the rising edge,
+  // where the A/B latches open on the RAM word just written and F starts
+  // to change. (On the chip Q's setup time ends before that edge; in the
+  // model both happen in the same evaluation.)
+  logic qd_in;
+  always_ff @(negedge clk_i or negedge rst_n_i) begin
+    if (!rst_n_i) qd_in <= 1'b0;
+    else qd_in <= r0_out[0];
+  end
+  assign q3_in[3] = qd_in;
+  // Up-shift fill enters bit 0 (of Q for RAMQU, whose RAM takes Q15).
+  assign r0_in[0] = (uc_i.dest == DEST_RAMQU) ? q3_out[3] : fill;
+  assign q0_in[0] = fill;
   /* verilator lint_on UNOPTFLAT */
 
   always_comb begin
@@ -113,6 +138,8 @@ module pdp11_datapath (
       FILL_C:    fill = c_i;
       FILL_SIGN: fill = byte_i ? y_o[7] : y_o[15];   // shifts pass F to Y
       FILL_ONE:  fill = 1'b1;
+      FILL_NXV:  fill = y_o[15] ^ ovr_vec[3];          // true sign of the sum
+      FILL_QB:   fill = qb_i;
       default:   fill = 1'b0;
     endcase
   end
@@ -121,7 +148,8 @@ module pdp11_datapath (
   assign cy_b_o = cn4_vec[1];
   assign ovr_w_o = ovr_vec[3];
   assign ovr_b_o = ovr_vec[1];
-  assign shout_o = down ? r0_out[0] : (up ? (byte_i ? r3_out[1] : r3_out[3]) : 1'b0);
+  assign shout_o = (uc_i.dest == DEST_RAMQD) ? q0_out[0] :
+                   down ? r0_out[0] : (up ? (byte_i ? r3_out[1] : r3_out[3]) : 1'b0);
 
   // Simulation view of the sixteen slice registers for the panel and the
   // instruction trace (the 11/20 console reads R0-R7 at 177700-177707).
@@ -135,8 +163,6 @@ module pdp11_datapath (
   assign regs_o = '0;
 `endif
 
-  logic unused;
-  assign unused = &{1'b0, rst_n_i, q0_out[0], q3_out[3]};
 
 endmodule
 

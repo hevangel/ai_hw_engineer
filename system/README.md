@@ -8,7 +8,7 @@ and a host bridge for external storage, media and user input.
 
 | System | Year | Chips used | Folder |
 |---|---|---|---|
-| DEC PDP-11/20 (Am29xx bit-slice reconstruction; boots First Edition UNIX and compiles C) | 1970 | 4× Am2901, Am2910, up to 28K×16 memory, KL11 console, KW11-L clock, PC11 paper tape, LP11 line printer, KE11-A EAE, RF11 and RK11 disks with NPR, DC11 with terminals on its lines, TC11 DECtape; an optional PDP-11/40 build with KT11-D memory management and the KJ11-A stack limit | [pdp11_am29xx/](pdp11_am29xx/) |
+| DEC PDP-11/20 (Am29xx bit-slice reconstruction; boots First Edition UNIX and compiles C) | 1970 | 4× Am2901, Am2910, up to 28K×16 memory, KL11 console, KW11-L clock, PC11 paper tape, LP11 line printer, KE11-A EAE, RF11 and RK11 disks with NPR, DC11 with terminals on its lines, TC11 DECtape; an optional PDP-11/40 build with KT11-D memory management, the KJ11-A stack limit and the KE11-E EIS in stepping microcode | [pdp11_am29xx/](pdp11_am29xx/) |
 | DEC PDP-10 KA10 (Am29xx bit-slice reconstruction; runs DEC's KA10 diagnostics) | 1967 | 9× Am2901, Am2910, 16K-256K×36 core, 16 fast-memory ACs, KA10 floating point, PI, relocation, console TTY | [pdp10_am29xx/](pdp10_am29xx/) |
 | DEC PDP-8 (Am29xx bit-slice reconstruction) | 1965 | 3× Am2901, Am2910, 4K×12 core, ASR-33 console, paper tape | [pdp8_am29xx/](pdp8_am29xx/) |
 | DEC PDP-7 (Am29xx bit-slice reconstruction) | 1964 | 5× Am2901, Am2910, 32K×18 core, Type 177 EAE, teleprinter, paper tape, clock; runs DEC's MAINDEC 701 and CONTEST II tapes | [pdp7_am29xx/](pdp7_am29xx/) |

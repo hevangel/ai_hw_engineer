@@ -59,6 +59,7 @@ module pdp11_am29xx (
     // modes, MFPI/MTPI); without it the processor is a plain 11/20.
     input  logic         mmu_i,
     input  logic         kj11_i,      // KJ11-A stack limit register (11/40 build)
+    input  logic         eis_i,       // KE11-E EIS: MUL, DIV, ASH, ASHC (11/40 build)
     // RF11 and RK11 disk surfaces (host side): a read is answered on
     // dsk_rdata_i in the next cycle.
     input  logic         rf_attached_i,
@@ -181,11 +182,13 @@ module pdp11_am29xx (
     unique case (uc.asel)
       RS_IRS:  a_addr = {1'b0, ir_q[8:6]};
       RS_IRD:  a_addr = {1'b0, ir_q[2:0]};
+      RS_IRS1: a_addr = {1'b0, ir_q[8:7], 1'b1};   // EIS: R|1
       default: a_addr = uc.a;
     endcase
     unique case (uc.bsel)
       RS_IRS:  b_addr = {1'b0, ir_q[8:6]};
       RS_IRD:  b_addr = {1'b0, ir_q[2:0]};
+      RS_IRS1: b_addr = {1'b0, ir_q[8:7], 1'b1};
       default: b_addr = uc.b;
     endcase
     if (mmu_i && reg_mode == 2'b11) begin
@@ -200,6 +203,7 @@ module pdp11_am29xx (
       CN_ONE:  cn = 1'b1;
       CN_C:    cn = psw_q[0];
       CN_NOTC: cn = !psw_q[0];
+      CN_QB:   cn = qb_q;                          // EIS: carry of an earlier word
       default: cn = 1'b0;
     endcase
   end
@@ -215,6 +219,7 @@ module pdp11_am29xx (
       .cn_i(cn),
       .byte_i(byte_eff),
       .c_i(psw_q[0]),
+      .qb_i(qb_q),
       .y_o(y_bus),
       .cy_w_o(cy_w),
       .cy_b_o(cy_b),
@@ -348,6 +353,8 @@ module pdp11_am29xx (
   logic [7:0] slr_q;                  // KJ11-A limit, bits 15:8 of 177774
   logic       red_q;                  // red-zone abort being serviced
   logic       stk_q;                  // the next write is a JSR/MFPI push
+  logic       qb_q;                   // EIS: carry kept from a compare step
+  logic       vacc_q;                 // EIS: a left shift changed the sign
   logic [7:0] irq_vec, io_vec;
   logic       int_ok, int_ack, bus_reset;
   logic       rk_req, rf_req, dci_req, dco_req, tc_req;
@@ -584,6 +591,7 @@ module pdp11_am29xx (
       D_YLO:   d_val = {8'd0, y_p[7:0]};
       D_IRX:   d_val = {9'd0, ir_q[5:0], 1'b0};      // MARK and SOB offsets
       D_NSXT:  d_val = {16{psw_q[3]}};               // SXT: N copied
+      D_YSXW:  d_val = {16{y_p[15]}};                // MUL: sign of the low word
       default: d_val = 16'd0;
     endcase
   end
@@ -634,6 +642,9 @@ module pdp11_am29xx (
       CC_KERNEL:   cond = (cm == 2'b00);
       CC_MMU:      cond = mmu_i;
       CC_RED:      cond = red_q;
+      CC_CARRY:    cond = cy_w_q;
+      CC_YNEG:     cond = y_q[15];
+      CC_EIS:      cond = mmu_i && eis_i;
       default:     cond = 1'b0;
     endcase
   end
@@ -646,6 +657,7 @@ module pdp11_am29xx (
       .cond_i(cond),
       .abort_i(kill),
       .ir_i(ir_map),
+      .cnt_i(y_q[5:0]),
       .uc_o(uc_rom),
       .addr_o(micro_addr)
   );
@@ -680,6 +692,16 @@ module pdp11_am29xx (
       // SXT: N kept, Z = !N, V cleared, C kept.
       CCOP_SXT:   cc_new = {n_f, !n_f, 1'b0, c_f};
       CCOP_SCC:   cc_new = ir_q[4] ? (psw_q[3:0] | ir_q[3:0]) : (psw_q[3:0] & ~ir_q[3:0]);
+      // EIS. ZAND: N from this word, Z of this word and the pending Z.
+      // MULC: C when the high word is not the low word's sign. ASH/ASHC:
+      // V from the left-shift sign changes, C the last bit out (ASHC: Z
+      // over both words). NV1: an overflowed divide. IMM: constant codes.
+      CCOP_ZAND:  cc_new = {n_e, z_e && ccp_q[2], ccp_q[1], ccp_q[0]};
+      CCOP_MULC:  cc_new = {ccp_q[3], ccp_q[2], 1'b0, !z_e};
+      CCOP_ASH:   cc_new = {n_e, z_e, vacc_q, shc_q};
+      CCOP_ASHC:  cc_new = {n_e, z_e && ccp_q[2], vacc_q, shc_q};
+      CCOP_NV1:   cc_new = {n_e, 1'b0, 1'b1, 1'b0};
+      CCOP_IMM:   cc_new = uc.imm[3:0];
       default:    cc_new = ccp_q;
     endcase
   end
@@ -694,7 +716,7 @@ module pdp11_am29xx (
     if (!rst_n_i) begin
       ir_q <= 16'd0; mar_q <= 16'd0; start_addr_q <= 16'd0; dr_q <= 16'd0;
       psw_q <= 16'd0; ccp_q <= 4'd0; shc_q <= 1'b0; trq_q <= 11'd0; vec_q <= 8'd0;
-      yel_svc_q <= 1'b0; slr_q <= 8'd0; red_q <= 1'b0; stk_q <= 1'b0; halted_q <= 1'b1; start_req_q <= 1'b0; init_done_q <= 1'b0;
+      yel_svc_q <= 1'b0; slr_q <= 8'd0; red_q <= 1'b0; stk_q <= 1'b0; qb_q <= 1'b0; vacc_q <= 1'b0; halted_q <= 1'b1; start_req_q <= 1'b0; init_done_q <= 1'b0;
     end else begin
       // ASSUMPTION A7: the microcode honours START only from the halted idle
       // loop; CONTINUE with HALT down runs one instruction (FETCHC).
@@ -796,6 +818,10 @@ module pdp11_am29xx (
                           if (y_low && !yel_svc_q && cm == 2'b00) trq_q[TR_YEL] <= 1'b1;
                           red_q <= 1'b0;
                         end
+          // EIS step state.
+          MISC_SETQB:   qb_q <= cy_w_q;
+          MISC_VACC:    vacc_q <= vacc_q | (y_q[15] ^ y_q[14]);
+          MISC_VCLR:    begin vacc_q <= 1'b0; shc_q <= 1'b0; end
           // RTI setting T traps at once on the 11/40 (SIMH HAS_RTT).
           MISC_RTIT:    if (mmu_i && y_q[4]) trq_q[TR_TRC] <= 1'b1;
           MISC_HALT:    halted_q <= 1'b1;

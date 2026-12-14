@@ -47,17 +47,18 @@ FIELDS = [
     ("dest", 3),
     ("fn", 3),
     ("src", 3),
+    ("csrc", 2),
     ("asel", 2),
     ("a", 4),
     ("bsel", 2),
     ("b", 4),
-    ("cn", 2),
+    ("cn", 3),
     ("d", 4),
-    ("fill", 2),
+    ("fill", 3),
     ("bm", 2),
     ("ma", 1),
     ("mem", 2),
-    ("ccop", 4),
+    ("ccop", 5),
     ("ccw", 1),
     ("ir_load", 1),
     ("misc", 5),
@@ -84,6 +85,7 @@ CC = {
     "BRANCH": 6, "DMODE2": 7, "DREG6": 8, "RUN": 9, "START": 10, "INIT": 11,
     "BYTE": 12, "Y_ZERO": 13, "HALTREQ": 14, "TRAPPEND": 15, "DREG7": 16,
     "KERNEL": 17, "MMU": 18, "RED": 19,
+    "CARRY": 20, "YNEG": 21, "EIS": 22,
 }
 
 FN = {"ADD": 0, "SUBR": 1, "SUBS": 2, "OR": 3, "AND": 4, "NOTRS": 5, "XOR": 6, "XNOR": 7}
@@ -95,18 +97,21 @@ REG = {**{f"R{i}": i for i in range(8)}, "SP": 6, "PC": 7,
 DEST = {"QREG": 0, "NOP": 1, "RAMA": 2, "RAMF": 3, "RAMQD": 4, "RAMD": 5,
         "RAMQU": 6, "RAMU": 7}
 # A/B address select: the microword field, or a register field of the IR.
-RSEL = {"UC": 0, "IRS": 1, "IRD": 2}
+RSEL = {"UC": 0, "IRS": 1, "IRD": 2, "IRS1": 3}
+# Conditional ALU source (EIS steps): AB when the bit is 1, ZB when 0 (the
+# bit drives the Am2901 source field, as in AMD's multiply and divide).
+CSRC = {"NONE": 0, "Q0": 1, "QB": 2}
 
 # D-bus sources.
 D = {
     "ZERO": 0, "IMM": 1, "MEM": 2, "MEMX": 3, "PSW": 4, "STEP": 5, "VEC": 6,
     "IRBR": 7, "YSXB": 8, "YSWAB": 9, "MAR": 10, "START": 11, "YLO": 12,
-    "IRX": 13, "NSXT": 14,
+    "IRX": 13, "NSXT": 14, "YSXW": 15,
 }
-CN = {"ZERO": 0, "ONE": 1, "C": 2, "NOTC": 3}
+CN = {"ZERO": 0, "ONE": 1, "C": 2, "NOTC": 3, "QB": 4}
 # Shift fill: for a down shift it enters the top of the active byte or
 # word, for an up shift bit 0.
-FILL = {"ZERO": 0, "C": 1, "SIGN": 2, "ONE": 3}
+FILL = {"ZERO": 0, "C": 1, "SIGN": 2, "ONE": 3, "NXV": 4, "QB": 5}
 # Byte mode for flags, shifts, memory data and the autoincrement step.
 BM = {"WORD": 0, "IR": 1, "BYTE": 2}
 MEM = {"NONE": 0, "WRX": 1, "WRW": 2}
@@ -114,28 +119,29 @@ MEM = {"NONE": 0, "WRX": 1, "WRW": 2}
 CCOP = {
     "NONE": 0, "NZ0": 1, "NZ00": 2, "NZ01": 3, "ADD": 4, "SUB": 5, "NZV": 6,
     "SHIFT": 7, "SWAB": 8, "SCC": 9, "PSW": 10, "TRAPPSW": 11, "RTI": 12,
-    "SXT": 13,
+    "SXT": 13, "ZAND": 14, "MULC": 15, "ASH": 16, "ASHC": 17, "NV1": 18, "IMM": 19,
 }
 MISC = {
     "NONE": 0, "TBIT": 1, "TRAPIR": 2, "ILL": 3, "PRV": 4, "TRAPACK": 5,
     "INTACK": 6, "YELS": 7, "YELD": 8, "YEL": 9, "YELTRAP": 10, "HALT": 11,
     "RESET": 12, "STARTED": 13, "INITDONE": 14, "CLRHALT": 15, "RTIT": 16,
+    "SETQB": 17, "VACC": 18, "VCLR": 19,
 }
 # Address space of the word's memory reference and of R6 (KT11-D): the
 # current mode, the previous mode (MFPI/MTPI), or kernel (trap vectors).
 SPACE = {"CUR": 0, "PREV": 1, "KERN": 2}
-DISP = {"UC": 0, "OP": 1, "SUB": 2, "SRC": 3, "DST": 4}
+DISP = {"UC": 0, "OP": 1, "SUB": 2, "SRC": 3, "DST": 4, "CNT": 5}
 
 ENUMS = {
     "seq": SEQ, "cc": CC, "fn": FN, "src": SRC, "a": REG, "b": REG, "dest": DEST,
     "asel": RSEL, "bsel": RSEL, "d": D, "cn": CN, "fill": FILL, "bm": BM,
-    "mem": MEM, "ccop": CCOP, "misc": MISC, "disp": DISP, "space": SPACE,
+    "mem": MEM, "ccop": CCOP, "misc": MISC, "disp": DISP, "space": SPACE, "csrc": CSRC,
 }
 # Prefixes for the generated localparams.
 PREFIX = {
     "seq": "SEQ", "cc": "CC", "fn": "FN", "src": "SRC", "a": "REG", "dest": "DEST",
     "asel": "RS", "d": "D", "cn": "CN", "fill": "FILL", "bm": "BM", "mem": "MEM",
-    "ccop": "CCOP", "misc": "MISC", "disp": "DISP", "space": "SPACE",
+    "ccop": "CCOP", "misc": "MISC", "disp": "DISP", "space": "SPACE", "csrc": "CSRC",
 }
 
 

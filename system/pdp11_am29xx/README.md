@@ -41,11 +41,12 @@ in [the specification](spec/spec.md)).
 | DC11 | eight lines with modem control; terminals on the bench's line ports: UNIX login on line 0 next to the console, transcripts identical to SIMH's |
 | DECtape (TC11, TU56) | units 0 and 1: search, read, write, read all, write all both ways, errors, SIMH's motion and timing through counters and a serial divider, NPR data; a directed test matches SIMH instruction by instruction with both tape images identical, and UNIX's `tap` writes, lists and extracts files on a blank tape exactly as on SIMH |
 | Verilator lint | clean (`-Wall`, documented waivers) |
-| Synthesis | 57,512 cells (TC11 30,063; disks 7,575; DC11 5,985; KT11-D 4,082; KE11-A 1,648), 288 latch bits (the four slices' A/B latches), 2,828 flip-flops, Yosys 0.33, memory as a stub |
+| Synthesis | 59,780 cells (TC11 30,064; disks 7,576; DC11 5,987; KT11-D 4,081; KE11-A 1,641), 288 latch bits (the four slices' A/B latches), 2,898 flip-flops, Yosys 0.33, memory as a stub |
 | Web front panel | lamps (address, data, IR, PSW), 16 switches, HALT/ENABLE, LOAD ADDR, EXAM, DEP, CONT, START, single instruction, teletype, microcycle waveform, instruction trace |
 | PDP-11/40 build (option) | the 11/40's instruction set (SOB, SXT, XOR, MARK, RTT, MFPI/MTPI) and its rules for the older instructions, with a KT11-D: kernel and user modes, eight pages each, relocation to 18 bits (up to 124K words), aborts through 250 with MMR0/MMR2. MAINDEC-CQKC's 11/40 version runs error-free; directed tests and 200 random 11/40 programs match SIMH's 11/40 instruction by instruction |
 | KJ11-A stack limit (11/40 option) | limit register at 177774, yellow and red zones; MAINDEC-CQKC finds the option (OPT.CP 105404) and runs error-free; directed test matches SIMH's 11/45 instruction by instruction |
-| Not built | the 11/40's EIS and FIS options |
+| KE11-E EIS (11/40 option) | MUL, DIV, ASH, ASHC stepping one bit per microcycle through the slices (AC:Q pair, Q0/QB-controlled ALU source, Am2910 counter for the shift count); MAINDEC-CQKC finds the option (OPT.CP 141404) and passes its EIS tests; a 223-case directed test and 200 random programs match SIMH's 11/40 with EIS instruction by instruction |
+| Not built | the 11/40's FIS option |
 
 ## Web interface and waveform
 

@@ -5,7 +5,8 @@
 // the Am2910 computes the address of the word after the one executing. The
 // disp field chooses what drives the Am2910 D inputs: the word's own next
 // field, or one of the mapping PROMs (instruction bits 15-6, the 0000xx /
-// 0002xx sub-map, the source mode or the destination mode). JMAP, CJS and
+// 0002xx sub-map, the source mode or the destination mode), or a shift
+// count from the ALU result (LDCT for the EIS shift loops). JMAP, CJS and
 // CJP then dispatch or call through it.
 //
 // A bus abort (odd address or bus timeout) disables the Am2910 outputs (OE)
@@ -21,6 +22,7 @@ module pdp11_microseq (
     input  logic                    cond_i,
     input  logic                    abort_i,
     input  logic [15:0]             ir_i,      // instruction (IR, or the word being loaded)
+    input  logic [5:0]              cnt_i,     // shift count from the ALU (EIS)
     output pdp11_uc_pkg::pdp11_uc_t uc_o,
     output logic [9:0]              addr_o
 );
@@ -41,6 +43,7 @@ module pdp11_microseq (
       DISP_SUB: d10 = sub_addr;
       DISP_SRC: d10 = src_addr;
       DISP_DST: d10 = dst_addr;
+      DISP_CNT: d10 = {4'd0, cnt_i};
       default:  d10 = uc_i.next;
     endcase
   end

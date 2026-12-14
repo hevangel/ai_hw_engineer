@@ -53,8 +53,16 @@
   memory management unit, following SIMH's `set cpu 11/40` without the
   EIS option (`pdp11_cpu.c`), except the stack limit (A22):
   * The 11/40 instructions: SOB, SXT, XOR, MARK and RTT; MFPI/MTPI (and
-    MFPD/MTPD) below. EIS (the KE11-E option), FIS, MTPS, MFPS, SPL, MFPT
-    and CSM trap as reserved.
+    MFPD/MTPD) below. FIS, MTPS, MFPS, SPL, MFPT and CSM trap as reserved;
+    so does EIS unless the KE11-E option is installed.
+  * KE11-E EIS option (input `eis_i`, bench `--eis`): MUL, DIV, ASH, ASHC
+    with SIMH's results and codes (A24), stepped one bit per microcycle
+    through the slices with a 32-bit AC:Q pair. MUL: sixteen add-and-shift
+    steps on the Q0 bit (the last one subtracts); DIV: restoring division
+    on magnitudes, one compare and one subtract-and-shift per bit; ASH and
+    ASHC: one shift per count, the Am2910 counter loaded with the count
+    from the ALU.
+  * KJ11-A stack limit register option (A23).
   * The 11/40's rules for the 11/20's instructions: SWAB clears V; JMP and
     JSR through (R)+ use the register before the increment; the PSW answers
     a byte reference to 177777 (its high byte); an explicit PSW write keeps
@@ -111,7 +119,7 @@
 * Datapath: four Am2901 slices = 16 bits. Slice registers R0-R7, SRC, DST
   and T0-T5. Q holds the constant 2 for autoincrement/decrement of words.
   Byte operands are aligned and sign-extended by glue on the D input.
-* Control store: 194 words of 87 bits (`src/microcode/pdp11_uc.uc`,
+* Control store: 298 words of 95 bits (`src/microcode/pdp11_uc.uc`,
   assembled by `scripts/ucasm.py`), one pipeline register between the
   Am2910 and the datapath. The same race rule as the other Am29xx systems
   holds: glue registers sampled from the slices use the falling-edge copy
@@ -150,6 +158,7 @@
 | A18 | The TC11 motion counters stop at the longest acceleration (2,500 lines) and deceleration (3,333 lines); SIMH's equations are never asked for longer ones, since each motion ends with an event at exactly that time. A read stores 0 in TCST's extended-data bits (SIMH takes them from the buffer word indexed by the memory address, 0 in 16-bit format). |
 | A19 | A TC11 event that falls due during an instruction is processed while the processor sits at its service check before the next fetch, so a poll in that instruction sees the old state and an interrupt the event raises is taken before the next fetch, as in SIMH's loop. (The disks finish in the cycle after the count; UNIX does not poll them, so it does not show.) |
 | A20 | KT11-D mode decoding: modes 01 and 10 of the PSW (supervisor and the unused mode, absent on the 11/40) have no page registers, so with management on every reference in them aborts as non-resident; SIMH's zeroed supervisor registers do the same. MMR1 (177574) and the D-space register addresses are not answered: the KT11-D has no MMR1 and no D space. |
-| A21 | The 11/40 build is a KD11-A without its options: no EIS (KE11-E) or FIS (KE11-F); the KJ11-A stack limit register is an option (A23), and a KT11-D (no supervisor mode, no MMR1, no D space, A20). MAINDEC-CQKC identifies it as OPT.CP = 101404 (memory management, KW11-L, console, CPU type 04 = 11/40). Microcycle counts are not KD11-A timing (A9). A2 applies to writes that abort through the map as well: SIMH sets the condition codes before such a write. |
+| A21 | The 11/40 build is a KD11-A with a KT11-D; the KE11-E EIS (A24) and the KJ11-A stack limit register (A23) are options; there is no FIS (KE11-F). The KT11-D has no supervisor mode, no MMR1, no D space (A20). MAINDEC-CQKC identifies it as OPT.CP = 101404 (memory management, KW11-L, console, CPU type 04 = 11/40), 141404 with the EIS and 105404 with the stack limit register. Microcycle counts are not KD11-A timing (A9). A2 applies to writes that abort through the map as well: SIMH sets the condition codes before such a write. |
 | A22 | The 11/40's stack limit (yellow zone, kernel mode) checks the write of an instruction whose destination is R6 in mode 1, 2, 4 or 6 (CLR (SP), INCB (SP)+, MOV x,-(SP), BIS x,-2(SP)), and pushes by JSR, MFPI and traps. Reads, deferred destinations (modes 3, 5, 7) and a source autodecrement do not trap. This is what MAINDEC-CQKC's 11/40 stack-overflow test requires; SIMH applies the 11/20's rule (any R6 autodecrement address, modes 4 and 5, read or write) to every model and fails that test. The SIMH comparisons on the 11/40 build keep the stack above 400. |
 | A23 | KJ11-A stack limit register (11/40 build, bench `--kj11`): 177774 holds the limit in its high byte (the low byte reads 0; a write to the even byte alone is ignored, a write to 177775 sets the limit); RESET and power-up clear it. The yellow zone is below the limit + 400, checked as in A22. With the option, a kernel stack write in the A22 class or a JSR/MFPI push below the limit + 340 is a red-zone abort: the write is not made, SP becomes 4, and the trap through 4 leaves the old PC and PSW at 0 and 2 with no further yellow trap (MAINDEC-CQKC's stack-limit test and SIMH's 11/45). A trap or interrupt push into the red zone is not modelled. Without the option the 11/40 build keeps SIMH's fixed limit with no red zone. SIMH has no 11/40 with the register, so its 11/45 is the oracle (`oracle.py --kj11`) for programs that use only what the two share. |
+| A24 | KE11-E EIS results and codes are SIMH's (`pdp11_cpu.c`): MUL's C when the product needs more than 16 bits; DIV's divide by zero (N0 Z1 V1 C1, no register written), overflow (V1, Z = C = 0, N the sign of the true quotient, no register written; 020000000000 / -1 included) and remainder with the dividend's sign; ASH/ASHC counts of 6 bits (32-63 shift right by 64 - count), V when the sign changes during a left shift, C the last bit out. With an odd register MUL and ASHC write the high word and then the low word to it, DIV the quotient and then the remainder. The step counts are this microcode's, not the KE11-E's (A9): MUL 23 microcycles after the operand fetch, DIV up to 51, ASH 4 and ASHC 8 plus one per shift. |

@@ -17,7 +17,8 @@
 # 124K words); the expected configuration is OPT.CP=101404 (memory
 # management, KW11-L, console TTY, CPU type 04 = 11/40). With "40kj" the
 # 11/40 build also has the KJ11-A stack limit register (--kj11) and the
-# expected configuration is OPT.CP=105404 (stack limit option added).
+# expected configuration is OPT.CP=105404 (stack limit option added). With
+# "40eis" it has the KE11-E EIS (--eis): OPT.CP=141404.
 set -eu
 SYSTEM=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 REPO=https://github.com/jks-prv/MAINDEC-CQKC
@@ -30,6 +31,8 @@ if [ "$CPU" = 40 ]; then
   DEF=""; RUN="--kt11 --memk 124"; OPT=101404; W=$SYSTEM/work/cqkc40
 elif [ "$CPU" = 40kj ]; then
   DEF=""; RUN="--kj11 --memk 124"; OPT=105404; W=$SYSTEM/work/cqkc40kj
+elif [ "$CPU" = 40eis ]; then
+  DEF=""; RUN="--eis --memk 124"; OPT=141404; W=$SYSTEM/work/cqkc40eis
 else
   DEF="--def 11/20"; RUN=""; OPT=001402
 fi

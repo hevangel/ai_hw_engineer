@@ -25,6 +25,7 @@ Issue [hevangel/ai_engineer#470](https://github.com/hevangel/ai_engineer/issues/
 | 19 | The rest of the 11/40 on the same build: SOB, SXT, XOR, MARK, RTT in microcode (D sources for the MARK/SOB offset and the SXT word, an SXT code rule); 11/40 rules for SWAB, JMP/JSR (R)+, the PSW high byte, the stack limit at the destination write (A22); assembler mnemonics; `tests/m40.s`; `gen_fuzz.py --m40`, `run_fuzz.sh ... m40`; MAINDEC-CQKC built for the 11/40 (`run_cqkc.sh MICRO 40`) | done |
 | 20 | LP11 line printer (bench `--lpt FILE`, oracle `--lpt`, `tests/lp11.s`); KL11, PC11 and LP11 completion one count later with the interrupt request raised a count early (A6, `tests/ttwait.s`) | done |
 | 21 | KJ11-A stack limit register on the 11/40 build (`kj11_i`, bench `--kj11`): limit register, variable yellow zone, red-zone abort with SP = 4 (microcode condition RED in the trap entry); oracle `--kj11` (SIMH 11/45); `tests/kj11.s`; CQKC `run_cqkc.sh MICRO 40kj` | done |
+| 22 | KE11-E EIS on the 11/40 build (`eis_i`, bench `--eis`): AC:Q double-length shifts (RAMQD/RAMQU wiring), conditional ALU source from Q0 or QB (`csrc`), fills N^V and QB, carry-in QB, V accumulator, Am2910 counter loaded from the ALU (`disp=CNT`), condition codes ZAND/MULC/ASH/ASHC/NV1/IMM; MUL, DIV, ASH, ASHC microcode; oracle `--eis`; `tests/eis.s` (generated); `gen_fuzz.py --eis`; CQKC `run_cqkc.sh MICRO 40eis` | done |
 
 Not planned:
 the LA30/VT05 terminals, multiple-processor

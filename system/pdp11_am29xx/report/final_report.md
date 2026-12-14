@@ -47,6 +47,9 @@ ended with "regression complete" in 6 min 0 s (wall clock).
 | 11/40 random programs vs SIMH | `sh scripts/run_fuzz.sh 200 300 m40` | 200 / 200 identical |
 | KJ11-A vs SIMH 11/45 | `scripts/oracle.py tests/kj11.s --kj11` | 97 instructions, records, the red-zone words at 0-2 and the stack area identical |
 | CQKC with the KJ11-A | `sh scripts/run_cqkc.sh 30000000 40kj` | OPT.CP = 105404, 2 passes, no errors |
+| EIS vs SIMH 11/40 | `scripts/oracle.py tests/eis.s --eis --check 40000-42470` | 1,707 instructions, 223 cases (669 recorded words) identical |
+| EIS random sweep | `sh scripts/run_fuzz.sh 200 300 eis` | 200 programs identical to SIMH |
+| CQKC with the EIS | `sh scripts/run_cqkc.sh 30000000 40eis` | OPT.CP = 141404, 2 passes, no errors |
 | Line printer vs SIMH | `scripts/oracle.py tests/lp11.s --lpt --check 4000-4176` | 818 instructions, records and the 28-character printout identical |
 | 11/40 instructions vs SIMH | `scripts/oracle.py tests/m40.s --kt11 --check 4000-5176` | 161 instructions, 45 recorded words and the checked memory identical |
 | MAINDEC-CQKC | `sh scripts/run_cqkc.sh` | PASS: OPT.CP = 001402 (KW11-L, console, CPU type 11/20), 3 error-free passes in 12 M microcycles; a separate 200 M-microcycle run completed 56 passes |
@@ -61,7 +64,7 @@ ended with "regression complete" in 6 min 0 s (wall clock).
 | TC11 DECtape vs SIMH | `sh scripts/run_tc11.sh` | 1,480,126 instructions; the last 262,144 identical (a separate chunked run: all identical); per-step records and checked memory identical; both tape images identical |
 | UNIX DECtape vs SIMH | `sh scripts/run_unix.sh` | `tap rc`, `tap t`, `tap x` on a blank tape: transcripts identical (43 lines), tape images identical (30 blocks) |
 | KT11-D vs SIMH 11/40 | `scripts/oracle.py tests/kt11.s --kt11 --check 30000-30776` | 615 instructions identical (kernel and user mode); 107 recorded words (registers, MMR0/MMR2 after 15 aborts, stacked PC/PSW, user SP) and the checked memory identical |
-| Synthesis | `sh scripts/run_synth.sh` | 57,512 cells (TC11 30,063, disks 7,575, DC11 5,985, KT11-D 4,082 with 474 flip-flops for its 32 page registers and MMR0/MMR2, KE11-A 1,648), 288 latch bits (the four slices' A/B latches), 2,828 flip-flops, `check` clean, Yosys 0.33 |
+| Synthesis | `sh scripts/run_synth.sh` | 59,780 cells (TC11 30,064, disks 7,576, DC11 5,987, KT11-D 4,081 with 474 flip-flops for its 32 page registers and MMR0/MMR2, KE11-A 1,641), 288 latch bits (the four slices' A/B latches), 2,898 flip-flops, `check` clean, Yosys 0.33 |
 | Mutation check | SWAB made to leave V unchanged | CQKC reports an error at VPC 011144; RTL restored |
 
 | Directed test | Covers | Instructions compared |
@@ -215,6 +218,43 @@ red zone now aborts the write like a bus error; a microcode condition in
 the trap entry loads SP with 4 before the push (A23). CQKC then runs
 error-free.
 
+**The EIS.** The KE11-E works the way an Am2901 machine multiplies and
+divides: AC (a slice register) and Q form a 32-bit pair, shifted one place
+per microcycle, with a bit of state choosing the ALU source in each step
+(the trick AMD's Am2900 application notes use). The changes to the
+datapath:
+
+- Q15 takes bit 0 of the result on a down shift (RAMQD).
+- RAM bit 0 takes Q15 on an up shift (RAMQU).
+- A `csrc` field selects AB when Q0 (multiply) or the QB flip-flop
+  (divide) is 1, and ZB when it is 0.
+- New fills: the true sign of the sum (N xor V), for multiply steps, and
+  QB, for quotient bits.
+- QB can also serve as a carry-in.
+
+MUL is sixteen add-or-not steps with an arithmetic right shift of AC:Q; the
+last step subtracts, because Q0 is then the multiplier's sign. DIV works on
+magnitudes. A compare of AC with the divisor first detects a quotient too
+large for 16 bits. Then sixteen restoring steps run, each a compare that
+leaves its carry in QB and a subtract-or-not that shifts QB into Q. The
+divisor is at most 100000, so the shifted remainder always fits in 16 bits
+and no seventeenth bit is needed. ASH and ASHC load the Am2910's counter
+from the ALU (a new `disp` source on its D inputs) and repeat a single
+shift word. Each left step ORs a sign change into a V flip-flop, and the
+last bit out goes to C. SIMH's rule "the bits shifted out differ from the
+result's sign" is the same thing.
+
+The first run of the directed test got the multiply wrong: the low word was
+off by one bit position. The cause was simulation, not the design. The
+Am2901 model writes its RAM in the low clock phase. At the rising edge its
+read latches open on the word just written, and F changes in the same
+evaluation in which Q clocks. Q15's input, alone among the Q inputs, comes
+from F (bit 0 of the sum), so Q sampled the next step's bit. On the chip,
+Q's setup time ends before that edge. A falling-edge flip-flop now holds
+F0 for Q15, as the glue already does for Y. After that the 223 cases
+matched SIMH, and CQKC built for an EIS machine found the option and
+passed its EIS tests (873 EIS instructions per pass).
+
 ## Differences from SIMH (by design)
 
 * **Condition codes on an aborted write (A2).** SIMH sets N/Z/V/C before the
@@ -229,6 +269,8 @@ error-free.
   (modes 4 and 5) on all models; the 11/40 build checks destination writes
   in modes 1, 2, 4 and 6, as CQKC's 11/40 stack-overflow test requires. The
   11/40 SIMH comparisons keep the stack out of the yellow zone.
+* **EIS timing (A24).** Results and codes are SIMH's; the microcycle
+  counts are this microcode's.
 * **The KJ11-A's oracle (A23).** SIMH's 11/40 has no stack limit register,
   so the KJ11-A is compared with SIMH's 11/45, using only the stack
   references on which the 11/45's rule and A22 agree.

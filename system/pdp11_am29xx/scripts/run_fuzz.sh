@@ -1,12 +1,17 @@
 #!/bin/sh
 # Random-program regression against SIMH: SEEDS programs of COUNT ops each.
 # With a third argument "m40", 11/40 programs on the KT11-D build
-# (gen_fuzz.py --m40, oracle.py --kt11).
+# (gen_fuzz.py --m40, oracle.py --kt11); with "eis", 11/40 programs with
+# EIS instructions on the build with the KE11-E (--eis).
 set -eu
 SYSTEM=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 SEEDS=${1:-40}
 COUNT=${2:-2000}
-if [ "${3:-}" = m40 ]; then G="--m40"; K="--kt11"; else G=""; K=""; fi
+case "${3:-}" in
+  m40) G="--m40"; K="--kt11" ;;
+  eis) G="--eis"; K="--eis" ;;
+  *) G=""; K="" ;;
+esac
 mkdir -p "$SYSTEM/work/fuzz"
 fail=0
 s=1
@@ -16,5 +21,5 @@ while [ "$s" -le "$SEEDS" ]; do
     echo "seed $s FAIL"; fail=1; }
   s=$((s + 1))
 done
-[ "$fail" -eq 0 ] && echo "fuzz${G:+ (11/40)}: $SEEDS seeds x $COUNT ops PASS"
+[ "$fail" -eq 0 ] && echo "fuzz${G:+ ($G)}: $SEEDS seeds x $COUNT ops PASS"
 exit $fail
