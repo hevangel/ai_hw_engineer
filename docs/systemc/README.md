@@ -10,10 +10,10 @@ checked against the corpus recorded here.
 
 | Item | Value |
 | --- | --- |
-| Source | https://github.com/accellera-official/systemc, release `3.0.2` |
+| Source | https://github.com/accellera-official/systemc, release `3.0.3` |
 | Pinned revision | `70b0fc8e4a74acc677b0fc73cea08f940c2115d5` |
 | License | Apache-2.0 |
-| Standard and profile | IEEE 1666 SystemC class library (the 3.0.2 release); applications build with `-std=c++17`, the standard set in the CMake configuration |
+| Standard and profile | IEEE 1666 SystemC class library (the 3.0.3 release); applications build with `-std=c++17`, the standard set in the CMake configuration |
 | Compiler and tools | GNU C++ 15.2.0, CMake 4.2.3 (both from the pinned Ubuntu snapshot); Python 3 for the upstream regression runner |
 | Library build | static (`BUILD_SHARED_LIBS=OFF`), `Release`, `ENABLE_ASSERTIONS=ON` (the default), `CMAKE_INSTALL_LIBDIR=lib`; processes use the library default process (coroutine) package |
 | Install path | `/opt/systemc` (`include/`, `lib/libsystemc.a`, `lib/cmake/`); `SYSTEMC_HOME=/opt/systemc` |

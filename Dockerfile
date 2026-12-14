@@ -68,10 +68,10 @@ RUN rm -f /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources && \
 ARG BUILD_JOBS=4
 ENV CARGO_BUILD_JOBS=${BUILD_JOBS}
 
-ARG RUST_VERSION=1.99.0
-ARG RUSTUP_VERSION=1.29.1
+ARG RUST_VERSION=1.100.1
+ARG RUSTUP_VERSION=1.29.3
 ARG RUSTUP_TARGET=x86_64-unknown-linux-gnu
-ARG RUSTUP_INIT_SHA256=dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71
+ARG RUSTUP_INIT_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
 RUN curl --proto '=https' --tlsv1.2 -sSf \
         "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${RUSTUP_TARGET}/rustup-init" \
         -o /tmp/rustup-init && \
@@ -85,7 +85,7 @@ ENV PATH="/root/.cargo/bin:${PATH}"
 # Build Verilator
 # ============================================================
 FROM base AS verilator-build
-ARG VERILATOR_REV=ea338be98e1e838d3518809ce8899f85a009963c
+ARG VERILATOR_REV=bbb60a403932a9f695cb6ff001ceb73de6ad9234
 RUN git clone --filter=blob:none https://github.com/verilator/verilator.git /opt/verilator-src && \
     git -C /opt/verilator-src checkout --detach "${VERILATOR_REV}" && \
     cd /opt/verilator-src && \
@@ -98,9 +98,9 @@ RUN git clone --filter=blob:none https://github.com/verilator/verilator.git /opt
 # Build Yosys
 # ============================================================
 FROM base AS yosys-build
-# Yosys 0.69 uses CMake and C++20. Use the release submodules for bundled libraries.
-ARG YOSYS_REV=9f75ca1f9834a39a863915b5dae0c7b1e33533bc
-ARG CMAKE_PIP_VERSION=4.4.4
+# Yosys uses CMake and C++20. Use the release submodules for bundled libraries.
+ARG YOSYS_REV=b4c586fd37d0ec61bb38fc1a85fd6a2fde48fcd1
+ARG CMAKE_PIP_VERSION=4.5.1
 RUN python3 -m venv /opt/cmake && /opt/cmake/bin/pip install --no-cache-dir "cmake==${CMAKE_PIP_VERSION}"
 ENV PATH="/opt/cmake/bin:${PATH}"
 RUN git clone --filter=blob:none https://github.com/YosysHQ/yosys.git /opt/yosys-src && \
@@ -120,7 +120,7 @@ RUN git clone --filter=blob:none https://github.com/YosysHQ/yosys.git /opt/yosys
 FROM base AS sby-build
 COPY --from=yosys-build /opt/yosys /opt/yosys
 ENV PATH="/opt/yosys/bin:${PATH}"
-ARG SBY_REV=b1a1e98cba941ec8433f8dc27f416cd7bb7f14be
+ARG SBY_REV=b21f778333efc1e7c33fe22b56d43f87e4f759d4
 RUN git clone --filter=blob:none https://github.com/YosysHQ/sby.git /opt/sby-src && \
     git -C /opt/sby-src checkout --detach "${SBY_REV}" && \
     make -C /opt/sby-src install PREFIX=/opt/sby
@@ -134,7 +134,7 @@ FROM base AS yices-build
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libgmp-dev \
     && rm -rf /var/lib/apt/lists/*
-ARG YICES_REV=85cf17e44eac76b5d14b297c09fc9bfecf47ef65  # yices-2.7.0
+ARG YICES_REV=1fbee54ad4620893f40836a50d74f91d4bf58bb4
 RUN git clone https://github.com/SRI-CSL/yices2.git /opt/yices-src && \
     git -C /opt/yices-src checkout --detach "${YICES_REV}" && \
     cd /opt/yices-src && \
@@ -150,7 +150,7 @@ RUN git clone https://github.com/SRI-CSL/yices2.git /opt/yices-src && \
 # have no standalone releases; use pinned upstream revisions.
 FROM yosys-build AS eqy-build
 ENV PATH="/opt/yosys/bin:${PATH}"
-ARG EQY_REV=7a92d8441aa442dd1b5543458d6f1060a8f85dd1
+ARG EQY_REV=d35005d5a794d800484782baf840f8ccee88a649
 RUN git clone --filter=blob:none https://github.com/YosysHQ/eqy.git /opt/eqy-src && \
     git -C /opt/eqy-src checkout --detach "${EQY_REV}" && \
     make -C /opt/eqy-src install PREFIX=/opt/eqy
@@ -159,7 +159,11 @@ RUN git clone --filter=blob:none https://github.com/YosysHQ/eqy.git /opt/eqy-src
 # Build xezim
 # ============================================================
 FROM base AS xezim-build
-ARG XEZIM_REV=058f2bba58648452e5799d17572356ebcae7d163
+# xezim 0.11.7's cc-rs build requires llvm-ar, which the clang package does not ship.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    llvm \
+    && rm -rf /var/lib/apt/lists/*
+ARG XEZIM_REV=76251c0944e711b69c714ae98bee1e0fe636d98d
 RUN git clone --filter=blob:none https://github.com/aionhw/xezim.git /opt/xezim-src && \
     git -C /opt/xezim-src checkout --detach "${XEZIM_REV}" && \
     cd /opt/xezim-src && \
@@ -173,7 +177,7 @@ RUN git clone --filter=blob:none https://github.com/aionhw/xezim.git /opt/xezim-
 # ============================================================
 FROM base AS surfer-build
 ARG SURFER_REV=bd749b1f786c1c62cd67893ca71346cbe6983915
-ARG TRUNK_VERSION=0.21.14
+ARG TRUNK_VERSION=0.22.2
 RUN git clone --filter=blob:none https://gitlab.com/surfer-project/surfer.git /opt/surfer-src && \
     git -C /opt/surfer-src checkout --detach "${SURFER_REV}" && \
     git -C /opt/surfer-src submodule update --init --recursive && \
@@ -195,8 +199,8 @@ RUN git clone --filter=blob:none https://gitlab.com/surfer-project/surfer.git /o
 # Download pinned Verible pre-built binaries
 # ============================================================
 FROM base AS verible-download
-ARG VERIBLE_VERSION=v0.0-4296-g0f262651
-ARG VERIBLE_SHA256=8569defb891d2316067613ea00442af28a7a09d405d95b54c0c91f9942d26635
+ARG VERIBLE_VERSION=v0.0-4318-g18044dc8
+ARG VERIBLE_SHA256=b8a949679a10ee2f469c2966e251ff9e39c738938897691e92cbdedc89f7e88d
 RUN mkdir -p /opt/verible && \
     curl -fsSL "https://github.com/chipsalliance/verible/releases/download/${VERIBLE_VERSION}/verible-${VERIBLE_VERSION}-linux-static-x86_64.tar.gz" \
         -o /tmp/verible.tar.gz && \
@@ -207,11 +211,12 @@ RUN mkdir -p /opt/verible && \
 # ============================================================
 # Final image
 # ============================================================
-# Official Z3 release (glibc 2.39 binaries run on Ubuntu 26.04).
+# Official Z3 release (the pinned glibc binaries run on Ubuntu 26.04).
 FROM base AS z3-download
-ARG Z3_VERSION=5.1.0
-ARG Z3_SHA256=f47be8d27d3230e823bf1eeede2fe0abaca55bb78d0b59974370e6689a92284a
-RUN curl -fsSL "https://github.com/Z3Prover/z3/releases/download/z3-${Z3_VERSION}/z3-${Z3_VERSION}-x64-glibc-2.39.zip" -o /tmp/z3.zip && \
+ARG Z3_VERSION=5.5.0
+ARG Z3_GLIBC_VERSION=2.43
+ARG Z3_SHA256=fad139a681b8cbf5bb3a26e910238235b4a7a6e4dff592e76dc15321f128740e
+RUN curl -fsSL "https://github.com/Z3Prover/z3/releases/download/z3-${Z3_VERSION}/z3-${Z3_VERSION}-x64-glibc-${Z3_GLIBC_VERSION}.zip" -o /tmp/z3.zip && \
     echo "${Z3_SHA256}  /tmp/z3.zip" | sha256sum -c - && \
     unzip -q /tmp/z3.zip -d /tmp/z3 && \
     mv /tmp/z3/z3-* /opt/z3 && rm /tmp/z3.zip
