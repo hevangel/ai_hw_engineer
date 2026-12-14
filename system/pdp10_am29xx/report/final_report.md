@@ -128,7 +128,14 @@ tool, not by reading the RTL.
    the run. The interval between later completions matches exactly. The
    offset shrinks to zero when the first DATAO comes about 2,000 loop passes
    into the run, so the PI test idles first. This is SIMH's start-of-run
-   event-queue accounting, not CTY behaviour.
+   event-queue accounting, not CTY behaviour. SIMH still varies from run to
+   run: its clock is calibrated from wall time, and when a clock event lands
+   near a CTY completion the interrupt moves by an instruction (from
+   one run in three to one in eight in trials here; the RTL is
+   deterministic and every RTL build, old and new, shows the same split).
+   `set clock nocalibrate` makes SIMH repeatable but shifts every later
+   interrupt by one or two instructions, so `run_all.sh` instead tries the
+   PI comparison up to three times.
 10. **Random programs that never stop.** AOS/SOS aimed at code turned a jump
     into a jump to itself; the generator gives forward code targets only to
     jumps.

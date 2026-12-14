@@ -73,9 +73,17 @@ microprogram, rather than a newly invented arithmetic demonstration.
 ASSUMPTION: timing-valid stable controls at a phase transition represent a
 legal manufacturer cycle. Validate using the original microcode and dedicated
 phase tests before sign-off. Validated by the 69,732 original-program product
-runs and directed native-phase checks; the zero-delay fixture holds its
-external Q3 shift value across the rising edge. No reset, undefined-state clearing, or analog
+runs and directed native-phase checks. No reset, undefined-state clearing, or analog
 behavior is inferred. Results before software initialization are unspecified.
+
+ASSUMPTION: the A/B read latches reopen, and the RAM write latch closes,
+after the rising-edge Q register has sampled its inputs (Q's hold time on
+the chip). F, Y and the RAM shift pins therefore stay at the old cycle's
+values through that edge, so a Q shift input fed from F (a double-length
+down shift, Q3 = F0) takes this cycle's bit. In simulation a signal
+`cp_late` follows CP one scheduling step behind and gates both latches;
+synthesis and formal use CP itself. Validated by AMD's multiply microcode
+with Q3 wired straight to the slice's RAM0 output (no hold adapter).
 
 Sources: [1978 manufacturer book](https://bitsavers.trailing-edge.com/components/amd/bitslice/1978_The_Am2900_Family_Data_Book.pdf),
 [Am2900ME source](https://github.com/MaisiKoleni/Am2900ME/tree/8cf4747cdf3bb2b434359ddc248f230f9f06f81d),

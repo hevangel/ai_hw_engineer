@@ -11,10 +11,10 @@
 // supplies the fill bit chosen by the microword:
 //   up shift   (RAMU/RAMQU): RAM fill enters y[0], Q fill enters q[0]
 //   down shift (RAMD/RAMQD): RAM fill enters y[35], Q fill enters q[35]
-// The Q register shifts on the rising edge, so its fill comes from copies of
-// the RAM shift outputs captured on the falling edge (see the race note in
-// pdp10_am29xx.sv); the RAM write happens in the low phase and uses the
-// live outputs, which are stable then.
+// Both fills use the live shift outputs: the Am2901 model keeps F settled
+// through Q's rising edge (as the chip's setup time does), and the RAM
+// write happens in the low phase, when they are stable. The falling-edge
+// copies of the RAM shift-out bits remain for the microcode conditions.
 `ifndef PDP10_DATAPATH_SV
 `define PDP10_DATAPATH_SV
 
@@ -46,7 +46,7 @@ module pdp10_datapath (
   logic [8:0] r0_in, r3_in, q0_in, q3_in;
   logic [8:0] alu_i;
   logic       up, ram_fill, q_fill;
-  logic       rmsb_q, rlsb_q, y0_q;
+  logic       rmsb_q, rlsb_q;
 
   // ALU overrides for the multiply and divide steps (the usual bit-slice
   // practice of letting the Q register's LSB steer the instruction bits):
@@ -137,16 +137,14 @@ module pdp10_datapath (
       RF_CY:   ram_fill = cn4_vec[8];
       default: ram_fill = 1'b0;
     endcase
-    // The Q fill is sampled on the rising edge: RAM-side sources come from
-    // the falling-edge copies.
     unique case (uc_i.qfill)
       QF_ZERO:  q_fill = 1'b0;
       QF_ONE:   q_fill = 1'b1;
       QF_ROT:   q_fill = up ? q3_out[8] : q0_out[0];
-      QF_RX:    q_fill = up ? rmsb_q : rlsb_q;
-      QF_NOTY0: q_fill = ~y0_q;
+      QF_RX:    q_fill = up ? r3_out[8] : r0_out[0];
+      QF_NOTY0: q_fill = ~y_o[35];
       QF_F1:    q_fill = f1_i;
-      QF_Y0:    q_fill = y0_q;
+      QF_Y0:    q_fill = y_o[35];
       QF_NF2:   q_fill = ~f2_i;
       default:  q_fill = 1'b0;
     endcase
@@ -156,11 +154,9 @@ module pdp10_datapath (
     if (!rst_n_i) begin
       rmsb_q <= 1'b0;
       rlsb_q <= 1'b0;
-      y0_q <= 1'b0;
     end else begin
       rmsb_q <= r3_out[8];
       rlsb_q <= r0_out[0];
-      y0_q <= y_o[35];
     end
   end
 

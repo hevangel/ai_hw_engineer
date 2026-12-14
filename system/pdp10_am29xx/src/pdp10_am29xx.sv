@@ -8,10 +8,10 @@
 // is low; the Am2910, the control-store pipeline and all glue registers
 // advance on the rising edge.
 //
-// Race rule. At the rising edge the slices' A/B latches reopen onto the
-// register file just written in the low phase, so anything sampled at the
-// rising edge must not look at the live Y bus. The glue therefore samples a
-// copy of Y (and of the carry/overflow and shift-out pins) taken on the
+// Sampling rule. The Am2901 model keeps Y and the shift pins settled
+// through the rising edge (the chip's hold time), after which its A/B
+// latches reopen onto the register file just written in the low phase. The
+// glue registers that hold a result past the cycle sample a copy of Y (and of the carry/overflow and shift-out pins) taken on the
 // falling edge (y_q, cy0_q, ovr_q). The D bus must also be stable through
 // the low phase, so a value that feeds back from Y into D goes through a
 // second copy taken on the rising edge (y_p).

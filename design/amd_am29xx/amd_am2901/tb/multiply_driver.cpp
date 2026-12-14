@@ -18,9 +18,7 @@ static void word(unsigned instruction,unsigned a,unsigned b,unsigned data=0,unsi
 }
 static void cycle(){
   dut.cp_i=0;dut.eval();
-  if(dut.multiply_i){dut.q3_hold_i=dut.ram0_o;dut.edge_hold_i=1;dut.eval();}
   dut.cp_i=1;dut.eval();
-  dut.edge_hold_i=0;dut.eval();
 }
 static void set_reg(unsigned addr,unsigned value){word(192|7,0,addr,value);cycle();word(64|7,0,0);}
 static unsigned read_reg(unsigned addr){word(64|4,addr,0);return dut.y_o;}
