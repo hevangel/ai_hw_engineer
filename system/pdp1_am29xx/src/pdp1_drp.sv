@@ -43,7 +43,7 @@ module pdp1_drp (
     output logic        busy_o,
     output logic        req_o,          // DBA break (SIMH dev_req_int)
     output logic        dma_o,          // owns the host memory port
-    output logic [11:0] addr_o,
+    output logic [15:0] addr_o,
     output logic [17:0] wdata_o,
     output logic        we_o,
     input  logic [17:0] rdata_i,        // memory word at addr_o, same cycle
@@ -62,7 +62,6 @@ module pdp1_drp (
   wire  [8:0]  pos = now_q[9:1];
   wire         due = act_q && now_q >= evt_q;
   assign hold_o = due || run_q;
-  wire         ma_ok = ma_q[15:12] == 4'd0;   // 4K words of core
 
   // Delay to the track address: ta - pos, plus 4096 when not positive.
   function automatic logic [31:0] delta(input logic [11:0] ta, input logic [8:0] p);
@@ -75,12 +74,12 @@ module pdp1_drp (
   assign busy_o = busy_q;
   assign pos_o = pos;
   assign dma_o = run_q;
-  assign addr_o = ma_q[11:0];
+  assign addr_o = ma_q;   // the memory reads 0 and ignores writes beyond its size
   assign maddr_o = {ph_q ? rdf_q : wrf_q, ta_q};
-  assign mwdata_o = ma_ok ? rdata_i : 18'd0;
+  assign mwdata_o = rdata_i;
   assign mwe_o = run_q && !ph_q && wre_q;
   assign wdata_o = mrdata_i;
-  assign we_o = run_q && ph_q && rde_q && ma_ok;
+  assign we_o = run_q && ph_q && rde_q;
 
   always_ff @(posedge clk_i or negedge rst_n_i) begin
     if (!rst_n_i) begin

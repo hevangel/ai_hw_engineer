@@ -38,7 +38,7 @@ F4:         seq=JMAP, disp=OP
 ; -------------------------------------------------------- indirect loop
 ; Each indirect step is one extra core cycle; the loop repeats while the
 ; fetched word again has bit 5 set.
-IND0:       ma_load, d=ADDR, src=DZ, dest=1, mem=READ, core
+IND0:       ma_load, d=EA, src=DZ, dest=1, mem=READ, core
 IND1:       ir_ind, mem=READ, core
 IND2:       seq=CJP, cc=IR_IND, next=IND0
 IND3:       seq=JMAP, disp=OP
@@ -74,9 +74,9 @@ ADD_FIX:    a=AC, b=AC, d=ONES, src=DA, fn=AND, cn=0, dest=3
 
 ; ------------------------------------------------------------- helpers
 SKIP_TAKEN: skip, src=DZ, dest=1, seq=JMAP, next=F0
-; The saved link word is OV'PC (handbook; SIMH EPC_WORD): jsp, jda and cal
-; deposit the overflow flag in AC bit 0 (numeric bit 17) above the return PC.
-SUB_ORV:    a=AC, b=AC, d=IMM, imm=0o400000, src=DA, fn=OR, cn=0, dest=3, seq=CRTN, cc=TRUE
+; The saved link word is OV'EXT'PC (handbook; SIMH EPC_WORD): jsp, jda and
+; cal take it from D=EPC: overflow in AC bit 0 (numeric bit 17), extend mode
+; in bit 1 (numeric 16), the 16-bit return PC below.
 CLR_OV:     ov_clr, src=DZ, dest=1, seq=CRTN, cc=TRUE
 HALT_WAIT:  seq=CJP, cc=HALTED, next=HALT_WAIT
             seq=JMAP, next=F0
@@ -90,7 +90,7 @@ SUB_CMA:    a=AC, b=AC, d=ONES, src=DA, fn=XOR, cn=0, dest=3, seq=CRTN, cc=TRUE
 SUB_LAT:    a=AC, b=AC, d=TW, src=DA, fn=OR, cn=0, dest=3, seq=CRTN, cc=TRUE
 ; flag n = IR<2:0> (7 = all), set when IR bit 3 (010) is one, else clear
 SUB_FLAGS:  flag_we, flag_dyn, src=DZ, dest=1, seq=CRTN, cc=TRUE
-; lap: AC |= OV'PC (SIMH EPC_WORD)
+; lap: AC |= OV'EXT'PC (SIMH EPC_WORD)
 SUB_LAP:    a=AC, b=AC, d=EPC, src=DA, fn=OR, cn=0, dest=3, seq=CRTN, cc=TRUE
 SUB_HALT:   halt, src=DZ, dest=1, seq=JMAP, next=HALT_WAIT
 
@@ -166,59 +166,60 @@ SLOT_37:    seq=JMAP, next=H_OPR
 
 ; ------------------------------------------------------ logical handlers
 @org 0x401
-H_AND:      ma_load, d=ADDR, src=DZ, dest=1
+H_AND:      ma_load, d=EA, src=DZ, dest=1
             mb_load, mem=READ, core
             a=AC, b=AC, d=MB, src=DA, fn=AND, cn=0, dest=3, seq=JMAP, next=F0
 
 @org 0x411
-H_IOR:      ma_load, d=ADDR, src=DZ, dest=1
+H_IOR:      ma_load, d=EA, src=DZ, dest=1
             mb_load, mem=READ, core
             a=AC, b=AC, d=MB, src=DA, fn=OR, cn=0, dest=3, seq=JMAP, next=F0
 
 @org 0x421
-H_XOR:      ma_load, d=ADDR, src=DZ, dest=1
+H_XOR:      ma_load, d=EA, src=DZ, dest=1
             mb_load, mem=READ, core
             a=AC, b=AC, d=MB, src=DA, fn=XOR, cn=0, dest=3, seq=JMAP, next=F0
 
 ; ------------------------------------------------------------ execute
 @org 0x431
-H_XCT:      ma_load, d=ADDR, src=DZ, dest=1
+H_XCT:      ma_load, d=EA, src=DZ, dest=1
             ir_load, mem=READ, core
             seq=CJP, cc=IR_IND, next=IND0
             seq=JMAP, disp=OP, src=DZ, dest=1
 
 ; ------------------------------------------------------------- cal/jda
 @org 0x451
+; CAL uses 100/101 of the current bank (SIMH (PC & EPCMASK) | 0100); both
+; save OV'EXT'PC in AC (SIMH EPC_WORD).
 H_CAL:      seq=CJP, cc=IR_A12, next=H_JDA
-            ma_load, imm=0o100, d=IMM, src=DZ, dest=1
+            ma_load, imm=0o100, d=IMMB, src=DZ, dest=1
             a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
-            a=ZERO, b=AC, d=PC, src=DZ, fn=ADD, cn=0, dest=3
-            pc_load, d=IMM, imm=0o101, src=DZ, dest=1
+            a=ZERO, b=AC, d=EPC, src=DZ, fn=ADD, cn=0, dest=3
+            pc_load, d=IMMB, imm=0o101, src=DZ, dest=1
             seq=JMAP, next=F0, src=DZ, dest=1
-H_JDA:      ma_load, d=ADDR, src=DZ, dest=1
+H_JDA:      ma_load, d=EA, src=DZ, dest=1
             a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
-            a=ZERO, b=AC, d=PC, src=DZ, fn=ADD, cn=0, dest=3
-            seq=CJS, cc=OV, next=SUB_ORV
+            a=ZERO, b=AC, d=EPC, src=DZ, fn=ADD, cn=0, dest=3
             pc_load, d=ADDR1, src=DZ, dest=1
             seq=JMAP, next=F0, src=DZ, dest=1
 
 ; ------------------------------------------------------- load/store
 @org 0x481
-H_LAC:      ma_load, d=ADDR, src=DZ, dest=1
+H_LAC:      ma_load, d=EA, src=DZ, dest=1
             a=ZERO, b=AC, d=MEM, src=DZ, fn=ADD, cn=0, dest=3, mem=READ, core, seq=JMAP, next=F0
 
 @org 0x491
-H_LIO:      ma_load, d=ADDR, src=DZ, dest=1
+H_LIO:      ma_load, d=EA, src=DZ, dest=1
             a=ZERO, b=IO, d=MEM, src=DZ, fn=ADD, cn=0, dest=3, mem=READ, core, seq=JMAP, next=F0
 
 @org 0x4A1
-H_DAC:      ma_load, d=ADDR, src=DZ, dest=1
+H_DAC:      ma_load, d=EA, src=DZ, dest=1
             a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
             seq=JMAP, next=F0, src=DZ, dest=1
 
 ; DAP: M[Y]<11:0> <- AC<11:0>, other bits of M[Y] unchanged.
 @org 0x4B1
-H_DAP:      ma_load, d=ADDR, src=DZ, dest=1
+H_DAP:      ma_load, d=EA, src=DZ, dest=1
             mb_load, mem=READ, core
             a=ZERO, b=TMP1, d=MB, src=DZ, fn=ADD, cn=0, dest=3
             a=AC, b=TMP0, d=IMM, imm=0o7777, src=DA, fn=AND, cn=0, dest=3
@@ -229,7 +230,7 @@ H_DAP:      ma_load, d=ADDR, src=DZ, dest=1
 
 ; DIP: M[Y]<17:12> <- AC<17:12>, other bits unchanged.
 @org 0x4C1
-H_DIP:      ma_load, d=ADDR, src=DZ, dest=1
+H_DIP:      ma_load, d=EA, src=DZ, dest=1
             mb_load, mem=READ, core
             a=ZERO, b=TMP1, d=MB, src=DZ, fn=ADD, cn=0, dest=3
             a=AC, b=TMP0, d=IMM, imm=0o770000, src=DA, fn=AND, cn=0, dest=3
@@ -239,18 +240,18 @@ H_DIP:      ma_load, d=ADDR, src=DZ, dest=1
             seq=JMAP, next=F0, src=DZ, dest=1
 
 @org 0x4D1
-H_DIO:      ma_load, d=ADDR, src=DZ, dest=1
+H_DIO:      ma_load, d=EA, src=DZ, dest=1
             a=IO, b=IO, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
             seq=JMAP, next=F0, src=DZ, dest=1
 
 @org 0x4E1
-H_DZM:      ma_load, d=ADDR, src=DZ, dest=1
+H_DZM:      ma_load, d=EA, src=DZ, dest=1
             a=ZERO, b=TMP1, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
             seq=JMAP, next=F0, src=DZ, dest=1
 
 ; ---------------------------------------------------------- arithmetic
 @org 0x501
-H_ADD:      ma_load, d=ADDR, src=DZ, dest=1
+H_ADD:      ma_load, d=EA, src=DZ, dest=1
             mb_load, mem=READ, core
             a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=0, dest=3, ov_cap, seq=CJS, cc=EAC, next=ADD_FIX
             ov_upd, src=DZ, dest=1
@@ -264,7 +265,7 @@ NEG_ZERO_CLEAN: a=ZERO, b=AC, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, seq=JMAP, ne
 ; SUB: complement AC, add M[Y] with end-around carry, complement again. This
 ; is the machine's own subtract (-AC + M) and is why a - a is +0, not -0.
 @org 0x511
-H_SUB:      ma_load, d=ADDR, src=DZ, dest=1
+H_SUB:      ma_load, d=EA, src=DZ, dest=1
             mb_load, mem=READ, core
             a=AC, b=AC, d=ONES, src=DA, fn=XOR, cn=0, dest=3
             a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=0, dest=3, ov_cap, seq=CJS, cc=EAC, next=ADD_FIX
@@ -272,7 +273,7 @@ H_SUB:      ma_load, d=ADDR, src=DZ, dest=1
             a=AC, b=AC, d=ONES, src=DA, fn=XOR, cn=0, dest=3, seq=JMAP, next=F0
 
 @org 0x521
-H_IDX:      ma_load, d=ADDR, src=DZ, dest=1
+H_IDX:      ma_load, d=EA, src=DZ, dest=1
             mb_load, mem=READ, core
             a=ZERO, b=AC, d=MB, src=DA, fn=ADD, cn=1, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
             a=AC, b=TMP1, d=ONES, src=DA, fn=XOR, cn=0, dest=1, seq=CJS, cc=RESULT_ZERO, next=SUB_CLA
@@ -281,7 +282,7 @@ H_IDX:      ma_load, d=ADDR, src=DZ, dest=1
 
 ; ISP: same, plus skip when the result is non-negative.
 @org 0x531
-H_ISP:      ma_load, d=ADDR, src=DZ, dest=1
+H_ISP:      ma_load, d=EA, src=DZ, dest=1
             mb_load, mem=READ, core
             a=ZERO, b=AC, d=MB, src=DA, fn=ADD, cn=1, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
             a=AC, b=TMP1, d=ONES, src=DA, fn=XOR, cn=0, dest=1, seq=CJS, cc=RESULT_ZERO, next=SUB_CLA
@@ -290,13 +291,13 @@ H_ISP:      ma_load, d=ADDR, src=DZ, dest=1
 
 ; SAD / SAS compare with XOR; the ALU zero flag is the equality test.
 @org 0x541
-H_SAD:      ma_load, d=ADDR, src=DZ, dest=1
+H_SAD:      ma_load, d=EA, src=DZ, dest=1
             mb_load, mem=READ, core
             a=AC, b=TMP1, d=MB, src=DA, fn=XOR, cn=0, dest=1, seq=CJP, cc=RESULT_ZERO, cc_inv, next=SKIP_TAKEN
             seq=JMAP, next=F0, src=DZ, dest=1
 
 @org 0x551
-H_SAS:      ma_load, d=ADDR, src=DZ, dest=1
+H_SAS:      ma_load, d=EA, src=DZ, dest=1
             mb_load, mem=READ, core
             a=AC, b=TMP1, d=MB, src=DA, fn=XOR, cn=0, dest=1, seq=CJP, cc=RESULT_ZERO, next=SKIP_TAKEN
             seq=JMAP, next=F0, src=DZ, dest=1
@@ -304,7 +305,7 @@ H_SAS:      ma_load, d=ADDR, src=DZ, dest=1
 ; MUS: if IO<17> (numeric bit 0) then AC <- AC + M[Y]; then AC'IO >> 1 with
 ; AC's sign cleared. One place per microcode iteration.
 @org 0x561
-H_MUS:      ma_load, d=ADDR, src=DZ, dest=1
+H_MUS:      ma_load, d=EA, src=DZ, dest=1
             mb_load, mem=READ, core
             seq=CJP, cc=IO_LSB, next=MUS_ADD
             seq=JMAP, next=MUS_SHIFT
@@ -317,7 +318,7 @@ MUS_SHIFT:  a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, shf=RIGHT, cap=A
 
 ; DIS: rotate AC'IO left one; IO<17> <- ~AC<0>; then subtract or add M[Y]+1.
 @org 0x571
-H_DIS:      ma_load, d=ADDR, src=DZ, dest=1
+H_DIS:      ma_load, d=EA, src=DZ, dest=1
             mb_load, mem=READ, core
 DIS_INIT:   a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, shf=LEFT, cap=A
 DIS_INIT_B: a=IO, b=IO, d=Y, src=ZA, fn=ADD, cn=0, dest=2, shf=LEFT, cap=B
@@ -336,12 +337,11 @@ DIS_SUB:    a=AC, b=AC, d=MB, d_inv, src=DA, fn=ADD, cn=0, dest=3, seq=CJS, cc=E
 
 ; ---------------------------------------------------------------- jumps
 @org 0x581
-H_JMP:      pc_load, d=ADDR, src=DZ, dest=1, seq=JMAP, next=F0
+H_JMP:      pc_load, d=EA, src=DZ, dest=1, seq=JMAP, next=F0
 
 @org 0x591
-H_JSP:      a=ZERO, b=AC, d=PC, src=DZ, fn=ADD, cn=0, dest=3
-            seq=CJS, cc=OV, next=SUB_ORV
-            pc_load, d=ADDR, src=DZ, dest=1, seq=JMAP, next=F0
+H_JSP:      a=ZERO, b=AC, d=EPC, src=DZ, fn=ADD, cn=0, dest=3
+            pc_load, d=EA, src=DZ, dest=1, seq=JMAP, next=F0
 
 ; ---------------------------------------------------------- skip group
 @org 0x5A1
@@ -566,6 +566,10 @@ IO_LSM:     io_strobe, src=DZ, dest=1                         ; device 054
 
 @org 0x2B4
 IO_ESM:     io_strobe, src=DZ, dest=1                         ; device 055
+            seq=JMAP, next=F0, src=DZ, dest=1
+
+@org 0x2F0
+IO_EXT:     io_strobe, src=DZ, dest=1                         ; device 074 EEM/LEM
             seq=JMAP, next=F0, src=DZ, dest=1
 
 @org 0x2B8

@@ -28,7 +28,7 @@ module pdp1_io (
     output logic        drp_hold_o,     // a drum event is due or a transfer is running
     output logic        io_skip_o,
     output logic        drm_dma_o,
-    output logic [11:0] drm_addr_o,
+    output logic [15:0] drm_addr_o,
     output logic [17:0] drm_wdata_o,
     output logic        drm_we_o,
     input  logic [17:0] drm_rdata_i,
@@ -330,7 +330,7 @@ module pdp1_io (
   // from IO; IOT 62 (DBL loads sector from IO<9 bits>, DCN keeps it) starts a
   // 256-word transfer through the memory host port, one word per clock; IOT 63
   // skips when done, IOT 64 skips when no error (DSP, pulse 11, always).
-  logic [11:0] drm_ma_q;
+  logic [15:0] drm_ma_q;   // SIMH drm_ma, 16 bits (AMASK)
   logic [8:0]  drm_da_q;
   logic        drm_wr_q, drm_run_q, drm_done_q, drm_err_q;
   logic [7:0]  drm_i_q;
@@ -338,7 +338,7 @@ module pdp1_io (
   // SIMH enables one or the other.
   logic        drp_busy, drp_req, drp_dma, drp_we, drp_mwe;
   logic [8:0]  drp_pos;
-  logic [11:0] drp_addr;
+  logic [15:0] drp_addr;
   logic [17:0] drp_wdata, drp_mwdata;
   logic [16:0] drp_maddr;
   pdp1_drp drp (
@@ -363,17 +363,17 @@ module pdp1_io (
   end
   always_ff @(posedge clk_i or negedge rst_n_i) begin
     if (!rst_n_i) begin
-      drm_ma_q <= 12'd0; drm_da_q <= 9'd0; drm_wr_q <= 1'b0; drm_run_q <= 1'b0;
+      drm_ma_q <= 16'd0; drm_da_q <= 9'd0; drm_wr_q <= 1'b0; drm_run_q <= 1'b0;
       drm_done_q <= 1'b0; drm_err_q <= 1'b0; drm_i_q <= 8'd0;
     end else if (drm_run_q) begin
-      drm_ma_q <= drm_ma_q + 12'd1;
+      drm_ma_q <= drm_ma_q + 16'd1;
       drm_i_q <= drm_i_q + 8'd1;
       if (drm_i_q == 8'd255) begin
         drm_run_q <= 1'b0; drm_done_q <= 1'b1; drm_da_q <= drm_da_q + 9'd1;
       end
     end else if (dev_strobe_i && !drp_sel_i && (pulse_i == 6'o01 || pulse_i == 6'o11)) begin
       if (dev_i == 6'o61) begin
-        drm_ma_q <= io_i[11:0]; drm_wr_q <= pulse_i[3];
+        drm_ma_q <= io_i[15:0]; drm_wr_q <= pulse_i[3];
       end else if (dev_i == 6'o62) begin
         if (!pulse_i[3]) drm_da_q <= io_i[8:0];
         drm_done_q <= 1'b0; drm_err_q <= 1'b0; drm_run_q <= 1'b1; drm_i_q <= 8'd0;

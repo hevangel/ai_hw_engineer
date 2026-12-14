@@ -11,7 +11,7 @@ A functional reconstruction of a **DEC PDP-1** built from five AMD Am2901
 four-bit processor slices, one Am2910 microsequencer and qualified glue
 logic, with a synthesizable SystemVerilog datapath. It executes the 1961
 PDP-1 instruction set from a microcode control store, drives an 18-bit
-architectural register file, 4096 words of core memory, the standard
+architectural register file, 4096 to 65,536 words of core memory, the standard
 console and the standard I/O devices, and exposes a web front panel with
 register, paper-tape, typewriter, display and waveform views.
 
@@ -32,7 +32,8 @@ the Type 30 point-plot display.**
 | Item | Selected value | Source |
 | --- | --- | --- |
 | Word length | 18 bits, one's complement, bit 0 (MSB) is sign | F-15B §II "Number System" |
-| Memory | 4096 18-bit core words, 5 µs cycle | F-15B §II "Operating Speeds" |
+| Memory | 4096 18-bit core words, 5 µs cycle; optionally up to 16 banks (64K) behind the Type 15 memory extension control | F-15B §II "Operating Speeds"; SIMH `pdp1_cpu.c` (`extm`, `EPCMASK`) |
+| Memory extension | PC<0:3> (numeric 15:12) is the bank of every direct address and counts within its bank; EEM/LEM (IOT 74, bit 6) set/clear extend mode, in which an indirect word is a 16-bit address in one level (otherwise indirection is multi-level within the bank); JSP, JDA, CAL, LAP and the break save OV'EXT'PC (OV bit 0, extend bit 1, 16-bit PC); CAL uses 100/101 of the current bank; a break clears extend mode, `JMP I` 4l+1 (in bank 0, one-level indirect) restores OV, extend mode and the 16-bit PC; memory beyond the fitted banks reads 0 and ignores writes | SIMH `pdp1_cpu.c` |
 | Opcode | bits 0–4, indirect bit 5, address 6–17 | F-15B §II "Instruction Format" |
 | Instruction times | 5 µs augmented; 10 µs two-cycle memory reference; +5 µs per indirect step | F-15B §II "Operating Speeds" |
 | Instruction set | 27 legal opcodes of Table "Instruction List" | F-16 (Sept 1961) |
@@ -45,7 +46,7 @@ the Type 30 point-plot display.**
 
 Deliberately **not** in this profile: PDP-1D extensions (`lch`, `dch`,
 `tad`, field relocation, ring/restrict mode), the 16-channel sequence-break
-option, 64K extended memory, Type 550/555 multiply-divide hardware, the
+option, Type 550/555 multiply-divide hardware, the
 Type 30 display-list processor revision, DECtape, line printer, card
 equipment, and the clock option. Opcodes 00, 05, 06 and 17 are illegal in
 this profile and halt the machine with an illegal-instruction indication.
@@ -283,7 +284,7 @@ Shift subcodes (`IR[12:9]`): 1 RAL, 2 RIL, 3 RCL, 5 SAL, 6 SIL, 7 SCL,
 
 Sequence break: when enabled and a device raises a break request, the
 machine finishes the current instruction and executes the documented
-break sequence: `M[B] ← AC`, `M[B+1] ← OV'PC`, `M[B+2] ← IO`, `PC ← B+3`. Drum transfer end, line-printer
+break sequence: `M[B] ← AC`, `M[B+1] ← OV'EXT'PC`, `M[B+2] ← IO`, `PC ← B+3` (bank 0), extend mode off. Drum transfer end, line-printer
 print/space end, the clock's 32 ms tick, typewriter output, punch and keyboard input request a
 break (level 0 on the 16-channel system, only when that level is active).
 The 16-channel option is selected with the `sbs16_i` strap.
@@ -338,6 +339,7 @@ and is validated by the oracle comparison where observable.
 | A10 | Memory is modeled with one-microcycle read latency and unlimited endurance. | Core memory's destructive read and 5 µs cycle are not reproduced electrically. | Documented limit; visible timing is modeled in `core_cycles`. |
 | A11 | The typewriter, reader and punch are functional models with no mechanical timing: the punch-done status bit is set by the punch IOT itself, and the typewriter-out bit is always set. | The originals are electromechanical. | Documented limit; `test_cks.py` reads the bits after completion waits, where SIMH agrees. |
 | A14 | The light-pen status bit (CKS bit 0) shows whether the pen saw the last point plotted: each display IOT sets or clears it. | SIMH sets and clears a status bit the same way on each plot, but its code uses the typewriter-in bit (an apparent slip); the handbook names bit 0 the light pen. | `test_pen.py`: bit set only after the plot under the pen. |
+| A15 | The memory size is a strap (`mem_banks_i`, host `--mem K`, 4K to 64K in 4K steps, default 4K, the 1961 machine) fixed for a run, and the extend-mode logic of the Type 15 control is always present, as in SIMH (which has extend mode at every memory size). An address beyond the fitted memory reads 0 and ignores writes, for the processor and for both drums. | The extension was an option; SIMH is the oracle and models it this way. | `test_ext.py`: an 8K machine against SIMH `set cpu 8K`, instruction by instruction and in all of memory; a break in bank 1 in extend mode. |
 | A12 | The Type 23 drum is always attached (error flag clear) and its transfer is one step between instructions, the processor waiting in the microcode's DRPW word while the words move, as SIMH moves them at one event. Its rotational position is SIMH's: instruction count / 2 modulo 512. | SIMH is the oracle; the real drum moved a word every 8.5 µs while the processor ran. | `test_drp.py`: memory, drum image, DRA positions and the break PC identical to SIMH. |
 
 ## 8. Fidelity limits (stated, not implied)
@@ -346,7 +348,7 @@ and is validated by the oracle comparison where observable.
   digital contracts, not bipolar electrical models.
 - Not cycle-exact against a real PDP-1: microcycles are a reconstruction;
   only the documented instruction times (5/10 µs + indirect) are modeled.
-- No 64K memory, no PDP-1D modes, no 16-channel SBS, no DECtape, printer or
+- No PDP-1D modes, no 16-channel SBS, no DECtape, printer or
   clock, no display-list processor revision, no analog CRT persistence.
 - The Am2901's internal RAM is 16 words; the architectural registers are
   mapped into four of them plus glue registers, which is a design choice,

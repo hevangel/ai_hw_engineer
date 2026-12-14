@@ -9,7 +9,7 @@ Date: 2026-11-04. Issue [#184](https://github.com/hevangel/ai_engineer/issues/18
 | Lint | `sh scripts/run_lint.sh` | clean (`verilator --lint-only -Wall`, documented local waivers) |
 | Build | `sh scripts/build_sim.sh` | `work/obj/Vpdp1_am29xx` built |
 | Instruction-level oracle | `oracle_simh.sh` + `oracle_compare.py` | **100 / 100 instructions match SIMH exactly** (PC, AC, IO, OV) on seven programs; two programs reproduce known arithmetic defects |
-| Synthesis | `sh scripts/run_synth.sh` | 66,790 cells with all peripherals (6,350 for the original CPU-only build); 360 latch bits, all inside the five Am2901 slices |
+| Synthesis | `sh scripts/run_synth.sh` | 66,870 cells with all peripherals (6,350 for the original CPU-only build); 360 latch bits, all inside the five Am2901 slices |
 | Panel demo | `run_panel.sh`, LOAD DEMO → RUN | 64 display points, typewriter codes `P D P 1 CR`, machine halts |
 
 Per-program oracle results (RTl vs SIMH PDP-1, commit `698dc8a1`):
@@ -94,6 +94,13 @@ silent fall-through that only a real program exposed.
 - **Type 550 DECtape** is compared with SIMH (`test_dectape.py`): memory and tape image are identical
   after search, write, reverse search, read-all and read with checksum. One transport only; off-reel,
   deselect-while-moving and write lock are not modelled.
+- **Memory extension (Type 15).** The PC, MA and the drums' memory addresses are 16 bits;
+  EEM/LEM, extend-mode indirection and the OV'EXT'PC link word follow SIMH. `test_ext.py`
+  matches SIMH on an 8K machine instruction by instruction and in all of memory, and takes
+  a break in bank 1 (memory compared except the timing-dependent break block). Mutations
+  (no extend restore on dismissal; PC counting across banks) are caught. While adding it,
+  the build was found not to regenerate the control store from the microcode source;
+  `build_sim.sh` now assembles it on every build.
 - **Sequence break** follows SIMH: AC, OV'PC and IO are saved at 4*level..+2 and the handler
   is entered at +3 (the earlier two-word AC/PC, entry-at-2 model was corrected).
 - **Formal properties** for the guard-bit/EAC/overflow/shift contracts are
@@ -108,8 +115,8 @@ silent fall-through that only a real program exposed.
   sequencing is a reconstruction, not the original machine's.
 - Memory: combinational read port, no destructive read, no core endurance or
   analog behaviour.
-- Profile: no PDP-1D extensions, no 64K memory, no 16-channel sequence break,
-  no DECtape/printer/clock, no display-list revision.
+- Profile: no PDP-1D extensions and no display-list revision. The 64K memory
+  extension is built (4K by default).
 - FPGA acceptance is a separate issue and is not claimed here.
 
 ## Reproducing the oracle

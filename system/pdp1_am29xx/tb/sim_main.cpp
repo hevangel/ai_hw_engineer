@@ -42,7 +42,8 @@ static std::string drum_path, memout_path;
 
 namespace {
 
-constexpr int kMemWords = 4096;
+constexpr int kMemWords = 4096;   // one bank
+unsigned mem_banks = 1;           // --mem K: fitted core, 4K-64K words
 
 struct Machine {
   Vpdp1_am29xx *top = nullptr;
@@ -77,7 +78,7 @@ struct Machine {
   }
 
   void load_word(unsigned addr, unsigned word) {
-    top->host_addr_i = addr & 0xfff;
+    top->host_addr_i = addr & 0xffff;
     top->host_wdata_i = word & 0x3ffff;
     top->host_we_i = 1;
     clock_cycle();
@@ -85,7 +86,7 @@ struct Machine {
   }
 
   unsigned read_word(unsigned addr) {
-    top->host_addr_i = addr & 0xfff;
+    top->host_addr_i = addr & 0xffff;
     top->eval();
     return top->host_rdata_o & 0x3ffff;
   }
@@ -171,7 +172,7 @@ void run_cycles(Machine &m, unsigned long cycles) {
     if (m.top->trace_o) {
       char buf[256];
       std::snprintf(buf, sizeof(buf), "%04o %06o %06o %06o %o %02o %llu\n",
-                    (unsigned)m.top->trace_pc_o & 0xfff,
+                    (unsigned)m.top->trace_pc_o & 0xffff,
                     (unsigned)m.top->trace_ir_o & 0x3ffff,
                     (unsigned)m.top->trace_ac_o & 0x3ffff,
                     (unsigned)m.top->trace_io_o & 0x3ffff,
@@ -181,7 +182,7 @@ void run_cycles(Machine &m, unsigned long cycles) {
       m.trace_lines.emplace_back(buf);
     }
     if (m.top->halted_o) break;
-    if (stop_pc >= 0 && m.top->trace_o && (long)(m.top->trace_pc_o & 0xfff) == stop_pc) break;
+    if (stop_pc >= 0 && m.top->trace_o && (long)(m.top->trace_pc_o & 0xffff) == stop_pc) break;
   }
 }
 
@@ -220,6 +221,10 @@ int main(int argc, char **argv) {
     else if (a == "--lpt" && i + 1 < argc) lpt_fp = std::fopen(argv[++i], "wb");
     else if (a == "--sbs-every" && i + 1 < argc) sbs_every = std::strtoul(argv[++i], nullptr, 0);
     else if (a == "--batch") batch = true;
+    else if (a == "--mem" && i + 1 < argc) {
+      unsigned k = std::strtoul(argv[++i], nullptr, 0);   // K words, multiple of 4
+      mem_banks = (k < 4 ? 4 : k > 64 ? 64 : k) / 4;
+    }
   }
 
   m.top->tw_i = tw & 0x3ffff;
@@ -234,6 +239,7 @@ int main(int argc, char **argv) {
   m.top->pen_x_i = pen_x < 0 ? 0 : pen_x;
   m.top->pen_y_i = pen_y < 0 ? 0 : pen_y;
   m.top->host_we_i = 0;
+  m.top->mem_banks_i = mem_banks;
   m.top->rst_n_i = 0;
   m.top->resume_i = 0;
   m.top->eval();
@@ -300,7 +306,7 @@ int main(int argc, char **argv) {
     }
     if (!memout_path.empty()) {
       FILE *f = std::fopen(memout_path.c_str(), "w");
-      if (f) { for (unsigned a = 0; a < 4096; a++) std::fprintf(f, "%06o\n", m.read_word(a)); std::fclose(f); }
+      if (f) { for (unsigned a = 0; a < kMemWords * mem_banks; a++) std::fprintf(f, "%06o\n", m.read_word(a)); std::fclose(f); }
     }
     std::printf("%s\n", json_state(m).c_str());
     std::printf("TRACES %zu\n", m.trace_lines.size());
@@ -329,7 +335,7 @@ int main(int argc, char **argv) {
           if (m.top->trace_o) {
             char buf[256];
             std::snprintf(buf, sizeof(buf), "%04o %06o %06o %06o %o %02o %llu\n",
-                          (unsigned)m.top->trace_pc_o & 0xfff,
+                          (unsigned)m.top->trace_pc_o & 0xffff,
                           (unsigned)m.top->trace_ir_o & 0x3ffff,
                           (unsigned)m.top->trace_ac_o & 0x3ffff,
                           (unsigned)m.top->trace_io_o & 0x3ffff,

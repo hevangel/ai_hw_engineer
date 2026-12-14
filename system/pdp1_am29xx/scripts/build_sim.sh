@@ -3,6 +3,8 @@
 set -eu
 SYSTEM=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 ROOT=$(dirname "$(dirname "$SYSTEM")")
+# The control store is generated from the microcode source on every build.
+python3 "$SYSTEM/scripts/ucasm.py" "$SYSTEM/src/microcode/pdp1_uc.uc" "$SYSTEM/src/microcode/pdp1_uc.sv" >/dev/null
 mkdir -p "$SYSTEM/work/obj"
 verilator --cc --exe --build \
     -I"$ROOT/system/pdp1_am29xx/src" -j 4 --assert --trace-fst --trace-depth 2 \
