@@ -434,3 +434,11 @@ CMPSW subtracts ES:DI from DS:SI and advances both indices by two
 according to DF. REPE CMPSW consumes one CX per completed pair and
 stops at the first mismatch or CX zero. An initially empty repeat
 preserves flags and indices (Intel 241430-004 chapter 25).
+
+SS OR, AND and XOR m8,imm8 update one byte in the stack segment.
+Clear CF and OF and derive SF, ZF and PF from the result. AF is
+undefined (Intel 241430-004 chapter 25).
+
+ROL r16,CL masks CL to five bits. Zero preserves flags, otherwise CF
+receives bit zero of the rotated word and OF for count one is MSB XOR CF.
+NOT r8 preserves flags. AND r8,r/m8 uses the logical flags above.

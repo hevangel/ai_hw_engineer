@@ -261,3 +261,10 @@ Check the DOS indirect file-open dispatch and its filename argument.
 Exercise equal, high-byte mismatch, reverse, zero-count and single
 word comparisons. Check the device name search against the padded
 filename before DOS passes control to its filesystem lookup.
+
+Check SS logical operations with DS distinct, short and long
+displacements and initial carry set. Verify DOS local filesystem
+fallback after the device name search.
+
+Exercise ROL counts 0, 1, 16, 31 and 32, NOT on both byte halves and
+register and memory AND. Check the root directory transfer and DOS open.

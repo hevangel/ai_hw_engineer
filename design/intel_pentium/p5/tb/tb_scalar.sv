@@ -131,11 +131,12 @@ module tb_scalar;
                 if (cycles > 10000000) $fatal(1, "timeout %s %d", name,n);
                 if (!ads_n && (!cache_n || be_n != 0 ||
                     (addr[31:16] != 16'hffff && addr[31:16] != 16'h000f && addr[31:15] != 17'h18 &&
-                     !(disk && (addr[31:9] == 23'h28 || addr[31:9] == 23'h2f || (addr[31:9] >= 23'h35 && addr[31:9] <= 23'h36) || addr[31:9] == 23'h2d || addr[31:9] == 23'h32 || addr[31:9] == 23'h41 || addr[31:9] == 23'h40 || addr[31:9] == 23'h3 || addr[31:9] == 23'h4 || (addr[31:9] >= 23'h8 && addr[31:9] <= 23'hb) || addr[31:9] == 23'h10 || addr[31:9] == 23'h6 ||
+                     !(disk && (addr[31:9] == 23'h30 || addr[31:9] == 23'h31 || addr[31:9] == 23'h34 || addr[31:9] == 23'h3a ||
+                                addr[31:9] == 23'h28 || addr[31:9] == 23'h2f || (addr[31:9] >= 23'h35 && addr[31:9] <= 23'h36) || addr[31:9] == 23'h2d || addr[31:9] == 23'h32 || addr[31:9] == 23'h41 || addr[31:9] == 23'h40 || addr[31:9] == 23'h3 || addr[31:9] == 23'h4 || (addr[31:9] >= 23'h8 && addr[31:9] <= 23'hb) || addr[31:9] == 23'h10 || addr[31:9] == 23'h6 ||
                                 (addr[31:9] >= 23'h17 && addr[31:9] <= 23'h1d) || (addr[31:9] >= 23'h21 && addr[31:9] <= 23'h24) ||
-                                (addr[31:9] >= 23'h43 && addr[31:9] <= 23'h48) || addr[31:9] == 23'h1f || addr[31:9] == 23'h2c || (addr[31:9] >= 23'h4f2 && addr[31:9] <= 23'h4f6) || addr[31:9] == 23'h11 ||
+                                (addr[31:9] >= 23'h43 && addr[31:9] <= 23'h48) || addr[31:9] == 23'h1f || addr[31:9] == 23'h2c || (addr[31:9] >= 23'h4f2 && addr[31:9] <= 23'h4f7) || addr[31:9] == 23'h11 ||
                                 addr[31:9] == 23'h20 || addr[31:9] == 23'h14 || addr[31:9] == 23'h38 || addr[31:9] == 23'h37 || addr[31:9] == 23'h3c || addr[31:9] == 23'hf || (addr[31:9] >= 23'h49 && addr[31:9] <= 23'h4b) || addr[31:9] == 23'h4c || addr[31:9] == 23'h3e || addr[31:9] == 23'h3f)))))
-                    $fatal(1, "bad ROM read %h", addr);
+                    $fatal(1, "bad fetch at %h PC %h", {addr,3'b0},pc);
                 for (int i=0; i<8; i++)
                     data_in[8*i +: 8] = addr[31:16] == 16'hffff ? rom[{addr[15:3],i[2:0]}] : ram[{addr[19:3],i[2:0]}];
                 brdy_n = cycles % 3 == 0;
@@ -230,14 +231,14 @@ module tb_scalar;
             end
             if (n == count) begin
                 if (disk) begin
-                    if (identifies != 1 || reads != 29 || pio_words != 235*256 ||
-                        ata_command != 0 || bio_entries != 2 || cs != 16'h23a || ip != 16'h4be1)
+                    if (identifies != 1 || reads != 30 || pio_words != 236*256 ||
+                        ata_command != 0 || bio_entries != 2 || cs != 16'h23a || ip != 16'h416e)
                         $fatal(1,"incomplete DOS dispatch");
-                    if (block_requests != 3 || ram32('h9802) != 'h02030200 ||
+                    if (block_requests != 4 || ram32('h9802) != 'h02030200 ||
                         ram32('h980b) != 'h28a60073 || ram['h980f] != 41 ||
                         {ram['h9811],ram['h9810]} != 83 || ram['h9816] != 'hf8)
                         $fatal(1,"rebuilt drive parameters");
-                    if (resident_reads != 3) $fatal(1,"missing resident transfers");
+                    if (resident_reads != 4) $fatal(1,"missing resident transfers");
                     if (ram32('h80) != 'h023a143f || ram32('h84) != 'h023a1460 ||
                         ram32('h2710) != 'h9fc020cd || ram32('h2744) != 'h02710018 ||
                         {ram['h2762],ram['h2761],ram['h2760]} != 'hcb21cd)
@@ -392,6 +393,8 @@ module tb_scalar;
                                $fatal(1,"C drive FAT read packet");
                         2: if (ram32('h26a6) != 'h00020216)
                                $fatal(1,"C drive build BPB packet");
+                        3: if (ram32('h26a6) != 'h00040216 || ram32('h26b8) != 'h00530001)
+                               $fatal(1,"C drive root directory packet");
                         default: $fatal(1,"unexpected block request");
                     endcase
                 end
@@ -400,7 +403,7 @@ module tb_scalar;
                 $fatal(1,"strategy did not save request pointer");
             if (disk && pc == 'h71c3) begin
                 if (gpr[79:64] != device_sp || {ram['h26aa],ram['h26a9]} !=
-                    (device_requests == 12 && block_requests != 1 ? 16'h102 : 16'h100))
+                    (device_requests == 12 && (block_requests == 0 || block_requests == 2) ? 16'h102 : 16'h100))
                     $fatal(1,"device status or SP");
                 if (device_requests == 4 && (ram['h26b3] != 3 || ram32('h26b8) != 'h007018a4))
                     $fatal(1,"DOS block driver initialization");
@@ -429,7 +432,24 @@ module tb_scalar;
                 end
                 copied_table = 1;
             end
+            if (disk && pc == 'h9edee && (flags[0] || gpr[47:32] != 0 ||
+                gpr[15:0] != 22 || ram32('h2488) != 22)) $fatal(1,"CONFIG.SYS seek end");
+            if (disk && pc == 'h9edf8 && (flags[0] || gpr[47:32] != 0 ||
+                gpr[15:0] != 0 || ram32('h2488) != 0)) $fatal(1,"CONFIG.SYS rewind");
+            if (disk && pc == 'h9ee1f && (gpr[15:8] != 'h3f ||
+                gpr[63:16] != 48'h000300000016 || ds != 'h9db1))
+                $fatal(1,"CONFIG.SYS read request");
+            if (disk && pc == 'h9edd4) begin
+                if (flags[0] || gpr[15:0] != 3 || ram32('h2484) != 22 ||
+                    ram32('h2488) != 0 || {ram['h247f],ram['h247e]} != 'hc7a ||
+                    ram['h2492] != 3)
+                    $fatal(1,"CONFIG.SYS handle, size, position, cluster or directory index");
+                for (int k=0; k<11; k++)
+                    if (ram['h2493+k] != ram['h9620+k]) $fatal(1,"CONFIG.SYS SFT name");
+            end
             if (disk && pc == 'h161c) begin
+                if (resident_reads == 3 && (gpr[63:0] != 64'h0010018001100201 || es != 'h95b))
+                    $fatal(1,"expected root directory from CHS 1/1/16");
                 if (resident_reads == 2 && (gpr[63:0] != 64'h0010018000020201 || es != 'h95b))
                     $fatal(1,"expected first FAT sector from CHS 0/1/2");
                 if (resident_reads == 0 && (gpr[63:0] != 64'h0000018000020229 || es != 'h9aa0))
@@ -482,7 +502,8 @@ module tb_scalar;
                         if ({ram['h9aa01+2*c],ram['h9aa00+2*c]} != (c == 27 ? 16'hffff : 16'(c+1)))
                             $fatal(1,"unexpected IBMDOS.COM chain at %d",c);
                 end else if (resident_reads == 2) compare_disk(176,'h5b90,60);
-                else compare_disk(18,'h95c0,1);
+                else if (resident_reads == 3) compare_disk(18,'h95c0,1);
+                else compare_disk(100,'h95c0,1);
             end
             if (disk && pc == 'h3758 &&
                 ({gpr[47:32],gpr[15:0]} != ram32('h7fc6) + ram32('h7fca) - 1 ||
@@ -673,10 +694,10 @@ module tb_scalar;
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
     endtask
     initial begin
-        string cases [46];
+        string cases [47];
         cases = '{"cold", "warm", "directed", "stack", "address", "conditions",
                   "arithmetic", "frames", "palette", "font", "scan", "probe",
-                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "handles", "directories", "far_call", "exchange", "allocate", "drive", "file_slot", "media", "buffer", "bpb", "pathname", "dispatch", "compare_words", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
+                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "handles", "directories", "far_call", "exchange", "allocate", "drive", "file_slot", "media", "buffer", "bpb", "pathname", "dispatch", "compare_words", "root", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
                   "byte_zero", "byte_overflow", "divide_zero", "divide_overflow"};
         if ($value$plusargs("disk=%s",disk_path)) run("disk",0);
         else foreach (cases[i]) run(cases[i], cases[i] == "warm" ? 8'd13 : 8'd0);

@@ -202,3 +202,8 @@ targets. Share the low flags representation with LAHF and SAHF.
 Reuse the CMPSB two-read sequence, selecting the word subtractor and
 its zero result for word comparisons. Update indices only after
 the second transfer is accepted.
+
+Reuse the byte logical read/modify/write phases for SS overrides,
+selecting the trailing immediate after the displacement.
+
+Extend U-path byte logic and word rotate for the CONFIG.SYS directory lookup.

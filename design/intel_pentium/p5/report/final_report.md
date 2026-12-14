@@ -9,7 +9,7 @@ The following checks passed locally with Yosys 0.52 and Verilator 5.048.
 | `run_sim.sh` | Verilator lint clean, [32 combinations](../plans/testplan.md) passed, including consecutive transfers and waits. Partial fill abort and uncached retry passed. |
 | `tb_fetch` via `run_sim.sh` | Passed reset vector, stalled byte output, crossing quadwords and sets, LRU conflicts, fill suppression, redirects and reset invalidation |
 | `run_synth.sh` | Bus controller synthesized to 368 generic cells without ABC. Integrated fetch passed coarse synthesis with four memory cells for tags and data. Scalar integration also passed coarse synthesis. All structural checks reported zero problems. |
-| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 1,053 instructions across 44 directed runs. |
+| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 1,079 instructions across 45 directed runs. |
 
 See the [setup](../README.md) and [oracle methodology](../plans/testplan.md).
 CMOS port 71h responses 00h and 0Dh take different paths to F000:E0A3.
@@ -60,7 +60,7 @@ checks return IP against the saved stack word as detailed in the test plan.
 ### PC DOS disk path
 
 The additional cold run with VGA and a read-only 21,411,840-byte
-DOS disk matched 684,607 instruction retirements and 527,999 data
+DOS disk matched 686,816 instruction retirements and 530,007 data
 transactions. The local image SHA-256 was
 `5f33e86c4609e0a48179fb3c9273f7843863254dad1aad78c1716b7e6a91d378`.
 
@@ -171,16 +171,23 @@ lookup. It also checks `CONFIG  SYS` at 023A:04E6 and `C:\CONFIG.SYS`
 at 023A:0360. CALL BX dispatched to 023A:367A with DS:SI pointing
 at the reserved file table entry. Twelve REPE CMPSW searches rejected
 device names. The following far call returned AX=FFFFh with carry set.
-Execution stopped at 023A:4BE1 before AND byte ptr SS:[0F66h],FBh.
-The open result remains unknown.
+
+The block driver read volume sector 83 via CHS 1/1/16. All 512 bytes
+at 095B:0010 matched disk LBA 100. The system file table recorded
+directory slot 3, starting cluster 0C7Ah, length 22 and position zero.
+INT 21h returned AX=3 with carry clear. Seeking to the end returned
+DX:AX=0000:0016h and rewinding returned zero. Both positions matched
+the file table. The loader requested 22 bytes into 9DB1:0000 via
+INT 21h function 3Fh. Execution stopped at 023A:416E before
+AND AL,ES:[BP+4].
 
 The directed far CALL and RETF test starts at SP=0000h. At SP=0002h
 Unicorn 2.1.4 returned to segment zero despite a saved F000h segment
 at offset zero. The bounded CALL properties include that SP value.
 The RETF crossing of offset zero remains unverified by Unicorn.
 
-The primary master accepted one IDENTIFY and 29 CHS read commands.
-These delivered 235 blocks including IDENTIFY, or 60,160 PIO words.
+The primary master accepted one IDENTIFY and 30 CHS read commands.
+These delivered 236 blocks including IDENTIFY, or 60,416 PIO words.
 The read-only fixture accepts consecutive sectors across track boundaries.
 Three Python ATA tests cover crossing a cylinder, reading the last sector
 and rejecting invalid coordinates or out-of-range transfers. The disk test
