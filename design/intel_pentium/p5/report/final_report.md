@@ -9,7 +9,7 @@ The following checks passed locally with Yosys 0.52 and Verilator 5.048.
 | `run_sim.sh` | Verilator lint clean, [32 combinations](../plans/testplan.md) passed, including consecutive transfers and waits. Partial fill abort and uncached retry passed. |
 | `tb_fetch` via `run_sim.sh` | Passed reset vector, stalled byte output, crossing quadwords and sets, LRU conflicts, fill suppression, redirects and reset invalidation |
 | `run_synth.sh` | Bus controller synthesized to 368 generic cells without ABC. Integrated fetch passed coarse synthesis with four memory cells for tags and data. Scalar integration also passed coarse synthesis. All structural checks reported zero problems. |
-| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 1,303 instructions across 56 directed runs. |
+| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 1,326 instructions across 58 directed runs. |
 
 See the [setup](../README.md) and [oracle methodology](../plans/testplan.md).
 CMOS port 71h responses 00h and 0Dh take different paths to F000:E0A3.
@@ -60,7 +60,7 @@ checks return IP against the saved stack word as detailed in the test plan.
 ### PC DOS disk path
 
 The additional cold run with VGA and a read-only 21,411,840-byte
-DOS disk matched 956,339 instruction retirements and 823,216 data
+DOS disk matched 1,371,727 instruction retirements and 1,222,877 data
 transactions. The local image SHA-256 was
 `5f33e86c4609e0a48179fb3c9273f7843863254dad1aad78c1716b7e6a91d378`.
 
@@ -211,8 +211,10 @@ access only. It toggled EFLAGS.ID and AC and ran CPUID. Intel 241430-004
 pp. 25-73–74 supplies the target CPUID values in the reference model.
 The bench checked signature 0517h and EDX=01BFh. These values describe
 the target silicon. Several advertised features still lack execution RTL.
-The harness supplies zero-initialized RAM from 100000h through 10FFFFh
-with A20 enabled. Port 92h is unmodeled. The extender continued through
+The disk fixture supplies 16 MiB of address space with A20 enabled.
+CMOS 17h/18h and 30h/31h report 3C00h KiB above 1 MiB. The earlier
+fixture returned zero at 30h/31h and the reference run printed DOS/16M
+error 40 during startup. Port 92h is unmodeled. The extender continued through
 its A20 probe under those conditions.
 
 LGDT and LIDT installed tables at 167F0h and 15FF0h with limits 02FFh
@@ -236,7 +238,28 @@ IRETD returned to 0070:540B with SP=1544h, CX:DX=0001:FFC0 and carry clear.
 The next INT 31h requested function 0007h for selector 0060h. The handler
 updated its descriptor using one word and two byte stores. The bench
 checked both descriptor halves at 16850h and 16854h, the restored stack
-pointer and carry clear. Execution stopped at 0070:5411 before MOV AX,[0050h].
+pointer and carry clear.
+
+The extender loaded DS=0060h and built 17 entries spaced 28 bytes
+apart starting at 241A5h. The bench checks the entry offsets, code
+selector and vector numbers. After reloading FS and GS, the extender
+read CR0 and cleared PE with MOV CR0,EAX. The far transfer to
+182B:28AB reloaded CS. The extender restored SS, DS and the real-mode
+interrupt table and returned to 182B:01E7. The directed mode test reads
+the same DS offset before and after a real-mode DS reload to distinguish
+the inherited descriptor base from the selector-derived base.
+
+INT 15h returned AX=3C00h with carry clear. DOS/16M used repeated
+protected-mode entries to copy test data into and out of extended RAM.
+It wrote A5h, 0Fh, F0h and 5Ah at 00FFFFF0h and read all four bytes back.
+The disk trace includes 1,930 executions of MOV EAX,CR0 at 0018:287F.
+The next pair of DPMI calls used SP=152Ch. The bench checks each
+return against the stack pointer captured at its own INT 31h.
+
+After BP-relative loads of DS and ES, execution stopped at 0018:0DD4
+(physical 19084h) before RETF. The saved return address on the
+protected stack was 0018:1996. The real-mode RETF oracle workaround
+uses SS shifted left by four and cannot validate this protected return.
 
 The protected fixture independently exercises the same-ring gate
 and nonzero stack base through IRETD. A second fixture reads a byte at the inclusive

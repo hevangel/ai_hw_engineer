@@ -13,7 +13,7 @@ REGS = [x.UC_X86_REG_EAX, x.UC_X86_REG_ECX, x.UC_X86_REG_EDX, x.UC_X86_REG_EBX,
 
 def generate(rom, name, response, stop, vga=None, drive=None):
     cpu = Uc(UC_ARCH_X86, UC_MODE_16)
-    cpu.mem_map(0, 0x110000)  # Include real-mode addresses above 1 MiB.
+    cpu.mem_map(0, 0x1000000 if drive else 0x110000)
     cpu.mem_write(0xf0000, rom)
     if vga:
         cpu.mem_write(0xc0000, vga)
@@ -41,7 +41,8 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             value = {15: response, 4: 0x12, 2: 0x34, 0: 0x56}.get(cmos, 0)
             value = rtc_control.get(cmos, value)
             if drive:
-                value = {0x3d: 2, 0x3f: 1, 0x32: 0x19, 9: 0x94, 8: 0x12, 7: 0x31}.get(cmos, value)
+                # 15 MiB above 1 MiB, reported in KiB at 17h and 30h.
+                value = {0x18: 0x3c, 0x31: 0x3c, 0x3d: 2, 0x3f: 1, 0x32: 0x19, 9: 0x94, 8: 0x12, 7: 0x31}.get(cmos, value)
         else:
             value = 0
         events.append((1, port, value, size))
@@ -130,7 +131,7 @@ def generate(rom, name, response, stop, vga=None, drive=None):
     entries = 0
     bio_entries = 0
     protected_base = None
-    for n in range(1000000):
+    for n in range(1500000):
         if pc == stop:
             break
         if drive and pc == 0x7c00:
@@ -197,6 +198,8 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             transactions[-8:] = sorted(frame, key=lambda t: t[2], reverse=True)
         cs = read(x.UC_X86_REG_CS)
         ip = read(x.UC_X86_REG_IP)
+        if opcode == 0xea and not read(x.UC_X86_REG_CR0) & 1:
+            protected_base = None
         if opcode == 0xea and read(x.UC_X86_REG_CR0) & 1:
             _, table, limit, _ = read(x.UC_X86_REG_GDTR)
             assert cs & 7 == 0 and cs + 7 <= limit
@@ -220,7 +223,7 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             elif sub == 0x9d:
                 mask = 0xffff
             elif sub == 0x0f and cpu.mem_read(pc+2, 1)[0] == 0xba:
-                mask = 0xf72b  # BT and BTC define CF only among arithmetic flags.
+                mask = 0xf72b  # BT, BTR and BTC define CF only among arithmetic flags.
             elif sub in (0x09, 0x25, 0x31, 0x33):
                 mask = 0xffef
             elif sub in (0x01, 0x03, 0x3d):
@@ -231,6 +234,8 @@ def generate(rom, name, response, stop, vga=None, drive=None):
                 mask = 0xffef if count & 31 == 1 else 0xf7ef
                 if count & 31 >= {0xc0: 8, 0xc1: 16, 0x66: 32}[opcode]:
                     mask &= ~1
+        elif opcode == 0x6b:
+            mask = 0xff2b  # IMUL defines CF and OF.
         elif opcode in (0xf6, 0xf7):
             group = cpu.mem_read(pc+1, 1)[0] >> 3 & 7
             if group == 3:
@@ -335,7 +340,7 @@ if len(sys.argv) == 4:
     image = Path(sys.argv[3]).read_bytes()
     if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
         sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-    generate(bios, "disk", 0, 0x253d1, vga, Drive(image))
+    generate(bios, "disk", 0, 0x19084, vga, Drive(image))
     sys.exit(0)
 for name, response in (("cold", 0), ("warm", 13)):
     generate(bios, name, response, 0xf0c47, vga)
@@ -832,10 +837,13 @@ code += bytes.fromhex("""
 fixture[0x107:0x107+len(code)] = code
 entry = bytes.fromhex("ba 10 00 8e d2 8e da 8e c2 80 3e 00 03 55 cd 31")
 fixture[0x200:0x200+len(entry)] = entry
-fixture[0x200+len(entry)] = 0xcc
+# Re-enter real mode after IRETD, using the still-cached CS until JMP.
+resume = bytes.fromhex("0f 20 c0 66 0f ba f0 20 0f 22 c0 ea 00 03 00 f0")
+fixture[0x210:0x210+len(resume)] = resume
+fixture[0x300:0x30a] = bytes.fromhex("a1 00 03 8e da a1 00 03 9b cc")
 handler = bytes.fromhex("66 60 06 1e bb 34 12 1f 07 66 61 66 cf")
 fixture[0x240:0x240+len(handler)] = handler
-generate(bytes(fixture), "protected", 0, 0xf0200 + len(entry))
+generate(bytes(fixture), "protected", 0, 0xf0309)
 
 # A byte at the inclusive DS limit succeeds. A word at that offset must
 # stop before any request. Keep the stack in its inherited segment.
@@ -845,3 +853,15 @@ fixture[0x107:0x107+len(short)] = short
 entry = bytes.fromhex("ba 10 00 8e da 8a 06 00 03 3b 06 00 03")
 fixture[0x200:0x200+len(entry)] = entry
 generate(bytes(fixture), "ds_limit", 0, 0xf0209)
+
+# Signed immediate multiply, including -32768 * -1 and -128 extension.
+code = bytes.fromhex("b9 00 80 6b d9 ff 6b c1 01 b9 00 01 6b d1 80 6b c9 7f cc")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "imul16", 0, 0xf0107 + len(code) - 1)
+
+code = bytes.fromhex("bc 00 08 6a 01 6a 02 bb 00 02 e8 f3 00 cc")
+fixture[0x107:0x107+len(code)] = code
+# CALL targets 0207h, which jumps to the return at 0200h.
+fixture[0x200:0x203] = bytes.fromhex("c2 04 00")
+fixture[0x207:0x209] = bytes.fromhex("ff e3")
+generate(bytes(fixture), "jump_reg", 0, 0xf0114)

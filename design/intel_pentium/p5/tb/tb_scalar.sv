@@ -19,10 +19,12 @@ module tb_scalar;
     logic [31:0] mem_in;
     logic [15:0] ds, es, ss;
     logic [31:0] cr0, gdtr_base, idtr_base;
-    logic [31:0] ldtr_base;
+    logic [31:0] ldtr_base, fs_base, gs_base;
     logic [15:0] ldtr, ldtr_limit;
     logic [15:0] gdtr_limit, idtr_limit;
-    logic [7:0] ram [0:1114111];
+    localparam int DISK_RAM = 16 * 1024 * 1024;
+    localparam int EXT_KIB = DISK_RAM / 1024 - 1024;
+    logic [7:0] ram [0:DISK_RAM-1];
     localparam logic [8:0] COMMANDS [9] = '{
         9'h1aa, 9'h1ab, 9'h1ae, 9'h1a8, 9'h0ff, 9'h0f5, 9'h160, 9'h061, 9'h0f4
     };
@@ -43,9 +45,9 @@ module tb_scalar;
             23'h3, 23'h4, 23'h6, 23'h7, [23'h8:23'hb], [23'hf:23'h11], 23'h14,
             [23'h17:23'h1e], [23'h1f:23'h24], 23'h28, 23'h29, [23'h2c:23'h38],
             [23'h3a:23'h3c], [23'h3e:23'h42], [23'h43:23'h4c],
-            [23'ha8:23'haa], [23'hae:23'hb1], 23'hb5, [23'hc2:23'hc5], 23'hc7, [23'hc9:23'hca],
-            [23'hce:23'hd6], 23'hd9, [23'hdc:23'he0], [23'hea:23'heb],
-            [23'hed:23'hf2], 23'hf4, 23'hf8, 23'hf9, 23'h122, 23'h123, 23'h129, [23'h4d7:23'h4dd],
+            [23'ha8:23'haa], [23'hae:23'hb1], 23'hb5, 23'hba, [23'hc2:23'hc5], [23'hc7:23'hcb],
+            [23'hcd:23'hd9], [23'hdc:23'he0], [23'he8:23'hf4],
+            [23'hf7:23'hf9], 23'h122, 23'h123, 23'h129, 23'h12a, [23'h4d7:23'h4dd],
             [23'h4e3:23'h4e6], [23'h4e9:23'h4ec], [23'h4f0:23'h4fc]
         };
     endfunction
@@ -81,7 +83,9 @@ module tb_scalar;
         logic [15:0] replies;
         logic [7:0] cmos_index, rtc_a, rtc_b;
         integer resident_reads, device_requests, block_requests, name_checks;
-        logic [15:0] device_sp;
+        logic [15:0] device_sp, dpmi_sp;
+        int dpmi_returns;
+        bit memory_reported, top_read;
         integer rtc_writes, mbr_checks, partition_slots;
         logic [7:0] diskette_table [11];
         logic copied_table;
@@ -89,6 +93,10 @@ module tb_scalar;
         logic fpu_seen, doom_entered, shell_entered, configured, tables_ready, with_vga, vga_returned, disk;
         integer selections, wakes, eois, bio_entries, serial_calls, printer_calls, dos_eois;
         logic [15:0] ide_ports [4];
+        dpmi_sp = 0;
+        dpmi_returns = 0;
+        memory_reported = 0;
+        top_read = 0;
         bio_entries = 0;
         serial_calls = 0;
         printer_calls = 0;
@@ -111,7 +119,7 @@ module tb_scalar;
         cells = 0;
         font_bytes = 0;
         checksum_reads = 0;
-        for (int i=1048576; i<1114112; i++) ram[i] = 0;
+        for (int i=1048576; i<(disk ? DISK_RAM : 1114112); i++) ram[i] = 0;
         for (int i=0; i<983040; i++) ram[i] = 0;
         $readmemh({"work/",name,".hex"}, rom);
         for (int i=0; i<65536; i++) ram[983040+i] = rom[i];
@@ -151,19 +159,21 @@ module tb_scalar;
         for (int n=0; n<=count; n++) begin
             while (!retire && !unsupported) begin
                 cycles++;
-                if (cycles > 10000000) $fatal(1, "timeout %s %d", name,n);
+                if (cycles > 16000000) $fatal(1, "timeout %s %d", name,n);
                 if (!ads_n && (!cache_n || be_n != 0 ||
                     (addr[31:16] != 16'hffff && addr[31:16] != 16'h000f && addr[31:15] != 17'h18 &&
                      !(disk && dos_code_sector(addr[31:9])))))
                     $fatal(1, "bad fetch at %h PC %h", {addr,3'b0},pc);
                 for (int i=0; i<8; i++)
-                    data_in[8*i +: 8] = addr[31:16] == 16'hffff ? rom[{addr[15:3],i[2:0]}] : ram[{addr[20:3],i[2:0]}];
+                    data_in[8*i +: 8] = addr[31:16] == 16'hffff ? rom[{addr[15:3],i[2:0]}] : ram[{addr[23:3],i[2:0]}];
                 brdy_n = cycles % 3 == 0;
                 if (mem_lock != (mem_valid && (op == 8'h87 || op == 8'h86 ||
-                    (op == 8'h26 && ram[pc[19:0]+1] == 8'h87) ||
-                    ((op == 8'h36 || op == 8'h26) && ram[pc[19:0]+1] == 8'h86))))
+                    (op == 8'h26 && ram[pc[23:0]+1] == 8'h87) ||
+                    ((op == 8'h36 || op == 8'h26) && ram[pc[23:0]+1] == 8'h86))))
                     $fatal(1,"XCHG lock at %h",pc);
                 if (mem_valid) begin
+                    if (mem_addr > (disk ? DISK_RAM : 1114112) - (mem_dword ? 4 : mem_word ? 2 : 1))
+                        $fatal(1,"RAM access out of range at %h",mem_addr);
                     if (waits == 0 && $fscanf(mfd,"%h %h %h %h %h",owner,write_mem,
                         location,size,value) != 5) $fatal(1,"extra data request at %h",pc);
                     if (owner != n || mem_write != write_mem || location != mem_addr ||
@@ -186,21 +196,24 @@ module tb_scalar;
                                 cells++;
                             end
                             if (mem_dword) begin
-                                ram[mem_addr[20:0]+2] = mem_out[23:16];
-                                ram[mem_addr[20:0]+3] = mem_out[31:24];
+                                ram[mem_addr[23:0]+2] = mem_out[23:16];
+                                ram[mem_addr[23:0]+3] = mem_out[31:24];
                             end
-                            ram[mem_addr[20:0]] = mem_out[7:0];
-                            if (mem_word) ram[mem_addr[20:0]+1] = mem_out[15:8];
+                            ram[mem_addr[23:0]] = mem_out[7:0];
+                            if (mem_word) ram[mem_addr[23:0]+1] = mem_out[15:8];
                         end else begin
-                            mem_in = {mem_dword ? ram[mem_addr[20:0]+3] : 8'b0,
-                                      mem_dword ? ram[mem_addr[20:0]+2] : 8'b0,
-                                      mem_word ? ram[mem_addr[20:0]+1] : 8'b0,
-                                      ram[mem_addr[20:0]]};
+                            mem_in = {mem_dword ? ram[mem_addr[23:0]+3] : 8'b0,
+                                      mem_dword ? ram[mem_addr[23:0]+2] : 8'b0,
+                                      mem_word ? ram[mem_addr[23:0]+1] : 8'b0,
+                                      ram[mem_addr[23:0]]};
                             if (pc == 32'hfa0fc) begin
                                 if (mem_addr != 32'hc0000 + checksum_reads || size != 1)
                                     $fatal(1,"checksum address %h",mem_addr);
                                 checksum_reads++;
                             end
+                            if (disk && mem_addr == DISK_RAM-13 && pc == 'h194c4 &&
+                                ram32(DISK_RAM-16) == 32'h5af00fa5)
+                                top_read = 1;
                             if (mem_in != value) $fatal(1,"RAM read mismatch %h",mem_addr);
                         end
                         transactions++;
@@ -215,6 +228,8 @@ module tb_scalar;
                         16'h64: io_in = {31'b0, pending != 0};
                         16'h60: io_in = {24'b0,replies[7:0]};
                         16'h71: case (cmos_index)
+                            23, 48: io_in = disk ? EXT_KIB & 255 : 0;
+                            24, 49: io_in = disk ? EXT_KIB >> 8 : 0;
                             61: io_in = disk ? 2 : 0;
                             63: io_in = disk ? 1 : 0;
                             10: io_in = {24'b0,rtc_a};
@@ -251,15 +266,10 @@ module tb_scalar;
             end
             if (n == count) begin
                 if (disk) begin
-                    if (!configured || !tables_ready || !shell_entered || !doom_entered || !fpu_seen || cs != 16'h70 || ip != 16'h5411)
+                    if (!configured || !tables_ready || !shell_entered || !doom_entered || !fpu_seen)
                         $fatal(1,"DOS allocation incomplete");
-                    if (flags[0] || gpr[79:64] != 'h1544 ||
-                        ram32('h16850) != 'hffc0ffff || ram32('h16854) != 'h9301)
-                        $fatal(1,"DPMI set segment base failed");
-                    if (ldtr != 'h68 || ldtr_base != 0 || ldtr_limit != 'hffff ||
-                        cr0 != 'h60000011 || gdtr_base != 'h167f0 || gdtr_limit != 'h2ff ||
-                        idtr_base != 'h15ff0 || idtr_limit != 'h7ff)
-                        $fatal(1,"protected-mode transition");
+                    if (!memory_reported || !top_read || dpmi_returns != 4)
+                        $fatal(1,"extended memory or DPMI checks incomplete");
                     if (reads != 42 || pio_words != 416*256 || ata_command != 0)
                         $fatal(1,"incomplete ATA transfers");
                     check_line(6,"DOOM BOOT START",7);
@@ -298,8 +308,40 @@ module tb_scalar;
                 (io_valid && (io_write != (event_type == 2) || port != out_port || io_size != expected_size ||
                  (io_write ? io_out : io_in) != out_value || stalled != 3)))
                 $fatal(1,"I/O mismatch %h port %h",pc,port);
-            if (disk && pc == 'h253cb &&
-                (flags[0] || gpr[47:16] != 32'hffc00001 || gpr[79:64] != 'h1544))
+            if (disk && pc == 'h1e367 && cs == 'h182b) begin
+                if (flags[0] || gpr[15:0] != EXT_KIB[15:0])
+                    $fatal(1,"extended memory query");
+                memory_reported = 1;
+            end
+            if (disk && cs == 'h70 && (pc == 'h253c9 || pc == 'h253cf))
+                dpmi_sp = gpr[79:64];
+            if (disk && cs == 'h70 && (pc == 'h253cb || pc == 'h253d1)) begin
+                if (flags[0] || gpr[79:64] != dpmi_sp)
+                    $fatal(1,"DPMI return status or stack");
+                dpmi_returns++;
+            end
+            if (disk && pc == 'h1ab2f && cs == 'h18) begin
+                if (fs_base != 'h15f30 || gs_base != 'h15f30)
+                    $fatal(1,"protected FS/GS reload");
+                for (int i=0; i<17; i++) begin
+                    if (!(ram32('h241a5+i*28) inside {'h51b0,'h51b7}) ||
+                        ram['h241a9+i*28] != 'h70 || ram['h241aa+i*28] != 0 ||
+                        (ram['h241b3+i*28] & 8'h1f) != i[7:0])
+                        $fatal(1,"invalid handler entry %d",i);
+                end
+                if (ldtr != 'h68 || ldtr_base != 0 || ldtr_limit != 'hffff ||
+                    cr0 != 'h60000011 || gdtr_base != 'h167f0 || gdtr_limit != 'h2ff ||
+                    idtr_base != 'h15ff0 || idtr_limit != 'h7ff)
+                    $fatal(1,"protected-mode transition");
+            end
+            if (disk && pc == 'h18497 && cs == 'h182b &&
+                (cr0 != 'h60000010 || ss != 'h15f3 || ds != 'h15f3 ||
+                 idtr_base != 0 || idtr_limit != 'hffff))
+                $fatal(1,"real-mode return");
+            if (disk && pc == 'h253d1 && cs == 'h70 &&
+                (ram32('h16850) != 'hffc0ffff || ram32('h16854) != 'h9301))
+                $fatal(1,"DPMI set segment base failed");
+            if (disk && pc == 'h253cb && cs == 'h70 && gpr[47:16] != 32'hffc00001)
                 $fatal(1,"DPMI get segment base failed");
             if (disk && !configured && pc == 'h9f5c0) begin
                 if (identifies != 1 || reads != 31 || pio_words != 237*256 ||
@@ -777,9 +819,9 @@ module tb_scalar;
             {ram[67], ram[66], ram[65], ram[64]} != 32'hc0000147))
             $fatal(1,"missing checksum, INT 10h vector or attribute writes");
         if (with_vga && (dac_bytes != 768 || cells != 16384 ||
-            ram[21'h449] != 3 || {ram[21'h44b],ram[21'h44a]} != 80))
+            ram[24'h449] != 3 || {ram[24'h44b],ram[24'h44a]} != 80))
             $fatal(1,"bad mode %h columns %h DAC %d cells %d",
-                   ram[21'h449],ram[21'h44a],dac_bytes,cells);
+                   ram[24'h449],ram[24'h44a],dac_bytes,cells);
         if (with_vga) begin
             if (!vga_returned || selections != (disk ? 6 : 8) ||
                 ram32('h4c) != (disk ? 32'h00700f7a : 32'hf000e3fe))
@@ -795,10 +837,10 @@ module tb_scalar;
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
     endtask
     initial begin
-        string cases [58];
+        string cases [60];
         cases = '{"cold", "warm", "directed", "stack", "address", "conditions",
                   "arithmetic", "frames", "palette", "font", "scan", "probe",
-                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "handles", "directories", "far_call", "exchange", "allocate", "drive", "file_slot", "media", "buffer", "bpb", "pathname", "dispatch", "compare_words", "root", "file_read", "file_close", "dec_word", "tables", "shell", "extender", "identify", "frames32", "protected", "ds_limit", "es_zero", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
+                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "handles", "directories", "far_call", "exchange", "allocate", "drive", "file_slot", "media", "buffer", "bpb", "pathname", "dispatch", "compare_words", "root", "file_read", "file_close", "dec_word", "tables", "shell", "extender", "identify", "frames32", "protected", "ds_limit", "imul16", "jump_reg", "es_zero", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
                   "byte_zero", "byte_overflow", "divide_zero", "divide_overflow"};
         if ($value$plusargs("disk=%s",disk_path)) run("disk",0);
         else foreach (cases[i]) run(cases[i], cases[i] == "warm" ? 8'd13 : 8'd0);

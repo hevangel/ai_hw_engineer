@@ -310,3 +310,13 @@ Verify a short DS covering the GDT and read its bound and the selected access by
 Read the last byte of DS, then attempt a word read there and require a precise stop.
 Round trip the directed gate with POP DS/ES, POPAD and IRETD. Verify the returned CX:DX base and SP in the first DOS extender request.
 Check both carry-clear returns and the updated base of selector 0060h in the GDT.
+Exercise signed IMUL at the signed boundaries and check 17 handler entries and the protected FS/GS reloads against the disk trace.
+Compare the protected to real transition, IDTR restoration and return to the original caller. Verify BTR and CR0 with a directed mode round trip.
+
+The initial harness reported zero extended memory at CMOS 30h/31h.
+Provision 16 MiB in the disk fixture and report 15360 KiB extended RAM
+at both AT CMOS pairs. Check the BIOS query and reject accesses extending
+past the RAM array. Leave the no-disk firmware fixtures unchanged.
+Check the alternating protected transfers against the independent trace including RAM above 1 MiB. Test near return with stack cleanup.
+Check JMP BX and RET 4 with an unchanged caller stack after two arguments.
+Check BP-relative selectors after the extended memory test and stop before the protected far return.

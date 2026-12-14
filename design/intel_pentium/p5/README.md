@@ -113,9 +113,12 @@ The bench checks the DOS executable entry, command tail, x87 probe and
 P5 CPUID signature. The DOS extender enters protected mode and dispatches
 INT 31h function 0006h to look up the base of selector 0070h. Function
 0007h then sets selector 0060h to the returned base of 0001FFC0h.
-Both calls return with carry clear. Execution stops at 0070:5411 before
-the DS-relative load into AX. Gameplay and an interactive DOS prompt
-remain unverified.
+Both calls return with carry clear. The extender builds 17 interrupt
+entries, returns to real mode and queries the BIOS for extended memory.
+The disk fixture models 16 MiB. DOS/16M writes and reads back its probe
+pattern at 00FFFFF0h, then repeats the DPMI calls with a different stack.
+Execution stops at 0018:0DD4 before a protected-mode far return.
+Gameplay and an interactive DOS prompt remain unverified.
 
 The disk image is external. Generated traces and memory logs can contain disk bytes
 and stay under ignored `work/`.

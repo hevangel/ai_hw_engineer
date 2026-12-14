@@ -534,3 +534,25 @@ and same-CS IRETD on a 16-bit stack. Keep register updates atomic, skip
 the saved ESP slot, and validate return CS and descriptor before commit.
 Reject task and VM86 returns. See Intel 241430-004 POP, POPA and IRET.
 Allow INC/DEC and byte and word MOV stores through protected DS with the same data limit checks as loads.
+
+Support IMUL r16,r16,imm8 with signed truncation and CF/OF on overflow
+(Intel 241430-004 IMUL). Permit ring-zero vector setup using DS moffs,
+LODS, ES STOS, immediate stores, register ALU and branches, CLI and OUT.
+Check full data ranges for the new memory forms. Load FS and GS from
+present accessed ring-zero 64 KiB data descriptors and retain their bases.
+
+Support MOV r32,CR0 and MOV CR0,r32 for PE transitions with the other
+bits unchanged and paging off. Preserve cached segment bases until
+the explicit real-mode segment loads. Support BTR r32,imm8, including
+the masked index and CF result (Intel 241430-004 MOV, BTR).
+
+Implement CLTS and allow WAIT in the initialized x87 subset without
+pending exceptions. Treat legacy FNSETPM as a no-op on P5. Preserve
+the x87 control word across it (Intel 241430-004, CLTS and WAIT).
+
+Allow protected DS moffs stores and ES-relative MOV stores, PUSH SS and
+REP MOVSB/MOVSW on 16-bit data segments. Validate both ends of each
+element before its source transfer. Support 16-bit RET imm16 stack
+cleanup per Intel 241430-004 RET.
+FF /4 near register jumps redirect within CS without a memory read or stack change.
+Use a staged memory selector and descriptor fetch for protected MOV DS/ES,m16 with ring-zero writable data descriptors.

@@ -242,3 +242,8 @@ Use shared disp8 address generation and a two-transfer byte update.
 Cache DS limit and check DS-relative accesses before starting a data request.
 Stage the popped selector before GDT reads. Reuse the dword frame sequencer for POPAD and IRETD.
 Enable the protected register increment and descriptor stores used by DPMI function 0007h.
+Share 16-bit addressing and string execution across modes. Use descriptor limits for the implied SI and DI addresses.
+Separate PE changes from the far CS reload and reestablish real-mode base calculation on each segment reload.
+Reuse the stalled string sequencer to transfer blocks between conventional and extended RAM.
+Use the existing register CALL target mux for register JMP without a push.
+Reuse the POP segment selector stage for MOV from memory.
