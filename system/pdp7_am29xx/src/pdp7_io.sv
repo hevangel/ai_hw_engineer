@@ -40,6 +40,7 @@ module pdp7_io #(
     input  logic        ion_i,
     input  logic        evt_ack_i,     // boundary event cycle
     input  logic        y_zero_i,      // clock increment result was zero
+    input  logic        drm_done_i,    // Type 24 drum done (pdp7_drm.sv)
     output logic        evt_o,         // an event is due at this boundary
     output logic        clk_inc_o,     // the due event includes a clock increment
     output logic [17:0] data_o,        // AC | device data, valid after strobe
@@ -82,16 +83,17 @@ module pdp7_io #(
 
   assign evt_o = ptr_due || ptp_due || tto_due || tick_q;
   assign clk_inc_o = tick_q && clk_on_q;
-  assign int_o = clk_flag_q || ptr_flag_q || ptp_flag_q || tti_flag_q || tto_flag_q;
+  assign int_o = clk_flag_q || ptr_flag_q || ptp_flag_q || tti_flag_q || tto_flag_q || drm_done_i;
 
   logic [17:0] iors;
+  // Bit 000001 is the drum's done flag (SIMH IOS_DRM).
   // Bit 000002 is the Type 647 line printer's error status: no printer is
   // fitted, which reads like SIMH's unattached printer (lp647_err).
   // ASSUMPTION A7: bit 7 (002000) is clock enable, as in the PDP-7 Users
   // Handbook (F-75, Figure 16) and as DEC's CONTEST II checks after CLON.
   // SIMH defines IOS_CLKON but never reports it.
   assign iors = {ion_i, ptr_flag_q, ptp_flag_q, tti_flag_q, tto_flag_q, 1'b0,
-                 clk_flag_q, clk_on_q, 8'd0, 2'b10};
+                 clk_flag_q, clk_on_q, 8'd0, 2'b10} | {17'd0, drm_done_i};
 
   always_ff @(posedge clk_i or negedge rst_n_i) begin
     if (!rst_n_i) begin
@@ -222,6 +224,8 @@ module pdp7_io #(
               end
             end
           end
+          6'o61: if (pulse[0] && drm_done_i) s = 1'b1;   // DRSF
+          6'o62: if (pulse[0]) s = 1'b1;                 // DRSN: the drum has no errors (A9)
           6'o33: begin   // skip / CAF
             if (pulse == 6'o01 || pulse == 6'o41) s = 1'b1;
             else if (pulse == 6'o02) begin   // CAF: reset_all(1)

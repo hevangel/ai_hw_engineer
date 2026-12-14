@@ -5,11 +5,14 @@ Compares, instruction by instruction, the SIMH history columns
 PC L AC MQ (state before each instruction), then the final PC/L/AC/MQ and
 every word of memory.
 
-Usage: SIMH_PDP7=<pdp7> python3 scripts/oracle.py tests/NAME.s [--sr N] [--max N]
+Usage: SIMH_PDP7=<pdp7> python3 scripts/oracle.py tests/NAME.s [--sr N] [--max N] [--drm]
+--drm attaches a Type 24 drum image (131,072 words, word n = n*1001+123
+mod 2^18) to both machines and compares the images afterwards.
 NAME may also be a memory image (NAME.img: "addr word" lines and "start ADDR").
 """
 import os
 import re
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -40,9 +43,14 @@ def run_rtl(img, work, sr, extra):
 
 def run_simh(script, work, sr, maxi, pre=""):
     cmd = work / "simh.cmd"
+    post = "det drm\n" if "attach drm" in pre else ""
+    # SIMH's first "step" starts the instruction clock at 16000 (its timer
+    # calibration), "run" at 0 as the RTL: device-position tests (the drum)
+    # run to their halt instead.
+    go = "run" if post else f"step {maxi}"
     cmd.write_text(pre + script.read_text() +
-                   f"dep sr {sr:o}\nset cpu history={max(64, min(maxi + 10, 65536))}\nstep {maxi}\n"
-                   "show cpu history\nex pc\nex l\nex ac\nex mq\nex 0-77777\nquit\n")
+                   f"dep sr {sr:o}\nset cpu history={max(64, min(maxi + 10, 65536))}\n{go}\n"
+                   "show cpu history\nex pc\nex l\nex ac\nex mq\nex 0-77777\n" + post + "quit\n")
     out = subprocess.run([SIMH], stdin=open(cmd), capture_output=True, text=True,
                          timeout=600).stdout
     rows = []
@@ -79,6 +87,7 @@ def main(argv):
     maxi = 200000
     extra = []
     pre = ""
+    drum = False
     i = 2
     while i < len(argv):
         if argv[i] == "--sr":
@@ -90,6 +99,8 @@ def main(argv):
             extra += ["--tape", str(tape)]
             pre += f"attach ptr {tape}\n"
             i += 2
+        elif argv[i] == "--drm":
+            drum = True; i += 1
         elif argv[i] == "--simh-pre":
             pre += argv[i + 1].replace(";", "\n") + "\n"; i += 2
         else:
@@ -100,6 +111,12 @@ def main(argv):
         (work / f).unlink(missing_ok=True)
     extra += ["--punch", str(work / "rtl.ptp")]
     pre += f"attach ptp {work / 'simh.ptp'}\n"
+    if drum:
+        words = [(n * 0o1001 + 0o123) & 0o777777 for n in range(131072)]
+        for f in ("rtl.drm", "simh.drm"):
+            (work / f).write_bytes(struct.pack("<131072I", *words))
+        extra += ["--drm", str(work / "rtl.drm")]
+        pre += f"set drm enabled\nattach drm {work / 'simh.drm'}\n"
     img = work / "prog.img"
     sim_script = work / "prog.sim"
     if src.suffix == ".img":
@@ -145,6 +162,15 @@ def main(argv):
             print(f"{src.stem}: {len(diff)} memory words differ, first {a:o}: "
                   f"rtl {r_mem.get(a, 0):o} simh {s_mem.get(a, 0):o}")
             ok = False
+    if ok and drum:
+        rd = (work / "rtl.drm").read_bytes()
+        sd = (work / "simh.drm").read_bytes()[:len(rd)]
+        if rd != sd:
+            k = next(j for j in range(0, len(rd), 4) if rd[j:j + 4] != sd[j:j + 4]) // 4
+            print(f"{src.stem}: drum images differ, first word {k:o}")
+            ok = False
+        else:
+            print(f"{src.stem}: drum images match")
     if ok:
         rp = (work / "rtl.ptp").read_bytes() if (work / "rtl.ptp").exists() else b""
         sp = (work / "simh.ptp").read_bytes() if (work / "simh.ptp").exists() else b""

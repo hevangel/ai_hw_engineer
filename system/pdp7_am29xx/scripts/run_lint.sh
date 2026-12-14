@@ -15,6 +15,7 @@ verilator --lint-only -Wall -I"$SYSTEM/src" \
     "$SYSTEM/src/microcode/pdp7_uc.sv" \
     "$SYSTEM/src/pdp7_memory.sv" \
     "$SYSTEM/src/pdp7_io.sv" \
+    "$SYSTEM/src/pdp7_drm.sv" \
     "$SYSTEM/src/pdp7_datapath.sv" \
     "$SYSTEM/src/pdp7_microseq.sv" \
     "$SYSTEM/src/pdp7_am29xx.sv" \

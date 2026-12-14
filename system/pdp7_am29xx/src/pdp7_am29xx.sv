@@ -48,7 +48,12 @@ module pdp7_am29xx (
     input  logic [17:0] host_wdata_i,
     input  logic        host_we_i,
     input  logic        host_pc_we_i,  // panel START address (load PC)
-    output logic [17:0] host_rdata_o
+    output logic [17:0] host_rdata_o,
+    // Type 24 drum image (host): word address, data a read returns at once.
+    output logic [16:0] drm_addr_o,
+    input  logic [17:0] drm_rdata_i,
+    output logic [17:0] drm_wdata_o,
+    output logic        drm_we_o
 );
 
   `include "pdp7_defs.svh"
@@ -69,6 +74,9 @@ module pdp7_am29xx (
   logic        shf_lout, cond;
   logic [17:0] io_data;
   logic        io_skip, io_int, io_evt, io_clkinc;
+  logic        drm_evt, drm_done, drm_dma, drm_mwe;
+  logic [14:0] drm_maddr;
+  logic [17:0] drm_mwdata;
 
   wire [3:0] op = ir_q[17:14];
   wire [14:0] pc_next = {pc_q[14:13], pc_q[12:0] + 13'd1};
@@ -80,9 +88,9 @@ module pdp7_am29xx (
       .cpu_wdata_i(y_q[17:0]),
       .cpu_we_i(uc.mem_we),
       .cpu_rdata_o(mem_rdata),
-      .host_addr_i(host_addr_i),
-      .host_wdata_i(host_wdata_i),
-      .host_we_i(host_we_i),
+      .host_addr_i(drm_dma ? drm_maddr : host_addr_i),
+      .host_wdata_i(drm_dma ? drm_mwdata : host_wdata_i),
+      .host_we_i(drm_dma ? drm_mwe : host_we_i),
       .host_rdata_o(host_rdata_o)
   );
 
@@ -131,6 +139,7 @@ module pdp7_am29xx (
       .ion_i(ion_q),
       .evt_ack_i(uc.evt_ack),
       .y_zero_i(y_q[17:0] == 18'd0),
+      .drm_done_i(drm_done),
       .evt_o(io_evt),
       .clk_inc_o(io_clkinc),
       .data_o(io_data),
@@ -148,6 +157,15 @@ module pdp7_am29xx (
       .punch_data_o(punch_data_o),
       .punch_stb_o(punch_stb_o)
   );
+
+  // ------------------------------------------------------ Type 24 drum
+  pdp7_drm drum (
+      .clk_i(clk_i), .rst_n_i(rst_n_i), .inst_i(uc.trace), .strobe_i(uc.io_strobe),
+      .dev_i(ir_q[11:6]), .pulse_i({ir_q[5:4], 1'b0, ir_q[2:0]}), .ac_i(ac_m),
+      .evt_ack_i(uc.evt_ack), .evt_o(drm_evt), .done_o(drm_done),
+      .dma_o(drm_dma), .addr_o(drm_maddr), .wdata_o(drm_mwdata), .we_o(drm_mwe),
+      .rdata_i(host_rdata_o),
+      .daddr_o(drm_addr_o), .drdata_i(drm_rdata_i), .dwdata_o(drm_wdata_o), .dwe_o(drm_we_o));
 
   // --------------------------------------------------------- sequencer
   pdp7_microseq sequencer (
@@ -195,7 +213,7 @@ module pdp7_am29xx (
         CC_NORM:    cond = ac_m[17] ^ ac_m[16];
         CC_SGN:     cond = sgn_q;
         CC_SGNXLI:  cond = sgn_q ^ linit_q;
-        CC_EVT:     cond = io_evt;
+        CC_EVT:     cond = io_evt || drm_evt;
         CC_CLKT:    cond = io_clkinc;
         default:    cond = 1'b0;
       endcase

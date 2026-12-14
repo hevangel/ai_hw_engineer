@@ -27,7 +27,7 @@ rather than from the RTL author's reading of the handbook.
 | DEC diagnostics | `sh scripts/run_maindec.sh` | PASS: MAINDEC 701 and CONTEST II (table below), 2 min 37 s |
 | Random programs vs SIMH | `sh scripts/run_fuzz.sh 40 2000` | 40 / 40 seeds identical (memory reference, OPR, LAW, EAE mixes) |
 | Keyboard and clock | `python3 scripts/test_io.py` | PASS (functional: SIMH paces both from wall time) |
-| Synthesis | `sh scripts/run_synth.sh` | 8,931 cells, 360 latch bits (the five slices' A/B latches), `check -assert` clean, Yosys 0.33 |
+| Synthesis | `sh scripts/run_synth.sh` | 10,264 cells (1,294 in the drum control), 360 latch bits (the five slices' A/B latches), `check -assert` clean, Yosys 0.33 |
 | Front panel | `sh scripts/run_panel.sh`, LOAD DEMO, START, type `hi` | banner, squares table and echo `HI` on the teletype; screenshot in `assets/` |
 | Waveform | `Vpdp7_am29xx --fst work/waveform.fst --fst-cycles 4000` | FST written (28 KB for 4,000 microcycles of the demo) |
 
@@ -40,6 +40,7 @@ rather than from the RTL author's reading of the handbook.
 | `misc` (`--sr 123456`) | autoindex, OAS, every OPR group, TAD/ADD link rules, LAW | 1,129 |
 | `intr` | ION delay, interrupt entry, IORS, teleprinter completion | 1,340 |
 | `tape` | reader (alpha and binary) and punch, timing and output frames | 1,594 (4 punched frames identical) |
+| `drum` (`--drm`) | Type 24 write, read back, read under interrupt, read to nonexistent memory, DRCS next sector, IORS | 15,368 (drum images identical) |
 
 | DEC diagnostic (paper tape) | How it runs | Result |
 | --- | --- | --- |
@@ -97,6 +98,14 @@ DEC's diagnostics or by a tool, not by reading the RTL.
    RTL now reports the bit (A7). CONTEST II then passes its clock interrupt
    test and reaches its FINAL STOP. Post-mortem:
    `failure_notes/2026-12-12-pdp7-iors-clock-enable.md`.
+8. **SIMH's clock after `step` (drum).** The first drum comparison
+   completed 640 instructions earlier in SIMH than in the RTL. SIMH's first
+   `step` command starts the instruction clock (`sim_gtime`) at 16,000, its
+   timer calibration, while `run` starts it at 0 as the RTL does; the drum
+   position is read from that clock. `oracle.py --drm` therefore runs SIMH
+   to the program's halt with `run`. A second fault was in the test: its
+   interrupt handler turned interrupts back on, so later done flags were
+   taken by the handler and the polling loop never saw them.
 
 Two pre-existing problems in the Am2901 folder are unchanged by this work:
 the cascade testbench lint warns UNOPTFLAT on `carry`, and the chip's formal
@@ -105,14 +114,14 @@ properties is rejected). Both behave the same with the original file.
 
 ## Boundaries
 
-* The Type 647 line printer, DECtape, drum and display are not built.
+* The Type 647 line printer, DECtape and display are not built.
 * The real-time clock and the keyboard are tested functionally only. SIMH
   runs both from wall time, so there is no exact trace to compare.
 * The real software run is DEC's MAINDEC 701 and CONTEST II diagnostics.
   CONTEST II runs with its reader, punch and teleprinter tests switched off
   (switches 1, 2 and 16 up); MAINDEC 701 starts at 201, after the console
   lamp checks at 170-200 that need an operator. PDP-7 UNIX and DECsys need
-  peripherals that are not built (DECtape, drum, display).
+  peripherals that are not built (DECtape, display).
 * After CONTEST II's clock test starts, the RTL is judged by the
   diagnostic's own checks, not by SIMH: SIMH has no clock-enable bit in
   IORS and runs its clock from wall time.

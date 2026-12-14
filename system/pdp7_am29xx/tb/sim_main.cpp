@@ -2,7 +2,7 @@
 //
 // Batch mode:
 //   Vpdp7_am29xx --image FILE [--trace FILE] [--max-micro N] [--max-insts N] [--sr N]
-//                [--memout FILE] [--tape FILE] [--punch FILE] [--tty FILE]
+//                [--memout FILE] [--tape FILE] [--punch FILE] [--tty FILE] [--drm FILE]
 //                [--kbd TEXT] [--kbd-every N] [--tick-every N]
 //                [--fst FILE [--fst-cycles N]]
 // Server mode (--server): one command per line on stdin, one JSON object per
@@ -35,6 +35,9 @@ struct Machine {
   VerilatedContext *ctx = nullptr;
   Vpdp7_am29xx *top = nullptr;
   std::deque<unsigned> tape, keys;
+  // Type 24 drum image in SIMH's format: one little-endian 32-bit word per
+  // 18-bit word, 131,072 words; written back at exit when --drm is given.
+  std::vector<uint32_t> drum = std::vector<uint32_t>(131072, 0);
   std::string tty_out;
   FILE *ftr = nullptr, *fpu = nullptr, *ftt = nullptr;
   unsigned long kbd_every = 0, tick_every = 0;
@@ -117,6 +120,11 @@ struct Machine {
 
   // One microcycle with the host devices attached.
   void step() {
+    {
+      unsigned a = top->drm_addr_o & 0377777;
+      if (top->drm_we_o) drum[a] = top->drm_wdata_o & 0777777;
+      top->drm_rdata_i = drum[a];
+    }
     top->tape_valid_i = !tape.empty();
     top->tape_data_i = tape.empty() ? 0 : tape.front();
     top->kbd_valid_i = !keys.empty() && (kbd_every == 0 || insts >= last_key + kbd_every);
@@ -254,7 +262,7 @@ int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   std::string fst_path;
   unsigned long long fst_cycles = 4000;
-  std::string image, trace_path, memout, tape_path, punch_path, tty_path, kbd;
+  std::string image, trace_path, memout, tape_path, punch_path, tty_path, kbd, drm_path;
   unsigned long long max_micro = 200000000ULL;
   unsigned sr = 0;
   bool server = false;
@@ -269,6 +277,7 @@ int main(int argc, char **argv) {
     else if (a == "--memout") memout = next();
     else if (a == "--tape") tape_path = next();
     else if (a == "--punch") punch_path = next();
+    else if (a == "--drm") drm_path = next();
     else if (a == "--tty") tty_path = next();
     else if (a == "--kbd") kbd = next();
     else if (a == "--kbd-every") m.kbd_every = std::strtoul(next().c_str(), nullptr, 0);
@@ -298,6 +307,10 @@ int main(int argc, char **argv) {
   }
   // Load while reset holds the sequencer at its power-up vector.
   if (!m.load(image)) { std::perror(image.c_str()); return 2; }
+  if (!drm_path.empty()) {
+    FILE *fd = std::fopen(drm_path.c_str(), "rb");
+    if (fd) { size_t n = std::fread(m.drum.data(), 4, m.drum.size(), fd); (void)n; std::fclose(fd); }
+  }
   if (!tape_path.empty()) {
     FILE *ft = std::fopen(tape_path.c_str(), "rb");
     if (!ft) { std::perror(tape_path.c_str()); return 2; }
@@ -333,6 +346,10 @@ int main(int argc, char **argv) {
       if (w) std::fprintf(fm, "%06o %06o\n", a, w);
     }
     std::fclose(fm);
+  }
+  if (!drm_path.empty()) {
+    FILE *fd = std::fopen(drm_path.c_str(), "wb");
+    if (fd) { std::fwrite(m.drum.data(), 4, m.drum.size(), fd); std::fclose(fd); }
   }
   if (m.fst) { m.fst->close(); delete m.fst; }
   if (m.ftr) std::fclose(m.ftr);

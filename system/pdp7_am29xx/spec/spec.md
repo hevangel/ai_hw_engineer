@@ -50,6 +50,16 @@
   reopens through the transparent A latch at the next rising edge.
 * Sequencer: Am2910; 16 opcode slots at 0x100 + 8*IR[17:14], 8 EAE command
   slots at 0x180 + 8*IR[8:6], power-up vector 0x0F8 (JZ).
+* Type 24 drum (devices 60-62, SIMH `pdp18b_drm.c`): 256 tracks of two
+  256-word sectors. DRLR/DRLW (60, pulse 06/46) load the memory address
+  from AC; DRSS (61 pulse 04) loads the sector from AC<8:0> and starts;
+  DRCS (62 pulse 04) restarts the same sector; DRCF (61 pulse 02) and DRCS
+  clear done. The position is (instructions / 10) mod 512 and a start falls
+  due ((sector & 1) x 256 - position, plus 512 when not positive) x 10
+  instructions later; a start while one is pending does not move it. When
+  due, the 256 words move at the boundary with the CPU held, then done
+  (IORS 000001, an interrupt) is set and the sector advances. Words for
+  memory addresses above 77777 are dropped on a read and written as 0.
 * Time base for devices: one tick per executed word (SIMH `sim_interval`).
   A due completion is processed at the next instruction boundary, before the
   interrupt test and the fetch.
@@ -65,3 +75,4 @@
 | A5 | IORS bit 000002 reads 1: no Type 647 printer, as SIMH reports an unattached printer. |
 | A6 | Unknown IOT devices are no-ops (SIMH `stop_inst = 0`). |
 | A7 | IORS bit 7 (002000) reads 1 while the clock is enabled (CLON), as in the PDP-7 Users Handbook (F-75, Figure 16) and as DEC's CONTEST II checks. SIMH defines `IOS_CLKON` but never sets it, so this is the one IORS bit where the RTL and SIMH differ; no lockstep test reads IORS with the clock on. |
+| A8 | The drum is always attached and never write-locked, so its error flag stays clear and DRSN always skips (SIMH sets the error only for an unattached drum or a locked track). A drum write from a memory address above 77777 stores 0 (SIMH reads past its memory array there). |
