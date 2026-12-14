@@ -63,7 +63,7 @@ module p5_scalar (
     logic ss_imm, ss_moffs, ss_byte, ss_byte_store, es_byte, segment_cmp_reg, indirect_jump;
     logic [15:0] prefixed_imm, masked_value;
     logic segment_test, es_test_reg, code_xlat;
-    logic exchange_byte, exchange_mem, ss_near_call, reg_call;
+    logic exchange_byte, es_exchange, exchange_mem, ss_near_call, reg_call;
     logic ss_store, ss_call, code_call, code_segment, single_copy;
     logic [5:0] word_add_flags;
     logic ds_pointer, es_cmp_mem, code_or, segment_pointer, es_store, es_cmp_reg, byte_update, single_cmps, cmps_word;
@@ -129,7 +129,8 @@ module p5_scalar (
     assign ss_call = ss_read && operand[7:0] == 8'hff && src == 3;
     assign ss_near_call = ss_read && operand[7:0] == 8'hff && src == 2;
     assign exchange_byte = (ss_read || es_read) && operand[7:0] == 8'h86;
-    assign exchange_mem = exchange_byte || (op == 8'h87 && modrm[7:6] != 3);
+    assign es_exchange = es_read && operand[7:0] == 8'h87;
+    assign exchange_mem = exchange_byte || es_exchange || (op == 8'h87 && modrm[7:6] != 3);
     assign mem_lock = mem_valid && exchange_mem;
     assign ss_add_byte = ss_read && operand[7:0] == 8'h00;
     assign es_imm = es_read && operand[7:1] == 7'h63;
@@ -424,7 +425,7 @@ module p5_scalar (
     assign mem_dword = ss_wide || wide_moffs || wide_push || wide_pop || wide_store || (string_store && operand[7:0] == 8'h66);
     assign step = (store_byte || copy_byte) ? 16'd1 : mem_dword ? 16'd4 : 16'd2;
     assign mem_word = (exchange_byte || segment_cmp_reg || (segment_test && !operand[0]) || segment_cmp || segment_byte_update || (ss_moffs && !operand[0]) || ss_add_byte || ss_byte_store || ss_byte || es_byte || ((ss_imm || es_imm) && !operand[0])) ? 0 :
-        cmps_word || segment_push || (es_read && add_write) || inc_write || (segment_test && operand[0]) || segment_ax || segment_cmp_word || sub_word_write || segment_pointer || es_store || es_word || (single_stos ? op[0] : code_load ?
+        cmps_word || segment_push || es_exchange || (es_read && add_write) || inc_write || (segment_test && operand[0]) || segment_ax || segment_cmp_word || sub_word_write || segment_pointer || es_store || es_word || (single_stos ? op[0] : code_load ?
         (memory_pop || segment_load || operand[7:0] == 8'hff || operand[7:0] == 8'h8b || code_segment || add_write || (code_store && operand[0])) :
          logic_mem || store_byte || copy_byte || read_byte || byte_load ? 0 : (direct_load || direct_store || imm_store) ? op[0] : !memory_mov || segment_mov || op[0]);
     assign mem_write = (exchange_mem && second) || (ss_add_byte && second) || ss_store || es_store || code_store || ((byte_update || segment_push || memory_pop || segment_byte_update) && second) || single_stos || ((inc_write || sub_word_write || add_write || sub_write || ss_inc) && second) || (wide_moffs && operand[1]) || ((logic_mem || word_logic_mem) && second) || (multi && sequence_write) || wide_store || direct_store || imm_store || push || (string_store && (!(string_copy || insw) || second)) || (memory_mov && !op[1]);
@@ -447,7 +448,7 @@ module p5_scalar (
             else if (es_imm) mem_out[15:0] = prefixed_imm;
             else if (es_byte || exchange_byte) mem_out[7:0] = gpr[src_index +: 8];
             else if (es_ax_store) mem_out[15:0] = gpr[15:0];
-            else if (es_store) mem_out[15:0] = operand[7:0] == 8'h8c ? segment_value : gpr[src*16 +: 16];
+            else if (es_store || es_exchange) mem_out[15:0] = operand[7:0] == 8'h8c ? segment_value : gpr[src*16 +: 16];
             mem_addr = {12'b0,es,4'b0} + {16'b0,(segment_ax || es_ax_store) ? operand[23:8] : offset} +
                        (segment_pointer && second ? 32'd2 : 0);
         end else if (ss_read && !ss_call && !push && !(segment_push && second)) begin
@@ -661,6 +662,8 @@ module p5_scalar (
                 end
             end else if (exchange_byte) begin
                 gpr[src_index +: 8] <= saved_word[7:0];
+            end else if (es_exchange) begin
+                gpr[src*16 +: 16] <= saved_word;
             end else if (code_far_jump) begin
                 cs <= mem_in[15:0];
                 base <= {12'b0,mem_in[15:0],4'b0};

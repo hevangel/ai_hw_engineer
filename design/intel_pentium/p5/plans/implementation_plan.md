@@ -210,3 +210,5 @@ Extend U-path byte logic and word rotate for the CONFIG.SYS directory lookup.
 
 Reuse the U-path arithmetic, memory updates and unsigned divider for
 DOS file reads. Verify the read data before close.
+
+Extend the locked word exchange path to ES for DOS file close.

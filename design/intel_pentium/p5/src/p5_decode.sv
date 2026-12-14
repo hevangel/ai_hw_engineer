@@ -110,7 +110,7 @@ module p5_decode (
                 known = operand[15:14] != 3 && (operand[7:0] == 8'h8a ||
                         (operand[7:1] == 7'h40 && operand[13:11] == 7) ||
                         (op == 8'h26 && ((operand[7:0] == 8'hff && (operand[13:11] == 0 || operand[13:11] == 6)) ||
-                         operand[7:0] == 8'h01 || operand[7:0] == 8'h22 ||
+                         operand[7:0] == 8'h01 || operand[7:0] == 8'h22 || operand[7:0] == 8'h87 ||
                          (operand[7:0] == 8'h80 && operand[13:11] == 1) ||
                          operand[7:0] == 8'h85 || operand[7:0] == 8'h86 || operand[7:0] == 8'h2b || operand[7:0] == 8'h88 || operand[7:1] == 7'h62 ||
                          (operand[7:1] == 7'h63 && operand[13:11] == 0) ||

@@ -448,3 +448,6 @@ select the extra segment for AND r8,m8, OR m8,imm8, ADD m16,r16,
 ADC m16,imm8 and DIV m16. Sign extend the ADC immediate. DIV consumes
 DX:AX and returns quotient in AX and remainder in DX. Preserve the
 existing unsupported stop on divide error after one accepted read.
+
+XCHG ES:m16,r16 exchanges the selected word and register without
+changing flags. Assert the implicit lock for both data transfers.

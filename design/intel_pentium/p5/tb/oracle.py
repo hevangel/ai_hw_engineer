@@ -278,7 +278,7 @@ if len(sys.argv) == 4:
     image = Path(sys.argv[3]).read_bytes()
     if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
         sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-    generate(bios, "disk", 0, 0x5e32, vga, Drive(image))
+    generate(bios, "disk", 0, 0x9f304, vga, Drive(image))
     sys.exit(0)
 for name, response in (("cold", 0), ("warm", 13)):
     generate(bios, name, response, 0xf0c47, vga)
@@ -695,3 +695,10 @@ fixture[0x107:0x107+len(code)] = code
 generate(bytes(fixture), "es_zero", 0, 0xf0107 + len(code) - 3)
 with Path("work/es_zero.mem").open("a") as stream:
     stream.write("5 0 1300 2 0\n")
+
+code = bytes.fromhex("""
+    b8 00 01 8e c0 bb 00 03 b9 34 12 26 c7 47 01 78 56
+    f9 26 87 4f 01 26 8b 57 01 f4
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "file_close", 0, 0xf0107 + len(code) - 1)

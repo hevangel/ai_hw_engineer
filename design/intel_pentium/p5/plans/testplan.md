@@ -272,3 +272,6 @@ register and memory AND. Check the root directory transfer and DOS open.
 Compare CONFIG.SYS data with the external disk at cluster 0C7Ah.
 Check both borrow inputs, ES addressing, carry propagation, unsigned
 division and a faulting ES divisor with a single accepted read.
+
+Check the lock and both exchanged values for an unaligned ES word
+with distinct DS and ES. Verify close and file table release.

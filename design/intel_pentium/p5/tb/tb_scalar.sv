@@ -39,7 +39,7 @@ module tb_scalar;
             23'h3, 23'h4, 23'h6, [23'h8:23'hb], [23'hf:23'h11], 23'h14,
             [23'h17:23'h1d], [23'h1f:23'h24], 23'h28, [23'h2c:23'h38],
             [23'h3a:23'h3c], [23'h3e:23'h41], [23'h43:23'h4c],
-            [23'h4f2:23'h4f7]
+            [23'h4f2:23'h4f7], 23'h4f9, 23'h4fa
         };
     endfunction
 
@@ -147,6 +147,7 @@ module tb_scalar;
                     data_in[8*i +: 8] = addr[31:16] == 16'hffff ? rom[{addr[15:3],i[2:0]}] : ram[{addr[19:3],i[2:0]}];
                 brdy_n = cycles % 3 == 0;
                 if (mem_lock != (mem_valid && (op == 8'h87 ||
+                    (op == 8'h26 && ram[pc[19:0]+1] == 8'h87) ||
                     ((op == 8'h36 || op == 8'h26) && ram[pc[19:0]+1] == 8'h86))))
                     $fatal(1,"XCHG lock at %h",pc);
                 if (mem_valid) begin
@@ -238,7 +239,7 @@ module tb_scalar;
             if (n == count) begin
                 if (disk) begin
                     if (identifies != 1 || reads != 31 || pio_words != 237*256 ||
-                        ata_command != 0 || bio_entries != 2 || cs != 16'h23a || ip != 16'h3a92)
+                        ata_command != 0 || bio_entries != 2 || cs != 16'h9dc4 || ip != 16'h16c4)
                         $fatal(1,"incomplete DOS dispatch");
                     if (block_requests != 5 || ram32('h9802) != 'h02030200 ||
                         ram32('h980b) != 'h28a60073 || ram['h980f] != 41 ||
@@ -463,6 +464,12 @@ module tb_scalar;
             end
             if (disk && pc == 'h9ee45 && (gpr[15:8] != 'h3e || gpr[63:48] != 3))
                 $fatal(1,"CONFIG.SYS close request");
+            if (disk && pc == 'h9ee47 && (flags[0] || ram['h9db5b] != 'hff ||
+                {ram['h2474],ram['h2473]} != 0)) $fatal(1,"CONFIG.SYS close result");
+            if (disk && pc == 'h9f55b && (ram32('h9e48f) != 10 ||
+                ram32('h9db10) != 'h00303346 || ram32('h9db15) != 'h00303842 ||
+                ram['h9db14] != 10 || ram['h9db19] != 10))
+                $fatal(1,"CONFIG.SYS FILES and BUFFERS tokens");
             if (disk && pc == 'h161c) begin
                 if (resident_reads == 4 && (gpr[63:0] != 64'h00100280bd0f0201 || es != 'h95b))
                     $fatal(1,"expected CONFIG.SYS from CHS 189/2/15");
@@ -713,10 +720,10 @@ module tb_scalar;
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
     endtask
     initial begin
-        string cases [49];
+        string cases [50];
         cases = '{"cold", "warm", "directed", "stack", "address", "conditions",
                   "arithmetic", "frames", "palette", "font", "scan", "probe",
-                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "handles", "directories", "far_call", "exchange", "allocate", "drive", "file_slot", "media", "buffer", "bpb", "pathname", "dispatch", "compare_words", "root", "file_read", "es_zero", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
+                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "handles", "directories", "far_call", "exchange", "allocate", "drive", "file_slot", "media", "buffer", "bpb", "pathname", "dispatch", "compare_words", "root", "file_read", "file_close", "es_zero", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
                   "byte_zero", "byte_overflow", "divide_zero", "divide_overflow"};
         if ($value$plusargs("disk=%s",disk_path)) run("disk",0);
         else foreach (cases[i]) run(cases[i], cases[i] == "warm" ? 8'd13 : 8'd0);
