@@ -154,7 +154,9 @@ module p5_scalar (
     assign ds_stop = cr0[0] && ds_access && ds_last > {1'b0,ds_limit};
     // Intel 241430-004 CMP: check the entire word before accessing SS.
     // The supported stack descriptors have an inclusive FFFFh limit.
-    assign ss_cmp_stop = cr0[0] && ss_cmp_imm && offset == 16'hffff;
+    assign ss_cmp_stop = cr0[0] && offset == 16'hffff &&
+                         (ss_cmp_imm || (stack_ea && modrm[7:6] != 3 &&
+                          ((op == 8'h81 && src == 7) || (op == 8'h83 && src == 5))));
     logic [31:0] ds_base, ss_base, es_base, ds_cache, ss_cache, es_cache;
     logic ds_loaded, ss_loaded, es_loaded;
     assign ds_base = ds_loaded ? ds_cache : {12'b0,ds,4'b0};
@@ -399,7 +401,8 @@ module p5_scalar (
                          (op == 8'h83 && src == 0)));
     assign mode_stop = cr0[0] && !(op == 8'h87 || es_exchange || (op == 8'hf7 && operand[7:3] == 5'b11000) ||
                        op == 8'hfb || op == 8'h0e || (es_read && add_write && !es_add_imm) ||
-                       (op == 8'h81 && operand[7:3] == 5'b11111) || negate || (op == 8'h83 && operand[7:3] == 5'b11010) ||
+                       (op == 8'h81 && src == 7) || (op == 8'h83 && src == 5 && modrm[7:6] != 3) ||
+                       (es_read && operand[7:0] == 8'hf6 && segment_test) || negate || (op == 8'h83 && operand[7:3] == 5'b11010) ||
                        op == 8'h9c || op == 8'h9d || op == 8'he2 ||
                        add_mem || op == 8'h39 || op == 8'h2b || op == 8'h1b || sib_load || ss_movsd || wide_pop ||
                        (op == 8'h66 && operand[7:0] == 8'hc1) || staged_code || op == 8'hc8 || op == 8'hc9 ||
@@ -607,7 +610,8 @@ module p5_scalar (
     assign word_update = (op == 8'hff || ((code_load || es_read || ss_read) && operand[7:0] == 8'hff)) && modrm[7:6] != 3;
     assign inc_write = word_update && src == 0;
     assign dec_write = word_update && src == 1;
-    assign sub_word_write = dec_write || (op == 8'h29 && modrm[7:6] != 3) ||
+    assign sub_word_write = dec_write || (op == 8'h83 && src == 5 && modrm[7:6] != 3) ||
+                            (op == 8'h29 && modrm[7:6] != 3) ||
                             (code_load && operand[7:0] == 8'h29);
     assign es_adc = es_read && ((operand[7:0] == 8'h83 && src == 2) || operand[7:0] == 8'h11);
     assign es_add_imm = es_read && operand[7:0] == 8'h83 && (src == 0 || src == 2);
@@ -1500,7 +1504,7 @@ module p5_scalar (
                 end else if (sbb_imm || op == 8'h1d || op == 8'h1b || op == 8'h29 || op == 8'h2b || ((op == 8'h81 || op == 8'h83) && src == 5) || op == 8'h39 || op == 8'h2d || op == 8'h3b || op == 8'h3d || ((op == 8'h81 || op == 8'h83) && src == 7)) begin
                     if (sbb_imm || (op == 8'h29 && !sub_word_write)) gpr[dst*16 +: 16] <= difference[15:0];
                     if (op == 8'h1b || op == 8'h2b) gpr[src*16 +: 16] <= difference[15:0];
-                    if ((op == 8'h81 || op == 8'h83) && src == 5) gpr[dst*16 +: 16] <= difference[15:0];
+                    if ((op == 8'h81 || op == 8'h83) && src == 5 && !sub_word_write) gpr[dst*16 +: 16] <= difference[15:0];
                     if (op == 8'h1d || op == 8'h2d) gpr[15:0] <= difference[15:0];
                     {flags[11],flags[7],flags[6],flags[4],flags[2],flags[0]} <= word_cmp_flags;
                 end else begin

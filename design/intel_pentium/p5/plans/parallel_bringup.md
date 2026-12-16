@@ -1,7 +1,8 @@
 # Parallel DOS/16M work for issue #414
 
-Copy one block into each cloud session. Both tasks can start independently.
-The last tested RTL baseline is `5967ff1`. Astra owns shared disk replay.
+Sol delivered PR #460 and Luna delivered PR #462 against the P5 branch.
+The original prompts below document their scopes. See the [README](../README.md)
+for the standalone tests and interrupt trace command.
 
 ## Sol — protected-mode stack comparison
 
@@ -66,8 +67,8 @@ command Astra can use to reproduce the interrupt window.
 
 Maintain the scalar bench, default disk checkpoint and reports. Replay
 both changes, compare against the existing trace and advance the stop
-only after a verified RTL replay. The current baseline is 1,395,995
-retirements and 1,240,710 data transfers.
+only after a verified RTL replay. The current baseline is 1,396,659
+retirements and 1,241,451 data transfers.
 
 ## Completed
 

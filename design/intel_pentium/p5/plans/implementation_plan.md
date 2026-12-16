@@ -258,3 +258,5 @@ Share accessed-bit handling across validated data descriptor loads.
 Latch the interrupt or return selector and build its code base across stalled GDT reads. Commit CS with the frame and redirect.
 
 Reuse the paired word read/write path for 83 /0 and /2, selecting the immediate after the displacement.
+
+Use the existing effective address, comparison, paired subtraction and ES test paths for the protected descriptor scan. Check SS word bounds before a request.

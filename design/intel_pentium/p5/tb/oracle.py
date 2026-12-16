@@ -461,7 +461,9 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
 
         def code_bytes(uc, address, size, user):
             nonlocal instruction_bytes
-            if instruction_bytes is None:
+            # Invalid x86 opcodes can report a sentinel size in Unicorn.
+            # Let emu_start report the fault without allocating that buffer.
+            if instruction_bytes is None and 1 <= size <= 15:
                 instruction_bytes = bytes(uc.mem_read(address, size))
 
         interrupt_target_base = None
@@ -535,14 +537,18 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
             for reg, value in zip((x.UC_X86_REG_EAX, x.UC_X86_REG_EBX,
                                    x.UC_X86_REG_ECX, x.UC_X86_REG_EDX), values):
                 cpu.reg_write(reg, value)
-        if (opcode == 0xf3 and cpu.mem_read(pc+1, 1)[0] == 0x6d and
-                (not explore or capture_current_instruction)):
-            writes = current_accesses[instruction_access_start:]
-            assert len(writes) == 2 * len(events)
-            for probe, data, event in zip(writes[::2], writes[1::2], events):
-                assert probe == (*data[:4], 0) and data[0:2] == (n, 1)
-                assert data[3] == 2 and event == (1, 0x1f0, data[4], 2)
-            current_accesses[instruction_access_start:] = writes[1::2]
+        if opcode == 0xf3 and cpu.mem_read(pc+1, 1)[0] == 0x6d:
+            # Unicorn probes each destination before REP INSW writes it.
+            # Exclude probes even outside the captured window.
+            assert total_accesses - instruction_access_total_before == 2 * len(events)
+            total_accesses -= len(events)
+            if capture_current_instruction:
+                writes = current_accesses[instruction_access_start:]
+                assert len(writes) == 2 * len(events)
+                for probe, data, event in zip(writes[::2], writes[1::2], events):
+                    assert probe == (*data[:4], 0) and data[0:2] == (n, 1)
+                    assert data[3] == 2 and event == (1, 0x1f0, data[4], 2)
+                current_accesses[instruction_access_start:] = writes[1::2]
             events.clear()
         if ((opcode == 0x60 or
              (opcode == 0x66 and cpu.mem_read(pc+1, 1)[0] == 0x60)) and
@@ -821,7 +827,7 @@ def main(argv=None):
         image = Path(args.disk).read_bytes()
         if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
             sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-        stop = args.checkpoint if args.explore else 0x1951a
+        stop = args.checkpoint if args.explore else 0x19d7f
         summary = run_fixture(
             bios, "disk", 0, stop, vga, Drive(image),
             instruction_budget=args.budget, output_dir=output_dir,
@@ -996,7 +1002,7 @@ def main(argv=None):
         code = bytes.fromhex("bb 00 03 ba 01 00 c7 07") + bytes([value, 0, 0xf7, 0x37])
         fixture[0x107:0x107+len(code)] = code
         run_fixture(bytes(fixture), name, 0, 0xf0107 + len(code) - 2)
-        with Path(f"work/{name}.mem").open("a") as stream:
+        with (output_dir / f"{name}.mem").open("a") as stream:
             # Reset jump, MOV BX, MOV DX, MOV [BX].
             stream.write(f"4 0 300 2 {value:x}\n")
 
@@ -1248,7 +1254,7 @@ def main(argv=None):
     code = bytes.fromhex("b8 00 01 8e c0 bb 00 03 26 c7 07 00 00 26 f7 37")
     fixture[0x107:0x107+len(code)] = code
     run_fixture(bytes(fixture), "es_zero", 0, 0xf0107 + len(code) - 3)
-    with Path("work/es_zero.mem").open("a") as stream:
+    with (output_dir / "es_zero.mem").open("a") as stream:
         stream.write("5 0 1300 2 0\n")
 
     code = bytes.fromhex("""
@@ -1413,6 +1419,14 @@ def main(argv=None):
     """)
     fixture[0x107:0x107+len(code)] = code
     run_fixture(bytes(fixture), "word_carry", 0, 0xf0107 + len(code) - 1)
+
+    # BP-relative subtraction crosses the signed boundary in both directions.
+    code = bytes.fromhex("""
+        bd 0c 03 c7 46 f4 00 80 81 7e f4 80 00
+        83 6e f4 01 83 6e f4 ff 8b 46 f4 cc
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    run_fixture(bytes(fixture), "word_sub", 0, 0xf0107 + len(code) - 1)
 
 if __name__ == "__main__":
     main()

@@ -50,6 +50,10 @@ Run `python3 -m unittest discover -s tb -p test_protected_interrupt.py`
 to check the protected interrupt oracle without guest media. The scalar
 suite exercises an INT and IRETD round trip between two ring-zero
 16-bit code segments. The RTL requires pre-accessed code descriptors.
+Run `tb/run_protected_ss_cmp.sh` to check protected SS comparisons,
+AND AX,imm16 and precise stops. Run
+`python3 -m unittest discover -s tb -p test_oracle_window.py` to test
+the optional trace window without guest media.
 The generated ROM images and traces stay under ignored `work/`.
 
 ### Optional VGA ROM probe
@@ -128,9 +132,27 @@ bit for selector 0060h. The extender shifts a stack argument, loads the
 new local descriptor table at 00100010h and clears 767 bytes there.
 The SAR DX,1 and RCR AX,1 loop runs, and the extender loads ES
 from the relocated GDT in extended memory. The extender updates a
-32-bit value with ADD and ADC. Execution stops in protected mode
-at 0018:126A before CMP word SS:[BX+2],0.
+32-bit value with ADD and ADC, compares a stack argument and scans
+descriptors. Execution stops in protected mode at 0018:1ACF before
+PUSH word ES:[BX].
 Gameplay and an interactive DOS prompt remain unverified.
 
 The disk image is external. Generated traces and memory logs can contain disk bytes
 and stay under ignored `work/`.
+
+### Inspect a reference trace window
+
+Use the external ROMs and disk above to inspect the DOS/16M INT 21h.
+This runs Unicorn independently of the RTL and bypasses the usual
+disk checkpoint. Indices start at zero and each REP counts once.
+
+```sh
+python3 tb/oracle.py "$P5_BIOS" "$P5_VGA_ROM" "$P5_DISK" --explore \
+  --budget 1501870 --window-start 1501866 --window-count 4 \
+  --output-dir work/int21
+```
+
+Inspect `work/int21/disk.window.jsonl` for the four instructions and
+`disk.status.json` in the same directory for the stop reason. The
+expected result is budget exhaustion after entering 0070:0C9E. To
+stop before a particular physical PC, add `--checkpoint 0x22c6e`.

@@ -75,6 +75,20 @@ def read_window(directory, name="synthetic"):
 
 
 class OracleWindowTests(unittest.TestCase):
+    def test_rep_insw_counts_only_committed_words(self):
+        # Two reads from the unpopulated ATA port. Unicorn probes each
+        # destination before writing it, but only the write is a transfer.
+        rom = synthetic_rom(bytes.fromhex("ba f0 01 b9 02 00 f3 6d 90 cc"))
+        with tempfile.TemporaryDirectory() as directory:
+            generate(rom, "synthetic", 0, 0xf0109, output_dir=directory)
+            rows = (Path(directory) / "synthetic.trace").read_text().splitlines()
+            self.assertEqual(len((Path(directory) / "synthetic.mem").read_text().splitlines()), 2)
+            self.assertEqual([int(row.split()[13], 16) for row in rows[-2:]], [2, 2])
+            for start in (3, 4):
+                result = generate(rom, "synthetic", 0, 0xf0109, output_dir=directory,
+                                  explore=True, trace_window=(start, 1))
+                self.assertEqual(result["data_accesses_seen"], 2)
+
     def run_exploration(self, code, *, budget, window, stop=None):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

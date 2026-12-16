@@ -612,3 +612,10 @@ For 83 /0 and /2 on a word memory operand in real mode, sign-extend
 the immediate byte, read the word, then write its sum. ADC consumes
 the original CF. Commit arithmetic flags with the write and preserve
 the addressing registers. See Intel 241430-004 ADD and ADC.
+
+In protected mode support SS override CMP m16,imm8, CMP m16,imm16,
+SUB m16,imm8, ES override TEST m8,imm8 and AND AX,imm16 in the
+existing 16-bit addressing subset. Check both bytes of a stack word
+before starting a transfer. Sign-extend the SUB immediate and update
+arithmetic flags on write completion. See Intel 241430-004 CMP, SUB,
+TEST and AND.
