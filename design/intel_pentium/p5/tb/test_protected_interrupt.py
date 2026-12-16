@@ -22,6 +22,7 @@ from unicorn import x86_const as x
 
 from oracle import (ProtectedInterruptFault, UnsupportedPrivilegeTransition,
                     UnsupportedProtectedInterrupt, _gdt_segment_descriptor,
+                    _register_snapshot, _window_record,
                     protected_interrupt_entry)
 
 
@@ -34,7 +35,7 @@ GATE_ADDRESS = IDT_BASE + VECTOR * 8
 CURRENT_CS = 0x18
 STACK_SS = 0x10
 TARGET_CS = 0x70
-CURRENT_BASE = 0x10000
+CURRENT_BASE = 0x1a2c0
 STACK_BASE = 0x20000
 TARGET_BASE = 0x30000
 TARGET_IP = 0x0c9e
@@ -80,14 +81,14 @@ def machine(cpl=0, target_access=0x9b, target_limit=0xffff,
     cpu.mem_write(GDT_BASE, bytes(gdt))
     cpu.mem_write(IDT_BASE, bytes(IDT_LIMIT + 1))
     cpu.mem_write(GATE_ADDRESS, gate(access=0xee if cpl == 3 else 0x8e))
-    cpu.mem_write(CURRENT_BASE + 0x20,
+    cpu.mem_write(CURRENT_BASE + 0x2722,
                   bytes.fromhex("b8 10 00 8e d0 bc 00 12 cd 21"))
     cpu.mem_write(TARGET_BASE + TARGET_IP, bytes.fromhex("66 cf"))
     cpu.reg_write(x.UC_X86_REG_GDTR, (0, GDT_BASE, GDT_LIMIT, 0))
     cpu.reg_write(x.UC_X86_REG_IDTR, (0, IDT_BASE, IDT_LIMIT, 0))
     cpu.reg_write(x.UC_X86_REG_CR0, 1)
     cpu.reg_write(x.UC_X86_REG_CS, CURRENT_CS | cpl)
-    cpu.reg_write(x.UC_X86_REG_IP, 0x20)
+    cpu.reg_write(x.UC_X86_REG_IP, 0x2722)
     cpu.reg_write(x.UC_X86_REG_SS, STACK_SS | cpl)
     cpu.reg_write(x.UC_X86_REG_SP, INITIAL_SP)
     cpu.reg_write(x.UC_X86_REG_EFLAGS, 2)
@@ -113,6 +114,7 @@ class ProtectedInterruptTests(unittest.TestCase):
         step(cpu)
         step(cpu)
         step(cpu)
+        self.assertEqual(cpu.reg_read(x.UC_X86_REG_IP), 0x272a)
         cached_ss = _gdt_segment_descriptor(cpu, STACK_SS)
         # A loaded SS keeps its cached base even if the backing GDT entry moves.
         cpu.mem_write(GDT_BASE + STACK_SS, segment(0x50000, 0x93))
@@ -120,6 +122,7 @@ class ProtectedInterruptTests(unittest.TestCase):
         cpu.reg_write(x.UC_X86_REG_EFLAGS, 0x00010202)
 
         transactions = []
+        before_registers = _register_snapshot(cpu)
         observed = []
         target_bases = []
 
@@ -134,10 +137,23 @@ class ProtectedInterruptTests(unittest.TestCase):
         cpu.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, memory)
         cpu.hook_add(UC_HOOK_INTR, interrupt)
         step(cpu)  # INT 21h, delegated by Unicorn to the reference hook.
+        # This synthetic row validates formatting and architectural state;
+        # it does not represent the DOS/Doom retirement count.
+        window_row = _window_record(
+            7, CURRENT_BASE + 0x272a, b"\xcd\x21",
+            before_registers, _register_snapshot(cpu), transactions)
 
         self.assertEqual(target_bases, [TARGET_BASE])
         self.assertEqual(cpu.reg_read(x.UC_X86_REG_CS), TARGET_CS)
         self.assertEqual(cpu.reg_read(x.UC_X86_REG_IP), TARGET_IP)
+        self.assertEqual(window_row["retirement_index"], 7)
+        self.assertEqual(window_row["cs_ip"], "0018:272a")
+        self.assertEqual(window_row["physical_pc"], "0x0001c9ea")
+        self.assertEqual(window_row["instruction_bytes"], "cd21")
+        self.assertEqual(window_row["registers_after"]["cs"], "0x00000070")
+        self.assertEqual(window_row["registers_after"]["eip"], "0x00000c9e")
+        self.assertEqual([access["value"] for access in window_row["data_accesses"][-3:]],
+                         ["0x00000202", "0x00000018", "0x0000272c"])
         self.assertEqual(cpu.reg_read(x.UC_X86_REG_SP), INITIAL_SP - 12)
         self.assertEqual(cpu.reg_read(x.UC_X86_REG_EFLAGS) & 0x14300, 0)
         self.assertEqual(cpu.reg_read(x.UC_X86_REG_EFLAGS) & 0x200, 0)
@@ -145,7 +161,7 @@ class ProtectedInterruptTests(unittest.TestCase):
         frame_address = STACK_BASE + INITIAL_SP - 12
         self.assertEqual(
             cpu.mem_read(frame_address, 12),
-            (0x2a).to_bytes(4, "little") +
+            (0x272c).to_bytes(4, "little") +
             CURRENT_CS.to_bytes(4, "little") +
             (0x202).to_bytes(4, "little"))
 
@@ -161,7 +177,7 @@ class ProtectedInterruptTests(unittest.TestCase):
              int.from_bytes(target_desc[4:], "little")),
             (7, 1, STACK_BASE + INITIAL_SP - 4, 4, 0x202),
             (7, 1, STACK_BASE + INITIAL_SP - 8, 4, CURRENT_CS),
-            (7, 1, frame_address, 4, 0x2a),
+            (7, 1, frame_address, 4, 0x272c),
         ]
         self.assertEqual(transactions, expected)
         self.assertFalse(any(access == UC_MEM_WRITE and
@@ -170,7 +186,7 @@ class ProtectedInterruptTests(unittest.TestCase):
 
         step(cpu)  # 66 CF is IRETD in the 16-bit target code segment.
         self.assertEqual(cpu.reg_read(x.UC_X86_REG_CS), CURRENT_CS)
-        self.assertEqual(cpu.reg_read(x.UC_X86_REG_IP), 0x2a)
+        self.assertEqual(cpu.reg_read(x.UC_X86_REG_IP), 0x272c)
         self.assertEqual(cpu.reg_read(x.UC_X86_REG_SP), INITIAL_SP)
         self.assertEqual(cpu.reg_read(x.UC_X86_REG_EFLAGS) & 0x202, 0x202)
         self.assertEqual(
