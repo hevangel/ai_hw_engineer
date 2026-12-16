@@ -124,7 +124,10 @@ module p5_scalar (
     logic [7:0] byte_a, byte_b;
     logic [6:0] add_index;
     logic byte_load, code_load, code_jump, code_far_jump, string_copy, add_mem;
-    logic [15:0] rotated_word;
+    logic [15:0] word_input, rotated_word;
+    logic [16:0] carry_ring, rotated_carry;
+    logic [4:0] carry_count, carry_right_count;
+    logic word_group, memory_shl;
     logic [3:0] rotate_count;
     logic [4:0] word_count;
     logic [7:0] byte_inc, modrm;
@@ -262,7 +265,7 @@ module p5_scalar (
     // ASSUMPTION: single bus master. Preserve all other descriptor bits
     // while setting A, and hold the high dword address through writeback.
     assign descriptor_high = access_pending ? updated_high : mem_in;
-    assign set_accessed = data_pointer && descriptor_read && second && !access_pending &&
+    assign set_accessed = (staged_selector || protected_load) && descriptor_read && second && !access_pending &&
                           mem_ready && !bad_descriptor && !mem_in[8];
     always_ff @(posedge clk) begin
         if (!rst_n || retire) access_pending <= 0;
@@ -276,10 +279,10 @@ module p5_scalar (
                              descriptor_high[23:16] == 8'h8f && descriptor_low[15:0] == 16'hffff;
     assign bad_descriptor = valid && descriptor_read && second && mem_ready &&
                             (lar ? descriptor_high[14:12] != 3'b001 :
-                             (descriptor_high[23:16] != 0 && !flat_descriptor) || (!lldt && !staged_selector && !(protected_load && src == 3) && descriptor_low[15:0] != 16'hffff) ||
+                             (descriptor_high[23:16] != 0 && !flat_descriptor) || (!lldt && !staged_selector && !(protected_load && (src == 0 || src == 3)) && descriptor_low[15:0] != 16'hffff) ||
                              (lldt ? descriptor_high[15:8] != 8'h82 :
                               (protected_load || staged_selector) ? (descriptor_high[15:8] != 8'h93 &&
-                               !(data_pointer && descriptor_high[15:8] == 8'h92)) :
+                               descriptor_high[15:8] != 8'h92) :
                               (descriptor_high[15:8] & 8'hfd) != 8'h99));
     assign descriptor_base = {descriptor_high[31:24],descriptor_high[7:0],descriptor_low[31:16]};
     // Intel 241430-004 INT (same privilege) and PUSHAD.
@@ -397,11 +400,11 @@ module p5_scalar (
                        staged_selector || op[7:3] == 5'b01011 ||
                        op == 8'h24 || op == 8'h3c || op == 8'hf8 || op == 8'hf9 || op == 8'he3 ||
                        (es_read && (operand[7:1] == 7'h45 || segment_cmp)) ||
-                       (op == 8'hc1 && operand[7:6] == 3) || address32 || bt || op[7:4] == 7 || op == 8'h6a ||
+                       (word_group && modrm[7:6] == 3) || address32 || bt || op[7:4] == 7 || op == 8'h6a ||
                        (op == 8'h66 && operand[15:0] == 16'hb70f) ||
                        op == 8'he8 || op == 8'hfc || (code_load && operand[7:0] == 8'h8b) ||
                        (operand[7:6] == 3 && (op == 8'h32 || op == 8'h33 ||
-                        op == 8'h84 || op == 8'h3a || op == 8'hd1)) ||
+                        op == 8'h84 || op == 8'h3a)) ||
                        op == 8'h3b || op[7:2] == 6'b100010 || op[7:4] == 4 ||
                        (op == 8'h83 && operand[7:3] == 5'b11100) ||
                        (op == 8'hf6 && src == 0) ||
@@ -681,16 +684,23 @@ module p5_scalar (
     assign byte_product = gpr[7:0] * gpr[byte_index +: 8];
     assign byte_count = op == 8'hd2 ? cx[4:0] : op == 8'hd0 ? 5'd1 : operand[12:8];
     assign right_shift = {gpr[byte_index +: 8], 1'b0} >> byte_count;
-    logic memory_shl;
+    assign word_group = op == 8'hc1 || op == 8'hd1 || op == 8'hd3;
     assign memory_shl = op == 8'hc1 && modrm[7:6] != 3;
     assign word_count = op == 8'hd1 ? 5'd1 : op == 8'hd3 ? cx[4:0] : test_imm8[4:0];
+    assign word_input = memory_shl ? saved_word : gpr[dst*16 +: 16];
     assign rotate_count = src == 1 ? -word_count[3:0] : word_count[3:0];
-    assign rotated_word = (gpr[dst*16 +: 16] << rotate_count) |
-                          (gpr[dst*16 +: 16] >> (5'd16 - {1'b0,rotate_count}));
-    assign word_right = src == 7 ? $unsigned($signed({gpr[dst*16 +: 16],1'b0}) >>> word_count) :
-                        {gpr[dst*16 +: 16], 1'b0} >> word_count;
+    assign rotated_word = (word_input << rotate_count) |
+                          (word_input >> (5'd16 - {1'b0,rotate_count}));
+    // RCL/RCR rotate the operand and CF as a 17-bit quantity.
+    assign carry_ring = {flags[0], word_input};
+    assign carry_count = word_count >= 17 ? word_count - 5'd17 : word_count;
+    assign carry_right_count = src == 3 ? carry_count : 5'd17 - carry_count;
+    assign rotated_carry = (carry_ring >> carry_right_count) |
+                           (carry_ring << (5'd17 - carry_right_count));
+    assign word_right = src == 7 ? $unsigned($signed({word_input, 1'b0}) >>> word_count) :
+                        {word_input, 1'b0} >> word_count;
     assign shifted_word = src[0] ? word_right[16:1] : left_shift[15:0];
-    assign left_shift = {1'b0, memory_shl ? saved_word : gpr[dst*16 +: 16]} << word_count;
+    assign left_shift = {1'b0, word_input} << word_count;
     // ASSUMPTION: combinational products, pending pipeline timing.
     assign product = {gpr_hi[15:0], gpr[15:0]} * wide_dst;
     assign signed_product = $signed(wide_dst) * $signed(operand[23:16]);
@@ -1438,12 +1448,16 @@ module p5_scalar (
                             flags[11] <= rotated_word[15] ^ (src == 1 ? rotated_word[14] : rotated_word[0]);
                     end
                 end else if (src == 2 || src == 3) begin
-                    gpr[dst*16 +: 16] <= src == 2 ? {add_lhs[14:0],flags[0]} : {flags[0],add_lhs[15:1]};
-                    flags[0] <= src == 2 ? add_lhs[15] : add_lhs[0];
-                    flags[11] <= add_lhs[15] ^ (src == 2 ? add_lhs[14] : flags[0]);
+                    if (carry_count != 0) begin
+                        gpr[dst*16 +: 16] <= rotated_carry[15:0];
+                        flags[0] <= rotated_carry[16];
+                        if (word_count == 1)
+                            flags[11] <= rotated_carry[15] ^ (src == 2 ? rotated_carry[16] : rotated_carry[14]);
+                    end
                 end else if (word_count != 0) begin
                     if (!memory_shl) gpr[dst*16 +: 16] <= shifted_word;
-                    flags[11] <= src == 7 ? 1'b0 : src == 5 ? add_lhs[15] : left_shift[16] ^ left_shift[15];
+                    if (word_count == 1)
+                        flags[11] <= src == 7 ? 1'b0 : src == 5 ? word_input[15] : left_shift[16] ^ left_shift[15];
                     flags[7] <= shifted_word[15];
                     flags[6] <= shifted_word == 0;
                     flags[2] <= ~^shifted_word[7:0];

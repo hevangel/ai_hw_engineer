@@ -328,3 +328,4 @@ Check ROR by 1, 4, 16 and 32, preserving defined flags. Compare both protected e
 Reject a far pointer crossing the DS limit and an overflowing 32-bit MOVSD destination before any bus transfer.
 Check displacement and immediate decoding separately, including BP-relative and direct SHL, and negative SAR results against Unicorn.
 Validate the extender clearing 767 bytes at 00100010h and the earlier shift and descriptor state before that selector is reused.
+Run the SAR DX,1 and RCR AX,1 loop and verify the first POP ES from the relocated GDT writes 9310h over 9210h.

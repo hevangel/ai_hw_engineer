@@ -593,3 +593,9 @@ SAR, SHL and SHR.
 Permit protected ES-relative MOV word loads, immediate byte comparisons
 and REP STOSB/STOSW. Check each destination element against the cached
 ES limit before issue. A zero count must perform no memory accesses.
+
+For supported ring-zero writable data segments, POP and MOV segment
+loads must set the accessed bit using the same checked high-dword
+writeback as LES/LDS. Commit the selector and POP stack advance only
+after the write succeeds. See Intel 241430-004 segment descriptors.
+MOV ES,r16 accepts the same reduced writable segment limits as POP ES.

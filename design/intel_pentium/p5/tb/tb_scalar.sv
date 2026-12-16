@@ -46,8 +46,8 @@ module tb_scalar;
             [23'h17:23'h1e], [23'h1f:23'h24], 23'h28, 23'h29, [23'h2c:23'h38],
             [23'h3a:23'h3c], [23'h3e:23'h42], [23'h43:23'h4c],
             [23'ha8:23'haa], [23'hae:23'hb1], 23'hb5, 23'hba, [23'hc2:23'hc5], [23'hc7:23'hcb],
-            [23'hcd:23'hd9], [23'hdc:23'he0], [23'he8:23'hf4],
-            [23'hf7:23'hf9], 23'h111, 23'h11f, 23'h122, 23'h123, 23'h129, 23'h12a,
+            [23'hcd:23'he0], [23'he8:23'hf4],
+            [23'hf7:23'hf9], 23'hfc, 23'h111, 23'h11f, 23'h122, 23'h123, 23'h129, 23'h12a,
             [23'h4d7:23'h4dd],
             [23'h4e3:23'h4e6], [23'h4e9:23'h4ec], [23'h4f0:23'h4fc]
         };
@@ -86,6 +86,7 @@ module tb_scalar;
         integer resident_reads, device_requests, block_requests, name_checks;
         logic [15:0] device_sp, dpmi_sp;
         int dpmi_returns;
+        logic [31:0] expected_gdt;
         bit memory_reported, top_read, allocation_seen, clear_seen;
         integer rtc_writes, mbr_checks, partition_slots;
         logic [7:0] diskette_table [11];
@@ -96,6 +97,7 @@ module tb_scalar;
         logic [15:0] ide_ports [4];
         dpmi_sp = 0;
         dpmi_returns = 0;
+        expected_gdt = 'h167f0;
         allocation_seen = 0;
         clear_seen = 0;
         memory_reported = 0;
@@ -338,7 +340,13 @@ module tb_scalar;
                     if (ram['h100010+i] != 0) $fatal(1,"extended clear byte %d",i);
                 clear_seen = 1;
             end
-            // Selector 0068h now describes the new LDT in extended memory.
+            // Snapshot LGDT's base operand before the extender reuses the
+            // pseudo-descriptor for another table. Both tables have limit 02FFh.
+            if (disk && allocation_seen && pc == 'h185cf) begin
+                expected_gdt = ram32('h168a6);
+                if (!(expected_gdt inside {'h167f0,'h100010}))
+                    $fatal(1,"unexpected GDT location");
+            end
             if (disk && pc == 'h1ab2f && cs == 'h18) begin
                 if (fs_base != 'h15f30 || gs_base != 'h15f30)
                     $fatal(1,"protected FS/GS reload");
@@ -349,7 +357,7 @@ module tb_scalar;
                         $fatal(1,"invalid handler entry %d",i);
                 end
                 if (ldtr != 'h68 || ldtr_base != (allocation_seen ? 'h100010 : 0) || ldtr_limit != (allocation_seen ? 'h2ff : 'hffff) ||
-                    cr0 != 'h60000011 || gdtr_base != 'h167f0 || gdtr_limit != 'h2ff ||
+                    cr0 != 'h60000011 || gdtr_base != expected_gdt || gdtr_limit != 'h2ff ||
                     idtr_base != 'h15ff0 || idtr_limit != 'h7ff)
                     $fatal(1,"protected-mode transition %d GDT %h/%h LDT %h/%h",n,gdtr_base,gdtr_limit,ldtr_base,ldtr_limit);
             end

@@ -229,19 +229,15 @@ module p5_decode (
                     default: length = 5;
                 endcase
             end
-            8'hd3, 8'hd1: begin
-                length = 2;
-                known = operand[7:4] == 4'b1110 ||
-                        (op == 8'hd3 && operand[7:3] == 5'b11000) ||
-                        (op == 8'hd1 && operand[7:4] == 4'b1101);
-            end
-            8'hc1: begin
-                length = 3;
-                known = operand[7:4] == 4'b1110 || operand[7:3] == 5'b11001 ||
-                        operand[7:3] == 5'b11111 || operand[5:3] == 4;
-                if (operand[7:6] != 3)
+            8'hc1, 8'hd1, 8'hd3: begin
+                // Intel 241430-004, ch. 25: word register shifts and rotates.
+                length = op == 8'hc1 ? 3 : 2;
+                known = operand[7:6] == 3 && operand[5:3] != 6;
+                if (op == 8'hc1 && operand[7:6] != 3) begin
+                    known = operand[5:3] == 4;
                     length = operand[7:6] == 1 ? 4 :
                              operand[7:6] == 0 && operand[2:0] != 6 ? 3 : 5;
+                end
             end
             8'hc7: begin
                 known = operand[5:3] == 0 && operand[7:6] != 3;
