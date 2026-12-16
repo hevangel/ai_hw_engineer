@@ -1,21 +1,42 @@
 """Generate independent 16-bit retirement traces, including the next opcode."""
+import argparse
 import hashlib
+import json
 from pathlib import Path
 import sys
 
-from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_INSN, UC_HOOK_INTR, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ, UC_MEM_WRITE
+from unicorn import (Uc, UcError, UC_ARCH_X86, UC_MODE_16, UC_HOOK_CODE,
+                     UC_HOOK_INSN, UC_HOOK_INTR, UC_HOOK_MEM_READ,
+                     UC_HOOK_MEM_WRITE, UC_MEM_READ, UC_MEM_WRITE)
 from unicorn import x86_const as x
 
 ROM_HASH = "ea664bfc414327ee0eff5b62484804774ccf95ddebf87c1e982d3d63aceeef62"
+DEFAULT_INSTRUCTION_BUDGET = 1_500_000
 REGS = [x.UC_X86_REG_EAX, x.UC_X86_REG_ECX, x.UC_X86_REG_EDX, x.UC_X86_REG_EBX,
         x.UC_X86_REG_ESP, x.UC_X86_REG_EBP, x.UC_X86_REG_ESI, x.UC_X86_REG_EDI]
+REGISTER_NAMES = (
+    "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi",
+    "eip", "eflags", "cs", "ss", "ds", "es", "fs", "gs",
+)
+REGISTER_IDS = (
+    x.UC_X86_REG_EAX, x.UC_X86_REG_ECX, x.UC_X86_REG_EDX,
+    x.UC_X86_REG_EBX, x.UC_X86_REG_ESP, x.UC_X86_REG_EBP,
+    x.UC_X86_REG_ESI, x.UC_X86_REG_EDI, x.UC_X86_REG_EIP,
+    x.UC_X86_REG_EFLAGS, x.UC_X86_REG_CS, x.UC_X86_REG_SS,
+    x.UC_X86_REG_DS, x.UC_X86_REG_ES, x.UC_X86_REG_FS,
+    x.UC_X86_REG_GS,
+)
 
 
 class ProtectedInterruptFault(RuntimeError):
     """The modeled INT has an architectural fault the oracle does not deliver."""
 
 
-class UnsupportedProtectedInterrupt(RuntimeError):
+class UnsupportedReferenceOperation(RuntimeError):
+    """The current guest operation is outside the reference model."""
+
+
+class UnsupportedProtectedInterrupt(UnsupportedReferenceOperation):
     """The descriptor is valid, but its interrupt path is outside this oracle."""
 
 
@@ -65,6 +86,32 @@ def _instruction_loads_ss(uc, pc):
     if opcode == 0x0f and offset + 1 < len(data):  # LSS r16,m16:16
         return data[offset + 1] == 0xb2
     return False
+
+
+def _register_snapshot(uc):
+    """Return named full-width register locations for a trace-window row."""
+    return {name: uc.reg_read(register) for name, register in
+            zip(REGISTER_NAMES, REGISTER_IDS)}
+
+
+def _window_record(index, pc, instruction_bytes, before, after, accesses):
+    """Format one bounded diagnostic row without changing the legacy trace."""
+    cs = before["cs"]
+    ip = before["eip"] & 0xffff
+    return {
+        "retirement_index": index,
+        "cs_ip": f"{cs:04x}:{ip:04x}",
+        "physical_pc": f"0x{pc:08x}",
+        "instruction_bytes": instruction_bytes.hex(),
+        "registers_before": {key: f"0x{value:08x}" for key, value in before.items()},
+        "registers_after": {key: f"0x{value:08x}" for key, value in after.items()},
+        "data_accesses": [
+            {"order": order, "kind": "write" if write else "read",
+             "address": f"0x{address:08x}", "size": size,
+             "value": f"0x{value & ((1 << (size * 8)) - 1):0{size * 2}x}"}
+            for order, (_, write, address, size, value) in enumerate(accesses)
+        ],
+    }
 
 
 def protected_interrupt_entry(uc, vector, transactions, instruction_index,
@@ -211,9 +258,35 @@ def protected_interrupt_entry(uc, vector, transactions, instruction_index,
     return target["base"]
 
 
-def generate(rom, name, response, stop, vga=None, drive=None):
+def generate(rom, name, response, stop, vga=None, drive=None, *,
+             instruction_budget=DEFAULT_INSTRUCTION_BUDGET,
+             output_dir=Path("work"), trace_window=None, explore=False):
+    """Run one BIOS fixture, optionally emitting a bounded diagnostic window.
+
+    A retirement index is zero-based: index 0 is the first executed opcode.
+    REP iterations keep the legacy one-row grouping and count as one index.
+    In exploration mode the full trace and memory log are not retained; only
+    rows in [window_start, window_start + window_count) are written to JSONL.
+    """
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    if instruction_budget <= 0:
+        raise ValueError("instruction_budget must be positive")
+    if explore and trace_window is None:
+        raise ValueError("exploration requires a bounded trace_window")
+    if trace_window is not None:
+        window_start, window_count = trace_window
+        if window_start < 0 or window_count <= 0:
+            raise ValueError("trace_window requires start >= 0 and count > 0")
+        window_end = window_start + window_count
+        window_file = (output_dir / f"{name}.window.jsonl").open("w")
+    else:
+        window_start = window_end = 0
+        window_file = None
+
     cpu = Uc(UC_ARCH_X86, UC_MODE_16)
-    cpu.mem_map(0, 0x1000000 if drive else 0x110000)
+    mapped_size = 0x1000000 if drive else 0x110000
+    cpu.mem_map(0, mapped_size)
     cpu.mem_write(0xf0000, rom)
     if vga:
         cpu.mem_write(0xc0000, vga)
@@ -266,27 +339,40 @@ def generate(rom, name, response, stop, vga=None, drive=None):
 
     cpu.hook_add(UC_HOOK_INSN, port_in, None, 1, 0, x.UC_X86_INS_IN)
     transactions = []
+    current_accesses = []
+    current_instruction_index = 0
+    capture_current_instruction = True
+    total_accesses = 0
     protected_ss_cache = None
     interrupt_target_base = None
     memory_recording = True
 
     def memory(uc, access, address, size, value, user):
+        nonlocal total_accesses
         if not memory_recording:
             return
         write = access == UC_MEM_WRITE
         if not write:
             value = int.from_bytes(uc.mem_read(address, size), "little")
-        transactions.append((len(rows), int(write), address, size, value))
+        total_accesses += 1
+        if not explore or capture_current_instruction:
+            current_accesses.append((current_instruction_index, int(write),
+                                     address, size, value))
 
     def interrupt(uc, vector, user):
-        nonlocal interrupt_target_base, memory_recording
+        nonlocal interrupt_target_base, memory_recording, total_accesses
         if uc.reg_read(x.UC_X86_REG_CR0) & 1:
             # Unicorn delegates protected INT entry to the caller.
             memory_recording = False
+            before = len(current_accesses)
             try:
                 interrupt_target_base = protected_interrupt_entry(
-                    uc, vector, transactions, len(rows), protected_ss_cache)
+                    uc, vector, current_accesses, current_instruction_index,
+                    protected_ss_cache)
             finally:
+                # protected_interrupt_entry uses Unicorn API memory access,
+                # which bypasses the normal memory hook by design.
+                total_accesses += len(current_accesses) - before
                 memory_recording = True
             return
         # Unicorn delegates INT entry. Intel 241430-004 ch. 25,
@@ -297,13 +383,15 @@ def generate(rom, name, response, stop, vga=None, drive=None):
         for word in (flags & 0xffff, uc.reg_read(x.UC_X86_REG_CS), uc.reg_read(x.UC_X86_REG_IP)):
             sp = (sp - 2) & 0xffff
             uc.mem_write(base+sp, word.to_bytes(2, "little"))
-            transactions.append((len(rows), 1, base+sp, 2, word))
+            current_accesses.append((current_instruction_index, 1, base+sp, 2, word))
+            total_accesses += 1
         uc.reg_write(x.UC_X86_REG_SP, sp)
         uc.reg_write(x.UC_X86_REG_EFLAGS, flags & ~0x40300)
         entry = vector * 4
         for reg in (x.UC_X86_REG_IP, x.UC_X86_REG_CS):
             word = int.from_bytes(uc.mem_read(entry, 2), "little")
-            transactions.append((len(rows), 0, entry, 2, word))
+            current_accesses.append((current_instruction_index, 0, entry, 2, word))
+            total_accesses += 1
             uc.reg_write(reg, word)
             entry += 2
 
@@ -312,13 +400,21 @@ def generate(rom, name, response, stop, vga=None, drive=None):
     cpu.hook_add(UC_HOOK_INSN, port_out, None, 1, 0, x.UC_X86_INS_OUT)
     pc = 0xffff0  # Unicorn real mode lacks the hidden high reset CS base.
     read = cpu.reg_read
-    rows = []
+    rows = [] if not explore else None
+    pending_accesses = []
     mask = 0xffff
     entries = 0
     bio_entries = 0
     protected_base = None
-    for n in range(1500000):
-        if pc == stop:
+    stop_reason = None
+    failure = None
+    retired_instructions = 0
+    failed_pc = None
+    failed_instruction_accesses = 0
+    for n in range(instruction_budget):
+        if stop is not None and pc == stop:
+            stop_reason = "checkpoint_reached"
+            retired_instructions = n
             break
         if drive and pc == 0x7c00:
             lba = (0, 17)[entries]
@@ -333,7 +429,17 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             else:
                 assert cpu.mem_read(0x700, 44*512-0x1ef) == drive.image[132*512+0x1ef:176*512]
             bio_entries += 1
-        opcode = cpu.mem_read(pc, 1)[0]
+        try:
+            opcode = cpu.mem_read(pc, 1)[0]
+        except UcError as exc:
+            if not explore:
+                raise
+            stop_reason = "unsupported_reference_operation"
+            failure = exc
+            failed_pc = pc
+            retired_instructions = n
+            failed_instruction_accesses = 0
+            break
         # In UC_MODE_16 emu_start derives IP by subtracting CS << 4,
         # even after a protected-mode jump has loaded a descriptor base.
         start_cs = read(x.UC_X86_REG_CS)
@@ -342,32 +448,84 @@ def generate(rom, name, response, stop, vga=None, drive=None):
         pre_eax = read(x.UC_X86_REG_EAX) if opcode == 0x0f else 0
         start_cl = read(x.UC_X86_REG_CL) if opcode == 0xd3 else 0
         events.clear()
-        before = len(transactions)
+        instruction_access_total_before = total_accesses
+        current_instruction_index = n
+        capture_current_instruction = not explore or (
+            trace_window is not None and window_start <= n < window_end)
+        current_accesses = pending_accesses
+        instruction_access_start = len(current_accesses)
+        pending_accesses = []
+        in_window = trace_window is not None and window_start <= n < window_end
+        before_registers = _register_snapshot(cpu) if in_window else None
+        instruction_bytes = None
+
+        def code_bytes(uc, address, size, user):
+            nonlocal instruction_bytes
+            if instruction_bytes is None:
+                instruction_bytes = bytes(uc.mem_read(address, size))
+
         interrupt_target_base = None
         # Unicorn single-steps REP iterations. Group them into one retirement.
-        for _ in range(65537):
-            if protected_base is None and opcode in (0xca, 0xcb, 0xcf):
-                stack = (read(x.UC_X86_REG_SS) << 4) + read(x.UC_X86_REG_SP)
-                return_ip = int.from_bytes(cpu.mem_read(stack, 2), "little")
-            cpu.emu_start(cs_bias + start_ip, 0, count=1)
-            if (read(x.UC_X86_REG_CR0) & 1 and
-                    opcode in (0x17, 0x8e, 0x26, 0x2e, 0x36, 0x3e,
-                               0x0f, 0x64, 0x65, 0x66, 0x67, 0xf0,
-                               0xf2, 0xf3) and
-                    _instruction_loads_ss(cpu, pc)):
-                protected_ss_cache = _gdt_segment_descriptor(
-                    cpu, read(x.UC_X86_REG_SS))
-            if protected_base is None and opcode in (0xca, 0xcb, 0xcf):
-                # Unicorn 2.1.4 can leave IP at RETF after popping both
-                # words. Intel 241430-004 RET/IRET specifies the saved IP.
-                observed = read(x.UC_X86_REG_IP)
-                if observed != return_ip:
-                    assert observed == start_ip
-                    cpu.reg_write(x.UC_X86_REG_IP, return_ip)
-            if opcode not in (0xf2, 0xf3) or read(x.UC_X86_REG_IP) != start_ip:
-                break
-        else:
-            raise RuntimeError("REP did not complete")
+        if in_window:
+            # A prior repeated-PC visit may already be translated. Invalidate
+            # this small code region so Unicorn attaches the newly requested
+            # code hook to that translation.
+            memory_end = 0x1000000 if drive else 0x110000
+            cpu.ctl_remove_cache(pc, min(pc + 15, memory_end - 1))
+        code_hook = cpu.hook_add(UC_HOOK_CODE, code_bytes) if in_window else None
+        try:
+            try:
+                for _ in range(65537):
+                    if protected_base is None and opcode in (0xca, 0xcb, 0xcf):
+                        stack = (read(x.UC_X86_REG_SS) << 4) + read(x.UC_X86_REG_SP)
+                        return_ip = int.from_bytes(cpu.mem_read(stack, 2), "little")
+                    cpu.emu_start(cs_bias + start_ip, 0, count=1)
+                    if (read(x.UC_X86_REG_CR0) & 1 and
+                            opcode in (0x17, 0x8e, 0x26, 0x2e, 0x36, 0x3e,
+                                       0x0f, 0x64, 0x65, 0x66, 0x67, 0xf0,
+                                       0xf2, 0xf3) and
+                            _instruction_loads_ss(cpu, pc)):
+                        protected_ss_cache = _gdt_segment_descriptor(
+                            cpu, read(x.UC_X86_REG_SS))
+                    if protected_base is None and opcode in (0xca, 0xcb, 0xcf):
+                        # Unicorn 2.1.4 can leave IP at RETF after popping both
+                        # words. Intel 241430-004 RET/IRET specifies the saved IP.
+                        observed = read(x.UC_X86_REG_IP)
+                        if observed != return_ip:
+                            assert observed == start_ip
+                            cpu.reg_write(x.UC_X86_REG_IP, return_ip)
+                    if opcode not in (0xf2, 0xf3) or read(x.UC_X86_REG_IP) != start_ip:
+                        break
+                else:
+                    raise UnsupportedReferenceOperation(
+                        "REP iteration bound of 65537 was exhausted")
+            except (ProtectedInterruptFault, UnsupportedReferenceOperation,
+                    UcError) as exc:
+                if not explore:
+                    raise
+                stop_reason = "unsupported_reference_operation"
+                failure = exc
+                failed_pc = pc
+                retired_instructions = n
+                failed_instruction_accesses = (
+                    len(current_accesses) - instruction_access_start)
+            finally:
+                if code_hook is not None:
+                    cpu.hook_del(code_hook)
+        except BaseException:
+            if window_file is not None:
+                window_file.close()
+            raise
+        if failure is not None:
+            if in_window and instruction_bytes is not None:
+                failed_row = _window_record(
+                    n, pc, instruction_bytes, before_registers,
+                    _register_snapshot(cpu), current_accesses)
+                failed_row["outcome"] = "unsupported_reference_operation"
+                failed_row["failure_type"] = type(failure).__name__
+                failed_row["failure"] = str(failure)
+                window_file.write(json.dumps(failed_row, sort_keys=True) + "\n")
+            break
         if opcode == 0x0f and cpu.mem_read(pc+1, 1)[0] == 0xa2:
             # Unicorn identifies its own CPU. Intel 241430-004 pp. 25-73/74,
             # SX948 D1 signature from Intel 243326-001.
@@ -377,20 +535,24 @@ def generate(rom, name, response, stop, vga=None, drive=None):
             for reg, value in zip((x.UC_X86_REG_EAX, x.UC_X86_REG_EBX,
                                    x.UC_X86_REG_ECX, x.UC_X86_REG_EDX), values):
                 cpu.reg_write(reg, value)
-        if opcode == 0xf3 and cpu.mem_read(pc+1, 1)[0] == 0x6d:
-            writes = transactions[before:]
+        if (opcode == 0xf3 and cpu.mem_read(pc+1, 1)[0] == 0x6d and
+                (not explore or capture_current_instruction)):
+            writes = current_accesses[instruction_access_start:]
             assert len(writes) == 2 * len(events)
             for probe, data, event in zip(writes[::2], writes[1::2], events):
                 assert probe == (*data[:4], 0) and data[0:2] == (n, 1)
                 assert data[3] == 2 and event == (1, 0x1f0, data[4], 2)
-            transactions[before:] = writes[1::2]
+            current_accesses[instruction_access_start:] = writes[1::2]
             events.clear()
-        if opcode == 0x60 or (opcode == 0x66 and cpu.mem_read(pc+1, 1)[0] == 0x60):
+        if ((opcode == 0x60 or
+             (opcode == 0x66 and cpu.mem_read(pc+1, 1)[0] == 0x60)) and
+                (not explore or capture_current_instruction)):
             # Unicorn writes the PUSHA frame low to high. Compare the same
             # eight address/value pairs in Intel 241430-004 p. 25-256 order.
-            frame = transactions[-8:]
+            frame = current_accesses[instruction_access_start:]
             assert len(frame) == 8 and all(t[:2] == (n, 1) for t in frame)
-            transactions[-8:] = sorted(frame, key=lambda t: t[2], reverse=True)
+            current_accesses[instruction_access_start:] = sorted(
+                frame, key=lambda t: t[2], reverse=True)
         cs = read(x.UC_X86_REG_CS)
         ip = read(x.UC_X86_REG_IP)
         if opcode == 0xea and not read(x.UC_X86_REG_CR0) & 1:
@@ -449,7 +611,9 @@ def generate(rom, name, response, stop, vga=None, drive=None):
                 mask = 0xf72a
             elif group != 2:  # NOT preserves all flags
                 mask = 0xffef if group == 0 else 0xff2b
-        elif opcode in (0xf2, 0xf3) and cpu.mem_read(pc+1, 1)[0] in (0xae, 0xa6, 0xa7) and len(transactions) > before:
+        elif (opcode in (0xf2, 0xf3) and
+              cpu.mem_read(pc+1, 1)[0] in (0xae, 0xa6, 0xa7) and
+              total_accesses > instruction_access_total_before):
             mask = 0xffff
         elif opcode == 0x26 and cpu.mem_read(pc+1, 1)[0] in (0x80, 0x81) and (cpu.mem_read(pc+2, 1)[0] >> 3 & 7) == 1:
             mask = 0xffef
@@ -508,55 +672,176 @@ def generate(rom, name, response, stop, vga=None, drive=None):
                 opcode == 0xff and cpu.mem_read(pc+1, 1)[0] & 0x30 == 0):
             mask |= 0x8d4
         event, port, value, size = events[0] if events else (0, 0, 0, 0)
-        rows.append((pc if n else 0xfffffff0, opcode, after, cs, ip, regs,
-                     read(x.UC_X86_REG_EFLAGS), event, port, value,
-                     read(x.UC_X86_REG_DS), read(x.UC_X86_REG_ES), read(x.UC_X86_REG_SS),
-                     len(transactions), high, mask, size))
+        row = (pc if n else 0xfffffff0, opcode, after, cs, ip, regs,
+               read(x.UC_X86_REG_EFLAGS), event, port, value,
+               read(x.UC_X86_REG_DS), read(x.UC_X86_REG_ES), read(x.UC_X86_REG_SS),
+               total_accesses, high, mask, size)
+        if not explore:
+            transactions.extend(current_accesses)
+            rows.append(row)
+        elif in_window:
+            after_registers = _register_snapshot(cpu)
+            if instruction_bytes is None:
+                raise RuntimeError(
+                    f"Unicorn did not report instruction bytes at index {n} ({pc:08x})")
+            window_file.write(json.dumps(_window_record(
+                n, pc, instruction_bytes, before_registers, after_registers,
+                current_accesses), sort_keys=True) + "\n")
         pc = after
         if opcode == 0xf4:
             # The next trace row owns the interrupt frame accesses.
             assert read(x.UC_X86_REG_EFLAGS) & 0x200
-            assert after == rows[-1][0] + 1
+            assert after == row[0] + 1
+            current_accesses = []
+            pending_accesses = current_accesses
+            current_instruction_index = n + 1
+            capture_current_instruction = not explore or (
+                trace_window is not None and window_start <= n + 1 < window_end)
             interrupt(cpu, 0x31 if name == "wake" else 8, None)
             pc = (read(x.UC_X86_REG_CS) << 4) + read(x.UC_X86_REG_IP)
     else:
-        raise RuntimeError("oracle did not reach expected stop")
-    if drive:
+        stop_reason = "instruction_budget_exhausted"
+        retired_instructions = instruction_budget
+    if stop_reason is None:
+        stop_reason = "checkpoint_reached" if stop is not None else "instruction_budget_exhausted"
+        retired_instructions = n + (1 if failure is None else 0)
+    if drive and not explore and stop_reason == "checkpoint_reached":
         assert entries == 2 and bio_entries == 2
-    Path(f"work/{name}.mem").write_text(
+    if window_file is not None:
+        window_file.close()
+    Path(output_dir / f"{name}.hex").write_text(
+        "".join(f"{b:02x}\n" for b in rom))
+    if explore:
+        current_cs = read(x.UC_X86_REG_CS)
+        current_ip = read(x.UC_X86_REG_IP) & 0xffff
+        failure_bytes = None
+        if failure is not None and failed_pc is not None and 0 <= failed_pc < mapped_size:
+            try:
+                failure_bytes = cpu.mem_read(
+                    failed_pc, min(15, mapped_size - failed_pc)).hex()
+            except UcError:
+                pass
+        summary = {
+            "name": name,
+            "stop_reason": stop_reason,
+            "retired_instructions": retired_instructions,
+            "instruction_budget": instruction_budget,
+            "checkpoint": None if stop is None else f"0x{stop:08x}",
+            "failed_instruction_index": n if failure is not None else None,
+            "failed_physical_pc": None if failed_pc is None else f"0x{failed_pc:08x}",
+            "failed_instruction_data_accesses": failed_instruction_accesses,
+            "failure_type": None if failure is None else type(failure).__name__,
+            "failure": None if failure is None else str(failure),
+            "bytes_at_failure_pc": failure_bytes,
+            "next_cs_ip": f"{current_cs:04x}:{current_ip:04x}",
+            "next_physical_pc": f"0x{pc:08x}",
+            "data_accesses_seen": total_accesses,
+            "window_start": window_start,
+            "window_count": window_end - window_start,
+        }
+        (output_dir / f"{name}.status.json").write_text(
+            json.dumps(summary, indent=2, sort_keys=True) + "\n")
+        return summary
+    if stop_reason != "checkpoint_reached":
+        raise RuntimeError("oracle did not reach expected stop")
+    Path(output_dir / f"{name}.mem").write_text(
         "".join(" ".join(f"{v:x}" for v in row) + "\n" for row in transactions))
-    Path(f"work/{name}.hex").write_text("".join(f"{b:02x}\n" for b in rom))
-    Path(f"work/{name}.trace").write_text(
+    Path(output_dir / f"{name}.trace").write_text(
         f"{len(rows)} {stop:x} {cpu.mem_read(stop, 1)[0]:x}\n" +
         "".join(" ".join(f"{v:x}" for v in row) + "\n" for row in rows))
 
 
-def main():
-    bios = Path(sys.argv[1]).read_bytes()
+def _parse_address(value):
+    try:
+        return int(value, 0)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("address must be decimal or 0x-prefixed") from exc
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.epilog = (
+        "Window indices match the existing trace rows: zero-based from the "
+        "first reset-vector opcode, with REP iterations grouped into one row.")
+    parser.add_argument("bios", help="pinned BIOS-bochs-legacy image")
+    parser.add_argument("vga", nargs="?", help="optional pinned VGA ROM")
+    parser.add_argument("disk", nargs="?", help="optional 615/4/17 raw disk image")
+    parser.add_argument("--budget", type=int, default=DEFAULT_INSTRUCTION_BUDGET,
+                        help=f"retirement budget (default: {DEFAULT_INSTRUCTION_BUDGET})")
+    parser.add_argument("--output-dir", type=Path,
+                        help="write traces under this directory (default: work)")
+    parser.add_argument("--explore", action="store_true",
+                        help="continue without the default disk checkpoint and bound retained trace data")
+    parser.add_argument("--window-start", type=int,
+                        help="first zero-based retirement index to include (inclusive)")
+    parser.add_argument("--window-count", type=int,
+                        help="retirement count; the window is [start, start + count)")
+    parser.add_argument("--checkpoint", type=_parse_address,
+                        help="optional physical checkpoint for exploration")
+    args = parser.parse_args(argv)
+
+    if args.budget <= 0:
+        parser.error("--budget must be positive")
+    if args.window_start is not None and args.window_start < 0:
+        parser.error("--window-start must be zero or greater")
+    if args.window_count is not None and args.window_count <= 0:
+        parser.error("--window-count must be positive")
+    if args.checkpoint is not None and args.checkpoint < 0:
+        parser.error("--checkpoint must be a physical address zero or greater")
+    if (args.window_start is None) != (args.window_count is None):
+        parser.error("--window-start and --window-count must be supplied together")
+    if args.explore and args.window_start is None:
+        parser.error("--explore requires --window-start and --window-count")
+    if not args.explore and args.window_start is not None:
+        parser.error("--window-start and --window-count require --explore")
+    if args.explore and args.disk is None:
+        parser.error("--explore requires the optional guest disk image")
+    if args.checkpoint is not None and not args.explore:
+        parser.error("--checkpoint is only valid with --explore")
+
+    output_dir = args.output_dir or (Path("work/explore") if args.explore else Path("work"))
+
+    def run_fixture(*fixture_args, **kwargs):
+        kwargs.setdefault("instruction_budget", args.budget)
+        kwargs.setdefault("output_dir", output_dir)
+        return generate(*fixture_args, **kwargs)
+
+    bios = Path(args.bios).read_bytes()
     if hashlib.sha256(bios).hexdigest() != ROM_HASH:
         sys.exit("Expected pinned BIOS-bochs-legacy, see README.md")
-    vga = Path(sys.argv[2]).read_bytes() if len(sys.argv) > 2 else None
+    vga = Path(args.vga).read_bytes() if args.vga is not None else None
     if vga is not None and hashlib.sha256(vga).hexdigest() != (
             "157ee2e631c429114e48a8051c029ee79f1dc5adae59dd18178a6c6673c7cf37"):
         sys.exit("Expected pinned VGA BIOS, see README.md")
+    output_dir.mkdir(parents=True, exist_ok=True)
     if vga:
-        Path("work/vga.hex").write_text("".join(f"{b:02x}\n" for b in vga))
-    if len(sys.argv) == 4:
+        Path(output_dir / "vga.hex").write_text("".join(f"{b:02x}\n" for b in vga))
+    if args.disk is not None:
         from ata import Drive
-        image = Path(sys.argv[3]).read_bytes()
+        image = Path(args.disk).read_bytes()
         if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
             sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-        generate(bios, "disk", 0, 0x1951a, vga, Drive(image))
-        sys.exit(0)
+        stop = args.checkpoint if args.explore else 0x1951a
+        summary = run_fixture(
+            bios, "disk", 0, stop, vga, Drive(image),
+            instruction_budget=args.budget, output_dir=output_dir,
+            trace_window=(args.window_start, args.window_count)
+            if args.window_start is not None else None,
+            explore=args.explore)
+        if args.explore:
+            print(json.dumps(summary, sort_keys=True))
+        return summary
     for name, response in (("cold", 0), ("warm", 13)):
-        generate(bios, name, response, 0xf0c47, vga)
+        run_fixture(bios, name, response, 0xf0c47, vga,
+                 instruction_budget=args.budget, output_dir=output_dir)
     # Cross a quadword boundary, exercise AH/CH, negative rel8, signed overflow,
     # a skipped unsupported byte, and stop at an invalid MOV to CS.
     fixture = bytearray(65536)
     fixture[0xfff0:0xfff5] = bytes.fromhex("ea 07 01 00 f0")
     code = bytes.fromhex("b8 80 12 b5 56 88 ec 3c 01 75 01 f4 90 eb 03 e9 05 00 eb fb cc cc cc 8e c8")
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "directed", 0, 0xf0107 + len(code) - 2)
+    run_fixture(bytes(fixture), "directed", 0, 0xf0107 + len(code) - 2,
+             instruction_budget=args.budget, output_dir=output_dir)
 
     # Distinct DS/SS/ES, unaligned words, negative BP displacement, high bytes,
     # SP corner cases, reverse and empty REP, then a near call and return.
@@ -569,7 +854,8 @@ def main():
         e8 02 00 eb 04 51 5a 90 c3 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "stack", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "stack", 0, 0xf0107 + len(code) - 1,
+             instruction_budget=args.budget, output_dir=output_dir)
 
     # Store and read AX using every 16-bit ModR/M memory addressing form.
     code = bytearray.fromhex("""
@@ -583,7 +869,8 @@ def main():
                 code.extend(bytes([opcode, mod << 6 | rm]) + disp)
     code.append(0xf4)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "address", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "address", 0, 0xf0107 + len(code) - 1,
+             instruction_budget=args.budget, output_dir=output_dir)
 
     # Both outcomes of each condition across complementary arithmetic cases.
     # All branch targets land on a supported instruction, including fall-through.
@@ -594,7 +881,7 @@ def main():
             code.extend((0x70 + cc, 1, 0x90, 0x0f, 0x80 + cc, 1, 0, 0x90))
     code.extend(bytes.fromhex("b8 ff 7f 40 48 b8 ff ff 40 48 66 c1 e0 01 66 c1 e0 20 f4"))
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "conditions", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "conditions", 0, 0xf0107 + len(code) - 1)
 
     # DX-port input with a nonzero high byte. Exercise signed truncation,
     # full EDX:EAX products, addition flags and shifts.
@@ -606,7 +893,7 @@ def main():
         66 01 d0 66 89 c1 66 89 0e 80 04 a0 81 04 a1 82 04 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "arithmetic", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "arithmetic", 0, 0xf0107 + len(code) - 1)
 
     # Preserve a nontrivial saved SP, check its skipped POPA slot and issue
     # a far call through a pointer in RAM. The callee executes RETF.
@@ -617,7 +904,7 @@ def main():
     """)
     fixture[0x107:0x107+len(code)] = code
     fixture[0x300:0x304] = bytes.fromhex("6a ff 58 cb")
-    generate(bytes(fixture), "frames", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "frames", 0, 0xf0107 + len(code) - 1)
 
     # Non-destructive TEST of register, direct and indexed operands, ES stack
     # round-trip and both directions of LODSB across word boundaries.
@@ -631,7 +918,7 @@ def main():
         b8 a5 81 c0 e4 01 c0 e0 20 c0 e0 05 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "palette", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "palette", 0, 0xf0107 + len(code) - 1)
 
     # REP MOVSB with overlap, zero count and backward traversal. Jump
     # through CS:[BX] to skip HLT. Check subtractions across signed limits.
@@ -642,7 +929,7 @@ def main():
     """)
     fixture[0x107:0x107+len(code)] = code
     fixture[0x400:0x402] = (0x107 + len(code) - 2).to_bytes(2, "little")
-    generate(bytes(fixture), "font", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "font", 0, 0xf0107 + len(code) - 1)
 
     code = bytes.fromhex("""
         bc 00 20 b8 00 7f 3c 01 9c 31 c9 9d 80 d4 00
@@ -652,7 +939,7 @@ def main():
         b0 63 b9 02 00 f2 ae fc f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "scan", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "scan", 0, 0xf0107 + len(code) - 1)
 
     code = bytes.fromhex("""
         bb 00 03 b8 00 01 89 07 b8 20 00 89 47 02 c4 3f
@@ -663,7 +950,7 @@ def main():
         83 f8 ff 83 f8 01 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "probe", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "probe", 0, 0xf0107 + len(code) - 1)
 
     # Vector 31h -> F000:0500. A masked second halt ends this test.
     code = bytes.fromhex("""
@@ -673,7 +960,7 @@ def main():
     """)
     fixture[0x107:0x107+len(code)] = code
     fixture[0x500:0x502] = bytes.fromhex("41 cf")
-    generate(bytes(fixture), "wake", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "wake", 0, 0xf0107 + len(code) - 1)
 
     code = bytes.fromhex("""
         b8 10 00 8e d0 bf 00 02 bb 00 03 b8 ff ff 89 07
@@ -682,7 +969,7 @@ def main():
         f9 36 1b 05 36 1b 4d 02 0b 47 02 0b c1 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "delay", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "delay", 0, 0xf0107 + len(code) - 1)
 
     # DX:AX / BX, including a quotient of FFFFh. Stop before invalid DIV.
     for name, tail in (("divide_zero", "31 db"), ("divide_overflow", "89 da")):
@@ -692,7 +979,7 @@ def main():
             66 85 c0 b9 00 00 f3 6d
         """ + tail + " f7 f3")
         fixture[0x107:0x107+len(code)] = code
-        generate(bytes(fixture), name, 0, 0xf0107 + len(code) - 2)
+        run_fixture(bytes(fixture), name, 0, 0xf0107 + len(code) - 2)
 
     code = bytes.fromhex("""
         bb 00 03 c7 07 41 42 c7 47 02 41 43 be 00 03 bf 02 03
@@ -702,13 +989,13 @@ def main():
         c7 87 02 00 03 00 f7 67 02 f7 77 02 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "volume", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "volume", 0, 0xf0107 + len(code) - 1)
 
     # The faulting DIV never retires. Check its memory read separately.
     for name, value in (("mem_zero", 0), ("mem_overflow", 1)):
         code = bytes.fromhex("bb 00 03 ba 01 00 c7 07") + bytes([value, 0, 0xf7, 0x37])
         fixture[0x107:0x107+len(code)] = code
-        generate(bytes(fixture), name, 0, 0xf0107 + len(code) - 2)
+        run_fixture(bytes(fixture), name, 0, 0xf0107 + len(code) - 2)
         with Path(f"work/{name}.mem").open("a") as stream:
             # Reset jump, MOV BX, MOV DX, MOV [BX].
             stream.write(f"4 0 300 2 {value:x}\n")
@@ -719,13 +1006,13 @@ def main():
         bf 04 03 fd ab 93 ab fc 80 65 02 80 80 25 00 26 3b 45 02 2e 80 3f 80 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "vectors", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "vectors", 0, 0xf0107 + len(code) - 1)
 
     for name, divisor in (("byte_zero", 0), ("byte_overflow", 1)):
         # 01FFh / BH=2 gives FFh with remainder 1. AH=1 at the second DIV.
         code = bytes.fromhex("b8 ff 01 b7 02 f6 f7 b3") + bytes([divisor, 0xf6, 0xf3])
         fixture[0x107:0x107+len(code)] = code
-        generate(bytes(fixture), name, 0, 0xf0107 + len(code) - 2)
+        run_fixture(bytes(fixture), name, 0, 0xf0107 + len(code) - 2)
 
     # CS overrides, including a seven-byte store and both carry inputs.
     code = bytes.fromhex("""
@@ -734,7 +1021,7 @@ def main():
         2e 8a 07 2e 8a 67 05 f8 d0 dc f9 d0 d8 d0 d8 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "clock", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "clock", 0, 0xf0107 + len(code) - 1)
 
     # CS differs from DS. Exercise signed and unsigned overflow, carry
     # preservation, then single copies with zero and nonzero CX.
@@ -744,7 +1031,7 @@ def main():
         fc a5 b9 03 00 fd a4 a4 a5 fc f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "calendar", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "calendar", 0, 0xf0107 + len(code) - 1)
 
     # Save and restore through CS memory, then RETF with six bytes of cleanup.
     code = bytes.fromhex("""
@@ -754,7 +1041,7 @@ def main():
     target = 0x107 + len(code) + 7
     code += b'\xb8' + target.to_bytes(2, 'little') + bytes.fromhex('50 ca 06 00 f4')
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "cleanup", 0, 0xf0000 + target)
+    run_fixture(bytes(fixture), "cleanup", 0, 0xf0000 + target)
 
     # Word OR with displaced memory, high byte XOR, ES comparison and load.
     code = bytes.fromhex("""
@@ -763,7 +1050,7 @@ def main():
         26 8b 57 02 26 8b 07 26 8b b7 02 00 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "partition", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "partition", 0, 0xf0107 + len(code) - 1)
 
     # Carry into 7FFFh, borrow from 8000h, unsigned wrap and sign extension.
     code = bytes.fromhex("""
@@ -772,7 +1059,7 @@ def main():
         83 7f 02 80 83 bf 02 00 ff b4 81 d0 cc d0 cc 08 67 02 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "bounds", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "bounds", 0, 0xf0107 + len(code) - 1)
 
     # LES reads a far pointer from CS. Compare through ES with and without
     # a count and exercise overflow, carry preservation and address modes.
@@ -783,14 +1070,14 @@ def main():
         81 44 02 ff ff 81 84 02 00 01 00 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "link", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "link", 0, 0xf0107 + len(code) - 1)
 
     code = bytes.fromhex("""
         bb 00 08 c7 07 12 34 c7 47 02 56 78 be 02 08 fd ad fc ad
         2e 88 67 04 b4 81 2e 0a 67 04 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "driver", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "driver", 0, 0xf0107 + len(code) - 1)
 
     # CS word arithmetic with DS distinct and ES-relative products.
     code = bytes.fromhex("""
@@ -799,7 +1086,7 @@ def main():
         c7 07 ff ff 26 f7 27 b8 02 00 26 f7 67 00 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "kernel", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "kernel", 0, 0xf0107 + len(code) - 1)
 
     # Separate stack, data and extra segments, then jump via DS:[BX].
     code = bytes.fromhex("""
@@ -811,7 +1098,7 @@ def main():
     target = 0x107 + len(code) + 7
     code += b'\xc7\x07' + target.to_bytes(2, 'little') + bytes.fromhex('ff 27 fa f4')
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "devices", 0, 0xf0000 + target)
+    run_fixture(bytes(fixture), "devices", 0, 0xf0000 + target)
 
     code = bytes.fromhex("""
         33 c0 f7 d8 b8 00 80 f7 d8 bb 00 04 36 c6 07 ff b5 01
@@ -819,14 +1106,14 @@ def main():
         26 c7 87 04 00 00 80 26 2b 47 04 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "dpb", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "dpb", 0, 0xf0107 + len(code) - 1)
 
     code = bytes.fromhex("""
         b8 00 80 83 e8 01 83 e8 ff bf 00 00 83 ef 7f 83 ef 80
         bb 00 01 8e c3 26 a3 3d 02 33 c0 26 a1 3d 02 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "psp", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "psp", 0, 0xf0107 + len(code) - 1)
 
     code = bytes.fromhex("""
         b8 00 01 8e c0 bb 00 03 26 c7 07 80 80 26 c7 47 02 00 02
@@ -836,7 +1123,7 @@ def main():
         26 c5 37 26 c4 3f f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "handles", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "handles", 0, 0xf0107 + len(code) - 1)
 
     code = bytes.fromhex("""
         b8 00 01 8e d0 b8 7f 12 36 a3 01 c0 36 a2 03 c0
@@ -844,13 +1131,13 @@ def main():
         36 c6 06 03 c0 ff 36 fe 06 03 c0 36 c4 3e 01 c0 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "directories", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "directories", 0, 0xf0107 + len(code) - 1)
 
     # Direct CALL to F010:0100, with the frame below a wrapped SP.
     code = bytes.fromhex("bc 00 00 f9 9a 00 01 10 f0 f4")
     fixture[0x107:0x107+len(code)] = code
     fixture[0x200:0x204] = bytes.fromhex("b8 34 12 cb")
-    generate(bytes(fixture), "far_call", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "far_call", 0, 0xf0107 + len(code) - 1)
 
     # The near CALL reads the old target at SS:03FE before pushing there.
     code = bytes.fromhex("""
@@ -861,7 +1148,7 @@ def main():
     fixture[0x107:0x107+len(code)] = code
     fixture[0x200:0x206] = bytes.fromhex("2e fe 0e 00 03 c3")
     fixture[0x300] = 0x80
-    generate(bytes(fixture), "exchange", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "exchange", 0, 0xf0107 + len(code) - 1)
 
     code = bytes.fromhex("""
         b8 00 01 8e d0 bb 01 03 36 c7 07 80 ff 36 83 3f 80
@@ -869,14 +1156,14 @@ def main():
         c7 47 02 01 00 81 4f 02 00 80 81 a7 02 00 fe 7f f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "allocate", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "allocate", 0, 0xf0107 + len(code) - 1)
 
     code = bytes.fromhex("""
         b8 00 01 8e d0 bb 01 03 36 c6 07 80 36 f6 07 80
         36 3a 27 36 f6 47 00 7f 36 f6 06 01 03 ff f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "drive", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "drive", 0, 0xf0107 + len(code) - 1)
 
     code = bytes.fromhex("""
         b8 00 01 8e d0 8e c0 bb 01 04 b5 ff 36 88 2f 36 88 6f 01
@@ -887,7 +1174,7 @@ def main():
     fixture[0x300:0x304] = bytes.fromhex("00 01 10 f0")
     fixture[0x200:0x205] = bytes.fromhex("ea 05 02 00 f0")
     fixture[0x205] = 0xf4
-    generate(bytes(fixture), "file_slot", 0, 0xf0205)
+    run_fixture(bytes(fixture), "file_slot", 0, 0xf0205)
 
     code = bytes.fromhex("""
         b8 00 01 8e d0 b8 00 02 8e c0 bb 01 04
@@ -895,7 +1182,7 @@ def main():
         36 86 17 26 86 77 01 36 8b 0f 26 8b 07 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "media", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "media", 0, 0xf0107 + len(code) - 1)
 
     code = bytes.fromhex("""
         b8 00 01 8e d0 bd 00 04 bb 00 04 c7 07 34 12 c7 47 02 00 02
@@ -903,14 +1190,14 @@ def main():
         3e c4 76 00 3e c5 7e 00 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "buffer", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "buffer", 0, 0xf0107 + len(code) - 1)
 
     code = bytes.fromhex("""
         b8 00 01 8e d0 bc 00 04 b8 00 02 8e c0 bb 01 03
         26 c7 07 01 80 26 ff 37 58 a9 00 80 a9 fe 7f f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "bpb", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "bpb", 0, 0xf0107 + len(code) - 1)
 
     code = bytes.fromhex("""
         b8 00 01 8e d0 bc 00 04 b8 00 02 8e c0 bb 01 03
@@ -920,7 +1207,7 @@ def main():
     """)
     fixture[1] = 0x5a
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "pathname", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "pathname", 0, 0xf0107 + len(code) - 1)
 
     code = bytes.fromhex("""
         b8 ff 7f 40 b4 ff 9e 9f b4 00 9e 9f
@@ -928,7 +1215,7 @@ def main():
     """)
     fixture[0x107:0x107+len(code)] = code
     fixture[0x200] = 0xc3
-    generate(bytes(fixture), "dispatch", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "dispatch", 0, 0xf0107 + len(code) - 1)
 
     # Mismatch only in the high byte of the second word. Reverse through
     # the equal pair, then repeat with CX zero and compare once without REP.
@@ -939,7 +1226,7 @@ def main():
         b9 02 00 fd f3 a7 f9 f3 a7 fc a7 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "compare_words", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "compare_words", 0, 0xf0107 + len(code) - 1)
 
     code = bytes.fromhex("""
         b8 00 01 8e d0 bb 01 03 36 c6 07 ff f9 36 80 27 fb
@@ -948,7 +1235,7 @@ def main():
         b1 1f d3 c0 b1 20 d3 c0 f6 d0 f6 d4 22 c5 88 07 22 27 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "root", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "root", 0, 0xf0107 + len(code) - 1)
 
     code = bytes.fromhex("""
         b8 00 01 8e c0 bb 00 03 26 c7 07 ff ff 26 c7 47 02 00 80
@@ -956,11 +1243,11 @@ def main():
         ba 00 00 b8 0a 00 26 f7 37 f9 1b c1 f8 c7 07 04 00 1b 07 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "file_read", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "file_read", 0, 0xf0107 + len(code) - 1)
 
     code = bytes.fromhex("b8 00 01 8e c0 bb 00 03 26 c7 07 00 00 26 f7 37")
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "es_zero", 0, 0xf0107 + len(code) - 3)
+    run_fixture(bytes(fixture), "es_zero", 0, 0xf0107 + len(code) - 3)
     with Path("work/es_zero.mem").open("a") as stream:
         stream.write("5 0 1300 2 0\n")
 
@@ -969,7 +1256,7 @@ def main():
         f9 26 87 4f 01 26 8b 57 01 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "file_close", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "file_close", 0, 0xf0107 + len(code) - 1)
 
     code = bytes.fromhex("""
         b8 00 01 8e d0 b8 00 02 8e c0 bb 01 03 bd 01 03
@@ -979,7 +1266,7 @@ def main():
         26 c7 87 02 00 10 00 f8 26 ff 8f 02 00 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "dec_word", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "dec_word", 0, 0xf0107 + len(code) - 1)
 
     code = bytes.fromhex("""
         b8 00 01 8e d0 bb 01 03 36 c7 07 ff 7f b9 01 00 36 01 0f
@@ -987,7 +1274,7 @@ def main():
         c7 07 34 12 86 2f f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "tables", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "tables", 0, 0xf0107 + len(code) - 1)
 
     code = bytes.fromhex("""
         bc 00 08 b8 00 01 8e c0 bb 01 03 26 c7 07 ff 7f 26 83 07 01
@@ -997,7 +1284,7 @@ def main():
         e0 fe 33 c0 e0 fe 36 f7 07 01 00 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "shell", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "shell", 0, 0xf0107 + len(code) - 1)
 
     code = bytes.fromhex("""
         bb 01 03 c7 07 ff ff ba 00 00 f9 11 17 b8 00 80 f9 1d 00 00
@@ -1006,7 +1293,7 @@ def main():
     """)
     fixture[0x107:0x107+len(code)] = code
     fixture[0x200] = 0xf4
-    generate(bytes(fixture), "extender", 0, 0xf0200)
+    run_fixture(bytes(fixture), "extender", 0, 0xf0200)
 
     code = bytes.fromhex("""
         bc 00 08 66 9c 66 9c 66 5a 66 8b ca 66 0f ba fa 15 66 0f ba fa 12
@@ -1014,7 +1301,7 @@ def main():
         66 b8 00 00 00 00 0f a2 0f a2 f4
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "identify", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "identify", 0, 0xf0107 + len(code) - 1)
 
     code = bytes.fromhex("""
         bc 00 08 bd 34 12 c8 20 00 00 c9 b8 23 01 8e e0 8e e8
@@ -1023,7 +1310,7 @@ def main():
     """)
     fixture[0x107:0x107+len(code)] = code
     fixture[0x200] = 0xc3
-    generate(bytes(fixture), "frames32", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "frames32", 0, 0xf0107 + len(code) - 1)
 
     # Distinct selector and base values expose accidental real-mode addressing.
     # A same-ring gate enters the handler with a dword frame on a word stack.
@@ -1063,7 +1350,7 @@ def main():
     fixture[0x300:0x30a] = bytes.fromhex("a1 00 03 8e da a1 00 03 9b cc")
     handler = bytes.fromhex("66 60 06 1e bb 34 12 1f 07 66 61 66 cf")
     fixture[0x240:0x240+len(handler)] = handler
-    generate(bytes(fixture), "protected", 0, 0xf0309)
+    run_fixture(bytes(fixture), "protected", 0, 0xf0309)
 
     # Reuse the handler at F0240h through 0018:0140 instead of 0008:0240.
     # IRETD must reload the original base to fetch the return at F0210h.
@@ -1071,7 +1358,7 @@ def main():
                          bytes.fromhex("c7 06 88 07 40 01 c7 06 8a 07 18 00"))
     assert cross != code
     fixture[0x107:0x107+len(cross)] = cross
-    generate(bytes(fixture), "cross_gate", 0, 0xf0309)
+    run_fixture(bytes(fixture), "cross_gate", 0, 0xf0309)
 
     # A byte at the inclusive DS limit succeeds. A word at that offset must
     # stop before any request. Keep the stack in its inherited segment.
@@ -1080,12 +1367,12 @@ def main():
     fixture[0x107:0x107+len(short)] = short
     entry = bytes.fromhex("ba 10 00 8e da 8a 06 00 03 3b 06 00 03")
     fixture[0x200:0x200+len(entry)] = entry
-    generate(bytes(fixture), "ds_limit", 0, 0xf0209)
+    run_fixture(bytes(fixture), "ds_limit", 0, 0xf0209)
 
     # The offset word fits in DS but the final selector byte does not.
     entry = bytes.fromhex("ba 10 00 8e da c4 1e fe 02")
     fixture[0x200:0x200+len(entry)] = entry
-    generate(bytes(fixture), "les_limit", 0, 0xf0205)
+    run_fixture(bytes(fixture), "les_limit", 0, 0xf0205)
 
     # With ES covering 4 GiB, the last two bytes of a dword at FFFFFFFEh
     # would wrap. Stop before even reading the SS source.
@@ -1094,19 +1381,19 @@ def main():
     fixture[0x107:0x107+len(wrap)] = wrap
     entry = bytes.fromhex("ba 10 00 8e d2 bd 02 03 66 8b 7e 04 6a 20 07 67 66 36 a5")
     fixture[0x200:0x200+len(entry)] = entry
-    generate(bytes(fixture), "movsd_limit", 0, 0xf020f)
+    run_fixture(bytes(fixture), "movsd_limit", 0, 0xf020f)
 
     # Signed immediate multiply, including -32768 * -1 and -128 extension.
     code = bytes.fromhex("b9 00 80 6b d9 ff 6b c1 01 b9 00 01 6b d1 80 6b c9 7f cc")
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "imul16", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "imul16", 0, 0xf0107 + len(code) - 1)
 
     code = bytes.fromhex("bc 00 08 6a 01 6a 02 bb 00 02 e8 f3 00 cc")
     fixture[0x107:0x107+len(code)] = code
     # CALL targets 0207h, which jumps to the return at 0200h.
     fixture[0x200:0x203] = bytes.fromhex("c2 04 00")
     fixture[0x207:0x209] = bytes.fromhex("ff e3")
-    generate(bytes(fixture), "jump_reg", 0, 0xf0114)
+    run_fixture(bytes(fixture), "jump_reg", 0, 0xf0114)
 
     # SS:[BP-10], DS:[0300h], DS:[BX] and a negative register operand.
     code = bytes.fromhex("""
@@ -1115,7 +1402,7 @@ def main():
         ba 01 80 c1 fa 01 c1 fa 04 c1 fa 1f c1 fa 20 cc
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "word_shift", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "word_shift", 0, 0xf0107 + len(code) - 1)
 
     # Carry from FFF0h + 30h into 7FFFh, then exercise negative immediates.
     code = bytes.fromhex("""
@@ -1125,7 +1412,7 @@ def main():
         8b 07 8b 57 02 cc
     """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), "word_carry", 0, 0xf0107 + len(code) - 1)
+    run_fixture(bytes(fixture), "word_carry", 0, 0xf0107 + len(code) - 1)
 
 if __name__ == "__main__":
     main()
