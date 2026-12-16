@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import sys
 
 from unicorn import (Uc, UcError, UC_ARCH_X86, UC_MODE_16, UC_HOOK_CODE,
@@ -42,6 +43,53 @@ class UnsupportedProtectedInterrupt(UnsupportedReferenceOperation):
 
 class UnsupportedPrivilegeTransition(UnsupportedProtectedInterrupt):
     """A gate would switch CPL and require the TSS stack path."""
+
+
+class ReferenceTraceArchive:
+    """Stream a full legacy-format reference trace to disk."""
+
+    def __init__(self, output_dir, name):
+        self.output_dir = Path(output_dir)
+        self.name = name
+        self.rows_path = self.output_dir / f".{name}.trace.rows.tmp"
+        self.mem_path = self.output_dir / f".{name}.mem.tmp"
+        self.rows = self.rows_path.open("w")
+        self.memory = self.mem_path.open("w")
+        self.row_count = 0
+        self.transaction_count = 0
+
+    @staticmethod
+    def _format_row(values):
+        return " ".join(f"{value:x}" for value in values) + "\n"
+
+    def append(self, row, accesses):
+        self.rows.write(self._format_row(row))
+        for access in accesses:
+            self.memory.write(self._format_row(access))
+            self.transaction_count += 1
+        self.row_count += 1
+
+    def finish(self, rom, stop_pc, stop_opcode, status):
+        self.rows.close()
+        self.memory.close()
+        trace_tmp = self.output_dir / f".{self.name}.trace.tmp"
+        with trace_tmp.open("w") as trace:
+            trace.write(f"{self.row_count} {stop_pc:x} {stop_opcode:x}\n")
+            with self.rows_path.open("r") as rows:
+                shutil.copyfileobj(rows, trace, length=1024 * 1024)
+        trace_tmp.replace(self.output_dir / f"{self.name}.trace")
+        self.mem_path.replace(self.output_dir / f"{self.name}.mem")
+        (self.output_dir / f"{self.name}.hex").write_text(
+            "".join(f"{byte:02x}\n" for byte in rom))
+        self.rows_path.unlink()
+        status.update({
+            "archive_rows": self.row_count,
+            "archive_memory_transactions": self.transaction_count,
+            "archive_trace": f"{self.name}.trace",
+            "archive_memory": f"{self.name}.mem",
+        })
+        (self.output_dir / f"{self.name}.status.json").write_text(
+            json.dumps(status, indent=2, sort_keys=True) + "\n")
 
 
 def _decode_segment_descriptor(selector, address, raw):
@@ -260,13 +308,16 @@ def protected_interrupt_entry(uc, vector, transactions, instruction_index,
 
 def generate(rom, name, response, stop, vga=None, drive=None, *,
              instruction_budget=DEFAULT_INSTRUCTION_BUDGET,
-             output_dir=Path("work"), trace_window=None, explore=False):
+             output_dir=Path("work"), trace_window=None, explore=False,
+             record_reference=False):
     """Run one BIOS fixture, optionally emitting a bounded diagnostic window.
 
     A retirement index is zero-based: index 0 is the first executed opcode.
     REP iterations keep the legacy one-row grouping and count as one index.
     In exploration mode the full trace and memory log are not retained; only
     rows in [window_start, window_start + window_count) are written to JSONL.
+    Reference recording streams the legacy trace and memory formats to disk,
+    allowing later prefix exports without another Unicorn execution.
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -274,6 +325,10 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         raise ValueError("instruction_budget must be positive")
     if explore and trace_window is None:
         raise ValueError("exploration requires a bounded trace_window")
+    if explore and record_reference:
+        raise ValueError("exploration windows and full reference recording are separate modes")
+    if record_reference and drive is None:
+        raise ValueError("full reference recording is reserved for disk runs")
     if trace_window is not None:
         window_start, window_count = trace_window
         if window_start < 0 or window_count <= 0:
@@ -283,6 +338,8 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
     else:
         window_start = window_end = 0
         window_file = None
+
+    archive = ReferenceTraceArchive(output_dir, name) if record_reference else None
 
     cpu = Uc(UC_ARCH_X86, UC_MODE_16)
     mapped_size = 0x1000000 if drive else 0x110000
@@ -338,7 +395,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         events.append((2, port, value, size))
 
     cpu.hook_add(UC_HOOK_INSN, port_in, None, 1, 0, x.UC_X86_INS_IN)
-    transactions = []
+    transactions = [] if not record_reference else None
     current_accesses = []
     current_instruction_index = 0
     capture_current_instruction = True
@@ -400,7 +457,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
     cpu.hook_add(UC_HOOK_INSN, port_out, None, 1, 0, x.UC_X86_INS_OUT)
     pc = 0xffff0  # Unicorn real mode lacks the hidden high reset CS base.
     read = cpu.reg_read
-    rows = [] if not explore else None
+    rows = [] if not explore and not record_reference else None
     pending_accesses = []
     mask = 0xffff
     entries = 0
@@ -432,7 +489,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         try:
             opcode = cpu.mem_read(pc, 1)[0]
         except UcError as exc:
-            if not explore:
+            if not (explore or record_reference):
                 raise
             stop_reason = "unsupported_reference_operation"
             failure = exc
@@ -503,7 +560,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
                         "REP iteration bound of 65537 was exhausted")
             except (ProtectedInterruptFault, UnsupportedReferenceOperation,
                     UcError) as exc:
-                if not explore:
+                if not (explore or record_reference):
                     raise
                 stop_reason = "unsupported_reference_operation"
                 failure = exc
@@ -682,7 +739,9 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
                read(x.UC_X86_REG_EFLAGS), event, port, value,
                read(x.UC_X86_REG_DS), read(x.UC_X86_REG_ES), read(x.UC_X86_REG_SS),
                total_accesses, high, mask, size)
-        if not explore:
+        if record_reference:
+            archive.append(row, current_accesses)
+        elif not explore:
             transactions.extend(current_accesses)
             rows.append(row)
         elif in_window:
@@ -711,12 +770,51 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
     if stop_reason is None:
         stop_reason = "checkpoint_reached" if stop is not None else "instruction_budget_exhausted"
         retired_instructions = n + (1 if failure is None else 0)
-    if drive and not explore and stop_reason == "checkpoint_reached":
+    if drive and not explore and not record_reference and stop_reason == "checkpoint_reached":
         assert entries == 2 and bio_entries == 2
     if window_file is not None:
         window_file.close()
     Path(output_dir / f"{name}.hex").write_text(
         "".join(f"{b:02x}\n" for b in rom))
+    if record_reference:
+        try:
+            stop_opcode = cpu.mem_read(pc, 1)[0]
+        except UcError as exc:
+            raise RuntimeError(
+                f"cannot read terminal opcode at physical PC {pc:08x}") from exc
+        archive_stop_pc = pc
+        if (archive.row_count == 0 and protected_base is None and pc == 0xffff0 and
+                read(x.UC_X86_REG_CS) == 0xf000):
+            # The scalar trace represents Pentium reset at the aliased bus
+            # address FFFFFFF0h; Unicorn maps the ROM at FFFF0h.
+            archive_stop_pc = 0xfffffff0
+        current_cs = read(x.UC_X86_REG_CS)
+        current_ip = read(x.UC_X86_REG_IP) & 0xffff
+        failure_bytes = None
+        if failure is not None and failed_pc is not None and 0 <= failed_pc < mapped_size:
+            try:
+                failure_bytes = cpu.mem_read(
+                    failed_pc, min(15, mapped_size - failed_pc)).hex()
+            except UcError:
+                pass
+        summary = {
+            "name": name,
+            "stop_reason": stop_reason,
+            "retired_instructions": retired_instructions,
+            "instruction_budget": instruction_budget,
+            "checkpoint": None if stop is None else f"0x{stop:08x}",
+            "failed_instruction_index": n if failure is not None else None,
+            "failed_physical_pc": None if failed_pc is None else f"0x{failed_pc:08x}",
+            "failure_type": None if failure is None else type(failure).__name__,
+            "failure": None if failure is None else str(failure),
+            "bytes_at_failure_pc": failure_bytes,
+            "next_cs_ip": f"{current_cs:04x}:{current_ip:04x}",
+            "next_physical_pc": f"0x{pc:08x}",
+            "next_opcode": f"0x{stop_opcode:02x}",
+            "data_accesses_seen": total_accesses,
+        }
+        archive.finish(rom, archive_stop_pc, stop_opcode, summary)
+        return summary
     if explore:
         current_cs = read(x.UC_X86_REG_CS)
         current_ip = read(x.UC_X86_REG_IP) & 0xffff
@@ -778,6 +876,8 @@ def main(argv=None):
                         help="write traces under this directory (default: work)")
     parser.add_argument("--explore", action="store_true",
                         help="continue without the default disk checkpoint and bound retained trace data")
+    parser.add_argument("--record-reference", action="store_true",
+                        help="stream a reusable full disk reference trace in legacy bench format")
     parser.add_argument("--window-start", type=int,
                         help="first zero-based retirement index to include (inclusive)")
     parser.add_argument("--window-count", type=int,
@@ -802,10 +902,18 @@ def main(argv=None):
         parser.error("--window-start and --window-count require --explore")
     if args.explore and args.disk is None:
         parser.error("--explore requires the optional guest disk image")
-    if args.checkpoint is not None and not args.explore:
-        parser.error("--checkpoint is only valid with --explore")
+    if args.record_reference and args.disk is None:
+        parser.error("--record-reference requires the optional guest disk image")
+    if args.record_reference and args.explore:
+        parser.error("--record-reference and --explore are separate modes")
+    if args.checkpoint is not None and not (args.explore or args.record_reference):
+        parser.error("--checkpoint is only valid with --explore or --record-reference")
+    if args.record_reference and args.output_dir is None:
+        parser.error("--record-reference requires an explicit --output-dir")
 
     output_dir = args.output_dir or (Path("work/explore") if args.explore else Path("work"))
+    if args.record_reference and output_dir.resolve() == Path("work").resolve():
+        parser.error("--record-reference output-dir must be separate from work")
 
     def run_fixture(*fixture_args, **kwargs):
         kwargs.setdefault("instruction_budget", args.budget)
@@ -827,14 +935,15 @@ def main(argv=None):
         image = Path(args.disk).read_bytes()
         if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
             sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-        stop = args.checkpoint if args.explore else 0x19d7f
+        stop = (args.checkpoint if args.explore or args.record_reference else 0x19d7f)
         summary = run_fixture(
             bios, "disk", 0, stop, vga, Drive(image),
             instruction_budget=args.budget, output_dir=output_dir,
             trace_window=(args.window_start, args.window_count)
             if args.window_start is not None else None,
-            explore=args.explore)
-        if args.explore:
+            explore=args.explore,
+            record_reference=args.record_reference)
+        if args.explore or args.record_reference:
             print(json.dumps(summary, sort_keys=True))
         return summary
     for name, response in (("cold", 0), ("warm", 13)):

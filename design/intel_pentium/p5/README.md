@@ -156,3 +156,68 @@ Inspect `work/int21/disk.window.jsonl` for the four instructions and
 `disk.status.json` in the same directory for the stop reason. The
 expected result is budget exhaustion after entering 0070:0C9E. To
 stop before a particular physical PC, add `--checkpoint 0x22c6e`.
+
+### Reuse a long reference run
+
+`--record-reference` opts into streaming a full disk trace and ordered memory
+log in the same `.trace` and `.mem` formats read by `tb_scalar.sv`. It runs to
+the configured retirement budget, an optional physical `--checkpoint`, or an
+unsupported reference operation, and writes a status file with the actual
+stop reason. Give it a separate output directory so it cannot replace the
+default `work/` checkpoints. The exporter validates the source row count,
+terminal PC, cumulative memory counts and transaction order before installing
+an output prefix. It uses row N as the stop instruction for an N-retirement
+prefix; when N is the source row count, it uses the archived terminal stop.
+Rows are selected by retirement index, so repeated PCs remain separate, and
+REP instructions retain the oracle's existing one-row grouping.
+
+With the authorized BIOS, VGA ROM and disk image set as above, record enough
+retirements to contain the instruction after the existing checkpoint, then
+export the existing 1,396,659-retirement prefix:
+
+```sh
+python3 tb/oracle.py "$P5_BIOS" "$P5_VGA_ROM" "$P5_DISK" \
+  --record-reference --budget 1396670 \
+  --output-dir work/reference/doom-1396670
+cat work/reference/doom-1396670/disk.status.json
+
+python3 tb/export_trace_prefix.py \
+  --source-dir work/reference/doom-1396670 \
+  --retirements 1396659 \
+  --output-dir work/replay/doom-1396659
+```
+
+The exporter writes `disk.trace`, `disk.mem`, `disk.hex`, `vga.hex` when
+present, and `disk.prefix.json` under the separate replay directory. The
+expected baseline header is `1396659 19d7f 26`, with 1,241,451 ordered
+memory transfers. When baseline files from ebc9034 are available, compare the
+files byte for byte before replay:
+
+```sh
+for suffix in trace mem hex; do
+  cmp "work/ebc9034/disk.$suffix" "work/replay/doom-1396659/disk.$suffix"
+done
+cmp work/ebc9034/vga.hex work/replay/doom-1396659/vga.hex
+```
+
+The existing scalar bench hardcodes the full disk checkpoint checks. Build it
+without setting `P5_DISK` so the runner does not regenerate the default disk
+trace, install the exported baseline files, then replay with the same disk:
+
+```sh
+env -u P5_DISK ./scripts/run_scalar.sh
+cp work/replay/doom-1396659/disk.trace \
+   work/replay/doom-1396659/disk.mem \
+   work/replay/doom-1396659/disk.hex work/
+cp work/replay/doom-1396659/vga.hex work/
+work/scalar/Vtb_scalar +vga "+disk=$P5_DISK"
+```
+
+Any non-default prefix is still a valid bench-format fixture, but the scalar
+bench's end-of-run disk assertions are written for its full DOS checkpoint.
+A replay of an earlier prefix can therefore stop at its expected PC yet fail
+those checkpoint-completion assertions. Such a reference prefix by itself is
+not evidence of an RTL pass.
+
+Run the reusable-trace and prefix-format tests without guest media using
+`python3 -m unittest discover -s tb -p 'test_trace_replay.py' -v`.
