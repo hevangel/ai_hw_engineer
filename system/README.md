@@ -19,6 +19,7 @@ and a host bridge for external storage, media and user input.
 | Apple II revision-0 (functional; fidelity validation ongoing) | 1977 | MOS 6502 plus 82 support IC packages | [apple_ii/](apple_ii/) |
 | BUSICOM 141-PF printing calculator | 1971 | 4004, 5×4001, 2×4002, 3×4003 | [busicom_141pf/](busicom_141pf/) |
 | Micral N | 1973 | Intel 8008, 16 KiB memory, I/O bus | [micral_n/](micral_n/) |
+| Intel SIM8-01 | 1972 | Intel 8008-1, PROM sockets (1702), 1101 RAM, ASR-33 TTY, input/output ports | [intel_sim8_01/](intel_sim8_01/) |
 | SCELBI 8B (SCELBAL BASIC + Shooting Stars) | 1975 | Intel 8008, 16 KiB RAM, bit-banger serial console | [scelbi_8b/](scelbi_8b/) |
 | IBM PC 5150 | 1981 | 8088 bus adapter/shared 8086 EU, 8259, 8253, 8255, 8237, 8272, CGA | [ibm_pc/](ibm_pc/) |
 | IBM PC XT 5160 | 1983 | 8088, 8087, 256 KiB RAM, CGA, IBM/Xebec 10 MB fixed disk | [ibm_pc_xt_5160/](ibm_pc_xt_5160/) |
@@ -66,6 +67,8 @@ note identifying the missing web-interface or waveform feature. Screenshot
 assets live in each system's `assets/` folder.
 
 The Micral N year follows the [Computer History Museum catalog](https://www.computerhistory.org/revolution/artifact/297/1147). Its reconstruction and documented limits are in the [system overview](micral_n/README.md).
+
+The Intel SIM8-01 year follows the MCS-8 User's Manual (Rev 2, Nov 1972, which documents the board and its Oct 1972 modification note). Its original monitor and example-program firmware (transcribed from the manuals), reconstruction status and limits are in the [system overview](intel_sim8_01/README.md).
 
 The SCELBI 8B year (1975) follows SIMH's SCELBI notes ("a SCELBI-8B from about 1975"); the 8H predecessor was announced in March 1974 (QST). Its reconstruction, the authentic SCELBAL boot, and documented limits are in the [system overview](scelbi_8b/README.md).
 
