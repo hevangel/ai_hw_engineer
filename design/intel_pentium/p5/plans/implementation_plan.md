@@ -255,3 +255,4 @@ Reuse the word rotator with a reversed count for immediate ROR and the locked XC
 Reuse the paired memory sequencer and word shifter for immediate memory SHL and arithmetic register shifts.
 Use the string store sequencer for protected ES clearing and check each repeated access.
 Share accessed-bit handling across validated data descriptor loads.
+Latch the interrupt or return selector and build its code base across stalled GDT reads. Commit CS with the frame and redirect.

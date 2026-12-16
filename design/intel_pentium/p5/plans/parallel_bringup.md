@@ -27,11 +27,13 @@ and system bench to the other jobs.
 
 ## Luna — protected interrupt reference model
 
+Integrated from PR #457. Run `python3 -m unittest discover -s tb -p test_protected_interrupt.py` for the standalone regression. The scalar suite also checks the RTL round trip in `cross_gate`.
+
 An exploratory Unicorn run reached physical 1C9EAh at 0018:272A
 after 1,501,867 instructions. This is ahead of the verified RTL.
 INT 21h fetched IDT dwords 00700C9Eh and 00008E00h from 160F8h
 and 160FCh. The gate selects 0070:0C9E. The protected interrupt hook
-currently requires the target selector to equal the current CS.
+originally required the target selector to equal the current CS.
 
 Own `tb/oracle.py` and new Python tests. Implement and test a same-CPL
 32-bit interrupt gate to a different 16-bit code segment with an

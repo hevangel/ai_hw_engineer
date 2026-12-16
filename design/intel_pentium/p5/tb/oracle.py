@@ -1065,6 +1065,14 @@ def main():
     fixture[0x240:0x240+len(handler)] = handler
     generate(bytes(fixture), "protected", 0, 0xf0309)
 
+    # Reuse the handler at F0240h through 0018:0140 instead of 0008:0240.
+    # IRETD must reload the original base to fetch the return at F0210h.
+    cross = code.replace(bytes.fromhex("c7 06 88 07 40 02 c7 06 8a 07 08 00"),
+                         bytes.fromhex("c7 06 88 07 40 01 c7 06 8a 07 18 00"))
+    assert cross != code
+    fixture[0x107:0x107+len(cross)] = cross
+    generate(bytes(fixture), "cross_gate", 0, 0xf0309)
+
     # A byte at the inclusive DS limit succeeds. A word at that offset must
     # stop before any request. Keep the stack in its inherited segment.
     short = code.replace(bytes.fromhex("c7 06 10 05 ff ff"), bytes.fromhex("c7 06 10 05 00 03"))

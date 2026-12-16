@@ -46,6 +46,10 @@ Alternatively set `P5_BIOS` to an existing copy. The oracle checks SHA-256
 `ea664bfc414327ee0eff5b62484804774ccf95ddebf87c1e982d3d63aceeef62`.
 Use `./scripts/run_scalar.sh` for only the firmware and directed instruction
 tests. Run `tb/run_word_shifts.sh` for the word shift and rotate regression.
+Run `python3 -m unittest discover -s tb -p test_protected_interrupt.py`
+to check the protected interrupt oracle without guest media. The scalar
+suite exercises an INT and IRETD round trip between two ring-zero
+16-bit code segments. The RTL requires pre-accessed code descriptors.
 The generated ROM images and traces stay under ignored `work/`.
 
 ### Optional VGA ROM probe

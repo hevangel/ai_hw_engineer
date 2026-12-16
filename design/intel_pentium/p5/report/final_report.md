@@ -9,7 +9,7 @@ The following checks passed locally with Yosys 0.52 and Verilator 5.048.
 | `run_sim.sh` | Verilator lint clean, [32 combinations](../plans/testplan.md) passed, including consecutive transfers and waits. Partial fill abort and uncached retry passed. |
 | `tb_fetch` via `run_sim.sh` | Passed reset vector, stalled byte output, crossing quadwords and sets, LRU conflicts, fill suppression, redirects and reset invalidation |
 | `run_synth.sh` | Bus controller synthesized to 368 generic cells without ABC. Integrated fetch passed coarse synthesis with four memory cells for tags and data. Scalar integration also passed coarse synthesis. All structural checks reported zero problems. |
-| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 1,484 instructions across 61 directed runs. |
+| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 1,570 instructions across 62 directed runs. |
 
 See the [setup](../README.md) and [oracle methodology](../plans/testplan.md).
 CMOS port 71h responses 00h and 0Dh take different paths to F000:E0A3.
@@ -283,6 +283,12 @@ dword from 9210h to 9310h. A later MOV ES,BX loaded that same descriptor
 with limit 02FFh. Execution stopped in real mode at 182B:32DA
 (physical 1B58Ah) before ADD word [11DAh],30h. The next two
 reference operations are a low-word ADD and high-word ADC.
+
+The cross_gate fixture changes the INT 31h target to 0018:0140
+(base F0100h) and checks IRETD back to 0008:0210 (base F0000h).
+The bench compares the descriptor reads, stack frame, CS:IP and next
+instruction fetch against the oracle. Six standalone Python tests
+exercise the protected interrupt reference model from PR #457.
 
 The protected fixture independently exercises the same-ring gate
 and nonzero stack base through IRETD. It returns with RETF imm16 to a

@@ -289,11 +289,18 @@ module p5_scalar (
     // ASSUMPTION: read both descriptors before publishing any frame writes.
     logic gate_entry, pushad, frame_active, frame_write, frame_last, bad_gate, frame_stop;
     logic [2:0] frame_step;
-    logic [15:0] gate_ip, frame_offset;
+    logic [15:0] gate_ip, frame_offset, frame_cs, frame_base_low;
+    logic [31:0] frame_base, gate_base;
+    logic popad, iretd;
+    logic [15:0] incoming_cs;
+    logic invalid_frame_cs;
+    assign incoming_cs = iretd ? mem_in[15:0] : mem_in[31:16];
+    assign invalid_frame_cs = incoming_cs == 0 || incoming_cs[2:0] != 0 ||
+                              {incoming_cs[15:3],3'b111} > gdtr_limit;
+    assign frame_base = {mem_in[31:24],mem_in[7:0],frame_base_low};
     logic [31:0] frame_addr, frame_data;
     assign gate_entry = cr0[0] && op == 8'hcd;
     assign pushad = op == 8'h66 && operand[7:0] == 8'h60;
-    logic popad, iretd;
     logic [15:0] return_flags;
     logic return_ac, return_id;
     logic [95:0] restored_low, restored_high;
@@ -323,12 +330,12 @@ module p5_scalar (
             if (iretd) begin
                 case (frame_step)
                     0: bad_gate = mem_in[31:16] != 0;
-                    1: bad_gate = mem_in[15:0] != cs;
+                    1: bad_gate = invalid_frame_cs;
                     2: bad_gate = mem_in[17] || mem_in[16] || mem_in[14];
                     default: begin
-                        frame_addr = gdtr_base + {16'b0,cs} + (frame_step == 3 ? 0 : 4);
-                        bad_gate = frame_step == 3 ? mem_in != {base[15:0],16'hffff} :
-                            mem_in != {base[31:24],8'b0,8'h9b,base[23:16]};
+                        frame_addr = gdtr_base + {16'b0,frame_cs} + (frame_step == 3 ? 0 : 4);
+                        bad_gate = frame_step == 3 ? mem_in[15:0] != 16'hffff :
+                            mem_in[23:8] != 16'h009b;
                     end
                 endcase
             end
@@ -337,13 +344,12 @@ module p5_scalar (
             case (frame_step)
                 0, 1: begin
                     frame_addr = idtr_base + {21'b0,operand[7:0],frame_step[0],2'b0};
-                    bad_gate = frame_step[0] ? mem_in != 32'h00008e00 : mem_in[31:16] != cs;
+                    bad_gate = frame_step[0] ? mem_in != 32'h00008e00 : invalid_frame_cs;
                 end
                 2, 3: begin
-                    frame_addr = gdtr_base + {16'b0,cs[15:3],frame_step[0],2'b0};
-                    bad_gate = frame_step[0] ?
-                        mem_in != {base[31:24],8'b0,8'h9b,base[23:16]} :
-                        mem_in != {base[15:0],16'hffff};
+                    frame_addr = gdtr_base + {16'b0,frame_cs[15:3],frame_step[0],2'b0};
+                    bad_gate = frame_step[0] ? mem_in[23:8] != 16'h009b :
+                        mem_in[15:0] != 16'hffff;
                 end
                 4: frame_data = {10'b0,id_flag,2'b0,ac_flag,2'b0,flags};
                 5: frame_data = {16'b0,cs};
@@ -357,6 +363,11 @@ module p5_scalar (
         if (!rst_n || retire) frame_step <= 0;
         else if (frame_active && mem_valid && mem_ready) begin
             if (frame_step == 0) gate_ip <= mem_in[15:0];
+            if ((gate_entry && frame_step == 0) || (iretd && frame_step == 1))
+                frame_cs <= incoming_cs;
+            if ((gate_entry && frame_step == 2) || (iretd && frame_step == 3))
+                frame_base_low <= mem_in[31:16];
+            if (gate_entry && frame_step == 3) gate_base <= frame_base;
             if (iretd && frame_step == 2) begin
                 return_flags <= (mem_in[15:0] & 16'h7fd5) | 16'h0002;
                 return_ac <= mem_in[18];
@@ -1027,6 +1038,7 @@ module p5_scalar (
         endcase
     end
     assign next_pc = (far_transfer ? {12'b0,target_cs,4'b0} :
+                      gate_entry ? gate_base : iretd ? frame_base :
                       (protected_jump || staged_code) ? descriptor_base :
                       code_far_jump ? {12'b0,mem_in[15:0],4'b0} :
                       op == 8'hea ? {12'b0, operand[31:16], 4'b0} : base)
@@ -1152,13 +1164,20 @@ module p5_scalar (
                 gpr <= {restored_low[95:48],sp + 16'd32,restored_low[47:0],mem_in[15:0]};
                 gpr_hi <= {restored_high[95:48],gpr_hi[79:64],restored_high[47:0],mem_in[31:16]};
             end else if (iretd) begin
+                cs <= frame_cs;
+                base <= frame_base;
                 gpr[79:64] <= sp + 16'd12;
                 flags <= return_flags;
                 ac_flag <= return_ac;
                 id_flag <= return_id;
             end else if (frame_active) begin
                 gpr[79:64] <= frame_offset;
-                if (gate_entry) flags[9:8] <= 0;
+                if (gate_entry) begin
+                    cs <= frame_cs;
+                    base <= gate_base;
+                    flags[9:8] <= 0;
+                    flags[14] <= 0;
+                end
             end else if (multi) begin
                 gpr <= sequence_gpr;
                 if (!entering && op == 8'hca) gpr[79:64] <= sequence_gpr[79:64] + operand[15:0];

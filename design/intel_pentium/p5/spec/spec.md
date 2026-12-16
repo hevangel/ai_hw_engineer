@@ -515,9 +515,9 @@ across PE entry and use them for stack and data accesses. Unsupported
 descriptors stop before retirement. See Intel 241430-004 MOV and LLDT.
 
 For INT imm8 at CPL0, support a present 32-bit interrupt gate targeting
-the current protected CS with 16-bit offset and a loaded 16-bit stack.
+a ring-zero code segment with 16-bit offset and a loaded 16-bit stack.
 Validate IDT bounds, gate and target code descriptor before writing the
-three dwords. Clear IF and TF on entry. Support PUSHAD on this stack.
+three dwords. Clear IF, TF and NT on entry. Support PUSHAD on this stack.
 See Intel 241430-004 INT and PUSHA/PUSHAD.
 
 Support successful LAR r32,r16 on ring-zero GDT code and data descriptors,
@@ -530,7 +530,7 @@ Check the complete effective offset range before issuing DS transfers.
 
 Support protected POP DS/ES for writable ring-zero descriptors, including
 short ES byte reads, MOV word stores with 32-bit disp8 addressing, POPAD
-and same-CS IRETD on a 16-bit stack. Keep register updates atomic, skip
+and same-CPL IRETD on a 16-bit stack. Keep register updates atomic, skip
 the saved ESP slot, and validate return CS and descriptor before commit.
 Reject task and VM86 returns. See Intel 241430-004 POP, POPA and IRET.
 Allow INC/DEC and byte and word MOV stores through protected DS with the same data limit checks as loads.
@@ -599,3 +599,11 @@ loads must set the accessed bit using the same checked high-dword
 writeback as LES/LDS. Commit the selector and POP stack advance only
 after the write succeeds. See Intel 241430-004 segment descriptors.
 MOV ES,r16 accepts the same reduced writable segment limits as POP ES.
+
+For same-CPL INT through a 32-bit interrupt gate, use the gate selector
+to fetch a present, accessed, nonconforming 16-bit ring-zero code
+descriptor with a 64 KiB limit. Push the original CS, return EIP and
+EFLAGS in Intel frame order. Clear IF, TF and NT on entry. IRETD
+reloads the caller's CS base from its own selector. Reject unsupported
+selectors or descriptors before architectural commit. Intel 241430-004
+chapters 14 and 25 describe the protected INT and IRET operations.
