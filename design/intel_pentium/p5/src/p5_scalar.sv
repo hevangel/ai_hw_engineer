@@ -100,7 +100,7 @@ module p5_scalar (
     logic [2:0] wide_target;
     logic [32:0] wide_difference;
     logic [31:0] compare_a, compare_b;
-    logic ss_read, ss_wide, ss_cmp_imm, borrow_in, or_load;
+    logic ss_read, ss_wide, ss_cmp_imm, ss_word_load, borrow_in, or_load;
     logic [31:0] wide_dst, wide_src, wide_result;
     logic [4:0] shift_count;
     logic [2:0] wide_index;
@@ -139,7 +139,7 @@ module p5_scalar (
     logic [31:0] descriptor_low, descriptor_base, table_address;
     logic protected_load, null_load, lldt, descriptor_read, bad_null;
     logic [15:0] selector, ds_limit;
-    logic stack_ea, ds_access, ds_stop, ss_cmp_stop;
+    logic stack_ea, ds_access, ds_stop, ss_operand_stop;
     logic [16:0] ds_last;
     logic lods;
     logic [15:0] ds_offset;
@@ -152,11 +152,10 @@ module p5_scalar (
     assign ds_last = {1'b0,ds_offset} +
                      ((far_pointer || data_pointer || mem_dword) ? 17'd3 : mem_word ? 17'd1 : 17'd0);
     assign ds_stop = cr0[0] && ds_access && ds_last > {1'b0,ds_limit};
-    // Intel 241430-004 CMP: check the entire word before accessing SS.
-    // The supported stack descriptors have an inclusive FFFFh limit.
-    assign ss_cmp_stop = cr0[0] && offset == 16'hffff &&
-                         (ss_cmp_imm || (stack_ea && modrm[7:6] != 3 &&
-                          ((op == 8'h81 && src == 7) || (op == 8'h83 && src == 5))));
+    // Intel 241430-004 CMP and MOV: both bytes must fit the supported SS limit.
+    assign ss_operand_stop = cr0[0] && offset == 16'hffff &&
+                             (ss_cmp_imm || ss_word_load || (stack_ea && modrm[7:6] != 3 &&
+                              ((op == 8'h81 && src == 7) || (op == 8'h83 && src == 5))));
     logic [31:0] ds_base, ss_base, es_base, ds_cache, ss_cache, es_cache;
     logic ds_loaded, ss_loaded, es_loaded;
     assign ds_base = ds_loaded ? ds_cache : {12'b0,ds,4'b0};
@@ -233,7 +232,9 @@ module p5_scalar (
     assign rep_stos = op == 8'hf3 && operand[7:1] == 7'h55;
     assign rep_move = op == 8'hf3 && operand[7:1] == 7'h52;
     assign es_offset = es_ax_store ? operand[23:8] : offset;
-    assign es_stop = cr0[0] && ((es_read && !sib_load && {1'b0,es_offset} + {16'b0,mem_word} > {1'b0,es_limit}) ||
+    assign es_stop = cr0[0] && ((es_read && !sib_load &&
+                     (segment_push ? {17'b0,es_offset} + 33'd1 > {1'b0,es_bound} :
+                                     {1'b0,es_offset} + {16'b0,mem_word} > {1'b0,es_limit})) ||
                      ((rep_move || rep_stos) && cx != 0 &&
                       ({1'b0,di} + {16'b0,operand[0]} > {1'b0,es_limit} ||
                        (rep_move && {1'b0,gpr[111:96]} + {16'b0,operand[0]} > {1'b0,ds_limit}))) ||
@@ -312,7 +313,13 @@ module p5_scalar (
     assign popad = op == 8'h66 && operand[7:0] == 8'h61;
     assign iretd = op == 8'h66 && operand[7:0] == 8'hcf;
     assign frame_active = gate_entry || pushad || popad || iretd;
-    assign frame_stop = ((far_pointer || data_pointer) && stack_ea && offset > 16'hfffc) ||
+    // For word PUSH and near CALL, SP wraps before the limit check.
+    // An access starting at FFFFh crosses the 64 KiB stack limit.
+    logic near_ret, stack_word_stop;
+    assign near_ret = op[7:1] == 7'h61;
+    assign stack_word_stop = cr0[0] && ((sp == 16'd1 && ((es_read && segment_push) || op == 8'he8)) ||
+                                         (sp == 16'hffff && near_ret));
+    assign frame_stop = stack_word_stop || ((far_pointer || data_pointer) && stack_ea && offset > 16'hfffc) ||
                         (protected_ret && (!ss_loaded || sp > 16'hfffc)) ||
                         (segment_pop && sp == 16'hffff) ||
                         (popad && sp > 16'hffe0) ||
@@ -408,7 +415,7 @@ module p5_scalar (
                        (op == 8'h66 && operand[7:0] == 8'hc1) || staged_code || op == 8'hc8 || op == 8'hc9 ||
                        op == 8'h68 || op == 8'h8f || (op == 8'hff && src == 6) ||
                        op == 8'h99 || direct_store || rep_move || rep_stos || op == 8'h16 || op == 8'h9b ||
-                       es_ax_store || (es_read && operand[7:1] == 7'h44) ||
+                       es_ax_store || (es_read && (operand[7:1] == 7'h44 || segment_push)) || ss_word_load ||
                        read_cr0 || write_cr0 || clts || btr ||
                        (op == 8'hf7 && operand[7:3] == 5'b11010) ||
                        (op == 8'h23 && operand[7:6] == 3) || vector_alu || direct_load || lods || single_stos || imm_store ||
@@ -430,7 +437,7 @@ module p5_scalar (
                        descriptor_read || null_load || lmsw ||
                        op == 8'he9 || code_jump || indirect_jump || op == 8'h0b ||
                        op[7:3] == 5'b10111 || op[7:3] == 5'b01010 || op == 8'h1e ||
-                       op == 8'h61 || op[7:1] == 7'h61 || op == 8'h8c ||
+                       op == 8'h61 || near_ret || op == 8'h8c ||
                        (op == 8'h0f && (operand[7:4] == 8 ||
                         (operand[7:0] == 1 && operand[15:11] == 5'b11100))) ||
                        (op == 8'h80 && src == 7));
@@ -483,7 +490,7 @@ module p5_scalar (
             endcase
         end
     end
-    assign valid = decoded && !mode_stop && !control_stop && !es_stop && !ds_stop && !ss_cmp_stop && !address_stop && !frame_stop && !bad_selector;
+    assign valid = decoded && !mode_stop && !control_stop && !es_stop && !ds_stop && !ss_operand_stop && !address_stop && !frame_stop && !bad_selector;
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             cr0 <= RESET_CR0;
@@ -583,7 +590,7 @@ module p5_scalar (
     assign di = gpr[127:112];
     assign reg_call = op == 8'hff && modrm[7:3] == 5'b11010;
     assign push = op == 8'hc8 || reg_call || (mem_near_call && second) || op == 8'h16 || op == 8'h06 || op == 8'h9c || op == 8'h68 || op == 8'h6a || wide_push || op == 8'h0e || op[7:3] == 5'b01010 || op == 8'he8 || op == 8'h1e || (op == 8'hff && src == 6 && second);
-    assign pop = op == 8'h9d || op == 8'h07 || wide_pop || op == 8'hc9 || op[7:3] == 5'b01011 || op[7:1] == 7'h61 || op == 8'h1f;
+    assign pop = op == 8'h9d || op == 8'h07 || wide_pop || op == 8'hc9 || op[7:3] == 5'b01011 || near_ret || op == 8'h1f;
     assign stack_offset = op == 8'hc9 ? gpr[95:80] :
                           push ? sp - (wide_push ? 16'd4 : 16'd2) : sp;
     assign single_cmps = op[7:1] == 7'h53;
@@ -620,6 +627,7 @@ module p5_scalar (
     assign sub_write = op == 8'h28 && modrm[7:6] != 3;
     assign byte_mem = (op == 8'h38 || op == 8'h2a || op == 8'h28) && modrm[7:6] != 3;
     assign ss_read = op == 8'h36;
+    assign ss_word_load = ss_read && operand[7:0] == 8'h8b;
     assign ss_wide = ss_read && operand[7:0] == 8'h66;
     assign ss_inc = ss_wide && operand[15:8] == 8'hff;
     assign ss_or = ss_read && operand[7:0] == 8'h0b;
@@ -638,7 +646,7 @@ module p5_scalar (
         else if (div_fault || bad_descriptor || bad_null || gate_fault) fault_stop <= 1;
     end
     assign unsupported = unknown_op || div_fault || fault_stop || bad_descriptor || bad_null || gate_fault ||
-                         (decoded && (mode_stop || control_stop || es_stop || ds_stop || ss_cmp_stop || address_stop || frame_stop || bad_selector));
+                         (decoded && (mode_stop || control_stop || es_stop || ds_stop || ss_operand_stop || address_stop || frame_stop || bad_selector));
     // ASSUMPTION: combinational division until the execution pipeline is timed.
     assign unsigned_product = gpr[15:0] * divisor;
     assign quotient = 16'(dividend / {16'b0,divisor});
@@ -1330,7 +1338,7 @@ module p5_scalar (
                     {flags[11],flags[7],flags[6],flags[4],flags[2],flags[0]} <=
                         segment_cmp_word ? word_cmp_flags : byte_sub_flags;
                 else if (ss_byte) gpr[src_index +: 8] <= mem_in[7:0];
-                else if (ss_read && operand[7:0] == 8'h8b) gpr[src*16 +: 16] <= mem_in[15:0];
+                else if (ss_word_load) gpr[src*16 +: 16] <= mem_in[15:0];
                 else if (ss_logic)
                     {flags[11],flags[7],flags[6],flags[4],flags[2],flags[0]} <=
                         {1'b0,logic_result[7],logic_result == 0,1'b0,~^logic_result,1'b0};
