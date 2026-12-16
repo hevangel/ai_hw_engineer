@@ -1449,7 +1449,8 @@ module p5_scalar (
                     end
                 end else if (src == 2 || src == 3) begin
                     if (carry_count != 0) begin
-                        {flags[0], gpr[dst*16 +: 16]} <= rotated_carry;
+                        gpr[dst*16 +: 16] <= rotated_carry[15:0];
+                        flags[0] <= rotated_carry[16];
                         if (word_count == 1)
                             flags[11] <= rotated_carry[15] ^ (src == 2 ? rotated_carry[16] : rotated_carry[14]);
                     end
