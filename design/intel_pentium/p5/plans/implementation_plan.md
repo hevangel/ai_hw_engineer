@@ -252,3 +252,5 @@ Use the staged protected code selector and offset for both stack and memory far 
 Extend the scalar address and data paths for protected stack arguments and flat ES transfers.
 Reuse staged segment lookup for LES and LDS with a pending accessed-bit write.
 Reuse the word rotator with a reversed count for immediate ROR and the locked XCHG memory path at CPL0.
+Reuse the paired memory sequencer and word shifter for immediate memory SHL and arithmetic register shifts.
+Use the string store sequencer for protected ES clearing and check each repeated access.

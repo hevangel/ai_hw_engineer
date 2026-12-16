@@ -584,3 +584,12 @@ the low four count bits. Preserve flags for a masked count of zero.
 Otherwise CF receives result bit 15. For a count of one OF is the
 XOR of the two highest result bits. See Intel 241430-004 ROR.
 Allow protected word exchanges through checked DS, SS and ES operands.
+
+Support immediate SHL of a real-mode memory word and SAR of a register
+word. Use the final instruction byte for the five-bit count. Preserve
+flags for zero counts and sign-extend SAR. See Intel 241430-004 SAL,
+SAR, SHL and SHR.
+
+Permit protected ES-relative MOV word loads, immediate byte comparisons
+and REP STOSB/STOSW. Check each destination element against the cached
+ES limit before issue. A zero count must perform no memory accesses.

@@ -215,7 +215,10 @@ def generate(rom, name, response, stop, vga=None, drive=None):
         elif opcode in (0xc0, 0xc1, 0x66):
             sub, _, count = cpu.mem_read(pc+1, 3)
             if opcode != 0x66:
-                count = cpu.mem_read(pc+2, 1)[0]
+                # Immediate follows the ModR/M displacement in a memory shift.
+                modrm = cpu.mem_read(pc+1, 1)[0]
+                disp = (2 if modrm & 7 == 6 else 0, 1, 2, 0)[modrm >> 6]
+                count = cpu.mem_read(pc+2+disp, 1)[0]
                 sub = opcode
             if opcode == 0xc1 and cpu.mem_read(pc+1, 1)[0] >> 3 & 7 == 1:
                 if count & 31:
@@ -345,7 +348,7 @@ if len(sys.argv) == 4:
     image = Path(sys.argv[3]).read_bytes()
     if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
         sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-    generate(bios, "disk", 0, 0x1d9a6, vga, Drive(image))
+    generate(bios, "disk", 0, 0x1aa54, vga, Drive(image))
     sys.exit(0)
 for name, response in (("cold", 0), ("warm", 13)):
     generate(bios, name, response, 0xf0c47, vga)
@@ -898,3 +901,12 @@ fixture[0x107:0x107+len(code)] = code
 fixture[0x200:0x203] = bytes.fromhex("c2 04 00")
 fixture[0x207:0x209] = bytes.fromhex("ff e3")
 generate(bytes(fixture), "jump_reg", 0, 0xf0114)
+
+# SS:[BP-10], DS:[0300h], DS:[BX] and a negative register operand.
+code = bytes.fromhex("""
+    bd 0a 03 c7 46 f6 07 80 c1 66 f6 04 8b 46 f6
+    c1 26 00 03 01 bb 00 03 c1 27 02 8b 0f
+    ba 01 80 c1 fa 01 c1 fa 04 c1 fa 1f c1 fa 20 cc
+""")
+fixture[0x107:0x107+len(code)] = code
+generate(bytes(fixture), "word_shift", 0, 0xf0107 + len(code) - 1)

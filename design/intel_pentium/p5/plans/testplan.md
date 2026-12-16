@@ -326,3 +326,5 @@ Compare stack loads, SIB addressing above 1 MiB, MOVSD transfers and both update
 Check the GDT high dword write on LES and absence of a repeat write on a second load.
 Check ROR by 1, 4, 16 and 32, preserving defined flags. Compare both protected exchanges against the trace.
 Reject a far pointer crossing the DS limit and an overflowing 32-bit MOVSD destination before any bus transfer.
+Check displacement and immediate decoding separately, including BP-relative and direct SHL, and negative SAR results against Unicorn.
+Validate the extender clearing 767 bytes at 00100010h and the earlier shift and descriptor state before that selector is reused.

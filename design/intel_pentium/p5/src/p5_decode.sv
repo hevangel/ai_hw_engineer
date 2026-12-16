@@ -237,7 +237,11 @@ module p5_decode (
             end
             8'hc1: begin
                 length = 3;
-                known = operand[7:4] == 4'b1110 || operand[7:3] == 5'b11001;
+                known = operand[7:4] == 4'b1110 || operand[7:3] == 5'b11001 ||
+                        operand[7:3] == 5'b11111 || operand[5:3] == 4;
+                if (operand[7:6] != 3)
+                    length = operand[7:6] == 1 ? 4 :
+                             operand[7:6] == 0 && operand[2:0] != 6 ? 3 : 5;
             end
             8'hc7: begin
                 known = operand[5:3] == 0 && operand[7:6] != 3;

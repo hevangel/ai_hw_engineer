@@ -86,7 +86,7 @@ module tb_scalar;
         integer resident_reads, device_requests, block_requests, name_checks;
         logic [15:0] device_sp, dpmi_sp;
         int dpmi_returns;
-        bit memory_reported, top_read;
+        bit memory_reported, top_read, allocation_seen, clear_seen;
         integer rtc_writes, mbr_checks, partition_slots;
         logic [7:0] diskette_table [11];
         logic copied_table;
@@ -96,6 +96,8 @@ module tb_scalar;
         logic [15:0] ide_ports [4];
         dpmi_sp = 0;
         dpmi_returns = 0;
+        allocation_seen = 0;
+        clear_seen = 0;
         memory_reported = 0;
         top_read = 0;
         bio_entries = 0;
@@ -273,9 +275,7 @@ module tb_scalar;
                         $fatal(1,"extended memory or DPMI checks incomplete");
                     if (reads != 42 || pio_words != 416*256 || ata_command != 0)
                         $fatal(1,"incomplete ATA transfers");
-                    if (ram32('h100000) != 'h10038 || ram32('h16850) != 'h5f30ffff ||
-                        ram32('h16854) != 'h9301 || ram32('h15fd4) != 'h000effc8)
-                        $fatal(1,"extended allocation or selector 0060h");
+                    if (!allocation_seen || !clear_seen) $fatal(1,"extender checkpoints missing");
                     check_line(6,"DOOM BOOT START",7);
                     $fclose(disk_fd);
                 end
@@ -324,6 +324,21 @@ module tb_scalar;
                     $fatal(1,"DPMI return status or stack");
                 dpmi_returns++;
             end
+            if (disk && pc == 'h1d9aa && !allocation_seen) begin
+                if (ram32('h100000) != 'h10038 || ram32('h16850) != 'h5f30ffff ||
+                    ram32('h16854) != 'h9301 || ram32('h15fd4) != 'h000effc8 ||
+                    {ram['h1746b],ram['h1746a]} != 16'h70)
+                    $fatal(1,"extended allocation, selector or shifted argument");
+                allocation_seen = 1;
+            end
+            if (disk && pc == 'h1e9d3 && !clear_seen) begin
+                if (!allocation_seen || es != 'h60 || gpr[127:112] != 'h2ff || gpr[31:16] != 0)
+                    $fatal(1,"extended clear indices");
+                for (int i=0; i<'h2ff; i++)
+                    if (ram['h100010+i] != 0) $fatal(1,"extended clear byte %d",i);
+                clear_seen = 1;
+            end
+            // Selector 0068h now describes the new LDT in extended memory.
             if (disk && pc == 'h1ab2f && cs == 'h18) begin
                 if (fs_base != 'h15f30 || gs_base != 'h15f30)
                     $fatal(1,"protected FS/GS reload");
@@ -333,10 +348,10 @@ module tb_scalar;
                         (ram['h241b3+i*28] & 8'h1f) != i[7:0])
                         $fatal(1,"invalid handler entry %d",i);
                 end
-                if (ldtr != 'h68 || ldtr_base != 0 || ldtr_limit != 'hffff ||
+                if (ldtr != 'h68 || ldtr_base != (allocation_seen ? 'h100010 : 0) || ldtr_limit != (allocation_seen ? 'h2ff : 'hffff) ||
                     cr0 != 'h60000011 || gdtr_base != 'h167f0 || gdtr_limit != 'h2ff ||
                     idtr_base != 'h15ff0 || idtr_limit != 'h7ff)
-                    $fatal(1,"protected-mode transition");
+                    $fatal(1,"protected-mode transition %d GDT %h/%h LDT %h/%h",n,gdtr_base,gdtr_limit,ldtr_base,ldtr_limit);
             end
             if (disk && pc == 'h18497 && cs == 'h182b &&
                 (cr0 != 'h60000010 || ss != 'h15f3 || ds != 'h15f3 ||
@@ -841,10 +856,10 @@ module tb_scalar;
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
     endtask
     initial begin
-        string cases [62];
+        string cases [63];
         cases = '{"cold", "warm", "directed", "stack", "address", "conditions",
                   "arithmetic", "frames", "palette", "font", "scan", "probe",
-                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "handles", "directories", "far_call", "exchange", "allocate", "drive", "file_slot", "media", "buffer", "bpb", "pathname", "dispatch", "compare_words", "root", "file_read", "file_close", "dec_word", "tables", "shell", "extender", "identify", "frames32", "protected", "ds_limit", "les_limit", "movsd_limit", "imul16", "jump_reg", "es_zero", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
+                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "handles", "directories", "far_call", "exchange", "allocate", "drive", "file_slot", "media", "buffer", "bpb", "pathname", "dispatch", "compare_words", "root", "file_read", "file_close", "dec_word", "tables", "shell", "extender", "identify", "frames32", "protected", "ds_limit", "les_limit", "movsd_limit", "word_shift", "imul16", "jump_reg", "es_zero", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
                   "byte_zero", "byte_overflow", "divide_zero", "divide_overflow"};
         if ($value$plusargs("disk=%s",disk_path)) run("disk",0);
         else foreach (cases[i]) run(cases[i], cases[i] == "warm" ? 8'd13 : 8'd0);
