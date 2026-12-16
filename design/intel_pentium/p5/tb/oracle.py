@@ -11,6 +11,206 @@ REGS = [x.UC_X86_REG_EAX, x.UC_X86_REG_ECX, x.UC_X86_REG_EDX, x.UC_X86_REG_EBX,
         x.UC_X86_REG_ESP, x.UC_X86_REG_EBP, x.UC_X86_REG_ESI, x.UC_X86_REG_EDI]
 
 
+class ProtectedInterruptFault(RuntimeError):
+    """The modeled INT has an architectural fault the oracle does not deliver."""
+
+
+class UnsupportedProtectedInterrupt(RuntimeError):
+    """The descriptor is valid, but its interrupt path is outside this oracle."""
+
+
+class UnsupportedPrivilegeTransition(UnsupportedProtectedInterrupt):
+    """A gate would switch CPL and require the TSS stack path."""
+
+
+def _decode_segment_descriptor(selector, address, raw):
+    limit = int.from_bytes(raw[0:2], "little") | ((raw[6] & 0x0f) << 16)
+    if raw[6] & 0x80:
+        limit = (limit << 12) | 0xfff
+    base = int.from_bytes(raw[2:5] + raw[7:8], "little")
+    return {"selector": selector, "address": address, "raw": raw,
+            "base": base, "limit": limit, "access": raw[5], "flags": raw[6]}
+
+
+def _gdt_segment_descriptor(uc, selector):
+    """Read descriptor contents without inventing a bus transaction.
+
+    Unicorn does not expose hidden SS cache fields. This snapshot is taken
+    immediately after MOV/POP/LSS SS by the trace loop and used until SS reloads.
+    """
+    _, table_base, table_limit, _ = uc.reg_read(x.UC_X86_REG_GDTR)
+    if selector & 4:
+        raise UnsupportedProtectedInterrupt("LDT segment descriptors are not modeled")
+    index = selector & 0xfff8
+    if index == 0 or index + 7 > table_limit:
+        raise ProtectedInterruptFault(f"SS selector {selector:04x} is outside the GDT")
+    address = table_base + index
+    return _decode_segment_descriptor(selector, address, uc.mem_read(address, 8))
+
+
+def _instruction_loads_ss(uc, pc):
+    """Recognize the supported instructions that reload SS's hidden cache."""
+    data = uc.mem_read(pc, 8)
+    offset = 0
+    prefixes = (0x26, 0x2e, 0x36, 0x3e, 0x64, 0x65, 0x66, 0x67, 0xf0, 0xf2, 0xf3)
+    while offset < len(data) and data[offset] in prefixes:
+        offset += 1
+    if offset >= len(data):
+        return False
+    opcode = data[offset]
+    if opcode == 0x17:  # POP SS
+        return True
+    if opcode == 0x8e and offset + 1 < len(data):  # MOV Sreg,r/m16
+        return ((data[offset + 1] >> 3) & 7) == 2
+    if opcode == 0x0f and offset + 1 < len(data):  # LSS r16,m16:16
+        return data[offset + 1] == 0xb2
+    return False
+
+
+def protected_interrupt_entry(uc, vector, transactions, instruction_index,
+                              cached_ss=None):
+    """Apply a same-CPL, 32-bit interrupt-gate entry in protected mode.
+
+    Architectural basis: Intel Pentium Processor Family Developer's Manual,
+    vol. 3, order 241430-004 (July 1995), ch. 14 §§14.6–14.7.1.3 and ch. 25
+    pp. 25-173–177. A 32-bit gate selects a dword frame regardless of the
+    target code segment's D bit (ch. 21 §21.4.3); the target CS descriptor
+    then supplies the hidden code base and default 16-bit execution size.
+    Same-CPL entry pushes EFLAGS, padded CS and EIP on the existing SS stack.
+    An interrupt gate clears IF, TF and NT. RF is cleared at successful INT
+    retirement, and Intel ch. 14 §14.3.3 says the pushed RF image is zero.
+
+    The oracle models no exception delivery, task gates, privilege stack
+    switches, LDT descriptors, trap gates, VM86, paging, 32-bit target code,
+    or 32-bit SS stack pointers. All descriptor and frame checks happen
+    before the first frame write.
+    """
+    if not (uc.reg_read(x.UC_X86_REG_CR0) & 1):
+        raise ValueError("protected_interrupt_entry requires CR0.PE=1")
+    if uc.reg_read(x.UC_X86_REG_CR0) & 0x80000000:
+        raise UnsupportedProtectedInterrupt("paging is outside this oracle")
+    if uc.reg_read(x.UC_X86_REG_EFLAGS) & 0x20000:
+        raise UnsupportedProtectedInterrupt("VM86 interrupt entry is outside this oracle")
+
+    cpl = uc.reg_read(x.UC_X86_REG_CS) & 3
+    idt_selector, idt_base, idt_limit, _ = uc.reg_read(x.UC_X86_REG_IDTR)
+    del idt_selector
+    gate_offset = vector * 8
+    if gate_offset + 7 > idt_limit:
+        raise ProtectedInterruptFault(f"IDT limit excludes vector {vector:02x}")
+    gate_address = idt_base + gate_offset
+    for offset in (0, 4):
+        value = int.from_bytes(uc.mem_read(gate_address + offset, 4), "little")
+        transactions.append((instruction_index, 0, gate_address + offset, 4, value))
+    gate = uc.mem_read(gate_address, 8)
+    gate_access = gate[5]
+    gate_type = gate_access & 0x0f
+    if gate[4] != 0 or gate_access & 0x10 or gate_type not in (0x0e, 0x0f):
+        raise ProtectedInterruptFault(f"IDT vector {vector:02x} is not an interrupt/trap gate")
+    if gate_type == 0x0f:
+        raise UnsupportedProtectedInterrupt("32-bit trap gates are not modeled")
+    if not gate_access & 0x80:
+        raise ProtectedInterruptFault(f"IDT vector {vector:02x} gate is not present")
+    if ((gate_access >> 5) & 3) < cpl:
+        raise ProtectedInterruptFault(f"IDT vector {vector:02x} gate DPL rejects CPL {cpl}")
+
+    target_selector = int.from_bytes(gate[2:4], "little")
+    if target_selector & 0xfff8 == 0:
+        raise ProtectedInterruptFault("interrupt gate has a null code selector")
+    if target_selector & 4:
+        raise UnsupportedProtectedInterrupt("LDT interrupt targets are not modeled")
+    _, gdt_base, gdt_limit, _ = uc.reg_read(x.UC_X86_REG_GDTR)
+    target_index = target_selector & 0xfff8
+    if target_index + 7 > gdt_limit:
+        raise ProtectedInterruptFault(
+            f"target selector {target_selector:04x} is outside the GDT")
+    target_address = gdt_base + target_index
+    for offset in (0, 4):
+        value = int.from_bytes(uc.mem_read(target_address + offset, 4), "little")
+        transactions.append((instruction_index, 0, target_address + offset, 4, value))
+    target_raw = uc.mem_read(target_address, 8)
+    target = _decode_segment_descriptor(target_selector, target_address, target_raw)
+    access = target["access"]
+    if not access & 0x10 or not access & 0x08:
+        raise ProtectedInterruptFault("interrupt target is not a code segment")
+    if not access & 0x80:
+        raise ProtectedInterruptFault("interrupt target code segment is not present")
+    conforming = bool(access & 0x04)
+    target_dpl = (access >> 5) & 3
+    if conforming:
+        if target_dpl > cpl:
+            raise ProtectedInterruptFault("conforming target is less privileged than caller")
+    elif target_dpl < cpl:
+        raise UnsupportedPrivilegeTransition(
+            "interrupt entry to a more privileged segment needs a TSS stack switch")
+    elif target_dpl > cpl:
+        raise ProtectedInterruptFault("interrupt target is less privileged than caller")
+    if target["flags"] & 0x40:
+        raise UnsupportedProtectedInterrupt("32-bit interrupt target code is not modeled")
+    target_ip = int.from_bytes(gate[0:2] + gate[6:8], "little")
+    if target_ip > 0xffff or target_ip > target["limit"]:
+        raise ProtectedInterruptFault("interrupt target offset exceeds the 16-bit code limit")
+
+    ss = uc.reg_read(x.UC_X86_REG_SS)
+    if cached_ss is None:
+        raise UnsupportedProtectedInterrupt("current hidden SS cache is unavailable")
+    stack = cached_ss
+    if (stack["selector"] & 0xfffc) != (ss & 0xfffc):
+        raise ValueError("cached SS descriptor does not match the current SS selector")
+    stack_access = stack["access"]
+    if (not stack_access & 0x10 or stack_access & 0x08 or
+            not stack_access & 0x02 or not stack_access & 0x80):
+        raise ProtectedInterruptFault("current SS is not a present writable data segment")
+    if (((stack_access >> 5) & 3) != cpl or (ss & 3) != cpl):
+        raise ProtectedInterruptFault("current SS privilege does not match CPL")
+    if stack["flags"] & 0x40:
+        raise UnsupportedProtectedInterrupt("32-bit SS stack pointers are not modeled")
+
+    sp = uc.reg_read(x.UC_X86_REG_SP)
+    stack_limit = stack["limit"]
+    expand_down = bool(stack_access & 0x04)
+    frame_offsets = []
+    for _ in range(3):
+        sp = (sp - 4) & 0xffff
+        end = sp + 3
+        if expand_down:
+            in_limit = sp > stack_limit and end <= 0xffff
+        else:
+            in_limit = end <= stack_limit
+        if not in_limit:
+            raise ProtectedInterruptFault("32-bit interrupt frame exceeds current SS limit")
+        frame_offsets.append(sp)
+
+    # A 32-bit gate pushes 32-bit EFLAGS, then a padded CS, then EIP.
+    # The first push is highest in the final stack image; SP ends at EIP.
+    old_cs = uc.reg_read(x.UC_X86_REG_CS)
+    old_eip = uc.reg_read(x.UC_X86_REG_EIP) & 0xffffffff
+    flags = uc.reg_read(x.UC_X86_REG_EFLAGS) & 0xffffffff
+    saved_flags = flags & ~0x10000  # RF is not copied into the interrupt frame.
+    stack_values = (saved_flags, old_cs, old_eip)
+    for offset, value in zip(frame_offsets, stack_values):
+        address = stack["base"] + offset
+        uc.mem_write(address, value.to_bytes(4, "little"))
+        transactions.append((instruction_index, 1, address, 4, value))
+
+    # Intel 241430-004 ch. 11 p. 11-14 and ch. 23 §23.2.16: P5 sets a clear
+    # code-segment Accessed bit while loading CS. Keep this write separate
+    # from the logical interrupt frame transfers in the trace.
+    if not access & 1:
+        access_address = target_address + 5
+        access |= 1
+        uc.mem_write(access_address, bytes((access,)))
+        transactions.append((instruction_index, 1, access_address, 1, access))
+
+    target_cs = target_index | cpl  # INT loads CS.RPL with the current CPL.
+    uc.reg_write(x.UC_X86_REG_SP, sp)
+    uc.reg_write(x.UC_X86_REG_EFLAGS, flags & ~0x14300)
+    if target_cs != old_cs:
+        uc.reg_write(x.UC_X86_REG_CS, target_cs)
+    uc.reg_write(x.UC_X86_REG_EIP, target_ip)
+    return target["base"]
+
+
 def generate(rom, name, response, stop, vga=None, drive=None):
     cpu = Uc(UC_ARCH_X86, UC_MODE_16)
     cpu.mem_map(0, 0x1000000 if drive else 0x110000)
@@ -66,42 +266,28 @@ def generate(rom, name, response, stop, vga=None, drive=None):
 
     cpu.hook_add(UC_HOOK_INSN, port_in, None, 1, 0, x.UC_X86_INS_IN)
     transactions = []
+    protected_ss_cache = None
+    interrupt_target_base = None
+    memory_recording = True
 
     def memory(uc, access, address, size, value, user):
+        if not memory_recording:
+            return
         write = access == UC_MEM_WRITE
         if not write:
             value = int.from_bytes(uc.mem_read(address, size), "little")
         transactions.append((len(rows), int(write), address, size, value))
 
     def interrupt(uc, vector, user):
+        nonlocal interrupt_target_base, memory_recording
         if uc.reg_read(x.UC_X86_REG_CR0) & 1:
-            # Intel 241430-004 INT, same privilege level, 32-bit gate.
-            # Unicorn delegates INT entry to the hook.
-            def descriptor(table, index):
-                _, base, limit, _ = uc.reg_read(table)
-                assert index + 7 <= limit
-                addr = base + index
-                for offset in (0, 4):
-                    memory(uc, UC_MEM_READ, addr + offset, 4, 0, None)
-                return uc.mem_read(addr, 8)
-
-            gate = descriptor(x.UC_X86_REG_IDTR, vector * 8)
-            cs = uc.reg_read(x.UC_X86_REG_CS)
-            assert int.from_bytes(gate[2:4], "little") == cs
-            assert gate[4:] == bytes.fromhex("00 8e 00 00")
-            code = descriptor(x.UC_X86_REG_GDTR, cs)
-            assert code[5:7] == bytes.fromhex("9b 00")
-            stack = uc.mem_read(uc.reg_read(x.UC_X86_REG_GDTR)[1] + uc.reg_read(x.UC_X86_REG_SS), 8)
-            stack_base = int.from_bytes(stack[2:5] + stack[7:8], "little")
-            sp = uc.reg_read(x.UC_X86_REG_SP)
-            flags = uc.reg_read(x.UC_X86_REG_EFLAGS)
-            for value in (flags, cs, uc.reg_read(x.UC_X86_REG_IP)):
-                sp -= 4
-                uc.mem_write(stack_base + sp, value.to_bytes(4, "little"))
-                transactions.append((len(rows), 1, stack_base + sp, 4, value))
-            uc.reg_write(x.UC_X86_REG_SP, sp)
-            uc.reg_write(x.UC_X86_REG_EFLAGS, flags & ~0x14300)
-            uc.reg_write(x.UC_X86_REG_IP, int.from_bytes(gate[:2], "little"))
+            # Unicorn delegates protected INT entry to the caller.
+            memory_recording = False
+            try:
+                interrupt_target_base = protected_interrupt_entry(
+                    uc, vector, transactions, len(rows), protected_ss_cache)
+            finally:
+                memory_recording = True
             return
         # Unicorn delegates INT entry. Intel 241430-004 ch. 25,
         # INT/INTO REAL-ADDRESS-MODE PROC. API memory calls bypass hooks.
@@ -157,12 +343,20 @@ def generate(rom, name, response, stop, vga=None, drive=None):
         start_cl = read(x.UC_X86_REG_CL) if opcode == 0xd3 else 0
         events.clear()
         before = len(transactions)
+        interrupt_target_base = None
         # Unicorn single-steps REP iterations. Group them into one retirement.
         for _ in range(65537):
             if protected_base is None and opcode in (0xca, 0xcb, 0xcf):
                 stack = (read(x.UC_X86_REG_SS) << 4) + read(x.UC_X86_REG_SP)
                 return_ip = int.from_bytes(cpu.mem_read(stack, 2), "little")
             cpu.emu_start(cs_bias + start_ip, 0, count=1)
+            if (read(x.UC_X86_REG_CR0) & 1 and
+                    opcode in (0x17, 0x8e, 0x26, 0x2e, 0x36, 0x3e,
+                               0x0f, 0x64, 0x65, 0x66, 0x67, 0xf0,
+                               0xf2, 0xf3) and
+                    _instruction_loads_ss(cpu, pc)):
+                protected_ss_cache = _gdt_segment_descriptor(
+                    cpu, read(x.UC_X86_REG_SS))
             if protected_base is None and opcode in (0xca, 0xcb, 0xcf):
                 # Unicorn 2.1.4 can leave IP at RETF after popping both
                 # words. Intel 241430-004 RET/IRET specifies the saved IP.
@@ -202,10 +396,13 @@ def generate(rom, name, response, stop, vga=None, drive=None):
         if opcode == 0xea and not read(x.UC_X86_REG_CR0) & 1:
             protected_base = None
         if (cs != start_cs or opcode in (0xea, 0xca, 0xcb, 0xcf)) and read(x.UC_X86_REG_CR0) & 1:
-            _, table, limit, _ = read(x.UC_X86_REG_GDTR)
-            assert cs & 7 == 0 and cs + 7 <= limit
-            desc = cpu.mem_read(table + cs, 8)
-            protected_base = int.from_bytes(desc[2:5] + desc[7:8], "little")
+            if interrupt_target_base is not None:
+                protected_base = interrupt_target_base
+            else:
+                _, table, limit, _ = read(x.UC_X86_REG_GDTR)
+                assert cs & 7 == 0 and cs + 7 <= limit
+                desc = cpu.mem_read(table + cs, 8)
+                protected_base = int.from_bytes(desc[2:5] + desc[7:8], "little")
         after = ((cs << 4) if protected_base is None else protected_base) + ip
         regs = sum((read(reg) & 0xffff) << (16*i) for i, reg in enumerate(REGS))
         high = sum((read(reg) >> 16) << (16*i) for i, reg in enumerate(REGS))
@@ -334,579 +531,583 @@ def generate(rom, name, response, stop, vga=None, drive=None):
         "".join(" ".join(f"{v:x}" for v in row) + "\n" for row in rows))
 
 
-bios = Path(sys.argv[1]).read_bytes()
-if hashlib.sha256(bios).hexdigest() != ROM_HASH:
-    sys.exit("Expected pinned BIOS-bochs-legacy, see README.md")
-vga = Path(sys.argv[2]).read_bytes() if len(sys.argv) > 2 else None
-if vga is not None and hashlib.sha256(vga).hexdigest() != (
-        "157ee2e631c429114e48a8051c029ee79f1dc5adae59dd18178a6c6673c7cf37"):
-    sys.exit("Expected pinned VGA BIOS, see README.md")
-if vga:
-    Path("work/vga.hex").write_text("".join(f"{b:02x}\n" for b in vga))
-if len(sys.argv) == 4:
-    from ata import Drive
-    image = Path(sys.argv[3]).read_bytes()
-    if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
-        sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-    generate(bios, "disk", 0, 0x1aa54, vga, Drive(image))
-    sys.exit(0)
-for name, response in (("cold", 0), ("warm", 13)):
-    generate(bios, name, response, 0xf0c47, vga)
-# Cross a quadword boundary, exercise AH/CH, negative rel8, signed overflow,
-# a skipped unsupported byte, and stop at an invalid MOV to CS.
-fixture = bytearray(65536)
-fixture[0xfff0:0xfff5] = bytes.fromhex("ea 07 01 00 f0")
-code = bytes.fromhex("b8 80 12 b5 56 88 ec 3c 01 75 01 f4 90 eb 03 e9 05 00 eb fb cc cc cc 8e c8")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "directed", 0, 0xf0107 + len(code) - 2)
+def main():
+    bios = Path(sys.argv[1]).read_bytes()
+    if hashlib.sha256(bios).hexdigest() != ROM_HASH:
+        sys.exit("Expected pinned BIOS-bochs-legacy, see README.md")
+    vga = Path(sys.argv[2]).read_bytes() if len(sys.argv) > 2 else None
+    if vga is not None and hashlib.sha256(vga).hexdigest() != (
+            "157ee2e631c429114e48a8051c029ee79f1dc5adae59dd18178a6c6673c7cf37"):
+        sys.exit("Expected pinned VGA BIOS, see README.md")
+    if vga:
+        Path("work/vga.hex").write_text("".join(f"{b:02x}\n" for b in vga))
+    if len(sys.argv) == 4:
+        from ata import Drive
+        image = Path(sys.argv[3]).read_bytes()
+        if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
+            sys.exit("Expected a 615/4/17 raw disk with MBR signature")
+        generate(bios, "disk", 0, 0x1aa54, vga, Drive(image))
+        sys.exit(0)
+    for name, response in (("cold", 0), ("warm", 13)):
+        generate(bios, name, response, 0xf0c47, vga)
+    # Cross a quadword boundary, exercise AH/CH, negative rel8, signed overflow,
+    # a skipped unsupported byte, and stop at an invalid MOV to CS.
+    fixture = bytearray(65536)
+    fixture[0xfff0:0xfff5] = bytes.fromhex("ea 07 01 00 f0")
+    code = bytes.fromhex("b8 80 12 b5 56 88 ec 3c 01 75 01 f4 90 eb 03 e9 05 00 eb fb cc cc cc 8e c8")
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "directed", 0, 0xf0107 + len(code) - 2)
 
-# Distinct DS/SS/ES, unaligned words, negative BP displacement, high bytes,
-# SP corner cases, reverse and empty REP, then a near call and return.
-code = bytes.fromhex("""
-    b8 00 10 8e d8 b8 00 20 8e d0 b8 00 30 8e c0
-    bc 00 01 bd 11 00 bb 09 00 be 02 00 bf 07 00
-    b8 21 43 89 46 fe 8b 56 fe 89 00 8b 0e 0b 00
-    88 27 8a 37 89 83 01 00 8b 5b 01
-    54 5a 52 5c 50 5b b9 02 00 fd f3 ab f3 ab fc
-    e8 02 00 eb 04 51 5a 90 c3 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "stack", 0, 0xf0107 + len(code) - 1)
-
-# Store and read AX using every 16-bit ModR/M memory addressing form.
-code = bytearray.fromhex("""
-    b8 00 10 8e d8 b8 00 20 8e d0 bb f0 ff bd 10 00 be 20 00 bf 30 00
-    b8 ff 7f 83 c0 01 83 c0 ff 8c 1e 21 00 8e 06 21 00
-""")
-for mod in range(3):
-    for rm in range(8):
-        disp = (b"\x21\x43" if rm == 6 else b"", b"\x80", b"\xfe\xff")[mod]
-        for opcode in (0x89, 0x8b):
-            code.extend(bytes([opcode, mod << 6 | rm]) + disp)
-code.append(0xf4)
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "address", 0, 0xf0107 + len(code) - 1)
-
-# Both outcomes of each condition across complementary arithmetic cases.
-# All branch targets land on a supported instruction, including fall-through.
-code = bytearray()
-for al, immediate in ((0, 0), (0, 1), (0x80, 1), (0x7f, 0xff), (4, 1)):
-    code.extend((0xb0, al, 0x3c, immediate))
-    for cc in range(16):
-        code.extend((0x70 + cc, 1, 0x90, 0x0f, 0x80 + cc, 1, 0, 0x90))
-code.extend(bytes.fromhex("b8 ff 7f 40 48 b8 ff ff 40 48 66 c1 e0 01 66 c1 e0 20 f4"))
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "conditions", 0, 0xf0107 + len(code) - 1)
-
-# DX-port input with a nonzero high byte. Exercise signed truncation,
-# full EDX:EAX products, addition flags and shifts.
-code = bytes.fromhex("""
-    ba 64 12 b8 ff ff ec b0 ff b3 02 f6 e3 00 d8
-    b8 01 80 c1 e0 01 c1 e0 20 b0 81 c0 e8 01 c0 e8 08
-    66 b8 ff ff ff 7f 66 6b c8 fe 66 6b d1 ff
-    66 b8 ff ff ff ff 66 bb ff ff ff ff 66 f7 e3
-    66 01 d0 66 89 c1 66 89 0e 80 04 a0 81 04 a1 82 04 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "arithmetic", 0, 0xf0107 + len(code) - 1)
-
-# Preserve a nontrivial saved SP, check its skipped POPA slot and issue
-# a far call through a pointer in RAM. The callee executes RETF.
-code = bytes.fromhex("""
-    bc 00 20 b8 00 01 bb 22 22 b9 33 33 ba 44 44 bd 55 55 be 66 66 bf 77 77
-    60 31 c0 31 db 31 c9 31 d2 31 ed 31 f6 31 ff 61
-    c7 06 00 02 00 03 c7 06 02 02 00 f0 ff 1e 00 02 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-fixture[0x300:0x304] = bytes.fromhex("6a ff 58 cb")
-generate(bytes(fixture), "frames", 0, 0xf0107 + len(code) - 1)
-
-# Non-destructive TEST of register, direct and indexed operands, ES stack
-# round-trip and both directions of LODSB across word boundaries.
-code = bytes.fromhex("""
-    bc 00 20 b8 80 81 bb 07 01 89 07 f7 07 01 80 f6 07 80
-    f7 06 07 01 01 00 f6 c4 80 f7 c0 00 80 f6 47 01 02
-    f7 87 00 00 00 ff 8b 17 8e c0 06 31 c0 8e c0 07
-    be 07 01 fc ac ac fd ac ac fc b0 80 fe c8 fe c0
-    b8 01 80 d1 e8 c1 e8 0f 05 ff ff 01 c0
-    b8 00 80 b9 ff ff f7 e9 b8 ff ff f7 e9 b8 ff 7f f7 e8
-    b8 a5 81 c0 e4 01 c0 e0 20 c0 e0 05 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "palette", 0, 0xf0107 + len(code) - 1)
-
-# REP MOVSB with overlap, zero count and backward traversal. Jump
-# through CS:[BX] to skip HLT. Check subtractions across signed limits.
-code = bytes.fromhex("""
-    b8 00 80 2d 01 00 b0 80 2c 01 bb 00 03 89 07 03 07
-    be 00 03 bf 01 03 b9 04 00 fc f3 a4 f3 a4 fd
-    b9 03 00 bf 10 03 f3 a4 fc bb 00 04 2e ff 27 f4 90 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-fixture[0x400:0x402] = (0x107 + len(code) - 2).to_bytes(2, "little")
-generate(bytes(fixture), "font", 0, 0xf0107 + len(code) - 1)
-
-code = bytes.fromhex("""
-    bc 00 20 b8 00 7f 3c 01 9c 31 c9 9d 80 d4 00
-    b0 ff 3c 01 80 d0 01 80 d0 ff f7 d1 0a e0 d0 ec
-    bb 00 03 b8 61 62 89 07 bf 00 03 b0 62 b9 03 00
-    fc f2 ae b9 00 00 f2 ae bf 01 03 fd b9 03 00 f2 ae
-    b0 63 b9 02 00 f2 ae fc f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "scan", 0, 0xf0107 + len(code) - 1)
-
-code = bytes.fromhex("""
-    bb 00 03 b8 00 01 89 07 b8 20 00 89 47 02 c4 3f
-    b9 00 00 e3 01 f4 f3 aa b9 03 00 e3 01 fd b0 a5 f3 aa fc
-    39 07 39 c3 32 27 32 e0 80 0f 81 80 4f 01 20
-    80 8f 02 00 01 80 0e 03 03 40 80 cc 80 f9 fb fa
-    66 b8 00 00 00 80 66 3d 01 00 00 00 66 3d 00 00 00 80
-    83 f8 ff 83 f8 01 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "probe", 0, 0xf0107 + len(code) - 1)
-
-# Vector 31h -> F000:0500. A masked second halt ends this test.
-code = bytes.fromhex("""
-    bc 00 20 b8 00 05 a3 c4 00 b8 00 f0 a3 c6 00
-    66 b8 ff ff ff 7f f9 66 40 66 a3 10 03 66 a1 10 03
-    66 bb ff ff ff ff 66 43 fb f4 fa f4
-""")
-fixture[0x107:0x107+len(code)] = code
-fixture[0x500:0x502] = bytes.fromhex("41 cf")
-generate(bytes(fixture), "wake", 0, 0xf0107 + len(code) - 1)
-
-code = bytes.fromhex("""
-    b8 10 00 8e d0 bf 00 02 bb 00 03 b8 ff ff 89 07
-    b8 00 80 89 47 02 66 b8 ff ff ff 7f 66 25 ff ff 00 00
-    66 b9 00 00 00 80 66 09 c8 36 66 3b 05 36 2b 05
-    f9 36 1b 05 36 1b 4d 02 0b 47 02 0b c1 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "delay", 0, 0xf0107 + len(code) - 1)
-
-# DX:AX / BX, including a quotient of FFFFh. Stop before invalid DIV.
-for name, tail in (("divide_zero", "31 db"), ("divide_overflow", "89 da")):
+    # Distinct DS/SS/ES, unaligned words, negative BP displacement, high bytes,
+    # SP corner cases, reverse and empty REP, then a near call and return.
     code = bytes.fromhex("""
-        b8 ff ff ba 01 00 bb 02 00 f7 f3 f9 d1 d0 d1 d8
-        99 28 e4 81 e8 34 12 33 c9 23 c8 2b c1
-        66 85 c0 b9 00 00 f3 6d
-    """ + tail + " f7 f3")
+        b8 00 10 8e d8 b8 00 20 8e d0 b8 00 30 8e c0
+        bc 00 01 bd 11 00 bb 09 00 be 02 00 bf 07 00
+        b8 21 43 89 46 fe 8b 56 fe 89 00 8b 0e 0b 00
+        88 27 8a 37 89 83 01 00 8b 5b 01
+        54 5a 52 5c 50 5b b9 02 00 fd f3 ab f3 ab fc
+        e8 02 00 eb 04 51 5a 90 c3 f4
+    """)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), name, 0, 0xf0107 + len(code) - 2)
+    generate(bytes(fixture), "stack", 0, 0xf0107 + len(code) - 1)
 
-code = bytes.fromhex("""
-    bb 00 03 c7 07 41 42 c7 47 02 41 43 be 00 03 bf 02 03
-    b9 04 00 fc f3 a6 b9 00 00 f3 a6 fd be 02 03 bf 00 03
-    b9 01 00 f3 a6 fc b0 80 98 01 07 28 07 38 07 2a 07
-    b1 00 d2 e0 b1 08 d2 e0 86 e0 31 d2 b8 07 00
-    c7 87 02 00 03 00 f7 67 02 f7 77 02 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "volume", 0, 0xf0107 + len(code) - 1)
-
-# The faulting DIV never retires. Check its memory read separately.
-for name, value in (("mem_zero", 0), ("mem_overflow", 1)):
-    code = bytes.fromhex("bb 00 03 ba 01 00 c7 07") + bytes([value, 0, 0xf7, 0x37])
+    # Store and read AX using every 16-bit ModR/M memory addressing form.
+    code = bytearray.fromhex("""
+        b8 00 10 8e d8 b8 00 20 8e d0 bb f0 ff bd 10 00 be 20 00 bf 30 00
+        b8 ff 7f 83 c0 01 83 c0 ff 8c 1e 21 00 8e 06 21 00
+    """)
+    for mod in range(3):
+        for rm in range(8):
+            disp = (b"\x21\x43" if rm == 6 else b"", b"\x80", b"\xfe\xff")[mod]
+            for opcode in (0x89, 0x8b):
+                code.extend(bytes([opcode, mod << 6 | rm]) + disp)
+    code.append(0xf4)
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), name, 0, 0xf0107 + len(code) - 2)
-    with Path(f"work/{name}.mem").open("a") as stream:
-        # Reset jump, MOV BX, MOV DX, MOV [BX].
-        stream.write(f"4 0 300 2 {value:x}\n")
+    generate(bytes(fixture), "address", 0, 0xf0107 + len(code) - 1)
 
-code = bytes.fromhex("""
-    b8 7f 80 2e a3 00 08 f9 2e fe 06 00 08 d0 c4 d0 c0
-    2e a2 02 08 bb 00 08 2e 89 47 04 2e 8a 07 93 97 97
-    bf 04 03 fd ab 93 ab fc 80 65 02 80 80 25 00 26 3b 45 02 2e 80 3f 80 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "vectors", 0, 0xf0107 + len(code) - 1)
-
-for name, divisor in (("byte_zero", 0), ("byte_overflow", 1)):
-    # 01FFh / BH=2 gives FFh with remainder 1. AH=1 at the second DIV.
-    code = bytes.fromhex("b8 ff 01 b7 02 f6 f7 b3") + bytes([divisor, 0xf6, 0xf3])
+    # Both outcomes of each condition across complementary arithmetic cases.
+    # All branch targets land on a supported instruction, including fall-through.
+    code = bytearray()
+    for al, immediate in ((0, 0), (0, 1), (0x80, 1), (0x7f, 0xff), (4, 1)):
+        code.extend((0xb0, al, 0x3c, immediate))
+        for cc in range(16):
+            code.extend((0x70 + cc, 1, 0x90, 0x0f, 0x80 + cc, 1, 0, 0x90))
+    code.extend(bytes.fromhex("b8 ff 7f 40 48 b8 ff ff 40 48 66 c1 e0 01 66 c1 e0 20 f4"))
     fixture[0x107:0x107+len(code)] = code
-    generate(bytes(fixture), name, 0, 0xf0107 + len(code) - 2)
+    generate(bytes(fixture), "conditions", 0, 0xf0107 + len(code) - 1)
 
-# CS overrides, including a seven-byte store and both carry inputs.
-code = bytes.fromhex("""
-    bb 00 08 2e c6 07 81 2e c6 47 01 11 2e c6 87 02 00 55
-    2e c7 07 34 12 2e c7 47 02 78 56 2e c7 87 04 00 bc 9a
-    2e 8a 07 2e 8a 67 05 f8 d0 dc f9 d0 d8 d0 d8 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "clock", 0, 0xf0107 + len(code) - 1)
+    # DX-port input with a nonzero high byte. Exercise signed truncation,
+    # full EDX:EAX products, addition flags and shifts.
+    code = bytes.fromhex("""
+        ba 64 12 b8 ff ff ec b0 ff b3 02 f6 e3 00 d8
+        b8 01 80 c1 e0 01 c1 e0 20 b0 81 c0 e8 01 c0 e8 08
+        66 b8 ff ff ff 7f 66 6b c8 fe 66 6b d1 ff
+        66 b8 ff ff ff ff 66 bb ff ff ff ff 66 f7 e3
+        66 01 d0 66 89 c1 66 89 0e 80 04 a0 81 04 a1 82 04 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "arithmetic", 0, 0xf0107 + len(code) - 1)
 
-# CS differs from DS. Exercise signed and unsigned overflow, carry
-# preservation, then single copies with zero and nonzero CX.
-code = bytes.fromhex("""
-    bb 00 08 2e c7 07 ff 7f f9 2e ff 07 b8 00 80 2e 01 07
-    2e 8b 0f 2e 8c 4f 02 c7 07 12 34 be 00 08 bf 00 09
-    fc a5 b9 03 00 fd a4 a4 a5 fc f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "calendar", 0, 0xf0107 + len(code) - 1)
+    # Preserve a nontrivial saved SP, check its skipped POPA slot and issue
+    # a far call through a pointer in RAM. The callee executes RETF.
+    code = bytes.fromhex("""
+        bc 00 20 b8 00 01 bb 22 22 b9 33 33 ba 44 44 bd 55 55 be 66 66 bf 77 77
+        60 31 c0 31 db 31 c9 31 d2 31 ed 31 f6 31 ff 61
+        c7 06 00 02 00 03 c7 06 02 02 00 f0 ff 1e 00 02 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    fixture[0x300:0x304] = bytes.fromhex("6a ff 58 cb")
+    generate(bytes(fixture), "frames", 0, 0xf0107 + len(code) - 1)
 
-# Save and restore through CS memory, then RETF with six bytes of cleanup.
-code = bytes.fromhex("""
-    bc 00 04 bb 00 08 b8 34 12 50 2e 8f 07 2e ff 37 5a
-    2e a1 00 08 2e 8e 07 0e
-""")
-target = 0x107 + len(code) + 7
-code += b'\xb8' + target.to_bytes(2, 'little') + bytes.fromhex('50 ca 06 00 f4')
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "cleanup", 0, 0xf0000 + target)
+    # Non-destructive TEST of register, direct and indexed operands, ES stack
+    # round-trip and both directions of LODSB across word boundaries.
+    code = bytes.fromhex("""
+        bc 00 20 b8 80 81 bb 07 01 89 07 f7 07 01 80 f6 07 80
+        f7 06 07 01 01 00 f6 c4 80 f7 c0 00 80 f6 47 01 02
+        f7 87 00 00 00 ff 8b 17 8e c0 06 31 c0 8e c0 07
+        be 07 01 fc ac ac fd ac ac fc b0 80 fe c8 fe c0
+        b8 01 80 d1 e8 c1 e8 0f 05 ff ff 01 c0
+        b8 00 80 b9 ff ff f7 e9 b8 ff ff f7 e9 b8 ff 7f f7 e8
+        b8 a5 81 c0 e4 01 c0 e0 20 c0 e0 05 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "palette", 0, 0xf0107 + len(code) - 1)
 
-# Word OR with displaced memory, high byte XOR, ES comparison and load.
-code = bytes.fromhex("""
-    bb 00 04 b9 00 10 81 c9 ff 00 80 f5 90 c7 47 02 00 01 09 4f 02
-    26 81 3f 00 00 26 81 7f 02 ff 81 26 81 bf 02 00 00 82
-    26 8b 57 02 26 8b 07 26 8b b7 02 00 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "partition", 0, 0xf0107 + len(code) - 1)
+    # REP MOVSB with overlap, zero count and backward traversal. Jump
+    # through CS:[BX] to skip HLT. Check subtractions across signed limits.
+    code = bytes.fromhex("""
+        b8 00 80 2d 01 00 b0 80 2c 01 bb 00 03 89 07 03 07
+        be 00 03 bf 01 03 b9 04 00 fc f3 a4 f3 a4 fd
+        b9 03 00 bf 10 03 f3 a4 fc bb 00 04 2e ff 27 f4 90 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    fixture[0x400:0x402] = (0x107 + len(code) - 2).to_bytes(2, "little")
+    generate(bytes(fixture), "font", 0, 0xf0107 + len(code) - 1)
 
-# Carry into 7FFFh, borrow from 8000h, unsigned wrap and sign extension.
-code = bytes.fromhex("""
-    bb 00 04 c7 07 00 00 b8 ff 7f f9 26 13 07 f9 83 d8 00
-    83 d8 ff f9 83 d0 ff b8 ff ff f9 26 13 07 26 03 07 c7 47 02 80 ff
-    83 7f 02 80 83 bf 02 00 ff b4 81 d0 cc d0 cc 08 67 02 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "bounds", 0, 0xf0107 + len(code) - 1)
+    code = bytes.fromhex("""
+        bc 00 20 b8 00 7f 3c 01 9c 31 c9 9d 80 d4 00
+        b0 ff 3c 01 80 d0 01 80 d0 ff f7 d1 0a e0 d0 ec
+        bb 00 03 b8 61 62 89 07 bf 00 03 b0 62 b9 03 00
+        fc f2 ae b9 00 00 f2 ae bf 01 03 fd b9 03 00 f2 ae
+        b0 63 b9 02 00 f2 ae fc f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "scan", 0, 0xf0107 + len(code) - 1)
 
-# LES reads a far pointer from CS. Compare through ES with and without
-# a count and exercise overflow, carry preservation and address modes.
-code = bytes.fromhex("""
-    bb 00 08 2e c7 07 00 04 2e c7 47 02 00 10 2e c4 37
-    b8 7f ff 26 89 04 26 38 24 89 f7 89 04 33 c9 fc a6
-    b9 03 00 fd a6 fc f9 fe 04 fe 4c 01 81 04 80 00
-    81 44 02 ff ff 81 84 02 00 01 00 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "link", 0, 0xf0107 + len(code) - 1)
+    code = bytes.fromhex("""
+        bb 00 03 b8 00 01 89 07 b8 20 00 89 47 02 c4 3f
+        b9 00 00 e3 01 f4 f3 aa b9 03 00 e3 01 fd b0 a5 f3 aa fc
+        39 07 39 c3 32 27 32 e0 80 0f 81 80 4f 01 20
+        80 8f 02 00 01 80 0e 03 03 40 80 cc 80 f9 fb fa
+        66 b8 00 00 00 80 66 3d 01 00 00 00 66 3d 00 00 00 80
+        83 f8 ff 83 f8 01 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "probe", 0, 0xf0107 + len(code) - 1)
 
-code = bytes.fromhex("""
-    bb 00 08 c7 07 12 34 c7 47 02 56 78 be 02 08 fd ad fc ad
-    2e 88 67 04 b4 81 2e 0a 67 04 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "driver", 0, 0xf0107 + len(code) - 1)
+    # Vector 31h -> F000:0500. A masked second halt ends this test.
+    code = bytes.fromhex("""
+        bc 00 20 b8 00 05 a3 c4 00 b8 00 f0 a3 c6 00
+        66 b8 ff ff ff 7f f9 66 40 66 a3 10 03 66 a1 10 03
+        66 bb ff ff ff ff 66 43 fb f4 fa f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    fixture[0x500:0x502] = bytes.fromhex("41 cf")
+    generate(bytes(fixture), "wake", 0, 0xf0107 + len(code) - 1)
 
-# CS word arithmetic with DS distinct and ES-relative products.
-code = bytes.fromhex("""
-    bb 00 08 2e c7 07 00 80 b8 01 00 2e 29 07
-    2e 81 3f ff 7f 2e 81 7f 00 00 80 2e 81 bf 00 00 01 00
-    c7 07 ff ff 26 f7 27 b8 02 00 26 f7 67 00 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "kernel", 0, 0xf0107 + len(code) - 1)
+    code = bytes.fromhex("""
+        b8 10 00 8e d0 bf 00 02 bb 00 03 b8 ff ff 89 07
+        b8 00 80 89 47 02 66 b8 ff ff ff 7f 66 25 ff ff 00 00
+        66 b9 00 00 00 80 66 09 c8 36 66 3b 05 36 2b 05
+        f9 36 1b 05 36 1b 4d 02 0b 47 02 0b c1 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "delay", 0, 0xf0107 + len(code) - 1)
 
-# Separate stack, data and extra segments, then jump via DS:[BX].
-code = bytes.fromhex("""
-    b8 00 10 8e d0 b8 00 20 8e c0 bb 00 04
-    36 c6 07 81 36 c7 47 02 34 12 36 c7 87 04 00 78 56
-    36 8a 27 36 a3 06 04 26 88 27 26 8c 57 02
-    2e c6 07 80 2e 3a 27
-""")
-target = 0x107 + len(code) + 7
-code += b'\xc7\x07' + target.to_bytes(2, 'little') + bytes.fromhex('ff 27 fa f4')
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "devices", 0, 0xf0000 + target)
+    # DX:AX / BX, including a quotient of FFFFh. Stop before invalid DIV.
+    for name, tail in (("divide_zero", "31 db"), ("divide_overflow", "89 da")):
+        code = bytes.fromhex("""
+            b8 ff ff ba 01 00 bb 02 00 f7 f3 f9 d1 d0 d1 d8
+            99 28 e4 81 e8 34 12 33 c9 23 c8 2b c1
+            66 85 c0 b9 00 00 f3 6d
+        """ + tail + " f7 f3")
+        fixture[0x107:0x107+len(code)] = code
+        generate(bytes(fixture), name, 0, 0xf0107 + len(code) - 2)
 
-code = bytes.fromhex("""
-    33 c0 f7 d8 b8 00 80 f7 d8 bb 00 04 36 c6 07 ff b5 01
-    36 00 2f 36 3b 07 26 c7 47 02 01 00 26 2b 47 02
-    26 c7 87 04 00 00 80 26 2b 47 04 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "dpb", 0, 0xf0107 + len(code) - 1)
+    code = bytes.fromhex("""
+        bb 00 03 c7 07 41 42 c7 47 02 41 43 be 00 03 bf 02 03
+        b9 04 00 fc f3 a6 b9 00 00 f3 a6 fd be 02 03 bf 00 03
+        b9 01 00 f3 a6 fc b0 80 98 01 07 28 07 38 07 2a 07
+        b1 00 d2 e0 b1 08 d2 e0 86 e0 31 d2 b8 07 00
+        c7 87 02 00 03 00 f7 67 02 f7 77 02 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "volume", 0, 0xf0107 + len(code) - 1)
 
-code = bytes.fromhex("""
-    b8 00 80 83 e8 01 83 e8 ff bf 00 00 83 ef 7f 83 ef 80
-    bb 00 01 8e c3 26 a3 3d 02 33 c0 26 a1 3d 02 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "psp", 0, 0xf0107 + len(code) - 1)
+    # The faulting DIV never retires. Check its memory read separately.
+    for name, value in (("mem_zero", 0), ("mem_overflow", 1)):
+        code = bytes.fromhex("bb 00 03 ba 01 00 c7 07") + bytes([value, 0, 0xf7, 0x37])
+        fixture[0x107:0x107+len(code)] = code
+        generate(bytes(fixture), name, 0, 0xf0107 + len(code) - 2)
+        with Path(f"work/{name}.mem").open("a") as stream:
+            # Reset jump, MOV BX, MOV DX, MOV [BX].
+            stream.write(f"4 0 300 2 {value:x}\n")
 
-code = bytes.fromhex("""
-    b8 00 01 8e c0 bb 00 03 26 c7 07 80 80 26 c7 47 02 00 02
-    26 f6 07 80 26 f7 47 00 01 00 26 f7 87 00 00 80 80
-    2e f6 06 f0 ff f0 2e f7 06 f0 ff 00 80
-    26 c7 07 ff 7f f9 26 ff 07 26 c7 07 ff ff 26 ff 07
-    26 c5 37 26 c4 3f f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "handles", 0, 0xf0107 + len(code) - 1)
+    code = bytes.fromhex("""
+        b8 7f 80 2e a3 00 08 f9 2e fe 06 00 08 d0 c4 d0 c0
+        2e a2 02 08 bb 00 08 2e 89 47 04 2e 8a 07 93 97 97
+        bf 04 03 fd ab 93 ab fc 80 65 02 80 80 25 00 26 3b 45 02 2e 80 3f 80 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "vectors", 0, 0xf0107 + len(code) - 1)
 
-code = bytes.fromhex("""
-    b8 00 01 8e d0 b8 7f 12 36 a3 01 c0 36 a2 03 c0
-    f9 36 fe 06 03 c0 36 a0 03 c0 36 a1 01 c0
-    36 c6 06 03 c0 ff 36 fe 06 03 c0 36 c4 3e 01 c0 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "directories", 0, 0xf0107 + len(code) - 1)
+    for name, divisor in (("byte_zero", 0), ("byte_overflow", 1)):
+        # 01FFh / BH=2 gives FFh with remainder 1. AH=1 at the second DIV.
+        code = bytes.fromhex("b8 ff 01 b7 02 f6 f7 b3") + bytes([divisor, 0xf6, 0xf3])
+        fixture[0x107:0x107+len(code)] = code
+        generate(bytes(fixture), name, 0, 0xf0107 + len(code) - 2)
 
-# Direct CALL to F010:0100, with the frame below a wrapped SP.
-code = bytes.fromhex("bc 00 00 f9 9a 00 01 10 f0 f4")
-fixture[0x107:0x107+len(code)] = code
-fixture[0x200:0x204] = bytes.fromhex("b8 34 12 cb")
-generate(bytes(fixture), "far_call", 0, 0xf0107 + len(code) - 1)
+    # CS overrides, including a seven-byte store and both carry inputs.
+    code = bytes.fromhex("""
+        bb 00 08 2e c6 07 81 2e c6 47 01 11 2e c6 87 02 00 55
+        2e c7 07 34 12 2e c7 47 02 78 56 2e c7 87 04 00 bc 9a
+        2e 8a 07 2e 8a 67 05 f8 d0 dc f9 d0 d8 d0 d8 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "clock", 0, 0xf0107 + len(code) - 1)
 
-# The near CALL reads the old target at SS:03FE before pushing there.
-code = bytes.fromhex("""
-    bb 01 03 c7 07 34 12 f9 87 1f 87 d8 87 c0
-    b8 00 01 8e d0 bc 00 04 36 c7 06 fe 03 00 02
-    36 ff 16 fe 03 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-fixture[0x200:0x206] = bytes.fromhex("2e fe 0e 00 03 c3")
-fixture[0x300] = 0x80
-generate(bytes(fixture), "exchange", 0, 0xf0107 + len(code) - 1)
+    # CS differs from DS. Exercise signed and unsigned overflow, carry
+    # preservation, then single copies with zero and nonzero CX.
+    code = bytes.fromhex("""
+        bb 00 08 2e c7 07 ff 7f f9 2e ff 07 b8 00 80 2e 01 07
+        2e 8b 0f 2e 8c 4f 02 c7 07 12 34 be 00 08 bf 00 09
+        fc a5 b9 03 00 fd a4 a4 a5 fc f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "calendar", 0, 0xf0107 + len(code) - 1)
 
-code = bytes.fromhex("""
-    b8 00 01 8e d0 bb 01 03 36 c7 07 80 ff 36 83 3f 80
-    36 80 7f 01 ff 36 83 bf 00 00 7f 36 8e 07
-    c7 47 02 01 00 81 4f 02 00 80 81 a7 02 00 fe 7f f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "allocate", 0, 0xf0107 + len(code) - 1)
+    # Save and restore through CS memory, then RETF with six bytes of cleanup.
+    code = bytes.fromhex("""
+        bc 00 04 bb 00 08 b8 34 12 50 2e 8f 07 2e ff 37 5a
+        2e a1 00 08 2e 8e 07 0e
+    """)
+    target = 0x107 + len(code) + 7
+    code += b'\xb8' + target.to_bytes(2, 'little') + bytes.fromhex('50 ca 06 00 f4')
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "cleanup", 0, 0xf0000 + target)
 
-code = bytes.fromhex("""
-    b8 00 01 8e d0 bb 01 03 36 c6 07 80 36 f6 07 80
-    36 3a 27 36 f6 47 00 7f 36 f6 06 01 03 ff f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "drive", 0, 0xf0107 + len(code) - 1)
+    # Word OR with displaced memory, high byte XOR, ES comparison and load.
+    code = bytes.fromhex("""
+        bb 00 04 b9 00 10 81 c9 ff 00 80 f5 90 c7 47 02 00 01 09 4f 02
+        26 81 3f 00 00 26 81 7f 02 ff 81 26 81 bf 02 00 00 82
+        26 8b 57 02 26 8b 07 26 8b b7 02 00 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "partition", 0, 0xf0107 + len(code) - 1)
 
-code = bytes.fromhex("""
-    b8 00 01 8e d0 8e c0 bb 01 04 b5 ff 36 88 2f 36 88 6f 01
-    36 8b 17 26 83 7f 00 ff 26 83 bf 00 00 80 f8 f5 f5
-    2e ff 2e 00 03
-""")
-fixture[0x107:0x107+len(code)] = code
-fixture[0x300:0x304] = bytes.fromhex("00 01 10 f0")
-fixture[0x200:0x205] = bytes.fromhex("ea 05 02 00 f0")
-fixture[0x205] = 0xf4
-generate(bytes(fixture), "file_slot", 0, 0xf0205)
+    # Carry into 7FFFh, borrow from 8000h, unsigned wrap and sign extension.
+    code = bytes.fromhex("""
+        bb 00 04 c7 07 00 00 b8 ff 7f f9 26 13 07 f9 83 d8 00
+        83 d8 ff f9 83 d0 ff b8 ff ff f9 26 13 07 26 03 07 c7 47 02 80 ff
+        83 7f 02 80 83 bf 02 00 ff b4 81 d0 cc d0 cc 08 67 02 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "bounds", 0, 0xf0107 + len(code) - 1)
 
-code = bytes.fromhex("""
-    b8 00 01 8e d0 b8 00 02 8e c0 bb 01 04
-    36 c7 07 11 22 26 c7 07 33 44 ba 55 66 f9
-    36 86 17 26 86 77 01 36 8b 0f 26 8b 07 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "media", 0, 0xf0107 + len(code) - 1)
+    # LES reads a far pointer from CS. Compare through ES with and without
+    # a count and exercise overflow, carry preservation and address modes.
+    code = bytes.fromhex("""
+        bb 00 08 2e c7 07 00 04 2e c7 47 02 00 10 2e c4 37
+        b8 7f ff 26 89 04 26 38 24 89 f7 89 04 33 c9 fc a6
+        b9 03 00 fd a6 fc f9 fe 04 fe 4c 01 81 04 80 00
+        81 44 02 ff ff 81 84 02 00 01 00 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "link", 0, 0xf0107 + len(code) - 1)
 
-code = bytes.fromhex("""
-    b8 00 01 8e d0 bd 00 04 bb 00 04 c7 07 34 12 c7 47 02 00 02
-    26 39 07 26 39 47 02 b8 0f 80 20 67 01 20 e0
-    3e c4 76 00 3e c5 7e 00 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "buffer", 0, 0xf0107 + len(code) - 1)
+    code = bytes.fromhex("""
+        bb 00 08 c7 07 12 34 c7 47 02 56 78 be 02 08 fd ad fc ad
+        2e 88 67 04 b4 81 2e 0a 67 04 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "driver", 0, 0xf0107 + len(code) - 1)
 
-code = bytes.fromhex("""
-    b8 00 01 8e d0 bc 00 04 b8 00 02 8e c0 bb 01 03
-    26 c7 07 01 80 26 ff 37 58 a9 00 80 a9 fe 7f f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "bpb", 0, 0xf0107 + len(code) - 1)
+    # CS word arithmetic with DS distinct and ES-relative products.
+    code = bytes.fromhex("""
+        bb 00 08 2e c7 07 00 80 b8 01 00 2e 29 07
+        2e 81 3f ff 7f 2e 81 7f 00 00 80 2e 81 bf 00 00 01 00
+        c7 07 ff ff 26 f7 27 b8 02 00 26 f7 67 00 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "kernel", 0, 0xf0107 + len(code) - 1)
 
-code = bytes.fromhex("""
-    b8 00 01 8e d0 bc 00 04 b8 00 02 8e c0 bb 01 03
-    26 c7 07 00 80 26 85 07 ba 00 80 26 85 57 00
-    36 c7 07 34 12 36 ff 37 8f 47 02 8b 4f 02
-    bb ff ff b8 02 ab 2e d7 f4
-""")
-fixture[1] = 0x5a
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "pathname", 0, 0xf0107 + len(code) - 1)
+    # Separate stack, data and extra segments, then jump via DS:[BX].
+    code = bytes.fromhex("""
+        b8 00 10 8e d0 b8 00 20 8e c0 bb 00 04
+        36 c6 07 81 36 c7 47 02 34 12 36 c7 87 04 00 78 56
+        36 8a 27 36 a3 06 04 26 88 27 26 8c 57 02
+        2e c6 07 80 2e 3a 27
+    """)
+    target = 0x107 + len(code) + 7
+    code += b'\xc7\x07' + target.to_bytes(2, 'little') + bytes.fromhex('ff 27 fa f4')
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "devices", 0, 0xf0000 + target)
 
-code = bytes.fromhex("""
-    b8 ff 7f 40 b4 ff 9e 9f b4 00 9e 9f
-    bc 00 02 ff d4 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-fixture[0x200] = 0xc3
-generate(bytes(fixture), "dispatch", 0, 0xf0107 + len(code) - 1)
+    code = bytes.fromhex("""
+        33 c0 f7 d8 b8 00 80 f7 d8 bb 00 04 36 c6 07 ff b5 01
+        36 00 2f 36 3b 07 26 c7 47 02 01 00 26 2b 47 02
+        26 c7 87 04 00 00 80 26 2b 47 04 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "dpb", 0, 0xf0107 + len(code) - 1)
 
-# Mismatch only in the high byte of the second word. Reverse through
-# the equal pair, then repeat with CX zero and compare once without REP.
-code = bytes.fromhex("""
-    b8 00 01 8e c0 be 01 03 bf 01 03
-    c7 04 01 80 c7 44 02 01 00 26 c7 05 01 80 26 c7 45 02 01 80
-    b9 03 00 f3 a7 83 ee 02 83 ef 02 26 c7 05 01 00
-    b9 02 00 fd f3 a7 f9 f3 a7 fc a7 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "compare_words", 0, 0xf0107 + len(code) - 1)
+    code = bytes.fromhex("""
+        b8 00 80 83 e8 01 83 e8 ff bf 00 00 83 ef 7f 83 ef 80
+        bb 00 01 8e c3 26 a3 3d 02 33 c0 26 a1 3d 02 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "psp", 0, 0xf0107 + len(code) - 1)
 
-code = bytes.fromhex("""
-    b8 00 01 8e d0 bb 01 03 36 c6 07 ff f9 36 80 27 fb
-    36 80 77 00 80 36 80 8f 00 00 04
-    b8 01 80 b9 00 55 f9 d3 c0 b1 01 d3 c0 b1 10 d3 c0
-    b1 1f d3 c0 b1 20 d3 c0 f6 d0 f6 d4 22 c5 88 07 22 27 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "root", 0, 0xf0107 + len(code) - 1)
+    code = bytes.fromhex("""
+        b8 00 01 8e c0 bb 00 03 26 c7 07 80 80 26 c7 47 02 00 02
+        26 f6 07 80 26 f7 47 00 01 00 26 f7 87 00 00 80 80
+        2e f6 06 f0 ff f0 2e f7 06 f0 ff 00 80
+        26 c7 07 ff 7f f9 26 ff 07 26 c7 07 ff ff 26 ff 07
+        26 c5 37 26 c4 3f f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "handles", 0, 0xf0107 + len(code) - 1)
 
-code = bytes.fromhex("""
-    b8 00 01 8e c0 bb 00 03 26 c7 07 ff ff 26 c7 47 02 00 80
-    b9 01 00 26 01 0f 26 83 57 02 ff 26 80 0f 03 26 22 67 02
-    ba 00 00 b8 0a 00 26 f7 37 f9 1b c1 f8 c7 07 04 00 1b 07 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "file_read", 0, 0xf0107 + len(code) - 1)
+    code = bytes.fromhex("""
+        b8 00 01 8e d0 b8 7f 12 36 a3 01 c0 36 a2 03 c0
+        f9 36 fe 06 03 c0 36 a0 03 c0 36 a1 01 c0
+        36 c6 06 03 c0 ff 36 fe 06 03 c0 36 c4 3e 01 c0 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "directories", 0, 0xf0107 + len(code) - 1)
 
-code = bytes.fromhex("b8 00 01 8e c0 bb 00 03 26 c7 07 00 00 26 f7 37")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "es_zero", 0, 0xf0107 + len(code) - 3)
-with Path("work/es_zero.mem").open("a") as stream:
-    stream.write("5 0 1300 2 0\n")
+    # Direct CALL to F010:0100, with the frame below a wrapped SP.
+    code = bytes.fromhex("bc 00 00 f9 9a 00 01 10 f0 f4")
+    fixture[0x107:0x107+len(code)] = code
+    fixture[0x200:0x204] = bytes.fromhex("b8 34 12 cb")
+    generate(bytes(fixture), "far_call", 0, 0xf0107 + len(code) - 1)
 
-code = bytes.fromhex("""
-    b8 00 01 8e c0 bb 00 03 b9 34 12 26 c7 47 01 78 56
-    f9 26 87 4f 01 26 8b 57 01 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "file_close", 0, 0xf0107 + len(code) - 1)
+    # The near CALL reads the old target at SS:03FE before pushing there.
+    code = bytes.fromhex("""
+        bb 01 03 c7 07 34 12 f9 87 1f 87 d8 87 c0
+        b8 00 01 8e d0 bc 00 04 36 c7 06 fe 03 00 02
+        36 ff 16 fe 03 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    fixture[0x200:0x206] = bytes.fromhex("2e fe 0e 00 03 c3")
+    fixture[0x300] = 0x80
+    generate(bytes(fixture), "exchange", 0, 0xf0107 + len(code) - 1)
 
-code = bytes.fromhex("""
-    b8 00 01 8e d0 b8 00 02 8e c0 bb 01 03 bd 01 03
-    c7 07 00 00 f9 ff 0e 01 03
-    c7 46 00 01 00 f8 ff 4e 00
-    2e c7 07 00 80 f9 2e ff 0f
-    26 c7 87 02 00 10 00 f8 26 ff 8f 02 00 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "dec_word", 0, 0xf0107 + len(code) - 1)
+    code = bytes.fromhex("""
+        b8 00 01 8e d0 bb 01 03 36 c7 07 80 ff 36 83 3f 80
+        36 80 7f 01 ff 36 83 bf 00 00 7f 36 8e 07
+        c7 47 02 01 00 81 4f 02 00 80 81 a7 02 00 fe 7f f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "allocate", 0, 0xf0107 + len(code) - 1)
 
-code = bytes.fromhex("""
-    b8 00 01 8e d0 bb 01 03 36 c7 07 ff 7f b9 01 00 36 01 0f
-    36 ff 0f f9 36 ff 07 2e c7 07 01 00 2e 3b 0f
-    c7 07 34 12 86 2f f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "tables", 0, 0xf0107 + len(code) - 1)
+    code = bytes.fromhex("""
+        b8 00 01 8e d0 bb 01 03 36 c6 07 80 36 f6 07 80
+        36 3a 27 36 f6 47 00 7f 36 f6 06 01 03 ff f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "drive", 0, 0xf0107 + len(code) - 1)
 
-code = bytes.fromhex("""
-    bc 00 08 b8 00 01 8e c0 bb 01 03 26 c7 07 ff 7f 26 83 07 01
-    26 81 0f 01 00 26 3a 07 36 38 27 26 fe 07 26 fe 0f
-    50 26 8f 47 02 26 a2 10 03 c6 07 22 3e 8b 07 04 7f 80 c4 ff
-    80 e8 01 13 c0 d0 e0 bf 01 03 b9 00 00 ae b9 02 00 3c 00
-    e0 fe 33 c0 e0 fe 36 f7 07 01 00 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "shell", 0, 0xf0107 + len(code) - 1)
+    code = bytes.fromhex("""
+        b8 00 01 8e d0 8e c0 bb 01 04 b5 ff 36 88 2f 36 88 6f 01
+        36 8b 17 26 83 7f 00 ff 26 83 bf 00 00 80 f8 f5 f5
+        2e ff 2e 00 03
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    fixture[0x300:0x304] = bytes.fromhex("00 01 10 f0")
+    fixture[0x200:0x205] = bytes.fromhex("ea 05 02 00 f0")
+    fixture[0x205] = 0xf4
+    generate(bytes(fixture), "file_slot", 0, 0xf0205)
 
-code = bytes.fromhex("""
-    bb 01 03 c7 07 ff ff ba 00 00 f9 11 17 b8 00 80 f9 1d 00 00
-    0f 01 e1 db e3 c7 07 7f 07 d9 2f d9 7f 02 db e3 d9 7f 04
-    dd 7f 06 c7 07 00 02 c7 47 02 00 f0 ff 2f
-""")
-fixture[0x107:0x107+len(code)] = code
-fixture[0x200] = 0xf4
-generate(bytes(fixture), "extender", 0, 0xf0200)
+    code = bytes.fromhex("""
+        b8 00 01 8e d0 b8 00 02 8e c0 bb 01 04
+        36 c7 07 11 22 26 c7 07 33 44 ba 55 66 f9
+        36 86 17 26 86 77 01 36 8b 0f 26 8b 07 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "media", 0, 0xf0107 + len(code) - 1)
 
-code = bytes.fromhex("""
-    bc 00 08 66 9c 66 9c 66 5a 66 8b ca 66 0f ba fa 15 66 0f ba fa 12
-    66 52 66 9d 66 9c 66 5a 66 33 d1 66 c1 ea 13 66 9d
-    66 b8 00 00 00 00 0f a2 0f a2 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "identify", 0, 0xf0107 + len(code) - 1)
+    code = bytes.fromhex("""
+        b8 00 01 8e d0 bd 00 04 bb 00 04 c7 07 34 12 c7 47 02 00 02
+        26 39 07 26 39 47 02 b8 0f 80 20 67 01 20 e0
+        3e c4 76 00 3e c5 7e 00 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "buffer", 0, 0xf0107 + len(code) - 1)
 
-code = bytes.fromhex("""
-    bc 00 08 bd 34 12 c8 20 00 00 c9 b8 23 01 8e e0 8e e8
-    8c 26 00 03 8c 2e 02 03 0f 01 26 04 03 83 e0 80
-    66 0f b7 d8 66 03 d8 c7 06 06 03 00 02 ff 16 06 03 f4
-""")
-fixture[0x107:0x107+len(code)] = code
-fixture[0x200] = 0xc3
-generate(bytes(fixture), "frames32", 0, 0xf0107 + len(code) - 1)
+    code = bytes.fromhex("""
+        b8 00 01 8e d0 bc 00 04 b8 00 02 8e c0 bb 01 03
+        26 c7 07 01 80 26 ff 37 58 a9 00 80 a9 fe 7f f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "bpb", 0, 0xf0107 + len(code) - 1)
 
-# Distinct selector and base values expose accidental real-mode addressing.
-# A same-ring gate enters the handler with a dword frame on a word stack.
-code = bytearray()
-for address, words in (
-        (0x300, (0x27, 0x500, 0, 0x1ff, 0x600, 0)),
-        (0x508, (0xffff, 0, 0x9b0f, 0, 0xffff, 0x1200, 0x9300, 0)),
-        (0x518, (0xffff, 0x100, 0x9b0f, 0, 0xffff, 0, 0x9200, 0x8f)),
-        (0x788, (0x240, 8, 0x8e00, 0)),
-        (0x1500, (0x55, 0x290, 8, 0, 1, 0, 0x300, 0x20))):
-    for word in words:
-        code += b"\xc7\x06" + address.to_bytes(2, "little") + word.to_bytes(2, "little")
-        address += 2
-code += bytes.fromhex("""
-    bc 00 08 66 0f 01 16 00 03 0f 01 1e 06 03
-    0f 01 e0 0c 01 0f 01 f0 ea 00 02 08 00
-""")
-fixture[0x107:0x107+len(code)] = code
-entry = bytes.fromhex("ba 10 00 8e d2 8e da 8e c2 80 3e 00 03 55 cd 31")
-fixture[0x200:0x200+len(entry)] = entry
-# RETF imm16 discards the first pushed argument. Return to another
-# selector whose cached base is F0100h, so IP=0180h reaches F0280h.
-ret = bytes.fromhex("6a 55 6a 18 b8 80 01 50 ca 02 00")
-fixture[0x210:0x210+len(ret)] = ret
-# Re-enter real mode after the far return, retaining cached CS until JMP.
-resume = bytes.fromhex("0f 20 c0 66 0f ba f0 20 0f 22 c0 ea 00 03 00 f0")
-fixture[0x280:0x284] = bytes.fromhex("ff 2e 02 03")
-# Move a nonzero dword to 1 MiB, then read both words via ES:[EBX+ESI].
-transfer = bytes.fromhex("""
-    bb 03 80 c1 cb 01 c1 cb 04 c1 cb 10 c1 cb 20
-    bd 02 03 66 8b 5e 04 66 c1 e3 04 66 8b 7e 04 66 c1 e7 04
-    c4 76 0a c4 76 0a 67 66 36 a5 66 0f b7 76 08
-    26 67 8b 04 33 26 67 8b 54 33 02
-""")
-assert 0x107 + len(code) <= 0x200
-fixture[0x290:0x290+len(transfer+resume)] = transfer + resume
-fixture[0x300:0x30a] = bytes.fromhex("a1 00 03 8e da a1 00 03 9b cc")
-handler = bytes.fromhex("66 60 06 1e bb 34 12 1f 07 66 61 66 cf")
-fixture[0x240:0x240+len(handler)] = handler
-generate(bytes(fixture), "protected", 0, 0xf0309)
+    code = bytes.fromhex("""
+        b8 00 01 8e d0 bc 00 04 b8 00 02 8e c0 bb 01 03
+        26 c7 07 00 80 26 85 07 ba 00 80 26 85 57 00
+        36 c7 07 34 12 36 ff 37 8f 47 02 8b 4f 02
+        bb ff ff b8 02 ab 2e d7 f4
+    """)
+    fixture[1] = 0x5a
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "pathname", 0, 0xf0107 + len(code) - 1)
 
-# A byte at the inclusive DS limit succeeds. A word at that offset must
-# stop before any request. Keep the stack in its inherited segment.
-short = code.replace(bytes.fromhex("c7 06 10 05 ff ff"), bytes.fromhex("c7 06 10 05 00 03"))
-assert short != code
-fixture[0x107:0x107+len(short)] = short
-entry = bytes.fromhex("ba 10 00 8e da 8a 06 00 03 3b 06 00 03")
-fixture[0x200:0x200+len(entry)] = entry
-generate(bytes(fixture), "ds_limit", 0, 0xf0209)
+    code = bytes.fromhex("""
+        b8 ff 7f 40 b4 ff 9e 9f b4 00 9e 9f
+        bc 00 02 ff d4 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    fixture[0x200] = 0xc3
+    generate(bytes(fixture), "dispatch", 0, 0xf0107 + len(code) - 1)
 
-# The offset word fits in DS but the final selector byte does not.
-entry = bytes.fromhex("ba 10 00 8e da c4 1e fe 02")
-fixture[0x200:0x200+len(entry)] = entry
-generate(bytes(fixture), "les_limit", 0, 0xf0205)
+    # Mismatch only in the high byte of the second word. Reverse through
+    # the equal pair, then repeat with CX zero and compare once without REP.
+    code = bytes.fromhex("""
+        b8 00 01 8e c0 be 01 03 bf 01 03
+        c7 04 01 80 c7 44 02 01 00 26 c7 05 01 80 26 c7 45 02 01 80
+        b9 03 00 f3 a7 83 ee 02 83 ef 02 26 c7 05 01 00
+        b9 02 00 fd f3 a7 f9 f3 a7 fc a7 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "compare_words", 0, 0xf0107 + len(code) - 1)
 
-# With ES covering 4 GiB, the last two bytes of a dword at FFFFFFFEh
-# would wrap. Stop before even reading the SS source.
-wrap = code.replace(bytes.fromhex("c7 06 06 15 00 00"), bytes.fromhex("c7 06 06 15 fe ff"))
-wrap = wrap.replace(bytes.fromhex("c7 06 08 15 01 00"), bytes.fromhex("c7 06 08 15 ff ff"))
-fixture[0x107:0x107+len(wrap)] = wrap
-entry = bytes.fromhex("ba 10 00 8e d2 bd 02 03 66 8b 7e 04 c4 76 0a 67 66 36 a5")
-fixture[0x200:0x200+len(entry)] = entry
-generate(bytes(fixture), "movsd_limit", 0, 0xf020f)
+    code = bytes.fromhex("""
+        b8 00 01 8e d0 bb 01 03 36 c6 07 ff f9 36 80 27 fb
+        36 80 77 00 80 36 80 8f 00 00 04
+        b8 01 80 b9 00 55 f9 d3 c0 b1 01 d3 c0 b1 10 d3 c0
+        b1 1f d3 c0 b1 20 d3 c0 f6 d0 f6 d4 22 c5 88 07 22 27 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "root", 0, 0xf0107 + len(code) - 1)
 
-# Signed immediate multiply, including -32768 * -1 and -128 extension.
-code = bytes.fromhex("b9 00 80 6b d9 ff 6b c1 01 b9 00 01 6b d1 80 6b c9 7f cc")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "imul16", 0, 0xf0107 + len(code) - 1)
+    code = bytes.fromhex("""
+        b8 00 01 8e c0 bb 00 03 26 c7 07 ff ff 26 c7 47 02 00 80
+        b9 01 00 26 01 0f 26 83 57 02 ff 26 80 0f 03 26 22 67 02
+        ba 00 00 b8 0a 00 26 f7 37 f9 1b c1 f8 c7 07 04 00 1b 07 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "file_read", 0, 0xf0107 + len(code) - 1)
 
-code = bytes.fromhex("bc 00 08 6a 01 6a 02 bb 00 02 e8 f3 00 cc")
-fixture[0x107:0x107+len(code)] = code
-# CALL targets 0207h, which jumps to the return at 0200h.
-fixture[0x200:0x203] = bytes.fromhex("c2 04 00")
-fixture[0x207:0x209] = bytes.fromhex("ff e3")
-generate(bytes(fixture), "jump_reg", 0, 0xf0114)
+    code = bytes.fromhex("b8 00 01 8e c0 bb 00 03 26 c7 07 00 00 26 f7 37")
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "es_zero", 0, 0xf0107 + len(code) - 3)
+    with Path("work/es_zero.mem").open("a") as stream:
+        stream.write("5 0 1300 2 0\n")
 
-# SS:[BP-10], DS:[0300h], DS:[BX] and a negative register operand.
-code = bytes.fromhex("""
-    bd 0a 03 c7 46 f6 07 80 c1 66 f6 04 8b 46 f6
-    c1 26 00 03 01 bb 00 03 c1 27 02 8b 0f
-    ba 01 80 c1 fa 01 c1 fa 04 c1 fa 1f c1 fa 20 cc
-""")
-fixture[0x107:0x107+len(code)] = code
-generate(bytes(fixture), "word_shift", 0, 0xf0107 + len(code) - 1)
+    code = bytes.fromhex("""
+        b8 00 01 8e c0 bb 00 03 b9 34 12 26 c7 47 01 78 56
+        f9 26 87 4f 01 26 8b 57 01 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "file_close", 0, 0xf0107 + len(code) - 1)
+
+    code = bytes.fromhex("""
+        b8 00 01 8e d0 b8 00 02 8e c0 bb 01 03 bd 01 03
+        c7 07 00 00 f9 ff 0e 01 03
+        c7 46 00 01 00 f8 ff 4e 00
+        2e c7 07 00 80 f9 2e ff 0f
+        26 c7 87 02 00 10 00 f8 26 ff 8f 02 00 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "dec_word", 0, 0xf0107 + len(code) - 1)
+
+    code = bytes.fromhex("""
+        b8 00 01 8e d0 bb 01 03 36 c7 07 ff 7f b9 01 00 36 01 0f
+        36 ff 0f f9 36 ff 07 2e c7 07 01 00 2e 3b 0f
+        c7 07 34 12 86 2f f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "tables", 0, 0xf0107 + len(code) - 1)
+
+    code = bytes.fromhex("""
+        bc 00 08 b8 00 01 8e c0 bb 01 03 26 c7 07 ff 7f 26 83 07 01
+        26 81 0f 01 00 26 3a 07 36 38 27 26 fe 07 26 fe 0f
+        50 26 8f 47 02 26 a2 10 03 c6 07 22 3e 8b 07 04 7f 80 c4 ff
+        80 e8 01 13 c0 d0 e0 bf 01 03 b9 00 00 ae b9 02 00 3c 00
+        e0 fe 33 c0 e0 fe 36 f7 07 01 00 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "shell", 0, 0xf0107 + len(code) - 1)
+
+    code = bytes.fromhex("""
+        bb 01 03 c7 07 ff ff ba 00 00 f9 11 17 b8 00 80 f9 1d 00 00
+        0f 01 e1 db e3 c7 07 7f 07 d9 2f d9 7f 02 db e3 d9 7f 04
+        dd 7f 06 c7 07 00 02 c7 47 02 00 f0 ff 2f
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    fixture[0x200] = 0xf4
+    generate(bytes(fixture), "extender", 0, 0xf0200)
+
+    code = bytes.fromhex("""
+        bc 00 08 66 9c 66 9c 66 5a 66 8b ca 66 0f ba fa 15 66 0f ba fa 12
+        66 52 66 9d 66 9c 66 5a 66 33 d1 66 c1 ea 13 66 9d
+        66 b8 00 00 00 00 0f a2 0f a2 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "identify", 0, 0xf0107 + len(code) - 1)
+
+    code = bytes.fromhex("""
+        bc 00 08 bd 34 12 c8 20 00 00 c9 b8 23 01 8e e0 8e e8
+        8c 26 00 03 8c 2e 02 03 0f 01 26 04 03 83 e0 80
+        66 0f b7 d8 66 03 d8 c7 06 06 03 00 02 ff 16 06 03 f4
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    fixture[0x200] = 0xc3
+    generate(bytes(fixture), "frames32", 0, 0xf0107 + len(code) - 1)
+
+    # Distinct selector and base values expose accidental real-mode addressing.
+    # A same-ring gate enters the handler with a dword frame on a word stack.
+    code = bytearray()
+    for address, words in (
+            (0x300, (0x27, 0x500, 0, 0x1ff, 0x600, 0)),
+            (0x508, (0xffff, 0, 0x9b0f, 0, 0xffff, 0x1200, 0x9300, 0)),
+            (0x518, (0xffff, 0x100, 0x9b0f, 0, 0xffff, 0, 0x9200, 0x8f)),
+            (0x788, (0x240, 8, 0x8e00, 0)),
+            (0x1500, (0x55, 0x290, 8, 0, 1, 0, 0x300, 0x20))):
+        for word in words:
+            code += b"\xc7\x06" + address.to_bytes(2, "little") + word.to_bytes(2, "little")
+            address += 2
+    code += bytes.fromhex("""
+        bc 00 08 66 0f 01 16 00 03 0f 01 1e 06 03
+        0f 01 e0 0c 01 0f 01 f0 ea 00 02 08 00
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    entry = bytes.fromhex("ba 10 00 8e d2 8e da 8e c2 80 3e 00 03 55 cd 31")
+    fixture[0x200:0x200+len(entry)] = entry
+    # RETF imm16 discards the first pushed argument. Return to another
+    # selector whose cached base is F0100h, so IP=0180h reaches F0280h.
+    ret = bytes.fromhex("6a 55 6a 18 b8 80 01 50 ca 02 00")
+    fixture[0x210:0x210+len(ret)] = ret
+    # Re-enter real mode after the far return, retaining cached CS until JMP.
+    resume = bytes.fromhex("0f 20 c0 66 0f ba f0 20 0f 22 c0 ea 00 03 00 f0")
+    fixture[0x280:0x284] = bytes.fromhex("ff 2e 02 03")
+    # Move a nonzero dword to 1 MiB, then read both words via ES:[EBX+ESI].
+    transfer = bytes.fromhex("""
+        bb 03 80 c1 cb 01 c1 cb 04 c1 cb 10 c1 cb 20
+        bd 02 03 66 8b 5e 04 66 c1 e3 04 66 8b 7e 04 66 c1 e7 04
+        c4 76 0a c4 76 0a 67 66 36 a5 66 0f b7 76 08
+        26 67 8b 04 33 26 67 8b 54 33 02
+    """)
+    assert 0x107 + len(code) <= 0x200
+    fixture[0x290:0x290+len(transfer+resume)] = transfer + resume
+    fixture[0x300:0x30a] = bytes.fromhex("a1 00 03 8e da a1 00 03 9b cc")
+    handler = bytes.fromhex("66 60 06 1e bb 34 12 1f 07 66 61 66 cf")
+    fixture[0x240:0x240+len(handler)] = handler
+    generate(bytes(fixture), "protected", 0, 0xf0309)
+
+    # A byte at the inclusive DS limit succeeds. A word at that offset must
+    # stop before any request. Keep the stack in its inherited segment.
+    short = code.replace(bytes.fromhex("c7 06 10 05 ff ff"), bytes.fromhex("c7 06 10 05 00 03"))
+    assert short != code
+    fixture[0x107:0x107+len(short)] = short
+    entry = bytes.fromhex("ba 10 00 8e da 8a 06 00 03 3b 06 00 03")
+    fixture[0x200:0x200+len(entry)] = entry
+    generate(bytes(fixture), "ds_limit", 0, 0xf0209)
+
+    # The offset word fits in DS but the final selector byte does not.
+    entry = bytes.fromhex("ba 10 00 8e da c4 1e fe 02")
+    fixture[0x200:0x200+len(entry)] = entry
+    generate(bytes(fixture), "les_limit", 0, 0xf0205)
+
+    # With ES covering 4 GiB, the last two bytes of a dword at FFFFFFFEh
+    # would wrap. Stop before even reading the SS source.
+    wrap = code.replace(bytes.fromhex("c7 06 06 15 00 00"), bytes.fromhex("c7 06 06 15 fe ff"))
+    wrap = wrap.replace(bytes.fromhex("c7 06 08 15 01 00"), bytes.fromhex("c7 06 08 15 ff ff"))
+    fixture[0x107:0x107+len(wrap)] = wrap
+    entry = bytes.fromhex("ba 10 00 8e d2 bd 02 03 66 8b 7e 04 c4 76 0a 67 66 36 a5")
+    fixture[0x200:0x200+len(entry)] = entry
+    generate(bytes(fixture), "movsd_limit", 0, 0xf020f)
+
+    # Signed immediate multiply, including -32768 * -1 and -128 extension.
+    code = bytes.fromhex("b9 00 80 6b d9 ff 6b c1 01 b9 00 01 6b d1 80 6b c9 7f cc")
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "imul16", 0, 0xf0107 + len(code) - 1)
+
+    code = bytes.fromhex("bc 00 08 6a 01 6a 02 bb 00 02 e8 f3 00 cc")
+    fixture[0x107:0x107+len(code)] = code
+    # CALL targets 0207h, which jumps to the return at 0200h.
+    fixture[0x200:0x203] = bytes.fromhex("c2 04 00")
+    fixture[0x207:0x209] = bytes.fromhex("ff e3")
+    generate(bytes(fixture), "jump_reg", 0, 0xf0114)
+
+    # SS:[BP-10], DS:[0300h], DS:[BX] and a negative register operand.
+    code = bytes.fromhex("""
+        bd 0a 03 c7 46 f6 07 80 c1 66 f6 04 8b 46 f6
+        c1 26 00 03 01 bb 00 03 c1 27 02 8b 0f
+        ba 01 80 c1 fa 01 c1 fa 04 c1 fa 1f c1 fa 20 cc
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "word_shift", 0, 0xf0107 + len(code) - 1)
+
+if __name__ == "__main__":
+    main()
