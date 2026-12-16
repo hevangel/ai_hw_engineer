@@ -100,7 +100,7 @@ module p5_scalar (
     logic [2:0] wide_target;
     logic [32:0] wide_difference;
     logic [31:0] compare_a, compare_b;
-    logic ss_read, ss_wide, borrow_in, or_load;
+    logic ss_read, ss_wide, ss_cmp_imm, borrow_in, or_load;
     logic [31:0] wide_dst, wide_src, wide_result;
     logic [4:0] shift_count;
     logic [2:0] wide_index;
@@ -139,7 +139,7 @@ module p5_scalar (
     logic [31:0] descriptor_low, descriptor_base, table_address;
     logic protected_load, null_load, lldt, descriptor_read, bad_null;
     logic [15:0] selector, ds_limit;
-    logic stack_ea, ds_access, ds_stop;
+    logic stack_ea, ds_access, ds_stop, ss_cmp_stop;
     logic [16:0] ds_last;
     logic lods;
     logic [15:0] ds_offset;
@@ -152,6 +152,9 @@ module p5_scalar (
     assign ds_last = {1'b0,ds_offset} +
                      ((far_pointer || data_pointer || mem_dword) ? 17'd3 : mem_word ? 17'd1 : 17'd0);
     assign ds_stop = cr0[0] && ds_access && ds_last > {1'b0,ds_limit};
+    // Intel 241430-004 CMP: check the entire word before accessing SS.
+    // The supported stack descriptors have an inclusive FFFFh limit.
+    assign ss_cmp_stop = cr0[0] && ss_cmp_imm && offset == 16'hffff;
     logic [31:0] ds_base, ss_base, es_base, ds_cache, ss_cache, es_cache;
     logic ds_loaded, ss_loaded, es_loaded;
     assign ds_base = ds_loaded ? ds_cache : {12'b0,ds,4'b0};
@@ -409,7 +412,7 @@ module p5_scalar (
                        op[7:3] == 5'b10010 || op[7:3] == 5'b10110 || op == 8'heb ||
                        op == 8'hfa || op == 8'he6 || wide_push ||
                        staged_selector || op[7:3] == 5'b01011 ||
-                       op == 8'h24 || op == 8'h3c || op == 8'hf8 || op == 8'hf9 || op == 8'he3 ||
+                       op == 8'h24 || op == 8'h25 || ss_cmp_imm || op == 8'h3c || op == 8'hf8 || op == 8'hf9 || op == 8'he3 ||
                        (es_read && (operand[7:1] == 7'h45 || segment_cmp)) ||
                        (word_group && modrm[7:6] == 3) || address32 || bt || op[7:4] == 7 || op == 8'h6a ||
                        (op == 8'h66 && operand[15:0] == 16'hb70f) ||
@@ -477,7 +480,7 @@ module p5_scalar (
             endcase
         end
     end
-    assign valid = decoded && !mode_stop && !control_stop && !es_stop && !ds_stop && !address_stop && !frame_stop && !bad_selector;
+    assign valid = decoded && !mode_stop && !control_stop && !es_stop && !ds_stop && !ss_cmp_stop && !address_stop && !frame_stop && !bad_selector;
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             cr0 <= RESET_CR0;
@@ -631,7 +634,7 @@ module p5_scalar (
         else if (div_fault || bad_descriptor || bad_null || gate_fault) fault_stop <= 1;
     end
     assign unsupported = unknown_op || div_fault || fault_stop || bad_descriptor || bad_null || gate_fault ||
-                         (decoded && (mode_stop || control_stop || es_stop || ds_stop || address_stop || frame_stop || bad_selector));
+                         (decoded && (mode_stop || control_stop || es_stop || ds_stop || ss_cmp_stop || address_stop || frame_stop || bad_selector));
     // ASSUMPTION: combinational division until the execution pipeline is timed.
     assign unsigned_product = gpr[15:0] * divisor;
     assign quotient = 16'(dividend / {16'b0,divisor});
@@ -659,8 +662,10 @@ module p5_scalar (
     assign es_div = es_read && operand[7:0] == 8'hf7 && src == 6;
     assign es_mul = es_read && operand[7:0] == 8'hf7 && src == 4;
     assign es_or_word = es_read && operand[7:0] == 8'h81 && src == 1;
-    assign segment_cmp_word = ((es_read || code_load) && operand[7:0] == 8'h81 && src == 7) ||
-                              ((ss_read || es_read) && operand[7:0] == 8'h83 && src == 7);
+    assign ss_cmp_imm = ss_read && operand[7:0] == 8'h83 && src == 7 && modrm[7:6] != 3;
+    assign segment_cmp_word = ss_cmp_imm ||
+                              ((es_read || code_load) && operand[7:0] == 8'h81 && src == 7) ||
+                              (es_read && operand[7:0] == 8'h83 && src == 7);
     assign es_add = es_read && (operand[7:0] == 8'h03 || operand[7:0] == 8'h13);
     assign es_word = sib_load || es_read && (es_cmp_mem || es_sub || es_div || es_mul || es_add || operand[7:0] == 8'h3b || operand[7:0] == 8'h8b || segment_cmp_word);
     assign code_moffs = code_load && operand[7:1] == 7'h51;
