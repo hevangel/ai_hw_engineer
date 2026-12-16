@@ -607,3 +607,8 @@ EFLAGS in Intel frame order. Clear IF, TF and NT on entry. IRETD
 reloads the caller's CS base from its own selector. Reject unsupported
 selectors or descriptors before architectural commit. Intel 241430-004
 chapters 14 and 25 describe the protected INT and IRET operations.
+
+For 83 /0 and /2 on a word memory operand in real mode, sign-extend
+the immediate byte, read the word, then write its sum. ADC consumes
+the original CF. Commit arithmetic flags with the write and preserve
+the addressing registers. See Intel 241430-004 ADD and ADC.

@@ -330,3 +330,5 @@ Check displacement and immediate decoding separately, including BP-relative and 
 Validate the extender clearing 767 bytes at 00100010h and the earlier shift and descriptor state before that selector is reused.
 Run the SAR DX,1 and RCR AX,1 loop and verify the first POP ES from the relocated GDT writes 9310h over 9210h.
 Compare same-selector and cross-selector gate entry and IRETD, including the cached code base, stack frame and descriptor transactions, against the protected interrupt oracle.
+
+Compare memory ADD and ADC with Unicorn across carry, sign extension, signed overflow, and direct, register, disp8 and disp16 addressing.

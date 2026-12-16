@@ -256,3 +256,5 @@ Reuse the paired memory sequencer and word shifter for immediate memory SHL and 
 Use the string store sequencer for protected ES clearing and check each repeated access.
 Share accessed-bit handling across validated data descriptor loads.
 Latch the interrupt or return selector and build its code base across stalled GDT reads. Commit CS with the frame and redirect.
+
+Reuse the paired word read/write path for 83 /0 and /2, selecting the immediate after the displacement.

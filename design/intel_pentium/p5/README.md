@@ -121,14 +121,15 @@ INT 31h function 0006h to look up the base of selector 0070h. Function
 Both calls return with carry clear. The extender builds 17 interrupt
 entries, returns to real mode and queries the BIOS for extended memory.
 The disk fixture models 16 MiB. DOS/16M writes and reads back its probe
-pattern at 00FFFFF0h, then repeats the DPMI calls with a different stack.
+pattern at 00FFFFF0h, then repeats the DPMI calls twice with different stack pointers.
 The extender returns through the protected stack, jumps to selector
 0070h and updates extended memory at 00100000h. LES sets the accessed
 bit for selector 0060h. The extender shifts a stack argument, loads the
 new local descriptor table at 00100010h and clears 767 bytes there.
 The SAR DX,1 and RCR AX,1 loop runs, and the extender loads ES
-from the relocated GDT in extended memory. Execution stops at
-182B:32DA before ADD word [11DAh],30h.
+from the relocated GDT in extended memory. The extender updates a
+32-bit value with ADD and ADC. Execution stops in protected mode
+at 0018:126A before CMP word SS:[BX+2],0.
 Gameplay and an interactive DOS prompt remain unverified.
 
 The disk image is external. Generated traces and memory logs can contain disk bytes

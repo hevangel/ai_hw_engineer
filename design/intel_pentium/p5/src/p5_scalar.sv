@@ -608,7 +608,8 @@ module p5_scalar (
                             (code_load && operand[7:0] == 8'h29);
     assign es_adc = es_read && ((operand[7:0] == 8'h83 && src == 2) || operand[7:0] == 8'h11);
     assign es_add_imm = es_read && operand[7:0] == 8'h83 && (src == 0 || src == 2);
-    assign add_write = es_add_imm || es_adc || ((op == 8'h01 || op == 8'h11 || (op == 8'h81 && src == 0)) && modrm[7:6] != 3) || ((code_load || es_read || ss_read) && operand[7:0] == 8'h01);
+    assign add_write = es_add_imm || es_adc || ((op == 8'h01 || op == 8'h11 || (op == 8'h81 && src == 0) ||
+                         (op == 8'h83 && (src == 0 || src == 2))) && modrm[7:6] != 3) || ((code_load || es_read || ss_read) && operand[7:0] == 8'h01);
     assign sub_write = op == 8'h28 && modrm[7:6] != 3;
     assign byte_mem = (op == 8'h38 || op == 8'h2a || op == 8'h28) && modrm[7:6] != 3;
     assign ss_read = op == 8'h36;
@@ -801,6 +802,7 @@ module p5_scalar (
     assign add_target = op == 8'h05 ? 0 : (es_add || op == 8'h03 || op == 8'h13) ? src : dst;
     assign add_lhs = (inc_write || add_write) ? saved_word : gpr[add_target*16 +: 16];
     assign add_rhs = es_add_imm ? {{8{segment_imm8[7]}},segment_imm8} :
+                     op == 8'h83 && add_write ? {{8{test_imm8[7]}},test_imm8} :
                      op == 8'h81 && add_write ? test_mask : es_add ? mem_in[15:0] : inc_write ? 16'd1 : (op == 8'h03 || op == 8'h13) ? (add_mem ? mem_in[15:0] : gpr[dst*16 +: 16]) :
                      op == 8'h05 ? operand[15:0] : (op == 8'h01 || op == 8'h11 || add_write) ?
                      gpr[src*16 +: 16] : op == 8'h81 ? operand[23:8] : {{8{operand[15]}}, operand[15:8]};

@@ -277,7 +277,7 @@ module p5_decode (
             8'hd0: begin length = 2; known = operand[7:3] == 5'b11100 || operand[7:3] == 5'b11001 || operand[7:3] == 5'b11011 || operand[7:3] == 5'b11000 || operand[7:3] == 5'b11101; end
             8'h83, 8'h80: begin
                 if (op == 8'h83)
-                    known = operand[7:3] == 5'b11100 || operand[7:3] == 5'b11000 || operand[7:3] == 5'b11010 ||
+                    known = operand[7:3] == 5'b11100 || operand[5:3] == 0 || operand[5:3] == 2 ||
                             operand[7:3] == 5'b11011 || operand[7:3] == 5'b11101 || operand[5:3] == 7;
                 else known = operand[7:3] == 5'b11000 || operand[7:3] == 5'b11101 || operand[5:3] == 1 || operand[7:3] == 5'b11010 ||
                         operand[5:3] == 7 || operand[5:3] == 4 || operand[7:3] == 5'b11110;

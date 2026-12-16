@@ -546,7 +546,7 @@ def main():
         image = Path(sys.argv[3]).read_bytes()
         if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
             sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-        generate(bios, "disk", 0, 0x1b58a, vga, Drive(image))
+        generate(bios, "disk", 0, 0x1951a, vga, Drive(image))
         sys.exit(0)
     for name, response in (("cold", 0), ("warm", 13)):
         generate(bios, name, response, 0xf0c47, vga)
@@ -1116,6 +1116,16 @@ def main():
     """)
     fixture[0x107:0x107+len(code)] = code
     generate(bytes(fixture), "word_shift", 0, 0xf0107 + len(code) - 1)
+
+    # Carry from FFF0h + 30h into 7FFFh, then exercise negative immediates.
+    code = bytes.fromhex("""
+        c7 06 00 03 f0 ff c7 06 02 03 ff 7f
+        83 06 00 03 30 83 16 02 03 00
+        bb 00 03 83 07 80 83 57 02 ff 83 87 00 00 60
+        8b 07 8b 57 02 cc
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    generate(bytes(fixture), "word_carry", 0, 0xf0107 + len(code) - 1)
 
 if __name__ == "__main__":
     main()
