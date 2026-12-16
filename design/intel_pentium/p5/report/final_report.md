@@ -9,7 +9,7 @@ The following checks passed locally with Yosys 0.52 and Verilator 5.048.
 | `run_sim.sh` | Verilator lint clean, [32 combinations](../plans/testplan.md) passed, including consecutive transfers and waits. Partial fill abort and uncached retry passed. |
 | `tb_fetch` via `run_sim.sh` | Passed reset vector, stalled byte output, crossing quadwords and sets, LRU conflicts, fill suppression, redirects and reset invalidation |
 | `run_synth.sh` | Bus controller synthesized to 368 generic cells without ABC. Integrated fetch passed coarse synthesis with four memory cells for tags and data. Scalar integration also passed coarse synthesis. All structural checks reported zero problems. |
-| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 1,483 instructions across 61 directed runs. |
+| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 1,484 instructions across 61 directed runs. |
 
 See the [setup](../README.md) and [oracle methodology](../plans/testplan.md).
 CMOS port 71h responses 00h and 0Dh take different paths to F000:E0A3.
@@ -60,7 +60,7 @@ checks return IP against the saved stack word as detailed in the test plan.
 ### PC DOS disk path
 
 The additional cold run with VGA and a read-only 21,411,840-byte
-DOS disk matched 1,372,588 instruction retirements and 1,224,170 data
+DOS disk matched 1,391,545 instruction retirements and 1,237,928 data
 transactions. The local image SHA-256 was
 `5f33e86c4609e0a48179fb3c9273f7843863254dad1aad78c1716b7e6a91d378`.
 
@@ -252,7 +252,7 @@ the inherited descriptor base from the selector-derived base.
 INT 15h returned AX=3C00h with carry clear. DOS/16M used repeated
 protected-mode entries to copy test data into and out of extended RAM.
 It wrote A5h, 0Fh, F0h and 5Ah at 00FFFFF0h and read all four bytes back.
-The disk trace includes 1,933 executions of MOV EAX,CR0 at 0018:287F.
+The disk trace includes 1,970 executions of MOV EAX,CR0 at 0018:287F.
 The next pair of DPMI calls used SP=152Ch. The bench checks each
 return against the stack pointer captured at its own INT 31h.
 
@@ -272,9 +272,17 @@ to real mode. SHL word [BP-0Ah],4 at 182B:56F6 read 0007h at
 1746Ah and wrote 0070h. In protected mode, selector 0068h now
 describes an LDT at 00100010h with limit 02FFh. REP STOSW cleared
 383 words and STOSB cleared the next byte through 0010030Eh.
-Execution stopped back in real mode at 182B:27A4 (physical 1AA54h)
-before SAR DX,1. The directed word_shift fixture covers three SHL
-addressing forms and immediate SAR of a negative word.
+Back in real mode, the loop at 182B:27A4 shifts the DX:AX pair
+using SAR DX,1 and RCR AX,1. The disk trace includes 396 iterations.
+The separate `tb/run_word_shifts.sh` regression checks the decoder
+and compares 4,750 retirements with Unicorn and an independent flag model.
+
+DOS/16M loaded a GDT at 00100010h. POP ES at 0018:66EF loaded
+selector 0008h, read the descriptor at 00100018h and changed its high
+dword from 9210h to 9310h. A later MOV ES,BX loaded that same descriptor
+with limit 02FFh. Execution stopped in real mode at 182B:32DA
+(physical 1B58Ah) before ADD word [11DAh],30h. The next two
+reference operations are a low-word ADD and high-word ADC.
 
 The protected fixture independently exercises the same-ring gate
 and nonzero stack base through IRETD. It returns with RETF imm16 to a

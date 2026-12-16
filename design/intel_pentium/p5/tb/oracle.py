@@ -348,7 +348,7 @@ if len(sys.argv) == 4:
     image = Path(sys.argv[3]).read_bytes()
     if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
         sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-    generate(bios, "disk", 0, 0x1aa54, vga, Drive(image))
+    generate(bios, "disk", 0, 0x1b58a, vga, Drive(image))
     sys.exit(0)
 for name, response in (("cold", 0), ("warm", 13)):
     generate(bios, name, response, 0xf0c47, vga)
@@ -881,12 +881,13 @@ entry = bytes.fromhex("ba 10 00 8e da c4 1e fe 02")
 fixture[0x200:0x200+len(entry)] = entry
 generate(bytes(fixture), "les_limit", 0, 0xf0205)
 
+# POP ES first sets the accessed bit on the flat descriptor.
 # With ES covering 4 GiB, the last two bytes of a dword at FFFFFFFEh
 # would wrap. Stop before even reading the SS source.
 wrap = code.replace(bytes.fromhex("c7 06 06 15 00 00"), bytes.fromhex("c7 06 06 15 fe ff"))
 wrap = wrap.replace(bytes.fromhex("c7 06 08 15 01 00"), bytes.fromhex("c7 06 08 15 ff ff"))
 fixture[0x107:0x107+len(wrap)] = wrap
-entry = bytes.fromhex("ba 10 00 8e d2 bd 02 03 66 8b 7e 04 c4 76 0a 67 66 36 a5")
+entry = bytes.fromhex("ba 10 00 8e d2 bd 02 03 66 8b 7e 04 6a 20 07 67 66 36 a5")
 fixture[0x200:0x200+len(entry)] = entry
 generate(bytes(fixture), "movsd_limit", 0, 0xf020f)
 

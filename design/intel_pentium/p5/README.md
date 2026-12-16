@@ -45,7 +45,8 @@ export P5_BIOS="$PWD/work/BIOS-bochs-legacy"
 Alternatively set `P5_BIOS` to an existing copy. The oracle checks SHA-256
 `ea664bfc414327ee0eff5b62484804774ccf95ddebf87c1e982d3d63aceeef62`.
 Use `./scripts/run_scalar.sh` for only the firmware and directed instruction
-tests. The generated ROM images and traces stay under ignored `work/`.
+tests. Run `tb/run_word_shifts.sh` for the word shift and rotate regression.
+The generated ROM images and traces stay under ignored `work/`.
 
 ### Optional VGA ROM probe
 
@@ -121,7 +122,9 @@ The extender returns through the protected stack, jumps to selector
 0070h and updates extended memory at 00100000h. LES sets the accessed
 bit for selector 0060h. The extender shifts a stack argument, loads the
 new local descriptor table at 00100010h and clears 767 bytes there.
-Execution stops in real mode at 182B:27A4 before SAR DX,1.
+The SAR DX,1 and RCR AX,1 loop runs, and the extender loads ES
+from the relocated GDT in extended memory. Execution stops at
+182B:32DA before ADD word [11DAh],30h.
 Gameplay and an interactive DOS prompt remain unverified.
 
 The disk image is external. Generated traces and memory logs can contain disk bytes

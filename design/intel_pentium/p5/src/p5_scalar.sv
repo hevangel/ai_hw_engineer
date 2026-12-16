@@ -265,7 +265,7 @@ module p5_scalar (
     // ASSUMPTION: single bus master. Preserve all other descriptor bits
     // while setting A, and hold the high dword address through writeback.
     assign descriptor_high = access_pending ? updated_high : mem_in;
-    assign set_accessed = data_pointer && descriptor_read && second && !access_pending &&
+    assign set_accessed = (staged_selector || protected_load) && descriptor_read && second && !access_pending &&
                           mem_ready && !bad_descriptor && !mem_in[8];
     always_ff @(posedge clk) begin
         if (!rst_n || retire) access_pending <= 0;
@@ -279,10 +279,10 @@ module p5_scalar (
                              descriptor_high[23:16] == 8'h8f && descriptor_low[15:0] == 16'hffff;
     assign bad_descriptor = valid && descriptor_read && second && mem_ready &&
                             (lar ? descriptor_high[14:12] != 3'b001 :
-                             (descriptor_high[23:16] != 0 && !flat_descriptor) || (!lldt && !staged_selector && !(protected_load && src == 3) && descriptor_low[15:0] != 16'hffff) ||
+                             (descriptor_high[23:16] != 0 && !flat_descriptor) || (!lldt && !staged_selector && !(protected_load && (src == 0 || src == 3)) && descriptor_low[15:0] != 16'hffff) ||
                              (lldt ? descriptor_high[15:8] != 8'h82 :
                               (protected_load || staged_selector) ? (descriptor_high[15:8] != 8'h93 &&
-                               !(data_pointer && descriptor_high[15:8] == 8'h92)) :
+                               descriptor_high[15:8] != 8'h92) :
                               (descriptor_high[15:8] & 8'hfd) != 8'h99));
     assign descriptor_base = {descriptor_high[31:24],descriptor_high[7:0],descriptor_low[31:16]};
     // Intel 241430-004 INT (same privilege) and PUSHAD.

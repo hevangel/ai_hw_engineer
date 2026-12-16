@@ -9,7 +9,9 @@ unsupported cases.
 
 ## Sol — word shifts in the P5 execution path
 
-The RTL stops at 182B:27A4, physical 1AA54h. The bytes
+Integrated from PR #456. Run `tb/run_word_shifts.sh` for the standalone regression.
+
+The original RTL stopped at 182B:27A4, physical 1AA54h. The bytes
 `D1 FA D1 D8 E2 FA` implement SAR DX,1 followed by RCR AX,1 and LOOP.
 Implement D1 /7 for word registers using the existing immediate SAR
 datapath. Check sign extension, outgoing carry, cleared overflow and
