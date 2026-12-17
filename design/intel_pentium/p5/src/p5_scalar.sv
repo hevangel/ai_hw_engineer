@@ -227,10 +227,11 @@ module p5_scalar (
     assign data_pointer = cr0[0] && op[7:1] == 7'h62;
     assign staged_selector = segment_pop || segment_from_mem || data_pointer;
     assign segment_index = data_pointer ? (op[0] ? 3'd3 : 3'd0) : segment_pop ? (op == 8'h07 ? 3'd0 : 3'd3) : src;
-    logic rep_move, rep_stos;
+    logic rep_move, rep_stos, single_movsw;
     logic [15:0] es_offset;
     assign rep_stos = op == 8'hf3 && operand[7:1] == 7'h55;
     assign rep_move = op == 8'hf3 && operand[7:1] == 7'h52;
+    assign single_movsw = op == 8'ha5;
     assign es_offset = es_ax_store ? operand[23:8] : offset;
     assign es_stop = cr0[0] && ((es_read && !sib_load &&
                      (segment_push ? {17'b0,es_offset} + 33'd1 > {1'b0,es_bound} :
@@ -238,7 +239,10 @@ module p5_scalar (
                      ((rep_move || rep_stos) && cx != 0 &&
                       ({1'b0,di} + {16'b0,operand[0]} > {1'b0,es_limit} ||
                        (rep_move && {1'b0,gpr[111:96]} + {16'b0,operand[0]} > {1'b0,ds_limit}))) ||
-                     (single_stos && {1'b0,di} + {16'b0,op[0]} > {1'b0,es_limit}));
+                     (single_stos && {1'b0,di} + {16'b0,op[0]} > {1'b0,es_limit}) ||
+                     // Intel 241430-004 MOVS: check the whole word in both segments before the read.
+                     (single_movsw && ({1'b0,gpr[111:96]} + 17'd1 > {1'b0,ds_limit} ||
+                                       {17'b0,di} + 33'd1 > {1'b0,es_bound})));
     always_ff @(posedge clk) begin
         if (!rst_n || retire) selector_ready <= 0;
         else if (staged_selector && !selector_ready && mem_valid && mem_ready &&
@@ -440,7 +444,7 @@ module p5_scalar (
                        op == 8'h61 || near_ret || op == 8'h8c ||
                        (op == 8'h0f && (operand[7:4] == 8 ||
                         (operand[7:0] == 1 && operand[15:11] == 5'b11100))) ||
-                       (op == 8'h80 && src == 7));
+                       (op == 8'h80 && src == 7) || single_movsw);
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             fs_base <= 0;
