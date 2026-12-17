@@ -190,8 +190,8 @@ module p5_word_ea_props (
         packet_modrm == 8'h46 && packet_disp[7:0] == 8'hff && bp == 16'h7416 &&
         ss_base == 32'h00010000 && offset == 16'h7415;
     assign cover_offset_wrap = packet_complete && packet_opcode == 8'h01 &&
-        packet_modrm == 8'h40 && packet_disp[7:0] == 8'h01 && bx == 16'hffff &&
-        si == 16'h0002 && ds_base == 32'h00010000 && offset == 16'h0002 &&
-        address == 32'h00010002;
+        packet_modrm == 8'h47 && packet_disp[7:0] == 8'h01 && bx == 16'hffff &&
+        ds_base == 32'h00010000 && offset == 16'h0000 &&
+        address == 32'h00010000;
 endmodule
 `endif

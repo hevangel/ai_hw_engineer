@@ -52,6 +52,10 @@ produce counterexamples for wrong BP segment selection and zero-extension of
 a negative disp8. The temporary mutants and all generated traces live under
 ignored `work/`.
 
+The wrap witness uses `01 47 01` with `BX=FFFFh`: the signed disp8 addition
+produces the 16-bit offset `0000h` before the DS base `00010000h` is added,
+giving the final address `00010000h`.
+
 The two sensitivity counterexamples are fully specified here. For `01 76 06`
 with `BP=7416h`, `SS=00010000h` and `DS=00020000h`, the correct offset is
 `741Ch` and the correct linear address is `0001741Ch`; a mutant that selects

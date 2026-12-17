@@ -46,8 +46,8 @@ log "Sol 1 SUB [BP+8],SI: SS:741e -> 1741e"
 sat -seq 16 -set-assumes -set packet_opcode 8'h29 -set packet_modrm 8'h76 -set packet_disp 16'h0008 -set bp 16'h7416 -set ss_base 32'h00010000 -set-at 13 cover_sub_bp_disp 1 -dump_vcd $OUT/coverage/sub-bp-disp.vcd
 log "Negative disp8 -1 from BP=7416 produces offset 7415"
 sat -seq 16 -set-assumes -set packet_opcode 8'h01 -set packet_modrm 8'h46 -set packet_disp 16'h00ff -set bp 16'h7416 -set ss_base 32'h00010000 -set-at 13 cover_negative_disp 1 -dump_vcd $OUT/coverage/negative-disp8.vcd
-log "16-bit offset wraps ffff+1 to 0000 before DS-base addition"
-sat -seq 16 -set-assumes -set packet_opcode 8'h01 -set packet_modrm 8'h40 -set packet_disp 16'h0001 -set bx 16'hffff -set si 16'h0002 -set ds_base 32'h00010000 -set-at 13 cover_offset_wrap 1 -dump_vcd $OUT/coverage/offset-wrap.vcd
+log "Effective offset BX+disp8 wraps ffff+1 to 0000 before DS-base addition"
+sat -seq 16 -set-assumes -set packet_opcode 8'h01 -set packet_modrm 8'h47 -set packet_disp 16'h0001 -set bx 16'hffff -set ds_base 32'h00010000 -set-at 13 cover_offset_wrap 1 -dump_vcd $OUT/coverage/offset-wrap.vcd
 EOF
 
 # Mutants live only in ignored work/. These checks prove that the reference
