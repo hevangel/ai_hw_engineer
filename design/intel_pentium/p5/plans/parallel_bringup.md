@@ -1,84 +1,82 @@
 # P5 parallel bring-up for issue #414
 
-Both assignments are complete. The original prompts below describe the
-`ebc9034` baseline. See the [integration report](../report/final_report.md)
-for the latest verified RTL checkpoint.
+Copy each block into a separate cloud session. Both jobs start from
+`design/pentium-p5` with the verified `f5bc29d` baseline. RTL matches
+1,397,641 retirements and 1,242,316 transfers. The following instruction
+sequence is reference evidence until Astra runs the combined RTL.
 
-## Sol — protected memory PUSH and stack argument
+## Sol — protected OR and machine status word
 
 ```text
-You are Sol in hevangel/ai_hw_engineer, working on Pentium P5 issue #414.
-Fetch origin and create sol/p5-protected-memory-push from
-origin/design/pentium-p5 in your own worktree. Read AGENTS.md, then
-the README, spec and plans under design/intel_pentium/p5. Work there.
+You are Sol on hevangel/ai_hw_engineer issue #414. Fetch origin and
+create sol/p5-protected-or-lmsw from origin/design/pentium-p5 in your
+own worktree. Read AGENTS.md and the README, spec and plans under
+design/intel_pentium/p5. Work there.
 
-Get the P5 RTL through the DOS/16M stack argument helper. The first
-stop is 0018:1ACF, physical 19D7Fh. Bytes 26 FF 37 encode PUSH word
-ES:[BX]. Check the existing segment_push path and protected-mode
-checks against Intel 241430-004. The reference reads 006Fh at 100060h,
-writes it to 173FCh and changes SP from 14CEh to 14CCh. The near CALL
-then saves 1AD5h at 173FAh. The helper at 0018:11DD runs MOV BX,SP,
-MOV AX,SS:[BX+2], ADD AX,10h, RCR AX,1, MOV CL,3, SHR AX,CL and RET.
-Check each step and implement missing supported forms through return
-to 0018:1AD5 with AX=0007h and SP=14CCh. Use general x86 semantics.
+Fix the DOS/16M stop at 0018:143B, physical 196EBh. The bytes are
+0C 01 0F 01 F0 C3 (OR AL,01h, LMSW AX, RET). Check protected-mode
+admission and reuse the existing byte ALU. Verify the sequence against
+Intel 241430-004. The reference changes AX from 0010h to 0011h, reads
+1BEDh at physical 17406h on RET and resumes at 0018:1BED with SP=14D8h.
+Follow the next CALL, PUSH CS and CALL through entry at 0018:0D80.
+Implement any missing forms in this sequence using general x86 behavior.
 
-Own src/p5_scalar.sv, src/p5_decode.sv if needed and new standalone
-tests. Build a synthetic protected-mode test with distinct DS, ES
-and SS bases. Verify transfer order, stalls on both phases, a single
-SP update, unchanged PUSH flags, source and stack limit violations,
-and the helper round trip. Keep unsupported cases precise. Run the
-new tests, tb/run_protected_ss_cmp.sh and the firmware suite with
-P5_DISK unset if ROMs are available. Run decoder formal if changed.
-Leave tb/oracle.py, tb/tb_scalar.sv and the disk checkpoint to others.
+Own src/p5_scalar.sv, src/p5_decode.sv if needed and new standalone tests.
+Use a synthetic ring-zero fixture with nonzero stack base. Test zero,
+sign and parity results, cleared CF/OF, preserved upper EAX and unrelated
+flags, and ignore undefined AF after OR. Verify LMSW changes only the
+permitted low CR0 bits, cannot clear PE once set and preserves flags.
+Test a stalled return read, SP and the ordered stack transfers. Keep
+unsupported forms blocked. Run both protected stack test scripts, the
+firmware suite with P5_DISK unset if ROMs exist, and decoder formal if
+changed. Leave the oracle, shared bench and disk checkpoint to Astra.
 
 Commit and push your branch. Open a PR against design/pentium-p5
-referencing #414. Return the PR URL, commit, commands, results and
-remaining gaps. Keep ROMs, disk images, traces and builds out of Git.
+referencing #414. Report the URL, commit, tests and remaining gaps.
+Keep guest media, traces and generated builds out of Git.
 ```
 
-## Luna — reusable disk replay traces
+## Luna — diagnose the first replay failure
 
 ```text
-You are Luna in hevangel/ai_hw_engineer, working on Pentium P5 issue #414.
-Fetch origin and create luna/p5-replay-prefix from origin/design/pentium-p5
-in your own worktree. Read AGENTS.md, then the README, spec and plans
-under design/intel_pentium/p5. Work there.
+You are Luna on hevangel/ai_hw_engineer issue #414. Fetch origin and
+create luna/p5-replay-diagnostics from origin/design/pentium-p5 in
+your own worktree. Read AGENTS.md and the README, spec and plans under
+design/intel_pentium/p5. Work there.
 
-Make repeated Doom debugging faster. Add an opt-in way to generate a
-long, reusable full disk trace once, then export shorter replay fixtures
-by retirement count without rerunning Unicorn. Own tb/oracle.py and
-new Python tools, tests and usage notes. Preserve the default disk stop,
-existing output formats and --explore window behavior. Leave all RTL,
-tb/tb_scalar.sv and shared scripts unchanged.
+Build a standalone Python tool that turns an existing Verilator failure
+log and a reference archive from PR #464 into a short diagnostic report.
+Use new files only under tb/ and a separate usage note. Read the formats
+in tb_scalar.sv, oracle.py and export_trace_prefix.py. Leave those files,
+the default runner, RTL and checkpoints unchanged.
 
-For N successful retirements, export exactly rows 0 through N-1.
-Use row N's physical PC and opcode as the stop in the trace header.
-Copy the corresponding ordered .mem prefix using the cumulative count
-and include the required ROM hex files in a separate output directory.
-Handle N=0, repeated PCs, REP grouping, multiple accesses per row,
-and the source terminal checkpoint. Reject truncated or inconsistent
-inputs and out-of-range counts. Stream the export with bounded memory.
-A reference prefix alone cannot establish an RTL pass.
+Accept a zero-based retirement index or parse the first failing disk
+step from a log. For logs with only a PC, list candidate indices and
+require explicit selection when ambiguous. Stream a configurable window
+around the failure without rerunning Unicorn or loading the whole trace.
+Show pre/post CS:IP, physical PC, opcode, register and flag changes,
+defined flag mask and ordered memory accesses. Keep observed RTL values
+separate from expected values. Mark missing information unknown.
+The trace contains only the opcode. Accept matching window JSONL from
+PR #462 for full bytes and validate index and PC before joining.
 
-Use synthetic fixtures without guest media. Run the existing window,
-protected interrupt and ATA tests. If external media are available,
-generate through at least 1,396,670 retirements and export N=1,396,659.
-Compare against the default disk files from ebc9034 byte for byte.
-Expect 1,241,451 transfers and stop PC 19D7Fh, opcode 26h. Document
-exact commands for generation, export and replay with the existing bench.
+Test repeated PCs, row zero, terminal stops, grouped REP, masked flags,
+malformed inputs and mismatched windows with synthetic fixtures. With
+the long archive available, check index 1397641 at 0018:143B, PC 196EBh,
+opcode 0Ch. AX changes from 0010h to 0011h. Two rows later RET reads
+1BEDh at 17406h. Document the exact command and include synthetic output.
 
 Commit and push your branch. Open a PR against design/pentium-p5
-referencing #414. Return the PR URL, commit, commands, results and
-remaining gaps. Keep ROMs, disk images, traces and builds out of Git.
+referencing #414. Report the URL, commit, tests and remaining gaps.
+Keep guest media, logs, traces and generated builds out of Git.
 ```
 
 ## Integration
 
-Astra will compare the exported baseline with a fresh oracle run, use a
-longer trace to locate the first unsupported instruction after Sol's
-changes, and verify the exact stop with the normal scalar bench before
-advancing the shared checkpoint. Treat any earlier state, bus or flag
-mismatch as a regression.
+Astra owns the shared scalar bench, default oracle checkpoint, disk replay
+and report. Replay Sol's RTL against the long archive, use Luna's tool
+to inspect the first failure and verify the new stop against an exported
+prefix before advancing the default checkpoint.
 
 ## Completed
 
