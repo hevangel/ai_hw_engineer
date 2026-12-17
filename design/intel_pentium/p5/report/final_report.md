@@ -347,3 +347,18 @@ bus arbitration, data cache, dual issue and silicon timing remain open.
 The bounded properties cover bus and decoder control, not execution.
 The DOS command prompt, Doom gameplay and usable Windows 3.1 and
 Windows 95 desktops remain unverified.
+
+### Reusable disk replay
+
+The [archive and export workflow](../README.md#reuse-a-long-reference-run)
+from PR #464 recorded 1,501,890 reference retirements and 1,611,659
+memory transfers. The trace, memory log and both ROM hex files matched
+the earlier extended reference run byte for byte. Exporting 1,396,659
+rows took 5.9 seconds locally, excluding recording and RTL simulation.
+All four exported files matched the ebc9034 baseline. Verilator replay
+passed with 1,241,451 transfers and the expected stop at 19D7Fh.
+The remaining reference rows extend beyond verified RTL execution.
+
+Eleven replay tests passed, including rejection of inconsistent PCs
+and an archive ending with an interrupt immediately after HLT. The
+seven window tests, six interrupt tests and three ATA tests also passed.

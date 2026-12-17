@@ -164,11 +164,12 @@ log in the same `.trace` and `.mem` formats read by `tb_scalar.sv`. It runs to
 the configured retirement budget, an optional physical `--checkpoint`, or an
 unsupported reference operation, and writes a status file with the actual
 stop reason. Give it a separate output directory so it cannot replace the
-default `work/` checkpoints. The exporter validates the source row count,
-terminal PC, cumulative memory counts and transaction order before installing
+default `work/` checkpoints. The exporter validates row counts,
+PC continuity, cumulative memory counts and transaction order before installing
 an output prefix. It uses row N as the stop instruction for an N-retirement
 prefix; when N is the source row count, it uses the archived terminal stop.
-Rows are selected by retirement index, so repeated PCs remain separate, and
+After HLT the oracle injects an interrupt, so the next PC can differ
+from the recorded fall-through address. Rows are selected by retirement index, so repeated PCs remain separate, and
 REP instructions retain the oracle's existing one-row grouping.
 
 With the authorized BIOS, VGA ROM and disk image set as above, record enough
@@ -184,33 +185,30 @@ cat work/reference/doom-1396670/disk.status.json
 python3 tb/export_trace_prefix.py \
   --source-dir work/reference/doom-1396670 \
   --retirements 1396659 \
-  --output-dir work/replay/doom-1396659
+  --output-dir work/replay/doom-1396659/work
 ```
 
 The exporter writes `disk.trace`, `disk.mem`, `disk.hex`, `vga.hex` when
 present, and `disk.prefix.json` under the separate replay directory. The
 expected baseline header is `1396659 19d7f 26`, with 1,241,451 ordered
-memory transfers. When baseline files from ebc9034 are available, compare the
-files byte for byte before replay:
+memory transfers. With the original ebc9034 checkpoint in `work/`,
+compare the four files before replay.
 
 ```sh
 for suffix in trace mem hex; do
-  cmp "work/ebc9034/disk.$suffix" "work/replay/doom-1396659/disk.$suffix"
+  cmp "work/disk.$suffix" "work/replay/doom-1396659/work/disk.$suffix"
 done
-cmp work/ebc9034/vga.hex work/replay/doom-1396659/vga.hex
+cmp work/vga.hex work/replay/doom-1396659/work/vga.hex
 ```
 
-The existing scalar bench hardcodes the full disk checkpoint checks. Build it
-without setting `P5_DISK` so the runner does not regenerate the default disk
-trace, install the exported baseline files, then replay with the same disk:
+The scalar bench reads fixtures relative to its working directory.
+Build it without a disk, then run it from the isolated replay directory
+to preserve the original files. Set `P5_DISK` to an absolute path.
 
 ```sh
 env -u P5_DISK ./scripts/run_scalar.sh
-cp work/replay/doom-1396659/disk.trace \
-   work/replay/doom-1396659/disk.mem \
-   work/replay/doom-1396659/disk.hex work/
-cp work/replay/doom-1396659/vga.hex work/
-work/scalar/Vtb_scalar +vga "+disk=$P5_DISK"
+bench="$PWD/work/scalar/Vtb_scalar"
+(cd work/replay/doom-1396659 && "$bench" +vga "+disk=$P5_DISK")
 ```
 
 Any non-default prefix is still a valid bench-format fixture, but the scalar

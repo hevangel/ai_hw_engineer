@@ -119,7 +119,15 @@ def export_prefix(source_dir, output_dir, retirements, name="disk"):
                 if row[1] > 0xff:
                     raise TraceFormatError(
                         f"{trace_path}: opcode at row {index} exceeds one byte")
-                last_after = row[2]
+                if row[0] > 0xffffffff or row[2] > 0xffffffff:
+                    raise TraceFormatError(f"{trace_path}: PC outside 32 bits at row {index}")
+                if last_after is not None and row[0] != last_after:
+                    raise TraceFormatError(
+                        f"{trace_path}: PC mismatch at row {index}, "
+                        f"expected {last_after:x}, got {row[0]:x}")
+                # HLT records its fall-through PC before the oracle injects
+                # an interrupt. The next PC then comes from the IVT.
+                last_after = None if row[1] == 0xf4 else row[2]
                 if index == retirements:
                     stop_pc, stop_opcode = row[0], row[1]
                 if index < retirements:
@@ -149,7 +157,7 @@ def export_prefix(source_dir, output_dir, retirements, name="disk"):
                 raise TraceFormatError(f"{trace_path}: contains rows beyond header count")
             if next_memory_values is not None:
                 raise TraceFormatError(f"{memory_path}: contains transactions beyond trace rows")
-            if row_count and terminal_pc != last_after:
+            if last_after is not None and terminal_pc != last_after:
                 raise TraceFormatError(
                     f"{trace_path}: terminal PC {terminal_pc:x} does not match "
                     f"last row after-PC {last_after:x}")

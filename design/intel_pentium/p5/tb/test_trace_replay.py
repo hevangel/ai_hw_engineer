@@ -12,8 +12,8 @@ from export_trace_prefix import TraceFormatError, export_prefix
 from oracle import generate
 
 
-def _trace_row(pc, opcode, cumulative):
-    row = [pc, opcode, pc + 1, 0x18, 0x100, 0, 0x202,
+def _trace_row(pc, opcode, cumulative, after=None):
+    row = [pc, opcode, pc + 1 if after is None else after, 0x18, 0x100, 0, 0x202,
            0, 0, 0, 0, 0, 0x1000, cumulative, 0, 0xffff, 0]
     return " ".join(f"{value:x}" for value in row) + "\n"
 
@@ -26,10 +26,10 @@ def _memory(owner, write, address, size, value):
 def _synthetic_archive(directory):
     source = Path(directory)
     rows = [
-        _trace_row(0xfffffff0, 0xea, 0),
-        _trace_row(0xf0100, 0xb8, 0),
-        _trace_row(0xf0103, 0xa3, 1),
-        _trace_row(0xf0106, 0xf3, 4),
+        _trace_row(0xfffffff0, 0xea, 0, 0xf0100),
+        _trace_row(0xf0100, 0xb8, 0, 0xf0103),
+        _trace_row(0xf0103, 0xa3, 1, 0xf0106),
+        _trace_row(0xf0106, 0xf3, 4, 0xf0106),
         # A later visit to the same PC is a separate retirement row.
         _trace_row(0xf0106, 0xf3, 6),
     ]
@@ -111,6 +111,29 @@ class TraceReplayTests(unittest.TestCase):
             (Path(source) / "disk.mem").write_text("")
             with self.assertRaisesRegex(TraceFormatError, "missing line"):
                 export_prefix(source, output, 2)
+
+    def test_inconsistent_stop_row_pc_is_rejected(self):
+        with tempfile.TemporaryDirectory() as source, tempfile.TemporaryDirectory() as output:
+            _synthetic_archive(source)
+            trace = Path(source) / "disk.trace"
+            rows = trace.read_text().splitlines()
+            rows[4] = rows[4].replace("f0106 ", "f0107 ", 1)
+            trace.write_text("\n".join(rows) + "\n")
+            with self.assertRaisesRegex(TraceFormatError, "PC mismatch"):
+                export_prefix(source, output, 3)
+            self.assertFalse((Path(output) / "disk.trace").exists())
+
+    def test_budget_ending_at_hlt_uses_wakeup_pc(self):
+        # The oracle injects IRQ0 after HLT. Its frame belongs to the next row.
+        rom = bytearray(65536)
+        rom[0xfff0:0xfff5] = bytes.fromhex("ea 00 01 00 f0")
+        rom[0x100:0x105] = bytes.fromhex("bc 00 08 fb f4")
+        with tempfile.TemporaryDirectory() as source, tempfile.TemporaryDirectory() as output:
+            generate(bytes(rom), "disk", 0, None, instruction_budget=4,
+                     output_dir=source, drive=object(), record_reference=True)
+            result = export_prefix(source, output, 4)
+            self.assertEqual(result["stop_pc"], "0x00000000")
+            self.assertEqual(result["memory_transactions"], 0)
 
     def test_inconsistent_cumulative_count_is_rejected(self):
         with tempfile.TemporaryDirectory() as source, \

@@ -84,6 +84,8 @@ mismatch as a regression.
 
 ## Completed
 
+- Luna delivered reusable trace archives and prefix export in #464. The [disk replay](../report/final_report.md#reusable-disk-replay) matched the existing RTL checkpoint.
+
 - Sol added word shifts in #456 and protected SS comparisons in #460.
 - Luna added interrupt entry in #457 and bounded trace windows in #462.
 - The [README](../README.md) lists standalone tests and trace commands.
