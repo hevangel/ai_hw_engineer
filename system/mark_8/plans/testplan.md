@@ -28,7 +28,10 @@ Directed checks:
   unmapped `1000` reads 0.
 - **I/O:** `INP 0` then `OUT 8` (Mark-8 display port 0) latches the input value
   on the panel output LEDs; the CPU reports output port 8 and the last output
-  data.
+  data. An undecoded `OUT 16` leaves latch A unchanged and is not recorded as a
+  latch write.
+- **Step request:** a SINGLE STEP press while the CPU is STOPPED does not leave
+  a pending request behind.
 - **Interrupt:** a HALTed program is restarted by an interrupt whose
   instruction byte (from the switch register) is `RST 0`; exactly one
   interrupt cycle is entered and the new input value reaches the output latch.

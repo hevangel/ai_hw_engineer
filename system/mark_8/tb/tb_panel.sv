@@ -214,6 +214,32 @@ module tb_panel;
         check8(led_out0, 8'hA5, "interrupt restarted program with new input");
 
         // ---------------------------------------------------------------
+        // 3b. Undecoded OUT codes must not alias onto latch A.
+        // ---------------------------------------------------------------
+        // 000: INP 0   001: OUT 16 (061 octal)   002: HLT
+        // Port 16 has io_port[2:0] == 0, which a 3-bit fold would map to
+        // latch A. The 7442 decodes only codes 1-7, so latch A must keep the
+        // value written by the previous program.
+        host_poke(14'h0000, 8'h41);
+        host_poke(14'h0001, 8'h61);
+        host_poke(14'h0002, 8'h00);
+        host_poke(14'h0003, 8'h00);
+        in_port0 = 8'hFF;
+        run = 0; pulse_init();
+        run = 1;
+        for (int i = 0; i < 32 && halted; i++) tick(); // leave the old halt
+        wait_halted(4000, "undecoded OUT program");
+        check8(led_out0, 8'hA5, "OUT 16 leaves latch A unchanged");
+        check_true(last_output_port == 5'd8, "OUT 16 is not a latch write");
+
+        // A step request while the CPU is STOPPED can never complete and
+        // must not stay pending (it would run a cycle after the next INIT).
+        run = 0;
+        pulse_step();
+        tick(2);
+        check_true(!dut.step_pending, "step request cleared while CPU stopped");
+
+        // ---------------------------------------------------------------
         // 4. Single step: one machine cycle per press, cycle count +1.
         // ---------------------------------------------------------------
         // Counter loop: 000: INB  001: LAB  002: OUT 8  003: JMP 000

@@ -175,10 +175,12 @@ module mark8 #(
     logic [13:0] next_addr;
     assign next_addr = cpu_addr + 14'd1;
 
-    // Mark-8 output latch index: the 8008 core reports op[5:1] as io_port,
-    // so OUT code MMM is io_port - 7. Latch A is code 1.
-    logic [2:0] out_code;
-    assign out_code = io_port[2:0] + 3'd1;
+    // Mark-8 output latch code: the 8008 core reports op[5:1] as io_port,
+    // so OUT code MMM is io_port - 7. The 7442 decodes only codes 1-7
+    // (latches A-G); codes 8-31 are undecoded and must not alias onto a
+    // latch, so keep the full 5-bit difference and range-check it.
+    logic [4:0] out_code;
+    assign out_code = io_port - 5'd7;
 
 `ifndef SYNTHESIS
     initial begin
@@ -226,15 +228,19 @@ module mark8 #(
                 memory[host_idx] <= host_mem_data;
 
             // Output latch write (OUT cycles). Seven latches exist across
-            // the two Output Ports boards.
-            if (io_write_cycle && commit && out_code != 3'd0) begin
-                out_latch[out_code - 3'd1] <= lo_latch;
+            // the two Output Ports boards; the eighth decoder output is not
+            // usable and codes above 7 have no latch.
+            if (io_write_cycle && commit && out_code >= 5'd1 && out_code <= 5'd7) begin
+                out_latch[out_code[2:0] - 3'd1] <= lo_latch;
                 last_output_port <= io_port;
                 last_output_data <= lo_latch;
             end
 
-            // Step request: one complete machine cycle.
-            if (commit) step_pending <= 1'b0;
+            // Step request: one complete machine cycle. Drop it when the CPU
+            // is STOPPED (a halted CPU never reaches T3, so the request could
+            // never complete) and when INIT resets the machine; otherwise a
+            // stale request would run a cycle on its own after INIT.
+            if (init || commit || s == 3'b011) step_pending <= 1'b0;
             else if (step && !run) step_pending <= 1'b1;
 
             // Interrupt request: held until the jam cycle starts.
