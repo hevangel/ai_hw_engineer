@@ -37,7 +37,7 @@ contains `N` retired rows; that terminal instruction did not retire.
 python3 tb/diagnose_replay.py \
   --trace-dir work/reference/doom-1501890 \
   --log work/p5-disk-verilator.log \
-  --retirement-index 1397641 \
+  --retirement-index 1422902 \
   --before 2 --after 4 \
   --output work/p5-selected-window.md
 ```
@@ -75,27 +75,35 @@ comparison is 16-bit and uses the archive's defined flag mask; undefined flag
 bits are not treated as mismatches. The `.mem` file retains every ordered
 transaction for grouped REP instructions under their single retirement row.
 
-## Known DOS/16M checkpoint
+## Verified DOS/16M checkpoints
 
-With the reusable archive from PR #464 present, this exact index-only command
-checks the reference window around the existing RTL stop without rerunning
-Unicorn:
+The full archive contains the reference instruction at index 1422902.
+The regular disk fixture stops immediately before it. Use the full archive
+to see what the instruction should do. To include instruction bytes,
+generate the matching four-row window once with the external media.
 
 ```sh
+python3 tb/oracle.py "$P5_BIOS" "$P5_VGA_ROM" "$P5_DISK" \
+  --explore --budget 1422905 --window-start 1422901 --window-count 4 \
+  --output-dir work/p5-window
 python3 tb/diagnose_replay.py \
   --trace-dir work/reference/doom-1501890 \
-  --retirement-index 1397641 \
-  --before 0 --after 2 \
-  --output work/p5-1397641.md
+  --retirement-index 1422902 --before 1 --after 2 \
+  --window-jsonl work/p5-window/disk.window.jsonl \
+  --output work/p5-1422902.md
 ```
 
-The plan's recorded reference sequence is retirement `1397641` at
-`0018:143B`, physical PC `0x000196eb`, opcode `0c` (`OR AL,01h`), with AX
-changing from `0010h` to `0011h`. Two retirement rows later, RET reads
-`1bedh` from physical `0x00017406`. This workspace did not contain the guest
-media or PR #464 archive, so this media-backed checkpoint could not be
-re-run here; the test suite below validates the same report and transaction
-path using a synthetic archive.
+For automatic selection, replace `--retirement-index 1422902` with
+`--log work/p5-disk-verilator.log` from a replay against the long archive.
+At commit a233184 the first unsupported instruction was `01 76 06`
+(ADD [BP+6],SI) at 0018:3AD8. The reference reads 0080h at 1741Ch
+and writes 00B0h there. The instrumented bench reports `retire=0` and
+`unsupported=1` even though both PCs and the opcode match. Older logs
+without those signals display unknown values.
+
+The earlier index 1397641 also matched the archive. OR AL,01h at
+0018:143B changed AX from 0010h to 0011h. Two rows later RET read
+1BEDh from 17406h.
 
 ## Synthetic report excerpt
 

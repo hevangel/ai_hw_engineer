@@ -1,6 +1,6 @@
 # P5 parallel bring-up for issue #414
 
-Sol completed the first assignment in #465. The prompts below refer
+Sol and Luna completed these assignments in #465 and #466. The prompts below refer
 to the original `f5bc29d` baseline of 1,397,641 retirements and 1,242,316
 transfers. See the [test report](../report/final_report.md) for the
 integrated result.
@@ -80,6 +80,7 @@ prefix before advancing the default checkpoint.
 
 ## Completed
 
+- Luna delivered [replay diagnostics](../tb/README_replay_diagnostics.md) in #466.
 - Sol delivered protected OR and the machine status word regression in #465. Run `tb/run_protected_or_lmsw.sh`.
 
 - Sol delivered the protected memory PUSH and stack helper in #463. Run `tb/run_protected_memory_push.sh`.

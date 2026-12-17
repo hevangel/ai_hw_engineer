@@ -225,3 +225,10 @@ not evidence of an RTL pass.
 
 Run the reusable-trace and prefix-format tests without guest media using
 `python3 -m unittest discover -s tb -p 'test_trace_replay.py' -v`.
+
+### Diagnose a failed replay
+
+The [replay diagnostic guide](tb/README_replay_diagnostics.md) shows how
+to find the first failing step, inspect the expected memory accesses and
+join instruction bytes from a matching oracle window. Use the full archive
+for context beyond the current RTL stop.

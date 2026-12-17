@@ -108,6 +108,23 @@ class ReplayDiagnosticTests(unittest.TestCase):
         self.assertIn("0x1bed", report)
         self.assertIn("Observed RTL post-state", report)
 
+    def test_status_signals_distinguish_a_stop_with_matching_pcs(self):
+        for suffix, retire, unsupported in (
+                ("", "unknown", "unknown"),
+                (" retire=0 unsupported=1", "0", "1"),
+                (" retire=1 unsupported=0", "1", "0")):
+            log = self.write_log("%Fatal: disk step 1 PC 100 opcode 0c next 102" + suffix)
+            output = self.root / "status.md"
+            diagnostic.diagnose(self.archive, log_path=log, output=output)
+            report = output.read_text()
+            self.assertIn(f"| Retire | `1` | `{retire}` |", report)
+            self.assertIn(f"| Unsupported | `0` | `{unsupported}` |", report)
+
+    def test_extra_data_log_distinguishes_instruction_pc_from_bus_address(self):
+        for line in ("%Fatal: extra data request at 00000102",
+                     "%Fatal: disk step 2 extra data request at 00015002 PC 00000102"):
+            self.assertEqual(diagnostic.parse_failure_log(self.write_log(line)).pc, 0x102)
+
     def test_memory_failure_line_supplies_observed_values_and_step(self):
         log = self.write_log(
             "%Error: disk step 1 write=1 dword=0 word=0 data 35 expected 34 "

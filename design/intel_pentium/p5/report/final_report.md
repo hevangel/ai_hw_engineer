@@ -400,3 +400,14 @@ The remaining reference rows extend beyond verified RTL execution.
 Eleven replay tests passed, including rejection of inconsistent PCs
 and an archive ending with an interrupt immediately after HLT. The
 seven window tests, six interrupt tests and three ATA tests also passed.
+
+### Replay diagnostics
+
+The 1,422,902-row disk fixture passed against the instrumented scalar
+bench. Running the same build against the longer archive deliberately
+triggered the first unsupported instruction. The [diagnostic tool](../tb/README_replay_diagnostics.md)
+selected index 1422902 from the Verilator log. Both PCs and opcode
+matched. The log showed retire low and unsupported high. A fresh
+Unicorn window confirmed bytes 01 76 06 and the reference read and
+write at 1741Ch. All 14 diagnostic tests and the 27 existing Python
+tests passed. This instrumentation leaves CPU behavior unchanged.

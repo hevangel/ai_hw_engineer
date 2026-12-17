@@ -123,6 +123,8 @@ class FailureObservation:
     pc: int | None = None
     opcode: int | None = None
     next_pc: int | None = None
+    retire: int | None = None
+    unsupported: int | None = None
     cs: int | None = None
     ip: int | None = None
     gpr: int | None = None
@@ -268,6 +270,9 @@ def _parse_failure_line(line, line_number):
         observation.pc = _number(step_pc.group("pc"))
         observation.opcode = _number(step_pc.group("opcode"))
         observation.next_pc = _number(step_pc.group("next"))
+        status = re.search(r"\bretire=([01])\s+unsupported=([01])\b", clean)
+        if status:
+            observation.retire, observation.unsupported = map(int, status.groups())
     else:
         step = STEP_RE.search(clean)
         if step:
@@ -312,7 +317,12 @@ def _parse_failure_line(line, line_number):
                     pc_match = STOP_PC_RE.search(clean)
                     if pc_match:
                         observation.pc = _number(pc_match.group(1))
-    # "at %h" in RAM and extra-data errors is a data address, not an instruction PC.
+    # Older scalar benches printed the instruction PC after "extra data request".
+    # Newer logs explicitly label the PC after the bus address.
+    if observation.pc is None:
+        legacy = re.search(r"extra data request at\s+(?:0x)?([0-9a-f]{1,8})\b", clean, re.I)
+        if legacy:
+            observation.pc = int(legacy.group(1), 16)
     if observation.pc is None and not MEMORY_ONLY_RE.search(clean):
         pc_match = re.search(r"\bPC\s*[:=]?\s*(?:0x)?([0-9a-f]{1,8})\b", clean, re.IGNORECASE)
         if pc_match:
@@ -591,9 +601,13 @@ def _validate_memory_window(memory_path, header, start, end, predecessor, rows,
         for index in range(start, end):
             row = rows[index]
             ordinal = 0
-            row_accesses = []
+            # Compare in order without buffering a second copy of REP transfers.
+            window_record = window_records.get(index)
+            accesses = window_record.data_accesses if window_record is not None else None
             for record in cursor.take_owner(index):
-                row_accesses.append(record)
+                if accesses is not None and (ordinal >= len(accesses) or record != accesses[ordinal]):
+                    raise DiagnosticError(
+                        f"{index}: window JSONL memory order or values disagree with archive")
                 if (index == selected_index and observation.memory_expected_address is not None and
                         observation.memory_expected_data is not None and
                         record.address == observation.memory_expected_address and
@@ -604,8 +618,7 @@ def _validate_memory_window(memory_path, header, start, end, predecessor, rows,
                     if len(matches) < MAX_MEMORY_MATCH_DISPLAY:
                         matches.append((ordinal, record))
                 ordinal += 1
-            window_record = window_records.get(index)
-            if window_record is not None and tuple(row_accesses) != window_record.data_accesses:
+            if accesses is not None and ordinal != len(accesses):
                 raise DiagnosticError(
                     f"{window_record.index}: window JSONL memory order or values disagree with archive")
             if cursor.total != row.transaction_count:
@@ -714,6 +727,11 @@ def _render_report(stream, trace_path, memory_path, header, index, selection,
     stream.write("| Field | Reference expectation | Observed RTL from log |\n")
     stream.write("|---|---|---|\n")
     stream.write(f"| Retirement | `{index}` | `{observation.step_index if observation.step_index is not None else 'unknown'}` |\n")
+    if not is_terminal:
+        for label, expected, observed in (("Retire", 1, observation.retire),
+                                          ("Unsupported", 0, observation.unsupported)):
+            value = "unknown" if observed is None else str(observed)
+            stream.write(f"| {label} | `{expected}` | `{value}` |\n")
     stream.write(f"| Physical PC | `{_hex(expected_pc, 8)}` | `{_hex(observation.pc, 8)}` |\n")
     stream.write(f"| Opcode | `{expected_opcode:02x}` | `{_hex(observation.opcode, 2)}` |\n")
     stream.write(f"| Next PC | `{_hex(expected_next, 8)}` | `{_hex(observation.next_pc, 8)}` |\n")

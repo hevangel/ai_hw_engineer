@@ -183,7 +183,7 @@ module tb_scalar;
                     if (mem_addr > (disk ? DISK_RAM : 1114112) - (mem_dword ? 4 : mem_word ? 2 : 1))
                         $fatal(1,"RAM access out of range at %h",mem_addr);
                     if (waits == 0 && $fscanf(mfd,"%h %h %h %h %h",owner,write_mem,
-                        location,size,value) != 5) $fatal(1,"extra data request at %h",pc);
+                        location,size,value) != 5) $fatal(1,"%s step %d extra data request at %h PC %h",name,n,mem_addr,pc);
                     if (owner != n || mem_write != write_mem || location != mem_addr ||
                         size != (mem_dword ? 4 : mem_word ? 2 : 1) || (write_mem && value != mem_out))
                         $fatal(1,"%s step %d write=%b dword=%b word=%b data %h expected %h at %h expected %h",
@@ -312,7 +312,8 @@ module tb_scalar;
                 event_type,out_port,out_value,expected_ds,expected_es,expected_ss,
                 expected_count,expected_high,mask,expected_size) != 17) $fatal(1,"short trace");
             if (!retire || unsupported || pc != expected_pc || next_pc != expected_next ||
-                op != opcode) $fatal(1,"%s step %d PC %h opcode %h next %h",name,n,pc,op,next_pc);
+                op != opcode) $fatal(1,"%s step %d PC %h opcode %h next %h retire=%b unsupported=%b",
+                                     name,n,pc,op,next_pc,retire,unsupported);
             if (io_valid != (event_type != 0) ||
                 (io_valid && (io_write != (event_type == 2) || port != out_port || io_size != expected_size ||
                  (io_write ? io_out : io_in) != out_value || stalled != 3)))
