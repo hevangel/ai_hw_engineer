@@ -235,7 +235,9 @@ module p5_scalar (
     assign es_offset = es_ax_store ? operand[23:8] : offset;
     assign es_stop = cr0[0] && ((es_read && !sib_load &&
                      (segment_push ? {17'b0,es_offset} + 33'd1 > {1'b0,es_bound} :
-                                     {1'b0,es_offset} + {16'b0,mem_word} > {1'b0,es_limit})) ||
+                      // Intel 241430-004 MOV: check the last byte before issuing the store.
+                      es_imm ? {17'b0,es_offset} + {32'b0,operand[0]} > {1'b0,es_bound} :
+                               {1'b0,es_offset} + {16'b0,mem_word} > {1'b0,es_limit})) ||
                      ((rep_move || rep_stos) && cx != 0 &&
                       ({1'b0,di} + {16'b0,operand[0]} > {1'b0,es_limit} ||
                        (rep_move && {1'b0,gpr[111:96]} + {16'b0,operand[0]} > {1'b0,ds_limit}))) ||
@@ -419,7 +421,7 @@ module p5_scalar (
                        (op == 8'h66 && operand[7:0] == 8'hc1) || staged_code || op == 8'hc8 || op == 8'hc9 ||
                        op == 8'h68 || op == 8'h8f || (op == 8'hff && src == 6) ||
                        op == 8'h99 || direct_store || rep_move || rep_stos || op == 8'h16 || op == 8'h9b ||
-                       es_ax_store || (es_read && (operand[7:1] == 7'h44 || segment_push)) || ss_word_load ||
+                       es_ax_store || es_imm || (es_read && (operand[7:1] == 7'h44 || segment_push)) || ss_word_load ||
                        read_cr0 || write_cr0 || clts || btr ||
                        (op == 8'hf7 && operand[7:3] == 5'b11010) ||
                        (op == 8'h23 && operand[7:6] == 3) || vector_alu || direct_load || lods || single_stos || imm_store ||
