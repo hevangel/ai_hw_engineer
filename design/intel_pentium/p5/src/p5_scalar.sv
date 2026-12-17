@@ -411,7 +411,7 @@ module p5_scalar (
                        (op == 8'h81 && src == 7) || (op == 8'h83 && src == 5 && modrm[7:6] != 3) ||
                        (es_read && operand[7:0] == 8'hf6 && segment_test) || negate || (op == 8'h83 && operand[7:3] == 5'b11010) ||
                        op == 8'h9c || op == 8'h9d || op == 8'he2 ||
-                       add_mem || op == 8'h39 || op == 8'h2b || op == 8'h1b || sib_load || ss_movsd || wide_pop ||
+                       op == 8'h03 || op == 8'h13 || op == 8'h39 || op == 8'h2b || op == 8'h1b || sib_load || ss_movsd || wide_pop ||
                        (op == 8'h66 && operand[7:0] == 8'hc1) || staged_code || op == 8'hc8 || op == 8'hc9 ||
                        op == 8'h68 || op == 8'h8f || (op == 8'hff && src == 6) ||
                        op == 8'h99 || direct_store || rep_move || rep_stos || op == 8'h16 || op == 8'h9b ||

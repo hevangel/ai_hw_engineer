@@ -1,10 +1,8 @@
 # P5 parallel bring-up for issue #414
 
-Copy one prompt into each cloud session. Start both from the same
-`design/pentium-p5` revision. At `ebc9034`, the RTL matches 1,396,659
-retirements and 1,241,451 transfers. The later steps below come from
-the reference model. Astra owns the shared scalar bench, default disk
-checkpoint, integration replay and report.
+Both assignments are complete. The original prompts below describe the
+`ebc9034` baseline. See the [integration report](../report/final_report.md)
+for the latest verified RTL checkpoint.
 
 ## Sol — protected memory PUSH and stack argument
 
@@ -84,6 +82,7 @@ mismatch as a regression.
 
 ## Completed
 
+- Sol delivered the protected memory PUSH and stack helper in #463. Run `tb/run_protected_memory_push.sh`.
 - Luna delivered reusable trace archives and prefix export in #464. The [disk replay](../report/final_report.md#reusable-disk-replay) matched the existing RTL checkpoint.
 
 - Sol added word shifts in #456 and protected SS comparisons in #460.

@@ -619,3 +619,15 @@ existing 16-bit addressing subset. Check both bytes of a stack word
 before starting a transfer. Sign-extend the SUB immediate and update
 arithmetic flags on write completion. See Intel 241430-004 CMP, SUB,
 TEST and AND.
+
+Support protected PUSH word ES:[r/m16] through the cached ES base,
+and MOV r16,SS:[r/m16] with a 16-bit stack. Validate source and
+destination before requesting either transfer. For the near CALL and
+PUSH stack writes check the word at wrapped SP-2. For near RET check
+the word at SP. Keep the upper ESP and flags unchanged on PUSH.
+See Intel 241430-004 PUSH, MOV, CALL and RET.
+
+Enable the existing 03 /r ADD and 13 /r ADC register forms in
+ring-zero protected mode. ADC consumes the incoming carry. Both
+write the 16-bit destination and arithmetic flags without memory
+access. See Intel 241430-004 ADD and ADC.

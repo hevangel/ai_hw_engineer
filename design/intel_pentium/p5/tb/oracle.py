@@ -935,7 +935,7 @@ def main(argv=None):
         image = Path(args.disk).read_bytes()
         if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
             sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-        stop = (args.checkpoint if args.explore or args.record_reference else 0x19d7f)
+        stop = (args.checkpoint if args.explore or args.record_reference else 0x196eb)
         summary = run_fixture(
             bios, "disk", 0, stop, vga, Drive(image),
             instruction_budget=args.budget, output_dir=output_dir,
@@ -1474,6 +1474,16 @@ def main(argv=None):
     assert cross != code
     fixture[0x107:0x107+len(cross)] = cross
     run_fixture(bytes(fixture), "cross_gate", 0, 0xf0309)
+
+    # Protected register ADD/ADC: FFFFh + 1 carries into 7FFFh + 0.
+    # Repeat with no carry from the low word. Neither pair touches memory.
+    carry = bytes.fromhex("""
+        b8 ff ff bb 01 00 ba ff 7f b9 00 00
+        03 c3 13 d1 03 c3 13 d1 cc
+    """)
+    pair = fixture.copy()
+    pair[0x210:0x210+len(carry)] = carry
+    run_fixture(bytes(pair), "protected_carry", 0, 0xf0210 + len(carry) - 1)
 
     # A byte at the inclusive DS limit succeeds. A word at that offset must
     # stop before any request. Keep the stack in its inherited segment.

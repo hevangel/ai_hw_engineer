@@ -334,3 +334,5 @@ Compare same-selector and cross-selector gate entry and IRETD, including the cac
 Compare memory ADD and ADC with Unicorn across carry, sign extension, signed overflow, and direct, register, disp8 and disp16 addressing.
 
 Run the protected SS comparison harness, including stalled reads and unsupported forms. Compare the DOS/16M descriptor scan with the oracle and check REP INSW counts both inside and outside an exploration window.
+
+Exercise the protected memory PUSH helper, SP wrapping and precise stops with tb/run_protected_memory_push.sh. Test register ADD/ADC in protected mode with a carry into signed overflow and a second pair without carry.
