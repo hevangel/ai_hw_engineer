@@ -317,7 +317,8 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
     In exploration mode the full trace and memory log are not retained; only
     rows in [window_start, window_start + window_count) are written to JSONL.
     Reference recording streams the legacy trace and memory formats to disk,
-    allowing later prefix exports without another Unicorn execution.
+    allowing later prefix exports without another Unicorn execution. It may
+    also capture that same bounded JSONL window in the same execution.
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -329,6 +330,8 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         raise ValueError("exploration windows and full reference recording are separate modes")
     if record_reference and drive is None:
         raise ValueError("full reference recording is reserved for disk runs")
+    if trace_window is not None and not (explore or record_reference):
+        raise ValueError("trace_window requires exploration or reference recording")
     if trace_window is not None:
         window_start, window_count = trace_window
         if window_start < 0 or window_count <= 0:
@@ -338,6 +341,13 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
     else:
         window_start = window_end = 0
         window_file = None
+        if record_reference:
+            # A reused archive directory must not make an old window look like
+            # part of this recording when this run requested no window.
+            try:
+                (output_dir / f"{name}.window.jsonl").unlink()
+            except FileNotFoundError:
+                pass
 
     archive = ReferenceTraceArchive(output_dir, name) if record_reference else None
 
@@ -744,7 +754,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         elif not explore:
             transactions.extend(current_accesses)
             rows.append(row)
-        elif in_window:
+        if in_window:
             after_registers = _register_snapshot(cpu)
             if instruction_bytes is None:
                 raise RuntimeError(
@@ -877,11 +887,11 @@ def main(argv=None):
     parser.add_argument("--explore", action="store_true",
                         help="continue without the default disk checkpoint and bound retained trace data")
     parser.add_argument("--record-reference", action="store_true",
-                        help="stream a reusable full disk reference trace in legacy bench format")
+                        help="stream a reusable full disk reference trace; optionally capture a window too")
     parser.add_argument("--window-start", type=int,
-                        help="first zero-based retirement index to include (inclusive)")
+                        help="first zero-based retirement index for --explore or --record-reference")
     parser.add_argument("--window-count", type=int,
-                        help="retirement count; the window is [start, start + count)")
+                        help="window retirement count; the interval is [start, start + count)")
     parser.add_argument("--checkpoint", type=_parse_address,
                         help="optional physical checkpoint for exploration")
     args = parser.parse_args(argv)
@@ -898,8 +908,8 @@ def main(argv=None):
         parser.error("--window-start and --window-count must be supplied together")
     if args.explore and args.window_start is None:
         parser.error("--explore requires --window-start and --window-count")
-    if not args.explore and args.window_start is not None:
-        parser.error("--window-start and --window-count require --explore")
+    if args.window_start is not None and not (args.explore or args.record_reference):
+        parser.error("--window-start and --window-count require --explore or --record-reference")
     if args.explore and args.disk is None:
         parser.error("--explore requires the optional guest disk image")
     if args.record_reference and args.disk is None:
