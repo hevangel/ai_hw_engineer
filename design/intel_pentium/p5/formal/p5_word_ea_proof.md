@@ -36,7 +36,10 @@ restricts the instruction to `01 /r` (ADD r/m16,r16) or `29 /r` (SUB
 r/m16,r16). The packet source sends exactly the bytes required by the mode,
 in little-endian displacement order, with a valid-low bubble between every
 byte. After decode, it holds `accept` low until a fixed checkpoint so output
-stability is checked through repeated backpressure cycles. Assertions check
+stability is checked through repeated backpressure cycles. For each symbolic
+encoding, the packet must complete exactly once at harness cycle 12,
+after at least four stalled cycles. This deadline follows from the fixed
+test stimulus. Assertions check
 the packet PC, decoded opcode, length, operand bytes and zeroed unused packet
 bits, unsupported status, input readiness, bubble observation, and stable
 decoder outputs. They also compare the selected segment, wrapped offset, and
@@ -65,12 +68,10 @@ mutant that zero-extends `FFh` gives offset `7515h` and address `00017515h`.
 Each mutation proof asserts the general decode/address properties and emits a
 VCD counterexample in `work/word-ea-formal/mutations/`.
 
-This is a bounded formal proof of the decode/address slice, not a proof of
-the complete scalar bus transaction, segment-cache loading, or full CPU
-execution. The harness checks that scalar's mode-3 memory qualifier but does
-not instantiate `p5_scalar` because the word memory path is still being
-integrated separately. It makes no claim about segment limits, privilege,
-page translation, or instruction fetch across boundaries.
+The proof covers the decoder and address unit. The harness models
+the scalar's register-mode memory qualifier locally. It does not
+instantiate `p5_scalar` or verify bus transactions, segment caches,
+limits, privilege checks, paging or instruction fetch across boundaries.
 
 ## Run
 

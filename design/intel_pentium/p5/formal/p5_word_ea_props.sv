@@ -166,7 +166,10 @@ module p5_word_ea_props (
                     assert (!memory_access_enable);
                 end
             end
-            if (packet_complete) assert (cycle >= 5'd12);
+            // Require every symbolic encoding to complete once, including
+            // reg fields outside the directed reachability examples.
+            assert (packet_complete == (cycle == 5'd12));
+            if (packet_complete) assert (held_cycles >= 4);
             if (was_stalled)
                 assert ({valid, unsupported, pc, operand, op, length} == previous_output);
         end

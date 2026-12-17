@@ -50,6 +50,8 @@ Run `python3 -m unittest discover -s tb -p test_protected_interrupt.py`
 to check the protected interrupt oracle without guest media. The scalar
 suite exercises an INT and IRETD round trip between two ring-zero
 16-bit code segments. The RTL requires pre-accessed code descriptors.
+Run `scripts/run_word_ea_formal.sh` for the standalone
+[16-step proof of word ADD/SUB decoding and addressing](formal/p5_word_ea_proof.md).
 Run `tb/run_protected_word_rmw.sh` for protected word ADD and SUB,
 including stalled transfers and DS/SS limits. Run `tb/run_protected_movsw.sh`
 for single MOVSW, direction, wrapping and segment bounds.

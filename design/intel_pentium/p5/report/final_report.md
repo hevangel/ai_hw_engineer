@@ -6,6 +6,7 @@ The following checks passed locally with Yosys 0.52 and Verilator 5.048.
 | Check | Observed result |
 |---|---|
 | `run_formal.sh` | Code-read controller, decoder, INT and direct far CALL frame sequencing, Yosys SAT, 10 steps, no counterexample to the [bounded properties](../plans/formal_plan.md) |
+| `run_word_ea_formal.sh` | [16-step ADD/SUB proof](../formal/p5_word_ea_proof.md) passed for all ModR/M bytes. All 64 addressing examples and five directed cases were reachable. Both deliberate addressing faults produced counterexamples. |
 | `run_sim.sh` | Verilator lint clean, [32 combinations](../plans/testplan.md) passed, including consecutive transfers and waits. Partial fill abort and uncached retry passed. |
 | `tb_fetch` via `run_sim.sh` | Passed reset vector, stalled byte output, crossing quadwords and sets, LRU conflicts, fill suppression, redirects and reset invalidation |
 | `run_synth.sh` | Bus controller synthesized to 368 generic cells without ABC. Integrated fetch passed coarse synthesis with four memory cells for tags and data. Scalar integration also passed coarse synthesis. All structural checks reported zero problems. |
@@ -346,6 +347,13 @@ All seven protected arithmetic cases, thirteen single-copy cases and
 twelve confirmation-tool tests passed. The scalar run passed 68 fixtures
 with VGA. The protected SS comparison, memory PUSH, OR/LMSW and existing
 formal regressions also passed.
+
+For #470, a separate sensitivity test suppressed decoder valid for
+ModR/M 0Fh in a temporary RTL copy and fixed the instruction to
+`01 0F` (ADD [BX],CX). The original assertions passed despite the
+missing packet. Requiring completion at cycle 12 under the fixed
+input and stall schedule caught the fault. The production decoder
+passed the stronger assertions.
 
 The standalone SS comparison tests from PR #460 checked 22 retirements
 each and stopped precisely on a word crossing the segment limit and

@@ -2,9 +2,9 @@
 
 ## Batch 5
 
-Sol 1 (#467), Sol 2 (#468) and Luna 2 (#469) are integrated. The
+All four assignments (#467 through #470) are integrated. The
 [report](../report/final_report.md#pc-dos-disk-path) records the confirmed
-stop at 0018:35F0. Luna 1 remains independent. The prompts below preserve
+stop at 0018:35F0. The prompts below preserve
 the original assignments.
 
 At the original 9ed106f baseline, DOS had launched Doom and the RTL
@@ -123,7 +123,8 @@ for Astra to reproduce 1422902 / 1DD98h / 01h from the longer archive.
 
 Astra ran both Sol suites and Luna 2’s confirmation tool on the combined
 branch. The exact replay passed with 1,423,349 retirements and 1,328,487
-transfers. Run Luna 1’s proofs against this combined RTL when available.
+transfers. Luna 1’s [decode and address proof](../formal/p5_word_ea_proof.md)
+covers both word opcodes on the combined branch.
 
 ## Completed
 
