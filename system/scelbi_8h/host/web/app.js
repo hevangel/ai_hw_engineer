@@ -49,12 +49,13 @@ function render(s){
 }
 function renderTty(t){
   if(t===ttyShown)return;
-  const grown=t.length>ttyShown.length&&t.startsWith(ttyShown);
-  ttyShown=t;
-  if(grown){
-    // Fast path: only the new bytes.
-    let text='';
-    for(let i=ttyShown?ttyShown.length:0;i<t.length;i+=2){
+  const grown=t.length>ttyShown.length&&t.startsWith(ttyShown);
+  const from=ttyShown.length;
+  ttyShown=t;
+  if(grown){
+    // Fast path: only the new bytes (from the previous log length).
+    let text='';
+    for(let i=from;i<t.length;i+=2){
       text+=String.fromCharCode(parseInt(t.substr(i,2),16)&0x7f);
     }
     appendTty(text.replace(/[^\x20-\x7e\n]/g,'·'));
