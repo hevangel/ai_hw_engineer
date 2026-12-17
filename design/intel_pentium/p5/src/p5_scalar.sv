@@ -317,8 +317,8 @@ module p5_scalar (
     // An access starting at FFFFh crosses the 64 KiB stack limit.
     logic near_ret, stack_word_stop;
     assign near_ret = op[7:1] == 7'h61;
-    assign stack_word_stop = cr0[0] && ((sp == 16'd1 && ((es_read && segment_push) || op == 8'he8)) ||
-                                         (sp == 16'hffff && near_ret));
+    assign stack_word_stop = cr0[0] && ((sp == 16'd1 && ((es_read && segment_push) ||
+                                         op == 8'he8 || op == 8'h0e)) || (sp == 16'hffff && near_ret));
     assign frame_stop = stack_word_stop || ((far_pointer || data_pointer) && stack_ea && offset > 16'hfffc) ||
                         (protected_ret && (!ss_loaded || sp > 16'hfffc)) ||
                         (segment_pop && sp == 16'hffff) ||
@@ -422,7 +422,7 @@ module p5_scalar (
                        op[7:3] == 5'b10010 || op[7:3] == 5'b10110 || op == 8'heb ||
                        op == 8'hfa || op == 8'he6 || wide_push ||
                        staged_selector || op[7:3] == 5'b01011 ||
-                       op == 8'h24 || op == 8'h25 || ss_cmp_imm || op == 8'h3c || op == 8'hf8 || op == 8'hf9 || op == 8'he3 ||
+                       op == 8'h0c || op == 8'h24 || op == 8'h25 || ss_cmp_imm || op == 8'h3c || op == 8'hf8 || op == 8'hf9 || op == 8'he3 ||
                        (es_read && (operand[7:1] == 7'h45 || segment_cmp)) ||
                        (word_group && modrm[7:6] == 3) || address32 || bt || op[7:4] == 7 || op == 8'h6a ||
                        (op == 8'h66 && operand[15:0] == 16'hb70f) ||
