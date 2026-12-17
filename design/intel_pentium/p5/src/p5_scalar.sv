@@ -139,7 +139,7 @@ module p5_scalar (
     logic [31:0] descriptor_low, descriptor_base, table_address;
     logic protected_load, null_load, lldt, descriptor_read, bad_null;
     logic [15:0] selector, ds_limit;
-    logic stack_ea, ds_access, ds_stop, ss_operand_stop;
+    logic stack_ea, ds_access, ds_stop, ss_operand_stop, word_reg_rmw;
     logic [16:0] ds_last;
     logic lods;
     logic [15:0] ds_offset;
@@ -147,15 +147,15 @@ module p5_scalar (
     assign ds_offset = address32 ? offset32[15:0] : lods ? gpr[111:96] :
                        (direct_load || direct_store) ? operand[15:0] : offset;
     assign ds_access = address32 ? modrm32[2:0] != 5 : direct_load || direct_store || lods ||
-                       (!stack_ea && modrm[7:6] != 3 && (add_mem || op == 8'h87 || memory_mov || cmp_mem || imm_store || test_mem ||
+                       (!stack_ea && modrm[7:6] != 3 && (word_reg_rmw || add_mem || op == 8'h87 || memory_mov || cmp_mem || imm_store || test_mem ||
                         indirect_jump || far_pointer || data_pointer || memory_pop || (op == 8'hff && src == 6) || op == 8'h0b || op == 8'h80));
     assign ds_last = {1'b0,ds_offset} +
                      ((far_pointer || data_pointer || mem_dword) ? 17'd3 : mem_word ? 17'd1 : 17'd0);
     assign ds_stop = cr0[0] && ds_access && ds_last > {1'b0,ds_limit};
-    // Intel 241430-004 CMP and MOV: both bytes must fit the supported SS limit.
+    // Intel 241430-004 ADD, SUB, CMP and MOV: both bytes must fit the supported SS limit.
     assign ss_operand_stop = cr0[0] && offset == 16'hffff &&
                              (ss_cmp_imm || ss_word_load || (stack_ea && modrm[7:6] != 3 &&
-                              ((op == 8'h81 && src == 7) || (op == 8'h83 && src == 5))));
+                              (word_reg_rmw || (op == 8'h81 && src == 7) || (op == 8'h83 && src == 5))));
     logic [31:0] ds_base, ss_base, es_base, ds_cache, ss_cache, es_cache;
     logic ds_loaded, ss_loaded, es_loaded;
     assign ds_base = ds_loaded ? ds_cache : {12'b0,ds,4'b0};
@@ -411,7 +411,7 @@ module p5_scalar (
                        (op == 8'h81 && src == 7) || (op == 8'h83 && src == 5 && modrm[7:6] != 3) ||
                        (es_read && operand[7:0] == 8'hf6 && segment_test) || negate || (op == 8'h83 && operand[7:3] == 5'b11010) ||
                        op == 8'h9c || op == 8'h9d || op == 8'he2 ||
-                       op == 8'h03 || op == 8'h13 || op == 8'h39 || op == 8'h2b || op == 8'h1b || sib_load || ss_movsd || wide_pop ||
+                       word_reg_rmw || op == 8'h03 || op == 8'h13 || op == 8'h39 || op == 8'h2b || op == 8'h1b || sib_load || ss_movsd || wide_pop ||
                        (op == 8'h66 && operand[7:0] == 8'hc1) || staged_code || op == 8'hc8 || op == 8'hc9 ||
                        op == 8'h68 || op == 8'h8f || (op == 8'hff && src == 6) ||
                        op == 8'h99 || direct_store || rep_move || rep_stos || op == 8'h16 || op == 8'h9b ||
@@ -617,6 +617,7 @@ module p5_scalar (
     assign word_update = (op == 8'hff || ((code_load || es_read || ss_read) && operand[7:0] == 8'hff)) && modrm[7:6] != 3;
     assign inc_write = word_update && src == 0;
     assign dec_write = word_update && src == 1;
+    assign word_reg_rmw = (op == 8'h01 || op == 8'h29) && modrm[7:6] != 3;
     assign sub_word_write = dec_write || (op == 8'h83 && src == 5 && modrm[7:6] != 3) ||
                             (op == 8'h29 && modrm[7:6] != 3) ||
                             (code_load && operand[7:0] == 8'h29);
