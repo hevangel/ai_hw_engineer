@@ -28,7 +28,6 @@ module sim8_01 #(
     input  logic ready_single_step,     // READY: 0 = wait
     input  logic ext_interrupt,         // J1-50/53 push button
     input  logic [7:0] int_jam,         // interrupt instruction jam bus
-    input  logic [7:0] switch_data,      // front panel sense switches
     // teletype host interface
     input  logic tty_rx_push,
     input  logic [7:0] tty_rx_data,
@@ -123,8 +122,10 @@ module sim8_01 #(
     assign rx_line_hi = {7'd0, rx_line};
     assign tty_rx_line = rx_line_hi;
 
-    assign io_data_i = io_read && io_port == 5'd0 ? rx_line_hi :
-                       io_read && io_port == 5'd1 ? switch_data : 8'd0;
+    // Input port 0 bit 0 follows the TTY receive line. Input port 1 is
+    // hardwired to 0 on the base board (it is used by the optional
+    // MP7-03 PROM programmer only).
+    assign io_data_i = io_read && io_port == 5'd0 ? rx_line_hi : 8'd0;
 
     // Data bus: the interrupt jam bus replaces the CPU-driven bus during
     // the whole T1I interrupt cycle (interrupt instruction port), so the
@@ -207,11 +208,14 @@ module sim8_01 #(
     assign out_port[2] = output_latch[2];
     assign out_port[3] = output_latch[3];
 
-    // The transmit line and tape reader control come from the latches
-    // (net effect: the wire follows the software-written value; see
-    // spec/spec.md).
-    assign tx_line = output_latch[2][0];
-    assign reader_ctl = output_latch[3][0];
+    // The transmit line and tape reader control are taken from the
+    // software-written port values, not from the complementing latches:
+    // the documented transistor stages restore the polarity, so the wire
+    // follows the value the program wrote (1 = mark / reader on, 0 =
+    // space / reader off). The latches remain available as the documented
+    // complementing LED data.
+    assign tx_line = ~output_latch[2][0];
+    assign reader_ctl = ~output_latch[3][0];
 
     tty_interface #(.BIT_CLOCKS(BIT_CLOCKS)) tty (
         .clk, .rst_n,

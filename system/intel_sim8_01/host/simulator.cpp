@@ -26,7 +26,6 @@ int main(int argc, char **argv) {
     board.ready_single_step = 1;
     board.ext_interrupt = 0;
     board.int_jam = 0;
-    board.switch_data = 0;
     board.tty_rx_push = 0;
     board.tty_rx_data = 0;
     board.host_mem_addr = 0;
@@ -43,11 +42,6 @@ int main(int argc, char **argv) {
     uint8_t probe = 0;
     uint64_t halt_phase = 0;
     bool prev_halted = false;
-    // transmit reconstruction: bits arrive as output-port 2 writes at
-    // the software bit rate; gather them into 8-bit frames.
-    int tx_bits = 0;
-    uint8_t tx_byte = 0;
-    uint8_t prev_tx = 1;
 
     auto tick = [&]() {
         board.clk = 0; board.eval();
@@ -67,30 +61,12 @@ int main(int argc, char **argv) {
         tick();
         if (!prev_halted && board.halted) halt_phase = board.dbg_phases;
         prev_halted = board.halted;
-        // Reconstruct transmitted TTY bytes from output port 2 writes.
-        // The program drives the serial line directly: start bit (0),
-        // eight data bits LSB first, then mark (1). The complementing
-        // output latch would invert these levels; the net line effect is
-        // the written value (spec/spec.md), so we use the written value.
-        if (board.bus_io_write && board.last_output_port == 10) {
-            uint8_t v = board.last_output_data & 1;
-            if (tx_bits == 0) {
-                if (v == 0) tx_bits = 1;   // start bit
-                prev_tx = v;
-            } else {
-                tx_byte = (tx_byte >> 1) | (uint8_t)(v << 7);
-                ++tx_bits;
-                if (tx_bits == 9) {
-                    tty_log.push_back(tx_byte);
-                    if (tty_log.size() > 4096) tty_log.erase(tty_log.begin());
-                    tx_bits = 0;
-                }
-                prev_tx = v;
-            }
-        }
+        // Printer bytes come from the RTL UART (tty_tx_valid/tty_tx_data),
+        // which samples the transmit line at the documented 110 baud bit
+        // timing. No host-side reconstruction is used.
         if (board.tty_tx_valid) {
-            // RTL transmit scanner kept but not used for logging; the
-            // host-side reconstruction above is authoritative.
+            tty_log.push_back(board.tty_tx_data);
+            if (tty_log.size() > 4096) tty_log.erase(tty_log.begin());
         }
         board.tty_rx_push = 0;
     };
