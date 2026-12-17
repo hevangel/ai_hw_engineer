@@ -60,7 +60,7 @@ checks return IP against the saved stack word as detailed in the test plan.
 ### PC DOS disk path
 
 The additional cold run with VGA and a read-only 21,411,840-byte
-DOS disk matched 1,422,902 instruction retirements and 1,328,132 data
+DOS disk matched 1,423,349 instruction retirements and 1,328,487 data
 transactions. The local image SHA-256 was
 `5f33e86c4609e0a48179fb3c9273f7843863254dad1aad78c1716b7e6a91d378`.
 
@@ -327,9 +327,25 @@ Execution continued in the relocated code. The bench admits the
 additional 512-byte code regions identified in the reference archive.
 The last disk read requested 15 sectors starting at CHS 50/2/5.
 
-The replay stopped at 0018:3AD8 (physical 1DD98h) before ADD [BP+6],SI
-(01 76 06). The reference then reads 0080h at 1741Ch and writes 00B0h.
-Those two accesses are outside the verified RTL prefix.
+With #467 the RTL executed ADD [BP+6],SI at 0018:3AD8, changing
+0080h to 00B0h at 1741Ch. The following ADD and SUB produced 23B0h
+at 17100h and zero at 1741Eh. With #468 four single MOVSW instructions
+at 0018:345F copied eight bytes from 100090h to 17114h.
+
+The [confirmation tool](../tb/README_confirm_replay.md) from #469
+found the first unsupported instruction at index 1423349 in the
+1,501,890-row archive. A second run passed all disk checks on the exact
+prefix, advancing the checkpoint by 447 instructions and 355 transfers.
+The new stop is 0018:35F0 (physical 1D8B0h), before
+`MOV byte ptr ES:[BX],01h` (26 C6 07 01). The reference writes 01h
+at 104020h. This write is outside the verified RTL prefix.
+A fresh oracle run matched the exported trace, ordered memory log and
+both ROM hex files byte for byte.
+
+All seven protected arithmetic cases, thirteen single-copy cases and
+twelve confirmation-tool tests passed. The scalar run passed 68 fixtures
+with VGA. The protected SS comparison, memory PUSH, OR/LMSW and existing
+formal regressions also passed.
 
 The standalone SS comparison tests from PR #460 checked 22 retirements
 each and stopped precisely on a word crossing the segment limit and

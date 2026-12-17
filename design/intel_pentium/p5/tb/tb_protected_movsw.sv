@@ -216,7 +216,7 @@ module tb_protected_movsw;
         emit(backward ? 8'hfd : 8'hfc);
         // LGDT [0500], LMSW AX, JMP 0018:3400.
         foreach_setup: begin
-            logic [7:0] setup [17] = '{8'h66, 8'h0f, 8'h01, 8'h16, 8'h00, 8'h05,
+            static logic [7:0] setup [17] = '{8'h66, 8'h0f, 8'h01, 8'h16, 8'h00, 8'h05,
                 8'hb8, 8'h01, 8'h00, 8'h0f, 8'h01, 8'hf0, 8'hea, 8'h00, 8'h34, 8'h18, 8'h00};
             foreach (setup[i]) emit(setup[i]);
         end

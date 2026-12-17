@@ -50,6 +50,9 @@ Run `python3 -m unittest discover -s tb -p test_protected_interrupt.py`
 to check the protected interrupt oracle without guest media. The scalar
 suite exercises an INT and IRETD round trip between two ring-zero
 16-bit code segments. The RTL requires pre-accessed code descriptors.
+Run `tb/run_protected_word_rmw.sh` for protected word ADD and SUB,
+including stalled transfers and DS/SS limits. Run `tb/run_protected_movsw.sh`
+for single MOVSW, direction, wrapping and segment bounds.
 Run `tb/run_protected_or_lmsw.sh` for protected OR, register LMSW and
 the DOS/16M call sequence.
 Run `tb/run_protected_memory_push.sh` for the DOS/16M stack helper,
@@ -140,7 +143,9 @@ from the relocated GDT in extended memory. The extender updates a
 descriptors. The protected memory PUSH and stack helper return with
 AX=0007h. The extender executes OR AL,01h and LMSW AX, returns to
 real mode, invokes DOS INT 21h with AH=4Ah and relocates 54,512 bytes.
-Execution stops in protected mode at 0018:3AD8 before ADD [BP+6],SI.
+Protected word ADD and SUB update the relocated data, and four single
+MOVSW instructions copy eight bytes. Execution stops at 0018:35F0
+before `MOV byte ptr ES:[BX],01h` (26 C6 07 01).
 Gameplay and an interactive DOS prompt remain unverified.
 
 The disk image is external. Generated traces and memory logs can contain disk bytes
@@ -180,7 +185,7 @@ REP instructions retain the oracle's existing one-row grouping.
 
 With the authorized BIOS, VGA ROM and disk image set as above, record enough
 retirements to contain the instruction after the existing checkpoint, then
-export the existing 1,422,902-retirement prefix:
+export the existing 1,423,349-retirement prefix:
 
 ```sh
 python3 tb/oracle.py "$P5_BIOS" "$P5_VGA_ROM" "$P5_DISK" \
@@ -190,21 +195,21 @@ cat work/reference/doom-1501890/disk.status.json
 
 python3 tb/export_trace_prefix.py \
   --source-dir work/reference/doom-1501890 \
-  --retirements 1422902 \
-  --output-dir work/replay/doom-1422902/work
+  --retirements 1423349 \
+  --output-dir work/replay/doom-1423349/work
 ```
 
 The exporter writes `disk.trace`, `disk.mem`, `disk.hex`, `vga.hex` when
 present, and `disk.prefix.json` under the separate replay directory. The
-expected baseline header is `1422902 1dd98 1`, with 1,328,132 ordered
+expected baseline header is `1423349 1d8b0 26`, with 1,328,487 ordered
 memory transfers. With the default disk checkpoint in `work/`,
 compare the four files before replay.
 
 ```sh
 for suffix in trace mem hex; do
-  cmp "work/disk.$suffix" "work/replay/doom-1422902/work/disk.$suffix"
+  cmp "work/disk.$suffix" "work/replay/doom-1423349/work/disk.$suffix"
 done
-cmp work/vga.hex work/replay/doom-1422902/work/vga.hex
+cmp work/vga.hex work/replay/doom-1423349/work/vga.hex
 ```
 
 The scalar bench reads fixtures relative to its working directory.
@@ -214,7 +219,7 @@ to preserve the original files. Set `P5_DISK` to an absolute path.
 ```sh
 env -u P5_DISK ./scripts/run_scalar.sh
 bench="$PWD/work/scalar/Vtb_scalar"
-(cd work/replay/doom-1422902 && "$bench" +vga "+disk=$P5_DISK")
+(cd work/replay/doom-1423349 && "$bench" +vga "+disk=$P5_DISK")
 ```
 
 Any non-default prefix is still a valid bench-format fixture, but the scalar
@@ -225,6 +230,10 @@ not evidence of an RTL pass.
 
 Run the reusable-trace and prefix-format tests without guest media using
 `python3 -m unittest discover -s tb -p 'test_trace_replay.py' -v`.
+
+The [replay confirmation guide](tb/README_confirm_replay.md) shows how to
+automate the long run and verify a candidate stop with a second replay
+of the exact prefix. Both runs use the same bench and disk.
 
 ### Diagnose a failed replay
 

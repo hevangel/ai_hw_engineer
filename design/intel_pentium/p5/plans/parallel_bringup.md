@@ -2,11 +2,14 @@
 
 ## Batch 5
 
-Run all four sessions concurrently. With two slots, start Sol 1 and Luna 2.
-The [verified checkpoint](../report/final_report.md) at 9ed106f matches
-1,422,902 retirements and 1,328,132 transfers. DOS has launched Doom.
-Only the first ADD is a confirmed RTL stop. Later instructions below come
-from the reference archive. Gameplay remains unverified.
+Sol 1 (#467), Sol 2 (#468) and Luna 2 (#469) are integrated. The
+[report](../report/final_report.md#pc-dos-disk-path) records the confirmed
+stop at 0018:35F0. Luna 1 remains independent. The prompts below preserve
+the original assignments.
+
+At the original 9ed106f baseline, DOS had launched Doom and the RTL
+stopped at the first ADD after 1,422,902 retirements and 1,328,132
+transfers. Gameplay remains unverified.
 
 ### Shared instructions
 
@@ -118,11 +121,9 @@ for Astra to reproduce 1422902 / 1DD98h / 01h from the longer archive.
 
 ## Integration
 
-Astra will run both Luna tools, integrate Sol 1 then Sol 2, reconcile
-any overlapping scalar edits, rerun both new suites and existing checks,
-and verify the first remaining mismatch on the real disk. Advance the
-checkpoint only after strict replay passes. Keep reference-only progress
-separate from RTL results.
+Astra ran both Sol suites and Luna 2’s confirmation tool on the combined
+branch. The exact replay passed with 1,423,349 retirements and 1,328,487
+transfers. Run Luna 1’s proofs against this combined RTL when available.
 
 ## Completed
 
