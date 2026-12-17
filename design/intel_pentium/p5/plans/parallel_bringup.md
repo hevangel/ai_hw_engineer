@@ -1,9 +1,9 @@
 # P5 parallel bring-up for issue #414
 
-Copy each block into a separate cloud session. Both jobs start from
-`design/pentium-p5` with the verified `f5bc29d` baseline. RTL matches
-1,397,641 retirements and 1,242,316 transfers. The following instruction
-sequence is reference evidence until Astra runs the combined RTL.
+Sol completed the first assignment in #465. The prompts below refer
+to the original `f5bc29d` baseline of 1,397,641 retirements and 1,242,316
+transfers. See the [test report](../report/final_report.md) for the
+integrated result.
 
 ## Sol — protected OR and machine status word
 
@@ -79,6 +79,8 @@ to inspect the first failure and verify the new stop against an exported
 prefix before advancing the default checkpoint.
 
 ## Completed
+
+- Sol delivered protected OR and the machine status word regression in #465. Run `tb/run_protected_or_lmsw.sh`.
 
 - Sol delivered the protected memory PUSH and stack helper in #463. Run `tb/run_protected_memory_push.sh`.
 - Luna delivered reusable trace archives and prefix export in #464. The [disk replay](../report/final_report.md#reusable-disk-replay) matched the existing RTL checkpoint.

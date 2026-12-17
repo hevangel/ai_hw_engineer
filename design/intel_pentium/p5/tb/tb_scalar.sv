@@ -48,6 +48,9 @@ module tb_scalar;
             [23'ha8:23'haa], [23'hae:23'hb1], 23'hb5, 23'hba, [23'hc2:23'hc5], [23'hc7:23'hcb],
             [23'hcd:23'he0], [23'he8:23'hf4],
             [23'hf7:23'hf9], 23'hfc, [23'h111:23'h113], 23'h11f, 23'h122, 23'h123, 23'h129, 23'h12a,
+            // Additional regions fetched by the 1,501,890-row DOS/16M reference.
+            23'he1, [23'he3:23'he6], 23'hfd, 23'h101, 23'h104, 23'h10c, 23'h116,
+            23'h121, 23'h12f, [23'h132:23'h133], [23'h139:23'h13a],
             [23'h4d7:23'h4dd],
             [23'h4e3:23'h4e6], [23'h4e9:23'h4ec], [23'h4f0:23'h4fc]
         };
@@ -275,7 +278,7 @@ module tb_scalar;
                         $fatal(1,"DOS allocation incomplete");
                     if (!memory_reported || !top_read || dpmi_returns != 6)
                         $fatal(1,"extended memory or DPMI checks incomplete");
-                    if (reads != 42 || pio_words != 416*256 || ata_command != 0)
+                    if (reads != 43 || pio_words != 431*256 || ata_command != 0)
                         $fatal(1,"incomplete ATA transfers");
                     if (!allocation_seen || !clear_seen) $fatal(1,"extender checkpoints missing");
                     check_line(6,"DOOM BOOT START",7);
@@ -864,10 +867,10 @@ module tb_scalar;
         $display("PASS %s: %0d retirements, stopped at %h opcode %h",name,count,stop,stop_op);
     endtask
     initial begin
-        string cases [67];
+        string cases [68];
         cases = '{"cold", "warm", "directed", "stack", "address", "conditions",
                   "arithmetic", "frames", "palette", "font", "scan", "probe",
-                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "handles", "directories", "far_call", "exchange", "allocate", "drive", "file_slot", "media", "buffer", "bpb", "pathname", "dispatch", "compare_words", "root", "file_read", "file_close", "dec_word", "tables", "shell", "extender", "identify", "frames32", "protected", "cross_gate", "protected_carry", "ds_limit", "les_limit", "movsd_limit", "word_shift", "word_carry", "word_sub", "imul16", "jump_reg", "es_zero", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
+                  "wake", "delay", "vectors", "clock", "link", "driver", "devices", "dpb", "psp", "handles", "directories", "far_call", "exchange", "allocate", "drive", "file_slot", "media", "buffer", "bpb", "pathname", "dispatch", "compare_words", "root", "file_read", "file_close", "dec_word", "tables", "shell", "extender", "identify", "frames32", "protected", "cross_gate", "protected_carry", "ds_limit", "les_limit", "movsd_limit", "shift_flags", "word_shift", "word_carry", "word_sub", "imul16", "jump_reg", "es_zero", "kernel", "partition", "bounds", "calendar", "cleanup", "volume", "mem_zero", "mem_overflow",
                   "byte_zero", "byte_overflow", "divide_zero", "divide_overflow"};
         if ($value$plusargs("disk=%s",disk_path)) run("disk",0);
         else foreach (cases[i]) run(cases[i], cases[i] == "warm" ? 8'd13 : 8'd0);

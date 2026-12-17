@@ -336,3 +336,7 @@ Compare memory ADD and ADC with Unicorn across carry, sign extension, signed ove
 Run the protected SS comparison harness, including stalled reads and unsupported forms. Compare the DOS/16M descriptor scan with the oracle and check REP INSW counts both inside and outside an exploration window.
 
 Exercise the protected memory PUSH helper, SP wrapping and precise stops with tb/run_protected_memory_push.sh. Test register ADD/ADC in protected mode with a carry into signed overflow and a second pair without carry.
+
+Run tb/run_protected_or_lmsw.sh for OR flags, upper EAX, CR0 at retirement, stalled stack transfers and the protected RET/CALL/PUSH CS/CALL sequence. Check precise stops for a stack limit crossing, memory LMSW and unsupported privilege transfer.
+
+Seed AF with ADD. Verify PUSHF retains AF after a masked-zero shift and saves zero after SHL by one. Compare the full interrupt frame during disk replay.

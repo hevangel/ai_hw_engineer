@@ -631,3 +631,14 @@ Enable the existing 03 /r ADD and 13 /r ADC register forms in
 ring-zero protected mode. ADC consumes the incoming carry. Both
 write the 16-bit destination and arithmetic flags without memory
 access. See Intel 241430-004 ADD and ADC.
+
+Allow OR AL,imm8 at CPL0, preserving EAX bits 31:8, updating SF, ZF
+and PF and clearing CF and OF. AF is undefined. Register LMSW updates
+CR0 bits 3:1 and can set PE but cannot clear it. A protected PUSH CS
+checks both bytes of the destination at the wrapped SP-2 before any
+write. See Intel 241430-004 OR, LMSW and PUSH.
+
+ASSUMPTION: Nonzero 16-bit SHL, SHR and SAR clear the architecturally
+undefined AF to match Unicorn 2.1.4 when PUSHF or INT saves FLAGS.
+A masked count of zero and rotates preserve AF. Intel 241430-004
+SAL/SAR/SHL/SHR leaves AF undefined for nonzero shifts.

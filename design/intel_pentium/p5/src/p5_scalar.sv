@@ -1496,6 +1496,8 @@ module p5_scalar (
                     if (!memory_shl) gpr[dst*16 +: 16] <= shifted_word;
                     if (word_count == 1)
                         flags[11] <= src == 7 ? 1'b0 : src == 5 ? word_input[15] : left_shift[16] ^ left_shift[15];
+                    // ASSUMPTION: match Unicorn when INT or PUSHF exposes undefined AF.
+                    flags[4] <= 1'b0;
                     flags[7] <= shifted_word[15];
                     flags[6] <= shifted_word == 0;
                     flags[2] <= ~^shifted_word[7:0];

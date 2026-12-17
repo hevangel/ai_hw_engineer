@@ -262,3 +262,7 @@ Reuse the paired word read/write path for 83 /0 and /2, selecting the immediate 
 Use the existing effective address, comparison, paired subtraction and ES test paths for the protected descriptor scan. Check SS word bounds before a request.
 
 Use the existing segment PUSH read/write path and SS loads for the protected stack helper. Permit protected register ADD/ADC through the same ALU as the memory-source forms.
+
+Reuse the byte ALU for protected OR AL,imm8. Apply the existing wrapped stack word check to PUSH CS and verify the register LMSW path through the next helper entry.
+
+Keep full stack write comparisons. Select zero for undefined AF on nonzero word shifts to make saved FLAGS deterministic.

@@ -935,7 +935,7 @@ def main(argv=None):
         image = Path(args.disk).read_bytes()
         if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
             sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-        stop = (args.checkpoint if args.explore or args.record_reference else 0x196eb)
+        stop = (args.checkpoint if args.explore or args.record_reference else 0x1dd98)
         summary = run_fixture(
             bios, "disk", 0, stop, vga, Drive(image),
             instruction_budget=args.budget, output_dir=output_dir,
@@ -1546,6 +1546,15 @@ def main(argv=None):
     """)
     fixture[0x107:0x107+len(code)] = code
     run_fixture(bytes(fixture), "word_sub", 0, 0xf0107 + len(code) - 1)
+
+    # ADD sets AF. SHL by 32 preserves it and SHL by one leaves it
+    # undefined. Compare the exact FLAGS words stored by Unicorn.
+    code = bytes.fromhex("""
+        bc 00 08 b8 0f 00 05 01 00 b9 9e 1a
+        c1 e1 20 9c 5b d1 e1 9c 5a cc
+    """)
+    fixture[0x107:0x107+len(code)] = code
+    run_fixture(bytes(fixture), "shift_flags", 0, 0xf0107 + len(code) - 1)
 
 if __name__ == "__main__":
     main()

@@ -9,7 +9,7 @@ The following checks passed locally with Yosys 0.52 and Verilator 5.048.
 | `run_sim.sh` | Verilator lint clean, [32 combinations](../plans/testplan.md) passed, including consecutive transfers and waits. Partial fill abort and uncached retry passed. |
 | `tb_fetch` via `run_sim.sh` | Passed reset vector, stalled byte output, crossing quadwords and sets, LRU conflicts, fill suppression, redirects and reset invalidation |
 | `run_synth.sh` | Bus controller synthesized to 368 generic cells without ABC. Integrated fetch passed coarse synthesis with four memory cells for tags and data. Scalar integration also passed coarse synthesis. All structural checks reported zero problems. |
-| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 1,652 instructions across 65 directed runs. |
+| `run_scalar.sh` | Verilator lint clean. The Unicorn 2.1.4 and Intel manual oracle matched both BIOS paths with and without VGA and 1,663 instructions across 66 directed runs. |
 
 See the [setup](../README.md) and [oracle methodology](../plans/testplan.md).
 CMOS port 71h responses 00h and 0Dh take different paths to F000:E0A3.
@@ -60,7 +60,7 @@ checks return IP against the saved stack word as detailed in the test plan.
 ### PC DOS disk path
 
 The additional cold run with VGA and a read-only 21,411,840-byte
-DOS disk matched 1,397,641 instruction retirements and 1,242,316 data
+DOS disk matched 1,422,902 instruction retirements and 1,328,132 data
 transactions. The local image SHA-256 was
 `5f33e86c4609e0a48179fb3c9273f7843863254dad1aad78c1716b7e6a91d378`.
 
@@ -252,7 +252,7 @@ the inherited descriptor base from the selector-derived base.
 INT 15h returned AX=3C00h with carry clear. DOS/16M used repeated
 protected-mode entries to copy test data into and out of extended RAM.
 It wrote A5h, 0Fh, F0h and 5Ah at 00FFFFF0h and read all four bytes back.
-The disk trace includes 1,972 executions of MOV EAX,CR0 at 0018:287F.
+The disk trace includes 2,015 executions of MOV EAX,CR0 at 0018:287F.
 The second and third pairs of DPMI calls used SP=152Ch and SP=14CEh.
 The bench checks each
 return against the stack pointer captured at its own INT 31h.
@@ -304,9 +304,32 @@ DOS/16M executed ADD AX,BX and ADC DX,CX in protected mode. The
 protected_carry fixture checks both carry inputs and signed overflow.
 The shift loop at 1AA54h ran eight more times under selector 0018h.
 The disk bench now admits code fetches in the 512-byte regions 112h
-and 113h used by the extended memory routines. The replay from
-the 1,501,890-row archive stopped at 0018:143B (physical 196EBh)
-before OR AL,01h. The next reference instructions are LMSW AX and RET.
+and 113h used by the extended memory routines.
+
+At 0018:143B, OR AL,01h changed AX from 0010h to 0011h. LMSW AX
+retained PE. RET read 1BEDh at 17406h and restored SP to 14D8h.
+The following CALL, PUSH CS and CALL saved 1BF0h, 0018h and 11C5h
+and entered 0018:0D80. The PR #465 regression checked 39 retirements
+and five transfers in its main case. It also checked stops for PUSH CS
+across the stack limit, memory LMSW and an unsupported CPL3 transfer.
+
+The first extended replay diverged on the FLAGS write at physical
+17410h for INT 21h at 15F3:0B56. Four SHL CX,1 instructions left
+AF undefined. The RTL retained AF and saved 0A96h, while Unicorn
+saved 0A86h. The model now clears AF on nonzero word shifts. This
+is a deterministic choice for replay. The shift_flags fixture seeds
+AF, checks that SHL by 32 preserves it, then compares the full saved
+FLAGS after SHL by one.
+
+After the DOS resize call (INT 21h, AH=4Ah), REP MOVSW at physical
+16ABBh copied 6A78h words backward from DS=182Bh to ES=1A2Ch.
+Execution continued in the relocated code. The bench admits the
+additional 512-byte code regions identified in the reference archive.
+The last disk read requested 15 sectors starting at CHS 50/2/5.
+
+The replay stopped at 0018:3AD8 (physical 1DD98h) before ADD [BP+6],SI
+(01 76 06). The reference then reads 0080h at 1741Ch and writes 00B0h.
+Those two accesses are outside the verified RTL prefix.
 
 The standalone SS comparison tests from PR #460 checked 22 retirements
 each and stopped precisely on a word crossing the segment limit and
@@ -350,8 +373,8 @@ Unicorn 2.1.4 returned to segment zero despite a saved F000h segment
 at offset zero. The bounded CALL properties include that SP value.
 The RETF crossing of offset zero remains unverified by Unicorn.
 
-The primary master accepted one IDENTIFY and 42 CHS read commands.
-These delivered 416 blocks including IDENTIFY, or 106,496 PIO words.
+The primary master accepted one IDENTIFY and 43 CHS read commands.
+These delivered 431 blocks including IDENTIFY, or 110,336 PIO words.
 The read-only fixture accepts consecutive sectors across track boundaries.
 Three Python ATA tests cover crossing a cylinder, reading the last sector
 and rejecting invalid coordinates or out-of-range transfers. The disk test
