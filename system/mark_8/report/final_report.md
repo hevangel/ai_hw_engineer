@@ -84,11 +84,11 @@ and opened at `http://127.0.0.1:8080/`.
 
 ## Assets and provenance
 
-`assets/web-interface.jpg` is a real headless-browser capture of the running
-panel with the counter program loaded and output port 0 active. It was taken
-at a 1400x1400 viewport (`chrome --headless=old --screenshot`). No mockup is
-used. Original Mark-8 documentation is copyrighted and is not redistributed;
-see [`spec/reference/README.md`](../spec/reference/README.md).
+`assets/web-interface.jpg` is a real browser capture of the running panel with
+the counter program loaded and output port 0 active, taken through the Chrome
+DevTools Protocol at a 1400x1600 viewport. No mockup is used. Original Mark-8
+documentation is copyrighted and is not redistributed; see
+[`spec/reference/README.md`](../spec/reference/README.md).
 
 ## Follow-up
 

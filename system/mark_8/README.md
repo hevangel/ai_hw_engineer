@@ -30,9 +30,10 @@ documented 500 kHz CPU phase clock.
 
 **No waveform is shown.** This milestone implements the browser front panel
 only: LED readout, switch register, manual controls, memory window and program
-loader. The screenshot is a real headless-browser capture of the running panel
+loader. The screenshot is a real browser capture of the running panel
 with the counter program (`INB; LAB; OUT 8; JMP 0`) loaded and running, so the
-output-port LEDs are changing; it was taken at a 1400x1400 viewport.
+output-port LEDs are changing; it was captured through the Chrome DevTools
+Protocol at a 1400x1600 viewport.
 
 To reproduce, start the panel (below) and open `http://127.0.0.1:8080/`, press
 **COUNTER**, then **RUN**. The browser JavaScript only renders state and sends
