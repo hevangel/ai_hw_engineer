@@ -70,10 +70,16 @@ counts above are the current suite's own outputs.
 
 `scripts/test_backend.py` drives the real HTTP console (the same
 server module and POKE path the browser buttons use) and is the
-evidence for the 8H panel. No browser screenshot is committed and the
-panel has no waveform capture; the README states this explicitly per
-the system conventions. The panel renders RAM FITTED from the RTL
-`memory_bytes` state.
+regression evidence for the 8H panel. The panel renders RAM FITTED
+from the RTL `memory_bytes` state.
+
+A real browser screenshot was captured 2026-12-18 (headless Edge,
+1500×1250, panel driven over HTTP to the diagnostic's pass halt:
+STOPPED, PC 001D, 393,479 instructions, `memoryBytes`=4096 confirmed
+via `/api/state` immediately before capture) and is committed as
+`assets/web-interface.jpg`, embedded in the system README with
+reproduction steps. The panel has no waveform capture; no waveform
+is claimed.
 
 ## Known limits
 
@@ -94,6 +100,6 @@ the system conventions. The panel renders RAM FITTED from the RTL
 - Issue completion remains blocked by the open 8B hardware track
   (#86) as recorded on the issue; this report covers the
   shared-implementation/no-regression prerequisite and the 8H
-  configuration itself. The browser screenshot/waveform gap and the
-  Tiny SCELBAL gap keep those acceptance items from being claimed
-  complete here.
+  configuration itself. The waveform gap (panel has none; a browser
+  screenshot is now committed) and the Tiny SCELBAL gap keep those
+  acceptance items from being claimed complete here.

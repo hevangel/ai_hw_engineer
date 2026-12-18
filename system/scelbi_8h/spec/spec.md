@@ -181,8 +181,10 @@ Differences from the 8B panel, all presentation-level:
   front-panel PC load at octal 0100, which this RTL/host does not
   expose. Future work: a board-level boot-address load input would
   need its own historical justification; do not fake it in JS.
-- No waveform screenshot is committed for the 8H (the panel has no
-  waveform capture; see README). No FPGA build, no physical hardware.
+- A browser screenshot of the halted diagnostic state is committed
+  (`assets/web-interface.jpg`, see README), but the panel has no
+  waveform capture and none is claimed. No FPGA build, no physical
+  hardware.
 - The diagnostic/flasher relocations (A2) mean the test images are
   not byte-identical to a hand-loaded manual session; the differing
   bytes are enumerated in `prepare_8h_image.py`.

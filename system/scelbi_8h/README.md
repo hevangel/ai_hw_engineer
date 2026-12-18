@@ -22,18 +22,26 @@ not run here.
 
 ## Web interface and waveform
 
-No screenshot is committed for the 8H panel, and the shared panel has
-no waveform capture: this README therefore states the gap explicitly
-rather than linking a capture that does not exist. The panel is a
+![SCELBI 8H web panel after the manual memory diagnostic halted](assets/web-interface.jpg)
+
+The panel above is a real capture (1500×1250, browser chrome excluded)
+of the running system after the Users Manual memory diagnostic passed
+and halted: status STOPPED, PC 001D (just past the success HLT at
+001C), 393,479 instructions retired, address lamps showing 001C, and
+"RAM FITTED 4 KiB" read back from the RTL's own `memory_bytes` output.
+The teletype is blank because the manual sample programs are lamp
+programs — they produce no console output. No waveform is shown: the
+shared panel has no waveform capture, and none is claimed here.
+
+To reproduce this exact state: run the system (below), press
+**LOAD DIAGNOSTIC**, and wait for the panel to report STOPPED
+(a few seconds of polling; `/api/state` confirms `halted` with
+393,479 instructions, the same count as the RTL test). The panel is a
 functional adaptation of the 8B console (same server/simulator
-plumbing, own web folder): front-panel lamps and controls, a
-"RAM FITTED" readout taken from the RTL's own `memory_bytes` output
-(4 KiB), and LOAD DIAGNOSTIC / LOAD FLASHER buttons that POKE the
-manual programs into RAM, reset, and run. Evidence that it drives the
-RTL is the HTTP backend test (`scripts/test_backend.py`), which loads
-the diagnostic through the same `/api/control` POKE path the buttons
-use and observes it halt — no browser screenshot substitutes for that,
-and none is claimed.
+plumbing, own web folder); all machine behaviour is RTL and the
+JavaScript is presentation/input only. The HTTP backend test
+(`scripts/test_backend.py`) drives the same POKE path programmatically
+as regression evidence.
 
 ## Run
 

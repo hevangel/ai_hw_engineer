@@ -16,4 +16,5 @@ commands run from the repository root inside the container.
 
 `sh system/scelbi_8h/scripts/run_all.sh` runs all of the above in
 order. Known non-goals: Tiny SCELBAL execution (see spec Limitations),
-waveform screenshot for the 8H panel, FPGA build.
+waveform capture for the 8H panel (a browser screenshot of the halted
+diagnostic state is committed in `assets/web-interface.jpg`), FPGA build.
