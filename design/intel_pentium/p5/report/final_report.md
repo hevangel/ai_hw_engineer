@@ -62,7 +62,7 @@ checks return IP against the saved stack word as detailed in the test plan.
 ### PC DOS disk path
 
 The additional cold run with VGA and a read-only 21,411,840-byte
-DOS disk matched 1,436,869 instruction retirements and 1,393,555 data
+DOS disk matched 1,501,869 instruction retirements and 1,611,637 data
 transactions. The local image SHA-256 was
 `5f33e86c4609e0a48179fb3c9273f7843863254dad1aad78c1716b7e6a91d378`.
 
@@ -386,9 +386,34 @@ cases passed. Both deliberate decoder faults produced counterexamples.
 After these fixes, the exact disk replay advanced by 13,520 retirements
 and 65,068 transfers. The RTL loaded ES=0080h, changed the descriptor
 high dword at 100094h from F210h to F310h and continued past the copy.
-The confirmed stop is 0018:3697 (physical 1D957h) at
+The Batch 6 stop was 0018:3697 (physical 1D957h) at
 `ADD word ptr [BP-18h],08h` (83 46 E8 08). The reference reads 0080h
-at 17456h and writes 0088h. Those transfers are beyond the RTL prefix.
+at 17456h and writes 0088h. Batch 7 verified both accesses.
+
+### Batch 7 protected arithmetic and DOS interrupt
+
+With #475 the ADD at 1D957h updated the stack word before CMP and JA.
+The next two stops were SUB CX,1 at 0070:3F82 and DEC word ptr
+[BP-1Eh] at 0018:374F. Enabling the existing register SUB and memory
+DEC paths let the loop finish. The DEC changed 0000h to FFFFh at
+17450h, preserving CF. Directed cases cover signed immediates, carry
+preservation, overflow and DS/SS limit stops.
+
+With #476 the two LEAs at 1BD57h and 1BD5Bh computed offsets 14D4h
+and 14DCh without reading operand memory. The three following stack
+writes stored 14D4h, 14DCh and 14DCh. The replay entered the INT 21h
+handler and executed SUB SP,6. The exact prefix stopped at 0070:0CA1
+(physical 22C71h) before PUSHA, opcode 60h. Its eight stack writes
+are outside this verified prefix. This advances the checkpoint by
+65,000 retirements and 218,082 transfers. Gameplay remains unverified.
+
+The extended 1,700,000-row reference contains 1,848,227 transfers.
+Its first 1,501,890 instruction rows, corresponding memory log and
+ROM images matched the prior archive. A fresh default run also matched
+the exported 1,501,869-row prefix, memory log and both ROM images byte
+for byte. The fetch check includes the
+additional 512-byte regions visited by that reference. The final
+68 firmware cases, 12 arithmetic cases and four LEA cases passed.
 
 The standalone SS comparison tests from PR #460 checked 22 retirements
 each and stopped precisely on a word crossing the segment limit and
@@ -404,8 +429,8 @@ the ADC. The fixture also checks negative immediates and displacements.
 The [window command](../README.md#inspect-a-reference-trace-window) from PR #462 followed INT 21h
 at 0018:272A after 1,501,867 instructions. The hook read IDT entry
 160F8h and code descriptor 100080h. It saved EFLAGS 202h, CS 18h
-and return EIP 272Ch before continuing at 0070:0C9E. This observation
-is from the reference model only.
+and return EIP 272Ch before continuing at 0070:0C9E. The Batch 7 RTL replay matched
+these reads, stack writes and transfer of control.
 
 The cross_gate fixture changes the INT 31h target to 0018:0140
 (base F0100h) and checks IRETD back to 0008:0210 (base F0000h).
@@ -432,8 +457,13 @@ Unicorn 2.1.4 returned to segment zero despite a saved F000h segment
 at offset zero. The bounded CALL properties include that SP value.
 The RETF crossing of offset zero remains unverified by Unicorn.
 
-The primary master accepted one IDENTIFY and 45 CHS read commands.
-These delivered 463 blocks including IDENTIFY, or 118,528 PIO words.
+The primary master accepted one IDENTIFY and 54 CHS read commands.
+These delivered 607 blocks including IDENTIFY, or 155,392 PIO words.
+The [ATA audit](../tb/README_ata_replay.md) from #477 accounted for nine
+additional 16-sector reads. The final one began at CHS 53/0/10. The
+BIOS uses E0h for IDENTIFY, which requires no sector address. The audit
+now accepts this selection and retains the device register on reset.
+The bench independently checked transfer counts and data.
 The read-only fixture accepts consecutive sectors across track boundaries.
 Three Python ATA tests cover crossing a cylinder, reading the last sector
 and rejecting invalid coordinates or out-of-range transfers. The disk test

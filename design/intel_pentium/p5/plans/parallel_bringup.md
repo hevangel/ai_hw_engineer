@@ -2,11 +2,9 @@
 
 ## Batch 7
 
-Start four independent sessions at the commit introducing this plan.
-With two slots, prioritize Sol 1 and Luna 2. The [8506bc3 checkpoint](../report/final_report.md#pc-dos-disk-path)
-matches 1,436,869 retirements and 1,393,555 transfers. DOS launches Doom.
-The ADD below is the confirmed stop. Later rows come from the reference
-archive and still need RTL replay. Gameplay remains unverified.
+All four PRs (#475 through #478) are integrated. The [disk replay](../report/final_report.md#batch-7-protected-arithmetic-and-dos-interrupt)
+now stops before PUSHA at 0070:0CA1 after 1,501,869 retirements and
+1,611,637 transfers. The prompts below refer to the 8506bc3 baseline.
 
 ### Shared instructions
 
@@ -135,15 +133,12 @@ sectors at CHS 50/3/3 and 51/0/2 respectively. Treat these values as
 validation examples. Derive all output from input. Run existing ATA,
 trace replay and confirmation tests. Do not auto-edit expected counts.
 
-### Astra integration
+### Integration results
 
-Integrate Sol 1 then Sol 2, review the scalar diff and run both new
-suites plus protected and firmware regressions. Run Luna 1’s proofs.
-Compare Luna 2’s output with the known prefixes and the next candidate.
-Use the long archive, a matching instruction window and strict exact
-replay before advancing the checkpoint. Verify repeated PCs by index.
-Keep a failed prefix with extra memory requests distinct from a pass.
-Extend the reference archive if execution reaches its end.
+The combined run verified both LEAs and protected INT 21h entry.
+Integration also enabled protected register SUB and memory DEC, fixed
+ATA IDENTIFY and reset handling in the audit, and extended the reference
+to 1,700,000 rows. Gameplay remains unverified.
 
 ## Completed
 

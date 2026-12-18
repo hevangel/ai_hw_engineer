@@ -590,6 +590,13 @@ word. Use the final instruction byte for the five-bit count. Preserve
 flags for zero counts and sign-extend SAR. See Intel 241430-004 SAL,
 SAR, SHL and SHR.
 
+For 16-bit protected operands, ADD r/m16,imm8 and SUB r16,imm8
+sign-extend the immediate. DEC m16 preserves CF. Memory updates check
+both bytes against the DS or SS bound before the first read. Retire
+only after write acceptance. LEA r16,m computes the wrapped 16-bit
+offset, preserves flags and performs no operand transfer. Reject a
+register source for LEA. See Intel 241430-004 chapter 25.
+
 Permit protected ES-relative MOV word loads, immediate byte and word
 stores (26 C6 /0 and 26 C7 /0), immediate byte comparisons and REP
 STOSB/STOSW. An immediate store issues exactly one write after checking

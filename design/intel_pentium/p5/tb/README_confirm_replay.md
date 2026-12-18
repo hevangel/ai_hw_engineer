@@ -29,8 +29,8 @@ and build the scalar bench without `P5_DISK`:
 
 ```sh
 python3 tb/oracle.py "$P5_BIOS" "$P5_VGA_ROM" "$P5_DISK" \
-  --record-reference --budget 1501890 \
-  --output-dir work/reference/doom-1501890
+  --record-reference --budget 1700000 \
+  --output-dir work/reference/doom-1700000
 
 env -u P5_DISK ./scripts/run_scalar.sh
 ```
@@ -39,20 +39,20 @@ Then run the replay and confirmation workflow:
 
 ```sh
 python3 tb/confirm_replay.py \
-  --archive work/reference/doom-1501890 \
+  --archive work/reference/doom-1700000 \
   --bench "$PWD/work/scalar/Vtb_scalar" \
   --disk "$P5_DISK" \
-  --output-dir work/replay/confirm-1436869 \
-  --retirement-budget 1501890
+  --output-dir work/replay/confirm-1501869 \
+  --retirement-budget 1700000
 ```
 
 At the current checkpoint, the expected first unsupported instruction is
-reference retirement `1436869`, physical PC `1D957h`, opcode `83h`
-(`ADD word ptr [BP-18h],08h`). The long replay must first fail at that same zero-based
+reference retirement `1501869`, physical PC `22C71h`, opcode `60h`
+(`PUSHA`). The long replay must first fail at that same zero-based
 retirement with `retire=0` and `unsupported=1`, and the logged PC and opcode
-must match the reference row. The tool exports exactly 1,436,869 retirements,
+must match the reference row. The tool exports exactly 1,501,869 retirements,
 reruns the same bench and accepts the stop only if the complete run exits zero
-and prints the exact `PASS disk: 1436869 retirements, stopped at 0001d957 opcode 83`
+and prints the exact `PASS disk: 1501869 retirements, stopped at 00022c71 opcode 60`
 checkpoint. The bench's existing final disk assertions remain active for both
 replays.
 

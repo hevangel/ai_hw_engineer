@@ -51,6 +51,15 @@ module tb_scalar;
             // Additional regions fetched by the 1,501,890-row DOS/16M reference.
             23'he1, [23'he3:23'he6], 23'hfd, 23'h101, 23'h104, 23'h10c, 23'h116,
             23'h121, 23'h12f, [23'h132:23'h133], [23'h139:23'h13a],
+            // Additional instruction regions in the 1,700,000-row archive.
+            23'hfe, [23'h114:23'h115], 23'h11a, 23'h128,
+            23'h130, [23'h828:23'h82a], 23'h82c, [23'h834:23'h835],
+            [23'h837:23'h83a], [23'h83d:23'h83f], 23'h842, [23'h845:23'h849],
+            [23'h84b:23'h84e], [23'h850:23'h851], [23'h853:23'h855], 23'h857,
+            [23'h865:23'h866], 23'h874, [23'h895:23'h896], [23'h8a1:23'h8a4],
+            23'h8ab, 23'h8ad, [23'h8f4:23'h8fa], 23'h8fc,
+            [23'h901:23'h904], [23'h906:23'h90b], 23'h90d, [23'h90f:23'h914],
+            [23'h916:23'h917],
             [23'h4d7:23'h4dd],
             [23'h4e3:23'h4e6], [23'h4e9:23'h4ec], [23'h4f0:23'h4fc]
         };
@@ -278,7 +287,7 @@ module tb_scalar;
                         $fatal(1,"DOS allocation incomplete");
                     if (!memory_reported || !top_read || dpmi_returns != 6)
                         $fatal(1,"extended memory or DPMI checks incomplete");
-                    if (reads != 45 || pio_words != 463*256 || ata_command != 0)
+                    if (reads != 54 || pio_words != 607*256 || ata_command != 0)
                         $fatal(1,"incomplete ATA transfers");
                     if (!allocation_seen || !clear_seen) $fatal(1,"extender checkpoints missing");
                     check_line(6,"DOOM BOOT START",7);

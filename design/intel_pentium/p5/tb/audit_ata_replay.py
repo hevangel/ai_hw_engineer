@@ -166,7 +166,8 @@ class _MemoryRows:
 
 
 def _new_command(index, retirement_index, command, registers):
-    if registers[6] & 0x50:
+    # BIOS selects E0h for IDENTIFY. Bit 6 selects addressing only for reads.
+    if registers[6] & 0x10 or (command == 0x20 and registers[6] & 0x40):
         raise ArchiveFormatError(
             f"unsupported ATA drive selection at retirement {retirement_index}")
     if command == 0xec:
@@ -304,7 +305,7 @@ def _analyze_io(row, index, command, registers, commands, resets, busy):
                 command["status"] = "aborted_by_reset"
                 _refresh_command(command)
                 command = None
-            registers[:] = [0, 0, 1, 1, 0, 0, 0, 0]
+            registers[2:6] = [1, 1, 0, 0]
         resets.append({"retirement_index": index, "value": value,
                        "state": "asserted" if asserted else "deasserted"})
         return command, asserted

@@ -12,7 +12,7 @@ from unicorn import (Uc, UcError, UC_ARCH_X86, UC_MODE_16, UC_HOOK_CODE,
 from unicorn import x86_const as x
 
 ROM_HASH = "ea664bfc414327ee0eff5b62484804774ccf95ddebf87c1e982d3d63aceeef62"
-DEFAULT_INSTRUCTION_BUDGET = 1_500_000
+DEFAULT_INSTRUCTION_BUDGET = 1_700_000
 REGS = [x.UC_X86_REG_EAX, x.UC_X86_REG_ECX, x.UC_X86_REG_EDX, x.UC_X86_REG_EBX,
         x.UC_X86_REG_ESP, x.UC_X86_REG_EBP, x.UC_X86_REG_ESI, x.UC_X86_REG_EDI]
 REGISTER_NAMES = (
@@ -945,7 +945,7 @@ def main(argv=None):
         image = Path(args.disk).read_bytes()
         if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
             sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-        stop = (args.checkpoint if args.explore or args.record_reference else 0x1d957)
+        stop = (args.checkpoint if args.explore or args.record_reference else 0x22c71)
         summary = run_fixture(
             bios, "disk", 0, stop, vga, Drive(image),
             instruction_budget=args.budget, output_dir=output_dir,

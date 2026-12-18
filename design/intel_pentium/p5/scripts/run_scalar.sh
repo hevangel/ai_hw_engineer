@@ -9,6 +9,7 @@ python3 -m unittest discover -s tb -p test_trace_replay.py
 python3 -m unittest discover -s tb -p test_diagnose_replay.py
 python3 -m unittest discover -s tb -p test_confirm_replay.py
 python3 -m unittest discover -s tb -p test_archive_window.py
+python3 -m unittest discover -s tb -p test_audit_ata_replay.py
 set -- "${P5_BIOS:?Set P5_BIOS to BIOS-bochs-legacy, see README.md}"
 if [ -n "${P5_VGA_ROM:-}" ]; then set -- "$1" "$P5_VGA_ROM"; fi
 python3 tb/oracle.py "$@"

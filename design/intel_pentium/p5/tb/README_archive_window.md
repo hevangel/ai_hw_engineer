@@ -34,35 +34,35 @@ disk checkpoint under `work/` is not modified.
 
 ```sh
 python3 tb/oracle.py "$P5_BIOS" "$P5_VGA_ROM" "$P5_DISK" \
-  --record-reference --budget 1501890 \
-  --window-start 1436869 --window-count 32 \
-  --output-dir work/reference/doom-1501890
+  --record-reference --budget 1700000 \
+  --window-start 1501869 --window-count 32 \
+  --output-dir work/reference/doom-1700000
 ```
 
-The command produces the full archive and `work/reference/doom-1501890/disk.window.jsonl`.
+The command produces the full archive and `work/reference/doom-1700000/disk.window.jsonl`.
 Check `disk.status.json` for whether the budget, checkpoint or a modeled
 unsupported operation ended the run. The window does not force the run to stop
-after index 1436900.
+after index 1501900.
 
 Use the unchanged archive with existing tools:
 
 ```sh
 python3 tb/export_trace_prefix.py \
-  --source-dir work/reference/doom-1501890 \
-  --retirements 1436869 \
-  --output-dir work/replay/doom-1436869/work
+  --source-dir work/reference/doom-1700000 \
+  --retirements 1501869 \
+  --output-dir work/replay/doom-1501869/work
 
 python3 tb/diagnose_replay.py \
-  --trace-dir work/reference/doom-1501890 \
-  --retirement-index 1436869 --before 3 --after 3 \
-  --window-jsonl work/reference/doom-1501890/disk.window.jsonl \
-  --output work/reference/doom-1501890/diagnosis.md
+  --trace-dir work/reference/doom-1700000 \
+  --retirement-index 1501869 --before 3 --after 3 \
+  --window-jsonl work/reference/doom-1700000/disk.window.jsonl \
+  --output work/reference/doom-1700000/diagnosis.md
 
 python3 tb/confirm_replay.py \
-  --archive work/reference/doom-1501890 \
+  --archive work/reference/doom-1700000 \
   --bench "$PWD/work/scalar/Vtb_scalar" --disk "$P5_DISK" \
-  --output-dir work/confirmation/doom-1436869 \
-  --retirement-budget 1501890
+  --output-dir work/confirmation/doom-1501869 \
+  --retirement-budget 1700000
 ```
 
 The prefix exporter, replay diagnostic and confirmation utility continue to

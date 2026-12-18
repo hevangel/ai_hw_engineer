@@ -50,6 +50,10 @@ Run `python3 -m unittest discover -s tb -p test_protected_interrupt.py`
 to check the protected interrupt oracle without guest media. The scalar
 suite exercises an INT and IRETD round trip between two ring-zero
 16-bit code segments. The RTL requires pre-accessed code descriptors.
+Run `tb/run_protected_add_imm8.sh` for protected ADD, register SUB
+and memory DEC. Run `tb/run_protected_lea.sh` for address calculations
+and stack arguments. The [ADD and LEA proofs](formal/p5_add_lea_proof.md)
+run with `scripts/run_add_lea_formal.sh`.
 Run `scripts/run_word_ea_formal.sh` for the standalone
 [16-step proof of word ADD/SUB decoding and addressing](formal/p5_word_ea_proof.md).
 Run `scripts/run_imm_packet_formal.sh` for the [immediate packet
@@ -151,8 +155,10 @@ real mode, invokes DOS INT 21h with AH=4Ah and relocates 54,512 bytes.
 Protected word ADD and SUB update the relocated data, and four single
 MOVSW instructions copy eight bytes. The ES immediate store writes 01h at
 104020h. The extender tests the copied data, loads ES=0080h and sets
-the accessed bit of the DPL 3 data descriptor. Execution stops at 0018:3697
-before `ADD word ptr [BP-18h],08h` (83 46 E8 08).
+the accessed bit of the DPL 3 data descriptor. The protected ADD loop
+advances through the remaining disk reads. The extender builds stack
+arguments with LEA and enters the INT 21h handler at 0070:0C9E.
+Execution stops at 0070:0CA1 before 16-bit PUSHA (60h).
 Gameplay and an interactive DOS prompt remain unverified.
 
 The disk image is external. Generated traces and memory logs can contain disk bytes
@@ -177,6 +183,10 @@ stop before a particular physical PC, add `--checkpoint 0x22c6e`.
 
 ### Reuse a long reference run
 
+The [ATA audit](tb/README_ata_replay.md) derives expected command and
+word counts for a prefix from the archive. Check them before adjusting
+the disk assertions. Only the bench verifies the actual PIO transfers.
+
 To capture instruction bytes alongside the full archive, add
 `--window-start N --window-count K` to the recording command. The
 [archive window guide](tb/README_archive_window.md) shows how to join
@@ -197,31 +207,31 @@ REP instructions retain the oracle's existing one-row grouping.
 
 With the authorized BIOS, VGA ROM and disk image set as above, record enough
 retirements to contain the instruction after the existing checkpoint, then
-export the existing 1,436,869-retirement prefix:
+export the existing 1,501,869-retirement prefix:
 
 ```sh
 python3 tb/oracle.py "$P5_BIOS" "$P5_VGA_ROM" "$P5_DISK" \
-  --record-reference --budget 1501890 \
-  --output-dir work/reference/doom-1501890
-cat work/reference/doom-1501890/disk.status.json
+  --record-reference --budget 1700000 \
+  --output-dir work/reference/doom-1700000
+cat work/reference/doom-1700000/disk.status.json
 
 python3 tb/export_trace_prefix.py \
-  --source-dir work/reference/doom-1501890 \
-  --retirements 1436869 \
-  --output-dir work/replay/doom-1436869/work
+  --source-dir work/reference/doom-1700000 \
+  --retirements 1501869 \
+  --output-dir work/replay/doom-1501869/work
 ```
 
 The exporter writes `disk.trace`, `disk.mem`, `disk.hex`, `vga.hex` when
 present, and `disk.prefix.json` under the separate replay directory. The
-expected baseline header is `1436869 1d957 83`, with 1,393,555 ordered
+expected baseline header is `1501869 22c71 60`, with 1,611,637 ordered
 memory transfers. With the default disk checkpoint in `work/`,
 compare the four files before replay.
 
 ```sh
 for suffix in trace mem hex; do
-  cmp "work/disk.$suffix" "work/replay/doom-1436869/work/disk.$suffix"
+  cmp "work/disk.$suffix" "work/replay/doom-1501869/work/disk.$suffix"
 done
-cmp work/vga.hex work/replay/doom-1436869/work/vga.hex
+cmp work/vga.hex work/replay/doom-1501869/work/vga.hex
 ```
 
 The scalar bench reads fixtures relative to its working directory.
@@ -231,7 +241,7 @@ to preserve the original files. Set `P5_DISK` to an absolute path.
 ```sh
 env -u P5_DISK ./scripts/run_scalar.sh
 bench="$PWD/work/scalar/Vtb_scalar"
-(cd work/replay/doom-1436869 && "$bench" +vga "+disk=$P5_DISK")
+(cd work/replay/doom-1501869 && "$bench" +vga "+disk=$P5_DISK")
 ```
 
 Any non-default prefix is still a valid bench-format fixture, but the scalar

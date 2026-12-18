@@ -182,6 +182,8 @@ class AuditAtaReplayTests(unittest.TestCase):
 
     def test_reset_aborts_an_incomplete_command_and_resets_task_file(self):
         archive = ArchiveBuilder()
+        archive.out(0x1f1, 7)
+        archive.taskfile(count=3, sector=5, cylinder=9, head=0xa2)
         archive.out(0x1f7, 0xec)
         archive.out(0x3f6, 4)
         archive.out(0x3f6, 0)
@@ -193,7 +195,18 @@ class AuditAtaReplayTests(unittest.TestCase):
         self.assertEqual(result["commands_aborted_by_reset"][0]["status"],
                          "aborted_by_reset")
         self.assertEqual(result["incomplete_commands_at_cutoff"][0]["command_index"], 1)
-        self.assertEqual(result["commands"][1]["task_file"], [0, 0, 1, 1, 0, 0, 0, 0])
+        self.assertEqual(result["commands"][1]["task_file"], [0, 7, 1, 1, 0, 0, 0xa2, 0])
+
+    def test_bios_identify_with_lba_bit(self):
+        archive = ArchiveBuilder()
+        archive.out(0x1f6, 0xe0)
+        archive.out(0x1f7, 0xec)
+        archive.rep_words(256)
+        with tempfile.TemporaryDirectory() as directory:
+            archive.write(directory)
+            result = analyze_archive(directory, len(archive.rows))
+        self.assertEqual(result["identify_commands"], 1)
+        self.assertEqual(result["observed_pio_word_evidence"], 256)
 
     def test_invalid_commands_geometry_and_transfer_overrun_are_rejected(self):
         cases = []
@@ -206,6 +219,13 @@ class AuditAtaReplayTests(unittest.TestCase):
         wrong_drive = ArchiveBuilder()
         wrong_drive.read_command(count=1, sector=1, head=0x10)
         cases.append((wrong_drive, "unsupported ATA drive selection"))
+        lba = ArchiveBuilder()
+        lba.read_command(count=1, sector=1, head=0xe0)
+        cases.append((lba, "unsupported ATA drive selection"))
+        slave = ArchiveBuilder()
+        slave.out(0x1f6, 0xf0)
+        slave.out(0x1f7, 0xec)
+        cases.append((slave, "unsupported ATA drive selection"))
         overrun = ArchiveBuilder()
         overrun.out(0x1f7, 0xec)
         overrun.rep_words(257)

@@ -1,7 +1,7 @@
-"""Independent 83 /0 fixtures for 16-bit CPL0, with paging disabled.
+"""Independent ADD, SUB and DEC fixtures for 16-bit CPL0, with paging disabled.
 
 Intel 241430-004 ch. 11 specifies segment limits. Chapter 25 specifies
-the signed immediate, ADD/CMP flags and unsigned JA condition. The
+the signed immediate, ADD/SUB/DEC/CMP flags and unsigned JA condition. The
 explicit bus and PC vectors and the integer model are checked by Unicorn.
 https://www.ardent-tool.com/CPU/docs/Intel/Pentium/241430-004.pdf
 """
@@ -20,7 +20,7 @@ CS, SS, DS = 0x18, 0x10, 0x08
 CODE_BASE, SS_BASE, DS_BASE = 0x1A2C0, 0x15F30, 0x7000
 START, GDT, DS_LIMIT = 0x1D957, 0x600, 0x1200
 DATA = 0x17456
-CASES = ("below", "equal", "above", "arithmetic", "ds_limit", "ss_limit",
+CASES = ("below", "equal", "above", "arithmetic", "register_sub", "decrement", "dec_ds_limit", "dec_ss_limit", "ds_limit", "ss_limit",
          "adc_memory", "imm16_memory")
 
 
@@ -85,6 +85,30 @@ def generate(case):
             regions[0x1D963] = bytes.fromhex("b9 22 22 cc")
             emit("b9 11 11", register=(1, 0x1111))
         terminal = "cc"
+    elif case == "decrement":
+        # FF 4E E2 at 0018:374F decrements [BP-1Eh] from 0 to FFFFh.
+        # Set CF independently of the subtraction borrow in both directions.
+        for encoding, address, initial, carry in (
+                ("ff 4e e2", SS_BASE + 0x1520, 0, 0),
+                ("ff 0e ff 11", DS_BASE + DS_LIMIT - 1, 0x8000, 1),
+                ("ff 0f", DS_BASE + 0x100, 1, 1)):
+            regions[address] = pack("<H", initial)
+            # CMP AX,AX or CMP AX,BX seeds a known carry and flags.
+            rhs = 0x100 if carry else ax
+            _, seed = word_arithmetic(ax, rhs, True)
+            emit("39 d8" if carry else "39 c0", flags=seed)
+            result, flags = word_arithmetic(initial, 1, True)
+            emit(encoding, accesses=((0, address, initial), (1, address, result)),
+                 flags=(flags & ~1) | carry)
+        terminal = "cc"
+    elif case == "register_sub":
+        # DOS/16M at 0070:3F82 uses SUB CX,1 with CX=0070h.
+        # The initial carry is set, so SBB would give a different result.
+        for initial, imm in ((0x70, 1), (0, 1), (0x8000, 1), (0x7fff, -1), (0xff80, -128)):
+            emit((b"\xb9" + pack("<H", initial)).hex(), register=(1, initial))
+            result, flags = word_arithmetic(initial, imm & 0xffff, True)
+            emit(f"83 e9 {imm & 0xff:02x}", flags=flags, register=(1, result))
+        terminal = "cc"
     elif case == "arithmetic":
         add("83 06 30 00 7f", DS_BASE + 0x0030, 0x7F81, 127)  # Direct, signed overflow.
         add("83 40 fe 80", DS_BASE + 0x012E, 0x8000, -128)     # BX+SI-2, negative overflow.
@@ -98,6 +122,8 @@ def generate(case):
         terminal = "cc"
     else:
         terminal = {
+            "dec_ds_limit": "ff 0e 00 12",
+            "dec_ss_limit": "ff 8e c1 ea",
             "ds_limit": "83 06 00 12 ff",     # Word starts at the inclusive DS limit.
             "ss_limit": "83 82 91 ea 01",     # BP+SI+EA91h = FFFFh.
             "adc_memory": "83 56 e8 08",
@@ -141,7 +167,8 @@ def generate(case):
         uc.emu_start((CS << 4) + step.pc - CODE_BASE, 0, count=1)
         expected_flags = old_flags if step.arithmetic_flags is None else (
             (old_flags & ~FLAGS) | step.arithmetic_flags)
-        assert uc.reg_read(x.UC_X86_REG_EFLAGS) & 0xFFFF == expected_flags
+        actual_flags = uc.reg_read(x.UC_X86_REG_EFLAGS) & 0xFFFF
+        assert actual_flags == expected_flags, (case, hex(step.pc), hex(expected_flags), hex(actual_flags))
         assert [uc.reg_read(reg) for reg in REGS] == expected_regs
         assert CODE_BASE + uc.reg_read(x.UC_X86_REG_IP) == step.next_pc
         assert tuple(accesses) == step.accesses, (hex(step.pc), accesses)
