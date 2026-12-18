@@ -60,3 +60,5 @@ tape reader) and memory/register readout. Waveform capture runs in
 batch mode: build with `--trace` and inspect `build/tb_sim8_01.vcd`
 with Surfer. Interactive waveform serving is not part of the current
 frontend.
+
+![SIM8-01 web frontend](assets/screenshot.png)
