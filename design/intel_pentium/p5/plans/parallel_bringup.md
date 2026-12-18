@@ -1,12 +1,12 @@
 # P5 parallel bring-up for issue #414
 
-## Batch 6
+## Batch 7
 
-All four assignments (#471 through #474) are integrated. The
-[verified replay](../report/final_report.md#pc-dos-disk-path) now stops
-at 0018:3697 after 1,436,869 retirements and 1,393,555 transfers.
-The original assignments below use the adad31b baseline. Gameplay
-remains unverified.
+Start four independent sessions at the commit introducing this plan.
+With two slots, prioritize Sol 1 and Luna 2. The [8506bc3 checkpoint](../report/final_report.md#pc-dos-disk-path)
+matches 1,436,869 retirements and 1,393,555 transfers. DOS launches Doom.
+The ADD below is the confirmed stop. Later rows come from the reference
+archive and still need RTL replay. Gameplay remains unverified.
 
 ### Shared instructions
 
@@ -25,108 +25,132 @@ push your branch and open a PR targeting design/pentium-p5 referencing
 Do not merge. If you find an unrelated bug, include a minimal reproducer
 in your report. Do not weaken any checks or special-case guest addresses.
 
-Only Luna 2 may edit tb/oracle.py. Only Sol 1 and Sol 2 may edit
-src/p5_scalar.sv. Keep their changes local to the specified operations,
-without reformatting shared expressions. Leave src/p5_decode.sv unchanged
-unless Sol 1 demonstrates a prefixed store decoder bug. Report any
-other decoder findings to Astra with a minimal case.
+Only Sol 1 and Sol 2 may edit src/p5_scalar.sv. Keep their changes
+local to the assigned operations. Avoid reformatting shared expressions.
+Leave src/p5_decode.sv, src/p5_ea16.sv, tb/oracle.py, the ATA models and
+the replay tools unchanged. Report any defects there with a reproducer.
+Use the existing 16-bit CPL 0 subset with paging disabled.
 
-### Sol 1 — Protected ES immediate stores
+### Sol 1 — Protected ADD with a signed immediate
 
-Branch sol/p5-es-immediate-store. Own the ES store datapath, ES bounds
-and admission near es_ax_store in src/p5_scalar.sv, plus new
-tb/*protected_es_store* files. Reproduce the confirmed unsupported
-instruction at index 1423349, 0018:35F0 (physical 1D8B0h). Bytes
-26 C6 07 01 mean MOV byte ptr ES:[BX],01h. ES=0050h and BX=0010h.
-The reference writes one byte at 104020h and advances to 0018:35F4.
+Branch sol/p5-add-imm8-memory. Own unprefixed 83 /0 memory arithmetic
+in src/p5_scalar.sv and new tb/*protected_add_imm8* files. Put admission
+by the existing 83 /5 memory term. Reproduce the current stop before
+changing RTL. Use SS base 15F30h, BP=153Eh, AX=00A8h and distinct DS.
 
-Build a standalone 16-bit CPL0 synthetic fixture with paging disabled,
-distinct nonzero DS, SS and ES bases and an ES base above 1 MiB.
-Inspect es_imm, prefixed_imm, mode_stop, es_stop and mem_word. Reuse
-existing logic for 26 C6 /0 and the corresponding 26 C7 /0 memory form.
-Verify displacement and immediate extraction, including direct disp16,
-negative disp8, BP with ES override, offset wrap and a seven-byte
-word packet. Check a byte at the limit, the last legal word and an
-over-limit word. Reject unsupported encodings without side effects.
-Stall the store and check stable address, width and data, no operand
-read, exactly one accepted write, preserved flags and registers, and
-one retirement. Test real-mode behavior too. Run the protected MOVSW
-and word RMW suites. Leave TEST and flag logic to Sol 2.
+| Index | Physical PC | Bytes | Reference behavior |
+|---|---|---|---|
+| 1436869 | 1D957h | 83 46 E8 08 | ADD word ptr [BP-18h],08h reads 0080h at 17456h and writes 0088h |
+| 1436870 | 1D95Bh | 39 46 E8 | CMP [BP-18h],AX rereads 0088h and sets CF |
+| 1436871 | 1D95Eh | 77 03 | JA falls through to 1D960h |
+| 1436872 | 1D960h | E9 A0 FD | JMP reaches 1D703h |
 
-### Sol 2 — Protected immediate TEST and conditional branches
+Reuse the paired arithmetic path. Audit mode_stop, add_write, operand
+selection, sign extension and DS/SS bounds. Exercise direct disp16,
+BP and non-BP forms, negative disp8, imm8 values 7Fh, 80h and FFh,
+carry, negative additions, signed overflow, zero,
+parity, AF and SF. Compare every defined flag with an independent model.
+Vary AX to test above, equal and below comparisons. Check the last legal word and
+a crossing word. Stall reads and writes independently, check stable
+requests, one accepted pair, no early retirement or state change, and
+no transfer on a bounds stop. Preserve register, ADC, SUB, CMP and
+prefixed behavior. Run the word RMW, SS CMP and immediate TEST suites.
 
-Branch sol/p5-protected-test-imm. Own unprefixed F6/F7 /0 execution,
-flags and admission near the start of mode_stop in src/p5_scalar.sv
-and new tb/*protected_test_imm* files. Start directly at the TEST in
-your synthetic fixture, bypassing any dependency on Sol 1’s store.
+### Sol 2 — Protected LEA and DOS stack arguments
 
-At reference index 1423350, 0018:35F4 (physical 1D8B4h), F6 06 EB 11 40
-tests byte ptr [11EBh] against 40h. DS=0020h. The byte at 1711Bh is
-05h. ZF becomes one and 74 10 jumps to 0018:360Bh (physical 1D8CBh).
-At index 1423370, physical 1D8EFh, F7 C6 0F 00 tests SI=5E3Fh
-against 000Fh. ZF clears and 74 01 falls through to 1D8F5h.
+Branch sol/p5-protected-lea. Own only LEA admission and execution in
+src/p5_scalar.sv and new tb/*protected_lea* files. Put any admission
+term near 8C at the end of mode_stop. The decoder and offset calculation
+already exist. Establish baseline behavior independently of Sol 1.
 
-Establish baseline behavior first. Fix missing protected support for
-these byte-memory and word-register families. If already supported,
-deliver the regression and evidence. Check both branch outcomes, parity,
-sign, zero, cleared CF/OF, preserved unrelated flags and unchanged inputs.
-Mask undefined AF. Exercise high and low byte values, signed displacements,
-DS and BP-based SS addressing with distinct bases and bounds, and
-different registers. Check exactly one stalled operand read for memory,
-none for register, no writes and precise unsupported stops. Keep other
-F6/F7 group operations unchanged. Run protected SS CMP and word RMW
-regressions. Leave ES operations to Sol 1.
+Start the synthetic fixture at reference index 1501846, 0018:1A97
+(physical 1BD57h). BP=14EAh, SP=14D2h, SS base=15F30h. Execute
+8D 46 EA 50 8D 46 F2 50 50. The LEAs set AX to 14D4h then 14DCh.
+The three PUSH AX writes are 14D4h at 17400h, 14DCh at 173FEh and
+14DCh at 173FCh. SP finishes at 14CCh. Stop before the CALL at 1BD60h.
 
-### Luna 1 — Immediate packet proofs
+Implement missing protected 8D /r memory-address forms. Verify that
+LEA returns the wrapped offset without adding segment bases, checking
+data limits or issuing a data request. Exercise all 16-bit addressing
+combinations, direct disp16, signed disp8, wrap, source/destination
+aliasing, preserved upper register halves and flags. Check that mod=11
+stays rejected. Stall each PUSH, checking ordered writes and precise SP.
+Preserve real-mode behavior. If already supported, deliver the regression
+and report the evidence. Run the memory PUSH and word RMW suites.
 
-Branch luna/p5-immediate-packets. Own new formal/p5_imm_packet* files
-and scripts/run_imm_packet_formal.sh only. Use the #470 proof as a
-pattern for standalone Yosys checks against production p5_decode.
-Cover memory 26 C6 /0 and 26 C7 /0 and unprefixed F6 /0 and F7 /0
-TEST in memory and register modes. Derive expected lengths, PC,
-displacement and little-endian immediate positions independently.
-Quantify over legal r/m forms, displacements and immediates. Check
-contiguous and gapped input, byte acceptance, stable output under
-backpressure and exactly one required completion per legal packet
-under a documented bounded schedule. Include illegal C6/C7 extensions
-without treating other valid F6/F7 group functions as invalid TESTs.
+### Luna 1 — Bounded decoder and offset proofs
 
-Require reachable witnesses for 26 C6 07 01, F6 06 EB 11 40,
-F7 C6 0F 00, a negative disp8 and a seven-byte prefixed C7 packet.
-Show sensitivity to a dropped packet and a wrong immediate length
-using temporary decoder copies. Document assumptions and proof limits.
-If a production defect appears, send the smallest counterexample and
-keep the failing check reproducible without modifying shared RTL.
+Branch luna/p5-add-lea-proof. Own new formal/p5_add_lea* files and
+scripts/run_add_lea_formal.sh only. Build a standalone Yosys harness
+using production p5_decode and p5_ea16. Follow #470 and #474. Independently
+model the 16-bit ModR/M encoding for unprefixed 83 /0 and 8D /r.
 
-### Luna 2 — Capture instruction bytes during reference recording
+Quantify over memory modes, r/m, displacements, immediate values and LEA
+destinations. Check PC, length, byte order, immediate position after the
+displacement, BP default SS versus direct DS and offset wrap. Include
+register ADD and rejected register LEA. Exercise continuous and gapped
+input plus backpressure. Require exactly one completion by a documented
+deadline, stable stalled output and no early packet. Separate decoder
+and address-unit guarantees from scalar execution, flags and bus behavior.
 
-Branch luna/p5-archive-window. Own optional reference recording and
-window handling in tb/oracle.py, new tb/test_archive_window.py and
-tb/README_archive_window.md. Today --record-reference and a bounded
-instruction window require separate guest runs. Allow --record-reference
-with --window-start N --window-count K in one pass. Keep --explore
-separate. Preserve default behavior, archive formats and existing callers.
+Require witnesses for 83 46 E8 08, 8D 46 EA, 8D 46 F2, direct disp16,
+negative imm8 and wrap. Show counterexamples for a dropped packet and
+wrong displacement or length in temporary copies. Document assumptions,
+bounds, proof commands and coverage. If a production defect appears,
+report a minimal counterexample without changing production RTL.
 
-Write the existing disk.window.jsonl format for the requested interval
-of retired rows, with pre-execution bytes, register snapshots and ordered
-accesses. Preserve grouped REP and interrupt ownership. Leave archive
-termination unchanged when the requested window ends. Handle early
-stops, empty intersections, invalid arguments and stale files explicitly.
-Keep memory bounded. Check byte-for-byte equality of the archive with
-and without this option and window equivalence to --explore on synthetic
-fixtures. Prove compatibility with diagnose_replay.py --window-jsonl.
-Run existing oracle window, trace replay, diagnostic and confirmation
-tests. Document a real command using budget 1501890, start 1423349
-and count 32. Do not edit the default checkpoint or require guest media.
+### Luna 2 — Derive ATA totals from replay archives
 
-### Integration results
+Branch luna/p5-ata-replay-audit. Own new tb/audit_ata_replay.py,
+tb/test_audit_ata_replay.py and tb/README_ata_replay.md. Batch 6
+found stale final ATA totals only after an expensive exact replay.
+Build a standalone streaming Python CLI to predict the totals for an
+N-retirement prefix before rebuilding the bench. Accept an archive
+directory and a zero-based exclusive retirement count. Emit concise
+text and machine-readable JSON. No disk image or ROM should be needed.
 
-The standalone suites, decoder proofs, firmware and exact disk replay
-passed. Integration fixed Group 3 packet overfetch and allowed supported
-DS/ES loads of writable data at nonzero DPL. The next unsupported
-operation is `83 46 E8 08` (ADD word ptr [BP-18h],08h).
+Read tb/ata.svh, tb/ata.py, tb/oracle.py and tb/tb_scalar.sv. Decode
+task-file OUT events in order, including resets, IDENTIFY and CHS
+reads. Report command index, CHS, sector count, requested blocks,
+expected PIO words and any incomplete command at the cutoff. Separate
+requested totals from observed transfers. REP INSW is grouped and its
+port events can be absent. Use ordered memory evidence where reliable,
+and label uncertainty explicitly. Never count arbitrary RAM writes
+as disk data. Validate malformed input, unexpected commands, geometry,
+premature EOF and prefix boundaries. Preserve strict bench assertions.
+
+Test with synthetic traces including one IDENTIFY, multiple reads,
+a track crossing, partial transfer and cutoff immediately before and
+after a command. Document commands for Astra to compare these reference
+prefixes. The last row gives requested totals from task-file writes.
+
+| Retirements | CHS reads | Blocks including IDENTIFY | Expected PIO words |
+|---|---:|---:|---:|
+| 1423349 | 43 | 431 | 110336 |
+| 1436869 | 45 | 463 | 118528 |
+| 1501890 | 54 | 607 | 155392 |
+
+The first two new reads occur at 1425539 and 1432248, each for 16
+sectors at CHS 50/3/3 and 51/0/2 respectively. Treat these values as
+validation examples. Derive all output from input. Run existing ATA,
+trace replay and confirmation tests. Do not auto-edit expected counts.
+
+### Astra integration
+
+Integrate Sol 1 then Sol 2, review the scalar diff and run both new
+suites plus protected and firmware regressions. Run Luna 1’s proofs.
+Compare Luna 2’s output with the known prefixes and the next candidate.
+Use the long archive, a matching instruction window and strict exact
+replay before advancing the checkpoint. Verify repeated PCs by index.
+Keep a failed prefix with extra memory requests distinct from a pass.
+Extend the reference archive if execution reaches its end.
 
 ## Completed
+
+- Batch 6 integrated TEST regressions (#471), ES stores (#472), archive
+  windows (#473) and immediate proofs (#474). Integration fixed Group 3
+  overfetch and data descriptor privilege checks.
+  [Original assignments](https://github.com/hevangel/ai_hw_engineer/blob/6928c79900741edd027425c104b6f28d89b12126/design/intel_pentium/p5/plans/parallel_bringup.md).
 
 - Batch 5 integrated word ADD/SUB (#467), single MOVSW (#468),
   replay confirmation (#469) and decode/address proofs (#470).
