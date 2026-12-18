@@ -1,0 +1,180 @@
+:root {
+  --panel: #1b1b1a;
+  --panel-edge: #3a3a37;
+  --metal: #6d6a60;
+  --silk: #e8e2cf;
+  --red: #ff3826;
+  --red-dim: #3a0d08;
+  --amber: #ffb000;
+  --switch: #d8d2c0;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: #111110 radial-gradient(circle at 50% -10%, #2b2a27, #111110 60%);
+  color: var(--silk);
+  font-family: "Lucida Console", "Courier New", monospace;
+  font-size: 14px;
+}
+
+.masthead {
+  display: flex;
+  align-items: baseline;
+  gap: 1.2rem;
+  flex-wrap: wrap;
+  padding: 1.2rem 1.5rem 0.8rem;
+  border-bottom: 1px solid #33322e;
+}
+.brand {
+  font-size: 2.4rem;
+  letter-spacing: 0.18em;
+  color: var(--amber);
+  text-shadow: 0 0 18px rgba(255, 176, 0, 0.35);
+  font-weight: bold;
+}
+.subtitle { letter-spacing: 0.12em; color: var(--silk); }
+.issue { color: #8d8879; letter-spacing: 0.08em; }
+
+main { padding: 1.2rem; max-width: 1280px; margin: 0 auto; }
+
+.console {
+  background: linear-gradient(180deg, #2a2a27, var(--panel) 45%, #141413);
+  border: 2px solid var(--panel-edge);
+  border-radius: 10px;
+  box-shadow: 0 18px 40px rgba(0,0,0,0.55), inset 0 1px 0 #4a4943;
+  padding: 1.2rem;
+}
+
+.readout {
+  background: #120302;
+  border: 2px solid #4a1510;
+  border-radius: 6px;
+  padding: 0.9rem 1rem;
+  box-shadow: inset 0 0 24px rgba(255,56,38,0.12);
+}
+.led-row { display: flex; align-items: center; gap: 1rem; margin: 0.25rem 0; }
+.row-label {
+  width: 12rem;
+  color: #d98c80;
+  letter-spacing: 0.12em;
+  font-size: 0.78rem;
+}
+.leds { display: flex; gap: 0.45rem; }
+.led {
+  width: 26px; height: 26px;
+  border-radius: 50%;
+  background: var(--red-dim);
+  border: 1px solid #5c1a13;
+  box-shadow: inset 0 2px 3px rgba(0,0,0,0.8);
+  position: relative;
+}
+.led.on {
+  background: radial-gradient(circle at 35% 30%, #ffb0a5, var(--red) 45%, #b0190c);
+  box-shadow: 0 0 10px rgba(255,56,38,0.9), inset 0 1px 2px #fff2ef;
+}
+.led span {
+  position: absolute; bottom: -15px; left: 50%; transform: translateX(-50%);
+  font-size: 0.55rem; color: #7c4a43;
+}
+.power { margin-top: 0.8rem; display: flex; align-items: center; gap: 0.6rem; color: #d98c80; letter-spacing: 0.12em; font-size: 0.78rem; }
+.power-led {
+  width: 18px; height: 18px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ffe1a8, var(--amber) 50%, #a05f00);
+  box-shadow: 0 0 10px rgba(255,176,0,0.8);
+}
+
+.switch-register { margin-top: 1.3rem; }
+.section-title {
+  color: #a9a390; letter-spacing: 0.18em; font-size: 0.72rem; margin-bottom: 0.55rem;
+}
+.switches { display: flex; gap: 0.65rem; flex-wrap: wrap; }
+.switch-bit { display: flex; flex-direction: column; align-items: center; gap: 0.3rem; color: #8f8978; font-size: 0.65rem; }
+.switch-bit input { display: none; }
+.switch-bit label {
+  width: 30px; height: 46px; background: #0d0d0c; border: 1px solid #44443f;
+  border-radius: 4px; position: relative; cursor: pointer;
+  box-shadow: inset 0 2px 4px #000;
+}
+.switch-bit label::after {
+  content: ""; position: absolute; left: 3px; right: 3px; height: 18px;
+  background: linear-gradient(180deg, #f2ecda, #b8b2a0); border-radius: 2px;
+  bottom: 3px; transition: bottom 0.08s;
+  box-shadow: 0 2px 2px rgba(0,0,0,0.7);
+}
+.switch-bit input:checked + label::after { bottom: 24px; }
+.switch-bit input:checked + label { border-color: #8d8879; }
+.sr-value { margin-top: 0.6rem; color: #a9a390; letter-spacing: 0.08em; }
+.sr-value strong { color: var(--amber); }
+
+.controls { display: flex; gap: 1.6rem; flex-wrap: wrap; margin-top: 1.4rem; }
+.control-group { min-width: 190px; }
+.toggle {
+  display: flex; align-items: center; gap: 0.55rem; margin: 0.45rem 0;
+  color: #cfc9b7; cursor: pointer; letter-spacing: 0.04em;
+}
+.toggle input { display: none; }
+.toggle span {
+  width: 38px; height: 18px; border-radius: 9px; background: #0d0d0c;
+  border: 1px solid #44443f; position: relative; display: inline-block;
+}
+.toggle span::after {
+  content: ""; position: absolute; width: 14px; height: 14px; border-radius: 50%;
+  background: #b8b2a0; top: 1px; left: 2px; transition: left 0.1s;
+}
+.toggle input:checked + span::after { left: 20px; background: var(--amber); }
+
+.panel-btn {
+  display: block; width: 100%; margin: 0.35rem 0; padding: 0.55rem 0.6rem;
+  background: linear-gradient(180deg, #3b3b36, #242421);
+  color: var(--silk); border: 1px solid #55544d; border-radius: 4px;
+  font-family: inherit; letter-spacing: 0.06em; cursor: pointer; text-align: left;
+}
+.panel-btn small { display: block; color: #8f8978; font-size: 0.6rem; letter-spacing: 0.08em; }
+.panel-btn:hover { border-color: var(--amber); }
+.panel-btn:active { transform: translateY(1px); }
+.panel-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.panel-btn.active { border-color: var(--amber); box-shadow: 0 0 8px rgba(255,176,0,0.25); }
+
+.statusline {
+  margin-top: 1.3rem; padding-top: 0.8rem; border-top: 1px solid #33322e;
+  display: flex; gap: 1.2rem; flex-wrap: wrap; color: #8f8978; letter-spacing: 0.05em;
+}
+.statusline strong { color: var(--amber); }
+.status { color: var(--red); letter-spacing: 0.14em; }
+
+.workbench {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 1rem; margin-top: 1.2rem;
+}
+.card {
+  background: #1b1b1a; border: 1px solid #33322e; border-radius: 8px;
+  padding: 1rem; box-shadow: inset 0 1px 0 #2c2b28;
+}
+.card h2 {
+  margin: 0 0 0.8rem; font-size: 0.8rem; letter-spacing: 0.16em;
+  color: #a9a390; font-weight: normal;
+}
+label { display: flex; gap: 0.5rem; align-items: center; margin: 0.35rem 0; color: #cfc9b7; }
+label.inline { justify-content: flex-start; }
+input[type="text"], textarea, select {
+  background: #0e0e0d; color: var(--silk); border: 1px solid #44443f;
+  border-radius: 3px; padding: 0.3rem 0.4rem; font-family: inherit;
+}
+textarea { width: 100%; resize: vertical; margin: 0.4rem 0; }
+button {
+  background: #2c2c28; color: var(--silk); border: 1px solid #55544d;
+  border-radius: 3px; padding: 0.4rem 0.7rem; font-family: inherit;
+  letter-spacing: 0.06em; cursor: pointer;
+}
+button:hover { border-color: var(--amber); }
+button.secondary { color: #a9a390; }
+.row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+.hint { color: #777266; font-size: 0.72rem; line-height: 1.5; }
+.hint code { color: #a9a390; }
+.mem-dump, .log {
+  background: #0e0e0d; border: 1px solid #33322e; border-radius: 3px;
+  padding: 0.6rem; color: #b9d8b0; min-height: 5rem; max-height: 16rem;
+  overflow: auto; font-size: 0.75rem; line-height: 1.45; white-space: pre;
+}
