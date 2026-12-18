@@ -8,6 +8,7 @@ The following checks passed locally with Yosys 0.52 and Verilator 5.048.
 | `run_formal.sh` | Code-read controller, decoder, INT and direct far CALL frame sequencing, Yosys SAT, 10 steps, no counterexample to the [bounded properties](../plans/formal_plan.md) |
 | `run_word_ea_formal.sh` | [16-step ADD/SUB proof](../formal/p5_word_ea_proof.md) passed for all ModR/M bytes. All 64 addressing examples and five directed cases were reachable. Both deliberate addressing faults produced counterexamples. |
 | `run_imm_packet_formal.sh` | [Immediate packet proofs](../formal/p5_imm_packet_proof.md) passed with 10 profiles, 9 coverage cases and 2 rejected mutations. |
+| `run_add_lea_formal.sh` | [ADD and LEA proofs](../formal/p5_add_lea_proof.md) from #478 passed at 22 steps. All ten witnesses were reachable and both deliberate faults were detected. |
 | `run_sim.sh` | Verilator lint clean, [32 combinations](../plans/testplan.md) passed, including consecutive transfers and waits. Partial fill abort and uncached retry passed. |
 | `tb_fetch` via `run_sim.sh` | Passed reset vector, stalled byte output, crossing quadwords and sets, LRU conflicts, fill suppression, redirects and reset invalidation |
 | `run_synth.sh` | Bus controller synthesized to 368 generic cells without ABC. Integrated fetch passed coarse synthesis with four memory cells for tags and data. Scalar integration also passed coarse synthesis. All structural checks reported zero problems. |
