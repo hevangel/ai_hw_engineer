@@ -446,7 +446,7 @@ module p5_scalar (
                        descriptor_read || null_load || lmsw ||
                        op == 8'he9 || code_jump || indirect_jump || op == 8'h0b ||
                        op[7:3] == 5'b10111 || op[7:3] == 5'b01010 || op == 8'h1e ||
-                       op == 8'h61 || near_ret || op == 8'h8c ||
+                       op == 8'h61 || near_ret || op == 8'h8c || op == 8'h8d ||
                        (op == 8'h0f && (operand[7:4] == 8 ||
                         (operand[7:0] == 1 && operand[15:11] == 5'b11100))) ||
                        (op == 8'h80 && src == 7) || single_movsw);
