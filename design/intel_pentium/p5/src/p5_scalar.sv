@@ -139,7 +139,7 @@ module p5_scalar (
     logic [31:0] descriptor_low, descriptor_base, table_address;
     logic protected_load, null_load, lldt, descriptor_read, bad_null;
     logic [15:0] selector, ds_limit;
-    logic stack_ea, ds_access, ds_stop, ss_operand_stop, word_reg_rmw;
+    logic stack_ea, ds_access, ds_stop, ss_operand_stop, word_reg_rmw, mem_add_imm8;
     logic [16:0] ds_last;
     logic lods;
     logic [15:0] ds_offset;
@@ -147,7 +147,7 @@ module p5_scalar (
     assign ds_offset = address32 ? offset32[15:0] : lods ? gpr[111:96] :
                        (direct_load || direct_store) ? operand[15:0] : offset;
     assign ds_access = address32 ? modrm32[2:0] != 5 : direct_load || direct_store || lods ||
-                       (!stack_ea && modrm[7:6] != 3 && (word_reg_rmw || add_mem || op == 8'h87 || memory_mov || cmp_mem || imm_store || test_mem ||
+                       (!stack_ea && modrm[7:6] != 3 && (word_reg_rmw || mem_add_imm8 || add_mem || op == 8'h87 || memory_mov || cmp_mem || imm_store || test_mem ||
                         indirect_jump || far_pointer || data_pointer || memory_pop || (op == 8'hff && src == 6) || op == 8'h0b || op == 8'h80));
     assign ds_last = {1'b0,ds_offset} +
                      ((far_pointer || data_pointer || mem_dword) ? 17'd3 : mem_word ? 17'd1 : 17'd0);
@@ -155,7 +155,7 @@ module p5_scalar (
     // Intel 241430-004 ADD, SUB, CMP and MOV: both bytes must fit the supported SS limit.
     assign ss_operand_stop = cr0[0] && offset == 16'hffff &&
                              (ss_cmp_imm || ss_word_load || (stack_ea && modrm[7:6] != 3 &&
-                              (word_reg_rmw || (op == 8'h81 && src == 7) || (op == 8'h83 && src == 5))));
+                              (word_reg_rmw || mem_add_imm8 || (op == 8'h81 && src == 7) || (op == 8'h83 && src == 5))));
     logic [31:0] ds_base, ss_base, es_base, ds_cache, ss_cache, es_cache;
     logic ds_loaded, ss_loaded, es_loaded;
     assign ds_base = ds_loaded ? ds_cache : {12'b0,ds,4'b0};
@@ -417,7 +417,7 @@ module p5_scalar (
                          (op == 8'h83 && src == 0)));
     assign mode_stop = cr0[0] && !(op == 8'h87 || es_exchange || (op == 8'hf7 && operand[7:3] == 5'b11000) ||
                        op == 8'hfb || op == 8'h0e || (es_read && add_write && !es_add_imm) ||
-                       (op == 8'h81 && src == 7) || (op == 8'h83 && src == 5 && modrm[7:6] != 3) ||
+                       (op == 8'h81 && src == 7) || mem_add_imm8 || (op == 8'h83 && src == 5 && modrm[7:6] != 3) ||
                        (es_read && operand[7:0] == 8'hf6 && segment_test) || negate || (op == 8'h83 && operand[7:3] == 5'b11010) ||
                        op == 8'h9c || op == 8'h9d || op == 8'he2 ||
                        word_reg_rmw || op == 8'h03 || op == 8'h13 || op == 8'h39 || op == 8'h2b || op == 8'h1b || sib_load || ss_movsd || wide_pop ||
@@ -630,10 +630,11 @@ module p5_scalar (
     assign sub_word_write = dec_write || (op == 8'h83 && src == 5 && modrm[7:6] != 3) ||
                             (op == 8'h29 && modrm[7:6] != 3) ||
                             (code_load && operand[7:0] == 8'h29);
+    assign mem_add_imm8 = op == 8'h83 && src == 0 && modrm[7:6] != 3;
     assign es_adc = es_read && ((operand[7:0] == 8'h83 && src == 2) || operand[7:0] == 8'h11);
     assign es_add_imm = es_read && operand[7:0] == 8'h83 && (src == 0 || src == 2);
-    assign add_write = es_add_imm || es_adc || ((op == 8'h01 || op == 8'h11 || (op == 8'h81 && src == 0) ||
-                         (op == 8'h83 && (src == 0 || src == 2))) && modrm[7:6] != 3) || ((code_load || es_read || ss_read) && operand[7:0] == 8'h01);
+    assign add_write = es_add_imm || es_adc || mem_add_imm8 || ((op == 8'h01 || op == 8'h11 || (op == 8'h81 && src == 0) ||
+                         (op == 8'h83 && src == 2)) && modrm[7:6] != 3) || ((code_load || es_read || ss_read) && operand[7:0] == 8'h01);
     assign sub_write = op == 8'h28 && modrm[7:6] != 3;
     assign byte_mem = (op == 8'h38 || op == 8'h2a || op == 8'h28) && modrm[7:6] != 3;
     assign ss_read = op == 8'h36;
