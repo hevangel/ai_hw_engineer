@@ -93,6 +93,7 @@ int main(int argc, char **argv) {
             << ",\"memoryWrite\":" << (lamp_mw ? "true" : "false")
             << ",\"ioRead\":" << (lamp_ir ? "true" : "false")
             << ",\"ioWrite\":" << (lamp_iw ? "true" : "false")
+            << ",\"memoryBytes\":" << board.memory_bytes
             << ",\"cycles\":" << board.cycle_count
             << ",\"instructions\":" << board.instruction_count
             << ",\"tty\":\"";
