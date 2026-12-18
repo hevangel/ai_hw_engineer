@@ -39,6 +39,11 @@ def command(line):
 
 
 class Handler(SimpleHTTPRequestHandler):
+    # The panel polls every 250 ms; HTTP/1.0 would open and close a socket per
+    # request and exhaust the host's socket buffers. Keep-alive reuses one
+    # connection, and every response here sets Content-Length.
+    protocol_version = "HTTP/1.1"
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(system / "host/web"), **kwargs)
 
