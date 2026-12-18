@@ -7,6 +7,7 @@ The following checks passed locally with Yosys 0.52 and Verilator 5.048.
 |---|---|
 | `run_formal.sh` | Code-read controller, decoder, INT and direct far CALL frame sequencing, Yosys SAT, 10 steps, no counterexample to the [bounded properties](../plans/formal_plan.md) |
 | `run_word_ea_formal.sh` | [16-step ADD/SUB proof](../formal/p5_word_ea_proof.md) passed for all ModR/M bytes. All 64 addressing examples and five directed cases were reachable. Both deliberate addressing faults produced counterexamples. |
+| `run_imm_packet_formal.sh` | [Immediate packet proofs](../formal/p5_imm_packet_proof.md) passed with 10 profiles, 9 coverage cases and 2 rejected mutations. |
 | `run_sim.sh` | Verilator lint clean, [32 combinations](../plans/testplan.md) passed, including consecutive transfers and waits. Partial fill abort and uncached retry passed. |
 | `tb_fetch` via `run_sim.sh` | Passed reset vector, stalled byte output, crossing quadwords and sets, LRU conflicts, fill suppression, redirects and reset invalidation |
 | `run_synth.sh` | Bus controller synthesized to 368 generic cells without ABC. Integrated fetch passed coarse synthesis with four memory cells for tags and data. Scalar integration also passed coarse synthesis. All structural checks reported zero problems. |
@@ -61,7 +62,7 @@ checks return IP against the saved stack word as detailed in the test plan.
 ### PC DOS disk path
 
 The additional cold run with VGA and a read-only 21,411,840-byte
-DOS disk matched 1,423,349 instruction retirements and 1,328,487 data
+DOS disk matched 1,436,869 instruction retirements and 1,393,555 data
 transactions. The local image SHA-256 was
 `5f33e86c4609e0a48179fb3c9273f7843863254dad1aad78c1716b7e6a91d378`.
 
@@ -326,7 +327,9 @@ After the DOS resize call (INT 21h, AH=4Ah), REP MOVSW at physical
 16ABBh copied 6A78h words backward from DS=182Bh to ES=1A2Ch.
 Execution continued in the relocated code. The bench admits the
 additional 512-byte code regions identified in the reference archive.
-The last disk read requested 15 sectors starting at CHS 50/2/5.
+After the 15-sector read at CHS 50/2/5, the extender requested two
+more 16-sector reads at CHS 50/3/3 and 51/0/2. The ATA task-file writes
+in the trace confirmed these counts before the bench totals were updated.
 
 With #467 the RTL executed ADD [BP+6],SI at 0018:3AD8, changing
 0080h to 00B0h at 1741Ch. The following ADD and SUB produced 23B0h
@@ -337,9 +340,9 @@ The [confirmation tool](../tb/README_confirm_replay.md) from #469
 found the first unsupported instruction at index 1423349 in the
 1,501,890-row archive. A second run passed all disk checks on the exact
 prefix, advancing the checkpoint by 447 instructions and 355 transfers.
-The new stop is 0018:35F0 (physical 1D8B0h), before
+The Batch 5 stop was 0018:35F0 (physical 1D8B0h), before
 `MOV byte ptr ES:[BX],01h` (26 C6 07 01). The reference writes 01h
-at 104020h. This write is outside the verified RTL prefix.
+at 104020h. This write was outside the Batch 5 prefix.
 A fresh oracle run matched the exported trace, ordered memory log and
 both ROM hex files byte for byte.
 
@@ -354,6 +357,38 @@ ModR/M 0Fh in a temporary RTL copy and fixed the instruction to
 missing packet. Requiring completion at cycle 12 under the fixed
 input and stall schedule caught the fault. The production decoder
 passed the stronger assertions.
+
+Batch 6 added 19 immediate ES store cases (#472) and six protected
+TEST cases (#471). The existing scalar TEST paths handled both Doom
+branches. The memory TEST read 05h at 1711Bh and took JZ. The word
+TEST of SI against 000Fh fell through.
+
+The [archive window](../tb/README_archive_window.md) from #473 captured
+1,024 instructions starting at index 1423349 while recording 1,501,890
+rows. Both ROM files, the trace and the memory log matched the previous
+archive byte for byte. Joining the window to the replay identified
+`8E 46 08` (MOV ES,[BP+8]) at index 1423407. The first run stopped
+after reading the selector and descriptor, so the exact-prefix checker
+correctly rejected the additional operand read. This intermediate stop
+was never used as a checkpoint.
+
+The descriptor at 100090h was present writable data with DPL 3. For the
+supported CPL 0 and RPL 0 case, DS and ES can load this descriptor.
+The MOVSW regression now exercises nonzero data DPLs, the accessed-bit
+writeback and rejection of a DPL 3 stack.
+
+The [immediate packet proof](../formal/p5_imm_packet_proof.md) from
+#474 exposed overfetch on unimplemented F6/F7 forms. The decoder now
+stops after their ModR/M and displacement bytes without consuming a
+spurious immediate. All ten 22-step proof profiles and nine coverage
+cases passed. Both deliberate decoder faults produced counterexamples.
+
+After these fixes, the exact disk replay advanced by 13,520 retirements
+and 65,068 transfers. The RTL loaded ES=0080h, changed the descriptor
+high dword at 100094h from F210h to F310h and continued past the copy.
+The confirmed stop is 0018:3697 (physical 1D957h) at
+`ADD word ptr [BP-18h],08h` (83 46 E8 08). The reference reads 0080h
+at 17456h and writes 0088h. Those transfers are beyond the RTL prefix.
 
 The standalone SS comparison tests from PR #460 checked 22 retirements
 each and stopped precisely on a word crossing the segment limit and
@@ -397,8 +432,8 @@ Unicorn 2.1.4 returned to segment zero despite a saved F000h segment
 at offset zero. The bounded CALL properties include that SP value.
 The RETF crossing of offset zero remains unverified by Unicorn.
 
-The primary master accepted one IDENTIFY and 43 CHS read commands.
-These delivered 431 blocks including IDENTIFY, or 110,336 PIO words.
+The primary master accepted one IDENTIFY and 45 CHS read commands.
+These delivered 463 blocks including IDENTIFY, or 118,528 PIO words.
 The read-only fixture accepts consecutive sectors across track boundaries.
 Three Python ATA tests cover crossing a cylinder, reading the last sector
 and rejecting invalid coordinates or out-of-range transfers. The disk test

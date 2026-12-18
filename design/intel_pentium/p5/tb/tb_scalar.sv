@@ -278,7 +278,7 @@ module tb_scalar;
                         $fatal(1,"DOS allocation incomplete");
                     if (!memory_reported || !top_read || dpmi_returns != 6)
                         $fatal(1,"extended memory or DPMI checks incomplete");
-                    if (reads != 43 || pio_words != 431*256 || ata_command != 0)
+                    if (reads != 45 || pio_words != 463*256 || ata_command != 0)
                         $fatal(1,"incomplete ATA transfers");
                     if (!allocation_seen || !clear_seen) $fatal(1,"extender checkpoints missing");
                     check_line(6,"DOOM BOOT START",7);

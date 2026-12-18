@@ -293,8 +293,11 @@ module p5_scalar (
                             (lar ? descriptor_high[14:12] != 3'b001 :
                              (descriptor_high[23:16] != 0 && !flat_descriptor) || (!lldt && !staged_selector && !(protected_load && (src == 0 || src == 3)) && descriptor_low[15:0] != 16'hffff) ||
                              (lldt ? descriptor_high[15:8] != 8'h82 :
-                              (protected_load || staged_selector) ? (descriptor_high[15:8] != 8'h93 &&
-                               descriptor_high[15:8] != 8'h92) :
+                              // CPL and RPL are zero. Writable expand-up data permits
+                              // any DPL for DS/ES, while SS still requires DPL zero.
+                              (protected_load || staged_selector) ?
+                               ((descriptor_high[15:8] & 8'h9e) != 8'h92 ||
+                                ((segment_index != 0 && segment_index != 3) && descriptor_high[14:13] != 0)) :
                               (descriptor_high[15:8] & 8'hfd) != 8'h99));
     assign descriptor_base = {descriptor_high[31:24],descriptor_high[7:0],descriptor_low[31:16]};
     // Intel 241430-004 INT (same privilege) and PUSHAD.

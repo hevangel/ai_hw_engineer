@@ -2,12 +2,11 @@
 
 ## Batch 6
 
-Start four separate sessions from the same plan commit. If only two slots
-are available, start Sol 1 and Sol 2. Neither needs the other’s patch.
-At adad31b, the [verified disk replay](../report/final_report.md#pc-dos-disk-path)
-ends after 1,423,349 retirements and 1,328,487 transfers. DOS launched
-Doom. Only the first instruction below has stopped the RTL. Later rows
-describe reference execution. Gameplay remains unverified.
+All four assignments (#471 through #474) are integrated. The
+[verified replay](../report/final_report.md#pc-dos-disk-path) now stops
+at 0018:3697 after 1,436,869 retirements and 1,393,555 transfers.
+The original assignments below use the adad31b baseline. Gameplay
+remains unverified.
 
 ### Shared instructions
 
@@ -120,14 +119,12 @@ Run existing oracle window, trace replay, diagnostic and confirmation
 tests. Document a real command using budget 1501890, start 1423349
 and count 32. Do not edit the default checkpoint or require guest media.
 
-### Astra integration
+### Integration results
 
-Merge Sol 1 and Sol 2 in order, review overlapping admission logic,
-then rerun both directed suites, both formal suites and firmware tests.
-Compare Luna 2’s archive with the existing recording and inspect the
-joined window. Use the [confirmation workflow](../tb/README_confirm_replay.md)
-on the real disk. Advance the checkpoint only after an exact replay
-passes all checks. Keep subsequent reference rows separate from RTL results.
+The standalone suites, decoder proofs, firmware and exact disk replay
+passed. Integration fixed Group 3 packet overfetch and allowed supported
+DS/ES loads of writable data at nonzero DPL. The next unsupported
+operation is `83 46 E8 08` (ADD word ptr [BP-18h],08h).
 
 ## Completed
 

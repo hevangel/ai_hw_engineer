@@ -268,7 +268,12 @@ module p5_decode (
                 else if ((op == 8'hf6 && (operand[7:3] == 5'b11010 || operand[7:3] == 5'b11100 || operand[7:3] == 5'b11110)) ||
                          (op == 8'hf7 && (operand[7:3] == 5'b11101 || operand[7:4] == 4'b1101)))
                     length = 2; // MUL or DIV r8, IMUL, NEG or NOT r16
-                else begin
+                else if (operand[5:3] >= 2) begin
+                    // Group 3 /2 through /7 end after ModR/M and displacement.
+                    // Stop on unimplemented forms without fetching a TEST immediate.
+                    length = length - 3'd2;
+                    known = 0;
+                end else begin
                     known = operand[5:3] == 0;
                     if (op == 8'hf6) length = length - 1'b1;
                 end

@@ -146,7 +146,7 @@ module tb_protected_movsw;
         logic [31:0] stop_pc;
         logic [7:0] stop_op;
         int copies;
-        bit backward, flat_es;
+        bit backward, flat_es, updated_es;
         if (!$value$plusargs("case=%s", scenario)) $fatal(1, "missing case");
         si = 16'h0080;
         di = 16'h11e4;
@@ -155,7 +155,7 @@ module tb_protected_movsw;
         es_limit = 16'hffff;
         copies = 0;
         case (scenario)
-            "doom": begin
+            "doom", "data_dpl", "ss_dpl": begin
                 copies = 4;
                 cx = 0;
                 source = '{32'h100090, 32'h100092, 32'h100094, 32'h100096};
@@ -200,10 +200,10 @@ module tb_protected_movsw;
         want_flags = backward ? 16'h04d7 : 16'h00d7;
         want_ip = ENTRY;
 
-        descriptor(GDT + 8, DS_BASE, ds_limit, 8'h93, 0);
-        descriptor(GDT + 16, 32'h8000, 16'hffff, 8'h93, 0);
+        descriptor(GDT + 8, DS_BASE, ds_limit, scenario == "data_dpl" ? 8'hb3 : 8'h93, 0);
+        descriptor(GDT + 16, 32'h8000, 16'hffff, scenario == "ss_dpl" ? 8'hf3 : 8'h93, 0);
         descriptor(GDT + 24, CODE_BASE, 16'hffff, 8'h9b, 0);
-        descriptor(GDT + 32, ES_BASE, es_limit, 8'h93, flat_es ? 8'h8f : 8'h00);
+        descriptor(GDT + 32, ES_BASE, es_limit, scenario == "data_dpl" ? 8'hf2 : 8'h93, flat_es ? 8'h8f : 8'h00);
         put_word(32'h500, 16'd39);
         put_word(32'h502, GDT[15:0]);
 
@@ -261,10 +261,25 @@ module tb_protected_movsw;
         mem_ready = 1;
         #1;
         while (!(retire && next_pc == START)) begin
-            if (unsupported || (mem_valid && mem_write))
-                $fatal(1, "unexpected stop or write during bootstrap at %h", pc);
+            if (unsupported && scenario == "ss_dpl" && pc == CODE_BASE + 'h3403) begin
+                if (retire || ss != 0 || mem_write) $fatal(1, "accepted nonzero DPL stack");
+                tick();
+                check_stop(CODE_BASE + 'h3403, 8'h8e);
+                $display("PASS protected MOVSW ss_dpl (stack rejected)");
+                $finish;
+            end
+            if (unsupported) $fatal(1, "unexpected stop during bootstrap at %h", pc);
+            if (mem_valid && mem_write) begin
+                if (scenario != "data_dpl" || updated_es || !mem_dword ||
+                    mem_addr != GDT + 36 || mem_out != 32'h0000f301)
+                    $fatal(1, "unexpected descriptor write at %h data=%h", mem_addr, mem_out);
+                updated_es = 1;
+                image[GDT + 37] = 8'hf3;
+            end
             tick();
         end
+        if (scenario == "ss_dpl") $fatal(1, "nonzero DPL stack was loaded");
+        if (scenario == "data_dpl" && !updated_es) $fatal(1, "missing ES accessed write");
         tick();
         mem_ready = 0;
         #1;

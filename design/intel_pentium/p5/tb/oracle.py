@@ -945,7 +945,7 @@ def main(argv=None):
         image = Path(args.disk).read_bytes()
         if len(image) != 41820 * 512 or image[510:512] != b"\x55\xaa":
             sys.exit("Expected a 615/4/17 raw disk with MBR signature")
-        stop = (args.checkpoint if args.explore or args.record_reference else 0x1d8b0)
+        stop = (args.checkpoint if args.explore or args.record_reference else 0x1d957)
         summary = run_fixture(
             bios, "disk", 0, stop, vga, Drive(image),
             instruction_budget=args.budget, output_dir=output_dir,

@@ -52,6 +52,9 @@ suite exercises an INT and IRETD round trip between two ring-zero
 16-bit code segments. The RTL requires pre-accessed code descriptors.
 Run `scripts/run_word_ea_formal.sh` for the standalone
 [16-step proof of word ADD/SUB decoding and addressing](formal/p5_word_ea_proof.md).
+Run `scripts/run_imm_packet_formal.sh` for the [immediate packet
+proofs](formal/p5_imm_packet_proof.md). Run `tb/run_protected_es_store.sh`
+and `tb/run_protected_test_imm.sh` for ES stores and TEST branches.
 Run `tb/run_protected_word_rmw.sh` for protected word ADD and SUB,
 including stalled transfers and DS/SS limits. Run `tb/run_protected_movsw.sh`
 for single MOVSW, direction, wrapping and segment bounds.
@@ -146,8 +149,10 @@ descriptors. The protected memory PUSH and stack helper return with
 AX=0007h. The extender executes OR AL,01h and LMSW AX, returns to
 real mode, invokes DOS INT 21h with AH=4Ah and relocates 54,512 bytes.
 Protected word ADD and SUB update the relocated data, and four single
-MOVSW instructions copy eight bytes. Execution stops at 0018:35F0
-before `MOV byte ptr ES:[BX],01h` (26 C6 07 01).
+MOVSW instructions copy eight bytes. The ES immediate store writes 01h at
+104020h. The extender tests the copied data, loads ES=0080h and sets
+the accessed bit of the DPL 3 data descriptor. Execution stops at 0018:3697
+before `ADD word ptr [BP-18h],08h` (83 46 E8 08).
 Gameplay and an interactive DOS prompt remain unverified.
 
 The disk image is external. Generated traces and memory logs can contain disk bytes
@@ -172,6 +177,11 @@ stop before a particular physical PC, add `--checkpoint 0x22c6e`.
 
 ### Reuse a long reference run
 
+To capture instruction bytes alongside the full archive, add
+`--window-start N --window-count K` to the recording command. The
+[archive window guide](tb/README_archive_window.md) shows how to join
+those rows with a replay diagnosis.
+
 `--record-reference` opts into streaming a full disk trace and ordered memory
 log in the same `.trace` and `.mem` formats read by `tb_scalar.sv`. It runs to
 the configured retirement budget, an optional physical `--checkpoint`, or an
@@ -187,7 +197,7 @@ REP instructions retain the oracle's existing one-row grouping.
 
 With the authorized BIOS, VGA ROM and disk image set as above, record enough
 retirements to contain the instruction after the existing checkpoint, then
-export the existing 1,423,349-retirement prefix:
+export the existing 1,436,869-retirement prefix:
 
 ```sh
 python3 tb/oracle.py "$P5_BIOS" "$P5_VGA_ROM" "$P5_DISK" \
@@ -197,21 +207,21 @@ cat work/reference/doom-1501890/disk.status.json
 
 python3 tb/export_trace_prefix.py \
   --source-dir work/reference/doom-1501890 \
-  --retirements 1423349 \
-  --output-dir work/replay/doom-1423349/work
+  --retirements 1436869 \
+  --output-dir work/replay/doom-1436869/work
 ```
 
 The exporter writes `disk.trace`, `disk.mem`, `disk.hex`, `vga.hex` when
 present, and `disk.prefix.json` under the separate replay directory. The
-expected baseline header is `1423349 1d8b0 26`, with 1,328,487 ordered
+expected baseline header is `1436869 1d957 83`, with 1,393,555 ordered
 memory transfers. With the default disk checkpoint in `work/`,
 compare the four files before replay.
 
 ```sh
 for suffix in trace mem hex; do
-  cmp "work/disk.$suffix" "work/replay/doom-1423349/work/disk.$suffix"
+  cmp "work/disk.$suffix" "work/replay/doom-1436869/work/disk.$suffix"
 done
-cmp work/vga.hex work/replay/doom-1423349/work/vga.hex
+cmp work/vga.hex work/replay/doom-1436869/work/vga.hex
 ```
 
 The scalar bench reads fixtures relative to its working directory.
@@ -221,7 +231,7 @@ to preserve the original files. Set `P5_DISK` to an absolute path.
 ```sh
 env -u P5_DISK ./scripts/run_scalar.sh
 bench="$PWD/work/scalar/Vtb_scalar"
-(cd work/replay/doom-1423349 && "$bench" +vga "+disk=$P5_DISK")
+(cd work/replay/doom-1436869 && "$bench" +vga "+disk=$P5_DISK")
 ```
 
 Any non-default prefix is still a valid bench-format fixture, but the scalar

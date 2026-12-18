@@ -590,11 +590,15 @@ word. Use the final instruction byte for the five-bit count. Preserve
 flags for zero counts and sign-extend SAR. See Intel 241430-004 SAL,
 SAR, SHL and SHR.
 
-Permit protected ES-relative MOV word loads, immediate byte comparisons
-and REP STOSB/STOSW. Check each destination element against the cached
+Permit protected ES-relative MOV word loads, immediate byte and word
+stores (26 C6 /0 and 26 C7 /0), immediate byte comparisons and REP
+STOSB/STOSW. An immediate store issues exactly one write after checking
+its last byte against the full cached ES bound. Check each destination element against the cached
 ES limit before issue. A zero count must perform no memory accesses.
 
-For supported ring-zero writable data segments, POP and MOV segment
+With CPL and selector RPL both zero, DS and ES loads accept present,
+writable expand-up data segments at any DPL. SS requires DPL zero.
+Other selector and descriptor restrictions still apply. POP and MOV segment
 loads must set the accessed bit using the same checked high-dword
 writeback as LES/LDS. Commit the selector and POP stack advance only
 after the write succeeds. See Intel 241430-004 segment descriptors.

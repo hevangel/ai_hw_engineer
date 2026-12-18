@@ -42,17 +42,17 @@ python3 tb/confirm_replay.py \
   --archive work/reference/doom-1501890 \
   --bench "$PWD/work/scalar/Vtb_scalar" \
   --disk "$P5_DISK" \
-  --output-dir work/replay/confirm-1423349 \
+  --output-dir work/replay/confirm-1436869 \
   --retirement-budget 1501890
 ```
 
 At the current checkpoint, the expected first unsupported instruction is
-reference retirement `1423349`, physical PC `1D8B0h`, opcode `26h`
-(`MOV byte ptr ES:[BX],01h`). The long replay must first fail at that same zero-based
+reference retirement `1436869`, physical PC `1D957h`, opcode `83h`
+(`ADD word ptr [BP-18h],08h`). The long replay must first fail at that same zero-based
 retirement with `retire=0` and `unsupported=1`, and the logged PC and opcode
-must match the reference row. The tool exports exactly 1,423,349 retirements,
+must match the reference row. The tool exports exactly 1,436,869 retirements,
 reruns the same bench and accepts the stop only if the complete run exits zero
-and prints the exact `PASS disk: 1423349 retirements, stopped at 0001d8b0 opcode 26`
+and prints the exact `PASS disk: 1436869 retirements, stopped at 0001d957 opcode 83`
 checkpoint. The bench's existing final disk assertions remain active for both
 replays.
 

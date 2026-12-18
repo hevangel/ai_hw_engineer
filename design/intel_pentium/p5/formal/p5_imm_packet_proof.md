@@ -62,35 +62,36 @@ cover is unreachable. It still completes the remaining proofs and mutation
 checks, then leaves logs and counterexamples in `work/imm-packet-formal/` for
 inspection.
 
-## Results
+## Original counterexamples
 
 The suite was run against the unchanged production decoder with Yosys 0.52.
-Six of ten universal profiles pass: ES:C6, ES:C7, F6 /0 TEST, F7 /0 TEST, and
+Six of ten profiles passed on the PR baseline, covering ES:C6, ES:C7, F6 /0 TEST, F7 /0 TEST, and
 the illegal ES:C6 and ES:C7 extension profiles. These confirm immediate and
 displacement byte extraction, length, PC, packet completion, stalls, and
 unsupported completion for the tested profiles. Both mutation checks produce
 the expected counterexamples, showing that the assertions detect a suppressed
 completion and a wrong F7 immediate length.
 
-Four universal proofs expose a baseline F6/F7 defect. The smallest
-reproducible byte streams are:
+Four proofs exposed an F6/F7 defect. These were the smallest examples.
 
 | Bytes | Encoding | Expected | Decoder result |
 | --- | --- | --- | --- |
 | `F6 10` | `/2` NOT byte `[BX+SI]` | 2 bytes | Reports length 3 and keeps `byte_ready` asserted, waiting for one extra byte |
 | `F7 10` | `/2` NOT word `[BX+SI]` | 2 bytes | Reports length 4 and keeps `byte_ready` asserted, waiting for two extra bytes |
 
-The unrestricted memory profiles also produce `F6 A6 B8 64` (`/4` MUL byte,
-disp16; expected length 4, decoder length 5) and `F7 16 01 00` (`/2` NOT
-word, direct disp16; expected length 4, decoder length 6). Since the decoder
-waits for these spurious immediate bytes, both `f6-other-valid-group` and
-`f7-other-valid-group` packet-completion covers are unreachable. The formal
-runner preserves all four counterexample VCDs under
-`work/imm-packet-formal/counterexamples/` and fails its exit status while these
-decoder defects remain.
+The original decoder also requested an extra immediate for `F6 A6 B8 64`
+(MUL byte with disp16) and `F7 16 01 00` (NOT word with direct disp16).
+These extra reads prevented both other-group coverage cases from completing.
 
-The installed project-pinned Yosys version is 0.69. A 0.69 image was built,
-but the container could not be started because Docker's VFS storage was full;
-the completed run used Yosys 0.52 from the Ubuntu snapshot. The pinned 0.69
-execution therefore remains unverified. The suite does not change production
-RTL.
+## Integration fix
+
+The decoder now ends Group 3 /2 through /7 packets after ModR/M and
+any displacement. Previously supported operations keep their existing
+execution paths. Unimplemented forms raise unsupported at the true
+packet boundary. The /0 TEST immediate and reserved /1 handling are
+unchanged. The proof checks packet framing for /2 through /7 and leaves
+execution semantics to the scalar tests.
+
+On the integrated decoder, Yosys 0.52 passed all ten proof profiles
+and reached all nine coverage goals. The two temporary decoder mutations
+each produced a counterexample.
