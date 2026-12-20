@@ -20,7 +20,9 @@ and a host bridge for external storage, media and user input.
 | BUSICOM 141-PF printing calculator | 1971 | 4004, 5×4001, 2×4002, 3×4003 | [busicom_141pf/](busicom_141pf/) |
 | Micral N | 1973 | Intel 8008, 16 KiB memory, I/O bus | [micral_n/](micral_n/) |
 | Intel SIM8-01 | 1972 | Intel 8008-1, PROM sockets (1702), 1101 RAM, ASR-33 TTY, input/output ports | [intel_sim8_01/](intel_sim8_01/) |
+| Mark-8 (Radio-Electronics "Personal Minicomputer") | 1974 | Intel 8008, address/manual-control board, 4 KiB 1101 RAM, input multiplexer, 7 output latches, LED display, front panel | [mark_8/](mark_8/) |
 | SCELBI 8B (SCELBAL BASIC + Shooting Stars) | 1975 | Intel 8008, 16 KiB RAM, bit-banger serial console | [scelbi_8b/](scelbi_8b/) |
+| SCELBI 8H (manual diagnostic + light flasher; 4 KiB profile of the shared SCELBI board) | 1974 | Intel 8008, 4 KiB RAM (no memory-expansion card), bit-banger serial console | [scelbi_8h/](scelbi_8h/) |
 | IBM PC 5150 | 1981 | 8088 bus adapter/shared 8086 EU, 8259, 8253, 8255, 8237, 8272, CGA | [ibm_pc/](ibm_pc/) |
 | IBM PC XT 5160 | 1983 | 8088, 8087, 256 KiB RAM, CGA, IBM/Xebec 10 MB fixed disk | [ibm_pc_xt_5160/](ibm_pc_xt_5160/) |
 | IBM PC AT 5170 (partial machine; the VGA machine with AT keyboard, diskette adapter and DMA boots IBM PC DOS 3.00 from diskette (`DIR`, file write, warm reboot and readback) and runs the IBM PC's PC DOS 1.00 and 2.00 diskette workloads with the same results as the 8088 machines; no fixed disk yet) | 1984 | Intel 80286, 8254, 2× 8259, 2× 8237 (DMA), 74LS612 page registers, 8042 with IBM firmware, MC146818, IBM EGA or VGA, 8272 on the IBM diskette adapter | [ibm_pc_at_5170/](ibm_pc_at_5170/) |
