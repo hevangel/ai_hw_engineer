@@ -19,6 +19,7 @@ and a host bridge for external storage, media and user input.
 | Apple II revision-0 (functional; fidelity validation ongoing) | 1977 | MOS 6502 plus 82 support IC packages | [apple_ii/](apple_ii/) |
 | BUSICOM 141-PF printing calculator | 1971 | 4004, 5×4001, 2×4002, 3×4003 | [busicom_141pf/](busicom_141pf/) |
 | Micral N | 1973 | Intel 8008, 16 KiB memory, I/O bus | [micral_n/](micral_n/) |
+| Intel SIM8-01 | 1972 | Intel 8008-1, PROM sockets (1702), 1101 RAM, ASR-33 TTY, input/output ports | [intel_sim8_01/](intel_sim8_01/) |
 | Mark-8 (Radio-Electronics "Personal Minicomputer") | 1974 | Intel 8008, address/manual-control board, 4 KiB 1101 RAM, input multiplexer, 7 output latches, LED display, front panel | [mark_8/](mark_8/) |
 | SCELBI 8B (SCELBAL BASIC + Shooting Stars) | 1975 | Intel 8008, 16 KiB RAM, bit-banger serial console | [scelbi_8b/](scelbi_8b/) |
 | SCELBI 8H (manual diagnostic + light flasher; 4 KiB profile of the shared SCELBI board) | 1974 | Intel 8008, 4 KiB RAM (no memory-expansion card), bit-banger serial console | [scelbi_8h/](scelbi_8h/) |
@@ -69,7 +70,9 @@ assets live in each system's `assets/` folder.
 
 The Micral N year follows the [Computer History Museum catalog](https://www.computerhistory.org/revolution/artifact/297/1147). Its reconstruction and documented limits are in the [system overview](micral_n/README.md).
 
-The SCELBI 8B year (1975) follows SIMH's SCELBI notes ("a SCELBI-8B from about 1975"); the 8H predecessor was announced in March 1974 (QST). Its reconstruction, the authentic SCELBAL boot, and documented limits are in the [system overview](scelbi_8b/README.md). The 8H (1974) is the same board as a 4 KiB profile without the #1106 memory-expansion card; its manual sample programs, the sourced 8H-vs-8B differences and the Tiny SCELBAL limitation are in the [8H overview](scelbi_8h/README.md).
+The Intel SIM8-01 year follows the MCS-8 User's Manual (Rev 2, Nov 1972, which documents the board and its Oct 1972 modification note). Its original monitor and example-program firmware (transcribed from the manuals), reconstruction status and limits are in the [system overview](intel_sim8_01/README.md).
+
+The SCELBI 8B year (1975) follows SIMH's SCELBI notes ("a SCELBI-8B from about 1975"); the 8H predecessor was announced in March 1974 (QST). Its reconstruction, the authentic SCELBAL boot, and documented limits are in the [system overview](scelbi_8b/README.md).
 
 The IBM PC year follows [IBM's manufacturer history](https://www.ibm.com/history/personal-computer).
 Its original BIOS/BASIC/PC DOS firmware, RTL hardware, front panel, CPU waveform viewer and functional
