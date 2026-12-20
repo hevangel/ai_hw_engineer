@@ -67,7 +67,19 @@ module ibm_pc_at_5170_vga #(
     // when pix_en_o.
     output logic        pix_en_o,
     output logic [5:0]  r_o, g_o, b_o,
-    output logic        hsync_o, vsync_o, blank_o, de_o
+    output logic        hsync_o, vsync_o, blank_o, de_o,
+    // Fixed-disk decoded-sector media interface (at_fixed_disk).
+    input  logic [1:0]  hd_present_i = 2'b00,
+    input  logic [1:0]  hd_ro_i = 2'b00,
+    input  logic [10:0] hd0_cyls_i = 11'd0, hd1_cyls_i = 11'd0,
+    input  logic [4:0]  hd0_heads_i = 5'd0, hd1_heads_i = 5'd0,
+    input  logic [7:0]  hd0_spt_i = 8'd0,   hd1_spt_i = 8'd0,
+    output logic        hd_media_rd_o, hd_media_wr_o, hd_media_drive_o,
+    output logic [23:0] hd_media_lba_o,
+    output logic [8:0]  hd_media_byte_o,
+    output logic [7:0]  hd_media_wdata_o,
+    input  logic [7:0]  hd_media_rdata_i = 8'h00,
+    input  logic        hd_media_err_i = 1'b0
 );
     logic [19:0] sa;
     logic [7:0]  sd_out, card_d;
@@ -97,7 +109,12 @@ module ibm_pc_at_5170_vga #(
         .fd_track0_i, .fd_write_protect_i, .fd_change_i,
         .fd_active_o, .fd_write_o, .fd_format_o, .fd_mfm_o, .fd_index_i, .fd_header_i,
         .fd_c_i, .fd_h_i, .fd_r_i, .fd_n_i, .fd_byte_valid_i, .fd_byte_i, .fd_end_i, .fd_slot_i,
-        .fd_sector_begin_o, .fd_sector_end_o, .fd_tx_valid_o, .fd_tx_byte_o, .fd_sector_r_o
+        .fd_sector_begin_o, .fd_sector_end_o, .fd_tx_valid_o, .fd_tx_byte_o, .fd_sector_r_o,
+        .hd_present_i, .hd_ro_i,
+        .hd0_cyls_i, .hd1_cyls_i, .hd0_heads_i, .hd1_heads_i, .hd0_spt_i, .hd1_spt_i,
+        .hd_media_rd_o, .hd_media_wr_o, .hd_media_drive_o,
+        .hd_media_lba_o, .hd_media_byte_o, .hd_media_wdata_o,
+        .hd_media_rdata_i, .hd_media_err_i
     );
     /* verilator lint_on PINMISSING */
 

@@ -10,11 +10,6 @@
     "source": "spec/protected_privilege_transition.md (Table 7-4 discussion: 'A valid CS descriptor may have its accessed bit set before a later SS or IP fault'); report/2026-10-28-protected-iret-fault-priority.md; 86Box x86seg.c pmoderetf sets accessed after SS validation (second opinion only)."
   },
   {
-    "match": "selector_query.arpl.*.src000[0-3].cpl*",
-    "reason": "ARPL with a null (index 0, TI 0, any RPL) source selector: RTL raises #GP(0) per the Intel 80286 B-2/B-3 information sheet; PCE-286 and 86Box (x86_ops_pmode.h opARPL) execute ARPL as a plain RPL adjustment. Intel 210498-005 Appendix B ARPL does not mention the case. Oracle omits an errata-documented behavior; RTL kept.",
-    "source": "Intel 80286 (B-2/B-3) Information Sheet 1984-11-21 (docs.pcjs.org/manuals/intel/80286/80286_B2_B3_Errata-1984-11-21.pdf), cited in spec/protected_execution.md; report/2026-10-28-arpl-reachable-privilege-matrix.md. Not re-read in this session (offline)."
-  },
-  {
     "match": "npx_msw.esc_*.msw[01]",
     "reason": "Harness limitation: the PCE-286 driver has no 80287 attached, so ESC issues no reserved-port (F8/FA/FC) writes; the RTL issues the documented 80287 command/operand port cycles. The MSW decision (no exception 7 when EM=TS=0) agrees: only the port-write list differs.",
     "source": "Intel 80286 Hardware Reference Manual 210760-002 chapter 6 (pp. 6-2 to 6-6) as cited in report/2026-10-28-80287-processor-extension-slice.md; pce286_oracle.c has no npx_event handler."

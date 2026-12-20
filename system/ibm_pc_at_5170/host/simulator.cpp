@@ -73,6 +73,7 @@
 // DMA host interface), and main() hands --fda/--fdb to diskette_options().
 #ifdef AT_DISKETTE
 #include "at_diskette_media.hpp"
+#include "at_fixed_disk_media.hpp"
 
 struct DisketteConfig {
     std::array<std::string, 2> path;
@@ -364,6 +365,10 @@ public:
     std::unique_ptr<at_diskette::Diskettes> fd;
     at_diskette::DriveLines fdl;
     bool was_irq6 = false;
+    FixedDiskConfig hd_cfg;
+    std::unique_ptr<at_fixed_disk_media::FixedDisks> hd;
+    uint64_t irq14_rises = 0;
+    bool was_irq14 = false;
 #endif
     int last_port60 = -1;
     std::vector<uint8_t> port60_log;   // the last 32 values the processor read from port 60h
@@ -387,12 +392,12 @@ public:
 
     Machine(std::vector<uint8_t> bios, const std::vector<uint8_t>& vga_rom, unsigned ext_kb, std::string fst
 #ifdef AT_DISKETTE
-            , DisketteConfig disk_cfg = {}
+            , DisketteConfig disk_cfg = {}, FixedDiskConfig fixed_cfg = {}
 #endif
             )
         : rom(std::move(bios)), ext(size_t(ext_kb) * 1024, 0),
 #ifdef AT_DISKETTE
-          fd_cfg(std::move(disk_cfg)),
+          fd_cfg(std::move(disk_cfg)), hd_cfg(std::move(fixed_cfg)),
 #endif
           screen(vga_rom), fst_path(std::move(fst)) {
         if (rom.size() != 65536) throw std::runtime_error("expected a 64 KiB BIOS image");
@@ -445,6 +450,28 @@ public:
             }
         }
     }
+
+    void mount_fixed_disks() {
+        hd = std::make_unique<at_fixed_disk_media::FixedDisks>();
+        for (unsigned u = 0; u < 2; u++) {
+            if (!hd_cfg.path[u].empty()) {
+                hd->mount(u, hd_cfg.path[u], hd_cfg.type[u],
+                          hd_cfg.cyls[u], hd_cfg.heads[u], hd_cfg.spt[u], hd_cfg.ro[u]);
+            }
+        }
+        was_irq14 = false;
+        irq14_rises = 0;
+        hd->apply_config(d.get());
+    }
+
+    void save_fixed_disks() {
+        if (!hd || !hd_cfg.write_back) return;
+        for (unsigned u = 0; u < 2; u++) {
+            if (!hd_cfg.path[u].empty() && hd->drive[u].dirty) {
+                hd->save(u, hd_cfg.path[u]);
+            }
+        }
+    }
 #endif
 
     // Power-on: a fresh model (as at the start of post_runner), RAM zero
@@ -488,6 +515,7 @@ public:
         d->chan_irq_i = 0;
 #ifdef AT_DISKETTE
         mount_diskettes();
+        mount_fixed_disks();
 #endif
         d->eval();
         for (int i = 0; i < 16; i++) { half_clock(true); half_clock(false); }
@@ -586,6 +614,10 @@ public:
           << ",\"irq6\":" << irq6_rises
           << ",\"headA\":" << (fd ? fd->drive[0].position : 0)
           << ",\"headB\":" << (fd ? fd->drive[1].position : 0) << "}"
+          << ",\"fixedDisk\":{\"present\":" << ((hd && hd->drive[0].present ? 1 : 0) | (hd && hd->drive[1].present ? 2 : 0))
+          << ",\"sectorReads\":" << (hd ? hd->sector_reads : 0)
+          << ",\"sectorWrites\":" << (hd ? hd->sector_writes : 0)
+          << ",\"irq14\":" << irq14_rises << "}"
 #endif
           << ",\"traceEnd\":" << json_string(trace_end) << ",\"traceInstructions\":" << trace_retired
           << ",\"captureStart\":" << capture_start << ",\"captureClocks\":" << capture_clocks
@@ -670,6 +702,9 @@ private:
         drive_tick();
         if (d->fd_irq6_o && !was_irq6) ++irq6_rises;
         was_irq6 = d->fd_irq6_o;
+        if (hd) hd->service(d.get());
+        if (d->hd_irq14_o && !was_irq14) ++irq14_rises;
+        was_irq14 = d->hd_irq14_o;
 #endif
         d->eval();
         if (d->refresh_o) d->refresh_ready_i = ++refresh_cycles >= 3;
@@ -980,6 +1015,7 @@ int main(int argc, char** argv) {
         uint64_t trace_clocks = ~0ull;
 #ifdef AT_DISKETTE
         DisketteConfig fd_cfg;
+        FixedDiskConfig hd_cfg;
         auto diskette_options = [&](const std::string& o) -> bool {
             if (o.rfind("--fda=", 0) == 0) fd_cfg.path[0] = o.substr(6);
             else if (o.rfind("--fdb=", 0) == 0) fd_cfg.path[1] = o.substr(6);
@@ -987,7 +1023,22 @@ int main(int argc, char** argv) {
             else if (o == "--fdb-ro") fd_cfg.ro[1] = true;
             else if (o.rfind("--fda-type=", 0) == 0) fd_cfg.type[0] = o.substr(11);
             else if (o.rfind("--fdb-type=", 0) == 0) fd_cfg.type[1] = o.substr(11);
-            else if (o == "--write-back") fd_cfg.write_back = true;
+            else if (o.rfind("--hda=", 0) == 0) hd_cfg.path[0] = o.substr(6);
+            else if (o.rfind("--hdb=", 0) == 0) hd_cfg.path[1] = o.substr(6);
+            else if (o == "--hda-ro") hd_cfg.ro[0] = true;
+            else if (o == "--hdb-ro") hd_cfg.ro[1] = true;
+            else if (o.rfind("--hda-type=", 0) == 0) hd_cfg.type[0] = std::stoi(o.substr(11));
+            else if (o.rfind("--hdb-type=", 0) == 0) hd_cfg.type[1] = std::stoi(o.substr(11));
+            else if (o.rfind("--hda-chs=", 0) == 0) {
+                auto g = at_fixed_disk_media::parse_chs(o.substr(10));
+                hd_cfg.cyls[0] = g.cyls; hd_cfg.heads[0] = g.heads; hd_cfg.spt[0] = g.spt;
+            } else if (o.rfind("--hdb-chs=", 0) == 0) {
+                auto g = at_fixed_disk_media::parse_chs(o.substr(10));
+                hd_cfg.cyls[1] = g.cyls; hd_cfg.heads[1] = g.heads; hd_cfg.spt[1] = g.spt;
+            } else if (o == "--write-back") {
+                fd_cfg.write_back = true;
+                hd_cfg.write_back = true;
+            }
             else return false;
             return true;
         };
@@ -1011,7 +1062,7 @@ int main(int argc, char** argv) {
         }
         Machine m(read_file(argv[1]), read_file(argv[2]), ext_kb, fst
 #ifdef AT_DISKETTE
-                  , std::move(fd_cfg)
+                  , std::move(fd_cfg), std::move(hd_cfg)
 #endif
                   );
         if (!m.screen.ok()) throw std::runtime_error("8 x 16 font not found in the VGA ROM");
@@ -1030,6 +1081,7 @@ int main(int argc, char** argv) {
             if (m.trace.is_open()) m.end_trace("boundary");
 #ifdef AT_DISKETTE
             m.save_diskettes();
+            m.save_fixed_disks();
 #endif
             return rc;
         }
@@ -1123,6 +1175,7 @@ int main(int argc, char** argv) {
         m.d->final();
 #ifdef AT_DISKETTE
         m.save_diskettes();
+        m.save_fixed_disks();
 #endif
         return 0;
     } catch (const std::exception& e) {

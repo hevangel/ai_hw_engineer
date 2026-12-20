@@ -33,6 +33,49 @@ module tb_intel_8259;
     logic       en_n_o;
     logic       en_n_oe;
 
+    // Two-chip co-clocked cascade pair (AT-style master + slave on IR2)
+    logic       cm_cs_n, cs_cs_n, c_rd_n, c_wr_n, c_a0, c_inta_n;
+    logic [7:0] c_wdata, cm_rdata, cs_rdata, cs_ir;
+    logic       cm_ir0, cm_oe, cs_oe, cm_int, cs_int;
+    logic [2:0] c_cas_o, c_cas_oe;
+    /* verilator lint_off PINCONNECTEMPTY */
+    intel_8259 u_cas_master (
+        .clk(clk), .rst_n(rst_n),
+        .cs_n(cm_cs_n), .rd_n(c_rd_n), .wr_n(c_wr_n), .a0(c_a0),
+        .data_i(c_wdata), .data_o(cm_rdata), .data_oe(cm_oe),
+        .ir({5'b00000, cs_int, 1'b0, cm_ir0}), .int_o(cm_int),
+        .inta_n(c_inta_n), .cas_i(3'b000), .cas_o(c_cas_o),
+        .cas_oe(c_cas_oe), .sp_n_i(1'b1), .en_n_o(), .en_n_oe()
+    );
+    intel_8259 u_cas_slave (
+        .clk(clk), .rst_n(rst_n),
+        .cs_n(cs_cs_n), .rd_n(c_rd_n), .wr_n(c_wr_n), .a0(c_a0),
+        .data_i(c_wdata), .data_o(cs_rdata), .data_oe(cs_oe),
+        .ir(cs_ir), .int_o(cs_int), .inta_n(c_inta_n),
+        .cas_i(c_cas_o & c_cas_oe), .cas_o(), .cas_oe(),
+        .sp_n_i(1'b0), .en_n_o(), .en_n_oe()
+    );
+    /* verilator lint_on PINCONNECTEMPTY */
+
+    task automatic cas_write(input logic is_slave, input logic addr0,
+                             input logic [7:0] val);
+        begin
+            @(negedge clk);
+            cm_cs_n = is_slave;
+            cs_cs_n = !is_slave;
+            c_rd_n  = 1'b1;
+            c_wr_n  = 1'b0;
+            c_a0    = addr0;
+            c_wdata = val;
+            @(posedge clk);
+            #1;
+            @(negedge clk);
+            cm_cs_n = 1'b1;
+            cs_cs_n = 1'b1;
+            c_wr_n  = 1'b1;
+        end
+    endtask
+
     // Reference model state
     logic [2:0] ref_init_state;
     logic [7:0] ref_icw1;
@@ -456,9 +499,16 @@ module tb_intel_8259;
             end
         end
 
-        ref_cas_oe = (e_role_master && ref_ackslave && (ref_phase != 2'd0))
+        ref_cas_oe = (e_role_master &&
+                      ((ref_ackslave && (ref_phase != 2'd0)) ||
+                       (e_initialized && !e_sngl && (ref_phase == 2'd0) &&
+                        (ref_prev_inta && !inta_n) &&
+                        ref_icw3[e_elig_valid ? e_elig_level : 3'd7])))
                      ? 3'b111 : 3'b000;
-        ref_cas_o   = ref_acklvl;
+        ref_cas_o  = (e_initialized && e_role_master && !e_sngl && (ref_phase == 2'd0) &&
+                      (ref_prev_inta && !inta_n) &&
+                      ref_icw3[e_elig_valid ? e_elig_level : 3'd7])
+                     ? (e_elig_valid ? e_elig_level : 3'd7) : ref_acklvl;
         ref_en_n_oe = e_initialized && e_buf;
         ref_en_n_o  = ~ref_data_oe;
     end
@@ -1075,6 +1125,64 @@ module tb_intel_8259;
                 default: idle_cycle();
             endcase
         end
+
+        // ---- Two-chip co-clocked cascade master + slave (AT IRQ 8) ----
+        $display("--- Two-chip co-clocked cascade master + slave ---");
+        cm_cs_n = 1'b1; cs_cs_n = 1'b1; c_rd_n = 1'b1; c_wr_n = 1'b1;
+        c_a0 = 1'b0; c_wdata = 8'h00; c_inta_n = 1'b1;
+        cm_ir0 = 1'b0; cs_ir = 8'h00;
+        // Master: ICW1=11h, ICW2=50h, ICW3=04h (slave on IR2), ICW4=01h, OCW1=FAh
+        cas_write(1'b0, 1'b0, 8'h11);
+        cas_write(1'b0, 1'b1, 8'h50);
+        cas_write(1'b0, 1'b1, 8'h04);
+        cas_write(1'b0, 1'b1, 8'h01);
+        cas_write(1'b0, 1'b1, 8'hfa);
+        // Slave: ICW1=11h, ICW2=70h, ICW3=02h (ID=2), ICW4=01h, OCW1=FEh (IRQ8)
+        cas_write(1'b1, 1'b0, 8'h11);
+        cas_write(1'b1, 1'b1, 8'h70);
+        cas_write(1'b1, 1'b1, 8'h02);
+        cas_write(1'b1, 1'b1, 8'h01);
+        cas_write(1'b1, 1'b1, 8'hfe);
+        // Verify master-local IRQ0 delivers 0x50 with slave silent
+        @(negedge clk); cm_ir0 = 1'b1;
+        @(posedge clk); #1;
+        @(posedge clk); #1;
+        @(negedge clk); c_inta_n = 1'b0;
+        @(posedge clk); #1;
+        @(negedge clk); c_inta_n = 1'b1;
+        @(posedge clk); #1;
+        @(negedge clk); c_inta_n = 1'b0;
+        @(posedge clk); #1;
+        check_condition(cm_oe && !cs_oe && cm_rdata == 8'h50,
+                        "master drives 0x50 for local IRQ0");
+        @(negedge clk); c_inta_n = 1'b1; cm_ir0 = 1'b0;
+        @(posedge clk); #1;
+        cas_write(1'b0, 1'b0, 8'h20);
+        // Verify slave IRQ8 delivers 0x70 on pulse 2 with master silent
+        @(negedge clk); cs_ir = 8'h01;
+        @(posedge clk); #1;
+        @(posedge clk); #1;
+        check_condition(cs_int && cm_int, "slave IRQ8 must raise master INT");
+        // Pulse 1 on shared INTA_N
+        @(negedge clk); c_inta_n = 1'b0;
+        #1;
+        check_condition(c_cas_oe == 3'b111 && c_cas_o == 3'd2,
+                        "master drives CAS=2 during pulse 1 fall");
+        @(posedge clk); #1;
+        @(negedge clk); c_inta_n = 1'b1;
+        @(posedge clk); #1;
+        // Pulse 2 on shared INTA_N: slave must drive vector 0x70
+        @(negedge clk); c_inta_n = 1'b0;
+        @(posedge clk); #1;
+        check_condition(!cm_oe && cs_oe && cs_rdata == 8'h70,
+                        "co-clocked slave must drive vector 0x70 on pulse 2");
+        @(negedge clk); c_inta_n = 1'b1; cs_ir = 8'h00;
+        @(posedge clk); #1;
+        // EOI to slave then master
+        cas_write(1'b1, 1'b0, 8'h20);
+        cas_write(1'b0, 1'b0, 8'h20);
+        @(posedge clk); #1;
+        check_condition(!cs_int && !cm_int, "EOI clears cascaded IRQ8");
 
         // ---- Coverage accounting ----
         check_condition(init_count >= 10,

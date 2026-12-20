@@ -26,6 +26,12 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-12 - Intel 80286 ARPL raised #GP(0) on null-index source selector (`src[15:2] == 0`)](2026-12-12-intel80286-arpl-null-source-gp.md)
+  Booting IBM OS/2 1.10 (`OS2KRNL` `00B0:7773` executing `MOV DI, 2; ARPL AX, DI`) hit `TRAP 000D` because the RTL modeled the early B-2/B-3 information-sheet `#GP(0)` quirk on `src[15:2] == 0` while `waivers.json` waived the 48 PCE-286 oracle disagreements. Removed the quirk per Intel 210498-005 Appendix B (`ARPL`, p. B-10), dropped the waiver, and added positive `src[15:2] == 0` contract checks.
+
+- [2026-12-08 - Intel 8259A cascade CAS0-CAS2 driven one clock after INTA falling edge](2026-12-08-intel8259-cascade-cas-timing.md)
+  Booting Microsoft OS/2 1.0 on the IBM PC AT 5170 (first slave-PIC IRQ 8 from MC146818) exposed that the master 8259A drove `cas_o`/`cas_oe` from registered `ack_phase != 0`, one clock too late for a co-clocked slave sampling `cas_i == own_id` on the first `inta_n` falling edge; standalone master/slave tests had preset `cas_i` beforehand. Fixed master `CAS` timing per Intel 231468-003 and added a two-chip co-clocked cascade test.
+
 - [2026-12-07 - IBM System/360 and Model 30 defects found by external review](2026-12-07-ibm-system360-fable-review.md)
   External review against A22-6821-7 and component manuals found 48 defects across storage key 0, `SPM`, `SLA`/`SLDA`, interruption priority, `EX` old PSW, `MP`/`CP`/`AP`/`NC`/`OC`/`XC`/`ED`/`TR`, `HDR`/`HER`/`CER`, channel/DMA hangs, Model 30 panel/timer behavior, and host command injection; fixed with a 12,010-case FPU and randomized/exhaustive CPU differential suite (`scripts/run_diff.sh`).
 
