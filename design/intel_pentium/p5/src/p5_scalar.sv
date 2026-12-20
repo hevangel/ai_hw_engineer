@@ -337,7 +337,11 @@ module p5_scalar (
                         (gate_entry && (!ss_loaded || sp < 12 ||
                          {5'b0,operand[7:0],3'b111} > idtr_limit ||
                          cs[2:0] != 0 || {cs[15:3],3'b111} > gdtr_limit)) ||
-                        (pushad && sp < 32);
+                        (pushad && sp < 32) ||
+                        // Intel 241430-004 PUSHA/POPA: #SS when the 16-byte frame leaves
+                        // the stack limit. ASSUMPTION: stop before any SP wrap.
+                        (cr0[0] && op == 8'h60 && sp < 16) ||
+                        (cr0[0] && op == 8'h61 && sp > 16'hfff0);
     assign frame_write = pushad || (gate_entry && frame_step >= 4);
     assign frame_last = frame_step == (iretd ? 4 : (pushad || popad) ? 7 : 6);
     assign frame_offset = sp - {11'b0,frame_step,2'b0} - 16'd4 + (gate_entry ? 16'd16 : 0);
@@ -446,7 +450,7 @@ module p5_scalar (
                        descriptor_read || null_load || lmsw ||
                        op == 8'he9 || code_jump || indirect_jump || op == 8'h0b ||
                        op[7:3] == 5'b10111 || op[7:3] == 5'b01010 || op == 8'h1e ||
-                       op == 8'h61 || near_ret || op == 8'h8c || op == 8'h8d ||
+                       op == 8'h60 || op == 8'h61 || near_ret || op == 8'h8c || op == 8'h8d ||
                        (op == 8'h0f && (operand[7:4] == 8 ||
                         (operand[7:0] == 1 && operand[15:11] == 5'b11100))) ||
                        (op == 8'h80 && src == 7) || single_movsw);

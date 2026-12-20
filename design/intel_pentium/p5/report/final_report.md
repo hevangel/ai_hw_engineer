@@ -408,6 +408,35 @@ handler and executed SUB SP,6. The exact prefix stopped at 0070:0CA1
 are outside this verified prefix. This advances the checkpoint by
 65,000 retirements and 218,082 transfers. Gameplay remains unverified.
 
+### Protected 16-bit PUSHA and POPA
+
+The RTL now admits 16-bit PUSHA (60h) in protected mode. It reuses the
+real-mode stack sequence: eight word stores through the SS base, AX
+first at SP-2 and DI last at SP-16, with SP published at the last
+store. 16-bit POPA was already admitted. Both now stop precisely,
+before any transfer, when the 16-byte frame would wrap the 64 KiB
+stack: PUSHA with SP below 10h and POPA with SP above FFF0h. Intel
+241430-004 lists #SS for a frame outside the stack limit. The exact
+Pentium behavior on a wrapping 16-bit SP is not modeled, so the RTL
+stops instead of guessing. Unicorn does not fault here, so the wrap
+stops are checked against this assumption only.
+
+`tb/run_protected_pusha.sh` builds four Unicorn fixtures. The handler
+case places selector 0018h code at base 21FD0h, so its PUSHA sits at
+the replay stop address 22C71h after SUB SP,6. It runs three PUSHA and
+four POPA frames, including odd SP, SP=0010h and POPA at SP=FFF0h,
+under stalled transfers. The bench compares every address, direction
+and stored word with the documented order, checks that no register
+changes before retirement and compares all 16 register halves and
+FLAGS with Unicorn. The real case repeats the sequence in real mode.
+Register values are synthetic. The disk replay was not rerun for
+this change because the PC DOS image was not available, so the next
+unsupported Doom instruction is still unknown.
+
+Removing 60h from the admitted list made the handler case stop at
+22C71h. Removing either wrap check made its case retire instead of
+stopping.
+
 The extended 1,700,000-row reference contains 1,848,227 transfers.
 Its first 1,501,890 instruction rows, corresponding memory log and
 ROM images matched the prior archive. A fresh default run also matched

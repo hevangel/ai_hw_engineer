@@ -52,7 +52,9 @@ suite exercises an INT and IRETD round trip between two ring-zero
 16-bit code segments. The RTL requires pre-accessed code descriptors.
 Run `tb/run_protected_add_imm8.sh` for protected ADD, register SUB
 and memory DEC. Run `tb/run_protected_lea.sh` for address calculations
-and stack arguments. The [ADD and LEA proofs](formal/p5_add_lea_proof.md)
+and stack arguments. Run `tb/run_protected_pusha.sh` for protected
+16-bit PUSHA and POPA, including precise stops on a wrapping frame.
+The [ADD and LEA proofs](formal/p5_add_lea_proof.md)
 run with `scripts/run_add_lea_formal.sh`.
 Run `scripts/run_word_ea_formal.sh` for the standalone
 [16-step proof of word ADD/SUB decoding and addressing](formal/p5_word_ea_proof.md).
@@ -158,7 +160,9 @@ MOVSW instructions copy eight bytes. The ES immediate store writes 01h at
 the accessed bit of the DPL 3 data descriptor. The protected ADD loop
 advances through the remaining disk reads. The extender builds stack
 arguments with LEA and enters the INT 21h handler at 0070:0C9E.
-Execution stops at 0070:0CA1 before 16-bit PUSHA (60h).
+The verified replay stops at 0070:0CA1 before 16-bit PUSHA (60h).
+The RTL now executes protected PUSHA in directed tests, but the disk
+replay has not been rerun past this point.
 Gameplay and an interactive DOS prompt remain unverified.
 
 The disk image is external. Generated traces and memory logs can contain disk bytes
