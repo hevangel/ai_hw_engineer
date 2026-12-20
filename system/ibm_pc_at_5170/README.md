@@ -1,11 +1,14 @@
 # IBM PC AT 5170
 
-Status: the VGA machine boots unchanged IBM PC DOS 3.00 from diskette, runs
-`DIR`, writes a file, warm-reboots with Ctrl+Alt+Del and reads the file
-back (`scripts/run_dos_boot.sh`; last run 2026-11-24 on `main` at
-`f6d17ef`, pass). There is no fixed disk yet, so the next goals are the
-fixed disk and Microsoft OS/2 1.0. The sections below describe the parts in
-the order they were built.
+Status: the VGA machine now includes the fixed-disk adapter (`src/at_fixed_disk.sv`,
+WD1003-compatible at `1F0h–1F7h` / `3F6h–3F7h`, `IRQ 14`, `-I/O CS16`), boots
+unchanged IBM PC DOS 3.00 standalone from `C:` after `FDISK` and `FORMAT C: /S`
+(`scripts/run_dos_hd_boot.sh`), boots MS OS/2 1.00 from 1.2 MB diskette on a
+2 MB machine (with the `intel_8259` cascade fix), boots IBM OS/2 1.10 into the
+graphical Presentation Manager **Start Programs** desktop from a 20 MiB Type 2
+fixed disk on a 4 MB machine (with the `intel_80286` `ARPL` fix), and passes
+the no-HD 1.2 MB diskette regression (`scripts/run_host_boot.sh`, AT37 idle
+compatibility). The sections below describe the parts in the order they were built.
 
 The board has the 80286, timer, DMA and page registers,
 refresh logic, the 8042 keyboard controller running IBM's own firmware, the
@@ -56,8 +59,8 @@ two 8237A DMA controllers, 74LS612 page registers,
 and the IBM EGA (five custom LSI devices, 256 KB display memory, IBM ROM
 6277356) in the EGA machine, or the IBM PS/2 Display Adapter (VGA; 256 KB,
 DAC, 24 KB adapter BIOS) in the VGA machine; in both machines the IBM
-Fixed Disk and Diskette Drive Adapter's diskette function with an Intel
-8272 (NEC 765-compatible) controller.
+Fixed Disk and Diskette Drive Adapter (`at_diskette_adapter` with Intel
+8272 and `at_fixed_disk` WD1003-compatible fixed-disk controller).
 
 ## Web interface and waveform
 
@@ -140,6 +143,23 @@ Reproduce it with `sh system/ibm_pc_at_5170/scripts/run_post_vga.sh "$ROM"`
 (see Run). The three rows of text are checked by the script against the
 VGA ROM's own font; again one picture, not a recording.
 
+The next image is a live 640 x 480 VGA graphics framebuffer capture
+(`/api/frame.png`) from the web front end showing **IBM OS/2 Version 1.10
+Presentation Manager** (**Start Programs**, plus the **DOS**, **Print Spooler**,
+and **Task Manager** icons) running on the 4,096 KB AT 5170 (`tb/cmos_vga_4mb_hd2.hex`,
+`--ext-kb 3456`, Type 2 20 MiB fixed disk converted from `IBMOS211-VGA.json`,
+after `1,525,182,157` clocks, `91,257,627` instructions, `4,546` fixed-disk reads,
+and `4,987` IRQ 14s):
+
+![IBM OS/2 Version 1.10 Presentation Manager Start Programs on the IBM PC AT 5170 VGA display (640 x 480)](assets/os2-11-pm-gui.png)
+
+Reproduce by building the 4 MB Type 2 HD simulator (`AT_HOST_CMOS=system/ibm_pc_at_5170/tb/cmos_vga_4mb_hd2.hex`),
+starting `scripts/run_web.sh` with `--ext-kb 3456 --hda <ibmos211_vga.img> --hda-type 2 --write-back`,
+clicking **Power on**, and pressing `Enter` when `CONFIG.SYS` reports `SYS1201`
+for the unmodeled COM1 serial mouse (`MOUSEA02.SYS`). Note that the Presentation
+Manager desktop relies on the production `ARPL` null-index source fix in
+[`intel_80286`](../../design/intel_80286/) (see [the failure note](../../failure_notes/2026-12-12-intel80286-arpl-null-source-gp.md)).
+
 ## Run
 
 ### Web front end
@@ -154,7 +174,9 @@ docker run --rm -it -p 8286:8286 -v "$PWD":/work -w /work ai-hw-engineer:latest 
 
 then open http://localhost:8286/. `run_web.sh BIOS [PORT] [--ext-kb N]
 [--fda PATH] [--fdb PATH] [--fda-type 1.2|360|none] [--fdb-type 1.2|360|none]
-[--fda-ro] [--fdb-ro] [--write-back] [--batch-dir DIR] [--script FILE]`
+[--fda-ro] [--fdb-ro] [--hda PATH] [--hdb PATH] [--hda-type 1..14]
+[--hdb-type 1..14] [--hda-chs C,H,S] [--hdb-chs C,H,S] [--hda-ro]
+[--hdb-ro] [--write-back] [--batch-dir DIR] [--script FILE]`
 checks the BIOS's SHA-256, rebuilds and
 hash-checks the 8042 firmware, fetches and hash-checks the VGA ROM (as
 `run_post_card.sh` does), builds the simulator with `scripts/build_host.sh`
@@ -175,7 +197,9 @@ EGA run needed about 3 billion clocks to reach the prompt.)
 ```sh
 sh system/ibm_pc_at_5170/scripts/run_batch.sh BIOS CLOCKS OUT_DIR \
     [--ext-kb=N] [--fda=IMG] [--fdb=IMG] [--fda-type=T] [--fdb-type=T] \
-    [--fda-ro] [--fdb-ro] [--write-back] [--script=FILE] [--save-every=N] [--until-script]
+    [--fda-ro] [--fdb-ro] [--hda=IMG] [--hdb=IMG] [--hda-type=N] [--hdb-type=N] \
+    [--hda-chs=C,H,S] [--hdb-chs=C,H,S] [--hda-ro] [--hdb-ro] \
+    [--write-back] [--script=FILE] [--save-every=N] [--until-script]
 ```
 
 runs CLOCKS processor clocks with no browser. Every `--save-every` clocks
@@ -279,6 +303,43 @@ the whole run. See the
 [diskette report](report/2026-11-17-diskette-adapter-and-dma.md) for
 results, timing assumptions (AT25-AT35) and limits.
 
+## Fixed-disk adapter
+
+Both display machines include the fixed-disk function of the IBM Fixed Disk
+and Diskette Drive Adapter (`src/at_fixed_disk.sv`), paired with `-I/O CS16`
+on `ibm_pc_at_5170.sv` and `at_io_channel.sv` so `1F0h` word transfers run
+in one 16-bit I/O cycle, and `IRQ 14` on slave 8259A IR6 (`INT 76h`). Up to
+two raw 512-byte-sector drive images (`C:` and `D:`) are served by
+`tb/at_fixed_disk_media.hpp` using IBM AT REV1 BIOS drive table types 1–14
+(`--hda-type=N`) or explicit `--hda-chs=C,H,S`; CMOS images
+`tb/cmos_vga_hd2.hex` (640 KB + Type 2 drive C:) and
+`tb/cmos_vga_2mb_hd2.hex` (2,048 KB + Type 2 drive C:) declare Type 2
+(`615/4/17`, 20 MiB). When no drive is attached (`hd_present_i == 2'b00`), the
+controller preserves the pre-M5 AT37 idle contract.
+
+```sh
+ROM=$(sh system/ibm_pc_at_5170/scripts/get_bios.sh)
+sh system/ibm_pc_at_5170/scripts/run_fixed_disk_unit.sh
+sh system/ibm_pc_at_5170/scripts/run_hd_boot.sh "$ROM"
+sh system/ibm_pc_at_5170/scripts/run_dos_hd_boot.sh "$ROM"
+```
+
+- `run_fixed_disk_unit.sh` runs standalone Verilator unit tests covering
+  AT37 idle mode, WD1003 commands (`1xh`, `20h`, `30h`, `40h`, `50h`, `7xh`,
+  `90h`, `91h`, `E4h`/`E8h`, `ABRT`), 16-bit PIO on `1F0h`, `IRQ 14` /
+  `nIEN` / `SRST`, and `3F6h` bit 3 (`HS3`).
+- `run_hd_boot.sh` boots the unchanged AT REV1 BIOS with `cmos_vga_hd2.hex`
+  and a test Type 2 image (`tb/boot_hd.S`, `scripts/make_test_hd.py`),
+  passes BIOS fixed-disk POST diagnostics, boots from `C:`, reads/writes/verifies
+  through `INT 13h`, prints `HD PASS`, and checks LBA 69 write-back.
+- `run_dos_hd_boot.sh` boots pinned PC DOS 3.00 from `A:`, runs `FDISK`
+  (16-cylinder partition in MBR slot 4), reboots, runs `FORMAT C: /S`, writes
+  `C:\TESTHD.TXT`, then cold-boots standalone from `C:` with no floppy and
+  verifies `DIR`, `TYPE TESTHD.TXT` -> `AT HD OK`, and zero diskette reads.
+
+See [the M5 fixed-disk report](report/2026-12-08-fixed-disk-adapter.md)
+for results, assumptions (`AT37`, `AT40`–`AT42`) and limits.
+
 ## 8086/8088 PC compatibility
 
 The AT runs the IBM PC's own diskette software with the same visible
@@ -328,10 +389,10 @@ the EGA machine and the VGA machine) and both diskette boot runs (640 KB
 and 2 MB) matches Unicorn, in the system BIOS, the adapter BIOS and the boot
 program. The 8042 and the MC146818 match their reference models in all six.
 The display is checked as the text of one frame against the ROM's own font.
-The board synthesizes to 86,879 generic cells, the diskette adapter to
-6,920, the EGA machine to 100,510 and the VGA machine to 136,117 (the
-cards' plane RAMs and ROMs are black boxes; the VGA DAC's palette is in
-logic).
+The board synthesizes to 91,214 generic cells, the diskette adapter to
+6,759, the fixed-disk adapter to 24,967, the EGA machine to 130,601 and the
+VGA machine to 167,177 (the cards' plane RAMs and ROMs are black boxes; the
+VGA DAC's palette and the fixed-disk 512-byte sector buffer are in logic).
 
 Limits:
 
@@ -341,12 +402,14 @@ Limits:
   ` 301-Keyboard Error`. (See the
   [web and keyboard report](report/2026-11-17-web-front-end-and-keyboard.md)
   for the web/batch host integration.)
-- No fixed disk or 80287 (empty socket AT36; idle fixed-disk task file
-  AT37); NMI is
-  not connected. The POST runs take only the timer interrupt (IRQ 0); the
-  diskette and DOS boots also take diskette interrupts (IRQ 6; 211 in the
-  DOS run, 1,096 interrupts in all). The 8259s are checked only by the
-  BIOS's own tests and by the vectors and in-service values seen.
+- No 80287 (empty socket AT36); NMI is not connected. When no fixed disk is
+  attached, the fixed-disk controller operates in AT37 idle mode and POST
+  runs take only timer (IRQ 0) and diskette (IRQ 6) interrupts; with a fixed
+  disk attached (`cmos_vga_hd2.hex`), BIOS POST and DOS `C:` accesses also
+  exercise slave-PIC `IRQ 14` (13 IRQ 14s in `run_hd_boot.sh`, 203 in Phase 2
+  of `run_dos_hd_boot.sh`). The 8259s are checked by their own formal/sim
+  suite (`design/intel_8259/scripts/run_all.sh`) and by the vectors and
+  in-service values seen.
 - The DOS boot is checked only by its screen text and by the file in the
   written-back diskette image. Unlike the POST and test-diskette runs, it
   is not compared with Unicorn and does not replay the 8042, MC146818 or
@@ -381,7 +444,7 @@ counts (29,043,745 instructions, 460,000,000 clocks, 5 CPU resets).
 `scripts/run_dos_8086.sh` runs the 8088 PC's PC DOS 1.00 and 2.00 diskette
 workloads (drive B, 160/180 KB media, FORMAT) and compares them with the
 8088 machines.
-Next: fixed disk (1F0h-1F7h) and MS OS/2 1.0; see the
+Next: OS/2 1.0 `CPGREP` verification and independent PCjs comparison (M6); see the
 [implementation plan](plans/implementation_plan.md).
 Tracking issue: https://github.com/hevangel/ai_hw_engineer/issues/254.
 
@@ -396,4 +459,5 @@ Tracking issue: https://github.com/hevangel/ai_hw_engineer/issues/254.
 - [Web front end and keyboard report](report/2026-11-17-web-front-end-and-keyboard.md)
 - [Diskette adapter and DMA report](report/2026-11-17-diskette-adapter-and-dma.md)
 - [8086/8088 compatibility report](report/2026-11-22-8086-compatibility.md)
+- [M5 fixed-disk adapter report](report/2026-12-08-fixed-disk-adapter.md)
 - [Verification report](report/final_report.md)
