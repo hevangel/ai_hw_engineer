@@ -662,3 +662,15 @@ ASSUMPTION: The supported SS is a 16-bit expand-up segment with limit
 FFFFh. Stop precisely, before any transfer, on PUSHA with SP below 10h
 or POPA with SP above FFF0h, where the frame would wrap. The manual
 lists #SS for a frame outside the limit. Wrapped behavior is not modeled.
+
+At CPL0 with 16-bit segments, admit the register and memory ModR/M
+forms of the ALU, group 1, TEST, XCHG, MOV, shift, group 3 and INC/DEC
+opcodes that the decoder implements. ES, SS and DS overrides select the
+segment for these forms. Check every operand byte against the selected
+segment limit (DS, ES, or 64 KiB SS) before any access. DS and ES accept
+null selectors and readable code segments. References through a null
+DS or ES stop. Stores through a code segment stop. See Intel 241430-004
+chapters 11 and 25, MOV, POP, LDS/LES and MOVS.
+
+ASSUMPTION: 32-bit PUSH CS writes the zero-extended selector as a
+dword. CS overrides on data accesses assume a readable code segment.

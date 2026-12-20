@@ -54,6 +54,8 @@ Run `tb/run_protected_add_imm8.sh` for protected ADD, register SUB
 and memory DEC. Run `tb/run_protected_lea.sh` for address calculations
 and stack arguments. Run `tb/run_protected_pusha.sh` for protected
 16-bit PUSHA and POPA, including precise stops on a wrapping frame.
+Run `tb/run_protected_modrm.sh [count]` for randomized protected ModR/M
+forms, segment overrides, null and code-segment DS loads and limit stops.
 The [ADD and LEA proofs](formal/p5_add_lea_proof.md)
 run with `scripts/run_add_lea_formal.sh`.
 Run `scripts/run_word_ea_formal.sh` for the standalone
@@ -101,6 +103,21 @@ is opened read-only.
 ```sh
 export P5_DISK=/path/to/doom.img
 ./scripts/run_scalar.sh
+```
+
+To build a compatible disk from public downloads, fetch the PCjs PC DOS
+3.30 20 MB disk and the Doom 1.9 shareware release, then run the
+preparation script. It checks both SHA-256 values, keeps the PC DOS
+system files and places CONFIG.SYS, AUTOEXEC.BAT, DOOM.EXE and DOOM1.WAD
+at the clusters the bench checks. It is not byte-identical to the
+original image (SHA-256 `5f33e86c…`), whose other files are unknown.
+The reference reaches the same PUSHA stop 442 retirements earlier.
+
+```sh
+curl -fL https://harddisks.pcjs.org/pcx86/20mb/PCDOS330-WIN310-VGA.json -o work/PCDOS330-WIN310-VGA.json
+curl -fL https://youfailit.net/pub/idgames/idstuff/doom/doom19s.zip -o work/doom19s.zip
+python3 tb/prepare_doom_disk.py work/PCDOS330-WIN310-VGA.json work/doom19s.zip work/doom.img
+export P5_DISK="$PWD/work/doom.img"
 ```
 
 The extra run selects the hard disk first and skips the F12 delay.
@@ -160,9 +177,11 @@ MOVSW instructions copy eight bytes. The ES immediate store writes 01h at
 the accessed bit of the DPL 3 data descriptor. The protected ADD loop
 advances through the remaining disk reads. The extender builds stack
 arguments with LEA and enters the INT 21h handler at 0070:0C9E.
-The verified replay stops at 0070:0CA1 before 16-bit PUSHA (60h).
-The RTL now executes protected PUSHA in directed tests, but the disk
-replay has not been rerun past this point.
+On the rebuilt disk the replay executes PUSHA, returns from the INT 21h
+handler and runs 3,923 more instructions of the DOS/16M kernel. It stops
+at retirement 1,505,350, physical 1A54Eh, on an IRETD to selector 0080h.
+That code segment has limit 5E3Fh and is not yet accessed, while the RTL
+only accepts pre-accessed 64 KiB code segments.
 Gameplay and an interactive DOS prompt remain unverified.
 
 The disk image is external. Generated traces and memory logs can contain disk bytes

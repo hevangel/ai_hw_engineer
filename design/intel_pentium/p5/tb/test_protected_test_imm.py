@@ -87,8 +87,8 @@ def generate(scenario):
     else:
         terminal = {
             "ds_limit": "f6 06 01 12 01",
-            "word_memory": "f7 06 eb 11 40 00",
-            "byte_not": "f6 d0",
+            "word_memory": "f7 1e eb 11",  # NEG m16 stays outside the subset
+            "byte_not": "f6 f8",  # IDIV r8 stays outside the subset
             "reserved_group": "f7 ce ff ff",
         }[scenario]
 

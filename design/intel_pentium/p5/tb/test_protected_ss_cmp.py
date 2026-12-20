@@ -142,7 +142,7 @@ def generate():
     # as a stop, so the bench checks precise state and absence of any read.
     for name, suffix in (
         ("limit", "36 83 7f ff 00"),  # BX=0, final offset FFFFh
-        ("unsupported", "36 80 7f 42 00"),  # decodes in real mode, outside protected subset
+        ("unsupported", "36 f6 77 42"),  # SS: DIV m8 stays outside the subset
     ):
         regions[CODE_BASE + ENTRY] = protected + code + bytes.fromhex(suffix)
         with Path(f"work/ss_cmp_{name}.hex").open("w") as image:

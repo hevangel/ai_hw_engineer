@@ -247,12 +247,14 @@ module tb_protected_movsw;
             case (scenario)
                 "movsb": stop_op = 8'ha4;
                 "repne": stop_op = 8'hf2;
-                "operand_prefix": stop_op = 8'h66;
+                // Single 66 A5 MOVSD is supported; REP MOVSD stays outside the subset.
+                "operand_prefix": stop_op = 8'hf3;
                 "address_prefix": stop_op = 8'h67;
                 "segment_prefix": stop_op = 8'h36;
                 default: stop_op = 8'ha5;
             endcase
             emit(stop_op);
+            if (scenario == "operand_prefix") emit(8'h66);
             if (stop_op != 8'ha4 && stop_op != 8'ha5) emit(8'ha5);
         end
 

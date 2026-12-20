@@ -102,8 +102,8 @@ def generate(scenario):
             "ds_sub": "29 36 01 12",
             "ss_add": "01 76 01",
             "ss_sub": "29 76 01",
-            "byte_sub": "28 76 06",
-            "register_add": "01 c6",
+            "byte_sub": "18 76 06",  # SBB m8,r8 stays outside the subset
+            "register_add": "0f 03 c6",  # LSL stays outside the subset
         }[scenario]
     stop = FIRST_ADD + len(code)
     regions[FIRST_ADD] = code + bytes.fromhex(terminal)

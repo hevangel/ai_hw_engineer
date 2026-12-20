@@ -530,3 +530,78 @@ matched. The log showed retire low and unsupported high. A fresh
 Unicorn window confirmed bytes 01 76 06 and the reference read and
 write at 1741Ch. All 14 diagnostic tests and the 27 existing Python
 tests passed. This instrumentation leaves CPU behavior unchanged.
+
+### Rebuilt disk and generic protected ModR/M forms
+
+The original disk image was not available. `tb/prepare_doom_disk.py`
+rebuilds an equivalent image from the PCjs PC DOS 3.30 disk
+(`PCDOS330-WIN310-VGA.json`, SHA-256 `5eecfba3…`) and `doom19s.zip`
+(SHA-256 `cacf0142…`). It keeps the MBR, boot sector, IBMBIO.COM,
+IBMDOS.COM and COMMAND.COM in place. DOOM.EXE starts at cluster 798,
+so its load image begins at LBA 3317. DOOM1.WAD follows, and the
+22-byte CONFIG.SYS lands in root slot 3 at LBA 12900. The local result
+had SHA-256 `d002bdfd…`. The default Unicorn run stopped at the same
+PUSHA (22C71h) after 1,501,427 retirements instead of 1,501,869. The
+442-row difference is consistent with a different AUTOEXEC.BAT and
+root directory. The cause was not traced.
+All bench disk checks passed on this image.
+
+A 3,000,000-row reference (3,494,456 transfers) ran to its budget. The
+confirmed replay first passed the PUSHA and stopped 14 instructions
+later on SUB DI,0180h. Instead of enabling one form at a time, these
+changes cover classes of instructions:
+
+- **Register ModR/M forms.** ALU, group 1, TEST, XCHG, MOV, shifts,
+  group 3 and INC/DEC with a register operand use the real-mode path
+  at CPL0. Accumulator immediates, CBW/CWD, LAHF/SAHF, the decimal
+  adjusts and the flag operations are also admitted.
+- **Memory ModR/M forms.** The same opcodes with a memory operand use
+  the cached DS or SS base. Each byte of the operand must lie within
+  the DS limit, the 64 KiB SS limit or the ES limit. Otherwise the RTL
+  stops before any access.
+- **Segment overrides.** For those forms, the decoder removes an ES, SS
+  or DS override when the unprefixed form is implemented. It passes the
+  segment to the address unit. The PC, length and reported first byte
+  still describe the raw packet. Forms whose unprefixed version is not
+  implemented keep their dedicated prefixed paths. CS overrides keep
+  their earlier admission. Decode length moved to `p5_decode_length.sv`,
+  which is instantiated for the raw and stripped views.
+- **Segment loads.** MOV DS/ES/SS from memory accepts CS, SS and ES
+  overrides. LES/LDS accept overrides. DS and ES accept a null selector
+  without a descriptor read and readable code segments. A later DS or ES
+  reference through a null selector stops. So does a ModR/M store through
+  a code segment, before any access. ASSUMPTION: for other forms, the
+  code-segment store check stops at the write.
+- **Other instructions.** The RTL now supports 32-bit PUSH CS (66 0E,
+  zero-extended dword, matching Unicorn) and single MOVSD with 16-bit
+  addressing (66 A5).
+
+The rebuilt-disk replay then matched 1,505,350 retirements. It stopped
+on IRETD (66 CF) at 0018:028E, physical 1A54Eh. Its target is selector
+0080h, with base 104820h, limit 5E3Fh and access byte 9Ah, which is not
+yet accessed. The RTL only accepts pre-accessed code descriptors with a
+64 KiB limit. The bench's ATA totals are written for the PUSHA
+checkpoint, so `confirm_replay.py` rejects an exact replay of this
+longer prefix (the trace ends before the IRETD frame reads). This
+advances the replay by 3,923 retirements. Doom's 32-bit flat code is
+not reached.
+
+`tb/run_protected_modrm.sh` draws 300 seeded random instructions over
+these opcodes, ModR/M modes and overrides. It runs them after protected
+mode setup with DS limit 0FFFh, ES limit 7FFFh and SS limit FFFFh, and
+uses a null DS or a code-segment DS in one sixth of the cases each.
+Unicorn supplies each transfer and the final registers. FLAGS are
+compared under the defined-flag mask. The bench requires a precise stop
+when the reference model violates a limit, null selector or read-only
+rule. With the default seed, 136 forms retired with exact transfers and
+state, 102 stopped as required and 62 decoder-rejected forms stopped
+precisely. Replacing the ES limit with FFFFh, or offsetting the ES
+base by two, made the bench fail.
+
+The earlier boundary scenarios that stopped on forms now admitted were
+moved to forms still outside the subset: SBB and XOR memory immediates,
+SBB m8, LSL, NEG m16, IDIV r8, SS: DIV m8 and REP MOVSD. The 68 firmware
+and directed cases with and without VGA, all protected benches, the
+word shift suite, 70 Python tests, all four proof scripts and synthesis
+(0 problems) passed. The decode length whitelist proof now also allows
+ES, SS and DS overrides on word immediate forms.
