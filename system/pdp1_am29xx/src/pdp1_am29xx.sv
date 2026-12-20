@@ -23,12 +23,29 @@ module pdp1_am29xx (
     output logic        tty_stb_o,
     output logic [17:0] punch_data_o,
     output logic        punch_stb_o,
+    output logic [7:0]  lpt_char_o,
+    output logic        lpt_stb_o,
     output logic [9:0]  dpy_x_o,
     output logic [9:0]  dpy_y_o,
     output logic [2:0]  dpy_int_o,
     output logic        dpy_stb_o,
     // Sequence-break request from a device model (display frame).
     input  logic        sbs_req_i,
+    input  logic        sbs16_i,
+    input  logic        tick_i,
+    input  logic [17:0] ctl_i,
+    input  logic        pen_en_i,
+    input  logic [9:0]  pen_x_i,
+    input  logic [9:0]  pen_y_i,
+    output logic [17:0] dt_maddr_o,
+    input  logic [17:0] dt_mrdata_i,
+    output logic [17:0] dt_mwdata_o,
+    output logic        dt_mwe_o,
+    output logic        dt_csum_miss_o,
+    output logic [16:0] drm_maddr_o,
+    input  logic [17:0] drm_mrdata_i,
+    output logic [17:0] drm_mwdata_o,
+    output logic        drm_mwe_o,
     // Architectural state for the panel and the oracle trace.
     output logic [11:0] pc_o,
     output logic [17:0] ac_o,
@@ -77,6 +94,15 @@ module pdp1_am29xx (
   logic        trace_q;
   logic [11:0] trace_pc_q;
   logic [17:0] trace_ir_q, trace_ac_q, trace_io_q;
+  // Break dismissal: JMP I 0001 executed (SIMH 1-channel DBK test on the
+  // instruction word captured at instruction start).
+  logic sbs_dbk;
+  logic [3:0] sbs_lvl;
+  logic       sbs_on, ind_ov_q;
+  // SIMH: JMP I 00x1 with SBS on (16-ch: any level x; 1-ch: x = 0) dismisses
+  // the break and restores OV from bit 0 of the saved word.
+  assign sbs_dbk = uc.pc_load && sbs_on && (trace_ir_q[17:13] == 5'o30) && trace_ir_q[12] &&
+                   ((trace_ir_q[11:0] & 12'o7703) == 12'o0001) && (sbs16_i || trace_ir_q[5:2] == 4'd0);
   logic        trace_ov_q;
   logic [5:0]  trace_pf_q;
   logic [31:0] trace_micro_q;
@@ -88,6 +114,27 @@ module pdp1_am29xx (
   logic [5:0]  flag_set, flag_clr;
   logic [17:0] devdata;
   logic        io_ready;
+  logic        lpt_busy;
+  // ------------------------------------------------ Type 550 DECtape
+  logic        dt_strobe, dt_due, dt_req, dt_sel_q;
+  logic [17:0] dt_data, io_devdata;
+  assign dt_strobe = uc.io_strobe && ir_q[5:0] == 6'o01 && ir_q[10:6] != 5'd0;
+  pdp1_dt dectape (
+      .clk_i(clk_i), .rst_n_i(rst_n_i),
+      .inst_i(uc.ir_load && uc.pc_inc),
+      .strobe_i(dt_strobe), .pulse_i(ir_q[10:6]), .io_i(io_mirror[17:0]),
+      .data_o(dt_data), .due_o(dt_due),
+      .ph_a_i(micro_addr == 12'h0F0), .ph_b_i(micro_addr == 12'h0F1),
+      .req_o(dt_req),
+      .maddr_o(dt_maddr_o), .mrdata_i(dt_mrdata_i), .mwdata_o(dt_mwdata_o), .mwe_o(dt_mwe_o),
+      .csum_miss_o(dt_csum_miss_o));
+  always_ff @(posedge clk_i or negedge rst_n_i)
+    if (!rst_n_i) dt_sel_q <= 1'b0; else if (uc.io_strobe) dt_sel_q <= dt_strobe;
+  assign devdata = dt_sel_q ? dt_data : io_devdata;
+  logic        io_skip;
+  logic        drm_dma, drm_we_o;
+  logic [11:0] drm_addr_o;
+  logic [17:0] drm_wdata_o;
   logic        skip_cond, skip_true;
   logic        mr_indirect;
   logic [3:0]  nfc_next;
@@ -104,9 +151,9 @@ module pdp1_am29xx (
       .cpu_wdata_i(y_bus[17:0]),
       .cpu_we_i(cpu_we),
       .cpu_rdata_o(mem_rdata),
-      .host_addr_i(host_addr_i),
-      .host_wdata_i(host_wdata_i),
-      .host_we_i(host_we_i),
+      .host_addr_i(drm_dma ? drm_addr_o : host_addr_i),
+      .host_wdata_i(drm_dma ? drm_wdata_o : host_wdata_i),
+      .host_we_i(drm_dma ? drm_we_o : host_we_i),
       .host_rdata_o(host_rdata_o)
   );
 
@@ -122,7 +169,8 @@ module pdp1_am29xx (
       .ma_i(ma_q),
       .tw_i(tw_i),
       .ss_i(ss_i),
-      .status_i(18'd0),
+      .status_i({12'd0, sbs_lvl, 2'b00} | {16'd0, uc.imm[1:0]}),
+      .epc_i({ov_q, 5'd0, pc_q}),
       .devdata_i(devdata),
       .y_o(y_bus),
       .shf_o(shf_value),
@@ -144,7 +192,7 @@ module pdp1_am29xx (
       .pulse_i(ir_q[11:6]),
       .io_i(io_mirror[17:0]),
       .ac_i(ac_mirror[17:0]),
-      .devdata_o(devdata),
+      .devdata_o(io_devdata),
       .kbd_valid_i(kbd_valid_i),
       .kbd_data_i(kbd_data_i),
       .kbd_pop_o(kbd_pop_o),
@@ -155,6 +203,9 @@ module pdp1_am29xx (
       .tty_stb_o(tty_stb_o),
       .punch_data_o(punch_data_o),
       .punch_stb_o(punch_stb_o),
+      .lpt_char_o(lpt_char_o),
+      .lpt_stb_o(lpt_stb_o),
+      .lpt_busy_o(lpt_busy),
       .dpy_x_o(dpy_x_o),
       .dpy_y_o(dpy_y_o),
       .dpy_int_o(dpy_int_o),
@@ -166,8 +217,29 @@ module pdp1_am29xx (
       .sbs_clr_i(1'b0),
       .sbs_enb_o(sbs_enb_o),
       .sbs_req_i(sbs_req_i),
+      .tick_i(tick_i),
+      .ctl_i(ctl_i),
+      .pen_en_i(pen_en_i),
+      .pen_x_i(pen_x_i),
+      .pen_y_i(pen_y_i),
+      .dt_req_i(dt_req),
+      .io_skip_o(io_skip),
+      .drm_dma_o(drm_dma),
+      .drm_addr_o(drm_addr_o),
+      .drm_wdata_o(drm_wdata_o),
+      .drm_we_o(drm_we_o),
+      .drm_rdata_i(host_rdata_o),
+      .drm_maddr_o(drm_maddr_o),
+      .drm_mrdata_i(drm_mrdata_i),
+      .drm_mwdata_o(drm_mwdata_o),
+      .drm_mwe_o(drm_mwe_o),
       .sbs_pending_o(sbs_pending_o),
       .sbs_ack_i(uc.sbs_vec),
+      .sbs_dbk_i(sbs_dbk),
+      .sbs_dbk_lvl_i(trace_ir_q[5:2]),
+      .sbs16_i(sbs16_i),
+      .sbs_lvl_o(sbs_lvl),
+      .sbs_on_o(sbs_on),
       .status_o()
   );
 
@@ -228,8 +300,9 @@ module pdp1_am29xx (
       CC_NFC_ZERO:   cond = (nfc_q == 4'd0);
       CC_EAC:        cond = ac_mirror[18];
       CC_IO_READY:   cond = io_ready;
-      CC_SBS_REQ:    cond = sbs_pending_o;
-      CC_SBS_ACTIVE: cond = sbs_pending_o;
+      CC_SBS_REQ:    cond = sbs_pending_o || dt_due;
+      CC_DT_DUE:     cond = dt_due;
+      CC_IO_SKIP:    cond = io_skip;
       CC_IR_A7:      cond = ir_q[7];
       CC_IR_A8:      cond = ir_q[8];
       CC_IR_A9:      cond = ir_q[9];
@@ -246,7 +319,6 @@ module pdp1_am29xx (
       CC_SKIP_ANY:   cond = skip_true;
       CC_HALTED:     cond = halted_q;
       CC_RESULT_ZERO: cond = alu_zero;
-      CC_MEM_IDLE:   cond = 1'b1;
       default:       cond = 1'b0;
     endcase
   end
@@ -281,8 +353,10 @@ module pdp1_am29xx (
   // host bridge supplies a character or tape word.
   always_comb begin
     unique case (ir_q[5:0])
-      6'o01, 6'o02, 6'o30: io_ready = tape_valid_i;
+      6'o01:         io_ready = (ir_q[10:6] != 5'd0) || tape_valid_i;
+      6'o02, 6'o30:  io_ready = tape_valid_i;
       6'o04: io_ready = kbd_valid_i;
+      6'o45: io_ready = !lpt_busy;
       default: io_ready = 1'b1;
     endcase
   end
@@ -297,8 +371,9 @@ module pdp1_am29xx (
         if (flag_sel_eff == 3'd7 || flag_sel_eff == 3'(i + 1)) flag_mask[i] = 1'b1;
       end
     end
-    flag_set = (uc.flag_we && uc.flag_set) ? flag_mask : 6'd0;
-    flag_clr = (uc.flag_we && !uc.flag_set) ? flag_mask : 6'd0;
+    // operate group: IR bit 3 selects set (stf) or clear (clf)
+    flag_set = (uc.flag_we && (uc.flag_dyn ? ir_q[3] : uc.flag_set)) ? flag_mask : 6'd0;
+    flag_clr = (uc.flag_we && !(uc.flag_dyn ? ir_q[3] : uc.flag_set)) ? flag_mask : 6'd0;
   end
 
   // Shift count = number of ONE bits in IR<8:0>.
@@ -315,6 +390,7 @@ module pdp1_am29xx (
       ir_q <= 18'd0;
       mb_q <= 18'd0;
       ov_q <= 1'b0;
+      ind_ov_q <= 1'b0;
       halted_q <= 1'b0;
       illegal_q <= 1'b0;
       nfc_q <= 4'd0;
@@ -349,8 +425,10 @@ module pdp1_am29xx (
       if (uc.ir_ind) ir_q <= {ir_q[17:13], mem_rdata[12:0]};
       if (uc.mb_load) mb_q <= mem_rdata;
 
-      if (uc.ov_clr) ov_q <= 1'b0;
-      else if (uc.ov_upd) ov_q <= ov_next;
+      if (uc.ir_ind) ind_ov_q <= mem_rdata[17];
+      if (sbs_dbk) ov_q <= ind_ov_q;
+      else if (uc.ov_clr) ov_q <= 1'b0;
+      else if (uc.ov_upd) ov_q <= ov_q | ov_next;  // sticky until szo/clear
 
       if (uc.nfc_load) nfc_q <= nfc_next;
       else if (uc.nfc_dec) nfc_q <= nfc_q - 4'd1;

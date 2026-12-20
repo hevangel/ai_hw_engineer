@@ -16,6 +16,22 @@ module pdp1_io (
     input  logic [5:0]  ss_i,
     // Device strobe from the microcode.
     input  logic        dev_strobe_i,
+    input  logic        tick_i,
+    input  logic [17:0] ctl_i,          // Spacewar! control boxes (IOT 11)
+    input  logic        pen_en_i,       // light pen over the screen
+    input  logic [9:0]  pen_x_i,        // pen position, display coordinates 0..1022
+    input  logic [9:0]  pen_y_i,
+    input  logic        dt_req_i,
+    output logic        io_skip_o,
+    output logic        drm_dma_o,
+    output logic [11:0] drm_addr_o,
+    output logic [17:0] drm_wdata_o,
+    output logic        drm_we_o,
+    input  logic [17:0] drm_rdata_i,
+    output logic [16:0] drm_maddr_o,
+    input  logic [17:0] drm_mrdata_i,
+    output logic [17:0] drm_mwdata_o,
+    output logic        drm_mwe_o,
     input  logic [5:0]  dev_i,
     input  logic [5:0]  pulse_i,
     input  logic [17:0] io_i,
@@ -31,6 +47,9 @@ module pdp1_io (
     output logic        tty_stb_o,
     output logic [17:0] punch_data_o,
     output logic        punch_stb_o,
+    output logic [7:0]  lpt_char_o,
+    output logic        lpt_stb_o,
+    output logic        lpt_busy_o,
     output logic [9:0]  dpy_x_o,
     output logic [9:0]  dpy_y_o,
     output logic [2:0]  dpy_int_o,
@@ -44,6 +63,11 @@ module pdp1_io (
     input  logic        sbs_req_i,
     output logic        sbs_pending_o,
     input  logic        sbs_ack_i,
+    input  logic        sbs_dbk_i,
+    input  logic [3:0]  sbs_dbk_lvl_i,
+    input  logic        sbs16_i,        // 1 = 16-channel sequence break (SIMH default), 0 = one channel
+    output logic [3:0]  sbs_lvl_o,      // level being entered (block at 4*lvl)
+    output logic        sbs_on_o,
     output logic [17:0] status_o
 );
 
@@ -57,8 +81,14 @@ module pdp1_io (
   localparam logic [5:0] DEV_CONTROL = 6'o11;
   localparam logic [5:0] DEV_READBUF = 6'o30;
   localparam logic [5:0] DEV_STATUS  = 6'o33;
+  localparam logic [5:0] DEV_LPT     = 6'o45;
+  localparam logic [5:0] DEV_CLOCK   = 6'o32;
+  logic        lpt_busy_d, drm_fin_c;
+  logic        sbs_dev_req;     // device completion break requests (SIMH dev_req_int)
+  logic [15:0] clk_cnt_q;   // 1 ms counter, 0..59999 (SIMH Type 32 model)
   localparam logic [5:0] DEV_LSM     = 6'o54;
   localparam logic [5:0] DEV_ESM     = 6'o55;
+  localparam logic [5:0] DEV_CBS     = 6'o56;
 
   logic [17:0] tty_q, punch_q;
   logic        tty_stb_q, punch_stb_q;
@@ -67,6 +97,7 @@ module pdp1_io (
   logic        dpy_stb_q;
   logic        sbs_enb_q;
   logic        sbs_pend_q;
+  logic        sbs_ip_q;     // break in progress (SIMH SB_IP): blocks further breaks until dismissed
   logic [5:0]  flag_q;
   logic        kbd_pop_q, tape_pop_q;
   logic [17:0] devdata_q;
@@ -74,7 +105,22 @@ module pdp1_io (
 
   assign flag_o = flag_q;
   assign sbs_enb_o = sbs_enb_q;
-  assign sbs_pending_o = sbs_pend_q && sbs_enb_q;
+  // 16-channel system (SIMH sbs_enb/sbs_req/sbs_act; level 0 = bit 15 = highest).
+  logic [15:0] sbs16_enb_q, sbs16_req_q, sbs16_act_q;
+  logic [4:0]  ffo_req, ffo_act;
+  function automatic logic [4:0] ffo16(input logic [15:0] m);
+    ffo16 = 5'd16;
+    for (int k = 15; k >= 0; k--) if (m[k] && ffo16 == 5'd16) ffo16 = 5'(15 - k);
+  endfunction
+  assign ffo_req = ffo16(sbs16_req_q);
+  assign ffo_act = ffo16(sbs16_act_q);
+  function automatic logic [15:0] lvl_mask(input logic [3:0] l);
+    lvl_mask = 16'h8000 >> l;
+  endfunction
+  assign sbs_pending_o = sbs16_i ? (sbs_enb_q && ffo_req != 5'd16 && ffo_req < ffo_act)
+                                 : (sbs_pend_q && sbs_enb_q && !sbs_ip_q);
+  assign sbs_lvl_o = sbs16_i ? ffo_req[3:0] : 4'd0;
+  assign sbs_on_o = sbs16_i ? sbs_enb_q : (sbs_enb_q | sbs_pend_q | sbs_ip_q);
   assign tty_data_o = tty_q;
   assign tty_stb_o = tty_stb_q;
   assign punch_data_o = punch_q;
@@ -98,14 +144,234 @@ module pdp1_io (
   // independent SIMH Type 30 model.
   function automatic logic [9:0] dac_scale(input logic [9:0] value);
     if (value[9]) begin
-      dac_scale = {1'b0, value[8:0]} ^ 10'h100;
+      dac_scale = {1'b0, value[8:0]};          // SIMH: x ^= 01000 (clear the sign)
     end else begin
       dac_scale = value + 10'd511;
     end
   endfunction
 
   assign dpy_x_c = dac_scale(ac_i[17:8]);
+  // Light pen (SIMH display_point): a plotted point within a 4-pixel radius of
+  // the pen on the half-resolution screen sets program flag 3.
+  logic        pen_hit;
+  logic signed [10:0] pen_dx, pen_dy;
+  assign pen_dx = {2'b00, dpy_x_c[9:1]} - {2'b00, pen_x_i[9:1]};
+  assign pen_dy = {2'b00, dpy_y_c[9:1]} - {2'b00, pen_y_i[9:1]};
+  assign pen_hit = dev_strobe_i && dev_i == DEV_DPY && pen_en_i &&
+                   (32'(pen_dx * pen_dx) + 32'(pen_dy * pen_dy) <= 32'd16);
   assign dpy_y_c = dac_scale(io_i[17:8]);
+
+  // ------------------------------------------------------- Type 64 line printer
+  // IOT 45: pulse<5:3> = 1 fill (IO -> three characters), 2 space (count in
+  // pulse<2:0>), 0 print. Print and space stream ASCII to the host one
+  // character per clock; the IOT microcode waits while busy, which stands in
+  // for the completion pulse. Translation table and format control follow the
+  // SIMH Type 64 model.
+  function automatic logic [7:0] lpt_trans(input logic [5:0] c);
+    unique case (c)
+      6'd0: lpt_trans = 8'h20;
+      6'd1: lpt_trans = 8'h31;
+      6'd2: lpt_trans = 8'h32;
+      6'd3: lpt_trans = 8'h33;
+      6'd4: lpt_trans = 8'h34;
+      6'd5: lpt_trans = 8'h35;
+      6'd6: lpt_trans = 8'h36;
+      6'd7: lpt_trans = 8'h37;
+      6'd8: lpt_trans = 8'h38;
+      6'd9: lpt_trans = 8'h39;
+      6'd10: lpt_trans = 8'h27;
+      6'd11: lpt_trans = 8'h7e;
+      6'd12: lpt_trans = 8'h23;
+      6'd13: lpt_trans = 8'h56;
+      6'd14: lpt_trans = 8'h5e;
+      6'd15: lpt_trans = 8'h3c;
+      6'd16: lpt_trans = 8'h30;
+      6'd17: lpt_trans = 8'h2f;
+      6'd18: lpt_trans = 8'h53;
+      6'd19: lpt_trans = 8'h54;
+      6'd20: lpt_trans = 8'h55;
+      6'd21: lpt_trans = 8'h56;
+      6'd22: lpt_trans = 8'h57;
+      6'd23: lpt_trans = 8'h58;
+      6'd24: lpt_trans = 8'h59;
+      6'd25: lpt_trans = 8'h5a;
+      6'd26: lpt_trans = 8'h22;
+      6'd27: lpt_trans = 8'h2c;
+      6'd28: lpt_trans = 8'h3e;
+      6'd29: lpt_trans = 8'h5e;
+      6'd30: lpt_trans = 8'h2d;
+      6'd31: lpt_trans = 8'h3f;
+      6'd32: lpt_trans = 8'h40;
+      6'd33: lpt_trans = 8'h4a;
+      6'd34: lpt_trans = 8'h4b;
+      6'd35: lpt_trans = 8'h4c;
+      6'd36: lpt_trans = 8'h4d;
+      6'd37: lpt_trans = 8'h4e;
+      6'd38: lpt_trans = 8'h4f;
+      6'd39: lpt_trans = 8'h50;
+      6'd40: lpt_trans = 8'h51;
+      6'd41: lpt_trans = 8'h52;
+      6'd42: lpt_trans = 8'h24;
+      6'd43: lpt_trans = 8'h3d;
+      6'd44: lpt_trans = 8'h2d;
+      6'd45: lpt_trans = 8'h29;
+      6'd46: lpt_trans = 8'h2d;
+      6'd47: lpt_trans = 8'h28;
+      6'd48: lpt_trans = 8'h5f;
+      6'd49: lpt_trans = 8'h41;
+      6'd50: lpt_trans = 8'h42;
+      6'd51: lpt_trans = 8'h43;
+      6'd52: lpt_trans = 8'h44;
+      6'd53: lpt_trans = 8'h45;
+      6'd54: lpt_trans = 8'h46;
+      6'd55: lpt_trans = 8'h47;
+      6'd56: lpt_trans = 8'h48;
+      6'd57: lpt_trans = 8'h49;
+      6'd58: lpt_trans = 8'h2a;
+      6'd59: lpt_trans = 8'h2e;
+      6'd60: lpt_trans = 8'h2b;
+      6'd61: lpt_trans = 8'h5d;
+      6'd62: lpt_trans = 8'h7c;
+      6'd63: lpt_trans = 8'h5b;
+      default: lpt_trans = 8'h20;
+    endcase
+  endfunction
+
+  logic [17:0] lpt_buf [0:39];
+  logic [5:0]  lpt_bptr_q;
+  logic [5:0]  lpt_hi_q;      // words filled (<= 40)
+  logic        lpt_ovr_q;
+  logic        lpt_busy_q;
+  logic [1:0]  lpt_ph_q;
+  logic [5:0]  lpt_idx_q, lpt_end_q;
+  logic [5:0]  lpt_nl_q;      // newlines left to emit (space)
+  logic        lpt_cr_q;      // overprint CR pending
+  logic        lpt_ff_q;
+  logic        lpt_prt_q;     // printing buffer
+  logic [7:0]  lpt_char_q;
+  logic        lpt_stb_q;
+  logic [17:0] lpt_word;
+  logic [5:0]  lpt_sel;
+  assign lpt_word = lpt_buf[lpt_idx_q < 6'd40 ? lpt_idx_q : 6'd0];
+  always_comb begin
+    unique case (lpt_ph_q)
+      2'd0: lpt_sel = lpt_word[17:12];
+      2'd1: lpt_sel = lpt_word[11:6];
+      default: lpt_sel = lpt_word[5:0];
+    endcase
+  end
+  assign lpt_char_o = lpt_char_q;
+  assign lpt_stb_o = lpt_stb_q;
+  assign lpt_busy_o = lpt_busy_q;
+
+  always_ff @(posedge clk_i or negedge rst_n_i) begin
+    if (!rst_n_i) begin
+      lpt_bptr_q <= 6'd0; lpt_hi_q <= 6'd0; lpt_ovr_q <= 1'b0; lpt_busy_q <= 1'b0;
+      lpt_ph_q <= 2'd0; lpt_idx_q <= 6'd0; lpt_end_q <= 6'd0; lpt_nl_q <= 6'd0;
+      lpt_cr_q <= 1'b0; lpt_ff_q <= 1'b0; lpt_prt_q <= 1'b0;
+      lpt_char_q <= 8'd0; lpt_stb_q <= 1'b0;
+    end else begin
+      lpt_stb_q <= 1'b0;
+      if (dev_strobe_i && dev_i == DEV_LPT && !lpt_busy_q) begin
+        if (pulse_i[5:3] == 3'd1) begin
+          if (lpt_bptr_q < 6'd40) begin
+            lpt_buf[lpt_bptr_q] <= io_i;
+            if (lpt_bptr_q + 6'd1 > lpt_hi_q) lpt_hi_q <= lpt_bptr_q + 6'd1;
+          end
+          lpt_bptr_q <= lpt_bptr_q + 6'd1;   // 6-bit: wraps at 64
+        end else if (pulse_i[5:3] == 3'd2) begin
+          lpt_busy_q <= 1'b1;
+          lpt_prt_q <= 1'b0;
+          lpt_ff_q <= (pulse_i[2:0] == 3'd7);
+          lpt_nl_q <= (pulse_i[2:0] == 3'd0) ? 6'd1 : (pulse_i[2:0] == 3'd1) ? 6'd2 :
+                      (pulse_i[2:0] == 3'd2) ? 6'd3 : (pulse_i[2:0] == 3'd3) ? 6'd6 :
+                      (pulse_i[2:0] == 3'd4) ? 6'd11 : (pulse_i[2:0] == 3'd5) ? 6'd22 :
+                      (pulse_i[2:0] == 3'd6) ? 6'd33 : 6'd0;
+          lpt_ovr_q <= 1'b0;
+        end else if (pulse_i[5:3] == 3'd0) begin
+          lpt_busy_q <= 1'b1;
+          lpt_prt_q <= 1'b1;
+          lpt_cr_q <= lpt_ovr_q;
+          lpt_idx_q <= 6'd0;
+          lpt_ph_q <= 2'd0;
+          lpt_end_q <= lpt_hi_q;
+          lpt_nl_q <= 6'd0; lpt_ff_q <= 1'b0;
+        end
+      end else if (lpt_busy_q) begin
+        if (lpt_prt_q) begin
+          if (lpt_cr_q) begin
+            lpt_char_q <= 8'h0d; lpt_stb_q <= 1'b1; lpt_cr_q <= 1'b0;
+          end else if (lpt_idx_q < lpt_end_q) begin
+            lpt_char_q <= lpt_trans(lpt_sel); lpt_stb_q <= 1'b1;
+            if (lpt_ph_q == 2'd2) begin lpt_ph_q <= 2'd0; lpt_idx_q <= lpt_idx_q + 6'd1; end
+            else lpt_ph_q <= lpt_ph_q + 2'd1;
+          end else begin
+            lpt_busy_q <= 1'b0; lpt_prt_q <= 1'b0;
+            lpt_bptr_q <= 6'd0; lpt_hi_q <= 6'd0; lpt_ovr_q <= 1'b1;
+          end
+        end else if (lpt_ff_q) begin
+          lpt_char_q <= 8'h0c; lpt_stb_q <= 1'b1; lpt_ff_q <= 1'b0;
+        end else if (lpt_nl_q != 6'd0) begin
+          lpt_char_q <= 8'h0a; lpt_stb_q <= 1'b1; lpt_nl_q <= lpt_nl_q - 6'd1;
+        end else begin
+          lpt_busy_q <= 1'b0;
+        end
+      end
+    end
+  end
+
+  // ------------------------------------------------ Type 24 serial drum
+  // IOT 61 (pulse 1 = DRD, 11 = DWR) loads the memory address and direction
+  // from IO; IOT 62 (DBL loads sector from IO<9 bits>, DCN keeps it) starts a
+  // 256-word transfer through the memory host port, one word per clock; IOT 63
+  // skips when done, IOT 64 skips when no error (DSP, pulse 11, always).
+  logic [11:0] drm_ma_q;
+  logic [8:0]  drm_da_q;
+  logic        drm_wr_q, drm_run_q, drm_done_q, drm_err_q;
+  logic [7:0]  drm_i_q;
+  assign drm_dma_o = drm_run_q;
+  assign drm_addr_o = drm_ma_q;
+  assign drm_wdata_o = drm_mrdata_i;
+  assign drm_we_o = drm_run_q && !drm_wr_q;
+  assign drm_maddr_o = {drm_da_q, drm_i_q};
+  assign drm_mwdata_o = drm_rdata_i;
+  assign drm_mwe_o = drm_run_q && drm_wr_q;
+  always_comb begin
+    io_skip_o = 1'b0;
+    if (dev_i == 6'o63) io_skip_o = drm_done_q;
+    else if (dev_i == 6'o64) io_skip_o = !drm_err_q || pulse_i[3];
+  end
+  always_ff @(posedge clk_i or negedge rst_n_i) begin
+    if (!rst_n_i) begin
+      drm_ma_q <= 12'd0; drm_da_q <= 9'd0; drm_wr_q <= 1'b0; drm_run_q <= 1'b0;
+      drm_done_q <= 1'b0; drm_err_q <= 1'b0; drm_i_q <= 8'd0;
+    end else if (drm_run_q) begin
+      drm_ma_q <= drm_ma_q + 12'd1;
+      drm_i_q <= drm_i_q + 8'd1;
+      if (drm_i_q == 8'd255) begin
+        drm_run_q <= 1'b0; drm_done_q <= 1'b1; drm_da_q <= drm_da_q + 9'd1;
+      end
+    end else if (dev_strobe_i && (pulse_i == 6'o01 || pulse_i == 6'o11)) begin
+      if (dev_i == 6'o61) begin
+        drm_ma_q <= io_i[11:0]; drm_wr_q <= pulse_i[3];
+      end else if (dev_i == 6'o62) begin
+        if (!pulse_i[3]) drm_da_q <= io_i[8:0];
+        drm_done_q <= 1'b0; drm_err_q <= 1'b0; drm_run_q <= 1'b1; drm_i_q <= 8'd0;
+      end
+    end
+  end
+
+  always_ff @(posedge clk_i or negedge rst_n_i)
+    if (!rst_n_i) lpt_busy_d <= 1'b0; else lpt_busy_d <= lpt_busy_q;
+  assign drm_fin_c = drm_run_q && drm_i_q == 8'd255;
+  logic kbd_valid_d;
+  always_ff @(posedge clk_i or negedge rst_n_i)
+    if (!rst_n_i) kbd_valid_d <= 1'b0; else kbd_valid_d <= kbd_valid_i;
+  // SIMH stddev: typewriter output and punch completions and keyboard input
+  // request a break (paper-tape reader only without wait, not modelled).
+  assign sbs_dev_req = (lpt_busy_d && !lpt_busy_q) || drm_fin_c || dt_req_i ||
+                       tty_stb_q || punch_stb_q || (kbd_valid_i && !kbd_valid_d) ||
+                       (tick_i && (((clk_cnt_q + 16'd1) & 16'd31) == 16'd0));
 
   always_ff @(posedge clk_i or negedge rst_n_i) begin
     if (!rst_n_i) begin
@@ -119,27 +385,43 @@ module pdp1_io (
       dpy_stb_q <= 1'b0;
       sbs_enb_q <= 1'b0;
       sbs_pend_q <= 1'b0;
+      sbs_ip_q <= 1'b0;
+      sbs16_enb_q <= 16'd0; sbs16_req_q <= 16'd0; sbs16_act_q <= 16'd0;
       flag_q <= 6'd0;
       kbd_pop_q <= 1'b0;
       tape_pop_q <= 1'b0;
       devdata_q <= 18'd0;
+      clk_cnt_q <= 16'd0;
     end else begin
+      if (tick_i) clk_cnt_q <= (clk_cnt_q == 16'd59999) ? 16'd0 : clk_cnt_q + 16'd1;
       tty_stb_q <= 1'b0;
       punch_stb_q <= 1'b0;
       dpy_stb_q <= 1'b0;
       kbd_pop_q <= 1'b0;
       tape_pop_q <= 1'b0;
-      flag_q <= (flag_q & ~flag_clr_i) | flag_set_i;
+      flag_q <= (flag_q & ~flag_clr_i) | flag_set_i | {3'b000, pen_hit, 2'b00};
 
       if (sbs_set_i) sbs_enb_q <= 1'b1;
       if (sbs_clr_i) sbs_enb_q <= 1'b0;
-      if (sbs_req_i) sbs_pend_q <= 1'b1;
-      if (sbs_ack_i) sbs_pend_q <= 1'b0;
+      if (sbs_req_i || sbs_dev_req) begin
+        sbs_pend_q <= 1'b1;
+        // devices and the host request level 0; only an enabled level latches
+        if (sbs16_enb_q[15]) sbs16_req_q[15] <= 1'b1;
+      end
+      if (sbs_ack_i) begin
+        sbs_pend_q <= 1'b0; sbs_ip_q <= 1'b1;
+        sbs16_req_q[15 - ffo_req[3:0]] <= 1'b0;
+        sbs16_act_q[15 - ffo_req[3:0]] <= 1'b1;
+      end
+      if (sbs_dbk_i) begin
+        sbs_ip_q <= 1'b0;
+        sbs16_act_q <= sbs16_act_q & ~lvl_mask(sbs_dbk_lvl_i);
+      end
 
       if (dev_strobe_i) begin
         unique case (dev_i)
           DEV_READER, DEV_READER2, DEV_READBUF: begin
-            if (tape_valid_i) begin
+            if (tape_valid_i && !(dev_i == DEV_READER && pulse_i[4:0] != 5'd0)) begin
               devdata_q <= tape_data_i;
               tape_pop_q <= 1'b1;
             end
@@ -164,12 +446,21 @@ module pdp1_io (
             dpy_int_q <= pulse_i[2:0];
             dpy_stb_q <= 1'b1;
           end
-          DEV_CONTROL: devdata_q <= tw_i;
+          DEV_CONTROL: devdata_q <= ctl_i;
+          DEV_CLOCK: devdata_q <= {2'd0, clk_cnt_q};
           DEV_STATUS: begin
             devdata_q <= {14'd0, sbs_pend_q, sbs_enb_q, tape_valid_i, kbd_valid_i};
           end
           DEV_ESM: sbs_enb_q <= 1'b1;
           DEV_LSM: sbs_enb_q <= 1'b0;
+          DEV_CBS: begin
+            sbs_enb_q <= 1'b0; sbs_pend_q <= 1'b0; sbs_ip_q <= 1'b0;
+            sbs16_enb_q <= 16'd0; sbs16_req_q <= 16'd0; sbs16_act_q <= 16'd0;
+          end
+          6'o50: if (sbs16_i) sbs16_enb_q <= sbs16_enb_q & ~lvl_mask(pulse_i[3:0]);   // DSC
+          6'o51: if (sbs16_i) sbs16_enb_q <= sbs16_enb_q | lvl_mask(pulse_i[3:0]);    // ASC
+          6'o52: if (sbs16_i) sbs16_req_q <= sbs16_req_q | lvl_mask(pulse_i[3:0]);    // ISB
+          6'o53: if (sbs16_i) sbs16_enb_q <= 16'd0;                                    // CAC
           default: ;
         endcase
       end

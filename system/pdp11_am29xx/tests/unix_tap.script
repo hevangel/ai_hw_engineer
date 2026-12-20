@@ -1,0 +1,21 @@
+# First Edition UNIX and the TC11: write two files to a blank DECtape with
+# tap (a fresh directory), list it, remove one file from the disk, extract
+# it from the tape and print it. scripts/run_unix.sh compares the
+# transcript and the tape image with SIMH's.
+expect login: 
+send root\r
+expect # 
+send cp /etc/passwd /tmp/pw\r
+expect # 
+send tap rc /tmp/pw /bin/ls\r
+expect # 
+send tap t\r
+expect # 
+send rm /tmp/pw\r
+expect # 
+send tap x /tmp/pw\r
+expect # 
+send ls -l /tmp\r
+expect # 
+send cat /tmp/pw\r
+expect # 

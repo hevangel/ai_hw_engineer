@@ -77,6 +77,9 @@ G1_SH:      ra=ac rb=ac dest=shr sh_ir src=a alf=or acmask=rot lop=shift lmask=r
             cjp ir1, G1_SH2
             jmp HALTLOOP
 G1_SH2:     ra=ac rb=ac dest=shr sh_ir src=a alf=or acmask=rot lop=shift lmask=rot
+; BSW (7002, PDP-8/E extension): swap the AC halves.  Gated by IR<1> alone
+; (no RAR/RAL), the byte swap passes the accumulator through the D bus.
+G1_BSW:     ra=ac rb=ac dest=rb dsel=bsw src=d alf=add acmask=ir2
             jmp HALTLOOP
 
 ; ------------------------------------------------------------ operate group 2
@@ -90,7 +93,16 @@ G2_HLT:     halt
             jmp HALTLOOP
 
 ; --------------------------------------------- operate group 3 (EAE absent)
-G3:         jmp HALTLOOP
+; Group 3 (MQ basics; the EAE arithmetic bits are not implemented).  The
+; multiplier-quotient register is the Q register of the three Am2901 slices.
+; As on the PDP-8/E decode: the old MQ is saved, then CLA, MQL (MQ <- AC,
+; AC <- 0) and MQA (AC <- AC or old MQ) act in that order, so MQA!MQL swaps.
+G3:         ra=ac rb=tmp dest=rb src=rq0 alf=or
+G3_CLA:     ra=ac rb=ac dest=rb dsel=zero src=d alf=add acmask=ir8
+G3_MQL:     ra=ac dest=q src=a alf=or acmask=ir4
+G3_MQLC:    ra=ac rb=ac dest=rb dsel=zero src=d alf=add acmask=ir4
+G3_MQA:     ra=tmp rb=ac dest=rb src=rab alf=or acmask=ir6
+            jmp HALTLOOP
 
 ; ------------------------------------------------------------- subroutines
 ; Effective address and operand fetch for AND/TAD/ISZ/DCA.

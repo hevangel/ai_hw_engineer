@@ -16,7 +16,10 @@ module amd_am2901 (
     output logic p_n_o, g_n_o, ovr_o, f3_o, zero_o
 );
   logic [3:0] memory [0:15];
-  logic [3:0] a_latch, b_latch, q, r, s;
+  /* verilator lint_off UNOPTFLAT */
+  logic [3:0] a_latch, b_latch;
+  /* verilator lint_on UNOPTFLAT */
+  logic [3:0] q, r, s;
   // The apparent feedback crosses complementary CP-controlled latches.
   // Both cannot be transparent together; phase tests and formal check this.
   // Keep this waiver local to that state path; no combinational ALU waiver.
@@ -35,8 +38,14 @@ module amd_am2901 (
   assign dest=instruction_i[8:6];
   // Manufacturer CP phases: read latches HIGH, RAM write latch LOW, Q rising.
   // ASSUMPTION: external controls satisfy the documented setup/hold times.
+  // The RAM read ports are plain combinational reads; only the address
+  // latches hold. (Reading the array inside the latch process is the same
+  // circuit but older Yosys releases cannot infer it.)
+  logic [3:0] a_read, b_read;
+  assign a_read=memory[a_i];
+  assign b_read=memory[b_i];
   always_latch begin
-    if (cp_i) begin a_latch=memory[a_i]; b_latch=memory[b_i]; end
+    if (cp_i) begin a_latch=a_read; b_latch=b_read; end
   end
   for (genvar word_index=0;word_index<16;word_index++) begin: ram_words
     always_latch begin

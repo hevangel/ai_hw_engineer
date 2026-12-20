@@ -36,11 +36,11 @@ RUN git clone --filter=blob:none https://github.com/nickg/nvc.git /opt/nvc-src &
     make install
 
 # ============================================================
-# Accellera SystemC reference implementation, release 3.0.2
+# Accellera SystemC reference implementation, release 3.0.3 (newest tag; upstream publishes no GitHub release)
 # ============================================================
 FROM ${ENGINEER_IMAGE} AS systemc-build
 ARG BUILD_JOBS=4
-ARG SYSTEMC_REV=70b0fc8e4a74acc677b0fc73cea08f940c2115d5
+ARG SYSTEMC_REV=d06ac62dd3cb19c38b3f39622af1a7dc2bbc354c
 RUN git clone --filter=blob:none https://github.com/accellera-official/systemc.git /opt/systemc-src && \
     git -C /opt/systemc-src checkout --detach "${SYSTEMC_REV}" && \
     cmake -S /opt/systemc-src -B /opt/systemc-src/build \

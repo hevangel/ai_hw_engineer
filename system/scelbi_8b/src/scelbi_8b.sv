@@ -17,7 +17,18 @@
 // unimplemented (ptr_svc returns immediately), so this card is built from its
 // documented interface rather than from a working reference model. See
 // spec/spec.md, "Paper-tape reader".
-module scelbi_8b (
+//
+// MEM_BYTES sizes the RAM behind the 8008. The default 16384 is the 8B
+// profile (memory-expansion card fitted, pages 00-77 octal). The 8H profile
+// (system/scelbi_8h) instantiates 4096: the basic 8H chassis held up to four
+// 1 KiB RAM cards (pages 00-17 octal) and had no memory-expansion card.
+// ASSUMPTION: accesses to unpopulated memory (address >= MEM_BYTES) read as
+// 0 and writes are ignored. The primary sources document the populated
+// ranges but not the electrical behaviour of an unselected bank; see the
+// assumption ledger in system/scelbi_8h/spec/spec.md.
+module scelbi_8b #(
+    parameter integer MEM_BYTES = 16384
+) (
     input logic clk,
     input logic rst_n,
     input logic cpu_enable,
@@ -55,9 +66,15 @@ module scelbi_8b (
     output logic ptr_empty,
     output logic ptr_full,
     output logic [7:0] ptr_byte,
-    output logic [31:0] ptr_read_count
+    output logic [31:0] ptr_read_count,
+    // Fitted RAM size in bytes (MEM_BYTES), so a host panel can label the
+    // 8H (4096) and 8B (16384) profiles from the RTL itself.
+    output logic [31:0] memory_bytes
 );
-    logic [7:0] memory [0:16383];
+    localparam logic [31:0] MEM_BYTES_U = MEM_BYTES;
+    localparam integer ADDR_BITS = $clog2(MEM_BYTES);
+    logic [7:0] memory [0:MEM_BYTES-1];
+    logic mem_present, host_present;
     logic [13:0] mem_addr;
     logic mem_read, mem_write;
     logic [7:0] mem_data_i, mem_data_o;
@@ -77,7 +94,7 @@ module scelbi_8b (
     integer i;
 
     initial begin
-        for (i=0; i<16384; i=i+1) memory[i] = 8'd0;
+        for (i=0; i<MEM_BYTES; i=i+1) memory[i] = 8'd0;
         if ($value$plusargs("image=%s", image)) $readmemh(image, memory);
     end
 
@@ -108,8 +125,13 @@ module scelbi_8b (
     logic tx_out;         // a console data OUT strobe (either port variant)
 
     assign cpu_ready = cpu_enable;
-    assign host_mem_read = memory[host_mem_addr];
-    assign mem_data_i = memory[mem_addr];
+    assign mem_present = ({18'd0, mem_addr} < MEM_BYTES_U);
+    assign host_present = ({18'd0, host_mem_addr} < MEM_BYTES_U);
+    assign memory_bytes = MEM_BYTES_U;
+    // Sliced indices: the present guards above select 0 for unpopulated
+    // addresses, so the low ADDR_BITS bits are the full index when present.
+    assign host_mem_read = host_present ? memory[host_mem_addr[ADDR_BITS-1:0]] : 8'd0;
+    assign mem_data_i = mem_present ? memory[mem_addr[ADDR_BITS-1:0]] : 8'd0;
     assign rx_empty = rx_wr == rx_rd;
     assign tty_rx_full = rx_wr[6] != rx_rd[6] && rx_wr[5:0] == rx_rd[5:0];
     assign rx_inp = io_read && (io_port == 5'd2 || io_port == 5'd5);
@@ -183,10 +205,11 @@ module scelbi_8b (
                 host_wr_data <= host_mem_data;
             end
             if (host_wr_pend && !mem_write) begin
-                memory[host_wr_addr] <= host_wr_data;
+                if ({18'd0, host_wr_addr} < MEM_BYTES_U)
+                    memory[host_wr_addr[ADDR_BITS-1:0]] <= host_wr_data;
                 if (!host_mem_write) host_wr_pend <= 1'b0;
             end
-            if (mem_write) memory[mem_addr] <= mem_data_o;
+            if (mem_write && mem_present) memory[mem_addr[ADDR_BITS-1:0]] <= mem_data_o;
             if (tty_rx_push && !tty_rx_full) begin
                 rx_fifo[rx_wr[5:0]] <= tty_rx_data;
                 rx_wr <= rx_wr + 7'd1;

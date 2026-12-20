@@ -34,7 +34,7 @@ SKIPS = {
 }
 # Operate group.
 OPERATES = {
-    "cla": 0o200, "hlt": 0o400, "cma": 0o1000, "lat": 0o2000, "cli": 0o4000,
+    "cla": 0o200, "hlt": 0o400, "cma": 0o1000, "lat": 0o2000, "cli": 0o4000, "lap": 0o100,
 }
 # Shift subcode (IR<12:9>).
 SHIFTS = {
@@ -178,7 +178,7 @@ class Assembler:
             return
         if mnemonic in ("clf", "stf"):
             flag = self.value(operand) & 0o7
-            value = (0o1 if mnemonic == "clf" else 0o11) + flag
+            value = (0o0 if mnemonic == "clf" else 0o10) + flag   # clf n = 76000n, stf n = 76001n
             self.emit((0o37 << 13) | value, raw)
             return
         if mnemonic in DEVICES:

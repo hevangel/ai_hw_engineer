@@ -35,9 +35,11 @@ ALLOWED_HOSTS = frozenset({
     "api.github.com",
     "github.com",
     "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
     "gitlab.com",
     "static.rust-lang.org",
     "pypi.org",
+    "files.pythonhosted.org",
 })
 
 
@@ -79,24 +81,11 @@ def request(url):
     # including redirects to other hosts or credentials-bearing URLs — is
     # rejected before any connection is made.
     parsed = urlparse(url)
-    allowed = (
-        parsed.scheme in {"https"} and parsed.hostname in {
-            "api.github.com", "github.com", "objects.githubusercontent.com",
-            "gitlab.com", "pypi.org", "static.rust-lang.org",
-            "files.pythonhosted.org",
-        }
-    )
-    if not allowed:
-        raise ValueError(f"Refusing non-allowlisted download host: {url}")
-    headers = {"User-Agent": "ai-hw-engineer-toolchain-updater"}
-    # Never send a GitHub credential to archive hosts or other services.
-    if parsed.hostname == "api.github.com" and os.environ.get("GITHUB_TOKEN"):
-    parts = urlparse(url)
-    if parts.scheme != "https" or parts.hostname not in FETCH_HOSTS:
+    if parsed.scheme != "https" or parsed.hostname not in FETCH_HOSTS:
         raise ValueError(f"fetch target outside the toolchain allowlist: {url}")
     headers = {"User-Agent": "ai-hw-engineer-toolchain-updater"}
     # Never send a GitHub credential to archive hosts or other services.
-    if parts.hostname == "api.github.com" and os.environ.get("GITHUB_TOKEN"):
+    if parsed.hostname == "api.github.com" and os.environ.get("GITHUB_TOKEN"):
         headers["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
     return _OPENER.open(Request(checked_url(url), headers=headers), timeout=60)
 
@@ -242,7 +231,15 @@ def discover(current):
         if name == "Verible":
             pins["VERIBLE_SHA256"] = asset(release, f"verible-{tag}-linux-static-x86_64.tar.gz")
         elif name == "Z3":
-            pins["Z3_SHA256"] = asset(release, f"z3-{version}-x64-glibc-2.39.zip")
+            # Z3 bumps the glibc baseline between releases (2.39 -> 2.43);
+            # discover the single x64 Linux asset instead of hard-coding it.
+            matches = [re.fullmatch(rf"z3-{re.escape(version)}-x64-glibc-(\d+\.\d+)\.zip", a["name"])
+                       for a in release["assets"]]
+            matches = [m for m in matches if m]
+            if len(matches) != 1:
+                raise ValueError("Expected one Z3 x64 glibc Linux asset; build recipe needs review")
+            pins["Z3_GLIBC_VERSION"] = matches[0].group(1)
+            pins["Z3_SHA256"] = asset(release, f"z3-{version}-x64-glibc-{pins['Z3_GLIBC_VERSION']}.zip")
         elif name == "Trunk":
             # Fail before editing if the binary expected by the build has disappeared.
             if not any(a["name"] == "trunk-x86_64-unknown-linux-gnu.tar.gz" for a in release["assets"]):

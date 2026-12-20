@@ -13,8 +13,8 @@ silent or contradictory the choice is recorded in the assumption ledger.
 | Memory | 4096 words of core (one field) | DEC PDP-8 handbook; Jones FAQ, "the basic memory is 4K words" |
 | Arithmetic | two's complement, 13-bit link/accumulator | DEC PDP-8 handbook |
 | Registers | PC, AC (12 bits), LINK (1 bit) architecturally; MA, MB, IR internally | Jones FAQ register list |
-| EAE | absent (group 3 is a no-op) | Jones, *PDP-8 Microcoded Instructions*, "On all models of PDP-8 prior to the PDP-8/E, the group three instructions were only implemented if the EAE option was present. If this option is absent ... all group three instructions become no-ops." |
-| Byte swap (BSW) | absent | same page: BSW "is only supported by the PDP-8/E and later models" |
+| EAE | absent; group 3 implements only CLA, MQA, MQL (and SWP) on an MQ register, EAE operations are no-ops | Jones, *PDP-8 Microcoded Instructions*, "On all models of PDP-8 prior to the PDP-8/E, the group three instructions were only implemented if the EAE option was present. If this option is absent ... all group three instructions become no-ops." |
+| Byte swap (BSW) | present as a PDP-8/E-compatible extension | same page: BSW "is only supported by the PDP-8/E and later models"; the MAINDEC-8E diagnostics exercise it |
 | Memory extension, user mode, time-share | absent | straight-8 has no MMU; the KM8-E/TSC8-75 options are later |
 | Interrupts | one level, vector through location 0, one-instruction delay after ION | Jones FAQ, "In effect, an interrupt is a JMS instruction to location zero ... The effect of ION is delayed so that interrupts are not enabled until after the JMP"; SIMH `pdp8_cpu.c` |
 | I/O | program transfer, devices 00-04 | DEC device assignments; SIMH `PDP8/pdp8_pt.c`, `PDP8/pdp8_tt.c` |
@@ -78,7 +78,7 @@ RTR, RTL") and Jones's numbering (CLA/CLL = 1, CMA/CML = 2, IAC = 3, shifts = 4)
 4. Shift: `0010` RAR, `0004` RAL, `0100` + `0010` (i.e. `0012`) RTR, `0004` +
    `0002` (i.e. `0006`) RTL.
 
-`0002` alone is byte swap on a PDP-8/E; on this profile it does nothing.
+`0002` alone is BSW (PDP-8/E): the two six-bit halves of AC are swapped.
 
 ### Group 2 (bit 8 set, bit 0 clear)
 
@@ -94,7 +94,11 @@ halts. The skip test happens before the clear, matching the hardware and SIMH.
 
 ### Group 3 (bit 8 and bit 0 set)
 
-No-op on this profile because the EAE is absent (see the table in section 1).
+CLA (`0200`), MQA (`0100`) and MQL (`0020`) are implemented on an MQ
+register (held in the Am2901 Q register); SWP is MQA+MQL. The EAE operations
+themselves are not implemented. The processor IOTs SKON, SRQ, GTF, RTF, SGT
+and CAF and the TFL (6040) and KIE (6055) device pulses are also provided
+because the MAINDEC-8E diagnostics use them.
 
 ## 4. I/O devices
 
@@ -221,8 +225,8 @@ state, or a deliberate simplification. Each is also marked in the RTL.
 | --- | --- | --- | --- |
 | A1 | Group-1 micro-operations execute in the order CLA/CLL, CMA/CML, IAC, shifts | DEC programming note; Jones's numbering | Only combined instructions that mix IAC with a rotate could differ. Jones notes that pre-PDP-8/I machines executed the shift simultaneously with IAC; portable code avoids the combination and no test in this repository relies on it. |
 | A2 | Simultaneous RAR and RAL (`0014`) is undefined and treated as no operation | Hardware documentation calls it undefined; SIMH models it through an unrelated AND path | No software uses the encoding. |
-| A3 | Group 3 is a no-op | Jones: no-op when the EAE option is absent | Correct for this profile; EAE is out of scope. |
-| A4 | Byte swap (`0002`) does nothing | Jones: PDP-8/E feature | Correct for a straight-8. |
+| A3 | Group 3 supports CLA/MQA/MQL/SWP only | MAINDEC-8E D0AB and SIMH lockstep | EAE-dependent software is not supported. |
+| A4 | Byte swap (`0002`) is implemented | Jones: PDP-8/E feature; MAINDEC-8E D0AB | A strict straight-8 would ignore it. |
 | A5 | Auto-index applies only to 0010-0017 of the field being addressed | SIMH tests the page offset of the pointer address; a 4K machine has one field | No change on this profile. |
 | A6 | The printer flag is set at power-on | The standard `TSF/JMP .-1/TLS` idiom requires it; SIMH clears it, and DEC software prints a priming character | A program that expects a cleared flag would skip one TSF wait; harmless. |
 | A7 | Characters complete instantly | Functional model, not electrical timing | Programs that depend on real 110-baud timing will run faster. |

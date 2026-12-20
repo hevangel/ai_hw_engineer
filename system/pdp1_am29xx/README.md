@@ -28,12 +28,19 @@ ledger and the stated limits.
 | Area | State |
 | --- | --- |
 | 1961 instruction set (27 legal opcodes incl. `mus`/`dis`) | implemented in microcode and verified |
-| External oracle comparison | 100/100 instructions of seven directed programs match the SIMH PDP-1 exactly (PC/AC/IO/OV); two arithmetic defects remain (see below) |
+| External oracle comparison | 148 instructions of nine directed programs match the SIMH PDP-1 exactly (PC/AC/IO/OV/program flags); two arithmetic defects remain (see below) |
 | Verilator lint | clean (`-Wall` with documented local waivers) |
-| Synthesis | 6,350 cells, 360 latch bits, all inside the five Am2901 slices |
+| Synthesis | 65,258 cells with every peripheral (Yosys 0.33); 360 latch bits, all inside the five Am2901 slices |
 | Console, typewriter, paper tape, Type 30 display | functional models, exercised by the panel demo |
-| Sequence break | implemented (one channel); not yet exercised by authentic software |
-| Spacewar! 4.1 | image archived with provenance; **not yet run** (needs the paper-tape read-in path and the display break timing) |
+| Sequence break | one channel and 16-channel (`--sbs16`, SIMH `set cpu sbs`); block 4*level gets AC, OV'PC, IO, entry at +3, `JMP I` 4l+1 dismisses and restores OV. Nesting test (`test_sbs.py`), device-completion breaks (`test_drumsbs.py`) and 16-channel priority/ISB/ASC/DSC/CAC (`test_sbs16.py`) checked against SIMH |
+| Type 64 line printer (IOT 45) | output byte-identical to SIMH (`test_lpt.py`) |
+| Type 32 clock (IOT 32) | 1 ms counter with host tick (`test_clock.py`); no SIMH comparison (SIMH uses wall time) |
+| Type 24 serial drum (IOT 61-64) | memory and drum image identical to SIMH (`test_drum.py`) |
+| Spacewar! 3.1 | boots through the RIM loader and paper-tape reader (RPB I); core image at start equals SIMH's (`test_spacewar.py`), then runs 3M micro-cycles without an illegal instruction; **no instruction-level lockstep** (SIMH history drops rows) and no display/controls check |
+| Type 550 DECtape (IOT 01 pulses 03-07) | one transport (unit 1); SIMH motion/position model with an instruction time base; search, read, write, read-all, checksum, reverse complement-obverse. Memory and tape image identical to SIMH over a 1.4M-instruction run (`test_dectape.py`) |
+| Type 32 light pen, Spacewar! control boxes | pen sets flag 3 when a plot lands within 16 screen units of the host pen position (`--pen x,y`); IOT 11 reads the host control word (`--ctl`), as SIMH's `spacewar_switches` (`test_pen.py`, no SIMH run: SIMH needs its display library) |
+| Program flags, `lap` | `stf/clf n` (n = 7 all), `szf`, `lap` compared with SIMH (`tests/flags.pdp1`); fixed an assembler off-by-one in `stf/clf`, flags that could only be cleared, missing `lap`, and wrong Type 30 scaling for negative coordinates |
+| Not built | Type 23 parallel drum |
 
 What runs today: the machine boots from the front panel, executes the full
 1961 instruction set, plots points on the Type 30 model, types concise-coded

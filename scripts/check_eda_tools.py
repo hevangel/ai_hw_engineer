@@ -189,7 +189,7 @@ endmodule
     check('compat','sby-smtbmc-z3',['sby','-f',sby_config('z3',['bmc','prove'],'smtbmc z3')],marker='PASS')
     check('compat','sby-smtbmc-yices',['sby','-f',sby_config('yices',['bmc','prove'],'smtbmc yices')],marker='PASS')
     check('compat','sby-abc-pdr',['sby','-f',sby_config('pdr',['prove'],'abc pdr')],marker='PASS')
-    check('compat','solver-versions',['bash','-c','z3 --version && yices-smt2 --version'],marker='Yices 2.7.0')
+    check('compat','solver-versions',['bash','-c','z3 --version && yices-smt2 --version'],marker='Yices 2.8.0')
     check('compat','sby-boolector-unsupported',['sby','-f',sby_config('boolector',['bmc'],'smtbmc boolector')],fail=True,marker='did not return a status')
     check('compat','yosys-slang-plugin-unsupported',['yosys','-m','slang','-p','help'],fail=True,marker="Can't load module")
 if 'verilator-trace' in selected:

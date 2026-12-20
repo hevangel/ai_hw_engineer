@@ -26,8 +26,25 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-14 - PDP-11: device DONE one instruction early at the end of a wait](2026-12-14-pdp11-device-wait-edge.md)
+- [2026-12-14 - PDP-11: regression log truncated by `tee /dev/stderr`](2026-12-14-pdp11-regression-log-truncation.md)
+  Adding the LP11 showed polls through a 100-count wait seeing DONE one
+  instruction before SIMH; interrupt-driven tests could not see it.
 - [2026-12-12 - Intel 80286 ARPL raised #GP(0) on null-index source selector (`src[15:2] == 0`)](2026-12-12-intel80286-arpl-null-source-gp.md)
   Booting IBM OS/2 1.10 (`OS2KRNL` `00B0:7773` executing `MOV DI, 2; ARPL AX, DI`) hit `TRAP 000D` because the RTL modeled the early B-2/B-3 information-sheet `#GP(0)` quirk on `src[15:2] == 0` while `waivers.json` waived the 48 PCE-286 oracle disagreements. Removed the quirk per Intel 210498-005 Appendix B (`ARPL`, p. B-10), dropped the waiver, and added positive `src[15:2] == 0` contract checks.
+- [2026-12-12 - PDP-10 KA10: non-existent memory, fetch abort and PI parity flag missing](2026-12-12-pdp10-ka10-nxm-and-parity-flag.md)
+  DEC's KA10 diagnostic DAKAH, run for the first time, halted on NXM and
+  parity-enable checks; the SIMH oracle ran at full 256K memory, so no check
+  reached the non-existent-memory boundary. DEC's 21 diagnostics now run in
+  the regression.
+- [2026-12-12 - PDP-7: IORS did not report clock enable](2026-12-12-pdp7-iors-clock-enable.md)
+  DEC's CONTEST II halted at "CLON did not turn on enable flag"; SIMH defines
+  but never sets IORS bit 7, and the RTL had copied SIMH.
+- [2026-12-09 - x87 core: FYL2X lost precision for arguments just below 1.0](2026-12-09-x87-fyl2x-near-one-cancellation.md)
+  Paranoia's `X^((X+1)/(X-1))` test found a `1.18e-2` error because `FYL2X` normalized `[0.5, 1)` to `[1, 2)` before subtracting `1`, causing 53-bit significand cancellation near `1.0`.
+
+- [2026-12-09 - x87 core: projective infinity comparison raised IE instead of equal](2026-12-09-x87-projective-infinity-compare.md)
+  DOS 8087 detection failed because `compare_value()` raised Invalid Operation on projective `±∞ : ±∞` instead of returning `C3=1` (equal) per Intel 121586-001 Table S-27.
 
 - [2026-12-08 - Intel 8259A cascade CAS0-CAS2 driven one clock after INTA falling edge](2026-12-08-intel8259-cascade-cas-timing.md)
   Booting Microsoft OS/2 1.0 on the IBM PC AT 5170 (first slave-PIC IRQ 8 from MC146818) exposed that the master 8259A drove `cas_o`/`cas_oe` from registered `ack_phase != 0`, one clock too late for a co-clocked slave sampling `cas_i == own_id` on the first `inta_n` falling edge; standalone master/slave tests had preset `cas_i` beforehand. Fixed master `CAS` timing per Intel 231468-003 and added a two-chip co-clocked cascade test.

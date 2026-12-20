@@ -128,8 +128,8 @@ module tb_ibm_s360_periph;
       .fpr_dbg         (fpr_dbg)
   );
 
-  // Device mux arrays: 0=2540(00C), 1=1403(00E), 2=1052(01F), 3=2311(190), 4=2400(180)
-  localparam int N_DEVS = 5;
+  // Device mux arrays: 0=2540(00C), 1=1403(00E), 2=1052(01F), 3=2311(190), 4=2400(180), 5=2702(040)
+  localparam int N_DEVS = 6;
   logic [N_DEVS-1:0]    dev_ready;
   logic [N_DEVS-1:0]    dev_cmd_valid;
   logic [7:0]           dev_cmd_code;
@@ -163,8 +163,8 @@ module tb_ibm_s360_periph;
       .io_dev_done    (io_dev_done),
       .io_dev_status  (io_dev_status),
       .io_halt_req    (io_halt_req),
-      .dev_en         (5'b11111),
-      .dev_addr_cfg   ({11'h180, 11'h190, 11'h01F, 11'h00E, 11'h00C}),
+      .dev_en         (6'b111111),
+      .dev_addr_cfg   ({11'h040, 11'h180, 11'h190, 11'h01F, 11'h00E, 11'h00C}),
       .dev_ready      (dev_ready),
       .dev_cmd_valid  (dev_cmd_valid),
       .dev_cmd_code   (dev_cmd_code),
@@ -358,7 +358,49 @@ module tb_ibm_s360_periph;
       .tape_rdata   (tape_rdata)
   );
 
-  // Capture monitors for 1052 console and 1403 printer
+  // Device 5: IBM 2702 Transmission Control Unit / 2741 Terminal (0x040)
+  logic       t2741_online  = 1'b1;
+  logic       t2741_enabled;
+  logic       t2741_kbd_unlk;
+  logic       t2741_tx_valid;
+  logic [7:0] t2741_tx_data;
+  logic       t2741_tx_eob;
+  logic       t2741_tx_break;
+  logic       t2741_rx_push = 1'b0;
+  logic [7:0] t2741_rx_data = 8'd0;
+  logic       t2741_rx_eob  = 1'b0;
+  logic       t2741_attn    = 1'b0;
+
+  ibm_s360_2702 u_2702 (
+      .clk          (clk),
+      .rst_n        (rst_n),
+      .dev_ready    (dev_ready[5]),
+      .dev_cmd_valid(dev_cmd_valid[5]),
+      .dev_cmd_code (dev_cmd_code),
+      .dev_wr_valid (dev_wr_valid[5]),
+      .dev_wr_data  (dev_wr_data),
+      .dev_wr_ready (dev_wr_ready[5]),
+      .dev_rd_req   (dev_rd_req[5]),
+      .dev_rd_valid (dev_rd_valid[5]),
+      .dev_rd_data  (dev_rd_data[47:40]),
+      .dev_rd_eof   (dev_rd_eof[5]),
+      .dev_done     (dev_done[5]),
+      .dev_status   (dev_status[47:40]),
+      .dev_halt_req (dev_halt_req[5]),
+      .online       (t2741_online),
+      .line_enabled (t2741_enabled),
+      .kbd_unlocked (t2741_kbd_unlk),
+      .tx_valid     (t2741_tx_valid),
+      .tx_data      (t2741_tx_data),
+      .tx_eob       (t2741_tx_eob),
+      .tx_break     (t2741_tx_break),
+      .rx_push      (t2741_rx_push),
+      .rx_data      (t2741_rx_data),
+      .rx_eob       (t2741_rx_eob),
+      .attn_key     (t2741_attn)
+  );
+
+  // Capture monitors for 1052 console, 1403 printer, and 2741 terminal
   logic [7:0] con_cap [0:31];
   int         con_cap_len = 0;
   bit         con_cr_seen = 1'b0;
@@ -370,6 +412,11 @@ module tb_ibm_s360_periph;
   logic [1:0] prt_last_space = 2'd0;
   bit         prt_ff_seen = 1'b0;
 
+  logic [7:0] t2741_cap [0:31];
+  int         t2741_cap_len = 0;
+  bit         t2741_eob_seen = 1'b0;
+  bit         t2741_brk_seen = 1'b0;
+
   always @(posedge clk) begin
     if (rst_n) begin
       if (con_tx_valid) begin
@@ -378,6 +425,12 @@ module tb_ibm_s360_periph;
       end
       if (con_tx_cr) con_cr_seen <= 1'b1;
       if (con_alarm) con_alarm_seen <= 1'b1;
+      if (t2741_tx_valid) begin
+        t2741_cap[t2741_cap_len[4:0]] <= t2741_tx_data;
+        t2741_cap_len <= t2741_cap_len + 1;
+      end
+      if (t2741_tx_eob)   t2741_eob_seen <= 1'b1;
+      if (t2741_tx_break) t2741_brk_seen <= 1'b1;
       if (prt_valid) begin
         prt_cap[prt_cap_len[4:0]] <= prt_data;
         prt_cap_len <= prt_cap_len + 1;
@@ -770,11 +823,81 @@ module tb_ibm_s360_periph;
     check({prt_cap[0], prt_cap[1], prt_cap[2], prt_cap[3]} === 32'hE3C1_D7C5,
           "Tape-IPL booted program did not print 'TAPE'");
 
+    // =========================================================================
+    // Test 7: IBM 2702 TCU / IBM 2741 Terminal (0x040, #409)
+    //   Interactive TSO/CMS session:
+    //   7a: Offline Sense -> returns 0x40 (Intervention Required)
+    //   7b: Enable (0x27) -> Prepare (0x14) + ATTN key -> ATTN|CE|DE
+    //   7c: Write (0x01) "LOGON:" + EOB -> Read (0x02) "CMS" -> Write Break (0x09) "OK" -> Disable (0x2F)
+    // =========================================================================
+    clear_all();
+    t2741_cap_len = 0; t2741_eob_seen = 1'b0; t2741_brk_seen = 1'b0;
+    t2741_online  = 1'b0;
+    // 7a: Offline Sense (0x04) 1 byte -> 0x280
+    poke_word(24'h00_0048, 32'h0000_0200);
+    poke_dw(24'h00_0200, 64'h0400_0280_2000_0001); // Sense 1B, SLI
+    poke_hex(24'h00_0100, "9C0000409D0000404720010441F0010C07FF");
+    rst_n = 1'b0; cpu_rst_n = 1'b0;
+    repeat (2) @(posedge clk);
+    rst_n = 1'b1; cpu_rst_n = 1'b1;
+    repeat (200) @(posedge clk);
+    check(mem[13'h0A0][31:24] === 8'h40, "2702 offline Sense did not return 0x40 (Int Req)");
+
+    // 7b + 7c: Full online interactive 2741 session
+    clear_all();
+    t2741_cap_len = 0; t2741_eob_seen = 1'b0; t2741_brk_seen = 1'b0;
+    t2741_online  = 1'b1;
+    // Chain 1 at 0x200: Enable (0x27) CC -> Prepare (0x14)
+    poke_dw(24'h00_0200, 64'h2700_0000_6000_0001); // Enable, CC|SLI
+    poke_dw(24'h00_0208, 64'h1400_0000_2000_0001); // Prepare, SLI
+    // Chain 2 at 0x220: Write (0x01) "LOGON:" (6B from 0x260) CC -> Read (0x02) 8B -> 0x280 CC ->
+    //                   Write Break (0x09) "OK" (2B from 0x268) CC -> Disable (0x2F)
+    poke_dw(24'h00_0220, 64'h0100_0260_6000_0006); // Write 6B, CC|SLI
+    poke_dw(24'h00_0228, 64'h0200_0280_6000_0008); // Read 8B, CC|SLI
+    poke_dw(24'h00_0230, 64'h0900_0268_6000_0002); // Write Break 2B, CC|SLI
+    poke_dw(24'h00_0238, 64'h2F00_0000_2000_0001); // Disable, SLI
+    poke_hex(24'h00_0260, "D3D6C7D6D57A");          // "LOGON:" in EBCDIC
+    poke_hex(24'h00_0268, "D6D2");                  // "OK" in EBCDIC
+    // Program:
+    //   0x100: LA 1,0x200; ST 1,0x48; SIO 0x040; TIO loop (0x10C);
+    //   0x114: MVC 0x2A0(8),0x40 (save Prepare CSW);
+    //   0x11A: LA 1,0x220; ST 1,0x48; SIO 0x040; TIO loop (0x126); self-loop (0x12E)
+    poke_hex(24'h00_0100,
+             "41100200501000489C0000409D0000404720010CD20702A0004041100220501000489C0000409D0000404720012641F0012E07FF");
+    rst_n = 1'b0; cpu_rst_n = 1'b0;
+    repeat (2) @(posedge clk);
+    rst_n = 1'b1; cpu_rst_n = 1'b1;
+    // Wait for Enable + Prepare to arm
+    repeat (120) @(posedge clk);
+    check(t2741_enabled, "2702 Enable did not assert line_enabled");
+    // Operator presses 2741 ATTN key
+    t2741_attn = 1'b1; @(posedge clk); #1; t2741_attn = 1'b0;
+    // Wait for Write "LOGON:" and Read to unlock 2741 keyboard
+    repeat (200) @(posedge clk);
+    check(t2741_kbd_unlk, "2702 Read did not unlock 2741 keyboard");
+    // Operator types "CMS" (C3 D4 E2) and presses Return (rx_eob)
+    t2741_rx_push = 1'b1; t2741_rx_data = 8'hC3; @(posedge clk);
+    t2741_rx_data = 8'hD4; @(posedge clk);
+    t2741_rx_data = 8'hE2; @(posedge clk);
+    t2741_rx_push = 1'b0; t2741_rx_eob = 1'b1; @(posedge clk); #1; t2741_rx_eob = 1'b0;
+    repeat (300) @(posedge clk);
+
+    check(mem[13'h0A9][31:24] === (US_ATTN | US_CE | US_DE),
+          "2702 Prepare+ATTN did not report ATTN|CE|DE in CSW");
+    check(t2741_cap_len == 8, "2741 did not receive 8 output bytes ('LOGON:OK')");
+    check({t2741_cap[0], t2741_cap[1], t2741_cap[2], t2741_cap[3]} === 32'hD3D6_C7D6 &&
+          {t2741_cap[4], t2741_cap[5], t2741_cap[6], t2741_cap[7]} === 32'hD57A_D6D2,
+          "2741 output bytes do not match 'LOGON:OK'");
+    check(t2741_eob_seen, "2702 Write did not pulse tx_eob");
+    check(t2741_brk_seen, "2702 Write Break did not pulse tx_break");
+    check_word(24'h00_0280, 32'hC3D4_E200, "2702 Read did not store 'CMS' into core storage");
+    check(!t2741_enabled, "2702 Disable did not drop line_enabled");
+
     if (errors == 0) begin
-      $display("IBM S360 M15 PERIPHERAL TESTS PASSED (%0d checks)", checks);
+      $display("IBM S360 M16 PERIPHERAL TESTS PASSED (%0d checks)", checks);
       $finish;
     end else begin
-      $display("IBM S360 M15 PERIPHERAL TESTS FAILED: %0d error(s) in %0d checks", errors, checks);
+      $display("IBM S360 M16 PERIPHERAL TESTS FAILED: %0d error(s) in %0d checks", errors, checks);
       $fatal(1, "peripheral testbench failures");
     end
   end

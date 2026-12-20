@@ -43,6 +43,7 @@ class PDP8:
         self.pc = 0
         self.ac = 0
         self.link = 0
+        self.mq = 0
         self.sr = 0          # front-panel switch register
         self.halted = False
         self.instructions = 0
@@ -116,8 +117,8 @@ class PDP8:
                 self.ac = total & WORD_MASK
             shift = (ir >> 1) & 0o7
             if shift == 1:
-                # Byte swap is a PDP-8/E feature; a straight-8 ignores it.
-                pass
+                # BSW (PDP-8/E): swap the two six-bit halves of AC.
+                self.ac = ((self.ac & 0o77) << 6) | (self.ac >> 6)
             else:
                 value = (self.link << 12) | self.ac
                 if shift == 2:                 # RAL
@@ -156,7 +157,15 @@ class PDP8:
                 return "halt"
             return "run"
 
-        # Group 3 exists only with the EAE option; this machine has none.
+        # Group 3 without EAE: CLA, MQA, MQL (SWP = MQA+MQL).
+        if ir & 0o200:
+            self.ac = 0
+        old_mq = self.mq
+        if ir & 0o020:                         # MQL
+            self.mq = self.ac
+            self.ac = 0
+        if ir & 0o100:                         # MQA
+            self.ac |= old_mq
         return "run"
 
 

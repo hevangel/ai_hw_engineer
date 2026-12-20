@@ -51,6 +51,7 @@ FIELDS = [
     ("ma_load", 1),
     ("ov_upd", 1),
     ("ov_clr", 1),
+    ("ov_cap", 1),
     ("halt", 1),
     ("skip", 1),
     ("mem_op", 2),
@@ -92,7 +93,7 @@ CC = {
     "IR_A11": 16, "IR_A3": 17, "IR_A6": 18, "SKIP_ANY": 19,
     "IR_A12": 30,
     "IR_A2_0": 20, "IR_A5_3": 21, "PF_ALL_ZERO": 22, "SS_ALL_ZERO": 23,
-    "SBS_ACTIVE": 24, "IR_A5": 25, "IO_ZERO": 26, "MEM_IDLE": 27,
+    "IO_SKIP": 24, "IR_A5": 25, "IO_ZERO": 26, "DT_DUE": 27,
     "HALTED": 28, "RESULT_ZERO": 29, "ALWAYS": 31,
 }
 
@@ -108,7 +109,7 @@ REG = {"AC": 0, "IO": 1, "TMP0": 2, "TMP1": 3, "ZERO": 4}
 D = {
     "ZERO": 0, "ONE": 1, "ONES": 2, "MB": 3, "MEM": 4, "ADDR": 5,
     "ADDR1": 6, "PC": 7, "MA": 8, "TW": 9, "SS": 10, "Y": 11,
-    "SHF": 12, "IMM": 13, "STATUS": 14, "DEVDATA": 15,
+    "SHF": 12, "IMM": 13, "STATUS": 14, "DEVDATA": 15, "EPC": 16,
 }
 
 SHF = {"NONE": 0, "LEFT": 1, "RIGHT": 2}
@@ -275,6 +276,8 @@ def assemble(source: str) -> tuple[list[Word], dict[str, int], str]:
                 values["ov_upd"] = 1
             elif key == "ov_clr":
                 values["ov_clr"] = 1
+            elif key == "ov_cap":
+                values["ov_cap"] = 1
             elif key == "halt":
                 values["halt"] = 1
             elif key == "skip":

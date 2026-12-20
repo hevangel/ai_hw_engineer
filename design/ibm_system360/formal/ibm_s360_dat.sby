@@ -1,0 +1,25 @@
+[tasks]
+bmc
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 12
+bmc: multiclock off
+cover: mode cover
+cover: depth 12
+cover: multiclock off
+
+[engines]
+bmc: smtbmc yices
+cover: smtbmc yices
+
+[script]
+bmc: read -formal -D FORMAL ibm_s360_dat.sv ibm_s360_dat_props.sv
+bmc: prep -top ibm_s360_dat_props
+cover: read -formal -D FORMAL ibm_s360_dat.sv ibm_s360_dat_props.sv
+cover: prep -top ibm_s360_dat_props
+
+[files]
+../src/ibm_s360_dat.sv
+ibm_s360_dat_props.sv

@@ -80,12 +80,14 @@ These are recorded rather than hidden:
    issue (binary paper-tape loader, FOCAL-69, the *Lunar Lander* listing and
    its transcript) is **not done**. The console and reader are exercised only
    by the short directed programs above.
-2. **No DEC MAINDEC diagnostic has been run.** Agreement with SIMH is not the
+2. **MAINDEC-8E D0AB/D0BB/D0DB/D0EB/D0GC pass** (D0CC runs for hours even in SIMH, so only its first 60,000 instructions are checked in lockstep; halt at the expected
+   address and match SIMH instruction by instruction; D0FC, which needs the
+   interactive console, is not run). Agreement with SIMH is not the
    same as agreement with the hardware. The assumption ledger in the
    specification lists every behaviour where only one external source pins the
    answer.
-3. **No EAE.** Group 3 is a no-op, which is correct for a machine without the
-   option, but it means this reconstruction cannot run software that requires
+3. **No EAE.** Group 3 implements CLA/MQA/MQL/SWP only; BSW and the processor
+   IOTs were added because the diagnostics use them. This means this reconstruction cannot run software that requires
    the EAE.
 4. **Not cycle accurate.** A memory-reference instruction takes roughly 12-18
    clock cycles in this microcode; the original takes two or three memory
@@ -100,6 +102,26 @@ These are recorded rather than hidden:
    of separate address/data rows; no switch bounce, no lamp driver delays.
 8. **No formal properties for the system.** `formal/` is empty; the reused
    chip models carry their own proofs.
+9. **TC08 DECtape: unit 0 only, 12b format.** `test_dt8.py` matches SIMH on core
+   memory, the tape image and the poll count of every DTSF wait (so event timing
+   agrees to the instruction) across search, write, reverse read, a direction
+   change and read-all through block headers, trailers and the checksum. Off-reel,
+   write lock, units 1-7 and CAF are not modelled. A read-all in reverse stores
+   the 12-bit word of the reverse checksum; SIMH keeps 16 bits in its core array
+   there.
+10. **IOT read latches were OR-ed from every device.** The top level now passes a
+   device's read latch to the accumulator only while that device asserts its data
+   enable; before, a stale RK8E/RX8E/TM8E latch could leak into a later read.
+
+### Synthesis note
+
+Yosys 0.33 used to stop while elaborating `amd_am2901.sv` ("No latch inferred
+... mem2reg" on the `always_latch` register file). The shared Am2901 now reads
+its register file through combinational assigns and latches only the read
+data, which 0.33 handles; the chip's own simulation (98,304 cases) and lint are
+unchanged. With that fix `scripts/run_synth.sh` completes for the whole system
+with every peripheral: **162,214 cells, 216 latch bits** (the three slices'
+A/B latches), `check -assert` clean.
 
 ## 5. Reproduction
 
