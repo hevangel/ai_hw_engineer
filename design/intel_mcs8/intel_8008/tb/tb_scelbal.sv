@@ -16,6 +16,8 @@ module tb_scelbal;
     logic [13:0] pc_debug;
     logic [7:0] a_debug;
     logic [3:0] flags_debug;
+    logic [1:0] cyc_type, exec_n;
+    logic next_pci, next_halt;
     logic [7:0] mem [0:16383];
     logic [7:0] final_mem [0:16383];
     logic [76:0] expected [0:199999];

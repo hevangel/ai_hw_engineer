@@ -1,0 +1,34 @@
+[tasks]
+bmc
+prove
+cover
+
+[options]
+bmc: mode bmc
+prove: mode prove
+cover: mode cover
+bmc: depth 10
+prove: depth 2
+cover: depth 13
+
+[engines]
+bmc: smtbmc yices
+prove: smtbmc yices
+cover: smtbmc yices
+
+[script]
+read -formal -sv -I . amd_am29000_pkg.sv
+read -formal -sv -I . amd_am29000_alu.sv
+read -formal -sv -I . amd_am29000_mmu.sv
+read -formal -sv -I . amd_am29000_btc.sv
+read -formal -sv -I . amd_am29000.sv
+prep -top amd_am29000
+setundef -zero
+
+[files]
+../src/amd_am29000_pkg.sv
+../src/amd_am29000_alu.sv
+../src/amd_am29000_mmu.sv
+../src/amd_am29000_btc.sv
+../src/amd_am29000.sv
+amd_am29000_props.sv

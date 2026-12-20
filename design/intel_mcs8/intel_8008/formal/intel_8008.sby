@@ -1,20 +1,204 @@
 [tasks]
 prove
+prove_g1 pg
+prove_g2 pg
+prove_g3 pg
+g3c0h0 pg
+g3c0h1 pg
+g3c0h2 pg
+g3c0h3 pg
+g3c1h0 pg
+g3c1h1 pg
+g3c1h2 pg
+g3c1h3 pg
+g3c2h0 pg
+g3c2h1 pg
+g3c2h2 pg
+g3c2h3 pg
+g3c3h0 pg
+g3c3h1 pg
+g3c3h2 pg
+g3c3h3 pg
+prove_alu alupart
+alu0 alupart
+alu1 alupart
+alu2 alupart
+alu3 alupart
+alu4 alupart
+alu5 alupart
+alu6 alupart
+alu7 alupart
+alu8 alupart
+a0s0 alupart
+a0s1 alupart
+a0s2 alupart
+a0s3 alupart
+a0s4 alupart
+a0s5 alupart
+a0s6 alupart
+a1s0 alupart
+a1s1 alupart
+a1s2 alupart
+a1s3 alupart
+a1s4 alupart
+a1s5 alupart
+a1s6 alupart
+a2s0 alupart
+a2s1 alupart
+a2s2 alupart
+a2s3 alupart
+a2s4 alupart
+a2s5 alupart
+a2s6 alupart
+a3s0 alupart
+a3s1 alupart
+a3s2 alupart
+a3s3 alupart
+a3s4 alupart
+a3s5 alupart
+a3s6 alupart
+a4s0 alupart
+a4s1 alupart
+a4s2 alupart
+a4s3 alupart
+a4s4 alupart
+a4s5 alupart
+a4s6 alupart
+a5s0 alupart
+a5s1 alupart
+a5s2 alupart
+a5s3 alupart
+a5s4 alupart
+a5s5 alupart
+a5s6 alupart
+a6s0 alupart
+a6s1 alupart
+a6s2 alupart
+a6s3 alupart
+a6s4 alupart
+a6s5 alupart
+a6s6 alupart
+a7s0 alupart
+a7s1 alupart
+a7s2 alupart
+a7s3 alupart
+a7s4 alupart
+a7s5 alupart
+a7s6 alupart
 cover
+bmc
 
 [options]
+# NOTE: task "prove" defines FORMAL_SKIP_ALU: it does NOT check ALU
+# result/flags. A prove PASS is not a full proof; ALU is proven by prove_alu or
+# the per-partition tasks a<op>s<src> (steps formal_core_alu_logic, formal_alu_*).
 prove: mode prove
 prove: depth 20
+pg: mode prove
+pg: depth 20
+alupart: mode prove
+alupart: depth 20
 cover: mode cover
 cover: depth 12
+bmc: mode bmc
+bmc: depth 16
 
 [engines]
 prove: abc pdr
+pg: abc pdr
+alupart: abc pdr
 cover: smtbmc --unroll z3
+bmc: abc bmc3
 
 [script]
-prove: read -formal -D FORMAL ../src/intel_8008.sv
+prove: read -formal -D FORMAL -D FORMAL_SKIP_ALU ../src/intel_8008.sv
+prove_g1: read -formal -D FORMAL -D FORMAL_SKIP_ALU -D FORMAL_PG1 ../src/intel_8008.sv
+prove_g2: read -formal -D FORMAL -D FORMAL_SKIP_ALU -D FORMAL_PG2 ../src/intel_8008.sv
+prove_g3: read -formal -D FORMAL -D FORMAL_SKIP_ALU -D FORMAL_PG3 ../src/intel_8008.sv
+g3c0h0: read -formal -D FORMAL -D FORMAL_SKIP_ALU -D FORMAL_PG3 -D FORMAL_PG3_CLASS=0 -D FORMAL_PG3_HI=0 ../src/intel_8008.sv
+g3c0h1: read -formal -D FORMAL -D FORMAL_SKIP_ALU -D FORMAL_PG3 -D FORMAL_PG3_CLASS=0 -D FORMAL_PG3_HI=1 ../src/intel_8008.sv
+g3c0h2: read -formal -D FORMAL -D FORMAL_SKIP_ALU -D FORMAL_PG3 -D FORMAL_PG3_CLASS=0 -D FORMAL_PG3_HI=2 ../src/intel_8008.sv
+g3c0h3: read -formal -D FORMAL -D FORMAL_SKIP_ALU -D FORMAL_PG3 -D FORMAL_PG3_CLASS=0 -D FORMAL_PG3_HI=3 ../src/intel_8008.sv
+g3c1h0: read -formal -D FORMAL -D FORMAL_SKIP_ALU -D FORMAL_PG3 -D FORMAL_PG3_CLASS=1 -D FORMAL_PG3_HI=0 ../src/intel_8008.sv
+g3c1h1: read -formal -D FORMAL -D FORMAL_SKIP_ALU -D FORMAL_PG3 -D FORMAL_PG3_CLASS=1 -D FORMAL_PG3_HI=1 ../src/intel_8008.sv
+g3c1h2: read -formal -D FORMAL -D FORMAL_SKIP_ALU -D FORMAL_PG3 -D FORMAL_PG3_CLASS=1 -D FORMAL_PG3_HI=2 ../src/intel_8008.sv
+g3c1h3: read -formal -D FORMAL -D FORMAL_SKIP_ALU -D FORMAL_PG3 -D FORMAL_PG3_CLASS=1 -D FORMAL_PG3_HI=3 ../src/intel_8008.sv
+g3c2h0: read -formal -D FORMAL -D FORMAL_SKIP_ALU -D FORMAL_PG3 -D FORMAL_PG3_CLASS=2 -D FORMAL_PG3_HI=0 ../src/intel_8008.sv
+g3c2h1: read -formal -D FORMAL -D FORMAL_SKIP_ALU -D FORMAL_PG3 -D FORMAL_PG3_CLASS=2 -D FORMAL_PG3_HI=1 ../src/intel_8008.sv
+g3c2h2: read -formal -D FORMAL -D FORMAL_SKIP_ALU -D FORMAL_PG3 -D FORMAL_PG3_CLASS=2 -D FORMAL_PG3_HI=2 ../src/intel_8008.sv
+g3c2h3: read -formal -D FORMAL -D FORMAL_SKIP_ALU -D FORMAL_PG3 -D FORMAL_PG3_CLASS=2 -D FORMAL_PG3_HI=3 ../src/intel_8008.sv
+g3c3h0: read -formal -D FORMAL -D FORMAL_SKIP_ALU -D FORMAL_PG3 -D FORMAL_PG3_CLASS=3 -D FORMAL_PG3_HI=0 ../src/intel_8008.sv
+g3c3h1: read -formal -D FORMAL -D FORMAL_SKIP_ALU -D FORMAL_PG3 -D FORMAL_PG3_CLASS=3 -D FORMAL_PG3_HI=1 ../src/intel_8008.sv
+g3c3h2: read -formal -D FORMAL -D FORMAL_SKIP_ALU -D FORMAL_PG3 -D FORMAL_PG3_CLASS=3 -D FORMAL_PG3_HI=2 ../src/intel_8008.sv
+g3c3h3: read -formal -D FORMAL -D FORMAL_SKIP_ALU -D FORMAL_PG3 -D FORMAL_PG3_CLASS=3 -D FORMAL_PG3_HI=3 ../src/intel_8008.sv
+prove_alu: read -formal -D FORMAL -D FORMAL_ALU_ONLY ../src/intel_8008.sv
+alu0: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=0 ../src/intel_8008.sv
+alu1: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=1 ../src/intel_8008.sv
+alu2: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=2 ../src/intel_8008.sv
+alu3: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=3 ../src/intel_8008.sv
+alu4: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=4 ../src/intel_8008.sv
+alu5: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=5 ../src/intel_8008.sv
+alu6: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=6 ../src/intel_8008.sv
+alu7: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=7 ../src/intel_8008.sv
+alu8: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=8 ../src/intel_8008.sv
+a0s0: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=0 -D FORMAL_ALU_SRC=0 ../src/intel_8008.sv
+a0s1: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=0 -D FORMAL_ALU_SRC=1 ../src/intel_8008.sv
+a0s2: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=0 -D FORMAL_ALU_SRC=2 ../src/intel_8008.sv
+a0s3: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=0 -D FORMAL_ALU_SRC=3 ../src/intel_8008.sv
+a0s4: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=0 -D FORMAL_ALU_SRC=4 ../src/intel_8008.sv
+a0s5: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=0 -D FORMAL_ALU_SRC=5 ../src/intel_8008.sv
+a0s6: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=0 -D FORMAL_ALU_SRC=6 ../src/intel_8008.sv
+a1s0: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=1 -D FORMAL_ALU_SRC=0 ../src/intel_8008.sv
+a1s1: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=1 -D FORMAL_ALU_SRC=1 ../src/intel_8008.sv
+a1s2: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=1 -D FORMAL_ALU_SRC=2 ../src/intel_8008.sv
+a1s3: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=1 -D FORMAL_ALU_SRC=3 ../src/intel_8008.sv
+a1s4: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=1 -D FORMAL_ALU_SRC=4 ../src/intel_8008.sv
+a1s5: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=1 -D FORMAL_ALU_SRC=5 ../src/intel_8008.sv
+a1s6: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=1 -D FORMAL_ALU_SRC=6 ../src/intel_8008.sv
+a2s0: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=2 -D FORMAL_ALU_SRC=0 ../src/intel_8008.sv
+a2s1: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=2 -D FORMAL_ALU_SRC=1 ../src/intel_8008.sv
+a2s2: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=2 -D FORMAL_ALU_SRC=2 ../src/intel_8008.sv
+a2s3: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=2 -D FORMAL_ALU_SRC=3 ../src/intel_8008.sv
+a2s4: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=2 -D FORMAL_ALU_SRC=4 ../src/intel_8008.sv
+a2s5: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=2 -D FORMAL_ALU_SRC=5 ../src/intel_8008.sv
+a2s6: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=2 -D FORMAL_ALU_SRC=6 ../src/intel_8008.sv
+a3s0: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=3 -D FORMAL_ALU_SRC=0 ../src/intel_8008.sv
+a3s1: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=3 -D FORMAL_ALU_SRC=1 ../src/intel_8008.sv
+a3s2: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=3 -D FORMAL_ALU_SRC=2 ../src/intel_8008.sv
+a3s3: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=3 -D FORMAL_ALU_SRC=3 ../src/intel_8008.sv
+a3s4: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=3 -D FORMAL_ALU_SRC=4 ../src/intel_8008.sv
+a3s5: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=3 -D FORMAL_ALU_SRC=5 ../src/intel_8008.sv
+a3s6: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=3 -D FORMAL_ALU_SRC=6 ../src/intel_8008.sv
+a4s0: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=4 -D FORMAL_ALU_SRC=0 ../src/intel_8008.sv
+a4s1: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=4 -D FORMAL_ALU_SRC=1 ../src/intel_8008.sv
+a4s2: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=4 -D FORMAL_ALU_SRC=2 ../src/intel_8008.sv
+a4s3: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=4 -D FORMAL_ALU_SRC=3 ../src/intel_8008.sv
+a4s4: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=4 -D FORMAL_ALU_SRC=4 ../src/intel_8008.sv
+a4s5: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=4 -D FORMAL_ALU_SRC=5 ../src/intel_8008.sv
+a4s6: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=4 -D FORMAL_ALU_SRC=6 ../src/intel_8008.sv
+a5s0: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=5 -D FORMAL_ALU_SRC=0 ../src/intel_8008.sv
+a5s1: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=5 -D FORMAL_ALU_SRC=1 ../src/intel_8008.sv
+a5s2: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=5 -D FORMAL_ALU_SRC=2 ../src/intel_8008.sv
+a5s3: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=5 -D FORMAL_ALU_SRC=3 ../src/intel_8008.sv
+a5s4: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=5 -D FORMAL_ALU_SRC=4 ../src/intel_8008.sv
+a5s5: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=5 -D FORMAL_ALU_SRC=5 ../src/intel_8008.sv
+a5s6: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=5 -D FORMAL_ALU_SRC=6 ../src/intel_8008.sv
+a6s0: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=6 -D FORMAL_ALU_SRC=0 ../src/intel_8008.sv
+a6s1: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=6 -D FORMAL_ALU_SRC=1 ../src/intel_8008.sv
+a6s2: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=6 -D FORMAL_ALU_SRC=2 ../src/intel_8008.sv
+a6s3: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=6 -D FORMAL_ALU_SRC=3 ../src/intel_8008.sv
+a6s4: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=6 -D FORMAL_ALU_SRC=4 ../src/intel_8008.sv
+a6s5: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=6 -D FORMAL_ALU_SRC=5 ../src/intel_8008.sv
+a6s6: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=6 -D FORMAL_ALU_SRC=6 ../src/intel_8008.sv
+a7s0: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=7 -D FORMAL_ALU_SRC=0 ../src/intel_8008.sv
+a7s1: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=7 -D FORMAL_ALU_SRC=1 ../src/intel_8008.sv
+a7s2: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=7 -D FORMAL_ALU_SRC=2 ../src/intel_8008.sv
+a7s3: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=7 -D FORMAL_ALU_SRC=3 ../src/intel_8008.sv
+a7s4: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=7 -D FORMAL_ALU_SRC=4 ../src/intel_8008.sv
+a7s5: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=7 -D FORMAL_ALU_SRC=5 ../src/intel_8008.sv
+a7s6: read -formal -D FORMAL -D FORMAL_ALU_ONLY -D FORMAL_ALU_OP=7 -D FORMAL_ALU_SRC=6 ../src/intel_8008.sv
 cover: read -formal -D FORMAL -D FORMAL_COVER ../src/intel_8008.sv
+bmc: read -formal -D FORMAL ../src/intel_8008.sv
 prep -top intel_8008
 
 [files]

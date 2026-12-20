@@ -3,6 +3,7 @@
 // RAM/ROM storage and decoded media live across explicit external interfaces.
 module ibm_pc_xt_5160 (
     input logic clk, rst_n,
+    input logic ram_640k,
     input logic [7:0] mem_rdata,
     output logic [19:0] mem_addr,
     output logic [7:0] mem_wdata,
@@ -101,7 +102,16 @@ module ibm_pc_xt_5160 (
     assign {cpu_di,cpu_si,cpu_bp,cpu_sp,cpu_bx,cpu_dx,cpu_cx,cpu_ax}=regs;
     assign {cpu_ds,cpu_ss,cpu_cs,cpu_es}=segs;
 
+    // Issue 322 lookahead channel: this platform's bus model issues one level
+    // request at a time, so lookahead offers are never accepted.
+    logic unused_next_valid,unused_next_write,unused_next_io,unused_next_intack;
+    logic [19:0] unused_next_addr;
+    logic [1:0] unused_next_be,unused_next_segment;
+    logic [15:0] unused_next_wdata;
     intel_8086 cpu(.clk(clk),.rst_n(rst_n),.bus_ready_i(eu_ready),.bus_rdata_i(eu_rdata),
+        .bus_next_accept_i(1'b0),.bus_next_valid_o(unused_next_valid),.bus_next_write_o(unused_next_write),
+        .bus_next_io_o(unused_next_io),.bus_next_intack_o(unused_next_intack),.bus_next_addr_o(unused_next_addr),
+        .bus_next_be_o(unused_next_be),.bus_next_segment_o(unused_next_segment),.bus_next_wdata_o(unused_next_wdata),
         .intr_i(pic_int && !dma_hrq && !hlda),.nmi_i(fpu_irq && nmi_enabled),.hold_i(esc_pending),.test_n_i(fpu_busy),
         .bus_req_o(eu_req),.bus_write_o(eu_write),.bus_fetch_o(eu_fetch),.bus_first_o(eu_first),
         .bus_io_o(eu_io),.bus_intack_o(eu_ack),.bus_addr_o(eu_addr),.bus_be_o(eu_be),
@@ -122,9 +132,16 @@ module ibm_pc_xt_5160 (
     // ownership still passes through the shared bus's HOLD boundary.
     assign fpu_grant=hlda && !dma_hrq && fpu_mem_valid;
     assign fault=cpu_fault || fpu_fault;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic fpu_ax_write_unused;
+    logic [15:0] fpu_ax_unused;
+    /* verilator lint_on UNUSEDSIGNAL */
     intel_8087 fpu(.clk(clk),.rst_n(rst_n),.cmd_valid_i(esc_pending),.cmd_ready_o(fpu_ready),
         .opcode_i(fpu_opcode),.modrm_i(fpu_modrm),.address_i(fpu_operand),.instruction_i(fpu_instruction),
-        .cpu_wait_i(cpu_waiting),.mem_valid_o(fpu_mem_valid),.mem_write_o(fpu_mem_write),
+        .cpu_wait_i(cpu_waiting),
+        // 80287/80387-only pointer and FSTSW AX ports are unused by the 8087.
+        .cs_sel_i(16'd0),.ds_sel_i(16'd0),.protected_i(1'b0),.opsize32_i(1'b0),
+        .ax_write_o(fpu_ax_write_unused),.ax_o(fpu_ax_unused),.mem_valid_o(fpu_mem_valid),.mem_write_o(fpu_mem_write),
         .mem_address_o(fpu_address),.mem_wdata_o(fpu_wdata),.mem_ready_i(fpu_grant),.mem_rdata_i(mem_rdata),
         .busy_o(fpu_busy),.int_o(fpu_irq),.done_o(fpu_done),.unsupported_o(fpu_unsupported),
         .control_o(fpu_control),.status_o(fpu_status),.tags_o(fpu_tags),.registers_o(fpu_registers));
@@ -147,8 +164,10 @@ module ibm_pc_xt_5160 (
     // IBM page latches: port 81 -> channel 2, 82 -> channel 3, 83 -> channel 1.
     assign mem_addr=fpu_grant ? fpu_address:hlda ? {page[dma_channel==0 ? 2'd0:dma_channel==1 ? 2'd3:
         dma_channel==2 ? 2'd1:2'd2],dma_address}:bus_addr;
-    assign mem_selected=mem_addr<20'h40000 || mem_addr[19:15]==5'b10111 || mem_addr[19:13]==7'h64 || mem_addr>=20'hf6000;
-    assign mem_writable=mem_addr<20'h40000 || mem_addr[19:15]==5'b10111;
+    logic [19:0] ram_limit;
+    assign ram_limit=ram_640k ? 20'ha0000 : 20'h40000;
+    assign mem_selected=mem_addr<ram_limit || mem_addr[19:15]==5'b10111 || mem_addr[19:13]==7'h64 || mem_addr>=20'hf6000;
+    assign mem_writable=mem_addr<ram_limit || mem_addr[19:15]==5'b10111;
     assign mem_wdata=fpu_grant?fpu_wdata:hlda?(dma_channel==3?hd_rdata:fdc_data):bus_data;
     assign mem_write=rst_n && mem_writable && (fpu_grant ? fpu_mem_write:hlda ? dma_valid && !dma_memw_n :
         bus_strobe && !bus_io && !bus_intack && bus_write);

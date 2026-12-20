@@ -26,3 +26,15 @@ One canonical member folder `design/intel_8086_8088/intel_8088` for the Intel 80
 ## Verification gates
 
 See [verification_plan.md](verification_plan.md). The member is done when lint, formal (with non-vacuity covers), UVM simulation, both original-software regressions, directed native bus tests, the physical-vector regression in both bus modes with oracle negative controls and synthesis have run green in the tool image, and the report distinguishes documented behavior, finite evidence and explicit limits.
+
+## Back-to-back BIU transition (issue 320, done)
+
+Step: select the next transfer at T4 as well as IDLE with ownership tracking, then verify with the pin-level spacing checker, formal ownership/scoreboard properties, the BIU requester sweep and mutation controls (all wired into `scripts/run_all.sh`). Follow-ups, not part of this issue: EU next-operand lookahead for EU-to-EU back-to-back, queue-resume timing (A8), a physical bus-trace temporal differential target, the full 8088 3,007,000-vector corpus and UVM execution under xezim.
+
+## EU request handshake (issue 322, done)
+
+Shared EU lookahead channel (`bus_next_*`) and BIU accept (`eu_next_accept_o`) for odd-word second halves and the second INTA; level request unchanged. Files: `intel_8086/src/intel_8086.sv`, both BIUs and chip wrappers. Out of scope: offering data-dependent pairs (MOVS read then write, stack sequences) and EU restructuring.
+
+## PR 324 review fixes (done)
+
+Removed the vacuous BIU assertion, added the 8086 INTA two-idle-clock gap, extended the BIU sweep EU model (withdraw, change, HOLD and RQ/GT around chains), added joint EU + BIU formal (`formal/intel_8088_joint.{sv,sby}`) and extended the lookahead to every independent intra-instruction pair. Details: [verification plan](verification_plan.md).

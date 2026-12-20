@@ -26,6 +26,87 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-14 - PDP-11: device DONE one instruction early at the end of a wait](2026-12-14-pdp11-device-wait-edge.md)
+- [2026-12-14 - PDP-11: regression log truncated by `tee /dev/stderr`](2026-12-14-pdp11-regression-log-truncation.md)
+  Adding the LP11 showed polls through a 100-count wait seeing DONE one
+  instruction before SIMH; interrupt-driven tests could not see it.
+- [2026-12-12 - PDP-10 KA10: non-existent memory, fetch abort and PI parity flag missing](2026-12-12-pdp10-ka10-nxm-and-parity-flag.md)
+  DEC's KA10 diagnostic DAKAH, run for the first time, halted on NXM and
+  parity-enable checks; the SIMH oracle ran at full 256K memory, so no check
+  reached the non-existent-memory boundary. DEC's 21 diagnostics now run in
+  the regression.
+- [2026-12-12 - PDP-7: IORS did not report clock enable](2026-12-12-pdp7-iors-clock-enable.md)
+  DEC's CONTEST II halted at "CLON did not turn on enable flag"; SIMH defines
+  but never sets IORS bit 7, and the RTL had copied SIMH.
+- [2026-12-09 - x87 core: FYL2X lost precision for arguments just below 1.0](2026-12-09-x87-fyl2x-near-one-cancellation.md)
+  Paranoia's `X^((X+1)/(X-1))` test found a `1.18e-2` error because `FYL2X` normalized `[0.5, 1)` to `[1, 2)` before subtracting `1`, causing 53-bit significand cancellation near `1.0`.
+
+- [2026-12-09 - x87 core: projective infinity comparison raised IE instead of equal](2026-12-09-x87-projective-infinity-compare.md)
+  DOS 8087 detection failed because `compare_value()` raised Invalid Operation on projective `±∞ : ±∞` instead of returning `C3=1` (equal) per Intel 121586-001 Table S-27.
+
+- [2026-12-07 - IBM System/360 and Model 30 defects found by external review](2026-12-07-ibm-system360-fable-review.md)
+  External review against A22-6821-7 and component manuals found 48 defects across storage key 0, `SPM`, `SLA`/`SLDA`, interruption priority, `EX` old PSW, `MP`/`CP`/`AP`/`NC`/`OC`/`XC`/`ED`/`TR`, `HDR`/`HER`/`CER`, channel/DMA hangs, Model 30 panel/timer behavior, and host command injection; fixed with a 12,010-case FPU and randomized/exhaustive CPU differential suite (`scripts/run_diff.sh`).
+
+- [2026-12-04 - Am9512 rounding and bus handshake defects found by external review](2026-12-04-amd-am9512-review.md)
+  The old arithmetic oracle shared the RTL's missing sticky bit. Directed pin tests now also catch stack corruption during division and a half-clock END pulse.
+
+- [2026-12-04 - Am9513 command, bus and timing defects found by external review](2026-12-04-amd-am9513-review.md)
+  External datasheet review exposed an unbuildable draft and incorrect host and timing behavior. The replacement exercises both revisions through the public pins.
+
+- [2026-12-03 - Am9080A: reversed XTHL write order and missing HALT 8Ah status](2026-12-03-am9080-xthl-write-order-and-halt-status.md)
+  Source diff against Intel 8080 #355 and check against the 1977 AMD handbook
+  caught XTHL writing L before H (handbook 3-62 specifies H to SP+1 then L to
+  SP) and HALT driving 02h instead of 8Ah (Table 2-1, p. 2-4/2-7); two-write
+  oracle order tolerance and missing halted-status assertions hid both.
+- [2026-12-03 - 386: task-return #TS, BS16# read lanes, NMI unmask, TF/REP and LOCK# found by external review](2026-12-03-i386-fable-review-defects.md)
+  External review found IRET with NT=1 always faulting with #TS, BS16# read
+  lanes shared wrongly between bus unit and bench, NMI staying masked after
+  task-return IRET, TF not trapping between REP iterations, and LOCK# missing
+  outside INTA; added pin-level DX/SX regression `scripts/run_review.sh`.
+- [2026-12-03 - Am9517 / Am9517A review: REV_A status/demand divergence and multi-clock CPU strobes](2026-12-03-amd-am9517-review-rev-a-strobes.md)
+  An external review comparing DS79, APP79, DS80, and MAME exposed a spurious
+  `REV_A=1` status-bit change, a missing `REV_A=1` demand+autoinitialize DREQ
+  edge requirement, and level-sampled CPU strobes that double-wrote/double-toggled
+  on multi-clock pulses.
+- [2026-12-03 - XC2064: start-up released three configuration clocks early](2026-12-03-xc2064-startup-three-clocks-early.md)
+  An external review's pin-level probe showed DONE rising at `LC` (12,045) instead of
+  `LC+3` (12,048); spec, RTL, testbench and report all read "two clocks before completion"
+  as relative to the length-count match rather than the DONE clock.
+
+- [2026-11-30 - 386SX: coprocessor cycles did not drive A23](2026-11-30-i386sx-coprocessor-a23.md)
+  Earlier SX FPU runs forwarded core transactions to the 80387, so the pin
+  address was never checked; found when the 80387SX was put on the pins.
+
+- [2026-12-02 - 386DX: write data duplication missing](2026-12-02-i386dx-write-data-duplication.md)
+  The bench memory took each byte from its own lane, as a 32-bit device; found
+  while modelling a 16-bit device on D15-D0 for the bus-unit formal harness.
+
+- [2026-12-02 - 386: fault after the task-switch commit point reported the old EIP](2026-12-02-i386-task-switch-fault-eip.md)
+  No test faulted after the commit point; found by PMCOV, written for the
+  regions the first code-coverage run left unreached.
+
+- [2026-11-30 - x87 benches: FRSTOR register check compared pointers](2026-11-30-x87-bench-wide-compare.md)
+  `==` on a Verilator `VlWide` port compared array addresses, so the 8087,
+  80287 and 80387 FSAVE/FRSTOR register checks could never pass; now byte-wise.
+
+- [2026-11-30 - 80387: status word B bit did not mirror ES](2026-11-30-x87-status-b-bit.md)
+  Found by the 386 #MF lockstep test; no earlier stimulus stored a status
+  word with ES = 1.
+
+- [2026-11-29 - Am29510 SUB/ADD subtracted product from accumulator](2026-11-29-am29510-subtract-direction.md)
+  Cross-check against AMD Publication # 03563B (plus TDC1010/TMC2010 and
+  IDT7210L) caught that `SUB/ADD=1` computes `product − accumulator`,
+  not `accumulator − product`; the earlier `am29510` suite copied `am29509`
+  across spec, RTL, formal properties, and symmetric `--check-table` checks.
+- [2026-12-01 - 8080 interrupt CALL operand bytes without INTA status](2026-12-01-intel8080-319-inta-operand-status.md)
+  Review of #319: injected operand reads reported 82h, which an 8228 decodes as
+  MEMR; the formal property had been widened to accept it. Now 03h (D0 set),
+  per the 1975 systems manual p. 5-8, with an 8228-fixture test and mutants.
+
+- [2026-12-01 - 8080 aliases, XTHL order, HALT status found by review](2026-12-01-intel8080-289-aliases-xthl-halt.md)
+  Issue #289: alias faults, low-first XTHL writes shared with the oracle, HALT
+  status 02h; fixed in #319 with oracle-blind bus-order tests.
+
 - [2026-11-22 - 80286 protected-mode fault rules and CPL found by review](2026-11-22-intel80286-review-284-fault-rules.md)
   Issue #284: #DF through an interrupt gate shut down, CPL came from the CS
   selector so most real-mode loaders could not enter protected mode, and five

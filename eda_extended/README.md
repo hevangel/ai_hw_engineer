@@ -7,7 +7,7 @@ later Rust ports.
 | Tracker | Tool | Pin | Docs |
 | --- | --- | --- | --- |
 | [#82](https://github.com/hevangel/ai_hw_engineer/issues/82) | NVC VHDL compiler/simulator | `r1.23.1`, `fab54a9e96964b431050d837e163c22282a1df6c` | [docs/nvc](../docs/nvc/README.md) |
-| [#83](https://github.com/hevangel/ai_hw_engineer/issues/83) | Accellera SystemC | `3.0.2`, `70b0fc8e4a74acc677b0fc73cea08f940c2115d5` | [docs/systemc](../docs/systemc/README.md) |
+| [#83](https://github.com/hevangel/ai_hw_engineer/issues/83) | Accellera SystemC | `3.0.3`, `d06ac62dd3cb19c38b3f39622af1a7dc2bbc354c` | [docs/systemc](../docs/systemc/README.md) |
 | [#466](https://github.com/hevangel/ai_engineer/issues/466) | GHDL VHDL compiler/simulator | Ubuntu `5.0.1+dfsg-1ubuntu1` (mcode backend) | [docs/ghdl](../docs/ghdl/README.md) |
 | [#467](https://github.com/hevangel/ai_engineer/issues/467) | Icarus Verilog | Ubuntu `iverilog=12.0-3` | [docs/iverilog](../docs/iverilog/README.md) |
 

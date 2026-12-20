@@ -8,7 +8,10 @@ and a host bridge for external storage, media and user input.
 
 | System | Year | Chips used | Folder |
 |---|---|---|---|
+| DEC PDP-11/20 (Am29xx bit-slice reconstruction; boots First Edition UNIX and compiles C) | 1970 | 4× Am2901, Am2910, up to 28K×16 memory, KL11 console, KW11-L clock, PC11 paper tape, LP11 line printer, KE11-A EAE, RF11 and RK11 disks with NPR, DC11 with terminals on its lines, TC11 DECtape; an optional PDP-11/40 build with KT11-D memory management, the KJ11-A stack limit, and the KE11-E EIS and KE11-F FIS in stepping microcode | [pdp11_am29xx/](pdp11_am29xx/) |
+| DEC PDP-10 KA10 (Am29xx bit-slice reconstruction; runs DEC's KA10 diagnostics) | 1967 | 9× Am2901, Am2910, 16K-256K×36 core, 16 fast-memory ACs, KA10 floating point, PI, relocation, console TTY | [pdp10_am29xx/](pdp10_am29xx/) |
 | DEC PDP-8 (Am29xx bit-slice reconstruction) | 1965 | 3× Am2901, Am2910, 4K×12 core, ASR-33 console, paper tape | [pdp8_am29xx/](pdp8_am29xx/) |
+| DEC PDP-7 (Am29xx bit-slice reconstruction) | 1964 | 5× Am2901, Am2910, 32K×18 core, Type 177 EAE, teleprinter, paper tape, clock; runs DEC's MAINDEC 701 and CONTEST II tapes | [pdp7_am29xx/](pdp7_am29xx/) |
 | DEC PDP-1 (Am29xx bit-slice reconstruction) | 1959 | 5× Am2901, Am2910, 4096-word core, Type 30 display, paper tape, typewriter | [pdp1_am29xx/](pdp1_am29xx/) |
 | MITS Altair 8800 | 1975 | Intel 8080, 88-SIO, front panel, 16 KiB RAM | [altair_8800/](altair_8800/) |
 | Space Invaders arcade | 1978 | Intel 8080, hardware shift register, 8 KiB ROM, 1 KiB RAM + 7 KiB VRAM | [space_invaders/](space_invaders/) |
@@ -16,7 +19,10 @@ and a host bridge for external storage, media and user input.
 | Apple II revision-0 (functional; fidelity validation ongoing) | 1977 | MOS 6502 plus 82 support IC packages | [apple_ii/](apple_ii/) |
 | BUSICOM 141-PF printing calculator | 1971 | 4004, 5×4001, 2×4002, 3×4003 | [busicom_141pf/](busicom_141pf/) |
 | Micral N | 1973 | Intel 8008, 16 KiB memory, I/O bus | [micral_n/](micral_n/) |
+| Intel SIM8-01 | 1972 | Intel 8008-1, PROM sockets (1702), 1101 RAM, ASR-33 TTY, input/output ports | [intel_sim8_01/](intel_sim8_01/) |
+| Mark-8 (Radio-Electronics "Personal Minicomputer") | 1974 | Intel 8008, address/manual-control board, 4 KiB 1101 RAM, input multiplexer, 7 output latches, LED display, front panel | [mark_8/](mark_8/) |
 | SCELBI 8B (SCELBAL BASIC + Shooting Stars) | 1975 | Intel 8008, 16 KiB RAM, bit-banger serial console | [scelbi_8b/](scelbi_8b/) |
+| SCELBI 8H (manual diagnostic + light flasher; 4 KiB profile of the shared SCELBI board) | 1974 | Intel 8008, 4 KiB RAM (no memory-expansion card), bit-banger serial console | [scelbi_8h/](scelbi_8h/) |
 | IBM PC 5150 | 1981 | 8088 bus adapter/shared 8086 EU, 8259, 8253, 8255, 8237, 8272, CGA | [ibm_pc/](ibm_pc/) |
 | IBM PC XT 5160 | 1983 | 8088, 8087, 256 KiB RAM, CGA, IBM/Xebec 10 MB fixed disk | [ibm_pc_xt_5160/](ibm_pc_xt_5160/) |
 | IBM PC AT 5170 (partial machine; the VGA machine with AT keyboard, diskette adapter and DMA boots IBM PC DOS 3.00 from diskette (`DIR`, file write, warm reboot and readback) and runs the IBM PC's PC DOS 1.00 and 2.00 diskette workloads with the same results as the 8088 machines; no fixed disk yet) | 1984 | Intel 80286, 8254, 2× 8259, 2× 8237 (DMA), 74LS612 page registers, 8042 with IBM firmware, MC146818, IBM EGA or VGA, 8272 on the IBM diskette adapter | [ibm_pc_at_5170/](ibm_pc_at_5170/) |
@@ -24,6 +30,20 @@ and a host bridge for external storage, media and user input.
 | IBM PS/2 Model 30 | 1987 | Native 8086, planar gate arrays, 8259, 8253, 8237, 8272, MM58167-compatible RTC, MCGA, integrated DBA fixed-disk controller | [ibm_ps2_model30/](ibm_ps2_model30/) |
 | Nintendo Entertainment System (NTSC/PAL) | 1983 | Ricoh 2A03/2A07 CPU+APU, 2C02/2C07 PPU, 2 KiB RAM, CIRAM, NROM/MMC1/UxROM/CNROM cartridges, two pads | [nes/](nes/) |
 | Super Nintendo Entertainment System (NTSC/PAL) | 1990 | Ricoh 5A22 (65C816) CPU, 5C77/5C78 PPUs, Sony S-SMP (SPC700) and S-DSP, 128 KiB work RAM, 64 KiB VRAM and audio RAM, LoROM/HiROM cartridges, two pads | [snes/](snes/) |
+| IBM System/360 Model 20 (2020 16-bit functional RTL system) | 1966 | Authentic 16-bit Model 20 CPU (`R8..R15`, 32-bit PSW, `BAS`/`BASR`), 16 KiB core, 2020 control panel, integrated 2560 MFCM & 2203 printer | [ibm_s360_model20/](ibm_s360_model20/) |
+| IBM System/360 Model 22 (2022E functional RTL system) | 1971 | Shared S/360 CPU + Channel Subsystem, 32 KiB core storage, Ch 0 Mux + Ch 1 Sel (2540, 1403, 1052, 2311) | [ibm_s360_model22/](ibm_s360_model22/) |
+| IBM System/360 Model 25 (2025E functional RTL system) | 1968 | Shared S/360 CPU + Channel Subsystem, 48 KiB core storage, integrated attachments + dual 2311 disks | [ibm_s360_model25/](ibm_s360_model25/) |
+| IBM System/360 Model 30 (2030F functional RTL system) | 1965 | Shared S/360 CPU + Channel Subsystem (140 ops), 64 KiB core storage, 2030 control panel, 2540 reader/punch, 1403 printer, 1052 console, 2400 tape, 2311 disk | [ibm_s360_model30/](ibm_s360_model30/) |
+| IBM System/360 Model 40 (2040G functional RTL system) | 1965 | Shared S/360 CPU + 3-Channel Subsystem, 128 KiB core storage, 2540, 1403, 1052, 2702/2741, 2× 2311 disks, 2× 2400 tapes | [ibm_s360_model40/](ibm_s360_model40/) |
+| IBM System/360 Model 44 (2044G scientific functional RTL system) | 1966 | Shared S/360 CPU + scientific FP, 128 KiB core storage, Ch 0 Mux + dual 2311 disks + 2400 tape | [ibm_s360_model44/](ibm_s360_model44/) |
+| IBM System/360 Model 50 (2050G functional RTL system) | 1965 | Shared S/360 CPU + 3-Channel Subsystem (Ch 0 Mux + Ch 1/2 Selectors), 128 KiB core storage, 2050 control panel, 2540 reader/punch, 1403 printer, 1052 console, 2× 2311 disks, 2× 2400 tapes | [ibm_s360_model50/](ibm_s360_model50/) |
+| IBM System/360 Model 65 (2065 functional RTL system) | 1965 | Shared S/360 CPU + 3-Channel Subsystem, 128 KiB sim core, 2540, 1403, 1052, 2702/2741, 2× 2311 disks, 2× 2400 tapes | [ibm_s360_model65/](ibm_s360_model65/) |
+| IBM System/360 Model 67 (2067 virtual-memory functional RTL system) | 1966 | Shared S/360 CPU + 24-bit DAT & 8-entry TLB (`ibm_s360_dat`), 128 KiB sim core, 3 channels, 2702/2741 timesharing | [ibm_s360_model67/](ibm_s360_model67/) |
+| IBM System/360 Model 75 (2075 scientific functional RTL system) | 1966 | Shared S/360 CPU + 3-Channel Subsystem, 128 KiB sim core, scientific FP, 2540, 1403, 1052, 2702/2741, 2× 2311, 2× 2400 | [ibm_s360_model75/](ibm_s360_model75/) |
+| IBM System/360 Model 85 (2085 cached functional RTL system) | 1969 | Shared S/360 CPU + write-through High-Speed Buffer Storage (`ibm_s360_cache`), 128 KiB sim core, 3 channels, 2702/2741 | [ibm_s360_model85/](ibm_s360_model85/) |
+| IBM System/360 Model 91 (2091 Tomasulo OOO functional RTL system) | 1967 | Shared S/360 CPU + Tomasulo out-of-order FP unit (`ibm_s360_tomasulo_fp`), 128 KiB sim core, 3 channels, 2702/2741 | [ibm_s360_model91/](ibm_s360_model91/) |
+| IBM System/360 Model 95 (2095 NASA Goddard functional RTL system) | 1968 | Shared S/360 CPU + Tomasulo out-of-order FP unit (`ibm_s360_tomasulo_fp`), 128 KiB sim core, 3 channels, 2702/2741 | [ibm_s360_model95/](ibm_s360_model95/) |
+| IBM System/360 Model 195 (2195 flagship functional RTL system) | 1971 | Shared S/360 CPU + High-Speed Buffer Storage (`ibm_s360_cache`) + Tomasulo OOO FP (`ibm_s360_tomasulo_fp`), 128 KiB sim core, 3 channels, 2702/2741 | [ibm_s360_model195/](ibm_s360_model195/) |
 
 The requested Atari 2600 reconstruction is tracked in the
 [MOS series ledger](../plans/mos_historical_series.md); the Commodore 64,
@@ -49,6 +69,8 @@ note identifying the missing web-interface or waveform feature. Screenshot
 assets live in each system's `assets/` folder.
 
 The Micral N year follows the [Computer History Museum catalog](https://www.computerhistory.org/revolution/artifact/297/1147). Its reconstruction and documented limits are in the [system overview](micral_n/README.md).
+
+The Intel SIM8-01 year follows the MCS-8 User's Manual (Rev 2, Nov 1972, which documents the board and its Oct 1972 modification note). Its original monitor and example-program firmware (transcribed from the manuals), reconstruction status and limits are in the [system overview](intel_sim8_01/README.md).
 
 The SCELBI 8B year (1975) follows SIMH's SCELBI notes ("a SCELBI-8B from about 1975"); the 8H predecessor was announced in March 1974 (QST). Its reconstruction, the authentic SCELBAL boot, and documented limits are in the [system overview](scelbi_8b/README.md).
 

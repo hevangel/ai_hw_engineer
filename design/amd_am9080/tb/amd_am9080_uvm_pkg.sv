@@ -82,6 +82,7 @@ package amd_am9080_uvm_pkg;
             `uvm_error("WAIT","stalled transaction or architecture changed")
         end
         if ((tr.hlda || tr.fault || !tr.rst_n) && tr.req) `uvm_error("BUS","bus driven during hold/fault/reset")
+        if (tr.halted && tr.rst_n && tr.status!==8'h8a) `uvm_error("HALTSTATUS","halted status must be 8Ah")
         if (tr.req && tr.io && tr.addr[15:8]!==tr.addr[7:0]) `uvm_error("PORT","I/O address not replicated")
         if (tr.req && tr.intack && (tr.write_en || tr.io || !(tr.status==8'h23 || tr.status==8'h2b || tr.status==8'h02)))
           `uvm_error("IRQ","invalid acknowledge/NULL transaction")
@@ -130,7 +131,8 @@ package amd_am9080_uvm_pkg;
     `uvm_object_utils(amd_am9080_control_seq)
     logic [7:0] memory [0:65535];
     logic [7:0] irq_bytes [0:2];
-    int irq_index=0, completed_scenarios=0;
+    logic [15:0] write_log [0:7];
+    int irq_index=0, write_count=0, completed_scenarios=0;
     bit req_int=0, req_hold=0, req_ready=1;
     bit irq_expect_halted=0;
     amd_am9080_item last;
@@ -152,7 +154,11 @@ package amd_am9080_uvm_pkg;
       finish_item(tr);
       if (tr.pre_req && tr.ready && reset_n) begin
         if (tr.pre_intack) irq_index++;
-        if (tr.pre_write && !tr.pre_io) memory[tr.pre_addr]=tr.pre_wdata;
+        if (tr.pre_write && !tr.pre_io) begin
+          memory[tr.pre_addr]=tr.pre_wdata;
+          if (write_count<8) write_log[write_count]=tr.pre_addr;
+          write_count++;
+        end
       end
       last=tr;
     endtask
@@ -256,6 +262,18 @@ package amd_am9080_uvm_pkg;
       wait_retire(24); check(8'hff,24,16'h9000,8'hf0,1,1);
       completed_scenarios++;
 
+      // Normal memory-fetched XTHL: H written to SP+1 (M4) before L to SP (M5), handbook 3-62.
+      reset_chip(); setup_program(); initialize_through_ei();
+      memory[17]=8'he3; memory[16'h9000]=8'h56; memory[16'h9001]=8'h34;
+      write_count=0;
+      wait_retire(18);
+      check(8'hff,18,16'h9000,8'h5a,1,0,0,0);
+      if (write_count!=2 || write_log[0]!==16'h9001 || write_log[1]!==16'h9000 ||
+          memory[16'h9000]!==8'hbc || memory[16'h9001]!==8'h9a || last.regs[15:0]!==16'h3456)
+        `uvm_error("XTHL","XTHL exchange or H-before-L write order wrong")
+      completed_scenarios++;
+
+      // Injected XTHL is explicitly excluded by AMD handbook pp. 2-12, 2-14 -> sticky fault.
       reset_chip(); setup_program(); initialize_through_ei();
       irq_bytes[0]=8'he3; req_int=1; wait_retire(18); wait_fault(18);
       completed_scenarios++;
@@ -268,7 +286,7 @@ package amd_am9080_uvm_pkg;
           default: ;
         endcase
       end
-      if (completed_scenarios!=15) `uvm_fatal("COUNT","missing control/fault scenarios")
+      if (completed_scenarios!=16) `uvm_fatal("COUNT","missing control/fault scenarios")
     endtask
   endclass
 
@@ -301,7 +319,7 @@ package amd_am9080_uvm_pkg;
       super.report_phase(phase);
       if (server.get_severity_count(UVM_ERROR)!=0 || server.get_severity_count(UVM_FATAL)!=0)
         `uvm_fatal("RESULT","control regression failed")
-      `uvm_info("RESULT","TEST PASSED: 15 UVM control/fault scenarios; 0 failures",UVM_NONE)
+      `uvm_info("RESULT","TEST PASSED: 16 UVM control/fault scenarios; 0 failures",UVM_NONE)
     endfunction
   endclass
 endpackage

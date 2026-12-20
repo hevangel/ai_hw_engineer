@@ -1,0 +1,23 @@
+[tasks]
+bmc
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 20
+cover: mode cover
+
+[engines]
+bmc: smtbmc z3
+cover: smtbmc z3
+
+[script]
+read -formal -sv -I formal amd_am29325.sv
+prep -top amd_am29325
+clk2fflogic
+memory_map
+setundef -zero
+
+[files]
+../src/amd_am29325.sv
+amd_am29325_props.sv

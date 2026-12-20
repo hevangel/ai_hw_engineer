@@ -61,8 +61,19 @@ fetch, injection from HLT, and RST under interrupt. See
 
 ## Known gaps
 
-- Console input is never exercised with non-zero data at the RTL level; the
-  scripted-input SCELBAL run described above is future work.
+- Console input with non-zero data is exercised at system level:
+  `system/scelbi_8b/scripts/run_all.sh` types the Shooting Stars program into
+  SCELBAL and plays it to a win (130,272,576 instructions, 2,560 console bytes).
+  The design-level `tb_scelbal` run still feeds the fixed input stream only.
 - Register-file contents for register-targeted INR/DCR M writes are
   structurally impossible after the review fix (single write port, guarded
   address), proven formally rather than observed.
+
+## Issue #318 coverage additions
+
+- Address ring: `tb_ring`, 52 programs, 481,578 instructions, 256 of 256 encodings executed, both outcomes of every conditional, call depths 0, 3, 6, 7, 8 and 9 with jams.
+- Native pin level: `tb_native`, all eight S codes, 89,012 WAIT states, 2,161 T1I jams, 1,589 STOPPED states, 479 PCW writes.
+- Interrupt/reset audit: `tb_int_audit`, 100 checks (RST vectors 0 to 7, HLT wake, WAIT during jam, held request, reset).
+- Core formal cover (`cover` task) adds PC wrap 3FFFh to 0000h and ring pointer wrap in both directions.
+- Native formal cover: 7 of 7 (WAIT run, PCW T3, T5, T1I from STOPPED, T1I while running, HLT into STOPPED, retire).
+- Mutation: 11 of 11 simulation mutants (`run_native_mutants.sh`) and 15 of 15 formal mutants (`run_formal_mutants.sh`) killed.

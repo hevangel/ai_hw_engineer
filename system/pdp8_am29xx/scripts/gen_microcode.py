@@ -94,7 +94,7 @@ ENUMS = {
     },
     "src": {"rq": 0, "rab": 1, "rq0": 2, "rb": 3, "a": 4, "da": 5, "dq": 6, "d": 7},
     "dest": {"q": 0, "none": 1, "rb": 2, "qrb": 3, "shr": 4, "shrq": 5, "shl": 6, "shlq": 7},
-    "dsel": {"zero": 0, "mb": 1, "ma": 2, "pc": 3, "sr": 4, "one": 5, "iot": 6, "ff": 7},
+    "dsel": {"zero": 0, "mb": 1, "ma": 2, "pc": 3, "sr": 4, "one": 5, "iot": 6, "bsw": 7},
     "cin": {"0": 0, "l": 1, "1": 2},
     "acmask": {"al": 0, "ir8": 1, "ir6": 2, "ir5": 3, "ir4": 4, "ir0": 5, "rot": 6, "ir2": 7},
     "lmask": {"al": 0, "ir8": 1, "ir6": 2, "ir5": 3, "ir4": 4, "ir0": 5, "rot": 6, "ir2": 7},
@@ -106,7 +106,9 @@ ENUMS = {
 # Registers in the three-slice Am2901 file.
 REGS = {"ac": 0, "tmp": 1, "tmp2": 2, "tmp3": 3}
 
-DEFAULT = {"seq": "cont"}
+# dest defaults to "none": the Q register holds the MQ, so words that do not
+# name a destination must not load it.
+DEFAULT = {"seq": "cont", "dest": "none"}
 
 
 class AsmError(Exception):

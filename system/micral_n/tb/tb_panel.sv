@@ -3,6 +3,8 @@
 // STEP bound every instruction must respect, TRAP stop-at-PC, and INIT
 // reset. The R2E manual section VI is the source for the control meanings.
 module tb_panel;
+    // Clocks per old functional-core machine cycle (native 8008: T1-T3 plus T4/T5).
+    localparam integer CLK_X = 10;
     logic clk = 0;
     always #5 clk = ~clk;
     logic rst_n = 0;
@@ -28,6 +30,7 @@ module tb_panel;
     logic halted, retired, bus_mem_read, bus_write, bus_io_read, bus_io_write;
     logic [4:0] last_output_port;
     logic [31:0] cycle_count, instruction_count;
+    logic cpu_parked;
 
     micral_n dut (.*);
 
@@ -49,37 +52,57 @@ module tb_panel;
         if (sub_armed && !sub_done && bus_mem_read && bus_addr == sub_pc)
             sub_done <= 1;
 
-    integer guard, k, ticks;
+    localparam integer STEP_CLOCKS = 64;   // matches host/simulator.cpp
+    integer guard, k, ticks, max_ticks;
+
+    // One panel cycle press: READY high until the cycle counter moves.
+    task automatic cycle_step(input integer n);
+        logic [31:0] c0;
+        integer t;
+        repeat (n) begin
+            c0 = cycle_count;
+            cpu_enable = 1;
+            t = 0;
+            do begin @(negedge clk); t = t + 1; end while (cycle_count == c0 && t < 32);
+            cpu_enable = 0;
+            if (cycle_count == c0) $fatal(1, "cycle step did not complete in 32 clocks");
+        end
+    endtask
     logic [13:0] trap;
 
     initial begin
         repeat (2) @(negedge clk);
         rst_n = 1;
 
-        // Single-cycle stepping (the panel's cycle step): one enabled clock
-        // per press advances the fetch by exactly one byte.
-        cpu_enable = 1; @(negedge clk); cpu_enable = 0;
+        // Single-cycle stepping (the panel's cycle step): enabling READY until
+        // the board's cycle counter moves advances the fetch by exactly one
+        // machine cycle, i.e. one byte.
+        cycle_step(1);
         if (pc !== 14'd1) $fatal(1, "cycle step 1: pc %04x", pc);
-        cpu_enable = 1; @(negedge clk); cpu_enable = 0;
+        cycle_step(1);
         if (pc !== 14'd2) $fatal(1, "cycle step 2: pc %04x", pc);
-        cpu_enable = 1; @(negedge clk); cpu_enable = 0;
-        cpu_enable = 1; @(negedge clk); cpu_enable = 0;
+        cycle_step(2);
         if (pc !== 14'd4) $fatal(1, "cycle step 4: pc %04x", pc);
         if (instruction_count !== 32'd2) $fatal(1, "two instructions after cycle steps: %0d",
                                                instruction_count);
+        if (cycle_count !== 32'd4) $fatal(1, "cycle_count %0d after 4 cycle steps", cycle_count);
 
-        // Instruction STEP bound: no instruction may need more than 8
-        // enabled clocks (the host STEP applies exactly this bound).
+        // Instruction STEP bound: no instruction may need more than
+        // STEP_CLOCKS enabled clocks (the host STEP applies exactly this
+        // bound; the native 8008 spends T1-T3 on every cycle plus T4/T5).
         cpu_enable = 1;
         ticks = 0;
-        for (k = 0; k < 3000; k = k + 1) begin
+        max_ticks = 0;
+        for (k = 0; k < 30000; k = k + 1) begin
             @(negedge clk);
             ticks = ticks + 1;
             if (retired) begin
-                if (ticks > 8) $fatal(1, "instruction needed %0d ticks", ticks);
+                if (ticks > STEP_CLOCKS) $fatal(1, "instruction needed %0d ticks", ticks);
+                if (ticks > max_ticks) max_ticks = ticks;
                 ticks = 0;
             end
         end
+        $display("longest instruction in this program: %0d clocks (bound %0d)", max_ticks, STEP_CLOCKS);
         cpu_enable = 0;
         @(negedge clk);
 
@@ -89,7 +112,7 @@ module tb_panel;
         trap = 14'd5;
         guard = 0;
         cpu_enable = 1;
-        while (guard < 100000) begin
+        while (guard < 100000 * CLK_X) begin
             @(negedge clk);
             guard = guard + 1;
             if (retired && pc == trap) begin
@@ -97,7 +120,7 @@ module tb_panel;
                 break;
             end
         end
-        if (guard >= 100000) $fatal(1, "TRAP at %04x never hit", trap);
+        if (guard >= 100000 * CLK_X) $fatal(1, "TRAP at %04x never hit", trap);
         if (pc !== trap) $fatal(1, "TRAP stopped at %04x", pc);
 
         // SUB: substitute an HLT into the fetch at pc 3, then run. The CPU
@@ -107,7 +130,7 @@ module tb_panel;
         sub_pc = 14'd3;
         cpu_enable = 1;
         guard = 0;
-        while (guard < 1000 && !halted) begin
+        while (guard < 1000 * CLK_X && !halted) begin
             @(negedge clk);
             guard = guard + 1;
         end
@@ -124,16 +147,15 @@ module tb_panel;
                                                 instruction_count);
         if (halted) $fatal(1, "INIT left the CPU halted");
 
-        // POKE while running must not swallow anything (review M2): the
-        // board stalls the CPU during host writes, so the poke lands and the
-        // CPU resumes afterwards.
+        // POKE while running lands and the CPU keeps running. The collision
+        // with an in-flight CPU store is covered by tb_poke.
         cpu_enable = 1;
         host_mem_write = 1;
         host_mem_addr = 14'h1000;
         host_mem_data = 8'h5a;
         @(negedge clk);
         host_mem_write = 0;
-        @(negedge clk);
+        repeat (40) @(negedge clk);   // several native machine cycles
         cpu_enable = 0;
         @(negedge clk);
         host_mem_addr = 14'h1000;

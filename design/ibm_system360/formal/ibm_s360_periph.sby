@@ -1,0 +1,28 @@
+[tasks]
+bmc
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 10
+bmc: multiclock off
+cover: mode cover
+cover: depth 10
+cover: multiclock off
+
+[engines]
+bmc: smtbmc yices
+cover: smtbmc yices
+
+[script]
+bmc: read -formal -D FORMAL ibm_s360_dev_mux.sv ibm_s360_1052.sv ibm_s360_1403.sv ibm_s360_periph_props.sv
+bmc: prep -top ibm_s360_periph_props
+cover: read -formal -D FORMAL ibm_s360_dev_mux.sv ibm_s360_1052.sv ibm_s360_1403.sv ibm_s360_periph_props.sv
+cover: prep -top ibm_s360_periph_props
+
+[files]
+../src/ibm_s360_defs.svh
+../src/periph/ibm_s360_dev_mux.sv
+../src/periph/ibm_s360_1052.sv
+../src/periph/ibm_s360_1403.sv
+ibm_s360_periph_props.sv

@@ -22,6 +22,7 @@ verilator --lint-only -Wall \
     system/pdp1_am29xx/src/microcode/pdp1_uc.sv \
     system/pdp1_am29xx/src/pdp1_memory.sv \
     system/pdp1_am29xx/src/pdp1_io.sv \
+    system/pdp1_am29xx/src/pdp1_dt.sv \
     system/pdp1_am29xx/src/pdp1_datapath.sv \
     system/pdp1_am29xx/src/pdp1_microseq.sv \
     system/pdp1_am29xx/src/pdp1_am29xx.sv \

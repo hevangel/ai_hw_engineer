@@ -88,7 +88,16 @@ module ibm_pc (
     assign {cpu_di,cpu_si,cpu_bp,cpu_sp,cpu_bx,cpu_dx,cpu_cx,cpu_ax}=regs;
     assign {cpu_ds,cpu_ss,cpu_cs,cpu_es}=segs;
 
+    // Issue 322 lookahead channel: this platform's bus model issues one level
+    // request at a time, so lookahead offers are never accepted.
+    logic unused_next_valid,unused_next_write,unused_next_io,unused_next_intack;
+    logic [19:0] unused_next_addr;
+    logic [1:0] unused_next_be,unused_next_segment;
+    logic [15:0] unused_next_wdata;
     intel_8086 cpu(.clk(clk),.rst_n(rst_n),.bus_ready_i(eu_ready),.bus_rdata_i(eu_rdata),
+        .bus_next_accept_i(1'b0),.bus_next_valid_o(unused_next_valid),.bus_next_write_o(unused_next_write),
+        .bus_next_io_o(unused_next_io),.bus_next_intack_o(unused_next_intack),.bus_next_addr_o(unused_next_addr),
+        .bus_next_be_o(unused_next_be),.bus_next_segment_o(unused_next_segment),.bus_next_wdata_o(unused_next_wdata),
         .intr_i(pic_int && !dma_hrq && !hlda),.nmi_i(1'b0),.hold_i(1'b0),.test_n_i(1'b0),
         .bus_req_o(eu_req),.bus_write_o(eu_write),.bus_fetch_o(eu_fetch),.bus_first_o(eu_first),
         .bus_io_o(eu_io),.bus_intack_o(eu_ack),.bus_addr_o(eu_addr),.bus_be_o(eu_be),

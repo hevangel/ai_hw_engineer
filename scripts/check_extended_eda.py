@@ -293,7 +293,7 @@ if 'systemc' in selected:
             check('systemc', name + '-simulate', ['./' + name], sc_dir,
                   expected_file=directory / 'expected.txt', drop_info=True)
     check('systemc', 'counter-vcd-written', ['bash', '-c', 'test -s counter.vcd && grep -q "\\$var" counter.vcd && echo VCD WRITTEN'], sc_dir, marker='VCD WRITTEN')
-    check('systemc', 'banner-version', ['./delta_events'], sc_dir, marker='SystemC 3.0.2-Accellera')
+    check('systemc', 'banner-version', ['./delta_events'], sc_dir, marker='SystemC 3.0.3-Accellera')
     negative = ROOT / 'systemc' / 'negative'
     for name, code, marker, forbidden in [
         ('fatal', 'nonzero', 'intentional fatal report', 'after fatal'),

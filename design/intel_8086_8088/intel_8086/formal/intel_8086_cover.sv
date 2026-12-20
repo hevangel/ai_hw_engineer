@@ -4,7 +4,7 @@ module intel_8086_cover (
     input logic clk
 );
   logic rst_n = 0;
-  (* anyconst *) logic fault_path, irq_path, hold_path;
+  (* anyconst *) logic fault_path, irq_path, hold_path, chain_path;
   logic [ 2:0] cycles = 0;
   logic [19:0] address;
   always_ff @(posedge clk) if (cycles != 7) cycles <= cycles + 1;
@@ -14,7 +14,7 @@ module intel_8086_cover (
   intel_8086 dut (
       .clk(clk),
       .rst_n(rst_n),
-      .bus_ready_i(1'b1),
+      .bus_ready_i(1'b1), .bus_next_accept_i(chain_path),
       .bus_rdata_i(address==20'hffff0 ? (irq_path ? 16'h90fb :
           (fault_path ? 16'hc08d : 16'hf450)) : 16'hf4f4),
       .bus_addr_o(address),

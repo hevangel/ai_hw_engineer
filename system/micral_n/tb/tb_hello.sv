@@ -1,4 +1,6 @@
 module tb_hello;
+    // Clocks per old functional-core machine cycle (native 8008: T1-T3 plus T4/T5).
+    localparam integer CLK_X = 10;
     logic clk = 0;
     always #5 clk = ~clk;
     logic rst_n = 0, cpu_enable = 1, substitute = 0;
@@ -20,11 +22,12 @@ module tb_hello;
     logic halted, retired, bus_mem_read, bus_write, bus_io_read, bus_io_write;
     logic [4:0] last_output_port;
     logic [31:0] cycle_count, instruction_count;
+    logic cpu_parked;
     micral_n dut (.*);
     initial begin
         repeat (2) @(negedge clk);
         rst_n = 1;
-        for (integer n=0; n<10000 && !halted; n=n+1) @(negedge clk);
+        for (integer n=0; n<10000*CLK_X && !halted; n=n+1) @(negedge clk);
         if (!halted) $fatal(1,"MO5 hello-world program did not halt");
         cpu_enable = 0;
         for (integer i=0; i<12; i=i+1) begin

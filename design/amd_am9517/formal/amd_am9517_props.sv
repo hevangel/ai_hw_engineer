@@ -72,12 +72,27 @@
                     assert(base_address_q[watched_channel] == $past(base_address_q[watched_channel]));
                     assert(base_count_q[watched_channel] == $past(base_count_q[watched_channel]));
                 end
-                if ($past((cpu_read || cpu_write) && !reg_addr[3]))
+                if ($past((cpu_read_commit && !rd_addr_q[3]) ||
+                          (cpu_write_commit && !wr_addr_q[3])))
                     assert(byte_high_q == !$past(byte_high_q));
+                if ($past(cpu_write) && cpu_write && !$past(cpu_read_commit))
+                    assert(byte_high_q == $past(byte_high_q));
+                if ($past(!hardware_request[watched_channel]))
+                    assert(!demand_wait_edge_q[watched_channel]);
+                if (REV_A && $past(transfer_valid && !memory_q && finish &&
+                                   bus_channel == watched_channel &&
+                                   mode_q[watched_channel][2] &&
+                                   mode_q[watched_channel][5:4] == 2'b00 &&
+                                   hardware_request[watched_channel]) &&
+                    !$past(cpu_write_commit && wr_addr_q == 4'hb &&
+                           wr_data_q[1:0] == watched_channel))
+                    assert(demand_wait_edge_q[watched_channel]);
             end
+            if (REV_A && demand_wait_edge_q[watched_channel] &&
+                mode_q[watched_channel][5:4] == 2'b00 && !command_q[0])
+                assert(!eligible[watched_channel]);
             if (cpu_read && reg_addr == 8) begin
-                if (REV_A) assert(data_o[7:4] == eligible);
-                else assert(data_o[7:4] == hardware_request);
+                assert(data_o[7:4] == hardware_request);
             end
             if (command_q[2]) assert(!hrq);
             if (state_q == GRANT && !hlda) assert(cpu_select == !cs_n);
@@ -86,7 +101,8 @@
                     assert(channel_q == $past(selected));
                     assert(memory_q == $past(command_q[0] && selected == 0));
                 end
-                if ($past(cpu_write && reg_addr == 14)) assert(mask_q == $past(mask_q));
+                if ($past(cpu_write_commit && wr_addr_q == 4'he))
+                    assert(mask_q == $past(mask_q));
             end
 `ifdef FORMAL_COVER
             cover(transfer_valid && bus_channel == 0 && !memory_q);
@@ -100,6 +116,7 @@
             cover(transfer_valid && finish && mode_q[bus_channel][2]);
             cover(transfer_valid && memory_q && !destination_q);
             cover(transfer_valid && memory_q && destination_q);
+            if (REV_A) cover(demand_wait_edge_q != 4'b0000);
 `endif
         end
     end

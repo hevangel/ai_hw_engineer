@@ -1,0 +1,706 @@
+diff --git a/bochs/bochs.h b/bochs/bochs.h
+index 10ae25a..5996a7d 100644
+--- a/bochs/bochs.h
++++ b/bochs/bochs.h
+@@ -241,8 +241,12 @@ void print_statistics_tree(bx_param_c *node, int level = 0);
+ #  define BX_DBG_IAC_REPORT(vector, irq)                                        /* empty */
+ #  define BX_DBG_A20_REPORT(val)                                                /* empty */
+ #  define BX_DBG_IO_REPORT(port, size, op, val)                                 /* empty */
+-#  define BX_DBG_LIN_MEMORY_ACCESS(cpu, lin, phy, len, memtype, rw, data)       /* empty */
+-#  define BX_DBG_PHY_MEMORY_ACCESS(cpu,      phy, len, memtype, rw, attr, data) /* empty */
++// rtltrace: memory accesses (including RMW write-backs) go to the trace plugin
++void bx_rtltrace_access(unsigned cpu, Bit64u phy, unsigned len, unsigned rw, const Bit8u *data);
++#  define BX_DBG_LIN_MEMORY_ACCESS(cpu, lin, phy, len, memtype, rw, data) \
++        bx_rtltrace_access(cpu, (Bit64u)(phy), len, rw, (const Bit8u*)(data))
++#  define BX_DBG_PHY_MEMORY_ACCESS(cpu, phy, len, memtype, rw, attr, data) \
++        bx_rtltrace_access(cpu, (Bit64u)(phy), len, rw, (const Bit8u*)(data))
+ #endif  // #if BX_DEBUGGER
+ 
+ #include "logio.h"
+diff --git a/bochs/cpu/cpu.h b/bochs/cpu/cpu.h
+index 63f538f..4cb8bfd 100644
+--- a/bochs/cpu/cpu.h
++++ b/bochs/cpu/cpu.h
+@@ -469,12 +469,12 @@ BOCHSAPI extern BX_CPU_C   bx_cpu;
+ 
+ // notify internal debugger/instrumentation about memory access
+ #define BX_NOTIFY_LIN_MEMORY_ACCESS(laddr, paddr, size, memtype, rw, dataptr) {              \
+-  BX_INSTR_LIN_ACCESS(BX_CPU_ID, (laddr), (paddr), (size), (memtype), (rw));                 \
++  /* rtltrace: reported through BX_DBG_LIN_MEMORY_ACCESS */                 \
+   BX_DBG_LIN_MEMORY_ACCESS(BX_CPU_ID, (laddr), (paddr), (size), (memtype), (rw), (dataptr)); \
+ }
+ 
+ #define BX_NOTIFY_PHY_MEMORY_ACCESS(paddr, size, memtype, rw, why, dataptr) {              \
+-  BX_INSTR_PHY_ACCESS(BX_CPU_ID, (paddr), (size), (memtype), (rw));                        \
++  /* rtltrace: reported through BX_DBG_PHY_MEMORY_ACCESS */                        \
+   BX_DBG_PHY_MEMORY_ACCESS(BX_CPU_ID, (paddr), (size), (memtype), (rw), (why), (dataptr)); \
+ }
+ 
+diff --git a/bochs/instrument/rtltrace/Makefile b/bochs/instrument/rtltrace/Makefile
+new file mode 100644
+index 0000000..701e2ce
+--- /dev/null
++++ b/bochs/instrument/rtltrace/Makefile
+@@ -0,0 +1,73 @@
++# Copyright (C) 2001  The Bochs Project
++#
++# This library is free software; you can redistribute it and/or
++# modify it under the terms of the GNU Lesser General Public
++# License as published by the Free Software Foundation; either
++# version 2 of the License, or (at your option) any later version.
++#
++# This library is distributed in the hope that it will be useful,
++# but WITHOUT ANY WARRANTY; without even the implied warranty of
++# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++# Lesser General Public License for more details.
++#
++# You should have received a copy of the GNU Lesser General Public
++# License along with this library; if not, write to the Free Software
++# Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
++
++
++
++.SUFFIXES: .cc
++
++srcdir = .
++
++
++SHELL = /bin/bash
++
++
++
++CC = gcc
++CFLAGS = -g -O2 -D_FILE_OFFSET_BITS=64 -D_LARGE_FILES 
++CXX = g++
++CXXFLAGS = -g -O2 -D_FILE_OFFSET_BITS=64 -D_LARGE_FILES 
++CPPFLAGS =  -D_FILE_OFFSET_BITS=64 -D_LARGE_FILES
++
++LDFLAGS = 
++LIBS = 
++RANLIB = ranlib
++
++
++# ===========================================================
++# end of configurable options
++# ===========================================================
++
++
++BX_OBJS = \
++  instrument.o
++
++BX_INCLUDES =
++
++BX_INCDIRS = -I../.. -I$(srcdir)/../.. -I. -I$(srcdir)/.
++
++.cc.o:
++	$(CXX) -c $(BX_INCDIRS) $(CPPFLAGS) $(CXXFLAGS) $< -o $@
++
++
++.c.o:
++	$(CC) -c $(BX_INCDIRS) $(CPPFLAGS) $(CFLAGS) $< -o $@
++
++
++
++libinstrument.a: $(BX_OBJS)
++	rm -f  libinstrument.a
++	ar rv $@ $(BX_OBJS)
++	$(RANLIB) libinstrument.a
++
++$(BX_OBJS): $(BX_INCLUDES)
++
++
++clean:
++	rm -f  *.o
++	rm -f  *.a
++
++dist-clean: clean
++	rm -f  Makefile
+diff --git a/bochs/instrument/rtltrace/Makefile.in b/bochs/instrument/rtltrace/Makefile.in
+new file mode 100644
+index 0000000..6b1ca50
+--- /dev/null
++++ b/bochs/instrument/rtltrace/Makefile.in
+@@ -0,0 +1,73 @@
++# Copyright (C) 2001  The Bochs Project
++#
++# This library is free software; you can redistribute it and/or
++# modify it under the terms of the GNU Lesser General Public
++# License as published by the Free Software Foundation; either
++# version 2 of the License, or (at your option) any later version.
++#
++# This library is distributed in the hope that it will be useful,
++# but WITHOUT ANY WARRANTY; without even the implied warranty of
++# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++# Lesser General Public License for more details.
++#
++# You should have received a copy of the GNU Lesser General Public
++# License along with this library; if not, write to the Free Software
++# Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
++
++
++
++@SUFFIX_LINE@
++
++srcdir = @srcdir@
++VPATH = @srcdir@
++
++SHELL = @SHELL@
++
++@SET_MAKE@
++
++CC = @CC@
++CFLAGS = @CFLAGS@
++CXX = @CXX@
++CXXFLAGS = @CXXFLAGS@
++CPPFLAGS = @CPPFLAGS@
++
++LDFLAGS = @LDFLAGS@
++LIBS = @LIBS@
++RANLIB = @RANLIB@
++
++
++# ===========================================================
++# end of configurable options
++# ===========================================================
++
++
++BX_OBJS = \
++  instrument.o
++
++BX_INCLUDES =
++
++BX_INCDIRS = -I../.. -I$(srcdir)/../.. -I. -I$(srcdir)/.
++
++.@CPP_SUFFIX@.o:
++	$(CXX) -c $(BX_INCDIRS) $(CPPFLAGS) $(CXXFLAGS) @CXXFP@$< @OFP@$@
++
++
++.c.o:
++	$(CC) -c $(BX_INCDIRS) $(CPPFLAGS) $(CFLAGS) @CFP@$< @OFP@$@
++
++
++
++libinstrument.a: $(BX_OBJS)
++	@RMCOMMAND@ libinstrument.a
++	@MAKELIB@ $(BX_OBJS)
++	$(RANLIB) libinstrument.a
++
++$(BX_OBJS): $(BX_INCLUDES)
++
++
++clean:
++	@RMCOMMAND@ *.o
++	@RMCOMMAND@ *.a
++
++dist-clean: clean
++	@RMCOMMAND@ Makefile
+diff --git a/bochs/instrument/rtltrace/instrument.cc b/bochs/instrument/rtltrace/instrument.cc
+new file mode 100644
+index 0000000..b88ad38
+--- /dev/null
++++ b/bochs/instrument/rtltrace/instrument.cc
+@@ -0,0 +1,301 @@
++// rtltrace: Bochs instrumentation that streams a per-instruction
++// architectural trace for lockstep comparison with an RTL CPU model.
++//
++// Output: binary records (little endian) to the file named by $RTLTRACE
++// (a leading '|' opens a pipe to a command). Records:
++//   'S' u64 mask, u32 value per set bit     state before an instruction
++//   'M' u32 phys, u8 len, bytes             memory sync (apply before step)
++//   'W' u32 phys, u8 len, bytes             CPU memory write
++//   'R' u32 phys, u8 len                    CPU memory read (informational)
++//   'I' u16 port, u8 len, u32 value         IN
++//   'O' u16 port, u8 len, u32 value         OUT
++//   'H' u8 vector                           external interrupt taken
++//   'X' u8 vector, u16 error                exception raised
++//   'N' u8 vector                           interrupt delivery (any kind)
++//   'A' u8 enabled                          A20 gate state (board)
++//   'P' u32 phys                            zero 4 KB page (image dump)
++//   'Z'                                     reset
++//   'E'                                     end of trace
++// The plugin keeps a shadow of the memory image the consumer holds
++// (initial image + syncs + writes). Instruction bytes and read data that
++// differ from the shadow are sent as 'M' records, so DMA, ROM shadowing
++// and memory-mapped devices stay consistent without a full memory dump.
++//
++// Environment:
++//   RTLTRACE        output path or |command
++//   RTLTRACE_SKIP   instructions to run before tracing (state + memory image
++//                   are dumped at the start point)
++//   RTLTRACE_COUNT  instructions to trace, then exit
++//   RTLTRACE_E9     if set, copy port E9h output to stderr
++
++#include "bochs.h"
++#include "cpu/cpu.h"
++#include "memory/memory-bochs.h"
++#include "pc_system.h"
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <vector>
++
++#if BX_INSTRUMENTATION
++
++static FILE *out = NULL;
++static bool is_pipe = false;
++static Bit64u skip = 0, count = 0, icount = 0, traced = 0;
++static bool active = false;
++static bool started = false;
++static Bit32u prev[64];
++static bool prev_valid = false;
++static const Bit32u MEMSZ = 64u << 20;    // shadow covers the low 64 MB
++static Bit8u *shadow = NULL;
++static Bit8u *known = NULL;               // byte-valid bitmap of the shadow (1 bit/byte)
++static bool e9 = false;
++
++static inline void put8(Bit8u v) { fputc(v, out); }
++static inline void put16(Bit16u v) { fwrite(&v, 2, 1, out); }
++static inline void put32(Bit32u v) { fwrite(&v, 4, 1, out); }
++static inline void put64(Bit64u v) { fwrite(&v, 8, 1, out); }
++
++static inline bool is_known(Bit32u a) { return (known[a >> 3] >> (a & 7)) & 1; }
++static inline void set_known(Bit32u a) { known[a >> 3] |= (Bit8u)(1 << (a & 7)); }
++
++static void emit_mem(char tag, Bit32u phys, unsigned len, const Bit8u *d)
++{
++  put8(tag); put32(phys); put8((Bit8u)len); fwrite(d, 1, len, out);
++}
++
++// Record bytes the consumer must hold before the step; only bytes that
++// differ from (or are absent in) the shadow are sent.
++static void sync_bytes(Bit32u phys, unsigned len, const Bit8u *d)
++{
++  unsigned i = 0;
++  while (i < len) {
++    Bit32u a = phys + i;
++    if (a >= MEMSZ) { i++; continue; }
++    if (is_known(a) && shadow[a] == d[i]) { i++; continue; }
++    unsigned j = i;
++    while (j < len && (phys + j) < MEMSZ && !(is_known(phys + j) && shadow[phys + j] == d[j])) {
++      shadow[phys + j] = d[j]; set_known(phys + j); j++;
++    }
++    emit_mem('M', phys + i, j - i, d + i);
++    i = j;
++  }
++}
++
++static Bit32u attr_of(const bx_descriptor_t &c)
++{
++  Bit32u a = (c.type & 0xF) | (c.segment ? 0x10 : 0) | ((Bit32u)(c.dpl & 3) << 5) | (c.p ? 0x80 : 0);
++  if (c.segment || c.type == 1 || c.type == 3 || c.type == 9 || c.type == 11) {
++    if (c.u.segment.d_b) a |= 0x4000;
++    if (c.u.segment.g) a |= 0x8000;
++    if (c.u.segment.avl) a |= 0x1000;
++  }
++  if (c.valid) a |= 0x10000;
++  return a;
++}
++
++static void snapshot(Bit32u *v)
++{
++  BX_CPU_C *c = BX_CPU(0);
++  for (int r = 0; r < 8; r++) v[r] = c->gen_reg[r].dword.erx;
++  v[8] = c->get_eip();
++  v[9] = c->read_eflags();
++  for (int s = 0; s < 6; s++) {
++    v[10 + s] = c->sregs[s].selector.value;
++    v[16 + s] = (Bit32u)c->sregs[s].cache.u.segment.base;
++    v[22 + s] = c->sregs[s].cache.u.segment.limit_scaled;
++    v[28 + s] = attr_of(c->sregs[s].cache);
++  }
++  v[34] = c->cr0.get32();
++  v[35] = (Bit32u)c->cr2;
++  v[36] = (Bit32u)c->cr3;
++  v[37] = (Bit32u)c->gdtr.base; v[38] = c->gdtr.limit;
++  v[39] = (Bit32u)c->idtr.base; v[40] = c->idtr.limit;
++  v[41] = c->ldtr.selector.value; v[42] = (Bit32u)c->ldtr.cache.u.segment.base;
++  v[43] = c->ldtr.cache.u.segment.limit_scaled;
++  v[44] = c->tr.selector.value; v[45] = (Bit32u)c->tr.cache.u.segment.base;
++  v[46] = c->tr.cache.u.segment.limit_scaled; v[47] = attr_of(c->tr.cache);
++  v[48] = c->dr6.get32(); v[49] = c->dr7.get32();
++  for (int d = 0; d < 4; d++) v[50 + d] = (Bit32u)c->dr[d];
++  v[54] = (Bit32u)c->get_icount();
++  v[55] = c->interrupts_inhibited(BX_INHIBIT_INTERRUPTS) ? 1 : 0;
++}
++
++static const int NFIELDS = 56;
++
++static void emit_state(bool full)
++{
++  Bit32u v[64];
++  snapshot(v);
++  Bit64u mask = 0;
++  for (int f = 0; f < NFIELDS; f++)
++    if (full || !prev_valid || v[f] != prev[f] || f == 54) mask |= (Bit64u)1 << f;
++  put8('S'); put64(mask);
++  for (int f = 0; f < NFIELDS; f++) if (mask & ((Bit64u)1 << f)) put32(v[f]);
++  memcpy(prev, v, sizeof(prev));
++  prev_valid = true;
++}
++
++static void dump_memory()
++{
++  // Full RAM/ROM image at the start point: every non-zero 4 KB page of
++  // the first MEMSZ bytes as seen through the memory handlers.
++  Bit8u page[4096];
++  Bit32u limit = (Bit32u)BX_MEM(0)->get_memory_len();
++  if (limit > MEMSZ) limit = MEMSZ;
++  for (Bit32u a = 0; a < 0x100000 || a < limit; a += 4096) {
++    if (!BX_MEM(0)->dbg_fetch_mem(BX_CPU(0), a, 4096, page)) continue;
++    bool nz = false;
++    for (int k = 0; k < 4096; k++) if (page[k]) { nz = true; break; }
++    for (int k = 0; k < 4096; k++) { shadow[a + k] = page[k]; set_known(a + k); }
++    if (!nz) { put8('P'); put32(a); continue; }       // zero page
++    for (int k = 0; k < 4096; k += 128) emit_mem('M', a + k, 128, page + k);
++  }
++}
++
++void bx_instr_init_env(void)
++{
++  const char *p = getenv("RTLTRACE");
++  if (!p) return;
++  if (p[0] == '|') { out = popen(p + 1, "w"); is_pipe = true; }
++  else out = fopen(p, "wb");
++  if (!out) { fprintf(stderr, "rtltrace: cannot open %s\n", p); exit(1); }
++  setvbuf(out, NULL, _IOFBF, 1 << 20);
++  if (getenv("RTLTRACE_SKIP")) skip = strtoull(getenv("RTLTRACE_SKIP"), NULL, 0);
++  if (getenv("RTLTRACE_COUNT")) count = strtoull(getenv("RTLTRACE_COUNT"), NULL, 0);
++  e9 = getenv("RTLTRACE_E9") != NULL;
++  shadow = (Bit8u *)calloc(MEMSZ, 1);
++  known = (Bit8u *)calloc(MEMSZ / 8, 1);
++}
++
++static void finish()
++{
++  if (!out) return;
++  put8('E');
++  fflush(out);
++  if (is_pipe) pclose(out); else fclose(out);
++  out = NULL;
++}
++
++void bx_instr_exit_env(void) { finish(); }
++void bx_instr_initialize(unsigned cpu) {}
++void bx_instr_exit(unsigned cpu) {}
++void bx_instr_reset(unsigned cpu, unsigned type)
++{
++  if (out && active) put8('Z');
++  prev_valid = false;
++}
++void bx_instr_hlt(unsigned cpu) {}
++void bx_instr_mwait(unsigned cpu, bx_phy_address addr, unsigned len, Bit32u flags) {}
++void bx_instr_debug_promt() {}
++void bx_instr_debug_cmd(const char *cmd) {}
++void bx_instr_cnear_branch_taken(unsigned cpu, bx_address branch_eip, bx_address new_eip) {}
++void bx_instr_cnear_branch_not_taken(unsigned cpu, bx_address branch_eip) {}
++void bx_instr_ucnear_branch(unsigned cpu, unsigned what, bx_address branch_eip, bx_address new_eip) {}
++void bx_instr_far_branch(unsigned cpu, unsigned what, Bit16u prev_cs, bx_address prev_eip, Bit16u new_cs, bx_address new_eip) {}
++void bx_instr_opcode(unsigned cpu, bxInstruction_c *i, const Bit8u *opcode, unsigned len, bool is32, bool is64) {}
++
++void bx_instr_interrupt(unsigned cpu, unsigned vector)
++{
++  if (out && active) { put8('N'); put8((Bit8u)vector); }
++}
++void bx_instr_exception(unsigned cpu, unsigned vector, unsigned error_code)
++{
++  if (out && active) { put8('X'); put8((Bit8u)vector); put16((Bit16u)error_code); }
++}
++void bx_instr_hwinterrupt(unsigned cpu, unsigned vector, Bit16u cs, bx_address eip)
++{
++  if (out && active) { put8('H'); put8((Bit8u)vector); }
++}
++
++void bx_instr_tlb_cntrl(unsigned cpu, unsigned what, bx_phy_address new_cr3) {}
++void bx_instr_clflush(unsigned cpu, bx_address laddr, bx_phy_address paddr) {}
++void bx_instr_cache_cntrl(unsigned cpu, unsigned what) {}
++void bx_instr_prefetch_hint(unsigned cpu, unsigned what, unsigned seg, bx_address offset) {}
++
++void bx_instr_before_execution(unsigned cpu, bxInstruction_c *i)
++{
++  if (!out) return;
++  if (!active) {
++    if (icount++ < skip) return;
++    active = true;
++    started = true;
++    emit_state(true);
++    dump_memory();
++  } else {
++    emit_state(false);
++  }
++  {
++    static int last_a20 = -1;
++    int a20 = bx_pc_system.get_enable_a20() ? 1 : 0;
++    if (a20 != last_a20) { put8('A'); put8((Bit8u)a20); last_a20 = a20; }
++  }
++  // Instruction bytes as fetched through the current translation.
++  BX_CPU_C *c = BX_CPU(0);
++  Bit32u lin = (Bit32u)(c->sregs[BX_SEG_REG_CS].cache.u.segment.base + c->get_eip());
++  unsigned len = i->ilen();
++  for (unsigned k = 0; k < len; k++) {
++    bx_phy_address phy;
++    Bit8u b;
++    if (!c->dbg_xlate_linear2phy((Bit32u)(lin + k), &phy)) break;
++    if (!BX_MEM(0)->dbg_fetch_mem(c, phy, 1, &b)) break;
++    sync_bytes((Bit32u)phy, 1, &b);
++  }
++  if (count && ++traced >= count) {
++    finish();
++    exit(0);
++  }
++}
++
++void bx_instr_after_execution(unsigned cpu, bxInstruction_c *i) {}
++void bx_instr_repeat_iteration(unsigned cpu, bxInstruction_c *i) {}
++
++void bx_instr_inp(Bit16u addr, unsigned len) {}
++void bx_instr_inp2(Bit16u addr, unsigned len, unsigned val)
++{
++  if (out && active) { put8('I'); put16(addr); put8((Bit8u)len); put32(val); }
++}
++void bx_instr_outp(Bit16u addr, unsigned len, unsigned val)
++{
++  static const char *sd = "Shutdown";
++  static int sdpos = 0;
++  if (e9 && addr == 0xE9) { fputc((int)(val & 0xFF), stderr); fflush(stderr); }
++  if (out && active) { put8('O'); put16(addr); put8((Bit8u)len); put32(val); }
++  if (addr == 0x8900) {
++    sdpos = ((char)val == sd[sdpos]) ? sdpos + 1 : ((char)val == 'S' ? 1 : 0);
++    if (sdpos == 8 && getenv("RTLTRACE_SCREEN")) {
++      Bit8u t[4000];
++      if (BX_MEM(0)->dbg_fetch_mem(BX_CPU(0), 0xB8000, 4000, t))
++        for (int r = 0; r < 25; r++) {
++          int e = 79; while (e >= 0 && (t[(r*80+e)*2] == ' ' || t[(r*80+e)*2] == 0)) e--;
++          for (int k = 0; k <= e; k++) fputc(t[(r*80+k)*2] >= 32 && t[(r*80+k)*2] < 127 ? t[(r*80+k)*2] : '.', stderr);
++          fputc('\n', stderr);
++        }
++    }
++    if (sdpos == 8) { fprintf(stderr, "rtltrace: shutdown port, %llu instructions traced, %llu executed\n", (unsigned long long)traced, (unsigned long long)BX_CPU(0)->get_icount()); finish(); exit(0); }
++  }
++}
++
++void bx_instr_lin_access(unsigned cpu, bx_address lin, bx_address phy, unsigned len, unsigned memtype, unsigned rw, const Bit8u *data) {}
++void bx_instr_phy_access(unsigned cpu, bx_address phy, unsigned len, unsigned memtype, unsigned rw, const Bit8u *data) {}
++
++void bx_rtltrace_access(unsigned cpu, Bit64u phy, unsigned len, unsigned rw, const Bit8u *data)
++{
++  if (!out || !active || !data) return;
++  Bit32u p = (Bit32u)phy;
++  if (rw == BX_WRITE) {
++    emit_mem('W', p, len, data);
++    for (unsigned k = 0; k < len; k++)
++      if (p + k < MEMSZ) { shadow[p + k] = data[k]; set_known(p + k); }
++  } else {
++    sync_bytes(p, len, data);
++    put8('R'); put32(p); put8((Bit8u)len);
++  }
++}
++
++void bx_instr_wrmsr(unsigned cpu, unsigned addr, Bit64u value) {}
++void bx_instr_vmexit(unsigned cpu, Bit32u reason, Bit64u qualification) {}
++
++#else
++void bx_rtltrace_access(unsigned cpu, Bit64u phy, unsigned len, unsigned rw, const Bit8u *data) {}
++#endif
+diff --git a/bochs/instrument/rtltrace/instrument.h b/bochs/instrument/rtltrace/instrument.h
+new file mode 100644
+index 0000000..09f4c4a
+--- /dev/null
++++ b/bochs/instrument/rtltrace/instrument.h
+@@ -0,0 +1,197 @@
++/////////////////////////////////////////////////////////////////////////
++// $Id$
++/////////////////////////////////////////////////////////////////////////
++//
++//   Copyright (c) 2006-2015 Stanislav Shwartsman
++//          Written by Stanislav Shwartsman [sshwarts at sourceforge net]
++//
++//  This library is free software; you can redistribute it and/or
++//  modify it under the terms of the GNU Lesser General Public
++//  License as published by the Free Software Foundation; either
++//  version 2 of the License, or (at your option) any later version.
++//
++//  This library is distributed in the hope that it will be useful,
++//  but WITHOUT ANY WARRANTY; without even the implied warranty of
++//  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++//  Lesser General Public License for more details.
++//
++//  You should have received a copy of the GNU Lesser General Public
++//  License along with this library; if not, write to the Free Software
++//  Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
++
++#if BX_INSTRUMENTATION
++
++class bxInstruction_c;
++
++// define if you want to store instruction opcode bytes in bxInstruction_c
++//#define BX_INSTR_STORE_OPCODE_BYTES
++
++void bx_instr_init_env(void);
++void bx_instr_exit_env(void);
++
++// called from the CPU core
++
++void bx_instr_initialize(unsigned cpu);
++void bx_instr_exit(unsigned cpu);
++void bx_instr_reset(unsigned cpu, unsigned type);
++void bx_instr_hlt(unsigned cpu);
++void bx_instr_mwait(unsigned cpu, bx_phy_address addr, unsigned len, Bit32u flags);
++
++void bx_instr_debug_promt();
++void bx_instr_debug_cmd(const char *cmd);
++
++void bx_instr_cnear_branch_taken(unsigned cpu, bx_address branch_eip, bx_address new_eip);
++void bx_instr_cnear_branch_not_taken(unsigned cpu, bx_address branch_eip);
++void bx_instr_ucnear_branch(unsigned cpu, unsigned what, bx_address branch_eip, bx_address new_eip);
++void bx_instr_far_branch(unsigned cpu, unsigned what, Bit16u prev_cs, bx_address prev_eip, Bit16u new_cs, bx_address new_eip);
++
++void bx_instr_opcode(unsigned cpu, bxInstruction_c *i, const Bit8u *opcode, unsigned len, bool is32, bool is64);
++
++void bx_instr_interrupt(unsigned cpu, unsigned vector);
++void bx_instr_exception(unsigned cpu, unsigned vector, unsigned error_code);
++void bx_instr_hwinterrupt(unsigned cpu, unsigned vector, Bit16u cs, bx_address eip);
++
++void bx_instr_tlb_cntrl(unsigned cpu, unsigned what, bx_phy_address new_cr3);
++void bx_instr_cache_cntrl(unsigned cpu, unsigned what);
++void bx_instr_prefetch_hint(unsigned cpu, unsigned what, unsigned seg, bx_address offset);
++void bx_instr_clflush(unsigned cpu, bx_address laddr, bx_phy_address paddr);
++
++void bx_instr_before_execution(unsigned cpu, bxInstruction_c *i);
++void bx_instr_after_execution(unsigned cpu, bxInstruction_c *i);
++void bx_instr_repeat_iteration(unsigned cpu, bxInstruction_c *i);
++
++void bx_instr_inp(Bit16u addr, unsigned len);
++void bx_instr_inp2(Bit16u addr, unsigned len, unsigned val);
++void bx_instr_outp(Bit16u addr, unsigned len, unsigned val);
++
++void bx_instr_lin_access(unsigned cpu, bx_address lin, bx_address phy, unsigned len, unsigned memtype, unsigned rw, const Bit8u *data);
++void bx_instr_phy_access(unsigned cpu, bx_address phy, unsigned len, unsigned memtype, unsigned rw, const Bit8u *data);
++
++void bx_instr_wrmsr(unsigned cpu, unsigned addr, Bit64u value);
++
++void bx_instr_vmexit(unsigned cpu, Bit32u reason, Bit64u qualification);
++
++/* initialization/deinitialization of instrumentalization*/
++#define BX_INSTR_INIT_ENV() bx_instr_init_env()
++#define BX_INSTR_EXIT_ENV() bx_instr_exit_env()
++
++/* simulation init, shutdown, reset */
++#define BX_INSTR_INITIALIZE(cpu_id)      bx_instr_initialize(cpu_id)
++#define BX_INSTR_EXIT(cpu_id)            bx_instr_exit(cpu_id)
++#define BX_INSTR_RESET(cpu_id, type)     bx_instr_reset(cpu_id, type)
++#define BX_INSTR_HLT(cpu_id)             bx_instr_hlt(cpu_id)
++
++#define BX_INSTR_MWAIT(cpu_id, addr, len, flags) \
++                       bx_instr_mwait(cpu_id, addr, len, flags)
++
++/* called from command line debugger */
++#define BX_INSTR_DEBUG_PROMPT()          bx_instr_debug_promt()
++#define BX_INSTR_DEBUG_CMD(cmd)          bx_instr_debug_cmd(cmd)
++
++/* branch resolution */
++#define BX_INSTR_CNEAR_BRANCH_TAKEN(cpu_id, branch_eip, new_eip) bx_instr_cnear_branch_taken(cpu_id, branch_eip, new_eip)
++#define BX_INSTR_CNEAR_BRANCH_NOT_TAKEN(cpu_id, branch_eip) bx_instr_cnear_branch_not_taken(cpu_id, branch_eip)
++#define BX_INSTR_UCNEAR_BRANCH(cpu_id, what, branch_eip, new_eip) bx_instr_ucnear_branch(cpu_id, what, branch_eip, new_eip)
++#define BX_INSTR_FAR_BRANCH(cpu_id, what, prev_cs, prev_eip, new_cs, new_eip) \
++                       bx_instr_far_branch(cpu_id, what, prev_cs, prev_eip, new_cs, new_eip)
++
++/* decoding completed */
++#define BX_INSTR_OPCODE(cpu_id, i, opcode, len, is32, is64) \
++                       bx_instr_opcode(cpu_id, i, opcode, len, is32, is64)
++
++/* exceptional case and interrupt */
++#define BX_INSTR_EXCEPTION(cpu_id, vector, error_code) \
++                bx_instr_exception(cpu_id, vector, error_code)
++
++#define BX_INSTR_INTERRUPT(cpu_id, vector) bx_instr_interrupt(cpu_id, vector)
++#define BX_INSTR_HWINTERRUPT(cpu_id, vector, cs, eip) bx_instr_hwinterrupt(cpu_id, vector, cs, eip)
++
++/* TLB/CACHE control instruction executed */
++#define BX_INSTR_CLFLUSH(cpu_id, laddr, paddr)    bx_instr_clflush(cpu_id, laddr, paddr)
++#define BX_INSTR_CACHE_CNTRL(cpu_id, what)        bx_instr_cache_cntrl(cpu_id, what)
++#define BX_INSTR_TLB_CNTRL(cpu_id, what, new_cr3) bx_instr_tlb_cntrl(cpu_id, what, new_cr3)
++#define BX_INSTR_PREFETCH_HINT(cpu_id, what, seg, offset) \
++                       bx_instr_prefetch_hint(cpu_id, what, seg, offset)
++
++/* execution */
++#define BX_INSTR_BEFORE_EXECUTION(cpu_id, i)  bx_instr_before_execution(cpu_id, i)
++#define BX_INSTR_AFTER_EXECUTION(cpu_id, i)   bx_instr_after_execution(cpu_id, i)
++#define BX_INSTR_REPEAT_ITERATION(cpu_id, i)  bx_instr_repeat_iteration(cpu_id, i)
++
++/* linear memory access */
++#define BX_INSTR_LIN_ACCESS(cpu_id, lin, phy, len, memtype, rw, data)  bx_instr_lin_access(cpu_id, lin, phy, len, memtype, rw, (const Bit8u*)(data))
++
++/* physical memory access */
++#define BX_INSTR_PHY_ACCESS(cpu_id, phy, len, memtype, rw, data)  bx_instr_phy_access(cpu_id, phy, len, memtype, rw, (const Bit8u*)(data))
++
++/* feedback from device units */
++#define BX_INSTR_INP(addr, len)               bx_instr_inp(addr, len)
++#define BX_INSTR_INP2(addr, len, val)         bx_instr_inp2(addr, len, val)
++#define BX_INSTR_OUTP(addr, len, val)         bx_instr_outp(addr, len, val)
++
++/* wrmsr callback */
++#define BX_INSTR_WRMSR(cpu_id, addr, value)   bx_instr_wrmsr(cpu_id, addr, value)
++
++/* vmexit callback */
++#define BX_INSTR_VMEXIT(cpu_id, reason, qualification) bx_instr_vmexit(cpu_id, reason, qualification)
++
++#else
++
++/* initialization/deinitialization of instrumentalization */
++#define BX_INSTR_INIT_ENV()
++#define BX_INSTR_EXIT_ENV()
++
++/* simulation init, shutdown, reset */
++#define BX_INSTR_INITIALIZE(cpu_id)
++#define BX_INSTR_EXIT(cpu_id)
++#define BX_INSTR_RESET(cpu_id, type)
++#define BX_INSTR_HLT(cpu_id)
++#define BX_INSTR_MWAIT(cpu_id, addr, len, flags)
++
++/* called from command line debugger */
++#define BX_INSTR_DEBUG_PROMPT()
++#define BX_INSTR_DEBUG_CMD(cmd)
++
++/* branch resolution */
++#define BX_INSTR_CNEAR_BRANCH_TAKEN(cpu_id, branch_eip, new_eip)
++#define BX_INSTR_CNEAR_BRANCH_NOT_TAKEN(cpu_id, branch_eip)
++#define BX_INSTR_UCNEAR_BRANCH(cpu_id, what, branch_eip, new_eip)
++#define BX_INSTR_FAR_BRANCH(cpu_id, what, prev_cs, prev_eip, new_cs, new_eip)
++
++/* decoding completed */
++#define BX_INSTR_OPCODE(cpu_id, i, opcode, len, is32, is64)
++
++/* exceptional case and interrupt */
++#define BX_INSTR_EXCEPTION(cpu_id, vector, error_code)
++#define BX_INSTR_INTERRUPT(cpu_id, vector)
++#define BX_INSTR_HWINTERRUPT(cpu_id, vector, cs, eip)
++
++/* TLB/CACHE control instruction executed */
++#define BX_INSTR_CLFLUSH(cpu_id, laddr, paddr)
++#define BX_INSTR_CACHE_CNTRL(cpu_id, what)
++#define BX_INSTR_TLB_CNTRL(cpu_id, what, new_cr3)
++#define BX_INSTR_PREFETCH_HINT(cpu_id, what, seg, offset)
++
++/* execution */
++#define BX_INSTR_BEFORE_EXECUTION(cpu_id, i)
++#define BX_INSTR_AFTER_EXECUTION(cpu_id, i)
++#define BX_INSTR_REPEAT_ITERATION(cpu_id, i)
++
++/* linear memory access */
++#define BX_INSTR_LIN_ACCESS(cpu_id, lin, phy, len, memtype, rw, data)
++
++/* physical memory access */
++#define BX_INSTR_PHY_ACCESS(cpu_id, phy, len, memtype, rw, data)
++
++/* feedback from device units */
++#define BX_INSTR_INP(addr, len)
++#define BX_INSTR_INP2(addr, len, val)
++#define BX_INSTR_OUTP(addr, len, val)
++
++/* wrmsr callback */
++#define BX_INSTR_WRMSR(cpu_id, addr, value)
++
++/* vmexit callback */
++#define BX_INSTR_VMEXIT(cpu_id, reason, qualification)
++
++#endif

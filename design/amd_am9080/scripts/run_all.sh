@@ -10,7 +10,10 @@ verilator --lint-only -Wall --top-module amd_am9080 \
 sh "$SCRIPT_DIR/run_formal.sh"
 sh "$SCRIPT_DIR/run_alu.sh"
 sh "$SCRIPT_DIR/run_units.sh"
+sh "$SCRIPT_DIR/run_bus.sh"
+sh "$SCRIPT_DIR/run_negative.sh"
 sh "$SCRIPT_DIR/run_software.sh"
 sh "$SCRIPT_DIR/run_sim.sh"
 sh "$SCRIPT_DIR/run_synth.sh"
+if [ "${AM9080_LONG:-0}" = 1 ]; then sh "$SCRIPT_DIR/run_exerciser.sh"; fi
 echo '=== Am9080A complete verification PASSED ==='

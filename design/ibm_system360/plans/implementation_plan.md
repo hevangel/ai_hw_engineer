@@ -65,11 +65,21 @@ Deliverables and their evidence:
    This removes deviations 1-5 in `spec/spec.md`.
 2. **Storage timing** (#384 follow-up): registered read, storage access cycles,
    and the fetch buffer; then instruction timing can be compared with A22-6825.
-3. **Remaining instruction groups**: halfword, shift, multiply/divide, decimal,
-   SS moves and compares, `EXECUTE`, `TR`/`TRT`/`ED`.
-4. **Protection and DAT** (#385, #398): storage keys, protection exceptions, and
-   the Model 67 address translation.
-5. **Channels and IPL** (#386), then peripherals (#404-#408), then Model 30 (#393).
+3. **Remaining instruction groups**: **100% complete** for all 140 instructions
+   of A22-6821-7 — fixed-point, branching/linkage, logical/character/SS/immediate/
+   shift, `EXECUTE`, `TR`/`TRT`, decimal, `ED`/`EDMK`, `SSK`/`ISK`, all 44
+   hexadecimal floating-point instructions (M12), and all 4 channel I/O
+   instructions (`SIO`/`TIO`/`HIO`/`TCH`, M13).
+4. **DAT** (#398): the Model 67 address translation; storage keys,
+   `SSK`/`ISK`, and both operand and instruction-fetch protection are complete
+   (M8, M11).
+5. **Channels, IPL, and Peripherals** (#386, #404–#408): channel subsystem,
+   CAW/CCW/CSW engine (including `Read Backward`), I/O interruptions
+   (`0x38`/`0x78`), standalone Disk/Tape IPL, pluggable device adapter bus,
+   `ibm_s360_dev_mux`, and all five peripheral RTL controllers (`1052` console,
+   `2540` card reader/punch, `1403` line printer, `2311` CKD disk / 2841 CU,
+   and `2400` AWS magnetic tape / 2803 CU) are complete (M13–M15). Next:
+   System/360 Model 30 system integration (#393).
 
 ## Risks
 

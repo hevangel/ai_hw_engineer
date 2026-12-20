@@ -1,0 +1,43 @@
+[tasks]
+bmc
+prove
+cover
+
+[options]
+bmc: mode bmc
+prove: mode prove
+cover: mode cover
+bmc: depth 8
+prove: depth 2
+cover: depth 14
+
+[engines]
+bmc: smtbmc yices
+prove: smtbmc yices
+cover: smtbmc yices
+
+[script]
+read -formal -sv -I . amd_am29000_pkg.sv
+read -formal -sv -I . amd_am29000_alu.sv
+read -formal -sv -I . amd_am29000_mmu.sv
+read -formal -sv -I . amd_am29000_btc.sv
+read -formal -sv -I . amd_am29000.sv
+read -formal -sv -I . amd_am29030_icache.sv
+read -formal -sv -I . amd_am29030_jtag.sv
+read -formal -sv -I . amd_am29040_dcache.sv
+read -formal -sv -I . amd_am29040.sv
+prep -top amd_am29040
+setundef -zero
+
+[files]
+../../am29000/src/amd_am29000_pkg.sv
+../../am29000/src/amd_am29000_alu.sv
+../../am29000/src/amd_am29000_mmu.sv
+../../am29000/src/amd_am29000_btc.sv
+../../am29000/src/amd_am29000.sv
+../../am29000/formal/amd_am29000_props.sv
+../../am29030/src/amd_am29030_icache.sv
+../../am29030/src/amd_am29030_jtag.sv
+../src/amd_am29040_dcache.sv
+../src/amd_am29040.sv
+amd_am29040_props.sv

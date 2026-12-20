@@ -19,14 +19,16 @@ Am9517A Multimode DMA Controller section. The A-revision is qualified
 independently with separate tests/results; original Am9517 regressions remain
 the evidence for `REV_A=0`.
 
-**Verified functional reconstruction (original Am9517, REV_A=0).** The complete lint, formal, native/UVM,
-original-firmware, actual cascade, coverage and synthesis flow passes for the
-original selection. Original AMD semantics were audited against manufacturer
-documentation before adapting the project-owned Intel 8237A starting point.
-The independent module implements the original AMD differences and retains
-explicit timing/silicon assumptions. Am9517A-specific directed tests are added
-(`tb/tb_top_a.sv`) for documented revision behavior; full A-revision flow
-results must be recorded separately when run in the toolchain environment.
+**Verified functional reconstruction (Am9517 `REV_A=0` and Am9517A `REV_A=1`).**
+The complete lint, formal (BMC, unbounded PDR, cover for both `REV_A=0` and
+`REV_A=1`), native simulation (shared `tb_top` for both revisions plus directed
+`tb_top_a` for `REV_A=1`), UVM, original-firmware, actual cascade, code coverage
+and Yosys synthesis (both revisions) flow passes. Original AMD semantics were
+audited against manufacturer documentation before adapting the project-owned
+Intel 8237A starting point. The independent module implements the documented
+AMD and Am9517A differences (including DS80 7-138 demand+autoinitialize
+active-going DREQ edge restart under `REV_A=1` and trailing-edge CPU strobe
+commits) and retains explicit timing/silicon assumptions (A1–A8).
 
 - [Specification and assumptions](spec/spec.md)
 - [Implementation plan](plans/implementation_plan.md)

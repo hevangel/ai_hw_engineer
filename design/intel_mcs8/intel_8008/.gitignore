@@ -2,3 +2,13 @@ build/
 formal/intel_8008_prove/
 formal/intel_8008_cover/
 formal/intel_8008/
+formal/intel_8008_native/
+formal/intel_8008_native_prove/
+formal/intel_8008_native_cover/
+formal/intel_8008_native_bmc/
+formal/intel_8008_bmc/
+formal/intel_8008_prove_alu/
+formal/intel_8008_alu*/
+formal/intel_8008_a?s?/
+formal/intel_8008_g3c*/
+formal/intel_8008_prove_g*/

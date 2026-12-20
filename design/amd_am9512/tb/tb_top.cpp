@@ -3,7 +3,6 @@
 // derived from the 1980 AMD Am9500 guide.  This testbench only drives the bus
 // and compares the external stack, status and handshake outputs.
 #include <cstdint>
-#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -45,48 +44,60 @@ static void reset_chip() {
         tick();
 }
 
-static bool write_cycle(uint8_t value, bool command, int *pause_low_cycles = nullptr) {
-    top->cs_n_i = 0;
-    top->rd_n_i = 1;
-    top->wr_n_i = 1;
-    top->cd_i = command ? 1 : 0;
-    top->data_i = value;
-    tick();
-    int low = 0;
-    while (!top->pause_n_o && low < 100) {
-        tick();
-        ++low;
+static void require(bool condition, const char *message) {
+    if (!condition) {
+        std::cerr << "FAIL at clock " << tick_count << " " << message << "\n";
+        std::exit(1);
     }
-    if (pause_low_cycles)
-        *pause_low_cycles = low;
-    top->wr_n_i = 0;
-    int wait = 0;
-    while (!top->pause_n_o && wait < 100) {
-        tick();
-        ++wait;
-    }
-    top->wr_n_i = 1;
-    top->cs_n_i = 1;
-    return top->pause_n_o;
 }
 
-static uint8_t read_cycle(bool status) {
+static void select_chip(bool command_or_status) {
     top->cs_n_i = 0;
     top->rd_n_i = 1;
     top->wr_n_i = 1;
-    top->cd_i = status ? 1 : 0;
+    top->cd_i = command_or_status;
     tick();
-    top->rd_n_i = 0;
-    uint8_t value = 0;
-    int wait = 0;
-    while (!top->pause_n_o && wait < 100) {
+    require(!top->pause_n_o, "PAUSE must fall with CS before the strobe");
+}
+
+static int wait_ack() {
+    top->eval();
+    require(!top->pause_n_o, "PAUSE must stay low before the sampling edge");
+    for (int clocks = 1; clocks <= 160; ++clocks) {
         tick();
-        ++wait;
+        if (top->pause_n_o)
+            return clocks;
     }
-    if (top->pause_n_o)
-        value = top->data_o;
+    require(false, "bus transaction timed out");
+    return 0;
+}
+
+static void release_bus() {
+    top->wr_n_i = 1;
     top->rd_n_i = 1;
     top->cs_n_i = 1;
+    top->eval();
+    require(top->pause_n_o && !top->data_oe_o, "bus release");
+}
+
+static int write_cycle(uint8_t value, bool command) {
+    top->data_i = value;
+    select_chip(command);
+    top->wr_n_i = 0;
+    int clocks = wait_ack();
+    release_bus();
+    return clocks;
+}
+
+static uint8_t read_cycle(bool status, int *clocks = nullptr) {
+    select_chip(status);
+    top->rd_n_i = 0;
+    int wait = wait_ack();
+    if (clocks)
+        *clocks = wait;
+    require(top->data_oe_o, "acknowledged read must drive the data bus");
+    uint8_t value = top->data_o;
+    release_bus();
     return value;
 }
 
@@ -97,6 +108,137 @@ static bool wait_end(int max_cycles) {
         tick();
     }
     return false;
+}
+
+static void push(uint64_t word, int bytes) {
+    for (int i = 0; i < bytes; ++i) {
+        require(write_cycle(static_cast<uint8_t>(word), false) == 1, "idle data write");
+        word >>= 8;
+    }
+}
+
+static uint64_t pop(int bytes) {
+    uint64_t word = 0;
+    for (int i = 0; i < bytes; ++i)
+        word = (word << 8) | read_cycle(false);
+    return word;
+}
+
+static void test_guide_examples() {
+    // AMD Am9500 Peripheral Products Interface Guide, p. 4-30, Table 3.
+    // The DSUB example conflicts with the command definition (NOS - TOS).
+    constexpr struct {
+        uint8_t op;
+        uint64_t tos, nos, result;
+    } examples[] = {
+        {0x01, 0x3F800000, 0x3F800000, 0x40000000},
+        {0x02, 0x3F800000, 0x3F800000, 0},
+        {0x03, 0x40400000, 0x3FC00000, 0x40900000},
+        {0x04, 0x40000000, 0x3F800000, 0x3F000000},
+        {0x05, 0x3F800000, 0, 0xBF800000},
+        {0x2D, 0x3FF0000000000000, 0, 0xBFF0000000000000},
+        {0x29, 0x3FF00000A0000000, 0x8000000000000000, 0x3FF00000A0000000},
+        {0x2B, 0xBFF8000000000000, 0x3FF8000000000000, 0xC002000000000000},
+        {0x2C, 0xBFF8000000000000, 0x3FF8000000000000, 0xBFF0000000000000},
+    };
+    for (const auto &example : examples) {
+        reset_chip();
+        int bytes = example.op < 0x20 ? 4 : 8;
+        push(example.nos, bytes);
+        push(example.tos, bytes);
+        write_cycle(example.op, true);
+        require(wait_end(160) && pop(bytes) == example.result, "AMD Table 3 result");
+    }
+    std::cout << "TEST PASSED: " << sizeof(examples) / sizeof(examples[0])
+              << " AMD Table 3 examples\n";
+}
+
+static void test_interface() {
+    reset_chip();
+    push(0xDDDDDDDD, 4);
+    push(0xCCCCCCCC, 4);
+    push(0x40400000, 4); // 3.0
+    push(0x40000000, 4); // 2.0
+    require(write_cycle(0x04, true) == 1, "initial SDIV command write");
+    int clocks;
+    require(read_cycle(true, &clocks) == 0x80 && clocks == 1, "status read during SDIV");
+    require(read_cycle(false, &clocks) == 0x3F && clocks > 1, "stall data read until SDIV completes");
+    require(pop(3) == 0xC00000 && pop(4) == 0xCCCCCCCC && pop(4) == 0xDDDDDDDD &&
+            pop(4) == 0, "SDIV preserves the lower stack and returns the first byte once");
+
+    reset_chip();
+    push(0x4008000000000000, 8); // 3.0
+    push(0x4000000000000000, 8); // 2.0
+    write_cycle(0x2C, true);
+    select_chip(false);
+    top->data_i = 0xA5;
+    top->wr_n_i = 0;
+    require(wait_ack() > 1, "stall data write until DDIV completes");
+    for (int i = 0; i < 3; ++i) {
+        tick();
+        require(top->pause_n_o, "held write remains acknowledged");
+    }
+    release_bus();
+    require(pop(8) == 0xA53FF80000000000 && pop(8) == 0, "queued data write pushes only once");
+
+    reset_chip();
+    push(0x3F800000, 4); // 1.0
+    push(0x40400000, 4); // 3.0
+    push(0x40000000, 4); // 2.0
+    write_cycle(0x04, true);
+    require(write_cycle(0x01, true) > 1, "second command waits for first command");
+    require(wait_end(160) && pop(4) == 0x40200000, "queued SADD uses SDIV result");
+
+    reset_chip();
+    top->eack_n_i = 0;
+    write_cycle(0x00, true);
+    require(top->end_o, "END rises with EACK tied low");
+    top->clk_i = 0;
+    top->eval();
+    require(top->end_o, "END stays high during the low clock phase");
+    tick();
+    require(!top->end_o, "END drops one clock after completion");
+    top->eack_n_i = 1;
+
+    write_cycle(0x80, true);
+    tick();
+    require(top->end_o && top->svreq_o, "latched END and enabled SVREQ");
+    top->eack_n_i = 0;
+    tick();
+    require(!top->end_o && top->svreq_o, "EACK clears END only");
+    top->eack_n_i = 1;
+    top->svack_n_i = 0;
+    tick();
+    require(!top->svreq_o, "SVACK clears SVREQ");
+    write_cycle(0x80, true);
+    require(!top->svreq_o, "tied-low SVACK suppresses the request");
+    top->svack_n_i = 1;
+    write_cycle(0x80, true);
+    require(top->svreq_o, "enabled command raises SVREQ again");
+    write_cycle(0x00, true);
+    require(!top->svreq_o && top->end_o, "disabled command clears SVREQ");
+    require(read_cycle(true) == 0 && !top->end_o, "status read clears END");
+
+    reset_chip();
+    push(0xBF800000, 4); // -1.0
+    push(0, 4);
+    write_cycle(0x84, true);
+    require(wait_end(160) && top->err_o && top->svreq_o, "signed divide-by-zero completion");
+    require(read_cycle(true) == 0x48 && !top->err_o, "status read clears ERR");
+    require(read_cycle(true) == 0x48, "status read preserves flags");
+    push(0x40000000, 4);
+    write_cycle(0x04, true);
+    require(read_cycle(true) == 0x80, "command issue clears the previous S and D flags");
+    reset_chip();
+    for (int i = 0; i < 120; ++i) {
+        tick();
+        require(!top->end_o && !top->svreq_o && !top->err_o,
+                "reset aborts the divider without a delayed completion");
+    }
+    require(read_cycle(true) == 0 && pop(8) == 0 && pop(8) == 0, "reset clears status and stack");
+    write_cycle(0x00, true);
+    require(top->end_o, "device accepts a command after reset");
+    std::cout << "TEST PASSED: Am9512 directed pin interface checks\n";
 }
 
 static int hex_nibble(char c) {
@@ -140,6 +282,8 @@ int main(int argc, char **argv) {
     top->reset_i = 0;
     idle_inputs();
     top->eval();
+    test_interface();
+    test_guide_examples();
     reset_chip();
 
     int failures = 0;
@@ -167,18 +311,10 @@ int main(int argc, char **argv) {
 
         // Load the stack by writing the desired top-to-bottom bytes in reverse.
         for (int i = 15; i >= 0; --i) {
-            if (!write_cycle(initial[i], false)) {
-                std::cerr << "FAIL " << name << ": stack preload write did not acknowledge\n";
-                ++failures;
-                break;
-            }
+            write_cycle(initial[i], false);
         }
 
-        if (!write_cycle(op, true)) {
-            std::cerr << "FAIL " << name << ": command write did not acknowledge\n";
-            ++failures;
-            continue;
-        }
+        write_cycle(op, true);
         if (!wait_end(20000)) {
             std::cerr << "FAIL " << name << ": command did not complete\n";
             ++failures;

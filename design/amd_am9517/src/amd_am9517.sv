@@ -44,14 +44,17 @@ module amd_am9517 #(
     // Stored mode corresponds to software bits 7:2.
     logic [5:0] mode_q [0:3];
     logic [7:0] command_q, temporary_q;
-    logic [3:0] mask_q, software_q, status_q;
+    logic [3:0] mask_q, software_q, status_q, demand_wait_edge_q;
     logic byte_high_q;
     logic [1:0] priority_q, channel_q;
     logic memory_q, destination_q, eop_seen_q;
+    logic wr_pending_q, rd_pending_q;
+    logic [3:0] wr_addr_q, rd_addr_q;
+    logic [7:0] wr_data_q;
     logic [3:0] hardware_request, eligible, ack_active;
     logic found;
     logic [1:0] selected, bus_channel, candidate;
-    logic cpu_select, cpu_read, cpu_write, master_clear;
+    logic cpu_select, cpu_read, cpu_write, cpu_read_commit, cpu_write_commit, master_clear;
     logic bus_active, verify_transfer, timing_compressed;
     logic read_phase, write_phase, finish, terminal;
     logic [15:0] next_address;
@@ -61,13 +64,20 @@ module amd_am9517 #(
                         (state_q == IDLE || state_q == GRANT || state_q == RELEASE);
     assign cpu_read = cpu_select && !ior_n && iow_n;
     assign cpu_write = cpu_select && ior_n && !iow_n;
-    assign master_clear = cpu_write && reg_addr == 4'hd;
+    // Commit CPU reads and writes once on the trailing (rising) strobe edge,
+    // matching DS80 IOW rising-edge semantics regardless of strobe width.
+    assign cpu_read_commit = rd_pending_q && !cpu_read && !hlda;
+    assign cpu_write_commit = wr_pending_q && !cpu_write && !hlda;
+    assign master_clear = cpu_write_commit && wr_addr_q == 4'hd;
     assign bus_channel = memory_q ? {1'b0, destination_q} : channel_q;
+    // ASSUMPTION A8: verify transfers ignore READY; neither DS79 nor DS80
+    // specifies READY gating for verify cycles.
     assign verify_transfer = !memory_q && mode_q[channel_q][1:0] == 2'b00;
     assign timing_compressed = command_q[3] && !memory_q;
     assign next_address = address_q[bus_channel] +
                           (mode_q[bus_channel][3] ? 16'hffff : 16'h0001);
-    // ASSUMPTION A5: N-1 programming; zero is the final commit before wrap.
+    // ASSUMPTION A5: DS80 N-1 programming and FFFFh underflow applied to both
+    // revisions; no physical Am9517 silicon evidence separates DS79 from DS80.
     assign terminal = count_q[bus_channel] == 16'h0000;
     assign finish = terminal || eop_seen_q || !eop_n;
     assign bus_active = rst_n && hlda &&
@@ -83,7 +93,8 @@ module amd_am9517 #(
         eligible = '0;
         for (int i = 0; i < 4; i++) begin
             if (mode_q[i][1:0] != 2'b11 || mode_q[i][5:4] == 2'b11) begin
-                eligible[i] = (hardware_request[i] && !mask_q[i]) ||
+                eligible[i] = (hardware_request[i] && !mask_q[i] &&
+                               !(REV_A && demand_wait_edge_q[i])) ||
                               (software_q[i] && mode_q[i][5:4] == 2'b10);
             end
         end
@@ -156,11 +167,9 @@ module amd_am9517 #(
                                           address_q[reg_addr[2:1]][7:0];
                 data_oe = 1'b1;
             end else if (reg_addr == 4'h8) begin
-                if (REV_A)
-                    // Am9517A: bits 4-7 reflect channels requesting service (pending requests).
-                    data_o = {eligible, status_q};
-                else
-                    data_o = {hardware_request, status_q}; // Original AMD status describes DREQ inputs.
+                // DS79 and DS80 print the identical status sentence; APP79 5-32 clarifies
+                // bits 7:4 indicate normalized DREQ inputs independent of mask or software requests.
+                data_o = {hardware_request, status_q};
                 data_oe = 1'b1;
             end else if (reg_addr == 4'hd) begin
                 data_o = temporary_q;
@@ -184,12 +193,18 @@ module amd_am9517 #(
             mask_q <= '1;
             software_q <= '0;
             status_q <= '0;
+            demand_wait_edge_q <= '0;
             byte_high_q <= 1'b0;
             priority_q <= '0;
             channel_q <= '0;
             memory_q <= 1'b0;
             destination_q <= 1'b0;
             eop_seen_q <= 1'b0;
+            wr_pending_q <= 1'b0;
+            rd_pending_q <= 1'b0;
+            wr_addr_q <= '0;
+            rd_addr_q <= '0;
+            wr_data_q <= '0;
             begin : reset_channels
                 // ASSUMPTION A2: deterministic hardware-reset channel values.
                 for (int i = 0; i < 4; i++) begin
@@ -207,45 +222,67 @@ module amd_am9517 #(
             mask_q <= '1;
             software_q <= '0;
             status_q <= '0;
+            demand_wait_edge_q <= '0;
             byte_high_q <= 1'b0;
             priority_q <= '0;
             channel_q <= '0;
             memory_q <= 1'b0;
             destination_q <= 1'b0;
             eop_seen_q <= 1'b0;
+            wr_pending_q <= 1'b0;
+            rd_pending_q <= 1'b0;
         end else begin
+            for (int i = 0; i < 4; i++) begin
+                if (!hardware_request[i]) demand_wait_edge_q[i] <= 1'b0;
+            end
             if (cpu_read) begin
-                if (!reg_addr[3]) byte_high_q <= !byte_high_q;
-                if (reg_addr == 4'h8) status_q <= '0;
+                rd_pending_q <= 1'b1;
+                rd_addr_q <= reg_addr;
+            end else begin
+                rd_pending_q <= 1'b0;
             end
             if (cpu_write) begin
-                if (!reg_addr[3]) begin
+                wr_pending_q <= 1'b1;
+                wr_addr_q <= reg_addr;
+                wr_data_q <= data_i;
+            end else begin
+                wr_pending_q <= 1'b0;
+            end
+            if (cpu_read_commit) begin
+                if (!rd_addr_q[3]) byte_high_q <= !byte_high_q;
+                if (rd_addr_q == 4'h8) status_q <= '0;
+            end
+            if (cpu_write_commit) begin
+                if (!wr_addr_q[3]) begin
                     byte_high_q <= !byte_high_q;
-                    if (reg_addr[0]) begin
+                    if (wr_addr_q[0]) begin
                         if (byte_high_q) begin
-                            count_q[reg_addr[2:1]][15:8] <= data_i;
-                            base_count_q[reg_addr[2:1]][15:8] <= data_i;
+                            count_q[wr_addr_q[2:1]][15:8] <= wr_data_q;
+                            base_count_q[wr_addr_q[2:1]][15:8] <= wr_data_q;
                         end else begin
-                            count_q[reg_addr[2:1]][7:0] <= data_i;
-                            base_count_q[reg_addr[2:1]][7:0] <= data_i;
+                            count_q[wr_addr_q[2:1]][7:0] <= wr_data_q;
+                            base_count_q[wr_addr_q[2:1]][7:0] <= wr_data_q;
                         end
                     end else begin
                         if (byte_high_q) begin
-                            address_q[reg_addr[2:1]][15:8] <= data_i;
-                            base_address_q[reg_addr[2:1]][15:8] <= data_i;
+                            address_q[wr_addr_q[2:1]][15:8] <= wr_data_q;
+                            base_address_q[wr_addr_q[2:1]][15:8] <= wr_data_q;
                         end else begin
-                            address_q[reg_addr[2:1]][7:0] <= data_i;
-                            base_address_q[reg_addr[2:1]][7:0] <= data_i;
+                            address_q[wr_addr_q[2:1]][7:0] <= wr_data_q;
+                            base_address_q[wr_addr_q[2:1]][7:0] <= wr_data_q;
                         end
                     end
                 end else begin
-                    case (reg_addr)
-                        4'h8: command_q <= data_i;
-                        4'h9: software_q[data_i[1:0]] <= data_i[2];
-                        4'ha: mask_q[data_i[1:0]] <= data_i[2];
-                        4'hb: mode_q[data_i[1:0]] <= data_i[7:2];
+                    case (wr_addr_q)
+                        4'h8: command_q <= wr_data_q;
+                        4'h9: software_q[wr_data_q[1:0]] <= wr_data_q[2];
+                        4'ha: mask_q[wr_data_q[1:0]] <= wr_data_q[2];
+                        4'hb: begin
+                            mode_q[wr_data_q[1:0]] <= wr_data_q[7:2];
+                            demand_wait_edge_q[wr_data_q[1:0]] <= 1'b0;
+                        end
                         4'hc: byte_high_q <= 1'b0;
-                        4'hf: mask_q <= data_i[3:0];
+                        4'hf: mask_q <= wr_data_q[3:0];
                         default: begin end
                     endcase
                 end
@@ -254,7 +291,8 @@ module amd_am9517 #(
             if (bus_active && !eop_n) eop_seen_q <= 1'b1;
             case (state_q)
                 IDLE: begin
-                    if (!cpu_read && !cpu_write && !hlda && found) begin
+                    if (!cpu_read && !cpu_write && !rd_pending_q && !wr_pending_q &&
+                        !hlda && found) begin
                         // Priority is resolved on HACK, not when HREQ first rises.
                         memory_q <= 1'b0;
                         destination_q <= 1'b0;
@@ -302,6 +340,11 @@ module amd_am9517 #(
                         if (mode_q[bus_channel][2]) begin
                             address_q[bus_channel] <= base_address_q[bus_channel];
                             count_q[bus_channel] <= base_count_q[bus_channel];
+                            // DS80 7-138: Am9517A demand+autoinit requires a new active-going DREQ edge.
+                            if (REV_A && !memory_q && mode_q[bus_channel][5:4] == 2'b00 &&
+                                hardware_request[bus_channel]) begin
+                                demand_wait_edge_q[bus_channel] <= 1'b1;
+                            end
                         end else mask_q[bus_channel] <= 1'b1;
                         priority_q <= channel_q + 2'd1;
                         state_q <= RELEASE;

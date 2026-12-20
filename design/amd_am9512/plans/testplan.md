@@ -10,49 +10,28 @@ through the real bus and compares:
 - the status byte,
 - END, ERR and SVREQ.
 
-The default run contains 347 vectors: 16 directed single-precision cases,
-16 directed double-precision cases, the data-manipulation and CLR cases, and
-300 random arithmetic cases. The random seed is fixed for reproducibility.
-
-Coverage includes:
-
-- single and double add, subtract, multiply and divide,
-- zero operands and the documented divide-by-zero result,
-- negative operands and cancellation,
-- carry out of the significand,
-- exponent alignment across a wide exponent difference,
-- round-to-nearest-even ties,
-- the PTOS single-precision zero special case,
-- POPS, POPD, XCHS, CHSS, CHSD, PTOD and CLR,
-- status S/Z/U/V/D and the ERR output.
+The default run uses seed 9512 with 12,000 random arithmetic vectors and 192
+directed vectors. The directed vectors include both service-request variants
+of all 16 commands. Coverage includes exponent alignment, cancellation, ties
+in both directions, sticky bits through carry or subtraction, the finite
+exponent boundaries and exponent-only zero encodings. The bench also checks
+nine literal result words from AMD's guide, p. 4-30 Table 3.
 
 ## Interface and handshake checks
 
-The C++ testbench drives the documented active-low chip select, read, write,
-C/D, EACK and SVACK signals. It checks:
-
-- PAUSE is LOW while a selected transaction is waiting and HIGH after the
-  acknowledge,
-- the command write is accepted once,
-- data reads return the current top byte and rotate it to the bottom,
-- data writes push at the top,
-- status reads return the status register,
-- END is asserted at command completion and cleared by a status read,
-- ERR is asserted for divide/overflow/underflow and cleared by a status read,
-- SVREQ follows the command service-request bit and clears on SVACK.
-
-## Directed command cases
-
-The directed cases use exact values where the expected result is obvious:
-1.0, 2.0, 0.5, 1.0 +/- 1.0, 1.0 * 2.0, 2.0 / 1.0, signed zero, negative
-operands, the smallest positive single/double value, and the largest finite
-value. The data-manipulation cases use a known four-slot stack and check the
-full stack after the command.
+The C++ testbench checks chip select and PAUSE on every transaction. It
+queues a data read, a data write and a command during division, checks the
+result and lower stack words, and holds a write strobe past acknowledgement
+to detect duplicate pushes. It polls status during execution, checks clearing
+of old flags on command issue and confirms that status reads clear ERR and
+END. It checks both phases of the END pulse with EACK tied low, sampled
+EACK and SVACK, positive and negative service requests, and reset during
+division with full stack readback and a fresh command.
 
 ## Formal transport proof
 
 `formal/amd_am9512.sby` proves the transport contract with the FPU replaced by
-`formal/model_fpu.sv` (free result/status, fixed two-cycle handshake):
+`formal/model_fpu.sv` (free result/status and variable completion latency):
 
 - reset clears state, stack, status, END, ERR and SVREQ,
 - after a completed arithmetic command, the stack and status match the
@@ -60,16 +39,17 @@ full stack after the command.
 - status bits 0 and 4 are always zero,
 - state is IDLE or WAIT, and busy matches the state,
 - END is not asserted while busy,
-- PAUSE follows the documented CS/RD/WR/cycle-done expression.
+- PAUSE stays low for a busy stack transfer or command write awaiting acceptance,
+- the stack stays stable during execution and a busy status read can acknowledge,
+- CHSD preserves the zero word and publishes its sign and zero flags.
 
-The cover task reaches WAIT, single-add and double-divide completion, the
-divide, underflow and overflow status bits, SVREQ, END and reset during a
-command.
+The cover task reaches single-add and double-divide completion, the exception
+flags, SVREQ, END, reset during execution, deferred stack reads, writes and
+command writes, a busy status read and CHSD of a signed zero with a nonzero
+fraction.
 
-The formal proof intentionally does not check the arithmetic datapath or the
-data-access stack movement in the same proof; those are covered by the
-independent vector simulation. The abstract FPU is a transport model, not a
-claim that the arithmetic is formally proved.
+The arithmetic datapath and public pin sequences are checked by simulation.
+The abstract FPU proof checks the transport logic across completion latencies.
 
 ## Commands
 

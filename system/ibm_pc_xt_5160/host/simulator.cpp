@@ -27,7 +27,7 @@ public:
     std::array<unsigned,4> cylinders{};
     std::deque<uint8_t> keys;
     std::vector<uint8_t> font;
-    bool running=false,powered=false,io_trace=false,old_active=false;
+    bool running=false,powered=false,io_trace=false,old_active=false,ram_640k=false;
     unsigned old_step=0,rotation=0,sector=1,byte_offset=0,transfer_sector=0,transfer_cylinder=0;
     unsigned transfer_unit=0,transfer_head=0,spacing=0,key_spacing=0;
     std::vector<uint8_t> hard_disk;bool disk_dirty=false;
@@ -88,17 +88,18 @@ public:
         auto hdrom=read_file(path+"/hdrom.bin");std::copy(hdrom.begin(),hdrom.end(),memory.begin()+0xc8000);
         io_trace=std::getenv("IBM_PC_IO_TRACE");
         hd_trace=std::getenv("IBM_XT_HD_TRACE");
+        if(const char *r=std::getenv("IBM_XT_640K"))ram_640k=(std::string(r)!="0" && !std::string(r).empty());
         if(const char *p=std::getenv("IBM_XT_CHECKPOINT"))checkpoint_file=p;
         reset();
     }
     void reset(){
-        std::fill(memory.begin(),memory.begin()+262144,0);
+        std::fill(memory.begin(),memory.begin()+(ram_640k ? 655360:262144),0);
         std::fill(memory.begin()+0xb8000,memory.begin()+0xbc000,0);
         keys.clear();cylinders.fill(0);old_step=0;rotation=0;sector=1;candidate_pending=false;candidate_delay=0;
         byte_offset=0;spacing=0;key_spacing=0;transferring=false;old_active=false;
         media_reads=media_writes=0;post_errors=0;memory_writes.clear();
         last_speaker_rise=0;speaker_hz=0;old_speaker=false;
-        board.rst_n=0;board.clk=0;board.key_valid=0;board.key_code=0;
+        board.rst_n=0;board.clk=0;board.ram_640k=ram_640k ? 1:0;board.key_valid=0;board.key_code=0;
         board.disk_present=3;board.disk_protected=disk_protection;
         board.disk_track0=15;board.media_index=0;board.media_header=0;
         board.media_valid=0;board.media_end=0;board.media_slot=0;board.media_data=0;
@@ -282,7 +283,11 @@ int main(int argc,char **argv){
     try{
         if(argc<2)throw std::runtime_error("usage: simulator IMAGE_DIRECTORY [--boot CYCLES]");
         Machine m(argv[1]);
-        if(argc>=4&&std::string(argv[2])=="--resume"){m.checkpoint(argv[3],true);m.checkpoint_saved=true;}
+        if(argc>=4&&std::string(argv[2])=="--resume"){
+            m.checkpoint(argv[3],true);m.checkpoint_saved=true;
+            if(m.board.ram_640k!=(m.ram_640k ? 1:0))throw std::runtime_error("checkpoint RAM mode mismatch");
+            if(std::getenv("IBM_XT_DISK"))m.hard_disk=Machine::read_file(m.hard_disk_path());
+        }
         if(argc>=4 && std::string(argv[2])=="--fpu-tests"){xt_fpu_tests(m,argv[3]);return 0;}
         if(argc>=3 && std::string(argv[2])=="--boot"){
             uint64_t cycles=argc>=4 ? std::stoull(argv[3]):100000000;

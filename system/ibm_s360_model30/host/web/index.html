@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IBM System/360 Model 30 — 2030 Operator Control Panel</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="ibm-header">
+    <div class="brand">
+      <span class="ibm-badge">IBM</span>
+      <div>
+        <h1>SYSTEM/360 MODEL 30</h1>
+        <p class="subtitle">2030F Processing Unit &middot; 64 KiB Core &middot; Channels 0 &amp; 1 &middot; Live Verilator RTL</p>
+      </div>
+    </div>
+    <div class="status-strip">
+      <div class="lamp" id="lamp-system">SYSTEM</div>
+      <div class="lamp" id="lamp-manual">MANUAL</div>
+      <div class="lamp" id="lamp-wait">WAIT</div>
+      <div class="lamp" id="lamp-load">LOAD</div>
+      <div class="cycle-counter">CYCLES <span id="cycles">0</span></div>
+    </div>
+  </header>
+
+  <main class="grid">
+    <!-- Left column: 2030 Operator Control Panel + Registers -->
+    <section class="card panel-card">
+      <h2>2030 Operator Control Panel</h2>
+
+      <div class="control-row">
+        <div class="field">
+          <label for="load-unit">LOAD UNIT (HEX)</label>
+          <select id="load-unit">
+            <option value="00C">00C &mdash; 2540 Card Reader</option>
+            <option value="190">190 &mdash; 2311 Disk Drive</option>
+            <option value="180">180 &mdash; 2400 Magnetic Tape</option>
+          </select>
+        </div>
+        <div class="btn-group">
+          <button class="btn btn-blue" id="btn-load">LOAD (IPL)</button>
+          <button class="btn btn-ivory" id="btn-start">START</button>
+          <button class="btn btn-red" id="btn-stop">STOP</button>
+          <button class="btn btn-red-outline" id="btn-reset">SYSTEM RESET</button>
+          <button class="btn btn-amber" id="btn-int">INTERRUPT</button>
+        </div>
+      </div>
+
+      <div class="demo-row">
+        <span class="demo-label">Quick IPL Demos:</span>
+        <button class="btn btn-sm" id="btn-demo-card">Card IPL (00C &rarr; 1052 + 2540)</button>
+        <button class="btn btn-sm" id="btn-demo-disk">Disk IPL (190 &rarr; 2311 &rarr; 1403)</button>
+        <button class="btn btn-sm" id="btn-demo-tape">Tape IPL (180 &rarr; 1403 FF)</button>
+      </div>
+
+      <div class="storage-row">
+        <div class="field">
+          <label for="panel-addr">STORAGE ADDR</label>
+          <input id="panel-addr" value="000100" maxlength="6" spellcheck="false">
+        </div>
+        <div class="field">
+          <label for="panel-data">DATA WORD</label>
+          <input id="panel-data" value="00000000" maxlength="8" spellcheck="false">
+        </div>
+        <div class="btn-group">
+          <button class="btn btn-sm" id="btn-display">DISPLAY</button>
+          <button class="btn btn-sm" id="btn-alter">ALTER</button>
+        </div>
+      </div>
+
+      <div class="psw-box">
+        <div class="psw-header">
+          <span>PROGRAM STATUS WORD (PSW)</span>
+          <span class="mono" id="psw-hex">0000000000000000</span>
+        </div>
+        <div class="psw-fields">
+          <div><small>SYS MASK</small><span class="mono" id="psw-mask">00</span></div>
+          <div><small>KEY</small><span class="mono" id="psw-key">0</span></div>
+          <div><small>AMWP</small><span class="mono" id="psw-amwp">0</span></div>
+          <div><small>INT CODE</small><span class="mono" id="psw-int">0000</span></div>
+          <div><small>ILC/CC/PM</small><span class="mono" id="psw-cc">00</span></div>
+          <div><small>INSTR ADDR</small><span class="mono" id="psw-ia">000100</span></div>
+        </div>
+      </div>
+
+      <div class="gpr-grid" id="gpr-grid"></div>
+    </section>
+
+    <!-- Right column: Host Media Bridge -->
+    <section class="card media-card">
+      <div class="card-head">
+        <h2>Channel 0 &amp; 1 Peripherals (Host Media Bridge)</h2>
+        <button class="btn btn-sm" id="btn-clear-out">Clear Outputs</button>
+      </div>
+
+      <div class="periph-split">
+        <div class="periph-box">
+          <h3>0x01F &mdash; IBM 1052-7 Console <span class="badge" id="badge-proceed">IDLE</span></h3>
+          <pre class="terminal" id="console-out"></pre>
+          <div class="inline-form">
+            <input id="console-in" placeholder="Type operator console reply..." spellcheck="false">
+            <button class="btn btn-sm" id="btn-con-send">Send</button>
+          </div>
+        </div>
+
+        <div class="periph-box">
+          <h3>0x00E &mdash; IBM 1403-N1 Line Printer <span class="badge" id="badge-ff">FF: 0</span></h3>
+          <pre class="greenbar" id="printer-out"></pre>
+        </div>
+      </div>
+
+      <div class="periph-split">
+        <div class="periph-box">
+          <h3>0x00C / 0x00D &mdash; IBM 2540 Card Reader &amp; Punch <span class="badge" id="badge-cards">HOPPER: 0</span></h3>
+          <div class="inline-form">
+            <input id="card-in" placeholder="Punch 80-col EBCDIC card text into reader..." spellcheck="false">
+            <button class="btn btn-sm" id="btn-card-push">Load Card</button>
+          </div>
+          <pre class="terminal small" id="punch-out" title="2540 Punched Output"></pre>
+        </div>
+
+        <div class="periph-box">
+          <h3>0x180 2400 Tape &amp; 0x190 2311 Disk</h3>
+          <div class="media-stats">
+            <div>2400 Pos: <strong class="mono" id="tape-pos">0</strong></div>
+            <div>Load Pt: <strong id="tape-bot">YES</strong></div>
+            <div>Write Ring: <button class="btn btn-xs" id="btn-ring">INSTALLED</button></div>
+            <div>Punched: <strong id="punched-cnt">0</strong></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Full-width bottom row: Waveform Capture + Surfer -->
+    <section class="card wave-card">
+      <div class="card-head">
+        <h2>RTL Waveform Capture (Verilator FST + Surfer)</h2>
+        <div class="btn-group">
+          <input id="cap-cycles" type="number" value="400" min="10" max="20000" class="num-input">
+          <button class="btn btn-blue btn-sm" id="btn-capture">Capture FST</button>
+          <a class="btn btn-sm" id="btn-download-fst" href="/waveform.fst" download="model30-waveform.fst">Download .fst</a>
+          <span class="mono" id="cap-status">No capture yet</span>
+        </div>
+      </div>
+      <div class="surfer-wrap">
+        <iframe id="surfer-frame" title="Surfer Waveform Viewer"></iframe>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

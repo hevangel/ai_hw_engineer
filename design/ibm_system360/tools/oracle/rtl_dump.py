@@ -22,7 +22,9 @@ WORK = DESIGN / "work" / "oracle"
 
 def build(obj: Path):
     sources = [SRC / "ibm_s360_alu.sv", SRC / "ibm_s360_addr.sv",
-               SRC / "ibm_s360_psw.sv", SRC / "ibm_s360_cpu.sv", TB / "tb_oracle.sv"]
+               SRC / "ibm_s360_psw.sv", SRC / "ibm_s360_fpu.sv",
+               SRC / "ibm_s360_channel.sv", SRC / "ibm_s360_cpu.sv",
+               TB / "tb_oracle.sv"]
     cmd = ["verilator", "--binary", "--timing", "-Wall", "-Wno-UNUSEDSIGNAL",
            "-Wno-BLKSEQ", "-Wno-PROCASSINIT", f"-I{SRC}", "-j", "4",
            "--top-module", "tb_oracle", "--Mdir", str(obj)] + [str(s) for s in sources]

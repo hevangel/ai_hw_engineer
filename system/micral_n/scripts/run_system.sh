@@ -21,7 +21,7 @@ python3 "$SYSTEM/scripts/prepare_rom_image.py" \
 verilator --cc --exe --build -j 4 -Wno-fatal --trace-fst --trace-depth 2 \
     --top-module micral_n \
     --Mdir "$SYSTEM/build/obj_dir" \
-    "$ROOT/design/intel_mcs8/intel_8008/src/intel_8008.sv" \
+    "$ROOT/design/intel_mcs8/intel_8008/src/intel_8008.sv" "$ROOT/design/intel_mcs8/intel_8008/src/intel_8008_native.sv" "$ROOT/design/intel_mcs8/intel_8008/board/intel_8008_bus.sv" \
     "$SYSTEM/src/micral_n.sv" "$SYSTEM/host/simulator.cpp" \
     >"$SYSTEM/build/system_build.log"
 

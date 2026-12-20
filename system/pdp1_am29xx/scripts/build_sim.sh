@@ -11,6 +11,7 @@ verilator --cc --exe --build \
     "$ROOT/system/pdp1_am29xx/src/microcode/pdp1_uc.sv" \
     "$ROOT/system/pdp1_am29xx/src/pdp1_memory.sv" \
     "$ROOT/system/pdp1_am29xx/src/pdp1_io.sv" \
+    "$ROOT/system/pdp1_am29xx/src/pdp1_dt.sv" \
     "$ROOT/system/pdp1_am29xx/src/pdp1_datapath.sv" \
     "$ROOT/system/pdp1_am29xx/src/pdp1_microseq.sv" \
     "$ROOT/system/pdp1_am29xx/src/pdp1_am29xx.sv" \

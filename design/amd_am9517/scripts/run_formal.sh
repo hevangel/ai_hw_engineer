@@ -8,7 +8,7 @@ run_task() {
     (cd "$HERE/formal" && sby -f -d "$HERE/work/formal/$1" amd_am9517.sby "$1")
 }
 case "$TASK" in
-    all) run_task bmc; run_task prove; run_task cover ;;
-    bmc|prove|cover) run_task "$TASK" ;;
-    *) echo "Expected all, bmc, prove or cover" >&2; exit 2 ;;
+    all) run_task bmc; run_task prove; run_task cover; run_task bmc_a; run_task prove_a; run_task cover_a ;;
+    bmc|prove|cover|bmc_a|prove_a|cover_a) run_task "$TASK" ;;
+    *) echo "Expected all, bmc, prove, cover, bmc_a, prove_a or cover_a" >&2; exit 2 ;;
 esac

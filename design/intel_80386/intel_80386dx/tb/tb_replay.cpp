@@ -14,6 +14,10 @@
 // a property of the capture fixture, not of the 386DX/SX core.
 #include "Vintel_80386_core.h"
 #include "verilated.h"
+#if VM_COVERAGE
+#include "verilated_cov.h"
+#endif
+#include <cstdlib>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -216,6 +220,9 @@ int main(int argc, char **argv) {
                       << " fail " << f.second.second << "\n";
         std::cout << "TOTAL pass " << pass << " fail " << fail << " cycles " << b.cycles << "\n";
         b.dut.final();
+#if VM_COVERAGE
+            { const char *cf = getenv("COV_FILE"); Verilated::threadContextp()->coveragep()->write(cf && *cf ? cf : "coverage.dat"); }
+#endif
         return fail ? 1 : 0;
     } catch (const std::exception &e) {
         std::cerr << "ERROR: " << e.what() << "\n";

@@ -1,86 +1,19 @@
-# Test Plan: amd_am9513
+# Am9513 / Am9513A test plan
 
-## Overview
+Run the same public pin fixture separately on each elaborated revision. Use
+literal examples from AMD Figures 9–13, 15–21 and the Mode X waveform in the
+1987 book as the oracle. Drive external levels and read through the supported
+bus protocol. Use SAVE and Hold readback to observe count values.
 
-This document defines the verification strategy for amd_am9513.
+| Area | Required directed checks |
+| --- | --- |
+| Reset and command decode | Software and hardware reset state, FFh counter and pointer preservation, legal pointer groups, all command families, masked arm/load/save/disarm, and a single operation on a long strobe. |
+| Registers and lanes | 8-bit byte order and 16-bit drive enables, Hold and Alarm pointers, status at both ports, the three address cycles, MM14, stale prefetch and refresh after a gate capture. |
+| Count and output | Source selection and edge polarity, binary up/down and decimal carry/borrow, exact TC cadence, disarm deferral, toggle edge, positive/negative TC, output disable and comparator replacement. |
+| Counter modes | Level gating, alternating and gate-selected reload, one and two TC stop points, edge restart, retrigger save before reload, source/STEP collision and Mode X revision behavior. |
+| Clocks and TOD | Every FOUT divisor and gate-off, binary and decimal scaler, TC cascade and TOD rollover for each prescale. |
 
-## Verification Goals
-
-- Functional correctness of all specified features
-- Protocol compliance on all interfaces
-- Corner-case coverage via constrained random
-- Error injection and recovery
-- Performance validation
-
-## Testbench Architecture
-
-```
-UVM Test
-  └── UVM Environment
-        ├── Agent (Interface 1)
-        │   ├── Driver
-        │   ├── Monitor
-        │   └── Sequencer
-        ├── Agent (Interface 2)
-        │   ├── Driver
-        │   ├── Monitor
-        │   └── Sequencer
-        ├── Scoreboard
-        └── Coverage Collector
-```
-
-## Test Categories
-
-### Directed Tests
-
-| Test Name | Description | Priority |
-|-----------|-------------|----------|
-| `base_test` | Basic connectivity, reset behavior | P1 |
-| `smoke_test` | Simple end-to-end transaction | P1 |
-
-### Constrained Random Tests
-
-| Test Name | Description | Constraints |
-|-----------|-------------|------------|
-| `random_test` | Random stimulus with all knobs | Default constraints |
-| `stress_test` | Back-to-back transactions | Min delay, max throughput |
-| `corner_test` | Edge cases | Boundary values |
-
-### Error Tests
-
-| Test Name | Description | Expected Behavior |
-|-----------|-------------|-------------------|
-| `error_inject_test` | Protocol violations | Proper error signaling |
-
-## Coverage Plan
-
-### Functional Coverage
-
-| Covergroup | Description | Target |
-|------------|-------------|--------|
-| `cg_opcodes` | All operation types | 100% |
-| `cg_sizes` | All transfer sizes | 100% |
-| `cg_sequences` | Important sequences | 95% |
-
-### Code Coverage Targets
-
-| Metric | Target |
-|--------|--------|
-| Line coverage | > 95% |
-| Toggle coverage | > 80% |
-| FSM coverage | 100% |
-| Branch coverage | > 90% |
-
-## Regression Strategy
-
-1. **Smoke regression**: 5-10 tests, run on every commit
-2. **Nightly regression**: Full test suite, 100+ seeds
-3. **Coverage closure**: Targeted tests for holes
-
-## Pass/Fail Criteria
-
-- `UVM_ERROR : 0`
-- `UVM_FATAL : 0`
-- Scoreboard comparison match
-- No assertion violations
-- Coverage targets met
+The coverage script builds the same C++ fixture with Verilator coverage,
+runs both revisions and merges the data under `work/coverage`. Coverage
+reports exercise of the implementation and complement the expected values
+in the fixture.

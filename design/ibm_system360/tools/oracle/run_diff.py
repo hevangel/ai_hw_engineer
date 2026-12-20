@@ -68,11 +68,14 @@ def main():
     manifest_path.write_text(json.dumps(manifest))
 
     print(f"oracle: {root}")
-    r = subprocess.run(["docker", "run", "--rm", "-v", f"{REPO}:/work", "-w", "/work",
-                        args.rtl_image, "python3",
-                        host_to_container(HERE / "rtl_dump.py"),
-                        host_to_container(manifest_path)],
-                       text=True)
+    docker_cmd = ["docker", "run", "--rm"]
+    if hasattr(os, "getuid"):
+        docker_cmd += ["-u", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp"]
+    docker_cmd += ["-v", f"{REPO}:/work", "-w", "/work",
+                   args.rtl_image, "python3",
+                   host_to_container(HERE / "rtl_dump.py"),
+                   host_to_container(manifest_path)]
+    r = subprocess.run(docker_cmd, text=True)
     if r.returncode != 0:
         raise SystemExit("RTL side failed")
 
@@ -81,7 +84,11 @@ def main():
     for case in cases:
         out_dir = WORK / case["name"]
         ref_out = out_dir / "ref.txt"
-        r = subprocess.run(["node", str(HERE / "js_run.js"), str(out_dir / "prog.hex"),
+        r = subprocess.run(["node",
+                            "-r", str(root / "src" / "ebcdic.js"),
+                            "-r", str(root / "src" / "core.js"),
+                            "-r", str(root / "src" / "fp.js"),
+                            str(HERE / "js_run.js"), str(out_dir / "prog.hex"),
                             str(len(build_image(case))), str(case["steps"]), str(ref_out)],
                            capture_output=True, text=True, env=env)
         if r.returncode != 0:
@@ -98,7 +105,7 @@ def main():
                 print("   " + p)
         elif case.get("ignore_cc"):
             print(f"PASS {case['name']}: {case['note']} "
-                  "(CC ignored: reference sets it on NC/OC/XC, p. 55)")
+                  "(CC ignored: known reference-emulator CC deviation)")
         else:
             print(f"PASS {case['name']}: {case['note']}")
 

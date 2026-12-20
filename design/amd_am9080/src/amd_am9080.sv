@@ -15,7 +15,7 @@ module amd_am9080 (
 );
   typedef enum logic [4:0] {BOUNDARY, FETCH, DECODE, OP_LO, OP_HI,
       MEM_RD, MEM_WR, POP_LO, POP_HI, PUSH_HI, PUSH_LO,
-      X_RLO, X_RHI, X_WLO, X_WHI, IO_RD, IO_WR, IRQ_FETCH, FAULT} state_t;
+      X_RLO, X_RHI, X_WHI, X_WLO, IO_RD, IO_WR, IRQ_FETCH, FAULT} state_t;
   state_t state;
   logic [7:0] a, b, c, d, e, h, l, flags, op, operand_lo, saved_lo, write_data;
   logic [15:0] pc, sp, effective_address, push_value, jump_target, exchange_value;
@@ -116,6 +116,8 @@ module amd_am9080 (
       FETCH: bus_status_o=8'ha2;
       IRQ_FETCH: begin bus_intack_o=1; bus_status_o=irq_from_halt ? 8'h2b : 8'h23; end
       OP_LO, OP_HI: begin
+        // AMD 1977 handbook Table 2-1 (2-4), 2-7 and Fig 2-18 (2-14): Null cycle
+        // drives 02h (all active status bits cleared, MEMR=0) without incrementing PC.
         if (injected) begin bus_intack_o=1; bus_status_o=8'h02; end
       end
       MEM_RD: bus_addr_o=effective_address;
@@ -128,7 +130,7 @@ module amd_am9080 (
         bus_addr_o=sp; bus_write_o=1; bus_status_o=8'h04;
         bus_wdata_o=state==PUSH_HI ? push_value[15:8] : push_value[7:0];
       end
-      X_WLO, X_WHI: begin
+      X_WHI, X_WLO: begin
         bus_addr_o=state==X_WLO ? sp : sp+16'd1;
         bus_write_o=1; bus_status_o=8'h04;
         bus_wdata_o=state==X_WLO ? push_value[7:0] : push_value[15:8];
@@ -138,7 +140,8 @@ module amd_am9080 (
         bus_write_o=state==IO_WR; bus_wdata_o=a;
         bus_status_o=state==IO_WR ? 8'h10 : 8'h42;
       end
-      default: begin bus_req_o=0; bus_status_o=8'h02; end
+      // AMD 1977 handbook Table 2-1 (2-4) & 2-7: Halt Acknowledge status 8Ah (MEMR|HLTA|WO#=1).
+      default: begin bus_req_o=0; bus_status_o=halted_o ? 8'h8a : 8'h02; end
     endcase
     if (hlda_o || !rst_n || fault_o) bus_req_o=0;
   end
@@ -280,9 +283,10 @@ module amd_am9080 (
         PUSH_HI: begin sp<=sp-16'd1; state<=PUSH_LO; end
         PUSH_LO: begin if (push_jump) pc<=jump_target; finish_instruction(); end
         X_RLO: begin saved_lo<=bus_rdata_i; state<=X_RHI; end
-        X_RHI: begin exchange_value<={bus_rdata_i,saved_lo}; state<=X_WLO; end
-        X_WLO: state<=X_WHI;
-        X_WHI: begin h<=exchange_value[15:8]; l<=exchange_value[7:0]; finish_instruction(); end
+        X_RHI: begin exchange_value<={bus_rdata_i,saved_lo}; state<=X_WHI; end
+        // AMD 1977 handbook 3-62 (XTHL): M4 writes H to SP+1, then M5 writes L to SP.
+        X_WHI: state<=X_WLO;
+        X_WLO: begin h<=exchange_value[15:8]; l<=exchange_value[7:0]; finish_instruction(); end
         IO_RD: begin a<=bus_rdata_i; finish_instruction(); end
         IO_WR: finish_instruction();
         default: ;

@@ -11,6 +11,13 @@ OUT=${I386_VECTOR_DIR:-$DESIGN_DIR/work/vectors}
 echo "=== Preparing capture vectors in $OUT ==="
 python3 "$SCRIPT_DIR/prepare_vectors.py" "$OUT" "$@"
 sh "$SCRIPT_DIR/build_replay.sh"
+# Refuse to run a replay binary older than any RTL source (a failed build
+# must not fall back to a previous binary).
+for f in "$DESIGN_DIR"/src/*; do
+  if [ "$f" -nt "$DESIGN_DIR/work/verilator/replay" ]; then
+    echo "FAIL: replay binary is older than $f"; exit 1
+  fi
+done
 echo "=== Replaying ==="
 set +e
 "$DESIGN_DIR/work/verilator/replay" "$OUT/vectors.bin" 1000 > "$OUT/replay.log"

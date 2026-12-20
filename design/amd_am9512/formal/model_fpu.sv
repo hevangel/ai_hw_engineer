@@ -21,22 +21,18 @@ module amd_am9512_fpu #(
     localparam int WORD_W = MANT_W + EXP_W;
     (* anyseq *) logic [WORD_W-1:0] value;
     (* anyseq *) logic [4:0] flags;
-    logic [1:0] phase;
+    (* anyseq *) logic complete;
+    logic running;
 
     assign result_o = value;
     assign status_o = flags;
-    assign busy_o = (phase != 2'd0);
-    assign done_o = (phase == 2'd2);
+    assign busy_o = running;
+    assign done_o = running && complete;
 
     always_ff @(posedge clk_i) begin
-        if (reset_i)
-            phase <= 2'd0;
-        else if (phase == 2'd0) begin
-            if (start_i)
-                phase <= 2'd1;
-        end else if (phase == 2'd1)
-            phase <= 2'd2;
-        else
-            phase <= 2'd0;
+        if (reset_i || done_o)
+            running <= 1'b0;
+        else if (start_i)
+            running <= 1'b1;
     end
 endmodule

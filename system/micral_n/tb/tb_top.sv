@@ -1,4 +1,6 @@
 module tb_top;
+    // Clocks per old functional-core machine cycle (native 8008: T1-T3 plus T4/T5).
+    localparam integer CLK_X = 10;
     logic clk = 0;
     always #5 clk = ~clk;
     logic rst_n = 0;
@@ -24,6 +26,7 @@ module tb_top;
     logic halted, retired, bus_mem_read, bus_write, bus_io_read, bus_io_write;
     logic [4:0] last_output_port;
     logic [31:0] cycle_count, instruction_count;
+    logic cpu_parked;
     integer output_count = 0;
     integer input_count = 0;
     micral_n dut (.*);
@@ -34,11 +37,11 @@ module tb_top;
     initial begin
         repeat (2) @(negedge clk);
         rst_n = 1;
-        repeat (120) @(negedge clk);
+        repeat (120 * CLK_X) @(negedge clk);
         if (input_count == 0 || output_count != 0)
             $fatal(1,"MO5 program did not poll input group 5");
         panel_input = 8'h80;
-        repeat (120) @(negedge clk);
+        repeat (120 * CLK_X) @(negedge clk);
         if (output_count == 0 || last_output_data == 8'hxx)
             $fatal(1,"MO5 program did not send output after input switch set");
         if (halted) $fatal(1,"MO5 program unexpectedly halted");

@@ -1,0 +1,22 @@
+[tasks]
+bmc
+cover
+
+[options]
+bmc: mode bmc
+cover: mode cover
+bmc: depth 20
+cover: depth 12
+
+[engines]
+bmc: smtbmc z3
+cover: smtbmc z3
+
+[script]
+read -formal -sv ../work/formal/sv/formal.v
+prep -top amd_am29027
+memory_map
+setundef -zero
+
+[files]
+../work/formal/sv/formal.v
