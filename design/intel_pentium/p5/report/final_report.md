@@ -605,3 +605,36 @@ and directed cases with and without VGA, all protected benches, the
 word shift suite, 70 Python tests, all four proof scripts and synthesis
 (0 problems) passed. The decode length whitelist proof now also allows
 ES, SS and DS overrides on word immediate forms.
+
+### General 32-bit core runs Doom E1M1
+
+`p5_core` replaces the per-instruction admission of `p5_scalar` with a
+general IA-32 integer core (see [spec](../spec/spec.md#general-core-p5_core)).
+Results with the rebuilt disk image, Verilator 5.055 and Unicorn 2.1.4:
+
+- An 8,000,000-row reference without timer replayed with no mismatch,
+  including the first 1.3M instructions of DOS/4GW's 32-bit code.
+- A 150,000,000-row reference recorded with `--timer` (1,828 IRQ0
+  deliveries, 78,772,959 transfers, 124 minutes) replayed with no mismatch
+  in 37 minutes. Every row compared PC, next PC, opcode, ordered memory
+  transfers, I/O, CS:EIP, all general registers, DS/ES/SS and FLAGS under
+  the defined-flag mask. The bench captured 126 VGA page flips; the last
+  show E1M1 with the status bar (ammo 50, health 100%).
+- 20 seeds of the randomized flat 32-bit fixture (`test_core32.py`, about
+  2,200 retirements each) passed. It found word SHLD/SHRD with counts above
+  16 and byte/word RCL errors, which were fixed.
+- `p5_core` lints clean with `-Wall` and synthesizes with Yosys to the
+  fine stage with 0 check problems (6,903 cells before mapping).
+
+An earlier 100M timer run ended with a DOS/4GW double fault. The cause was
+the reference timer model: the 8259A in-service register always read zero
+when polled, so DOS stopped issuing EOIs and IRQ0 stopped after six ticks.
+The RTL reproduced that run exactly. The oracle now answers IRR, ISR and
+mask reads, accepts specific EOIs, and alternates VGA input status 1.
+
+Limits: the timer is a deterministic model (8 instructions per PIT clock),
+not cycle timing. Keyboard, mouse and sound are absent, so no gameplay
+input is verified. Paging, VM86, CPL other than 0, task switches,
+exceptions and x87 arithmetic are not implemented; each stops the core.
+Doom 1.9 does not use them on this path. The Pentium's dual issue, branch
+prediction and data cache are not modeled.

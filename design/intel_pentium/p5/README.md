@@ -31,6 +31,16 @@ a separate stalled memory interface. No 386 or 486 core is instantiated.
 
 ## General core with 32-bit code
 
+![Doom E1M1 frame rendered by p5_core](report/assets/doom_e1m1_rtl.png)
+
+The frame above is Doom 1.9 shareware E1M1 at 150,000,000 instructions after
+reset. It was assembled from the VGA writes and DAC programming that
+`p5_core` performed in simulation, while the replay bench checked every one
+of those instructions against the Unicorn reference. The
+[animation](report/assets/doom_e1m1_rtl.gif) shows the last 40 of the
+126 captured page flips. Input, sound and real timing are not modeled, so
+the player stands still.
+
 [p5_core](src/p5_core.sv) is a general IA-32 integer core that runs real
 mode and ring-0 protected mode with 16 and 32-bit code, data and stack
 segments. It uses a [byte-serial decoder](src/p5_x86_decode.sv) for
