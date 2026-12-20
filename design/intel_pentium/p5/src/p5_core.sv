@@ -48,7 +48,7 @@ module p5_core (
 
     // ------------------------------------------------------------------
     // Architectural state
-    logic [31:0] R [8];
+    logic [7:0][31:0] R;              // packed: one register file vector
     logic [31:0] eflags, eip;
     logic [15:0] sel [6];
     logic [31:0] sbase [6], slimit [6];

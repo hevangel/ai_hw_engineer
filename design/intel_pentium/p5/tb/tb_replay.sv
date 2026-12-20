@@ -4,12 +4,22 @@
 // I/O events, CS:EIP, general registers, segment selectors and FLAGS under
 // the reference's defined-flag mask. Port input values come from the
 // reference trace; INS data comes from the matching reference memory write,
-// so no device model is needed. After HLT the bench raises INTR with vector
-// 08h, as the oracle does.
+// so no device model is needed. With an archive recorded with --timer,
+// disk.irq lists the rows that start with IRQ0 delivery and the vector; the
+// bench raises INTR at that instruction boundary. Otherwise HLT is followed
+// by INTR with vector 08h, as the oracle does.
 //
 //   +dir=PATH     directory holding disk.trace, disk.mem, disk.hex, vga.hex
 //   +limit=N      stop comparing after N retirements (default: all)
 //   +progress=N   print a line every N retirements
+//   +frames=PATH  write VGA frames as PATH_NNNN.ppm when the CRTC start
+//                 address changes (page flip) and at the end
+//   +text         print the 80x25 text screen at the end
+//
+// The VGA capture only observes core outputs; it does not change data read
+// by the core, which sees flat RAM exactly as the reference does. It models
+// the sequencer map mask and memory mode, the DAC and the CRTC start address
+// for chained mode 13h and unchained 256-colour pages.
 module tb_replay;
     /* verilator lint_off UNUSEDSIGNAL */
     logic intr = 0, intr_ack, halted;
@@ -41,6 +51,91 @@ module tb_replay;
     p5_core dut (.*);
     /* verilator lint_on UNUSEDSIGNAL */
 
+    // ---------------- VGA observer ----------------
+    /* verilator lint_off WIDTHEXPAND */
+    /* verilator lint_off WIDTHTRUNC */
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [7:0] planes [4][65536];
+    logic [7:0] dac [768];
+    logic [7:0] seq_index, crtc_index, seq_map, seq_mode, dac_write;
+    logic [1:0] dac_phase;
+    logic [15:0] crtc_start;
+    string frame_path;
+    int frame_count = 0, frame_limit = 400;
+    bit frames_on = 0;
+    initial begin
+        seq_map = 8'hf; seq_mode = 8'h0e; crtc_start = 0; dac_write = 0; dac_phase = 0;
+        for (int i = 0; i < 768; i++) dac[i] = 0;
+        for (int p = 0; p < 4; p++) for (int i = 0; i < 65536; i++) planes[p][i] = 0;
+    end
+    task automatic dump_frame;
+        integer f;
+        string name;
+        if (!frames_on || frame_count >= frame_limit) return;
+        name = $sformatf("%s_%04d.ppm", frame_path, frame_count);
+        f = $fopen(name, "wb");
+        $fwrite(f, "P6\n320 200\n255\n");
+        for (int y = 0; y < 200; y++)
+            for (int x = 0; x < 320; x++) begin
+                logic [7:0] c;
+                if (seq_mode[3]) c = planes[x & 3][16'(crtc_start * 4 + y * 320 + x) >> 2];
+                else c = planes[x & 3][16'(crtc_start + y * 80 + (x >> 2))];
+                $fwrite(f, "%c%c%c", {dac[c*3][5:0], 2'b0}, {dac[c*3+1][5:0], 2'b0}, {dac[c*3+2][5:0], 2'b0});
+            end
+        $fclose(f);
+        frame_count++;
+    endtask
+    task automatic vga_byte_out(input logic [15:0] p, input logic [7:0] v);
+        case (p)
+            16'h3c4: seq_index = v;
+            16'h3c5: begin if (seq_index == 2) seq_map = v; else if (seq_index == 4) seq_mode = v; end
+            16'h3c8: begin dac_write = v; dac_phase = 0; end
+            16'h3c9: begin
+                dac[dac_write * 3 + dac_phase] = v;
+                if (dac_phase == 2) begin dac_phase = 0; dac_write++; end
+                else dac_phase++;
+            end
+            16'h3d4: crtc_index = v;
+            16'h3d5: begin
+                logic [15:0] old;
+                old = crtc_start;
+                if (crtc_index == 8'h0c) crtc_start[15:8] = v;
+                else if (crtc_index == 8'h0d) crtc_start[7:0] = v;
+                if (crtc_index == 8'h0c && old != crtc_start) dump_frame();
+            end
+            default: ;
+        endcase
+    endtask
+    task automatic vga_out(input logic [15:0] p, input logic [31:0] v, input logic [2:0] sz);
+        for (int i = 0; i < sz; i++) vga_byte_out(p + 16'(i), v[8*i +: 8]);
+    endtask
+    task automatic vga_write(input logic [31:0] a, input logic [31:0] v, input int bytes);
+        for (int i = 0; i < bytes; i++) begin
+            logic [31:0] b;
+            b = a + i;
+            if (b >= 32'ha0000 && b < 32'hb0000) begin
+                if (seq_mode[3]) planes[b[1:0]][16'(b - 32'ha0000) >> 2] = v[8*i +: 8];
+                else for (int pl = 0; pl < 4; pl++)
+                    if (seq_map[pl]) planes[pl][16'(b - 32'ha0000)] = v[8*i +: 8];
+            end
+        end
+    endtask
+    task automatic print_text;
+        for (int r = 0; r < 25; r++) begin
+            string line;
+            line = "";
+            for (int c = 0; c < 80; c++) begin
+                logic [7:0] ch;
+                ch = ram[32'hb8000 + r * 160 + c * 2];
+                line = {line, string'((ch >= 32 && ch < 127) ? ch : 8'h20)};
+            end
+            $display("|%s|", line);
+        end
+    endtask
+    /* verilator lint_on UNUSEDSIGNAL */
+    /* verilator lint_on WIDTHTRUNC */
+    /* verilator lint_on WIDTHEXPAND */
+
     task automatic tick;
         #5 clk = 1;
         #5 clk = 0;
@@ -59,9 +154,14 @@ module tb_replay;
         logic [2:0] expected_size;
         logic peeked, have_row;
         logic [31:0] p_owner, p_write, p_location, p_size, p_value;
+        integer ifd, irq_row, irq_count;
+        logic [31:0] irq_vector;
+        logic after_halt;
         if (!$value$plusargs("dir=%s", dir)) dir = "work";
         if (!$value$plusargs("limit=%d", limit)) limit = -1;
         if (!$value$plusargs("progress=%d", progress)) progress = 0;
+        if ($value$plusargs("frames=%s", frame_path)) frames_on = 1;
+        if (!$value$plusargs("frame_limit=%d", frame_limit)) frame_limit = 400;
         for (int i = 0; i < RAM; i++) ram[i] = 0;
         $readmemh({dir, "/disk.hex"}, rom);
         for (int i = 0; i < 65536; i++) ram[983040 + i] = rom[i];
@@ -71,6 +171,11 @@ module tb_replay;
         mfd = $fopen({dir, "/disk.mem"}, "r");
         if (mfd == 0) $fatal(1, "missing memory log");
         if (limit >= 0 && limit < count) count = limit;
+        ifd = $fopen({dir, "/disk.irq"}, "r");
+        irq_row = -1;
+        irq_count = 0;
+        if (ifd != 0 && $fscanf(ifd, "%h %h", irq_row, irq_vector) != 2) irq_row = -1;
+        after_halt = 0;
         tick();
         rst_n = 1;
         cycles = 0;
@@ -84,6 +189,19 @@ module tb_replay;
                 expected_next, expected_cs, expected_ip, expected_gpr, expected_flags, event_type, out_port,
                 out_value, expected_ds, expected_es, expected_ss, expected_count, expected_high, mask,
                 expected_size) != 17) $fatal(1, "short trace at row %0d", n);
+            if (n == irq_row) begin
+                // Deliver IRQ0 at this boundary (after HLT the core is halted).
+                intr_vector = irq_vector[7:0];
+                intr = 1;
+                #1;
+                if (!intr_ack) $fatal(1, "step %0d: interrupt not acknowledged", n);
+                tick();
+                intr = 0;
+                #1;
+                irq_count++;
+                if ($fscanf(ifd, "%h %h", irq_row, irq_vector) != 2) irq_row = -1;
+            end else if (after_halt) $fatal(1, "step %0d: HLT without a recorded interrupt", n);
+            after_halt = 0;
             while (!retire && !unsupported) begin
                 cycles++;
                 if (cycles > 2000000000) $fatal(1, "timeout at step %0d", n);
@@ -113,6 +231,8 @@ module tb_replay;
                     if (waits == 3) begin
                         mem_ready = 1;
                         if (mem_write) begin
+                            if (mem_addr >= 32'h9fffd && mem_addr < 32'hb0000)
+                                vga_write(mem_addr, mem_out, mem_dword ? 4 : mem_word ? 2 : 1);
                             ram[mem_addr[23:0]] = mem_out[7:0];
                             if (mem_word) ram[mem_addr[23:0] + 1] = mem_out[15:8];
                             if (mem_dword) begin
@@ -164,6 +284,8 @@ module tb_replay;
                  (io_write && io_out != out_value))))
                 $fatal(1, "step %0d I/O mismatch at %h: port %h write %b size %0d value %h, expected type %0d port %h size %0d value %h",
                        n, pc, port, io_write, io_size, io_write ? io_out : io_in, event_type, out_port, expected_size, out_value);
+            if (io_valid && io_write && (port[15:4] == 12'h3c || port[15:4] == 12'h3d))
+                vga_out(port, io_out, io_size);
             tick();
             mem_ready = 0;
             io_ready = 0;
@@ -173,6 +295,9 @@ module tb_replay;
                     if (!halted || retire || mem_valid || io_valid || intr_ack) $fatal(1, "HLT did not quiesce");
                     tick();
                 end
+            end
+            if (opcode == 8'hf4 && ifd != 0) after_halt = 1;
+            else if (opcode == 8'hf4) begin
                 intr_vector = 8'h08;
                 intr = 1;
                 #1;
@@ -192,8 +317,12 @@ module tb_replay;
             if (progress > 0 && (n + 1) % progress == 0)
                 $display("progress %0d retirements, %0d transfers, PC %h", n + 1, transactions, expected_pc);
         end
+        dump_frame();
+        if ($test$plusargs("text")) print_text();
+        if (frames_on) $display("VGA frames written: %0d", frame_count);
         if (count == limit) begin
-            $display("PASS replay: %0d retirements, %0d transfers (limit)", count, transactions);
+            $display("PASS replay: %0d retirements, %0d transfers, %0d timer interrupts (limit)",
+                     count, transactions, irq_count);
         end else begin
             if (!unsupported) begin
                 // The archive ended by budget; the next instruction should still decode.

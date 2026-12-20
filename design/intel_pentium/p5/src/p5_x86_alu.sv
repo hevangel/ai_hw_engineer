@@ -117,7 +117,7 @@ module p5_x86_alu (
                     ring[w] = flags_in[0];
                     for (int i = 0; i < 32; i++)
                         if (i < rk) begin
-                            if (op == RCL) ring = ((ring << 1) | {32'b0, ring[w]}) & ({1'b1, m} | 33'h0);
+                            if (op == RCL) ring = ((ring << 1) | {32'b0, ring[w]}) & ((33'h1 << (w + 6'd1)) - 33'h1);
                             else begin
                                 low = ring[0];
                                 ring = ring >> 1;
@@ -151,13 +151,14 @@ module p5_x86_alu (
                 if (count == 0) begin keep = 1; writes = 0; end
                 else begin
                     if (op == SHLD) begin
-                        dbl = size == 1 ? {32'b0, am[15:0], bm[15:0]} << 16 : {am, bm};
+                        // Word form shifts dest:src:dest, as Intel and the reference do for counts above 16.
+                        dbl = size == 1 ? {am[15:0], bm[15:0], am[15:0], 16'b0} : {am, bm};
                         dbl1 = dbl << (count - 5'd1);
-                        r = (size == 1 ? {16'b0, dbl1[46:31]} : dbl1[62:31]) & m;
+                        r = (size == 1 ? {16'b0, dbl1[62:47]} : dbl1[62:31]) & m;
                         cf = dbl1[63];
                         of = dbl1[63] ^ msb(r, size);
                     end else begin
-                        dbl = size == 1 ? {32'b0, bm[15:0], am[15:0]} : {bm, am};
+                        dbl = size == 1 ? {16'b0, am[15:0], bm[15:0], am[15:0]} : {bm, am};
                         dbl1 = dbl >> (count - 5'd1);
                         r = 32'((dbl1 >> 1) & {32'b0, m});
                         cf = dbl1[0];
