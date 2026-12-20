@@ -41,4 +41,6 @@ Note: 210963-001 is marked Preliminary; the 43204/43205 contract is therefore pr
 
 Target architectural behavior first, not original microcode or exact cycles. Native timing, original microcode, electrical/pin compatibility and physical validation are separate milestones. An independent oracle (not derived from the RTL) and real historical 432 machine-code images are required before any member is signed off, per the repository's escaped-defect rules.
 
-Open next steps: page-level extraction of the Release 3.2 instruction set and object formats into the member specs; assumption ledgers; locating any independent emulator or code images usable as an oracle.
+Progress: the Release 3.2 instruction encoding (46 class codes, format field, reference-field formats, 245 operator rows) is transcribed and mechanically checked in the [43201 specification](intel_43201/spec/spec.md). The manual contradicts itself on eight opcodes. Three are resolved by internal collisions; five process-communication opcodes remain open until checked against real object code (ledger A1).
+
+Open next steps: object formats (chapter 9) and operator semantics (chapter 10) for the 43202; fault codes (chapter 12); an independent oracle (emulator or real Release 3.2 code images); member specs for 43203 to 43205.

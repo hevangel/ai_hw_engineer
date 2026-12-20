@@ -6,4 +6,8 @@ Member of the [Intel iAPX 432 family](../README.md). Issue: [#480](https://githu
 
 Primary sources: 171860-004 (Release 3.2 architecture), 171873-001 data sheet. See the family [source audit](../README.md#sources) for the release decision.
 
-Documents: [specification](spec/spec.md) (template, not yet filled).
+Documents:
+
+- [Specification](spec/spec.md): Release 3.2 instruction-stream contract (class, format, reference fields), with an assumption and discrepancy ledger. In progress.
+- [Class encodings](spec/gdp_r32_classes.tsv) and [operator encodings](spec/gdp_r32_opcodes.tsv), transcribed from 171860-004 chapter 11 and reconciled against chapter 10.
+- Table check: `python3 scripts/check_opcode_table.py` (prefix-code and class/length consistency; currently 0 errors).

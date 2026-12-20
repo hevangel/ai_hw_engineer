@@ -6,4 +6,4 @@ Member of the [Intel iAPX 432 family](../README.md). Issue: [#481](https://githu
 
 Primary sources: 171860-004 (Release 3.2 architecture), 171873-001 data sheet. See the family [source audit](../README.md#sources) for the release decision.
 
-Documents: [specification](spec/spec.md) (template, not yet filled).
+Documents: [specification](spec/spec.md) (template, not yet filled). The shared GDP operator set and encodings are in the [43201 specification](../intel_43201/spec/spec.md).

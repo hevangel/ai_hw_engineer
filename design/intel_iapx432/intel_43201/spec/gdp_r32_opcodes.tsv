@@ -1,0 +1,248 @@
+# iAPX 432 GDP Release 3.2 operator encodings. Source: Intel 171860-004 (Jan 1984), Ch.11 "Opcode Encoding Summary" pp.11-10..11-16, reconciled against Ch.10 operator descriptions.
+# Bit strings are MSB..LSB as printed; the instruction stream is consumed LSB first. opcode "none" = class alone selects the operator.
+group	operator	order	operand_lengths	class	opcode	ch11_opcode	note
+CHARACTER	Move Character	2	b,b	011110	00	00	
+CHARACTER	Zero Character	1	b	010110	0	0	
+CHARACTER	One Character	1	b	010110	01	01	
+CHARACTER	Save Character	1	b	010110	11	11	
+CHARACTER	AND Character	3	b,b,b	011101	000	000	
+CHARACTER	Inclusive OR Character	3	b,b,b	011101	100	100	
+CHARACTER	Exclusive OR Character	3	b,b,b	011101	010	010	
+CHARACTER	Equivalence Character	3	b,b,b	011101	110	110	
+CHARACTER	NOT Character	2	b,b	011110	10	10	
+CHARACTER	Add Character	3	b,b,b	011101	001	001	
+CHARACTER	Subtract Character	3	b,b,b	011101	101	101	
+CHARACTER	Increment Character	2	b,b	011110	001	001	
+CHARACTER	Decrement Character	2	b,b	011110	101	101	
+CHARACTER	Equal Character	3	b,b,b	011101	0011	0011	
+CHARACTER	Not Equal Character	3	b,b,b	011101	1011	1011	
+CHARACTER	Equal Zero Character	2	b,b	011110	011	011	
+CHARACTER	Not Equal Zero Character	2	b,b	011110	111	111	
+CHARACTER	Less Than Character	3	b,b,b	011101	0111	0111	
+CHARACTER	Less Than or Equal Character	3	b,b,b	011101	1111	1111	
+CHARACTER	Convert Character to Short Ordinal	2	b,db	111110	none	none	
+CHARACTER	Convert Character to Integer	2	b,w	000001	none	none	
+SHORT-ORDINAL	Move Short Ordinal	2	db,db	0100	0000	0000	
+SHORT-ORDINAL	Zero Short Ordinal	1	db	0000	000	0000	Ch.11 table gives 0000; Ch.10 p.10-20 gives 000; Ch.10 adopted
+SHORT-ORDINAL	One Short Ordinal	1	db	0000	0100	0100	
+SHORT-ORDINAL	Save Short Ordinal	1	db	0000	1100	1100	
+SHORT-ORDINAL	AND Short Ordinal	3	db,db,db	0010	0000	0000	
+SHORT-ORDINAL	Inclusive OR Short Ordinal	3	db,db,db	0010	1000	1000	
+SHORT-ORDINAL	Exclusive OR Short Ordinal	3	db,db,db	0010	0100	0100	
+SHORT-ORDINAL	Equivalence Short Ordinal	3	db,db,db	0010	1100	1100	
+SHORT-ORDINAL	NOT Short Ordinal	2	db,db	0100	1000	1000	
+SHORT-ORDINAL	Extract Short Ordinal	3	db,db,db	0010	0010	0010	
+SHORT-ORDINAL	Insert Short Ordinal	3	db,db,db	0010	1010	1010	
+SHORT-ORDINAL	Significant Bit Short Ordinal	2	db,db	0100	0100	0100	
+SHORT-ORDINAL	Add Short Ordinal	3	db,db,db	0010	0110	0110	
+SHORT-ORDINAL	Subtract Short Ordinal	3	db,db,db	0010	1110	1110	
+SHORT-ORDINAL	Increment Short Ordinal	2	db,db	0100	1100	1100	
+SHORT-ORDINAL	Decrement Short Ordinal	2	db,db	0100	0010	0010	
+SHORT-ORDINAL	Multiply Short Ordinal	3	db,db,db	0010	0001	0001	
+SHORT-ORDINAL	Divide Short Ordinal	3	db,db,db	0010	1001	1001	
+SHORT-ORDINAL	Remainder Short Ordinal	3	db,db,db	0010	0101	0101	
+SHORT-ORDINAL	Equal Short Ordinal	3	db,db,b	111101	000	000	
+SHORT-ORDINAL	Not Equal Short Ordinal	3	db,db,b	111101	100	100	
+SHORT-ORDINAL	Equal Zero Short Ordinal	2	db,b	100001	00	00	
+SHORT-ORDINAL	Not Equal Zero Short Ordinal	2	db,b	100001	10	10	
+SHORT-ORDINAL	Less Than Short Ordinal	3	db,db,b	111101	010	010	
+SHORT-ORDINAL	Less Than or Equal Short Ordinal	3	db,db,b	111101	110	110	
+SHORT-ORDINAL	Convert Short Ordinal to Integer	2	db,w	010001	00	00	
+SHORT-INTEGER	Move Short Integer	2	db,db	0100	0000	0000	
+SHORT-INTEGER	Zero Short Integer	1	db	0000	000	000	
+SHORT-INTEGER	One Short Integer	1	db	0000	0100	0100	
+SHORT-INTEGER	Save Short Integer	1	db	0000	1100	1100	
+SHORT-INTEGER	Add Short Integer	3	db,db,db	0010	1101	1101	
+SHORT-INTEGER	Subtract Short Integer	3	db,db,db	0010	0011	0011	
+SHORT-INTEGER	Increment Short Integer	2	db,db	0100	1010	1010	
+SHORT-INTEGER	Decrement Short Integer	2	db,db	0100	0110	0110	
+SHORT-INTEGER	Negate Short Integer	2	db,db	0100	1110	1110	
+SHORT-INTEGER	Multiply Short Integer	3	db,db,db	0010	01011	01011	
+SHORT-INTEGER	Divide Short Integer	3	db,db,db	0010	11011	11011	
+SHORT-INTEGER	Remainder Short Integer	3	db,db,db	0010	00111	00111	
+SHORT-INTEGER	Equal Short Integer	3	db,db,b	111101	000	000	
+SHORT-INTEGER	Not Equal Short Integer	3	db,db,b	111101	100	100	
+SHORT-INTEGER	Equal Zero Short Integer	2	db,b	100001	00	00	
+SHORT-INTEGER	Not Equal Zero Short Integer	2	db,b	100001	10	10	
+SHORT-INTEGER	Less Than Short Integer	3	db,db,b	111101	001	001	
+SHORT-INTEGER	Less Than or Equal Short Integer	3	db,db,b	111101	101	101	
+SHORT-INTEGER	Positive Short Integer	2	db,b	100001	01	01	
+SHORT-INTEGER	Negative Short Integer	2	db,b	100001	011	011	
+SHORT-INTEGER	Move in Range Short Integer	3	w,db,db	110011	none	none	
+SHORT-INTEGER	Convert Short Integer to Integer	2	db,w	010001	010	010	
+ORDINAL	Move Ordinal	2	w,w	1100	000	000	
+ORDINAL	Zero Ordinal	1	w	110110	00	00	
+ORDINAL	One Ordinal	1	w	110110	010	010	
+ORDINAL	Save Ordinal	1	w	110110	110	110	
+ORDINAL	AND Ordinal	3	w,w,w	1010	000	000	
+ORDINAL	Inclusive OR Ordinal	3	w,w,w	1010	0100	0100	
+ORDINAL	Exclusive OR Ordinal	3	w,w,w	1010	1100	1100	
+ORDINAL	Equivalence Ordinal	3	w,w,w	1010	0010	0010	
+ORDINAL	NOT Ordinal	2	w,w	1100	100	100	
+ORDINAL	Extract Ordinal	3	db,w,w	100011	00	00	
+ORDINAL	Insert Ordinal	3	db,w,w	100011	10	10	
+ORDINAL	Significant Bit Ordinal	2	w,db	101001	00	00	
+ORDINAL	Add Ordinal	3	w,w,w	1010	1010	1010	
+ORDINAL	Subtract Ordinal	3	w,w,w	1010	0110	0110	
+ORDINAL	Increment Ordinal	2	w,w	1100	010	010	
+ORDINAL	Decrement Ordinal	2	w,w	1100	0110	1110	Ch.11 table gives 1110; Ch.10 p.10-35 gives 0110; Ch.10 adopted
+ORDINAL	Multiply Ordinal	3	w,w,w	1010	1110	1110	
+ORDINAL	Divide Ordinal	3	w,w,w	1010	0001	0001	
+ORDINAL	Remainder Ordinal	3	w,w,w	1010	1001	1001	
+ORDINAL	Index Ordinal	3	w,w,w	1010	0101	0101	
+ORDINAL	Equal Ordinal	3	w,w,b	001011	000	000	
+ORDINAL	Not Equal Ordinal	3	w,w,b	001011	100	100	
+ORDINAL	Equal Zero Ordinal	2	w,b	001001	000	000	
+ORDINAL	Not Equal Zero Ordinal	2	w,b	001001	100	100	
+ORDINAL	Less Than Ordinal	3	w,w,b	001011	010	010	
+ORDINAL	Less Than or Equal Ordinal	3	w,w,b	001011	110	110	
+ORDINAL	Convert Ordinal to Integer	2	w,w	1100	1110	1110	
+ORDINAL	Convert Ordinal to Temporary Real	2	w,ew	011001	0	0	
+INTEGER	Move Integer	2	w,w	1100	000	000	
+INTEGER	Zero Integer	1	w	110110	00	00	
+INTEGER	One Integer	1	w	110110	010	010	
+INTEGER	Save Integer	1	w	110110	110	110	
+INTEGER	Add Integer	3	w,w,w	1010	1101	1101	
+INTEGER	Subtract Integer	3	w,w,w	1010	0011	0011	
+INTEGER	Increment Integer	2	w,w	1100	0001	0001	
+INTEGER	Decrement Integer	2	w,w	1100	1001	1001	
+INTEGER	Negate Integer	2	w,w	1100	0101	1101	Ch.11 table gives 1101; Ch.10 p.10-40 gives 0101; Ch.10 adopted
+INTEGER	Multiply Integer	3	w,w,w	1010	1011	1011	
+INTEGER	Divide Integer	3	w,w,w	1010	0111	0111	
+INTEGER	Remainder Integer	3	w,w,w	1010	1111	1111	
+INTEGER	Equal Integer	3	w,w,b	001011	000	000	
+INTEGER	Not Equal Integer	3	w,w,b	001011	100	100	
+INTEGER	Equal Zero Integer	2	w,b	001001	000	000	
+INTEGER	Not Equal Zero Integer	2	w,b	001001	100	100	
+INTEGER	Less Than Integer	3	w,w,b	001011	001	001	
+INTEGER	Less Than or Equal Integer	3	w,w,b	001011	101	101	
+INTEGER	Positive Integer	2	w,b	001001	010	010	
+INTEGER	Negative Integer	2	w,b	001001	110	110	
+INTEGER	Move in Range Integer	3	dw,w,w	111011	none	none	
+INTEGER	Convert Integer to Character	2	w,b	001001	001	001	
+INTEGER	Convert Integer to Short Ordinal	2	w,db	101001	10	10	
+INTEGER	Convert Integer to Short Integer	2	w,db	101001	01	01	
+INTEGER	Convert Integer to Ordinal	2	w,w	1100	1110	1110	alias of Convert Ordinal to Integer (Ch.10 ID 88: one operator, two names)
+INTEGER	Convert Integer to Temporary Real	2	w,ew	011001	01	01	
+SHORT-REAL	Move Short Real	2	w,w	1100	000	000	
+SHORT-REAL	Zero Short Real	1	w	110110	00	00	
+SHORT-REAL	Save Short Real	1	w	110110	110	110	
+SHORT-REAL	Add Short Real	3	w,w,ew	101011	00	00	
+SHORT-REAL	Add Temporary Real to Short Real	3	ew,w,ew	110111	00	00	
+SHORT-REAL	Add Short Real to Temporary Real	3	w,ew,ew	011011	00	00	
+SHORT-REAL	Subtract Short Real	3	w,w,ew	101011	10	10	
+SHORT-REAL	Subtract Temporary Real from Short Real	3	ew,w,ew	110111	10	10	
+SHORT-REAL	Subtract Short Real from Temporary Real	3	w,ew,ew	011011	10	10	
+SHORT-REAL	Multiply Short Real	3	w,w,ew	101011	01	01	
+SHORT-REAL	Multiply Temporary Real by Short Real	3	ew,w,ew	110111	01	01	
+SHORT-REAL	Multiply Short Real by Temporary Real	3	w,ew,ew	011011	01	01	
+SHORT-REAL	Divide Short Real	3	w,w,ew	101011	11	11	
+SHORT-REAL	Divide Temporary Real into Short Real	3	ew,w,ew	110111	11	11	
+SHORT-REAL	Divide Short Real into Temporary Real	3	w,ew,ew	011011	11	11	
+SHORT-REAL	Negate Short Real	2	w,w	1100	1101	1101	
+SHORT-REAL	Absolute Value Short Real	2	w,w	1100	0011	0011	
+SHORT-REAL	Equal Short Real	3	w,w,b	001011	011	011	
+SHORT-REAL	Equal Zero Short Real	2	w,b	001001	101	101	
+SHORT-REAL	Less Than Short Real	3	w,w,b	001011	0111	0111	
+SHORT-REAL	Less Than or Equal Short Real	3	w,w,b	001011	1111	1111	
+SHORT-REAL	Positive Short Real	2	w,b	001001	011	011	
+SHORT-REAL	Negative Short Real	2	w,b	001001	111	111	
+SHORT-REAL	Convert Short Real to Temporary Real	2	w,ew	011001	11	11	
+REAL	Move Real	2	dw,dw	000101	00	00	
+REAL	Zero Real	1	dw	001110	0	0	
+REAL	Save Real	1	dw	001110	1	1	
+REAL	Add Real	3	dw,dw,ew	100111	00	00	
+REAL	Add Temporary Real to Real	3	ew,dw,ew	001111	00	00	
+REAL	Add Real to Temporary Real	3	dw,ew,ew	010111	00	00	
+REAL	Subtract Real	3	dw,dw,ew	100111	10	10	
+REAL	Subtract Temporary Real from Real	3	ew,dw,ew	001111	10	10	
+REAL	Subtract Real from Temporary Real	3	dw,ew,ew	010111	10	10	
+REAL	Multiply Real	3	dw,dw,ew	100111	01	01	
+REAL	Multiply Temporary Real by Real	3	ew,dw,ew	001111	01	01	
+REAL	Multiply Real by Temporary Real	3	dw,ew,ew	010111	01	01	
+REAL	Divide Real	3	dw,dw,ew	100111	11	11	
+REAL	Divide Temporary Real into Real	3	ew,dw,ew	001111	11	11	
+REAL	Divide Real into Temporary Real	3	dw,ew,ew	010111	11	11	
+REAL	Negate Real	2	dw,dw	000101	10	10	
+REAL	Absolute Value Real	2	dw,dw	000101	01	01	
+REAL	Equal Real	3	dw,dw,b	000111	0	0	
+REAL	Equal Zero Real	2	dw,b	111001	0	0	
+REAL	Less Than Real	3	dw,dw,b	000111	01	01	
+REAL	Less Than or Equal Real	3	dw,dw,b	000111	11	11	
+REAL	Positive Real	2	dw,b	111001	01	01	
+REAL	Negative Real	2	dw,b	111001	11	11	
+REAL	Convert Real to Temporary Real	2	dw,ew	100101	none	none	
+TEMPORARY-REAL	Move Temporary Real	2	ew,ew	101101	00	00	
+TEMPORARY-REAL	Zero Temporary Real	1	ew	101110	0	0	
+TEMPORARY-REAL	Save Temporary Real	1	ew	101110	1	1	
+TEMPORARY-REAL	Add Temporary Real	3	ew,ew,ew	011111	00	00	
+TEMPORARY-REAL	Subtract Temporary Real	3	ew,ew,ew	011111	10	10	
+TEMPORARY-REAL	Multiply Temporary Real	3	ew,ew,ew	011111	01	01	
+TEMPORARY-REAL	Divide Temporary Real	3	ew,ew,ew	011111	011	011	
+TEMPORARY-REAL	Remainder Temporary Real	3	ew,ew,ew	011111	111	111	
+TEMPORARY-REAL	Negate Temporary Real	2	ew,ew	101101	10	10	
+TEMPORARY-REAL	Square Root Temporary Real	2	ew,ew	101101	01	01	
+TEMPORARY-REAL	Absolute Value Temporary Real	2	ew,ew	101101	11	11	
+TEMPORARY-REAL	Equal Temporary Real	3	ew,ew,b	101111	0	0	
+TEMPORARY-REAL	Equal Zero Temporary Real	2	ew,b	010101	0	0	
+TEMPORARY-REAL	Less Than Temporary Real	3	ew,ew,b	101111	01	01	
+TEMPORARY-REAL	Less Than or Equal Temporary Real	3	ew,ew,b	101111	11	11	
+TEMPORARY-REAL	Positive Temporary Real	2	ew,b	010101	01	01	
+TEMPORARY-REAL	Negative Temporary Real	2	ew,b	010101	11	11	
+TEMPORARY-REAL	Convert Temporary Real to Ordinal	2	ew,w	110101	0	0	
+TEMPORARY-REAL	Convert Temporary Real to Integer	2	ew,w	110101	01	01	
+TEMPORARY-REAL	Convert Temporary Real to Short Real	2	ew,w	110101	11	11	
+TEMPORARY-REAL	Convert Temporary Real to Real	2	ew,dw	001101	none	none	
+OBJECT	Branch	0	none	100110	none	none	
+OBJECT	Branch True	1	b	1000	0	0	
+OBJECT	Branch False	1	b	1000	1	1	
+OBJECT	Branch Indirect	1	db	0000	0010	0010	
+OBJECT	Branch Intersegment	1	w	110110	001	001	
+OBJECT	Branch Intersegment without Trace	1	w	110110	101	101	
+OBJECT	Branch Intersegment and Link	2	w,w	1100	1011	1011	
+OBJECT	Breakpoint	0	none	111111	none	none	
+OBJECT	Copy Access Descriptor	2	db,db	0100	0001	0001	
+OBJECT	Null Access Descriptor	1	db	0000	1010	1010	
+OBJECT	Amplify Rights	2	db,db	0100	1001	1001	
+OBJECT	Restrict Rights	2	w,db	101001	011	011	
+OBJECT	Retrieve Type Definition	2	db,db	0100	0101	0101	
+OBJECT	Create Refinement	3	db,w,dw	010011	none	none	
+OBJECT	Create Typed Refinement	2	dw,dw	000101	11	11	
+OBJECT	Create Object	3	db,db,w	000011	0	0	
+OBJECT	Create Typed Object	3	db,w,w	100011	01	01	
+OBJECT	Inspect Access Descriptor	2	db,w	010001	110	110	
+OBJECT	Inspect Object	2	db,w	010001	001	001	
+OBJECT	Equal Access	3	db,db,b	111101	0011	0011	
+OBJECT	Move to Embedded Data Value	2	w,db	101001	111	111	
+OBJECT	Move from Embedded Data Value	2	db,w	010001	110	110	alias of Inspect Access Descriptor (Ch.10 ID 187, p.10-79: "identical")
+OBJECT	Lock Object	3	db,db,b	111101	1011	1011	
+OBJECT	Unlock Object	2	db,db	0100	1101	1101	
+OBJECT	Indivisibly Add Short Ordinal	2	db,db	0100	0011	0011	
+OBJECT	Indivisibly Add Ordinal	2	w,w	1100	0111	0111	
+OBJECT	Indivisibly Insert Short Ordinal	3	db,db,db	0010	10111	10111	
+OBJECT	Indivisibly Insert Ordinal	3	db,w,w	100011	011	011	
+OBJECT	Enter Environment 1	1	db	0000	0110	0110	
+OBJECT	Enter Environment 2	1	db	0000	1110	1110	
+OBJECT	Enter Environment 3	1	db	0000	0001	0001	
+OBJECT	Copy Process Globals	1	db	0000	1001	1001	
+OBJECT	Set Context Mode	1	db	0000	0101	0101	
+OBJECT	Adjust Stack Pointer	2	db,db	0100	01011	01011	
+OBJECT	Call	2	db,w	010001	101	101	
+OBJECT	Call Through Domain	2	db,w	010001	011	011	
+OBJECT	Return	0	none	000110	0	0	
+OBJECT	Return and Fault	0	none	000110	1	1	
+OBJECT	Send	2	db,db	0100	11011	01111	Ch.11 table gives 01111; Ch.10 p.10-93 gives 11011; Ch.10 adopted
+OBJECT	Receive	1	db	0000	1101	1011	Ch.11 table gives 1011; Ch.10 p.10-94 gives 1101; Ch.10 adopted
+OBJECT	Conditional Send	3	db,db,b	111101	0111	0111	
+OBJECT	Conditional Receive	2	db,b	100001	111	111	
+OBJECT	Surrogate Send	3	db,db,w	000011	1	1	
+OBJECT	Surrogate Receive	2	db,w	010001	111	111	
+OBJECT	Delay Process	1	db	0000	0011	0111	Ch.11 table gives 0111; Ch.10 p.10-99 gives 0011; Ch.10 adopted
+OBJECT	Send Process	1	db	0000	1011	1111	Ch.11 table gives 1111; Ch.10 p.10-100 gives 1011; Ch.10 adopted
+OBJECT	Set Process Mode	2	db,db	0100	00111	11111	Ch.11 table gives 11111; Ch.10 p.10-100 gives 00111; Ch.10 adopted
+OBJECT	Read Process Clock	1	w	110110	011	011	
+OBJECT	Send to Processor	3	db,db,b	111101	1111	1111	
+OBJECT	Read Processor Status	1	w	110110	111	111	
+OBJECT	Move to Interconnect	3	db,db,db	0010	01111	01111	
+OBJECT	Move from Interconnect	3	db,db,db	0010	11111	11111	
+OBJECT	Block Move	3	w,w,db	110001	none	none	

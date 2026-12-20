@@ -1,66 +1,214 @@
-# Specification: intel_43201
+# Specification: Intel iAPX 43201 (GDP instruction decode unit)
+
+**Status: specification in progress. No RTL exists.** This document records
+the source-backed instruction-stream contract that the 43201 must decode for
+the selected GDP revision. Everything here is transcribed from the primary
+source with page references; assumptions are listed in section 7.
 
 ## 1. Overview
 
-Brief description of the chip functionality and purpose.
+The iAPX 432 General Data Processor (GDP) is a two-chip 32-bit processor: the
+43201 instruction decoder and the 43202 execution unit (data sheet 171873-001,
+February 1981, p.1). The 43201 fetches the bit-addressed instruction stream,
+decodes operator class, format, operand references and opcode, and passes
+microinstructions to the 43202. The repository targets architectural behavior
+first; the original 43201/43202 microinstruction interface, microcode and
+cycle timing are separate, later milestones.
 
-## 2. Features
+## 2. Revision and sources
 
-- Feature 1
-- Feature 2
-- Feature 3
+| Ref | Document | Use |
+| --- | --- | --- |
+| [ARM] | Intel 171860-004, *iAPX 432 General Data Processor Architecture Reference Manual*, Jan 1984 (bitsavers `components/intel/iAPX_432/171860-004_..._Feb84.pdf`) | Normative for Release 3.2 |
+| [DS] | Intel 171873-001, *iAPX 43201/43202 VLSI General Data Processor*, Feb 1981 | Pins, bus, early implementation; Release 1.0 era |
 
-## 3. Interfaces
+[ARM] revision history (p.iii): -001 Release 1.0 (01/81); -002 Release 2.0
+(10/81); -003 Release 3.0 (10/82); -004 Release 3.2 (01/84). Preface p.v:
+"This manual describes Release 3.2 GDP components, first released in August
+1983." **Selected profile: Release 3.2.** Earlier profiles are not mixed into
+this specification.
 
-### 3.1 Port List
+Page numbers below are the manual's printed page labels (PDF page = printed
+11-n page + 340 for chapter 11; see the family README for the file).
 
-| Port | Direction | Width | Description |
-|------|-----------|-------|-------------|
-| `clk` | input | 1 | System clock |
-| `rst_n` | input | 1 | Active-low synchronous reset |
-| | | | |
+## 3. Instruction stream
 
-### 3.2 Interface Protocols
+Instructions are variable-length bit strings in an instruction object and are
+not byte aligned [ARM p.11-1]. Fields appear in increasing bit address in this
+order, least-significant (first consumed) first [ARM p.11-1]:
 
-Describe any bus protocols (AXI, APB, custom handshake, etc.)
+| Order consumed | Field | Purpose |
+| --- | --- | --- |
+| 1 | Class | Operator class: order (0–3 operands) and operand lengths |
+| 2 | Format | Which operands come from explicit data references and which from the operand stack |
+| 3 | Reference | 0–3 data references, or 0–1 data reference followed by a branch reference |
+| 4 | Opcode | Operator within the class (absent when the class alone selects it) |
 
-## 4. Functional Description
+All field diagrams in [ARM ch.11] are drawn MSB to LSB, left to right. The
+class codes, and the opcodes within each class, are variable-length codes read
+LSB first; they must therefore be suffix-free as printed. This is checked
+mechanically (section 6).
 
-### 4.1 Operation Modes
+Operand lengths: b = 8, db = 16, w = 32, dw = 64, ew = 80 bits [ARM p.11-1].
 
-Describe modes of operation.
+### 3.1 Class field
 
-### 4.2 Data Flow
+46 class codes, 4–6 bits, transcribed in
+[`gdp_r32_classes.tsv`](gdp_r32_classes.tsv) from [ARM p.11-2]. Order 0
+includes three classes: plain (`000110`), branch (`100110`) and breakpoint
+(`111111`). The order-1 branch class `1000` carries a b (boolean) operand.
 
-Describe how data moves through the design.
+### 3.2 Format field [ARM p.11-3]
 
-### 4.3 Control Logic
+| Order | Op1 | Op2 | Op3 | Explicit refs | Format |
+| --- | --- | --- | --- | --- | --- |
+| 0 | – | – | – | 0 | none |
+| 1 | dref1 | – | – | 1 | 0 |
+| 1 | stk | – | – | 0 | 1 |
+| 2 | dref1 | dref2 | – | 2 | 00 |
+| 2 | dref1 | dref1 | – | 1 | 10 |
+| 2 | dref1 | stk | – | 1 | 01 |
+| 2 | stk | dref1 | – | 1 | 011 |
+| 2 | stk | stk | – | 0 | 111 |
+| 3 | dref1 | dref2 | dref3 | 3 | 0000 |
+| 3 | dref1 | dref2 | dref2 | 2 | 1000 |
+| 3 | dref1 | dref2 | dref1 | 2 | 0100 |
+| 3 | dref1 | dref2 | stk | 2 | 1100 |
+| 3 | dref1 | stk | dref2 | 2 | 0010 |
+| 3 | stk | dref1 | dref2 | 2 | 1110 |
+| 3 | dref1 | stk | dref1 | 1 | 1010 |
+| 3 | stk | dref1 | dref1 | 1 | 0001 |
+| 3 | dref1 | stk | stk | 1 | 0110 |
+| 3 | stk | dref1 | stk | 1 | 1001 |
+| 3 | stk1 | stk2 | dref1 | 1 | 0111 |
+| 3 | stk2 | stk1 | dref1 | 1 | 0101 |
+| 3 | stk1 | stk2 | stk | 0 | 1011 |
+| 3 | stk2 | stk1 | stk | 0 | 1101 |
+| 3 | dref2 | dref1 | dref3 | 3 | 0011 |
+| 3 | dref2 | dref1 | stk | 2 | 1111 |
 
-Describe the control state machine and sequencing.
+stk: the operand is pushed to or popped from the operand stack. stk1/stk2:
+popped from top / next-to-top. The row `dref1 stk dref1 → 1010` is faint in
+the scan; it is the only unused 4-bit code, which supports the reading.
 
-## 5. Register Map (if applicable)
+### 3.3 Reference field [ARM pp.11-4..11-9]
 
-| Address | Name | Access | Description |
-|---------|------|--------|-------------|
-| 0x00 | CTRL | RW | Control register |
-| 0x04 | STATUS | RO | Status register |
+Explicit data references appear in the order Data Reference 1 (lowest
+address), 2, 3. Each data reference starts (LSB first) with a 2-bit
+**data reference mode**, then a 2-bit **access selection mode**, then a
+mode-specific length control bit and fields:
 
-## 6. Timing Requirements
+| Data reference mode | Form | Further fields (consumed in order) |
+| --- | --- | --- |
+| `00` | Scalar | length control (0: 7-bit, 1: 16-bit displacement), access selection field, displacement |
+| `01` | Record item | index length control (0: 7, 1: 16 bits), access selection field, index, base indirect reference |
+| `10` | Static array element | base length control (0: 0 bits, 1: 16 bits), access selection field, base, index indirect reference (scaled) |
+| `11` | Dynamic array element | access selection field, base indirect reference, index indirect reference (scaled) |
 
-- Clock frequency: TBD
-- Setup/hold: Standard synchronous design
-- Latency: TBD cycles
+| Access selection mode | Field |
+| --- | --- |
+| `00` | Short direct: 4-bit direct access selector |
+| `10` | Long direct: 8-bit direct access selector |
+| `01` | Stack indirect: no field; 16-bit indirect access selector popped from the operand stack |
+| `11` | General indirect: AS length control (0: 4, 1: 8 bits), displacement length control (0: 7, 1: 16 bits), direct access selector, displacement; the 16-bit indirect access selector is read at that displacement in the selected object |
 
-## 7. Error Handling
+Indirect reference (supplies a 16-bit base or index value):
 
-Describe error conditions and how they are handled.
+| Mode | Form |
+| --- | --- |
+| `1` (1 bit) | Stack indirect: value popped from the operand stack |
+| `10` | Intrasegment: length control (0: 7, 1: 16 bits), displacement into the segment chosen by this reference's access selection |
+| `00` | General: AS length control, displacement length control, direct access selector, displacement |
 
-## 8. Power Considerations
+Access selectors [ARM p.11-9]: a direct access selector is a 2-bit ENV
+selector (LSB end) plus a 2-bit (short) or 6-bit (long) access index. ENV
+`00` = current context access part (ENV 0), `01`/`10`/`11` = entered
+environments 1/2/3. A 16-bit indirect access selector is a 2-bit ENV selector
+plus a 14-bit access index; in the scan, the `01 for Environment 1` line of
+the indirect selector is printed struck through (see A4).
 
-Clock gating, power domains, etc.
+Branch reference [ARM p.11-9]: 1-bit type (0: relative, 10-bit bit
+displacement; 1: absolute, 16-bit bit displacement).
 
-## 9. Constraints
+### 3.4 Operators
 
-- Area: TBD
-- Power: TBD
-- Performance: TBD
+[`gdp_r32_opcodes.tsv`](gdp_r32_opcodes.tsv) lists all 245 operator rows of
+the Opcode Encoding Summary [ARM pp.11-10..11-16] with group, order, operand
+lengths, class and opcode. Where the summary and the per-operator descriptions
+in [ARM ch.10] disagree, the `ch11_opcode` and `note` columns record both
+values and the adopted one (section 7).
+
+## 4. Interfaces
+
+Not yet specified. The 43201/43202 pins, the inter-chip microinstruction bus
+and the processor packet bus come from [DS] and must be audited for
+Release 3.2 applicability before use (A5).
+
+## 5. Out of scope for this milestone
+
+Microcode, native cycle timing, electrical behavior and pin compatibility are
+separate milestones (family issue #479).
+
+## 6. Verification of this specification
+
+`scripts/check_opcode_table.py` checks the transcribed tables:
+
+- class codes are suffix-free (an LSB-first prefix code);
+- every operator's class exists and has that row's order and operand lengths;
+- within each class, opcodes are suffix-free; identical encodings are allowed
+  only for the same bit operation on equal-width types (Move, Zero, One, Save,
+  Equal, Not Equal, Equal Zero, Not Equal Zero) or a documented alias;
+- an opcode of `none` is the only operator in its class.
+
+Result on this table: 46 classes, 245 rows, 0 errors. With the unmodified
+Chapter 11 opcodes the checker reports 3 errors: Zero Short Ordinal versus
+Zero Short Integer, Decrement Ordinal versus Convert Ordinal to Integer, and
+Negate Integer versus Negate Short Real.
+
+Transcription method: the manual's OCR text layer was parsed for both
+Chapter 11 and Chapter 10, and the two were compared. Every row where they
+disagreed or the OCR was unreadable was checked on the rendered page image.
+Pages checked by image: 11-2 to 11-13, and Chapter 10 pages 10-15, 10-20,
+10-21, 10-27, 10-29, 10-31, 10-35 to 10-44, 10-49, 10-50, 10-52, 10-53,
+10-55 to 10-57, 10-63, 10-64, 10-66, 10-68, 10-70, 10-78, 10-79, 10-81,
+10-82, 10-85 to 10-87, 10-93, 10-94, 10-98 to 10-100 and 10-103 to 10-105.
+The summary pages 11-14 to 11-16 rely on the two OCR readings agreeing.
+
+## 7. Assumption and discrepancy ledger
+
+- **A1 — Chapter 10 governs opcode conflicts.** [ARM] contradicts itself for
+  eight operators. Chapter 10 is adopted because three of the Chapter 11
+  values are invalid within Chapter 11 itself:
+
+  | Operator | Ch.11 | Ch.10 (page) | Ch.11 internally invalid? |
+  | --- | --- | --- | --- |
+  | Zero Short Ordinal | 0000 | 000 (10-20) | yes: Zero Short Integer is 000 |
+  | Decrement Ordinal | 1110 | 0110 (10-35) | yes: equals Convert Ordinal to Integer |
+  | Negate Integer | 1101 | 0101 (10-40) | yes: equals Negate Short Real |
+  | Send | 01111 | 11011 (10-93) | no |
+  | Receive | 1011 | 1101 (10-94) | no |
+  | Delay Process | 0111 | 0011 (10-99) | no |
+  | Send Process | 1111 | 1011 (10-100) | no |
+  | Set Process Mode | 11111 | 00111 (10-100) | no |
+
+  The five unresolved rows are all process-communication operators, which is
+  consistent with the summary table not being updated after a revision. This
+  is an inference. **Open:** confirm these five against real Release 3.2
+  object code or an independent toolchain/emulator before sign-off.
+- **A2 — Aliases.** Convert Ordinal to Integer and Convert Integer to Ordinal
+  share ID 88 and class/opcode `1100`/`1110` [ARM pp.10-38, 10-44]. Both
+  descriptions fault when bit 31 is set, so they are one operator. Note that
+  p.10-38 states the overflow bound as "32,767", where 2^31−1 is plainly
+  meant; this is treated as a typo. Move From Embedded Data Value is
+  documented as "identical to the INSPECT ACCESS DESCRIPTOR operator"
+  (ID 187, p.10-79).
+- **A3 — Field order.** Within a data reference, fields are consumed LSB
+  first in the order drawn right to left in the [ARM] diagrams. This is the
+  stated convention (p.11-1) and is assumed for every diagram.
+- **A4 — Indirect access selector ENV 1.** The `01 for Environment 1` entry
+  is struck through on p.11-9. Whether ENV 1 is illegal (and faults) in a
+  16-bit indirect selector in Release 3.2 is unconfirmed. The behavior must
+  be taken from Chapter 3/7 text or the fault list before RTL is written.
+- **A5 — Data sheet era.** [DS] predates Release 3.2 by two and a half years.
+  Its pin and bus descriptions apply only after checking them against a
+  Release 3.x source.
