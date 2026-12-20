@@ -1,0 +1,28 @@
+[tasks]
+bmc
+prove
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 8
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 10
+
+[engines]
+smtbmc yices
+
+[script]
+read -formal -sv ym3812_tables_pkg.sv
+read -formal -sv ym3812_dac_enc.sv
+read -formal -sv yamaha_ym3812.sv
+read -formal -sv adlib_msc.sv
+prep -top adlib_msc
+
+[files]
+../../yamaha_ym3812/src/ym3812_tables_pkg.sv
+../../yamaha_ym3812/src/ym3812_dac_enc.sv
+../../yamaha_ym3812/src/yamaha_ym3812.sv
+../src/adlib_msc.sv
