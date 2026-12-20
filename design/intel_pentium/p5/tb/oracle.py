@@ -484,11 +484,23 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
     cmos = 0
     rtc_control = {0x0a: 0, 0x0b: 0}
 
+    vga_status = [0]
+
     def port_in(uc, port, size, user):
         if drive and (0x1f0 <= port <= 0x1f7 or port == 0x3f6):
             value = drive.read(port)
         elif port == 0xcfc:
             value = (1 << (8*size)) - 1
+        elif timer and port == 0x20:
+            # Master 8259A IRR or ISR, bit 0 only (IRQ0).
+            value = int(pic["in_service"]) if pic["read_isr"] else int(timer_state["pending"])
+        elif timer and port == 0x21:
+            value = pic["mask"]
+        elif timer and port == 0x3da:
+            # ASSUMPTION: input status 1 alternates retrace and display on
+            # every read, so retrace waits finish deterministically.
+            vga_status[0] ^= 0x09
+            value = vga_status[0]
         elif port == 0x64:
             value = int(bool(pending))
         elif port == 0x60:
@@ -508,7 +520,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
     # Optional timer. ASSUMPTION: 8 retirements per 1.193182 MHz PIT clock,
     # about 9.5 million instructions per second. IRQ0 follows the 8259A
     # vector base, mask and in-service bit programmed by the guest.
-    pic = {"base": 8, "mask": 0xff, "step": 0, "icw1": 0, "in_service": False}
+    pic = {"base": 8, "mask": 0xff, "step": 0, "icw1": 0, "in_service": False, "read_isr": False}
     pit = {"divisor": 65536, "access": 0, "low": None}
     timer_state = {"countdown": 65536 * 8, "pending": False}
     irq_rows = []
@@ -517,8 +529,10 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         if port == 0x20:
             if value & 0x10:
                 pic.update(step=1, icw1=value)
-            elif value & 0xe0 == 0x20 and value & 0x18 == 0:
+            elif (value & 0xe0) in (0x20, 0x60) and not value & 0x18:
                 pic["in_service"] = False      # nonspecific or specific EOI
+            elif value & 0x18 == 0x08 and value & 2:
+                pic["read_isr"] = bool(value & 1)   # OCW3 register select
         elif port == 0x21:
             if pic["step"] == 1:
                 pic["base"] = value & 0xf8
