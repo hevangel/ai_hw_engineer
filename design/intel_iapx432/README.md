@@ -1,0 +1,44 @@
+# Intel iAPX 432 family
+
+Canonical issue: [#479](https://github.com/hevangel/ai_hw_engineer/issues/479). One family folder and one public card; one native sub-issue per physical chip. Parent program: [ai_engineer#490](https://github.com/hevangel/ai_engineer/issues/490).
+
+**Status: planned. No RTL, simulation, formal proof or synthesis exists.** This folder holds the source inventory, revision decision and per-member scaffolds only. Nothing here claims a working implementation.
+
+| Chip | Function | Member issue | Folder |
+| --- | --- | --- | --- |
+| 43201 | GDP instruction decode unit | [#480](https://github.com/hevangel/ai_hw_engineer/issues/480) | [intel_43201](intel_43201/README.md) |
+| 43202 | GDP execution unit | [#481](https://github.com/hevangel/ai_hw_engineer/issues/481) | [intel_43202](intel_43202/README.md) |
+| 43203 | Interface Processor (I/O) | [#482](https://github.com/hevangel/ai_hw_engineer/issues/482) | [intel_43203](intel_43203/README.md) |
+| 43204 | Bus Interface Unit (fault tolerant) | [#483](https://github.com/hevangel/ai_hw_engineer/issues/483) | [intel_43204](intel_43204/README.md) |
+| 43205 | Memory Control Unit (fault tolerant) | [#484](https://github.com/hevangel/ai_hw_engineer/issues/484) | [intel_43205](intel_43205/README.md) |
+
+## History and importance
+
+The iAPX 432 (developed as Project 8800) was Intel's 32-bit, object-based, capability-addressed "micromainframe", introduced in 1981 (the 43201/43202 and 43203 data sheets are both dated February 1981). It put protection, process dispatch, inter-process communication, dynamic storage allocation and fault-tolerant multiprocessing into hardware. It was commercially unsuccessful but is a landmark in capability and object architectures. The exact month of the first announcement is not established here; the earliest dated sources located are the February 1981 data sheets.
+
+## Revision decision (source audit)
+
+The GDP architecture changed across releases. Order 171860-004 (January 1984) states in its revision history: -001 Release 1.0 (01/81), -002 advance partial issue for Release 2.0 (10/81), -003 advance partial issue for Release 3.0 (10/82), -004 completed manual for **Release 3.2** GDP components, first released August 1983. Selected target: **Release 3.2**, pending a page-level audit. Earlier profiles (1.0, 2.0/2.1, 3.0) are retained as separate profiles where feasible; manual revisions are not to be mixed. Note that the Interface Processor manual on hand, 171863-003, covers Release 2.0 and 2.1 components, so the 43203 profile must be pinned separately from the 3.2 GDP unless a later IP manual is found.
+
+## Sources
+
+Archive: <https://bitsavers.org/components/intel/iAPX_432/> (file names below are in that folder).
+
+| Document | Use |
+| --- | --- |
+| 171860-004 GDP Architecture Reference Manual, Feb 1984 | Release 3.2 GDP architecture: primary |
+| 171873-001 43201/43202 data sheet, Feb 1981 | Early GDP implementation, pins, bus |
+| 171863-001 (Jul 1981), 171863-003 (Aug 1982) IP Architecture Reference | Interface Processor architecture |
+| 171874-001 43203 data sheet, Feb 1981 | IP implementation, pins |
+| 210963-001 43204/43205 data sheet, Mar 1983 (preliminary) | BIU/MCU, fault tolerance |
+| 172487-001 Interconnect Architecture Reference Manual | Bus and interconnect protocol |
+| 172098-001, 172172-001, System_432_670_Logic_Manual_Schematics | 432/600, 432/670 board-level profiles |
+| 171821-001, 171858-001B, Organick 1983 | Background and tutorial; not normative |
+
+Note: 210963-001 is marked Preliminary; the 43204/43205 contract is therefore provisional.
+
+## Plan and qualifications
+
+Target architectural behavior first, not original microcode or exact cycles. Native timing, original microcode, electrical/pin compatibility and physical validation are separate milestones. An independent oracle (not derived from the RTL) and real historical 432 machine-code images are required before any member is signed off, per the repository's escaped-defect rules.
+
+Open next steps: page-level extraction of the Release 3.2 instruction set and object formats into the member specs; assumption ledgers; locating any independent emulator or code images usable as an oracle.
