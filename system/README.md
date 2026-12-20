@@ -19,6 +19,7 @@ and a host bridge for external storage, media and user input.
 | Apple II revision-0 (functional; fidelity validation ongoing) | 1977 | MOS 6502 plus 82 support IC packages | [apple_ii/](apple_ii/) |
 | BUSICOM 141-PF printing calculator | 1971 | 4004, 5×4001, 2×4002, 3×4003 | [busicom_141pf/](busicom_141pf/) |
 | Micral N | 1973 | Intel 8008, 16 KiB memory, I/O bus | [micral_n/](micral_n/) |
+| Mark-8 (Radio-Electronics "Personal Minicomputer") | 1974 | Intel 8008, address/manual-control board, 4 KiB 1101 RAM, input multiplexer, 7 output latches, LED display, front panel | [mark_8/](mark_8/) |
 | SCELBI 8B (SCELBAL BASIC + Shooting Stars) | 1975 | Intel 8008, 16 KiB RAM, bit-banger serial console | [scelbi_8b/](scelbi_8b/) |
 | SCELBI 8H (manual diagnostic + light flasher; 4 KiB profile of the shared SCELBI board) | 1974 | Intel 8008, 4 KiB RAM (no memory-expansion card), bit-banger serial console | [scelbi_8h/](scelbi_8h/) |
 | IBM PC 5150 | 1981 | 8088 bus adapter/shared 8086 EU, 8259, 8253, 8255, 8237, 8272, CGA | [ibm_pc/](ibm_pc/) |
