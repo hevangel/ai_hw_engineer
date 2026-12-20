@@ -151,6 +151,8 @@ module p5_add_lea_props (
     p5_ea16 addressing (
         .mode(decoded_mode), .rm(decoded_rm), .disp(decoded_disp),
         .bx, .bp, .si, .di, .ds_base, .ss_base,
+        // No override: these harnesses check default DS/SS selection.
+        .es_base(32'b0), .override(2'd0),
         .stack, .offset, .address
     );
 

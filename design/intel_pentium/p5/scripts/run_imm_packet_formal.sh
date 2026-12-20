@@ -28,7 +28,7 @@ run_proof() {
     vcd="$OUT/counterexamples/$name.vcd"
     script="$OUT/$name.ys"
     cat > "$script" <<EOF
-read_verilog -formal -sv "$decoder" formal/p5_imm_packet_props.sv
+read_verilog -formal -sv "$decoder" src/p5_decode.sv formal/p5_imm_packet_props.sv
 prep -top p5_imm_packet_props -flatten
 chformal -lower
 log "Universal packet proof: $name"
@@ -67,7 +67,7 @@ run_cover() {
     vcd="$OUT/coverage/$name.vcd"
     script="$OUT/coverage/$name.ys"
     cat > "$script" <<EOF
-read_verilog -formal -sv src/p5_decode.sv formal/p5_imm_packet_props.sv
+read_verilog -formal -sv src/p5_decode_length.sv src/p5_decode.sv formal/p5_imm_packet_props.sv
 prep -top p5_imm_packet_props -flatten
 chformal -lower
 log "Named packet witness: $name"
@@ -86,19 +86,19 @@ EOF
     fi
 }
 
-run_proof es-c6 src/p5_decode.sv 00 0
-run_proof es-c7 src/p5_decode.sv 01 0
-run_proof f6-test src/p5_decode.sv 10 0
-run_proof f7-test src/p5_decode.sv 11 0
+run_proof es-c6 src/p5_decode_length.sv 00 0
+run_proof es-c7 src/p5_decode_length.sv 01 0
+run_proof f6-test src/p5_decode_length.sv 10 0
+run_proof f7-test src/p5_decode_length.sv 11 0
 if grep -q 'SAT proof finished - no model found: SUCCESS!' "$OUT/f7-test.log"; then
     F7_TEST_BASELINE_PASS=1
 fi
-run_proof f6-valid-groups src/p5_decode.sv 10 1
-run_proof f7-valid-groups src/p5_decode.sv 11 1
-run_proof f6-not-memory-no-displacement src/p5_decode.sv 10 1 "-set packet_modrm 8'h10"
-run_proof f7-not-memory-no-displacement src/p5_decode.sv 11 1 "-set packet_modrm 8'h10"
-run_proof illegal-es-c6-extension src/p5_decode.sv 00 0 "-set packet_modrm 8'h0f -set packet_immediate 16'h0001"
-run_proof illegal-es-c7-extension src/p5_decode.sv 01 0 "-set packet_modrm 8'h0f -set packet_immediate 16'h1234"
+run_proof f6-valid-groups src/p5_decode_length.sv 10 1
+run_proof f7-valid-groups src/p5_decode_length.sv 11 1
+run_proof f6-not-memory-no-displacement src/p5_decode_length.sv 10 1 "-set packet_modrm 8'h10"
+run_proof f7-not-memory-no-displacement src/p5_decode_length.sv 11 1 "-set packet_modrm 8'h10"
+run_proof illegal-es-c6-extension src/p5_decode_length.sv 00 0 "-set packet_modrm 8'h0f -set packet_immediate 16'h0001"
+run_proof illegal-es-c7-extension src/p5_decode_length.sv 01 0 "-set packet_modrm 8'h0f -set packet_immediate 16'h1234"
 
 # Concrete witnesses keep the requested examples easy to inspect. Universal
 # properties above still quantify over all r/m forms, displacements and data.
@@ -114,23 +114,26 @@ run_cover f7-other-valid-group 11 1 cover_f7_other_group "-set packet_modrm 8'h1
 
 # Mutation sources stay in ignored work/. The F7 /0 baseline is a control for
 # both mutations, so any mutant failure has a known-good baseline reference.
-python3 - "$P5_DIR/src/p5_decode.sv" "$OUT/mutations" <<'PY'
+python3 - "$P5_DIR/src/p5_decode.sv" "$P5_DIR/src/p5_decode_length.sv" "$OUT/mutations" <<'PY'
 from pathlib import Path
 import sys
 
-source = Path(sys.argv[1]).read_text()
-out = Path(sys.argv[2])
+decode = Path(sys.argv[1]).read_text()
+length = Path(sys.argv[2]).read_text()
+out = Path(sys.argv[3])
 mutations = {
     "drop-packet.sv": (
+        decode,
         "assign valid = !byte_ready && known;",
         "assign valid = 1'b0;",
     ),
     "wrong-f7-immediate-length.sv": (
+        length,
         "else if (op == 8'hf7 && (operand[5:3] == 4 || operand[5:3] == 6))",
         "else if (op == 8'hf7 && (operand[5:3] == 0 || operand[5:3] == 4 || operand[5:3] == 6))",
     ),
 }
-for filename, (old, new) in mutations.items():
+for filename, (source, old, new) in mutations.items():
     if source.count(old) != 1:
         raise SystemExit(f"expected exactly one mutation point for {filename}: {old}")
     (out / filename).write_text(source.replace(old, new))
@@ -138,12 +141,12 @@ PY
 
 run_mutation() {
     name=$1
-    decoder=$2
+    sources=$2
     script="$OUT/mutations/$name.ys"
     log="$OUT/mutations/$name.log"
     vcd="$OUT/mutations/$name.vcd"
     cat > "$script" <<EOF
-read_verilog -formal -sv "$decoder" formal/p5_imm_packet_props.sv
+read_verilog -formal -sv $sources formal/p5_imm_packet_props.sv
 prep -top p5_imm_packet_props -flatten
 chformal -lower
 log "Expected counterexample: $name"
@@ -167,8 +170,8 @@ if [ "$F7_TEST_BASELINE_PASS" -ne 1 ]; then
     echo "ERROR: cannot claim mutation sensitivity because the F7 /0 baseline control did not prove" >&2
     exit 2
 fi
-run_mutation drop-packet "$OUT/mutations/drop-packet.sv"
-run_mutation wrong-f7-immediate-length "$OUT/mutations/wrong-f7-immediate-length.sv"
+run_mutation drop-packet "src/p5_decode_length.sv $OUT/mutations/drop-packet.sv"
+run_mutation wrong-f7-immediate-length "$OUT/mutations/wrong-f7-immediate-length.sv src/p5_decode.sv"
 
 echo "Baseline universal proofs: $BASELINE_PROOFS; counterexamples: $BASELINE_FAILURES"
 echo "Coverage goals: 9; unreachable goals: $COVERAGE_FAILURES; mutation counterexamples: 2"
