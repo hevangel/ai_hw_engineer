@@ -4,10 +4,10 @@
 the Release 3.2 object-addressing data structures and fault codes that the
 GDP execution unit implements. The instruction encoding shared with the 43201
 is in the [43201 specification](../../intel_43201/spec/spec.md). The
-data-operator results and faults are in section 6. Object-operator
-algorithms beyond the port sub-operators, the floating-point formats and
-special values (chapter 8) and the fault data areas (pp.12-1 to 12-8) are
-not yet transcribed.
+data-operator results and faults are in section 6. Floating-point
+formats, operand validity and signed zeros are in section 6.2.
+Object-operator algorithms beyond the port sub-operators and the fault data
+areas (pp.12-1 to 12-8) are not yet transcribed.
 
 ## 1. Sources and revision
 
@@ -216,7 +216,7 @@ TTTT values 3 and 8 to 15 are undefined. Types 1–7 are process-level faults.
 `python3 scripts/check_formats.py` checks the tables: fields within width,
 no overlapping fields and well-formed fault encodings. It also checks that system-object slots and fields do not overlap and that DP
 fields are 16-bit aligned. Section 6 describes the data-operator checks.
-Current result: 17 structures, 100 fields, 50 type-0 faults, 113
+Current result: 20 structures, 110 fields, 50 type-0 faults, 113
 system-object fields, 276 data-fault rows for 192 operators, 0 errors. An injected overlap is
 reported, which confirms that the check runs.
 
@@ -239,8 +239,8 @@ result left in the First Fault Data Item [p.12-17]:
 | (3) | Correct significand, wrapped-around exponent |
 | (4) | Fault raised only if the inexact control bit in the process status is set; the item holds the result |
 
-Domain Error carries no note number, so its exceptional result is not
-stated (ASSUMPTION D1).
+Domain Error carries no note number. Chapter 8 explains why: every Domain
+Error is a pre-operation fault, so no result exists (section 6.2).
 
 Rules taken from chapter 10 and the table:
 
@@ -285,8 +285,7 @@ Rules taken from chapter 10 and the table:
   the conversions do not. Compare, negate, absolute value and conversions
   to temporary real use neither, but fault on invalid operands. The
   temporary-real compares also fault on unnormalized operands
-  [pp.12-23 to 12-28]. Operand validity rules (NaN-like and unnormalized
-  encodings) are in chapter 8 and are not yet transcribed.
+  [pp.12-23 to 12-28]. Operand validity rules are in section 6.2.
 
 The checker confirms that the table and the 43201 opcode table agree. Every
 data operator in [`gdp_r32_opcodes.tsv`](../../intel_43201/spec/gdp_r32_opcodes.tsv)
@@ -341,11 +340,82 @@ Carrier status has no field by that name. Its Carrier Type field (bits 1:0,
 00 = processor carrier) [p.9-57] is assumed. The queue arithmetic of Enqueue/Dequeue Message names only
 the "corresponding" AD for a queue entry, so B9 stays open.
 
+### 6.2 Floating point [ARM pp.8-6 to 8-25]
+
+The formats follow the 1981 IEEE P754 draft 8.0. Short real and real are
+IEEE single and double, with an implicit leading bit. Temporary real is an
+80-bit double-extended format with an explicit leading bit (bit 63). The
+bit layouts are in [`gdp_r32_formats.tsv`](gdp_r32_formats.tsv)
+(`short_real`, `real`, `temporary_real`). The exponent biases are 127, 1023
+and 16383 (Table 8-2). The normal true-exponent ranges are −126..127,
+−1022..1023 and −16382..16383.
+
+**Operand validity** (Tables 8-3 to 8-5). The GDP does no IEEE special-value
+arithmetic. It raises Domain Error (Invalid Operand) whenever an
+arithmetic, relational or conversion operator reads an invalid operand,
+leaving IEEE completion to software:
+
+| Encoding | Short real / real | Temporary real |
+| --- | --- | --- |
+| exp 0, fraction 0 (TR: MSB 0) | ±zero, valid | ±zero, valid |
+| exp 0, fraction ≠ 0 (TR: MSB 0) | denormal, invalid | denormal, invalid |
+| exp 0, TR MSB 1 | — | pseudo-denormal, invalid |
+| exp 1..max−1, TR MSB 1 | normal, valid | normal, valid |
+| exp 1..max−1, TR MSB 0, fraction ≠ 0 | — | unnormal, valid except below |
+| exp 1..max−1, TR MSB 0, fraction 0 | — | pseudo-zero, valid except below |
+| exp max | ±infinity / NaN, invalid | ±infinity / NaN, invalid |
+
+Unnormal and pseudo-zero temporary reals are invalid only for SQT_TR,
+EQL/EQZ/LSS/LEQ/PTV/NTV_TR and CVT_TR_O/I/SR/R. For DIV_TR, REM_TR,
+DIV_TR_SR and DIV_TR_R they are invalid only as the divisor [p.8-17].
+Moves, zero, save, negate and absolute value are not listed, so they do
+not classify operands. This assumption follows from the ch.12 table, which
+lists no fault for moves and Domain Error only for the others.
+
+**Arithmetic model.** All order-3 arithmetic produces a temporary-real
+result. Precision Control (context status bits 13:12: 00 temporary real,
+01 real, 10 short real) rounds the significand to 64, 53 or 24 bits; the
+low 11 or 40 fraction bits are then zero. Rounding Control (bits 15:14: 00
+nearest-even, 01 up, 10 down, 11 toward zero) selects the direction. Both
+are set only through SET CONTEXT MODE. They are local to a context and
+inherited by called contexts, and they are cached in the GDP [p.8-21,
+p.8-22]. Inexact Control is process-status bit 13 (SET PROCESS MODE).
+REM_TR does one step of the division algorithm per execution, exactly and
+independent of rounding and precision. Software loops until the partial
+remainder is smaller than the divisor [pp.8-17, 8-18]. ZRO stores +0.
+Integer to floating-point conversion of zero gives +0. Floating-point
+conversions keep the sign of zero [p.8-19].
+
+**Signed zeros.** [`gdp_r32_signed_zeros.tsv`](gdp_r32_signed_zeros.tsv)
+holds Table 8-6, transcribed from the page image. The checker
+`scripts/check_fp.py` compares all 110 cells with IEEE 754 results from
+the host C library, using the ch.10 operand order: SUB = op2 − op1,
+DIV = op2 / op1, REM takes the dividend op2's sign, LSS = op1 < op2. All
+110 agree, and every "+0*" entry is exactly an IEEE mode-dependent exact
+zero. It also checks the operand classifier above against the host's
+decoding of 40,013 short-real and real bit patterns. It checks that the
+p.8-17 unnormal list equals the ch.12 rows whose condition mentions
+unnormalized operands. Result: 0 errors. A single flipped cell is
+reported.
+
+**Fault timing** [pp.8-22 to 8-25]. Domain Error is a pre-operation fault.
+The operand stack pointer is restored to its value at instruction start,
+and no result is stored. The First and Second Fault Data Items receive
+source operands 1 and 2, right-justified, with undefined upper bytes. This
+settles former ledger D1. Overflow, underflow and inexact are
+post-operation faults: the instruction runs up to, but not including, the
+store; the stack pointer is not restored; and the First Fault Data Item
+gets the exceptional result. For temporary-real overflow and underflow,
+that result is the rounded significand with the exponent wrapped by 32,767
+(ledger C3). For short-real and real conversion overflow and underflow, it
+is the source operand. For inexact, it is the temporary-real result before
+rounding [p.8-25].
+
 ## 7. Assumption and discrepancy ledger
 
-- **D1 — Domain Error result.** The table gives no note number for Domain
-  Error. The First Fault Data Item contents are therefore unspecified, and
-  the model leaves the destination unchanged. **Open.**
+- **D1 — Domain Error result. Resolved.** Pages 8-23 and 8-24 make every
+  Domain Error a pre-operation fault: no store, stack pointer restored, and
+  the fault data items hold the source operands (section 6.2).
 
 - **B1 — Shared type-0 encodings.** Up to six type-0 faults share one LL
   EEEE value (for example 01 0101). The manual prints it this way, so the
@@ -404,3 +474,20 @@ the "corresponding" AD for a queue entry, so B9 stays open.
   neither step. Bits 24:11 would be the expected split. The printed text is
   self-consistent, so it is recorded as printed. **Open** until checked
   against real code.
+- **C1 — Table 8-1 short-real significand.** The table gives "Total number
+  of bits contributing to significand" as 64 for short real [p.8-11]. 23
+  explicit bits plus the implicit bit give 24, which p.8-22 also uses for
+  short-real precision. 24 is adopted.
+- **C2 — Temporary-real bias.** The text on p.8-16 says the bias is 32767,
+  and its value formula subtracts 1023. Table 8-2 gives 16383 [p.8-11],
+  matching the stated true-exponent range −16382..16383 and every
+  overflow/underflow bound in ch.8 and ch.12. 16383 is adopted.
+- **C3 — Wrapped exponent amount.** Pages 8-24 and 8-25 say the wrapped
+  temporary-real exponent is 32,767 less (overflow) or greater (underflow)
+  than the true exponent. The 15-bit field's modulus is 32,768, and the
+  8087 uses 24,576. The printed value is recorded, but 32,767 versus 32,768
+  is **open** until checked against real code or an emulator.
+- **C4 — Inexact exceptional result.** Note (4) on p.12-17 says the First
+  Fault Data Item holds "the exceptional result". Page 8-25 specifies the
+  temporary-real result before any rounding. The p.8-25 reading is
+  adopted.

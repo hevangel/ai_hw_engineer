@@ -1,4 +1,4 @@
-# iAPX 432 GDP Release 3.2 descriptor bit layouts. Source: Intel 171860-004 ch.9 (pages in column page).
+# iAPX 432 GDP Release 3.2 descriptor bit layouts. Source: Intel 171860-004 ch.9 and ch.8 floating-point formats (pages in column page).
 # Bit numbers are as printed; bit 0 is the least-significant bit at the lowest address. Unlisted bits are reserved/preserved.
 structure	width	field	msb	lsb	page	note
 access_descriptor	32	access_valid	0	0	9-6	0 = null AD; bits 1-31 then hold an embedded data value
@@ -101,3 +101,13 @@ tco_data	32	delete_rights	16	16	9-68
 tco_data	32	unchecked_copy_rights	17	17	9-68
 tco_data	32	read_rights	18	18	9-68
 tco_data	32	write_rights	19	19	9-68
+short_real	32	fraction	22	0	8-12	implicit leading 1 when exponent != 0
+short_real	32	exponent	30	23	8-12	bias 127; 0 and 255 reserved
+short_real	32	sign	31	31	8-12
+real	64	fraction	51	0	8-13	implicit leading 1 when exponent != 0
+real	64	exponent	62	52	8-13	bias 1023; 0 and 2047 reserved
+real	64	sign	63	63	8-13
+temporary_real	80	fraction	62	0	8-15
+temporary_real	80	explicit_msb	63	63	8-15	explicit leading significand bit
+temporary_real	80	exponent	78	64	8-15	bias 16383 (Table 8-2; text says 32767, ledger C2); 0 and 32767 reserved
+temporary_real	80	sign	79	79	8-15
