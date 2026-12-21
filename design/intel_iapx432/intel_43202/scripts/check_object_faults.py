@@ -14,7 +14,9 @@ them against each other:
   object it names;
 - every type 2 entry-kind test (Z = 0) decodes to a defined object table
   entry kind (section 3, p.9-13), and a named object gets its kind;
-- every <Group> reference resolves.
+- every <Group> reference resolves;
+- object_operators.md has one "### MNEMONIC [page]" section per object
+  operator, with the page given in the 43201 opcode table.
 
 Discrepancies the manual itself contains are listed in KNOWN with their
 ledger entry. They are reported but do not fail; any other mismatch fails.
@@ -124,11 +126,26 @@ def main():
         if m and not typ:
             if m.group(1) not in groups:
                 report(("group", item, ""), f"{where}: undefined group")
+    pages = {r["mnemonic"]: r["page"] for r in rows(OPCODES)
+             if r["group"] == "OBJECT"}
+    heads = re.findall(r"^### (\S+) \[([^\]]+)\]$",
+                       (SPEC / "object_operators.md").read_text(), re.M)
+    seen = {}
+    for m, pg in heads:
+        if m in seen:
+            errors.append(f"object_operators.md: {m} described twice")
+        seen[m] = pg
+        if pages.get(m) != pg:
+            errors.append(f"object_operators.md: {m} [{pg}], opcode table "
+                          f"{pages.get(m)}")
+    for m in sorted(set(pages) - set(seen)):
+        errors.append(f"object_operators.md: no section for {m}")
     for key in sorted(known):
         print(f"KNOWN ({KNOWN[key]}): {key[1]} {key[2]}".rstrip())
     for e in errors:
         print("FAIL:", e)
     print(f"{len(faults)} fault-list rows, {len(listed)} object operators, "
+          f"{len(seen)} algorithm sections, "
           f"{len(known)} known manual discrepancies, {len(errors)} errors")
     return 1 if errors else 0
 

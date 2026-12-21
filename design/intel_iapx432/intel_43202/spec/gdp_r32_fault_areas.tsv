@@ -1,4 +1,4 @@
-# iAPX 432 GDP Release 3.2 fault area layouts. Source: Intel 171860-004 pp.12-2 to 12-8, checked against the page images.
+# iAPX 432 GDP Release 3.2 fault area layouts. Source: Intel 171860-004 pp.12-2 to 12-8 and 12-37 (trace control data area), checked against the page images.
 # unit AD: first/last are AD indices in the owning access part. unit byte: first/last are byte displacements in the owning data part; for fault_data_area they are relative to the area base n.
 area	unit	first	last	field	page	note
 processor_fault_access_area	AD	8	8	current_carrier	12-2	carrier of the faulted processor port operation
@@ -28,3 +28,6 @@ process_fault_restart_area	byte	16	17	restart_status	12-8	bit 0 = Restart Boolea
 process_fault_restart_area	byte	18	19	operand_stack_pointer	12-9
 process_fault_restart_area	byte	20	21	instruction_object_dai	12-9
 process_fault_restart_area	byte	22	23	instruction_pointer	12-9
+trace_control_data_area	byte	8	9	trace_dai	12-37	DAI of the instruction object to resume in
+trace_control_data_area	byte	10	11	trace_instruction_pointer	12-37
+trace_control_data_area	byte	12	13	trace_event_code	12-37	1 BR_ISEG_WO_TRACE resume, 2 RETURN, 3 RETURN AND FAULT, 4 fault trace (no DAI/IP), 5 BREAKPOINT

@@ -6,9 +6,9 @@ GDP execution unit implements. The instruction encoding shared with the 43201
 is in the [43201 specification](../../intel_43201/spec/spec.md). The
 data-operator results and faults are in section 6. Floating-point
 formats, operand validity and signed zeros are in section 6.2.
-Fault levels, fault areas and per-operator fault lists are in sections
-5.1 and 5.2. Object-operator
-algorithms beyond the port sub-operators are not yet transcribed.
+Fault levels, fault areas, per-operator fault lists and tracing are in
+sections 5.1 to 5.3. Every object operator's algorithm is condensed in
+[`object_operators.md`](object_operators.md).
 
 ## 1. Sources and revision
 
@@ -218,7 +218,7 @@ TTTT values 3 and 8 to 15 are undefined. Types 1–7 are process-level faults.
 no overlapping fields and well-formed fault encodings. It also checks that system-object slots and fields do not overlap and that DP
 fields are 16-bit aligned. Section 6 describes the data-operator checks.
 Current result: 21 structures, 115 fields, 50 type-0 faults, 113
-system-object fields, 276 data-fault rows for 192 operators, 5 fault
+system-object fields, 276 data-fault rows for 192 operators, 6 fault
 areas, 0 errors. An injected overlap is
 reported, which confirms that the check runs.
 
@@ -330,10 +330,60 @@ transcriptions:
   defined entry kind. For example, the interconnect test `0 01100` decodes
   to "interconnect descriptor, OD valid".
 
-The script also checks that every group reference resolves. The manual's
-own discrepancies (B3, B15 to B18) are reported as KNOWN; anything else
-fails. Result: 0 errors. A changed type 0 code, a changed type-test code
+The script also checks that every group reference resolves. It also checks that
+[`object_operators.md`](object_operators.md) has one algorithm section per
+object operator, with the description page given in the opcode table. The
+manual's own discrepancies (B3, B15 to B18) are reported as KNOWN; anything
+else fails. Result: 0 errors. A changed type 0 code, a changed type-test code
 and a deleted operator list are each reported (3 FAIL lines).
+
+### 5.3 Tracing [ARM pp.12-35 to 12-37]
+
+On a trace event, the GDP records the instruction object DAI, the IP and a
+trace event code in the context's Trace Control Data Area. It then, in
+effect, takes an intersegment branch to bit displacement 64 of the trace
+instruction object, which is AD 1 of the defining domain. It always forces
+trace enable off when entering the trace routine.
+
+Trace mode (process status bits 5:4, set by SET PROCESS MODE) works as
+follows:
+
+| Mode | Trace events |
+| --- | --- |
+| 00 none | None |
+| 01 fault | Before the first instruction of a context-level fault handler |
+| 10 flow | As fault mode; after each instruction that changes the instruction object (intersegment branches, CALL, CALL THROUGH DOMAIN, RETURN, RETURN AND FAULT); also before RETURN and RETURN AND FAULT |
+| 11 full | As fault mode; before every instruction |
+
+Events occur only while the process executes an instruction object
+*open for tracing*, which means one reached through an AD with trace
+rights. The instruction-object type right 2 is "Trace" (section 3.1). The
+ordering rules for moving between open and closed objects [p.12-36] are:
+
+- **Full mode, closed to open:** the first event comes before the first
+  instruction in the open object.
+- **Full mode, open to closed:** the last event comes just before the
+  transferring instruction.
+- **Flow mode:** an event comes before the first instruction in any open
+  object, whether or not the transferring instruction was in an open
+  object.
+- **Flow mode, RETURN:** an event comes before a RETURN executed in an open
+  object. If the RETURN lands in an open object, another event comes
+  before the instruction following the CALL.
+
+The Trace Control Data Area is context DP 8 to 13 (`gdp_r32_fault_areas.tsv`).
+It holds the trace DAI (bytes 8–9), the trace IP (10–11) and the trace
+event code (12–13). The event codes are:
+
+| Code | Meaning |
+| --- | --- |
+| 1 | Resume with BRANCH INTERSEGMENT WITHOUT TRACE to DAI:IP |
+| 2 | Resume with RETURN |
+| 3 | Resume with RETURN AND FAULT |
+| 4 | Fault trace; DAI and IP not recorded |
+| 5 | BREAKPOINT executed |
+
+`check_formats.py` checks that this area tiles the ch.9 context slot.
 
 ## 6. Data operator semantics [ARM ch.8, ch.10, pp.12-17 to 12-28]
 
@@ -644,3 +694,13 @@ rounding [p.8-25].
   The second is taken to be "Process Binding and Qualification Faults"
   [p.12-29]. The delay port faults are assumed to be `<Port Operation
   Faults>` on the delay port. **Open.**
+- **B19 — COND_RECEIVE result operand.** CONDITIONAL RECEIVE is an
+  order-2 operator, and its operand 2 is described as the boolean result.
+  The action text, copied from CONDITIONAL SEND, writes "operand 3"
+  [p.10-96]. Operand 2 is adopted.
+- **B20 — Block Move example.** The rule moves (region mod 2,048) bytes
+  from the top of the region, which is 904 bytes for the example's
+  1,000–5,999 region. That gives displacements 5,096–5,999, with a first
+  unit of 5,992–5,999. The page prints "5,096 to 5,099" and "5,092 to
+  5,099" (page image checked) [p.10-105]. The rule is adopted; the example
+  is a misprint.

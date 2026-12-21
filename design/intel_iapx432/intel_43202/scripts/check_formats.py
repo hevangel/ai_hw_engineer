@@ -110,6 +110,8 @@ def main():
               "Allocation Fault Area", 0),
              ("process_fault_restart_area", "carrier", "DP",
               "Process Fault Restart Area", 0),
+             ("trace_control_data_area", "context", "DP",
+              "Trace Control Data Area", 0),
              ("fault_data_area", "processor", "DP",
               "Processor Fault Data Area", 16),
              ("fault_data_area", "process", "DP",
