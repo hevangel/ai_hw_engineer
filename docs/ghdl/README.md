@@ -98,14 +98,9 @@ Observed with the probes in `eda_tools/check_eda_tools.py`:
 
 - Waveforms: VCD and FST. Both are file-level interoperable with
   [Surfer](../surfer/README.md); no live simulator server is involved.
-- VPI/VHPIDIRECT: **not qualified.** The installed backend is `mcode`, which
-  does not provide the VPI plugin path. A VHPIDIRECT foreign function was also
-  rejected at analysis (`missing body for function ... declared at line ...`),
-  so no C/C++ plugin boundary is claimed for GHDL here. NVC's VHPI remains the
-  only qualified VHDL plugin path in this image.
-- Not qualified: coverage, synthesis, `--ieee` library variants beyond the
-  defaults, and the `ghdl-llvm`/`ghdl-gcc` backends (only `ghdl-mcode` is
-  installed).
+- The NVC VHPI test in the unified suite exercises the VHDL plugin interface.
+- Additional GHDL coverage, synthesis, IEEE library variants, native plugin
+  loading, and alternate backends are outside the GHDL corpus.
 
 ## Verification
 

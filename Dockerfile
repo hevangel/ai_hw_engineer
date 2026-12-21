@@ -263,11 +263,12 @@ RUN curl -fsSL "https://github.com/ghdl/ghdl/releases/download/v${GHDL_VERSION}/
 # ============================================================
 FROM base AS iverilog-build
 ARG ICARUS_REV=dfeee909ed9f20b4870dd93423156c0170c0e1ff
-# Install under /usr to keep the existing VPI header and helper paths.
-RUN git clone --filter=blob:none https://github.com/steveicarus/iverilog.git /opt/iverilog-src && \
-    git -C /opt/iverilog-src checkout --detach "${ICARUS_REV}" && \
+# Build the release source snapshot so the shipped release_tag.h supplies the
+# version banner. Keep the existing VPI header and helper paths under /usr.
+RUN git clone --filter=blob:none https://github.com/steveicarus/iverilog.git /opt/iverilog-git && \
+    mkdir /opt/iverilog-src && \
+    git -C /opt/iverilog-git archive "${ICARUS_REV}" | tar -x -C /opt/iverilog-src && \
     cd /opt/iverilog-src && \
-    sh autoconf.sh && \
     ./configure --prefix=/usr && \
     make -j"${BUILD_JOBS}" && \
     make install DESTDIR=/opt/iverilog-install
