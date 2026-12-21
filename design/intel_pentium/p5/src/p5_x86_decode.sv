@@ -11,6 +11,7 @@ module p5_x86_decode (
     input  logic [7:0] byte_data,
     input  logic [31:0] byte_addr,
     output logic valid,          // complete packet available
+    output logic started,        // at least one byte of the packet received
     output logic too_long,       // more than 15 bytes, or an invalid encoding
     input  logic accept,
     output logic [31:0] pc,      // linear address of the first byte
@@ -229,5 +230,6 @@ module p5_x86_decode (
         end
     end
     assign length = count;
+    assign started = count != 0;
     // Sign extension of short displacements happens in the address unit.
 endmodule

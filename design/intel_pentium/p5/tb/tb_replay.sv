@@ -37,6 +37,10 @@ module tb_replay;
     logic [15:0] cs, ip, flags;
     logic [127:0] gpr, gpr_hi;
     logic mem_lock, mem_valid, mem_write, mem_word, mem_dword, mem_ready = 0;
+    logic mem_walk, mem_split;
+    logic [1:0] mem_split_index;
+    logic [2:0] mem_split_bytes;
+    logic [31:0] split_value;
     logic [31:0] mem_addr, mem_out, mem_in = 0;
     logic [15:0] ds, es, ss;
     logic [31:0] cr0, gdtr_base, idtr_base, ldtr_base, fs_base, gs_base;
@@ -213,32 +217,54 @@ module tb_replay;
                         $fatal(1, "step %0d fetch outside RAM at %h", n, {addr, 3'b0});
                 end
                 brdy_n = cycles % 3 == 0;
-                if (mem_valid) begin
-                    if (waits == 0) begin
+                if (mem_valid && mem_walk) begin
+                    // Page-walk cycle: served from the bench image, not compared
+                    // (tb/README_paging_reference.md).
+                    waits++;
+                    if (waits == 3) begin
+                        mem_ready = 1;
+                        if (mem_write)
+                            for (int b = 0; b < 4; b++) ram[mem_addr[23:0] + 24'(b)] = mem_out[8*b +: 8];
+                        else mem_in = {ram[mem_addr[23:0] + 3], ram[mem_addr[23:0] + 2],
+                                       ram[mem_addr[23:0] + 1], ram[mem_addr[23:0]]};
+                        waits = 0;
+                    end
+                end else if (mem_valid) begin
+                    logic [2:0] bytes;
+                    bytes = mem_split ? mem_split_bytes : mem_dword ? 3'd4 : mem_word ? 3'd2 : 3'd1;
+                    if (waits == 0 && (!mem_split || mem_split_index == 0)) begin
                         if (peeked) begin
                             {owner, write_mem, location, size, value} = {p_owner, p_write, p_location, p_size, p_value};
                             peeked = 0;
                         end else if ($fscanf(mfd, "%h %h %h %h %h", owner, write_mem, location, size, value) != 5)
                             $fatal(1, "step %0d extra data request at %h PC %h", n, mem_addr, pc);
-                        if (owner != n || mem_write != write_mem[0] || location != mem_addr ||
-                            size != (mem_dword ? 4 : mem_word ? 2 : 1) ||
-                            (write_mem[0] && value != mem_out))
+                        if (owner != n || mem_write != write_mem[0] || location != mem_addr || size != {29'b0, bytes} ||
+                            (write_mem[0] && !mem_split && value != mem_out))
                             $fatal(1, "step %0d PC %h op %h: got %s %0d bytes at %h data %h, expected owner %0d %s %0d bytes at %h data %h",
-                                   n, pc, op, mem_write ? "write" : "read", mem_dword ? 4 : mem_word ? 2 : 1,
+                                   n, pc, op, mem_write ? "write" : "read", bytes,
                                    mem_addr, mem_out, owner, write_mem[0] ? "write" : "read", size, location, value);
+                        split_value = 0;
                     end
+                    if (waits == 0 && mem_split && mem_write && mem_out[7:0] != value[8*mem_split_index +: 8])
+                        $fatal(1, "step %0d split write byte %0d at %h: %h, expected %h", n, mem_split_index,
+                               mem_addr, mem_out[7:0], value[8*mem_split_index +: 8]);
                     waits++;
                     if (waits == 3) begin
                         mem_ready = 1;
                         if (mem_write) begin
                             if (mem_addr >= 32'h9fffd && mem_addr < 32'hb0000)
-                                vga_write(mem_addr, mem_out, mem_dword ? 4 : mem_word ? 2 : 1);
+                                vga_write(mem_addr, mem_out, mem_split ? 1 : mem_dword ? 4 : mem_word ? 2 : 1);
                             ram[mem_addr[23:0]] = mem_out[7:0];
-                            if (mem_word) ram[mem_addr[23:0] + 1] = mem_out[15:8];
-                            if (mem_dword) begin
+                            if (mem_word && !mem_split) ram[mem_addr[23:0] + 1] = mem_out[15:8];
+                            if (mem_dword && !mem_split) begin
                                 ram[mem_addr[23:0] + 2] = mem_out[23:16];
                                 ram[mem_addr[23:0] + 3] = mem_out[31:24];
                             end
+                        end else if (mem_split) begin
+                            mem_in = {24'b0, ram[mem_addr[23:0]]};
+                            split_value[8*mem_split_index +: 8] = ram[mem_addr[23:0]];
+                            if ({1'b0, mem_split_index} + 3'd1 == mem_split_bytes && split_value != value)
+                                $fatal(1, "step %0d split read %h, reference %h", n, split_value, value);
                         end else begin
                             mem_in = {mem_dword ? ram[mem_addr[23:0] + 3] : 8'b0,
                                       mem_dword ? ram[mem_addr[23:0] + 2] : 8'b0,
@@ -246,7 +272,7 @@ module tb_replay;
                             if (mem_in != value) $fatal(1, "step %0d read mismatch at %h: RAM %h reference %h",
                                                         n, mem_addr, mem_in, value);
                         end
-                        transactions++;
+                        if (!mem_split || {1'b0, mem_split_index} + 3'd1 == mem_split_bytes) transactions++;
                         waits = 0;
                     end
                 end
@@ -290,14 +316,15 @@ module tb_replay;
             mem_ready = 0;
             io_ready = 0;
             stalled = 0;
-            if (opcode == 8'hf4) begin
+            // A HLT that faults (CPL > 0) lands in the handler instead.
+            if (opcode == 8'hf4 && expected_next == expected_pc + 1) begin
                 repeat (4) begin
                     if (!halted || retire || mem_valid || io_valid || intr_ack) $fatal(1, "HLT did not quiesce");
                     tick();
                 end
             end
-            if (opcode == 8'hf4 && ifd != 0) after_halt = 1;
-            else if (opcode == 8'hf4) begin
+            if (opcode == 8'hf4 && expected_next == expected_pc + 1 && ifd != 0) after_halt = 1;
+            else if (opcode == 8'hf4 && expected_next == expected_pc + 1) begin
                 intr_vector = 8'h08;
                 intr = 1;
                 #1;

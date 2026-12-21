@@ -687,12 +687,18 @@ module p5_scalar (
         .data_out(sequence_data), .target_ip, .target_cs, .next_gpr(sequence_gpr)
     );
 
+    logic [19:0] fetch_vpn;
+    /* verilator lint_off PINCONNECTEMPTY */
     p5_fetch fetch (
         .clk, .rst_n, .redirect, .target(next_pc),
         .fill_we(1'b0), .fill_enable(1'b0),
         .byte_valid, .byte_ready, .byte_data, .byte_addr,
-        .ads_n, .cache_n, .addr, .be_n, .brdy_n, .ken_n, .data_in
+        .ads_n, .cache_n, .addr, .be_n, .brdy_n, .ken_n, .data_in,
+        // No paging in p5_scalar: the code page translates to itself.
+        .xlate_req(), .xlate_vpn(fetch_vpn), .xlate_ok(1'b1), .xlate_fault(1'b0),
+        .xlate_ppn(fetch_vpn), .flush(1'b0), .fetch_fault()
     );
+    /* verilator lint_on PINCONNECTEMPTY */
     // The raw packet operand is not used; the execution view replaces it.
     /* verilator lint_off PINCONNECTEMPTY */
     p5_decode decode (

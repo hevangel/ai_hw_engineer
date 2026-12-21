@@ -738,7 +738,7 @@ def _load_inner_stack(uc, ss, esp, big_stack):
 
 
 def protected_interrupt_entry(uc, vector, transactions, instruction_index,
-                              cached_ss=None, *, kind="int", error_code=None):
+                              cached_ss=None, *, kind="int", error_code=None, int_length=2):
     """Enter an interrupt, trap or exception through a protected-mode IDT gate.
 
     Architectural basis: Intel Pentium Processor Family Developer's Manual,
@@ -799,7 +799,12 @@ def protected_interrupt_entry(uc, vector, transactions, instruction_index,
     gate32 = bool(gate_type & 0x08)
     trap = bool(gate_type & 0x01)
     if kind == "int" and ((gate_access >> 5) & 3) < cpl:
-        raise ProtectedInterruptFault(f"IDT vector {vector:02x} gate DPL rejects CPL {cpl}")
+        # Intel 241430-004 INT pseudo-code: #GP(vector * 8 + 2), raised as a
+        # fault on the INT instruction after the gate read. QEMU does the
+        # same (do_interrupt_protected). Unicorn has already advanced EIP.
+        uc.reg_write(x.UC_X86_REG_EIP, (uc.reg_read(x.UC_X86_REG_EIP) - int_length) & 0xffffffff)
+        return protected_interrupt_entry(uc, 13, transactions, instruction_index, cached_ss,
+                                         kind="exception", error_code=vector * 8 + 2)
     if not gate_access & 0x80:
         raise ProtectedInterruptFault(f"IDT vector {vector:02x} gate is not present")
 
@@ -1235,23 +1240,50 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
                 stats.execs.append((current_instruction_index, path))
         if uc.reg_read(x.UC_X86_REG_CR0) & 1:
             # Unicorn delegates protected INT and exception entry to the caller.
-            kind = interrupt_kind(vector)
+            kind = "exception" if forced_exception is not None else interrupt_kind(vector)
+            if (kind == "exception" and forced_exception is None and vector == 14 and
+                    (uc.reg_read(x.UC_X86_REG_EIP) & (0xffffffff if code32 else 0xffff)) != start_ip):
+                # Measured: Unicorn translates the next instruction inside the
+                # same single-step, so a #PF on fetching it reaches this hook
+                # with EIP already past the current instruction. That fault
+                # belongs to the next instruction: record it and enter the
+                # handler before the next row, as an external interrupt is.
+                pending_fetch_fault.append((vector, context_error_code(bytes(uc.context_save())),
+                                            uc.reg_read(x.UC_X86_REG_CR2)))
+                end_exception_delivery(uc)
+                uc.emu_stop()
+                return
+            if forced_exception is not None:
+                vector = forced_exception[0]
             if kind == "exception" and vector == 14:
                 drop_faulting_crossing(uc.reg_read(x.UC_X86_REG_CR2))
             memory_recording = False
             before = len(current_accesses)
             try:
                 error_code = None
-                if kind == "exception":
+                if kind == "exception" and forced_exception is not None:
+                    error_code = forced_exception[1]
+                    uc.reg_write(x.UC_X86_REG_CR2, forced_exception[2])
+                    exception_log.write(
+                        f"{current_instruction_index:x} {vector:x} {error_code:x} "
+                        f"{forced_exception[2]:x}\n")
+                elif kind == "exception":
                     blob = bytes(uc.context_save())
                     error_code = context_error_code(blob)
                     check_exception(vector, error_code)
                     exception_log.write(
                         f"{current_instruction_index:x} {vector:x} {error_code:x} "
                         f"{uc.reg_read(x.UC_X86_REG_CR2):x}\n")
+                int_length = 2
+                if kind == "int":
+                    code = cpu.linear_read(pc, 6)
+                    offset = 0
+                    while offset < 5 and code[offset] in _PREFIXES:
+                        offset += 1
+                    int_length = offset + (2 if code[offset] == 0xcd else 1)
                 interrupt_target_base = protected_interrupt_entry(
                     uc, vector, current_accesses, current_instruction_index,
-                    kind=kind, error_code=error_code)
+                    kind=kind, error_code=error_code, int_length=int_length)
             finally:
                 # protected_interrupt_entry uses Unicorn API memory access,
                 # which bypasses the normal memory hook by design.
@@ -1297,6 +1329,10 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
     failed_instruction_accesses = 0
     previous_opcode_bytes = b""
     halt_waiting = False
+    pending_fetch_fault = []
+    forced_exception = None
+    start_ip = 0
+    code32 = False
     delivering_irq = False
     start_index = 0
 
@@ -1370,6 +1406,72 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         (directory / "checkpoint.json").write_text(
             json.dumps(checkpoint_state(index), indent=1, sort_keys=True) + "\n")
 
+    def io_permission_denied():
+        """QEMU check_io for IN/OUT/INS/OUTS at CPL > IOPL or in VM86 mode.
+
+        Measured: Unicorn 2.1.4 performs no I/O permission check, so the
+        oracle applies the rule itself (Intel 241430-004 ch. 15; QEMU
+        target/i386/seg_helper.c check_io): a present 32-bit TSS (type 9 as
+        loaded) with limit >= 103, the bitmap offset word at TSS+66h, and
+        the bitmap word holding the port's bits within the limit; any set
+        bit for the accessed bytes denies the access. Both bitmap reads are
+        logged as word transfers of the current row.
+        """
+        nonlocal total_accesses
+        flags = read(x.UC_X86_REG_EFLAGS)
+        vm86 = bool(flags & 0x20000)
+        cpl = 3 if vm86 else read(x.UC_X86_REG_CS) & 3
+        if not (read(x.UC_X86_REG_CR0) & 1) or (cpl <= (flags >> 12) & 3 and not vm86):
+            return False
+        code = cpu.peek(pc, 6)
+        offset = 0
+        opsize = 4 if code32 else 2
+        while offset < 5 and code[offset] in _PREFIXES:
+            if code[offset] == 0x66:
+                opsize = 6 - opsize
+            offset += 1
+        opcode = code[offset]
+        if opcode in (0xe4, 0xe5, 0xe6, 0xe7):
+            port = code[offset + 1]
+        elif opcode in (0xec, 0xed, 0xee, 0xef, 0x6c, 0x6d, 0x6e, 0x6f):
+            port = read(x.UC_X86_REG_DX)
+        else:
+            return False
+        size = 1 if opcode % 2 == 0 else opsize
+        tr = context_segment_caches(bytes(cpu.active.context_save()))["tr"]
+        memory = _GuestMemory(cpu.active)
+        if not tr["flags"] & 0x8000 or (tr["flags"] >> 8) & 0xf != 9 or tr["limit"] < 103:
+            return True
+        address, data = memory.read(tr["base"] + 0x66, 2)
+        base = int.from_bytes(data, "little")
+        current_accesses.append((current_instruction_index, 0, address, 2, base))
+        total_accesses += 1
+        where = base + (port >> 3)
+        if where + 1 > tr["limit"]:
+            return True
+        address, data = memory.read(tr["base"] + where, 2)
+        bits = int.from_bytes(data, "little")
+        current_accesses.append((current_instruction_index, 0, address, 2, bits))
+        total_accesses += 1
+        return bool((bits >> (port & 7)) & ((1 << size) - 1))
+
+    def deliver_fetch_fault(index):
+        """Enter the deferred instruction-fetch #PF before row `index`."""
+        nonlocal forced_exception, current_accesses, pending_accesses, current_instruction_index
+        nonlocal capture_current_instruction, protected_base
+        current_accesses = pending_accesses
+        current_instruction_index = index
+        capture_current_instruction = not explore or (
+            trace_window is not None and window_start <= index < window_end)
+        forced_exception = pending_fetch_fault.pop()
+        try:
+            interrupt(cpu, forced_exception[0], None)
+        finally:
+            forced_exception = None
+        protected_base, target32 = interrupt_target_base
+        cpu.select(target32)
+        return protected_base + (read(x.UC_X86_REG_EIP) if target32 else read(x.UC_X86_REG_IP))
+
     def deliver(vector, index):
         """Enter an interrupt before row `index`, which owns the accesses."""
         nonlocal current_accesses, pending_accesses, current_instruction_index
@@ -1431,6 +1533,18 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
                     failed_pc = pc
                     retired_instructions = n
                     break
+        if pending_fetch_fault:
+            interrupt_target_base = None
+            try:
+                pc = deliver_fetch_fault(n)
+            except (ProtectedInterruptFault, UnsupportedReferenceOperation, UcError) as exc:
+                if not (explore or record_reference):
+                    raise
+                stop_reason = "unsupported_reference_operation"
+                failure = exc
+                failed_pc = pc
+                retired_instructions = n
+                break
         if halt_waiting:
             # A halted processor waits for an interrupt the timer cannot deliver.
             stop_reason = "unsupported_reference_operation"
@@ -1535,6 +1649,14 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
                 # that never ends.
                 bound = max(65537, read(x.UC_X86_REG_ECX) + 2) if repeated else 1
                 for _ in range(bound):
+                    if protected_base is not None and io_permission_denied():
+                        # #GP(0) on the I/O instruction; it does not execute.
+                        forced_exception = (13, 0, read(x.UC_X86_REG_CR2))
+                        try:
+                            interrupt(cpu.active, 13, None)
+                        finally:
+                            forced_exception = None
+                        break
                     if protected_base is None and opcode in (0xca, 0xcb, 0xcf):
                         stack = (read(x.UC_X86_REG_SS) << 4) + read(x.UC_X86_REG_SP)
                         return_ip = int.from_bytes(cpu.mem_read(stack, 2), "little")
@@ -1572,6 +1694,12 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
                 window_file.close()
             raise
         cpu.refresh_paging()
+        if failure is None and read(x.UC_X86_REG_CS) != start_cs and read(x.UC_X86_REG_CR0) & 1:
+            # Measured: Unicorn's IRETD to ring 3 leaves QEMU's exception-in-
+            # flight marker at 14 without delivering anything, so the next
+            # #PF would become #DF. Only an exception during delivery may
+            # double fault (Intel 241430-004 ch. 14), so clear it here.
+            end_exception_delivery(cpu.active)
         if failure is not None:
             if in_window and instruction_bytes is not None:
                 failed_row = _window_record(
@@ -1781,8 +1909,9 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
             previous_opcode_bytes = bytes(cpu.peek(pc + 1, 2))
         pc = after
         cpu.select(next32)
-        if opcode == 0xf4:
-            # The next trace row owns the interrupt frame accesses.
+        if opcode == 0xf4 and after == row[0] + 1:
+            # The next trace row owns the interrupt frame accesses. A HLT at
+            # CPL > 0 takes #GP instead and lands in the handler.
             assert read(x.UC_X86_REG_EFLAGS) & 0x200
             assert after == row[0] + 1
             if timer:

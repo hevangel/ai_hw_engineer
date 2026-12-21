@@ -6,7 +6,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p work
-set_sources="src/p5_code_read.sv src/p5_fetch.sv src/p5_x86_decode.sv src/p5_x86_alu.sv src/p5_core.sv"
+set_sources="src/p5_code_read.sv src/p5_fetch.sv src/p5_x86_decode.sv src/p5_x86_alu.sv src/p5_mmu.sv src/p5_core.sv"
 # shellcheck disable=SC2086
 verilator --lint-only -Wall --top-module p5_core $set_sources
 # shellcheck disable=SC2086

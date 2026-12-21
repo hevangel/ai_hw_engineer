@@ -9,6 +9,8 @@
 // Byte counts and offsets mix 3, 6 and 32-bit operands; zero extension is intended.
 /* verilator lint_off WIDTHEXPAND */
 /* verilator lint_off BLKSEQ */
+// Descriptor and selector temporaries use only some of their bits.
+/* verilator lint_off UNUSEDSIGNAL */
 module p5_core (
     input logic clk, rst_n,
     input logic intr,
@@ -26,6 +28,11 @@ module p5_core (
     input logic io_ready,
     input logic [31:0] io_in,
     output logic mem_lock, mem_valid, mem_write, mem_word, mem_dword,
+    // mem_walk marks page-table cycles; mem_split marks the byte cycles of
+    // a paged access that crosses a page (index and total size alongside).
+    output logic mem_walk, mem_split,
+    output logic [1:0] mem_split_index,
+    output logic [2:0] mem_split_bytes,
     output logic [31:0] mem_addr,
     output logic [31:0] mem_out,
     input logic mem_ready,
@@ -50,11 +57,13 @@ module p5_core (
     // Architectural state
     logic [7:0][31:0] R;              // packed: one register file vector
     logic [31:0] eflags, eip;
-    logic [15:0] sel [6];
-    logic [31:0] sbase [6], slimit [6];
-    logic [7:0] sacc [6];           // access byte; 0 marks an unusable null segment
-    logic sbig [6];                 // D/B bit
+    // Packed arrays indexed ES, CS, SS, DS, FS, GS.
+    logic [5:0][15:0] sel;
+    logic [5:0][31:0] sbase, slimit;
+    logic [5:0][7:0] sacc;          // access byte; 0 marks an unusable null segment
+    logic [5:0] sbig;               // D/B bit
     logic [31:0] cr2, cr3, cr4;
+    logic [31:0] dr [8];
     logic [15:0] ldtr_limit_r;
     logic [15:0] fcw;
     logic pe;
@@ -73,9 +82,11 @@ module p5_core (
         .clk, .rst_n, .redirect, .target(redirect_target),
         .fill_we(1'b0), .fill_enable(1'b0),
         .byte_valid, .byte_ready, .byte_data, .byte_addr,
-        .ads_n, .cache_n, .addr, .be_n, .brdy_n, .ken_n, .data_in
+        .ads_n, .cache_n, .addr, .be_n, .brdy_n, .ken_n, .data_in,
+        .xlate_req(code_xreq), .xlate_vpn(code_xvpn), .xlate_ok(code_xok), .xlate_fault(code_xfault),
+        .xlate_ppn(code_xppn), .flush(tlb_flush || tlb_flush_page), .fetch_fault
     );
-    logic d_valid, d_too_long, d_osz, d_asz, d_segv, d_rep, d_repne, d_lock, d_two;
+    logic d_valid, d_too_long, d_osz, d_asz, d_segv, d_rep, d_repne, d_lock, d_two, d_started;
     logic d_has_modrm;
     logic [31:0] d_pc, d_disp, d_imm;
     logic [7:0] d_first, d_op, d_modrm, d_sib;
@@ -86,13 +97,37 @@ module p5_core (
     p5_x86_decode decoder (
         .clk, .rst_n, .flush(redirect), .code32,
         .byte_valid, .byte_ready, .byte_data, .byte_addr,
-        .valid(d_valid), .too_long(d_too_long), .accept,
+        .valid(d_valid), .started(d_started), .too_long(d_too_long), .accept,
         .pc(d_pc), .first(d_first), .length(d_len),
         .opsize32(d_osz), .adsize32(d_asz), .seg(d_seg), .seg_valid(d_segv),
         .rep(d_rep), .repne(d_repne), .lock(d_lock), .two_byte(d_two),
         .opcode(d_op), .has_modrm(d_has_modrm), .modrm(d_modrm), .sib(d_sib),
         .disp(d_disp), .imm(d_imm), .imm2(d_imm2)
     );
+    // Current privilege level, Intel 241430-004 ch. 12: 0 in real mode, 3
+    // in virtual-8086 mode, otherwise set by the CS load (normally CS.RPL).
+    // It is a separate register because it stays 0 between setting CR0.PE
+    // and the first far jump, whatever the real-mode CS value.
+    logic [1:0] cpl, iopl, cpl_r, snap_cpl;
+    logic vm;
+    assign vm = pe && eflags[17];
+    assign cpl = !pe ? 2'd0 : vm ? 2'd3 : cpl_r;
+    assign iopl = eflags[13:12];
+
+    p5_mmu mmu (
+        .clk, .rst_n, .pg(cr0[31] && pe), .wp(cr0[16]), .pse(cr4[4]), .cr3,
+        .flush_all(tlb_flush), .flush_page(tlb_flush_page), .flush_addr(tlb_flush_addr),
+        .req(m_valid), .req_write(m_write), .req_user(cpl == 3 && !m_sup), .req_probe(m_probe),
+        .req_lock(m_lock), .req_size(m_size), .req_lin(m_addr), .req_data(m_data), .req_last(m_last),
+        .done(mm_done), .fault(mm_fault), .rdata(mm_rdata), .fault_lin(mm_fault_lin),
+        .fault_code(mm_fault_code),
+        .code_req(code_xreq), .code_user(cpl == 3), .code_allow(state == IDLE && !redirect),
+        .code_vpn(code_xvpn), .code_ok(code_xok), .code_fault(code_xfault), .code_ppn(code_xppn),
+        .code_fault_code(code_xfault_code),
+        .mem_valid, .mem_write, .mem_word, .mem_dword, .mem_lock, .mem_walk, .mem_split,
+        .mem_split_index, .mem_split_bytes, .mem_addr, .mem_out, .mem_ready, .mem_in
+    );
+
     logic [1:0] mod;
     logic [2:0] rf, rm;
     assign mod = d_modrm[7:6];
@@ -183,7 +218,10 @@ module p5_core (
 
     // ------------------------------------------------------------------
     // Execution sequencer
-    typedef enum logic [3:0] {IDLE, EXEC, DESC, DIVIDE, FIN, HALT, STOP} state_t;
+    typedef enum logic [3:0] {IDLE, EXEC, DESC, DIVIDE, FIN, HALT, STOP, IOCHK} state_t;
+    logic [1:0] ik;
+    logic [15:0] io_cport;
+    logic [2:0] io_cbytes;
     state_t state;
     logic [5:0] k;                      // step within the instruction
     logic [31:0] t0, t1, t2, tres;      // temporaries
@@ -195,21 +233,26 @@ module p5_core (
     logic hw_int;                       // entry came from INTR at HLT
     logic [7:0] vec;
 
-    // Memory and I/O request registers
-    logic m_valid, m_write, m_lock;
+    // Memory and I/O request registers. Requests carry linear addresses
+    // to p5_mmu, which translates them and drives the data bus.
+    logic m_valid, m_write, m_lock, m_sup, m_probe;
     logic [1:0] m_size;
-    logic [31:0] m_addr, m_data, m_rd;
+    logic [31:0] m_addr, m_data, m_rd, m_last;
     logic io_req, io_wr, io_last;
     logic [2:0] io_sz;
     logic [15:0] io_port;
     logic [31:0] io_data;
-    assign mem_valid = m_valid;
-    assign mem_write = m_write;
-    assign mem_word = m_size != 0;
-    assign mem_dword = m_size == 2;
-    assign mem_addr = m_addr;
-    assign mem_out = m_data;
-    assign mem_lock = m_valid && m_lock;
+    logic mm_done, mm_fault;
+    logic [31:0] mm_rdata, mm_fault_lin;
+    logic [2:0] mm_fault_code;
+    logic tlb_flush, tlb_flush_page;
+    logic [31:0] tlb_flush_addr;
+    logic code_xreq, code_xok, code_xfault, fetch_fault;
+    logic [19:0] code_xvpn, code_xppn;
+    logic [2:0] code_xfault_code, fetch_fault_code;
+    logic io_ok;                       // I/O permission already checked for this access
+    always_ff @(posedge clk)
+        if (code_xfault) fetch_fault_code <= code_xfault_code;
     assign io_valid = io_req;
     assign io_write = io_wr;
     assign port = io_port;
@@ -217,7 +260,13 @@ module p5_core (
     assign io_size = io_sz;
 
     // Descriptor loader
-    typedef enum logic [2:0] {K_DATA, K_STACK, K_CODE, K_LDT, K_PROBE} dkind_t;
+    typedef enum logic [2:0] {K_DATA, K_STACK, K_CODE, K_LDT, K_PROBE, K_RET, K_RSTACK, K_TSS} dkind_t;
+    logic [1:0] dcpl;                  // K_RSTACK: privilege level being returned to
+    logic [1:0] ocpl;                  // CPL at the start of a far return
+    // Task register: selector and the cached descriptor (type as loaded).
+    logic [15:0] tr_sel;
+    logic [31:0] tr_base, tr_limit;
+    logic [3:0] tr_type;
     dkind_t dkind;
     logic [15:0] dsel;
     logic [2:0] dseg;
@@ -252,9 +301,19 @@ module p5_core (
     logic rm_read, rm_write, supported;
 
     assign osz = d_osz ? 2'd2 : 2'd1;
+    logic privileged;
+    always_comb begin
+        privileged = 0;
+        if (!d_two) privileged = d_op == 8'hf4;                                 // HLT
+        else case (d_op)
+            8'h00: privileged = rf == 2 || rf == 3;                             // LLDT, LTR
+            8'h01: privileged = rf == 2 || rf == 3 || rf == 6 || rf == 7;       // LGDT, LIDT, LMSW, INVLPG
+            8'h06, 8'h08, 8'h09, 8'h20, 8'h21, 8'h22, 8'h23, 8'h30, 8'h32: privileged = 1;
+            default: ;
+        endcase
+    end
 
     // Condition codes, Intel 241430-004 appendix B.
-    /* verilator lint_off UNUSEDSIGNAL */
     function automatic logic cond(input logic [3:0] c, input logic [31:0] f);
         logic t;
         case (c[3:1])
@@ -269,7 +328,6 @@ module p5_core (
         endcase
         cond = c[0] ? !t : t;
     endfunction
-    /* verilator lint_on UNUSEDSIGNAL */
 
     // Classification of the decoded instruction.
     always_comb begin
@@ -374,8 +432,10 @@ module p5_core (
             endcase
         end else begin
             case (o)
-                8'h00: begin cls = C_SYS; supported = rf <= 2; end
-                8'h01: begin cls = C_SYS; supported = rf != 5 && rf != 7 && (memop || rf == 4 || rf == 6); end
+                8'h00: begin cls = C_SYS; supported = rf <= 3; end
+                8'h01: begin cls = C_SYS; supported = rf != 5 && (memop || rf == 4 || rf == 6); end
+                8'h08, 8'h09: cls = C_NOP;                                      // INVD, WBINVD: no data cache
+                8'h21, 8'h23: begin cls = C_SYS; supported = mod == 3; end
                 8'h02, 8'h03: begin cls = C_SYS; end
                 8'h06, 8'h20, 8'h22, 8'ha2: begin cls = C_SYS; supported = o != 8'h20 && o != 8'h22 || mod == 3; end
                 8'ha0, 8'ha8: cls = C_PUSHSEG;
@@ -404,9 +464,8 @@ module p5_core (
             endcase
         end
         nb = sz == 0 ? 3'd1 : sz == 1 ? 3'd2 : 3'd4;
-        // Paging, VM86, nonzero CPL and REP on non-string forms are outside the subset.
-        // CPL stays 0: every protected CS load requires DPL 0 and RPL 0.
-        if (cr0[31] || eflags[17]) supported = 0;
+        // VM86 and REP on non-string forms are outside the subset.
+        if (vm) supported = 0;
         if ((d_rep || d_repne) && cls != C_STR && cls != C_NOP && cls != C_IO) supported = 0;
         if (d_lock) supported = 0;
     end
@@ -518,8 +577,8 @@ module p5_core (
     assign fs_base = sbase[FS];
     assign gs_base = sbase[GS];
     assign ldtr_limit = ldtr_limit_r;
-    assign pc = d_pc;
-    assign op = d_first;
+    assign pc = xf ? sbase[CS] + eip : d_pc;
+    assign op = xf ? (xf_started ? d_first : 8'h00) : d_first;
     assign next_pc = sbase[CS] + n_eip;
     // INTR is sampled at HLT and at instruction boundaries. ASSUMPTION: the
     // system raises INTR only where the interrupt shadow allows delivery.
@@ -527,7 +586,7 @@ module p5_core (
     assign retire = rst_n && ((state == FIN && !hw_int) || (state == EXEC && io_req && io_ready && io_last));
     assign unsupported = state == STOP;
     assign accept = retire;
-    assign redirect = (retire && (next_pc != d_pc + {28'b0, d_len} || smc)) || (state == FIN && hw_int);
+    assign redirect = (retire && (next_pc != d_pc + {28'b0, d_len} || smc || ex_flag)) || (state == FIN && hw_int);
     assign redirect_target = next_pc;
 
     // ------------------------------------------------------------------
@@ -538,6 +597,25 @@ module p5_core (
         m_size <= s;
         m_addr <= a;
         m_data <= v & szmask(s);
+        m_sup <= 0;
+        m_probe <= 0;
+    endtask
+    // Implicit supervisor access: descriptor tables, the TSS, interrupt
+    // frames and, as in QEMU's helpers, far-transfer stack accesses.
+    task automatic mreq_k(input logic w, input logic [1:0] s, input logic [31:0] a, input logic [31:0] v);
+        mreq(w, s, a, v);
+        m_sup <= 1;
+    endtask
+    // Check that linear bytes a..last are writable (or readable) without a transfer.
+    task automatic mprobe(input logic w, input logic sup, input logic [31:0] a, input logic [31:0] last);
+        m_valid <= 1;
+        m_write <= w;
+        m_size <= 0;
+        m_addr <= a;
+        m_last <= last;
+        m_data <= 0;
+        m_sup <= sup;
+        m_probe <= 1;
     endtask
     task automatic iorq(input logic w, input logic [1:0] s, input logic [15:0] p, input logic [31:0] v, input logic last);
         io_req <= 1;
@@ -561,6 +639,16 @@ module p5_core (
     task automatic halt_stop;
         state <= STOP;
     endtask
+    // I/O permission bitmap check, Intel 241430-004 ch. 15 and QEMU check_io:
+    // a 32-bit TSS (type 9 as loaded) of at least 104 bytes; the bitmap offset
+    // at TSS+66h; both bitmap bytes within the limit; all bits of the
+    // accessed ports clear. Otherwise #GP(0).
+    task automatic io_check(input logic [15:0] p, input logic [2:0] b);
+        io_cport <= p;
+        io_cbytes <= b;
+        ik <= 0;
+        state <= IOCHK;
+    endtask
     // Start a descriptor load; real mode loads complete at once.
     task automatic load_seg(input dkind_t kind, input logic [2:0] s, input logic [15:0] selector);
         dkind <= kind;
@@ -575,6 +663,86 @@ module p5_core (
         n = d_pc + {28'b0, d_len};
         hits_next = a - n < 32'd16 || n - a < 32'd4;
     endfunction
+
+    // ------------------------------------------------------------------
+    // Exceptions. Intel 241430-004 ch. 14: a fault restores the state at
+    // the start of the instruction (REP string instructions keep finished
+    // iterations) and enters the handler with EIP at the instruction.
+    logic ex_flag, ex_push;             // delivering an exception; push an error code
+    // Protected-mode entry state
+    logic [1:0] i_cpl;
+    logic i_outer;
+    logic [15:0] i_ss;
+    logic [31:0] i_esp, i_slo, i_shi, i_saddr;
+    logic [2:0] pj;
+    logic [31:0] ex_err;
+    logic [7:0][31:0] snap_R;
+    logic [31:0] snap_fl;
+    logic [5:0][15:0] snap_sel;
+    logic [5:0][31:0] snap_base, snap_limit;
+    logic [5:0][7:0] snap_acc;
+    logic [5:0] snap_big;
+    logic xf;                           // fault before the instruction was fully decoded
+    logic xf_started;                   // ... with at least its first byte fetched
+    function automatic logic contributory(input logic [7:0] v);
+        contributory = v == 0 || (v >= 10 && v <= 13);
+    endfunction
+    task automatic take_snapshot;
+        snap_cpl <= cpl_r;
+        snap_R <= R;
+        snap_fl <= eflags;
+        snap_sel <= sel;
+        snap_base <= sbase;
+        snap_limit <= slimit;
+        snap_acc <= sacc;
+        snap_big <= sbig;
+    endtask
+    task automatic raise(input logic [7:0] v, input logic [31:0] err);
+        logic [7:0] nv;
+        logic [31:0] ne;
+        nv = v;
+        ne = err;
+        // In IDLE nothing has changed yet and the snapshot is being taken.
+        if (state != IDLE) begin
+            cpl_r <= snap_cpl;
+            R <= snap_R;
+            eflags <= snap_fl;
+            sel <= snap_sel;
+            sbase <= snap_base;
+            slimit <= snap_limit;
+            sacc <= snap_acc;
+            sbig <= snap_big;
+        end
+        m_valid <= 0;
+        m_lock <= 0;
+        m_sup <= 0;
+        m_probe <= 0;
+        io_req <= 0;
+        // A fault while delivering an exception: Intel 241430-004 table 14-3.
+        if (in_int && ex_flag && vec == 8) state <= STOP;          // shutdown
+        else begin
+            if (in_int && ex_flag && ((contributory(vec) && contributory(v)) ||
+                                      (vec == 14 && (contributory(v) || v == 14)))) begin
+                nv = 8;
+                ne = 0;
+            end
+            vec <= nv;
+            ex_err <= ne;
+            ex_push <= pe && (nv == 8 || (nv >= 10 && nv <= 14) || nv == 17);
+            ex_flag <= 1;
+            in_int <= 1;
+            k <= 0;
+            state <= EXEC;
+        end
+    endtask
+    task automatic raise_pf;
+        cr2 <= mm_fault_lin;
+        raise(8'd14, {29'b0, mm_fault_code});
+    endtask
+    // Segment-check failures: #SS for the stack segment, #GP otherwise.
+    task automatic raise_seg(input logic [2:0] s);
+        raise(s == SS ? 8'd12 : 8'd13, 32'd0);
+    endtask
 
     logic [31:0] desc_base, desc_limit;
     assign desc_base = {dhi[31:24], dhi[7:0], dlo[31:16]};
@@ -598,10 +766,21 @@ module p5_core (
             sacc[CS] <= 8'h9b;
             cr0 <= RESET_CR0;
             cr2 <= 0; cr3 <= 0; cr4 <= 0;
+            for (int i = 0; i < 8; i++) dr[i] <= 0;
+            dr[6] <= 32'hffff0ff0;
+            dr[7] <= 32'h00000400;
             gdtr_base <= 0; gdtr_limit <= 16'hffff;
             idtr_base <= 0; idtr_limit <= 16'h03ff;
             ldtr <= 0; ldtr_base <= 0; ldtr_limit_r <= 0;
+            tr_sel <= 0; tr_base <= 0; tr_limit <= 32'hffff; tr_type <= 4'h3;
+            cpl_r <= 0; snap_cpl <= 0;
+            dcpl <= 0;
             fcw <= 16'h037f;
+            ex_flag <= 0; ex_push <= 0; ex_err <= 0;
+            xf <= 0; xf_started <= 0;
+            m_sup <= 0; m_probe <= 0; m_last <= 0;
+            tlb_flush <= 0; tlb_flush_page <= 0; tlb_flush_addr <= 0;
+            io_ok <= 0;
             state <= IDLE;
             k <= 0;
             m_valid <= 0; m_lock <= 0; m_write <= 0; m_size <= 0; m_addr <= 0; m_data <= 0;
@@ -614,21 +793,47 @@ module p5_core (
         end else begin
             logic stop_now;
             stop_now = 0;
+            tlb_flush <= 0;
+            tlb_flush_page <= 0;
             case (state)
             IDLE: begin
                 smc <= 0;
                 k <= 0;
                 in_int <= 0;
+                ex_flag <= 0;
+                ex_push <= 0;
+                xf <= 0;
+                io_ok <= 0;
                 cur32 <= code32;
+                take_snapshot();
                 if (intr_ack) begin
                     vec <= intr_vector;
                     in_int <= 1;
                     hw_int <= 1;
                     state <= EXEC;
-                end else if (d_too_long) halt_stop();
-                else if (d_valid) begin
+                end else if (d_too_long) begin
+                    xf <= 1;
+                    xf_started <= 1;
+                    raise(8'd13, 32'd0);                       // more than 15 bytes
+                end else if (d_valid) begin
                     if (!supported || cls == C_NONE) halt_stop();
+                    // Instructions that need CPL 0 (Intel 241430-004 ch. 12), IOPL-sensitive
+                    // CLI/STI, and in virtual-8086 mode PUSHF/POPF/INT n/IRET below IOPL 3.
+                    else if (pe && (cpl != 0 || vm) && privileged) raise(8'd13, 32'd0);
+                    else if (pe && !vm && (d_op == 8'hfa || d_op == 8'hfb) && !d_two && cpl > iopl) raise(8'd13, 32'd0);
+                    else if (vm && iopl != 3 && !d_two && (d_op == 8'hfa || d_op == 8'hfb || d_op == 8'h9c ||
+                             d_op == 8'h9d || d_op == 8'hcd)) raise(8'd13, 32'd0);
+                    // Intel 241430-004 ch. 11: every instruction byte lies within the CS limit.
+                    else if (pe && !vm && {1'b0, eip} + {29'b0, d_len} - 33'd1 > {1'b0, slimit[CS]}) raise(8'd13, 32'd0);
                     else state <= EXEC;
+                end else if (fetch_fault) begin
+                    // #PF on an instruction fetch, CR2 = the byte the decoder needs.
+                    // Like an external interrupt, the entry does not retire: its
+                    // transfers belong to the handler's first instruction, as in
+                    // the reference (tb/oracle.py defers fetch faults).
+                    cr2 <= byte_addr;
+                    raise(8'd14, {29'b0, fetch_fault_code});
+                    hw_int <= 1;
                 end
             end
             HALT: begin
@@ -647,9 +852,44 @@ module p5_core (
                 if (cls == C_HLT && !in_int) halted <= 1;
                 in_int <= 0;
                 hw_int <= 0;
+                ex_flag <= 0;
+                ex_push <= 0;
+                xf <= 0;
                 k <= 0;
             end
             STOP: ;
+            IOCHK: begin
+                if (m_valid) begin
+                    if (mm_done && mm_fault) raise_pf();
+                    else if (mm_done) begin
+                        m_valid <= 0;
+                        m_sup <= 0;
+                        m_rd <= mm_rdata;
+                        ik <= ik + 1'b1;
+                    end
+                end else case (ik)
+                    0: begin
+                        if (tr_type != 4'h9 || tr_limit < 32'd103) raise(8'd13, 32'd0);
+                        else mreq_k(0, 1, tr_base + 32'h66, 0);
+                    end
+                    1: begin
+                        logic [31:0] o;
+                        o = {16'b0, m_rd[15:0]} + {19'b0, io_cport[15:3]};
+                        tres <= o;
+                        if (o + 32'd1 > tr_limit) raise(8'd13, 32'd0);
+                        else mreq_k(0, 1, tr_base + o, 0);
+                    end
+                    default: begin
+                        logic [15:0] bits;
+                        bits = m_rd[15:0] >> io_cport[2:0];
+                        if ((bits & ((16'd1 << io_cbytes) - 16'd1)) != 0) raise(8'd13, 32'd0);
+                        else begin
+                            io_ok <= 1;
+                            state <= EXEC;
+                        end
+                    end
+                endcase
+            end
             DIVIDE: begin
                 // Restoring division, one quotient bit per cycle.
                 logic [63:0] trial;
@@ -664,23 +904,30 @@ module p5_core (
                 end else div_n <= div_n - 1'b1;
             end
             DESC: begin
+                // Intel 241430-004 ch. 12 and the MOV/POP/LDS, JMP/CALL, RET/IRET,
+                // LLDT and LTR pseudo-code; check order follows QEMU's helpers.
                 if (m_valid) begin
-                    if (mem_ready) begin
+                    if (mm_done && mm_fault) raise_pf();
+                    else if (mm_done) begin
                         m_valid <= 0;
-                        if (dk == 0) dlo <= mem_in;
-                        else if (dk == 1) dhi <= mem_in;
+                        m_sup <= 0;
+                        if (dk == 0) dlo <= mm_rdata;
+                        else if (dk == 1) dhi <= mm_rdata;
                         dk <= dk + 1'b1;
                     end
                 end else begin
                     logic [31:0] tb;
                     logic [15:0] tl;
+                    logic [15:0] err;
                     tb = dsel[2] ? ldtr_base : gdtr_base;
                     tl = dsel[2] ? ldtr_limit_r : gdtr_limit;
-                    if (!pe) begin
-                        // Real mode: the selector sets the base. Limits and attributes stay.
-                        if (dkind == K_CODE) begin
+                    err = {dsel[15:2], 2'b00};
+                    if (!pe || vm) begin
+                        // Real and virtual-8086 mode: the selector sets the base.
+                        if (dkind == K_CODE || dkind == K_RET) begin
                             sel[CS] <= dsel;
                             sbase[CS] <= {12'b0, dsel, 4'b0};
+                            cpl_r <= vm ? 2'd3 : 2'd0;
                         end else begin
                             sel[dseg] <= dsel;
                             sbase[dseg] <= {12'b0, dsel, 4'b0};
@@ -688,53 +935,85 @@ module p5_core (
                         state <= EXEC;
                     end else case (dk)
                         0: begin
-                            if (dsel[15:2] == 0 && dkind == K_DATA) begin
-                                // Null selector: later references stop.
-                                sel[dseg] <= dsel;
-                                sbase[dseg] <= 0;
-                                sacc[dseg] <= 0;
-                                state <= EXEC;
-                            end else if (dsel[15:2] == 0 && dkind == K_PROBE) begin
-                                dlo <= 0;
-                                dhi <= 0;
-                                state <= EXEC;
-                            end else if (dsel[15:3] == 0 && !dsel[2] || {16'b0, dsel[15:3], 3'b111} > {16'b0, tl}) begin
-                                if (dkind == K_PROBE) begin dlo <= 0; dhi <= 0; state <= EXEC;
-                                end else halt_stop();
+                            if (dsel[15:2] == 0) begin
+                                case (dkind)
+                                    K_DATA: begin
+                                        // A null selector makes the segment unusable.
+                                        sel[dseg] <= dsel;
+                                        sbase[dseg] <= 0;
+                                        slimit[dseg] <= 0;
+                                        sacc[dseg] <= 0;
+                                        sbig[dseg] <= 0;
+                                        state <= EXEC;
+                                    end
+                                    K_PROBE: begin dlo <= 0; dhi <= 0; state <= EXEC; end
+                                    default: raise(8'd13, 32'd0);
+                                endcase
+                            end else if (((dkind == K_LDT || dkind == K_TSS) && dsel[2]) ||
+                                         {16'b0, dsel[15:3], 3'b111} > {16'b0, tl}) begin
+                                if (dkind == K_PROBE) begin dlo <= 0; dhi <= 0; state <= EXEC; end
+                                else raise(8'd13, {16'b0, err});
                             end else begin
                                 daddr <= tb + {16'b0, dsel[15:3], 3'b0};
-                                mreq(0, 2, tb + {16'b0, dsel[15:3], 3'b0}, 0);
+                                mreq_k(0, 2, tb + {16'b0, dsel[15:3], 3'b0}, 0);
                             end
                         end
-                        1: mreq(0, 2, daddr + 32'd4, 0);
+                        1: mreq_k(0, 2, daddr + 32'd4, 0);
                         2: begin
                             logic [7:0] a;
+                            logic [1:0] dpl, rpl;
                             a = dhi[15:8];
+                            dpl = a[6:5];
+                            rpl = dsel[1:0];
                             case (dkind)
                                 K_DATA: begin
-                                    if (!a[7] || !a[4] || (a[3] && !a[1]))
-                                        halt_stop();
+                                    if (!a[4] || (a[3] && !a[1]) ||
+                                        ((!a[3] || !a[2]) && (dpl < cpl || dpl < rpl))) raise(8'd13, {16'b0, err});
+                                    else if (!a[7]) raise(8'd11, {16'b0, err});
                                     else if (!a[0]) begin
                                         dhi <= dhi | 32'h100;
-                                        mreq(1, 2, daddr + 32'd4, dhi | 32'h100);
+                                        mreq_k(1, 2, daddr + 32'd4, dhi | 32'h100);
                                     end else dk <= 3;
                                 end
-                                K_STACK: begin
-                                    if (!a[7] || !a[4] || a[3] || !a[1] || a[6:5] != 0 || dsel[1:0] != 0)
-                                        halt_stop();
-                                    else if (!a[0]) begin
+                                K_STACK, K_RSTACK: begin
+                                    logic [1:0] want;
+                                    want = dkind == K_RSTACK ? dcpl : cpl;
+                                    if (!a[4] || a[3] || !a[1] || rpl != want || dpl != want) raise(8'd13, {16'b0, err});
+                                    else if (!a[7]) raise(dkind == K_RSTACK ? 8'd11 : 8'd12, {16'b0, err});
+                                    else if (!a[0] && dkind == K_STACK) begin
                                         dhi <= dhi | 32'h100;
-                                        mreq(1, 2, daddr + 32'd4, dhi | 32'h100);
+                                        mreq_k(1, 2, daddr + 32'd4, dhi | 32'h100);
                                     end else dk <= 3;
                                 end
                                 K_CODE: begin
-                                    // ASSUMPTION: like the reference, CS loads leave Accessed.
-                                    if (!a[7] || !a[4] || !a[3] || a[2] || a[6:5] != 0 || dsel[1:0] != 0) halt_stop();
+                                    // ASSUMPTION: like the reference, far JMP/CALL and RET leave Accessed.
+                                    if (!a[4]) halt_stop();                     // call and task gates
+                                    else if (!a[3] || (a[2] ? dpl > cpl : (rpl > cpl || dpl != cpl))) raise(8'd13, {16'b0, err});
+                                    else if (!a[7]) raise(8'd11, {16'b0, err});
+                                    else dk <= 3;
+                                end
+                                K_RET: begin
+                                    if (!a[4] || !a[3] || rpl < cpl || (a[2] ? dpl > rpl : dpl != rpl)) raise(8'd13, {16'b0, err});
+                                    else if (!a[7]) raise(8'd11, {16'b0, err});
                                     else dk <= 3;
                                 end
                                 K_LDT: begin
-                                    if (!a[7] || a[4:0] != 5'h02) halt_stop();
+                                    if (a[4:0] != 5'h02) raise(8'd13, {16'b0, err});
+                                    else if (!a[7]) raise(8'd11, {16'b0, err});
                                     else dk <= 3;
+                                end
+                                K_TSS: begin
+                                    if (a[4] || (a[3:0] != 4'h1 && a[3:0] != 4'h9)) raise(8'd13, {16'b0, err});
+                                    else if (!a[7]) raise(8'd11, {16'b0, err});
+                                    else begin
+                                        // Load TR from the available descriptor, then mark it busy.
+                                        tr_sel <= dsel;
+                                        tr_base <= desc_base;
+                                        tr_limit <= desc_limit;
+                                        tr_type <= a[3:0];
+                                        mreq_k(1, 2, daddr + 32'd4, dhi | 32'h200);
+                                        dk <= 4;
+                                    end
                                 end
                                 default: dk <= 3;
                             endcase
@@ -744,13 +1023,21 @@ module p5_core (
                             a = dhi[15:8];
                             case (dkind)
                                 K_CODE: begin
-                                    sel[CS] <= {dsel[15:2], 2'b00};
+                                    sel[CS] <= {dsel[15:2], cpl};
                                     sbase[CS] <= desc_base;
                                     slimit[CS] <= desc_limit;
                                     sacc[CS] <= a;
                                     sbig[CS] <= dhi[22];
                                 end
-                                K_DATA, K_STACK: begin
+                                K_RET: begin
+                                    sel[CS] <= dsel;
+                                    cpl_r <= dsel[1:0];
+                                    sbase[CS] <= desc_base;
+                                    slimit[CS] <= desc_limit;
+                                    sacc[CS] <= a;
+                                    sbig[CS] <= dhi[22];
+                                end
+                                K_DATA, K_STACK, K_RSTACK: begin
                                     sel[dseg] <= dsel;
                                     sbase[dseg] <= desc_base;
                                     slimit[dseg] <= desc_limit;
@@ -771,10 +1058,13 @@ module p5_core (
             end
             EXEC: begin
                 if (m_valid) begin
-                    if (mem_ready) begin
+                    if (mm_done && mm_fault) raise_pf();
+                    else if (mm_done) begin
                         m_valid <= 0;
                         m_lock <= 0;
-                        m_rd <= mem_in;
+                        m_sup <= 0;
+                        m_probe <= 0;
+                        m_rd <= mm_rdata;
                         if (m_write && hits_next(m_addr)) smc <= 1;
                         k <= k + 1'b1;
                     end
@@ -796,10 +1086,10 @@ module p5_core (
                     if (in_int) begin
                         // Interrupt delivery from INTR at HLT or INT n.
                         logic [31:0] ret;
-                        ret = hw_int ? eip : seq_eip;
+                        ret = (hw_int || ex_flag) ? eip : seq_eip;
                         if (!pe) case (k)
                             0: begin
-                                if (!seg_ok(SS, soff(esp_v - 32'd2), 2, 1) || !seg_ok(SS, soff(esp_v - 32'd6), 2, 1)) halt_stop();
+                                if (!seg_ok(SS, soff(esp_v - 32'd2), 2, 1) || !seg_ok(SS, soff(esp_v - 32'd6), 2, 1)) raise_seg(SS);
                                 else mreq(1, 1, sbase[SS] + soff(esp_v - 32'd2), eflags);
                             end
                             1: mreq(1, 1, sbase[SS] + soff(esp_v - 32'd4), {16'b0, sel[CS]});
@@ -814,56 +1104,177 @@ module p5_core (
                                 finish({16'b0, t0[15:0]});
                             end
                             default: ;
-                        endcase else case (k)
-                            // Intel 241430-004 ch. 14 and the reference entry model.
+                        endcase else begin
+                            // Intel 241430-004 ch. 14 and the INT pseudo-code (pp. 25-173..177),
+                            // in the transfer order of the reference entry model (tb/oracle.py,
+                            // protected_interrupt_entry): gate, target descriptor, then for an
+                            // inner level the TSS stack pointer, SS and its descriptor, the
+                            // frame (after a page probe of the whole frame) and Accessed bits.
+                            logic sw;
+                            logic gate32;
+                            logic [31:0] fbase, flimit, fmask, fsp, off, fv;
+                            logic [7:0] facc;
+                            logic fbig;
+                            logic [2:0] w;
+                            logic [2:0] n;
+                            logic fit;
+                            sw = !hw_int && !ex_flag;
+                            gate32 = t1[11];
+                            w = gate32 ? 3'd4 : 3'd2;
+                            n = (i_outer ? 3'd2 : 3'd0) + 3'd3 + (ex_push ? 3'd1 : 3'd0);
+                            fbase = i_outer ? {i_shi[31:24], i_shi[7:0], i_slo[31:16]} : sbase[SS];
+                            flimit = i_outer ? (i_shi[23] ? {i_shi[19:16], i_slo[15:0], 12'hfff} : {12'b0, i_shi[19:16], i_slo[15:0]}) : slimit[SS];
+                            facc = i_outer ? i_shi[15:8] : sacc[SS];
+                            fbig = i_outer ? i_shi[22] : sbig[SS];
+                            fmask = fbig ? 32'hffffffff : 32'h0000ffff;
+                            fsp = (i_outer ? i_esp : R[4]) & fmask;
+                            fit = 1;
+                            for (int j = 0; j < 6; j++)
+                                if (j < n) begin
+                                    off = (fsp - w * (j + 1)) & fmask;
+                                    if (facc[2] && !facc[3]) fit = fit && off > flimit && off + w - 1 <= fmask;
+                                    else fit = fit && off + w - 1 <= flimit;
+                                end
+                            off = (fsp - w * (pj + 1)) & fmask;
+                            case (pj + (i_outer ? 3'd0 : 3'd2))
+                                0: fv = {16'b0, sel[SS]};
+                                1: fv = R[4];
+                                2: fv = eflags & ~32'h10000;          // RF is not saved
+                                3: fv = {16'b0, sel[CS]};
+                                4: fv = ret;
+                                default: fv = ex_err;
+                            endcase
+                            case (k)
                             0: begin
-                                if ({21'b0, vec, 3'b111} > {16'b0, idtr_limit}) halt_stop();
-                                else mreq(0, 2, idtr_base + {21'b0, vec, 3'b0}, 0);
+                                pj <= 0;
+                                if ({21'b0, vec, 3'b111} > {16'b0, idtr_limit}) raise(8'd13, {21'b0, vec, 3'b010});
+                                else mreq_k(0, 2, idtr_base + {21'b0, vec, 3'b0}, 0);
                             end
-                            1: begin t0 <= m_rd; mreq(0, 2, idtr_base + {21'b0, vec, 3'b100}, 0); end
+                            1: begin t0 <= m_rd; mreq_k(0, 2, idtr_base + {21'b0, vec, 3'b100}, 0); end
                             2: begin
+                                logic [15:0] ts;
+                                logic [31:0] tb;
+                                logic [15:0] tl;
                                 t1 <= m_rd;
-                                // Present, DPL any, 16 or 32-bit interrupt or trap gate.
-                                if (!m_rd[15] || m_rd[12] || m_rd[10:9] != 2'b11 || t0[31:19] == 0 || t0[18] || m_rd[7:0] != 0)
-                                    halt_stop();
+                                ts = t0[31:16];
+                                tb = ts[2] ? ldtr_base : gdtr_base;
+                                tl = ts[2] ? ldtr_limit_r : gdtr_limit;
+                                if (m_rd[12:8] == 5'h05) halt_stop();                 // task gate: not modeled
+                                else if (m_rd[12] || m_rd[10:9] != 2'b11) raise(8'd13, {21'b0, vec, 3'b010});
+                                else if (sw && m_rd[14:13] < cpl) raise(8'd13, {21'b0, vec, 3'b010});
+                                else if (!m_rd[15]) raise(8'd11, {21'b0, vec, 3'b010});
+                                else if (ts[15:2] == 0) raise(8'd13, 32'd0);
+                                else if ({16'b0, ts[15:3], 3'b111} > {16'b0, tl}) raise(8'd13, {16'b0, ts[15:2], 2'b00});
                                 else begin
-                                    daddr <= gdtr_base + {16'b0, t0[31:19], 3'b0};
-                                    if ({16'b0, t0[31:19], 3'b111} > {16'b0, gdtr_limit}) halt_stop();
-                                    else mreq(0, 2, gdtr_base + {16'b0, t0[31:19], 3'b0}, 0);
+                                    daddr <= tb + {16'b0, ts[15:3], 3'b0};
+                                    mreq_k(0, 2, tb + {16'b0, ts[15:3], 3'b0}, 0);
                                 end
                             end
-                            3: begin dlo <= m_rd; mreq(0, 2, daddr + 32'd4, 0); end
+                            3: begin dlo <= m_rd; mreq_k(0, 2, daddr + 32'd4, 0); end
                             4: begin
-                                logic [2:0] fb;
+                                logic [7:0] a;
+                                logic [1:0] ncpl;
+                                logic tss32;
+                                logic [31:0] eo, so;
+                                a = m_rd[15:8];
                                 dhi <= m_rd;
-                                fb = t1[11] ? 3'd4 : 3'd2;
-                                if (!m_rd[15] || !m_rd[12] || !m_rd[11] || m_rd[10] || m_rd[14:13] != 0 ||
-                                    !seg_ok(SS, soff(esp_v - {29'b0, fb} * 3), fb * 3, 1))
-                                    halt_stop();
-                                else mreq(1, t1[11] ? 2'd2 : 2'd1, sbase[SS] + soff(esp_v - {29'b0, fb}),
-                                          eflags & ~32'h10000);
+                                ncpl = a[2] ? cpl : a[6:5];
+                                tss32 = tr_type[3];
+                                eo = tss32 ? 32'd4 + 32'd8 * ncpl : 32'd2 + 32'd4 * ncpl;
+                                so = tss32 ? 32'd8 + 32'd8 * ncpl : 32'd4 + 32'd4 * ncpl;
+                                i_cpl <= ncpl;
+                                if (!a[4] || !a[3] || a[6:5] > cpl) raise(8'd13, {16'b0, t0[31:18], 2'b00});
+                                else if (!a[7]) raise(8'd11, {16'b0, t0[31:18], 2'b00});
+                                else if (ncpl < cpl) begin
+                                    i_outer <= 1;
+                                    if (tr_type[2:0] != 3'b001 && tr_type[2:0] != 3'b011) raise(8'd10, {16'b0, tr_sel[15:2], 2'b00});
+                                    else if (so + 32'd1 > tr_limit) raise(8'd10, {16'b0, tr_sel[15:2], 2'b00});
+                                    else mreq_k(0, tss32 ? 2'd2 : 2'd1, tr_base + eo, 0);
+                                end else begin
+                                    i_outer <= 0;
+                                    k <= 9;
+                                end
                             end
-                            5: mreq(1, t1[11] ? 2'd2 : 2'd1, sbase[SS] + soff(esp_v - (t1[11] ? 32'd8 : 32'd4)),
-                                    {16'b0, sel[CS]});
-                            6: mreq(1, t1[11] ? 2'd2 : 2'd1, sbase[SS] + soff(esp_v - (t1[11] ? 32'd12 : 32'd6)), ret);
-                            7: begin
+                            5: begin
+                                logic [31:0] so;
+                                so = tr_type[3] ? 32'd8 + 32'd8 * i_cpl : 32'd4 + 32'd4 * i_cpl;
+                                i_esp <= tr_type[3] ? m_rd : {16'b0, m_rd[15:0]};
+                                mreq_k(0, 1, tr_base + so, 0);
+                            end
+                            6: begin
+                                logic [15:0] ns;
+                                logic [31:0] tb;
+                                logic [15:0] tl;
+                                ns = m_rd[15:0];
+                                tb = ns[2] ? ldtr_base : gdtr_base;
+                                tl = ns[2] ? ldtr_limit_r : gdtr_limit;
+                                i_ss <= ns;
+                                if (ns[15:2] == 0 || ns[1:0] != i_cpl || {16'b0, ns[15:3], 3'b111} > {16'b0, tl})
+                                    raise(8'd10, {16'b0, ns[15:2], 2'b00});
+                                else begin
+                                    i_saddr <= tb + {16'b0, ns[15:3], 3'b0};
+                                    mreq_k(0, 2, tb + {16'b0, ns[15:3], 3'b0}, 0);
+                                end
+                            end
+                            7: begin i_slo <= m_rd; mreq_k(0, 2, i_saddr + 32'd4, 0); end
+                            8: begin
+                                logic [7:0] a;
+                                a = m_rd[15:8];
+                                i_shi <= m_rd;
+                                if (!a[4] || a[3] || !a[1] || a[6:5] != i_cpl) raise(8'd10, {16'b0, i_ss[15:2], 2'b00});
+                                else if (!a[7]) raise(8'd12, {16'b0, i_ss[15:2], 2'b00});
+                                else k <= 9;
+                            end
+                            9: begin
+                                logic [31:0] lo, hi;
+                                lo = fbase + ((fsp - w * n) & fmask);
+                                hi = fbase + ((fsp - 32'd1) & fmask);
+                                if (!fit) raise(8'd12, i_outer ? {16'b0, i_ss[15:2], 2'b00} : 32'd0);
+                                else mprobe(1, 1, lo, hi);           // every frame page before the first write
+                            end
+                            10: begin
+                                // One frame write per pass: SS, ESP (inner level), EFLAGS, CS, EIP, error code.
+                                if (pj < n) begin
+                                    mreq_k(1, gate32 ? 2'd2 : 2'd1, fbase + off, fv);
+                                    pj <= pj + 1'b1;
+                                    k <= 9;                            // returns to 10 when the write completes
+                                end else k <= 11;
+                            end
+                            11: begin
+                                if (i_outer && !i_shi[8]) begin
+                                    i_shi <= i_shi | 32'h100;
+                                    mreq_k(1, 0, i_saddr + 32'd5, {24'b0, i_shi[15:8] | 8'h01});
+                                end else k <= 12;
+                            end
+                            12: begin
                                 if (!dhi[8]) begin
                                     dhi <= dhi | 32'h100;
-                                    mreq(1, 0, daddr + 32'd5, {24'b0, dhi[15:8] | 8'h01});
-                                end else k <= 8;
+                                    mreq_k(1, 0, daddr + 32'd5, {24'b0, dhi[15:8] | 8'h01});
+                                end else k <= 13;
                             end
                             default: begin
-                                R[4] <= new_esp(t1[11] ? -32'd12 : -32'd6);
-                                // An interrupt gate clears IF; both clear TF, NT, RF and VM.
+                                logic [31:0] nsp;
+                                nsp = (fsp - w * n) & fmask;
+                                if (i_outer) begin
+                                    sel[SS] <= i_ss;
+                                    sbase[SS] <= fbase;
+                                    slimit[SS] <= flimit;
+                                    sacc[SS] <= i_shi[15:8] | 8'h01;
+                                    sbig[SS] <= fbig;
+                                end
+                                R[4] <= fbig ? nsp : {R[4][31:16], nsp[15:0]};
+                                // Both gate kinds clear TF, NT, RF and VM; an interrupt gate also clears IF.
                                 eflags <= eflags & ~(32'h34100 | (t1[8] ? 32'h0 : 32'h200));
-                                sel[CS] <= {t0[31:18], 2'b00};
+                                sel[CS] <= {t0[31:18], i_cpl};
+                                cpl_r <= i_cpl;
                                 sbase[CS] <= desc_base;
                                 slimit[CS] <= desc_limit;
                                 sacc[CS] <= dhi[15:8] | 8'h01;
                                 sbig[CS] <= dhi[22];
-                                finish(t1[11] ? {t1[31:16], t0[15:0]} : {16'b0, t0[15:0]});
+                                finish(gate32 ? {t1[31:16], t0[15:0]} : {16'b0, t0[15:0]});
                             end
-                        endcase
+                            endcase
+                        end
                     end else
                     // ---------------------------------------------------
                     case (cls)
@@ -881,18 +1292,18 @@ module p5_core (
                             0: begin
                                 // Precise stops on segment rules before any access.
                                 if (rk == R_POPM) begin
-                                    if (!seg_ok(SS, esp_v, {1'b0, osz} << 1, 0)) halt_stop();
+                                    if (!seg_ok(SS, esp_v, {1'b0, osz} << 1, 0)) raise_seg(SS);
                                     else mreq(0, osz, sbase[SS] + esp_v, 0);
                                 end else if (rk == R_FARM) begin
-                                    if (!seg_ok(ea_seg, off, (d_osz ? 3'd4 : 3'd2) + 3'd2, 0)) halt_stop();
+                                    if (!seg_ok(ea_seg, off, (d_osz ? 3'd4 : 3'd2) + 3'd2, 0)) raise_seg(ea_seg);
                                     else mreq(0, osz, lin, 0);
                                 end else if (memop && rm_read && rk != R_LEA) begin
-                                    if (!seg_ok(ea_seg, off, (rk == R_MOVX) ? (sz == 0 ? 3'd1 : 3'd2) : nb, rm_write)) halt_stop();
+                                    if (!seg_ok(ea_seg, off, (rk == R_MOVX) ? (sz == 0 ? 3'd1 : 3'd2) : nb, rm_write)) raise_seg(ea_seg);
                                     else begin
                                         mreq(0, rk == R_MOVX ? sz : (rk == R_CALLM || rk == R_JMPM || rk == R_PUSHM) ? osz : sz, lin, 0);
                                         m_lock <= rk == R_XCHG;
                                     end
-                                end else if (memop && rm_write && !seg_ok(ea_seg, off, nb, 1)) halt_stop();
+                                end else if (memop && rm_write && !seg_ok(ea_seg, off, nb, 1)) raise_seg(ea_seg);
                                 else k <= 1;
                                 if (rk == R_POPM) t3 <= 0;
                             end
@@ -933,12 +1344,12 @@ module p5_core (
                                         else k <= 2;
                                     end
                                     R_PUSHM: begin
-                                        if (!seg_ok(SS, soff(esp_v - {29'b0, osz, 1'b0}), {osz, 1'b0}, 1)) halt_stop();
+                                        if (!seg_ok(SS, soff(esp_v - {29'b0, osz, 1'b0}), {osz, 1'b0}, 1)) raise_seg(SS);
                                         else mreq(1, osz, sbase[SS] + soff(esp_v - {29'b0, osz, 1'b0}), v);
                                     end
                                     R_CALLM: begin
                                         tres <= v;
-                                        if (!seg_ok(SS, soff(esp_v - {29'b0, osz, 1'b0}), {osz, 1'b0}, 1)) halt_stop();
+                                        if (!seg_ok(SS, soff(esp_v - {29'b0, osz, 1'b0}), {osz, 1'b0}, 1)) raise_seg(SS);
                                         else mreq(1, osz, sbase[SS] + soff(esp_v - {29'b0, osz, 1'b0}), seq_eip);
                                     end
                                     R_POPM: begin
@@ -948,7 +1359,7 @@ module p5_core (
                                             logic [31:0] o2;
                                             o2 = ea_off;
                                             if (!d_asz) o2 = {16'b0, o2[15:0]};
-                                            if (!seg_ok(ea_seg, o2, {osz, 1'b0}, 1)) halt_stop();
+                                            if (!seg_ok(ea_seg, o2, {osz, 1'b0}, 1)) raise_seg(ea_seg);
                                             else mreq(1, osz, sbase[ea_seg] + o2, m_rd);
                                         end else k <= 2;
                                     end
@@ -984,9 +1395,9 @@ module p5_core (
                                                     if (neg_d) dv = -dv;
                                                 end
                                             end
-                                            // #DE is outside the subset: stop on zero or overflow.
+                                            // Intel 241430-004 DIV/IDIV: #DE on a zero divisor or a quotient overflow.
                                             if (dv == 0 || (dividend >> (sz == 0 ? 8 : sz == 1 ? 16 : 32)) >= {32'b0, dv})
-                                                halt_stop();
+                                                raise(8'd0, 32'd0);
                                             else begin
                                                 div_rem <= dividend;
                                                 div_d <= dv;
@@ -1091,7 +1502,7 @@ module p5_core (
                                             if (div_signed && (sz == 0 ? q[7] != div_neg_q && q[7:0] != 0 :
                                                                sz == 1 ? q[15] != div_neg_q && q[15:0] != 0 :
                                                                q[31] != div_neg_q && q != 0)) stop_now = 1;
-                                            if (stop_now) halt_stop();
+                                            if (stop_now) raise(8'd0, 32'd0);
                                             else if (sz == 0) R[0][15:0] <= {r[7:0], q[7:0]};
                                             else if (sz == 1) begin R[0][15:0] <= q[15:0]; R[2][15:0] <= r[15:0]; end
                                             else begin R[0] <= q; R[2] <= r; end
@@ -1104,14 +1515,15 @@ module p5_core (
                             // Far indirect JMP (FF /5) and CALL (FF /3): t0 offset, t1 selector.
                             10: begin k <= 11; load_seg(K_CODE, CS, t1[15:0]); end
                             11: begin
-                                if (rf == 5) finish(t0);
+                                if (pe && !vm && t0 > slimit[CS]) raise(8'd13, 32'd0);
+                                else if (rf == 5) finish(t0);
                                 else begin
                                     // The selector is pushed after the descriptor check.
-                                    if (!seg_ok(SS, soff(esp_v - {28'b0, osz, 2'b0}), {osz, 2'b0}, 1)) halt_stop();
-                                    else mreq(1, osz, sbase[SS] + soff(esp_v - {29'b0, osz, 1'b0}), {16'b0, t3});
+                                    if (!seg_ok(SS, soff(esp_v - {28'b0, osz, 2'b0}), {osz, 2'b0}, 1)) raise_seg(SS);
+                                    else mreq_k(1, osz, sbase[SS] + soff(esp_v - {29'b0, osz, 1'b0}), {16'b0, t3});
                                 end
                             end
-                            12: mreq(1, osz, sbase[SS] + soff(esp_v - {28'b0, osz, 2'b0}), t2);
+                            12: mreq_k(1, osz, sbase[SS] + soff(esp_v - {28'b0, osz, 2'b0}), t2);
                             13: begin
                                 R[4] <= new_esp(-{28'b0, osz, 2'b0});
                                 finish(t0);
@@ -1139,7 +1551,7 @@ module p5_core (
                         o = d_asz ? d_imm : {16'b0, d_imm[15:0]};
                         case (k)
                             0: begin
-                                if (!seg_ok(str_seg, o, nb, d_op[1])) halt_stop();
+                                if (!seg_ok(str_seg, o, nb, d_op[1])) raise_seg(str_seg);
                                 else mreq(d_op[1], sz, sbase[str_seg] + o, rget(sz, 0));
                             end
                             default: begin
@@ -1163,7 +1575,7 @@ module p5_core (
                         else v = {16'b0, sel[d_two ? (d_op[3] ? 3'(GS) : 3'(FS)) : d_op[5:3]]};
                         case (k)
                             0: begin
-                                if (!seg_ok(SS, soff(esp_v - {29'b0, s, 1'b0}), {s, 1'b0}, 1)) halt_stop();
+                                if (!seg_ok(SS, soff(esp_v - {29'b0, s, 1'b0}), {s, 1'b0}, 1)) raise_seg(SS);
                                 else mreq(1, s, sbase[SS] + soff(esp_v - {29'b0, s, 1'b0}), v);
                             end
                             default: begin
@@ -1175,7 +1587,7 @@ module p5_core (
                     C_POPR: begin
                         case (k)
                             0: begin
-                                if (!seg_ok(SS, esp_v, {osz, 1'b0}, 0)) halt_stop();
+                                if (!seg_ok(SS, esp_v, {osz, 1'b0}, 0)) raise_seg(SS);
                                 else mreq(0, osz, sbase[SS] + esp_v, 0);
                             end
                             default: begin
@@ -1192,13 +1604,16 @@ module p5_core (
                     C_POPF: begin
                         case (k)
                             0: begin
-                                if (!seg_ok(SS, esp_v, {osz, 1'b0}, 0)) halt_stop();
+                                if (!seg_ok(SS, esp_v, {osz, 1'b0}, 0)) raise_seg(SS);
                                 else mreq(0, osz, sbase[SS] + esp_v, 0);
                             end
                             default: begin
-                                // CPL 0: TF, IF, DF, IOPL, NT and arithmetic flags; AC and ID for dwords.
+                                // QEMU/Intel POPF: IOPL only at CPL 0, IF only when CPL <= IOPL;
+                                // TF, DF, NT, AC, ID and the arithmetic flags always.
                                 logic [31:0] mask;
-                                mask = osz == 2 ? 32'h00247fd5 : 32'h00007fd5;
+                                mask = vm ? 32'h00244fd5 :
+                                       cpl == 0 ? 32'h00247fd5 : cpl <= iopl ? 32'h00244fd5 : 32'h00244dd5;
+                                if (osz == 1) mask = mask & 32'hffff;
                                 eflags <= (eflags & ~mask) | (m_rd & mask) | 32'h2;
                                 R[4] <= new_esp({29'b0, osz, 1'b0});
                                 finish(seq_eip);
@@ -1210,7 +1625,7 @@ module p5_core (
                         s = d_two ? (d_op[3] ? 3'(GS) : 3'(FS)) : d_op[5:3];
                         case (k)
                             0: begin
-                                if (!seg_ok(SS, esp_v, {osz, 1'b0}, 0)) halt_stop();
+                                if (!seg_ok(SS, esp_v, {osz, 1'b0}, 0)) raise_seg(SS);
                                 else mreq(0, osz, sbase[SS] + esp_v, 0);
                             end
                             1: begin
@@ -1226,7 +1641,7 @@ module p5_core (
                     C_PUSHA: begin
                         logic [31:0] base_off;
                         base_off = esp_v - {28'b0, osz, 2'b0} * 4;
-                        if (k == 0 && !seg_ok(SS, soff(base_off), osz == 2 ? 6'd32 : 6'd16, 1)) halt_stop();
+                        if (k == 0 && !seg_ok(SS, soff(base_off), osz == 2 ? 6'd32 : 6'd16, 1)) raise_seg(SS);
                         else if (k < 8) mreq(1, osz, sbase[SS] + soff(esp_v - {29'b0, osz, 1'b0} * ({26'b0, k} + 32'd1)),
                                              R[k[2:0]]);
                         else begin
@@ -1239,7 +1654,7 @@ module p5_core (
                         logic [2:0] slot, prev_dest;
                         slot = k[2:0] >= 3 ? k[2:0] + 3'd1 : k[2:0];
                         prev_dest = k[2:0] - 3'd1 < 3 ? 3'd7 - (k[2:0] - 3'd1) : 3'd6 - (k[2:0] - 3'd1);
-                        if (k == 0 && !seg_ok(SS, esp_v, osz == 2 ? 6'd32 : 6'd16, 0)) halt_stop();
+                        if (k == 0 && !seg_ok(SS, esp_v, osz == 2 ? 6'd32 : 6'd16, 0)) raise_seg(SS);
                         else begin
                             if (k > 0) rset(osz, prev_dest, m_rd);
                             if (k < 7) mreq(0, osz, sbase[SS] + soff(esp_v + {29'b0, osz, 1'b0} * {29'b0, slot}), 0);
@@ -1254,7 +1669,7 @@ module p5_core (
                         ft = esp_v - {29'b0, osz, 1'b0};
                         case (k)
                             0: begin
-                                if (!seg_ok(SS, soff(ft), {osz, 1'b0}, 1)) halt_stop();
+                                if (!seg_ok(SS, soff(ft), {osz, 1'b0}, 1)) raise_seg(SS);
                                 else mreq(1, osz, sbase[SS] + soff(ft), R[5]);
                             end
                             default: begin
@@ -1269,7 +1684,7 @@ module p5_core (
                         bp = ss32 ? R[5] : {16'b0, R[5][15:0]};
                         case (k)
                             0: begin
-                                if (!seg_ok(SS, bp, {osz, 1'b0}, 0)) halt_stop();
+                                if (!seg_ok(SS, bp, {osz, 1'b0}, 0)) raise_seg(SS);
                                 else mreq(0, osz, sbase[SS] + bp, 0);
                             end
                             default: begin
@@ -1285,7 +1700,7 @@ module p5_core (
                     C_CALL: begin
                         case (k)
                             0: begin
-                                if (!seg_ok(SS, soff(esp_v - {29'b0, osz, 1'b0}), {osz, 1'b0}, 1)) halt_stop();
+                                if (!seg_ok(SS, soff(esp_v - {29'b0, osz, 1'b0}), {osz, 1'b0}, 1)) raise_seg(SS);
                                 else mreq(1, osz, sbase[SS] + soff(esp_v - {29'b0, osz, 1'b0}), seq_eip);
                             end
                             default: begin
@@ -1297,7 +1712,7 @@ module p5_core (
                     C_RET: begin
                         case (k)
                             0: begin
-                                if (!seg_ok(SS, esp_v, {osz, 1'b0}, 0)) halt_stop();
+                                if (!seg_ok(SS, esp_v, {osz, 1'b0}, 0)) raise_seg(SS);
                                 else mreq(0, osz, sbase[SS] + esp_v, 0);
                             end
                             default: begin
@@ -1316,11 +1731,13 @@ module p5_core (
                                 t2 <= seq_eip;
                             end
                             1: begin
-                                if (cls == C_JMPFAR) finish(t0);
-                                else if (!seg_ok(SS, soff(esp_v - {28'b0, osz, 2'b0}), {osz, 2'b0}, 1)) halt_stop();
-                                else mreq(1, osz, sbase[SS] + soff(esp_v - {29'b0, osz, 1'b0}), {16'b0, t3});
+                                // QEMU helper_ljmp/lcall_protected: #GP(0) past the new CS limit.
+                                if (pe && !vm && t0 > slimit[CS]) raise(8'd13, 32'd0);
+                                else if (cls == C_JMPFAR) finish(t0);
+                                else if (!seg_ok(SS, soff(esp_v - {28'b0, osz, 2'b0}), {osz, 2'b0}, 1)) raise_seg(SS);
+                                else mreq_k(1, osz, sbase[SS] + soff(esp_v - {29'b0, osz, 1'b0}), {16'b0, t3});
                             end
-                            2: mreq(1, osz, sbase[SS] + soff(esp_v - {28'b0, osz, 2'b0}), t2);
+                            2: mreq_k(1, osz, sbase[SS] + soff(esp_v - {28'b0, osz, 2'b0}), t2);
                             default: begin
                                 R[4] <= new_esp(-{28'b0, osz, 2'b0});
                                 finish(t0);
@@ -1328,35 +1745,85 @@ module p5_core (
                         endcase
                     end
                     C_RETF, C_IRET: begin
+                        // Intel 241430-004 RET and IRET pseudo-code; the order and the rules
+                        // follow QEMU's helper_ret_protected / helper_iret_real, which the
+                        // reference runs: pop EIP, CS (and EFLAGS), load CS, and for a
+                        // return to an outer level pop ESP and SS, load SS, then null data
+                        // segments the new level may not use. Stack pops are supervisor
+                        // accesses in protected mode.
                         logic [2:0] n;
+                        logic [31:0] add, w2, mask;
+                        logic prot;
                         n = cls == C_IRET ? 3'd3 : 3'd2;
+                        add = (cls == C_RETF && !d_op[0]) ? {16'b0, d_imm[15:0]} : 32'd0;
+                        w2 = {29'b0, osz, 1'b0};
+                        prot = pe && !vm;
                         case (k)
                             0: begin
-                                if (!seg_ok(SS, esp_v, {osz, 1'b0} * n, 0)) halt_stop();
+                                ocpl <= cpl;
+                                if (!seg_ok(SS, esp_v, {osz, 1'b0} * n, 0)) raise_seg(SS);
+                                else if (prot) mreq_k(0, osz, sbase[SS] + esp_v, 0);
                                 else mreq(0, osz, sbase[SS] + esp_v, 0);
                             end
                             1: begin
                                 t0 <= m_rd & szmask(osz);
-                                mreq(0, osz, sbase[SS] + soff(esp_v + {29'b0, osz, 1'b0}), 0);
+                                if (prot) mreq_k(0, osz, sbase[SS] + soff(esp_v + w2), 0);
+                                else mreq(0, osz, sbase[SS] + soff(esp_v + w2), 0);
                             end
                             2: begin
                                 t1 <= m_rd;
-                                if (cls == C_IRET) mreq(0, osz, sbase[SS] + soff(esp_v + {28'b0, osz, 2'b0}), 0);
-                                else k <= 3;
+                                if (cls != C_IRET) k <= 3;
+                                else if (prot) mreq_k(0, osz, sbase[SS] + soff(esp_v + 2 * w2), 0);
+                                else mreq(0, osz, sbase[SS] + soff(esp_v + 2 * w2), 0);
                             end
                             3: begin
                                 t2 <= m_rd;
-                                if (cls == C_IRET && osz == 2 && m_rd[17]) halt_stop();   // return to VM86
+                                if (cls == C_IRET && prot && osz == 2 && m_rd[17] && ocpl == 0) halt_stop();   // to VM86
+                                else if (cls == C_IRET && prot && eflags[14]) halt_stop();                    // task return
+                                else if (cls == C_IRET && vm && iopl != 3) raise(8'd13, 32'd0);
                                 else begin
                                     k <= 4;
-                                    load_seg(K_CODE, CS, t1[15:0]);
+                                    load_seg(prot ? K_RET : K_CODE, CS, t1[15:0]);
                                 end
                             end
+                            4: begin
+                                if (!prot || t1[1:0] == ocpl) begin
+                                    R[4] <= new_esp(w2 * n + add);
+                                    k <= 8;
+                                end else mreq_k(0, osz, sbase[SS] + soff(esp_v + w2 * n + add), 0);
+                            end
+                            5: begin
+                                tres <= m_rd & szmask(osz);
+                                mreq_k(0, osz, sbase[SS] + soff(esp_v + w2 * n + add + w2), 0);
+                            end
+                            6: begin
+                                dcpl <= t1[1:0];
+                                k <= 7;
+                                load_seg(K_RSTACK, SS, m_rd[15:0]);
+                            end
+                            7: begin
+                                // New stack, then data segments the outer level may not use.
+                                logic [31:0] sp;
+                                sp = tres + add;
+                                R[4] <= sbig[SS] ? sp : {R[4][31:16], sp[15:0]};
+                                for (int i = 0; i < 6; i++)
+                                    if (i == ES || i == DS || i == FS || i == GS)
+                                        if (!((i == FS || i == GS) && sel[i][15:2] == 0) &&
+                                            (!sacc[i][3] || !sacc[i][2]) && sacc[i][6:5] < t1[1:0]) begin
+                                            sel[i] <= 0;
+                                            sbase[i] <= 0;
+                                            slimit[i] <= 0;
+                                            sacc[i] <= 0;
+                                            sbig[i] <= 0;
+                                        end
+                                k <= 8;
+                            end
                             default: begin
-                                R[4] <= new_esp({29'b0, osz, 1'b0} * {29'b0, n} + (cls == C_RETF && !d_op[0] ? {16'b0, d_imm[15:0]} : 32'd0));
                                 if (cls == C_IRET) begin
-                                    logic [31:0] mask;
-                                    mask = osz == 2 ? 32'h003f7fd5 : 32'h00007fd5;
+                                    if (!prot) mask = vm ? 32'h00254fd5 : 32'h00257fd5;
+                                    else mask = 32'h00254dd5 | (ocpl == 0 ? 32'h3000 : 32'h0) |
+                                                (ocpl <= iopl ? 32'h200 : 32'h0);
+                                    if (osz == 1) mask = mask & 32'hffff;
                                     eflags <= (eflags & ~mask) | (t2 & mask) | 32'h2;
                                 end
                                 finish(t0);
@@ -1395,9 +1862,11 @@ module p5_core (
                         case (k)
                             0: begin
                                 if (repeated && cx_v == 0) finish(seq_eip);
-                                else if ((srcuse && !seg_ok(str_seg, si_v, nb, 0)) ||
-                                         (dstuse && !seg_ok(ES, di_v, nb, d_op != 8'hae && d_op != 8'haf &&
-                                                            d_op != 8'ha6 && d_op != 8'ha7))) halt_stop();
+                                else if ((d_op[7:2] == 6'b011011) && pe && (cpl > iopl || vm) && !io_ok)
+                                    io_check(R[2][15:0], nb);
+                                else if (srcuse && !seg_ok(str_seg, si_v, nb, 0)) raise_seg(str_seg);
+                                else if (dstuse && !seg_ok(ES, di_v, nb, d_op != 8'hae && d_op != 8'haf &&
+                                                           d_op != 8'ha6 && d_op != 8'ha7)) raise_seg(ES);
                                 else case (d_op)
                                     // ASSUMPTION: like the reference, CMPS reads ES:DI first.
                                     8'ha6, 8'ha7: mreq(0, sz, d_lin, 0);
@@ -1446,7 +1915,12 @@ module p5_core (
                                 if (more) k <= 4;
                                 else finish(seq_eip);
                             end
-                            default: k <= 0;            // registers settle before the next iteration
+                            default: begin               // registers settle before the next iteration
+                                k <= 0;
+                                io_ok <= 0;
+                                snap_R <= R;              // a fault keeps the finished iterations
+                                snap_fl <= eflags;
+                            end
                         endcase
                     end
                     C_FLAG: begin
@@ -1479,7 +1953,7 @@ module p5_core (
                         o = d_asz ? R[3] + {24'b0, R[0][7:0]} : {16'b0, R[3][15:0] + {8'b0, R[0][7:0]}};
                         case (k)
                             0: begin
-                                if (!seg_ok(str_seg, o, 1, 0)) halt_stop();
+                                if (!seg_ok(str_seg, o, 1, 0)) raise_seg(str_seg);
                                 else mreq(0, 0, sbase[str_seg] + o, 0);
                             end
                             default: begin
@@ -1490,9 +1964,14 @@ module p5_core (
                     end
                     C_NOP, C_HLT: finish(seq_eip);
                     C_IO: begin
+                        logic [15:0] p;
+                        p = d_op[3] ? R[2][15:0] : {8'b0, d_imm[7:0]};
                         if (k == 0) begin
-                            iorq(d_op[1], sz, d_op[3] ? R[2][15:0] : {8'b0, d_imm[7:0]}, R[0], 1'b1);
-                            n_eip <= seq_eip;
+                            if (pe && (cpl > iopl || vm) && !io_ok) io_check(p, nb);
+                            else begin
+                                iorq(d_op[1], sz, p, R[0], 1'b1);
+                                n_eip <= seq_eip;
+                            end
                         end
                     end
                     C_MOVSEG, C_LXS: begin
@@ -1507,7 +1986,7 @@ module p5_core (
                                 if (cls == C_MOVSEG && !memop) begin
                                     t1 <= R[rm];
                                     k <= 2;
-                                end else if (!seg_ok(ea_seg, o, cls == C_LXS ? (d_osz ? 3'd6 : 3'd4) : 3'd2, 0)) halt_stop();
+                                end else if (!seg_ok(ea_seg, o, cls == C_LXS ? (d_osz ? 3'd6 : 3'd4) : 3'd2, 0)) raise_seg(ea_seg);
                                 else mreq(0, cls == C_LXS ? osz : 2'd1, sbase[ea_seg] + o, 0);
                             end
                             1: begin
@@ -1581,7 +2060,7 @@ module p5_core (
                                 R[0][15:0] <= {8'h00, al};
                             end
                         endcase
-                        if (stop_now) halt_stop();
+                        if (stop_now) raise(8'd0, 32'd0);           // AAM 0
                         else begin
                             eflags <= f;
                             finish(seq_eip);
@@ -1601,7 +2080,7 @@ module p5_core (
                                     end else if (d_op == 8'hdf) begin
                                         R[0][15:0] <= 0;
                                         finish(seq_eip);
-                                    end else if (!seg_ok(ea_seg, o, 2, rf == 7)) halt_stop();
+                                    end else if (!seg_ok(ea_seg, o, 2, rf == 7)) raise_seg(ea_seg);
                                     else mreq(rf == 7, 1, lin, d_op == 8'hd9 ? {16'b0, fcw} : 32'd0);
                                 end
                                 default: begin
@@ -1616,20 +2095,27 @@ module p5_core (
                                     0: begin
                                         if (rf == 2) begin
                                             if (memop) begin
-                                                if (!seg_ok(ea_seg, o, 2, 0)) halt_stop();
+                                                if (!seg_ok(ea_seg, o, 2, 0)) raise_seg(ea_seg);
                                                 else mreq(0, 1, lin, 0);
                                             end else begin m_rd <= R[rm]; k <= 1; end
-                                        end else if (rf == 1) halt_stop();
-                                        else if (memop) begin
-                                            if (!seg_ok(ea_seg, o, 2, 1)) halt_stop();
-                                            else mreq(1, 1, lin, {16'b0, ldtr});
+                                        end else if (rf == 3) begin
+                                            if (memop) begin
+                                                if (!seg_ok(ea_seg, o, 2, 0)) raise_seg(ea_seg);
+                                                else mreq(0, 1, lin, 0);
+                                            end else begin m_rd <= R[rm]; k <= 1; end
+                                        end else if (memop) begin
+                                            if (!seg_ok(ea_seg, o, 2, 1)) raise_seg(ea_seg);
+                                            else mreq(1, 1, lin, {16'b0, rf == 1 ? tr_sel : ldtr});
                                         end else begin
-                                            rset(osz, rm, {16'b0, ldtr});
+                                            rset(osz, rm, {16'b0, rf == 1 ? tr_sel : ldtr});
                                             k <= 3;
                                         end
                                     end
                                     1: begin
-                                        if (rf == 2) begin
+                                        if (rf == 3) begin
+                                            k <= 3;
+                                            load_seg(K_TSS, 0, m_rd[15:0]);
+                                        end else if (rf == 2) begin
                                             if (m_rd[15:2] == 0) begin
                                                 ldtr <= m_rd[15:0];
                                                 ldtr_base <= 0;
@@ -1654,7 +2140,13 @@ module p5_core (
                                         end else if (rf == 6 && !memop) begin
                                             cr0[3:0] <= (cr0[3:0] & 4'b0001) | R[rm][3:0];
                                             k <= 3;
-                                        end else if (!seg_ok(ea_seg, o, rf < 4 ? 3'd6 : 3'd2, rf < 2 || rf == 4)) halt_stop();
+                                        end else if (rf == 7) begin
+                                            // INVLPG: drop the page's translation; refetch after it.
+                                            tlb_flush_page <= 1;
+                                            tlb_flush_addr <= lin;
+                                            smc <= 1;
+                                            k <= 3;
+                                        end else if (!seg_ok(ea_seg, o, rf < 4 ? 3'd6 : 3'd2, rf < 2 || rf == 4)) raise_seg(ea_seg);
                                         else case (rf)
                                             0: mreq(1, 1, lin, {16'b0, gdtr_limit});
                                             1: mreq(1, 1, lin, {16'b0, idtr_limit});
@@ -1690,7 +2182,7 @@ module p5_core (
                                 case (k)
                                     0: begin
                                         if (memop) begin
-                                            if (!seg_ok(ea_seg, o, 2, 0)) halt_stop();
+                                            if (!seg_ok(ea_seg, o, 2, 0)) raise_seg(ea_seg);
                                             else mreq(0, 1, lin, 0);
                                         end else begin m_rd <= R[rm]; k <= 1; end
                                     end
@@ -1714,12 +2206,29 @@ module p5_core (
                                 if (rf == 1 || rf > 4) halt_stop(); else finish(seq_eip);
                             end
                             8'h22: begin
-                                if (rf == 0) begin
-                                    if (R[rm][31]) halt_stop();
-                                    else begin cr0 <= R[rm] | 32'h10; finish(seq_eip); end
-                                end else if (rf == 2) begin cr2 <= R[rm]; finish(seq_eip); end
-                                else if (rf == 3) begin cr3 <= R[rm]; finish(seq_eip); end
-                                else halt_stop();
+                                // CR0, CR3 and CR4 writes flush the TLB and refetch (QEMU
+                                // cpu_x86_update_cr0/3/4). CR0.ET reads as 1.
+                                if (rf == 1 || rf > 4) halt_stop();
+                                else begin
+                                    if (rf == 0) cr0 <= R[rm] | 32'h10;
+                                    else if (rf == 2) cr2 <= R[rm];
+                                    else if (rf == 3) cr3 <= R[rm];
+                                    else cr4 <= R[rm];
+                                    if (rf != 2) begin
+                                        tlb_flush <= 1;
+                                        smc <= 1;
+                                    end
+                                    finish(seq_eip);
+                                end
+                            end
+                            8'h21: begin
+                                // Debug registers are stored; breakpoints are not modeled.
+                                rset(2, rm, dr[rf[2] && !cr4[3] ? {1'b1, rf[1:0]} : rf]);
+                                finish(seq_eip);
+                            end
+                            8'h23: begin
+                                dr[rf[2] && !cr4[3] ? {1'b1, rf[1:0]} : rf] <= R[rm];
+                                finish(seq_eip);
                             end
                             default: begin
                                 // CPUID leaves 0 and 1, as reported by the reference oracle
@@ -1748,3 +2257,4 @@ module p5_core (
     assign esp_hack = (state == EXEC && cls == C_RM && rk == R_POPM && k == 1) ? {29'b0, osz, 1'b0} : 32'd0;
 endmodule
 /* verilator lint_on WIDTHEXPAND */
+/* verilator lint_on UNUSEDSIGNAL */

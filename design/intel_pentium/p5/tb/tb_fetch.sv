@@ -6,6 +6,13 @@ module tb_fetch;
     logic [31:3] addr;
     logic [7:0] be_n, byte_data;
     logic byte_valid, ads_n, cache_n;
+    // No translation in this bench: each code page maps to itself.
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic xlate_req, fetch_fault;
+    /* verilator lint_on UNUSEDSIGNAL */
+    logic [19:0] xlate_vpn, xlate_ppn;
+    logic xlate_ok = 1, xlate_fault = 0, flush = 0;
+    assign xlate_ppn = xlate_vpn;
     p5_fetch dut (.*);
 
     localparam int ORDER [4][4] = '{
