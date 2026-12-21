@@ -201,7 +201,8 @@ The summary pages 11-14 to 11-16 rely on the two OCR readings agreeing.
   p.10-38 states the overflow bound as "32,767", where 2^31−1 is plainly
   meant; this is treated as a typo. Move From Embedded Data Value is
   documented as "identical to the INSPECT ACCESS DESCRIPTOR operator"
-  (ID 187, p.10-79).
+  (ID 187, p.10-79). The chapter 12 fault table lists different faults for
+  the two names. See 43202 ledger B10.
 - **A3 — Field order.** Within a data reference, fields are consumed LSB
   first in the order drawn right to left in the [ARM] diagrams. This is the
   stated convention (p.11-1) and is assumed for every diagram.
@@ -209,6 +210,11 @@ The summary pages 11-14 to 11-16 rely on the two OCR readings agreeing.
   is struck through on p.11-9. Whether ENV 1 is illegal (and faults) in a
   16-bit indirect selector in Release 3.2 is unconfirmed. The behavior must
   be taken from Chapter 3/7 text or the fault list before RTL is written.
+  Against the strike: the access-selector operand type on p.10-11 lists
+  `01 for Environment 1` without a strike (page image checked). The direct
+  access selector on p.11-9 also lists it. ENTER ENVIRONMENT 1 exists
+  (ID 197, p.10-85). The struck entry is therefore probably an editing
+  artifact, and ENV 1 is assumed legal in all access selectors. **Open.**
 - **A5 — Data sheet era.** [DS] predates Release 3.2 by two and a half years.
   Its pin and bus descriptions apply only after checking them against a
   Release 3.x source.

@@ -3,9 +3,11 @@
 **Status: specification in progress. No RTL exists.** This part records
 the Release 3.2 object-addressing data structures and fault codes that the
 GDP execution unit implements. The instruction encoding shared with the 43201
-is in the [43201 specification](../../intel_43201/spec/spec.md). Operator
-semantics (chapter 10), floating point (chapter 8) and the fault data areas
-(pp.12-1 to 12-8) are not yet transcribed.
+is in the [43201 specification](../../intel_43201/spec/spec.md). The
+data-operator results and faults are in section 6. Object-operator
+algorithms beyond the port sub-operators, the floating-point formats and
+special values (chapter 8) and the fault data areas (pp.12-1 to 12-8) are
+not yet transcribed.
 
 ## 1. Sources and revision
 
@@ -213,11 +215,137 @@ TTTT values 3 and 8 to 15 are undefined. Types 1–7 are process-level faults.
 
 `python3 scripts/check_formats.py` checks the tables: fields within width,
 no overlapping fields and well-formed fault encodings. It also checks that system-object slots and fields do not overlap and that DP
-fields are 16-bit aligned. Current result: 17 structures, 100 fields, 50
-type-0 faults, 113 system-object fields, 0 errors. An injected overlap is
+fields are 16-bit aligned. Section 6 describes the data-operator checks.
+Current result: 17 structures, 100 fields, 50 type-0 faults, 113
+system-object fields, 276 data-fault rows for 192 operators, 0 errors. An injected overlap is
 reported, which confirms that the check runs.
 
-## 6. Assumption and discrepancy ledger
+## 6. Data operator semantics [ARM ch.8, ch.10, pp.12-17 to 12-28]
+
+[`gdp_r32_data_faults.tsv`](gdp_r32_data_faults.tsv) is the chapter 12
+data-operator fault table. It has one row per (operator, fault), keyed by the
+43201 mnemonic. It was transcribed from the text layer, and each page
+(12-18 to 12-28) was checked against its rendered image. The manual's
+operator name is kept as printed, so "Range Check" appears where chapter 10
+says Move in Range (MIR). All data-operator faults are type 0 (FF), with
+LL EEEE values Domain Error 00 0000, Overflow 00 0001, Underflow 00 0010 and
+Inexact 00 0011 [p.12-17]. The number after a fault gives the exceptional
+result left in the First Fault Data Item [p.12-17]:
+
+| Note | Exceptional result |
+| --- | --- |
+| (1) | Undefined |
+| (2) | The single source operand |
+| (3) | Correct significand, wrapped-around exponent |
+| (4) | Fault raised only if the inexact control bit in the process status is set; the item holds the result |
+
+Domain Error carries no note number, so its exceptional result is not
+stated (ASSUMPTION D1).
+
+Rules taken from chapter 10 and the table:
+
+- **Character, short ordinal and ordinal** arithmetic is unsigned and
+  raises Overflow(1) when the true result leaves the range, including
+  increment of the maximum and decrement of zero. Logical, compare, move,
+  extract, insert and significant-bit operators never fault [pp.12-18 to
+  12-21].
+- **Short integer and integer** arithmetic raises Overflow(1) on range
+  exit. That covers negating, or dividing by −1, the most negative value.
+  Division truncates toward zero. The remainder takes the dividend's sign
+  [p.10-41]. Divide and remainder by zero raise Domain Error.
+- **Move in Range** (MIR_SI, MIR_I; no opcode field) takes a packed bound
+  pair in operand 1: lower bound in the low half, upper bound in the high
+  half. If operand 2 is below the lower bound, Underflow(1) is raised; if
+  it is above the upper bound, Overflow(1) is raised. Otherwise the value
+  is copied to operand 3 [pp.10-30, 10-43; pp.12-20, 12-22].
+- **Conversions.** Narrowing integer conversions raise Overflow(2). CVT_O_I
+  raises Overflow(2) when bit 31 is set. Temporary real to integer, short
+  real or real raises Overflow(2) or Underflow(2) on range or exponent
+  limits, and Inexact(4). See B10 for the conflicting CVT_I_O entry.
+- **Bit-field specifier** (EXT, INS): byte 0 is the beginning bit, byte 1
+  is the width minus 1. Short-ordinal operators use only the low 4 bits of
+  each byte; ordinal operators use the low 5. A field that runs past the MSB
+  wraps to bit 0 [pp.8-4, 8-5, 10-11]. Extract zero-fills the high bits.
+  Insert ignores the source bits above the field.
+- **Significant bit**: the bit number of the most significant 1. A zero
+  operand gives 16 for SIG_SO [p.10-22] and 32 for SIG_O [p.10-34].
+- **Index Ordinal** (IDX_O): the index is scaled by 2^k, where k is the low
+  4 bits of operand 1's low half. Bits 10:0 of the scaled index become the
+  displacement. Bits 25:12 are added to the access index of the base
+  access selector in operand 1's high half. Bits 31:26 are ignored
+  [p.10-36]. See B12 for bit 11.
+- **Floating point.** Every short-real and real arithmetic operator,
+  including SR+SR, produces a **temporary-real** result [p.10-45 onward].
+  So same-type SR and R add, subtract, multiply and divide list only Domain
+  Error and Inexact(4). Forms with a temporary-real operand also list
+  Overflow(3) and Underflow(3) at the temporary-real exponent limits (true
+  exponent > 16,383 or < −16,382). These operators, Square Root and the
+  temporary-real conversions to integer, ordinal, short real and real use
+  the Rounding control (R). The arithmetic forms also use Precision (P);
+  the conversions do not. Compare, negate, absolute value and conversions
+  to temporary real use neither, but fault on invalid operands. The
+  temporary-real compares also fault on unnormalized operands
+  [pp.12-23 to 12-28]. Operand validity rules (NaN-like and unnormalized
+  encodings) are in chapter 8 and are not yet transcribed.
+
+The checker confirms that the table and the 43201 opcode table agree. Every
+data operator in [`gdp_r32_opcodes.tsv`](../../intel_43201/spec/gdp_r32_opcodes.tsv)
+has a fault entry. Every mnemonic in the fault table exists there. Each
+fault takes a legal note number. Each operator has one set of R/P marks,
+and Inexact appears only on rounding operators. A test that deleted one
+operator and corrupted another produced 4 FAIL lines.
+
+### 6.1 Port sub-operators [pp.10-90 to 10-92]
+
+The SEND and RECEIVE families run the shared sub-operators. Surrogate
+Common prepares a surrogate carrier. It follows a refinement to the base
+carrier and locks it (Carrier Lock Fault). It writes the destination port
+AD into the carrier's Second Port. With a null destination it sets Null
+Surrogate Destination and clears First Port Done. Otherwise it clears both
+bits. It raises the Level Fault unless the port, destination port and
+carrier levels are equal.
+
+Send Common locks the port (Port Lock Fault on failure) and takes one of
+three cases:
+
+1. **Queue not full, no carrier waiting for a message.** Enqueue the
+   message. Unlock the current carrier if First Port Done or Null Surrogate
+   Destination is set. Set First Port Done and unlock the port.
+2. **Queue empty, a carrier waiting.** Make the same carrier-unlock check.
+   Dequeue the waiting carrier and write the message AD into its Incoming
+   Message slot. Set its Message Received and Unblocked bits, set First
+   Port Done and unlock the port. Then send a Wake-Up IPC if it is a
+   processor carrier; otherwise forward it to its second port.
+3. **Queue full (Head of Free Entry List = 0).** Store the message AD and
+   queuing value in the carrier's Blocked Message and Blocked Queuing Value
+   slots, enqueue the carrier and unlock the port. A conditional send
+   instead unlocks and returns unsuccessful.
+
+Receive Common mirrors this:
+
+1. **Queue not empty, no blocked sender.** Dequeue a message into the
+   carrier's Incoming Message slot and set Message Received and Unblocked.
+2. **Queue full, a blocked sender.** Do the same as case 1, then dequeue
+   the blocked carrier. Enqueue its Blocked Message using its Blocked
+   Queuing Value, null its Blocked Message slot, and forward it to its
+   second port.
+3. **Queue empty.** Clear Message Received and Unblocked, then enqueue the
+   carrier. A conditional receive returns unsuccessful.
+
+Cases 1 and 2 set First Port Done. Two points are not stated and are
+modelled as follows (ASSUMPTION D2). First, the cases are taken as
+exhaustive given port invariants: a message waiting while a receiver waits,
+or a sender blocked while the queue is not full, should not arise. Second,
+Send Common's processor-carrier test names a "Carried Object Type" field.
+Carrier status has no field by that name. Its Carrier Type field (bits 1:0,
+00 = processor carrier) [p.9-57] is assumed. The queue arithmetic of Enqueue/Dequeue Message names only
+the "corresponding" AD for a queue entry, so B9 stays open.
+
+## 7. Assumption and discrepancy ledger
+
+- **D1 — Domain Error result.** The table gives no note number for Domain
+  Error. The First Fault Data Item contents are therefore unspecified, and
+  the model leaves the destination unchanged. **Open.**
 
 - **B1 — Shared type-0 encodings.** Up to six type-0 faults share one LL
   EEEE value (for example 01 0101). The manual prints it this way, so the
@@ -242,9 +370,11 @@ reported, which confirms that the check runs.
   0 = first-port operation completed and 1 = not completed. SEND [p.10-93]
   and RECEIVE [p.10-94] say success is "indicated by the First Port Done bit
   being 1". SEND PROCESS sets it to 1 before Send Common [p.10-100], and
-  SEND and RECEIVE clear it first. This is consistent with 1 = done, so the
-  operator descriptions are adopted. **Open** until checked against real
-  code.
+  SEND and RECEIVE clear it first. Send Common and Receive Common
+  [pp.10-91, 10-92] "set the First Port Done bit" on success. That makes
+  three operator-level statements for 1 = done against one status-table
+  sentence, so the operator descriptions are adopted. **Open** until
+  checked against real code.
 - **B7 — Area sizes.** The Allocation Fault Area is called 8 bytes but
   labelled bytes 8–14 (7 bytes) [p.9-39]. The carrier Process Fault Data
   Area is called 48 bytes but labelled bytes 24–70 (47 bytes) [p.9-58].
@@ -256,3 +386,21 @@ reported, which confirms that the check runs.
   corresponding AD from AD 2 [p.9-51], but the formula from an entry's byte
   offset to its AD index is not stated on these pages. It must come from the
   SEND and RECEIVE "Common" sub-operators in chapter 10.
+- **B10 — CVT_I_O fault.** CVT_O_I and CVT_I_O are one operator (43201 A2:
+  ID 88, class/opcode `1100`/`1110`), and both chapter 10 descriptions
+  raise an overflow fault when bit 31 is set [pp.10-38, 10-44]. The chapter
+  12 table agrees for CVT_O_I (Overflow(2)) but gives CVT_I_O a Domain Error
+  for a negative operand [p.12-22]. One encoding cannot raise both faults.
+  Overflow(2) is adopted because it has three statements against one. Both
+  rows are kept as printed. **Open** until checked against real code.
+- **B11 — Erratum p.12-25.** In the Real table, the row printed "Add
+  Temporary Real to Short Real" sits between Add Real and Add Real to
+  Temporary Real, where Add Temporary Real to Real belongs. It is mapped to
+  ADD_TR_R and marked "[sic]". Its faults match the other Real
+  mixed-precision rows.
+- **B12 — IDX_O bit 11.** The displacement is the low 11 bits of the scaled
+  index (2-Kbyte segments). The access-index increment is printed as bits
+  12 through 25, and bits 26 to 31 are ignored [p.10-36]. Bit 11 is used by
+  neither step. Bits 24:11 would be the expected split. The printed text is
+  self-consistent, so it is recorded as printed. **Open** until checked
+  against real code.

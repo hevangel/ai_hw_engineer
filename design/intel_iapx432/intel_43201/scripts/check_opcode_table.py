@@ -6,7 +6,8 @@ codes, and the opcodes within each class, must form LSB-first prefix codes:
 no code may be a proper suffix (as printed MSB..LSB) of another. Identical
 encodings are allowed only for operations that are the same bit operation on
 equal-width types (e.g. Move Short Ordinal / Move Short Integer) or for a
-documented alias. Exit status is nonzero on any failure.
+documented alias. Mnemonics must be unique and description pages must not
+decrease within an operator group. Exit status is nonzero on any failure.
 """
 import csv, itertools, sys, pathlib
 
@@ -75,6 +76,16 @@ def main():
             elif suffix_conflict(x, y):
                 errors.append(f"class {c}: {a['operator']} {x} is not "
                               f"prefix-free with {b['operator']} {y}")
+    seen, last_page = {}, {}
+    for o in ops:
+        mn = o["mnemonic"]
+        if mn in seen:
+            errors.append(f"mnemonic {mn} used by {seen[mn]} and {o['operator']}")
+        seen[mn] = o["operator"]
+        page = int(o["page"].split("-")[1])
+        if page < last_page.get(o["group"], 0):
+            errors.append(f"{o['operator']}: page {o['page']} out of order")
+        last_page[o["group"]] = page
     for e in errors:
         print("FAIL:", e)
     print(f"{len(classes)} classes, {len(ops)} operator rows, "

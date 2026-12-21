@@ -6,7 +6,10 @@ structure overlap (except the documented Completed/TDO-AD alias, which is a
 separate bit inside a field and so is not listed), and that the type-0 fault
 table uses 2-bit LL and 4-bit EEEE values, and that
 system-object AP slots and DP fields do not overlap and DP fields start on
-even bytes (every documented DP field is 16-bit aligned). Exit status is nonzero on failure.
+even bytes (every documented DP field is 16-bit aligned). It also checks the
+data operator fault table: every data operator in the 43201 opcode table has
+an entry, mnemonics exist there, fault/note combinations are legal and each
+operator's R/P marks are consistent. Exit status is nonzero on failure.
 """
 import csv, itertools, pathlib, sys
 
@@ -60,10 +63,33 @@ def main():
                 errors.append(f"{obj} {part}: {a} overlaps {b}")
         if part == "DP" and any(f[1] % 2 for f in fields):
             errors.append(f"{obj} DP: field at an odd byte offset")
+    dfaults = load("gdp_r32_data_faults.tsv")
+    opc = SPEC.parent.parent / "intel_43201" / "spec" / "gdp_r32_opcodes.tsv"
+    with open(opc) as f:
+        ops = list(csv.DictReader((l for l in f if not l.startswith("#")),
+                                  delimiter="\t"))
+    data_ops = {o["mnemonic"] for o in ops if o["group"] != "OBJECT"}
+    legal = {"None": {""}, "Domain Error": {""}, "Overflow": {"1", "2", "3"},
+             "Underflow": {"1", "2", "3"}, "Inexact": {"4"}}
+    rp = {}
+    for d in dfaults:
+        m = d["mnemonic"]
+        if m not in data_ops:
+            errors.append(f"data fault {m}: not a data operator mnemonic")
+        if d["note"] not in legal.get(d["fault"], set()):
+            errors.append(f"data fault {m}: bad fault/note "
+                          f"{d['fault']}({d['note']})")
+        if rp.setdefault(m, (d["r"], d["p"])) != (d["r"], d["p"]):
+            errors.append(f"data fault {m}: inconsistent R/P marks")
+        if d["fault"] == "Inexact" and d["r"] != "x":
+            errors.append(f"data fault {m}: Inexact without rounding")
+    for m in sorted(data_ops - set(rp)):
+        errors.append(f"data operator {m}: no data fault entry")
     for e in errors:
         print("FAIL:", e)
     print(f"{len(by)} structures, {len(rows)} fields, {len(faults)} type-0 "
-          f"faults, {len(objs)} system-object fields, {len(errors)} errors")
+          f"faults, {len(objs)} system-object fields, {len(dfaults)} data "
+          f"fault rows for {len(rp)} operators, {len(errors)} errors")
     return 1 if errors else 0
 
 

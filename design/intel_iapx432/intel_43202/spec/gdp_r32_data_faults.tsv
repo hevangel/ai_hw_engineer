@@ -1,0 +1,279 @@
+# iAPX 432 GDP Release 3.2 data operator faults. Source: Intel 171860-004 (Jan 1984) ch.12 "DATA OPERATOR FAULTS" table, pp.12-18..12-28 (printed page = PDF page - 356); legend p.12-17. Transcribed from the OCR text and checked against rendered images of every page.
+# r/p: x = the operator uses the context-status Rounding / Precision control. fault: None, Domain Error (00 0000), Overflow (00 0001), Underflow (00 0010), Inexact (00 0011); all type 0 (FF). note: (1) result undefined, (2) result = single source operand, (3) correct significand with wrapped exponent, (4) fault only when the process-status inexact control bit is set.
+mnemonic	operator_as_printed	r	p	fault	note	condition	page
+MOV_C	Move Character			None			12-18
+ZRO_C	Zero Character			None			12-18
+ONE_C	One Character			None			12-18
+SAV_C	Save Character			None			12-18
+AND_C	AND Character			None			12-18
+IOR_C	Inclusive OR Character			None			12-18
+XOR_C	Exclusive OR Character			None			12-18
+EQV_C	Equivalence Character			None			12-18
+NOT_C	NOT Character			None			12-18
+ADD_C	Add Character			Overflow	1	True result is > 255	12-18
+SUB_C	Subtract Character			Overflow	1	True result is < 0	12-18
+INC_C	Increment Character			Overflow	1	Attempt to increment 255	12-18
+DEC_C	Decrement Character			Overflow	1	Attempt to decrement 0	12-18
+EQL_C	Equal Character			None			12-18
+NEQ_C	Not Equal Character			None			12-18
+EQZ_C	Equal Zero Character			None			12-18
+NEZ_C	Not Equal Zero Character			None			12-18
+LSS_C	Less Than Character			None			12-18
+LEQ_C	Less Than or Equal Character			None			12-18
+CVT_C_SO	Convert Character to Short Ordinal			None			12-18
+CVT_C_I	Convert Character to Integer			None			12-18
+MOV_SO	Move Short Ordinal			None			12-19
+ZRO_SO	Zero Short Ordinal			None			12-19
+ONE_SO	One Short Ordinal			None			12-19
+SAV_SO	Save Short Ordinal			None			12-19
+AND_SO	AND Short Ordinal			None			12-19
+IOR_SO	Inclusive OR Short Ordinal			None			12-19
+XOR_SO	Exclusive OR Short Ordinal			None			12-19
+EQV_SO	Equivalence Short Ordinal			None			12-19
+NOT_SO	NOT Short Ordinal			None			12-19
+EXT_SO	Extract Short Ordinal			None			12-19
+INS_SO	Insert Short Ordinal			None			12-19
+SIG_SO	Significant Bit Short Ordinal			None			12-19
+ADD_SO	Add Short Ordinal			Overflow	1	True result is > 65,535	12-19
+SUB_SO	Subtract Short Ordinal			Overflow	1	True result is < 0	12-19
+INC_SO	Increment Short Ordinal			Overflow	1	Attempt to increment 65,535	12-19
+DEC_SO	Decrement Short Ordinal			Overflow	1	Attempt to decrement 0	12-19
+MUL_SO	Multiply Short Ordinal			Overflow	1	True result is > 65,535	12-19
+DIV_SO	Divide Short Ordinal			Domain Error		Division by zero	12-19
+REM_SO	Remainder Short Ordinal			Domain Error		Division by zero	12-19
+EQL_SO	Equal Short Ordinal			None			12-19
+NEQ_SO	Not Equal Short Ordinal			None			12-19
+EQZ_SO	Equal Zero Short Ordinal			None			12-19
+NEZ_SO	Not Equal Zero Short Ordinal			None			12-19
+LSS_SO	Less Than Short Ordinal			None			12-19
+LEQ_SO	Less Than or Equal Short Ordinal			None			12-19
+CVT_SO_I	Convert Short Ordinal to Integer			None			12-19
+MOV_SI	Move Short Integer			None			12-20
+ZRO_SI	Zero Short Integer			None			12-20
+ONE_SI	One Short Integer			None			12-20
+SAV_SI	Save Short Integer			None			12-20
+ADD_SI	Add Short Integer			Overflow	1	True result is > 32,767 or < -32,768	12-20
+SUB_SI	Subtract Short Integer			Overflow	1	True result is > 32,767 or < -32,768	12-20
+INC_SI	Increment Short Integer			Overflow	1	Attempt to increment 32,767	12-20
+DEC_SI	Decrement Short Integer			Overflow	1	Attempt to decrement -32,768	12-20
+NEG_SI	Negate Short Integer			Overflow	1	Attempt to negate -32,768	12-20
+MUL_SI	Multiply Short Integer			Overflow	1	True result is > 32,767 or < -32,768	12-20
+DIV_SI	Divide Short Integer			Domain Error		Division by zero	12-20
+DIV_SI	Divide Short Integer			Overflow	1	Division of -32,768 by -1	12-20
+REM_SI	Remainder Short Integer			Domain Error		Division by zero	12-20
+EQL_SI	Equal Short Integer			None			12-20
+NEQ_SI	Not Equal Short Integer			None			12-20
+EQZ_SI	Equal Zero Short Integer			None			12-20
+NEZ_SI	Not Equal Zero Short Integer			None			12-20
+LSS_SI	Less Than Short Integer			None			12-20
+LEQ_SI	Less Than or Equal Short Integer			None			12-20
+PTV_SI	Positive Short Integer			None			12-20
+NTV_SI	Negative Short Integer			None			12-20
+MIR_SI	Range Check Short Integer			Underflow	1	< lower bound	12-20
+MIR_SI	Range Check Short Integer			Overflow	1	> upper bound	12-20
+CVT_SI_I	Convert Short Integer to Integer			None			12-20
+MOV_O	Move Ordinal			None			12-21
+ZRO_O	Zero Ordinal			None			12-21
+ONE_O	One Ordinal			None			12-21
+SAV_O	Save Ordinal			None			12-21
+AND_O	AND Ordinal			None			12-21
+IOR_O	Inclusive OR Ordinal			None			12-21
+XOR_O	Exclusive OR Ordinal			None			12-21
+EQV_O	Equivalence Ordinal			None			12-21
+NOT_O	NOT Ordinal			None			12-21
+EXT_O	Extract Ordinal			None			12-21
+INS_O	Insert Ordinal			None			12-21
+SIG_O	Significant Bit Ordinal			None			12-21
+ADD_O	Add Ordinal			Overflow	1	True result is > 4,294,967,295	12-21
+SUB_O	Subtract Ordinal			Overflow	1	True result is < 0	12-21
+INC_O	Increment Ordinal			Overflow	1	Attempt to increment 4,294,967,295	12-21
+DEC_O	Decrement Ordinal			Overflow	1	Attempt to decrement 0	12-21
+MUL_O	Multiply Ordinal			Overflow	1	True result is > 4,294,967,295	12-21
+DIV_O	Divide Ordinal			Domain Error		Division by zero	12-21
+REM_O	Remainder Ordinal			Domain Error		Division by zero	12-21
+IDX_O	Index Ordinal			None			12-21
+EQL_O	Equal Ordinal			None			12-21
+NEQ_O	Not Equal Ordinal			None			12-21
+EQZ_O	Equal Zero Ordinal			None			12-21
+NEZ_O	Not Equal Zero Ordinal			None			12-21
+LSS_O	Less Than Ordinal			None			12-21
+LEQ_O	Less Than or Equal Ordinal			None			12-21
+CVT_O_I	Convert Ordinal to Integer			Overflow	2	Attempt to convert ordinal with non-zero high order bit	12-21
+CVT_O_TR	Convert Ordinal to Temporary Real			None			12-21
+MOV_I	Move Integer			None			12-22
+ZRO_I	Zero Integer			None			12-22
+ONE_I	One Integer			None			12-22
+SAV_I	Save Integer			None			12-22
+ADD_I	Add Integer			Overflow	1	True result is > 2,147,483,647 or < -2,147,483,648	12-22
+SUB_I	Subtract Integer			Overflow	1	True result is > 2,147,483,647 or < -2,147,483,648	12-22
+INC_I	Increment Integer			Overflow	1	Attempt to increment 2,147,483,647	12-22
+DEC_I	Decrement Integer			Overflow	1	Attempt to decrement -2,147,483,648	12-22
+NEG_I	Negate Integer			Overflow	1	Attempt to negate -2,147,483,648	12-22
+MUL_I	Multiply Integer			Overflow	1	True result is > 2,147,483,647 or < -2,147,483,648	12-22
+DIV_I	Divide Integer			Domain Error		Division by zero	12-22
+DIV_I	Divide Integer			Overflow	1	Division of -2,147,483,648 by -1	12-22
+REM_I	Remainder Integer			Domain Error		Division by zero	12-22
+EQL_I	Equal Integer			None			12-22
+NEQ_I	Not Equal Integer			None			12-22
+EQZ_I	Equal Zero Integer			None			12-22
+NEZ_I	Not Equal Zero Integer			None			12-22
+LSS_I	Less Than Integer			None			12-22
+LEQ_I	Less Than or Equal Integer			None			12-22
+PTV_I	Positive Integer			None			12-22
+NTV_I	Negative Integer			None			12-22
+MIR_I	Range Check Integer			Underflow	1	< lower bound	12-22
+MIR_I	Range Check Integer			Overflow	1	> upper bound	12-22
+CVT_I_C	Convert Integer to Character			Overflow	2	Attempt to convert > 255 or < 0	12-22
+CVT_I_SO	Convert Integer to Short Ordinal			Overflow	2	Attempt to convert > 65,535 or < 0	12-22
+CVT_I_SI	Convert Integer to Short Integer			Overflow	2	Attempt to convert > 32,767 or < -32,768	12-22
+CVT_I_O	Convert Integer to Ordinal			Domain Error		Attempt to convert a negative integer value	12-22
+CVT_I_TR	Convert Integer to Temporary Real			None			12-22
+MOV_SR	Move Short Real			None			12-23
+ZRO_SR	Zero Short Real			None			12-23
+SAV_SR	Save Short Real			None			12-23
+ADD_SR	Add Short Real	x	x	Domain Error		Invalid operand	12-23
+ADD_SR	Add Short Real	x	x	Inexact	4	Inexact result	12-23
+ADD_TR_SR	Add Temporary Real to Short Real	x	x	Domain Error		Invalid operand	12-23
+ADD_TR_SR	Add Temporary Real to Short Real	x	x	Overflow	3	Exponent of true result is > 16,383	12-23
+ADD_TR_SR	Add Temporary Real to Short Real	x	x	Underflow	3	Exponent of true result is < -16,382	12-23
+ADD_TR_SR	Add Temporary Real to Short Real	x	x	Inexact	4	Inexact result	12-23
+ADD_SR_TR	Add Short Real to Temporary Real	x	x	Domain Error		Invalid operand	12-23
+ADD_SR_TR	Add Short Real to Temporary Real	x	x	Overflow	3	Exponent of true result is > 16,383	12-23
+ADD_SR_TR	Add Short Real to Temporary Real	x	x	Underflow	3	Exponent of true result is < -16,382	12-23
+ADD_SR_TR	Add Short Real to Temporary Real	x	x	Inexact	4	Inexact result	12-23
+SUB_SR	Subtract Short Real	x	x	Domain Error		Invalid operand	12-23
+SUB_SR	Subtract Short Real	x	x	Inexact	4	Inexact result	12-23
+SUB_TR_SR	Subtract Temporary Real from Short Real	x	x	Domain Error		Invalid operand	12-23
+SUB_TR_SR	Subtract Temporary Real from Short Real	x	x	Overflow	3	Exponent of true result is > 16,383	12-23
+SUB_TR_SR	Subtract Temporary Real from Short Real	x	x	Underflow	3	Exponent of true result is < -16,382	12-23
+SUB_TR_SR	Subtract Temporary Real from Short Real	x	x	Inexact	4	Inexact result	12-23
+SUB_SR_TR	Subtract Short Real from Temporary Real	x	x	Domain Error		Invalid operand	12-23
+SUB_SR_TR	Subtract Short Real from Temporary Real	x	x	Overflow	3	Exponent of true result is > 16,383	12-23
+SUB_SR_TR	Subtract Short Real from Temporary Real	x	x	Underflow	3	Exponent of true result is < -16,382	12-23
+SUB_SR_TR	Subtract Short Real from Temporary Real	x	x	Inexact	4	Inexact result	12-23
+MUL_SR	Multiply Short Real	x	x	Domain Error		Invalid operand	12-23
+MUL_SR	Multiply Short Real	x	x	Inexact	4	Inexact result	12-23
+MUL_TR_SR	Multiply Temporary Real by Short Real	x	x	Domain Error		Invalid operand	12-23
+MUL_TR_SR	Multiply Temporary Real by Short Real	x	x	Overflow	3	Exponent of true result is > 16,383	12-23
+MUL_TR_SR	Multiply Temporary Real by Short Real	x	x	Underflow	3	Exponent of true result is < -16,382	12-23
+MUL_TR_SR	Multiply Temporary Real by Short Real	x	x	Inexact	4	Inexact result	12-23
+MUL_SR_TR	Multiply Short Real by Temporary Real	x	x	Domain Error		Invalid operand	12-24
+MUL_SR_TR	Multiply Short Real by Temporary Real	x	x	Overflow	3	Exponent of true result is > 16,383	12-24
+MUL_SR_TR	Multiply Short Real by Temporary Real	x	x	Underflow	3	Exponent of true result is < -16,382	12-24
+MUL_SR_TR	Multiply Short Real by Temporary Real	x	x	Inexact	4	Inexact result	12-24
+DIV_SR	Divide Short Real	x	x	Domain Error		Invalid operand or division by zero	12-24
+DIV_SR	Divide Short Real	x	x	Inexact	4	Inexact result	12-24
+DIV_TR_SR	Divide Temporary Real into Short Real	x	x	Domain Error		Invalid operand, division by zero, or division by unnormalized value	12-24
+DIV_TR_SR	Divide Temporary Real into Short Real	x	x	Overflow	3	Exponent of true result is > 16,383	12-24
+DIV_TR_SR	Divide Temporary Real into Short Real	x	x	Underflow	3	Exponent of true result is < -16,382	12-24
+DIV_TR_SR	Divide Temporary Real into Short Real	x	x	Inexact	4	Inexact result	12-24
+DIV_SR_TR	Divide Short Real into Temporary Real	x	x	Domain Error		Invalid operand or division by zero	12-24
+DIV_SR_TR	Divide Short Real into Temporary Real	x	x	Overflow	3	Exponent of true result is > 16,383	12-24
+DIV_SR_TR	Divide Short Real into Temporary Real	x	x	Underflow	3	Exponent of true result is < -16,382	12-24
+DIV_SR_TR	Divide Short Real into Temporary Real	x	x	Inexact	4	Inexact result	12-24
+NEG_SR	Negate Short Real			Domain Error		Invalid operand	12-24
+ABS_SR	Absolute Value Short Real			Domain Error		Invalid operand	12-24
+EQL_SR	Equal Short Real			Domain Error		Invalid operand	12-24
+EQZ_SR	Equal Zero Short Real			Domain Error		Invalid operand	12-24
+LSS_SR	Less Than Short Real			Domain Error		Invalid operand	12-24
+LEQ_SR	Less Than or Equal Short Real			Domain Error		Invalid operand	12-24
+PTV_SR	Positive Short Real			Domain Error		Invalid operand	12-24
+NTV_SR	Negative Short Real			Domain Error		Invalid operand	12-24
+CVT_SR_TR	Convert Short Real to Temporary Real			Domain Error		Invalid operand	12-24
+MOV_R	Move Real			None			12-25
+ZRO_R	Zero Real			None			12-25
+SAV_R	Save Real			None			12-25
+ADD_R	Add Real	x	x	Domain Error		Invalid operand	12-25
+ADD_R	Add Real	x	x	Inexact	4	Inexact result	12-25
+ADD_TR_R	Add Temporary Real to Short Real [sic]	x	x	Domain Error		Invalid operand	12-25
+ADD_TR_R	Add Temporary Real to Short Real [sic]	x	x	Overflow	3	Exponent of true result is > 16,383	12-25
+ADD_TR_R	Add Temporary Real to Short Real [sic]	x	x	Underflow	3	Exponent of true result is < -16,382	12-25
+ADD_TR_R	Add Temporary Real to Short Real [sic]	x	x	Inexact	4	Inexact result	12-25
+ADD_R_TR	Add Real to Temporary Real	x	x	Domain Error		Invalid operand	12-25
+ADD_R_TR	Add Real to Temporary Real	x	x	Overflow	3	Exponent of true result is > 16,383	12-25
+ADD_R_TR	Add Real to Temporary Real	x	x	Underflow	3	Exponent of true result is < -16,382	12-25
+ADD_R_TR	Add Real to Temporary Real	x	x	Inexact	4	Inexact result	12-25
+SUB_R	Subtract Real	x	x	Domain Error		Invalid operand	12-25
+SUB_R	Subtract Real	x	x	Inexact	4	Inexact result	12-25
+SUB_TR_R	Subtract Temporary Real from Real	x	x	Domain Error		Invalid operand	12-25
+SUB_TR_R	Subtract Temporary Real from Real	x	x	Overflow	3	Exponent of true result is > 16,383	12-25
+SUB_TR_R	Subtract Temporary Real from Real	x	x	Underflow	3	Exponent of true result is < -16,382	12-25
+SUB_TR_R	Subtract Temporary Real from Real	x	x	Inexact	4	Inexact result	12-25
+SUB_R_TR	Subtract Real from Temporary Real	x	x	Domain Error		Invalid operand	12-25
+SUB_R_TR	Subtract Real from Temporary Real	x	x	Overflow	3	Exponent of true result is > 16,383	12-25
+SUB_R_TR	Subtract Real from Temporary Real	x	x	Underflow	3	Exponent of true result is < -16,382	12-25
+SUB_R_TR	Subtract Real from Temporary Real	x	x	Inexact	4	Inexact result	12-25
+MUL_R	Multiply Real	x	x	Domain Error		Invalid operand	12-25
+MUL_R	Multiply Real	x	x	Inexact	4	Inexact result	12-25
+MUL_TR_R	Multiply Temporary Real by Real	x	x	Domain Error		Invalid operand	12-25
+MUL_TR_R	Multiply Temporary Real by Real	x	x	Overflow	3	Exponent of true result is > 16,383	12-25
+MUL_TR_R	Multiply Temporary Real by Real	x	x	Underflow	3	Exponent of true result is < -16,382	12-25
+MUL_TR_R	Multiply Temporary Real by Real	x	x	Inexact	4	Inexact result	12-25
+MUL_R_TR	Multiply Real by Temporary Real	x	x	Domain Error		Invalid operand	12-26
+MUL_R_TR	Multiply Real by Temporary Real	x	x	Overflow	3	Exponent of true result is > 16,383	12-26
+MUL_R_TR	Multiply Real by Temporary Real	x	x	Underflow	3	Exponent of true result is < -16,382	12-26
+MUL_R_TR	Multiply Real by Temporary Real	x	x	Inexact	4	Inexact result	12-26
+DIV_R	Divide Real	x	x	Domain Error		Invalid operand or division by zero	12-26
+DIV_R	Divide Real	x	x	Inexact	4	Inexact result	12-26
+DIV_TR_R	Divide Temporary Real into Real	x	x	Domain Error		Invalid operand, division by zero, or division by unnormalized value	12-26
+DIV_TR_R	Divide Temporary Real into Real	x	x	Overflow	3	Exponent of true result is > 16,383	12-26
+DIV_TR_R	Divide Temporary Real into Real	x	x	Underflow	3	Exponent of true result is < -16,382	12-26
+DIV_TR_R	Divide Temporary Real into Real	x	x	Inexact	4	Inexact result	12-26
+DIV_R_TR	Divide Real into Temporary Real	x	x	Domain Error		Invalid operand or division by zero	12-26
+DIV_R_TR	Divide Real into Temporary Real	x	x	Overflow	3	Exponent of true result is > 16,383	12-26
+DIV_R_TR	Divide Real into Temporary Real	x	x	Underflow	3	Exponent of true result is < -16,382	12-26
+DIV_R_TR	Divide Real into Temporary Real	x	x	Inexact	4	Inexact result	12-26
+NEG_R	Negate Real			Domain Error		Invalid operand	12-26
+ABS_R	Absolute Value Real			Domain Error		Invalid operand	12-26
+EQL_R	Equal Real			Domain Error		Invalid operand	12-26
+EQZ_R	Equal Zero Real			Domain Error		Invalid operand	12-26
+LSS_R	Less Than Real			Domain Error		Invalid operand	12-26
+LEQ_R	Less Than or Equal Real			Domain Error		Invalid operand	12-26
+PTV_R	Positive Real			Domain Error		Invalid operand	12-26
+NTV_R	Negative Real			Domain Error		Invalid operand	12-26
+CVT_R_TR	Convert Real to Temporary Real			Domain Error		Invalid operand	12-26
+MOV_TR	Move Temporary Real			None			12-27
+ZRO_TR	Zero Temporary Real			None			12-27
+SAV_TR	Save Temporary Real			None			12-27
+ADD_TR	Add Temporary Real	x	x	Domain Error		Invalid operand	12-27
+ADD_TR	Add Temporary Real	x	x	Overflow	3	Exponent of true result is > 16,383	12-27
+ADD_TR	Add Temporary Real	x	x	Underflow	3	Exponent of true result is < -16,382	12-27
+ADD_TR	Add Temporary Real	x	x	Inexact	4	Inexact result	12-27
+SUB_TR	Subtract Temporary Real	x	x	Domain Error		Invalid operand	12-27
+SUB_TR	Subtract Temporary Real	x	x	Overflow	3	Exponent of true result is > 16,383	12-27
+SUB_TR	Subtract Temporary Real	x	x	Underflow	3	Exponent of true result is < -16,382	12-27
+SUB_TR	Subtract Temporary Real	x	x	Inexact	4	Inexact result	12-27
+MUL_TR	Multiply Temporary Real	x	x	Domain Error		Invalid operand	12-27
+MUL_TR	Multiply Temporary Real	x	x	Overflow	3	Exponent of true result is > 16,383	12-27
+MUL_TR	Multiply Temporary Real	x	x	Underflow	3	Exponent of true result is < -16,382	12-27
+MUL_TR	Multiply Temporary Real	x	x	Inexact	4	Inexact result	12-27
+DIV_TR	Divide Temporary Real	x	x	Domain Error		Invalid operand, division by zero, or division by unnormalized value	12-27
+DIV_TR	Divide Temporary Real	x	x	Overflow	3	Exponent of true result is > 16,383	12-27
+DIV_TR	Divide Temporary Real	x	x	Underflow	3	Exponent of true result is < -16,382	12-27
+DIV_TR	Divide Temporary Real	x	x	Inexact	4	Inexact result	12-27
+REM_TR	Remainder Temporary Real			Domain Error		Invalid operand, division by zero, or division by unnormalized value	12-27
+REM_TR	Remainder Temporary Real			Underflow	3	Exponent of partial result < -16383	12-27
+NEG_TR	Negate Temporary Real			Domain Error		Invalid operand	12-27
+SQT_TR	Square Root Temporary Real	x	x	Domain Error		Invalid operand, unnormalized operand, or non-zero negative operand	12-27
+SQT_TR	Square Root Temporary Real	x	x	Inexact	4	Inexact result	12-27
+ABS_TR	Absolute Value Temporary Real			Domain Error		Invalid operand	12-27
+EQL_TR	Equal Temporary Real			Domain Error		Invalid operand or unnormalized operand	12-28
+EQZ_TR	Equal Zero Temporary Real			Domain Error		Invalid operand or unnormalized operand	12-28
+LSS_TR	Less Than Temporary Real			Domain Error		Invalid operand or unnormalized operand	12-28
+LEQ_TR	Less Than or Equal Temporary Real			Domain Error		Invalid operand or unnormalized operand	12-28
+PTV_TR	Positive Temporary Real			Domain Error		Invalid operand or unnormalized operand	12-28
+NTV_TR	Negative Temporary Real			Domain Error		Invalid operand or unnormalized operand	12-28
+CVT_TR_O	Convert Temporary Real to Ordinal	x		Domain Error		Invalid operand, unnormalized operand or negative operand	12-28
+CVT_TR_O	Convert Temporary Real to Ordinal	x		Overflow	2	Temporary real value is > 4,294,967,295	12-28
+CVT_TR_O	Convert Temporary Real to Ordinal	x		Inexact	4	Inexact result	12-28
+CVT_TR_I	Convert Temporary Real to Integer	x		Domain Error		Invalid operand or unnormalized operand	12-28
+CVT_TR_I	Convert Temporary Real to Integer	x		Overflow	2	Temporary real value is > 2,147,483,647 or < -2,147,483,648	12-28
+CVT_TR_I	Convert Temporary Real to Integer	x		Inexact	4	Inexact result	12-28
+CVT_TR_SR	Convert Temporary Real to Short Real	x		Domain Error		Invalid operand or unnormalized operand	12-28
+CVT_TR_SR	Convert Temporary Real to Short Real	x		Overflow	2	Temporary real value has exponent > 127	12-28
+CVT_TR_SR	Convert Temporary Real to Short Real	x		Underflow	2	Temporary real value has exponent < -126	12-28
+CVT_TR_SR	Convert Temporary Real to Short Real	x		Inexact	4	Inexact result	12-28
+CVT_TR_R	Convert Temporary Real to Real	x		Domain Error		Invalid operand or unnormalized operand	12-28
+CVT_TR_R	Convert Temporary Real to Real	x		Overflow	2	Temporary real value has exponent > 1023	12-28
+CVT_TR_R	Convert Temporary Real to Real	x		Underflow	2	Temporary real value has exponent < -1022	12-28
+CVT_TR_R	Convert Temporary Real to Real	x		Inexact	4	Inexact result	12-28
