@@ -28,7 +28,7 @@ def versions(audit):
         marker="SYSTEMC LIBRARY PRESENT",
     )
     check("versions", "compiler", ["g++", "--version"], work, marker="g++")
-    check("versions", "ghdl", ["ghdl", "--version"], work, marker="GHDL 5.0.1")
+    check("versions", "ghdl", ["ghdl", "--version"], work, marker="GHDL 6.1.0")
     check(
         "versions",
         "ghdl-backend",
@@ -41,7 +41,7 @@ def versions(audit):
         "icarus",
         ["iverilog", "-V"],
         work,
-        marker="Icarus Verilog version 12.0",
+        marker="Icarus Verilog version 13.0",
     )
     check(
         "versions",
@@ -49,7 +49,7 @@ def versions(audit):
         [
             "bash",
             "-c",
-            "! grep -q ' 0-3 ' /usr/bin/iverilog-vpi && echo VPI FLAGS CLEAN",
+            "test -x /usr/bin/iverilog-vpi && ! grep -q ' 0-3 ' /usr/bin/iverilog-vpi && echo VPI FLAGS CLEAN",
         ],
         work,
         marker="VPI FLAGS CLEAN",

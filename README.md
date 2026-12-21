@@ -276,25 +276,24 @@ files available for review; it does not establish toolchain compatibility.
 The Dockerfile builds a multi-stage image containing:
 
 - **Verilator v5.054** — [official source](https://github.com/verilator/verilator/tree/v5.054).
-- **Yosys v0.71** — [official source](https://github.com/YosysHQ/yosys/releases/tag/v0.71).
+- **Yosys v0.72** — [official source](https://github.com/YosysHQ/yosys/releases/tag/v0.72).
 - **SBY snapshot `b21f778333efc1e7c33fe22b56d43f87e4f759d4` (retained; no standalone release)** — [official source](https://github.com/YosysHQ/sby).
 - **EQY snapshot `d35005d5a794d800484782baf840f8ccee88a649` (retained; no standalone release)** — [official source](https://github.com/YosysHQ/eqy).
 - **Yices yices-2.8.0** — [official source](https://github.com/SRI-CSL/yices2/releases/tag/yices-2.8.0).
-- **xezim 0.11.7** — [official source](https://github.com/aionhw/xezim/releases/tag/0.11.7).
+- **xezim 0.11.8** — [official source](https://github.com/aionhw/xezim/releases/tag/0.11.8).
 - **Surfer v0.7.0** — [official source](https://gitlab.com/surfer-project/surfer/-/releases/v0.7.0).
 - **Trunk 0.22.2** — [official source](https://github.com/trunk-rs/trunk/releases/tag/v0.22.2).
 - **Verible v0.0-4318-g18044dc8** — [official source](https://github.com/chipsalliance/verible/releases/tag/v0.0-4318-g18044dc8).
 - **Z3 5.5.0** — [official source](https://github.com/Z3Prover/z3/releases/tag/z3-5.5.0).
 - **Rust 1.100.1** — [official source](https://static.rust-lang.org/dist/channel-rust-stable.toml).
-- **rustup 1.29.3** — [official source](https://static.rust-lang.org/rustup/release-stable.toml).
+- **rustup 1.29.4** — [official source](https://static.rust-lang.org/rustup/release-stable.toml).
 - **CMake 4.5.1** — [official source](https://pypi.org/project/cmake/4.5.1/).
-- **UVM** — the repository's pinned submodule copied to `/opt/uvm`.
-- **NVC r1.23.1** and **GHDL 5.0.1** — VHDL compilers and simulators.
-- **SystemC 3.0.3** — Accellera's C++ simulation library.
-- **Icarus Verilog 12.0** — a four-state simulator with VPI support.
 
 The [release manifest](docs/toolchain-releases.md) records all versions, upstream
 sources, snapshot exceptions, and the Ubuntu package snapshot used by this build.
+The image also includes NVC and GHDL for VHDL, Accellera SystemC, Icarus
+Verilog with VPI, and the Accellera UVM libraries.
+
 Run the [functional tool checks](eda_tools/README.md) from the repository root:
 
 ```sh

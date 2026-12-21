@@ -69,9 +69,9 @@ ARG BUILD_JOBS=4
 ENV CARGO_BUILD_JOBS=${BUILD_JOBS}
 
 ARG RUST_VERSION=1.100.1
-ARG RUSTUP_VERSION=1.29.3
+ARG RUSTUP_VERSION=1.29.4
 ARG RUSTUP_TARGET=x86_64-unknown-linux-gnu
-ARG RUSTUP_INIT_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+ARG RUSTUP_INIT_SHA256=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
 RUN curl --proto '=https' --tlsv1.2 -sSf \
         "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${RUSTUP_TARGET}/rustup-init" \
         -o /tmp/rustup-init && \
@@ -99,7 +99,7 @@ RUN git clone --filter=blob:none https://github.com/verilator/verilator.git /opt
 # ============================================================
 FROM base AS yosys-build
 # Yosys uses CMake and C++20. Use the release submodules for bundled libraries.
-ARG YOSYS_REV=b4c586fd37d0ec61bb38fc1a85fd6a2fde48fcd1
+ARG YOSYS_REV=fef57373cb4dd79fa27f5f4d1e8e0fcbf8502026
 ARG CMAKE_PIP_VERSION=4.5.1
 RUN python3 -m venv /opt/cmake && /opt/cmake/bin/pip install --no-cache-dir "cmake==${CMAKE_PIP_VERSION}"
 ENV PATH="/opt/cmake/bin:${PATH}"
@@ -159,11 +159,11 @@ RUN git clone --filter=blob:none https://github.com/YosysHQ/eqy.git /opt/eqy-src
 # Build xezim
 # ============================================================
 FROM base AS xezim-build
-# xezim 0.11.7's cc-rs build requires llvm-ar, which the clang package does not ship.
+# xezim's cc-rs build requires llvm-ar, which the clang package does not ship.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     llvm \
     && rm -rf /var/lib/apt/lists/*
-ARG XEZIM_REV=76251c0944e711b69c714ae98bee1e0fe636d98d
+ARG XEZIM_REV=535e2ee81fd1dc5cd2fd7abe6e623cc8d768b46e
 RUN git clone --filter=blob:none https://github.com/aionhw/xezim.git /opt/xezim-src && \
     git -C /opt/xezim-src checkout --detach "${XEZIM_REV}" && \
     cd /opt/xezim-src && \
@@ -248,6 +248,42 @@ RUN git clone --filter=blob:none https://github.com/accellera-official/systemc.g
     cmake --install /opt/systemc-src/build
 
 # ============================================================
+# GHDL upstream Ubuntu 26.04 binary (mcode backend)
+# ============================================================
+FROM base AS ghdl-download
+ARG GHDL_VERSION=6.1.0
+ARG GHDL_SHA256=86bd86d79574aea8ead17359d8ac89a1c4e56ba344ea9bc9e6e397ae444ffa61
+RUN curl -fsSL "https://github.com/ghdl/ghdl/releases/download/v${GHDL_VERSION}/ghdl-mcode-${GHDL_VERSION}-ubuntu26.04-x86_64.tar.gz" -o /tmp/ghdl.tar.gz && \
+    echo "${GHDL_SHA256}  /tmp/ghdl.tar.gz" | sha256sum -c - && \
+    mkdir /opt/ghdl && tar -xzf /tmp/ghdl.tar.gz --strip-components=1 -C /opt/ghdl && \
+    rm /tmp/ghdl.tar.gz
+
+# ============================================================
+# Icarus Verilog v13.0
+# ============================================================
+FROM base AS iverilog-build
+ARG ICARUS_REV=dfeee909ed9f20b4870dd93423156c0170c0e1ff
+# Install under /usr to keep the existing VPI header and helper paths.
+RUN git clone --filter=blob:none https://github.com/steveicarus/iverilog.git /opt/iverilog-src && \
+    git -C /opt/iverilog-src checkout --detach "${ICARUS_REV}" && \
+    cd /opt/iverilog-src && \
+    sh autoconf.sh && \
+    ./configure --prefix=/usr && \
+    make -j"${BUILD_JOBS}" && \
+    make install DESTDIR=/opt/iverilog-install
+
+# ============================================================
+# Accellera IEEE 1800.2-2020 reference implementation
+# ============================================================
+FROM base AS uvm-download
+ARG UVM_2020_VERSION=2020.3.2
+ARG UVM_2020_SHA256=4664ac015f23c72106dd785906aa874d70932ea63f74b85de1e32fa5339c15eb
+RUN curl -fsSL "https://www.accellera.org/images/downloads/standards/uvm/1800.2-${UVM_2020_VERSION}%20Release.gz" -o /tmp/uvm.tar.gz && \
+    echo "${UVM_2020_SHA256}  /tmp/uvm.tar.gz" | sha256sum -c - && \
+    mkdir /opt/uvm-2020 && tar -xzf /tmp/uvm.tar.gz --strip-components=1 -C /opt/uvm-2020 && \
+    rm /tmp/uvm.tar.gz
+
+# ============================================================
 # Final image
 # ============================================================
 # Official Z3 release (the pinned glibc binaries run on Ubuntu 26.04).
@@ -261,10 +297,6 @@ RUN curl -fsSL "https://github.com/Z3Prover/z3/releases/download/z3-${Z3_VERSION
     mv /tmp/z3/z3-* /opt/z3 && rm /tmp/z3.zip
 FROM base AS final
 
-# Exact simulator packages from the pinned Ubuntu snapshot.
-ARG GHDL_VERSION=5.0.1+dfsg-1ubuntu1
-ARG ICARUS_VERSION=12.0-3
-
 # Runtime dependencies, Python support for SBY/EQY, and the Java oracle JDK.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3-click \
@@ -272,17 +304,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libdw1 \
     libllvm21 \
     libzstd1 \
-    "ghdl=${GHDL_VERSION}" \
-    "iverilog=${ICARUS_VERSION}" \
+    libgnat-14 \
     && rm -rf /var/lib/apt/lists/*
-
-# Ubuntu's 12.0-3 iverilog-vpi embeds a stray standalone "0-3" token in both
-# VPI compiler flag lists (Debian filter-out_iverilog-vpi_flags.patch, inherited
-# unchanged). The packaged helper then fails to build a VPI module. Remove only
-# that token from those two assignments; the simulator, include paths, compiler
-# hardening flags and the original license stay intact.
-# See docs/iverilog/vpi-prefix-map-root-cause.md.
-RUN sed -i '/^CFLAGS=/s/ 0-3 / /g; /^CXXFLAGS=/s/ 0-3 / /g' /usr/bin/iverilog-vpi
 
 COPY --from=verilator-build /opt/verilator /opt/verilator
 COPY --from=yosys-build /opt/yosys /opt/yosys
@@ -295,9 +318,15 @@ COPY --from=z3-download /opt/z3 /opt/z3
 COPY --from=verible-download /opt/verible /opt/verible
 COPY --from=nvc-build /opt/nvc /opt/nvc
 COPY --from=systemc-build /opt/systemc /opt/systemc
-COPY libs/uvm /opt/uvm
+COPY --from=ghdl-download /opt/ghdl /opt/ghdl
+COPY --from=iverilog-build /opt/iverilog-install/usr/ /usr/
+COPY --from=iverilog-build /opt/iverilog-src/COPYING /usr/share/doc/iverilog/COPYING
+COPY libs/uvm/1.1d /opt/uvm/1.1d
+COPY libs/uvm/1.2 /opt/uvm/1.2
+COPY libs/uvm/1800.2-2017 /opt/uvm/1800.2-2017
+COPY --from=uvm-download /opt/uvm-2020 /opt/uvm/1800.2-2020
 
-ENV PATH="/opt/verilator/bin:/opt/yosys/bin:/opt/sby/bin:/opt/yices/bin:/opt/eqy/bin:/opt/xezim/bin:/opt/surfer/bin:/opt/verible/bin:/opt/z3/bin:/opt/nvc/bin:${PATH}"
+ENV PATH="/opt/verilator/bin:/opt/yosys/bin:/opt/sby/bin:/opt/yices/bin:/opt/eqy/bin:/opt/xezim/bin:/opt/surfer/bin:/opt/verible/bin:/opt/z3/bin:/opt/nvc/bin:/opt/ghdl/bin:${PATH}"
 ENV SYSTEMC_HOME=/opt/systemc
 ENV XEZIM_UVM_DIR=/opt/uvm
 ENV UVM_HOME_12=/opt/uvm/1.2
@@ -337,6 +366,7 @@ RUN set -eux; \
     verible-verilog-lint --version; \
     test -f /opt/uvm/1.2/src/uvm_pkg.sv; \
     test -f /opt/uvm/1800.2-2017/src/uvm_pkg.sv; \
+    test -f /opt/uvm/1800.2-2020/src/uvm_pkg.sv; \
     nvc --version; \
     ghdl --version; \
     iverilog -V; \
