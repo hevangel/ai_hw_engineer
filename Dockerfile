@@ -1,5 +1,5 @@
 # AI Hardware Engineering Docker Image
-# Tools: xezim, Verilator, Yosys + SymbiYosys + EQY, Surfer, Verible
+# Tools: SystemVerilog, VHDL, SystemC, formal verification and waveforms
 # Base: Ubuntu 26.04 LTS
 
 FROM ubuntu:26.04@sha256:da6fc2be547864451aa253836dd926da33623312df4a9a243e35dc877c378a78 AS base
@@ -209,6 +209,45 @@ RUN mkdir -p /opt/verible && \
     rm /tmp/verible.tar.gz
 
 # ============================================================
+# NVC (VHDL compiler and simulator), release r1.23.1
+# ============================================================
+FROM base AS nvc-build
+ARG NVC_REV=fab54a9e96964b431050d837e163c22282a1df6c
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    check \
+    libdw-dev \
+    libtool \
+    libzstd-dev \
+    llvm-21-dev \
+    && rm -rf /var/lib/apt/lists/*
+RUN git clone --filter=blob:none https://github.com/nickg/nvc.git /opt/nvc-src && \
+    git -C /opt/nvc-src checkout --detach "${NVC_REV}" && \
+    cd /opt/nvc-src && \
+    ./autogen.sh && \
+    mkdir build && cd build && \
+    ../configure --prefix=/opt/nvc --with-llvm=/usr/lib/llvm-21/bin/llvm-config && \
+    make -j"${BUILD_JOBS}" && \
+    make install
+
+# ============================================================
+# Accellera SystemC reference implementation, release 3.0.3
+# ============================================================
+FROM base AS systemc-build
+ARG SYSTEMC_REV=d06ac62dd3cb19c38b3f39622af1a7dc2bbc354c
+RUN git clone --filter=blob:none https://github.com/accellera-official/systemc.git /opt/systemc-src && \
+    git -C /opt/systemc-src checkout --detach "${SYSTEMC_REV}" && \
+    cmake -S /opt/systemc-src -B /opt/systemc-src/build \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_CXX_STANDARD=17 \
+      -DCMAKE_INSTALL_PREFIX=/opt/systemc \
+      -DCMAKE_INSTALL_LIBDIR=lib \
+      -DBUILD_SHARED_LIBS=OFF \
+      -DENABLE_EXAMPLES=ON \
+      -DENABLE_REGRESSION=ON && \
+    cmake --build /opt/systemc-src/build -j"${BUILD_JOBS}" && \
+    cmake --install /opt/systemc-src/build
+
+# ============================================================
 # Final image
 # ============================================================
 # Official Z3 release (the pinned glibc binaries run on Ubuntu 26.04).
@@ -222,12 +261,28 @@ RUN curl -fsSL "https://github.com/Z3Prover/z3/releases/download/z3-${Z3_VERSION
     mv /tmp/z3/z3-* /opt/z3 && rm /tmp/z3.zip
 FROM base AS final
 
-# Python driver (SBY, EQY) and independent Java-oracle dependencies. Keep this in the final
-# stage so changes do not invalidate the expensive compiler-tool build stages.
+# Exact simulator packages from the pinned Ubuntu snapshot.
+ARG GHDL_VERSION=5.0.1+dfsg-1ubuntu1
+ARG ICARUS_VERSION=12.0-3
+
+# Runtime dependencies, Python support for SBY/EQY, and the Java oracle JDK.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3-click \
     default-jdk-headless \
+    libdw1 \
+    libllvm21 \
+    libzstd1 \
+    "ghdl=${GHDL_VERSION}" \
+    "iverilog=${ICARUS_VERSION}" \
     && rm -rf /var/lib/apt/lists/*
+
+# Ubuntu's 12.0-3 iverilog-vpi embeds a stray standalone "0-3" token in both
+# VPI compiler flag lists (Debian filter-out_iverilog-vpi_flags.patch, inherited
+# unchanged). The packaged helper then fails to build a VPI module. Remove only
+# that token from those two assignments; the simulator, include paths, compiler
+# hardening flags and the original license stay intact.
+# See docs/iverilog/vpi-prefix-map-root-cause.md.
+RUN sed -i '/^CFLAGS=/s/ 0-3 / /g; /^CXXFLAGS=/s/ 0-3 / /g' /usr/bin/iverilog-vpi
 
 COPY --from=verilator-build /opt/verilator /opt/verilator
 COPY --from=yosys-build /opt/yosys /opt/yosys
@@ -238,9 +293,12 @@ COPY --from=xezim-build /opt/xezim /opt/xezim
 COPY --from=surfer-build /opt/surfer /opt/surfer
 COPY --from=z3-download /opt/z3 /opt/z3
 COPY --from=verible-download /opt/verible /opt/verible
+COPY --from=nvc-build /opt/nvc /opt/nvc
+COPY --from=systemc-build /opt/systemc /opt/systemc
 COPY libs/uvm /opt/uvm
 
-ENV PATH="/opt/verilator/bin:/opt/yosys/bin:/opt/sby/bin:/opt/yices/bin:/opt/eqy/bin:/opt/xezim/bin:/opt/surfer/bin:/opt/verible/bin:/opt/z3/bin:${PATH}"
+ENV PATH="/opt/verilator/bin:/opt/yosys/bin:/opt/sby/bin:/opt/yices/bin:/opt/eqy/bin:/opt/xezim/bin:/opt/surfer/bin:/opt/verible/bin:/opt/z3/bin:/opt/nvc/bin:${PATH}"
+ENV SYSTEMC_HOME=/opt/systemc
 ENV XEZIM_UVM_DIR=/opt/uvm
 ENV UVM_HOME_12=/opt/uvm/1.2
 ENV UVM_HOME_2017=/opt/uvm/1800.2-2017
@@ -279,6 +337,14 @@ RUN set -eux; \
     verible-verilog-lint --version; \
     test -f /opt/uvm/1.2/src/uvm_pkg.sv; \
     test -f /opt/uvm/1800.2-2017/src/uvm_pkg.sv; \
+    nvc --version; \
+    ghdl --version; \
+    iverilog -V; \
+    test -f "${SYSTEMC_HOME}/include/systemc"; \
+    test -f "${SYSTEMC_HOME}/lib/libsystemc.a"; \
+    if grep -Eq '^(CFLAGS|CXXFLAGS)=.* 0-3 ' /usr/bin/iverilog-vpi; then \
+        echo "iverilog-vpi flags still contain 0-3" >&2; exit 1; \
+    fi; \
     echo "All EDA tools installed successfully"
 
 CMD ["/bin/bash"]

@@ -1,8 +1,7 @@
 # SystemC reference implementation
 
 Tracker: [#83](https://github.com/hevangel/ai_hw_engineer/issues/83). The Accellera
-SystemC class library is the upstream reference of the extended EDA overlay
-(`eda_extended/`). The Rust implementation
+SystemC class library in the root EDA image is the upstream reference. The Rust implementation
 ([ai_sw_engineer#115](https://github.com/hevangel/ai_sw_engineer/issues/115)) is
 checked against the corpus recorded here.
 
@@ -11,7 +10,7 @@ checked against the corpus recorded here.
 | Item | Value |
 | --- | --- |
 | Source | https://github.com/accellera-official/systemc, release `3.0.3` |
-| Pinned revision | `70b0fc8e4a74acc677b0fc73cea08f940c2115d5` |
+| Pinned revision | `d06ac62dd3cb19c38b3f39622af1a7dc2bbc354c` |
 | License | Apache-2.0 |
 | Standard and profile | IEEE 1666 SystemC class library (the 3.0.3 release); applications build with `-std=c++17`, the standard set in the CMake configuration |
 | Compiler and tools | GNU C++ 15.2.0, CMake 4.2.3 (both from the pinned Ubuntu snapshot); Python 3 for the upstream regression runner |
@@ -28,8 +27,7 @@ g++ -std=c++17 -O1 -I/opt/systemc/include app.cpp \
 
 ## Implementation plan
 
-1. Pin a released revision and build it in an overlay stage, leaving the SV base
-   image and its Java support unchanged.
+1. Build the pinned release in the root Dockerfile's `systemc-build` stage.
 2. Qualify with a small corpus: modules, ports, signals, methods and threads,
    events and delta cycles, FIFO channels, reset and VCD tracing.
 3. Add negative programs and check that each ends with a nonzero status and its
@@ -40,7 +38,7 @@ g++ -std=c++17 -O1 -I/opt/systemc/include app.cpp \
 ## Corpus
 
 Each case is a standalone `sc_main` program in
-`eda_extended/systemc/corpus/<case>/`. Output is compared to `expected.txt`;
+`eda_tools/systemc/corpus/<case>/`. Output is compared to `expected.txt`;
 SystemC `Info:` reports and blank lines are dropped first.
 
 | Case | Exercises | Expected output from |
@@ -50,7 +48,7 @@ SystemC `Info:` reports and blank lines are dropped first.
 | `fifo` | `sc_fifo` with capacity 4, a blocking producer, a slower consumer, timed `wait` | Independent discrete-event model (`fifo/reference.py`) |
 | `reset_thread` | `SC_THREAD` with `reset_signal_is`; a synchronous reset restarts the thread at the next clock edge and loses local state | Stated in the source from the reset semantics |
 
-Expected-failure programs in `eda_extended/systemc/negative/`:
+Expected-failure programs in `eda_tools/systemc/negative/`:
 
 | Program | Observed behavior |
 | --- | --- |
@@ -89,15 +87,14 @@ Expected-failure programs in `eda_extended/systemc/negative/`:
 
 | Evidence | Result |
 | --- | --- |
-| `scripts/check_extended_eda.py` SystemC and interoperability rows | See [`extended-results.json`](../eda-tool-qualification/extended-results.json) |
+| `eda_tools/check_eda_tools.py` SystemC and interoperability rows | See [`extended-results.json`](../eda-tool-qualification/extended-results.json) |
 | Upstream examples (`check-examples`) | 35 of 35 pass (`check-examples`, 0 failed) |
 | Upstream regression tests (`check-tests`) | 916 of 916 pass (895 `systemc` + 21 `tlm`; `check-tests`, 0 failed) |
 
 Reproduce the upstream suites:
 
 ```sh
-docker build --target systemc-build -f eda_extended/Dockerfile \
-    --build-arg ENGINEER_IMAGE=ai-hw-engineer -t eda-ext-systemc-build .
+docker build --target systemc-build -t eda-ext-systemc-build .
 docker run --rm eda-ext-systemc-build sh -c \
     'cd /opt/systemc-src/build && cmake --build . --target check-examples -j4 && cmake --build . --target check-tests -j4'
 ```

@@ -23,10 +23,10 @@ distribution's supported packages, not separately compiled upstream releases.
 | Verible | v0.0-4318-g18044dc8 | [official source](https://github.com/chipsalliance/verible/releases/tag/v0.0-4318-g18044dc8) |
 | CMake | 4.5.1 | [official source](https://pypi.org/project/cmake/4.5.1/) |
 | Java JDK | Ubuntu `default-jdk-headless`, resolved from the pinned signed snapshot; compiler and runtime checked at image build | [Project usage](java/README.md) |
-| NVC (extended image) | `r1.23.1`, `fab54a9e96964b431050d837e163c22282a1df6c` | [release](https://github.com/nickg/nvc/releases/tag/r1.23.1) |
-| SystemC (extended image) | `3.0.3`, `d06ac62dd3cb19c38b3f39622af1a7dc2bbc354c` | [tag](https://github.com/accellera-official/systemc/tree/3.0.3) |
-| GHDL (extended image) | Ubuntu `5.0.1+dfsg-1ubuntu1` (mcode backend) | [snapshot](https://snapshot.ubuntu.com/) |
-| Icarus Verilog (extended image) | Ubuntu `iverilog=12.0-3`, same pin as the Apple II overlay | [snapshot](https://snapshot.ubuntu.com/) |
+| NVC | `r1.23.1`, `fab54a9e96964b431050d837e163c22282a1df6c` | [release](https://github.com/nickg/nvc/releases/tag/r1.23.1) |
+| SystemC | `3.0.3`, `d06ac62dd3cb19c38b3f39622af1a7dc2bbc354c` | [tag](https://github.com/accellera-official/systemc/tree/3.0.3) |
+| GHDL | Ubuntu `5.0.1+dfsg-1ubuntu1` (mcode backend) | [snapshot](https://snapshot.ubuntu.com/) |
+| Icarus Verilog | Ubuntu `iverilog=12.0-3`, with the packaged VPI helper flag fix | [snapshot](https://snapshot.ubuntu.com/) |
 | UVM bundle | `65a3ded36f7f752356de62669fd84e01f4cb0121` (unchanged upstream HEAD) | [repository](https://github.com/nitronis/UVM) |
 
 Run `./scripts/update_docker.sh --dry-run` to preview release updates, or
@@ -43,7 +43,7 @@ layout errors stop discovery before any files are changed.
 
 SBY and EQY retain their existing snapshot if no standalone release is available;
 their compatibility tags do not trigger snapshot updates. Ubuntu, its APT
-snapshot and the UVM submodule are outside the automated update scope. Release
+snapshot, NVC, SystemC, GHDL, Icarus Verilog and the UVM submodule are outside the automated update scope. Release
 discovery does not establish compatibility; inspect release notes, update tool
 documentation and run the image build before accepting upgraded pins.
 

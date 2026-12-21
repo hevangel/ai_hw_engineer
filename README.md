@@ -103,6 +103,7 @@ Create a new system scaffold from the shared system template:
 ```text
 ai_hw_engineer/
 ├── Dockerfile              — Reproducible image with the EDA toolchain
+├── eda_tools/              — Functional tool checks and reference corpus
 ├── README.md               — Project purpose, method, and usage
 ├── AGENTS.md               — Repository instructions for AI coding agents
 ├── CONTRIBUTING.md         — Contribution and review guidelines
@@ -276,8 +277,8 @@ The Dockerfile builds a multi-stage image containing:
 
 - **Verilator v5.054** — [official source](https://github.com/verilator/verilator/tree/v5.054).
 - **Yosys v0.71** — [official source](https://github.com/YosysHQ/yosys/releases/tag/v0.71).
-- **SBY snapshot `b1a1e98cba941ec8433f8dc27f416cd7bb7f14be` (retained; no standalone release)** — [official source](https://github.com/YosysHQ/sby).
-- **EQY snapshot `7a92d8441aa442dd1b5543458d6f1060a8f85dd1` (retained; no standalone release)** — [official source](https://github.com/YosysHQ/eqy).
+- **SBY snapshot `b21f778333efc1e7c33fe22b56d43f87e4f759d4` (retained; no standalone release)** — [official source](https://github.com/YosysHQ/sby).
+- **EQY snapshot `d35005d5a794d800484782baf840f8ccee88a649` (retained; no standalone release)** — [official source](https://github.com/YosysHQ/eqy).
 - **Yices yices-2.8.0** — [official source](https://github.com/SRI-CSL/yices2/releases/tag/yices-2.8.0).
 - **xezim 0.11.7** — [official source](https://github.com/aionhw/xezim/releases/tag/0.11.7).
 - **Surfer v0.7.0** — [official source](https://gitlab.com/surfer-project/surfer/-/releases/v0.7.0).
@@ -288,9 +289,19 @@ The Dockerfile builds a multi-stage image containing:
 - **rustup 1.29.3** — [official source](https://static.rust-lang.org/rustup/release-stable.toml).
 - **CMake 4.5.1** — [official source](https://pypi.org/project/cmake/4.5.1/).
 - **UVM** — the repository's pinned submodule copied to `/opt/uvm`.
+- **NVC r1.23.1** and **GHDL 5.0.1** — VHDL compilers and simulators.
+- **SystemC 3.0.3** — Accellera's C++ simulation library.
+- **Icarus Verilog 12.0** — a four-state simulator with VPI support.
 
 The [release manifest](docs/toolchain-releases.md) records all versions, upstream
 sources, snapshot exceptions, and the Ubuntu package snapshot used by this build.
+Run the [functional tool checks](eda_tools/README.md) from the repository root:
+
+```sh
+docker build -t ai-hw-engineer .
+docker run --rm -v "$PWD:/workspace" ai-hw-engineer \
+    python3 eda_tools/check_eda_tools.py
+```
 
 ### Publishing to Docker Hub
 

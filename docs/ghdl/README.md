@@ -2,9 +2,7 @@
 
 Tracker: [#466](https://github.com/hevangel/ai_engineer/issues/466), a
 cross-repository coordination issue in `hevangel/ai_engineer`. GHDL is the
-second VHDL tool in the extended EDA overlay (`eda_extended/`), alongside NVC.
-It is an **additional** VHDL implementation, not an alternative profile of NVC,
-and the two are not claimed to interoperate.
+second VHDL implementation in the root EDA image, alongside NVC.
 
 ## Specification
 
@@ -22,7 +20,7 @@ and the two are not claimed to interoperate.
 | Waveforms | `--vcd=FILE` and `--fst=FILE` |
 
 Recipe and reproduction commands are in
-[eda_extended/README.md](../../eda_extended/README.md).
+[eda_tools/README.md](../../eda_tools/README.md).
 
 ## Implementation plan
 
@@ -55,8 +53,8 @@ working directory.
 
 ## VHDL feature coverage
 
-Selected by the corpus (`eda_extended/ghdl/` plus the shared
-`eda_extended/nvc/corpus/` reused for the differential check):
+Selected by the corpus (`eda_tools/ghdl/` plus the shared
+`eda_tools/nvc/corpus/` reused for the differential check):
 
 | Case | Exercises |
 | --- | --- |
@@ -70,7 +68,7 @@ Both are qualified VHDL-2008 tools in the same image. The relationship is
 **complementary and differential**, not an adapter:
 
 - They are independent implementations, so they give two opinions on the same
-  VHDL. `scripts/check_extended_eda.py` runs the shared corpus through both and
+  VHDL. `eda_tools/check_eda_tools.py` runs the shared corpus through both and
   compares each against the same `expected.txt`.
 - Observed difference: on a design that calls `std.env.finish`, GHDL prints an
   extra `simulation finished @<time>` line and NVC does not. The comparison
@@ -90,7 +88,7 @@ Both are qualified VHDL-2008 tools in the same image. The relationship is
 
 ## Behaviour of the pinned build
 
-Observed with the probes in `scripts/check_extended_eda.py`:
+Observed with the probes in `eda_tools/check_eda_tools.py`:
 
 | Situation | Behavior |
 | --- | --- |
@@ -119,15 +117,15 @@ Observed with the probes in `scripts/check_extended_eda.py`:
 
 | Evidence | Result |
 | --- | --- |
-| `scripts/check_extended_eda.py --tools ghdl` | See [`extended-results.json`](../eda-tool-qualification/extended-results.json) |
+| `eda_tools/check_eda_tools.py --tools ghdl` | See [`extended-results.json`](../eda-tool-qualification/extended-results.json) |
 | Differential over the shared VHDL corpus | 5 of 6 cases byte-identical; `counter` differs only by GHDL's `simulation finished @226ns` line |
 
 Reproduce:
 
 ```sh
-docker build -f eda_extended/Dockerfile -t ai-hw-engineer-extended .
-docker run --rm -v "$PWD:/work" -w /work ai-hw-engineer-extended \
-    python3 scripts/check_extended_eda.py --work-dir scratchpad/eda-extended --tools ghdl
+docker build -t ai-hw-engineer .
+docker run --rm -v "$PWD:/workspace" ai-hw-engineer \
+    python3 eda_tools/check_eda_tools.py --tools ghdl
 ```
 
 ## Known limitations

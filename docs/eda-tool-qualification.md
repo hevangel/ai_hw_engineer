@@ -1,5 +1,7 @@
 # EDA tool qualification — 2026-10-25
 
+For the current root image and runner, see [EDA qualification](../eda_tools/README.md). Image names, commands and counts below are historical evidence from the revisions tested.
+
 This report qualifies the selected workflows in the current pinned hardware-tool image, not every upstream feature, future upgrade, standalone GUI or HDL Workbench browser integration. The work is linked to the transferred owning-repository issues. Project status **AI verified** describes this inspected baseline evidence; issue closure still requires any remaining acceptance and source/PR review. No human-verification claim is made.
 
 ## Images and reproducibility
