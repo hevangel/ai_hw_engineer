@@ -43,7 +43,7 @@ Conventions:
   allocation, or the single stack block of the process PSO for stack
   allocation. Set the base to the new segment's fence. If the block is
   dirty and the rounded AP+DP length exceeds 2,304 bytes, raise Clear
-  Memory Size Fault. Otherwise zero the segment and set Completed.
+  Memory Size Fault (B21). Otherwise zero the segment and set Completed.
 
 ## Branch operators [pp.10-65 to 10-67]
 

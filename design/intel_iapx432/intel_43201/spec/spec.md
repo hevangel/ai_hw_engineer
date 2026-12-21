@@ -88,8 +88,9 @@ includes three classes: plain (`000110`), branch (`100110`) and breakpoint
 | 3 | dref2 | dref1 | stk | 2 | 1111 |
 
 stk: the operand is pushed to or popped from the operand stack. stk1/stk2:
-popped from top / next-to-top. The row `dref1 stk dref1 → 1010` is faint in
-the scan; it is the only unused 4-bit code, which supports the reading.
+popped from top / next-to-top. The row `dref1 stk dref1 → 1010` is faint on
+p.11-3. Table 7-1 on p.7-5 repeats the whole table and prints it clearly; all
+rows agree (page image checked).
 
 ### 3.3 Reference field [ARM pp.11-4..11-9]
 
@@ -125,7 +126,7 @@ selector (LSB end) plus a 2-bit (short) or 6-bit (long) access index. ENV
 `00` = current context access part (ENV 0), `01`/`10`/`11` = entered
 environments 1/2/3. A 16-bit indirect access selector is a 2-bit ENV selector
 plus a 14-bit access index; in the scan, the `01 for Environment 1` line of
-the indirect selector is printed struck through (see A4).
+the indirect selector is printed struck through, but ENV 1 is legal (A4).
 
 Branch reference [ARM p.11-9]: 1-bit type (0: relative, 10-bit bit
 displacement; 1: absolute, 16-bit bit displacement).
@@ -137,6 +138,24 @@ the Opcode Encoding Summary [ARM pp.11-10..11-16] with group, order, operand
 lengths, class and opcode. Where the summary and the per-operator descriptions
 in [ARM ch.10] disagree, the `ch11_opcode` and `note` columns record both
 values and the adopted one (section 7).
+
+### 3.5 Operand order and the operand stack [ARM pp.7-24 to 7-26]
+
+- **Order 2:** form operand 1's address and fetch it, then form operand 2's
+  address. **Order 3:** operand 1 address and fetch, operand 2 address and
+  fetch, then operand 3 address and store. See A6 for reversed references.
+- A move from the stack to an element whose index is also on the stack
+  therefore finds the value on top and the index below it.
+- Within one data reference, stack-indirect parts are popped in the order
+  base, index, access selector. Missing parts are skipped.
+- SAVE operators evaluate their data reference first, popping any addressing
+  values, then read the top value without popping it. If the destination is
+  the stack, the value is duplicated.
+- The operand stack is 16 bits wide. A byte takes the low byte of one
+  element. Double-byte, word, double-word and extended operands take 1, 2, 4
+  and 5 elements, with higher-order parts at higher addresses.
+- The stack pointer is the byte offset of the first free byte. A push stores
+  and then increments. A pop decrements and then reads.
 
 ## 4. Interfaces
 
@@ -207,14 +226,20 @@ The summary pages 11-14 to 11-16 rely on the two OCR readings agreeing.
   first in the order drawn right to left in the [ARM] diagrams. This is the
   stated convention (p.11-1) and is assumed for every diagram.
 - **A4 — Indirect access selector ENV 1.** The `01 for Environment 1` entry
-  is struck through on p.11-9. Whether ENV 1 is illegal (and faults) in a
-  16-bit indirect selector in Release 3.2 is unconfirmed. The behavior must
-  be taken from Chapter 3/7 text or the fault list before RTL is written.
-  Against the strike: the access-selector operand type on p.10-11 lists
-  `01 for Environment 1` without a strike (page image checked). The direct
-  access selector on p.11-9 also lists it. ENTER ENVIRONMENT 1 exists
-  (ID 197, p.10-85). The struck entry is therefore probably an editing
-  artifact, and ENV 1 is assumed legal in all access selectors. **Open.**
+  is struck through on p.11-9. ENV 1 is legal in every access selector:
+  p.7-21 says the low 2 bits of an indirect access selector select "one of
+  the four Environments", and p.3-6 says the same of access selectors in
+  general. The operand type on p.10-11 and the direct selector on p.11-9
+  also list it, and ENTER ENVIRONMENT 1 exists (ID 197, p.10-85). The strike
+  is taken as an editing artifact. **Resolved.**
 - **A5 — Data sheet era.** [DS] predates Release 3.2 by two and a half years.
   Its pin and bus descriptions apply only after checking them against a
   Release 3.x source.
+- **A6 — Pop order with reversed data references.** Page 7-25 says stack
+  items are popped in the order they are met in the instruction. Page 7-26
+  says operand 1's address is formed and its value fetched first. The rules
+  conflict for formats `0011` and `1111`, where operand 1 uses data
+  reference 2. If both references take addressing values from the stack,
+  the result depends on which rule wins. Operand order is adopted, because
+  the order-three paragraph states it explicitly. **Open** until checked
+  against real code.

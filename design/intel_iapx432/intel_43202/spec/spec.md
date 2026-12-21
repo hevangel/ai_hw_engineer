@@ -436,9 +436,10 @@ Rules taken from chapter 10 and the table:
   operand gives 16 for SIG_SO [p.10-22] and 32 for SIG_O [p.10-34].
 - **Index Ordinal** (IDX_O): the index is scaled by 2^k, where k is the low
   4 bits of operand 1's low half. Bits 10:0 of the scaled index become the
-  displacement. Bits 25:12 are added to the access index of the base
-  access selector in operand 1's high half. Bits 31:26 are ignored
-  [p.10-36]. See B12 for bit 11.
+  displacement. The next 14 bits are added to the access index of the base
+  access selector in operand 1's high half, and the bits above are ignored.
+  These are bits 24:11 (ASSUMPTION B12). The page prints bits 12 through 25
+  [p.10-36].
 - **Floating point.** Every short-real and real arithmetic operator,
   including SR+SR, produces a **temporary-real** result [p.10-45 onward].
   So same-type SR and R add, subtract, multiply and divide list only Domain
@@ -577,6 +578,14 @@ that result is the rounded significand with the exponent wrapped by 32,767
 is the source operand. For inexact, it is the temporary-real result before
 rounding [p.8-25].
 
+### 6.3 Processor behaviour [ARM ch.3 to ch.7]
+
+[`processor_behaviour.md`](processor_behaviour.md) covers address
+generation, the instruction cycle, the five caches, interprocessor messages,
+process scheduling, dispatching modes, initialization and storage lifetimes.
+[`gdp_r32_ipcs.tsv`](gdp_r32_ipcs.tsv) lists the messages and is checked by
+`scripts/check_ipcs.py`.
+
 ## 7. Assumption and discrepancy ledger
 
 - **D1 — Domain Error result. Resolved.** Pages 8-23 and 8-24 make every
@@ -642,9 +651,13 @@ rounding [p.8-25].
 - **B12 — IDX_O bit 11.** The displacement is the low 11 bits of the scaled
   index (2-Kbyte segments). The access-index increment is printed as bits
   12 through 25, and bits 26 to 31 are ignored [p.10-36]. Bit 11 is used by
-  neither step. Bits 24:11 would be the expected split. The printed text is
-  self-consistent, so it is recorded as printed. **Open** until checked
-  against real code.
+  neither step, so as printed two adjacent 2-Kbyte ranges of the array
+  would map to the same segment and displacement. That contradicts the
+  stated purpose: the operator computes the segment "that contains the
+  indexed array element" [p.7-24], and successive access index values
+  select successive segments [p.10-36]. Bits 24:11 meet both statements,
+  and are what "12 through 25" means if bits are counted from 1. 24:11 is
+  adopted. **Open** until checked against real code.
 - **C1 — Table 8-1 short-real significand.** The table gives "Total number
   of bits contributing to significand" as 64 for short real [p.8-11]. 23
   explicit bits plus the implicit bit give 24, which p.8-22 also uses for
@@ -704,3 +717,29 @@ rounding [p.8-25].
   unit of 5,992–5,999. The page prints "5,096 to 5,099" and "5,092 to
   5,099" (page image checked) [p.10-105]. The rule is adopted; the example
   is a misprint.
+- **B21 — Clear size limit.** Page 4-5 says objects over 2,048 bytes are not
+  cleared and raise Clear Memory Size Fault, always. Page 10-64 raises it
+  when the rounded AP and DP lengths total more than 2,304 bytes, and only
+  if the storage block is dirty (both page images checked). The algorithm on
+  p.10-64 is more specific and is adopted. **Open.**
+- **B22 — Period Count.** Page 9-39 says the field is one less than the
+  number of service periods granted. Page 5-11 says a count of N limits
+  execution to N periods (both page images checked). Page 5-11 also says
+  that writing 0 makes the process report when its current period ends,
+  which fits p.9-39. (count + 1) periods is adopted, with the test and
+  decrement at timeout. The manual does not say when the decrement happens,
+  or whether a dispatch after blocking uses a period. **Open.**
+- **B23 — When the processor ID is read.** Page 6-8 lists it as part of
+  initialization. Page 9-31 says it is read when the first local IPC signal
+  arrives after INIT. The p.9-31 timing is adopted for INIT as the more
+  specific statement. The timing after a Reset Processor IPC is not stated.
+  **Open.**
+- **B24 — Initial directory address.** The initial object table directory
+  "begins at physical location 8" [p.6-8]. This is taken as the base of its
+  data part, so entry 1 is at address 24. ASSUMPTION, **open**.
+- **B25 — Requalify Process.** The manual says IPC 8 does not function
+  correctly if GDPs may go idle, without saying what goes wrong [p.6-5]. The
+  documented function is specified. The defect is not modelled.
+- **D3 — Event order between instructions.** The manual leaves the order of
+  the IPC, timeout and trace checks undefined [p.6-7]. Any fixed order
+  conforms, and a comparison against another model must allow for this.
