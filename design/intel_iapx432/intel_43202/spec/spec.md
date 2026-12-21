@@ -4,10 +4,8 @@
 the Release 3.2 object-addressing data structures and fault codes that the
 GDP execution unit implements. The instruction encoding shared with the 43201
 is in the [43201 specification](../../intel_43201/spec/spec.md). Operator
-semantics (chapter 10), the remaining system objects (processor, process,
-context, domain, port, carrier and the storage and type objects, pp.9-27 to
-9-67), floating point (chapter 8) and the fault data areas (pp.12-1 to 12-8)
-are not yet transcribed.
+semantics (chapter 10), floating point (chapter 8) and the fault data areas
+(pp.12-1 to 12-8) are not yet transcribed.
 
 ## 1. Sources and revision
 
@@ -109,7 +107,76 @@ Lock retry is specified in the Object Locking sub-operator [p.10-63]: if the
 lock is not free, wait 300 machine cycles and retry, and report failure after
 32 retries.
 
-## 4. Fault codes [ARM pp.12-9 to 12-16]
+## 4. System objects [ARM pp.9-27 to 9-68]
+
+[`gdp_r32_system_objects.tsv`](gdp_r32_system_objects.tsv) lists every
+processor-interpreted access-part slot (AD index) and data-part field (byte
+range) of the 16 system object kinds, with pages. The bit fields of the
+status words, the message queuing value, the storage block specifier and the
+type control object data part are in `gdp_r32_formats.tsv`. Points the RTL
+must respect:
+
+- **Processor object.** The AP holds 20 ADs: current process and processor
+  carriers, the local and global PCOs, the object table directory, the
+  dispatching, delay and per-mode (normal, alarm, reconfiguration,
+  diagnostic) carriers and ports, a 2-AD fault access area, the generic TDO
+  and global constants. The processor status gives the processor state
+  (0 initialization to 5 suspension), dispatching mode, Stopped-by-IPC,
+  global IPC accept, and the 8-bit processor ID. The ID is read from
+  interconnect address 0 when the first local IPC arrives after INIT
+  [p.9-31].
+- **Processor communication object.** It holds the IPC message code (bytes
+  2–3), the response count, the processor count (1 in a local PCO) and the
+  processor ID (0 in a global PCO). Codes [p.9-34, page image]: 0 wakeup,
+  1 start, 2 stop, 3 accept global IPCs, 4 ignore global IPCs, 5 requalify
+  object table cache, 6 reset processor, 7 requalify processor, 8 requalify
+  process, 9 requalify context, 10 requalify data object cache, 11–14 enter
+  normal, alarm, reconfiguration or diagnostic mode. Codes 0–7 are common to
+  GDPs and IPs; codes 8–14 are ignored by IPs [p.9-33].
+- **Process object.** The process control area (bytes 0–47) holds the lock,
+  current allocation level (incremented by CALL, decremented by RETURN),
+  the context-list lengths, the allocation fault area, the period count
+  (all ones = never rescheduled), the service period, the process status,
+  the process clock, the entered ENV 1–3 levels (all ones when null) and the
+  process ID (low 2 bits 00). The context fault data area is bytes 48–95.
+- **Context object.** AP slots: 0 the context itself, 1 global constants,
+  2 context message, 3 defining domain, 4 local constants, 5–7
+  environments 1–3, 8 calling context, 9 context link, 10 top of descriptor
+  stack, 11 top of storage stack, 12 static link, 13 interprocess message.
+  DP: context status (precision and rounding control in bits 15:12), the
+  operand stack pointer (byte offset, kept 16-bit aligned; the stack grows
+  upward), the current instruction object DAI, the instruction pointer (bit
+  displacement), and the trace control data area. The SP, DAI and IP are
+  undefined while the context is active or faulted [p.9-46].
+- **Domain and instruction objects.** Domain AD 0 and AD 1 are the fault
+  and trace handlers, entered at bit 64. An instruction object DP is at
+  most 8,192 bytes; the first instruction is at bit 64. Its header holds the
+  context DP length − 1 (≥ 15), the context AP length − 1 (≥ 63), the even
+  initial operand stack pointer, and the local constants DAI. The GDP
+  fetches 32-bit units aligned on 16-bit boundaries, so software rounds the
+  object to a 16-bit boundary plus 32 bits [p.9-49].
+- **Port and carrier objects.** A port has carrier queue head and tail ADs
+  (AD 0–1) and a message queue access area from AD 2 (checked on the page
+  image). Its DP holds the port type (FIFO, priority, deadline within
+  priority, delay), free-list and queue head and tail byte offsets, the port
+  time, and 6-byte message queue entries from byte 16. A carrier has nine
+  AD slots (next carrier, current, second and save ports, second, blocked,
+  incoming and carried message ADs, PCO), its status, the blocked and
+  second-port queuing values, and, in process carriers only, the fault
+  restart and fault data areas.
+- **Storage and type objects.** SRO: PSO, OT header and SCO ADs, and the
+  allocation level (a null SCO means an unlimited claim). SCO: a 32-bit claim,
+  reduced indivisibly on allocation. PSO: block indices (≥ 1) and 16-byte
+  storage block specifiers from byte 16 (8-byte aligned addresses up to
+  2^24, plus Last and Dirty bits). TDO and DTO have no processor-interpreted
+  fields. A TCO has a defining TDO AD and one data word whose rights are
+  ORed in on AMPLIFY RIGHTS; it also gives the type-testing control and the
+  object type used by CREATE TYPED OBJECT and CREATE TYPED REFINEMENT.
+- Refinements are not supported for object table, instruction, port, SRO
+  and TCO objects. Typed refinements of domains are supported, but a
+  context's defining domain cannot be a refinement [pp.9-12, 9-48 to 9-67].
+
+## 5. Fault codes [ARM pp.12-9 to 12-16]
 
 A 16-bit fault code. TTTT (bits 8:5) gives the type:
 
@@ -145,10 +212,12 @@ TTTT values 3 and 8 to 15 are undefined. Types 1–7 are process-level faults.
   1111 object table cache. Other values are undefined [pp.12-14, 12-15].
 
 `python3 scripts/check_formats.py` checks the tables: fields within width,
-no overlapping fields and well-formed fault encodings. Current result: 9
-structures, 63 fields, 50 type-0 faults, 0 errors.
+no overlapping fields and well-formed fault encodings. It also checks that system-object slots and fields do not overlap and that DP
+fields are 16-bit aligned. Current result: 17 structures, 100 fields, 50
+type-0 faults, 113 system-object fields, 0 errors. An injected overlap is
+reported, which confirms that the check runs.
 
-## 5. Assumption and discrepancy ledger
+## 6. Assumption and discrepancy ledger
 
 - **B1 — Shared type-0 encodings.** Up to six type-0 faults share one LL
   EEEE value (for example 01 0101). The manual prints it this way, so the
@@ -169,3 +238,21 @@ structures, 63 fields, 50 type-0 faults, 0 errors.
   text is truncated in the scan [p.9-23]. It is assumed to use the same
   encoding as the storage descriptor (bits 71:69 processor type, 68:64
   system type).
+- **B6 — First Port Done polarity.** The process status text [p.9-42] says
+  0 = first-port operation completed and 1 = not completed. SEND [p.10-93]
+  and RECEIVE [p.10-94] say success is "indicated by the First Port Done bit
+  being 1". SEND PROCESS sets it to 1 before Send Common [p.10-100], and
+  SEND and RECEIVE clear it first. This is consistent with 1 = done, so the
+  operator descriptions are adopted. **Open** until checked against real
+  code.
+- **B7 — Area sizes.** The Allocation Fault Area is called 8 bytes but
+  labelled bytes 8–14 (7 bytes) [p.9-39]. The carrier Process Fault Data
+  Area is called 48 bytes but labelled bytes 24–70 (47 bytes) [p.9-58].
+  The byte ranges are recorded as printed. The true sizes must come from the
+  fault area formats in chapter 12.
+- **B8 — OCR page label.** The scan's text layer labels p.9-35 as "9-15".
+  The table uses 9-35.
+- **B9 — Message queue AD mapping.** Each message queue entry has a
+  corresponding AD from AD 2 [p.9-51], but the formula from an entry's byte
+  offset to its AD index is not stated on these pages. It must come from the
+  SEND and RECEIVE "Common" sub-operators in chapter 10.

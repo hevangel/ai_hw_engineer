@@ -1,0 +1,116 @@
+# iAPX 432 GDP Release 3.2 processor-interpreted system object fields. Source: Intel 171860-004 pp.9-27 to 9-68.
+# part AP: first/last are AD indices (4 bytes each, counted down from the fence). part DP: first/last are byte displacements from the fence. last "-" = variable-length area to the end of the part.
+object	part	first	last	field	page	note
+processor	AP	0	0	Current Process Carrier	9-28	
+processor	AP	1	1	Local PCO	9-28	
+processor	AP	2	2	Global PCO	9-28	
+processor	AP	3	3	Object Table Directory	9-28	
+processor	AP	4	4	Current Processor Carrier	9-28	
+processor	AP	5	5	Current Dispatching Port	9-28	
+processor	AP	6	6	Delay Carrier	9-28	
+processor	AP	7	7	Delay Port	9-28	
+processor	AP	8	9	Processor Fault Access Area	9-28	2 ADs
+processor	AP	10	10	Generic TOO	9-28	
+processor	AP	11	11	Global Constants	9-28	
+processor	AP	12	12	Normal Carrier	9-29	
+processor	AP	13	13	Normal Port	9-29	
+processor	AP	14	14	Alarm Carrier	9-29	
+processor	AP	15	15	Alarm Port	9-29	
+processor	AP	16	16	Reconfiguration Carrier	9-29	
+processor	AP	17	17	Reconfiguration Port	9-29	
+processor	AP	18	18	Diagnostic Carrier	9-29	
+processor	AP	19	19	Diagnostic Port	9-29	
+processor	DP	0	1	Object Lock	9-30	
+processor	DP	2	3	Processor Status	9-30	
+processor	DP	16	63	Processor Fault Data Area	9-32	
+pco	DP	0	1	Object Lock	9-33	
+pco	DP	2	3	IPC Message Code	9-33	codes on 9-34
+pco	DP	4	5	Response Count	9-34	
+pco	DP	6	7	Processor Count	9-34	
+pco	DP	8	9	Processor ID	9-34	
+process	AP	0	0	Process PSO	9-35	
+process	AP	1	1	Process Object Table Header	9-35	
+process	AP	2	2	Null AD	9-35	
+process	AP	3	3	Current Context	9-36	
+process	AP	4	4	Process Globals	9-36	
+process	AP	5	5	Process Carrier	9-36	
+process	AP	6	6	Dispatching Port	9-36	
+process	AP	7	7	Scheduling Port	9-36	
+process	AP	8	10	Process Fault Access Area	9-36	3 ADs
+process	AP	11	11	Faulted Context	9-36	
+process	AP	12	12	Fault Port	9-36	
+process	DP	0	47	Process Control Area	9-37	area: contains the process control area fields below
+process	DP	48	95	Context Fault Data Area	9-37	
+process	DP	0	1	Object Lock	9-39	
+process	DP	2	3	Current Allocation Level	9-39	
+process	DP	4	5	Current Context List DP Length	9-39	
+process	DP	6	7	Current Context List AP Length	9-39	
+process	DP	8	14	Allocation Fault Area	9-39	text calls it an 8-byte area; see ledger B7
+process	DP	16	17	Period Count	9-39	
+process	DP	18	19	Service Period	9-39	
+process	DP	20	21	Process Status	9-40	
+process	DP	22	25	Process Clock	9-42	
+process	DP	26	27	Entered ENV 1 Level	9-42	
+process	DP	28	29	Entered ENV 2 Level	9-42	
+process	DP	30	31	Entered ENV 3 Level	9-42	
+process	DP	32	33	Process ID	9-42	
+context	AP	0	0	Current Context	9-44	
+context	AP	1	1	Global Constants	9-44	
+context	AP	2	2	Context Message	9-44	
+context	AP	3	3	Defining Domain	9-44	
+context	AP	4	4	Local Constants	9-44	
+context	AP	5	5	Environment 1	9-44	
+context	AP	6	6	Environment 2	9-44	
+context	AP	7	7	Environment 3	9-44	
+context	AP	8	8	Calling Context	9-44	
+context	AP	9	9	Context Link	9-44	
+context	AP	10	10	Top of Descriptor Stack	9-44	
+context	AP	11	11	Top of Storage Stack	9-44	
+context	AP	12	12	Static Link	9-44	
+context	AP	13	13	Interprocess Message	9-44	
+context	DP	0	1	Context Status	9-46	
+context	DP	2	3	Operand Stack Pointer	9-46	
+context	DP	4	5	Current Instruction Object DAI	9-46	
+context	DP	6	7	Instruction Pointer	9-47	
+context	DP	8	13	Trace Control Data Area	9-47	
+domain	AP	0	0	Fault Instruction Object	9-48	
+domain	AP	1	1	Trace Instruction Object	9-48	
+instruction	DP	0	1	Context Data Part Length	9-49	
+instruction	DP	2	3	Context Access Part Length	9-49	
+instruction	DP	4	5	Initial Operand Stack Pointer	9-49	
+instruction	DP	6	7	Local Constants DAI	9-50	
+port	AP	0	0	Head of Carrier Queue	9-51	
+port	AP	1	1	Tail of Carrier Queue	9-51	
+port	AP	2	-	Message Queue Access Area	9-51	one AD per message queue entry; starts at AD 2 (page image); entry-to-AD index mapping open (ledger B9)
+port	DP	0	1	Object Lock	9-52	
+port	DP	2	3	Port Status	9-52	
+port	DP	4	5	Head of Free Entry List	9-52	
+port	DP	6	7	Head of Message Queue	9-52	
+port	DP	8	9	Tail of Message Queue	9-52	
+port	DP	10	11	Port Time	9-53	
+port	DP	16	-	Message Queue Entry Area	9-53	array of 6-byte entries: next entry (0-1), queuing value (2-5)
+carrier	AP	0	0	Next Carrier	9-57	
+carrier	AP	1	1	Current Port	9-57	
+carrier	AP	2	2	Second Port	9-57	
+carrier	AP	3	3	Save Port	9-57	
+carrier	AP	4	4	Second Message	9-57	
+carrier	AP	5	5	Blocked Message	9-57	
+carrier	AP	6	6	Incoming Message	9-57	
+carrier	AP	7	7	Carried Object	9-57	
+carrier	AP	8	8	PCO	9-57	
+carrier	DP	0	1	Object Lock	9-57	
+carrier	DP	2	3	Carrier Status	9-57	
+carrier	DP	4	7	Blocked Queuing Value	9-58	
+carrier	DP	8	11	Second Port Queuing Value	9-58	
+carrier	DP	16	23	Process Fault Restart Area	9-58	process carriers only
+carrier	DP	24	70	Process Fault Data Area	9-58	text calls it a 48-byte area; see ledger B7
+sro	AP	0	0	Physical Storage Object	9-59	
+sro	AP	1	1	Object Table Header	9-59	
+sro	AP	2	2	Storage Claim Object	9-59	
+sro	DP	2	3	Allocation Level	9-59	
+sco	DP	0	3	Storage Claim	9-61	
+pso	DP	0	1	Object Lock	9-62	
+pso	DP	2	3	Beginning Block Index	9-62	
+pso	DP	4	5	Current Block Index	9-62	
+pso	DP	16	-	Storage Specification Area	9-63	array of 16-byte storage block specifiers
+tco	AP	0	0	Defining TDO	9-67	

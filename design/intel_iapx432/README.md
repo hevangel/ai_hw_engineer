@@ -43,6 +43,6 @@ Target architectural behavior first, not original microcode or exact cycles. Nat
 
 Progress: the Release 3.2 instruction encoding (46 class codes, format field, reference-field formats, 245 operator rows) is transcribed and mechanically checked in the [43201 specification](intel_43201/spec/spec.md). The manual contradicts itself on eight opcodes. Three are resolved by internal collisions; five process-communication opcodes remain open until checked against real object code (ledger A1).
 
-The [43202 specification](intel_43202/spec/spec.md) now covers the object representation, the AD, EDV, object lock and object-table-entry layouts, object types and type rights, and the fault code formats with the type 0 list. It records three fault-table contradictions (ledger B1 to B3).
+The [43202 specification](intel_43202/spec/spec.md) now covers the object representation, the AD, EDV, object lock and object-table-entry layouts, all 16 system objects (113 AP slots and DP fields), object types and type rights, and the fault code formats with the type 0 list. Its ledger (B1 to B9) records the manual's contradictions and open mappings.
 
-Open next steps: the remaining system objects (pp.9-27 to 9-67), operator semantics (chapter 10), floating point (chapter 8) and the fault data areas (chapter 12); an independent oracle (emulator or real Release 3.2 code images); member specs for 43203 to 43205.
+Open next steps: operator semantics (chapter 10), floating point (chapter 8) and the fault data areas (chapter 12); an independent oracle (emulator or real Release 3.2 code images); member specs for 43203 to 43205.

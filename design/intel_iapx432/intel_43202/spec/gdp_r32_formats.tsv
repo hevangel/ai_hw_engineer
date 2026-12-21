@@ -64,3 +64,40 @@ interconnect_descriptor	128	level	95	80	9-26
 fault_code	16	type0_eeee	3	0	12-10	type 0 (TTTT=0000) only
 fault_code	16	tttt	8	5	12-9	fault type
 fault_code	16	type0_ll	10	9	12-10	type 0 only: fault level
+processor_status	16	processor_state	3	0	9-31	0 init, 1 idle, 2 selection, 3 binding, 4 execution, 5 suspension, 6-15 reserved
+processor_status	16	dispatching_mode	5	4	9-31	00 normal, 01 alarm, 10 reconfiguration, 11 diagnostic
+processor_status	16	stopped_by_ipc	6	6	9-31
+processor_status	16	global_ipc_accept	7	7	9-31
+processor_status	16	processor_id	15	8	9-31	read from interconnect address 0 at the first local IPC after INIT
+process_status	16	unbound	0	0	9-40
+process_status	16	process_faulted	1	1	9-40
+process_status	16	context_faulted	2	2	9-40
+process_status	16	fault_vector_mode	3	3	9-40	1 = process-level faults handled at process level
+process_status	16	trace_mode	5	4	9-41	00 none, 01 fault, 10 flow, 11 full
+process_status	16	trace_enable	6	6	9-41	copied from the instruction object AD trace right
+process_status	16	waiting_for_message	7	7	9-41
+process_status	16	process_blocked	8	8	9-41
+process_status	16	inexact_control	13	13	9-41	1 = fault on inexact result
+process_status	16	null_surrogate_destination	14	14	9-41
+process_status	16	first_port_done	15	15	9-42	polarity conflict, ledger B6
+context_status	16	precision_control	13	12	9-46	00 temporary real, 01 real, 10 short real, 11 reserved
+context_status	16	rounding_control	15	14	9-46	00 nearest, 01 up, 10 down, 11 toward zero
+port_status	16	port_type	1	0	9-52	00 FIFO, 01 priority, 10 deadline within priority, 11 delay
+message_queuing_value	32	deadline	15	0	9-54	two's complement, relative to the previous entry
+message_queuing_value	32	priority	31	16	9-54	low value = low priority
+carrier_status	16	carrier_type	1	0	9-57	00 processor, 01 process, 10 surrogate, 11 reserved
+carrier_status	16	message_received	2	2	9-57
+carrier_status	16	unblocked	3	3	9-57
+carrier_status	16	processor_type	15	13	9-57	processor carriers only; GDP or IP
+storage_block_specifier	128	beginning_address	31	0	9-63	multiple of 8, <= 2^24
+storage_block_specifier	128	ending_address	63	32	9-63	one past the last byte; multiple of 8, <= 2^24
+storage_block_specifier	128	last_block	64	64	9-64
+storage_block_specifier	128	dirty	65	65	9-64	1 = zero memory on allocation
+tco_data	32	dynamic_system	0	0	9-68	1 = user dynamic type
+tco_data	32	type_rights	3	1	9-68	ORed into the AD on amplification
+tco_data	32	type_testing_control	4	4	9-68	0 = any AD; 1 = only ADs whose object type matches
+tco_data	32	object_type	15	8	9-68
+tco_data	32	delete_rights	16	16	9-68
+tco_data	32	unchecked_copy_rights	17	17	9-68
+tco_data	32	read_rights	18	18	9-68
+tco_data	32	write_rights	19	19	9-68
