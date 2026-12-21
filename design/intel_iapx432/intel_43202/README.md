@@ -9,6 +9,6 @@ Primary sources: 171860-004 (Release 3.2 architecture), 171873-001 data sheet. S
 Documents:
 
 - [Specification](spec/spec.md): Release 3.2 object representation, descriptor layouts, all 16 system objects, object types and type rights, object locks, fault codes, and an assumption and discrepancy ledger. In progress.
-- [Descriptor and status-word bit layouts](spec/gdp_r32_formats.tsv), [system object fields](spec/gdp_r32_system_objects.tsv), the [type 0 fault list](spec/gdp_r32_faults.tsv), the [fault area layouts](spec/gdp_r32_fault_areas.tsv), the [data operator fault table](spec/gdp_r32_data_faults.tsv) and the [signed-zero table](spec/gdp_r32_signed_zeros.tsv).
-- Table checks: `python3 scripts/check_formats.py` and `python3 scripts/check_fp.py`, which compares the floating-point rules with IEEE 754 results from the host (both currently 0 errors).
+- [Descriptor and status-word bit layouts](spec/gdp_r32_formats.tsv), [system object fields](spec/gdp_r32_system_objects.tsv), the [type 0 fault list](spec/gdp_r32_faults.tsv), the [fault area layouts](spec/gdp_r32_fault_areas.tsv), the [fault groups and object operator fault lists](spec/gdp_r32_object_faults.tsv), the [data operator fault table](spec/gdp_r32_data_faults.tsv) and the [signed-zero table](spec/gdp_r32_signed_zeros.tsv).
+- Table checks: `python3 scripts/check_formats.py`, `python3 scripts/check_object_faults.py`, which cross-checks the per-operator fault lists, and `python3 scripts/check_fp.py`, which compares the floating-point rules with IEEE 754 results from the host (all currently 0 errors).
 - The shared GDP operator set and encodings are in the [43201 specification](../intel_43201/spec/spec.md).

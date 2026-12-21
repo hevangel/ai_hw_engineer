@@ -6,7 +6,8 @@ GDP execution unit implements. The instruction encoding shared with the 43201
 is in the [43201 specification](../../intel_43201/spec/spec.md). The
 data-operator results and faults are in section 6. Floating-point
 formats, operand validity and signed zeros are in section 6.2.
-Fault levels and fault areas are in section 5.1. Object-operator
+Fault levels, fault areas and per-operator fault lists are in sections
+5.1 and 5.2. Object-operator
 algorithms beyond the port sub-operators are not yet transcribed.
 
 ## 1. Sources and revision
@@ -298,6 +299,42 @@ Each area's span must also equal the system-object slot recorded from
 chapter 9. With the printed chapter 9 label 24–70 restored, the size
 check reports the mismatch.
 
+### 5.2 Fault groups and object operator faults [ARM pp.12-16, 12-29 to 12-34]
+
+[`gdp_r32_object_faults.tsv`](gdp_r32_object_faults.tsv) holds 205 rows,
+each image-checked. They cover:
+
+- the general fault groups, which can occur anywhere (memory reference,
+  instruction fetch, data-part and object-table cache qualification,
+  access environment altered);
+- the sub-operator groups (store AD, object qualification, descriptor and
+  segment allocation, port operation, context and process qualification);
+- the non-instruction interfaces (initialization, IPC, idle, process
+  binding and selection);
+- the fault list of every object operator, keyed by 43201 mnemonic.
+
+A `<Group>` item includes that group. A parenthesised object, as in
+`<Object Qualification Faults (Port)>`, gives the object the type-2 test
+expects. Encodings are LL EEEE for type 0 and Z KKKKK for type 2.
+
+`scripts/check_object_faults.py` checks these pages against four other
+transcriptions:
+
+- **Opcode table:** all 53 object operators have a fault list, and no
+  unknown operator has one.
+- **Type 0 list:** every type 0 item names a fault in the list with the
+  same encoding.
+- **Object type table:** every object-type test (Z = 1) uses the system type
+  of the object it names.
+- **Object table entry kinds:** every entry-kind test (Z = 0) decodes to a
+  defined entry kind. For example, the interconnect test `0 01100` decodes
+  to "interconnect descriptor, OD valid".
+
+The script also checks that every group reference resolves. The manual's
+own discrepancies (B3, B15 to B18) are reported as KNOWN; anything else
+fails. Result: 0 errors. A changed type 0 code, a changed type-test code
+and a deleted operator list are each reported (3 FAIL lines).
+
 ## 6. Data operator semantics [ARM ch.8, ch.10, pp.12-17 to 12-28]
 
 [`gdp_r32_data_faults.tsv`](gdp_r32_data_faults.tsv) is the chapter 12
@@ -586,3 +623,24 @@ rounding [p.8-25].
   First item holds the post-operation result. Both readings are recorded.
   Which item receives the single source of an order-2 operator is **open**
   until checked against real fault-handler code.
+- **B15 — Block Move "Offset Overflow".** BLOCK MOVE lists "Offset
+  Overflow" with type 0 code 00 0001 [p.12-34]. No fault of that name is in
+  the type 0 list. 00 0001 is the context-level Overflow Fault, which is
+  adopted. The name tells the handler that the cause was a block move.
+- **B16 — PCO qualification code.** SEND TO PROCESSOR lists `<Object
+  Qualification Faults (PCO)>` with type test 1 01010, which is the PSO
+  system type [p.12-34]. The IPC fault group gives 1 10000 for the same
+  test [p.12-30], and the PCO system type is 10000 [p.9-11]. 1 10000 is
+  adopted.
+- **B17 — Return object table test.** RETURN lists `<Object Qualification
+  Faults (Object Table)>` as an entry-kind test, 0 00100 (header entry)
+  [p.12-33]. Every other named qualification is an object-type test, and
+  that test would be 1 00001. Header-entry checking of an object table is
+  plausible, because entry 0 of every table is a header [p.9-13]. Both
+  readings are recorded. **Open.**
+- **B18 — Undefined groups.** Idle and Process Selection reference
+  `<Delay Port Service Faults>`, and Process Binding references `<Process
+  Qualification Faults>` [p.12-30]. Neither group is defined in chapter 12.
+  The second is taken to be "Process Binding and Qualification Faults"
+  [p.12-29]. The delay port faults are assumed to be `<Port Operation
+  Faults>` on the delay port. **Open.**
