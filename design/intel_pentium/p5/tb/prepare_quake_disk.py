@@ -42,7 +42,11 @@ CONFIG = b"FILES=30\r\nBUFFERS=40\r\n"
 # mouse and all network drivers (TECHINFO.TXT). +map start loads the start map
 # directly instead of the demo loop.
 COMMAND_LINE = b"QUAKE -mem 8 -nosound -nocdaudio -nojoy -nomouse -nolan -stdvid +map start"
-AUTOEXEC = b"@ECHO OFF\r\nECHO QUAKE BOOT START\r\n" + COMMAND_LINE + b"\r\n"
+# PATH must be nonempty. COMMAND.COM 3.30 starts the environment with an
+# empty "PATH=". The go32stub v2.00T environment scan (stub offset 00A6h..00C4h)
+# then takes the NUL after "PATH=" as the end of the block and reads its own
+# program name from "MSPEC=C:\COMMAND.COM", so it cannot open QUAKE.EXE.
+AUTOEXEC = (b"@ECHO OFF\r\nPATH C:\\\r\nECHO QUAKE BOOT START\r\n" + COMMAND_LINE + b"\r\n")
 ATTR_DIRECTORY = 0x10
 # 1 October 1996, 00:00, the release date of Quake 1.06.
 DOS_DATE = ((1996 - 1980) << 9) | (10 << 5) | 1
