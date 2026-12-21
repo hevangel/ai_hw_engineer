@@ -111,3 +111,8 @@ temporary_real	80	fraction	62	0	8-15
 temporary_real	80	explicit_msb	63	63	8-15	explicit leading significand bit
 temporary_real	80	exponent	78	64	8-15	bias 16383 (Table 8-2; text says 32767, ledger C2); 0 and 32767 reserved
 temporary_real	80	sign	79	79	8-15
+fault_status	16	result_destination	0	0	12-6	0 operand stack, 1 memory
+fault_status	16	inexact_result	1	1	12-7
+fault_status	16	pre_instruction_stack_full	2	2	12-7	16-bit top-of-stack register occupied
+fault_status	16	post_instruction_stack_full	3	3	12-7
+fault_status	16	execution_phase	15	12	12-7	0 = re-executable without repair

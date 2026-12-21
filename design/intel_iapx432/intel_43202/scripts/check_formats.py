@@ -9,7 +9,9 @@ system-object AP slots and DP fields do not overlap and DP fields start on
 even bytes (every documented DP field is 16-bit aligned). It also checks the
 data operator fault table: every data operator in the 43201 opcode table has
 an entry, mnemonics exist there, fault/note combinations are legal and each
-operator's R/P marks are consistent. Exit status is nonzero on failure.
+operator's R/P marks are consistent. Fault areas (ch.12) must tile their
+span without gaps or overlaps and match the size and position of the
+corresponding system-object slot (ch.9). Exit status is nonzero on failure.
 """
 import csv, itertools, pathlib, sys
 
@@ -85,11 +87,46 @@ def main():
             errors.append(f"data fault {m}: Inexact without rounding")
     for m in sorted(data_ops - set(rp)):
         errors.append(f"data operator {m}: no data fault entry")
+    areas = {}
+    for a in load("gdp_r32_fault_areas.tsv"):
+        areas.setdefault(a["area"], []).append((int(a["first"]),
+                                                int(a["last"]), a["field"]))
+    for name, fl in areas.items():
+        fl.sort()
+        for (f0, l0, n0), (f1, l1, n1) in zip(fl, fl[1:]):
+            if f1 != l0 + 1:
+                errors.append(f"{name}: {n0} ends {l0}, {n1} starts {f1}")
+    span = {n: (fl[0][0], fl[-1][1]) for n, fl in areas.items()}
+    if span["fault_data_area"] != (0, 47):
+        errors.append("fault_data_area is not 48 bytes")
+    slot = {(o["object"], o["part"], o["field"]):
+            (int(o["first"]), None if o["last"] == "-" else int(o["last"]))
+            for o in objs}
+    homes = [("processor_fault_access_area", "processor", "AP",
+              "Processor Fault Access Area", 0),
+             ("process_fault_access_area", "process", "AP",
+              "Process Fault Access Area", 0),
+             ("allocation_fault_area", "process", "DP",
+              "Allocation Fault Area", 0),
+             ("process_fault_restart_area", "carrier", "DP",
+              "Process Fault Restart Area", 0),
+             ("fault_data_area", "processor", "DP",
+              "Processor Fault Data Area", 16),
+             ("fault_data_area", "process", "DP",
+              "Context Fault Data Area", 48),
+             ("fault_data_area", "carrier", "DP",
+              "Process Fault Data Area", 24)]
+    for area, obj, part, field, base in homes:
+        want = tuple(v + base for v in span[area])
+        got = slot.get((obj, part, field))
+        if got != want:
+            errors.append(f"{obj} {field}: slot {got}, fault area {want}")
     for e in errors:
         print("FAIL:", e)
     print(f"{len(by)} structures, {len(rows)} fields, {len(faults)} type-0 "
           f"faults, {len(objs)} system-object fields, {len(dfaults)} data "
-          f"fault rows for {len(rp)} operators, {len(errors)} errors")
+          f"fault rows for {len(rp)} operators, {len(areas)} fault areas, "
+          f"{len(errors)} errors")
     return 1 if errors else 0
 
 

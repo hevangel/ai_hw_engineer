@@ -6,8 +6,8 @@ GDP execution unit implements. The instruction encoding shared with the 43201
 is in the [43201 specification](../../intel_43201/spec/spec.md). The
 data-operator results and faults are in section 6. Floating-point
 formats, operand validity and signed zeros are in section 6.2.
-Object-operator algorithms beyond the port sub-operators and the fault data
-areas (pp.12-1 to 12-8) are not yet transcribed.
+Fault levels and fault areas are in section 5.1. Object-operator
+algorithms beyond the port sub-operators are not yet transcribed.
 
 ## 1. Sources and revision
 
@@ -216,9 +216,87 @@ TTTT values 3 and 8 to 15 are undefined. Types 1–7 are process-level faults.
 `python3 scripts/check_formats.py` checks the tables: fields within width,
 no overlapping fields and well-formed fault encodings. It also checks that system-object slots and fields do not overlap and that DP
 fields are 16-bit aligned. Section 6 describes the data-operator checks.
-Current result: 20 structures, 110 fields, 50 type-0 faults, 113
-system-object fields, 276 data-fault rows for 192 operators, 0 errors. An injected overlap is
+Current result: 21 structures, 115 fields, 50 type-0 faults, 113
+system-object fields, 276 data-fault rows for 192 operators, 5 fault
+areas, 0 errors. An injected overlap is
 reported, which confirms that the check runs.
+
+### 5.1 Fault levels and fault areas [ARM pp.12-1 to 12-9]
+
+There are three fault levels [p.12-1]:
+
+- **Context level.** The Context Fault Data Area of the process object is
+  filled in and Context Faulted is set in the process status. Then, in
+  effect, an intersegment branch is taken to offset 64 of the fault
+  instruction object, which is AD 0 of the defining domain.
+- **Process level.** The processor is preempted. The Process Fault Data
+  Area in the process carrier is filled in and Process Faulted is set. The
+  carrier's Second Port AD is copied to its Save Port AD. The carrier is
+  sent to the process's Fault Port, and the processor then dispatches
+  normally at its current dispatching port.
+- **Processor level.** The Processor Fault Access and Data Areas of the
+  processor object are filled in. A process that is not process-faulted is
+  preempted and forwarded to its carrier's second port. If the current
+  process is already process-faulted, the processor carrier's Message
+  Received bit is set and its incoming message references that process.
+  The processor then switches to Diagnostic mode and dispatches at the
+  Diagnostic Dispatching Port.
+
+[`gdp_r32_fault_areas.tsv`](gdp_r32_fault_areas.tsv) gives the fault area
+layouts; the page images were checked. The 48-byte Fault Data Area is
+common to all three levels:
+
+| Bytes | Field |
+| --- | --- |
+| 0–1 | Faulted instruction object DAI |
+| 2–3 | Post-instruction IP (undefined if the fault came during decode) |
+| 4–5 | Pre-instruction IP |
+| 6–7 | Post-instruction SP |
+| 8–9 | Pre-instruction SP |
+| 10–11 | Fault status |
+| 12–13 | Process status |
+| 14–15 | Processor status |
+| 16–17 | Faulted operator ID (0 if the fault came during decode) |
+| 18–19 | Fault code |
+| 20–21 | Fault access selector |
+| 22–23 | Fault displacement |
+| 24–27 | Reserved |
+| 28–37 | Second fault data item |
+| 38–47 | First fault data item |
+
+The fault data items are 10 bytes, so they hold a temporary real. If the
+GDP's 16-bit top-of-stack register was occupied, the corresponding "stack
+full" bit of the fault status is set and the saved SP must be incremented
+by 2. The fault status (`fault_status` in `gdp_r32_formats.tsv`) has these
+fields:
+
+- Result Destination (bit 0): 0 = stack, 1 = memory.
+- Inexact Result (bit 1).
+- Pre- and Post-instruction Stack Full (bits 2 and 3).
+- Execution Phase (bits 15:12). 0 means the instruction can be re-executed
+  without repair.
+
+The other areas are:
+
+- Processor Fault Access Area: processor AP 8 (carrier) and 9 (port).
+- Process Fault Access Area: process AP 8 (current carrier, or the new AD
+  after an allocation fault), 9 (port) and 10 (surrogate carrier).
+- Allocation Fault Area: process DP 8 to 15. It holds the SRO AD image
+  (0 = the process allocation stack), the destination access selector and
+  the destination displacement.
+- Process Fault Restart Area: carrier DP 16 to 23. It holds the restart
+  status, SP, instruction object DAI and IP. If the Restart Boolean
+  (bit 0) is set when the process is bound, the three context fields are
+  copied into the current context. The whole status word is copied into
+  the process status, so the Restart Boolean lands in Unbound. The GDP
+  then clears the Restart Boolean.
+
+The fault data area sits at processor DP 16, at process DP 48 (context
+level) and at carrier DP 24 (process level). `check_formats.py` checks two
+things. Each area's fields must tile its span with no gaps or overlaps.
+Each area's span must also equal the system-object slot recorded from
+chapter 9. With the printed chapter 9 label 24–70 restored, the size
+check reports the mismatch.
 
 ## 6. Data operator semantics [ARM ch.8, ch.10, pp.12-17 to 12-28]
 
@@ -400,8 +478,9 @@ reported.
 
 **Fault timing** [pp.8-22 to 8-25]. Domain Error is a pre-operation fault.
 The operand stack pointer is restored to its value at instruction start,
-and no result is stored. The First and Second Fault Data Items receive
-source operands 1 and 2, right-justified, with undefined upper bytes. This
+and no result is stored. The fault data items receive the
+source operands, right-justified, with undefined upper bytes (item order:
+ledger B14). This
 settles former ledger D1. Overflow, underflow and inexact are
 post-operation faults: the instruction runs up to, but not including, the
 store; the stack pointer is not restored; and the First Fault Data Item
@@ -420,8 +499,12 @@ rounding [p.8-25].
 - **B1 — Shared type-0 encodings.** Up to six type-0 faults share one LL
   EEEE value (for example 01 0101). The manual prints it this way, so the
   fault code alone does not identify the fault. Whether other fault-area
-  fields tell them apart is **open** and must come from the fault area
-  formats (pp.12-1 to 12-8).
+  fields tell them apart is now partly answered. The fault data area adds
+  the Faulted Operator ID, Execution Phase, fault access selector and
+  displacement (section 5.1). Shared codes that arise in different
+  operators are therefore distinguishable. The manual names no field that
+  separates two shared codes raised by the same operator. **Open** for that
+  case.
 - **B2 — Domain Access Index Overflow appears twice** in the type-0 list:
   01 0010 and 01 1010 [p.12-11]. Unresolved; both values are recorded.
 - **B3 — Bus Error encoding.** The type-0 list gives Bus Error as 11 0000
@@ -445,11 +528,12 @@ rounding [p.8-25].
   three operator-level statements for 1 = done against one status-table
   sentence, so the operator descriptions are adopted. **Open** until
   checked against real code.
-- **B7 — Area sizes.** The Allocation Fault Area is called 8 bytes but
-  labelled bytes 8–14 (7 bytes) [p.9-39]. The carrier Process Fault Data
-  Area is called 48 bytes but labelled bytes 24–70 (47 bytes) [p.9-58].
-  The byte ranges are recorded as printed. The true sizes must come from the
-  fault area formats in chapter 12.
+- **B7 — Area sizes. Resolved.** Chapter 9 labels the Allocation Fault
+  Area as bytes 8–14 [p.9-39] and the carrier Process Fault Data Area as
+  bytes 24–70 [p.9-58]. Pages 12-4 and 12-5 show both labels name the
+  start byte of the last 2-byte field. The areas are 8 bytes (8–15) and
+  48 bytes (24–71), matching the text. The system-object table uses the
+  full ranges.
 - **B8 — OCR page label.** The scan's text layer labels p.9-35 as "9-15".
   The table uses 9-35.
 - **B9 — Message queue AD mapping.** Each message queue entry has a
@@ -491,3 +575,14 @@ rounding [p.8-25].
   Fault Data Item holds "the exceptional result". Page 8-25 specifies the
   temporary-real result before any rounding. The p.8-25 reading is
   adopted.
+- **B13 — Surrogate carrier AD.** The Process Fault Access Area figure
+  puts Current Surrogate Carrier at AD 10. Its description says AD 11
+  [p.12-3]. Process AD 11 is the Faulted Context [p.9-36], so AD 10 is
+  adopted and the text is taken as a typo.
+- **B14 — Fault data item order.** For a pre-operation fault, p.12-8 says
+  the Second Fault Data Item holds source operand 1 and the First holds
+  source operand 2. Page 8-23 says the First holds source operand 1 and
+  the Second holds operand 2 "when appropriate". The pages agree that the
+  First item holds the post-operation result. Both readings are recorded.
+  Which item receives the single source of an order-2 operator is **open**
+  until checked against real fault-handler code.
