@@ -6,4 +6,9 @@ Member of the [Intel iAPX 432 family](../README.md). Issue: [#481](https://githu
 
 Primary sources: 171860-004 (Release 3.2 architecture), 171873-001 data sheet. See the family [source audit](../README.md#sources) for the release decision.
 
-Documents: [specification](spec/spec.md) (template, not yet filled). The shared GDP operator set and encodings are in the [43201 specification](../intel_43201/spec/spec.md).
+Documents:
+
+- [Specification](spec/spec.md): Release 3.2 object representation, descriptor layouts, object types and type rights, object locks, fault codes, and an assumption and discrepancy ledger. In progress.
+- [Descriptor bit layouts](spec/gdp_r32_formats.tsv) and the [type 0 fault list](spec/gdp_r32_faults.tsv).
+- Table check: `python3 scripts/check_formats.py` (currently 0 errors).
+- The shared GDP operator set and encodings are in the [43201 specification](../intel_43201/spec/spec.md).

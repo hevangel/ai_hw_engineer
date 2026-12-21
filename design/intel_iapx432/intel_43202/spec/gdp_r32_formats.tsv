@@ -1,0 +1,66 @@
+# iAPX 432 GDP Release 3.2 descriptor bit layouts. Source: Intel 171860-004 ch.9 (pages in column page).
+# Bit numbers are as printed; bit 0 is the least-significant bit at the lowest address. Unlisted bits are reserved/preserved.
+structure	width	field	msb	lsb	page	note
+access_descriptor	32	access_valid	0	0	9-6	0 = null AD; bits 1-31 then hold an embedded data value
+access_descriptor	32	type_rights	3	1	9-6	interpreted per object type (table on 9-11)
+access_descriptor	32	segment_index	15	4	9-6	index into the selected object table
+access_descriptor	32	delete_rights	16	16	9-7	set to 1 in every copy
+access_descriptor	32	unchecked_copy_rights	17	17	9-7	1 bypasses the level check
+access_descriptor	32	read_rights	18	18	9-7
+access_descriptor	32	write_rights	19	19	9-7
+access_descriptor	32	directory_index	31	20	9-7	index into the object table directory
+embedded_data_value	32	access_valid	0	0	9-8	always 0
+embedded_data_value	32	value	31	1	9-8	31-bit value
+object_lock	16	lock_status	1	0	9-9	00 none, 01 hardware, 10 long-term software, 11 short-term software
+object_lock	16	locker_id	15	2	9-9	hardware: bits 15-8 processor ID, bits 7-2 zero; software: process ID; must be nonzero
+header_entry	128	entry_type	1	0	9-15	00
+header_entry	128	entry_header	2	2	9-15	1
+header_entry	128	entry_subtype	4	3	9-15	00
+header_entry	128	stack_ot_header	5	5	9-16	0 heap (linked free list), 1 stack
+header_entry	128	free_index	31	20	9-16
+header_entry	128	end_index	47	36	9-16	stack tables only
+header_entry	128	copied	72	72	9-16
+header_entry	128	level	95	80	9-16
+free_entry	128	entry_type	1	0	9-17	00
+free_entry	128	entry_header	2	2	9-17	0
+free_entry	128	entry_subtype	4	3	9-17	00
+free_entry	128	free_index	31	20	9-17	next free entry; 0 ends the list (heap tables only)
+storage_descriptor	128	entry_type	1	0	9-18	11
+storage_descriptor	128	od_valid	2	2	9-19
+storage_descriptor	128	dp_valid	3	3	9-19
+storage_descriptor	128	allocated	4	4	9-19
+storage_descriptor	128	windowed	5	5	9-19	IP use; not interpreted by the GDP
+storage_descriptor	128	altered	6	6	9-19
+storage_descriptor	128	accessed	7	7	9-19
+storage_descriptor	128	base_address	31	8	9-19	24-bit physical byte address of the fence
+storage_descriptor	128	dp_length	47	32	9-19	DP length in bytes minus 1
+storage_descriptor	128	ap_length	63	48	9-20	AP length in bytes minus 1; 0..2 = no access part
+storage_descriptor	128	system_type	68	64	9-20	encodings on 9-20
+storage_descriptor	128	processor_type	71	69	9-21	000 all, 001 GDP, 010 IP
+storage_descriptor	128	copied	72	72	9-21
+storage_descriptor	128	level	95	80	9-21
+storage_descriptor	128	tdo_ad_image	127	96	9-21	bit 112 (Delete Rights position) doubles as Completed
+refinement_descriptor	128	entry_type	1	0	9-22	10
+refinement_descriptor	128	od_valid	2	2	9-22
+refinement_descriptor	128	dp_valid	3	3	9-23
+refinement_descriptor	128	bypass_segment_index	15	4	9-23
+refinement_descriptor	128	bypass_directory_index	31	20	9-23
+refinement_descriptor	128	dp_length	47	32	9-23	minus 1
+refinement_descriptor	128	dp_offset	63	48	9-23	added to the underlying fence
+refinement_descriptor	128	system_type	68	64	9-23	object type, as in the storage descriptor
+refinement_descriptor	128	processor_type	71	69	9-23
+refinement_descriptor	128	copied	72	72	9-23
+refinement_descriptor	128	level	95	80	9-24
+refinement_descriptor	128	ap_offset	111	96	9-24	subtracted from the underlying fence
+refinement_descriptor	128	ap_length	127	112	9-24	minus 1
+interconnect_descriptor	128	entry_type	1	0	9-25	00
+interconnect_descriptor	128	od_valid	2	2	9-25
+interconnect_descriptor	128	entry_subtype	4	3	9-25	01
+interconnect_descriptor	128	windowed	5	5	9-26
+interconnect_descriptor	128	base_address	31	8	9-26	24-bit interconnect byte address; must be even
+interconnect_descriptor	128	length	47	32	9-26	minus 1
+interconnect_descriptor	128	copied	72	72	9-26
+interconnect_descriptor	128	level	95	80	9-26
+fault_code	16	type0_eeee	3	0	12-10	type 0 (TTTT=0000) only
+fault_code	16	tttt	8	5	12-9	fault type
+fault_code	16	type0_ll	10	9	12-10	type 0 only: fault level
