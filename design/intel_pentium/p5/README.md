@@ -29,6 +29,61 @@ PC DOS through COMMAND.COM and AUTOEXEC.BAT into DOOM.EXE startup.
 Data operations use
 a separate stalled memory interface. No 386 or 486 core is instantiated.
 
+## General core with 32-bit code
+
+![Doom E1M1 frame rendered by p5_core](report/assets/doom_e1m1_rtl.png)
+
+The frame above is Doom 1.9 shareware E1M1 at 150,000,000 instructions after
+reset. It was assembled from the VGA writes and DAC programming that
+`p5_core` performed in simulation, while the replay bench checked every one
+of those instructions against the Unicorn reference. The
+[animation](report/assets/doom_e1m1_rtl.gif) shows the last 40 of the
+126 captured page flips. Input, sound and real timing are not modeled, so
+the player stands still.
+
+[p5_core](src/p5_core.sv) is a general IA-32 integer core that runs real
+mode and ring-0 protected mode with 16 and 32-bit code, data and stack
+segments. It uses a [byte-serial decoder](src/p5_x86_decode.sv) for
+prefixes, ModR/M, SIB, displacements and immediates, and a shared
+[8/16/32-bit ALU](src/p5_x86_alu.sv). It keeps the `p5_scalar` ports and
+reuses the fetch unit. The [specification](spec/spec.md#general-core-p5_core)
+lists the supported instructions and the assumptions that follow the
+reference model. `p5_scalar` and its directed benches remain for the
+earlier checkpoints.
+
+[tb_replay](tb/tb_replay.sv) compares the core with any reference archive,
+one retirement at a time, without boot-specific checks. Port input values
+come from the archive and INS data from the matching reference write, so
+no device model is needed. It can also write VGA frames and print the
+text screen.
+
+```sh
+./scripts/run_core.sh                       # lint, build, randomized 32-bit fixtures
+python3 tb/oracle.py "$P5_BIOS" "$P5_VGA_ROM" "$P5_DISK" \
+  --record-reference --timer --budget 20000000 --output-dir work/reference/timer
+./scripts/run_core.sh work/reference/timer +progress=1000000 +text +frames=work/frame
+```
+
+`--timer` programs the oracle's deterministic IRQ0 from the guest's PIT
+divisor (8 instructions per PIT clock) and 8259A state and records the
+delivery rows in `disk.irq`. The bench delivers INTR at the same rows.
+[test_core32.py](tb/test_core32.py) builds a ROM that enters flat 32-bit
+protected mode and runs seeded random 32-bit and 16-bit-operand forms.
+Unicorn produces the expected archive through the same oracle.
+
+The oracle runs 32-bit code segments on a second Unicorn engine, because
+Unicorn's 16-bit mode truncates the resume address to 16 bits. It also
+reads registers through the C API. It reproduced the 8,000,000-row archive
+byte for byte and runs about three times faster than before. With 32-bit
+code, Capstone 5.0.7 identifies instructions whose flags are undefined:
+
+```sh
+python3 -m pip install unicorn==2.1.4 capstone==5.0.7
+```
+
+To build the disk used for the core results, see
+[Optional read-only DOS disk](#optional-read-only-dos-disk).
+
 ## Reproduce
 
 Use Yosys, Verilator, Make, a C++ compiler and Python 3 with Unicorn 2.1.4.

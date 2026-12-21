@@ -143,7 +143,7 @@ class ProtectedInterruptTests(unittest.TestCase):
             7, CURRENT_BASE + 0x272a, b"\xcd\x21",
             before_registers, _register_snapshot(cpu), transactions)
 
-        self.assertEqual(target_bases, [TARGET_BASE])
+        self.assertEqual(target_bases, [(TARGET_BASE, False)])
         self.assertEqual(cpu.reg_read(x.UC_X86_REG_CS), TARGET_CS)
         self.assertEqual(cpu.reg_read(x.UC_X86_REG_IP), TARGET_IP)
         self.assertEqual(window_row["retirement_index"], 7)

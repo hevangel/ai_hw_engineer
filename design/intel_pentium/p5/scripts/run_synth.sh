@@ -14,3 +14,8 @@ yosys -p 'read_verilog -sv src/p5_code_read.sv src/p5_fetch.sv src/p5_decode_len
   synth -top p5_scalar -run :fine
   check -assert
   stat'
+# General core: generic synthesis to the fine stage, as for p5_scalar.
+yosys -p 'read_verilog -sv src/p5_code_read.sv src/p5_fetch.sv src/p5_x86_decode.sv src/p5_x86_alu.sv src/p5_core.sv
+  synth -top p5_core -run :fine
+  check -assert
+  stat'
