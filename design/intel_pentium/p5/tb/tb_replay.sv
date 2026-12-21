@@ -249,6 +249,13 @@ module tb_replay;
                 end else if (mem_valid) begin
                     logic [3:0] bytes;
                     bytes = mem_split ? mem_split_bytes : mem_qword ? 4'd8 : mem_dword ? 4'd4 : mem_word ? 4'd2 : 4'd1;
+                    if (!have_row && !unsupported) begin
+                        // Past the archive end the next instruction has started its transfers.
+                        $display("PASS replay: %0d retirements, %0d transfers; next PC %h op %h executes",
+                                 count, transactions, pc, op);
+                        if (ffd != 0) $display("x87 state checks: %0d", fpu_checks);
+                        $finish;
+                    end
                     if (waits == 0 && (!mem_split || mem_split_index == 0)) begin
                         if (peeked) begin
                             {owner, write_mem, location, size, value} = {p_owner, p_write, p_location, p_size, p_value};

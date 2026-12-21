@@ -217,7 +217,7 @@ module p5_core (
 
     // ------------------------------------------------------------------
     // Execution sequencer
-    typedef enum logic [3:0] {IDLE, EXEC, DESC, DIVIDE, FIN, HALT, STOP, IOCHK} state_t;
+    typedef enum logic [3:0] {IDLE, EXEC, DESC, DIVIDE, FIN, HALT, STOP, IOCHK, TASK} state_t;
     logic [1:0] ik;
     logic [15:0] io_cport;
     logic [2:0] io_cbytes;
@@ -277,6 +277,19 @@ module p5_core (
     logic [2:0] dseg;
     logic [2:0] dk;
     logic [31:0] dlo, dhi, daddr;
+
+    // Task switch (QEMU switch_tss_ra): source 0 JMP, 1 CALL, 2 IRET
+    logic [5:0] tk, tk_next;
+    logic [4:0] ti;
+    logic [1:0] ts_src;
+    logic [15:0] ts_sel;
+    logic [31:0] ts_lo, ts_hi, ts_base, ts_limit, ts_next, ts_rd, ts_dlo;
+    logic [3:0] ts_type;
+    logic [7:0] ts_v1;
+    logic [31:0] n_cr3, n_teip, n_efl;
+    logic [7:0][31:0] n_r;
+    logic [5:0][15:0] n_s;
+    logic [15:0] n_ldt;
 
     // Divider
     logic [63:0] div_rem;
@@ -828,6 +841,14 @@ module p5_core (
             state <= EXEC;
         end
     endtask
+    task automatic tread(input logic [1:0] s, input logic [31:0] a, input logic [5:0] nxt);
+        mreq_k(0, s, a, 0);
+        tk_next <= nxt;
+    endtask
+    task automatic twrite(input logic [1:0] s, input logic [31:0] a, input logic [31:0] v, input logic [5:0] nxt);
+        mreq_k(1, s, a, v);
+        tk_next <= nxt;
+    endtask
     task automatic raise_pf;
         cr2 <= mm_fault_lin;
         raise(8'd14, {29'b0, mm_fault_code});
@@ -988,6 +1009,272 @@ module p5_core (
                     end
                 endcase
             end
+            TASK: begin
+                // Intel 241430-004 ch. 13 task switch, in the transfer order and with
+                // the checks of QEMU's switch_tss_ra (target/i386/seg_helper.c).
+                if (m_valid) begin
+                    if (mm_done && mm_fault) raise_pf();
+                    else if (mm_done) begin
+                        m_valid <= 0;
+                        m_sup <= 0;
+                        ts_rd <= mm_rdata[31:0];
+                        tk <= tk_next;
+                    end
+                end else begin
+                    logic [31:0] dbase, dlim, gaddr;
+                    logic [15:0] terr;
+                    logic t32;
+                    logic [2:0] segi;
+                    dbase = {ts_hi[31:24], ts_hi[7:0], ts_lo[31:16]};
+                    dlim = ts_hi[23] ? {ts_hi[19:16], ts_lo[15:0], 12'hfff} : {12'b0, ts_hi[19:16], ts_lo[15:0]};
+                    terr = {ts_sel[15:2], 2'b00};
+                    t32 = ts_type[3];
+                    case (ti)
+                        0: segi = CS;
+                        1: segi = SS;
+                        2: segi = ES;
+                        3: segi = DS;
+                        4: segi = FS;
+                        default: segi = GS;
+                    endcase
+                    case (tk)
+                        // IRET: back link, then its descriptor (must be a busy TSS)
+                        40: tread(1, tr_base, 41);
+                        41: begin
+                            logic [15:0] b;
+                            b = ts_rd[15:0];
+                            ts_sel <= b;
+                            if (b[2] || {16'b0, b[15:3], 3'b111} > {16'b0, gdtr_limit}) raise(8'd10, {16'b0, b[15:2], 2'b00});
+                            else tread(2, gdtr_base + {16'b0, b[15:3], 3'b0}, 42);
+                        end
+                        42: begin ts_lo <= ts_rd; tread(2, gdtr_base + {16'b0, ts_sel[15:3], 3'b100}, 43); end
+                        43: begin
+                            ts_hi <= ts_rd;
+                            if ((ts_rd[12:8] & 5'h17) != 5'h03) raise(8'd10, {16'b0, terr});
+                            else tk <= 2;
+                        end
+                        0: begin
+                            if (ts_hi[11:8] == 4'h5) begin
+                                // task gate: the TSS selector and its descriptor
+                                logic [15:0] b;
+                                b = ts_lo[31:16];
+                                if (!ts_hi[15]) raise(8'd11, {16'b0, terr});
+                                else if (b[2]) raise(8'd10, {16'b0, b[15:2], 2'b00});
+                                else if ({16'b0, b[15:3], 3'b111} > {16'b0, gdtr_limit}) raise(8'd13, {16'b0, b[15:2], 2'b00});
+                                else begin
+                                    ts_sel <= b;
+                                    tread(2, gdtr_base + {16'b0, b[15:3], 3'b0}, 50);
+                                end
+                            end else tk <= 2;
+                        end
+                        50: begin ts_lo <= ts_rd; tread(2, gdtr_base + {16'b0, ts_sel[15:3], 3'b100}, 51); end
+                        51: begin
+                            ts_hi <= ts_rd;
+                            if (ts_rd[12] || ts_rd[10:8] != 3'b001) raise(8'd13, {16'b0, terr});
+                            else tk <= 2;
+                        end
+                        2: begin
+                            logic [3:0] ty;
+                            ty = ts_hi[11:8];
+                            if (!ts_hi[15]) raise(8'd11, {16'b0, terr});
+                            else if (ts_sel[2] || dlim < (ty[3] ? 32'd103 : 32'd43)) raise(8'd10, {16'b0, terr});
+                            else begin
+                                ts_base <= dbase;
+                                ts_limit <= dlim;
+                                ts_type <= ty & ~4'h2;
+                                ti <= 0;
+                                tread(ty[3] ? 2'd2 : 2'd1, dbase + (ty[3] ? 32'h1c : 32'h0e), 3);
+                            end
+                        end
+                        3: begin
+                            // New TSS image: 32-bit CR3 EIP EFLAGS regs segs LDT trap; 16-bit EIP FLAGS regs segs LDT
+                            logic [4:0] last;
+                            logic [4:0] nx;
+                            logic [31:0] na;
+                            logic [1:0] nsz;
+                            last = t32 ? 5'd18 : 5'd14;
+                            if (t32) begin
+                                if (ti == 0) n_cr3 <= ts_rd;
+                                else if (ti == 1) n_teip <= ts_rd;
+                                else if (ti == 2) n_efl <= ts_rd;
+                                else if (ti <= 10) n_r[ti - 5'd3] <= ts_rd;
+                                else if (ti <= 16) n_s[ti - 5'd11] <= ts_rd[15:0];
+                                else if (ti == 17) n_ldt <= ts_rd[15:0];
+                            end else begin
+                                if (ti == 0) n_teip <= {16'b0, ts_rd[15:0]};
+                                else if (ti == 1) n_efl <= {16'b0, ts_rd[15:0]};
+                                else if (ti <= 9) n_r[ti - 5'd2] <= {16'hffff, ts_rd[15:0]};
+                                else if (ti <= 13) n_s[ti - 5'd10] <= ts_rd[15:0];
+                                else n_ldt <= ts_rd[15:0];
+                                if (ti == 0) begin n_s[FS] <= 0; n_s[GS] <= 0; end
+                            end
+                            nx = ti + 5'd1;
+                            if (t32) begin
+                                if (nx <= 2) begin na = 32'h1c + 32'd4 * nx; nsz = 2; end
+                                else if (nx <= 10) begin na = 32'h28 + 32'd4 * (nx - 5'd3); nsz = 2; end
+                                else if (nx <= 16) begin na = 32'h48 + 32'd4 * (nx - 5'd11); nsz = 1; end
+                                else if (nx == 17) begin na = 32'h60; nsz = 1; end
+                                else begin na = 32'h64; nsz = 2; end
+                            end else begin
+                                if (nx <= 1) begin na = 32'h0e + 32'd2 * nx; nsz = 1; end
+                                else if (nx <= 9) begin na = 32'h12 + 32'd2 * (nx - 5'd2); nsz = 1; end
+                                else if (nx <= 13) begin na = 32'h22 + 32'd4 * (nx - 5'd10); nsz = 1; end
+                                else begin na = 32'h2a; nsz = 1; end
+                            end
+                            if (ti == last) tk <= 4;
+                            else begin
+                                ti <= nx;
+                                tread(nsz, ts_base + na, 3);
+                            end
+                        end
+                        // Probe the old TSS's first and last bytes (QEMU's dummy accesses)
+                        4: tread(0, tr_base, 5);
+                        5: begin ts_v1 <= ts_rd[7:0]; tread(0, tr_base + (tr_type[3] ? 32'd103 : 32'd43), 6); end
+                        6: begin ts_dlo <= ts_rd; twrite(0, tr_base, {24'b0, ts_v1}, 7); end
+                        7: twrite(0, tr_base + (tr_type[3] ? 32'd103 : 32'd43), {24'b0, ts_dlo[7:0]}, 8);
+                        8: begin
+                            if (ts_src != 1) tread(2, gdtr_base + {16'b0, tr_sel[15:3], 3'b100}, 9);
+                            else tk <= 10;
+                        end
+                        9: twrite(2, gdtr_base + {16'b0, tr_sel[15:3], 3'b100}, ts_rd & ~32'h200, 10);
+                        10: begin
+                            // Save the outgoing state; the layout follows the new TSS's type (QEMU).
+                            ti <= 0;
+                            twrite(t32 ? 2'd2 : 2'd1, tr_base + (t32 ? 32'h20 : 32'h0e), ts_next, 11);
+                        end
+                        11: begin
+                            logic [4:0] last, nx;
+                            logic [31:0] na, nv;
+                            logic [1:0] nsz;
+                            last = t32 ? 5'd15 : 5'd13;
+                            nx = ti + 5'd1;
+                            if (t32) begin
+                                if (nx == 1) begin na = 32'h24; nv = ts_src == 2 ? eflags & ~32'h4000 : eflags; nsz = 2; end
+                                else if (nx <= 9) begin na = 32'h28 + 32'd4 * (nx - 5'd2); nv = R[nx - 5'd2]; nsz = 2; end
+                                else begin na = 32'h48 + 32'd4 * (nx - 5'd10); nv = {16'b0, sel[nx - 5'd10]}; nsz = 1; end
+                            end else begin
+                                if (nx == 1) begin na = 32'h10; nv = ts_src == 2 ? eflags & ~32'h4000 : eflags; nsz = 1; end
+                                else if (nx <= 9) begin na = 32'h12 + 32'd2 * (nx - 5'd2); nv = R[nx - 5'd2]; nsz = 1; end
+                                else begin na = 32'h22 + 32'd4 * (nx - 5'd10); nv = {16'b0, sel[nx - 5'd10]}; nsz = 1; end
+                            end
+                            if (ti == last) tk <= 12;
+                            else begin
+                                ti <= nx;
+                                twrite(nsz, tr_base + na, nv, 11);
+                            end
+                        end
+                        12: begin
+                            if (ts_src == 1) begin
+                                n_efl[14] <= 1;
+                                twrite(1, ts_base, {16'b0, tr_sel}, 13);
+                            end else tk <= 13;
+                        end
+                        13: begin
+                            if (ts_src != 2) tread(2, gdtr_base + {16'b0, ts_sel[15:3], 3'b100}, 14);
+                            else tk <= 15;
+                        end
+                        14: twrite(2, gdtr_base + {16'b0, ts_sel[15:3], 3'b100}, ts_rd | 32'h200, 15);
+                        15: begin
+                            // Commit the new task; later faults are in its context.
+                            logic [31:0] upd;
+                            upd = 32'h00277fd5;              // TF IF IOPL NT RF VM AC ID, OSZAPC, DF
+                            if (!t32) upd = upd & 32'h0000ffff;
+                            cr0[3] <= 1;
+                            tr_sel <= ts_sel;
+                            tr_base <= ts_base;
+                            tr_limit <= ts_limit;
+                            tr_type <= ts_type;
+                            if (t32 && cr0[31]) begin cr3 <= n_cr3; tlb_flush <= 1; end
+                            eip <= n_teip;
+                            eflags <= (eflags & ~upd) | (n_efl & upd) | 32'h2;
+                            R <= n_r;
+                            for (int i = 0; i < 6; i++) begin
+                                sel[i] <= n_s[i];
+                                sbase[i] <= 0; slimit[i] <= 0; sacc[i] <= 0; sbig[i] <= 0;
+                            end
+                            ldtr <= n_ldt & ~16'h4;
+                            ldtr_base <= 0;
+                            ldtr_limit_r <= 0;
+                            smc <= 1;
+                            if (n_efl[17]) halt_stop();      // virtual-8086 task: not modeled
+                            else tk <= 16;
+                        end
+                        16: begin
+                            take_snapshot();
+                            if (n_ldt[2]) raise(8'd10, {16'b0, n_ldt[15:2], 2'b00});
+                            else if (n_ldt[15:2] != 0) begin
+                                if ({16'b0, n_ldt[15:3], 3'b111} > {16'b0, gdtr_limit}) raise(8'd10, {16'b0, n_ldt[15:2], 2'b00});
+                                else tread(2, gdtr_base + {16'b0, n_ldt[15:3], 3'b0}, 17);
+                            end else begin ti <= 0; tk <= 19; end
+                        end
+                        17: begin ts_dlo <= ts_rd; tread(2, gdtr_base + {16'b0, n_ldt[15:3], 3'b100}, 18); end
+                        18: begin
+                            if (ts_rd[12] || ts_rd[11:8] != 4'h2 || !ts_rd[15]) raise(8'd10, {16'b0, n_ldt[15:2], 2'b00});
+                            else begin
+                                ldtr_base <= {ts_rd[31:24], ts_rd[7:0], ts_dlo[31:16]};
+                                ldtr_limit_r <= ts_dlo[15:0];
+                                ti <= 0;
+                                tk <= 19;
+                            end
+                        end
+                        19: begin
+                            // tss_load_seg: CS, SS, ES, DS, FS, GS
+                            logic [15:0] sv;
+                            logic [31:0] tbl;
+                            logic [15:0] tlim;
+                            sv = n_s[segi];
+                            tbl = sv[2] ? ldtr_base : gdtr_base;
+                            tlim = sv[2] ? ldtr_limit_r : gdtr_limit;
+                            if (ti == 6) tk <= 22;
+                            else if (sv[15:2] == 0) begin
+                                if (segi == CS || segi == SS) raise(8'd10, 32'd0);
+                                else ti <= ti + 1'b1;
+                            end else if ({16'b0, sv[15:3], 3'b111} > {16'b0, tlim}) raise(8'd10, {16'b0, sv[15:2], 2'b00});
+                            else tread(2, tbl + {16'b0, sv[15:3], 3'b0}, 20);
+                        end
+                        20: begin
+                            logic [15:0] sv;
+                            sv = n_s[segi];
+                            ts_dlo <= ts_rd;
+                            tread(2, (sv[2] ? ldtr_base : gdtr_base) + {16'b0, sv[15:3], 3'b100}, 21);
+                        end
+                        21: begin
+                            logic [15:0] sv;
+                            logic [31:0] e2;
+                            logic [1:0] dp, rp, ncpl;
+                            logic bad;
+                            sv = n_s[segi];
+                            e2 = ts_rd;
+                            dp = e2[14:13];
+                            rp = sv[1:0];
+                            ncpl = n_s[CS][1:0];
+                            bad = !e2[12];
+                            if (segi == CS) bad = bad || !e2[11] || dp != rp;
+                            else if (segi == SS) bad = bad || e2[11] || !e2[9] || dp != ncpl || dp != rp;
+                            else bad = bad || (e2[11] && !e2[9]) || (e2[11:8] < 4'd12 && (dp < ncpl || dp < rp));
+                            if (bad) raise(8'd10, {16'b0, sv[15:2], 2'b00});
+                            else if (!e2[15]) raise(8'd11, {16'b0, sv[15:2], 2'b00});
+                            else begin
+                                sbase[segi] <= {e2[31:24], e2[7:0], ts_dlo[31:16]};
+                                slimit[segi] <= e2[23] ? {e2[19:16], ts_dlo[15:0], 12'hfff} : {12'b0, e2[19:16], ts_dlo[15:0]};
+                                sacc[segi] <= e2[15:8];
+                                sbig[segi] <= e2[22];
+                                if (segi == CS) cpl_r <= rp;
+                                ti <= ti + 1'b1;
+                                tk <= 19;
+                            end
+                        end
+                        22: begin
+                            if (n_teip > slimit[CS]) raise(8'd13, 32'd0);
+                            else begin
+                                if ((dr[7][7:0] & 8'h55) != 0) dr[7] <= dr[7] & ~32'h55;
+                                finish(n_teip);
+                            end
+                        end
+                        default: halt_stop();
+                    endcase
+                end
+            end
             DIVIDE: begin
                 // Restoring division, one quotient bit per cycle.
                 logic [63:0] trial;
@@ -1085,7 +1372,23 @@ module p5_core (
                                 end
                                 K_CODE: begin
                                     // ASSUMPTION: like the reference, far JMP/CALL and RET leave Accessed.
-                                    if (!a[4]) halt_stop();                     // call and task gates
+                                    if (!a[4]) begin
+                                        // QEMU helper_ljmp/lcall_protected: TSS (1, 9) and task gate (5)
+                                        // switch tasks; call gates are not modeled.
+                                        if (a[3:0] == 4'h1 || a[3:0] == 4'h9 || a[3:0] == 4'h5) begin
+                                            if (dpl < cpl || dpl < rpl) raise(8'd13, {16'b0, err});
+                                            else begin
+                                                ts_sel <= dsel;
+                                                ts_lo <= dlo;
+                                                ts_hi <= dhi;
+                                                ts_src <= (cls == C_CALLFAR || (cls == C_RM && rf == 3)) ? 2'd1 : 2'd0;
+                                                ts_next <= seq_eip;
+                                                tk <= 0;
+                                                state <= TASK;
+                                            end
+                                        end else if (a[3:0] == 4'h4 || a[3:0] == 4'hc) halt_stop();
+                                        else raise(8'd13, {16'b0, err});
+                                    end
                                     else if (!a[3] || (a[2] ? dpl > cpl : (rpl > cpl || dpl != cpl))) raise(8'd13, {16'b0, err});
                                     else if (!a[7]) raise(8'd11, {16'b0, err});
                                     else dk <= 3;
@@ -1905,7 +2208,13 @@ module p5_core (
                         case (k)
                             0: begin
                                 ocpl <= cpl;
-                                if (!seg_ok(SS, esp_v, {osz, 1'b0} * n, 0)) raise_seg(SS);
+                                if (cls == C_IRET && prot && eflags[14]) begin
+                                    // Task return through the back link (QEMU helper_iret_protected)
+                                    ts_src <= 2;
+                                    ts_next <= seq_eip;
+                                    tk <= 40;
+                                    state <= TASK;
+                                end else if (!seg_ok(SS, esp_v, {osz, 1'b0} * n, 0)) raise_seg(SS);
                                 else if (prot) mreq_k(0, osz, sbase[SS] + esp_v, 0);
                                 else mreq(0, osz, sbase[SS] + esp_v, 0);
                             end
@@ -1923,7 +2232,6 @@ module p5_core (
                             3: begin
                                 t2 <= m_rd;
                                 if (cls == C_IRET && prot && osz == 2 && m_rd[17] && ocpl == 0) halt_stop();   // to VM86
-                                else if (cls == C_IRET && prot && eflags[14]) halt_stop();                    // task return
                                 else if (cls == C_IRET && vm && iopl != 3) raise(8'd13, 32'd0);
                                 else begin
                                     k <= 4;

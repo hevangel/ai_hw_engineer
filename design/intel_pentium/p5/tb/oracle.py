@@ -745,7 +745,18 @@ def _read_descriptor(memory, uc, selector, transactions, instruction_index, what
     return descriptor
 
 
-def _load_inner_stack(uc, ss, esp, big_stack):
+def _set_segment_cache(uc, index, selector, base, limit, flags):
+    """Write one QEMU SegmentCache (_CTX_SEGMENTS layout) into the CPU state."""
+    context = uc.context_save()
+    address = ctypes.cast(context.context, ctypes.c_void_p).value + _CTX_SEGMENTS + 24 * index
+    ctypes.c_uint32.from_address(address).value = selector
+    ctypes.c_uint64.from_address(address + 8).value = base
+    ctypes.c_uint32.from_address(address + 16).value = limit
+    ctypes.c_uint32.from_address(address + 20).value = flags
+    uc.context_restore(context)
+
+
+def _load_inner_stack(uc, ss, esp, big_stack, descriptor=None):
     """Load SS:ESP for a more privileged level through Unicorn's own loader.
 
     Unicorn's reg_write(SS) checks RPL and DPL against the current CPL, so a
@@ -759,6 +770,21 @@ def _load_inner_stack(uc, ss, esp, big_stack):
     uc.reg_write(x.UC_X86_REG_SS, ss & 0xfffc)
     uc.reg_write(x.UC_X86_REG_CR0, cr0)
     uc.reg_write(x.UC_X86_REG_SS, ss)
+    if descriptor is not None:
+        # Measured (Quake under CWSDPMI, CR0 = E0000019h): with paging on the
+        # protected-mode reg_write(SS) can leave the real-mode cache (base
+        # selector*16) in place. Install the descriptor's cache then; the CS
+        # load that follows recomputes QEMU's SS32/ADDSEG flags from it.
+        raw = descriptor["raw"]
+        e1 = int.from_bytes(raw[0:4], "little")
+        e2 = int.from_bytes(raw[4:8], "little")
+        base = (e1 >> 16) | ((e2 & 0xff) << 16) | (e2 & 0xff000000)
+        limit = (e1 & 0xffff) | (e2 & 0xf0000)
+        if e2 & 0x800000:
+            limit = (limit << 12) | 0xfff
+        cache = context_segment_caches(bytes(uc.context_save()))["ss"]
+        if (cache["selector"], cache["base"], cache["limit"], cache["flags"]) != (ss, base, limit, e2):
+            _set_segment_cache(uc, 2, ss, base, limit, e2)
     if big_stack:
         uc.reg_write(x.UC_X86_REG_ESP, esp)
     else:
@@ -938,7 +964,7 @@ def protected_interrupt_entry(uc, vector, transactions, instruction_index,
 
     target_cs = (target_selector & 0xfffc) | new_cpl
     if outer:
-        _load_inner_stack(uc, stack_selector, sp, big_stack)
+        _load_inner_stack(uc, stack_selector, sp, big_stack, stack)
     elif big_stack:
         uc.reg_write(x.UC_X86_REG_ESP, sp)
     else:
