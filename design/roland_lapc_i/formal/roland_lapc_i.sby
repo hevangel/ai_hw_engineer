@@ -1,0 +1,26 @@
+[tasks]
+bmc
+prove
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 8
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 10
+
+[engines]
+smtbmc yices
+
+[script]
+read -formal -sv roland_mpu401.sv
+read -formal -sv roland_la32.sv
+read -formal -sv roland_lapc_i.sv
+prep -top roland_lapc_i
+
+[files]
+../src/roland_mpu401.sv
+../src/roland_la32.sv
+../src/roland_lapc_i.sv
