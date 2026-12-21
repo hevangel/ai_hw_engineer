@@ -1,5 +1,7 @@
 # EDA tool qualification — 2026-10-25
 
+For the current root image and runner, see [EDA qualification](../eda_tools/README.md). The sections below record the revisions and scope of each run.
+
 This report qualifies the selected workflows in the current pinned hardware-tool image, not every upstream feature, future upgrade, standalone GUI or HDL Workbench browser integration. The work is linked to the transferred owning-repository issues. Project status **AI verified** describes this inspected baseline evidence; issue closure still requires any remaining acceptance and source/PR review. No human-verification claim is made.
 
 ## Images and reproducibility
@@ -94,3 +96,44 @@ Recorded CLI probe counts: xezim 3, uvm 2, verilator 4, yosys 3, eqy 2, sby 2, v
 ## Update 2026-11-06
 
 The image was rebuilt from the current Dockerfile (JDK included) and the probe set was extended and re-run: 36 of 36 probes pass. Pins, licenses, compatibility, unsupported behavior, the Xezim 0.11.4 upgrade result, Surfer provenance and large-waveform limits, and the Am2901 Java-oracle run are recorded in [EDA tool baseline](eda-tool-baseline.md); result files are in [eda-tool-qualification/](eda-tool-qualification/).
+
+## Unified image and stable release update (2026-12-20)
+
+[Issue #585](https://github.com/hevangel/ai_hw_engineer/issues/585) tracks the
+single root image and [qualification runner](../eda_tools/README.md). The
+[release manifest](toolchain-releases.md) records the verified release sources.
+The 70 files from the former overlay corpus were moved byte for byte.
+
+### Preflight results
+
+| Environment | Check | Result |
+| --- | --- | --- |
+| Cached combined tool image with the previous versions | Unified runner from a directory path containing spaces, including log paths in both JSON reports | 155/155 |
+| Cached combined tool image with the GHDL 6.1.0 and UVM 2020.3.2 archives installed | `--tools ghdl,uvm-versions` | 35/35 |
+| Icarus 13.0 compiled from the pinned release commit | `--tools icarus` | 22/22 |
+| Icarus 13.0 compiled from the pinned release commit | Apple II `run_host_test.sh`, `run_board_sim.sh`, and `run_floating_bus_sim.sh` | Front-panel VPI, revision-0 socket wiring and DRAM banking, floating bus and expected-failure control passed |
+| Linux image with Python 3.14 | `python3 -B -m unittest discover -s scripts -p 'test_*docker*.py'` | 27/27 |
+
+These checks cover the tool workflows they exercise. Browser interaction,
+full historical software regressions, and mixed-language co-simulation have
+separate verification gates.
+
+### Final integrated verification
+
+Built from the root Dockerfile on Linux amd64. The local image digest was
+`sha256:d74a404983b4b2d5388b86f142db87f44b8f081a1bcd2e4189c1c7116a6965fb`.
+The unified runner passed **155/155** checks. The Apple II derivative built
+against that image and passed its **22/22** Icarus checks. The isolated
+Yosys 0.72, EQY and SBY preflight also passed **14/14** checks.
+
+```sh
+docker build --build-arg BUILD_JOBS=8 -t ai-hw-engineer:unify-eda-tools .
+docker run --rm -v "$PWD:/workspace" ai-hw-engineer:unify-eda-tools \
+    python3 -B eda_tools/check_eda_tools.py
+docker build -f system/apple_ii/Dockerfile \
+    --build-arg ENGINEER_IMAGE=ai-hw-engineer:unify-eda-tools \
+    -t ai-hw-engineer-apple-ii:unify-eda-tools .
+```
+
+The local report is `scratchpad/eda-audit/results.json`. Each probe's command,
+exit result and log path are recorded there.

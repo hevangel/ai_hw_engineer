@@ -1,5 +1,10 @@
 # Yosys + SymbiYosys Documentation
 
+The root image pins [Yosys 0.72](https://github.com/YosysHQ/yosys/releases/tag/v0.72).
+That release adds `prep -formal` for formal elaboration. The existing
+`read -formal` and `prep` flows are exercised by the repository's SBY and
+EQY probes.
+
 This folder covers both Yosys (open-source synthesis framework) and SymbiYosys (formal verification front-end).
 
 ## Documentation Files

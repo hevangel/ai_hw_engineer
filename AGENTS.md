@@ -10,13 +10,13 @@ You are the sole author of all code, documentation, and configuration in this re
 
 ```
 ai_hw_engineer/
-├── Dockerfile              — Docker image (xezim, Verilator, Yosys, SBY, Surfer)
+├── Dockerfile              — Docker image with the complete EDA toolchain
 ├── docs/                   — Tool documentation (one subfolder per tool)
 │   ├── xezim/
 │   ├── verilator/
 │   ├── yosys-symbiyosys/
 │   └── surfer/
-├── eda_extended/           — Overlay image adding NVC and SystemC, plus their reference corpus
+├── eda_tools/              — EDA qualification runner, test inputs and expected outputs
 ├── libs/uvm/               — UVM reference library (git submodule)
 ├── libs/cdc_primitives/    — Verified CDC primitive library (git submodule)
 ├── external/               — Opt-in reference emulators and tools (git submodules, see external/README.md)

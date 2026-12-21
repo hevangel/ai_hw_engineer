@@ -9,7 +9,8 @@ and computer systems in SystemVerilog.
 Every tool is built from a pinned upstream release or commit, and archive
 downloads are checked against SHA-256 digests, so a tag always contains the same
 toolchain. It is useful on its own for any SystemVerilog lint, simulation, UVM,
-formal verification, synthesis or waveform-viewing workflow.
+formal verification, synthesis or waveform-viewing workflow. The image also
+includes NVC and GHDL for VHDL, Accellera SystemC, and Icarus Verilog with VPI.
 
 ## Quick start
 
@@ -97,8 +98,7 @@ Image labels follow the OCI conventions; inspect them with
 ## Platform and size
 
 `linux/amd64` only (several tools are x86-64 release binaries), based on
-Ubuntu 26.04 LTS. The image is about 6 GB uncompressed because the tools are
-built with their full runtime dependencies. It runs on Docker Desktop for
+Ubuntu 26.04 LTS, with the tools' runtime dependencies bundled. It runs on Docker Desktop for
 Windows and macOS through their Linux virtual machines; Apple silicon hosts
 need amd64 emulation.
 
@@ -112,7 +112,8 @@ docker build -t ai-hw-engineer .
 
 The [Dockerfile](https://github.com/hevangel/ai_hw_engineer/blob/{{REVISION}}/Dockerfile)
 and [release manifest](https://github.com/hevangel/ai_hw_engineer/blob/{{REVISION}}/docs/toolchain-releases.md)
-record every pin. Report problems in the
+record every pin. The [EDA qualification suite](https://github.com/hevangel/ai_hw_engineer/blob/{{REVISION}}/eda_tools/README.md)
+exercises the installed tools. Report problems in the
 [issue tracker](https://github.com/hevangel/ai_hw_engineer/issues).
 
 ## Licenses
@@ -120,5 +121,6 @@ record every pin. Report problems in the
 The project's own scripts and documentation are MIT licensed. Each bundled tool
 keeps its upstream license: Verilator (LGPL-3.0 or Artistic-2.0), Yosys,
 SymbiYosys and EQY (ISC), xezim (Apache-2.0), Surfer (EUPL-1.2), Verible
-(Apache-2.0), Z3 (MIT), Yices 2 (GPL-3.0), UVM (Apache-2.0), and Ubuntu packages
+(Apache-2.0), Z3 (MIT), Yices 2 (GPL-3.0), UVM (Apache-2.0), NVC (GPL-3.0-or-later),
+SystemC (Apache-2.0), GHDL (GPL-2.0-or-later), Icarus Verilog (GPL-2.0), and Ubuntu packages
 under their respective licenses. Using this image means complying with them.
