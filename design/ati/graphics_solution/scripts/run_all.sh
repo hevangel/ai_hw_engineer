@@ -8,7 +8,7 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 WORK=${GS_WORK_DIR:-$ROOT/work}
-rm -rf "$WORK/formal" "$WORK/sim" "$WORK/software" "$WORK/mutation" "$WORK/synth.log" "$WORK/synth_stat.txt"
+rm -rf "$WORK/formal" "$WORK/sim" "$WORK/software" "$WORK/mutation" "$WORK"/synth*.log "$WORK"/synth_stat*.txt
 start=$(date +%s)
 t() { echo "-- $1: $(( $(date +%s) - $2 )) s"; }
 s=$(date +%s); sh "$ROOT/scripts/run_lint.sh"; t lint "$s"

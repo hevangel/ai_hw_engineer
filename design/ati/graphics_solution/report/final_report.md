@@ -1,10 +1,14 @@
-# ATI Graphics Solution verification report: 2026-12-20
+# ATI Graphics Solution verification report: 2026-12-21
 
 ## Result
 
-The RTL (`src/`) matches the reference model `scripts/gs_model.py` on
-every dot of every dumped frame and on every bus read, in all nine display
-modes. The model was written from the specification (ATI's manual, ATI's
+The RTL (`src/`) is one module with a `VARIANT` parameter for the three
+chips: 0 = CW16800-A (Graphics Solution), 1 = CW16800-B (Graphics Solution
+Plus), 2 = ATI 18700 (GS-SC). Every gate below runs on all three. For each
+variant the RTL matches the reference model `scripts/gs_model.py
+--variant` on every dot of every dumped frame and on every bus read, in
+every display mode that variant has: nine for the Plus and GS-SC, and seven
+for the CW16800-A, which has no Plantronics modes (spec A9). The model was written from the specification (ATI's manual, ATI's
 `GSDEMO1.C`, the MS.COM disassembly record, the MC6845 data sheet and IBM
 conventions), not from the RTL. ATI's own DOS software was run against the
 card: its 16-colour demo and five MultiSwitch modes. Their frames match the
@@ -17,19 +21,19 @@ Yosys 0.71, SBY with abc pdr and yices, Python 3.14.4, unicorn 2.1.4
 installed by the script):
 
 ```sh
-sh design/ati_graphics_solution/scripts/run_all.sh
+sh design/ati/graphics_solution/scripts/run_all.sh
 ```
 
 | Gate | Command | Result |
 |---|---|---|
 | Inputs | `scripts/get_inputs.py` | IBM 5788005 font (86Box ROM set, pinned commit) SHA-256 `37527f66...9304`, glyph layout checked; ATI diskette zip `bc434d11...ae90`; GSDEMO1.COM, GSDEMO1.C, MS.COM and ALLTEST.COM hashes checked after extraction |
-| Lint | `scripts/run_lint.sh` | `verilator --lint-only -Wall` clean; the only waivers are `lint_off` blocks around documented unused register bits and parameters (0 s) |
-| Formal | `scripts/run_formal.sh` | abc pdr PASS (unbounded) for the CRTC and the card top (RAM/ROM black-boxed); smtbmc yices: 4 of 4 and 10 of 10 covers reached (4 s) |
-| Simulation | `scripts/run_sim.sh 8` | 19 directed and 8 random traces (540,062 trace lines), 32 frames, 9,282,256 dots identical RTL/model; every read equal; mode coverage gate: all 9 modes (37 s) |
-| ATI software | `scripts/run_software.sh` | GSDEMO1.COM (colour 60 Hz and emulation 50 Hz) and MS.COM C80, C132, MT, MG1, MG2: 9 frames, 2,642,364 dots identical RTL/model; `check_software.py` checks every box pixel against GSDEMO1.C (16 s) |
-| Mutation | `scripts/run_mutation.sh` | 12 of 12 mutants killed by a frame or read mismatch (113 s) |
-| Synthesis | `scripts/run_synth.sh` | Yosys `synth -flatten`, `check -assert` clean, 1,526 generic cells, 307 flip-flops; display RAM and font ROM black boxes; no `Latch inferred` (1 s) |
-| Whole flow | `scripts/run_all.sh` | PASS in 160 s from a clean work directory (`work/inputs`, `work/pydeps` kept) |
+| Lint | `scripts/run_lint.sh` | `verilator --lint-only -Wall` clean for VARIANT 0, 1 and 2; the only waivers are `lint_off` blocks around documented unused register bits and parameters (1 s) |
+| Formal | `scripts/run_formal.sh` | abc pdr PASS (unbounded) for the CRTC, and for the card top (RAM/ROM black-boxed) as three tasks, one per VARIANT; the CW16800-A task also proves that no Plantronics mode is reachable. smtbmc yices: every cover reached in every task (4 CRTC; 9 card-top covers for VARIANT 0, 10 for 1 and 2) (4 s) |
+| Simulation | `scripts/run_sim.sh 8` | 19 directed and 8 random traces (540,062 trace lines) replayed on each variant's bench: 81 runs, 96 frames, 27,846,768 dots identical RTL/model; every read equal. Mode gate: 9 modes on Plus and GS-SC; on the CW16800-A, the 7 non-Plantronics modes must appear and pl320/pl640 must never appear (60 s) |
+| ATI software | `scripts/run_software.sh` | GSDEMO1.COM (colour 60 Hz and emulation 50 Hz) and MS.COM C80, C132, MT, MG1, MG2, each recorded once and replayed on all three variants: 27 frames, 7,927,092 dots identical RTL/model; `check_software.py` checks every box pixel against GSDEMO1.C per variant (22 s) |
+| Mutation | `scripts/run_mutation.sh` | 14 of 14 mutants killed by a frame or read mismatch (each mutant runs on all three variants) (158 s) |
+| Synthesis | `scripts/run_synth.sh` | Yosys `synth -flatten`, `check -assert` clean, no `Latch inferred`; display RAM and font ROM black boxes. VARIANT 0: 1,509 generic cells, 304 flip-flops; VARIANT 1 and 2: 1,526 cells, 307 flip-flops (the three Plantronics bits) (3 s) |
+| Whole flow | `scripts/run_all.sh` | PASS in 251 s from a clean work directory (`work/inputs`, `work/pydeps` kept) |
 
 ## Display geometry
 
@@ -79,23 +83,26 @@ exercised by directed traces built from the disassembled tables instead.
 ## Mutation
 
 Each mutant is a one-line `sed` change to a copy of `src/` followed by
-`run_sim.sh 0` (directed traces only, in alphabetical order, stopping at
-the first mismatch). "First failing trace" is the trace that killed it.
+`run_sim.sh 0` (directed traces only, variants in the order gs, plus,
+gssc, traces in alphabetical order, stopping at the first mismatch). The
+last two columns give the variant and trace that killed it.
 
-| Mutant | Fault | First failing trace |
-|---|---|---|
-| plane_pair_order | ATI 16-colour pixel takes B[1]/B[0] in swapped positions | `ati16_color` (frame) |
-| ninth_column_range | MDA 9th-column copy for A0h-BFh instead of C0h-DFh | `mda_text` (frame) |
-| cga_window_mirror | CGA window decodes 32 KB, no 16 KB mirror | `bus_decode` (read of B8000h) |
-| emulation_bank | emulation bank select uses RA[1:0] instead of RA[2:1] | `ati16_emulation` (frame) |
-| vsync_length | 15-line vsync | `ati16_color` (frame geometry) |
-| cursor_board_blink | cursor not gated by the board blink | `cga_text40` (blink-phase frame) |
-| palette_set | CGA palette 1/0 colour 2 swapped | `cga320_pal0` (frame) |
-| text_blink_enable | 3D8h bit 5 ignored (attribute bit 7 always blinks) | `cga_text80_bgint` (frame) |
-| underline_row | MDA underline on row 13 | `mda_text` (frame) |
-| text40_doubling | 40-column pixels not doubled | `cga_text40` (frame) |
-| plane_swap | Plantronics plane swap (3DDh bit 6) ignored | `pl320x16` (frame after swapped writes) |
-| crtc_row_advance | CRTC start address advances by R1+1 per character row | `ati16_color` (frame) |
+| Mutant | Fault | Variant | First failing trace |
+|---|---|---|---|
+| plane_pair_order | ATI 16-colour pixel takes B[1]/B[0] in swapped positions | gs | `ati16_color` (frame) |
+| ninth_column_range | MDA 9th-column copy for A0h-BFh instead of C0h-DFh | gs | `mda_text` (frame) |
+| cga_window_mirror | CGA window decodes 32 KB, no 16 KB mirror | gs | `bus_decode` (read of B8000h) |
+| emulation_bank | emulation bank select uses RA[1:0] instead of RA[2:1] | gs | `ati16_emulation` (frame) |
+| vsync_length | 15-line vsync | gs | `ati16_color` (frame geometry) |
+| cursor_board_blink | cursor not gated by the board blink | gs | `cga_text40` (blink-phase frame) |
+| palette_set | CGA palette 1/0 colour 2 swapped | gs | `cga320_pal0` (frame) |
+| text_blink_enable | 3D8h bit 5 ignored (attribute bit 7 always blinks) | gs | `cga_text80_bgint` (frame) |
+| underline_row | MDA underline on row 13 | gs | `mda_text` (frame) |
+| text40_doubling | 40-column pixels not doubled | gs | `cga_text40` (frame) |
+| plane_swap | Plantronics plane swap (3DDh bit 6) ignored | plus | `pl320x16` (frame after swapped writes) |
+| variant_a_plantronics | CW16800-A keeps the Plantronics bits | gs | `pl320x16` (RTL shows Plantronics, model CGA 320) |
+| variant_plus_no_plantronics | Plantronics bits dropped on every variant | plus | `pl320x16` (RTL shows CGA 320, model Plantronics) |
+| crtc_row_advance | CRTC start address advances by R1+1 per character row | gs | `ati16_color` (frame) |
 
 ## Limitations
 
@@ -114,7 +121,16 @@ the first mismatch). "First failing trace" is the trace that killed it.
   The 132-column crystal (about 22.9 MHz) is likewise inferred.
 - **Not modelled:** cross-monitor colour-to-shade and mono-to-RGB
   conversion (A7), interlace (A6), light pen (A10), composite/RF output,
-  ISA wait states, the CW16800-B "Plus" and the -SP/game-port variants.
+  ISA wait states, and the board-level features of the variants (-SP
+  serial/parallel ports, SR static RAM, GS-SC composite output and game
+  port).
+- **Variant differences are thin.** No ATI document distinguishes the three
+  chips at register level. The CW16800-A's missing Plantronics bits are
+  inferred from secondary sources that credit Plantronics to the Plus
+  (A9). The GS-SC is modelled as functionally equal to the Plus, with its
+  on-chip CRTC assumed identical to the 6845 (A11). ATI's software runs
+  identically on all three, as expected, because it does not use
+  Plantronics.
 - **Register map provenance.** Bits not exercised by ATI's software (ctl[1],
   unused status bits) are assumptions (A3, A4). No real-card captures were
   available for comparison.

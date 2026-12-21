@@ -38,5 +38,11 @@
 7. **Documentation and tracking.** README, spec, plans, report and the
    design index; GitHub issue #516.
 
-A later CW16800-B "Graphics Solution Plus" or the ATI EGA Wonder can reuse
+8. **Variants.** One module, `VARIANT` 0/1/2 for the CW16800-A, CW16800-B
+   (Plus) and 18700 (GS-SC). The register function differs only where a
+   source supports it (spec 1.1, A9, A11). The model takes `--variant`.
+   Every gate runs on all three, with per-variant mode gates, formal tasks,
+   mutants and synthesis.
+
+The ATI EGA Wonder can reuse
 the CRTC, the trace bench, the model structure and the DOS harness.

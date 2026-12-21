@@ -22,6 +22,8 @@ text_blink_enable|ati_gs_pixel.sv|s/(color_mode\[5\] \&\& b1\[7\] \&\& char_blin
 underline_row|ati_gs_pixel.sv|s/(ra == 5'd12)/(ra == 5'd13)/
 text40_doubling|ati_gs_pixel.sv|s/p\[3:1\] : p\[2:0\];/p[2:0] : p[2:0];/
 plane_swap|ati_graphics_solution.sv|s/mem_addr\[14\] ^ ext_mode\[6\]/mem_addr[14]/
+variant_a_plantronics|ati_graphics_solution.sv|s/(VARIANT == 0) ? (bus_din \& 8'h8F) : bus_din/bus_din/
+variant_plus_no_plantronics|ati_graphics_solution.sv|s/(VARIANT == 0) ? (bus_din \& 8'h8F)/(VARIANT >= 0) ? (bus_din \& 8'h8F)/
 crtc_row_advance|ati_gs_crtc.sv|s/row_start <= row_start + {6'd0, r1_hdisp};/row_start <= row_start + {6'd0, r1_hdisp} + 14'd1;/
 LIST
 

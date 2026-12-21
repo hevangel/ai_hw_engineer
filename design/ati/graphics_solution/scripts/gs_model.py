@@ -28,9 +28,13 @@ def bit(v, n):
     return (v >> n) & 1
 
 
+VARIANTS = {"gs": 0, "plus": 1, "gssc": 2}   # CW16800-A, CW16800-B, 18700
+
+
 class Card:
-    def __init__(self, font):
+    def __init__(self, font, variant=0):
         self.font = font
+        self.variant = variant
         self.vram = bytearray(65536)
         self.reset(0, 0)
 
@@ -104,7 +108,8 @@ class Card:
             elif lo == 0x9:
                 self.m3d9 = val
             elif lo == 0xD:
-                self.m3dd = val
+                # The CW16800-A has no Plantronics controls (spec A9, 1.1).
+                self.m3dd = val & 0x8F if self.variant == 0 else val
             elif lo == 0xF:
                 self.ctl = val
 
@@ -342,10 +347,11 @@ def main():
     ap.add_argument("outdir")
     ap.add_argument("--font", required=True)
     ap.add_argument("--coverage")
+    ap.add_argument("--variant", choices=sorted(VARIANTS), default="gs")
     ap.add_argument("--save-image", action="append", default=[],
                     help="NAME=PATH.ppm: write the model image of a DUMP")
     args = ap.parse_args()
-    card = Card(open(args.font, "rb").read())
+    card = Card(open(args.font, "rb").read(), VARIANTS[args.variant])
     save = dict(s.split("=", 1) for s in args.save_image)
 
     reads = open(f"{args.outdir}/reads.log").read().split("\n")

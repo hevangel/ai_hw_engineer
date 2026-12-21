@@ -19,7 +19,10 @@ character-clock enable. Proved:
 Covers: a field start, vertical-adjust lines, the cursor during display and
 an address/row position inside the display area.
 
-## `formal/ati_graphics_solution.sby` (card top)
+## `formal/ati_graphics_solution.sby` (card top, one task per variant)
+
+Tasks `prove_gs`/`cover_gs`, `prove_plus`/`cover_plus` and
+`prove_gssc`/`cover_gssc` set `VARIANT` 0, 1 and 2 with `chparam`.
 
 Display memory and the font ROM are black boxes under `FORMAL`: their read
 data are free (`anyseq`). All bus inputs, switches and resets are free.
@@ -31,11 +34,12 @@ Proved (plus the CRTC properties, flattened):
   ATI 16-colour or a Plantronics mode is active;
 - undecoded ports and the write-only mode register never drive the data
   bus; a memory read drives the bus only after a decoded memory read;
-- the dot counter stays within a 16-dot character.
+- the dot counter stays within a 16-dot character;
+- VARIANT 0 only: no Plantronics mode is reachable (3DDh bits 6:4 stay 0).
 
 Covers (depth 30): switching to the colour personality through 3BAh and
 back through 3DFh, a decoded access in each window and personality, a
-Plantronics swapped-plane access, a memory read driving the bus, and the
+Plantronics swapped-plane access (VARIANT 1 and 2), a memory read driving the bus, and the
 four CRTC covers in context.
 
 Not formal: pixel values and frame geometry. Those are checked frame by

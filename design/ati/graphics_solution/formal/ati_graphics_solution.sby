@@ -4,10 +4,17 @@
 # nothing outside B0000h-BFFFFh decodes, the CGA window aliases 16 KB unless
 # an extended mode is active, write-only/undecoded registers never drive the
 # bus, the dot counter stays within one character, plus the CRTC properties.
-# cover (smtbmc yices): each personality switch and memory window.
+# Per variant (VARIANT 0 CW16800-A, 1 CW16800-B, 2 18700 GS-SC): the
+# CW16800-A never enters a Plantronics mode.
+# cover (smtbmc yices): each personality switch and memory window, and the
+# Plantronics swapped-plane access on the variants that have it.
 [tasks]
-prove
-cover
+prove_gs prove gs
+prove_plus prove plus
+prove_gssc prove gssc
+cover_gs cover gs
+cover_plus cover plus
+cover_gssc cover gssc
 
 [options]
 prove: mode prove
@@ -21,6 +28,9 @@ cover: smtbmc yices
 [script]
 read -formal -DFORMAL ati_gs_crtc.sv ati_gs_vram.sv ati_gs_font_rom.sv
 read -formal -DFORMAL ati_gs_pixel.sv ati_graphics_solution.sv
+gs: chparam -set VARIANT 0 ati_graphics_solution
+plus: chparam -set VARIANT 1 ati_graphics_solution
+gssc: chparam -set VARIANT 2 ati_graphics_solution
 prep -top ati_graphics_solution
 flatten
 
