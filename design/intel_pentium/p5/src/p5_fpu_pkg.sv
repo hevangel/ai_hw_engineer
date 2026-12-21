@@ -57,6 +57,7 @@ package p5_fpu_pkg;
     endfunction
     // propagateFloatx80NaN with the x87 rules of pickNaN.
     function automatic logic [79:0] pnan(input logic [79:0] a, input logic [79:0] b);
+        /* verilator no_inline_task */
         logic an, bn, as_, bs, larger, pick_b;
         an = is_nan(a); bn = is_nan(b);
         as_ = is_snan(a); bs = is_snan(b);
@@ -74,12 +75,13 @@ package p5_fpu_pkg;
     function automatic logic [79:0] rpack(input logic [1:0] p, input logic [1:0] m, input logic zs,
                                           input logic signed [31:0] ze_in, input logic [63:0] s0_in,
                                           input logic [63:0] s1_in);
+        /* verilator no_inline_task */
         logic signed [31:0] ze;
         logic [63:0] s0, s1, ri, mask, rbits;
         logic [64:0] sum;
-        logic inc, near;
+        logic inc, rne;
         ze = ze_in; s0 = s0_in; s1 = s1_in;
-        near = m == RN || 1'b0;
+        rne = m == RN || 1'b0;
         if (p != 2) begin
             mask = p == 1 ? 64'h7ff : 64'hff_ffff_ffff;
             ri = p == 1 ? 64'h400 : 64'h80_0000_0000;
@@ -103,7 +105,7 @@ package p5_fpu_pkg;
                     rbits = s0 & mask;
                     s0 = s0 + ri;
                     if (s0[63]) ze = 1;
-                    if (near && (rbits << 1) == mask + 64'd1) mask = mask | (mask + 64'd1);
+                    if (rne && (rbits << 1) == mask + 64'd1) mask = mask | (mask + 64'd1);
                     s0 = s0 & ~mask;
                     return {zs, ze[14:0], s0};
                 end
@@ -111,7 +113,7 @@ package p5_fpu_pkg;
             sum = {1'b0, s0} + {1'b0, ri};
             s0 = sum[63:0];
             if (sum[64]) begin ze = ze + 1; s0 = 64'h8000000000000000; end
-            if (near && (rbits << 1) == mask + 64'd1) mask = mask | (mask + 64'd1);
+            if (rne && (rbits << 1) == mask + 64'd1) mask = mask | (mask + 64'd1);
             s0 = s0 & ~mask;
             if (s0 == 0) ze = 0;
             return {zs, ze[14:0], s0};
@@ -140,7 +142,7 @@ package p5_fpu_pkg;
                 endcase
                 if (inc) begin
                     s0 = s0 + 1;
-                    if ((s1 << 1) == 0 && near) s0[0] = 0;
+                    if ((s1 << 1) == 0 && rne) s0[0] = 0;
                     if (s0[63]) ze = 1;
                 end
                 return {zs, ze[14:0], s0};
@@ -149,7 +151,7 @@ package p5_fpu_pkg;
         if (inc) begin
             s0 = s0 + 1;
             if (s0 == 0) begin ze = ze + 1; s0 = 64'h8000000000000000; end
-            else if ((s1 << 1) == 0 && near) s0[0] = 0;
+            else if ((s1 << 1) == 0 && rne) s0[0] = 0;
         end else if (s0 == 0) ze = 0;
         return {zs, ze[14:0], s0};
     endfunction
@@ -157,6 +159,7 @@ package p5_fpu_pkg;
     function automatic logic [79:0] nrpack(input logic [1:0] p, input logic [1:0] m, input logic zs,
                                            input logic signed [31:0] ze_in, input logic [63:0] s0_in,
                                            input logic [63:0] s1_in);
+        /* verilator no_inline_task */
         logic signed [31:0] ze;
         logic [63:0] s0, s1;
         logic [127:0] w;
@@ -171,6 +174,7 @@ package p5_fpu_pkg;
     // addFloatx80Sigs
     function automatic logic [79:0] addsigs(input logic [79:0] a, input logic [79:0] b, input logic zs,
                                             input logic [1:0] p, input logic [1:0] m);
+        /* verilator no_inline_task */
         logic signed [31:0] ae, be, ze, d;
         logic [63:0] as_, bs, z0, z1;
         logic [127:0] t;
@@ -207,6 +211,7 @@ package p5_fpu_pkg;
     // subFloatx80Sigs
     function automatic logic [79:0] subsigs(input logic [79:0] a, input logic [79:0] b, input logic zs,
                                             input logic [1:0] p, input logic [1:0] m);
+        /* verilator no_inline_task */
         logic signed [31:0] ae, be, d;
         logic [63:0] as_, bs;
         logic [127:0] t, z;
@@ -242,6 +247,7 @@ package p5_fpu_pkg;
     // floatx80_add, floatx80_sub (neg_b = 1)
     function automatic logic [79:0] fadd(input logic [79:0] a, input logic [79:0] b, input logic neg_b,
                                          input logic [1:0] p, input logic [1:0] m);
+        /* verilator no_inline_task */
         if (bad_enc(a) || bad_enc(b)) return X_NAN;
         if (a[79] == (b[79] ^ neg_b)) return addsigs(a, b, a[79], p, m);
         return subsigs(a, b, a[79], p, m);
@@ -249,6 +255,7 @@ package p5_fpu_pkg;
     // floatx80_mul
     function automatic logic [79:0] fmul(input logic [79:0] a, input logic [79:0] b,
                                          input logic [1:0] p, input logic [1:0] m);
+        /* verilator no_inline_task */
         logic signed [31:0] ae, be, ze;
         logic [63:0] as_, bs;
         logic [127:0] prod;
@@ -283,6 +290,7 @@ package p5_fpu_pkg;
     endfunction
     // FCOM/FUCOM condition codes C3, C2, C0 (QEMU fcom_ccval).
     function automatic logic [15:0] fcmp(input logic [79:0] a, input logic [79:0] b);
+        /* verilator no_inline_task */
         logic lt;
         if (bad_enc(a) || bad_enc(b) || is_nan(a) || is_nan(b)) return 16'h4500;
         if (a[79] != b[79]) begin
@@ -296,6 +304,7 @@ package p5_fpu_pkg;
 
     // int32/int64_to_floatx80
     function automatic logic [79:0] from_i64(input logic [63:0] v);
+        /* verilator no_inline_task */
         logic [63:0] a;
         logic [6:0] n;
         if (v == 0) return 0;
@@ -305,6 +314,7 @@ package p5_fpu_pkg;
     endfunction
     // float32_to_floatx80
     function automatic logic [79:0] from_f32(input logic [31:0] v);
+        /* verilator no_inline_task */
         logic [63:0] s;
         logic [6:0] n;
         if (v[30:23] == 8'hff) return v[22:0] != 0 ? {v[31], 15'h7fff, 1'b1, v[22:0], 40'b0} : {v[31], X_INF};
@@ -318,6 +328,7 @@ package p5_fpu_pkg;
     endfunction
     // float64_to_floatx80
     function automatic logic [79:0] from_f64(input logic [63:0] v);
+        /* verilator no_inline_task */
         logic [63:0] s;
         logic [6:0] n;
         if (v[62:52] == 11'h7ff) return v[51:0] != 0 ? {v[63], 15'h7fff, 1'b1, v[51:0], 11'b0} : {v[63], X_INF};
@@ -331,6 +342,7 @@ package p5_fpu_pkg;
     endfunction
     // floatx80_to_float32 with roundAndPackFloat32
     function automatic logic [31:0] to_f32(input logic [79:0] a, input logic [1:0] m);
+        /* verilator no_inline_task */
         logic signed [31:0] ze;
         logic [63:0] s64;
         logic [31:0] zsig, ri, rbits, t;
@@ -369,6 +381,7 @@ package p5_fpu_pkg;
     endfunction
     // floatx80_to_float64 with roundAndPackFloat64
     function automatic logic [63:0] to_f64(input logic [79:0] a, input logic [1:0] m);
+        /* verilator no_inline_task */
         logic signed [31:0] ze;
         logic [63:0] zsig, ri, rbits, t;
         logic zs;
@@ -405,6 +418,7 @@ package p5_fpu_pkg;
     endfunction
     // floatx80_to_int32 with roundAndPackInt32: {invalid, value}
     function automatic logic [32:0] to_i32(input logic [79:0] a, input logic [1:0] m);
+        /* verilator no_inline_task */
         logic signed [31:0] n;
         logic [63:0] s, ri, absz;
         logic [6:0] rb;
@@ -431,6 +445,7 @@ package p5_fpu_pkg;
     endfunction
     // floatx80_to_int64 with roundAndPackInt64: {invalid, value}
     function automatic logic [64:0] to_i64(input logic [79:0] a, input logic [1:0] m);
+        /* verilator no_inline_task */
         logic signed [31:0] n;
         logic [127:0] t;
         logic [63:0] s0, s1, z;
@@ -458,6 +473,7 @@ package p5_fpu_pkg;
     endfunction
     // floatx80_to_int32_round_to_zero
     function automatic logic [31:0] to_i32z(input logic [79:0] a);
+        /* verilator no_inline_task */
         logic signed [31:0] e;
         logic [63:0] s;
         logic [31:0] z;
@@ -477,6 +493,7 @@ package p5_fpu_pkg;
     endfunction
     // floatx80_to_int64_round_to_zero
     function automatic logic [63:0] to_i64z(input logic [79:0] a);
+        /* verilator no_inline_task */
         logic signed [31:0] e;
         logic [63:0] s;
         e = 32'(a[78:64]);
@@ -492,6 +509,7 @@ package p5_fpu_pkg;
     endfunction
     // floatx80_round_to_int
     function automatic logic [79:0] rndint(input logic [79:0] a, input logic [1:0] m);
+        /* verilator no_inline_task */
         logic signed [31:0] e;
         logic [63:0] last, rmask, lo;
         logic [79:0] z;
@@ -525,6 +543,7 @@ package p5_fpu_pkg;
     // floatx80_scalbn
     function automatic logic [79:0] scalbn(input logic [79:0] a, input logic signed [31:0] n_in,
                                            input logic [1:0] p, input logic [1:0] m);
+        /* verilator no_inline_task */
         logic signed [31:0] e, n;
         e = 32'(a[78:64]);
         n = n_in;
@@ -540,6 +559,7 @@ package p5_fpu_pkg;
     endfunction
     // helper_fbld_ST0: val = val*100 + digits, from byte 8 down to byte 0
     function automatic logic [79:0] from_bcd(input logic [79:0] v);
+        /* verilator no_inline_task */
         logic [63:0] acc;
         logic [79:0] r;
         acc = 0;

@@ -36,12 +36,13 @@ module tb_replay;
     logic [31:0] pc, next_pc, eip_out, eflags_out;
     logic [15:0] cs, ip, flags;
     logic [127:0] gpr, gpr_hi;
-    logic mem_lock, mem_valid, mem_write, mem_word, mem_dword, mem_ready = 0;
+    logic mem_lock, mem_valid, mem_write, mem_word, mem_dword, mem_qword, mem_ready = 0;
     logic mem_walk, mem_split;
-    logic [1:0] mem_split_index;
-    logic [2:0] mem_split_bytes;
-    logic [31:0] split_value;
-    logic [31:0] mem_addr, mem_out, mem_in = 0;
+    logic [2:0] mem_split_index;
+    logic [3:0] mem_split_bytes;
+    logic [63:0] split_value;
+    logic [31:0] mem_addr;
+    logic [63:0] mem_out, mem_in = 0;
     logic [15:0] ds, es, ss;
     logic [31:0] cr0, gdtr_base, idtr_base, ldtr_base, fs_base, gs_base;
     logic [15:0] ldtr, ldtr_limit, gdtr_limit, idtr_limit;
@@ -113,7 +114,7 @@ module tb_replay;
     task automatic vga_out(input logic [15:0] p, input logic [31:0] v, input logic [2:0] sz);
         for (int i = 0; i < sz; i++) vga_byte_out(p + 16'(i), v[8*i +: 8]);
     endtask
-    task automatic vga_write(input logic [31:0] a, input logic [31:0] v, input int bytes);
+    task automatic vga_write(input logic [31:0] a, input logic [63:0] v, input int bytes);
         for (int i = 0; i < bytes; i++) begin
             logic [31:0] b;
             b = a + i;
@@ -140,6 +141,12 @@ module tb_replay;
     /* verilator lint_on WIDTHTRUNC */
     /* verilator lint_on WIDTHEXPAND */
 
+    task automatic read_fpu_row(input integer f, output integer row, output logic [31:0] cw, sw, tag,
+                                output logic [79:0] regs [8]);
+        if ($fscanf(f, "%h %h %h %h", row, cw, sw, tag) != 4) row = -1;
+        else for (int i = 0; i < 8; i++) if ($fscanf(f, "%h", regs[i]) != 1) $fatal(1, "short disk.fpu row");
+    endtask
+
     task automatic tick;
         #5 clk = 1;
         #5 clk = 0;
@@ -150,14 +157,18 @@ module tb_replay;
         string dir;
         integer fd, mfd, count, limit, progress, n, cycles, waits, stalled, transactions;
         logic [31:0] stop, expected_pc, expected_next, expected_ip, expected_flags, out_value, expected_count;
-        logic [31:0] owner, write_mem, location, size, value;
+        logic [31:0] owner, write_mem, location, size;
+        logic [63:0] value, p_value;
         logic [15:0] expected_cs, expected_ds, expected_es, expected_ss, mask, out_port;
         logic [127:0] expected_gpr, expected_high;
         logic [7:0] opcode, stop_op;
         logic [3:0] event_type;
         logic [2:0] expected_size;
         logic peeked, have_row;
-        logic [31:0] p_owner, p_write, p_location, p_size, p_value;
+        logic [31:0] p_owner, p_write, p_location, p_size;
+        integer ffd, fpu_row, fpu_checks;
+        logic [31:0] e_fcw, e_fsw, e_ftag;
+        logic [79:0] e_st [8];
         integer ifd, irq_row, irq_count;
         logic [31:0] irq_vector;
         logic after_halt;
@@ -179,6 +190,12 @@ module tb_replay;
         irq_row = -1;
         irq_count = 0;
         if (ifd != 0 && $fscanf(ifd, "%h %h", irq_row, irq_vector) != 2) irq_row = -1;
+        // x87 state after selected rows (tb/oracle.py side file disk.fpu):
+        // row FCW FSW tag-word, then physical registers R0..R7.
+        ffd = $fopen({dir, "/disk.fpu"}, "r");
+        fpu_row = -1;
+        fpu_checks = 0;
+        if (ffd != 0) read_fpu_row(ffd, fpu_row, e_fcw, e_fsw, e_ftag, e_st);
         after_halt = 0;
         tick();
         rst_n = 1;
@@ -225,20 +242,20 @@ module tb_replay;
                         mem_ready = 1;
                         if (mem_write)
                             for (int b = 0; b < 4; b++) ram[mem_addr[23:0] + 24'(b)] = mem_out[8*b +: 8];
-                        else mem_in = {ram[mem_addr[23:0] + 3], ram[mem_addr[23:0] + 2],
+                        else mem_in = {32'b0, ram[mem_addr[23:0] + 3], ram[mem_addr[23:0] + 2],
                                        ram[mem_addr[23:0] + 1], ram[mem_addr[23:0]]};
                         waits = 0;
                     end
                 end else if (mem_valid) begin
-                    logic [2:0] bytes;
-                    bytes = mem_split ? mem_split_bytes : mem_dword ? 3'd4 : mem_word ? 3'd2 : 3'd1;
+                    logic [3:0] bytes;
+                    bytes = mem_split ? mem_split_bytes : mem_qword ? 4'd8 : mem_dword ? 4'd4 : mem_word ? 4'd2 : 4'd1;
                     if (waits == 0 && (!mem_split || mem_split_index == 0)) begin
                         if (peeked) begin
                             {owner, write_mem, location, size, value} = {p_owner, p_write, p_location, p_size, p_value};
                             peeked = 0;
                         end else if ($fscanf(mfd, "%h %h %h %h %h", owner, write_mem, location, size, value) != 5)
                             $fatal(1, "step %0d extra data request at %h PC %h", n, mem_addr, pc);
-                        if (owner != n || mem_write != write_mem[0] || location != mem_addr || size != {29'b0, bytes} ||
+                        if (owner != n || mem_write != write_mem[0] || location != mem_addr || size != {28'b0, bytes} ||
                             (write_mem[0] && !mem_split && value != mem_out))
                             $fatal(1, "step %0d PC %h op %h: got %s %0d bytes at %h data %h, expected owner %0d %s %0d bytes at %h data %h",
                                    n, pc, op, mem_write ? "write" : "read", bytes,
@@ -253,26 +270,21 @@ module tb_replay;
                         mem_ready = 1;
                         if (mem_write) begin
                             if (mem_addr >= 32'h9fffd && mem_addr < 32'hb0000)
-                                vga_write(mem_addr, mem_out, mem_split ? 1 : mem_dword ? 4 : mem_word ? 2 : 1);
-                            ram[mem_addr[23:0]] = mem_out[7:0];
-                            if (mem_word && !mem_split) ram[mem_addr[23:0] + 1] = mem_out[15:8];
-                            if (mem_dword && !mem_split) begin
-                                ram[mem_addr[23:0] + 2] = mem_out[23:16];
-                                ram[mem_addr[23:0] + 3] = mem_out[31:24];
-                            end
+                                vga_write(mem_addr, mem_out, mem_split ? 1 : int'(bytes));
+                            for (int b = 0; b < (mem_split ? 1 : int'(bytes)); b++)
+                                ram[mem_addr[23:0] + 24'(b)] = mem_out[8*b +: 8];
                         end else if (mem_split) begin
-                            mem_in = {24'b0, ram[mem_addr[23:0]]};
+                            mem_in = {56'b0, ram[mem_addr[23:0]]};
                             split_value[8*mem_split_index +: 8] = ram[mem_addr[23:0]];
-                            if ({1'b0, mem_split_index} + 3'd1 == mem_split_bytes && split_value != value)
+                            if ({1'b0, mem_split_index} + 4'd1 == mem_split_bytes && split_value != value)
                                 $fatal(1, "step %0d split read %h, reference %h", n, split_value, value);
                         end else begin
-                            mem_in = {mem_dword ? ram[mem_addr[23:0] + 3] : 8'b0,
-                                      mem_dword ? ram[mem_addr[23:0] + 2] : 8'b0,
-                                      mem_word ? ram[mem_addr[23:0] + 1] : 8'b0, ram[mem_addr[23:0]]};
+                            mem_in = 0;
+                            for (int b = 0; b < int'(bytes); b++) mem_in[8*b +: 8] = ram[mem_addr[23:0] + 24'(b)];
                             if (mem_in != value) $fatal(1, "step %0d read mismatch at %h: RAM %h reference %h",
                                                         n, mem_addr, mem_in, value);
                         end
-                        if (!mem_split || {1'b0, mem_split_index} + 3'd1 == mem_split_bytes) transactions++;
+                        if (!mem_split || {1'b0, mem_split_index} + 4'd1 == mem_split_bytes) transactions++;
                         waits = 0;
                     end
                 end
@@ -286,7 +298,7 @@ module tb_replay;
                                     $fatal(1, "step %0d INS without a reference write", n);
                                 peeked = 1;
                             end
-                            io_in = p_value;
+                            io_in = p_value[31:0];
                         end
                     end
                     stalled++;
@@ -341,12 +353,27 @@ module tb_replay;
                 $fatal(1, "step %0d PC %h op %h: CS:EIP %h:%h EFLAGS %h GPR %h:%h, expected %h:%h %h %h:%h mask %h",
                        n, expected_pc, opcode, cs, eip_out, eflags_out, gpr_hi, gpr, expected_cs, expected_ip,
                        expected_flags, expected_high, expected_gpr, mask);
+            if (n == fpu_row) begin
+                logic bad;
+                bad = dut.fpu_fcw != e_fcw[15:0] || dut.fpu_fsw != e_fsw[15:0] || dut.fpu.tagword != e_ftag[15:0];
+                for (int i = 0; i < 8; i++) if (dut.fpu_st[i] != e_st[i]) bad = 1;
+                if (bad) begin
+                    $display("step %0d PC %h op %h: x87 FCW %h FSW %h tags %h, expected %h %h %h", n, expected_pc, opcode,
+                             dut.fpu_fcw, dut.fpu_fsw, dut.fpu.tagword, e_fcw[15:0], e_fsw[15:0], e_ftag[15:0]);
+                    for (int i = 0; i < 8; i++) $display("   R%0d %h expected %h%s", i, dut.fpu_st[i], e_st[i],
+                                                         dut.fpu_st[i] != e_st[i] ? "  <--" : "");
+                    $fatal(1, "x87 state mismatch");
+                end
+                fpu_checks++;
+                read_fpu_row(ffd, fpu_row, e_fcw, e_fsw, e_ftag, e_st);
+            end
             if (progress > 0 && (n + 1) % progress == 0)
                 $display("progress %0d retirements, %0d transfers, PC %h", n + 1, transactions, expected_pc);
         end
         dump_frame();
         if ($test$plusargs("text")) print_text();
         if (frames_on) $display("VGA frames written: %0d", frame_count);
+        if (ffd != 0) $display("x87 state checks: %0d", fpu_checks);
         if (count == limit) begin
             $display("PASS replay: %0d retirements, %0d transfers, %0d timer interrupts (limit)",
                      count, transactions, irq_count);

@@ -17,6 +17,8 @@
 //    the second (CR2 = the second page's first byte), before any transfer,
 //    then moves one byte per bus cycle (mem_split). Without paging it is a
 //    single transfer, as before.
+// Transfer size flags are cumulative: mem_word for 2 or more bytes,
+// mem_dword for 4 or more, mem_qword for 8 (x87 operands).
 // Page-walk cycles drive mem_walk; the replay bench serves them from its
 // memory image and does not compare them (tb/README_paging_reference.md).
 // Page offsets of CR3, the flush address and the entries are not used.
@@ -29,11 +31,12 @@ module p5_mmu #(parameter int TLB = 32) (
     input  logic [31:0] flush_addr,
     // data access
     input  logic req, req_write, req_user, req_probe, req_lock,
-    input  logic [1:0] req_size,           // 0 byte, 1 word, 2 dword
-    input  logic [31:0] req_lin, req_data,
+    input  logic [1:0] req_size,           // 0 byte, 1 word, 2 dword, 3 qword (x87)
+    input  logic [31:0] req_lin,
+    input  logic [63:0] req_data,
     input  logic [31:0] req_last,          // probe: last linear byte
     output logic done, fault,
-    output logic [31:0] rdata,
+    output logic [63:0] rdata,
     output logic [31:0] fault_lin,
     output logic [2:0] fault_code,
     // code translation for the fetch unit
@@ -43,13 +46,14 @@ module p5_mmu #(parameter int TLB = 32) (
     output logic [19:0] code_ppn,
     output logic [2:0] code_fault_code,
     // data bus
-    output logic mem_valid, mem_write, mem_word, mem_dword, mem_lock, mem_walk,
+    output logic mem_valid, mem_write, mem_word, mem_dword, mem_qword, mem_lock, mem_walk,
     output logic mem_split,
-    output logic [1:0] mem_split_index,
-    output logic [2:0] mem_split_bytes,
-    output logic [31:0] mem_addr, mem_out,
+    output logic [2:0] mem_split_index,
+    output logic [3:0] mem_split_bytes,
+    output logic [31:0] mem_addr,
+    output logic [63:0] mem_out,
     input  logic mem_ready,
-    input  logic [31:0] mem_in
+    input  logic [63:0] mem_in
 );
     // ---------------- TLB ----------------
     // Packed arrays: Verilator commits them as whole vectors.
@@ -70,12 +74,13 @@ module p5_mmu #(parameter int TLB = 32) (
     logic [31:0] pde, pte;
     logic [1:0] phase;               // crossing access: 0 first page, 1 second page
     logic [19:0] ppn0, ppn1;
-    logic [2:0] bytes, bi;
+    logic [3:0] bytes, bi;
     logic crossing;
-    logic [31:0] lin_last, acc;
+    logic [31:0] lin_last;
+    logic [63:0] acc;
 
-    assign bytes = req_size == 0 ? 3'd1 : req_size == 1 ? 3'd2 : 3'd4;
-    assign lin_last = req_probe ? req_last : req_lin + {29'b0, bytes} - 32'd1;
+    assign bytes = req_size == 0 ? 4'd1 : req_size == 1 ? 4'd2 : req_size == 2 ? 4'd4 : 4'd8;
+    assign lin_last = req_probe ? req_last : req_lin + {28'b0, bytes} - 32'd1;
     assign crossing = req_lin[31:12] != lin_last[31:12];
 
     // Combinational TLB lookups for the data request (both pages) and code.
@@ -111,22 +116,24 @@ module p5_mmu #(parameter int TLB = 32) (
     assign code_fault_code = fault_code;
 
     // Bus outputs
-    logic [31:0] baddr, bdata;
-    logic bvalid, bwrite, bword, bdword, bwalk, bsplit;
+    logic [31:0] baddr;
+    logic [63:0] bdata;
+    logic bvalid, bwrite, bword, bdword, bqword, bwalk, bsplit;
     assign mem_valid = bvalid;
     assign mem_write = bwrite;
     assign mem_word = bword;
     assign mem_dword = bdword;
+    assign mem_qword = bqword;
     assign mem_addr = baddr;
     assign mem_out = bdata;
     assign mem_walk = bwalk;
     assign mem_lock = bvalid && req_lock && !bwalk;
     assign mem_split = bsplit;
-    assign mem_split_index = bi[1:0];
+    assign mem_split_index = bi[2:0];
     assign mem_split_bytes = bytes;
 
     // A plain transfer completes in the cycle the bus is ready.
-    logic [31:0] rdata_r;
+    logic [63:0] rdata_r;
     assign done = state == DONE || (state == FAULT && !walk_code) || (state == XFER && mem_ready);
     assign rdata = state == XFER ? mem_in : rdata_r;
     assign fault = state == FAULT;
@@ -141,7 +148,7 @@ module p5_mmu #(parameter int TLB = 32) (
         wwrite <= write;
         wuser <= user;
         walk_code <= code;
-        bvalid <= 1; bwrite <= 0; bword <= 1; bdword <= 1; bwalk <= 1; bsplit <= 0;
+        bvalid <= 1; bwrite <= 0; bword <= 1; bdword <= 1; bqword <= 0; bwalk <= 1; bsplit <= 0;
         baddr <= {cr3[31:12], vpn[19:10], 2'b00};
         state <= PDE;
     endtask
@@ -181,7 +188,7 @@ module p5_mmu #(parameter int TLB = 32) (
             state <= IDLE;
             tv <= '0;
             victim <= 0;
-            bvalid <= 0; bwrite <= 0; bword <= 0; bdword <= 0; bwalk <= 0; bsplit <= 0;
+            bvalid <= 0; bwrite <= 0; bword <= 0; bdword <= 0; bqword <= 0; bwalk <= 0; bsplit <= 0;
             baddr <= 0; bdata <= 0;
             phase <= 0;
             bi <= 0;
@@ -203,7 +210,8 @@ module p5_mmu #(parameter int TLB = 32) (
                         // Untranslated: one transfer at the linear address.
                         if (req_probe) state <= DONE;
                         else begin
-                            bvalid <= 1; bwrite <= req_write; bword <= req_size != 0; bdword <= req_size == 2;
+                            bvalid <= 1; bwrite <= req_write; bword <= req_size != 0; bdword <= req_size[1];
+                            bqword <= req_size == 3;
                             bwalk <= 0; bsplit <= 0; baddr <= req_lin; bdata <= req_data;
                             state <= XFER;
                         end
@@ -215,7 +223,8 @@ module p5_mmu #(parameter int TLB = 32) (
                         start_walk(lin_last[31:12], req_write, req_user, 1'b0);
                     end else if (req_probe) state <= DONE;
                     else if (!crossing) begin
-                        bvalid <= 1; bwrite <= req_write; bword <= req_size != 0; bdword <= req_size == 2;
+                        bvalid <= 1; bwrite <= req_write; bword <= req_size != 0; bdword <= req_size[1];
+                        bqword <= req_size == 3;
                         bwalk <= 0; bsplit <= 0; baddr <= phys(req_lin, hppn0); bdata <= req_data;
                         state <= XFER;
                     end else begin
@@ -223,8 +232,8 @@ module p5_mmu #(parameter int TLB = 32) (
                         ppn1 <= hppn1;
                         bi <= 0;
                         acc <= 0;
-                        bvalid <= 1; bwrite <= req_write; bword <= 0; bdword <= 0; bwalk <= 0; bsplit <= 1;
-                        baddr <= phys(req_lin, hppn0); bdata <= {24'b0, req_data[7:0]};
+                        bvalid <= 1; bwrite <= req_write; bword <= 0; bdword <= 0; bqword <= 0; bwalk <= 0; bsplit <= 1;
+                        baddr <= phys(req_lin, hppn0); bdata <= {56'b0, req_data[7:0]};
                         state <= SPLIT;
                     end
                 end else if (code_req && code_allow && pg && !(chit && cok)) begin
@@ -232,20 +241,20 @@ module p5_mmu #(parameter int TLB = 32) (
                 end
             end
             PDE: if (mem_ready) begin
-                pde <= mem_in;
+                pde <= mem_in[31:0];
                 if (!mem_in[0]) walk_fault(1'b0);
                 else if (pse && mem_in[7]) begin
                     // 4 MiB page: rights from the PDE alone.
                     if (!rights_ok(mem_in[2], mem_in[1], wuser, wwrite)) walk_fault(1'b1);
                     else if (!mem_in[5] || (wwrite && !mem_in[6])) begin
-                        bvalid <= 1; bwrite <= 1; bdata <= mem_in | 32'h20 | (wwrite ? 32'h40 : 32'h0);
+                        bvalid <= 1; bwrite <= 1; bdata <= {32'b0, mem_in[31:0] | 32'h20 | (wwrite ? 32'h40 : 32'h0)};
                         state <= PDE_WR;
                     end else begin
                         fill(wvpn, {mem_in[31:22], wvpn[9:0]}, mem_in[2], mem_in[1], mem_in[6], 1'b1);
                         next_step();
                     end
                 end else if (!mem_in[5]) begin
-                    bvalid <= 1; bwrite <= 1; bdata <= mem_in | 32'h20;
+                    bvalid <= 1; bwrite <= 1; bdata <= {32'b0, mem_in[31:0] | 32'h20};
                     state <= PDE_WR;
                 end else begin
                     bvalid <= 1; bwrite <= 0;
@@ -265,11 +274,11 @@ module p5_mmu #(parameter int TLB = 32) (
                 end
             end
             PTE: if (mem_ready) begin
-                pte <= mem_in;
+                pte <= mem_in[31:0];
                 if (!mem_in[0]) walk_fault(1'b0);
                 else if (!rights_ok(pde[2] & mem_in[2], pde[1] & mem_in[1], wuser, wwrite)) walk_fault(1'b1);
                 else if (!mem_in[5] || (wwrite && !mem_in[6])) begin
-                    bvalid <= 1; bwrite <= 1; bdata <= mem_in | 32'h20 | (wwrite ? 32'h40 : 32'h0);
+                    bvalid <= 1; bwrite <= 1; bdata <= {32'b0, mem_in[31:0] | 32'h20 | (wwrite ? 32'h40 : 32'h0)};
                     state <= PTE_WR;
                 end else begin
                     fill(wvpn, mem_in[31:12], pde[2] & mem_in[2], pde[1] & mem_in[1], mem_in[6], 1'b0);
@@ -286,18 +295,18 @@ module p5_mmu #(parameter int TLB = 32) (
             end
             SPLIT: if (mem_ready) begin
                 logic [31:0] a;
-                logic [2:0] n;
+                logic [3:0] n;
                 acc[bi*8 +: 8] <= mem_in[7:0];
-                n = bi + 3'd1;
+                n = bi + 4'd1;
                 if (n == bytes) begin
                     bvalid <= 0;
-                    rdata_r <= acc | ({24'b0, mem_in[7:0]} << (bi * 8));
+                    rdata_r <= acc | ({56'b0, mem_in[7:0]} << (bi * 8));
                     state <= DONE;
                 end else begin
-                    a = req_lin + {29'b0, n};
+                    a = req_lin + {28'b0, n};
                     bi <= n;
                     baddr <= phys(a, a[31:12] == req_lin[31:12] ? ppn0 : ppn1);
-                    bdata <= {24'b0, req_data[n*8 +: 8]};
+                    bdata <= {56'b0, req_data[n*8 +: 8]};
                 end
             end
             DONE: state <= IDLE;

@@ -15,6 +15,9 @@ from unicorn import (Uc, UcError, UC_ARCH_X86, UC_MODE_16, UC_MODE_32, UC_PROT_A
 from unicorn import x86_const as x
 from unicorn.unicorn_const import UC_CTL_TLB_FLUSH
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import x87_model  # noqa: E402
+
 ROM_HASH = "ea664bfc414327ee0eff5b62484804774ccf95ddebf87c1e982d3d63aceeef62"
 DEFAULT_INSTRUCTION_BUDGET = 1_700_000
 REGS = [x.UC_X86_REG_EAX, x.UC_X86_REG_ECX, x.UC_X86_REG_EDX, x.UC_X86_REG_EBX,
@@ -273,6 +276,31 @@ def checkpoint_registers(uc):
 
 
 _PREFIXES = frozenset((0x26, 0x2e, 0x36, 0x3e, 0x64, 0x65, 0x66, 0x67, 0xf0, 0xf2, 0xf3))
+
+
+def _x87_escape(cpu, pc):
+    """(escape byte, ModR/M) of an ESC instruction at pc, (0x9b, 0) for
+    WAIT, or None. Prefixes are skipped."""
+    for offset in range(15):
+        byte = cpu.peek(pc + offset, 1)[0]
+        if byte in _PREFIXES:
+            continue
+        if 0xd8 <= byte <= 0xdf:
+            return byte, cpu.peek(pc + offset + 1, 1)[0]
+        if byte == 0x9b:
+            return byte, 0
+        return None
+    return None
+
+
+def _x87_state(cpu):
+    """FCW, FSW, tag word and the physical registers R0..R7 as 80-bit values."""
+    regs = []
+    for i in range(8):
+        mant, high = cpu.reg_read(x.UC_X86_REG_FP0 + i)
+        regs.append((high << 64) | mant)
+    return (cpu.reg_read(x.UC_X86_REG_FPCW), cpu.reg_read(x.UC_X86_REG_FPSW),
+            cpu.reg_read(x.UC_X86_REG_FPTAG), regs)
 # x87 escapes that only move control state; anything else is arithmetic,
 # a load/store of data, or a transcendental.
 _X87_CONTROL = frozenset(("fninit", "finit", "fldcw", "fnstcw", "fstcw", "fnstsw", "fstsw",
@@ -1135,6 +1163,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
     current_instruction_index = 0
     capture_current_instruction = True
     total_accesses = 0
+    x87_overrides = 0       # libm results replaced by correctly rounded ones
     interrupt_target_base = None
     memory_recording = True
 
@@ -1156,6 +1185,10 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
                 value = None
         elif not write:
             value = int.from_bytes(uc.mem_read(address, size), "little")
+        else:
+            # Measured: QEMU's 16-bit store of a wider helper value (FNSTENV
+            # FIP) reports the unmasked value; only `size` bytes are written.
+            value &= (1 << (8 * size)) - 1
         total_accesses += 1
         if not explore or capture_current_instruction:
             current_accesses.append((current_instruction_index, int(write),
@@ -1593,6 +1626,12 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         else:
             start_ip = (pc - (cs_bias if protected_base is None else protected_base)) & 0xffff
         pre_eax = read(x.UC_X86_REG_EAX) if opcode == 0x0f else 0
+        x87 = _x87_escape(cpu, pc) if (0xd8 <= opcode <= 0xdf or opcode == 0x9b or
+                                         opcode in _PREFIXES) else None
+        x87_pre = None
+        if (x87 is not None and x87[0] == 0xd9 and x87[1] in x87_model.TRANSCENDENTAL and
+                not read(x.UC_X86_REG_CR0) & 0xc):
+            x87_pre = _x87_state(cpu)
         start_cl = read(x.UC_X86_REG_CL) if opcode == 0xd3 else 0
         events.clear()
         instruction_access_total_before = total_accesses
@@ -1719,6 +1758,21 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
             for reg, value in zip((x.UC_X86_REG_EAX, x.UC_X86_REG_EBX,
                                    x.UC_X86_REG_ECX, x.UC_X86_REG_EDX), values):
                 cpu.reg_write(reg, value)
+        if x87_pre is not None:
+            # QEMU calls the host libm here; use the correctly rounded value
+            # instead (tb/x87_model.py).
+            cw, sw, _, regs = x87_pre
+            top = (sw >> 11) & 7
+            modeled = x87_model.model(x87[1], cw, regs[top], regs[(top + 1) & 7])
+            if modeled:
+                _, sw_after, _, regs_after = _x87_state(cpu)
+                top_after = (sw_after >> 11) & 7
+                for index, value in modeled.items():
+                    phys = (top_after + index) & 7
+                    if regs_after[phys] != value:
+                        cpu.reg_write(x.UC_X86_REG_FP0 + phys,
+                                      (value & ((1 << 64) - 1), value >> 64))
+                        x87_overrides += 1
         if opcode == 0xf3 and cpu.peek(pc+1, 1)[0] == 0x6d:
             # Unicorn probes each destination before REP INSW writes it.
             # Exclude probes even outside the captured window.
@@ -1891,6 +1945,9 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
             stats.retire(n, pc, stats_code, code32, cr0,
                          read(x.UC_X86_REG_CR4), start_cs & 3 if cr0 & 1 else 0,
                          bool(read(x.UC_X86_REG_EFLAGS) & 0x20000), cs != start_cs)
+        if x87 is not None and (record_reference or not explore):
+            cw, sw, tag, regs = _x87_state(cpu)
+            fpu_log.write(f"{n:x} {cw:x} {sw:x} {tag:x} " + " ".join(f"{r:x}" for r in regs) + "\n")
         if record_reference:
             archive.append(row, current_accesses)
         elif not explore:
@@ -1978,6 +2035,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         summary = {
             "name": name,
             "stop_reason": stop_reason,
+            "x87_libm_overrides": x87_overrides,
             "retired_instructions": retired_instructions,
             "instruction_budget": instruction_budget,
             "checkpoint": None if stop is None else f"0x{stop:08x}",
@@ -2012,6 +2070,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         summary = {
             "name": name,
             "stop_reason": stop_reason,
+            "x87_libm_overrides": x87_overrides,
             "retired_instructions": retired_instructions,
             "instruction_budget": instruction_budget,
             "checkpoint": None if stop is None else f"0x{stop:08x}",

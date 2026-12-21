@@ -27,16 +27,16 @@ module p5_core (
     output logic [2:0] io_size,
     input logic io_ready,
     input logic [31:0] io_in,
-    output logic mem_lock, mem_valid, mem_write, mem_word, mem_dword,
+    output logic mem_lock, mem_valid, mem_write, mem_word, mem_dword, mem_qword,
     // mem_walk marks page-table cycles; mem_split marks the byte cycles of
     // a paged access that crosses a page (index and total size alongside).
     output logic mem_walk, mem_split,
-    output logic [1:0] mem_split_index,
-    output logic [2:0] mem_split_bytes,
+    output logic [2:0] mem_split_index,
+    output logic [3:0] mem_split_bytes,
     output logic [31:0] mem_addr,
-    output logic [31:0] mem_out,
+    output logic [63:0] mem_out,
     input logic mem_ready,
-    input logic [31:0] mem_in,
+    input logic [63:0] mem_in,
     output logic [15:0] ds, es, ss,
     output logic [31:0] cr0, gdtr_base, idtr_base,
     output logic [31:0] ldtr_base, fs_base, gs_base,
@@ -65,7 +65,6 @@ module p5_core (
     logic [31:0] cr2, cr3, cr4;
     logic [31:0] dr [8];
     logic [15:0] ldtr_limit_r;
-    logic [15:0] fcw;
     logic pe;
     assign pe = cr0[0];
 
@@ -124,7 +123,7 @@ module p5_core (
         .code_req(code_xreq), .code_user(cpl == 3), .code_allow(state == IDLE && !redirect),
         .code_vpn(code_xvpn), .code_ok(code_xok), .code_fault(code_xfault), .code_ppn(code_xppn),
         .code_fault_code(code_xfault_code),
-        .mem_valid, .mem_write, .mem_word, .mem_dword, .mem_lock, .mem_walk, .mem_split,
+        .mem_valid, .mem_write, .mem_word, .mem_dword, .mem_qword, .mem_lock, .mem_walk, .mem_split,
         .mem_split_index, .mem_split_bytes, .mem_addr, .mem_out, .mem_ready, .mem_in
     );
 
@@ -197,13 +196,13 @@ module p5_core (
 
     // Segment access check. Intel 241430-004 ch. 11. QEMU does not check
     // segment limits, so a violation here is reported as a stop.
-    function automatic logic seg_ok(input logic [2:0] s, input logic [31:0] off, input logic [5:0] bytes,
+    function automatic logic seg_ok(input logic [2:0] s, input logic [31:0] off, input logic [6:0] bytes,
                                     input logic wr);
         logic [32:0] last;
         logic [7:0] a;
         logic ok;
         a = sacc[s];
-        last = {1'b0, off} + {27'b0, bytes} - 33'd1;
+        last = {1'b0, off} + {26'b0, bytes} - 33'd1;
         ok = 1;
         if (pe) begin
             if (a == 0) ok = 0;
@@ -223,7 +222,7 @@ module p5_core (
     logic [15:0] io_cport;
     logic [2:0] io_cbytes;
     state_t state;
-    logic [5:0] k;                      // step within the instruction
+    logic [6:0] k;                      // step within the instruction
     logic [31:0] t0, t1, t2, tres;      // temporaries
     logic [15:0] t3;                    // caller CS for far calls
     logic [31:0] tfl;                   // flags staged by a step
@@ -237,13 +236,15 @@ module p5_core (
     // to p5_mmu, which translates them and drives the data bus.
     logic m_valid, m_write, m_lock, m_sup, m_probe;
     logic [1:0] m_size;
-    logic [31:0] m_addr, m_data, m_rd, m_last;
+    logic [31:0] m_addr, m_rd, m_rd_hi, m_last;
+    logic [63:0] m_data;
     logic io_req, io_wr, io_last;
     logic [2:0] io_sz;
     logic [15:0] io_port;
     logic [31:0] io_data;
     logic mm_done, mm_fault;
-    logic [31:0] mm_rdata, mm_fault_lin;
+    logic [63:0] mm_rdata;
+    logic [31:0] mm_fault_lin;
     logic [2:0] mm_fault_code;
     logic tlb_flush, tlb_flush_page;
     logic [31:0] tlb_flush_addr;
@@ -284,7 +285,8 @@ module p5_core (
         C_NONE, C_RM, C_ALUA, C_INCR, C_MOVRI, C_MOFFS, C_XCHGA, C_PUSHR, C_POPR, C_PUSHI,
         C_PUSHSEG, C_POPSEG, C_PUSHA, C_POPA, C_PUSHF, C_POPF, C_ENTER, C_LEAVE, C_JCC,
         C_JMP, C_CALL, C_RET, C_JMPFAR, C_CALLFAR, C_RETF, C_IRET, C_INT, C_LOOP, C_STR,
-        C_FLAG, C_CONV, C_XLAT, C_NOP, C_HLT, C_IO, C_MOVSEG, C_LXS, C_SYS, C_BCD, C_INTR
+        C_FLAG, C_CONV, C_XLAT, C_NOP, C_HLT, C_IO, C_MOVSEG, C_LXS, C_SYS, C_BCD, C_INTR,
+        C_FPU, C_WAIT
     } cls_t;
     cls_t cls;
     // C_RM sub-kinds
@@ -369,7 +371,8 @@ module p5_core (
                 8'h8d: begin cls = C_RM; rk = R_LEA; supported = memop; end
                 8'h8e: begin cls = C_MOVSEG; sz = 1; supported = rf < 6 && rf != CS; end
                 8'h8f: begin cls = C_RM; rk = R_POPM; rm_write = 1; supported = rf == 0; end
-                8'h90, 8'h9b: cls = C_NOP;
+                8'h90: cls = C_NOP;
+                8'h9b: cls = C_WAIT;
                 8'h91, 8'h92, 8'h93, 8'h94, 8'h95, 8'h96, 8'h97: cls = C_XCHGA;
                 8'h98, 8'h99: cls = C_CONV;
                 8'h9a: cls = C_CALLFAR;
@@ -391,10 +394,7 @@ module p5_core (
                 8'hcc, 8'hcd: cls = C_INT;
                 8'hcf: cls = C_IRET;
                 8'hd7: cls = C_XLAT;
-                8'hd9: begin cls = C_SYS; supported = memop && (rf == 5 || rf == 7); end
-                8'hdb: begin cls = C_SYS; supported = d_modrm == 8'he3 || d_modrm == 8'he4; end
-                8'hdd: begin cls = C_SYS; supported = memop && rf == 7; end
-                8'hdf: begin cls = C_SYS; supported = d_modrm == 8'he0; end
+                8'hd8, 8'hd9, 8'hda, 8'hdb, 8'hdc, 8'hdd, 8'hde, 8'hdf: cls = C_FPU;
                 8'he0, 8'he1, 8'he2, 8'he3: cls = C_LOOP;
                 8'he4, 8'he5, 8'he6, 8'he7, 8'hec, 8'hed, 8'hee, 8'hef: begin cls = C_IO; sz = o[0] ? osz : 2'd0; end
                 8'he8: cls = C_CALL;
@@ -559,6 +559,61 @@ module p5_core (
         branch = d_osz ? t : {16'b0, t[15:0]};
     endfunction
 
+    // ------------------------------------------------------------------
+    // x87 unit (p5_fpu). The core runs the memory transfers of each
+    // ESC instruction in the order of QEMU's translate.c and helpers:
+    // loads, then the operation, then stores, then the pop or FNINIT.
+    logic fgo, ffin, fenv_wr, fst_wr, fpu_done, fpu_ud, fpu_unsup;
+    logic [2:0] fenv_widx, fst_widx, fi;
+    logic [15:0] fenv_wdata, fpu_fsw, fpu_fcw;
+    logic [79:0] fmval, fst_wdata, fpu_sval, fpu_st_rd;
+    logic [63:0] fq;
+    logic [31:0] fpu_env_rd, f_ip, f_dp;
+    logic [15:0] f_cs, f_ds;
+    logic [7:0][79:0] fpu_st;
+    logic [7:0] fpu_empty;
+    logic [5:0] fop;
+    assign fop = {d_op[2:0], rf};
+    p5_fpu fpu (
+        .clk, .rst_n, .go(fgo), .opc({d_op[2:0], d_modrm}), .memop, .mval(fmval), .done(fpu_done),
+        .ud(fpu_ud), .unsup(fpu_unsup), .sval(fpu_sval), .fin(ffin),
+        .fip_in(f_ip), .fdp_in(f_dp), .fcs_in(f_cs), .fds_in(f_ds),
+        .env_rd_idx(fenv_wr ? fenv_widx : 3'(k - 7'd51)), .env_rd(fpu_env_rd),
+        .st_idx(fst_wr ? fst_widx : fi), .st_rd(fpu_st_rd),
+        .env_wr(fenv_wr), .env_wdata(fenv_wdata), .st_wr(fst_wr), .st_wdata(fst_wdata),
+        .fsw(fpu_fsw), .fcw_out(fpu_fcw), .st_out(fpu_st), .empty_out(fpu_empty)
+    );
+    // Memory plan of an ESC instruction with a memory operand. Sizes in
+    // bytes; 10 is an m80 operand (qword then word), 11 packed BCD (bytes).
+    localparam logic [2:0] FE_NONE = 0, FE_LDENV = 1, FE_STENV = 2, FE_RSTOR = 3, FE_SAVE = 4;
+    logic [3:0] f_ld, f_st;
+    logic [2:0] f_env;
+    logic [6:0] f_bytes;
+    always_comb begin
+        f_ld = 0; f_st = 0; f_env = FE_NONE;
+        if (!fop[3]) f_ld = fop[5:4] == 2 ? 4'd8 : fop[5:4] == 3 ? 4'd2 : 4'd4;
+        else case (fop)
+            6'h08, 6'h18: f_ld = 4;
+            6'h28, 6'h3d: f_ld = 8;
+            6'h38, 6'h0d: f_ld = 2;
+            6'h1d: f_ld = 10;
+            6'h3c: f_ld = 11;
+            6'h0a, 6'h0b, 6'h1a, 6'h1b, 6'h19: f_st = 4;
+            6'h2a, 6'h2b, 6'h29, 6'h3f: f_st = 8;
+            6'h3a, 6'h3b, 6'h39, 6'h0f, 6'h2f: f_st = 2;
+            6'h1f: f_st = 10;
+            6'h3e: f_st = 11;
+            6'h0c: f_env = FE_LDENV;
+            6'h0e: f_env = FE_STENV;
+            6'h2c: f_env = FE_RSTOR;
+            6'h2e: f_env = FE_SAVE;
+            default: ;
+        endcase
+        if (f_env == FE_LDENV || f_env == FE_STENV) f_bytes = d_osz ? 7'd28 : 7'd14;
+        else if (f_env != FE_NONE) f_bytes = d_osz ? 7'd108 : 7'd94;
+        else f_bytes = 7'(f_ld >= 10 || f_st >= 10 ? 4'd10 : f_ld | f_st);
+    end
+
     // Outputs
     always_comb begin
         for (int i = 0; i < 8; i++) begin
@@ -616,6 +671,21 @@ module p5_core (
         m_data <= 0;
         m_sup <= sup;
         m_probe <= 1;
+    endtask
+    task automatic mreq8(input logic w, input logic [31:0] a, input logic [63:0] v);
+        mreq(w, 2'd3, a, v[31:0]);
+        m_data <= v;
+    endtask
+    // Complete an ESC instruction: pop/FNINIT and the FIP/FDP updates in
+    // p5_fpu, FNSTSW AX, then retire.
+    task automatic fpu_end(input logic [31:0] off);
+        ffin <= 1;
+        f_ip <= eip;
+        f_cs <= sel[CS];
+        f_dp <= off;
+        f_ds <= sel[ea_seg];
+        if (!memop && fop == 6'h3c) R[0][15:0] <= fpu_fsw;
+        finish(seq_eip);
     endtask
     task automatic iorq(input logic w, input logic [1:0] s, input logic [15:0] p, input logic [31:0] v, input logic last);
         io_req <= 1;
@@ -775,11 +845,11 @@ module p5_core (
             tr_sel <= 0; tr_base <= 0; tr_limit <= 32'hffff; tr_type <= 4'h3;
             cpl_r <= 0; snap_cpl <= 0;
             dcpl <= 0;
-            fcw <= 16'h037f;
             ex_flag <= 0; ex_push <= 0; ex_err <= 0;
             xf <= 0; xf_started <= 0;
             m_sup <= 0; m_probe <= 0; m_last <= 0;
             tlb_flush <= 0; tlb_flush_page <= 0; tlb_flush_addr <= 0;
+            fgo <= 0; ffin <= 0; fenv_wr <= 0; fst_wr <= 0;
             io_ok <= 0;
             state <= IDLE;
             k <= 0;
@@ -795,6 +865,10 @@ module p5_core (
             stop_now = 0;
             tlb_flush <= 0;
             tlb_flush_page <= 0;
+            fgo <= 0;
+            ffin <= 0;
+            fenv_wr <= 0;
+            fst_wr <= 0;
             case (state)
             IDLE: begin
                 smc <= 0;
@@ -864,7 +938,7 @@ module p5_core (
                     else if (mm_done) begin
                         m_valid <= 0;
                         m_sup <= 0;
-                        m_rd <= mm_rdata;
+                        m_rd <= mm_rdata[31:0];
                         ik <= ik + 1'b1;
                     end
                 end else case (ik)
@@ -911,8 +985,8 @@ module p5_core (
                     else if (mm_done) begin
                         m_valid <= 0;
                         m_sup <= 0;
-                        if (dk == 0) dlo <= mm_rdata;
-                        else if (dk == 1) dhi <= mm_rdata;
+                        if (dk == 0) dlo <= mm_rdata[31:0];
+                        else if (dk == 1) dhi <= mm_rdata[31:0];
                         dk <= dk + 1'b1;
                     end
                 end else begin
@@ -1064,7 +1138,8 @@ module p5_core (
                         m_lock <= 0;
                         m_sup <= 0;
                         m_probe <= 0;
-                        m_rd <= mm_rdata;
+                        m_rd <= mm_rdata[31:0];
+                        m_rd_hi <= mm_rdata[63:32];
                         if (m_write && hits_next(m_addr)) smc <= 1;
                         k <= k + 1'b1;
                     end
@@ -1642,7 +1717,7 @@ module p5_core (
                         logic [31:0] base_off;
                         base_off = esp_v - {28'b0, osz, 2'b0} * 4;
                         if (k == 0 && !seg_ok(SS, soff(base_off), osz == 2 ? 6'd32 : 6'd16, 1)) raise_seg(SS);
-                        else if (k < 8) mreq(1, osz, sbase[SS] + soff(esp_v - {29'b0, osz, 1'b0} * ({26'b0, k} + 32'd1)),
+                        else if (k < 8) mreq(1, osz, sbase[SS] + soff(esp_v - {29'b0, osz, 1'b0} * ({25'b0, k} + 32'd1)),
                                              R[k[2:0]]);
                         else begin
                             R[4] <= new_esp(-{28'b0, osz, 2'b0} * 4);
@@ -2066,29 +2141,111 @@ module p5_core (
                             finish(seq_eip);
                         end
                     end
+                    C_WAIT: begin
+                        // QEMU: #NM when CR0.MP and CR0.TS, then helper_fwait (#MF if ES and CR0.NE).
+                        if (cr0[1] && cr0[3]) raise(8'd7, 32'd0);
+                        else if (fpu_fsw[7] && cr0[5]) raise(8'd16, 32'd0);
+                        else finish(seq_eip);
+                    end
+                    C_FPU: begin
+                        logic [31:0] o, lin, p;
+                        o = d_asz ? ea_off : {16'b0, ea_off[15:0]};
+                        lin = sbase[ea_seg] + o;
+                        // FRSTOR/FNSAVE register image i
+                        p = lin + (d_osz ? 32'd28 : 32'd14) + 32'd10 * {29'b0, fi};
+                        if (k == 0) begin
+                            // ESC with CR0.EM or CR0.TS: #NM before any transfer.
+                            if (cr0[2] || cr0[3]) raise(8'd7, 32'd0);
+                            else if (fpu_ud) raise(8'd6, 32'd0);
+                            else if (fpu_unsup) halt_stop();
+                            else if (!memop) begin
+                                // FNOP runs helper_fwait.
+                                if (fop == 6'h0a && fpu_fsw[7] && cr0[5]) raise(8'd16, 32'd0);
+                                else begin fgo <= 1; k <= 50; end
+                            end else if (!seg_ok(ea_seg, o, f_bytes, f_st != 0 || f_env == FE_STENV || f_env == FE_SAVE))
+                                raise_seg(ea_seg);
+                            else if (f_env == FE_LDENV || f_env == FE_RSTOR) mreq(0, 1, lin, 0);
+                            else if (f_ld == 8 || f_ld == 10) mreq8(0, lin, 0);
+                            else if (f_ld == 11) mreq(0, 0, lin + 32'd8, 0);
+                            else if (f_ld != 0) mreq(0, f_ld == 4 ? 2'd2 : 2'd1, lin, 0);
+                            else begin fgo <= 1; k <= 50; end
+                        end else if (k < 50) begin
+                            // Loads
+                            if (f_ld == 11) begin
+                                // FBLD: bytes 8 down to 0, then the sign byte 9
+                                if (k <= 9) begin
+                                    fmval[8 * (9 - k) +: 8] <= m_rd[7:0];
+                                    mreq(0, 0, k == 9 ? lin + 32'd9 : lin + 32'd8 - {25'b0, k}, 0);
+                                end else begin
+                                    fmval[79:72] <= m_rd[7:0];
+                                    fgo <= 1; k <= 50;
+                                end
+                            end else if (f_ld == 10) begin
+                                if (k == 1) begin fq <= {m_rd_hi, m_rd}; mreq(0, 1, lin + 32'd8, 0); end
+                                else begin fmval <= {m_rd[15:0], fq}; fgo <= 1; k <= 50; end
+                            end else if (f_ld != 0) begin
+                                fmval <= {16'b0, m_rd_hi, m_rd};
+                                fgo <= 1; k <= 50;
+                            end else case (k)
+                                // FLDENV/FRSTOR: FCW, FSW, tag word (QEMU do_fldenv), registers
+                                1: begin
+                                    fenv_wr <= 1; fenv_widx <= 0; fenv_wdata <= m_rd[15:0];
+                                    mreq(0, 1, lin + (d_osz ? 32'd4 : 32'd2), 0);
+                                end
+                                2: begin t0 <= m_rd; mreq(0, 1, lin + (d_osz ? 32'd8 : 32'd4), 0); end
+                                3: begin fenv_wr <= 1; fenv_widx <= 1; fenv_wdata <= t0[15:0]; k <= 4; end
+                                4: begin
+                                    fenv_wr <= 1; fenv_widx <= 2; fenv_wdata <= m_rd[15:0];
+                                    fi <= 0;
+                                    if (f_env == FE_RSTOR) k <= 5;
+                                    else begin fgo <= 1; k <= 50; end
+                                end
+                                5: mreq8(0, p, 0);
+                                6: begin fq <= {m_rd_hi, m_rd}; mreq(0, 1, p + 32'd8, 0); end
+                                7: begin
+                                    fst_wr <= 1; fst_widx <= fi; fst_wdata <= {m_rd[15:0], fq};
+                                    if (fi == 7) k <= 8;
+                                    else begin fi <= fi + 1'b1; k <= 5; end
+                                end
+                                default: begin fgo <= 1; k <= 50; end
+                            endcase
+                        end else if (k == 50) begin
+                            if (fpu_done) begin
+                                fi <= 0;
+                                if (memop && (f_st != 0 || f_env == FE_STENV || f_env == FE_SAVE)) k <= 51;
+                                else fpu_end(o);
+                            end
+                        end else if (f_st == 10) begin
+                            if (k == 51) mreq8(1, lin, fpu_sval[63:0]);
+                            else if (k == 52) mreq(1, 1, lin + 32'd8, {16'b0, fpu_sval[79:64]});
+                            else fpu_end(o);
+                        end else if (f_st == 11) begin
+                            // FBSTP: sign byte 9, then bytes 0 to 8 (QEMU helper_fbst_ST0)
+                            if (k == 51) mreq(1, 0, lin + 32'd9, {24'b0, fpu_sval[79:72]});
+                            else if (k <= 60) mreq(1, 0, lin + {25'b0, k} - 32'd52, {24'b0, fpu_sval[8 * (k - 52) +: 8]});
+                            else fpu_end(o);
+                        end else if (f_st != 0) begin
+                            if (k == 51) begin
+                                if (f_st == 8) mreq8(1, lin, fpu_sval[63:0]);
+                                else mreq(1, f_st == 4 ? 2'd2 : 2'd1, lin, fpu_sval[31:0]);
+                            end else fpu_end(o);
+                        end else begin
+                            // FNSTENV/FNSAVE: seven environment fields, then ST(0..7)
+                            if (k <= 57) begin
+                                if (d_osz) mreq(1, 2, lin + 32'd4 * {25'b0, k - 7'd51}, fpu_env_rd);
+                                else mreq(1, 1, lin + 32'd2 * {25'b0, k - 7'd51}, fpu_env_rd);
+                            end else if (f_env == FE_STENV) fpu_end(o);
+                            else if (k == 58) mreq8(1, p, fpu_st_rd[63:0]);
+                            else if (k == 59) mreq(1, 1, p + 32'd8, {16'b0, fpu_st_rd[79:64]});
+                            else if (fi == 7) fpu_end(o);
+                            else begin fi <= fi + 1'b1; k <= 58; end
+                        end
+                    end
                     C_SYS: begin
                         logic [31:0] o, lin;
                         o = d_asz ? ea_off : {16'b0, ea_off[15:0]};
                         lin = sbase[ea_seg] + o;
-                        if (!d_two) begin
-                            // x87 control: FNINIT, FNSETPM, FLDCW, FNSTCW, FNSTSW.
-                            case (k)
-                                0: begin
-                                    if (d_op == 8'hdb) begin
-                                        if (d_modrm == 8'he3) fcw <= 16'h037f;
-                                        finish(seq_eip);
-                                    end else if (d_op == 8'hdf) begin
-                                        R[0][15:0] <= 0;
-                                        finish(seq_eip);
-                                    end else if (!seg_ok(ea_seg, o, 2, rf == 7)) raise_seg(ea_seg);
-                                    else mreq(rf == 7, 1, lin, d_op == 8'hd9 ? {16'b0, fcw} : 32'd0);
-                                end
-                                default: begin
-                                    if (d_op == 8'hd9 && rf == 5) fcw <= m_rd[15:0];
-                                    finish(seq_eip);
-                                end
-                            endcase
-                        end else case (d_op)
+                        case (d_op)
                             8'h00: begin
                                 // SLDT, STR, LLDT
                                 case (k)
