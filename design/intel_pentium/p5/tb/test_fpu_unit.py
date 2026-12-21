@@ -9,23 +9,30 @@ control word varies precision and rounding control. The bench loads the
 same state into p5_fpu and compares FCW, FSW, the tag word, ST(0..7) and
 the stored value.
 
-Usage: test_fpu_unit.py COUNT SEED OUT
+Usage: test_fpu_unit.py COUNT SEED OUT [trans]
+("trans" draws only the transcendental and FPREM/FPREM1 forms.)
 """
 import random
 import struct
 import sys
+from pathlib import Path
 
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_32
 from unicorn import x86_const as x
+
+sys.path.insert(0, str(Path(__file__).parent))
+import x87_model  # noqa: E402
 
 CODE = 0x1000
 OPND = 0x8000          # memory operand
 ENV_IN = 0x9000        # FRSTOR image
 ENV_OUT = 0xa000       # FNSAVE image
 
-# Transcendental and remainder register forms (p5_fpu_trans), FCMOV/FCOMI
-# (CPU-model dependent) and FNSTSW AX are excluded at this level.
-TRANS = {(0x0e, r) for r in (0, 1, 2, 3, 5)} | {(0x0f, r) for r in (0, 1, 3, 6, 7)}
+# FCMOV/FCOMI (CPU-model dependent) and FNSTSW AX are excluded at this
+# level. Transcendental results go through tb/x87_model.py (correctly
+# rounded libm), as in the oracle.
+TRANS = set()
+TRANSCENDENTAL = {(0x0e, r) for r in (0, 1, 2, 3)} | {(0x0f, r) for r in (1, 3, 6, 7)}
 
 
 def reg_forms():
@@ -89,6 +96,9 @@ def rand_x80(rng):
         return x80(s, e, m & ~((1 << rng.randrange(0, 64)) - 1))                 # integer-ish
     if k == 7:
         return x80(s, rng.choice([1, 2, 0x7ffe, 0x7ffd, 0x3c01, 0x3f81, 0x43fe, 0x407e]), m)
+    if k in (9, 10, 11):
+        # moderate magnitudes for the transcendental forms
+        return x80(s, 0x3fff + rng.randrange(-12, 12), m)
     if k == 8:
         # near a single or double rounding boundary
         low = rng.choice([0x7ff, 0x400, 0x3ff, 0x401, 0xff_ffff_ffff, 0x80_0000_0000, 0x7f_ffff_ffff])
@@ -138,8 +148,8 @@ def env_image(cw, sw, tag, regs):
     return img
 
 
-def run_one(rng, forms):
-    if rng.randrange(3):
+def run_one(rng, forms, trans_only=False):
+    if trans_only or rng.randrange(3):
         op, rm = rng.choice(forms)
         mem = False
         modrm = 0xc0 | ((op & 7) << 3) | rm
@@ -177,6 +187,9 @@ def run_one(rng, forms):
     oregs = [int.from_bytes(out[28 + 10 * i:38 + 10 * i], "little") for i in range(8)]
     after = bytes(uc.mem_read(OPND, 10))
     sval = int.from_bytes(after[:store], "little") if store else 0
+    if not mem and (op, rm) in TRANSCENDENTAL:
+        for index, value in x87_model.model(0xc0 | ((op & 7) << 3) | rm, cw, regs[0], regs[1]).items():
+            oregs[index] = value
     assert after[store:] == before[store:]
     # The bench gets the input state in physical order through ST(i).
     opc = ((op >> 3) << 8) | modrm
@@ -184,14 +197,16 @@ def run_one(rng, forms):
     return " ".join(f"{v:x}" for v in fields)
 
 
-def main(count, seed, out):
+def main(count, seed, out, trans_only=False):
     rng = random.Random(seed)
     forms = reg_forms()
+    if trans_only:
+        forms = sorted(TRANSCENDENTAL | {(0x0e, 5), (0x0f, 0)})
     with open(out, "w") as f:
         f.write(f"{count}\n")
         for _ in range(count):
-            f.write(run_one(rng, forms) + "\n")
+            f.write(run_one(rng, forms, trans_only) + "\n")
 
 
 if __name__ == "__main__":
-    main(int(sys.argv[1]), int(sys.argv[2]), sys.argv[3])
+    main(int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4:5] == ["trans"])

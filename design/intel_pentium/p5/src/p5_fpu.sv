@@ -191,7 +191,7 @@ module p5_fpu
     logic [1:0] tr_kind;                  // 0 write ST0, 1 ST1 then pop, 2 ST0 then push r1
     logic tr_nores;                       // out of range: no register change
     p5_fpu_trans trans (
-        .clk, .rst_n, .go(tr_go), .op(tr_op), .rc(rc), .a(tr_a), .b(tr_b), .done(tr_done),
+        .clk, .rst_n, .go(tr_go), .op(tr_op), .rc(rc), .x0(tr_a), .x1(tr_b), .done(tr_done),
         .r0(tr_r0), .r1(tr_r1), .cc(tr_cc), .ccmask(tr_ccmask), .kind(tr_kind), .nores(tr_nores)
     );
 

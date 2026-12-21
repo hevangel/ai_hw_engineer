@@ -5,7 +5,8 @@ does), seeds a data window with random dwords, then runs seeded random
 x87 instructions: loads and stores in every memory format (m16/m32/m64
 integer, m32/m64/m80 real, packed BCD), arithmetic in memory and register
 forms, compares, FXCH/FLD ST(i)/FSTP ST(i)/FFREE, FINCSTP/FDECSTP,
-constants, FCHS/FABS/FTST/FXAM/FSQRT/FRNDINT/FSCALE/FXTRACT, FLDCW with
+constants, FCHS/FABS/FTST/FXAM/FSQRT/FRNDINT/FSCALE/FXTRACT, the
+transcendentals and FPREM/FPREM1, FLDCW with
 random precision and rounding control, FNSTSW AX/m16, FNSTCW, FNCLEX,
 FNSTENV/FLDENV and FNSAVE/FRSTOR in 16- and 32-bit operand size, and WAIT.
 Unaligned operands are allowed. Unicorn, through tb/oracle.py, supplies
@@ -89,7 +90,9 @@ def instruction(rng):
         # constants and unary operations
         return rng.choice((b"\xd9\xe8", b"\xd9\xe9", b"\xd9\xea", b"\xd9\xeb", b"\xd9\xec", b"\xd9\xed",
                            b"\xd9\xee", b"\xd9\xe0", b"\xd9\xe1", b"\xd9\xfa", b"\xd9\xfc", b"\xd9\xfd",
-                           b"\xd9\xf4", b"\xd9\xd0", b"\x9b"))
+                           b"\xd9\xf4", b"\xd9\xd0", b"\x9b", b"\xd9\xfe", b"\xd9\xff", b"\xd9\xfb",
+                           b"\xd9\xf2", b"\xd9\xf3", b"\xd9\xf0", b"\xd9\xf1", b"\xd9\xf9", b"\xd9\xf8",
+                           b"\xd9\xf5"))
     if k < 35:
         # control word: MOV word [EBX+disp], cw; FLDCW; or FNSTCW / FNCLEX
         if rng.random() < 0.7:

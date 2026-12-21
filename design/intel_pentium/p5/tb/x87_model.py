@@ -117,8 +117,10 @@ def _cr(fn, *args):
         r = fn(*[mpmath.mpf(a) for a in args])
         if not mpmath.isfinite(r) or r == 0:
             return None
-        man, exp = mpmath.mpf(r).man_exp
-        return round_to_double(Fraction(int(man)) * Fraction(2) ** int(exp), 0)
+        # _mpf_ = (sign, mantissa, exponent, bit count); man_exp drops the sign.
+        sign, man, exp, _ = mpmath.mpf(r)._mpf_
+        q = Fraction(int(man)) * Fraction(2) ** int(exp)
+        return round_to_double(-q if sign else q, 0)
 
 
 def cr_sin(x):
@@ -142,6 +144,10 @@ def cr_log(x):
 
 
 def cr_exp2(x):
+    # Outside +-1100 the double result is +inf or +0, which glibc returns
+    # exactly; mpmath would build the huge power itself.
+    if abs(x) > 1100:
+        return None
     return _cr(lambda t: mpmath.power(2, t), x)
 
 

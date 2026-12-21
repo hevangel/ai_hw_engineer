@@ -14,7 +14,7 @@ package p5_fpu_pkg;
     localparam logic [78:0] X_INF = {15'h7fff, 64'h8000000000000000};
     localparam logic [1:0] RN = 0, RD = 1, RU = 2, RZ = 3;   // FCW.RC encoding
     // p5_fpu_trans implements F2XM1 FYL2X FPTAN FPATAN FPREM FPREM1 FYL2XP1 FSINCOS FSIN FCOS.
-    localparam bit TRANS_IMPLEMENTED = 0;
+    localparam bit TRANS_IMPLEMENTED = 1;
 
     function automatic logic [6:0] clz64(input logic [63:0] a);
         clz64 = 64;
