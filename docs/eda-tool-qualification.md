@@ -117,3 +117,23 @@ The 70 files from the former overlay corpus were moved byte for byte.
 These checks cover the tool workflows they exercise. Browser interaction,
 full historical software regressions, and mixed-language co-simulation have
 separate verification gates.
+
+### Final integrated verification
+
+Built from the root Dockerfile on Linux amd64. The local image digest was
+`sha256:d74a404983b4b2d5388b86f142db87f44b8f081a1bcd2e4189c1c7116a6965fb`.
+The unified runner passed **155/155** checks. The Apple II derivative built
+against that image and passed its **22/22** Icarus checks. The isolated
+Yosys 0.72, EQY and SBY preflight also passed **14/14** checks.
+
+```sh
+docker build --build-arg BUILD_JOBS=8 -t ai-hw-engineer:unify-eda-tools .
+docker run --rm -v "$PWD:/workspace" ai-hw-engineer:unify-eda-tools \
+    python3 -B eda_tools/check_eda_tools.py
+docker build -f system/apple_ii/Dockerfile \
+    --build-arg ENGINEER_IMAGE=ai-hw-engineer:unify-eda-tools \
+    -t ai-hw-engineer-apple-ii:unify-eda-tools .
+```
+
+The local report is `scratchpad/eda-audit/results.json`. Each probe's command,
+exit result and log path are recorded there.
