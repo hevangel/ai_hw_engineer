@@ -6,7 +6,10 @@ code runs seeded random instructions that touch a test region with pages
 that start not present, supervisor-only or read-only, cross page
 boundaries, call a routine on a not-present code page, and execute
 privileged, I/O, segment-load and divide instructions that fault. Ring 0
-handlers fix the page (#PF) or skip the instruction (#GP, #DE) and IRET.
+handlers fix the page (#PF) or skip the instruction (#GP, #DE, #BR),
+count INTO traps, clear CR0.TS on #NM, and IRET. The user code also runs
+CMPXCHG/XADD/CMPXCHG8B (with LOCK), BOUND, INTO, ARPL, RDTSC, SALC
+and x87 instructions.
 Unicorn, through tb/oracle.py, supplies every retirement row and memory
 transfer; tb_replay.sv checks p5_core against it.
 
@@ -104,7 +107,7 @@ def region_address(rng, size):
 def user_instructions(rng, prog, count):
     regs = ("eax", "ebx", "ecx", "edx", "esi", "edi", "ebp")
     for _ in range(count):
-        kind = rng.randrange(16)
+        kind = rng.randrange(23)
         r = rng.choice(regs)
         if kind <= 4:
             size, name = rng.choice(((4, "dword"), (2, "word"), (1, "byte")))
@@ -154,6 +157,35 @@ def user_instructions(rng, prog, count):
         elif kind == 14:
             prog.risky(f"mov dword ptr [{USER_CODE + 0x10:#x}], eax" if rng.random() < 0.3
                        else f"mov eax, dword ptr [{PT0:#x}]")
+        elif kind == 16:
+            m = f"dword ptr [{region_address(rng, 4):#x}]"
+            prog.risky(rng.choice((f"cmpxchg {m}, {r}", f"xadd {m}, {r}", f"lock xadd {m}, {r}",
+                                   f"lock cmpxchg {m}, {r}", f"lock add {m}, {r}", f"lock inc {m}")))
+            prog.emit(rng.choice(("cmpxchg ecx, edx", "xadd eax, ebx", "cmpxchg eax, esi", "xadd ecx, ecx",
+                                  "cmpxchg bl, dh", "xadd dx, si")))
+        elif kind == 17:
+            prog.risky(f"cmpxchg8b qword ptr [{region_address(rng, 8):#x}]")
+        elif kind == 18:
+            prog.risky(rng.choice((f"bound {r}, qword ptr [{region_address(rng, 8):#x}]",
+                                   f"bound {'ax' if r == 'eax' else 'cx'}, dword ptr [{region_address(rng, 4):#x}]")))
+            prog.emit("mov edx, 0x80")
+        elif kind == 19:
+            prog.emit("mov eax, 0x7fffffff")
+            prog.emit(f"add eax, {rng.randrange(2)}")
+            prog.code += b"\xce"                              # INTO
+        elif kind == 20:
+            # Measured: Unicorn 2.1.4 stops with UC_ERR_INSN_INVALID instead of
+            # delivering #UD, so UD2 and other #UD cases are not compared.
+            prog.risky(rng.choice((f"arpl word ptr [{region_address(rng, 2):#x}], cx", "arpl ax, cx",
+                                   "arpl dx, ax")))
+        elif kind == 21:
+            prog.emit("rdtsc")
+            prog.code += b"\xd6"                              # SALC
+        elif kind == 22:
+            m = f"dword ptr [{region_address(rng, 4):#x}]"
+            prog.risky(rng.choice(("fld1", f"fild {m}", f"fstp {m}", f"fld {m}", "fsin", "fninit", "fldpi",
+                                   f"fadd {m}", "fsqrt", "fxch st(1)")))
+            prog.emit("fnstsw ax")
         else:
             prog.emit("pushfd")
             prog.emit("popfd")
@@ -199,7 +231,8 @@ def build(count, seed):
 
     # IDT: #DE, #GP, #PF to ring 0 interrupt gates; INT 80h trap gate open
     # to ring 3; INT 81h gate restricted to ring 0; INT 82h ends the test.
-    vectors = {0: "de", 13: "gp", 14: "pf", 0x80: "sys", 0x81: "sys", 0x82: "exit"}
+    vectors = {0: "de", 4: "into", 5: "de", 6: "de", 7: "nm", 13: "gp", 14: "pf",
+               0x80: "sys", 0x81: "sys", 0x82: "exit"}
     labels = {}
     # Handlers address memory through SS: ring 3 may leave any DS loaded.
     handlers = Program(HANDLERS)
@@ -242,6 +275,12 @@ def build(count, seed):
     handlers.emit("pop eax")
     handlers.emit("add esp, 4")
     handlers.emit("iretd")
+    labels["into"] = handlers.here
+    handlers.emit(f"inc dword ptr ss:[{COUNTER:#x}]")
+    handlers.emit("iretd")
+    labels["nm"] = handlers.here
+    handlers.emit("clts")
+    handlers.emit("iretd")
     labels["sys"] = handlers.here
     handlers.emit(f"add dword ptr ss:[{COUNTER:#x}], 3")
     handlers.emit("xor eax, 0x5a5a5a5a")
@@ -251,7 +290,7 @@ def build(count, seed):
     handlers.emit("hlt")
     rom[HANDLERS - ROM:HANDLERS - ROM + len(handlers.code)] = handlers.code
     for vector, name in vectors.items():
-        dpl = 3 if vector in (0x80, 0x82) else 0
+        dpl = 3 if vector in (0x80, 0x82, 4) else 0
         kind = 0x0f if vector == 0x80 else 0x0e
         entry = gate(SELECTORS["code0"], labels[name], kind, dpl)
         rom[IDT - ROM + vector * 8:IDT - ROM + vector * 8 + 8] = entry
@@ -266,7 +305,8 @@ def build(count, seed):
     for line in ("mov eax, 0x10", "mov ds, ax", "mov es, ax", "mov ss, ax", "mov fs, ax", "mov gs, ax",
                  f"mov esp, {STACK0:#x}", f"lidt [{ROM + 0x88:#x}]", f"mov eax, {PD:#x}", "mov cr3, eax",
                  "mov eax, cr4", "or eax, 0x10", "mov cr4, eax", "mov eax, cr0",
-                 f"or eax, {0x80000000 | (0x10000 if rng.random() < 0.5 else 0):#x}", "mov cr0, eax",
+                 f"or eax, {0x80000000 | (0x10000 if rng.random() < 0.5 else 0) | (8 if rng.random() < 0.5 else 0):#x}",
+                 "mov cr0, eax",
                  "mov ax, 0x28", "ltr ax", "push 0x23", f"push {USER_STACK:#x}",
                  f"push {0x202 | (rng.choice((0, 0, 1, 3)) << 12):#x}", "push 0x1b", f"push {USER_CODE:#x}"):
         init.emit(line)

@@ -252,6 +252,10 @@ module p5_core (
     logic [19:0] code_xvpn, code_xppn;
     logic [2:0] code_xfault_code, fetch_fault_code;
     logic io_ok;                       // I/O permission already checked for this access
+    logic [63:0] tsc;                  // time-stamp counter: retired instructions
+    always_ff @(posedge clk)
+        if (!rst_n) tsc <= 0;
+        else if (retire) tsc <= tsc + 64'd1;
     always_ff @(posedge clk)
         if (code_xfault) fetch_fault_code <= code_xfault_code;
     assign io_valid = io_req;
@@ -286,14 +290,14 @@ module p5_core (
         C_PUSHSEG, C_POPSEG, C_PUSHA, C_POPA, C_PUSHF, C_POPF, C_ENTER, C_LEAVE, C_JCC,
         C_JMP, C_CALL, C_RET, C_JMPFAR, C_CALLFAR, C_RETF, C_IRET, C_INT, C_LOOP, C_STR,
         C_FLAG, C_CONV, C_XLAT, C_NOP, C_HLT, C_IO, C_MOVSEG, C_LXS, C_SYS, C_BCD, C_INTR,
-        C_FPU, C_WAIT
+        C_FPU, C_WAIT, C_UD, C_BOUND, C_CX8
     } cls_t;
     cls_t cls;
     // C_RM sub-kinds
     typedef enum logic [4:0] {
         R_ALU, R_GRP1, R_TEST, R_TESTI, R_NOT, R_NEG, R_MUL, R_INCDEC, R_SHIFT, R_SHD, R_BT,
         R_BTI, R_BSF, R_IMUL2, R_IMUL3, R_MOVST, R_MOVLD, R_MOVI, R_MOVX, R_LEA, R_XCHG,
-        R_SETCC, R_MOVSR, R_PUSHM, R_POPM, R_JMPM, R_CALLM, R_FARM
+        R_SETCC, R_MOVSR, R_PUSHM, R_POPM, R_JMPM, R_CALLM, R_FARM, R_CMPXCHG, R_XADD, R_ARPL
     } rkind_t;
     rkind_t rk;
     logic [1:0] osz;                   // 1 word, 2 dword
@@ -313,6 +317,17 @@ module p5_core (
             8'h06, 8'h08, 8'h09, 8'h20, 8'h21, 8'h22, 8'h23, 8'h30, 8'h32: privileged = 1;
             default: ;
         endcase
+    end
+
+    // LOCK: QEMU raises #UD for a register destination of the lockable
+    // read-modify-write forms and otherwise ignores the prefix (one core,
+    // no other bus master). ASSUMPTION, see spec.md.
+    logic lock_ud;
+    always_comb begin
+        lock_ud = 0;
+        if (d_lock && !memop && cls == C_RM &&
+            (rk == R_ALU || rk == R_GRP1 || rk == R_INCDEC || rk == R_NOT || rk == R_NEG ||
+             rk == R_BT || rk == R_BTI || rk == R_CMPXCHG || rk == R_XADD)) lock_ud = 1;
     end
 
     // Condition codes, Intel 241430-004 appendix B.
@@ -353,6 +368,8 @@ module p5_core (
                 8'h07, 8'h17, 8'h1f: cls = C_POPSEG;
                 8'h27, 8'h2f, 8'h37, 8'h3f, 8'hd4, 8'hd5: cls = C_BCD;
                 8'h60: cls = C_PUSHA;
+                8'h62: cls = C_BOUND;
+                8'h63: begin cls = C_RM; rk = R_ARPL; sz = 1; rm_read = 1; rm_write = 1; end
                 8'h61: cls = C_POPA;
                 8'h68, 8'h6a: cls = C_PUSHI;
                 8'h69, 8'h6b: begin cls = C_RM; rk = R_IMUL3; rm_read = 1; end
@@ -391,9 +408,10 @@ module p5_core (
                 8'hc8: begin cls = C_ENTER; supported = d_imm2[4:0] == 0; end
                 8'hc9: cls = C_LEAVE;
                 8'hca, 8'hcb: cls = C_RETF;
-                8'hcc, 8'hcd: cls = C_INT;
+                8'hcc, 8'hcd, 8'hce: cls = C_INT;
                 8'hcf: cls = C_IRET;
                 8'hd7: cls = C_XLAT;
+                8'hd6: cls = C_FLAG;                                              // SALC
                 8'hd8, 8'hd9, 8'hda, 8'hdb, 8'hdc, 8'hdd, 8'hde, 8'hdf: cls = C_FPU;
                 8'he0, 8'he1, 8'he2, 8'he3: cls = C_LOOP;
                 8'he4, 8'he5, 8'he6, 8'he7, 8'hec, 8'hed, 8'hee, 8'hef: begin cls = C_IO; sz = o[0] ? osz : 2'd0; end
@@ -435,6 +453,11 @@ module p5_core (
                 8'h00: begin cls = C_SYS; supported = rf <= 3; end
                 8'h01: begin cls = C_SYS; supported = rf != 5 && (memop || rf == 4 || rf == 6); end
                 8'h08, 8'h09: cls = C_NOP;                                      // INVD, WBINVD: no data cache
+                8'h0b: cls = C_UD;                                              // UD2
+                8'h30, 8'h31, 8'h32: cls = C_SYS;                               // WRMSR, RDTSC, RDMSR
+                8'hb0, 8'hb1: begin cls = C_RM; rk = R_CMPXCHG; sz = o[0] ? osz : 2'd0; aluop = 7; rm_read = 1; rm_write = 1; end
+                8'hc0, 8'hc1: begin cls = C_RM; rk = R_XADD; sz = o[0] ? osz : 2'd0; aluop = 0; rm_read = 1; rm_write = 1; end
+                8'hc7: cls = C_CX8;
                 8'h21, 8'h23: begin cls = C_SYS; supported = mod == 3; end
                 8'h02, 8'h03: begin cls = C_SYS; end
                 8'h06, 8'h20, 8'h22, 8'ha2: begin cls = C_SYS; supported = o != 8'h20 && o != 8'h22 || mod == 3; end
@@ -467,7 +490,6 @@ module p5_core (
         // VM86 and REP on non-string forms are outside the subset.
         if (vm) supported = 0;
         if ((d_rep || d_repne) && cls != C_STR && cls != C_NOP && cls != C_IO) supported = 0;
-        if (d_lock) supported = 0;
     end
 
     // ------------------------------------------------------------------
@@ -506,6 +528,7 @@ module p5_core (
                 R_BTI: begin a_b = d_imm; a_op = 5'd26 + {3'b0, rf[1:0]}; end
                 R_BSF: begin a_a = regval; a_b = rmval; end
                 R_INCDEC: a_b = 1;
+                R_CMPXCHG: begin a_a = rget(sz, 0); a_b = rmval; end
                 default: ;
             endcase
             C_ALUA: begin a_a = rget(sz, 0); a_b = d_imm & szmask(sz); end
@@ -891,6 +914,7 @@ module p5_core (
                     raise(8'd13, 32'd0);                       // more than 15 bytes
                 end else if (d_valid) begin
                     if (!supported || cls == C_NONE) halt_stop();
+                    else if (lock_ud) raise(8'd6, 32'd0);
                     // Instructions that need CPL 0 (Intel 241430-004 ch. 12), IOPL-sensitive
                     // CLI/STI, and in virtual-8086 mode PUSHF/POPF/INT n/IRET below IOPL 3.
                     else if (pe && (cpl != 0 || vm) && privileged) raise(8'd13, 32'd0);
@@ -1401,6 +1425,37 @@ module p5_core (
                                         if (memop) mreq(1, sz, lin, regval);
                                         else k <= 2;
                                     end
+                                    R_CMPXCHG: begin
+                                        // QEMU: the destination is always written; EAX gets the old value.
+                                        logic [31:0] oldv, newv;
+                                        oldv = v & szmask(sz);
+                                        newv = oldv == rget(sz, 0) ? regval : oldv;
+                                        tres <= newv;
+                                        t2 <= oldv;
+                                        tfl <= a_flags;
+                                        if (memop) mreq(1, sz, lin, newv);
+                                        else k <= 2;
+                                    end
+                                    R_XADD: begin
+                                        tres <= a_res;
+                                        t2 <= v & szmask(sz);
+                                        tfl <= a_flags;
+                                        if (memop) mreq(1, sz, lin, a_res);
+                                        else k <= 2;
+                                    end
+                                    R_ARPL: begin
+                                        // QEMU: ZF only; the destination is always written.
+                                        logic [15:0] d;
+                                        d = v[15:0];
+                                        if (!pe || vm) raise(8'd6, 32'd0);
+                                        else begin
+                                            if (d[1:0] < R[rf][1:0]) begin d[1:0] = R[rf][1:0]; t2 <= 1; end
+                                            else t2 <= 0;
+                                            tres <= {16'b0, d};
+                                            if (memop) mreq(1, 1, lin, {16'b0, d});
+                                            else k <= 2;
+                                        end
+                                    end
                                     R_MOVSR: begin
                                         if (memop) mreq(1, 1, lin, {16'b0, sel[rf]});
                                         else k <= 2;
@@ -1509,6 +1564,20 @@ module p5_core (
                                         eflags <= tfl;
                                     end
                                     R_MOVST: if (!memop) rset(sz, rm, regval);
+                                    R_CMPXCHG: begin
+                                        rset(sz, 0, t2);
+                                        if (!memop) rset(sz, rm, tres);
+                                        eflags <= tfl;
+                                    end
+                                    R_XADD: begin
+                                        rset(sz, rf, t2);
+                                        if (!memop) rset(sz, rm, tres);
+                                        eflags <= tfl;
+                                    end
+                                    R_ARPL: begin
+                                        if (!memop) rset(1, rm, tres);
+                                        eflags[6] <= t2[0];
+                                    end
                                     R_MOVLD: rset(sz, rf, v);
                                     R_MOVSR: if (!memop) rset(osz, rm, {16'b0, sel[rf]});
                                     R_MOVI: if (!memop) rset(sz, rm, d_imm);
@@ -1906,10 +1975,61 @@ module p5_core (
                         endcase
                     end
                     C_INT: begin
-                        vec <= d_op == 8'hcc ? 8'd3 : d_imm[7:0];
-                        in_int <= 1;
-                        hw_int <= 0;
-                        k <= 0;
+                        // INTO traps through vector 4 only with OF set.
+                        if (d_op == 8'hce && !eflags[11]) finish(seq_eip);
+                        else begin
+                            vec <= d_op == 8'hcc ? 8'd3 : d_op == 8'hce ? 8'd4 : d_imm[7:0];
+                            in_int <= 1;
+                            hw_int <= 0;
+                            k <= 0;
+                        end
+                    end
+                    C_UD: raise(8'd6, 32'd0);
+                    C_BOUND: begin
+                        // QEMU helper_boundl/boundw: both bounds are read, then #BR.
+                        logic [31:0] o, lin;
+                        o = d_asz ? ea_off : {16'b0, ea_off[15:0]};
+                        lin = sbase[ea_seg] + o;
+                        case (k)
+                            0: begin
+                                if (!memop) raise(8'd6, 32'd0);
+                                else if (!seg_ok(ea_seg, o, d_osz ? 7'd8 : 7'd4, 0)) raise_seg(ea_seg);
+                                else mreq(0, osz, lin, 0);
+                            end
+                            1: begin t0 <= m_rd; mreq(0, osz, lin + (d_osz ? 32'd4 : 32'd2), 0); end
+                            default: begin
+                                logic signed [31:0] v, lo, hi;
+                                v = d_osz ? R[rf] : sx16(R[rf][15:0]);
+                                lo = d_osz ? t0 : sx16(t0[15:0]);
+                                hi = d_osz ? m_rd : sx16(m_rd[15:0]);
+                                if (v < lo || v > hi) raise(8'd5, 32'd0);
+                                else finish(seq_eip);
+                            end
+                        endcase
+                    end
+                    C_CX8: begin
+                        // CMPXCHG8B m64 (QEMU helper_cmpxchg8b_unlocked: the store always happens)
+                        logic [31:0] o, lin;
+                        o = d_asz ? ea_off : {16'b0, ea_off[15:0]};
+                        lin = sbase[ea_seg] + o;
+                        case (k)
+                            0: begin
+                                if (!memop || rf != 1) raise(8'd6, 32'd0);
+                                else if (!seg_ok(ea_seg, o, 7'd8, 1)) raise_seg(ea_seg);
+                                else mreq8(0, lin, 0);
+                            end
+                            1: begin
+                                t0 <= m_rd;
+                                t1 <= m_rd_hi;
+                                if ({m_rd_hi, m_rd} == {R[2], R[0]}) begin t2 <= 1; mreq8(1, lin, {R[1], R[3]}); end
+                                else begin t2 <= 0; mreq8(1, lin, {m_rd_hi, m_rd}); end
+                            end
+                            default: begin
+                                if (!t2[0]) begin R[0] <= t0; R[2] <= t1; end
+                                eflags[6] <= t2[0];
+                                finish(seq_eip);
+                            end
+                        endcase
                     end
                     C_LOOP: begin
                         logic [31:0] c;
@@ -2008,6 +2128,7 @@ module p5_core (
                             8'hfa: eflags[9] <= 0;
                             8'hfb: eflags[9] <= 1;
                             8'hfc: eflags[10] <= 0;
+                            8'hd6: R[0][7:0] <= {8{eflags[0]}};
                             default: eflags[10] <= 1;
                         endcase
                         finish(seq_eip);
@@ -2246,6 +2367,20 @@ module p5_core (
                         o = d_asz ? ea_off : {16'b0, ea_off[15:0]};
                         lin = sbase[ea_seg] + o;
                         case (d_op)
+                            8'h30: finish(seq_eip);                              // WRMSR: no modeled MSRs
+                            8'h32: begin                                         // RDMSR reads 0 (Unicorn, measured)
+                                R[0] <= 0; R[2] <= 0;
+                                finish(seq_eip);
+                            end
+                            8'h31: begin
+                                // RDTSC: #GP at CPL > 0 with CR4.TSD. ASSUMPTION (spec.md): the
+                                // counter is the number of instructions retired before this one.
+                                if (pe && cpl != 0 && cr4[2]) raise(8'd13, 32'd0);
+                                else begin
+                                    R[0] <= tsc[31:0]; R[2] <= tsc[63:32];
+                                    finish(seq_eip);
+                                end
+                            end
                             8'h00: begin
                                 // SLDT, STR, LLDT
                                 case (k)

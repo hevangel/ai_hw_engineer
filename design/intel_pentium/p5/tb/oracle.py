@@ -1185,9 +1185,10 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
                 value = None
         elif not write:
             value = int.from_bytes(uc.mem_read(address, size), "little")
-        else:
+        if write:
             # Measured: QEMU's 16-bit store of a wider helper value (FNSTENV
-            # FIP) reports the unmasked value; only `size` bytes are written.
+            # FIP) reports the unmasked value, and 8-byte stores report a
+            # signed value; only `size` bytes are written.
             value &= (1 << (8 * size)) - 1
         total_accesses += 1
         if not explore or capture_current_instruction:
@@ -1758,6 +1759,12 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
             for reg, value in zip((x.UC_X86_REG_EAX, x.UC_X86_REG_EBX,
                                    x.UC_X86_REG_ECX, x.UC_X86_REG_EDX), values):
                 cpu.reg_write(reg, value)
+        if (opcode == 0x0f and cpu.peek(pc+1, 1)[0] == 0x31 and
+                (read(x.UC_X86_REG_EIP) - start_ip) & 0xffff == 2):
+            # QEMU reads the host TSC. ASSUMPTION (spec.md): the counter is the
+            # number of instructions retired before this one.
+            cpu.reg_write(x.UC_X86_REG_EAX, n & 0xffffffff)
+            cpu.reg_write(x.UC_X86_REG_EDX, (n >> 32) & 0xffffffff)
         if x87_pre is not None:
             # QEMU calls the host libm here; use the correctly rounded value
             # instead (tb/x87_model.py).

@@ -110,10 +110,17 @@ module p5_fpu
 
     // ------------------------------------------------------------------
     // Rounding control and precision control
-    logic [1:0] rc;                       // FCW.RC
+    // QEMU keeps the rounding state in fp_status and updates it only when
+    // FCW is written (cpu_set_fpuc: FLDCW, FNINIT, FLDENV, FRSTOR, FNSAVE).
+    // At reset Unicorn's FCW reads 0000h but fp_status rounds to nearest at
+    // 64 bits (ASSUMPTION, measured, spec.md).
+    logic [1:0] rc;                       // rounding control in effect
     logic [1:0] pc;                       // 0: 24 bits, 1: 53 bits, 2: 64 bits (QEMU: PC=1 is 64)
-    assign rc = fpuc[11:10];
-    assign pc = fpuc[9:8] == 0 ? 2'd0 : fpuc[9:8] == 2 ? 2'd1 : 2'd2;
+    task automatic set_fcw(input logic [15:0] v);
+        fpuc <= v;
+        rc <= v[11:10];
+        pc <= v[9:8] == 0 ? 2'd0 : v[9:8] == 2 ? 2'd1 : 2'd2;
+    endtask
 
     // ------------------------------------------------------------------
     // Instruction decode (QEMU translate.c, op = escape bits 2:0 and ModR/M.reg)
@@ -206,12 +213,16 @@ module p5_fpu
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin
-            // FNINIT state; Intel 241430-004 table 4-2 for the reset values.
+            // Reset state. Intel 241430-004 table 4-2 gives FCW 0040h, FSW 0,
+            // TW 5555h (all registers valid, +0). ASSUMPTION (measured, spec.md):
+            // the reference resets FCW to 0000h; the RTL follows it.
             for (int i = 0; i < 8; i++) st[i] <= 0;
-            empty <= 8'hff;
+            empty <= 8'h00;
             top <= 0;
             fpus <= 0;
-            fpuc <= 16'h037f;
+            fpuc <= 16'h0000;
+            rc <= RN;
+            pc <= 2'd2;
             fpip <= 0; fpdp <= 0; fpcs <= 0; fpds <= 0;
             fs <= S_IDLE;
             done <= 0;
@@ -224,7 +235,7 @@ module p5_fpu
             tr_go <= 0;
             if (env_wr) begin
                 case (env_rd_idx)
-                    0: fpuc <= env_wdata;
+                    0: set_fcw(env_wdata);
                     1: begin
                         top <= env_wdata[13:11];
                         fpus <= (env_wdata & ~16'hb800) | (env_wdata[7] ? 16'h8000 : 16'h0);
@@ -236,7 +247,7 @@ module p5_fpu
             if (fin) begin
                 if (fin_init) begin
                     fpus <= 0; top <= 0; fpcs <= 0; fpds <= 0; fpip <= 0; fpdp <= 0;
-                    fpuc <= 16'h037f; empty <= 8'hff;
+                    set_fcw(16'h037f); empty <= 8'hff;
                 end else begin
                     if (fin_pop && fin_pop2) begin
                         empty[top] <= 1; empty[top + 3'd1] <= 1; top <= top + 3'd2;
@@ -307,7 +318,7 @@ module p5_fpu
                             sval_r <= {64'b0, (i32[31:15] == 0 || i32[31:15] == 17'h1ffff) ? i32[15:0] : 16'h8000};
                             fin_pop <= op[0];
                         end
-                        6'h0d: begin fpuc <= mval[15:0]; fin_ip <= 0; fin_dp <= 0; end
+                        6'h0d: begin set_fcw(mval[15:0]); fin_ip <= 0; fin_dp <= 0; end
                         6'h0f: begin sval_r <= {64'b0, fpuc}; fin_ip <= 0; fin_dp <= 0; end
                         6'h2f: begin sval_r <= {64'b0, fsw}; fin_ip <= 0; fin_dp <= 0; end
                         6'h0c, 6'h0e, 6'h2c: begin fin_ip <= 0; fin_dp <= 0; end
@@ -442,7 +453,7 @@ module p5_fpu
                         2: begin fpus <= fpus & 16'h7f00; fin_ip <= 0; end
                         3: begin
                             fpus <= 0; top <= 0; fpcs <= 0; fpds <= 0; fpip <= 0; fpdp <= 0;
-                            fpuc <= 16'h037f; empty <= 8'hff; fin_ip <= 0;
+                            set_fcw(16'h037f); empty <= 8'hff; fin_ip <= 0;
                         end
                         default: ;                                         // FENI FDISI FSETPM
                     endcase
