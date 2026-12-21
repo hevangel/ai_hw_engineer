@@ -1,0 +1,6 @@
+`verilator_config
+// The shared Z80 has dormant opcode constants and unused arithmetic bits.
+// Scope the integration waivers to the dependency so board warnings still fail.
+lint_off -rule UNUSEDPARAM -file "*/design/zilog_z80/src/zilog_z80_defs.svh"
+lint_off -rule UNUSEDSIGNAL -file "*/design/zilog_z80/src/zilog_z80.sv"
+lint_off -rule UNUSEDSIGNAL -file "*/design/zilog_z80/src/zilog_z80_alu.sv"

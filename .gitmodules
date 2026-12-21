@@ -71,3 +71,6 @@
 [submodule "external/aitorgomez-net/SPK286"]
 	path = external/aitorgomez-net/SPK286
 	url = https://github.com/aitorgomez-net/SPK286.git
+[submodule "rom"]
+	path = rom
+	url = http://localhost/gogs/data/ai_hw_engineer_roms

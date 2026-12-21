@@ -42,7 +42,7 @@ module pac_man_memory (
         end else if (a < 16'h4800) begin
             read_eff = color[a[9:0]];                // 4400h-47FFh
         end else if (a < 16'h4ff0) begin
-            read_eff = ram[a - 16'h4800];             // 4800h-4FEFh
+            read_eff = ram[a[10:0]];             // 4800h-4FEFh
         end else begin
             read_eff = spr[a[3:0]];                  // 4FF0h-4FFFh
         end
@@ -67,7 +67,7 @@ module pac_man_memory (
             end else if (waddr < 16'h4800) begin
                 color[waddr[9:0]] <= wdata;
             end else if (waddr < 16'h4ff0) begin
-                ram[waddr - 16'h4800] <= wdata;
+                ram[waddr[10:0]] <= wdata;
             end else begin
                 spr[waddr[3:0]] <= wdata;
             end

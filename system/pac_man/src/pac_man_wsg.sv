@@ -23,14 +23,12 @@ module pac_man_wsg (
     input  logic [7:0]  sound_wdata,
     output logic [3:0]  audio_out
 );
-    typedef struct packed {
-        logic [31:0] phase;
-        logic [31:0] freq;
-        logic [3:0]  volume;
-        logic [2:0]  waveform;
-    } voice_t;
+    wire [3:0] unused_sound_wdata = sound_wdata[7:4];
 
-    voice_t voice [0:2];
+    logic [31:0] phase [0:2];
+    logic [31:0] frequency [0:2];
+    logic [3:0] volume [0:2];
+    logic [2:0] waveform [0:2];
     logic [3:0] sample [0:2];
 
     // Waveform tables: 8 waveforms x 32 samples, 4-bit each.
@@ -66,7 +64,7 @@ module pac_man_wsg (
 
     always_comb begin
         for (int v = 0; v < 3; v = v + 1)
-            sample[v] = wave(voice[v].waveform, voice[v].phase[28:24]);
+            sample[v] = wave(waveform[v], phase[v][28:24]);
     end
 
     // Mix: sum samples scaled by volume, clamp to 4-bit.
@@ -74,44 +72,44 @@ module pac_man_wsg (
     always_comb begin
         mix = 8'd0;
         for (int v = 0; v < 3; v = v + 1)
-            mix = mix + (sample[v] & {4{voice[v].volume != 4'd0}});
-        audio_out = (mix > 4'hf) ? 4'hf : mix[3:0];
+            mix = mix + {4'b0000, (sample[v] & {4{volume[v] != 4'd0}})};
+        audio_out = (mix > 8'h0f) ? 4'hf : mix[3:0];
     end
 
     // Register writes (one-cycle events).
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             for (int v = 0; v < 3; v = v + 1) begin
-                voice[v].phase   <= 32'd0;
-                voice[v].freq    <= 32'd0;
-                voice[v].volume  <= 4'd0;
-                voice[v].waveform <= 3'd0;
+                phase[v]   <= 32'd0;
+                frequency[v]    <= 32'd0;
+                volume[v]  <= 4'd0;
+                waveform[v] <= 3'd0;
             end
         end else begin
             for (int v = 0; v < 3; v = v + 1)
-                voice[v].phase <= voice[v].phase + voice[v].freq;
+                phase[v] <= phase[v] + frequency[v];
 
             if (sound_wr && sound_enable) begin
                 unique case (sound_addr)
-                    6'd5:  voice[0].waveform <= sound_wdata[2:0];
-                    6'd10: voice[1].waveform <= sound_wdata[2:0];
-                    6'd15: voice[2].waveform <= sound_wdata[2:0];
-                    6'd16: voice[0].freq[3:0]   <= sound_wdata[3:0];
-                    6'd17: voice[0].freq[7:4]   <= sound_wdata[3:0];
-                    6'd18: voice[0].freq[11:8]  <= sound_wdata[3:0];
-                    6'd19: voice[0].freq[15:12] <= sound_wdata[3:0];
-                    6'd20: voice[0].freq[19:16] <= sound_wdata[3:0];
-                    6'd21: voice[0].volume <= sound_wdata[3:0];
-                    6'd22: voice[1].freq[3:0]   <= sound_wdata[3:0];
-                    6'd23: voice[1].freq[7:4]   <= sound_wdata[3:0];
-                    6'd24: voice[1].freq[11:8]  <= sound_wdata[3:0];
-                    6'd25: voice[1].freq[15:12] <= sound_wdata[3:0];
-                    6'd26: voice[1].freq[19:16] <= sound_wdata[3:0];
-                    6'd27: voice[1].volume <= sound_wdata[3:0];
-                    6'd28: voice[2].freq[3:0]   <= sound_wdata[3:0];
-                    6'd29: voice[2].freq[7:4]   <= sound_wdata[3:0];
-                    6'd30: voice[2].freq[11:8]  <= sound_wdata[3:0];
-                    6'd31: voice[2].freq[15:12] <= sound_wdata[3:0];
+                    6'd5:  waveform[0] <= sound_wdata[2:0];
+                    6'd10: waveform[1] <= sound_wdata[2:0];
+                    6'd15: waveform[2] <= sound_wdata[2:0];
+                    6'd16: frequency[0][3:0]   <= sound_wdata[3:0];
+                    6'd17: frequency[0][7:4]   <= sound_wdata[3:0];
+                    6'd18: frequency[0][11:8]  <= sound_wdata[3:0];
+                    6'd19: frequency[0][15:12] <= sound_wdata[3:0];
+                    6'd20: frequency[0][19:16] <= sound_wdata[3:0];
+                    6'd21: volume[0] <= sound_wdata[3:0];
+                    6'd22: frequency[1][3:0]   <= sound_wdata[3:0];
+                    6'd23: frequency[1][7:4]   <= sound_wdata[3:0];
+                    6'd24: frequency[1][11:8]  <= sound_wdata[3:0];
+                    6'd25: frequency[1][15:12] <= sound_wdata[3:0];
+                    6'd26: frequency[1][19:16] <= sound_wdata[3:0];
+                    6'd27: volume[1] <= sound_wdata[3:0];
+                    6'd28: frequency[2][3:0]   <= sound_wdata[3:0];
+                    6'd29: frequency[2][7:4]   <= sound_wdata[3:0];
+                    6'd30: frequency[2][11:8]  <= sound_wdata[3:0];
+                    6'd31: frequency[2][15:12] <= sound_wdata[3:0];
                     default: ;
                 endcase
             end

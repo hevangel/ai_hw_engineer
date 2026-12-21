@@ -89,7 +89,10 @@ module pac_man (
     logic [15:0] core_pc, core_sp;
     logic [63:0] core_regs, core_alt;
     logic [15:0] core_ix, core_iy;
-    logic [7:0]  core_i, core_r, core_flags;
+    logic [7:0]  core_i, core_r;
+    logic unused_cpu_m1, unused_cpu_iff1;
+    logic [1:0] unused_cpu_im;
+    logic [15:0] unused_cpu_wz;
     zilog_z80 cpu (
         .clk, .rst_n(core_rst_n),
         .bus_ready_i(bus_go),
@@ -103,7 +106,8 @@ module pac_man (
         .bus_addr_o(bus_addr),
         .bus_wdata_o(bus_wdata),
         .halt_o(core_halted),
-        .bus_m1_o(), .iff1_o(), .im_o(), .wz_o(),
+        .bus_m1_o(unused_cpu_m1), .iff1_o(unused_cpu_iff1),
+        .im_o(unused_cpu_im), .wz_o(unused_cpu_wz),
         .retire_o(core_retire),
         .fault_o(core_fault),
         .pc_o(core_pc),
@@ -147,12 +151,13 @@ module pac_man (
     logic        sprite_is_x;
     logic [7:0]  sprite_data;
     logic        watchdog_clear;
+    logic        unused_coin_counter_pulse;
     pac_man_io io (
         .clk, .rst_n(core_rst_n),
         .addr(bus_addr), .wdata(bus_wdata), .we(io_we),
         .in0, .in1, .dsw, .rdata(io_rdata),
         .irq_enable, .sound_enable, .flip_screen, .lamp1, .lamp2,
-        .coin_lockout, .coin_counter_pulse(),
+        .coin_lockout, .coin_counter_pulse(unused_coin_counter_pulse),
         .sound_wr(sound_wr), .sound_addr(sound_addr), .sound_wdata(sound_wdata),
         .sprite_wr(sprite_wr), .sprite_index(sprite_index), .sprite_is_x(sprite_is_x),
         .sprite_data(sprite_data), .watchdog_clear(watchdog_clear)
@@ -160,29 +165,31 @@ module pac_man (
     assign io_we = bus_xfer && mmio && bus_write;
 
     // Sprite x/y from the I/O write events (0x5060-0x506F).
-    logic [7:0] sprite_x [0:7], sprite_y [0:7];
-    logic [7:0] sprite_ctrl [0:7], sprite_pal [0:7];
+    logic [63:0] sprite_x, sprite_y;
+    logic [63:0] sprite_ctrl, sprite_pal;
     always_ff @(posedge clk) begin
         if (sprite_wr) begin
-            if (sprite_is_x)  sprite_x[sprite_index]  <= sprite_data;
-            else              sprite_y[sprite_index]  <= sprite_data;
+            if (sprite_is_x)  sprite_x[{sprite_index, 3'b000} +: 8]  <= sprite_data;
+            else              sprite_y[{sprite_index, 3'b000} +: 8]  <= sprite_data;
         end
         // Sprite control/palette latched from memory writes to 0x4FF0-0x4FFF.
         if (mem_xfer && bus_write && bus_addr >= 16'h4ff0 && bus_addr <= 16'h4fff) begin
-            if (bus_addr[0])  sprite_pal [bus_addr[3:1]] <= bus_wdata;
-            else              sprite_ctrl[bus_addr[3:1]] <= bus_wdata;
+            if (bus_addr[0])  sprite_pal [{bus_addr[3:1], 3'b000} +: 8] <= bus_wdata;
+            else              sprite_ctrl[{bus_addr[3:1], 3'b000} +: 8] <= bus_wdata;
         end
     end
 
     // ---------------------------------------------------------------- video
     logic frame_start;
+    logic unused_frame_done, unused_frame_valid;
     pac_man_video video (
         .clk, .rst_n, .frame_start_i(frame_start),
         .sprite_y(sprite_y), .sprite_x(sprite_x),
         .sprite_ctrl(sprite_ctrl), .sprite_pal(sprite_pal),
         .video_tile_addr(v_tile_addr), .video_tile_rdata(v_tile_data),
         .video_color_addr(v_color_addr), .video_color_rdata(v_color_data),
-        .fb_addr(host_fb_addr), .fb_rdata(host_fb_rdata), .frame_done_o(), .frame_valid_o()
+        .fb_addr(host_fb_addr), .fb_rdata(host_fb_rdata),
+        .frame_done_o(unused_frame_done), .frame_valid_o(unused_frame_valid)
     );
 
     // ---------------------------------------------------------------- sound
