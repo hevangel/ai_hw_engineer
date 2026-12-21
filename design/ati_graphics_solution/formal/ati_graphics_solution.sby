@@ -1,0 +1,33 @@
+# Card top with display memory and font ROM as black boxes (read data
+# unconstrained). prove (abc pdr, unbounded): only one personality decodes
+# any port, the colour card never answers 3Bxh and the mono card never 3Dxh,
+# nothing outside B0000h-BFFFFh decodes, the CGA window aliases 16 KB unless
+# an extended mode is active, write-only/undecoded registers never drive the
+# bus, the dot counter stays within one character, plus the CRTC properties.
+# cover (smtbmc yices): each personality switch and memory window.
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+cover: mode cover
+cover: depth 30
+
+[engines]
+prove: abc pdr
+cover: smtbmc yices
+
+[script]
+read -formal -DFORMAL ati_gs_crtc.sv ati_gs_vram.sv ati_gs_font_rom.sv
+read -formal -DFORMAL ati_gs_pixel.sv ati_graphics_solution.sv
+prep -top ati_graphics_solution
+flatten
+
+[files]
+../src/ati_gs_defs.svh
+../src/ati_gs_crtc.sv
+../src/ati_gs_vram.sv
+../src/ati_gs_font_rom.sv
+../src/ati_gs_pixel.sv
+../src/ati_graphics_solution.sv
