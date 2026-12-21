@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pac-Man (Namco, 1980) - RTL cabinet</title>
+<link rel="stylesheet" href="style.css">
+<div class="shell">
+  <div class="cabinet">
+    <div class="screen-wrap">
+      <div class="screen-label">Color RAM preview</div>
+      <canvas id="screen" width="288" height="224"></canvas>
+      <div class="bezel">
+        <div class="led" id="led-run"></div>
+        <div class="led" id="led-irq"></div>
+        <div class="title">PAC-MAN</div>
+      </div>
+    </div>
+    <div class="controls">
+      <div class="pad">
+        <button id="btn-run">RUN / STOP</button>
+        <button id="btn-reset">RESET</button>
+        <div class="arrows">
+          <button class="arrow" id="btn-up" data-in0="0x01">&#8593;</button>
+          <button class="arrow" id="btn-left" data-in0="0x02">&#8592;</button>
+          <button class="arrow" id="btn-right" data-in0="0x04">&#8594;</button>
+          <button class="arrow" id="btn-down" data-in0="0x08">&#8595;</button>
+        </div>
+        <button id="btn-coin" data-in0="0x20">COIN</button>
+        <button id="btn-1p" data-in1="0x20">1P START</button>
+        <button id="btn-2p" data-in1="0x40">2P START</button>
+        <button id="btn-capture">CAPTURE WAVEFORM</button>
+      </div>
+    </div>
+    <div class="state">
+      <pre id="state">--</pre>
+    </div>
+  </div>
+  <section class="waveform" aria-label="Waveform">
+    <div class="wave-toolbar">
+      <span id="wave-status" role="status">Capture a waveform to inspect the Z80 bus</span>
+      <a id="wave-download" download hidden>Download FST</a>
+    </div>
+    <iframe id="wave-frame" title="Z80 waveform viewer" hidden></iframe>
+  </section>
+</div>
+<script src="app.js"></script>
