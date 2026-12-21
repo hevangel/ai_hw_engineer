@@ -126,8 +126,8 @@ def generate(case):
             "dec_ss_limit": "ff 8e c1 ea",
             "ds_limit": "83 06 00 12 ff",     # Word starts at the inclusive DS limit.
             "ss_limit": "83 82 91 ea 01",     # BP+SI+EA91h = FFFFh.
-            "adc_memory": "83 56 e8 08",
-            "imm16_memory": "81 46 e8 08 00",
+            "adc_memory": "83 5e e8 08",  # SBB m16,imm8 stays outside the subset
+            "imm16_memory": "81 76 e8 08 00",  # XOR m16,imm16 stays outside
         }[case]
 
     stop = pc

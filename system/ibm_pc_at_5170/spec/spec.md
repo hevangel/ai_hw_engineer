@@ -19,7 +19,14 @@ and the display shows the BIOS's memory count and two error lines; see
 M4b part 1 adds a second machine top with the IBM VGA card (`design/ibm_vga`)
 instead of the EGA: the same stop is reached after 16.3 million instructions
 and the 720 x 400 display shows the same three lines; see
-[the M4b part 1 report](../report/2026-11-16-m4b-vga.md).
+[the M4b part 1 report](../report/2026-11-16-m4b-vga.md). M4b completes the
+diskette adapter, two 8237A DMA channels, AT keyboard model, web/batch host,
+and 8086 compatibility; see the diskette, web/keyboard, and 8086 reports.
+M5 adds `-I/O CS16` on the board and I/O channel and the WD1003-compatible
+fixed-disk controller (`src/at_fixed_disk.sv`, `IRQ 14`, `1F0h` 16-bit PIO)
+in both display machines, passing AT BIOS fixed-disk POST and booting PC DOS
+3.00 from `C:` after `FDISK` and `FORMAT C: /S`; see
+[the M5 fixed-disk report](../report/2026-12-08-fixed-disk-adapter.md).
 Tracking issue: https://github.com/hevangel/ai_hw_engineer/issues/254
 
 ## Target
@@ -101,12 +108,13 @@ port 80h manufacturing checkpoint convention.
 
 | Function | Tracking |
 |---|---|
-| AT fixed-disk controller and drive (port 1F0h) | Not tracked yet; the display machines have only the idle task file of the combined adapter (AT37); the bare board's run still stops at its status read at 1F7h |
 | Keyboard (a device on the 8042's keyboard connector) | Modeled in the web/batch host (`host/at_keyboard.hpp`, 2026-11-17); the POST runner has none, so its runs report error 301 (its `--f1-at-post=3F` bench stimulus gets past the prompt) |
 
-The diskette adapter row is no longer missing: see "Diskette adapter"
-(the 8272 on the IBM Fixed Disk and Diskette Drive Adapter, since the
-diskette milestone; no separate issue exists for it).
+The diskette and fixed-disk adapter rows are no longer missing in the
+display machines: see "Diskette adapter" and "Fixed-disk adapter" (`src/at_fixed_disk.sv`,
+which also preserves `AT37` idle behavior when `hd_present_i == 2'b00`). On the
+bare board `ibm_pc_at_5170.sv`, the POST run still stops at its first read
+of port 1F7h.
 | 80287 (optional) | ai_engineer#238 |
 
 The video adapter rows are no longer missing: the EGA is in the machine
@@ -272,12 +280,21 @@ RESET pin (sheet 1). Only the 80286 is reset. See AT7.
 
 ### I/O bus conversion
 
-Every device on the system board is 8 bits wide, while the 80286 runs a
-word I/O instruction (`OUT 82h,AX`) as one 16-bit cycle. The board holds
-the processor not ready during a word I/O cycle and gives the devices two
-byte cycles: the even address with the low byte, then the odd address with
-the high byte. The BIOS depends on this at `F000:0C9A`, where one word
-write sets page registers 82h and 83h. See AT15.
+Most system-board and legacy I/O devices are 8 bits wide, while the 80286
+runs a word I/O instruction (`OUT 82h,AX`, `IN AX,1F0h`, `REP INSW`/`OUTSW`)
+as one 16-bit cycle (`!bhe_n_o && !address_o[0]`). When `io_cs16_n_i`
+(`-I/O CS16`) is high (default), the board holds the processor not ready and
+gives the device two byte cycles: the even address with the low byte, then
+the odd address with the high byte. The BIOS depends on this at `F000:0C9A`,
+where one word write sets page registers 82h and 83h. See AT15.
+
+When a 16-bit I/O adapter drives `io_cs16_n_i` low on an even-aligned word
+I/O cycle (`cpu_io_req && !bhe_n_o && !cpu_address[0]`), `word_io` stays
+low on `ibm_pc_at_5170.sv` and the channel completes the transfer in one
+16-bit bus cycle on `sd16_o`/`sd16_i` (`io16` in `at_io_channel.sv`). In
+`at_system_unit.sv`, `hd_cs16_n` is decoded directly from `address_o[9:0] == 10'h1f0`
+while `!hlda_o && io_cycle_o` (ahead of `word_io` / `io_port_o`) to avoid a
+combinational loop through `word_io`.
 
 ### NMI
 
@@ -287,16 +304,19 @@ U118 is preset by reset, so NMI is disabled at power-up, which agrees with
 AT9. With no parity logic and no I/O channel check modeled, neither source
 can be active.
 
-### I/O channel and EGA
+### I/O channel, EGA, and 16-bit I/O
 
-Added in M4a. Source: `src/at_io_channel.sv` and
-`src/ibm_pc_at_5170_ega.sv`; the board gained the output `mem_cycle_o`.
+Added in M4a and extended for 16-bit I/O (`-I/O CS16`) in M5. Source:
+`src/at_io_channel.sv` and `src/ibm_pc_at_5170_ega.sv`; the board gained
+`mem_cycle_o` in M4a and `io_cs16_n_i` in M5.
 
-- The channel (`at_io_channel`) runs 8-bit device cycles for the
-  expansion slots (AT18). It owns memory A0000h–DFFFFh and I/O at 100h and
-  above that no board device decodes. A word memory access is two byte
-  cycles. An I/O read that no board device answers takes its data from the
-  host or the channel instead of reading 0.
+- The channel (`at_io_channel`) runs 8-bit device cycles for memory
+  A0000h–DFFFFh and unanswered I/O at 100h and above (AT18), plus single-cycle
+  16-bit I/O transfers when `io_cs16_n_i` is asserted on an aligned word I/O
+  access (`io16 = io_req && !io_cs16_n_i && !bhe_n_i && !io_port_i[0]`,
+  carrying data on `sd16_o`, `sd16_i`, and `sd16_oe_i`). A word memory access
+  stays two byte cycles. An I/O read that no board device answers takes its
+  data from the host or the channel instead of reading 0.
 - Reused design: [`design/ibm_ega`](../../../design/ibm_ega/), the IBM
   Enhanced Graphics Adapter with 256 KB of display memory. Its ROM (IBM
   6277356, 9/13/84) is fetched and hash-checked by
@@ -412,18 +432,12 @@ From the Technical Reference section "Fixed Disk and Diskette Adapter":
 - The drive cable (PDF 633) carries drive selects, motor on, direction,
   step, write data/gate, track 0, write protect, read data, side select and
   diskette change; there is no Ready line (AT31).
-- The fixed-disk function is not modeled beyond the task-file registers
-  1F1h-1F7h of an idle controller with no drive (AT37). They are needed:
-  at checkpoint 3Ch the REV1 BIOS (F000:1453-147C) reads 1F7h until busy
-  clears and then writes and reads back 55h and AAh at 1F4h; only if that
-  works does it set HF_CNTRL bit 0 ("dual", 40:8Fh), and only with that
-  flag does the diskette BIOS select the data rate per medium and use the
-  change line (DSKETTE listing PDF 228-229). A first version without the
-  task file (as the brief for this work proposed) booted nothing: the BIOS
-  took the card for the diskette-only adapter, read at 250 kbit/s and found
-  no ID on the 1.2 MB diskette (ST0 40h, ST1 05h). The data register 1F0h,
-  the fixed disk register 3F6h, commands and IRQ 14 are not modeled; the
-  CMOS images declare no fixed disk.
+- When `hd_present_i == 2'b00` (no fixed disk attached), `src/at_fixed_disk.sv`
+  maintains the idle task-file contract of `AT37`: 1F7h reads 00h, 1F1h
+  reads 01h, 1F2h–1F6h read back what was written, 3F7h[6:0] reads 7Fh, and
+  IRQ 14 stays inactive, allowing the REV1 BIOS (F000:1453–147C) to detect
+  the dual adapter and set `HF_CNTRL` bit 0 without reporting fixed-disk
+  errors when no fixed disk is configured.
 - The REV1 BIOS supports 320/360 KB and 1.2 MB diskettes and drives only
   (DSKETTE listing, PDF 227: "320/360K DISKETTE DRIVES AND 1.2M DISKETTE
   DRIVES SUPPORTED"); 720 KB and 1.44 MB are not modeled.
@@ -440,10 +454,56 @@ From the Technical Reference section "Fixed Disk and Diskette Adapter":
   the 1.2 MB drive at 300 kbit/s with double stepping, in the 360 KB drive
   at 250 kbit/s.
 
+### Fixed-disk adapter
+
+Added in M5 (`src/at_fixed_disk.sv`, integrated in `src/at_system_unit.sv`,
+decoded-sector host backend in `tb/at_fixed_disk_media.hpp`). Implements
+the WD1003-compatible fixed-disk function of the IBM Personal Computer AT
+Fixed Disk and Diskette Drive Adapter (Technical Reference 1502494,
+"Fixed Disk and Diskette Adapter", PDF 601–630).
+
+| Port | Read | Write | Notes |
+|---|---|---|---|
+| 1F0h | 16-bit (or 8-bit) sector buffer read | 16-bit (or 8-bit) sector buffer write | `-I/O CS16` asserted on aligned word access |
+| 1F1h | Error register (`01h` diag OK, `ABRT`/`IDNF`/`UNC`) | Write precompensation | Preserved as write-only in active mode |
+| 1F2h | Sector count | Sector count | `00h` transfers 256 sectors |
+| 1F3h | Sector number | Sector number | 1-based (`1..phys_spt`) |
+| 1F4h | Cylinder low | Cylinder low | Lower 8 bits of 10/11-bit cylinder |
+| 1F5h | Cylinder high | Cylinder high | Bits 2..0 (AT BIOS up to 2047 cyls) |
+| 1F6h | Drive/head (`1x1DHHHH`) | Drive/head | Bit 4 drive (`0 = C:`, `1 = D:`), bits 3..0 head |
+| 1F7h | Status (`BSY`/`DRDY`/`DSC`/`DRQ`/`ERR`) | Command register | Reading `1F7h` clears pending IRQ 14 |
+| 3F6h | (not driven) | Fixed-disk control | Bit 3 `HS3` (head bit 3 enable), bit 2 `SRST`, bit 1 `nIEN` (`-IRQ enable`) |
+| 3F7h | Drive address bits 6–0 (`hd_dir_o`) | (shared with diskette adapter) | Active-low head/drive select status; `7Fh` when idle |
+
+- Interrupt level 14: routed via the I/O channel to slave 8259A IR6 (`INT 76h`).
+  Asserted on command completion when `nIEN == 0` and on DRQ for each subsequent
+  sector of multi-sector PIO writes; cleared on a read of status port `1F7h`
+  or `SRST` / next command start. Requires the two-chip cascade `CAS0–CAS2`
+  timing fix in `design/intel_8259/src/intel_8259.sv` so slave interrupts
+  return vector `76h` rather than floating `F6h`.
+- Implemented commands: `1xh` Restore / Recalibrate, `20h`/`21h` Read Sectors
+  (with/without retry), `30h`/`31h` Write Sectors, `40h`/`41h` Read Verify
+  Sectors, `50h` Format Track (accepts 512-byte interleave table, zeros/formats
+  addressed track), `7xh` Seek, `90h` Execute Drive Diagnostics, `91h`
+  Initialize Drive Parameters (`reg_dh[3:0] + 1` heads, `reg_sc` sectors/track),
+  `E4h`/`E8h` Read/Write Sector Buffer. Unsupported commands abort with `ERR`
+  + `ABRT` (`04h`). Two internal 256-byte banks (`buf_lo`/`buf_hi`) implement
+  the 512-byte sector buffer without block-RAM primitives.
+- Host media interface (`tb/at_fixed_disk_media.hpp`, enabled by `-DAT_DISKETTE`):
+  supports up to two drives (`0 = C:`, `1 = D:`) with raw 512-byte-sector `.img`
+  files, IBM AT REV1 BIOS drive table geometries (types 1–14, `F000:E401`) or
+  explicit `--hda-chs=C,H,S` / `--hdb-chs=C,H,S`, read-only protection
+  (`--hda-ro` / `--hdb-ro`), and `--write-back`.
+- The bare board (`ibm_pc_at_5170.sv`) has no fixed-disk adapter, so its POST
+  regression continues to stop at `F000:1453`. When `hd_present_i == 2'b00`,
+  `at_system_unit.sv` behaves identically to the pre-M5 AT37 idle configuration
+  so all existing EGA/VGA and diskette tests keep zero regressions.
+
 The display machines' top modules keep their names and ports and add the
-DMA and drive ports (`dma_mem_o`, `dma_mem_write_o`, `fd_*`); the board,
-the I/O channel and the adapter are instantiated once, in
-`at_system_unit`.
+DMA, `fd_*` drive, and `hd_*` fixed-disk media ports; the board, the I/O
+channel, the diskette adapter, and the fixed-disk adapter are instantiated
+once in `at_system_unit` (`ibm_pc_at_5170_ega.sv` leaves `hd_*` tied to
+defaults; `ibm_pc_at_5170_vga.sv` exposes them for `ibm_pc_at_5170_vga_host.sv`).
 
 ## Host interface
 
@@ -706,15 +766,15 @@ later. Sources: the Technical Reference, Section 4 (printed pages 4-3 to
   PEREQ is taken as inactive (low): an ESC instruction's operand never
   moves. Reads of F8h-FFh return the undriven bus (FFh, AT14); the runner
   counts accesses to F8h-FFh (`npx_port_accesses`) instead of stopping.
-- ASSUMPTION AT37: the fixed-disk function with no drive attached is an
-  idle controller after its power-on diagnostics: status 1F7h reads 00h
-  (not busy, drive not ready, no seek complete, no error), the error
-  register 1F1h reads 01h (diagnostic code "no errors", PDF 602-603),
-  1F2h-1F6h read back what was written, and commands, the
-  write-precompensation register, the data register 1F0h, the fixed disk
-  register 3F6h and IRQ 14 have no effect. The real controller's status
-  with no drive cabled was not found in the documents.
-
+- ASSUMPTION AT37 (updated in M5): when no fixed-disk drive is attached
+  (`hd_present_i == 2'b00`), `src/at_fixed_disk.sv` acts as an idle
+  controller after power-on diagnostics: status 1F7h reads 00h (not busy,
+  drive not ready, no seek complete, no error), the error register 1F1h reads
+  01h (diagnostic code "no errors", PDF 602-603), 1F2h-1F6h read back what
+  was written, 3F7h[6:0] reads 7Fh, and commands, the write-precompensation
+  register, the data register 1F0h, the fixed disk register 3F6h and IRQ 14
+  have no effect. The real controller's status with no drive cabled was not
+  found in the documents.
 - ASSUMPTION AT38: a single-sided image (163,840 bytes, 40 x 1 x 8 x 512;
   184,320 bytes, 40 x 1 x 9 x 512) is a diskette recorded on side 0 only.
   With head 1 selected no ID is found (the controller reports a missing
@@ -727,6 +787,22 @@ later. Sources: the Technical Reference, Section 4 (printed pages 4-3 to
   diskette drives is `tb/cmos_vga_2fd.hex`, the record SETUP would leave
   for that configuration (not a dump of a machine): drive B type 1 and two
   drives in the equipment byte, checksum 00E4h over 10h-2Dh.
+- ASSUMPTION AT40: the fixed-disk media backend (`tb/at_fixed_disk_media.hpp`)
+  presents decoded 512-byte sectors indexed by `LBA = (C * phys_heads + H) *
+  phys_spt + (S - 1)` against physical geometry rather than RLL/MFM track
+  encoding or sector ID fields (extension of AT3). ECC bytes (`long` read/write)
+  and bad-track remapping are not modeled.
+- ASSUMPTION AT41: fixed-disk non-data and sector preparation latency in
+  `at_fixed_disk.sv` uses a uniform `CMD_DELAY_CLKS` countdown (default 64
+  processor clocks) rather than physical head-step timing, rotational latency,
+  or drive spin-up delays. PIO reads/writes transfer the 512-byte sector
+  buffer via the per-byte `hd_media_rd_o`/`hd_media_wr_o` host interface over
+  512 clocks around each sector.
+- ASSUMPTION AT42: fixed-disk CMOS images `tb/cmos_vga_hd2.hex` (640 KB base
+  memory, Type 2 drive C:, checksum 00C3h) and `tb/cmos_vga_2mb_hd2.hex`
+  (640 KB base + 1,408 KB expansion = 2,048 KB total, Type 2 drive C:,
+  checksum 0148h) are constructed configuration records following the
+  Technical Reference CMOS map (CMOS `12h = 20h`), not dumps of hardware.
 
 ## Strict decoding
 
@@ -750,10 +826,11 @@ whose device had not yet driven data (an M1 defect); it is now checked when
 the read completes.
 Since the diskette milestone the board also claims F8h-FFh (the empty
 80287 socket, AT17/AT36: writes have no effect, reads return the undriven
-bus, and the runner counts them), and in the display machines the
-diskette adapter answers 3F2h, 3F4h, 3F5h, 3F7h and the idle fixed-disk
-task file 1F1h-1F7h (AT37). A DMA memory transfer outside RAM is counted
-by the runner and rejected by the Unicorn replay.
+bus, and the runner counts them); in the display machines `at_diskette_adapter`
+answers 3F2h, 3F4h, 3F5h, and 3F7h (bit 7), while `at_fixed_disk` answers
+1F0h-1F7h, 3F6h, and 3F7h[6:0] (AT37 idle mode when `hd_present_i == 2'b00`,
+active WD1003 mode with `-I/O CS16` on 1F0h when attached). A DMA memory
+transfer outside RAM is counted by the runner and rejected by the Unicorn replay.
 
 ## Open decisions
 

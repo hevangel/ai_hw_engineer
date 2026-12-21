@@ -20,7 +20,8 @@ BOARD_RTL="$CPU_DIR/src/*.sv
 # The I/O channel and the cards fitted by the machine tops.
 EGA_DIR=$REPO_DIR/design/ibm_ega
 CHANNEL_RTL="$SYS_DIR/src/at_io_channel.sv $SYS_DIR/src/at_diskette_adapter.sv
- $SYS_DIR/src/at_system_unit.sv $REPO_DIR/design/intel_8272/src/intel_8272.sv"
+ $SYS_DIR/src/at_fixed_disk.sv $SYS_DIR/src/at_system_unit.sv
+ $REPO_DIR/design/intel_8272/src/intel_8272.sv"
 EGA_RTL="$EGA_DIR/src/*.sv"
 VGA_DIR=$REPO_DIR/design/ibm_vga
 VGA_RTL="$VGA_DIR/src/*.sv"

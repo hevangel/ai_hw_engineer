@@ -14,7 +14,7 @@ mkdir -p "$OUT/coverage" "$OUT/mutations"
 rm -f "$OUT"/*.vcd "$OUT"/*.log "$OUT"/*.ys "$OUT/coverage"/*.vcd "$OUT/mutations"/*.vcd
 
 cat > "$OUT/formal.ys" <<EOF
-read_verilog -formal -sv src/p5_decode.sv src/p5_ea16.sv formal/p5_word_ea_props.sv
+read_verilog -formal -sv src/p5_decode_length.sv src/p5_decode.sv src/p5_ea16.sv formal/p5_word_ea_props.sv
 prep -top p5_word_ea_props -flatten
 chformal -lower
 log "Universal assertions: 16-cycle bounded decode-to-EA proof"
@@ -76,13 +76,13 @@ PY
 
 cat >> "$OUT/formal.ys" <<EOF
 design -reset
-read_verilog -formal -sv src/p5_decode.sv $OUT/mutations/wrong-segment.sv formal/p5_word_ea_props.sv
+read_verilog -formal -sv src/p5_decode_length.sv src/p5_decode.sv $OUT/mutations/wrong-segment.sv formal/p5_word_ea_props.sv
 prep -top p5_word_ea_props -flatten
 chformal -lower
 log "Expected counterexample: wrong BP segment selection"
 sat -seq 16 -set-assumes -set packet_opcode 8'h01 -set packet_modrm 8'h76 -set packet_disp 16'h0006 -set bp 16'h7416 -set ss_base 32'h00010000 -set ds_base 32'h00020000 -prove-asserts -dump_vcd $OUT/mutations/wrong-segment.vcd -show packet_opcode -show packet_modrm -show packet_disp -show bp -show ss_base -show ds_base -show stack -show offset -show address -show expected_stack -show expected_offset -show expected_address
 design -reset
-read_verilog -formal -sv src/p5_decode.sv $OUT/mutations/unsigned-disp8.sv formal/p5_word_ea_props.sv
+read_verilog -formal -sv src/p5_decode_length.sv src/p5_decode.sv $OUT/mutations/unsigned-disp8.sv formal/p5_word_ea_props.sv
 prep -top p5_word_ea_props -flatten
 chformal -lower
 log "Expected counterexample: zero-extended negative disp8"

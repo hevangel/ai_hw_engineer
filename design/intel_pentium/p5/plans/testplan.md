@@ -340,3 +340,5 @@ Exercise the protected memory PUSH helper, SP wrapping and precise stops with tb
 Run tb/run_protected_or_lmsw.sh for OR flags, upper EAX, CR0 at retirement, stalled stack transfers and the protected RET/CALL/PUSH CS/CALL sequence. Check precise stops for a stack limit crossing, memory LMSW and unsupported privilege transfer.
 
 Seed AF with ADD. Verify PUSHF retains AF after a masked-zero shift and saves zero after SHL by one. Compare the full interrupt frame during disk replay.
+
+Run tb/run_protected_pusha.sh for protected 16-bit PUSHA and POPA at the DOS/16M INT 21h handler address. Compare each stored word and its order, the skipped POPA slot, odd SP, both frame edges, stalled transfers and all register halves with Unicorn. Check precise stops for PUSHA below SP=10h and POPA above SP=FFF0h. Rerun the disk replay past 0070:0CA1.

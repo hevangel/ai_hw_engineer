@@ -6,7 +6,10 @@ from pathlib import Path
 import shutil
 import sys
 
-from unicorn import (Uc, UcError, UC_ARCH_X86, UC_MODE_16, UC_HOOK_CODE,
+import ctypes
+import mmap
+
+from unicorn import (Uc, UcError, UC_ARCH_X86, UC_MODE_16, UC_MODE_32, UC_PROT_ALL, UC_HOOK_CODE,
                      UC_HOOK_INSN, UC_HOOK_INTR, UC_HOOK_MEM_READ,
                      UC_HOOK_MEM_WRITE, UC_MEM_READ, UC_MEM_WRITE)
 from unicorn import x86_const as x
@@ -15,6 +18,7 @@ ROM_HASH = "ea664bfc414327ee0eff5b62484804774ccf95ddebf87c1e982d3d63aceeef62"
 DEFAULT_INSTRUCTION_BUDGET = 1_700_000
 REGS = [x.UC_X86_REG_EAX, x.UC_X86_REG_ECX, x.UC_X86_REG_EDX, x.UC_X86_REG_EBX,
         x.UC_X86_REG_ESP, x.UC_X86_REG_EBP, x.UC_X86_REG_ESI, x.UC_X86_REG_EDI]
+REGS_TUPLE = tuple(REGS)
 REGISTER_NAMES = (
     "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi",
     "eip", "eflags", "cs", "ss", "ds", "es", "fs", "gs",
@@ -43,6 +47,119 @@ class UnsupportedProtectedInterrupt(UnsupportedReferenceOperation):
 
 class UnsupportedPrivilegeTransition(UnsupportedProtectedInterrupt):
     """A gate would switch CPL and require the TSS stack path."""
+
+
+try:
+    from unicorn.unicorn_py3.unicorn import uclib as _LIB
+except ImportError:  # older binding layout
+    from unicorn.unicorn import _uc as _LIB
+
+
+class DualEngine:
+    """Two Unicorn engines sharing guest memory: 16-bit and 32-bit code.
+
+    Unicorn 2.1.4 in UC_MODE_16 truncates the emu_start IP to 16 bits, so it
+    cannot resume a 32-bit code segment above offset FFFFh. A UC_MODE_32
+    engine takes the full EIP. The CPU context moves between the engines when
+    the D bit of the current code segment changes, and the entered engine's
+    translation cache is flushed because the other engine may have written
+    code. Hooks are installed on both engines.
+    """
+
+    def __init__(self, size):
+        self._buffer = mmap.mmap(-1, size)
+        pointer = ctypes.addressof(ctypes.c_char.from_buffer(self._buffer))
+        self.engines = (Uc(UC_ARCH_X86, UC_MODE_16), Uc(UC_ARCH_X86, UC_MODE_32))
+        for engine in self.engines:
+            engine.mem_map_ptr(0, size, UC_PROT_ALL, pointer)
+        self.active = self.engines[0]
+        self.code32 = False
+        self._value = ctypes.c_uint64(0)
+        self._batches = {}
+
+    def select(self, code32):
+        if code32 == self.code32:
+            return
+        target = self.engines[int(code32)]
+        target.context_restore(self.active.context_save())
+        target.ctl_flush_tb()
+        self.active, self.code32 = target, code32
+
+    def hook_add(self, *args, **kwargs):
+        return tuple(engine.hook_add(*args, **kwargs) for engine in self.engines)
+
+    def hook_del(self, handles):
+        for engine, handle in zip(self.engines, handles):
+            engine.hook_del(handle)
+
+    def ctl_remove_cache(self, *args):
+        for engine in self.engines:
+            engine.ctl_remove_cache(*args)
+
+    def __getattr__(self, name):
+        return getattr(self.active, name)
+
+    # Plain integer registers through the C API: the Python wrapper's
+    # per-call register class lookup dominated the oracle's run time.
+    _TABLE_REGISTERS = (x.UC_X86_REG_GDTR, x.UC_X86_REG_IDTR, x.UC_X86_REG_LDTR, x.UC_X86_REG_TR)
+
+    def fast_read(self, register):
+        if register in self._TABLE_REGISTERS:
+            return self.active.reg_read(register)
+        # Unicorn writes only the register width; clear stale high bytes.
+        self._value.value = 0
+        _LIB.uc_reg_read(self.active._uch, register, ctypes.byref(self._value))
+        return self._value.value
+
+    def fast_batch(self, ids):
+        cache = self._batches.get(ids)
+        if cache is None:
+            values = (ctypes.c_uint64 * len(ids))()
+            regs = (ctypes.c_int * len(ids))(*ids)
+            ptrs = (ctypes.c_void_p * len(ids))(
+                *[ctypes.addressof(values) + 8 * i for i in range(len(ids))])
+            cache = self._batches[ids] = (values, regs, ptrs)
+        values, regs, ptrs = cache
+        ctypes.memset(values, 0, ctypes.sizeof(values))
+        _LIB.uc_reg_read_batch(self.active._uch, regs, ptrs, len(ids))
+        return list(values)
+
+
+_CAPSTONE32 = None
+
+
+def _code32_flag_mask(code):
+    """Defined-flag mask for an instruction in 32-bit code.
+
+    Capstone, an independent disassembler, names the instruction. Flags that
+    Intel 241430-004 ch. 25 leaves undefined are excluded. The RTL follows
+    QEMU for undefined shift, multiply and logic flags, so those stay checked.
+    """
+    global _CAPSTONE32
+    if _CAPSTONE32 is None:
+        from capstone import Cs, CS_ARCH_X86, CS_MODE_32
+        _CAPSTONE32 = Cs(CS_ARCH_X86, CS_MODE_32)
+    insn = next(_CAPSTONE32.disasm(bytes(code), 0), None)
+    name = insn.mnemonic if insn else ""
+    if name in ("bt", "bts", "btr", "btc"):
+        return 0xf76b
+    if name in ("bsf", "bsr"):
+        return 0xf76a
+    if name in ("aam", "aad", "daa", "das", "aaa", "aas"):
+        return 0xf72a
+    return 0xffff
+
+
+def _code_descriptor(uc, selector):
+    """Return (base, D bit) of a GDT or LDT code segment descriptor."""
+    if selector & 4:
+        _, table, limit, _ = uc.reg_read(x.UC_X86_REG_LDTR)
+    else:
+        _, table, limit, _ = uc.reg_read(x.UC_X86_REG_GDTR)
+    index = selector & 0xfff8
+    assert index + 7 <= limit, f"code selector {selector:04x} outside its table"
+    desc = uc.mem_read(table + index, 8)
+    return int.from_bytes(desc[2:5] + desc[7:8], "little"), bool(desc[6] & 0x40)
 
 
 class ReferenceTraceArchive:
@@ -240,11 +357,9 @@ def protected_interrupt_entry(uc, vector, transactions, instruction_index,
             "interrupt entry to a more privileged segment needs a TSS stack switch")
     elif target_dpl > cpl:
         raise ProtectedInterruptFault("interrupt target is less privileged than caller")
-    if target["flags"] & 0x40:
-        raise UnsupportedProtectedInterrupt("32-bit interrupt target code is not modeled")
     target_ip = int.from_bytes(gate[0:2] + gate[6:8], "little")
-    if target_ip > 0xffff or target_ip > target["limit"]:
-        raise ProtectedInterruptFault("interrupt target offset exceeds the 16-bit code limit")
+    if target_ip > target["limit"] or (not target["flags"] & 0x40 and target_ip > 0xffff):
+        raise ProtectedInterruptFault("interrupt target offset exceeds the code limit")
 
     ss = uc.reg_read(x.UC_X86_REG_SS)
     if cached_ss is None:
@@ -258,18 +373,18 @@ def protected_interrupt_entry(uc, vector, transactions, instruction_index,
         raise ProtectedInterruptFault("current SS is not a present writable data segment")
     if (((stack_access >> 5) & 3) != cpl or (ss & 3) != cpl):
         raise ProtectedInterruptFault("current SS privilege does not match CPL")
-    if stack["flags"] & 0x40:
-        raise UnsupportedProtectedInterrupt("32-bit SS stack pointers are not modeled")
-
-    sp = uc.reg_read(x.UC_X86_REG_SP)
+    # The B bit selects ESP for a 32-bit stack, SP otherwise.
+    big_stack = bool(stack["flags"] & 0x40)
+    sp_mask = 0xffffffff if big_stack else 0xffff
+    sp = uc.reg_read(x.UC_X86_REG_ESP) & sp_mask
     stack_limit = stack["limit"]
     expand_down = bool(stack_access & 0x04)
     frame_offsets = []
     for _ in range(3):
-        sp = (sp - 4) & 0xffff
+        sp = (sp - 4) & sp_mask
         end = sp + 3
         if expand_down:
-            in_limit = sp > stack_limit and end <= 0xffff
+            in_limit = sp > stack_limit and end <= sp_mask
         else:
             in_limit = end <= stack_limit
         if not in_limit:
@@ -298,18 +413,21 @@ def protected_interrupt_entry(uc, vector, transactions, instruction_index,
         transactions.append((instruction_index, 1, access_address, 1, access))
 
     target_cs = target_index | cpl  # INT loads CS.RPL with the current CPL.
-    uc.reg_write(x.UC_X86_REG_SP, sp)
+    if big_stack:
+        uc.reg_write(x.UC_X86_REG_ESP, sp)
+    else:
+        uc.reg_write(x.UC_X86_REG_SP, sp)
     uc.reg_write(x.UC_X86_REG_EFLAGS, flags & ~0x14300)
     if target_cs != old_cs:
         uc.reg_write(x.UC_X86_REG_CS, target_cs)
     uc.reg_write(x.UC_X86_REG_EIP, target_ip)
-    return target["base"]
+    return target["base"], bool(target["flags"] & 0x40)
 
 
 def generate(rom, name, response, stop, vga=None, drive=None, *,
              instruction_budget=DEFAULT_INSTRUCTION_BUDGET,
              output_dir=Path("work"), trace_window=None, explore=False,
-             record_reference=False):
+             record_reference=False, stop_code32=False, timer=False):
     """Run one BIOS fixture, optionally emitting a bounded diagnostic window.
 
     A retirement index is zero-based: index 0 is the first executed opcode.
@@ -351,9 +469,8 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
 
     archive = ReferenceTraceArchive(output_dir, name) if record_reference else None
 
-    cpu = Uc(UC_ARCH_X86, UC_MODE_16)
     mapped_size = 0x1000000 if drive else 0x110000
-    cpu.mem_map(0, mapped_size)
+    cpu = DualEngine(mapped_size)
     cpu.mem_write(0xf0000, rom)
     if vga:
         cpu.mem_write(0xc0000, vga)
@@ -367,11 +484,23 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
     cmos = 0
     rtc_control = {0x0a: 0, 0x0b: 0}
 
+    vga_status = [0]
+
     def port_in(uc, port, size, user):
         if drive and (0x1f0 <= port <= 0x1f7 or port == 0x3f6):
             value = drive.read(port)
         elif port == 0xcfc:
             value = (1 << (8*size)) - 1
+        elif timer and port == 0x20:
+            # Master 8259A IRR or ISR, bit 0 only (IRQ0).
+            value = int(pic["in_service"]) if pic["read_isr"] else int(timer_state["pending"])
+        elif timer and port == 0x21:
+            value = pic["mask"]
+        elif timer and port == 0x3da:
+            # ASSUMPTION: input status 1 alternates retrace and display on
+            # every read, so retrace waits finish deterministically.
+            vga_status[0] ^= 0x09
+            value = vga_status[0]
         elif port == 0x64:
             value = int(bool(pending))
         elif port == 0x60:
@@ -388,8 +517,50 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         events.append((1, port, value, size))
         return value
 
+    # Optional timer. ASSUMPTION: 8 retirements per 1.193182 MHz PIT clock,
+    # about 9.5 million instructions per second. IRQ0 follows the 8259A
+    # vector base, mask and in-service bit programmed by the guest.
+    pic = {"base": 8, "mask": 0xff, "step": 0, "icw1": 0, "in_service": False, "read_isr": False}
+    pit = {"divisor": 65536, "access": 0, "low": None}
+    timer_state = {"countdown": 65536 * 8, "pending": False}
+    irq_rows = []
+
+    def timer_port(port, value):
+        if port == 0x20:
+            if value & 0x10:
+                pic.update(step=1, icw1=value)
+            elif (value & 0xe0) in (0x20, 0x60) and not value & 0x18:
+                pic["in_service"] = False      # nonspecific or specific EOI
+            elif value & 0x18 == 0x08 and value & 2:
+                pic["read_isr"] = bool(value & 1)   # OCW3 register select
+        elif port == 0x21:
+            if pic["step"] == 1:
+                pic["base"] = value & 0xf8
+                pic["step"] = 2 if not pic["icw1"] & 2 else (3 if pic["icw1"] & 1 else 0)
+            elif pic["step"] == 2:
+                pic["step"] = 3 if pic["icw1"] & 1 else 0
+            elif pic["step"] == 3:
+                pic["step"] = 0
+            else:
+                pic["mask"] = value
+        elif port == 0x43 and value >> 6 == 0:
+            pit["access"] = (value >> 4) & 3
+            pit["low"] = None
+        elif port == 0x40:
+            if pit["access"] == 3 and pit["low"] is None:
+                pit["low"] = value & 0xff
+                return
+            divisor = value & 0xff if pit["access"] != 3 else pit["low"] | (value & 0xff) << 8
+            if pit["access"] == 2:
+                divisor = (value & 0xff) << 8
+            pit["divisor"] = divisor or 65536
+            pit["low"] = None
+            timer_state["countdown"] = pit["divisor"] * 8
+
     def port_out(uc, port, size, value, user):
         nonlocal cmos
+        if timer and port in (0x20, 0x21, 0x40, 0x43):
+            timer_port(port, value)
         if drive and (0x1f0 <= port <= 0x1f7 or port == 0x3f6):
             drive.write(port, value)
         if port == 0x70:
@@ -466,7 +637,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
     cpu.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, memory)
     cpu.hook_add(UC_HOOK_INSN, port_out, None, 1, 0, x.UC_X86_INS_OUT)
     pc = 0xffff0  # Unicorn real mode lacks the hidden high reset CS base.
-    read = cpu.reg_read
+    read = cpu.fast_read
     rows = [] if not explore and not record_reference else None
     pending_accesses = []
     mask = 0xffff
@@ -478,8 +649,60 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
     retired_instructions = 0
     failed_pc = None
     failed_instruction_accesses = 0
+    previous_opcode_bytes = b""
+    halt_waiting = False
+
+    def deliver(vector, index):
+        """Enter an interrupt before row `index`, which owns the accesses."""
+        nonlocal current_accesses, pending_accesses, current_instruction_index
+        nonlocal capture_current_instruction, protected_base
+        current_accesses = pending_accesses
+        current_instruction_index = index
+        capture_current_instruction = not explore or (
+            trace_window is not None and window_start <= index < window_end)
+        interrupt(cpu, vector, None)
+        if read(x.UC_X86_REG_CR0) & 1:
+            protected_base, target32 = interrupt_target_base
+            cpu.select(target32)
+            return protected_base + (read(x.UC_X86_REG_EIP) if target32 else read(x.UC_X86_REG_IP))
+        protected_base = None
+        cpu.select(False)
+        return (read(x.UC_X86_REG_CS) << 4) + read(x.UC_X86_REG_IP)
+
     for n in range(instruction_budget):
-        if stop is not None and pc == stop:
+        if timer and n:
+            timer_state["countdown"] -= 1
+            if timer_state["countdown"] <= 0:
+                timer_state["countdown"] += pit["divisor"] * 8
+                timer_state["pending"] = True
+            # STI, MOV SS and POP SS delay recognition by one instruction.
+            shadow = previous_opcode_bytes[:1] in (b"\xfb", b"\x17") or (
+                previous_opcode_bytes[:1] == b"\x8e" and (previous_opcode_bytes[1] >> 3) & 7 == 2)
+            if (timer_state["pending"] and not pic["in_service"] and not pic["mask"] & 1 and
+                    read(x.UC_X86_REG_EFLAGS) & 0x200 and not shadow):
+                timer_state["pending"] = False
+                pic["in_service"] = True
+                irq_rows.append((n, pic["base"]))
+                interrupt_target_base = None
+                halt_waiting = False
+                try:
+                    pc = deliver(pic["base"], n)
+                except (ProtectedInterruptFault, UnsupportedReferenceOperation, UcError) as exc:
+                    if not (explore or record_reference):
+                        raise
+                    stop_reason = "unsupported_reference_operation"
+                    failure = exc
+                    failed_pc = pc
+                    retired_instructions = n
+                    break
+        if halt_waiting:
+            # A halted processor waits for an interrupt the timer cannot deliver.
+            stop_reason = "unsupported_reference_operation"
+            failure = UnsupportedReferenceOperation("HLT with IRQ0 masked or in service")
+            failed_pc = pc
+            retired_instructions = n
+            break
+        if (stop is not None and pc == stop) or (stop_code32 and cpu.code32):
             stop_reason = "checkpoint_reached"
             retired_instructions = n
             break
@@ -511,7 +734,13 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         # even after a protected-mode jump has loaded a descriptor base.
         start_cs = read(x.UC_X86_REG_CS)
         cs_bias = start_cs << 4
-        start_ip = (pc - (cs_bias if protected_base is None else protected_base)) & 0xffff
+        code32 = cpu.code32
+        if code32:
+            # UC_MODE_32 takes the code-segment offset directly.
+            cs_bias = 0
+            start_ip = (pc - protected_base) & 0xffffffff
+        else:
+            start_ip = (pc - (cs_bias if protected_base is None else protected_base)) & 0xffff
         pre_eax = read(x.UC_X86_REG_EAX) if opcode == 0x0f else 0
         start_cl = read(x.UC_X86_REG_CL) if opcode == 0xd3 else 0
         events.clear()
@@ -542,6 +771,14 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
             memory_end = 0x1000000 if drive else 0x110000
             cpu.ctl_remove_cache(pc, min(pc + 15, memory_end - 1))
         code_hook = cpu.hook_add(UC_HOOK_CODE, code_bytes) if in_window else None
+        # REP may follow other prefixes, as in 67 F3 66 A5.
+        lead = cpu.mem_read(pc, 4)
+        repeated = False
+        for byte in lead:
+            if byte in (0xf2, 0xf3):
+                repeated = True
+            elif byte not in (0x26, 0x2e, 0x36, 0x3e, 0x64, 0x65, 0x66, 0x67, 0xf0):
+                break
         try:
             try:
                 for _ in range(65537):
@@ -563,7 +800,8 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
                         if observed != return_ip:
                             assert observed == start_ip
                             cpu.reg_write(x.UC_X86_REG_IP, return_ip)
-                    if opcode not in (0xf2, 0xf3) or read(x.UC_X86_REG_IP) != start_ip:
+                    if not repeated or read(
+                            x.UC_X86_REG_EIP if code32 else x.UC_X86_REG_IP) != start_ip:
                         break
                 else:
                     raise UnsupportedReferenceOperation(
@@ -627,20 +865,23 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
             current_accesses[instruction_access_start:] = sorted(
                 frame, key=lambda t: t[2], reverse=True)
         cs = read(x.UC_X86_REG_CS)
-        ip = read(x.UC_X86_REG_IP)
         if opcode == 0xea and not read(x.UC_X86_REG_CR0) & 1:
             protected_base = None
-        if (cs != start_cs or opcode in (0xea, 0xca, 0xcb, 0xcf)) and read(x.UC_X86_REG_CR0) & 1:
+        next32 = cpu.code32
+        far_opcodes = (0xea, 0xca, 0xcb, 0xcf)
+        if (cs != start_cs or opcode in far_opcodes or (
+                opcode == 0x66 and cpu.mem_read(pc + 1, 1)[0] in far_opcodes)) and read(x.UC_X86_REG_CR0) & 1:
             if interrupt_target_base is not None:
-                protected_base = interrupt_target_base
+                protected_base, next32 = interrupt_target_base
             else:
-                _, table, limit, _ = read(x.UC_X86_REG_GDTR)
-                assert cs & 7 == 0 and cs + 7 <= limit
-                desc = cpu.mem_read(table + cs, 8)
-                protected_base = int.from_bytes(desc[2:5] + desc[7:8], "little")
+                protected_base, next32 = _code_descriptor(cpu, cs)
+        elif not read(x.UC_X86_REG_CR0) & 1:
+            next32 = False
+        ip = read(x.UC_X86_REG_EIP) if next32 else read(x.UC_X86_REG_IP)
         after = ((cs << 4) if protected_base is None else protected_base) + ip
-        regs = sum((read(reg) & 0xffff) << (16*i) for i, reg in enumerate(REGS))
-        high = sum((read(reg) >> 16) << (16*i) for i, reg in enumerate(REGS))
+        values = cpu.fast_batch(REGS_TUPLE)
+        regs = sum((value & 0xffff) << (16*i) for i, value in enumerate(values))
+        high = sum((value >> 16) << (16*i) for i, value in enumerate(values))
         if opcode in (0x22, 0x20, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0xa8, 0xa9, 0x24, 0x25, 0x30, 0x31, 0x32, 0x33, 0x84, 0x85) or (
                 opcode in (0x80, 0x81, 0x83) and (cpu.mem_read(pc+1, 1)[0] >> 3 & 7) in (1, 4, 6)):
             mask = 0xffef
@@ -744,6 +985,8 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         elif 0x40 <= opcode <= 0x4f or opcode == 0xfe or (
                 opcode == 0xff and cpu.mem_read(pc+1, 1)[0] & 0x30 == 0):
             mask |= 0x8d4
+        if code32:
+            mask = _code32_flag_mask(cpu.mem_read(pc, 15))
         event, port, value, size = events[0] if events else (0, 0, 0, 0)
         row = (pc if n else 0xfffffff0, opcode, after, cs, ip, regs,
                read(x.UC_X86_REG_EFLAGS), event, port, value,
@@ -762,18 +1005,27 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
             window_file.write(json.dumps(_window_record(
                 n, pc, instruction_bytes, before_registers, after_registers,
                 current_accesses), sort_keys=True) + "\n")
+        previous_opcode_bytes = bytes(cpu.mem_read(pc, 2))
+        if previous_opcode_bytes[:1] in (b"\x26", b"\x2e", b"\x36", b"\x3e", b"\x66", b"\x67"):
+            previous_opcode_bytes = bytes(cpu.mem_read(pc + 1, 2))
         pc = after
+        cpu.select(next32)
         if opcode == 0xf4:
             # The next trace row owns the interrupt frame accesses.
             assert read(x.UC_X86_REG_EFLAGS) & 0x200
             assert after == row[0] + 1
-            current_accesses = []
-            pending_accesses = current_accesses
-            current_instruction_index = n + 1
-            capture_current_instruction = not explore or (
-                trace_window is not None and window_start <= n + 1 < window_end)
-            interrupt(cpu, 0x31 if name == "wake" else 8, None)
-            pc = (read(x.UC_X86_REG_CS) << 4) + read(x.UC_X86_REG_IP)
+            if timer:
+                # The next timer tick ends the halt.
+                timer_state["countdown"] = 1
+                halt_waiting = True
+            else:
+                current_accesses = []
+                pending_accesses = current_accesses
+                current_instruction_index = n + 1
+                capture_current_instruction = not explore or (
+                    trace_window is not None and window_start <= n + 1 < window_end)
+                interrupt(cpu, 0x31 if name == "wake" else 8, None)
+                pc = (read(x.UC_X86_REG_CS) << 4) + read(x.UC_X86_REG_IP)
     else:
         stop_reason = "instruction_budget_exhausted"
         retired_instructions = instruction_budget
@@ -823,6 +1075,10 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
             "next_opcode": f"0x{stop_opcode:02x}",
             "data_accesses_seen": total_accesses,
         }
+        if timer:
+            (output_dir / f"{name}.irq").write_text(
+                "".join(f"{row:x} {vector:x}\n" for row, vector in irq_rows))
+            summary["timer_interrupts"] = len(irq_rows)
         archive.finish(rom, archive_stop_pc, stop_opcode, summary)
         return summary
     if explore:
@@ -894,6 +1150,10 @@ def main(argv=None):
                         help="window retirement count; the interval is [start, start + count)")
     parser.add_argument("--checkpoint", type=_parse_address,
                         help="optional physical checkpoint for exploration")
+    parser.add_argument("--timer", action="store_true",
+                        help="deliver IRQ0 from the programmed PIT divisor and record disk.irq")
+    parser.add_argument("--stop-code32", action="store_true",
+                        help="stop before the first instruction in a 32-bit code segment")
     args = parser.parse_args(argv)
 
     if args.budget <= 0:
@@ -916,6 +1176,8 @@ def main(argv=None):
         parser.error("--record-reference requires the optional guest disk image")
     if args.record_reference and args.explore:
         parser.error("--record-reference and --explore are separate modes")
+    if args.stop_code32 and not (args.explore or args.record_reference):
+        parser.error("--stop-code32 is only valid with --explore or --record-reference")
     if args.checkpoint is not None and not (args.explore or args.record_reference):
         parser.error("--checkpoint is only valid with --explore or --record-reference")
     if args.record_reference and args.output_dir is None:
@@ -952,7 +1214,8 @@ def main(argv=None):
             trace_window=(args.window_start, args.window_count)
             if args.window_start is not None else None,
             explore=args.explore,
-            record_reference=args.record_reference)
+            record_reference=args.record_reference,
+            stop_code32=args.stop_code32, timer=args.timer)
         if args.explore or args.record_reference:
             print(json.dumps(summary, sort_keys=True))
         return summary

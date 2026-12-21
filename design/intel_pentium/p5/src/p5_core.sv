@@ -1,0 +1,1750 @@
+// General scalar IA-32 integer core: real mode and ring-zero protected mode
+// with 16-bit and 32-bit code, data and stack segments. Intel 241430-004
+// chapters 11-14 and 25 define the architecture. One instruction executes
+// at a time as a sequence of memory, I/O and register steps. The memory
+// access order follows the instruction pseudocode and, where Intel leaves it
+// open, the QEMU/Unicorn 2.1.4 reference model (ASSUMPTION, see spec.md).
+// Unsupported operations stop precisely before the first transfer when
+// possible; the stop is sticky and is reported on `unsupported`.
+// Byte counts and offsets mix 3, 6 and 32-bit operands; zero extension is intended.
+/* verilator lint_off WIDTHEXPAND */
+/* verilator lint_off BLKSEQ */
+module p5_core (
+    input logic clk, rst_n,
+    input logic intr,
+    input logic [7:0] intr_vector,
+    output logic halted, intr_ack,
+    output logic ads_n, cache_n,
+    output logic [31:3] addr,
+    output logic [7:0] be_n,
+    input logic brdy_n, ken_n,
+    input logic [63:0] data_in,
+    output logic io_valid, io_write,
+    output logic [15:0] port,
+    output logic [31:0] io_out,
+    output logic [2:0] io_size,
+    input logic io_ready,
+    input logic [31:0] io_in,
+    output logic mem_lock, mem_valid, mem_write, mem_word, mem_dword,
+    output logic [31:0] mem_addr,
+    output logic [31:0] mem_out,
+    input logic mem_ready,
+    input logic [31:0] mem_in,
+    output logic [15:0] ds, es, ss,
+    output logic [31:0] cr0, gdtr_base, idtr_base,
+    output logic [31:0] ldtr_base, fs_base, gs_base,
+    output logic [15:0] ldtr, ldtr_limit,
+    output logic [15:0] gdtr_limit, idtr_limit,
+    output logic retire, unsupported,
+    output logic [31:0] pc, next_pc,
+    output logic [15:0] cs, ip, flags,
+    output logic [127:0] gpr, gpr_hi,
+    output logic [7:0] op,
+    output logic [31:0] eip_out, eflags_out,
+    output logic code32_out
+);
+    localparam logic [2:0] ES = 0, CS = 1, SS = 2, DS = 3, FS = 4, GS = 5;
+    localparam logic [31:0] RESET_CR0 = 32'h60000010;
+
+    // ------------------------------------------------------------------
+    // Architectural state
+    logic [7:0][31:0] R;              // packed: one register file vector
+    logic [31:0] eflags, eip;
+    logic [15:0] sel [6];
+    logic [31:0] sbase [6], slimit [6];
+    logic [7:0] sacc [6];           // access byte; 0 marks an unusable null segment
+    logic sbig [6];                 // D/B bit
+    logic [31:0] cr2, cr3, cr4;
+    logic [15:0] ldtr_limit_r;
+    logic [15:0] fcw;
+    logic pe;
+    assign pe = cr0[0];
+
+    logic code32;
+    assign code32 = pe && sbig[CS];
+    assign code32_out = code32;
+
+    // ------------------------------------------------------------------
+    // Fetch and decode
+    logic byte_valid, byte_ready, redirect;
+    logic [7:0] byte_data;
+    logic [31:0] byte_addr, redirect_target;
+    p5_fetch fetch (
+        .clk, .rst_n, .redirect, .target(redirect_target),
+        .fill_we(1'b0), .fill_enable(1'b0),
+        .byte_valid, .byte_ready, .byte_data, .byte_addr,
+        .ads_n, .cache_n, .addr, .be_n, .brdy_n, .ken_n, .data_in
+    );
+    logic d_valid, d_too_long, d_osz, d_asz, d_segv, d_rep, d_repne, d_lock, d_two;
+    logic d_has_modrm;
+    logic [31:0] d_pc, d_disp, d_imm;
+    logic [7:0] d_first, d_op, d_modrm, d_sib;
+    logic [3:0] d_len;
+    logic [2:0] d_seg;
+    logic [15:0] d_imm2;
+    logic accept;
+    p5_x86_decode decoder (
+        .clk, .rst_n, .flush(redirect), .code32,
+        .byte_valid, .byte_ready, .byte_data, .byte_addr,
+        .valid(d_valid), .too_long(d_too_long), .accept,
+        .pc(d_pc), .first(d_first), .length(d_len),
+        .opsize32(d_osz), .adsize32(d_asz), .seg(d_seg), .seg_valid(d_segv),
+        .rep(d_rep), .repne(d_repne), .lock(d_lock), .two_byte(d_two),
+        .opcode(d_op), .has_modrm(d_has_modrm), .modrm(d_modrm), .sib(d_sib),
+        .disp(d_disp), .imm(d_imm), .imm2(d_imm2)
+    );
+    logic [1:0] mod;
+    logic [2:0] rf, rm;
+    assign mod = d_modrm[7:6];
+    assign rf = d_modrm[5:3];
+    assign rm = d_modrm[2:0];
+    logic memop;
+    assign memop = d_has_modrm && mod != 3;
+
+    // ------------------------------------------------------------------
+    // Register helpers
+    function automatic logic [31:0] rget(input logic [1:0] sz, input logic [2:0] i);
+        if (sz == 0) rget = {24'b0, i[2] ? R[{1'b0, i[1:0]}][15:8] : R[{1'b0, i[1:0]}][7:0]};
+        else if (sz == 1) rget = {16'b0, R[i][15:0]};
+        else rget = R[i];
+    endfunction
+    function automatic logic [31:0] szmask(input logic [1:0] sz);
+        szmask = sz == 0 ? 32'hff : sz == 1 ? 32'hffff : 32'hffffffff;
+    endfunction
+    function automatic logic [31:0] sx8(input logic [7:0] v);
+        sx8 = {{24{v[7]}}, v};
+    endfunction
+    function automatic logic [31:0] sx16(input logic [15:0] v);
+        sx16 = {{16{v[15]}}, v};
+    endfunction
+
+    // ------------------------------------------------------------------
+    // Effective address. Intel 241430-004 tables 25-2 and 25-3.
+    logic [31:0] ea_off, esp_hack;
+    logic [2:0] ea_seg;
+    logic ea_stack;
+    always_comb begin
+        logic [31:0] b, x;
+        b = 0;
+        x = 0;
+        ea_stack = 0;
+        if (d_asz) begin
+            if (rm == 4) begin
+                if (!(mod == 0 && d_sib[2:0] == 5)) begin
+                    b = R[d_sib[2:0]] + (d_sib[2:0] == 4 ? esp_hack : 32'd0);
+                    ea_stack = d_sib[2:0] == 4 || d_sib[2:0] == 5;
+                end
+                if (d_sib[5:3] != 4) x = R[d_sib[5:3]] << d_sib[7:6];
+            end else if (!(mod == 0 && rm == 5)) begin
+                b = R[rm] + (rm == 4 ? esp_hack : 32'd0);
+                ea_stack = rm == 5;
+            end
+            ea_off = b + x + (mod == 1 ? sx8(d_disp[7:0]) : (mod == 2 || (mod == 0 && (rm == 5 ||
+                     (rm == 4 && d_sib[2:0] == 5)))) ? d_disp : 32'd0);
+        end else begin
+            logic [15:0] o;
+            case (rm)
+                0: o = R[3][15:0] + R[6][15:0];
+                1: o = R[3][15:0] + R[7][15:0];
+                2: begin o = R[5][15:0] + R[6][15:0]; ea_stack = 1; end
+                3: begin o = R[5][15:0] + R[7][15:0]; ea_stack = 1; end
+                4: o = R[6][15:0];
+                5: o = R[7][15:0];
+                6: begin o = mod == 0 ? 16'd0 : R[5][15:0]; ea_stack = mod != 0; end
+                default: o = R[3][15:0];
+            endcase
+            if (mod == 1) o = o + {{8{d_disp[7]}}, d_disp[7:0]};
+            else if (mod == 2 || (mod == 0 && rm == 6)) o = o + d_disp[15:0];
+            ea_off = {16'b0, o};
+        end
+        ea_seg = d_segv ? d_seg : ea_stack ? 3'(SS) : 3'(DS);
+    end
+
+    // Segment access check. Intel 241430-004 ch. 11. QEMU does not check
+    // segment limits, so a violation here is reported as a stop.
+    function automatic logic seg_ok(input logic [2:0] s, input logic [31:0] off, input logic [5:0] bytes,
+                                    input logic wr);
+        logic [32:0] last;
+        logic [7:0] a;
+        logic ok;
+        a = sacc[s];
+        last = {1'b0, off} + {27'b0, bytes} - 33'd1;
+        ok = 1;
+        if (pe) begin
+            if (a == 0) ok = 0;
+            else if (a[3]) ok = !wr && a[1];                    // code: readable, never writable
+            else if (wr && !a[1]) ok = 0;                        // read-only data
+            if (a != 0 && !a[3] && a[2])                         // expand-down data
+                ok = ok && off > slimit[s] && last <= (sbig[s] ? 33'hffffffff : 33'hffff);
+            else ok = ok && last <= {1'b0, slimit[s]};
+        end else ok = last <= {1'b0, slimit[s]};
+        seg_ok = ok;
+    endfunction
+
+    // ------------------------------------------------------------------
+    // Execution sequencer
+    typedef enum logic [3:0] {IDLE, EXEC, DESC, DIVIDE, FIN, HALT, STOP} state_t;
+    state_t state;
+    logic [5:0] k;                      // step within the instruction
+    logic [31:0] t0, t1, t2, tres;      // temporaries
+    logic [15:0] t3;                    // caller CS for far calls
+    logic [31:0] tfl;                   // flags staged by a step
+    logic [31:0] n_eip;
+    logic smc;                          // a store hit the bytes after the instruction
+    logic in_int;                       // executing an interrupt entry
+    logic hw_int;                       // entry came from INTR at HLT
+    logic [7:0] vec;
+
+    // Memory and I/O request registers
+    logic m_valid, m_write, m_lock;
+    logic [1:0] m_size;
+    logic [31:0] m_addr, m_data, m_rd;
+    logic io_req, io_wr, io_last;
+    logic [2:0] io_sz;
+    logic [15:0] io_port;
+    logic [31:0] io_data;
+    assign mem_valid = m_valid;
+    assign mem_write = m_write;
+    assign mem_word = m_size != 0;
+    assign mem_dword = m_size == 2;
+    assign mem_addr = m_addr;
+    assign mem_out = m_data;
+    assign mem_lock = m_valid && m_lock;
+    assign io_valid = io_req;
+    assign io_write = io_wr;
+    assign port = io_port;
+    assign io_out = io_data;
+    assign io_size = io_sz;
+
+    // Descriptor loader
+    typedef enum logic [2:0] {K_DATA, K_STACK, K_CODE, K_LDT, K_PROBE} dkind_t;
+    dkind_t dkind;
+    logic [15:0] dsel;
+    logic [2:0] dseg;
+    logic [2:0] dk;
+    logic [31:0] dlo, dhi, daddr;
+
+    // Divider
+    logic [63:0] div_rem;
+    logic [31:0] div_q, div_d;
+    logic [5:0] div_n;
+    logic div_signed, div_neg_q, div_neg_r;
+
+    // Instruction class
+    typedef enum logic [5:0] {
+        C_NONE, C_RM, C_ALUA, C_INCR, C_MOVRI, C_MOFFS, C_XCHGA, C_PUSHR, C_POPR, C_PUSHI,
+        C_PUSHSEG, C_POPSEG, C_PUSHA, C_POPA, C_PUSHF, C_POPF, C_ENTER, C_LEAVE, C_JCC,
+        C_JMP, C_CALL, C_RET, C_JMPFAR, C_CALLFAR, C_RETF, C_IRET, C_INT, C_LOOP, C_STR,
+        C_FLAG, C_CONV, C_XLAT, C_NOP, C_HLT, C_IO, C_MOVSEG, C_LXS, C_SYS, C_BCD, C_INTR
+    } cls_t;
+    cls_t cls;
+    // C_RM sub-kinds
+    typedef enum logic [4:0] {
+        R_ALU, R_GRP1, R_TEST, R_TESTI, R_NOT, R_NEG, R_MUL, R_INCDEC, R_SHIFT, R_SHD, R_BT,
+        R_BTI, R_BSF, R_IMUL2, R_IMUL3, R_MOVST, R_MOVLD, R_MOVI, R_MOVX, R_LEA, R_XCHG,
+        R_SETCC, R_MOVSR, R_PUSHM, R_POPM, R_JMPM, R_CALLM, R_FARM
+    } rkind_t;
+    rkind_t rk;
+    logic [1:0] osz;                   // 1 word, 2 dword
+    logic [1:0] sz;                    // operand size of the current instruction
+    logic [2:0] nb;                    // operand bytes
+    logic [4:0] aluop;
+    logic rm_read, rm_write, supported;
+
+    assign osz = d_osz ? 2'd2 : 2'd1;
+
+    // Condition codes, Intel 241430-004 appendix B.
+    /* verilator lint_off UNUSEDSIGNAL */
+    function automatic logic cond(input logic [3:0] c, input logic [31:0] f);
+        logic t;
+        case (c[3:1])
+            0: t = f[11];
+            1: t = f[0];
+            2: t = f[6];
+            3: t = f[0] | f[6];
+            4: t = f[7];
+            5: t = f[2];
+            6: t = f[7] ^ f[11];
+            default: t = (f[7] ^ f[11]) | f[6];
+        endcase
+        cond = c[0] ? !t : t;
+    endfunction
+    /* verilator lint_on UNUSEDSIGNAL */
+
+    // Classification of the decoded instruction.
+    always_comb begin
+        logic [7:0] o;
+        o = d_op;
+        cls = C_NONE;
+        rk = R_ALU;
+        sz = osz;
+        aluop = 0;
+        rm_read = 0;
+        rm_write = 0;
+        supported = 1;
+        if (!d_two) begin
+            if (o[7:6] == 0 && o[2] == 0 && o != 8'h0f) begin
+                cls = C_RM; rk = R_ALU; sz = o[0] ? osz : 2'd0; aluop = {2'b0, o[5:3]};
+                rm_read = 1; rm_write = !o[1] && o[5:3] != 7;
+            end else if (o[7:6] == 0 && o[2:1] == 2'b10) begin
+                cls = C_ALUA; sz = o[0] ? osz : 2'd0; aluop = {2'b0, o[5:3]};
+            end else case (o)
+                8'h06, 8'h0e, 8'h16, 8'h1e: cls = C_PUSHSEG;
+                8'h07, 8'h17, 8'h1f: cls = C_POPSEG;
+                8'h27, 8'h2f, 8'h37, 8'h3f, 8'hd4, 8'hd5: cls = C_BCD;
+                8'h60: cls = C_PUSHA;
+                8'h61: cls = C_POPA;
+                8'h68, 8'h6a: cls = C_PUSHI;
+                8'h69, 8'h6b: begin cls = C_RM; rk = R_IMUL3; rm_read = 1; end
+                8'h6c, 8'h6d, 8'h6e, 8'h6f, 8'ha4, 8'ha5, 8'ha6, 8'ha7,
+                8'haa, 8'hab, 8'hac, 8'had, 8'hae, 8'haf: begin cls = C_STR; sz = o[0] ? osz : 2'd0; end
+                8'h80, 8'h81, 8'h82, 8'h83: begin
+                    cls = C_RM; rk = R_GRP1; sz = o[0] ? osz : 2'd0; aluop = {2'b0, rf};
+                    rm_read = 1; rm_write = rf != 7;
+                end
+                8'h84, 8'h85: begin cls = C_RM; rk = R_TEST; sz = o[0] ? osz : 2'd0; aluop = 12; rm_read = 1; end
+                8'h86, 8'h87: begin cls = C_RM; rk = R_XCHG; sz = o[0] ? osz : 2'd0; rm_read = 1; rm_write = 1; end
+                8'h88, 8'h89: begin cls = C_RM; rk = R_MOVST; sz = o[0] ? osz : 2'd0; rm_write = 1; end
+                8'h8a, 8'h8b: begin cls = C_RM; rk = R_MOVLD; sz = o[0] ? osz : 2'd0; rm_read = 1; end
+                8'h8c: begin cls = C_RM; rk = R_MOVSR; sz = memop ? 2'd1 : osz; rm_write = 1;
+                             supported = rf < 6; end
+                8'h8d: begin cls = C_RM; rk = R_LEA; supported = memop; end
+                8'h8e: begin cls = C_MOVSEG; sz = 1; supported = rf < 6 && rf != CS; end
+                8'h8f: begin cls = C_RM; rk = R_POPM; rm_write = 1; supported = rf == 0; end
+                8'h90, 8'h9b: cls = C_NOP;
+                8'h91, 8'h92, 8'h93, 8'h94, 8'h95, 8'h96, 8'h97: cls = C_XCHGA;
+                8'h98, 8'h99: cls = C_CONV;
+                8'h9a: cls = C_CALLFAR;
+                8'h9c: cls = C_PUSHF;
+                8'h9d: cls = C_POPF;
+                8'h9e, 8'h9f, 8'hf5, 8'hf8, 8'hf9, 8'hfa, 8'hfb, 8'hfc, 8'hfd: cls = C_FLAG;
+                8'ha0, 8'ha1, 8'ha2, 8'ha3: begin cls = C_MOFFS; sz = o[0] ? osz : 2'd0; end
+                8'ha8, 8'ha9: begin cls = C_ALUA; sz = o[0] ? osz : 2'd0; aluop = 12; end
+                8'hc0, 8'hc1, 8'hd0, 8'hd1, 8'hd2, 8'hd3: begin
+                    cls = C_RM; rk = R_SHIFT; sz = o[0] ? osz : 2'd0;
+                    aluop = 5'd16 + {2'b0, rf == 6 ? 3'd4 : rf}; rm_read = 1; rm_write = 1;
+                end
+                8'hc2, 8'hc3: cls = C_RET;
+                8'hc4, 8'hc5: begin cls = C_LXS; supported = memop; end
+                8'hc6, 8'hc7: begin cls = C_RM; rk = R_MOVI; sz = o[0] ? osz : 2'd0; rm_write = 1; supported = rf == 0; end
+                8'hc8: begin cls = C_ENTER; supported = d_imm2[4:0] == 0; end
+                8'hc9: cls = C_LEAVE;
+                8'hca, 8'hcb: cls = C_RETF;
+                8'hcc, 8'hcd: cls = C_INT;
+                8'hcf: cls = C_IRET;
+                8'hd7: cls = C_XLAT;
+                8'hd9: begin cls = C_SYS; supported = memop && (rf == 5 || rf == 7); end
+                8'hdb: begin cls = C_SYS; supported = d_modrm == 8'he3 || d_modrm == 8'he4; end
+                8'hdd: begin cls = C_SYS; supported = memop && rf == 7; end
+                8'hdf: begin cls = C_SYS; supported = d_modrm == 8'he0; end
+                8'he0, 8'he1, 8'he2, 8'he3: cls = C_LOOP;
+                8'he4, 8'he5, 8'he6, 8'he7, 8'hec, 8'hed, 8'hee, 8'hef: begin cls = C_IO; sz = o[0] ? osz : 2'd0; end
+                8'he8: cls = C_CALL;
+                8'he9, 8'heb: cls = C_JMP;
+                8'hea: cls = C_JMPFAR;
+                8'hf4: cls = C_HLT;
+                8'hf6, 8'hf7: begin
+                    cls = C_RM; sz = o[0] ? osz : 2'd0; rm_read = 1;
+                    case (rf)
+                        0, 1: begin rk = R_TESTI; aluop = 12; end
+                        2: begin rk = R_NOT; aluop = 11; rm_write = 1; end
+                        3: begin rk = R_NEG; aluop = 10; rm_write = 1; end
+                        default: rk = R_MUL;
+                    endcase
+                end
+                8'hfe, 8'hff: begin
+                    cls = C_RM; sz = o[0] ? osz : 2'd0;
+                    case (rf)
+                        0, 1: begin rk = R_INCDEC; aluop = rf == 0 ? 5'd8 : 5'd9; rm_read = 1; rm_write = 1; end
+                        2: begin rk = R_CALLM; rm_read = 1; supported = o[0]; end
+                        3: begin rk = R_FARM; supported = o[0] && memop; end
+                        4: begin rk = R_JMPM; rm_read = 1; supported = o[0]; end
+                        5: begin rk = R_FARM; supported = o[0] && memop; end
+                        6: begin rk = R_PUSHM; rm_read = 1; supported = o[0]; end
+                        default: supported = 0;
+                    endcase
+                end
+                default: begin
+                    if (o[7:4] == 4'h4) cls = C_INCR;
+                    else if (o[7:4] == 4'h5) cls = o[3] ? C_POPR : C_PUSHR;
+                    else if (o[7:4] == 4'h7) cls = C_JCC;
+                    else if (o[7:4] == 4'hb) begin cls = C_MOVRI; sz = o[3] ? osz : 2'd0; end
+                    else supported = 0;
+                end
+            endcase
+        end else begin
+            case (o)
+                8'h00: begin cls = C_SYS; supported = rf <= 2; end
+                8'h01: begin cls = C_SYS; supported = rf != 5 && rf != 7 && (memop || rf == 4 || rf == 6); end
+                8'h02, 8'h03: begin cls = C_SYS; end
+                8'h06, 8'h20, 8'h22, 8'ha2: begin cls = C_SYS; supported = o != 8'h20 && o != 8'h22 || mod == 3; end
+                8'ha0, 8'ha8: cls = C_PUSHSEG;
+                8'ha1, 8'ha9: cls = C_POPSEG;
+                8'ha3, 8'hab, 8'hb3, 8'hbb: begin
+                    cls = C_RM; rk = R_BT; aluop = o == 8'ha3 ? 5'd26 : o == 8'hab ? 5'd27 : o == 8'hb3 ? 5'd28 : 5'd29;
+                    rm_read = 1; rm_write = o != 8'ha3;
+                end
+                8'hba: begin
+                    cls = C_RM; rk = R_BTI; aluop = 5'd22 + {2'b0, rf}; rm_read = 1; rm_write = rf != 4;
+                    supported = rf >= 4;
+                end
+                8'ha4, 8'ha5, 8'hac, 8'had: begin
+                    cls = C_RM; rk = R_SHD; aluop = o[3] ? 5'd25 : 5'd24; rm_read = 1; rm_write = 1;
+                end
+                8'haf: begin cls = C_RM; rk = R_IMUL2; rm_read = 1; end
+                8'hb2, 8'hb4, 8'hb5: begin cls = C_LXS; supported = memop; end
+                8'hb6, 8'hb7, 8'hbe, 8'hbf: begin cls = C_RM; rk = R_MOVX; sz = o[0] ? 2'd1 : 2'd0; rm_read = 1; end
+                8'hbc, 8'hbd: begin cls = C_RM; rk = R_BSF; aluop = o[0] ? 5'd31 : 5'd30; rm_read = 1; end
+                8'hc8, 8'hc9, 8'hca, 8'hcb, 8'hcc, 8'hcd, 8'hce, 8'hcf: cls = C_CONV;
+                default: begin
+                    if (o[7:4] == 4'h8) cls = C_JCC;
+                    else if (o[7:4] == 4'h9) begin cls = C_RM; rk = R_SETCC; sz = 0; rm_write = 1; end
+                    else supported = 0;
+                end
+            endcase
+        end
+        nb = sz == 0 ? 3'd1 : sz == 1 ? 3'd2 : 3'd4;
+        // Paging, VM86, nonzero CPL and REP on non-string forms are outside the subset.
+        // CPL stays 0: every protected CS load requires DPL 0 and RPL 0.
+        if (cr0[31] || eflags[17]) supported = 0;
+        if ((d_rep || d_repne) && cls != C_STR && cls != C_NOP && cls != C_IO) supported = 0;
+        if (d_lock) supported = 0;
+    end
+
+    // ------------------------------------------------------------------
+    // ALU, shared by all steps. Inputs are selected per class.
+    logic [4:0] a_op, a_count;
+    logic [1:0] a_size;
+    logic [31:0] a_a, a_b, a_res, a_flags;
+    logic a_writes;
+    p5_x86_alu alu (.op(a_op), .size(a_size), .a(a_a), .b(a_b), .count(a_count),
+                    .flags_in(eflags), .result(a_res), .flags_out(a_flags), .writes(a_writes));
+
+    // Operand values available at the compute step
+    logic [31:0] rmval, regval, immval;
+    assign rmval = memop ? (m_rd & szmask(sz)) : rget(sz, rm);
+    assign regval = rget(sz, rf);
+    always_comb begin
+        if (d_op == 8'h83 || d_op == 8'h6b || (d_op == 8'h6a && !d_two)) immval = sx8(d_imm[7:0]);
+        else if (sz == 1 && d_op != 8'h6a) immval = {16'b0, d_imm[15:0]};
+        else immval = d_imm;
+    end
+
+    always_comb begin
+        a_op = aluop;
+        a_size = sz;
+        a_a = rmval;
+        a_b = regval;
+        a_count = 1;
+        case (cls)
+            C_RM: case (rk)
+                R_ALU: begin a_a = d_op[1] ? regval : rmval; a_b = d_op[1] ? rmval : regval; end
+                R_GRP1, R_TESTI: a_b = (d_op == 8'h83) ? sx8(d_imm[7:0]) & szmask(sz) : d_imm & szmask(sz);
+                R_SHIFT: a_count = d_op == 8'hd0 || d_op == 8'hd1 ? 5'd1 :
+                                   d_op == 8'hd2 || d_op == 8'hd3 ? R[1][4:0] : d_imm[4:0];
+                R_SHD: begin a_b = regval; a_count = d_op[0] ? R[1][4:0] : d_imm[4:0]; end
+                R_BT: a_b = regval;
+                R_BTI: begin a_b = d_imm; a_op = 5'd26 + {3'b0, rf[1:0]}; end
+                R_BSF: begin a_a = regval; a_b = rmval; end
+                R_INCDEC: a_b = 1;
+                default: ;
+            endcase
+            C_ALUA: begin a_a = rget(sz, 0); a_b = d_imm & szmask(sz); end
+            C_INCR: begin a_op = d_op[3] ? 5'd9 : 5'd8; a_a = rget(osz, d_op[2:0]); a_size = osz; end
+            C_STR: begin a_op = 7; a_a = t0; a_b = t1; end
+            default: ;
+        endcase
+    end
+
+    // Multiplication (combinational)
+    logic [63:0] mul_u, mul_s;
+    logic [31:0] mul_a, mul_b;
+    always_comb begin
+        mul_a = rk == R_IMUL2 ? regval : rk == R_IMUL3 ? rmval : rget(sz, 0);
+        mul_b = rk == R_IMUL2 ? rmval : rk == R_IMUL3 ? immval : rmval;
+        mul_u = {32'b0, mul_a & szmask(sz)} * {32'b0, mul_b & szmask(sz)};
+        if (sz == 0) mul_s = 64'($signed({{56{mul_a[7]}}, mul_a[7:0]}) * $signed({{56{mul_b[7]}}, mul_b[7:0]}));
+        else if (sz == 1) mul_s = 64'($signed({{48{mul_a[15]}}, mul_a[15:0]}) * $signed({{48{mul_b[15]}}, mul_b[15:0]}));
+        else mul_s = 64'($signed({{32{mul_a[31]}}, mul_a}) * $signed({{32{mul_b[31]}}, mul_b}));
+    end
+
+    // String unit
+    logic [31:0] si_v, di_v, cx_v, step_v;
+    logic [2:0] str_seg;
+    assign si_v = d_asz ? R[6] : {16'b0, R[6][15:0]};
+    assign di_v = d_asz ? R[7] : {16'b0, R[7][15:0]};
+    assign cx_v = d_asz ? R[1] : {16'b0, R[1][15:0]};
+    assign step_v = eflags[10] ? -{29'b0, nb} : {29'b0, nb};
+    assign str_seg = d_segv ? d_seg : 3'(DS);
+
+    // Stack
+    logic ss32;
+    logic [31:0] esp_v;
+    assign ss32 = pe && sbig[SS];
+    assign esp_v = ss32 ? R[4] : {16'b0, R[4][15:0]};
+    function automatic logic [31:0] soff(input logic [31:0] o);
+        soff = ss32 ? o : {16'b0, o[15:0]};
+    endfunction
+    function automatic logic [31:0] new_esp(input logic [31:0] delta);
+        logic [31:0] v;
+        v = R[4] + delta;
+        new_esp = ss32 ? v : {R[4][31:16], v[15:0]};
+    endfunction
+
+    logic [31:0] seq_eip;
+    logic cur32;                       // code size of the executing instruction
+    assign seq_eip = cur32 ? eip + {28'b0, d_len} : {16'b0, eip[15:0] + {12'b0, d_len}};
+    function automatic logic [31:0] branch(input logic [31:0] rel);
+        logic [31:0] t;
+        t = seq_eip + rel;
+        branch = d_osz ? t : {16'b0, t[15:0]};
+    endfunction
+
+    // Outputs
+    always_comb begin
+        for (int i = 0; i < 8; i++) begin
+            gpr[i*16 +: 16] = R[i][15:0];
+            gpr_hi[i*16 +: 16] = R[i][31:16];
+        end
+    end
+    assign cs = sel[CS];
+    assign ds = sel[DS];
+    assign es = sel[ES];
+    assign ss = sel[SS];
+    assign ip = eip[15:0];
+    assign eip_out = eip;
+    assign eflags_out = eflags;
+    assign flags = eflags[15:0];
+    assign fs_base = sbase[FS];
+    assign gs_base = sbase[GS];
+    assign ldtr_limit = ldtr_limit_r;
+    assign pc = d_pc;
+    assign op = d_first;
+    assign next_pc = sbase[CS] + n_eip;
+    // INTR is sampled at HLT and at instruction boundaries. ASSUMPTION: the
+    // system raises INTR only where the interrupt shadow allows delivery.
+    assign intr_ack = rst_n && (halted || state == IDLE) && eflags[9] && intr;
+    assign retire = rst_n && ((state == FIN && !hw_int) || (state == EXEC && io_req && io_ready && io_last));
+    assign unsupported = state == STOP;
+    assign accept = retire;
+    assign redirect = (retire && (next_pc != d_pc + {28'b0, d_len} || smc)) || (state == FIN && hw_int);
+    assign redirect_target = next_pc;
+
+    // ------------------------------------------------------------------
+    // Main sequencer
+    task automatic mreq(input logic w, input logic [1:0] s, input logic [31:0] a, input logic [31:0] v);
+        m_valid <= 1;
+        m_write <= w;
+        m_size <= s;
+        m_addr <= a;
+        m_data <= v & szmask(s);
+    endtask
+    task automatic iorq(input logic w, input logic [1:0] s, input logic [15:0] p, input logic [31:0] v, input logic last);
+        io_req <= 1;
+        io_wr <= w;
+        io_sz <= s == 0 ? 3'd1 : s == 1 ? 3'd2 : 3'd4;
+        io_port <= p;
+        io_data <= v & szmask(s);
+        io_last <= last;
+    endtask
+    task automatic rset(input logic [1:0] s, input logic [2:0] i, input logic [31:0] v);
+        if (s == 0) begin
+            if (i[2]) R[{1'b0, i[1:0]}][15:8] <= v[7:0];
+            else R[{1'b0, i[1:0]}][7:0] <= v[7:0];
+        end else if (s == 1) R[i][15:0] <= v[15:0];
+        else R[i] <= v;
+    endtask
+    task automatic finish(input logic [31:0] target);
+        n_eip <= target;
+        state <= FIN;
+    endtask
+    task automatic halt_stop;
+        state <= STOP;
+    endtask
+    // Start a descriptor load; real mode loads complete at once.
+    task automatic load_seg(input dkind_t kind, input logic [2:0] s, input logic [15:0] selector);
+        dkind <= kind;
+        dseg <= s;
+        dsel <= selector;
+        dk <= 0;
+        state <= DESC;
+    endtask
+    // Store a pending write if it overlaps the next 16 instruction bytes.
+    function automatic logic hits_next(input logic [31:0] a);
+        logic [31:0] n;
+        n = d_pc + {28'b0, d_len};
+        hits_next = a - n < 32'd16 || n - a < 32'd4;
+    endfunction
+
+    logic [31:0] desc_base, desc_limit;
+    assign desc_base = {dhi[31:24], dhi[7:0], dlo[31:16]};
+    assign desc_limit = dhi[23] ? {dhi[19:16], dlo[15:0], 12'hfff} : {12'b0, dhi[19:16], dlo[15:0]};
+
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            for (int i = 0; i < 8; i++) R[i] <= 0;
+            R[2] <= 32'h00000517;          // Intel 241430-004 table 4-2: EDX holds the signature
+            eflags <= 32'h2;
+            eip <= 32'hfff0;
+            for (int i = 0; i < 6; i++) begin
+                sel[i] <= 0;
+                sbase[i] <= 0;
+                slimit[i] <= 32'hffff;
+                sacc[i] <= 8'h93;
+                sbig[i] <= 0;
+            end
+            sel[CS] <= 16'hf000;
+            sbase[CS] <= 32'hffff0000;
+            sacc[CS] <= 8'h9b;
+            cr0 <= RESET_CR0;
+            cr2 <= 0; cr3 <= 0; cr4 <= 0;
+            gdtr_base <= 0; gdtr_limit <= 16'hffff;
+            idtr_base <= 0; idtr_limit <= 16'h03ff;
+            ldtr <= 0; ldtr_base <= 0; ldtr_limit_r <= 0;
+            fcw <= 16'h037f;
+            state <= IDLE;
+            k <= 0;
+            m_valid <= 0; m_lock <= 0; m_write <= 0; m_size <= 0; m_addr <= 0; m_data <= 0;
+            io_req <= 0; io_wr <= 0; io_last <= 0; io_sz <= 1; io_port <= 0; io_data <= 0;
+            halted <= 0;
+            in_int <= 0;
+            hw_int <= 0;
+            smc <= 0;
+            n_eip <= 0;
+        end else begin
+            logic stop_now;
+            stop_now = 0;
+            case (state)
+            IDLE: begin
+                smc <= 0;
+                k <= 0;
+                in_int <= 0;
+                cur32 <= code32;
+                if (intr_ack) begin
+                    vec <= intr_vector;
+                    in_int <= 1;
+                    hw_int <= 1;
+                    state <= EXEC;
+                end else if (d_too_long) halt_stop();
+                else if (d_valid) begin
+                    if (!supported || cls == C_NONE) halt_stop();
+                    else state <= EXEC;
+                end
+            end
+            HALT: begin
+                if (intr_ack) begin
+                    halted <= 0;
+                    vec <= intr_vector;
+                    in_int <= 1;
+                    hw_int <= 1;
+                    k <= 0;
+                    state <= EXEC;
+                end
+            end
+            FIN: begin
+                eip <= n_eip;
+                state <= cls == C_HLT && !in_int ? HALT : IDLE;
+                if (cls == C_HLT && !in_int) halted <= 1;
+                in_int <= 0;
+                hw_int <= 0;
+                k <= 0;
+            end
+            STOP: ;
+            DIVIDE: begin
+                // Restoring division, one quotient bit per cycle.
+                logic [63:0] trial;
+                trial = div_rem - ({32'b0, div_d} << div_n);
+                if (!trial[63]) begin
+                    div_rem <= trial;
+                    div_q[div_n[4:0]] <= 1;
+                end
+                if (div_n == 0) begin
+                    state <= EXEC;
+                    k <= 2;
+                end else div_n <= div_n - 1'b1;
+            end
+            DESC: begin
+                if (m_valid) begin
+                    if (mem_ready) begin
+                        m_valid <= 0;
+                        if (dk == 0) dlo <= mem_in;
+                        else if (dk == 1) dhi <= mem_in;
+                        dk <= dk + 1'b1;
+                    end
+                end else begin
+                    logic [31:0] tb;
+                    logic [15:0] tl;
+                    tb = dsel[2] ? ldtr_base : gdtr_base;
+                    tl = dsel[2] ? ldtr_limit_r : gdtr_limit;
+                    if (!pe) begin
+                        // Real mode: the selector sets the base. Limits and attributes stay.
+                        if (dkind == K_CODE) begin
+                            sel[CS] <= dsel;
+                            sbase[CS] <= {12'b0, dsel, 4'b0};
+                        end else begin
+                            sel[dseg] <= dsel;
+                            sbase[dseg] <= {12'b0, dsel, 4'b0};
+                        end
+                        state <= EXEC;
+                    end else case (dk)
+                        0: begin
+                            if (dsel[15:2] == 0 && dkind == K_DATA) begin
+                                // Null selector: later references stop.
+                                sel[dseg] <= dsel;
+                                sbase[dseg] <= 0;
+                                sacc[dseg] <= 0;
+                                state <= EXEC;
+                            end else if (dsel[15:2] == 0 && dkind == K_PROBE) begin
+                                dlo <= 0;
+                                dhi <= 0;
+                                state <= EXEC;
+                            end else if (dsel[15:3] == 0 && !dsel[2] || {16'b0, dsel[15:3], 3'b111} > {16'b0, tl}) begin
+                                if (dkind == K_PROBE) begin dlo <= 0; dhi <= 0; state <= EXEC;
+                                end else halt_stop();
+                            end else begin
+                                daddr <= tb + {16'b0, dsel[15:3], 3'b0};
+                                mreq(0, 2, tb + {16'b0, dsel[15:3], 3'b0}, 0);
+                            end
+                        end
+                        1: mreq(0, 2, daddr + 32'd4, 0);
+                        2: begin
+                            logic [7:0] a;
+                            a = dhi[15:8];
+                            case (dkind)
+                                K_DATA: begin
+                                    if (!a[7] || !a[4] || (a[3] && !a[1]))
+                                        halt_stop();
+                                    else if (!a[0]) begin
+                                        dhi <= dhi | 32'h100;
+                                        mreq(1, 2, daddr + 32'd4, dhi | 32'h100);
+                                    end else dk <= 3;
+                                end
+                                K_STACK: begin
+                                    if (!a[7] || !a[4] || a[3] || !a[1] || a[6:5] != 0 || dsel[1:0] != 0)
+                                        halt_stop();
+                                    else if (!a[0]) begin
+                                        dhi <= dhi | 32'h100;
+                                        mreq(1, 2, daddr + 32'd4, dhi | 32'h100);
+                                    end else dk <= 3;
+                                end
+                                K_CODE: begin
+                                    // ASSUMPTION: like the reference, CS loads leave Accessed.
+                                    if (!a[7] || !a[4] || !a[3] || a[2] || a[6:5] != 0 || dsel[1:0] != 0) halt_stop();
+                                    else dk <= 3;
+                                end
+                                K_LDT: begin
+                                    if (!a[7] || a[4:0] != 5'h02) halt_stop();
+                                    else dk <= 3;
+                                end
+                                default: dk <= 3;
+                            endcase
+                        end
+                        default: begin
+                            logic [7:0] a;
+                            a = dhi[15:8];
+                            case (dkind)
+                                K_CODE: begin
+                                    sel[CS] <= {dsel[15:2], 2'b00};
+                                    sbase[CS] <= desc_base;
+                                    slimit[CS] <= desc_limit;
+                                    sacc[CS] <= a;
+                                    sbig[CS] <= dhi[22];
+                                end
+                                K_DATA, K_STACK: begin
+                                    sel[dseg] <= dsel;
+                                    sbase[dseg] <= desc_base;
+                                    slimit[dseg] <= desc_limit;
+                                    sacc[dseg] <= a;
+                                    sbig[dseg] <= dhi[22];
+                                end
+                                K_LDT: begin
+                                    ldtr <= dsel;
+                                    ldtr_base <= desc_base;
+                                    ldtr_limit_r <= desc_limit[15:0];
+                                end
+                                default: ;
+                            endcase
+                            state <= EXEC;
+                        end
+                    endcase
+                end
+            end
+            EXEC: begin
+                if (m_valid) begin
+                    if (mem_ready) begin
+                        m_valid <= 0;
+                        m_lock <= 0;
+                        m_rd <= mem_in;
+                        if (m_write && hits_next(m_addr)) smc <= 1;
+                        k <= k + 1'b1;
+                    end
+                end else if (io_req) begin
+                    if (io_ready) begin
+                        io_req <= 0;
+                        if (!io_wr) t2 <= io_in;
+                        k <= k + 1'b1;
+                        if (io_last) begin
+                            // IN/OUT retire with the transfer.
+                            if (!io_wr) rset(sz, 0, io_in);
+                            eip <= seq_eip;
+                            n_eip <= seq_eip;
+                            state <= IDLE;
+                        end
+                    end
+                end else begin
+                    // ---------------------------------------------------
+                    if (in_int) begin
+                        // Interrupt delivery from INTR at HLT or INT n.
+                        logic [31:0] ret;
+                        ret = hw_int ? eip : seq_eip;
+                        if (!pe) case (k)
+                            0: begin
+                                if (!seg_ok(SS, soff(esp_v - 32'd2), 2, 1) || !seg_ok(SS, soff(esp_v - 32'd6), 2, 1)) halt_stop();
+                                else mreq(1, 1, sbase[SS] + soff(esp_v - 32'd2), eflags);
+                            end
+                            1: mreq(1, 1, sbase[SS] + soff(esp_v - 32'd4), {16'b0, sel[CS]});
+                            2: mreq(1, 1, sbase[SS] + soff(esp_v - 32'd6), ret);
+                            3: mreq(0, 1, {22'b0, vec, 2'b00}, 0);
+                            4: begin t0 <= m_rd; mreq(0, 1, {22'b0, vec, 2'b10}, 0); end
+                            5: begin
+                                R[4] <= new_esp(-32'd6);
+                                eflags <= eflags & ~32'h40300;
+                                sel[CS] <= m_rd[15:0];
+                                sbase[CS] <= {12'b0, m_rd[15:0], 4'b0};
+                                finish({16'b0, t0[15:0]});
+                            end
+                            default: ;
+                        endcase else case (k)
+                            // Intel 241430-004 ch. 14 and the reference entry model.
+                            0: begin
+                                if ({21'b0, vec, 3'b111} > {16'b0, idtr_limit}) halt_stop();
+                                else mreq(0, 2, idtr_base + {21'b0, vec, 3'b0}, 0);
+                            end
+                            1: begin t0 <= m_rd; mreq(0, 2, idtr_base + {21'b0, vec, 3'b100}, 0); end
+                            2: begin
+                                t1 <= m_rd;
+                                // Present, DPL any, 16 or 32-bit interrupt or trap gate.
+                                if (!m_rd[15] || m_rd[12] || m_rd[10:9] != 2'b11 || t0[31:19] == 0 || t0[18] || m_rd[7:0] != 0)
+                                    halt_stop();
+                                else begin
+                                    daddr <= gdtr_base + {16'b0, t0[31:19], 3'b0};
+                                    if ({16'b0, t0[31:19], 3'b111} > {16'b0, gdtr_limit}) halt_stop();
+                                    else mreq(0, 2, gdtr_base + {16'b0, t0[31:19], 3'b0}, 0);
+                                end
+                            end
+                            3: begin dlo <= m_rd; mreq(0, 2, daddr + 32'd4, 0); end
+                            4: begin
+                                logic [2:0] fb;
+                                dhi <= m_rd;
+                                fb = t1[11] ? 3'd4 : 3'd2;
+                                if (!m_rd[15] || !m_rd[12] || !m_rd[11] || m_rd[10] || m_rd[14:13] != 0 ||
+                                    !seg_ok(SS, soff(esp_v - {29'b0, fb} * 3), fb * 3, 1))
+                                    halt_stop();
+                                else mreq(1, t1[11] ? 2'd2 : 2'd1, sbase[SS] + soff(esp_v - {29'b0, fb}),
+                                          eflags & ~32'h10000);
+                            end
+                            5: mreq(1, t1[11] ? 2'd2 : 2'd1, sbase[SS] + soff(esp_v - (t1[11] ? 32'd8 : 32'd4)),
+                                    {16'b0, sel[CS]});
+                            6: mreq(1, t1[11] ? 2'd2 : 2'd1, sbase[SS] + soff(esp_v - (t1[11] ? 32'd12 : 32'd6)), ret);
+                            7: begin
+                                if (!dhi[8]) begin
+                                    dhi <= dhi | 32'h100;
+                                    mreq(1, 0, daddr + 32'd5, {24'b0, dhi[15:8] | 8'h01});
+                                end else k <= 8;
+                            end
+                            default: begin
+                                R[4] <= new_esp(t1[11] ? -32'd12 : -32'd6);
+                                // An interrupt gate clears IF; both clear TF, NT, RF and VM.
+                                eflags <= eflags & ~(32'h34100 | (t1[8] ? 32'h0 : 32'h200));
+                                sel[CS] <= {t0[31:18], 2'b00};
+                                sbase[CS] <= desc_base;
+                                slimit[CS] <= desc_limit;
+                                sacc[CS] <= dhi[15:8] | 8'h01;
+                                sbig[CS] <= dhi[22];
+                                finish(t1[11] ? {t1[31:16], t0[15:0]} : {16'b0, t0[15:0]});
+                            end
+                        endcase
+                    end else
+                    // ---------------------------------------------------
+                    case (cls)
+                    C_RM: begin
+                        logic [31:0] lin;
+                        logic [31:0] off;
+                        off = ea_off;
+                        // BT with a register index addresses beyond the operand.
+                        if (rk == R_BT && memop)
+                            off = ea_off + ((sz == 1 ? sx16(regval[15:0]) >>> 4 : $signed(regval) >>> 5) << (sz == 1 ? 1 : 2));
+                        if (rk == R_POPM) off = ea_off;
+                        if (!d_asz) off = {16'b0, off[15:0]};
+                        lin = sbase[ea_seg] + off;
+                        case (k)
+                            0: begin
+                                // Precise stops on segment rules before any access.
+                                if (rk == R_POPM) begin
+                                    if (!seg_ok(SS, esp_v, {1'b0, osz} << 1, 0)) halt_stop();
+                                    else mreq(0, osz, sbase[SS] + esp_v, 0);
+                                end else if (rk == R_FARM) begin
+                                    if (!seg_ok(ea_seg, off, (d_osz ? 3'd4 : 3'd2) + 3'd2, 0)) halt_stop();
+                                    else mreq(0, osz, lin, 0);
+                                end else if (memop && rm_read && rk != R_LEA) begin
+                                    if (!seg_ok(ea_seg, off, (rk == R_MOVX) ? (sz == 0 ? 3'd1 : 3'd2) : nb, rm_write)) halt_stop();
+                                    else begin
+                                        mreq(0, rk == R_MOVX ? sz : (rk == R_CALLM || rk == R_JMPM || rk == R_PUSHM) ? osz : sz, lin, 0);
+                                        m_lock <= rk == R_XCHG;
+                                    end
+                                end else if (memop && rm_write && !seg_ok(ea_seg, off, nb, 1)) halt_stop();
+                                else k <= 1;
+                                if (rk == R_POPM) t3 <= 0;
+                            end
+                            1: begin
+                                // Compute.
+                                logic [31:0] v;
+                                v = memop ? m_rd : rget(sz, rm);
+                                case (rk)
+                                    R_ALU, R_GRP1, R_TEST, R_TESTI, R_NOT, R_NEG, R_INCDEC, R_SHIFT, R_SHD, R_BT, R_BTI, R_BSF: begin
+                                        tres <= a_res;
+                                        tfl <= a_flags;
+                                        t2 <= {31'b0, a_writes};
+                                        // The reference stores memory shifts and rotates even for a zero count.
+                                        if (memop && rm_write && (a_writes || rk == R_SHIFT || rk == R_SHD) && !(rk == R_ALU && d_op[1])) begin
+                                            mreq(1, sz, lin, a_res);
+                                            m_lock <= 0;
+                                        end else k <= 2;
+                                    end
+                                    R_MOVST: begin
+                                        if (memop) mreq(1, sz, lin, regval);
+                                        else k <= 2;
+                                    end
+                                    R_MOVSR: begin
+                                        if (memop) mreq(1, 1, lin, {16'b0, sel[rf]});
+                                        else k <= 2;
+                                    end
+                                    R_MOVI: begin
+                                        if (memop) mreq(1, sz, lin, d_imm);
+                                        else k <= 2;
+                                    end
+                                    R_SETCC: begin
+                                        if (memop) mreq(1, 0, lin, {31'b0, cond(d_op[3:0], eflags)});
+                                        else k <= 2;
+                                    end
+                                    R_XCHG: begin
+                                        tres <= v;
+                                        if (memop) begin mreq(1, sz, lin, regval); m_lock <= 1; end
+                                        else k <= 2;
+                                    end
+                                    R_PUSHM: begin
+                                        if (!seg_ok(SS, soff(esp_v - {29'b0, osz, 1'b0}), {osz, 1'b0}, 1)) halt_stop();
+                                        else mreq(1, osz, sbase[SS] + soff(esp_v - {29'b0, osz, 1'b0}), v);
+                                    end
+                                    R_CALLM: begin
+                                        tres <= v;
+                                        if (!seg_ok(SS, soff(esp_v - {29'b0, osz, 1'b0}), {osz, 1'b0}, 1)) halt_stop();
+                                        else mreq(1, osz, sbase[SS] + soff(esp_v - {29'b0, osz, 1'b0}), seq_eip);
+                                    end
+                                    R_POPM: begin
+                                        // QEMU computes the destination after incrementing ESP.
+                                        tres <= m_rd;
+                                        if (memop) begin
+                                            logic [31:0] o2;
+                                            o2 = ea_off;
+                                            if (!d_asz) o2 = {16'b0, o2[15:0]};
+                                            if (!seg_ok(ea_seg, o2, {osz, 1'b0}, 1)) halt_stop();
+                                            else mreq(1, osz, sbase[ea_seg] + o2, m_rd);
+                                        end else k <= 2;
+                                    end
+                                    R_FARM: begin
+                                        t0 <= m_rd & szmask(osz);
+                                        mreq(0, 1, lin + {29'b0, osz, 1'b0}, 0);
+                                    end
+                                    R_MUL: begin
+                                        // F6/F7 /4 MUL, /5 IMUL, /6 DIV, /7 IDIV
+                                        if (rf == 4 || rf == 5) k <= 2;
+                                        else begin
+                                            logic [63:0] dividend;
+                                            logic [31:0] dv;
+                                            logic neg_n, neg_d;
+                                            dv = v & szmask(sz);
+                                            if (sz == 0) dividend = {48'b0, R[0][15:0]};
+                                            else if (sz == 1) dividend = {32'b0, R[2][15:0], R[0][15:0]};
+                                            else dividend = {R[2], R[0]};
+                                            neg_n = 0;
+                                            neg_d = 0;
+                                            if (rf == 7) begin
+                                                if (sz == 0) begin
+                                                    neg_n = dividend[15]; neg_d = dv[7];
+                                                    if (neg_n) dividend = {48'b0, 16'(-dividend[15:0])};
+                                                    if (neg_d) dv = {24'b0, 8'(-dv[7:0])};
+                                                end else if (sz == 1) begin
+                                                    neg_n = dividend[31]; neg_d = dv[15];
+                                                    if (neg_n) dividend = {32'b0, 32'(-dividend[31:0])};
+                                                    if (neg_d) dv = {16'b0, 16'(-dv[15:0])};
+                                                end else begin
+                                                    neg_n = dividend[63]; neg_d = dv[31];
+                                                    if (neg_n) dividend = -dividend;
+                                                    if (neg_d) dv = -dv;
+                                                end
+                                            end
+                                            // #DE is outside the subset: stop on zero or overflow.
+                                            if (dv == 0 || (dividend >> (sz == 0 ? 8 : sz == 1 ? 16 : 32)) >= {32'b0, dv})
+                                                halt_stop();
+                                            else begin
+                                                div_rem <= dividend;
+                                                div_d <= dv;
+                                                div_q <= 0;
+                                                div_n <= sz == 0 ? 6'd7 : sz == 1 ? 6'd15 : 6'd31;
+                                                div_signed <= rf == 7;
+                                                div_neg_q <= neg_n ^ neg_d;
+                                                div_neg_r <= neg_n;
+                                                state <= DIVIDE;
+                                            end
+                                        end
+                                    end
+                                    default: k <= 2;
+                                endcase
+                            end
+                            2: begin
+                                // Register write-back and flags.
+                                logic [31:0] v;
+                                v = memop ? m_rd : rget(sz, rm);
+                                case (rk)
+                                    R_ALU, R_GRP1, R_TEST, R_TESTI, R_NOT, R_NEG, R_INCDEC, R_SHIFT, R_SHD: begin
+                                        if (t2[0]) begin
+                                            if (rk == R_ALU && d_op[1]) rset(sz, rf, tres);
+                                            else if (!memop) rset(sz, rm, tres);
+                                        end
+                                        eflags <= tfl;
+                                    end
+                                    R_BT, R_BTI: begin
+                                        if (!memop && t2[0]) rset(sz, rm, tres);
+                                        eflags <= tfl;
+                                    end
+                                    R_BSF: begin
+                                        if (t2[0]) rset(osz, rf, tres);
+                                        eflags <= tfl;
+                                    end
+                                    R_MOVST: if (!memop) rset(sz, rm, regval);
+                                    R_MOVLD: rset(sz, rf, v);
+                                    R_MOVSR: if (!memop) rset(osz, rm, {16'b0, sel[rf]});
+                                    R_MOVI: if (!memop) rset(sz, rm, d_imm);
+                                    R_MOVX: begin
+                                        logic [31:0] e;
+                                        if (sz == 0) e = d_op[3] ? sx8(v[7:0]) : {24'b0, v[7:0]};
+                                        else e = d_op[3] ? sx16(v[15:0]) : {16'b0, v[15:0]};
+                                        rset(osz, rf, e);
+                                    end
+                                    R_LEA: rset(osz, rf, ea_off);
+                                    R_SETCC: if (!memop) rset(0, rm, {31'b0, cond(d_op[3:0], eflags)});
+                                    R_XCHG: begin
+                                        if (!memop) rset(sz, rm, regval);
+                                        rset(sz, rf, tres);
+                                    end
+                                    R_PUSHM: R[4] <= new_esp(-{29'b0, osz, 1'b0});
+                                    R_POPM: begin
+                                        R[4] <= new_esp({29'b0, osz, 1'b0});
+                                        if (!memop) rset(osz, rm, tres);
+                                    end
+                                    R_CALLM: begin
+                                        R[4] <= new_esp(-{29'b0, osz, 1'b0});
+                                        finish(tres & szmask(osz));
+                                    end
+                                    R_JMPM: finish(v & szmask(osz));
+                                    R_FARM: begin
+                                        t1 <= {16'b0, m_rd[15:0]};
+                                        k <= 10;
+                                    end
+                                    R_IMUL2, R_IMUL3: begin
+                                        logic of;
+                                        of = sz == 1 ? mul_s[31:15] != {17{mul_s[15]}} : mul_s[63:31] != {33{mul_s[31]}};
+                                        rset(osz, rf, mul_s[31:0]);
+                                        eflags <= {eflags[31:12], of, eflags[10:8], sz == 1 ? mul_s[15] : mul_s[31],
+                                                   sz == 1 ? mul_s[15:0] == 0 : mul_s[31:0] == 0, 1'b0, 1'b0, 1'b0,
+                                                   ~^mul_s[7:0], 1'b1, of};
+                                    end
+                                    R_MUL: begin
+                                        if (rf == 4 || rf == 5) begin
+                                            logic [63:0] p;
+                                            logic hi;
+                                            p = rf == 4 ? mul_u : mul_s;
+                                            if (sz == 0) begin
+                                                R[0][15:0] <= p[15:0];
+                                                hi = rf == 4 ? p[15:8] != 0 : p[15:7] != {9{p[7]}};
+                                            end else if (sz == 1) begin
+                                                R[0][15:0] <= p[15:0];
+                                                R[2][15:0] <= p[31:16];
+                                                hi = rf == 4 ? p[31:16] != 0 : p[31:15] != {17{p[15]}};
+                                            end else begin
+                                                R[0] <= p[31:0];
+                                                R[2] <= p[63:32];
+                                                hi = rf == 4 ? p[63:32] != 0 : p[63:31] != {33{p[31]}};
+                                            end
+                                            // ASSUMPTION: reference flags; SF, ZF and PF from the low result, AF clear.
+                                            eflags[0] <= hi;
+                                            eflags[11] <= hi;
+                                            eflags[4] <= 0;
+                                            eflags[2] <= ~^p[7:0];
+                                            eflags[6] <= sz == 0 ? p[7:0] == 0 : sz == 1 ? p[15:0] == 0 : p[31:0] == 0;
+                                            eflags[7] <= sz == 0 ? p[7] : sz == 1 ? p[15] : p[31];
+                                        end else begin
+                                            logic [31:0] q, r;
+                                            q = div_neg_q ? -div_q : div_q;
+                                            r = div_neg_r ? -div_rem[31:0] : div_rem[31:0];
+                                            if (div_signed && (sz == 0 ? q[7] != div_neg_q && q[7:0] != 0 :
+                                                               sz == 1 ? q[15] != div_neg_q && q[15:0] != 0 :
+                                                               q[31] != div_neg_q && q != 0)) stop_now = 1;
+                                            if (stop_now) halt_stop();
+                                            else if (sz == 0) R[0][15:0] <= {r[7:0], q[7:0]};
+                                            else if (sz == 1) begin R[0][15:0] <= q[15:0]; R[2][15:0] <= r[15:0]; end
+                                            else begin R[0] <= q; R[2] <= r; end
+                                        end
+                                    end
+                                    default: ;
+                                endcase
+                                if (rk != R_CALLM && rk != R_JMPM && rk != R_FARM && !stop_now) finish(seq_eip);
+                            end
+                            // Far indirect JMP (FF /5) and CALL (FF /3): t0 offset, t1 selector.
+                            10: begin k <= 11; load_seg(K_CODE, CS, t1[15:0]); end
+                            11: begin
+                                if (rf == 5) finish(t0);
+                                else begin
+                                    // The selector is pushed after the descriptor check.
+                                    if (!seg_ok(SS, soff(esp_v - {28'b0, osz, 2'b0}), {osz, 2'b0}, 1)) halt_stop();
+                                    else mreq(1, osz, sbase[SS] + soff(esp_v - {29'b0, osz, 1'b0}), {16'b0, t3});
+                                end
+                            end
+                            12: mreq(1, osz, sbase[SS] + soff(esp_v - {28'b0, osz, 2'b0}), t2);
+                            13: begin
+                                R[4] <= new_esp(-{28'b0, osz, 2'b0});
+                                finish(t0);
+                            end
+                            default: ;
+                        endcase
+                        if (k == 9) ;
+                    end
+                    C_ALUA: begin
+                        if (a_writes) rset(sz, 0, a_res);
+                        eflags <= a_flags;
+                        finish(seq_eip);
+                    end
+                    C_INCR: begin
+                        rset(osz, d_op[2:0], a_res);
+                        eflags <= a_flags;
+                        finish(seq_eip);
+                    end
+                    C_MOVRI: begin
+                        rset(sz, d_op[2:0], d_imm);
+                        finish(seq_eip);
+                    end
+                    C_MOFFS: begin
+                        logic [31:0] o;
+                        o = d_asz ? d_imm : {16'b0, d_imm[15:0]};
+                        case (k)
+                            0: begin
+                                if (!seg_ok(str_seg, o, nb, d_op[1])) halt_stop();
+                                else mreq(d_op[1], sz, sbase[str_seg] + o, rget(sz, 0));
+                            end
+                            default: begin
+                                if (!d_op[1]) rset(sz, 0, m_rd);
+                                finish(seq_eip);
+                            end
+                        endcase
+                    end
+                    C_XCHGA: begin
+                        rset(osz, d_op[2:0], rget(osz, 0));
+                        rset(osz, 0, rget(osz, d_op[2:0]));
+                        finish(seq_eip);
+                    end
+                    C_PUSHR, C_PUSHI, C_PUSHSEG, C_PUSHF: begin
+                        logic [31:0] v;
+                        logic [1:0] s;
+                        s = osz;
+                        if (cls == C_PUSHR) v = R[d_op[2:0]];
+                        else if (cls == C_PUSHI) v = d_op == 8'h6a ? sx8(d_imm[7:0]) : d_imm;
+                        else if (cls == C_PUSHF) v = eflags & ~32'h30000;
+                        else v = {16'b0, sel[d_two ? (d_op[3] ? 3'(GS) : 3'(FS)) : d_op[5:3]]};
+                        case (k)
+                            0: begin
+                                if (!seg_ok(SS, soff(esp_v - {29'b0, s, 1'b0}), {s, 1'b0}, 1)) halt_stop();
+                                else mreq(1, s, sbase[SS] + soff(esp_v - {29'b0, s, 1'b0}), v);
+                            end
+                            default: begin
+                                R[4] <= new_esp(-{29'b0, s, 1'b0});
+                                finish(seq_eip);
+                            end
+                        endcase
+                    end
+                    C_POPR: begin
+                        case (k)
+                            0: begin
+                                if (!seg_ok(SS, esp_v, {osz, 1'b0}, 0)) halt_stop();
+                                else mreq(0, osz, sbase[SS] + esp_v, 0);
+                            end
+                            default: begin
+                                if (d_op[2:0] == 4) rset(osz, 4, m_rd);
+                                else begin
+                                    R[4] <= new_esp({29'b0, osz, 1'b0});
+                                    rset(osz, d_op[2:0], m_rd);
+                                end
+                                if (d_op[2:0] == 4 && osz == 1) R[4][15:0] <= m_rd[15:0];
+                                finish(seq_eip);
+                            end
+                        endcase
+                    end
+                    C_POPF: begin
+                        case (k)
+                            0: begin
+                                if (!seg_ok(SS, esp_v, {osz, 1'b0}, 0)) halt_stop();
+                                else mreq(0, osz, sbase[SS] + esp_v, 0);
+                            end
+                            default: begin
+                                // CPL 0: TF, IF, DF, IOPL, NT and arithmetic flags; AC and ID for dwords.
+                                logic [31:0] mask;
+                                mask = osz == 2 ? 32'h00247fd5 : 32'h00007fd5;
+                                eflags <= (eflags & ~mask) | (m_rd & mask) | 32'h2;
+                                R[4] <= new_esp({29'b0, osz, 1'b0});
+                                finish(seq_eip);
+                            end
+                        endcase
+                    end
+                    C_POPSEG: begin
+                        logic [2:0] s;
+                        s = d_two ? (d_op[3] ? 3'(GS) : 3'(FS)) : d_op[5:3];
+                        case (k)
+                            0: begin
+                                if (!seg_ok(SS, esp_v, {osz, 1'b0}, 0)) halt_stop();
+                                else mreq(0, osz, sbase[SS] + esp_v, 0);
+                            end
+                            1: begin
+                                k <= 2;
+                                load_seg(s == SS ? K_STACK : K_DATA, s, m_rd[15:0]);
+                            end
+                            default: begin
+                                R[4] <= new_esp({29'b0, osz, 1'b0});
+                                finish(seq_eip);
+                            end
+                        endcase
+                    end
+                    C_PUSHA: begin
+                        logic [31:0] base_off;
+                        base_off = esp_v - {28'b0, osz, 2'b0} * 4;
+                        if (k == 0 && !seg_ok(SS, soff(base_off), osz == 2 ? 6'd32 : 6'd16, 1)) halt_stop();
+                        else if (k < 8) mreq(1, osz, sbase[SS] + soff(esp_v - {29'b0, osz, 1'b0} * ({26'b0, k} + 32'd1)),
+                                             R[k[2:0]]);
+                        else begin
+                            R[4] <= new_esp(-{28'b0, osz, 2'b0} * 4);
+                            finish(seq_eip);
+                        end
+                    end
+                    C_POPA: begin
+                        // Reads DI, SI, BP, (skip SP), BX, DX, CX, AX in ascending order.
+                        logic [2:0] slot, prev_dest;
+                        slot = k[2:0] >= 3 ? k[2:0] + 3'd1 : k[2:0];
+                        prev_dest = k[2:0] - 3'd1 < 3 ? 3'd7 - (k[2:0] - 3'd1) : 3'd6 - (k[2:0] - 3'd1);
+                        if (k == 0 && !seg_ok(SS, esp_v, osz == 2 ? 6'd32 : 6'd16, 0)) halt_stop();
+                        else begin
+                            if (k > 0) rset(osz, prev_dest, m_rd);
+                            if (k < 7) mreq(0, osz, sbase[SS] + soff(esp_v + {29'b0, osz, 1'b0} * {29'b0, slot}), 0);
+                            else begin
+                                R[4] <= new_esp({28'b0, osz, 2'b0} * 4);
+                                finish(seq_eip);
+                            end
+                        end
+                    end
+                    C_ENTER: begin
+                        logic [31:0] ft;
+                        ft = esp_v - {29'b0, osz, 1'b0};
+                        case (k)
+                            0: begin
+                                if (!seg_ok(SS, soff(ft), {osz, 1'b0}, 1)) halt_stop();
+                                else mreq(1, osz, sbase[SS] + soff(ft), R[5]);
+                            end
+                            default: begin
+                                rset(osz, 5, ft);
+                                R[4] <= new_esp(-{29'b0, osz, 1'b0} - {16'b0, d_imm[15:0]});
+                                finish(seq_eip);
+                            end
+                        endcase
+                    end
+                    C_LEAVE: begin
+                        logic [31:0] bp;
+                        bp = ss32 ? R[5] : {16'b0, R[5][15:0]};
+                        case (k)
+                            0: begin
+                                if (!seg_ok(SS, bp, {osz, 1'b0}, 0)) halt_stop();
+                                else mreq(0, osz, sbase[SS] + bp, 0);
+                            end
+                            default: begin
+                                if (ss32) R[4] <= R[5] + {29'b0, osz, 1'b0};
+                                else R[4][15:0] <= R[5][15:0] + {13'b0, osz, 1'b0};
+                                rset(osz, 5, m_rd);
+                                finish(seq_eip);
+                            end
+                        endcase
+                    end
+                    C_JCC: finish(cond(d_op[3:0], eflags) ? branch(d_two ? (d_osz ? d_imm : sx16(d_imm[15:0])) : sx8(d_imm[7:0])) : seq_eip);
+                    C_JMP: finish(branch(d_op == 8'heb ? sx8(d_imm[7:0]) : d_osz ? d_imm : sx16(d_imm[15:0])));
+                    C_CALL: begin
+                        case (k)
+                            0: begin
+                                if (!seg_ok(SS, soff(esp_v - {29'b0, osz, 1'b0}), {osz, 1'b0}, 1)) halt_stop();
+                                else mreq(1, osz, sbase[SS] + soff(esp_v - {29'b0, osz, 1'b0}), seq_eip);
+                            end
+                            default: begin
+                                R[4] <= new_esp(-{29'b0, osz, 1'b0});
+                                finish(branch(d_osz ? d_imm : sx16(d_imm[15:0])));
+                            end
+                        endcase
+                    end
+                    C_RET: begin
+                        case (k)
+                            0: begin
+                                if (!seg_ok(SS, esp_v, {osz, 1'b0}, 0)) halt_stop();
+                                else mreq(0, osz, sbase[SS] + esp_v, 0);
+                            end
+                            default: begin
+                                R[4] <= new_esp({29'b0, osz, 1'b0} + (d_op[0] ? 32'd0 : {16'b0, d_imm[15:0]}));
+                                finish(m_rd & szmask(osz));
+                            end
+                        endcase
+                    end
+                    C_JMPFAR, C_CALLFAR: begin
+                        case (k)
+                            0: begin
+                                t0 <= d_osz ? d_imm : {16'b0, d_imm[15:0]};
+                                k <= 1;
+                                load_seg(K_CODE, CS, d_imm2);
+                                t3 <= sel[CS];
+                                t2 <= seq_eip;
+                            end
+                            1: begin
+                                if (cls == C_JMPFAR) finish(t0);
+                                else if (!seg_ok(SS, soff(esp_v - {28'b0, osz, 2'b0}), {osz, 2'b0}, 1)) halt_stop();
+                                else mreq(1, osz, sbase[SS] + soff(esp_v - {29'b0, osz, 1'b0}), {16'b0, t3});
+                            end
+                            2: mreq(1, osz, sbase[SS] + soff(esp_v - {28'b0, osz, 2'b0}), t2);
+                            default: begin
+                                R[4] <= new_esp(-{28'b0, osz, 2'b0});
+                                finish(t0);
+                            end
+                        endcase
+                    end
+                    C_RETF, C_IRET: begin
+                        logic [2:0] n;
+                        n = cls == C_IRET ? 3'd3 : 3'd2;
+                        case (k)
+                            0: begin
+                                if (!seg_ok(SS, esp_v, {osz, 1'b0} * n, 0)) halt_stop();
+                                else mreq(0, osz, sbase[SS] + esp_v, 0);
+                            end
+                            1: begin
+                                t0 <= m_rd & szmask(osz);
+                                mreq(0, osz, sbase[SS] + soff(esp_v + {29'b0, osz, 1'b0}), 0);
+                            end
+                            2: begin
+                                t1 <= m_rd;
+                                if (cls == C_IRET) mreq(0, osz, sbase[SS] + soff(esp_v + {28'b0, osz, 2'b0}), 0);
+                                else k <= 3;
+                            end
+                            3: begin
+                                t2 <= m_rd;
+                                if (cls == C_IRET && osz == 2 && m_rd[17]) halt_stop();   // return to VM86
+                                else begin
+                                    k <= 4;
+                                    load_seg(K_CODE, CS, t1[15:0]);
+                                end
+                            end
+                            default: begin
+                                R[4] <= new_esp({29'b0, osz, 1'b0} * {29'b0, n} + (cls == C_RETF && !d_op[0] ? {16'b0, d_imm[15:0]} : 32'd0));
+                                if (cls == C_IRET) begin
+                                    logic [31:0] mask;
+                                    mask = osz == 2 ? 32'h003f7fd5 : 32'h00007fd5;
+                                    eflags <= (eflags & ~mask) | (t2 & mask) | 32'h2;
+                                end
+                                finish(t0);
+                            end
+                        endcase
+                    end
+                    C_INT: begin
+                        vec <= d_op == 8'hcc ? 8'd3 : d_imm[7:0];
+                        in_int <= 1;
+                        hw_int <= 0;
+                        k <= 0;
+                    end
+                    C_LOOP: begin
+                        logic [31:0] c;
+                        logic t;
+                        c = cx_v - 32'd1;
+                        if (d_op == 8'he3) t = cx_v == 0;
+                        else begin
+                            if (d_asz) R[1] <= c;
+                            else R[1][15:0] <= c[15:0];
+                            t = (d_asz ? c != 0 : c[15:0] != 0) &&
+                                (d_op == 8'he2 || (d_op == 8'he1 && eflags[6]) || (d_op == 8'he0 && !eflags[6]));
+                        end
+                        finish(t ? branch(sx8(d_imm[7:0])) : seq_eip);
+                    end
+                    C_STR: begin
+                        // k: 0 check/first access, 1 second access, 2 update and loop.
+                        logic repeated, srcuse, dstuse;
+                        logic [31:0] s_lin, d_lin;
+                        repeated = d_rep || d_repne;
+                        srcuse = d_op == 8'ha4 || d_op == 8'ha5 || d_op == 8'ha6 || d_op == 8'ha7 ||
+                                 d_op == 8'hac || d_op == 8'had || d_op == 8'h6e || d_op == 8'h6f;
+                        dstuse = !(d_op == 8'hac || d_op == 8'had || d_op == 8'h6e || d_op == 8'h6f);
+                        s_lin = sbase[str_seg] + si_v;
+                        d_lin = sbase[ES] + di_v;
+                        case (k)
+                            0: begin
+                                if (repeated && cx_v == 0) finish(seq_eip);
+                                else if ((srcuse && !seg_ok(str_seg, si_v, nb, 0)) ||
+                                         (dstuse && !seg_ok(ES, di_v, nb, d_op != 8'hae && d_op != 8'haf &&
+                                                            d_op != 8'ha6 && d_op != 8'ha7))) halt_stop();
+                                else case (d_op)
+                                    // ASSUMPTION: like the reference, CMPS reads ES:DI first.
+                                    8'ha6, 8'ha7: mreq(0, sz, d_lin, 0);
+                                    8'ha4, 8'ha5, 8'hac, 8'had, 8'h6e, 8'h6f: mreq(0, sz, s_lin, 0);
+                                    8'haa, 8'hab: mreq(1, sz, d_lin, R[0]);
+                                    8'hae, 8'haf: mreq(0, sz, d_lin, 0);
+                                    default: iorq(0, sz, R[2][15:0], 0, 1'b0);   // INS
+                                endcase
+                            end
+                            1: begin
+                                case (d_op)
+                                    8'ha4, 8'ha5: mreq(1, sz, d_lin, m_rd);
+                                    8'ha6, 8'ha7: begin t1 <= m_rd & szmask(sz); mreq(0, sz, s_lin, 0); end
+                                    8'h6c, 8'h6d: mreq(1, sz, d_lin, t2);
+                                    8'h6e, 8'h6f: iorq(1, sz, R[2][15:0], m_rd, 1'b0);
+                                    8'hae, 8'haf: begin t0 <= R[0] & szmask(sz); t1 <= m_rd & szmask(sz); k <= 3; end
+                                    8'hac, 8'had: begin rset(sz, 0, m_rd); k <= 3; end
+                                    default: k <= 3;            // STOS
+                                endcase
+                            end
+                            2: begin
+                                if (d_op == 8'ha6 || d_op == 8'ha7) t0 <= m_rd & szmask(sz);
+                                k <= 3;
+                            end
+                            3: begin
+                                logic more;
+                                logic [31:0] c;
+                                c = cx_v - 32'd1;
+                                if (srcuse) begin
+                                    if (d_asz) R[6] <= R[6] + step_v;
+                                    else R[6][15:0] <= R[6][15:0] + step_v[15:0];
+                                end
+                                if (dstuse) begin
+                                    if (d_asz) R[7] <= R[7] + step_v;
+                                    else R[7][15:0] <= R[7][15:0] + step_v[15:0];
+                                end
+                                if (d_op == 8'ha6 || d_op == 8'ha7 || d_op == 8'hae || d_op == 8'haf) eflags <= a_flags;
+                                more = 0;
+                                if (repeated) begin
+                                    if (d_asz) R[1] <= c;
+                                    else R[1][15:0] <= c[15:0];
+                                    more = (d_asz ? c != 0 : c[15:0] != 0);
+                                    if (d_op == 8'ha6 || d_op == 8'ha7 || d_op == 8'hae || d_op == 8'haf)
+                                        more = more && (d_rep ? a_flags[6] : !a_flags[6]);
+                                end
+                                if (more) k <= 4;
+                                else finish(seq_eip);
+                            end
+                            default: k <= 0;            // registers settle before the next iteration
+                        endcase
+                    end
+                    C_FLAG: begin
+                        case (d_op)
+                            8'h9e: eflags <= {eflags[31:8], R[0][15], R[0][14], 1'b0, R[0][12], 1'b0, R[0][10], 1'b1, R[0][8]};
+                            8'h9f: R[0][15:8] <= {eflags[7:6], 1'b0, eflags[4], 1'b0, eflags[2], 1'b1, eflags[0]};
+                            8'hf5: eflags[0] <= !eflags[0];
+                            8'hf8: eflags[0] <= 0;
+                            8'hf9: eflags[0] <= 1;
+                            8'hfa: eflags[9] <= 0;
+                            8'hfb: eflags[9] <= 1;
+                            8'hfc: eflags[10] <= 0;
+                            default: eflags[10] <= 1;
+                        endcase
+                        finish(seq_eip);
+                    end
+                    C_CONV: begin
+                        if (d_two) R[d_op[2:0]] <= {R[d_op[2:0]][7:0], R[d_op[2:0]][15:8], R[d_op[2:0]][23:16], R[d_op[2:0]][31:24]};
+                        else if (d_op == 8'h98) begin
+                            if (d_osz) R[0] <= sx16(R[0][15:0]);
+                            else R[0][15:0] <= {{8{R[0][7]}}, R[0][7:0]};
+                        end else begin
+                            if (d_osz) R[2] <= {32{R[0][31]}};
+                            else R[2][15:0] <= {16{R[0][15]}};
+                        end
+                        finish(seq_eip);
+                    end
+                    C_XLAT: begin
+                        logic [31:0] o;
+                        o = d_asz ? R[3] + {24'b0, R[0][7:0]} : {16'b0, R[3][15:0] + {8'b0, R[0][7:0]}};
+                        case (k)
+                            0: begin
+                                if (!seg_ok(str_seg, o, 1, 0)) halt_stop();
+                                else mreq(0, 0, sbase[str_seg] + o, 0);
+                            end
+                            default: begin
+                                R[0][7:0] <= m_rd[7:0];
+                                finish(seq_eip);
+                            end
+                        endcase
+                    end
+                    C_NOP, C_HLT: finish(seq_eip);
+                    C_IO: begin
+                        if (k == 0) begin
+                            iorq(d_op[1], sz, d_op[3] ? R[2][15:0] : {8'b0, d_imm[7:0]}, R[0], 1'b1);
+                            n_eip <= seq_eip;
+                        end
+                    end
+                    C_MOVSEG, C_LXS: begin
+                        logic [2:0] s;
+                        logic [31:0] o;
+                        if (cls == C_MOVSEG) s = rf;
+                        else if (d_two) s = d_op == 8'hb2 ? 3'(SS) : d_op == 8'hb4 ? 3'(FS) : 3'(GS);
+                        else s = d_op[0] ? 3'(DS) : 3'(ES);
+                        o = d_asz ? ea_off : {16'b0, ea_off[15:0]};
+                        case (k)
+                            0: begin
+                                if (cls == C_MOVSEG && !memop) begin
+                                    t1 <= R[rm];
+                                    k <= 2;
+                                end else if (!seg_ok(ea_seg, o, cls == C_LXS ? (d_osz ? 3'd6 : 3'd4) : 3'd2, 0)) halt_stop();
+                                else mreq(0, cls == C_LXS ? osz : 2'd1, sbase[ea_seg] + o, 0);
+                            end
+                            1: begin
+                                if (cls == C_LXS) begin
+                                    t0 <= m_rd & szmask(osz);
+                                    mreq(0, 1, sbase[ea_seg] + o + {29'b0, osz, 1'b0}, 0);
+                                end else begin
+                                    t1 <= m_rd;
+                                    k <= 2;
+                                end
+                            end
+                            2: begin
+                                logic [15:0] v;
+                                v = (cls == C_LXS || memop) ? m_rd[15:0] : t1[15:0];
+                                if (cls == C_MOVSEG && !memop) v = t1[15:0];
+                                k <= 3;
+                                load_seg(s == SS ? K_STACK : K_DATA, s, v);
+                            end
+                            default: begin
+                                if (cls == C_LXS) rset(osz, rf, t0);
+                                finish(seq_eip);
+                            end
+                        endcase
+                    end
+                    C_BCD: begin
+                        // Intel 241430-004 DAA, DAS, AAA, AAS, AAM and AAD.
+                        logic [7:0] al, ah;
+                        logic c, a;
+                        logic [31:0] f;
+                        al = R[0][7:0];
+                        ah = R[0][15:8];
+                        c = eflags[0];
+                        a = eflags[4];
+                        f = eflags;
+                        case (d_op)
+                            8'h27, 8'h2f: begin
+                                logic [7:0] old;
+                                old = al;
+                                if (al[3:0] > 9 || a) begin
+                                    al = d_op == 8'h27 ? al + 8'd6 : al - 8'd6;
+                                    a = 1;
+                                end else a = 0;
+                                if (old > 8'h99 || c) begin
+                                    al = d_op == 8'h27 ? al + 8'h60 : al - 8'h60;
+                                    c = 1;
+                                end else c = 0;
+                                f[0] = c; f[4] = a; f[6] = al == 0; f[7] = al[7]; f[2] = ~^al;
+                                R[0][7:0] <= al;
+                            end
+                            8'h37, 8'h3f: begin
+                                if (al[3:0] > 9 || a) begin
+                                    al = d_op == 8'h37 ? al + 8'd6 : al - 8'd6;
+                                    ah = d_op == 8'h37 ? ah + 8'd1 : ah - 8'd1;
+                                    a = 1; c = 1;
+                                end else begin a = 0; c = 0; end
+                                f[0] = c; f[4] = a;
+                                R[0][15:0] <= {ah, al & 8'h0f};
+                            end
+                            8'hd4: begin
+                                if (d_imm[7:0] == 0) stop_now = 1;
+                                else begin
+                                    ah = al / d_imm[7:0];
+                                    al = al % d_imm[7:0];
+                                    f[6] = al == 0; f[7] = al[7]; f[2] = ~^al;
+                                    R[0][15:0] <= {ah, al};
+                                end
+                            end
+                            default: begin
+                                al = al + ah * d_imm[7:0];
+                                f[6] = al == 0; f[7] = al[7]; f[2] = ~^al;
+                                R[0][15:0] <= {8'h00, al};
+                            end
+                        endcase
+                        if (stop_now) halt_stop();
+                        else begin
+                            eflags <= f;
+                            finish(seq_eip);
+                        end
+                    end
+                    C_SYS: begin
+                        logic [31:0] o, lin;
+                        o = d_asz ? ea_off : {16'b0, ea_off[15:0]};
+                        lin = sbase[ea_seg] + o;
+                        if (!d_two) begin
+                            // x87 control: FNINIT, FNSETPM, FLDCW, FNSTCW, FNSTSW.
+                            case (k)
+                                0: begin
+                                    if (d_op == 8'hdb) begin
+                                        if (d_modrm == 8'he3) fcw <= 16'h037f;
+                                        finish(seq_eip);
+                                    end else if (d_op == 8'hdf) begin
+                                        R[0][15:0] <= 0;
+                                        finish(seq_eip);
+                                    end else if (!seg_ok(ea_seg, o, 2, rf == 7)) halt_stop();
+                                    else mreq(rf == 7, 1, lin, d_op == 8'hd9 ? {16'b0, fcw} : 32'd0);
+                                end
+                                default: begin
+                                    if (d_op == 8'hd9 && rf == 5) fcw <= m_rd[15:0];
+                                    finish(seq_eip);
+                                end
+                            endcase
+                        end else case (d_op)
+                            8'h00: begin
+                                // SLDT, STR, LLDT
+                                case (k)
+                                    0: begin
+                                        if (rf == 2) begin
+                                            if (memop) begin
+                                                if (!seg_ok(ea_seg, o, 2, 0)) halt_stop();
+                                                else mreq(0, 1, lin, 0);
+                                            end else begin m_rd <= R[rm]; k <= 1; end
+                                        end else if (rf == 1) halt_stop();
+                                        else if (memop) begin
+                                            if (!seg_ok(ea_seg, o, 2, 1)) halt_stop();
+                                            else mreq(1, 1, lin, {16'b0, ldtr});
+                                        end else begin
+                                            rset(osz, rm, {16'b0, ldtr});
+                                            k <= 3;
+                                        end
+                                    end
+                                    1: begin
+                                        if (rf == 2) begin
+                                            if (m_rd[15:2] == 0) begin
+                                                ldtr <= m_rd[15:0];
+                                                ldtr_base <= 0;
+                                                ldtr_limit_r <= 0;
+                                                k <= 3;
+                                            end else begin
+                                                k <= 2;
+                                                load_seg(K_LDT, 0, m_rd[15:0]);
+                                            end
+                                        end else finish(seq_eip);
+                                    end
+                                    default: finish(seq_eip);
+                                endcase
+                            end
+                            8'h01: begin
+                                // SGDT, SIDT, LGDT, LIDT, SMSW, LMSW
+                                case (k)
+                                    0: begin
+                                        if (rf == 4 && !memop) begin
+                                            rset(osz, rm, cr0);
+                                            k <= 3;
+                                        end else if (rf == 6 && !memop) begin
+                                            cr0[3:0] <= (cr0[3:0] & 4'b0001) | R[rm][3:0];
+                                            k <= 3;
+                                        end else if (!seg_ok(ea_seg, o, rf < 4 ? 3'd6 : 3'd2, rf < 2 || rf == 4)) halt_stop();
+                                        else case (rf)
+                                            0: mreq(1, 1, lin, {16'b0, gdtr_limit});
+                                            1: mreq(1, 1, lin, {16'b0, idtr_limit});
+                                            2, 3, 6: mreq(0, 1, lin, 0);
+                                            default: mreq(1, 1, lin, cr0);
+                                        endcase
+                                    end
+                                    1: begin
+                                        t0 <= m_rd;
+                                        case (rf)
+                                            0: mreq(1, 2, lin + 32'd2, d_osz ? gdtr_base : {8'b0, gdtr_base[23:0]});
+                                            1: mreq(1, 2, lin + 32'd2, d_osz ? idtr_base : {8'b0, idtr_base[23:0]});
+                                            2, 3: mreq(0, 2, lin + 32'd2, 0);
+                                            6: begin cr0[3:0] <= (cr0[3:0] & 4'b0001) | m_rd[3:0]; k <= 3; end
+                                            default: k <= 3;
+                                        endcase
+                                    end
+                                    2: begin
+                                        if (rf == 2) begin
+                                            gdtr_limit <= t0[15:0];
+                                            gdtr_base <= d_osz ? m_rd : {8'b0, m_rd[23:0]};
+                                        end else if (rf == 3) begin
+                                            idtr_limit <= t0[15:0];
+                                            idtr_base <= d_osz ? m_rd : {8'b0, m_rd[23:0]};
+                                        end
+                                        k <= 3;
+                                    end
+                                    default: finish(seq_eip);
+                                endcase
+                            end
+                            8'h02, 8'h03: begin
+                                // LAR and LSL. ASSUMPTION: CPL 0, so only type checks apply.
+                                case (k)
+                                    0: begin
+                                        if (memop) begin
+                                            if (!seg_ok(ea_seg, o, 2, 0)) halt_stop();
+                                            else mreq(0, 1, lin, 0);
+                                        end else begin m_rd <= R[rm]; k <= 1; end
+                                    end
+                                    1: begin k <= 2; load_seg(K_PROBE, 0, m_rd[15:0]); end
+                                    default: begin
+                                        logic okd;
+                                        logic [4:0] t;
+                                        t = dhi[12:8];
+                                        okd = (dhi | dlo) != 0 && (t[4] || (d_op == 8'h02 ?
+                                               (t == 1 || t == 2 || t == 3 || t == 4 || t == 5 || t == 9 || t == 11 || t == 12) :
+                                               (t == 1 || t == 2 || t == 3 || t == 9 || t == 11)));
+                                        eflags[6] <= okd;
+                                        if (okd) rset(osz, rf, d_op == 8'h02 ? dhi & 32'h00f0ff00 : desc_limit);
+                                        finish(seq_eip);
+                                    end
+                                endcase
+                            end
+                            8'h06: begin cr0[3] <= 0; finish(seq_eip); end
+                            8'h20: begin
+                                rset(2, rm, rf == 0 ? cr0 : rf == 2 ? cr2 : rf == 3 ? cr3 : cr4);
+                                if (rf == 1 || rf > 4) halt_stop(); else finish(seq_eip);
+                            end
+                            8'h22: begin
+                                if (rf == 0) begin
+                                    if (R[rm][31]) halt_stop();
+                                    else begin cr0 <= R[rm] | 32'h10; finish(seq_eip); end
+                                end else if (rf == 2) begin cr2 <= R[rm]; finish(seq_eip); end
+                                else if (rf == 3) begin cr3 <= R[rm]; finish(seq_eip); end
+                                else halt_stop();
+                            end
+                            default: begin
+                                // CPUID leaves 0 and 1, as reported by the reference oracle
+                                // (Intel 241430-004 pp. 25-73/74, SX948 D1 signature).
+                                if (R[0] == 0) begin
+                                    R[0] <= 1; R[3] <= 32'h756e6547; R[1] <= 32'h6c65746e; R[2] <= 32'h49656e69;
+                                    finish(seq_eip);
+                                end else if (R[0] == 1) begin
+                                    R[0] <= 32'h517; R[3] <= 0; R[1] <= 0; R[2] <= 32'h1bf;
+                                    finish(seq_eip);
+                                end else halt_stop();
+                            end
+                        endcase
+                    end
+                    default: halt_stop();
+                    endcase
+                end
+            end
+            default: state <= STOP;
+            endcase
+            // Far indirect: the return CS:IP is captured before the descriptor phase.
+            if (state == EXEC && !in_int && cls == C_RM && rk == R_FARM && k == 0) t3 <= sel[CS];
+            if (state == EXEC && !in_int && cls == C_RM && rk == R_FARM && k == 0) t2 <= seq_eip;
+        end
+    end
+    assign esp_hack = (state == EXEC && cls == C_RM && rk == R_POPM && k == 1) ? {29'b0, osz, 1'b0} : 32'd0;
+endmodule
+/* verilator lint_on WIDTHEXPAND */

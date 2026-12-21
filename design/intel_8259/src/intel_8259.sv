@@ -240,10 +240,16 @@ module intel_8259 (
         end
     end
 
-    // Cascade and buffer-enable outputs
-    assign cas_oe  = (role_master && ack_slave && (ack_phase != 2'd0))
+    // Cascade and buffer-enable outputs.
+    // Intel 231468-003 (Cascade Mode): the master must drive CAS0-CAS2 during
+    // the first INTA pulse so a co-clocked slave sees its ID on the same
+    // falling edge and enters ack_phase 1 in lockstep with the master.
+    logic master_start_slave;
+    assign master_start_slave = initialized && role_master && !sngl &&
+                                (ack_phase == 2'd0) && inta_fall && icw3[sel_level];
+    assign cas_oe  = (role_master && ((ack_slave && (ack_phase != 2'd0)) || master_start_slave))
                      ? 3'b111 : 3'b000;
-    assign cas_o   = ack_level;
+    assign cas_o   = master_start_slave ? sel_level : ack_level;
     assign en_n_oe = initialized && buf_mode;
     assign en_n_o  = ~data_oe;
 

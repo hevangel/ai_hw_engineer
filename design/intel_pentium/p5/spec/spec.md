@@ -653,3 +653,78 @@ ASSUMPTION: Nonzero 16-bit SHL, SHR and SAR clear the architecturally
 undefined AF to match Unicorn 2.1.4 when PUSHF or INT saves FLAGS.
 A masked count of zero and rotates preserve AF. Intel 241430-004
 SAL/SAR/SHL/SHR leaves AF undefined for nonzero shifts.
+
+Allow 16-bit PUSHA at CPL0 through the cached SS base, using the
+real-mode store order and publishing SP after the eighth store.
+16-bit POPA remains admitted. See Intel 241430-004 PUSHA and POPA.
+
+ASSUMPTION: The supported SS is a 16-bit expand-up segment with limit
+FFFFh. Stop precisely, before any transfer, on PUSHA with SP below 10h
+or POPA with SP above FFF0h, where the frame would wrap. The manual
+lists #SS for a frame outside the limit. Wrapped behavior is not modeled.
+
+At CPL0 with 16-bit segments, admit the register and memory ModR/M
+forms of the ALU, group 1, TEST, XCHG, MOV, shift, group 3 and INC/DEC
+opcodes that the decoder implements. ES, SS and DS overrides select the
+segment for these forms. Check every operand byte against the selected
+segment limit (DS, ES, or 64 KiB SS) before any access. DS and ES accept
+null selectors and readable code segments. References through a null
+DS or ES stop. Stores through a code segment stop. See Intel 241430-004
+chapters 11 and 25, MOV, POP, LDS/LES and MOVS.
+
+ASSUMPTION: 32-bit PUSH CS writes the zero-extended selector as a
+dword. CS overrides on data accesses assume a readable code segment.
+
+## General core (p5_core)
+
+`p5_core` replaces the instruction-by-instruction admission of `p5_scalar`
+with a general IA-32 integer core. It keeps the `p5_scalar` port list and
+adds `eip_out`, `eflags_out` and `code32_out`. It reuses `p5_fetch` and
+`p5_code_read`. Sources: Intel 241430-004 chapters 11 to 14 and 25, and
+appendix A for the opcode map.
+
+* `p5_x86_decode` collects one instruction byte by byte: the 66, 67, F0,
+  F2, F3 and segment prefixes, one or two opcode bytes, ModR/M, SIB,
+  1/2/4-byte displacement and immediates, at most 15 bytes. Operand and
+  address size are the CS D bit XOR the 66 and 67 prefixes, held with the
+  packet. The packet stays until the core retires it.
+* `p5_x86_alu` computes the 8/16/32-bit ADD, ADC, SUB, SBB, CMP, logic,
+  INC, DEC, NEG, NOT, rotates, shifts, SHLD/SHRD, BT family and BSF/BSR.
+* The core executes one instruction at a time as memory, I/O and register
+  steps. Real mode and CPL 0 protected mode are supported. Code, data and
+  stack segments may be 16 or 32-bit (D/B bit). Addressing covers all
+  16-bit forms and 32-bit forms with SIB.
+* Segment loads read the two descriptor dwords from the GDT or LDT. Data
+  and stack loads set a clear Accessed bit with a dword write of the high
+  descriptor word. Null selectors make DS, ES, FS and GS unusable. Every
+  memory operand is checked against the segment type and limit
+  (expand-up and expand-down) before its first transfer. A violation
+  stops the core.
+* Interrupts: INT n, INT3, and INTR at HLT or any instruction boundary. In
+  real mode the IVT is used. Protected mode supports 16 and 32-bit
+  interrupt and trap gates to ring-0 code, with the frame on the current
+  stack.
+* Instructions: the one-byte integer map apart from BOUND, ARPL, INTO,
+  SALC and the LOCK prefix. Two-byte instructions: Jcc, SETcc, MOVZX/MOVSX, IMUL, BT family,
+  BSF/BSR, SHLD/SHRD, BSWAP, PUSH/POP FS/GS, LFS/LGS/LSS, LAR/LSL, SLDT,
+  LLDT, SGDT/SIDT/LGDT/LIDT, SMSW/LMSW, MOV to and from CR0/CR2/CR3, CLTS
+  and CPUID leaves 0 and 1. x87: FNINIT, FNSETPM, FLDCW, FNSTCW and FNSTSW.
+* Not supported: paging, VM86, CPL other than 0, task switches and call or
+  task gates, LTR/STR, I/O permission checks, exceptions (#DE, #GP, #SS,
+  #PF and so on are reported as stops), x87 arithmetic, RDTSC, MMX and
+  the Pentium's dual issue, branch prediction and data cache.
+
+ASSUMPTION: Memory access order and undefined values follow the QEMU and
+Unicorn 2.1.4 reference where Intel leaves them open: CMPS reads ES:DI
+first; memory shifts and rotates store even for a zero count; POP to a
+memory operand computes ESP-based addresses after the increment; PUSH of a
+segment register with a 32-bit operand writes a zero-extended dword;
+logic, shift and multiply results clear AF; shift and rotate OF use the
+last intermediate value; MUL and IMUL set SF, ZF and PF from the low
+result; DIV leaves flags unchanged; BSF and BSR with a zero source leave
+the destination unchanged. CS loads by far transfers and IRET do not set
+the descriptor Accessed bit, as in the reference. Word SHLD and SHRD shift
+dest:src:dest for counts above 16.
+
+ASSUMPTION: The system raises INTR only at instruction boundaries where
+the reference allows delivery (IF set, no STI, MOV SS or POP SS shadow).

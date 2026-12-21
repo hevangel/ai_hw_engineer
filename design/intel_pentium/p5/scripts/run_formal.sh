@@ -5,7 +5,7 @@ yosys -p 'read_verilog -formal -sv src/p5_code_read.sv formal/p5_code_read_props
   prep -top p5_code_read_props -flatten
   chformal -lower
   sat -seq 10 -set-assumes -prove-asserts -verify'
-yosys -p 'read_verilog -formal -sv src/p5_decode.sv formal/p5_decode_props.sv
+yosys -p 'read_verilog -formal -sv src/p5_decode_length.sv src/p5_decode.sv formal/p5_decode_props.sv
   prep -top p5_decode_props -flatten
   chformal -lower
   sat -seq 10 -set-assumes -prove-asserts -verify'

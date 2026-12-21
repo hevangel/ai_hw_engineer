@@ -37,24 +37,30 @@ module at_io_channel #(
     output logic [19:0] sa_o,
     output logic [7:0]  sd_o,
     input  logic [7:0]  sd_i,
-    input  logic        sd_oe_i,           // a card drives SD0-SD7
+    input  logic        sd_oe_i,           // an 8-bit card drives SD0-SD7
+    input  logic        io_cs16_n_i = 1'b1,// -I/O CS16 from a 16-bit I/O card
+    output logic [15:0] sd16_o,            // 16-bit write data for -I/O CS16
+    input  logic [15:0] sd16_i = 16'hFFFF, // 16-bit read data for -I/O CS16
+    input  logic        sd16_oe_i = 1'b0,  // a 16-bit I/O card drives SD0-SD15
     output logic        smemr_n_o, smemw_n_o, ior_n_o, iow_n_o
 );
     typedef enum logic [2:0] {IDLE, SETUP, CMD, HOLD, DONE} state_t;
     state_t state;
     logic second;
     logic [7:0] count;
-    logic mem_req, io_req, req, two_bytes;
+    logic mem_req, io_req, io16, req, two_bytes;
     logic [7:0] wbyte;
 
     assign mem_req = mem_cycle_i && address_i[23:20] == 4'h0 &&
                      address_i[19:16] >= 4'hA && address_i[19:16] <= 4'hD;
     assign io_req = io_unclaimed_i && io_port_i >= 16'h0100;
+    assign io16 = io_req && !io_cs16_n_i && !bhe_n_i && !io_port_i[0];
     assign req = mem_req || io_req;
     assign two_bytes = mem_req && !bhe_n_i && !address_i[0];
     assign sa_o = mem_req ? {address_i[19:1], address_i[0] || second} : {4'h0, io_port_i};
     assign wbyte = sa_o[0] ? wdata_i[15:8] : wdata_i[7:0];
     assign sd_o = wbyte;
+    assign sd16_o = wdata_i;
     assign sel_o = req;
     assign ready_o = req && state == DONE;
 
@@ -85,9 +91,12 @@ module at_io_channel #(
                     count <= count + 8'd1;
                     if (count == 8'(CMD_CLKS - 1)) begin
                         state <= HOLD;
-                        if (!write_i && sd_oe_i) begin
-                            if (sa_o[0]) rdata_o[15:8] <= sd_i;
-                            else         rdata_o[7:0]  <= sd_i;
+                        if (!write_i) begin
+                            if (io16 && sd16_oe_i) rdata_o <= sd16_i;
+                            else if (sd_oe_i) begin
+                                if (sa_o[0]) rdata_o[15:8] <= sd_i;
+                                else         rdata_o[7:0]  <= sd_i;
+                            end
                         end
                     end
                 end

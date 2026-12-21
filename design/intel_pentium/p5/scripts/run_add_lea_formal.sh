@@ -24,7 +24,7 @@ run_proof() {
     log="$OUT/$name.log"
     vcd="$OUT/counterexamples/$name.vcd"
     cat > "$script" <<EOF
-read_verilog -formal -sv src/p5_decode.sv src/p5_ea16.sv formal/p5_add_lea_props.sv
+read_verilog -formal -sv src/p5_decode_length.sv src/p5_decode.sv src/p5_ea16.sv formal/p5_add_lea_props.sv
 prep -top p5_add_lea_props -flatten
 chformal -lower
 log "Universal 22-cycle ADD/LEA packet and offset proof: $name"
@@ -62,7 +62,7 @@ run_cover() {
     log="$OUT/coverage/$name.log"
     vcd="$OUT/coverage/$name.vcd"
     cat > "$script" <<EOF
-read_verilog -formal -sv src/p5_decode.sv src/p5_ea16.sv formal/p5_add_lea_props.sv
+read_verilog -formal -sv src/p5_decode_length.sv src/p5_decode.sv src/p5_ea16.sv formal/p5_add_lea_props.sv
 prep -top p5_add_lea_props -flatten
 chformal -lower
 log "Reachable packet witness: $name"
@@ -145,8 +145,8 @@ EOF
     fi
 }
 
-run_mutation drop-packet "$OUT/mutations/drop-packet.sv src/p5_ea16.sv" 0 "-set packet_modrm 8'hc0 -set packet_immediate 8'h80 -set packet_gaps 1'b0"
-run_mutation unsigned-disp8 "src/p5_decode.sv $OUT/mutations/unsigned-disp8.sv" 1 "-set packet_modrm 8'h46 -set packet_disp 16'h00ff -set bp 16'h7416 -set ss_base 32'h00010000 -set ds_base 32'h00020000"
+run_mutation drop-packet "src/p5_decode_length.sv $OUT/mutations/drop-packet.sv src/p5_ea16.sv" 0 "-set packet_modrm 8'hc0 -set packet_immediate 8'h80 -set packet_gaps 1'b0"
+run_mutation unsigned-disp8 "src/p5_decode_length.sv src/p5_decode.sv $OUT/mutations/unsigned-disp8.sv" 1 "-set packet_modrm 8'h46 -set packet_disp 16'h00ff -set bp 16'h7416 -set ss_base 32'h00010000 -set ds_base 32'h00020000"
 
 echo "Universal proofs: $PROOF_COUNT; counterexamples: $PROOF_FAILURES"
 echo "Reachable witnesses: 10; unreachable: $COVERAGE_FAILURES; mutation counterexamples: 2"

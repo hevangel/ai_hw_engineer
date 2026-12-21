@@ -8,6 +8,11 @@ module p5_decode_props (
     logic [47:0] operand;
     logic [7:0] op;
     logic [2:0] length;
+    // Execution view of a stripped override; not constrained here.
+    logic [7:0] exec_op;
+    logic [47:0] exec_operand;
+    logic [1:0] override;
+    logic [2:0] body_length;
     p5_decode dut (.*);
 
     logic started = 0;
@@ -37,7 +42,10 @@ module p5_decode_props (
                 assert (valid || unsupported);
                 assert ((((op == 8'h2e || op == 8'h36 || op == 8'h26) &&
                          (operand[7:0] == 8'hc7 || (operand[7:0] == 8'hf7 && operand[13:11] == 0))) ||
-                         ((op == 8'h26 || op == 8'h2e) && operand[7:0] == 8'h81)) &&
+                         ((op == 8'h26 || op == 8'h2e) && operand[7:0] == 8'h81) ||
+                         // ES, SS and DS overrides on stripped word immediate forms.
+                         ((op == 8'h26 || op == 8'h36 || op == 8'h3e) &&
+                          (operand[7:0] == 8'h81 || operand[7:0] == 8'hc7 || operand[7:0] == 8'hf7))) &&
                     (operand[15:14] == 2 || (operand[15:14] == 0 && operand[10:8] == 6)));
             end
             if (hold) assert ({valid, unsupported, pc, operand, op, length} == previous);
@@ -53,7 +61,7 @@ module p5_decode_props (
                  (operand[7:1] == 7'h7b && operand[13:11] == 0)) &&
                 (operand[15:14] == 2 || (operand[15:14] == 0 && operand[10:8] == 6) ||
                  (operand[0] && operand[15:14] == 1))) ||
-                op == 8'h26 || op == 8'h36 || op == 8'hc7 || op == 8'h66 || op == 8'h81 || op == 8'hf7);
+                op == 8'h26 || op == 8'h36 || op == 8'h3e || op == 8'hc7 || op == 8'h66 || op == 8'h81 || op == 8'hf7);
         end
     end
 endmodule
