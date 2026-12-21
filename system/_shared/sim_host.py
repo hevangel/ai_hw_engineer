@@ -378,23 +378,32 @@ def make_server(*, web_root: Path, runner: Runner, control: Callable[[dict], obj
             body = json.loads(raw)
         except json.JSONDecodeError as error:
             raise ValueError('body must be JSON') from error
-        if not isinstance(body, dict) or not isinstance(body.get('action'), str):
-            raise ValueError('expected {"action": ...}')
-        if body['action'] == 'RUN':
-            if not isinstance(body.get('value'), bool):
-                raise ValueError('RUN needs "value": true or false')
-            runner.set_running(body['value'])
-            return runner.snapshot()
-        if body['action'] == 'STATE':
-            return runner.snapshot()
-        result = control(body)
-        if isinstance(result, dict):
-            return result
-        if result is None:
-            raise ValueError('invalid control')
-        return runner.act(result)
+        return apply_control(runner, control, body)
 
     return ThreadingHTTPServer((bind, port), Handler)
+
+
+def apply_control(runner: Runner, control: Callable[[dict], object], body: object) -> dict:
+    """Validate and perform one control object; HTTP and terminal front ends share it.
+
+    Handles the standard actions RUN and STATE, then the system's own
+    ``control(body)``. Raises ValueError for an invalid request.
+    """
+    if not isinstance(body, dict) or not isinstance(body.get('action'), str):
+        raise ValueError('expected {"action": ...}')
+    if body['action'] == 'RUN':
+        if not isinstance(body.get('value'), bool):
+            raise ValueError('RUN needs "value": true or false')
+        runner.set_running(body['value'])
+        return runner.snapshot()
+    if body['action'] == 'STATE':
+        return runner.snapshot()
+    result = control(body)
+    if isinstance(result, dict):
+        return result
+    if result is None:
+        raise ValueError(f'invalid control action {body["action"]!r}')
+    return runner.act(result)
 
 
 def int_field(body: Mapping, key: str, low: int, high: int, default: int | None = None) -> int:

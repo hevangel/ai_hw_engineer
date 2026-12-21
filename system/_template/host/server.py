@@ -9,6 +9,11 @@ Until the RTL exists, run the panel against the protocol stub (the simulator
 runs in the system folder, so the path is relative to it):
 
     PANEL_SIMULATOR="python3 ../_shared/stub_simulator.py" python3 system/[SYSTEM_NAME]/host/server.py
+
+Terminal front ends use the same module (see system/HOST.md):
+
+    python3 system/_shared/panel_cli.py --system [SYSTEM_NAME] status          # HTTP to a running server
+    python3 system/_shared/panel_cli.py --system [SYSTEM_NAME] --direct tui    # no server
 """
 from __future__ import annotations
 
@@ -29,6 +34,7 @@ SIMULATOR = ROOT / 'work/obj/Vsystem_top'             # built by scripts/build.s
 WAVEFORM = ROOT / 'work' / f'waveform-{os.environ.get(PORT_ENV, DEFAULT_PORT)}.fst'
 REAL_RATE = None      # progress units per second on the real machine; None runs flat out
 PANEL_ACTIONS = ('RESET',)   # argument-free commands the panel may send as-is
+CONSOLE_7BIT = False  # True if the console sends parity or bit-7 marks; terminal UIs clear bit 7
 
 
 def control(body: dict):
@@ -46,11 +52,9 @@ def control(body: dict):
     return None
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=TITLE)
-    parser.add_argument('--port', type=int, default=None, help=f'default: ${PORT_ENV} or {DEFAULT_PORT}')
-    parser.add_argument('--bind', default=os.environ.get('PANEL_BIND', '0.0.0.0'))
-    args = parser.parse_args()
+def open_runner() -> Runner:
+    """Start the simulator and its runner; shared by the web server and the
+    in-process terminal front ends (system/_shared/panel_cli.py --direct)."""
     override = os.environ.get('PANEL_SIMULATOR')
     argv = shlex.split(override) if override else [SIMULATOR]
     if not override and not SIMULATOR.exists():
@@ -58,8 +62,21 @@ def main() -> None:
     (ROOT / 'work').mkdir(exist_ok=True)
     sim = Simulator(argv, cwd=ROOT, log_path=ROOT / 'work/panel_simulator.log',
                     env={'FST_PATH': str(WAVEFORM)})
-    runner = Runner(sim, lambda units: f'RUN {units}', progress='cycles',
-                    real_rate=REAL_RATE, drains=('tx',)).start()
+    return Runner(sim, lambda units: f'RUN {units}', progress='cycles',
+                  real_rate=REAL_RATE, drains=('tx',)).start()
+
+
+def panel_lines(state: dict) -> list[str]:
+    """Rows the terminal UI shows for this machine (registers, lamps, switches)."""
+    return [f'cycles {state.get("cycles", 0):>14,}']
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=TITLE)
+    parser.add_argument('--port', type=int, default=None, help=f'default: ${PORT_ENV} or {DEFAULT_PORT}')
+    parser.add_argument('--bind', default=os.environ.get('PANEL_BIND', '0.0.0.0'))
+    args = parser.parse_args()
+    runner = open_runner()
     server = make_server(web_root=ROOT / 'host/web', runner=runner, control=control,
                          port=args.port or port_from_env(PORT_ENV, DEFAULT_PORT),
                          bind=args.bind, waveform=WAVEFORM)

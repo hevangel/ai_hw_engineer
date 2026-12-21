@@ -36,6 +36,9 @@ is [`_shared/sim_host.py`](_shared/sim_host.py), and the
 6. **Safety checks:** same-origin POSTs only, bounded body sizes, every
    control field validated before it becomes a command line, and Surfer
    paths confined to its webapp directory.
+7. **Terminal front ends come free.** The shared CLI and TUI drive any
+   panel through the same API, or run the system in-process with no
+   server. Systems add terminal-specific code only for a custom panel view.
 
 ## Simulator line protocol
 
@@ -98,6 +101,72 @@ Errors are JSON `{"error": ...}`: 400 for a bad request, 403 for a
 cross-origin POST, 404 for an unknown endpoint, 413 for an oversized body,
 and 500 when the simulator fails. API replies carry
 `Cache-Control: no-store`.
+
+## Terminal front ends (CLI and TUI)
+
+[`_shared/panel_cli.py`](_shared/panel_cli.py) and
+[`_shared/panel_tui.py`](_shared/panel_tui.py) work with every system that
+follows this convention. They use only the standard library (the TUI uses
+`curses`: Linux, macOS, WSL and the project image; on native Windows use the
+image or install `windows-curses`). There are two ways to connect, through
+[`_shared/panel_client.py`](_shared/panel_client.py):
+
+- **HTTP** (default): to a running `host/server.py`. The URL comes from
+  `--url`, `$PANEL_URL`, or the system's `PORT_ENV`/`DEFAULT_PORT` when
+  `--system` is given. The web page and terminals can watch the same machine.
+- **Direct** (`--system NAME --direct`): imports the system's
+  `host/server.py`, starts the simulator with its `open_runner()` and applies
+  controls with its `control()`, the same validation the web server uses.
+  No server or port is needed. Each invocation starts a new simulator, so use
+  `repl` or `tui` for a session.
+
+```sh
+S="system/_shared/panel_cli.py --system altair_8800"
+python3 $S status                         # state plus new console output
+python3 $S run                            # standard RUN action; stop likewise
+python3 $S type "PRINT 2+2" --cr          # KEY action, 128 bytes per request
+python3 $S wait --for "OK" --timeout 30   # or --until N [--field cycles]
+python3 $S control '{"action": "RESET"}'  # any /api/control object
+python3 $S capture --cycles 4096 -o cap.fst
+python3 $S --json status                  # raw replies for scripts and agents
+python3 $S --direct repl < session.txt    # one simulator, commands from a file
+python3 $S --direct tui                   # full-screen panel
+```
+
+- **REPL** lines are CLI commands. A line starting with `{`, or `control`
+  followed by JSON, is passed through unchanged. Lines starting with `#` are
+  comments. With piped input the exit status is 1 if any line failed, so a
+  session file works as a regression script.
+- **TUI keys:** `r` run/stop, `i` type to the console (Enter sends the line
+  with CR, Esc leaves), `:` any REPL command, `c` capture, `?` help, `q` quit.
+  Panel I/O runs in a worker thread, so the screen stays responsive while a
+  control waits for a batch.
+- **Exit status:** 0 success, 1 request refused, server unreachable or `wait` timed
+  out, 2 usage error or a system that cannot be loaded.
+
+Hooks in a system's `host/server.py` (all optional except the first two for
+`--direct`):
+
+| Name | Used for |
+|---|---|
+| `open_runner()` | Start the simulator and runner (`--direct`); `main()` calls it too |
+| `control(body)` | The `/api/control` validator, shared with the web server |
+| `TITLE`, `PORT_ENV`, `DEFAULT_PORT`, `WAVEFORM` | Header, default URL, `capture -o` in direct mode |
+| `panel_lines(state)` | Rows the TUI and `status` show (registers, lamps, switches); otherwise every scalar field |
+| `CONSOLE_7BIT` | Clear bit 7 of console output (also `--7bit`), for mark parity or bit-7 string ends such as MITS BASIC's |
+
+The CLI also drives most existing servers by HTTP before migration: those
+with `/api/state` and `/api/control {action}` accept `status`, `control`,
+`wait` and, where `KEY` takes a `keys` list, `type`. Checked on 2026-12-21
+against the shipped Altair 8800 server. A piped REPL session toggled in the
+4K BASIC loader with `SWITCHES`/`DEPOSIT` controls, answered the startup
+prompts with `wait`/`type --7bit`, and got ` 4` from `PRINT 2+2`. Legacy
+servers use their own run-switch action instead of `run`.
+
+Before this convention, [Micral N](micral_n/README.md#cli-and-tui-terminal-modes)
+and [Busicom 141-PF](busicom_141pf/) shipped their own CLI and TUI. They keep
+them until they migrate. Their machine-specific views become `panel_lines`
+and their extra commands become `control` actions.
 
 ## Browser panel (`host/web/`)
 
@@ -235,13 +304,19 @@ python3 scripts/bench_host_interface.py nes --duration 10
 
 [`_shared/test_sim_host.py`](_shared/test_sim_host.py) covers the protocol,
 runner pacing, exactly-once drains, control latency, the HTTP API and its
-safety checks, and the template server. It uses the protocol stub
+safety checks, and the template server.
+[`_shared/test_panel_terminal.py`](_shared/test_panel_terminal.py) covers
+the client, both CLI transports, REPL scripts and exit codes, 7-bit consoles,
+TUI rendering and keys, and a real curses session in a pseudo-terminal
+(POSIX only; skipped on Windows). Both use the protocol stub
 [`_shared/stub_simulator.py`](_shared/stub_simulator.py), so no RTL is
 needed:
 
 ```sh
-uv run --no-project system/_shared/test_sim_host.py     # host
-python3 system/_shared/test_sim_host.py                 # in the project image (no uv)
+uv run --no-project system/_shared/test_sim_host.py          # host
+uv run --no-project system/_shared/test_panel_terminal.py
+python3 system/_shared/test_sim_host.py                      # in the project image (no uv)
+python3 system/_shared/test_panel_terminal.py
 ```
 
 A system's own `scripts/test_backend.py` (or equivalent) should start its
