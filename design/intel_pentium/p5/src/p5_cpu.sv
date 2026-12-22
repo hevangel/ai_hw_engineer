@@ -1,0 +1,122 @@
+// Pentium P5 processor: core, data cache and bus unit behind the P5 bus
+// pins (Intel 241428-003 ch. 5). The code cache is part of the core's
+// prefetch stage. DBG_* signals and the retirement outputs are for benches.
+module p5_cpu #(
+    parameter bit TSC_RETIRE = 0
+) (
+    input  logic clk, rst_n,
+    // bus
+    output logic ads_n, m_io_n, d_c_n, w_r_n, cache_n, lock_n, pcd, pwt,
+    output logic [31:3] a,
+    output logic [7:0] be_n,
+    output logic [63:0] d_out,
+    output logic d_oe,
+    input  logic [63:0] d_in,
+    input  logic brdy_n, ken_n, wb_wt_n, boff_n,
+    // bus arbitration and inquiry
+    input  logic hold, ahold, eads_n, inv,
+    input  logic [31:5] a_in,
+    output logic hlda, hit_n, hitm_n, breq,
+    // interrupts: with intr_vector_valid high the vector comes with INTR and
+    // no acknowledge cycles are run; systems with an 8259A tie it low.
+    input  logic intr, intr_vector_valid,
+    input  logic [7:0] intr_vector,
+    output logic intr_ack, halted,
+    // bench observation
+    input  logic dbg_single,
+    output logic retire, retire2, unsupported,
+    output logic [31:0] pc, next_pc,
+    output logic [7:0] op,
+    output logic [15:0] cs, ip, flags, ds, es, ss,
+    output logic [31:0] eip_out, eflags_out,
+    output logic [127:0] gpr, gpr_hi,
+    output logic code32_out
+);
+    // Architectural state that only benches read, through the hierarchy.
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [31:0] cr0, gdtr_base, idtr_base, ldtr_base, fs_base, gs_base;
+    logic [15:0] ldtr, ldtr_limit, gdtr_limit, idtr_limit;
+    logic mem_split;
+    logic [2:0] mem_split_index;
+    logic [3:0] mem_split_bytes;
+    logic mem_walk;
+    /* verilator lint_on UNUSEDSIGNAL */
+
+    logic mem_lock, mem_valid, mem_write, mem_word, mem_dword, mem_qword, mem_pcd, mem_pwt, mem_ready;
+    logic [31:0] mem_addr;
+    logic [63:0] mem_out, mem_in;
+    logic io_valid, io_write, io_ready;
+    logic [15:0] port;
+    logic [31:0] io_out, io_in;
+    logic [2:0] io_size;
+    logic c_req, c_cacheable, c_pcd, c_pwt, c_done, c_line_valid, c_dirty, csnoop_hit;
+    logic [31:3] c_addr;
+    logic [255:0] r_line;
+    logic [63:0] r_quad;
+    logic [2:0] st_valid;
+    logic [2:0][31:5] st_line;
+    logic [1:0][31:0] p_addr, p_wdata, p_rdata;
+    logic [1:0] p_wt, p_use, p_we, p_hit, p_wr_ok;
+    logic [1:0][1:0] p_size;
+    logic flush_req, flush_wb, flush_done, sp_req, sp_done, lock_hold;
+    logic [7:0] sp_be_n;
+    logic inta_req, inta_done;
+    logic [7:0] inta_vector;
+    logic snp_valid, snp_inv, snp_hit, snp_mod, snp_pending;
+    logic [31:5] snp_addr;
+    logic b_req, b_write, b_line, b_cacheable, b_lock, b_pcd, b_pwt, b_snoop, b_done, b_filled, b_wb;
+    logic [31:3] b_addr;
+    logic [7:0] b_be;
+    logic [63:0] b_wdata;
+    logic [255:0] b_wline;
+
+    p5_core #(.TSC_RETIRE(TSC_RETIRE)) core (
+        .clk, .rst_n, .intr, .halted, .intr_ack,
+        .intr_vector(intr_vector_valid ? intr_vector : inta_vector),
+        .intr_vector_valid(intr_vector_valid || inta_done), .inta_req, .dbg_single,
+        .c_req, .c_addr, .c_cacheable, .c_pcd, .c_pwt, .c_done, .c_line_valid, .c_line(r_line),
+        .cinv({snp_valid && snp_inv, st_valid}),
+        .cinv_addr({snp_addr, st_line}), .csnoop_hit,
+        .p_addr, .p_wt, .p_use, .p_we, .p_size, .p_wdata, .p_hit, .p_wr_ok, .p_rdata,
+        .cache_flush_req(flush_req), .cache_flush_wb(flush_wb), .cache_flush_done(flush_done),
+        .sp_req, .sp_be_n, .sp_done, .lock_hold,
+        .io_valid, .io_write, .port, .io_out, .io_size, .io_ready, .io_in,
+        .mem_lock, .mem_valid, .mem_write, .mem_word, .mem_dword, .mem_qword,
+        .mem_walk, .mem_split, .mem_pcd, .mem_pwt, .mem_split_index, .mem_split_bytes,
+        .mem_addr, .mem_out, .mem_ready, .mem_in,
+        .ds, .es, .ss, .cr0, .gdtr_base, .idtr_base, .ldtr_base, .fs_base, .gs_base,
+        .ldtr, .ldtr_limit, .gdtr_limit, .idtr_limit,
+        .retire, .retire2, .unsupported, .pc, .next_pc, .cs, .ip, .flags, .gpr, .gpr_hi, .op,
+        .eip_out, .eflags_out, .code32_out
+    );
+
+    p5_dcache dcache (
+        .clk, .rst_n, .cd(core.cache_off), .nw(cr0[29]),
+        .p_addr, .p_wt, .p_hit, .p_wr_ok, .p_rdata, .p_use, .p_we, .p_size, .p_wdata,
+        .req(mem_valid), .req_write(mem_write), .req_lock(mem_lock), .req_pcd(mem_pcd), .req_pwt(mem_pwt),
+        .req_bytes(mem_qword ? 4'd8 : mem_dword ? 4'd4 : mem_word ? 4'd2 : 4'd1),
+        .req_addr(mem_addr), .req_wdata(mem_out), .ready(mem_ready), .rdata(mem_in),
+        .st_valid, .st_line,
+        .c_req, .c_line_addr(c_addr[31:5]), .c_dirty,
+        .flush_req, .flush_wb, .flush_done,
+        .snp_valid, .snp_inv, .snp_addr, .snp_hit, .snp_mod, .snp_pending,
+        .b_req, .b_write, .b_line, .b_cacheable, .b_lock, .b_pcd, .b_pwt, .b_snoop, .b_addr, .b_be,
+        .b_wdata, .b_wline, .b_done, .b_filled, .b_wb, .b_rdata(r_quad), .b_rline(r_line)
+    );
+
+    p5_biu biu (
+        .clk, .rst_n,
+        .d_req(b_req), .d_write(b_write), .d_line(b_line), .d_cacheable(b_cacheable), .d_lock(b_lock),
+        .d_pcd(b_pcd), .d_pwt(b_pwt), .d_snoop(b_snoop), .d_addr(b_addr), .d_be(b_be),
+        .d_wdata(b_wdata), .d_wline(b_wline), .d_done(b_done), .d_filled(b_filled), .d_wb(b_wb), .lock_hold,
+        .c_req, .c_cacheable, .c_pcd, .c_pwt, .c_wait(c_dirty), .c_addr, .c_done, .c_filled(c_line_valid),
+        .r_line, .r_quad,
+        .io_req(io_valid), .io_write, .io_port(port), .io_bytes(io_size), .io_wdata(io_out),
+        .io_done(io_ready), .io_rdata(io_in),
+        .inta_req(inta_req && !intr_vector_valid), .inta_done, .inta_vector,
+        .sp_req, .sp_be_n, .sp_done,
+        .snp_valid, .snp_inv, .snp_addr, .snp_hit(snp_hit || csnoop_hit), .snp_mod, .snp_pending,
+        .ads_n, .m_io_n, .d_c_n, .w_r_n, .cache_n, .lock_n, .pcd, .pwt, .a, .be_n, .d_out, .d_oe, .d_in,
+        .brdy_n, .ken_n, .wb_wt_n, .boff_n, .ahold, .hold, .eads_n, .inv, .a_in, .hlda, .hit_n, .hitm_n, .breq
+    );
+endmodule

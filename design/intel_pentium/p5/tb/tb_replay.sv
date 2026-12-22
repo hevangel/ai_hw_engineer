@@ -15,6 +15,15 @@
 //   +frames=PATH  write VGA frames as PATH_NNNN.ppm when the CRTC start
 //                 address changes (page flip) and at the end
 //   +text         print the 80x25 text screen at the end
+//   +cache        ignore CR0.CD, for programs that never enable the caches
+//   +waits=N      up to N wait states per bus transfer (default 2)
+//   +wt           write-through (WB/WT# low) in one of eight pages
+//   +boff         BOFF# at random; +single issues no pairs
+//
+// The processor runs behind its bus pins (p5_bus_model). Data transfers are
+// compared where they leave the pipes or the sequencer, before the data
+// cache. At the end, memory seen through the data cache must equal the
+// image built from the reference's writes.
 //
 // The VGA capture only observes core outputs; it does not change data read
 // by the core, which sees flat RAM exactly as the reference does. It models
@@ -22,39 +31,32 @@
 // for chained mode 13h and unchained 256-colour pages.
 module tb_replay;
     /* verilator lint_off UNUSEDSIGNAL */
+    logic clk = 0, rst_n = 0;
     logic intr = 0, intr_ack, halted;
     logic [7:0] intr_vector = 0;
-    logic clk = 0, rst_n = 0;
-    logic ads_n, cache_n, brdy_n = 1, ken_n = 1;
-    logic [31:3] addr;
-    logic [15:0] port;
+    logic dbg_single = 0;
+    logic ads_n, m_io_n, d_c_n, w_r_n, cache_n, lock_n, pcd, pwt, d_oe, hlda, hit_n, hitm_n, breq;
+    logic [31:3] a;
     logic [7:0] be_n, op;
-    logic [31:0] io_out, io_in = 0;
-    logic [2:0] io_size;
-    logic [63:0] data_in;
-    logic io_valid, io_write, io_ready = 0, retire, unsupported;
+    logic [63:0] d_out, d_in;
+    logic brdy_n, ken_n, wb_wt_n, boff_n;
+    logic retire, retire2, unsupported, code32_out;
     logic [31:0] pc, next_pc, eip_out, eflags_out;
-    logic [15:0] cs, ip, flags;
+    logic [15:0] cs, ip, flags, ds, es, ss;
     logic [127:0] gpr, gpr_hi;
-    logic mem_lock, mem_valid, mem_write, mem_word, mem_dword, mem_qword, mem_ready = 0;
-    logic mem_walk, mem_split;
-    logic [2:0] mem_split_index;
-    logic [3:0] mem_split_bytes;
-    logic [63:0] split_value;
-    logic [31:0] mem_addr;
-    logic [63:0] mem_out, mem_in = 0;
-    logic [15:0] ds, es, ss;
-    logic [31:0] cr0, gdtr_base, idtr_base, ldtr_base, fs_base, gs_base;
-    logic [15:0] ldtr, ldtr_limit, gdtr_limit, idtr_limit;
-    logic code32_out;
+    logic io_wr;
+    logic [15:0] io_port;
+    logic [31:0] io_data, io_value = 0;
+    int waits = 2, n_cycles, n_bursts, n_special, n_inta, n_locked, n_boff;
+    logic wt = 0, backoff = 0;
     /* verilator lint_on UNUSEDSIGNAL */
     localparam int RAM = 16 * 1024 * 1024;
-    logic [7:0] ram [0:RAM-1];
-    logic [7:0] rom [65536];
+    logic [7:0] ram [0:RAM-1];           // reference image, not read by the core
 
-    /* verilator lint_off UNUSEDSIGNAL */
-    p5_core dut (.*);
-    /* verilator lint_on UNUSEDSIGNAL */
+    p5_cpu #(.TSC_RETIRE(1)) dut (.*, .hold(1'b0), .ahold(1'b0), .eads_n(1'b1), .inv(1'b0), .a_in(27'b0),
+                                  .intr_vector_valid(1'b1));
+    p5_bus_model #(.RAM(RAM)) bus (.*, .io_base(dut.port), .inta_vector(8'h00));
+    `include "p5_peek.svh"
 
     // ---------------- VGA observer ----------------
     /* verilator lint_off WIDTHEXPAND */
@@ -150,37 +152,92 @@ module tb_replay;
     task automatic tick;
         #5 clk = 1;
         #5 clk = 0;
+        #1;
+    endtask
+
+    // One reference row
+    typedef struct {
+        logic [31:0] pc, next, ip, flags, value, count;
+        logic [15:0] cs, ds, es, ss, mask, port;
+        logic [127:0] gpr, high;
+        logic [7:0] op;
+        logic [3:0] kind;
+        logic [2:0] size;
+    } row_t;
+    integer fd, mfd, transactions = 0;
+    task automatic read_row(input integer n, output row_t r);
+        if ($fscanf(fd, "%h %h %h %h %h %h %h %h %h %h %h %h %h %h %h %h %h", r.pc, r.op, r.next, r.cs, r.ip,
+                    r.gpr, r.flags, r.kind, r.port, r.value, r.ds, r.es, r.ss, r.count, r.high, r.mask, r.size) != 17)
+            $fatal(1, "short trace at row %0d", n);
+    endtask
+
+    // Reference transfers, one ahead for INS
+    logic peeked = 0;
+    logic [31:0] m_owner, m_wr, m_at, m_size;
+    logic [63:0] m_val;
+    task automatic next_transfer(input integer n);
+        if (!peeked && $fscanf(mfd, "%h %h %h %h %h", m_owner, m_wr, m_at, m_size, m_val) != 5)
+            $fatal(1, "step %0d: transfer past the reference log, PC %h", n, pc);
+        peeked = 1;
+    endtask
+    task automatic transfer(input integer n, input logic wr, input logic [31:0] at, input logic [3:0] bytes,
+                            input logic [63:0] v);
+        logic [63:0] m;
+        m = bytes == 8 ? '1 : (64'd1 << {bytes, 3'b000}) - 64'd1;
+        next_transfer(n);
+        peeked = 0;
+        if (m_owner != n || wr != m_wr[0] || m_at != at || m_size != {28'b0, bytes} || m_val != (v & m))
+            $fatal(1, "step %0d PC %h op %h: got %s %0d bytes at %h data %h, expected owner %0d %s %0d bytes at %h data %h",
+                   n, pc, op, wr ? "write" : "read", bytes, at, v & m, m_owner, m_wr[0] ? "write" : "read", m_size,
+                   m_at, m_val);
+        if (wr) begin
+            if (at >= 32'h9fff9 && at < 32'hb0000) vga_write(at, v, int'(bytes));
+            for (int b = 0; b < int'(bytes); b++) ram[at[23:0] + 24'(b)] = v[8*b +: 8];
+        end
+        transactions++;
+    endtask
+    task automatic compare(input integer n, input row_t r, input logic [31:0] e, input logic [31:0] f,
+                           input logic [127:0] lo, input logic [127:0] hi, input integer done);
+        if (ds != r.ds || es != r.es || ss != r.ss || done != r.count)
+            $fatal(1, "step %0d PC %h op %h: DS/ES/SS %h/%h/%h transfers %0d, expected %h/%h/%h %0d", n, r.pc, r.op,
+                   ds, es, ss, done, r.ds, r.es, r.ss, r.count);
+        if (cs != r.cs || (code32_out ? e : {16'b0, e[15:0]}) != r.ip || lo != r.gpr || hi != r.high ||
+            ((f[15:0] ^ r.flags[15:0]) & r.mask) != 0)
+            $fatal(1, "step %0d PC %h op %h: CS:EIP %h:%h EFLAGS %h GPR %h:%h, expected %h:%h %h %h:%h mask %h",
+                   n, r.pc, r.op, cs, e, f, hi, lo, r.cs, r.ip, r.flags, r.high, r.gpr, r.mask);
     endtask
 
     /* verilator lint_off UNUSEDSIGNAL */
     initial begin
         string dir;
-        integer fd, mfd, count, limit, progress, n, cycles, waits, stalled, transactions;
-        logic [31:0] stop, expected_pc, expected_next, expected_ip, expected_flags, out_value, expected_count;
-        logic [31:0] owner, write_mem, location, size;
-        logic [63:0] value, p_value;
-        logic [15:0] expected_cs, expected_ds, expected_es, expected_ss, mask, out_port;
-        logic [127:0] expected_gpr, expected_high;
-        logic [7:0] opcode, stop_op;
-        logic [3:0] event_type;
-        logic [2:0] expected_size;
-        logic peeked, have_row;
-        logic [31:0] p_owner, p_write, p_location, p_size;
+        integer count, limit, progress, n, idle;
+        longint cycles, pairs, jumps, misses;
+        logic [31:0] stop;
+        logic [7:0] stop_op;
+        logic [63:0] split_value;
         integer ffd, fpu_row, fpu_checks;
         logic [31:0] e_fcw, e_fsw, e_ftag;
         logic [79:0] e_st [8];
         integer ifd, irq_row, irq_count;
         logic [31:0] irq_vector;
-        logic after_halt;
+        logic after_halt, single;
+        row_t r, r2;
         if (!$value$plusargs("dir=%s", dir)) dir = "work";
         if (!$value$plusargs("limit=%d", limit)) limit = -1;
         if (!$value$plusargs("progress=%d", progress)) progress = 0;
         if ($value$plusargs("frames=%s", frame_path)) frames_on = 1;
         if (!$value$plusargs("frame_limit=%d", frame_limit)) frame_limit = 400;
+        if (!$value$plusargs("waits=%d", waits)) waits = 2;
+        wt = $test$plusargs("wt");
+        backoff = $test$plusargs("boff");
+        single = $test$plusargs("single");
+        if ($test$plusargs("cache")) force dut.core.cache_off = 1'b0;
+        #1;
         for (int i = 0; i < RAM; i++) ram[i] = 0;
-        $readmemh({dir, "/disk.hex"}, rom);
-        for (int i = 0; i < 65536; i++) ram[983040 + i] = rom[i];
+        $readmemh({dir, "/disk.hex"}, bus.rom);
+        for (int i = 0; i < 65536; i++) ram[983040 + i] = bus.rom[i];
         $readmemh({dir, "/vga.hex"}, ram, 786432, 819199);
+        for (int i = 786432; i < 1048576; i++) bus.ram[i] = ram[i];
         fd = $fopen({dir, "/disk.trace"}, "r");
         if (fd == 0 || $fscanf(fd, "%d %h %h", count, stop, stop_op) != 3) $fatal(1, "missing trace in %s", dir);
         mfd = $fopen({dir, "/disk.mem"}, "r");
@@ -199,19 +256,16 @@ module tb_replay;
         after_halt = 0;
         tick();
         rst_n = 1;
-        cycles = 0;
-        waits = 0;
-        stalled = 0;
-        transactions = 0;
-        peeked = 0;
-        for (n = 0; n <= count; n++) begin
-            have_row = n < count;
-            if (have_row && $fscanf(fd, "%h %h %h %h %h %h %h %h %h %h %h %h %h %h %h %h %h", expected_pc, opcode,
-                expected_next, expected_cs, expected_ip, expected_gpr, expected_flags, event_type, out_port,
-                out_value, expected_ds, expected_es, expected_ss, expected_count, expected_high, mask,
-                expected_size) != 17) $fatal(1, "short trace at row %0d", n);
+        cycles = 0; pairs = 0; jumps = 0; misses = 0;
+        idle = 0;
+        split_value = 0;
+        #1;
+        for (n = 0; n < count; n++) begin
+            integer done_u;
+            read_row(n, r);
+            // An interrupt or the end of the log needs a boundary after row n.
+            dbg_single = single || irq_row == n + 1 || n + 1 == count;
             if (n == irq_row) begin
-                // Deliver IRQ0 at this boundary (after HLT the core is halted).
                 intr_vector = irq_vector[7:0];
                 intr = 1;
                 #1;
@@ -219,181 +273,157 @@ module tb_replay;
                 tick();
                 intr = 0;
                 #1;
+                cycles++;
                 irq_count++;
                 if ($fscanf(ifd, "%h %h", irq_row, irq_vector) != 2) irq_row = -1;
+                dbg_single = dbg_single || irq_row == n + 1;
             end else if (after_halt) $fatal(1, "step %0d: HLT without a recorded interrupt", n);
             after_halt = 0;
-            while (!retire && !unsupported) begin
-                cycles++;
-                if (cycles > 2000000000) $fatal(1, "timeout at step %0d", n);
-                if (!ads_n) begin
-                    for (int i = 0; i < 8; i++)
-                        data_in[8*i +: 8] = addr[31:16] == 16'hffff ? rom[{addr[15:3], i[2:0]}] :
-                                            addr[31:24] == 0 ? ram[{addr[23:3], i[2:0]}] : 8'hff;
-                    if (addr[31:24] != 0 && addr[31:16] != 16'hffff)
-                        $fatal(1, "step %0d fetch outside RAM at %h", n, {addr, 3'b0});
-                end
-                brdy_n = cycles % 3 == 0;
-                if (mem_valid && mem_walk) begin
-                    // Page-walk cycle: served from the bench image, not compared
-                    // (tb/README_paging_reference.md).
-                    waits++;
-                    if (waits == 3) begin
-                        mem_ready = 1;
-                        if (mem_write)
-                            for (int b = 0; b < 4; b++) ram[mem_addr[23:0] + 24'(b)] = mem_out[8*b +: 8];
-                        else mem_in = {32'b0, ram[mem_addr[23:0] + 3], ram[mem_addr[23:0] + 2],
-                                       ram[mem_addr[23:0] + 1], ram[mem_addr[23:0]]};
-                        waits = 0;
-                    end
-                end else if (mem_valid) begin
+            #1;
+            idle = 0;
+            forever begin
+                idle++;
+                if (unsupported) $fatal(1, "step %0d: core stopped at PC %h op %h, expected PC %h op %h", n, pc, op, r.pc, r.op);
+                if (idle > 20000000) $fatal(1, "timeout at step %0d, PC %h op %h", n, pc, op);
+                // Sequencer transfers
+                if (dut.mem_valid && dut.mem_ready) begin
                     logic [3:0] bytes;
-                    bytes = mem_split ? mem_split_bytes : mem_qword ? 4'd8 : mem_dword ? 4'd4 : mem_word ? 4'd2 : 4'd1;
-                    if (!have_row && !unsupported) begin
-                        // Past the archive end the next instruction has started its transfers.
-                        $display("PASS replay: %0d retirements, %0d transfers; next PC %h op %h executes",
-                                 count, transactions, pc, op);
-                        if (ffd != 0) $display("x87 state checks: %0d", fpu_checks);
-                        $finish;
-                    end
-                    if (waits == 0 && (!mem_split || mem_split_index == 0)) begin
-                        if (peeked) begin
-                            {owner, write_mem, location, size, value} = {p_owner, p_write, p_location, p_size, p_value};
+                    bytes = dut.mem_split ? dut.mem_split_bytes : dut.mem_qword ? 4'd8 : dut.mem_dword ? 4'd4 : dut.mem_word ? 4'd2 : 4'd1;
+                    if (dut.mem_walk) begin
+                        // Page-walk cycles update the image and are not compared
+                        // (tb/README_paging_reference.md).
+                        if (dut.mem_write)
+                            for (int b = 0; b < 4; b++) ram[dut.mem_addr[23:0] + 24'(b)] = dut.mem_out[8*b +: 8];
+                    end else if (dut.mem_split) begin
+                        // The bytes of a page-crossing access; compared as one transfer
+                        // at the first byte's physical address.
+                        next_transfer(n);
+                        if (dut.mem_split_index == 0 && dut.mem_addr != m_at)
+                            $fatal(1, "step %0d split access at %h, expected %h", n, dut.mem_addr, m_at);
+                        split_value[8*dut.mem_split_index +: 8] = dut.mem_write ? dut.mem_out[7:0] : dut.mem_in[7:0];
+                        if (dut.mem_write) begin
+                            ram[dut.mem_addr[23:0]] = dut.mem_out[7:0];
+                            vga_write(dut.mem_addr, dut.mem_out, 1);
+                        end
+                        if ({1'b0, dut.mem_split_index} + 4'd1 == bytes) begin
+                            for (int b = int'(bytes); b < 8; b++) split_value[8*b +: 8] = 0;
+                            if (m_owner != n || m_wr[0] != dut.mem_write || m_size != {28'b0, bytes} || m_val != split_value)
+                                $fatal(1, "step %0d split %s %0d bytes %h, expected owner %0d %0d bytes %h", n,
+                                       dut.mem_write ? "write" : "read", bytes, split_value, m_owner, m_size, m_val);
                             peeked = 0;
-                        end else if ($fscanf(mfd, "%h %h %h %h %h", owner, write_mem, location, size, value) != 5)
-                            $fatal(1, "step %0d extra data request at %h PC %h", n, mem_addr, pc);
-                        if (owner != n || mem_write != write_mem[0] || location != mem_addr || size != {28'b0, bytes} ||
-                            (write_mem[0] && !mem_split && value != mem_out))
-                            $fatal(1, "step %0d PC %h op %h: got %s %0d bytes at %h data %h, expected owner %0d %s %0d bytes at %h data %h",
-                                   n, pc, op, mem_write ? "write" : "read", bytes,
-                                   mem_addr, mem_out, owner, write_mem[0] ? "write" : "read", size, location, value);
-                        split_value = 0;
-                    end
-                    if (waits == 0 && mem_split && mem_write && mem_out[7:0] != value[8*mem_split_index +: 8])
-                        $fatal(1, "step %0d split write byte %0d at %h: %h, expected %h", n, mem_split_index,
-                               mem_addr, mem_out[7:0], value[8*mem_split_index +: 8]);
-                    waits++;
-                    if (waits == 3) begin
-                        mem_ready = 1;
-                        if (mem_write) begin
-                            if (mem_addr >= 32'h9fffd && mem_addr < 32'hb0000)
-                                vga_write(mem_addr, mem_out, mem_split ? 1 : int'(bytes));
-                            for (int b = 0; b < (mem_split ? 1 : int'(bytes)); b++)
-                                ram[mem_addr[23:0] + 24'(b)] = mem_out[8*b +: 8];
-                        end else if (mem_split) begin
-                            mem_in = {56'b0, ram[mem_addr[23:0]]};
-                            split_value[8*mem_split_index +: 8] = ram[mem_addr[23:0]];
-                            if ({1'b0, mem_split_index} + 4'd1 == mem_split_bytes && split_value != value)
-                                $fatal(1, "step %0d split read %h, reference %h", n, split_value, value);
-                        end else begin
-                            mem_in = 0;
-                            for (int b = 0; b < int'(bytes); b++) mem_in[8*b +: 8] = ram[mem_addr[23:0] + 24'(b)];
-                            if (mem_in != value) $fatal(1, "step %0d read mismatch at %h: RAM %h reference %h",
-                                                        n, mem_addr, mem_in, value);
+                            transactions++;
                         end
-                        if (!mem_split || {1'b0, mem_split_index} + 4'd1 == mem_split_bytes) transactions++;
-                        waits = 0;
-                    end
+                    end else transfer(n, dut.mem_write, dut.mem_addr, bytes, dut.mem_write ? dut.mem_out : dut.mem_in);
                 end
-                if (io_valid) begin
-                    if (!io_write) begin
-                        if (event_type != 0) io_in = out_value;
-                        else begin
-                            // INS: the value is the next reference memory write.
-                            if (!peeked) begin
-                                if ($fscanf(mfd, "%h %h %h %h %h", p_owner, p_write, p_location, p_size, p_value) != 5)
-                                    $fatal(1, "step %0d INS without a reference write", n);
-                                peeked = 1;
-                            end
-                            io_in = p_value[31:0];
-                        end
-                    end
-                    stalled++;
-                    if (stalled == 3) io_ready = 1;
+                if (dut.io_valid && !dut.io_write) begin
+                    // INS: the value is the next reference memory write.
+                    if (r.kind != 0) io_value = r.value;
+                    else begin next_transfer(n); io_value = m_val[31:0]; end
+                    #1;
                 end
-                #1;
-                if (!retire) begin
-                    if (io_valid && io_ready) stalled = 0;
+                if (retire) break;
+                tick();
+                cycles++;
+            end
+            // Pipe transfers of the retiring instruction(s)
+            if (dut.p_use[0]) begin
+                if (dut.core.uux.mrd) transfer(n, 1'b0, dut.p_addr[0], 4'd1 << dut.p_size[0], {32'b0, dut.p_rdata[0]});
+                if (dut.core.uux.mwr) transfer(n, 1'b1, dut.p_addr[0], 4'd1 << dut.p_size[0], {32'b0, dut.p_wdata[0]});
+            end
+            done_u = transactions;
+            if (pc != r.pc || next_pc != r.next || op != r.op)
+                $fatal(1, "step %0d expected PC %h op %h next %h, got PC %h op %h next %h",
+                       n, r.pc, r.op, r.next, pc, op, next_pc);
+            if (dut.io_valid != (r.kind != 0) ||
+                (dut.io_valid && (dut.io_write != (r.kind == 2) || dut.port != r.port || dut.io_size != r.size ||
+                 (dut.io_write ? dut.io_out : dut.io_in) != r.value)))
+                $fatal(1, "step %0d I/O mismatch at %h: port %h write %b size %0d value %h, expected type %0d port %h size %0d value %h",
+                       n, pc, dut.port, dut.io_write, dut.io_size, dut.io_write ? dut.io_out : dut.io_in, r.kind, r.port, r.size, r.value);
+            if (dut.io_valid && dut.io_write && (dut.port[15:4] == 12'h3c || dut.port[15:4] == 12'h3d))
+                vga_out(dut.port, dut.io_out, dut.io_size);
+            if (dut.core.btb_upd) begin
+                jumps++;
+                if (dut.core.fast_kill || dut.core.ucode_redirect) misses++;
+            end
+            if (retire2) begin
+                // U completed first: compare the state between the two.
+                logic [127:0] lo, hi;
+                pairs++;
+                for (int i = 0; i < 8; i++) begin
+                    lo[16*i +: 16] = dut.core.R_u[i][15:0];
+                    hi[16*i +: 16] = dut.core.R_u[i][31:16];
+                end
+                compare(n, r, dut.core.ueip, dut.core.fl_u, lo, hi, done_u);
+                n++;
+                read_row(n, r2);
+                r = r2;
+                if (dut.p_use[1]) begin
+                    if (dut.core.uvx.mrd) transfer(n, 1'b0, dut.p_addr[1], 4'd1 << dut.p_size[1], {32'b0, dut.p_rdata[1]});
+                    if (dut.core.uvx.mwr) transfer(n, 1'b1, dut.p_addr[1], 4'd1 << dut.p_size[1], {32'b0, dut.p_wdata[1]});
+                end
+                if (dut.core.vx.pc != r.pc || dut.core.next_v != r.next || dut.core.vx.first != r.op || r.kind != 0)
+                    $fatal(1, "step %0d (V) expected PC %h op %h next %h, got PC %h op %h next %h",
+                           n, r.pc, r.op, r.next, dut.core.vx.pc, dut.core.vx.first, dut.core.next_v);
+            end
+            tick();
+            cycles++;
+            compare(n, r, eip_out, eflags_out, gpr, gpr_hi, transactions);
+            // A HLT that faults (CPL > 0) lands in the handler instead.
+            if (r.op == 8'hf4 && r.next == r.pc + 1) begin
+                repeat (4) begin
+                    if (!halted || retire || dut.mem_valid || dut.io_valid || intr_ack) $fatal(1, "HLT did not quiesce");
                     tick();
-                    io_ready = 0;
-                    mem_ready = 0;
+                end
+                if (ifd != 0) after_halt = 1;
+                else if (n + 1 < count) begin
+                    intr_vector = 8'h08;
+                    intr = 1;
+                    #1;
+                    if (!intr_ack) $fatal(1, "step %0d: no interrupt acknowledgment", n);
+                    tick();
+                    intr = 0;
                     #1;
                 end
             end
-            if (!have_row) break;
-            if (unsupported || pc != expected_pc || next_pc != expected_next || op != opcode)
-                $fatal(1, "step %0d expected PC %h op %h next %h, got PC %h op %h next %h retire=%b unsupported=%b",
-                       n, expected_pc, opcode, expected_next, pc, op, next_pc, retire, unsupported);
-            if (io_valid != (event_type != 0) ||
-                (io_valid && (io_write != (event_type == 2) || port != out_port || io_size != expected_size ||
-                 (io_write && io_out != out_value))))
-                $fatal(1, "step %0d I/O mismatch at %h: port %h write %b size %0d value %h, expected type %0d port %h size %0d value %h",
-                       n, pc, port, io_write, io_size, io_write ? io_out : io_in, event_type, out_port, expected_size, out_value);
-            if (io_valid && io_write && (port[15:4] == 12'h3c || port[15:4] == 12'h3d))
-                vga_out(port, io_out, io_size);
-            tick();
-            mem_ready = 0;
-            io_ready = 0;
-            stalled = 0;
-            // A HLT that faults (CPL > 0) lands in the handler instead.
-            if (opcode == 8'hf4 && expected_next == expected_pc + 1) begin
-                repeat (4) begin
-                    if (!halted || retire || mem_valid || io_valid || intr_ack) $fatal(1, "HLT did not quiesce");
-                    tick();
-                end
-            end
-            if (opcode == 8'hf4 && expected_next == expected_pc + 1 && ifd != 0) after_halt = 1;
-            else if (opcode == 8'hf4 && expected_next == expected_pc + 1) begin
-                intr_vector = 8'h08;
-                intr = 1;
-                #1;
-                if (!intr_ack) $fatal(1, "step %0d: no interrupt acknowledgment", n);
-                tick();
-                intr = 0;
-                #1;
-            end
-            if (ds != expected_ds || es != expected_es || ss != expected_ss || transactions != expected_count)
-                $fatal(1, "step %0d PC %h: DS/ES/SS %h/%h/%h transfers %0d, expected %h/%h/%h %0d", n, expected_pc,
-                       ds, es, ss, transactions, expected_ds, expected_es, expected_ss, expected_count);
-            if (cs != expected_cs || (code32_out ? eip_out : {16'b0, ip}) != expected_ip || gpr != expected_gpr ||
-                gpr_hi != expected_high || ((flags ^ expected_flags[15:0]) & mask) != 0)
-                $fatal(1, "step %0d PC %h op %h: CS:EIP %h:%h EFLAGS %h GPR %h:%h, expected %h:%h %h %h:%h mask %h",
-                       n, expected_pc, opcode, cs, eip_out, eflags_out, gpr_hi, gpr, expected_cs, expected_ip,
-                       expected_flags, expected_high, expected_gpr, mask);
             if (n == fpu_row) begin
                 logic bad;
-                bad = dut.fpu_fcw != e_fcw[15:0] || dut.fpu_fsw != e_fsw[15:0] || dut.fpu.tagword != e_ftag[15:0];
-                for (int i = 0; i < 8; i++) if (dut.fpu_st[i] != e_st[i]) bad = 1;
+                bad = dut.core.fpu_fcw != e_fcw[15:0] || dut.core.fpu_fsw != e_fsw[15:0] || dut.core.fpu.tagword != e_ftag[15:0];
+                for (int i = 0; i < 8; i++) if (dut.core.fpu_st[i] != e_st[i]) bad = 1;
                 if (bad) begin
-                    $display("step %0d PC %h op %h: x87 FCW %h FSW %h tags %h, expected %h %h %h", n, expected_pc, opcode,
-                             dut.fpu_fcw, dut.fpu_fsw, dut.fpu.tagword, e_fcw[15:0], e_fsw[15:0], e_ftag[15:0]);
-                    for (int i = 0; i < 8; i++) $display("   R%0d %h expected %h%s", i, dut.fpu_st[i], e_st[i],
-                                                         dut.fpu_st[i] != e_st[i] ? "  <--" : "");
+                    $display("step %0d PC %h op %h: x87 FCW %h FSW %h tags %h, expected %h %h %h", n, r.pc, r.op,
+                             dut.core.fpu_fcw, dut.core.fpu_fsw, dut.core.fpu.tagword, e_fcw[15:0], e_fsw[15:0], e_ftag[15:0]);
+                    for (int i = 0; i < 8; i++) $display("   R%0d %h expected %h%s", i, dut.core.fpu_st[i], e_st[i],
+                                                         dut.core.fpu_st[i] != e_st[i] ? "  <--" : "");
                     $fatal(1, "x87 state mismatch");
                 end
                 fpu_checks++;
                 read_fpu_row(ffd, fpu_row, e_fcw, e_fsw, e_ftag, e_st);
             end
-            if (progress > 0 && (n + 1) % progress == 0)
-                $display("progress %0d retirements, %0d transfers, PC %h", n + 1, transactions, expected_pc);
+            if (progress > 0 && n / progress != (n + 1) / progress)
+                $display("progress %0d retirements, %0d transfers, PC %h", n + 1, transactions, r.pc);
+        end
+        // Memory through the data cache equals the reference image.
+        begin
+            integer bad;
+            bad = 0;
+            for (int i = 0; i < RAM; i++) if (peek(i) != ram[i]) begin
+                if (bad < 5) $display("memory %h: %h, reference image %h", i, peek(i), ram[i]);
+                bad++;
+            end
+            if (bad != 0) $fatal(1, "%0d memory bytes differ at the end", bad);
         end
         dump_frame();
         if ($test$plusargs("text")) print_text();
         if (frames_on) $display("VGA frames written: %0d", frame_count);
         if (ffd != 0) $display("x87 state checks: %0d", fpu_checks);
-        if (count == limit) begin
-            $display("PASS replay: %0d retirements, %0d transfers, %0d timer interrupts (limit)",
-                     count, transactions, irq_count);
-        end else begin
-            if (!unsupported) begin
-                // The archive ended by budget; the next instruction should still decode.
-                $display("PASS replay: %0d retirements, %0d transfers; next PC %h op %h executes",
-                         count, transactions, stop, stop_op);
-            end else if (pc != stop || op != stop_op)
-                $fatal(1, "stop at PC %h op %h, expected %h op %h", pc, op, stop, stop_op);
-            else $display("PASS replay: %0d retirements, %0d transfers, stopped at %h opcode %h",
-                          count, transactions, stop, stop_op);
+        $display("clocks %0d, pairs %0d, near branches %0d, mispredicted %0d, bus cycles %0d, bursts %0d, locked %0d, BOFF# %0d",
+                 cycles, pairs, jumps, misses, n_cycles, n_bursts, n_locked, n_boff);
+        if (count != limit) begin
+            // The archive ended by budget; the next instruction must still decode.
+            for (idle = 0; idle < 1000 && !unsupported && !dut.core.ux.valid; idle++) tick();
+            if (pc != stop || op != stop_op) $fatal(1, "next instruction at PC %h op %h, expected %h op %h", pc, op, stop, stop_op);
         end
+        $display("PASS replay: %0d retirements, %0d transfers, %0d timer interrupts", count, transactions, irq_count);
         $finish;
     end
     /* verilator lint_on UNUSEDSIGNAL */

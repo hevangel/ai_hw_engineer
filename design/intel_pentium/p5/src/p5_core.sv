@@ -1,4 +1,4 @@
-// General scalar IA-32 integer core: real mode and ring-zero protected mode
+// P5 core: dual-issue pipeline and microcoded sequencer. Real and protected mode
 // with 16-bit and 32-bit code, data and stack segments. Intel 241430-004
 // chapters 11-14 and 25 define the architecture. One instruction executes
 // at a time as a sequence of memory, I/O and register steps. The memory
@@ -11,16 +11,44 @@
 /* verilator lint_off BLKSEQ */
 // Descriptor and selector temporaries use only some of their bits.
 /* verilator lint_off UNUSEDSIGNAL */
-module p5_core (
+module p5_core import p5_pkg::*; #(
+    // The replay oracle counts retired instructions instead of clocks.
+    parameter bit TSC_RETIRE = 0
+) (
     input logic clk, rst_n,
     input logic intr,
     input logic [7:0] intr_vector,
     output logic halted, intr_ack,
-    output logic ads_n, cache_n,
-    output logic [31:3] addr,
-    output logic [7:0] be_n,
-    input logic brdy_n, ken_n,
-    input logic [63:0] data_in,
+    // INTR vector: valid with intr when the system supplies it directly, or
+    // later, from the interrupt acknowledge cycles of p5_biu
+    input logic intr_vector_valid,
+    output logic inta_req,
+    // verification only: issue no pairs, so that a bench can place an
+    // interrupt between any two instructions
+    input logic dbg_single,
+    // code cache bus client and coherence
+    output logic c_req,
+    output logic [31:3] c_addr,
+    output logic c_cacheable, c_pcd, c_pwt,
+    input logic c_done, c_line_valid,
+    input logic [255:0] c_line,
+    input logic [3:0] cinv,
+    input logic [3:0][31:5] cinv_addr,
+    output logic csnoop_hit,
+    // data cache pipe ports
+    output logic [1:0][31:0] p_addr,
+    output logic [1:0] p_wt, p_use, p_we,
+    output logic [1:0][1:0] p_size,
+    output logic [1:0][31:0] p_wdata,
+    input logic [1:0] p_hit, p_wr_ok,
+    input logic [1:0][31:0] p_rdata,
+    // cache flush instructions and special bus cycles
+    output logic cache_flush_req, cache_flush_wb,
+    input logic cache_flush_done,
+    output logic sp_req,
+    output logic [7:0] sp_be_n,
+    input logic sp_done,
+    output logic lock_hold,
     output logic io_valid, io_write,
     output logic [15:0] port,
     output logic [31:0] io_out,
@@ -30,7 +58,7 @@ module p5_core (
     output logic mem_lock, mem_valid, mem_write, mem_word, mem_dword, mem_qword,
     // mem_walk marks page-table cycles; mem_split marks the byte cycles of
     // a paged access that crosses a page (index and total size alongside).
-    output logic mem_walk, mem_split,
+    output logic mem_walk, mem_split, mem_pcd, mem_pwt,
     output logic [2:0] mem_split_index,
     output logic [3:0] mem_split_bytes,
     output logic [31:0] mem_addr,
@@ -42,7 +70,8 @@ module p5_core (
     output logic [31:0] ldtr_base, fs_base, gs_base,
     output logic [15:0] ldtr, ldtr_limit,
     output logic [15:0] gdtr_limit, idtr_limit,
-    output logic retire, unsupported,
+    // retire: one instruction (microcode or U pipe); retire2: its V partner
+    output logic retire, retire2, unsupported,
     output logic [31:0] pc, next_pc,
     output logic [15:0] cs, ip, flags,
     output logic [127:0] gpr, gpr_hi,
@@ -55,7 +84,7 @@ module p5_core (
 
     // ------------------------------------------------------------------
     // Execution state and signals shared by the units below
-    typedef enum logic [3:0] {IDLE, EXEC, DESC, DIVIDE, FIN, HALT, STOP, IOCHK, TASK} state_t;
+    typedef enum logic [3:0] {IDLE, EXEC, DESC, DIVIDE, FIN, HALT, STOP, IOCHK, TASK, INTA} state_t;
     state_t state;
     logic m_valid, m_write, m_lock, m_sup, m_probe;
     logic [1:0] m_size;
@@ -70,6 +99,7 @@ module p5_core (
     logic code_xreq, code_xok, code_xfault, fetch_fault;
     logic [19:0] code_xvpn, code_xppn;
     logic [2:0] code_xfault_code, fetch_fault_code;
+    logic code_xpcd, code_xpwt;
     logic ex_flag, ex_push;             // delivering an exception; push an error code
     logic xf;                           // fault before the instruction was fully decoded
     logic xf_started;                   // ... with at least its first byte fetched
@@ -83,6 +113,7 @@ module p5_core (
     logic [5:0][7:0] sacc;          // access byte; 0 marks an unusable null segment
     logic [5:0] sbig;               // D/B bit
     logic [31:0] cr2, cr3, cr4;
+    logic [9:0] tr12;               // MSR 0Eh: NBP (bit 0), SE (bit 2)
     logic [31:0] dr [8];
     logic [15:0] ldtr_limit_r;
     logic pe;
@@ -94,35 +125,197 @@ module p5_core (
 
     // ------------------------------------------------------------------
     // Fetch and decode
-    logic byte_valid, byte_ready, redirect;
-    logic [7:0] byte_data;
-    logic [31:0] byte_addr, redirect_target;
-    p5_fetch fetch (
-        .clk, .rst_n, .redirect, .target(redirect_target),
-        .fill_we(1'b0), .fill_enable(1'b0),
-        .byte_valid, .byte_ready, .byte_data, .byte_addr,
-        .ads_n, .cache_n, .addr, .be_n, .brdy_n, .ken_n, .data_in,
-        .xlate_req(code_xreq), .xlate_vpn(code_xvpn), .xlate_ok(code_xok), .xlate_fault(code_xfault),
-        .xlate_ppn(code_xppn), .flush(tlb_flush || tlb_flush_page), .fetch_fault
-    );
-    logic d_valid, d_too_long, d_osz, d_asz, d_segv, d_rep, d_repne, d_lock, d_two, d_started;
+    // The packet the sequencer executes is the U pipe's EX packet.
+    logic redirect, ucode_redirect, fast_redirect, fast_kill;
+    logic [31:0] redirect_target, fast_target, fetch_pc, qpc;
+    packet_t u1, v1, u2, v2, ux, vx;
+    uop_t uu1, uv1, uu2, uv2, uux, uvx;
+    logic d_valid, d_too_long, d_osz, d_asz, d_segv, d_rep, d_repne, d_lock, d_two;
     logic d_has_modrm;
     logic [31:0] d_pc, d_disp, d_imm;
     logic [7:0] d_first, d_op, d_modrm, d_sib;
     logic [3:0] d_len;
     logic [2:0] d_seg;
     logic [15:0] d_imm2;
-    logic accept;
-    p5_x86_decode decoder (
-        .clk, .rst_n, .flush(redirect), .code32,
-        .byte_valid, .byte_ready, .byte_data, .byte_addr,
-        .valid(d_valid), .started(d_started), .too_long(d_too_long), .accept,
-        .pc(d_pc), .first(d_first), .length(d_len),
-        .opsize32(d_osz), .adsize32(d_asz), .seg(d_seg), .seg_valid(d_segv),
-        .rep(d_rep), .repne(d_repne), .lock(d_lock), .two_byte(d_two),
-        .opcode(d_op), .has_modrm(d_has_modrm), .modrm(d_modrm), .sib(d_sib),
-        .disp(d_disp), .imm(d_imm), .imm2(d_imm2)
+    assign d_valid = ux.valid;
+    assign d_too_long = ux.too_long;
+    assign d_osz = ux.osz;
+    assign d_asz = ux.asz;
+    assign d_segv = ux.segv;
+    assign d_rep = ux.rep;
+    assign d_repne = ux.repne;
+    assign d_lock = ux.lock;
+    assign d_two = ux.two;
+    assign d_has_modrm = ux.has_modrm;
+    assign d_pc = ux.pc;
+    assign d_disp = ux.disp;
+    assign d_imm = ux.imm;
+    assign d_first = ux.first;
+    assign d_op = ux.op;
+    assign d_modrm = ux.modrm;
+    assign d_sib = ux.sib;
+    assign d_len = ux.len;
+    assign d_seg = ux.seg;
+    assign d_imm2 = ux.imm2;
+
+    // ---- PF: code cache and prefetch queue
+    logic [21:0][7:0] win;
+    logic [6:0] wcount;
+    logic [4:0] consume;
+    logic take;
+    logic [31:0] take_target;
+    logic cache_off;
+    assign cache_off = cr0[30];
+    p5_prefetch prefetch (
+        .clk, .rst_n, .redirect, .target(redirect_target), .take, .take_target, .consume,
+        .win, .count(wcount), .qpc, .fetch_pc, .fetch_fault,
+        .xlate_req(code_xreq), .xlate_vpn(code_xvpn), .xlate_ok(code_xok), .xlate_fault(code_xfault),
+        .xlate_pcd(code_xpcd), .xlate_pwt(code_xpwt), .xlate_ppn(code_xppn),
+        .flush(tlb_flush || tlb_flush_page), .cache_off, .inv_all(cache_flush_done),
+        .inv(cinv), .inv_addr(cinv_addr), .snoop_hit(csnoop_hit),
+        .c_req, .c_addr, .c_cacheable, .c_pcd, .c_pwt, .c_done, .c_line_valid, .c_line
     );
+
+    // ---- D1: strip one prefix per clock, or decode one or two instructions
+    typedef struct packed {
+        logic [3:0] n;
+        logic osz, asz, segv, rep, repne, lock;
+        logic [2:0] seg;
+        logic [7:0] first;
+        logic [31:0] pc;
+    } prefix_t;
+    prefix_t px;
+    logic [31:0] pnext_u, pnext_v;
+    logic is_prefix, v_prefix, strip, d1_go, d1_stuck, pair, d2_ready;
+    logic u1_done, u1_long, u1_nb, u1_both, v1_done, v1_long, v1_nb, v1_both;
+    logic [3:0] u1_len, v1_len;
+    logic [5:0] uavail, vavail;
+    logic [14:0][7:0] vwin;
+    logic btb_taken;
+    logic [31:0] btb_target;
+    function automatic logic prefix_byte(input logic [7:0] b);
+        prefix_byte = b == 8'h66 || b == 8'h67 || b == 8'hf0 || b == 8'hf2 || b == 8'hf3 || b == 8'h26 ||
+                      b == 8'h2e || b == 8'h36 || b == 8'h3e || b == 8'h64 || b == 8'h65;
+    endfunction
+    assign uavail = wcount > 7'd22 ? 6'd22 : wcount[5:0];
+    assign vavail = uavail > {2'b0, u1_len} ? uavail - {2'b0, u1_len} : 6'd0;
+    assign vwin = 120'(win >> {u1_len, 3'b000});
+    assign is_prefix = uavail != 0 && prefix_byte(win[0]);
+    assign v_prefix = prefix_byte(vwin[0]);
+    p5_d1 dec_u (.win(win[14:0]), .avail(uavail), .code32, .f_osz(px.osz), .f_asz(px.asz), .np(px.n),
+        .complete(u1_done), .too_long(u1_long), .near_branch(u1_nb), .len(u1_len), .osz(u1.osz), .asz(u1.asz),
+        .two(u1.two), .has_modrm(u1.has_modrm), .disp_and_imm(u1_both), .op(u1.op), .modrm(u1.modrm), .sib(u1.sib),
+        .disp(u1.disp), .imm(u1.imm), .imm2(u1.imm2));
+    p5_d1 dec_v (.win(vwin), .avail(vavail), .code32, .f_osz(1'b0), .f_asz(1'b0), .np(4'd0),
+        .complete(v1_done), .too_long(v1_long), .near_branch(v1_nb), .len(v1_len), .osz(v1.osz), .asz(v1.asz),
+        .two(v1.two), .has_modrm(v1.has_modrm), .disp_and_imm(v1_both), .op(v1.op), .modrm(v1.modrm), .sib(v1.sib),
+        .disp(v1.disp), .imm(v1.imm), .imm2(v1.imm2));
+    p5_uop cu (.d(u1), .u(uu1));
+    p5_uop cv (.d(v1), .u(uv1));
+    always_comb begin
+        strip = is_prefix && px.n != 15 && !fast_kill && !redirect;
+        u1.too_long = u1_long || (is_prefix && px.n == 15);
+        u1.valid = !strip && (u1_done || u1.too_long);
+        u1.first = px.n != 0 ? px.first : win[0];
+        u1.pc = px.n != 0 ? px.pc : qpc;
+        u1.len = px.n + u1_len;
+        u1.prefixed = px.n != 0;
+        u1.segv = px.segv; u1.seg = px.seg; u1.rep = px.rep; u1.repne = px.repne; u1.lock = px.lock;
+        v1.too_long = 0;
+        v1.valid = v1_done && !v_prefix;
+        v1.first = vwin[0];
+        v1.pc = qpc + {28'b0, u1_len};
+        v1.len = v1_len;
+        v1.prefixed = 0;
+        u1.pnext = 0; v1.pnext = 0;      // set at D2, after the BTB
+        v1.segv = 0; v1.seg = 3; v1.rep = 0; v1.repne = 0; v1.lock = 0;
+        // Pairing, Intel 241428-003 ch. 2: both simple, no register written by
+        // U read or written by V, neither with displacement and immediate.
+        pair = u1.valid && v1.valid && !u1.too_long && u1_len <= 7 && uu1.pu && uv1.pv && !u1_both && !v1_both &&
+               (uu1.wr & (uv1.rd | uv1.wr)) == 0 &&
+               !((uu1.push || uu1.pop) && (uv1.rd[4] || uv1.wr[4])) &&
+               !((uv1.push || uv1.pop) && uu1.wr[4]) && !tr12[2];
+        d1_stuck = !u1.valid && !strip;
+        d1_go = u1.valid && d2_ready && !fast_kill && !redirect;
+    end
+    always_comb begin
+        take = d1_go && btb_taken && !tr12[0] && !u1.too_long && (u1_nb || (pair && v1_nb));
+        take_target = btb_target;
+        pnext_u = take && u1_nb ? btb_target : u1.pc + {28'b0, u1.len};
+        pnext_v = take ? btb_target : v1.pc + {28'b0, v1.len};
+        consume = strip ? 5'd1 : d1_go && !u1.too_long ? {1'b0, u1_len} + (pair ? {1'b0, v1_len} : 5'd0) : 5'd0;
+    end
+    logic btb_upd, btb_upd_taken;
+    logic [31:0] btb_upd_pc, btb_upd_target;
+    p5_btb btb (.clk, .rst_n, .clear(1'b0), .pc(u1_nb ? u1.pc : v1.pc), .taken(btb_taken), .target(btb_target),
+        .upd(btb_upd), .upd_taken(btb_upd_taken), .upd_pc(btb_upd_pc), .upd_target(btb_upd_target));
+
+    // ---- D2: addresses. EX computes nothing here; see the pipe section.
+    typedef struct packed {
+        logic ok;                       // segment, code limit and line checks passed
+        logic [31:0] off, lin;
+    } addr_t;
+    addr_t uq, vq, ua2, va2;
+    logic d2_go, long_seen;
+    logic fast_u, fast_v, u_can, v_can;
+    logic [31:0] ueip, veip, fl_u, fl_v;
+    logic [7:0][31:0] R_u, R_v;
+    logic [1:0] pipe_ok, pipe_pcd, pipe_pwt;
+    logic [1:0][31:0] pipe_phys;
+    assign d2_ready = !long_seen && (!u2.valid || d2_go);
+    always_ff @(posedge clk) begin
+        if (!rst_n || redirect || fast_kill) begin
+            px <= '0;
+            px.seg <= 3;
+            u2.valid <= 0;
+            v2.valid <= 0;
+            ux.valid <= 0;
+            vx.valid <= 0;
+            long_seen <= 0;
+        end else begin
+            if (strip) begin
+                px.n <= px.n + 4'd1;
+                if (px.n == 0) begin px.first <= win[0]; px.pc <= qpc; end
+                case (win[0])
+                    8'h66: px.osz <= 1;
+                    8'h67: px.asz <= 1;
+                    8'hf0: px.lock <= 1;
+                    8'hf2: begin px.repne <= 1; px.rep <= 0; end
+                    8'hf3: begin px.rep <= 1; px.repne <= 0; end
+                    8'h26: begin px.seg <= 0; px.segv <= 1; end
+                    8'h2e: begin px.seg <= 1; px.segv <= 1; end
+                    8'h36: begin px.seg <= 2; px.segv <= 1; end
+                    8'h3e: begin px.seg <= 3; px.segv <= 1; end
+                    8'h64: begin px.seg <= 4; px.segv <= 1; end
+                    default: begin px.seg <= 5; px.segv <= 1; end
+                endcase
+            end
+            if (d1_go) begin
+                px <= '0;
+                px.seg <= 3;
+                u2 <= u1; uu2 <= uu1;
+                v2 <= v1; uv2 <= uv1;
+                u2.pnext <= pnext_u;
+                v2.pnext <= pnext_v;
+                v2.valid <= pair;
+                long_seen <= u1.too_long;        // nothing decodes past a too long instruction
+            end else if (d2_go) begin
+                u2.valid <= 0;
+                v2.valid <= 0;
+            end
+            if (retire && vx.valid && !retire2) begin
+                // The partner did not issue: it becomes the U instruction.
+                ux <= vx; uux <= uvx; uq <= vq;
+                vx.valid <= 0;
+            end else if (d2_go) begin
+                ux <= u2; uux <= uu2; uq <= ua2;
+                vx <= v2; uvx <= uv2; vq <= va2;
+            end else if (retire) begin
+                ux.valid <= 0;
+                vx.valid <= 0;
+            end
+        end
+    end
     // Current privilege level, Intel 241430-004 ch. 12: 0 in real mode, 3
     // in virtual-8086 mode, otherwise set by the CS load (normally CS.RPL).
     // It is a separate register because it stays 0 between setting CR0.PE
@@ -137,12 +330,14 @@ module p5_core (
         .clk, .rst_n, .pg(cr0[31] && pe), .wp(cr0[16]), .pse(cr4[4]), .cr3,
         .flush_all(tlb_flush), .flush_page(tlb_flush_page), .flush_addr(tlb_flush_addr),
         .req(m_valid), .req_write(m_write), .req_user(cpl == 3 && !m_sup), .req_probe(m_probe),
-        .req_lock(m_lock), .req_size(m_size), .req_lin(m_addr), .req_data(m_data), .req_last(m_last),
+        .req_lock(m_lock || lock_hold), .req_size(m_size), .req_lin(m_addr), .req_data(m_data), .req_last(m_last),
         .done(mm_done), .fault(mm_fault), .rdata(mm_rdata), .fault_lin(mm_fault_lin),
         .fault_code(mm_fault_code),
-        .code_req(code_xreq), .code_user(cpl == 3), .code_allow(state == IDLE && !redirect && !d_valid && !intr_ack),
+        .code_req(code_xreq), .code_user(cpl == 3), .code_allow(state == IDLE && !redirect && !d_valid && !u2.valid && d1_stuck && !intr_ack),
         .code_vpn(code_xvpn), .code_ok(code_xok), .code_fault(code_xfault), .code_ppn(code_xppn),
-        .code_fault_code(code_xfault_code),
+        .code_fault_code(code_xfault_code), .code_pcd(code_xpcd), .code_pwt(code_xpwt),
+        .pipe_lin({vq.lin, uq.lin}), .pipe_user(cpl == 3), .pipe_write({uvx.mwr, uux.mwr}),
+        .pipe_ok, .pipe_pcd, .pipe_pwt, .pipe_phys, .mem_pcd, .mem_pwt,
         .mem_valid, .mem_write, .mem_word, .mem_dword, .mem_qword, .mem_lock, .mem_walk, .mem_split,
         .mem_split_index, .mem_split_bytes, .mem_addr, .mem_out, .mem_ready, .mem_in
     );
@@ -176,43 +371,12 @@ module p5_core (
     // Effective address. Intel 241430-004 tables 25-2 and 25-3.
     logic [31:0] ea_off, esp_hack;
     logic [2:0] ea_seg;
-    logic ea_stack;
+    logic [7:0][31:0] ea_regs;
     always_comb begin
-        logic [31:0] b, x;
-        b = 0;
-        x = 0;
-        ea_stack = 0;
-        if (d_asz) begin
-            if (rm == 4) begin
-                if (!(mod == 0 && d_sib[2:0] == 5)) begin
-                    b = R[d_sib[2:0]] + (d_sib[2:0] == 4 ? esp_hack : 32'd0);
-                    ea_stack = d_sib[2:0] == 4 || d_sib[2:0] == 5;
-                end
-                if (d_sib[5:3] != 4) x = R[d_sib[5:3]] << d_sib[7:6];
-            end else if (!(mod == 0 && rm == 5)) begin
-                b = R[rm] + (rm == 4 ? esp_hack : 32'd0);
-                ea_stack = rm == 5;
-            end
-            ea_off = b + x + (mod == 1 ? sx8(d_disp[7:0]) : (mod == 2 || (mod == 0 && (rm == 5 ||
-                     (rm == 4 && d_sib[2:0] == 5)))) ? d_disp : 32'd0);
-        end else begin
-            logic [15:0] o;
-            case (rm)
-                0: o = R[3][15:0] + R[6][15:0];
-                1: o = R[3][15:0] + R[7][15:0];
-                2: begin o = R[5][15:0] + R[6][15:0]; ea_stack = 1; end
-                3: begin o = R[5][15:0] + R[7][15:0]; ea_stack = 1; end
-                4: o = R[6][15:0];
-                5: o = R[7][15:0];
-                6: begin o = mod == 0 ? 16'd0 : R[5][15:0]; ea_stack = mod != 0; end
-                default: o = R[3][15:0];
-            endcase
-            if (mod == 1) o = o + {{8{d_disp[7]}}, d_disp[7:0]};
-            else if (mod == 2 || (mod == 0 && rm == 6)) o = o + d_disp[15:0];
-            ea_off = {16'b0, o};
-        end
-        ea_seg = d_segv ? d_seg : ea_stack ? 3'(SS) : 3'(DS);
+        ea_regs = R;
+        ea_regs[4] = R[4] + esp_hack;
     end
+    p5_agu agu (.d(ux), .r(ea_regs), .off(ea_off), .seg(ea_seg));
 
     // Segment access check. Intel 241430-004 ch. 11. QEMU does not check
     // segment limits, so a violation here is reported as a stop.
@@ -258,10 +422,11 @@ module p5_core (
     logic [31:0] io_data;
     logic ins_ok;                      // INS destination already probed
     logic io_ok;                       // I/O permission already checked for this access
-    logic [63:0] tsc;                  // time-stamp counter: retired instructions
+    logic [63:0] tsc;                  // time-stamp counter
     always_ff @(posedge clk)
         if (!rst_n) tsc <= 0;
-        else if (retire) tsc <= tsc + 64'd1;
+        else if (!TSC_RETIRE) tsc <= tsc + 64'd1;
+        else tsc <= tsc + {62'b0, {1'b0, retire} + {1'b0, retire2}};
     always_ff @(posedge clk)
         if (code_xfault) fetch_fault_code <= code_xfault_code;
     assign io_valid = io_req;
@@ -309,7 +474,7 @@ module p5_core (
         C_PUSHSEG, C_POPSEG, C_PUSHA, C_POPA, C_PUSHF, C_POPF, C_ENTER, C_LEAVE, C_JCC,
         C_JMP, C_CALL, C_RET, C_JMPFAR, C_CALLFAR, C_RETF, C_IRET, C_INT, C_LOOP, C_STR,
         C_FLAG, C_CONV, C_XLAT, C_NOP, C_HLT, C_IO, C_MOVSEG, C_LXS, C_SYS, C_BCD, C_INTR,
-        C_FPU, C_WAIT, C_UD, C_BOUND, C_CX8
+        C_FPU, C_WAIT, C_UD, C_BOUND, C_CX8, C_CACHE
     } cls_t;
     cls_t cls;
     // C_RM sub-kinds
@@ -474,7 +639,7 @@ module p5_core (
             case (o)
                 8'h00: begin cls = C_SYS; supported = rf <= 3; end
                 8'h01: begin cls = C_SYS; supported = rf != 5 && (memop || rf == 4 || rf == 6); end
-                8'h08, 8'h09: cls = C_NOP;                                      // INVD, WBINVD: no data cache
+                8'h08, 8'h09: cls = C_CACHE;                                    // INVD, WBINVD
                 8'h0b: cls = C_UD;                                              // UD2
                 8'h30, 8'h31, 8'h32: cls = C_SYS;                               // WRMSR, RDTSC, RDMSR
                 8'hb0, 8'hb1: begin cls = C_RM; rk = R_CMPXCHG; sz = o[0] ? osz : 2'd0; aluop = 7; rm_read = 1; rm_write = 1; end
@@ -678,17 +843,24 @@ module p5_core (
     assign ldtr_limit = ldtr_limit_r;
     assign pc = xf ? sbase[CS] + eip : d_pc;
     assign op = xf ? (xf_started ? d_first : 8'h00) : d_first;
-    assign next_pc = sbase[CS] + n_eip;
+    assign next_pc = sbase[CS] + (fast_u ? ueip : n_eip);
     // INTR is sampled at HLT, at instruction boundaries and between REP
     // iterations. STI, MOV SS and POP SS inhibit it for one instruction
     // (Intel 241430-004 ch. 14 and 25).
     logic inhibit;
     assign intr_ack = rst_n && (halted || (state == IDLE && !inhibit)) && eflags[9] && intr;
-    assign retire = rst_n && ((state == FIN && !hw_int) || (state == EXEC && io_req && io_ready && io_last));
+    assign inta_req = state == INTA;
+    logic retire_u;                     // microcoded retirement
+    assign retire_u = rst_n && ((state == FIN && !hw_int) || (state == EXEC && io_req && io_ready && io_last));
+    assign retire = retire_u || fast_u;
+    assign retire2 = fast_v;
     assign unsupported = state == STOP;
-    assign accept = retire;
-    assign redirect = (retire && (next_pc != d_pc + {28'b0, d_len} || smc || ex_flag)) || (state == FIN && hw_int);
-    assign redirect_target = next_pc;
+    logic far;                          // CS may have changed: decode again
+    assign far = cls == C_JMPFAR || cls == C_CALLFAR || cls == C_RETF || cls == C_IRET || cls == C_INT ||
+                 (cls == C_RM && rk == R_FARM);
+    assign ucode_redirect = (retire_u && (next_pc != ux.pnext || smc || ex_flag || far)) || (state == FIN && hw_int);
+    assign redirect = ucode_redirect || fast_redirect;
+    assign redirect_target = fast_redirect ? fast_target : next_pc;
 
     // ------------------------------------------------------------------
     // Main sequencer
@@ -773,12 +945,223 @@ module p5_core (
         dk <= 0;
         state <= DESC;
     endtask
-    // Store a pending write if it overlaps the next 16 instruction bytes.
-    function automatic logic hits_next(input logic [31:0] a);
-        logic [31:0] n;
-        n = d_pc + {28'b0, d_len};
-        hits_next = a - n < 32'd16 || n - a < 32'd8;     // stores are up to 8 bytes
+    // ------------------------------------------------------------------
+    // U and V pipes. D2 forms addresses; EX reads the data cache, runs the
+    // ALUs and commits. Load-op instructions take 2 and load-op-store
+    // instructions 3 EX clocks (Intel 241430-004 appendix F). An instruction
+    // that needs more than cache hits (a miss, a TLB walk, a line crossing, a
+    // fault) is left to the sequencer, which starts it from the beginning:
+    // nothing has been committed.
+    logic [31:0] esp_d2, udelta;
+    logic [7:0][31:0] regs_d2;
+    logic [31:0] uoff2, voff2;
+    logic [2:0] useg2, vseg2;
+    function automatic logic [31:0] esp_delta(input uop_t u);
+        esp_delta = u.push ? -{29'b0, u.size, 1'b0} : u.pop ? {29'b0, u.size, 1'b0} : 32'd0;
     endfunction
+    function automatic logic [31:0] add_esp(input logic [31:0] e, input logic [31:0] delta);
+        logic [31:0] v;
+        v = e + delta;
+        add_esp = ss32 ? v : {e[31:16], v[15:0]};
+    endfunction
+    always_comb begin
+        // The stack engine forwards the ESP of pushes and pops leaving EX;
+        // any other write of an address register costs a clock (AGI).
+        esp_d2 = R[4];
+        if (fast_u) esp_d2 = add_esp(esp_d2, esp_delta(uux));
+        if (fast_v) esp_d2 = add_esp(esp_d2, esp_delta(uvx));
+        regs_d2 = R;
+        regs_d2[4] = esp_d2;
+        udelta = esp_delta(uu2);
+    end
+    p5_agu agu_u (.d(u2), .r(regs_d2), .off(uoff2), .seg(useg2));
+    p5_agu agu_v (.d(v2), .r(regs_d2), .off(voff2), .seg(vseg2));
+    function automatic addr_t address(input packet_t d, input uop_t u, input logic [31:0] ea,
+                                      input logic [2:0] eseg, input logic [31:0] esp);
+        logic [31:0] o, ip_last;
+        logic [2:0] g;
+        logic [3:0] n;
+        n = u.size == 0 ? 4'd1 : u.size == 1 ? 4'd2 : 4'd4;
+        o = ea;
+        g = eseg;
+        if (u.push || u.pop) begin
+            o = u.push ? esp - {28'b0, n} : esp;
+            if (!ss32) o[31:16] = 0;
+            g = 3'(SS);
+        end else if (!d.has_modrm) begin           // MOV AL/AX/EAX with an absolute offset
+            o = d.asz ? d.imm : {16'b0, d.imm[15:0]};
+            g = d.segv ? d.seg : 3'(DS);
+        end
+        address.off = o;
+        address.lin = sbase[g] + o;
+        ip_last = d.pc - sbase[CS] + {28'b0, d.len} - 32'd1;
+        address.ok = !(pe && ip_last > slimit[CS]);
+        if (u.mrd || u.mwr)
+            address.ok = address.ok && seg_ok(g, o, {3'b0, n}, u.mwr) &&
+                         {1'b0, address.lin[4:0]} + {2'b0, n} <= 6'd32;
+    endfunction
+    assign ua2 = address(u2, uu2, uoff2, useg2, esp_d2);
+    assign va2 = address(v2, uv2, voff2, vseg2, add_esp(esp_d2, udelta));
+    logic agi, d2_slot;
+    logic [7:0] ex_wr, d2_ard;
+    always_comb begin
+        ex_wr = (fast_u ? uux.wr : 8'h0) | (fast_v ? uvx.wr : 8'h0);
+        d2_ard = uu2.ard | (v2.valid ? uv2.ard : 8'h0);
+        if (uu2.push || uu2.pop || (v2.valid && (uv2.push || uv2.pop))) d2_ard[4] = 1;
+        agi = (ex_wr & d2_ard) != 0;
+        d2_slot = (state == IDLE && !ux.valid && !intr_ack && !fast_redirect) ||
+                  (fast_u && (!vx.valid || fast_v)) || (state == FIN && retire_u && !vx.valid);
+        d2_go = u2.valid && d2_slot && !agi && !redirect && !fast_kill;
+    end
+
+    // EX operands
+    logic [1:0][4:0] bank_first, bank_last;
+    logic bank_conflict, no_pipes;
+    logic [1:0] fx, fx_last;
+    logic [31:0] ub, vb, ualu, valu, uld, vld, ufl, vfl, useq, vseq, utgt, vtgt;
+    logic [31:0] next_u, next_v;
+    assign next_u = sbase[CS] + ueip;
+    assign next_v = sbase[CS] + veip;
+    logic ujump, vjump, unused_uw, unused_vw, usmc, vsmc;
+    function automatic logic [31:0] merge_reg(input logic [31:0] old, input logic [1:0] s, input logic high,
+                                              input logic [31:0] v);
+        merge_reg = s == 0 ? (high ? {old[31:16], v[7:0], old[7:0]} : {old[31:8], v[7:0]}) :
+                    s == 1 ? {old[31:16], v[15:0]} : v;
+    endfunction
+    function automatic logic [7:0][31:0] write_reg(input logic [7:0][31:0] r, input uop_t u, input packet_t d,
+                                                   input logic [31:0] v, input logic [31:0] esp);
+        logic [1:0] s;
+        logic [2:0] i;
+        write_reg = r;
+        if (u.push || u.pop) write_reg[4] = add_esp(esp, esp_delta(u));
+        s = u.movx ? (d.osz ? 2'd2 : 2'd1) : u.size;
+        i = s == 0 ? {1'b0, u.dreg[1:0]} : u.dreg;
+        if (u.dwr) write_reg[i] = merge_reg(r[i], s, u.dreg[2], v);
+    endfunction
+    function automatic logic [31:0] operand_b(input packet_t d, input uop_t u, input logic [31:0] ld,
+                                              input logic [31:0] off, input logic [31:0] fl);
+        logic [31:0] v;
+        v = u.mrd ? ld : rget(u.size, d.modrm[2:0]);
+        if (u.setcc) operand_b = {31'b0, cond(d.op[3:0], fl)};
+        else if (u.b == B_REG) operand_b = rget(u.size, u.breg);
+        else if (u.b == B_IMM) operand_b = u.imm;
+        else if (u.b == B_LEA) operand_b = off;
+        else if (u.movx && u.size == 0) operand_b = {{24{u.sx && v[7]}}, v[7:0]};
+        else if (u.movx) operand_b = {{16{u.sx && v[15]}}, v[15:0]};
+        else operand_b = v;
+    endfunction
+    function automatic logic [31:0] seq_of(input logic [31:0] e, input logic [3:0] l);
+        seq_of = code32 ? e + {28'b0, l} : {16'b0, e[15:0] + {12'b0, l}};
+    endfunction
+    function automatic logic [31:0] target_of(input packet_t d, input logic [31:0] sq);
+        logic [31:0] rel, t;
+        rel = !d.two && (d.op == 8'heb || d.op[7:4] == 4'h7) ? sx8(d.imm[7:0]) : d.osz ? d.imm : sx16(d.imm[15:0]);
+        t = sq + rel;
+        target_of = d.osz ? t : {16'b0, t[15:0]};
+    endfunction
+    // A store at a..a+7 that touches instruction bytes already fetched. The
+    // instructions behind it are fetched again (the P5 compares linear
+    // addresses of prefetched code with stores the same way).
+    function automatic logic near_bytes(input logic [31:0] a, input logic [31:0] base, input logic [31:0] n);
+        near_bytes = a - base < n || base - a < 32'd8;
+    endfunction
+    function automatic logic hits_pipe(input logic [31:0] a, input logic with_v);
+        hits_pipe = (with_v && vx.valid && near_bytes(a, vx.pc, {28'b0, vx.len})) ||
+                    (u2.valid && near_bytes(a, u2.pc, {28'b0, u2.len})) ||
+                    (v2.valid && near_bytes(a, v2.pc, {28'b0, v2.len})) ||
+                    (px.n != 0 && near_bytes(a, px.pc, {28'b0, px.n})) ||
+                    near_bytes(a, qpc, fetch_pc - qpc);
+    endfunction
+    p5_x86_alu alu_u (.op(uux.alu), .size(uux.movx ? osz : uux.size),
+        .a(uux.a_rm && uux.mrd ? uld : rget(uux.size, uux.dreg)), .b(ub), .count(uux.cnt),
+        .flags_in(eflags), .result(ualu), .flags_out(ufl), .writes(unused_uw));
+    p5_x86_alu alu_v (.op(uvx.alu), .size(uvx.size),
+        .a(uvx.a_rm && uvx.mrd ? vld : rget(uvx.size, uvx.dreg)), .b(vb), .count(uvx.cnt),
+        .flags_in(fl_u), .result(valu), .flags_out(vfl), .writes(unused_vw));
+    always_comb begin
+        uld = p_rdata[0] & szmask(uux.size);
+        vld = p_rdata[1] & szmask(uvx.size);
+        ub = operand_b(ux, uux, uld, uq.off, eflags);
+        vb = operand_b(vx, uvx, vld, vq.off, eflags);
+        useq = seq_of(eip, ux.len);
+        utgt = target_of(ux, useq);
+    end
+    assign fl_u = uux.fl ? ufl : eflags;
+    assign fl_v = uvx.fl ? vfl : fl_u;
+    always_comb begin
+        ujump = uux.br == BR_JMP || uux.br == BR_CALL || (uux.br == BR_JCC && cond(ux.op[3:0], eflags));
+        ueip = ujump ? utgt : useq;
+        vseq = seq_of(ueip, vx.len);
+        vtgt = target_of(vx, vseq);
+        vjump = uvx.br == BR_JMP || uvx.br == BR_CALL || (uvx.br == BR_JCC && cond(vx.op[3:0], fl_u));
+        veip = vjump ? vtgt : vseq;
+    end
+    always_comb begin
+        R_u = write_reg(R, uux, ux, ualu, R[4]);
+        R_v = write_reg(R_u, uvx, vx, valu, R_u[4]);
+
+        // Data cache: eight 4-byte banks; V waits for U on a shared bank.
+        for (int i = 0; i < 2; i++) begin
+            logic [31:0] l;
+            logic [1:0] z;
+            l = i == 0 ? uq.lin : vq.lin;
+            z = i == 0 ? uux.size : uvx.size;
+            bank_first[i] = {2'b0, l[4:2]};
+            bank_last[i] = 5'((l[4:0] + (z == 0 ? 5'd0 : z == 1 ? 5'd1 : 5'd3)) >> 2);
+        end
+        bank_conflict = (uux.mrd || uux.mwr) && (uvx.mrd || uvx.mwr) &&
+                        (bank_first[0] <= bank_last[1] && bank_first[1] <= bank_last[0]);
+        p_addr = pipe_phys;
+        p_wt = pipe_pwt;
+        p_size[0] = uux.size;
+        p_size[1] = uvx.size;
+        p_wdata[0] = uux.br == BR_CALL ? useq : ualu;
+        p_wdata[1] = uvx.br == BR_CALL ? vseq : valu;
+
+    end
+    always_comb begin
+        no_pipes = state != IDLE || vm || eflags[8] || intr_ack || fast_redirect;
+        usmc = uux.mwr && hits_pipe(uq.lin, 1'b1);
+        vsmc = uvx.mwr && hits_pipe(vq.lin, 1'b0);
+        u_can = ux.valid && uux.fast && uq.ok && !no_pipes && !(ujump && utgt > slimit[CS]) &&
+                (!(uux.mrd || uux.mwr) || (pipe_ok[0] && p_hit[0] && (!uux.mwr || p_wr_ok[0])));
+        v_can = u_can && vx.valid && uvx.fast && vq.ok && !dbg_single && !usmc && !bank_conflict &&
+                next_u == ux.pnext && !(vjump && vtgt > slimit[CS]) &&
+                (!(uvx.mrd || uvx.mwr) || (pipe_ok[1] && p_hit[1] && (!uvx.mwr || p_wr_ok[1])));
+        fx_last = v_can && uvx.clocks > uux.clocks ? uvx.clocks : uux.clocks;
+        fast_u = u_can && fx >= fx_last;
+        fast_v = fast_u && v_can;
+        p_use = {fast_v && (uvx.mrd || uvx.mwr), fast_u && (uux.mrd || uux.mwr)};
+        p_we = {fast_v && uvx.mwr, fast_u && uux.mwr};
+        fast_kill = fast_u && (fast_v ? next_v != vx.pnext || usmc || vsmc : usmc || next_u != ux.pnext);
+    end
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            fx <= 0;
+            fast_redirect <= 0;
+            fast_target <= 0;
+        end else begin
+            fx <= u_can && !fast_u ? fx + 2'd1 : 2'd0;
+            // A mispredicted branch is detected in EX and steers PF from WB.
+            fast_redirect <= fast_kill;
+            fast_target <= fast_v ? next_v : next_u;
+        end
+    end
+
+    // Branch history: near control transfers update the BTB as they retire.
+    logic ucode_near;
+    assign ucode_near = cls == C_JCC || cls == C_JMP || cls == C_CALL || cls == C_RET || cls == C_LOOP ||
+                        (cls == C_RM && (rk == R_JMPM || rk == R_CALLM));
+    always_comb begin
+        btb_upd_pc = fast_v ? vx.pc : ux.pc;
+        btb_upd_target = fast_v ? next_v : next_pc;
+        btb_upd = fast_u ? (fast_v ? uvx.br != BR_NONE : uux.br != BR_NONE) :
+                  retire_u && !in_int && !ex_flag && ucode_near;
+        btb_upd_taken = btb_upd_target != btb_upd_pc + {28'b0, fast_v ? vx.len : ux.len};
+    end
+
+    // LOCK# spans the read and write of a locked instruction.
+    assign lock_hold = state == EXEC && !in_int && (d_lock || (cls == C_RM && rk == R_XCHG && memop));
 
     // ------------------------------------------------------------------
     // Exceptions. Intel 241430-004 ch. 14: a fault restores the state at
@@ -815,6 +1198,8 @@ module p5_core (
         logic [31:0] ne;
         nv = v;
         ne = err;
+        cache_flush_req <= 0;
+        sp_req <= 0;
         // In IDLE nothing has changed yet and the snapshot is being taken.
         if (state != IDLE) begin
             cpl_r <= snap_cpl;
@@ -906,6 +1291,8 @@ module p5_core (
             xf <= 0; xf_started <= 0;
             m_sup <= 0; m_probe <= 0; m_last <= 0;
             tlb_flush <= 0; tlb_flush_page <= 0; tlb_flush_addr <= 0;
+            cache_flush_req <= 0; cache_flush_wb <= 0; sp_req <= 0; sp_be_n <= 8'hff;
+            tr12 <= 0;
             fgo <= 0; ffin <= 0; fenv_wr <= 0; fst_wr <= 0;
             io_ok <= 0; ins_ok <= 0;
             inhibit <= 0;
@@ -943,8 +1330,14 @@ module p5_core (
                     vec <= intr_vector;
                     in_int <= 1;
                     hw_int <= 1;
-                    state <= EXEC;
-                end else if (d_too_long) begin
+                    state <= intr_vector_valid ? EXEC : INTA;
+                end else if (fast_u) begin
+                    R <= fast_v ? R_v : R_u;
+                    eflags <= fast_v ? fl_v : fl_u;
+                    eip <= fast_v ? veip : ueip;
+                    inhibit <= 0;
+                end else if (u_can) ;                            // multi-clock pipe instruction
+                else if (d_valid && d_too_long) begin
                     xf <= 1;
                     xf_started <= 1;
                     raise(8'd13, 32'd0);                       // more than 15 bytes
@@ -960,15 +1353,15 @@ module p5_core (
                     else if (pe && !vm && {1'b0, eip} + {29'b0, d_len} - 33'd1 > {1'b0, slimit[CS]}) raise(8'd13, 32'd0);
                     else if (unmodeled) halt_stop();
                     else state <= EXEC;
-                end else if (fetch_fault) begin
+                end else if (fetch_fault && !u2.valid && d1_stuck && !fast_redirect) begin
                     // #PF on an instruction fetch, CR2 = the byte the decoder needs.
                     // Like an external interrupt, the entry does not retire: its
                     // transfers belong to the handler's first instruction, as in
                     // the reference (tb/oracle.py defers fetch faults).
                     // A byte past the CS limit is #GP before any translation.
-                    if (pe && !vm && byte_addr - sbase[CS] > slimit[CS]) raise(8'd13, 32'd0);
+                    if (pe && !vm && fetch_pc - sbase[CS] > slimit[CS]) raise(8'd13, 32'd0);
                     else begin
-                        cr2 <= byte_addr;
+                        cr2 <= fetch_pc;
                         raise(8'd14, {29'b0, fetch_fault_code});
                     end
                     hw_int <= 1;
@@ -981,8 +1374,12 @@ module p5_core (
                     in_int <= 1;
                     hw_int <= 1;
                     k <= 0;
-                    state <= EXEC;
+                    state <= intr_vector_valid ? EXEC : INTA;
                 end
+            end
+            INTA: if (intr_vector_valid) begin
+                vec <= intr_vector;
+                state <= EXEC;
             end
             FIN: begin
                 eip <= n_eip;
@@ -1492,7 +1889,7 @@ module p5_core (
                         m_probe <= 0;
                         m_rd <= mm_rdata[31:0];
                         m_rd_hi <= mm_rdata[63:32];
-                        if (m_write && !m_probe && hits_next(m_addr)) smc <= 1;
+                        if (m_write && !m_probe && hits_pipe(m_addr, 1'b1)) smc <= 1;
                         k <= k + 1'b1;
                     end
                 end else if (io_req) begin
@@ -2508,7 +2905,25 @@ module p5_core (
                             end
                         endcase
                     end
-                    C_NOP, C_HLT: finish(seq_eip);
+                    C_NOP: finish(seq_eip);
+                    // HALT special cycle, then stop (Intel 241428-003 table 6-9).
+                    C_HLT: if (sp_done) begin sp_req <= 0; finish(seq_eip); end
+                           else begin sp_req <= 1; sp_be_n <= 8'hfb; end
+                    C_CACHE: case (k)
+                        // Invalidate both caches, writing back first for WBINVD, then
+                        // the write-back (WBINVD) and flush special cycles.
+                        0: if (cache_flush_done) begin
+                            cache_flush_req <= 0;
+                            k <= d_op[0] ? 7'd1 : 7'd2;
+                        end else begin
+                            cache_flush_req <= 1;
+                            cache_flush_wb <= d_op[0];
+                        end
+                        1: if (sp_done) begin sp_req <= 0; k <= 2; end
+                           else begin sp_req <= 1; sp_be_n <= 8'hf7; end
+                        default: if (sp_done) begin sp_req <= 0; smc <= 1; finish(seq_eip); end
+                                 else begin sp_req <= 1; sp_be_n <= 8'hfd; end
+                    endcase
                     C_IO: begin
                         logic [15:0] p;
                         p = d_op[3] ? R[2][15:0] : {8'b0, d_imm[7:0]};
