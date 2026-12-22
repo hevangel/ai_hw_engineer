@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 
 import ctypes
@@ -227,6 +228,26 @@ class DualEngine:
         return list(values)
 
 
+class _Counter(ctypes.Structure):
+    _fields_ = [("count", ctypes.c_uint64), ("limit", ctypes.c_uint64), ("stop", ctypes.c_void_p)]
+
+
+def _install_counter(cpu, build_dir):
+    """Add the native instruction counter tb/ffwd.c to both engines."""
+    source = Path(__file__).with_name("ffwd.c")
+    library = Path(build_dir).resolve() / "ffwd.so"
+    subprocess.run(["cc", "-O2", "-shared", "-fPIC", "-o", str(library), str(source)], check=True)
+    callback = ctypes.cast(ctypes.CDLL(str(library)).ffwd_code, ctypes.c_void_p)
+    counter = _Counter(0, 0, ctypes.cast(_LIB.uc_emu_stop, ctypes.c_void_p).value)
+    for engine in cpu.engines:
+        handle = ctypes.c_size_t()
+        status = _LIB.uc_hook_add(engine._uch, ctypes.byref(handle), UC_HOOK_CODE, callback,
+                                  ctypes.byref(counter), ctypes.c_uint64(1), ctypes.c_uint64(0))
+        if status:
+            raise UcError(status)
+    return counter
+
+
 CHECKPOINT_FORMAT = 1
 # Unicorn 2.1.4 context blob layout (uc_context header, then CPUX86State),
 # measured by writing known values through reg_write and locating them.
@@ -260,6 +281,7 @@ _CHECKPOINT_REGISTERS = (
     ("cr3", x.UC_X86_REG_CR3), ("cr4", x.UC_X86_REG_CR4),
     ("dr0", x.UC_X86_REG_DR0), ("dr1", x.UC_X86_REG_DR1), ("dr2", x.UC_X86_REG_DR2),
     ("dr3", x.UC_X86_REG_DR3), ("dr6", x.UC_X86_REG_DR6), ("dr7", x.UC_X86_REG_DR7),
+    ("fip", x.UC_X86_REG_FIP), ("fcs", x.UC_X86_REG_FCS), ("fdp", x.UC_X86_REG_FDP), ("fds", x.UC_X86_REG_FDS),
     ("fpcw", x.UC_X86_REG_FPCW), ("fpsw", x.UC_X86_REG_FPSW), ("fptag", x.UC_X86_REG_FPTAG),
 )
 
@@ -275,6 +297,8 @@ def checkpoint_registers(uc):
     return state
 
 
+# EAX, EBX, ECX, EDX of CPUID on the P5 (SX948 D1)
+CPUID_LEAVES = {0: (1, 0x756e6547, 0x6c65746e, 0x49656e69), 1: (0x517, 0, 0, 0x1bf)}
 _PREFIXES = frozenset((0x26, 0x2e, 0x36, 0x3e, 0x64, 0x65, 0x66, 0x67, 0xf0, 0xf2, 0xf3))
 
 
@@ -481,6 +505,30 @@ def _code32_flag_mask(code):
     if name in ("aam", "aad", "daa", "das", "aaa", "aas"):
         return 0xf72a
     return 0xffff
+
+
+def write_start(output_dir, name, state, memory):
+    """Processor and display state for tb_replay.sv to start a resumed archive.
+
+    NAME.start holds hexadecimal words in the order the bench reads them;
+    NAME.ram is the binary memory image.
+    """
+    r = state["registers"]
+    s = r["segments"]
+    words = [state["index"], state["total_accesses"]]
+    words += [r[k] for k in ("eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi", "eip", "eflags",
+                             "cr0", "cr2", "cr3", "cr4", "dr0", "dr1", "dr2", "dr3", "dr6", "dr7")]
+    for k in ("es", "cs", "ss", "ds", "fs", "gs", "ldtr", "tr"):
+        words += [s[k]["selector"], s[k]["base"], s[k]["limit"], s[k]["flags"]]
+    for k in ("gdtr", "idtr"):
+        words += [r[k]["base"], r[k]["limit"]]
+    words += [r[k] for k in ("fpcw", "fpsw", "fptag", "fip", "fcs", "fdp", "fds")]
+    words += [high << 64 | low for low, high in r["st"]]
+    v = state.get("video")
+    if v:
+        words += [v[k] for k in ("seq_index", "crtc_index", "map", "mode", "start", "dac_write", "dac_phase")] + v["dac"]
+    (output_dir / f"{name}.start").write_text("\n".join(f"{w:x}" for w in words) + "\n")
+    (output_dir / f"{name}.ram").write_bytes(memory)
 
 
 class ReferenceTraceArchive:
@@ -983,7 +1031,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
              output_dir=Path("work"), trace_window=None, explore=False,
              record_reference=False, stop_code32=False, timer=False,
              resume=None, save_states=(), save_state_every=None, state_dir=None,
-             progress=None, stats=None, state_at_end=False):
+             progress=None, stats=None, state_at_end=False, fast_forward=False):
     """Run one BIOS fixture, optionally emitting a bounded diagnostic window.
 
     A retirement index is zero-based: index 0 is the first executed opcode.
@@ -999,6 +1047,13 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
     of their first byte, as Unicorn's memory hooks report it. Page-walk
     reads and Accessed/Dirty writes are not transfers: Unicorn makes them
     without hooks.
+
+    fast_forward (exploration only) lets Unicorn run natively between timer
+    ticks, interrupts and exceptions, to reach a far checkpoint. The normal
+    path then executes the interrupted instruction. Differences: every REP
+    iteration counts as an instruction, RDTSC reads the host's counter, x87
+    transcendentals keep the host libm's rounding. A checkpoint reached this way is a valid start for an
+    exact recording, but its index is not that of an exact run.
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -1006,6 +1061,8 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         raise ValueError("instruction_budget must be positive")
     if explore and trace_window is None:
         raise ValueError("exploration requires a bounded trace_window")
+    if fast_forward and (not explore or not timer):
+        raise ValueError("fast_forward requires exploration with the timer")
     if explore and record_reference:
         raise ValueError("exploration windows and full reference recording are separate modes")
     if record_reference and drive is None:
@@ -1052,8 +1109,60 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
     rtc_control = {0x0a: 0, 0x0b: 0}
 
     vga_status = [0]
+    # What a display needs besides memory; the RTL bench starts from it.
+    video = {"seq_index": 0, "crtc_index": 0, "map": 0xf, "mode": 0xe, "start": 0,
+             "dac_write": 0, "dac_phase": 0, "dac": [0] * 768}
+
+    def video_port(port, value, size):
+        for i in range(size):
+            byte = value >> (8 * i) & 0xff
+            at = port + i
+            if at == 0x3c4:
+                video["seq_index"] = byte
+            elif at == 0x3c5 and video["seq_index"] == 2:
+                video["map"] = byte
+            elif at == 0x3c5 and video["seq_index"] == 4:
+                video["mode"] = byte
+            elif at == 0x3c8:
+                video.update(dac_write=byte, dac_phase=0)
+            elif at == 0x3c9:
+                video["dac"][video["dac_write"] * 3 + video["dac_phase"]] = byte & 63
+                video["dac_phase"] += 1
+                if video["dac_phase"] == 3:
+                    video.update(dac_write=video["dac_write"] + 1 & 0xff, dac_phase=0)
+            elif at == 0x3d4:
+                video["crtc_index"] = byte
+            elif at == 0x3d5 and video["crtc_index"] == 0x0c:
+                video["start"] = video["start"] & 0xff | byte << 8
+            elif at == 0x3d5 and video["crtc_index"] == 0x0d:
+                video["start"] = video["start"] & 0xff00 | byte
+
+    ff = {"running": False, "seen": 0, "vector": None, "undo": None}
+
+    def ff_sync():
+        """Take the instructions run since the last call off the PIT period."""
+        timer_state["countdown"] -= counter.count - ff["seen"]
+        ff["seen"] = counter.count
+
+    def ff_port_denied(uc):
+        """Leave a port access that needs the TSS bitmap to the exact path."""
+        if not uc.reg_read(x.UC_X86_REG_CR0) & 1:
+            return False
+        flags = uc.reg_read(x.UC_X86_REG_EFLAGS)
+        if not flags & 0x20000 and uc.reg_read(x.UC_X86_REG_CS) & 3 <= flags >> 12 & 3:
+            return False
+        ff["undo"] = [(reg, uc.reg_read(reg)) for reg in (
+            x.UC_X86_REG_EIP, x.UC_X86_REG_EAX, x.UC_X86_REG_ECX, x.UC_X86_REG_ESI, x.UC_X86_REG_EDI)]
+        uc.emu_stop()
+        return True
 
     def port_in(uc, port, size, user):
+        if ff["running"] and ff_port_denied(uc):
+            return 0
+        if ff["running"]:
+            events.clear()
+            if 0x20 <= port <= 0x43:
+                ff_sync()
         if drive and (0x1f0 <= port <= 0x1f7 or port == 0x3f6):
             value = drive.read(port)
         elif port == 0xcfc:
@@ -1165,6 +1274,14 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
 
     def port_out(uc, port, size, value, user):
         nonlocal cmos
+        if ff["running"] and ff_port_denied(uc):
+            return
+        if ff["running"]:
+            events.clear()
+            if 0x20 <= port <= 0x43:
+                ff_sync()
+        if 0x3c0 <= port <= 0x3df:
+            video_port(port, value, size)
         if timer and port in (0x20, 0x21, 0x40, 0x43):
             timer_port(port, value)
         if drive and (0x1f0 <= port <= 0x1f7 or port == 0x3f6):
@@ -1182,6 +1299,8 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         if stats is not None:
             stats.port_write(current_instruction_index, port, value, None)
         events.append((2, port, value, size))
+        if ff["running"] and port in (0x20, 0x21, 0x40):
+            counter.limit = counter.count       # the next tick may be earlier
 
     cpu.hook_add(UC_HOOK_INSN, port_in, None, 1, 0, x.UC_X86_INS_IN)
     transactions = [] if not record_reference else None
@@ -1288,6 +1407,10 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
 
     def interrupt(uc, vector, user):
         nonlocal interrupt_target_base, memory_recording, total_accesses
+        if ff["running"]:
+            ff["vector"] = vector
+            uc.emu_stop()
+            return
         if stats is not None:
             cr0 = uc.reg_read(x.UC_X86_REG_CR0)
             vm86 = bool(uc.reg_read(x.UC_X86_REG_EFLAGS) & 0x20000)
@@ -1371,8 +1494,19 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
             entry += 2
 
     cpu.hook_add(UC_HOOK_INTR, interrupt)
-    cpu.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, memory)
-    cpu.hook_read_after(memory_read_after)
+    if fast_forward:
+        counter = _install_counter(cpu, output_dir)
+
+        def cpuid(uc, user):
+            leaf = uc.reg_read(x.UC_X86_REG_EAX)
+            for reg, value in zip((x.UC_X86_REG_EAX, x.UC_X86_REG_EBX, x.UC_X86_REG_ECX, x.UC_X86_REG_EDX),
+                                  CPUID_LEAVES.get(leaf, CPUID_LEAVES[1])):
+                uc.reg_write(reg, value)
+            return 1
+        cpu.hook_add(UC_HOOK_INSN, cpuid, None, 1, 0, x.UC_X86_INS_CPUID)
+    else:
+        cpu.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, memory)
+        cpu.hook_read_after(memory_read_after)
     cpu.hook_add(UC_HOOK_INSN, port_out, None, 1, 0, x.UC_X86_INS_OUT)
     pc = 0xffff0  # Unicorn real mode lacks the hidden high reset CS base.
     read = cpu.fast_read
@@ -1408,7 +1542,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
             "pending_accesses": [list(item) for item in pending_accesses],
             "keyboard": list(pending), "cmos": cmos,
             "rtc_control": {str(k): v for k, v in rtc_control.items()},
-            "vga_status": vga_status[0], "pic": dict(pic), "pit": dict(pit),
+            "vga_status": vga_status[0], "video": dict(video), "pic": dict(pic), "pit": dict(pit),
             "timer_state": dict(timer_state), "timer": timer,
             "irq_rows": [list(item) for item in irq_rows],
             "drive": None if drive is None else {
@@ -1447,6 +1581,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         cmos = state["cmos"]
         rtc_control.update({int(k): v for k, v in state["rtc_control"].items()})
         vga_status[0] = state["vga_status"]
+        video.update(state.get("video", {}))
         pic.update(state["pic"])
         pit.update(state["pit"])
         timer_state.update(state["timer_state"])
@@ -1457,6 +1592,9 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
             drive.busy = state["drive"]["busy"]
         if instruction_budget <= start_index:
             raise ValueError("instruction_budget must exceed the checkpoint index")
+
+        if not explore:
+            write_start(output_dir, name, state, image)
 
     def save_checkpoint(index, directory):
         directory = Path(directory)
@@ -1558,7 +1696,75 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
     if (save_states or save_state_every) and state_dir is None:
         raise ValueError("saving checkpoints requires state_dir")
     next_progress = start_index + progress if progress else None
-    for n in range(start_index, instruction_budget):
+
+    def fast_chunk(n):
+        """Run natively from retirement n; returns the new index.
+
+        Stops at the next tick, save point or budget, before an instruction
+        that raises an interrupt or exception, and after HLT.
+        """
+        nonlocal pc, protected_base, previous_opcode_bytes, halt_waiting
+        room = instruction_budget - 1 - n
+        if save_state_every:
+            room = min(room, save_state_every - n % save_state_every)
+        for point in save_states:
+            if point > n:
+                room = min(room, point - n)
+        # A tick waiting for IF or the 8259A is offered again soon.
+        room = min(room, 256 if timer_state["pending"] else max(1, timer_state["countdown"] - 1))
+        end_exception_delivery(cpu.active)
+        base = (read(x.UC_X86_REG_CS) << 4) if protected_base is None else protected_base
+        begin = pc - base if cpu.code32 else pc - base + (read(x.UC_X86_REG_CS) << 4)
+        first = counter.count
+        ff.update(running=True, seen=first, vector=None, undo=None)
+        counter.limit = first + room
+        try:
+            cpu.emu_start(begin & 0xffffffff, 0)
+        except UcError:
+            # The exact path repeats the instruction and reports the reason.
+            pass
+        finally:
+            ff["running"] = False
+        ff_sync()
+        ran = counter.count - first
+        if ff["undo"]:
+            for reg, value in ff["undo"]:
+                cpu.active.reg_write(reg, value)
+        stopped = counter.count >= counter.limit
+        counter.limit = (1 << 64) - 1
+        real = not read(x.UC_X86_REG_CR0) & 1
+        cache = context_segment_caches(bytes(cpu.active.context_save()))["cs"]
+        next32 = not real and bool(cache["flags"] & 0x400000)
+        protected_base = None if real else cache["base"]
+        at = read(x.UC_X86_REG_EIP) & (0xffffffff if next32 else 0xffff)
+        cpu.refresh_paging()
+        if ff["vector"] is not None:
+            end_exception_delivery(cpu.active)      # it will be raised again
+            # INT n, INT3 and INTO arrive with EIP behind them; execute them on the exact path.
+            code = cpu.peek(cache["base"] + (at - 2 & 0xffffffff), 2)
+            if code == bytes((0xcd, ff["vector"])):
+                at -= 2
+            elif (ff["vector"], code[1]) in ((3, 0xcc), (4, 0xce)):
+                at -= 1
+            ran = max(0, ran - 1)
+        elif ff["undo"]:
+            ran = max(0, ran - 1)
+        elif not stopped and cpu.peek(cache["base"] + at - 1, 1) == b"\xf4":
+            if stop is not None and stop == cache["base"] + at - 1:
+                at -= 1                     # the requested stop is this HLT
+            else:
+                timer_state["countdown"] = 1
+                halt_waiting = True
+        pc = cache["base"] + at & 0xffffffff
+        previous_opcode_bytes = b""
+        cpu.select(next32)
+        return n + ran
+
+    n = start_index - 1
+    while n + 1 < instruction_budget:
+        n += 1
+        if fast_forward and not halt_waiting and not pending_fetch_fault and n + 1 < instruction_budget:
+            n = fast_chunk(n)
         if (n in save_states or (save_state_every and n and n % save_state_every == 0)) and (
                 resume is None or n != start_index):
             save_checkpoint(n, Path(state_dir) / f"state-{n}")
@@ -1726,7 +1932,13 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
                     if protected_base is None and opcode in (0xca, 0xcb, 0xcf):
                         stack = (read(x.UC_X86_REG_SS) << 4) + read(x.UC_X86_REG_SP)
                         return_ip = int.from_bytes(cpu.mem_read(stack, 2), "little")
-                    cpu.emu_start(cs_bias + start_ip, 0, count=1)
+                    if fast_forward:
+                        # A counted run after an uncounted one makes Unicorn
+                        # drop all translated code; use the native counter.
+                        counter.limit = counter.count + 1
+                        cpu.emu_start(cs_bias + start_ip, 0)
+                    else:
+                        cpu.emu_start(cs_bias + start_ip, 0, count=1)
                     # Interrupt entry reads the current SS from Unicorn's
                     # hidden segment cache, so no MOV SS snapshot is kept.
                     if protected_base is None and opcode in (0xca, 0xcb, 0xcf):
@@ -1780,8 +1992,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
             # Unicorn identifies its own CPU. Intel 241430-004 pp. 25-73/74,
             # SX948 D1 signature from Intel 243326-001.
             leaf = pre_eax
-            values = {0: (1, 0x756e6547, 0x6c65746e, 0x49656e69),
-                      1: (0x517, 0, 0, 0x1bf)}[leaf]
+            values = CPUID_LEAVES[leaf]
             for reg, value in zip((x.UC_X86_REG_EAX, x.UC_X86_REG_EBX,
                                    x.UC_X86_REG_ECX, x.UC_X86_REG_EDX), values):
                 cpu.reg_write(reg, value)
@@ -1806,7 +2017,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
                         cpu.reg_write(x.UC_X86_REG_FP0 + phys,
                                       (value & ((1 << 64) - 1), value >> 64))
                         x87_overrides += 1
-        if opcode == 0xf3 and cpu.peek(pc+1, 1)[0] == 0x6d:
+        if opcode == 0xf3 and cpu.peek(pc+1, 1)[0] == 0x6d and not fast_forward:
             # Unicorn probes each destination before REP INSW writes it.
             # Exclude probes even outside the captured window.
             assert total_accesses - instruction_access_total_before == 2 * len(events)
@@ -2191,6 +2402,8 @@ def main(argv=None):
                         help="save a checkpoint at the top of this retirement index (repeatable)")
     parser.add_argument("--save-state-every", type=int,
                         help="save a checkpoint every N retirements")
+    parser.add_argument("--fast-forward", action="store_true",
+                        help="with --explore --timer: run natively between interrupts to reach far checkpoints")
     parser.add_argument("--state-at-end", action="store_true",
                         help="save a checkpoint after the last retirement of the budget")
     parser.add_argument("--progress", type=int,
@@ -2263,7 +2476,7 @@ def main(argv=None):
             stop_code32=args.stop_code32, timer=args.timer,
             resume=args.resume_state, save_states=args.save_state_at,
             save_state_every=args.save_state_every, state_dir=args.state_dir,
-            state_at_end=args.state_at_end, progress=args.progress,
+            state_at_end=args.state_at_end, fast_forward=args.fast_forward, progress=args.progress,
             stats=GuestStats(_mz_entry_signatures(args.stats_exe)) if args.stats else None)
         if args.explore or args.record_reference:
             print(json.dumps(summary, sort_keys=True))

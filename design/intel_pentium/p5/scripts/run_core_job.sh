@@ -13,6 +13,7 @@ run() {
         core32) python3 tb/test_core32.py "${P5_CORE_COUNT:-1500}" "$seed" "$dir" || return ;;
         sys) python3 -c "import sys; sys.path.insert(0, 'tb'); import test_core_sys as t; t.main(300, $seed, '$dir')" || return ;;
         x87) python3 tb/test_core_x87.py 1500 "$seed" "$dir" || return ;;
+        resume) python3 tb/test_checkpoint.py "$seed" "$dir" || return ;;
         pipe) python3 tb/test_core_pipe.py 6 "$seed" "$dir" || return ;;
         arch) python3 tb/test_core_arch.py "$dir" && work/arch_obj/Vtb_arch "+dir=$dir" &&
               work/arch_obj/Vtb_arch "+dir=$dir" +boff +waits=4 &&

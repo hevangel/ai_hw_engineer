@@ -81,6 +81,31 @@ Intel processor it runs on; a recorded set is in the repository.
 [p5_snooper.svh](tb/p5_snooper.svh) adds a second bus master with a cache of its
 own to any run (`+snoop`).
 
+### Start far into a program
+
+The exact oracle runs about 14,000 instructions per second. `--fast-forward`
+lets Unicorn run natively between timer ticks, interrupts and exceptions, about
+10 million per second, and saves checkpoints. An exact recording can start from
+one, and `tb_replay` then loads its state into the core
+([p5_start.svh](tb/p5_start.svh)). For Quake (disk from
+[prepare_quake_disk.py](tb/prepare_quake_disk.py)):
+
+```sh
+python3 tb/oracle.py "$P5_BIOS" "$P5_VGA_ROM" work/quake.img --explore \
+  --window-start 0 --window-count 1 --timer --fast-forward --budget 113000000 \
+  --save-state-every 4000000 --state-dir work/states --output-dir work/ffwd
+python3 tb/oracle.py "$P5_BIOS" "$P5_VGA_ROM" work/quake.img --record-reference \
+  --timer --resume-state work/states/state-84000000 --budget 112000000 \
+  --output-dir work/reference/quake-84m
+work/replay_core/Vtb_replay +dir=work/reference/quake-84m +cache +blank \
+  +frames=work/frame +frame_every=500000
+```
+
+The fast-forward counts each REP iteration, so its index is not that of an exact
+run. That does not weaken the check: the core is compared with an exact
+recording from the checkpoint on. [test_checkpoint.py](tb/test_checkpoint.py)
+checks that both paths reach the same state.
+
 The oracle runs 32-bit code segments on a second Unicorn engine, because
 Unicorn's 16-bit mode truncates the resume address to 16 bits. It also
 reads registers through the C API. It reproduced the 8,000,000-row archive

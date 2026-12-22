@@ -52,6 +52,7 @@ echo "lint and builds: PASS"
     echo "trans 4000"
     for s in ${P5_SYS_SEEDS:-11 12 13 14 15 16 17 18 19 20}; do echo "sys $s"; done
     for s in ${P5_X87_SEEDS:-1 2 3 4}; do echo "x87 $s"; done
+    for s in ${P5_RESUME_SEEDS:-1 2 3 4}; do echo "resume $s"; done
     for s in ${P5_PIPE_SEEDS:-1 2 3 4 5 6 7 8}; do echo "pipe $s"; done
     for s in ${P5_CORE_SEEDS:-1 2 3 4 5 6 7 8}; do echo "core32 $s"; done
 } | xargs -P "$JOBS" -L 1 scripts/run_core_job.sh

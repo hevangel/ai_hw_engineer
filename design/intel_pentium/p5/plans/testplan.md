@@ -352,6 +352,7 @@ Run tb/run_protected_pusha.sh for protected 16-bit PUSHA and POPA at the DOS/16M
 - Directed programs from the manuals: architecture, external events and SMM,
   debugging, VM86 and gates, x87 exceptions, cache control, TLBs, local APIC.
 - x87 unit vectors from an Intel processor and from Unicorn.
+- `resume`: the core starts from a checkpoint in the middle of a program.
 - `+snoop`: a second bus master takes the bus with AHOLD, HOLD or BOFF#,
   inquires lines and keeps shared copies. It checks HIT#, HITM#, HLDA, the
   write-back order and that no shared line changes without a bus cycle.

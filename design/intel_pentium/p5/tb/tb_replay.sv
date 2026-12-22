@@ -14,11 +14,17 @@
 //   +progress=N   print a line every N retirements
 //   +frames=PATH  write VGA frames as PATH_NNNN.ppm when the CRTC start
 //                 address changes (page flip) and at the end
+//   +frame_every=N  also write a frame every N retirements
+//   +blank        start from a blank display, so that frames show only what the
+//                 core wrote (archives that start at a checkpoint)
 //   +text         print the 80x25 text screen at the end
 //   +cache        ignore CR0.CD, for programs that never enable the caches
 //   +waits=N      up to N wait states per bus transfer (default 2)
 //   +wt           write-through (WB/WT# low) in one of eight pages
 //   +boff         BOFF# at random; +single issues no pairs
+//
+// An archive recorded from a checkpoint (--resume-state) also has disk.start
+// and disk.ram; the core then starts from that state (p5_start.svh).
 //
 // The processor runs behind its bus pins (p5_bus_model). Data transfers are
 // compared where they leave the pipes or the sequencer, before the data
@@ -145,6 +151,8 @@ module tb_replay;
     /* verilator lint_on WIDTHTRUNC */
     /* verilator lint_on WIDTHEXPAND */
 
+    `include "p5_start.svh"
+
     task automatic read_fpu_row(input integer f, output integer row, output logic [31:0] cw, sw, tag,
                                 output logic [79:0] regs [8]);
         if ($fscanf(f, "%h %h %h %h", row, cw, sw, tag) != 4) row = -1;
@@ -212,7 +220,7 @@ module tb_replay;
     /* verilator lint_off UNUSEDSIGNAL */
     initial begin
         string dir;
-        integer count, limit, progress, n, idle;
+        integer count, limit, progress, n, idle, first, stopat, frame_every, sfd;
         longint cycles, pairs, jumps, misses;
         logic [31:0] stop;
         logic [7:0] stop_op;
@@ -226,6 +234,7 @@ module tb_replay;
         row_t r, r2;
         if (!$value$plusargs("dir=%s", dir)) dir = "work";
         if (!$value$plusargs("limit=%d", limit)) limit = -1;
+        if (!$value$plusargs("frame_every=%d", frame_every)) frame_every = 0;
         if (!$value$plusargs("progress=%d", progress)) progress = 0;
         if ($value$plusargs("frames=%s", frame_path)) frames_on = 1;
         if (!$value$plusargs("frame_limit=%d", frame_limit)) frame_limit = 400;
@@ -259,15 +268,22 @@ module tb_replay;
         after_halt = 0;
         tick();
         rst_n = 1;
+        first = 0;
+        sfd = $fopen({dir, "/disk.start"}, "r");
+        if (sfd != 0) load_start(sfd, {dir, "/disk.ram"}, first, transactions);
+        if ($test$plusargs("blank")) for (int p = 0; p < 4; p++) for (int i = 0; i < 65536; i++) planes[p][i] = 0;
+        while (irq_row >= 0 && irq_row < first)
+            if ($fscanf(ifd, "%h %h", irq_row, irq_vector) != 2) irq_row = -1;
+        stopat = first + count;
         cycles = 0; pairs = 0; jumps = 0; misses = 0;
         idle = 0;
         split_value = 0;
         #1;
-        for (n = 0; n < count; n++) begin
+        for (n = first; n < stopat; n++) begin
             integer done_u;
             read_row(n, r);
             // An interrupt or the end of the log needs a boundary after row n.
-            dbg_single = single || irq_row == n + 1 || n + 1 == count;
+            dbg_single = single || irq_row == n + 1 || n + 1 == stopat;
             if (n == irq_row) begin
                 intr_vector = irq_vector[7:0];
                 intr = 1;
@@ -378,7 +394,7 @@ module tb_replay;
                     tick();
                 end
                 if (ifd != 0) after_halt = 1;
-                else if (n + 1 < count) begin
+                else if (n + 1 < stopat) begin
                     intr_vector = 8'h08;
                     intr = 1;
                     #1;
@@ -402,6 +418,7 @@ module tb_replay;
                 fpu_checks++;
                 read_fpu_row(ffd, fpu_row, e_fcw, e_fsw, e_ftag, e_st);
             end
+            if (frame_every > 0 && n / frame_every != (n + 1) / frame_every) dump_frame();
             if (progress > 0 && n / progress != (n + 1) / progress)
                 $display("progress %0d retirements, %0d transfers, PC %h", n + 1, transactions, r.pc);
         end
