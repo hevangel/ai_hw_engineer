@@ -43,12 +43,15 @@ the player stands still.
 
 [p5_core](src/p5_core.sv) is a general IA-32 core that runs real mode and
 protected mode at rings 0 to 3 with 16 and 32-bit segments, paging,
-exceptions, hardware task switches and [x87](src/p5_fpu.sv). It uses a [byte-serial decoder](src/p5_x86_decode.sv) for
-prefixes, ModR/M, SIB, displacements and immediates, and a shared
-[8/16/32-bit ALU](src/p5_x86_alu.sv). It keeps the `p5_scalar` ports and
-reuses the fetch unit. The [specification](spec/spec.md#general-core-p5_core)
-lists the supported instructions and the assumptions that follow the
-reference model. `p5_scalar` and its directed benches remain for the
+exceptions, VM86, SMM, hardware task switches and [x87](src/p5_fpu.sv). It
+issues up to two instructions per clock into the U and V pipes, with a
+256-entry [branch target buffer](src/p5_btb.sv). [p5_cpu](src/p5_cpu.sv) adds
+the 8 KiB MESI [data cache](src/p5_dcache.sv), separate from the 8 KiB
+[code cache](src/p5_prefetch.sv), and the [64-bit bus](src/p5_biu.sv). The
+[local APIC](src/p5_apic.sv) of the 90 MHz and later parts is included with
+`APIC = 1`. The [specification](spec/spec.md#general-core-p5_core) lists the
+features, the differences from the chip's timing, what is absent and the
+assumptions. `p5_scalar` and its directed benches remain for the
 earlier checkpoints.
 
 [tb_replay](tb/tb_replay.sv) compares the core with any reference archive,
@@ -70,9 +73,13 @@ delivery rows in `disk.irq`. The bench delivers INTR at the same rows.
 [test_core32.py](tb/test_core32.py) builds a ROM that enters flat 32-bit
 protected mode and runs seeded random 32-bit and 16-bit-operand forms.
 Unicorn produces the expected archive through the same oracle.
-[test_core_arch.py](tb/test_core_arch.py) is a directed program for behavior
-the emulator gets wrong or does not model. Its expected values come from
-Intel 241430-004.
+[test_core_arch.py](tb/test_core_arch.py) and
+[test_core_system.py](tb/test_core_system.py) are directed programs for behavior
+the emulator gets wrong or does not model. Their expected values come from
+the Intel manuals. [test_fpu_hw.py](tb/test_fpu_hw.py) takes x87 results from the
+Intel processor it runs on; a recorded set is in the repository.
+[p5_snooper.svh](tb/p5_snooper.svh) adds a second bus master with a cache of its
+own to any run (`+snoop`).
 
 The oracle runs 32-bit code segments on a second Unicorn engine, because
 Unicorn's 16-bit mode truncates the resume address to 16 bits. It also

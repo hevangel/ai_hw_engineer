@@ -342,3 +342,17 @@ Run tb/run_protected_or_lmsw.sh for OR flags, upper EAX, CR0 at retirement, stal
 Seed AF with ADD. Verify PUSHF retains AF after a masked-zero shift and saves zero after SHL by one. Compare the full interrupt frame during disk replay.
 
 Run tb/run_protected_pusha.sh for protected 16-bit PUSHA and POPA at the DOS/16M INT 21h handler address. Compare each stored word and its order, the skipped POPA slot, odd SP, both frame edges, stalled transfers and all register halves with Unicorn. Check precise stops for PUSHA below SP=10h and POPA above SP=FFF0h. Rerun the disk replay past 0070:0CA1.
+
+## General core
+
+`scripts/run_core.sh` runs all of these in parallel:
+
+- Replays against Unicorn: random 32-bit code, ring 0/3 system code, x87
+  and paired code with hot caches.
+- Directed programs from the manuals: architecture, external events and SMM,
+  debugging, VM86 and gates, x87 exceptions, cache control, TLBs, local APIC.
+- x87 unit vectors from an Intel processor and from Unicorn.
+- `+snoop`: a second bus master takes the bus with AHOLD, HOLD or BOFF#,
+  inquires lines and keeps shared copies. It checks HIT#, HITM#, HLDA, the
+  write-back order and that no shared line changes without a bus cycle.
+  The programs that count bus cycles or clocks run without it.

@@ -15,6 +15,10 @@ defects in these groups:
 | Task switch | 16-bit TSS selectors read at the wrong step; the old state saved in the new TSS's format; wrong vector for an absent SS; a fault in a late step restored the outgoing task |
 | Data | BT/BTS/BTR/BTC memory bit offsets treated as unsigned; DAS and AAA/AAS borrow and carry; POP SS used the new stack size; INS read its port before a destination fault was known |
 | Control | near branch past the CS limit faulted at the target, not at the branch; reserved CR0/CR4 combinations accepted; CPUID above leaf 1 returned zeros |
+| Bus | the write-back of a snooped line shared the data cache's request path, so AHOLD with a waiting miss or replacement would deadlock; HOLD waited until no request was pending; an inquiry in the last clock of a line fill was lost |
+
+The bus defects were found later the same day, while reading `p5_dcache` and
+`p5_biu` against 241428-003 sec. 6.3.3.4 and 6.4. No bench drove EADS#, AHOLD or HOLD.
 
 ## Root cause and why verification missed it
 
@@ -34,6 +38,10 @@ defects in these groups:
 - `src/p5_core.sv` and `src/p5_fetch.sv` corrected; citations are in the RTL.
 - New directed program `tb/test_core_arch.py` with `tb/tb_arch.sv`: 73 checks
   whose expected values come from Intel 241430-004, not from an emulator.
+- `tb/p5_snooper.svh` plays a second bus master in the randomized fixtures and
+  the directed programs. Undoing the write-back or the fill fix makes it
+  fail. It does not detect the old HOLD priority: no fixture keeps requests
+  waiting long enough.
 - `tb/test_core32.py` now generates BT-family memory forms with signed
   offsets and the decimal-adjust instructions.
 - Run on the RTL from before the audit, the directed program hangs and

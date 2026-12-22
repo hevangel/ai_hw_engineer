@@ -47,7 +47,7 @@ echo "lint and builds: PASS"
 
 # One job per line: kind and seed. Every job has its own directory.
 {
-    for k in arch events debug vm fpu cache apic x87hw; do echo "$k 0"; done
+    for k in arch events debug vm fpu cache tlb apic x87hw; do echo "$k 0"; done
     echo "x87ref ${P5_FPU_VECTORS:-20000}"
     echo "trans 4000"
     for s in ${P5_SYS_SEEDS:-11 12 13 14 15 16 17 18 19 20}; do echo "sys $s"; done

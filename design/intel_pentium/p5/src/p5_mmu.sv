@@ -18,13 +18,15 @@
 //    the second (CR2 = the second page's first byte), before any transfer,
 //    then moves one byte per bus cycle (mem_split). Without paging it is a
 //    single transfer, as before.
+// The TLBs are those of 241428-003 sec. 3.7.2: code 32 entries, data 64
+// entries for 4 KiB pages and 8 for 4 MiB pages, each with four ways.
 // Transfer size flags are cumulative: mem_word for 2 or more bytes,
 // mem_dword for 4 or more, mem_qword for 8 (x87 operands).
 // Page-walk cycles drive mem_walk; the replay bench serves them from its
 // memory image and does not compare them (tb/README_paging_reference.md).
 // Page offsets of CR3, the flush address and the entries are not used.
 /* verilator lint_off UNUSEDSIGNAL */
-module p5_mmu #(parameter int TLB = 32) (
+module p5_mmu import p5_pkg::*; (
     input  logic clk, rst_n,
     input  logic pg, wp, pse,
     input  logic [31:0] cr3,
@@ -51,6 +53,7 @@ module p5_mmu #(parameter int TLB = 32) (
     input  logic [1:0][31:0] pipe_lin,
     input  logic pipe_user,
     input  logic [1:0] pipe_write,
+    input  logic [1:0] pipe_use,           // the access is made in this clock
     output logic [1:0] pipe_ok, pipe_pcd, pipe_pwt,
     output logic [1:0][31:0] pipe_phys,
     output logic miss_data, miss_code,     // a walk starts (performance events)
@@ -65,17 +68,42 @@ module p5_mmu #(parameter int TLB = 32) (
     input  logic [63:0] mem_in
 );
     // ---------------- TLB ----------------
-    // Packed arrays: Verilator commits them as whole vectors.
-    logic [TLB-1:0] tv, tu, tw, td, tl, tcd, twt;
-    logic [TLB-1:0][19:0] tvpn, tppn;
-    logic [$clog2(TLB)-1:0] victim;
+    // Data ports: 0 and 1 first and last byte of the sequencer's request, 2 U,
+    // 3 V. The sequencer and the pipes do not run together, so the hardware
+    // needs two.
+    logic [3:0][19:0] dvpn;
+    logic [3:0] duse, shit, lhit, dhit;
+    tlb_t [3:0] sent, lent, dent;
+    logic chit;
+    tlb_t cent;
+    // The walk's result is written one clock after its last bus cycle.
+    logic fill_v, fill_code, fill_big, stale;
+    logic [19:0] fill_vpn;
+    tlb_t fill_e;
+    // A page has one size at a time: a fill removes its other-sized entry.
+    logic fill_c, fill_s, fill_l;
+    assign fill_c = fill_v && fill_code;
+    assign fill_s = fill_v && !fill_code && !fill_big;
+    assign fill_l = fill_v && !fill_code && fill_big;
+    p5_tlb #(.SETS(8)) tlb_code (.clk, .rst_n, .flush_all, .flush_page, .flush_vpn(flush_addr[31:12]),
+        .fill(fill_c), .part4m(fill_big), .fill_vpn, .fill_entry(fill_e),
+        .vpn(code_vpn), .used(code_req), .hit(chit), .entry(cent));
+    p5_tlb #(.SETS(16), .PORTS(4)) tlb_data (.clk, .rst_n, .flush_all, .flush_page(flush_page || fill_l),
+        .flush_vpn(flush_page ? flush_addr[31:12] : fill_vpn), .fill(fill_s), .part4m(1'b0), .fill_vpn, .fill_entry(fill_e),
+        .vpn(dvpn), .used(duse), .hit(shit), .entry(sent));
+    p5_tlb #(.SETS(2), .LARGE(1), .PORTS(4)) tlb_data4m (.clk, .rst_n, .flush_all, .flush_page(flush_page || fill_s),
+        .flush_vpn(flush_page ? flush_addr[31:12] : fill_vpn), .fill(fill_l), .part4m(1'b1), .fill_vpn, .fill_entry(fill_e),
+        .vpn(dvpn), .used(duse), .hit(lhit), .entry(lent));
+    assign dhit = shit | lhit;
+    assign dent = {shit[3] ? sent[3] : lent[3], shit[2] ? sent[2] : lent[2],
+                   shit[1] ? sent[1] : lent[1], shit[0] ? sent[0] : lent[0]};
 
     function automatic logic rights_ok(input logic u, input logic w, input logic user, input logic write);
         rights_ok = !(user && !u) && !(write && !w && (user || wp));
     endfunction
 
     // ---------------- sequencer ----------------
-    typedef enum logic [3:0] {IDLE, PDE, PDE_WR, PTE, PTE_WR, XFER, SPLIT, DONE, FAULT} state_t;
+    typedef enum logic [3:0] {IDLE, PDE, PDE_WR, PTE, PTE_WR, FILL, XFER, SPLIT, DONE, FAULT} state_t;
     state_t state;
     logic walk_code;                 // the walk serves the fetch unit
     logic [19:0] wvpn;
@@ -93,49 +121,33 @@ module p5_mmu #(parameter int TLB = 32) (
     assign lin_last = req_probe ? req_last : req_lin + {28'b0, bytes} - 32'd1;
     assign crossing = req_lin[31:12] != lin_last[31:12];
 
-    // Combinational TLB lookups for the data request (both pages) and code.
-    logic hit0, hit1, chit;
-    logic [19:0] hppn0, hppn1, cppn;
-    logic hok0, hok1, cok, hd0, hd1, hcd0, hwt0, hcd1, hwt1, hwr0, hwr1;
-    always_comb begin
-        hit0 = 0; hit1 = 0; chit = 0;
-        hppn0 = 0; hppn1 = 0; cppn = 0;
-        hok0 = 0; hok1 = 0; cok = 0; hd0 = 0; hd1 = 0;
-        hwr0 = 0; hwr1 = 0;
-        hcd0 = 0; hwt0 = 0; hcd1 = 0; hwt1 = 0; code_pcd = 0; code_pwt = 0;
-        if (pg) for (int i = 0; i < TLB; i++) begin
-            if (tv[i] && tvpn[i] == req_lin[31:12]) begin
-                hit0 = 1; hppn0 = tppn[i]; hok0 = rights_ok(tu[i], tw[i], req_user, req_write); hd0 = td[i];
-                hwr0 = rights_ok(tu[i], tw[i], req_user, 1'b1);
-                hcd0 = tcd[i]; hwt0 = twt[i];
-            end
-            if (tv[i] && tvpn[i] == lin_last[31:12]) begin
-                hit1 = 1; hppn1 = tppn[i]; hok1 = rights_ok(tu[i], tw[i], req_user, req_write); hd1 = td[i];
-                hwr1 = rights_ok(tu[i], tw[i], req_user, 1'b1);
-                hcd1 = tcd[i]; hwt1 = twt[i];
-            end
-            if (tv[i] && tvpn[i] == code_vpn) begin
-                chit = 1; cppn = tppn[i]; cok = rights_ok(tu[i], 1'b1, code_user, 1'b0);
-                code_pcd = tcd[i]; code_pwt = twt[i];
-            end
-        end
-    end
-    always_comb begin
+    // Lookups for the data request (both pages), the code fetch and the pipes.
+    assign dvpn = {pipe_lin[1][31:12], pipe_lin[0][31:12], lin_last[31:12], req_lin[31:12]};
+    assign duse = {pipe_use, {2{pg && req && state == IDLE}}};
+    logic hit0, hit1, hok0, hok1, cok, hwr0, hwr1;
+    assign hit0 = pg && dhit[0];
+    assign hit1 = pg && dhit[1];
+    assign hok0 = hit0 && rights_ok(dent[0].u, dent[0].w, req_user, req_write);
+    assign hok1 = hit1 && rights_ok(dent[1].u, dent[1].w, req_user, req_write);
+    assign hwr0 = hit0 && rights_ok(dent[0].u, dent[0].w, req_user, 1'b1);
+    assign hwr1 = hit1 && rights_ok(dent[1].u, dent[1].w, req_user, 1'b1);
+    assign cok = chit && rights_ok(cent.u, 1'b1, code_user, 1'b0);
+    assign code_pcd = pg && chit && cent.cd;
+    assign code_pwt = pg && chit && cent.wt;
+    always_comb
         for (int p = 0; p < 2; p++) begin
             pipe_ok[p] = !pg;
             pipe_phys[p] = pipe_lin[p];
             pipe_pcd[p] = 0;
             pipe_pwt[p] = 0;
-            if (pg) for (int i = 0; i < TLB; i++)
-                if (tv[i] && tvpn[i] == pipe_lin[p][31:12]) begin
-                    pipe_ok[p] = rights_ok(tu[i], tw[i], pipe_user, pipe_write[p]) && (!pipe_write[p] || td[i]);
-                    pipe_phys[p][31:12] = tppn[i];
-                    pipe_pcd[p] = tcd[i];
-                    pipe_pwt[p] = twt[i];
-                end
+            if (pg && dhit[2+p]) begin
+                pipe_ok[p] = rights_ok(dent[2+p].u, dent[2+p].w, pipe_user, pipe_write[p]) && (!pipe_write[p] || dent[2+p].d);
+                pipe_phys[p][31:12] = dent[2+p].ppn;
+                pipe_pcd[p] = dent[2+p].cd;
+                pipe_pwt[p] = dent[2+p].wt;
+            end
             if (flush_all || flush_page) pipe_ok[p] = 0;
         end
-    end
     // Like QEMU, the TLB only caches permitted accesses: a miss, a write
     // through an entry with D clear, or a rights failure walks again, and
     // the walk decides whether to fault.
@@ -146,11 +158,11 @@ module p5_mmu #(parameter int TLB = 32) (
     logic lw0, lw1;
     assign lw0 = req_write || (req_lock && hit0 && hwr0);
     assign lw1 = req_write || (req_lock && hit1 && hwr1);
-    assign need0 = !hit0 || !hok0 || (lw0 && !hd0);
-    assign need1 = !hit1 || !hok1 || (lw1 && !hd1);
+    assign need0 = !hit0 || !hok0 || (lw0 && !dent[0].d);
+    assign need1 = !hit1 || !hok1 || (lw1 && !dent[1].d);
 
-    assign code_ok = rst_n && code_req && (!pg || (chit && cok));
-    assign code_ppn = pg ? cppn : code_vpn;
+    assign code_ok = rst_n && code_req && (!pg || cok);
+    assign code_ppn = pg ? cent.ppn : code_vpn;
     assign code_fault = state == FAULT && walk_code;
     assign code_fault_code = fault_code;
 
@@ -197,22 +209,15 @@ module p5_mmu #(parameter int TLB = 32) (
         state <= PDE;
     endtask
 
-    task automatic fill(input logic [19:0] vpn, input logic [19:0] p, input logic u, input logic w,
+    task automatic fill(input logic [19:0] p, input logic u, input logic w,
                         input logic d, input logic big_page, input logic cdb, input logic wtb);
-        logic found;
-        found = 0;
-        for (int i = 0; i < TLB; i++)
-            if (tv[i] && tvpn[i] == vpn) begin
-                found = 1;
-                tppn[i] <= p; tu[i] <= u; tw[i] <= w; td[i] <= d; tl[i] <= big_page;
-                tcd[i] <= cdb; twt[i] <= wtb;
-            end
-        if (!found) begin
-            tv[victim] <= 1; tvpn[victim] <= vpn; tppn[victim] <= p;
-            tu[victim] <= u; tw[victim] <= w; td[victim] <= d; tl[victim] <= big_page;
-            tcd[victim] <= cdb; twt[victim] <= wtb;
-            victim <= victim + 1'b1;
-        end
+        fill_v <= !stale && !flush_all && !flush_page;
+        fill_code <= walk_code;
+        fill_big <= big_page;
+        fill_vpn <= wvpn;
+        fill_e <= '{ppn: p, cd: cdb, wt: wtb, u: u, w: w, d: d};
+        bvalid <= 0;
+        state <= FILL;
     endtask
 
     task automatic walk_fault(input logic present);
@@ -223,17 +228,10 @@ module p5_mmu #(parameter int TLB = 32) (
         state <= FAULT;
     endtask
 
-    // Continue after a translation of page `phase` is available.
-    task automatic next_step;
-        bvalid <= 0;
-        state <= IDLE;
-    endtask
-
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             state <= IDLE;
-            tv <= '0;
-            victim <= 0;
+            fill_v <= 0; fill_code <= 0; fill_big <= 0; fill_vpn <= 0; fill_e <= '0; stale <= 0;
             bvalid <= 0; bwrite <= 0; bword <= 0; bdword <= 0; bqword <= 0; bwalk <= 0; bsplit <= 0;
             baddr <= 0; bdata <= 0;
             phase <= 0;
@@ -247,11 +245,10 @@ module p5_mmu #(parameter int TLB = 32) (
         end else begin
             miss_data <= 0;
             miss_code <= 0;
-            if (flush_all) tv <= '0;
-            else if (flush_page)
-                for (int i = 0; i < TLB; i++)
-                    if (tv[i] && (tvpn[i] == flush_addr[31:12] ||
-                                  (tl[i] && tvpn[i][19:10] == flush_addr[31:22]))) tv[i] <= 0;
+            fill_v <= 0;
+            // A flush during a walk: its result may be old, so walk again.
+            if (state == IDLE) stale <= 0;
+            else if (flush_all || flush_page) stale <= 1;
             case (state)
             IDLE: begin
                 phase <= 0;
@@ -276,21 +273,21 @@ module p5_mmu #(parameter int TLB = 32) (
                     else if (!crossing) begin
                         bvalid <= 1; bwrite <= req_write; bword <= req_size != 0; bdword <= req_size[1];
                         bqword <= req_size == 3;
-                        bwalk <= 0; bsplit <= 0; baddr <= phys(req_lin, hppn0); bdata <= req_data;
-                        bpcd <= hcd0; bpwt <= hwt0;
+                        bwalk <= 0; bsplit <= 0; baddr <= phys(req_lin, dent[0].ppn); bdata <= req_data;
+                        bpcd <= dent[0].cd; bpwt <= dent[0].wt;
                         state <= XFER;
                     end else begin
-                        ppn0 <= hppn0;
-                        ppn1 <= hppn1;
-                        cd0 <= hcd0; wt0 <= hwt0; cd1 <= hcd1; wt1 <= hwt1;
-                        bpcd <= hcd0; bpwt <= hwt0;
+                        ppn0 <= dent[0].ppn;
+                        ppn1 <= dent[1].ppn;
+                        cd0 <= dent[0].cd; wt0 <= dent[0].wt; cd1 <= dent[1].cd; wt1 <= dent[1].wt;
+                        bpcd <= dent[0].cd; bpwt <= dent[0].wt;
                         bi <= 0;
                         acc <= 0;
                         bvalid <= 1; bwrite <= req_write; bword <= 0; bdword <= 0; bqword <= 0; bwalk <= 0; bsplit <= 1;
-                        baddr <= phys(req_lin, hppn0); bdata <= {56'b0, req_data[7:0]};
+                        baddr <= phys(req_lin, dent[0].ppn); bdata <= {56'b0, req_data[7:0]};
                         state <= SPLIT;
                     end
-                end else if (code_req && code_allow && pg && !(chit && cok)) begin
+                end else if (code_req && code_allow && pg && !cok) begin
                     start_walk(code_vpn, 1'b0, code_user, 1'b1);
                 end
             end
@@ -304,8 +301,7 @@ module p5_mmu #(parameter int TLB = 32) (
                         bvalid <= 1; bwrite <= 1; bdata <= {32'b0, mem_in[31:0] | 32'h20 | (wwrite ? 32'h40 : 32'h0)};
                         state <= PDE_WR;
                     end else begin
-                        fill(wvpn, {mem_in[31:22], wvpn[9:0]}, mem_in[2], mem_in[1], mem_in[6], 1'b1, mem_in[4], mem_in[3]);
-                        next_step();
+                        fill({mem_in[31:22], wvpn[9:0]}, mem_in[2], mem_in[1], mem_in[6], 1'b1, mem_in[4], mem_in[3]);
                     end
                 end else if (!mem_in[5]) begin
                     bvalid <= 1; bwrite <= 1; bdata <= {32'b0, mem_in[31:0] | 32'h20};
@@ -319,8 +315,7 @@ module p5_mmu #(parameter int TLB = 32) (
             end
             PDE_WR: if (mem_ready) begin
                 if (pse && pde[7]) begin
-                    fill(wvpn, {pde[31:22], wvpn[9:0]}, pde[2], pde[1], pde[6] || wwrite, 1'b1, pde[4], pde[3]);
-                    next_step();
+                    fill({pde[31:22], wvpn[9:0]}, pde[2], pde[1], pde[6] || wwrite, 1'b1, pde[4], pde[3]);
                 end else begin
                     pde <= pde | 32'h20;
                     bvalid <= 1; bwrite <= 0;
@@ -337,13 +332,11 @@ module p5_mmu #(parameter int TLB = 32) (
                     bvalid <= 1; bwrite <= 1; bdata <= {32'b0, mem_in[31:0] | 32'h20 | (wwrite ? 32'h40 : 32'h0)};
                     state <= PTE_WR;
                 end else begin
-                    fill(wvpn, mem_in[31:12], pde[2] & mem_in[2], pde[1] & mem_in[1], mem_in[6], 1'b0, mem_in[4], mem_in[3]);
-                    next_step();
+                    fill(mem_in[31:12], pde[2] & mem_in[2], pde[1] & mem_in[1], mem_in[6], 1'b0, mem_in[4], mem_in[3]);
                 end
             end
             PTE_WR: if (mem_ready) begin
-                fill(wvpn, pte[31:12], pde[2] & pte[2], pde[1] & pte[1], pte[6] || wwrite, 1'b0, pte[4], pte[3]);
-                next_step();
+                fill(pte[31:12], pde[2] & pte[2], pde[1] & pte[1], pte[6] || wwrite, 1'b0, pte[4], pte[3]);
             end
             XFER: if (mem_ready) begin
                 bvalid <= 0;
@@ -367,7 +360,7 @@ module p5_mmu #(parameter int TLB = 32) (
                     bpwt <= a[31:12] == req_lin[31:12] ? wt0 : wt1;
                 end
             end
-            DONE: state <= IDLE;
+            FILL, DONE: state <= IDLE;
             FAULT: state <= IDLE;
             default: state <= IDLE;
             endcase

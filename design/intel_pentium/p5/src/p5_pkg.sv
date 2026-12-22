@@ -51,4 +51,9 @@ package p5_pkg;
         logic trig, level;
         logic [7:0] dest, vector;
     } apic_msg_t;
+    // TLB entry: page frame, PCD, PWT, and the combined U/S, R/W and D bits
+    typedef struct packed {
+        logic [19:0] ppn;
+        logic cd, wt, u, w, d;
+    } tlb_t;
 endpackage

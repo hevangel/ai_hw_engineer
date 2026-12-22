@@ -61,6 +61,7 @@ module p5_core import p5_pkg::*; #(
     input logic [1:0] p_hit, p_wr_ok,
     input logic [1:0][31:0] p_rdata,
     // cache flush instructions and special bus cycles
+    output logic cache_off,              // no new line fills
     output logic cache_flush_req, cache_flush_wb,
     input logic cache_flush_done,
     output logic sp_req,
@@ -222,7 +223,7 @@ module p5_core import p5_pkg::*; #(
     logic [4:0] consume;
     logic take;
     logic [31:0] take_target;
-    logic cache_off, code_line;
+    logic code_line;
     assign cache_off = cr0[30] || tr12[3];
     p5_prefetch prefetch (
         .clk, .rst_n, .redirect, .target(redirect_target), .take, .take_target, .consume,
@@ -408,8 +409,10 @@ module p5_core import p5_pkg::*; #(
     assign ac_on = cr0[18] && eflags[18] && cpl == 3;
     assign ac_bad = ac_on && m_valid && !m_sup && !m_probe && state == EXEC &&
                     (m_addr[2:0] & 3'((4'd1 << m_size) - 4'd1)) != 0;
+    logic mmu_pg;
+    assign mmu_pg = cr0[31] && pe;
     p5_mmu mmu (
-        .clk, .rst_n, .pg(cr0[31] && pe), .wp(cr0[16]), .pse(cr4[4]), .cr3,
+        .clk, .rst_n, .pg(mmu_pg), .wp(cr0[16]), .pse(cr4[4]), .cr3,
         .flush_all(tlb_flush), .flush_page(tlb_flush_page), .flush_addr(tlb_flush_addr),
         .req(m_valid && !ac_bad), .req_write(m_write), .req_user(cpl == 3 && !m_sup), .req_probe(m_probe),
         .req_lock(m_lock || lock_hold), .req_size(m_size), .req_lin(m_addr), .req_data(m_data), .req_last(m_last),
@@ -419,7 +422,7 @@ module p5_core import p5_pkg::*; #(
         .code_vpn(code_xvpn), .code_ok(code_xok), .code_fault(code_xfault), .code_ppn(mmu_ppn),
         .code_fault_code(code_xfault_code), .code_pcd(code_xpcd), .code_pwt(code_xpwt),
         .pipe_lin({vq.lin, uq.lin}), .pipe_user(cpl == 3), .pipe_write({uvx.mwr, uux.mwr}),
-        .pipe_ok, .pipe_pcd, .pipe_pwt, .pipe_phys(pipe_pa), .mem_pcd, .mem_pwt,
+        .pipe_use(p_use & {2{mmu_pg}}), .pipe_ok, .pipe_pcd, .pipe_pwt, .pipe_phys(pipe_pa), .mem_pcd, .mem_pwt,
         .mem_valid, .mem_write, .mem_word, .mem_dword, .mem_qword, .mem_lock, .mem_walk, .mem_split,
         .mem_split_index, .mem_split_bytes, .mem_addr(mmu_addr), .mem_out, .mem_ready, .mem_in,
         .miss_data(perf_tlb_d), .miss_code(perf_tlb_c)
@@ -3087,7 +3090,6 @@ module p5_core import p5_pkg::*; #(
                             end
                             default: ;
                         endcase
-                        if (k == 9) ;
                     end
                     C_ALUA: begin
                         if (a_writes) rset(sz, 0, a_res);

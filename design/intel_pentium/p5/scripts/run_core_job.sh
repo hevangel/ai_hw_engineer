@@ -21,7 +21,7 @@ run() {
               work/arch_obj/Vtb_arch "+dir=$dir" +boff +waits=4 &&
               work/arch_obj/Vtb_arch "+dir=$dir" +snoop +boff +waits=4; return ;;
         # Exact counts of bus cycles or clocks: no second bus master
-        cache) python3 tb/test_core_system.py cache "$dir" && work/arch_obj/Vtb_arch "+dir=$dir" &&
+        cache | tlb) python3 tb/test_core_system.py "$kind" "$dir" && work/arch_obj/Vtb_arch "+dir=$dir" &&
               work/arch_obj/Vtb_arch "+dir=$dir" +boff +waits=4; return ;;
         apic) python3 tb/test_core_system.py apic "$dir" && work/apic_obj/Vtb_arch "+dir=$dir" &&
               work/apic_obj/Vtb_arch "+dir=$dir" +boff +waits=4; return ;;

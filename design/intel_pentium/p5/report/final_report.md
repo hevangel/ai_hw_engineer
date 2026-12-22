@@ -654,3 +654,41 @@ the current scope.
 vectors, all passing. The scalar suite without a disk, the directed
 protected-mode benches, the unit tests, the fetch benches and the four
 default formal proofs also pass.
+
+### Pentium features
+
+The core now has the U and V pipes, branch prediction, split caches with the
+MESI protocol, the P5 bus, the system features and full x87 exceptions listed
+in the [specification](../spec/spec.md#general-core-p5_core). Results of
+`scripts/run_core.sh`, 2026-12-22, Verilator 5.055, Unicorn 2.1.4:
+
+| Check | Expected values from | Result |
+|---|---|---|
+| Lint `-Wall`, without and with APIC | | clean |
+| 8 directed programs: arch, events, debug, vm, fpu, cache, tlb, apic (73, 68, 88, 199, 70, 21, 22, 99 checks), each in 2 or 3 bus modes | Intel manuals | pass |
+| 30 randomized fixtures, each in 6 cache and bus modes, 2 of them with a second bus master | Unicorn | pass |
+| x87, 12,000 recorded vectors | Intel processor | pass |
+| x87 with `FP_REF = 1`, 24,000 vectors | Unicorn | pass |
+
+A separate run compared 240,000 fresh x87 vectors with the host processor
+without a mismatch. Transcendental results may differ by two units in the last
+place there; everything else must be equal.
+
+Of 13 deliberate errors in the snoop, HOLD, fill and self-modifying-code logic,
+the randomized fixtures with `+snoop` detected 12. The one missed grants HOLD
+only when no request waits, which delays HLDA but does not break a program.
+
+DOOMRESULT
+
+SYNTHRESULT
+
+`scripts/run_scalar.sh`, for the older `p5_scalar` core, passes without a disk and
+fails with the rebuilt one: the archive ends at a PUSHA that this core has since
+learned to execute (step 1,501,427, PC 22C71h). The same failure occurs on the
+commit before this work.
+
+Limits: the model is not cycle-accurate. The specification lists the timing
+differences and the absent test features. The local APIC was tested with one
+processor and a message agent in the bench, not with a second processor. The
+system features have no independent software regression yet; their tests were
+written from the manuals by the author of the RTL.

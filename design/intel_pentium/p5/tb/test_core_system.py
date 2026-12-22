@@ -1,6 +1,6 @@
 """Directed programs for the system features of p5_core, checked by tb_arch.sv.
 
-    python3 tb/test_core_system.py events|debug|vm|fpu|cache|apic OUTPUT_DIR
+    python3 tb/test_core_system.py events|debug|vm|fpu|cache|tlb|apic OUTPUT_DIR
 
 The replay oracle has no pins, SMM, machine checks or breakpoints, so the
 expected values come from Intel 241430-004: ch. 12-14 (gates, tasks,
@@ -1105,10 +1105,82 @@ def cache():
     return p.build()
 
 
+def tlb():
+    """TLB size, ways, pseudo LRU and page sizes (241428-003 sec. 3.7.2), counted by events 02h and 0Dh."""
+    PD, PT0, PTD, PTC, DATA, RET = 0x40000, 0x41000, 0x42000, 0x43000, 0x50000, 0x51000
+    D, B, C = 0x400000, 0x800000, 0x3000000          # 4 KB data, 4 MB and code pages
+    p = System()
+    p.emit("mov edi, 0x41000", "mov eax, 3", b"\xb9" + pack("<I", 1024))
+    p.emit("stosd", "add eax, 0x1000", b"\xe2\xf8")                      # LOOP to STOSD
+    for value in (DATA + 3, RET + 3):
+        p.emit(f"mov eax, {value:#x}", "mov ecx, 1024", b"\xf3\xab")
+    p.emit(f"mov byte ptr [{RET:#x}], 0xc3", f"mov dword ptr [{DATA:#x}], 0x1234")
+    for i, value in {0: PT0 + 3, D >> 22: PTD + 3, C >> 22: PTC + 3, **{(B >> 22) + i: 0x83 for i in range(8)}}.items():
+        p.emit(f"mov dword ptr [{PD + 4 * i:#x}], {value:#x}")
+    p.emit("mov eax, 0x10", "mov cr4, eax", f"mov eax, {PD:#x}", "mov cr3, eax", "mov eax, 0x80000011", "mov cr0, eax")
+
+    def count(name, want, body, event=2):
+        p.emit("mov ecx, 0x11", f"mov eax, {0x40 | event:#x}", "xor edx, edx", "wrmsr", "inc ecx", "xor eax, eax", "wrmsr")
+        p.emit(*body, "mov ecx, 0x12", "rdmsr")
+        p.check(name, "eax", want)
+
+    def load(*pages):
+        return [f"mov eax, [{a:#x}]" for a in pages]
+
+    def call(*pages):
+        return [line for a in pages for line in (f"mov eax, {a:#x}", "call eax")]
+    small = [D + 0x1000 * (s + 16 * w) for w in range(4) for s in range(2, 14)]      # sets 2 to 13
+    p.emit(*load(*small))
+    count("data.48", 0, load(*small))
+    five = [D + 0x1000 * (8 + 16 * w) for w in range(5)]
+    count("data.fifth", 1, load(five[4]))
+    count("data.kept", 0, load(*five[1:]))
+    count("data.victim", 1, load(five[0]))
+    # Ways 0 and 1 used last: the victim is the older one of ways 2 and 3.
+    nine = [D + 0x1000 * (9 + 16 * w) for w in range(5)]
+    p.emit("mov eax, cr3", "mov cr3, eax", *load(*nine[:4], *nine[:2]))
+    count("plru.fill", 1, load(nine[4]))
+    count("plru.kept", 0, load(nine[0], nine[1], nine[3]))
+    count("plru.victim", 1, load(nine[2]))
+    p.emit("mov eax, cr3", "mov cr3, eax", *load(*small))
+    big = [B + (i << 22) + DATA for i in range(8)]
+    count("big.fill", 8, load(*big))
+    count("big.hit", 0, load(*(a + 0x1000 for a in big)))
+    count("big.apart", 0, load(*(a for a in small if a not in five)))
+    p.emit(f"invlpg [{big[3] + 0x5000:#x}]")
+    count("big.invlpg", 1, load(*big))
+    p.emit(f"invlpg [{small[0]:#x}]")
+    count("data.invlpg", 1, load(*small[:12]))
+    code = [C + 0x1000 * (4 + 8 * w) for w in range(5)]
+    p.emit(*call(*code[:4]))
+    p.emit(*load(*small))
+    count("code.apart", 0, call(*code[:4]), 13)
+    count("code.fifth", 1, call(code[4]), 13)
+    count("code.kept", 0, call(*code[1:]), 13)
+    # The code TLB holds 4 KB parts of a 4 MB page; INVLPG drops all of them.
+    p.emit(f"mov byte ptr [{RET + 0x2000:#x}], 0xc3")
+    parts = [B + RET, B + RET + 0x2000]
+    count("part.fill", 2, call(*parts), 13)
+    count("part.hit", 0, call(*parts), 13)
+    p.emit(f"invlpg [{B:#x}]")
+    count("part.invlpg", 2, call(*parts), 13)
+    # A page that grows from 4 KB to 4 MB without a flush: the store walks for
+    # the D bit and must use the new translation.
+    X = D + 0x3f000
+    p.emit("mov eax, cr3", "mov cr3, eax", f"mov eax, [{X:#x}]")
+    p.check("grow.old", "eax", 0x1234)
+    p.emit(f"mov dword ptr [{PD + 4 * (D >> 22):#x}], 0x83", f"mov dword ptr [{X:#x}], 0x5678", f"mov ebx, [{X:#x}]")
+    p.check("grow.new", "ebx", 0x5678)
+    p.emit("mov eax, 0x11", "mov cr0, eax", "xor eax, eax", "mov cr4, eax")
+    p.check_mem("grow.memory", X - D, 0x5678)
+    p.check_mem("grow.untouched", DATA, 0x1234)
+    return p.build()
+
+
 def main(kind, where):
     where = Path(where)
     where.mkdir(parents=True, exist_ok=True)
-    rom, expected = {"events": events, "debug": debug, "vm": vm, "fpu": fpu, "cache": cache, "apic": apic}[kind]()
+    rom, expected = {"events": events, "debug": debug, "vm": vm, "fpu": fpu, "cache": cache, "tlb": tlb, "apic": apic}[kind]()
     (where / "disk.hex").write_text("".join(f"{b:02x}\n" for b in rom))
     (where / "expected.txt").write_text("".join(f"{a:x} {v & 0xffffffff:08x} {n.replace(' ', '_')}\n" for a, v, n in expected))
 
