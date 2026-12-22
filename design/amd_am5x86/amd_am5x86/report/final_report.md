@@ -56,14 +56,17 @@ All were found by the design's own tests before release:
 Not rerun: the 386 original-software lockstep suite (it needs a Bochs build)
 and the 486 Bochs BIOS and FreeDOS boots (they need external images).
 
-The shared core did not parse in Yosys before this work because of a
+The shared core did not parse in Yosys 0.33 or 0.72 because of an existing
 `return {…}` statement; it was replaced by an equivalent assignment.
 
 ## Limits
 
-- Synthesis covers the new cache controller and bus unit. The controller stops
-  at coarse cells with the arrays kept as memories. The integer core and x87
-  use SystemVerilog that Yosys 0.33 does not read, and no timing was analysed.
+- Synthesis is complete only for the new cache controller and bus unit. The
+  controller stops at coarse cells with the arrays kept as memories. Yosys
+  0.72 reads and elaborates the whole chip, `amd_am5x86` included, but its
+  WebAssembly build had not finished converting the shared core after more
+  than fifteen minutes, so there is no whole-chip netlist or cell count. Yosys
+  0.33 cannot read the shared core. No timing was analysed.
 - The formal checks are bounded and abstract the cache array.
 - No code coverage was collected.
 - Instruction timing is not that of AMD silicon. See

@@ -12,6 +12,10 @@ echo "PASS: synthesis"
 if [ -n "${SKIP_SOFTWARE:-}" ]; then
     echo "SKIPPED: Linux 1.2.13 boot (SKIP_SOFTWARE is set)"
 else
-    LINUX12_CPUS="am5x86 am5x86wt" "$scripts/../../../../system/linux_1_2_13/scripts/run_boot.sh"
+    boot=$scripts/../../../../system/linux_1_2_13/scripts/run_boot.sh
+    LINUX12_CPUS=am5x86 bash "$boot" & first=$!
+    LINUX12_CPUS=am5x86wt bash "$boot" & second=$!
+    wait "$first"
+    wait "$second"
 fi
 echo "=== Am5x86 gate completed ==="
