@@ -26,6 +26,11 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-22 - Am2901: Q sampled the next word's F on RAMQD/RAMQU shifts](2026-12-22-am2901-ramqd-q-shift-race.md)
+  The PDP-11's KE11-E MUL got its low word wrong. Q clocked in the same
+  evaluation in which the read latches reopened, and a test-fixture hold
+  adapter had hidden the race from the Am2901's own suite. Q now has a
+  master latch, and a new race test covers it.
 - [2026-12-14 - PDP-11: device DONE one instruction early at the end of a wait](2026-12-14-pdp11-device-wait-edge.md)
 - [2026-12-14 - PDP-11: regression log truncated by `tee /dev/stderr`](2026-12-14-pdp11-regression-log-truncation.md)
   Adding the LP11 showed polls through a 100-count wait seeing DONE one

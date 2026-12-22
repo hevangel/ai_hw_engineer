@@ -49,6 +49,10 @@
       "intel_8086",
       "intel_8088"
     ],
+    "intel_80186": [
+      "intel_80186",
+      "intel_80188"
+    ],
     "intel_mcs48": [
       "intel_8042"
     ],
