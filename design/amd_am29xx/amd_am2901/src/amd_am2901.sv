@@ -52,14 +52,28 @@ module amd_am2901 (
       if (!cp_i && dest>=3'd2 && b_i==4'(word_index)) memory[word_index]=storage_write_data;
     end
   end
-  always_ff @(posedge cp_i) begin
+  // Q is a master-slave register clocked at the rising edge. Its next value
+  // (F, or Q shifted with the Q3/Q0 pin) is held by a master latch that is
+  // transparent while CP is LOW and closes at the rising edge; the slave
+  // loads it at that edge. On RAMQD/RAMQU the Q shift input is a
+  // neighbour's (or this slice's) F0/F3, which starts to change at the
+  // rising edge because the A/B read latches reopen on the RAM word just
+  // written. The chip's Q setup time ends before that edge; with a plain
+  // posedge flip-flop a zero-delay simulation could sample the next word's
+  // F instead. The master latch holds the settled value of the current word.
+  logic [3:0] q_next, q_master;
+  always_comb begin
     case (dest)
-      3'd0: q<=f;
-      3'd4: q<={q3_i,q[3:1]};
-      3'd6: q<={q[2:0],q0_i};
-      default: ;
+      3'd0: q_next=f;
+      3'd4: q_next={q3_i,q[3:1]};
+      3'd6: q_next={q[2:0],q0_i};
+      default: q_next=q;
     endcase
   end
+  always_latch begin
+    if (!cp_i) q_master=q_next;
+  end
+  always_ff @(posedge cp_i) q<=q_master;
   always_comb begin
     r=0; s=0;
     case (instruction_i[2:0])

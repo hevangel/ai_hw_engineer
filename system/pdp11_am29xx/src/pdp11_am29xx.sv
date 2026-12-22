@@ -213,7 +213,6 @@ module pdp11_am29xx (
 
   pdp11_datapath datapath (
       .clk_i(cpu_clk),
-      .rst_n_i(rst_n_i),
       .uc_i(uc),
       .kill_i(kill),
       .a_i(a_addr),
