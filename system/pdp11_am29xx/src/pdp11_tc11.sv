@@ -235,9 +235,11 @@ module pdp11_tc11 #(
   task automatic activate(input int u, input logic [23:0] n);
     if (!w_act[u]) begin w_act[u] = 1'b1; w_rem[u] = n; end
   endtask
-  task automatic timer(input logic [6:0] n);
+  // A void function, not a task: setpos (a function) calls it, and IEEE
+  // 1800-2023 13.4 forbids functions to call tasks.
+  function automatic void timer(input logic [6:0] n);
     if (!w_tact) begin w_tact = 1'b1; w_trem = n; end
-  endtask
+  endfunction
   task automatic setdone();
     if ((w_tccm & (CSR_DONE | CSR_IE)) == CSR_IE) w_int = 1'b1;
     w_tccm = w_tccm | CSR_DONE;

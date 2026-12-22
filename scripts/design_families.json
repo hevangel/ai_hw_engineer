@@ -79,6 +79,9 @@
     "intel_80387": [
       "intel_80387dx",
       "intel_80387sx"
+    ],
+    "ati": [
+      "graphics_solution"
     ]
   },
   "catalogs": {
