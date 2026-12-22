@@ -15,9 +15,10 @@ prove: abc bmc3
 cover: smtbmc --unroll z3
 
 [script]
-read -formal -sv intel_43205_addr_map.sv intel_43205_addr_map_props.sv
+read -formal -sv intel_43205_addr_map.sv intel_43205_array_map.sv intel_43205_addr_map_props.sv
 prep -top intel_43205_addr_map_props
 
 [files]
 ../src/intel_43205_addr_map.sv
+../src/intel_43205_array_map.sv
 intel_43205_addr_map_props.sv

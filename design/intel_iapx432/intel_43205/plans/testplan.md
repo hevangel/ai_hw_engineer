@@ -41,12 +41,26 @@ The refresh block runs with the real register and ECC blocks and a model of a 32
 
 The refresh rate is checked against the printed figure. The scrub pass is only a plausibility check, since 8-10 gives no array size or clock. The rest shares readings K20 to K24 with the RTL.
 
+## Stage 4 (done): `tb_intel_43205_storage`
+
+The storage controller and the array commands run with the real register, refresh, address and ECC blocks. A model of the memory board sees only the storage bus pins: it latches the address, returns data only after the access time, and writes on WE. A monitor predicts every operation from the board's contents.
+
+| Test | Content |
+| --- | --- |
+| Random operations | 18,000 on 12 RAM setups, during refresh: all six kinds, with single and double bit errors, wrong address lines, spare bit changes and Diagnostic settings |
+| Bus rules | No double drive, precharge, one write pulse with both halves sent, REFRESH, order of service |
+| Commands | 720 rounds of Access Data, Access ECC Bits, Clear Location and Test Detection |
+| Clear Memory | 16K words on each setup; 41 ms for 256 Kbytes at 8 MHz against "about 40 ms" (6-9, no clock given) |
+| Spare bit | The procedure on 6-8: a burst of single errors after switching the spare in, none on the next scrub pass |
+| INIT | 192 INITs around a write: the word is old or new, never mixed |
+
+The spare bit procedure and the Clear Memory time come from other pages than the ones the RTL was built from. The rest shares readings K26 to K32 with the RTL.
+
 ## Later stages
 
 | Stage | Tests |
 | --- | --- |
-| 4 | All access lengths and offsets, partial writes over single and double errors, Clear Memory |
-| 5 | The 14 message formats of Appendix F; the arbitration example in US 4,473,880; reply order |
+| 5 | All access lengths and offsets; the 14 message formats of Appendix F; the arbitration example in US 4,473,880; reply order |
 | 6 | Every error type, the bus switching table, shadow pairs |
 | 7 | Bus traffic from a 43204 model. Real iAPX 432 software needs an oracle first |
 

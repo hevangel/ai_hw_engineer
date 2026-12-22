@@ -20,12 +20,15 @@ run() {
         > "$W/$n.log" 2>&1 || return 1
     grep -q "TEST PASSED" "$W/$n.log"
 }
-run array src/intel_43205_ecc.sv src/intel_43205_addr_map.sv & a=$!
+run array src/intel_43205_ecc.sv src/intel_43205_addr_map.sv src/intel_43205_array_map.sv & a=$!
 run regs src/intel_43205_regs.sv & r=$!
 run refresh src/intel_43205_refresh.sv src/intel_43205_regs.sv src/intel_43205_ecc.sv & f=$!
+run storage src/intel_43205_storage.sv src/intel_43205_array_cmd.sv src/intel_43205_array_map.sv \
+    src/intel_43205_refresh.sv src/intel_43205_regs.sv src/intel_43205_ecc.sv & s=$!
 rc=0
 wait $a || { echo "FAIL: array"; rc=1; }
 wait $r || { echo "FAIL: regs"; rc=1; }
 wait $f || { echo "FAIL: refresh"; rc=1; }
-for n in array regs refresh; do echo "--- $n"; cat "$W/$n.log"; done
+wait $s || { echo "FAIL: storage"; rc=1; }
+for n in array regs refresh storage; do echo "--- $n"; cat "$W/$n.log"; done
 exit $rc

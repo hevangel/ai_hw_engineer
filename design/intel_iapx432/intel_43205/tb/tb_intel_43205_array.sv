@@ -16,7 +16,7 @@ module tb_intel_43205_array;
     logic [7:0]  mem_start, mem_end;
     logic        enable, hit;
     logic [1:0]  partial_type, ram_type;
-    logic [19:0] array_addr, slad;
+    logic [19:0] word_addr, array_addr, slad;
 
     intel_43205_ecc dut_ecc (
         .wr_data_i(wr_data), .wr_addr_i(wr_addr), .force_bad_i(force_bad), .wr_check_o(wr_check),
@@ -31,7 +31,9 @@ module tb_intel_43205_array;
 
     intel_43205_addr_map dut_map (
         .bus_addr_i(bus_addr), .mem_start_i(mem_start), .mem_end_i(mem_end), .enable_i(enable),
-        .partial_type_i(partial_type), .ram_type_i(ram_type), .hit_o(hit),
+        .hit_o(hit), .word_addr_o(word_addr));
+    intel_43205_array_map dut_array_map (
+        .word_addr_i(word_addr), .partial_type_i(partial_type), .ram_type_i(ram_type),
         .array_addr_o(array_addr), .slad_o(slad));
 
     int checks = 0, failures = 0;

@@ -2,7 +2,7 @@
 
 Canonical issue: [#479](https://github.com/hevangel/ai_hw_engineer/issues/479). One family folder and one public card; one native sub-issue per physical chip. Parent program: [ai_engineer#490](https://github.com/hevangel/ai_engineer/issues/490).
 
-**Status: specifications written. RTL exists only for four blocks of the 43205 (error correction, address mapping, registers and refresh); no chip is complete.** This folder holds the source inventory, the revision decision and a written specification for each member, with checked tables. Nothing here claims a working implementation.
+**Status: specifications written. RTL exists only for the storage side of the 43205 (registers, refresh, error correction, address mapping, storage controller and array commands); no chip is complete.** This folder holds the source inventory, the revision decision and a written specification for each member, with checked tables. Nothing here claims a working implementation.
 
 | Chip | Function | Member issue | Folder |
 | --- | --- | --- | --- |
@@ -63,6 +63,6 @@ The encoding tables agree with two third-party transcriptions apart from the fiv
 
 The [43203 specification](intel_43203/spec/spec.md) covers the Interface Processor at Release 2.1: windows, the 28 functions (29 table rows across the two modes), physical mode, messages, dispatching, initialization, faults, interrupts and pins. Its ledger (I1 to I20) records one gap that blocks message functions: the Release 2 port, carrier and communication segment layouts (I10). The descriptor layouts were recovered from the 1981 Workstation User's Guide (172097-001).
 
-The [43204](intel_43204/spec/spec.md) and [43205](intel_43205/spec/spec.md) specifications cover the fault-tolerant interconnect: registers, memory bus messages, arbitration, error reporting, recovery, bus switching, shadowing, and the MCU's error correction and refresh. Their ledgers (J1 to J16, K1 to K25) list what the manual contradicts or omits, including the byte placement of odd accesses, the lock size and the check bit polarity.
+The [43204](intel_43204/spec/spec.md) and [43205](intel_43205/spec/spec.md) specifications cover the fault-tolerant interconnect: registers, memory bus messages, arbitration, error reporting, recovery, bus switching, shadowing, and the MCU's error correction and refresh. Their ledgers (J1 to J16, K1 to K32) list what the manual contradicts or omits, including the byte placement of odd accesses, the lock size and the check bit polarity.
 
-Open next steps: decide how to use AdaPX as an executable reference; locate real Release 3.2 code or hardware results for the open ledger items; find a Release 2 GDP manual (171860-002, not found online as of December 2026) for the 43203; find the interconnect Electrical Specification (172867, not found either) for the open 43204/43205 items; the 43205 storage controller (see its [plan](intel_43205/plans/implementation_plan.md)); plans for the other members.
+Open next steps: decide how to use AdaPX as an executable reference; locate real Release 3.2 code or hardware results for the open ledger items; find a Release 2 GDP manual (171860-002, not found online as of December 2026) for the 43203; find the interconnect Electrical Specification (172867, not found either) for the open 43204/43205 items; the 43205 memory bus side (see its [plan](intel_43205/plans/implementation_plan.md)); plans for the other members.

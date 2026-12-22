@@ -64,7 +64,7 @@ The code covers the 32 data bits and the 20 array address bits [5-10].
 | --- | --- | --- |
 | 00 | no error | |
 | listed D or E bit | correctable | Correctable ECC |
-| listed A bit | wrong address | Uncorrectable ECC; no write is done |
+| listed A bit | wrong address | Uncorrectable ECC; no write is done while Diagnostic bit 9 is 1 [C-16] |
 | 7F | forced bad | Uncorrectable ECC |
 | any other | several bits | Uncorrectable ECC |
 
@@ -130,6 +130,9 @@ SLAD19:0 carries the array address in one cycle, then data in two.
   nothing: a good RAM [C-8].
 - Which half is transferred first is given only by P307: 20 data bits, then 12
   data bits with the check and spare bits (K6).
+- The array orders a word with the spare bit lowest, then data, then check bits
+  [6-7, 6-8]. Together with P307 this puts the check bits on SLAD19:13, D11:0
+  on SLAD12:1 and the spare on SLAD0 in the second cycle (K28).
 - Signals: RAS/ starts a cycle, WE/ writes, DEIN/ says SLAD is ready for array
   data, and REFRESH marks a refresh cycle [DS p.18, 19].
 - Device Type bit 8 chooses nominal (1) or one clock longer (0) access. Bit 7
@@ -228,7 +231,7 @@ Ledger J in the 43204 specification covers shared items. "Adopted" and the
 | K7 | Test Report data bit 0: C-36 says 0 = master; 7-19 and 10-7 say 0 = checker, for both chips | 0 = checker |
 | K8 | Toggle reports "toggle error" on C-32, but No Error on 10-8 | Toggle, type 0: Tables 7-1 and C-2 agree |
 | K9 | C-34 names the address registers 0B and 0A; they are 0C and 0B. C-14 points to Appendix E for bus switching; it is F. C-8 writes "c" for the array speed bit "s" | Corrected |
-| K10 | Lock size, reply latency, refresh against access priority, and the SLAD cycle sequence are not given | Open. They block a timing model, and lock size blocks the RMW oracle |
+| K10 | Lock size, reply latency, refresh against access priority, and the SLAD cycle sequence are not given | Open. They block a cycle-exact model, and lock size blocks the RMW oracle. The storage cycle is built with adjustable timing (K26); refresh priority is on C-16 |
 | K11 | DS calls a buffer check failure both a "bus error" and a "module error" on p.17 | Module [5-9] |
 | K12 | Error Log High address: text says cleared by cold INIT, the figure shows no INIT value | Cleared |
 | K13 | The address bits A19 to A0 in Table 7-3 are not tied to a point in the address path | The storage array address after partial-RAM remapping and before the SLAD reordering. Another choice changes stored check bits, not detection |
@@ -243,4 +246,11 @@ Ledger J in the 43204 specification covers shared items. "Adopted" and the
 | K22 | Refresh requests that pile up are not described | One is remembered. None is lost if a request starts within 40 clocks and a cycle ends within 30 |
 | K23 | With scrubbing disabled: 10-2 says bit 9 enables the *correction* during refresh; 5-10 describes checking and correcting on every refresh. Whether Disable ECC Correction affects scrubbing is not said | Every refresh checks its word and logs errors. Bit 9 only allows the write back. Bit 8 applies to accesses only |
 | K24 | Whether refresh goes on during Clear Memory is not said. The sweep uses the refresh address counter | No separate refresh. The sweep reaches every row in time, but its cycles must refresh all banks, as REFRESH does for a refresh cycle |
-| K25 | Whether the refresh address passes through the partial RAM remapping is not said | It should, or the scrub would read the bad quarter. To be built in stage 4 |
+| K25 | Whether the refresh address passes through the partial RAM remapping is not said | It does, or the scrub would read the bad quarter |
+| K26 | Length of the storage cycle: address-to-data time, time between check and write, and precharge | Parameters. Default: data 3 clocks after the address (4 with Device Type bit 8 = 0), write two clocks after the check, 2 clocks precharge. An access takes 8 clocks if it only reads and 10 if it writes, one more with bit 8 = 0. Clear Memory takes 5 clocks a word, 41 ms for 256 Kbytes at 8 MHz |
+| K27 | Whether the chip replaced by the spare is still written, and what an unused spare holds | It is written. An unused spare is written with 0 |
+| K28 | Bit order in the second SLAD cycle. P307 names the contents, 6-7 the order within the array | Check bits, D11:0, spare, from SLAD19 down: the only order that fits both |
+| K29 | A write to Access ECC Bits that does not enable the low byte | The word is read, corrected and written with correct check bits |
+| K30 | Whether the array address registers (0B, 0C) and the error log address (0E, 0D) are before or after partial RAM remapping. 7-15 calls the logged address array-relative with the first location zero | Before. Software sees one gap-free range from 0; the bad quarter is hidden |
+| K31 | Whether Test Detection returns corrected data [5-12] | Uncorrected, like Access Data Low |
+| K32 | P307 aborts a write after any read error. C-16 and 10-2 say an uncorrectable error stops it only while Diagnostic bit 9 is 1 | C-16 and 10-2. With bit 9 at 0 a wrong address is written |
