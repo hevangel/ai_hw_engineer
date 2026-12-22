@@ -6,7 +6,6 @@ module tb_top (
     input logic [3:0] a_i,b_i,
     input logic [15:0] d_i,
     input logic cn_i,oe_n_i,multiply_i,
-    input logic edge_hold_i,q3_hold_i,
     input logic ram0_i,ram3_i,q0_i,q3_i,
     output logic [15:0] y_o,
     output logic cn16_o,ovr_o,zero_o,y_oe_o,
@@ -37,9 +36,9 @@ module tb_top (
   assign ram0_inputs={ram_hi[2:0],ram0_i};
   assign q0_inputs={q_hi[2:0],q0_i};
   assign ram3_inputs={multiply_i ? (sign_bits[3]^overflow_bits[3]):ram3_i,ram_lo[3:1]};
-  // Test fixture's setup/hold adapter for the externally generated MSB shift
-  // input: zero-delay read-latch reopening otherwise races Q's clock edge.
-  assign q3_inputs={multiply_i ? (edge_hold_i ? q3_hold_i:ram_lo[0]):q3_i,q_lo[3:1]};
+  // Q15 takes F0 directly: the slice's Q master latch closes before the
+  // read latches reopen, so no setup/hold adapter is needed (race_top.sv).
+  assign q3_inputs={multiply_i ? ram_lo[0]:q3_i,q_lo[3:1]};
   for (genvar slice=0;slice<4;slice++) begin: slices
     amd_am2901 dut (.cp_i(cp_i),.instruction_i(executed_instruction_o),.a_i(a_i),.b_i(b_i),.d_i(d_i[slice*4+:4]),
         .cn_i(carry[slice]),.oe_n_i(oe_n_i),.ram0_i(ram0_inputs[slice]),.ram3_i(ram3_inputs[slice]),

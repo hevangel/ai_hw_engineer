@@ -25,7 +25,6 @@
 
 module pdp11_datapath (
     input  logic                    clk_i,
-    input  logic                    rst_n_i,
     input  pdp11_uc_pkg::pdp11_uc_t uc_i,
     input  logic                    kill_i,
     input  logic [3:0]              a_i,
@@ -117,17 +116,10 @@ module pdp11_datapath (
   assign q3_in[0] = q0_out[1];
   assign q3_in[1] = q0_out[2];
   assign q3_in[2] = q0_out[3];
-  // Q15 takes bit 0 of F through a flip-flop loaded at the falling edge,
-  // when F has settled: the slices' Q register clocks at the rising edge,
-  // where the A/B latches open on the RAM word just written and F starts
-  // to change. (On the chip Q's setup time ends before that edge; in the
-  // model both happen in the same evaluation.)
-  logic qd_in;
-  always_ff @(negedge clk_i or negedge rst_n_i) begin
-    if (!rst_n_i) qd_in <= 1'b0;
-    else qd_in <= r0_out[0];
-  end
-  assign q3_in[3] = qd_in;
+  // Q15 takes bit 0 of F (RAMQD). The slices' Q master latch holds the
+  // current word's F0 before the rising edge, where the A/B latches reopen
+  // on the RAM word just written, so no glue register is needed here.
+  assign q3_in[3] = r0_out[0];
   // Up-shift fill enters bit 0 (of Q for RAMQU, whose RAM takes Q15).
   assign r0_in[0] = (uc_i.dest == DEST_RAMQU) ? q3_out[3] : fill;
   assign q0_in[0] = fill;
