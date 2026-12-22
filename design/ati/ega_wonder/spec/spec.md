@@ -108,7 +108,50 @@ Findings (static disassembly and emulation):
 - **Standard EGA ports are used as well:** 3C0/3C1, 3C2, 3C4/3C5, 3CE/3CF, 3D4/3D5 and 3DA/3BA, plus 2C8h/2C9h.
 - BIOS error texts: "Invalid switch setting on EGA Wonder", "System check reports Math-co-processor switch improperly enabled".
 
-What is **not** known: the meaning of each ATI index. `scripts/rom_run.py` runs the ROM's init on a stub PC (shadow registers, no card model) and logs the port writes. Init completes, but a mode-set call stops after one event because the ROM depends on answers the stub does not give. Getting the per-mode register tables needs a better card stub or a disassembly of the mode-set routines. `SMS.COM` was only statically examined; tracing it needs the stub to hand it a real INT 10h vector.
+What was then not known: the meaning of each ATI index; see 5.8. `scripts/rom_run.py` runs the ROM's init on a stub PC (shadow registers, no card model) and logs the port writes. Init completes, but a mode-set call stops after one event because the ROM depends on answers the stub does not give. Getting the per-mode register tables needs a better card stub or a disassembly of the mode-set routines. `SMS.COM` was only statically examined; tracing it needs the stub to hand it a real INT 10h vector.
+
+### 5.8 ATI registers at 2C8h/2C9h (1987 board, recovered from BIOS v4.03)
+
+Method: static disassembly of the INT 10h entry (C000:391B), the NMI handler (C000:0100 -> 4B7E) and the per-entry trap routine (5279), plus `scripts/rom_run.py`, which now runs mode sets to completion once the stub returns DIP switches the IBM EGA way (3C2h bits 2-3 select a switch, 3C2h bit 4 reads it). `scripts/ati_modes.py` prints the final ATI values per mode and `scripts/rom_sites.py` lists every helper call site with its index. All addresses are ROM offsets.
+
+**Access protocol.** Write the index to 2C8h, then read or write 2C9h. A 16-bit `OUT 2C8h,AX` (AL = index, AH = data) is used for writes. All accesses run with interrupts off. ROM helpers: read (1BDC, 1C39), write (1BEA, 1C45), write pair to idx and idx+1 (1BF5, high byte first), read pair (1C05), OR mask (1C1B), AND mask (1C2A).
+
+**How SoftSense works (the reason most of these registers exist).** The gate array traps CPU writes to CGA/MDA ports, stores each as a (value, port-code) pair, and raises **NMI**. The BIOS points INT 2 at C000:0100, saving the previous vector in ATI indices 0Ch-0Fh. The handler:
+
+1. reads index 01h; if bit 4 is set the NMI did not come from the card and it chains to the saved vector;
+2. sets index 2Eh bit 2 (handling in progress) and reads the trap count from index 2Ch (low 3 bits, +1);
+3. for each entry n reads the value at index 20h+2n and the port code at 21h+2n, and replays it. For a 6845 index write it writes the value to the EGA CRTC; for a 6845 data write it takes the register number from index 08h and writes the **EGA value for that register from the current mode's parameter table** (`table[0Ah + reg]`, table pointer in 18h/19h). CGA or MDA timings are therefore replaced by EGA timings;
+4. for writes to the mode register (port code low nibble 8) it derives a BIOS mode from the CGA mode bits and switches mode (code at 4CBF);
+5. clears 2Eh bit 2, sets 2Eh bit 0, then pulses index 01h bit 0 to re-arm.
+
+Port code byte (index 21h+2n): bit 4 set = 3Bx/3Dx 6845-class port, low nibble = port offset (0-7 = CRTC index/data, even = index, odd = data; 8 = mode register; others go to 500D/509A, with B4h special-cased); bit 4 clear = other port (handled at 4F4A). The exact bit assignment is inferred from the branch structure.
+
+**Register table.** "Confirmed" means the ROM's use and the traced values agree; "inferred" means the meaning is read from code but not cross-checked.
+
+| Index | Use in BIOS v4.03 | Evidence |
+| --- | --- | --- |
+| 00h | bit 3 cleared before VRAM/font work and copied from 0Bh afterwards (1C50, 1C63): a mode/enable bit mirrored from 0Bh | inferred |
+| 01h | NMI and trap control: b0 pulsed 1->0 to re-arm the trap; b1 cleared on INT 10h entry; b4 = NMI not from card (read); b5 and b6 tested in the trap path | inferred |
+| 03h | b4 = graphics (APA) mode, set for BIOS modes 4, 5, 6, 0Dh, 0Eh, 0Fh and clear for 0-3, 7, 10h; b0-1 written 0-3 by emulation set-up (3760-3903), b2 cleared in 450D | b4 confirmed by trace |
+| 08h | captured 6845 index register (low 5 bits used) | inferred (5279) |
+| 0Bh | b3 = ATI enhanced features active (INT 10h only takes over when set; otherwise chains to INT 42h like an inactive IBM EGA); b2 tested in trap path; b5-7 = 3C2h input bits 0-2 shifted left 5 (5A4A), which are ATI's extra DIP switches 5-7 (monitor type). `0B & E0h = E0h` selects a special path that writes 3BAh/3DAh | b3 confirmed by trace; b5-7 inferred |
+| 0Ch-0Fh | saved INT 2 (NMI) vector: 0C/0D offset, 0E/0F segment (big-endian pairs) | confirmed (58E0, 4BB5) |
+| 10h | CRTC offset register (CRTC 13h) value of the current mode: 14h for 40-column, 28h for 80-column | confirmed: equals `table[0Ah+13h]` for every mode traced |
+| 11h | trapped data value / scratch: the NMI loop copies entry values here; compared to 18h as a CRTC register bound | inferred |
+| 12h | shadow of the CGA mode register (3D8h); 4CBF derives BIOS mode 0-6 from its bits (b0 80-col, b1 graphics, b2 B&W, b4 640-dot); 2Ch-2Eh code toggles b5 (blink) | inferred |
+| 13h | written from `table[22h]` on mode set (1F0B); reads 0FFh after reset in the stub | inferred |
+| 14h | b2 tested on INT 10h entry: when set, the BIOS skips re-checking the NMI vector | inferred |
+| 16h-17h | saved far return address used by the NMI chaining code (597B) | inferred |
+| 18h-19h | **pointer to the current mode's 64-byte EGA parameter table** in ROM (18h high, 19h low) | confirmed: 0614h/0654h/0694h/06D4h for modes 0-3, 0314h mode 7, 0254h mode 4, 0494h 0Dh, 0594h 0Fh, 05D4h 10h; each matches the table's columns, char height and CRTC values |
+| 1Ah | current BIOS video mode number | confirmed (equals AL of the mode set) |
+| 1Bh | BIOS flag byte: b0 = NMI hook installed; b5 tracks CRTC register 9 > 7 | inferred |
+| 20h-2Bh | trap FIFO: up to 6 entries of (value at 20h+2n, port code at 21h+2n) | inferred (4BFA loop) |
+| 2Ch | trap count (low 3 bits = entries - 1) | inferred |
+| 2Eh | trap handling control: b2 set while the BIOS replays the FIFO; b0 set and b1 cleared on exit | inferred |
+
+**Not yet determined:** which indices are hardware and which are plain storage. Several (0Ch-0Fh, 16h-17h, 18h-1Bh) behave like BIOS scratch RAM inside the gate array. The FIFO capture, the NMI generation and 01h/2Ch/2Eh must be hardware. No primary ATI register document has been found. Indices 02h, 04h, 06h, 07h, 09h, 0Ah are read or written at a few sites (rom_sites.py) and are not interpreted yet.
+
+**Model consequence.** An RTL model of the original card is an IBM EGA (C&T 82C431-434 set) plus an ATI gate array that holds a register file at 2C8h/2C9h, decodes and captures CGA/MDA/Hercules port writes into the FIFO, and raises NMI. CGA/MDA compatibility then depends on the BIOS NMI handler running on the CPU, so a verification bench must run the real v4.03 ROM.
 
 ## 6. Gaps blocking an implementation
 

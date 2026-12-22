@@ -40,7 +40,9 @@ It extended the Graphics Solution idea (one card emulating every earlier PC disp
 ```sh
 python3 scripts/get_inputs.py work              # needs Info-ZIP unzip
 uv run scripts/rmw.py work/inputs/800ROOT/ECONFIG.COM "MASK BA FF 40" CE80 CGA MDA
-uv run scripts/rom_run.py work/inputs/rom403.bin --mode 3   # runs the 1987 BIOS init on a stub PC
+uv run scripts/rom_run.py work/inputs/rom403.bin --dips 9 --mode 3   # 1987 BIOS init + mode set on a stub PC
+uv run scripts/ati_modes.py work/inputs/rom403.bin 9              # ATI 2C8h registers per BIOS mode
+uv run scripts/rom_sites.py work/inputs/rom403.bin                # every 2C8h helper call site
 uv run scripts/trace_io.py work/inputs/800ROOT/ATI-INFO.COM --inval 1cf=00 --keys 'x\x1b\x1b\x1b'
 ```
 

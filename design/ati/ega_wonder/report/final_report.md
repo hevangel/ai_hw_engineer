@@ -11,7 +11,7 @@ Date: research checkpoint. **No RTL, simulation, formal or synthesis has been ru
 | Synthesizable SV model, independent oracle, authentic DOS checks | Not started. |
 | Reproducible verification report and limitations | Not started. |
 
-Original-board checkpoint: BIOS v4.03 was dumped and examined; its ATI registers are at 2C8h/2C9h with indices 00h-1Eh, unlike the 800+. Per-index meaning is still unknown.
+Original-board checkpoint: BIOS v4.03 was dumped and examined; its ATI registers are at 2C8h/2C9h with indices 00h-1Eh, unlike the 800+. Per-index map recovered from the BIOS (spec 5.8): SoftSense is an NMI trap with a 6-entry capture FIFO at indices 20h-2Bh; indices 18h/19h point to the current EGA parameter table, 1Ah holds the mode, 10h the CRTC offset. Confirmed rows are checked against mode-set traces; the rest are inferred from code.
 
 ## Reproducing the research
 

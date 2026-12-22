@@ -3,15 +3,17 @@
 # dependencies = ["unicorn==2.1.4"]
 # ///
 """Run the ATI EGA Wonder v4.03 video BIOS on an 8086 (unicorn) with a register-shadow card stub; log port writes.
-usage: rom_run.py ROM.bin [--mode N ...] [--dips HEX] [--max N]
+usage: rom_run.py ROM.bin [--mode N ...] [--dips HEX] [--ro IDX=VAL ...] [--verbose]
 The stub returns written values for indexed registers and toggles 3DAh/3C2h status. It does not model the card,
-so mode-set routines that depend on real hardware answers stop early (see spec 5.7)."""
+3C2h bit 4 returns the DIP switch selected by 3C2h bits 2-3 (IBM EGA convention); --dips 9 gives
+BIOS mode 3 on an enhanced colour display. --ro holds an ATI index at a fixed read value.
+--verbose prints every executed ROM instruction during the mode sets to stderr."""
 import argparse,sys
 from unicorn import *
 from unicorn.x86_const import *
 ap=argparse.ArgumentParser(); ap.add_argument('rom'); ap.add_argument('--mode',action='append',default=[])
 ap.add_argument('--dips',default='06'); ap.add_argument('--max',type=int,default=5_000_000)
-ap.add_argument('--verbose',action='store_true'); a=ap.parse_args()
+ap.add_argument('--verbose',action='store_true'); ap.add_argument('--ati',action='append',default=[]); ap.add_argument('--ro',action='append',default=[]); a=ap.parse_args()
 mu=Uc(UC_ARCH_X86,UC_MODE_16); mu.mem_map(0,0x100000)
 rom=open(a.rom,'rb').read(); mu.mem_write(0xC0000,rom)
 import collections
@@ -20,6 +22,9 @@ def on_code(mu,addr,size,_):
     if 0xc0000<=addr<0xd0000 or addr<0x1000 or addr>=0xf0000: hist.append((addr,bytes(mu.mem_read(addr,size)).hex()))
 log=[]; sh={}; idx={'3c4':0,'3ce':0,'3d4':0,'3b4':0,'2c8':0}; ff=[0]; t=[0]; cur=['init']
 vals={}   # (base,idx)->val
+RO={int(k,16):int(v,16) for k,v in (x.split('=') for x in a.ro)}
+for kv in a.ati:
+    k,v=kv.split('='); vals[(0x2c8,int(k,16))]=int(v,16)
 ATI=0x2c8
 def pc(): return '%04x:%04x'%(mu.reg_read(UC_X86_REG_CS),mu.reg_read(UC_X86_REG_IP))
 def on_out(mu,port,size,val,_):
@@ -39,8 +44,10 @@ def on_in(mu,port,size,_):
     if port in(0x3da,0x3ba):
         ff[0]=0; ph=t[0]%64; return (0x09 if ph<8 else 0)|(0x01 if ph<16 else 0) 
     if port==0x3c2:
-        ph=t[0]%64; sw=(int(a.dips,16)>>((t[0]//1)%4))&1   # switch-sense stub
-        return (0x80 if ph<8 else 0)|(0x10 if (int(a.dips,16)>>3)&1 else 0)|0x60
+        ph=t[0]%64; sel=(sh.get(0x3c2,0)>>2)&3   # IBM EGA: 3C2 bits 2-3 select a switch
+        sw=(int(a.dips,16)>>sel)&1                # bit set = switch OFF (open)
+        return (0x80 if ph<8 else 0)|(0x10 if sw else 0)|0x60
+    if port==ATI+1 and idx['2c8'] in RO: return RO[idx['2c8']]
     for b in (0x3c4,0x3ce,0x3d4,0x3b4,ATI):
         if port==b+1: return vals.get((b,idx[f'{b:x}']),0)
     if port==0x3c1: return vals.get((0x3c0,idx.get('3c0',0)),0)
@@ -79,10 +86,18 @@ why=''
 try: mu.emu_start(0x7c00,0x7c05,count=a.max)
 except UcError as e: why=f'init error {e} @{pc()}'
 if a.verbose: print('\n'.join('%05x %s'%h for h in hist),file=sys.stderr)
+print('BDA after init: 410=%02x 449=%02x 463=%04x 487=%02x 488=%02x 489=%02x'%(*mu.mem_read(0x410,1),*mu.mem_read(0x449,1),int.from_bytes(mu.mem_read(0x463,2),'little'),*mu.mem_read(0x487,3)),file=sys.stderr)
 print('init done:',why or 'ok','; log entries',len(log),file=sys.stderr)
 init_n=len(log)
+from capstone import *
+_md=Cs(CS_ARCH_X86,CS_MODE_16)
+def tr(mu,addr,size,_):
+    if 0xc0000<=addr<0xd0000:
+        b=bytes(mu.mem_read(addr,size)); i=list(_md.disasm(b,addr&0xffff))
+        print('%04x %-14s %s'%(addr&0xffff,b.hex(),(i[0].mnemonic+' '+i[0].op_str) if i else '?'),file=sys.stderr)
 for m in a.mode:
     cur[0]=f'mode {m}'; n0=len(log)
+    if a.verbose: mu.hook_add(UC_HOOK_CODE,tr)
     mode=int(m,16)
     mu.mem_write(0x7d00,bytes([0xb8,mode,0x00,0xcd,0x10,0xf4]))
     W(UC_X86_REG_SP,0x7000)
