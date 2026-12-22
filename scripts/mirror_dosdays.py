@@ -3,6 +3,7 @@
 
 import argparse
 import itertools
+import re
 import shlex
 import shutil
 import subprocess
@@ -11,7 +12,7 @@ import time
 import urllib.robotparser
 from email.parser import BytesHeaderParser
 from email.utils import parsedate_to_datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urljoin, urlsplit
 
 import scrape_site as site
@@ -23,6 +24,15 @@ WORKERS = tuple(f"oc{number}.hevangel.com" for number in (2, 3, 4))
 HOSTS = {"dosdays.co.uk", "www.dosdays.co.uk"}
 INTERVAL = 30
 REDIRECTS = {301, 302, 303, 307, 308}
+CATALOGS = ("/dos_software_index.php", "/topics/dos_games.php",
+            "/dos_hardware_index.php")
+DOWNLOAD_EXTENSIONS = {
+    ".7z", ".arc", ".arj", ".bin", ".bz2", ".cab", ".com", ".cue", ".dsk",
+    ".exe", ".gz", ".ima", ".img", ".iso", ".lha", ".lzh", ".msi", ".rar",
+    ".rom", ".tar", ".td0", ".tgz", ".vhd", ".xz", ".z", ".zip",
+}
+PAGE_EXTENSIONS = {"", ".htm", ".html", ".php", ".xhtml"}
+SCRIPT_STRING = re.compile(r"([\"'])([^\"'<>\r\n]+)\1")
 
 
 class CrawlPaused(RuntimeError):
@@ -63,6 +73,37 @@ def retry_delay(headers, default):
         return parsedate_to_datetime(value).timestamp() - time.time()
     except (ValueError, OverflowError):
         return default
+
+
+def crawl_priority(url):
+    path = urlsplit(url).path.lower()
+    if path in CATALOGS or url == START:
+        return 0
+    extension = PurePosixPath(path).suffix
+    if extension in DOWNLOAD_EXTENSIONS:
+        return 1
+    if path.startswith(("/topics/games/", "/topics/software/", "/topics/manufacturers/")):
+        if extension in PAGE_EXTENSIONS:
+            return 2
+    return 3 if extension in PAGE_EXTENSIONS else 4
+
+
+def script_links(text):
+    """Find literal catalog and download URLs in DOS Days' inline scripts."""
+    for block in site.SCRIPT_BLOCK_RE.finditer(text):
+        code = block.group(2)
+        for match in site.ATTR_VALUE_RE.finditer(code):
+            yield site.html_mod.unescape(match.group("value"))
+        for _, literal in SCRIPT_STRING.findall(code):
+            literal = literal.replace(r"\/", "/")
+            try:
+                path = urlsplit(literal).path
+            except ValueError:
+                continue
+            suffix = PurePosixPath(path).suffix.lower()
+            if suffix in DOWNLOAD_EXTENSIONS or suffix in PAGE_EXTENSIONS - {""}:
+                if not any(char in literal for char in "\t(){}"):
+                    yield literal
 
 
 class SSHDownloads:
@@ -153,6 +194,16 @@ class DOSDaysMirror(site.SiteMirror):
         rel = super().local_path(url)
         return f"{rel}.html" if rel.lower().endswith(".php") else rel
 
+    def save_html(self, url, page_url, rel, ctype, body):
+        super().save_html(url, page_url, rel, ctype, body)
+        text, _ = site.decode_text(body, site.sniff_charset(ctype, body))
+        if text is not None:
+            for link in script_links(text):
+                try:
+                    self.enqueue(urljoin(page_url, link))
+                except ValueError:
+                    continue
+
     def fetch(self, url, *, robots=False):
         for _ in range(10):
             url = site.canonical_url(url)
@@ -192,17 +243,19 @@ class DOSDaysMirror(site.SiteMirror):
 
     def crawl(self):
         self.seed()
+        for catalog in CATALOGS:
+            self.enqueue(urljoin(self.start_url, catalog))
         processed = 0
         try:
             while self.queue and (not self.limit or processed < self.limit):
-                url = self.queue[0]
+                url = min(self.queue, key=crawl_priority)
                 code, headers, final = self.fetch(url)
                 if isinstance(code, int) and 500 <= code:
                     self.downloads.defer(300)
                     raise CrawlPaused(f"HTTP {code} from {final}; retry later")
                 status = self.store(url, final, headers) if code == 200 else str(code)
                 self.seen[url] = status
-                self.queue.popleft()
+                self.queue.remove(url)
                 self.counts[status] += 1
                 self.save_state()
                 processed += 1

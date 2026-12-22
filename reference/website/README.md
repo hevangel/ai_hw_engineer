@@ -6,6 +6,13 @@ repository root with `uv` and OpenSSH installed. Configure trusted host keys and
 batch SSH access through `oc1.hevangel.com` to `oc2.hevangel.com`,
 `oc3.hevangel.com`, and `oc4.hevangel.com`. Each worker needs `curl`.
 
+The software, games, and hardware catalogs are explicit starting points because
+the homepage builds their menu in JavaScript. The crawler also follows literal
+catalog and download links in inline scripts. It prioritizes archives, disk
+images, executables, and catalog pages ahead of most images and other assets.
+All linked files hosted by DOS Days are eligible regardless of extension. Games
+and software that DOS Days links to on other sites remain external links.
+
 ```sh
 uv run --no-project python scripts/mirror_dosdays.py
 ```

@@ -9,6 +9,19 @@ import mirror_dosdays as dos
 
 
 class DOSDaysMirrorTests(unittest.TestCase):
+    def test_script_menu_and_binary_links_are_discovered_and_prioritized(self):
+        markup = """<script>
+        menu.insertAdjacentHTML('afterbegin', '<a href="/dos_software_index.php">Software</a>');
+        slides[1] = new Array(15, "Games", "images/banner.png", "/topics/dos_games.php");
+        window.open('/media/game image.ima?version=1');
+        </script>"""
+        links = set(dos.script_links(markup))
+        self.assertIn("/dos_software_index.php", links)
+        self.assertIn("/topics/dos_games.php", links)
+        self.assertIn("/media/game image.ima?version=1", links)
+        self.assertLess(dos.crawl_priority("https://dosdays.co.uk/media/driver.ZIP"),
+                        dos.crawl_priority("https://dosdays.co.uk/media/cover.png"))
+
     def test_robots_combines_the_sites_two_wildcard_groups(self):
         rules = dos.RobotsRules()
         rules.parse(["User-agent: *", "Allow: /", "", "User-agent: *",
