@@ -1,5 +1,10 @@
 {
   "families": {
+    "cyrix_cx486": [
+      "cyrix_cx486slc",
+      "cyrix_cx486dlc",
+      "cyrix_cx486dx"
+    ],
     "xilinx_xc2000": [
       "xc2064"
     ],
@@ -43,6 +48,10 @@
     "intel_8086_8088": [
       "intel_8086",
       "intel_8088"
+    ],
+    "intel_80186": [
+      "intel_80186",
+      "intel_80188"
     ],
     "intel_mcs48": [
       "intel_8042"

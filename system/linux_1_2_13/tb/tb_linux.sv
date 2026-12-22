@@ -10,7 +10,10 @@ module tb_linux #(
     parameter bit WRITE_BACK = 1'b1
     /* verilator lint_on UNUSEDPARAM */
 );
-    localparam bit I486 = CPU != 386;
+    // Cyrix profiles: 4861 Cx486DLC (386DX pins), 4862 Cx486SLC (386SX pins)
+    // and 4863 Cx486DX. The first two keep the 386 bus handshake.
+    localparam bit CYRIX_386_PINS = CPU == 4861 || CPU == 4862;
+    localparam bit I486 = CPU != 386 && !CYRIX_386_PINS;
     localparam int RAM_BYTES = 8 * 1024 * 1024;
     localparam int DEFAULT_TICK_PERIOD = 32768;
     logic clk = 0, rst_n = 0;
@@ -136,6 +139,23 @@ module tb_linux #(
             .cache_oe(unused_cache_oe), .hitm_oe(unused_hitm_oe), .retire(unused_retire),
             .halted, .shutdown, .stop_grant(unused_grant), .debug_state(state_data)
         );
+    end else if (CPU == 4863) begin : cxdx
+        logic unused_first, unused_follow, unused_last, unused_fetch;
+        logic unused_lock, unused_pcd, unused_pwt, unused_retire, unused_ferr;
+        assign inta_first = 0;
+        // Cache RAM below 640K and above 1M, as the board's KEN# would.
+        cyrix_cx486dx cpu (
+            .clk, .rst_n, .intr, .nmi(1'b0), .ignne_n(1'b1), .a20m_n(1'b1),
+            .ferr_n(unused_ferr), .flush(1'b0), .snoop_valid(1'b0), .snoop_addr('0),
+            .mem_valid(valid), .mem_fill_first(unused_first),
+            .mem_fill_follow(unused_follow), .mem_fill_last(unused_last), .mem_addr(word_addr),
+            .mem_write(write_cycle), .mem_be(be), .mem_wdata(wdata), .mem_io(io_cycle),
+            .mem_fetch(unused_fetch), .mem_locked(unused_lock), .mem_inta(inta),
+            .mem_special(special), .mem_pcd(unused_pcd), .mem_pwt(unused_pwt),
+            .mem_ready(valid), .mem_rdata(rdata), .mem_cacheable(address < 32'ha0000 ||
+                (address >= 32'h100000 && address < RAM_BYTES)),
+            .retire(unused_retire), .halted, .shutdown, .debug_state(state_data)
+        );
     end else if (I486) begin : dx486
         logic unused_first, unused_follow, unused_last, unused_fetch;
         logic unused_lock, unused_pcd, unused_pwt, unused_retire, unused_ferr;
@@ -153,6 +173,61 @@ module tb_linux #(
             .mem_ready(valid), .mem_rdata(rdata), .mem_cacheable(1'b0),
             .retire(unused_retire), .halted, .shutdown, .debug_state(state_data)
         );
+    end else if (CPU == 4861) begin : dlc
+        logic ads_n, mio, dc, unused_lock, unused_doe, unused_hlda;
+        int cache_hits;
+        always_ff @(posedge clk)
+            if (!rst_n) valid <= 0;
+            else valid <= !ads_n;
+        assign io_cycle = !mio;
+        assign inta = !mio && !dc && !write_cycle;
+        assign inta_first = inta && word_addr == 1;
+        assign special = mio && !dc && write_cycle;
+        logic [3:0] be_n;
+        assign be = ~be_n;
+        cyrix_cx486dlc cpu (
+            .clk, .rst_n, .ads_n, .a_o(word_addr), .be_n, .mio_o(mio), .dc_o(dc),
+            .wr_o(write_cycle), .lock_n(unused_lock), .d_o(wdata), .d_oe(unused_doe),
+            .d_i(rdata), .ready_n(1'b0), .bs16_n(1'b1), .hold(1'b0), .hlda(unused_hlda),
+            .ken_n(1'b1), .flush_n(1'b1), .a20m_n(1'b1), .cp_present_i(1'b0), .pereq_i(1'b0),
+            .busy_n(1'b1), .error_n(1'b1), .intr_i(intr), .nmi_i(1'b0),
+            .dbg_state_o(state_data), .halted_o(halted), .shutdown_o(shutdown)
+        );
+        always_ff @(posedge clk)
+            if (!rst_n) cache_hits <= 0;
+            else if (cpu.front.fresh && cpu.front.hit) cache_hits <= cache_hits + 1;
+        final $display("Cx486DLC on-chip cache read hits: %0d", cache_hits);
+    end else if (CPU == 4862) begin : slc
+        logic ads_n, mio, dc, bhe_n, ble_n, unused_lock, unused_doe, unused_hlda;
+        logic [23:1] half_addr;
+        logic [15:0] half_wdata;
+        int cache_hits;
+        always_ff @(posedge clk)
+            if (!rst_n) valid <= 0;
+            else valid <= !ads_n;
+        assign io_cycle = !mio;
+        assign inta = !mio && !dc && !write_cycle;
+        assign inta_first = inta && word_addr == 1;
+        assign special = mio && !dc && write_cycle;
+        // 16-bit lanes onto the 32-bit bench; the top 64K of the 24-bit
+        // space is the boot ROM.
+        assign word_addr = {(mio && half_addr[23:16] == 8'hff) ? 8'hff : 8'h00,
+                            half_addr[23:2]};
+        assign be = half_addr[1] ? {!bhe_n, !ble_n, 2'b00} : {2'b00, !bhe_n, !ble_n};
+        assign wdata = {half_wdata, half_wdata};
+        cyrix_cx486slc cpu (
+            .clk, .rst_n, .ads_n, .a_o(half_addr), .bhe_n, .ble_n, .mio_o(mio), .dc_o(dc),
+            .wr_o(write_cycle), .lock_n(unused_lock), .d_o(half_wdata), .d_oe(unused_doe),
+            .d_i(half_addr[1] ? rdata[31:16] : rdata[15:0]), .ready_n(1'b0),
+            .hold(1'b0), .hlda(unused_hlda),
+            .ken_n(1'b1), .flush_n(1'b1), .a20m_n(1'b1), .cp_present_i(1'b0), .pereq_i(1'b0),
+            .busy_n(1'b1), .error_n(1'b1), .intr_i(intr), .nmi_i(1'b0),
+            .dbg_state_o(state_data), .halted_o(halted), .shutdown_o(shutdown)
+        );
+        always_ff @(posedge clk)
+            if (!rst_n) cache_hits <= 0;
+            else if (cpu.front.fresh && cpu.front.hit) cache_hits <= cache_hits + 1;
+        final $display("Cx486SLC on-chip cache read hits: %0d", cache_hits);
     end else begin : dx386
         logic ads_n, mio, dc, unused_lock, unused_doe, unused_hlda, unused_boundary;
         always_ff @(posedge clk)
@@ -413,7 +488,7 @@ module tb_linux #(
                     assert (protected_mode && paged && user_mode && timer_irqs > 0 &&
                             identifies > 0 && disk_irqs > 0 && sectors_read > 0)
                         else $fatal(1, "Linux bring-up missed an architectural checkpoint");
-                    assert (has_screen_line("1.2.13") && has_screen_line(I486 ? "i486" : "i386"))
+                    assert (has_screen_line("1.2.13") && has_screen_line(CPU != 386 ? "i486" : "i386"))
                         else $fatal(1, "uname did not report Linux 1.2.13 and the expected CPU");
                     dump_screen();
                     $display("PASS: i%0d Linux 1.2.13, %0d clocks, %0d timer IRQs, %0d disk IRQs, %0d sectors",

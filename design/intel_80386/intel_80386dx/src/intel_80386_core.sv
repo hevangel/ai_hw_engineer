@@ -94,7 +94,9 @@ module intel_80386_core #(
     parameter bit I486_LEGACY_CMPXCHG = 1'b0,
     // Later 486-class additions used by the Am5x86: CPUID, EFLAGS.ID, SMM,
     // SRESET, STPCLK#, FLUSH# sequencing and the TR3-TR5 cache test port.
-    parameter bit I486_ENHANCED = 1'b0
+    parameter bit I486_ENHANCED = 1'b0,
+    // CR0 at RESET for the 486 profile; 486-class parts differ here.
+    parameter logic [31:0] I486_CR0_RESET = 32'h6000_0000
 ) (
     input  logic        clk,
     input  logic        rst_n,
@@ -912,7 +914,7 @@ module intel_80386_core #(
       eflags <= 32'h0000_0002;
       // PRM 10.1: CR0.ET (bit 4) is set at reset when an 80387 is present.
       cr0 <= I486_ENHANCED && rst_n ? ({1'b0, cr0[30:29], 29'b0} | CR0_FIXED_BITS) :
-             I486_PROFILE ? (32'h6000_0000 | CR0_FIXED_BITS)
+             I486_PROFILE ? (I486_CR0_RESET | CR0_FIXED_BITS)
                           : {27'b0, cp_present_i, 4'b0};
       cr2 <= 32'b0; cr3 <= 32'b0; dr6 <= 32'hFFFF_0FF0; dr7 <= 32'h0000_0400;
       for (lk = 0; lk < 4; lk = lk + 1) dr[lk] <= 32'b0;
