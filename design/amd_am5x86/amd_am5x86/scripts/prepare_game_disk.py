@@ -6,8 +6,9 @@
 
 The inputs are the archives as published; their SHA-256 values are checked.
 Quake needs the `lha` command. AUTOEXEC.BAT starts a timed demo, so that the
-frames do not depend on the speed of the machine, and -stdvid keeps the text of
-Quake's console independent of the video BIOS. Outputs hold copyrighted
+frames do not depend on the speed of the machine. For Quake a fixed
+host_framerate does the same for the console and effects, and -stdvid keeps
+the console text independent of the video BIOS. Outputs hold copyrighted
 shareware: keep them out of the repository.
 """
 import hashlib
@@ -107,7 +108,8 @@ def write_files(disk, files):
 
 GAMES = {
     "doom": (doom_files, "DOOM -timedemo demo1 -nosound -nomouse -nojoy"),
-    "quake": (quake_files, "QUAKE -stdvid -nosound -nocdaudio -nojoy -nolan -noserial +timedemo demo1"),
+    "quake": (quake_files, "QUAKE -stdvid -nosound -nocdaudio -nojoy -nolan -noserial "
+              "+host_framerate 0.05 +timedemo demo1"),
 }
 
 
