@@ -10,4 +10,4 @@ Primary sources: 171863-003 (Release 2.0/2.1), 171874-001 data sheet. Selected p
 
 Documents: [specification](spec/spec.md), with transcribed tables in `spec/*.tsv` checked by `scripts/check_ip_tables.py`.
 
-Main gaps: the Release 2 descriptor and port layouts are in a GDP manual edition not yet found, so logical mode cannot be built yet. The part also does not share a memory format with the Release 3.2 GDP chosen for the 43201/43202.
+Main gap: the Release 2 GDP manual (171860-002) was not found online. Descriptor layouts were recovered from Intel's 1981 debugger templates, but port, carrier and communication segment layouts are still missing, so message functions cannot be built yet. The part also does not share a memory format with the Release 3.2 GDP chosen for the 43201/43202.

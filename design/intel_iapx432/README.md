@@ -60,6 +60,6 @@ The [43202 specification](intel_43202/spec/spec.md) now covers the object repres
 
 The encoding tables agree with two third-party transcriptions apart from the five opcodes in ledger A1.
 
-The [43203 specification](intel_43203/spec/spec.md) covers the Interface Processor at Release 2.1: windows, the 28 functions (29 table rows across the two modes), physical mode, messages, dispatching, initialization, faults, interrupts and pins. Its ledger (I1 to I20) records two gaps that block RTL: the Release 2 descriptor layouts (I10) and the physical-mode startup address (I20).
+The [43203 specification](intel_43203/spec/spec.md) covers the Interface Processor at Release 2.1: windows, the 28 functions (29 table rows across the two modes), physical mode, messages, dispatching, initialization, faults, interrupts and pins. Its ledger (I1 to I20) records one gap that blocks message functions: the Release 2 port, carrier and communication segment layouts (I10). The descriptor layouts were recovered from the 1981 Workstation User's Guide (172097-001).
 
-Open next steps: decide how to use AdaPX as an executable reference; locate real Release 3.2 code or hardware results for the open ledger items; find a Release 2 GDP manual (171860-002 or similar) for the 43203; member specs for 43204 and 43205.
+Open next steps: decide how to use AdaPX as an executable reference; locate real Release 3.2 code or hardware results for the open ledger items; find a Release 2 GDP manual (171860-002, not found online as of December 2026) for the 43203; member specs for 43204 and 43205.

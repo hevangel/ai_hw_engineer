@@ -175,6 +175,38 @@ def windows(rows):
     check(all(a[1] <= b[0] for a, b in zip(spans, spans[1:])), "INIT windows overlap")
 
 
+def descriptors(rows, r32):
+    """Pre-Release 3 layouts against iMAX, IPM p.C-5 and Release 3.2."""
+    def group(rs):
+        g = {}
+        for r in rs:
+            g.setdefault(r["structure"], {})[r["field"]] = (int(r["msb"]), int(r["lsb"]))
+        return g
+    new, old = group(rows), group(r32)
+    width = {r["structure"]: int(r["width"]) for r in rows}
+    for name, fields in new.items():
+        used = [b for m, l in fields.values() for b in range(l, m + 1)]
+        check(all(m >= l for m, l in fields.values()) and max(used) < width[name] and
+              len(used) == len(set(used)), f"{name}: bad or overlapping fields")
+    ad, sd = new["access_descriptor"], new["storage_descriptor"]
+    check(sum(m - l + 1 for m, l in ad.values()) == 32, "access descriptor has holes")
+    # iMAX p.DEF-11 rights constants.
+    for f, v in (("type_rights", 2), ("delete_rights", 2**16), ("write_rights", 2**19),
+                 ("unchecked_copy_rights", 2**17), ("read_rights", 2**18)):
+        check(1 << ad[f][1] == v, f"access descriptor {f} differs from iMAX")
+    # IPM p.C-5: the expected low five bits are A B V EE.
+    for f, bits in (("allocated", (4, 4)), ("base_type", (3, 3)),
+                    ("od_valid", (2, 2)), ("entry_type", (1, 0))):
+        check(sd[f] == bits, f"storage descriptor {f} differs from IPM p.C-5")
+    same = 0
+    for name in ("access_descriptor", "storage_descriptor"):
+        for f in new[name].keys() & old[name].keys():
+            check(new[name][f] == old[name][f], f"{name}.{f} differs from Release 3.2")
+            same += 1
+    check(same == 19, f"{same} fields shared with Release 3.2, expected 19")
+    return len(new), same
+
+
 def main():
     fn = load(SPEC / "ip_r21_functions.tsv")
     cw, ctx = objects(load(SPEC / "ip_r21_objects.tsv"))
@@ -193,11 +225,14 @@ def main():
     legal = [(x, w) for x in range(4) for w in (0, 1)
              if (x, w) not in {(1, 1), (2, 0), (3, 0), (3, 1)}]
     check(legal == [(0, 0), (0, 1), (1, 0), (2, 1)], "legal PS mode pairs")
+    nd, nsame = descriptors(load(SPEC / "ip_r2_descriptors.tsv"),
+                            load(GDP / "gdp_r32_formats.tsv"))
     for e in errors:
         print("ERROR:", e)
     print(f"{len(fn)} function rows, {len(s)} formats, {len(flt)} fault rows "
           f"({same} encodings equal to Release 3.2, {len(R32_KNOWN)} known different), "
-          f"{len(ipcs)} IPCs, {len(errors)} errors")
+          f"{len(ipcs)} IPCs, {nd} descriptor layouts ({nsame} fields equal to "
+          f"Release 3.2), {len(errors)} errors")
     return bool(errors)
 
 

@@ -19,6 +19,8 @@ instructions.
 | IPM1 | 171863-001, Jul 1981 | Release 1.1; used only to date changes |
 | DS | 171874-001 43203 data sheet, Feb 1981, Preliminary | Pins and buses; predates Release 2 |
 | ARM | 171860-004 GDP manual, Release 3.2 | Cross-checks only |
+| WUG | 172097-001 CDS Workstation User's Guide, Dec 1981, App. C | Access descriptor and object table entry layouts (I10) |
+| iMAX | 172103-002 iMAX 432 Reference Manual, May 1982 | Descriptor records, type codes, and the interface to Intel's own IP controller software |
 
 Page numbers are the printed ones. In the bitsavers PDF of IPM, chapter 2
 starts at PDF page 36, 3 at 48, 4 at 68, 5 at 80, 6 at 82, and appendices A
@@ -52,12 +54,15 @@ found.
 | [`ip_r21_faults.tsv`](ip_r21_faults.tsv) | Fault groups and faults per function |
 | [`ip_r21_ipcs.tsv`](ip_r21_ipcs.tsv) | Interprocessor messages |
 | [`ip_r21_init_windows.tsv`](ip_r21_init_windows.tsv) | Window attributes after INIT |
+| [`ip_r2_descriptors.tsv`](ip_r2_descriptors.tsv) | Access descriptor and object table entry layouts, from WUG |
 
 `python3 scripts/check_ip_tables.py` checks them. It compares the function
 pages with the Appendix A layout, fault encodings with system types, the
 layouts with the constants in Intel's Appendix F sample program, and shared
 IPC codes and fault names with the Release 3.2 tables. Result: 0 errors. Ten
-injected errors, covering all six tables, were each reported.
+injected errors, covering the six `ip_r21` tables, were each reported. The
+descriptor table is compared with iMAX rights constants, the entry-type fault
+bits on IPM p.C-5, and the fields it shares with Release 3.2.
 
 ## 2. Structure [IPM p.A-7]
 
@@ -484,7 +489,7 @@ same manuals, so its agreement is weak evidence.
 | I7 | ALTER MAP copies the access descriptor into the "current context" [p.B-6], but the mapped data segment slots are in the processor access segment [p.A-8] | Processor AS entries 16 to 20 | Open |
 | I8 | Process selection list starts at AS entry 21, and process 1 has index 4. Whether offset 0 is entry 21 or 20 is not stated. The sample program also says that the selected index "will equal one" where its own constant is 4 | Offset 0 is entry 21 (process 0). AdaPX uses entry 20 + n and rejects index 0 | Open |
 | I9 | IPC 8 invalidates the process selection index here, but ARM p.9-33 says that IPs ignore codes 8 to 14 | Implement it; the ARM covers a later release | Release difference |
-| I10 | Release 2 access descriptor, object table entry, port, carrier and communication segment layouts are not in IPM, which defers to a Release 2 GDP manual (171860-002 or similar) | None. Release 3.2 layouts must not be substituted silently | **Blocks logical-mode RTL** |
+| I10 | IPM gives no access descriptor, object table entry, port, carrier or communication segment layout and defers to a GDP manual. The Release 2 edition (171860-002) was not found online | Descriptors: use `ip_r2_descriptors.tsv`. ASSUMPTION: WUG names no component release, so applying it to 2.1 is inferred. IPM p.C-5 confirms bits 0 to 4 and the system types; iMAX, whose next version was to adapt to Release 3, confirms the rights bits, field set and type codes. Ports, carriers and communication segments: none; do not substitute Release 3.2 layouts silently | Descriptors resolved by inference. **Port, carrier and communication segment layouts still block SEND, RECEIVE, DISPATCH and IPCs** |
 | I11 | Processor binding faults print system type 00101 (process) on p.C-7, and 00110 (processor) on pp.C-9 and C-10 | 00110 | Probable misprint |
 | I12 | PS state after INIT is not given. DS says the slowest write sampling is set | 0101: write sample delay 1, XACK delay 10, interrupts on | Assumption |
 | I13 | The level of memory access and type test faults is not stated | Process level, as in Release 3.2 | Assumption |
@@ -494,13 +499,18 @@ same manuals, so its agreement is weak evidence.
 | I17 | Window fault code bit 2, access rights, has no description | Not generated; reads as 0 | Assumption |
 | I18 | DS predates Release 2: it lists refinement, DELAY and READ PROCESS CLOCK for the IP, and no indivisible operators | Use DS only for pins and bus protocol | Resolved |
 | I19 | Window 4 after INIT covers physical addresses 0 to FF, including the object table directory at 8. The manual does not mention the conflict | Hardware does nothing special; software moves window 4 | Inference |
-| I20 | Physical SEND TO PROCESSOR takes the address of a segment "which contains the image of the IP's processor object" [p.B-30]. How the communication segment is found from it is not stated | None. AdaPX treats the address as the communication segment itself | Open; **needed for startup** |
+| I20 | Physical SEND TO PROCESSOR takes the address of a segment "which contains the image of the IP's processor object" [p.B-30] | The operand is the physical address of the target's local communication segment. Intel's own interface names it `psor_lcom_adr` [iMAX p.IOI-57]; AdaPX does the same | Resolved by iMAX; the segment's field layout is still I10 |
 
 ## 13. Verification notes
 
 - The windows, function protocol and physical mode can be specified and built
-  without I10. Physical-mode startup of another processor also needs I20.
+  without I10. So can logical-mode addressing, with the inferred descriptor
+  layouts. Sending any IPC, including the startup message, needs the
+  communication segment layout, and port functions need the port and carrier
+  layouts (I10).
 - The oracle must not be derived from the RTL. Usable external checks so far are
   the Appendix F constants, the worked example on p.3-12, and Figures 3-4 to 3-6.
-- No surviving IP controller program or 432 memory image for Release 2 has been
-  located, so the repository's real-software requirement is unmet.
+- iMAX documents the PL/M-86 interface of Intel's IP controller [ch. IOI], a
+  source for checking constants. No complete controller program or 432 memory
+  image for Release 2 has been located, so the repository's real-software
+  requirement is unmet.
