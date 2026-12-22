@@ -41,6 +41,12 @@ module intel_43205_ecc #(
         for (int i = 0; i < 7; i++) begin
             wr_check_o[i] = ^(wr_data_i & DataRow[i*32 +: 32]) ^ ^(wr_addr_i & AddrRow[i*20 +: 20])
                           ^ CheckInvert[i] ^ force_bad_i;
+        end
+    end
+
+    // Separate from the write side, so that corrected data can feed it.
+    always_comb begin
+        for (int i = 0; i < 7; i++) begin
             syndrome_o[i] = ^(rd_data_i & DataRow[i*32 +: 32]) ^ ^(rd_addr_i & AddrRow[i*20 +: 20])
                           ^ CheckInvert[i] ^ rd_check_i[i];
         end

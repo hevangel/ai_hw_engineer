@@ -1,6 +1,6 @@
 # Specification: Intel iAPX 43205 (Memory Control Unit)
 
-**Status: three blocks exist in RTL (see the [report](../report/final_report.md));
+**Status: four blocks exist in RTL (see the [report](../report/final_report.md));
 there is no complete chip.** The target is architectural behaviour: registers, bus messages, error
 correction, refresh and recovery. Storage array cycle timing is not documented in
 the available manuals and is out of scope.
@@ -108,6 +108,12 @@ Chip order is spare 0, data 1 to 32, check bits 33 to 39 [C-19].
   writes back a corrected word.
 - Diagnostic bit 10 stops refresh requests, but the decrementer still counts.
   Bit 11 requests refresh continuously, at lower priority than accesses [10-2].
+- Order of service: timed refresh, then accesses, then continuous refresh [C-16].
+- Every location is checked "approximately once a second" [8-10]. No array size or
+  clock is given, but 256 Kbytes at 5 MHz fit: 65536 words at 77 clocks are
+  1.009 s.
+- Clear Memory takes about 40 ms for 256 Kbytes [6-9], or 610 ns a word: 3 clocks at 5 MHz,
+  5 at 8 MHz.
 - The decrementer holds its value during INIT. **Clear Memory must be issued
   after a cold start** to load it [C-26].
 
@@ -232,3 +238,9 @@ Ledger J in the 43204 specification covers shared items. "Adopted" and the
 | K17 | Device version value (Device Type bits 5:4) is not given | Parameter, default 00 |
 | K18 | When MACD is sampled relative to the D1 and D2 phases is not given | With D1 |
 | K19 | A scrub error while the array error log is in use: 7-15 says it is not logged; 7-16 and C-24 say any later error sets the overflow flag | It sets only the overflow flag, unless Diagnostic bit 4 is 1 |
+| K20 | An interval of 0 is not described. At 77 the period must be 77 clocks (C-25), so the timer reloads instead of showing 0 | 0 acts as 256 |
+| K21 | C-27 reloads the refresh address "when the count reaches zero", yet says `size + 1` full regions are covered | Address 0 is used, then the reload follows |
+| K22 | Refresh requests that pile up are not described | One is remembered. None is lost if a request starts within 40 clocks and a cycle ends within 30 |
+| K23 | With scrubbing disabled: 10-2 says bit 9 enables the *correction* during refresh; 5-10 describes checking and correcting on every refresh. Whether Disable ECC Correction affects scrubbing is not said | Every refresh checks its word and logs errors. Bit 9 only allows the write back. Bit 8 applies to accesses only |
+| K24 | Whether refresh goes on during Clear Memory is not said. The sweep uses the refresh address counter | No separate refresh. The sweep reaches every row in time, but its cycles must refresh all banks, as REFRESH does for a refresh cycle |
+| K25 | Whether the refresh address passes through the partial RAM remapping is not said | It should, or the scrub would read the bad quarter. To be built in stage 4 |

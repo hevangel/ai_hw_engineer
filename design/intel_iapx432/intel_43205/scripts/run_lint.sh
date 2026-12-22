@@ -6,7 +6,7 @@ echo "=== Lint: intel_43205 ==="
 for f in src/*.sv; do
     verilator --lint-only -Wall --top-module "$(basename "$f" .sv)" "$f"
 done
-for n in array regs; do
+for n in array regs refresh; do
     verilator --lint-only -Wall --timing --top-module "tb_intel_43205_$n" src/*.sv "tb/tb_intel_43205_$n.sv"
 done
 echo "=== Lint passed ==="

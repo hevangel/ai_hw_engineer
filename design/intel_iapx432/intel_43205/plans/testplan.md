@@ -26,11 +26,25 @@ The test reads the bounds, INIT value and access rights of all 59 fields, and th
 
 The rules that the table gives only in words (logs, collisions, bus state guard) are modelled by hand, so they share the reading in K15, K16 and K19 with the RTL.
 
+## Stage 3 (done): `tb_intel_43205_refresh`
+
+The refresh block runs with the real register and ECC blocks and a model of a 32K-word array that answers after random delays.
+
+| Test | Content |
+| --- | --- |
+| Rate | 128 refreshes in 1.9712 ms at 5 MHz (C-25); scrub pass of about a second (8-10, for an assumed 256 Kbytes at 5 MHz); all 128 rows in one period |
+| Order | Full rate under constant accesses; continuous refresh only in idle time; no timed request lost |
+| Control | Disable and continuous refresh, short interval, interval 0, writing the address during a cycle, wrap at address 0 |
+| Scrub | 300 damaged words: single and double errors with every setting of the three Diagnostic bits and a full or empty log |
+| Clear Memory | Random array becomes zero with correct check bits, each word once; start during another cycle; array size respected |
+| Warm start | Both decrementers keep their values |
+
+The refresh rate is checked against the printed figure. The scrub pass is only a plausibility check, since 8-10 gives no array size or clock. The rest shares readings K20 to K24 with the RTL.
+
 ## Later stages
 
 | Stage | Tests |
 | --- | --- |
-| 3 | 77-clock default interval, 128 refreshes in 1.9712 ms at 5 MHz (C-25), scrub corrects a single error, spare bit |
 | 4 | All access lengths and offsets, partial writes over single and double errors, Clear Memory |
 | 5 | The 14 message formats of Appendix F; the arbitration example in US 4,473,880; reply order |
 | 6 | Every error type, the bus switching table, shadow pairs |

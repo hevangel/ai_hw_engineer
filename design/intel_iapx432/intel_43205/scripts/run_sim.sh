@@ -22,8 +22,10 @@ run() {
 }
 run array src/intel_43205_ecc.sv src/intel_43205_addr_map.sv & a=$!
 run regs src/intel_43205_regs.sv & r=$!
+run refresh src/intel_43205_refresh.sv src/intel_43205_regs.sv src/intel_43205_ecc.sv & f=$!
 rc=0
 wait $a || { echo "FAIL: array"; rc=1; }
 wait $r || { echo "FAIL: regs"; rc=1; }
-for n in array regs; do echo "--- $n"; cat "$W/$n.log"; done
+wait $f || { echo "FAIL: refresh"; rc=1; }
+for n in array regs refresh; do echo "--- $n"; cat "$W/$n.log"; done
 exit $rc
