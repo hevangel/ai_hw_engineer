@@ -15,6 +15,7 @@ and a host bridge for external storage, media and user input.
 | DEC PDP-1 (Am29xx bit-slice reconstruction) | 1959 | 5× Am2901, Am2910, 4096-word core, Type 30 display, paper tape, typewriter | [pdp1_am29xx/](pdp1_am29xx/) |
 | MITS Altair 8800 | 1975 | Intel 8080, 88-SIO, front panel, 16 KiB RAM | [altair_8800/](altair_8800/) |
 | Space Invaders arcade | 1978 | Intel 8080, hardware shift register, 8 KiB ROM, 1 KiB RAM + 7 KiB VRAM | [space_invaders/](space_invaders/) |
+| Pac-Man arcade | 1980 | Zilog Z80, 16 KiB ROM, ~2 KiB RAM, 1 KiB videoram + 1 KiB colorram, 8 sprites, Namco WSG sound | [pac_man/](pac_man/) |
 | Apple IIe functional virtual platform | 1983 | NMOS 6502, IIe MMU, IOU, timing PAL, 128 KiB RAM | [apple_iie/](apple_iie/) |
 | Apple II revision-0 (functional; fidelity validation ongoing) | 1977 | MOS 6502 plus 82 support IC packages | [apple_ii/](apple_ii/) |
 | BUSICOM 141-PF printing calculator | 1971 | 4004, 5×4001, 2×4002, 3×4003 | [busicom_141pf/](busicom_141pf/) |
