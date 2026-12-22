@@ -478,10 +478,11 @@ module p5_fpu_trans
                             finish(x0, x1, 2'd0, 16'h0400, 16'h0400, 1'b1);
                         else if (d_nan(d0)) begin
                             // glibc returns x/x or x-x: the quiet NaN
-                            xt = from_f64(d_quiet(d0));
-                            if (lop == 4'b0010) finish(xt, X_ONE, 2'd2, 16'h0, 16'h0400, 1'b0);
-                            else if (lop == 4'b1011) finish(xt, xt, 2'd2, 16'h0, 16'h0400, 1'b0);
-                            else finish(xt, xt, 2'd0, 16'h0, 16'h0400, 1'b0);
+                            logic [79:0] qn;
+                            qn = from_f64(d_quiet(d0));
+                            if (lop == 4'b0010) finish(qn, X_ONE, 2'd2, 16'h0, 16'h0400, 1'b0);
+                            else if (lop == 4'b1011) finish(qn, qn, 2'd2, 16'h0, 16'h0400, 1'b0);
+                            else finish(qn, qn, 2'd0, 16'h0, 16'h0400, 1'b0);
                         end else if (d_zero(d0)) begin
                             if (lop == 4'b0010) finish(from_f64(d0), X_ONE, 2'd2, 16'h0, 16'h0400, 1'b0);
                             else if (lop == 4'b1011) finish(from_f64(d0), X_ONE, 2'd2, 16'h0, 16'h0400, 1'b0);

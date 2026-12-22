@@ -93,8 +93,10 @@ module p5_cpu import p5_pkg::*; #(
     logic inta_req, inta_done;
     logic [7:0] inta_vector;
     logic snp_valid, snp_inv, snp_hit, snp_mod, snp_pending;
-    logic [31:5] snp_addr;
-    logic b_req, b_write, b_line, b_cacheable, b_lock, b_pcd, b_pwt, b_snoop, b_done, b_filled, b_wb;
+    logic [31:5] snp_addr, s_addr;
+    logic s_req, s_done;
+    logic [255:0] s_wline;
+    logic b_req, b_write, b_line, b_cacheable, b_lock, b_pcd, b_pwt, b_done, b_filled, b_wb;
     logic [31:3] b_addr;
     logic [7:0] b_be;
     logic [63:0] b_wdata;
@@ -110,7 +112,7 @@ module p5_cpu import p5_pkg::*; #(
     always_comb begin
         perf_ext.rd_miss = b_req && b_done && !b_write && !mem_walk;
         perf_ext.wr_miss = b_req && b_done && b_write && !b_line && !mem_walk;
-        perf_ext.write_back = b_req && b_done && b_write && b_line;
+        perf_ext.write_back = s_done || (b_req && b_done && b_write && b_line);
         perf_ext.snoop = snp_valid;
         perf_ext.snoop_hit = snp_valid && snp_hit;
         perf_ext.bus_busy = biu_busy;
@@ -198,15 +200,15 @@ module p5_cpu import p5_pkg::*; #(
         .st_valid, .st_line,
         .c_req, .c_line_addr(c_addr[31:5]), .c_dirty,
         .flush_req, .flush_wb, .flush_done,
-        .snp_valid, .snp_inv, .snp_addr, .snp_hit, .snp_mod, .snp_pending,
-        .b_req, .b_write, .b_line, .b_cacheable, .b_lock, .b_pcd, .b_pwt, .b_snoop, .b_addr, .b_be,
+        .snp_valid, .snp_inv, .snp_addr, .snp_hit, .snp_mod, .snp_pending, .s_req, .s_wline, .s_addr, .s_done,
+        .b_req, .b_write, .b_line, .b_cacheable, .b_lock, .b_pcd, .b_pwt, .b_addr, .b_be,
         .b_wdata, .b_wline, .b_done, .b_filled, .b_wb, .b_rdata(r_quad), .b_rline(r_line)
     );
 
     p5_biu biu (
         .clk, .rst_n,
         .d_req(b_req), .d_write(b_write), .d_line(b_line), .d_cacheable(b_cacheable), .d_lock(b_lock),
-        .d_pcd(b_pcd), .d_pwt(b_pwt), .d_snoop(b_snoop), .d_addr(b_addr), .d_be(b_be),
+        .d_pcd(b_pcd), .d_pwt(b_pwt), .d_addr(b_addr), .d_be(b_be),
         .d_wdata(b_wdata), .d_wline(b_wline), .d_done(b_done), .d_filled(b_filled), .d_wb(b_wb), .lock_hold,
         .c_req, .c_cacheable, .c_pcd, .c_pwt, .c_wait(c_dirty), .c_addr, .c_done, .c_filled(c_line_valid),
         .r_line, .r_quad,
@@ -216,7 +218,7 @@ module p5_cpu import p5_pkg::*; #(
         .sp_req, .sp_be_n, .sp_done, .sp_addr(bt_target), .sp_code32(bt_code32), .busy(biu_busy),
         .dp_out, .dp_in, .dp_valid, .pchk_n, .ap_out, .apchk_n, .ap_in, .pen_n, .buschk_n, .bt,
         .mc_set, .mc_addr, .mc_type,
-        .snp_valid, .snp_inv, .snp_addr, .snp_hit(snp_hit || csnoop_hit), .snp_mod, .snp_pending,
+        .snp_valid, .snp_inv, .snp_addr, .snp_hit(snp_hit || csnoop_hit), .snp_mod, .snp_pending, .s_req, .s_wline, .s_addr, .s_done,
         .ads_n, .m_io_n, .d_c_n, .w_r_n, .cache_n, .lock_n, .pcd, .pwt, .a, .be_n, .d_out, .d_oe, .d_in,
         .brdy_n, .ken_n, .wb_wt_n, .boff_n, .ahold, .hold, .eads_n, .inv, .a_in, .hlda, .hit_n, .hitm_n, .breq
     );

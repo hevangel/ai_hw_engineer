@@ -105,7 +105,8 @@ module p5_prefetch (
         for (int i = 0; i < 4; i++) if (inv[i] && inv_addr[i] == mphys[31:5]) kill_now = 1;
     end
     assign uncached_data = busy && c_done && !c_line_valid && keep && !steer && !kill_now && fa[31:3] == mlin;
-    assign snoop_hit = (valid0[inv_addr[3][11:5]] && tags0[inv_addr[3][11:5]] == inv_addr[3][31:12]) ||
+    assign snoop_hit = (busy && inv_addr[3] == mphys[31:5]) ||        // being filled
+                       (valid0[inv_addr[3][11:5]] && tags0[inv_addr[3][11:5]] == inv_addr[3][31:12]) ||
                        (valid1[inv_addr[3][11:5]] && tags1[inv_addr[3][11:5]] == inv_addr[3][31:12]);
 
     logic [255:0] fresh;

@@ -19,7 +19,8 @@
 // to D0h arrives as a message (p5_pkg::apic_msg_t); D4h sets the status of
 // later commands, or with bit 7 the remote-read data to return (bits 6:0);
 // D8h selects what F0h reads: 0 the counts above, 1 the last message sent,
-// 2 the number sent, 3 bits rx hit, retry, focus of the last message received.
+// 2 the number sent, 4 the byte enables (inverted) of the last four special
+// cycles, 5 the number of write-back bursts, 6 of all bursts, 3 bits rx hit, retry, focus of the last message received.
 module tb_arch #(parameter bit APIC = 0);
     /* verilator lint_off UNUSEDSIGNAL */
     logic clk = 0, rst_n = 0;
@@ -43,7 +44,9 @@ module tb_arch #(parameter bit APIC = 0);
     logic [7:0] n_flush = 0, n_shut = 0, n_trace = 0;
     `include "p5_pins.svh"
     logic [31:0] io_value;
-    logic [1:0] io_sel = 0;
+    logic [2:0] io_sel = 0;
+    logic [31:0] specials = 0;
+    int n_wback = 0;
     logic [2:0] rx_seen = 0;
     logic [22:0] tx_last = 0;
     int tx_count = 0;
@@ -52,13 +55,17 @@ module tb_arch #(parameter bit APIC = 0);
         1: io_value = {9'b0, tx_last};
         2: io_value = tx_count;
         3: io_value = {29'b0, rx_seen};
+        4: io_value = specials;
+        5: io_value = n_wback;
+        default: io_value = n_bursts;
     endcase
     // Messages take a few clocks on the APIC bus.
     int tx_wait = 0;
-    p5_cpu #(.APIC(APIC)) dut (.*, .hold(1'b0), .ahold(1'b0), .eads_n(1'b1), .inv(1'b0), .a_in(27'b0),
+    p5_cpu #(.APIC(APIC)) dut (.*,
                 .intr_vector_valid(1'b0));
-    p5_bus_model #(.RAM(16 * 1024 * 1024)) bus (.*, .io_value, .io_base(16'hf0));
+    p5_bus_model #(.RAM(16 * 1024 * 1024)) bus (.*, .boff_max(snoop_on ? 8 : 1), .io_value, .io_base(16'hf0));
     `include "p5_peek.svh"
+    `include "p5_snooper.svh"
 
     int ev_delay [4] = '{0, 0, 0, 0};
     int idle = 0;
@@ -83,7 +90,7 @@ module tb_arch #(parameter bit APIC = 0);
             apic_rr_data = {4{io_data[7:0]}};
             apic_tx_status = io_data[7] ? 2'd0 : io_data[1:0];
         end
-        if (io_wr && io_port == 16'hd8) io_sel = io_data[1:0];
+        if (io_wr && io_port == 16'hd8) io_sel = io_data[2:0];
         apic_tx_ready = apic_tx_valid && tx_wait == 21;
         tx_wait = apic_tx_valid && !apic_tx_ready ? tx_wait + 1 : 0;
         if (apic_tx_ready) begin
@@ -110,6 +117,8 @@ module tb_arch #(parameter bit APIC = 0);
             if (mc_arm[1]) dp_in = ~dp_in;
             mc_arm = 0;
         end
+        if (!ads_n && w_r_n && !cache_n) n_wback++;
+        if (!brdy_n && bus.special && bus.wr) specials = {specials[23:0], bus.be};
         if (!brdy_n && bus.special && bus.wr) case (bus.be)
             8'h10: n_flush++;
             8'h01: n_shut++;
@@ -137,6 +146,7 @@ module tb_arch #(parameter bit APIC = 0);
         $readmemh({dir, "/disk.hex"}, bus.rom);
         if (!$value$plusargs("waits=%d", waits)) waits = 2;
         backoff = $test$plusargs("boff");
+        snoop_on = $test$plusargs("snoop");
         for (int i = 0; i < 65536; i++) bus.ram[983040 + i] = bus.rom[i];
         repeat (3) @(negedge clk);
         rst_n = 1;
@@ -162,6 +172,10 @@ module tb_arch #(parameter bit APIC = 0);
             end
         end
         if (bad != 0 || n == 0) $fatal(1, "%0d of %0d checks failed", bad, n);
+        if (snoop_on) begin
+            $display("snoops: %0d, %0d hits, %0d modified", n_snoop, n_hit, n_mod);
+            if (n_snoop == 0) $fatal(1, "no snoops");
+        end
         $display("PASS arch: %0d checks", n);
         $finish;
     end

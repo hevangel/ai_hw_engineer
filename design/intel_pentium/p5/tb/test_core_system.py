@@ -1,6 +1,6 @@
 """Directed programs for the system features of p5_core, checked by tb_arch.sv.
 
-    python3 tb/test_core_system.py events|debug|vm|fpu|apic OUTPUT_DIR
+    python3 tb/test_core_system.py events|debug|vm|fpu|cache|apic OUTPUT_DIR
 
 The replay oracle has no pins, SMM, machine checks or breakpoints, so the
 expected values come from Intel 241430-004: ch. 12-14 (gates, tasks,
@@ -1047,10 +1047,68 @@ def fpu():
     return p.build()
 
 
+def cache():
+    """WBINVD, INVD, special cycles, CR0.CD/NW, PWT and PCD (241428-003 sec. 3.5, 3.6 and 6.3.8)."""
+    X, PD = SCRATCH + 0x400, 0x40000
+    p = System()
+    p.idt[2] = gate(CODE0, p.own.here, 0x8e)
+    p.own.emit("iretd")
+
+    def count(select):
+        return (*out(0xd8, select), "in eax, 0xf0")
+
+    def cached(value):
+        """Leave the line of X exclusive, with memory equal to value."""
+        p.emit(f"mov dword ptr [{X:#x}], {value:#x}", "wbinvd", f"mov eax, [{X:#x}]")
+    p.emit("wbinvd", *count(5), "mov esi, eax")
+    for i in range(5):
+        p.emit(f"mov eax, [{X + 32 * i:#x}]", f"mov dword ptr [{X + 32 * i:#x}], {0x700 + i:#x}")
+    p.emit(*count(5), "sub eax, esi")
+    p.check("wb.none", "eax", 0)                             # write-back: nothing on the bus yet
+    p.emit("wbinvd", *count(5), "sub eax, esi")
+    p.check("wb.lines", "eax", 5)
+    p.emit(*count(4), "and eax, 0xffff")
+    p.check("wbinvd.cycles", "eax", 0x0802)                  # write-back, then flush
+    for i in range(5):
+        p.check_mem(f"wb.{i}", X + 32 * i, 0x700 + i)
+    p.emit("cli", *out(0xe4, 60), "hlt", *count(4), "and eax, 0xffff")
+    p.check("hlt.cycle", "eax", 0x0204)
+    # INVD drops modified lines.
+    cached(1)
+    p.emit(f"mov dword ptr [{X:#x}], 2", "invd", f"mov eax, [{X:#x}]")
+    p.check("invd.lost", "eax", 1)
+    p.emit(*count(4), "and eax, 0xffffff")
+    p.check("invd.cycles", "eax", 0x080202)
+    # CD = 1: hits still use the cache, misses do not fill it.
+    for name, bits in (("cd", 0x40000011), ("cdnw", 0x60000011)):
+        cached(3)
+        p.emit(f"mov eax, {bits:#x}", "mov cr0, eax", f"mov dword ptr [{X:#x}], 4", f"mov ebx, [{X:#x}]")
+        p.emit(*count(6), "mov esi, eax", f"mov eax, [{X + 0x400:#x}]", f"mov eax, [{X + 0x404:#x}]", *count(6), "sub eax, esi")
+        p.check(name + ".fills", "eax", 0)
+        p.check(name + ".hit", "ebx", 4)
+        p.emit("invd", f"mov ebx, [{X:#x}]", "mov eax, 0x11", "mov cr0, eax")
+        p.check(name + ".memory", "ebx", 3)
+    # A 4 MB page with PWT: the line stays shared and every store goes to memory.
+    p.emit(f"mov dword ptr [{PD:#x}], 0x8b", "wbinvd", "mov eax, 0x10", "mov cr4, eax", f"mov eax, {PD:#x}", "mov cr3, eax")
+    cached(5)
+    p.emit("mov eax, 0x80000011", "mov cr0, eax", f"mov eax, [{X + 0x800:#x}]", f"mov dword ptr [{X + 0x800:#x}], 6",
+           f"mov dword ptr [{X:#x}], 7", f"mov ecx, [{X + 0x800:#x}]", "invd", f"mov ebx, [{X + 0x800:#x}]", f"mov edx, [{X:#x}]")
+    p.check("pwt.hit", "ecx", 6)
+    p.check("pwt.memory", "ebx", 6)
+    p.check("pwt.exclusive", "edx", 7)
+    # PCD: no line fills.
+    p.emit("mov eax, 0x11", "mov cr0, eax", f"mov dword ptr [{PD:#x}], 0x93", "wbinvd", f"mov eax, {PD:#x}", "mov cr3, eax",
+           "mov eax, 0x80000011", "mov cr0, eax", "wbinvd", f"mov eax, [{X:#x}]", b"\x90" * 64)     # translation loaded
+    p.emit(*count(6), "mov esi, eax", f"mov eax, [{X:#x}]", f"mov eax, [{X:#x}]", *count(6), "sub eax, esi")
+    p.check("pcd.fills", "eax", 0)
+    p.emit("mov eax, 0x11", "mov cr0, eax", "xor eax, eax", "mov cr4, eax")
+    return p.build()
+
+
 def main(kind, where):
     where = Path(where)
     where.mkdir(parents=True, exist_ok=True)
-    rom, expected = {"events": events, "debug": debug, "vm": vm, "fpu": fpu, "apic": apic}[kind]()
+    rom, expected = {"events": events, "debug": debug, "vm": vm, "fpu": fpu, "cache": cache, "apic": apic}[kind]()
     (where / "disk.hex").write_text("".join(f"{b:02x}\n" for b in rom))
     (where / "expected.txt").write_text("".join(f"{a:x} {v & 0xffffffff:08x} {n.replace(' ', '_')}\n" for a, v, n in expected))
 

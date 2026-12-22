@@ -8,7 +8,11 @@
 //    takes four transfers in the order addr[4:3] XOR beat. Write-back bursts
 //    run from quadword 0 to 3. WB/WT# is sampled with the first transfer.
 //  * BOFF# aborts the cycle, which restarts from its first transfer.
-//  * HOLD is granted (HLDA) between cycles, except inside a locked sequence.
+//  * HOLD is granted (HLDA) between cycles, before a waiting request, except
+//    inside a locked sequence.
+//  * The write-back of a snooped line goes before everything else, also with
+//    AHOLD high, inside a locked sequence (with LOCK# low) and before a cycle
+//    that BOFF# aborted (sec. 6.3.3.4 and 6.4).
 //  * EADS# snoops both caches while AHOLD, HLDA or BOFF# keeps this unit off
 //    the address bus. HIT# and HITM# are valid two clocks later; HITM#
 //    stays low until the modified line is written back.
@@ -17,7 +21,7 @@
 module p5_biu (
     input  logic clk, rst_n,
     // data cache client
-    input  logic d_req, d_write, d_line, d_cacheable, d_lock, d_pcd, d_pwt, d_snoop,
+    input  logic d_req, d_write, d_line, d_cacheable, d_lock, d_pcd, d_pwt,
     input  logic [31:3] d_addr,
     input  logic [7:0] d_be,
     input  logic [63:0] d_wdata,
@@ -51,6 +55,10 @@ module p5_biu (
     output logic snp_valid, snp_inv,
     output logic [31:5] snp_addr,
     input  logic snp_hit, snp_mod, snp_pending,
+    input  logic s_req,                  // write-back of a snooped line
+    input  logic [31:5] s_addr,
+    input  logic [255:0] s_wline,
+    output logic s_done,
     // pins
     output logic ads_n, m_io_n, d_c_n, w_r_n, cache_n, lock_n, pcd, pwt,
     output logic [31:3] a,
@@ -79,7 +87,7 @@ module p5_biu (
 );
     typedef enum logic [2:0] {IDLE, T1, T2, HELD} state_t;
     state_t state;
-    typedef enum logic [2:0] {N_D, N_C, N_IO, N_INTA, N_SP} who_t;
+    typedef enum logic [2:0] {N_D, N_C, N_IO, N_INTA, N_SP, N_S} who_t;
     who_t who;
     logic [1:0] beat, slot;
     logic burst, second, locked;
@@ -96,15 +104,17 @@ module p5_biu (
         iobe = 8'(((9'd1 << ion) - 9'd1) << iop[2:0]);
     end
 
-    logic go_d, go_c, go_io, go_inta, go_sp, own;
-    assign own = !hlda && boff_n && state == IDLE;
-    assign go_d = own && d_req && (!ahold || d_snoop);
-    assign go_inta = own && !go_d && inta_req && !ahold && !snp_pending;
-    assign go_io = own && !go_d && !go_inta && io_req && !ahold && !snp_pending;
-    assign go_sp = own && !go_d && !go_inta && !go_io && sp_req && !ahold && !snp_pending;
-    assign go_c = own && !go_d && !go_inta && !go_io && !go_sp && c_req && !c_wait && !ahold && !snp_pending &&
+    logic go_s, go_d, go_c, go_io, go_inta, go_sp, grant, own;
+    assign go_s = !hlda && boff_n && state == IDLE && s_req;
+    assign grant = hold && !locked && !lock_hold;
+    assign own = !hlda && boff_n && state == IDLE && !grant && !ahold && !snp_pending && !snp_valid;
+    assign go_d = own && d_req;
+    assign go_inta = own && !go_d && inta_req;
+    assign go_io = own && !go_d && !go_inta && io_req;
+    assign go_sp = own && !go_d && !go_inta && !go_io && sp_req;
+    assign go_c = own && !go_d && !go_inta && !go_io && !go_sp && c_req && !c_wait &&
                   !d_req && !lock_hold && !locked;
-    assign breq = d_req || c_req || io_req || inta_req || sp_req;
+    assign breq = s_req || d_req || c_req || io_req || inta_req || sp_req;
 
     logic xfer;
     assign xfer = state == T2 && !brdy_n && boff_n;
@@ -117,6 +127,7 @@ module p5_biu (
     assign slot = w_r_n ? beat : a[4:3] ^ beat;
 
     assign d_done = fin && who == N_D;
+    assign s_done = fin && who == N_S;
     assign c_done = fin && who == N_C;
     assign sp_done = fin && who == N_SP;
     assign inta_done = fin && who == N_INTA && second;
@@ -140,7 +151,7 @@ module p5_biu (
     assign ads_n = state != T1;
     assign lock_n = !locked;
     always_comb begin
-        d_out = who == N_D && burst ? d_wline[{beat, 6'b0} +: 64] : who == N_IO ? iow : d_wdata;
+        d_out = who == N_S ? s_wline[{beat, 6'b0} +: 64] : who == N_D && burst ? d_wline[{beat, 6'b0} +: 64] : who == N_IO ? iow : d_wdata;
         d_oe = state == T2 && w_r_n;
     end
 
@@ -158,7 +169,12 @@ module p5_biu (
                 IDLE: begin
                     beat <= 0;
                     burst <= 0;
-                    if (hold && !locked && !lock_hold && !go_d && !go_c && !go_io && !go_inta && !go_sp) begin
+                    if (go_s) begin
+                        who <= N_S; state <= T1;
+                        a <= {s_addr, 2'b00}; be_n <= 8'h00;
+                        m_io_n <= 1; d_c_n <= 1; w_r_n <= 1; cache_n <= 0; pcd <= 0; pwt <= 0;
+                        burst <= 1;
+                    end else if (grant && boff_n) begin
                         hlda <= 1;
                         state <= HELD;
                     end else if (go_d) begin

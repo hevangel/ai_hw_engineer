@@ -7,7 +7,9 @@
 //  * One sequencer port serves misses, uncacheable, split and locked
 //    accesses, page walks and microcode, and moves data over the bus.
 //  * Snoops from the bus change the state in the clock they are looked up;
-//    a snoop hitting a modified line queues its write-back.
+//    a snoop hitting a modified line writes it back over a path of its own,
+//    which works while another request waits for the bus (sec. 3.4, the
+//    external snoop write-back buffer).
 //
 // Policy: no write allocate; a write hit in S goes to the bus and may gain
 // E (WB/WT# high, PWT low); CR0.CD stops new fills; CD and NW together keep
@@ -49,9 +51,12 @@ module p5_dcache (
     input  logic [31:5] snp_addr,
     output logic snp_hit, snp_mod,
     output logic snp_pending,                // the write-back of a snooped line is due
+    output logic s_req,                      // and its line is ready for the bus
+    output logic [255:0] s_wline,
+    output logic [31:5] s_addr,
+    input  logic s_done,
     // bus client
     output logic b_req, b_write, b_line, b_cacheable, b_lock, b_pcd, b_pwt,
-    output logic b_snoop,                    // write-back caused by a snoop
     output logic [31:3] b_addr,
     output logic [7:0] b_be,
     output logic [63:0] b_wdata,
@@ -132,22 +137,24 @@ module p5_dcache (
     // snoop lookup
     logic [6:0] sx;
     logic s0, s1, pinv;
-    logic [31:5] paddr;
     assign sx = snp_addr[11:5];
     assign s0 = st0[sx] != I && tag0[sx] == snp_addr[31:12];
     assign s1 = st1[sx] != I && tag1[sx] == snp_addr[31:12];
-    assign snp_hit = s0 || s1;
+    // A line being filled answers as well (sec. 6.4.3).
+    logic s_fill;
+    assign s_fill = state == FILL && snp_addr == a[31:5];
+    assign snp_hit = s0 || s1 || s_fill;
     assign snp_mod = (s0 && st0[sx] == M) || (s1 && st1[sx] == M);
 
     // line write-back
-    typedef enum logic [1:0] {W_REPL, W_SNOOP, W_FLUSH, W_CODE} why_t;
+    typedef enum logic [1:0] {W_REPL, W_FLUSH, W_CODE} why_t;
     why_t why;
     logic wbway;
     logic [6:0] wbx, fx;
     logic fway, fill_kill, fill_share, fill_way;
-    logic px0, px1;
-    assign px0 = st0[paddr[11:5]] == M && tag0[paddr[11:5]] == paddr[31:12];
-    assign px1 = st1[paddr[11:5]] == M && tag1[paddr[11:5]] == paddr[31:12];
+    logic px0, px1, sway;
+    assign px0 = st0[s_addr[11:5]] == M && tag0[s_addr[11:5]] == s_addr[31:12];
+    assign px1 = st1[s_addr[11:5]] == M && tag1[s_addr[11:5]] == s_addr[31:12];
 
     function automatic logic [255:0] merge(input logic [255:0] l, input logic [1:0] q, input logic [7:0] m, input logic [63:0] v);
         merge = l;
@@ -159,7 +166,6 @@ module p5_dcache (
     endtask
     task automatic start_wb(input logic w, input logic [6:0] x, input why_t y);
         b_req <= 1; b_write <= 1; b_line <= 1; b_cacheable <= 1; b_lock <= 0; b_pcd <= 0; b_pwt <= 0;
-        b_snoop <= y == W_SNOOP;
         b_be <= 8'hff;
         b_addr <= {w ? tag1[x] : tag0[x], x, 2'b0};
         b_wline <= w ? data1[x] : data0[x];
@@ -168,7 +174,7 @@ module p5_dcache (
     endtask
     // One quadword or a line fill for the current piece.
     task automatic start_bus(input logic wr, input logic line);
-        b_req <= 1; b_write <= wr; b_line <= line; b_cacheable <= line; b_lock <= req_lock; b_snoop <= 0;
+        b_req <= 1; b_write <= wr; b_line <= line; b_cacheable <= line; b_lock <= req_lock;
         b_pcd <= req_pcd; b_pwt <= req_pwt;
         b_addr <= a[31:3]; b_be <= be; b_wdata <= wq;
     endtask
@@ -197,8 +203,8 @@ module p5_dcache (
             state <= IDLE;
             got <= 0; acc <= 0; clean <= 0;
             b_req <= 0; b_write <= 0; b_line <= 0; b_cacheable <= 0; b_lock <= 0; b_pcd <= 0; b_pwt <= 0;
-            b_snoop <= 0; b_addr <= 0; b_be <= 0; b_wdata <= 0; b_wline <= 0;
-            snp_pending <= 0; paddr <= 0; pinv <= 0;
+            b_addr <= 0; b_be <= 0; b_wdata <= 0; b_wline <= 0;
+            snp_pending <= 0; s_req <= 0; s_wline <= 0; s_addr <= 0; sway <= 0; pinv <= 0;
             why <= W_REPL; wbway <= 0; wbx <= 0;
             fx <= 0; fway <= 0; fill_kill <= 0; fill_share <= 0; fill_way <= 0;
             flush_done <= 0;
@@ -216,12 +222,8 @@ module p5_dcache (
                 end
             end
             case (state)
-                IDLE: if (snp_valid) ;                       // the state changes below
-                else if (snp_pending) begin
-                    if (px0) start_wb(1'b0, paddr[11:5], W_SNOOP);
-                    else if (px1) start_wb(1'b1, paddr[11:5], W_SNOOP);
-                    else snp_pending <= 0;
-                end else if (c_dirty) start_wb(cd1, cx, W_CODE);
+                IDLE: if (snp_valid || snp_pending) ;        // the state changes below
+                else if (c_dirty) start_wb(cd1, cx, W_CODE);
                 else if (flush_req && !flush_done) begin
                     fx <= 0; fway <= 0;
                     state <= FLUSH;
@@ -265,10 +267,10 @@ module p5_dcache (
                 end
                 FILL: if (b_done) begin
                     b_req <= 0;
-                    if (b_filled && !fill_kill) begin
+                    if (b_filled && !fill_kill && !(snp_valid && s_fill && snp_inv)) begin
                         if (fill_way) begin data1[ix] <= b_rline; tag1[ix] <= a[31:12]; end
                         else begin data0[ix] <= b_rline; tag0[ix] <= a[31:12]; end
-                        set_state(fill_way, ix, b_wb && !req_pwt && !fill_share ? E : S);
+                        set_state(fill_way, ix, b_wb && !req_pwt && !fill_share && !(snp_valid && s_fill) ? E : S);
                         lru[ix] <= !fill_way;
                     end
                     piece_done(b_rdata);
@@ -283,17 +285,11 @@ module p5_dcache (
                 end
                 WB: if (b_done) begin
                     b_req <= 0;
-                    b_snoop <= 0;
-                    set_state(wbway, wbx, why == W_SNOOP && !pinv ? S : I);
-                    if (why == W_SNOOP) snp_pending <= 0;
+                    set_state(wbway, wbx, I);
                     state <= why == W_FLUSH ? FLUSH : IDLE;
                 end
-                FLUSH: if (snp_valid) ;
-                else if (snp_pending) begin
-                    if (px0) start_wb(1'b0, paddr[11:5], W_SNOOP);
-                    else if (px1) start_wb(1'b1, paddr[11:5], W_SNOOP);
-                    else snp_pending <= 0;
-                end else if (flush_wb && (fway ? st1[fx] : st0[fx]) == M) start_wb(fway, fx, W_FLUSH);
+                FLUSH: if (snp_valid || snp_pending) ;
+                else if (flush_wb && (fway ? st1[fx] : st0[fx]) == M) start_wb(fway, fx, W_FLUSH);
                 else begin
                     set_state(fway, fx, I);
                     fway <= !fway;
@@ -315,12 +311,31 @@ module p5_dcache (
             if (snp_valid) begin
                 if (snp_mod) begin
                     snp_pending <= 1;
-                    paddr <= snp_addr;
+                    s_addr <= snp_addr;
                     pinv <= snp_inv;
-                end else if (snp_hit) set_state(s1, sx, snp_inv ? I : S);
-                if (state == FILL && snp_addr == a[31:5]) begin
+                end else if (s0 || s1) set_state(s1, sx, snp_inv ? I : S);
+                if (s_fill) begin
                     if (snp_inv) fill_kill <= 1;
                     else fill_share <= 1;
+                end
+            end
+            // Its write-back. The line may have left the cache meanwhile.
+            if (snp_pending && !s_req) begin
+                if (state == WB && b_done) ;
+                else if (px0 || px1) begin
+                    s_req <= 1;
+                    s_wline <= px0 ? data0[s_addr[11:5]] : data1[s_addr[11:5]];
+                    sway <= !px0;
+                end else snp_pending <= 0;
+            end else if (s_done) begin
+                s_req <= 0;
+                snp_pending <= 0;
+                set_state(sway, s_addr[11:5], pinv ? I : S);
+                // A replacement or flush of the same line, still waiting for
+                // the bus, is not needed any more.
+                if (state == WB && wbway == sway && wbx == s_addr[11:5]) begin
+                    b_req <= 0;
+                    state <= why == W_FLUSH ? FLUSH : IDLE;
                 end
             end
         end

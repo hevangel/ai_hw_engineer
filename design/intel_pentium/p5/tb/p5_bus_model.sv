@@ -20,6 +20,9 @@ module p5_bus_model #(
     output logic brdy_n, ken_n, wb_wt_n, boff_n,
     input  int waits,
     input  logic wt, backoff,
+    input  logic hitm_n,
+    input  logic shared,                 // WB/WT# low: another cache holds line `ad`
+    input  int boff_max,                 // longest BOFF#, in clocks
     input  logic [31:0] io_value,
     input  logic [15:0] io_base,
     input  logic [7:0] inta_vector,
@@ -35,7 +38,7 @@ module p5_bus_model #(
     logic active, wr, mem, code, line, special, io;
     logic [31:3] ad;
     logic [7:0] be;
-    int beat, left, total;
+    int beat, left, total, boff_left;
     logic [31:0] rng;
     logic [1:0] inta_phase;
 
@@ -68,7 +71,8 @@ module p5_bus_model #(
             else left = delay(rng);
         end
         if (!boff_n) begin
-            boff_n = 1;
+            if (boff_left == 0) boff_n = 1;
+            else boff_left--;
         end
         ken_n = 1;
         io_wr = 0;
@@ -90,10 +94,11 @@ module p5_bus_model #(
             if (!lock_n) n_locked++;
             if (mem && be == 0) $fatal(1, "bus: no byte enables");
             if (line && wr && be != 8'hff) $fatal(1, "bus: partial write-back");
-            if (!lock_n && line) $fatal(1, "bus: locked line transfer");
+            if (!lock_n && line && hitm_n) $fatal(1, "bus: locked line transfer");
             if (backoff && rng[10:7] == 0 && !special) begin
                 // BOFF# in the first T2: the processor must restart the cycle.
                 boff_n = 0;
+                boff_left = boff_max == 0 ? 0 : int'(rng[27:20]) % boff_max;
                 active = 0;
                 n_boff++;
             end
@@ -106,7 +111,7 @@ module p5_bus_model #(
                 if (beat == 0) begin
                     if (line && (wr || cacheable({ad, 3'b0}))) begin total = 4; n_bursts++; end
                     ken_n = !(mem && !wr && cacheable({ad, 3'b0}));
-                    wb_wt_n = !(wt && ad[14:12] == 3'd5);
+                    wb_wt_n = !(wt && ad[14:12] == 3'd5) && !shared;
                 end
                 s = wr ? 2'(beat) : ad[4:3] ^ 2'(beat);
                 q = total == 4 ? {ad[31:5], s, 3'b000} : {ad, 3'b000};

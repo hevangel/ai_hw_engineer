@@ -16,4 +16,8 @@ logic [31:0] apic_rr_data = 0, apic_rx_rdata;
 p5_pkg::apic_msg_t apic_tx_msg, apic_rx_msg = '0;
 logic apic_rx_hit, apic_rx_retry, apic_rx_focus;
 logic [7:0] apic_apr;
+// Driven by p5_snooper.svh
+logic snoop_on = 0, hold, ahold, eads_n, inv, shared;
+logic [31:5] a_in;
+int n_snoop, n_hit, n_mod;
 /* verilator lint_on UNUSEDSIGNAL */

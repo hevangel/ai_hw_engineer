@@ -54,10 +54,11 @@ module tb_replay;
     logic [7:0] ram [0:RAM-1];           // reference image, not read by the core
 
     `include "p5_pins.svh"
-    p5_cpu #(.TSC_RETIRE(1), .FP_REF(1)) dut (.*, .hold(1'b0), .ahold(1'b0), .eads_n(1'b1), .inv(1'b0), .a_in(27'b0),
+    p5_cpu #(.TSC_RETIRE(1), .FP_REF(1)) dut (.*,
                                   .intr_vector_valid(1'b1));
-    p5_bus_model #(.RAM(RAM)) bus (.*, .io_base(dut.port), .inta_vector(8'h00));
+    p5_bus_model #(.RAM(RAM)) bus (.*, .boff_max(snoop_on ? 8 : 1), .io_base(dut.port), .inta_vector(8'h00));
     `include "p5_peek.svh"
+    `include "p5_snooper.svh"
 
     // ---------------- VGA observer ----------------
     /* verilator lint_off WIDTHEXPAND */
@@ -231,6 +232,7 @@ module tb_replay;
         if (!$value$plusargs("waits=%d", waits)) waits = 2;
         wt = $test$plusargs("wt");
         backoff = $test$plusargs("boff");
+        snoop_on = $test$plusargs("snoop");
         single = $test$plusargs("single");
         if ($test$plusargs("cache")) force dut.core.cache_off = 1'b0;
         #1;
@@ -423,6 +425,10 @@ module tb_replay;
             // The archive ended by budget; the next instruction must still decode.
             for (idle = 0; idle < 1000 && !unsupported && !dut.core.ux.valid; idle++) tick();
             if (pc != stop || op != stop_op) $fatal(1, "next instruction at PC %h op %h, expected %h op %h", pc, op, stop, stop_op);
+        end
+        if (snoop_on) begin
+            $display("snoops: %0d, %0d hits, %0d modified", n_snoop, n_hit, n_mod);
+            if (n_snoop == 0) $fatal(1, "no snoops");
         end
         $display("PASS replay: %0d retirements, %0d transfers, %0d timer interrupts", count, transactions, irq_count);
         $finish;
