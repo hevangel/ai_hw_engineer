@@ -20,7 +20,7 @@ GNU binutils. Command: `scripts/run_all.sh`.
 | Linux 1.2.13, write-through 4x | PASS: 24,420,352 CLK, 23,848 snoops, no HITM# |
 | Doom 1.9 shareware `demo1`, write-back 4x | PASS: 150 of 150 frames identical to QEMU, 887 million CLK, 164 million instructions |
 | Doom 1.9 shareware `demo1`, write-through 4x | PASS: 367 of 367 frames identical to QEMU; run before the x87 fix below, which Doom does not exercise |
-| Quake 1.06 shareware `demo1`, write-back 4x | 61 frames, 44 of them from the demo: 52 identical to QEMU, 9 identical except for one timed message (see below); 1,976 million CLK, 240 million instructions |
+| Quake 1.06 shareware `demo1`, write-back 4x | 100 frames, 83 of them from the demo: frames 0 to 84 identical to QEMU; frames 85 to 99 differ in randomly placed particles and flashes, as QEMU runs do from each other (see below); 2,873 million CLK, 353 million instructions |
 
 ![Doom drawn by the RTL](assets/doom.png)
 
@@ -35,12 +35,26 @@ unit as well. It needs a fixed `host_framerate` for this comparison. Without it
 the console and the effects follow the clock, and 14,000 to 35,000 pixels of
 the six 3D frames in an earlier run differed from QEMU.
 
-Frames 52 to 60 lack the text "You got the shells", which QEMU still shows. All
-463 differing pixels are inside that text. Quake removes a message after three
-seconds of real time, which `host_framerate` does not change. The RTL showed it
-from CLK 1,752 million to between 1,849 and 1,864 million, and three seconds are
-100 million CLK. `run_games.sh quake` therefore reports a difference when
-`GAME_FRAMES` is above 52.
+Two effects depend on how fast the processor is, so they differ between correct
+machines:
+
+- **Timed messages, from frame 52.** Quake removes a message after three seconds
+  of real time, in which the RTL draws few frames. At the default 32 ns per
+  instruction QEMU still shows "You got the shells" when the RTL has removed
+  it. With QEMU slowed to 128 or 256 ns per instruction (the RTL averages about
+  245 ns) every frame from 0 to 84 has an identical reference.
+- **Random effects, from frame 85.** Smoke and explosion particles and the size
+  of muzzle flashes come from `rand()`. QEMU runs that differ only in speed
+  disagree with each other here: in frames 87 to 98 by 138 to 1,067 pixels
+  below the messages, against 140 to 1,062 between the RTL and QEMU. The
+  flashes in frames 85, 86 and 99 change 2,389 to 7,243 pixels. The differing
+  pixels were inspected in frames 88, 92, 94 and 99 and lie in those effects.
+  No QEMU run drew the same random values, so frames 85 to 99 are **not** an
+  exact check of the chip.
+
+`run_games.sh quake` uses the default speed and therefore reports differences
+when `GAME_FRAMES` is above 52. For more frames, run `capture_reference.py`
+again with SHIFT 7 and 8 and give all directories to `compare_frames.py`.
 
 The 486 reference needs 77,463,552 clocks for the same boot. That comparison
 mixes the clock multiplier and the cache with a different test bus, and is not
