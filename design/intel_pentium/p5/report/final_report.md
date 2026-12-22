@@ -678,9 +678,20 @@ Of 13 deliberate errors in the snoop, HOLD, fill and self-modifying-code logic,
 the randomized fixtures with `+snoop` detected 12. The one missed grants HOLD
 only when no request waits, which delays HLDA but does not break a program.
 
-DOOMRESULT
+PC DOS and Doom startup, 8,000,000 instructions with a timer: no mismatch in PC,
+registers, flags, memory and I/O. The core took 48.8 million clocks, issued
+1.49 million pairs and mispredicted 10% of 1.52 million near branches.
 
-SYNTHRESULT
+Quake startup, 20,000,000 instructions, with paging, ring 3, the task switches of
+CWSDPMI and 68,881 x87 state checks: no mismatch, in 63.2 million clocks.
+Quake has not drawn a frame yet. That needs billions of instructions, and
+therefore a replay bench that can start from a checkpoint.
+
+Synthesis: all 16 modules reach the fine stage of Yosys 0.71 with 0 problems and
+no latches (`scripts/run_synth.sh`, 11 minutes). No timing or area target was
+checked. AAM uses a single-clock divider, which would limit the clock.
+The script needs the slang frontend of Yosys, which the project's Docker image
+does not have; there it stops with a message.
 
 `scripts/run_scalar.sh`, for the older `p5_scalar` core, passes without a disk and
 fails with the rebuilt one: the archive ends at a PUSHA that this core has since
