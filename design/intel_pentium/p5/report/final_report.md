@@ -684,8 +684,24 @@ registers, flags, memory and I/O. The core took 48.8 million clocks, issued
 
 Quake startup, 20,000,000 instructions, with paging, ring 3, the task switches of
 CWSDPMI and 68,881 x87 state checks: no mismatch, in 63.2 million clocks.
-Quake has not drawn a frame yet. That needs billions of instructions, and
-therefore a replay bench that can start from a checkpoint.
+
+Quake to its first 3D frames: 17 windows, 92,000,000 instructions in total, no
+mismatch in PC, registers, flags, memory, I/O and 11,663,939 x87 states, with
+175 timer interrupts. The core took 415 million clocks, issued
+20.5 million pairs and mispredicted 11% of 16.6 million near branches.
+
+![Start map of Quake drawn by the RTL](assets/quake_first_frame.png)
+
+- Each window starts from a checkpoint made by the oracle's fast-forward, not
+  from the end of the previous window, so this is not one continuous RTL run.
+- The windows start every 4 million instructions from 20 to 80 million, and the
+  last runs 28 million from 84 million. Half of the shorter ones used
+  write-through caching and random BOFF#.
+- The picture is the end of the last window. The display started blank there
+  (`+blank`), so the core wrote every pixel. The palette, the loaded map and
+  Quake's other data came with the checkpoint.
+- The oracle's fast-forward checks against its own exact path only on generated
+  programs (`tb/test_checkpoint.py`), not on Quake itself.
 
 Synthesis: all 16 modules reach the fine stage of Yosys 0.71 with 0 problems and
 no latches (`scripts/run_synth.sh`, 11 minutes). No timing or area target was

@@ -41,6 +41,15 @@ of those instructions against the Unicorn reference. The
 126 captured page flips. Input, sound and real timing are not modeled, so
 the player stands still.
 
+![Quake start map rendered by p5_core](report/assets/quake_first_frame.png)
+
+Quake 1.06 shareware (`+map start`) also reaches its first 3D frames. This one was
+drawn on an initially blank display, with every instruction checked in the same
+way, but the run started from a checkpoint of the reference, 28 million
+instructions earlier, and not from reset. See the
+[report](report/final_report.md) and
+[Start far into a program](#start-far-into-a-program).
+
 [p5_core](src/p5_core.sv) is a general IA-32 core that runs real mode and
 protected mode at rings 0 to 3 with 16 and 32-bit segments, paging,
 exceptions, VM86, SMM, hardware task switches and [x87](src/p5_fpu.sv). It
