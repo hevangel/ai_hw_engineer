@@ -5,13 +5,18 @@ module tb_linux #(
     parameter logic [7:0] RESET_ID = 8'h00,
     parameter bit HAS_FPU = 1'b1,
     parameter bit FIXED_ET = 1'b0,
-    parameter bit A_STEP = 1'b0
+    parameter bit A_STEP = 1'b0,
+    parameter bit AM5X86 = 1'b0,
+    parameter bit WRITE_BACK = 1'b1
     /* verilator lint_on UNUSEDPARAM */
 );
     localparam bit I486 = CPU != 386;
     localparam int RAM_BYTES = 8 * 1024 * 1024;
     localparam int DEFAULT_TICK_PERIOD = 32768;
     logic clk = 0, rst_n = 0;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic core_clk = 0;
+    /* verilator lint_on UNUSEDSIGNAL */
     logic [7:0] ram [RAM_BYTES];
     logic [7:0] rom [65536];
     logic valid, io_cycle, write_cycle, inta, inta_first, special, shutdown, halted;
@@ -35,6 +40,7 @@ module tb_linux #(
     irq_source_t irq_latched, irq_source;
     logic timer_request, disk_request, keyboard_request;
     int countdown, tick_period;
+    int snoop_count, hitm_count;   // Am5x86 only
     logic timer_enabled;
     logic [6:0] rtc_index;
     logic rtc_uip;
@@ -48,9 +54,13 @@ module tb_linux #(
     assign disk_request = pending[1] && !master_mask[2] && !slave_mask[6] && !in_service[1];
     assign keyboard_request = pending[2] && !master_mask[1] && !in_service[2];
     assign intr = timer_request || keyboard_request || disk_request;
-    assign irq_source = (!I486 && !inta_first) ? irq_latched :
+    assign irq_source = ((!I486 || AM5X86) && !inta_first) ? irq_latched :
                         timer_request ? Timer : keyboard_request ? Keyboard : Disk;
 
+    if (!AM5X86) begin : no_snoops
+        assign snoop_count = 0;
+        assign hitm_count = 0;
+    end
     if (CPU == 80486) begin : pipeline486
         assign {inta_first, special} = '0;
         /* verilator lint_off PINCONNECTEMPTY */
@@ -61,6 +71,71 @@ module tb_linux #(
             .unsupported(shutdown), .debug_state(state_data)
         );
         /* verilator lint_on PINCONNECTEMPTY */
+    end else if (AM5X86) begin : am5x86
+        // Bus pins with one wait-free data edge per clock. The upper-memory
+        // area is not cacheable. A second bus master snoops lines that the
+        // processor used recently, half of the time with INV high.
+        logic unused_smiact, unused_ferr, unused_hlda, hitm_n, unused_breq, blast_n;
+        logic unused_plock, unused_lock, unused_cache, unused_pcd, unused_pwt, unused_pchk;
+        logic unused_always, unused_bus, unused_addr, unused_data, unused_cache_oe, unused_hitm_oe;
+        logic unused_retire, unused_grant, ads_n, mio, dc, ready;
+        logic [3:0] be_n, unused_dp;
+        logic ahold, eads_n, inv, cycle_parity;
+        logic [31:4] snoop_line, history [16];
+        logic [3:0] newest;
+        logic [9:0] interval;
+        assign io_cycle = !mio;
+        assign inta = !mio && !dc && !write_cycle;
+        assign inta_first = inta && word_addr == 1;
+        assign special = !mio && !dc && write_cycle;
+        assign be = ~be_n;
+        assign valid = ready;
+        always_ff @(posedge clk) begin
+            if (!rst_n) begin
+                ready <= 0;
+                ahold <= 0; eads_n <= 1; inv <= 0; interval <= 0; newest <= 0;
+                cycle_parity <= 0;
+                snoop_line <= 0; hitm_count <= 0; snoop_count <= 0;
+                for (int entry = 0; entry < 16; entry++) history[entry] <= 0;
+            end else begin
+                ready <= !ads_n || (ready && blast_n);
+                if (!ads_n && mio && !ahold) begin
+                    newest <= newest + 1;
+                    history[newest] <= word_addr[31:4];
+                end
+                interval <= interval + 1;
+                case (interval)
+                    10'd1000: ahold <= 1;
+                    10'd1004: begin
+                        eads_n <= 0; snoop_line <= history[newest - 4'd3]; inv <= cycle_parity;
+                    end
+                    10'd1005: begin eads_n <= 1; cycle_parity <= !cycle_parity; end
+                    10'd1007: begin
+                        snoop_count <= snoop_count + 1;
+                        if (!hitm_n) hitm_count <= hitm_count + 1;
+                    end
+                    10'd1020: ahold <= 0;
+                    default: ;
+                endcase
+            end
+        end
+        amd_am5x86 cpu (
+            .clk, .core_clk, .rst_n, .clkmul(1'b0), .wb_wt_n(WRITE_BACK), .up_n(1'b1), .intr, .nmi(1'b0),
+            .smi_n(1'b1), .smiact_n(unused_smiact), .sreset(1'b0), .stpclk_n(1'b1),
+            .ignne_n(1'b1), .ferr_n(unused_ferr), .a20m_n(1'b1), .flush_n(1'b1), .hold(1'b0),
+            .ahold, .eads_n, .inv, .a_i(snoop_line), .boff_n(1'b1), .hlda(unused_hlda), .hitm_n,
+            .breq(unused_breq),
+            .ken_n(!(mio && address < RAM_BYTES && address[31:16] >= 16'h0010) &&
+                   !(mio && address[31:16] < 16'h000a)),
+            .bs8_n(1'b1), .bs16_n(1'b1), .ready_n(1'b1), .brdy_n(!ready), .d_i(rdata),
+            .dp_i('0), .ads_n, .blast_n, .plock_n(unused_plock),
+            .lock_n(unused_lock), .cache_n(unused_cache), .a_o(word_addr), .be_n, .mio_o(mio),
+            .dc_o(dc), .wr_o(write_cycle), .pcd_o(unused_pcd), .pwt_o(unused_pwt), .d_o(wdata),
+            .dp_o(unused_dp), .pchk_n(unused_pchk), .always_oe(unused_always),
+            .bus_oe(unused_bus), .addr_oe(unused_addr), .d_oe(unused_data),
+            .cache_oe(unused_cache_oe), .hitm_oe(unused_hitm_oe), .retire(unused_retire),
+            .halted, .shutdown, .stop_grant(unused_grant), .debug_state(state_data)
+        );
     end else if (I486) begin : dx486
         logic unused_first, unused_follow, unused_last, unused_fetch;
         logic unused_lock, unused_pcd, unused_pwt, unused_retire, unused_ferr;
@@ -303,12 +378,23 @@ module tb_linux #(
         $fclose(fd);
         disk_path = {directory, "/root.img"};
 
-        #1 clk = 1;
-        #1 clk = 0;
+        repeat (2) begin
+            #1 clk = 1;
+            core_clk = 1;
+            #1 clk = 0;
+            core_clk = 0;
+        end
         rst_n = 1;
         for (int cycle = 0; cycle < max_cycles; cycle++) begin
             #1 clk = 1;
+            core_clk = 1;
             #1 clk = 0;
+            core_clk = 0;
+            // The Am5x86 core runs at four times the bus clock.
+            if (AM5X86) repeat (3) begin
+                #1 core_clk = 1;
+                #1 core_clk = 0;
+            end
             protected_mode |= state_data[34*32];
             paged |= state_data[34*32 + 31];
             user_mode |= state_data[11*32 +: 2] == 3;
@@ -332,6 +418,12 @@ module tb_linux #(
                     dump_screen();
                     $display("PASS: i%0d Linux 1.2.13, %0d clocks, %0d timer IRQs, %0d disk IRQs, %0d sectors",
                              CPU, cycle, timer_irqs, disk_irqs, sectors_read);
+                    if (AM5X86) begin
+                        assert (snoop_count > 0 && (hitm_count > 0) == WRITE_BACK)
+                            else $fatal(1, "Linux bring-up missed the snoop checkpoint");
+                        $display("PASS: Am5x86 %s, %0d snoops, %0d answered with HITM#",
+                                 WRITE_BACK ? "write-back" : "write-through", snoop_count, hitm_count);
+                    end
                     passed = 1;
                     break;
                 end
