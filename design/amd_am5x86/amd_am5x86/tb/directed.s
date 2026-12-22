@@ -543,6 +543,60 @@ smm_tests:
     cmpl $1, INTRCOUNT
     fail_if ne, 0x73
 
+    # ---- INTR at every point of x87 memory operands. The unit pops its stack
+    # before it hands a store operand over, so the core may not abandon the
+    # instruction there (Quake 1.06 stopped at an FSTP). Runs from the cache.
+    mov %cs, %ax
+    mov %ax, %ds
+    mov $x87_loop, %si
+    mov $0x9100, %di
+    mov $x87_loop_end - x87_loop, %cx
+    rep movsb
+    xor %ax, %ax
+    mov %ax, %ds
+    fninit
+    fldpi
+    fstpt 0x7140
+    movl $0, INTRCOUNT
+    command 23                  # INTR again and again
+    sti
+    lcall $0, $0x9100
+    cli
+    command 24
+    test %eax, %eax
+    fail_if nz, 0x8b
+    fnstsw %ax
+    test $0x3841, %ax           # stack balanced, no invalid operation
+    fail_if nz, 0x8c
+    cmpl $100, INTRCOUNT
+    fail_if b, 0x8d
+    jmp 1f
+    .balign 16
+x87_loop:
+    mov $600, %cx
+2:  fldt 0x7140
+    fld %st(0)
+    fstpt 0x7150
+    fstpl 0x7160
+    fildl 0x7140
+    fistpll 0x7168
+    mov 0x7140, %eax
+    xor 0x7150, %eax
+    mov 0x7144, %edx
+    xor 0x7154, %edx
+    or %edx, %eax
+    mov 0x7164, %edx
+    xor $0x400921fb, %edx
+    or %edx, %eax
+    mov 0x7168, %edx
+    xor 0x7140, %edx
+    or %edx, %eax
+    jnz 3f
+    dec %cx
+    jnz 2b
+3:  lret
+x87_loop_end:
+1:
     # ---- SMI# from protected mode, ring 3, paging on
     mov $0x5000, %di
     mov $gdt, %si

@@ -112,6 +112,8 @@ module tb_am5x86;
             18: begin stream_trap = 1; stream_count = 0; end
             20: asleep = 1;
             22: begin after_shutdown = 1; ->do_smi; end
+            23: begin intr_storm = 1; ->do_storm; end
+            24: intr_storm = 0;
             30: rate_start = cycle;
             31: rate_clocks = cycle - rate_start;
             default: fail("unknown command");
@@ -272,6 +274,20 @@ module tb_am5x86;
         clocks(20); intr = 1;
         while (!(running && !cycle_mio && !cycle_dc && !cycle_wr)) clocks(1);
         intr = 0;
+    end
+    // INTR at random points, held until its acknowledge
+    logic intr_storm = 0;
+    event do_storm;
+    always @(do_storm) begin
+        while (intr_storm) begin
+            clocks(200 + $urandom % 128);  // the handler runs from slow ROM
+            intr = intr_storm;
+            while (intr && !(running && !cycle_mio && !cycle_dc && !cycle_wr)) begin
+                clocks(1);
+                intr = intr_storm;
+            end
+            intr = 0;
+        end
     end
     int n_stopped = 0;
     always @(do_stpclk) begin

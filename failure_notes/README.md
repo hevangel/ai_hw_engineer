@@ -26,6 +26,9 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-22 - Shared 386/486 core: an interrupt during an x87 store hung the processor](2026-12-22-i386-x87-store-interrupt-deadlock.md)
+  Quake 1.06 stopped at an `FSTP` because the core abandoned and restarted the
+  instruction after the x87 unit had already popped its stack.
 - [2026-12-14 - PDP-11: device DONE one instruction early at the end of a wait](2026-12-14-pdp11-device-wait-edge.md)
 - [2026-12-14 - PDP-11: regression log truncated by `tee /dev/stderr`](2026-12-14-pdp11-regression-log-truncation.md)
   Adding the LP11 showed polls through a 100-count wait seeing DONE one

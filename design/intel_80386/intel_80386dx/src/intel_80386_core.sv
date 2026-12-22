@@ -2285,21 +2285,12 @@ module intel_80386_core #(
                   if (!is_mem || xb == 32'b0) step <= 5'd12;
                   else step <= esc_store(opx[2:0], modrm_q) ? 5'd10 : 5'd11;
                 end
-                5'd10: begin
-                  if (cp_pereq_i) `C_MEM(32'h800000FC, 3'd4, 1'b0, 32'b0, 1'b1, 5'd15)
-                  else if ((nmi_pend && !nmi_block) || (intr_i && eflags[intel_80386_pkg::FLAG_IF]) || async_event) begin
-                    fpos <= 5'd0; ibuf <= '0; ibad <= '0; ipf <= '0;
-                    state <= S_BOUND;
-                  end
-                end
+                // The coprocessor has accepted the opcode, so the instruction
+                // must finish: a store may already have popped the stack, and
+                // BUSY# stays low until the operand is taken. Interrupts wait.
+                5'd10: if (cp_pereq_i) `C_MEM(32'h800000FC, 3'd4, 1'b0, 32'b0, 1'b1, 5'd15)
                 5'd15: `C_DMEM(seg, addr_mask(ea + {25'b0, esc_i}), esc_csz, 1'b1, esc_sdata, 5'd14)
-                5'd11: begin
-                  if (cp_pereq_i) `C_DMEM(seg, addr_mask(ea + {25'b0, esc_i}), esc_csz, 1'b0, 32'b0, 5'd13)
-                  else if ((nmi_pend && !nmi_block) || (intr_i && eflags[intel_80386_pkg::FLAG_IF]) || async_event) begin
-                    fpos <= 5'd0; ibuf <= '0; ibad <= '0; ipf <= '0;
-                    state <= S_BOUND;
-                  end
-                end
+                5'd11: if (cp_pereq_i) `C_DMEM(seg, addr_mask(ea + {25'b0, esc_i}), esc_csz, 1'b0, 32'b0, 5'd13)
                 5'd13: begin
                   for (int k = 0; k < 4; k++)
                     if (esc_env && 7'(esc_i + 7'(k)) >= 7'(fp_base) && 7'(esc_i + 7'(k)) < 7'(fp_base) + 7'(fp_n))
