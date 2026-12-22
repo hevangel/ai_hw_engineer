@@ -57,6 +57,13 @@ end
 `define C_DONE(NEXT_EIP) begin eip <= (NEXT_EIP); state <= S_BOUND; fpos <= 5'd0; \
   ibuf <= '0; ibad <= '0; ipf <= '0; retire_o <= 1'b1; end
 `define C_UD `C_FAULT(6)
+// End of FLUSH#/STPCLK# service: a halted processor repeats its halt cycle.
+`define C_RESUME_HALT begin \
+  if (from_halt) begin \
+    mem_addr <= 32'd2; mem_size <= 3'd1; mem_we <= 1'b1; mem_io <= 1'b1; \
+    mem_fetch <= 1'b0; mem_split <= 1'b0; mem_part <= 1'b0; mem_special <= 1'b1; \
+    mem_wdata <= 32'b0; ret_state <= S_HALT; ret_step <= 6'd0; state <= S_MEM; \
+  end else state <= S_BOUND; end
 `define C_SETR(N,SZ,V) begin \
   gpr[ridx((N), (SZ))] <= merge_reg(gpr[ridx((N), (SZ))], rhigh((N), (SZ)), (SZ), (V)); end
 `define SET_RM(SZ,V) `C_SETR(rm,SZ,V)
@@ -84,7 +91,10 @@ module intel_80386_core #(
     parameter bit I486_PROFILE = 1'b0,
     parameter logic [7:0] I486_STEPPING = 8'h00,
     parameter bit I486_FIXED_ET = 1'b0,
-    parameter bit I486_LEGACY_CMPXCHG = 1'b0
+    parameter bit I486_LEGACY_CMPXCHG = 1'b0,
+    // Later 486-class additions used by the Am5x86: CPUID, EFLAGS.ID, SMM,
+    // SRESET, STPCLK#, FLUSH# sequencing and the TR3-TR5 cache test port.
+    parameter bit I486_ENHANCED = 1'b0
 ) (
     input  logic        clk,
     input  logic        rst_n,
@@ -127,11 +137,17 @@ module intel_80386_core #(
     output logic        retire_o,
     output logic        boundary_o,   // pulses when an instruction starts
     output logic        halted_o,
-    output logic        shutdown_o
+    output logic        shutdown_o,
+    // I486_ENHANCED side band. Ignored (outputs zero) in other profiles.
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  intel_80386_pkg::enhanced_in_t enhanced_i,
+    /* verilator lint_on UNUSEDSIGNAL */
+    output intel_80386_pkg::enhanced_out_t enhanced_o
 );
   typedef enum logic [4:0] {
     S_FETCH, S_DECODE, S_EXEC, S_CHK, S_MEM, S_INT, S_DIV, S_HALT, S_SHUTDOWN,
-    S_BOUND, S_XLATE, S_WALK, S_FAULT, S_SEG, S_DESC, S_FAR, S_IOCHK, S_TASK
+    S_BOUND, S_XLATE, S_WALK, S_FAULT, S_SEG, S_DESC, S_FAR, S_IOCHK, S_TASK,
+    S_SMI, S_RSM, S_FLUSH_ACK, S_STOP_GRANT
   } state_t;
   localparam logic [31:0] CR0_FIXED_BITS = I486_FIXED_ET ? 32'h0000_0010 : 32'b0;
   localparam logic [1:0] K_EXC = 2'd0, K_SOFT = 2'd1, K_EXT = 2'd2, K_NMI = 2'd3;
@@ -209,6 +225,22 @@ module intel_80386_core #(
   logic db_hit;                // an enabled data breakpoint matched
   logic db_bs, db_bt;          // single-step trap, task-switch trap
   logic shadow_ss;             // MOV SS / POP SS: no debug trap at this boundary
+
+  // Enhanced 486 state (constant in the other profiles).
+  logic smi_q, smi_pend, sreset_q, sreset_pend, flush_q, flush_pend, soft_reset;
+  logic in_smm, smiact, from_halt, stop_grant, async_event;
+  logic [31:0] smbase, eip_prev;
+  logic [6:0] smm_slot;           // doubleword counter, 0 = SMBASE + FFFCh
+  // Most recent external I/O access of the current instruction, for the
+  // SMRAM I/O trap word and the I/O instruction restart.
+  logic io_seen, io_read;
+  logic [15:0] io_seen_port;
+  logic [31:0] io_esi, io_edi, io_ecx;
+  // Values that RSM may use only after the whole image has been read.
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [31:0] rsm_cr0, rsm_smbase, rsm_private, rsm_eip_prev;
+  logic [31:0] rsm_esi, rsm_edi, rsm_ecx, rsm_restart;
+  /* verilator lint_on UNUSEDSIGNAL */
 
   // Descriptor-read and segment-load subroutines.
   logic [15:0] d_sel, sg_sel;
@@ -456,7 +488,116 @@ module intel_80386_core #(
       else
         dbg_state_o[54*32 +: 2] = cr3[4:3];
     end
-    dbg_state_o[55*32 +: 32] = {31'b0, shadow};
+    dbg_state_o[55*32 +: 32] = {30'b0, in_smm, shadow};
+  end
+
+  // ------------------------------------------------- enhanced 486 side band
+  // Events that end a REP string or a coprocessor wait at a restart point.
+  assign async_event = I486_ENHANCED &&
+                       (flush_pend || sreset_pend || (smi_pend && !in_smm) || enhanced_i.stpclk);
+  logic tr_access;
+  assign tr_access = I486_ENHANCED && state == S_EXEC && !lock && !too_long &&
+                     opx[8:2] == 7'b1_001001 && !opx[0] &&
+                     (rg == 3'd3 || rg == 3'd4 || rg == 3'd5) && !(pe && cpl != 2'd0);
+  always_comb begin
+    enhanced_o = '0;
+    if (I486_ENHANCED) begin
+      enhanced_o.smiact = smiact;
+      enhanced_o.stop_grant = stop_grant;
+      enhanced_o.walk = state == S_WALK;
+      enhanced_o.tr_valid = tr_access;
+      enhanced_o.tr_write = opx[1];
+      enhanced_o.tr_index = rg;
+      enhanced_o.tr_wdata = gpr[rm];
+    end
+  end
+
+  // SMRAM state image. Offsets are relative to SMBASE + F000h. The map is
+  // AMD 19720C Table 8-5; its reserved doublewords hold the values that 86Box
+  // keeps there (previous EIP) and private restart state.
+  /* verilator lint_off UNUSEDSIGNAL */
+  function automatic logic [31:0] smm_attr(input logic [16:0] a);
+    // Descriptor high-doubleword layout; bit 31 keeps the cache valid bit.
+    smm_attr = {a[16], 7'b0, a[15], a[14], 1'b0, a[12], 4'b0, a[7:0], 8'b0};
+  endfunction
+  function automatic logic [16:0] rsm_attr(input logic [31:0] a);
+    rsm_attr = {a[31], a[23], a[22], 1'b0, a[20], 4'b0, a[15:8]};
+  endfunction
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic [11:0] smm_offset;
+  logic [31:0] smm_image;
+  assign smm_offset = 12'hFFC - {3'b0, smm_slot, 2'b00};
+  always_comb begin
+    smm_image = 32'b0;
+    if (I486_ENHANCED) case (smm_offset)
+      12'hFFC: smm_image = cr0;
+      12'hFF8: smm_image = cr3;
+      12'hFF4: smm_image = eflags;
+      12'hFF0: smm_image = eip;
+      12'hFEC: smm_image = gpr[7];
+      12'hFE8: smm_image = gpr[6];
+      12'hFE4: smm_image = gpr[5];
+      12'hFE0: smm_image = gpr[4];
+      12'hFDC: smm_image = gpr[3];
+      12'hFD8: smm_image = gpr[2];
+      12'hFD4: smm_image = gpr[1];
+      12'hFD0: smm_image = gpr[0];
+      12'hFCC: smm_image = dr6;
+      12'hFC8: smm_image = dr7;
+      12'hFC4: smm_image = {16'b0, tr_sel};
+      12'hFC0: smm_image = {16'b0, ldt_sel};
+      12'hFBC: smm_image = {16'b0, sel[5]};
+      12'hFB8: smm_image = {16'b0, sel[4]};
+      12'hFB4: smm_image = {16'b0, sel[3]};
+      12'hFB0: smm_image = {16'b0, sel[2]};
+      12'hFAC: smm_image = {16'b0, sel[1]};
+      12'hFA8: smm_image = {16'b0, sel[0]};
+      12'hFA4: smm_image = smm_attr(tr_attr);
+      12'hFA0: smm_image = tr_base;
+      12'hF9C: smm_image = tr_limit;
+      12'hF94: smm_image = idt_base;
+      12'hF90: smm_image = {16'b0, idt_limit};
+      12'hF88: smm_image = gdt_base;
+      12'hF84: smm_image = {16'b0, gdt_limit};
+      12'hF80: smm_image = smm_attr(ldt_attr);
+      12'hF7C: smm_image = ldt_base;
+      12'hF78: smm_image = ldt_limit;
+      12'hF74: smm_image = smm_attr(sattr[5]);
+      12'hF70: smm_image = sbase[5];
+      12'hF6C: smm_image = slimit[5];
+      12'hF68: smm_image = smm_attr(sattr[4]);
+      12'hF64: smm_image = sbase[4];
+      12'hF60: smm_image = slimit[4];
+      12'hF5C: smm_image = smm_attr(sattr[3]);
+      12'hF58: smm_image = sbase[3];
+      12'hF54: smm_image = slimit[3];
+      12'hF50: smm_image = smm_attr(sattr[2]);
+      12'hF4C: smm_image = sbase[2];
+      12'hF48: smm_image = slimit[2];
+      12'hF44: smm_image = smm_attr(sattr[1]);
+      12'hF40: smm_image = sbase[1];
+      12'hF3C: smm_image = slimit[1];
+      12'hF38: smm_image = smm_attr(sattr[0]);
+      12'hF34: smm_image = sbase[0];
+      12'hF30: smm_image = slimit[0];
+      // ASSUMPTION: private use of reserved doublewords (Am5x86 spec A7).
+      12'hF28: smm_image = {21'b0, db_b, db_hit, db_bs, db_bt, 1'b0, nmi_block, cpl};
+      12'hF2C: smm_image = io_edi;
+      12'hF10: smm_image = eip_prev;
+      12'hF0C: smm_image = io_esi;
+      12'hF08: smm_image = io_ecx;
+      12'hF04: smm_image = {io_seen_port, 14'b0, io_seen, io_seen && io_read};
+      12'hF00: smm_image = {15'b0, from_halt, 16'b0};
+      // ASSUMPTION: Am5x86 spec A4. Two AMD documents disagree on this value.
+      12'hEFC: smm_image = 32'h0003_0000;
+      12'hEF8: smm_image = smbase;
+      12'hEF4: smm_image = cr2;
+      12'hEF0: smm_image = dr[0];
+      12'hEEC: smm_image = dr[1];
+      12'hEE8: smm_image = dr[2];
+      12'hEE4: smm_image = dr[3];
+      default: smm_image = 32'b0;
+    endcase
   end
 
   // ---------------------------------------------------------------- helpers
@@ -471,7 +612,7 @@ module intel_80386_core #(
       r = {r[6:0], q[7]}; q = {q[6:0], 1'b0};
       if (r >= b) begin r = r - b; q[0] = 1'b1; end
     end
-    return {q, r};
+    idiv8_steps = {q, r};
   endfunction
 
   function automatic logic [31:0] getr(input logic [2:0] n, input logic [1:0] size);
@@ -723,16 +864,44 @@ module intel_80386_core #(
     retire_o <= 1'b0;
     boundary_o <= 1'b0;
     div_start <= 1'b0;
-    nmi_q <= nmi_i;
-    if (nmi_i && !nmi_q) nmi_pend <= 1'b1;
-    if (!rst_n) begin
-      fp_ip <= 32'b0; fp_dp <= 32'b0; fp_cs <= 16'b0; fp_ds <= 16'b0; fp_op <= 11'b0;
+    // AMD 19751C section 5.5.2: inputs other than snoops and resets are not
+    // sampled in the Stop Grant state.
+    if (!stop_grant) begin
+      nmi_q <= nmi_i;
+      if (nmi_i && !nmi_q) nmi_pend <= 1'b1;
+    end
+    if (I486_ENHANCED) begin
+      sreset_q <= enhanced_i.sreset;
+      if (enhanced_i.sreset && !sreset_q) sreset_pend <= 1'b1;
+      if (!stop_grant) begin
+        smi_q <= enhanced_i.smi;
+        flush_q <= enhanced_i.flush;
+        if (enhanced_i.smi && !smi_q) smi_pend <= 1'b1;
+        if (enhanced_i.flush && !flush_q) flush_pend <= 1'b1;
+      end
+    end
+    if (!rst_n || soft_reset) begin
+      // ASSUMPTION: Am5x86 spec A9, for SRESET inside SMM.
+      // SRESET (section 6) keeps the x87 pointers, CR0.CD/NW, SMBASE, the
+      // SMM state and requests that arrived but were not yet served.
+      if (!rst_n) begin
+        fp_ip <= 32'b0; fp_dp <= 32'b0; fp_cs <= 16'b0; fp_ds <= 16'b0; fp_op <= 11'b0;
+        smi_q <= 1'b0; smi_pend <= 1'b0; flush_q <= 1'b0; flush_pend <= 1'b0;
+        sreset_q <= 1'b0; sreset_pend <= 1'b0;
+        in_smm <= 1'b0; smiact <= 1'b0; smbase <= 32'h0003_0000;
+      end
+      soft_reset <= 1'b0; from_halt <= 1'b0; stop_grant <= 1'b0; smm_slot <= 7'd0;
+      io_seen <= 1'b0; io_read <= 1'b0; io_seen_port <= 16'b0; eip_prev <= 32'b0;
+      io_esi <= 32'b0; io_edi <= 32'b0; io_ecx <= 32'b0;
+      rsm_cr0 <= 32'b0; rsm_smbase <= 32'b0; rsm_private <= 32'b0; rsm_eip_prev <= 32'b0;
+      rsm_esi <= 32'b0; rsm_edi <= 32'b0; rsm_ecx <= 32'b0; rsm_restart <= 32'b0;
       fp_ld <= 128'b0; esc_i <= 7'd0;
       // ASSUMPTION: A6. Reset values follow the 386 DX datasheet reset
       // table: CS=F000h with base FFFF0000h, EIP=FFF0h, EFLAGS=2, CR0 with
       // PE/MP/EM/TS/PG clear. DX holds the component identifier 0303h.
       for (lk = 0; lk < 8; lk = lk + 1) gpr[lk] <= 32'b0;
-      gpr[2] <= I486_PROFILE ? {24'h000004, I486_STEPPING} : 32'h0000_0303;
+      gpr[2] <= I486_ENHANCED ? enhanced_i.id :
+                I486_PROFILE ? {24'h000004, I486_STEPPING} : 32'h0000_0303;
       for (lk = 0; lk < 8; lk = lk + 1) begin
         sel[lk] <= 16'b0; sbase[lk] <= 32'b0; slimit[lk] <= 32'h0000_FFFF; sattr[lk] <= 17'h10093;
       end
@@ -742,7 +911,8 @@ module intel_80386_core #(
       eip <= 32'h0000_FFF0;
       eflags <= 32'h0000_0002;
       // PRM 10.1: CR0.ET (bit 4) is set at reset when an 80387 is present.
-      cr0 <= I486_PROFILE ? (32'h6000_0000 | CR0_FIXED_BITS)
+      cr0 <= I486_ENHANCED && rst_n ? ({1'b0, cr0[30:29], 29'b0} | CR0_FIXED_BITS) :
+             I486_PROFILE ? (32'h6000_0000 | CR0_FIXED_BITS)
                           : {27'b0, cp_present_i, 4'b0};
       cr2 <= 32'b0; cr3 <= 32'b0; dr6 <= 32'hFFFF_0FF0; dr7 <= 32'h0000_0400;
       for (lk = 0; lk < 4; lk = lk + 1) dr[lk] <= 32'b0;
@@ -861,11 +1031,35 @@ module intel_80386_core #(
           ext_flag <= 1'b0;
           shadow <= 1'b0;
           shadow_ss <= 1'b0;
+          from_halt <= 1'b0;
+          io_seen <= 1'b0;
           // Code breakpoints for the instruction about to start (faults,
           // suppressed by RF), with the traps left by the previous one.
           xc = {27'b0, dbg_match(sbase[1] + eip, 3'd1, 2'b00, 2'b00)};
           if (eflags[16]) xc = 32'b0;
-          if (!shadow_ss && (db_hit || db_bs || db_bt || xc[4])) begin
+          // AMD 19751C section 4.10.3 priorities: FLUSH#, SRESET, SMI#, then
+          // the debug events and interrupts of the base core, then STPCLK#.
+          if (I486_ENHANCED && flush_pend) begin
+            // The first acknowledge carries the cache write-back request.
+            flush_pend <= 1'b0;
+            shadow <= shadow; shadow_ss <= shadow_ss; from_halt <= from_halt;
+            io_seen <= io_seen;
+            mem_addr <= 32'd7; mem_size <= 3'd1; mem_we <= 1'b1; mem_io <= 1'b1;
+            mem_fetch <= 1'b0; mem_split <= 1'b0; mem_part <= 1'b0; mem_special <= 1'b1;
+            mem_wdata <= 32'b0; ret_state <= S_FLUSH_ACK; ret_step <= 6'd0; state <= S_MEM;
+          end else if (I486_ENHANCED && sreset_pend) begin
+            sreset_pend <= 1'b0;
+            soft_reset <= 1'b1;
+          // ASSUMPTION: Am5x86 spec A5. SMI# and STPCLK# respect the STI and
+          // MOV SS shadow.
+          end else if (I486_ENHANCED && smi_pend && !in_smm && !shadow) begin
+            smi_pend <= 1'b0;
+            smiact <= 1'b1;
+            from_halt <= from_halt; io_seen <= io_seen;
+            smm_slot <= 7'd0;
+            step <= 5'd0;
+            state <= S_SMI;
+          end else if (!shadow_ss && (db_hit || db_bs || db_bt || xc[4])) begin
             dr6 <= (dr6 & 32'hFFFF_6FF0) | {16'b0, db_bt, db_bs, 10'b0, db_b | xc[3:0]};
             dr7[13] <= 1'b0;
             db_b <= 4'b0; db_hit <= 1'b0; db_bs <= 1'b0; db_bt <= 1'b0;
@@ -888,6 +1082,16 @@ module intel_80386_core #(
             mem_addr <= 32'b0; mem_size <= 3'd1; mem_we <= 1'b0; mem_io <= 1'b1;
             mem_fetch <= 1'b0; mem_split <= 1'b0; mem_part <= 1'b0; mem_inta <= 1'b1;
             ret_state <= S_INT; ret_step <= 6'd50; state <= S_MEM;
+          end else if (I486_ENHANCED && enhanced_i.stpclk && !shadow) begin
+            // Stop Grant special cycle: byte enable 2 at address 10h.
+            from_halt <= from_halt;
+            mem_addr <= 32'h12; mem_size <= 3'd1; mem_we <= 1'b1; mem_io <= 1'b1;
+            mem_fetch <= 1'b0; mem_split <= 1'b0; mem_part <= 1'b0; mem_special <= 1'b1;
+            mem_wdata <= 32'b0; ret_state <= S_STOP_GRANT; ret_step <= 6'd0; state <= S_MEM;
+          end else if (I486_ENHANCED && from_halt) begin
+            // The waking interrupt was withdrawn, or FLUSH#/STPCLK# has been
+            // served: return to the halt state.
+            state <= S_HALT;
           end else begin
             if (!shadow_ss) begin db_b <= 4'b0; db_hit <= 1'b0; end
             // TF at the start of an instruction schedules a single-step
@@ -1067,6 +1271,10 @@ module intel_80386_core #(
 
         S_MEM: begin
           if (ack_i) begin
+            if (I486_ENHANCED && mem_io && !mem_inta && !mem_special && !mem_addr[31]) begin
+              io_seen <= 1'b1; io_read <= !mem_we; io_seen_port <= mem_addr[15:0];
+              io_esi <= gpr[6]; io_edi <= gpr[7]; io_ecx <= gpr[1];
+            end
             if (mem_split && !mem_part) begin
               mdata_lo <= rdata_i;
               mem_part <= 1'b1;
@@ -1098,6 +1306,7 @@ module intel_80386_core #(
 
         // ----------------------------------------------------------- decode
         S_DECODE: begin
+          eip_prev <= eip;
           o32 <= dc_o32; a32 <= dc_a32; lock <= dc_lock; rep <= dc_rep;
           rg <= dc_reg; rm <= dc_rm;
           is_mem <= dc_has_modrm && dc_mod != 2'b11;
@@ -1140,6 +1349,7 @@ module intel_80386_core #(
         // or a contributory or page fault during a page-fault delivery,
         // becomes #DF(0); any exception during #DF delivery shuts down.
         S_FAULT: begin
+          io_seen <= 1'b0;
           if (dlv_active && dlv_class == 2'd3) begin
             // Shutdown special cycle (byte address 0, datasheet 231630
             // table 5-2), then the shutdown state.
@@ -1175,14 +1385,168 @@ module intel_80386_core #(
 `include "intel_80386_core_pm.svh"
 
         S_HALT: begin
-          if ((nmi_pend && !nmi_block) || (intr_i && eflags[intel_80386_pkg::FLAG_IF]))
+          if ((nmi_pend && !nmi_block) || (intr_i && eflags[intel_80386_pkg::FLAG_IF]) ||
+              async_event) begin
+            from_halt <= I486_ENHANCED;
             state <= S_BOUND;
+          end
         end
         // HRM 3.1.8: processor remains in shutdown until NMI or RESET.
         S_SHUTDOWN: begin
           if (nmi_pend && !nmi_block) begin
             db_hit <= 1'b0; db_bs <= 1'b0; db_bt <= 1'b0;
             state <= S_BOUND;
+          end else if (I486_ENHANCED && sreset_pend) begin
+            state <= S_BOUND;
+          end
+        end
+
+        // ---------------------------------------------- enhanced 486 events
+        S_FLUSH_ACK: begin
+          // Second flush acknowledge; the cache is invalidated behind it.
+          if (step == 5'd0) begin
+            mem_addr <= 32'd5; mem_size <= 3'd1; mem_we <= 1'b1; mem_io <= 1'b1;
+            mem_fetch <= 1'b0; mem_split <= 1'b0; mem_part <= 1'b0; mem_special <= 1'b1;
+            mem_wdata <= 32'b0; ret_state <= S_FLUSH_ACK; ret_step <= 6'd1; state <= S_MEM;
+          end else `C_RESUME_HALT
+        end
+        S_STOP_GRANT: begin
+          stop_grant <= 1'b1;
+          if (sreset_pend || (stop_grant && !enhanced_i.stpclk)) begin
+            stop_grant <= 1'b0;
+            if (sreset_pend) state <= S_BOUND;
+            else `C_RESUME_HALT
+          end
+        end
+        // SMI entry (AMD 19751C section 7.4): store the state image downward
+        // from SMBASE + FFFCh, then start the handler.
+        S_SMI: begin
+          if (step == 5'd0) begin
+            `C_MEM(smbase + {20'h0000F, smm_offset}, 3'd4, 1'b1, smm_image, 1'b0, 5'd1)
+          end else if (smm_slot != 7'd70) begin
+            smm_slot <= smm_slot + 7'd1;
+            step <= 5'd0;
+          end else begin
+            for (lk = 0; lk < 6; lk = lk + 1) begin
+              sel[lk] <= 16'b0; sbase[lk] <= 32'b0; slimit[lk] <= 32'hFFFF_FFFF;
+              sattr[lk] <= 17'h10093;
+            end
+            sel[1] <= 16'h3000;
+            sbase[1] <= smbase;
+            eip <= 32'h0000_8000;
+            eflags <= 32'h0000_0002;
+            cr0 <= cr0 & ~32'h8000_000D;
+            dr7 <= 32'h0000_0400;
+            cpl <= 2'd0;
+            db_b <= 4'b0; db_hit <= 1'b0; db_bs <= 1'b0; db_bt <= 1'b0;
+            nmi_block <= 1'b1;
+            in_smm <= 1'b1;
+            from_halt <= 1'b0;
+            io_seen <= 1'b0;
+            invalidate_all_tlb();
+            fpos <= 5'd0; ibuf <= '0; ibad <= '0; ipf <= '0;
+            state <= S_BOUND;
+          end
+        end
+        // RSM: read the image back. The checks of section 7.4 come before
+        // CR0, CPL and EIP are committed.
+        S_RSM: begin
+          if (step == 5'd0) begin
+            `C_MEM(smbase + {20'h0000F, smm_offset}, 3'd4, 1'b0, 32'b0, 1'b0, 5'd1)
+          end else if (step == 5'd1) begin
+            case (smm_offset)
+              12'hFFC: rsm_cr0 <= mdata;
+              12'hFF8: cr3 <= mdata;
+              12'hFF4: eflags <= (mdata & 32'h0027_7FD5) | 32'h2;
+              12'hFF0: n_eip <= mdata;
+              12'hFEC: gpr[7] <= mdata;
+              12'hFE8: gpr[6] <= mdata;
+              12'hFE4: gpr[5] <= mdata;
+              12'hFE0: gpr[4] <= mdata;
+              12'hFDC: gpr[3] <= mdata;
+              12'hFD8: gpr[2] <= mdata;
+              12'hFD4: gpr[1] <= mdata;
+              12'hFD0: gpr[0] <= mdata;
+              12'hFCC: dr6 <= mdata;
+              12'hFC8: dr7 <= mdata | 32'h400;
+              12'hFC4: tr_sel <= mdata[15:0];
+              12'hFC0: ldt_sel <= mdata[15:0];
+              12'hFBC: sel[5] <= mdata[15:0];
+              12'hFB8: sel[4] <= mdata[15:0];
+              12'hFB4: sel[3] <= mdata[15:0];
+              12'hFB0: sel[2] <= mdata[15:0];
+              12'hFAC: sel[1] <= mdata[15:0];
+              12'hFA8: sel[0] <= mdata[15:0];
+              12'hFA4: tr_attr <= rsm_attr(mdata);
+              12'hFA0: tr_base <= mdata;
+              12'hF9C: tr_limit <= mdata;
+              12'hF94: idt_base <= mdata;
+              12'hF90: idt_limit <= mdata[15:0];
+              12'hF88: gdt_base <= mdata;
+              12'hF84: gdt_limit <= mdata[15:0];
+              12'hF80: ldt_attr <= rsm_attr(mdata);
+              12'hF7C: ldt_base <= mdata;
+              12'hF78: ldt_limit <= mdata;
+              12'hF74: sattr[5] <= rsm_attr(mdata);
+              12'hF70: sbase[5] <= mdata;
+              12'hF6C: slimit[5] <= mdata;
+              12'hF68: sattr[4] <= rsm_attr(mdata);
+              12'hF64: sbase[4] <= mdata;
+              12'hF60: slimit[4] <= mdata;
+              12'hF5C: sattr[3] <= rsm_attr(mdata);
+              12'hF58: sbase[3] <= mdata;
+              12'hF54: slimit[3] <= mdata;
+              12'hF50: sattr[2] <= rsm_attr(mdata);
+              12'hF4C: sbase[2] <= mdata;
+              12'hF48: slimit[2] <= mdata;
+              12'hF44: sattr[1] <= rsm_attr(mdata);
+              12'hF40: sbase[1] <= mdata;
+              12'hF3C: slimit[1] <= mdata;
+              12'hF38: sattr[0] <= rsm_attr(mdata);
+              12'hF34: sbase[0] <= mdata;
+              12'hF30: slimit[0] <= mdata;
+              12'hF2C: rsm_edi <= mdata;
+              12'hF28: rsm_private <= mdata;
+              12'hF10: rsm_eip_prev <= mdata;
+              12'hF0C: rsm_esi <= mdata;
+              12'hF08: rsm_ecx <= mdata;
+              12'hF00: rsm_restart <= mdata;
+              12'hEF8: rsm_smbase <= mdata;
+              12'hEF4: cr2 <= mdata;
+              12'hEF0: dr[0] <= mdata;
+              12'hEEC: dr[1] <= mdata;
+              12'hEE8: dr[2] <= mdata;
+              12'hEE4: dr[3] <= mdata;
+              default: ;
+            endcase
+            if (smm_slot == 7'd70) step <= 5'd2;
+            else begin smm_slot <= smm_slot + 7'd1; step <= 5'd0; end
+          end else begin
+            in_smm <= 1'b0;
+            smiact <= 1'b0;
+            invalidate_all_tlb();
+            fpos <= 5'd0; ibuf <= '0; ibad <= '0; ipf <= '0;
+            if (rsm_smbase[14:0] != 15'b0 || (rsm_cr0[31] && !rsm_cr0[0]) ||
+                (rsm_cr0[29] && !rsm_cr0[30])) begin
+              mem_addr <= 32'd0; mem_size <= 3'd1; mem_we <= 1'b1; mem_io <= 1'b1;
+              mem_fetch <= 1'b0; mem_split <= 1'b0; mem_part <= 1'b0; mem_special <= 1'b1;
+              mem_wdata <= 32'b0; ret_state <= S_SHUTDOWN; ret_step <= 6'd0; state <= S_MEM;
+              nmi_block <= 1'b0;
+            end else begin
+              smbase <= rsm_smbase;
+              cr0 <= (rsm_cr0 & 32'hE005_002F) | CR0_FIXED_BITS;
+              cpl <= rsm_private[1:0];
+              nmi_block <= rsm_private[2];
+              {db_b, db_hit, db_bs, db_bt} <= rsm_private[10:4];
+              // Section 7.7.3: HALT restart executes the HLT again. Section
+              // 7.7.4: I/O restart undoes the last string iteration.
+              if (rsm_restart[7:0] == 8'hFF) begin
+                eip <= rsm_eip_prev;
+                gpr[6] <= rsm_esi; gpr[7] <= rsm_edi; gpr[1] <= rsm_ecx;
+              end else eip <= rsm_restart[16] ? rsm_eip_prev : n_eip;
+              retire_o <= 1'b1;
+              state <= S_BOUND;
+            end
           end
         end
 
@@ -1534,7 +1898,7 @@ module intel_80386_core #(
               if (cr0[1] && cr0[3]) `C_FAULT(7)
               else if (!cp_present_i) `C_DONE(next_eip)
               else if (!cp_busy_n_i || (I486_PROFILE && !cr0[5] && !cp_error_n_i)) begin
-                if ((nmi_pend && !nmi_block) || (intr_i && eflags[intel_80386_pkg::FLAG_IF])) begin
+                if ((nmi_pend && !nmi_block) || (intr_i && eflags[intel_80386_pkg::FLAG_IF]) || async_event) begin
                   fpos <= 5'd0; ibuf <= '0; ibad <= '0; ipf <= '0;
                   state <= S_BOUND;
                 end else step <= 5'd0;
@@ -1545,7 +1909,7 @@ module intel_80386_core #(
             // PUSHF (9C): the image has VM and RF clear.
             9'b0_10011100: begin
               if (step == 5'd0 && vm && iopl != 2'd3) `C_FAULT(13)
-              else if (step == 5'd0) `C_PUSH(o32 ? (eflags & (I486_PROFILE ? 32'h0004_7FD7 : 32'h0000_7FD7)) : {16'b0, eflags[15:0]}, nbytes, 5'd1)
+              else if (step == 5'd0) `C_PUSH(o32 ? (eflags & (I486_ENHANCED ? 32'h0024_7FD7 : I486_PROFILE ? 32'h0004_7FD7 : 32'h0000_7FD7)) : {16'b0, eflags[15:0]}, nbytes, 5'd1)
               else begin gpr[4] <= tsp; `C_DONE(next_eip) end
             end
 
@@ -1649,9 +2013,9 @@ module intel_80386_core #(
                     // the REP does not retrigger (PRM 12.3.1.1); a pending
                     // single-step trap (db_bs) alone does not.
                     if (rep_stop_i || (intr_i && eflags[intel_80386_pkg::FLAG_IF]) ||
-                        (nmi_pend && !nmi_block) || db_hit || db_bs) begin
+                        (nmi_pend && !nmi_block) || async_event || db_hit || db_bs) begin
                       if (rep_stop_i || (intr_i && eflags[intel_80386_pkg::FLAG_IF]) ||
-                          (nmi_pend && !nmi_block) || db_hit)
+                          (nmi_pend && !nmi_block) || async_event || db_hit)
                         eflags[16] <= 1'b1;
                       `C_DONE(eip)
                     end
@@ -1894,7 +2258,7 @@ module intel_80386_core #(
                 5'd2: `C_DONE(next_eip)
                 5'd6: begin
                   if (!cp_busy_n_i || (I486_PROFILE && !esc_ctl && !cr0[5] && !cp_error_n_i)) begin
-                    if ((nmi_pend && !nmi_block) || (intr_i && eflags[intel_80386_pkg::FLAG_IF])) begin
+                    if ((nmi_pend && !nmi_block) || (intr_i && eflags[intel_80386_pkg::FLAG_IF]) || async_event) begin
                       fpos <= 5'd0; ibuf <= '0; ibad <= '0; ipf <= '0;
                       state <= S_BOUND;
                     end else step <= 5'd6;
@@ -1923,7 +2287,7 @@ module intel_80386_core #(
                 end
                 5'd10: begin
                   if (cp_pereq_i) `C_MEM(32'h800000FC, 3'd4, 1'b0, 32'b0, 1'b1, 5'd15)
-                  else if ((nmi_pend && !nmi_block) || (intr_i && eflags[intel_80386_pkg::FLAG_IF])) begin
+                  else if ((nmi_pend && !nmi_block) || (intr_i && eflags[intel_80386_pkg::FLAG_IF]) || async_event) begin
                     fpos <= 5'd0; ibuf <= '0; ibad <= '0; ipf <= '0;
                     state <= S_BOUND;
                   end
@@ -1931,7 +2295,7 @@ module intel_80386_core #(
                 5'd15: `C_DMEM(seg, addr_mask(ea + {25'b0, esc_i}), esc_csz, 1'b1, esc_sdata, 5'd14)
                 5'd11: begin
                   if (cp_pereq_i) `C_DMEM(seg, addr_mask(ea + {25'b0, esc_i}), esc_csz, 1'b0, 32'b0, 5'd13)
-                  else if ((nmi_pend && !nmi_block) || (intr_i && eflags[intel_80386_pkg::FLAG_IF])) begin
+                  else if ((nmi_pend && !nmi_block) || (intr_i && eflags[intel_80386_pkg::FLAG_IF]) || async_event) begin
                     fpos <= 5'd0; ibuf <= '0; ibad <= '0; ipf <= '0;
                     state <= S_BOUND;
                   end
@@ -2351,6 +2715,32 @@ module intel_80386_core #(
               end else `C_DONE(next_eip)
             end
 
+            9'b1_10100010: begin // CPUID, AMD 19751C section 9
+              if (!I486_ENHANCED) `C_UD
+              else begin
+                gpr[0] <= 32'b0; gpr[1] <= 32'b0; gpr[2] <= 32'b0; gpr[3] <= 32'b0;
+                if (gpr[0] == 32'd0) begin
+                  gpr[0] <= 32'd1;
+                  gpr[3] <= 32'h6874_7541;   // "Auth"
+                  gpr[2] <= 32'h6974_6E65;   // "enti"
+                  gpr[1] <= 32'h444D_4163;   // "cAMD"
+                end else if (gpr[0] == 32'd1) begin
+                  gpr[0] <= enhanced_i.id;
+                  gpr[2] <= 32'd1;           // FPU on chip
+                end
+                `C_DONE(next_eip)
+              end
+            end
+
+            9'b1_10101010: begin // RSM, AMD 19751C section 7.4
+              if (!I486_ENHANCED || !in_smm) `C_UD
+              else begin
+                smm_slot <= 7'd0;
+                step <= 5'd0;
+                state <= S_RSM;
+              end
+            end
+
             9'b1_11001???: begin // BSWAP r32
               if (!I486_PROFILE) `C_UD
               else begin
@@ -2496,6 +2886,13 @@ module intel_80386_core #(
             // register storage only; TLB test commands are not modelled (A12).
             9'b1_001001?0: begin
               if (pe && cpl != 2'd0) `C_FAULT(13)
+              else if (tr_access) begin
+                // Cache test registers live with the cache array.
+                if (enhanced_i.tr_ack) begin
+                  if (!opx[1]) gpr[rm] <= enhanced_i.tr_rdata;
+                  `C_DONE(next_eip)
+                end
+              end
               else if (rg != 3'd6 && rg != 3'd7) `C_UD
               else if (opx[1] == 1'b0) begin
                 gpr[rm] <= rg[0] ? tr7 : tr6;
@@ -2609,7 +3006,7 @@ module intel_80386_core #(
             // CPL > 0, #UD in V86 mode); CPL becomes the DPL of the loaded SS
             // cache in protected mode. No trace oracle implements it.
             9'b1_00000111: begin
-              if (vm) `C_UD
+              if (vm || I486_ENHANCED) `C_UD
               else if (pe && cpl != 2'd0) `C_FAULT(13)
               else if (step == 5'd0) begin count <= 5'd0; t0 <= 32'd0; step <= 5'd1; end
               else if (step == 5'd1) begin
@@ -2851,7 +3248,7 @@ module intel_80386_core #(
   // keeps VM and loads RF.
   function automatic logic [31:0] popped_flags(input logic [31:0] v, input logic wide);
     logic [31:0] mask;
-    mask = I486_PROFILE ? 32'h0005_7FD5 : 32'h0001_7FD5;
+    mask = I486_ENHANCED ? 32'h0025_7FD5 : I486_PROFILE ? 32'h0005_7FD5 : 32'h0001_7FD5;
     if (wide) popped_flags = (v & mask) | (eflags & 32'hFFFE_0000 & ~mask) | 32'h2;
     else popped_flags = {eflags[31:16], (v[15:0] & 16'h7FD5) | 16'h0002};
   endfunction
@@ -2863,6 +3260,7 @@ module intel_80386_core #(
     logic [31:0] m;
     m = 32'h0000_4DD5 | (wide ? 32'h0001_0000 : 32'h0);
     if (I486_PROFILE && wide) m = m | 32'h0004_0000;
+    if (I486_ENHANCED && wide) m = m | 32'h0020_0000;
     if (vm) m = m | 32'h200;
     else begin
       if (cpl == 2'd0) m = m | 32'h3000;
@@ -2878,6 +3276,7 @@ module intel_80386_core #(
     logic [31:0] m;
     m = 32'h0000_4DD5 | (wide ? 32'h0001_0000 : 32'h0);
     if (I486_PROFILE && wide) m = m | 32'h0004_0000;
+    if (I486_ENHANCED && wide) m = m | 32'h0020_0000;
     if (c == 2'd0) m = m | 32'h3000;
     if (c <= iopl) m = m | 32'h200;
     iret_flags = (eflags & ~m) | (v & m) | 32'h2;
