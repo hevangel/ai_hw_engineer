@@ -26,6 +26,9 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-22 - Shared 386/486 core: an interrupt during an x87 store hung the processor](2026-12-22-i386-x87-store-interrupt-deadlock.md)
+  Quake 1.06 stopped at an `FSTP` because the core abandoned and restarted the
+  instruction after the x87 unit had already popped its stack.
 - [2026-12-22 - Am2901: Q sampled the next word's F on RAMQD/RAMQU shifts](2026-12-22-am2901-ramqd-q-shift-race.md)
   The PDP-11's KE11-E MUL got its low word wrong. Q clocked in the same
   evaluation in which the read latches reopened, and a test-fixture hold
