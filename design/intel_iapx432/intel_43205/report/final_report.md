@@ -1,21 +1,28 @@
 # Report: intel_43205
 
-**Partial. Two combinational blocks exist: error correction and address mapping. There is no working MCU.** No registers, refresh, storage bus cycles, memory bus or error reporting have been built.
+**Partial. Three blocks exist: error correction, address mapping and registers. They are not connected, and there is no working MCU.** No command sequencing, refresh, storage bus cycles, memory bus or error reporting have been built.
 
 ## Results
 
-Command: `scripts/run_all.sh` (about 4 seconds).
+Command: `scripts/run_all.sh` (about 10 seconds).
 
 | Check | Result |
 | --- | --- |
 | Tables | 0 errors |
 | Lint, Verilator `-Wall` | Clean, RTL and testbench |
-| Simulation | 440,486 checks, 0 failures |
-| Formal, prove | ECC and address map pass |
-| Formal, cover | 5 of 5 targets reached |
-| Synthesis, Yosys generic | ECC 506 cells, address map 170 cells, no latches |
+| Simulation, array blocks | About 440,000 checks (varies with the seed), 0 failures |
+| Simulation, registers | 930,803 checks, 0 failures |
+| Formal, prove | ECC, address map and registers pass |
+| Formal, cover | 11 of 11 targets reached |
+| Synthesis, Yosys generic | ECC 506 cells, address map 170, registers 870, no latches |
 
-Fault check: nine faults were put into copies of the RTL one at a time. Simulation caught all nine. The proofs caught six; the other three (range end, start address, partial type polarity) still give each word its own address, which is all the address property claims.
+Fault check, stage 1: nine faults were put into copies of the RTL one at a time. Simulation caught all nine. The proofs caught six; the other three (range end, start address, partial type polarity) still give each word its own address, which is all the address property claims.
+
+Fault check, stage 2: 16 faults, one at a time. Simulation caught all 16. The proofs caught six; the others concern exact values that the properties do not state.
+
+## Found while building
+
+Page C-4 says that Interchange clears the permanent bit of the error log. Pages 7-14, 10-3 and 10-7 say that it sets it. The RTL follows the majority (K15).
 
 ## Tools
 

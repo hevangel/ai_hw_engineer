@@ -1,15 +1,29 @@
 #!/bin/sh
-# Build and run the self-checking array block test with Verilator.
+# Build and run the self-checking tests with Verilator, in parallel.
 # Usage: run_sim.sh [seed]
 set -eu
 cd "$(dirname "$0")/.."
 W=work/sim
+SEED=${1:-43205}
 mkdir -p "$W"
-echo "=== Simulation: intel_43205 array blocks ==="
-# Without the unroll limit the error-pair loops become 15 Mbytes of C++.
-verilator --binary --timing --unroll-count 4 --top-module tb_intel_43205_array -Mdir "$W/obj" \
-    src/*.sv tb/tb_intel_43205_array.sv > "$W/build.log" 2>&1 || { cat "$W/build.log"; exit 1; }
-"$W/obj/Vtb_intel_43205_array" +SPEC=spec "+verilator+seed+${1:-43205}" > "$W/array.log" 2>&1 \
-    || { cat "$W/array.log"; exit 1; }
-cat "$W/array.log"
-grep -q "TEST PASSED" "$W/array.log"
+echo "=== Simulation: intel_43205 ==="
+
+# run <name> <RTL files>: test tb/tb_intel_43205_<name>.sv
+run() {
+    n=$1; shift
+    # Without the unroll limit the ECC error-pair loops become 15 Mbytes of C++.
+    # State without a reset starts at random values.
+    verilator --binary --timing --unroll-count 4 --x-initial unique \
+        --top-module "tb_intel_43205_$n" -Mdir "$W/$n" "$@" "tb/tb_intel_43205_$n.sv" \
+        > "$W/$n.build.log" 2>&1 || { cat "$W/$n.build.log"; return 1; }
+    "$W/$n/Vtb_intel_43205_$n" +SPEC=spec "+verilator+seed+$SEED" +verilator+rand+reset+2 \
+        > "$W/$n.log" 2>&1 || return 1
+    grep -q "TEST PASSED" "$W/$n.log"
+}
+run array src/intel_43205_ecc.sv src/intel_43205_addr_map.sv & a=$!
+run regs src/intel_43205_regs.sv & r=$!
+rc=0
+wait $a || { echo "FAIL: array"; rc=1; }
+wait $r || { echo "FAIL: regs"; rc=1; }
+for n in array regs; do echo "--- $n"; cat "$W/$n.log"; done
+exit $rc

@@ -13,11 +13,23 @@ There is no 43205 simulator, test vector set or chip to compare with. Expected v
 | Polarity | Everything repeated with inverted check bits (K3) |
 | Address | 100,000 cases: range edges, all RAM types and partial types, against the table on C-8 and `mcu_slad_map.tsv` |
 
+## Stage 2 (done): `tb_intel_43205_regs`
+
+The test reads the bounds, INIT value and access rights of all 59 fields, and the direction of the 11 commands, from `mcu_registers.tsv`. After every clock it compares all 32 registers and the block's outputs with a model.
+
+| Test | Content |
+| --- | --- |
+| INIT | 400 cold and warm starts with random pins; registers that survive a warm start; undefined power-up values |
+| Access | 24,000 random clocks, about three quarters of them a read or write, with byte enables, to all 32 addresses |
+| Hardware updates | Error reports, ECC errors, scrub errors, Force Bad ECC, Toggle, divorce, module off, bus state and refresh counters, at the same time as software writes |
+| Bad parity | 50 INITs with a bad module ID or MACD parity: the chip stays locked, and nothing changes until the next INIT |
+
+The rules that the table gives only in words (logs, collisions, bus state guard) are modelled by hand, so they share the reading in K15, K16 and K19 with the RTL.
+
 ## Later stages
 
 | Stage | Tests |
 | --- | --- |
-| 2 | Every field in `mcu_registers.tsv`: initial value, access rights, reserved bits, warm against cold start; INIT pins from `mcu_init.tsv` |
 | 3 | 77-clock default interval, 128 refreshes in 1.9712 ms at 5 MHz (C-25), scrub corrects a single error, spare bit |
 | 4 | All access lengths and offsets, partial writes over single and double errors, Clear Memory |
 | 5 | The 14 message formats of Appendix F; the arbitration example in US 4,473,880; reply order |

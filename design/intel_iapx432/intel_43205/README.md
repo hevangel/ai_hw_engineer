@@ -2,7 +2,7 @@
 
 Member of the [Intel iAPX 432 family](../README.md). Issue: [#484](https://github.com/hevangel/ai_hw_engineer/issues/484); family issue [#479](https://github.com/hevangel/ai_hw_engineer/issues/479).
 
-**Status: specification written; first two RTL blocks (error correction and address mapping) built and verified. There is no complete chip.** First introduced: 1981 (earliest located source dated February 1981 for the 43201/43202/43203; March 1983 preliminary data sheet for the 43204/43205, so their introduction year is unconfirmed and no earlier date is claimed).
+**Status: specification written; first three RTL blocks (error correction, address mapping and registers) built and verified. There is no complete chip.** First introduced: 1981 (earliest located source dated February 1981 for the 43201/43202/43203; March 1983 preliminary data sheet for the 43204/43205, so their introduction year is unconfirmed and no earlier date is claimed).
 
 Primary sources: 210963-001 (preliminary), 172487-001. See the family [source audit](../README.md#sources) for the release decision.
 

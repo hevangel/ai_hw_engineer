@@ -1,7 +1,7 @@
 # Specification: Intel iAPX 43205 (Memory Control Unit)
 
-**Status: specification only. No RTL, simulation, formal proof or synthesis
-exists.** The target is architectural behaviour: registers, bus messages, error
+**Status: three blocks exist in RTL (see the [report](../report/final_report.md));
+there is no complete chip.** The target is architectural behaviour: registers, bus messages, error
 correction, refresh and recovery. Storage array cycle timing is not documented in
 the available manuals and is out of scope.
 
@@ -38,7 +38,8 @@ tag.
 - **Read.** Data normally goes out before it has been checked. The BIU holds it
   until an error report could have arrived [5-11]. With *staging* the MCU checks
   and corrects first. Staging applies in the permanent error window, and always
-  when State bit 9 is 1.
+  when State bit 9 is 1. With bit 9 set, correctable errors are not reported
+  [10-4].
 - **Write.** Every write is a read, check, merge, write sequence. The check
   proves that the RAMs hold the right address before anything is changed [5-10].
 - **Force Bad ECC.** Writes the complement of the correct check bits to every
@@ -226,3 +227,8 @@ Ledger J in the 43204 specification covers shared items. "Adopted" and the
 | K12 | Error Log High address: text says cleared by cold INIT, the figure shows no INIT value | Cleared |
 | K13 | The address bits A19 to A0 in Table 7-3 are not tied to a point in the address path | The storage array address after partial-RAM remapping and before the SLAD reordering. Another choice changes stored check bits, not detection |
 | K14 | Partial RAM types are described for 64K and 256K RAMs only | No remapping for 16K RAMs or the undefined RAM type 11 |
+| K15 | Error report log, permanent bit: C-4 says Interchange clears it; 7-14, 10-3 and 10-7 say it sets it. 7-13 says it stays set if any of several reports was permanent, but also that only the count survives a new report | Set by Interchange. Sticky until the count returns to zero, so the first error after an Interchange shows its own value |
+| K16 | Software and hardware changing one register in the same clock is not described | State: hardware wins. Array error log: the write first, then the new error. Refresh decrementers: the write wins |
+| K17 | Device version value (Device Type bits 5:4) is not given | Parameter, default 00 |
+| K18 | When MACD is sampled relative to the D1 and D2 phases is not given | With D1 |
+| K19 | A scrub error while the array error log is in use: 7-15 says it is not logged; 7-16 and C-24 say any later error sets the overflow flag | It sets only the overflow flag, unless Diagnostic bit 4 is 1 |
