@@ -31,6 +31,32 @@ SKIP_SOFTWARE=1 design/amd_am5x86/amd_am5x86/scripts/run_all.sh
 Without `SKIP_SOFTWARE`, set `LINUX12_BOOT_DISK` and `LINUX12_ROOT_DISK` as
 described for the [Linux 1.2.13 boot](../../../system/linux_1_2_13/README.md).
 
+### Doom and Quake
+
+`scripts/run_games.sh` boots PC DOS 3.30 on a simulated PC around the chip's
+pins (`tb/pc_board.cpp`: 16 MB, 8259A pair, 8254, VGA, ATA disk and a snooping
+second bus master) and plays the built-in `demo1` of the shareware games. With
+`qemu-system-i386` installed it compares every frame with QEMU's.
+
+The inputs are downloaded separately and never committed. The scripts check
+their SHA-256 values. Quake also needs the `lha` command.
+
+```sh
+mkdir -p work
+curl -fL https://harddisks.pcjs.org/pcx86/20mb/PCDOS330-WIN310-VGA.json -o work/pcdos.json
+curl -fL https://youfailit.net/pub/idgames/idstuff/doom/doom19s.zip -o work/doom19s.zip
+curl -fL https://youfailit.net/pub/idgames/idstuff/quake/quake106.zip -o work/quake106.zip
+export PCDOS_DISK=work/pcdos.json DOOM_ARCHIVE=work/doom19s.zip QUAKE_ARCHIVE=work/quake106.zip
+export I486_POST_ROM=/path/to/BIOS-bochs-legacy I486_VGA_ROM=/path/to/VGABIOS-lgpl-latest.bin
+scripts/run_games.sh doom work/doom
+scripts/run_games.sh quake work/quake
+```
+
+The two BIOS images are the ones pinned in the
+[i486 reference](../../i486_reference/README.md). The Bochs BIOS leaves the
+cache off, so the disks start a 15-byte program that turns it on, as the BIOS
+of a real board does.
+
 [Implementation plan](plans/implementation_plan.md) ·
 [Test plan](plans/testplan.md) ·
 [Formal plan](plans/formal_plan.md) ·
