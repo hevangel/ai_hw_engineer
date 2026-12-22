@@ -100,7 +100,7 @@ struct State {              // everything a checkpoint has to restore
     int inta_line;
     uint8_t ahold, eads, inv, parity, newest;
     uint32_t snoop_line, history[16];
-    uint64_t last_hash;
+    uint64_t last_hash, older_hash;
     uint32_t ferr_count, timer_irqs;
     uint8_t ignne;
 } s;
@@ -130,7 +130,9 @@ void capture() {
     uint64_t hash = 1469598103934665603ull;
     for (uint8_t pixel : image) hash = (hash ^ pixel) * 1099511628211ull;
     for (uint8_t level : s.dac) hash = (hash ^ level) * 1099511628211ull;
-    if (hash == s.last_hash) return;
+    // Quake's disk icon alternates between two pictures while it loads.
+    if (hash == s.last_hash || hash == s.older_hash) return;
+    s.older_hash = s.last_hash;
     s.last_hash = hash;
     char name[64];
     std::snprintf(name, sizeof name, "/frame-%05llu.ppm", (unsigned long long)s.frames);

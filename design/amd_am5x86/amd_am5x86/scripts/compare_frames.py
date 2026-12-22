@@ -9,6 +9,7 @@ run has: give several directories if needed. Every pixel is compared at the
 with its closest one, and makes the exit status nonzero.
 """
 import sys
+from operator import ne
 from pathlib import Path
 
 
@@ -59,7 +60,10 @@ def main(rtl, *directories):
         else:
             others.append((path.name, image))
     for name, image in others:
-        count, match = min((differing(image, other), label) for other, label in references.items())
+        # A sample of the pixels finds the closest reference quickly.
+        sample = image[::101]
+        closest = min(references, key=lambda other: sum(map(ne, sample, other[::101])))
+        count, match = differing(image, closest), references[closest]
         print(f"{name}: {count} of 64000 pixels differ from the closest reference, {match}")
     print(f"{exact} of {exact + len(others)} frames are identical to a reference picture")
     return bool(others) or not exact
