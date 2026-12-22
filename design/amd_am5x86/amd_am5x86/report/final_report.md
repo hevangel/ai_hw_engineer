@@ -20,7 +20,7 @@ GNU binutils. Command: `scripts/run_all.sh`.
 | Linux 1.2.13, write-through 4x | PASS: 24,420,352 CLK, 23,848 snoops, no HITM# |
 | Doom 1.9 shareware `demo1`, write-back 4x | PASS: 150 of 150 frames identical to QEMU, 887 million CLK, 164 million instructions |
 | Doom 1.9 shareware `demo1`, write-through 4x | PASS: 367 of 367 frames identical to QEMU; run before the x87 fix below, which Doom does not exercise |
-| Quake 1.06 shareware `demo1`, write-back 4x | PASS: 45 of 45 frames identical to QEMU, 28 of them from the demo; 1,740 million CLK, 211 million instructions |
+| Quake 1.06 shareware `demo1`, write-back 4x | 61 frames, 44 of them from the demo: 52 identical to QEMU, 9 identical except for one timed message (see below); 1,976 million CLK, 240 million instructions |
 
 ![Doom drawn by the RTL](assets/doom.png)
 
@@ -34,6 +34,13 @@ Quake draws with x87 code, so its frames check the coprocessor and the paging
 unit as well. It needs a fixed `host_framerate` for this comparison. Without it
 the console and the effects follow the clock, and 14,000 to 35,000 pixels of
 the six 3D frames in an earlier run differed from QEMU.
+
+Frames 52 to 60 lack the text "You got the shells", which QEMU still shows. All
+463 differing pixels are inside that text. Quake removes a message after three
+seconds of real time, which `host_framerate` does not change. The RTL showed it
+from CLK 1,752 million to between 1,849 and 1,864 million, and three seconds are
+100 million CLK. `run_games.sh quake` therefore reports a difference when
+`GAME_FRAMES` is above 52.
 
 The 486 reference needs 77,463,552 clocks for the same boot. That comparison
 mixes the clock multiplier and the cache with a different test bus, and is not
@@ -63,7 +70,9 @@ The design's own tests found these before release:
 
 ## Regressions of designs that share the core
 
-`I486_ENHANCED` is off for all of them. All were rerun after the x87 fix.
+`I486_ENHANCED` is off for all of them. All were rerun after the x87 fix. They were
+rerun again after the merge with the Cyrix Cx486 designs, whose own lint,
+simulation, formal, synthesis and Linux checks also pass on the merged core.
 
 | Check | Result |
 | --- | --- |
