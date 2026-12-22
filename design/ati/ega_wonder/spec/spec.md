@@ -1,6 +1,6 @@
 # Specification: ATI EGA Wonder
 
-Status: **partial, sourced from the Operation Manual only. Not sufficient to start RTL** (see section 6).
+Status: **partial. The ATI extended-register interface is now recovered from ATI's own utilities (section 5), for the EGA Wonder 800+ (1989); the original 1987 board is not yet covered. Standard EGA/CGA/MDA/Hercules registers and the scan-conversion behaviour are still unsourced (section 6).**
 
 ## 1. Identification
 
@@ -38,15 +38,63 @@ Jumpers: P6 1-2 = 2XX ports, 2-3 = 3XX (default); P7 clock source; P8 pin 8 of D
 
 INT 10h function 12h BL=10h returns BH colour/mono, BL = 3 (256 KB), CH feature bits, CL = DIP switches 1-4. The mode table in App. E is the source for modes above. All numbers there are hexadecimal.
 
-## 5. Behaviour known only from secondary sources
+## 5. ATI extended registers (recovered from ATI software)
 
-None used as fact yet. vgadoc documents ATI extended registers at 1CEh/1CFh for the later 28800 and 68800 chips, not for the EGA Wonder. Do not assume the same map.
+### 5.1 Inputs and method
+
+Inputs: ATI's *EGA Wonder 800+ install disks* v1.01 (2 Oct 1990, `800pd1.zip` / `800pd2.zip`, archive.org item `ati-ega-wonder`; SHA-256 in `scripts/get_inputs.py`). The utilities inside are dated April 1989: `ECONFIG.COM` v1.01 (mode/monitor configuration), `ESETUP.COM` (power-up configuration), `ATI-INFO.COM` v1.03, `ETEST.COM`. They are **800+ software, not the 1987 EGA Wonder's**. No source code is available.
+
+Method: `scripts/trace_io.py` runs a utility on an 8086 emulator (unicorn) with a stub PC and no card model, and logs every IN/OUT. `scripts/rmw.py` runs each command twice, once with every register read returning 00 and once FF, to separate bits a command sets, clears or leaves alone. Results are what ATI's code does, not a measured board.
+
+### 5.2 Port interface (evidence: all four utilities)
+
+- **Index port 1CEh, data port 1CFh.** The utilities write the index to 1CEh and then read or write 1CFh. Indices seen: B1, B3, B4, B6, B7, B8, BA, BB, BD.
+- **The base is read from the video ROM**, word at C000:0010h, per vgadoc. A run with 2CEh in that word made `ECONFIG` use 2CEh/2CFh, so the base is not hard-coded. Whether the 1987 EGA Wonder uses the same base, and how jumper P6 (2XX/3XX) moves it, is **not established**.
+- Register semantics follow vgadoc's "188xx" column for the ATI 18800. Where a trace agrees, the row says *confirmed*; where it does not, *conflict*.
+
+### 5.3 Register table
+
+| Index | Name (vgadoc) | Bits and behaviour | Evidence from ATI code |
+| --- | --- | --- | --- |
+| B1 | EGA compatibility, double scan | b0 EGA I/O address compat; b1 EGA register compat; b2 general purpose; b3-5 scan function; b6 vertical timing /2 | Every mode change read-modify-writes B1: sets b0, clears b2, then clears b0-1 (EGA modes). CGA sets b2 on exit. Bit meaning of b0/b1 *consistent*, not proven |
+| B3 | EEPROM control | b0 DI, b1 clock source, b2 interface enable, b3 chip select | *Confirmed* by `ATI-INFO` (see 5.5) |
+| B4 | Emulation control | b0 CGA emulation, b1 Hercules emulation, b2-b6 write-protect groups of CRTC registers, b7 CRT11[7] override | `ECONFIG 25` and `44` (132-column) clear b0-1. *Consistent* |
+| B6 | High resolution enable | b1 640x400 Hercules, b4 16-colour APA, b5 vertical interrupt enable, b7 blanking disable | Mode changes clear b1 (read FFh gives FDh written), so b1 is the Hercules 640x400 control, *consistent* with vgadoc. With reads of 00h the code instead writes 20h to B6 and an EOI (OUT 20h,20h): the path depends on the value read and is **not understood** |
+| B7 | Status | b3 EEPROM data out, b4 ROM decode on, b5 I/O at 3xx/2xx, b2 DRAM | `ATI-INFO` reads b3 sixteen times per EEPROM word. *Confirmed* for b3 |
+| B8 | Write protect, clock divide | b0 palette write protect, b1 overscan protect, b2 VGA protect, b3 3C2 protect, b6-7 clock divide | Mode change clears b1, sets b2 (CGA) and then clears. *Consistent* |
+| BA | Monitor circuit | b0-2 delay chain, b3 disable secondary red, b4 EGA colour simulation on RGB, b5 grey-scale circuit, b6 reserved | **Conflict.** ATI's README documents `ECONFIG MASK BA FF 40` (disable TTL grey optimisation) and `MASK BA BF 0` (restore): the control is **b6**, which vgadoc lists as reserved |
+| BB | Input status | b0-3 monitor type (0 EGA, 2 TTL mono, 4 RGB, 5 MultiSync, others per vgadoc); b4 general; b5 512 KB if set | Read first by every `ECONFIG` mode command; `ATI-INFO` prints the monitor name from it. Monitor names in `ATI-INFO` include Taxan 650 25 kHz, Compaq internal, NEC 2A/3D/XL |
+| BD | EGA switch settings | b4-7 = the four power-up DIP switches (SW1 = b7 ... SW4 = b4, OFF = 1); b3 composite sync select; b0 composite sync polarity | *Confirmed* against manual Table A-1: `ECONFIG CE80` (EGA enhanced) writes 9xh, `C80` (EGA normal) 1xh, `M80`/MDA/H720/H640 Dxh, exactly SW1-4 = OFF ON ON OFF, ON ON ON OFF, OFF OFF ON OFF. `ECONFIG CGA` writes 0xh, not the table's CGA values, so the CGA row is **not** explained |
+
+Unseen in the traces: B0, B2, B5, B9, BC, BE, BF. vgadoc places B2 b5 (internal DIP enable), B0 (display start bits 16-17, 256-colour) and B9 (ROM space, clock bit) there, but nothing here exercises them.
+
+### 5.4 Command effects
+
+| Command | Register sequence (read value 00/FF used to derive masks) |
+| --- | --- |
+| `ECONFIG MASK BA FF 40` | BA = BA OR 40h |
+| `ECONFIG CE80` / `C80` / `M80` | read BB, B1; BD[7:4] = 9 / 1 / D; B6 b1 cleared; B1 b0 set, b2 clear; B8 b1 clear; B1 b0-1 clear |
+| `ECONFIG MDA`, `H720`, `H640` | Mono personality: CRTC cursor-address probe at 3B4h/3B5h (registers 0Eh/0Fh written 00h/01h and read back, detecting an MDA-compatible CRTC), then the BD = Dxh sequence above. `H720` and `H640` are **indistinguishable** in this run, so the register that selects 640x400 (B6 b1, per vgadoc) is not confirmed |
+| `ECONFIG CGA` | Same as CE80 with BD[7:4] = 0, then extra B4, B8 (b2 set) and B1 (b2 set) writes |
+| `ECONFIG 25` / `44` | B4 &= FCh (CGA and Hercules emulation off), then INT 10h AX=1225h / 1244h (the manual's AH=12h family) and a mode set with AL=25h / 44h. 132-column timing lives in the BIOS, not in a register write seen here |
+
+Most mode commands end by calling the video BIOS; the stub PC has no BIOS, so register writes the ROM makes during a mode set (CRTC, sequencer, attribute, graphics controller) are **not** captured.
+
+### 5.5 EEPROM (power-up configuration)
+
+`ATI-INFO` reads a serial EEPROM by bit-banging B3 and B7, in the pattern of a 3-wire (Microwire-type) part: enable the interface (B3 = 04h), raise chip select (0Ch), clock with b1 (0Eh/0Ch) while driving the data bit on b0 (0Dh/0Fh/0Dh), then clock sixteen times reading B7 b3. The first command bits are 1,1,0 followed by a six-bit address, which matches a READ on a 93C46-style device. The part number and organisation are **not** confirmed. `ESETUP` writes the same interface to store the power-up mode and monitor type; `ATI-INFO` prints these as "Video Power-on Configuration: (EEPROM)".
+
+### 5.6 What this does not give
+
+- Standard EGA, CGA, MDA and Hercules register behaviour (3B4/3D4, 3C0-3CF, 3B8, 3BF, 3D8, 3D9). Take these from the IBM EGA documents and the existing [ibm_ega](../../ibm_ega/README.md) and [graphics_solution](../graphics_solution/README.md) designs, and record each as an assumption.
+- Mode timing tables and the scan-conversion logic (they are in the video BIOS ROM and the gate array).
+- Anything specific to the 1987 board: the 800+ software may program features the original board lacks.
 
 ## 6. Gaps blocking an implementation
 
-1. **No register-level documentation.** The manual describes BIOS calls only. The ATI-specific I/O ports (mode, emulation and monitor-conversion control) are not listed.
+1. **Register documentation is secondary or reverse-engineered.** The 1988 manual lists BIOS calls only. Section 5 covers the ATI index/data registers for the **800+**, recovered from ATI utilities; B0, B2, B5, B9, BE are untested, and the original 1987 board is unconfirmed.
 2. **Chip identity and revision** are unconfirmed (section 1).
-3. **Video BIOS ROM** is not dumped here. Register behaviour could be recovered by disassembling it, as was done from ATI's diskette files for the Graphics Solution.
+3. **Video BIOS ROM** is not dumped. `ATIVIDEO.SYS` (a RAM copy of the 800+ BIOS, 592 bytes, "ATiVideo version 1.03") only loads it, so mode-set register tables remain unrecovered. The ROM is where CRTC/sequencer/attribute programming per mode lives.
 4. **Scan-conversion algorithms** (EGA to RGB interlace, TTL shade mapping, 64-shade composite) are described only by outcome.
 5. **Timing tables** for 752x410, 800x560 and 132-column modes are not in the manual.
 6. The 800+ manual (1989) was located but not read; it may carry more programming detail.
@@ -58,3 +106,5 @@ None used as fact yet. vgadoc documents ATI extended registers at 1CEh/1CFh for 
 | A1 | Standard IBM EGA register set (3C0-3CF, 3B4/3D4, 3BA/3DA) behaves per the IBM EGA technical reference | Not yet sourced for this card; IBM reference to be cited from [../../ibm_ega](../../ibm_ega/README.md) |
 | A2 | CGA/MDA/Hercules emulation reuses the Graphics Solution register semantics | **Unvalidated**; the manual does not say |
 | A3 | Chip is ATI 18800 | Secondary sources only |
+| A4 | The 800+ register interface (1CEh/1CFh, section 5) also applies to the 1987 EGA Wonder | **Unvalidated** |
+| A5 | vgadoc 188xx bit meanings hold where the traces are silent | **Unvalidated**; BA b6 already conflicts |

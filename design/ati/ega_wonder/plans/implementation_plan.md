@@ -4,6 +4,8 @@ Issue: [#517](https://github.com/hevangel/ai_hw_engineer/issues/517). Status: **
 
 ## Phase 0: close the specification gaps (blocking)
 
+Done: item 1 in part (800+ disks fetched and traced, spec section 5). Next: dump or locate the video BIOS ROM for the mode-set tables, run the remaining indices (B0, B2, B5, B9, BE) through `ESETUP` and `ETEST` with a card model that answers, and decide whether the target is the 800+ or the 1987 board.
+
 1. Read the 800+ manual and any ATI diskette README/utilities (SMS.COM, LOADGAME.COM, EGATEST) for port-level detail. Record SHA-256 of every input; keep downloads in ignored `work/`.
 2. Obtain the video BIOS ROM image (legal source to be documented) and disassemble the ATI-specific initialisation to recover the extended ports.
 3. Confirm chip marking and board revision from a photograph or datasheet; update spec section 1.
