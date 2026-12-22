@@ -2,8 +2,12 @@
 
 Member of the [Intel iAPX 432 family](../README.md). Issue: [#482](https://github.com/hevangel/ai_hw_engineer/issues/482); family issue [#479](https://github.com/hevangel/ai_hw_engineer/issues/479).
 
-**Status: planned. No RTL or verification exists.** First introduced: 1981 (earliest located source dated February 1981 for the 43201/43202/43203; March 1983 preliminary data sheet for the 43204/43205, so their introduction year is unconfirmed and no earlier date is claimed).
+**Status: specification written. No RTL or verification exists.** First introduced: 1981 (earliest located source dated February 1981 for the 43201/43202/43203; March 1983 preliminary data sheet for the 43204/43205, so their introduction year is unconfirmed and no earlier date is claimed).
 
-Primary sources: 171863-003 (Release 2.0/2.1), 171874-001 data sheet. See the family [source audit](../README.md#sources) for the release decision.
+The IP lets an ordinary microprocessor and its I/O devices reach a protected 432 system through five address windows, without weakening the object protection.
 
-Documents: [specification](spec/spec.md) (template, not yet filled).
+Primary sources: 171863-003 (Release 2.0/2.1), 171874-001 data sheet. Selected profile: Release 2.1. See the family [source audit](../README.md#sources) for the release decision.
+
+Documents: [specification](spec/spec.md), with transcribed tables in `spec/*.tsv` checked by `scripts/check_ip_tables.py`.
+
+Main gaps: the Release 2 descriptor and port layouts are in a GDP manual edition not yet found, so logical mode cannot be built yet. The part also does not share a memory format with the Release 3.2 GDP chosen for the 43201/43202.

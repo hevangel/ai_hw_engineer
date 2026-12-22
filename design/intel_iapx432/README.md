@@ -18,7 +18,7 @@ The iAPX 432 (developed as Project 8800) was Intel's 32-bit, object-based, capab
 
 ## Revision decision (source audit)
 
-The GDP architecture changed across releases. Order 171860-004 (January 1984) states in its revision history: -001 Release 1.0 (01/81), -002 advance partial issue for Release 2.0 (10/81), -003 advance partial issue for Release 3.0 (10/82), -004 completed manual for **Release 3.2** GDP components, first released August 1983. Selected target: **Release 3.2**, pending a page-level audit. Earlier profiles (1.0, 2.0/2.1, 3.0) are retained as separate profiles where feasible; manual revisions are not to be mixed. Note that the Interface Processor manual on hand, 171863-003, covers Release 2.0 and 2.1 components, so the 43203 profile must be pinned separately from the 3.2 GDP unless a later IP manual is found.
+The GDP architecture changed across releases. Order 171860-004 (January 1984) states in its revision history: -001 Release 1.0 (01/81), -002 advance partial issue for Release 2.0 (10/81), -003 advance partial issue for Release 3.0 (10/82), -004 completed manual for **Release 3.2** GDP components, first released August 1983. Selected target: **Release 3.2**, pending a page-level audit. Earlier profiles (1.0, 2.0/2.1, 3.0) are retained as separate profiles where feasible; manual revisions are not to be mixed. Note that the Interface Processor manual on hand, 171863-003, covers Release 2.0 and 2.1 components, so the 43203 is pinned separately at Release 2.1. Its separate access and data segments do not match Release 3.2 objects, so it cannot share a memory image with the 3.2 GDP.
 
 ## Sources
 
@@ -60,4 +60,6 @@ The [43202 specification](intel_43202/spec/spec.md) now covers the object repres
 
 The encoding tables agree with two third-party transcriptions apart from the five opcodes in ledger A1.
 
-Open next steps: decide how to use AdaPX as an executable reference; locate real Release 3.2 code or hardware results for the open ledger items; member specs for 43203 to 43205.
+The [43203 specification](intel_43203/spec/spec.md) covers the Interface Processor at Release 2.1: windows, the 28 functions (29 table rows across the two modes), physical mode, messages, dispatching, initialization, faults, interrupts and pins. Its ledger (I1 to I20) records two gaps that block RTL: the Release 2 descriptor layouts (I10) and the physical-mode startup address (I20).
+
+Open next steps: decide how to use AdaPX as an executable reference; locate real Release 3.2 code or hardware results for the open ledger items; find a Release 2 GDP manual (171860-002 or similar) for the 43203; member specs for 43204 and 43205.
