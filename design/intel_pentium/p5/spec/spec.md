@@ -691,28 +691,46 @@ appendix A for the opcode map.
 * `p5_x86_alu` computes the 8/16/32-bit ADD, ADC, SUB, SBB, CMP, logic,
   INC, DEC, NEG, NOT, rotates, shifts, SHLD/SHRD, BT family and BSF/BSR.
 * The core executes one instruction at a time as memory, I/O and register
-  steps. Real mode and CPL 0 protected mode are supported. Code, data and
-  stack segments may be 16 or 32-bit (D/B bit). Addressing covers all
+  steps. Real mode and protected mode at CPL 0 to 3 are supported. Code, data
+  and stack segments may be 16 or 32-bit (D/B bit). Addressing covers all
   16-bit forms and 32-bit forms with SIB.
 * Segment loads read the two descriptor dwords from the GDT or LDT. Data
   and stack loads set a clear Accessed bit with a dword write of the high
   descriptor word. Null selectors make DS, ES, FS and GS unusable. Every
   memory operand is checked against the segment type and limit
-  (expand-up and expand-down) before its first transfer. A violation
-  stops the core.
-* Interrupts: INT n, INT3, and INTR at HLT or any instruction boundary. In
-  real mode the IVT is used. Protected mode supports 16 and 32-bit
-  interrupt and trap gates to ring-0 code, with the frame on the current
-  stack.
-* Instructions: the one-byte integer map apart from BOUND, ARPL, INTO,
-  SALC and the LOCK prefix. Two-byte instructions: Jcc, SETcc, MOVZX/MOVSX, IMUL, BT family,
-  BSF/BSR, SHLD/SHRD, BSWAP, PUSH/POP FS/GS, LFS/LGS/LSS, LAR/LSL, SLDT,
-  LLDT, SGDT/SIDT/LGDT/LIDT, SMSW/LMSW, MOV to and from CR0/CR2/CR3, CLTS
-  and CPUID leaves 0 and 1. x87: FNINIT, FNSETPM, FLDCW, FNSTCW and FNSTSW.
-* Not supported: paging, VM86, CPL other than 0, task switches and call or
-  task gates, LTR/STR, I/O permission checks, exceptions (#DE, #GP, #SS,
-  #PF and so on are reported as stops), x87 arithmetic, RDTSC, MMX and
-  the Pentium's dual issue, branch prediction and data cache.
+  (expand-up and expand-down) before its first transfer; a violation raises
+  #GP(0) or #SS(0).
+* `p5_mmu` translates with a 32-entry TLB, 4 KB and 4 MB pages, CR0.WP, and
+  Accessed and Dirty updates. A page fault loads CR2 and pushes the P, W/R
+  and U/S error bits.
+* Interrupts and exceptions: INT n, INT3, INTO, BOUND, faults, and INTR at
+  HLT, at any instruction boundary and between REP string iterations. Real
+  mode uses the table at IDTR.base and checks IDTR.limit. Protected mode uses
+  16 and 32-bit interrupt and trap gates, with a stack switch from the TSS
+  when privilege rises. INTR is held off for one instruction after STI,
+  MOV SS and POP SS (241430-004, STI and MOV).
+  The error code has EXT set when the fault happens while delivering an
+  external interrupt or an exception.
+* A second fault during delivery raises #DF by the table in ch. 14. A fault
+  while delivering #DF is shutdown, reported on `unsupported`.
+* Hardware task switches by far JMP, far CALL and IRET with NT, for 16 and
+  32-bit TSSs. A fault after the new TSS is loaded is taken in the new task.
+* Instructions: the whole one-byte integer map, and the P5 two-byte map
+  including CMPXCHG, XADD, CMPXCHG8B, BSWAP, RDTSC, RDMSR, WRMSR and CPUID.
+  Undefined encodings, and LOCK outside the forms the manual lists, raise #UD.
+  x87 is complete in `p5_fpu`, with SoftFloat-2 arithmetic.
+
+ASSUMPTION: These x87 and system details follow QEMU 5.0 and differ from or
+go beyond the manual: arithmetic sets only the ZE exception flag; FPREM
+computes with the reference's double-precision path; FCW is 0000h at reset;
+RF is not set in the pushed EFLAGS; RDTSC counts retirements, not clocks.
+
+Not yet implemented: VM86 and the VME/PVI extensions, call gates, task gates
+in the IDT, ENTER with a nesting level, VERR/VERW, single-step and
+breakpoint #DB, #AC, machine check, SMM, the test registers and the
+performance counters. `unmodeled` forms stop the core on `unsupported`. The
+operation of the pipelines, caches, BTB and local APIC is specified
+separately when added.
 
 ASSUMPTION: Memory access order and undefined values follow the QEMU and
 Unicorn 2.1.4 reference where Intel leaves them open: CMPS reads ES:DI

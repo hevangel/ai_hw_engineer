@@ -89,6 +89,7 @@ module p5_fetch (
                 tvalid <= 0;
             end
             if (redirect) begin
+                tvalid <= 0;             // the privilege level may have changed
                 byte_addr <= target;
                 state <= LOOKUP;
             end else case (state)

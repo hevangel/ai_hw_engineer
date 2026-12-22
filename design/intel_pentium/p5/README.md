@@ -41,9 +41,9 @@ of those instructions against the Unicorn reference. The
 126 captured page flips. Input, sound and real timing are not modeled, so
 the player stands still.
 
-[p5_core](src/p5_core.sv) is a general IA-32 integer core that runs real
-mode and ring-0 protected mode with 16 and 32-bit code, data and stack
-segments. It uses a [byte-serial decoder](src/p5_x86_decode.sv) for
+[p5_core](src/p5_core.sv) is a general IA-32 core that runs real mode and
+protected mode at rings 0 to 3 with 16 and 32-bit segments, paging,
+exceptions, hardware task switches and [x87](src/p5_fpu.sv). It uses a [byte-serial decoder](src/p5_x86_decode.sv) for
 prefixes, ModR/M, SIB, displacements and immediates, and a shared
 [8/16/32-bit ALU](src/p5_x86_alu.sv). It keeps the `p5_scalar` ports and
 reuses the fetch unit. The [specification](spec/spec.md#general-core-p5_core)
@@ -58,7 +58,7 @@ no device model is needed. It can also write VGA frames and print the
 text screen.
 
 ```sh
-./scripts/run_core.sh                       # lint, build, randomized 32-bit fixtures
+./scripts/run_core.sh                       # lint, build, all fixtures in parallel
 python3 tb/oracle.py "$P5_BIOS" "$P5_VGA_ROM" "$P5_DISK" \
   --record-reference --timer --budget 20000000 --output-dir work/reference/timer
 ./scripts/run_core.sh work/reference/timer +progress=1000000 +text +frames=work/frame
@@ -70,6 +70,9 @@ delivery rows in `disk.irq`. The bench delivers INTR at the same rows.
 [test_core32.py](tb/test_core32.py) builds a ROM that enters flat 32-bit
 protected mode and runs seeded random 32-bit and 16-bit-operand forms.
 Unicorn produces the expected archive through the same oracle.
+[test_core_arch.py](tb/test_core_arch.py) is a directed program for behavior
+the emulator gets wrong or does not model. Its expected values come from
+Intel 241430-004.
 
 The oracle runs 32-bit code segments on a second Unicorn engine, because
 Unicorn's 16-bit mode truncates the resume address to 16 bits. It also

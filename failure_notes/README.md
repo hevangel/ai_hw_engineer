@@ -26,6 +26,8 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-22 - Intel P5 core: architectural defects found by a source audit](2026-12-22-intel-p5-core-audit.md)
+  Undefined encodings, interrupt shadows, task-switch faults, signed bit offsets and decimal adjust were wrong. The fixtures never generated those forms and the emulator oracle was silent; a directed program derived from Intel's manual now covers them.
 - [2026-12-14 - PDP-11: device DONE one instruction early at the end of a wait](2026-12-14-pdp11-device-wait-edge.md)
 - [2026-12-14 - PDP-11: regression log truncated by `tee /dev/stderr`](2026-12-14-pdp11-regression-log-truncation.md)
   Adding the LP11 showed polls through a 100-count wait seeing DONE one

@@ -1362,7 +1362,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
             total_accesses += 1
         uc.reg_write(x.UC_X86_REG_SP, sp)
         uc.reg_write(x.UC_X86_REG_EFLAGS, flags & ~0x40300)
-        entry = vector * 4
+        entry = uc.reg_read(x.UC_X86_REG_IDTR)[1] + vector * 4   # the IVT follows IDTR in real mode too
         for reg in (x.UC_X86_REG_IP, x.UC_X86_REG_CS):
             word = int.from_bytes(uc.mem_read(entry, 2), "little")
             current_accesses.append((current_instruction_index, 0, entry, 2, word))

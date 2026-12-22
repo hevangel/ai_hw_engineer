@@ -638,3 +638,19 @@ input is verified. Paging, VM86, CPL other than 0, task switches,
 exceptions and x87 arithmetic are not implemented; each stops the core.
 Doom 1.9 does not use them on this path. The Pentium's dual issue, branch
 prediction and data cache are not modeled.
+
+### Source audit of the general core
+
+A read of `p5_core` against Intel 241430-004 found and fixed defects in
+fetch faults, undefined encodings, interrupt shadows, task switches, signed
+bit offsets and decimal adjust. The
+[failure note](../../../../failure_notes/2026-12-22-intel-p5-core-audit.md)
+lists them. The "Limits" paragraph above describes the core as it was at that
+milestone; the [specification](../spec/spec.md#general-core-p5_core) lists
+the current scope.
+
+`scripts/run_core.sh` on the audited RTL: lint clean, 73 directed checks,
+22 randomized fixture seeds, 20,000 FPU vectors and 4,000 transcendental
+vectors, all passing. The scalar suite without a disk, the directed
+protected-mode benches, the unit tests, the fetch benches and the four
+default formal proofs also pass.
