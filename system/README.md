@@ -58,7 +58,9 @@ the [system overview](pdp8_am29xx/README.md).
 
 Each `system/<name>/` folder follows the chip-design layout (`spec/`,
 `plans/`, `src/`, `tb/`, `scripts/`, `report/`) plus `host/` (web app and
-storage/media bridge). The `spec/` folder records reference provenance;
+storage/media bridge). [HOST.md](HOST.md) defines how the web panel
+connects to the RTL simulator and records the port registry and a
+performance audit; new panels use the shared [`_shared/sim_host.py`](_shared/sim_host.py). The `spec/` folder records reference provenance;
 generated artifacts and copyrighted firmware downloads stay in ignored
 `work/` directories where required by the individual system's manifest.
 

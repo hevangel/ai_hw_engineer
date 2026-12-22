@@ -16,6 +16,8 @@ add a sourced entry to `system/README.md` when the system is ready to index.
 Use the following outline for `system/<system_name>/README.md`. Replace the
 placeholders with the system's verified behavior and sourced history.
 
+The panel and simulator wiring follow [HOST.md](HOST.md).
+
 Every system README must include a **Web interface and waveform** section.
 For systems with a web panel and waveform capture, commit a real browser
 screenshot to `assets/web-interface-waveform.jpg` inside the system folder.
