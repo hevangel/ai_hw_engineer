@@ -6,10 +6,12 @@ Date: research checkpoint. **No RTL, simulation, formal or synthesis has been ru
 
 | Criterion | Status |
 | --- | --- |
-| Exact sourced board/chip revision and register specification | **Partly advanced.** The ATI extended registers (1CEh/1CFh, indices B1-BD) are now recovered from ATI's 800+ utilities, spec section 5. Board/chip revision and the 1987 board's own registers are still unconfirmed. Earlier finding: Manual ed. 2.3 read in full; it gives BIOS calls, switches, jumpers and modes but no registers or chip name. Chip is ATI 18800 per secondary sources; the issue's "16800 / 18700" is not supported. See [spec](../spec/spec.md). |
+| Exact sourced board/chip revision and register specification | **Partly advanced.** The ATI extended registers (1CEh/1CFh, indices B1-BD) are now recovered from ATI's 800+ utilities, spec section 5. Board/chip revision and the 1987 board's own registers are still unconfirmed. Earlier finding: Manual ed. 2.3 read in full; it gives BIOS calls, switches, jumpers and modes but no registers or chip name. The photographed rev 1 board (P/N 16892) carries four Chips & Technologies EGA chips and an ATI gate array marked SCX6244; "16800 / 18700" and "18800" do not apply. See [spec](../spec/spec.md). |
 | Specification, implementation plan, documented assumptions | **Partial.** Draft spec with ledger and plan written; spec marked not ready for RTL. |
 | Synthesizable SV model, independent oracle, authentic DOS checks | Not started. |
 | Reproducible verification report and limitations | Not started. |
+
+Original-board checkpoint: BIOS v4.03 was dumped and examined; its ATI registers are at 2C8h/2C9h with indices 00h-1Eh, unlike the 800+. Per-index meaning is still unknown.
 
 ## Reproducing the research
 

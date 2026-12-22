@@ -8,12 +8,18 @@ Status: **partial. The ATI extended-register interface is now recovered from ATI
 | --- | --- | --- |
 | Product | ATI EGA Wonder, 8-bit ISA, 256 KB video RAM, size 6.6" x 3.9", +5 V at 0.1 A | Manual ed. 2.3, App. F |
 | FCC ID | EXM5RSEGA0 (printed in manual); Retro Web lists EXM5RSEGA0 | Manual p.43; Retro Web |
-| Main chip | Not named in the manual. vgadoc lists ATI **18800** (V3); Retro Web lists ATI 18800 and a "16890" part. The issue text's "16800 / 18700" is **not confirmed**: 16800/18700 are the Graphics Solution chips ([../graphics_solution](../graphics_solution/README.md)) | vgadoc; Retro Web |
-| Board part number | A VCF Forums post reports "P/N 16892 REV 1" (unverified, no photo checked) | VCF Forums |
-| BIOS signature | vgadoc: bytes `22` at C000:0040 identify the EGA Wonder; `32` identifies the 800+ | vgadoc |
+| Chip set | **Chips & Technologies four-chip EGA set plus one ATI gate array** (from the board photo, see 1.1). The issue's "ATI 16800 / 18700" and the secondary-source "ATI 18800" are **not** this board: 16800/18700 are Graphics Solution parts, and 18800 is the 800+/VGA Wonder generation | Board photo (rev 1, P/N 16892); DOS Days lists C&T P82C431/P82C434 |
+| Board | **P/N 16892 REV 1, copyright 1987**, ROM label "ATI EGA WONDER VER. 4.03". DOS Days lists P/N 16890 (v1), 16892 (v1 or v2), 16900 (v3) and four revisions whose numbers and dates are not chronological | Board photo; DOS Days |
+| BIOS signature | ROM v4.03 holds `23NSV ` at offset 40h, build date `1987/7/10 15:06` at 50h, text "ATI EGA Wonder Bios, Version 4.03" at 12Fh. vgadoc's `22` for the EGA Wonder does not match this ROM (`23`) | ROM dump |
 | Manual edition | 2.3, January 1988, "OEM version"; the 800+ is a separate 1989 manual | Manual |
 
-Exact board and chip revision: **unresolved**. It needs a board photo or a primary ATI datasheet.
+### 1.1 Board photo (DOS Days, contributor Bradley Marshall, rev 1)
+
+Visible parts, read from the photo (a few markings are small and may be misread): U4 C&T P82C431 (100-pin-class PLCC), U10 C&T P82C434A, U5 C&T P82C433, U11 C&T F82C432B; U6 a large PLCC marked "S8712 SCX6244 SUT/V5" with a National Semiconductor logo, which is the ATI custom gate array (marking only; the ATI part number is not printed); eight Fujitsu MB81464-12 (64K x 4) DRAMs = 256 KB; U18 the 32 KB BIOS EPROM; PALs PLS153N (VGX x2, VGD x2 labels); 74LS244 x2, 74LS245, 74LS11, 74F153; 8-position DIP switch SW1; jumpers P3 to P9; two oscillators marked **ATI 48.771000 MHz** and **ATI 54.000000 MHz**; DE-9 and composite RCA outputs; 2x16 feature connector.
+
+Conflicts to resolve: the manual's Appendix C says the on-board oscillator is 25.175 MHz, but the photographed board carries 48.771 and 54.000 MHz parts. This may be a different revision or a manual error. The C&T EGA set is documented by Chips & Technologies, not by ATI; its datasheets are not yet obtained.
+
+Exact chip revision of the ATI gate array: **unresolved**.
 
 ## 2. Features stated by the manual
 
@@ -90,6 +96,20 @@ Most mode commands end by calling the video BIOS; the stub PC has no BIOS, so re
 - Mode timing tables and the scan-conversion logic (they are in the video BIOS ROM and the gate array).
 - Anything specific to the 1987 board: the 800+ software may program features the original board lacks.
 
+### 5.7 The original 1987 EGA Wonder: video BIOS v4.03 and SMS.COM
+
+Inputs from [DOS Days](https://dosdays.co.uk/topics/Manufacturers/ati/ati_ega_wonder.php): `ATI EGA WONDER VER. 4.03 ROM 27C256.bin` (32 KB, SHA-256 `988fe8da...d626d`, dumped from a rev 1 board by a DOS Days contributor), `sms207.zip` (`SMS.COM` v2.07, copyright 1987,88, dated 21 Jun 1989), GEM/3 drivers. DOS Days says the original utility disk and the v1.04C ROM are missing. These files are copyrighted, fetched by `scripts/get_inputs.py`.
+
+Findings (static disassembly and emulation):
+
+- **The original card uses a different register window from the 800+.** The v4.03 BIOS contains 24 `mov dx,2C8h` sequences and no use of 1CEh. It reads and writes an **index port at 2C8h and a data port at 2C9h**, through small shared routines (index write, read, read-modify-write OR and AND, 16-bit index/data word write, bit-clear of bit 3). This matches jumper P6 (2XX/3XX).
+- **SMS.COM selects the window from the ROM.** It reads the byte at C000:0044h; if it equals `V` (56h) it uses 2C8h/2C9h, otherwise 3C8h/3C9h. ROM v4.03 holds `V` there. So 3C8h/3C9h is the other jumper choice, and offset 44h of the ROM is a flag, not an address.
+- **Indices differ too.** During BIOS init the ATI window is written at indices 00h to 1Eh (no B0h to BDh as on the 800+). The 800+ table in 5.3 therefore does **not** carry over; A4 in the ledger is refuted for the index map.
+- **Standard EGA ports are used as well:** 3C0/3C1, 3C2, 3C4/3C5, 3CE/3CF, 3D4/3D5 and 3DA/3BA, plus 2C8h/2C9h.
+- BIOS error texts: "Invalid switch setting on EGA Wonder", "System check reports Math-co-processor switch improperly enabled".
+
+What is **not** known: the meaning of each ATI index. `scripts/rom_run.py` runs the ROM's init on a stub PC (shadow registers, no card model) and logs the port writes. Init completes, but a mode-set call stops after one event because the ROM depends on answers the stub does not give. Getting the per-mode register tables needs a better card stub or a disassembly of the mode-set routines. `SMS.COM` was only statically examined; tracing it needs the stub to hand it a real INT 10h vector.
+
 ## 6. Gaps blocking an implementation
 
 1. **Register documentation is secondary or reverse-engineered.** The 1988 manual lists BIOS calls only. Section 5 covers the ATI index/data registers for the **800+**, recovered from ATI utilities; B0, B2, B5, B9, BE are untested, and the original 1987 board is unconfirmed.
@@ -106,5 +126,5 @@ Most mode commands end by calling the video BIOS; the stub PC has no BIOS, so re
 | A1 | Standard IBM EGA register set (3C0-3CF, 3B4/3D4, 3BA/3DA) behaves per the IBM EGA technical reference | Not yet sourced for this card; IBM reference to be cited from [../../ibm_ega](../../ibm_ega/README.md) |
 | A2 | CGA/MDA/Hercules emulation reuses the Graphics Solution register semantics | **Unvalidated**; the manual does not say |
 | A3 | Chip is ATI 18800 | Secondary sources only |
-| A4 | The 800+ register interface (1CEh/1CFh, section 5) also applies to the 1987 EGA Wonder | **Unvalidated** |
+| A4 | The 800+ register interface (1CEh/1CFh, sections 5.2-5.6) applies to the 1987 EGA Wonder | **Refuted** for the port and index map (5.7). Keep 5.3 as 800+ only |
 | A5 | vgadoc 188xx bit meanings hold where the traces are silent | **Unvalidated**; BA b6 already conflicts |

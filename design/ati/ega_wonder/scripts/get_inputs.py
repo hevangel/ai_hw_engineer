@@ -19,6 +19,16 @@ FILES = {  # extracted from 800ROOT.ATI
     "800ROOT/ETEST.COM": "f26c118ad0472c02778dd7700bfbd4c02aaac5d9c8f80abb69e2c5b7b07ea186",
 }
 
+DOSDAYS = "https://dosdays.co.uk/media/ati/EGA%20Wonder/"
+DD_FILES = {   # original 1987 EGA Wonder, from https://dosdays.co.uk/topics/Manufacturers/ati/ati_ega_wonder.php
+    "ATI%20EGA%20WONDER%20VER.%204.03%20ROM%2027C256.bin": ("rom403.bin",
+        "988fe8da352a6cc0c8714e02deec7fceac511142e721d9c9bd0aea34678d626d"),
+    "sms207.zip": ("sms207.zip",
+        "0194a7e38cca03920bcefd91ed4cb902c3b2d35b8dae4c63d8208cfb7fdb27c0"),
+    "ega_wonder_rev1_bmarshall.jpg": ("board_rev1.jpg",
+        "71194982b452232de039bd89d976facce845e74e0190b2a57642243fe0bf3bb3"),
+}
+
 def sha(p):
     return hashlib.sha256(open(p, "rb").read()).hexdigest()
 
@@ -42,6 +52,13 @@ def main():
         p = os.path.join(out, rel)
         if sha(p) != digest:
             sys.exit(f"SHA-256 mismatch for {rel}")
+    for url, (name, digest) in DD_FILES.items():
+        p = os.path.join(out, name)
+        if not os.path.exists(p) or sha(p) != digest:
+            urllib.request.urlretrieve(DOSDAYS + url, p)
+        if sha(p) != digest:
+            sys.exit(f"SHA-256 mismatch for {name}")
+    subprocess.run(["unzip", "-oq", os.path.join(out, "sms207.zip"), "-d", os.path.join(out, "sms")], check=True)
     print("inputs OK in", out)
 
 if __name__ == "__main__":
