@@ -20,11 +20,20 @@ GNU binutils. Command: `scripts/run_all.sh`.
 | Linux 1.2.13, write-through 4x | PASS: 24,420,352 CLK, 23,848 snoops, no HITM# |
 | Doom 1.9 shareware `demo1`, write-back 4x | PASS: 150 of 150 frames identical to QEMU, 887 million CLK, 164 million instructions |
 | Doom 1.9 shareware `demo1`, write-through 4x | PASS: 367 of 367 frames identical to QEMU; run before the x87 fix below, which Doom does not exercise |
-| Quake 1.06 shareware `demo1`, write-back 4x | IN PROGRESS: reaches the demo and draws it; frames not yet verified against QEMU |
+| Quake 1.06 shareware `demo1`, write-back 4x | PASS: 45 of 45 frames identical to QEMU, 28 of them from the demo; 1,740 million CLK, 211 million instructions |
 
 ![Doom drawn by the RTL](assets/doom.png)
 
 *Frame 120 of the write-back Doom run, as read from the simulated VGA memory.*
+
+![Quake drawn by the RTL](assets/quake.png)
+
+*Frame 30 of the Quake run.*
+
+Quake draws with x87 code, so its frames check the coprocessor and the paging
+unit as well. It needs a fixed `host_framerate` for this comparison. Without it
+the console and the effects follow the clock, and 14,000 to 35,000 pixels of
+the six 3D frames in an earlier run differed from QEMU.
 
 The 486 reference needs 77,463,552 clocks for the same boot. That comparison
 mixes the clock multiplier and the cache with a different test bus, and is not

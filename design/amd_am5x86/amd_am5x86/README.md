@@ -52,6 +52,12 @@ scripts/run_games.sh doom work/doom
 scripts/run_games.sh quake work/quake
 ```
 
+This is slow: 0.15 to 0.3 million CLK per second of host time. Doom draws its
+first frame after 250 million CLK (15 to 30 minutes) and Quake after 1,120
+million (one to two hours). `GAME_FRAMES` sets the number of frames (default 30).
+
+![Quake drawn by the RTL](report/assets/quake.png)
+
 The two BIOS images are the ones pinned in the
 [i486 reference](../../i486_reference/README.md). The Bochs BIOS leaves the
 cache off, so the disks start a 15-byte program that turns it on, as the BIOS
