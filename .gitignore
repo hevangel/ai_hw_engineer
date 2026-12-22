@@ -71,6 +71,10 @@ __pycache__/
 
 system/*/work/
 
+# Copyrighted ROM software sets used for testing; one subfolder per game/set,
+# kept out of the hardware repository (see system/pac_man/README.md).
+/rom/*/
+
 # mos_6502: GPL test source and raw image stay in the working tree only;
 # the assembled hex used by the testbench is committed.
 design/mos_6502_family/mos_6502/references/6502_functional_test.a65
