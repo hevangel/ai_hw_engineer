@@ -1,6 +1,6 @@
 """Directed programs for the system features of p5_core, checked by tb_arch.sv.
 
-    python3 tb/test_core_system.py events|debug|vm|apic OUTPUT_DIR
+    python3 tb/test_core_system.py events|debug|vm|fpu|apic OUTPUT_DIR
 
 The replay oracle has no pins, SMM, machine checks or breakpoints, so the
 expected values come from Intel 241430-004: ch. 12-14 (gates, tasks,
@@ -564,6 +564,16 @@ def vm():
                            ("fs", 8, 0x2300), ("gs", 9, 0x2400), ("handler.ds", 10, 0)):
         p.check_mem("vm.frame." + name, FRAME + 4 * i, value)
     p.check_mem("vm.frame.esp", FRAME + 16, 0xffe)
+    # x87 environment in the real-mode formats (figures 6-7 and 6-9)
+    v86("vm.fpenv", ["fninit", "fld1", b"\xd9\x1e\x34\x12", b"\xd9\x36\x40\x01", b"\x66\xd9\x36\x60\x01",
+                     b"\xd9\x26\x40\x01", b"\xd9\x36\x80\x01", b"\x66\xd9\x26\x60\x01", b"\x66\xd9\x36\xa0\x01", "fninit"])
+    FIP, FDP, FOP = 0x50104, 0x23234, 0x11e
+    for name, at, env in (("16", 0x140, pack("<7H", 0x37f, 0, 0xffff, FIP & 0xffff, FIP >> 16 << 12 | FOP, FDP & 0xffff, FDP >> 16 << 12)),
+                          ("32", 0x160, pack("<7I", 0xffff037f, 0xffff0000, 0xffffffff, 0xffff0000 | FIP & 0xffff, FIP >> 16 << 12 | FOP,
+                                            0xffff0000 | FDP & 0xffff, FDP >> 16 << 12))):
+        for back in (0, 0x40):                      # as stored, and stored again after FLDENV
+            for i in range(0, len(env) - 3, 4):
+                p.check_mem(f"vm.fpenv{name}.{back + i:x}", 0x22000 + at + back + i, int.from_bytes(env[i:i + 4], "little"))
     p.emit(f"mov eax, [{FRAME + 12:#x}]", "and eax, 0x3f3700")
     p.check("vm.frame.eflags", "eax", VM | IOPL3)
     p.check_mem("vm.push", 0x28ffe, 0x1111)
@@ -959,10 +969,88 @@ def apic():
     return p.build()
 
 
+def fpu():
+    """x87 exceptions as a program sees them: #MF, blocked stores, environment."""
+    D = SCRATCH + 0x200
+    CW, SRC, DST, ENV = D, D + 0x10, D + 0x20, D + 0x40
+    p = System()
+    p.emit("mov eax, 0x31", "mov cr0, eax")
+
+    def start(cw, *lines):
+        p.emit("fninit", f"mov dword ptr [{CW:#x}], {cw:#x}", f"fldcw [{CW:#x}]", *lines)
+
+    def status(name, value, mask=0xffff):
+        p.emit("fnstsw ax", f"and eax, {mask:#x}")
+        p.check(name, "eax", value)
+
+    def store_check(name, cw, prepare, instruction, sw, *stored):
+        """An x87 store over 0xaaaaaaaa words, then the status word."""
+        start(cw, *prepare)
+        p.emit("mov eax, 0xaaaaaaaa", *(f"mov [{DST + 4 * i:#x}], eax" for i in range(3)), instruction)
+        status(name + ".sw", sw)
+        for i, v in enumerate(stored):
+            p.check_mem(f"{name}.{i}", DST + 4 * i, v)
+    A = 0xaaaaaaaa
+    huge = [f"mov dword ptr [{SRC:#x}], 0x7f7fffff", f"fld dword ptr [{SRC:#x}]", "fmul st(0), st(0)"]
+    # Store of 2^256 as a single: masked gives infinity, unmasked leaves memory and stack.
+    store_check("of.masked", 0x37f, huge, f"fstp dword ptr [{DST:#x}]", 0x0228, 0x7f800000, A)
+    store_check("of.unmasked", 0x377, huge, f"fstp dword ptr [{DST:#x}]", 0xb888, A, A)
+    p.fault("of.mf", b"\x9b", 16)
+    p.emit(f"fnstenv [{ENV:#x}]")
+    p.check_mem("of.env.sw", ENV + 4, 0xffffb888)
+    p.check_mem("of.env.tw", ENV + 8, 0xffff3fff)
+    # An unmasked precision error stores first.
+    store_check("pe", 0x35f, ["fldpi"], f"fistp dword ptr [{DST:#x}]", 0x80a0, 3, A)
+    p.fault("pe.mf", "fld1", 16)
+    # Invalid: integer overflow masked and not, NaN to packed decimal, empty stack
+    store_check("ie.masked", 0x37f, huge, f"fistp qword ptr [{DST:#x}]", 0x0001, 0, 0x80000000, A)
+    store_check("ie.unmasked", 0x37e, huge, f"fistp qword ptr [{DST:#x}]", 0xb881, A, A)
+    p.emit("fnclex")
+    store_check("bcd.indefinite", 0x37f, ["fldz", b"\xd8\xf0"], f"fbstp [{DST:#x}]", 0x0001, 0, 0xc0000000, 0xaaaaffff)
+    store_check("sf.masked", 0x37f, [], f"fstp qword ptr [{DST:#x}]", 0x0841, 0, 0xfff80000, A)
+    store_check("sf.unmasked", 0x37e, [], f"fist word ptr [{DST:#x}]", 0x80c1, A)
+    p.emit("fnclex")
+    # Stack overflow sets C1 and, unmasked, keeps TOP.
+    start(0x37e, *["fld1"] * 8)
+    p.emit("fldpi")
+    status("overflow", 0x82c1)
+    p.fault("overflow.mf", "fldz", 16)
+    # FLDCW can unmask an earlier exception: the next waiting instruction reports it.
+    start(0x37f, "fld1", "fldz", b"\xd8\xf9")                          # 1 / 0
+    status("unmask.before", 0x3004)
+    p.emit(f"mov dword ptr [{CW:#x}], 0x37b", f"fldcw [{CW:#x}]")
+    status("unmask.after", 0xb084)
+    p.fault("unmask.mf", b"\x9b", 16)
+    p.emit("fnclex", b"\x9b")
+    # Protected-mode environment: pointers, opcode, restored by FLDENV
+    start(0x37f)
+    p.emit(f"mov dword ptr [{SRC:#x}], 0x40490fdb")
+    at = p.here
+    p.emit(f"fld dword ptr [{SRC:#x}]", f"fnstenv [{ENV:#x}]", b"\x66\xd9\x35" + pack("<I", ENV + 0x40))
+    env = pack("<7I", 0xffff037f, 0xffff3800, 0xffff3fff, at, 0x01050000 | CODE0, SRC, 0xffff0000 | DATA0)
+    env16 = pack("<6H", 0x37f, 0x3800, 0x3fff, at & 0xffff, CODE0, SRC & 0xffff)
+    for i in range(0, 28, 4):
+        p.check_mem(f"env32.{i:x}", ENV + i, int.from_bytes(env[i:i + 4], "little"))
+    for i in range(0, 12, 4):
+        p.check_mem(f"env16.{i:x}", ENV + 0x40 + i, int.from_bytes(env16[i:i + 4], "little"))
+    p.emit("fninit", f"fldenv [{ENV:#x}]", f"fnsave [{ENV + 0x80:#x}]", f"fnstenv [{ENV + 0x120:#x}]")
+    for i in range(0, 28, 4):
+        p.check_mem(f"env.again.{i:x}", ENV + 0x80 + i, int.from_bytes(env[i:i + 4], "little"))
+    p.check_mem("save.st0.low", ENV + 0x80 + 28, 0)
+    p.check_mem("save.st0.high", ENV + 0x80 + 32, 0xc90fdb00)
+    for i, v in enumerate((0xffff037f, 0xffff0000, 0xffffffff, 0, 0, 0, 0xffff0000)):
+        p.check_mem(f"save.clears.{i}", ENV + 0x120 + 4 * i, v)
+    # FNSTENV masks every exception.
+    start(0x340)
+    p.emit(f"fnstenv [{ENV:#x}]", f"mov dword ptr [{CW:#x}], 0", f"fnstcw [{CW:#x}]")
+    p.check_mem("stenv.mask", CW, 0x37f)
+    return p.build()
+
+
 def main(kind, where):
     where = Path(where)
     where.mkdir(parents=True, exist_ok=True)
-    rom, expected = {"events": events, "debug": debug, "vm": vm, "apic": apic}[kind]()
+    rom, expected = {"events": events, "debug": debug, "vm": vm, "fpu": fpu, "apic": apic}[kind]()
     (where / "disk.hex").write_text("".join(f"{b:02x}\n" for b in rom))
     (where / "expected.txt").write_text("".join(f"{a:x} {v & 0xffffffff:08x} {n.replace(' ', '_')}\n" for a, v, n in expected))
 

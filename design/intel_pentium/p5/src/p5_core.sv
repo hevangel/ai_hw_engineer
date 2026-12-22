@@ -15,6 +15,8 @@
 module p5_core import p5_pkg::*; #(
     // The replay oracle counts retired instructions instead of clocks.
     parameter bit TSC_RETIRE = 0,
+    // x87 results as Unicorn computes them (p5_fpu REF), for the replays.
+    parameter bit FP_REF = 0,
     // CPUID reports a local APIC (90 MHz and later parts)
     parameter bit HAS_APIC = 0
 ) (
@@ -866,7 +868,9 @@ module p5_core import p5_pkg::*; #(
     // loads, then the operation, then stores, then the pop or FNINIT.
     logic fgo, ffin, fenv_wr, fst_wr, fpu_done, fpu_ud, fpu_unsup;
     logic [2:0] fenv_widx, fst_widx, fi;
-    logic [15:0] fenv_wdata, fpu_fsw, fpu_fcw;
+    logic [15:0] fpu_fsw, fpu_fcw;
+    logic [31:0] fenv_wdata;
+    logic fpu_nostore;
     logic [79:0] fmval, fst_wdata, fpu_sval, fpu_st_rd;
     logic [63:0] fq;
     logic [31:0] fpu_env_rd, f_ip, f_dp;
@@ -875,7 +879,8 @@ module p5_core import p5_pkg::*; #(
     logic [7:0] fpu_empty;
     logic [5:0] fop;
     assign fop = {d_op[2:0], rf};
-    p5_fpu fpu (
+    p5_fpu #(.REF(FP_REF)) fpu (
+        .nostore(fpu_nostore), .env_real(!pe || vm), .env_32(d_osz),
         .clk, .rst_n, .go(fgo), .opc({d_op[2:0], d_modrm}), .memop, .mval(fmval), .done(fpu_done),
         .ud(fpu_ud), .unsup(fpu_unsup), .sval(fpu_sval), .fin(ffin),
         .fip_in(f_ip), .fdp_in(f_dp), .fcs_in(f_cs), .fds_in(f_ds),
@@ -3832,15 +3837,16 @@ module p5_core import p5_pkg::*; #(
                             end else case (k)
                                 // FLDENV/FRSTOR: FCW, FSW, tag word (QEMU do_fldenv), registers
                                 1: begin
-                                    fenv_wr <= 1; fenv_widx <= 0; fenv_wdata <= m_rd[15:0];
+                                    fenv_wr <= 1; fenv_widx <= 0; fenv_wdata <= m_rd;
                                     mreq(0, 1, lin + (d_osz ? 32'd4 : 32'd2), 0);
                                 end
                                 2: begin t0 <= m_rd; mreq(0, 1, lin + (d_osz ? 32'd8 : 32'd4), 0); end
-                                3: begin fenv_wr <= 1; fenv_widx <= 1; fenv_wdata <= t0[15:0]; k <= 4; end
+                                3: begin fenv_wr <= 1; fenv_widx <= 1; fenv_wdata <= t0; k <= 4; end
                                 4: begin
-                                    fenv_wr <= 1; fenv_widx <= 2; fenv_wdata <= m_rd[15:0];
+                                    fenv_wr <= 1; fenv_widx <= 2; fenv_wdata <= m_rd;
                                     fi <= 0;
-                                    if (f_env == FE_RSTOR) k <= 5;
+                                    if (!FP_REF) k <= 9;
+                                    else if (f_env == FE_RSTOR) k <= 5;
                                     else begin fgo <= 1; k <= 50; end
                                 end
                                 5: mreq8(0, p, 0);
@@ -3850,12 +3856,23 @@ module p5_core import p5_pkg::*; #(
                                     if (fi == 7) k <= 8;
                                     else begin fi <= fi + 1'b1; k <= 5; end
                                 end
+                                // Instruction and operand pointers (Unicorn ignores them)
+                                9: mreq(0, d_osz ? 2'd2 : 2'd1, lin + (d_osz ? 32'd12 + {27'b0, fi, 2'b0} : 32'd6 + {28'b0, fi, 1'b0}), 0);
+                                10: begin
+                                    fenv_wr <= 1; fenv_widx <= fi + 3'd3; fenv_wdata <= m_rd;
+                                    if (fi != 3) begin fi <= fi + 1'b1; k <= 9; end
+                                    else begin
+                                        fi <= 0;
+                                        if (f_env == FE_RSTOR) k <= 5;
+                                        else begin fgo <= 1; k <= 50; end
+                                    end
+                                end
                                 default: begin fgo <= 1; k <= 50; end
                             endcase
                         end else if (k == 50) begin
                             if (fpu_done) begin
                                 fi <= 0;
-                                if (memop && (f_st != 0 || f_env == FE_STENV || f_env == FE_SAVE)) k <= 51;
+                                if (memop && ((f_st != 0 && !fpu_nostore) || f_env == FE_STENV || f_env == FE_SAVE)) k <= 51;
                                 else fpu_end(o);
                             end
                         end else if (f_st == 10) begin

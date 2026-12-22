@@ -2,7 +2,8 @@
 # Build the p5_cpu benches and run, in parallel, the randomized fixtures
 # (32-bit integer, ring 0/3 system with paging and exceptions, x87, and the
 # U and V pipes with hot caches), each in several bus and cache modes, the
-# directed programs (tb/test_core_arch.py, tb/test_core_system.py) and the p5_fpu unit vectors. When given,
+# directed programs (tb/test_core_arch.py, tb/test_core_system.py) and the
+# p5_fpu unit vectors from Unicorn and from an Intel processor. When given,
 # replay a reference archive directory afterwards.
 #   scripts/run_core.sh [ARCHIVE_DIR [plusargs...]]
 # Environment: P5_CORE_SEEDS (default "1 2 3 4 5 6 7 8"), P5_CORE_COUNT (1500),
@@ -39,13 +40,15 @@ build lint-apic verilator --lint-only -Wall -GAPIC=1 --top-module p5_cpu $SRC & 
 # shellcheck disable=SC2086
 build apic verilator --binary --timing -Wno-lint -Wno-style -Wno-BLKSEQ -j "$JOBS" -Itb -GAPIC=1 --top-module tb_arch --Mdir work/apic_obj $SRC \
     tb/p5_bus_model.sv tb/tb_arch.sv & p6=$!
-for p in $p1 $p2 $p3 $p4 $p5 $p6; do wait "$p"; done
+build fpu-p5 verilator --binary -j "$JOBS" -Wno-fatal -Wno-lint -Wno-style -GREF=0 --top-module tb_fpu -Mdir work/fpu/obj_p5 \
+    src/p5_fpu_pkg.sv src/p5_fpu_trans.sv src/p5_fpu.sv tb/tb_fpu.sv & p7=$!
+for p in $p1 $p2 $p3 $p4 $p5 $p6 $p7; do wait "$p"; done
 echo "lint and builds: PASS"
 
 # One job per line: kind and seed. Every job has its own directory.
 {
-    for k in arch events debug vm apic; do echo "$k 0"; done
-    echo "fpu ${P5_FPU_VECTORS:-20000}"
+    for k in arch events debug vm fpu apic x87hw; do echo "$k 0"; done
+    echo "x87ref ${P5_FPU_VECTORS:-20000}"
     echo "trans 4000"
     for s in ${P5_SYS_SEEDS:-11 12 13 14 15 16 17 18 19 20}; do echo "sys $s"; done
     for s in ${P5_X87_SEEDS:-1 2 3 4}; do echo "x87 $s"; done

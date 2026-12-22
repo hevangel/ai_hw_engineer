@@ -16,11 +16,12 @@ run() {
         pipe) python3 tb/test_core_pipe.py 6 "$seed" "$dir" || return ;;
         arch) python3 tb/test_core_arch.py "$dir" && work/arch_obj/Vtb_arch "+dir=$dir" &&
               work/arch_obj/Vtb_arch "+dir=$dir" +boff +waits=4; return ;;
-        events | debug | vm) python3 tb/test_core_system.py "$kind" "$dir" && work/arch_obj/Vtb_arch "+dir=$dir" &&
+        events | debug | vm | fpu) python3 tb/test_core_system.py "$kind" "$dir" && work/arch_obj/Vtb_arch "+dir=$dir" &&
               work/arch_obj/Vtb_arch "+dir=$dir" +boff +waits=4; return ;;
         apic) python3 tb/test_core_system.py apic "$dir" && work/apic_obj/Vtb_arch "+dir=$dir" &&
               work/apic_obj/Vtb_arch "+dir=$dir" +boff +waits=4; return ;;
-        fpu) python3 tb/test_fpu_unit.py "$seed" 1 "$dir/v.txt" && work/fpu/obj/Vtb_fpu "+vectors=$dir/v.txt"; return ;;
+        x87ref) python3 tb/test_fpu_unit.py "$seed" 1 "$dir/v.txt" && work/fpu/obj/Vtb_fpu "+vectors=$dir/v.txt"; return ;;
+        x87hw) python3 tb/test_fpu_hw.py replay tb/x87_hw_vectors.txt.xz "$dir/v.txt" && work/fpu/obj_p5/Vtb_fpu "+vectors=$dir/v.txt"; return ;;
         trans) python3 tb/test_fpu_unit.py "$seed" 2 "$dir/v.txt" trans && work/fpu/obj/Vtb_fpu "+vectors=$dir/v.txt"; return ;;
     esac
     # As the program sets CR0.CD; caches always on without wait states; slow

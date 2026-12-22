@@ -3,9 +3,11 @@
 // fpu/softfloat-specialize.inc.c as built into Unicorn 2.1.4), which the
 // replay oracle runs. Values are {sign, exponent[14:0], significand[63:0]}.
 // p selects the rounding precision (0: 24 bits, 1: 53 bits, 2: 64 bits);
-// m is the FCW.RC rounding mode. Exception flags are not kept, because the
-// reference does not report them (see p5_fpu.sv), except where an invalid
-// result changes the stored value (FIST).
+// m is the FCW.RC rounding mode. These routines keep no exception flags, as
+// the reference does not report them, except where an invalid result changes
+// the stored value (FIST). The second part (u_t, round80 and what follows)
+// serves p5_fpu with REF = 0: arithmetic as Intel 241430-004 ch. 6 and 7
+// define it, with flags, rounding direction and unmasked responses.
 /* verilator lint_off WIDTHEXPAND */
 /* verilator lint_off WIDTHTRUNC */
 /* verilator lint_off UNUSEDSIGNAL */
@@ -568,6 +570,182 @@ package p5_fpu_pkg;
         r = from_i64(acc);
         if (v[79]) r[79] = !r[79];
         return r;
+    endfunction
+
+    // ------------------------------------------------------------------
+    // Architectural arithmetic. A result before rounding: m[127] is the
+    // integer bit, m[0] is sticky, e has the extended bias; m = 0 is zero.
+    typedef struct packed {logic s; logic signed [31:0] e; logic [127:0] m;} u_t;
+    typedef struct packed {logic pe, ue, oe, up; logic [79:0] v;} r80_t;
+    typedef struct packed {logic pe, ue, oe, up, stop; logic [63:0] v;} rmem_t;
+
+    function automatic logic is_inf(input logic [79:0] a);
+        return a[78:0] == X_INF;
+    endfunction
+    function automatic logic is_den(input logic [79:0] a);
+        return a[78:64] == 0 && a[63:0] != 0;
+    endfunction
+    function automatic u_t unorm(input logic s, input logic signed [31:0] e, input logic [127:0] m);
+        /* verilator no_inline_task */
+        logic [7:0] n;
+        n = 0;
+        for (int i = 0; i < 128; i++) if (m[i]) n = 8'(127 - i);
+        return '{s: s, e: e - 32'(n), m: m << n};
+    endfunction
+    // Finite operand
+    function automatic u_t u80(input logic [79:0] a);
+        return unorm(a[79], a[78:64] == 0 ? 32'sd1 : 32'(a[78:64]), {a[63:0], 64'b0});
+    endfunction
+    // Round to 24, 53 or 64 bits: {carry, inexact, rounded up, significand}
+    function automatic logic [66:0] rsig(input logic [127:0] m, input logic [1:0] p, input logic [1:0] rc, input logic s);
+        /* verilator no_inline_task */
+        logic [63:0] low, keep, one;
+        logic [127:0] rest, half;
+        logic [64:0] sum;
+        logic inc;
+        low = p == 0 ? 64'hff_ffff_ffff : p == 1 ? 64'h7ff : 64'h0;
+        one = low + 64'd1;
+        keep = m[127:64] & ~low;
+        rest = {m[127:64] & low, m[63:0]};
+        half = {one, 64'b0} >> 1;
+        case (rc)
+            RN: inc = rest > half || (rest == half && (keep & one) != 0);
+            RU: inc = !s && rest != 0;
+            RD: inc = s && rest != 0;
+            default: inc = 0;
+        endcase
+        sum = {1'b0, keep} + (inc ? {1'b0, one} : 65'd0);
+        return {sum[64], rest != 0, inc, sum[63:0]};
+    endfunction
+    // Register result. Tininess is detected after rounding; with the
+    // exception unmasked the exponent is wrapped by 24576 (sec. 7.1).
+    function automatic r80_t round80(input u_t u, input logic [1:0] p, input logic [1:0] rc,
+                                     input logic um, input logic om);
+        /* verilator no_inline_task */
+        logic [66:0] a;
+        logic signed [31:0] e;
+        logic [63:0] m;
+        r80_t r;
+        r = '0;
+        if (u.m == 0) begin r.v = {u.s, 79'b0}; return r; end
+        a = rsig(u.m, p, rc, u.s);
+        e = u.e + 32'(a[66]);
+        m = a[66] ? 64'h8000000000000000 : a[63:0];
+        r.pe = a[65];
+        r.up = a[64];
+        r.v = {u.s, e[14:0], m};
+        if (e > 32'sh7ffe) begin
+            r.oe = 1;
+            if (!om) begin
+                e = e - 32'sd24576;
+                r.v = {u.s, e[14:0], m};
+                if (e > 32'sh7ffe) begin r.pe = 1; r.up = 1; r.v = {u.s, X_INF}; end      // FSCALE
+            end else begin
+                r.pe = 1;
+                r.up = !(rc == RZ || (rc == RU && u.s) || (rc == RD && !u.s));
+                r.v = r.up ? {u.s, X_INF} : {u.s, 15'h7ffe, p == 0 ? 64'hffffff0000000000 : p == 1 ? 64'hfffffffffffff800 : ~64'd0};
+            end
+        end else if (e < 1) begin
+            if (!um) begin
+                r.ue = 1;
+                e = e + 32'sd24576;
+                r.v = {u.s, e[14:0], m};
+                if (e < 1) begin r.pe = 1; r.up = 0; r.v = {u.s, 79'b0}; end
+            end else begin
+                a = rsig(jam128(u.m[127:64], u.m[63:0], 32'(1 - u.e)), p, rc, u.s);
+                r.pe = a[65];
+                r.ue = a[65];
+                r.up = a[64];
+                r.v = {u.s, 14'b0, a[63], a[63:0]};
+            end
+        end
+        return r;
+    endfunction
+    // Memory result, single or double; stop: an unmasked exception, no store
+    function automatic rmem_t roundmem(input logic [79:0] x, input logic dbl, input logic [1:0] rc,
+                                       input logic um, input logic om);
+        /* verilator no_inline_task */
+        u_t u;
+        logic [66:0] a;
+        logic signed [31:0] e, big;
+        logic [63:0] m;
+        logic up;
+        rmem_t r;
+        r = '0;
+        u = u80(x);
+        if (u.m == 0) begin r.v = dbl ? {u.s, 63'b0} : {32'b0, u.s, 31'b0}; return r; end
+        a = rsig(u.m, dbl ? 2'd1 : 2'd0, rc, u.s);
+        u.e = u.e - (dbl ? 32'sd15360 : 32'sd16256);
+        big = dbl ? 32'sd2047 : 32'sd255;
+        e = u.e + 32'(a[66]);
+        m = a[66] ? 64'h8000000000000000 : a[63:0];
+        r.pe = a[65];
+        r.up = a[64];
+        if (e >= big) begin
+            r.oe = 1;
+            r.stop = !om;
+            r.pe = om;
+            up = !(rc == RZ || (rc == RU && u.s) || (rc == RD && !u.s));
+            r.up = up && om;
+            e = up ? big : big - 1;
+            m = up ? 64'h0 : ~64'd0;
+        end else if (e < 1) begin
+            if (!um) begin
+                r.ue = 1;
+                r.stop = 1;
+                r.pe = 0;
+                r.up = 0;
+            end else begin
+                a = rsig(jam128(u.m[127:64], u.m[63:0], 32'(1 - u.e)), dbl ? 2'd1 : 2'd0, rc, u.s);
+                r.pe = a[65];
+                r.ue = a[65];
+                r.up = a[64];
+                m = a[63:0];
+                e = 32'(m[63]);
+            end
+        end
+        r.v = dbl ? {u.s, e[10:0], m[62:11]} : {32'b0, u.s, e[7:0], m[62:40]};
+        return r;
+    endfunction
+    // Sum of finite operands, not both zero
+    function automatic u_t uadd(input logic [79:0] a, input logic [79:0] b, input logic [1:0] rc);
+        /* verilator no_inline_task */
+        u_t x, y, t;
+        logic [127:0] ys;
+        logic [128:0] sum;
+        logic signed [31:0] d;
+        x = u80(a);
+        y = u80(b);
+        if (x.m == 0) return y;
+        if (y.m == 0) return x;
+        if (y.e > x.e || (y.e == x.e && y.m > x.m)) begin t = x; x = y; y = t; end
+        d = x.e - y.e;
+        ys = jam128(y.m[127:64], y.m[63:0], d);
+        if (x.s == y.s) begin
+            sum = {1'b0, x.m} + {1'b0, ys};
+            if (sum[128]) return '{s: x.s, e: x.e + 1, m: {sum[128:2], sum[1] | sum[0]}};
+            return '{s: x.s, e: x.e, m: sum[127:0]};
+        end
+        if (x.m == ys) return '{s: rc == RD, e: 0, m: '0};
+        return unorm(x.s, x.e, x.m - ys);
+    endfunction
+    // Product of finite nonzero operands
+    function automatic u_t umul(input logic [79:0] a, input logic [79:0] b);
+        /* verilator no_inline_task */
+        u_t x, y;
+        logic [127:0] p;
+        x = u80(a);
+        y = u80(b);
+        p = {64'b0, x.m[127:64]} * {64'b0, y.m[127:64]};
+        return unorm(x.s ^ y.s, x.e + y.e - 32'sh3ffe, p);
+    endfunction
+    // Condition codes of finite or infinite operands
+    function automatic logic [15:0] ucmp(input logic [79:0] a, input logic [79:0] b);
+        logic [79:0] x, y;
+        x = a; y = b;
+        if (x[78:64] == 0 && x[63]) x[64] = 1;              // pseudo-denormals
+        if (y[78:64] == 0 && y[63]) y[64] = 1;
+        return fcmp(x, y);
     endfunction
 endpackage
 /* verilator lint_on UNUSEDSIGNAL */

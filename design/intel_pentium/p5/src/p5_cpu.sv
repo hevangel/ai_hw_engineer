@@ -3,6 +3,7 @@
 // prefetch stage. DBG_* signals and the retirement outputs are for benches.
 module p5_cpu import p5_pkg::*; #(
     parameter bit TSC_RETIRE = 0,
+    parameter bit FP_REF = 0,
     parameter bit APIC = 0               // 90 MHz and later parts: local APIC
 ) (
     input  logic clk, rst_n,
@@ -168,7 +169,7 @@ module p5_cpu import p5_pkg::*; #(
         assign {apic_tx_valid, apic_tx_msg, apic_rx_hit, apic_rx_retry, apic_rx_focus, apic_apr, apic_rx_rdata} = '0;
     end
 
-    p5_core #(.TSC_RETIRE(TSC_RETIRE), .HAS_APIC(APIC)) core (
+    p5_core #(.TSC_RETIRE(TSC_RETIRE), .FP_REF(FP_REF), .HAS_APIC(APIC)) core (
         .clk, .rst_n, .nmi(core_nmi), .smi_n(core_smi_n), .init(core_init), .flush_n, .a20m_n, .ignne_n, .ferr_n, .smiact_n, .shutdown,
         .mc_set, .mc_addr, .mc_type, .bt_target, .bt_code32, .ibt, .perf_ext, .pm,
         .intr(core_intr), .halted, .intr_ack, .intr_vector(core_vec), .intr_vector_valid(core_vv), .inta_req, .dbg_single,

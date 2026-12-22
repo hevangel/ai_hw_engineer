@@ -24,13 +24,19 @@
 // log(x) / log(2.0) * y, FPREM's quotient steps) is IEEE double arithmetic
 // with round to nearest even, done with p5_fpu_pkg at 53-bit precision and
 // clamped to the double range.
+//
+// With REF = 0 the operands and results keep the extended format, as in
+// the processor: u0 and u1 are the results before rounding, for finite
+// nonzero operands in the instruction's range (p5_fpu handles the rest),
+// and FPREM and FPREM1 are not used. Argument reduction then uses the 66-bit
+// value of pi of Intel 241430-004 sec. 6.2.8.
 /* verilator lint_off WIDTHEXPAND */
 /* verilator lint_off WIDTHTRUNC */
 /* verilator lint_off UNUSEDSIGNAL */
 /* verilator lint_off BLKSEQ */
 module p5_fpu_trans
     import p5_fpu_pkg::*;
-(
+#(parameter bit REF = 0) (
     input  logic clk, rst_n,
     input  logic go,
     input  logic [3:0] op,               // {D9 Fx row is 0 / Fx row is F8..FF, ModR/M.rm}
@@ -40,7 +46,8 @@ module p5_fpu_trans
     output logic [79:0] r0, r1,
     output logic [15:0] cc, ccmask,
     output logic [1:0] kind,             // 0 ST0 = r0; 1 ST1 = r0 then pop; 2 ST0 = r0 then push r1
-    output logic nores                   // no register result
+    output logic nores,                  // no register result
+    output u_t u0, u1
 );
     // ------------------------------------------------------------------
     // 128-bit significand floating point: value = m * 2^(e - 127), m = 0 is zero
@@ -207,7 +214,8 @@ module p5_fpu_trans
         /* verilator no_inline_task */
         logic [255:0] p;
         bf_t r;
-        if (a.m == 0 || b.m == 0) return BF0;
+        // Products below the exponent range are far below any result's last bit.
+        if (a.m == 0 || b.m == 0 || 17'(a.e) + 17'(b.e) < -17'sd32700) return BF0;
         p = {128'b0, a.m} * {128'b0, b.m};
         r.s = a.s ^ b.s;
         if (p[255]) begin r.m = p[255:128]; r.e = a.e + b.e + 16'sd1; end
@@ -306,23 +314,26 @@ module p5_fpu_trans
         return d | 64'h0008000000000000;
     endfunction
 
+    function automatic u_t bf_u(input bf_t a);
+        return '{s: a.s, e: 32'(a.e) + 32'sd16383, m: {a.m[127:1], 1'b1}};
+    endfunction
     // Argument reduction of |x| for 0.5 <= |x| <= 2^63: {r, k mod 4}
-    function automatic logic [146:0] reduce(input logic [63:0] x);
+    function automatic logic [146:0] reduce(input logic [79:0] x);
         /* verilator no_inline_task */
-        logic [52:0] mm;
+        logic [63:0] mm;
         logic signed [31:0] ee, p;
-        logic [181:0] pk;
+        logic [192:0] pk;
         logic [63:0] k;
         logic [330:0] xf, kp, rv;
         logic neg;
         bf_t r;
-        mm = {1'b1, x[51:0]};
-        ee = 32'(x[62:52]) - 1075;
-        pk = {129'b0, mm} * {54'b0, TWO_OVER_PI};
-        pk = pk + (182'd1 << (127 - ee));
+        mm = x[63:0];
+        ee = 32'(x[78:64]) - 16446;
+        pk = {129'b0, mm} * {65'b0, TWO_OVER_PI};
+        pk = pk + (193'd1 << (127 - ee));
         k = 64'(pk >> (128 - ee));
-        xf = {278'b0, mm} << (256 + ee);
-        kp = {267'b0, k} * {74'b0, PIO2_FIX};
+        xf = {267'b0, mm} << (256 + ee);
+        kp = {267'b0, k} * {74'b0, REF ? PIO2_FIX : {PIO2_FIX[256:191], 191'b0}};
         rv = xf - kp;
         neg = rv[330];
         if (neg) rv = -rv;
@@ -432,11 +443,14 @@ module p5_fpu_trans
     endtask
 
     logic [63:0] sin_d, cos_d;
+    logic [79:0] e0, e1;                    // REF = 0: ST0, ST1
+    logic signed [15:0] lexp;
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             ts <= T_IDLE;
             done <= 0;
+            u0 <= '0; u1 <= '0;
             r0 <= 0; r1 <= 0; cc <= 0; ccmask <= 0; kind <= 0; nores <= 1;
         end else begin
             done <= 0;
@@ -445,8 +459,16 @@ module p5_fpu_trans
                 lop <= op;
                 d0 <= to_f64(x0, rc);
                 d1 <= to_f64(x1, rc);
+                e0 <= x0;
+                e1 <= x1;
                 ph <= 0;
                 ts <= T_START;
+                if (!REF) case (op)
+                    4'b0011: ts <= T_AT0;
+                    4'b0000: ts <= T_EX0;
+                    4'b0001, 4'b1001: ts <= T_LG0;
+                    default: ts <= T_SC0;
+                endcase
             end
             T_START: begin
                 case (lop)
@@ -558,13 +580,18 @@ module p5_fpu_trans
             end
             // ---------------- sin / cos ----------------
             T_SC0: begin
-                xneg <= d0[63];
-                if (d0[62:52] < 11'd1022) begin
+                xneg <= e0[79];
+                if (!REF) begin
+                    if (e0[78:64] < 15'h3ffe) begin
+                        rr[0] <= bf_x80({1'b0, e0[78:0]});
+                        quad <= 0;
+                    end else {rr[0], quad} <= reduce(e0);
+                end else if (d0[62:52] < 11'd1022) begin
                     rr[0] <= bf_dbl({1'b0, d0[62:0]});
                     quad <= 0;
                 end else begin
                     logic [146:0] red;
-                    red = reduce(d0);
+                    red = reduce(from_f64(d0));
                     rr[0] <= red[146:2];
                     quad <= red[1:0];
                 end
@@ -596,6 +623,8 @@ module p5_fpu_trans
                 else ts <= T_SC5;
             end
             T_SC5: begin
+                u0 <= bf_u(lop == 4'b1110 || lop == 4'b1011 ? rr[4] : lop == 4'b1111 ? rr[5] : rr[6]);
+                u1 <= bf_u(rr[5]);
                 if (lop == 4'b1110) finish(from_f64(sin_d), x1, 2'd0, 16'h0, 16'h0400, 1'b0);
                 else if (lop == 4'b1111) finish(from_f64(cos_d), x1, 2'd0, 16'h0, 16'h0400, 1'b0);
                 else if (lop == 4'b1011) finish(from_f64(sin_d), from_f64(cos_d), 2'd2, 16'h0, 16'h0400, 1'b0);
@@ -604,8 +633,8 @@ module p5_fpu_trans
             // ---------------- atan2 ----------------
             T_AT0: begin
                 bf_t ay, ax;
-                ay = bf_dbl({1'b0, d1[62:0]});
-                ax = bf_dbl({1'b0, d0[62:0]});
+                ay = REF ? bf_dbl({1'b0, d1[62:0]}) : bf_x80({1'b0, e1[78:0]});
+                ax = REF ? bf_dbl({1'b0, d0[62:0]}) : bf_x80({1'b0, e0[78:0]});
                 quad[0] <= ay.e > ax.e || (ay.e == ax.e && ay.m > ax.m);   // swap
                 if (ay.e > ax.e || (ay.e == ax.e && ay.m > ax.m)) bdiv(ax, ay, 3'd0, T_AT1);
                 else bdiv(ay, ax, 3'd0, T_AT1);
@@ -642,15 +671,16 @@ module p5_fpu_trans
                 bf_t t;
                 t = bf_add(K[KA + {quad[1], jj}], bf_mul(rr[4], rr[6]));
                 if (quad[0]) t = bf_add(K[K_PIO2], bf_neg(t));
-                if (d0[63]) t = bf_add(K[K_PI], bf_neg(t));
-                t.s = d1[63];
+                if (e0[79]) t = bf_add(K[K_PI], bf_neg(t));
+                t.s = e1[79];
+                u0 <= bf_u(t);
                 finish(from_f64(bf_round(t)), x1, 2'd1, 16'h0, 16'h0, 1'b0);
             end
             // ---------------- log ----------------
             T_LG0: begin
                 bf_t m;
                 logic signed [15:0] e;
-                m = bf_dbl(dt);
+                m = REF ? bf_dbl(dt) : bf_x80(e0);
                 e = m.e;
                 m.e = 0;
                 if (m.m > K[K_SQRT2].m) begin m.e = -16'sd1; e = e + 16'sd1; end
@@ -658,6 +688,13 @@ module p5_fpu_trans
                 rr[1] <= bf_mul(bf_int(32'(e)), K[K_LN2]);
                 rr[2] <= bf_add(m, bf_neg(K[K_ONE]));
                 rr[3] <= bf_add(m, K[K_ONE]);
+                lexp <= e;
+                if (!REF && lop == 4'b1001) begin
+                    // log2(1 + x): s = x / (2 + x)
+                    rr[2] <= bf_x80(e0);
+                    rr[3] <= bf_add(bf_x80(e0), bf_int(32'd2));
+                    lexp <= 0;
+                end
                 ts <= T_LG1;
             end
             T_LG1: bdiv(rr[2], rr[3], 3'd4, T_LG2);                           // s
@@ -670,26 +707,52 @@ module p5_fpu_trans
                 bf_t l;
                 l = bf_mul(rr[4], rr[6]);
                 if (l.m != 0) l.e = l.e + 16'sd1;                              // 2 atanh(s)
-                l = bf_add(rr[1], l);
-                xt <= from_f64(bf_round(l));
-                ts <= T_OP1;
+                if (REF) begin
+                    l = bf_add(rr[1], l);
+                    xt <= from_f64(bf_round(l));
+                    ts <= T_OP1;
+                end else bdiv(l, K[K_LN2], 3'd0, T_LG5);
+            end
+            T_LG5: begin
+                // ST1 * (exponent + log2(m)); exact for powers of two
+                bf_t l;
+                bf_t y;
+                y = bf_x80(e1);
+                y.e = 0;
+                l = bf_mul(bf_add(bf_int(32'(lexp)), rr[0]), y);
+                u0 <= bf_u(l);
+                y = bf_x80(e1);
+                u0.e <= 32'(l.e) + 32'(y.e) + 32'sd16383;       // below the bf_t range at times
+                if (rr[0].m == 0) u0.m[0] <= 0;
+                finish(x0, x1, 2'd1, 16'h0, 16'h0, 1'b0);
             end
             // ---------------- 2^x ----------------
             T_EX0: begin
                 // n = round(x) (ties to even), f = x - n
                 logic [79:0] nx;
                 logic [64:0] ni;
-                nx = rndint(from_f64(d0), RN);
+                nx = rndint(REF ? from_f64(d0) : e0, RN);
                 ni = to_i64(nx, RZ);
-                rr[0] <= bf_add(bf_dbl(d0), bf_neg(bf_x80(nx)));
+                rr[0] <= bf_add(REF ? bf_dbl(d0) : bf_x80(e0), bf_neg(bf_x80(nx)));
                 dexp <= 16'(ni[15:0]);
                 ts <= T_EX1;
             end
-            T_EX1: horner(7'(KE), 7'd30, bf_mul(rr[0], K[K_LN2]), 3'd1, T_EX2);
+            // REF = 0: (e^t - 1) / t, so that small arguments keep their precision
+            T_EX1: begin
+                rr[2] <= bf_mul(rr[0], K[K_LN2]);
+                if (REF) horner(7'(KE), 7'd30, bf_mul(rr[0], K[K_LN2]), 3'd1, T_EX2);
+                else horner(7'(KE + 1), 7'd29, bf_mul(rr[0], K[K_LN2]), 3'd1, T_EX2);
+            end
             T_EX2: begin
                 bf_t p;
-                p = rr[1];
-                p.e = p.e + dexp;
+                p = REF ? rr[1] : bf_mul(rr[1], rr[2]);
+                if (!REF && dexp != 0) begin
+                    p = bf_add(p, K[K_ONE]);
+                    p.e = p.e + dexp;
+                    p = bf_add(p, bf_neg(K[K_ONE]));
+                end else p.e = p.e + dexp;
+                u0 <= bf_u(p);
+                if (rr[0].m == 0) u0.m[0] <= 0;
                 finish(dbl(fadd(from_f64(bf_round(p)), X_ONE, 1'b1, 2'd1, RN)), x1, 2'd0, 16'h0, 16'h0, 1'b0);
             end
             // ---------------- FYL2X / FYL2XP1 tail: log(x) / log(2.0) * ST1 ----------------
