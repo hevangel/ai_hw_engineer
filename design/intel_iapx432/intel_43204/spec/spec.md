@@ -101,6 +101,7 @@ access (MMA). Two BIUs share it [6-12, DS p.14]:
 - A request carries address bits 23:16 with the operation, then bits 15:0,
   then write data. Length is 1 to 16 bytes, coded as length minus one.
 - CTL 000 (request) or 010 (reply) warns that one cycle remains.
+- Data is packed from the low byte of the first data cycle, whatever the address (J10).
 - An idle bus floats to all ones, which is CTL 111 and valid parity.
 - Parity: CHK1 makes the ones among odd-numbered MACD bits, CTL1 and CHK1 even.
   CHK0 makes those among even-numbered MACD bits, CTL2, CTL0 and CHK0 odd
@@ -378,7 +379,7 @@ that depends on an entry carries an `ASSUMPTION:` comment with its number.
 | J7 | RMW queueing is only in P307. Queue depth and lock size are not given anywhere | Section 3.3. One lock per MCU ("the MCU is already locked", P307) |
 | J8 | ICA describes Force Bad ECC but gives no encoding | P307's `1010LLLL`. It collides with no ICA code |
 | J9 | Interconnect write is `0101000B` in ICA F-5 and `0110000L` in P307 | ICA |
-| J10 | How a BIU matches interleave bits with its bus ID is not stated. Nor is the byte position of odd-length or odd-address data, or whether 16 bytes at an odd address need nine data cycles | Section 2.2 for selection. Data placement is open and blocks the data path |
+| J10 | How a BIU matches interleave bits with its bus ID is not stated. Nor is the byte position of odd-length or odd-address data | Section 2.2 for selection. Data is packed: byte *n* of an access travels in data cycle *n*/2, on MACD7:0 if *n* is even, whatever its address. Table F-2 gives a reply of "1 or 2 bytes" one data cycle and no address condition, which only packing allows. So 16 bytes always take 8 cycles |
 | J11 | ICS is an output in Table 5-5 and an input in DS | Input: ICSOUT/ is the output |
 | J12 | MACD and arbitration FRC errors: Table 5-5 says "bus"; Table 7-1 says Module for MACD and Bus Arbitration for RQOUT and MBOUT; p.10-2 also says module | Table 7-1 |
 | J13 | P880's state text does not mention ID bit 0 in its last state, though it says the scan runs to bit 0 | Bit 0 is examined; otherwise IDs differing only there would tie |

@@ -1,7 +1,7 @@
 # Specification: Intel iAPX 43205 (Memory Control Unit)
 
-**Status: four blocks exist in RTL (see the [report](../report/final_report.md));
-there is no complete chip.** The target is architectural behaviour: registers, bus messages, error
+**Status: the storage side and the memory bus side exist in RTL (see the
+[report](../report/final_report.md)); there is no complete chip.** The target is architectural behaviour: registers, bus messages, error
 correction, refresh and recovery. Storage array cycle timing is not documented in
 the available manuals and is out of scope.
 
@@ -231,7 +231,7 @@ Ledger J in the 43204 specification covers shared items. "Adopted" and the
 | K7 | Test Report data bit 0: C-36 says 0 = master; 7-19 and 10-7 say 0 = checker, for both chips | 0 = checker |
 | K8 | Toggle reports "toggle error" on C-32, but No Error on 10-8 | Toggle, type 0: Tables 7-1 and C-2 agree |
 | K9 | C-34 names the address registers 0B and 0A; they are 0C and 0B. C-14 points to Appendix E for bus switching; it is F. C-8 writes "c" for the array speed bit "s" | Corrected |
-| K10 | Lock size, reply latency, refresh against access priority, and the SLAD cycle sequence are not given | Open. They block a cycle-exact model, and lock size blocks the RMW oracle. The storage cycle is built with adjustable timing (K26); refresh priority is on C-16 |
+| K10 | Lock size, reply latency and the SLAD cycle sequence are not given | One lock per MCU (43204 J7). Storage timing and reply latency are assumptions (K26, K37), so the model is not cycle-exact. Refresh priority is on C-16 |
 | K11 | DS calls a buffer check failure both a "bus error" and a "module error" on p.17 | Module [5-9] |
 | K12 | Error Log High address: text says cleared by cold INIT, the figure shows no INIT value | Cleared |
 | K13 | The address bits A19 to A0 in Table 7-3 are not tied to a point in the address path | The storage array address after partial-RAM remapping and before the SLAD reordering. Another choice changes stored check bits, not detection |
@@ -254,3 +254,9 @@ Ledger J in the 43204 specification covers shared items. "Adopted" and the
 | K30 | Whether the array address registers (0B, 0C) and the error log address (0E, 0D) are before or after partial RAM remapping. 7-15 calls the logged address array-relative with the first location zero | Before. Software sees one gap-free range from 0; the bad quarter is hidden |
 | K31 | Whether Test Detection returns corrected data [5-12] | Uncorrected, like Access Data Low |
 | K32 | P307 aborts a write after any read error. C-16 and 10-2 say an uncorrectable error stops it only while Diagnostic bit 9 is 1 | C-16 and 10-2. With bit 9 at 0 a wrong address is written |
+| K33 | What the unused byte of an odd-length reply carries, and which half of the bus a single register byte uses | Ones, as on an idle bus. MACD7:0, by the packing rule (43204 J10) |
+| K34 | Whether reserved address bits 20:15 of a register access are checked, and which bus ID a node answers to on its back-up bus | Ignored. The Bus ID register, which always names the normal bus [C-10] |
+| K35 | What happens if a request finds the queue of four full. This needs earlier requests to have timed out | It gets no reply and times out |
+| K36 | When the timeout decrementer starts | Again for each request that becomes the oldest waiting one. The value 0 gives 128 clocks |
+| K37 | When a reply may start. P307 only names about four message lengths as time available | After the last word has been read. On an idle bus a 4-byte read is answered 13 clocks after the request ends, a 16-byte read after 37. Without staging the data still goes out uncorrected |
+| K38 | What a read-modify-write lock does if the read's reply times out | It is released, since the write that would release it will not come. ICA has no timeout on locks and does not mention this case [5-10] |

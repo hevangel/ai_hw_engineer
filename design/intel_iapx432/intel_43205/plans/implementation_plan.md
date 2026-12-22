@@ -11,15 +11,17 @@ Stages are ordered so that each one uses only settled parts of the [specificatio
 | 4 | `intel_43205_storage` | SLAD cycle, read-modify-write of one word, spare bit, refresh and clear cycles, order of service | K26 to K28, K32 adopted | Done |
 | 4 | `intel_43205_array_cmd` | Commands 14 to 16, 18, 19 and the array read of 1B | K29 to K31 adopted | Done |
 | 4 | `intel_43205_array_map` | Partial RAM remapping and SLAD order, split from the address map so that refresh and commands use it too | K25, K30 adopted | Done |
-| 5 | `intel_43205_bus` | Request reception, accesses of 1 to 16 bytes, reply queue, arbitration, parity, timeouts, staging | Reply latency, lock size (K10) | Next |
-| 6 | `intel_43205_errors` | Error reporting, SLAD FRC and buffer check (ABCHK), Test Detection, bus switching, shadowing, retry | 43204 J1 | Open |
+| 5 | `intel_43205_bus_monitor` | Message framing, grants, reply order, timeout, parity | K36 adopted | Done |
+| 5 | `intel_43205_bus` | Request queue, accesses of 1 to 16 bytes, register accesses, RMW lock, replies | 43204 J8 to J10; K33 to K35, K37, K38 adopted | Done |
+| 5 | `intel_43205_core` | All finished blocks connected, without pads, error reporting and recovery | - | Done |
+| 6 | `intel_43205_errors` | Error reporting, SLAD FRC and buffer check (ABCHK), Test Detection, bus switching, shadowing, retry, staging in the permanent error window | 43204 J1 | Next |
 | 7 | `intel_43205` | Top level with the documented pads | All above | Open |
 
 Commands are only decoded in stage 2. Each one takes effect through an error report or a storage cycle, so their sequencing belongs to stages 4 and 6.
 
-Stage 5 shares arbitration, parity and the error report lines with the 43204. Those blocks belong in one place used by both chips.
+The bus monitor holds nothing specific to the MCU, so the 43204 can use it as it is. The error report lines of stage 6 should also be written for both chips.
 
-The storage controller works on one 4-byte word at a time. Stage 5 splits longer accesses into words. Ripplemode reads (Device Type bit 7) and the row crossing check (bit 9) are not built; without Ripplemode every word is its own cycle, so no cycle crosses a row.
+The storage controller works on one 4-byte word at a time. The bus side splits longer accesses into words. Ripplemode reads (Device Type bit 7) and the row crossing check (bit 9) are not built; without Ripplemode every word is its own cycle, so no cycle crosses a row.
 
 ## Decisions
 

@@ -56,11 +56,23 @@ The storage controller and the array commands run with the real register, refres
 
 The spare bit procedure and the Clear Memory time come from other pages than the ones the RTL was built from. The rest shares readings K26 to K32 with the RTL.
 
+## Stage 5 (done): `tb_intel_43205_bus`
+
+Two complete MCUs (`intel_43205_core`), each with a model of its memory board, share one bus with four modelled BIUs. Message formats are read from `ic_bus_messages.tsv` (Appendix F). The BIUs arbitrate as in US 4,473,880 and queue for locks as in US 4,480,307.
+
+| Test | Content |
+| --- | --- |
+| Random traffic | 800,000 clocks: all 15 message formats, every length and offset, overlapping addresses, contention, full pipeline, locks, register and array commands |
+| Contents | Every reply against a byte model kept in bus order; both arrays compared at the end |
+| Bus rules | One driver, parity, control codes, grants before replies, and the same count of grants and waiting requests in every node, each clock |
+| ECC | Uncorrected data with a report, corrected data without one when staging, uncorrectable errors, Force Bad ECC |
+| Parity | Request with a bad check bit: not carried out, or ignored with detection off |
+| Timeout | No node addressed; a node busy with Clear Memory; queue full; lock after a timeout |
+
 ## Later stages
 
 | Stage | Tests |
 | --- | --- |
-| 5 | All access lengths and offsets; the 14 message formats of Appendix F; the arbitration example in US 4,473,880; reply order |
 | 6 | Every error type, the bus switching table, shadow pairs |
 | 7 | Bus traffic from a 43204 model. Real iAPX 432 software needs an oracle first |
 

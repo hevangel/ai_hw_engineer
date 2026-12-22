@@ -8,4 +8,4 @@ Primary sources: 210963-001 (preliminary), 172487-001. Arbitration, the RMW queu
 
 Documents: [specification](spec/spec.md), which also holds the rules shared with the 43205, with transcribed tables in `spec/*.tsv` checked by `scripts/check_interconnect_tables.py`. The plan and report are still templates.
 
-Open before RTL: data placement for odd addresses and lengths (J10), and an independent oracle.
+Open before RTL: bus selection by interleave bits (J10) and an independent oracle. The memory bus monitor in `../intel_43205/src` can be reused here.

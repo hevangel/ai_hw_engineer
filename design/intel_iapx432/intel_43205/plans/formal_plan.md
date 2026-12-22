@@ -16,10 +16,15 @@
 | A timed refresh starts as soon as the running cycle ends, so the limits of 40 and 30 clocks above hold | Storage | Proved |
 | WE only with permission: after a good check, or with an uncorrectable error only if Diagnostic bit 9 is 0; at most once a cycle; never on a read | Storage | Proved |
 | MCU and array never drive SLAD together; RAS is off for two clocks between cycles | Storage | Proved |
-| No grant to two modules; replies leave in request order | Bus | Stage 5 |
+| The MCU never drives the bus together with another node, if the others follow the rules of US 4,480,307 | Bus | Proved |
+| Each accepted request is owed exactly one reply unless it times out; replies leave in request order | Bus | Proved |
+| A reply has the frame that every other node sees, with good parity | Bus | Proved |
+| The lock is only ever held for an answered RMW read, or one about to be answered | Bus | Proved |
 
-The register, refresh and storage properties are proved by induction (`smtbmc --unroll z3`).
+The register, refresh, storage and bus properties are proved by induction (`smtbmc --unroll z3`).
 
 The Stage 1 blocks have no state, so checking one clock edge covers all inputs. The ECC result is for all words and addresses, not a sample. Triple errors can be taken for correctable ones; this is a limit of the code itself.
 
 Engines: `abc bmc3` for proofs, because z3 does not finish on wide parity. `smtbmc --unroll z3` for cover; without `--unroll` it does not finish. A failing ECC proof gives no trace (`aigsmt none`), because z3 cannot build it.
+
+The bus proof replaces the queued data with arbitrary values (`cutpoint`). None of its properties depend on the data; the simulation checks it.
