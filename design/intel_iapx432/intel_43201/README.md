@@ -10,4 +10,5 @@ Documents:
 
 - [Specification](spec/spec.md): Release 3.2 instruction-stream contract (class, format, reference fields), with an assumption and discrepancy ledger. In progress.
 - [Class encodings](spec/gdp_r32_classes.tsv) and [operator encodings](spec/gdp_r32_opcodes.tsv), transcribed from 171860-004 chapter 11 and reconciled against chapter 10.
-- Table check: `python3 scripts/check_opcode_table.py` (prefix-code and class/length consistency; currently 0 errors).
+- Table check: `python3 scripts/check_opcode_table.py` (prefix-code, gap and class/length consistency; currently 0 errors).
+- Third-party check: `python3 scripts/check_external.py --adapx DIR --image-builder DIR` (needs clones of the two repositories named in the script; currently 0 errors).

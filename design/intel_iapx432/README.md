@@ -37,12 +37,27 @@ Archive: <https://bitsavers.org/components/intel/iAPX_432/> (file names below ar
 
 Note: 210963-001 is marked Preliminary; the 43204/43205 contract is therefore provisional.
 
+## Independent references
+
+Search done 2026-12-22. No surviving Release 3.x software image or GDP
+microcode was found, so no reference below is ground truth for Release 3.2.
+
+| Reference | Release | What it offers | Limits |
+| --- | --- | --- | --- |
+| [AdaPX](https://github.com/syunnPC/adapx) (Apache-2.0) | 3.2 | Emulator of the GDP and parts of the IP | Written from the same manual, so it can share its errors. Reviewed as text only; not built or run here. No Period Count or service-period timeout found |
+| [iapx432-image-builder](https://github.com/brouhaha/iapx432-image-builder) (GPL-3.0) | 1.0, partial 3.2 | Encoding and object definitions | Its author describes it as incomplete and untested |
+| [iapx432-sbc](https://github.com/quasiengineer/iapx432-sbc) (no licence file) | 1.0 | Test board running programs on a real 43201/43202, with source programs and tick counts | Release inferred: the class codes match the image builder's 1.0 definitions, and 16 of 17 differ from Release 3.2. Its results do not transfer directly |
+| [iapx432-gdp-uc-dis](https://github.com/brouhaha/iapx432-gdp-uc-dis) (GPL-3.0) | 1.0 | Microcode disassembler | No ROM contents included |
+| Intel 432 floppy flux images ([July 2016 post](https://classiccmp.org/pipermail/cctalk/2016-July/025624.html)) | unknown | 8-inch Intel disks "containing software related to the 432". Possibly the only surviving Intel object code | Contents not inspected. The host named in the post returned 403 on 2026-12-22, and most disks were not yet decoded in 2016 |
+
 ## Plan and qualifications
 
 Target architectural behavior first, not original microcode or exact cycles. Native timing, original microcode, electrical/pin compatibility and physical validation are separate milestones. An independent oracle (not derived from the RTL) and real historical 432 machine-code images are required before any member is signed off, per the repository's escaped-defect rules.
 
-Progress: the Release 3.2 instruction encoding (46 class codes, format field, reference-field formats, 245 operator rows) is transcribed and mechanically checked in the [43201 specification](intel_43201/spec/spec.md). The manual contradicts itself on eight opcodes. Three are resolved by internal collisions; five process-communication opcodes remain open until checked against real object code (ledger A1).
+Progress: the Release 3.2 instruction encoding (46 class codes, format field, reference-field formats, 245 operator rows) is transcribed and mechanically checked in the [43201 specification](intel_43201/spec/spec.md). The manual contradicts itself on eight opcodes. Three are resolved by internal collisions. For the other five, the code space is gap-free only with the chapter 10 values, which are adopted pending confirmation on real object code (ledger A1).
 
 The [43202 specification](intel_43202/spec/spec.md) now covers the object representation, the AD, EDV, object lock and object-table-entry layouts, all 16 system objects (113 AP slots and DP fields), object types and type rights, and the fault code formats with the type 0 list. It also covers the data-operator results and faults (276 rows checked against the page images and cross-checked against the opcode table), the SEND/RECEIVE common sub-operators and the chapter 8 floating-point rules (formats, operand validity, fault timing, and the signed-zero table, which matches IEEE 754 in all 110 cells). The fault levels and fault area layouts (chapter 12) are cross-checked against the chapter 9 object slots, and every object operator's fault list is cross-checked against the type 0 list, the object types and the opcode table. All 53 object-operator algorithms and the trace mechanism are documented, as is the behaviour outside single instructions from chapters 3 to 7 (address generation, caches, interprocessor messages, scheduling, dispatching modes and initialization). Its ledger (B1 to B25, C1 to C4, D1 to D3) records the manual's contradictions and open mappings.
 
-Open next steps: an independent oracle (emulator or real Release 3.2 code images); member specs for 43203 to 43205.
+The encoding tables agree with two third-party transcriptions apart from the five opcodes in ledger A1.
+
+Open next steps: decide how to use AdaPX as an executable reference; locate real Release 3.2 code or hardware results for the open ledger items; member specs for 43203 to 43205.

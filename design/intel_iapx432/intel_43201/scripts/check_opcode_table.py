@@ -6,10 +6,12 @@ codes, and the opcodes within each class, must form LSB-first prefix codes:
 no code may be a proper suffix (as printed MSB..LSB) of another. Identical
 encodings are allowed only for operations that are the same bit operation on
 equal-width types (e.g. Move Short Ordinal / Move Short Integer) or for a
-documented alias. Mnemonics must be unique and description pages must not
+documented alias. Read LSB first, the opcodes of each class must also fill
+the code space from zero without a gap. Mnemonics must be unique and description pages must not
 decrease within an operator group. Exit status is nonzero on any failure.
 """
 import csv, itertools, sys, pathlib
+from fractions import Fraction
 
 SPEC = pathlib.Path(__file__).resolve().parent.parent / "spec"
 SHARED = ("Move", "Zero", "One", "Save", "Equal", "Not Equal",
@@ -76,6 +78,12 @@ def main():
             elif suffix_conflict(x, y):
                 errors.append(f"class {c}: {a['operator']} {x} is not "
                               f"prefix-free with {b['operator']} {y}")
+        end = Fraction(0)
+        for x in sorted({o["opcode"][::-1] for o in group} - {"enon"}):
+            start = Fraction(int(x, 2), 2 ** len(x))
+            if start > end:
+                errors.append(f"class {c}: unused codes before {x[::-1]}")
+            end = start + Fraction(1, 2 ** len(x))
     seen, last_page = {}, {}
     for o in ops:
         mn = o["mnemonic"]

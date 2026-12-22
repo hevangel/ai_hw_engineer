@@ -177,7 +177,8 @@ separate milestones (family issue #479).
 - within each class, opcodes are suffix-free; identical encodings are allowed
   only for the same bit operation on equal-width types (Move, Zero, One, Save,
   Equal, Not Equal, Equal Zero, Not Equal Zero) or a documented alias;
-- an opcode of `none` is the only operator in its class.
+- an opcode of `none` is the only operator in its class;
+- read LSB first, each class's opcodes leave no gap in the code space (A1).
 
 Result on this table: 46 classes, 245 rows, 0 errors. With the unmodified
 Chapter 11 opcodes the checker reports 3 errors: Zero Short Ordinal versus
@@ -192,6 +193,19 @@ Pages checked by image: 11-2 to 11-13, and Chapter 10 pages 10-15, 10-20,
 10-55 to 10-57, 10-63, 10-64, 10-66, 10-68, 10-70, 10-78, 10-79, 10-81,
 10-82, 10-85 to 10-87, 10-93, 10-94, 10-98 to 10-100 and 10-103 to 10-105.
 The summary pages 11-14 to 11-16 rely on the two OCR readings agreeing.
+
+### 6.1 Third-party cross-check
+
+`scripts/check_external.py` compares the tables with two transcriptions made
+by others from the same manual. It reads their files as text only.
+
+| Source | Compared | Result |
+| --- | --- | --- |
+| [AdaPX](https://github.com/syunnPC/adapx) `b8afde0`, a Release 3.2 emulator | 46 classes, 224 distinct operators | same, except the five opcodes in A1 |
+| [iapx432-image-builder](https://github.com/brouhaha/iapx432-image-builder) `5030287`, Eric Smith's partial 3.2 definitions | 46 classes, 23 formats, 69 operators | same, except class `110011`, a slip in that file (page 11-2 checked) |
+
+Agreement rules out copying errors here. It does not settle contradictions
+in the manual, because all three transcriptions share that source.
 
 ## 7. Assumption and discrepancy ledger
 
@@ -210,10 +224,15 @@ The summary pages 11-14 to 11-16 rely on the two OCR readings agreeing.
   | Send Process | 1111 | 1011 (10-100) | no |
   | Set Process Mode | 11111 | 00111 (10-100) | no |
 
-  The five unresolved rows are all process-communication operators, which is
-  consistent with the summary table not being updated after a revision. This
-  is an inference. **Open:** confirm these five against real Release 3.2
-  object code or an independent toolchain/emulator before sign-off.
+  The other five rows are all process-communication operators. The encoding
+  itself supports chapter 10 for them. Read LSB first, the opcodes of all 36
+  classes that have an opcode field fill the code space from zero with no
+  gap when chapter 10 is used. With the chapter 11 values, gaps appear in
+  exactly two classes, `0000` and `0100`, which are the classes of these
+  five operators. The checker now enforces this. The AdaPX emulator uses the
+  chapter 11 values for the five, but gives no evidence for the choice
+  (section 6.1). **Open:** strong inference, to be confirmed on real
+  Release 3.2 object code or hardware.
 - **A2 — Aliases.** Convert Ordinal to Integer and Convert Integer to Ordinal
   share ID 88 and class/opcode `1100`/`1110` [ARM pp.10-38, 10-44]. Both
   descriptions fault when bit 31 is set, so they are one operator. Note that

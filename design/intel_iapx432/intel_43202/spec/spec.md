@@ -657,7 +657,8 @@ process scheduling, dispatching modes, initialization and storage lifetimes.
   indexed array element" [p.7-24], and successive access index values
   select successive segments [p.10-36]. Bits 24:11 meet both statements,
   and are what "12 through 25" means if bits are counted from 1. 24:11 is
-  adopted. **Open** until checked against real code.
+  adopted. The AdaPX emulator also uses 24:11. **Open** until checked
+  against real code.
 - **C1 — Table 8-1 short-real significand.** The table gives "Total number
   of bits contributing to significand" as 64 for short real [p.8-11]. 23
   explicit bits plus the implicit bit give 24, which p.8-22 also uses for
@@ -721,7 +722,8 @@ process scheduling, dispatching modes, initialization and storage lifetimes.
   cleared and raise Clear Memory Size Fault, always. Page 10-64 raises it
   when the rounded AP and DP lengths total more than 2,304 bytes, and only
   if the storage block is dirty (both page images checked). The algorithm on
-  p.10-64 is more specific and is adopted. **Open.**
+  p.10-64 is more specific and is adopted. The AdaPX emulator does the same.
+  **Open.**
 - **B22 — Period Count.** Page 9-39 says the field is one less than the
   number of service periods granted. Page 5-11 says a count of N limits
   execution to N periods (both page images checked). Page 5-11 also says
