@@ -18,6 +18,13 @@ GNU binutils. Command: `scripts/run_all.sh`.
 | Yosys synthesis of controller and bus unit | PASS, no latches, `check -assert` clean |
 | Linux 1.2.13, write-back 4x | PASS: 23,486,464 CLK, 22,936 snoops, 329 HITM# |
 | Linux 1.2.13, write-through 4x | PASS: 24,420,352 CLK, 23,848 snoops, no HITM# |
+| Doom 1.9 shareware `demo1`, write-back 4x | PASS: 150 of 150 frames identical to QEMU, 887 million CLK, 164 million instructions |
+| Doom 1.9 shareware `demo1`, write-through 4x | PASS: 367 of 367 frames identical to QEMU; run before the x87 fix below, which Doom does not exercise |
+| Quake 1.06 shareware `demo1`, write-back 4x | IN PROGRESS: reaches the demo and draws it; frames not yet verified against QEMU |
+
+![Doom drawn by the RTL](assets/doom.png)
+
+*Frame 120 of the write-back Doom run, as read from the simulated VGA memory.*
 
 The 486 reference needs 77,463,552 clocks for the same boot. That comparison
 mixes the clock multiplier and the cache with a different test bus, and is not
@@ -33,7 +40,12 @@ but no test checks that rule by itself.
 
 ## Defects found during this work
 
-All were found by the design's own tests before release:
+Quake found one defect that the earlier tests had missed. An interrupt during
+an x87 store hung the processor. The fault was in the shared 386/486 core; see
+the [post-mortem](../../../../failure_notes/2026-12-22-i386-x87-store-interrupt-deadlock.md).
+The directed test now covers it, and hangs on the old RTL.
+
+The design's own tests found these before release:
 
 - Copy-back data was not driven during a WBINVD scan.
 - LOCK# was low in a snoop write-back that came before the locked sequence.
@@ -42,7 +54,7 @@ All were found by the design's own tests before release:
 
 ## Regressions of designs that share the core
 
-`I486_ENHANCED` is off for all of them.
+`I486_ENHANCED` is off for all of them. All were rerun after the x87 fix.
 
 | Check | Result |
 | --- | --- |
@@ -68,6 +80,8 @@ The shared core did not parse in Yosys 0.33 or 0.72 because of an existing
   than fifteen minutes, so there is no whole-chip netlist or cell count. Yosys
   0.33 cannot read the shared core. No timing was analysed.
 - The formal checks are bounded and abstract the cache array.
+- The games run at about 0.15 to 0.3 million CLK per second of host time, so only
+  the start of each demo is checked. The PC around the chip is a C++ model.
 - No code coverage was collected.
 - Instruction timing is not that of AMD silicon. See
   [what is not modelled](../spec/spec.md#not-modelled).
