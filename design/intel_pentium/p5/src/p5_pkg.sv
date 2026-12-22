@@ -37,4 +37,10 @@ package p5_pkg;
                                      // the implicit ESP of push and pop is excluded
         logic [1:0] clocks;          // extra EX clocks: 0, 1 (load-op), 2 (load-op-store)
     } uop_t;
+
+    // Events of the caches and the bus for the performance counters
+    typedef struct packed {
+        logic rd_miss, wr_miss, write_back, snoop, snoop_hit;
+        logic bus_busy, locked_cycle, io_cycle, nc_read, code_miss;
+    } perf_ext_t;
 endpackage

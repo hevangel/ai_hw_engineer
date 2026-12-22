@@ -53,6 +53,7 @@ module p5_mmu #(parameter int TLB = 32) (
     input  logic [1:0] pipe_write,
     output logic [1:0] pipe_ok, pipe_pcd, pipe_pwt,
     output logic [1:0][31:0] pipe_phys,
+    output logic miss_data, miss_code,     // a walk starts (performance events)
     // data bus
     output logic mem_valid, mem_write, mem_word, mem_dword, mem_qword, mem_lock, mem_walk,
     output logic mem_split, mem_pcd, mem_pwt,
@@ -188,6 +189,8 @@ module p5_mmu #(parameter int TLB = 32) (
         wwrite <= write;
         wuser <= user;
         walk_code <= code;
+        miss_data <= !code;
+        miss_code <= code;
         bvalid <= 1; bwrite <= 0; bword <= 1; bdword <= 1; bqword <= 0; bwalk <= 1; bsplit <= 0;
         baddr <= {cr3[31:12], vpn[19:10], 2'b00};
         bpcd <= cr3[4]; bpwt <= cr3[3];
@@ -237,10 +240,13 @@ module p5_mmu #(parameter int TLB = 32) (
             bpcd <= 0; bpwt <= 0;
             bi <= 0;
             walk_code <= 0;
+            miss_data <= 0; miss_code <= 0;
             fault_code <= 0;
             fault_lin <= 0;
             rdata_r <= 0;
         end else begin
+            miss_data <= 0;
+            miss_code <= 0;
             if (flush_all) tv <= '0;
             else if (flush_page)
                 for (int i = 0; i < TLB; i++)

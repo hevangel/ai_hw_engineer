@@ -44,6 +44,8 @@ module p5_biu (
     // special cycle: byte enables select the kind (table 6-9)
     input  logic sp_req,
     input  logic [7:0] sp_be_n,
+    input  logic [31:0] sp_addr,         // branch trace: target address
+    input  logic sp_code32,
     output logic sp_done,
     // snoop client
     output logic snp_valid, snp_inv,
@@ -59,7 +61,21 @@ module p5_biu (
     input  logic brdy_n, ken_n, wb_wt_n, boff_n,
     input  logic ahold, hold, eads_n, inv,
     input  logic [31:5] a_in,
-    output logic hlda, hit_n, hitm_n, breq
+    output logic hlda, hit_n, hitm_n, breq,
+    // parity: even over each data byte and over A31-A5; checked on reads
+    // and inquiries (Intel 241428-003 ch. 12)
+    output logic [7:0] dp_out,
+    input  logic [7:0] dp_in,
+    input  logic dp_valid,               // the system drives parity
+    output logic pchk_n, ap_out, apchk_n,
+    input  logic ap_in,
+    input  logic pen_n, buschk_n,
+    output logic [3:0] bt,               // BT3-BT0 of a branch trace message
+    output logic busy,
+    // machine check report
+    output logic mc_set,
+    output logic [31:0] mc_addr,
+    output logic [3:0] mc_type
 );
     typedef enum logic [2:0] {IDLE, T1, T2, HELD} state_t;
     state_t state;
@@ -166,7 +182,7 @@ module p5_biu (
                         m_io_n <= 0; d_c_n <= 1; w_r_n <= io_write; cache_n <= 1; pcd <= 0; pwt <= 0;
                     end else if (go_sp) begin
                         who <= N_SP; state <= T1;
-                        a <= 0; be_n <= sp_be_n;
+                        a <= sp_be_n == 8'hdf ? sp_addr[31:3] : 29'd0; be_n <= sp_be_n;
                         m_io_n <= 0; d_c_n <= 0; w_r_n <= 1; cache_n <= 1; pcd <= 0; pwt <= 0;
                     end else if (go_c) begin
                         who <= N_C; state <= T1;
@@ -193,6 +209,31 @@ module p5_biu (
                 end
                 default: state <= IDLE;
             endcase
+        end
+    end
+
+    // Parity and bus errors
+    logic perr;
+    always_comb begin
+        for (int i = 0; i < 8; i++) dp_out[i] = ^d_out[8*i +: 8];
+        perr = 0;
+        for (int i = 0; i < 8; i++) if ((!be_n[i] || is_line) && (^d_in[8*i +: 8]) != dp_in[i]) perr = 1;
+        perr = perr && xfer && !w_r_n && dp_valid;
+    end
+    assign busy = state == T1 || state == T2;
+    assign ap_out = ^a[31:5];
+    assign bt = {sp_code32, sp_addr[2:0]};
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            pchk_n <= 1; apchk_n <= 1; mc_set <= 0; mc_addr <= 0; mc_type <= 0;
+        end else begin
+            pchk_n <= !perr;
+            apchk_n <= !(dp_valid && !eads_n && (ahold || hlda || !boff_n) && (^a_in) != ap_in);
+            mc_set <= xfer && (!buschk_n || (perr && !pen_n));
+            if (xfer) begin
+                mc_addr <= {a, 3'b000};
+                mc_type <= {locked, m_io_n, d_c_n, w_r_n};
+            end
         end
     end
 

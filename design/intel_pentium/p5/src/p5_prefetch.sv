@@ -33,6 +33,7 @@ module p5_prefetch (
     input  logic [3:0] inv,              // invalidate the line of inv_addr
     input  logic [3:0][31:5] inv_addr,
     output logic snoop_hit,              // inv_addr[3] is present (external snoop)
+    output logic line_read,              // a cache line entered the queue
     // bus
     output logic c_req,
     output logic [31:3] c_addr,
@@ -81,6 +82,7 @@ module p5_prefetch (
     end
     assign room = left <= 7'd32;
     assign hit = rst_n && room && known && (hit0 || hit1) && !busy_line && (!faulted || steer);
+    assign line_read = hit;
     assign line = hit0 ? lines0[idx] : lines1[idx];
 
     // Miss handling

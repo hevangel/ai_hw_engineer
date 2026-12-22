@@ -53,6 +53,7 @@ module tb_replay;
     localparam int RAM = 16 * 1024 * 1024;
     logic [7:0] ram [0:RAM-1];           // reference image, not read by the core
 
+    `include "p5_pins.svh"
     p5_cpu #(.TSC_RETIRE(1)) dut (.*, .hold(1'b0), .ahold(1'b0), .eads_n(1'b1), .inv(1'b0), .a_in(27'b0),
                                   .intr_vector_valid(1'b1));
     p5_bus_model #(.RAM(RAM)) bus (.*, .io_base(dut.port), .inta_vector(8'h00));

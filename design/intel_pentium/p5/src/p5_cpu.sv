@@ -1,8 +1,9 @@
 // Pentium P5 processor: core, data cache and bus unit behind the P5 bus
 // pins (Intel 241428-003 ch. 5). The code cache is part of the core's
 // prefetch stage. DBG_* signals and the retirement outputs are for benches.
-module p5_cpu #(
-    parameter bit TSC_RETIRE = 0
+module p5_cpu import p5_pkg::*; #(
+    parameter bit TSC_RETIRE = 0,
+    parameter bit APIC = 0               // 90 MHz and later parts: local APIC
 ) (
     input  logic clk, rst_n,
     // bus
@@ -22,7 +23,19 @@ module p5_cpu #(
     input  logic intr, intr_vector_valid,
     input  logic [7:0] intr_vector,
     output logic intr_ack, halted,
+    input  logic nmi, smi_n, init, flush_n, a20m_n, ignne_n,
+    output logic smiact_n, ferr_n,
+    // parity, bus errors
+    output logic [7:0] dp_out,
+    input  logic [7:0] dp_in,
+    input  logic dp_valid, ap_in, pen_n, buschk_n,
+    output logic pchk_n, ap_out, apchk_n,
+    // execution tracing (IU, IV, IBT, BT3-BT0) and performance monitoring
+    output logic iu, iv, ibt,
+    output logic [3:0] bt,
+    output logic [1:0] pm,
     // bench observation
+    output logic shutdown,
     input  logic dbg_single,
     output logic retire, retire2, unsupported,
     output logic [31:0] pc, next_pc,
@@ -69,9 +82,31 @@ module p5_cpu #(
     logic [7:0] b_be;
     logic [63:0] b_wdata;
     logic [255:0] b_wline;
+    logic biu_busy;
 
-    p5_core #(.TSC_RETIRE(TSC_RETIRE)) core (
-        .clk, .rst_n, .intr, .halted, .intr_ack,
+    logic mc_set, bt_code32;
+    logic [31:0] mc_addr, bt_target;
+    logic [3:0] mc_type;
+    perf_ext_t perf_ext;
+    assign iu = retire;
+    assign iv = retire2;
+    always_comb begin
+        perf_ext.rd_miss = b_req && b_done && !b_write && !mem_walk;
+        perf_ext.wr_miss = b_req && b_done && b_write && !b_line && !mem_walk;
+        perf_ext.write_back = b_req && b_done && b_write && b_line;
+        perf_ext.snoop = snp_valid;
+        perf_ext.snoop_hit = snp_valid && snp_hit;
+        perf_ext.bus_busy = biu_busy;
+        perf_ext.locked_cycle = !ads_n && !lock_n;
+        perf_ext.io_cycle = io_valid && io_ready;
+        perf_ext.nc_read = b_req && b_done && !b_write && !b_filled;
+        perf_ext.code_miss = c_done;
+    end
+
+    p5_core #(.TSC_RETIRE(TSC_RETIRE), .HAS_APIC(APIC)) core (
+        .clk, .rst_n, .nmi, .smi_n, .init, .flush_n, .a20m_n, .ignne_n, .ferr_n, .smiact_n, .shutdown,
+        .mc_set, .mc_addr, .mc_type, .bt_target, .bt_code32, .ibt, .perf_ext, .pm,
+        .intr, .halted, .intr_ack,
         .intr_vector(intr_vector_valid ? intr_vector : inta_vector),
         .intr_vector_valid(intr_vector_valid || inta_done), .inta_req, .dbg_single,
         .c_req, .c_addr, .c_cacheable, .c_pcd, .c_pwt, .c_done, .c_line_valid, .c_line(r_line),
@@ -114,7 +149,9 @@ module p5_cpu #(
         .io_req(io_valid), .io_write, .io_port(port), .io_bytes(io_size), .io_wdata(io_out),
         .io_done(io_ready), .io_rdata(io_in),
         .inta_req(inta_req && !intr_vector_valid), .inta_done, .inta_vector,
-        .sp_req, .sp_be_n, .sp_done,
+        .sp_req, .sp_be_n, .sp_done, .sp_addr(bt_target), .sp_code32(bt_code32), .busy(biu_busy),
+        .dp_out, .dp_in, .dp_valid, .pchk_n, .ap_out, .apchk_n, .ap_in, .pen_n, .buschk_n, .bt,
+        .mc_set, .mc_addr, .mc_type,
         .snp_valid, .snp_inv, .snp_addr, .snp_hit(snp_hit || csnoop_hit), .snp_mod, .snp_pending,
         .ads_n, .m_io_n, .d_c_n, .w_r_n, .cache_n, .lock_n, .pcd, .pwt, .a, .be_n, .d_out, .d_oe, .d_in,
         .brdy_n, .ken_n, .wb_wt_n, .boff_n, .ahold, .hold, .eads_n, .inv, .a_in, .hlda, .hit_n, .hitm_n, .breq

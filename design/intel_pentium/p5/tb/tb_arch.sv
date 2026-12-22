@@ -29,6 +29,7 @@ module tb_arch;
     logic [31:0] io_data;
     int waits = 2, n_cycles, n_bursts, n_special, n_inta, n_locked, n_boff;
     logic wt = 0, backoff = 0;
+    `include "p5_pins.svh"
     p5_cpu dut (.*, .hold(1'b0), .ahold(1'b0), .eads_n(1'b1), .inv(1'b0), .a_in(27'b0),
                 .intr_vector_valid(1'b0));
     p5_bus_model #(.RAM(16 * 1024 * 1024)) bus (.*, .io_value(32'd0), .io_base(16'd0));

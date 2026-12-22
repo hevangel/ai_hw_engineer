@@ -1,7 +1,8 @@
 // P5 core: dual-issue pipeline and microcoded sequencer. Real and protected mode
 // with 16-bit and 32-bit code, data and stack segments. Intel 241430-004
-// chapters 11-14 and 25 define the architecture. One instruction executes
-// at a time as a sequence of memory, I/O and register steps. The memory
+// chapters 11-14, 16, 17, 20, 22, 25 and 26 define the architecture. Simple
+// instructions execute in the U and V pipes; every other instruction runs in
+// the U pipe as a microcoded sequence of memory, I/O and register steps. The memory
 // access order follows the instruction pseudocode and, where Intel leaves it
 // open, the QEMU/Unicorn 2.1.4 reference model (ASSUMPTION, see spec.md).
 // Unsupported operations stop precisely before the first transfer when
@@ -13,9 +14,24 @@
 /* verilator lint_off UNUSEDSIGNAL */
 module p5_core import p5_pkg::*; #(
     // The replay oracle counts retired instructions instead of clocks.
-    parameter bit TSC_RETIRE = 0
+    parameter bit TSC_RETIRE = 0,
+    // CPUID reports a local APIC (90 MHz and later parts)
+    parameter bit HAS_APIC = 0
 ) (
     input logic clk, rst_n,
+    // interrupt and mode pins, Intel 241428-003 ch. 5
+    input logic nmi, smi_n, init, flush_n, a20m_n, ignne_n,
+    output logic ferr_n, smiact_n, shutdown,
+    // machine check: a cycle ended with BUSCHK# or a parity error
+    input logic mc_set,
+    input logic [31:0] mc_addr,
+    input logic [3:0] mc_type,           // LOCK, M/IO#, D/C#, W/R#
+    // branch trace: target of the special cycle, taken-branch indication
+    output logic [31:0] bt_target,
+    output logic bt_code32, ibt,
+    // performance monitoring: events of the caches and the bus, PM pins
+    input perf_ext_t perf_ext,
+    output logic [1:0] pm,
     input logic intr,
     input logic [7:0] intr_vector,
     output logic halted, intr_ack,
@@ -84,7 +100,8 @@ module p5_core import p5_pkg::*; #(
 
     // ------------------------------------------------------------------
     // Execution state and signals shared by the units below
-    typedef enum logic [3:0] {IDLE, EXEC, DESC, DIVIDE, FIN, HALT, STOP, IOCHK, TASK, INTA} state_t;
+    typedef enum logic [3:0] {IDLE, EXEC, DESC, DIVIDE, FIN, HALT, STOP, IOCHK, TASK, INTA,
+                              EVT, SHUT, SMMIN, SMMOUT} state_t;
     state_t state;
     logic m_valid, m_write, m_lock, m_sup, m_probe;
     logic [1:0] m_size;
@@ -113,8 +130,47 @@ module p5_core import p5_pkg::*; #(
     logic [5:0][7:0] sacc;          // access byte; 0 marks an unusable null segment
     logic [5:0] sbig;               // D/B bit
     logic [31:0] cr2, cr3, cr4;
-    logic [9:0] tr12;               // MSR 0Eh: NBP (bit 0), SE (bit 2)
-    logic [31:0] dr [8];
+    // Test register 12 (MSR 0Eh): bit 0 no branch prediction, 1 branch trace
+    // messages, 2 single issue, 3 no line fills.
+    logic [3:0] tr12;
+    logic [31:0] mca;                   // MSR 0: machine check address
+    logic [4:0] mct;                    // MSR 1: LOCK, M/IO#, D/C#, W/R#, CHK
+    logic smm;                          // system management mode
+    logic [31:0] smbase;
+
+    // External events, latched on their active edge and taken at instruction
+    // boundaries in the order FLUSH#, SMI#, INIT, debug trap, machine check,
+    // NMI, INTR (Intel 241428-003 sec. 3.4, 241430-004 table 14-2 and ch. 20).
+    logic nmi_q, smi_q, init_q, flush_q;
+    logic nmi_pend, smi_pend, init_pend, flush_pend, mc_pend;
+    logic nmi_block, nmi_saved;         // NMI masked until IRET; its value before SMM
+    logic was_halt, inhibit, inhibit_ss;
+    logic boundary, ev_flush, ev_smi, ev_init, ev_dbg, ev_mc, ev_nmi, event_now;
+    typedef enum logic [1:0] {EV_FLUSH, EV_SHUT, EV_TRACE} evt_t;
+    evt_t evt;
+    state_t evt_ret;                    // state to continue in
+
+    // Debug conditions of the executing instruction
+    logic tf0;                          // TF before the instruction
+    logic db_step, db_task, db_trap;    // traps due at the next boundary
+    logic [3:0] db_hit, db_new;
+    logic [3:0] db_seen;
+    assign db_new = db_hit & ~db_seen;
+    logic tswitched;                    // the instruction switched tasks
+    assign boundary = rst_n && state == IDLE;
+    assign ev_flush = boundary && flush_pend;
+    assign ev_smi = boundary && !ev_flush && smi_pend && !smm && !inhibit;
+    assign ev_init = boundary && !ev_flush && !ev_smi && init_pend && !smm;
+    assign ev_dbg = boundary && !ev_flush && !ev_smi && !ev_init && !inhibit_ss && (db_step || db_task || db_trap);
+    assign ev_mc = boundary && !ev_flush && !ev_smi && !ev_init && !ev_dbg && mc_pend;
+    assign ev_nmi = boundary && !ev_flush && !ev_smi && !ev_init && !ev_dbg && !ev_mc && nmi_pend &&
+                    !nmi_block && !inhibit;
+    assign event_now = ev_flush || ev_smi || ev_init || ev_dbg || ev_mc || ev_nmi;
+    // An event that ends HLT, a repeated string instruction or an FPU freeze.
+    logic wake;
+    assign wake = flush_pend || (smi_pend && !smm) || (init_pend && !smm) || db_step || db_task || db_trap ||
+                  mc_pend || (nmi_pend && !nmi_block);
+    logic [7:0][31:0] dr;
     logic [15:0] ldtr_limit_r;
     logic pe;
     assign pe = cr0[0];
@@ -164,8 +220,8 @@ module p5_core import p5_pkg::*; #(
     logic [4:0] consume;
     logic take;
     logic [31:0] take_target;
-    logic cache_off;
-    assign cache_off = cr0[30];
+    logic cache_off, code_line;
+    assign cache_off = cr0[30] || tr12[3];
     p5_prefetch prefetch (
         .clk, .rst_n, .redirect, .target(redirect_target), .take, .take_target, .consume,
         .win, .count(wcount), .qpc, .fetch_pc, .fetch_fault,
@@ -173,6 +229,7 @@ module p5_core import p5_pkg::*; #(
         .xlate_pcd(code_xpcd), .xlate_pwt(code_xpwt), .xlate_ppn(code_xppn),
         .flush(tlb_flush || tlb_flush_page), .cache_off, .inv_all(cache_flush_done),
         .inv(cinv), .inv_addr(cinv_addr), .snoop_hit(csnoop_hit),
+        .line_read(code_line),
         .c_req, .c_addr, .c_cacheable, .c_pcd, .c_pwt, .c_done, .c_line_valid, .c_line
     );
 
@@ -245,9 +302,9 @@ module p5_core import p5_pkg::*; #(
         pnext_v = take ? btb_target : v1.pc + {28'b0, v1.len};
         consume = strip ? 5'd1 : d1_go && !u1.too_long ? {1'b0, u1_len} + (pair ? {1'b0, v1_len} : 5'd0) : 5'd0;
     end
-    logic btb_upd, btb_upd_taken;
+    logic btb_upd, btb_upd_taken, btb_clear;
     logic [31:0] btb_upd_pc, btb_upd_target;
-    p5_btb btb (.clk, .rst_n, .clear(1'b0), .pc(u1_nb ? u1.pc : v1.pc), .taken(btb_taken), .target(btb_target),
+    p5_btb btb (.clk, .rst_n, .clear(btb_clear), .pc(u1_nb ? u1.pc : v1.pc), .taken(btb_taken), .target(btb_target),
         .upd(btb_upd), .upd_taken(btb_upd_taken), .upd_pc(btb_upd_pc), .upd_target(btb_upd_target));
 
     // ---- D2: addresses. EX computes nothing here; see the pipe section.
@@ -326,20 +383,44 @@ module p5_core import p5_pkg::*; #(
     assign cpl = !pe ? 2'd0 : vm ? 2'd3 : cpl_r;
     assign iopl = eflags[13:12];
 
+    // A20M# masks physical address bit 20 before the caches and the bus.
+    logic [1:0][31:0] pipe_pa;
+    logic [31:0] mmu_addr;
+    logic [19:0] mmu_ppn;
+    logic perf_tlb_d, perf_tlb_c;
+    always_comb begin
+        pipe_phys = pipe_pa;
+        mem_addr = mmu_addr;
+        code_xppn = mmu_ppn;
+        if (!a20m_n) begin
+            pipe_phys[0][20] = 0;
+            pipe_phys[1][20] = 0;
+            mem_addr[20] = 0;
+            code_xppn[8] = 0;
+        end
+    end
+    // Alignment check, Intel 241430-004 sec. 14.9.16: CR0.AM, EFLAGS.AC and
+    // CPL 3; accesses that default to privilege level 0 are exempt. Each
+    // access of an instruction must be a multiple of its own size.
+    logic ac_on, ac_bad;
+    assign ac_on = cr0[18] && eflags[18] && cpl == 3;
+    assign ac_bad = ac_on && m_valid && !m_sup && !m_probe && state == EXEC &&
+                    (m_addr[2:0] & 3'((4'd1 << m_size) - 4'd1)) != 0;
     p5_mmu mmu (
         .clk, .rst_n, .pg(cr0[31] && pe), .wp(cr0[16]), .pse(cr4[4]), .cr3,
         .flush_all(tlb_flush), .flush_page(tlb_flush_page), .flush_addr(tlb_flush_addr),
-        .req(m_valid), .req_write(m_write), .req_user(cpl == 3 && !m_sup), .req_probe(m_probe),
+        .req(m_valid && !ac_bad), .req_write(m_write), .req_user(cpl == 3 && !m_sup), .req_probe(m_probe),
         .req_lock(m_lock || lock_hold), .req_size(m_size), .req_lin(m_addr), .req_data(m_data), .req_last(m_last),
         .done(mm_done), .fault(mm_fault), .rdata(mm_rdata), .fault_lin(mm_fault_lin),
         .fault_code(mm_fault_code),
-        .code_req(code_xreq), .code_user(cpl == 3), .code_allow(state == IDLE && !redirect && !d_valid && !u2.valid && d1_stuck && !intr_ack),
-        .code_vpn(code_xvpn), .code_ok(code_xok), .code_fault(code_xfault), .code_ppn(code_xppn),
+        .code_req(code_xreq), .code_user(cpl == 3), .code_allow(state == IDLE && !redirect && !d_valid && !u2.valid && d1_stuck && !intr_ack && !event_now),
+        .code_vpn(code_xvpn), .code_ok(code_xok), .code_fault(code_xfault), .code_ppn(mmu_ppn),
         .code_fault_code(code_xfault_code), .code_pcd(code_xpcd), .code_pwt(code_xpwt),
         .pipe_lin({vq.lin, uq.lin}), .pipe_user(cpl == 3), .pipe_write({uvx.mwr, uux.mwr}),
-        .pipe_ok, .pipe_pcd, .pipe_pwt, .pipe_phys, .mem_pcd, .mem_pwt,
+        .pipe_ok, .pipe_pcd, .pipe_pwt, .pipe_phys(pipe_pa), .mem_pcd, .mem_pwt,
         .mem_valid, .mem_write, .mem_word, .mem_dword, .mem_qword, .mem_lock, .mem_walk, .mem_split,
-        .mem_split_index, .mem_split_bytes, .mem_addr, .mem_out, .mem_ready, .mem_in
+        .mem_split_index, .mem_split_bytes, .mem_addr(mmu_addr), .mem_out, .mem_ready, .mem_in,
+        .miss_data(perf_tlb_d), .miss_code(perf_tlb_c)
     );
 
     logic [1:0] mod;
@@ -423,8 +504,12 @@ module p5_core import p5_pkg::*; #(
     logic ins_ok;                      // INS destination already probed
     logic io_ok;                       // I/O permission already checked for this access
     logic [63:0] tsc;                  // time-stamp counter
+    logic msr_we;                      // WRMSR commits (ECX valid)
+    logic [31:0] cesr;
+    logic [1:0][39:0] ctr;
     always_ff @(posedge clk)
         if (!rst_n) tsc <= 0;
+        else if (msr_we && R[1] == 32'h10) tsc <= {R[2], R[0]};
         else if (!TSC_RETIRE) tsc <= tsc + 64'd1;
         else tsc <= tsc + {62'b0, {1'b0, retire} + {1'b0, retire2}};
     always_ff @(posedge clk)
@@ -461,6 +546,12 @@ module p5_core import p5_pkg::*; #(
     logic [7:0][31:0] n_r;
     logic [5:0][15:0] n_s;
     logic [15:0] n_ldt;
+    logic n_trap;
+    logic [5:0] gi;                     // call gate: item being pushed
+    logic g32;                          // 32-bit call gate
+    logic [31:0] goff;
+    assign g32 = ts_hi[11];
+    assign goff = g32 ? {ts_hi[31:16], ts_lo[15:0]} : {16'b0, ts_lo[15:0]};
 
     // Divider
     logic [63:0] div_rem;
@@ -488,7 +579,7 @@ module p5_core import p5_pkg::*; #(
     logic [1:0] sz;                    // operand size of the current instruction
     logic [2:0] nb;                    // operand bytes
     logic [4:0] aluop;
-    logic rm_read, rm_write, supported, unmodeled;
+    logic rm_read, rm_write, supported;
 
     assign osz = d_osz ? 2'd2 : 2'd1;
     logic privileged;
@@ -513,6 +604,7 @@ module p5_core import p5_pkg::*; #(
         // Encodings the P5 does not define, and the descriptor instructions
         // outside protected mode (LLDT, LTR, SLDT, STR, LAR, LSL), are #UD.
         illegal = !supported || cls == C_NONE || lock_ud ||
+                  ((!pe || vm) && cls == C_RM && rk == R_ARPL) ||
                   ((!pe || vm) && d_two && (d_op == 8'h00 || d_op == 8'h02 || d_op == 8'h03));
     end
 
@@ -543,7 +635,6 @@ module p5_core import p5_pkg::*; #(
         rm_read = 0;
         rm_write = 0;
         supported = 1;
-        unmodeled = vm;                        // virtual-8086 mode
         if (!d_two) begin
             if (o[7:6] == 0 && o[2] == 0 && o != 8'h0f) begin
                 cls = C_RM; rk = R_ALU; sz = o[0] ? osz : 2'd0; aluop = {2'b0, o[5:3]};
@@ -592,7 +683,7 @@ module p5_core import p5_pkg::*; #(
                 8'hc2, 8'hc3: cls = C_RET;
                 8'hc4, 8'hc5: begin cls = C_LXS; supported = memop; end
                 8'hc6, 8'hc7: begin cls = C_RM; rk = R_MOVI; sz = o[0] ? osz : 2'd0; rm_write = 1; supported = rf == 0; end
-                8'hc8: begin cls = C_ENTER; unmodeled = d_imm2[4:0] != 0; end
+                8'hc8: cls = C_ENTER;
                 8'hc9: cls = C_LEAVE;
                 8'hca, 8'hcb: cls = C_RETF;
                 8'hcc, 8'hcd, 8'hce: cls = C_INT;
@@ -637,7 +728,7 @@ module p5_core import p5_pkg::*; #(
             endcase
         end else begin
             case (o)
-                8'h00: begin cls = C_SYS; supported = rf <= 3; end
+                8'h00: begin cls = C_SYS; supported = rf <= 5; end
                 8'h01: begin cls = C_SYS; supported = rf != 5 && (memop || rf == 4 || rf == 6); end
                 8'h08, 8'h09: cls = C_CACHE;                                    // INVD, WBINVD
                 8'h0b: cls = C_UD;                                              // UD2
@@ -648,6 +739,7 @@ module p5_core import p5_pkg::*; #(
                 8'h21, 8'h23: begin cls = C_SYS; supported = mod == 3 && !(cr4[3] && rf[2:1] == 2'b10); end
                 8'h02, 8'h03: begin cls = C_SYS; end
                 8'h06, 8'ha2: cls = C_SYS;
+                8'haa: begin cls = C_SYS; supported = smm; end                 // RSM
                 8'h20, 8'h22: begin cls = C_SYS; supported = mod == 3 && rf != 1 && rf <= 4; end
                 8'ha0, 8'ha8: cls = C_PUSHSEG;
                 8'ha1, 8'ha9: cls = C_POPSEG;
@@ -847,14 +939,16 @@ module p5_core import p5_pkg::*; #(
     // INTR is sampled at HLT, at instruction boundaries and between REP
     // iterations. STI, MOV SS and POP SS inhibit it for one instruction
     // (Intel 241430-004 ch. 14 and 25).
-    logic inhibit;
-    assign intr_ack = rst_n && (halted || (state == IDLE && !inhibit)) && eflags[9] && intr;
+    assign intr_ack = rst_n && ((state == HALT && !wake) || (state == IDLE && !inhibit)) && !event_now && eflags[9] && intr;
     assign inta_req = state == INTA;
     logic retire_u;                     // microcoded retirement
     assign retire_u = rst_n && ((state == FIN && !hw_int) || (state == EXEC && io_req && io_ready && io_last));
     assign retire = retire_u || fast_u;
     assign retire2 = fast_v;
     assign unsupported = state == STOP;
+    assign shutdown = state == SHUT;
+    assign smiact_n = !smm;
+    assign ferr_n = !fpu_fsw[7];
     logic far;                          // CS may have changed: decode again
     assign far = cls == C_JMPFAR || cls == C_CALLFAR || cls == C_RETF || cls == C_IRET || cls == C_INT ||
                  (cls == C_RM && rk == R_FARM);
@@ -872,6 +966,11 @@ module p5_core import p5_pkg::*; #(
         m_data <= v & szmask(s);
         m_sup <= 0;
         m_probe <= 0;
+    endtask
+    // Far-transfer stack access: supervisor in protected mode only.
+    task automatic mreq_f(input logic w, input logic [1:0] s, input logic [31:0] a, input logic [31:0] v);
+        mreq(w, s, a, v);
+        m_sup <= pe && !vm;
     endtask
     // Implicit supervisor access: descriptor tables, the TSS, interrupt
     // frames and, as in QEMU's helpers, far-transfer stack accesses.
@@ -998,7 +1097,8 @@ module p5_core import p5_pkg::*; #(
         address.ok = !(pe && ip_last > slimit[CS]);
         if (u.mrd || u.mwr)
             address.ok = address.ok && seg_ok(g, o, {3'b0, n}, u.mwr) &&
-                         {1'b0, address.lin[4:0]} + {2'b0, n} <= 6'd32;
+                         {1'b0, address.lin[4:0]} + {2'b0, n} <= 6'd32 &&
+                         !(ac_on && (address.lin[1:0] & (n[2] ? 2'd3 : {1'b0, n[1]})) != 0);
     endfunction
     assign ua2 = address(u2, uu2, uoff2, useg2, esp_d2);
     assign va2 = address(v2, uv2, voff2, vseg2, add_esp(esp_d2, udelta));
@@ -1009,7 +1109,7 @@ module p5_core import p5_pkg::*; #(
         d2_ard = uu2.ard | (v2.valid ? uv2.ard : 8'h0);
         if (uu2.push || uu2.pop || (v2.valid && (uv2.push || uv2.pop))) d2_ard[4] = 1;
         agi = (ex_wr & d2_ard) != 0;
-        d2_slot = (state == IDLE && !ux.valid && !intr_ack && !fast_redirect) ||
+        d2_slot = (state == IDLE && !ux.valid && !intr_ack && !event_now && !fast_redirect) ||
                   (fast_u && (!vx.valid || fast_v)) || (state == FIN && retire_u && !vx.valid);
         d2_go = u2.valid && d2_slot && !agi && !redirect && !fast_kill;
     end
@@ -1120,7 +1220,10 @@ module p5_core import p5_pkg::*; #(
 
     end
     always_comb begin
-        no_pipes = state != IDLE || vm || eflags[8] || intr_ack || fast_redirect;
+        // Breakpoints, single stepping and branch traces run one
+        // instruction at a time in the sequencer.
+        no_pipes = state != IDLE || eflags[8] || eflags[16] || dr[7][7:0] != 0 || tr12[1] || intr_ack || event_now ||
+                   fast_redirect;
         usmc = uux.mwr && hits_pipe(uq.lin, 1'b1);
         vsmc = uvx.mwr && hits_pipe(vq.lin, 1'b0);
         u_can = ux.valid && uux.fast && uq.ok && !no_pipes && !(ujump && utgt > slimit[CS]) &&
@@ -1160,6 +1263,59 @@ module p5_core import p5_pkg::*; #(
         btb_upd_taken = btb_upd_target != btb_upd_pc + {28'b0, fast_v ? vx.len : ux.len};
     end
 
+    // Performance events, Intel 241430-004 table 26-4. ASSUMPTION: accesses of
+    // microcoded instructions count when they complete; a taken branch or BTB
+    // hit counts once per branch; FLOPs count x87 arithmetic instructions.
+    logic [41:0][1:0] pev;
+    logic [1:0] use_rd, use_wr;
+    logic seq_acc;
+    always_comb begin
+        use_rd = {p_use[1] && uvx.mrd, p_use[0] && uux.mrd};
+        use_wr = p_we;
+        seq_acc = m_valid && mm_done && !mm_fault && !m_probe;
+        pev = '0;
+        pev[0] = {1'b0, use_rd[0]} + {1'b0, use_rd[1]} + {1'b0, seq_acc && !m_write};
+        pev[1] = {1'b0, use_wr[0]} + {1'b0, use_wr[1]} + {1'b0, seq_acc && m_write};
+        pev[40] = pev[0] + pev[1];
+        pev[2] = {1'b0, perf_tlb_d};
+        pev[3] = {1'b0, perf_ext.rd_miss};
+        pev[4] = {1'b0, perf_ext.wr_miss};
+        pev[41] = {1'b0, perf_ext.rd_miss || perf_ext.wr_miss};
+        pev[5] = {1'b0, use_wr[0]} + {1'b0, use_wr[1]};
+        pev[6] = {1'b0, perf_ext.write_back};
+        pev[7] = {1'b0, perf_ext.snoop};
+        pev[8] = {1'b0, perf_ext.snoop_hit};
+        pev[9] = {1'b0, p_use == 2'b11};
+        pev[10] = {1'b0, u_can && vx.valid && uvx.fast && bank_conflict && fx == 0};
+        pev[11] = {1'b0, seq_acc && (m_addr[2:0] & 3'((4'd1 << m_size) - 4'd1)) != 0};
+        pev[12] = {1'b0, code_line};
+        pev[13] = {1'b0, perf_tlb_c};
+        pev[14] = {1'b0, perf_ext.code_miss};
+        pev[15] = {1'b0, state == DESC && m_valid == 0 && dk > 2} + {1'b0, state == DESC && (!pe || vm)};
+        pev[18] = {1'b0, btb_upd || (retire_u && far)};
+        pev[19] = {1'b0, take};
+        pev[20] = {1'b0, btb_upd && btb_upd_taken};
+        pev[21] = {1'b0, redirect};
+        pev[22] = {1'b0, retire} + {1'b0, retire2};
+        pev[23] = {1'b0, retire2};
+        pev[24] = {1'b0, perf_ext.bus_busy};
+        pev[26] = {1'b0, m_valid && !m_write && !mm_done};
+        pev[27] = {1'b0, m_valid && m_write && !mm_done};
+        pev[28] = {1'b0, perf_ext.locked_cycle};
+        pev[29] = {1'b0, perf_ext.io_cycle};
+        pev[30] = {1'b0, perf_ext.nc_read};
+        pev[31] = {1'b0, u2.valid && d2_slot && agi};
+        pev[34] = {1'b0, ffin && cls == C_FPU && (!d_op[0] || fop[5:3] == 3'd4 || fop[5:3] == 3'd6)};
+        for (int i = 0; i < 4; i++) pev[35 + i] = {1'b0, db_new[i]};
+        pev[39] = {1'b0, ev_nmi || intr_ack};
+    end
+    p5_perf perf (.clk, .rst_n, .cpl, .ev(pev), .we(msr_we && R[1][1:0] != 0), .waddr(R[1][1:0]),
+                  .wdata({R[2][7:0], R[0]}), .cesr, .ctr, .pm);
+
+    // Taken-branch indication (IBT) and branch trace messages, ch. 13.
+    assign ibt = fast_u ? next_pc != ux.pc + {28'b0, ux.len} || (fast_v && next_v != vx.pc + {28'b0, vx.len}) :
+                 state == FIN && (in_int || ex_flag || next_pc != ux.pc + {28'b0, ux.len});
+
     // LOCK# spans the read and write of a locked instruction.
     assign lock_hold = state == EXEC && !in_int && (d_lock || (cls == C_RM && rk == R_XCHG && memop));
 
@@ -1172,7 +1328,10 @@ module p5_core import p5_pkg::*; #(
     logic i_outer;
     logic [15:0] i_ss;
     logic [31:0] i_esp, i_slo, i_shi, i_saddr;
-    logic [2:0] pj;
+    logic [3:0] pj;
+    logic [5:0] si;                     // slot of the SMRAM state save map
+    logic [31:0] s_cr0, s_eip, s_smbase;
+    logic s_halt;
     logic [31:0] ex_err;
     logic [7:0][31:0] snap_R;
     logic [31:0] snap_fl;
@@ -1217,8 +1376,15 @@ module p5_core import p5_pkg::*; #(
         m_probe <= 0;
         io_req <= 0;
         // A fault while delivering an exception: Intel 241430-004 table 14-3.
-        if (in_int && ex_flag && vec == 8) state <= STOP;          // shutdown
-        else begin
+        db_hit <= 0;
+        db_trap <= 0;
+        if (state == TASK && in_int && (hw_int || ex_flag) && v != 14) ne[0] = 1;     // EXT
+        if (in_int && ex_flag && vec == 8) begin                    // shutdown
+            evt <= EV_SHUT;
+            evt_ret <= SHUT;
+            state <= EVT;
+        end else begin
+            if (v == 1) dr[7][13] <= 0;                             // GD
             if (in_int && ex_flag && ((contributory(vec) && contributory(v)) ||
                                       (vec == 14 && (contributory(v) || v == 14)))) begin
                 nv = 8;
@@ -1233,6 +1399,139 @@ module p5_core import p5_pkg::*; #(
             state <= EXEC;
         end
     endtask
+    // Breakpoints of the debug registers that match an access of n bytes,
+    // Intel 241430-004 sec. 17.2. kind: 0 code, 1 write, 2 I/O, 3 read.
+    function automatic logic [3:0] bp_match(input logic [31:0] a, input logic [2:0] n, input logic [1:0] kind);
+        for (int i = 0; i < 4; i++) begin
+            logic [1:0] t, l;
+            logic [31:0] lo, hi;
+            t = dr[7][16 + 4*i +: 2];
+            l = dr[7][18 + 4*i +: 2];
+            lo = dr[i] & ~{30'b0, l == 3, l[0]};
+            hi = lo | {30'b0, l == 3, l[0]};
+            bp_match[i] = a <= hi && a + {29'b0, n} - 32'd1 >= lo &&
+                          (kind == 0 ? t == 0 : kind == 1 ? t[0] : kind == 2 ? t == 2 && cr4[3] : t == 3);
+        end
+    endfunction
+    logic [3:0] bp_on;                  // enabled by L or G
+    assign bp_on = {dr[7][7] | dr[7][6], dr[7][5] | dr[7][4], dr[7][3] | dr[7][2], dr[7][1] | dr[7][0]};
+    task automatic data_bp(input logic [31:0] a, input logic [3:0] n, input logic [1:0] kind);
+        logic [3:0] m;
+        m = bp_match(a, n[3] ? 3'd4 : n[2:0], kind) | (n[3] ? bp_match(a + 32'd4, 3'd4, kind) : 4'd0);
+        db_hit <= db_hit | m;
+        if ((m & bp_on) != 0) db_trap <= 1;
+    endtask
+    // Virtual interrupts (CR4.VME, sec. "Virtual-8086 mode extensions"): below
+    // IOPL 3 the flag image of the 8086 program shows VIF as IF and IOPL 3.
+    logic vme_on;
+    assign vme_on = vm && cr4[0] && iopl != 3;
+    function automatic logic [31:0] virt_fl(input logic [31:0] f);
+        virt_fl = f;
+        if (vme_on) begin
+            virt_fl[9] = f[19];
+            virt_fl[13:12] = 2'b11;
+        end
+    endfunction
+    // MSRs of the P5: machine check address and type, TR12, TSC, CESR, CTR0-1.
+    logic msr_ok;
+    assign msr_ok = R[1] <= 32'h1 || R[1] == 32'h0e || (R[1] >= 32'h10 && R[1] <= 32'h13);
+    // Real-mode style segment for virtual-8086 mode.
+    task automatic vm_seg(input logic [2:0] i, input logic [15:0] v);
+        sel[i] <= v;
+        sbase[i] <= {12'b0, v, 4'b0};
+        slimit[i] <= 32'hffff;
+        sacc[i] <= 8'hf3;
+        sbig[i] <= 0;
+    endtask
+    task automatic null_seg(input logic [2:0] i);
+        sel[i] <= 0;
+        sbase[i] <= 0;
+        slimit[i] <= 0;
+        sacc[i] <= 0;
+        sbig[i] <= 0;
+    endtask
+    // CR0 or CR4 values the processor refuses.
+    function automatic logic bad_cr0(input logic [31:0] v);
+        bad_cr0 = (v[31] && !v[0]) || (v[29] && !v[30]);
+    endfunction
+    function automatic logic bad_cr4(input logic [31:0] v);
+        bad_cr4 = (v & ~32'h5f) != 0;
+    endfunction
+    // An unmasked x87 error is pending and must be reported before this
+    // instruction: #MF with CR0.NE, otherwise wait for an interrupt unless
+    // IGNNE# is active (Intel 241428-003, FERR# and IGNNE#).
+    logic fp_hold, fp_wait;
+    assign fp_wait = cls == C_WAIT || !((memop && (fop == 6'h0e || fop == 6'h0f || fop == 6'h2e || fop == 6'h2f)) ||
+                                        (!memop && ((fop == 6'h1c && rm <= 4) || fop == 6'h3c)));
+    assign fp_hold = fpu_fsw[7] && fp_wait && (cr0[5] || ignne_n);
+    task automatic fp_error;
+        if (cr0[5]) raise(8'd16, 32'd0);
+        else if (wake || (intr && eflags[9])) state <= IDLE;
+    endtask
+
+    // SMRAM state save map, Intel 241430-004 table 20-1; index 27 and up are
+    // the registers it saves in reserved locations.
+    logic [15:0] smm_off;
+    logic [31:0] smm_val;
+    logic [2:0] smm_seg;
+    logic [5:0] smm_h;
+    always_comb begin
+        smm_h = si - 6'd27;
+        smm_seg = 3'(smm_h / 6'd3);
+        smm_val = 0;
+        if (si < 22) smm_off = 16'hfffc - {8'b0, si, 2'b0};
+        else case (si)
+            22: smm_off = 16'hff94;
+            23: smm_off = 16'hff88;
+            24: smm_off = 16'hff00;
+            25: smm_off = 16'hfefc;
+            26: smm_off = 16'hfef8;
+            default: smm_off = 16'hff84 - {8'b0, smm_h, 2'b0};
+        endcase
+        case (si)
+            0: smm_val = s_cr0;
+            1: smm_val = cr3;
+            2: smm_val = eflags;
+            3: smm_val = eip;
+            4: smm_val = R[7];
+            5: smm_val = R[6];
+            6: smm_val = R[5];
+            7: smm_val = R[4];
+            8: smm_val = R[3];
+            9: smm_val = R[2];
+            10: smm_val = R[1];
+            11: smm_val = R[0];
+            12: smm_val = dr[6];
+            13: smm_val = dr[7];
+            14: smm_val = {16'b0, tr_sel};
+            15: smm_val = {16'b0, ldtr};
+            16: smm_val = {16'b0, sel[GS]};
+            17: smm_val = {16'b0, sel[FS]};
+            18: smm_val = {16'b0, sel[DS]};
+            19: smm_val = {16'b0, sel[SS]};
+            20: smm_val = {16'b0, sel[CS]};
+            21: smm_val = {16'b0, sel[ES]};
+            22: smm_val = idtr_base;
+            23: smm_val = gdtr_base;
+            24: smm_val = {15'b0, was_halt, 16'b0};
+            25: smm_val = 32'h00020000;            // SMBASE relocation, no I/O restart
+            26: smm_val = smbase;
+            45: smm_val = ldtr_base;
+            46: smm_val = {16'b0, ldtr_limit_r};
+            47: smm_val = tr_base;
+            48: smm_val = tr_limit;
+            49: smm_val = {26'b0, cpl_r, tr_type};
+            50: smm_val = {idtr_limit, gdtr_limit};
+            51: smm_val = cr2;
+            52: smm_val = cr4;
+            default: case (smm_h % 6'd3)
+                0: smm_val = sbase[smm_seg];
+                1: smm_val = slimit[smm_seg];
+                default: smm_val = {23'b0, sbig[smm_seg], sacc[smm_seg]};
+            endcase
+        endcase
+    end
+
     task automatic tread(input logic [1:0] s, input logic [31:0] a, input logic [5:0] nxt);
         mreq_k(0, s, a, 0);
         tk_next <= nxt;
@@ -1260,51 +1559,65 @@ module p5_core import p5_pkg::*; #(
     assign desc_base = {dhi[31:24], dhi[7:0], dlo[31:16]};
     assign desc_limit = dhi[23] ? {dhi[19:16], dlo[15:0], 12'hfff} : {12'b0, dhi[19:16], dlo[15:0]};
 
+    task automatic arch_reset(input logic full);
+        for (int i = 0; i < 8; i++) R[i] <= 0;
+        R[2] <= 32'h00000517;          // Intel 241430-004 table 4-2: EDX holds the signature
+        eflags <= 32'h2;
+        eip <= 32'hfff0;
+        for (int i = 0; i < 6; i++) begin
+            sel[i] <= 0;
+            sbase[i] <= 0;
+            slimit[i] <= 32'hffff;
+            sacc[i] <= 8'h93;
+            sbig[i] <= 0;
+        end
+        sel[CS] <= 16'hf000;
+        sbase[CS] <= 32'hffff0000;
+        sacc[CS] <= 8'h9b;
+        // INIT leaves the caches, CR0.CD and NW, the model-specific registers,
+        // SMBASE and the FPU alone (Intel 241430-004 table 16-1).
+        cr0 <= full ? RESET_CR0 : {1'b0, cr0[30:29], 29'h10};
+        cr2 <= 0; cr3 <= 0; cr4 <= 0;
+        for (int i = 0; i < 8; i++) dr[i] <= 0;
+        dr[6] <= 32'hffff0ff0;
+        dr[7] <= 32'h00000400;
+        gdtr_base <= 0; gdtr_limit <= 16'hffff;
+        idtr_base <= 0; idtr_limit <= 16'hffff;
+        ldtr <= 0; ldtr_base <= 0; ldtr_limit_r <= 0;                      // a null LDTR has no descriptors
+        tr_sel <= 0; tr_base <= 0; tr_limit <= 32'hffff; tr_type <= 4'h3;
+        cpl_r <= 0; snap_cpl <= 0;
+        dcpl <= 0;
+        ex_flag <= 0; ex_push <= 0; ex_err <= 0;
+        xf <= 0; xf_started <= 0;
+        m_sup <= 0; m_probe <= 0; m_last <= 0;
+        tlb_flush <= 0; tlb_flush_page <= 0; tlb_flush_addr <= 0;
+        cache_flush_req <= 0; cache_flush_wb <= 0; sp_req <= 0; sp_be_n <= 8'hff;
+        fgo <= 0; ffin <= 0; fenv_wr <= 0; fst_wr <= 0;
+        io_ok <= 0; ins_ok <= 0;
+        inhibit <= 0;
+        state <= IDLE;
+        k <= 0;
+        m_valid <= 0; m_lock <= 0; m_write <= 0; m_size <= 0; m_addr <= 0; m_data <= 0;
+        io_req <= 0; io_wr <= 0; io_last <= 0; io_sz <= 1; io_port <= 0; io_data <= 0;
+        halted <= 0;
+        in_int <= 0;
+        hw_int <= 0;
+        smc <= 0;
+        n_eip <= 32'hfff0;
+        nmi_block <= 0; was_halt <= 0; inhibit_ss <= 0;
+        tf0 <= 0; db_step <= 0; db_task <= 0; db_trap <= 0; db_hit <= 0; tswitched <= 0;
+        n_trap <= 0; gi <= 0; pj <= 0; ti <= 0;
+    endtask
+
     always_ff @(posedge clk) begin
         if (!rst_n) begin
-            for (int i = 0; i < 8; i++) R[i] <= 0;
-            R[2] <= 32'h00000517;          // Intel 241430-004 table 4-2: EDX holds the signature
-            eflags <= 32'h2;
-            eip <= 32'hfff0;
-            for (int i = 0; i < 6; i++) begin
-                sel[i] <= 0;
-                sbase[i] <= 0;
-                slimit[i] <= 32'hffff;
-                sacc[i] <= 8'h93;
-                sbig[i] <= 0;
-            end
-            sel[CS] <= 16'hf000;
-            sbase[CS] <= 32'hffff0000;
-            sacc[CS] <= 8'h9b;
-            cr0 <= RESET_CR0;
-            cr2 <= 0; cr3 <= 0; cr4 <= 0;
-            for (int i = 0; i < 8; i++) dr[i] <= 0;
-            dr[6] <= 32'hffff0ff0;
-            dr[7] <= 32'h00000400;
-            gdtr_base <= 0; gdtr_limit <= 16'hffff;
-            idtr_base <= 0; idtr_limit <= 16'h03ff;
-            ldtr <= 0; ldtr_base <= 0; ldtr_limit_r <= 0;
-            tr_sel <= 0; tr_base <= 0; tr_limit <= 32'hffff; tr_type <= 4'h3;
-            cpl_r <= 0; snap_cpl <= 0;
-            dcpl <= 0;
-            ex_flag <= 0; ex_push <= 0; ex_err <= 0;
-            xf <= 0; xf_started <= 0;
-            m_sup <= 0; m_probe <= 0; m_last <= 0;
-            tlb_flush <= 0; tlb_flush_page <= 0; tlb_flush_addr <= 0;
-            cache_flush_req <= 0; cache_flush_wb <= 0; sp_req <= 0; sp_be_n <= 8'hff;
-            tr12 <= 0;
-            fgo <= 0; ffin <= 0; fenv_wr <= 0; fst_wr <= 0;
-            io_ok <= 0; ins_ok <= 0;
-            inhibit <= 0;
-            state <= IDLE;
-            k <= 0;
-            m_valid <= 0; m_lock <= 0; m_write <= 0; m_size <= 0; m_addr <= 0; m_data <= 0;
-            io_req <= 0; io_wr <= 0; io_last <= 0; io_sz <= 1; io_port <= 0; io_data <= 0;
-            halted <= 0;
-            in_int <= 0;
-            hw_int <= 0;
-            smc <= 0;
-            n_eip <= 0;
+            arch_reset(1'b1);
+            tr12 <= 0; mca <= 0; mct <= 0; mc_pend <= 0;
+            smm <= 0; smbase <= 32'h30000; si <= 0; s_cr0 <= 0; s_eip <= 0; s_smbase <= 0; s_halt <= 0; nmi_saved <= 0;
+            nmi_q <= 1; smi_q <= 0; init_q <= 1; flush_q <= 0;
+            nmi_pend <= 0; smi_pend <= 0; init_pend <= 0; flush_pend <= 0;
+            evt <= EV_FLUSH; evt_ret <= IDLE; bt_target <= 0; bt_code32 <= 0;
+            msr_we <= 0; btb_clear <= 0; db_seen <= 0;
         end else begin
             logic stop_now;
             stop_now = 0;
@@ -1314,8 +1627,13 @@ module p5_core import p5_pkg::*; #(
             ffin <= 0;
             fenv_wr <= 0;
             fst_wr <= 0;
+            msr_we <= 0;
+            btb_clear <= 0;
             case (state)
             IDLE: begin
+                tf0 <= eflags[8];
+                tswitched <= 0;
+                was_halt <= 0;
                 smc <= 0;
                 k <= 0;
                 in_int <= 0;
@@ -1326,7 +1644,52 @@ module p5_core import p5_pkg::*; #(
                 ins_ok <= 0;
                 cur32 <= code32;
                 take_snapshot();
-                if (intr_ack) begin
+                if (ev_flush) begin
+                    // FLUSH#: write back and invalidate both caches, then the
+                    // flush acknowledge special cycle.
+                    flush_pend <= 0;
+                    evt <= EV_FLUSH;
+                    evt_ret <= was_halt ? HALT : IDLE;
+                    state <= EVT;
+                end else if (ev_smi) begin
+                    // SMI#: paging and protection go off, then the state save.
+                    smi_pend <= 0;
+                    smm <= 1;
+                    s_cr0 <= cr0;
+                    cr0 <= cr0 & ~32'h8000000d;
+                    tlb_flush <= 1;
+                    nmi_saved <= nmi_block;
+                    nmi_block <= 1;
+                    was_halt <= was_halt;
+                    si <= 0;
+                    state <= SMMIN;
+                end else if (ev_init) begin
+                    init_pend <= 0;
+                    arch_reset(1'b0);
+                    tlb_flush <= 1;
+                    btb_clear <= 1;
+                    in_int <= 1;
+                    hw_int <= 1;
+                    state <= FIN;
+                end else if (ev_dbg) begin
+                    // Debug trap on the previous instruction or task switch.
+                    raise(8'd1, 32'd0);
+                    dr[6] <= dr[6] | {16'b0, db_task, db_step, 10'b0, db_hit};
+                    db_step <= 0;
+                    db_task <= 0;
+                    hw_int <= 1;
+                end else if (ev_mc) begin
+                    mc_pend <= 0;
+                    raise(8'd18, 32'd0);
+                    hw_int <= 1;
+                end else if (ev_nmi) begin
+                    nmi_pend <= 0;
+                    nmi_block <= 1;
+                    vec <= 8'd2;
+                    in_int <= 1;
+                    hw_int <= 1;
+                    state <= EXEC;
+                end else if (intr_ack) begin
                     vec <= intr_vector;
                     in_int <= 1;
                     hw_int <= 1;
@@ -1336,8 +1699,13 @@ module p5_core import p5_pkg::*; #(
                     eflags <= fast_v ? fl_v : fl_u;
                     eip <= fast_v ? veip : ueip;
                     inhibit <= 0;
+                    inhibit_ss <= 0;
                 end else if (u_can) ;                            // multi-clock pipe instruction
-                else if (d_valid && d_too_long) begin
+                else if (d_valid && !eflags[16] && !inhibit_ss && (bp_match(d_pc, 3'd1, 2'd0) & bp_on) != 0) begin
+                    // Instruction breakpoint: a fault before anything else.
+                    raise(8'd1, 32'd0);
+                    dr[6] <= dr[6] | {28'b0, bp_match(d_pc, 3'd1, 2'd0)};
+                end else if (d_valid && d_too_long) begin
                     xf <= 1;
                     xf_started <= 1;
                     raise(8'd13, 32'd0);                       // more than 15 bytes
@@ -1346,12 +1714,15 @@ module p5_core import p5_pkg::*; #(
                     // Instructions that need CPL 0 (Intel 241430-004 ch. 12), IOPL-sensitive
                     // CLI/STI, and in virtual-8086 mode PUSHF/POPF/INT n/IRET below IOPL 3.
                     else if (pe && (cpl != 0 || vm) && privileged) raise(8'd13, 32'd0);
-                    else if (pe && !vm && (d_op == 8'hfa || d_op == 8'hfb) && !d_two && cpl > iopl) raise(8'd13, 32'd0);
+                    // CR4.VME and CR4.PVI give them a virtual interrupt flag instead.
+                    else if (pe && !vm && (d_op == 8'hfa || d_op == 8'hfb) && !d_two && cpl > iopl &&
+                             !(cpl == 3 && cr4[1] && !(d_op == 8'hfb && eflags[20]))) raise(8'd13, 32'd0);
                     else if (vm && iopl != 3 && !d_two && (d_op == 8'hfa || d_op == 8'hfb || d_op == 8'h9c ||
-                             d_op == 8'h9d || d_op == 8'hcd)) raise(8'd13, 32'd0);
+                             d_op == 8'h9d || d_op == 8'hcd || d_op == 8'hcf) &&
+                             !(cr4[0] && !(d_op == 8'hfb && eflags[20]) &&
+                               !(d_osz && (d_op == 8'h9c || d_op == 8'h9d || d_op == 8'hcf)))) raise(8'd13, 32'd0);
                     // Intel 241430-004 ch. 11: every instruction byte lies within the CS limit.
                     else if (pe && !vm && {1'b0, eip} + {29'b0, d_len} - 33'd1 > {1'b0, slimit[CS]}) raise(8'd13, 32'd0);
-                    else if (unmodeled) halt_stop();
                     else state <= EXEC;
                 end else if (fetch_fault && !u2.valid && d1_stuck && !fast_redirect) begin
                     // #PF on an instruction fetch, CR2 = the byte the decoder needs.
@@ -1367,8 +1738,128 @@ module p5_core import p5_pkg::*; #(
                     hw_int <= 1;
                 end
             end
+            EVT: case (evt)
+                // Work between instructions that ends with a special bus cycle.
+                EV_FLUSH: if (k == 0) begin
+                    cache_flush_wb <= 1;
+                    cache_flush_req <= !cache_flush_done;
+                    if (cache_flush_done) k <= 1;
+                end else if (sp_done) begin sp_req <= 0; k <= 0; state <= evt_ret; end
+                else begin sp_req <= 1; sp_be_n <= 8'hef; end
+                default: if (sp_done) begin sp_req <= 0; state <= evt_ret; end
+                else begin sp_req <= 1; sp_be_n <= evt == EV_SHUT ? 8'hfe : 8'hdf; end
+            endcase
+            // Shutdown: only RESET, INIT, NMI, SMI# and FLUSH# are recognized.
+            SHUT: begin
+                k <= 0;
+                if (flush_pend) begin
+                    flush_pend <= 0;
+                    evt <= EV_FLUSH;
+                    evt_ret <= SHUT;
+                    state <= EVT;
+                end else if ((smi_pend && !smm) || (init_pend && !smm) || (nmi_pend && !nmi_block)) state <= IDLE;
+            end
+            SMMIN: begin
+                if (m_valid) begin
+                    if (mm_done) begin
+                        m_valid <= 0;
+                        m_sup <= 0;
+                        si <= si + 6'd1;
+                    end
+                end else if (si <= 52) mreq_k(1, 2, smbase + {16'b0, smm_off}, smm_val);
+                else begin
+                    // Intel 241430-004 table 20-2
+                    eflags <= 32'h2;
+                    for (int i = 0; i < 6; i++) begin
+                        sel[i] <= 0; sbase[i] <= 0; slimit[i] <= 32'hffffffff; sacc[i] <= 8'h93; sbig[i] <= 0;
+                    end
+                    sel[CS] <= smbase[19:4];
+                    sbase[CS] <= smbase;
+                    sacc[CS] <= 8'h9b;
+                    cpl_r <= 0;
+                    dr[7] <= 32'h400;
+                    was_halt <= 0;
+                    n_eip <= 32'h8000;
+                    in_int <= 1;
+                    hw_int <= 1;
+                    state <= FIN;
+                end
+            end
+            SMMOUT: begin
+                // RSM: read the map back. An SMBASE that is not 32 KiB aligned
+                // or an illegal CR0 or CR4 image is shutdown.
+                if (m_valid) begin
+                    if (mm_done) begin
+                        logic [31:0] v;
+                        v = mm_rdata[31:0];
+                        m_valid <= 0;
+                        m_sup <= 0;
+                        si <= si + 6'd1;
+                        case (si)
+                            0: s_cr0 <= v;
+                            1: cr3 <= v;
+                            2: eflags <= v | 32'h2;
+                            3: s_eip <= v;
+                            4: R[7] <= v;
+                            5: R[6] <= v;
+                            6: R[5] <= v;
+                            7: R[4] <= v;
+                            8: R[3] <= v;
+                            9: R[2] <= v;
+                            10: R[1] <= v;
+                            11: R[0] <= v;
+                            12: dr[6] <= v;
+                            13: dr[7] <= v;
+                            14: tr_sel <= v[15:0];
+                            15: ldtr <= v[15:0];
+                            16: sel[GS] <= v[15:0];
+                            17: sel[FS] <= v[15:0];
+                            18: sel[DS] <= v[15:0];
+                            19: sel[SS] <= v[15:0];
+                            20: sel[CS] <= v[15:0];
+                            21: sel[ES] <= v[15:0];
+                            22: idtr_base <= v;
+                            23: gdtr_base <= v;
+                            24: s_halt <= v[16];
+                            25: ;
+                            26: s_smbase <= v;
+                            45: ldtr_base <= v;
+                            46: ldtr_limit_r <= v[15:0];
+                            47: tr_base <= v;
+                            48: tr_limit <= v;
+                            49: begin cpl_r <= v[5:4]; tr_type <= v[3:0]; end
+                            50: begin idtr_limit <= v[31:16]; gdtr_limit <= v[15:0]; end
+                            51: cr2 <= v;
+                            52: cr4 <= v;
+                            default: case (smm_h % 6'd3)
+                                0: sbase[smm_seg] <= v;
+                                1: slimit[smm_seg] <= v;
+                                default: begin sbig[smm_seg] <= v[8]; sacc[smm_seg] <= v[7:0]; end
+                            endcase
+                        endcase
+                    end
+                end else if (si <= 52) mreq_k(0, 2, smbase + {16'b0, smm_off}, 0);
+                else if (bad_cr0(s_cr0) || bad_cr4(cr4) || s_smbase[14:0] != 0) begin
+                    evt <= EV_SHUT;
+                    evt_ret <= SHUT;
+                    state <= EVT;
+                end else begin
+                    cr0 <= s_cr0;
+                    smbase <= s_smbase;
+                    smm <= 0;
+                    nmi_block <= nmi_saved;
+                    tlb_flush <= 1;
+                    smc <= 1;
+                    // Restarting HLT executes it again.
+                    finish(s_halt ? s_eip - 32'd1 : s_eip);
+                end
+            end
             HALT: begin
-                if (intr_ack) begin
+                if (wake) begin
+                    halted <= 0;
+                    was_halt <= 1;
+                    state <= IDLE;
+                end else if (intr_ack) begin
                     halted <= 0;
                     vec <= intr_vector;
                     in_int <= 1;
@@ -1385,7 +1876,19 @@ module p5_core import p5_pkg::*; #(
                 eip <= n_eip;
                 inhibit <= !in_int && ((cls == C_FLAG && d_op == 8'hfb) || (cls == C_MOVSEG && rf == SS) ||
                                        (cls == C_POPSEG && !d_two && d_op[5:3] == SS));
-                state <= cls == C_HLT && !in_int ? HALT : IDLE;
+                inhibit_ss <= !in_int && ((cls == C_MOVSEG && rf == SS) || (cls == C_POPSEG && !d_two && d_op[5:3] == SS));
+                if (!in_int) begin
+                    if (cls == C_IRET) nmi_block <= 0;
+                    // RF ends with the instruction, except IRET, RSM and task switches.
+                    if (cls != C_IRET && !tswitched && !(cls == C_SYS && d_op == 8'haa)) eflags[16] <= 0;
+                end else if (smm && !hw_int && !ex_flag) nmi_block <= 0;   // INT n in the SMI handler
+                if (tr12[1] && ibt) begin
+                    evt <= EV_TRACE;
+                    evt_ret <= cls == C_HLT && !in_int ? HALT : IDLE;
+                    bt_target <= next_pc;
+                    bt_code32 <= code32;
+                    state <= EVT;
+                end else state <= cls == C_HLT && !in_int ? HALT : IDLE;
                 if (cls == C_HLT && !in_int) halted <= 1;
                 in_int <= 0;
                 hw_int <= 0;
@@ -1518,12 +2021,13 @@ module p5_core import p5_pkg::*; #(
                                 else if (ti <= 10) n_r[ti - 5'd3] <= ts_rd;
                                 else if (ti <= 16) n_s[ti - 5'd11] <= ts_rd[15:0];
                                 else if (ti == 17) n_ldt <= ts_rd[15:0];
+                                else n_trap <= ts_rd[0];
                             end else begin
                                 if (ti == 0) n_teip <= {16'b0, ts_rd[15:0]};
                                 else if (ti == 1) n_efl <= {16'b0, ts_rd[15:0]};
                                 else if (ti <= 9) n_r[ti - 5'd2] <= {16'hffff, ts_rd[15:0]};
                                 else if (ti <= 13) n_s[ti - 5'd10] <= ts_rd[15:0];
-                                else n_ldt <= ts_rd[15:0];
+                                else begin n_ldt <= ts_rd[15:0]; n_trap <= 0; end
                                 if (ti == 0) begin n_s[FS] <= 0; n_s[GS] <= 0; end
                             end
                             nx = ti + 5'd1;
@@ -1605,7 +2109,8 @@ module p5_core import p5_pkg::*; #(
                             tr_type <= ts_type;
                             if (t32 && cr0[31]) begin cr3 <= n_cr3; tlb_flush <= 1; end
                             eip <= n_teip;
-                            eflags <= (eflags & ~upd) | (n_efl & upd) | 32'h2;
+                            // A 16-bit TSS has no VM flag and clears it.
+                            eflags <= (eflags & ~upd & ~32'h20000) | (n_efl & upd) | 32'h2;
                             R <= n_r;
                             for (int i = 0; i < 6; i++) begin
                                 sel[i] <= n_s[i];
@@ -1615,8 +2120,11 @@ module p5_core import p5_pkg::*; #(
                             ldtr_base <= 0;
                             ldtr_limit_r <= 0;
                             smc <= 1;
-                            if (n_efl[17]) halt_stop();      // virtual-8086 task: not modeled
-                            else tk <= 23;
+                            if (t32 && n_efl[17])
+                                for (int i = 0; i < 6; i++) vm_seg(3'(i), n_s[i]);
+                            tswitched <= 1;
+                            tf0 <= 0;
+                            tk <= 23;
                         end
                         // Faults from here on belong to the new task: snapshot it first,
                         // and again after every validated segment.
@@ -1647,7 +2155,7 @@ module p5_core import p5_pkg::*; #(
                             sv = n_s[segi];
                             tbl = sv[2] ? ldtr_base : gdtr_base;
                             tlim = sv[2] ? ldtr_limit_r : gdtr_limit;
-                            if (ti == 6) tk <= 22;
+                            if (ti == 6 || vm) tk <= 22;
                             else if (sv[15:2] == 0) begin
                                 if (segi == CS || segi == SS) raise(8'd10, 32'd0);
                                 else ti <= ti + 1'b1;
@@ -1690,7 +2198,145 @@ module p5_core import p5_pkg::*; #(
                             if (n_teip > slimit[CS]) raise(8'd13, 32'd0);
                             else begin
                                 if ((dr[7][7:0] & 8'h55) != 0) dr[7] <= dr[7] & ~32'h55;
-                                finish(n_teip);
+                                if (n_trap) db_task <= 1;             // T bit: trap before the first instruction
+                                if (in_int && ex_push) tk <= 25;
+                                else finish(n_teip);
+                            end
+                        end
+                        // Exception through a task gate: the error code goes on the new stack.
+                        25: begin
+                            logic [31:0] o;
+                            o = soff(esp_v - (tr_type[3] ? 32'd4 : 32'd2));
+                            if (!seg_ok(SS, o, tr_type[3] ? 7'd4 : 7'd2, 1)) raise(8'd12, 32'd0);
+                            else twrite(tr_type[3] ? 2'd2 : 2'd1, sbase[SS] + o, ex_err, 26);
+                        end
+                        26: begin
+                            R[4] <= new_esp(tr_type[3] ? -32'd4 : -32'd2);
+                            finish(n_teip);
+                        end
+                        // Call gate, Intel 241430-004 sec. 12.5 and CALL/JMP in ch. 25.
+                        // ts_lo/ts_hi hold the gate, dlo/dhi the target code descriptor.
+                        28: begin
+                            logic [15:0] b;
+                            b = ts_lo[31:16];
+                            if (b[15:2] == 0) raise(8'd13, 32'd0);
+                            else if ({16'b0, b[15:3], 3'b111} > {16'b0, b[2] ? ldtr_limit_r : gdtr_limit})
+                                raise(8'd13, {16'b0, b[15:2], 2'b00});
+                            else tread(2, (b[2] ? ldtr_base : gdtr_base) + {16'b0, b[15:3], 3'b0}, 29);
+                        end
+                        29: begin
+                            dlo <= ts_rd;
+                            tread(2, (ts_lo[18] ? ldtr_base : gdtr_base) + {16'b0, ts_lo[31:19], 3'b100}, 30);
+                        end
+                        30: begin dhi <= ts_rd; tk <= 31; end
+                        31: begin
+                            logic [7:0] a;
+                            logic [31:0] ce, eo;
+                            a = dhi[15:8];
+                            ce = {16'b0, ts_lo[31:18], 2'b00};
+                            eo = tr_type[3] ? 32'd4 + 32'd8 * a[6:5] : 32'd2 + 32'd4 * a[6:5];
+                            i_cpl <= cpl;
+                            ti <= 0;
+                            if (!a[4] || !a[3] || a[6:5] > cpl || (ts_src == 0 && !a[2] && a[6:5] != cpl)) raise(8'd13, ce);
+                            else if (!a[7]) raise(8'd11, ce);
+                            else if (ts_src == 0) tk <= 48;
+                            else if (!a[2] && a[6:5] < cpl) begin
+                                i_cpl <= a[6:5];
+                                if (eo + (tr_type[3] ? 32'd5 : 32'd3) > tr_limit) raise(8'd10, {16'b0, tr_sel[15:2], 2'b00});
+                                else tread(tr_type[3] ? 2'd2 : 2'd1, tr_base + eo, 32);
+                            end else tk <= 44;
+                        end
+                        32: begin
+                            i_esp <= tr_type[3] ? ts_rd : {16'b0, ts_rd[15:0]};
+                            tread(1, tr_base + (tr_type[3] ? 32'd8 + 32'd8 * i_cpl : 32'd4 + 32'd4 * i_cpl), 33);
+                        end
+                        33: begin
+                            logic [15:0] b;
+                            b = ts_rd[15:0];
+                            i_ss <= b;
+                            if (b[15:2] == 0 || b[1:0] != i_cpl ||
+                                {16'b0, b[15:3], 3'b111} > {16'b0, b[2] ? ldtr_limit_r : gdtr_limit})
+                                raise(8'd10, {16'b0, b[15:2], 2'b00});
+                            else tread(2, (b[2] ? ldtr_base : gdtr_base) + {16'b0, b[15:3], 3'b0}, 34);
+                        end
+                        34: begin
+                            i_slo <= ts_rd;
+                            tread(2, (i_ss[2] ? ldtr_base : gdtr_base) + {16'b0, i_ss[15:3], 3'b100}, 35);
+                        end
+                        35: begin
+                            logic [7:0] a;
+                            a = ts_rd[15:8];
+                            i_shi <= ts_rd;
+                            if (!a[4] || a[3] || !a[1] || a[6:5] != i_cpl) raise(8'd10, {16'b0, i_ss[15:2], 2'b00});
+                            else if (!a[7]) raise(8'd12, {16'b0, i_ss[15:2], 2'b00});
+                            else tk <= 36;
+                        end
+                        36, 37, 38, 39: begin
+                            // New stack: SS, ESP, the gate's parameters, CS, EIP.
+                            logic [31:0] w, mask, base, lim, top, low, o;
+                            logic [6:0] room;
+                            logic [4:0] np;
+                            logic down;
+                            w = g32 ? 32'd4 : 32'd2;
+                            np = ts_hi[4:0];
+                            base = {i_shi[31:24], i_shi[7:0], i_slo[31:16]};
+                            lim = i_shi[23] ? {i_shi[19:16], i_slo[15:0], 12'hfff} : {12'b0, i_shi[19:16], i_slo[15:0]};
+                            mask = i_shi[22] ? 32'hffffffff : 32'h0000ffff;
+                            down = i_shi[10];
+                            top = i_esp & mask;
+                            room = {2'b0, np} + 7'd4;
+                            low = (top - w * room) & mask;
+                            o = (top - w * ({2'b0, gi} + 32'd1)) & mask;
+                            if (tk == 36) begin
+                                gi <= 0;
+                                // Every byte pushed lies within the new stack segment.
+                                if (goff > desc_limit) raise(8'd13, 32'd0);
+                                else if (down ? low <= lim : (low + w - 1 > lim || ((top - 32'd1) & mask) > lim))
+                                    raise(8'd12, {16'b0, i_ss[15:2], 2'b00});
+                                else tk <= 37;
+                            end else if (tk == 38) begin
+                                gi <= gi + 6'd1;
+                                twrite(g32 ? 2'd2 : 2'd1, base + o, ts_rd, 37);
+                            end else if (tk == 37) begin
+                                if (gi == 6'(room)) tk <= 39;
+                                else if (gi >= 2 && gi < {1'b0, np} + 6'd2)
+                                    tread(g32 ? 2'd2 : 2'd1, sbase[SS] + soff(R[4] + w * (32'(np) + 32'd1 - {26'b0, gi})), 38);
+                                else begin
+                                    gi <= gi + 6'd1;
+                                    twrite(g32 ? 2'd2 : 2'd1, base + o,
+                                           gi == 0 ? {16'b0, sel[SS]} : gi == 1 ? R[4] :
+                                           gi == {1'b0, np} + 6'd2 ? {16'b0, sel[CS]} : ts_next, 37);
+                                end
+                            end else begin
+                                sel[SS] <= i_ss;
+                                sbase[SS] <= base;
+                                slimit[SS] <= lim;
+                                sacc[SS] <= i_shi[15:8];
+                                sbig[SS] <= i_shi[22];
+                                R[4] <= i_shi[22] ? low : {R[4][31:16], low[15:0]};
+                                tk <= 48;
+                            end
+                        end
+                        // Same privilege: CS and EIP on the current stack
+                        44: begin
+                            logic [31:0] w;
+                            w = g32 ? 32'd4 : 32'd2;
+                            if (goff > desc_limit) raise(8'd13, 32'd0);
+                            else if (!seg_ok(SS, soff(esp_v - 2 * w), {w[5:0], 1'b0}, 1)) raise(8'd12, 32'd0);
+                            else twrite(g32 ? 2'd2 : 2'd1, sbase[SS] + soff(esp_v - w), {16'b0, sel[CS]}, 45);
+                        end
+                        45: twrite(g32 ? 2'd2 : 2'd1, sbase[SS] + soff(esp_v - (g32 ? 32'd8 : 32'd4)), ts_next, 46);
+                        46: begin R[4] <= new_esp(g32 ? -32'd8 : -32'd4); tk <= 48; end
+                        48: begin
+                            if (goff > desc_limit) raise(8'd13, 32'd0);
+                            else begin
+                                sel[CS] <= {ts_lo[31:18], i_cpl};
+                                cpl_r <= i_cpl;
+                                sbase[CS] <= desc_base;
+                                slimit[CS] <= desc_limit;
+                                sacc[CS] <= dhi[15:8];
+                                sbig[CS] <= dhi[22];
+                                finish(goff);
                             end
                         end
                         default: halt_stop();
@@ -1796,7 +2442,7 @@ module p5_core import p5_pkg::*; #(
                                     // ASSUMPTION: like the reference, far JMP/CALL and RET leave Accessed.
                                     if (!a[4]) begin
                                         // QEMU helper_ljmp/lcall_protected: TSS (1, 9) and task gate (5)
-                                        // switch tasks; call gates are not modeled.
+                                        // switch tasks; 4 and 12 are call gates.
                                         if (a[3:0] == 4'h1 || a[3:0] == 4'h9 || a[3:0] == 4'h5) begin
                                             if (dpl < cpl || dpl < rpl) raise(8'd13, {16'b0, err});
                                             else begin
@@ -1808,7 +2454,19 @@ module p5_core import p5_pkg::*; #(
                                                 tk <= 0;
                                                 state <= TASK;
                                             end
-                                        end else if (a[3:0] == 4'h4 || a[3:0] == 4'hc) halt_stop();
+                                        end else if (a[3:0] == 4'h4 || a[3:0] == 4'hc) begin
+                                            if (dpl < cpl || dpl < rpl) raise(8'd13, {16'b0, err});
+                                            else if (!a[7]) raise(8'd11, {16'b0, err});
+                                            else begin
+                                                ts_sel <= dsel;
+                                                ts_lo <= dlo;
+                                                ts_hi <= dhi;
+                                                ts_src <= (cls == C_CALLFAR || (cls == C_RM && rf == 3)) ? 2'd1 : 2'd0;
+                                                ts_next <= seq_eip;
+                                                tk <= 28;
+                                                state <= TASK;
+                                            end
+                                        end
                                         else raise(8'd13, {16'b0, err});
                                     end
                                     else if (!a[3] || (a[2] ? dpl > cpl : (rpl > cpl || dpl != cpl))) raise(8'd13, {16'b0, err});
@@ -1881,7 +2539,8 @@ module p5_core import p5_pkg::*; #(
             end
             EXEC: begin
                 if (m_valid) begin
-                    if (mm_done && mm_fault) raise_pf();
+                    if (ac_bad) raise(8'd17, 32'd0);
+                    else if (mm_done && mm_fault) raise_pf();
                     else if (mm_done) begin
                         m_valid <= 0;
                         m_lock <= 0;
@@ -1889,6 +2548,7 @@ module p5_core import p5_pkg::*; #(
                         m_probe <= 0;
                         m_rd <= mm_rdata[31:0];
                         m_rd_hi <= mm_rdata[63:32];
+                        if (!m_probe && !in_int) data_bp(m_addr, 4'd1 << m_size, m_write ? 2'd1 : 2'd3);
                         if (m_write && !m_probe && hits_pipe(m_addr, 1'b1)) smc <= 1;
                         k <= k + 1'b1;
                     end
@@ -1904,6 +2564,8 @@ module p5_core import p5_pkg::*; #(
                             n_eip <= seq_eip;
                             state <= IDLE;
                             inhibit <= 0;
+                            inhibit_ss <= 0;
+                            eflags[16] <= 0;
                         end
                     end
                 end else begin
@@ -1942,13 +2604,14 @@ module p5_core import p5_pkg::*; #(
                             logic [7:0] facc;
                             logic fbig;
                             logic [2:0] w;
-                            logic [2:0] n;
+                            logic [3:0] n, fx0;
                             logic fit;
                             sw = !hw_int && !ex_flag;
                             ext = !sw;                         // error code bit 0: external event
                             gate32 = t1[11];
                             w = gate32 ? 3'd4 : 3'd2;
-                            n = (i_outer ? 3'd2 : 3'd0) + 3'd3 + (ex_push ? 3'd1 : 3'd0);
+                            // Leaving virtual-8086 mode also saves GS, FS, DS and ES.
+                            n = (vm ? 4'd4 : 4'd0) + (i_outer ? 4'd2 : 4'd0) + 4'd3 + (ex_push ? 4'd1 : 4'd0);
                             fbase = i_outer ? {i_shi[31:24], i_shi[7:0], i_slo[31:16]} : sbase[SS];
                             flimit = i_outer ? (i_shi[23] ? {i_shi[19:16], i_slo[15:0], 12'hfff} : {12'b0, i_shi[19:16], i_slo[15:0]}) : slimit[SS];
                             facc = i_outer ? i_shi[15:8] : sacc[SS];
@@ -1956,19 +2619,24 @@ module p5_core import p5_pkg::*; #(
                             fmask = fbig ? 32'hffffffff : 32'h0000ffff;
                             fsp = (i_outer ? i_esp : R[4]) & fmask;
                             fit = 1;
-                            for (int j = 0; j < 6; j++)
+                            for (int j = 0; j < 10; j++)
                                 if (j < n) begin
                                     off = (fsp - w * (j + 1)) & fmask;
                                     if (facc[2] && !facc[3]) fit = fit && off > flimit && off + w - 1 <= fmask;
                                     else fit = fit && off + w - 1 <= flimit;
                                 end
                             off = (fsp - w * (pj + 1)) & fmask;
-                            case (pj + (i_outer ? 3'd0 : 3'd2))
-                                0: fv = {16'b0, sel[SS]};
-                                1: fv = R[4];
-                                2: fv = eflags & ~32'h10000;          // RF is not saved
-                                3: fv = {16'b0, sel[CS]};
-                                4: fv = ret;
+                            fx0 = pj + (vm ? 4'd0 : i_outer ? 4'd4 : 4'd6);
+                            case (fx0)
+                                0: fv = {16'b0, sel[GS]};
+                                1: fv = {16'b0, sel[FS]};
+                                2: fv = {16'b0, sel[DS]};
+                                3: fv = {16'b0, sel[ES]};
+                                4: fv = {16'b0, sel[SS]};
+                                5: fv = R[4];
+                                6: fv = eflags;
+                                7: fv = {16'b0, sel[CS]};
+                                8: fv = ret;
                                 default: fv = ex_err;
                             endcase
                             case (k)
@@ -1986,8 +2654,16 @@ module p5_core import p5_pkg::*; #(
                                 ts = t0[31:16];
                                 tb = ts[2] ? ldtr_base : gdtr_base;
                                 tl = ts[2] ? ldtr_limit_r : gdtr_limit;
-                                if (m_rd[12:8] == 5'h05) halt_stop();                 // task gate: not modeled
-                                else if (m_rd[12] || m_rd[10:9] != 2'b11) raise(8'd13, {21'b0, vec, 2'b01, ext});
+                                if (m_rd[12:8] == 5'h05 && !(sw && m_rd[14:13] < cpl) && m_rd[15]) begin
+                                    // Task gate: a nested task, like CALL
+                                    ts_lo <= t0;
+                                    ts_hi <= m_rd;
+                                    ts_sel <= t0[31:16];
+                                    ts_src <= 1;
+                                    ts_next <= ret;
+                                    tk <= 0;
+                                    state <= TASK;
+                                end else if (m_rd[12:8] != 5'h05 && (m_rd[12] || m_rd[10:9] != 2'b11)) raise(8'd13, {21'b0, vec, 2'b01, ext});
                                 else if (sw && m_rd[14:13] < cpl) raise(8'd13, {21'b0, vec, 2'b01, ext});
                                 else if (!m_rd[15]) raise(8'd11, {21'b0, vec, 2'b01, ext});
                                 else if (ts[15:2] == 0) raise(8'd13, {31'b0, ext});
@@ -2010,7 +2686,7 @@ module p5_core import p5_pkg::*; #(
                                 eo = tss32 ? 32'd4 + 32'd8 * ncpl : 32'd2 + 32'd4 * ncpl;
                                 so = tss32 ? 32'd8 + 32'd8 * ncpl : 32'd4 + 32'd4 * ncpl;
                                 i_cpl <= ncpl;
-                                if (!a[4] || !a[3] || a[6:5] > cpl) raise(8'd13, {16'b0, t0[31:18], 1'b0, ext});
+                                if (!a[4] || !a[3] || a[6:5] > cpl || (vm && (a[2] || a[6:5] != 0))) raise(8'd13, {16'b0, t0[31:18], 1'b0, ext});
                                 else if (!a[7]) raise(8'd11, {16'b0, t0[31:18], 1'b0, ext});
                                 else if (ncpl < cpl) begin
                                     i_outer <= 1;
@@ -2090,6 +2766,7 @@ module p5_core import p5_pkg::*; #(
                                     sacc[SS] <= i_shi[15:8] | 8'h01;
                                     sbig[SS] <= fbig;
                                 end
+                                if (vm) begin null_seg(ES); null_seg(DS); null_seg(FS); null_seg(GS); end
                                 R[4] <= fbig ? nsp : {R[4][31:16], nsp[15:0]};
                                 // Both gate kinds clear TF, NT, RF and VM; an interrupt gate also clears IF.
                                 eflags <= eflags & ~(32'h34100 | (t1[8] ? 32'h0 : 32'h200));
@@ -2395,10 +3072,10 @@ module p5_core import p5_pkg::*; #(
                                 else begin
                                     // The selector is pushed after the descriptor check.
                                     if (!seg_ok(SS, soff(esp_v - {28'b0, osz, 2'b0}), {osz, 2'b0}, 1)) raise_seg(SS);
-                                    else mreq_k(1, osz, sbase[SS] + soff(esp_v - {29'b0, osz, 1'b0}), {16'b0, t3});
+                                    else mreq_f(1, osz, sbase[SS] + soff(esp_v - {29'b0, osz, 1'b0}), {16'b0, t3});
                                 end
                             end
-                            12: mreq_k(1, osz, sbase[SS] + soff(esp_v - {28'b0, osz, 2'b0}), t2);
+                            12: mreq_f(1, osz, sbase[SS] + soff(esp_v - {28'b0, osz, 2'b0}), t2);
                             13: begin
                                 R[4] <= new_esp(-{28'b0, osz, 2'b0});
                                 finish(t0);
@@ -2446,7 +3123,7 @@ module p5_core import p5_pkg::*; #(
                         s = osz;
                         if (cls == C_PUSHR) v = R[d_op[2:0]];
                         else if (cls == C_PUSHI) v = d_op == 8'h6a ? sx8(d_imm[7:0]) : d_imm;
-                        else if (cls == C_PUSHF) v = eflags & ~32'h30000;
+                        else if (cls == C_PUSHF) v = virt_fl(eflags) & ~32'h30000;
                         else v = {16'b0, sel[d_two ? (d_op[3] ? 3'(GS) : 3'(FS)) : d_op[5:3]]};
                         case (k)
                             0: begin
@@ -2489,9 +3166,15 @@ module p5_core import p5_pkg::*; #(
                                 mask = vm ? 32'h00244fd5 :
                                        cpl == 0 ? 32'h00247fd5 : cpl <= iopl ? 32'h00244fd5 : 32'h00244dd5;
                                 if (osz == 1) mask = mask & 32'hffff;
-                                eflags <= (eflags & ~mask) | (m_rd & mask) | 32'h2;
-                                R[4] <= new_esp({29'b0, osz, 1'b0});
-                                finish(seq_eip);
+                                // CR4.VME below IOPL 3: the IF image goes to VIF.
+                                if (vme_on && (m_rd[8] || (m_rd[9] && eflags[20]))) raise(8'd13, 32'd0);
+                                else begin
+                                    if (vme_on) mask[9] = 0;
+                                    eflags <= (eflags & ~mask) | (m_rd & mask) | 32'h2;
+                                    if (vme_on) eflags[19] <= m_rd[9];
+                                    R[4] <= new_esp({29'b0, osz, 1'b0});
+                                    finish(seq_eip);
+                                end
                             end
                         endcase
                     end
@@ -2539,16 +3222,35 @@ module p5_core import p5_pkg::*; #(
                         end
                     end
                     C_ENTER: begin
-                        logic [31:0] ft;
-                        ft = esp_v - {29'b0, osz, 1'b0};
+                        // Nested levels copy frame pointers from the caller's frame,
+                        // then push the new frame pointer.
+                        logic [31:0] ft, w, bp;
+                        logic [4:0] lv;
+                        w = {29'b0, osz, 1'b0};
+                        ft = esp_v - w;
+                        lv = d_imm2[4:0];
+                        bp = ss32 ? R[5] : {16'b0, R[5][15:0]};
                         case (k)
                             0: begin
+                                ti <= 1;
                                 if (!seg_ok(SS, soff(ft), {osz, 1'b0}, 1)) raise_seg(SS);
                                 else mreq(1, osz, sbase[SS] + soff(ft), R[5]);
                             end
+                            1: if (lv == 0) k <= 4;
+                               else if (ti >= lv) k <= 3;
+                               else if (!seg_ok(SS, soff(bp - w * ti), {osz, 1'b0}, 0)) raise_seg(SS);
+                               else mreq(0, osz, sbase[SS] + soff(bp - w * ti), 0);
+                            2: if (!seg_ok(SS, soff(ft - w * ti), {osz, 1'b0}, 1)) raise_seg(SS);
+                               else begin
+                                   mreq(1, osz, sbase[SS] + soff(ft - w * ti), m_rd);
+                                   ti <= ti + 5'd1;
+                                   k <= 0;                   // back to 1 when the write completes
+                               end
+                            3: if (!seg_ok(SS, soff(ft - w * lv), {osz, 1'b0}, 1)) raise_seg(SS);
+                               else mreq(1, osz, sbase[SS] + soff(ft - w * lv), ft);
                             default: begin
                                 rset(osz, 5, ft);
-                                R[4] <= new_esp(-{29'b0, osz, 1'b0} - {16'b0, d_imm[15:0]});
+                                R[4] <= new_esp(-w - w * lv - {16'b0, d_imm[15:0]});
                                 finish(seq_eip);
                             end
                         endcase
@@ -2610,9 +3312,9 @@ module p5_core import p5_pkg::*; #(
                                 if (t0 > slimit[CS]) raise(8'd13, 32'd0);
                                 else if (cls == C_JMPFAR) finish(t0);
                                 else if (!seg_ok(SS, soff(esp_v - {28'b0, osz, 2'b0}), {osz, 2'b0}, 1)) raise_seg(SS);
-                                else mreq_k(1, osz, sbase[SS] + soff(esp_v - {29'b0, osz, 1'b0}), {16'b0, t3});
+                                else mreq_f(1, osz, sbase[SS] + soff(esp_v - {29'b0, osz, 1'b0}), {16'b0, t3});
                             end
-                            2: mreq_k(1, osz, sbase[SS] + soff(esp_v - {28'b0, osz, 2'b0}), t2);
+                            2: mreq_f(1, osz, sbase[SS] + soff(esp_v - {28'b0, osz, 2'b0}), t2);
                             default: begin
                                 R[4] <= new_esp(-{28'b0, osz, 2'b0});
                                 finish(t0);
@@ -2659,8 +3361,12 @@ module p5_core import p5_pkg::*; #(
                             end
                             3: begin
                                 t2 <= m_rd;
-                                if (cls == C_IRET && prot && osz == 2 && m_rd[17] && ocpl == 0) halt_stop();   // to VM86
-                                else if (cls == C_IRET && vm && iopl != 3) raise(8'd13, 32'd0);
+                                if (cls == C_IRET && prot && osz == 2 && m_rd[17] && ocpl == 0) begin
+                                    // To virtual-8086 mode: ESP, SS, ES, DS, FS and GS follow.
+                                    ti <= 0;
+                                    if (!seg_ok(SS, esp_v, 7'd36, 0)) raise_seg(SS);
+                                    else k <= 20;
+                                end else if (vme_on && cls == C_IRET && (m_rd[8] || (m_rd[9] && eflags[20]))) raise(8'd13, 32'd0);
                                 else begin
                                     k <= 4;
                                     load_seg(prot ? K_RET : K_CODE, CS, t1[15:0]);
@@ -2699,13 +3405,35 @@ module p5_core import p5_pkg::*; #(
                                         end
                                 k <= 8;
                             end
+                            20: mreq_k(0, 2, sbase[SS] + soff(esp_v + 32'd12 + 32'd4 * ti), 0);
+                            21: begin
+                                if (ti == 0) tres <= m_rd;
+                                else n_s[ti[2:0] - 3'd1] <= m_rd[15:0];
+                                ti <= ti + 5'd1;
+                                k <= ti == 5 ? 22 : 20;
+                            end
+                            22: if (t0 > 32'hffff) raise(8'd13, 32'd0);
+                            else begin
+                                eflags <= (t2 & 32'h003f7fd5) | 32'h2;
+                                R[4] <= tres;
+                                vm_seg(CS, t1[15:0]);
+                                vm_seg(SS, n_s[0]);
+                                vm_seg(ES, n_s[1]);
+                                vm_seg(DS, n_s[2]);
+                                vm_seg(FS, n_s[3]);
+                                vm_seg(GS, n_s[4]);
+                                cpl_r <= 3;
+                                finish(t0);
+                            end
                             default: begin
                                 if (cls == C_IRET) begin
                                     if (!prot) mask = vm ? 32'h00254fd5 : 32'h00257fd5;
-                                    else mask = 32'h00254dd5 | (ocpl == 0 ? 32'h3000 : 32'h0) |
+                                    else mask = 32'h00254dd5 | (ocpl == 0 ? 32'h183000 : 32'h0) |
                                                 (ocpl <= iopl ? 32'h200 : 32'h0);
                                     if (osz == 1) mask = mask & 32'hffff;
+                                    if (vme_on) mask[9] = 0;
                                     eflags <= (eflags & ~mask) | (t2 & mask) | 32'h2;
+                                    if (vme_on) eflags[19] <= t2[9];
                                 end
                                 branch_to(t0);
                             end
@@ -2714,7 +3442,33 @@ module p5_core import p5_pkg::*; #(
                     C_INT: begin
                         // INTO traps through vector 4 only with OF set.
                         if (d_op == 8'hce && !eflags[11]) finish(seq_eip);
-                        else begin
+                        else if (vm && cr4[0] && d_op == 8'hcd && k < 7) case (k)
+                            // CR4.VME: a clear bit in the 32-byte map below the I/O map
+                            // sends INT n to the 8086 program's own handler.
+                            0: if (tr_type != 4'h9 || tr_limit < 32'd103) raise(8'd13, 32'd0);
+                               else mreq_k(0, 1, tr_base + 32'h66, 0);
+                            1: begin
+                                logic [31:0] o;
+                                o = {16'b0, m_rd[15:0]} - 32'd32 + {27'b0, d_imm[7:3]};
+                                if (o > tr_limit) raise(8'd13, 32'd0);
+                                else mreq_k(0, 0, tr_base + o, 0);
+                            end
+                            2: if (m_rd[d_imm[2:0]]) begin
+                                if (iopl != 3) raise(8'd13, 32'd0);
+                                else k <= 7;
+                            end else mreq(0, 2, {22'b0, d_imm[7:0], 2'b00}, 0);
+                            3: begin t0 <= m_rd; mreq(1, 1, sbase[SS] + soff(esp_v - 32'd2), virt_fl(eflags)); end
+                            4: mreq(1, 1, sbase[SS] + soff(esp_v - 32'd4), {16'b0, sel[CS]});
+                            5: mreq(1, 1, sbase[SS] + soff(esp_v - 32'd6), seq_eip);
+                            default: begin
+                                R[4] <= new_esp(-32'd6);
+                                vm_seg(CS, t0[31:16]);
+                                eflags[8] <= 0;
+                                if (iopl == 3) eflags[9] <= 0;
+                                else eflags[19] <= 0;
+                                finish({16'b0, t0[15:0]});
+                            end
+                        endcase else begin
                             vec <= d_op == 8'hcc ? 8'd3 : d_op == 8'hce ? 8'd4 : d_imm[7:0];
                             in_int <= 1;
                             hw_int <= 0;
@@ -2859,7 +3613,8 @@ module p5_core import p5_pkg::*; #(
                                 io_ok <= 0;
                                 ins_ok <= 0;
                                 // An interrupt between iterations returns to the REP prefix.
-                                if (intr && eflags[9] && !inhibit) state <= IDLE;
+                                if ((intr && eflags[9] && !inhibit) || wake) state <= IDLE;
+                                if (tf0) begin db_step <= 1; state <= IDLE; end
                                 snap_R <= R;              // a fault keeps the finished iterations
                                 snap_fl <= eflags;
                             end
@@ -2872,8 +3627,9 @@ module p5_core import p5_pkg::*; #(
                             8'hf5: eflags[0] <= !eflags[0];
                             8'hf8: eflags[0] <= 0;
                             8'hf9: eflags[0] <= 1;
-                            8'hfa: eflags[9] <= 0;
-                            8'hfb: eflags[9] <= 1;
+                            // CLI and STI reach the virtual flag when CR4.VME or CR4.PVI let them run below IOPL.
+                            8'hfa: if (pe && cpl > iopl) eflags[19] <= 0; else eflags[9] <= 0;
+                            8'hfb: if (pe && cpl > iopl) eflags[19] <= 1; else eflags[9] <= 1;
                             8'hfc: eflags[10] <= 0;
                             8'hd6: R[0][7:0] <= {8{eflags[0]}};
                             default: eflags[10] <= 1;
@@ -3031,7 +3787,7 @@ module p5_core import p5_pkg::*; #(
                     C_WAIT: begin
                         // QEMU: #NM when CR0.MP and CR0.TS, then helper_fwait (#MF if ES and CR0.NE).
                         if (cr0[1] && cr0[3]) raise(8'd7, 32'd0);
-                        else if (fpu_fsw[7] && cr0[5]) raise(8'd16, 32'd0);
+                        else if (fp_hold) fp_error();
                         else finish(seq_eip);
                     end
                     C_FPU: begin
@@ -3045,10 +3801,10 @@ module p5_core import p5_pkg::*; #(
                             if (cr0[2] || cr0[3]) raise(8'd7, 32'd0);
                             else if (fpu_ud) raise(8'd6, 32'd0);
                             else if (fpu_unsup) raise(8'd6, 32'd0);           // FCMOV, FCOMI: P6
+                            else if (fp_hold) fp_error();
                             else if (!memop) begin
-                                // FNOP runs helper_fwait.
-                                if (fop == 6'h0a && fpu_fsw[7] && cr0[5]) raise(8'd16, 32'd0);
-                                else begin fgo <= 1; k <= 50; end
+                                fgo <= 1;
+                                k <= 50;
                             end else if (!seg_ok(ea_seg, o, f_bytes, f_st != 0 || f_env == FE_STENV || f_env == FE_SAVE))
                                 raise_seg(ea_seg);
                             else if (f_env == FE_LDENV || f_env == FE_RSTOR) mreq(0, 1, lin, 0);
@@ -3133,10 +3889,38 @@ module p5_core import p5_pkg::*; #(
                         o = d_asz ? ea_off : {16'b0, ea_off[15:0]};
                         lin = sbase[ea_seg] + o;
                         case (d_op)
-                            8'h30: finish(seq_eip);                              // WRMSR: no modeled MSRs
-                            8'h32: begin                                         // RDMSR reads 0 (Unicorn, measured)
-                                R[0] <= 0; R[2] <= 0;
-                                finish(seq_eip);
+                            8'h30: begin
+                                // WRMSR. The machine check registers are read only.
+                                case (R[1])
+                                    32'h0e: tr12 <= R[0][3:0];
+                                    32'h10, 32'h11, 32'h12, 32'h13: msr_we <= 1;
+                                    default: ;
+                                endcase
+                                if (msr_ok) finish(seq_eip);
+                                else raise(8'd13, 32'd0);
+                            end
+                            8'h32: begin
+                                if (!msr_ok) raise(8'd13, 32'd0);
+                                else begin
+                                    R[2] <= 0;
+                                    case (R[1])
+                                        32'h00: R[0] <= mca;
+                                        32'h01: begin R[0] <= {27'b0, mct}; mct[0] <= 0; end
+                                        32'h0e: R[0] <= {28'b0, tr12};
+                                        32'h10: begin R[0] <= tsc[31:0]; R[2] <= tsc[63:32]; end
+                                        32'h11: R[0] <= cesr;
+                                        default: begin
+                                            R[0] <= ctr[R[1][0]][31:0];
+                                            R[2] <= {24'b0, ctr[R[1][0]][39:32]};
+                                        end
+                                    endcase
+                                    finish(seq_eip);
+                                end
+                            end
+                            8'haa: begin
+                                k <= 0;
+                                si <= 0;
+                                state <= SMMOUT;
                             end
                             8'h31: begin
                                 // RDTSC: #GP at CPL > 0 with CR4.TSD. ASSUMPTION (spec.md): the
@@ -3151,7 +3935,7 @@ module p5_core import p5_pkg::*; #(
                                 // SLDT, STR, LLDT
                                 case (k)
                                     0: begin
-                                        if (rf == 2) begin
+                                        if (rf == 2 || rf == 4 || rf == 5) begin
                                             if (memop) begin
                                                 if (!seg_ok(ea_seg, o, 2, 0)) raise_seg(ea_seg);
                                                 else mreq(0, 1, lin, 0);
@@ -3169,8 +3953,22 @@ module p5_core import p5_pkg::*; #(
                                             k <= 3;
                                         end
                                     end
+                                    2: if (rf == 4 || rf == 5) begin
+                                        // VERR, VERW
+                                        logic [7:0] a;
+                                        logic good;
+                                        a = dhi[15:8];
+                                        good = (dhi | dlo) != 0 && a[4] &&
+                                               (rf == 4 ? !a[3] || a[1] : !a[3] && a[1]) &&
+                                               ((a[3] && a[2]) || (a[6:5] >= cpl && a[6:5] >= dsel[1:0]));
+                                        eflags[6] <= good;
+                                        finish(seq_eip);
+                                    end else finish(seq_eip);
                                     1: begin
-                                        if (rf == 3) begin
+                                        if (rf == 4 || rf == 5) begin
+                                            k <= 2;
+                                            load_seg(K_PROBE, 0, m_rd[15:0]);
+                                        end else if (rf == 3) begin
                                             k <= 3;
                                             load_seg(K_TSS, 0, m_rd[15:0]);
                                         end else if (rf == 2) begin
@@ -3268,8 +4066,7 @@ module p5_core import p5_pkg::*; #(
                                 // CR0, CR3 and CR4 writes flush the TLB and refetch (QEMU
                                 // cpu_x86_update_cr0/3/4). CR0.ET reads as 1.
                                 // #GP(0): PG without PE, NW without CD, reserved CR4 bits (PAE is P6).
-                                if ((rf == 0 && ((R[rm][31] && !R[rm][0]) || (R[rm][29] && !R[rm][30]))) ||
-                                    (rf == 4 && (R[rm] & ~32'h5f) != 0)) raise(8'd13, 32'd0);
+                                if ((rf == 0 && bad_cr0(R[rm])) || (rf == 4 && bad_cr4(R[rm]))) raise(8'd13, 32'd0);
                                 else begin
                                     if (rf == 0) cr0 <= R[rm] | 32'h10;
                                     else if (rf == 2) cr2 <= R[rm];
@@ -3282,13 +4079,19 @@ module p5_core import p5_pkg::*; #(
                                     finish(seq_eip);
                                 end
                             end
-                            8'h21: begin
-                                // Debug registers are stored; breakpoints are not modeled.
+                            // General detect: DR7.GD makes any debug register access a fault.
+                            8'h21: if (dr[7][13]) begin raise(8'd1, 32'd0); dr[6][13] <= 1; end
+                            else begin
                                 rset(2, rm, dr[rf[2] && !cr4[3] ? {1'b1, rf[1:0]} : rf]);
                                 finish(seq_eip);
                             end
-                            8'h23: begin
-                                dr[rf[2] && !cr4[3] ? {1'b1, rf[1:0]} : rf] <= R[rm];
+                            8'h23: if (dr[7][13]) begin raise(8'd1, 32'd0); dr[6][13] <= 1; end
+                            else begin
+                                case (rf[2] && !cr4[3] ? {1'b1, rf[1:0]} : rf)
+                                    3'd6, 3'd4: dr[6] <= (R[rm] & 32'h0000e00f) | 32'hffff0ff0;
+                                    3'd7, 3'd5: dr[7] <= (R[rm] & 32'hffff23ff) | 32'h400;
+                                    default: dr[rf] <= R[rm];
+                                endcase
                                 finish(seq_eip);
                             end
                             default: begin
@@ -3298,7 +4101,7 @@ module p5_core import p5_pkg::*; #(
                                     R[0] <= 1; R[3] <= 32'h756e6547; R[1] <= 32'h6c65746e; R[2] <= 32'h49656e69;
                                     finish(seq_eip);
                                 end else begin   // leaf 1, also for inputs past the maximum
-                                    R[0] <= 32'h517; R[3] <= 0; R[1] <= 0; R[2] <= 32'h1bf;
+                                    R[0] <= 32'h517; R[3] <= 0; R[1] <= 0; R[2] <= 32'h1bf | {22'b0, HAS_APIC, 9'b0};
                                     finish(seq_eip);
                                 end
                             end
@@ -3310,6 +4113,22 @@ module p5_core import p5_pkg::*; #(
             end
             default: state <= STOP;
             endcase
+            // Single step: a trap after an instruction that began with TF set,
+            // unless it loaded SS or entered an interrupt handler.
+            if (retire_u && tf0 && !in_int && !tswitched &&
+                !((cls == C_MOVSEG && rf == SS) || (cls == C_POPSEG && !d_two && d_op[5:3] == SS))) db_step <= 1;
+            if (state == EXEC && io_req && io_ready) data_bp({16'b0, io_port}, {1'b0, io_sz}, 2'd2);
+            db_seen <= db_hit;
+            nmi_q <= nmi; smi_q <= smi_n; init_q <= init; flush_q <= flush_n;
+            if (nmi && !nmi_q) nmi_pend <= 1;
+            if (!smi_n && smi_q) smi_pend <= 1;
+            if (init && !init_q) init_pend <= 1;
+            if (!flush_n && flush_q) flush_pend <= 1;
+            if (mc_set && !mct[0]) begin
+                mca <= mc_addr;
+                mct <= {mc_type, 1'b1};
+            end
+            if (mc_set && cr4[6]) mc_pend <= 1;
             // Far indirect: the return CS:IP is captured before the descriptor phase.
             if (state == EXEC && !in_int && cls == C_RM && rk == R_FARM && k == 0) t3 <= sel[CS];
             if (state == EXEC && !in_int && cls == C_RM && rk == R_FARM && k == 0) t2 <= seq_eip;
