@@ -23,6 +23,18 @@ start:
     outb %al, $0xa1
     movb $0xfb, %al
     outb %al, $0x21
+.ifdef CYRIX
+    /* BIOS-style cache setup: 640K-1M non-cacheable (CCR0.NC1) and release
+       the 4 GByte reset region (NCR1 size at index C6h). */
+    movb $0xc0, %al
+    outb %al, $0x22
+    movb $0x02, %al
+    outb %al, $0x23
+    movb $0xc6, %al
+    outb %al, $0x22
+    movb $0x00, %al
+    outb %al, $0x23
+.endif
     xorw %ax, %ax
     movw %ax, %ds
     data32 lgdt %cs:gdt_descriptor
