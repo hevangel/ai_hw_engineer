@@ -1,66 +1,387 @@
-# Specification: intel_43204
+# Specification: Intel iAPX 43204 (Bus Interface Unit)
 
-## 1. Overview
+**Status: specification only. No RTL, simulation, formal proof or synthesis
+exists.** The target is architectural behaviour: registers, bus messages,
+arbitration order, error reporting and recovery. Electrical compatibility and
+the cycle timing of the processor bus are out of scope.
 
-Brief description of the chip functionality and purpose.
+A Bus Interface Unit (BIU) joins one processor bus (ACD) to one memory bus
+(MACD). A processor module has one BIU for each memory bus it uses. The BIUs
+decide between them which bus serves an access, arbitrate for that bus, and
+detect, report and recover from hardware faults without software help. The
+memory side of the same bus is the [43205 MCU](../../intel_43205/spec/spec.md).
 
-## 2. Features
+Rules shared by both chips (bus messages, error reports, recovery, bus
+switching) are specified here.
 
-- Feature 1
-- Feature 2
-- Feature 3
+## 1. Sources
 
-## 3. Interfaces
+| Tag | Document | Use |
+| --- | --- | --- |
+| ICA | 172487-001 iAPX 432 Interconnect Architecture Reference Manual, Dec 1982 | Primary |
+| DS | 210963-001 iAPX 43204/43205 data sheet, Mar 1983, Preliminary | Pads, electrical limits |
+| P880 | [US 4,473,880](https://patents.google.com/patent/US4473880A/en), filed Jan 1982 | Arbitration algorithm |
+| P307 | [US 4,480,307](https://patents.google.com/patent/US4480307A/en), filed Jan 1982 | Bus grant rules, RMW queue, Force Bad ECC |
+| P494 | [US 4,438,494](https://patents.google.com/patent/US4438494A/en), filed Aug 1981 | Cross-check of error handling |
 
-### 3.1 Port List
+Page numbers without a tag are printed ICA pages. **The patents describe an
+embodiment, not necessarily the shipped part.** They are used only where ICA is
+silent, and each such rule is marked [P880] or [P307] and has a ledger entry.
+P307 gives 13 of ICA Appendix F's 14 message formats identically (J9 is the
+exception).
 
-| Port | Direction | Width | Description |
-|------|-----------|-------|-------------|
-| `clk` | input | 1 | System clock |
-| `rst_n` | input | 1 | Active-low synchronous reset |
-| | | | |
+ICA refers to a separate *Electrical Specification* (172867). No copy was found.
 
-### 3.2 Interface Protocols
+### 1.1 Tables
 
-Describe any bus protocols (AXI, APB, custom handshake, etc.)
+| File | Contents |
+| --- | --- |
+| [`biu_registers.tsv`](biu_registers.tsv) | 45 register fields with INIT value, access and page |
+| [`biu_init.tsv`](biu_init.tsv) | INIT parameters |
+| [`biu_pins.tsv`](biu_pins.tsv) | 68 pads |
+| [`ic_bus_messages.tsv`](ic_bus_messages.tsv) | 15 memory bus messages |
+| [`ic_error_types.tsv`](ic_error_types.tsv) | 16 error report types and actions |
+| [`ic_interleave.tsv`](ic_interleave.tsv) | Address reordering |
+| [`ic_bus_states.tsv`](ic_bus_states.tsv) | Bus states |
+| [`ic_bus_transitions.tsv`](ic_bus_transitions.tsv) | The five printed switching diagrams |
 
-## 4. Functional Description
+`python3 scripts/check_interconnect_tables.py` checks these and the 43205
+tables; section 12 says what it can and cannot show.
 
-### 4.1 Operation Modes
+## 2. Addressing
 
-Describe modes of operation.
+### 2.1 Interconnect space [E-1, E-2]
 
-### 4.2 Data Flow
+| Address bits | Processor-local (P-local) | Node-local (N-local) |
+| --- | --- | --- |
+| 23:21 | 000 | 111 |
+| 20:15 | reserved | reserved |
+| 14:10 | reserved | register |
+| 9:7 | reserved | bus ID |
+| 6:1 | register in bits 7:0 | module ID |
+| 0 | | byte |
 
-Describe how data moves through the design.
+- P-local register 00 is the processor ID and 02 the IPC register.
+- Module ID 63 means "my-BIU": the BIU of this module on the addressed bus
+  answers without using the memory bus. IDs 0 to 62 are real modules.
+- A two-byte access needs an even address [F-4].
+- A married BIU answers to its logical ID instead of its module ID [B-9].
+- Register numbers not in the table are reserved.
+- Only one process may access a node at a time; software must ensure it [9-3].
 
-### 4.3 Control Logic
+### 2.2 Memory space
 
-Describe the control state machine and sequencing.
+- The BIU compares address bits 23:16 with Memory Start and Memory End, and the
+  interleave bits with its bus ID [B-17, B-22]. INIT sets both to 0.
+- Mask bits 1:0 choose bus interleaving: address bit 6 selects between bus ID
+  bit 0 values and address bit 7 between bus ID bit 1 values (inferred from the
+  pairs on pp.6-13, 6-14; J10). Mask bit 2 interleaves modules only.
+- The BIU then reorders the address as in `ic_interleave.tsv`. No bit is
+  dropped, so addresses stay unique when two buses merge onto one [6-11].
+- The BIU recognizes a normal and a back-up range. The State register enables
+  each (section 7).
 
-## 5. Register Map (if applicable)
+### 2.3 Accesses that span two buses
 
-| Address | Name | Access | Description |
-|---------|------|--------|-------------|
-| 0x00 | CTRL | RW | Control register |
-| 0x04 | STATUS | RO | Status register |
+An access crossing a 64- or 128-byte interleave boundary is a multiple module
+access (MMA). Two BIUs share it [6-12, DS p.14]:
 
-## 6. Timing Requirements
+- MMAL/ covers the low part and MMAH/ the high part. Each is asserted at the
+  start and released when that part has finished on the memory bus.
+- A line asserted again for one cycle says that part met an error. The access
+  is then retried or cancelled.
+- On a read, the low BIU returns its bytes first. The high BIU counts them on
+  ICS and continues. For an odd start address both drive the bus at the
+  boundary: the low BIU on ACD7:0 and the high BIU on ACD15:8.
 
-- Clock frequency: TBD
-- Setup/hold: Standard synchronous design
-- Latency: TBD cycles
+## 3. Memory bus messages
 
-## 7. Error Handling
+`ic_bus_messages.tsv` gives the first word and the control (CTL) sequence.
 
-Describe error conditions and how they are handled.
+- A request carries address bits 23:16 with the operation, then bits 15:0,
+  then write data. Length is 1 to 16 bytes, coded as length minus one.
+- CTL 000 (request) or 010 (reply) warns that one cycle remains.
+- An idle bus floats to all ones, which is CTL 111 and valid parity.
+- Parity: CHK1 makes the ones among odd-numbered MACD bits, CTL1 and CHK1 even.
+  CHK0 makes those among even-numbered MACD bits, CTL2, CTL0 and CHK0 odd
+  [5-13, DS p.17].
+- A receiver waits two cycles after a message before using it, so that an error
+  report can stop it [7-7].
 
-## 8. Power Considerations
+### 3.1 Pipeline
 
-Clock gating, power domains, etc.
+- Up to three requests may await replies. Replies return in request order.
+- A request raises the depth, a reply lowers it, a notification leaves it
+  unchanged but also waits while the pipeline is full [P307].
+- A BIU may drive a request or notification when its grant is at the head of
+  the grant queue, the pipeline is not full and the bus is not busy.
+- A node may drive a reply when it is next to reply, the bus is not busy, and
+  either no grant is waiting or the pipeline is full [P307].
 
-## 9. Constraints
+### 3.2 Timeout
 
-- Area: TBD
-- Power: TBD
-- Performance: TBD
+If a reply does not come within the timeout (section 6.2), every node treats it
+as received. The waiting BIU signals a bus error to its processor. No error
+report is made. This is meant for configuration mistakes [5-17, 5-18].
+
+### 3.3 Read-modify-write
+
+The lock is held in the MCU [6-12]. ICA gives the messages but not the protocol.
+From P307:
+
+1. An RMW read goes through normal arbitration.
+2. The MCU replies with data and locks, or with "RMW Read Locked" (FFFC).
+3. On FFFC the BIU puts the access on its RMW queue and sends RMW Enqueue
+   (notification FFFF). All other BIUs queue a matching place.
+4. A BIU whose RMW read arrives while others are queued joins the queue behind
+   them.
+5. "RMW Write Acknowledge" (FFFE) pops every RMW queue. The BIU whose turn it is
+   repeats its RMW read.
+6. Ordinary reads and writes continue throughout.
+
+Queue depth and the size of the locked region are not documented (J7).
+
+## 4. Arbitration [P880]
+
+ICA promises this in Appendix F but omits it. DS confirms the signals and a
+"binary arbitration sequence" on a 6-bit ID. The ID is the Logical ID [B-9, 10-6].
+
+1. **Time order.** A BIU with a new request asserts NREQOUT for one cycle. Every
+   cycle with NREQ/ low opens one slot in all BIUs' queues, which fill in step.
+   Slots are served first come, first served.
+2. **Within a slot.** Every BIU with a request in the oldest slot asserts RQOUT.
+   RQ/ and CONT/ show the count one cycle later:
+
+   | RQ/ | CONT/ | Meaning |
+   | --- | --- | --- |
+   | 1 | 1 | none |
+   | 0 | 1 | one: that BIU is granted |
+   | 0 | 0 | two or more: examine the next ID bit |
+
+   On contention, a BIU with a 0 in the current bit (most significant first)
+   keeps requesting; one with a 1 holds. A holder that then sees any request
+   drops out until the next grant. If it sees none, all holders examine their
+   next bit. After each grant the remaining BIUs start again.
+3. **Grant queue.** Grants enter a three-deep queue in every node, so
+   arbitration runs ahead of the bus. The slot closes when all are granted.
+
+So within a slot the lowest logical ID wins. INIT loads the module ID with its
+bits reversed, to spread priority over neighbouring modules [B-9].
+
+The checker runs these rules on the patent's five-module example and gets its
+grants (5, 1, 2, 4, 3) in its cycles (5, 9, 14, 17, 19).
+
+## 5. Interprocessor messages
+
+- A processor writes a destination ID to its IPC register. The BIUs send it as a
+  notification on buses 0 and 2, treated like an MMA so both copies agree [9-3].
+- ID 0 is broadcast. A BIU accepts a message whose ID matches its Processor ID.
+- A read returns bit 0 local, bit 1 global and bit 2 reconfigure [B-20]. Service
+  order is reconfigure, global, local [P494; also the 43203 spec].
+- The BIU on bus 0 answers if its normal range is enabled, and the one on bus 2
+  if its back-up range is. The other updates its copy.
+- Every BIU raises its own reconfigure bit on any permanent error [8-9], unless
+  recovery is disabled [10-1].
+
+## 6. Error handling
+
+### 6.1 Report
+
+A report is 17 bits, serial, most significant first: start 1, 0; sequence;
+type (4); bus ID (3); module ID (6); even parity [7-5]. A one is low on the line
+and wins a wired OR, so the higher type wins, then the higher node ID. A node
+that sends 0 and reads 1 stops.
+
+1. The detecting node sends on BERL with sequence 0, starting no later than one
+   clock after the last cycle of the faulty message. The bus stops at the start
+   bits.
+2. BIUs on that bus repeat it on MERL with sequence 1.
+3. All BIUs repeat it on BERL with sequence 1. Then every node logs it.
+
+A report further along wins over an earlier phase, and a line already in use
+blocks new senders [7-8]. A fault seen on the report lines themselves sets a
+flip-flop. The node propagates "No Error" this time and reports BERL or MERL
+Parity in the next cycle [7-9].
+
+`ic_error_types.tsv` lists causes and actions. When several apply, a module
+error outranks an arbitration error, which outranks parity [5-15].
+
+The log keeps the latest report and a count that stops at 3. An Interchange
+command clears the count and sets the permanent bit in all nodes [7-14]. With
+master/checker pairs, software must do this before reading the log after a cold
+start, because the two may differ.
+
+### 6.2 Recovery [ch.8]
+
+One interval is used for all timeouts:
+`(Timeout Duration * 65536 + 128)` clocks, or 16 us to 2.09 s at 8 MHz.
+
+1. After logging, all nodes wait one interval with the bus idle. Bus
+   arbitration state is discarded, new processor requests are stretched, and
+   errors are ignored except Unsafe Module, which is latched.
+2. The permanent error window lasts one more interval. Pending accesses are
+   retried in two slots. First come writes, RMW writes, Force Bad ECC, and RMW
+   reads whose other half is done. Then come reads and other RMW reads.
+3. In an MMA, the half already done of an RMW read is repeated as a plain read,
+   and of an RMW write as a plain write, so locks are neither waited for nor
+   cleared twice.
+4. The primary of a married pair starts as the active one.
+5. An error is **permanent** if it repeats in the window with the same type and
+   the same area: bus ID for bus errors, module ID for module errors, both for
+   bus/module errors. Unsafe Module is permanent at once.
+
+After a permanent error, each node acts on its own during the start of the next
+waiting interval [8-7 to 8-9]:
+
+| Node | Action |
+| --- | --- |
+| In the failed module | Bus state 0000, interconnect access disabled, MERL ignored. It still answers register and IPC requests, and reports errors as Bus/Module-Low |
+| Married to the failed module | Clear Married, and serve every access |
+| On the failed bus | Switch the bus state (section 7); stop error reports and MERL propagation |
+| On its partner bus | Take over both address ranges, if paired |
+| With half of an MMA write done, module failed, not married | Send Force Bad ECC to its own half, so that the inconsistent data cannot be read [9-4] |
+
+Force Bad ECC is `1010LLLL` with the address of the bytes already written. The
+MCU acknowledges it like a write [P307] (J8).
+
+### 6.3 Bad access flag [9-2, 10-3]
+
+A timeout or a deactivated bus during an N-local access sets Diagnostic bit 6.
+Until it is cleared, N-local accesses other than my-BIU do nothing: reads return
+undefined data and the processor sees normal completion.
+
+## 7. Bus switching
+
+Buses pair as 0/2, 1/3, 4/6 and 5/7. The State register holds, from bit 6 to
+bit 3, BEB BEN EB EN: the enables of the partner bus's back-up and normal ranges,
+then this bus's own. **The figures print the four bits in the opposite order**;
+`ic_bus_states.tsv` gives both.
+
+INIT gives 0000, or normal four-way if ACD7 (redundant bus) is 1. A permanent
+module error gives 0000.
+
+Adopted next states, in **figure code**, with AN and AB meaning "activate the
+normal (or back-up) bus". Blank means no change.
+
+| State | AN | AB | DN | DB | I |
+| --- | --- | --- | --- | --- | --- |
+| **Four-way** | | | | | |
+| 0000 null | 1000 | 0010 | | | |
+| 1000 normal up | | 1010 | 0000 | | |
+| 0010 back-up up | 1010 | | | 0000 | |
+| 1010 normal | | | 0011 | 1100 | 0101 |
+| 0101 interchanged | | | 0011 | 1100 | 1010 |
+| 0011 normal down | 1010 | | | 0000 | |
+| 1100 back-up down | | 1010 | 0000 | | |
+| **Not four-way, redundant bus** | | | | | |
+| 0000 null | 1000 | 0010 | | | |
+| 1000 normal up | | | 0011 | 1100 | 0010 |
+| 0010 back-up up | | | 0011 | 1100 | 1000 |
+| 1010 normal | | | 0011 | 1100 | 0101 |
+| 0101 interchanged | | | 0011 | 1100 | 1010 |
+| 0011 normal down | 1000, or 0010 if SPARE | | | 0000 | |
+| 1100 back-up down | | 1000, or 0010 if SPARE | 0000 | | |
+
+- Without four-way interleaving or a redundant bus, only null and normal up
+  occur: AN and DN move between them.
+- DN and DB are a detach, or a permanent error, on the normal or back-up bus.
+- SPARE is bus ID bit 1 on a BIU and 0 on an MCU [6-17].
+- Attach must be sent to the *partner* of the bus being activated, because a
+  dead bus cannot carry the report [6-18].
+- Commands act through their error report and the retry sequence, so no access
+  is lost. All are acknowledged first [10-6].
+
+## 8. Checking and shadowing
+
+### 8.1 Master and checker
+
+Two BIUs share their pins. The master drives; the checker compares (functional
+redundancy checking, FRC). ACD0 at INIT chooses: 1 master, 0 checker.
+Diagnostic bit 2 swaps the roles. MACD, CTL and CHK are compared only while
+MBOUT is asserted. NREQOUT is compared always [5-1].
+
+BCHK toggles every clock and loops through the external buffers. ACD6 enables
+this buffer check at INIT. BCHK stays low during INIT [9-2].
+
+### 8.2 Primary and shadow
+
+Two self-checking modules can be *married*. They run in lock step with equal
+processor and logical IDs. One is active and drives the bus; both receive. The
+roles swap after each bus request, starting with the primary [6-5].
+
+Set-up order: stop both processors; disable IPCs; equalize processor IDs, then
+logical IDs; set Shadow in one; write each other's module ID to Spouse ID; set
+Married in the primary, then in the shadow; send Clear PU to one BIU of the
+pair; enable IPCs; send a local IPC to reset, then a start-up IPC [6-3 to 6-5].
+
+To split them: stop the processor, disable IPCs, clear Married, clear Shadow,
+give the former shadow new logical and processor IDs, enable IPCs, and send a
+start-up IPC to both [6-6].
+
+## 9. Commands
+
+| Register | Access | Effect |
+| --- | --- | --- |
+| 18 Clear PU | write | Assert CLRPUOUT; synchronizes a married pair |
+| 1B Test Detection | read | Return Test Detection Data while inverting one side of every detector. Reports No Error if all trip, else Module. Not through my-BIU |
+| 1C Test Report | write | Send a Test Report. Data 1:0: 00 primary checker, 01 primary master, 10 shadow checker, 11 shadow master |
+| 1D Interchange | write | All bus pairs swap roles; clears log counts, sets permanent bits |
+| 1E Detach | write | Deactivate the bus this node is on |
+| 1F Attach | write | Activate this bus's partner |
+
+Write data is ignored except for Test Report.
+
+## 10. INIT
+
+`biu_init.tsv` lists the pins sampled. INIT/ lasts 20 to 100 clocks [DS].
+A MACD parity error during INIT, or a module ID parity error at **any** time,
+locks the node in the INIT state until INIT/ is asserted again [9-1]. Outputs are
+off and BCHK stops.
+
+The error log's type, bus and module fields survive INIT, to show what caused a
+crash [B-6].
+
+## 11. External interface
+
+`biu_pins.tsv` lists all 68 pads. DS limits: 8 MHz maximum, clock period 125 to
+1000 ns, CLKB a quarter period behind CLKA, 5 V. ACD cycle rules are those of the
+[43203 packet bus](../../intel_43203/spec/spec.md). The BIU's own latency is not
+documented.
+
+## 12. Verification notes
+
+What the checker compares: Appendix A against B and C; INIT parameters in both
+directions; Tables 7-1, 7-2, B-2, B-3, C-2 and C-3; every message's CTL sequence
+against Figure F-1; interleave masks; the five switching diagrams; pad lists;
+the arbitration example.
+
+What it cannot show: a fact printed once and copied wrongly. In a test with 260
+random single-cell errors, 249 were caught. The 11 misses were such facts, mostly
+field names and bounds. Those figures were read from page images.
+
+Before RTL sign-off, this member needs an oracle that is not written from these
+same pages. None has been found.
+
+## 13. Assumption and discrepancy ledger
+
+"Adopted" is what RTL and models should use until better evidence appears. RTL
+that depends on an entry carries an `ASSUMPTION:` comment with its number.
+
+| ID | Issue | Adopted |
+| --- | --- | --- |
+| J1 | Null to back-up up: Figure F-2 requires `4WAY or not RED`; Figures 6-2 and F-4 require RED | RED. With F-2 as printed, the two buses of a pair disagree about each other after an attach. With RED they agree in every state |
+| J2 | AN and AB mean "attach *from* that bus" in F-2 and F-4, but "attach *that* bus" in 6-1, 6-2 and F-3 | The second. The figures agree once translated |
+| J3 | Figure 6-2 prints "BB" for AB and "INIT" for I, and lets DN lead from 1000 to both 0000 and 0011. 6-2 and F-4 omit exits from 1010 or 0101 that F-2 has | F-2 |
+| J4 | Table 7-1 lists Toggle as a BIU and MCU command; B-2 says n/a for the BIU, and B-1 to B-29 have no such command | MCU only |
+| J5 | State bit 7: the figure sets it to 1 at INIT, with 1 = memory and interconnect accesses disabled. The text says it is "reset" on a permanent module error, and p.8-7 calls it "Enable Local", cleared then | 1 = disabled. INIT gives 1, and a permanent module error sets it. How software first clears it is not explained; my-BIU access is assumed to work |
+| J6 | Activity bit 1: figure marks it hardware-only; the text says writing 0 clears it | Writable to 0 |
+| J7 | RMW queueing is only in P307. Queue depth and lock size are not given anywhere | Section 3.3. One lock per MCU ("the MCU is already locked", P307) |
+| J8 | ICA describes Force Bad ECC but gives no encoding | P307's `1010LLLL`. It collides with no ICA code |
+| J9 | Interconnect write is `0101000B` in ICA F-5 and `0110000L` in P307 | ICA |
+| J10 | How a BIU matches interleave bits with its bus ID is not stated. Nor is the byte position of odd-length or odd-address data, or whether 16 bytes at an odd address need nine data cycles | Section 2.2 for selection. Data placement is open and blocks the data path |
+| J11 | ICS is an output in Table 5-5 and an input in DS | Input: ICSOUT/ is the output |
+| J12 | MACD and arbitration FRC errors: Table 5-5 says "bus"; Table 7-1 says Module for MACD and Bus Arbitration for RQOUT and MBOUT; p.10-2 also says module | Table 7-1 |
+| J13 | P880's state text does not mention ID bit 0 in its last state, though it says the scan runs to bit 0 | Bit 0 is examined; otherwise IDs differing only there would tie |
+| J14 | The report's parity is "over the message", with the start bits listed as its first field; p.5-15 speaks of 16 bits; P494 calls it both odd and even | Even over all 17 bits. Leaving out the start bits would invert it |
+| J15 | Text on B-11 calls Spouse ID register 04; it is 05 (B-10, A-2). Chapters 7 and 8 say Enable Primary and Backup for EN and EB | Appendix B names and numbers |
+| J16 | p.9-3 gives bus 2 the reads when its *back-up* range is enabled. In normal four-way state that range is off, so only bus 0 answers | As printed |

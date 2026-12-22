@@ -1,0 +1,19 @@
+# Error report types. Source: Intel 172487-001 (Interconnect ARM, Dec 1982), Tables 7-1, 7-2, B-2, B-3, C-2, C-3. The higher code wins arbitration.
+# biu/mcu: detecting condition from B-2/C-2 (n/a = not generated). area: Table 7-2. Actions: B-3 and C-3, which agree.
+code	name	biu	mcu	area	transient	permanent
+15	BERL Parity	BERL error	n/a	bus	retry	bus switch
+14	MERL Parity	MERL error	n/a	module	retry	module switch
+13	Unsafe Module	n/a	array FRC error	module	always permanent	module switch
+12	Bus Arbitration	bus arbitration	n/a	bus	retry	bus switch
+11	Bus/Module-High	n/a	BERL or bus arbitration	bus+module	retry	bus+module switch
+10	No Error	command	command	none	none	n/a
+9	Module	module	module	module	retry	module switch
+8	Bus Parity	bus parity error	n/a	bus	retry	bus switch
+7	Bus/Module-Low	broken module	broken module or bus parity	bus+module	retry	bus+module switch
+6	Uncorrectable ECC	n/a	ECC	module	retry+stage	module switch
+5	Correctable ECC	n/a	ECC	module	retry+stage	n/a
+4	Test Report	command	command	none	none	n/a
+3	Interchange	command	command	bus	n/a	bus exchange
+2	Attach	command	command	bus	attach bus	n/a
+1	Detach	command	command	bus	detach bus	n/a
+0	Toggle	n/a	command	none	none	n/a

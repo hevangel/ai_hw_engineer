@@ -2,7 +2,7 @@
 
 Canonical issue: [#479](https://github.com/hevangel/ai_hw_engineer/issues/479). One family folder and one public card; one native sub-issue per physical chip. Parent program: [ai_engineer#490](https://github.com/hevangel/ai_engineer/issues/490).
 
-**Status: planned. No RTL, simulation, formal proof or synthesis exists.** This folder holds the source inventory, revision decision and per-member scaffolds only. Nothing here claims a working implementation.
+**Status: specifications written. No RTL, simulation, formal proof or synthesis exists.** This folder holds the source inventory, the revision decision and a written specification for each member, with checked tables. Nothing here claims a working implementation.
 
 | Chip | Function | Member issue | Folder |
 | --- | --- | --- | --- |
@@ -32,6 +32,7 @@ Archive: <https://bitsavers.org/components/intel/iAPX_432/> (file names below ar
 | 171874-001 43203 data sheet, Feb 1981 | IP implementation, pins |
 | 210963-001 43204/43205 data sheet, Mar 1983 (preliminary) | BIU/MCU, fault tolerance |
 | 172487-001 Interconnect Architecture Reference Manual | Bus and interconnect protocol |
+| US [4,473,880](https://patents.google.com/patent/US4473880A/en), [4,480,307](https://patents.google.com/patent/US4480307A/en), [4,438,494](https://patents.google.com/patent/US4438494A/en) | Intel interconnect patents: arbitration, RMW queue and bus grant rules missing from 172487-001. They describe an embodiment |
 | 172098-001, 172172-001, System_432_670_Logic_Manual_Schematics | 432/600, 432/670 board-level profiles |
 | 171821-001, 171858-001B, Organick 1983 | Background and tutorial; not normative |
 
@@ -62,4 +63,6 @@ The encoding tables agree with two third-party transcriptions apart from the fiv
 
 The [43203 specification](intel_43203/spec/spec.md) covers the Interface Processor at Release 2.1: windows, the 28 functions (29 table rows across the two modes), physical mode, messages, dispatching, initialization, faults, interrupts and pins. Its ledger (I1 to I20) records one gap that blocks message functions: the Release 2 port, carrier and communication segment layouts (I10). The descriptor layouts were recovered from the 1981 Workstation User's Guide (172097-001).
 
-Open next steps: decide how to use AdaPX as an executable reference; locate real Release 3.2 code or hardware results for the open ledger items; find a Release 2 GDP manual (171860-002, not found online as of December 2026) for the 43203; member specs for 43204 and 43205.
+The [43204](intel_43204/spec/spec.md) and [43205](intel_43205/spec/spec.md) specifications cover the fault-tolerant interconnect: registers, memory bus messages, arbitration, error reporting, recovery, bus switching, shadowing, and the MCU's error correction and refresh. Their ledgers (J1 to J16, K1 to K12) list what the manual contradicts or omits, including the byte placement of odd accesses, the lock size and the check bit polarity.
+
+Open next steps: decide how to use AdaPX as an executable reference; locate real Release 3.2 code or hardware results for the open ledger items; find a Release 2 GDP manual (171860-002, not found online as of December 2026) for the 43203; find the interconnect Electrical Specification (172867, not found either) for the open 43204/43205 items; then implementation and test plans.

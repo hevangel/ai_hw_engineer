@@ -1,66 +1,226 @@
-# Specification: intel_43205
+# Specification: Intel iAPX 43205 (Memory Control Unit)
 
-## 1. Overview
+**Status: specification only. No RTL, simulation, formal proof or synthesis
+exists.** The target is architectural behaviour: registers, bus messages, error
+correction, refresh and recovery. Storage array cycle timing is not documented in
+the available manuals and is out of scope.
 
-Brief description of the chip functionality and purpose.
+A Memory Control Unit (MCU) joins one storage array to the memory bus (MACD). It
+corrects single-bit errors, refreshes and scrubs the array, holds the
+read-modify-write lock, and can move to a second bus if its own fails. It never
+sends requests.
 
-## 2. Features
+Sources, tags (ICA, DS, P307, P494) and the rules shared with the BIU are in the
+[43204 specification](../../intel_43204/spec/spec.md): bus messages (section 3),
+error reports and recovery (6), and bus switching (7). ICA page numbers have no
+tag.
 
-- Feature 1
-- Feature 2
-- Feature 3
+| File | Contents |
+| --- | --- |
+| [`mcu_registers.tsv`](mcu_registers.tsv) | 70 register fields with INIT value, access and page |
+| [`mcu_init.tsv`](mcu_init.tsv) | INIT parameters |
+| [`mcu_pins.tsv`](mcu_pins.tsv) | 68 pads |
+| [`mcu_ecc.tsv`](mcu_ecc.tsv) | ECC syndromes |
+| [`mcu_slad_map.tsv`](mcu_slad_map.tsv) | Address bits on the storage bus, by RAM type |
 
-## 3. Interfaces
+`python3 ../intel_43204/scripts/check_interconnect_tables.py` checks them.
 
-### 3.1 Port List
+## 1. Memory accesses
 
-| Port | Direction | Width | Description |
-|------|-----------|-------|-------------|
-| `clk` | input | 1 | System clock |
-| `rst_n` | input | 1 | Active-low synchronous reset |
-| | | | |
+- The MCU answers when address bits 23:16 on the memory bus lie between Memory
+  Start and Memory End [C-18]. This address has already been reordered by the
+  BIU. The MCU must also have Memory Enabled = 1 and a bus state other than
+  0000. INIT clears Memory Enabled.
+- An array word has 32 data bits, 7 check bits and a spare bit. The array address
+  has 20 bits, so an MCU covers up to 4 Mbytes.
+- P307 says the MCU subtracts the start address, so that an array always begins
+  at 0. ICA does not say (K5).
+- **Read.** Data normally goes out before it has been checked. The BIU holds it
+  until an error report could have arrived [5-11]. With *staging* the MCU checks
+  and corrects first. Staging applies in the permanent error window, and always
+  when State bit 9 is 1.
+- **Write.** Every write is a read, check, merge, write sequence. The check
+  proves that the RAMs hold the right address before anything is changed [5-10].
+- **Force Bad ECC.** Writes the complement of the correct check bits to every
+  word that contains an addressed byte [9-4, P307] and sets the FBE flag. Later
+  reads give syndrome 7F, an uncorrectable error.
+- **RMW lock.** Held in the MCU, with no timeout [5-10]. It moves with the MCU
+  when the bus switches [6-12].
 
-### 3.2 Interface Protocols
+## 2. Error correction
 
-Describe any bus protocols (AXI, APB, custom handshake, etc.)
+The code covers the 32 data bits and the 20 array address bits [5-10].
 
-## 4. Functional Description
+- `mcu_ecc.tsv` gives the syndrome for each single wrong bit. That is also the
+  column of the check matrix for that bit, so check bit *i* is the parity of all
+  data and address bits whose syndrome has bit *i* set.
+- All 59 columns are distinct and have odd weight. Any two wrong bits therefore
+  give a nonzero, even-weight syndrome, which is never mistaken for a single
+  error.
+- Whether each check bit is stored true or inverted is not documented (K3).
 
-### 4.1 Operation Modes
+| Syndrome | Meaning | Report |
+| --- | --- | --- |
+| 00 | no error | |
+| listed D or E bit | correctable | Correctable ECC |
+| listed A bit | wrong address | Uncorrectable ECC; no write is done |
+| 7F | forced bad | Uncorrectable ECC |
+| any other | several bits | Uncorrectable ECC |
 
-Describe modes of operation.
+An uncorrectable error found by the *passive* MCU of a married pair, after the
+active one has replied, is reported as Unsafe Module, because no retry will
+follow [5-11].
 
-### 4.2 Data Flow
+Diagnostic bits change this [C-16, 10-2]:
 
-Describe how data moves through the design.
+| Bit | Name | Effect when 1 |
+| --- | --- | --- |
+| 4 | disable scrub report and log | Errors found by scrubbing are neither logged nor reported |
+| 5 | disable ECC error reporting | Logged but not reported |
+| 8 | disable ECC correction | Data is not corrected, for reads or the read part of a write |
+| 9 | enable scrubbing | Refresh corrects errors. Also, an uncorrectable error stops the write part; when 0, the write goes ahead |
 
-### 4.3 Control Logic
+### 2.1 Array error log
 
-Describe the control state machine and sequencing.
+Registers 0D and 0E keep the first error: address, syndrome and flags. Later
+errors only set "additional unlogged error". Software clears the flags by
+writing 0. Scrub errors are logged and reported only when the log is empty [7-15].
 
-## 5. Register Map (if applicable)
+### 2.2 Spare bit
 
-| Address | Name | Access | Description |
-|---------|------|--------|-------------|
-| 0x00 | CTRL | RW | Control register |
-| 0x04 | STATUS | RO | Status register |
+Spare Bit Select 0 to 31 replaces that data bit with the spare RAM, and 32 to 38
+replaces check bit 0 to 6. Any other value, including the INIT value 63, disables
+it [C-19, 6-8]. After a switch, scrubbing corrects the spare bit word by word and
+reports a burst of single-bit errors.
 
-## 6. Timing Requirements
+Chip order is spare 0, data 1 to 32, check bits 33 to 39 [C-19].
 
-- Clock frequency: TBD
-- Setup/hold: Standard synchronous design
-- Latency: TBD cycles
+## 3. Refresh and scrubbing
 
-## 7. Error Handling
+- The interval decrementer counts clocks. At zero it reloads from Refresh Interval
+  and requests a refresh. The INIT value 77 gives 128 cycles in 1.9712 ms at
+  5 MHz [C-25].
+- The 20-bit refresh address counts down. On reaching zero it reloads with Array
+  Address Size in the top 6 bits and ones below, so `size + 1` regions of 16K
+  words are covered [C-27].
+- Each refresh also reads one word and checks it; with scrubbing enabled it
+  writes back a corrected word.
+- Diagnostic bit 10 stops refresh requests, but the decrementer still counts.
+  Bit 11 requests refresh continuously, at lower priority than accesses [10-2].
+- The decrementer holds its value during INIT. **Clear Memory must be issued
+  after a cold start** to load it [C-26].
 
-Describe error conditions and how they are handled.
+## 4. Storage bus
 
-## 8. Power Considerations
+SLAD19:0 carries the array address in one cycle, then data in two.
 
-Clock gating, power domains, etc.
+- `mcu_slad_map.tsv` places address bits by RAM type (Device Type bits 15:14).
+  Type 11 is undefined.
+- **Partial RAMs.** Chips with one bad quarter are usable. The two address bits
+  that select a quarter (15:14 for 64K RAMs, 17:16 for 256K) become
+  `bits XOR NOT type`, where type is Device Type bits 13:12. The bad quarter
+  then lies at the top (11), and Memory End is set below it. Type 11 changes
+  nothing: a good RAM [C-8].
+- Which half is transferred first is given only by P307: 20 data bits, then 12
+  data bits with the check and spare bits (K6).
+- Signals: RAS/ starts a cycle, WE/ writes, DEIN/ says SLAD is ready for array
+  data, and REFRESH marks a refresh cycle [DS p.18, 19].
+- Device Type bit 8 chooses nominal (1) or one clock longer (0) access. Bit 7
+  selects Ripplemode reads. Bit 9 checks for row crossings and must be 1 when
+  bit 7 is 0 [C-8].
 
-## 9. Constraints
+## 5. Two buses
 
-- Area: TBD
-- Power: TBD
-- Performance: TBD
+An MCU is wired to a normal and a back-up bus, whose IDs differ in the middle bit.
+BUSSEL selects one from bus ID bit 1 and the bus state [C-10]; its polarity is not
+given. Switching follows section 7 of the 43204 specification with SPARE = 0.
+
+- State bit 8 (four-way) must match the BIUs' interleave setting.
+- The bus state bits can be written only while Diagnostic bit 12 is 1.
+- The Toggle command (17) inverts the middle bit of the bus ID. It assigns modules
+  to buses at start-up and leaves the bus state alone [6-18].
+- Bus ID always names the normal bus, even while the back-up is in use [C-10].
+
+## 6. Shadowing
+
+Two MCUs with identical arrays can be married. Differences from BIUs [6-8 to 6-11]:
+
+- They stay in step by message, not by clock, since refresh and corrections
+  differ. The active role swaps after each reply.
+- The passive MCU can be at most one access behind, so the input queue holds
+  **four** requests although the bus allows three. If an error report arrives
+  while it is behind, it first finishes that access.
+- Register accesses are not shadowed: each MCU answers to its own module ID.
+- There is no logical ID.
+
+Set-up: stop accesses; make the arrays identical (Clear Memory or copying); set
+Shadow in one; give both the same address range; set Married in the primary, then
+in the shadow. The manual's list leaves out Spouse ID, but C-11 requires it before
+Married is set.
+
+After a permanent failure of its module, an MCU clears Memory Enabled, stays on
+its bus and still answers register accesses [8-7].
+
+## 7. Commands
+
+Accesses use the address in registers 0C and 0B.
+
+| Register | Access | Effect |
+| --- | --- | --- |
+| 14, 15 Access Data | read | Low or high half of the word, uncorrected; errors are still logged and reported |
+| | write | Correct the other half, then write the word with new check bits |
+| 16 Access ECC Bits | read | The 7 check bits, unchecked |
+| | write | Correct the data, then write it with the given check bits |
+| 17 Toggle | write | Section 5; reports Toggle |
+| 18 Clear Memory | write | Load both refresh counters and zero the array. Requests queue meanwhile |
+| 19 Clear Location | write | Zero one word with correct check bits; acknowledged when done |
+| 1B Test Detection | read | Reads the addressed word, inverts every detector and returns the low half. Reports No Error if all trip, else Module |
+| 1C Test Report | write | Data bit 0: 0 checker, 1 master (K7) |
+| 1D, 1E, 1F | write | Interchange, Detach, Attach: as on the BIU |
+
+Commands that send a report, and Clear Memory, are acknowledged before they run
+[10-6, 10-8]. Accesses queued behind a long Clear Memory can time out.
+
+## 8. INIT
+
+`mcu_init.tsv` lists the pins. SLAD is sampled in two phases, D1 and D2.
+BCHKIN/M chooses master (1) or checker (0) [5-11, DS]. INIT/ lasts 40 to 100
+clocks [DS]. Parity errors lock the node in INIT as on the BIU.
+
+A **warm start** (MACD11 = 1) keeps both refresh decrementers, Spare Bit Select
+and the array error log [C-14]. The array itself should then survive, though the
+manual does not say so.
+
+## 9. Error causes
+
+| Detected | Report |
+| --- | --- |
+| Mismatch on SLAD, RAS/, WE/, DEIN/, REFRESH | Unsafe Module |
+| Mismatch on MACD, CTL, CHK; buffer check | Module |
+| Mismatch on MBOUT; BERL parity or sequence | Bus/Module-High |
+| MACD parity | Bus/Module-Low |
+| Any, after the module has failed | Bus/Module-Low |
+
+An MCU reports bus faults as bus *and* module, since it could otherwise carry its
+own fault to the other bus. A BIU's plain Bus report outranks it if the bus itself
+is at fault [5-17, 7-11].
+
+## 10. Assumption and discrepancy ledger
+
+Ledger J in the 43204 specification covers shared items. "Adopted" and the
+`ASSUMPTION:` rule are as there.
+
+| ID | Issue | Adopted |
+| --- | --- | --- |
+| K1 | Array size pins at D1: C-27 says SLAD15:10; D-4 says 14:9 | 14:9. SLAD15 is the buffer check enable on p.5-11, which agrees with D-4 |
+| K2 | Bus state is loaded from SLAD12 on C-13, but the redundant bus bit is SLAD16 on D-4 | SLAD16. SLAD12 lies inside the array size field |
+| K3 | Check bit polarity, and so the check bits stored for zero data at address 0, are not given | None. RTL needs a parameter. Reports and corrections do not depend on it; Access ECC Bits does |
+| K4 | C-8 and C-9 number "memory bus address" bits 19 to 0. Taken as byte addresses, the byte select would go to the RAMs and a quarter of a 64K RAM would not be bits 15:14 | They number 4-byte words, so bit *n* is byte address bit *n* + 2 |
+| K5 | Subtracting Memory Start is only in P307. ICA and DS do not describe it, and C-8's remapping needs addresses that start at 0 | Subtract. To be confirmed: with arrays aligned to their size there is no difference |
+| K6 | Order of the two SLAD data cycles is only in P307 | High half first |
+| K7 | Test Report data bit 0: C-36 says 0 = master; 7-19 and 10-7 say 0 = checker, for both chips | 0 = checker |
+| K8 | Toggle reports "toggle error" on C-32, but No Error on 10-8 | Toggle, type 0: Tables 7-1 and C-2 agree |
+| K9 | C-34 names the address registers 0B and 0A; they are 0C and 0B. C-14 points to Appendix E for bus switching; it is F. C-8 writes "c" for the array speed bit "s" | Corrected |
+| K10 | Lock size, reply latency, refresh against access priority, and the SLAD cycle sequence are not given | Open. They block a timing model, and lock size blocks the RMW oracle |
+| K11 | DS calls a buffer check failure both a "bus error" and a "module error" on p.17 | Module [5-9] |
+| K12 | Error Log High address: text says cleared by cold INIT, the figure shows no INIT value | Cleared |

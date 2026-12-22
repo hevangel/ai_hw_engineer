@@ -1,0 +1,20 @@
+# iAPX 43205 INIT parameters. Source: Intel 172487-001 (Interconnect ARM, Dec 1982), pp.D-4, D-5. D1 and D2 are the two SLAD phases.
+bus	hi	lo	name	destination
+MACD	15	12	customer value	0B (whole bus loaded)
+MACD	11	11	warm start	06 warm start
+MACD	10	8	bus ID	02 bus ID
+MACD	7	0	customer value	0B (whole bus loaded)
+D1	19	19	reserved	-
+D1	18	17	partial RAM type	01 partial RAM type
+D1	16	15	board type	01 board type; 06 EN and BEN (bit 16)
+D1	14	9	array size	11 array address size
+D1	8	8	reserved	-
+D1	7	7	module ID even parity	02 module ID parity
+D1	6	1	module ID	02 module ID
+D1	0	0	reserved	-
+D2	19	6	reserved	-
+D2	5	5	speed read	01 speed read
+D2	4	4	E field	01 E field
+D2	3	3	boundary check	01 boundary check
+D2	2	2	array speed	01 array speed
+D2	1	0	RAM type	01 RAM type
