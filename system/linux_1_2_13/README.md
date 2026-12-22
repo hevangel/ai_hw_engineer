@@ -17,7 +17,9 @@ LINUX12_BOOT_DISK=/path/to/bare LINUX12_ROOT_DISK=/path/to/color.gz \
 
 To select variant configurations, set `LINUX12_CPUS` on the same
 invocation. The names are `486a` for the Intel i486DX A-step opcode map,
-`486sx` for the early Intel i486SX, and `am486dx` for the AMD Am486DX Bx.
+`486sx` for the early Intel i486SX, `am486dx` for the AMD Am486DX Bx and
+`cx486dlc`, `cx486slc` and `cx486dx` for the Cyrix Cx486 models with their
+on-chip caches enabled.
 
 [Slackware 3.0 bare boot image](https://www.ibiblio.org/pub/historic-linux/distributions/slackware-3.0/bootdsks.144/bare)
  · [Slackware 3.0 color root image](https://www.ibiblio.org/pub/historic-linux/distributions/slackware-3.0/rootdsks/color.gz)
