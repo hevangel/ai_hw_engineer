@@ -34,6 +34,22 @@ module p5_cpu import p5_pkg::*; #(
     output logic iu, iv, ibt,
     output logic [3:0] bt,
     output logic [1:0] pm,
+    // local APIC (APIC = 1): APICEN and the ID are sampled at reset; INTR and
+    // NMI become LINT0 and LINT1. Messages, see p5_apic.
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic apicen,
+    input  logic [3:0] apic_id,
+    output logic apic_tx_valid,
+    output apic_msg_t apic_tx_msg,
+    input  logic apic_tx_ready, apic_rr_valid,
+    input  logic [1:0] apic_tx_status,
+    input  logic [31:0] apic_rr_data,
+    input  logic apic_rx_valid,
+    input  apic_msg_t apic_rx_msg,
+    /* verilator lint_on UNUSEDSIGNAL */
+    output logic apic_rx_hit, apic_rx_retry, apic_rx_focus,
+    output logic [7:0] apic_apr,
+    output logic [31:0] apic_rx_rdata,
     // bench observation
     output logic shutdown,
     input  logic dbg_single,
@@ -103,12 +119,59 @@ module p5_cpu import p5_pkg::*; #(
         perf_ext.code_miss = c_done;
     end
 
+    // Interrupt inputs of the core: the pins, or the local APIC. Data
+    // accesses to page FEE00000h go to the APIC when it is enabled.
+    logic core_intr, core_nmi, core_smi_n, core_init, core_vv, apic_sel, dc_ready;
+    logic [7:0] core_vec;
+    logic [63:0] dc_rdata;
+    if (APIC) begin : g_apic
+        logic en, irq, ext, sel_ext, in_ext, a_ready, a_nmi, a_smi, a_init;
+        logic [7:0] a_vec;
+        logic [31:0] a_rdata;
+        always_ff @(posedge clk) begin
+            if (!rst_n) en <= apicen;
+            // The acknowledge cycles of an ExtINT outlast its request.
+            if (!rst_n || inta_done || init) in_ext <= 0;
+            else if (intr_ack && sel_ext && !intr_vector_valid) in_ext <= 1;
+        end
+        p5_apic apic (
+            .clk, .rst_n, .init, .id_pins(apic_id),
+            .req(apic_sel), .we(mem_write), .dword(mem_dword && !mem_qword && !mem_split), .addr(mem_addr[11:0]),
+            .wdata(mem_out[31:0]), .rdata(a_rdata), .ready(a_ready),
+            .lint0(intr), .lint1(nmi), .intr(irq), .extint(ext), .vector(a_vec),
+            .ack(en && intr_ack && !sel_ext), .nmi(a_nmi), .smi(a_smi), .init_out(a_init),
+            .tx_valid(apic_tx_valid), .tx_msg(apic_tx_msg), .tx_ready(apic_tx_ready), .tx_status(apic_tx_status),
+            .rr_valid(apic_rr_valid), .rr_data(apic_rr_data),
+            .rx_valid(apic_rx_valid && en), .rx_msg(apic_rx_msg), .rx_hit(apic_rx_hit), .rx_retry(apic_rx_retry),
+            .rx_focus(apic_rx_focus), .apr(apic_apr), .rx_rdata(apic_rx_rdata)
+        );
+        assign apic_sel = en && mem_valid && !mem_walk && mem_addr[31:12] == 20'hfee00;
+        assign sel_ext = !en || ext || in_ext;
+        assign core_intr = en ? ext || irq : intr;
+        assign core_nmi = en ? a_nmi : nmi;
+        assign core_smi_n = smi_n && !a_smi;
+        assign core_init = init || a_init;
+        assign core_vv = (sel_ext ? intr_vector_valid : 1'b1) || inta_done;
+        assign core_vec = !sel_ext ? a_vec : intr_vector_valid ? intr_vector : inta_vector;
+        assign mem_ready = apic_sel ? a_ready : dc_ready;
+        assign mem_in = apic_sel ? {32'b0, a_rdata} : dc_rdata;
+    end else begin : g_pins
+        assign apic_sel = 0;
+        assign core_intr = intr;
+        assign core_nmi = nmi;
+        assign core_smi_n = smi_n;
+        assign core_init = init;
+        assign core_vv = intr_vector_valid || inta_done;
+        assign core_vec = intr_vector_valid ? intr_vector : inta_vector;
+        assign mem_ready = dc_ready;
+        assign mem_in = dc_rdata;
+        assign {apic_tx_valid, apic_tx_msg, apic_rx_hit, apic_rx_retry, apic_rx_focus, apic_apr, apic_rx_rdata} = '0;
+    end
+
     p5_core #(.TSC_RETIRE(TSC_RETIRE), .HAS_APIC(APIC)) core (
-        .clk, .rst_n, .nmi, .smi_n, .init, .flush_n, .a20m_n, .ignne_n, .ferr_n, .smiact_n, .shutdown,
+        .clk, .rst_n, .nmi(core_nmi), .smi_n(core_smi_n), .init(core_init), .flush_n, .a20m_n, .ignne_n, .ferr_n, .smiact_n, .shutdown,
         .mc_set, .mc_addr, .mc_type, .bt_target, .bt_code32, .ibt, .perf_ext, .pm,
-        .intr, .halted, .intr_ack,
-        .intr_vector(intr_vector_valid ? intr_vector : inta_vector),
-        .intr_vector_valid(intr_vector_valid || inta_done), .inta_req, .dbg_single,
+        .intr(core_intr), .halted, .intr_ack, .intr_vector(core_vec), .intr_vector_valid(core_vv), .inta_req, .dbg_single,
         .c_req, .c_addr, .c_cacheable, .c_pcd, .c_pwt, .c_done, .c_line_valid, .c_line(r_line),
         .cinv({snp_valid && snp_inv, st_valid}),
         .cinv_addr({snp_addr, st_line}), .csnoop_hit,
@@ -128,9 +191,9 @@ module p5_cpu import p5_pkg::*; #(
     p5_dcache dcache (
         .clk, .rst_n, .cd(core.cache_off), .nw(cr0[29]),
         .p_addr, .p_wt, .p_hit, .p_wr_ok, .p_rdata, .p_use, .p_we, .p_size, .p_wdata,
-        .req(mem_valid), .req_write(mem_write), .req_lock(mem_lock), .req_pcd(mem_pcd), .req_pwt(mem_pwt),
+        .req(mem_valid && !apic_sel), .req_write(mem_write), .req_lock(mem_lock), .req_pcd(mem_pcd), .req_pwt(mem_pwt),
         .req_bytes(mem_qword ? 4'd8 : mem_dword ? 4'd4 : mem_word ? 4'd2 : 4'd1),
-        .req_addr(mem_addr), .req_wdata(mem_out), .ready(mem_ready), .rdata(mem_in),
+        .req_addr(mem_addr), .req_wdata(mem_out), .ready(dc_ready), .rdata(dc_rdata),
         .st_valid, .st_line,
         .c_req, .c_line_addr(c_addr[31:5]), .c_dirty,
         .flush_req, .flush_wb, .flush_done,

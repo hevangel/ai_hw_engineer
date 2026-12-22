@@ -1,10 +1,10 @@
 """Directed programs for the system features of p5_core, checked by tb_arch.sv.
 
-    python3 tb/test_core_system.py events|debug|vm OUTPUT_DIR
+    python3 tb/test_core_system.py events|debug|vm|apic OUTPUT_DIR
 
 The replay oracle has no pins, SMM, machine checks or breakpoints, so the
 expected values come from Intel 241430-004: ch. 12-14 (gates, tasks,
-exceptions), 16 (INIT, MSRs), 17 (debugging), 18 (machine check), 20 (SMM), 22 (VM86),
+exceptions), 16 (INIT, MSRs), 17 (debugging), 18 (machine check), 19.3 (local APIC), 20 (SMM), 22 (VM86),
 25 (instructions) and 26 (performance counters). CR4.VME and CR4.PVI are in
 Appendix H, which Intel withheld; those values follow Intel SDM volume 3. The bench pins are I/O ports, see tb_arch.sv.
 """
@@ -117,7 +117,9 @@ class System(Program):
             jumps.append(len(s.code) + 1)
             s.emit(b"\xe9\0\0\0\0")
             dpl3 = 0x60 if v in (3, 4) or v >= 0x40 else 0
-            idt[8 * v:8 * v + 8] = self.idt.get(v) or gate(CODE0, entry, 0x8e | dpl3)
+            idt[8 * v:8 * v + 8] = gate(CODE0, entry, 0x8e | dpl3)
+        for v, g in self.idt.items():
+            idt[8 * v:8 * v + 8] = g
         common = s.here
         s.emit("push eax")
         s.emit("mov eax, ss:[esp + 4]", f"mov ss:[{VEC:#x}], eax")
@@ -753,10 +755,214 @@ def vm():
     return p.build()
 
 
+def apic():
+    p = System()
+    own = p.own
+    # Vectored interrupts log their number; LOG order shows priorities.
+    A = 0xfee00000
+    ID, VER, TPR, APR, PPR, EOI, RRR, LDR, DFR, SVR = (A + 16 * i for i in (2, 3, 8, 9, 10, 11, 12, 13, 14, 15))
+    ISR, TMR, IRR, ESR, ICR, ICRH = A + 0x100, A + 0x180, A + 0x200, A + 0x280, A + 0x300, A + 0x310
+    TIMER, LINT0, LINT1, ERROR, IC, CC, DCR = (A + i for i in (0x320, 0x350, 0x360, 0x370, 0x380, 0x390, 0x3e0))
+
+    def handler(v, eoi=True):
+        at = own.here
+        own.emit("push eax", "push ebx", f"mov ebx, ss:[{LOGN:#x}]", f"mov dword ptr ss:[{LOG:#x} + ebx*4], {v:#x}",
+                 f"inc dword ptr ss:[{LOGN:#x}]")
+        if eoi:
+            own.emit(f"mov dword ptr [{EOI:#x}], 0")
+        own.emit("pop ebx", "pop eax", "iretd")
+        p.idt[v] = gate(CODE0, at, 0x8e)
+    for v in (0x41, 0x52, 0x53, 0x54, 0x63, 0x74):
+        handler(v)
+    handler(0x2e, False)
+    handler(0x02, False)
+
+    def w(reg, value):
+        p.emit(f"mov dword ptr [{reg:#x}], {value:#x}")
+
+    def msg(mode, vector, dest=2, logical=0, trig=0, eoi=0, level=1):
+        """apic_msg_t"""
+        return eoi << 22 | logical << 21 | mode << 18 | trig << 17 | level << 16 | dest << 8 | vector
+
+    def send(value, seen=None, name=None):
+        p.emit(f"mov eax, {value:#x}", "mov dx, 0xd0", "out dx, eax", "nop", "nop")
+        if seen is not None:
+            port(3)
+            p.check(name, "eax", seen)
+
+    def port(n):
+        p.emit(f"mov al, {n}", "mov dx, 0xd8", "out dx, al", "in eax, 0xf0")
+
+    def status(v):
+        p.emit(f"mov al, {v:#x}", "mov dx, 0xd4", "out dx, al")
+    wait = b"\x90" * 40
+    p.emit("mov eax, 1", "cpuid", "and edx, 0x200")
+    p.check("cpuid", "edx", 0x200)
+    for name, reg, value in (("id", ID, 2 << 24), ("version", VER, 0x30010), ("tpr", TPR, 0), ("ldr", LDR, 0), ("dfr", DFR, 0xffffffff),
+                             ("svr", SVR, 0xff), ("lvt0", TIMER, 0x10000), ("lvt1", LINT0, 0x10000), ("lvt2", LINT1, 0x10000),
+                             ("lvt3", ERROR, 0x10000), ("icr", ICR, 0), ("esr", ESR, 0)):
+        p.check_mem("reset." + name, reg, value)
+    # Masked mode: LVT masks stay set, INTR and NMI do not pass, fixed messages are not accepted, NMI messages are
+    w(LINT0, 0x700)
+    p.check_mem("masked.lvt", LINT0, 0x10700)
+    p.emit("sti", *out(0xe4, 0), *out(0xe0, 0x2e), wait)
+    p.check_mem("masked.pins", LOGN, 0)
+    send(msg(0, 0x41), 0, "masked.fixed")
+    send(msg(4, 0), 1, "masked.nmi")
+    p.emit(wait)
+    p.log("masked.nmi.taken", 2)
+    # Through-local mode: the pending 8259A request arrives with its own vector
+    w(SVR, 0x1f3)
+    p.check_mem("svr", SVR, 0x1ff)
+    w(LINT0, 0x700)
+    p.emit(wait)
+    p.log("extint", 0x2e)
+    w(LINT1, 0x400)
+    p.emit(*out(0xe4, 0), wait)
+    p.log("lint1.nmi", 2)
+    p.check_mem("extint.isr", ISR + 0x20, 0)
+    # Register read and write widths, code fetches elsewhere
+    w(TPR, 0x35)
+    p.emit(f"movzx eax, byte ptr [{TPR:#x}]")
+    p.check("tpr.byte", "eax", 0x35)
+    p.check_mem("ppr.tpr", PPR, 0x35)
+    w(TPR, 0)
+    # Fixed edge LINT1
+    w(LINT1, 0x41)
+    p.emit(*out(0xe4, 0), wait)
+    p.log("lint1.fixed", 0x41)
+    # Priorities: requests of 41, 63, 52 and 74 made with IF = 0 leave highest first
+    p.emit("cli")
+    for v in (0x41, 0x63, 0x52, 0x74):
+        send(msg(0, v), 1, f"accept.{v:x}")
+    p.check_mem("irr.2", IRR + 0x20, 1 << 1 | 1 << 0x12)
+    p.check_mem("irr.3", IRR + 0x30, 1 << 3 | 1 << 0x14)
+    p.check_mem("apr", APR, 0x70)
+    w(TPR, 0x60)
+    p.emit("sti", wait, "cli")
+    p.log("tpr.blocks", 0x74)
+    p.check_mem("irr.after", IRR + 0x30, 1 << 3)
+    w(TPR, 0)
+    p.emit("sti", wait)
+    p.log("order", 0x63, 0x52, 0x41)
+    # Two slots per level: 52 and 53 pend, 54 must retry, 53 again is accepted
+    p.emit("cli")
+    send(msg(0, 0x52), 1, "slot.1")
+    send(msg(1, 0x53), 1, "slot.2")
+    send(msg(0, 0x54), 3, "slot.full")
+    send(msg(1, 0x53), 5, "slot.same")
+    p.emit("sti", wait)
+    p.log("slots", 0x53, 0x52)
+    # Destinations: other ID, broadcast, flat and cluster logical
+    p.emit("cli")
+    w(LDR, 0x24000000)
+    for name, d, logical, hit in (("other", 3, 0, 0), ("all", 15, 0, 1), ("flat", 0x04, 1, 1), ("flat.miss", 0x03, 1, 0)):
+        send(msg(0, 0x41, d, logical), hit, "dest." + name)
+        p.emit("sti", wait, "cli", f"mov dword ptr [{LOGN:#x}], 0")
+    w(DFR, 0)
+    p.check_mem("dfr.cluster", DFR, 0x0fffffff)
+    for name, d, hit in (("cluster", 0x26, 1), ("cluster.member", 0x23, 0), ("cluster.other", 0x34, 0), ("cluster.all", 0xff, 1)):
+        send(msg(0, 0x41, d, 1), hit, "dest." + name)
+        p.emit("sti", wait, "cli", f"mov dword ptr [{LOGN:#x}], 0")
+    w(DFR, 0xf0000000)
+    # Level messages set TMR, and their EOI goes out as a message
+    send(msg(0, 0x63, trig=1), 1, "level")
+    p.check_mem("level.tmr", TMR + 0x30, 1 << 3)
+    p.emit("sti", wait)
+    p.log("level.taken", 0x63)
+    port(1)
+    p.check("level.eoi", "eax", 1 << 22 | 0x63)
+    port(2)
+    p.check("level.eoi.count", "eax", 1)
+    # Commands: self, to others, retried, not accepted, all but self
+    w(ICR, 0x40000 | 0x4000 | 0x52)
+    p.emit(wait)
+    p.log("self", 0x52)
+    w(ICRH, 5 << 24)
+    w(ICR, 0x4000 | 0x74)
+    p.check_mem("ipi.busy", ICR, 0x5074)
+    p.emit(wait, wait)
+    p.check_mem("ipi.idle", ICR, 0x4074)
+    port(1)
+    p.check("ipi.message", "eax", msg(0, 0x74, 5))
+    status(1)
+    w(ICR, 0x4000 | 0x75)
+    p.emit(wait, wait, wait)
+    port(2)
+    p.check("ipi.retried", "eax", 4)
+    w(ICR, 0xc0000 | 0x4000 | 0x400)
+    p.emit(wait, wait)
+    port(1)
+    p.check("ipi.nmi.others", "eax", msg(4, 0, 15))
+    w(ICR, 0x80000 | 0x4000 | 0x41)
+    p.emit(wait, wait)
+    p.log("ipi.all", 0x41)
+    p.emit(f"mov dword ptr [{ESR:#x}], 0", f"mov eax, [{ESR:#x}]")
+    # Errors, with the error interrupt
+    w(ERROR, 0x54)
+    status(2)
+    w(ICR, 0x4000 | 0x74)
+    p.emit(wait, wait)
+    p.log("error.taken", 0x54)
+    p.check_mem("esr.send.accept", ESR, 4)
+    p.check_mem("esr.cleared", ESR, 0)
+    status(0)
+    w(ICR, 0x40000 | 0x4000 | 0x08)
+    p.check_mem("esr.illegal.vector", ESR, 0x40)
+    p.emit(f"mov eax, [{A + 0x40:#x}]")
+    p.check_mem("esr.illegal.register", ESR, 0x80)
+    p.emit(wait, f"mov dword ptr [{LOGN:#x}], 0")
+    # Remote read
+    status(0x93)
+    w(ICR, 0x4000 | 0x300 | 0x02)
+    p.check_mem("remote.progress", ICR, 0x15302)
+    p.emit(wait, wait)
+    p.check_mem("remote.valid", ICR, 0x24302)
+    p.check_mem("remote.data", RRR, 0x93939393)
+    status(0)
+    w(ICR, 0x4000 | 0x300 | 0x02)
+    p.emit(wait, wait)
+    p.check_mem("remote.invalid", ICR, 0x04302)
+    # Timer: one shot, then periodic
+    w(DCR, 0xb)
+    w(TIMER, 0x41)
+    w(IC, 300)
+    p.emit(f"mov eax, [{CC:#x}]", "cmp eax, 300", "setbe bl", "cmp eax, 200", "seta bh", "movzx ebx, bx")
+    p.check("timer.counts", "ebx", 0x101)
+    p.emit("mov ecx, 400", b"\x49\x75\xfd")
+    p.log("timer.once", 0x41)
+    p.check_mem("timer.stopped", CC, 0)
+    w(TIMER, 0x20041)
+    w(DCR, 1)
+    w(IC, 200)
+    p.emit(f"cmp dword ptr [{LOGN:#x}], 3", b"\x72\xf7", "cli")
+    w(IC, 0)
+    p.log("timer.periodic", 0x41, 0x41, 0x41)
+    p.emit("sti", wait, f"mov dword ptr [{LOGN:#x}], 0", "cli")
+    # The two prescales: 100 counts at divide by 8 take at least 800 clocks
+    w(TIMER, 0x10000)
+    w(DCR, 2)
+    w(IC, 100)
+    p.emit("rdtsc", "mov esi, eax", f"cmp dword ptr [{CC:#x}], 0", b"\x75\xf7", "rdtsc", "sub eax, esi", "cmp eax, 700", "seta bl",
+           "cmp eax, 900", "setb bh", "movzx ebx, bx")
+    p.check("timer.divide", "ebx", 0x101)
+    # Software disable masks the LVT and keeps requests
+    send(msg(0, 0x52), 1, "off.request")
+    w(SVR, 0xff)
+    p.check_mem("off.lvt", LINT0, 0x10700)
+    p.check_mem("off.irr", IRR + 0x20, 1 << 0x12)
+    p.emit("sti", wait)
+    p.log("off.taken", 0x52)
+    # The page never enters a cache or the bus: memory there reads FFh
+    p.emit("mov eax, [0xfee01020]")
+    p.check("beside", "eax", 0xffffffff)
+    return p.build()
+
+
 def main(kind, where):
     where = Path(where)
     where.mkdir(parents=True, exist_ok=True)
-    rom, expected = {"events": events, "debug": debug, "vm": vm}[kind]()
+    rom, expected = {"events": events, "debug": debug, "vm": vm, "apic": apic}[kind]()
     (where / "disk.hex").write_text("".join(f"{b:02x}\n" for b in rom))
     (where / "expected.txt").write_text("".join(f"{a:x} {v & 0xffffffff:08x} {n.replace(' ', '_')}\n" for a, v, n in expected))
 

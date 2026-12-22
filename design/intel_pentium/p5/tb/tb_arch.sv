@@ -15,7 +15,12 @@
 // is answered with INIT. Reads of F0h-F3h return counts of flush
 // acknowledge, shutdown and branch trace cycles and the pins SMIACT# (bit 0),
 // FERR# (bit 1).
-module tb_arch;
+// With APIC = 1 the bench is the other end of the APIC bus: a dword written
+// to D0h arrives as a message (p5_pkg::apic_msg_t); D4h sets the status of
+// later commands, or with bit 7 the remote-read data to return (bits 6:0);
+// D8h selects what F0h reads: 0 the counts above, 1 the last message sent,
+// 2 the number sent, 3 bits rx hit, retry, focus of the last message received.
+module tb_arch #(parameter bit APIC = 0);
     /* verilator lint_off UNUSEDSIGNAL */
     logic clk = 0, rst_n = 0;
     logic intr = 0, intr_ack, halted;
@@ -37,9 +42,22 @@ module tb_arch;
     logic wt = 0, backoff = 0;
     logic [7:0] n_flush = 0, n_shut = 0, n_trace = 0;
     `include "p5_pins.svh"
-    p5_cpu dut (.*, .hold(1'b0), .ahold(1'b0), .eads_n(1'b1), .inv(1'b0), .a_in(27'b0),
+    logic [31:0] io_value;
+    logic [1:0] io_sel = 0;
+    logic [2:0] rx_seen = 0;
+    logic [22:0] tx_last = 0;
+    int tx_count = 0;
+    always_comb case (io_sel)
+        0: io_value = {6'b0, ferr_n, smiact_n, n_trace, n_shut, n_flush};
+        1: io_value = {9'b0, tx_last};
+        2: io_value = tx_count;
+        3: io_value = {29'b0, rx_seen};
+    endcase
+    // Messages take a few clocks on the APIC bus.
+    int tx_wait = 0;
+    p5_cpu #(.APIC(APIC)) dut (.*, .hold(1'b0), .ahold(1'b0), .eads_n(1'b1), .inv(1'b0), .a_in(27'b0),
                 .intr_vector_valid(1'b0));
-    p5_bus_model #(.RAM(16 * 1024 * 1024)) bus (.*, .io_value({6'b0, ferr_n, smiact_n, n_trace, n_shut, n_flush}), .io_base(16'hf0));
+    p5_bus_model #(.RAM(16 * 1024 * 1024)) bus (.*, .io_value, .io_base(16'hf0));
     `include "p5_peek.svh"
 
     int ev_delay [4] = '{0, 0, 0, 0};
@@ -58,6 +76,23 @@ module tb_arch;
             if (io_wr && io_port == 16'he4 + 16'(2 * i)) ev_delay[i] = 16 * int'(io_data[7:0]) + 1;
             else if (ev_delay[i] != 0) ev_delay[i]--;
         end
+        apic_rx_valid = 0;
+        if (io_wr && io_port == 16'hd0) begin apic_rx_valid = 1; apic_rx_msg = io_data[22:0]; end
+        if (io_wr && io_port == 16'hd4) begin
+            apic_rr_valid = io_data[7];
+            apic_rr_data = {4{io_data[7:0]}};
+            apic_tx_status = io_data[7] ? 2'd0 : io_data[1:0];
+        end
+        if (io_wr && io_port == 16'hd8) io_sel = io_data[1:0];
+        apic_tx_ready = apic_tx_valid && tx_wait == 21;
+        tx_wait = apic_tx_valid && !apic_tx_ready ? tx_wait + 1 : 0;
+        if (apic_tx_ready) begin
+            tx_last = apic_tx_msg;
+            tx_count++;
+            // A refused message is accepted the next time.
+            if (apic_tx_status == 1) apic_tx_status <= #7 0;
+        end
+        #0.5 if (apic_rx_valid) rx_seen = {apic_rx_focus, apic_rx_retry, apic_rx_hit};
         if (shutdown && ev_delay[2] == 0) ev_delay[2] = 20;
         nmi = ev_delay[0] == 1;
         smi_n = ev_delay[1] != 1;
@@ -106,7 +141,7 @@ module tb_arch;
         repeat (3) @(negedge clk);
         rst_n = 1;
         n = 0;
-        while (idle < 40 && !unsupported && n < 2000000) begin
+        while (idle < 40 && !unsupported && n < 400000) begin
             @(negedge clk);
             if ($test$plusargs("trace") && retire) $display("%h op %h next %h eax %h esp %h", pc, op, next_pc,
                 {gpr_hi[15:0], gpr[15:0]}, {gpr_hi[79:64], gpr[79:64]});

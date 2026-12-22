@@ -9,4 +9,11 @@ logic dp_valid = 0, ap_in = 0, pen_n = 1, buschk_n = 1;
 logic pchk_n, ap_out, apchk_n, iu, iv, ibt;
 logic [3:0] bt;
 logic [1:0] pm;
+logic apicen = 1, apic_tx_valid, apic_tx_ready = 1, apic_rr_valid = 0, apic_rx_valid = 0;
+logic [3:0] apic_id = 2;
+logic [1:0] apic_tx_status = 0;
+logic [31:0] apic_rr_data = 0, apic_rx_rdata;
+p5_pkg::apic_msg_t apic_tx_msg, apic_rx_msg = '0;
+logic apic_rx_hit, apic_rx_retry, apic_rx_focus;
+logic [7:0] apic_apr;
 /* verilator lint_on UNUSEDSIGNAL */

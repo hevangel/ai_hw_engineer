@@ -43,4 +43,12 @@ package p5_pkg;
         logic rd_miss, wr_miss, write_back, snoop, snoop_hit;
         logic bus_busy, locked_cycle, io_cycle, nc_read, code_miss;
     } perf_ext_t;
+
+    // Local APIC messages, Intel 241430-004 sec. 19.3.2.2
+    typedef struct packed {
+        logic eoi, logical;
+        logic [2:0] mode;
+        logic trig, level;
+        logic [7:0] dest, vector;
+    } apic_msg_t;
 endpackage

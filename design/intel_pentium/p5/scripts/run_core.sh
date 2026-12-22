@@ -33,12 +33,18 @@ build arch verilator --binary --timing -Wno-lint -Wno-style -Wno-BLKSEQ -j "$JOB
     tb/p5_bus_model.sv tb/tb_arch.sv & p3=$!
 build fpu verilator --binary -j "$JOBS" -Wno-fatal -Wno-lint -Wno-style --top-module tb_fpu -Mdir work/fpu/obj \
     src/p5_fpu_pkg.sv src/p5_fpu_trans.sv src/p5_fpu.sv tb/tb_fpu.sv & p4=$!
-for p in $p1 $p2 $p3 $p4; do wait "$p"; done
+# The part with a local APIC
+# shellcheck disable=SC2086
+build lint-apic verilator --lint-only -Wall -GAPIC=1 --top-module p5_cpu $SRC & p5=$!
+# shellcheck disable=SC2086
+build apic verilator --binary --timing -Wno-lint -Wno-style -Wno-BLKSEQ -j "$JOBS" -Itb -GAPIC=1 --top-module tb_arch --Mdir work/apic_obj $SRC \
+    tb/p5_bus_model.sv tb/tb_arch.sv & p6=$!
+for p in $p1 $p2 $p3 $p4 $p5 $p6; do wait "$p"; done
 echo "lint and builds: PASS"
 
 # One job per line: kind and seed. Every job has its own directory.
 {
-    for k in arch events debug vm; do echo "$k 0"; done
+    for k in arch events debug vm apic; do echo "$k 0"; done
     echo "fpu ${P5_FPU_VECTORS:-20000}"
     echo "trans 4000"
     for s in ${P5_SYS_SEEDS:-11 12 13 14 15 16 17 18 19 20}; do echo "sys $s"; done
