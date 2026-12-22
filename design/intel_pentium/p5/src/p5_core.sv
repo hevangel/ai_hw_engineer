@@ -4082,12 +4082,12 @@ module p5_core import p5_pkg::*; #(
                             // General detect: DR7.GD makes any debug register access a fault.
                             8'h21: if (dr[7][13]) begin raise(8'd1, 32'd0); dr[6][13] <= 1; end
                             else begin
-                                rset(2, rm, dr[rf[2] && !cr4[3] ? {1'b1, rf[1:0]} : rf]);
+                                rset(2, rm, dr[rf[2] ? {2'b11, rf[0]} : rf]);
                                 finish(seq_eip);
                             end
                             8'h23: if (dr[7][13]) begin raise(8'd1, 32'd0); dr[6][13] <= 1; end
                             else begin
-                                case (rf[2] && !cr4[3] ? {1'b1, rf[1:0]} : rf)
+                                case (rf[2] ? {2'b11, rf[0]} : rf)
                                     3'd6, 3'd4: dr[6] <= (R[rm] & 32'h0000e00f) | 32'hffff0ff0;
                                     3'd7, 3'd5: dr[7] <= (R[rm] & 32'hffff23ff) | 32'h400;
                                     default: dr[rf] <= R[rm];

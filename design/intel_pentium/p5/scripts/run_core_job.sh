@@ -16,6 +16,8 @@ run() {
         pipe) python3 tb/test_core_pipe.py 6 "$seed" "$dir" || return ;;
         arch) python3 tb/test_core_arch.py "$dir" && work/arch_obj/Vtb_arch "+dir=$dir" &&
               work/arch_obj/Vtb_arch "+dir=$dir" +boff +waits=4; return ;;
+        events | debug | vm) python3 tb/test_core_system.py "$kind" "$dir" && work/arch_obj/Vtb_arch "+dir=$dir" &&
+              work/arch_obj/Vtb_arch "+dir=$dir" +boff +waits=4; return ;;
         fpu) python3 tb/test_fpu_unit.py "$seed" 1 "$dir/v.txt" && work/fpu/obj/Vtb_fpu "+vectors=$dir/v.txt"; return ;;
         trans) python3 tb/test_fpu_unit.py "$seed" 2 "$dir/v.txt" trans && work/fpu/obj/Vtb_fpu "+vectors=$dir/v.txt"; return ;;
     esac

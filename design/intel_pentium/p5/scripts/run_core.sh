@@ -2,7 +2,7 @@
 # Build the p5_cpu benches and run, in parallel, the randomized fixtures
 # (32-bit integer, ring 0/3 system with paging and exceptions, x87, and the
 # U and V pipes with hot caches), each in several bus and cache modes, the
-# directed architecture program and the p5_fpu unit vectors. When given,
+# directed programs (tb/test_core_arch.py, tb/test_core_system.py) and the p5_fpu unit vectors. When given,
 # replay a reference archive directory afterwards.
 #   scripts/run_core.sh [ARCHIVE_DIR [plusargs...]]
 # Environment: P5_CORE_SEEDS (default "1 2 3 4 5 6 7 8"), P5_CORE_COUNT (1500),
@@ -38,7 +38,7 @@ echo "lint and builds: PASS"
 
 # One job per line: kind and seed. Every job has its own directory.
 {
-    echo "arch 0"
+    for k in arch events debug vm; do echo "$k 0"; done
     echo "fpu ${P5_FPU_VECTORS:-20000}"
     echo "trans 4000"
     for s in ${P5_SYS_SEEDS:-11 12 13 14 15 16 17 18 19 20}; do echo "sys $s"; done

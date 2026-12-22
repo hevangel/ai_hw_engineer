@@ -8,7 +8,13 @@
 //
 // Interrupt vectors come from bus acknowledge cycles. Port E0h: raise INTR
 // with the written vector until it is acknowledged. Port E2h: the same, 40
-// clocks later.
+// clocks later. E4h NMI, E6h SMI#, E8h INIT, EAh FLUSH#: pulse the pin after
+// 16 times the written number of clocks. ECh: bit 0 A20M#, bit 1 IGNNE#, bit 2 PEN#.
+// EEh: the next data read of page A0000h ends with BUSCHK# (1) or bad parity
+// (2). FERR# low raises INTR with vector 2Dh while IGNNE# is high. A shutdown
+// is answered with INIT. Reads of F0h-F3h return counts of flush
+// acknowledge, shutdown and branch trace cycles and the pins SMIACT# (bit 0),
+// FERR# (bit 1).
 module tb_arch;
     /* verilator lint_off UNUSEDSIGNAL */
     logic clk = 0, rst_n = 0;
@@ -29,12 +35,17 @@ module tb_arch;
     logic [31:0] io_data;
     int waits = 2, n_cycles, n_bursts, n_special, n_inta, n_locked, n_boff;
     logic wt = 0, backoff = 0;
+    logic [7:0] n_flush = 0, n_shut = 0, n_trace = 0;
     `include "p5_pins.svh"
     p5_cpu dut (.*, .hold(1'b0), .ahold(1'b0), .eads_n(1'b1), .inv(1'b0), .a_in(27'b0),
                 .intr_vector_valid(1'b0));
-    p5_bus_model #(.RAM(16 * 1024 * 1024)) bus (.*, .io_value(32'd0), .io_base(16'd0));
+    p5_bus_model #(.RAM(16 * 1024 * 1024)) bus (.*, .io_value({6'b0, ferr_n, smiact_n, n_trace, n_shut, n_flush}), .io_base(16'hf0));
     `include "p5_peek.svh"
 
+    int ev_delay [4] = '{0, 0, 0, 0};
+    int idle = 0;
+    logic [1:0] mc_arm = 0;
+    logic ferr_q = 1;
     int delay = 0;
     logic [7:0] pend;
     always #5 clk = !clk;
@@ -43,6 +54,34 @@ module tb_arch;
         #1;
         if (io_wr && io_port == 16'he0) begin intr = 1; inta_vector = io_data[7:0]; end
         if (io_wr && io_port == 16'he2) begin delay = 40; pend = io_data[7:0]; end
+        for (int i = 0; i < 4; i++) begin
+            if (io_wr && io_port == 16'he4 + 16'(2 * i)) ev_delay[i] = 16 * int'(io_data[7:0]) + 1;
+            else if (ev_delay[i] != 0) ev_delay[i]--;
+        end
+        if (shutdown && ev_delay[2] == 0) ev_delay[2] = 20;
+        nmi = ev_delay[0] == 1;
+        smi_n = ev_delay[1] != 1;
+        init = ev_delay[2] == 1;
+        flush_n = ev_delay[3] != 1;
+        if (io_wr && io_port == 16'hec) {pen_n, ignne_n, a20m_n} = io_data[2:0];
+        if (io_wr && io_port == 16'hee) mc_arm = io_data[1:0];
+        if (!ferr_n && ferr_q && ignne_n) begin intr = 1; inta_vector = 8'h2d; end
+        ferr_q = ferr_n;
+        dp_valid = 1;
+        buschk_n = 1;
+        for (int i = 0; i < 8; i++) dp_in[i] = ^d_in[8*i +: 8];
+        if (!brdy_n && bus.mem && !bus.wr && !bus.code && bus.ad[31:12] == 20'ha0 && mc_arm != 0) begin
+            if (mc_arm[0]) buschk_n = 0;
+            if (mc_arm[1]) dp_in = ~dp_in;
+            mc_arm = 0;
+        end
+        if (!brdy_n && bus.special && bus.wr) case (bus.be)
+            8'h10: n_flush++;
+            8'h01: n_shut++;
+            8'h20: n_trace++;
+            default: ;
+        endcase
+        idle = halted && !eflags_out[9] && ev_delay.sum() == 0 && delay == 0 ? idle + 1 : 0;
         if (delay != 0) begin
             delay--;
             if (delay == 0) begin intr = 1; inta_vector = pend; end
@@ -67,7 +106,7 @@ module tb_arch;
         repeat (3) @(negedge clk);
         rst_n = 1;
         n = 0;
-        while (!(halted && !eflags_out[9]) && !unsupported && n < 2000000) begin
+        while (idle < 40 && !unsupported && n < 2000000) begin
             @(negedge clk);
             if ($test$plusargs("trace") && retire) $display("%h op %h next %h eax %h esp %h", pc, op, next_pc,
                 {gpr_hi[15:0], gpr[15:0]}, {gpr_hi[79:64], gpr[79:64]});
