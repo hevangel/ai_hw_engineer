@@ -63,7 +63,7 @@ with `SIMH_DIAGS`, `SIMH_PDP10` (pdp10-ka) and `SIMH_PDP11` were set.
 | `pdp1_am29xx` | No (Q pins tied 0) | `run_all.sh` passes | None: all 15 traces and states are byte-identical to the unfixed model's |
 | `pdp7_am29xx` | No (Q pins tied 0) | passes: directed vs SIMH, MAINDEC 701, CONTEST II, 40×2000 fuzz | None |
 | `pdp8_am29xx` | No (Q pins tied 0) | passes: ISA vs ISS, MAINDEC-8E d0ab–d0gc vs SIMH, peripherals, TC08 | None |
-| `pdp10_am29xx` | Yes, through its own falling-edge copies | passes: 6 directed vs SIMH, 21 KA10 diagnostics, 200×400 fuzz | None. Its copies (`rlsb_q`, `rmsb_q`, `y0_q`) are now redundant for the Q fills and are kept |
+| `pdp10_am29xx` | Yes, through its own falling-edge copies | passes: 6 directed vs SIMH, 21 KA10 diagnostics, 200×400 fuzz | None in the race fix. A follow-up moved the Q fills to the live outputs and removed `y0_q`; `rlsb_q` and `rmsb_q` stay for branch conditions |
 | `pdp11_am29xx` | Yes (RAMQD: Q15 from F0) | see below | Glue workaround removed; same SIMH-matching results |
 
 PDP-11: `run_all.sh` passes end to end (1,716 s). This covers the directed
