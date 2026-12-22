@@ -1,76 +1,27 @@
-# Final Design Report: intel_43205
+# Report: intel_43205
 
-## 1. Executive Summary
+**Partial. Two combinational blocks exist: error correction and address mapping. There is no working MCU.** No registers, refresh, storage bus cycles, memory bus or error reporting have been built.
 
-Brief summary of design status, key metrics, and sign-off readiness.
+## Results
 
-## 2. Design Overview
+Command: `scripts/run_all.sh` (about 4 seconds).
 
-- Module: intel_43205
-- Version: 1.0
-- Designer: AI Hardware Engineer
-- Date: YYYY-MM-DD
+| Check | Result |
+| --- | --- |
+| Tables | 0 errors |
+| Lint, Verilator `-Wall` | Clean, RTL and testbench |
+| Simulation | 440,486 checks, 0 failures |
+| Formal, prove | ECC and address map pass |
+| Formal, cover | 5 of 5 targets reached |
+| Synthesis, Yosys generic | ECC 506 cells, address map 170 cells, no latches |
 
-## 3. Verification Status
+Fault check: nine faults were put into copies of the RTL one at a time. Simulation caught all nine. The proofs caught six; the other three (range end, start address, partial type polarity) still give each word its own address, which is all the address property claims.
 
-### 3.1 Simulation Results
+## Tools
 
-| Metric | Value | Target | Status |
-|--------|-------|--------|--------|
-| Tests run | | | |
-| Tests passed | | | |
-| Line coverage | | > 95% | |
-| Toggle coverage | | > 80% | |
-| FSM coverage | | 100% | |
+Verilator 5.020, Yosys 0.33, SymbiYosys tag `yosys-0.33`, z3 4.8.12, from Ubuntu packages and the SymbiYosys repository. **The project's Docker image, with newer pinned versions and xezim, was not used**, so the scripts still need a run there.
 
-### 3.2 Formal Verification Results
+## Limits
 
-| Property Set | Mode | Result |
-|--------------|------|--------|
-| Protocol | bmc (depth 50) | |
-| Protocol | prove (pdr) | |
-| Data integrity | bmc (depth 30) | |
-| Reachability | cover | |
-
-### 3.3 Lint/Synthesis
-
-| Check | Tool | Result |
-|-------|------|--------|
-| Lint | Verilator --lint-only | |
-| Synthesis | Yosys | |
-| Area | Yosys stat | |
-
-## 4. Known Issues
-
-| Issue | Severity | Impact | Workaround |
-|-------|----------|--------|------------|
-| None | — | — | — |
-
-## 5. Open Items
-
-- [ ] Item 1
-- [ ] Item 2
-
-## 6. Sign-off
-
-| Criterion | Status |
-|-----------|--------|
-| RTL frozen | |
-| Formal clean | |
-| Simulation coverage met | |
-| Lint clean | |
-| Synthesis clean | |
-
-## 7. Appendix
-
-### Resource Utilization (Yosys)
-
-```
-Paste yosys stat output here
-```
-
-### Test List
-
-```
-Paste test list here
-```
+- Expected results come from the same manual as the RTL. See the [test plan](../plans/testplan.md).
+- Check bit polarity is unknown (K3), so stored check bits may be inverted compared with the chip. Correction is the same either way.

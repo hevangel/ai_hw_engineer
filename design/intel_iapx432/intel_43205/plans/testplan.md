@@ -1,86 +1,27 @@
 # Test Plan: intel_43205
 
-## Overview
+## Where expected results come from
 
-This document defines the verification strategy for intel_43205.
+There is no 43205 simulator, test vector set or chip to compare with. Expected values are taken from the tables in `../spec/*.tsv`, which `check_interconnect_tables.py` compares with other passages of the same manual. This finds RTL mistakes. It does not find a mistake in the manual, or a wrong reading shared by the RTL and the test. **An independent oracle is still needed for sign-off.** The test shares ledger choices K4, K5, K13 and K14 with the RTL.
 
-## Verification Goals
+## Stage 1 (done): `tb_intel_43205_array`
 
-- Functional correctness of all specified features
-- Protocol compliance on all interfaces
-- Corner-case coverage via constrained random
-- Error injection and recovery
-- Performance validation
+| Test | Content |
+| --- | --- |
+| Check bits | 64 words, against the syndrome table |
+| Errors | For each word: no error, all 59 single errors, all 1711 double errors, forced bad ECC, correction disabled |
+| Polarity | Everything repeated with inverted check bits (K3) |
+| Address | 100,000 cases: range edges, all RAM types and partial types, against the table on C-8 and `mcu_slad_map.tsv` |
 
-## Testbench Architecture
+## Later stages
 
-```
-UVM Test
-  └── UVM Environment
-        ├── Agent (Interface 1)
-        │   ├── Driver
-        │   ├── Monitor
-        │   └── Sequencer
-        ├── Agent (Interface 2)
-        │   ├── Driver
-        │   ├── Monitor
-        │   └── Sequencer
-        ├── Scoreboard
-        └── Coverage Collector
-```
+| Stage | Tests |
+| --- | --- |
+| 2 | Every field in `mcu_registers.tsv`: initial value, access rights, reserved bits, warm against cold start; INIT pins from `mcu_init.tsv` |
+| 3 | 77-clock default interval, 128 refreshes in 1.9712 ms at 5 MHz (C-25), scrub corrects a single error, spare bit |
+| 4 | All access lengths and offsets, partial writes over single and double errors, Clear Memory |
+| 5 | The 14 message formats of Appendix F; the arbitration example in US 4,473,880; reply order |
+| 6 | Every error type, the bus switching table, shadow pairs |
+| 7 | Bus traffic from a 43204 model. Real iAPX 432 software needs an oracle first |
 
-## Test Categories
-
-### Directed Tests
-
-| Test Name | Description | Priority |
-|-----------|-------------|----------|
-| `base_test` | Basic connectivity, reset behavior | P1 |
-| `smoke_test` | Simple end-to-end transaction | P1 |
-
-### Constrained Random Tests
-
-| Test Name | Description | Constraints |
-|-----------|-------------|------------|
-| `random_test` | Random stimulus with all knobs | Default constraints |
-| `stress_test` | Back-to-back transactions | Min delay, max throughput |
-| `corner_test` | Edge cases | Boundary values |
-
-### Error Tests
-
-| Test Name | Description | Expected Behavior |
-|-----------|-------------|-------------------|
-| `error_inject_test` | Protocol violations | Proper error signaling |
-
-## Coverage Plan
-
-### Functional Coverage
-
-| Covergroup | Description | Target |
-|------------|-------------|--------|
-| `cg_opcodes` | All operation types | 100% |
-| `cg_sizes` | All transfer sizes | 100% |
-| `cg_sequences` | Important sequences | 95% |
-
-### Code Coverage Targets
-
-| Metric | Target |
-|--------|--------|
-| Line coverage | > 95% |
-| Toggle coverage | > 80% |
-| FSM coverage | 100% |
-| Branch coverage | > 90% |
-
-## Regression Strategy
-
-1. **Smoke regression**: 5-10 tests, run on every commit
-2. **Nightly regression**: Full test suite, 100+ seeds
-3. **Coverage closure**: Targeted tests for holes
-
-## Pass/Fail Criteria
-
-- `UVM_ERROR : 0`
-- `UVM_FATAL : 0`
-- Scoreboard comparison match
-- No assertion violations
-- Coverage targets met
+Coverage collection is not set up. `scripts/run_coverage.sh` is still the unmodified template.

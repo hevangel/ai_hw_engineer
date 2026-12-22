@@ -320,6 +320,11 @@ def ecc(rows):
     check(set(col) == want | {"FBE"} and len(rows) == 60, "ECC bits listed")
     check(len(set(col.values())) == 60, "ECC syndromes are not distinct")
     check(all(bin(v).count("1") % 2 for v in col.values()), "ECC syndrome of even weight")
+    # The published columns are regular: the low three bits are the bit number mod 8,
+    # with a separate series for multiples of 8. A copying error would break this.
+    low = {"D0": 1, "D8": 2, "D16": 3, "D24": 4, "A0": 5, "A8": 6, "A16": 0, "A17": 0, "A18": 0, "A19": 0}
+    for b in want - {f"E{i}" for i in range(7)}:
+        check(col[b] % 8 == low.get(b, int(b[1:]) % 8), f"ECC column of {b} breaks the pattern")
     check(all(col[f"E{i}"] == 1 << i for i in range(7)) and col["FBE"] == 0x7F, "check bit columns")
 
 

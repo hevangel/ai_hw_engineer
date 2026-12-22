@@ -224,3 +224,5 @@ Ledger J in the 43204 specification covers shared items. "Adopted" and the
 | K10 | Lock size, reply latency, refresh against access priority, and the SLAD cycle sequence are not given | Open. They block a timing model, and lock size blocks the RMW oracle |
 | K11 | DS calls a buffer check failure both a "bus error" and a "module error" on p.17 | Module [5-9] |
 | K12 | Error Log High address: text says cleared by cold INIT, the figure shows no INIT value | Cleared |
+| K13 | The address bits A19 to A0 in Table 7-3 are not tied to a point in the address path | The storage array address after partial-RAM remapping and before the SLAD reordering. Another choice changes stored check bits, not detection |
+| K14 | Partial RAM types are described for 64K and 256K RAMs only | No remapping for 16K RAMs or the undefined RAM type 11 |
