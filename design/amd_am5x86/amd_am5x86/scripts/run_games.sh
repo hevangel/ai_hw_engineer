@@ -44,8 +44,15 @@ verilator --cc --exe --build --savable -O3 --x-assign fast --x-initial fast --no
 "$output/obj/Vamd_am5x86" "$bios" "$vga" "$output/disk.img" "$output" \
     --frames "${GAME_FRAMES:-30}" "$@" | tee "$output/run.log"
 if command -v qemu-system-i386 > /dev/null; then
-    python3 scripts/capture_reference.py "$output/disk.img" "$output/reference"
-    python3 scripts/compare_frames.py "$output" "$output/reference"
+    # One reference run can miss a picture that is shown briefly.
+    captures=()
+    for run in 1 2 3; do
+        python3 scripts/capture_reference.py "$output/disk.img" "$output/reference$run" \
+            $((4 * ${GAME_FRAMES:-30} + 100)) &
+        captures+=($!)
+    done
+    for capture in "${captures[@]}"; do wait "$capture"; done
+    python3 scripts/compare_frames.py "$output" "$output"/reference[123]
 else
     echo "qemu-system-i386 not found: frames were not compared"
 fi

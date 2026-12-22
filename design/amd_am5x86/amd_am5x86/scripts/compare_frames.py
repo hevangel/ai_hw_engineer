@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Compare frames of the RTL with reference pictures of the same demo.
 
-    compare_frames.py RTL_DIRECTORY REFERENCE_DIRECTORY [MINIMUM_EXACT]
+    compare_frames.py RTL_DIRECTORY REFERENCE_DIRECTORY...
 
-Every pixel is compared at the 6-bit depth of the VGA DAC. A frame without an
-identical reference is listed with its closest one. The exit status is
-nonzero if fewer than MINIMUM_EXACT frames have an identical reference.
+Reference runs sample the screen, so one run can miss a frame that another
+run has: give several directories if needed. Every pixel is compared at the
+6-bit depth of the VGA DAC. A frame without an identical reference is listed
+with its closest one, and makes the exit status nonzero.
 """
 import sys
 from pathlib import Path
@@ -43,12 +44,12 @@ def differing(a, b):
     return count
 
 
-def main(rtl, reference, minimum=1):
+def main(rtl, *directories):
     references = {}
-    for path in sorted(Path(reference).glob("*.ppm")):
+    for path in (p for d in directories for p in sorted(Path(d).glob("*.ppm"))):
         image = picture(path)
         if image is not None:
-            references.setdefault(image, path.name)
+            references.setdefault(image, f"{path.parent.name}/{path.name}")
     exact, others = 0, []
     for path in sorted(Path(rtl).glob("frame-*.ppm")):
         image = picture(path)
@@ -61,10 +62,10 @@ def main(rtl, reference, minimum=1):
         count, match = min((differing(image, other), label) for other, label in references.items())
         print(f"{name}: {count} of 64000 pixels differ from the closest reference, {match}")
     print(f"{exact} of {exact + len(others)} frames are identical to a reference picture")
-    return exact < minimum
+    return bool(others) or not exact
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (3, 4):
+    if len(sys.argv) < 3:
         raise SystemExit(__doc__)
-    sys.exit(main(sys.argv[1], sys.argv[2], *map(int, sys.argv[3:])))
+    sys.exit(main(*sys.argv[1:]))

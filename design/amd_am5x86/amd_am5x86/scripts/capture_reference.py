@@ -4,8 +4,8 @@
     capture_reference.py DISK.img OUTPUT_DIRECTORY [FRAMES]
 
 QEMU is the independent processor model: its CPU and x87 emulation share no
-code with this design. The instruction counter slows the guest so that each
-picture is sampled several times. Pictures caught half drawn are kept too;
+code with this design. QEMU is slowed down once graphics start, so that
+each picture is sampled several times. Pictures caught half drawn are kept too;
 they only add unused references.
 """
 import shutil
@@ -43,18 +43,22 @@ def main(disk, output, count=200):
 
             monitor.recv(65536)
             picture = Path(scratch, "picture.ppm")
-            saved, last = 0, None
+            saved, last, slowed = 0, None, False
             while saved < count:
                 command("stop")
                 command(f"screendump {picture}")
                 graphics = b"0x13" in command("xp /1bx 0x449")
+                if graphics and not slowed:
+                    command("one-insn-per-tb on")
+                    slowed = True
                 command("cont")
                 data = picture.read_bytes()
                 if graphics and data != last:
                     (output / f"{saved:05d}.ppm").write_bytes(data)
                     saved += 1
                 last = data
-                time.sleep(0.001 if graphics else 0.05)
+                if not graphics:
+                    time.sleep(0.05)
         finally:
             qemu.kill()
             qemu.wait()
