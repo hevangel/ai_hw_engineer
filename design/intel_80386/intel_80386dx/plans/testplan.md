@@ -45,3 +45,10 @@ Classes that are counted but not failed:
 
 - **ESC/WAIT steps (when running without `--fpu`).** Without an attached 80387 (`cp_present_i = 0`), ESC/WAIT steps are resynchronised against Bochs.
 - **Accessed/dirty-only differences.** Write differences confined to bits 5–6 of page-table doublewords depend on TLB contents and on when Bochs prefetches.
+
+## Protection cases
+
+`../../i486_reference/scripts/run_privilege.sh i386` runs the shared
+[protection cases](../../../i486_reference/tb/privilege/README.md). They check ring,
+IOPL, segment, page, gate, task-switch, V86 and debug rules against Intel's
+manuals, and are independent of the Bochs lockstep runs.

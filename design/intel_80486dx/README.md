@@ -9,6 +9,10 @@ This implementation has a 32-byte prefetch queue, dedicated effective-address
 generation and a four-entry posted-write buffer. The boot subset executes
 real-address and protected-mode code, supports 4 KiB paging and ring
 transitions, and connects the pipeline to a shared x87 execution unit.
+It checks segment limits, access rights, privilege levels and IOPL, and delivers
+every exception, with task gates, nested tasks and debug traps. Numeric errors
+arrive as vector 16 or on `ferr_n`. Some instructions are still missing. The
+[specification](spec/spec.md#limits) lists them.
 Paged memory supports split-page writes and the PUSHA and POPA
 instruction families. Protected indirect far jumps select the code
 transfer or task-switch path from the destination descriptor.
@@ -40,6 +44,7 @@ export I486_WINDOWS_DISK=/path/to/pcdos-win31.json
 design/intel_80486dx/scripts/run_os_boot.sh
 ```
 
+Set `I486_BOOTS=linux` to run only Linux, which needs only the first two files.
 Follow the [Linux media instructions](../../system/linux_1_2_13/)
 and the [Windows media instructions](../i486_reference/) for pinned inputs.
 With the same inputs, `scripts/run_all.sh` runs the directed and OS regressions.

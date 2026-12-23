@@ -70,3 +70,9 @@ and narrow-bus beats.
 Parity tests check even write parity, ignore a mismatch on inactive
 narrow-bus lanes and on an aborted read, and observe a one-clock PCHK#
 pulse after an accepted bad byte.
+
+## Protection cases
+
+`scripts/run_privilege.sh` runs one set of protection cases on the 80286, the
+shared 386 core in both profiles, the 80486DX pipeline and the Pentium. See
+[tb/privilege](../tb/privilege/README.md).

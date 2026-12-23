@@ -282,6 +282,26 @@ These waivers were granted by the project owner on 2026-11-30. They are not evid
 | `intel_80386_core` (with decoder and divider) | pass | 138,916 (including the 32-entry TLB, the 51-doubleword LOADALL buffer and the FPU pointer registers) |
 
 
+## Audits of 2026-12-23
+
+Issue #601 (x87) and issue #602 (protection), with Verilator 5.055:
+
+| Check | Result |
+| --- | --- |
+| Blocked x87 stores (`run_x87_traps.sh`), core and 386SX pins | pass |
+| Protection cases (`../../i486_reference/scripts/run_privilege.sh i386`) | 164 match, 1 open; 16-bit 79 match; debug and x87 26 match |
+| Physical-capture replay | gate passes, 0 open discrepancies |
+| LOADALL and review benches | pass |
+| Linux 1.2.13 boot | pass, 83,279,872 clocks |
+
+Four protection defects are fixed. A segment fault in a task switch restarted its
+own handler. A switch to a V86 task kept the old LDT, and a task switch kept the
+local breakpoint enables. IRETD to V86 cut an EIP above FFFFh. The lockstep runs with
+Bochs were not repeated, because the emulator build and the disks were not
+available. See the failure notes on the
+[x87 family](../../../../failure_notes/2026-12-23-x87-intel-table-and-exception-gaps.md)
+and on [protection](../../../../failure_notes/2026-12-23-protection-audit.md).
+
 ## Limits
 
 - **Function only.** No clock-for-clock timing, no bus-cycle equivalence with a physical part, and no electrical behaviour. The bus units are checked functionally at their pins (lanes, byte enables, splitting, BS16#, wait states, INTA and halt cycles).

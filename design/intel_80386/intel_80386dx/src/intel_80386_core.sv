@@ -388,6 +388,7 @@ module intel_80386_core #(
   logic [127:0] fp_ld;          // pointer fields captured from a loaded image (bits 127:124 reserved)
   /* verilator lint_on UNUSEDSIGNAL */
   logic [6:0] esc_i;            // operand byte offset of the current transfer
+  logic esc_busy;               // BUSY# seen active since the opcode was written
   logic esc_mem, esc_ctl, esc_noptr, esc_env;
   logic [127:0] fp_img;
   logic [4:0] fp_base, fp_n;
@@ -769,6 +770,7 @@ module intel_80386_core #(
   logic [4:0] tlb_idx, tlb_fill_idx;
   logic [16:0] x_tag;
   logic tlb_hit, tlb_match, x_user, x_write, x_check_write, x_unaligned;
+  logic [2:0] x_align;
   logic [1:0] walked_access;
   logic pte_fault, pte_needs_update;
   logic [1:0] tlb_victim;
@@ -806,11 +808,20 @@ module intel_80386_core #(
               (!x_check_write || tlb_w[tlb_idx]) && (!x_write || tlb_d[tlb_idx]);
 
     // Check the unsplit linear address after segment checks and page walks.
-    // ASSUMPTION: Wider/composite operands need instruction-specific alignment.
+    // An ESC operand is checked once, with the probe of its first byte: 8 and
+    // 10 byte formats need an 8-byte boundary, and a save area is an array of
+    // words or dwords (i486 PRM table 9-6).
+    case (esc_len(opx[2:0], modrm_q, o32))
+      7'd2: x_align = 3'd1;
+      7'd4: x_align = 3'd3;
+      7'd8, 7'd10: x_align = 3'd7;
+      default: x_align = o32 ? 3'd3 : 3'd1;
+    endcase
+    if (!(ret_state == S_EXEC && opx[8:3] == 6'b0_11011))
+      x_align = mem_size == 3'd4 ? 3'd3 : mem_size == 3'd2 ? 3'd1 : 3'd0;
+    else if (ret_step != 6'd1) x_align = 3'd0;
     x_unaligned = I486_PROFILE && cr0[18] && eflags[18] && x_user && !mem_fetch &&
-                  !(ret_state == S_EXEC && opx[8:3] == 6'b0_11011) &&
-                  ((mem_size == 3'd2 && mem_addr[0]) ||
-                   (mem_size == 3'd4 && mem_addr[1:0] != 2'b00));
+                  (mem_addr[2:0] & x_align) != 3'd0;
     pte_needs_update = !w_pte[5] || (x_write && !x_unaligned && !w_pte[6]);
   end
 
@@ -864,6 +875,7 @@ module intel_80386_core #(
   /* verilator lint_off BLKSEQ */
   always_ff @(posedge clk) begin
     retire_o <= 1'b0;
+    if (!cp_busy_n_i) esc_busy <= 1'b1;
     boundary_o <= 1'b0;
     div_start <= 1'b0;
     // AMD 19751C section 5.5.2: inputs other than snoops and resets are not
@@ -897,7 +909,7 @@ module intel_80386_core #(
       io_esi <= 32'b0; io_edi <= 32'b0; io_ecx <= 32'b0;
       rsm_cr0 <= 32'b0; rsm_smbase <= 32'b0; rsm_private <= 32'b0; rsm_eip_prev <= 32'b0;
       rsm_esi <= 32'b0; rsm_edi <= 32'b0; rsm_ecx <= 32'b0; rsm_restart <= 32'b0;
-      fp_ld <= 128'b0; esc_i <= 7'd0;
+      fp_ld <= 128'b0; esc_i <= 7'd0; esc_busy <= 1'b0;
       // ASSUMPTION: A6. Reset values follow the 386 DX datasheet reset
       // table: CS=F000h with base FFFF0000h, EIP=FFF0h, EFLAGS=2, CR0 with
       // PE/MP/EM/TS/PG clear. DX holds the component identifier 0303h.
@@ -1352,6 +1364,8 @@ module intel_80386_core #(
         // becomes #DF(0); any exception during #DF delivery shuts down.
         S_FAULT: begin
           io_seen <= 1'b0;
+          // A fault while a task switch loads segments ends that sequence.
+          sg_ts <= 1'b0; sg_task <= 1'b0;
           if (dlv_active && dlv_class == 2'd3) begin
             // Shutdown special cycle (byte address 0, datasheet 231630
             // table 5-2), then the shutdown state.
@@ -2272,7 +2286,7 @@ module intel_80386_core #(
                 5'd1: `C_DMEMX(seg, addr_mask(ea + xb - 32'd1), 3'd1, 1'b0, 32'b0, 5'd7,
                                esc_store(opx[2:0], modrm_q))
                 5'd7: begin
-                  esc_i <= 7'd0;
+                  esc_i <= 7'd0; esc_busy <= 1'b0;
                   if (opx[2:0] == 3'd7 && modrm_q == 8'hE0)
                     `C_MEM(32'h800000F8, 3'd2, 1'b0, 32'b0, 1'b1, 5'd8)
                   else
@@ -2290,7 +2304,10 @@ module intel_80386_core #(
                 // The coprocessor has accepted the opcode, so the instruction
                 // must finish: a store may already have popped the stack, and
                 // BUSY# stays low until the operand is taken. Interrupts wait.
+                // A store blocked by an unmasked exception has no operand:
+                // BUSY# goes inactive without PEREQ and memory is unchanged.
                 5'd10: if (cp_pereq_i) `C_MEM(32'h800000FC, 3'd4, 1'b0, 32'b0, 1'b1, 5'd15)
+                       else if (esc_busy && cp_busy_n_i) step <= 5'd12;
                 5'd15: `C_DMEM(seg, addr_mask(ea + {25'b0, esc_i}), esc_csz, 1'b1, esc_sdata, 5'd14)
                 5'd11: if (cp_pereq_i) `C_DMEM(seg, addr_mask(ea + {25'b0, esc_i}), esc_csz, 1'b0, 32'b0, 5'd13)
                 5'd13: begin

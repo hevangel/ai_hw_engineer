@@ -26,6 +26,10 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-23 - Protection: rings, task switches and virtual-8086 mode](2026-12-23-protection-audit.md)
+  An external audit found that ring 3 was not confined on the 80486DX pipeline, and eight smaller defects on the 386 core and the Pentium. Booting real operating systems had hidden all of them, because correct software does not violate protection.
+- [2026-12-23 - x87 family: special operands, unmasked exceptions and pointers](2026-12-23-x87-intel-table-and-exception-gaps.md)
+  An external audit found wrong logarithms of special operands, 8087 unnormal rules, stores that wrote memory after a blocked exception, and no numeric error delivery in the 80486DX pipeline. The host bench had masked every exception and skipped the forms and flags that differed.
 - [2026-12-22 - Intel P5 core: architectural defects found by a source audit](2026-12-22-intel-p5-core-audit.md)
   Undefined encodings, interrupt shadows, task-switch faults, signed bit offsets and decimal adjust were wrong. Snoop write-backs could deadlock. The fixtures never generated those forms and the emulator oracle was silent; a directed program derived from Intel's manual now covers them.
 - [2026-12-22 - Shared 386/486 core: an interrupt during an x87 store hung the processor](2026-12-22-i386-x87-store-interrupt-deadlock.md)
