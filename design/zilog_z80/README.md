@@ -49,6 +49,14 @@ as `INC (HL)`, `JR` and `PUSH`, and it spends two extra clocks between bus
 cycles, so its instruction timing is not that of the chip. The TRS-80 Model I
 system needs that. The [report](report/final_report.md) has the details.
 
+**Board timing wrapper.** The functional core has a clock enable (`ce_i`), and
+`src/zilog_z80_timed.sv` wraps it to spend the documented T-state total of each
+instruction, for boards such as the [SG-1000](../../system/sega_sg_1000/).
+`sh design/zilog_z80/scripts/run_timing.sh` compares 10,640 instruction cases,
+NMI and IM 1 entry with superzazu/z80: 0 mismatches. IM 2 entry takes 22 T
+instead of 19, internal states are placed after the instruction, and this is
+not the native bus-cycle engine.
+
 - [Specification and assumption ledger](spec/spec.md)
 - [Implementation plan](plans/implementation_plan.md)
 - [Test plan](plans/testplan.md)

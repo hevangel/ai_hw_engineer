@@ -73,6 +73,7 @@ module zilog_z80_native
   zilog_z80 u_core (
       .clk          (clk),
       .rst_n        (rst_n),
+      .ce_i         (1'b1),
       .bus_req_o    (core_req),
       .bus_ready_i  (core_ready),
       .bus_write_o  (core_write),

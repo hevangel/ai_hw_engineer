@@ -24,6 +24,9 @@ module zilog_z80
 (
     input  logic        clk,
     input  logic        rst_n,
+    // One T-state per clock edge with ce_i high; tie high when clk is the CPU
+    // clock. All state holds while it is low.
+    input  logic        ce_i,
 
     output logic        bus_req_o,
     input  logic        bus_ready_i,
@@ -730,6 +733,8 @@ module zilog_z80
       d <= 8'h00; e <= 8'h00; h <= 8'h00; l <= 8'h00;
       a_alt <= 8'h00; f_alt <= 8'h00; b_alt <= 8'h00; c_alt <= 8'h00;
       d_alt <= 8'h00; e_alt <= 8'h00; h_alt <= 8'h00; l_alt <= 8'h00;
+    end else if (!ce_i) begin
+      retire_o <= 1'b0;
     end else begin
       retire_o <= 1'b0;
       if (retire_o) q_valid <= writes_f;
