@@ -1,0 +1,11 @@
+# Interleave register (0D) address reordering. Source: Intel 172487-001 (Interconnect ARM, Dec 1982), Table B-5, p.B-22.
+# order: physical address bits from memory bus bit 23 down to bit 0. a-b is a descending range.
+mask	bus_interleave	order
+000	1-way	23-0
+001	2-way, 64-byte	6,23-7,5-0
+010	2-way, 128-byte	7,23-8,6-0
+011	4-way, 64-byte	7-6,23-8,5-0
+100	reserved	-
+101	2-way, 64-byte	8,6,23-9,7,5-0
+110	2-way, 128-byte	8-7,23-9,6-0
+111	4-way, 64-byte	8-6,23-9,5-0

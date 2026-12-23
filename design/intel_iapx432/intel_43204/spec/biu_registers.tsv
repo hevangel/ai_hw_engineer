@@ -1,0 +1,49 @@
+# iAPX 43204 interconnect registers. Source: Intel 172487-001 (Interconnect ARM, Dec 1982), App. B.
+# Access: R read-only, W writable by interconnect access, H altered by hardware, WO write-only, CR/CW command run by a read/write.
+# Bits not listed are reserved. Init: a value, the pins sampled at INIT, 'kept' (survives INIT), '-' (not stated).
+addr	register	field	hi	lo	init	access	page	note
+00	Error Report Log	module ID	5	0	kept	H	B-3	
+00	Error Report Log	bus ID	8	6	kept	H	B-3	
+00	Error Report Log	error type	12	9	kept	H	B-3	see ic_error_types.tsv
+00	Error Report Log	error count	14	13	0	H	B-3	saturates at 3; cleared by INIT and by an Interchange report
+00	Error Report Log	permanent	15	15	0	H	B-3	
+01	Interconnect Device Type	device type	2	0	1	R	B-7	001 = BIU
+01	Interconnect Device Type	F field	3	3	1	R	B-7	always 1
+01	Interconnect Device Type	device version	5	4	mask	R	B-7	fixed at manufacture; value not given
+01	Interconnect Device Type	processor type	10	8	ACD5:3	R	B-7	001 = GDP, 010 = IP
+01	Interconnect Device Type	board type	12	11	ACD7:6	R	B-7	bit 11 buffer check enable, bit 12 redundant bus enable
+02	Interconnect Device ID	module ID	5	0	ACD13:8	R	B-8	
+02	Interconnect Device ID	bus ID	10	8	MACD10:8	R	B-8	
+04	Logical ID	logical ID	5	0	ACD8:13	W	B-9	module ID with its bit order reversed
+05	Spouse ID	spouse ID	5	0	0	W	B-10	
+06	State	married	0	0	0	HW	B-11	
+06	State	shadow	1	1	0	W	B-11	
+06	State	disable retry	2	2	0	W	B-11	
+06	State	bus state	6	3	ACD7	HW	B-11	BEB BEN EB EN from bit 6 to bit 3; EN and BEN load ACD7, EB and BEB load 0
+06	State	disable interconnect access	7	7	1	HW	B-11	figure prints 1; see ledger J5
+07	Diagnostic	disable MACD parity	0	0	0	W	B-14	
+07	Diagnostic	disable recovery	1	1	0	W	B-14	
+07	Diagnostic	toggle master/checker	2	2	0	W	B-14	
+07	Diagnostic	disable error report	3	3	0	W	B-14	
+07	Diagnostic	diagnostics mode	4	4	0	W	B-14	
+07	Diagnostic	disable MACD FRC	5	5	0	W	B-14	
+07	Diagnostic	bad access	6	6	0	W	B-14	
+08	Timeout Duration	timeout duration MSB	7	0	0	W	B-16	
+08	Timeout Duration	timeout decrementer MSB	15	8	-	H	B-16	
+09	Memory Start and End	memory start	7	0	0	W	B-17	
+09	Memory Start and End	memory end	15	8	0	W	B-17	
+0A	Processor ID	processor ID	7	0	ACD15:8	W	B-18	0 is reserved for broadcast
+0B	Test Detection Data	test detection data	15	0	MACD15:0	W	B-19	
+0C	Interprocessor Communication	local IPC received	0	0	0	H	B-20	read format
+0C	Interprocessor Communication	global IPC received	1	1	0	H	B-20	read format
+0C	Interprocessor Communication	reconfigure IPC received	2	2	0	H	B-20	read format
+0C	Interprocessor Communication	destination processor ID	7	0	-	WO	B-21	write format; 0 broadcasts
+0D	Interleave	interleave mask	2	0	0	W	B-22	see ic_interleave.tsv
+18	Clear Processor Unit Command	-	15	0	-	CW	B-23	
+1A	Activity	MERL propagated	0	0	0	HW	B-24	toggles on each propagated MERL report
+1A	Activity	PRQ working	1	1	0	H	B-24	figure marks H only; text says it is cleared by writing 0 (ledger J6)
+1B	Test Detection Command	-	15	0	-	CR	B-25	not through my-BIU
+1C	Test Report Command	-	15	0	-	CW	B-26	
+1D	Bus Interchange Command	-	15	0	-	CW	B-27	
+1E	Detach Command	-	15	0	-	CW	B-28	
+1F	Attach Command	-	15	0	-	CW	B-29	

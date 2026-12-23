@@ -1,0 +1,17 @@
+# iAPX 432 GDP Release 3.2 Table 8-6 "Signed Zeros", Intel 171860-004 p.8-20, transcribed from the page image (the text layer is unreadable).
+# V = arbitrary nonzero positive value. "+0*" = -0 under Round Down, +0 otherwise. "--" = invalid (division by zero, Domain Error). "." = blank in the manual (not applicable). Order-2 operators (SQT NEG ABS EQZ PTV NTV) use op1 only; order-3 operand order as in ch.10.
+op1	op2	ADD	SUB	MUL	DIV	REM	SQT	NEG	ABS	EQL	EQZ	LSS	LEQ	PTV	NTV
++0	+V	+V	+V	+0	--	--	+0	-0	+0	F	T	T	T	F	F
+-0	+V	+V	+V	-0	--	--	-0	+0	+0	F	T	T	T	F	F
++0	-V	-V	-V	-0	--	--				F		F	F		
+-0	-V	-V	-V	+0	--	--				F		F	F		
++V	+0	+V	-V	+0	+0	+0				F		F	F		
+-V	+0	-V	+V	-0	-0	+0				F		T	T		
++V	-0	+V	-V	-0	-0	-0				F		F	F		
+-V	-0	-V	+V	+0	+0	-0				F		T	T		
++0	+0	+0	+0*	+0	--	--				T		F	T		
++0	-0	+0*	-0	-0	--	--				T		F	T		
+-0	+0	+0*	+0	-0	--	--				T		F	T		
+-0	-0	-0	+0*	+0	--	--				T		F	T		
++V	-V	+0*													
++V	+V		+0*												

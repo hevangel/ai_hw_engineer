@@ -1,0 +1,19 @@
+# Memory (MACD) bus messages. ICA = Intel 172487-001 pp.F-3 to F-7. PAT = US 4,480,307 (an embodiment; see spec section 1).
+# word0 is MACD 15:0 of the first cycle: L = bytes-1, A = address 23:16, B = 1 for two bytes, P = processor ID, D = data.
+# ctl: control codes in order; (x)* repeats zero or more times. cycles are data or address double bytes plus any idle.
+class	name	word0	ctl	depth	source	note
+request	Memory Read	0000LLLLAAAAAAAA	000 001	+1	ICA F-5	
+request	Memory RMW Read	0001LLLLAAAAAAAA	000 001	+1	ICA F-5	
+request	Memory Write	0010LLLLAAAAAAAA	001 (001)* 000 001	+1	ICA F-5	1 to 8 data cycles
+request	Memory RMW Write	0011LLLLAAAAAAAA	001 (001)* 000 001	+1	ICA F-5	1 to 8 data cycles
+request	Interconnect Read	0100000BAAAAAAAA	000 001	+1	ICA F-5	
+request	Interconnect Write	0101000BAAAAAAAA	001 000 001	+1	ICA F-5	PAT prints 0110000L (ledger J9)
+request	Force Bad ECC	1010LLLLAAAAAAAA	000 001	+1	PAT	absent from ICA (ledger J8)
+reply	Read, 1 or 2 bytes	DDDDDDDDDDDDDDDD	010 111	-1	ICA F-6	also interconnect read
+reply	Read, over 2 bytes	DDDDDDDDDDDDDDDD	(011)* 010 011	-1	ICA F-6	
+reply	RMW Read	DDDDDDDDDDDDDDDD	(011)* 010 101	-1	ICA F-6	the 101 cycle is idle
+reply	Write Acknowledge	1111111111111111	110 111	-1	ICA F-6	also interconnect write and, per PAT, Force Bad ECC
+reply	RMW Write Acknowledge	1111111111111110	110 111	-1	ICA F-6	
+reply	RMW Read Locked	1111111111111100	110 111	-1	ICA F-6	
+notification	Interprocessor Communication	00000000PPPPPPPP	100 111	0	ICA F-7	
+notification	RMW Enqueue	1111111111111111	100 111	0	ICA F-7	
