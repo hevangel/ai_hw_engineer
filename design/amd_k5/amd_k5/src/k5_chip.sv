@@ -21,6 +21,7 @@ module k5_chip
     input  logic [31:5] a_i,
     input  logic        ap_i,
     input  logic        brdy_n, ken_n, na_n, wbwt, boff_n, ahold, hold, eads_n, inv, ewbe_n, pen_n, buschk_n,
+    input  logic        bistkeep,       // self-test of the TAP: stop when it is done
     output logic [8:0]  bistres,
     output logic        halted, stopped,
     // Trace
@@ -62,7 +63,7 @@ module k5_chip
     k5_core #(.MODEL(MODEL), .STEPPING(STEPPING)) core (
         .clk(cclk), .rst_n(crst_n), .bv, .bq, .bline, .bs, .sn, .sr, .ewbe_ok, .mchk, .mchk_buschk(mchk_pen), .mc_addr, .mc_type,
         .i_init(l_init), .i_nmi(l_nmi), .i_smi(l_smi), .i_flush(l_flush), .i_intr(c1.intr), .i_stop(c1.stp), .i_rs(c1.rs), .ignne(c1.ignne), .a20m(c1.a20m),
-        .t_init, .t_nmi, .t_smi, .t_flush, .ferr, .smm, .halted, .shut, .stopped, .prdy, .bist, .bistkeep(1'b0), .bistfin(bfin), .bistres, .t_n, .t_f, .t_ev, .t_eip);
+        .t_init, .t_nmi, .t_smi, .t_flush, .ferr, .smm, .halted, .shut, .stopped, .prdy, .bist, .bistkeep, .bistfin(bfin), .bistres, .t_n, .t_f, .t_ev, .t_eip);
     k5_biu biu (
         .cclk, .crst_n, .bv, .bq, .bline, .bs, .sn, .sr, .ewbe_ok, .mchk, .mchk_pen, .mc_addr, .mc_type, .clk, .rst,
         .ads_n, .a_o, .a_oe, .c_oe, .ap_o, .be_n, .cache_n, .dc, .mio, .wr, .lock_n, .pcd, .pwt, .scyc, .d_o, .dp_o, .d_oe,

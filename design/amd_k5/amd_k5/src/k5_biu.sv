@@ -77,7 +77,7 @@ module k5_biu
     logic [1:0] n;                      // beats done
     logic burst, isrd, iswr, special, inta2;
     logic kval, kenl, wbl;              // KEN# and WB/WT# taken with NA#
-    logic boffq, aholdq;
+    logic boffq, aholdq, boffqq, aholdqq, holdq, hitmq;
     logic wblk;                         // snoop writeback waiting
     logic [31:5] wpa;
     logic [255:0] wline;
@@ -102,12 +102,14 @@ module k5_biu
     logic [1:0] order;
     assign order = snoop || rq.op == BR_WB ? n : rq.addr[4:3] ^ n;
     logic can;                          // a new cycle may start
-    assign can = boff_n && boffq && !hlda && !(hold && !lkact);
+    assign can = boff_n && !hlda && !((hold || holdq) && !lkact);
     logic lkact;                        // inside a locked sequence
     logic [63:0] dout;
     assign dout = snoop ? wline[{n, 6'b0} +: 64] : rq.op == BR_WB ? rl[{n, 6'b0} +: 64] : rq.data;
     logic eads;
-    assign eads = !eads_n && !hitm && sdly == 0 && ((ahold && aholdq) || !boffq || hlda);
+    // TRM table 5-1: from two clocks after AHOLD or BOFF#, one after HLDA;
+    // not in the clock after HOLD is negated (TRM sec. 5.2.20).
+    assign eads = !eads_n && !hitm && sdly == 0 && ((ahold && aholdqq) || (!boffq && !boffqq) || (hlda && holdq));
     logic mc;
     assign mc = st == T_2 && !brdy_n && boff_n && (!buschk_n || (isrd && perr && !pen_n));
     logic perr;
@@ -128,7 +130,8 @@ module k5_biu
         pcd <= !sw && rq.pcd; pwt <= !sw && rq.pwt;
     endtask
     always_ff @(posedge clk) begin
-        boffq <= boff_n; aholdq <= ahold;
+        boffq <= boff_n; aholdq <= ahold; holdq <= hold; hitmq <= hitm;
+        boffqq <= boffq; aholdqq <= aholdq;
         ads_n <= 1;
         ldead <= !lock_n;
         pchk_n <= !pchk1; pchk1 <= 0;
@@ -151,8 +154,8 @@ module k5_biu
                 if (!lkact) lock_n <= 1;
                 // The writeback of a snooped line goes first, also under
                 // AHOLD and between two locked cycles (TRM sec. 5.2.35).
-                if (can && wblk) begin st <= T_1; snoop <= 1; ads_n <= 0; drive(1); end
-                else if (can && pend && !ahold && !aholdq && sdly == 0 && !(rq.lock && !lkact && ldead)) begin
+                if (can && wblk && hitmq) begin st <= T_1; snoop <= 1; ads_n <= 0; drive(1); end
+                else if (can && pend && !wblk && !ahold && sdly == 0 && !eads && !(rq.lock && !lkact && ldead)) begin
                     st <= T_1; snoop <= 0; ads_n <= 0; drive(0);
                     if (rq.lock || rq.op == BR_INTA) lkact <= 1;
                 end
@@ -196,8 +199,8 @@ module k5_biu
         // The dead clock may already carry the next address strobe.
         if (st == T_DEAD) begin
             st <= T_I; n <= 0; kval <= 0;
-            if (can && wblk) begin st <= T_1; snoop <= 1; ads_n <= 0; drive(1); end
-            else if (can && pend && !ahold && !aholdq && sdly == 0 && !(rq.lock && !lkact && ldead)) begin
+            if (can && wblk && hitmq) begin st <= T_1; snoop <= 1; ads_n <= 0; drive(1); end
+            else if (can && pend && !wblk && !ahold && sdly == 0 && !eads && !(rq.lock && !lkact && ldead)) begin
                 st <= T_1; snoop <= 0; ads_n <= 0; drive(0);
                 if (rq.lock || rq.op == BR_INTA) lkact <= 1;
             end
@@ -208,18 +211,17 @@ module k5_biu
             n <= 0; kval <= 0; d_oe <= 0; ads_n <= 1;
         end
         // HOLD: released after the current cycle, never inside a locked sequence
-        hlda <= hold && !lkact && (hlda || (st == T_I && !(can && wblk) && ads_n));
-        breq <= pend || wblk;
+        hlda <= holdq && !lkact && (hlda || ((st == T_I || st == T_DEAD) && ads_n));
+        breq <= (pend || wblk) && (st == T_I || st == T_DEAD);
         if (rst) begin
             st <= T_I; rs <= 0; n <= 0; d_oe <= 0; snoop <= 0; inta2 <= 0; kval <= 0; lkact <= 0; wblk <= 0; hitm <= 0; hit_n <= 1; sdly <= 0;
             ldead <= 0; ewait <= 0; hlda <= hold; btb <= 0; dtb <= 0; stb <= 0; mtb <= 0; ads_n <= 1; pchk1 <= 0; apchk1 <= 0;
-            lock_n <= 1; cache_n <= 1; be_n <= 8'hff; dc <= 1; mio <= 1; wr <= 0; scyc <= 0; pcd <= 0; pwt <= 0; a_o <= '0; breq <= 0;
-            boffq <= 1;
+            lock_n <= 1; cache_n <= 1; be_n <= 8'hff; dc <= 0; mio <= 0; wr <= 0; scyc <= 0; pcd <= 0; pwt <= 0; a_o <= '0; breq <= 1;    // TRM table 5-16
         end
     end
     assign hitm_n = !hitm;
     assign c_oe = boffq && !hlda;
-    assign a_oe = c_oe && !aholdq;
+    assign a_oe = c_oe && !aholdq && !rst;
     assign ap_o = ^a_o[31:5];
     always_comb for (int i = 0; i < 8; i++) dp_o[i] = ^d_o[8*i +: 8];
 endmodule

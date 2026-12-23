@@ -36,7 +36,7 @@ module k5_bist
             4'd3: arr = '{8'he4, 4'd11, 5'd9, 32'h03ffffff, 4'd7};      // instruction cache: 128 sets of 16 words
             4'd4: arr = '{8'he5, 4'd7, 5'd13, MODEL == 0 ? 32'h000fffff : 32'h007fffff, 4'd6};
             4'd5: arr = '{8'hed, 4'd7, 5'd13, 32'h001fffff, 4'd1};
-            4'd6: arr = '{8'he6, 4'd8, 5'd12, MODEL == 0 ? 32'h0007ffff : 32'hffffffff, 4'd6};
+            4'd6: arr = '{8'he6, MODEL == 0 ? 4'd8 : 4'd7, MODEL == 0 ? 5'd12 : 5'd13, MODEL == 0 ? 32'h0007ffff : 32'hffffffff, 4'd6};
             4'd7: arr = '{8'he7, 4'd8, 5'd12, 32'h0007ffff, 4'd6};
             4'd8: arr = '{8'he8, 4'd5, 5'd8, 32'h003fffff, 4'd8};       // TLBs
             4'd9: arr = '{8'he9, 4'd5, 5'd8, 32'h000fffff, 4'd8};

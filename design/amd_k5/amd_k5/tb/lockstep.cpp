@@ -178,6 +178,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 2000; i++) clk.tick(bus, [] {});
     int diff = 0;
     for (size_t i = 65536 - 0x400; i < SIZE; i++) if (bus.mem[i] != umem[i] && diff++ < 5) printf("memory %06zx: K5 %02x reference %02x\n", i, bus.mem[i], umem[i]);
+    if (clk.mon.errors) { printf("FAIL %lu protocol errors\n", (unsigned long)clk.mon.errors); return 1; }
     if (diff) { printf("FAIL %d bytes of memory differ\n", diff); return 1; }
     printf("PASS %lu instructions, %lu clocks, IPC %.2f, %lu bus cycles\n", (unsigned long)n, (unsigned long)(c1 - c0), double(n) / (c1 - c0), (unsigned long)bus.cycles);
     return 0;

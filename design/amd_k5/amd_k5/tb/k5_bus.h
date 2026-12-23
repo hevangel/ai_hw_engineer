@@ -9,6 +9,7 @@
 #include <vector>
 #include "Vtb_k5.h"
 #include "verilated.h"
+#include "k5_monitor.h"
 
 struct Rng {
     uint64_t s;
@@ -134,6 +135,7 @@ struct K5Clock {
     int num = 3, den = 2;                // processor clocks per bus clocks
     uint64_t core = 0;
     int phase = 0;
+    K5Monitor mon;
     explicit K5Clock(Vtb_k5 *top) : t(top) {}
     // One processor clock; returns true when CLK rose with it
     bool tick(K5Bus &bus, const std::function<void()> &before) {
@@ -142,7 +144,7 @@ struct K5Clock {
         // CLK rises den times in num processor clocks
         bool rise = (phase + 1) * den / num != phase * den / num;
         phase = (phase + 1) % num;
-        if (rise) bus.sample();
+        if (rise) { mon.clock(t); bus.sample(); }
         t->cclk = 1; t->clk = rise; t->eval();
         if (rise) bus.clock();
         core++;
@@ -151,7 +153,8 @@ struct K5Clock {
     void reset(K5Bus &bus) {
         t->reset = 1; t->init = 0; t->flush_n = 1; t->smi_n = 1; t->nmi = 0; t->intr = 0; t->stpclk_n = 1; t->rs_n = 1; t->ignne_n = 1; t->a20m_n = 1;
         t->brdy_n = 1; t->ken_n = 1; t->na_n = 1; t->wbwt = 1; t->boff_n = 1; t->ahold = 0; t->hold = 0; t->eads_n = 1; t->inv = 0; t->ewbe_n = 0;
-        t->pen_n = 1; t->buschk_n = 1; t->a_i = 0; t->ap_i = 0; t->d_i = 0; t->dp_i = 0;
+        t->pen_n = 1; t->buschk_n = 1; t->frcmc_n = 1; t->bf = 3; t->trst_n = 1; t->tms = 1; t->tdi = 1; t->tck = 0; t->a_i = 0; t->ap_i = 0; t->d_i = 0; t->dp_i = 0;
+        tick(bus, [] {}); t->trst_n = 0;     // the asynchronous reset needs an edge
         for (int i = 0; i < 30; i++) tick(bus, [] {});
         t->reset = 0;
     }

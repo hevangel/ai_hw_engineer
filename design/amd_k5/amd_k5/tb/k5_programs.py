@@ -202,8 +202,8 @@ def k5cache():
 
     def fills(name, address, want, prepare=()):
         """Burst reads caused by a store that misses, then by a second one."""
-        p.emit("wbinvd", *prepare, *count(6), "mov esi, eax", f"mov dword ptr [{address:#x}], 0x1234", f"mov eax, [{SCRATCH + 0x80:#x}]", 
-               *count(6), "sub eax, esi")
+        p.emit("wbinvd", *prepare, *count(11), "mov esi, eax", f"mov dword ptr [{address:#x}], 0x1234", f"mov eax, [{SCRATCH + 0x80:#x}]", 
+               *count(11), "sub eax, esi")
         p.check(name, "eax", want + 1)                              # one is the load's
     fills("wa.off", X, 0)
     p.emit(*wrmsr(0x83, 0x10))
@@ -289,7 +289,7 @@ def k5cache():
     p.emit("mov eax, 0x11", "mov cr0, eax", "xor eax, eax", "mov cr4, eax")
 
     # Cache disable bits of the HWCR
-    p.emit("wbinvd", *wrmsr(0x83, 0x80), *count(6), "mov esi, eax", f"mov eax, [{X + 0x100:#x}]", f"mov eax, [{X + 0x100:#x}]", *count(6), "sub eax, esi")
+    p.emit("wbinvd", *wrmsr(0x83, 0x80), *count(11), "mov esi, eax", f"mov eax, [{X + 0x100:#x}]", f"mov eax, [{X + 0x100:#x}]", *count(11), "sub eax, esi")
     p.check("ddc.fills", "eax", 0)
     p.emit(*wrmsr(0x83, 0))
     return p.build()

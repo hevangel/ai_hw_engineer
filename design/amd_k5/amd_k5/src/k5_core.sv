@@ -94,7 +94,7 @@ module k5_core
     logic [1:0][31:5] pc_pa;
     k5_fetch #(.MODEL(MODEL)) fetch (.clk, .rst_n, .flush(flush || brun), .flush_la(seg[S_CS].base + flush_eip), .d(seg[S_CS].attr[10]), .user, .a20m(amask), .dbp(hwcr[5]), .dic(hwcr[6]),
                     .bp, .f_n, .f_b, .f_p, .f_pt, .f_ptgt, .f_take, .f_fault, .f_err, .f_addr, .iq, .iack, .is, .ia_v, .ia_set, .ia_way, .ia_pa,
-                    .ia_ok, .inv, .inva, .inv_set, .inv_way, .linv(linv || inva || ilpg), .pc_v, .pc_pa, .pc_inv, .tq, .tdone(fdone), .tdata(fdata));
+                    .ia_ok, .inv, .inva, .inv_set, .inv_way, .linv((linv && !brun) || inva || ilpg), .pc_v, .pc_pa, .pc_inv, .tq, .tdone(fdone), .tdata(fdata));
     rop_t [3:0] q;
     logic [3:0] q_n, ibp_en;
     logic [2:0] q_pop;
@@ -183,13 +183,13 @@ module k5_core
     logic dwe, twe;
     logic [31:0] dbe;
     k5_dcache dcache (.clk, .rst_n, .la(cla), .hit(chit), .ht(cht), .hway(cway), .hq(chq), .mset, .mway, .mline, .mtag, .dwe, .dbe, .dwd, .twe, .twd,
-                      .linv(linv || inva || ilpg));
+                      .linv((linv && !brun) || inva || ilpg));
     xreq_t xq;
     logic xdone, ilpg, wa_ok;
     logic [7:0] xdata;
     logic [31:0] ilpg_la, wa_pa;
     k5_mem #(.MODEL(MODEL)) mem (.clk, .rst_n, .pg(cr0[31]), .wp(cr0[16]), .cd(cr0[30]), .nw(cr0[29]), .pse(cr4[4]), .pge(cr4[7]), .cr3(cr3[31:12]), .cr3_pcd(cr3[4]), .cr3_pwt(cr3[3]),
-                .ddc(hwcr[7]), .dic(hwcr[6]), .a20m(amask), .tlbf, .tlbg, .ilpg, .ilpg_la, .wa_pa, .wa_ok, .dq, .ds, .cq, .cack, .cla, .cway, .cptag,
+                .ddc(hwcr[7]), .dic(hwcr[6]), .a20m(amask), .tlbf(tlbf && !brun), .tlbg(tlbg && !brun), .ilpg, .ilpg_la, .wa_pa, .wa_ok, .dq, .ds, .cq, .cack, .cla, .cway, .cptag,
                 .mset, .mway, .mline, .mtag, .dwe, .dbe, .dwd, .twe, .twd, .iq, .iwalk(rob_empty && dec_empty), .iack, .is, .ia_v, .ia_set, .ia_way, .ia_pa, .ia_ok,
                 .inv, .inva, .inv_set, .inv_way, .pc_v, .pc_pa, .pc_inv, .smc, .xq, .xdone, .xdata, .bv, .bq, .bline, .bs, .ewbe_ok, .sn, .sr, .idle(midle), .tq, .tdone(mdone), .tdata(mdata));
     always_ff @(posedge clk) i_smc <= prst_n && (smc || (i_smc && !t_smc));

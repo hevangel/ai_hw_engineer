@@ -16,7 +16,7 @@
 //   four special cycles; 5 write-back bursts; 6 all bursts; 7 Stop Grant
 //   cycles and PRDY clocks; 3 the address of the last special cycle; 8 the number of
 //   branch trace cycles, 9 and 10 address and data of the oldest one (10 drops it);
-//   12 the last write to C0h with power on, plus 100h for each.
+//   11 burst reads of data; 12 the last write to C0h with power on, plus 100h for each.
 // FERR# low raises INTR with vector 2Dh while IGNNE# is high. A shutdown is
 // answered with INIT.
 #include <fstream>
@@ -67,6 +67,7 @@ int main(int argc, char **argv) {
             case 8: v = ntrace; break;
             case 9: v = trace.empty() ? ~0u : trace[0].first; break;
             case 10: if (!trace.empty()) { v = trace[0].second; trace.erase(trace.begin()); } break;
+            case 11: v = uint32_t(bus.bursts - bus.writebacks - bus.codefills); break;
             case 12: v = devw; break;
             case 7: v = nstop | nprdy << 8; break;
             default: v = uint32_t(bus.bursts);
@@ -143,7 +144,7 @@ int main(int argc, char **argv) {
             } else if (snkind == 2 && sn == 1 && !t->hlda) {
             } else if (++sn == 4 && snoop) {
                 static const uint32_t pages[] = {0x20000, 0x31000, 0x2f000, 0x2e000, 0x2c000, 0x1000, 0x32000, 0x3000, 0x40000, 0x41000};
-                t->a_i = pages[rng.below(10)] + 32 * rng.below(128); t->ap_i = __builtin_parity(t->a_i >> 5); t->inv = rng.below(2); t->eads_n = 0; snoops++;
+                t->a_i = pages[rng.below(10)] + 32 * rng.below(128); t->ap_i = __builtin_parity(t->a_i >> 5) ^ (rng.below(4) == 0); t->inv = rng.below(2); t->eads_n = 0; snoops++;
                 if (verbose) printf("%lu: snoop %x inv %d\n", (unsigned long)clk.core, t->a_i, t->inv);
             } else if (sn == 8 && snoop) { if (!t->hit_n) hits++; if (!t->hitm_n) mods++; }
             else if (sn > 8 && (t->hitm_n || snkind != 0)) { t->ahold = 0; t->boff_n = 1; t->hold = 0; sn = 0; sngap = 10 + int(rng.below(60)); }
@@ -171,6 +172,7 @@ int main(int argc, char **argv) {
     }
     if (snoop) printf("%lu snoops, %lu hits, %lu modified; ", (unsigned long)snoops, (unsigned long)hits, (unsigned long)mods);
     if (const char *w = getenv("SHOW")) { uint32_t p = strtoul(w, 0, 16), g; memcpy(&g, &bus.mem[p], 4); printf("[%x] = %x\n", p, g); }
+    if (clk.mon.errors) { printf("FAIL %lu protocol errors\n", (unsigned long)clk.mon.errors); return 1; }
     if (bad || !n) { printf("FAIL %d of %d checks\n", bad, n); return 1; }
     printf("PASS %d checks, %lu clocks\n", n, (unsigned long)clk.core);
     return 0;
