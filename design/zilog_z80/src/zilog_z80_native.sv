@@ -2,15 +2,20 @@
 //
 // Wraps the functional core and turns each transaction into real Z80 bus
 // cycles:
-//   M1 opcode fetch  4 T-states, with the refresh cycle in T3/T4
-//                    (RFSH low, R on A0-A6, A7 low, IFF2 on A15)
-//   memory read/write 3 T-states
-//   I/O read/write    4 T-states (one automatic wait after T2)
-//   interrupt acknowledge 6 T-states (M1 with IORQ instead of MREQ)
+//   M1 opcode fetch       4 T-states: fetch in T1-T2, refresh in T3-T4
+//   memory read/write     3 T-states
+//   I/O read/write        4 T-states (one automatic wait after T2)
+//   interrupt acknowledge 6 T-states (two automatic waits after T2, IORQ in
+//                         the waits, no MREQ or RD, refresh in T3-T4)
 //
-// WAIT is sampled at the falling edge of T2; each sampled wait stretches the
-// cycle by one T-state. BUSRQ is honoured at cycle boundaries: the bus floats
-// and BUSACK goes low until the request is released.
+// Refresh puts R on A0-A6 and IFF1 on A15 with RFSH low.
+//
+// The engine works in whole T-states. A strobe that a real Z80 moves in the
+// middle of a T-state moves here at a T-state boundary. Read data is taken at
+// the clock edge that ends the read strobe, and never after it.
+//
+// WAIT is sampled in T2 and adds one T-state. BUSRQ is honoured at cycle boundaries: BUSACK goes low until
+// the request is released.
 //
 // The data bus is split into d_out/d_oe/d_in so simulation harnesses do not
 // need a tri-state net; a board wrapper ties them to the bidirectional pin.
@@ -97,11 +102,12 @@ module zilog_z80_native
   cyc_t cyc;
 
   logic [2:0] t;          // T-state within the cycle
-  logic [2:0] tlen;       // total T-states of the current cycle
+  logic [2:0] tlen;       // T-states of the current cycle, without WAIT
+  logic [2:0] tsample;    // T-state that ends the read strobe
   logic       is_m1, is_io, is_write, is_intack;
   logic [15:0] addr_l;
   logic [7:0]  wdata_l;
-  logic        wait_seen;
+  logic        run, is_fetch, refresh, strobe;
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
@@ -114,7 +120,7 @@ module zilog_z80_native
       is_intack  <= 1'b0;
       addr_l     <= 16'h0000;
       wdata_l    <= 8'h00;
-      wait_seen  <= 1'b0;
+      core_rdata <= 8'h00;
       core_ready <= 1'b0;
     end else begin
       core_ready <= 1'b0;
@@ -135,7 +141,6 @@ module zilog_z80_native
             is_intack <= core_intack;
             is_write  <= core_write;
             t         <= 3'd0;
-            wait_seen <= 1'b0;
             if (core_intack)
               tlen <= 3'd6;                       // M1 + IORQ, two automatic waits
             else if (core_io)
@@ -149,13 +154,9 @@ module zilog_z80_native
         end
 
         C_RUN: begin
-          // Sample WAIT at the falling edge of T2 (modelled here at the end of
-          // the T2 slot) and stretch the cycle by one T-state per wait.
-          // WAIT is sampled in the T2 slot; the cycle stalls there for as
-          // long as the peripheral holds it low.
-          if ((t == 3'd1) && !wait_n_i) begin
-            tlen <= tlen + 3'd1;
-          end
+          if (t == tsample) core_rdata <= d_in_i;
+
+          if ((t == 3'd1) && !wait_n_i) tlen <= tlen + 3'd1;
 
           if (t + 3'd1 >= tlen) begin
             // Last T-state: let the core consume the transaction.
@@ -176,33 +177,39 @@ module zilog_z80_native
     end
   end
 
-  // ------------------------------------------------------------------- pins
+  // --------------------------------------------------- shape of each cycle
   always_comb begin
-    // A0-A6 carry R and A15 carries IFF2 during the refresh T-states.
-    a_o       = (cyc == C_RUN) && is_m1 && (t >= 3'd2) ? {iff1_o, 7'h00, r_o} : addr_l;
-    d_out_o   = wdata_l;
-    d_oe_o    = (cyc == C_RUN) && is_write;
-    m1_n_o    = ~((cyc == C_RUN) && (is_m1 || is_intack));
-    mreq_n_o  = ~((cyc == C_RUN) && !is_io && !is_intack && (t >= 3'd1) &&
-                  (t <= 3'd2));
-    iorq_n_o  = ~((cyc == C_RUN) && (is_io || is_intack) && (t >= 3'd1));
-    rd_n_o    = ~((cyc == C_RUN) && !is_write && (t >= 3'd1) && (t <= 3'd2));
-    wr_n_o    = ~((cyc == C_RUN) && is_write && (t >= 3'd1) && (t <= 3'd2));
-    // Refresh occupies T3/T4 of an M1 cycle with the R counter on A0-A6,
-    // A7 low and IFF2 on A15.
-    rfsh_n_o  = ~((cyc == C_RUN) && is_m1 && (t >= 3'd2));
-    halt_n_o  = ~halted_o;
-    busack_n_o = ~(cyc == C_BUSACK);
-    cycle_active_o = (cyc == C_RUN);
+    is_fetch = is_m1 && !is_intack;
+    if (is_intack) begin
+      tsample = 3'd3;
+    end else if (is_io) begin
+      tsample = 3'd3;
+    end else begin
+      tsample = is_fetch ? 3'd1 : 3'd2;
+    end
+    run     = (cyc == C_RUN);
+    refresh = run && (is_fetch || is_intack) && (t > tsample);
+    // The transfer strobes start in T2, or in the automatic waits of an
+    // acknowledge, and end with the sampling T-state.
+    strobe  = run && (t >= (is_intack ? 3'd2 : 3'd1)) && (t <= tsample);
   end
 
-  // Data presented to the core: memory or I/O, depending on the cycle.
-  assign core_rdata = d_in_i;
-  assign retire_o   = core_retire;
+  // ------------------------------------------------------------------- pins
+  always_comb begin
+    a_o        = refresh ? {iff1_o, 7'h00, r_o} : addr_l;
+    d_out_o    = wdata_l;
+    d_oe_o     = run && is_write;
+    m1_n_o     = ~(run && (is_fetch || is_intack) && !refresh);
+    mreq_n_o   = ~(strobe && !is_io && !is_intack);
+    iorq_n_o   = ~(strobe && (is_io || is_intack));
+    rd_n_o     = ~(strobe && !is_write && !is_intack);
+    wr_n_o     = ~(strobe && is_write);
+    rfsh_n_o   = ~refresh;
+    halt_n_o   = ~halted_o;
+    busack_n_o = ~(cyc == C_BUSACK);
+    cycle_active_o = run;
+  end
 
-  // Refresh address replaces the normal address during the refresh T-states.
-  // (Kept as a separate observation so a board wrapper can mux it onto A.)
-  logic [15:0] refresh_addr;
-  assign refresh_addr = {iff1_o, 7'h00, r_o};
+  assign retire_o = core_retire;
 
 endmodule
