@@ -11,6 +11,7 @@ echo ">>> Formal";    sh "$SCRIPT_DIR/run_formal.sh"
 echo ">>> Replay";    sh "$SCRIPT_DIR/run_vectors.sh"
 echo ">>> LOADALL";   sh "$SCRIPT_DIR/run_loadall.sh"
 echo ">>> Review";    sh "$SCRIPT_DIR/run_review.sh"
+echo ">>> x87 traps"; sh "$SCRIPT_DIR/run_x87_traps.sh"
 echo ">>> Synthesis"; sh "$SCRIPT_DIR/run_synth.sh"
 if [ -z "${SKIP_SOFTWARE:-}" ]; then
   echo ">>> Software lockstep"; JOBS=${JOBS:-4} sh "$SCRIPT_DIR/run_software.sh"

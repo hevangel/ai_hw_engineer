@@ -42,9 +42,10 @@ With `VARIANT ≥ 1`, `address_i`, `instruction_i` and `mem_address_o` are 32 bi
 | P4 | **FSTSW AX / FNSTSW AX** (DF E0) writes the status word to the 80286 AX register. It is modelled as `ax_write_o`/`ax_o`. | [286PRM] p. 2-17 |
 | P5 | **Exception pointers.** The instruction address includes any leading prefixes. The host supplies that address; the core records whatever it is given. | [286PRM] App. B item 4 |
 | P6 | **Protected-mode environment image (14 bytes).** CW, SW, TW, IP offset, CS selector, operand offset, operand selector; the opcode is not stored. In real-address mode the image is the 8087 layout: IP[15:0]; IP[19:16], 0, opcode[10:0]; OP[15:0]; OP[19:16], 0. FSAVE/FRSTOR use the same 14-byte header followed by the 80-byte register stack. | [286PRM] Fig. 2-2, App. B item 5 |
+| P8 | **Status bit B.** Bit 15 is one while an unmasked exception is pending ("signalling an exception (B=1)"), in FSTSW, FSTENV and FSAVE images as well. | [286PRM] ch. 2, status word |
 | P7 | **Initialization** (RESET and FINIT): CW = 03FFh (projective infinity, round to nearest, 64-bit precision, IEM = 1, all exceptions masked), SW = 0, TOP = 0, all tags empty. Registers and exception pointers are unchanged. | [286PRM] Table 3-1 |
 
-All numeric behaviour is the 8087's, including projective/affine infinity control, unnormal and pseudo-zero handling, a single kind of NaN, and the reduced transcendental domains.
+All numeric behaviour is the 8087's, including the rules for unnormals and exception order in the 8087 specification, projective/affine infinity control, unnormal and pseudo-zero handling, a single kind of NaN, and the reduced transcendental domains.
 
 ## 4. Assumption ledger
 

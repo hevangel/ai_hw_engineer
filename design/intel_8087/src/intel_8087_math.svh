@@ -51,13 +51,13 @@ function automatic logic [86:0] fp_pack(input logic sign_bit,
     input logic [1:0] rc, input integer precision,
     input integer emin, input integer emax);
     integer lead, exp_value, discard;
-    logic [130:0] value, tail_mask, kept, rounded;
-    logic guard_bit, sticky_bit, inexact, increment, tiny;
+    logic [130:0] value, tail_mask, kept, rounded, normal_kept;
+    logic guard_bit, sticky_bit, inexact, increment, tiny, normal_up;
     logic [5:0] flags;
     logic [79:0] result;
     begin
         value=magnitude; lead=0; flags=0; result={sign_bit,79'd0};
-        increment=0; tail_mask=0; kept=0; rounded=0;
+        increment=0; tail_mask=0; kept=0; rounded=0; normal_kept=0; normal_up=0;
         guard_bit=0; sticky_bit=0; inexact=0;
         exp_value=exponent; discard=0; tiny=0;
         for(integer k=0;k<131;k=k+1) if(value[k]) lead=k;
@@ -66,11 +66,25 @@ function automatic logic [86:0] fp_pack(input logic sign_bit,
             tiny=exp_value<emin;
             if(lead>66) value=fp_shr(value,lead-66);
             else value=value<<(66-lead);
+            discard=67-precision;
+            tail_mask={131{1'b1}}>>(131-discard);
+            // The 80387 judges tininess after rounding (host oracle): a
+            // value that rounds up to the smallest normal number at an
+            // unbounded exponent is not tiny.
+            if(VARIANT==2&&exp_value==emin-1) begin
+                normal_kept=value>>discard;
+                guard_bit=value[discard-1];
+                case(rc)
+                    0:normal_up=guard_bit; // all kept bits are ones: ties go up
+                    1:normal_up=sign_bit&&((value&tail_mask)!=0);
+                    2:normal_up=!sign_bit&&((value&tail_mask)!=0);
+                    default:normal_up=0;
+                endcase
+                if(normal_up&&normal_kept==({131{1'b1}}>>(131-precision))) tiny=0;
+            end
             if(exp_value<emin) begin
                 value=fp_shr(value,emin-exp_value); exp_value=emin;
             end
-            discard=67-precision;
-            tail_mask={131{1'b1}}>>(131-discard);
             guard_bit=value[discard-1];
             sticky_bit=(value & (tail_mask>>1))!=0;
             inexact=(value & tail_mask)!=0;
@@ -123,8 +137,25 @@ function automatic logic [79:0] fp_integer(input logic [63:0] bits_value);
     end
 endfunction
 
+// An 80-bit operand's unbiased exponent and significand with the leading one
+// at bit 63. A denormal (and, on the 8087/80287, an unnormal) keeps its value;
+// a zero significand stays zero.
+function automatic logic [80:0] fp_normalize(input logic [79:0] x);
+    logic signed [16:0] exp_value;
+    logic [63:0] mantissa;
+    begin
+        exp_value=$signed({2'b0,(x[78:64]==0 ? 15'd1:x[78:64])})-17'sd16383;
+        mantissa=x[63:0];
+        for(integer k=0;k<63;k=k+1)
+            if(mantissa!=0&&!mantissa[63]) begin mantissa=mantissa<<1; exp_value=exp_value-17'sd1; end
+        fp_normalize={exp_value,mantissa};
+    end
+endfunction
+
 // format: 0=real32, 1=real64, 2=real80, 3=int16, 4=int32,
-// 5=int64, 6=BCD. Loads preserve full precision, independent of PC.
+// 5=int64, 6=BCD. Loads preserve full precision, independent of PC. The
+// 8087/80287 load a short or long denormal as the equivalent unnormal
+// (Intel 121586-001 table S-24); the 80387 normalizes it (387PRM App. C.4).
 function automatic logic [85:0] fp_load(input logic [79:0] bits_value,
     input logic [2:0] format_value);
     logic [79:0] value;
@@ -152,6 +183,7 @@ function automatic logic [85:0] fp_load(input logic [79:0] bits_value,
                         exp_value=(exp_value==0 ? 1:exp_value)-127;
                         packed_value=fp_pack(sign_bit,exp_value,{64'd0,mantissa,3'd0},0,64,-16382,16383);
                         value=packed_value[79:0];
+                        if(VARIANT!=2&&flags[1]) value={sign_bit,15'(exp_value+16383),mantissa};
                     end
                 end else begin
                     sign_bit=bits_value[63]; exp_value=int'({1'b0,bits_value[62:52]});
@@ -165,10 +197,13 @@ function automatic logic [85:0] fp_load(input logic [79:0] bits_value,
                         exp_value=(exp_value==0 ? 1:exp_value)-1023;
                         packed_value=fp_pack(sign_bit,exp_value,{64'd0,mantissa,3'd0},0,64,-16382,16383);
                         value=packed_value[79:0];
+                        if(VARIANT!=2&&flags[1]) value={sign_bit,15'(exp_value+16383),mantissa};
                     end
                 end
             end
-            2:begin end // FLD temporary-real is an exact bit transfer.
+            // FLD temporary-real is an exact bit transfer. The 8087/80287
+            // report D for a denormal; the 80387 does not (387PRM App. C.4).
+            2:if(VARIANT!=2&&bits_value[78:64]==0&&bits_value[63:0]!=0) flags[1]=1;
             3:value=fp_integer({{48{bits_value[15]}},bits_value[15:0]});
             4:value=fp_integer({{32{bits_value[31]}},bits_value[31:0]});
             5:value=fp_integer(bits_value[63:0]);
@@ -177,8 +212,10 @@ function automatic logic [85:0] fp_load(input logic [79:0] bits_value,
                     if(bits_value[k*4+:4]>9) flags[0]=1;
                     integer_bits=integer_bits*64'd10+{60'd0,bits_value[k*4+:4]};
                 end
-                if(bits_value[79]) integer_bits=~integer_bits+64'd1;
-                value=flags[0] ? FP_INDEF:fp_integer(integer_bits);
+                // The sign applies to the magnitude, so -0 loads as -0
+                // (Intel 121586-001 table S-26).
+                value=fp_integer(integer_bits); value[79]=bits_value[79];
+                if(flags[0]) value=FP_INDEF;
             end
             default:value=FP_INDEF;
         endcase
@@ -250,8 +287,7 @@ function automatic logic [86:0] fp_store(input logic [79:0] x,
                     if(VARIANT==2&&fp_snan(x)) flags[0]=1;
                     if(format_value==0) result={48'd0,x[79],8'hff,(VARIANT==2&&fp_nan(x)),x[61:40]} | {57'd0,x[62],22'd0};
                     else result={16'd0,x[79],11'h7ff,(VARIANT==2&&fp_nan(x)),x[61:11]} | {28'd0,x[62],51'd0};
-                end else if(fp_bad(x)) begin result= format_value==0 ? 80'hffc00000:80'hfff8000000000000; flags[0]=1; end
-                else begin
+                end else begin
                     converted=fp_pack(x[79],(x[78:64]==0?1:int'({1'b0,x[78:64]}))-16383,
                         {64'd0,x[63:0],3'd0},rc,format_value==0?24:53,
                         1-bias_value,bias_value);
@@ -262,6 +298,17 @@ function automatic logic [86:0] fp_store(input logic [79:0] x,
                     else if(!value[63]) exponent=0;
                     if(format_value==0) result={48'd0,value[79],8'(exponent),value[62:40]};
                     else result={16'd0,value[79],11'(exponent),value[62:11]};
+                    // 8087/80287 unnormal: a value above the destination's
+                    // underflow boundary is an invalid operand, otherwise it
+                    // underflows (table S-25; spec assumption on the
+                    // boundary). A pseudo-zero lies below the boundary.
+                    if(VARIANT!=2&&fp_bad(x)) begin
+                        if(x[63:0]==0) flags[4]=1;
+                        else if(!flags[4]) begin
+                            result=format_value==0 ? 80'hffc00000:80'hfff8000000000000;
+                            flags=6'b000001; increment=0;
+                        end
+                    end
                 end
             end
             2:begin end
