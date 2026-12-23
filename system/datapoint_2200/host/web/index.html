@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>datapoint_2200 front panel</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>datapoint_2200</h1>
+  <span id="status">connecting…</span>
+</header>
+<main>
+  <section class="panel">
+    <button id="btn_run">Run</button>
+    <button id="btn_reset">Reset</button>
+    <table id="registers"></table>
+  </section>
+  <section class="console">
+    <pre id="console_out"></pre>
+    <form id="console_form"><input id="console_in" autocomplete="off" placeholder="Type to the console"><button>Send</button></form>
+  </section>
+  <section class="waveform">
+    <label>Cycles <input id="capture_cycles" type="number" min="1" max="65536" value="4096"></label>
+    <button id="waveform_capture">Capture waveform</button>
+    <a id="waveform_download" hidden>Download FST</a>
+    <span id="waveform_status"></span>
+    <iframe id="surfer_frame" title="Surfer waveform viewer"></iframe>
+  </section>
+  <p id="error" hidden></p>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

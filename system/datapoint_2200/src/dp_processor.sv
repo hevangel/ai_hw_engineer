@@ -45,6 +45,7 @@ module dp_processor (
     output logic        input_strobe,
     output logic [4:0]  ex_code,       // instruction bits 5-1
     // observation
+    output logic        halt_line,     // HALT line low: also stops the tape
     output logic        running,
     output logic        fetching,
     output logic        executing,     // any execution or indirect word
@@ -81,6 +82,7 @@ module dp_processor (
     assign mem_rw        = execute || mem_indirect;
     assign decode_enable = mem_rw || acquire;
     assign executing     = mem_rw;
+    assign halt_line     = stop || halt;
 
     dp_decode u_decode (
         .ir, .enable(decode_enable), .flag,

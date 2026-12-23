@@ -14,12 +14,12 @@ module processor_dut #(
     output logic [4:0]  ex_code,
     output logic [5:0]  mem_word
 );
-    logic div64, phi_reg, phi_out, phi_in, en_comp, strobe1, strobe2, strobe4, late, int_face_clk, mem_data;
+    logic div64, phi_reg, phi_out, phi_in, en_comp, strobe1, strobe2, strobe4, late, int_face_clk, mem_data, halt_line;
     dp_scheduler u_scheduler (.*);
     dp_processor u_processor (.*);
     dp_memory #(.CARDS(CARDS)) u_memory (
         .clk, .rst_n, .phi_out, .phi_in, .clocks_on(mem_clocks), .page(address[12:6]),
         .write(mem_write), .data_in(bus_data), .data_out(mem_data));
     logic unused;
-    assign unused = int_face_clk;
+    assign unused = ^{int_face_clk, halt_line};
 endmodule
