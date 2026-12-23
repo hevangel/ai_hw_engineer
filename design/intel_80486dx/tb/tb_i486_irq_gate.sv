@@ -12,10 +12,14 @@ module tb_i486_irq_gate;
     logic [31:0] gdt_base = 'h38, ldt_base = 'h80, ldt_limit = 'h17, tss_base = 'h208, tss_limit = 'h67;
     logic [15:0] target_cs, target_ss;
     logic [31:0] target_cs_base, target_ss_base;
-    logic change_code, change_stack, target_code32, target_stack32;
+    logic change_stack, target_code32, target_stack32;
     logic [31:0] eip = 32'hc010_2468, eflags = 32'h302, error_code = 3;
-    logic active, done, invalid, return_privilege_fault, target_not_present, task_target;
-    logic valid, writing, stack_read, ready, fault = 0;
+    logic active, done, invalid, task_target, abort = 0;
+    logic [15:2] tr_index = 'h30 >> 2;
+    logic [7:0] fault_vector, target_cs_access, target_ss_access;
+    logic [15:0] fault_error;
+    logic [31:0] target_cs_limit, target_ss_limit;
+    logic valid, writing, current_stack, ready;
     logic [2:0] size;
     logic [31:0] address, wdata, rdata, target_ip, target_flags, target_esp;
     logic [31:0] memory [512];
@@ -25,7 +29,9 @@ module tb_i486_irq_gate;
     assign cpl = eflags[17] ? 2'd3 : cs[1:0];
     assign ready = valid;
     assign rdata = memory[address[10:2]] >> {address[1:0], 3'b000};
-    always @(posedge clk) if (rst_n && stack_read) assert ((returning || far_call) && valid && !writing);
+    // Every pop, and no descriptor access, goes through the caller's stack.
+    always @(posedge clk) if (rst_n && current_stack)
+        assert (valid && address >= ss_base && (returning ? !writing : writing == !change_stack));
 
     always_ff @(posedge clk) begin
         if (!rst_n) writes <= 0;
@@ -57,6 +63,8 @@ module tb_i486_irq_gate;
     endtask
 
     initial begin
+        memory['h12] = 32'h0000_ffff;
+        memory['h13] = 32'h00cf_9b00;
         memory['h80] = 32'h0010_8765;
         memory['h81] = 32'hc010_8e00;
         step();
@@ -81,11 +89,10 @@ module tb_i486_irq_gate;
             else $fatal(1, "wrong exception error code or fault EIP");
         idtr_limit = 16'h106;
         run(0, 1);
-        assert (writes == 10) else $fatal(1, "out-of-limit gate modified the stack");
+        assert (writes == 10 && fault_vector == 13 && fault_error == 'h103)
+            else $fatal(1, "out-of-limit gate modified the stack or gave a wrong fault");
 
         // User selectors reside in the LDT. The ring-0 stack comes from ESP0 and SS0.
-        memory['h12] = 32'h0000_ffff;
-        memory['h13] = 32'h00cf_9b00;
         memory['h14] = 32'h0400_ffff;
         memory['h15] = 32'h00cf_9300;
         memory['h22] = 32'h0600_ffff;
@@ -107,11 +114,14 @@ module tb_i486_irq_gate;
         has_error = 0;
         memory['h101] = 32'h0000_8e00;
         run(0, 1);
-        assert (writes == 10) else $fatal(1, "denied software interrupt modified the stack");
+        assert (writes == 10 && fault_vector == 13 && fault_error == 'h102)
+            else $fatal(1, "denied software interrupt modified the stack or gave a wrong fault");
         memory['h101] = 32'h0000_ee00;
         run(0, 0);
-        assert (target_cs == 16'h10 && target_ss == 16'h18 && change_code && change_stack &&
-                target_code32 && target_stack32 && target_cs_base == 0 && target_ss_base == 'h400 &&
+        assert (target_cs == 16'h10 && target_ss == 16'h18 && change_stack &&
+                target_code32 && target_stack32 && target_cs_base == 0 &&
+                target_cs_limit == '1 && target_ss_limit == '1 &&
+                target_cs_access == 8'h9b && target_ss_access == 8'h93 && target_ss_base == 'h400 &&
                 target_esp == 'hec && memory['h13b] == 'h222 && memory['h13c] == 'hf &&
                 memory['h13d] == eflags && memory['h13e] == 'h44 && memory['h13f] == 'h17)
             else $fatal(1, "incorrect user-to-kernel gate frame");
@@ -122,7 +132,7 @@ module tb_i486_irq_gate;
         run(1, 0);
         assert (target_cs == 'hf && target_ss == 'h17 && target_cs_base == 'h600 && target_ss_base == 'h700 &&
                 target_esp == 'h44 && target_ip == 'h222 && target_flags == eflags &&
-                change_code && change_stack && writes == 15)
+                change_stack && writes == 15)
             else $fatal(1, "incorrect kernel-to-user IRETD frame");
 
         // A word gate uses a 286 TSS and word-sized stack slots at both privilege levels.
@@ -194,7 +204,7 @@ module tb_i486_irq_gate;
 
         memory['h1d1] = 32'h0010_0222;
         run(1, 1);
-        assert (return_privilege_fault && target_cs == 'h10 && target_ip == 'h222 && writes == 26)
+        assert (fault_vector == 13 && fault_error == 'h10 && target_cs == 'h10 && target_ip == 'h222 && writes == 26)
             else $fatal(1, "far return to an inner ring must fault without changing the frame");
 
         // The same descriptor ignores its parameter count for a same-ring call.
@@ -213,7 +223,7 @@ module tb_i486_irq_gate;
         call_offset = 'h123;
         memory['h17] = 32'h0000_1a00;
         run(0, 1);
-        assert (target_not_present && target_cs == 'h20 && target_ip == 'h123 && writes == 28)
+        assert (fault_vector == 11 && fault_error == 'h20 && target_cs == 'h20 && target_ip == 'h123 && writes == 28)
             else $fatal(1, "nonpresent target modified a call frame");
 
         far_call = 0;
@@ -262,9 +272,46 @@ module tb_i486_irq_gate;
         assert (target_ip == eip && target_cs == 'h1234 && target_ss == 'h2345 &&
                 target_cs_base == 'h12340 && target_ss_base == 'h23450 &&
                 target_esp == 'heeee_0100 && target_flags == 'h20202 &&
-                change_code && change_stack && !target_stack32 && !target_code32 &&
-                returned_vm_segments == vm_data_segments)
+                change_stack && !target_stack32 && !target_code32 &&
+                returned_vm_segments == vm_data_segments &&
+                target_cs_limit == 'hffff && target_ss_limit == 'hffff &&
+                target_cs_access == 8'hf3 && target_ss_access == 8'hf3)
             else $fatal(1, "incorrect return to VM86");
+        // The saved EIP must fit the 64 KiB segment of the VM86 task.
+        memory[(ss_base + esp) >> 2] = 32'h1_0000;
+        run(1, 1);
+        assert (fault_vector == 13 && fault_error == 0) else $fatal(1, "VM86 return accepted EIP 10000h");
+
+        // A TSS with a bad inner stack selector raises #TS, or #SS if it is not present.
+        cs = 'hf;
+        ss = 'h17;
+        eflags = 32'h202;
+        esp = 'h44;
+        ss_base = 'h700;
+        software = 1;
+        memory['h101] = 32'h0000_ee00;
+        memory['h84] = 'h1b;
+        run(0, 1);
+        assert (fault_vector == 10 && fault_error == 'h18) else $fatal(1, "wrong fault for the RPL of SS0");
+        memory['h84] = 0;
+        run(0, 1);
+        assert (fault_vector == 10 && fault_error == 0) else $fatal(1, "wrong fault for a null SS0");
+        memory['h84] = 'h18;
+        memory['h15] = 'h00cf_1300;
+        run(0, 1);
+        assert (fault_vector == 12 && fault_error == 'h18) else $fatal(1, "wrong fault for an absent SS0");
+        memory['h15] = 'h0000_9300;
+        memory['h14] = 'h0400_00f0;
+        run(0, 1);
+        assert (fault_vector == 12 && fault_error == 0) else $fatal(1, "frame beyond the inner stack limit");
+        // A task gate, and IRET with NT set, hand over to the task switch.
+        memory['h100] = 'h0028_0000;
+        memory['h101] = 'h0000_e500;
+        run(0, 0);
+        assert (task_target && target_cs == 'h28) else $fatal(1, "task gate not recognized");
+        eflags = 32'h4202;
+        run(1, 0);
+        assert (task_target) else $fatal(1, "nested IRET did not dispatch a task switch");
 
         $display("PASS: protected interrupt, call and return frames across privilege levels");
         $finish;

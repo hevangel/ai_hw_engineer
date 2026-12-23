@@ -110,7 +110,7 @@ module tb_i486_cached;
             if (retire) retired++;
             assert (!unsupported) else $fatal(1, "cache ROM stopped on unsupported opcode");
         end
-        assert (halted && retired == 14 && data_reads == 16 && data_writes == 3 &&
+        assert (halted && retired == 16 && data_reads == 16 && data_writes == 3 &&
                 code_line_fills == 1 && cr0 == 32'h10)
             else $fatal(1, "wrong halt or transaction totals (%0d, %0d, %0d, %0d)",
                         retired, data_reads, data_writes, code_line_fills);

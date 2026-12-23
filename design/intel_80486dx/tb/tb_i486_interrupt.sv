@@ -109,7 +109,7 @@ module tb_i486_interrupt;
                 ram['h17ff][31:16] == 16'hbeef &&
                 registers == {32'd0, 32'd0, 32'd0, 32'h80, 32'd0, 32'h400, 32'd0, 32'h46})
             else $fatal(1, "wrong INT/IRET state at %h with stack %h %h", eip, ram['h1e], ram['h1f]);
-        $display("PASS: INT/IRET, far jumps and calls, paged PUSHAD/POPAD, split-page stores and #PF prevalidation, PUSHA/POPA, XCHG, ENTER/LEAVE, IDIV, REPNE SCAS, memory ALU, REP port transfers, descriptor queries, #UD delivery and #NP/x87 fault retry");
+        $display("PASS: INT/IRET, far jumps and calls, paged PUSHAD/POPAD, split-page stores and #PF prevalidation, PUSHA/POPA, XCHG, ENTER/LEAVE, IDIV, REPNE SCAS, memory ALU, REP port transfers, descriptor queries, #UD delivery, real-mode limit and #NP/x87 fault retry");
         $finish;
     end
 endmodule
