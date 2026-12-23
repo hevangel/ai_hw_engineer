@@ -566,6 +566,9 @@ module zilog_z80
   logic [4:0] cmp_nib;
   logic       cmp_h;
   logic [7:0] blk_sum;
+  logic [15:0] pc_rep;
+  logic [7:0]  b_dec;
+  logic        bc_more;
 
   always_comb begin
     // RRD: mem <- {A[3:0], mem[7:4]}, A <- {A[7:4], mem[3:0]}
@@ -577,6 +580,45 @@ module zilog_z80
     cmp_res   = a - bus_rdata_i;
     cmp_res_h = cmp_res - {7'h00, cmp_h};
     blk_sum   = a + aux_lo;               // LDI/LDD: the byte that was read
+    pc_rep    = pc - 16'd2;               // address of a repeating instruction
+    b_dec     = b - 8'h01;
+    bc_more   = ({b, c} != 16'h0001);
+  end
+
+  // INI, IND, OUTI and OUTD. val is the byte moved, sum is val + L after its
+  // update (output) or val + (C +/- 1) (input). A repeating iteration takes F5
+  // and F3 from the high byte of PC and changes H and P/V once more.
+  function automatic logic [7:0] blk_io_flags(input logic [7:0] val, input logic [8:0] sum,
+                                              input logic [7:0] bn, input logic rep,
+                                              input logic pc13, input logic pc11);
+    logic hf, pf;
+    hf = sum[8];
+    pf = ~^({5'b00000, sum[2:0]} ^ bn);
+    if (rep) begin
+      if (!sum[8]) begin
+        pf = pf ^ (^bn[2:0]);
+      end else if (val[7]) begin
+        pf = pf ^ (^(bn[2:0] - 3'd1));
+        hf = (bn[3:0] == 4'h0);
+      end else begin
+        pf = pf ^ (^(bn[2:0] + 3'd1));
+        hf = (bn[3:0] == 4'hF);
+      end
+    end
+    blk_io_flags = {bn[7], (bn == 8'h00), rep ? pc13 : bn[5], hf, rep ? pc11 : bn[3],
+                    pf, val[7], sum[8]};
+  endfunction
+
+  logic [7:0] ini_f, outi_f, l_step, c_step;
+  logic       io_rep;
+  always_comb begin
+    l_step = ed_op[3] ? l - 8'h01 : l + 8'h01;
+    c_step = ed_op[3] ? c - 8'h01 : c + 8'h01;
+    io_rep = ed_op[4] && (b_dec != 8'h00);
+    ini_f  = blk_io_flags(mem_data, {1'b0, mem_data} + {1'b0, c_step}, b_dec, io_rep,
+                          pc_rep[13], pc_rep[11]);
+    outi_f = blk_io_flags(mem_data, {1'b0, mem_data} + {1'b0, l_step}, b_dec, io_rep,
+                          pc_rep[13], pc_rep[11]);
   end
 
   // The sequencer is the only caller of wr_hl/wr_r, so their writes belong to
@@ -792,6 +834,7 @@ module zilog_z80
         // --------------------------------------------------------- execute
         S_EXEC: begin
           if (ir == 8'hCB) begin
+            if (pfx != 2'd0) wz <= mem_base;   // DD-CB: WZ is the effective address
             if (cb_op[2:0] != 3'd6 && (pfx == 2'd0)) begin
               // Register forms (verified earlier).
               case (cb_op[7:6])
@@ -836,8 +879,6 @@ module zilog_z80
             end else begin
               // (HL) forms: read first; BIT has no write-back.
               mem_addr <= mem_base;
-              if (pfx != 2'd0)
-                wz <= mem_base;   // DD-CB: WZ is the effective address
               if (cb_op[7:6] == 2'b00) begin
                 mem_op <= MO_CB_ROT;
               end else if (cb_op[7:6] == 2'b01) begin
@@ -887,7 +928,9 @@ module zilog_z80
             state    <= S_FETCH;
           end else if (ir == 8'h10) begin
             b <= b - 8'h01;
-            if ((b - 8'h01) != 8'h00) pc <= pc + {{8{imm1[7]}}, imm1};
+            if (b_dec != 8'h00) begin
+              pc <= pc + {{8{imm1[7]}}, imm1};
+            end
             retire_o <= 1'b1;
             state    <= S_FETCH;
           end else if (ir == 8'h18) begin
@@ -895,7 +938,9 @@ module zilog_z80
             retire_o <= 1'b1;
             state    <= S_FETCH;
           end else if (ir[7:5] == 3'b001 && ir[2:0] == 3'd0) begin
-            if (cond_true({1'b0, ir[4:3]}, f)) pc <= pc + {{8{imm1[7]}}, imm1};
+            if (cond_true({1'b0, ir[4:3]}, f)) begin
+              pc <= pc + {{8{imm1[7]}}, imm1};
+            end
             retire_o <= 1'b1;
             state    <= S_FETCH;
           end else if (ir == 8'h27 || ir == 8'h2F) begin
@@ -904,12 +949,13 @@ module zilog_z80
             retire_o <= 1'b1;
             state    <= S_FETCH;
           end else if (ir == 8'h37) begin
-            f <= {f[FLAG_S], f[FLAG_Z], a[5], 1'b0, a[3], f[FLAG_PV], 1'b0, 1'b1};
+            f <= {f[FLAG_S], f[FLAG_Z], a[5], 1'b0,
+                  a[3], f[FLAG_PV], 1'b0, 1'b1};
             retire_o <= 1'b1;
             state    <= S_FETCH;
           end else if (ir == 8'h3F) begin
-            f <= {f[FLAG_S], f[FLAG_Z], a[5], f[FLAG_C], a[3], f[FLAG_PV],
-                  1'b0, ~f[FLAG_C]};
+            f <= {f[FLAG_S], f[FLAG_Z], a[5], f[FLAG_C],
+                  a[3], f[FLAG_PV], 1'b0, ~f[FLAG_C]};
             retire_o <= 1'b1;
             state    <= S_FETCH;
           end else if (ir == 8'h07 || ir == 8'h0F || ir == 8'h17 || ir == 8'h1F) begin
@@ -1227,9 +1273,8 @@ module zilog_z80
               end
               MO_EX_HI: begin
                 aux_hi   <= bus_rdata_i;
-                mem_addr <= sp;
-                mem_data <= saved16[7:0];
-                mem_op   <= MO_EX_WLO;
+                mem_data <= saved16[15:8];     // the high byte goes first, to SP + 1
+                mem_op   <= MO_EX_WHI;
                 state    <= S_MWR;
               end
               MO_ED_LD_LO: begin
@@ -1273,7 +1318,7 @@ module zilog_z80
               end
               MO_BLK_OUT_R: begin
                 mem_data <= bus_rdata_i;
-                mem_addr <= {b, c};
+                mem_addr <= {b_dec, c};        // B is decremented first
                 mem_op   <= MO_BLK_OUT_W;
                 state    <= S_IOWR;
               end
@@ -1286,17 +1331,14 @@ module zilog_z80
                 end
                 {b, c} <= {b, c} - 16'd1;
                 f <= {cmp_res[7], (cmp_res == 8'h00), cmp_res_h[1], cmp_h,
-                      cmp_res_h[3], (({b, c} - 16'd1) != 16'h0000), 1'b1,
-                      f[FLAG_C]};
-                if (ed_op[4] && (({b, c} - 16'd1) != 16'h0000) &&
-                    (cmp_res != 8'h00)) begin
-                  pc <= pc - 16'd2;    // repeat: re-execute this instruction
-                  retire_o <= 1'b1;
-                  state    <= S_FETCH;
-                end else begin
-                  retire_o <= 1'b1;
-                  state    <= S_FETCH;
+                      cmp_res_h[3], bc_more, 1'b1, f[FLAG_C]};
+                if (ed_op[4] && bc_more && (cmp_res != 8'h00)) begin
+                  pc <= pc_rep;                // repeat: run this instruction again
+                  f[FLAG_F5] <= pc_rep[13];
+                  f[FLAG_F3] <= pc_rep[11];
                 end
+                retire_o <= 1'b1;
+                state    <= S_FETCH;
               end
               default: begin
                 fault_o <= 1'b1;
@@ -1350,42 +1392,33 @@ module zilog_z80
                   {d, e} <= {d, e} + 16'd1;
                 end
                 {b, c} <= {b, c} - 16'd1;
-                f <= {f[FLAG_S], f[FLAG_Z], blk_sum[1], 1'b0, blk_sum[3],
-                      (({b, c} - 16'd1) != 16'h0000), 1'b0, f[FLAG_C]};
-                if (ed_op[4] && (({b, c} - 16'd1) != 16'h0000)) begin
-                  pc <= pc - 16'd2;          // LDIR/LDDR: next iteration
-                  retire_o <= 1'b1;
-                  state    <= S_FETCH;
-                end else begin
-                  retire_o <= 1'b1;
-                  state    <= S_FETCH;
+                f <= {f[FLAG_S], f[FLAG_Z], blk_sum[1], 1'b0, blk_sum[3], bc_more, 1'b0,
+                      f[FLAG_C]};
+                if (ed_op[4] && bc_more) begin
+                  pc <= pc_rep;                // LDIR/LDDR: next iteration
+                  f[FLAG_F5] <= pc_rep[13];
+                  f[FLAG_F3] <= pc_rep[11];
                 end
+                retire_o <= 1'b1;
+                state    <= S_FETCH;
               end
               MO_BLK_INI_W: begin
-                // INI/IND store done: HL +/- 1, B - 1, Z from B, N = 1.
-                if (ed_op[3]) begin
-                  {h, l} <= {h, l} - 16'd1;
-                end else begin
-                  {h, l} <= {h, l} + 16'd1;
+                // INI/IND store done: HL +/- 1, B - 1.
+                {h, l} <= ed_op[3] ? {h, l} - 16'd1 : {h, l} + 16'd1;
+                b  <= b_dec;
+                f  <= ini_f;
+                if (io_rep) begin
+                  pc <= pc_rep;
                 end
-                b <= b - 8'h01;
-                f <= {f[FLAG_S], ((b - 8'h01) == 8'h00), f[FLAG_F5], f[FLAG_H],
-                      f[FLAG_F3], f[FLAG_PV], 1'b1, f[FLAG_C]};
-                if (ed_op[4] && ((b - 8'h01) != 8'h00)) begin
-                  pc <= pc - 16'd2;
-                  retire_o <= 1'b1;
-                  state    <= S_FETCH;
-                end else begin
-                  retire_o <= 1'b1;
-                  state    <= S_FETCH;
-                end
-              end
-              MO_EX_WLO: begin
-                mem_addr <= sp + 16'd1;
-                mem_data <= saved16[15:8];
-                mem_op   <= MO_EX_WHI;
+                retire_o <= 1'b1;
+                state    <= S_FETCH;
               end
               MO_EX_WHI: begin
+                mem_addr <= sp;
+                mem_data <= saved16[7:0];
+                mem_op   <= MO_EX_WLO;
+              end
+              MO_EX_WLO: begin
                 wr_hl({aux_hi, aux_lo});
             retire_o <= 1'b1;
             state    <= S_FETCH;
@@ -1404,9 +1437,9 @@ module zilog_z80
             case (mem_op)
               MO_IN_R: begin
                 if (ed_op == 8'h70) begin
-                  // IN F,(C): S/Z/PV from the byte, H=N=0, F3/F5 and C kept.
-                  f <= {bus_rdata_i[7], (bus_rdata_i == 8'h00), f[FLAG_F5], 1'b0,
-                        f[FLAG_F3], ~(^bus_rdata_i), 1'b0, f[FLAG_C]};
+                  // IN F,(C): S, Z, F5, F3 and P/V from the byte, H = N = 0, C kept.
+                  f <= {bus_rdata_i[7], (bus_rdata_i == 8'h00), bus_rdata_i[5], 1'b0,
+                        bus_rdata_i[3], ~(^bus_rdata_i), 1'b0, f[FLAG_C]};
                 end else begin
                   case (ed_op[5:3])
                     3'd0: b <= bus_rdata_i;
@@ -1417,8 +1450,8 @@ module zilog_z80
                     3'd5: l <= bus_rdata_i;
                     default: a <= bus_rdata_i;
                   endcase
-                  f <= {(bus_rdata_i[7]), (bus_rdata_i == 8'h00), f[FLAG_F5], 1'b0,
-                        f[FLAG_F3], ~(^bus_rdata_i), 1'b0, f[FLAG_C]};
+                  f <= {(bus_rdata_i[7]), (bus_rdata_i == 8'h00), bus_rdata_i[5], 1'b0,
+                        bus_rdata_i[3], ~(^bus_rdata_i), 1'b0, f[FLAG_C]};
                 end
                 retire_o <= 1'b1;
                 state    <= S_FETCH;
@@ -1446,23 +1479,15 @@ module zilog_z80
         S_IOWR: begin
           if (bus_ready_i) begin
             if (mem_op == MO_BLK_OUT_W) begin
-              // OUTI/OUTD done: HL +/- 1, B - 1, Z from B, N = 1.
-              if (ed_op[3]) begin
-                {h, l} <= {h, l} - 16'd1;
-              end else begin
-                {h, l} <= {h, l} + 16'd1;
+              // OUTI/OUTD done: HL +/- 1, B - 1.
+              {h, l} <= ed_op[3] ? {h, l} - 16'd1 : {h, l} + 16'd1;
+              b  <= b_dec;
+              f  <= outi_f;
+              if (io_rep) begin
+                pc <= pc_rep;
               end
-              b <= b - 8'h01;
-              f <= {f[FLAG_S], ((b - 8'h01) == 8'h00), f[FLAG_F5], f[FLAG_H],
-                    f[FLAG_F3], f[FLAG_PV], 1'b1, f[FLAG_C]};
-              if (ed_op[4] && ((b - 8'h01) != 8'h00)) begin
-                pc <= pc - 16'd2;
-                retire_o <= 1'b1;
-                state    <= S_FETCH;
-              end else begin
-                retire_o <= 1'b1;
-                state    <= S_FETCH;
-              end
+              retire_o <= 1'b1;
+              state    <= S_FETCH;
             end else begin
               retire_o <= 1'b1;
               state    <= S_FETCH;
@@ -1556,14 +1581,14 @@ module zilog_z80
             // LD A,I / LD A,R : S,Z,F5,F3 from the value, P/V = IFF2, N = H = 0
             8'h57: begin
               a <= i_reg;
-              f <= {i_reg[7], (i_reg == 8'h00), f[FLAG_F5], 1'b0, f[FLAG_F3], iff2,
+              f <= {i_reg[7], (i_reg == 8'h00), i_reg[5], 1'b0, i_reg[3], iff2,
                     1'b0, f[FLAG_C]};
               retire_o <= 1'b1;
               state    <= S_FETCH;
             end
             8'h5F: begin
               a <= r_reg;
-              f <= {r_reg[7], (r_reg == 8'h00), f[FLAG_F5], 1'b0, f[FLAG_F3], iff2,
+              f <= {r_reg[7], (r_reg == 8'h00), r_reg[5], 1'b0, r_reg[3], iff2,
                     1'b0, f[FLAG_C]};
               retire_o <= 1'b1;
               state    <= S_FETCH;
