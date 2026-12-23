@@ -140,6 +140,7 @@ module zilog_z80
   logic        nmi_pending; // latched NMI edge
   logic [7:0]  iack_byte;
   logic [15:0] int_vec;
+  logic        q_valid;     // the last instruction wrote F (Q latch)
 
   // Index-prefix state: 0 = HL, 1 = IX (DD), 2 = IY (FD).
   logic [1:0]  pfx;
@@ -452,6 +453,23 @@ module zilog_z80
       .flags  (alu_f)
   );
 
+  // ------------------------------------------------------------------- Q latch
+  // True if the instruction that just completed wrote F. POP AF and EX AF,AF'
+  // load it as a register and do not count.
+  logic writes_f;
+  always_comb begin
+    case (ir)
+      8'hCB: writes_f = !cb_op[7];                          // rotates, BIT
+      8'hED: writes_f = (ed_op[7:6] == 2'b01)
+                 ? (ed_op[2:0] == 3'd0 || ed_op[2:0] == 3'd2 || ed_op[2:0] == 3'd4 ||
+                    ed_op == 8'h57 || ed_op == 8'h5F || ed_op == 8'h67 || ed_op == 8'h6F)
+                 : (ed_op[7:5] == 3'b101 && !ed_op[2]);     // block group
+      default: writes_f = (ir[7:6] == 2'b10) || (ir[7:6] == 2'b11 && ir[2:0] == 3'd6) ||
+                 (ir[7:6] == 2'b00 && (ir[2:0] == 3'd4 || ir[2:0] == 3'd5 ||
+                                       ir[2:0] == 3'd7 || ir[3:0] == 4'h9));
+    endcase
+  end
+
   // -------------------------------------------------------------- bus outputs
   always_comb begin
     bus_req_o    = 1'b1;
@@ -641,6 +659,7 @@ module zilog_z80
       fault_o  <= 1'b0;
       retire_o <= 1'b0;
       ei_block <= 2'd0;
+      q_valid  <= 1'b0;
       nmi_prev <= 1'b0;
       nmi_pending <= 1'b0;
       int_nmi  <= 1'b0;
@@ -660,6 +679,7 @@ module zilog_z80
       d_alt <= 8'h00; e_alt <= 8'h00; h_alt <= 8'h00; l_alt <= 8'h00;
     end else begin
       retire_o <= 1'b0;
+      if (retire_o) q_valid <= writes_f;
       if (nmi_i && !nmi_prev) nmi_pending <= 1'b1;   // edge-triggered and latched
       nmi_prev <= nmi_i;
 
@@ -766,6 +786,7 @@ module zilog_z80
             ir    <= bus_rdata_i;
             pc    <= pc + 16'd1;
             r_reg <= {r_reg[7], r_reg[6:0] + 7'd1};
+            q_valid <= 1'b0;               // a prefix counts as leaving F alone
             imm1  <= 8'h00;
             imm2  <= 8'h00;
             if (bus_rdata_i == 8'hDD) begin
@@ -833,8 +854,9 @@ module zilog_z80
 
         // --------------------------------------------------------- execute
         S_EXEC: begin
+          if (pfx != 2'd0 && (ir == 8'hCB || needs_disp(ir)))
+            wz <= mem_base;                // (IX+d) and (IY+d)
           if (ir == 8'hCB) begin
-            if (pfx != 2'd0) wz <= mem_base;   // DD-CB: WZ is the effective address
             if (cb_op[2:0] != 3'd6 && (pfx == 2'd0)) begin
               // Register forms (verified earlier).
               case (cb_op[7:6])
@@ -930,16 +952,19 @@ module zilog_z80
             b <= b - 8'h01;
             if (b_dec != 8'h00) begin
               pc <= pc + {{8{imm1[7]}}, imm1};
+              wz <= pc + {{8{imm1[7]}}, imm1};
             end
             retire_o <= 1'b1;
             state    <= S_FETCH;
           end else if (ir == 8'h18) begin
             pc <= pc + {{8{imm1[7]}}, imm1};
+            wz <= pc + {{8{imm1[7]}}, imm1};
             retire_o <= 1'b1;
             state    <= S_FETCH;
           end else if (ir[7:5] == 3'b001 && ir[2:0] == 3'd0) begin
             if (cond_true({1'b0, ir[4:3]}, f)) begin
               pc <= pc + {{8{imm1[7]}}, imm1};
+              wz <= pc + {{8{imm1[7]}}, imm1};
             end
             retire_o <= 1'b1;
             state    <= S_FETCH;
@@ -949,13 +974,14 @@ module zilog_z80
             retire_o <= 1'b1;
             state    <= S_FETCH;
           end else if (ir == 8'h37) begin
-            f <= {f[FLAG_S], f[FLAG_Z], a[5], 1'b0,
-                  a[3], f[FLAG_PV], 1'b0, 1'b1};
+            // F5 and F3 come from A, or from A | F if the last instruction left F alone.
+            f <= {f[FLAG_S], f[FLAG_Z], a[5] | (!q_valid && f[FLAG_F5]), 1'b0,
+                  a[3] | (!q_valid && f[FLAG_F3]), f[FLAG_PV], 1'b0, 1'b1};
             retire_o <= 1'b1;
             state    <= S_FETCH;
           end else if (ir == 8'h3F) begin
-            f <= {f[FLAG_S], f[FLAG_Z], a[5], f[FLAG_C],
-                  a[3], f[FLAG_PV], 1'b0, ~f[FLAG_C]};
+            f <= {f[FLAG_S], f[FLAG_Z], a[5] | (!q_valid && f[FLAG_F5]), f[FLAG_C],
+                  a[3] | (!q_valid && f[FLAG_F3]), f[FLAG_PV], 1'b0, ~f[FLAG_C]};
             retire_o <= 1'b1;
             state    <= S_FETCH;
           end else if (ir == 8'h07 || ir == 8'h0F || ir == 8'h17 || ir == 8'h1F) begin
@@ -984,6 +1010,7 @@ module zilog_z80
             state    <= S_FETCH;
           end else if (ir[2:0] == 3'd1 && ir[3] == 1'b1 && ir[7:6] == 2'b00) begin
             wr_hl(full_sum[15:0]);
+            wz <= xhl + 16'd1;
             f <= {f[FLAG_S], f[FLAG_Z], full_sum[13], half_sum[12], full_sum[11],
                   f[FLAG_PV], 1'b0, full_sum[16]};
             retire_o <= 1'b1;
@@ -999,10 +1026,12 @@ module zilog_z80
             state    <= S_FETCH;
           end else if (ir == 8'hC3) begin
             pc <= {imm2, imm1};
+            wz <= {imm2, imm1};
             retire_o <= 1'b1;
             state    <= S_FETCH;
           end else if (ir[7:6] == 2'b11 && ir[2:0] == 3'd2) begin
             if (cond_true(ir[5:3], f)) pc <= {imm2, imm1};
+            wz <= {imm2, imm1};
             retire_o <= 1'b1;
             state    <= S_FETCH;
           end else if (ir[7:6] == 2'b11 && ir[2:0] == 3'd6) begin
@@ -1059,28 +1088,34 @@ module zilog_z80
             state    <= S_MRD;
           end else if (ir == 8'h0A || ir == 8'h1A) begin
             mem_addr <= (ir == 8'h0A) ? {b, c} : {d, e};
+            wz       <= ((ir == 8'h0A) ? {b, c} : {d, e}) + 16'd1;
             mem_op   <= MO_LD_A_IND;
             state    <= S_MRD;
           end else if (ir == 8'h02 || ir == 8'h12) begin
             mem_addr <= (ir == 8'h02) ? {b, c} : {d, e};
+            wz       <= {a, ((ir == 8'h02) ? c : e) + 8'h01};
             mem_data <= a;
             mem_op   <= MO_LD_IND_A;
             state    <= S_MWR;
           end else if (ir == 8'h3A) begin
             mem_addr <= {imm2, imm1};
+            wz       <= {imm2, imm1} + 16'd1;
             mem_op   <= MO_LD_A_IND;
             state    <= S_MRD;
           end else if (ir == 8'h32) begin
             mem_addr <= {imm2, imm1};
+            wz       <= {a, imm1 + 8'h01};
             mem_data <= a;
             mem_op   <= MO_LD_IND_A;
             state    <= S_MWR;
           end else if (ir == 8'h2A) begin
             mem_addr <= {imm2, imm1};
+            wz       <= {imm2, imm1} + 16'd1;
             mem_op   <= MO_LD_HL_LO;
             state    <= S_MRD;
           end else if (ir == 8'h22) begin
             mem_addr <= {imm2, imm1};
+            wz       <= {imm2, imm1} + 16'd1;
             mem_data <= xl;
             aux_hi   <= xh;
             mem_op   <= MO_LD_NN_LO;
@@ -1105,6 +1140,7 @@ module zilog_z80
             state    <= S_MRD;
           end else if (ir == 8'hCD || (ir[7:6] == 2'b11 && ir[2:0] == 3'd4)) begin
             // CALL nn / CALL cc,nn
+            wz <= {imm2, imm1};
             if (ir == 8'hCD || cond_true(ir[5:3], f)) begin
               saved16  <= {imm2, imm1};
               mem_addr <= sp - 16'd1;
@@ -1129,6 +1165,7 @@ module zilog_z80
             end
           end else if (ir[7:6] == 2'b11 && ir[2:0] == 3'd7) begin
             // RST
+            wz       <= {8'h00, ir & 8'h38};
             saved16  <= {8'h00, ir & 8'h38};
             mem_addr <= sp - 16'd1;
             mem_data <= pc[15:8];
@@ -1139,12 +1176,14 @@ module zilog_z80
           end else if (ir == 8'hD3) begin
             // OUT (n),A : port number on A0-A7, A on A8-A15
             mem_addr <= {a, imm1};
+            wz       <= {a, imm1 + 8'h01};
             mem_data <= a;
             mem_op   <= MO_WR_RET;
             state    <= S_IOWR;
           end else if (ir == 8'hDB) begin
             // IN A,(n)
             mem_addr <= {a, imm1};
+            wz       <= {a, imm1} + 16'd1;
             mem_op   <= MO_IN_A;
             state    <= S_IORD;
           end else if (ir == 8'hE3) begin
@@ -1262,6 +1301,7 @@ module zilog_z80
               MO_RET_HI: begin
                 sp <= sp + 16'd1;
                 pc <= {bus_rdata_i, aux_lo};
+                wz <= {bus_rdata_i, aux_lo};
                 if (ir == 8'hED) iff1 <= iff2;   // RETN/RETI restore IFF1
             retire_o <= 1'b1;
             state    <= S_FETCH;
@@ -1273,6 +1313,7 @@ module zilog_z80
               end
               MO_EX_HI: begin
                 aux_hi   <= bus_rdata_i;
+                wz       <= {bus_rdata_i, aux_lo};
                 mem_data <= saved16[15:8];     // the high byte goes first, to SP + 1
                 mem_op   <= MO_EX_WHI;
                 state    <= S_MWR;
@@ -1293,6 +1334,7 @@ module zilog_z80
                 state    <= S_FETCH;
               end
               MO_RRD: begin
+                wz       <= {h, l} + 16'd1;
                 mem_data <= nib_mem;
                 a        <= nib_a;
                 f        <= {nib_a[7], (nib_a == 8'h00), nib_a[5], 1'b0, nib_a[3],
@@ -1301,6 +1343,7 @@ module zilog_z80
                 state    <= S_MWR;
               end
               MO_RLD: begin
+                wz       <= {h, l} + 16'd1;
                 // RLD: mem <- {mem[3:0], A[3:0]}, A <- {A[7:4], mem[7:4]}
                 mem_data <= {bus_rdata_i[3:0], a[3:0]};
                 a        <= rld_a;
@@ -1332,8 +1375,10 @@ module zilog_z80
                 {b, c} <= {b, c} - 16'd1;
                 f <= {cmp_res[7], (cmp_res == 8'h00), cmp_res_h[1], cmp_h,
                       cmp_res_h[3], bc_more, 1'b1, f[FLAG_C]};
+                wz <= ed_op[3] ? wz - 16'd1 : wz + 16'd1;
                 if (ed_op[4] && bc_more && (cmp_res != 8'h00)) begin
                   pc <= pc_rep;                // repeat: run this instruction again
+                  wz <= pc_rep + 16'd1;
                   f[FLAG_F5] <= pc_rep[13];
                   f[FLAG_F3] <= pc_rep[11];
                 end
@@ -1396,6 +1441,7 @@ module zilog_z80
                       f[FLAG_C]};
                 if (ed_op[4] && bc_more) begin
                   pc <= pc_rep;                // LDIR/LDDR: next iteration
+                  wz <= pc_rep + 16'd1;
                   f[FLAG_F5] <= pc_rep[13];
                   f[FLAG_F3] <= pc_rep[11];
                 end
@@ -1405,10 +1451,12 @@ module zilog_z80
               MO_BLK_INI_W: begin
                 // INI/IND store done: HL +/- 1, B - 1.
                 {h, l} <= ed_op[3] ? {h, l} - 16'd1 : {h, l} + 16'd1;
+                wz <= ed_op[3] ? {b, c} - 16'd1 : {b, c} + 16'd1;
                 b  <= b_dec;
                 f  <= ini_f;
                 if (io_rep) begin
                   pc <= pc_rep;
+                  wz <= pc_rep + 16'd1;
                 end
                 retire_o <= 1'b1;
                 state    <= S_FETCH;
@@ -1481,10 +1529,12 @@ module zilog_z80
             if (mem_op == MO_BLK_OUT_W) begin
               // OUTI/OUTD done: HL +/- 1, B - 1.
               {h, l} <= ed_op[3] ? {h, l} - 16'd1 : {h, l} + 16'd1;
+              wz <= ed_op[3] ? {b_dec, c} - 16'd1 : {b_dec, c} + 16'd1;
               b  <= b_dec;
               f  <= outi_f;
               if (io_rep) begin
                 pc <= pc_rep;
+                wz <= pc_rep + 16'd1;
               end
               retire_o <= 1'b1;
               state    <= S_FETCH;
@@ -1500,12 +1550,14 @@ module zilog_z80
             // IN r,(C) / IN F,(C)
             8'h40, 8'h48, 8'h50, 8'h58, 8'h60, 8'h68, 8'h70, 8'h78: begin
               mem_addr <= {b, c};
+              wz       <= {b, c} + 16'd1;
               mem_op   <= MO_IN_R;
               state    <= S_IORD;
             end
             // OUT (C),r / OUT (C),0
             8'h41, 8'h49, 8'h51, 8'h59, 8'h61, 8'h69, 8'h71, 8'h79: begin
               mem_addr <= {b, c};
+              wz       <= {b, c} + 16'd1;
               mem_data <= (ed_op == 8'h71) ? 8'h00 : get_r(ed_op[5:3]);
               mem_op   <= MO_WR_RET;
               state    <= S_IOWR;
@@ -1513,6 +1565,7 @@ module zilog_z80
             // SBC HL,rr (C from flags)
             8'h42, 8'h52, 8'h62, 8'h72: begin
               wr_hl(ed_sub[15:0]);
+              wz <= hl_val + 16'd1;
               f <= {ed_sub[15], (ed_sub[15:0] == 16'h0000), ed_sub[13],
                     ed_sub_h[12], ed_sub[11],
                     ((hl_val[15] ^ ed_rp[15]) & (ed_sub[15] ^ hl_val[15])), 1'b1,
@@ -1523,6 +1576,7 @@ module zilog_z80
             // ADC HL,rr
             8'h4A, 8'h5A, 8'h6A, 8'h7A: begin
               wr_hl(ed_add[15:0]);
+              wz <= hl_val + 16'd1;
               f <= {ed_add[15], (ed_add[15:0] == 16'h0000), ed_add[13],
                     ed_add_h[12], ed_add[11],
                     (~(hl_val[15] ^ ed_rp[15]) & (ed_add[15] ^ hl_val[15])), 1'b0,
@@ -1534,6 +1588,7 @@ module zilog_z80
             8'h43, 8'h53, 8'h63, 8'h73: begin
               aux_hi   <= (ed_op[5:4] == 2'd3) ? sp[15:8] : get_rp_hi(ed_op[5:4]);
               mem_addr <= {imm2, imm1};
+              wz       <= {imm2, imm1} + 16'd1;
               mem_data <= (ed_op[5:4] == 2'd3) ? sp[7:0] : get_rp_lo(ed_op[5:4]);
               mem_op   <= MO_LD_NN_LO;
               state    <= S_MWR;
@@ -1541,6 +1596,7 @@ module zilog_z80
             // LD rr,(nn)
             8'h4B, 8'h5B, 8'h6B, 8'h7B: begin
               mem_addr <= {imm2, imm1};
+              wz       <= {imm2, imm1} + 16'd1;
               mem_op   <= MO_ED_LD_LO;
               state    <= S_MRD;
             end
@@ -1688,6 +1744,7 @@ module zilog_z80
         S_IPUSH_LO: begin
           if (bus_ready_i) begin
             pc    <= saved16;
+            wz    <= saved16;
             state <= S_FETCH;
           end
         end
