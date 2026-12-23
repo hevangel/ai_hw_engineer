@@ -59,6 +59,7 @@ module k5_alu
     logic ovf, af, cf, t;
     logic [15:0] v;
     logic [63:0] v64;
+    logic [31:0] b_src;
     always_comb begin
         o = '0; p = 0; q = 0; ovf = 0; af = 0; cf = 0; t = 0; v = 0; v64 = 0;
         mask = sz == 2 ? 32'hffffffff : sz == 1 ? 32'hffff : 32'hff;
@@ -201,7 +202,6 @@ module k5_alu
         o.fault = fault;
         o.vec = 0;
     end
-    logic [31:0] b_src;
     assign b_src = a;
 
     // ------------------------------------------------------------------

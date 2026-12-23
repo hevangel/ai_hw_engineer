@@ -20,7 +20,7 @@ module tb_k5 (
     input  logic        frcmc_n, tck, tms, tdi, trst_n,
     input  logic [1:0]  bf,
     input  logic [3:0]  stuck,             // K5_FAULTS: array with a stuck bit
-    input  logic [7:0]  frc_flip,          // data bits inverted at the checker only
+    input  logic [7:0]  frc_flip,          // data bits of every byte inverted at the checker only
     output logic        d_en, w_en, adsc_n, bist_done, bist_fin, ierr_n, tdo, tdo_en, drvs,
     output logic [1:0]  pll_mul,
     output logic [8:0]  bistres,
@@ -91,7 +91,7 @@ module tb_k5 (
     wire [63:0] D2;
     wire [1:0] nc;
     wire nc1, nc2, IERR2_n;
-    assign D2 = D ^ {56'b0, frc_flip};
+    assign D2 = D ^ {8{frc_flip}};
     amd_k5 #(.MODEL(`K5_MODEL)) chk (
         .CLK(clk), .pll_clk(cclk), .pll_mul(nc), .drv_strong(nc1), .BF(bf), .A, .AP, .ADS_n, .ADSC_n, .CACHE_n, .DC, .MIO, .WR, .LOCK_n, .SCYC, .PCD, .PWT, .BE_n, .D(D2), .DP,
         .BRDY_n(brdy_n), .BRDYC_n(1'b1), .NA_n(na_n), .KEN_n(ken_n), .WBWT(wbwt), .EWBE_n(ewbe_n), .A20M_n(a20m_n), .PEN_n(pen_n), .BUSCHK_n(buschk_n),

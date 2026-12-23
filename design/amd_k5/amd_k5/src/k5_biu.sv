@@ -102,25 +102,26 @@ module k5_biu
     logic [1:0] order;
     assign order = snoop || rq.op == BR_WB ? n : rq.addr[4:3] ^ n;
     logic can;                          // a new cycle may start
-    assign can = boff_n && !hlda && !((hold || holdq) && !lkact);
     logic lkact;                        // inside a locked sequence
+    assign can = boff_n && !hlda && !((hold || holdq) && !lkact);
     logic [63:0] dout;
     assign dout = snoop ? wline[{n, 6'b0} +: 64] : rq.op == BR_WB ? rl[{n, 6'b0} +: 64] : rq.data;
     logic eads;
     // TRM table 5-1: from two clocks after AHOLD or BOFF#, one after HLDA;
     // not in the clock after HOLD is negated (TRM sec. 5.2.20).
-    assign eads = !eads_n && !hitm && sdly == 0 && ((ahold && aholdqq) || (!boffq && !boffqq) || (hlda && holdq));
+    assign eads = !eads_n && !hitm && sdly == 0 && ((ahold && aholdq && aholdqq) || (!boffq && !boffqq) || (hlda && holdq));
     logic mc;
-    assign mc = st == T_2 && !brdy_n && boff_n && (!buschk_n || (isrd && perr && !pen_n));
     logic perr;
+    assign mc = st == T_2 && !brdy_n && boff_n && (!buschk_n || (isrd && perr && !pen_n));
     always_comb begin
         perr = 0;
         for (int i = 0; i < 8; i++) if (!be_n[i] && dp_i[i] != ^d_i[8*i +: 8]) perr = 1;
     end
 
+    // Interrupt acknowledge: a locked pair, BE4# then BE0# (TRM table 5-13)
     task automatic drive(input logic sw);
-        a_o <= sw ? {wpa, 2'b0} : rq.op == BR_INTA ? {28'b0, !inta2} : rq.addr[31:3];
-        be_n <= sw || rq.op == BR_FILL || rq.op == BR_CODEFILL || rq.op == BR_CODE || rq.op == BR_WB ? 8'h00 : rq.op == BR_INTA ? 8'hfe : ~rq.be;
+        a_o <= sw ? {wpa, 2'b0} : rq.op == BR_INTA ? 29'b0 : rq.addr[31:3];
+        be_n <= sw || rq.op == BR_FILL || rq.op == BR_CODEFILL || rq.op == BR_CODE || rq.op == BR_WB ? 8'h00 : rq.op == BR_INTA ? (inta2 ? 8'hfe : 8'hef) : ~rq.be;
         cache_n <= !(sw || rq.op == BR_WB || rq.op == BR_FILL || rq.op == BR_CODEFILL);
         mio <= sw || !(rq.op == BR_IOR || rq.op == BR_IOW || rq.op == BR_INTA || rq.op == BR_SPEC);
         dc <= sw || !(rq.op == BR_CODE || rq.op == BR_CODEFILL || rq.op == BR_INTA || rq.op == BR_SPEC);

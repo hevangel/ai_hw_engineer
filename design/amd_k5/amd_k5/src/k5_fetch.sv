@@ -202,6 +202,8 @@ module k5_fetch
     logic blocked;                      // the wanted line waits for the victim to be saved
     assign blocked = pc[vict].v && pc[vict].la != want_la[31:5] && pc[vict].dirty && pc[vict].qv == 4'hf && !pc[vict].nc && !dic;
 
+    logic [8:0] ta;
+    logic [4:0] tn, tm;                 // the two bytes of an instruction word
     always_ff @(posedge clk) begin
         logic [4:0] k;
         // Delivery pointer
@@ -327,8 +329,6 @@ module k5_fetch
     end
     // ------------------------------------------------------------------
     // Array access, SDG 20007E tables A-7 to A-10 and A-19 to A-22
-    logic [8:0] ta;
-    logic [4:0] tn, tm;                 // the two bytes of an instruction word
     always_comb begin
         pred_t p;
         ta = {tq.ptr[19:13], tq.ptr[29:28]};

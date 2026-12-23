@@ -202,16 +202,16 @@ static void frc_tests() {
     Board b; Vtb_k5 *t = b.t;
     b.reset(false, false, false);
     int low = 0; for (int i = 0; i < 20000; i++) { b.run(1); low += !t->ierr_n; }
-    check("frc.quiet", low, 0);
+    check("frc.quiet", low, 0); check("frc.runs", b.nwrote, 1);
     // One wrong bit at the checker in one clock of a write: IERR# for one clock, two clocks later
     for (int bit = 0; bit < 8; bit++) {
-        while (!(t->d_oe && t->wr)) b.run(1);
+        for (int i = 0; i < 3000 && !(t->d_oe && t->wr); i++) b.run(1);
         t->frc_flip = uint8_t(1 << bit); b.run(1); t->frc_flip = 0;
         int a = t->ierr_n; b.run(1); int c = t->ierr_n; b.run(1); int d = t->ierr_n;
         check("frc.pulse", a << 2 | c << 1 | d, 5); b.run(50);
     }
     // A wrong bit in read data makes the two differ later.
-    b.run(100); while (!(b.bus.active && !t->wr && t->mio)) b.run(1);
+    b.reset(false, false, false); for (int i = 0; i < 3000 && !(b.bus.active && !t->wr && t->mio); i++) b.run(1);
     t->frc_flip = 0xff; b.run(6); t->frc_flip = 0; low = 0; for (int i = 0; i < 3000; i++) { b.run(1); low += !t->ierr_n; }
     check("frc.diverged", low > 0, 1);
 }

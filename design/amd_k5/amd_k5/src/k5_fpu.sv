@@ -276,6 +276,8 @@ module k5_fpu
                     .umask(c1.mk[4]), .omask(c1.mk[3]), .eo(fe), .mo(fm), .zero(fz), .inf(fi), .pe(fpe), .ue(fue), .oe(foe), .up(fup));
 
     logic [16:0] bigexp;
+    logic mvraw, araw, krd;
+    logic [15:0] bcdh;
     always_comb begin
         logic [6:0] k;
         logic [63:0] v;
@@ -462,7 +464,6 @@ module k5_fpu
         if ((c1.op == F_REM || c1.op == F_REM1) && x2.sp) x2.cc = 3'b010;
         if (c1.um) begin x2.ex = 0; x2.sf = 0; end
     end
-    logic mvraw, araw, krd;
     assign krd = kc[82] && ib[8:0] != 1;        // the nearest value of log2(10) is below, the others above
     // Pseudo-denormals keep their raw exponent.
     always_ff @(posedge clk) if (pop) begin mvraw <= bv.e[16:15] == 0; araw <= av.e[16:15] == 0; end
@@ -497,7 +498,6 @@ module k5_fpu
     logic [65:0] iq;
     logic [131:0] irad;
     logic [79:0] ibcd;
-    logic [15:0] bcdh;
     logic isign, iodd, ipart;
     logic [16:0] ibe;
     logic iskip;

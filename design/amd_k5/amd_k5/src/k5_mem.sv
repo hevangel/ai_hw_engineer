@@ -191,6 +191,10 @@ module k5_mem
     logic wthru, upd;
     logic [1:0] vq;                     // registered victim
     logic vnew;
+    logic dq_phys;
+    logic [3:0] werr;                   // {fault, user, write, present}
+    logic tqm;                          // the array is one of this unit
+    ph_t wh;
     always_comb begin
         bv = 0; bq = '0; ds = '0; cack = 0; is = '0; iack = 0; xdone = 0; xdata = fb[7:0]; smc = 0;
         mset = pa[10:5]; mway = dh.way; dwe = 0; dbe = '0; dwd = '0; twe = 0; twd = '0;
@@ -322,8 +326,6 @@ module k5_mem
             pc_inv = sn.inv ? pcs : 2'b00;
         end
     end
-    logic dq_phys;
-    logic [3:0] werr;                   // {fault, user, write, present}
     task automatic rdw_from_line(output logic [31:0] v);
         v = 32'(mline >> {pa[4:0], 3'b0});
     endtask
@@ -342,7 +344,6 @@ module k5_mem
     assign tdt = {tq.ptr[18:13], tq.ptr[29:28]};
     assign tit = {tq.ptr[19:13], tq.ptr[29:28]};
     assign ttl = {1'b0, tq.ptr[12:8], tq.ptr[29:28]};
-    logic tqm;                          // the array is one of this unit
     assign tqm = tq.v && !(tq.ptr[7:0] >= 8'he4 && tq.ptr[7:0] <= 8'he7);
     assign tdone = st == S_IDLE && step && tqm;
     always_comb begin
@@ -381,8 +382,8 @@ module k5_mem
         endcase
     endtask
     logic wflt;
-    ph_t wh;
     assign wh = dlook(pteadr[31:5]);
+    logic bstart;
     always_ff @(posedge clk) begin
         lfsr <= {lfsr[14:0], lfsr[15] ^ lfsr[13] ^ lfsr[12] ^ lfsr[10]};
         // Beats arrive whatever the state machine does.
@@ -565,7 +566,6 @@ module k5_mem
     end
     assign wflt = (wus && !(ent[2] && pde[2])) || (wwr && !(ent[1] && pde[1]) && (wus || wp));
     // The bus has seen the request of the current state
-    logic bstart;
     always_ff @(posedge clk) bstart <= rst_n && bv && !bs.done;
     assign bline = wbd;
     assign wa_pa = cq.pa;

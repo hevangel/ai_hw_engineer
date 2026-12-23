@@ -102,7 +102,7 @@ struct K5Bus {
             uint64_t v;
             if (mio) v = rd(a, be);
             else if (dc) v = io_read(addr | __builtin_ctz(be), be);
-            else v = addr & 4 ? 0 : inta();       // first cycle: address 4
+            else v = be == 0x10 ? 0 : inta();       // the first cycle carries nothing
             t->d_i = v; t->dp_i = parity(v);
             if (trace) printf("      data %016lx\n", (unsigned long)v);
         } else done_write = true;
@@ -110,14 +110,17 @@ struct K5Bus {
         beat++;
         if (!burst || beat == 4) {
             active = false;
-            if (burst) { bursts++; if (wr) writebacks++; else if (!dc) codefills++; }
+            if (burst) counted = wr ? 1 : dc ? 2 : 3;
         }
         else wait = random_waits ? int(rng.below(3)) : burst_waits;
     }
+    int counted = 0;                     // burst ending at the next edge, unless BOFF# discards it
     bool done_write = false;
     uint32_t waddr = 0;
     // Write data is taken at the rising edge that ends the transfer.
     void sample() {
+        if (counted && t->boff_n) { bursts++; writebacks += counted == 1; codefills += counted == 3; }
+        counted = 0;
         if (!done_write) return;
         done_write = false;
         if (!t->boff_n) return;              // BOFF# overrides BRDY#

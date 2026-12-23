@@ -130,6 +130,7 @@ module k5_decode
     fpst_t nfst;
     logic ustart, one;
     logic [3:0] hit;
+    logic rf_wait, one_step;
     always_comb begin
         logic done;
         rop_t x;
@@ -181,7 +182,6 @@ module k5_decode
         if (room > 4 && !ustart) begin nn = 0; eat = 0; tpop = 0; neip_q = eip; nfst = fst; one = 0; end
     end
     logic halted_fault;                  // a decode fault was issued: wait for the flush
-    logic rf_wait, one_step;
     assign rf_wait = halted_fault;
     assign one_step = 0;
     function automatic logic ieip_lim(input logic [31:0] a);
@@ -199,6 +199,7 @@ module k5_decode
         sc = cc[0];
         if (ev) begin sc = '0; sc.eip = flush_eip; sc.neip = ev_neip; sc.op = 8'hd9; sc.mrm = ev_mrm; sc.fst = flush_fst; sc.osz = 1; sc.asz = 1; sc.exc = 1; end
     end
+    logic srb;
     k5_useq useq (.clk, .rst_n, .kill(flush && !ev), .start((ustart && !halted_fault) || (flush && ev)), .sctx(sc), .sentry(ev ? ev_addr : ue),
                   .ready(room <= 4 && !flush && !ubr_bad), .ubr_ok, .ubr_bad, .ubr_addr, .idle(rob_empty && rn == 0), .srbusy(srb),
                   .pe, .vm, .ssb, .tmpb, .tss32, .df, .pg, .nt, .vme, .pvi, .smm, .cpl, .iopl, .afst(afst),
@@ -206,7 +207,6 @@ module k5_decode
 
     // ------------------------------------------------------------------
     // Special register writes that have not taken effect
-    logic srb;
     always_comb begin
         srb = srbusy;
         for (int i = 0; i < 8; i++) if (4'(i) < rn && rq[i].unit == U_BRU && rq[i].op == B_WRSR) srb = 1;

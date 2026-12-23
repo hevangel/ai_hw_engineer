@@ -20,6 +20,7 @@ struct K5Monitor {
     bool act = false, kval = false, kenl = false, wbsnoop = false;
     int beat = 0, last_end = -100, age = 0;
     uint32_t a0 = 0;
+    bool inta = false;                   // between the two interrupt acknowledge cycles
     // Inquire cycle that hit a modified line
     bool hm = false;
     uint32_t hma = 0;
@@ -40,7 +41,7 @@ struct K5Monitor {
         for (int i = 0; i < 8; i++) if (c.be >> i & 1) c.perr |= __builtin_parity(unsigned(t->d_i >> (8 * i)) & 0xff) != (t->dp_i >> i & 1);
         eadsv[0] = false;
         if (c.rst) since_reset = 0; else since_reset++;
-        if (since_reset < 6) { act = false; hm = false; last_end = int(n) - 100; return; }
+        if (since_reset < 6) { act = false; hm = false; inta = false; last_end = int(n) - 100; return; }
         int now = int(n);
         // Hold requests and floating
         if (c.hlda != q.hlda) {
@@ -75,6 +76,9 @@ struct K5Monitor {
             if (c.be == 0) bad("no byte enable");
             if (c.scyc && !c.lock) bad("SCYC without LOCK#");
             if (!c.mio && !c.dc && c.wr && c.be != 0x01 && c.be != 0x02 && c.be != 0x04 && c.be != 0x08 && c.be != 0x10 && c.be != 0x20) bad("unknown special cycle");
+            if (!c.mio && !c.dc && !c.wr) {
+                if (c.a || c.be != (inta ? 0x01 : 0x10) || !c.lock) bad("interrupt acknowledge cycle with a wrong address, BE# or LOCK#");
+            } else if (inta && !hm) bad("a cycle between the two interrupt acknowledge cycles");
             if (!c.breq) bad("BREQ not on with ADS#");
             act = true; beat = 0; kval = false; age = 0; a0 = c.a;
         } else if (act) {
@@ -98,6 +102,7 @@ struct K5Monitor {
                 bool burst = c.cache && (c.wr || kenl);
                 if (beat == (burst ? 4 : 1)) {
                     act = false; last_end = now;
+                    if (!c.mio && !c.dc && !c.wr) inta = !inta;
                     if (wbsnoop) { hm = false; wbsnoop = false; }
                 }
             }

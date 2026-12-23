@@ -274,6 +274,7 @@ module k5_lsu
         nktag = h[0].tag;
     end
     assign sbempty = !(sb[0].v && sb[0].ret);         // younger stores may wait behind the action that asks
+    logic [3:0] nktag_q;
     always_ff @(posedge clk) begin
         if (start) begin
             rqv <= 1; rqdead <= 0;
@@ -296,7 +297,6 @@ module k5_lsu
         if (go0 && g[0].rmw) rmw <= rmwn;
         if (!rst_n) begin rqv <= 0; dq.v <= 0; part <= 0; sv.v <= 0; wold <= 0; rqdead <= 0; end
     end
-    logic [3:0] nktag_q;
 
     // ------------------------------------------------------------------
     // Store buffer update and commitment

@@ -139,7 +139,8 @@ int main(int argc, char **argv) {
         if (snoop || boff || hold) {
             t->eads_n = 1;
             if (sn == 0) {
-                if (--sngap <= 0) { sn = 1; snkind = boff && (!snoop || rng.below(2)) ? 1 : hold && (!snoop || rng.below(2)) ? 2 : 0;
+                if (--sngap <= 0 && (t->brdy_n || bus.mio)) {   // an I/O read is not repeated
+                    sn = 1; snkind = boff && (!snoop || rng.below(2)) ? 1 : hold && (!snoop || rng.below(2)) ? 2 : 0;
                     if (snkind == 0) t->ahold = 1; else if (snkind == 1) t->boff_n = 0; else t->hold = 1; }
             } else if (snkind == 2 && sn == 1 && !t->hlda) {
             } else if (++sn == 4 && snoop) {

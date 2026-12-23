@@ -291,6 +291,8 @@ module k5_rob
     logic bnd;                          // at an instruction boundary (or inside REP)
     logic evwait;
     assign evwait = (i_mc && !dlv && !shut) || i_rs || i_flush || (i_smi && !smm) || i_init || (i_nmi && !nmim) || (i_intr && efl[9] && !shut) || i_stop || i_smc;
+    logic itf, itfq, fresh;             // TF at the start of the current instruction
+    logic pend;                         // a restart follows in the next clock
     always_comb begin
         logic ok;
         logic [3:0] t;
@@ -309,10 +311,8 @@ module k5_rob
 
     // ------------------------------------------------------------------
     // Retirement
-    logic itf, itfq, fresh;             // TF at the start of the current instruction
     logic [3:0] dbgacc;
     logic tbit;                         // trap after a task switch (T bit of the TSS)
-    logic pend;                         // a restart follows in the next clock
     logic pev, pwait;
     logic [11:0] paddr;
     logic [7:0] pmrm;

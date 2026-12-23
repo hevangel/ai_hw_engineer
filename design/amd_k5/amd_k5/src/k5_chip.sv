@@ -60,6 +60,7 @@ module k5_chip
     snr_t sr;
     logic [31:0] mc_addr;
     logic [4:0] mc_type;
+    logic unused, bfin;
     k5_core #(.MODEL(MODEL), .STEPPING(STEPPING)) core (
         .clk(cclk), .rst_n(crst_n), .bv, .bq, .bline, .bs, .sn, .sr, .ewbe_ok, .mchk, .mchk_buschk(mchk_pen), .mc_addr, .mc_type,
         .i_init(l_init), .i_nmi(l_nmi), .i_smi(l_smi), .i_flush(l_flush), .i_intr(c1.intr), .i_stop(c1.stp), .i_rs(c1.rs), .ignne(c1.ignne), .a20m(c1.a20m),
@@ -70,6 +71,5 @@ module k5_chip
         .breq, .hlda, .hit_n, .hitm_n, .apchk_n, .pchk_n, .d_i, .dp_i, .a_i, .ap_i, .brdy_n, .ken_n, .na_n, .wbwt, .boff_n, .ahold, .hold,
         .eads_n, .inv, .ewbe_n, .pen_n, .buschk_n);
     always_ff @(posedge clk) begin ferr_n <= !ferr; smiact_n <= !smm; end
-    logic unused, bfin;
     assign unused = shut ^ bfin;
 endmodule
