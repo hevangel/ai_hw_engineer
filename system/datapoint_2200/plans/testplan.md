@@ -1,8 +1,16 @@
-# datapoint_2200 test plan
+# Datapoint 2200 test plan
 
-Status: verification has not started.
+| Check | Independent reference | Command (from this folder) |
+|---|---|---|
+| Lint, `-Wall` | – | `scripts/run_lint.sh` |
+| Instructions, exact P, flags, stack, word timing; directed and random | `tests/model.py`, written from the 1971 manual | `scripts/run_sim.sh` |
+| Display, keyboard, speaker, cassette, restart | manual and drawings | `scripts/run_sim.sh` |
+| Formal: safety, liveness bound, cover | – | `scripts/run_formal.sh` |
+| Synthesis | – | `scripts/run_synth.sh` |
+| Processor against the board netlist, every phase, all 256 codes | netlist captured from the drawings (not redistributed) | `DP2200_NETLIST=… scripts/run_lockstep.sh` |
+| Original cassettes | Datapoint's diagnostics; `dp2200sim` for CTOS | `DP2200_TAPES=… scripts/run_software.sh` |
+| Mutation: the tests notice faults put into the RTL | – | `scripts/run_mutation.sh` |
+| Panel and line protocol | – | `scripts/test_panel.py` |
 
-Define simulation checks, independent reference sources, authentic firmware
-and software regressions, expected outputs and acceptance criteria. Plan
-formal checks where applicable, synthesis checks and host-interface checks.
-Document exact commands and required inputs as they become available.
+`scripts/run_all.sh` runs everything. The two checks that need outside material
+are reported as SKIPPED when it is absent; they never count as passed.

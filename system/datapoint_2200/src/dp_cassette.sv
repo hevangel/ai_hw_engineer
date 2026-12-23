@@ -8,6 +8,9 @@
 // head of the selected deck, so recording, rewinding and reverse reading act
 // on real positions. The FSK carrier is not modelled, only its bits.
 //
+// ASSUMPTION: a rewind stops just inside the leader. Original software writes
+// the boot block straight after a rewind, so the lead-in must reach the tape.
+//
 // ASSUMPTION: motion is full speed or stopped. The start and stop times of the
 // mechanism (280 ms, 2 inches together) appear as delays with the tape moving.
 module dp_cassette #(
@@ -15,6 +18,7 @@ module dp_cassette #(
     parameter int WRITE_LEAD = 538,      // 140 ms of ones before the first character
     parameter int WRITE_TAIL = 538,      // 140 ms of ones after the last one
     parameter int COAST      = 384,      // 100 ms from the stop command to standstill
+    parameter int REWIND_OVERRUN = 96,   // 0.2 inch past the edge of the leader
     parameter int LEADER     = 3072      // 6 inches of clear leader at each end
 ) (
     input  logic        clk,
@@ -184,7 +188,7 @@ module dp_cassette #(
                         write_ready <= 1'b0;
                     end
                     WTAIL, STOPPING: if (timer == 10'd0) mode <= IDLE;
-                    REWIND: if (position < 22'(LEADER / 2)) begin
+                    REWIND: if (position < 22'(LEADER - REWIND_OVERRUN)) begin
                         if (boot_read) begin
                             mode    <= READ;
                             reverse <= 1'b0;
@@ -259,7 +263,10 @@ module dp_cassette #(
         end
     end
 
+    // The manual says DECK READY is false on the clear leader. The gate on the
+    // demodulator drawing has no such input, and the 1971 operating system waits
+    // for DECK READY after a rewind before it writes, so it is true here.
     assign status = {1'b0, in_place[deck], 1'b0, gap, write_ready, read_ready,
                      in_place[deck] && on_leader,
-                     in_place[deck] && !moving && !on_leader};
+                     in_place[deck] && !moving};
 endmodule

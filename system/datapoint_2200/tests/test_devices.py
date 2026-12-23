@@ -256,7 +256,7 @@ def cassette_write_read(m):
     a = Asm()(DECK2)
     write_block(a, 100, 'w1')
     write_block(a, 256, 'w2')
-    a(REWND).wait(2)                       # deck ready stays false on the leader
+    a(REWND).wait(1)
     read_block(a, 0o5000, 'r1')
     read_block(a, 0o6000, 'r2')
     start(m, a(0o306).store(0o7000)(HALT), [(0o4000, DATA1)])
@@ -277,6 +277,18 @@ def tape_file(name, records):
     path = WORK / f'{name}-{os.getpid()}-{next(SERIAL)}.tap'
     path.write_bytes(b''.join(len(r).to_bytes(4, 'little') + r + len(r).to_bytes(4, 'little') for r in records))
     return path
+
+
+def cassette_write_after_rewind(m):
+    """As the 1971 operating system does to make a tape: rewind, wait, write."""
+    m('BLANK 2 0 0')
+    a = Asm()(DECK2).device(TAPE)(REWND).wait(1)
+    write_block(a, 50, 'w')
+    a(REWND).wait(1)
+    read_block(a, 0o5000, 'r')
+    start(m, a(HALT), [(0o4000, DATA1)])
+    finish(m, 8)
+    check(m.mem(0o5000, 51) == DATA1[:50] + b'\0', 'the record comes back')
 
 
 def cassette_rate_reverse(m):
@@ -310,13 +322,13 @@ def cassette_status(m):
     finish(m)
     check(m.mem(0o4000, 1)[0] & 0o101 == 0, 'empty deck: not ready, not in place')
     m('BLANK 1 1 0')
-    a = Asm()(DECK1).device(TAPE)(INPUT).store(0o4000)(WBK)(INPUT).store(0o4001)(REWND).wait(2)(INPUT).store(0o4002)(HALT)
+    a = Asm()(DECK1).device(TAPE)(INPUT).store(0o4000)(WBK)(INPUT).store(0o4001)(REWND).wait(1)(INPUT).store(0o4002)(HALT)
     start(m, a)
     finish(m)
     v = m.mem(0o4000, 3)
     check(v[0] & 0o103 == 0o101, 'in place and ready')
     check(v[1] & 8 == 0, 'WBK does nothing on a protected cassette')
-    check(v[2] & 2, 'end of tape on the clear leader')
+    check(v[2] & 3 == 3, 'ready, and end of tape, on the clear leader after a rewind')
 
 
 def cassette_slew_stop(m):
@@ -369,7 +381,7 @@ def restart_auto(m):
 
 
 TESTS = [display_write, display_pixels, display_erase_line, display_erase_frame, display_roll, display_rate,
-         display_lights_cursor, keyboard, speaker, cassette_write_read, cassette_rate_reverse, cassette_status,
+         display_lights_cursor, keyboard, speaker, cassette_write_read, cassette_write_after_rewind, cassette_rate_reverse, cassette_status,
          cassette_slew_stop, restart, restart_auto]
 
 
