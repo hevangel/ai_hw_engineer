@@ -62,6 +62,21 @@ TAPTIM's own measurements, in milliseconds:
 The slew figure includes the tape's own start and stop, which this model leaves
 out.
 
+### Against an independent emulator
+
+```sh
+python3 system/datapoint_2200/tests/compare_emulator.py TAPES dp2200sim-headless
+```
+
+Mattis Lind's `dp2200sim` (commit `557786db`) and this machine booted the same
+CTOS 3.2 tape and were given `cat`, `nam asm,xyz`, `cat`, an unknown command and
+`cat`. All six screens are identical, and both rewrote the same five bytes on the
+tape. This is not part of `run_all.sh`, because the emulator has to be patched
+before it builds and writes to deck 1; the changes are in the script's header and
+do not touch how it executes programs. It compares screens and tape, not timing.
+The emulator cuts the image off after the record it rewrote, so only the tape up
+to there is compared.
+
 ## Fidelity
 
 | Level | State |
@@ -80,7 +95,7 @@ out.
 | Every documented encoding, flags, branches, addressing, timing | done |
 | Directed, random, formal, lint, synthesis, mutation, differential tests | done |
 | Original software | done for the list above |
-| Original software compared with an independent emulator | **not done**; Datapoint's diagnostics judged the machine instead |
+| Original software compared with an independent emulator | done for one CTOS session; no other software was compared |
 | Comparison with the 8008 | done |
 | Browser interface, historical and engineering modes | done, functional |
 | Visual polish of the panel | not started; the issue makes it a separate stage |

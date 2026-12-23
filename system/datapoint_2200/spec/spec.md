@@ -29,7 +29,7 @@ and tapes is not stated by the archives; treat them as copyrighted.
 | CTOS | *Cassette Tape Operating System*, May 1972 | archive.org `bitsavers_datapoints0CassetteTapeOperatingSystemMay1972_3471638` | `60f2bbbc9e34e7a576747513554c9d51a96aed8684993dd90b293c593e302bc0` |
 | PL72 | Price list, July 1972 | archive.org `bitsavers_datapoint2stJul1972_99494` | `5cbf6dc307de0c7650db04d1acdb0f54f521198d517de50b3ace94c12596fd08` |
 | NET | KiCad capture of the processor and decoder boards; Intel 1405A data sheet, June 1971; 1971 operating system source | [bread80/datapoint2200](https://github.com/bread80/datapoint2200) at `40bf36de` — **no licence**, so read only, nothing copied | git commit |
-| SIM | Dumps of original cassettes. The repository also has an emulator, `dp2200sim`, which was not run | [MattisLind/dp2200](https://github.com/MattisLind/dp2200) at `557786db` — Apache-2.0 for the code | git commit |
+| SIM | Dumps of original cassettes. The repository also has an emulator, `dp2200sim`, used for one comparison by `tests/compare_emulator.py` | [MattisLind/dp2200](https://github.com/MattisLind/dp2200) at `557786db` — Apache-2.0 for the code | git commit |
 | KS | Ken Shirriff, [From the Datapoint 2200 to the 8086](https://www.righto.com/2023/08/datapoint-to-8086.html) | web | – |
 | B80 | [Datapoint 2200, 8008, 8080 and Z80 instruction sets compared](https://bread80.com/2022/07/09/comparing-datapoint-2200-8008-8080-and-z80-instruction-sets/) | web | – |
 
