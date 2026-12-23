@@ -20,6 +20,22 @@ struct K5Monitor {
     bool act = false, kval = false, kenl = false, wbsnoop = false;
     int beat = 0, last_end = -100, age = 0;
     uint32_t a0 = 0;
+    // Pipelining (data sheet 18522F p. 47 to 50): the cycle in its data phase and the one behind it
+    enum Kind { CODE, CODEFILL, DATA, IOREAD, WRITE, OTHER };
+    struct Def { Kind kind; bool cache, mio, dc, wr, lock; uint8_t be; } cy = {}, nx = {};
+    bool two = false, ewhold = false;
+    int nak = 0, turn = 0;                // clock of NA#
+    uint64_t pairs[6][6] = {};
+    static Kind kind(const Pins &c) {
+        if (c.lock || (c.cache && c.wr) || (!c.mio && !c.dc)) return OTHER;
+        return c.wr ? WRITE : !c.mio ? IOREAD : c.dc ? DATA : c.cache ? CODEFILL : CODE;
+    }
+    static bool pair(Kind a, Kind b) {
+        if (b == OTHER || a == OTHER || a == IOREAD) return false;
+        if (a == WRITE) return true;
+        if (a == DATA) return b == CODE || b == CODEFILL;
+        return b != WRITE && !(a == CODE && (b == CODE || b == CODEFILL));
+    }
     bool inta = false;                   // between the two interrupt acknowledge cycles
     // Inquire cycle that hit a modified line
     bool hm = false;
@@ -38,7 +54,6 @@ struct K5Monitor {
         c = {!t->ads_n, bool(t->a_oe), bool(t->c_oe), bool(t->d_oe), bool(t->hlda), !t->hit_n, !t->hitm_n, !t->lock_n, bool(t->breq), !t->pchk_n, !t->apchk_n, !t->cache_n, bool(t->mio), bool(t->dc), bool(t->wr), bool(t->scyc),
              bool(t->ahold), !t->boff_n, bool(t->hold), !t->eads_n, bool(t->inv), !t->brdy_n, !t->ken_n, !t->na_n, bool(t->reset),
              t->a_o, uint8_t(~t->be_n), t->d_o, false, false, !t->smiact_n, !t->ewbe_n};
-        for (int i = 0; i < 8; i++) if (c.be >> i & 1) c.perr |= __builtin_parity(unsigned(t->d_i >> (8 * i)) & 0xff) != (t->dp_i >> i & 1);
         eadsv[0] = false;
         if (c.rst) since_reset = 0; else since_reset++;
         if (since_reset < 6) { act = false; hm = false; inta = false; last_end = int(n) - 100; return; }
@@ -57,12 +72,21 @@ struct K5Monitor {
         if (c.coe != coe) bad("cycle signals floated or driven at the wrong time");
         if (c.aoe != (coe && !q.ahold)) bad("address bus floated or driven at the wrong time");
         // Address strobe
-        if (q.boff) act = false;                    // the cycle was aborted
+        if (q.boff) { act = false; two = false; nak = 0; }        // the cycles were aborted
+        bool second = false;
         if (c.coe && c.ads) {
             cycles++;
             if (q.ads && q.coe) bad("ADS# longer than one clock");
-            if (act) bad("ADS# inside a bus cycle");
-            if (now - last_end < 2) bad("ADS# without a dead clock after the last BRDY#");
+            second = act;
+            bool early = act || now - last_end < 2;
+            if (early) {
+                Def d = {kind(c)};
+                if (!nak || now - nak < 3) bad("ADS# inside a bus cycle or without a dead clock, and not two clocks after NA#");
+                else if (two) bad("a third cycle");
+                else if (!pair(cy.kind == CODEFILL && !kenl ? CODE : cy.kind, d.kind)) bad("pipelined cycles that AMD does not list: " + std::to_string(cy.kind) + " and " + std::to_string(d.kind));
+                pairs[cy.kind][d.kind]++;
+            }
+            if (ewhold && c.wr && !hm && (c.mio || c.dc)) bad("write while EWBE# is high");
             if (q.boff || q.hlda || (q.hold && !c.lock)) bad("ADS# too early after BOFF#, HLDA or HOLD");
             wbsnoop = hm;
             if (q.ahold && !wbsnoop) bad("ADS# while AHOLD");
@@ -80,29 +104,41 @@ struct K5Monitor {
                 if (c.a || c.be != (inta ? 0x01 : 0x10) || !c.lock) bad("interrupt acknowledge cycle with a wrong address, BE# or LOCK#");
             } else if (inta && !hm) bad("a cycle between the two interrupt acknowledge cycles");
             if (!c.breq) bad("BREQ not on with ADS#");
-            act = true; beat = 0; kval = false; age = 0; a0 = c.a;
-        } else if (act) {
+            Def d = {kind(c), c.cache, c.mio, c.dc, c.wr, c.lock, c.be};
+            if (second) { nx = d; two = true; } else { cy = d; act = true; beat = 0; kval = false; age = 0; nak = 0; }
+            a0 = c.a;
+        }
+        if (act && !(c.ads && !second)) {
             age++;
             if (age >= 1) {
                 const Pins &s = q;
-                if (c.coe && (c.be != s.be || c.cache != s.cache || c.mio != s.mio || c.dc != s.dc || c.wr != s.wr || c.lock != s.lock || c.scyc != s.scyc)) bad("cycle definition changed inside a cycle");
-                if (c.aoe && s.aoe && c.a != s.a) bad("address changed inside a cycle");
+                if (c.coe && !c.ads && (c.be != s.be || c.cache != s.cache || c.mio != s.mio || c.dc != s.dc || c.wr != s.wr || c.lock != s.lock || c.scyc != s.scyc)) bad("cycle definition changed inside a cycle");
+                if (c.aoe && s.aoe && !c.ads && c.a != s.a) bad("address changed inside a cycle");
             }
-            if (c.coe && c.doe != c.wr) bad("data bus not driven as the cycle asks");
-            if (c.wr && !q.brdy && age >= 2 && c.doe && c.d != q.d) bad("write data changed without BRDY#");
+            if (c.coe && turn != now && c.doe != cy.wr) bad("data bus not driven as the cycle asks");
+            if (turn == now && (c.doe || c.brdy)) bad("data bus used while it turns around");
+            if (cy.wr && !q.ads && !q.brdy && age >= 2 && c.doe && c.d != q.d) bad("write data changed without BRDY#");
         }
         if (!act && c.doe) bad("data bus driven outside a write");
         // Data transfers; BOFF# overrides BRDY#
         bool brdy_read = false;
+        if (c.ewbe) ewhold = false;
         if (act && age >= 1 && !c.boff && c.coe) {
-            if (!kval && (c.na || c.brdy)) { kval = true; kenl = c.ken; }
+            if (c.na && !kval && !two) nak = now;
+            if (!kval && ((c.na && !two) || c.brdy)) { kval = true; kenl = c.ken; }
             if (c.brdy) {
-                brdy_read = !c.wr;
+                brdy_read = !cy.wr;
+                for (int i = 0; i < 8; i++) if (cy.be >> i & 1) c.perr |= __builtin_parity(unsigned(t->d_i >> (8 * i)) & 0xff) != (t->dp_i >> i & 1);
                 beat++;
-                bool burst = c.cache && (c.wr || kenl);
+                bool burst = cy.cache && (cy.wr || kenl);
                 if (beat == (burst ? 4 : 1)) {
                     act = false; last_end = now;
-                    if (!c.mio && !c.dc && !c.wr) inta = !inta;
+                    if (!cy.mio && !cy.dc && !cy.wr) inta = !inta;
+                    if (cy.wr && !c.ewbe && (cy.mio || cy.dc)) ewhold = true;
+                    if (two) {
+                        if (cy.wr && !nx.wr) turn = now + 1;
+                        cy = nx; two = false; act = true; beat = 0; kval = false; age = 1; nak = 0;
+                    }
                     if (wbsnoop) { hm = false; wbsnoop = false; }
                 }
             }

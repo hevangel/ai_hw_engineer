@@ -56,6 +56,7 @@ static uint32_t undefined_flags(const uint8_t *p, uint32_t ecx, bool a32) {
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
+    coverage_at_exit();
     const char *image = nullptr, *dump = nullptr;     // -dump: no comparison, write the memory at HLT
     uint64_t limit = 3000000, seed = 1;
     int verbose = 0, wt = 0, waits = 0, rnd = 0, x87 = 0, num = 3, den = 2;

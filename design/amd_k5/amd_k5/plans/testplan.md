@@ -11,12 +11,17 @@ Each check compares the RTL with something that was not derived from it.
 | Protected mode, paging, tasks, V86, SMM, interrupts, debugging | Intel and AMD manuals; programs shared with the 386/486/P5 cores | `tb/test_system.py` |
 | K5 features: new instructions, CR4, MSRs, write allocate, array access, I/O restart, Stop Grant, R/S#, branch trace | TRM, SDG, CPUID and WA documents | `tb/k5_programs.py` |
 | Instruction cache tags under conflict and replacement | Known sums of executed constants | `k5icache` in `tb/k5_programs.py` |
+| Page faults, write protection, A and D bits, big pages, double fault | Intel and AMD manuals | `k5fault` in `tb/k5_programs.py` |
+| Stores into code that is cached, being fetched or about to be fetched, with up to three stores before them | Sums of the constants written | `k5smc` in `tb/k5_programs.py` |
+| Another master changes code while its line is fetched | Sum of the constants written; memory gives a burst the values from before the inquire cycle | `k5dma` in `tb/k5_programs.py` |
+| Pipelined cycles: pair, order, turnaround, EWBE# | DS p. 47 to 50, TRM p. 5-62 | `tb/k5_monitor.h`, `formal/k5_biu_props.sv` |
 | Reset configuration, BIST, boundary scan, checker mode | DS, SDG tables 4-5 to 4-8 | `tb/pins.cpp` |
 | Bus protocol: strobes, bursts, inquire cycles, back-off, hold | Rules of TRM chapter 5, checked in every run | `tb/k5_monitor.h` |
 | Real software: Bochs BIOS, PC DOS 3.30, DOS/4GW, Doom, Quake | Frames drawn by QEMU from the same disk | `scripts/run_games.sh` |
 
 The system programs run with eleven bus variations: wait states, random wait
-states, write-through, 2:1 and 7:4 clocks, inquire cycles, BOFF# and HOLD.
+states, write-through, 2:1 and 7:4 clocks, inquire cycles, BOFF# and HOLD, and
+with eight more in which NA# and EWBE# change at random.
 
 Rules for new tests:
 

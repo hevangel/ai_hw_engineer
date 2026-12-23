@@ -10,6 +10,12 @@
 #include "Vtb_k5.h"
 #include "verilated.h"
 #include "k5_monitor.h"
+#if VM_COVERAGE
+#include <verilated_cov.h>
+inline void coverage_at_exit() { std::atexit([] { Verilated::threadContextp()->coveragep()->write(); }); }
+#else
+inline void coverage_at_exit() {}
+#endif
 
 struct Rng {
     uint64_t s;
@@ -77,14 +83,34 @@ struct K5Bus {
     void clock() {
         bus_clocks++;
         t->brdy_n = 1; t->ken_n = 1; t->wbwt = 0;
+        if (na) t->na_n = 1;                   // else the bench may use the pin
+        ioxfer = false;
+        if (ewbe && t->ewbe_n && --ewwait <= 0) t->ewbe_n = 0;
         if (active) {
-            if (!t->c_oe) { active = false; return; }           // BOFF#
-            if (wait > 0) wait--;
-            else transfer();
-        } else if (!t->ads_n && t->c_oe) start();
+            if (!t->c_oe) { active = two = snapv = false; return; }     // BOFF#
+            if (!t->ads_n) { nx = {}; swap(); start(); swap(); two = true; }
+            // The memory controller reads a burst when the cycle begins to wait for data.
+            if (!snapv && burst && !wr && mio) { for (int i = 0; i < 4; i++) snap[i] = rd((addr & ~31u) + 8 * i, 0xff); snapv = true; }
+            if (wait > 0) {
+                wait--;
+                // NA#: KEN# and WB/WT# count now, and not with BRDY#
+                if (na && !nadone && !two && beat == 0 && rng.below(2)) { t->na_n = 0; t->ken_n = !kenq; t->wbwt = writeback; nadone = true; }
+            } else transfer();
+        } else if (!t->ads_n && t->c_oe) { snapv = false; start(); }
+    }
+    // The cycle that NA# let start before the end of the current one
+    struct Cycle { uint32_t addr; int wait, beat, mio, dc, wr, cache, iswr; uint8_t be; bool burst, kenq, nadone; } nx = {};
+    bool two = false, nadone = false, na = false, ewbe = false, ioxfer = false;
+    int ewwait = 0;
+    uint64_t snap[4] = {};
+    bool snapv = false;
+    void swap() {
+        Cycle c = {addr, wait, beat, mio, dc, wr, cache, iswr, be, burst, kenq, nadone};
+        addr = nx.addr; wait = nx.wait; beat = nx.beat; mio = nx.mio; dc = nx.dc; wr = nx.wr; cache = nx.cache; iswr = nx.iswr; be = nx.be; burst = nx.burst; kenq = nx.kenq; nadone = nx.nadone;
+        nx = c;
     }
     void start() {
-        active = true; beat = 0; cycles++;
+        active = true; beat = 0; cycles++; nadone = false;
         addr = t->a_o; be = uint8_t(~t->be_n);
         mio = t->mio; dc = t->dc; wr = t->wr; cache = !t->cache_n;
         iswr = wr;
@@ -101,27 +127,36 @@ struct K5Bus {
     uint8_t readbe = 0;                 // byte enables of the last data read
     void transfer() {
         uint32_t a = burst ? (wr ? addr + 8 * beat : (addr & ~31u) | ((addr ^ uint32_t(8 * beat)) & 24)) : addr;
-        t->brdy_n = 0; t->ken_n = !kenq; t->wbwt = writeback;
+        t->brdy_n = 0; t->ken_n = nadone ? kenq : !kenq; t->wbwt = writeback != nadone; ioxfer = !mio;
         if (!wr) {
             uint64_t v;
-            if (mio) v = rd(a, be);
+            if (mio) v = burst ? snap[a >> 3 & 3] : rd(a, be);
             else if (dc) v = io_read(addr | __builtin_ctz(be), be);
             else v = be == 0x10 ? 0 : inta();       // the first cycle carries nothing
             if (mio && !burst) for (int i = 0; i < 8; i++) if (!(be >> i & 1)) v = (v & ~(0xffull << 8 * i)) | 0xa5ull << 8 * i;   // not asked for
             t->d_i = v; t->dp_i = parity(v);
             if (trace) printf("      data %016lx\n", (unsigned long)v);
         } else done_write = true;
-        waddr = a;
+        waddr = a; dbe = burst ? 0xff : be; dmio = mio; ddc = dc; daddr = addr;
         beat++;
         if (!burst || beat == 4) {
-            active = false;
+            active = snapv = false;
             if (burst) counted = wr ? 1 : dc ? 2 : 3;
+            if (wr && ewbe) { t->ewbe_n = rng.below(2); ewwait = 1 + int(rng.below(20)); }
+            if (two) {                      // a dead clock when the data bus turns around
+                bool turn = wr;
+                swap(); two = false; active = true; pipelined++;
+                if (turn && !wr && wait == 0) wait = 1;
+            }
         }
         else wait = random_waits ? int(rng.below(3)) : burst_waits;
     }
     int counted = 0;                     // burst ending at the next edge, unless BOFF# discards it
     bool done_write = false;
-    uint32_t waddr = 0;
+    uint32_t waddr = 0, daddr = 0;
+    uint8_t dbe = 0;
+    int dmio = 0, ddc = 0;
+    uint64_t pipelined = 0;
     // Write data is taken at the rising edge that ends the transfer.
     void sample() {
         if (counted && t->boff_n) { bursts++; writebacks += counted == 1; codefills += counted == 3; }
@@ -131,9 +166,9 @@ struct K5Bus {
         if (!t->boff_n) return;              // BOFF# overrides BRDY#
         uint64_t v = t->d_o;
         if (trace) printf("      data %016lx\n", (unsigned long)v);
-        if (mio) wrq(waddr, burst ? 0xff : be, v);
-        else if (dc) io_write(addr | __builtin_ctz(be), be, v);
-        else special(be, addr, v);
+        if (dmio) wrq(waddr, dbe, v);
+        else if (ddc) io_write(daddr | __builtin_ctz(dbe), dbe, v);
+        else special(dbe, daddr, v);
     }
 };
 

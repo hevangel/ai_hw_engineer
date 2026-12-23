@@ -76,7 +76,7 @@ def user(p, name, lines, vector, error=0, v86=False, at=0):
             p.emit(f"push {DATA3 | 3:#x}", f"push {USTACK:#x}", "push 0x3002", f"push {CODE3 | 3:#x}", f"push {where:#x}", "iretd")
         body.eip = faulting
     p.escape(body)
-    p.raised(name, vector, error, body.eip)
+    p.raised(name, vector, error, None if at is None else body.eip)
 
 
 def k5isa():
@@ -453,4 +453,247 @@ def k5icache():
     p.emit("call edi", "dec esi")
     loop(p, top)
     p.check("icache.conflict", "ebx", 60 * sum(0x10203 * (i + 1) for i in range(47)) & 0xffffffff)
+    return p.build()
+
+
+def k5fault():
+    """Page faults: error code, CR2, saved EIP and the state that a restart needs; expand-down segments.
+
+    Architecture from Intel 241430-004 sec. 11.3, 12.3 and 14.9.14, which 18524C does not change.
+    """
+    p = common.System(gdt=(common.descriptor(0, 0x2fff, 0x97, 0x40), common.descriptor(0, 0x2fff, 0x97, 0x00)))
+    p.shared = False
+    A, B, C = 0x300000, 0x301000, 0x302000          # A present; B is the page under test; C present
+    BIG = 0x400000                                  # through PT2; its directory entry is under test
+
+    def pte(value, page=B):
+        p.emit(f"mov dword ptr [{PT + 4 * (page >> 12):#x}], {value:#x}", f"invlpg [{page:#x}]")
+
+    def pde(value):
+        p.emit(f"mov dword ptr [{PD + 4:#x}], {value:#x}", f"invlpg [{BIG:#x}]")
+
+    def cr2(name, value):
+        p.emit("mov ebp, cr2")
+        p.check(name + ".cr2", "ebp", value)
+
+    def pf(name, line, error, address, at=None):
+        p.emit("xor ebp, ebp", "mov cr2, ebp")
+        p.fault(name, line, 14, error, at)
+        cr2(name, address)
+
+    def upf(name, lines, error, address, at=0):
+        p.emit("xor ebp, ebp", "mov cr2, ebp", f"mov eax, {DATA3 | 3:#x}", "mov ds, ax")
+        user(p, name, lines, 14, error, at=at)
+        cr2(name, address)
+
+    p.emit("cld", f"mov edi, {PT:#x}", "mov eax, 3", "mov ecx, 0x400")
+    top = p.here
+    p.emit("stosd", "add eax, 0x1000", f"loop {top:#x}")
+    for page in (0x5000, USTACK - 0x1000, USTACK, A, C):
+        p.emit(f"or dword ptr [{PT + 4 * (page >> 12):#x}], 4")
+    p.emit(f"mov dword ptr [{PD:#x}], {PT | 7:#x}", f"mov dword ptr [{PD + 4:#x}], 0", f"mov dword ptr [{PT2:#x}], {B | 7:#x}")
+    p.emit(f"mov dword ptr [{A + 0xffc:#x}], 0x11223344", f"mov dword ptr [{B:#x}], 0x55667788", f"mov dword ptr [{B + 0x10:#x}], 0xb0b0")
+    p.emit(f"mov eax, {PD:#x}", "mov cr3, eax", "mov eax, 0x10", "mov cr4, eax", "mov eax, 0x80000011", "mov cr0, eax", b"\xeb\x00")
+
+    # Not present, CPL 0
+    pte(B)
+    pf("np.load", f"mov eax, [{B + 0x10:#x}]", 0, B + 0x10)
+    pf("np.store", f"mov [{B + 0x14:#x}], eax", 2, B + 0x14)
+    pf("np.rmw", f"add dword ptr [{B + 0x18:#x}], 5", 2, B + 0x18)
+    pf("np.xchg", f"xchg eax, [{B + 0x1c:#x}]", 2, B + 0x1c)
+    pf("np.split.load", f"mov eax, [{A + 0xffe:#x}]", 0, B)
+    pf("np.split.store", f"mov dword ptr [{A + 0xffd:#x}], 0xeeeeeeee", 2, B)
+    p.check_mem("np.split.kept", A + 0xffc, 0x11223344)
+    # Registers must be as before the instruction
+    p.emit("mov eax, 0x1234", f"mov ecx, {B + 0x20:#x}")
+    pf("keep.pop", "pop dword ptr [ecx]", 2, B + 0x20)
+    p.emit(f"push 0x77", "mov esi, esp")
+    pf("keep.pop2", "pop dword ptr [ecx]", 2, B + 0x20)
+    p.emit("sub esi, esp", "pop edx")
+    p.check("keep.pop2.esp", "esi", 0)
+    p.check("keep.pop2.top", "edx", 0x77)
+    p.emit(f"mov esi, {C:#x}", f"mov edi, {A + 0xff0:#x}", "mov ecx, 8")
+    pf("rep.movs", b"\xf3\xa5", 2, B)
+    p.check("rep.movs.ecx", "ecx", 4)
+    p.check("rep.movs.edi", "edi", B)
+    p.check("rep.movs.esi", "esi", C + 16)
+    pte(B | 3)
+    p.emit(b"\xf3\xa5")                                  # and it goes on from there
+    p.check("rep.movs.end", "edi", B + 16)
+    p.emit(f"mov dword ptr [{A + 0xffc:#x}], 0x11223344", f"mov dword ptr [{B:#x}], 0x55667788")
+    pte(B)
+    p.emit(f"mov esi, {A + 0xffc:#x}", f"mov edi, {C + 0x100:#x}", "mov ecx, 2")
+    pf("rep.source", b"\xf3\xa5", 0, B)
+    p.check("rep.source.ecx", "ecx", 1)
+    p.check("rep.source.esi", "esi", B)
+    p.emit("fninit", "fld1")
+    pf("fpu.load", f"fld tbyte ptr [{A + 0xffa:#x}]", 0, B)
+    p.emit("fnstsw ax", "movzx edx, ax")
+    p.check("fpu.load.sw", "edx", 0x3800)
+    pf("fpu.store", f"fstp tbyte ptr [{A + 0xffa:#x}]", 2, B)
+    p.emit("fnstsw ax", "movzx edx, ax")
+    p.check("fpu.store.sw", "edx", 0x3800)
+    pf("fpu.save", f"fnsave [{A + 0xfc0:#x}]", 2, B)
+    p.emit(f"fistp dword ptr [{C + 0x200:#x}]", "fnstsw ax", "movzx edx, ax")
+    p.check_mem("fpu.kept", C + 0x200, 1)
+    p.check("fpu.kept.sw", "edx", 0)
+    p.emit("mov eax, 1", "mov edx, 2", "mov ebx, 3", "mov ecx, 4")
+    pf("cx8", b"\x0f\xc7\x0d" + pack("<I", B + 0x40), 2, B + 0x40)
+    p.check("cx8.edx", "edx", 2)
+    # Instruction fetch: the target page, and an instruction over the end of a page
+    pf("fetch.jump", f"jmp {B + 0x123:#x}", 0, B + 0x123, at=B + 0x123)
+    p.emit(f"mov word ptr [{A + 0xffe:#x}], 0xb890")     # NOP; MOV EAX, imm32
+    pf("fetch.split", f"jmp {A + 0xffe:#x}", 0, B, at=A + 0xfff)
+    p.emit(f"mov dword ptr [{A + 0xffc:#x}], 0x11223344")
+    # Wrong paths raise nothing, and nothing after a fault takes effect
+    p.emit(f"mov dword ptr [{VEC:#x}], 0xffffffff")
+    p.emit("mov ecx, 1", "cmp ecx, 1", b"\x74\x05", b"\xa1" + pack("<I", B))
+    p.check_mem("wrong.load", VEC, 0xffffffff)
+    p.emit(f"mov dword ptr [{C + 0x400:#x}], 0")
+    pf("after", f"mov eax, [{B:#x}]\nmov dword ptr [{C + 0x400:#x}], 9", 0, B)
+    p.check_mem("after.store", C + 0x400, 0)
+    # An entry that was not present is not kept: no INVLPG is needed
+    p.emit(f"mov dword ptr [{PT + 4 * (B >> 12):#x}], {B | 3:#x}", f"mov eax, [{B + 0x10:#x}]")
+    p.check("np.fixed", "eax", 0xb0b0)
+
+    # Write protection at CPL 0 follows CR0.WP (18524C sec. 2.2)
+    pte(B | 5)
+    p.emit(f"mov dword ptr [{B + 0x50:#x}], 0x50")
+    p.check_mem("wp.off", B + 0x50, 0x50)
+    p.emit("mov eax, 0x80010011", "mov cr0, eax")
+    pf("wp.store", f"mov dword ptr [{B + 0x50:#x}], 0x51", 3, B + 0x50)
+    pf("wp.rmw", f"inc dword ptr [{B + 0x50:#x}]", 3, B + 0x50)
+    p.check_mem("wp.kept", B + 0x50, 0x50)
+    p.emit(f"mov ebx, [{B + 0x50:#x}]")
+    p.check("wp.load", "ebx", 0x50)
+    p.emit("mov eax, 0x80000011", "mov cr0, eax")
+
+    # Accessed and dirty bits
+    pte(B | 3)
+    p.emit(f"mov eax, [{B:#x}]", f"mov ebx, [{PT + 4 * (B >> 12):#x}]", f"mov [{B + 0x60:#x}], eax", f"mov ecx, [{PT + 4 * (B >> 12):#x}]")
+    p.check("ad.load", "ebx", B | 0x23)
+    p.check("ad.store", "ecx", B | 0x63)
+    pte(B | 1)
+    p.emit("mov eax, 0x80010011", "mov cr0, eax")
+    pf("ad.wp", f"mov [{B:#x}], eax", 3, B)
+    p.emit("mov eax, 0x80000011", "mov cr0, eax", f"mov ebx, [{PT + 4 * (B >> 12):#x}]", "and ebx, 0x40")
+    p.check("ad.wp.clean", "ebx", 0)
+
+    # CPL 3: U/S and R/W of both levels
+    pte(B)
+    upf("user.np.load", ["nop", f"mov eax, [{B + 4:#x}]"], 4, B + 4, at=1)
+    upf("user.np.store", ["nop", f"mov [{B + 4:#x}], eax"], 6, B + 4, at=1)
+    upf("user.push", [f"mov esp, {C:#x}", "push eax"], 6, C - 4, at=1)
+    p.check_mem("user.push.esp", FRAME + 16, C)
+    upf("user.pushad", [f"mov esp, {C + 8:#x}", "pushad"], 6, C - 4, at=1)
+    p.check_mem("user.pushad.esp", FRAME + 16, C + 8)
+    upf("user.enter", [f"mov esp, {C:#x}", "enter 8, 0"], 6, C - 4, at=1)
+    p.check_mem("user.enter.esp", FRAME + 16, C)
+    upf("user.popad", [f"mov esp, {B - 8:#x}", "popad"], 4, B, at=1)
+    p.check_mem("user.popad.esp", FRAME + 16, B - 8)
+    upf("user.call", [f"mov esp, {C:#x}", "call 0x5000"], 6, C - 4, at=1)
+    pte(B | 3)
+    upf("user.super.load", [f"mov eax, [{B + 4:#x}]"], 5, B + 4)
+    upf("user.super.store", [f"mov [{B + 4:#x}], eax"], 7, B + 4)
+    upf("user.super.fetch", ["nop", f"jmp {B:#x}"], 5, B, at=None)
+    p.check_mem("user.super.fetch.eip", EIP, B)
+    pte(B | 5)
+    upf("user.ro.store", [f"mov eax, [{B + 4:#x}]", f"mov [{B + 4:#x}], eax"], 7, B + 4, at=1)
+    pf("dir.np", f"mov eax, [{BIG + 0x10:#x}]", 0, BIG + 0x10)
+    pde(PT2 | 3)
+    upf("dir.super", [f"mov eax, [{BIG + 0x10:#x}]"], 5, BIG + 0x10)
+    p.emit(f"mov eax, [{BIG + 0x10:#x}]")
+    p.check("dir.super.load", "eax", 0xb0b0)
+    pde(PT2 | 5)
+    upf("dir.ro", [f"mov eax, [{BIG + 0x10:#x}]", f"mov [{BIG + 0x10:#x}], eax"], 7, BIG + 0x10, at=1)
+    pde(BIG | 0x85)
+    upf("big.ro", [f"mov eax, [{BIG + 0x12340:#x}]", f"mov [{BIG + 0x12340:#x}], eax"], 7, BIG + 0x12340, at=1)
+    pde(BIG | 0x83)
+    upf("big.super", [f"mov eax, [{BIG + 0x12340:#x}]"], 5, BIG + 0x12340)
+    pde(BIG | 0x82)
+    upf("big.np", [f"mov eax, [{BIG + 0x12340:#x}]"], 4, BIG + 0x12340)
+
+    # Descriptor tables are read as supervisor, whatever the CPL
+    pte(B)
+    low, high = 0x1000 | (B & 0xffff) << 16, (B >> 16 & 0xff) | 0x8200
+    p.emit(f"mov dword ptr [{common.GDT + common.LDTS:#x}], {low | 0xff:#x}", f"mov dword ptr [{common.GDT + common.LDTS + 4:#x}], {high:#x}",
+           f"mov eax, {common.LDTS:#x}", "lldt ax", "mov eax, 0xc")
+    pf("ldt", "mov es, ax", 0, B + 8)
+    upf("ldt.user", ["mov eax, 0xf", "mov es, ax"], 0, B + 8, at=1)
+
+    # A fault while delivering a page fault is a double fault
+    p.emit(f"mov eax, [{common.IDT + 112:#x}]", "mov ebx, eax", "and ebx, 0xffff", "or ebx, 0x7ff80000", f"mov [{common.IDT + 112:#x}], ebx", "push eax")
+    p.fault("double", f"mov eax, [{B:#x}]", 8, 0)
+    p.emit("pop eax", f"mov [{common.IDT + 112:#x}], eax")
+    p.emit("mov eax, 0x11", "mov cr0, eax")
+
+    # Expand-down data: offsets above the limit are valid, up to FFFFFFFFh or FFFFh (241430-004 sec. 12.1.1)
+    p.emit(f"mov eax, {10 * 8:#x}", "mov es, ax", f"mov eax, {11 * 8:#x}", "mov fs, ax", f"mov dword ptr [{C:#x}], 0xc0c0")
+    p.emit(f"mov ebx, es:[{C:#x}]")
+    p.check("down.valid", "ebx", 0xc0c0)
+    p.fault("down.limit", "mov al, es:[0x2fff]", 13)
+    p.fault("down.across", "mov eax, es:[0x2ffd]", 13)
+    p.emit("mov al, es:[0x3000]", "mov al, fs:[0xffff]")
+    p.fault("down.16.top", "mov eax, fs:[0xfffd]", 13)
+    p.fault("down.16.low", "mov al, fs:[0x2fff]", 13)
+    p.fault("down.16.high", "mov al, fs:[0x10000]", 13)
+    p.emit(f"mov eax, {DATA0:#x}", "mov es, ax", "mov fs, ax", "xor eax, eax", "mov cr4, eax")
+    return p.build()
+
+
+def k5smc():
+    """Stores into an instruction line while it is fetched, in both cache states and at several distances."""
+    p = program()
+    CODE, N = 0x60000, 96          # blocks of 32 bytes
+    # Each block: MOV EAX, imm32; ADD EBX, EAX; RET. Every call first stores the new imm32.
+    p.emit("cld", f"mov edi, {CODE:#x}", f"mov ecx, {N}")
+    top = p.here
+    p.emit("mov dword ptr [edi], 0x000000b8", "mov dword ptr [edi + 4], 0xc3c30100", "add edi, 32", "dec ecx")
+    loop(p, top)
+    for k, gap in enumerate((0, 1, 2, 3, 5, 8, 12)):
+        p.emit("wbinvd" if k % 2 == 0 else "nop", f"mov edi, {CODE:#x}", f"mov ecx, {N}", f"mov edx, {0x1000 * (k + 1):#x}", "xor ebx, ebx")
+        top = p.here
+        # The prefetch of the target runs next to the store.
+        p.emit("lea esi, [edx + ecx]", "mov [edi + 1], esi", b"\x90" * gap, "call edi", "add edi, 32", "dec ecx")
+        loop(p, top)
+        want = sum(0x1000 * (k + 1) + c for c in range(1, N + 1))
+        p.check(f"smc.gap{gap}", "ebx", want)
+        # The same through a predicted path: the store hits the line after the one that runs.
+        p.emit(f"mov edi, {CODE:#x}", f"mov ecx, {N - 1}", "xor ebx, ebx", f"mov edx, {0x100000 * (k + 1):#x}")
+        top = p.here
+        p.emit("lea esi, [edx + ecx]", "mov [edi + 33], esi", "call edi", "add edi, 32", "dec ecx")
+        loop(p, top)
+        first = 0x1000 * (k + 1) + N
+        p.check(f"smc.next{gap}", "ebx", first + sum(0x100000 * (k + 1) + c for c in range(2, N)))
+    before = [0x1000 * 7 + N] + [0x100000 * 7 + c for c in range(N - 1, 0, -1)]           # what the last round left
+    # The store waits behind others that miss, and its target is cached: the old
+    # instructions could run and retire before the store is done.
+    for slow in range(1, 4):
+        for gap in (0, 2, 6):
+            p.emit(f"mov edi, {CODE:#x}", f"mov ecx, {N}", f"mov ebp, {0x70000 + 0x4000 * slow + 0x1000 * (gap // 2):#x}", "xor ebx, ebx")
+            top = p.here
+            p.emit("mov edx, [edi + 8]", "call edi", f"lea esi, [ecx + {0x100 * slow + gap:#x}]")          # warm; the old value counts too
+            p.emit(*(f"mov [ebp + {64 * i}], esi" for i in range(slow)), "mov [edi + 1], esi", b"\x90" * gap, "call edi",
+                   "add edi, 32", "add ebp, 8", "dec ecx")
+            loop(p, top)
+            now = [0x100 * slow + gap + c for c in range(N, 0, -1)]
+            p.check(f"smc.queue{slow}.{gap}", "ebx", sum(before) + sum(now))
+            before = now
+    return p.build()
+
+
+def k5dma():
+    """Another master changes an instruction line at any moment of its fetch; the inquire cycle must keep the old copy out."""
+    p = program()
+    CODE, N = 0x60000, 600
+    p.emit(f"mov dword ptr [{CODE:#x}], 0x000000b8", f"mov dword ptr [{CODE + 4:#x}], 0xc3c30100", "wbinvd")     # MOV EAX, imm32; ADD EBX, EAX; RET
+    p.emit(f"mov edi, {CODE:#x}", f"mov ebp, {N}", "xor esi, esi", *out(0xd8, 14))
+    top = p.here
+    p.emit("lea eax, [ebp + 0x5000]", "out 0xd4, eax")
+    wait = p.here
+    p.emit("wbinvd", "call edi", "in eax, 0xf0", "sub eax, 0x5000", "cmp eax, ebp")          # fetches it again and again
+    loop(p, wait)
+    p.emit("xor ebx, ebx", "call edi", "add esi, ebx", "dec ebp")                            # now the new value counts
+    p.emit(b"\x0f\x85" + pack("<i", top - p.here - 6))
+    p.check("dma.sum", "esi", sum(0x5000 + k for k in range(1, N + 1)))
     return p.build()

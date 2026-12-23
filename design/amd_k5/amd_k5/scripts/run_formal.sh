@@ -25,5 +25,6 @@ printf '%s\n' \
     "rs2 rs '-G N=2 -G NP=1' 6 6 async2sync" \
     "alu0 alu '-G SH=0' 2 1 async2sync" \
     "alu1 alu '-G SH=1' 2 1 async2sync" \
-    "biu biu '' 14 12 async2sync" \
+    "biu biu '' 18 14 async2sync" \
+    "biu-codepair biu '-G COV=1' 6 12 async2sync" \
     "tap tap '' 16 20 clk2fflogic" | xargs -P "$JOBS" -d '\n' -I{} bash -c 'prove {}'

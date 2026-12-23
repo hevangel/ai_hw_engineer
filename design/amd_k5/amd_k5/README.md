@@ -20,8 +20,8 @@ This design is new RTL written from AMD's manuals. It uses no core RTL from the
   branch unit, pipelined x87 unit and microcode
 - **Caches:** 16 KB instruction cache with predecode bits and branch
   prediction, 8 KB two-port MESI data cache, 4 KB and 4 MB page TLBs
-- **Pins:** the Pentium-compatible 64-bit bus with bursts, parity, inquire
-  cycles, write ordering, machine check, BF ratio pins, R/S# and PRDY
+- **Pins:** the Pentium-compatible 64-bit bus with bursts, NA# pipelining,
+  parity, inquire cycles, EWBE# write ordering, machine check, BF ratio pins, R/S# and PRDY
 - **Instructions:** CMPXCHG8B, RDTSC, RDMSR, WRMSR, CR4 and its functions, the
   K5's own MSRs with write allocate and array access
 - **Test:** BIST, boundary scan with RUNBIST, branch trace, functional

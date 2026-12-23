@@ -276,8 +276,12 @@ package k5_pkg;
     typedef enum logic [3:0] {
         BR_READ, BR_FILL, BR_WRITE, BR_WB, BR_IOR, BR_IOW, BR_INTA, BR_SPEC, BR_CODE, BR_CODEFILL
     } bus_op_t;
+    // Who waits for the request: the data side, the instruction fetch or
+    // nobody (a posted write)
+    typedef enum logic [1:0] {BK_D, BK_I, BK_W} bus_kind_t;
     typedef struct packed {
         bus_op_t     op;
+        bus_kind_t   kind;
         logic [31:0] addr;
         logic [7:0]  be;        // active high
         logic [63:0] data;
@@ -295,6 +299,9 @@ package k5_pkg;
         logic        nc;        // KEN# was high: a single transfer
         logic        wt;        // WB/WT# was low
         logic        done;
+        bus_kind_t   kind;      // of the request that `beat` and `done` belong to
+        logic        ready;     // a request is taken in this clock
+        logic        empty;     // no request is under way
     } bus_rsp_t;
     // Inquire cycle and its answer
     typedef struct packed {

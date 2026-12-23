@@ -14,8 +14,10 @@ seeds=${1:-8}
 python_packages
 logs=work/logs
 mkdir -p $logs work/system work/random
-programs="arch events debug vm fpu fpuirq cache k5isa k5page k5cache k5icache k5pins"
-failed=0
+programs="arch events debug vm fpu fpuirq cache k5isa k5page k5fault k5cache k5icache k5smc k5dma k5pins"
+# A file, because a variable set behind a pipe is lost
+failed=$logs/failed
+rm -f "$failed"
 
 echo "--- building"
 pids=()
@@ -42,18 +44,27 @@ run() {
     count=$(grep -c PASS "$log" || true)
     grep -v PASS "$log" | cut -c 1-300 || true
     echo "$1: $count of $(wc -l < "$log") pass"
-    [ "$count" -eq "$(wc -l < "$log")" ] || failed=1
+    [ "$count" -eq "$(wc -l < "$log")" ] || echo "$1" >> "$failed"
 }
 
+# These count line states, which snoops of their code change.
+quiet() { case $1 in cache|k5cache) echo -nocode ;; esac; }
 for program in $programs; do
     for bus in "-w 0" "-w 5" "-r 3" "-wt" "-ratio 2 1 -r 4" "-ratio 7 4" "-snoop -r 5" "-boff -r 6" "-hold -snoop -r 7" \
                "-boff -snoop -hold -r 8" "-ratio 2 1 -boff -snoop -hold -wt -r 9"; do
         case $program$bus in *cache*-wt*) continue ;; esac      # these programs count write-back bursts
-        echo "$program $bus|work/sim/system1/Vtb_k5 work/system/1/$program $bus -n 900000"
+        echo "$program $bus|work/sim/system1/Vtb_k5 work/system/1/$program $bus $(quiet $program) -n 2500000"
     done
 done | run system-model-1
+# NA# and EWBE# at random times
+for program in $programs; do
+    for bus in "-na -r 3" "-na -ewbe -r 5" "-na -ratio 2 1 -r 4" "-na -ewbe -snoop -r 7" "-na -ewbe -snoop -boff -hold -r 8" \
+               "-na -ewbe -boff -r 9 -ratio 7 4" "-ewbe -w 0" "-na -ewbe -snoop -hold -w 1"; do
+        echo "$program $bus|work/sim/system1/Vtb_k5 work/system/1/$program $bus $(quiet $program) -n 2500000"
+    done
+done | run system-pipelined
 for model in 0 2 3; do
-    for program in $programs; do echo "model $model $program|work/sim/system$model/Vtb_k5 work/system/$model/$program -r 3 -n 900000"; done
+    for program in $programs; do echo "model $model $program|work/sim/system$model/Vtb_k5 work/system/$model/$program -r 3 -na -ewbe -n 2500000"; done
 done | run system-other-models
 for bus in "-snoop" "-snoop -boff -hold" "-snoop -ratio 7 4" "-snoop -ratio 2 1"; do
     for seed in $(seq 101 $((100 + 5 * seeds))); do
@@ -74,10 +85,10 @@ check() {   # name, text of a good result, command
     local name=$1 good=$2
     shift 2
     if "$@" > "$logs/$name.log" 2>&1 && grep -q -- "$good" "$logs/$name.log"; then echo "$name: $(tail -n 1 "$logs/$name.log")"
-    else tail -n 20 "$logs/$name.log"; echo "$name: FAIL"; failed=1; fi
+    else tail -n 20 "$logs/$name.log"; echo "$name: FAIL"; echo "$name" >> "$failed"; fi
 }
 check x87 "$((5 * seeds)) of $((5 * seeds)) programs match" "$PYTHON" tb/test_x87.py work/sim/lockstep/Vtb_k5 work/x87 1 $((5 * seeds)) --ops 40 --jobs "$JOBS"
 check transcendentals ", 0 wrong" "$PYTHON" tb/test_trans.py work/sim/lockstep/Vtb_k5 work/trans 1 $((250 * seeds)) --jobs "$JOBS"
 check timing ", 0 unexpected" "$PYTHON" tb/test_timing.py work/sim/timing/Vtb_k5 work/timing
-[ "$failed" -eq 0 ] || { echo "FAIL: simulation"; exit 1; }
+[ ! -e "$failed" ] || { echo "FAIL: simulation: $(paste -sd " " "$failed")"; exit 1; }
 echo "PASS: simulation"

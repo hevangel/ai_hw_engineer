@@ -15,6 +15,10 @@ pipeline.
 
 `scripts/run_sim.sh` builds and runs all but the PC board.
 
+`system` takes bus options: `-w N` wait states, `-r SEED` random ones, `-wt`,
+`-ratio P Q`, `-snoop`, `-boff`, `-hold`, `-na`, `-ewbe`, and `-nocode` to keep
+the snoops away from code.
+
 Useful options of a `K5_DEBUG` build: `+dbg` one line per processor clock,
 `+rob` reorder buffer, `+fet` fetch unit, `+tim` dispatch and result clocks,
 `+from=N +to=N` a range of clocks. `pc_board` also takes `--trace CLK`, which

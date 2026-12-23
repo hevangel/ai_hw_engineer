@@ -36,7 +36,7 @@ None of the 386/486 core RTL, nor of the repository's P5 core, is used here.
 
 | Area | Am5x86 | K5, as implemented |
 | --- | --- | --- |
-| Bus | 32-bit data, 486 protocol, 168 pins | 64-bit data with eight byte enables, D/P bits, split-line transfers, 4x64 bursts, Pentium-compatible; NA# samples KEN# and WB/WT# early but cycles do not overlap |
+| Bus | 32-bit data, 486 protocol, 168 pins | 64-bit data with eight byte enables, D/P bits, split-line transfers, 4x64 bursts, Pentium-compatible; NA# lets a second cycle start inside the first for the pairs of data sheet 18522F p. 47 and 48; EWBE# holds writes back |
 | Pins new to AMD's x86 line | | AP, APCHK#, BE7#-BE4#, BF, BRDYC#, BREQ, BUSCHK#, CACHE#, D63-D32, DP7-DP4, EWBE#, FRCMC#, HIT#, HITM#, IERR#, INIT, NA#, PEN#, PRDY, R/S#, SCYC, TRST#, WB/WT# |
 | Execution | In order, one instruction at a time | Out of order: four ROPs dispatched and retired per clock |
 | Caches | 16 KB unified, physical | 16 KB instruction and 8 KB data, 4-way, 32-byte lines, linear tags backed by physical tags |
@@ -131,7 +131,10 @@ microcode carry the same numbers in `ASSUMPTION` comments where one line decides
 | A19 | DP7-DP0 float with the data bus in reset; the TRM reset table prints 00h | Electrically the bus is not driven |
 | A20 | The first interrupt acknowledge cycle drives BE4#, the second BE0#, address 0 | TRM table 5-13 |
 | A21 | EADS# is accepted from two clocks after AHOLD or BOFF#, or with HLDA | TRM table 5-1 |
-| A22 | Code changed by a store is seen after the next jump, or earlier | TRM asks for a jump |
+| A22 | A store into instructions that are cached, prefetched or on their way ends on the bus first; then everything younger is discarded and fetched again, with or without a jump | Data sheet 18522F sec. 8.4 promises this for cacheable code; the TRM asks for a jump |
+| A23 | An I/O read is never the first cycle of a pipelined pair | TRM p. 5-96; the data sheet's lists name no such pair |
+| A24 | NA# is ignored while two cycles are under way | The manuals show no third cycle |
+| A25 | EWBE# high at the end of a snoop writeback also holds the next write | TRM p. 5-62 speaks of writes in general |
 
 ## Not modelled
 

@@ -5,6 +5,7 @@
 //     --frames N      stop after N distinct mode 13h frames
 //     --until TEXT    stop when TEXT is on the 80x25 text screen
 //     --wt            strap WB/WT# low (write-through cache)
+//     --no-na         keep NA# high (else the board gives it in half of the cycles)
 //     --ratio N D     processor clocks per CLK (default 3 2, a PR133)
 //
 // 16 MB RAM on the 64-bit bus, two 8259A, 8254, CMOS, keyboard controller,
@@ -578,12 +579,13 @@ int main(int argc, char** argv) {
     if (bios.size() != 65536 || vga_bios.size() != 32768) fail("wrong ROM size");
     uint64_t clocks = 4000000000ull, frames = ~0ull;
     std::string until;
-    bool write_through = false;
+    bool write_through = false, pipelined = true;
     int num = 3, den = 2;
     for (int i = 5; i < argc; i++) {
         const std::string option = argv[i];
         if (option[0] == '+') continue;     // for the simulator
         if (option == "--wt") { write_through = true; continue; }
+        if (option == "--no-na") { pipelined = false; continue; }
         if (option == "--ratio" && i + 2 < argc) { num = std::atoi(argv[++i]); den = std::atoi(argv[++i]); continue; }
         if (++i == argc) fail("missing value for " + option);
         if (option == "--clocks") clocks = std::strtoull(argv[i], nullptr, 0);
@@ -599,6 +601,7 @@ int main(int argc, char** argv) {
 
     cpu = new Vtb_k5;
     bus = new K5Bus(cpu, kRam);
+    bus->na = pipelined;
     clocks_ = new K5Clock(cpu);
     clocks_->num = num; clocks_->den = den;
     bus->writeback = !write_through;

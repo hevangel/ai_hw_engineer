@@ -85,6 +85,8 @@ module k5_rob
     output logic        haltclr, smi_halt,
     // Interrupts, latched by the pin logic
     input  logic        i_init, i_nmi, i_smi, i_flush, i_mc, i_intr, i_stop, i_rs, i_smc, ignne,
+    input  logic        rsmc,           // the store that retires next writes instructions
+    input  logic        sbempty,
     output logic        t_init, t_nmi, t_smi, t_flush, t_mc, t_smc,
     output logic        ferr,
     // System unit
@@ -380,8 +382,8 @@ module k5_rob
             end else if (i_intr && intr_ok && !shut) begin
                 do_ev = 1; evload = 1; evist = 4'b1100; haltclr = 1; evrf = 0;
             end else if (i_stop) begin do_flush = 1; copq = C_STOP;
-            // ASSUMPTION A22: a store into cached code discards everything fetched after it.
-            end else if (i_smc) begin do_flush = 1; t_smc = 1;
+            // ASSUMPTION A22: a store into instructions ends, then everything younger is discarded.
+            end else if (i_smc) begin do_flush = sbempty; t_smc = sbempty;
             end else stop = halted || shut;
         end else if ((halted && bnd) || shut) stop = 1;
 
@@ -442,6 +444,7 @@ module k5_rob
                         eipn = ceip; bn = 1; done = 1; t_f[t_n[1:0]] = afn; t_n = t_n + 3'd1;
                         if (btrace && (brt || (eipwn && !dlv))) begin traceq = 1; stop = 1; end
                         eipwn = 0;
+                        if (stret && rsmc) stop = 1;
                         if (inht[0] || (we && wa == SR_INHIB && wd[0])) stop = 1;    // SS loaded: a data breakpoint waits one instruction
                         else if ((itf && !(we && wa == SR_DLV)) || dbgn != 0 || tbit || (we && wa == SR_DEBUG)) begin trapx = 1; stop = 1; end
                         if (inhib != 0) stop = 1;         // boundaries inside the protected window one at a time

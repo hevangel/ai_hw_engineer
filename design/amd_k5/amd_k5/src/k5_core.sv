@@ -111,7 +111,7 @@ module k5_core
     rs_t d_alu0, d_alu1, d_bru;
     rs_t [1:0] d_ls, d_fpu;
     logic [2:0] c_alu0, c_alu1, c_bru, c_ls, c_fpu;
-    logic fpu_pop, nkset, stret, bad, i_smc, t_smc, cdone, btrace;
+    logic fpu_pop, nkset, stret, bad, i_smc, t_smc, cdone, btrace, rsmc, sbempty;
     res_t [4:0] res;
     logic [1:0][31:0] lsea;
     logic [15:0] sdok, old, ccs;
@@ -126,7 +126,7 @@ module k5_core
                 .we, .wa, .wd, .eipwn, .eipv, .eipn, .done, .evload, .evvec, .everr, .evist, .evrf, .cr2v, .cr2n, .dr6set, .dr6bs, .dr6bd,
                 .iov, .ioin, .iop, .fpv, .fpop, .fpip, .fdv, .fda, .fdsn, .fxv, .fx, .fstv, .fstn, .ftagc, .r_esi, .r_ecx, .r_edi,
                 .cr0, .cr4, .efl, .aeip, .seg, .fes, .dlv, .eipw, .nmim, .smm, .ovec, .ovx(oist[2:1] == 0), .inhib, .inht, .afst, .haltclr, .smi_halt,
-                .i_init, .i_nmi, .i_smi, .i_flush, .i_mc, .i_intr, .i_stop, .i_rs, .i_smc, .ignne,
+                .i_init, .i_nmi, .i_smi, .i_flush, .i_mc, .i_intr, .i_stop, .i_rs, .i_smc, .ignne, .rsmc, .sbempty,
                 .t_init, .t_nmi, .t_smi, .t_flush, .t_mc, .t_smc, .ferr, .cop, .cdone, .csrc, .ctgt, .ccs, .btrace, .halted, .shut, .t_n, .t_f, .t_ev);
     assign t_eip = aeip;
     assign btrace = hwcr[5] && hwcr[3:1] == 3'b001;
@@ -174,9 +174,12 @@ module k5_core
     dreq_t dq;
     drsp_t ds;
     creq_t cq;
-    logic cack, sbempty, midle, smc;
+    logic cack, midle, smc;
+    logic [1:0][31:5] rtl;
+    logic [3:0] sbr;
+    logic [3:0][1:0][31:5] sbl;
     k5_lsu lsu (.clk, .rst_n(prst_n), .in(d_ls), .cnt(c_ls), .res, .kill, .old, .fpbus(rl.v), .seg, .pmode(pe && !vm), .vm, .user, .wp(cr0[16]),
-                .ac(cr0[18] && efl[18]), .a20m(amask), .ddc(hwcr[7]), .dr, .dr7, .de(cr4[3]), .r0(res[2]), .r1, .rea(lsea), .sdok, .nkset, .nktag, .stret, .sbempty,
+                .ac(cr0[18] && efl[18]), .a20m(amask), .ddc(hwcr[7]), .dr, .dr7, .de(cr4[3]), .r0(res[2]), .r1, .rea(lsea), .sdok, .nkset, .nktag, .stret, .sbempty, .smcwait(i_smc), .rtl, .sbr, .sbl,
                 .cla, .chit, .cht, .cway, .chq, .cptag, .dq, .ds, .cq, .cack);
     logic [5:0] mset;
     logic [1:0] mway;
@@ -192,8 +195,8 @@ module k5_core
     k5_mem #(.MODEL(MODEL)) mem (.clk, .rst_n, .pg(cr0[31]), .wp(cr0[16]), .cd(cr0[30]), .nw(cr0[29]), .pse(cr4[4]), .pge(cr4[7]), .cr3(cr3[31:12]), .cr3_pcd(cr3[4]), .cr3_pwt(cr3[3]),
                 .ddc(hwcr[7]), .dic(hwcr[6]), .a20m(amask), .tlbf(tlbf && !brun), .tlbg(tlbg && !brun), .ilpg, .ilpg_la, .wa_pa, .wa_ok, .dq, .ds, .cq, .cack, .cla, .cway, .cptag,
                 .mset, .mway, .mline, .mtag, .dwe, .dbe, .dwd, .twe, .twd, .iq, .iwalk(rob_empty && dec_empty), .iack, .is, .ia_v, .ia_set, .ia_way, .ia_pa, .ia_ok,
-                .inv, .inva, .inv_set, .inv_way, .pc_v, .pc_pa, .pc_inv, .smc, .xq, .xdone, .xdata, .bv, .bq, .bline, .bs, .ewbe_ok, .sn, .sr, .idle(midle), .tq, .tdone(mdone), .tdata(mdata));
-    always_ff @(posedge clk) i_smc <= prst_n && (smc || (i_smc && !t_smc));
+                .inv, .inva, .inv_set, .inv_way, .pc_v, .pc_pa, .pc_inv, .smc, .rtl, .rsmc, .sbr, .sbl, .xq, .xdone, .xdata, .bv, .bq, .bline, .bs, .ewbe_ok, .sn, .sr, .idle(midle), .tq, .tdone(mdone), .tdata(mdata));
+    always_ff @(posedge clk) i_smc <= prst_n && (smc || (stret && rsmc) || (i_smc && !t_smc));
 
     k5_act #(.MODEL(MODEL)) act (.clk, .rst_n(prst_n), .av, .aop, .aa, .ab, .adone, .agp, .ad, .cancel(flushx && !(cop != C_NONE)), .cop, .cdone, .csrc, .ctgt, .ccs, .ctcs(seg[S_CS].sel),
                 .cmode({vm, pe, seg[S_CS].attr[10]}), .wake(haltclr), .halted, .shut, .stopped, .prdy, .stpclk(i_stop), .rs(i_rs), .smion, .smioff,

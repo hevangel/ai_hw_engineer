@@ -28,6 +28,10 @@ module k5_lsu
     // Retirement of stores
     input  logic        stret,
     output logic        sbempty,
+    input  logic        smcwait,        // retirement stands still until the retired stores are done
+    output logic [1:0][31:5] rtl,       // lines of the store that retires next
+    output logic [3:0]  sbr,            // retired stores and their lines
+    output logic [3:0][1:0][31:5] sbl,
     // Data cache ports
     output logic [1:0][31:0] cla,
     input  logic [1:0]  chit,
@@ -308,8 +312,16 @@ module k5_lsu
     assign pair = cbusy ? cpair : sb[0].fp && sb[1].v && sb[1].ret && sb[1].fp && sb[1].dv && sb[0].n == 4 && sb[1].n == 4 && !sb[0].split &&
                   sb[0].pa[2:0] == 0 && sb[1].pa == {sb[0].pa[31:3], 3'd4} && !sb[0].lock && !sb[1].lock;
     logic waitpair;                     // hold a lone first half for its partner
-    assign waitpair = !cbusy && sb[0].fp && sb[0].n == 4 && sb[0].pa[2:0] == 0 && !sb[0].split && sb[1].v && sb[1].fp && !pair &&
+    assign waitpair = !cbusy && !smcwait && sb[0].fp && sb[0].n == 4 && sb[0].pa[2:0] == 0 && !sb[0].split && sb[1].v && sb[1].fp && !pair &&
                       sb[1].la == sb[0].la + 32'd4 && !sb[1].ret;
+    always_comb begin
+        rtl = '0;
+        for (int i = 3; i >= 0; i--) begin
+            sbr[i] = sb[i].v && sb[i].ret;
+            sbl[i] = {sb[i].split ? sb[i].pa1[31:5] : sb[i].pa[31:5], sb[i].pa[31:5]};
+            if (sb[i].v && !sb[i].ret) rtl = sbl[i];
+        end
+    end
     logic cdone;
     always_comb begin
         logic [2:0] k;
