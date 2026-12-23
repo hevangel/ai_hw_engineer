@@ -38,7 +38,7 @@ It extended the Graphics Solution idea (one card emulating every earlier PC disp
 ## Reproduce the register recovery
 
 ```sh
-sh scripts/run_checks.sh                        # everything below, 28 checks; exits nonzero on failure
+sh scripts/run_checks.sh                        # everything below, 64 checks; exits nonzero on failure
 python3 scripts/get_inputs.py work              # needs Info-ZIP unzip
 uv run scripts/rmw.py work/inputs/800ROOT/ECONFIG.COM "MASK BA FF 40" CE80 CGA MDA
 uv run scripts/rom_run.py work/inputs/rom403.bin --dips 9 --mode 3   # 1987 BIOS init + mode set on a stub PC
@@ -47,6 +47,7 @@ uv run scripts/rom_sites.py work/inputs/rom403.bin                # every 2C8h h
 python3 ../graphics_solution/scripts/get_inputs.py work/gs        # ATI GSDEMO1.COM (Graphics Solution disk)
 uv run scripts/check_softsense.py work/inputs/rom403.bin work/gs/inputs/ati_disk/GSDEMO1.COM work/softsense.log work/inputs/sms/SMS.COM
 uv run scripts/check_directed.py work/inputs/rom403.bin work/directed
+uv run scripts/check_modes.py work/inputs/rom403.bin   # extended modes per monitor vs the manual
 uv run scripts/trace_io.py work/inputs/800ROOT/ATI-INFO.COM --inval 1cf=00 --keys 'x\x1b\x1b\x1b'
 ```
 

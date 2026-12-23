@@ -23,6 +23,8 @@ Card stub (not a card model):
   virtual clock (--io-us per IN, --refresh-hz frame rate). --ro holds an ATI index at a fixed read value.
 * The video ROM is mapped read-only: CPU writes to it are ignored, as on the
   bus (BIOS mode 6 clears B800:0000-FFFF, which reaches C0000h-C7FFFh).
+* --monitor sets 3C2h input bits 0-2, which the ROM copies to ATI 0Bh bits
+  5-7 (5A4A) and which this bench takes to be DIP switches 5-7 (A10).
 * --trap adds a SoftSense trap stub. With --trap-rule cs (default) each byte
   that program code (CS != C000h) writes to 3B0h-3BFh or 3D0h-3DFh is trapped.
   With --trap-rule hw the decision uses card state only: trap while ATI 00h
@@ -203,12 +205,13 @@ class Bench:
         if port == 0x3C2:
             sel = (self.out_shadow.get(0x3C2, 0) >> 2) & 3
             sw = (int(self.a.dips, 16) >> sel) & 1
-            return (0x80 if self.t % 64 < 8 else 0) | (0x10 if sw else 0) | 0x60
+            mon = int(self.a.monitor, 16) & 0x07         # switches 5-7 (A10)
+            return (0x80 if self.t % 64 < 8 else 0) | (0x10 if sw else 0) | 0x60 | mon
         if port == ATI + 1 and self.idx[ATI] in self.ro:
             return self.ro[self.idx[ATI]]
-        if port == ATI + 1 and self.idx[ATI] == 0x2E and self.a.trap:
+        if port == ATI + 1 and self.idx[ATI] == 0x2E:
             return self.last01                           # 2Eh reads back 01h
-        if port == ATI + 1 and self.idx[ATI] == 0x0A and self.a.trap:
+        if port == ATI + 1 and self.idx[ATI] == 0x0A:
             return self.vals.get((ATI, 0x03), 0)        # 0Ah reads back 03h (A9)
 
         for b in INDEXED:
@@ -354,6 +357,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("rom")
     ap.add_argument("--dips", default="9")
+    ap.add_argument("--monitor", default="0",
+                    help="3C2h input bits 0-2 (ATI DIP switches 5-7), hex")
     ap.add_argument("--mode", action="append", default=[])
     ap.add_argument("--com")
     ap.add_argument("--arg", action="append", default=[])
