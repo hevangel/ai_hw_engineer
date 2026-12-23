@@ -19,6 +19,7 @@ module tb_coherence;
     logic core_clk = 0, bus_en;
     int phase = 0;
     assign bus_en = phase == RATIO - 1;
+    int n_mech [3] = '{0, 0, 0}, n_mech_hit [3] = '{0, 0, 0};
     always begin
         #5 core_clk = 1;
         if (bus_en) clk = 1;
@@ -489,7 +490,6 @@ module tb_coherence;
 
     // ------------------------------------------------- second bus master
     logic master_done = 0;
-    int n_mech [3] = '{0, 0, 0}, n_mech_hit [3] = '{0, 0, 0};
     task automatic snoop_once(input int index, input logic wr, output logic dirty);
         #1;
         eads_n = 0; a_i = 28'(to_addr(index) >> 2); inv = wr;

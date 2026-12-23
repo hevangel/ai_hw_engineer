@@ -43,6 +43,8 @@ module tb_am5x86;
     logic [7:0] rom [65536];
     logic smram_open = 0;
 
+    logic command_pending = 0;
+    logic intr_storm = 0;
     task automatic fail(input string text);
         $display("FAIL: cycle %0d EIP %h: %s", cycle, debug_state[8*32 +: 32], text);
         $fatal;
@@ -259,7 +261,6 @@ module tb_am5x86;
         end
         wb_wt_n = !fills_shared;
     endtask
-    logic command_pending = 0;
 
     // ------------------------------------------------- request generators
     task automatic clocks(input int n);
@@ -276,7 +277,6 @@ module tb_am5x86;
         intr = 0;
     end
     // INTR at random points, held until its acknowledge
-    logic intr_storm = 0;
     event do_storm;
     always @(do_storm) begin
         while (intr_storm) begin
