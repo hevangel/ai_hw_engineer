@@ -41,7 +41,7 @@ package k5_pkg;
         F_MOV = 8, F_CHS = 9, F_ABS = 10, F_COM = 11, F_UCOM = 12, F_TST = 13, F_XAM = 14, F_LDS = 15,
         F_LDD = 16, F_LDX = 17, F_ILD = 18, F_STS = 19, F_STD = 20, F_STXM = 21, F_STXE = 22, F_IST16 = 23,
         F_IST32 = 24, F_IST64 = 25, F_RND = 26, F_SCALE = 27, F_XEXP = 28, F_XSIG = 29, F_IMUL = 30, F_UMUL = 31,
-        F_BLD = 32, F_BST = 33, F_REM = 34, F_REM1 = 35, F_BSTH = 36, F_LDC = 38, F_MULL = 39, F_REMQ = 40, F_XCHG = 41, F_FLG = 42
+        F_BLD = 32, F_BST = 33, F_REM = 34, F_REM1 = 35, F_BSTH = 36, F_LDC = 38, F_MULL = 39, F_REMQ = 40, F_CLS = 41, F_FLG = 42
     } fpu_op_t;
 
     // Segment and table selectors of memory ROPs

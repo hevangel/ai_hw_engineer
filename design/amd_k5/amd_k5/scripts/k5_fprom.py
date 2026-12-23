@@ -72,8 +72,10 @@ for i in range(3):
     rest -= exact
 put("K32", D(32))
 put("KHALF", D("0.5"))
+put("K2", D(2))
+put("KI32", D(1) / 32)
 fact = D(1)
-for n in range(2, 18):
+for n in range(2, 22):
     fact *= n
     put(f"FAC{n}", 1 / fact)                    # exp, sin and cos series
 for n in range(3, 24, 2):

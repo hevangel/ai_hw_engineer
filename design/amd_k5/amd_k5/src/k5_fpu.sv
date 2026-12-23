@@ -104,15 +104,15 @@ module k5_fpu
         conv = isint || !((lo.ar && !lo.ac) || (hi.ar && !hi.ac) || (lo.br && !lo.bc) || (hi.br && !hi.bc));
         rdy = f1 && alo && ahi && blo && bhi && conv && !busy;
         av = {ah, al};
-        bv = hi.r.cc == 0 || hi.r.cc == 3 || hi.r.cc == 5 || hi.r.cc == 6 ? fv_t'({bh, bl}) : cvt(hi.r.cc, bh[31:0], bl[31:0], al[15:0]);
+        bv = op == F_FLG || hi.r.cc == 0 || hi.r.cc == 3 || hi.r.cc == 5 || hi.r.cc == 6 ? fv_t'({bh, bl}) : cvt(hi.r.cc, bh[31:0], bl[31:0], al[15:0]);
         a = cls(av); b = cls(bv);
         // Denormal memory operands are normal numbers after the conversion.
-        if (hi.r.cc == 1 && bl[30:23] == 0 && bl[22:0] != 0) b.den = 1;
-        if (hi.r.cc == 2 && bh[30:20] == 0 && !b.z) b.den = 1;
+        if (op != F_FLG && hi.r.cc == 1 && bl[30:23] == 0 && bl[22:0] != 0) b.den = 1;
+        if (op != F_FLG && hi.r.cc == 2 && bh[30:20] == 0 && !b.z) b.den = 1;
         um = hi.r.um && !hi.r.fpi;      // microcode arithmetic: full precision, no exceptions
         lat = 3; iter = 0;
         case (op)
-            F_MOV, F_CHS, F_ABS, F_COM, F_UCOM, F_TST, F_XAM, F_STS, F_STD, F_STXM, F_STXE, F_LDC, F_BSTH: lat = 2;
+            F_MOV, F_CHS, F_ABS, F_COM, F_UCOM, F_TST, F_XAM, F_STS, F_STD, F_STXM, F_STXE, F_LDC, F_BSTH, F_CLS: lat = 2;
             F_ILD: lat = 4;
             F_MUL: lat = a.m[31:0] == 0 || b.m[31:0] == 0 ? 4'd4 : 4'd6;
             F_MULL: lat = 6;
@@ -142,7 +142,7 @@ module k5_fpu
         if (pop) begin
             if (!iter) rsv <= {1'b0, rsv[8:1]} | (9'd1 << (lat - 4'd1));
             if (op == F_MUL && lat == 6) mulbusy <= 1;
-            c1 <= '{1'b1, lo.tag, hi.tag, lo.r.dv || hi.r.dv, um, um ? 2'd0 : fcw[11:10], um ? 2'd3 : fcw[9:8], um ? 6'h3f : fcw[5:0],
+            c1 <= '{1'b1, lo.tag, hi.tag, lo.r.dv || hi.r.dv, um, um || op == F_FLG ? 2'd0 : fcw[11:10], um ? 2'd3 : fcw[9:8], um ? 6'h3f : fcw[5:0],
                     op, hi.r.cc, hi.r.ea, hi.r.eb, hi.r.ed, hi.r.sz};
             a1 <= a; b1 <= b; ia <= isint && lo.r.ahi ? {24'b0, al[15:8]} : al[31:0]; ib <= isint && lo.r.bhi ? {24'b0, bl[15:8]} : bl[31:0]; fin <= hi.f;
             if (op == F_ILD || op == F_LDC) b1.m <= op == F_LDC || hi.r.cc != 6 ? {32'b0, bl[31:0]} : {bh[31:0], bl[31:0]};
@@ -367,6 +367,16 @@ module k5_fpu
                 else begin x2.ex[5] = ig || is; x2.c1 = iup; end
                 x2.rlo = c1.op == F_IST16 ? {16'b0, v[15:0]} : v[31:0]; x2.rhi = v[63:32];
             end
+            F_FLG: begin                // result of a transcendental: exponent range and inexact when A is not 0
+                x2.s = b1.s; x2.e = {3'b0, b1.e}; x2.m = b1.m; x2.st = !a1.z; x2.full = 1;
+                if (b1.z || b1.inf || b1.nan || c1.cc == 2) begin x2.sp = 1; x2.sv = '{b1.s, b1.e, b1.m}; end
+                x2.cc = c1.cc == 1 ? 3'b010 : c1.cc == 2 ? 3'b011 : 3'b000;        // clear or set C2
+            end
+            F_CLS: begin                // operand classes for the microcode
+                x2.raw = 1; x2.ex[1] = a1.den || b1.den;
+                x2.rlo = {15'b0, c1.ed, 3'b0, b1.s, b1.den, b1.nan || b1.uns || c1.eb, b1.inf, b1.z,
+                          3'b0, a1.s, a1.den, a1.nan || a1.uns || c1.ea, a1.inf, a1.z};
+            end
             // ---- detect pipe
             F_MOV: begin
                 x2.sp = 1; x2.sv = '{b1.s, b1.e, b1.m};
@@ -421,7 +431,7 @@ module k5_fpu
         endcase
         // Exceptions found before the operation, in priority order
         if (!x2.raw && c1.op != F_XAM && c1.op != F_MOV && c1.op != F_CHS && c1.op != F_ABS && c1.op != F_LDC && c1.op != F_COM && c1.op != F_UCOM &&
-            c1.op != F_TST && c1.op != F_ILD && c1.op != F_BLD) begin
+            c1.op != F_TST && c1.op != F_ILD && c1.op != F_BLD && c1.op != F_FLG) begin
             if (une || (invop && !anynan)) begin x2.ex = 6'd1; x2.sp = 1; x2.sv = INDEF; x2.c1 = 0; end
             else if (anynan) begin
                 x2.ex = 0; x2.ex[0] = a1.snan || (two && b1.snan); x2.sp = 1; x2.c1 = 0;
@@ -431,7 +441,7 @@ module k5_fpu
                 else if (a1.m[61:0] != b1.m[61:0]) nanb = b1.m[61:0] > a1.m[61:0];
                 else nanb = a1.s;
                 x2.sv = quiet(nanb ? b1 : a1);
-            end else x2.ex[1] = a1.den || (two && b1.den);
+            end else x2.ex[1] = (a1.den && c1.op != F_BST) || (two && b1.den);
         end else if (invop) begin x2.ex = 6'd1; x2.c1 = 0; end
         // Stack faults
         if ((c1.ea && c1.op != F_XAM) || c1.eb || c1.ed) begin
@@ -640,7 +650,7 @@ module k5_fpu
             default: slot = 0;
         endcase
         case (c1.op)
-            F_MOV, F_CHS, F_ABS, F_COM, F_UCOM, F_TST, F_XAM, F_STS, F_STD, F_STXM, F_STXE, F_LDC, F_BSTH: fmv = 1;
+            F_MOV, F_CHS, F_ABS, F_COM, F_UCOM, F_TST, F_XAM, F_STS, F_STD, F_STXM, F_STXE, F_LDC, F_BSTH, F_CLS: fmv = 1;
             default: fmv = 0;
         endcase
     end
@@ -680,7 +690,7 @@ module k5_fpu
         end else if (c2[0].v) begin
             ov <= !(flush && kill[c2[0].tl]); oc <= c2[0]; o <= d2; oex <= d2.ex; oc1 <= d2.c1; of <= d2.sv;
             if (!d2.sp && !d2.raw) begin
-                of <= rz ? '{d2.s, 17'd0, 64'd0} : ri ? '{d2.s, 17'h1ffff, 64'h8000000000000000} : '{d2.s, re[16:0], rm};
+                of <= rz || (internal && re < 20'sd32768) ? '{d2.s, 17'd0, 64'd0} : ri ? '{d2.s, 17'h1ffff, 64'h8000000000000000} : '{d2.s, re[16:0], rm};
                 if (!c2[0].um) begin
                     oex <= d2.ex | {rpe, rue, roe, 3'b0};
                     if (c2[0].op != F_RND && c2[0].op != F_REM && c2[0].op != F_REM1) oc1 <= rup;

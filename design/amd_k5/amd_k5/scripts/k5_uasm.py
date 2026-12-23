@@ -33,7 +33,7 @@ REGS.update(REG=64, RM=65, BASE=66, INDEX=67, OPR=68, AH=69)
 PAIRS = {f"FT{i}": 48 + 2 * i for i in range(8)}
 PAIRS.update(STI=72, STN=74)
 PAIRS.update({f"ST{i}": 80 + 2 * i for i in range(8)})
-FMT = dict(b=1, f32=1, f64=2, i32=3, x80=4, i16=5, i64=6)
+FMT = dict(b=1, f32=1, f64=2, i32=3, x80=4, i16=5, i64=6, c2c=1, c2s=2)
 FST = dict(push=1, pop=2, pop2=3, finit=4, ffree=5, fincstp=6, fdecstp=7)
 
 

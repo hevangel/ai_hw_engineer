@@ -114,6 +114,7 @@ module k5_useq
         logic [1:0] os;
         logic [31:0] t;
         fpst_t fs;
+        logic two;
         o = '0;
         os = c.osz ? 2'd2 : 2'd1;
         o.unit = unit_t'(u.unit); o.op = u.op; o.sz = size(u.sz);
@@ -163,9 +164,11 @@ module k5_useq
         o.eip = c.eip; o.neip = c.neip;
         if (o.unit == U_BRU && u.op != B_UCC) begin o.pt = c.pt; o.ptgt = c.ptgt; end
         o.fpi = u.fpi; o.fpn = u.fpn; o.fop = {c.op[2:0], c.mrm};
-        if (u.fpi) begin
+        two = c.op == 8'hd9 && (c.mrm == 8'hf4 || c.mrm == 8'hf2 || c.mrm == 8'hfb);     // FXTRACT, FPTAN, FSINCOS write two
+        if (u.fpi || (u.unit == U_FPU && u.op == F_CLS)) begin
             o.ea = !filled(u.a); o.eb = !filled(u.b);
-            o.ed = (u.dst == 74 || u.dst == 75 || ((u.dst == 80 || u.dst == 81) && c.mrm == 8'hf4)) && filled(7'd74);
+            o.ed = (u.dst == 74 || u.dst == 75 || (two && (u.dst == 80 || u.dst == 81 || u.op == F_XEXP || u.op == F_CLS))) &&
+                   filled(7'd74) && !(two && !filled(7'd80));
         end
         fs = c.fst;
         case (u.fst)
@@ -183,7 +186,8 @@ module k5_useq
         endcase
         // A result (or the masked response to an empty operand) fills ST0.
         if (u.fst == 0 && u.unit == U_FPU && u.dst == 81) fs.v[fs.top] = 1;
-        if (u.fst == 1 && u.dst == 75 && c.mrm == 8'hf4) fs.v[c.fst.top] = 1;       // FXTRACT writes two
+        if (u.fst == 1 && two) fs.v[c.fst.top] = 1;
+        if (u.fst == 2 && u.dst == 83) fs.v[c.fst.top + 3'd1] = 1;
         o.fst = u.last ? fs : c.fst;
         o.fpw = u.last && (u.fst != 0 || (u.unit == U_FPU && u.dst == 81));
         return o;
