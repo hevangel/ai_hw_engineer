@@ -180,6 +180,24 @@ def display_rate(m):
     check(0.95 < took < 1.05, f'60 writes took {took:.3f} s')
 
 
+def display_line_time(m):
+    """96 character times of 13.15 us a line: the beam's time from line 0 to line 11."""
+    a = Asm().crt(COM2, 3).crt(COM3, 0).crt(WRITE, 65).crt(COM3, 11).ex(WRITE, 66).wait(1)(HALT)
+    start(m, a)
+    seen = {}
+    for _ in range(2000):
+        m('RUN 200')
+        dots = bytes.fromhex(m('FRAME')['dots'])
+        for line in (0, 11):
+            at = (line * 80 + 3) * 5
+            if line not in seen and any(dots[at:at + 5]):
+                seen[line] = m('STATE')['cycles'] / HZ
+        if len(seen) == 2:
+            break
+    took = 1000 * (seen[11] - seen[0])
+    check(13.82 < took < 13.96, f'11 lines took {took:.3f} ms, not 13.89')
+
+
 def display_lights_cursor(m):
     a = Asm().crt(COM2, 7).crt(COM3, 1).crt(COM1, 0x70)(0o104, 'x').at('x')
     a.labels['x'] = a.org + len(a.code)
@@ -383,7 +401,7 @@ def restart_auto(m):
 
 
 TESTS = [display_write, display_pixels, display_erase_line, display_erase_frame, display_roll, display_rate,
-         display_lights_cursor, keyboard, speaker, cassette_write_read, cassette_write_after_rewind, cassette_rate_reverse, cassette_status,
+         display_line_time, display_lights_cursor, keyboard, speaker, cassette_write_read, cassette_write_after_rewind, cassette_rate_reverse, cassette_status,
          cassette_slew_stop, restart, restart_auto]
 
 

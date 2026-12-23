@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Put one fault at a time into a copy of the RTL and require a test to fail."""
+"""Put one fault at a time into a copy of the RTL and require a test to fail.
+
+    run_mutation.py [numbers]
+"""
 import os
 import shutil
 import subprocess
@@ -28,13 +31,13 @@ MUTANTS = [
     ('dp_processor.sv', 'else if (mem_stop) mem_clocks <= 1\'b0;', '', I),
     ('dp_processor.sv', '.hl({reg_h[4:0], reg_l})', ".hl({1'b0, reg_h[3:0], reg_l})", I),
     ('dp_registers.sv', '(rd[i] || wr[i])', 'wr[i]', I),
-    ('dp_display.sv', "x == 7'd95", "x == 7'd94", D('display_rate', 'display_write')),
+    ('dp_display.sv', "x == 7'd95", "x == 7'd94", D('display_rate', 'display_line_time')),
     ('dp_display.sv', "(rolling ? 8'd143 : 8'd63)", "(rolling ? 8'd142 : 8'd63)", D('display_roll')),
     ('dp_display.sv', "if (visible && (x == 7'd79)) erasing_line <= 1'b0;", '', D('display_erase_line')),
     ('dp_display.sv', '(match && cursor_on && running && cps_7_5)', '(match && cursor_on && cps_7_5)', D('display_lights_cursor')),
     ('dp_keyboard.sv', "end else if (taken) begin", "end else if (1'b0) begin", D('keyboard')),
     ('dp_interface.sv', "if (cmd[9])  sense_data <= 1'b0;", '', D('keyboard')),
-    ('dp_cassette.sv', "(div == 6'd39);", "(div == 6'd38);", D('cassette_rate_reverse')),
+    ('dp_cassette.sv', "(div == 6'd39)", "(div == 6'd38)", D('cassette_rate_reverse')),
     ('dp_cassette.sv', "(next_window[13:11] == 3'b010)", "1'b1", D('cassette_rate_reverse', 'cassette_write_read')),
     ('dp_cassette.sv', 'reverse     <= bsp || sb;', "reverse     <= sb;", D('cassette_rate_reverse')),
     ('dp_cassette.sv', '&& !write_protect[deck]) begin', ') begin', D('cassette_status')),
@@ -56,8 +59,8 @@ def run(item):
     text = path.read_text()
     if text.count(old) < 1:
         return n, name, 'ERROR: text to change not found', old
-    path.write_text(text.replace(old, new, 1))
-    env = {**os.environ, 'JOBS': '1'}
+    path.write_text(text.replace(old, new))
+    env = {**os.environ, 'JOBS': '1', 'VERILATOR_FLAGS': '-Wno-fatal'}
     build = subprocess.run(['sh', 'scripts/build.sh'], cwd=where, env=env, capture_output=True, text=True)
     if build.returncode:
         return n, name, 'ERROR: does not build', build.stdout[-300:]
@@ -71,8 +74,9 @@ def run(item):
 
 
 def main():
+    chosen = [m for m in enumerate(MUTANTS) if len(sys.argv) < 2 or str(m[0]) in sys.argv[1:]]
     with ThreadPoolExecutor(int(os.environ.get('JOBS', os.cpu_count() or 1))) as pool:
-        results = list(pool.map(run, enumerate(MUTANTS)))
+        results = list(pool.map(run, chosen))
     for n, name, verdict, detail in results:
         print(f'{n:2} {verdict:9} {name}: {detail}')
     killed = sum(r[2] == 'killed' for r in results)
