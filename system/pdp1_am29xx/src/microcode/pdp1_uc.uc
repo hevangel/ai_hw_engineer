@@ -483,14 +483,14 @@ SFT_SCR_T:  seq=CJP, cc=NFC_ZERO, next=F0
 IO_WAIT:    seq=JMAP, next=F0, src=DZ, dest=1                 ; device 00
 
 @org 0x204
-IO_RDR:     seq=CJP, cc=IO_READY, cc_inv, next=IO_RDR         ; device 01
-            io_strobe, src=DZ, dest=1
+IO_RDR:     io_strobe, src=DZ, dest=1                     ; device 01: start the reader
+IO_RDRW:    seq=CJP, cc=IO_READY, cc_inv, next=IO_RDRW    ; wait for a completion-pulse word
             a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3
             seq=JMAP, next=F0, src=DZ, dest=1
 
 @org 0x208
-IO_RDR2:    seq=CJP, cc=IO_READY, cc_inv, next=IO_RDR2        ; device 02
-            io_strobe, src=DZ, dest=1
+IO_RDR2:    io_strobe, src=DZ, dest=1                     ; device 02: start the reader
+IO_RDR2W:   seq=CJP, cc=IO_READY, cc_inv, next=IO_RDR2W   ; wait for a completion-pulse word
             a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3
             seq=JMAP, next=F0, src=DZ, dest=1
 
@@ -527,8 +527,7 @@ IO_CLK:     io_strobe, src=DZ, dest=1                         ; device 032
             seq=JMAP, next=F0, src=DZ, dest=1
 
 @org 0x260
-IO_RRB:     seq=CJP, cc=IO_READY, cc_inv, next=IO_RRB         ; device 030
-            io_strobe, src=DZ, dest=1
+IO_RRB:     io_strobe, src=DZ, dest=1                     ; device 030
             a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3
             seq=JMAP, next=F0, src=DZ, dest=1
 

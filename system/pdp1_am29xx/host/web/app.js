@@ -69,25 +69,26 @@ function drawPlots(plots) {
   el('point-count').textContent = `${state.plots} points`;
 }
 
-// PDP-1 concise typewriter codes (F-16 table) to readable text. Codes the
-// table does not cover are shown as <octal> so nothing is silently dropped.
-const TTY = {
-  0o77: '\n', 0o40: ' ', 0o54: '+', 0o57: '(', 0o55: ')', 0o73: 'x',
-  0o61: 'a', 0o62: 'b', 0o63: 'c', 0o64: 'd', 0o65: 'e', 0o66: 'f',
-  0o67: 'g', 0o70: 'h', 0o71: 'i', 0o41: 'j', 0o42: 'k', 0o43: 'l',
-  0o44: 'm', 0o45: 'n', 0o46: 'o', 0o47: 'p', 0o50: 'q', 0o51: 'r',
-  0o22: 's', 0o23: 't', 0o24: 'u', 0o25: 'v', 0o26: 'w', 0o27: 'x',
-  0o30: 'y', 0o31: 'z', 0o01: '1', 0o02: '2', 0o03: '3', 0o04: '4',
-  0o05: '5', 0o06: '6', 0o07: '7', 0o10: '8', 0o11: '9', 0o00: '0',
-};
-
+// PDP-1 typewriter: FIO-DEC (concise) codes to text. The typewriter holds
+// the case (074 upper, 072 lower) and acts on carriage return (077), tab
+// (036) and backspace (075, shown as nothing here); ribbon codes (034/035)
+// print nothing. Same table as host/fiodec.py (SIMH's fiodec_to_ascii).
+const TTY_LOWER = ' 1234567' + '89\0\f\0\0\0\0' + '0/stuvwx' + 'yz\0,\0\0\t\0' +
+                  '@jklmnop' + 'qr\0\0-)\\(' + '\0abcdefg' + 'hi\0.\0\0\0\n';
+const TTY_UPPER = ' "\'~#!&<' + '>^\0\0\0\0\0\0' + '`?STUVWX' + 'YZ\0=\0\0\t\0' +
+                  '_JKLMNOP' + 'QR\0\0+]|[' + '\0ABCDEFG' + 'HI\0*\0\0\0\n';
 function decodeTty(codes) {
+  // The server sends the whole stream each time; decode it from lower case.
   let out = '';
+  let ttyUpper = false;
   for (const raw of codes) {
     // The harness sends numeric PDP-1 concise codes; accept strings too so a
     // stale server cannot break the panel.
     const code = (typeof raw === 'number' ? raw : raw.charCodeAt(0)) & 0x3f;
-    out += TTY[code] !== undefined ? TTY[code] : '<' + code.toString(8) + '>';
+    if (code === 0o74) { ttyUpper = true; continue; }
+    if (code === 0o72) { ttyUpper = false; continue; }
+    const ch = (ttyUpper ? TTY_UPPER : TTY_LOWER)[code];
+    if (ch !== '\0') out += ch;
   }
   return out;
 }

@@ -26,6 +26,8 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-23 - PDP-1 assembler encoded shift counts wrongly](2026-12-23-pdp1asm-shift-count-encoding.md)
+  `pdp1asm.py` wrote popcount(n) into the shift field instead of n ones, so multi-step shifts ran one or two steps. RTL and SIMH ran the same image and agreed; a paper-tape round trip checked against frames predicted from the input tape exposed it.
 - [2026-12-22 - Intel P5 core: architectural defects found by a source audit](2026-12-22-intel-p5-core-audit.md)
   Undefined encodings, interrupt shadows, task-switch faults, signed bit offsets and decimal adjust were wrong. Snoop write-backs could deadlock. The fixtures never generated those forms and the emulator oracle was silent; a directed program derived from Intel's manual now covers them.
 - [2026-12-22 - Shared 386/486 core: an interrupt during an x87 store hung the processor](2026-12-22-i386-x87-store-interrupt-deadlock.md)

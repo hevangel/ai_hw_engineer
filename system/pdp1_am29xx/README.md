@@ -31,7 +31,9 @@ ledger and the stated limits.
 | External oracle comparison | 148 instructions of nine directed programs match the SIMH PDP-1 exactly (PC/AC/IO/OV/program flags); the directed programs, a differential fuzz and every device test match SIMH |
 | Verilator lint | clean (`-Wall` with documented local waivers) |
 | Synthesis | 66,870 cells with every peripheral (Yosys 0.33); 360 latch bits, all inside the five Am2901 slices |
-| Console, typewriter, paper tape, Type 30 display | functional models, exercised by the panel demo |
+| Paper-tape reader and punch (IOT 01, 02, 30, 05, 06) | frame-level reader (`rpa` frames, `rpb` words from channel-8 frames, completion pulse or reader flag and `rrb`) and punch (`ppa`, `ppb`): the RTL copies the historic Spacewar! 3.1 RIM tape (8,570 frames) through all three read modes to its punch, and the punched tape is identical to the predicted frames and to SIMH's (`test_ptr.py`) |
+| Typewriter (IOT 03) | FIO-DEC codes to the host typewriter model (`host/fiodec.py`), which holds case and ribbon; all 62 printing codes in both cases, case and ribbon shifts and carriage return print the same text as SIMH's typewriter (`test_tty.py`). Keyboard input is not compared with SIMH |
+| Type 30 display | functional point-plot model, exercised by the panel demo |
 | Sequence break | one channel and 16-channel (`--sbs16`, SIMH `set cpu sbs`); block 4*level gets AC, OV'EXT'PC, IO, entry at +3, `JMP I` 4l+1 dismisses and restores OV. Nesting test (`test_sbs.py`), device-completion breaks (`test_drumsbs.py`) and 16-channel priority/ISB/ASC/DSC/CAC (`test_sbs16.py`) checked against SIMH |
 | Type 64 line printer (IOT 45) | output byte-identical to SIMH (`test_lpt.py`) |
 | Type 32 clock (IOT 32) | 1 ms counter with host tick (`test_clock.py`); no SIMH comparison (SIMH uses wall time) |

@@ -38,6 +38,8 @@ module pdp1_io (
     output logic        drm_mwe_o,
     input  logic [5:0]  dev_i,
     input  logic [5:0]  pulse_i,
+    input  logic        iot_wait_i,     // IR bit 5 (the IOT's "i" bit)
+    output logic        rdr_busy_o,     // reader assembling a frame or word
     input  logic [17:0] io_i,
     input  logic [17:0] ac_i,
     output logic [17:0] devdata_o,
@@ -98,6 +100,21 @@ module pdp1_io (
   logic [17:0] tty_q, punch_q;
   logic        tty_stb_q, punch_stb_q;
   logic        ptp_flag_q, lpn_flag_q;   // punch done, light pen (PDP-1 CKS bits 4, 0)
+  // Paper-tape reader. The host supplies 8-bit frames. rpa (IOT 01) reads
+  // one frame; rpb (IOT 02) assembles three frames that have channel 8
+  // punched, six bits each, skipping frames without it. A completion pulse
+  // (IR bits 5 and 6 differ: rpa i / rpb i) returns the word to IO at once
+  // and leaves the reader flag clear; without one the reader sets its flag
+  // (CKS bit 1) and requests a break, and rrb (IOT 30) reads the buffer and
+  // clears the flag. As SIMH pdp1_stddev.c ptr()/ptr_svc().
+  logic        rdr_busy_q, rdr_bin_q, rdr_cpls_q, ptr_flag_q;
+  logic [1:0]  rdr_cnt_q;
+  logic [17:0] rdr_buf_q;
+  logic        rdr_done_req, rdr_sel_q;
+  logic        rdr_busy_d;
+  always_ff @(posedge clk_i or negedge rst_n_i)
+    if (!rst_n_i) rdr_busy_d <= 1'b0; else rdr_busy_d <= rdr_busy_q;
+  assign rdr_done_req = rdr_busy_d && !rdr_busy_q && !rdr_cpls_q;
   logic [9:0]  dpy_x_q, dpy_y_q;
   logic [2:0]  dpy_int_q;
   logic        dpy_stb_q;
@@ -130,6 +147,7 @@ module pdp1_io (
   assign tty_data_o = tty_q;
   assign tty_stb_o = tty_stb_q;
   assign punch_data_o = punch_q;
+  assign rdr_busy_o = rdr_busy_q;
   assign punch_stb_o = punch_stb_q;
   assign dpy_x_o = dpy_x_q;
   assign dpy_y_o = dpy_y_q;
@@ -137,7 +155,9 @@ module pdp1_io (
   assign dpy_stb_o = dpy_stb_q;
   assign kbd_pop_o = kbd_pop_q;
   assign tape_pop_o = tape_pop_q;
-  assign devdata_o = devdata_q;
+  // After a reader IOT the processor loads IO from here: the assembled word
+  // with a completion pulse, IO unchanged without one.
+  assign devdata_o = rdr_sel_q ? (rdr_cpls_q ? rdr_buf_q : io_i) : devdata_q;
 
 
   // Type 30 point plot: X from AC<8:17>, Y from IO<8:17>. The -511..+511 to
@@ -392,7 +412,7 @@ module pdp1_io (
   // (bit 4) is set by the punch IOT itself (clear from power-up until the
   // first punch, as SIMH's). The light-pen flag (bit 0) shows whether the
   // pen saw the last point plotted (A14).
-  assign cks = {lpn_flag_q, tape_valid_i, 1'b1, kbd_valid_i, ptp_flag_q, drm_done_q, sbs_enb_q,
+  assign cks = {lpn_flag_q, ptr_flag_q, 1'b1, kbd_valid_i, ptp_flag_q, drm_done_q, sbs_enb_q,
                 7'd0, lpt_pnt_q, lpt_spc_q, 1'b0, drp_busy};
   assign status_o = cks;
 
@@ -403,8 +423,9 @@ module pdp1_io (
   always_ff @(posedge clk_i or negedge rst_n_i)
     if (!rst_n_i) kbd_valid_d <= 1'b0; else kbd_valid_d <= kbd_valid_i;
   // SIMH stddev: typewriter output and punch completions and keyboard input
-  // request a break (paper-tape reader only without wait, not modelled).
-  assign sbs_dev_req = (lpt_busy_d && !lpt_busy_q) || drm_fin_c || drp_req || dt_req_i ||
+  // request a break, and so does the reader when a word completes without
+  // a completion pulse.
+  assign sbs_dev_req = (lpt_busy_d && !lpt_busy_q) || drm_fin_c || drp_req || dt_req_i || rdr_done_req ||
                        tty_stb_q || punch_stb_q || (kbd_valid_i && !kbd_valid_d) ||
                        (tick_i && (((clk_cnt_q + 16'd1) & 16'd31) == 16'd0));
 
@@ -427,6 +448,8 @@ module pdp1_io (
       kbd_pop_q <= 1'b0;
       tape_pop_q <= 1'b0;
       devdata_q <= 18'd0;
+      rdr_busy_q <= 1'b0; rdr_bin_q <= 1'b0; rdr_cpls_q <= 1'b0; ptr_flag_q <= 1'b0;
+      rdr_cnt_q <= 2'd0; rdr_buf_q <= 18'd0; rdr_sel_q <= 1'b0;
       clk_cnt_q <= 16'd0;
     end else begin
       if (tick_i) clk_cnt_q <= (clk_cnt_q == 16'd59999) ? 16'd0 : clk_cnt_q + 16'd1;
@@ -436,6 +459,23 @@ module pdp1_io (
       kbd_pop_q <= 1'b0;
       tape_pop_q <= 1'b0;
       flag_q <= (flag_q & ~flag_clr_i) | flag_set_i | {3'b000, pen_hit, 2'b00};
+      if (dev_strobe_i) rdr_sel_q <= (dev_i == DEV_READER || dev_i == DEV_READER2);
+      // Reader: take one frame every other clock (the pop takes a cycle).
+      if (rdr_busy_q && tape_valid_i && !tape_pop_q) begin
+        tape_pop_q <= 1'b1;
+        if (!rdr_bin_q) begin
+          rdr_buf_q <= {10'd0, tape_data_i[7:0]};
+          rdr_busy_q <= 1'b0;
+          if (!rdr_cpls_q) ptr_flag_q <= 1'b1;
+        end else if (tape_data_i[7]) begin
+          rdr_buf_q <= {rdr_buf_q[11:0], tape_data_i[5:0]};
+          rdr_cnt_q <= rdr_cnt_q - 2'd1;
+          if (rdr_cnt_q == 2'd1) begin
+            rdr_busy_q <= 1'b0;
+            if (!rdr_cpls_q) ptr_flag_q <= 1'b1;
+          end
+        end
+      end
 
       if (sbs_set_i) sbs_enb_q <= 1'b1;
       if (sbs_clr_i) sbs_enb_q <= 1'b0;
@@ -456,11 +496,19 @@ module pdp1_io (
 
       if (dev_strobe_i) begin
         unique case (dev_i)
-          DEV_READER, DEV_READER2, DEV_READBUF: begin
-            if (tape_valid_i && !(dev_i == DEV_READER && pulse_i[4:0] != 5'd0)) begin
-              devdata_q <= tape_data_i;
-              tape_pop_q <= 1'b1;
+          DEV_READER, DEV_READER2: begin
+            if (!(dev_i == DEV_READER && pulse_i[4:0] != 5'd0)) begin
+              rdr_busy_q <= 1'b1;
+              rdr_bin_q  <= (dev_i == DEV_READER2);
+              rdr_cnt_q  <= (dev_i == DEV_READER2) ? 2'd3 : 2'd1;
+              rdr_buf_q  <= 18'd0;
+              rdr_cpls_q <= iot_wait_i ^ pulse_i[5];
+              ptr_flag_q <= 1'b0;
             end
+          end
+          DEV_READBUF: begin
+            devdata_q  <= rdr_buf_q;
+            ptr_flag_q <= 1'b0;
           end
           DEV_TTO: begin
             tty_q <= io_i;
@@ -473,7 +521,9 @@ module pdp1_io (
             end
           end
           DEV_PUNCH, DEV_PUNCH2: begin
-            punch_q <= io_i;
+            // ppa punches IO bits 10-17 as a frame; ppb punches IO bits 0-5
+            // with channel 8 (SIMH ptp()).
+            punch_q <= (dev_i == DEV_PUNCH2) ? {10'd0, 2'b10, io_i[17:12]} : {10'd0, io_i[7:0]};
             punch_stb_q <= 1'b1;
             ptp_flag_q <= 1'b1;     // no punch timing (A11): done at once
           end

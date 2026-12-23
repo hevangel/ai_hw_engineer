@@ -34,6 +34,8 @@ static bool sbs16 = false, drp = false;
 static unsigned ctl_word = 0;
 static int pen_x = -1, pen_y = -1;
 static std::string tape_path;
+static FILE *ptp_fp = nullptr;   // --ptp: punched frames
+static FILE *tty_fp = nullptr;   // --tty: typewriter codes, one 6-bit code per byte
 static long stop_pc = -1;
 static std::vector<uint32_t> drum(131072, 0);
 static std::vector<uint32_t> dtape(578 * 256, 0);
@@ -120,6 +122,8 @@ struct Machine {
       if (plots.size() > 20000) plots.erase(plots.begin(), plots.begin() + 10000);
     }
     if (top->lpt_stb_o && lpt_fp) std::fputc((int)top->lpt_char_o, lpt_fp);
+    if (top->punch_stb_o && ptp_fp) std::fputc((int)(top->punch_data_o & 0377), ptp_fp);
+    if (top->tty_stb_o && tty_fp) std::fputc((int)(top->tty_data_o & 077), tty_fp);
     if (top->tty_stb_o) {
       tty_codes.push_back((unsigned)top->tty_data_o & 0x3fff);
       if (tty_codes.size() > 4000) tty_codes.erase(tty_codes.begin(), tty_codes.begin() + 2000);
@@ -219,6 +223,8 @@ int main(int argc, char **argv) {
     else if (a == "--drum" && i + 1 < argc) drum_path = argv[++i];
     else if (a == "--memout" && i + 1 < argc) memout_path = argv[++i];
     else if (a == "--lpt" && i + 1 < argc) lpt_fp = std::fopen(argv[++i], "wb");
+    else if (a == "--ptp" && i + 1 < argc) ptp_fp = std::fopen(argv[++i], "wb");
+    else if (a == "--tty" && i + 1 < argc) tty_fp = std::fopen(argv[++i], "wb");
     else if (a == "--sbs-every" && i + 1 < argc) sbs_every = std::strtoul(argv[++i], nullptr, 0);
     else if (a == "--batch") batch = true;
     else if (a == "--mem" && i + 1 < argc) {
@@ -260,13 +266,12 @@ int main(int argc, char **argv) {
   }
 
   if (!tape_path.empty()) {
-    // Binary-mode reader: bytes with bit 8 set contribute 6 bits, three per word.
+    // The reader takes the tape frame by frame (8 channels); rpb assembles
+    // words from frames with channel 8 punched.
     FILE *f = std::fopen(tape_path.c_str(), "rb");
     if (f) {
-      int c; unsigned w = 0; int n = 0;
-      while ((c = std::fgetc(f)) != EOF) {
-        if (c & 0200) { w = (w << 6) | (c & 077); if (++n == 3) { m.tape.push_back(w & 0x3ffff); w = 0; n = 0; } }
-      }
+      int c;
+      while ((c = std::fgetc(f)) != EOF) m.tape.push_back((unsigned)c & 0377);
       std::fclose(f);
     }
   }
@@ -412,7 +417,7 @@ int main(int argc, char **argv) {
       unsigned word = 0;
       int count = 0;
       while (in >> std::oct >> word) {
-        m.tape.push_back(word & 0x3ffff);
+        for (int k = 12; k >= 0; k -= 6) m.tape.push_back(0200 | ((word >> k) & 077));   // binary frames
         count++;
       }
       std::cout << "{\"ok\":true,\"words\":" << count << "}\n";

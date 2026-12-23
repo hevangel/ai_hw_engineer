@@ -1,0 +1,54 @@
+; Typewriter output (scripts/test_tty.py): every six-bit code in lower case,
+; a shift to upper case, every code again, a shift back to lower case, red
+; and black ribbon codes, carriage returns. Case and ribbon belong to the
+; typewriter, so each code after a shift must print in the new case.
+.org 0
+        jmp main
+.org 0o100
+code:   .word 0
+lim:    .word 0o100
+cnt:    .word 0
+.org 0o200
+main:   jsp all         ; lower case pass
+        law 0o74        ; upper case
+        dac code
+        jsp put
+        jsp all
+        law 0o72        ; lower case
+        dac code
+        jsp put
+        law 0o35        ; red ribbon
+        dac code
+        jsp put
+        law 0o61        ; a
+        dac code
+        jsp put
+        law 0o34        ; black ribbon
+        dac code
+        jsp put
+        law 0o62        ; b
+        dac code
+        jsp put
+        law 0o77        ; carriage return
+        dac code
+        jsp put
+end:    hlt
+all:    dap allx        ; codes 0..077, skipping the case shifts
+        dzm cnt
+al1:    lac cnt
+        sad uc
+        jmp al2
+        sad lc
+        jmp al2
+        dac code
+        jsp put
+al2:    idx cnt
+        sas lim
+        jmp al1
+allx:   jmp 0
+put:    dap putx        ; type the code in 'code'
+        lio code
+        ioti 0o03       ; tyo i
+putx:   jmp 0
+uc:     .word 0o74
+lc:     .word 0o72

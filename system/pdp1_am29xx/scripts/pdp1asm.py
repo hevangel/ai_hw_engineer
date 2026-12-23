@@ -164,11 +164,11 @@ class Assembler:
             self.emit((0o32 << 13) | (int(indirect) << 12) | (base * index), raw)
             return
         if mnemonic in SHIFTS:
-            count = self.value(operand) & 0o777 if operand else 0
-            if count == 0:
-                count = 1
-            steps = bin(count).count("1")
-            field = (steps & 0o777)
+            # The operand is the number of steps (1-9). The hardware shifts
+            # once for each 1 bit in IR<8:0>, so n steps are n low-order ones.
+            steps = self.value(operand) if operand else 1
+            steps = min(max(steps, 1), 9)
+            field = (1 << steps) - 1
             self.emit((0o33 << 13) | (SHIFTS[mnemonic] << 9) | field, raw)
             return
         if mnemonic in OPERATES:

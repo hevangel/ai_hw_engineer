@@ -71,12 +71,12 @@
 1f0  01c20080000000000000000000  SLOT_36          seq=JMAP, next=ILLEGAL
 1f8  5e120080000000000000000000  SLOT_37          seq=JMAP, next=H_OPR
 200  0022008e000000000000000000  IO_WAIT          seq=JMAP, next=F0, src=DZ, dest=1
-204  20435480000000000000000000  IO_RDR           seq=CJP, cc=IO_READY, cc_inv, next=IO_RDR
-205  000e008e000000000400000000                   io_strobe, src=DZ, dest=1
+204  000e008e000000000400000000  IO_RDR           io_strobe, src=DZ, dest=1
+205  20535480000000000000000000  IO_RDRW          seq=CJP, cc=IO_READY, cc_inv, next=IO_RDRW
 206  000e018e823c00000000000000                   a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3
 207  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
-208  20835480000000000000000000  IO_RDR2          seq=CJP, cc=IO_READY, cc_inv, next=IO_RDR2
-209  000e008e000000000400000000                   io_strobe, src=DZ, dest=1
+208  000e008e000000000400000000  IO_RDR2          io_strobe, src=DZ, dest=1
+209  20935480000000000000000000  IO_RDR2W         seq=CJP, cc=IO_READY, cc_inv, next=IO_RDR2W
 20a  000e018e823c00000000000000                   a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3
 20b  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
 20c  000e008e000000000400000000  IO_TTO           io_strobe, src=DZ, dest=1
@@ -94,10 +94,9 @@
 224  000e008e000000000400000000  IO_CTL           io_strobe, src=DZ, dest=1
 225  000e018e823c00000000000000                   a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3
 226  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
-260  26035480000000000000000000  IO_RRB           seq=CJP, cc=IO_READY, cc_inv, next=IO_RRB
-261  000e008e000000000400000000                   io_strobe, src=DZ, dest=1
-262  000e018e823c00000000000000                   a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3
-263  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
+260  000e008e000000000400000000  IO_RRB           io_strobe, src=DZ, dest=1
+261  000e018e823c00000000000000                   a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3
+262  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
 268  000e008e000000000400000000  IO_CLK           io_strobe, src=DZ, dest=1
 269  000e018e823c00000000000000                   a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3
 26a  0022008e000000000000000000                   seq=JMAP, next=F0, src=DZ, dest=1
