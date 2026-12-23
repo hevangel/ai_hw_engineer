@@ -8,7 +8,8 @@
 //   interrupt acknowledge 6 T-states (two automatic waits after T2, IORQ in
 //                         the waits, no MREQ or RD, refresh in T3-T4)
 //
-// Refresh puts R on A0-A6 and IFF1 on A15 with RFSH low.
+// Refresh puts I on A15-A8 and R, all eight bits, on A7-A0 with RFSH low, and
+// asserts MREQ again without RD.
 //
 // The engine works in whole T-states. A strobe that a real Z80 moves in the
 // middle of a T-state moves here at a T-state boundary. Read data is taken at
@@ -66,7 +67,7 @@ module zilog_z80_native
   // ---------------------------------------------------------------- core
   logic        core_req, core_ready, core_write, core_io, core_intack, core_m1;
   logic [15:0] core_addr;
-  logic [7:0]  core_wdata, core_rdata;
+  logic [7:0]  core_wdata, core_rdata, core_i;
   logic        core_retire, core_fault;
 
   zilog_z80 u_core (
@@ -93,7 +94,7 @@ module zilog_z80_native
       .ix_o         (),
       .iy_o         (),
       .wz_o         (),
-      .i_o          (),
+      .i_o          (core_i),
       .r_o          (r_o),
       .regs_o       (),
       .alt_o        ()
@@ -202,11 +203,12 @@ module zilog_z80_native
 
   // ------------------------------------------------------------------- pins
   always_comb begin
-    a_o        = refresh ? {iff1_o, 7'h00, r_o} : addr_l;
+    a_o        = refresh ? {core_i, r_o} : addr_l;
     d_out_o    = wdata_l;
     d_oe_o     = run && is_write;
     m1_n_o     = ~(run && (is_fetch || is_intack) && !refresh);
-    mreq_n_o   = ~(strobe && !is_io && !is_intack);
+    // MREQ rises between the opcode read and the refresh.
+    mreq_n_o   = ~((strobe && !is_io && !is_intack) || (refresh && (t + 3'd1 == tlen)));
     iorq_n_o   = ~(strobe && (is_io || is_intack));
     rd_n_o     = ~(strobe && !is_write && !is_intack);
     wr_n_o     = ~(strobe && is_write);
