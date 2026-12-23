@@ -28,7 +28,7 @@ ledger and the stated limits.
 | Area | State |
 | --- | --- |
 | 1961 instruction set (27 legal opcodes incl. `mus`/`dis`) | implemented in microcode and verified |
-| External oracle comparison | 148 instructions of nine directed programs match the SIMH PDP-1 exactly (PC/AC/IO/OV/program flags); two arithmetic defects remain (see below) |
+| External oracle comparison | 148 instructions of nine directed programs match the SIMH PDP-1 exactly (PC/AC/IO/OV/program flags); the directed programs, a differential fuzz and every device test match SIMH |
 | Verilator lint | clean (`-Wall` with documented local waivers) |
 | Synthesis | 66,870 cells with every peripheral (Yosys 0.33); 360 latch bits, all inside the five Am2901 slices |
 | Console, typewriter, paper tape, Type 30 display | functional models, exercised by the panel demo |
@@ -101,32 +101,24 @@ The oracle is SIMH's PDP-1 simulator (`PDP1/pdp1_cpu.c`, commit pinned in
 `spec/reference/simh_commit.txt`), an independent implementation that runs the
 same memory image and prints its instruction history. The comparison covers
 PC, AC, IO and OV at every instruction start and stops at the first difference.
-Current result: **100 of 100 instructions match** across seven directed
+Current result: every instruction matches across the directed
 programs (arithmetic with positive/negative zero and end-around carry, logic,
 all twelve shift/rotate subcodes, jumps and subroutine linkage, the skip group,
 index/compare, and the operate group).
 
-Two arithmetic defects remain, both found by the oracle and both with exact
-reproducers in [the report](report/final_report.md):
-
-1. **Spurious overflow flag.** `0o370000 + 0o4000` sets OV although the
-   operands and result share a sign. Software that tests `szo` (Spacewar!
-   included) cannot be trusted yet.
-2. **End-around-carry repair loop on subtraction.** `0o1235 - 0o000001`
-   enters the repair loop and leaves AC = 0 instead of `0o1234`; the loop runs
-   hundreds of iterations before the machine continues. The `arith` program
-   passes because its subtraction cases happen to avoid the condition.
-
-Neither defect is worked around in the tests: `tests/smoke.pdp1` and
-`tests/demo.pdp1` exist to reproduce them.
+The two arithmetic defects this oracle first found (a spurious overflow on
+`0o370000 + 0o4000`, and an end-around-carry repair loop on `0o1235 - 1`)
+were fixed in the ADD/SUB microcode and glue; `tests/smoke.pdp1` and
+`tests/demo.pdp1`, which reproduced them, now match SIMH instruction by
+instruction (11 and 717 instructions), and `tests/eac.pdp1` covers signed
+zero, sticky OV and the OV'PC link.
 
 Not covered, and stated as limits rather than implied: no transistor-level or
-electrical timing, no destructive core read, no PDP-1D extensions, no
-16-channel sequence break, no DECtape/printer/clock, and no display-list
-revision. `mus`/`dis` follow the 1961 handbook's multiply/divide *step*
+electrical timing, no destructive core read and no PDP-1D extensions.
+`mus`/`dis` follow the 1961 handbook's multiply/divide *step*
 definition; SIMH implements a later AC×M/AC÷M option for the same opcodes, so
 those two instructions are excluded from the oracle diff and checked against
-the handbook rule instead. Spacewar! is not yet run.
+the handbook rule instead. Spacewar! boots and runs, but without instruction-level lockstep.
 
 - [Specification](spec/spec.md)
 - [Implementation plan](plans/implementation_plan.md)

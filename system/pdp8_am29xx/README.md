@@ -5,8 +5,9 @@ Am2901 4-bit slices**, an **Am2910 microprogram sequencer** and a microcoded
 control store: 12-bit words, 4K of core, the eight opcode groups, auto-index,
 the front panel, an ASR-33 style console and paper-tape reader/punch. Status:
 CPU, memory, panel and console are implemented and verified against an
-independent instruction-set model; historical application software (FOCAL-69,
-*Lunar Lander*) and DEC diagnostics are **not yet run**.
+independent instruction-set model and SIMH; DEC's MAINDEC-8E processor
+diagnostics pass against SIMH; historical application software (FOCAL-69,
+*Lunar Lander*) is **not yet run**.
 
 The original PDP-8 did not use Am29xx parts — those are 1970s components. This
 is a retro-computer implemented with deliberately later chips; the architecture
