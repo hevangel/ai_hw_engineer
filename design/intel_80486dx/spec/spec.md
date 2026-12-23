@@ -120,15 +120,31 @@ most recent usable translation and clears it on
 MOV CR3 or a paging transition. A paged store waits for the memory
 response. A split-page store checks write permission on both pages
 before issuing either write. A failed check reports the faulting linear
-address without writing either half. Faults in x87 memory operands and during gate
-delivery stop bring-up at the instruction.
+address without writing either half. A page fault in an x87 memory operand restarts the
+instruction. Faults during gate delivery stop bring-up at the instruction.
 The current path omits page-level cache attributes.
 
 The numeric unit receives escape instructions directly from EX and reads
 or writes operands through the data port. The Linux probe exercises
 FNINIT, FNSTSW and the legacy FNSETPM instruction. EM and TS cause
 a device-not-available fault on x87 opcodes, and MP with TS does so
-for WAIT. Unmasked numeric error delivery remains open.
+for WAIT.
+
+An unmasked numeric error is reported at the next WAIT or waiting ESC
+instruction. FNINIT, FNCLEX, FNSTSW, FNSTCW, FNSTENV, FNSAVE and the
+FNENI, FNDISI and FNSETPM no-ops run without waiting. With CR0.NE set, the
+waiting instruction takes vector 16 with its own address on the stack. With
+NE clear, `ferr_n` is low while the error is pending, and the waiting
+instruction is held until an interrupt arrives. The interrupt frame names the
+held instruction, which runs again after IRET. A low `ignne_n` lets it run
+despite the error. Device-not-available takes precedence over vector 16.
+ASSUMPTION: a held instruction ends the one-instruction interrupt shadow of
+STI and MOV SS, because otherwise the error could never be serviced.
+
+The x87 pointers hold the address of the instruction including its prefixes,
+and that of its memory operand. Real and virtual-8086 mode record linear
+addresses, from which the unit forms its images. Protected mode records the
+offset and the selector of the segment that was used, overrides included.
 [Intel i486 Programmer's Reference Manual, Chapters 4, 6 and 9](https://bitsavers.trailing-edge.com/components/intel/80486/)
 
 ### Protected far jumps

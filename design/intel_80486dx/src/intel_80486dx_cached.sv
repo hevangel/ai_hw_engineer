@@ -33,6 +33,9 @@ module intel_80486dx_cached #(
     input  logic         irq_ready,
     input  logic [7:0]   irq_vector,
 
+    output logic         ferr_n,
+    input  logic         ignne_n,
+
     output logic         retire,
     output logic [31:0]  retire_ip,
     output logic         halted,

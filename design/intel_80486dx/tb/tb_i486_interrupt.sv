@@ -25,7 +25,7 @@ module tb_i486_interrupt;
         .io_valid, .io_port, .io_size, .io_write, .io_wdata,
         .io_ready(io_valid), .io_rdata, .retire, .retire_ip, .halted, .unsupported,
         .eip, .eflags, .cr0(), .cs, .registers, .agi_stall(),
-        .intr(1'b0), .irq_request(), .irq_ready(1'b0), .irq_vector('0)
+        .intr(1'b0), .irq_request(), .irq_ready(1'b0), .irq_vector('0), .ferr_n(), .ignne_n(1'b1)
     );
     /* verilator lint_on PINCONNECTEMPTY */
 

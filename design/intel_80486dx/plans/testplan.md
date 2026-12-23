@@ -35,6 +35,15 @@ ownership as request selection changes, CD and NW behavior, flush, snoop
 invalidation, and in-flight fill cancellation on a matching snoop or
 negated final-beat KEN.
 
+## Numeric errors and pointers
+
+`tb/fpu_rom.s` checks the instruction and operand pointers in real, 16-bit
+and 32-bit protected and virtual-8086 mode, with segment overrides. It
+checks vector 16 from WAIT, a waiting ESC and a store, a store that must
+leave memory unchanged, and the priority of device-not-available. With NE
+clear it checks `ferr_n`, IGNNE#, and an interrupt taken while the
+instruction is held.
+
 ## Historical software and system instructions
 
 Run the directed page-walk test for nonidentity mapping, A/D updates,

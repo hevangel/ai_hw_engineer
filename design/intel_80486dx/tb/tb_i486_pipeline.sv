@@ -27,7 +27,7 @@ module tb_i486_pipeline;
         .data_probe(), .cr3(), .idtr_base(), .idtr_limit(), .invalidate_translation(),
         .ldtr(), .ldtr_base(), .ldtr_limit(), .tr(), .tr_base(), .tr_limit(),
         .registers(unused_registers), .*,
-        .intr(1'b0), .irq_request(), .irq_ready(1'b0), .irq_vector('0)
+        .intr(1'b0), .irq_request(), .irq_ready(1'b0), .irq_vector('0), .ferr_n(), .ignne_n(1'b1)
     );
 
     /* verilator lint_on PINCONNECTEMPTY */

@@ -37,6 +37,9 @@ module intel_80486dx #(
     input  logic         irq_ready,
     input  logic [7:0]   irq_vector,
 
+    output logic         ferr_n,     // unmasked numeric error pending
+    input  logic         ignne_n,    // low: ignore numeric errors while CR0.NE is clear
+
     output logic         retire,
     output logic [31:0]  retire_ip,
     output logic         halted,
@@ -80,6 +83,7 @@ module intel_80486dx #(
         logic [31:0] source, destination, address, ip, next_ip, auxiliary;
         logic has_error;
         logic [15:0] segment, string_port;
+        logic [2:0] memory_segment;
     } execute_t;
 
     typedef struct packed {
@@ -169,6 +173,9 @@ module intel_80486dx #(
     logic load_segment, segment_operand_read, null_data_segment;
     logic segment_query, query_operand_read, query_type_valid, query_match;
     logic fpu_valid, fpu_ready, fpu_started, fpu_done, fpu_unsupported, fpu_exception, fpu_blocked, fpu_unavailable;
+    logic fpu_control, fpu_error, fpu_frozen, fpu_yield, deliver_mf;
+    logic [31:0] fpu_segment_base;
+    logic [15:0] fpu_operand_selector;
     logic fpu_mem_valid, fpu_mem_write, fpu_ax_write;
     logic [15:0] fpu_ax;
     logic [31:0] fpu_mem_address, request_wdata;
@@ -1084,7 +1091,7 @@ module intel_80486dx #(
         end else if (string_write || ins_probe) begin
             request_address = segment_base[0] + (ex.address32 ? ex.destination : 32'(ex.destination[15:0]));
         end else if (fpu_mem_valid) begin
-            request_address = fpu_mem_address;
+            request_address = fpu_mem_address + fpu_segment_base;
             request_size = 3'd1;
         end else if (segment_operand_read && ex.op == LOAD_SEG) begin
             request_size = 3'd2;
@@ -1156,14 +1163,38 @@ module intel_80486dx #(
 
     assign fpu_unavailable = (ex.op == FPU && (cr0[2] || cr0[3])) ||
                              (ex.op == WAIT_FPU && cr0[1] && cr0[3]);
-    assign fpu_blocked = fpu_unavailable || (ex.op == WAIT_FPU && fpu_exception);
-    assign fpu_valid = ex_valid && ex.op == FPU && !fpu_started && !fpu_blocked;
+    // Forms that do not wait for a pending numeric error: FNSTCW, FNSTENV,
+    // FNSAVE, FNSTSW, FNSTSW AX, FNCLEX, FNINIT and the 8087/80287 controls.
+    assign fpu_control = ex.op == FPU &&
+        ((ex.segment[7:6] != 2'b11 && (ex.segment[10:8] == 3'd1 || ex.segment[10:8] == 3'd5) &&
+          ex.segment[5:4] == 2'b11) ||
+         ex.segment[10:0] == {3'd7, 8'he0} ||
+         (ex.segment[10:3] == {3'd3, 5'b11100} && ex.segment[2:0] <= 3'd4));
+    // A pending unmasked error stops the next waiting ESC or WAIT. CR0.NE set
+    // raises #MF there. CR0.NE clear drives FERR# and holds the instruction
+    // until an interrupt arrives, or runs it when IGNNE# is low.
+    assign ferr_n = !fpu_exception;
+    assign fpu_error = (ex.op == WAIT_FPU || (ex.op == FPU && !fpu_control)) &&
+                       !fpu_unavailable && !fpu_started && fpu_exception;
+    assign deliver_mf = ex_valid && fpu_error && cr0[5];
+    assign fpu_frozen = ex_valid && fpu_error && !cr0[5] && ignne_n;
+    // The held instruction restarts after the interrupt handler returns.
+    assign fpu_yield = fpu_frozen && irq_pending && !wb_valid && write_buffer_empty;
+    assign fpu_blocked = fpu_unavailable || (fpu_error && cr0[5]);
+    assign fpu_valid = ex_valid && ex.op == FPU && !fpu_started && !fpu_blocked && !fpu_frozen;
+    // The numeric unit records the address it receives as the operand pointer:
+    // a linear address in real and virtual-8086 mode, a segment offset in
+    // protected mode, where the base is added to its memory requests instead.
+    assign fpu_segment_base = !protected_segments ? 32'b0 :
+                              ex.memory_segment == 3'd1 ? cs_base : segment_base[ex.memory_segment];
+    assign fpu_operand_selector = ex.memory_segment == 3'd1 ? cs : segment_selector[ex.memory_segment];
     /* verilator lint_off PINCONNECTEMPTY */
     intel_8087 #(.VARIANT(2), .AW(32)) numeric_unit (
         .clk, .rst_n, .cmd_valid_i(fpu_valid), .cmd_ready_o(fpu_ready),
         .opcode_i(ex.segment[15:8]), .modrm_i(ex.segment[7:0]),
-        .address_i(ex.address), .instruction_i(ex.ip), .cpu_wait_i(1'b0),
-        .cs_sel_i(cs), .ds_sel_i(segment_selector[3]), .protected_i(cr0[0]),
+        .address_i(ex.address - fpu_segment_base),
+        .instruction_i(protected_segments ? ex.ip : cs_base + ex.ip), .cpu_wait_i(1'b0),
+        .cs_sel_i(cs), .ds_sel_i(fpu_operand_selector), .protected_i(protected_segments),
         .opsize32_i(ex.operand32), .ax_write_o(fpu_ax_write), .ax_o(fpu_ax),
         .mem_valid_o(fpu_mem_valid), .mem_write_o(fpu_mem_write), .mem_address_o(fpu_mem_address),
         .mem_wdata_o(fpu_mem_wdata), .mem_ready_i(data_request_ready), .mem_rdata_i(data_rdata[7:0]),
@@ -1270,7 +1301,7 @@ module intel_80486dx #(
     assign deliver_target_np = ex_valid && protected_irq && ex.op != IRQ_GATE && gate_done && gate_target_not_present;
     assign deliver_load_np = ex_valid && load_segment && descriptor_read && final_read &&
                              data_request_ready && !data_fault && !bad_segment_type && !data_rdata[15];
-    assign deliver_fault = deliver_gp || deliver_page_fault || deliver_nm || deliver_ud ||
+    assign deliver_fault = deliver_gp || deliver_page_fault || deliver_nm || deliver_mf || deliver_ud ||
                            deliver_return_gp || deliver_target_np || deliver_load_np;
     assign ex_done = bad_data || (ex_valid && bad_descriptor) || (ex_valid && !direct_task_target &&
                      (!drain_fetch || !fetch_valid) &&
@@ -1278,7 +1309,7 @@ module intel_80486dx #(
                      (!real_transfer || real_final || bad_vector) && (!stack_all || stack_all_step == 7) &&
                      !scan_more && !cmps_source && (ex.op != DIV || divide_done || divide_bad) &&
                      (!protected_irq || (gate_done && !gate_task_target)) && (!task_jump || task_done) &&
-                     !string_source_read && !push_operand_read && !pop_operand_read && !indirect_read && !rmw_read && (ex.op != FPU || fpu_done || fpu_blocked) &&
+                     !string_source_read && !push_operand_read && !pop_operand_read && !indirect_read && !rmw_read && (ex.op != FPU || fpu_done || fpu_blocked) && !fpu_frozen &&
                      !string_port_in && !ins_probe && !io_check_pending &&
                      ((!string_write && !string_port_out) || !ex.repeat_string ||
                       (ex.address32 ? string_remaining == 0 : string_remaining[15:0] == 0)) &&
@@ -1313,11 +1344,11 @@ module intel_80486dx #(
                              (ex.op == JMP_FAR || task_descriptor ||
                               (load_segment && !pointer_read && !segment_operand_read)) &&
                              (bad_selector || bad_descriptor));
-    assign redirect = ex_done && !deliver_gp && !invalid_segment && !bad_cr0 && !bad_data && !divide_bad &&
+    assign redirect = fpu_yield || (ex_done && !deliver_gp && !invalid_segment && !bad_cr0 && !bad_data && !divide_bad &&
                       (ex.op == JMP_NEAR || ex.op == JMP_FAR || ex.op == CALL_NEAR ||
                        string_op || serializing ||
                        (ex.op == JCC && condition(ex.segment[3:0], condition_flags)) ||
-                       (ex.op == LOOP_BRANCH && loop_taken));
+                       (ex.op == LOOP_BRANCH && loop_taken)));
     always_comb begin
         case (ex.op)
             TASK_JMP: next_ip = task_ip;
@@ -1327,7 +1358,7 @@ module intel_80486dx #(
             IRET_REAL, RET_FAR: next_ip = pointer_offset;
             CALL_FAR: next_ip = ex.memory_destination ? pointer_offset : 32'(ex.auxiliary[15:0]);
             INT_REAL, JMP_FAR_MEM: next_ip = 32'(data_rdata[15:0]);
-            default: next_ip = ex.next_ip;
+            default: next_ip = fpu_yield ? ex.ip : ex.next_ip;
         endcase
         if (indirect_near) begin
             next_ip = ex.memory_destination ? pointer_offset : ex.source;
@@ -1800,7 +1831,9 @@ module intel_80486dx #(
             end
             wb_valid <= ex_done && !deliver_fault;
             if (ex_done && !deliver_fault) wb <= ex_result;
-            if (ex_done) ex_valid <= 1'b0;
+            if (ex_done || fpu_yield) ex_valid <= 1'b0;
+            // The held instruction has started, so the STI delay has expired.
+            if (fpu_frozen && !wb_valid) interrupt_shadow <= 1'b0;
             if (advance_d1) begin
                 ex_valid <= 1'b1;
                 ex <= '{op: d1.op, operand32: d1.operand32, writes_reg: d1.writes_reg,
@@ -1813,7 +1846,8 @@ module intel_80486dx #(
                         hardware_irq: 1'b0, has_error: 1'b0,
                         address: (d1.op == MOV_IMM || d1.op == FETCH_FAULT || d1.op == JCC || d1.op == LOOP_BRANCH ||
                                   (d1.op == CALL_NEAR && !d1.segment[15])) ? d1.immediate : d2_address,
-                        ip: d1.ip, next_ip: d1.next_ip, segment: d1.segment, string_port: d2_port};
+                        ip: d1.ip, next_ip: d1.next_ip, segment: d1.segment, string_port: d2_port,
+                        memory_segment: d1.memory_segment};
                 d1_valid <= 1'b0;
             end
             if (accept_decode) begin
@@ -1840,7 +1874,8 @@ module intel_80486dx #(
                 ex.operand32 <= cr0[0];
                 ex.segment <= deliver_page_fault ? 16'd14 : (deliver_return_gp || deliver_gp) ? 16'd13 :
                               deliver_load_np && ex.segment[2:0] == 3'd2 ? 16'd12 :
-                              (deliver_target_np || deliver_load_np) ? 16'd11 : deliver_nm ? 16'd7 : 16'd6;
+                              (deliver_target_np || deliver_load_np) ? 16'd11 : deliver_nm ? 16'd7 :
+                              deliver_mf ? 16'd16 : 16'd6;
                 ex.destination <= read_wb(3'd4);
                 ex.auxiliary <= deliver_gp ? 32'b0 : deliver_load_np ? {16'b0, descriptor_selector[15:2], 2'b0} :
                                 (deliver_return_gp || deliver_target_np) ? {16'b0, gate_cs[15:2], 2'b0} :
