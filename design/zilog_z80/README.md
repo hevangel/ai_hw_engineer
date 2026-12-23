@@ -23,22 +23,39 @@ This design reconstructs the NMOS part (Z8400 family: 2.5/4/6/8 MHz grades),
 including the undocumented behavior that compatibility suites actually check:
 SLL, IXH/IXL/IYH/IYL, the DD-CB register-copy forms, `ED 70`/`ED 71`, ED
 duplicate encodings, prefix-ignore rules and the F3/F5 flag sources fed by the
-Q latch and WZ/MEMPTR. Two engines are planned in the repository's usual
-staging: a functional transaction-bus core verified by an independent oracle
-and the ZEXALL/ZEXDOC exercisers, and a native M-cycle engine whose cycle
-shapes and T-state counts are checked against the manufacturer timing tables.
-The native engine is what the dependent TRS-80 Model I system will use.
+Q latch and WZ/MEMPTR. There are two engines: a functional transaction-bus core verified by an independent oracle
+and the ZEXALL/ZEXDOC exercisers, and a native M-cycle engine that
+drives the pins. The native engine is what the dependent TRS-80 Model I system
+will use.
 
-**Status: instruction set, interrupt entry and a native M-cycle engine complete; full ZEXALL and internal-T timing outstanding.**
-`src/zilog_z80_pkg` types live in `src/zilog_z80_defs.svh`, the ALU in
-`src/zilog_z80_alu.sv` and the core in `src/zilog_z80.sv`. Verified against the
-pinned superzazu/z80 emulator: the byte ALU over 648,328 cases with 0
-mismatches (negative control rejects every perturbed case), and the instruction
-core over 1,996 executions with full-state and 64 KiB memory-image comparison,
-0 mismatches. Formal bmc/cover/prove pass for the implemented subset, and Yosys
-synthesizes it to 16,179 generic cells. Encodings outside the subset (I/O, ED,
-DD/FD, BIT (HL)) raise `fault_o` rather than executing wrongly. ZEXDOC/ZEXALL,
-real software and the native timing engine remain open.
+## Status
+
+The functional core implements the whole NMOS instruction set, documented and
+undocumented, with MEMPTR and the Q latch, NMI, the three interrupt modes and
+HALT. The native engine puts it on Z80 pins with refresh, `WAIT` and `BUSRQ`.
+
+| Check | Result |
+|---|---|
+| [SingleStepTests/z80](https://github.com/SingleStepTests/z80), 1,604 encodings, 1,000 cases each: state, MEMPTR, Q latch, memory and every bus transfer | no difference |
+| ZEXDOC and ZEXALL | 67 of 67 groups pass in each |
+| Pinned superzazu/z80 emulator | no difference, except flags that it does not model |
+| Interrupts and HALT with 0, 1 and 3 stalled clocks per transfer | pass |
+| Native engine pin traces | pass |
+| Formal bmc, cover, prove | pass |
+| Yosys | 30,820 generic cells; 4,498 LUT4 and 371 flip-flops for iCE40 |
+
+Open: the native engine does not add the internal T-states of instructions such
+as `INC (HL)`, `JR` and `PUSH`, and it spends two extra clocks between bus
+cycles, so its instruction timing is not that of the chip. The TRS-80 Model I
+system needs that. The [report](report/final_report.md) has the details.
+
+**Board timing wrapper.** The functional core has a clock enable (`ce_i`), and
+`src/zilog_z80_timed.sv` wraps it to spend the documented T-state total of each
+instruction, for boards such as the [SG-1000](../../system/sega_sg_1000/).
+`sh design/zilog_z80/scripts/run_timing.sh` compares 10,640 instruction cases,
+NMI and IM 1 entry with superzazu/z80: 0 mismatches. IM 2 entry takes 22 T
+instead of 19, internal states are placed after the instruction, and this is
+not the native bus-cycle engine.
 
 - [Specification and assumption ledger](spec/spec.md)
 - [Implementation plan](plans/implementation_plan.md)
@@ -47,10 +64,13 @@ real software and the native timing engine remain open.
 - [Sources, oracle and software provenance](references/README.md)
 - [Verification report](report/final_report.md)
 
-Run in the project's hardware-tool environment once RTL and testbenches land:
+Run the regression in the project's hardware-tool environment. The software
+images and the corpus are downloads; [references](references/README.md) says
+where they come from. Without `Z80_CORPUS` and `Z80_ZEX` the script skips those
+two and says so.
 
 ```sh
-sh design/zilog_z80/scripts/run_all.sh
+Z80_CORPUS=/path/to/z80/v1 Z80_ZEX=1 sh design/zilog_z80/scripts/run_all.sh
 ```
 
 Historical dating and technical boundaries follow the

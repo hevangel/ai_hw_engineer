@@ -120,6 +120,29 @@ cover virtual-8086 task entry, an extended interrupt frame and IRETD,
 and one allowed and one denied I/O port. The Linux 1.2.13 and Windows
 3.1 boot regressions passed with these changes.
 
-Full segmentation checks, architectural fault coverage and native pin
-timing remain open. Verilator ran the complete CPU. The Yosys results
+Native pin timing remains open. Verilator ran the complete CPU. The Yosys results
 cover the modules listed above.
+
+## Numeric errors (2026-12-23, issue #601)
+
+An audit of the x87 family found that the pipeline never reported an unmasked
+numeric error. `tb/fpu_rom.s` now checks vector 16, FERR#, IGNNE#, blocked stores
+and the instruction and operand pointers in real, protected and virtual-8086
+mode. It passes.
+[Failure note](../../../failure_notes/2026-12-23-x87-intel-table-and-exception-gaps.md)
+
+## Protection (2026-12-23, issue #602)
+
+A protection audit found that rings did not protect anything in this pipeline.
+The table shows the result before and after the rework, with Verilator 5.055.
+
+| Check | Before | After |
+| --- | --- | --- |
+| Audit cases, 32-bit protected and virtual-8086 mode | 68 of 174 | 174 of 174 |
+| Debug, x87 operand and exception cases | not run | 30 of 30 |
+| Directed benches (`run_sim.sh`) | pass | pass |
+| Linux 1.2.13 to its shell and user-space checks | pass | pass, 36,024,320 clocks |
+
+The Windows 3.1, Doom, POV-Ray and Quake runs above are from before this rework.
+Their disks and ROMs were not available, so they need to be run again.
+[Failure note](../../../failure_notes/2026-12-23-protection-audit.md)

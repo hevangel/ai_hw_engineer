@@ -1,0 +1,23 @@
+[tasks]
+bmc
+prove
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 4
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 4
+
+[engines]
+smtbmc yices
+
+[script]
+read -formal -sv intel_80186_alu.sv intel_80186_alu_formal.sv
+prep -top intel_80186_alu_formal
+
+[files]
+../src/intel_80186_alu.sv
+intel_80186_alu_formal.sv

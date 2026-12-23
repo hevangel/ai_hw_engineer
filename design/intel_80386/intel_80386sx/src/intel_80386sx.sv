@@ -52,6 +52,9 @@ module intel_80386sx (
   logic [639:0] state_unused;
   logic retire_unused;
   /* verilator lint_on UNUSEDSIGNAL */
+  /* verilator lint_off UNUSEDSIGNAL */
+  intel_80386_pkg::enhanced_out_t unused_enhanced;
+  /* verilator lint_on UNUSEDSIGNAL */
   intel_80386_core u_core (
       .clk(clk), .rst_n(rst_n),
       .req_o(req), .we_o(we), .io_o(io), .fetch_o(fetch), .addr_o(addr), .size_o(size),
@@ -63,7 +66,8 @@ module intel_80386sx (
       .load_i(1'b0), .load_idx_i(5'd0), .load_data_i(32'b0), .state_o(state_unused),
       .dbg_load_i(dbg_load_i), .dbg_idx_i(dbg_idx_i), .dbg_data_i(dbg_data_i),
       .dbg_state_o(dbg_state_o), .retire_o(retire_unused), .boundary_o(boundary_o),
-      .halted_o(halted_o), .shutdown_o(shutdown_o));
+      .halted_o(halted_o), .shutdown_o(shutdown_o),
+      .enhanced_i('0), .enhanced_o(unused_enhanced));
   intel_80386_pfq u_pfq (
       .clk(clk), .rst_n(rst_n), .flush_i(pf_flush_i),
       .c_req_i(req), .c_we_i(we), .c_io_i(io), .c_fetch_i(fetch), .c_inta_i(inta),

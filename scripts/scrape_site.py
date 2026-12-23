@@ -311,7 +311,11 @@ class LinkExtractor(HTMLParser):
         for name in URL_ATTRS:
             value = values.get(name)
             if value:
-                self.urls.append(value)
+                if name == "srcset":
+                    self.urls.extend(parts[0] for item in value.split(",")
+                                     if (parts := item.split()))
+                else:
+                    self.urls.append(value)
 
 
 # --------------------------------------------------------------------------
@@ -393,8 +397,10 @@ class SiteMirror:
             "urlmap": self.urlmap,
             "counts": dict(self.counts),
         })
-        contained_path(self.out_dir, STATE_NAME).write_text(
-            payload, encoding="utf-8")
+        state_path = contained_path(self.out_dir, STATE_NAME)
+        temporary = contained_path(self.out_dir, STATE_NAME + ".tmp")
+        temporary.write_text(payload, encoding="utf-8")
+        temporary.replace(state_path)
 
     def write_failed_report(self):
         rows = sorted((url, status) for url, status in self.seen.items()
@@ -555,11 +561,15 @@ class SiteMirror:
         except (OSError, EOFError):
             return body
 
-    def handle_body(self, url, final_url, ctype, body):
+    def local_path(self, url):
+        return url_to_relpath(url)
+
+    def handle_body(self, url, final_url, ctype, body, *, rel=None):
         body = self._decompress_body(body)
-        rel = url_to_relpath(final_url)
+        if rel is None:
+            rel = self.local_path(final_url)
+            self.urlmap[canonical_url(final_url)] = rel
         self.urlmap[url] = rel
-        self.urlmap[canonical_url(final_url)] = rel
         ctype_main = (ctype or "").split(";")[0].strip().lower()
         low_final = final_url.lower()
         looks_html = (ctype_main in PAGE_TYPES
@@ -703,7 +713,7 @@ class SiteMirror:
         host = urllib.parse.urlsplit(canonical).netloc
         if host not in self.allowed_hosts:
             return None
-        local = self.urlmap.get(canonical) or url_to_relpath(canonical)
+        local = self.urlmap.get(canonical) or self.local_path(canonical)
         mapped = root_relative_href(local)
         fragment = sp.fragment
         if fragment and not re.search(r"""["'<>]""", fragment):

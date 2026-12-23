@@ -110,6 +110,12 @@ Total single-pass wall time: `12,907 s` (`3 h 35 m 07 s`).
   is settled with PCE-286 only; A48 (shadows across WAIT) is a choice the
   review left to the owner; A31 rests on Appendix B where the manual
   contradicts itself. None is confirmed on a physical 286.
+- **#TS or #SS/#GP for a bad segment in a new task.** Table 8-1 of the manual
+  (used here) says #SS or #GP. Table 9-5 and Appendix B `SWITCH_TASKS` say #TS.
+  PCE-286 agrees with the RTL. The protection audit of issue #602 found this. Its other 82
+  cases match. The three cases are listed as open in the
+  [shared protection cases](../../i486_reference/tb/privilege/README.md),
+  which `run_all.sh` now runs.
 - **Finding 11** was confirmed fixed with the pinned Verilator only; the
   newer build the review used was not run.
 - **Standalone mutation suites outside the gate.** All `16` mutation suites

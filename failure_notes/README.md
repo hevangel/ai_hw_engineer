@@ -26,6 +26,26 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-23 - Z80: interrupt taken straight after EI when the bus stalls](2026-12-23-z80-ei-delay-stalled-bus.md)
+  The EI delay counted clocks, not instructions. Every interrupt test used a bus that was always ready.
+- [2026-12-23 - Z80: LDI and LDD flags taken from the bus during the write](2026-12-23-z80-ldi-flags-bus-value.md)
+  The benches put memory data on the bus during writes and moved only zeros, which hid it. ZEXALL had not been run.
+- [2026-12-23 - Z80 native engine: data sampling, WAIT and refresh address](2026-12-23-z80-native-bus-cycles.md)
+  The bench ignored the strobes, never used WAIT and compared only clock totals. The refresh address was wrong in the specification as well.
+- [2026-12-23 - Protection: rings, task switches and virtual-8086 mode](2026-12-23-protection-audit.md)
+  An external audit found that ring 3 was not confined on the 80486DX pipeline, and eight smaller defects on the 386 core and the Pentium. Booting real operating systems had hidden all of them, because correct software does not violate protection.
+- [2026-12-23 - x87 family: special operands, unmasked exceptions and pointers](2026-12-23-x87-intel-table-and-exception-gaps.md)
+  An external audit found wrong logarithms of special operands, 8087 unnormal rules, stores that wrote memory after a blocked exception, and no numeric error delivery in the 80486DX pipeline. The host bench had masked every exception and skipped the forms and flags that differed.
+- [2026-12-22 - Intel P5 core: architectural defects found by a source audit](2026-12-22-intel-p5-core-audit.md)
+  Undefined encodings, interrupt shadows, task-switch faults, signed bit offsets and decimal adjust were wrong. Snoop write-backs could deadlock. The fixtures never generated those forms and the emulator oracle was silent; a directed program derived from Intel's manual now covers them.
+- [2026-12-22 - Shared 386/486 core: an interrupt during an x87 store hung the processor](2026-12-22-i386-x87-store-interrupt-deadlock.md)
+  Quake 1.06 stopped at an `FSTP` because the core abandoned and restarted the
+  instruction after the x87 unit had already popped its stack.
+- [2026-12-22 - Am2901: Q sampled the next word's F on RAMQD/RAMQU shifts](2026-12-22-am2901-ramqd-q-shift-race.md)
+  The PDP-11's KE11-E MUL got its low word wrong. Q clocked in the same
+  evaluation in which the read latches reopened, and a test-fixture hold
+  adapter had hidden the race from the Am2901's own suite. Q now has a
+  master latch, and a new race test covers it.
 - [2026-12-14 - PDP-11: device DONE one instruction early at the end of a wait](2026-12-14-pdp11-device-wait-edge.md)
 - [2026-12-14 - PDP-11: regression log truncated by `tee /dev/stderr`](2026-12-14-pdp11-regression-log-truncation.md)
   Adding the LP11 showed polls through a 100-count wait seeing DONE one

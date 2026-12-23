@@ -564,14 +564,14 @@
 
             // IRET from CPL 0 with VM set in the popped image: return to
             // virtual-8086 mode (PRM 15.3.3). Pops ESP SS ES DS FS GS.
-            6'd20: `C_POP(3'd4, 21)
+            6'd20: if (n_eip[31:16] != 16'b0) `C_FAULT(13) else `C_POP(3'd4, 21)
             6'd21: begin n_esp <= mdata; `C_POP(3'd4, 22) end
             6'd22: begin n_ss <= mdata[15:0]; `C_POP(3'd4, 23) end
             6'd23: begin g_lo <= mdata; `C_POP(3'd4, 24) end
             6'd24: begin g_hi <= mdata; `C_POP(3'd4, 25) end
             6'd25: begin f_esp0 <= mdata; `C_POP(3'd4, 26) end
             6'd26: begin
-              eflags <= (t2 & (I486_PROFILE ? 32'h0007_7FD5 : 32'h0003_7FD5)) | 32'h2;
+              eflags <= (t2 & (I486_ENHANCED ? 32'h0027_7FD5 : I486_PROFILE ? 32'h0007_7FD5 : 32'h0003_7FD5)) | 32'h2;
               nmi_block <= 1'b0;
               cpl <= 2'd3;
               xv = {16'b0, mdata[15:0]};
@@ -703,7 +703,8 @@
               // Commit point: a fault from here on is taken in the new task
               // and reports its first instruction (PRM 7.6).
               eip <= n_eip;
-              eflags <= (t2 & (I486_PROFILE && nt_attr[3] ? 32'h0007_7FD7 : 32'h0003_7FD7)) | 32'h2 | ((t_kind == 2'd1 || t_kind == 2'd3) ? 32'h4000 : 32'h0);
+              dr7 <= dr7 & ~32'h55;   // local breakpoint enables (i486 PRM 11.2.2)
+              eflags <= (t2 & (I486_ENHANCED && nt_attr[3] ? 32'h0027_7FD7 : I486_PROFILE && nt_attr[3] ? 32'h0007_7FD7 : 32'h0003_7FD7)) | 32'h2 | ((t_kind == 2'd1 || t_kind == 2'd3) ? 32'h4000 : 32'h0);
               if (!nt_attr[3]) begin sel[4] <= 16'b0; sel[5] <= 16'b0; end
               for (lk = 0; lk < 6; lk = lk + 1) sattr[lk][16] <= 1'b0;
               tstep <= 6'd31;
@@ -715,14 +716,13 @@
                 for (lk = 0; lk < 6; lk = lk + 1) begin
                   sbase[lk] <= {12'b0, sel[lk], 4'b0}; slimit[lk] <= 32'hFFFF; sattr[lk] <= 17'h100F3;
                 end
-                tstep <= 6'd40;
-              end else begin
-                cpl <= sel[1][1:0];
-                // LDT of the new task.
-                if (ldt_sel[15:2] == 14'b0) begin ldt_attr[16] <= 1'b0; tstep <= 6'd33; end
-                else if (ldt_sel[2] || sel_oob({ldt_sel[15:2], 2'b00})) `C_FAULTE(10, {ldt_sel[15:2], 2'b00})
-                else `C_DESC(ldt_sel, 32)
-              end
+              end else cpl <= sel[1][1:0];
+              // LDT of the new task, loaded for a V86 task as well (i486 PRM
+              // 7.5, step 5). The old LDT is unusable from here on.
+              ldt_attr[16] <= 1'b0;
+              if (ldt_sel[15:2] == 14'b0) tstep <= 6'd33;
+              else if (ldt_sel[2] || sel_oob({ldt_sel[15:2], 2'b00})) `C_FAULTE(10, {ldt_sel[15:2], 2'b00})
+              else `C_DESC(ldt_sel, 32)
             end
             6'd32: begin
               if (dhi[12] || dhi[11:8] != 4'h2 || !dhi[15]) `C_FAULTE(10, {ldt_sel[15:2], 2'b00})
@@ -732,9 +732,10 @@
                 tstep <= 6'd33;
               end
             end
-            // CS of the new task.
+            // CS of the new task. A V86 task has no segment descriptors.
             6'd33: begin
-              if (sel[1][15:2] == 14'b0) `C_FAULT(10)
+              if (vm) tstep <= 6'd40;
+              else if (sel[1][15:2] == 14'b0) `C_FAULT(10)
               else if (sel_oob(sel[1])) `C_FAULTE(10, {sel[1][15:2], 2'b00})
               else `C_DESC(sel[1], 34)
             end

@@ -4,17 +4,26 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 
-from unicorn import (Uc, UcError, UC_ARCH_X86, UC_MODE_16, UC_HOOK_CODE,
+import ctypes
+import mmap
+
+from unicorn import (Uc, UcError, UC_ARCH_X86, UC_MODE_16, UC_MODE_32, UC_PROT_ALL, UC_HOOK_CODE,
                      UC_HOOK_INSN, UC_HOOK_INTR, UC_HOOK_MEM_READ,
                      UC_HOOK_MEM_WRITE, UC_MEM_READ, UC_MEM_WRITE)
 from unicorn import x86_const as x
+from unicorn.unicorn_const import UC_CTL_TLB_FLUSH
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import x87_model  # noqa: E402
 
 ROM_HASH = "ea664bfc414327ee0eff5b62484804774ccf95ddebf87c1e982d3d63aceeef62"
 DEFAULT_INSTRUCTION_BUDGET = 1_700_000
 REGS = [x.UC_X86_REG_EAX, x.UC_X86_REG_ECX, x.UC_X86_REG_EDX, x.UC_X86_REG_EBX,
         x.UC_X86_REG_ESP, x.UC_X86_REG_EBP, x.UC_X86_REG_ESI, x.UC_X86_REG_EDI]
+REGS_TUPLE = tuple(REGS)
 REGISTER_NAMES = (
     "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi",
     "eip", "eflags", "cs", "ss", "ds", "es", "fs", "gs",
@@ -43,6 +52,483 @@ class UnsupportedProtectedInterrupt(UnsupportedReferenceOperation):
 
 class UnsupportedPrivilegeTransition(UnsupportedProtectedInterrupt):
     """A gate would switch CPL and require the TSS stack path."""
+
+
+class LinearAddressFault(UnsupportedReferenceOperation):
+    """The oracle's own page walk found no present translation."""
+
+
+try:
+    from unicorn.unicorn_py3.unicorn import uclib as _LIB
+    from unicorn.unicorn_py3.unicorn import UcContext
+except ImportError:  # older binding layout
+    from unicorn.unicorn import _uc as _LIB
+    from unicorn.unicorn import UcContext
+
+
+class DualEngine:
+    """Two Unicorn engines sharing guest memory: 16-bit and 32-bit code.
+
+    Unicorn 2.1.4 in UC_MODE_16 truncates the emu_start IP to 16 bits, so it
+    cannot resume a 32-bit code segment above offset FFFFh. A UC_MODE_32
+    engine takes the full EIP. The CPU context moves between the engines when
+    the D bit of the current code segment changes, and the entered engine's
+    translation cache is flushed because the other engine may have written
+    code. Hooks are installed on both engines.
+    """
+
+    def __init__(self, size):
+        self._buffer = mmap.mmap(-1, size)
+        pointer = ctypes.addressof(ctypes.c_char.from_buffer(self._buffer))
+        self.engines = (Uc(UC_ARCH_X86, UC_MODE_16), Uc(UC_ARCH_X86, UC_MODE_32))
+        for engine in self.engines:
+            engine.mem_map_ptr(0, size, UC_PROT_ALL, pointer)
+        self.active = self.engines[0]
+        self.code32 = False
+        # Mirrors CR0.PG; the trace loop refreshes it after every step.
+        self.paging = False
+        self._size = size
+        self._value = ctypes.c_uint64(0)
+        self._batches = {}
+        self._callbacks = []
+
+    def select(self, code32):
+        if code32 == self.code32:
+            return
+        target = self.engines[int(code32)]
+        target.context_restore(self.active.context_save())
+        target.ctl_flush_tb()
+        if self.paging:
+            # The entered engine's softmmu TLB may hold translations from
+            # the last time it was active, under an older CR3.
+            target._Uc__ctl_w(UC_CTL_TLB_FLUSH)
+        self.active, self.code32 = target, code32
+
+    def refresh_paging(self):
+        self.paging = bool(self.fast_read(x.UC_X86_REG_CR0) & 0x80000000)
+
+    def _dword(self, address):
+        if address + 4 > self._size:
+            return None
+        return int.from_bytes(self._buffer[address:address + 4], "little")
+
+    def translate(self, linear):
+        """Linear to physical through the current page tables, or None.
+
+        Intel 241430-004 ch. 11: 4 KiB pages through CR3, PDE and PTE; a
+        PDE with PS=1 maps a 4 MiB page when CR4.PSE=1 (ch. 11 and
+        appendix H). This walk has no side effects: Unicorn sets the
+        Accessed and Dirty bits itself and reports no hook for them.
+        """
+        if not self.paging:
+            return linear
+        return page_walk(self._dword, self.fast_read(x.UC_X86_REG_CR3),
+                         self.fast_read(x.UC_X86_REG_CR4), linear)
+
+    def linear_read(self, address, size):
+        """Read guest memory by linear address (Unicorn's mem_read is physical)."""
+        if not self.paging:
+            return self.active.mem_read(address, size)
+        data = bytearray()
+        while size > 0:
+            chunk = min(size, 0x1000 - (address & 0xfff))
+            physical = self.translate(address)
+            if physical is None:
+                raise LinearAddressFault(f"linear {address:08x} is not present")
+            data += self.active.mem_read(physical, chunk)
+            address += chunk
+            size -= chunk
+        return data
+
+    def peek(self, address, size):
+        """Instruction bytes by linear address for the trace loop's decoding.
+
+        Bytes on a not-present page read as zero: the guest takes #PF when
+        it fetches them, and the row is then an exception entry. Zero is not
+        a prefix, REP or STI, so it changes no decoding decision.
+        """
+        if not self.paging:
+            return self.active.mem_read(address, size)
+        data = bytearray()
+        while size > 0:
+            chunk = min(size, 0x1000 - (address & 0xfff))
+            physical = self.translate(address)
+            data += bytes(chunk) if physical is None else self.active.mem_read(physical, chunk)
+            address += chunk
+            size -= chunk
+        return data
+
+    def restore_context_bytes(self, blob, code32):
+        """Load a context saved by context_save, possibly in another process."""
+        target = self.engines[int(code32)]
+        context = UcContext.__new__(UcContext)
+        context.__setstate__((blob, len(blob), UC_ARCH_X86,
+                              UC_MODE_32 if code32 else UC_MODE_16))
+        target.context_restore(context)
+        target.ctl_flush_tb()
+        target._Uc__ctl_w(UC_CTL_TLB_FLUSH)
+        self.active, self.code32 = target, code32
+        self.refresh_paging()
+
+    def hook_add(self, *args, **kwargs):
+        return tuple(engine.hook_add(*args, **kwargs) for engine in self.engines)
+
+    def hook_read_after(self, callback):
+        """UC_HOOK_MEM_READ_AFTER on both engines (value as loaded).
+
+        The Unicorn 2.1.4 Python binding has no handler for this hook type,
+        so the C callback is registered directly; its signature is the same
+        as UC_HOOK_MEM_READ.
+        """
+        from unicorn import UC_HOOK_MEM_READ_AFTER
+        from unicorn.unicorn_py3.unicorn import HOOK_MEM_ACCESS_CFUNC, uccallback
+        handles = []
+        for engine in self.engines:
+            @uccallback(engine, HOOK_MEM_ACCESS_CFUNC)
+            def trampoline(uc, access, address, size, value, key):
+                callback(uc, access, address, size, value, None)
+            self._callbacks.append(trampoline)
+            handles.append(engine._Uc__do_hook_add(UC_HOOK_MEM_READ_AFTER, trampoline, 1, 0))
+        return tuple(handles)
+
+    def hook_del(self, handles):
+        for engine, handle in zip(self.engines, handles):
+            engine.hook_del(handle)
+
+    def ctl_remove_cache(self, *args):
+        for engine in self.engines:
+            engine.ctl_remove_cache(*args)
+
+    def __getattr__(self, name):
+        return getattr(self.active, name)
+
+    # Plain integer registers through the C API: the Python wrapper's
+    # per-call register class lookup dominated the oracle's run time.
+    _TABLE_REGISTERS = (x.UC_X86_REG_GDTR, x.UC_X86_REG_IDTR, x.UC_X86_REG_LDTR, x.UC_X86_REG_TR)
+
+    def fast_read(self, register):
+        if register in self._TABLE_REGISTERS:
+            return self.active.reg_read(register)
+        # Unicorn writes only the register width; clear stale high bytes.
+        self._value.value = 0
+        _LIB.uc_reg_read(self.active._uch, register, ctypes.byref(self._value))
+        return self._value.value
+
+    def fast_batch(self, ids):
+        cache = self._batches.get(ids)
+        if cache is None:
+            values = (ctypes.c_uint64 * len(ids))()
+            regs = (ctypes.c_int * len(ids))(*ids)
+            ptrs = (ctypes.c_void_p * len(ids))(
+                *[ctypes.addressof(values) + 8 * i for i in range(len(ids))])
+            cache = self._batches[ids] = (values, regs, ptrs)
+        values, regs, ptrs = cache
+        ctypes.memset(values, 0, ctypes.sizeof(values))
+        _LIB.uc_reg_read_batch(self.active._uch, regs, ptrs, len(ids))
+        return list(values)
+
+
+class _Counter(ctypes.Structure):
+    _fields_ = [("count", ctypes.c_uint64), ("limit", ctypes.c_uint64), ("stop", ctypes.c_void_p)]
+
+
+def _install_counter(cpu, build_dir):
+    """Add the native instruction counter tb/ffwd.c to both engines."""
+    source = Path(__file__).with_name("ffwd.c")
+    library = Path(build_dir).resolve() / "ffwd.so"
+    subprocess.run(["cc", "-O2", "-shared", "-fPIC", "-o", str(library), str(source)], check=True)
+    callback = ctypes.cast(ctypes.CDLL(str(library)).ffwd_code, ctypes.c_void_p)
+    counter = _Counter(0, 0, ctypes.cast(_LIB.uc_emu_stop, ctypes.c_void_p).value)
+    for engine in cpu.engines:
+        handle = ctypes.c_size_t()
+        status = _LIB.uc_hook_add(engine._uch, ctypes.byref(handle), UC_HOOK_CODE, callback,
+                                  ctypes.byref(counter), ctypes.c_uint64(1), ctypes.c_uint64(0))
+        if status:
+            raise UcError(status)
+    return counter
+
+
+CHECKPOINT_FORMAT = 1
+# Unicorn 2.1.4 context blob layout (uc_context header, then CPUX86State),
+# measured by writing known values through reg_write and locating them.
+_CTX_SEGMENTS = 224     # ES, CS, SS, DS, FS, GS, LDT, TR; 24 bytes each
+_CTX_SEGMENT_NAMES = ("es", "cs", "ss", "ds", "fs", "gs", "ldtr", "tr")
+
+
+def context_segment_caches(blob):
+    """Decode QEMU's hidden segment caches from a context_save blob.
+
+    Each SegmentCache is selector (u32), base (u64), limit (u32) and flags
+    (u32, the descriptor's high dword bits 8..23 in place).
+    """
+    caches = {}
+    for i, name in enumerate(_CTX_SEGMENT_NAMES):
+        offset = _CTX_SEGMENTS + 24 * i
+        caches[name] = {
+            "selector": int.from_bytes(blob[offset:offset + 4], "little") & 0xffff,
+            "base": int.from_bytes(blob[offset + 8:offset + 16], "little") & 0xffffffff,
+            "limit": int.from_bytes(blob[offset + 16:offset + 20], "little"),
+            "flags": int.from_bytes(blob[offset + 20:offset + 24], "little"),
+        }
+    return caches
+
+
+_CHECKPOINT_REGISTERS = (
+    ("eax", x.UC_X86_REG_EAX), ("ecx", x.UC_X86_REG_ECX), ("edx", x.UC_X86_REG_EDX),
+    ("ebx", x.UC_X86_REG_EBX), ("esp", x.UC_X86_REG_ESP), ("ebp", x.UC_X86_REG_EBP),
+    ("esi", x.UC_X86_REG_ESI), ("edi", x.UC_X86_REG_EDI), ("eip", x.UC_X86_REG_EIP),
+    ("eflags", x.UC_X86_REG_EFLAGS), ("cr0", x.UC_X86_REG_CR0), ("cr2", x.UC_X86_REG_CR2),
+    ("cr3", x.UC_X86_REG_CR3), ("cr4", x.UC_X86_REG_CR4),
+    ("dr0", x.UC_X86_REG_DR0), ("dr1", x.UC_X86_REG_DR1), ("dr2", x.UC_X86_REG_DR2),
+    ("dr3", x.UC_X86_REG_DR3), ("dr6", x.UC_X86_REG_DR6), ("dr7", x.UC_X86_REG_DR7),
+    ("fip", x.UC_X86_REG_FIP), ("fcs", x.UC_X86_REG_FCS), ("fdp", x.UC_X86_REG_FDP), ("fds", x.UC_X86_REG_FDS),
+    ("fpcw", x.UC_X86_REG_FPCW), ("fpsw", x.UC_X86_REG_FPSW), ("fptag", x.UC_X86_REG_FPTAG),
+)
+
+
+def checkpoint_registers(uc):
+    """Readable architectural state for a checkpoint (the blob is authoritative)."""
+    state = {name: uc.reg_read(reg) for name, reg in _CHECKPOINT_REGISTERS}
+    for name, reg in (("gdtr", x.UC_X86_REG_GDTR), ("idtr", x.UC_X86_REG_IDTR)):
+        _, base, limit, _ = uc.reg_read(reg)
+        state[name] = {"base": base, "limit": limit}
+    state["segments"] = context_segment_caches(bytes(uc.context_save()))
+    state["st"] = [list(uc.reg_read(x.UC_X86_REG_FP0 + i)) for i in range(8)]
+    return state
+
+
+# EAX, EBX, ECX, EDX of CPUID on the P5 (SX948 D1)
+CPUID_LEAVES = {0: (1, 0x756e6547, 0x6c65746e, 0x49656e69), 1: (0x517, 0, 0, 0x1bf)}
+_PREFIXES = frozenset((0x26, 0x2e, 0x36, 0x3e, 0x64, 0x65, 0x66, 0x67, 0xf0, 0xf2, 0xf3))
+
+
+def _x87_escape(cpu, pc):
+    """(escape byte, ModR/M) of an ESC instruction at pc, (0x9b, 0) for
+    WAIT, or None. Prefixes are skipped."""
+    for offset in range(15):
+        byte = cpu.peek(pc + offset, 1)[0]
+        if byte in _PREFIXES:
+            continue
+        if 0xd8 <= byte <= 0xdf:
+            return byte, cpu.peek(pc + offset + 1, 1)[0]
+        if byte == 0x9b:
+            return byte, 0
+        return None
+    return None
+
+
+def _x87_state(cpu):
+    """FCW, FSW, tag word and the physical registers R0..R7 as 80-bit values."""
+    regs = []
+    for i in range(8):
+        mant, high = cpu.reg_read(x.UC_X86_REG_FP0 + i)
+        regs.append((high << 64) | mant)
+    return (cpu.reg_read(x.UC_X86_REG_FPCW), cpu.reg_read(x.UC_X86_REG_FPSW),
+            cpu.reg_read(x.UC_X86_REG_FPTAG), regs)
+# x87 escapes that only move control state; anything else is arithmetic,
+# a load/store of data, or a transcendental.
+_X87_CONTROL = frozenset(("fninit", "finit", "fldcw", "fnstcw", "fstcw", "fnstsw", "fstsw",
+                          "fnclex", "fclex", "wait", "fwait", "fnstenv", "fstenv", "fldenv",
+                          "fnsave", "fsave", "frstor", "fnop", "fdecstp", "fincstp",
+                          "ffree", "fsetpm", "fneni", "fndisi"))
+_SYSTEM_ONE_BYTE = {0xcc: "int3", 0xcd: "int", 0xce: "into", 0xcf: "iret", 0xf4: "hlt",
+                    0xfa: "cli", 0xfb: "sti", 0x9b: "wait", 0xe4: "in", 0xe5: "in",
+                    0xec: "in", 0xed: "in", 0xe6: "out", 0xe7: "out", 0xee: "out",
+                    0xef: "out", 0x9c: "pushf", 0x9d: "popf", 0x6c: "ins", 0x6d: "ins",
+                    0x6e: "outs", 0x6f: "outs"}
+_SYSTEM_TWO_BYTE = frozenset((
+    "lgdt", "lidt", "sgdt", "sidt", "lldt", "sldt", "ltr", "str", "lmsw", "smsw",
+    "clts", "invd", "wbinvd", "invlpg", "cpuid", "rdtsc", "rdmsr", "wrmsr", "verr",
+    "verw", "lar", "lsl", "rsm", "ud2", "rdpmc"))
+
+
+class GuestStats:
+    """Milestones and opcode histograms for the Quake discovery report.
+
+    Retirement indices use the archive's convention (zero-based, REP
+    grouped). Mnemonics come from Capstone, independent of the oracle.
+    """
+
+    def __init__(self, signatures=None):
+        from capstone import Cs, CS_ARCH_X86, CS_MODE_16, CS_MODE_32
+        self._cs = (Cs(CS_ARCH_X86, CS_MODE_16), Cs(CS_ARCH_X86, CS_MODE_32))
+        self._names = {}
+        self.signatures = dict(signatures or {})
+        self.milestones = {}
+        self.x87 = {}
+        self.x87_cpl3 = {}
+        self.system = {}
+        self.exceptions = {}
+        self.interrupts = {}
+        self.cr0_bits_seen = 0
+        self.cr4_bits_seen = 0
+        self.execs = []
+        self.text_writes = 0
+        self.crtc_start_writes = 0
+        self.mode_sets = []
+
+    def _mark(self, key, index):
+        self.milestones.setdefault(key, index)
+
+    def mnemonic(self, code, code32):
+        key = (bytes(code), code32)
+        name = self._names.get(key)
+        if name is None:
+            insn = next(self._cs[int(code32)].disasm(bytes(code), 0), None)
+            name = self._names[key] = (insn.mnemonic if insn else "(bad)")
+        return name
+
+    def retire(self, index, pc, code, code32, cr0, cr4, cpl, vm86, cs_changed):
+        self.cr0_bits_seen |= cr0
+        self.cr4_bits_seen |= cr4
+        if cr0 & 1:
+            self._mark("first_protected_mode", index)
+        if cr0 & 0x80000000:
+            self._mark("first_paging", index)
+        if code32:
+            self._mark("first_code32", index)
+        if cpl == 3 and cr0 & 1 and not vm86:
+            self._mark("first_cpl3", index)
+        if cs_changed:
+            for name, signature in self.signatures.items():
+                if bytes(code[:len(signature)]) == signature:
+                    self._mark(f"entry_{name}", index)
+        offset = 0
+        while offset < 4 and code[offset] in _PREFIXES:
+            offset += 1
+        opcode = code[offset]
+        if 0xd8 <= opcode <= 0xdf or opcode == 0x9b:
+            name = self.mnemonic(code, code32)
+            self.x87[name] = self.x87.get(name, 0) + 1
+            self._mark("first_x87", index)
+            if cpl == 3:
+                self.x87_cpl3[name] = self.x87_cpl3.get(name, 0) + 1
+                self._mark("first_x87_cpl3", index)
+            if name not in _X87_CONTROL:
+                self._mark("first_x87_arithmetic", index)
+                if cpl == 3:
+                    self._mark("first_x87_arithmetic_cpl3", index)
+        elif opcode == 0x0f:
+            name = self.mnemonic(code, code32)
+            if name == "mov":
+                name = self._control_move(code, offset)
+            if name in _SYSTEM_TWO_BYTE or name.startswith("mov ") or name == "(bad)":
+                self.system[name] = self.system.get(name, 0) + 1
+                self._mark(f"first_{name.replace(' ', '_').replace(',', '_')}", index)
+        elif opcode in _SYSTEM_ONE_BYTE:
+            name = _SYSTEM_ONE_BYTE[opcode]
+            self.system[name] = self.system.get(name, 0) + 1
+
+    @staticmethod
+    def _control_move(code, offset):
+        second = code[offset + 1]
+        register = (code[offset + 2] >> 3) & 7
+        kind = {0x20: "mov r,cr", 0x22: "mov cr,r", 0x21: "mov r,dr", 0x23: "mov dr,r",
+                0x24: "mov r,tr", 0x26: "mov tr,r"}.get(second)
+        return f"{kind}{register}" if kind else "mov"
+
+    def interrupt(self, index, vector, kind, mode, ax, cpl):
+        key = f"{kind} {mode} {vector:02x}"
+        if kind == "int" and vector in (0x10, 0x21, 0x31, 0x2f, 0x67, 0x15):
+            key += f" ah={ax >> 8:02x}"
+            if vector == 0x31:
+                key = f"{kind} {mode} 31 ax={ax:04x}"
+        self.interrupts[key] = self.interrupts.get(key, 0) + 1
+        if kind == "exception":
+            name = f"{vector:02x} cpl{cpl} {mode}"
+            self.exceptions[name] = self.exceptions.get(name, 0) + 1
+            self._mark(f"first_exception_{vector:02x}", index)
+        if kind == "int" and vector == 0x10 and ax >> 8 == 0:
+            self.mode_sets.append((index, ax & 0xff))
+            if ax & 0x7f == 0x13:
+                self._mark("first_mode13h_set", index)
+        if kind == "int" and vector == 0x10 and ax >> 8 in (0x0e, 0x09, 0x0a, 0x13):
+            self.text_writes += 1
+            self._mark("first_bios_text", index)
+            if "first_cpl3" in self.milestones:
+                self._mark("first_bios_text_after_cpl3", index)
+
+    def port_write(self, index, port, value, last_crtc_index):
+        if port == 0x3d4 and value in (0x0c, 0x0d):
+            self.crtc_start_writes += 1
+            if "first_mode13h_set" in self.milestones:
+                self._mark("first_crtc_start_address_after_mode13h", index)
+
+    def state(self):
+        return {key: value for key, value in self.__dict__.items()
+                if key not in ("_cs", "_names", "signatures")}
+
+    def load(self, state):
+        for key, value in state.items():
+            setattr(self, key, value)
+
+    def brief(self):
+        return " ".join(f"{k}={v}" for k, v in sorted(self.milestones.items(), key=lambda i: i[1]))[-400:]
+
+    def summary(self):
+        return {
+            "milestones": dict(sorted(self.milestones.items(), key=lambda i: i[1])),
+            "x87_histogram": dict(sorted(self.x87.items(), key=lambda i: -i[1])),
+            "x87_cpl3_histogram": dict(sorted(self.x87_cpl3.items(), key=lambda i: -i[1])),
+            "system_histogram": dict(sorted(self.system.items(), key=lambda i: -i[1])),
+            "exceptions": self.exceptions,
+            "interrupts": dict(sorted(self.interrupts.items(), key=lambda i: -i[1])),
+            "cr0_bits_seen": f"0x{self.cr0_bits_seen:08x}",
+            "cr4_bits_seen": f"0x{self.cr4_bits_seen:08x}",
+            "execs": self.execs,
+            "bios_text_calls": self.text_writes,
+            "crtc_start_address_writes": self.crtc_start_writes,
+            "video_mode_sets": self.mode_sets,
+        }
+
+
+_CAPSTONE32 = None
+
+
+def _code32_flag_mask(code):
+    """Defined-flag mask for an instruction in 32-bit code.
+
+    Capstone, an independent disassembler, names the instruction. Flags that
+    Intel 241430-004 ch. 25 leaves undefined are excluded. The RTL follows
+    QEMU for undefined shift, multiply and logic flags, so those stay checked.
+    """
+    global _CAPSTONE32
+    if _CAPSTONE32 is None:
+        from capstone import Cs, CS_ARCH_X86, CS_MODE_32
+        _CAPSTONE32 = Cs(CS_ARCH_X86, CS_MODE_32)
+    insn = next(_CAPSTONE32.disasm(bytes(code), 0), None)
+    name = insn.mnemonic if insn else ""
+    if name in ("bt", "bts", "btr", "btc"):
+        return 0xf76b
+    if name in ("bsf", "bsr"):
+        return 0xf76a
+    if name in ("aam", "aad", "daa", "das", "aaa", "aas"):
+        return 0xf72a
+    return 0xffff
+
+
+def write_start(output_dir, name, state, memory):
+    """Processor and display state for tb_replay.sv to start a resumed archive.
+
+    NAME.start holds hexadecimal words in the order the bench reads them;
+    NAME.ram is the binary memory image.
+    """
+    r = state["registers"]
+    s = r["segments"]
+    words = [state["index"], state["total_accesses"]]
+    words += [r[k] for k in ("eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi", "eip", "eflags",
+                             "cr0", "cr2", "cr3", "cr4", "dr0", "dr1", "dr2", "dr3", "dr6", "dr7")]
+    for k in ("es", "cs", "ss", "ds", "fs", "gs", "ldtr", "tr"):
+        words += [s[k]["selector"], s[k]["base"], s[k]["limit"], s[k]["flags"]]
+    for k in ("gdtr", "idtr"):
+        words += [r[k]["base"], r[k]["limit"]]
+    words += [r[k] for k in ("fpcw", "fpsw", "fptag", "fip", "fcs", "fdp", "fds")]
+    words += [high << 64 | low for low, high in r["st"]]
+    v = state.get("video")
+    if v:
+        words += [v[k] for k in ("seq_index", "crtc_index", "map", "mode", "start", "dac_write", "dac_phase")] + v["dac"]
+    (output_dir / f"{name}.start").write_text("\n".join(f"{w:x}" for w in words) + "\n")
+    (output_dir / f"{name}.ram").write_bytes(memory)
 
 
 class ReferenceTraceArchive:
@@ -92,6 +578,30 @@ class ReferenceTraceArchive:
             json.dumps(status, indent=2, sort_keys=True) + "\n")
 
 
+class _LazyFile:
+    """A text file created on the first write, so legacy archives gain no files."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.stream = None
+
+    def remove_stale(self):
+        try:
+            self.path.unlink()
+        except FileNotFoundError:
+            pass
+
+    def write(self, text):
+        if self.stream is None:
+            self.stream = self.path.open("w")
+        self.stream.write(text)
+
+    def close(self):
+        if self.stream is not None:
+            self.stream.close()
+            self.stream = None
+
+
 def _decode_segment_descriptor(selector, address, raw):
     limit = int.from_bytes(raw[0:2], "little") | ((raw[6] & 0x0f) << 16)
     if raw[6] & 0x80:
@@ -115,25 +625,6 @@ def _gdt_segment_descriptor(uc, selector):
         raise ProtectedInterruptFault(f"SS selector {selector:04x} is outside the GDT")
     address = table_base + index
     return _decode_segment_descriptor(selector, address, uc.mem_read(address, 8))
-
-
-def _instruction_loads_ss(uc, pc):
-    """Recognize the supported instructions that reload SS's hidden cache."""
-    data = uc.mem_read(pc, 8)
-    offset = 0
-    prefixes = (0x26, 0x2e, 0x36, 0x3e, 0x64, 0x65, 0x66, 0x67, 0xf0, 0xf2, 0xf3)
-    while offset < len(data) and data[offset] in prefixes:
-        offset += 1
-    if offset >= len(data):
-        return False
-    opcode = data[offset]
-    if opcode == 0x17:  # POP SS
-        return True
-    if opcode == 0x8e and offset + 1 < len(data):  # MOV Sreg,r/m16
-        return ((data[offset + 1] >> 3) & 7) == 2
-    if opcode == 0x0f and offset + 1 < len(data):  # LSS r16,m16:16
-        return data[offset + 1] == 0xb2
-    return False
 
 
 def _register_snapshot(uc):
@@ -162,154 +653,385 @@ def _window_record(index, pc, instruction_bytes, before, after, accesses):
     }
 
 
+def page_walk(read_dword, cr3, cr4, linear):
+    """Linear to physical through 32-bit page tables, or None if not present.
+
+    Intel 241430-004 ch. 11 (paging): CR3 selects the page directory, bits
+    31..22 index the PDE and bits 21..12 the PTE. A PDE with PS=1 maps a
+    4 MiB page when CR4.PSE=1 (appendix H). No Accessed/Dirty side effects.
+    """
+    linear &= 0xffffffff
+    pde = read_dword((cr3 & 0xfffff000) | ((linear >> 20) & 0xffc))
+    if pde is None or not pde & 1:
+        return None
+    if pde & 0x80 and cr4 & 0x10:
+        return (pde & 0xffc00000) | (linear & 0x3fffff)
+    pte = read_dword((pde & 0xfffff000) | ((linear >> 10) & 0xffc))
+    if pte is None or not pte & 1:
+        return None
+    return (pte & 0xfffff000) | (linear & 0xfff)
+
+
+class _GuestMemory:
+    """Linear-address reads and writes for interrupt entry.
+
+    Unicorn's mem_read/mem_write take physical addresses. Each transfer is
+    split at 4 KiB page boundaries; the logged address is the physical
+    address of the first byte.
+    """
+
+    def __init__(self, uc):
+        self.uc = uc
+        self.paging = bool(uc.reg_read(x.UC_X86_REG_CR0) & 0x80000000)
+        self.cr3 = uc.reg_read(x.UC_X86_REG_CR3)
+        self.cr4 = uc.reg_read(x.UC_X86_REG_CR4)
+
+    def _dword(self, address):
+        try:
+            return int.from_bytes(self.uc.mem_read(address, 4), "little")
+        except UcError:
+            return None
+
+    def translate(self, linear):
+        if not self.paging:
+            return linear & 0xffffffff
+        return page_walk(self._dword, self.cr3, self.cr4, linear)
+
+    def _pieces(self, linear, size):
+        while size > 0:
+            chunk = min(size, 0x1000 - (linear & 0xfff))
+            physical = self.translate(linear)
+            if physical is None:
+                raise UnsupportedProtectedInterrupt(
+                    f"interrupt entry touches non-present linear {linear:08x} (nested #PF)")
+            yield physical, chunk
+            linear += chunk
+            size -= chunk
+
+    def read(self, linear, size):
+        data = bytearray()
+        first = None
+        for physical, chunk in self._pieces(linear, size):
+            first = physical if first is None else first
+            data += self.uc.mem_read(physical, chunk)
+        return first, bytes(data)
+
+    def write(self, linear, data):
+        first = None
+        offset = 0
+        for physical, chunk in self._pieces(linear, len(data)):
+            first = physical if first is None else first
+            self.uc.mem_write(physical, bytes(data[offset:offset + chunk]))
+            offset += chunk
+        return first
+
+
+# Unicorn 2.1.4 keeps QEMU's pending exception error code here (measured
+# with #GP(1234h) from MOV DS and #PF(2) from a supervisor write).
+_CTX_ERROR_CODE = 5424
+# Vectors that push an error code: Intel 241430-004 ch. 14, table 14-6.
+ERROR_CODE_VECTORS = frozenset((8, 10, 11, 12, 13, 14, 17))
+
+
+def context_error_code(blob):
+    return int.from_bytes(blob[_CTX_ERROR_CODE:_CTX_ERROR_CODE + 4], "little")
+
+
+# QEMU's CPUX86State.old_exception ("exception in flight"), measured: it
+# changes from -1 to 14 when a #PF reaches the hook.
+_CTX_OLD_EXCEPTION = 5536
+
+
+def end_exception_delivery(uc):
+    """Mark the exception delivered, as QEMU's do_interrupt_all does.
+
+    Unicorn 2.1.4 hands protected-mode exceptions to UC_HOOK_INTR and never
+    runs QEMU's delivery, so old_exception keeps the vector. The next
+    contributory fault or #PF is then raised as #DF (QEMU check_exception;
+    Intel 241430-004 ch. 14, double-fault conditions). Measured: a second
+    #PF became vector 8. Clearing it after a successful entry restores the
+    architectural rule, which only applies to faults during delivery.
+    """
+    context = uc.context_save()
+    address = ctypes.cast(context.context, ctypes.c_void_p).value + _CTX_OLD_EXCEPTION
+    field = ctypes.c_int32.from_address(address)
+    if field.value != -1:
+        field.value = -1
+        uc.context_restore(context)
+
+
+def _cache_descriptor(cache):
+    """A hidden segment cache in the _decode_segment_descriptor layout."""
+    flags = cache["flags"]
+    return {"selector": cache["selector"], "address": None, "raw": None,
+            "base": cache["base"], "limit": cache["limit"],
+            "access": (flags >> 8) & 0xff, "flags": (flags >> 16) & 0xff}
+
+
+def _read_descriptor(memory, uc, selector, transactions, instruction_index, what):
+    """Fetch a GDT or LDT descriptor as two logged dword reads."""
+    if selector & 4:
+        cache = context_segment_caches(bytes(uc.context_save()))["ldtr"]
+        if cache["selector"] & 0xfffc == 0:
+            raise ProtectedInterruptFault(f"{what} selector {selector:04x} names a null LDT")
+        table, limit = cache["base"], cache["limit"]
+    else:
+        _, table, limit, _ = uc.reg_read(x.UC_X86_REG_GDTR)
+    index = selector & 0xfff8
+    if index + 7 > limit:
+        raise ProtectedInterruptFault(f"{what} selector {selector:04x} is outside its table")
+    linear = table + index
+    raw = b""
+    physical = None
+    for offset in (0, 4):
+        address, data = memory.read(linear + offset, 4)
+        physical = address if physical is None else physical
+        transactions.append((instruction_index, 0, address, 4, int.from_bytes(data, "little")))
+        raw += data
+    descriptor = _decode_segment_descriptor(selector, physical, raw)
+    descriptor["linear"] = linear
+    return descriptor
+
+
+def _set_segment_cache(uc, index, selector, base, limit, flags):
+    """Write one QEMU SegmentCache (_CTX_SEGMENTS layout) into the CPU state."""
+    context = uc.context_save()
+    address = ctypes.cast(context.context, ctypes.c_void_p).value + _CTX_SEGMENTS + 24 * index
+    ctypes.c_uint32.from_address(address).value = selector
+    ctypes.c_uint64.from_address(address + 8).value = base
+    ctypes.c_uint32.from_address(address + 16).value = limit
+    ctypes.c_uint32.from_address(address + 20).value = flags
+    uc.context_restore(context)
+
+
+def _load_inner_stack(uc, ss, esp, big_stack, descriptor=None):
+    """Load SS:ESP for a more privileged level through Unicorn's own loader.
+
+    Unicorn's reg_write(SS) checks RPL and DPL against the current CPL, so a
+    ring 3 caller cannot name a ring 0 stack. With CR0.PE briefly clear the
+    write takes the real-mode path, whose cache has DPL 0, which sets CPL 0
+    (QEMU cpu_x86_load_seg_cache). The protected-mode reload that follows
+    loads the real descriptor and sets CPL from its DPL.
+    """
+    cr0 = uc.reg_read(x.UC_X86_REG_CR0)
+    uc.reg_write(x.UC_X86_REG_CR0, cr0 & ~1)
+    uc.reg_write(x.UC_X86_REG_SS, ss & 0xfffc)
+    uc.reg_write(x.UC_X86_REG_CR0, cr0)
+    uc.reg_write(x.UC_X86_REG_SS, ss)
+    if descriptor is not None:
+        # Measured (Quake under CWSDPMI, CR0 = E0000019h): with paging on the
+        # protected-mode reg_write(SS) can leave the real-mode cache (base
+        # selector*16) in place. Install the descriptor's cache then; the CS
+        # load that follows recomputes QEMU's SS32/ADDSEG flags from it.
+        raw = descriptor["raw"]
+        e1 = int.from_bytes(raw[0:4], "little")
+        e2 = int.from_bytes(raw[4:8], "little")
+        base = (e1 >> 16) | ((e2 & 0xff) << 16) | (e2 & 0xff000000)
+        limit = (e1 & 0xffff) | (e2 & 0xf0000)
+        if e2 & 0x800000:
+            limit = (limit << 12) | 0xfff
+        cache = context_segment_caches(bytes(uc.context_save()))["ss"]
+        if (cache["selector"], cache["base"], cache["limit"], cache["flags"]) != (ss, base, limit, e2):
+            _set_segment_cache(uc, 2, ss, base, limit, e2)
+    if big_stack:
+        uc.reg_write(x.UC_X86_REG_ESP, esp)
+    else:
+        uc.reg_write(x.UC_X86_REG_SP, esp & 0xffff)
+
+
 def protected_interrupt_entry(uc, vector, transactions, instruction_index,
-                              cached_ss=None):
-    """Apply a same-CPL, 32-bit interrupt-gate entry in protected mode.
+                              cached_ss=None, *, kind="int", error_code=None, int_length=2):
+    """Enter an interrupt, trap or exception through a protected-mode IDT gate.
 
     Architectural basis: Intel Pentium Processor Family Developer's Manual,
-    vol. 3, order 241430-004 (July 1995), ch. 14 §§14.6–14.7.1.3 and ch. 25
-    pp. 25-173–177. A 32-bit gate selects a dword frame regardless of the
-    target code segment's D bit (ch. 21 §21.4.3); the target CS descriptor
-    then supplies the hidden code base and default 16-bit execution size.
-    Same-CPL entry pushes EFLAGS, padded CS and EIP on the existing SS stack.
-    An interrupt gate clears IF, TF and NT. RF is cleared at successful INT
-    retirement, and Intel ch. 14 §14.3.3 says the pushed RF image is zero.
+    vol. 3, order 241430-004 (July 1995), ch. 14 §§14.6-14.7 (interrupt and
+    trap gates, stack switching, error codes) and the INT pseudo-code in
+    ch. 25 pp. 25-173..177. Rules applied, all checked before any write:
 
-    The oracle models no exception delivery, task gates, privilege stack
-    switches, LDT descriptors, trap gates, VM86, paging, 32-bit target code,
-    or 32-bit SS stack pointers. All descriptor and frame checks happen
-    before the first frame write.
+    * The IDT limit must cover the gate. Gate types 6/7 (16-bit) and E/F
+      (32-bit) are interrupt/trap gates; task gates (5) are not modeled.
+    * INT n, INT3 and INTO (`kind == "int"`) need gate DPL >= CPL;
+      exceptions and external interrupts ignore gate DPL.
+    * The target code descriptor (GDT or LDT) must be present code with
+      DPL <= CPL. A nonconforming target with DPL < CPL switches to the
+      stack of level DPL from the current 32-bit (or 16-bit) TSS:
+      ESP0/SS0 at TSS+4/+8 (+8 per level), SP/SS at +2/+4 (+4 per level).
+      The new SS must have RPL = DPL, descriptor DPL = DPL, and be a
+      present writable data segment.
+    * The frame on the new stack is SS, ESP (outer level only), EFLAGS,
+      CS, EIP, then the error code for vectors 8, 10..14 and 17 when they
+      come from an exception. A 32-bit gate pushes dwords, a 16-bit gate
+      words. CS and SS are zero-extended, as QEMU writes them.
+    * Both gate kinds clear TF, NT, RF and VM; an interrupt gate also
+      clears IF. The saved EFLAGS image has RF clear.
+    * CS.RPL becomes the new CPL. P5 sets a clear Accessed bit in a loaded
+      descriptor (ch. 11 p. 11-14, ch. 23 §23.2.16).
+
+    The current SS comes from `cached_ss` if given (tests), otherwise from
+    Unicorn's hidden segment cache. Descriptor tables and stacks are linear
+    addresses and pass through the page tables; logged transfers carry the
+    physical address of their first byte. Unicorn reports the faulting EIP
+    for exceptions and the next EIP for INT n; that EIP is pushed.
     """
     if not (uc.reg_read(x.UC_X86_REG_CR0) & 1):
         raise ValueError("protected_interrupt_entry requires CR0.PE=1")
-    if uc.reg_read(x.UC_X86_REG_CR0) & 0x80000000:
-        raise UnsupportedProtectedInterrupt("paging is outside this oracle")
     if uc.reg_read(x.UC_X86_REG_EFLAGS) & 0x20000:
         raise UnsupportedProtectedInterrupt("VM86 interrupt entry is outside this oracle")
+    memory = _GuestMemory(uc)
+    caches = context_segment_caches(bytes(uc.context_save()))
+    cpl = caches["cs"]["selector"] & 3
 
-    cpl = uc.reg_read(x.UC_X86_REG_CS) & 3
-    idt_selector, idt_base, idt_limit, _ = uc.reg_read(x.UC_X86_REG_IDTR)
-    del idt_selector
+    _, idt_base, idt_limit, _ = uc.reg_read(x.UC_X86_REG_IDTR)
     gate_offset = vector * 8
     if gate_offset + 7 > idt_limit:
         raise ProtectedInterruptFault(f"IDT limit excludes vector {vector:02x}")
-    gate_address = idt_base + gate_offset
+    gate = b""
     for offset in (0, 4):
-        value = int.from_bytes(uc.mem_read(gate_address + offset, 4), "little")
-        transactions.append((instruction_index, 0, gate_address + offset, 4, value))
-    gate = uc.mem_read(gate_address, 8)
+        address, data = memory.read(idt_base + gate_offset + offset, 4)
+        transactions.append((instruction_index, 0, address, 4, int.from_bytes(data, "little")))
+        gate += data
     gate_access = gate[5]
-    gate_type = gate_access & 0x0f
-    if gate[4] != 0 or gate_access & 0x10 or gate_type not in (0x0e, 0x0f):
+    gate_type = gate_access & 0x1f
+    if gate_type == 0x05:
+        raise UnsupportedProtectedInterrupt(f"IDT vector {vector:02x} is a task gate")
+    # ASSUMPTION (kept from the Doom oracle): a nonzero gate byte 4 stops
+    # the oracle. QEMU ignores the byte; no guest has been seen to set it.
+    if gate[4] != 0 or gate_type not in (0x06, 0x07, 0x0e, 0x0f):
         raise ProtectedInterruptFault(f"IDT vector {vector:02x} is not an interrupt/trap gate")
-    if gate_type == 0x0f:
-        raise UnsupportedProtectedInterrupt("32-bit trap gates are not modeled")
+    gate32 = bool(gate_type & 0x08)
+    trap = bool(gate_type & 0x01)
+    if kind == "int" and ((gate_access >> 5) & 3) < cpl:
+        # Intel 241430-004 INT pseudo-code: #GP(vector * 8 + 2), raised as a
+        # fault on the INT instruction after the gate read. QEMU does the
+        # same (do_interrupt_protected). Unicorn has already advanced EIP.
+        uc.reg_write(x.UC_X86_REG_EIP, (uc.reg_read(x.UC_X86_REG_EIP) - int_length) & 0xffffffff)
+        return protected_interrupt_entry(uc, 13, transactions, instruction_index, cached_ss,
+                                         kind="exception", error_code=vector * 8 + 2)
     if not gate_access & 0x80:
         raise ProtectedInterruptFault(f"IDT vector {vector:02x} gate is not present")
-    if ((gate_access >> 5) & 3) < cpl:
-        raise ProtectedInterruptFault(f"IDT vector {vector:02x} gate DPL rejects CPL {cpl}")
 
     target_selector = int.from_bytes(gate[2:4], "little")
-    if target_selector & 0xfff8 == 0:
+    if target_selector & 0xfffc == 0:
         raise ProtectedInterruptFault("interrupt gate has a null code selector")
-    if target_selector & 4:
-        raise UnsupportedProtectedInterrupt("LDT interrupt targets are not modeled")
-    _, gdt_base, gdt_limit, _ = uc.reg_read(x.UC_X86_REG_GDTR)
-    target_index = target_selector & 0xfff8
-    if target_index + 7 > gdt_limit:
-        raise ProtectedInterruptFault(
-            f"target selector {target_selector:04x} is outside the GDT")
-    target_address = gdt_base + target_index
-    for offset in (0, 4):
-        value = int.from_bytes(uc.mem_read(target_address + offset, 4), "little")
-        transactions.append((instruction_index, 0, target_address + offset, 4, value))
-    target_raw = uc.mem_read(target_address, 8)
-    target = _decode_segment_descriptor(target_selector, target_address, target_raw)
+    target = _read_descriptor(memory, uc, target_selector, transactions,
+                              instruction_index, "target")
     access = target["access"]
     if not access & 0x10 or not access & 0x08:
         raise ProtectedInterruptFault("interrupt target is not a code segment")
     if not access & 0x80:
         raise ProtectedInterruptFault("interrupt target code segment is not present")
-    conforming = bool(access & 0x04)
     target_dpl = (access >> 5) & 3
-    if conforming:
-        if target_dpl > cpl:
-            raise ProtectedInterruptFault("conforming target is less privileged than caller")
-    elif target_dpl < cpl:
-        raise UnsupportedPrivilegeTransition(
-            "interrupt entry to a more privileged segment needs a TSS stack switch")
-    elif target_dpl > cpl:
+    if target_dpl > cpl:
         raise ProtectedInterruptFault("interrupt target is less privileged than caller")
-    if target["flags"] & 0x40:
-        raise UnsupportedProtectedInterrupt("32-bit interrupt target code is not modeled")
-    target_ip = int.from_bytes(gate[0:2] + gate[6:8], "little")
-    if target_ip > 0xffff or target_ip > target["limit"]:
-        raise ProtectedInterruptFault("interrupt target offset exceeds the 16-bit code limit")
+    new_cpl = cpl if access & 0x04 else target_dpl
+    target_ip = int.from_bytes(gate[0:2] + (gate[6:8] if gate32 else b"\0\0"), "little")
+    if target_ip > target["limit"] or (not target["flags"] & 0x40 and target_ip > 0xffff):
+        raise ProtectedInterruptFault("interrupt target offset exceeds the code limit")
 
-    ss = uc.reg_read(x.UC_X86_REG_SS)
-    if cached_ss is None:
-        raise UnsupportedProtectedInterrupt("current hidden SS cache is unavailable")
-    stack = cached_ss
-    if (stack["selector"] & 0xfffc) != (ss & 0xfffc):
-        raise ValueError("cached SS descriptor does not match the current SS selector")
+    flags = uc.reg_read(x.UC_X86_REG_EFLAGS) & 0xffffffff
+    old_cs = caches["cs"]["selector"]
+    old_eip = uc.reg_read(x.UC_X86_REG_EIP) & 0xffffffff
+    old_ss = caches["ss"]["selector"]
+    old_esp = uc.reg_read(x.UC_X86_REG_ESP) & 0xffffffff
+    push_error = kind == "exception" and vector in ERROR_CODE_VECTORS
+    if push_error and error_code is None:
+        error_code = context_error_code(bytes(uc.context_save()))
+
+    if new_cpl < cpl:
+        tss = caches["tr"]
+        tss_type = (tss["flags"] >> 8) & 0x0f
+        if tss_type not in (0x09, 0x0b, 0x01, 0x03):
+            raise ProtectedInterruptFault("TR does not hold a TSS")
+        tss32 = bool(tss_type & 0x08)
+        esp_offset, ss_offset, esp_size = (
+            (4 + 8 * new_cpl, 8 + 8 * new_cpl, 4) if tss32 else (2 + 4 * new_cpl, 4 + 4 * new_cpl, 2))
+        if ss_offset + 1 > tss["limit"]:
+            raise ProtectedInterruptFault("TSS limit excludes the inner stack pointer")
+        address, data = memory.read(tss["base"] + esp_offset, esp_size)
+        new_sp = int.from_bytes(data, "little")
+        transactions.append((instruction_index, 0, address, esp_size, new_sp))
+        address, data = memory.read(tss["base"] + ss_offset, 2)
+        new_ss = int.from_bytes(data, "little")
+        transactions.append((instruction_index, 0, address, 2, new_ss))
+        if new_ss & 0xfffc == 0 or new_ss & 3 != new_cpl:
+            raise ProtectedInterruptFault(f"TSS stack selector {new_ss:04x} is invalid for CPL {new_cpl}")
+        stack = _read_descriptor(memory, uc, new_ss, transactions, instruction_index, "stack")
+        stack_selector = new_ss
+        outer = True
+    else:
+        if cached_ss is not None:
+            if (cached_ss["selector"] & 0xfffc) != (old_ss & 0xfffc):
+                raise ValueError("cached SS descriptor does not match the current SS selector")
+            stack = cached_ss
+        else:
+            stack = _cache_descriptor(caches["ss"])
+        stack_selector = old_ss
+        new_sp = old_esp
+        outer = False
     stack_access = stack["access"]
     if (not stack_access & 0x10 or stack_access & 0x08 or
             not stack_access & 0x02 or not stack_access & 0x80):
-        raise ProtectedInterruptFault("current SS is not a present writable data segment")
-    if (((stack_access >> 5) & 3) != cpl or (ss & 3) != cpl):
-        raise ProtectedInterruptFault("current SS privilege does not match CPL")
-    if stack["flags"] & 0x40:
-        raise UnsupportedProtectedInterrupt("32-bit SS stack pointers are not modeled")
-
-    sp = uc.reg_read(x.UC_X86_REG_SP)
+        raise ProtectedInterruptFault("interrupt stack is not a present writable data segment")
+    if ((stack_access >> 5) & 3) != new_cpl or (stack_selector & 3) != new_cpl:
+        raise ProtectedInterruptFault("interrupt stack privilege does not match the new CPL")
+    # The B bit selects ESP for a 32-bit stack, SP otherwise.
+    big_stack = bool(stack["flags"] & 0x40)
+    sp_mask = 0xffffffff if big_stack else 0xffff
+    sp = new_sp & sp_mask
+    width = 4 if gate32 else 2
+    saved_flags = flags & ~0x10000  # RF is not copied into the frame.
+    values = ([old_ss, old_esp] if outer else []) + [saved_flags, old_cs, old_eip]
+    if push_error:
+        values.append(error_code)
     stack_limit = stack["limit"]
     expand_down = bool(stack_access & 0x04)
     frame_offsets = []
-    for _ in range(3):
-        sp = (sp - 4) & 0xffff
-        end = sp + 3
+    for _ in values:
+        sp = (sp - width) & sp_mask
+        end = sp + width - 1
         if expand_down:
-            in_limit = sp > stack_limit and end <= 0xffff
+            in_limit = sp > stack_limit and end <= sp_mask
         else:
             in_limit = end <= stack_limit
         if not in_limit:
-            raise ProtectedInterruptFault("32-bit interrupt frame exceeds current SS limit")
+            raise ProtectedInterruptFault("interrupt frame exceeds the stack limit")
         frame_offsets.append(sp)
+    value_mask = (1 << (8 * width)) - 1
+    for offset in frame_offsets:  # Probe every page before the first write.
+        memory.read(stack["base"] + offset, width)
 
-    # A 32-bit gate pushes 32-bit EFLAGS, then a padded CS, then EIP.
-    # The first push is highest in the final stack image; SP ends at EIP.
-    old_cs = uc.reg_read(x.UC_X86_REG_CS)
-    old_eip = uc.reg_read(x.UC_X86_REG_EIP) & 0xffffffff
-    flags = uc.reg_read(x.UC_X86_REG_EFLAGS) & 0xffffffff
-    saved_flags = flags & ~0x10000  # RF is not copied into the interrupt frame.
-    stack_values = (saved_flags, old_cs, old_eip)
-    for offset, value in zip(frame_offsets, stack_values):
-        address = stack["base"] + offset
-        uc.mem_write(address, value.to_bytes(4, "little"))
-        transactions.append((instruction_index, 1, address, 4, value))
+    for offset, value in zip(frame_offsets, values):
+        value &= value_mask
+        address = memory.write(stack["base"] + offset, value.to_bytes(width, "little"))
+        transactions.append((instruction_index, 1, address, width, value))
+    for descriptor in ((stack, target) if outer else (target,)):
+        if not descriptor["access"] & 1:
+            descriptor["access"] |= 1
+            address = memory.write(descriptor["linear"] + 5, bytes((descriptor["access"],)))
+            transactions.append((instruction_index, 1, address, 1, descriptor["access"]))
 
-    # Intel 241430-004 ch. 11 p. 11-14 and ch. 23 §23.2.16: P5 sets a clear
-    # code-segment Accessed bit while loading CS. Keep this write separate
-    # from the logical interrupt frame transfers in the trace.
-    if not access & 1:
-        access_address = target_address + 5
-        access |= 1
-        uc.mem_write(access_address, bytes((access,)))
-        transactions.append((instruction_index, 1, access_address, 1, access))
-
-    target_cs = target_index | cpl  # INT loads CS.RPL with the current CPL.
-    uc.reg_write(x.UC_X86_REG_SP, sp)
-    uc.reg_write(x.UC_X86_REG_EFLAGS, flags & ~0x14300)
-    if target_cs != old_cs:
+    target_cs = (target_selector & 0xfffc) | new_cpl
+    if outer:
+        _load_inner_stack(uc, stack_selector, sp, big_stack, stack)
+    elif big_stack:
+        uc.reg_write(x.UC_X86_REG_ESP, sp)
+    else:
+        uc.reg_write(x.UC_X86_REG_SP, sp)
+    uc.reg_write(x.UC_X86_REG_EFLAGS, flags & ~(0x34100 if trap else 0x34300))
+    if target_cs != old_cs or outer:
         uc.reg_write(x.UC_X86_REG_CS, target_cs)
     uc.reg_write(x.UC_X86_REG_EIP, target_ip)
-    return target["base"]
+    if kind == "exception":
+        end_exception_delivery(uc)
+    return target["base"], bool(target["flags"] & 0x40)
 
 
 def generate(rom, name, response, stop, vga=None, drive=None, *,
              instruction_budget=DEFAULT_INSTRUCTION_BUDGET,
              output_dir=Path("work"), trace_window=None, explore=False,
-             record_reference=False):
+             record_reference=False, stop_code32=False, timer=False,
+             resume=None, save_states=(), save_state_every=None, state_dir=None,
+             progress=None, stats=None, state_at_end=False, fast_forward=False):
     """Run one BIOS fixture, optionally emitting a bounded diagnostic window.
 
     A retirement index is zero-based: index 0 is the first executed opcode.
@@ -319,6 +1041,19 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
     Reference recording streams the legacy trace and memory formats to disk,
     allowing later prefix exports without another Unicorn execution. It may
     also capture that same bounded JSONL window in the same execution.
+
+    Address convention (tb/README_paging_reference.md): row PCs are linear
+    (code-segment base + EIP); memory transfers carry the physical address
+    of their first byte, as Unicorn's memory hooks report it. Page-walk
+    reads and Accessed/Dirty writes are not transfers: Unicorn makes them
+    without hooks.
+
+    fast_forward (exploration only) lets Unicorn run natively between timer
+    ticks, interrupts and exceptions, to reach a far checkpoint. The normal
+    path then executes the interrupted instruction. Differences: every REP
+    iteration counts as an instruction, RDTSC reads the host's counter, x87
+    transcendentals keep the host libm's rounding. A checkpoint reached this way is a valid start for an
+    exact recording, but its index is not that of an exact run.
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -326,6 +1061,8 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         raise ValueError("instruction_budget must be positive")
     if explore and trace_window is None:
         raise ValueError("exploration requires a bounded trace_window")
+    if fast_forward and (not explore or not timer):
+        raise ValueError("fast_forward requires exploration with the timer")
     if explore and record_reference:
         raise ValueError("exploration windows and full reference recording are separate modes")
     if record_reference and drive is None:
@@ -350,10 +1087,14 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
                 pass
 
     archive = ReferenceTraceArchive(output_dir, name) if record_reference else None
+    # Side files that only exist when the guest uses paging or the x87.
+    fpu_log = _LazyFile(output_dir / f"{name}.fpu")
+    exception_log = _LazyFile(output_dir / f"{name}.exc")
+    for side in (fpu_log, exception_log):
+        side.remove_stale()
 
-    cpu = Uc(UC_ARCH_X86, UC_MODE_16)
     mapped_size = 0x1000000 if drive else 0x110000
-    cpu.mem_map(0, mapped_size)
+    cpu = DualEngine(mapped_size)
     cpu.mem_write(0xf0000, rom)
     if vga:
         cpu.mem_write(0xc0000, vga)
@@ -367,11 +1108,82 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
     cmos = 0
     rtc_control = {0x0a: 0, 0x0b: 0}
 
+    vga_status = [0]
+    # What a display needs besides memory; the RTL bench starts from it.
+    video = {"seq_index": 0, "crtc_index": 0, "map": 0xf, "mode": 0xe, "start": 0,
+             "dac_write": 0, "dac_phase": 0, "dac": [0] * 768}
+
+    def video_port(port, value, size):
+        for i in range(size):
+            byte = value >> (8 * i) & 0xff
+            at = port + i
+            if at == 0x3c4:
+                video["seq_index"] = byte
+            elif at == 0x3c5 and video["seq_index"] == 2:
+                video["map"] = byte
+            elif at == 0x3c5 and video["seq_index"] == 4:
+                video["mode"] = byte
+            elif at == 0x3c8:
+                video.update(dac_write=byte, dac_phase=0)
+            elif at == 0x3c9:
+                video["dac"][video["dac_write"] * 3 + video["dac_phase"]] = byte & 63
+                video["dac_phase"] += 1
+                if video["dac_phase"] == 3:
+                    video.update(dac_write=video["dac_write"] + 1 & 0xff, dac_phase=0)
+            elif at == 0x3d4:
+                video["crtc_index"] = byte
+            elif at == 0x3d5 and video["crtc_index"] == 0x0c:
+                video["start"] = video["start"] & 0xff | byte << 8
+            elif at == 0x3d5 and video["crtc_index"] == 0x0d:
+                video["start"] = video["start"] & 0xff00 | byte
+
+    ff = {"running": False, "seen": 0, "vector": None, "undo": None}
+
+    def ff_sync():
+        """Take the instructions run since the last call off the PIT period."""
+        timer_state["countdown"] -= counter.count - ff["seen"]
+        ff["seen"] = counter.count
+
+    def ff_port_denied(uc):
+        """Leave a port access that needs the TSS bitmap to the exact path."""
+        if not uc.reg_read(x.UC_X86_REG_CR0) & 1:
+            return False
+        flags = uc.reg_read(x.UC_X86_REG_EFLAGS)
+        if not flags & 0x20000 and uc.reg_read(x.UC_X86_REG_CS) & 3 <= flags >> 12 & 3:
+            return False
+        ff["undo"] = [(reg, uc.reg_read(reg)) for reg in (
+            x.UC_X86_REG_EIP, x.UC_X86_REG_EAX, x.UC_X86_REG_ECX, x.UC_X86_REG_ESI, x.UC_X86_REG_EDI)]
+        uc.emu_stop()
+        return True
+
     def port_in(uc, port, size, user):
+        if ff["running"] and ff_port_denied(uc):
+            return 0
+        if ff["running"]:
+            events.clear()
+            if 0x20 <= port <= 0x43:
+                ff_sync()
         if drive and (0x1f0 <= port <= 0x1f7 or port == 0x3f6):
             value = drive.read(port)
         elif port == 0xcfc:
             value = (1 << (8*size)) - 1
+        elif timer and port == 0x20:
+            # Master 8259A IRR or ISR, bit 0 only (IRQ0).
+            value = int(pic["in_service"]) if pic["read_isr"] else int(timer_state["pending"])
+        elif timer and port == 0x21:
+            value = pic["mask"]
+        elif timer and port == 0x40:
+            if pit["latch"]:
+                value = pit["latch"].pop(0)
+            else:
+                live = pit_count_bytes()
+                value = live[pit["toggle"] % len(live)]
+                pit["toggle"] ^= 1 if len(live) == 2 else 0
+        elif timer and port == 0x3da:
+            # ASSUMPTION: input status 1 alternates retrace and display on
+            # every read, so retrace waits finish deterministically.
+            vga_status[0] ^= 0x09
+            value = vga_status[0]
         elif port == 0x64:
             value = int(bool(pending))
         elif port == 0x60:
@@ -388,8 +1200,90 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         events.append((1, port, value, size))
         return value
 
+    # Optional timer. ASSUMPTION: 8 retirements per 1.193182 MHz PIT clock,
+    # about 9.5 million instructions per second. IRQ0 follows the 8259A
+    # vector base, mask and in-service bit programmed by the guest.
+    pic = {"base": 8, "mask": 0xff, "step": 0, "icw1": 0, "in_service": False, "read_isr": False}
+    pit = {"divisor": 65536, "access": 0, "low": None, "mode": 3, "latch": [], "toggle": 0}
+    timer_state = {"countdown": 65536 * 8, "pending": False}
+    irq_rows = []
+
+    def pit_count():
+        """Channel 0 count element, from the same 8-retirement PIT clock.
+
+        `countdown` retirements remain before the next IRQ0, so
+        ceil(countdown / 8) input clocks remain in the period. Mode 2
+        decrements by one per clock. Mode 3 with an even count decrements by
+        two and reloads at half period (8254 data sheet, mode 3). ASSUMPTION:
+        odd mode 3 counts use the same even-count sequence.
+        """
+        clocks = max(0, (timer_state["countdown"] + 7) // 8)
+        divisor = pit["divisor"]
+        if pit["mode"] & 3 == 3:
+            half = max(1, divisor // 2)
+            count = divisor - 2 * ((divisor - clocks) % half)
+        else:
+            count = clocks
+        return count & 0xffff
+
+    def pit_count_bytes():
+        count = pit_count()
+        return {1: [count & 0xff], 2: [count >> 8]}.get(
+            pit["access"], [count & 0xff, count >> 8])
+
+    def timer_port(port, value):
+        if port == 0x20:
+            if value & 0x10:
+                pic.update(step=1, icw1=value)
+            elif (value & 0xe0) in (0x20, 0x60) and not value & 0x18:
+                pic["in_service"] = False      # nonspecific or specific EOI
+            elif value & 0x18 == 0x08 and value & 2:
+                pic["read_isr"] = bool(value & 1)   # OCW3 register select
+        elif port == 0x21:
+            if pic["step"] == 1:
+                pic["base"] = value & 0xf8
+                pic["step"] = 2 if not pic["icw1"] & 2 else (3 if pic["icw1"] & 1 else 0)
+            elif pic["step"] == 2:
+                pic["step"] = 3 if pic["icw1"] & 1 else 0
+            elif pic["step"] == 3:
+                pic["step"] = 0
+            else:
+                pic["mask"] = value
+        elif port == 0x43 and value >> 6 == 0 and not value & 0x30:
+            # Counter latch command (Intel 8254 data sheet 231164,
+            # "Counter Latch Command"): a second latch before the first is
+            # read is ignored.
+            if not pit["latch"]:
+                pit["latch"] = pit_count_bytes()
+        elif port == 0x43 and value >> 6 == 0:
+            pit["access"] = (value >> 4) & 3
+            pit["low"] = None
+            pit["mode"] = (value >> 1) & 7
+            pit["latch"] = []
+            pit["toggle"] = 0
+        elif port == 0x40:
+            if pit["access"] == 3 and pit["low"] is None:
+                pit["low"] = value & 0xff
+                return
+            divisor = value & 0xff if pit["access"] != 3 else pit["low"] | (value & 0xff) << 8
+            if pit["access"] == 2:
+                divisor = (value & 0xff) << 8
+            pit["divisor"] = divisor or 65536
+            pit["low"] = None
+            timer_state["countdown"] = pit["divisor"] * 8
+
     def port_out(uc, port, size, value, user):
         nonlocal cmos
+        if ff["running"] and ff_port_denied(uc):
+            return
+        if ff["running"]:
+            events.clear()
+            if 0x20 <= port <= 0x43:
+                ff_sync()
+        if 0x3c0 <= port <= 0x3df:
+            video_port(port, value, size)
+        if timer and port in (0x20, 0x21, 0x40, 0x43):
+            timer_port(port, value)
         if drive and (0x1f0 <= port <= 0x1f7 or port == 0x3f6):
             drive.write(port, value)
         if port == 0x70:
@@ -402,7 +1296,11 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
                 (0x60, 0xff): [0xfa, 0xaa], (0x60, 0xf5): [0xfa],
                 (0x60, 0xf4): [0xfa],
             }.get((port, value), []))
+        if stats is not None:
+            stats.port_write(current_instruction_index, port, value, None)
         events.append((2, port, value, size))
+        if ff["running"] and port in (0x20, 0x21, 0x40):
+            counter.limit = counter.count       # the next tick may be earlier
 
     cpu.hook_add(UC_HOOK_INSN, port_in, None, 1, 0, x.UC_X86_INS_IN)
     transactions = [] if not record_reference else None
@@ -410,7 +1308,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
     current_instruction_index = 0
     capture_current_instruction = True
     total_accesses = 0
-    protected_ss_cache = None
+    x87_overrides = 0       # libm results replaced by correctly rounded ones
     interrupt_target_base = None
     memory_recording = True
 
@@ -419,23 +1317,156 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         if not memory_recording:
             return
         write = access == UC_MEM_WRITE
-        if not write:
+        # Unicorn 2.1.4 reports the physical address of the first byte, also
+        # with paging on, and only after the first page translated; the
+        # archive keeps that address (tb/README_paging_reference.md).
+        crossing = cpu.paging and (address & 0xfff) + size > 0x1000
+        if crossing:
+            # The second page's frame is unknown here. A read's value comes
+            # from the READ_AFTER hook; a #PF on the second page drops it.
+            pending_crossing[0] = (current_accesses, len(current_accesses), write,
+                                   not explore or capture_current_instruction)
+            if not write:
+                value = None
+        elif not write:
             value = int.from_bytes(uc.mem_read(address, size), "little")
+        if write:
+            # Measured: QEMU's 16-bit store of a wider helper value (FNSTENV
+            # FIP) reports the unmasked value, and 8-byte stores report a
+            # signed value; only `size` bytes are written.
+            value &= (1 << (8 * size)) - 1
         total_accesses += 1
         if not explore or capture_current_instruction:
             current_accesses.append((current_instruction_index, int(write),
                                      address, size, value))
 
+    pending_crossing = [None]
+
+    def memory_read_after(uc, access, address, size, value, user):
+        """Complete a page-crossing read with the value Unicorn loaded."""
+        entry = pending_crossing[0]
+        if entry is None or entry[2]:
+            return
+        pending_crossing[0] = None
+        accesses, slot, _, captured = entry
+        if captured and slot < len(accesses) and accesses[slot][2] == address and accesses[slot][4] is None:
+            accesses[slot] = accesses[slot][:4] + (value & ((1 << (8 * size)) - 1),)
+
+    def drop_faulting_crossing(cr2):
+        """Remove a page-crossing access whose second page raised #PF.
+
+        QEMU checks both pages before it moves any byte, so the access never
+        happens. CR2 is then the page-aligned linear address of the second
+        page.
+        """
+        nonlocal total_accesses
+        entry = pending_crossing[0]
+        pending_crossing[0] = None
+        if entry is None or cr2 & 0xfff:
+            return
+        accesses, slot, write, captured = entry
+        if accesses is not current_accesses:
+            return
+        if not captured:
+            if slot == len(accesses):
+                total_accesses -= 1
+            return
+        if slot == len(accesses) - 1 and (write or accesses[slot][4] is None):
+            accesses.pop()
+            total_accesses -= 1
+        else:
+            raise UnsupportedReferenceOperation("#PF after a page-crossing access is ambiguous")
+
+    def interrupt_kind(vector):
+        """'irq' (delivered by the loop), 'int' (INT n/INT3/INTO) or 'exception'."""
+        if delivering_irq:
+            return "irq"
+        try:
+            code = cpu.linear_read(pc, 6)
+        except (UcError, LinearAddressFault):
+            return "exception"
+        offset = 0
+        while offset < 5 and code[offset] in _PREFIXES:
+            offset += 1
+        opcode = code[offset]
+        if ((opcode == 0xcd and code[offset + 1] == vector) or (opcode == 0xcc and vector == 3)
+                or (opcode == 0xce and vector == 4)):
+            return "int"
+        return "exception"
+
+    def check_exception(vector, error_code):
+        """Cross-check QEMU's #PF error code against the oracle's own walk."""
+        if vector != 14:
+            return
+        cr2 = cpu.fast_read(x.UC_X86_REG_CR2)
+        present = cpu.translate(cr2) is not None
+        user_mode = (cpu.fast_read(x.UC_X86_REG_CS) & 3) == 3
+        if bool(error_code & 1) != present or bool(error_code & 4) != user_mode:
+            raise UnsupportedReferenceOperation(
+                f"#PF error code {error_code:x} disagrees with the page walk of CR2 {cr2:08x}")
+
     def interrupt(uc, vector, user):
         nonlocal interrupt_target_base, memory_recording, total_accesses
+        if ff["running"]:
+            ff["vector"] = vector
+            uc.emu_stop()
+            return
+        if stats is not None:
+            cr0 = uc.reg_read(x.UC_X86_REG_CR0)
+            vm86 = bool(uc.reg_read(x.UC_X86_REG_EFLAGS) & 0x20000)
+            stats.interrupt(current_instruction_index, vector, interrupt_kind(vector),
+                            "vm86" if vm86 else ("prot" if cr0 & 1 else "real"),
+                            uc.reg_read(x.UC_X86_REG_AX), uc.reg_read(x.UC_X86_REG_CS) & 3)
+            if not cr0 & 1 and vector == 0x21 and uc.reg_read(x.UC_X86_REG_AX) >> 8 == 0x4b:
+                address = (uc.reg_read(x.UC_X86_REG_DS) << 4) + uc.reg_read(x.UC_X86_REG_DX)
+                path = bytes(uc.mem_read(address, 80)).split(b"\0")[0].decode("latin-1")
+                stats.execs.append((current_instruction_index, path))
         if uc.reg_read(x.UC_X86_REG_CR0) & 1:
-            # Unicorn delegates protected INT entry to the caller.
+            # Unicorn delegates protected INT and exception entry to the caller.
+            kind = "exception" if forced_exception is not None else interrupt_kind(vector)
+            if (kind == "exception" and forced_exception is None and vector == 14 and
+                    (uc.reg_read(x.UC_X86_REG_EIP) & (0xffffffff if code32 else 0xffff)) != start_ip):
+                # Measured: Unicorn translates the next instruction inside the
+                # same single-step, so a #PF on fetching it reaches this hook
+                # with EIP already past the current instruction. That fault
+                # belongs to the next instruction: record it and enter the
+                # handler before the next row, as an external interrupt is.
+                pending_fetch_fault.append((vector, context_error_code(bytes(uc.context_save())),
+                                            uc.reg_read(x.UC_X86_REG_CR2)))
+                end_exception_delivery(uc)
+                uc.emu_stop()
+                return
+            if forced_exception is not None:
+                vector = forced_exception[0]
+            if kind == "exception" and vector == 14:
+                drop_faulting_crossing(uc.reg_read(x.UC_X86_REG_CR2))
             memory_recording = False
             before = len(current_accesses)
             try:
+                error_code = None
+                if kind == "exception" and forced_exception is not None:
+                    error_code = forced_exception[1]
+                    uc.reg_write(x.UC_X86_REG_CR2, forced_exception[2])
+                    exception_log.write(
+                        f"{current_instruction_index:x} {vector:x} {error_code:x} "
+                        f"{forced_exception[2]:x}\n")
+                elif kind == "exception":
+                    blob = bytes(uc.context_save())
+                    error_code = context_error_code(blob)
+                    check_exception(vector, error_code)
+                    exception_log.write(
+                        f"{current_instruction_index:x} {vector:x} {error_code:x} "
+                        f"{uc.reg_read(x.UC_X86_REG_CR2):x}\n")
+                int_length = 2
+                if kind == "int":
+                    code = cpu.linear_read(pc, 6)
+                    offset = 0
+                    while offset < 5 and code[offset] in _PREFIXES:
+                        offset += 1
+                    int_length = offset + (2 if code[offset] == 0xcd else 1)
                 interrupt_target_base = protected_interrupt_entry(
                     uc, vector, current_accesses, current_instruction_index,
-                    protected_ss_cache)
+                    kind=kind, error_code=error_code, int_length=int_length)
             finally:
                 # protected_interrupt_entry uses Unicorn API memory access,
                 # which bypasses the normal memory hook by design.
@@ -454,7 +1485,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
             total_accesses += 1
         uc.reg_write(x.UC_X86_REG_SP, sp)
         uc.reg_write(x.UC_X86_REG_EFLAGS, flags & ~0x40300)
-        entry = vector * 4
+        entry = uc.reg_read(x.UC_X86_REG_IDTR)[1] + vector * 4   # the IVT follows IDTR in real mode too
         for reg in (x.UC_X86_REG_IP, x.UC_X86_REG_CS):
             word = int.from_bytes(uc.mem_read(entry, 2), "little")
             current_accesses.append((current_instruction_index, 0, entry, 2, word))
@@ -463,10 +1494,22 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
             entry += 2
 
     cpu.hook_add(UC_HOOK_INTR, interrupt)
-    cpu.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, memory)
+    if fast_forward:
+        counter = _install_counter(cpu, output_dir)
+
+        def cpuid(uc, user):
+            leaf = uc.reg_read(x.UC_X86_REG_EAX)
+            for reg, value in zip((x.UC_X86_REG_EAX, x.UC_X86_REG_EBX, x.UC_X86_REG_ECX, x.UC_X86_REG_EDX),
+                                  CPUID_LEAVES.get(leaf, CPUID_LEAVES[1])):
+                uc.reg_write(reg, value)
+            return 1
+        cpu.hook_add(UC_HOOK_INSN, cpuid, None, 1, 0, x.UC_X86_INS_CPUID)
+    else:
+        cpu.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, memory)
+        cpu.hook_read_after(memory_read_after)
     cpu.hook_add(UC_HOOK_INSN, port_out, None, 1, 0, x.UC_X86_INS_OUT)
     pc = 0xffff0  # Unicorn real mode lacks the hidden high reset CS base.
-    read = cpu.reg_read
+    read = cpu.fast_read
     rows = [] if not explore and not record_reference else None
     pending_accesses = []
     mask = 0xffff
@@ -478,18 +1521,315 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
     retired_instructions = 0
     failed_pc = None
     failed_instruction_accesses = 0
-    for n in range(instruction_budget):
-        if stop is not None and pc == stop:
+    previous_opcode_bytes = b""
+    halt_waiting = False
+    pending_fetch_fault = []
+    forced_exception = None
+    start_ip = 0
+    code32 = False
+    delivering_irq = False
+    start_index = 0
+
+    def checkpoint_state(index):
+        """Oracle-side state at the top of retirement `index`."""
+        return {
+            "format": CHECKPOINT_FORMAT, "index": index, "pc": pc,
+            "code32": cpu.code32, "protected_base": protected_base,
+            "mask": mask, "entries": entries, "bio_entries": bio_entries,
+            "total_accesses": total_accesses,
+            "previous_opcode_bytes": previous_opcode_bytes.hex(),
+            "halt_waiting": halt_waiting,
+            "pending_accesses": [list(item) for item in pending_accesses],
+            "keyboard": list(pending), "cmos": cmos,
+            "rtc_control": {str(k): v for k, v in rtc_control.items()},
+            "vga_status": vga_status[0], "video": dict(video), "pic": dict(pic), "pit": dict(pit),
+            "timer_state": dict(timer_state), "timer": timer,
+            "irq_rows": [list(item) for item in irq_rows],
+            "drive": None if drive is None else {
+                "reg": list(drive.reg), "data": drive.data.hex(), "busy": drive.busy,
+                "image_sha256": hashlib.sha256(drive.image).hexdigest()},
+            "registers": checkpoint_registers(cpu),
+            "stats": None if stats is None else stats.state(),
+        }
+
+    if resume is not None:
+        resume = Path(resume)
+        state = json.loads((resume / "checkpoint.json").read_text())
+        if state["format"] != CHECKPOINT_FORMAT:
+            raise ValueError(f"checkpoint format {state['format']} is not {CHECKPOINT_FORMAT}")
+        if state["timer"] != timer:
+            raise ValueError("checkpoint and run disagree on --timer")
+        if drive is not None and state["drive"]["image_sha256"] != hashlib.sha256(drive.image).hexdigest():
+            raise ValueError("checkpoint was taken with a different disk image")
+        image = (resume / "memory.bin").read_bytes()
+        if len(image) != mapped_size:
+            raise ValueError("checkpoint memory size differs from this run")
+        cpu.mem_write(0, image)
+        cpu.restore_context_bytes((resume / "context.bin").read_bytes(), state["code32"])
+        start_index = state["index"]
+        pc = state["pc"]
+        protected_base = state["protected_base"]
+        mask = state["mask"]
+        entries, bio_entries = state["entries"], state["bio_entries"]
+        total_accesses = state["total_accesses"]
+        previous_opcode_bytes = bytes.fromhex(state["previous_opcode_bytes"])
+        if stats is not None and state.get("stats"):
+            stats.load(state["stats"])
+        halt_waiting = state["halt_waiting"]
+        pending_accesses = [tuple(item) for item in state["pending_accesses"]]
+        pending[:] = state["keyboard"]
+        cmos = state["cmos"]
+        rtc_control.update({int(k): v for k, v in state["rtc_control"].items()})
+        vga_status[0] = state["vga_status"]
+        video.update(state.get("video", {}))
+        pic.update(state["pic"])
+        pit.update(state["pit"])
+        timer_state.update(state["timer_state"])
+        irq_rows[:] = [tuple(item) for item in state["irq_rows"]]
+        if drive is not None:
+            drive.reg[:] = state["drive"]["reg"]
+            drive.data = bytes.fromhex(state["drive"]["data"])
+            drive.busy = state["drive"]["busy"]
+        if instruction_budget <= start_index:
+            raise ValueError("instruction_budget must exceed the checkpoint index")
+
+        if not explore:
+            write_start(output_dir, name, state, image)
+
+    def save_checkpoint(index, directory):
+        directory = Path(directory)
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "memory.bin").write_bytes(cpu.mem_read(0, mapped_size))
+        (directory / "context.bin").write_bytes(bytes(cpu.active.context_save()))
+        (directory / "checkpoint.json").write_text(
+            json.dumps(checkpoint_state(index), indent=1, sort_keys=True) + "\n")
+
+    def io_permission_denied():
+        """QEMU check_io for IN/OUT/INS/OUTS at CPL > IOPL or in VM86 mode.
+
+        Measured: Unicorn 2.1.4 performs no I/O permission check, so the
+        oracle applies the rule itself (Intel 241430-004 ch. 15; QEMU
+        target/i386/seg_helper.c check_io): a present 32-bit TSS (type 9 as
+        loaded) with limit >= 103, the bitmap offset word at TSS+66h, and
+        the bitmap word holding the port's bits within the limit; any set
+        bit for the accessed bytes denies the access. Both bitmap reads are
+        logged as word transfers of the current row.
+        """
+        nonlocal total_accesses
+        flags = read(x.UC_X86_REG_EFLAGS)
+        vm86 = bool(flags & 0x20000)
+        cpl = 3 if vm86 else read(x.UC_X86_REG_CS) & 3
+        if not (read(x.UC_X86_REG_CR0) & 1) or (cpl <= (flags >> 12) & 3 and not vm86):
+            return False
+        code = cpu.peek(pc, 6)
+        offset = 0
+        opsize = 4 if code32 else 2
+        while offset < 5 and code[offset] in _PREFIXES:
+            if code[offset] == 0x66:
+                opsize = 6 - opsize
+            offset += 1
+        opcode = code[offset]
+        if opcode in (0xe4, 0xe5, 0xe6, 0xe7):
+            port = code[offset + 1]
+        elif opcode in (0xec, 0xed, 0xee, 0xef, 0x6c, 0x6d, 0x6e, 0x6f):
+            port = read(x.UC_X86_REG_DX)
+        else:
+            return False
+        size = 1 if opcode % 2 == 0 else opsize
+        tr = context_segment_caches(bytes(cpu.active.context_save()))["tr"]
+        memory = _GuestMemory(cpu.active)
+        if not tr["flags"] & 0x8000 or (tr["flags"] >> 8) & 0xf != 9 or tr["limit"] < 103:
+            return True
+        address, data = memory.read(tr["base"] + 0x66, 2)
+        base = int.from_bytes(data, "little")
+        current_accesses.append((current_instruction_index, 0, address, 2, base))
+        total_accesses += 1
+        where = base + (port >> 3)
+        if where + 1 > tr["limit"]:
+            return True
+        address, data = memory.read(tr["base"] + where, 2)
+        bits = int.from_bytes(data, "little")
+        current_accesses.append((current_instruction_index, 0, address, 2, bits))
+        total_accesses += 1
+        return bool((bits >> (port & 7)) & ((1 << size) - 1))
+
+    def deliver_fetch_fault(index):
+        """Enter the deferred instruction-fetch #PF before row `index`."""
+        nonlocal forced_exception, current_accesses, pending_accesses, current_instruction_index
+        nonlocal capture_current_instruction, protected_base
+        current_accesses = pending_accesses
+        current_instruction_index = index
+        capture_current_instruction = not explore or (
+            trace_window is not None and window_start <= index < window_end)
+        forced_exception = pending_fetch_fault.pop()
+        try:
+            interrupt(cpu, forced_exception[0], None)
+        finally:
+            forced_exception = None
+        protected_base, target32 = interrupt_target_base
+        cpu.select(target32)
+        return protected_base + (read(x.UC_X86_REG_EIP) if target32 else read(x.UC_X86_REG_IP))
+
+    def deliver(vector, index):
+        """Enter an interrupt before row `index`, which owns the accesses."""
+        nonlocal current_accesses, pending_accesses, current_instruction_index
+        nonlocal capture_current_instruction, protected_base
+        nonlocal delivering_irq
+        current_accesses = pending_accesses
+        current_instruction_index = index
+        capture_current_instruction = not explore or (
+            trace_window is not None and window_start <= index < window_end)
+        delivering_irq = True
+        try:
+            interrupt(cpu, vector, None)
+        finally:
+            delivering_irq = False
+        if read(x.UC_X86_REG_CR0) & 1:
+            protected_base, target32 = interrupt_target_base
+            cpu.select(target32)
+            return protected_base + (read(x.UC_X86_REG_EIP) if target32 else read(x.UC_X86_REG_IP))
+        protected_base = None
+        cpu.select(False)
+        return (read(x.UC_X86_REG_CS) << 4) + read(x.UC_X86_REG_IP)
+
+    save_states = set(save_states)
+    if (save_states or save_state_every) and state_dir is None:
+        raise ValueError("saving checkpoints requires state_dir")
+    next_progress = start_index + progress if progress else None
+
+    def fast_chunk(n):
+        """Run natively from retirement n; returns the new index.
+
+        Stops at the next tick, save point or budget, before an instruction
+        that raises an interrupt or exception, and after HLT.
+        """
+        nonlocal pc, protected_base, previous_opcode_bytes, halt_waiting
+        room = instruction_budget - 1 - n
+        if save_state_every:
+            room = min(room, save_state_every - n % save_state_every)
+        for point in save_states:
+            if point > n:
+                room = min(room, point - n)
+        # A tick waiting for IF or the 8259A is offered again soon.
+        room = min(room, 256 if timer_state["pending"] else max(1, timer_state["countdown"] - 1))
+        end_exception_delivery(cpu.active)
+        base = (read(x.UC_X86_REG_CS) << 4) if protected_base is None else protected_base
+        begin = pc - base if cpu.code32 else pc - base + (read(x.UC_X86_REG_CS) << 4)
+        first = counter.count
+        ff.update(running=True, seen=first, vector=None, undo=None)
+        counter.limit = first + room
+        try:
+            cpu.emu_start(begin & 0xffffffff, 0)
+        except UcError:
+            # The exact path repeats the instruction and reports the reason.
+            pass
+        finally:
+            ff["running"] = False
+        ff_sync()
+        ran = counter.count - first
+        if ff["undo"]:
+            for reg, value in ff["undo"]:
+                cpu.active.reg_write(reg, value)
+        stopped = counter.count >= counter.limit
+        counter.limit = (1 << 64) - 1
+        real = not read(x.UC_X86_REG_CR0) & 1
+        cache = context_segment_caches(bytes(cpu.active.context_save()))["cs"]
+        next32 = not real and bool(cache["flags"] & 0x400000)
+        protected_base = None if real else cache["base"]
+        at = read(x.UC_X86_REG_EIP) & (0xffffffff if next32 else 0xffff)
+        cpu.refresh_paging()
+        if ff["vector"] is not None:
+            end_exception_delivery(cpu.active)      # it will be raised again
+            # INT n, INT3 and INTO arrive with EIP behind them; execute them on the exact path.
+            code = cpu.peek(cache["base"] + (at - 2 & 0xffffffff), 2)
+            if code == bytes((0xcd, ff["vector"])):
+                at -= 2
+            elif (ff["vector"], code[1]) in ((3, 0xcc), (4, 0xce)):
+                at -= 1
+            ran = max(0, ran - 1)
+        elif ff["undo"]:
+            ran = max(0, ran - 1)
+        elif not stopped and cpu.peek(cache["base"] + at - 1, 1) == b"\xf4":
+            if stop is not None and stop == cache["base"] + at - 1:
+                at -= 1                     # the requested stop is this HLT
+            else:
+                timer_state["countdown"] = 1
+                halt_waiting = True
+        pc = cache["base"] + at & 0xffffffff
+        previous_opcode_bytes = b""
+        cpu.select(next32)
+        return n + ran
+
+    n = start_index - 1
+    while n + 1 < instruction_budget:
+        n += 1
+        if fast_forward and not halt_waiting and not pending_fetch_fault and n + 1 < instruction_budget:
+            n = fast_chunk(n)
+        if (n in save_states or (save_state_every and n and n % save_state_every == 0)) and (
+                resume is None or n != start_index):
+            save_checkpoint(n, Path(state_dir) / f"state-{n}")
+        if next_progress is not None and n >= next_progress:
+            next_progress += progress
+            print(f"progress {n} pc={pc:08x} cs={read(x.UC_X86_REG_CS):04x} "
+                  f"cr0={read(x.UC_X86_REG_CR0):08x} code32={int(cpu.code32)}"
+                  + ("" if stats is None else " " + stats.brief()),
+                  file=sys.stderr, flush=True)
+        if timer and n:
+            timer_state["countdown"] -= 1
+            if timer_state["countdown"] <= 0:
+                timer_state["countdown"] += pit["divisor"] * 8
+                timer_state["pending"] = True
+            # STI, MOV SS and POP SS delay recognition by one instruction.
+            shadow = previous_opcode_bytes[:1] in (b"\xfb", b"\x17") or (
+                previous_opcode_bytes[:1] == b"\x8e" and (previous_opcode_bytes[1] >> 3) & 7 == 2)
+            if (timer_state["pending"] and not pic["in_service"] and not pic["mask"] & 1 and
+                    read(x.UC_X86_REG_EFLAGS) & 0x200 and not shadow):
+                timer_state["pending"] = False
+                pic["in_service"] = True
+                irq_rows.append((n, pic["base"]))
+                interrupt_target_base = None
+                halt_waiting = False
+                try:
+                    pc = deliver(pic["base"], n)
+                except (ProtectedInterruptFault, UnsupportedReferenceOperation, UcError) as exc:
+                    if not (explore or record_reference):
+                        raise
+                    stop_reason = "unsupported_reference_operation"
+                    failure = exc
+                    failed_pc = pc
+                    retired_instructions = n
+                    break
+        if pending_fetch_fault:
+            interrupt_target_base = None
+            try:
+                pc = deliver_fetch_fault(n)
+            except (ProtectedInterruptFault, UnsupportedReferenceOperation, UcError) as exc:
+                if not (explore or record_reference):
+                    raise
+                stop_reason = "unsupported_reference_operation"
+                failure = exc
+                failed_pc = pc
+                retired_instructions = n
+                break
+        if halt_waiting:
+            # A halted processor waits for an interrupt the timer cannot deliver.
+            stop_reason = "unsupported_reference_operation"
+            failure = UnsupportedReferenceOperation("HLT with IRQ0 masked or in service")
+            failed_pc = pc
+            retired_instructions = n
+            break
+        if (stop is not None and pc == stop) or (stop_code32 and cpu.code32):
             stop_reason = "checkpoint_reached"
             retired_instructions = n
             break
-        if drive and pc == 0x7c00:
+        # The boot checks below name real-mode addresses only.
+        if drive and protected_base is None and pc == 0x7c00:
             lba = (0, 17)[entries]
-            assert cpu.mem_read(pc, 512) == drive.image[lba*512:(lba+1)*512]
+            assert cpu.linear_read(pc, 512) == drive.image[lba*512:(lba+1)*512]
             entries += 1
-        if drive and pc == 0x61d:
+        if drive and protected_base is None and pc == 0x61d:
             assert cpu.mem_read(0x600, 512) == drive.image[:512]
-        if drive and pc == 0x700:
+        if drive and protected_base is None and pc == 0x700:
             if bio_entries == 0:
                 assert cpu.mem_read(0x500, 512) == drive.image[100*512:101*512]
                 assert cpu.mem_read(0x700, 44*512) == drive.image[132*512:176*512]
@@ -497,7 +1837,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
                 assert cpu.mem_read(0x700, 44*512-0x1ef) == drive.image[132*512+0x1ef:176*512]
             bio_entries += 1
         try:
-            opcode = cpu.mem_read(pc, 1)[0]
+            opcode = cpu.peek(pc, 1)[0]
         except UcError as exc:
             if not (explore or record_reference):
                 raise
@@ -511,8 +1851,20 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         # even after a protected-mode jump has loaded a descriptor base.
         start_cs = read(x.UC_X86_REG_CS)
         cs_bias = start_cs << 4
-        start_ip = (pc - (cs_bias if protected_base is None else protected_base)) & 0xffff
+        code32 = cpu.code32
+        if code32:
+            # UC_MODE_32 takes the code-segment offset directly.
+            cs_bias = 0
+            start_ip = (pc - protected_base) & 0xffffffff
+        else:
+            start_ip = (pc - (cs_bias if protected_base is None else protected_base)) & 0xffff
         pre_eax = read(x.UC_X86_REG_EAX) if opcode == 0x0f else 0
+        x87 = _x87_escape(cpu, pc) if (0xd8 <= opcode <= 0xdf or opcode == 0x9b or
+                                         opcode in _PREFIXES) else None
+        x87_pre = None
+        if (x87 is not None and x87[0] == 0xd9 and x87[1] in x87_model.TRANSCENDENTAL and
+                not read(x.UC_X86_REG_CR0) & 0xc):
+            x87_pre = _x87_state(cpu)
         start_cl = read(x.UC_X86_REG_CL) if opcode == 0xd3 else 0
         events.clear()
         instruction_access_total_before = total_accesses
@@ -522,6 +1874,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         current_accesses = pending_accesses
         instruction_access_start = len(current_accesses)
         pending_accesses = []
+        pending_crossing[0] = None
         in_window = trace_window is not None and window_start <= n < window_end
         before_registers = _register_snapshot(cpu) if in_window else None
         instruction_bytes = None
@@ -531,7 +1884,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
             # Invalid x86 opcodes can report a sentinel size in Unicorn.
             # Let emu_start report the fault without allocating that buffer.
             if instruction_bytes is None and 1 <= size <= 15:
-                instruction_bytes = bytes(uc.mem_read(address, size))
+                instruction_bytes = bytes(cpu.peek(address, size))
 
         interrupt_target_base = None
         # Unicorn single-steps REP iterations. Group them into one retirement.
@@ -539,23 +1892,55 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
             # A prior repeated-PC visit may already be translated. Invalidate
             # this small code region so Unicorn attaches the newly requested
             # code hook to that translation.
+            # Unicorn translates these linear addresses itself.
             memory_end = 0x1000000 if drive else 0x110000
-            cpu.ctl_remove_cache(pc, min(pc + 15, memory_end - 1))
+            cpu.ctl_remove_cache(pc, pc + 15 if cpu.paging else min(pc + 15, memory_end - 1))
         code_hook = cpu.hook_add(UC_HOOK_CODE, code_bytes) if in_window else None
+        # REP may follow other prefixes, as in 67 F3 66 A5.
+        lead = cpu.peek(pc, 4)
+        repeated = False
+        for byte in lead:
+            if byte in (0xf2, 0xf3):
+                repeated = True
+            elif byte not in (0x26, 0x2e, 0x36, 0x3e, 0x64, 0x65, 0x66, 0x67, 0xf0):
+                break
+        # JMP, CALL or IRET may switch tasks (Intel 241430-004 ch. 13).
+        task_before = None
+        if protected_base is not None:
+            body = cpu.peek(pc, 6)
+            offset = 0
+            while offset < 5 and body[offset] in _PREFIXES:
+                offset += 1
+            if body[offset] in (0xea, 0x9a, 0xcf) or (
+                    body[offset] == 0xff and (body[offset + 1] >> 3) & 7 in (3, 5)):
+                task_before = cpu.reg_read(x.UC_X86_REG_TR)[0]
         try:
             try:
-                for _ in range(65537):
+                # A 32-bit REP count can exceed 64 Ki iterations (Quake's
+                # memset of its 8 MiB hunk); the bound only stops a REP
+                # that never ends.
+                bound = max(65537, read(x.UC_X86_REG_ECX) + 2) if repeated else 1
+                for _ in range(bound):
+                    if protected_base is not None and io_permission_denied():
+                        # #GP(0) on the I/O instruction; it does not execute.
+                        forced_exception = (13, 0, read(x.UC_X86_REG_CR2))
+                        try:
+                            interrupt(cpu.active, 13, None)
+                        finally:
+                            forced_exception = None
+                        break
                     if protected_base is None and opcode in (0xca, 0xcb, 0xcf):
                         stack = (read(x.UC_X86_REG_SS) << 4) + read(x.UC_X86_REG_SP)
                         return_ip = int.from_bytes(cpu.mem_read(stack, 2), "little")
-                    cpu.emu_start(cs_bias + start_ip, 0, count=1)
-                    if (read(x.UC_X86_REG_CR0) & 1 and
-                            opcode in (0x17, 0x8e, 0x26, 0x2e, 0x36, 0x3e,
-                                       0x0f, 0x64, 0x65, 0x66, 0x67, 0xf0,
-                                       0xf2, 0xf3) and
-                            _instruction_loads_ss(cpu, pc)):
-                        protected_ss_cache = _gdt_segment_descriptor(
-                            cpu, read(x.UC_X86_REG_SS))
+                    if fast_forward:
+                        # A counted run after an uncounted one makes Unicorn
+                        # drop all translated code; use the native counter.
+                        counter.limit = counter.count + 1
+                        cpu.emu_start(cs_bias + start_ip, 0)
+                    else:
+                        cpu.emu_start(cs_bias + start_ip, 0, count=1)
+                    # Interrupt entry reads the current SS from Unicorn's
+                    # hidden segment cache, so no MOV SS snapshot is kept.
                     if protected_base is None and opcode in (0xca, 0xcb, 0xcf):
                         # Unicorn 2.1.4 can leave IP at RETF after popping both
                         # words. Intel 241430-004 RET/IRET specifies the saved IP.
@@ -563,11 +1948,12 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
                         if observed != return_ip:
                             assert observed == start_ip
                             cpu.reg_write(x.UC_X86_REG_IP, return_ip)
-                    if opcode not in (0xf2, 0xf3) or read(x.UC_X86_REG_IP) != start_ip:
+                    if not repeated or read(
+                            x.UC_X86_REG_EIP if code32 else x.UC_X86_REG_IP) != start_ip:
                         break
                 else:
                     raise UnsupportedReferenceOperation(
-                        "REP iteration bound of 65537 was exhausted")
+                        f"REP iteration bound of {bound} was exhausted")
             except (ProtectedInterruptFault, UnsupportedReferenceOperation,
                     UcError) as exc:
                 if not (explore or record_reference):
@@ -585,6 +1971,13 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
             if window_file is not None:
                 window_file.close()
             raise
+        cpu.refresh_paging()
+        if failure is None and read(x.UC_X86_REG_CS) != start_cs and read(x.UC_X86_REG_CR0) & 1:
+            # Measured: Unicorn's IRETD to ring 3 leaves QEMU's exception-in-
+            # flight marker at 14 without delivering anything, so the next
+            # #PF would become #DF. Only an exception during delivery may
+            # double fault (Intel 241430-004 ch. 14), so clear it here.
+            end_exception_delivery(cpu.active)
         if failure is not None:
             if in_window and instruction_bytes is not None:
                 failed_row = _window_record(
@@ -595,16 +1988,36 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
                 failed_row["failure"] = str(failure)
                 window_file.write(json.dumps(failed_row, sort_keys=True) + "\n")
             break
-        if opcode == 0x0f and cpu.mem_read(pc+1, 1)[0] == 0xa2:
+        if opcode == 0x0f and cpu.peek(pc+1, 1)[0] == 0xa2:
             # Unicorn identifies its own CPU. Intel 241430-004 pp. 25-73/74,
             # SX948 D1 signature from Intel 243326-001.
             leaf = pre_eax
-            values = {0: (1, 0x756e6547, 0x6c65746e, 0x49656e69),
-                      1: (0x517, 0, 0, 0x1bf)}[leaf]
+            values = CPUID_LEAVES[leaf]
             for reg, value in zip((x.UC_X86_REG_EAX, x.UC_X86_REG_EBX,
                                    x.UC_X86_REG_ECX, x.UC_X86_REG_EDX), values):
                 cpu.reg_write(reg, value)
-        if opcode == 0xf3 and cpu.mem_read(pc+1, 1)[0] == 0x6d:
+        if (opcode == 0x0f and cpu.peek(pc+1, 1)[0] == 0x31 and
+                (read(x.UC_X86_REG_EIP) - start_ip) & 0xffff == 2):
+            # QEMU reads the host TSC. ASSUMPTION (spec.md): the counter is the
+            # number of instructions retired before this one.
+            cpu.reg_write(x.UC_X86_REG_EAX, n & 0xffffffff)
+            cpu.reg_write(x.UC_X86_REG_EDX, (n >> 32) & 0xffffffff)
+        if x87_pre is not None:
+            # QEMU calls the host libm here; use the correctly rounded value
+            # instead (tb/x87_model.py).
+            cw, sw, _, regs = x87_pre
+            top = (sw >> 11) & 7
+            modeled = x87_model.model(x87[1], cw, regs[top], regs[(top + 1) & 7])
+            if modeled:
+                _, sw_after, _, regs_after = _x87_state(cpu)
+                top_after = (sw_after >> 11) & 7
+                for index, value in modeled.items():
+                    phys = (top_after + index) & 7
+                    if regs_after[phys] != value:
+                        cpu.reg_write(x.UC_X86_REG_FP0 + phys,
+                                      (value & ((1 << 64) - 1), value >> 64))
+                        x87_overrides += 1
+        if opcode == 0xf3 and cpu.peek(pc+1, 1)[0] == 0x6d and not fast_forward:
             # Unicorn probes each destination before REP INSW writes it.
             # Exclude probes even outside the captured window.
             assert total_accesses - instruction_access_total_before == 2 * len(events)
@@ -618,7 +2031,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
                 current_accesses[instruction_access_start:] = writes[1::2]
             events.clear()
         if ((opcode == 0x60 or
-             (opcode == 0x66 and cpu.mem_read(pc+1, 1)[0] == 0x60)) and
+             (opcode == 0x66 and cpu.peek(pc+1, 1)[0] == 0x60)) and
                 (not explore or capture_current_instruction)):
             # Unicorn writes the PUSHA frame low to high. Compare the same
             # eight address/value pairs in Intel 241430-004 p. 25-256 order.
@@ -626,33 +2039,52 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
             assert len(frame) == 8 and all(t[:2] == (n, 1) for t in frame)
             current_accesses[instruction_access_start:] = sorted(
                 frame, key=lambda t: t[2], reverse=True)
+        if task_before is not None and cpu.reg_read(x.UC_X86_REG_TR)[0] != task_before:
+            # With memory hooks installed, Unicorn 2.1.4 completes a task
+            # switch but leaves EIP at the switching instruction (measured
+            # on CWSDPMI's JMP 0070:0000; without hooks it loads the TSS
+            # EIP). The incoming TSS image still holds the EIP it loaded:
+            # offset 20h in a 32-bit TSS, 0Eh in a 16-bit one (ch. 13).
+            tss = context_segment_caches(bytes(cpu.context_save()))["tr"]
+            if (tss["flags"] >> 8) & 8:
+                loaded = int.from_bytes(cpu.linear_read(tss["base"] + 0x20, 4), "little")
+            else:
+                loaded = int.from_bytes(cpu.linear_read(tss["base"] + 0x0e, 2), "little")
+            if read(x.UC_X86_REG_EIP) == start_ip and loaded != start_ip:
+                cpu.reg_write(x.UC_X86_REG_EIP, loaded)
         cs = read(x.UC_X86_REG_CS)
-        ip = read(x.UC_X86_REG_IP)
         if opcode == 0xea and not read(x.UC_X86_REG_CR0) & 1:
             protected_base = None
-        if (cs != start_cs or opcode in (0xea, 0xca, 0xcb, 0xcf)) and read(x.UC_X86_REG_CR0) & 1:
+        next32 = cpu.code32
+        far_opcodes = (0xea, 0xca, 0xcb, 0xcf)
+        if (cs != start_cs or opcode in far_opcodes or (
+                opcode == 0x66 and cpu.peek(pc + 1, 1)[0] in far_opcodes)) and read(x.UC_X86_REG_CR0) & 1:
             if interrupt_target_base is not None:
-                protected_base = interrupt_target_base
+                protected_base, next32 = interrupt_target_base
             else:
-                _, table, limit, _ = read(x.UC_X86_REG_GDTR)
-                assert cs & 7 == 0 and cs + 7 <= limit
-                desc = cpu.mem_read(table + cs, 8)
-                protected_base = int.from_bytes(desc[2:5] + desc[7:8], "little")
+                # Unicorn's hidden CS cache covers GDT and LDT selectors,
+                # task switches and paged descriptor tables.
+                code_cache = context_segment_caches(bytes(cpu.context_save()))["cs"]
+                protected_base, next32 = code_cache["base"], bool(code_cache["flags"] & 0x400000)
+        elif not read(x.UC_X86_REG_CR0) & 1:
+            next32 = False
+        ip = read(x.UC_X86_REG_EIP) if next32 else read(x.UC_X86_REG_IP)
         after = ((cs << 4) if protected_base is None else protected_base) + ip
-        regs = sum((read(reg) & 0xffff) << (16*i) for i, reg in enumerate(REGS))
-        high = sum((read(reg) >> 16) << (16*i) for i, reg in enumerate(REGS))
+        values = cpu.fast_batch(REGS_TUPLE)
+        regs = sum((value & 0xffff) << (16*i) for i, value in enumerate(values))
+        high = sum((value >> 16) << (16*i) for i, value in enumerate(values))
         if opcode in (0x22, 0x20, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0xa8, 0xa9, 0x24, 0x25, 0x30, 0x31, 0x32, 0x33, 0x84, 0x85) or (
-                opcode in (0x80, 0x81, 0x83) and (cpu.mem_read(pc+1, 1)[0] >> 3 & 7) in (1, 4, 6)):
+                opcode in (0x80, 0x81, 0x83) and (cpu.peek(pc+1, 1)[0] >> 3 & 7) in (1, 4, 6)):
             mask = 0xffef
         elif opcode in (0xc0, 0xc1, 0x66):
-            sub, _, count = cpu.mem_read(pc+1, 3)
+            sub, _, count = cpu.peek(pc+1, 3)
             if opcode != 0x66:
                 # Immediate follows the ModR/M displacement in a memory shift.
-                modrm = cpu.mem_read(pc+1, 1)[0]
+                modrm = cpu.peek(pc+1, 1)[0]
                 disp = (2 if modrm & 7 == 6 else 0, 1, 2, 0)[modrm >> 6]
-                count = cpu.mem_read(pc+2+disp, 1)[0]
+                count = cpu.peek(pc+2+disp, 1)[0]
                 sub = opcode
-            if opcode == 0xc1 and cpu.mem_read(pc+1, 1)[0] >> 3 & 7 == 1:
+            if opcode == 0xc1 and cpu.peek(pc+1, 1)[0] >> 3 & 7 == 1:
                 if count & 31:
                     mask |= 1
                     mask = mask | 0x800 if count & 31 == 1 else mask & ~0x800
@@ -662,7 +2094,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
                 mask |= 0x8d4
             elif sub == 0x9d:
                 mask = 0xffff
-            elif sub == 0x0f and cpu.mem_read(pc+2, 1)[0] == 0xba:
+            elif sub == 0x0f and cpu.peek(pc+2, 1)[0] == 0xba:
                 mask = 0xf72b  # BT, BTR and BTC define CF only among arithmetic flags.
             elif sub in (0x09, 0x25, 0x31, 0x33):
                 mask = 0xffef
@@ -677,7 +2109,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         elif opcode == 0x6b:
             mask = 0xff2b  # IMUL defines CF and OF.
         elif opcode in (0xf6, 0xf7):
-            group = cpu.mem_read(pc+1, 1)[0] >> 3 & 7
+            group = cpu.peek(pc+1, 1)[0] >> 3 & 7
             if group == 3:
                 mask = 0xffff
             elif group == 6:
@@ -685,51 +2117,51 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
             elif group != 2:  # NOT preserves all flags
                 mask = 0xffef if group == 0 else 0xff2b
         elif (opcode in (0xf2, 0xf3) and
-              cpu.mem_read(pc+1, 1)[0] in (0xae, 0xa6, 0xa7) and
+              cpu.peek(pc+1, 1)[0] in (0xae, 0xa6, 0xa7) and
               total_accesses > instruction_access_total_before):
             mask = 0xffff
-        elif opcode == 0x26 and cpu.mem_read(pc+1, 1)[0] in (0x80, 0x81) and (cpu.mem_read(pc+2, 1)[0] >> 3 & 7) == 1:
+        elif opcode == 0x26 and cpu.peek(pc+1, 1)[0] in (0x80, 0x81) and (cpu.peek(pc+2, 1)[0] >> 3 & 7) == 1:
             mask = 0xffef
-        elif opcode in (0x26, 0x2e) and cpu.mem_read(pc+1, 1)[0] in (0x01, 0x80, 0x81, 0x83, 0x3b, 0x03, 0x13, 0x38, 0x39, 0x29, 0x3a, 0x2b):
+        elif opcode in (0x26, 0x2e) and cpu.peek(pc+1, 1)[0] in (0x01, 0x80, 0x81, 0x83, 0x3b, 0x03, 0x13, 0x38, 0x39, 0x29, 0x3a, 0x2b):
             mask = 0xffff
-        elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] == 0xff and (cpu.mem_read(pc+2, 1)[0] & 0x30) == 0:
+        elif opcode == 0x36 and cpu.peek(pc+1, 1)[0] == 0xff and (cpu.peek(pc+2, 1)[0] & 0x30) == 0:
             mask |= 0x8d4
-        elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] in (0xc4, 0xc5, 0xff, 0x8e, 0x86, 0x88, 0x8b, 0x89, 0x8c, 0x8a, 0xa0, 0xa1, 0xa2, 0xa3, 0xc6, 0xc7):
+        elif opcode == 0x36 and cpu.peek(pc+1, 1)[0] in (0xc4, 0xc5, 0xff, 0x8e, 0x86, 0x88, 0x8b, 0x89, 0x8c, 0x8a, 0xa0, 0xa1, 0xa2, 0xa3, 0xc6, 0xc7):
             pass  # LDS, far CALL and MOV preserve flags
-        elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] == 0x80 and (cpu.mem_read(pc+2, 1)[0] >> 3 & 7) in (1, 4, 6):
+        elif opcode == 0x36 and cpu.peek(pc+1, 1)[0] == 0x80 and (cpu.peek(pc+2, 1)[0] >> 3 & 7) in (1, 4, 6):
             mask = 0xffef
-        elif opcode == 0x36 and cpu.mem_read(pc+1, 1)[0] == 0x0b:
+        elif opcode == 0x36 and cpu.peek(pc+1, 1)[0] == 0x0b:
             mask = 0xffef
-        elif opcode == 0x36 and cpu.mem_read(pc+1, 2) == b'\x66\xff':
+        elif opcode == 0x36 and cpu.peek(pc+1, 2) == b'\x66\xff':
             mask |= 0x8d4
-        elif opcode in (0x26, 0x2e, 0x36) and cpu.mem_read(pc+1, 1)[0] in (0xf6, 0xf7) and not cpu.mem_read(pc+2, 1)[0] & 0x38:
+        elif opcode in (0x26, 0x2e, 0x36) and cpu.peek(pc+1, 1)[0] in (0xf6, 0xf7) and not cpu.peek(pc+2, 1)[0] & 0x38:
             mask = 0xffef
-        elif opcode == 0x26 and cpu.mem_read(pc+1, 1)[0] in (0x85, 0x22):
+        elif opcode == 0x26 and cpu.peek(pc+1, 1)[0] in (0x85, 0x22):
             mask = 0xffef
-        elif opcode == 0x26 and cpu.mem_read(pc+1, 1)[0] == 0xf7:
-            mask = 0xf72a if (cpu.mem_read(pc+2, 1)[0] >> 3 & 7) == 6 else 0xff2b
-        elif opcode == 0x2e and cpu.mem_read(pc+1, 1)[0] == 0x0a:
+        elif opcode == 0x26 and cpu.peek(pc+1, 1)[0] == 0xf7:
+            mask = 0xf72a if (cpu.peek(pc+2, 1)[0] >> 3 & 7) == 6 else 0xff2b
+        elif opcode == 0x2e and cpu.peek(pc+1, 1)[0] == 0x0a:
             mask = 0xffef
-        elif opcode == 0x2e and cpu.mem_read(pc+1, 1)[0] == 1:
+        elif opcode == 0x2e and cpu.peek(pc+1, 1)[0] == 1:
             mask = 0xffff
-        elif opcode in (0x26, 0x2e, 0x36) and (cpu.mem_read(pc+1, 1)[0] == 0xfe or (
-                cpu.mem_read(pc+1, 1)[0] == 0xff and cpu.mem_read(pc+2, 1)[0] & 0x30 == 0)):
+        elif opcode in (0x26, 0x2e, 0x36) and (cpu.peek(pc+1, 1)[0] == 0xfe or (
+                cpu.peek(pc+1, 1)[0] == 0xff and cpu.peek(pc+2, 1)[0] & 0x30 == 0)):
             mask |= 0x8d4
         elif opcode == 0x9e:
             mask |= 0xd5
         elif opcode == 0xf8:
             mask |= 1
-        elif opcode == 0xd0 and cpu.mem_read(pc+1, 1)[0] >> 3 & 7 in (0, 1, 3):
+        elif opcode == 0xd0 and cpu.peek(pc+1, 1)[0] >> 3 & 7 in (0, 1, 3):
             mask |= 0x801
-        elif opcode == 0xd1 and cpu.mem_read(pc+1, 1)[0] >> 3 & 7 in (2, 3):
+        elif opcode == 0xd1 and cpu.peek(pc+1, 1)[0] >> 3 & 7 in (2, 3):
             mask |= 0x801
-        elif opcode == 0xd3 and cpu.mem_read(pc+1, 1)[0] >> 3 & 7 == 0:
+        elif opcode == 0xd3 and cpu.peek(pc+1, 1)[0] >> 3 & 7 == 0:
             count = start_cl & 31
             if count:
                 mask = (mask | 1) & ~0x800
                 if count == 1:
                     mask |= 0x800
-        elif opcode == 0x67 and cpu.mem_read(pc+1, 2) in (b"\x66\x23", b"\x80\x65"):
+        elif opcode == 0x67 and cpu.peek(pc+1, 2) in (b"\x66\x23", b"\x80\x65"):
             mask = 0xffef
         elif opcode == 0x23:
             mask = 0xffef
@@ -742,13 +2174,24 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         elif opcode in (0x11, 0x1d, 0xae, 0x04, 0x13, 0x1b, 0xa6, 0xa7, 0x28, 0x29, 0x2a, 0x2b, 0x36, 0x9d, 0, 1, 2, 3, 5, 0x2c, 0x2d, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x80, 0x81, 0x83):
             mask = 0xffff
         elif 0x40 <= opcode <= 0x4f or opcode == 0xfe or (
-                opcode == 0xff and cpu.mem_read(pc+1, 1)[0] & 0x30 == 0):
+                opcode == 0xff and cpu.peek(pc+1, 1)[0] & 0x30 == 0):
             mask |= 0x8d4
+        if code32:
+            mask = _code32_flag_mask(cpu.peek(pc, 15))
         event, port, value, size = events[0] if events else (0, 0, 0, 0)
         row = (pc if n else 0xfffffff0, opcode, after, cs, ip, regs,
                read(x.UC_X86_REG_EFLAGS), event, port, value,
                read(x.UC_X86_REG_DS), read(x.UC_X86_REG_ES), read(x.UC_X86_REG_SS),
                total_accesses, high, mask, size)
+        if stats is not None:
+            cr0 = read(x.UC_X86_REG_CR0)
+            stats_code = cpu.peek(pc, 8)
+            stats.retire(n, pc, stats_code, code32, cr0,
+                         read(x.UC_X86_REG_CR4), start_cs & 3 if cr0 & 1 else 0,
+                         bool(read(x.UC_X86_REG_EFLAGS) & 0x20000), cs != start_cs)
+        if x87 is not None and (record_reference or not explore):
+            cw, sw, tag, regs = _x87_state(cpu)
+            fpu_log.write(f"{n:x} {cw:x} {sw:x} {tag:x} " + " ".join(f"{r:x}" for r in regs) + "\n")
         if record_reference:
             archive.append(row, current_accesses)
         elif not explore:
@@ -762,24 +2205,50 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
             window_file.write(json.dumps(_window_record(
                 n, pc, instruction_bytes, before_registers, after_registers,
                 current_accesses), sort_keys=True) + "\n")
+        previous_opcode_bytes = bytes(cpu.peek(pc, 2))
+        if previous_opcode_bytes[:1] in (b"\x26", b"\x2e", b"\x36", b"\x3e", b"\x66", b"\x67"):
+            previous_opcode_bytes = bytes(cpu.peek(pc + 1, 2))
         pc = after
-        if opcode == 0xf4:
-            # The next trace row owns the interrupt frame accesses.
+        cpu.select(next32)
+        if opcode == 0xf4 and after == row[0] + 1:
+            # The next trace row owns the interrupt frame accesses. A HLT at
+            # CPL > 0 takes #GP instead and lands in the handler.
             assert read(x.UC_X86_REG_EFLAGS) & 0x200
             assert after == row[0] + 1
-            current_accesses = []
-            pending_accesses = current_accesses
-            current_instruction_index = n + 1
-            capture_current_instruction = not explore or (
-                trace_window is not None and window_start <= n + 1 < window_end)
-            interrupt(cpu, 0x31 if name == "wake" else 8, None)
-            pc = (read(x.UC_X86_REG_CS) << 4) + read(x.UC_X86_REG_IP)
+            if timer:
+                # The next timer tick ends the halt.
+                timer_state["countdown"] = 1
+                halt_waiting = True
+            else:
+                current_accesses = []
+                pending_accesses = current_accesses
+                current_instruction_index = n + 1
+                capture_current_instruction = not explore or (
+                    trace_window is not None and window_start <= n + 1 < window_end)
+                interrupt(cpu, 0x31 if name == "wake" else 8, None)
+                pc = (read(x.UC_X86_REG_CS) << 4) + read(x.UC_X86_REG_IP)
     else:
         stop_reason = "instruction_budget_exhausted"
         retired_instructions = instruction_budget
+    for side in (fpu_log, exception_log):
+        side.close()
     if stop_reason is None:
         stop_reason = "checkpoint_reached" if stop is not None else "instruction_budget_exhausted"
         retired_instructions = n + (1 if failure is None else 0)
+    final_state = None
+    if state_at_end and state_dir is not None and failure is None:
+        final_state = Path(state_dir) / f"state-{retired_instructions}"
+        save_checkpoint(retired_instructions, final_state)
+
+    def extend_summary(summary):
+        """Fields that exist only for the Quake-era features (none for Doom runs)."""
+        if resume is not None:
+            summary["start_index"] = start_index
+            summary["resumed_from"] = str(resume)
+        if final_state is not None:
+            summary["final_state"] = str(final_state)
+        if stats is not None:
+            summary["stats"] = stats.summary()
     if drive and not explore and not record_reference and stop_reason == "checkpoint_reached":
         assert entries == 2 and bio_entries == 2
     if window_file is not None:
@@ -788,7 +2257,7 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         "".join(f"{b:02x}\n" for b in rom))
     if record_reference:
         try:
-            stop_opcode = cpu.mem_read(pc, 1)[0]
+            stop_opcode = cpu.peek(pc, 1)[0]
         except UcError as exc:
             raise RuntimeError(
                 f"cannot read terminal opcode at physical PC {pc:08x}") from exc
@@ -801,15 +2270,16 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
         current_cs = read(x.UC_X86_REG_CS)
         current_ip = read(x.UC_X86_REG_IP) & 0xffff
         failure_bytes = None
-        if failure is not None and failed_pc is not None and 0 <= failed_pc < mapped_size:
+        if failure is not None and failed_pc is not None:
             try:
-                failure_bytes = cpu.mem_read(
-                    failed_pc, min(15, mapped_size - failed_pc)).hex()
-            except UcError:
+                failure_bytes = cpu.linear_read(
+                    failed_pc, 15 if cpu.paging else max(0, min(15, mapped_size - failed_pc))).hex()
+            except (UcError, LinearAddressFault):
                 pass
         summary = {
             "name": name,
             "stop_reason": stop_reason,
+            "x87_libm_overrides": x87_overrides,
             "retired_instructions": retired_instructions,
             "instruction_budget": instruction_budget,
             "checkpoint": None if stop is None else f"0x{stop:08x}",
@@ -823,21 +2293,28 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
             "next_opcode": f"0x{stop_opcode:02x}",
             "data_accesses_seen": total_accesses,
         }
+        if timer:
+            (output_dir / f"{name}.irq").write_text(
+                "".join(f"{row:x} {vector:x}\n" for row, vector in irq_rows
+                        if row >= start_index))
+            summary["timer_interrupts"] = len(irq_rows)
+        extend_summary(summary)
         archive.finish(rom, archive_stop_pc, stop_opcode, summary)
         return summary
     if explore:
         current_cs = read(x.UC_X86_REG_CS)
         current_ip = read(x.UC_X86_REG_IP) & 0xffff
         failure_bytes = None
-        if failure is not None and failed_pc is not None and 0 <= failed_pc < mapped_size:
+        if failure is not None and failed_pc is not None:
             try:
-                failure_bytes = cpu.mem_read(
-                    failed_pc, min(15, mapped_size - failed_pc)).hex()
-            except UcError:
+                failure_bytes = cpu.linear_read(
+                    failed_pc, 15 if cpu.paging else max(0, min(15, mapped_size - failed_pc))).hex()
+            except (UcError, LinearAddressFault):
                 pass
         summary = {
             "name": name,
             "stop_reason": stop_reason,
+            "x87_libm_overrides": x87_overrides,
             "retired_instructions": retired_instructions,
             "instruction_budget": instruction_budget,
             "checkpoint": None if stop is None else f"0x{stop:08x}",
@@ -853,6 +2330,9 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
             "window_start": window_start,
             "window_count": window_end - window_start,
         }
+        if timer:
+            summary["timer_interrupts"] = len(irq_rows)
+        extend_summary(summary)
         (output_dir / f"{name}.status.json").write_text(
             json.dumps(summary, indent=2, sort_keys=True) + "\n")
         return summary
@@ -861,8 +2341,24 @@ def generate(rom, name, response, stop, vga=None, drive=None, *,
     Path(output_dir / f"{name}.mem").write_text(
         "".join(" ".join(f"{v:x}" for v in row) + "\n" for row in transactions))
     Path(output_dir / f"{name}.trace").write_text(
-        f"{len(rows)} {stop:x} {cpu.mem_read(stop, 1)[0]:x}\n" +
+        f"{len(rows)} {stop:x} {cpu.linear_read(stop, 1)[0]:x}\n" +
         "".join(" ".join(f"{v:x}" for v in row) + "\n" for row in rows))
+
+
+def _mz_entry_signatures(specs):
+    """NAME=PATH pairs to the first 12 bytes at each MZ program's CS:IP entry."""
+    signatures = {}
+    for spec in specs:
+        label, _, path = spec.partition("=")
+        data = Path(path).read_bytes()
+        if data[:2] != b"MZ":
+            raise SystemExit(f"{path} is not an MZ executable")
+        header = int.from_bytes(data[8:10], "little") * 16
+        ip = int.from_bytes(data[20:22], "little")
+        cs = int.from_bytes(data[22:24], "little")
+        entry = header + cs * 16 + ip
+        signatures[label] = data[entry:entry + 12]
+    return signatures
 
 
 def _parse_address(value):
@@ -894,6 +2390,28 @@ def main(argv=None):
                         help="window retirement count; the interval is [start, start + count)")
     parser.add_argument("--checkpoint", type=_parse_address,
                         help="optional physical checkpoint for exploration")
+    parser.add_argument("--timer", action="store_true",
+                        help="deliver IRQ0 from the programmed PIT divisor and record disk.irq")
+    parser.add_argument("--stop-code32", action="store_true",
+                        help="stop before the first instruction in a 32-bit code segment")
+    parser.add_argument("--resume-state", type=Path,
+                        help="resume from a checkpoint directory written by --state-dir")
+    parser.add_argument("--state-dir", type=Path,
+                        help="directory for state-<index> checkpoints")
+    parser.add_argument("--save-state-at", type=int, action="append", default=[],
+                        help="save a checkpoint at the top of this retirement index (repeatable)")
+    parser.add_argument("--save-state-every", type=int,
+                        help="save a checkpoint every N retirements")
+    parser.add_argument("--fast-forward", action="store_true",
+                        help="with --explore --timer: run natively between interrupts to reach far checkpoints")
+    parser.add_argument("--state-at-end", action="store_true",
+                        help="save a checkpoint after the last retirement of the budget")
+    parser.add_argument("--progress", type=int,
+                        help="print a progress line to stderr every N retirements")
+    parser.add_argument("--stats", action="store_true",
+                        help="collect milestones and opcode histograms into the status JSON")
+    parser.add_argument("--stats-exe", action="append", default=[], metavar="NAME=PATH",
+                        help="MZ executable whose entry bytes mark an entry_NAME milestone")
     args = parser.parse_args(argv)
 
     if args.budget <= 0:
@@ -916,6 +2434,8 @@ def main(argv=None):
         parser.error("--record-reference requires the optional guest disk image")
     if args.record_reference and args.explore:
         parser.error("--record-reference and --explore are separate modes")
+    if args.stop_code32 and not (args.explore or args.record_reference):
+        parser.error("--stop-code32 is only valid with --explore or --record-reference")
     if args.checkpoint is not None and not (args.explore or args.record_reference):
         parser.error("--checkpoint is only valid with --explore or --record-reference")
     if args.record_reference and args.output_dir is None:
@@ -952,7 +2472,12 @@ def main(argv=None):
             trace_window=(args.window_start, args.window_count)
             if args.window_start is not None else None,
             explore=args.explore,
-            record_reference=args.record_reference)
+            record_reference=args.record_reference,
+            stop_code32=args.stop_code32, timer=args.timer,
+            resume=args.resume_state, save_states=args.save_state_at,
+            save_state_every=args.save_state_every, state_dir=args.state_dir,
+            state_at_end=args.state_at_end, fast_forward=args.fast_forward, progress=args.progress,
+            stats=GuestStats(_mz_entry_signatures(args.stats_exe)) if args.stats else None)
         if args.explore or args.record_reference:
             print(json.dumps(summary, sort_keys=True))
         return summary

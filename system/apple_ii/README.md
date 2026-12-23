@@ -26,7 +26,8 @@ transistor reference remains an independent comparison option.
 ## Run
 
 ```sh
-# From repository root, after building the main tools image:
+# From the repository root, build the toolchain and qualify its Icarus installation:
+docker build -t ai-hw-engineer .
 docker build -f system/apple_ii/Dockerfile -t ai-hw-engineer-apple-ii .
 docker run --rm -v "$PWD:/work" -w /work/system/apple_ii \
     ai-hw-engineer-apple-ii sh scripts/run_all.sh

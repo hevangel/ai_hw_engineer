@@ -1,0 +1,36 @@
+[tasks]
+bmc
+prove
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 6
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 10
+
+[engines]
+smtbmc yices
+
+[script]
+read -formal -sv ym3812_tables_pkg.sv
+read -formal -sv ym3812_dac_enc.sv
+read -formal -sv yamaha_ym3812.sv
+read -formal -sv yamaha_ymf262.sv
+read -formal -sv philips_saa1099.sv
+read -formal -sv sb_dsp.sv
+read -formal -sv sb_mixer.sv
+read -formal -sv sound_blaster.sv
+prep -top sound_blaster
+
+[files]
+../../yamaha_ym3812/src/ym3812_tables_pkg.sv
+../../yamaha_ym3812/src/ym3812_dac_enc.sv
+../../yamaha_ym3812/src/yamaha_ym3812.sv
+../../yamaha_ymf262/src/yamaha_ymf262.sv
+../../philips_saa1099/src/philips_saa1099.sv
+../src/sb_dsp.sv
+../src/sb_mixer.sv
+../src/sound_blaster.sv

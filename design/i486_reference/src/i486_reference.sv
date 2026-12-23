@@ -61,6 +61,10 @@ module i486_reference #(
     logic [639:0] unused_state;
     logic unused_boundary;
 
+    /* verilator lint_off UNUSEDSIGNAL */
+    intel_80386_pkg::enhanced_out_t unused_enhanced;
+    /* verilator lint_on UNUSEDSIGNAL */
+
     intel_80386_core #(
         .I486_PROFILE(1'b1), .I486_STEPPING(RESET_ID), .I486_FIXED_ET(FIXED_ET),
         .I486_LEGACY_CMPXCHG(A_STEP)
@@ -73,7 +77,8 @@ module i486_reference #(
         .cp_error_n_i(fpu_error_n),
         .load_i(1'b0), .load_idx_i('0), .load_data_i('0), .state_o(unused_state),
         .dbg_load_i(1'b0), .dbg_idx_i('0), .dbg_data_i('0), .dbg_state_o(debug_state),
-        .retire_o(retire), .boundary_o(unused_boundary), .halted_o(halted), .shutdown_o(shutdown)
+        .retire_o(retire), .boundary_o(unused_boundary), .halted_o(halted), .shutdown_o(shutdown),
+        .enhanced_i('0), .enhanced_o(unused_enhanced)
     );
 
     if (HAS_FPU) begin : with_fpu

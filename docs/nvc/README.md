@@ -1,8 +1,7 @@
 # NVC (VHDL compiler and simulator)
 
 Tracker: [#82](https://github.com/hevangel/ai_hw_engineer/issues/82). NVC is the
-upstream VHDL tool of the extended EDA overlay (`eda_extended/`). The owner wrote
-"ncv"; the verified upstream name is NVC.
+LLVM-backed VHDL compiler and simulator in the root EDA image.
 
 ## Specification
 
@@ -18,13 +17,12 @@ upstream VHDL tool of the extended EDA overlay (`eda_extended/`). The owner wrot
 | Version string | `nvc 1.23.1 (1.23.1.r0.gfab54a9e) (Using LLVM 21.1.8)` |
 | Install path | `/opt/nvc/bin` (on `PATH`), `/opt/nvc/include` for the VHPI headers |
 
-Recipe, base-image resolution and reproduction commands are in
-[eda_extended/README.md](../../eda_extended/README.md).
+Recipe and reproduction commands are in
+[eda_tools/README.md](../../eda_tools/README.md).
 
 ## Implementation plan
 
-1. Pin a released revision and build it as an overlay stage so the SV base image
-   and its Java support stay unchanged.
+1. Build the pinned release in the root Dockerfile's `nvc-build` stage.
 2. Qualify with a small corpus whose expected output comes from an independent
    model or the language manual, plus negative inputs with their diagnostics.
 3. Run the upstream regression suite from the retained build stage.
@@ -50,7 +48,7 @@ nvc --std=08 -r tb_top --exit-severity=error         # make error-severity asser
 
 ## VHDL feature coverage
 
-Selected by the corpus (`eda_extended/nvc/corpus/`), all with `--std=08` unless noted:
+Selected by the corpus (`eda_tools/nvc/corpus/`), all with `--std=08` unless noted:
 
 | Case | Exercises |
 | --- | --- |
@@ -67,7 +65,7 @@ done by hand while writing this record, not a corpus case.
 
 ## Behavior of the pinned build
 
-Observed with the probes in `scripts/check_extended_eda.py`:
+Observed with the probes in `eda_tools/check_eda_tools.py`:
 
 | Situation | Behavior |
 | --- | --- |
@@ -85,7 +83,7 @@ Observed with the probes in `scripts/check_extended_eda.py`:
   [Surfer](../surfer/README.md) can view NVC output (file-level interoperability).
 - VHPI: a plugin built against `/opt/nvc/include/vhpi_user.h` loads with
   `--load=` and its start-of-simulation callback runs
-  (`eda_extended/nvc/vhpi/hello_vhpi.c`). No other VHPI behavior is qualified.
+  (`eda_tools/nvc/vhpi/hello_vhpi.c`). No other VHPI behavior is qualified.
 - Not qualified: FLI, GTKWave, coverage reports (`--cover`), JIT/AOT options.
 
 ## SV/VHDL co-simulation boundary
@@ -99,14 +97,13 @@ VHDL-2019 front ends are described upstream as experimental and are unqualified.
 
 | Evidence | Result |
 | --- | --- |
-| `scripts/check_extended_eda.py` NVC and interoperability rows | See [`extended-results.json`](../eda-tool-qualification/extended-results.json) |
+| `eda_tools/check_eda_tools.py` NVC and interoperability rows | See [`extended-results.json`](../eda-tool-qualification/extended-results.json) |
 | Upstream `make check` in the build stage | `bin/unit_test` PASS (1,164 checks in 23 suites, 0 failures); `bin/run_regr` PASS (1,476 regressions ok, 14 skipped, 0 failed) |
 
 Reproduce the upstream suite:
 
 ```sh
-docker build --target nvc-build -f eda_extended/Dockerfile \
-    --build-arg ENGINEER_IMAGE=ai-hw-engineer -t eda-ext-nvc-build .
+docker build --target nvc-build -t eda-ext-nvc-build .
 docker run --rm eda-ext-nvc-build sh -c 'cd /opt/nvc-src/build && make check -j4'
 ```
 

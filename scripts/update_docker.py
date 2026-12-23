@@ -278,7 +278,6 @@ def render(dockerfile, readme, manifest, pins, rows):
     dockerfile = re.sub(r"# Yosys [\d.]+ uses CMake", "# Yosys uses CMake", dockerfile)
     bullets = "\n".join(f"- **{name} {description.split(', `')[0]}** — [official source]({url})."
                         for name, (description, url) in rows.items())
-    bullets += "\n- **UVM** — the repository's pinned submodule copied to `/opt/uvm`."
     readme = replace_one(readme,
                          r"(?s)(?<=The Dockerfile builds a multi-stage image containing:\n\n).*?(?=\n\nThe \[release manifest\])",
                          bullets)
