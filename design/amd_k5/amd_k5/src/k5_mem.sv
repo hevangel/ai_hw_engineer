@@ -56,6 +56,7 @@ module k5_mem
     output logic        smc,            // a store changed cached instructions
     input  logic [1:0][31:5] rtl,       // lines of the store that retires next
     input  logic [2:0]  t_n,            // instructions retired
+    input  logic        restart,        // everything under way is discarded
     output logic        rsmc,           // ... one of them holds instructions
     input  logic [3:0]  sbr,            // retired stores
     input  logic [3:0][1:0][31:5] sbl,
@@ -201,7 +202,7 @@ module k5_mem
 
     assign sv0 = ilook(pq_pa[0]); assign sv1 = ilook(pq_pa[1]);
     k5_gone gone (.clk, .rst_n, .ev(ia_v && ia_ok && iv[{ia_set, ia_way}]), .ev_pa({ipt[{ia_set, ia_way}], ia_set}),
-                  .pc_v, .pc_pa, .saved({sv1[2], sv0[2]}), .pq_v, .pq_pa, .t_n, .look(rtl), .hit(ghit));
+                  .pc_v, .pc_pa, .saved({sv1[2], sv0[2]}), .pq_v, .pq_pa, .t_n, .clear(restart), .look(rtl), .hit(ghit));
     always_comb begin
         sbhit = 0; rsmc = ghit;
         for (int i = 0; i < 4; i++) for (int k = 0; k < 2; k++) if (sbr[i] && sbl[i][k] == ix.pa[31:5]) sbhit = 1;

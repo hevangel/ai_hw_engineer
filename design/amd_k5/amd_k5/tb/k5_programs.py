@@ -259,6 +259,12 @@ def k5cache():
     p.check("aar.d.write", "eax", 0x55667788)                        # the load hits the changed copy
     p.emit("invd", f"mov eax, [{X + 8:#x}]")
     p.check("aar.d.memory", "eax", 0x11223344)
+    # Invalid tags: the changed copy is gone.
+    find(p, index | 0xe1, 0x3fffff, 0x200000 | X >> 11)
+    p.emit(f"lea edx, [edi + {index | 2 << 10 | 0xe0:#x}]", "mov eax, 0x99aabbcc", "wrmsr", f"mov ebx, [{X + 8:#x}]", "xor eax, eax",
+           f"lea edx, [edi + {index | 0xec:#x}]", "wrmsr", f"lea edx, [edi + {index | 0xe1:#x}]", "wrmsr", f"mov eax, [{X + 8:#x}]")
+    p.check("aar.d.copy", "ebx", 0x99aabbcc)
+    p.check("aar.d.untagged", "eax", 0x11223344)
 
     # Instruction cache: a RAM routine that ends with a taken loop branch
     R = 0x5000
@@ -291,11 +297,20 @@ def k5cache():
     p.check("aar.i.byte0", "eax", 0x1400 | u.code[0])                # start bit and opcode byte
     p.check("aar.i.byte8", "ebx", u.code[8 if MODEL else 1])
 
+    # The immediate of MOV EAX, 20 changes in the cache only; then both tags become invalid.
+    p.emit(f"lea edx, [edi + {iset | (6 if MODEL else 3) << 9 | 0xe4:#x}]", "rdmsr", "mov al, 42", "wrmsr", f"mov ebx, {R:#x}", "push edi", "call ebx", "pop edi", "mov ecx, 0x82")
+    p.check("aar.i.patched", "eax", 42)
+    p.emit(f"lea edx, [edi + {iset | 0xe7:#x}]", "mov eax, 0x5a5a5", "wrmsr", "xor eax, eax", "rdmsr")
+    p.check("aar.i.prediction", "eax", 0x5a5a5)
+    p.emit("xor eax, eax", *(["wrmsr"] if MODEL else []), f"lea edx, [edi + {iset | (0xe5 if MODEL else 0xe6):#x}]", "wrmsr",      # the linear tag first
+           f"lea edx, [edi + {iset | 0xed:#x}]", "wrmsr", f"mov ebx, {R:#x}", "call ebx")
+    p.check("aar.i.untagged", "eax", 20)
+
     # 4-Kbyte TLB
     p.emit("cld", f"mov edi, {PT:#x}", "mov eax, 0x7", "mov ecx, 0x400")
     top = p.here
     p.emit("stosd", "add eax, 0x1000", f"loop {top:#x}")
-    p.emit(f"mov dword ptr [{PD:#x}], {PT | 7:#x}", f"mov dword ptr [{PT + 4 * 0x155:#x}], 0x2011f", "mov eax, 0x80", "mov cr4, eax", f"mov eax, {PD:#x}", "mov cr3, eax",
+    p.emit(f"mov dword ptr [{PD:#x}], {PT | 7:#x}", f"mov dword ptr [{PD + 4:#x}], 0x4000e7", f"mov dword ptr [{PT + 4 * 0x155:#x}], 0x2011f", "mov eax, 0x90", "mov cr4, eax", f"mov eax, {PD:#x}", "mov cr3, eax",
            "mov eax, 0x80000011", "mov cr0, eax", b"\xeb\x00", f"mov eax, [0x155{X & 0xfff:03x}]")
     tset = 0x15 << 8                                                 # linear bits 16:12
     find(p, tset | 0xe9, 0xffff, 0x8000 | 0x155 >> 5)
@@ -305,6 +320,13 @@ def k5cache():
     p.check("aar.tlb.page", "eax", 0x3 << 20 | 0x20)                 # PCD, PWT, page frame
     p.emit("mov eax, 0x21", "wrmsr", "mov dword ptr [0x21040], 0x8765", "mov eax, [0x155040]")
     p.check("aar.tlb.write", "eax", 0x8765)                          # the entry now names frame 21h
+    # 4-Mbyte TLB: linear 400000h is physical 400000h, then 0
+    p.emit("mov eax, [0x400040]")
+    find(p, 0xeb, 0x7ff, 0x401)
+    p.emit("lea edx, [edi + 0xea]", "rdmsr")
+    p.check("aar.big.page", "eax", 1)
+    p.emit("xor eax, eax", "wrmsr", "mov eax, [0x421040]")
+    p.check("aar.big.write", "eax", 0x8765)
     p.emit("mov eax, 0x11", "mov cr0, eax", "xor eax, eax", "mov cr4, eax")
 
     # Cache disable bits of the HWCR

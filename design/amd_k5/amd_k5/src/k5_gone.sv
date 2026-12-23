@@ -4,7 +4,7 @@
 module k5_gone
     import k5_pkg::*;
 #(
-    parameter int N = 8,
+    parameter int N = 16,
     parameter int LIFE = 60             // more instructions than can be under way
 ) (
     input  logic        clk, rst_n,
@@ -16,6 +16,7 @@ module k5_gone
     output logic [1:0]  pq_v,           // prefetch lines of the last clock
     output logic [1:0][31:5] pq_pa,
     input  logic [2:0]  t_n,            // instructions retired in this clock
+    input  logic        clear,          // everything under way is discarded in this clock
     input  logic [1:0][31:5] look,
     output logic        hit
 );
@@ -46,8 +47,16 @@ module k5_gone
             if (anyage >= 6'(LIFE)) any <= 0;
             anyage <= anyage + 6'(t_n);
         end
+        if (clear) begin
+            for (int i = 0; i < N; i++) e[i].v <= 0;
+            any <= 0;
+        end
         for (int k = 0; k < 3; k++) if (nv[k]) begin
             full = 1;
+            // A loop leaves the same lines again and again.
+            for (int i = 0; i < N; i++) if (e[i].v && e[i].pa == np[k]) begin
+                full = 0; e[i].v <= 1; e[i].age <= 0;
+            end
             for (int i = 0; i < N; i++) if (full && !e[i].v && !used[i]) begin
                 full = 0; used[i] = 1; e[i] <= '{1'b1, np[k], 6'd0};
             end

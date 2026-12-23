@@ -195,7 +195,7 @@ module k5_core
     k5_mem #(.MODEL(MODEL)) mem (.clk, .rst_n, .pg(cr0[31]), .wp(cr0[16]), .cd(cr0[30]), .nw(cr0[29]), .pse(cr4[4]), .pge(cr4[7]), .cr3(cr3[31:12]), .cr3_pcd(cr3[4]), .cr3_pwt(cr3[3]),
                 .ddc(hwcr[7]), .dic(hwcr[6]), .a20m(amask), .tlbf(tlbf && !brun), .tlbg(tlbg && !brun), .ilpg, .ilpg_la, .wa_pa, .wa_ok, .dq, .ds, .cq, .cack, .cla, .cway, .cptag,
                 .mset, .mway, .mline, .mtag, .dwe, .dbe, .dwd, .twe, .twd, .iq, .iwalk(rob_empty && dec_empty), .iack, .is, .ia_v, .ia_set, .ia_way, .ia_pa, .ia_ok,
-                .inv, .inva, .inv_set, .inv_way, .pc_v, .pc_pa, .pc_inv, .smc, .rtl, .t_n, .rsmc, .sbr, .sbl, .xq, .xdone, .xdata, .bv, .bq, .bline, .bs, .ewbe_ok, .sn, .sr, .idle(midle), .tq, .tdone(mdone), .tdata(mdata));
+                .inv, .inva, .inv_set, .inv_way, .pc_v, .pc_pa, .pc_inv, .smc, .rtl, .t_n, .restart(flush_arch), .rsmc, .sbr, .sbl, .xq, .xdone, .xdata, .bv, .bq, .bline, .bs, .ewbe_ok, .sn, .sr, .idle(midle), .tq, .tdone(mdone), .tdata(mdata));
     always_ff @(posedge clk) i_smc <= prst_n && (smc || (stret && rsmc) || (i_smc && !t_smc));
 
     k5_act #(.MODEL(MODEL)) act (.clk, .rst_n(prst_n), .av, .aop, .aa, .ab, .adone, .agp, .ad, .cancel(flushx && !(cop != C_NONE)), .cop, .cdone, .csrc, .ctgt, .ccs, .ctcs(seg[S_CS].sel),

@@ -12,12 +12,14 @@ build cover system --coverage-line
 build coverlock lockstep --coverage-line
 rm -rf work/coverage
 mkdir -p work/coverage
+# These count line states, which snoops of their code change.
+quiet() { case $1 in cache|k5cache) echo -nocode ;; esac; }
 file=+verilator+coverage+file+work/coverage
 {
     for program in work/system/1/*/; do
         name=$(basename "$program")
         echo "work/sim/cover/Vtb_k5 $program -r 3 -n 1500000 $file/$name.dat"
-        echo "work/sim/cover/Vtb_k5 $program -snoop -boff -hold -r 8 -n 2500000 $file/$name-bus.dat"
+        echo "work/sim/cover/Vtb_k5 $program -snoop -boff -hold -na -ewbe -r 8 -n 2500000 $(quiet $name) $file/$name-bus.dat"
     done
     for bits in 16 32; do
         for seed in 1 2 3; do
