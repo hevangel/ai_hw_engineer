@@ -1,107 +1,363 @@
 #!/usr/bin/env python3
 # /// script
-# dependencies = ["unicorn==2.1.4"]
+# dependencies = ["unicorn==2.1.4", "capstone==5.0.6"]
 # ///
-"""Run the ATI EGA Wonder v4.03 video BIOS on an 8086 (unicorn) with a register-shadow card stub; log port writes.
-usage: rom_run.py ROM.bin [--mode N ...] [--dips HEX] [--ro IDX=VAL ...] [--verbose]
-The stub returns written values for indexed registers and toggles 3DAh/3C2h status. It does not model the card,
-3C2h bit 4 returns the DIP switch selected by 3C2h bits 2-3 (IBM EGA convention); --dips 9 gives
-BIOS mode 3 on an enhanced colour display. --ro holds an ATI index at a fixed read value.
---verbose prints every executed ROM instruction during the mode sets to stderr."""
-import argparse,sys
-from unicorn import *
-from unicorn.x86_const import *
-ap=argparse.ArgumentParser(); ap.add_argument('rom'); ap.add_argument('--mode',action='append',default=[])
-ap.add_argument('--dips',default='06'); ap.add_argument('--max',type=int,default=5_000_000)
-ap.add_argument('--verbose',action='store_true'); ap.add_argument('--ati',action='append',default=[]); ap.add_argument('--ro',action='append',default=[]); a=ap.parse_args()
-mu=Uc(UC_ARCH_X86,UC_MODE_16); mu.mem_map(0,0x100000)
-rom=open(a.rom,'rb').read(); mu.mem_write(0xC0000,rom)
-import collections
-hist=collections.deque(maxlen=40)
-def on_code(mu,addr,size,_):
-    if 0xc0000<=addr<0xd0000 or addr<0x1000 or addr>=0xf0000: hist.append((addr,bytes(mu.mem_read(addr,size)).hex()))
-log=[]; sh={}; idx={'3c4':0,'3ce':0,'3d4':0,'3b4':0,'2c8':0}; ff=[0]; t=[0]; cur=['init']
-vals={}   # (base,idx)->val
-RO={int(k,16):int(v,16) for k,v in (x.split('=') for x in a.ro)}
-for kv in a.ati:
-    k,v=kv.split('='); vals[(0x2c8,int(k,16))]=int(v,16)
-ATI=0x2c8
-def pc(): return '%04x:%04x'%(mu.reg_read(UC_X86_REG_CS),mu.reg_read(UC_X86_REG_IP))
-def on_out(mu,port,size,val,_):
-    for i in range(size):
-        p=port+i; v=(val>>(8*i))&0xff
-        if p in(0x3c4,0x3ce,0x3d4,0x3b4,ATI): idx[f'{p:x}']=v; log.append((cur[0],'IDX',p,v,pc()))
-        elif p in(0x3c5,0x3cf,0x3d5,0x3b5,ATI+1):
-            b=p-1; vals[(b,idx[f'{b:x}'])]=v; log.append((cur[0],'DAT',b,(idx[f'{b:x}'],v),pc()))
-        elif p==0x3c0:
-            if ff[0]==0: idx['3c0']=v&0x3f; log.append((cur[0],'ATTR_IDX',p,v,pc()))
-            else: vals[(0x3c0,idx['3c0'])]=v; log.append((cur[0],'ATTR',p,(idx['3c0'],v),pc()))
-            ff[0]^=1
+"""Run the ATI EGA Wonder v4.03 video BIOS on an 8086 (unicorn) and log port writes.
+
+usage: rom_run.py ROM.bin [--dips HEX] [--mode N ...] [--com PROG.COM [--arg A ...]]
+                  [--trap] [--keys STR] [--ro IDX=VAL ...] [--verbose] [--max N]
+
+The PC is a stub: no motherboard BIOS (F000 segment is all IRET), and DOS
+services INT 20h/21h, keyboard INT 16h and timer INT 1Ah are answered in
+Python. INT 10h and the NMI go through the interrupt table the ROM installs.
+
+Card stub (not a card model):
+* Indexed registers (3C4, 3CE, 3D4, 3B4, ATI 2C8h) read back what was written.
+  3C0 uses the attribute flip-flop; a write to 3C1 is taken as a 3C0 write,
+  because ROM v4.03 writes attribute index and data with one OUT 3C0h,AX
+  (ASSUMPTION: 3C1h aliases 3C0h for writes). 3DA/3BA toggle retrace bits.
+* 3C2h bit 4 returns the DIP switch selected by the last 3C2h write bits 2-3
+  (IBM EGA convention); bit set = switch OFF. --dips 9 boots BIOS mode 3 on an
+  enhanced colour display. 3DA/3BA retrace bits and INT 1Ah run on one
+  virtual clock (--io-us per IN, --refresh-hz frame rate). --ro holds an ATI index at a fixed read value.
+* --trap adds a SoftSense trap stub. Each byte that program code (CS != C000h)
+  writes to 3B0h-3BFh or 3D0h-3DFh is not passed to the shadow registers; it
+  is stored as (value, port code) in the ATI FIFO at indices 20h+2n / 21h+2n,
+  2Ch is set to entries-1, and an NMI is delivered after the instruction.
+  Port code = 10h | port[3:0]. A write to a 6845 index port (code 10h-17h,
+  even) also latches the value into index 08h. Writing ATI 01h with bit 0 = 0
+  after bit 0 = 1 empties the FIFO (2Ch = 07h). All of this is ASSUMPTION
+  derived from how ROM v4.03 reads those indices (spec 5.8); it is not taken
+  from an ATI or gate-array document.
+
+Output: one line per event: PHASE KIND PORT VALUE CS:IP, where PHASE is init,
+boot, mode N or prog, and KIND is OUT, IDX, DAT, ATTR_IDX, ATTR, TRAP or NMI.
+"""
+import argparse
+import sys
+
+from unicorn import (UC_ARCH_X86, UC_MODE_16, UC_HOOK_CODE, UC_HOOK_INSN,
+                     UC_HOOK_INTR, Uc, UcError)
+from unicorn.x86_const import (UC_X86_INS_IN, UC_X86_INS_OUT, UC_X86_REG_AX,
+                               UC_X86_REG_BX, UC_X86_REG_CS, UC_X86_REG_CX,
+                               UC_X86_REG_DS, UC_X86_REG_DX, UC_X86_REG_ES,
+                               UC_X86_REG_FLAGS, UC_X86_REG_IP, UC_X86_REG_SP,
+                               UC_X86_REG_SS)
+
+ATI = 0x2C8
+INDEXED = (0x3C4, 0x3CE, 0x3D4, 0x3B4, ATI)
+PSP = 0x1000
+IRET_STUB = 0x7E00
+
+
+class Stop(Exception):
+    pass
+
+
+class Bench:
+    def __init__(self, a):
+        self.a = a
+        mu = self.mu = Uc(UC_ARCH_X86, UC_MODE_16)
+        mu.mem_map(0, 0x100000)
+        mu.mem_write(0xC0000, open(a.rom, "rb").read())
+        mu.mem_write(0xF0000, b"\xcf" * 0xFFF0)          # motherboard BIOS: IRET
+        mu.mem_write(0xFFFFE, b"\xfc")                     # PC/AT model byte
+        mu.mem_write(IRET_STUB, b"\xcf")
+        mu.mem_write(0, IRET_STUB.to_bytes(4, "little") * 256)
+        for off, b in ((0x10, [0x20, 0]), (0x49, [3]), (0x4A, [80, 0]),
+                       (0x63, [0xD4, 0x03]), (0x87, [0x60]),
+                       (0x88, [int(a.dips, 16) & 0xF])):
+            mu.mem_write(0x400 + off, bytes(b))
+        self.log = []
+        self.phase = "init"
+        self.idx = {p: 0 for p in INDEXED}
+        self.vals = {}
+        self.ro = {int(k, 16): int(v, 16) for k, v in (x.split("=") for x in a.ro)}
+        self.out_shadow = {}
+        self.attr_ff = 0
+        self.attr_idx = 0
+        self.t = 0
+        self.us = 0.0
+        self.fifo = []
+        self.vals[(ATI, 0x2C)] = 0x07
+        self.nmi_pending = False
+        self.last01 = 0
+        self.keys = list(a.keys.encode().decode("unicode_escape").encode("latin-1"))
+        self.console = []
+        mu.hook_add(UC_HOOK_INSN, self.on_in, None, 1, 0, UC_X86_INS_IN)
+        mu.hook_add(UC_HOOK_INSN, self.on_out, None, 1, 0, UC_X86_INS_OUT)
+        mu.hook_add(UC_HOOK_INTR, self.on_int)
+        if a.verbose:
+            from capstone import CS_ARCH_X86, CS_MODE_16, Cs
+            self.md = Cs(CS_ARCH_X86, CS_MODE_16)
+            mu.hook_add(UC_HOOK_CODE, self.on_code)
+
+    # -- helpers ---------------------------------------------------------
+    def R(self, r):
+        return self.mu.reg_read(r)
+
+    def W(self, r, v):
+        self.mu.reg_write(r, v & 0xFFFF)
+
+    def pc(self):
+        return "%04x:%04x" % (self.R(UC_X86_REG_CS), self.R(UC_X86_REG_IP))
+
+    def ev(self, kind, port, value):
+        self.log.append((self.phase, kind, port, value, self.pc()))
+
+    def on_code(self, mu, addr, size, _):
+        if 0xC0000 <= addr < 0xD0000:
+            b = bytes(mu.mem_read(addr, size))
+            i = list(self.md.disasm(b, addr & 0xFFFF))
+            txt = (i[0].mnemonic + " " + i[0].op_str) if i else "?"
+            print("%04x %-14s %s" % (addr & 0xFFFF, b.hex(), txt), file=sys.stderr)
+
+    # -- card stub ---------------------------------------------------------
+    def trapped(self, port):
+        return (self.a.trap and self.R(UC_X86_REG_CS) != 0xC000
+                and (0x3B0 <= port <= 0x3BF or 0x3D0 <= port <= 0x3DF))
+
+    def on_out(self, mu, port, size, val, _):
+        for i in range(size):
+            p, v = port + i, (val >> (8 * i)) & 0xFF
+            if self.trapped(p):
+                self.trap(p, v)
+            elif p in INDEXED:
+                self.idx[p] = v
+                self.ev("IDX", p, v)
+            elif p - 1 in INDEXED:
+                b = p - 1
+                self.vals[(b, self.idx[b])] = v
+                self.ev("DAT", b, (self.idx[b], v))
+                if b == ATI:
+                    self.ati_write(self.idx[b], v)
+            elif p in (0x3C0, 0x3C1):        # ROM writes attribute data as OUT 3C0h,AX
+                if self.attr_ff == 0:
+                    self.attr_idx = v & 0x3F
+                    self.ev("ATTR_IDX", p, v)
+                else:
+                    self.vals[(0x3C0, self.attr_idx)] = v
+                    self.ev("ATTR", p, (self.attr_idx, v))
+                self.attr_ff ^= 1
+            else:
+                self.out_shadow[p] = v
+                self.ev("OUT", p, v)
+
+    def trap(self, p, v):
+        code = 0x10 | (p & 0x0F)
+        if len(self.fifo) < 6:
+            n = len(self.fifo)
+            self.fifo.append((v, code))
+            self.vals[(ATI, 0x20 + 2 * n)] = v
+            self.vals[(ATI, 0x21 + 2 * n)] = code
+            self.vals[(ATI, 0x2C)] = n
+        if code <= 0x17 and not code & 1:                # 6845 index write
+            self.vals[(ATI, 0x08)] = v
+        self.ev("TRAP", p, (v, code))
+        self.nmi_pending = True
+        self.mu.emu_stop()
+
+    def ati_write(self, i, v):
+        if i == 0x01:
+            if self.last01 & 1 and not v & 1:            # re-arm pulse
+                self.fifo = []
+                self.vals[(ATI, 0x2C)] = 0x07
+            self.last01 = v
+
+    def on_in(self, mu, port, size, _):
+        self.t += 1
+        self.us += self.a.io_us
+        if port in (0x3DA, 0x3BA):
+            self.attr_ff = 0
+            period = 1e6 / self.a.refresh_hz
+            vsync = (self.us % period) < period * 16 / 262
+            blank = vsync or (self.us % 63.5) < 12
+            return (0x08 if vsync else 0) | (0x01 if blank else 0)
+        if port == 0x3C2:
+            sel = (self.out_shadow.get(0x3C2, 0) >> 2) & 3
+            sw = (int(self.a.dips, 16) >> sel) & 1
+            return (0x80 if self.t % 64 < 8 else 0) | (0x10 if sw else 0) | 0x60
+        if port == ATI + 1 and self.idx[ATI] in self.ro:
+            return self.ro[self.idx[ATI]]
+        for b in INDEXED:
+            if port == b + 1:
+                return self.vals.get((b, self.idx[b]), 0)
+        if port == 0x3C1:
+            return self.vals.get((0x3C0, self.attr_idx), 0)
+        return self.out_shadow.get(port, 0)
+
+    # -- interrupts ----------------------------------------------------------
+    def push_int(self, vector):
+        ip, cs, fl = self.R(UC_X86_REG_IP), self.R(UC_X86_REG_CS), self.R(UC_X86_REG_FLAGS)
+        sp, ss = (self.R(UC_X86_REG_SP) - 6) & 0xFFFF, self.R(UC_X86_REG_SS)
+        self.mu.mem_write((ss << 4) + sp, ip.to_bytes(2, "little") + cs.to_bytes(2, "little")
+                          + fl.to_bytes(2, "little"))
+        self.W(UC_X86_REG_SP, sp)
+        self.W(UC_X86_REG_FLAGS, fl & ~0x300)               # clear IF and TF
+        vec = int.from_bytes(self.mu.mem_read(vector * 4, 4), "little")
+        self.W(UC_X86_REG_CS, vec >> 16)
+        self.W(UC_X86_REG_IP, vec & 0xFFFF)
+
+    def setal(self, v):
+        self.W(UC_X86_REG_AX, (self.R(UC_X86_REG_AX) & 0xFF00) | (v & 0xFF))
+
+    def key(self):
+        return self.keys.pop(0) if self.keys else 0x1B
+
+    def on_int(self, mu, n, _):
+        ah = self.R(UC_X86_REG_AX) >> 8
+        if n == 0x11:
+            self.W(UC_X86_REG_AX, 0x0021)
+        elif n == 0x12:
+            self.W(UC_X86_REG_AX, 640)
+        elif n in (0x13, 0x15):
+            pass
+        elif n == 0x16:
+            if ah in (0x00, 0x10):
+                k = self.key()
+                self.W(UC_X86_REG_AX, 0x011B if k == 0x1B else k)
+            else:
+                self.W(UC_X86_REG_FLAGS, self.R(UC_X86_REG_FLAGS) & ~0x40
+                       if self.keys else self.R(UC_X86_REG_FLAGS) | 0x40)
+        elif n == 0x1A:
+            ticks = int(self.us * 18.2065 / 1e6)
+            self.W(UC_X86_REG_CX, ticks >> 16)
+            self.W(UC_X86_REG_DX, ticks)
+            self.setal(0)
+            self.us += 50
+        elif n == 0x20:
+            raise Stop("int 20h")
+        elif n == 0x21:
+            self.dos(ah)
         else:
-            sh[p]=v; log.append((cur[0],'OUT',p,v,pc()))
-def on_in(mu,port,size,_):
-    t[0]+=1
-    if port in(0x3da,0x3ba):
-        ff[0]=0; ph=t[0]%64; return (0x09 if ph<8 else 0)|(0x01 if ph<16 else 0) 
-    if port==0x3c2:
-        ph=t[0]%64; sel=(sh.get(0x3c2,0)>>2)&3   # IBM EGA: 3C2 bits 2-3 select a switch
-        sw=(int(a.dips,16)>>sel)&1                # bit set = switch OFF (open)
-        return (0x80 if ph<8 else 0)|(0x10 if sw else 0)|0x60
-    if port==ATI+1 and idx['2c8'] in RO: return RO[idx['2c8']]
-    for b in (0x3c4,0x3ce,0x3d4,0x3b4,ATI):
-        if port==b+1: return vals.get((b,idx[f'{b:x}']),0)
-    if port==0x3c1: return vals.get((0x3c0,idx.get('3c0',0)),0)
-    return sh.get(port,0)
-mu.hook_add(UC_HOOK_INSN,on_in,None,1,0,UC_X86_INS_IN)
-mu.hook_add(UC_HOOK_INSN,on_out,None,1,0,UC_X86_INS_OUT)
-class Stop(Exception): pass
-def R(r): return mu.reg_read(r)
-def W(r,v): mu.reg_write(r,v&0xffff)
-def on_int(mu,n,_):
-    ip=R(UC_X86_REG_IP); cs=R(UC_X86_REG_CS); fl=R(UC_X86_REG_FLAGS); sp=R(UC_X86_REG_SP); ss=R(UC_X86_REG_SS)
-    # real-mode int dispatch through IVT
-    if n==0x15 or n==0x11 or n==0x12 or n==0x16 or n==0x1a or n==0x13:
-        # tiny BIOS stub
-        ah=R(UC_X86_REG_AX)>>8
-        if n==0x11: W(UC_X86_REG_AX,0x0021)
-        elif n==0x12: W(UC_X86_REG_AX,640)
-        return
-    vec=int.from_bytes(mu.mem_read(n*4,4),'little'); nip,ncs=vec&0xffff,vec>>16
-    if ncs==0 and nip==0: log.append((cur[0],'NOVEC',n,0,pc())); return
-    sp=(sp-6)&0xffff; base=ss<<4
-    mu.mem_write(base+sp,ip.to_bytes(2,'little')+cs.to_bytes(2,'little')+(fl&~0x200).to_bytes(2,'little'))
-    W(UC_X86_REG_SP,sp); W(UC_X86_REG_CS,ncs); W(UC_X86_REG_IP,nip)
-mu.hook_add(UC_HOOK_INTR,on_int)
-if a.verbose: mu.hook_add(UC_HOOK_CODE,on_code)
-mu.mem_write(0x7e00,b'\xcf'); mu.mem_write(0,(0x7e00).to_bytes(4,'little')*256)
-# BDA
-def bw(addr,b): mu.mem_write(addr,bytes(b))
-bw(0x410,[0x20,0x00]); bw(0x449,[3]); bw(0x44a,[80,0]); bw(0x463,[0xd4,0x03]); bw(0x475,[0])
-bw(0x487,[0x60]); bw(0x488,[int(a.dips,16)&0xf]); bw(0x40e,[0,0])
-mu.mem_write(0xF0000,b'\xcf'*0xFFF0); bw(0xFFFFE,[0xfc])
-# stack/stub code at 0000:7C00 : call far C000:0003 ; hlt
-mu.mem_write(0x7c00,bytes([0x9a,0x03,0x00,0x00,0xc0,0xf4]))
-mu.reg_write(UC_X86_REG_CS,0); mu.reg_write(UC_X86_REG_SS,0); mu.reg_write(UC_X86_REG_SP,0x7000); mu.reg_write(UC_X86_REG_DS,0x40); mu.reg_write(UC_X86_REG_ES,0)
-why=''
-try: mu.emu_start(0x7c00,0x7c05,count=a.max)
-except UcError as e: why=f'init error {e} @{pc()}'
-if a.verbose: print('\n'.join('%05x %s'%h for h in hist),file=sys.stderr)
-print('BDA after init: 410=%02x 449=%02x 463=%04x 487=%02x 488=%02x 489=%02x'%(*mu.mem_read(0x410,1),*mu.mem_read(0x449,1),int.from_bytes(mu.mem_read(0x463,2),'little'),*mu.mem_read(0x487,3)),file=sys.stderr)
-print('init done:',why or 'ok','; log entries',len(log),file=sys.stderr)
-init_n=len(log)
-from capstone import *
-_md=Cs(CS_ARCH_X86,CS_MODE_16)
-def tr(mu,addr,size,_):
-    if 0xc0000<=addr<0xd0000:
-        b=bytes(mu.mem_read(addr,size)); i=list(_md.disasm(b,addr&0xffff))
-        print('%04x %-14s %s'%(addr&0xffff,b.hex(),(i[0].mnemonic+' '+i[0].op_str) if i else '?'),file=sys.stderr)
-for m in a.mode:
-    cur[0]=f'mode {m}'; n0=len(log)
-    if a.verbose: mu.hook_add(UC_HOOK_CODE,tr)
-    mode=int(m,16)
-    mu.mem_write(0x7d00,bytes([0xb8,mode,0x00,0xcd,0x10,0xf4]))
-    W(UC_X86_REG_SP,0x7000)
-    try: mu.emu_start(0x7d00,0x7d05,count=a.max)
-    except UcError as e: print(f'mode {m}: error {e} @{pc()}',file=sys.stderr)
-    print(f'mode {m}: {len(log)-n0} events',file=sys.stderr)
-for e in log: print(*e)
+            self.push_int(n)
+
+    def dos(self, ah):
+        mu = self.mu
+        dx = self.R(UC_X86_REG_DX)
+        if ah == 0x02:
+            self.console.append(chr(dx & 0xFF))
+        elif ah == 0x06:
+            if dx & 0xFF == 0xFF:
+                self.setal(self.key() if self.keys else 0)
+            else:
+                self.console.append(chr(dx & 0xFF))
+        elif ah in (0x01, 0x07, 0x08):
+            self.setal(self.key())
+        elif ah == 0x09:
+            addr = (self.R(UC_X86_REG_DS) << 4) + dx
+            self.console.append(bytes(mu.mem_read(addr, 600)).split(b"$")[0].decode("latin-1"))
+        elif ah == 0x0B:
+            self.setal(0xFF if self.keys else 0)
+        elif ah == 0x30:
+            self.W(UC_X86_REG_AX, 0x0303)
+        elif ah == 0x35:
+            v = bytes(mu.mem_read((self.R(UC_X86_REG_AX) & 0xFF) * 4, 4))
+            self.W(UC_X86_REG_BX, int.from_bytes(v[:2], "little"))
+            self.W(UC_X86_REG_ES, int.from_bytes(v[2:], "little"))
+        elif ah == 0x25:
+            mu.mem_write((self.R(UC_X86_REG_AX) & 0xFF) * 4,
+                         dx.to_bytes(2, "little") + self.R(UC_X86_REG_DS).to_bytes(2, "little"))
+        elif ah == 0x40:
+            addr = (self.R(UC_X86_REG_DS) << 4) + dx
+            c = self.R(UC_X86_REG_CX)
+            self.console.append(bytes(mu.mem_read(addr, c)).decode("latin-1"))
+            self.W(UC_X86_REG_AX, c)
+        elif ah in (0x00, 0x31, 0x4C):
+            raise Stop(f"int 21h AH={ah:02X}")
+        elif ah == 0x4A:
+            self.W(UC_X86_REG_FLAGS, self.R(UC_X86_REG_FLAGS) & ~1)
+        else:
+            self.ev("DOS?", 0x21, ah)
+
+    # -- run -------------------------------------------------------------------
+    def run(self, cs, ip, until, limit):
+        """Execute from cs:ip until linear address `until`, delivering NMIs."""
+        self.W(UC_X86_REG_CS, cs)
+        self.W(UC_X86_REG_IP, ip)
+        left = limit
+        while True:
+            start = (self.R(UC_X86_REG_CS) << 4) + self.R(UC_X86_REG_IP)
+            try:
+                self.mu.emu_start(start, until, count=left)
+            except Stop as e:
+                return str(e)
+            except UcError as e:
+                return f"cpu error {e} at {self.pc()}"
+            if self.nmi_pending:
+                self.nmi_pending = False
+                self.ev("NMI", 2, len(self.fifo))
+                self.push_int(2)
+                left = max(1, left - 1)
+                continue
+            if (self.R(UC_X86_REG_CS) << 4) + self.R(UC_X86_REG_IP) == until:
+                return "ok"
+            return "instruction limit"
+
+    def call_stub(self, code, limit):
+        self.mu.mem_write(0x7D00, code + b"\xf4")
+        self.W(UC_X86_REG_SS, 0)
+        self.W(UC_X86_REG_SP, 0x7000)
+        self.W(UC_X86_REG_DS, 0x40)
+        self.W(UC_X86_REG_ES, 0)
+        return self.run(0, 0x7D00, 0x7D00 + len(code), limit)
+
+    def run_com(self, path, args, limit):
+        mu = self.mu
+        base = PSP << 4
+        mu.mem_write(base, b"\xcd\x20")
+        tail = (" " + " ".join(args)).encode() if args else b""
+        mu.mem_write(base + 0x80, bytes([len(tail)]) + tail + b"\r")
+        mu.mem_write(base + 2, (0xA000).to_bytes(2, "little"))
+        mu.mem_write(base + 0x100, open(path, "rb").read())
+        for r in (UC_X86_REG_DS, UC_X86_REG_ES, UC_X86_REG_SS):
+            self.W(r, PSP)
+        self.W(UC_X86_REG_SP, 0xFFFE)
+        mu.mem_write(base + 0xFFFE, b"\0\0")
+        return self.run(PSP, 0x100, 0xFFFFF, limit)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("rom")
+    ap.add_argument("--dips", default="9")
+    ap.add_argument("--mode", action="append", default=[])
+    ap.add_argument("--com")
+    ap.add_argument("--arg", action="append", default=[])
+    ap.add_argument("--keys", default="")
+    ap.add_argument("--trap", action="store_true")
+    ap.add_argument("--ro", action="append", default=[])
+    ap.add_argument("--max", type=int, default=5_000_000)
+    ap.add_argument("--refresh-hz", type=float, default=60.0)
+    ap.add_argument("--io-us", type=float, default=10.0)
+    ap.add_argument("--verbose", action="store_true")
+    a = ap.parse_args()
+    b = Bench(a)
+    # BIOS option-ROM init: far call C000:0003
+    why = b.call_stub(bytes([0x9A, 0x03, 0x00, 0x00, 0xC0]), a.max)
+    print(f"init: {why}; {len(b.log)} events", file=sys.stderr)
+    # System BIOS bootstrap: on a PC/AT the ROM hooks INT 19h during init and
+    # installs its NMI (SoftSense) handler only when the bootstrap runs.
+    b.phase = "boot"
+    n0 = len(b.log)
+    why = b.call_stub(bytes([0xCD, 0x19]), a.max)
+    nmi = int.from_bytes(b.mu.mem_read(8, 4), "little")
+    print(f"boot: {why}; {len(b.log) - n0} events; INT 2 -> {nmi >> 16:04X}:{nmi & 0xFFFF:04X}",
+          file=sys.stderr)
+    for m in a.mode:
+        b.phase = f"mode {m}"
+        n0 = len(b.log)
+        why = b.call_stub(bytes([0xB8, int(m, 16), 0x00, 0xCD, 0x10]), a.max)
+        print(f"mode {m}: {why}; {len(b.log) - n0} events", file=sys.stderr)
+    if a.com:
+        b.phase = "prog"
+        n0 = len(b.log)
+        why = b.run_com(a.com, a.arg, a.max)
+        print(f"prog: {why}; {len(b.log) - n0} events", file=sys.stderr)
+        print("console: " + "".join(b.console).replace("\r", "").strip()[:300], file=sys.stderr)
+    for e in b.log:
+        print(*e)
+
+
+if __name__ == "__main__":
+    main()
