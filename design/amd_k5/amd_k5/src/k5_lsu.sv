@@ -151,6 +151,8 @@ module k5_lsu
 
     // ------------------------------------------------------------------
     // Head of the station
+    // ASSUMPTION A7: a misaligned access is split at quadwords.
+    // ASSUMPTION A8: every data read waits for the bus until it is the oldest work.
     logic part;                         // second pass of a split access
     logic [31:0] pdata, ppa;
     logic ppcd, ppwt;

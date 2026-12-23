@@ -10,6 +10,7 @@
 ; .c2c clears and .c2s sets C2.
 
 .entry d9 /6.0 reg
+; ASSUMPTION A15: outside -1 to +1 the operand is returned.
 f2xm1:  fp cls T0, ST0, -
         and! -, T0, #7
         jnz f2_sp
@@ -263,7 +264,7 @@ fyp_out: and! -, T0, #0x10
         jnz fy_inv
         goto fy_core
 
-; ---- Sine and cosine. ASSUMPTION: arguments are reduced with 192 bits of pi/2.
+; ---- Sine and cosine. ASSUMPTION A14: arguments are reduced with 192 bits of pi/2.
 .entry d9 /7.6 reg
 fsin:   fp cls T0, ST0, -
         and! -, T0, #7

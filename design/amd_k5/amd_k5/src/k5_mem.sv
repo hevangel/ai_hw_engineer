@@ -188,9 +188,7 @@ module k5_mem
 
     // ------------------------------------------------------------------
     // Bus request, array access and answers
-    logic [7:0] be8;
-    logic [63:0] d8;
-    logic wthru, upd;
+    logic upd;
     logic [1:0] vq;                     // registered victim
     logic vnew;
     logic dq_phys;
@@ -201,7 +199,7 @@ module k5_mem
         bv = 0; bq = '0; ds = '0; cack = 0; is = '0; iack = 0; xdone = 0; xdata = fb[7:0]; smc = 0;
         mset = pa[10:5]; mway = dh.way; dwe = 0; dbe = '0; dwd = '0; twe = 0; twd = '0;
         ia_ok = 0; inv = 0; inva = 0; inv_set = pa[11:5]; inv_way = ih[1:0]; pc_inv = 0;
-        be8 = '0; d8 = '0; wthru = 0; upd = 0;
+        upd = 0;
         bq.lock = 0; bq.pcd = at.pcd; bq.pwt = at.pwt;
         case (st)
             S_IDLE: begin
@@ -250,7 +248,8 @@ module k5_mem
                 if (fdone && step) ds.v = 1;
             end
             S_FILL: begin
-                bv = !fdone && !vnew; bq.op = BR_FILL; bq.addr = pa; bq.be = 8'hff;
+                bv = !fdone && !vnew; bq.op = BR_FILL; bq.addr = pa;
+                bq.be = 8'((9'd1 << dq.n) - 9'd1) << pa[2:0];    // the bytes wanted: KEN# may make it a single transfer
                 ds.pa = pa; ds.pcd = at.pcd; ds.pwt = at.pwt; ds.data = 32'(fb >> {pa[4:0], 3'b0});
                 if (first && fbv != 0) ds.v = 1;
                 mway = vnew ? vway : vq; if (vnew && step) twe = 1;
@@ -260,7 +259,8 @@ module k5_mem
                 end
             end
             S_CFILL: begin                             // write allocation
-                bv = !fdone && !vnew; bq.op = BR_FILL; bq.addr = pa; bq.be = 8'hff;
+                bv = !fdone && !vnew; bq.op = BR_FILL; bq.addr = pa;
+                bq.be = 8'((9'd1 << cq.n) - 9'd1) << pa[2:0];
                 mway = vnew ? vway : vq; if (vnew && step) twe = 1;
                 if (fdone && step && !fnc && !finv) begin
                     dwe = 1; dbe = '1; dwd = fb;
@@ -358,7 +358,7 @@ module k5_mem
         e = tk[ttl[6:0]]; m = tm[tq.ptr[29:28]];
         case (tq.ptr[7:0])
             8'h00, 8'he0: tdata = mline[{tq.ptr[12:10], 5'b0} +: 32];
-            // ASSUMPTION: the WB bit of Models 1 to 3 shows a line in write-back state.
+            // ASSUMPTION A10: the WB bit of Models 1 to 3 shows a line in write-back state.
             8'he1: tdata = {3'b0, MODEL != 0 && dv[tdt] && dpt[tdt].st[1], mtag.pcd, mtag.pwt, mtag.d, mtag.us, mtag.rw, 1'b0, mtag.v, mtag.tag};
             8'hec: tdata = {9'b0, dv[tdt] ? dpt[tdt].st : 2'b00, dpt[tdt].tag};
             8'hed: tdata = {11'b0, iv[tit], ipt[tit]};

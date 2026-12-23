@@ -114,6 +114,7 @@ module k5_fpu
         case (op)
             F_MOV, F_CHS, F_ABS, F_COM, F_UCOM, F_TST, F_XAM, F_STS, F_STD, F_STXM, F_STXE, F_LDC, F_BSTH, F_CLS: lat = 2;
             F_ILD: lat = 4;
+            // ASSUMPTION A12: the multiplier is short when either operand has 32 zero low bits.
             F_MUL: lat = a.m[31:0] == 0 || b.m[31:0] == 0 ? 4'd4 : 4'd6;
             F_MULL: lat = 6;
             F_SCALE: lat = 6;
@@ -702,6 +703,7 @@ module k5_fpu
     logic isstore, abort, nost;
     always_comb begin
         isstore = oc.op == F_STS || oc.op == F_STD;
+        // ASSUMPTION A17: an unmasked overflow or underflow on a store sets neither PE nor C1.
         nost = isstore && |(oex[4:3] & ~oc.mk[4:3]);     // nothing stored, so nothing was rounded either
         abort = |(oex[2:0] & ~oc.mk[2:0]) || nost;
         rl = '0; rh = '0;

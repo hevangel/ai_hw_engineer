@@ -143,6 +143,7 @@ module k5_predecode (
             8'b11001???: m = 1;
             default: m = 0;
         endcase
+        // ASSUMPTION A9: the map bits of the other bytes mark them as predecoded.
         map = bad ? 2'd0 : m;
     end
 endmodule

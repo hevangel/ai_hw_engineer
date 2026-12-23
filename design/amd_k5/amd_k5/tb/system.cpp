@@ -16,7 +16,7 @@
 //   four special cycles; 5 write-back bursts; 6 all bursts; 7 Stop Grant
 //   cycles and PRDY clocks; 3 the address of the last special cycle; 8 the number of
 //   branch trace cycles, 9 and 10 address and data of the oldest one (10 drops it);
-//   11 burst reads of data; 12 the last write to C0h with power on, plus 100h for each.
+//   13 the byte enables of the last data read; 11 burst reads of data; 12 the last write to C0h with power on, plus 100h for each.
 // FERR# low raises INTR with vector 2Dh while IGNNE# is high. A shutdown is
 // answered with INIT.
 #include <fstream>
@@ -69,6 +69,7 @@ int main(int argc, char **argv) {
             case 10: if (!trace.empty()) { v = trace[0].second; trace.erase(trace.begin()); } break;
             case 11: v = uint32_t(bus.bursts - bus.writebacks - bus.codefills); break;
             case 12: v = devw; break;
+            case 13: v = bus.readbe; break;
             case 7: v = nstop | nprdy << 8; break;
             default: v = uint32_t(bus.bursts);
         }

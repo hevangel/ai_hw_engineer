@@ -89,7 +89,7 @@ module amd_k5 #(parameter int MODEL = 1, parameter int STEPPING = 4) (
     logic [1:0] bfs;
     assign bfs = ci.reset ? ci.bf : bfq;
     // Data sheet 18522F: BF = 0 selects 2x on Model 0. Models 1 to 3: 10 or 11 is 1.5x; 00 is 1.75x on Model 2 and 2x on Model 3.
-    // ASSUMPTION: the reserved combinations select 1.5x.
+    // ASSUMPTION A2: the reserved combinations select 1.5x.
     always_comb
         if (MODEL == 0) pll_mul = bfs[0] ? 2'd0 : 2'd2;
         else if (MODEL == 2) pll_mul = bfs == 2'b00 ? 2'd1 : 2'd0;
@@ -166,7 +166,7 @@ module amd_k5 #(parameter int MODEL = 1, parameter int STEPPING = 4) (
 
     // ------------------------------------------------------------------
     // Boundary scan cells, SDG tables 4-8 (Model 0) and 4-9 (Models 1 to 3).
-    // ASSUMPTION: table 4-7 gives the numbers of the control cells for Model 0;
+    // ASSUMPTION A4: table 4-7 gives the numbers of the control cells for Model 0;
     // they move by one with the BF1 cell, as table 4-9 shows.
     always_comb begin
         cap = '0;

@@ -20,7 +20,7 @@ module k5_tap #(
     } tap_t;
     // Table 4-6
     localparam logic [4:0] EXTEST = 5'd0, SAMPLE = 5'd1, IDCODE = 5'd2, HIGHZ = 5'd3, ALL1 = 5'd4, ALL0 = 5'd5, USEHDT = 5'd6, RUNBIST = 5'd7;
-    // ASSUMPTION: version number and bond option, given as X in table 4-5, are 0.
+    // ASSUMPTION A3: version number and bond option, given as X in table 4-5, are 0.
     localparam logic [31:0] ID = {4'h0, 1'b0, 3'b000, 4'h5, 4'(MODEL), 4'(STEPPING), 11'h001, 1'b1};
     tap_t st;
     logic [4:0] ir, irs;

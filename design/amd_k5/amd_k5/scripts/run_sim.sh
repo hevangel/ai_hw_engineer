@@ -1,47 +1,78 @@
-#!/bin/bash
-# Run simulation with xezim
-# Usage: ./run_sim.sh [test_name] [+seed=N]
+#!/usr/bin/env bash
+# All simulations except the PC board: system programs, pins, functional
+# redundancy checking, random programs against Unicorn, x87 against the host
+# processor, transcendental accuracy and instruction timing.
+#
+#   run_sim.sh [SEEDS]     random programs of each kind (default 8)
+#
+# The host must be an x86 processor (x87 comparison). See scripts/common.sh
+# for the environment variables.
+set -eu
+cd "$(dirname "$0")/.."
+. scripts/common.sh
+seeds=${1:-8}
+python_packages
+logs=work/logs
+mkdir -p $logs work/system work/random
+programs="arch events debug vm fpu fpuirq cache k5isa k5page k5cache k5icache k5pins"
+failed=0
 
-set -e
+echo "--- building"
+pids=()
+OPT=-O2 build lockstep lockstep & pids+=($!)
+build timing lockstep -DK5_DEBUG & pids+=($!)
+for pid in "${pids[@]}"; do wait "$pid"; done
+pids=()
+build pins pins -DK5_FAULTS & pids+=($!)
+build frc pins -DK5_CHECKER -CFLAGS -DK5_CHECKER & pids+=($!)
+for pid in "${pids[@]}"; do wait "$pid"; done
+for pair in "0 1" "2 3"; do
+    pids=()
+    for model in $pair; do build "system$model" system -DK5_DEBUG "-DK5_MODEL=$model" -CFLAGS "-DK5_MODEL=$model" & pids+=($!); done
+    for pid in "${pids[@]}"; do wait "$pid"; done
+done
+for model in 0 1 2 3; do
+    for program in $programs; do echo "$program work/system/$model/$program $model"; done
+done | xargs -P "$JOBS" -L 1 "$PYTHON" tb/test_system.py
 
-CHIP_NAME=$(basename $(dirname $(dirname $(realpath $0))))
-DESIGN_DIR=$(dirname $(dirname $(realpath $0)))
-UVM_HOME=${UVM_HOME:-$(realpath $DESIGN_DIR/../../libs/uvm/1800.2-2017)}
-WORK_DIR=$DESIGN_DIR/work/sim
+# run NAME: commands on standard input as "label|command"; each must print PASS
+run() {
+    local log=$logs/$1.log count
+    xargs -P "$JOBS" -d '\n' -I{} bash -c 'line=$1; out=$(timeout 300 bash -c "${line#*|}" 2>&1 | tail -n 4 | tr "\n" " "); echo "${line%%|*}: $out"' _ {} > "$log"
+    count=$(grep -c PASS "$log" || true)
+    grep -v PASS "$log" | cut -c 1-300 || true
+    echo "$1: $count of $(wc -l < "$log") pass"
+    [ "$count" -eq "$(wc -l < "$log")" ] || failed=1
+}
 
-# Default test
-TEST_NAME=${1:-base_test}
-shift 2>/dev/null || true
-
-# Create work directory
-mkdir -p $WORK_DIR
-
-echo "=== Running simulation: $CHIP_NAME / $TEST_NAME ==="
-echo "  Design dir: $DESIGN_DIR"
-echo "  UVM:        $UVM_HOME"
-
-# Collect source files
-SRC_FILES=$(find $DESIGN_DIR/src -name "*.sv" -o -name "*.v" | sort)
-TB_FILES=$(find $DESIGN_DIR/tb -name "*.sv" | sort)
-
-# Run xezim
-xezim --simulate \
-  -s tb_top \
-  -I $UVM_HOME/src \
-  -I $DESIGN_DIR/src \
-  -I $DESIGN_DIR/tb \
-  -D UVM_NO_DPI \
-  -D UVM_REPORT_DISABLE_FILE_LINE \
-  -D SIMULATION \
-  $UVM_HOME/src/uvm_pkg.sv \
-  $SRC_FILES \
-  $TB_FILES \
-  +UVM_TESTNAME=$TEST_NAME \
-  --fst $WORK_DIR/${TEST_NAME}.fst \
-  --max-time 1000000 \
-  -l $WORK_DIR/${TEST_NAME}.log \
-  "$@"
-
-echo "=== Simulation complete ==="
-echo "  Log:      $WORK_DIR/${TEST_NAME}.log"
-echo "  Waveform: $WORK_DIR/${TEST_NAME}.fst"
+for program in $programs; do
+    for bus in "-w 0" "-w 5" "-r 3" "-wt" "-ratio 2 1 -r 4" "-ratio 7 4" "-snoop -r 5" "-boff -r 6" "-hold -snoop -r 7" \
+               "-boff -snoop -hold -r 8" "-ratio 2 1 -boff -snoop -hold -wt -r 9"; do
+        case $program$bus in *cache*-wt*) continue ;; esac      # these programs count write-back bursts
+        echo "$program $bus|work/sim/system1/Vtb_k5 work/system/1/$program $bus -n 900000"
+    done
+done | run system-model-1
+for model in 0 2 3; do
+    for program in $programs; do echo "model $model $program|work/sim/system$model/Vtb_k5 work/system/$model/$program -r 3 -n 900000"; done
+done | run system-other-models
+{ for part in reset tap bist0 bist1 bist2; do echo "$part|work/sim/pins/Vtb_k5 $part"; done
+  echo "checker|work/sim/frc/Vtb_k5 frc"; } | run pins
+for bus in "-w 0" "-r 3" "-ratio 2 1" "-ratio 7 4 -r 2"; do
+    for bits in 16 32; do
+        for seed in $(seq 900 $((899 + seeds))); do
+            image="work/random/$bits-$seed-${bus// /}.bin"
+            echo "$bits $seed $bus|$PYTHON tb/gen_int.py $seed 4000 $bits $image && work/sim/lockstep/Vtb_k5 -n 200000 $bus $image"
+        done
+    done
+done | run lockstep
+check() {   # name, text of a good result, command
+    local name=$1 good=$2
+    shift 2
+    if "$@" > "$logs/$name.log" 2>&1 && grep -q -- "$good" "$logs/$name.log"; then echo "$name: $(tail -n 1 "$logs/$name.log")"
+    else tail -n 20 "$logs/$name.log"; echo "$name: FAIL"; failed=1; fi
+}
+check x87 "$((5 * seeds)) of $((5 * seeds)) programs match" "$PYTHON" tb/test_x87.py work/sim/lockstep/Vtb_k5 work/x87 1 $((5 * seeds)) --ops 40 --jobs "$JOBS"
+check transcendentals ", 0 wrong" "$PYTHON" tb/test_trans.py work/sim/lockstep/Vtb_k5 work/trans 1 $((250 * seeds)) --jobs "$JOBS"
+check timing ", 0 unexpected" "$PYTHON" tb/test_timing.py work/sim/timing/Vtb_k5 work/timing
+[ "$failed" -eq 0 ] || { echo "FAIL: simulation"; exit 1; }
+echo "PASS: simulation"

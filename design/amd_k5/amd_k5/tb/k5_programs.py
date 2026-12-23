@@ -235,6 +235,14 @@ def k5cache():
         fills("wa.none", X, 0)                                       # HWCR bit 4 has no effect
         p.emit(*wrmsr(0x83, 0))
 
+    # A read says which bytes it wants, cacheable or not (18524C p. 5-33): a video
+    # adapter loads its latches from exactly those.
+    for where, base in (("rom", ROM + 0x40), ("ram", SCRATCH + 0x800)):
+        for i, (off, line, be) in enumerate(((3, "mov al, [{:#x}]", 0x08), (0x25, "mov ax, [{:#x}]", 0x60), (0x40, "mov eax, [{:#x}]", 0x0f),
+                                             (0x64, "mov eax, [{:#x}]", 0xf0))):
+            p.emit(line.format(base + off), *out(0xd8, 13), "in eax, 0xf0")
+            p.check(f"be.{where}.{i}", "eax", be)
+
     # A cached line in the arrays: find the way by its linear tag.
     p.emit("wbinvd", f"mov dword ptr [{X + 8:#x}], 0x11223344", f"mov eax, [{X + 12:#x}]")   # not the forwarded store
     index = (X >> 5 & 63) << 13

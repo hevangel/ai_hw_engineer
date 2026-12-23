@@ -26,6 +26,9 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-23 - AMD K5: every cacheable-type read enabled all eight bytes](2026-12-23-amd-k5-read-byte-enables.md)
+  Doom's border was drawn wrong through the VGA latches. The program's data
+  was right, and no check looked at which bytes BE# named.
 - [2026-12-23 - AMD K5: a prefetch line was written back over another line's cache way](2026-12-23-amd-k5-icache-way-reuse.md)
   DOS/4GW took a general protection fault on a plain jump because the
   instruction cache returned another line. The system programs ran from

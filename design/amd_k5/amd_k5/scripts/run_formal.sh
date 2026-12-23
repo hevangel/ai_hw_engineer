@@ -1,51 +1,29 @@
-#!/bin/bash
-# Run formal verification with SymbiYosys
-# Usage: ./run_formal.sh [task_name]
-
-set -e
-
-CHIP_NAME=$(basename $(dirname $(dirname $(realpath $0))))
-DESIGN_DIR=$(dirname $(dirname $(realpath $0)))
-WORK_DIR=$DESIGN_DIR/work/formal
-
-# Create work directory
-mkdir -p $WORK_DIR
-
-echo "=== Running formal verification: $CHIP_NAME ==="
-
-# Find .sby files
-SBY_FILES=$(find $DESIGN_DIR/formal -name "*.sby" | sort)
-
-if [ -z "$SBY_FILES" ]; then
-    echo "ERROR: No .sby files found in $DESIGN_DIR/formal/"
-    exit 1
-fi
-
-TASK=${1:-""}
-PASS_COUNT=0
-FAIL_COUNT=0
-
-for sby_file in $SBY_FILES; do
-    sby_name=$(basename $sby_file .sby)
-    echo "--- Running: $sby_name $TASK ---"
-
-    if sby -f -d $WORK_DIR/$sby_name $sby_file $TASK; then
-        echo "  PASS: $sby_name"
-        PASS_COUNT=$((PASS_COUNT + 1))
+#!/usr/bin/env bash
+# Bounded proofs from reset and reachability of a cover for each unit.
+# Needs a Yosys with read_slang (see scripts/common.sh).
+set -eu
+cd "$(dirname "$0")/.."
+. scripts/common.sh
+mkdir -p work/formal
+prove() {   # name, source, slang options, proof depth, cover depth, flip-flop conversion
+    local top=k5_$2_props log=work/formal/$1.log
+    if timeout "${LIMIT:-1200}" "$YOSYS" -Q -p "read_slang --threads 1 $3 --top $top src/k5_pkg.sv src/k5_$2.sv formal/$top.sv; prep -flatten -top $top; $6;
+            chformal -lower; memory_map; opt -full; opt_clean;
+            sat -set-assumes -seq $4 -verify -prove-asserts $top; sat -set-assumes -seq $5 -prove cov 0 -falsify $top" > "$log" 2>&1 &&
+       grep -q "no model found: SUCCESS" "$log" && grep -q "model found: FAIL" "$log"; then
+        echo "PASS: $1, $4 clocks, cover reached"
     else
-        echo "  FAIL: $sby_name"
-        FAIL_COUNT=$((FAIL_COUNT + 1))
+        tail -n 25 "$log"
+        echo "FAIL: $1"
+        return 1
     fi
-done
-
-echo ""
-echo "=== Formal verification summary ==="
-echo "  PASS: $PASS_COUNT"
-echo "  FAIL: $FAIL_COUNT"
-
-if [ $FAIL_COUNT -gt 0 ]; then
-    echo "  STATUS: FAILED"
-    exit 1
-else
-    echo "  STATUS: ALL PASSED"
-fi
+}
+export -f prove
+export YOSYS
+printf '%s\n' \
+    "rs4 rs '-G N=4 -G NP=2' 6 6 async2sync" \
+    "rs2 rs '-G N=2 -G NP=1' 6 6 async2sync" \
+    "alu0 alu '-G SH=0' 2 1 async2sync" \
+    "alu1 alu '-G SH=1' 2 1 async2sync" \
+    "biu biu '' 14 12 async2sync" \
+    "tap tap '' 16 20 clk2fflogic" | xargs -P "$JOBS" -d '\n' -I{} bash -c 'prove {}'

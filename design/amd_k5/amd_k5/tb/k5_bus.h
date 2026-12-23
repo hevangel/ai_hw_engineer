@@ -88,6 +88,7 @@ struct K5Bus {
         addr = t->a_o; be = uint8_t(~t->be_n);
         mio = t->mio; dc = t->dc; wr = t->wr; cache = !t->cache_n;
         iswr = wr;
+        if (mio && dc && !wr) readbe = be;
         bool ken = !wr && cache && mio && cacheable(addr) && !(mmio && mmio(addr, 0, nullptr, false));
         burst = wr ? cache : ken;
         kenq = ken;
@@ -95,6 +96,7 @@ struct K5Bus {
         if (trace) printf("  bus %s %s %08x be=%02x %s%s\n", mio ? "mem" : "io ", wr ? "wr" : "rd", addr, be, burst ? "burst " : "", !t->lock_n ? "lock" : "");
     }
     bool kenq = false;
+    uint8_t readbe = 0;                 // byte enables of the last data read
     void transfer() {
         uint32_t a = burst ? (wr ? addr + 8 * beat : (addr & ~31u) | ((addr ^ uint32_t(8 * beat)) & 24)) : addr;
         t->brdy_n = 0; t->ken_n = !kenq; t->wbwt = writeback;
@@ -103,6 +105,7 @@ struct K5Bus {
             if (mio) v = rd(a, be);
             else if (dc) v = io_read(addr | __builtin_ctz(be), be);
             else v = be == 0x10 ? 0 : inta();       // the first cycle carries nothing
+            if (mio && !burst) for (int i = 0; i < 8; i++) if (!(be >> i & 1)) v = (v & ~(0xffull << 8 * i)) | 0xa5ull << 8 * i;   // not asked for
             t->d_i = v; t->dp_i = parity(v);
             if (trace) printf("      data %016lx\n", (unsigned long)v);
         } else done_write = true;

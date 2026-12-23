@@ -3,7 +3,7 @@
 // register over the microcode ROM and the entry-point PLA. The pipeline is
 // held in reset meanwhile. Result bits follow SDG table 4-2.
 //
-// ASSUMPTION: the table has no bit for the TLBs, although they are tested;
+// ASSUMPTION A6: the table has no bit for the TLBs, although they are tested;
 // their failures are reported in bit 8, "data path".
 module k5_bist
     import k5_pkg::*;

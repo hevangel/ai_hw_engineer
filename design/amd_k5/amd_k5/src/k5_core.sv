@@ -148,6 +148,7 @@ module k5_core
     k5_rs #(.N(2)) s_alu0 (.clk, .rst_n(prst_n), .in(d_alu0), .res, .kill, .pop({1'b0, res[0].v}), .head(h_alu0), .cnt(c_alu0));
     k5_rs #(.N(2)) s_alu1 (.clk, .rst_n(prst_n), .in(d_alu1), .res, .kill, .pop({1'b0, res[1].v}), .head(h_alu1), .cnt(c_alu1));
     k5_rs #(.N(2)) s_bru (.clk, .rst_n(prst_n), .in(d_bru), .res, .kill, .pop({1'b0, p_bru}), .head(h_bru), .cnt(c_bru));
+    // ASSUMPTION A13: two pairs of ROPs, which fits SDG table 2-3.
     k5_rs #(.N(4), .NP(2)) s_fpu (.clk, .rst_n(prst_n), .in(d_fpu), .res, .kill, .pop({fpu_pop, 1'b0}), .head(h_fpu), .cnt(c_fpu));
     logic divkill;
     assign divkill = flushx && kill[h_alu0.tag];

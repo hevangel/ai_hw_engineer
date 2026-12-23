@@ -43,7 +43,7 @@ module k5_biu_props
         .d_i, .dp_i, .a_i, .ap_i, .brdy_n, .ken_n, .na_n, .wbwt, .boff_n, .ahold, .hold, .eads_n, .inv, .ewbe_n, .pen_n, .buschk_n);
 
     // One clock of history of the pins
-    logic boff1 = 0, hold1 = 0, hold2 = 0, ahold1 = 0, hlda1 = 0, ads1 = 0, hitm1 = 0, open = 0, own = 0, ending = 0;
+    logic boff1 = 0, hold1 = 0, hold2 = 0, ahold1 = 0, hlda1 = 0, ads1 = 0, hitm1 = 0, ahold2 = 0, boff2 = 0, win = 0, open = 0, own = 0, ending = 0;
     logic [2:0] left = 0;
     logic kv = 0, kn = 0, snwb = 0;
     logic [31:5] sna;
@@ -57,7 +57,9 @@ module k5_biu_props
     assign lastb = brdy && (one || left == 1);
     logic lockseq = 0, second = 0, firsta = 0, snend = 0;
     always_ff @(posedge clk) begin
-        boff1 <= !boff_n; hold1 <= hold; hold2 <= hold1; ahold1 <= ahold; hlda1 <= hlda; ads1 <= ads; hitm1 <= !hitm_n;
+        boff1 <= !boff_n; hold1 <= hold; hold2 <= hold1; ahold1 <= ahold; hlda1 <= hlda; ads1 <= ads; hitm1 <= !hitm_n; ahold2 <= ahold1; boff2 <= boff1;
+        // An inquire address is sampled from two clocks after AHOLD or BOFF#, or with HLDA (table 5-1).
+        win <= !eads_n && ((ahold && ahold1 && ahold2) || (boff1 && boff2) || (hlda && hold1));
         if (!eads_n && hitm_n && sn.v == 0) sna <= sna;
         if (sn.v) sna <= sn.pa;
         if (ads) begin open <= boff_n; left <= 4; kv <= 0; snwb <= !hitm_n; end
@@ -77,6 +79,7 @@ module k5_biu_props
             if (hlda1 && !hlda) assert (!hold2);
             if (hlda) assert (hold2);
             assert (!(d_oe && c_oe) || open);
+            if (sn.v) assert (win);
             // Address strobes
             if (ads) begin
                 assert (!ads1);

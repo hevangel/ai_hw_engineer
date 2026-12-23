@@ -1,41 +1,19 @@
-#!/bin/bash
-# Run complete verification flow
-# Usage: ./run_all.sh
-
-set -e
-
-SCRIPT_DIR=$(dirname $(realpath $0))
-DESIGN_DIR=$(dirname $SCRIPT_DIR)
-CHIP_NAME=$(basename $DESIGN_DIR)
-
-echo "============================================"
-echo "  Complete verification flow: $CHIP_NAME"
-echo "============================================"
-echo ""
-
-# 1. Formal verification
-echo ">>> Step 1: Formal Verification"
-if [ -d "$DESIGN_DIR/formal" ] && ls $DESIGN_DIR/formal/*.sby 1>/dev/null 2>&1; then
-    $SCRIPT_DIR/run_formal.sh
+#!/usr/bin/env bash
+# Release gate: lint, simulation, formal proofs and synthesis, then Doom and
+# Quake on the PC board. The games need the files named in the README and
+# hours of time; SKIP_SOFTWARE=1 leaves them out.
+set -eu
+scripts=$(cd "$(dirname "$0")" && pwd)
+"$scripts/run_lint.sh"
+"$scripts/run_sim.sh"
+"$scripts/run_formal.sh"
+"$scripts/run_synth.sh" | tail -n 1
+if [ -n "${SKIP_SOFTWARE:-}" ]; then
+    echo "SKIPPED: Doom and Quake (SKIP_SOFTWARE is set)"
 else
-    echo "  SKIP: No .sby files found"
+    "$scripts/run_games.sh" doom "$scripts/../work/doom" & first=$!
+    "$scripts/run_games.sh" quake "$scripts/../work/quake" & second=$!
+    wait "$first"
+    wait "$second"
 fi
-echo ""
-
-# 2. Simulation
-echo ">>> Step 2: Simulation"
-if [ -f "$DESIGN_DIR/tb/tb_top.sv" ]; then
-    $SCRIPT_DIR/run_sim.sh base_test
-else
-    echo "  SKIP: No tb_top.sv found"
-fi
-echo ""
-
-# 3. Synthesis
-echo ">>> Step 3: Synthesis"
-$SCRIPT_DIR/run_synth.sh generic
-echo ""
-
-echo "============================================"
-echo "  All steps completed for: $CHIP_NAME"
-echo "============================================"
+echo "=== K5 gate completed ==="

@@ -1,5 +1,6 @@
 ; x87 instructions that need more than three ROPs, control and state
 
+; ASSUMPTION A16: FFREE, FINCSTP, FDECSTP and FXCH clear C1.
 ; A pending stack fault of FXCH: empty registers become the default NaN
 assist: fp mov FT0, -, ST0 %fpi         ; ends here when the exception is unmasked
         fp mov FT1, -, STI %fpi

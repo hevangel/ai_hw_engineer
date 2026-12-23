@@ -55,6 +55,7 @@ module k5_rob
     output logic [7:0]  evvec,
     output logic [15:0] everr,
     output logic [3:0]  evist,
+    // ASSUMPTION A18: faults push RF = 1, as on the 386 and 486.
     output logic        evrf,
     output logic        cr2v,
     output logic [31:0] cr2n,
@@ -379,6 +380,7 @@ module k5_rob
             end else if (i_intr && intr_ok && !shut) begin
                 do_ev = 1; evload = 1; evist = 4'b1100; haltclr = 1; evrf = 0;
             end else if (i_stop) begin do_flush = 1; copq = C_STOP;
+            // ASSUMPTION A22: a store into cached code discards everything fetched after it.
             end else if (i_smc) begin do_flush = 1; t_smc = 1;
             end else stop = halted || shut;
         end else if ((halted && bnd) || shut) stop = 1;

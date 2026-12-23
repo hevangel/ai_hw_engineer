@@ -2091,6 +2091,7 @@ first-shipment month is asserted.
 | 1993 (Intel 243326-001 p. 4, note 4) | Intel Pentium P5 | Original 60/66 MHz part: dual-issue pipelines, split 8 KiB caches, branch prediction, x87, 64-bit bus; optional local APIC of later parts | [intel_pentium](intel_pentium/p5/) |
 | 1993 (AMD annual filing) | AMD Am486DX | Original single-clock 486 with an 8 KiB write-through cache and integrated x87 | [amd_am486dx](amd_am486/amd_am486dx/) |
 | 1995 (*Microprocessor Report*, Nov 13, 1995) | AMD Am5x86 | Clock-quadrupled 486-class processor with a 16 KB MESI write-back cache, System Management Mode, Stop Grant and CPUID; boots Linux 1.2.13 and runs Doom and Quake | [amd_am5x86](amd_am5x86/amd_am5x86/) |
+| 1996 (*Microprocessor Report*, Mar 25, 1996) | AMD K5 (AMD-K5, 5K86) | Four-way superscalar out-of-order x86 with a 16-entry reorder buffer, predecoded 16 KB instruction and 8 KB MESI data caches, pipelined x87 and the Pentium-compatible 64-bit bus; Models 0 to 3 | [amd_k5](amd_k5/amd_k5/) |
 | 1993* (Pub. # 09075 Rev. E, Feb 1993) | AMD Am29005 | Cost-reduced 32-bit three-bus 29K RISC processor: Am29000 core without MMU/TLB or BTC (`mpgm_o` forced `00`); 4-stage oracle + 1997 G11 boot ROM simulation PASS, SBY bmc/prove/cover PASS, Yosys synthesis clean | [amd_am29005](amd_am29xxx/members/am29005/) |
 | 1991* (29K Programming Guide; Pub. # 18150 Rev. A, Aug 1993) | AMD Am29030 | Two-bus 32-bit 29K RISC processor: 8 KB 2-way synchronous-SRAM instruction cache, 8/16/32-bit dynamic bus sizing, IEEE 1149.1 JTAG (`IDCODE=0x00029030`); 3-stage oracle + cache benchmark + G11 boot ROM PASS, SBY PASS, Yosys synthesis clean | [amd_am29030](amd_am29xxx/members/am29030/) |
 | 1991* (29K Programming Guide; Pub. # 18150 Rev. A, Aug 1993) | AMD Am29035 | Two-bus 32-bit 29K RISC processor: 4 KB direct-mapped instruction cache (`CFG.PRL=0x60`), 8/16/32-bit bus sizing, IEEE 1149.1 JTAG (`IDCODE=0x00029035`); 3-stage oracle + cache benchmark + G11 boot ROM PASS, SBY PASS, Yosys synthesis clean | [amd_am29035](amd_am29xxx/members/am29035/) |
@@ -3659,6 +3660,7 @@ Family issues own the corresponding root folder; physical chips use member sub-i
 - [amd_am29xxx](amd_am29xxx/README.md)
 - [amd_am486](amd_am486/README.md)
 - [amd_am5x86](amd_am5x86/README.md)
+- [amd_k5](amd_k5/README.md)
 - [intel_8086_8088](intel_8086_8088/README.md)
 - [intel_80386](intel_80386/README.md)
 - [intel_80387](intel_80387/README.md)

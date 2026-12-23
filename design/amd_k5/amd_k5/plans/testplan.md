@@ -1,86 +1,26 @@
-# Test Plan: amd_k5
+# AMD-K5 test plan
 
-## Overview
+Each check compares the RTL with something that was not derived from it.
 
-This document defines the verification strategy for amd_k5.
+| Check | Oracle | Script |
+| --- | --- | --- |
+| Random integer programs, 16- and 32-bit, every retired instruction | Unicorn 2.1.4 (QEMU's translator) | `tb/gen_int.py`, `tb/lockstep.cpp` |
+| Random x87 programs, status after each instruction, full state after every fourth | The host's x86 processor | `tb/test_x87.py` |
+| Accuracy of the eight transcendental instructions | 90-digit decimal arithmetic; limit one unit in the last place | `tb/test_trans.py` |
+| Clocks and execution units per instruction | SDG tables 2-1 to 2-3 | `tb/test_timing.py` |
+| Protected mode, paging, tasks, V86, SMM, interrupts, debugging | Intel and AMD manuals; programs shared with the 386/486/P5 cores | `tb/test_system.py` |
+| K5 features: new instructions, CR4, MSRs, write allocate, array access, I/O restart, Stop Grant, R/S#, branch trace | TRM, SDG, CPUID and WA documents | `tb/k5_programs.py` |
+| Instruction cache tags under conflict and replacement | Known sums of executed constants | `k5icache` in `tb/k5_programs.py` |
+| Reset configuration, BIST, boundary scan, checker mode | DS, SDG tables 4-5 to 4-8 | `tb/pins.cpp` |
+| Bus protocol: strobes, bursts, inquire cycles, back-off, hold | Rules of TRM chapter 5, checked in every run | `tb/k5_monitor.h` |
+| Real software: Bochs BIOS, PC DOS 3.30, DOS/4GW, Doom, Quake | Frames drawn by QEMU from the same disk | `scripts/run_games.sh` |
 
-## Verification Goals
+The system programs run with eleven bus variations: wait states, random wait
+states, write-through, 2:1 and 7:4 clocks, inquire cycles, BOFF# and HOLD.
 
-- Functional correctness of all specified features
-- Protocol compliance on all interfaces
-- Corner-case coverage via constrained random
-- Error injection and recovery
-- Performance validation
+Rules for new tests:
 
-## Testbench Architecture
-
-```
-UVM Test
-  └── UVM Environment
-        ├── Agent (Interface 1)
-        │   ├── Driver
-        │   ├── Monitor
-        │   └── Sequencer
-        ├── Agent (Interface 2)
-        │   ├── Driver
-        │   ├── Monitor
-        │   └── Sequencer
-        ├── Scoreboard
-        └── Coverage Collector
-```
-
-## Test Categories
-
-### Directed Tests
-
-| Test Name | Description | Priority |
-|-----------|-------------|----------|
-| `base_test` | Basic connectivity, reset behavior | P1 |
-| `smoke_test` | Simple end-to-end transaction | P1 |
-
-### Constrained Random Tests
-
-| Test Name | Description | Constraints |
-|-----------|-------------|------------|
-| `random_test` | Random stimulus with all knobs | Default constraints |
-| `stress_test` | Back-to-back transactions | Min delay, max throughput |
-| `corner_test` | Edge cases | Boundary values |
-
-### Error Tests
-
-| Test Name | Description | Expected Behavior |
-|-----------|-------------|-------------------|
-| `error_inject_test` | Protocol violations | Proper error signaling |
-
-## Coverage Plan
-
-### Functional Coverage
-
-| Covergroup | Description | Target |
-|------------|-------------|--------|
-| `cg_opcodes` | All operation types | 100% |
-| `cg_sizes` | All transfer sizes | 100% |
-| `cg_sequences` | Important sequences | 95% |
-
-### Code Coverage Targets
-
-| Metric | Target |
-|--------|--------|
-| Line coverage | > 95% |
-| Toggle coverage | > 80% |
-| FSM coverage | 100% |
-| Branch coverage | > 90% |
-
-## Regression Strategy
-
-1. **Smoke regression**: 5-10 tests, run on every commit
-2. **Nightly regression**: Full test suite, 100+ seeds
-3. **Coverage closure**: Targeted tests for holes
-
-## Pass/Fail Criteria
-
-- `UVM_ERROR : 0`
-- `UVM_FATAL : 0`
-- Scoreboard comparison match
-- No assertion violations
-- Coverage targets met
+- Assert the exact EIP and values; no padding for unknown landings.
+- A cache test runs cacheable code or data, and more lines compete for a set
+  than it has ways ([why](../../../../failure_notes/2026-12-23-amd-k5-icache-way-reuse.md)).
+- A defect found by software gets a directed test that fails without the fix.

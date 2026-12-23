@@ -28,6 +28,7 @@ module k5_biu
     output logic [7:0]  be_n,
     output logic        cache_n, dc, mio, wr, lock_n, pcd, pwt, scyc,
     output logic [63:0] d_o,
+    // ASSUMPTION A19: DP floats together with D in reset.
     output logic [7:0]  dp_o,
     output logic        d_oe,
     output logic        breq, hlda, hit_n, hitm_n, apchk_n, pchk_n,
@@ -115,13 +116,14 @@ module k5_biu
     assign mc = st == T_2 && !brdy_n && boff_n && (!buschk_n || (isrd && perr && !pen_n));
     always_comb begin
         perr = 0;
-        for (int i = 0; i < 8; i++) if (!be_n[i] && dp_i[i] != ^d_i[8*i +: 8]) perr = 1;
+        // A burst has all bytes, whatever BE# says (TRM p. 5-56).
+        for (int i = 0; i < 8; i++) if ((!be_n[i] || (burst && !(n == 0 && kn))) && dp_i[i] != ^d_i[8*i +: 8]) perr = 1;
     end
 
     // Interrupt acknowledge: a locked pair, BE4# then BE0# (TRM table 5-13)
     task automatic drive(input logic sw);
         a_o <= sw ? {wpa, 2'b0} : rq.op == BR_INTA ? 29'b0 : rq.addr[31:3];
-        be_n <= sw || rq.op == BR_FILL || rq.op == BR_CODEFILL || rq.op == BR_CODE || rq.op == BR_WB ? 8'h00 : rq.op == BR_INTA ? (inta2 ? 8'hfe : 8'hef) : ~rq.be;
+        be_n <= sw || rq.op == BR_CODEFILL || rq.op == BR_CODE || rq.op == BR_WB ? 8'h00 : rq.op == BR_INTA ? (inta2 ? 8'hfe : 8'hef) : ~rq.be;
         cache_n <= !(sw || rq.op == BR_WB || rq.op == BR_FILL || rq.op == BR_CODEFILL);
         mio <= sw || !(rq.op == BR_IOR || rq.op == BR_IOW || rq.op == BR_INTA || rq.op == BR_SPEC);
         dc <= sw || !(rq.op == BR_CODE || rq.op == BR_CODEFILL || rq.op == BR_INTA || rq.op == BR_SPEC);
