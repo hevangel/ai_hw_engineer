@@ -1,18 +1,9 @@
-// Directed interrupt tests for the Z80 core.
+// Directed interrupt and HALT tests for the Z80 core.
 //
-// Checks the documented contract rather than a full differential sweep:
-//  1. NMI vectors to 0x0066, clears IFF1 and preserves IFF2 for RETN.
-//  2. IM 1 INT vectors to 0x0038 and clears both IFFs.
-//  3. IM 2 INT reads a device byte and vectors through (I, byte).
-//  4. EI defers INT by exactly one instruction.
-//  5. HALT is left by an accepted interrupt.
-#include <cstdio>
-#include <cstdint>
-#include <cstring>
-#include <string>
-#include <vector>
-
-#include "Vzilog_z80.h"
+// Each case runs with an always-ready bus and with 1 and 3 stalled clocks per
+// transfer, because acceptance is decided at the boundary where the next fetch
+// would start and must not depend on when that fetch completes.
+#include "bench.h"
 
 namespace {
 
@@ -37,158 +28,158 @@ struct Dut {
       d.clk = 1; d.eval();
     }
     d.rst_n = 1;
+void run(int w) {
+  {  // NMI: vector, IFFs, return address, R and RETN.
+    Bench b(w, 0, {0x31, 0x00, 0x80, 0xFB, 0x00, 0x00, 0x00, 0x00, 0x00, 0x76});
+    b.put(0x66, {0xED, 0x5F, 0xED, 0x45});  // LD A,R; RETN
+    while (b.retired < 4) b.step();
+    b.d.nmi_i = 1; b.run(1); b.d.nmi_i = 0;
+    for (int i = 0; i < 200 && b.d.pc_o != 0x66; i++) b.step();
+    check(w, "NMI enters at 0066", b.d.pc_o, 0x0066);
+    check(w, "NMI clears IFF1", b.d.iff1_o, 0);
+    check(w, "NMI counts one refresh for its ignored fetch", b.d.r_o, b.count('f'));
+    const uint16_t back = b.word(0x7FFE);
+    for (int i = 0; i < 400 && !b.d.iff1_o; i++) b.step();
+    check(w, "RETN restores IFF1", b.d.iff1_o, 1);
+    check(w, "RETN returns to the interrupted PC", b.d.pc_o, back);
+    check(w, "LD A,R in the handler copies IFF2 to P/V", b.f() >> 2 & 1, 1);
+    check(w, "stack is balanced", b.d.sp_o, 0x8000);
   }
-
-  void step() {
-    d.clk = 0;
-    d.bus_ready_i = 1;
-    if (d.bus_intack_o)
-      d.bus_rdata_i = g_iack;
-    else if (d.bus_io_o)
-      d.bus_rdata_i = g_port;
-    else
-      d.bus_rdata_i = g_mem[d.bus_addr_o & 0xFFFF];
-    d.eval();
-    if (d.bus_write_o && !d.bus_io_o)
-      g_mem[d.bus_addr_o & 0xFFFF] = (uint8_t)d.bus_wdata_o;
-    d.clk = 1;
-    d.eval();
-    cycles++;
+  {  // A nested NMI keeps IFF2 (Young, section 5.3).
+    Bench b(w, 0, {0x31, 0x00, 0x80, 0xFB, 0x00, 0x00});
+    b.put(0x66, {0x00, 0x00, 0x00, 0xED, 0x57, 0x76});  // LD A,I; HALT
+    while (b.retired < 4) b.step();
+    b.d.nmi_i = 1; b.run(1); b.d.nmi_i = 0;
+    for (int i = 0; i < 200 && b.d.pc_o != 0x67; i++) b.step();
+    b.d.nmi_i = 1; b.run(1); b.d.nmi_i = 0;
+    b.to_halt();
+    check(w, "two NMIs were taken", b.d.sp_o, 0x7FFC);
+    check(w, "a nested NMI keeps IFF2", b.f() >> 2 & 1, 1);
   }
-
-  uint16_t pc() const { return (uint16_t)d.pc_o; }
-  bool iff1() const { return d.iff1_o; }
-  bool halted() const { return d.halt_o; }
-};
-
-void load(const std::vector<uint8_t>& body, uint16_t at = 0x0100) {
-  std::memset(g_mem, 0x00, sizeof(g_mem));
-  g_mem[0] = 0xC3; g_mem[1] = 0x00; g_mem[2] = 0x01;  // JP 0x0100
-  for (size_t i = 0; i < body.size(); i++) g_mem[at + i] = body[i];
-}
-
-void check(const char* what, bool ok) {
-  std::printf("%-52s %s\n", what, ok ? "PASS" : "FAIL");
-  if (!ok) g_failures++;
-}
-
-// Runs until pc reaches `target` or the cycle cap; returns cycles used (-1 if cap).
-int run_until(Dut& dut, uint16_t target, int cap = 4000) {
-  for (int i = 0; i < cap; i++) {
-    if (dut.pc() == target) return i;
-    dut.step();
+  {  // NMI wins over INT.
+    Bench b(w, 0, {0x31, 0x00, 0x80, 0xED, 0x56, 0xFB, 0x00, 0x00, 0x76});
+    b.put(0x38, {0x3E, 0x38, 0x76});
+    b.put(0x66, {0x3E, 0x66, 0x76});
+    while (b.retired < 3) b.step();
+    b.d.nmi_i = 1; b.d.int_i = 1;
+    b.to_halt();
+    check(w, "NMI is taken before INT", b.a(), 0x66);
   }
-  return -1;
+  {  // INT, mode 1, already pending when EI runs: exactly one instruction first.
+    Bench b(w, 0, {0x31, 0x00, 0x80, 0xED, 0x56, 0xAF, 0xFB, 0x3C, 0x3C, 0x76});
+    b.put(0x38, {0x76});
+    b.d.int_i = 1;
+    b.to_halt();
+    check(w, "EI: exactly one instruction runs before INT", b.a(), 0x01);
+    check(w, "EI: return address follows that instruction", b.word(0x7FFE), 0x0008);
+    check(w, "mode 1 enters at 0038", b.d.pc_o, 0x0039);
+    check(w, "INT clears IFF1", b.d.iff1_o, 0);
+    check(w, "INT runs one acknowledge cycle", b.count('a'), 1);
+    check(w, "acknowledge counts one refresh", b.d.r_o, b.count('f') + b.count('a'));
+  }
+  {  // EI EI EI: each defers again.
+    Bench b(w, 0, {0x31, 0x00, 0x80, 0xED, 0x56, 0xAF, 0xFB, 0xFB, 0xFB, 0x3C, 0x3C, 0x76});
+    b.put(0x38, {0x76});
+    b.d.int_i = 1;
+    b.to_halt();
+    check(w, "EI EI EI: INT waits for the instruction after the last", b.word(0x7FFE), 0x000A);
+  }
+  {  // DD prefixes hold off INT until the instruction is complete.
+    Bench b(w, 0, {0x31, 0x00, 0x80, 0xED, 0x56, 0xFB, 0xDD, 0xDD, 0x21, 0x34, 0x12, 0x76});
+    b.put(0x38, {0x76});
+    b.d.int_i = 1;
+    b.to_halt();
+    check(w, "no INT between a prefix and its instruction", b.word(0x7FFE), 0x000B);
+    check(w, "the prefixed instruction completed", b.d.ix_o, 0x1234);
+  }
+  {  // Mode 2, all eight bits of the vector byte are used (Young, section 5.2).
+    Bench b(w, 0, {0x31, 0x00, 0x80, 0x3E, 0x12, 0xED, 0x47, 0xED, 0x5E, 0xFB, 0x00, 0x00, 0x76});
+    b.put(0x1235, {0x00, 0x20});
+    b.put(0x2000, {0x76});
+    b.device = 0x35;
+    b.d.int_i = 1;
+    b.to_halt();
+    check(w, "mode 2 reads its vector from I and the device byte", b.d.pc_o, 0x2001);
+    check(w, "mode 2 return address", b.word(0x7FFE), 0x000B);
+  }
+  // Mode 0: the device supplies the instruction.
+  const std::vector<uint8_t> im0 = {0x31, 0x00, 0x80, 0xAF, 0xFB, 0x00, 0x21, 0x55, 0x66, 0x76};
+  {
+    Bench b(w, 0, im0);
+    b.device = 0xE7;  // RST 20
+    b.put(0x20, {0x76});
+    b.d.int_i = 1;
+    b.to_halt();
+    check(w, "mode 0, RST 20: entry", b.d.pc_o, 0x0021);
+    check(w, "mode 0, RST 20: return address", b.word(0x7FFE), 0x0006);
+  }
+  {
+    Bench b(w, 0, im0);
+    b.device = 0x3C;  // INC A
+    b.d.int_i = 1;
+    b.to_halt();
+    check(w, "mode 0, INC A: executed once", b.a(), 0x01);
+    check(w, "mode 0, INC A: nothing pushed", b.d.sp_o, 0x8000);
+    check(w, "mode 0, INC A: the program continues", b.reg(6) << 8 | b.reg(7), 0x6655);
+    check(w, "mode 0, INC A: PC", b.d.pc_o, 0x000A);
+  }
+  {
+    Bench b(w, 0, im0);
+    b.device = 0x3E;  // LD A,n: n is a memory read at the held PC
+    b.d.int_i = 1;
+    b.to_halt();
+    check(w, "mode 0, LD A,n: operand read at the held PC", b.a(), 0x21);
+    check(w, "mode 0, LD A,n: PC is not advanced", b.reg(6) << 8 | b.reg(7), 0x6655);
+  }
+  {
+    Bench b(w, 0, {0x31, 0x00, 0x80, 0xFB, 0x00, 0x33, 0x33, 0x76});
+    b.device = 0xCD;  // CALL nn
+    b.put(0x3333, {0x76});
+    b.d.int_i = 1;
+    b.to_halt();
+    check(w, "mode 0, CALL nn: entry", b.d.pc_o, 0x3334);
+    check(w, "mode 0, CALL nn: return address is the held PC", b.word(0x7FFE), 0x0005);
+  }
+  {  // HALT repeats the fetch after it and keeps refresh running.
+    Bench b(w, 0, {0x31, 0x00, 0x80, 0xED, 0x56, 0xFB, 0x76, 0x3C});
+    b.put(0x38, {0x76});
+    b.to_halt();
+    const size_t n = b.log.size();
+    const int r = b.d.r_o;
+    b.run(40 * (w + 1));
+    int bad = 0;
+    for (size_t i = n; i < b.log.size(); i++) bad += b.log[i].kind != 'f' || b.log[i].addr != 0x0007;
+    check(w, "HALT: one fetch per bus slot", (long)(b.log.size() - n), 40);
+    check(w, "HALT: every fetch is at the held PC", bad, 0);
+    check(w, "HALT: R counts them", b.d.r_o - r, 40);
+    check(w, "HALT: PC is frozen", b.d.pc_o, 0x0007);
+    b.d.int_i = 1;
+    for (int i = 0; i < 200 && b.d.halt_o; i++) b.step();
+    b.to_halt();
+    check(w, "HALT: INT returns after the HALT", b.word(0x7FFE), 0x0007);
+  }
+  {  // NMI is an edge. A line that stays high ends HALT once.
+    Bench b(w, 0, {0x31, 0x00, 0x80, 0x76, 0x3C, 0x3C, 0x76});
+    b.put(0x66, {0x76, 0x3C, 0x3C, 0x3C});
+    b.to_halt();
+    b.d.nmi_i = 1;
+    for (int i = 0; i < 200 && b.d.halt_o; i++) b.step();
+    b.run(200 * (w + 1));
+    check(w, "HALT in the handler holds while NMI stays high", b.d.pc_o, 0x0067);
+    check(w, "nothing after that HALT ran", b.a(), 0x00);
+    check(w, "one NMI was taken", b.d.sp_o, 0x7FFE);
+    b.d.nmi_i = 0; b.run(2);
+    b.d.nmi_i = 1; b.run(1); b.d.nmi_i = 0;
+    b.run(100 * (w + 1));
+    check(w, "a one-clock NMI pulse ends HALT", b.d.sp_o, 0x7FFC);
+    check(w, "requests held until accepted", b.unstable, 0);
+  }
 }
 
 }  // namespace
 
 int main() {
-  // 1. NMI vectors to 0x0066 and RETN restores IFF1 from IFF2.
-  {
-    load({
-      0xF3,                    // DI
-      0x31, 0x00, 0x30,        // LD SP,0x3000
-      0xFB,                    // EI
-      0x00,                    // NOP
-      0x00, 0x00, 0x00, 0x00,  // padding NOPs
-    });
-    g_mem[0x0066] = 0xED; g_mem[0x0067] = 0x45;  // RETN
-    Dut dut; dut.reset();
-    int i = 0;
-    while (dut.pc() != 0x0106 && i++ < 500) dut.step();   // EI and one NOP done
-    check("NMI: IFF1 set before the interrupt", dut.iff1());
-    const uint16_t intr_pc = dut.pc();
-    dut.d.nmi_i = 1; dut.step(); dut.d.nmi_i = 0;
-    i = 0;
-    while (dut.pc() != 0x0066 && i++ < 400) dut.step();
-    check("NMI: vectors to 0x0066", dut.pc() == 0x0066);
-    check("NMI: IFF1 cleared", !dut.iff1());
-    // The return address is whatever PC was interrupted: read it from the stack.
-    const uint16_t pushed = (uint16_t)(g_mem[0x2FFE] | (g_mem[0x2FFF] << 8));
-    // RETN completes when IFF1 is restored from IFF2.
-    for (int k = 0; k < 60 && !dut.iff1(); k++) dut.step();
-    check("NMI: RETN restores IFF1", dut.iff1());
-    check("NMI: RETN returns to the interrupted PC", dut.pc() == pushed);
-  }
-
-  // 2. IM 1 INT vectors to 0x0038.
-  {
-    load({
-      0xED, 0x56,              // IM 1
-      0x31, 0x00, 0x30,        // LD SP,0x3000
-      0xFB,                    // EI
-      0x00,                    // NOP (EI delay)
-      0x00, 0x00, 0x00,        // padding
-    });
-    Dut dut; dut.reset();
-    dut.d.int_i = 1;
-    int i = 0;
-    while (dut.pc() != 0x0038 && i++ < 800) dut.step();
-    check("IM1: INT vectors to 0x0038", dut.pc() == 0x0038);
-    check("IM1: IFF1 cleared on acceptance", !dut.iff1());
-  }
-
-  // 3. IM 2 INT vectors through (I, device byte).
-  {
-    load({
-      0x3E, 0x12,              // LD A,0x12
-      0xED, 0x47,              // LD I,A
-      0xED, 0x5E,              // IM 2
-      0x31, 0x00, 0x30,        // LD SP,0x3000
-      0xFB,                    // EI
-      0x00,                    // NOP (EI delay)
-      0x00, 0x00,              // padding
-    });
-    // Handler table at 0x1200 (I=0x12) with the device byte 0x00.
-    g_iack = 0x00;
-    Dut dut; dut.reset();
-    // Patch the table after load, before the interrupt is accepted.
-    g_mem[0x1200] = 0x34; g_mem[0x1201] = 0x12;   // 0x1234
-    dut.d.int_i = 1;
-    int i = 0;
-    while (dut.pc() != 0x1234 && i++ < 800) dut.step();
-    check("IM2: vectors through (I, byte)", dut.pc() == 0x1234);
-  }
-
-  // 4. EI defers INT by exactly one instruction.
-  {
-    load({
-      0x31, 0x00, 0x30,        // LD SP,0x3000
-      0xFB,                    // EI
-      0x00,                    // NOP  <- INT must not be taken before this runs
-      0x00,                    // NOP
-      0x00,
-    });
-    Dut dut; dut.reset();
-    dut.d.int_i = 1;
-    int i = 0;
-    while (dut.pc() != 0x0104 && i++ < 800) dut.step();   // 0x0100..0x0103 done
-    // If EI had been accepted immediately, PC would be 0x0038 before reaching
-    // 0x0104; reaching 0x0104 proves one instruction executed after EI.
-    check("EI: one instruction executes before acceptance", dut.pc() == 0x0104);
-  }
-
-  // 5. HALT is left by an accepted interrupt.
-  {
-    load({
-      0xED, 0x56,              // IM 1
-      0x31, 0x00, 0x30,        // LD SP,0x3000
-      0xFB,                    // EI
-      0x00,                    // NOP
-      0x76,                    // HALT
-    });
-    Dut dut; dut.reset();
-    int i = 0;
-    while (!dut.halted() && i++ < 800) dut.step();
-    check("HALT: entered", dut.halted());
-    dut.d.int_i = 1;
-    i = 0;
-    while (dut.pc() != 0x0038 && i++ < 800) dut.step();
-    check("HALT: left by an interrupt", !dut.halted());
-    check("HALT: INT taken after HALT exit", dut.pc() == 0x0038);
-  }
-
-  std::printf("\ninterrupt tests: %s\n", g_failures == 0 ? "ALL PASS" : "FAILURES");
-  return g_failures == 0 ? 0 : 1;
+  for (int w : {0, 1, 3}) run(w);
+  std::printf("%s: interrupt and HALT tests, %d failures\n", g_failures ? "FAIL" : "PASS", g_failures);
+  return g_failures != 0;
 }

@@ -100,9 +100,8 @@ and the DD-CB/FD-CB composite pages.
   transfer/search group (`LDI`, `LDIR`, `LDD`, `LDDR`, `CPI`, `CPIR`, `CPD`,
   `CPDR`) and the block I/O group (`INI`, `INIR`, `IND`, `INDR`, `OUTI`,
   `OTIR`, `OUTD`, `OTDR`). The undocumented `ED 70` (`IN F,(C)`, flags-only
-  input) and `ED 71` (`OUT (C),0`) are implemented; the list warns that the
-  CMOS parts output 0x00 where NMOS outputs 0xFF, so this design records the
-  NMOS data byte as an assumption.
+  input) and `ED 71` (`OUT (C),0`) are implemented; NMOS parts output
+  0x00, which this design does, and CMOS parts output 0xFF.
 - **DD/FD pages.** Every HL-referencing instruction re-encoded onto IX or IY.
   Undocumented halves IXH/IXL/IYH/IYL are honored for `INC`, `DEC`,
   `LD r,n`, `LD r,r'`, and the ALU group, but not for the mixed `LD H,(IX+d)` /
@@ -121,27 +120,35 @@ and the DD-CB/FD-CB composite pages.
 
 ### Interrupts
 
-NMI is edge-triggered, recognized at an instruction boundary, pushes the return
-PC and jumps to `0x0066` in interrupt mode 0 behavior with IFF2 preserving the
-previous IFF1 state; `RETN` restores IFF1 from IFF2. Maskable INT is
+NMI is edge-triggered and latched. It is recognized at an instruction boundary,
+runs one opcode fetch whose byte is ignored, clears IFF1, pushes the return PC
+and jumps to `0x0066`. IFF2 is not changed, not even by a nested NMI (Young,
+section 5.3, measured on a chip); `RETN` restores IFF1 from IFF2. Maskable INT is
 level-sensitive and accepted only at an instruction boundary with IFF1 set;
-acceptance clears IFF1 and IFF2. Mode 0 executes the instruction placed on the
-data bus (normally `RST n`), mode 1 is `RST 38h`, mode 2 forms a vector address
+acceptance clears IFF1 and IFF2. Every mode runs an acknowledge cycle. Mode 0 executes the instruction placed on
+the data bus (normally `RST n`; the later bytes of a longer instruction are
+normal memory reads and PC does not advance over them), mode 1 is `RST 38h`, mode 2 forms a vector address
 from `I` concatenated with the byte supplied by the interrupting device and
 fetches the two-byte handler address from it. `EI` defers recognition until
 after the following instruction; `DI` takes effect immediately. `LD A,I` and
-`LD A,R` copy IFF2 into P/V. `HALT` freezes PC and executes NOPs while the
-refresh cycles continue, and exits on any accepted interrupt
+`LD A,R` copy IFF2 into P/V. `HALT` freezes PC and repeats opcode fetches of the following byte, which it
+ignores, so refresh continues. Only an accepted interrupt ends it. An NMI line
+that is still high after its edge was served does not
 ([UM0080](https://www.zilog.com/docs/z80/um0080.pdf) interrupt chapters).
 
 ### Refresh
 
-Every M1 opcode fetch is followed by a refresh cycle in T3/T4: `RFSH` and
-`MREQ` asserted, the 7-bit R counter driving A0–A6 with A7 fixed at zero, and
-A15 carrying IFF2 in place of the normal address bit, A8–A14 undefined. R
-increments once per M1 fetch (each prefix byte is its own M1 fetch). This is
-the DRAM refresh capability that made the Z80 cheaper to design into a system
-than the 8080, and it is why a TRS-80 Model I needs no separate refresh logic.
+Every M1 opcode fetch is followed by a refresh cycle in T3/T4: `RFSH` is low,
+`MREQ` is asserted again, `RD` stays high, and the address bus carries the pair
+`{I, R}`, I on A15-A8 and all eight bits of R on A7-A0
+([Young](http://www.z80.info/zip/z80-documented.pdf), section 6.1; the pin
+traces of the [SingleStepTests/z80](https://github.com/SingleStepTests/z80)
+corpus). Only the low seven bits count, so they are the useful refresh address.
+The address is R before this fetch increments it. R increments once per M1
+fetch, and each prefix byte is its own M1 fetch. HALT keeps fetching, so refresh
+continues. This is the DRAM refresh capability that made the Z80 cheaper to
+design into a system than the 8080, and it is why a TRS-80 Model I needs no
+separate refresh logic.
 
 ### Reset
 
@@ -159,8 +166,8 @@ reproducible and marks that choice as a modeling assumption.
 
 | Signal | Direction | Meaning |
 |---|---|---|
-| `A[15:0]` | out | Address bus; carries R and IFF2 during refresh |
-| `D[7:0]` | bidir | Data bus, driven only during write cycles and interrupt acknowledge |
+| `A[15:0]` | out | Address bus; carries I and R during refresh |
+| `D[7:0]` | bidir | Data bus, driven only during write cycles |
 | `M1_n` | out | Opcode fetch cycle indicator |
 | `MREQ_n` | out | Memory request |
 | `IORQ_n` | out | I/O request; asserted with `M1_n` during interrupt acknowledge |
@@ -178,14 +185,17 @@ reproducible and marks that choice as a modeling assumption.
 
 ### Machine cycles
 
-An M1 opcode fetch is four T-states: address on T1, `MREQ`/`RD` through T2 and
-T3, opcode sampled on the T3 rising edge, then `RFSH` with the refresh address
-in T3/T4. A memory read or write is three T-states. An I/O cycle is four
+An M1 opcode fetch is four T-states: address on T1, `MREQ` and `RD` low until
+the opcode is sampled on the T3 rising edge, where both rise, then `RFSH` with
+the refresh address in T3/T4. A memory read or write is three T-states. An I/O cycle is four
 T-states with one automatic wait state between T2 and T3. `WAIT` is sampled on
-the falling edge of T2 and extends the cycle by whole T-states. Interrupt
+the falling edge of T2, or of the last automatic wait state, and again in each
+wait state. The cycle stays there, with its strobes held, for as long as `WAIT`
+is low. Interrupt
 acknowledge is an M1 cycle with `IORQ` instead of `MREQ`, with two automatic
-wait states so that slow peripheral daisy chains can settle, and the vector byte
-is sampled at the end. These cycle shapes and the per-instruction M-cycle
+wait states so that slow peripheral daisy chains can settle, and the byte
+is sampled while `IORQ` is low. `RD` stays high. T3 and T4 are a refresh, as in
+a fetch. These cycle shapes and the per-instruction M-cycle
 sequences follow UM0080's timing and instruction-description chapters and are
 the native engine's contract; the functional engine below deliberately does not
 claim them.
@@ -211,7 +221,7 @@ repository's 6502 design separates its functional and native engines:
 | `clk`, `rst_n` | in | Implementation clock, synchronous active-low reset |
 | `bus_req_o`, `bus_ready_i` | out/in | Transfer accepted on the rising edge with both high |
 | `bus_write_o` | out | Write when high, read when low |
-| `bus_addr_o[15:0]` | out | Memory address; the I/O port replicated into both bytes |
+| `bus_addr_o[15:0]` | out | Memory address, or the 16-bit port address: B or A on the high byte, C or n on the low byte |
 | `bus_wdata_o[7:0]`, `bus_rdata_i[7:0]` | out/in | Transfer data |
 | `bus_io_o` | out | Selects the separate I/O space |
 | `bus_intack_o` | out | Interrupt acknowledge; the device supplies the instruction or vector byte |
@@ -252,12 +262,14 @@ issue that depends on this chip, not to this design.
 
 | Assumption or evidence gap | Independent evidence and validation | Status |
 |---|---|---|
-| Undocumented instruction encodings (SLL, IXH/IXL/IYH/IYL, DD-CB register copies, ED duplicates, `ED 70`/`ED 71`) are real NMOS hardware behavior | z80.info list tested on Z80A/B/H parts; Sean Young §4; ZEXALL covers SLL, IX halves and DD-CB forms | Provisional; encodes only what both sources agree on until the corpus runs |
-| Per-opcode documented flag table | Generated from UM0080 instruction descriptions and the z80.info flag table; differenced against the immutable oracle | Not yet extracted; extraction task is a plan milestone |
-| Undocumented F3/F5 sources, including the Q latch and WZ/MEMPTR leaks | Flag-affection table plus the MEMPTR description; ZEXALL exercises F3/F5 but **not** MEMPTR, so Patrik Rak's z80test is a separate required gate | Open; ZEXALL alone cannot sign off this row |
-| `OUT (C),0` data byte is 0xFF on NMOS and 0x00 on CMOS | z80.info list notes the CMOS difference; target part is NMOS | Provisional; pin data byte must be confirmed before the native engine signs off |
-| R increments once per M1 fetch, bit 7 preserved; interrupt acknowledge increments it twice | UM0080 refresh description and emulator practice; not covered by ZEXALL | Provisional; native timing tests must pin it |
-| `EI` delay, `LD A,I`/`LD A,R` P/V = IFF2, `HALT` refresh continuation | UM0080 interrupt chapters and instruction descriptions | Provisional; directed tests required |
+| Undocumented instruction encodings (SLL, IXH/IXL/IYH/IYL, DD-CB register copies, ED duplicates, `ED 70`/`ED 71`) are real NMOS hardware behavior | z80.info list tested on Z80A/B/H parts; Young, chapter 3; every encoding is in the SingleStepTests/z80 corpus | Checked: 1,604 encodings, 1,000 cases each |
+| Per-opcode flags, documented and not, including the block I/O group | Young; the corpus; ZEXDOC and ZEXALL | Checked by all three |
+| MEMPTR (WZ) after every instruction, and its leak into `BIT n,(HL)` | The corpus records MEMPTR before and after each instruction. ZEXALL does not test it | Checked. Patrik Rak's z80test, a second source, has not been run: the repository has only its source, which needs the sjasm assembler |
+| Q latch: `SCF`/`CCF` take F5/F3 from A, or from A OR F if the previous instruction did not write F. `POP AF`, `EX AF,AF'`, an accepted interrupt and a DD/FD prefix count as not writing F | The corpus records Q. It does not cover accepted interrupts, which follow from the rule | Checked, except after an interrupt |
+| `OUT (C),0` outputs 0x00 on NMOS | The corpus, which models the NMOS part | Checked |
+| An accepted NMI or INT increments R once | Young, section 5 introduction and section 6.1 | Directed tests |
+| Mode 0: PC holds while a longer supplied instruction is fetched; its later bytes are normal memory reads at PC | Zilog's manual says that later bytes come from normal memory reads. That PC holds is taken from the [redcode/Z80 interrupt notes](https://github.com/redcode/Z80/wiki/Interrupts), a secondary source | `ASSUMPTION:` in the RTL; directed tests of this reading |
+| `EI` delay; `LD A,I`/`LD A,R` P/V = IFF2; HALT refresh | Young, sections 5.3 to 5.5; corpus | Directed tests at several bus speeds. The NMOS fault that clears P/V when an interrupt is accepted during `LD A,I` is not modelled |
 | Post-reset general registers are undefined; the model exposes zeros | UM0080 reset description | Modeling assumption; documented in RTL with `ASSUMPTION:` and excluded from oracle comparison |
 | NMOS minimum clock frequency (dynamic internal state, roughly 250 kHz) | Historical Z80 tester notes and the CMOS "no lower frequency limit" contrast | Open; native engine must not claim sub-minimum-clock correctness |
 

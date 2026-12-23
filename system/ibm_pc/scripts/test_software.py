@@ -4,38 +4,15 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-LETTERS = dict(zip('qwertyuiopasdfghjklzxcvbnm',
-                   [16,17,18,19,20,21,22,23,24,25,30,31,32,33,34,35,36,37,38,44,45,46,47,48,49,50]))
-SCAN = {**LETTERS, **dict(zip('1234567890',range(2,12))),
-        ' ':57,'\r':28,'-':12,'=':13,',':51,'.':52,'/':53,';':39,'[':26,']':27}
-SHIFT = {':':';','"':"'",'*':'8','(':'9',')':'0','+':'=','?':'/','!':'1'}
-SCAN["'"] = 40
+REPO_ROOT = ROOT.parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
-def screen(state):
-    ram = bytes.fromhex(state['vram'])
-    cols = 80 if state['mode'] & 1 else 40
-    start = ((state['crtc'][12]<<8)|state['crtc'][13])*2
-    return '\n'.join(''.join(chr(ram[(start+2*(row*cols+col))&16383])
-        if 32<=ram[(start+2*(row*cols+col))&16383]<127 else ' '
-        for col in range(cols)) for row in range(25))
-
-def disk_file(image,name):
-    """Independent FAT12 check using the archive's PC160K volume geometry."""
-    for position in range(3*512,7*512,32):
-        entry=image[position:position+32]
-        if entry[:11]==name:
-            cluster=int.from_bytes(entry[26:28],'little')
-            size=int.from_bytes(entry[28:32],'little');data=bytearray();visited=set()
-            while len(data)<size:
-                assert 2<=cluster<0xff0 and cluster not in visited,'invalid FAT12 chain'
-                visited.add(cluster);start=(7+cluster-2)*512
-                data.extend(image[start:start+512]);offset=512+cluster+cluster//2
-                pair=int.from_bytes(image[offset:offset+2],'little')
-                cluster=pair>>4 if cluster&1 else pair&0xfff
-            return bytes(data[:size])
-    raise AssertionError('missing FAT12 file '+repr(name))
+from software.media.fat import read_fat12_pc160k_file as disk_file
+from software.suites.dos_console import LETTERS, SCAN, SHIFT, keystrokes, screen_text as screen
 
 def main():
     ROOT.joinpath('work').mkdir(exist_ok=True)

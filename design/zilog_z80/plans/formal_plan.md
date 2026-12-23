@@ -116,20 +116,20 @@ Run with `sby -f formal/zilog_z80.sby <task>` in the project tool image
 
 | Task | Result | Notes |
 |---|---|---|
-| `bmc` (depth 40) | PASS | contract properties, 62 s |
-| `cover` (depth 60) | PASS | all six cover points reached at steps 16-18 |
+| `bmc` (depth 40) | PASS | contract, HALT and interrupt properties |
+| `cover` (depth 25) | PASS | every cover point reached, including INT, NMI and a mode 0 instruction |
 | `prove` | PASS | k-induction, with the HALT/fault state invariants |
 
 Properties currently proven: no retire while faulted; fault is sticky across
-non-reset edges; HALT freezes PC; a stalled transfer keeps address, direction,
-data and space stable; reset clears PC, IFF1, fault and halt; plus the
-structural invariants `halted -> state == S_HALTED` and
+non-reset edges; HALT freezes PC and ends only in an accepted interrupt; INT is
+accepted only with `int_i` and IFF1 set and never between `EI` and the next
+opcode fetch, and it clears both IFFs; a stalled transfer stays requested and
+keeps address, direction, data and space stable; reset clears PC, IFF1, fault
+and halt; plus the structural invariants `halted -> state == S_HALTED` and
 `fault -> state == S_FAULT` that make the history properties inductive.
 
 Not yet formal: ALU equivalence against oracle-derived equations
 (property set A1-A3 in this plan) and decoder totality over every opcode byte.
-Those are the next formal milestones, once the ED and index pages exist so the
-statement is not "every unimplemented byte faults".
 
 ## Review checklist
 

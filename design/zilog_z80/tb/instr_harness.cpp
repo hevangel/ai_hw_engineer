@@ -9,6 +9,10 @@
 // Encodings the core does not implement yet raise fault_o; those cases are
 // counted as "unimplemented" and reported separately rather than silently
 // passed.
+//
+// The emulator leaves some undocumented flags out. unmodelled() lists them, and
+// they are excluded here; run_isa.sh and run_corpus.sh check them against
+// sources that do define them.
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
@@ -142,6 +146,21 @@ bool run_dut(Vzilog_z80& dut, const std::vector<uint8_t>& prog, int n_instr,
   out.im = dut.im_o;
   out.halted = dut.halt_o;
   return true;
+}
+
+// Flag bits that the pinned emulator does not model for this encoding.
+uint8_t unmodelled(uint8_t op, const std::vector<uint8_t>& tail) {
+  const uint8_t second = tail.empty() ? 0 : tail[0];
+  if (op == 0xED) {
+    if (second == 0x57 || second == 0x5F) return 0x28;   // LD A,I and LD A,R: F5, F3
+    if ((second & 0xC7) == 0x40) return 0x28;            // IN r,(C): F5, F3
+    if ((second & 0xE6) == 0xA2) return 0xBF;            // block I/O: only Z is modelled
+    if (second == 0xB0 || second == 0xB1 || second == 0xB8 || second == 0xB9)
+      return 0x28;                                       // repeating: F5, F3 from PC
+  }
+  // SCF and CCF behind a prefix: no Q latch.
+  if ((op == 0xDD || op == 0xFD) && (second == 0x37 || second == 0x3F)) return 0x28;
+  return 0;
 }
 
 struct Prog {
@@ -281,7 +300,7 @@ int main(int argc, char** argv) {
     return 0;
   }
 
-  int tested = 0, unimplemented = 0, mismatches = 0, runaway = 0, attempted = 0;
+  int tested = 0, unimplemented = 0, mismatches = 0, runaway = 0, attempted = 0, waived = 0;
   std::vector<std::string> first_bad;
 
   auto check = [&](uint8_t op, const std::vector<uint8_t>& tail,
@@ -319,6 +338,9 @@ int main(int argc, char** argv) {
       }
 
       tested++;
+      const uint8_t skip = unmodelled(op, tail);
+      if (skip) waived++;
+      got.f = (uint8_t)((got.f & ~skip) | (expect.f & skip));
       bool mem_diff = std::memcmp(g_mem, g_mem_ref, sizeof(g_mem)) != 0;
       if (!(got == expect) || mem_diff) {
         mismatches++;
@@ -403,7 +425,7 @@ int main(int argc, char** argv) {
 
   for (const std::string& s : first_bad) std::printf("MISMATCH %s\n", s.c_str());
   std::printf("instruction differential: %d attempted, %d compared, %d mismatches, "
-              "%d unimplemented (fault), %d runaway\n",
-              attempted, tested, mismatches, unimplemented, runaway);
-  return mismatches == 0 ? 0 : 1;
+              "%d unimplemented (fault), %d runaway, %d with flags the oracle does not model\n",
+              attempted, tested, mismatches, unimplemented, runaway, waived);
+  return mismatches == 0 && unimplemented == 0 && runaway == 0 ? 0 : 1;
 }
