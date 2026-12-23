@@ -41,6 +41,8 @@ template <class Root> bool low_edge_known(Root*, long) { return false; }
 
 class Machine {
  public:
+  static constexpr uint64_t HALF_CLOCK_PS = 101626;      // 4.92 MHz
+  uint64_t trace_start = 0;
   VerilatedContext ctx;
   Vdatapoint_2200_top top{&ctx};
   VerilatedFstC* trace = nullptr;
@@ -61,12 +63,12 @@ class Machine {
     auto& t = tape[d];
     top.tape_bit = t.in && p < t.cells.size() ? t.cells[p] : 0;
     if (trace || !top.rst_n || !low_edge_known(top.rootp, 0)) { top.clk = 0; top.eval(); }
-    if (trace) trace->dump(ctx.time());
+    if (trace) trace->dump((ctx.time() - trace_start) * HALF_CLOCK_PS);
     ctx.timeInc(1);
     if (top.tape_write && p < t.cells.size()) t.cells[p] = top.tape_write_bit;
     if (top.instruction_end) ++instructions;
     top.clk = 1; top.eval();
-    if (trace) trace->dump(ctx.time());
+    if (trace) trace->dump((ctx.time() - trace_start) * HALF_CLOCK_PS);
     ctx.timeInc(1);
     ++cycles;
     if (top.beam_valid && top.beam_column < 5) {
@@ -303,6 +305,7 @@ int main() {
         std::string tmp = std::string(fst) + ".tmp";
         m.trace = new VerilatedFstC;
         m.top.trace(m.trace, 99);
+        m.trace_start = m.ctx.time();                      // a capture starts at zero
         m.trace->open(tmp.c_str());
         m.run(n);
         m.trace->close();

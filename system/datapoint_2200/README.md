@@ -16,7 +16,16 @@ file hashes and what is known of each feature are in the
 
 ## Web interface and waveform
 
-@SHOT@
+![Datapoint 2200 web interface with captured processor and memory signals](assets/web-interface-waveform.jpg)
+
+CTOS 3.2 booted from cassette through RESTART, after the command `cat` listed
+the tape's four programs. The waveform is 4000 clocks (813 µs) of CTOS waiting
+for a key, longer than one revolution of the memory: the narrow pulses are the
+fetches, and the time between them is the wait for the next address to come
+round. To reproduce it: start the panel with a CTOS image, wait for READY, type
+`cat` and ENTER, open **Engineering**, set 4000 clocks and press **Capture
+waveform**. The viewer needs the project image's Surfer; without it the FST file
+can still be downloaded.
 
 **Machine** shows the terminal: screen, two cassette decks, the five special
 keys and their lamps. **Engineering** adds registers, return stack, memory view

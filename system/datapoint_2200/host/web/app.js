@@ -193,9 +193,11 @@ function loadWaveform(version) {
             if (frame.src !== source) { clearInterval(ready); return; }
             if (typeof frame.contentWindow?.inject_message === 'function') {
                 clearInterval(ready);
+                const send = message => frame.contentWindow.postMessage(
+                    {command: 'InjectMessage', message: JSON.stringify(message)}, location.origin);
+                for (const part of ['SetSidePanelVisible', 'SetMenuVisible', 'SetOverviewVisible']) send({[part]: false});
                 const commands = WAVE_SIGNALS.map(name => `variable_add ${WAVE_PREFIX}${name}`).join('\n') + '\nzoom_fit\n';
-                const message = JSON.stringify({LoadCommandFromData: Array.from(new TextEncoder().encode(commands))});
-                frame.contentWindow.postMessage({command: 'InjectMessage', message}, location.origin);
+                send({LoadCommandFromData: Array.from(new TextEncoder().encode(commands))});
             } else if (++attempts >= 150) {
                 clearInterval(ready);
                 $('waveform_status').textContent = 'Surfer did not start; the FST file can still be downloaded.';
