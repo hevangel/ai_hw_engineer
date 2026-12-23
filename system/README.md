@@ -18,6 +18,7 @@ and a host bridge for external storage, media and user input.
 | Apple IIe functional virtual platform | 1983 | NMOS 6502, IIe MMU, IOU, timing PAL, 128 KiB RAM | [apple_iie/](apple_iie/) |
 | Apple II revision-0 (functional; fidelity validation ongoing) | 1977 | MOS 6502 plus 82 support IC packages | [apple_ii/](apple_ii/) |
 | BUSICOM 141-PF printing calculator | 1971 | 4004, 5×4001, 2×4002, 3×4003 | [busicom_141pf/](busicom_141pf/) |
+| Datapoint 2200 Version I (discrete-TTL serial processor from the original drawings; boots CTOS 3.2 and Datapoint's diagnostics from cassette) | 1970 | No CPU chip: 74xx registers and control, 1405-type recirculating memory, display, keyboard and cassette logic | [datapoint_2200/](datapoint_2200/) |
 | Micral N | 1973 | Intel 8008, 16 KiB memory, I/O bus | [micral_n/](micral_n/) |
 | Intel SIM8-01 | 1972 | Intel 8008-1, PROM sockets (1702), 1101 RAM, ASR-33 TTY, input/output ports | [intel_sim8_01/](intel_sim8_01/) |
 | Mark-8 (Radio-Electronics "Personal Minicomputer") | 1974 | Intel 8008, address/manual-control board, 4 KiB 1101 RAM, input multiplexer, 7 output latches, LED display, front panel | [mark_8/](mark_8/) |

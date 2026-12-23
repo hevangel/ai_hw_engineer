@@ -8,8 +8,9 @@
 | Formal: safety, liveness bound, cover | – | `scripts/run_formal.sh` |
 | Synthesis | – | `scripts/run_synth.sh` |
 | Processor against the board netlist, every phase, all 256 codes | netlist captured from the drawings (not redistributed) | `DP2200_NETLIST=… scripts/run_lockstep.sh` |
-| Original cassettes | Datapoint's diagnostics; `dp2200sim` for CTOS | `DP2200_TAPES=… scripts/run_software.sh` |
-| Mutation: the tests notice faults put into the RTL | – | `scripts/run_mutation.sh` |
+| Original cassettes | Datapoint's own diagnostics judge the machine; CTOS must rewrite and reboot its tape | `DP2200_TAPES=… scripts/run_software.sh` |
+| Mutation: the tests notice faults put into the RTL | – | `scripts/run_mutation.py` |
+| Instructions against the 8008 | the repository's 8008 RTL | `tests/compare_8008.py` |
 | Panel and line protocol | – | `scripts/test_panel.py` |
 
 `scripts/run_all.sh` runs everything. The two checks that need outside material

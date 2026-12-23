@@ -9,12 +9,15 @@ bmc: depth 60
 prove: mode prove
 prove: depth 3
 cover: mode cover
-cover: depth 130
+cover: depth 210
 
 [engines]
-smtbmc yices
+bmc: smtbmc yices
+prove: smtbmc yices
+cover: smtbmc bitwuzla
 
 [script]
+cover: verilog_defines -D COVER_RUN
 read -formal dp_scheduler.sv dp_processor.sv dp_decode.sv dp_alu.sv dp_registers.sv dp_address.sv processor_formal.sv 
 prep -top processor_formal
 

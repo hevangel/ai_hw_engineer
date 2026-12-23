@@ -29,7 +29,7 @@ and tapes is not stated by the archives; treat them as copyrighted.
 | CTOS | *Cassette Tape Operating System*, May 1972 | archive.org `bitsavers_datapoints0CassetteTapeOperatingSystemMay1972_3471638` | `60f2bbbc9e34e7a576747513554c9d51a96aed8684993dd90b293c593e302bc0` |
 | PL72 | Price list, July 1972 | archive.org `bitsavers_datapoint2stJul1972_99494` | `5cbf6dc307de0c7650db04d1acdb0f54f521198d517de50b3ace94c12596fd08` |
 | NET | KiCad capture of the processor and decoder boards; Intel 1405A data sheet, June 1971; 1971 operating system source | [bread80/datapoint2200](https://github.com/bread80/datapoint2200) at `40bf36de` — **no licence**, so read only, nothing copied | git commit |
-| SIM | `dp2200sim`, an independent emulator, and dumps of original cassettes | [MattisLind/dp2200](https://github.com/MattisLind/dp2200) at `557786db` — Apache-2.0 for the code | git commit |
+| SIM | Dumps of original cassettes. The repository also has an emulator, `dp2200sim`, which was not run | [MattisLind/dp2200](https://github.com/MattisLind/dp2200) at `557786db` — Apache-2.0 for the code | git commit |
 | KS | Ken Shirriff, [From the Datapoint 2200 to the 8086](https://www.righto.com/2023/08/datapoint-to-8086.html) | web | – |
 | B80 | [Datapoint 2200, 8008, 8080 and Z80 instruction sets compared](https://bread80.com/2022/07/09/comparing-datapoint-2200-8008-8080-and-z80-instruction-sets/) | web | – |
 
@@ -121,7 +121,18 @@ inter-record gap, 6 cassette in place. 3840 bits a second at 7.5 inches a
 second; a character is sync 010 and eight bits, least significant first, 349
 characters a second. A character counts only between two sync codes. A gap is
 all ones. RBK and BSP stop at the gap after a record; SF and SB do not. Reverse
-reading returns the bits reversed. Read enable 70 ms after start.
+reading returns the bits reversed.
+
+The delays are the one-shots on DP 0032 and 0042 (0.693 RC for a 74121, 0.32 RC
+for a 74122), and TAPTIM 1.5 prints the same nominal values:
+
+| Delay | One-shot | Here |
+|---|---|---|
+| DECK READY false after a deck select, and after motion ends | modulator Z1 | 101 ms |
+| ones before the first written character | modulator Z4 | 168.2 ms |
+| ones after the last written character | modulator Z3 | 138.6 ms |
+| start of motion to read enable | demodulator Z3 | 74.5 ms |
+| motion after the gap is seen, or TSTOP | demodulator Z4, Z10 | 138.6 ms |
 
 ### Restart
 
@@ -137,7 +148,7 @@ halt or power-up does the same.
 | 2 | INFERRED | An empty memory slot reads zero | Open-collector bus with inverting drivers |
 | 3 | CORROBORATED | DECK READY is true on the clear leader. RM and PM71 section 7 say it is false | The gate on DP 0032 has no end-of-tape input; the 1971 system (NET) and TAPTIM 1.5 wait for DECK READY after a rewind before writing. Our first version followed the manual and TAPTIM hung |
 | 4 | INFERRED | A rewind stops 0.2 inch inside the leader | The 1971 system writes the boot block directly after a rewind; the lead-in must reach the tape |
-| 5 | APPROXIMATED | The tape is at full speed or stopped; start and stop are delays | The 280 ms gap total is from PM71 table 7-1; the split is ours |
+| 5 | APPROXIMATED | The tape is at full speed or stopped; start and stop are delays | Delay values from DP 0032 and 0042, CORROBORATED by TAPTIM 1.5's nominal values; a gap written here is 307 ms (PM71 table 7-1 gives 280 ms) |
 | 6 | APPROXIMATED | FSK recording is modelled as bits, without carrier, bias, noise or drop-outs | – |
 | 7 | UNKNOWN | Contents of the ZA5607/ZA5608 character ROMs. Glyphs are ordinary 5×7 ASCII written for this project | No dump found |
 | 8 | INFERRED | A write whose cursor is outside 80×12 stays pending until the cursor returns | Comparators on DP 0011 |
@@ -169,7 +180,6 @@ host turns one into bit cells with gaps and leaders, and back.
 1. RTL and board netlist agree on every phase for all 256 codes.
 2. RTL and the PM71 model agree on every documented instruction, with timing.
 3. The device tests pass.
-4. Original cassettes boot through RESTART and work: CTOS 3.2 as in the
-   independent emulator, and Datapoint's processor, display, keyboard and
+4. Original cassettes boot through RESTART and work: CTOS 3.2, and Datapoint's processor, display, keyboard and
    tape-timing diagnostics.
 5. Formal, lint, synthesis and mutation checks pass.
