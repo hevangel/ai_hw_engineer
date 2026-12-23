@@ -12,7 +12,8 @@
 //
 // Interrupts are accepted at an instruction boundary, before the next fetch is
 // requested. NMI runs one opcode fetch that is discarded. INT runs an
-// acknowledge cycle in every mode.
+// acknowledge cycle in every mode. HALT repeats opcode fetches of the byte
+// after it and discards them, so refresh continues.
 //
 // ASSUMPTION: general registers and F are undefined after reset on the real
 // part; the model zeroes them so tests are reproducible.
@@ -446,11 +447,11 @@ module zilog_z80
   );
 
   // ------------------------------------------------------- interrupt acceptance
-  // The decision is made once, before the fetch of the next instruction is
-  // requested. A request on the bus is never dropped.
+  // The decision is made once, before the fetch of the next instruction (or of
+  // the next HALT cycle) is requested. A request on the bus is never dropped.
   logic boundary, take_nmi, take_int;
   always_comb begin
-    boundary = (state == S_FETCH) && !fetch_busy;
+    boundary = (state == S_FETCH || state == S_HALTED) && !fetch_busy;
     take_nmi = boundary && nmi_pending;
     take_int = boundary && !nmi_pending && int_i && iff1 && !ei_block;
   end
@@ -483,13 +484,13 @@ module zilog_z80
     bus_m1_o     = 1'b0;
 
     case (state)
-      S_FETCH, S_NMI, S_PFX, S_IMM1, S_IMM2, S_ED, S_IDX, S_IDX_D, S_DCB_D,
+      S_FETCH, S_HALTED, S_NMI, S_PFX, S_IMM1, S_IMM2, S_ED, S_IDX, S_IDX_D, S_DCB_D,
       S_DCB_OP: begin
         bus_req_o   = !(take_nmi || take_int);
         bus_write_o = 1'b0;
         bus_addr_o  = pc;
         // Opcode fetches are M1 cycles; operand reads are not.
-        bus_m1_o    = (state == S_FETCH) || (state == S_NMI) ||
+        bus_m1_o    = (state == S_FETCH) || (state == S_HALTED) || (state == S_NMI) ||
                       (state == S_PFX) || (state == S_ED) || (state == S_IDX);
       end
       S_MRD: begin
@@ -730,7 +731,7 @@ module zilog_z80
       if (retire_o) q_valid <= writes_f;
       nmi_prev <= nmi_i;
       nmi_pending <= (nmi_pending && !take_nmi) || (nmi_i && !nmi_prev);   // edge, latched
-      if (state == S_FETCH) fetch_busy <= bus_req_o && !bus_ready_i;
+      if (state == S_FETCH || state == S_HALTED) fetch_busy <= bus_req_o && !bus_ready_i;
 
       if (take_nmi) begin
         // IFF2 keeps its value (Young, section 5.3), so that RETN can restore
@@ -1750,11 +1751,12 @@ module zilog_z80
           end
         end
 
+        // HALT repeats the fetch at PC and ignores the byte. Only an accepted
+        // interrupt ends it.
         S_HALTED: begin
-          // HALT is left by any accepted interrupt.
-          if (nmi_i || (int_i && iff1)) begin
-            halted <= 1'b0;
-            state  <= S_FETCH;
+          if (bus_ready_i) begin
+            r_reg    <= {r_reg[7], r_reg[6:0] + 7'd1};
+            ei_block <= 1'b0;
           end
         end
         S_FAULT:  retire_o <= 1'b0;
@@ -1807,6 +1809,10 @@ module zilog_z80
       // HALT freezes the program counter until an interrupt is requested.
       if ($past(halted) && $past(rst_n) && !$past(int_i) && !$past(nmi_i))
         assert (pc == $past(pc));
+
+      // HALT ends only when an interrupt is accepted.
+      if ($past(halted) && $past(rst_n) && !halted)
+        assert (state == S_NMI || state == S_IACK);
 
       // No maskable interrupt is accepted between EI and the next instruction,
       // or without IFF1. ei_block is set by EI and cleared by a completed fetch.
