@@ -2,7 +2,7 @@
 
 Member issue: [#517](https://github.com/hevangel/ai_hw_engineer/issues/517), under the [ATI family](../README.md).
 
-**Status: research and specification only. The ATI index/data register interface is recovered from ATI's own utilities (800+ version); there is no RTL, testbench or verification result in this folder, and none is claimed.**
+**Status: research and specification only. The ATI register interface is recovered for the 800+ (from ATI's utilities) and for the 1987 board (from BIOS v4.03, including a run of the SoftSense trap handler); there is no RTL, testbench or verification result in this folder, and none is claimed.**
 
 ## What it is
 
@@ -43,7 +43,9 @@ uv run scripts/rmw.py work/inputs/800ROOT/ECONFIG.COM "MASK BA FF 40" CE80 CGA M
 uv run scripts/rom_run.py work/inputs/rom403.bin --dips 9 --mode 3   # 1987 BIOS init + mode set on a stub PC
 uv run scripts/ati_modes.py work/inputs/rom403.bin 9              # ATI 2C8h registers per BIOS mode
 uv run scripts/rom_sites.py work/inputs/rom403.bin                # every 2C8h helper call site
+python3 ../graphics_solution/scripts/get_inputs.py work/gs        # ATI GSDEMO1.COM (Graphics Solution disk)
+uv run scripts/check_softsense.py work/inputs/rom403.bin work/gs/inputs/ati_disk/GSDEMO1.COM work/softsense.log
 uv run scripts/trace_io.py work/inputs/800ROOT/ATI-INFO.COM --inval 1cf=00 --keys 'x\x1b\x1b\x1b'
 ```
 
-(`rmw.py` calls `trace_io.py`, which needs `unicorn==2.1.4`.)
+(`rmw.py` calls `trace_io.py` and `check_softsense.py` calls `rom_run.py`; both need `unicorn==2.1.4`. `check_softsense.py` exits nonzero on any failed check.)

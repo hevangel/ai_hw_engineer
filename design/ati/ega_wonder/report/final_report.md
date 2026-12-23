@@ -13,6 +13,8 @@ Date: research checkpoint. **No RTL, simulation, formal or synthesis has been ru
 
 Original-board checkpoint: BIOS v4.03 was dumped and examined; its ATI registers are at 2C8h/2C9h with indices 00h-1Eh, unlike the 800+. Per-index map recovered from the BIOS (spec 5.8): SoftSense is an NMI trap with a 6-entry capture FIFO at indices 20h-2Bh; indices 18h/19h point to the current EGA parameter table, 1Ah holds the mode, 10h the CRTC offset. Confirmed rows are checked against mode-set traces; the rest are inferred from code.
 
+SoftSense checkpoint (spec 5.9): `scripts/check_softsense.py` runs ATI's GSDEMO1.COM through ROM v4.03 with a trap stub. Result: **8/8 checks pass** (76 trapped writes; CRTC data writes replaced by the mode 3 table; 3D8h=0Ah gives mode 4 with the 0254h table; 3D9h=30h gives palette 00 13 15 17; 3D8h=2Dh gives mode 2). A port-code mutation fails 6 of 8. The trap stub is itself an assumption (spec ledger A6), so this checks agreement between the ROM, the stub and CGA semantics; it does not verify the gate array. No RTL exists yet.
+
 ## Reproducing the research
 
 Download the manual from the archive.org link in the [README](../README.md), check its SHA-256, and extract text with any PDF tool. Table OCR is imperfect (the monitor switch table's composite and Compaq rows are ambiguous); re-read those rows from the page image.
