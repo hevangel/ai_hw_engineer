@@ -86,7 +86,7 @@ int main(int argc, char** argv) {
 
   Vzilog_z80 dut;
   auto* r = dut.rootp;
-  dut.int_i = 0; dut.nmi_i = 0; dut.bus_ready_i = 0; dut.rst_n = 0;
+  dut.ce_i = 1; dut.int_i = 0; dut.nmi_i = 0; dut.bus_ready_i = 0; dut.rst_n = 0;
   auto clock = [&] { dut.clk = 0; dut.eval(); dut.clk = 1; dut.eval(); };
   clock(); clock();
   dut.rst_n = 1;

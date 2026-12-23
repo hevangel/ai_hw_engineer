@@ -7,27 +7,6 @@
 
 namespace {
 
-uint8_t g_mem[0x10000];
-uint8_t g_iack = 0x00;     // byte the device puts on the bus in the ack cycle
-uint8_t g_port = 0xFF;
-int g_failures = 0;
-
-struct Dut {
-  Vzilog_z80 d;
-  int cycles = 0;
-
-  void reset() {
-    d.ce_i = 1;
-    d.rst_n = 0;
-    d.bus_ready_i = 1;
-    d.int_i = 0;
-    d.nmi_i = 0;
-    d.bus_rdata_i = 0;
-    for (int i = 0; i < 4; i++) {
-      d.clk = 0; d.eval();
-      d.clk = 1; d.eval();
-    }
-    d.rst_n = 1;
 void run(int w) {
   {  // NMI: vector, IFFs, return address, R and RETN.
     Bench b(w, 0, {0x31, 0x00, 0x80, 0xFB, 0x00, 0x00, 0x00, 0x00, 0x00, 0x76});
