@@ -116,7 +116,10 @@ module intel_43205_bus (
     logic [7:0] f_margin;
     logic       f_in_reply;
 `endif
+    /* verilator lint_off PINCONNECTEMPTY */
     intel_43205_bus_monitor u_monitor (
+        .may_request_o(), .used_o(), .req_first_o(), .note_first_o(), .pop_o(), .expire_o(),
+        .in_reply_o(), .grants_o(), .depth_o(),
 `ifdef FORMAL
         .f_mine_o(f_mine_o), .f_state_o(f_state_o), .f_grants_o(f_grants_o),
         .f_depth_o(f_depth_o), .f_expire_o(f_expire_o), .f_next_free_o(f_next_free_o),
@@ -130,6 +133,7 @@ module intel_43205_bus (
         .may_reply_o(may_reply), .reply_first_o(reply_first), .reply_mine_o(reply_mine),
         .reply_last_o(reply_last), .timeout_mine_o(timeout_mine),
         .timeout_duration_i(timeout_duration_i), .timeout_msb_o(timeout_msb_o));
+    /* verilator lint_on PINCONNECTEMPTY */
 
     // The node that drives does not check (US 4,438,494); its checker does.
     assign parity_err_o = parity_bad_o && !dis_parity_i && !init_i && !quiet_i && !mbout_o;

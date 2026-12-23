@@ -2,7 +2,7 @@
 module intel_43205_bus_switch_props (
     input logic       clk,
     input logic [3:0] state,
-    input logic       four_way, redundant,
+    input logic       four_way, redundant, spare,
     input logic [2:0] event_no             // 0 to 4: one event; else none
 );
 
@@ -14,12 +14,12 @@ module intel_43205_bus_switch_props (
 
     logic [3:0] next, again;
     intel_43205_bus_switch dut (
-        .state_i(state), .four_way_i(four_way), .redundant_i(redundant),
+        .state_i(state), .four_way_i(four_way), .redundant_i(redundant), .spare_i(spare),
         .up_normal_i(event_no == 3'd0), .up_backup_i(event_no == 3'd1),
         .down_normal_i(event_no == 3'd2), .down_backup_i(event_no == 3'd3),
         .interchange_i(event_no == 3'd4), .state_o(next));
     intel_43205_bus_switch dut2 (
-        .state_i(next), .four_way_i(four_way), .redundant_i(redundant),
+        .state_i(next), .four_way_i(four_way), .redundant_i(redundant), .spare_i(spare),
         .up_normal_i(1'b0), .up_backup_i(1'b0), .down_normal_i(1'b0), .down_backup_i(1'b0),
         .interchange_i(1'b1), .state_o(again));
 

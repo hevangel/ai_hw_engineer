@@ -1,10 +1,11 @@
-// Next bus state after a bus event, for a node with SPARE = 0 (an MCU).
+// Next bus state after a bus event, for a BIU or an MCU.
 // Source: 172487-001 Figures F-2, 6-1, 6-2, as resolved by ledger items J1 to J3 of
 // the 43204 specification. The state is BEB BEN EB EN, as in the State register.
 module intel_43205_bus_switch (
     input  logic [3:0] state_i,
     input  logic       four_way_i,
     input  logic       redundant_i,
+    input  logic       spare_i,            // bus ID bit 1 on a BIU, 0 on an MCU (p.6-17)
     input  logic       up_normal_i,        // one event at a time
     input  logic       up_backup_i,
     input  logic       down_normal_i,
@@ -51,11 +52,11 @@ module intel_43205_bus_switch (
                 if (interchange_i) state_o = ~state_i;
             end
             NormalDown: begin
-                if (up_normal_i) state_o = four_way_i ? FourWay : NormalUp;
+                if (up_normal_i) state_o = four_way_i ? FourWay : spare_i ? BackupUp : NormalUp;
                 if (down_backup_i) state_o = Null;
             end
             BackupDown: begin
-                if (up_backup_i) state_o = four_way_i ? FourWay : NormalUp;
+                if (up_backup_i) state_o = four_way_i ? FourWay : spare_i ? BackupUp : NormalUp;
                 if (down_normal_i) state_o = Null;
             end
             default: ;

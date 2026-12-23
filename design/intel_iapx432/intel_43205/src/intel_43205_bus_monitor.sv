@@ -46,7 +46,18 @@ module intel_43205_bus_monitor (
     output logic        reply_last_o,      // last clock of any reply
     output logic        timeout_mine_o,    // the oldest request of this node timed out
     input  logic [7:0]  timeout_duration_i,
-    output logic [7:0]  timeout_msb_o
+    output logic [7:0]  timeout_msb_o,
+
+    // For a BIU, which also sends requests
+    output logic        may_request_o,     // the grant at the head may be used in the next clock
+    output logic        used_o,            // a request or notification uses up a grant
+    output logic        req_first_o,
+    output logic        note_first_o,
+    output logic        pop_o,             // the oldest request has its reply, or timed out
+    output logic        expire_o,
+    output logic        in_reply_o,        // this clock belongs to a reply
+    output logic [1:0]  grants_o,
+    output logic [1:0]  depth_o
 );
 
     // Framing. A code with bit 0 clear means that one clock remains.
@@ -146,6 +157,16 @@ module intel_43205_bus_monitor (
     assign next_free   = state == StLast || (state == StFree && idle_code);
     assign may_reply_o = next_free && depth != 2'd0 && mine[head] && !expire
                        && (grants == 2'd0 || depth == 2'd3);
+
+    assign may_request_o = next_free && grants != 2'd0 && depth != 2'd3;
+    assign used_o        = used;
+    assign req_first_o   = req_first;
+    assign note_first_o  = note_first;
+    assign pop_o         = pop;
+    assign expire_o      = expire;
+    assign in_reply_o    = reply_first || (state != StFree && in_reply);
+    assign grants_o      = grants;
+    assign depth_o       = depth;
 
     // CHK1: even over the odd-numbered lines; CHK0: odd over the others.
     assign parity_bad_o =

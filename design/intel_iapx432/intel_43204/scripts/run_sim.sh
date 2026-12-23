@@ -21,10 +21,14 @@ run() {
         > "$W/$n.log" 2>&1 || return 1
     grep -q "TEST PASSED" "$W/$n.log"
 }
+names=
+start() { run "$@" & names="$names $1:$!"; }
+start map src/intel_43204_access_map.sv
+start regs src/intel_43204_regs.sv
+start arbiter src/intel_43204_arbiter.sv
 rc=0
-run map src/intel_43204_access_map.sv & m=$!
-run regs src/intel_43204_regs.sv & r=$!
-wait $m || { echo "FAIL: map"; rc=1; }
-wait $r || { echo "FAIL: regs"; rc=1; }
-for n in map regs; do echo "--- $n"; cat "$W/$n.log" || true; done
+for p in $names; do
+    wait "${p#*:}" || { echo "FAIL: ${p%%:*}"; rc=1; }
+    echo "--- ${p%%:*}"; cat "$W/${p%%:*}.log" || true
+done
 exit $rc

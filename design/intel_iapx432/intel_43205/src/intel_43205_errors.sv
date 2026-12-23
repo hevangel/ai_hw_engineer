@@ -204,7 +204,7 @@ module intel_43205_errors (
 
     logic [3:0] next_state;
     intel_43205_bus_switch u_switch (
-        .state_i(bus_state_i), .four_way_i(four_way_i), .redundant_i(redundant_i),
+        .state_i(bus_state_i), .four_way_i(four_way_i), .redundant_i(redundant_i), .spare_i(1'b0),
         .up_normal_i(up && !rep_normal), .up_backup_i(up && rep_normal),
         .down_normal_i(down && rep_normal), .down_backup_i(down && !rep_normal),
         .interchange_i(final_msg && rep_type == Interchange), .state_o(next_state));
