@@ -22,7 +22,9 @@ module dp_memory_card (
     logic [13:0] cell_address;
 
 `ifndef SYNTHESIS
+`ifndef FORMAL
     initial for (int i = 0; i < 16384; i++) cells[i] = 1'b0;
+`endif
 `endif
 
     // Position 511 at reset: the first output clock brings out bit 0 of the
@@ -35,4 +37,19 @@ module dp_memory_card (
     assign cell_address = {chip, position};
     always_ff @(posedge clk) if (phi_in && select && write) cells[cell_address] <= data_in;
     assign data_out = select && cells[cell_address];
+`ifdef FORMAL
+    logic past = 1'b0;
+    always_ff @(posedge clk) past <= 1'b1;
+    always_ff @(posedge clk) if (!past) assume (!rst_n);
+    // One arbitrary bit: only the write clock, on this card, at this bit, changes it.
+    (* anyconst *) logic [13:0] any_bit;
+    always_ff @(posedge clk) if (past) begin
+        if (!($past(phi_in) && $past(select) && $past(write) && $past(cell_address) == any_bit))
+            assert (cells[any_bit] == $past(cells[any_bit]));
+        else assert (cells[any_bit] == $past(data_in));
+        if ($past(rst_n) && $past(phi_out)) assert (position == 9'($past(position) + 9'd1));
+        assert (select || !data_out);
+        cover (rst_n && select && data_out);
+    end
+`endif
 endmodule

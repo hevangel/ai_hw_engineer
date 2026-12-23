@@ -84,4 +84,20 @@ module dp_interface (
     // this machine) and 26 the WRITE EOF strobe, wired but undocumented.
     logic unused;
     assign unused = ^{cmd[7:0], cmd[19:15], cmd[26]};
+`ifdef FORMAL
+    logic past = 1'b0;
+    always_ff @(posedge clk) past <= 1'b1;
+    always_ff @(posedge clk) if (!past) assume (!rst_n);
+    always_ff @(posedge clk) if (past && rst_n) begin
+        assert ($onehot0({crt_write, tape_write, crt_com, deck1, deck2, rbk, wbk, bsp, sf, sb, rewind, tstop, beep, click}));
+        assert (!(crt_write || |crt_com) || ext_address == CRT_ADDRESS);
+        assert (!tape_write || ext_address == TAPE_ADDRESS);
+        assert (!(tape_data_taken && key_data_taken));
+        // A command is one clock long however long the strobe lasts.
+        if ($past(rst_n) && $past(ext_command)) assert (!ext_command);
+        if ($past(rst_n) && ext_address != $past(ext_address)) assert ($past(ext_command) && $past(ex_code) == 5'd8);
+        cover (tape_data_taken);
+        cover (crt_com[3]);
+    end
+`endif
 endmodule

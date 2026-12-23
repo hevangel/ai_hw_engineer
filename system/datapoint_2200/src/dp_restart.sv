@@ -82,4 +82,20 @@ module dp_restart (
     assign halt     = restart_key || active;
     assign mem_data = mem_write && shift[0];
     assign inc_p    = mem_write && strobe2;
+`ifdef FORMAL
+    logic past = 1'b0;
+    always_ff @(posedge clk) past <= 1'b1;
+    always_ff @(posedge clk) if (!past) assume (!rst_n);
+    always_ff @(posedge clk) if (past && rst_n && $past(rst_n)) begin
+        assert (active || !(mem_write || pending));            // memory is written only while rebooting
+        assert (!(mem_write && pending));
+        if (eor) assert ($past(active) && !active);            // the processor starts only from a finished load
+        if (inc_p) assert (mem_write);
+        if ($fell(active)) assert (eor);
+        if ($past(eor) && !$past(restart_key)) assert (!start || $past(trigger));
+        if ($past(eor, 1) && !(restart_key)) assert (!trigger);    // no new restart before the program starts
+        cover (eor && $past(tape_gap));
+        cover (inc_p);
+    end
+`endif
 endmodule

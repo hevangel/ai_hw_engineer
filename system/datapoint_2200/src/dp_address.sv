@@ -26,8 +26,10 @@ module dp_address (
     logic [15:0] temp;
 
 `ifndef SYNTHESIS
+`ifndef FORMAL
     // The 7489s power up at random; zero keeps simulation repeatable.
     initial for (int i = 0; i < 16; i++) stack[i] = 13'd0;
+`endif
 `endif
 
     always_ff @(posedge clk) begin

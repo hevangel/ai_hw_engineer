@@ -48,11 +48,20 @@ module dp_scheduler (
 
 `ifdef FORMAL
     logic past = 1'b0;
+    logic tail, decoded;       // STROBE 2 to STROBE 4, STROBE 1 to STROBE 4
+    always_ff @(posedge clk) begin
+        tail    <= rst_n && !strobe4 && (tail || strobe2);
+        decoded <= rst_n && !strobe4 && (decoded || strobe1);
+    end
     always_ff @(posedge clk) past <= 1'b1;
     always_ff @(posedge clk) begin
         if (!past) assume (!rst_n);
         else if (rst_n) begin
             assert (step <= 4'd9);
+            assert (tail == (step == 4'd9 && phase > 2'd1));
+            assert (decoded == ((step == 4'd8 && phase > 2'd3) || (step == 4'd9)));
+            // What the proof of the processor assumes about its strobes.
+            assert (!(en_comp && tail) && !(phi_reg && decoded) && (!strobe4 || (div64 && late && decoded && tail)));
             assert ($onehot0({phi_reg, phi_out, phi_in, strobe1, strobe2, strobe4}));
             cover (strobe4 && int_face_clk == 1'b0);
         end

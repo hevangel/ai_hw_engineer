@@ -137,6 +137,7 @@ use today:
 | 8088 | ibm_pc, ibm_pc_xt_5160 (clash) |
 | 8090, 8097, 8099, 8111 | pdp1_am29xx, pdp7_am29xx, pdp10_am29xx, pdp11_am29xx |
 | 8320–8399 | ibm_s360 models 20–195 (`8300 + model` where it fits; model 195 uses 8399) |
+| 8220 | datapoint_2200 |
 | 8286 | ibm_pc_at_5170 (`--port`) |
 | 8530 | ibm_ps2_model30 |
 | 18097 | busicom_141pf (test script default) |

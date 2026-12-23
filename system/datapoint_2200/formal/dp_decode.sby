@@ -1,0 +1,16 @@
+[tasks]
+prove
+
+[options]
+mode prove
+depth 2
+
+[engines]
+smtbmc yices
+
+[script]
+read -formal dp_decode.sv
+prep -top dp_decode
+
+[files]
+../src/dp_decode.sv

@@ -19,7 +19,7 @@
 #include "Vdatapoint_2200_top.h"
 #include "Vdatapoint_2200_top___024root.h"
 
-static constexpr int LEADER = 3072, GAP = 1076;          // cells; 6 inches, 280 ms
+static constexpr int LEADER = 3072, GAP = 1178;          // cells; 6 inches, and the gap this machine writes
 static constexpr int TAPE = 1430000;                     // 130,000 characters
 static constexpr uint64_t MAX_RUN = 200000000;
 
@@ -28,6 +28,16 @@ struct Tape {
   bool in = false, protect = false, tab = false;
   std::string name;
 };
+
+// Nothing in the RTL acts on the falling edge, so outside a waveform capture
+// the model need not be evaluated there: telling Verilator that the clock was
+// low is enough. If a Verilator version names that variable otherwise, the
+// second overload is chosen and the falling edge is evaluated as usual.
+template <class Root> auto low_edge_known(Root* r, int) -> decltype(r->__Vtrigprevexpr___TOP__clk__0, r->__Vtrigprevexpr___TOP__clk__1, bool()) {
+  r->__Vtrigprevexpr___TOP__clk__0 = r->__Vtrigprevexpr___TOP__clk__1 = 0;
+  return true;
+}
+template <class Root> bool low_edge_known(Root*, long) { return false; }
 
 class Machine {
  public:
@@ -50,7 +60,7 @@ class Machine {
     uint32_t p = top.position;
     auto& t = tape[d];
     top.tape_bit = t.in && p < t.cells.size() ? t.cells[p] : 0;
-    top.clk = 0; top.eval();
+    if (trace || !top.rst_n || !low_edge_known(top.rootp, 0)) { top.clk = 0; top.eval(); }
     if (trace) trace->dump(ctx.time());
     ctx.timeInc(1);
     if (top.tape_write && p < t.cells.size()) t.cells[p] = top.tape_write_bit;
@@ -89,7 +99,8 @@ class Machine {
     top.in_place = tape[0].in | tape[1].in << 1;
     top.write_protect = tape[0].protect | tape[1].protect << 1;
     top.auto_restart = tape[0].tab | tape[1].tab << 1;
-    for (int i = 0; i < 2; ++i) top.tape_length[i] = uint32_t(tape[i].cells.size());
+    top.tape_length1 = uint32_t(tape[0].cells.size());
+    top.tape_length2 = uint32_t(tape[1].cells.size());
   }
   // Keep a console key down for 20 ms.
   void press(CData& key) { key = 1; run(98400); key = 0; run(80); }

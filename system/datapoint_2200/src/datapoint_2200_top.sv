@@ -24,7 +24,7 @@ module datapoint_2200_top #(
     output logic        speaker,
     // cassette decks
     input  logic [1:0]  in_place, write_protect, auto_restart,
-    input  logic [21:0] tape_length [2],
+    input  logic [21:0] tape_length1, tape_length2,
     output logic        deck,
     output logic [21:0] position, position1, position2,
     input  logic        tape_bit,
@@ -110,7 +110,7 @@ module datapoint_2200_top #(
         .clk, .rst_n, .int_face_clk, .cpu_halt(halt_line), .deck1, .deck2, .rbk, .wbk, .bsp, .sf, .sb,
         .rewind, .tstop, .write(tape_wr_cmd), .write_data(a), .taken(tape_data_taken || boot_taken),
         .restart(boot_start), .restarting(rebooting), .status(tape_status), .data(tape_data),
-        .read_ready, .gap, .in_place, .write_protect, .tape_length, .deck, .position, .position1,
+        .read_ready, .gap, .in_place, .write_protect, .tape_length1, .tape_length2, .deck, .position, .position1,
         .position2, .tape_bit, .tape_write, .tape_write_bit, .moving(tape_moving),
         .reverse(tape_reverse), .fast(tape_fast)
     );

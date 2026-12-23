@@ -11,13 +11,18 @@
 // ASSUMPTION: a rewind stops just inside the leader. Original software writes
 // the boot block straight after a rewind, so the lead-in must reach the tape.
 //
-// ASSUMPTION: motion is full speed or stopped. The start and stop times of the
-// mechanism (280 ms, 2 inches together) appear as delays with the tape moving.
+// The delays are the one-shots on the drawings, 0.693 RC for a 74121 and 0.32 RC
+// for a 74122. Datapoint's TAPTIM diagnostic prints the same nominal times.
+//
+// ASSUMPTION: motion is full speed or stopped; the mechanism's own start and
+// stop times lie inside the delays.
 module dp_cassette #(
-    parameter int READ_DELAY = 269,      // 70 ms before the read circuits are enabled
-    parameter int WRITE_LEAD = 538,      // 140 ms of ones before the first character
-    parameter int WRITE_TAIL = 538,      // 140 ms of ones after the last one
-    parameter int COAST      = 384,      // 100 ms from the stop command to standstill
+    // cells of 1/3840 s
+    parameter int READ_DELAY = 286,      // 74.5 ms, demodulator Z3: before reading
+    parameter int READ_TAIL  = 532,      // 138.6 ms, demodulator Z4 and Z10: motion after a read
+    parameter int WRITE_LEAD = 646,      // 168.2 ms, modulator Z4: ones before the first character
+    parameter int WRITE_TAIL = 532,      // 138.6 ms, modulator Z3: ones after the last one
+    parameter int SELECT     = 388,      // 101 ms, modulator Z1: not ready after a deck select
     parameter int REWIND_OVERRUN = 96,   // 0.2 inch past the edge of the leader
     parameter int LEADER     = 3072      // 6 inches of clear leader at each end
 ) (
@@ -38,7 +43,7 @@ module dp_cassette #(
     // decks: index 0 = deck 1 (rear), 1 = deck 2 (front)
     input  logic [1:0]  in_place,
     input  logic [1:0]  write_protect,
-    input  logic [21:0] tape_length [2], // cells, including both leaders
+    input  logic [21:0] tape_length1, tape_length2, // cells, including both leaders
     output logic        deck,
     output logic [21:0] position,        // cell under the head of the selected deck
     output logic [21:0] position1, position2,
@@ -52,8 +57,10 @@ module dp_cassette #(
     typedef enum logic [2:0] {IDLE, READ, WLEAD, WDATA, WTAIL, STOPPING, REWIND} mode_t;
     mode_t       mode;
     logic [21:0] pos [2];
+    logic [21:0] tape_end;
     logic [5:0]  div;
     logic [9:0]  timer;
+    logic [8:0]  settle;                 // TAPE MOTION held by a deck select
     logic        cell_tick, stop_at_gap, boot_read, on_leader, at_start, at_end, was_leader;
     logic        write_ready, hold_full, seen;
     logic [7:0]  hold;
@@ -77,9 +84,10 @@ module dp_cassette #(
     assign position  = pos[deck];
     assign position1 = pos[0];
     assign position2 = pos[1];
+    assign tape_end  = deck ? tape_length2 : tape_length1;
     assign at_start  = (position == 22'd0);
-    assign at_end    = (position + 22'd1 >= tape_length[deck]);
-    assign on_leader = (position < 22'(LEADER)) || (position + 22'(LEADER) >= tape_length[deck]);
+    assign at_end    = (position + 22'd1 >= tape_end);
+    assign on_leader = (position < 22'(LEADER)) || (position + 22'(LEADER) >= tape_end);
     assign moving    = (mode != IDLE);
     assign fast      = (mode == REWIND);
 
@@ -101,6 +109,7 @@ module dp_cassette #(
             pos[1]      <= 22'(LEADER + 64);
             deck        <= 1'b0;
             timer       <= 10'd0;
+            settle      <= 9'd0;
             reverse     <= 1'b0;
             stop_at_gap <= 1'b0;
             boot_read   <= 1'b0;
@@ -150,7 +159,7 @@ module dp_cassette #(
                             locked <= 1'b0;
                             if (stop_at_gap) begin
                                 mode      <= STOPPING;
-                                timer     <= 10'(COAST);
+                                timer     <= 10'(READ_TAIL);
                                 boot_read <= 1'b0;
                             end
                         end
@@ -201,7 +210,7 @@ module dp_cassette #(
                 // Running onto the leader stops the tape.
                 if (on_leader && !was_leader && mode != REWIND && mode != STOPPING) begin
                     mode        <= STOPPING;
-                    timer       <= 10'(COAST);
+                    timer       <= 10'(READ_TAIL);
                     boot_read   <= 1'b0;
                     write_ready <= 1'b0;
                     hold_full   <= 1'b0;
@@ -217,12 +226,14 @@ module dp_cassette #(
             if (tstop || (cpu_halt && !restarting)) begin
                 if (mode == READ || mode == REWIND || mode == WLEAD || mode == WDATA) begin
                     mode  <= STOPPING;
-                    timer <= 10'(COAST);
+                    timer <= 10'(READ_TAIL);
                 end
                 write_ready <= 1'b0;
                 hold_full   <= 1'b0;
                 boot_read   <= 1'b0;
             end
+            if (deck1 || deck2) settle <= 9'(SELECT);
+            else if (cell_tick && settle != 9'd0) settle <= settle - 9'd1;
             if (deck1) deck <= 1'b0;
             if (deck2) deck <= 1'b1;
             if ((rbk || sf || bsp || sb) && in_place[deck]) begin
@@ -268,5 +279,29 @@ module dp_cassette #(
     // for DECK READY after a rewind before it writes, so it is true here.
     assign status = {1'b0, in_place[deck], 1'b0, gap, write_ready, read_ready,
                      in_place[deck] && on_leader,
-                     in_place[deck] && !moving};
+                     in_place[deck] && !moving && settle == 9'd0};
+`ifdef FORMAL
+    logic past = 1'b0;
+    always_ff @(posedge clk) past <= 1'b1;
+    always_ff @(posedge clk) if (!past) assume (!rst_n);
+    always_ff @(posedge clk) if (past) begin
+        assume (tape_length1 > 22'd8192 && tape_length2 > 22'd8192);
+        assume (tape_length1 < 22'd3000000 && tape_length2 < 22'd3000000);
+        assume (tape_length1 == $past(tape_length1) && tape_length2 == $past(tape_length2));
+        if (rst_n && $past(rst_n)) begin
+            assert (pos[0] < tape_length1 && pos[1] < tape_length2);
+            assert (!tape_write || (in_place[deck] && !write_protect[deck] && !on_leader && !reverse));
+            assert (!(status[2] && status[4]) || $past(gap) || $past(read_ready));
+            if ($past(taken) && !$past(cell_tick)) assert (!read_ready);
+            if (!$past(in_place[0]) && !$past(deck)) assert (!moving || $past(restart) || deck != $past(deck) || $past(deck1) || $past(deck2));
+            // The other deck never moves.
+            if ($past(in_place[1]) && !$past(deck)) assert (pos[1] == $past(pos[1]));
+            if ($past(in_place[0]) && $past(deck)) assert (pos[0] == $past(pos[0]));
+            assert (div <= 6'd39 && count <= 4'd11);
+            assert (mode != WLEAD && mode != WDATA && mode != WTAIL || !reverse);
+        end
+        cover (rst_n && tape_write);
+        cover (rst_n && mode == REWIND);
+    end
+`endif
 endmodule

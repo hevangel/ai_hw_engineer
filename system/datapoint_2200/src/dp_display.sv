@@ -173,7 +173,9 @@ module dp_display #(
 
     // ---- refresh memory and character generator ----------------------------
 `ifndef SYNTHESIS
+`ifndef FORMAL
     initial for (int i = 0; i < 1024; i++) cells[i] = 7'o040;
+`endif
 `endif
     assign cell_out = cells[head];
     always_ff @(posedge clk) begin
@@ -199,4 +201,32 @@ module dp_display #(
 
     logic unused;
     assign unused = data[7];
+`ifdef FORMAL
+    logic past = 1'b0;
+    always_ff @(posedge clk) past <= 1'b1;
+    always_ff @(posedge clk) if (!past) assume (!rst_n);
+    // Ghost: the cell at the outputs when the frame began.
+    logic [9:0] base;
+    always_ff @(posedge clk) begin
+        if (!rst_n) base <= 10'd0;
+        else if (!scanning && waiting) base <= head;
+    end
+    (* anyconst *) logic [9:0] any_cell;
+    always_ff @(posedge clk) if (past && rst_n && $past(rst_n)) begin
+        assert (column <= 3'd6 && x <= 7'd95 && y <= LAST_LINE);
+        assert (spare <= 8'd144 && (spare_pass || spare == 8'd0));
+        assert (!spare_pass || x == 7'd0);
+        assert (!rolling || (scanning && spare_pass));
+        assert (!scanning || spare <= (rolling ? 8'd143 : 8'd63));
+        // Screen place (x, y) always shows cell base + 80 y + x.
+        if (scanning) assert (head == 10'(base + 10'd80 * 10'(y) + (spare_pass ? 10'(spare) : 10'(x < 7'd80 ? x : 7'd80))));
+        // A cell changes only as it passes the beam, for a write at the cursor or an erase.
+        if (cells[any_cell] != $past(cells[any_cell])) begin
+            assert ($past(shift) && $past(head) == any_cell);
+            assert ($past(blank) || ($past(match) && $past(write_pending)));
+            assert (!$past(ready) );
+        end
+        cover (match && shift && write_pending);
+    end
+`endif
 endmodule

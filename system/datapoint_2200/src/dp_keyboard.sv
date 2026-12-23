@@ -30,4 +30,16 @@ module dp_keyboard (
     end
 
     assign status = {4'd0, display_switch, keyboard_switch, ready, crt_ready};
+`ifdef FORMAL
+    logic past = 1'b0;
+    always_ff @(posedge clk) past <= 1'b1;
+    always_ff @(posedge clk) if (!past) assume (!rst_n);
+    always_ff @(posedge clk) if (past && rst_n && $past(rst_n)) begin
+        assert (!data[7] && status[7:4] == 4'd0);
+        if (!$past(key_strobe)) assert (data == $past(data));      // a key code stays until the next key
+        if ($past(taken) && !$past(key_strobe)) assert (!status[1]);
+        if ($past(key_strobe)) assert (status[1] && data[6:0] == $past(key_code));
+        cover ($fell(status[1]));
+    end
+`endif
 endmodule

@@ -209,4 +209,44 @@ module dp_processor (
     // ---- interface strobes -------------------------------------------------
     assign ex_strobe = mem_rw && io && !io_input;
     assign ex_code   = ir[5:1];
+`ifdef FORMAL
+    logic past = 1'b0;
+    always_ff @(posedge clk) past <= 1'b1;
+    always_ff @(posedge clk) if (!past) assume (!rst_n);
+    // Strobe order, proved in dp_scheduler.
+    logic tail, decoded, memory_op;
+    always_ff @(posedge clk) begin
+        tail    <= rst_n && !strobe4 && (tail || strobe2);
+        decoded <= rst_n && !strobe4 && (decoded || strobe1);
+    end
+    always_comb begin
+        assume (!(en_comp && tail) && !(phi_reg && decoded) && (!strobe4 || (div64 && late && decoded && tail)));
+        memory_op = (ir[7:6] == 2'd2 && ir[2:0] == 3'd7) || (ir[7:6] == 2'd3 && (ir[5:3] == 3'd7 || ir[2:0] == 3'd7));
+    end
+    // RUN is a key: nobody releases it within 8 us of pressing STOP.
+    always_ff @(posedge clk)
+        if (fetching || execute || hl_out || take || jump2) assume (!(run_line_q && !(run_sw || eor_reboot) && !running));
+    always_ff @(posedge clk) if (past && rst_n && $past(rst_n)) begin
+        assert (!(fetching && execute));                    // a word is a fetch or an execution
+        // Inductive invariants of the sequencer.
+        assert (!(execute && next_is_fetch) || tail);
+        assert (!(next_is_fetch && (hl_out || take || fetching)));
+        assert (!(hl_out && (execute || take || jump2)));
+        assert (!jump2 || take || tail);                    // STOP may clear execute first
+        assert (!(next_is_fetch && jump2) || tail);
+        assert (!(fetching && take) || (decoded && ir[7:6] == 2'd1 && !ir[0]));
+        assert (!(fetching && jump2));
+        assert (!execute || !memory_op);
+        assert (!fetching || word_select || strobe4);
+        assert (!(fetching && hl_out));
+        assert (!(ex_strobe && input_strobe));
+        assert ($onehot0({ex_strobe, input_strobe, wr[7]}));
+        // The program writes memory only in the word addressed by HL. The undefined
+        // code 076 puts its own operand byte back, and the
+        // decoder is already on in the gap after a fetch, when nothing is clocked in.
+        if (mem_write && !ext_write && !acquire && ir != 8'o076) assert (hl_out && word_select);
+        cover (instruction_end && jump2);
+        cover (mem_write && !ext_write);
+    end
+`endif
 endmodule
