@@ -2,8 +2,8 @@
 
 **Status: specification only. No RTL, simulation, formal proof or synthesis
 exists.** The target is architectural behaviour: registers, bus messages,
-arbitration order, error reporting and recovery. Electrical compatibility and
-the cycle timing of the processor bus are out of scope.
+arbitration order, processor bus cycles, error reporting and recovery. Electrical
+compatibility and the BIU's own undocumented latency are out of scope.
 
 A Bus Interface Unit (BIU) joins one processor bus (ACD) to one memory bus
 (MACD). A processor module has one BIU for each memory bus it uses. The BIUs
@@ -22,11 +22,15 @@ switching) are specified here.
 | DS | 210963-001 iAPX 43204/43205 data sheet, Mar 1983, Preliminary | Pads, electrical limits |
 | P880 | [US 4,473,880](https://patents.google.com/patent/US4473880A/en), filed Jan 1982 | Arbitration algorithm |
 | P307 | [US 4,480,307](https://patents.google.com/patent/US4480307A/en), filed Jan 1982 | Bus grant rules, RMW queue, Force Bad ECC |
-| P494 | [US 4,438,494](https://patents.google.com/patent/US4438494A/en), filed Aug 1981 | Cross-check of error handling |
+| P494 | [US 4,438,494](https://patents.google.com/patent/US4438494A/en), filed Aug 1981 | Cross-check of error handling; ACD bus time-out |
+| P535 | [US 4,503,535](https://patents.google.com/patent/US4503535A/en), filed Jun 1982 | State diagrams of recovery and bus switching, compared in 6.4 and 7 |
+| P534 | [US 4,503,534](https://patents.google.com/patent/US4503534A/en), filed Jun 1982 | Shadowing, compared in 8.2 |
+| P308 | [US 4,315,308](https://patents.google.com/patent/US4315308A/en), filed Dec 1978 | Processor bus, earlier version |
+| GDS | 171873-001 iAPX 43201/43202 data sheet, Feb 1981, Preliminary | Processor bus cycles. The 43203 data sheet 171874-001 repeats its tables |
 
 Page numbers without a tag are printed ICA pages. **The patents describe an
 embodiment, not necessarily the shipped part.** They are used only where ICA is
-silent, and each such rule is marked [P880] or [P307] and has a ledger entry.
+silent, and each such rule is marked with its patent and has a ledger entry.
 P307 gives 13 of ICA Appendix F's 14 message formats identically (J9 is the
 exception).
 
@@ -43,7 +47,9 @@ ICA refers to a separate *Electrical Specification* (172867). No copy was found.
 | [`ic_error_types.tsv`](ic_error_types.tsv) | 16 error report types and actions |
 | [`ic_interleave.tsv`](ic_interleave.tsv) | Address reordering |
 | [`ic_bus_states.tsv`](ic_bus_states.tsv) | Bus states |
-| [`ic_bus_transitions.tsv`](ic_bus_transitions.tsv) | The five printed switching diagrams |
+| [`ic_bus_transitions.tsv`](ic_bus_transitions.tsv) | The five printed switching diagrams, and P535's |
+| [`biu_acd_access.tsv`](biu_acd_access.tsv) | Access word of the processor bus |
+| [`biu_acd_states.tsv`](biu_acd_states.tsv) | States of the processor bus |
 
 `python3 scripts/check_interconnect_tables.py` checks these and the 43205
 tables; section 12 says what it can and cannot show.
@@ -93,6 +99,23 @@ access (MMA). Two BIUs share it [6-12, DS p.14]:
 - On a read, the low BIU returns its bytes first. The high BIU counts them on
   ICS and continues. For an odd start address both drive the bus at the
   boundary: the low BIU on ACD7:0 and the high BIU on ACD15:8.
+
+Let *n* be the bytes below the boundary and *L* the length. The low BIU serves
+transfers 0 to ceil(*n*/2)-1 and the high BIU floor(*n*/2) to ceil(*L*/2)-1, so
+the high BIU waits for floor(*n*/2) transfers. They share one transfer exactly
+when the start address is odd. The high BIU then carries its own first byte on
+ACD15:8, although that byte is the low byte of its memory bus message (J21).
+Examples for a 64-byte boundary, offsets counted within the block:
+
+| Offset | Length | Low bytes | High bytes | Low transfers | High transfers |
+| --- | --- | --- | --- | --- | --- |
+| 62 | 4 | 2 | 2 | 0 to 0 | 1 to 1 |
+| 63 | 2 | 1 | 1 | 0 to 0 | 0 to 0 |
+| 63 | 8 | 1 | 7 | 0 to 0 | 0 to 3 |
+| 59 | 10 | 5 | 5 | 0 to 2 | 2 to 4 |
+| 49 | 16 | 15 | 1 | 0 to 7 | 7 to 7 |
+
+No access touches three buses: the longest is 16 bytes, the smallest block 64.
 
 ## 3. Memory bus messages
 
@@ -229,7 +252,9 @@ One interval is used for all timeouts:
 4. The primary of a married pair starts as the active one.
 5. An error is **permanent** if it repeats in the window with the same type and
    the same area: bus ID for bus errors, module ID for module errors, both for
-   bus/module errors. Unsafe Module is permanent at once.
+   bus/module errors. Unsafe Module is permanent at once. The second report must
+   be complete before the window ends; one completed later is a new error [P535,
+   P494] (J24).
 
 After a permanent error, each node acts on its own during the start of the next
 waiting interval [8-7 to 8-9]:
@@ -250,6 +275,24 @@ MCU acknowledges it like a write [P307] (J8).
 A timeout or a deactivated bus during an N-local access sets Diagnostic bit 6.
 Until it is cleared, N-local accesses other than my-BIU do nothing: reads return
 undefined data and the processor sees normal completion.
+
+### 6.4 Comparison with the patent's state machines [P535 Figures 5, 6]
+
+Both diagrams were compared with this chapter state by state.
+
+| P535 | Here | Result |
+| --- | --- | --- |
+| Figure 6, 000 to 001 on a BERL report | Report phase | Agrees |
+| 000 to 1-0, and 010 to 1-1, on a MERL report | A BIU waits for the report on its own BERL | Agrees with the propagation in 6.1. **Until then its memory bus keeps running**: "enable pipe" stays on in 1-0. ICA does not say this |
+| 001 to 011 when reporting is done | Waiting period starts | Agrees. Error reporting is off |
+| 011 to 010 at the timeout | Window starts with the retry | Agrees |
+| 010 to 000 at the timeout | Normal operation | Agrees |
+| Timer still running in 001 and 1-1 after a report begins in the window | Not in ICA | Adopted (J24) |
+| Figure 5, conditions I, II and 0111/1011 | Areas in `ic_error_types.tsv` | Agree, checked by script. Correctable ECC is in none |
+| 001 to 110 for type 1101 | Unsafe Module skips the retry | Agrees |
+| 001 to 101, labelled 0010 | Detach skips the retry | The label is Attach's code. P535's text says detach, which is 0001. Read as an error in the drawing |
+| Married cleared in the failed module and in its spouse | Spouse only | No visible difference: the failed module no longer uses the memory bus |
+| Force Bad ECC only if the failed node is on **another** bus | "Half of an MMA write done" | Agrees, and is more exact: the failed node cannot send for itself |
 
 ## 7. Bus switching
 
@@ -308,7 +351,8 @@ this buffer check at INIT. BCHK stays low during INIT [9-2].
 
 Two self-checking modules can be *married*. They run in lock step with equal
 processor and logical IDs. One is active and drives the bus; both receive. The
-roles swap after each bus request, starting with the primary [6-5].
+roles swap after each message that the module sends on the memory bus, starting
+with the primary [4-15, 6-5, P534] (J22).
 
 Set-up order: stop both processors; disable IPCs; equalize processor IDs, then
 logical IDs; set Shadow in one; write each other's module ID to Spouse ID; set
@@ -345,20 +389,92 @@ crash [B-6].
 ## 11. External interface
 
 `biu_pins.tsv` lists all 68 pads. DS limits: 8 MHz maximum, clock period 125 to
-1000 ns, CLKB a quarter period behind CLKA, 5 V. ACD cycle rules are those of the
-[43203 packet bus](../../intel_43203/spec/spec.md). The BIU's own latency is not
-documented.
+1000 ns, CLKB a quarter period behind CLKA, 5 V. INIT lasts 20 to 100 clocks. The
+BIU's own latency is not documented.
+
+### 11.1 Processor bus [GDS pp.12 to 18]
+
+The processor drives PRQ and answers to ICS; the BIU is the slave.
+`biu_acd_states.tsv` has the states and `biu_acd_access.tsv` the access word.
+
+- **T1**: PRQ high. ACD holds the access word with address bits 7:0.
+- **T2**: ACD holds address bits 23:8. If PRQ is still high the access is
+  cancelled and ACD is undefined. A new T1 may follow at once: "slave must
+  support this" (Figure 17).
+- **T3** moves two bytes. **Tw** stretches it. A single byte uses ACD7:0, and
+  ACD15:8 is then undefined.
+- **Tv** ends the access. On a write the processor may use this cycle as the
+  first of the next access (**Tvo**).
+- Data is packed: byte *n* of an access is on ACD7:0 if *n* is even (J10).
+- Shortest access: 3 clocks for a write followed by an overlapped one, 5 for a
+  read, counted to the next access.
+
+ICS has one meaning per state [GDS Table 2]:
+
+| State | ICS high | ICS low |
+| --- | --- | --- |
+| Ti, T1, T2 | nothing waiting | interprocessor message or reconfiguration waiting |
+| T3, Tw | transfer now | stretch |
+| Tv, Tvo | **bus error** | no error |
+
+It means nothing in the cycle after a cancelled T2, or while CLR/ is asserted.
+To signal a second message, ICS goes high for at least one cycle and then low for
+at least one, both in cycles where it has the first meaning.
+
+**ICS is a wired line.** Each BIU drives ICSOUT/ into an open-collector inverter,
+and the BIUs of a module share the result [DS p.15]. So any BIU can pull it low
+and none can hold it high. Three rules follow:
+
+1. Any BIU can stretch. The BIU that serves an access must do so until its data
+   is ready; during the waiting period of a recovery all do [8-3, P494].
+2. Success must be signalled by pulling ICS low in Tv or Tvo. In an access over
+   two buses the good half would hide an error in the other. That is why the
+   halves first exchange errors on MMAL/ and MMAH/ (section 2.3).
+3. **If no BIU accepts an address, ICS stays high.** The processor transfers at
+   full speed and then sees a bus error. P494 describes just this as the "ACD bus
+   time-out": a request not acknowledged on ICS within two clocks is a bus error.
+   ICA mentions processor bus timeouts for nonexistent resources, without
+   details [4-9]. The BIU therefore needs no logic for this case (J20).
+
+An access of 32 bytes, or with a reserved modifier, is treated in the same way
+(J18). The other modifiers do not matter to a BIU.
+
+### 11.2 Pin timing [DS pp.23, 24]
+
+| Signals | Way and edge | Source |
+| --- | --- | --- |
+| MERL/, BERL1/, MMAH/, MACD, MBOUT, BCHK, CTL, CHK | in, CLKA rise | DS |
+| BERL2/, BERLOUT/, MMAL/ | in, CLKA rise | Not drawn; like the line above (J19) |
+| RQ/, CONT/, NREQ/, NREQOUT, RQOUT | in, CLKA fall | DS. The checker samples the last two |
+| PRQ, ACD | in, CLKB rise | DS |
+| ICS | in, CLKB rise | GDS Table 5: a slave samples everything there (J19) |
+| NREQOUT, RQOUT | out, after CLKA fall | DS |
+| MERLOUT/, BERLOUT/, MMAH/, MBOUT | out, after CLKA rise | DS |
+| MMAL/ | out, after CLKA rise | Not drawn; like MMAH/ (J19) |
+| ACD, ICSOUT/, CLRPUOUT | out, after CLKB fall | DS |
+| CHK, CTL, MACD, BCHK | out, after CLKB rise | DS |
+
+GDS Table 5 lets a slave drive ICS from CLKB *rise*. DS is the BIU's own data
+sheet and is followed.
+
+The address is complete when T2 is sampled at CLKB rise. ICSOUT/ changes at the
+next CLKB fall, and the processor samples ICS at the CLKA rise after that. So a
+BIU has half a clock to decide whether an address is its own.
 
 ## 12. Verification notes
 
 What the checker compares: Appendix A against B and C; INIT parameters in both
 directions; Tables 7-1, 7-2, B-2, B-3, C-2 and C-3; every message's CTL sequence
-against Figure F-1; interleave masks; the five switching diagrams; pad lists;
-the arbitration example.
+against Figure F-1; interleave masks; the five switching diagrams and P535's; pad
+lists; the arbitration example; error areas against P535 Figure 5; processor bus
+states, PRQ and ICS against the six timing drawings of GDS; the split of section
+2.3 for every offset and length; and the signals of section 11.2 against the pads.
 
 What it cannot show: a fact printed once and copied wrongly. In a test with 260
 random single-cell errors, 249 were caught. The 11 misses were such facts, mostly
-field names and bounds. Those figures were read from page images.
+field names and bounds. Those figures were read from page images. In the tables
+of the processor bus and of P535 Figure 7, 324 of 344 single errors were caught;
+the 20 misses are names and wordings, compared with the page images by eye.
 
 Before RTL sign-off, this member needs an oracle that is not written from these
 same pages. None has been found.
@@ -372,7 +488,7 @@ that depends on an entry carries an `ASSUMPTION:` comment with its number.
 | --- | --- | --- |
 | J1 | Null to back-up up: Figure F-2 requires `4WAY or not RED`; Figures 6-2 and F-4 require RED | RED. With F-2 as printed, the two buses of a pair disagree about each other after an attach. With RED they agree in every state |
 | J2 | AN and AB mean "attach *from* that bus" in F-2 and F-4, but "attach *that* bus" in 6-1, 6-2 and F-3 | The second. The figures agree once translated |
-| J3 | Figure 6-2 prints "BB" for AB and "INIT" for I, and lets DN lead from 1000 to both 0000 and 0011. 6-2 and F-4 omit exits from 1010 or 0101 that F-2 has | F-2 |
+| J3 | P535 Figure 7 shows the four-way machine a second time and agrees with F-2 except on four arrows: 0000 to 1100 for AN, 0011 to 0000 labelled DN, and DB on both exits of 0101. Figure 6-2 prints "BB" for AB and "INIT" for I, and lets DN lead from 1000 to both 0000 and 0011. 6-2 and F-4 omit exits from 1010 or 0101 that F-2 has | F-2 |
 | J4 | Table 7-1 lists Toggle as a BIU and MCU command; B-2 says n/a for the BIU, and B-1 to B-29 have no such command | MCU only |
 | J5 | State bit 7: the figure sets it to 1 at INIT, with 1 = memory and interconnect accesses disabled. The text says it is "reset" on a permanent module error, and p.8-7 calls it "Enable Local", cleared then | 1 = disabled. INIT gives 1, and a permanent module error sets it. How software first clears it is not explained; my-BIU access is assumed to work |
 | J6 | Activity bit 1: figure marks it hardware-only; the text says writing 0 clears it | Writable to 0 |
@@ -386,3 +502,11 @@ that depends on an entry carries an `ASSUMPTION:` comment with its number.
 | J14 | The report's parity is "over the message", with the start bits listed as its first field; p.5-15 speaks of 16 bits; P494 calls it both odd and even | Even over all 17 bits. Leaving out the start bits would invert it |
 | J15 | Text on B-11 calls Spouse ID register 04; it is 05 (B-10, A-2). Chapters 7 and 8 say Enable Primary and Backup for EN and EB | Appendix B names and numbers |
 | J16 | p.9-3 gives bus 2 the reads when its *back-up* range is enabled. In normal four-way state that range is off, so only bus 0 answers | As printed |
+| J17 | In the arbitration sort, P307 says in one sentence that units with a **0** bit drop out. P880 says several times, and shows in its example, that zeros win | P880 |
+| J18 | The processor bus can code 16 and 32 bytes. GDS marks both "not implemented", and a memory bus message holds at most 16 | 16 is served. 32 is not accepted, which gives a bus error (J20) |
+| J19 | DS does not draw the sampling edge of ICS, MMAL/, BERL2/ and, as a checker input, BERLOUT/ | ICS at CLKB rise, from GDS Table 5. DS p.14 says MMAL/ works like MMAH/. BERL2/ is the copy of BERL1/, and BERLOUT/ is taken with the same group |
+| J20 | What happens to an address that no BIU accepts | Nobody pulls ICS low, so the processor sees a bus error. P494 states it, and the ICS levels of GDS and the wired line of DS produce it. Data of such a read is undefined |
+| J21 | Which byte counts the halves of an odd access over two buses have at the shared transfer. DS gives the lanes only | Section 2.3, checked for all offsets and lengths: no other split fits both the lanes and J10 |
+| J22 | When a married pair swaps roles. ICA: "after each bus request (reply for memory modules) issued by this module" [4-15; 6-5 is shorter]. P534 and P494: "after each memory request, or response, or bus blurb" | After every message the BIU sends, notifications included. Notifications need a bus grant as well, so ICA's "bus request" can be read the same way |
+| J23 | ICS with error meaning: GDS, the 43203 data sheet and the component guide say high = error; P308 says low = error. The leading Tv of GDS Figures 13, 15 and 16 is labelled IPC, though Table 2 says error | High = error. P308 is two years older, and only this level makes an unanswered access an error, as P494 requires. Table 2 for the labels; the drawings show no value there |
+| J24 | Whether a second error counts as permanent if its report starts in the window but ends after it. ICA says only that errors "occur twice" within the window | It does not count. P535 decides when the report is done, with a tie counting as permanent; P494 counts errors that "enter the delay phase" before the timeout. **The 43205 RTL still decides by the start of the report** (its ledger, K57) |

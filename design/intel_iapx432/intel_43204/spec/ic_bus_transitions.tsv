@@ -1,6 +1,7 @@
 # Bus switching transitions as printed. Source: Intel 172487-001 (Interconnect ARM, Dec 1982), Figures F-2, 6-1, F-3, 6-2, F-4. States use the figure code (see ic_bus_states.tsv).
 # AN/AB in F-2 and F-4 mean attach FROM the normal/back-up bus; in 6-1, 6-2 and F-3 they mean attach THAT bus. Each is the other's opposite (ledger J2).
 # Figure 6-2 prints 'BB' for AB on 0000-0010 and 'INIT & REDUNDANT' for I & RED on 1000-0010; both are corrected here (ledger J3).
+# P-7 is Figure 7 of US 4,503,535, with AP, AB, DP, DB written AN, AB, DN, DB (attach THAT bus). It shows the four-way case only (ledger J3).
 # INIT and permanent-module-error entries are in the spec. DN and DB also cover permanent bus errors.
 figure	from	to	condition
 F-2	0000	1000	AB
@@ -92,3 +93,19 @@ F-4	1100	0010	AN & SPARE
 F-4	0010	1100	DB
 F-4	0011	0000	DB
 F-4	1100	0000	DN
+P-7	0000	1000	AN
+P-7	0000	0010	AB
+P-7	0000	1100	AN
+P-7	1000	0000	DN
+P-7	0010	0000	DB
+P-7	1000	1010	AB
+P-7	0010	1010	AN
+P-7	1010	0101	I
+P-7	0101	1010	I
+P-7	1010	0011	DN
+P-7	0011	1010	AN
+P-7	1010	1100	DB
+P-7	1100	1010	AB
+P-7	0101	0011	DB
+P-7	0101	1100	DB
+P-7	0011	0000	DN

@@ -232,6 +232,13 @@ KNOWN_DIFF = {(f, s, "I") for f in ("6-2", "F-4") for s in ("1010", "0101")} \
     | {("F-4", "1010", "DN"), ("F-4", "1010", "DB"), ("6-2", "1000", "DN")}
 
 
+# Figure 7 of US 4,503,535 (P-7), four-way only. Its codes are those of the manual's
+# figures. Four arrows differ from F-2 and are read as drawing errors. Ledger J3.
+AMBIGUOUS |= {("P-7", "0000", "AN"), ("P-7", "0101", "DB")}
+KNOWN_DIFF |= {("P-7", "0000", "AN"), ("P-7", "0101", "DN"), ("P-7", "0101", "DB"),
+               ("P-7", "0011", "DN"), ("P-7", "0011", "DB"), ("P-7", "1100", "DN")}
+
+
 def machine(rows, fig, four, red, spare):
     table = {}
     for r in rows:
@@ -260,9 +267,9 @@ def transitions(states, rows):
     for r in rows:
         check({r["from"], r["to"]} <= codes, f"{r['figure']}: unknown state")
     amb, diff = set(), set()
-    for fig in ("F-2", "6-1", "F-3", "6-2", "F-4"):
+    for fig in ("F-2", "6-1", "F-3", "6-2", "F-4", "P-7"):
         for four, red, spare in itertools.product((False, True), repeat=3):
-            if fig in ("6-1", "F-3") and not four or fig in ("6-2", "F-4") and four:
+            if fig in ("6-1", "F-3", "P-7") and not four or fig in ("6-2", "F-4") and four:
                 continue
             if fig == "F-4" and not red:
                 continue
@@ -272,6 +279,10 @@ def transitions(states, rows):
                 if t.get(k) != ref.get(k):
                     diff.add((fig, *k))
     check(amb == AMBIGUOUS, f"ambiguous transitions: {amb ^ AMBIGUOUS}")
+    odd = {(r["from"], r["to"], r["condition"]) for r in rows if r["figure"] == "P-7"} - {
+        (a, b, e) for (a, e), v in machine(rows, "F-2", True, True, False).items() for b in v}
+    check(odd == {("0000", "1100", "AN"), ("0011", "0000", "DN"), ("0101", "0011", "DB")},
+          f"US 4,503,535 Figure 7: odd arrows {odd}")
     check(diff == KNOWN_DIFF, f"differences from F-2: {diff ^ KNOWN_DIFF}")
     # The two BIU groups of a bus pair must agree about each other. As printed,
     # F-2 fails for attach from null with RED; with RED for RED/ it holds. Ledger J1.
@@ -392,6 +403,157 @@ def pins(name, rows):
     check(bus | local <= set(sig), f"{name}: bus signals")
 
 
+def recovery_patent(rows):
+    """US 4,503,535 col. text on Figure 5: conditions I and II and the 111 path, against
+    the areas of Table 7-2. Unsafe Module (13) is in condition II without a comparison."""
+    fig5 = {"bus": {0b1111, 0b1000, 0b1100}, "module": {0b1110, 0b1001, 0b0110, 0b1101},
+            "bus+module": {0b0111, 0b1011}}
+    for area, codes in fig5.items():
+        got = {int(r["code"]) for r in rows if r["permanent"] == area + " switch"}
+        check(got == codes, f"US 4,503,535 Figure 5: {area} errors {got ^ codes}")
+
+
+def access_word(rows):
+    fields = {}
+    for r in rows:
+        fields.setdefault((int(r["hi"]), int(r["lo"]), r["field"], r["when"]), []).append(r)
+    bits = sorted(b for h, l in {k[:2] for k in fields} for b in range(l, h + 1))
+    check(bits == list(range(16)), "access word: bits")
+    for (h, l, name, when), rs in fields.items():
+        if name.startswith("address"):
+            continue
+        check([r["code"] for r in rs] == [format(i, f"0{h - l + 1}b") for i in range(2 << (h - l))],
+              f"access word: codes of {name} {when}")
+    check({k[3] for k in fields if k[2] == "modifier"} == {"0", "1"}, "access word: modifier")
+    for r in rows:
+        if r["field"] == "length":
+            # A request holds 1 to 16 bytes [F-3], so a longer access cannot be carried.
+            check(r["use"] == ("accept" if int(r["meaning"]) <= 16 else "no answer"), f"length {r['meaning']}: use")
+        if r["field"] != "length":
+            want = "accept" if r["field"] != "modifier" or r["meaning"].startswith("interconnect") \
+                else "ignored" if r["when"] == "0" else "no answer"
+            check(r["use"] == want, f"{r['field']} {r['code']}: use")
+    check([int(r["meaning"]) for r in rows if r["field"] == "length"] == LENGTHS + [32], "lengths")
+
+
+LENGTHS = [1, 2, 4, 6, 8, 10, 16]
+# 171873-001 Figures 12 to 17: states, PRQ level and ICS meaning as drawn, and the
+# marked length in clocks (start index, count). "x": ICS has no significance.
+FIGURES = {
+    12: ("Ti T1 T2 T3 Tv Ti T1 T2", "01000010", "IIISEIII", (1, 5)),
+    13: ("Tv T1 T2 T3 Tvo T2 T3", "0100100", "IIISEIS", (1, 3)),     # Tv: see KNOWN_TV
+    14: ("Ti T1 T2 T3 Tw T3 Tv Ti", "01000000", "IIISSSEI", None),
+    15: ("Tv T1 T2 T3 Tv Ti T1", "0100001", "IIISEII", (1, 5)),
+    16: ("Tv T1 T2 Tw T3 Tv Ti", "0100000", "IIISSEI", (1, 6)),
+    17: ("Ti T1 T2 T1 T2 T3 Tv Ti", "01110000", "IIIxISEI", (1, 2)),
+}
+# The leading Tv of Figures 13, 15 and 16 is labelled IPC; Table 2 says error. Ledger J23.
+KNOWN_TV = {(13, 0), (15, 0), (16, 0)}
+
+
+def processor_bus(rows):
+    step = {(r["from"], r["to"]) for r in rows}
+    check(len(step) == len(rows), "processor bus: duplicate transition")
+    states = {a for a, _ in step}
+    check(states == {b for _, b in step} == {"Ti", "T1", "T2", "T3", "Tw", "Tv", "Tvo"}, "bus states")
+    prq = {}
+    for r in rows:
+        prq.setdefault(r["from"], set()).add(r["prq"])
+        check(r["from"] != "T2" or (r["prq"] == "1") == r["condition"].startswith("cancelled"),
+              "processor bus: cancel")
+        # The cycle after T2, T3 or Tw waits or transfers as ICS says; nothing else reads ICS.
+        level = {"Tw": "low", "T3": "high"}.get(r["to"], "")
+        check(re.findall("ICS (low|high)", r["condition"]) == [level] * bool(level),
+              f"processor bus: {r['from']} to {r['to']}")
+    for a in states:
+        c = [r["condition"] for r in rows if r["from"] == a]
+        check(len(set(c)) == len(c) and ("always" in c) <= (len(c) == 1), f"exits of {a}")
+    check({s for s, v in prq.items() if v == {"0", "1"}} == {"T2"}, "PRQ is ambiguous outside T2")
+    ics = {(r["from"], r["ics"]) for r in rows}
+    check(len(ics) == len(states), "ICS has two meanings in one state")
+    mark, seen, odd = dict(ics), set(), set()
+    for fig, (names, p, i, span) in FIGURES.items():
+        names = names.split()
+        check(len(names) == len(p) == len(i), f"Figure {fig}: columns")
+        cancelled = False
+        for n, s in enumerate(names):
+            check(p[n] in prq[s], f"Figure {fig}, cycle {n}: PRQ in {s}")
+            want = "x" if cancelled else mark[s][0].upper()
+            if i[n] != want:
+                odd.add((fig, n))
+            cancelled = s == "T2" and p[n] == "1"
+            if n:
+                check((names[n - 1], s) in step, f"Figure {fig}: {names[n - 1]} to {s}")
+                seen.add((names[n - 1], s))
+        if span:
+            a, n = span
+            check(names[a] == "T1" and names[a + n:a + n + 1] in (["T1"], ["Tvo"], []),
+                  f"Figure {fig}: marked cycle")
+    check(odd == KNOWN_TV, f"ICS labels that differ from Table 2: {odd ^ KNOWN_TV}")
+    # Never drawn in Figures 12 to 17, so known from Figure 11 alone.
+    check(step - seen == {("Ti", "Ti"), ("T3", "T3"), ("Tw", "Tw"), ("T2", "Ti")},
+          f"transitions not in a timing figure: {step - seen}")
+
+
+def share(offset, length, block):
+    """Spec section 2.3: first and end transfer of the low and high BIU."""
+    n = block - offset                      # bytes below the boundary
+    return n, (0, (n + 1) // 2), (n // 2, (length + 1) // 2)
+
+
+def split():
+    """The rule of section 2.3 against the description on DS p.14, for every access."""
+    for block in (64, 128):
+        for offset, length in itertools.product(range(block), LENGTHS):
+            if offset + length <= block:
+                continue
+            n, low, high = share(offset, length, block)
+            lanes = {}
+            for t in range((length + 1) // 2):
+                for lane in (0, 1):
+                    byte = 2 * t + lane                 # packed: J10
+                    if byte < length:
+                        lanes[byte] = (t, lane, offset + byte >= block)
+            for who, (a, b) in ((False, low), (True, high)):
+                got = {t for t, _, h in lanes.values() if h == who}
+                check(got == set(range(a, b)), f"split at {offset}, {length} bytes")
+            shared = set(range(*low)) & set(range(*high))
+            check(len(shared) == offset % 2, f"split at {offset}: shared transfers {shared}")
+            if shared:                                  # "last byte on ACD7..0, first on ACD15..8"
+                check(lanes[n - 1][1:] == (0, False) and lanes[n][1:] == (1, True),
+                      f"split at {offset}: lanes")
+    text = (BIU / "spec.md").read_text().split("### 2.3")[1].split("## 3.")[0]
+    lines = re.findall(r"^\| (\d+) \| (\d+) \| (\d+) \| (\d+) \| (\d+) to (\d+) \| (\d+) to (\d+) \|$",
+                       text, re.M)
+    check(len(lines) == 5, f"section 2.3: {len(lines)} example rows")
+    for row in lines:
+        o, length, lo, hi, *r = map(int, row)
+        n, (a, b), (c, d) = share(o, length, 64)
+        check((lo, hi, r) == (n, length - n, [a, b - 1, c, d - 1]), f"section 2.3: row {row}")
+
+
+def pin_timing(pins):
+    """Section 11.2 names every signal pad once as an input and once as an output, as its
+    direction in the pad table allows."""
+    text = (BIU / "spec.md").read_text().split("### 11.2")[1].split("\n## ")[0]
+    got = {"in": [], "out": []}
+    for sig, way in re.findall(r"^\| ([^|]+?) \| (in|out)[^|]* \|", text, re.M):
+        got[way] += [x.strip().replace("/", "#") for x in sig.split(",")]
+    # Pads that ICA lists as outputs but DS draws as sampled too: FRC and the buffer check.
+    want = {"in": {"NREQOUT", "RQOUT", "BCHK"}, "out": set()}
+    for r in pins:
+        name = re.sub(r"\d+$", "", r["signal"]) if re.match(r"(ACD|MACD|CTL|CHK)\d", r["signal"]) \
+            else r["signal"]
+        if name.startswith(("VCC", "VSS", "CLK", "INIT")):
+            continue
+        for k, way in (("I", "in"), ("O", "out")):
+            if k in r["dir"]:
+                want[way].add(name)
+    for way in got:
+        check(len(got[way]) == len(set(got[way])), f"section 11.2: {way} signal listed twice")
+        check(set(got[way]) == want[way], f"section 11.2 {way}: {set(got[way]) ^ want[way]}")
+
+
 def main():
     biu, mcu = load(BIU / "biu_registers.tsv"), load(MCU / "mcu_registers.tsv")
     registers("BIU", biu, A1, load(BIU / "biu_init.tsv"))
@@ -402,6 +564,11 @@ def main():
     arbitration()
     interleave(load(BIU / "ic_interleave.tsv"))
     transitions(load(BIU / "ic_bus_states.tsv"), load(BIU / "ic_bus_transitions.tsv"))
+    recovery_patent(load(BIU / "ic_error_types.tsv"))
+    access_word(load(BIU / "biu_acd_access.tsv"))
+    processor_bus(load(BIU / "biu_acd_states.tsv"))
+    split()
+    pin_timing(load(BIU / "biu_pins.tsv"))
     ecc(load(MCU / "mcu_ecc.tsv"))
     slad(load(MCU / "mcu_slad_map.tsv"))
     pb, pm = load(BIU / "biu_pins.tsv"), load(MCU / "mcu_pins.tsv")
@@ -413,7 +580,7 @@ def main():
     check(ri * 128 * 200 == 1971200, "refresh interval is not 1.9712 ms at 5 MHz")    # p.C-25, ns
     for e in errors:
         print("ERROR:", e)
-    print(f"{len(biu)} BIU and {len(mcu)} MCU register fields, 5 bus diagrams: {len(errors)} errors")
+    print(f"{len(biu)} BIU and {len(mcu)} MCU register fields, 6 bus diagrams: {len(errors)} errors")
     return bool(errors)
 
 

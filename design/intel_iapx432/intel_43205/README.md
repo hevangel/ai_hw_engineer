@@ -8,4 +8,4 @@ Primary sources: 210963-001 (preliminary), 172487-001. See the family [source au
 
 Documents: [specification](spec/spec.md), with transcribed tables in `spec/*.tsv` checked by `../intel_43204/scripts/check_interconnect_tables.py`. Shared bus and recovery rules are in the [43204 specification](../intel_43204/spec/spec.md). See also the [implementation plan](plans/implementation_plan.md), [test plan](plans/testplan.md), [formal plan](plans/formal_plan.md) and [report](report/final_report.md). Run all checks with `scripts/run_all.sh`.
 
-Open: check bit polarity (K3), lock size (K10), storage cycle length (K26), reply latency (K37), INIT phases at the pins (K54), the ABCHK check (K56), and an independent oracle.
+Open: check bit polarity (K3), lock size (K10), storage cycle length (K26), reply latency (K37), INIT phases at the pins (K54), the ABCHK check (K56), an error report that ends after the permanent error window (K57, RTL to be changed), and an independent oracle.

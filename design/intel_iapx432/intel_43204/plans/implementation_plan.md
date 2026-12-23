@@ -8,11 +8,11 @@
 | 1 | `intel_43204_access_map` | Memory range and interleave match, address reordering, split of an access over two buses, interconnect address decode | J10 |
 | 1 | `intel_43204_regs` | Registers 00 to 0D and 1A, INIT loading, access rights, command decode, update ports for later stages | J5, J6 |
 | 2 | `intel_43204_arbiter` | Time-ordered queue, sort by logical ID, own place in the grant queue, the two slots of a retry | J13, J17 |
-| 3 | `intel_43204_acd` | Processor bus slave for one BIU: address cycles, cancel, overlapped access, stretch, error and IPC meaning of ICS | J18 to J20 |
+| 3 | `intel_43204_acd` | Processor bus slave for one BIU: address cycles, cancel, overlapped access, stretch, error and IPC meaning of ICS | J18, J20, J23 |
 | 4 | `intel_43204_bus` | Memory bus requests and replies, RMW queue, register requests from other processors, timeout | J7 to J9 |
 | 4 | `intel_43204_core` | All finished blocks connected, without pads. **First test against `intel_43205_core`** | - |
 | 5 | Changes to `acd` and `bus` | Accesses over two buses (MMAL/, MMAH/, ICS), interprocessor messages on buses 0 and 2 | J16, J21 |
-| 6 | `intel_43204_errors` | Reports on BERL and MERL, log, waiting period, retry, permanent errors, bus switching, Force Bad ECC, bad access flag, commands 1C to 1F | J1 to J3, J12, J14 |
+| 6 | `intel_43204_errors` | Reports on BERL and MERL, log, waiting period, retry, permanent errors, bus switching, Force Bad ECC, bad access flag, commands 1C to 1F | J1 to J3, J12, J14, J24 |
 | 7 | `intel_43204_checker` | FRC, buffer check, Test Detection (1B) | J12 |
 | 7 | Changes to `bus` and `arbiter` | Married pairs: alternating roles, logical ID, Clear PU (18) | J22 |
 | 8 | `intel_43204` | Top level with the documented pads | J19 |
@@ -20,27 +20,19 @@
 
 ## Stage 0: specification additions
 
-These sources were found while planning and are not yet used by the specification.
+**Done.** No RTL was written.
 
-| Topic | Source | What it settles |
+| Topic | Where | Result |
 | --- | --- | --- |
-| Processor bus cycles | 171873-001 (43201/43202 data sheet) printed pp.11 to 14 and Figures 11 to 17; [US 4,315,308](https://patents.google.com/patent/US4315308A/en), which the BIU patents name for this bus | Access word, states, cancel, overlapped write, three meanings of ICS. The patent calls PRQ and ICS "ISA" and "ISB" |
-| Pin timing | 210963-001 pp.23, 24, drawings | ACD and PRQ are sampled at CLKB rise. ACD, ICSOUT and CLRPUOUT change after CLKB fall. RQ/, CONT/, NREQ/ are sampled at CLKA fall, and NREQOUT and RQOUT change after it. The other signals are as on the 43205 |
-| Recovery | [US 4,503,535](https://patents.google.com/patent/US4503535A/en), state diagrams of the logger and recovery machines (Figures 5 to 7) | A second description of chapter 8, to be compared with it state by state |
-| Shadowing | [US 4,503,534](https://patents.google.com/patent/US4503534A/en) | Marrying, splitting and role changes, for comparison with 6-3 to 6-6. One difference: J22 |
+| Processor bus cycles | [Spec 11.1](../spec/spec.md), `biu_acd_states.tsv`, `biu_acd_access.tsv` | States, access word, three meanings of ICS, checked against six timing drawings |
+| Pin timing | Spec 11.2 | Every signal pad has an edge. Four edges are not drawn (J19) |
+| Two-bus accesses | Spec 2.3 | Which BIU serves which transfer, checked for every offset and length (J21) |
+| Recovery | Spec 6.4, 7 | US 4,503,535 agrees with the manual. It adds one rule (J24) and one detail: a BIU's memory bus keeps running between a report on MERL and the one on BERL |
+| Shadowing | Spec 8.2 | US 4,503,534 agrees, with one reading to choose (J22) |
 
-Proposed ledger entries. The adopted readings are to be confirmed in this stage.
+Ledger entries J17 to J24 are in the specification. The main question is answered: **an address that no BIU accepts gives a bus error**, because nobody pulls ICS low (J20).
 
-| ID | Question | Proposed reading |
-| --- | --- | --- |
-| J17 | In the arbitration sort, US 4,480,307 lets units with a **0** bit drop out. US 4,473,880 says several times, and shows in its worked example, that zeros win | US 4,473,880, as the specification already does |
-| J18 | The processor bus can code 16 and 32 bytes. The data sheet marks both as not implemented, and a memory bus message holds 16 bytes at most | Accept 16. Answer 32 with a bus error |
-| J19 | The timing drawings leave out the sampling edge of ICS and MMAL/ | ICS with the other processor bus inputs, MMAL/ like MMAH/ |
-| J20 | What happens to an address that no BIU accepts. Nothing found so far | Open. It decides whether a processor can hang, so search again before stage 3 |
-| J21 | Which byte counts each half of an odd access over two buses has at the shared cycle | From 210963-001 p.14, worked out for every offset and length |
-| J22 | When a married pair swaps roles: after each bus request issued by the module (manual, 6-5), or after replies and notifications too (US 4,503,534) | Open. Both modules only have to agree, but the choice shows on the bus |
-
-The access word becomes a table, `spec/biu_acd_access.tsv`, checked by `scripts/check_interconnect_tables.py`.
+Left for later: the 43205 decides by the start of a report whether an error repeats, and J24 says by its end. Change it before stage 6 at the latest, where both chips recover together.
 
 ## Shared with the 43205
 

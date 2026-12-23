@@ -2,7 +2,7 @@
 
 **Partial. The chip exists in RTL with all its documented pads, and does everything the specification describes except the points below. It has not been compared with an independent source.**
 
-Not built: the ABCHK array buffer check (the manuals do not give its expected value, K56), Ripplemode reads and the row crossing check.
+Not built: the ABCHK array buffer check (the manuals do not give its expected value, K56), Ripplemode reads and the row crossing check. Known difference: an error report that starts inside the permanent error window but ends after it is treated as a possible repeat; the shared rule adopted later says it is a new error (K57).
 
 ## Results
 
