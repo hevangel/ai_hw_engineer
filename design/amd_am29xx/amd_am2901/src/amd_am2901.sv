@@ -44,49 +44,36 @@ module amd_am2901 (
   logic [3:0] a_read, b_read;
   assign a_read=memory[a_i];
   assign b_read=memory[b_i];
-  // Phase timing. CP rising opens the read latches onto the word written
-  // in the low phase, so F changes after the edge; on the chip, propagation
-  // delay puts that change after the setup window of Q and of the board's
-  // registers. A zero-delay simulation would instead let F change in the
-  // same step as everything clocked on that edge, and a Q shift input wired
-  // from F (RAM0 of a down shift into Q3, or an F-derived fill) could take
-  // the next cycle's bit. cp_late follows CP one scheduling step behind on
-  // both edges (a nonblocking update), so:
-  //   - the read latches open when CP and cp_late are both high, after every
-  //     rising-edge sample, and close at once when CP falls;
-  //   - the RAM write latch opens when both are low, so the read latches are
-  //     already closed, and closes at once when CP rises.
-  // Synthesis and formal use CP itself: the same latches without the delay.
-  logic read_open, write_open;
-`ifdef SYNTHESIS
-  assign read_open=cp_i;
-  assign write_open=!cp_i;
-`elsif FORMAL
-  assign read_open=cp_i;
-  assign write_open=!cp_i;
-`else
-  logic cp_late;
-  initial cp_late=1'b0;
-  always @(posedge cp_i or negedge cp_i) cp_late<=cp_i;
-  assign read_open=cp_i && cp_late;
-  assign write_open=!cp_i && !cp_late;
-`endif
   always_latch begin
-    if (read_open) begin a_latch=a_read; b_latch=b_read; end
+    if (cp_i) begin a_latch=a_read; b_latch=b_read; end
   end
   for (genvar word_index=0;word_index<16;word_index++) begin: ram_words
     always_latch begin
-      if (write_open && dest>=3'd2 && b_i==4'(word_index)) memory[word_index]=storage_write_data;
+      if (!cp_i && dest>=3'd2 && b_i==4'(word_index)) memory[word_index]=storage_write_data;
     end
   end
-  always_ff @(posedge cp_i) begin
+  // Q is a master-slave register clocked at the rising edge. Its next value
+  // (F, or Q shifted with the Q3/Q0 pin) is held by a master latch that is
+  // transparent while CP is LOW and closes at the rising edge; the slave
+  // loads it at that edge. On RAMQD/RAMQU the Q shift input is a
+  // neighbour's (or this slice's) F0/F3, which starts to change at the
+  // rising edge because the A/B read latches reopen on the RAM word just
+  // written. The chip's Q setup time ends before that edge; with a plain
+  // posedge flip-flop a zero-delay simulation could sample the next word's
+  // F instead. The master latch holds the settled value of the current word.
+  logic [3:0] q_next, q_master;
+  always_comb begin
     case (dest)
-      3'd0: q<=f;
-      3'd4: q<={q3_i,q[3:1]};
-      3'd6: q<={q[2:0],q0_i};
-      default: ;
+      3'd0: q_next=f;
+      3'd4: q_next={q3_i,q[3:1]};
+      3'd6: q_next={q[2:0],q0_i};
+      default: q_next=q;
     endcase
   end
+  always_latch begin
+    if (!cp_i) q_master=q_next;
+  end
+  always_ff @(posedge cp_i) q<=q_master;
   always_comb begin
     r=0; s=0;
     case (instruction_i[2:0])

@@ -33,8 +33,10 @@ fi
 # Reserve the destination before copying; never overwrite an existing system.
 mkdir "$SYSTEM_DIR"
 cp -R "$TEMPLATE_DIR/." "$SYSTEM_DIR/"
-find "$SYSTEM_DIR" -type f -name '*.md' -exec \
-    sed -i "s/\[SYSTEM_NAME\]/$SYSTEM_NAME/g" {} \;
+# [SYSTEM_ENV] is the environment-variable prefix, e.g. apple_ii -> APPLE_II.
+SYSTEM_ENV=$(printf '%s' "$SYSTEM_NAME" | tr 'a-z-' 'A-Z_')
+find "$SYSTEM_DIR" -type f \( -name '*.md' -o -name '*.py' -o -name '*.js' -o -name '*.html' \) -exec \
+    sed -i -e "s/\[SYSTEM_NAME\]/$SYSTEM_NAME/g" -e "s/\[SYSTEM_ENV\]/$SYSTEM_ENV/g" {} \;
 
 echo "System created at: $SYSTEM_DIR"
 echo "Next steps:"
@@ -43,4 +45,5 @@ echo "  2. Complete the implementation and verification plans in system/$SYSTEM_
 echo "  3. Implement RTL, testbenches and host integration in src/, tb/ and host/"
 echo "  4. Add verification scripts and record actual results in report/final_report.md"
 echo "  5. Update the system README and system/README.md index with sourced history"
-echo "See system/TEMPLATE.md for README and real-screenshot conventions."
+echo "See system/TEMPLATE.md for README and real-screenshot conventions,"
+echo "and system/HOST.md for the web panel and simulator protocol."

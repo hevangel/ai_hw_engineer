@@ -1,5 +1,7 @@
 # Running UVM Testbenches on Xezim
 
+The 0.11.8 Docker image packages Accellera UVM 2020.3.2. The earlier UVM smoke example below was recorded with 2020.3.1.
+
 Xezim runs UVM 1800.2-2017 and 1800.2-2020.3.1 testbenches end-to-end on its event-driven 4-state core: build → connect → topology → `run_phase` stimulus → sequencer↔driver TLM handshake → packet collection → objection-driven termination → report summary.
 
 Source: [xezim docs/uvm-guide.md](https://github.com/aionhw/xezim/blob/main/docs/uvm-guide.md)

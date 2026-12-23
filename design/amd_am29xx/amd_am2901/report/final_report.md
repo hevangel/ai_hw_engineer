@@ -52,25 +52,17 @@ RTL is unchanged. Legal setup/hold inputs are stable across clock transitions;
 they remain arbitrary during either transparent phase. Covers reach actual
 writes, unrelated writes, three Q update modes and RAMA's differing output.
 
-Original microcode first exposed a zero-delay race: at the rising edge the
-read latches reopened onto the word written in the low phase, so F changed in
-the same evaluation in which Q sampled, and Q3 (fed from F0 on a down shift)
-took the next step's bit. The chip's Q setup and hold times prevent this. At
-first only the test fixture worked around it, by holding the pre-edge shift
-value across the edge, and the PDP-10 and PDP-11 systems built on the model
-each carried a falling-edge copy for the same reason. The model now fixes
-it itself: in simulation a signal `cp_late` follows CP one scheduling step
-behind, the read latches open only when both are high and the RAM write
-latch only when both are low, so F holds through Q's edge. Synthesis and
-formal keep CP (identical storage: 4 Q flip-flops and 72 latches). The
-fixture adapter and the system workarounds are removed, and the multiply
-program passes with Q3 wired directly to RAM0 (69,732 products); the old
-model fails that wiring at the first product. Lint, `run_sim.sh` (98,304
-cases), `run_software.sh` and `run_synth.sh` pass. Under the older Yosys
-0.33 available for this re-run, ABC maps 655 cells (654 for the unchanged
-source under the same tool); the 604 figure above is Yosys 0.69. The formal
-source path is unchanged by the fix. See
-`failure_notes/2026-12-14-am2901-q-edge-race.md`.
+Original microcode first exposed a zero-delay board-fixture race: Q3's
+externally generated F0 could change as read latches reopened at the Q edge.
+The October fixture held the pre-edge shift value across that edge in the
+test bench. That left the race in the model, and `system/pdp11_am29xx` met it
+again in its KE11-E MUL (see the December 22 update below).
+
+A parallel branch fixed the same race on 2026-12-14 with a simulation-only
+`cp_late` signal that delayed the read latches by one scheduling step
+(`failure_notes/2026-12-14-am2901-q-edge-race.md`). When the branches
+merged, the master-latch fix described below was kept and `cp_late` was
+dropped, so simulation, synthesis and formal share one Q model.
 
 The formal flow now re-runs as is on that older toolchain (Yosys 0.33, Z3
 4.8.12, a newer SBY), which needed three changes, none to a property:
@@ -94,3 +86,37 @@ place of Q0 on the up shift fails the storage proof in its base case.
 This reconstructs the documented Am2901A digital interface. Analog delays,
 electrical characteristics, unspecified power-up contents and a separate
 microprogram sequencer are not part of the slice's guarantee.
+
+## December 22, 2026 update: RAMQD/RAMQU Q shift-input race
+
+Verified with Verilator 5.054, Yosys 0.71 and SBY in `ai-hw-engineer:latest`
+(digest `sha256:6735df16a121`). Run everything with `sh scripts/run_all.sh`,
+or the race test alone with `sh scripts/run_race.sh`.
+
+- Cause: Q was a plain `always_ff @(posedge cp_i)`. At the rising edge the
+  A/B read latches open on the word just written in the LOW phase, so F
+  changes in the same evaluation in which Q clocks. When a Q shift pin is
+  wired to an F0/F3 output (RAMQD: Q3 from F0; RAMQU: Q0 from F3), Q could
+  take the next word's bit. On the chip, Q's setup time ends before the edge.
+- Test: `tb/race_top.sv` wires one slice's Q3 to its own RAM0 and its Q0 to
+  its own RAM3. `tb/race_driver.cpp` runs two consecutive RAMQD and RAMQU
+  words on the same register for every register value, Q value and fill
+  (6,144 checks). The unfixed model fails at once: register 1, Q 0, RAMQD
+  gave Q 0, not 8 (Q15 took F0 of the word just rewritten).
+- Fix: Q's next value is computed combinationally and held by a master
+  latch that is transparent while CP is LOW; the rising edge loads the
+  master latch into Q. The master latch has closed when the read latches
+  reopen. Only Q's code changed; the RAM, read latches, ALU and outputs are
+  as before.
+- The four-slice fixture's `edge_hold_i`/`q3_hold_i` adapter is removed, so
+  Q15 takes `ram_lo[0]` directly. Without the adapter the unfixed model
+  fails the 1975 multiply on its first product (x=-128, y=-128, bit 13: Q
+  32771, expected 3). The fixed model passes all 69,732 products.
+- Results: lint, the six formal tasks, the 98,304 oracle cases, the race
+  test, the 1975 multiply and synthesis all pass. The existing formal
+  Q-update assertions (`q==$past(f)` and the shifted values across the
+  edge) needed no change. Synthesis now has 621 cells with Yosys 0.71: four
+  `$_DFF_P_` for Q, four `$_DLATCH_N_` for its master latch and the 72
+  read/RAM latch bits. The ALU has 132 cells.
+- The systems that use the model were rerun with their `run_all.sh`; see
+  [the failure note](../../../../failure_notes/2026-12-22-am2901-ramqd-q-shift-race.md).

@@ -11,10 +11,12 @@
 // supplies the fill bit chosen by the microword:
 //   up shift   (RAMU/RAMQU): RAM fill enters y[0], Q fill enters q[0]
 //   down shift (RAMD/RAMQD): RAM fill enters y[35], Q fill enters q[35]
-// Both fills use the live shift outputs: the Am2901 model keeps F settled
-// through Q's rising edge (as the chip's setup time does), and the RAM
-// write happens in the low phase, when they are stable. The falling-edge
-// copies of the RAM shift-out bits remain for the microcode conditions.
+// Both fills use the live slice outputs. The Q register loads at the rising
+// edge from the slices' Q master latch, which closes before the A/B latches
+// reopen, and the RAM write happens in the low phase. Falling-edge copies of
+// the RAM shift-out bits (rmsb_q_o, rlsb_q_o) remain for the sequencer's
+// conditions, which are sampled at the rising edge outside the slices (see
+// the race rule in pdp10_am29xx.sv).
 `ifndef PDP10_DATAPATH_SV
 `define PDP10_DATAPATH_SV
 

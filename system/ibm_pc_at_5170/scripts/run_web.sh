@@ -9,6 +9,14 @@
 #                   --fdb-type T   drive B type: 1.2, 360 or none (default)
 #                   --fda-ro       write-protect drive A
 #                   --fdb-ro       write-protect drive B
+#                   --hda PATH     mount a fixed-disk image in drive C
+#                   --hdb PATH     mount a fixed-disk image in drive D
+#                   --hda-type N   drive C AT BIOS type (1-14)
+#                   --hdb-type N   drive D AT BIOS type (1-14)
+#                   --hda-chs C,H,S drive C explicit geometry
+#                   --hdb-chs C,H,S drive D explicit geometry
+#                   --hda-ro       write-protect drive C
+#                   --hdb-ro       write-protect drive D
 #                   --write-back   save written sectors to the image on exit
 #                   --batch-dir D  also show a batch run's progress and frames
 #                   --script F     scripted key input (see the README)

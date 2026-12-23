@@ -1,0 +1,31 @@
+[tasks]
+bmc
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 20
+cover: mode cover
+cover: depth 24
+
+[engines]
+bmc: abc bmc3
+cover: smtbmc yices
+
+[script]
+bmc: read -formal -sv intel_80186_pkg.sv intel_80186_alu.sv intel_80186_shift.sv intel_80186_muldiv.sv intel_80186_eu.sv intel_80186_eu_formal.sv
+bmc: prep -top intel_80186_eu_formal
+cover: read -formal -sv intel_80186_pkg.sv intel_80186_alu.sv intel_80186_shift.sv intel_80186_muldiv.sv intel_80186_eu.sv intel_80186_eu_cover.sv
+cover: prep -top intel_80186_eu_cover -flatten
+cover: memory_map
+cover: chformal -assert -remove
+cover: opt -full
+
+[files]
+../src/intel_80186_pkg.sv
+../src/intel_80186_alu.sv
+../src/intel_80186_shift.sv
+../src/intel_80186_muldiv.sv
+../src/intel_80186_eu.sv
+intel_80186_eu_formal.sv
+intel_80186_eu_cover.sv

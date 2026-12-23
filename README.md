@@ -103,6 +103,7 @@ Create a new system scaffold from the shared system template:
 ```text
 ai_hw_engineer/
 ├── Dockerfile              — Reproducible image with the EDA toolchain
+├── eda_tools/              — Functional tool checks and reference corpus
 ├── README.md               — Project purpose, method, and usage
 ├── AGENTS.md               — Repository instructions for AI coding agents
 ├── CONTRIBUTING.md         — Contribution and review guidelines
@@ -274,16 +275,32 @@ files available for review; it does not establish toolchain compatibility.
 
 The Dockerfile builds a multi-stage image containing:
 
-- **Verilator 5.052** — built from the pinned published release.
-- **Yosys 0.69** — built from the pinned published release.
-- **SymbiYosys** — pinned source revision with the Z3 and ABC engines.
-- **Xezim 0.11.3** — pinned source revision with JIT support.
-- **Surfer 0.7.0** — pinned source revision.
-- **Verible** — pinned static release binaries.
-- **UVM** — the repository's pinned submodule copied to `/opt/uvm`.
+- **Verilator v5.054** — [official source](https://github.com/verilator/verilator/tree/v5.054).
+- **Yosys v0.72** — [official source](https://github.com/YosysHQ/yosys/releases/tag/v0.72).
+- **SBY snapshot `b21f778333efc1e7c33fe22b56d43f87e4f759d4` (retained; no standalone release)** — [official source](https://github.com/YosysHQ/sby).
+- **EQY snapshot `d35005d5a794d800484782baf840f8ccee88a649` (retained; no standalone release)** — [official source](https://github.com/YosysHQ/eqy).
+- **Yices yices-2.8.0** — [official source](https://github.com/SRI-CSL/yices2/releases/tag/yices-2.8.0).
+- **xezim 0.11.8** — [official source](https://github.com/aionhw/xezim/releases/tag/0.11.8).
+- **Surfer v0.7.0** — [official source](https://gitlab.com/surfer-project/surfer/-/releases/v0.7.0).
+- **Trunk 0.22.2** — [official source](https://github.com/trunk-rs/trunk/releases/tag/v0.22.2).
+- **Verible v0.0-4318-g18044dc8** — [official source](https://github.com/chipsalliance/verible/releases/tag/v0.0-4318-g18044dc8).
+- **Z3 5.5.0** — [official source](https://github.com/Z3Prover/z3/releases/tag/z3-5.5.0).
+- **Rust 1.100.1** — [official source](https://static.rust-lang.org/dist/channel-rust-stable.toml).
+- **rustup 1.29.4** — [official source](https://static.rust-lang.org/rustup/release-stable.toml).
+- **CMake 4.5.1** — [official source](https://pypi.org/project/cmake/4.5.1/).
 
 The [release manifest](docs/toolchain-releases.md) records all versions, upstream
 sources, snapshot exceptions, and the Ubuntu package snapshot used by this build.
+The image also includes NVC and GHDL for VHDL, Accellera SystemC, Icarus
+Verilog with VPI, and the Accellera UVM libraries.
+
+Run the [functional tool checks](eda_tools/README.md) from the repository root:
+
+```sh
+docker build -t ai-hw-engineer .
+docker run --rm -v "$PWD:/workspace" ai-hw-engineer \
+    python3 eda_tools/check_eda_tools.py
+```
 
 ### Publishing to Docker Hub
 

@@ -3,39 +3,288 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Micral N | Virtual console</title>
+  <title>Micral N — R2E 1973 Virtual Console</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div class="app-shell">
   <header class="masthead">
-    <div class="brand"><span class="mark">r2e</span><span>MICRAL <strong>N</strong></span></div>
-    <div class="subtitle">1973 microcomputer · Intel 8008 virtual platform</div>
-    <div class="status"><span class="status-lamp" id="statusLamp"></span><span id="statusText">Connecting</span></div>
+    <div class="brand-group">
+      <div class="mark" aria-hidden="true">r2e</div>
+      <div>
+        <div class="brand">MICRAL <strong>N</strong></div>
+        <div class="subtitle">1973 Microcomputer · Intel 8008 · Pluribus Virtual Platform</div>
+      </div>
+    </div>
+    <div class="masthead-right">
+      <span class="image-pill" id="imageBadge" title="Loaded memory image">IMAGE: —</span>
+      <div class="status-cluster" aria-label="Machine run state">
+        <span class="state-lamp" id="statusRun"><span class="dot"></span>RUN</span>
+        <span class="state-lamp" id="statusWait"><span class="dot"></span>WAIT</span>
+        <span class="state-lamp" id="statusStop"><span class="dot"></span>STOP</span>
+      </div>
+      <button id="helpOpen" class="icon-btn" type="button" aria-haspopup="dialog" aria-label="Operating instructions" title="Operating instructions">?</button>
+    </div>
   </header>
-  <main>
-    <section class="console" aria-label="Micral N front panel">
-      <div class="console-top"><span>VISUALIZATION CONSOLE</span><span>RÉALISATIONS ÉTUDES ÉLECTRONIQUES</span></div>
-      <div class="lamps">
-        <div class="lamp-group"><div class="section-label">ADDRESS · S13–S0</div><div id="addressLamps" class="bit-row"></div><div id="addressValue" class="hex-value">0000</div></div>
-        <div class="lamp-group"><div class="section-label">INPUT / DATA · D7–D0</div><div id="dataLamps" class="bit-row"></div><div id="dataValue" class="hex-value">00</div></div>
+
+  <main class="workbench">
+    <section class="chassis" aria-label="Micral N Visualization Console">
+      <div class="fascia">
+        <div class="fascia-title">
+          <span class="fascia-label">PUPITRE DE VISUALISATION · VISUALIZATION CONSOLE</span>
+          <span class="fascia-sub">RÉALISATIONS ÉTUDES ÉLECTRONIQUES · ORSAY</span>
+        </div>
+        <div class="fascia-meta">
+          <span id="statusText" class="mono">CONNECTING</span>
+        </div>
       </div>
-      <div class="cycles" id="cycles"><span data-key="memoryRead">READ</span><span data-key="memoryWrite">WRITE</span><span data-key="ioRead">I/O IN</span><span data-key="ioWrite">I/O OUT</span><span data-key="halted">STOP</span></div>
-      <div class="control-grid">
-        <div class="control-block"><div class="section-label">PROCESSOR</div><div class="button-row"><button id="auto" class="primary">AUTO</button><button id="pause">P/P</button><button id="step">AV / STEP</button><button id="init">INIT</button></div><div class="radio-row"><label><input type="radio" name="stepMode" value="instruction" checked> INS</label><label><input type="radio" name="stepMode" value="cycle"> CYCLE</label></div></div>
-        <div class="control-block"><div class="section-label">ADDRESS TRAP</div><div class="inline"><input id="trapAddress" type="text" inputmode="text" value="0040" maxlength="4" aria-label="Trap address in hexadecimal"><button id="trap">TRAP OFF</button></div><p>Stops after the current instruction when the next PC matches.</p></div>
-        <div class="control-block"><div class="section-label">SUBSTITUTION · D7–D0</div><div id="dataSwitches" class="bit-row switches"></div><div class="inline"><button id="sub">SUB OFF</button><span id="switchValue" class="mono">00</span></div></div>
-        <div class="control-block"><div class="section-label">INPUT GROUP 5 · D7–D0</div><div id="inputSwitches" class="bit-row switches"></div><div class="inline"><span class="mono" id="inputValue">00</span><span class="hint">Set D7 to start the MO5 I/O demo</span></div></div>
+
+      <div class="bay-frame">
+        <div class="lamps-grid">
+          <div class="lamp-bay">
+            <div class="bay-head">
+              <span class="section-label">ADDRESS · S13–S0</span>
+              <span id="addressSplit" class="mono bay-readout">P:00 B:00</span>
+            </div>
+            <div class="lamp-split">
+              <div class="lamp-sub">
+                <div class="sub-caption">PAGE · S13–S8</div>
+                <div id="addressPageLamps" class="bit-row"></div>
+              </div>
+              <div class="lamp-divider" aria-hidden="true"></div>
+              <div class="lamp-sub">
+                <div class="sub-caption">BYTE · S7–S0</div>
+                <div id="addressByteLamps" class="bit-row"></div>
+              </div>
+              <div id="addressValue" class="hex-readout">0000</div>
+            </div>
+          </div>
+
+          <div class="lamp-bay">
+            <div class="bay-head">
+              <span class="section-label">INPUT / DATA · D7–D0</span>
+              <span class="mono bay-readout">BUS</span>
+            </div>
+            <div class="lamp-split">
+              <div class="lamp-sub">
+                <div class="sub-caption">HIGH · D7–D4</div>
+                <div id="dataHiLamps" class="bit-row"></div>
+              </div>
+              <div class="lamp-divider" aria-hidden="true"></div>
+              <div class="lamp-sub">
+                <div class="sub-caption">LOW · D3–D0</div>
+                <div id="dataLoLamps" class="bit-row"></div>
+              </div>
+              <div id="dataValue" class="hex-readout">00</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="annunciators" id="cycles" aria-label="Bus cycle indicators">
+          <span data-key="memoryRead">READ</span>
+          <span data-key="memoryWrite">WRITE</span>
+          <span data-key="ioRead">I/O IN</span>
+          <span data-key="ioWrite">I/O OUT</span>
+          <span data-key="halted">STOP</span>
+        </div>
+
+        <div class="deck-grid">
+          <div class="deck-bay">
+            <div class="section-label">PROCESSOR CONTROL</div>
+            <div class="key-row">
+              <button id="auto" class="hw-btn primary" type="button">AUTO</button>
+              <button id="pause" class="hw-btn" type="button">P / P</button>
+              <button id="step" class="hw-btn" type="button">AV / STEP</button>
+              <button id="init" class="hw-btn danger" type="button">INIT</button>
+            </div>
+            <div class="step-mode" role="radiogroup" aria-label="Step granularity">
+              <label><input type="radio" name="stepMode" value="instruction" checked><span>INS</span></label>
+              <label><input type="radio" name="stepMode" value="cycle"><span>CYCLE</span></label>
+            </div>
+          </div>
+
+          <div class="deck-bay">
+            <div class="section-label">ADDRESS TRAP</div>
+            <div class="inline">
+              <input id="trapAddress" class="hex-input" type="text" inputmode="text" value="0040" maxlength="4" aria-label="Trap address in hexadecimal">
+              <button id="trapUsePc" class="hw-btn small" type="button" title="Copy current PC">=PC</button>
+              <button id="trap" class="hw-btn" type="button">TRAP OFF</button>
+            </div>
+            <p class="bay-note">Coincidence halt after instruction retirement when PC matches.</p>
+          </div>
+
+          <div class="deck-bay">
+            <div class="bay-head">
+              <span class="section-label">SUBSTITUTION · D7–D0</span>
+              <span id="switchValue" class="hex-pill">00</span>
+            </div>
+            <div class="switch-groups">
+              <div id="subSwitchesHi" class="bit-row switches"></div>
+              <div class="switch-sep" aria-hidden="true"></div>
+              <div id="subSwitchesLo" class="bit-row switches"></div>
+            </div>
+            <div class="inline">
+              <button id="sub" class="hw-btn" type="button">SUB OFF</button>
+              <span class="bay-note">Substitutes switches on read</span>
+            </div>
+          </div>
+
+          <div class="deck-bay">
+            <div class="bay-head">
+              <span class="section-label">INPUT GROUP 5 · D7–D0</span>
+              <span id="inputValue" class="hex-pill">00</span>
+            </div>
+            <div class="switch-groups">
+              <div id="inSwitchesHi" class="bit-row switches"></div>
+              <div class="switch-sep" aria-hidden="true"></div>
+              <div id="inSwitchesLo" class="bit-row switches"></div>
+            </div>
+            <p class="bay-note">Set D7 high to run the MO5 I/O exercise.</p>
+          </div>
+        </div>
       </div>
     </section>
-    <section class="readouts">
-      <div class="card"><h2>Processor</h2><div class="metrics"><div><span>PC</span><strong id="pc">0000</strong></div><div><span>ACC</span><strong id="a">00</strong></div><div><span>FLAGS · C Z S P</span><strong id="flags">0000</strong></div><div><span>INSTRUCTIONS</span><strong id="instructions">0</strong></div></div></div>
-      <div class="card"><h2>Last output</h2><div class="output-big"><span id="outputPort">—</span><strong id="outputData">00</strong></div><p>The 8008's 24 output channels are latched by the Micral coupler model.</p><div id="portGrid" class="ports"></div></div>
-      <div class="card"><h2>Memory at PC</h2><div id="memory" class="bytes mono"></div><h2 class="subhead">RAM · 1000–100F</h2><div id="ram" class="bytes mono"></div></div>
-      <div class="card"><h2>ASR-33 teletype</h2><div id="ttyOut" class="bytes mono tty" aria-live="polite"></div><div class="inline"><input id="ttyIn" type="text" maxlength="64" aria-label="Teletype keyboard input" placeholder="Type a monitor command…"><button id="ttySend" type="button">Send</button></div><p>Input group 0, the 11100/SC async card: typed characters enter the receiver FIFO; monitor output is printed above (parity bit stripped).</p></div>
-      <div class="card notes"><h2>About this machine</h2><p>The panel follows R2E's January 1974 manual: AUTO, instruction or cycle step, trap, substitution switches, and address/data lamps. The processor and memory transactions are simulated by Verilator.</p><p>The default program is MO5's public Micral N I/O exercise. It waits for bit D7 on input group 5, then sends incrementing values to an output port. The original boot EPROM and MIC-01 monitor ROM are also included: with <code>MICRAL_IMAGE=build/micral_rom.hex</code>, press SUB and cycle in <code>44</code>, <code>30</code>, <code>3B</code>, release SUB, then AUTO — the manual's entry procedure — and the monitor prompts on the teletype.</p></div>
+
+    <section class="cards-grid" aria-label="Processor, memory, and teletype instruments">
+      <article class="card">
+        <div class="card-head">
+          <h2>Processor &amp; Output Coupler</h2>
+          <span class="card-tag">8008</span>
+        </div>
+        <div class="cpu-metrics">
+          <div class="metric"><span>PC</span><strong id="pc">0000</strong></div>
+          <div class="metric"><span>ACC</span><strong id="a">00</strong></div>
+          <div class="metric">
+            <span>FLAGS</span>
+            <div class="flags-row" aria-label="CPU condition flags">
+              <span class="flag-bit" id="flagC">C</span>
+              <span class="flag-bit" id="flagZ">Z</span>
+              <span class="flag-bit" id="flagS">S</span>
+              <span class="flag-bit" id="flagP">P</span>
+            </div>
+          </div>
+          <div class="metric"><span>CYCLES / INS</span><strong class="compact"><span id="cyclesCount">0</span> / <span id="instructions">0</span></strong></div>
+        </div>
+
+        <div class="subpanel">
+          <div class="subpanel-head">
+            <span>LAST OUTPUT CHANNEL</span>
+            <span id="outputPort" class="mono">PORT —</span>
+          </div>
+          <div class="output-row">
+            <strong id="outputData" class="big-hex">00</strong>
+            <span class="bay-note">24 latched channels (Ports 8–31; Port 23 = watchdog)</span>
+          </div>
+          <div id="portGrid" class="ports"></div>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <h2>Memory Inspector &amp; Panel Write</h2>
+          <span class="card-tag">16 KiB</span>
+        </div>
+
+        <div class="mem-block">
+          <div class="subpanel-head">
+            <span>MEMORY AT PC</span>
+            <span id="memoryPcLabel" class="mono">0000–000F</span>
+          </div>
+          <div id="memory" class="bytes mono"></div>
+        </div>
+
+        <div class="mem-block">
+          <div class="subpanel-head">
+            <span id="memInspectLabel">RAM · 1000–100F</span>
+            <div class="inline-tight">
+              <input id="memInspectAddr" class="hex-input compact" type="text" value="1000" maxlength="4" aria-label="Memory inspect address in hex">
+              <button id="memInspectBtn" class="hw-btn small" type="button">View</button>
+            </div>
+          </div>
+          <div id="memInspectGrid" class="bytes mono"></div>
+        </div>
+
+        <div class="poke-bar">
+          <span class="subpanel-label">POKE</span>
+          <input id="pokeAddr" class="hex-input compact" type="text" value="1000" maxlength="4" aria-label="POKE address in hex">
+          <span class="mono">:</span>
+          <input id="pokeVal" class="hex-input tiny" type="text" value="00" maxlength="2" aria-label="POKE byte in hex">
+          <button id="pokeBtn" class="hw-btn small" type="button">Write</button>
+        </div>
+      </article>
+
+      <article class="card card-tty">
+        <div class="card-head">
+          <h2>ASR-33 Teletype · 11100/SC</h2>
+          <span class="card-tag">GRP 0 / OUT 8</span>
+        </div>
+        <pre id="ttyOut" class="tty" aria-live="polite"></pre>
+        <div class="tty-controls">
+          <input id="ttyIn" type="text" maxlength="64" aria-label="Teletype keyboard input" placeholder="Type monitor command (e.g. M, Z)…">
+          <button id="ttySend" class="hw-btn primary" type="button">Send</button>
+          <button id="ttyCr" class="hw-btn" type="button" title="Send Carriage Return (0x0D)">CR</button>
+        </div>
+        <div class="tty-footer">
+          <button id="bootMonitorBtn" class="hw-btn small" type="button" title="Run R2E manual II.3.1 panel entry: SUB 44, 30, 3B then AUTO">Boot MIC-01 (44 30 3B)</button>
+          <span class="bay-note">Bit-7 parity stripped on display.</span>
+        </div>
+      </article>
     </section>
+
     <div id="error" role="alert"></div>
   </main>
-  <script src="app.js"></script>
+
+  <details id="waveform_panel" class="waveform-panel" open>
+    <summary class="waveform-bar" aria-label="Toggle waveform viewer">
+      <div class="waveform-bar-left">
+        <span class="waveform-toggle-icon" aria-hidden="true">−</span>
+        <span class="waveform-title">WAVEFORM VIEWER</span>
+        <span class="waveform-subtitle">FST · Surfer RTL Signal Capture</span>
+      </div>
+      <span id="waveform_summary_status" class="waveform-badge">Ready to capture</span>
+    </summary>
+    <div class="waveform-content">
+      <div class="waveform-toolbar">
+        <div class="waveform-controls">
+          <label class="wf-field">
+            <span>Signal Preset</span>
+            <select id="waveform_signals" aria-label="Waveform signal preset">
+              <option value="cpu">Intel 8008 CPU &amp; Bus</option>
+              <option value="panel">Front Panel &amp; Substitution</option>
+              <option value="io">ASR-33 Teletype &amp; Pile LIFO</option>
+            </select>
+          </label>
+          <label class="wf-field">
+            <span>Cycles</span>
+            <input id="capture_cycles" type="number" min="1" max="65536" value="512" aria-label="Cycles to capture">
+          </label>
+          <button id="waveform_capture" class="hw-btn primary" type="button">Capture</button>
+          <button id="waveform_refresh" class="hw-btn" type="button" hidden>Reload</button>
+          <a id="waveform_download" class="wf-download" href="/waveform.fst" download="micral-n.fst" hidden>Download FST</a>
+        </div>
+        <div id="waveform_status" class="waveform-status" role="status">Click Capture to record RTL cycles into Surfer.</div>
+      </div>
+      <iframe id="surfer_frame" title="Surfer FST waveform viewer"></iframe>
+    </div>
+  </details>
+</div>
+
+<dialog id="helpDialog" aria-labelledby="helpTitle">
+  <div class="dialog-head">
+    <h2 id="helpTitle">Micral N Virtual Console Guide</h2>
+    <button id="helpClose" class="hw-btn small" type="button">Close</button>
+  </div>
+  <p>This panel models the optional R2E Visualization Console described in Chapter VI of the January 1974 Micral N User Manual, driving the Intel 8008 RTL over Verilator.</p>
+  <ul>
+    <li><strong>MO5 I/O Demo (default):</strong> Toggle Input Group 5 bit <strong>D7</strong> up, then press <strong>AUTO</strong>. Output Port 23 increments as the 8008 executes.</li>
+    <li><strong>MIC-01 Monitor ROM:</strong> With <code>MICRAL_IMAGE=build/micral_rom.hex</code>, click <strong>Boot MIC-01</strong> (or follow Manual II.3.1: enable <strong>SUB</strong> and step <code>44</code>, <code>30</code>, <code>3B</code> in <strong>CYCLE</strong> mode, disable <strong>SUB</strong>, press <strong>AUTO</strong>).</li>
+    <li><strong>Address Trap:</strong> Enter a hex address (<code>0000–3FFF</code>) and click <strong>TRAP</strong> to stop right after the instruction that retires at that PC.</li>
+    <li><strong>Waveform Capture:</strong> Expand the bottom <strong>Waveform Viewer</strong> bar, choose a signal preset and cycle count, and click <strong>Capture</strong> to record a live FST trace into the embedded Surfer viewer.</li>
+    <li><strong>Terminal CLI / TUI:</strong> Run <code>python3 host/panel_cli.py repl</code> or <code>python3 host/panel_tui.py</code> (or launch with <code>MICRAL_UI=tui</code> / <code>MICRAL_UI=cli</code>).</li>
+  </ul>
+</dialog>
+
+<script src="app.js"></script>
+<script src="waveform.js"></script>
 </body>
 </html>

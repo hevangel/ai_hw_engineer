@@ -17,7 +17,11 @@ LINUX12_BOOT_DISK=/path/to/bare LINUX12_ROOT_DISK=/path/to/color.gz \
 
 To select variant configurations, set `LINUX12_CPUS` on the same
 invocation. The names are `486a` for the Intel i486DX A-step opcode map,
-`486sx` for the early Intel i486SX, and `am486dx` for the AMD Am486DX Bx.
+`486sx` for the early Intel i486SX, `am486dx` for the AMD Am486DX Bx,
+`cx486dlc`, `cx486slc` and `cx486dx` for the Cyrix Cx486 models with their
+on-chip caches enabled, and `am5x86` or `am5x86wt` for the AMD Am5x86 in
+write-back or write-through mode. The Am5x86 runs at its bus pins with a 4x
+core clock while a second bus master snoops recently used lines.
 
 [Slackware 3.0 bare boot image](https://www.ibiblio.org/pub/historic-linux/distributions/slackware-3.0/bootdsks.144/bare)
  · [Slackware 3.0 color root image](https://www.ibiblio.org/pub/historic-linux/distributions/slackware-3.0/rootdsks/color.gz)
@@ -35,6 +39,10 @@ init, and printed `LINUX BRINGUP OK`. The archived `uname` reported release
 | 486 reference with Intel A-step opcodes | Word transactions | 77,463,552 | 2,134 | 455 | 452 |
 | i486SX | Word transactions | 77,463,552 | 2,134 | 455 | 452 |
 | Am486DX Bx | Word transactions | 77,463,552 | 2,134 | 455 | 452 |
+| Am5x86, write-back, 4x | Native pins | 23,486,464 | 668 | 455 | 452 |
+| Am5x86, write-through, 4x | Native pins | 24,420,352 | 695 | 455 | 452 |
+
+Clocks are bus clocks.
 
 The i386 lint and directed review passed, with 86 DX and 15 SX checks.
 The 486 reference suite also passed, including the existing Bochs and FreeDOS

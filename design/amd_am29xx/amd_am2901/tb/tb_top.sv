@@ -39,8 +39,8 @@ module tb_top (
   assign ram0_inputs={ram_hi[2:0],ram0_i};
   assign q0_inputs={q_hi[2:0],q0_i};
   assign ram3_inputs={multiply_i ? (sign_bits[3]^overflow_bits[3]):ram3_i,ram_lo[3:1]};
-  // The MSB shift input comes straight from RAM0: the slice keeps F settled
-  // through Q's clock edge (its phase timing), so no hold adapter is needed.
+  // Q15 takes F0 directly: the slice's Q master latch closes before the
+  // read latches reopen, so no setup/hold adapter is needed (race_top.sv).
   assign q3_inputs={multiply_i ? ram_lo[0]:q3_i,q_lo[3:1]};
   for (genvar slice=0;slice<4;slice++) begin: slices
     amd_am2901 dut (.cp_i(cp_i),.instruction_i(executed_instruction_o),.a_i(a_i),.b_i(b_i),.d_i(d_i[slice*4+:4]),
