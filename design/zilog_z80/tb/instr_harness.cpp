@@ -76,6 +76,8 @@ bool run_dut(Vzilog_z80& dut, const std::vector<uint8_t>& prog, int n_instr,
   g_mem[0x0002] = 0x01;
   for (size_t i = 0; i < prog.size(); i++) g_mem[0x0100 + i] = prog[i];
 
+  dut.ce_i = 1;
+
   dut.rst_n = 0;
   dut.bus_ready_i = 1;
   for (int i = 0; i < 4; i++) {
@@ -225,6 +227,8 @@ int main(int argc, char** argv) {
     z.port_in = io_in; z.port_out = io_out;
     z.pc = 0;
 
+    dut.ce_i = 1;
+
     dut.rst_n = 0; dut.bus_ready_i = 1;
     for (int i = 0; i < 4; i++) { dut.clk = 0; dut.eval(); dut.clk = 1; dut.eval(); }
     dut.rst_n = 1;
@@ -263,6 +267,8 @@ int main(int argc, char** argv) {
     z.read_byte = mem_read; z.write_byte = mem_write;
     z.port_in = io_in; z.port_out = io_out;
     z.pc = 0;
+
+    dut.ce_i = 1;
 
     dut.rst_n = 0; dut.bus_ready_i = 1;
     for (int i = 0; i < 4; i++) { dut.clk = 0; dut.eval(); dut.clk = 1; dut.eval(); }

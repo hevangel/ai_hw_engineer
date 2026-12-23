@@ -30,6 +30,7 @@ uint64_t g_instructions = 0;
 struct Dut {
   Vzilog_z80 d;
   void reset() {
+    d.ce_i = 1;
     d.rst_n = 0;
     d.bus_ready_i = 1;
     d.int_i = 0;

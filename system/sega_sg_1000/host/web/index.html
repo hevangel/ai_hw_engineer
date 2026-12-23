@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sega SG-1000</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Sega SG-1000</h1>
+  <span id="status">connecting…</span>
+</header>
+<main>
+  <section class="screen">
+    <canvas id="screen" width="256" height="192" aria-label="console video output"></canvas>
+  </section>
+  <section class="panel">
+    <div class="row">
+      <button id="btn_run">Run</button>
+      <button id="btn_step">Frame</button>
+      <button id="btn_pause" title="Console PAUSE button (NMI)">PAUSE</button>
+      <button id="btn_reset">Reset</button>
+      <button id="btn_sound">Sound on</button>
+    </div>
+    <div class="row">
+      <label>Cartridge <select id="cart_select"></select></label>
+      <button id="cart_load">Insert</button>
+    </div>
+    <div class="row">
+      <label>Your own image <input id="cart_file" type="file" accept=".sg,.bin,.rom"></label>
+    </div>
+    <table id="registers"></table>
+    <p class="help">Player 1: arrows, Z, X. Player 2: W A S D, G, H. PAUSE: P.</p>
+  </section>
+  <section class="waveform">
+    <label>Master clocks <input id="capture_cycles" type="number" min="1" max="200000" value="20000"></label>
+    <button id="waveform_capture">Capture waveform</button>
+    <a id="waveform_download" hidden>Download FST</a>
+    <span id="waveform_status"></span>
+    <iframe id="surfer_frame" hidden title="Surfer waveform viewer"></iframe>
+  </section>
+  <p id="error" hidden></p>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

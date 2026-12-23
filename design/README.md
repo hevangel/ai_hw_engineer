@@ -82,11 +82,13 @@ Sorted by first-introduced year; within a year, entries are grouped by company a
 | 1978 | Intel 8086 | 16-bit microprocessor; complete documented ISA and native digital BIU with independent physical-chip tests | [intel_8086](intel_8086_8088/intel_8086/) |
 | 1979 | Intel 8088 | 8-bit-bus 16-bit microprocessor; shared 8086 execution unit behind a four-byte byte-fetch BIU with independent physical-8088 tests | [intel_8088](intel_8086_8088/intel_8088/) |
 | 1978 | Motorola MC6809 | 8-bit microprocessor; full documented ISA (pages 1/2/3, indexed postbyte indirection, TFR/EXG, MUL, long branches, FIRQ/CWAI/SYNC) passing the hardware-validated reyco2000 functional and interrupt suites; formal bmc/prove/cover | [motorola_6809](motorola_6809/) |
+| 1979* | TI SN76489AN | Programmable sound generator: three tone channels, noise and per-channel attenuation; used by the Sega SG-1000 | [ti_sn76489](ti_sn76489/) |
 | 1979 (September announcement) | Motorola MC68000 | Work in progress: 16/32-bit processor; verification harness complete (SingleStepTests 680x0 suite, 1,000,060 single-instruction vectors) and RTL skeleton lint/synthesis clean; instruction classes land incrementally against the vectors | [motorola_68000](motorola_68000/) |
 | 1979* (family) | Intel 8237 / 8237A | Four-channel programmable DMA controller; original IBM PC BIOS integration | [intel_8237](intel_8237/) |
 | 1980 | Intel 8087 | Architectural numeric coprocessor core; 80-bit stack, original ESC instructions and transactional memory interface | [intel_8087](intel_8087/) |
 | 1980* / 1982* | Intel 8272 / 8272A | Four-drive decoded-media floppy controller; FM/MFM/CRC helpers and original IBM PC BIOS/DMA regression | [intel_8272](intel_8272/) |
 | By 1981* (data-book evidence; launch unconfirmed) | Motorola MC146818 | Real-time clock plus 64-byte CMOS RAM (the IBM PC AT RT/CMOS): BCD/binary calendar with leap years and daylight saving, alarm with don't-care codes, periodic interrupt/SQW, update cycle, RESET/PS pins, multiplexed Motorola bus; data-sheet reference model in lockstep (directed, 32 random seeds), IBM AT BIOS port 70h/71h sequences, formal, mutation check and synthesis | [motorola_mc146818](motorola_mc146818/) |
+| 1981* (with the TI-99/4A) | TI TMS9918A | Video display processor: four modes, 32 sprites, 16 KiB VRAM port; used by the Sega SG-1000 | [ti_tms9918a](ti_tms9918a/) |
 | 1982 | Intel 80286 | Work in progress: 24-bit CPU core with real and protected mode, physical-capture and PCE-286 oracle replays and IBM AT BIOS runs; see its README for what remains open | [intel_80286](intel_80286/) |
 | By 1982* (catalog evidence; launch year unconfirmed) | MOS Technology 6532 RIOT | 128-byte RAM, two eight-bit ports, interval timer and PA7 edge interrupts | [mos_6532](mos_6532/) |
 | 1982* (fitted to the 1982 Commodore 64; chip launch unconfirmed) | Commodore 906114-01 PLA (82S100) | C64 address decoder: RAM/ROM/I/O/color-RAM/cartridge selects for CPU and VIC cycles; all 65,536 input words checked against unchanged VICE memory tables, formal, nine mutants, synthesis; boots the original C64 ROMs cycle-exact against VICE | [commodore_906114](commodore_906114/) |
@@ -169,6 +171,10 @@ Sorted by first-introduced year; within a year, entries are grouped by company a
 ## Date provenance notes
 
 A year marked with an asterisk (`*`) is the earliest located dated documentation or announcement, not a claim of an exact commercial launch date; availability may have preceded or followed that document, and the uncertainty is retained rather than guessed. The notes below record the sources behind each index date and are grouped by company and chip series.
+
+### Texas Instruments: SN76489AN and TMS9918A
+
+Both years come from secondary sources; no TI launch announcement was located. The SN76489 is dated 1979 (some sources say 1980) by the [SN76489 history](https://en.wikipedia.org/wiki/Texas_Instruments_SN76489). The TMS9918A is dated with the June 1981 [TI-99/4A](https://en.wikipedia.org/wiki/TI-99/4A), its first known use; the original TMS9918 dates to 1979 ([TMS9918 history](https://en.wikipedia.org/wiki/TMS9918)). See [SN76489AN](ti_sn76489/README.md) and [TMS9918A](ti_tms9918a/README.md).
 
 ### AMD â€” Am9300
 ### MOS — 6522, 6530, 6532 and reconstruction series
