@@ -26,6 +26,8 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-23 - Z80: interrupt taken straight after EI when the bus stalls](2026-12-23-z80-ei-delay-stalled-bus.md)
+  The EI delay counted clocks, not instructions. Every interrupt test used a bus that was always ready.
 - [2026-12-23 - Z80: LDI and LDD flags taken from the bus during the write](2026-12-23-z80-ldi-flags-bus-value.md)
   The benches put memory data on the bus during writes and moved only zeros, which hid it. ZEXALL had not been run.
 

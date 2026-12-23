@@ -6,24 +6,17 @@
 // transfer per step, architectural state advances only on an acknowledged
 // transfer.
 //
-// Implemented: NOP; LD r,r'; LD r,n; LD rr,nn; LD r,(HL); LD (HL),r;
-// LD (HL),n; LD A,(BC)/(DE); LD (BC)/(DE),A; LD A,(nn); LD (nn),A;
-// LD HL,(nn); LD (nn),HL; LD SP,HL; the ALU group on registers, immediates and
-// (HL); INC/DEC (8-bit, 16-bit and (HL)); ADD HL,rr; DAA; CPL; SCF; CCF;
-// RLCA/RRCA/RLA/RRA; JR/JR cc/DJNZ; JP nn/JP cc,nn/JP (HL);
-// PUSH/POP/PUSH AF/POP AF; CALL/CALL cc/RET/RET cc/RST; EX AF,AF'/EX DE,HL/
-// EXX/EX (SP),HL; DI; EI; HALT; and the CB page on registers and on (HL)
-// including rotate/shift/RES/SET.
+// The whole NMOS instruction set is implemented: the primary, CB, ED, DD, FD,
+// DD-CB and FD-CB pages with their undocumented encodings, MEMPTR (WZ), the Q
+// latch behind SCF and CCF, the three interrupt modes, NMI and HALT.
 //
-// Not implemented yet (each raises sticky fault_o and never retires, so a
-// harness can tell "unimplemented" from "wrong"): BIT n,(HL) (its undocumented
-// F3/F5 source is the WZ register, a later milestone), the ED page, the DD/FD
-// index pages, block instructions, I/O, and interrupt entry.
+// Interrupts are accepted at an instruction boundary, before the next fetch is
+// requested. NMI runs one opcode fetch that is discarded. INT runs an
+// acknowledge cycle in every mode.
 //
 // ASSUMPTION: general registers and F are undefined after reset on the real
 // part; the model zeroes them so tests are reproducible.
-// ASSUMPTION: interrupt entry, the EI one-instruction delay and the Q-latch
-// effect on SCF/CCF are not implemented in this milestone.
+// In mode 0 only the RST instructions are modelled.
 module zilog_z80
 (
     input  logic        clk,
@@ -134,11 +127,10 @@ module zilog_z80
   logic [7:0]  ed_op;
 
   // Interrupt bookkeeping.
-  logic [1:0]  ei_block;    // blocks INT acceptance for one instruction after EI
+  logic        ei_block;    // EI ran last: no INT before the next instruction
   logic        nmi_prev;    // NMI edge detection
-  logic        int_nmi;     // current sequence is an NMI
   logic        nmi_pending; // latched NMI edge
-  logic [7:0]  iack_byte;
+  logic        fetch_busy;  // the fetch at this boundary is already on the bus
   logic [15:0] int_vec;
   logic        q_valid;     // the last instruction wrote F (Q latch)
 
@@ -148,7 +140,7 @@ module zilog_z80
 
   typedef enum logic [4:0] {
     S_FETCH, S_PFX, S_IMM1, S_IMM2, S_EXEC, S_MRD, S_MWR, S_ED, S_IORD, S_IOWR,
-    S_EXEC_ED, S_IDX, S_IDX_D, S_DCB_D, S_DCB_OP, S_IACK, S_IPUSH_HI,
+    S_EXEC_ED, S_IDX, S_IDX_D, S_DCB_D, S_DCB_OP, S_NMI, S_IACK, S_IPUSH_HI,
     S_IPUSH_LO, S_IVEC_LO, S_IVEC_HI, S_HALTED, S_FAULT
   } state_t;
   state_t state;
@@ -453,6 +445,16 @@ module zilog_z80
       .flags  (alu_f)
   );
 
+  // ------------------------------------------------------- interrupt acceptance
+  // The decision is made once, before the fetch of the next instruction is
+  // requested. A request on the bus is never dropped.
+  logic boundary, take_nmi, take_int;
+  always_comb begin
+    boundary = (state == S_FETCH) && !fetch_busy;
+    take_nmi = boundary && nmi_pending;
+    take_int = boundary && !nmi_pending && int_i && iff1 && !ei_block;
+  end
+
   // ------------------------------------------------------------------- Q latch
   // True if the instruction that just completed wrote F. POP AF and EX AF,AF'
   // load it as a register and do not count.
@@ -481,12 +483,14 @@ module zilog_z80
     bus_m1_o     = 1'b0;
 
     case (state)
-      S_FETCH, S_PFX, S_IMM1, S_IMM2, S_ED, S_IDX, S_IDX_D, S_DCB_D, S_DCB_OP: begin
+      S_FETCH, S_NMI, S_PFX, S_IMM1, S_IMM2, S_ED, S_IDX, S_IDX_D, S_DCB_D,
+      S_DCB_OP: begin
+        bus_req_o   = !(take_nmi || take_int);
         bus_write_o = 1'b0;
         bus_addr_o  = pc;
         // Opcode fetches are M1 cycles; operand reads are not.
-        bus_m1_o    = (state == S_FETCH) || (state == S_PFX) ||
-                      (state == S_ED) || (state == S_IDX);
+        bus_m1_o    = (state == S_FETCH) || (state == S_NMI) ||
+                      (state == S_PFX) || (state == S_ED) || (state == S_IDX);
       end
       S_MRD: begin
         bus_write_o = 1'b0;
@@ -502,7 +506,7 @@ module zilog_z80
       end
       S_IACK: begin
         bus_write_o  = 1'b0;
-        bus_addr_o   = 16'h0000;   // the device supplies the byte on the data bus
+        bus_addr_o   = pc;         // the device supplies the byte on the data bus
         bus_io_o     = 1'b1;
         bus_intack_o = 1'b1;
       end
@@ -584,7 +588,7 @@ module zilog_z80
   logic [4:0] cmp_nib;
   logic       cmp_h;
   logic [7:0] blk_sum;
-  logic [15:0] pc_rep;
+  logic [15:0] pc_next, pc_rep;
   logic [7:0]  b_dec;
   logic        bc_more;
 
@@ -598,6 +602,7 @@ module zilog_z80
     cmp_res   = a - bus_rdata_i;
     cmp_res_h = cmp_res - {7'h00, cmp_h};
     blk_sum   = a + aux_lo;               // LDI/LDD: the byte that was read
+    pc_next   = pc + 16'd1;
     pc_rep    = pc - 16'd2;               // address of a repeating instruction
     b_dec     = b - 8'h01;
     bc_more   = ({b, c} != 16'h0001);
@@ -642,6 +647,44 @@ module zilog_z80
   // The sequencer is the only caller of wr_hl/wr_r, so their writes belong to
   // this process even though Verilator reports them separately.
   /* verilator lint_off MULTIDRIVEN */
+  // First byte of an instruction.
+  task automatic decode_first(input logic [7:0] op);
+    ir    <= op;
+    imm1  <= 8'h00;
+    imm2  <= 8'h00;
+    is_ed <= (op == 8'hED);
+    pfx   <= 2'd0;
+    if (op == 8'hCB) begin
+      state <= S_PFX;
+    end else if (op == 8'hED) begin
+      state <= S_ED;
+    end else if (op == 8'hDD) begin
+      pfx   <= 2'd1;
+      state <= S_IDX;
+    end else if (op == 8'hFD) begin
+      pfx   <= 2'd2;
+      state <= S_IDX;
+    end else if (!supported(op)) begin
+      fault_o <= 1'b1;
+      state   <= S_FAULT;
+    end else if (imm_count(op) == 2'd0) begin
+      state <= S_EXEC;
+    end else begin
+      state <= S_IMM1;
+    end
+  endtask
+
+  // Start the push of PC that leads to the address in target.
+  task automatic push_pc(input logic [15:0] target);
+    saved16  <= target;
+    mem_addr <= sp - 16'd1;
+    mem_data <= pc[15:8];
+    aux_lo   <= pc[7:0];
+    sp       <= sp - 16'd1;
+    mem_op   <= MO_IPUSH_HI;
+    state    <= S_IPUSH_HI;
+  endtask
+
   always_ff @(posedge clk) begin
     if (!rst_n) begin
       state    <= S_FETCH;
@@ -658,11 +701,16 @@ module zilog_z80
       halted   <= 1'b0;
       fault_o  <= 1'b0;
       retire_o <= 1'b0;
-      ei_block <= 2'd0;
+      ei_block <= 1'b0;
+      fetch_busy <= 1'b0;
       q_valid  <= 1'b0;
+      is_ed    <= 1'b0;
+      ed_op    <= 8'h00;
+      pfx      <= 2'd0;
+      disp     <= 8'h00;
+      int_vec  <= 16'h0000;
       nmi_prev <= 1'b0;
       nmi_pending <= 1'b0;
-      int_nmi  <= 1'b0;
       ir       <= 8'h00;
       cb_op    <= 8'h00;
       imm1     <= 8'h00;
@@ -680,80 +728,38 @@ module zilog_z80
     end else begin
       retire_o <= 1'b0;
       if (retire_o) q_valid <= writes_f;
-      if (nmi_i && !nmi_prev) nmi_pending <= 1'b1;   // edge-triggered and latched
       nmi_prev <= nmi_i;
+      nmi_pending <= (nmi_pending && !take_nmi) || (nmi_i && !nmi_prev);   // edge, latched
+      if (state == S_FETCH) fetch_busy <= bus_req_o && !bus_ready_i;
 
-      case (state)
+      if (take_nmi) begin
+        // IFF2 keeps its value (Young, section 5.3), so that RETN can restore
+        // IFF1 even after a nested NMI.
+        iff1    <= 1'b0;
+        halted  <= 1'b0;
+        q_valid <= 1'b0;
+        state   <= S_NMI;
+      end else if (take_int) begin
+        iff1    <= 1'b0;
+        iff2    <= 1'b0;
+        halted  <= 1'b0;
+        q_valid <= 1'b0;
+        state   <= S_IACK;
+      end else case (state)
         // ------------------------------------------------------------ fetch
         S_FETCH: begin
-          // EI defers recognition by exactly one instruction.
-          if (ei_block != 2'd0) ei_block <= ei_block - 2'd1;
-          // Interrupt acceptance happens at an instruction boundary, before the
-          // next opcode fetch. NMI wins over INT.
-          if (nmi_pending && bus_ready_i) begin
-            nmi_pending <= 1'b0;
-            int_nmi  <= 1'b1;
-            saved16  <= 16'h0066;
-            mem_addr <= sp - 16'd1;
-            mem_data <= pc[15:8];
-            aux_lo   <= pc[7:0];
-            sp       <= sp - 16'd1;
-            iff2     <= iff1;
-            iff1     <= 1'b0;
-            halted   <= 1'b0;
-            mem_op   <= MO_IPUSH_HI;
-            state    <= S_IPUSH_HI;
-          end else if (int_i && iff1 && (ei_block == 2'd0) && bus_ready_i) begin
-            iff1 <= 1'b0;
-            iff2 <= 1'b0;
-            halted <= 1'b0;
-            int_nmi <= 1'b0;
-            if (im == 2'd1) begin
-              saved16  <= 16'h0038;
-              mem_addr <= sp - 16'd1;
-              mem_data <= pc[15:8];
-              aux_lo   <= pc[7:0];
-              sp       <= sp - 16'd1;
-              mem_op   <= MO_IPUSH_HI;
-              state    <= S_IPUSH_HI;
-            end else begin
-              // IM 0 and IM 2 both read a byte from the interrupting device.
-              mem_op <= MO_IACK;
-              state  <= S_IACK;
-            end
-          end else if (bus_ready_i) begin
-            ir    <= bus_rdata_i;
-            pc    <= pc + 16'd1;
-            r_reg <= {r_reg[7], r_reg[6:0] + 7'd1};
-            imm1  <= 8'h00;
-            imm2  <= 8'h00;
-            is_ed <= (bus_rdata_i == 8'hED);
-            pfx   <= 2'd0;
-            if (bus_rdata_i == 8'hCB) begin
-              state <= S_PFX;
-            end else if (bus_rdata_i == 8'hED) begin
-              state <= S_ED;
-            end else if (bus_rdata_i == 8'hDD) begin
-              pfx   <= 2'd1;
-              state <= S_IDX;
-            end else if (bus_rdata_i == 8'hFD) begin
-              pfx   <= 2'd2;
-              state <= S_IDX;
-            end else if (!supported(bus_rdata_i)) begin
-              fault_o <= 1'b1;
-              state   <= S_FAULT;
-            end else if (imm_count(bus_rdata_i) == 2'd0) begin
-              state <= S_EXEC;
-            end else begin
-              state <= S_IMM1;
-            end
+          if (bus_ready_i) begin
+            pc       <= pc + 16'd1;
+            r_reg    <= {r_reg[7], r_reg[6:0] + 7'd1};
+            ei_block <= 1'b0;              // the instruction after EI has started
+                  decode_first(bus_rdata_i);
           end
         end
 
         S_PFX: begin
           if (bus_ready_i) begin
             cb_op <= bus_rdata_i;
-            pc    <= pc + 16'd1;
+            pc    <= pc_next;
             r_reg <= {r_reg[7], r_reg[6:0] + 7'd1};
             state <= S_EXEC;
           end
@@ -762,7 +768,7 @@ module zilog_z80
         S_IMM1: begin
           if (bus_ready_i) begin
             imm1  <= bus_rdata_i;
-            pc    <= pc + 16'd1;
+            pc    <= pc_next;
             // The ED page only uses this path for its two-byte (nn) forms; a
             // primary-page instruction's count comes from its own opcode.
             if (is_ed ? 1'b1 : (imm_count(ir) == 2'd2))
@@ -775,7 +781,7 @@ module zilog_z80
         S_IMM2: begin
           if (bus_ready_i) begin
             imm2  <= bus_rdata_i;
-            pc    <= pc + 16'd1;
+            pc    <= pc_next;
             state <= is_ed ? S_EXEC_ED : S_EXEC;
           end
         end
@@ -784,7 +790,7 @@ module zilog_z80
         S_IDX: begin
           if (bus_ready_i) begin
             ir    <= bus_rdata_i;
-            pc    <= pc + 16'd1;
+            pc    <= pc_next;
             r_reg <= {r_reg[7], r_reg[6:0] + 7'd1};
             q_valid <= 1'b0;               // a prefix counts as leaving F alone
             imm1  <= 8'h00;
@@ -815,7 +821,7 @@ module zilog_z80
         S_IDX_D: begin
           if (bus_ready_i) begin
             disp  <= bus_rdata_i;
-            pc    <= pc + 16'd1;
+            pc    <= pc_next;
             // LD (IX+d),n still needs its immediate byte after the displacement.
             state <= (ir == 8'h36) ? S_IMM1 : S_EXEC;
           end
@@ -824,7 +830,7 @@ module zilog_z80
         S_DCB_D: begin
           if (bus_ready_i) begin
             disp  <= bus_rdata_i;
-            pc    <= pc + 16'd1;
+            pc    <= pc_next;
             state <= S_DCB_OP;
           end
         end
@@ -832,7 +838,7 @@ module zilog_z80
         S_DCB_OP: begin
           if (bus_ready_i) begin
             cb_op <= bus_rdata_i;
-            pc    <= pc + 16'd1;
+            pc    <= pc_next;
             // The opcode byte of DD CB d op is not an M1 fetch: R is unchanged.
             state <= S_EXEC;
           end
@@ -842,7 +848,7 @@ module zilog_z80
         S_ED: begin
           if (bus_ready_i) begin
             ed_op <= bus_rdata_i;
-            pc    <= pc + 16'd1;
+            pc    <= pc_next;
             r_reg <= {r_reg[7], r_reg[6:0] + 7'd1};
             // Only the 16-bit (nn) loads/stores take immediate bytes.
             if ((bus_rdata_i[7:6] == 2'b01) && (bus_rdata_i[2:0] == 3'd3))
@@ -937,7 +943,7 @@ module zilog_z80
             retire_o <= 1'b1;
             state    <= S_FETCH;
           end else if (ir == 8'hFB) begin
-            iff1 <= 1'b1; iff2 <= 1'b1; ei_block <= 2'd1;
+            iff1 <= 1'b1; iff2 <= 1'b1; ei_block <= 1'b1;
             retire_o <= 1'b1;
             state    <= S_FETCH;
           end else if (ir == 8'hE9) begin
@@ -1687,20 +1693,23 @@ module zilog_z80
         end
 
         // ------------------------------------------------------ interrupt entry
+        // NMI: the opcode fetch happens and its byte is ignored.
+        S_NMI: begin
+          if (bus_ready_i) begin
+            r_reg <= {r_reg[7], r_reg[6:0] + 7'd1};
+            push_pc(16'h0066);
+          end
+        end
+
         S_IACK: begin
           if (bus_ready_i) begin
-            iack_byte <= bus_rdata_i;
+            r_reg <= {r_reg[7], r_reg[6:0] + 7'd1};
             if (im == 2'd0) begin
-              // IM 0 executes the supplied byte; RST forms are modelled, other
-              // opcodes are treated as a no-op (documented limitation).
-              saved16  <= ((bus_rdata_i & 8'hC7) == 8'hC7)
-                              ? {8'h00, (bus_rdata_i & 8'h38)} : pc;
-              mem_addr <= sp - 16'd1;
-              mem_data <= pc[15:8];
-              aux_lo   <= pc[7:0];
-              sp       <= sp - 16'd1;
-              mem_op   <= MO_IPUSH_HI;
-              state    <= S_IPUSH_HI;
+              // Only the RST forms are modelled; other bytes return to PC.
+              push_pc(((bus_rdata_i & 8'hC7) == 8'hC7)
+                          ? {8'h00, (bus_rdata_i & 8'h38)} : pc);
+            end else if (im == 2'd1) begin
+              push_pc(16'h0038);
             end else begin
               int_vec  <= {i_reg, bus_rdata_i};
               mem_addr <= {i_reg, bus_rdata_i};
@@ -1720,15 +1729,7 @@ module zilog_z80
         end
 
         S_IVEC_HI: begin
-          if (bus_ready_i) begin
-            saved16  <= {bus_rdata_i, aux_lo};
-            mem_addr <= sp - 16'd1;
-            mem_data <= pc[15:8];
-            aux_lo   <= pc[7:0];
-            sp       <= sp - 16'd1;
-            mem_op   <= MO_IPUSH_HI;
-            state    <= S_IPUSH_HI;
-          end
+          if (bus_ready_i) push_pc({bus_rdata_i, aux_lo});
         end
 
         S_IPUSH_HI: begin
@@ -1750,7 +1751,6 @@ module zilog_z80
         end
 
         S_HALTED: begin
-          retire_o <= 1'b0;
           // HALT is left by any accepted interrupt.
           if (nmi_i || (int_i && iff1)) begin
             halted <= 1'b0;
@@ -1808,9 +1808,16 @@ module zilog_z80
       if ($past(halted) && $past(rst_n) && !$past(int_i) && !$past(nmi_i))
         assert (pc == $past(pc));
 
+      // No maskable interrupt is accepted between EI and the next instruction,
+      // or without IFF1. ei_block is set by EI and cleared by a completed fetch.
+      if (state == S_IACK && $past(state) != S_IACK && $past(rst_n))
+        assert ($past(iff1) && !$past(ei_block) && $past(int_i) && !iff1 && !iff2);
+      if ($past(ei_block) && !ei_block && $past(rst_n))
+        assert ($past(bus_ready_i) && $past(bus_m1_o));
+
       // A stalled transfer keeps address, direction, data and space stable.
       if ($past(bus_req_o) && !$past(bus_ready_i) && $past(rst_n))
-        assert (bus_addr_o == $past(bus_addr_o) &&
+        assert (bus_req_o && bus_addr_o == $past(bus_addr_o) &&
                 bus_write_o == $past(bus_write_o) &&
                 bus_wdata_o == $past(bus_wdata_o) &&
                 bus_io_o == $past(bus_io_o));
@@ -1821,6 +1828,8 @@ module zilog_z80
       cover (bus_req_o && bus_write_o);        // a store happens
       cover (bus_req_o && !bus_write_o);       // a fetch or read happens
       cover (halted);                          // HALT is reached
+      cover (state == S_IACK);                 // INT is accepted
+      cover (state == S_NMI);                  // NMI is accepted
       cover (sp != 16'h0000);                  // stack traffic changes SP
     end
   end
