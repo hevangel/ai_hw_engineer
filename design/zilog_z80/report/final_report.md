@@ -130,3 +130,13 @@ are the repository scaffold entry points.
 
 This report is replaced as milestones land; each entry will cite the exact
 command, input hashes and observed output.
+
+## Addendum: clock enable and instruction-timed wrapper (SG-1000)
+
+`ce_i` was added to the core (`zilog_z80_native` ties it high) with
+`src/zilog_z80_timed.sv`. Re-run on Verilator 5.020 (width warnings waived):
+ALU differential 648,328 cases, instruction differential 7,168 compared,
+interrupt and native-timing tests, all passing; formal bmc/prove/cover passed
+on a temporary copy of the configuration using yices and `proc -norom`.
+`scripts/run_timing.sh`: 10,640 instruction cases, 18 HALT skipped, 0
+mismatches. The CP/M exerciser step and Z80 synthesis were not re-run.

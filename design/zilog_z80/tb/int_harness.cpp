@@ -26,6 +26,7 @@ struct Dut {
   int cycles = 0;
 
   void reset() {
+    d.ce_i = 1;
     d.rst_n = 0;
     d.bus_ready_i = 1;
     d.int_i = 0;
