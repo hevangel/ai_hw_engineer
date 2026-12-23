@@ -8,42 +8,42 @@ assist: fp mov FT0, -, ST0 %fpi         ; ends here when the exception is unmask
 
 .entry dc /0 mem
         lea T2, M %fpi
-        ld.d T0, SEG:[T2]{a} %fpi
+        ld.d T0, SEG:[T2]{a} %fpi %al8
         ld.d T1, SEG:[T2+4]{a}
         fp add.f64 ST0, ST0, T0:T1 %fpi %end
 .entry dc /1 mem
         lea T2, M %fpi
-        ld.d T0, SEG:[T2]{a} %fpi
+        ld.d T0, SEG:[T2]{a} %fpi %al8
         ld.d T1, SEG:[T2+4]{a}
         fp mul.f64 ST0, ST0, T0:T1 %fpi %end
 .entry dc /2 mem
         lea T2, M %fpi
-        ld.d T0, SEG:[T2]{a} %fpi
+        ld.d T0, SEG:[T2]{a} %fpi %al8
         ld.d T1, SEG:[T2+4]{a}
         fp com.f64 -, ST0, T0:T1 %fpi %end
 .entry dc /3 mem
         lea T2, M %fpi
-        ld.d T0, SEG:[T2]{a} %fpi
+        ld.d T0, SEG:[T2]{a} %fpi %al8
         ld.d T1, SEG:[T2+4]{a}
         fp com.f64 -, ST0, T0:T1 %fpi %pop %end
 .entry dc /4 mem
         lea T2, M %fpi
-        ld.d T0, SEG:[T2]{a} %fpi
+        ld.d T0, SEG:[T2]{a} %fpi %al8
         ld.d T1, SEG:[T2+4]{a}
         fp sub.f64 ST0, ST0, T0:T1 %fpi %end
 .entry dc /5 mem
         lea T2, M %fpi
-        ld.d T0, SEG:[T2]{a} %fpi
+        ld.d T0, SEG:[T2]{a} %fpi %al8
         ld.d T1, SEG:[T2+4]{a}
         fp subr.f64 ST0, ST0, T0:T1 %fpi %end
 .entry dc /6 mem
         lea T2, M %fpi
-        ld.d T0, SEG:[T2]{a} %fpi
+        ld.d T0, SEG:[T2]{a} %fpi %al8
         ld.d T1, SEG:[T2+4]{a}
         fp div.f64 ST0, ST0, T0:T1 %fpi %end
 .entry dc /7 mem
         lea T2, M %fpi
-        ld.d T0, SEG:[T2]{a} %fpi
+        ld.d T0, SEG:[T2]{a} %fpi %al8
         ld.d T1, SEG:[T2+4]{a}
         fp divr.f64 ST0, ST0, T0:T1 %fpi %end
 .entry da /0 mem
@@ -114,23 +114,23 @@ assist: fp mov FT0, -, ST0 %fpi         ; ends here when the exception is unmask
 ; ---- Loads
 .entry dd /0 mem
         lea T2, M %fpi
-        ld.d T0, SEG:[T2]{a} %fpi
+        ld.d T0, SEG:[T2]{a} %fpi %al8
         ld.d T1, SEG:[T2+4]{a}
         fp mov.f64 STN, -, T0:T1 %fpi %push %end
 .entry db /5 mem
         lea T2, M %fpi
-        ld.d T0, SEG:[T2]{a} %fpi
+        ld.d T0, SEG:[T2]{a} %fpi %al8
         ld.d T1, SEG:[T2+4]{a}
         ld.w T3, SEG:[T2+8]{a}
         fp mov.x80 STN, T3, T0:T1 %fpi %push %end
 .entry df /5 mem
         lea T2, M %fpi
-        ld.d T0, SEG:[T2]{a} %fpi
+        ld.d T0, SEG:[T2]{a} %fpi %al8
         ld.d T1, SEG:[T2+4]{a}
         fp ild.i64 STN, -, T0:T1 %fpi %push %end
 .entry df /4 mem
         lea T2, M %fpi
-        ld.d T0, SEG:[T2]{a} %fpi
+        ld.d T0, SEG:[T2]{a} %fpi %al8
         ld.d T1, SEG:[T2+4]{a}
         ld.w T3, SEG:[T2+8]{a}
         fp bld STN, T3, T0:T1 %fpi %push %end
@@ -147,21 +147,21 @@ assist: fp mov FT0, -, ST0 %fpi         ; ends here when the exception is unmask
         st.d SEG:[T2]{a}, T0 %pop %end
 .entry dd /2 mem
         lea T2, M %fpi
-        probe.d SEG:[T2]{a} %fpi
+        probe.d SEG:[T2]{a} %fpi %al8
         probe.d SEG:[T2+4]{a}
         fp std T0:T1, ST0 %fpi
         st.d SEG:[T2]{a}, T0
         st.d SEG:[T2+4]{a}, T1 %end
 .entry dd /3 mem
         lea T2, M %fpi
-        probe.d SEG:[T2]{a} %fpi
+        probe.d SEG:[T2]{a} %fpi %al8
         probe.d SEG:[T2+4]{a}
         fp std T0:T1, ST0 %fpi
         st.d SEG:[T2]{a}, T0
         st.d SEG:[T2+4]{a}, T1 %pop %end
 .entry db /7 mem
         lea T2, M %fpi
-        probe.d SEG:[T2]{a} %fpi
+        probe.d SEG:[T2]{a} %fpi %al8
         probe.d SEG:[T2+4]{a}
         probe.w SEG:[T2+8]{a}
         fp stxm T0:T1, ST0 %fpi
@@ -191,14 +191,14 @@ assist: fp mov FT0, -, ST0 %fpi         ; ends here when the exception is unmask
         st.d SEG:[T2]{a}, T0 %pop %end
 .entry df /7 mem
         lea T2, M %fpi
-        probe.d SEG:[T2]{a} %fpi
+        probe.d SEG:[T2]{a} %fpi %al8
         probe.d SEG:[T2+4]{a}
         fp ist64 T0:T1, ST0 %fpi
         st.d SEG:[T2]{a}, T0
         st.d SEG:[T2+4]{a}, T1 %pop %end
 .entry df /6 mem
         lea T2, M %fpi
-        probe.d SEG:[T2]{a} %fpi
+        probe.d SEG:[T2]{a} %fpi %al8
         probe.d SEG:[T2+4]{a}
         probe.w SEG:[T2+8]{a}
         fp bst T0:T1, ST0 %fpi

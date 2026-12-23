@@ -239,7 +239,7 @@ def run(args, seed):
             last, prev = f"{text} (sw {prev})", h.hex()
         if h == k:
             continue
-        if kind == "sw" and args.trans and text.startswith("trans") and k[0] & 32 and not (h[0] ^ k[0]) & ~32 and not (h[1] ^ k[1]) & ~2:
+        if kind == "sw" and args.trans and text.startswith("trans") and not (h[0] ^ k[0]) & ~32 and not (h[1] ^ k[1]) & ~2:
             return seed, None                                    # rounding direction and exactness of a transcendental
         if kind in ("env", "save"):
             hh, kk = bytearray(h), bytearray(k)

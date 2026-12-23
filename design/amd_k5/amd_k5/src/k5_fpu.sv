@@ -571,7 +571,7 @@ module k5_fpu
                             if ((n1.z && m1.z) || (n1.inf && m1.inf)) begin iskip <= 1; si.sp <= 1; si.sv <= INDEF; si.ex <= c1.um ? 6'd0 : 6'd1; end
                             else if (n1.inf || m1.z) begin
                                 iskip <= 1; si.sp <= 1; si.sv <= '{sb, 17'h1ffff, 64'h8000000000000000};
-                                if (m1.z && !n1.inf && !c1.um) si.ex[2] <= 1;
+                                if (m1.z && !n1.inf && !c1.um) si.ex <= 6'd4;     // before a denormal operand
                             end else if (n1.z || m1.inf) begin iskip <= 1; si.sp <= 1; si.sv <= '{sb, 17'd0, 64'd0}; end
                         end
                     end
@@ -699,17 +699,18 @@ module k5_fpu
         end
         if (!rst_n) ov <= 0;
     end
-    logic isstore, abort;
+    logic isstore, abort, nost;
     always_comb begin
         isstore = oc.op == F_STS || oc.op == F_STD;
-        abort = |(oex[2:0] & ~oc.mk[2:0]) || (isstore && |(oex[4:3] & ~oc.mk[4:3]));
+        nost = isstore && |(oex[4:3] & ~oc.mk[4:3]);     // nothing stored, so nothing was rounded either
+        abort = |(oex[2:0] & ~oc.mk[2:0]) || nost;
         rl = '0; rh = '0;
         rl.v = ov; rl.tag = oc.tl; rl.fp = !o.raw;
         rh.v = ov; rh.tag = oc.th; rh.fp = !o.raw;
         {rh.d, rl.d} = of;
         if (o.raw) begin rl.d = {9'b0, o.rlo}; rh.d = {9'b0, o.rhi}; end
         rh.f = o.f; rl.f = o.f;
-        rh.fx = {abort, !oc.um, o.ccv, o.cc[2], o.cc[1], oc1, o.cc[0], o.sf, oex};
+        rh.fx = {abort, !oc.um, o.ccv, o.cc[2], o.cc[1], oc1 && !nost, o.cc[0], o.sf, oex[5] && !nost, oex[4:0]};
         if (oc.op == F_IMUL || oc.op == F_UMUL) rh.fx = 0;
     end
 endmodule

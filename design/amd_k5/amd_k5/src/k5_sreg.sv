@@ -183,6 +183,7 @@ module k5_sreg
         dr6[3:0] <= dr6[3:0] | dr6set;
         if (dr6bs) dr6[14] <= 1;
         if (dr6bd) dr6[13] <= 1;
+        if (evload && evvec == 1) dr7[13] <= 0;      // general detect ends with the trap
         if (fpv) begin fip <= fpip; fcs <= seg[S_CS].sel; fop <= fpop; end
         if (fdv) begin fdp <= fda; fds <= fdsn; end
         if (fxv) begin

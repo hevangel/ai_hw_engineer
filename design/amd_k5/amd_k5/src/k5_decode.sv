@@ -153,6 +153,10 @@ module k5_decode
                     if (!cc[0].tb && cc[0].op[7:3] == 5'h1b && nofp) begin
                         x.vec = 7; x.eip = ieip[0]; x.neip = ineip[0];
                         nr[0] = x; nn = 1; one = 1;
+                    end else if (cc[0].lock && !(cc[0].mem && (cc[0].tb ? cc[0].op inside {8'hab, 8'hb3, 8'hbb, 8'hb0, 8'hb1, 8'hc0, 8'hc1, 8'hc7} :
+                                                               cc[0].op[7:1] == 7'h43))) begin
+                        x.vec = 6; x.eip = ieip[0]; x.neip = ineip[0];
+                        nr[0] = x; nn = 1; one = 1;
                     end else if (rn == 0) begin
                         ustart = 1;
                         eat = pos[0] + len[0]; neip_q = ipt[0] ? itgt[0] - csbase : ineip[0]; tpop = tpop + 3'(ipt[0]);

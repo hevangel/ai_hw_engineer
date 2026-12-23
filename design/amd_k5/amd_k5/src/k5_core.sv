@@ -110,7 +110,7 @@ module k5_core
                 .bad, .ubr_bad, .btag, .beip, .bfst, .kill, .flush, .flushx, .flush_eip, .flush_fst, .flush_arch, .ev, .ev_addr, .ev_mrm, .ev_neip,
                 .we, .wa, .wd, .eipwn, .eipv, .eipn, .done, .evload, .evvec, .everr, .evist, .evrf, .cr2v, .cr2n, .dr6set, .dr6bs, .dr6bd,
                 .iov, .ioin, .iop, .fpv, .fpop, .fpip, .fdv, .fda, .fdsn, .fxv, .fx, .fstv, .fstn, .ftagc, .r_esi, .r_ecx, .r_edi,
-                .cr0, .cr4, .efl, .aeip, .seg, .fes, .dlv, .eipw, .nmim, .smm, .ovec, .inhib, .afst, .haltclr, .smi_halt,
+                .cr0, .cr4, .efl, .aeip, .seg, .fes, .dlv, .eipw, .nmim, .smm, .ovec, .ovx(oist[2:1] == 0), .inhib, .afst, .haltclr, .smi_halt,
                 .i_init, .i_nmi, .i_smi, .i_flush, .i_mc, .i_intr, .i_stop, .i_rs, .i_smc, .ignne,
                 .t_init, .t_nmi, .t_smi, .t_flush, .t_mc, .t_smc, .ferr, .cop, .cdone, .csrc, .ctgt, .ccs, .btrace, .halted, .shut, .t_n, .t_f, .t_ev);
     assign t_eip = aeip;

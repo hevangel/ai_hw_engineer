@@ -216,29 +216,37 @@ calli:  st.v SS:[ESP+NOSB]{s}, T0
         loope.a T0 %end
 
 ; ---- Bit operations with a register offset in memory, double shifts
+; Byte offset of the word or doubleword that holds bit REG
+bitof:  sj !OSZ bitof1
+        bitoff.d T0, REG
+        ret
+bitof1: movsx.d T0, REG.w
+        sar.d T0, T0, #3
+        and.d T0, T0, #0xfffffffe
+        ret
 .entry 0f a3 mem
         lea T1, M
-        bitoff.v T0, REG
+        call bitof
         add.a T1, T1, T0
         ld.v T2, SEG:[T1]{a}
         bt.v^ -, T2, REG %end
 .entry 0f ab mem
         lea T1, M
-        bitoff.v T0, REG
+        call bitof
         add.a T1, T1, T0
         ldm.v T2, SEG:[T1]{a} %lock
         bts.v^ T3, T2, REG
         std.v T3 %lock %end
 .entry 0f b3 mem
         lea T1, M
-        bitoff.v T0, REG
+        call bitof
         add.a T1, T1, T0
         ldm.v T2, SEG:[T1]{a} %lock
         btr.v^ T3, T2, REG
         std.v T3 %lock %end
 .entry 0f bb mem
         lea T1, M
-        bitoff.v T0, REG
+        call bitof
         add.a T1, T1, T0
         ldm.v T2, SEG:[T1]{a} %lock
         btc.v^ T3, T2, REG
@@ -290,7 +298,7 @@ cxr1:   mov.o RM, REG %end
         mov.o RM, T1 %end
 .entry 0f c7 /1 mem
         lea T4, M
-        ldm.d T0, SEG:[T4]{a} %lock
+        ldm.d T0, SEG:[T4]{a} %lock %al8
         ldm.d T1, SEG:[T4+4]{a} %lock
         sub! T2, T0, EAX
         sub T3, T1, EDX

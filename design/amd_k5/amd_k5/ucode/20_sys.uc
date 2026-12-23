@@ -390,8 +390,8 @@ iretp1: call retcs
         wrsr NMIM, #0
         goto setcs
 ireto:  call retss
-        call iretfl
         call setss
+        call iretfl
         wrsr CPLO, T10
         sync
         wrsr NMIM, #0

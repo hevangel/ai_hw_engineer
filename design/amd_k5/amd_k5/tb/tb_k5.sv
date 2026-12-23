@@ -67,6 +67,8 @@ module tb_k5 (
                 cyc, te, dut.core.reorder.rc, dut.core.reorder.hd, dut.core.reorder.ret, dut.core.q_n, dut.core.q_pop, dut.core.dec.useq.act, dut.core.dec.useq.pend, dut.core.dec.useq.pc,
                 dut.core.dec.cnt, dut.core.f_n, dut.core.mem.st, dut.core.dq.v, dut.core.ds.v, dut.core.ds.nack, dut.core.ds.fault, dut.core.cq.v, dut.core.cack, dut.core.iq.v,
                 dut.core.flush ? "F" : ".", dut.core.ev ? "E" : ".", dut.core.bad ? "B" : ".", dut.core.ubr_bad ? "U" : ".", dut.core.kill);
+            if ($test$plusargs("seg")) $display("         ss %x base %x lim %x attr %x nul %b cs %x efl %x cpl %0d ev %b%b we %b wa %x wd %x", dut.core.seg[2].sel, dut.core.seg[2].base, dut.core.seg[2].limit, dut.core.seg[2].attr, dut.core.seg[2].nul,
+                dut.core.seg[1].sel, dut.core.efl, dut.core.cpl, dut.core.ev, dut.core.sreg.evload, dut.core.sreg.we, dut.core.sreg.wa, dut.core.sreg.wd);
             if ($test$plusargs("fet")) begin
                 $display("         fet la %x lis %x run %b pp %x bnd %b pc0 %b:%x q%b pc1 %b:%x q%b take %0d want %b %x busy %b", dut.core.fetch.la, dut.core.fetch.lis, dut.core.fetch.run, dut.core.fetch.pp, dut.core.fetch.bound,
                     dut.core.fetch.pc[0].v, {dut.core.fetch.pc[0].la, 5'b0}, dut.core.fetch.pc[0].qv, dut.core.fetch.pc[1].v, {dut.core.fetch.pc[1].la, 5'b0}, dut.core.fetch.pc[1].qv, dut.core.fetch.f_take, dut.core.fetch.want, {dut.core.fetch.want_la, 3'b0}, dut.core.fetch.busy);

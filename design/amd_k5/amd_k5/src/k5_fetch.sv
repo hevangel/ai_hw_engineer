@@ -207,6 +207,8 @@ module k5_fetch
             la <= la + 32'(f_take);
             if (f_pt && f_take == f_n) begin la <= f_ptgt; lis <= f_ptgt; bound <= 1; end
         end
+        // Delivery fell behind the engine because its line was invalidated: start again there.
+        if (run && f_n == 0 && !accept && !busy && l0 != pp[31:5] && lis[31:5] != pp[31:5]) run <= 0;
         // Start the engine where delivery stops
         if (!run && f_n == 0 && !flush && !(flt && flt_la == l0)) begin run <= 1; pp <= bound ? la : lis; end
         if (accept) begin

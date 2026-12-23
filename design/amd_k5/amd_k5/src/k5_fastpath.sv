@@ -504,7 +504,7 @@ module k5_fastpath
                 if (op == 8'hba) x = im_(x, imm); else x = setb(x, ireg, sv);
                 if (!mem) begin r[0] = x; if (x.op != A_BT) r[0] = setd(x, rm, sv); end
                 else begin
-                    lockok = 1;
+                    lockok = x.op != A_BT;
                     r[0] = ld; r[0].sz = sv; r[0].op = x.op == A_BT ? L_LOAD : L_LOADM;
                     if (x.op == A_BT) r[0].lock = 0;
                     r[1] = ta_(x, T15, sv);

@@ -95,9 +95,10 @@ module k5_lsu
             if (user_seg) agen.vec = sg == S_SS ? 5'd12 : 5'd13;
             else begin
                 agen.vec = x.r.unit == U_ST || x.r.cc == 0 ? 5'd12 : {1'b0, x.r.cc};
-                agen.err = x.r.seg == S_DT ? {x.a[15:2], 2'b0} : sg == S_TMP || sg == S_TR ? {s.sel[15:2], 2'b0} : 16'd0;
+                agen.err = x.r.seg == S_DT ? {x.a[15:2], 2'b0} : sg == S_TMP || (sg == S_TR && x.r.cc != 13) ? {s.sel[15:2], 2'b0} : 16'd0;
             end
-        end else if (ac && user && !agen.lea && !agen.io && !agen.std && !agen.phys && !x.r.sys && |(agen.la[1:0] & (2'(agen.n) - 2'd1))) begin
+        end else if (ac && user && !agen.lea && !agen.io && !agen.std && !agen.phys && !x.r.sys &&
+                     (|(agen.la[1:0] & (2'(agen.n) - 2'd1)) || (x.r.unit == U_LD && x.r.cc[3] && agen.la[2]))) begin
             agen.fault = 1; agen.vec = 17;
         end
         // Data and I/O breakpoints

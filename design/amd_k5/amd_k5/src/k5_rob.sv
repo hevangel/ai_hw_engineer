@@ -78,6 +78,7 @@ module k5_rob
     input  seg_t [12:0] seg,
     input  logic        fes, dlv, eipw, nmim, smm,
     input  logic [7:0]  ovec,
+    input  logic        ovx,           // ... that is an exception, not an interrupt
     input  logic [1:0]  inhib,
     input  fpst_t       afst,
     output logic        haltclr, smi_halt,
@@ -375,7 +376,7 @@ module k5_rob
             end else if (i_stop) begin do_flush = 1; copq = C_STOP;
             end else if (i_smc) begin do_flush = 1; t_smc = 1;
             end else stop = halted || shut;
-        end else if (halted || shut) stop = 1;
+        end else if ((halted && bnd) || shut) stop = 1;
 
         // The group at the head decides about faults; whole groups follow.
         for (int i = 0; i < 4; i++) if (!stop && 3'(i) == ret) begin
@@ -462,8 +463,8 @@ module k5_rob
                 if (x_vec == 1) begin dr6set = x_d[3:0]; dr6bd = x_d[13]; end
                 if (dlv) begin
                     // Double fault and shutdown
-                    if (ovec == 8) begin do_ev = 0; evload = 0; do_flush = 1; copq = C_SHUT; end
-                    else if ((x_vec inside {5'd0, [5'd10:5'd13]} && ovec inside {8'd0, [8'd10:8'd14]}) || (x_vec == 14 && ovec == 14)) begin
+                    if (ovx && ovec == 8) begin do_ev = 0; evload = 0; do_flush = 1; copq = C_SHUT; end
+                    else if (ovx && ((x_vec inside {5'd0, [5'd10:5'd13]} && ovec inside {8'd0, [8'd10:8'd14]}) || (x_vec == 14 && ovec == 14))) begin
                         evvec = 8; everr = 0; evist = 4'b1001;
                     end
                 end

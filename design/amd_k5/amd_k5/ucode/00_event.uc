@@ -96,37 +96,37 @@ ip_i0:  call newss                      ; T10 CPL -> T11 SS, T12 ESP, T0/T3 desc
         sync
         mov T13, T12
         sj !VM ip_i1
-        rdsr T3, SEL+GS
+        rdsr T6, SEL+GS
         sub T13, T13, #OSB
-        st.v TMP:[T13]{t}, T3 %sys
-        rdsr T3, SEL+FS
+        st.v TMP:[T13]{t}, T6 %sys
+        rdsr T6, SEL+FS
         sub T13, T13, #OSB
-        st.v TMP:[T13]{t}, T3 %sys
-        rdsr T3, SEL+DS
+        st.v TMP:[T13]{t}, T6 %sys
+        rdsr T6, SEL+DS
         sub T13, T13, #OSB
-        st.v TMP:[T13]{t}, T3 %sys
-        rdsr T3, SEL+ES
+        st.v TMP:[T13]{t}, T6 %sys
+        rdsr T6, SEL+ES
         sub T13, T13, #OSB
-        st.v TMP:[T13]{t}, T3 %sys
-ip_i1:  rdsr T3, SEL+SS
+        st.v TMP:[T13]{t}, T6 %sys
+ip_i1:  rdsr T6, SEL+SS
         sub T13, T13, #OSB
-        st.v TMP:[T13]{t}, T3 %sys
+        st.v TMP:[T13]{t}, T6 %sys
         sub T13, T13, #OSB
         st.v TMP:[T13]{t}, ESP %sys
         rdsr T6, EFL
         rdfl T6, T6
         sub T13, T13, #OSB
         st.v TMP:[T13]{t}, T6 %sys
-        rdsr T3, SEL+CS
+        rdsr T6, SEL+CS
         sub T13, T13, #OSB
-        st.v TMP:[T13]{t}, T3 %sys
+        st.v TMP:[T13]{t}, T6 %sys
         sub T13, T13, #OSB
         st.v TMP:[T13]{t}, T1 %sys
         and! -, T2, #1
         jz ip_i2
-        rdsr T3, ERR
+        rdsr T6, ERR
         sub T13, T13, #OSB
-        st.v TMP:[T13]{t}, T3 %sys
+        st.v TMP:[T13]{t}, T6 %sys
 ip_i2:  sj !VM ip_i3
         wrsr NUL+GS, #0
         wrsr NUL+FS, #0

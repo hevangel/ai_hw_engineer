@@ -161,6 +161,8 @@ class Asm:
         for a in attributes:
             if a in FST:
                 words[-1]["fst"] = FST[a]
+            elif a == "al8":
+                w["cc"] |= 8                          # first half of an 8-byte operand, for #AC
             elif a == "flock":
                 w["lock"] = 2
             elif a == "lock":
