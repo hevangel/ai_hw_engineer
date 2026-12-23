@@ -10,8 +10,8 @@ Issue: https://github.com/hevangel/ai_hw_engineer/issues/446
 | 4. Phase-by-phase lockstep of 3 against 2 | `oracle/netlist/lockstep.cpp` | done |
 | 5. Display, keyboard, speaker, cassette, restart loader | `src/dp_*.sv` | done |
 | 6. Whole machine and its simulator | `src/datapoint_2200_top.sv`, `host/simulator.cpp` | done |
-| 7. Tests, formal, synthesis, mutation, original software | see the [test plan](testplan.md) | see the [report](../report/final_report.md) |
-| 8. Browser panel, functional | `host/server.py`, `host/web/` | see the report |
+| 7. Tests, formal, synthesis, mutation, original software | see the [test plan](testplan.md) | done, see the [report](../report/final_report.md) |
+| 8. Browser panel, functional | `host/server.py`, `host/web/` | done |
 | 9. Visual polish of the panel | separate stage, not started | open |
 
 The specification was written after steps 2–6, from notes taken while reading
