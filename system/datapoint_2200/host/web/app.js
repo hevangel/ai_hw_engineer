@@ -184,6 +184,7 @@ $('poke').onclick = () => control({action: 'POKE', address: parseInt($('poke_a')
 function loadWaveform(version) {
     const frame = $('surfer_frame'), url = new URL('/surfer/', location.origin);
     url.searchParams.set('load_url', `${location.origin}/waveform.fst?capture=${version}`);
+    frame.hidden = false;
     frame.src = url.href;
     const source = frame.src;
     frame.onload = () => {

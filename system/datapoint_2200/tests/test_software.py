@@ -132,7 +132,7 @@ def tstkey(m, tapes):
     check(m.wait_for('ready to begin', 10), m.screen())
     m.seconds(0.5)
     m.type([ENTER])
-    check(m.wait_for('TYPE THE TOP OR FIRST ROW', 5), m.screen())
+    check(m.wait_for('1234567890-_[', 5), m.screen())   # keys typed while it prints are lost
     m.seconds(0.5)
     m.type('1234567890')
     check(m.screen().splitlines()[-1] == '1234567890', m.screen())
@@ -151,13 +151,22 @@ def tstdis(m, tapes):
               lambda t, s: 'CURSOR OFF' in t,
               lambda t, s: t[4:6] == ['KEYBOARD LIGHT ON', 'DISPLAY LIGHT ON'] and s['display_light']]
     for n, good in enumerate(wanted):
-        for _ in range(12):              # it looks at the key only between lines
+        for _ in range(6):               # it looks at the key only between lines
+            before = m.screen()[:200]
             m('HOLD 0 1')
-            m.seconds(0.5)
+            for _ in range(40):
+                m.seconds(0.1)
+                if m.screen()[:200] != before:
+                    break
             m('HOLD 0 0')
-            m.seconds(1.5)
-            if good([line.rstrip() for line in m.text()], m('STATE')):
-                break
+            for _ in range(20):          # 60 characters a second: two lines take 2.7 s
+                m.seconds(0.2)
+                seen = [line.rstrip() for line in m.text()]
+                if good(seen, m('STATE')):
+                    break
+            else:
+                continue
+            break
         else:
             raise AssertionError(f'step {n + 1} not reached\n{m.screen()}')
     return 'character set, @? pattern, erase, cursor and lights'

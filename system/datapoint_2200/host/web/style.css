@@ -34,8 +34,9 @@ button:disabled { opacity: .5; }
 .keys b.on { background: var(--lamp); box-shadow: 0 0 6px var(--lamp); }
 .hint { color: var(--dim); }
 .columns { display: grid; grid-template-columns: auto auto 1fr; gap: 1.5rem; margin-top: 1rem; }
-@media (max-width: 800px) { .columns { grid-template-columns: 1fr; } }
+@media (max-width: 800px) { .columns { grid-template-columns: minmax(0, 1fr); } }
 pre, #registers { font: 14px/1.4 ui-monospace, monospace; margin: 0; }
 pre { overflow-x: auto; }
 th { text-align: left; font-weight: normal; color: var(--dim); padding-right: 1rem; }
 #surfer_frame { width: 100%; height: 420px; border: 1px solid var(--line); margin-top: .8rem; background: #111; }
+.deck .file { margin: 0; }

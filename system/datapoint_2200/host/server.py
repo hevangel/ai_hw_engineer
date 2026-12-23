@@ -43,6 +43,7 @@ class Panel:
         self.runner, self.sim = runner, runner.sim
         self.names = ['', '']
         self.speed = 1.0
+        self.hit = False                   # did the last UNTIL reach its address
 
     def control(self, body: dict):
         action = body['action']
@@ -82,6 +83,8 @@ class Panel:
         return None
 
     def decorate(self, _sim, state: dict) -> None:
+        # The runner asks for the state again before it answers, so keep `hit`.
+        self.hit = state.setdefault('hit', self.hit)
         state['names'], state['speed'] = list(self.names), self.speed
 
     def screen(self, _body, _query):
