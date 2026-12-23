@@ -79,9 +79,11 @@ def git_blob_sha1(data: bytes) -> str:
 
 
 def verify_hash(data: bytes, hash_type: str, expected: str, label: str = "artifact") -> None:
-    """Verify ``data`` matches ``expected`` under ``hash_type`` (sha256 or git_blob)."""
+    """Verify ``data`` matches ``expected`` under ``hash_type`` (sha256, sha1, or git_blob)."""
     if hash_type == "sha256":
         actual = hashlib.sha256(data).hexdigest()
+    elif hash_type == "sha1":
+        actual = hashlib.sha1(data).hexdigest()
     elif hash_type == "git_blob":
         actual = git_blob_sha1(data)
     else:
@@ -148,6 +150,8 @@ def _validate_output(data: bytes, spec: dict, label: str) -> None:
         raise ValueError(f"{label} 8-bit checksum is non-zero")
     if "sha256" in spec:
         verify_hash(data, "sha256", spec["sha256"], label)
+    if "sha1" in spec:
+        verify_hash(data, "sha1", spec["sha1"], label)
     for check in spec.get("bytes_at", []):
         offset = check["offset"]
         if offset < 0:
@@ -173,17 +177,28 @@ def load_catalog(catalog_dir: Path | None = None) -> dict[str, dict]:
 
 
 def _fetch_raw(entry: dict, raw_dir: Path, opener=None) -> bytes:
-    """Fetch (or read cached) raw source bytes for a single-source artifact."""
-    url = entry["url"]
-    filename = entry.get("archive_name") or Path(urllib.parse.urlsplit(url).path).name
+    """Fetch (or read cached) raw source bytes for a single-source or mirrored artifact."""
+    urls = list(entry["urls"]) if "urls" in entry else [entry["url"]]
+    filename = entry.get("archive_name") or Path(urllib.parse.urlsplit(urls[0]).path).name
     cached = raw_dir / filename
-    allowed_hosts = frozenset(entry.get("allowed_hosts") or [urllib.parse.urlsplit(url).hostname])
+    entry_hosts = entry.get("allowed_hosts")
     if not cached.exists():
         raw_dir.mkdir(parents=True, exist_ok=True)
-        open_fn = opener or (lambda u: open_pinned(u, allowed_hosts=allowed_hosts))
-        with open_fn(url) as response:
-            data = response.read()
-        verify_hash(data, entry["hash_type"], entry["hash"], entry["id"])
+        errors: list[str] = []
+        data: bytes | None = None
+        for url in urls:
+            allowed_hosts = frozenset(entry_hosts or [urllib.parse.urlsplit(url).hostname])
+            open_fn = opener or (lambda u, _h=allowed_hosts: open_pinned(u, allowed_hosts=_h))
+            try:
+                with open_fn(url) as response:
+                    candidate = response.read()
+                verify_hash(candidate, entry["hash_type"], entry["hash"], entry["id"])
+                data = candidate
+                break
+            except (OSError, ValueError) as exc:
+                errors.append(f"{url}: {exc}")
+        if data is None:
+            raise ValueError(f"failed to fetch {entry['id']}: " + "; ".join(errors))
         tmp = cached.with_suffix(cached.suffix + ".tmp")
         tmp.write_bytes(data)
         tmp.replace(cached)
