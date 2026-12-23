@@ -13,6 +13,7 @@ Each check compares the RTL with something that was not derived from it.
 | Instruction cache tags under conflict and replacement | Known sums of executed constants | `k5icache` in `tb/k5_programs.py` |
 | Page faults, write protection, A and D bits, big pages, double fault | Intel and AMD manuals | `k5fault` in `tb/k5_programs.py` |
 | Stores into code that is cached, being fetched or about to be fetched, with up to three stores before them | Sums of the constants written | `k5smc` in `tb/k5_programs.py` |
+| Interrupts during accesses that take two bus cycles | Sums and counts in memory | `k5irq` in `tb/k5_programs.py` |
 | Another master changes code while its line is fetched | Sum of the constants written; memory gives a burst the values from before the inquire cycle | `k5dma` in `tb/k5_programs.py` |
 | Pipelined cycles: pair, order, turnaround, EWBE# | DS p. 47 to 50, TRM p. 5-62 | `tb/k5_monitor.h`, `formal/k5_biu_props.sv` |
 | Reset configuration, BIST, boundary scan, checker mode | DS, SDG tables 4-5 to 4-8 | `tb/pins.cpp` |

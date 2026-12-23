@@ -142,11 +142,6 @@ int main(int argc, char **argv) {
         if (delay && !--delay) { t->intr = 1; vec = pend; }
         if (storm && !t->intr && (t->efl & 0x200) && --gap <= 0) { t->intr = 1; vec = 0x41; gap = 1 + int(rng.below(storm)); }
         t->buschk_n = 1;
-        if (!t->brdy_n && bus.dmio && !bus.done_write && bus.ddc && (bus.daddr >> 12) == 0xa0 && arm) {
-            if (arm & 1) t->buschk_n = 0;
-            if (arm & 2) t->dp_i = uint8_t(~t->dp_i);
-            arm = 0;
-        }
         if (snoop || boff || hold || dma || sn) {
             t->eads_n = 1;
             if (sn == 0) {
@@ -166,6 +161,12 @@ int main(int argc, char **argv) {
                 if (verbose) printf("%lu: snoop %x inv %d\n", (unsigned long)clk.core, t->a_i, t->inv);
             } else if (sn == 8 && snoop) { if (!t->hit_n) hits++; if (!t->hitm_n) mods++; }
             else if (sn > 8 && (t->hitm_n || snkind != 0)) { t->ahold = 0; t->boff_n = 1; t->hold = 0; sn = 0; sngap = 10 + int(rng.below(60)); }
+        }
+        // Not in a clock with BOFF#, which cancels the transfer and its error
+        if (!t->brdy_n && t->boff_n && bus.dmio && !bus.done_write && bus.ddc && (bus.daddr >> 12) == 0xa0 && arm) {
+            if (arm & 1) t->buschk_n = 0;
+            if (arm & 2) t->dp_i = uint8_t(~t->dp_i);
+            arm = 0;
         }
         bool quiet = t->halted && !(t->efl & 0x200) && !delay && !later;
         for (int e : ev) quiet &= !e;

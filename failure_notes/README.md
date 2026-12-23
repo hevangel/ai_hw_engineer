@@ -26,6 +26,7 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-23 - AMD K5: an interrupt during a misaligned load stopped the processor](2026-12-23-amd-k5-interrupt-split-load-deadlock.md)
 - [2026-12-23 - AMD K5: instructions ran from a line that a retired store was about to change](2026-12-23-amd-k5-self-modifying-code.md)
 - [2026-12-23 - AMD K5: every cacheable-type read enabled all eight bytes](2026-12-23-amd-k5-read-byte-enables.md)
   Doom's border was drawn wrong through the VGA latches. The program's data

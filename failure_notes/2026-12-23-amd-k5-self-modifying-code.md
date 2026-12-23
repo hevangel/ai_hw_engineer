@@ -39,10 +39,19 @@ stops after that instruction, the store buffer empties, and everything younger
 is discarded. A line that a retired store wants is not fetched before the store
 is done.
 
+Forty more seeds of `k5smc` with inquire cycles then found that this was not
+enough: a line can leave the caches while its instructions are still under way.
+
+- An inquire cycle with INV that hit code invalidated the line without the
+  pipeline flush that the same section of the data sheet asks for. It flushes now.
+- A replaced line was forgotten. `src/k5_gone.sv` remembers such lines until 60
+  more instructions have retired.
+
 `k5smc` now also puts one to three other stores before the changing one. With
 only the new check removed it fails in all eight bus variations tried (3 to 9
-of 23 checks); with it, it passes in all of them and in the 19 variations of
-`run_sim.sh`.
+of 23 checks); with it, it passes in all of them. Its `smc.evict` checks fail in all eight
+variations without `k5_gone`, and `dma.new` in `k5dma` fails in seven of eight
+without the flush after an inquire cycle.
 
 ## Prevention
 

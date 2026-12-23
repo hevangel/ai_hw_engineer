@@ -55,6 +55,7 @@ module k5_mem
     output logic [1:0]  pc_inv,
     output logic        smc,            // a store changed cached instructions
     input  logic [1:0][31:5] rtl,       // lines of the store that retires next
+    input  logic [2:0]  t_n,            // instructions retired
     output logic        rsmc,           // ... one of them holds instructions
     input  logic [3:0]  sbr,            // retired stores
     input  logic [3:0][1:0][31:5] sbl,
@@ -193,8 +194,16 @@ module k5_mem
     // store is done (TRM p. 2-23; data sheet 18522F p. 36). A store is checked
     // when it retires; a line is not fetched while a retired store wants it.
     logic sbhit;
+    logic ghit;                         // the line is gone, but its instructions may be under way
+    logic [1:0] pq_v;
+    logic [1:0][31:5] pq_pa;
+    logic [2:0] sv0, sv1;
+
+    assign sv0 = ilook(pq_pa[0]); assign sv1 = ilook(pq_pa[1]);
+    k5_gone gone (.clk, .rst_n, .ev(ia_v && ia_ok && iv[{ia_set, ia_way}]), .ev_pa({ipt[{ia_set, ia_way}], ia_set}),
+                  .pc_v, .pc_pa, .saved({sv1[2], sv0[2]}), .pq_v, .pq_pa, .t_n, .look(rtl), .hit(ghit));
     always_comb begin
-        sbhit = 0; rsmc = 0;
+        sbhit = 0; rsmc = ghit;
         for (int i = 0; i < 4; i++) for (int k = 0; k < 2; k++) if (sbr[i] && sbl[i][k] == ix.pa[31:5]) sbhit = 1;
         for (int k = 0; k < 2; k++) begin
             for (int w = 0; w < 4; w++) if (iv[{rtl[k][11:5], 2'(w)}] && ipt[{rtl[k][11:5], 2'(w)}] == rtl[k][31:12]) rsmc = 1;
@@ -388,6 +397,7 @@ module k5_mem
             sr.line = wbv && wba == snpa ? wbd : mline;
             inv = sn.inv && si[2]; inv_set = snpa[11:5]; inv_way = si[1:0];
             pc_inv = sn.inv ? pcs : 2'b00;
+            smc = sn.inv && (si[2] || pcs != 0);      // flushes the pipeline (data sheet p. 36)
         end
     end
     task automatic rdw_from_line(output logic [31:0] v);

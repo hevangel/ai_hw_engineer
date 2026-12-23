@@ -14,7 +14,7 @@ seeds=${1:-8}
 python_packages
 logs=work/logs
 mkdir -p $logs work/system work/random
-programs="arch events debug vm fpu fpuirq cache k5isa k5page k5fault k5cache k5icache k5smc k5dma k5pins"
+programs="arch events debug vm fpu fpuirq cache k5isa k5page k5fault k5cache k5icache k5smc k5dma k5irq k5pins"
 # A file, because a variable set behind a pipe is lost
 failed=$logs/failed
 rm -f "$failed"
@@ -63,6 +63,9 @@ for program in $programs; do
         echo "$program $bus|work/sim/system1/Vtb_k5 work/system/1/$program $bus $(quiet $program) -n 2500000"
     done
 done | run system-pipelined
+for seed in $(seq 201 $((200 + 3 * seeds))); do
+    for program in k5smc k5dma; do echo "$program $seed|work/sim/system1/Vtb_k5 work/system/1/$program -snoop -na -ewbe -r $seed -n 2500000"; done
+done | run code-snoop
 for model in 0 2 3; do
     for program in $programs; do echo "model $model $program|work/sim/system$model/Vtb_k5 work/system/$model/$program -r 3 -na -ewbe -n 2500000"; done
 done | run system-other-models

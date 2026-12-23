@@ -679,6 +679,44 @@ def k5smc():
             now = [0x100 * slow + gap + c for c in range(N, 0, -1)]
             p.check(f"smc.queue{slow}.{gap}", "ebx", sum(before) + sum(now))
             before = now
+    # Cold code: divisions hold the stores back while the line of the call is
+    # already on its way or has just arrived.
+    p.emit(f"mov dword ptr [{0x7f000:#x}], 3")
+    for divs in range(4):
+        for slow in (0, 2, 3):
+            p.emit(f"mov edi, {CODE:#x}", "mov ecx, 24", f"mov ebp, {0x78000 + 0x1000 * divs + 0x400 * slow:#x}", "xor ebx, ebx")
+            top = p.here
+            p.emit("wbinvd", f"lea esi, [ecx + {0x1000 * (divs + 1) + 0x100 * slow:#x}]", "xor edx, edx", "mov eax, 9")
+            p.emit(*(["div dword ptr [0x7f000]", "xor edx, edx"] * divs), *(f"mov [ebp + {64 * i}], esi" for i in range(slow)),
+                   "mov [edi + 1], esi",
+                   *(["mov edx, [ebp + 0x80]", "mov edx, [ebp + 0xc0]"] if divs % 2 else []), "call edi", "add edi, 32", "add ebp, 8", "dec ecx")      # loads that miss: a line fetch may join them
+            loop(p, top)
+            p.check(f"smc.cold{divs}.{slow}", "ebx", sum(0x1000 * (divs + 1) + 0x100 * slow + c for c in range(1, 25)))
+    # The changed line is replaced in the cache, by lines of the same set, after
+    # its instructions were fetched and before the store retires.
+    X, CHAIN = 0x48000, 7
+    code = b"\xb8" + pack("<I", 0) + b"\xe9" + pack("<i", 0x1000 - 10)                        # MOV EAX, imm32; JMP X + 1000h
+    for k in range(3):
+        p.emit(f"mov dword ptr [{X + 4 * k:#x}], {int.from_bytes((code + bytes(2))[4 * k:4 * k + 4], 'little'):#x}")
+    for k in range(1, CHAIN):
+        jump = b"\xe9" + pack("<i", 0x1000 - 5) + bytes(3) if k < CHAIN - 1 else b"\x01\xc3\xc3" + bytes(5)       # ... ADD EBX, EAX; RET
+        p.emit(*(f"mov dword ptr [{X + 0x1000 * k + 4 * i:#x}], {int.from_bytes(jump[4 * i:4 * i + 4], 'little'):#x}" for i in range(2)))
+    p.emit(b"\xdb\xe3\xd9\xe8\xd9\xeb")                      # FNINIT; FLD1; FLDPI; one FDIV is one operation of 39 clocks
+    for divs in range(1, 7):
+        p.emit("mov ecx, 24", "xor ebx, ebx")
+        top = p.here
+        p.emit(f"lea esi, [ecx + {0x1000 * divs:#x}]", f"mov edi, {X:#x}", *([b"\xd8\xf1"] * divs), f"mov [{X + 1:#x}], esi", "call edi", "dec ecx")
+        loop(p, top)
+        p.check(f"smc.evict{divs}", "ebx", sum(0x1000 * divs + c for c in range(1, 25)))
+    # A load that misses holds the bus while the store retires; the address of the
+    # call is ready only then. The line must not be fetched beside the load.
+    for n in range(4, 20, 3):
+        p.emit(f"mov edi, {CODE:#x}", "mov ecx, 24", "mov ebp, 0x7c000", "xor ebx, ebx")
+        top = p.here
+        p.emit("wbinvd", "mov edx, [0x7f000]", f"lea esi, [ecx + {0x1000 * n:#x}]", "mov eax, edi", "mov edx, 1", "imul edx, edx", b"\xd8\xf1", *(["imul eax, edx"] * n),
+               "mov [edi + 1], esi", "mov edx, [ebp]", "call eax", "add edi, 32", "dec ecx")
+        loop(p, top)
+        p.check(f"smc.join{n}", "ebx", sum(0x1000 * n + c for c in range(1, 25)))
     return p.build()
 
 
@@ -696,4 +734,45 @@ def k5dma():
     p.emit("xor ebx, ebx", "call edi", "add esi, ebx", "dec ebp")                            # now the new value counts
     p.emit(b"\x0f\x85" + pack("<i", top - p.here - 6))
     p.check("dma.sum", "esi", sum(0x5000 + k for k in range(1, N + 1)))
+    # The inquire cycle comes while instructions of the line wait behind a store
+    # into it, which waits for divisions. They may use either new value, not the old one.
+    p.emit(b"\xdb\xe3\xd9\xe8\xd9\xeb", "mov ebp, 200", "xor esi, esi")           # FNINIT; FLD1; FLDPI
+    top = p.here
+    p.emit("call edi", "lea eax, [ebp + 0x7000]", "out 0xd4, eax", "lea ecx, [ebp + 0x6000]", b"\xd8\xf1" * 6, f"mov [{CODE + 1:#x}], ecx", "call edi",
+           "sub eax, ecx", "cmp eax, 1", "adc esi, 0", "add eax, ecx", "sub eax, ebp", "sub eax, 0x7000", "cmp eax, 1", "adc esi, 0")
+    wait = p.here
+    p.emit("in eax, 0xf0", "sub eax, 0x7000", "cmp eax, ebp")
+    loop(p, wait)
+    p.emit("dec ebp")
+    loop(p, top)
+    p.check("dma.new", "esi", 200)
+    return p.build()
+
+
+def k5irq():
+    """Interrupts at random times while loads, stores and read-modify-writes cross quadwords on the bus."""
+    p = program()
+    p.idt[0x41] = gate(CODE0, p.own.here, 0x8e)
+    p.own.emit("inc dword ptr [0x72000]", "iretd")
+    B, N = 0x71000, 250
+    for k in range(4):
+        p.emit(f"mov dword ptr [{B + 4 * k:#x}], {0x01020304 * (k + 1):#x}")
+    p.emit("mov dword ptr [0x72000], 0", f"mov dword ptr [{B + 0x46:#x}], 0")
+    p.emit("mov eax, cr0", "or eax, 0x40000000", "mov cr0, eax", "wbinvd")                       # no new cache lines: every access uses the bus
+    p.emit("xor ebx, ebx", "xor esi, esi", f"mov ecx, {N}", *out(0xf4, 250), "sti")
+    top = p.here
+    p.emit(f"mov eax, [{B + 6:#x}]", "add ebx, eax", f"mov eax, [{B + 5:#x}]", "xor esi, eax", f"add dword ptr [{B + 0x46:#x}], 3", f"mov [{B + 0x65:#x}], ecx",
+           f"mov eax, [{B + 0x65:#x}]", "add esi, eax", "dec ecx")
+    loop(p, top)
+    p.emit("cli", *out(0xf4, 0))
+    data = b"".join(pack("<I", 0x01020304 * (k + 1)) for k in range(4))
+    a, b = (int.from_bytes(data[i:i + 4], "little") for i in (6, 5))
+    x = 0
+    for c in range(N, 0, -1):
+        x = ((x ^ b) + c) & 0xffffffff
+    p.check("irq.load", "ebx", a * N & 0xffffffff)
+    p.check("irq.store", "esi", x)
+    p.check_mem("irq.rmw", B + 0x46, 3 * N)
+    p.emit("cmp dword ptr [0x72000], 40", "sbb eax, eax")
+    p.check("irq.taken", "eax", 0)
     return p.build()

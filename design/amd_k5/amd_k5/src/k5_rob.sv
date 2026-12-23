@@ -295,7 +295,12 @@ module k5_rob
     logic evwait;
     assign evwait = (i_mc && !dlv && !shut) || i_rs || i_flush || (i_smi && !smm) || i_init || (i_nmi && !nmim) || (i_intr && efl[9] && !shut) || i_stop || i_smc;
     logic itf, itfq, fresh;             // TF at the start of the current instruction
+    logic nkany;                        // an access that cannot be cancelled is under way
     logic pend;                         // a restart follows in the next clock
+    always_comb begin
+        nkany = 0;
+        for (int j = 0; j < 16; j++) if (5'(j) < rc && rob[hd + 4'(j)].nk) nkany = 1;
+    end
     always_comb begin
         logic ok;
         logic [3:0] t;
@@ -309,7 +314,8 @@ module k5_rob
                     (evwait && (rob[t].r.last || rob[t].r.ib))) ok = 0;
             end
         end
-        if (pend || (evwait && bnd && !inhib[1])) old = 0;
+        // An access that cannot be cancelled goes on to its end, both halves of a split one.
+        if (pend || (evwait && bnd && !inhib[1] && !nkany)) old = 0;
     end
 
     // ------------------------------------------------------------------
@@ -326,7 +332,6 @@ module k5_rob
     ent_t [3:0] w;
     logic [3:0] join_;                  // retires together with the next entry
     logic [2:0] ret;                    // entries retired
-    logic nkany;
     logic boundary, fpwait;
     logic do_flush, do_ev;
     assign itf = fresh ? efl[8] : itfq;
@@ -347,8 +352,6 @@ module k5_rob
         logic stop, grp, brt, fxchv;
         logic [2:0] k;
         logic [3:0] t;
-        nkany = 0;
-        for (int j = 0; j < 16; j++) if (5'(j) < rc && rob[hd + 4'(j)].nk) nkany = 1;
         for (int i = 0; i < 4; i++) begin
             t = hd + 4'(i);
             w[i] = rob[t];
