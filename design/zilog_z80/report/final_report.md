@@ -35,8 +35,8 @@ Tools: Verilator 5.055, Yosys and SymbiYosys from the project image.
 | Interrupts and HALT | `run_int.sh` | PASS with 0, 1 and 3 stalled clocks per transfer |
 | Native engine | `run_native.sh` | PASS: 16 instruction totals and the pin traces |
 | Preliminary exerciser | `run_cpm.sh` | PASS, 898 instructions |
-| ZEXDOC | `run_zex.sh zexdoc` | complete run in progress, no result yet |
-| ZEXALL | `run_zex.sh zexall` | complete run in progress, no result yet |
+| ZEXDOC | `run_zex.sh zexdoc` | PASS, 67 of 67 groups |
+| ZEXALL | `run_zex.sh zexall` | PASS, 67 of 67 groups |
 | Formal | `run_formal.sh` | bmc (depth 40), cover and prove PASS |
 | Synthesis, generic | `run_synth.sh generic` | 30,820 cells |
 | Synthesis, iCE40 | `run_synth.sh ice40` | 4,498 LUT4, 371 flip-flops |
