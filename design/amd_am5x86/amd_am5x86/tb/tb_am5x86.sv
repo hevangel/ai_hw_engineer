@@ -45,6 +45,7 @@ module tb_am5x86;
 
     logic command_pending = 0;
     logic intr_storm = 0;
+    event do_storm;
     task automatic fail(input string text);
         $display("FAIL: cycle %0d EIP %h: %s", cycle, debug_state[8*32 +: 32], text);
         $fatal;
@@ -277,7 +278,6 @@ module tb_am5x86;
         intr = 0;
     end
     // INTR at random points, held until its acknowledge
-    event do_storm;
     always @(do_storm) begin
         while (intr_storm) begin
             clocks(200 + $urandom % 128);  // the handler runs from slow ROM
