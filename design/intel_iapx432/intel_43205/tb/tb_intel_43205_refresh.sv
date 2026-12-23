@@ -34,7 +34,11 @@ module tb_intel_43205_refresh;
     logic [6:0]  rd_check;
 
     /* verilator lint_off PINCONNECTEMPTY */
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [12:0] log_last;                 // tested in the recovery test
+    /* verilator lint_on UNUSEDSIGNAL */
     intel_43205_regs regs (
+        .log_last_o(log_last),
         .clk, .init_i(init), .init_d1_i(d1), .init_d2_i(d2), .macd_i(macd), .slad_i(slad),
         .macd_parity_err_i(1'b0), .init_o(init_int),
         .req_i(req), .write_i(write), .addr_i(addr), .be_i(be), .wdata_i(wdata),

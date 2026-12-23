@@ -1,6 +1,6 @@
 #!/bin/sh
 # All checks for the 43205. The parts are independent and run in parallel.
-# This covers the array blocks only; there is no complete MCU yet.
+# There is no top level with pads yet.
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p work

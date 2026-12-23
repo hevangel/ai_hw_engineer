@@ -1,14 +1,16 @@
 // Properties of the 43205 memory bus side, by induction. The other nodes may
 // send anything at any time that the bus rules allow (US 4,480,307): a request or
 // notification with a grant and room in the pipeline, a reply when the oldest
-// request is theirs and no grant waits or the pipeline is full.
+// request is theirs and no grant waits or the pipeline is full. An error report may stop
+// everything in any clock; all nodes then start again with an empty record. Any register
+// write may turn Married on or off, so no property relies on the turns being in step.
 module intel_43205_bus_props (
     input logic         clk,
     input logic         init, grant, other_request, other_reply,
     input logic [15:0]  other_macd,
     input logic [2:0]   other_ctl,
     input logic [1:0]   other_chk,
-    input logic         mem_on, dis_parity, staging,
+    input logic         mem_on, dis_parity, staging, married, shadow, stop, quiet, timed,
     input logic [15:0]  reg_rdata,
     input logic         cmd_busy, cmd_reply_valid, acc_start, acc_result, acc_done,
     input logic [31:0]  rd_raw, rd_data
@@ -26,8 +28,11 @@ module intel_43205_bus_props (
     logic [19:0] acc_addr;
     logic [3:0]  acc_be, mine, tx_beat, beat;
     logic [31:0] acc_wdata;
-    logic        expire, next_free, index_ok, queue_ok, tx, tx_last, lock_wait, lock_sent, unlock, in_request,
-                 running;
+    logic        expire, next_free, index_ok, queue_ok, tx, tx_last, locked_ok, partner, in_request,
+                 running, timer_end, reg_final, reg_final_write, reg_final_data0, test_reply,
+                 answered, halt;
+    logic [4:0]  reg_final_addr;
+    assign halt = stop || (reg_final && reg_final_write && reg_final_addr == 5'h17);
 
     logic other_on = 1'b0;                 // another node drives the bus
     logic other_first = 1'b0, other_is_reply = 1'b0;
@@ -37,8 +42,11 @@ module intel_43205_bus_props (
         .f_live_o(live), .f_mine_o(mine), .f_state_o(state), .f_grants_o(grants),
         .f_depth_o(depth), .f_expire_o(expire), .f_next_free_o(next_free),
         .f_index_ok_o(index_ok), .f_beat_o(beat), .f_in_request_o(in_request), .f_queue_ok_o(queue_ok), .f_tx_o(tx), .f_tx_beat_o(tx_beat),
-        .f_tx_last_o(tx_last), .f_lock_wait_o(lock_wait), .f_lock_sent_o(lock_sent),
-        .f_unlock_o(unlock), .f_running_o(running),
+        .f_tx_last_o(tx_last), .f_locked_ok_o(locked_ok), .f_partner_o(partner),
+        .f_running_o(running), .stop_i(stop), .quiet_i(quiet), .timed_i(timed),
+        .timer_end_o(timer_end), .married_i(married), .shadow_i(shadow), .reg_final_o(reg_final),
+        .reg_final_write_o(reg_final_write), .reg_final_addr_o(reg_final_addr),
+        .reg_final_data0_o(reg_final_data0), .test_reply_o(test_reply), .answered_o(answered),
         .clk(clk), .init_i(init), .macd_i(drive ? macd_o : other_on ? other_macd : 16'hFFFF),
         .ctl_i(ctl), .chk_i(drive ? chk_o : other_on ? other_chk : 2'b11), .rq_i(grant),
         .cont_i(1'b0), .macd_o(macd_o), .ctl_o(ctl_o), .chk_o(chk_o), .mbout_o(drive),
@@ -56,20 +64,27 @@ module intel_43205_bus_props (
     // The other nodes. A message ends with the clock after a code whose bit 0 is 0.
     logic started = 1'b0;
     logic [3:0] length = 4'd0;
-    logic       granted_lock = 1'b0;       // an RMW read was answered with data
+    logic       halted = 1'b0, may_run_free = 1'b1;
     always @(posedge clk) begin
         started <= 1'b1;
         assume (started || init);
+        // The quiet phase follows a report, and nobody uses the bus in it.
+        halted <= halt || (halted && quiet);
+        assume (!quiet || halted);
+        assume (!(quiet && (grant || other_request || other_reply)));
+        // An interval is measured to its end, unless a report breaks it off.
+        may_run_free <= !timed || timer_end || halt || init;
+        assume (timed || may_run_free);
         assume (!(grant && grants == 2'd3));
         assume (!(other_request && other_reply));
         assume (!other_request || (next_free && grants != 2'd0 && depth != 2'd3));
-        assume (!other_reply || (next_free && depth != 2'd0 && !mine[0] && !expire
+        assume (!other_reply || (next_free && depth != 2'd0 && (!mine[0] || partner) && !expire
                                  && (grants == 2'd0 || depth == 2'd3)));
         // Nobody answers a request that is still arriving (p.7-7).
         assume (!(other_reply && state == 2'd2 && in_request && depth == 2'd1));
-        other_first    <= !init && (other_request || other_reply);
+        other_first    <= !init && !halt && (other_request || other_reply);
         other_is_reply <= other_reply;
-        other_on       <= !init && (other_request || other_reply
+        other_on       <= !init && !halt && (other_request || other_reply
                                     || (other_on && state != 2'd2));
         if (other_first) begin
             if (other_is_reply) assume (other_ctl[2:1] == 2'b01 || other_ctl == 3'b110);
@@ -81,9 +96,6 @@ module intel_43205_bus_props (
         end
         length <= other_first ? 4'd1 : (length == 4'd15 ? length : length + 4'd1);
         assume (!acc_start || acc_req);
-
-        if (init || unlock) granted_lock <= 1'b0;
-        else if (lock_sent) granted_lock <= 1'b1;
     end
 
     always @(posedge clk) begin
@@ -108,9 +120,13 @@ module intel_43205_bus_props (
             assert ({2'b0, live} + {4'b0, tx && tx_beat == 4'd0}
                     == {4'b0, mine[0]} + {4'b0, mine[1]} + {4'b0, mine[2]} + {4'b0, mine[3]});
 
-            // A lock always belongs to an answered RMW read, or to one about to
-            // be answered. Nothing else leaves it set.
-            assert (!locked || granted_lock || lock_wait);
+            // A lock belongs to an RMW read answered for good, or to one that may still
+            // be taken back. Nothing else leaves it set.
+            assert (locked_ok);
+
+            // A report ends everything at once, and nothing is sent in the quiet phase.
+            if ($past(halt)) assert (!drive && depth == 2'd0 && grants == 2'd0 && live == 3'd0);
+            if (quiet) assert (!drive);
         end
 
 `ifdef FORMAL_COVER
@@ -122,6 +138,7 @@ module intel_43205_bus_props (
         assume (other_ctl[0] == (state != 2'd0));
         assume (other_macd == 16'h1120 || other_macd == 16'h3120);
         assume (other_chk == 2'b11 && rd_raw == 0 && rd_data == 0 && reg_rdata == 0);
+        assume (!stop && !quiet && !timed && !married && !shadow);
         assume (!staging && !cmd_busy && !cmd_reply_valid && other_ctl != 3'b100 && !other_reply);
 `endif
         cover (started && tx && depth == 2'd3 && grants != 2'd0);

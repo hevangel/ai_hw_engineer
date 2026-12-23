@@ -69,11 +69,26 @@ Two complete MCUs (`intel_43205_core`), each with a model of its memory board, s
 | Parity | Request with a bad check bit: not carried out, or ignored with detection off |
 | Timeout | No node addressed; a node busy with Clear Memory; queue full; lock after a timeout |
 
+## Stage 6 (done): `tb_intel_43205_recovery`
+
+Two modules, each a master and a checker with one memory board, on two buses with modelled BIUs that pass reports on, retry and switch. The module, bus and log state of every MCU is compared with a model each clock. Error types, areas and permanent errors come from `ic_error_types.tsv`, bus states from `ic_bus_transitions.tsv` (Figure F-2 with J1 and J2).
+
+| Part | Content |
+| --- | --- |
+| storm | 240,000 clocks of traffic with about 1000 random reports: parity, ECC, line glitches, simultaneous errors; every processor retries, and the arrays are compared at the end. Both separate modules and a married pair |
+| permanent, elsewhere | All 11 error types from four places: once, twice with a pause, twice in the window, and twice from different buses or modules |
+| switch | Every legal state, event and configuration of the bus states |
+| commands | 17, 1B to 1F from either component; Test Detection with one detector that does not trip |
+| checking | A fault on each SLAD, array, CTL, CHK and MBOUT pin, three pairs of MACD lines, and the BCHK loop |
+| lines | Swapped roles, stuck and late line copies, a bad first or last message, damage found during recovery, a failed module |
+| late | Reporting disabled, reporting delay, the passive partner's late error (5-11) |
+
+The meaning of each table row, and K39 to K53, are shared with the RTL.
+
 ## Later stages
 
 | Stage | Tests |
 | --- | --- |
-| 6 | Every error type, the bus switching table, shadow pairs |
 | 7 | Bus traffic from a 43204 model. Real iAPX 432 software needs an oracle first |
 
 Coverage collection is not set up. `scripts/run_coverage.sh` is still the unmodified template.

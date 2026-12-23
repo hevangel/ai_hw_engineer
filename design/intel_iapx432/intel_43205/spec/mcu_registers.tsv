@@ -59,7 +59,7 @@ addr	register	field	hi	lo	init	access	page	note
 0E	Array Error Log High	ECC syndrome	14	8	-	H	C-23	see mcu_ecc.tsv
 0E	Array Error Log High	scrub error	15	15	0	H	C-23	cold INIT only
 0F	Refresh Interval	refresh interval	7	0	77	W	C-25	
-10	Refresh Interval Decrementer	refresh interval decrementer	7	0	-	HW	C-26	loaded by Clear Memory
+10	Refresh Interval Decrementer	refresh interval decrementer	7	0	77	HW	C-26	loaded by Clear Memory; cold INIT value is assumption K52
 11	Array Address Size	array address size	13	8	D1.14:9	W	C-27	pins in ledger K1
 12	Refresh Address Decrementer	refresh address decrementer	13	0	16383	HW	C-28	low 14 of 20 bits; kept on warm INIT
 14	Access Data Low Command	array data low	15	0	-	CR+CW	C-29	

@@ -88,13 +88,21 @@ module tb_intel_43205_bus;
             .chk_i(chk), .rq_i(rq), .cont_i(cont), .macd_o(m_macd[g]), .ctl_o(m_ctl[g]),
             .chk_o(m_chk[g]), .mbout_o(m_out[g]), .slad_i(si), .slad_o(so), .slad_oe_o(oe),
             .ras_o(ras), .we_o(we), .dein_o(dein), .refresh_o(refresh),
-            .parity_err_o(perr[g]), .ecc_report_o(erep[g]), .ecc_report_uncorr_o(eunc[g]),
-            .scrub_report_o(srep[g]));
+            // A lone master with nobody on the error report line: recovery has its own
+            // test. The signals below are what would start a report.
+            .berl_i(2'b00), .berlout_o(berlout), .bussel_o(bussel), .bchk_o(bchk),
+            .bchkin_i(init || bchk), .master_o(master), .mbout_i(m_out[g]), .ras_i(ras),
+            .we_i(we), .dein_i(dein), .refresh_i(refresh));
+        logic berlout, bussel, bchk, master;
+        assign perr[g] = mcu.parity_err;
+        assign erep[g] = mcu.ecc_uncorr || mcu.ecc_corr;
+        assign eunc[g] = mcu.ecc_uncorr;
+        assign srep[g] = mcu.scrub_report;
         assign m_depth[g] = mcu.u_bus.u_monitor.depth;
         assign m_grants[g] = mcu.u_bus.u_monitor.grants;
         tb_board board (.clk, .ras, .we, .dein, .slad_oe(oe), .slad_out(so), .slad_in(board_in));
         logic unused_ok;
-        assign unused_ok = &{1'b0, refresh};
+        assign unused_ok = &{1'b0, berlout, bussel, master};
     end
 
     // ------------------------------------------------------- message formats

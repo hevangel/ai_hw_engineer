@@ -11,11 +11,19 @@ module intel_43205_bus_monitor (
     output logic        f_expire_o,
     output logic        f_next_free_o,
     output logic        f_index_ok_o,
+    output logic [7:0]  f_margin_o,        // clocks to the next timeout, 255 or more
     output logic [3:0]  f_beat_o,
     output logic        f_in_request_o,
+    output logic        f_in_reply_o,
 `endif
     input  logic        clk,
     input  logic        init_i,
+
+    // Recovery (pp.8-3, 8-5). The record is dropped while quiet_i is 1. While timed_i
+    // is 1 the decrementer measures a recovery interval instead of the timeout.
+    input  logic        quiet_i,
+    input  logic        timed_i,
+    output logic        timer_end_o,       // last clock of the interval
 
     // The bus, including what this node drives. An idle bus is all ones.
     input  logic [15:0] macd_i,
@@ -33,6 +41,9 @@ module intel_43205_bus_monitor (
 
     // Replies
     output logic        may_reply_o,       // a reply may start in the next clock
+    output logic        reply_first_o,     // first clock of any reply
+    output logic        reply_mine_o,      // it answers a request that this node accepted
+    output logic        reply_last_o,      // last clock of any reply
     output logic        timeout_mine_o,    // the oldest request of this node timed out
     input  logic [7:0]  timeout_duration_i,
     output logic [7:0]  timeout_msb_o
@@ -43,7 +54,7 @@ module intel_43205_bus_monitor (
     localparam logic [1:0] StBody = 2'd1;
     localparam logic [1:0] StLast = 2'd2;
     logic [1:0] state;
-    logic       in_request;
+    logic       in_request, in_reply;
     logic [3:0] beat;
 
     logic idle_code, first, req_first, reply_first, note_first;
@@ -56,9 +67,12 @@ module intel_43205_bus_monitor (
     assign beat_o     = (state == StFree) ? 4'd0 : beat;
     assign req_beat_o = req_first || (state != StFree && in_request);
     assign req_last_o = state == StLast && in_request;
+    assign reply_first_o = reply_first;
+    assign reply_mine_o  = depth != 2'd0 && mine[head];
+    assign reply_last_o  = state == StLast && in_reply;
 
     always_ff @(posedge clk) begin
-        if (init_i) begin
+        if (init_i || quiet_i) begin
             state <= StFree;
         end else begin
             unique case (state)
@@ -70,6 +84,7 @@ module intel_43205_bus_monitor (
         end
         if (state == StFree) begin
             in_request <= req_first;
+            in_reply   <= reply_first;
             beat       <= 4'd1;
         end else if (beat != 4'd15) begin
             beat <= beat + 4'd1;
@@ -83,7 +98,7 @@ module intel_43205_bus_monitor (
     assign grant = rq_i && !cont_i;
     assign used  = (req_first || note_first) && grants != 2'd0;
     always_ff @(posedge clk) begin
-        if (init_i) grants <= 2'd0;
+        if (init_i || quiet_i) grants <= 2'd0;
         else if (grant && !used && grants != 2'd3) grants <= grants + 2'd1;
         else if (used && !grant) grants <= grants - 2'd1;
     end
@@ -96,7 +111,7 @@ module intel_43205_bus_monitor (
     assign push = req_first && depth != 2'd3;
     assign pop  = depth != 2'd0 && (reply_first || expire);
     always_ff @(posedge clk) begin
-        if (init_i) begin
+        if (init_i || quiet_i) begin
             head  <= 2'd0;
             tail  <= 2'd0;
             depth <= 2'd0;
@@ -114,13 +129,15 @@ module intel_43205_bus_monitor (
 
     // Timeout: it stands in for the missing reply in every node (p.5-17).
     // ASSUMPTION: K36. The decrementer starts again for each request that becomes
-    // the oldest one.
+    // the oldest one. Requests do not time out in the permanent error window: the
+    // decrementer is in use then (US 4,438,494).
     logic [23:0] timer;
-    assign expire         = depth != 2'd0 && timer == 24'd1 && !reply_first;
+    assign expire         = depth != 2'd0 && timer == 24'd1 && !reply_first && !timed_i;
+    assign timer_end_o    = timed_i && timer == 24'd1;
     assign timeout_mine_o = expire && mine[head];
     assign timeout_msb_o  = timer[23:16];
     always_ff @(posedge clk) begin
-        if (init_i || depth == 2'd0 || pop) timer <= {timeout_duration_i, 16'd128};
+        if (init_i || (timed_i ? timer_end_o : (depth == 2'd0 || pop))) timer <= {timeout_duration_i, 16'd128};
         else timer <= timer - 24'd1;
     end
 
@@ -140,6 +157,7 @@ module intel_43205_bus_monitor (
 `ifdef FORMAL
     assign f_beat_o       = beat;
     assign f_in_request_o = in_request;
+    assign f_in_reply_o   = in_reply;
     assign f_state_o     = state;
     assign f_grants_o    = grants;
     assign f_depth_o     = depth;
@@ -148,10 +166,11 @@ module intel_43205_bus_monitor (
     // A request being received is the newest in the record, not yet marked, and too
     // young to time out.
     assign f_index_ok_o  = (tail - head) == depth && state <= StLast && timer != 24'd0
-                         && (state == StFree || beat != 4'd0)
+                         && (state == StFree || (beat != 4'd0 && !(in_reply && in_request)))
                          && (state == StFree || !in_request
                              || (depth != 2'd0 && !mine[tail - 2'd1]
-                                 && (depth != 2'd1 || timer + {20'b0, beat} >= 24'd128)));
+                                 && (depth != 2'd1 || timed_i || timer + {20'b0, beat} >= 24'd128)));
+    assign f_margin_o    = (timed_i || timer > 24'd255) ? 8'd255 : timer[7:0];
     always_comb begin
         for (int i = 0; i < 4; i++)
             f_mine_o[i] = (2'(i) < depth) && mine[2'(head + 2'(i))];

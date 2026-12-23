@@ -21,13 +21,22 @@ module intel_43205_bus (
     output logic        f_tx_o,
     output logic [3:0]  f_tx_beat_o,
     output logic        f_tx_last_o,
-    output logic        f_lock_wait_o,     // a granted RMW read still waits to reply
-    output logic        f_lock_sent_o,     // its reply starts
-    output logic        f_unlock_o,
+    output logic        f_locked_ok_o,
+    output logic        f_partner_o,       // the other MCU of the pair replies next
     output logic        f_running_o,
 `endif
     input  logic        clk,
     input  logic        init_i,
+
+    // Recovery: stop_i ends everything in progress, quiet_i keeps the bus side still
+    input  logic        stop_i,
+    input  logic        quiet_i,
+    input  logic        timed_i,
+    output logic        timer_end_o,
+
+    // Shadowing
+    input  logic        married_i,
+    input  logic        shadow_i,
 
     // Memory bus. RQ and CONT are active high here.
     input  logic [15:0] macd_i,
@@ -65,6 +74,13 @@ module intel_43205_bus (
     input  logic [15:0] cmd_reply_data_i,
     output logic        cmd_reply_taken_o,
 
+    // A command register access whose reply can no longer be taken back
+    output logic        reg_final_o,
+    output logic        reg_final_write_o,
+    output logic [4:0]  reg_final_addr_o,
+    output logic        reg_final_data0_o,
+    output logic        test_reply_o,      // the reply of Test Detection is on the bus
+
     // Storage controller
     output logic        acc_req_o,
     output logic [2:0]  acc_kind_o,
@@ -76,6 +92,7 @@ module intel_43205_bus (
     input  logic        acc_done_i,
     input  logic [31:0] rd_raw_i,
     input  logic [31:0] rd_data_i,
+    output logic        answered_o,        // the partner has replied to this access
 
     output logic        locked_o
 );
@@ -93,21 +110,29 @@ module intel_43205_bus (
 
     // ------------------------------------------------------------- reception
     logic       req_beat, req_last, may_reply, timeout_mine, accept;
+    logic       reply_first, reply_mine, reply_last, halt;
     logic [3:0] beat;
+`ifdef FORMAL
+    logic [7:0] f_margin;
+    logic       f_in_reply;
+`endif
     intel_43205_bus_monitor u_monitor (
 `ifdef FORMAL
         .f_mine_o(f_mine_o), .f_state_o(f_state_o), .f_grants_o(f_grants_o),
         .f_depth_o(f_depth_o), .f_expire_o(f_expire_o), .f_next_free_o(f_next_free_o),
-        .f_index_ok_o(f_index_ok_o), .f_beat_o(f_beat_o),
-        .f_in_request_o(f_in_request_o),
+        .f_index_ok_o(f_index_ok_o), .f_margin_o(f_margin), .f_beat_o(f_beat_o),
+        .f_in_request_o(f_in_request_o), .f_in_reply_o(f_in_reply),
 `endif
-        .clk(clk), .init_i(init_i), .macd_i(macd_i), .ctl_i(ctl_i), .chk_i(chk_i),
+        .clk(clk), .init_i(init_i), .quiet_i(quiet_i || halt), .timed_i(timed_i),
+        .timer_end_o(timer_end_o), .macd_i(macd_i), .ctl_i(ctl_i), .chk_i(chk_i),
         .rq_i(rq_i), .cont_i(cont_i), .parity_bad_o(parity_bad_o),
         .req_beat_o(req_beat), .beat_o(beat), .req_last_o(req_last), .accept_i(accept),
-        .may_reply_o(may_reply), .timeout_mine_o(timeout_mine),
+        .may_reply_o(may_reply), .reply_first_o(reply_first), .reply_mine_o(reply_mine),
+        .reply_last_o(reply_last), .timeout_mine_o(timeout_mine),
         .timeout_duration_i(timeout_duration_i), .timeout_msb_o(timeout_msb_o));
 
-    assign parity_err_o = parity_bad_o && !dis_parity_i && !init_i;
+    // The node that drives does not check (US 4,438,494); its checker does.
+    assign parity_err_o = parity_bad_o && !dis_parity_i && !init_i && !quiet_i && !mbout_o;
 
     logic [15:0] header, low_addr, addr_now;
     logic        bad_beat;                 // a parity error earlier in this message
@@ -134,6 +159,8 @@ module intel_43205_bus (
     logic [3:0]   dead;                    // timed out: no reply
     logic [3:0]   done;
     logic [3:0]   refused;                 // RMW read while locked
+    logic [3:0]   answered;                // the partner has replied
+    logic [3:0]   kept;                    // and no error stopped that reply
     logic [2:0]   wr, ready, ex, rd;
     logic         full;
     logic [1:0]   settle;
@@ -148,7 +175,8 @@ module intel_43205_bus (
     always_comb begin
         oldest = rd[1:0];
         for (int i = 3; i >= 0; i--)
-            if (3'(i) < (wr - rd) && !dead[2'(rd + 3'(i))] && !(tx && i == 0))
+            if (3'(i) < (wr - rd) && !dead[2'(rd + 3'(i))]
+                && !answered[2'(rd + 3'(i))] && !(tx && i == 0))
                 oldest = 2'(rd + 3'(i));
     end
 
@@ -160,7 +188,9 @@ module intel_43205_bus (
     localparam logic [2:0] ExCmd  = 3'd4;
     logic [2:0]   ex_state;
     logic [2:0]   word;                    // 4-byte word within the access, 0 to 4
-    logic         locked;
+    logic         locked;                  // as the requests carried out so far leave it
+    logic         lock_final;              // as the replies that are final leave it
+    logic         dying;                   // ends a storage cycle that an error cut off
     logic [3:0]   ex_op, ex_len;
     logic [21:0]  ex_addr;
     logic [127:0] ex_data;
@@ -210,7 +240,7 @@ module intel_43205_bus (
     logic ex_done;
     always_comb begin
         unique case (ex_state)
-            ExIdle:  ex_done = ex != ready && ex_op == OpRmwRead && locked;
+            ExIdle:  ex_done = ex != ready && ex_op == OpRmwRead && locked && !dying;
             ExRun:   ex_done = acc_done_i && last_word;
             ExCmd:   ex_done = !cmd_busy_i || cmd_reply_valid_i;
             default: ex_done = 1'b0;
@@ -227,7 +257,9 @@ module intel_43205_bus (
                                 ex_addr[0])};
         for (int b = 0; b < 16; b++)
             rx_we[b] = req_beat && !full && beat == 4'(b / 2) + 4'd2;
-        if (ex_op == OpRegRead) begin
+        if (dying) begin
+            ex_we = '0;
+        end else if (ex_op == OpRegRead) begin
             ex_we[1:0] = {2{ex_state == ExReg || cmd_reply_taken_o}};
         end else if (ex_state == ExRun && acc_result_i && acc_kind_o == KindRead) begin
             for (int b = 0; b < 16; b++) begin
@@ -265,7 +297,30 @@ module intel_43205_bus (
     // An RMW read reply ends with a clock that carries only its control code.
     assign tx_last      = tx_beat == (rd_is_data ? tx_data_last + {3'b0, rd_is_rmw} : 4'd0);
     // ASSUMPTION: K37. A reply waits until the whole access has been carried out.
-    assign tx_start     = !tx && rd != wr && done[rd[1:0]] && !dead[rd[1:0]] && may_reply;
+    // A married pair takes turns with memory replies, the primary first (pp.6-9, C-12).
+    // ASSUMPTION: K40. A timeout also passes the turn on, as it stands for a reply.
+    logic       turn;                      // 1: the shadow replies next
+    logic       toggle_wait;               // nothing more goes out on the old bus
+    logic       my_turn;
+    assign my_turn      = !married_i || turn == shadow_i;
+    assign tx_start     = !tx && rd != wr && done[rd[1:0]] && !dead[rd[1:0]] && !answered[rd[1:0]]
+                        && (my_turn || rd_op[3:1] == 3'b010) && may_reply && !toggle_wait
+                        && !stop_i;
+
+    // A reply is final if no error report has started two clocks after its end.
+    logic [1:0] now_idx, idx0, idx1, idx2;
+    logic       val0, val1, val2, final_now, final_done, final_refused;
+    assign now_idx       = tx ? rd[1:0] : oldest;
+    assign final_now     = val2 && !stop_i;
+    assign final_done    = done[idx2] || (ex_done && !dying && ex[1:0] == idx2);
+    assign final_refused = refused[idx2] || (ex_state == ExIdle && ex[1:0] == idx2 && !done[idx2]);
+    assign reg_final_o       = final_now && op[idx2][3:1] == 3'b010;
+    assign reg_final_write_o = op[idx2] == OpRegWrite;
+    assign reg_final_addr_o  = addr[idx2][14:10];
+    assign reg_final_data0_o = data[{idx2, 7'd0}];
+    assign test_reply_o      = tx && rd_op == OpRegRead && addr[rd[1:0]][14:10] == 5'h1B;
+    assign answered_o        = kept[ex[1:0]] || (val1 && idx1 == ex[1:0])
+                             || (val2 && idx2 == ex[1:0]);
 
     always_comb begin
         macd_o = '1;
@@ -290,6 +345,35 @@ module intel_43205_bus (
     end
     assign mbout_o = tx;
 
+    // Toggle leaves the bus, so it drops everything as an error report does.
+    assign halt = stop_i || (reg_final_o && reg_final_write_o && reg_final_addr_o == 5'h17);
+
+    logic       cycle_open, lock_expire, ex_end;
+    assign ex_end = ex_done || (ex_state == ExRun && acc_done_i);
+    logic [2:0] keep;                      // requests to finish despite the report
+    logic       freed;                     // a release after the oldest request is done
+    logic       lock_late;                 // a settled release is still to be carried out
+    assign lock_expire = timeout_mine && !stop_i && op[oldest] == OpRmwWrite;
+    // The partner may have finished what this MCU still has to do, and the arrays must
+    // stay alike. So everything up to the last settled request goes on.
+    always_comb begin
+        keep      = 3'd0;
+        lock_late = 1'b0;
+        freed     = 1'b0;
+        for (int i = 0; i < 4; i++) begin
+            if (3'(i) < (wr - rd) && 2'(i) > 2'(oldest - rd[1:0]) && done[2'(rd + 3'(i))]
+                && op[2'(rd + 3'(i))] == OpRmwWrite) freed = 1'b1;
+            if (3'(i) < (wr - rd) && !done[2'(rd + 3'(i))]
+                && (kept[2'(rd + 3'(i))] || dead[2'(rd + 3'(i))]
+                    || (timeout_mine && !stop_i && oldest == 2'(rd + 3'(i))))) begin
+                keep = 3'(i) + 3'd1;
+                if (op[2'(rd + 3'(i))] == OpRmwWrite) lock_late = 1'b1;
+            end
+        end
+    end
+    assign cycle_open = (ex_state == ExReq && acc_start_i) || (ex_state == ExRun && !acc_done_i)
+                      || ex_state == ExReg || (ex_state == ExCmd && !ex_done);
+
     always_ff @(posedge clk) begin
         // Reception
         if (req_beat && beat == 4'd0) begin
@@ -306,6 +390,8 @@ module intel_43205_bus (
             dead[wr[1:0]]    <= 1'b0;
             done[wr[1:0]]    <= 1'b0;
             refused[wr[1:0]] <= 1'b0;
+            answered[wr[1:0]] <= 1'b0;
+            kept[wr[1:0]]    <= 1'b0;
         end
         // A message is used two clocks after its end, when an error report would
         // have arrived (p.7-7).
@@ -314,35 +400,62 @@ module intel_43205_bus (
 
         // Execution
         if (ex_done) begin
-            done[ex[1:0]] <= 1'b1;
+            if (!dying) done[ex[1:0]] <= 1'b1;
             ex_state      <= ExIdle;
         end
         unique case (ex_state)
             ExIdle: begin
                 word <= 3'd0;
                 if (ex_done) refused[ex[1:0]] <= 1'b1;
-                else if (ex != ready) ex_state <= ex_is_reg ? ExReg : ExReq;
+                else if (ex != ready && !dying) ex_state <= ex_is_reg ? ExReg : ExReq;
             end
             ExReq: if (acc_start_i) ex_state <= ExRun;
             ExRun: begin
-                if (acc_done_i && !last_word) begin
+                if (acc_done_i && dying) begin
+                    ex_state <= ExIdle;
+                end else if (acc_done_i && !last_word) begin
                     ex_state <= ExReq;
                     word     <= word + 3'd1;
                 end
                 // ASSUMPTION: K38. An RMW read whose reply times out leaves no lock:
                 // its processor will not send the write that releases it.
-                if (ex_done && ex_op == OpRmwRead)
+                if (ex_done && ex_op == OpRmwRead && !dying)
                     locked <= !dead[ex[1:0]] && !(timeout_mine && oldest == ex[1:0]);
-                if (ex_done && ex_op == OpRmwWrite) locked <= 1'b0;
+                if (ex_done && ex_op == OpRmwWrite && !dying) locked <= 1'b0;
             end
             ExReg: ex_state <= ExCmd;
             default: ;
         endcase
 
-        if (timeout_mine && op[oldest] == OpRmwRead && done[oldest] && !refused[oldest])
+        // Unless that lock has been released since, and may belong to a later read.
+        if (timeout_mine && op[oldest] == OpRmwRead && done[oldest] && !refused[oldest] && !freed)
             locked <= 1'b0;
 
-        // Replies
+        // Replies of this node and its partner
+        if (reply_first && reply_mine && !tx) answered[oldest] <= 1'b1;
+        if (reply_first) begin
+            val0 <= reply_mine;
+            idx0 <= now_idx;
+        end
+        val1 <= reply_last && val0;
+        idx1 <= idx0;
+        val2 <= val1;
+        idx2 <= idx1;
+        if (final_now && answered[idx2]) kept[idx2] <= 1'b1;
+        if (((reply_first && reply_mine) || timeout_mine) && op[now_idx][3:1] != 3'b010)
+            turn <= !turn;
+        if (tx_start && rd_op == OpRegWrite && addr[rd[1:0]][14:10] == 5'h17) toggle_wait <= 1'b1;
+        else if (final_now) toggle_wait <= 1'b0;
+
+        // The lock that an error falls back to (US 4,438,494: retry leaves the locks alone).
+        // A read that the partner has answered may be carried out after its release.
+        if (ex_done && !dying && kept[ex[1:0]] && ex_op == OpRmwRead && ex_state == ExRun)
+            lock_final <= !lock_late;
+        if (final_now && op[idx2] == OpRmwWrite) lock_final <= 1'b0;
+        if (final_now && op[idx2] == OpRmwRead && final_done && !final_refused) lock_final <= 1'b1;
+        // A report in the same clock wins, because the write will be repeated.
+        if (lock_expire) lock_final <= 1'b0;
+
         tx_beat <= tx ? tx_beat + 4'd1 : 4'd0;
         if (tx_start) tx <= 1'b1;
         if (tx && tx_last) tx <= 1'b0;
@@ -356,39 +469,145 @@ module intel_43205_bus (
             ex_state <= ExIdle;
             tx       <= 1'b0;
             locked   <= 1'b0;
+            lock_final <= 1'b0;
+            dying    <= 1'b0;
+            {val0, val1, val2, toggle_wait} <= 4'b0;
         end else begin
             if (req_last && accept) wr <= wr + 3'd1;
             if (settle[1]) ready <= ready + 3'd1;
-            if (ex_done) ex <= ex + 3'd1;
-            if ((tx && tx_last) || (rd != ex && done[rd[1:0]] && dead[rd[1:0]] && !tx))
+            if (ex_done && !dying) ex <= ex + 3'd1;
+            if ((tx && tx_last) || (rd != wr && !dying && rd != ex && !tx && done[rd[1:0]]
+                                    && (dead[rd[1:0]] || answered[rd[1:0]])))
                 rd <= rd + 3'd1;
+            // Every request still open will be repeated (p.8-3). Only an access that has
+            // been answered for good is finished first (p.6-10).
+            if (halt) begin
+                {tx, val0, val1, val2, toggle_wait} <= 5'b0;
+                settle <= 2'b00;
+                // With older work left, only settled requests have been carried out.
+                if (keep == 3'd0) locked <= lock_final;
+                wr     <= rd + keep;
+                ready  <= rd + keep;
+                rd     <= rd;
+                if (dying ? !ex_end : keep == 3'd0 && cycle_open) begin
+                    // A storage cycle always runs to its end, and so does a command.
+                    dying <= 1'b1;
+                end else if (dying || keep == 3'd0) begin
+                    dying    <= 1'b0;
+                    ex       <= rd;
+                    ex_state <= ExIdle;
+                end
+            end else if (dying && ex_end) begin
+                dying    <= 1'b0;
+                ex       <= rd;
+                ex_state <= ExIdle;
+            end
         end
+        if (init_i || quiet_i || !married_i) turn <= 1'b0;
     end
 
 `ifdef FORMAL
     assign f_tx_o        = tx;
     assign f_tx_beat_o   = tx_beat;
     assign f_tx_last_o   = tx_last;
-    assign f_running_o   = ex_state != ExIdle;
-    assign f_lock_sent_o = tx_start && rd_is_rmw && rd_is_data;
-    assign f_unlock_o    = ex_state == ExRun && ex_done && ex_op == OpRmwWrite;
+    assign f_running_o   = ex_state != ExIdle && !dying;
+    assign f_partner_o   = !my_turn && op[oldest][3:1] != 3'b010;
+    logic sending;                         // a reply of this pair is on the bus
+    assign sending = val0 && f_state_o != 2'd0 && f_in_reply;
+    logic lock_now;                        // the lock after all that has been carried out
+    logic no_regrant;                      // a lock is granted only when it is free
+    logic final_known, final_lock;         // the lock after all that is settled
+    logic final_next;                      // slot i is about to be final
     always_comb begin
         f_live_o      = 3'd0;
-        f_lock_wait_o = 1'b0;
-        f_queue_ok_o  = (wr - rd) <= 3'd4 && (ex - rd) <= (ready - rd) && (ready - rd) <= (wr - rd)
-                     && (wr - ready) == {2'b0, settle[0]} + {2'b0, settle[1]}
-                     && ex_state <= ExCmd && (ex_state == ExIdle || ex != ready)
-                     && (!tx || (rd != ex && !dead[rd[1:0]] && tx_beat <= 4'd8))
-                     && (tx || tx_beat == 4'd0 || f_state_o != 2'd1);
-        for (int i = 0; i < 4; i++) begin
-            if (3'(i) < (wr - rd)) begin
-                if (!dead[2'(rd + 3'(i))] && !(tx && i == 0)) f_live_o = f_live_o + 3'd1;
-                if (done[2'(rd + 3'(i))] != (3'(i) < (ex - rd))) f_queue_ok_o = 1'b0;
-                if (refused[2'(rd + 3'(i))] && !done[2'(rd + 3'(i))]) f_queue_ok_o = 1'b0;
-                if (op[2'(rd + 3'(i))] == OpRmwRead && done[2'(rd + 3'(i))] && !(tx && i == 0)
-                    && !refused[2'(rd + 3'(i))] && !dead[2'(rd + 3'(i))]) f_lock_wait_o = 1'b1;
+        lock_now      = lock_final;
+        final_known   = 1'b0;
+        final_lock    = 1'b0;
+        no_regrant    = 1'b1;
+        // Replies on their way to being final whose requests have left the queue
+        for (int i = 0; i < 3; i++) begin
+            logic [1:0] slot;
+            slot = i == 0 ? idx2 : i == 1 ? idx1 : idx0;
+            if ((i == 0 ? val2 : i == 1 ? val1 : sending) && 3'(2'(slot - rd[1:0])) >= (wr - rd)) begin
+                if (op[slot] == OpRmwRead && !refused[slot]) begin
+                    if (lock_now) no_regrant = 1'b0;
+                    lock_now = 1'b1;
+                end
+                if (op[slot] == OpRmwWrite) lock_now = 1'b0;
             end
         end
+        f_queue_ok_o  = (wr - rd) <= 3'd4 && (ready - rd) <= (wr - rd)
+                     && (wr - ready) == {2'b0, settle[0]} + {2'b0, settle[1]}
+                     && ex_state <= ExCmd
+                     && (dying ? !tx && (ex_state == ExRun || ex_state == ExCmd)
+                               : (ex - rd) <= (ready - rd) && (ex_state == ExIdle || ex != ready))
+                     && (!tx || (rd != ex && !dead[rd[1:0]] && !answered[rd[1:0]] && tx_beat <= 4'd8))
+                     && (tx || tx_beat == 4'd0 || f_state_o != 2'd1)
+                     && (!tx || tx_beat == 4'd0 || (sending && idx0 == rd[1:0] && f_beat_o == tx_beat))
+                     && (dying || ex_state == ExIdle
+                         || ex_is_reg == (ex_state == ExReg || ex_state == ExCmd))
+                     && !(val1 && val2) && !(sending && val1);
+        for (int i = 0; i < 4; i++) begin
+            if (3'(i) < (wr - rd)) begin
+                if (!dead[2'(rd + 3'(i))] && !answered[2'(rd + 3'(i))] && !(tx && i == 0))
+                    f_live_o = f_live_o + 3'd1;
+                if (done[2'(rd + 3'(i))] != (!dying && 3'(i) < (ex - rd))) f_queue_ok_o = 1'b0;
+                if (refused[2'(rd + 3'(i))] && !done[2'(rd + 3'(i))]) f_queue_ok_o = 1'b0;
+                if (kept[2'(rd + 3'(i))] && !answered[2'(rd + 3'(i))]) f_queue_ok_o = 1'b0;
+                if (dead[2'(rd + 3'(i))] && answered[2'(rd + 3'(i))]) f_queue_ok_o = 1'b0;
+                // An answered request is final, or on its way there.
+                if (answered[2'(rd + 3'(i))] && kept[2'(rd + 3'(i))]
+                    == ((sending && idx0 == 2'(rd + 3'(i))) || (val1 && idx1 == 2'(rd + 3'(i)))
+                         || (val2 && idx2 == 2'(rd + 3'(i))))) f_queue_ok_o = 1'b0;
+                // None is settled after it, but by the reply on the bus now.
+                if (((val1 && idx1 == 2'(rd + 3'(i))) || (val2 && idx2 == 2'(rd + 3'(i)))
+                     || (sending && idx0 == 2'(rd + 3'(i)))))
+                    for (int j = 0; j < 4; j++)
+                        if (j > i && 3'(j) < (wr - rd) && (dead[2'(rd + 3'(j))]
+                            || (answered[2'(rd + 3'(j))] && !(sending && idx0 == 2'(rd + 3'(j))))))
+                            f_queue_ok_o = 1'b0;
+                // Requests are settled in order. A reply on its way to being final belongs
+                // to an answered request, or to one that has left the queue.
+                if (i != 0 && (dead[2'(rd + 3'(i))] || answered[2'(rd + 3'(i))])
+                    && !dead[2'(rd + 3'(i) - 3'd1)] && !answered[2'(rd + 3'(i) - 3'd1)])
+                    f_queue_ok_o = 1'b0;
+                if (!answered[2'(rd + 3'(i))]
+                    && ((sending && idx0 == 2'(rd + 3'(i)) && !(tx && i == 0))
+                        || (val1 && idx1 == 2'(rd + 3'(i))) || (val2 && idx2 == 2'(rd + 3'(i)))))
+                    f_queue_ok_o = 1'b0;
+                if (done[2'(rd + 3'(i))]) begin
+                    if (op[2'(rd + 3'(i))] == OpRmwRead && !refused[2'(rd + 3'(i))]) begin
+                        if (lock_now && !kept[2'(rd + 3'(i))] && !dead[2'(rd + 3'(i))])
+                            no_regrant = 1'b0;
+                        lock_now = !dead[2'(rd + 3'(i))];
+                    end
+                    if (op[2'(rd + 3'(i))] == OpRmwWrite) lock_now = 1'b0;
+                end
+                if ((kept[2'(rd + 3'(i))] || dead[2'(rd + 3'(i))]) && done[2'(rd + 3'(i))]
+                    && op[2'(rd + 3'(i))] == OpRmwRead && !refused[2'(rd + 3'(i))])
+                    {final_known, final_lock} = {1'b1, !dead[2'(rd + 3'(i))]};
+                if ((kept[2'(rd + 3'(i))] || dead[2'(rd + 3'(i))])
+                    && op[2'(rd + 3'(i))] == OpRmwWrite) {final_known, final_lock} = 2'b10;
+            end
+            final_next = (sending && idx0 == 2'(i)) || (val1 && idx1 == 2'(i)) || (val2 && idx2 == 2'(i));
+            // Only a request that has been carried out leaves the queue. The next one is
+            // settled by the reply on the bus now, and none times out so soon.
+            if (final_next && 3'(2'(3'(i) - rd)) >= (wr - rd))
+                for (int j = 0; j < 4; j++)
+                    if (3'(j) < (wr - rd) && (dead[2'(rd + 3'(j))]
+                        || (answered[2'(rd + 3'(j))] && !(j == 0 && sending && idx0 == rd[1:0]))
+                        || (wr - rd) == 3'd4)) f_queue_ok_o = 1'b0;
+            if (final_next && 3'(2'(3'(i) - rd)) >= (wr - rd)
+                && (dying || !done[i]
+                    || !(2'(i) == 2'(rd - 3'd1)
+                         || (val2 && sending && idx0 == 2'(rd - 3'd1) && 2'(i) == 2'(rd - 3'd2)))))
+                f_queue_ok_o = 1'b0;
+        end
+        if ((sending && f_margin < 8'd126 - {4'b0, f_beat_o})
+            || (val1 && f_margin < 8'd112) || (val2 && f_margin < 8'd111)) f_queue_ok_o = 1'b0;
+        f_locked_ok_o = no_regrant && (locked == lock_now || lock_late) && (!final_known || lock_final == final_lock)
+                     && !(locked && !dying && ex_op == OpRmwRead
+                          && (ex_state == ExReq || ex_state == ExRun));
     end
 `endif
 

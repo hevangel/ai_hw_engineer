@@ -26,7 +26,9 @@ module intel_43205_regs_props (
     logic [7:0]  tdur, mstart, mend, rint, rcnt;
     logic [19:0] aaddr, raddr;
 
+    logic [12:0] log_last;
     intel_43205_regs dut (
+        .log_last_o(log_last),
         .clk(clk), .init_i(init), .init_d1_i(d1), .init_d2_i(d2), .macd_i(macd), .slad_i(slad),
         .macd_parity_err_i(macd_perr), .init_o(init_int),
         .req_i(req), .write_i(write), .addr_i(addr), .be_i(be), .wdata_i(wdata),

@@ -3,8 +3,8 @@
 //
 // The reply is offered with reply_valid_o until reply_taken_i. Clear Memory
 // replies first (p.C-33) and starts once its reply has been taken; all others reply
-// when their array operation has ended. The detector checks of Test Detection
-// belong to a later stage.
+// when their array operation has ended. The detector checks of Test Detection are
+// in intel_43205_checker.
 module intel_43205_array_cmd (
     input  logic        clk,
     input  logic        init_i,
@@ -19,6 +19,8 @@ module intel_43205_array_cmd (
     output logic [15:0] reply_data_o,
     input  logic        reply_taken_i,
     output logic        clear_start_o,
+    output logic        test_begin_o,      // Test Detection waits for its array read
+    output logic        test_run_o,        // that read is running
 
     // Storage controller
     output logic        acc_req_o,
@@ -50,7 +52,7 @@ module intel_43205_array_cmd (
     logic [15:0] wdata;
 
     // Toggle, Test Report, Interchange, Detach and Attach act through error
-    // reports and are not handled here.
+    // reports: see intel_43205_errors.
     logic mine;
     assign mine = cmd_addr_i >= 5'h14 && cmd_addr_i <= 5'h1B && cmd_addr_i != 5'h17
                && cmd_addr_i != 5'h1A;
@@ -87,6 +89,8 @@ module intel_43205_array_cmd (
     assign reply_valid_o = state == StReply;
     assign clear_start_o = reply_valid_o && reply_taken_i && which == 5'h18 && !init_i;
     assign acc_req_o     = state == StReq && !init_i;
+    assign test_begin_o  = state == StReq && which == 5'h1B;
+    assign test_run_o    = state == StRun && which == 5'h1B;
 
     // A write keeps the corrected other half (pp.C-29, C-30). Its data is on
     // both halves, and the byte enables choose.

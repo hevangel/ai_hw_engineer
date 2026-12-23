@@ -19,12 +19,17 @@
 | The MCU never drives the bus together with another node, if the others follow the rules of US 4,480,307 | Bus | Proved |
 | Each accepted request is owed exactly one reply unless it times out; replies leave in request order | Bus | Proved |
 | A reply has the frame that every other node sees, with good parity | Bus | Proved |
-| The lock is only ever held for an answered RMW read, or one about to be answered | Bus | Proved |
+| The lock is only ever held for an answered RMW read, or one about to be answered, also when a report stops the bus at any moment | Bus | Proved |
+| When a report stops the bus, only requests that a partner may have finished are kept; nothing is driven until the bus runs again | Bus | Proved |
+| Two nodes that start together both receive the higher report on time, with a good or stuck second copy; with equal reports also if one copy dies | Report line | Proved for all message pairs, 32 clocks from idle |
+| Every event leads from a legal bus state to a legal one; a second Interchange undoes the first; no back-up bus without a partner | Bus switch | Proved |
 
 The register, refresh, storage and bus properties are proved by induction (`smtbmc --unroll z3`).
 
 The Stage 1 blocks have no state, so checking one clock edge covers all inputs. The ECC result is for all words and addresses, not a sample. Triple errors can be taken for correctable ones; this is a limit of the code itself.
 
 Engines: `abc bmc3` for proofs, because z3 does not finish on wide parity. `smtbmc --unroll z3` for cover; without `--unroll` it does not finish. A failing ECC proof gives no trace (`aigsmt none`), because z3 cannot build it.
+
+The reporting phases (`errors`) and the checker have no proofs; only simulation covers them.
 
 The bus proof replaces the queued data with arbitrary values (`cutpoint`). None of its properties depend on the data; the simulation checks it.

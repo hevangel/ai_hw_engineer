@@ -56,6 +56,7 @@ module intel_43205_regs #(
     input  logic [7:0]  timeout_msb_i,     // top of the running timeout decrementer
 
     // Register contents
+    output logic [12:0] log_last_o,        // type, bus and module of the latest report
     output logic [15:0] device_type_o,
     output logic [5:0]  module_id_o,
     output logic [2:0]  bus_id_o,
@@ -150,6 +151,8 @@ module intel_43205_regs #(
         end
     end
 
+    assign log_last_o = {log_type, log_bus, log_module};
+
     // Registers 05 to 09, 0B, 0C, 0F and 11.
     always_ff @(posedge clk) begin
         if (init_o) begin
@@ -220,6 +223,9 @@ module intel_43205_regs #(
             err_scrub      <= 1'b0;
             err_addr[19:16] <= '0;
             refresh_addr_o <= {slad_i[14:9], 14'h3FFF};
+            // ASSUMPTION: K52. Without a value here, a checker would refresh at another
+            // time than its master and report the module before software could act.
+            refresh_count_o <= 8'd77;
         end else if (!init_o) begin
             if (wr_lo && addr_i == 5'h0A) spare_select_o <= wdata_i[5:0];
 

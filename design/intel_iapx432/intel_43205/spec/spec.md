@@ -1,7 +1,7 @@
 # Specification: Intel iAPX 43205 (Memory Control Unit)
 
-**Status: the storage side and the memory bus side exist in RTL (see the
-[report](../report/final_report.md)); there is no complete chip.** The target is architectural behaviour: registers, bus messages, error
+**Status: every function except the points listed in the
+[report](../report/final_report.md) exists in RTL; there is no top level with pads.** The target is architectural behaviour: registers, bus messages, error
 correction, refresh and recovery. Storage array cycle timing is not documented in
 the available manuals and is out of scope.
 
@@ -260,3 +260,18 @@ Ledger J in the 43204 specification covers shared items. "Adopted" and the
 | K36 | When the timeout decrementer starts | Again for each request that becomes the oldest waiting one. The value 0 gives 128 clocks |
 | K37 | When a reply may start. P307 only names about four message lengths as time available | After the last word has been read. On an idle bus a 4-byte read is answered 13 clocks after the request ends, a 16-byte read after 37. Without staging the data still goes out uncorrected |
 | K38 | What a read-modify-write lock does if the read's reply times out | It is released, since the write that would release it will not come. ICA has no timeout on locks and does not mention this case [5-10] |
+| K39 | What a failed copy of an error report line does. 7-1 only says the lines are duplicated | It is ignored while the other copy carries a good message. A line stuck at one level is never a message |
+| K40 | How a married pair keeps its turns when the active MCU's reply times out | The turn passes on, as after a reply |
+| K41 | When BCHKIN/M is sampled as the role | At the end of INIT |
+| K42 | Which component reports a comparison error | Only the checker. A master would compare its own pins with themselves |
+| K43 | Delay of the BCHK loop through the bus buffers | None: it returns within the clock |
+| K44 | Whether Test Detection needs the buffer check when INIT left it disabled | No, or a board without its logic could never pass |
+| K45 | Order of error types: Table 7-1 and the text on 5-15 differ | Table 7-1: the higher code wins, as on the line |
+| K46 | What a module does after both it and its bus have failed | It stays mute until INIT and logs its own errors |
+| K47 | Which bus ID a report from the back-up bus carries, since Bus ID always names the normal bus [C-10] | The bus in use: the field is the physical location [7-5] |
+| K48 | What an MCU does if both copies of the last report message are bad. 7-9 describes BIUs | No Error from its own node, so that it stays in step. If the sequence bit itself is wrong on a bus without a first message, the node takes it for a first message and waits for the next one; no timeout is documented |
+| K49 | What Disable Recovery (Diagnostic bit 1) leaves in force | Interchange only [C-15]. Logging goes on |
+| K50 | Whether a failed module still follows bus switching. 8-7 says it stays on its bus, and 5-16 that it must not reach the other | Its bus state no longer changes |
+| K51 | BUSSEL polarity | 0 selects the bus whose ID has middle bit 0 |
+| K52 | Refresh Interval Decrementer after a cold start: C-26 says it keeps its value and must be loaded by Clear Memory before FRC works; C-14 says a cold INIT changes it | It loads 77. Otherwise a checker refreshes at another time than its master and reports the module before software can act |
+| K53 | When a sender gives way if the two copies of the line differ | Only when both copies in the message read 1, so noise on one cannot silence everyone. If one copy dies while *different* reports compete, that message can be lost to bad parity |

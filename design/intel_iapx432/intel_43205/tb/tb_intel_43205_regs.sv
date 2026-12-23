@@ -35,7 +35,11 @@ module tb_intel_43205_regs;
     logic [7:0]  o_tdur, o_start, o_end, o_rint, o_rc;
     logic [19:0] o_aaddr, o_ra;
 
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [12:0] log_last;                 // tested in the recovery test
+    /* verilator lint_on UNUSEDSIGNAL */
     intel_43205_regs dut (
+        .log_last_o(log_last),
         .clk, .init_i(init), .init_d1_i(d1), .init_d2_i(d2), .macd_i(macd), .slad_i(slad),
         .macd_parity_err_i(macd_perr), .init_o(init_int),
         .req_i(req), .write_i(write), .addr_i(addr), .be_i(be), .wdata_i(wdata),

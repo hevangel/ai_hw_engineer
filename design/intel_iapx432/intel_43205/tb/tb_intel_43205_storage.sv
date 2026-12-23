@@ -70,7 +70,11 @@ module tb_intel_43205_storage;
     always @(posedge clk) init_go <= init_pin && (init_go || !busy);
 
     /* verilator lint_off PINCONNECTEMPTY */
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [12:0] log_last;                 // tested in the recovery test
+    /* verilator lint_on UNUSEDSIGNAL */
     intel_43205_regs regs (
+        .log_last_o(log_last),
         .clk, .init_i(init_go), .init_d1_i(d1), .init_d2_i(d2), .macd_i(macd), .slad_i(slad_pins),
         .macd_parity_err_i(1'b0), .init_o(init_int),
         .req_i(req), .write_i(write), .addr_i(raddr), .be_i(rbe), .wdata_i(wdata),
@@ -103,13 +107,15 @@ module tb_intel_43205_storage;
         .op_writeback_o(op_wb), .op_done_i(op_done),
         .scrub_error_o(scrub_error), .scrub_report_o(scrub_report));
 
+    /* verilator lint_off PINCONNECTEMPTY */
     intel_43205_array_cmd u_cmd (
         .clk, .init_i(init_int), .cmd_valid_i(cmd_valid), .cmd_write_i(write), .cmd_addr_i(raddr),
-        .cmd_be_i(rbe), .cmd_wdata_i(wdata), .busy_o(c_busy), .reply_valid_o(reply_valid),
+        .cmd_be_i(rbe), .cmd_wdata_i(wdata), .busy_o(c_busy), .test_begin_o(), .test_run_o(), .reply_valid_o(reply_valid),
         .reply_data_o(reply_data), .reply_taken_i(reply_taken), .clear_start_o(clear_start),
         .acc_req_o(c_req), .acc_kind_o(c_kind), .acc_be_o(c_be), .acc_wdata_o(c_wdata),
         .acc_start_i(acc_start), .acc_result_i(acc_result), .acc_done_i(acc_done),
         .rd_raw_i(rd_raw), .rd_check_i(rd_check));
+    /* verilator lint_on PINCONNECTEMPTY */
 
     intel_43205_storage dut (
         .clk, .init_i(init_pin), .busy_o(busy), .partial_type_i(dtype[13:12]),
