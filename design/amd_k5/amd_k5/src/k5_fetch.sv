@@ -7,7 +7,7 @@
 // map = 01 once it is predecoded, so 0 marks bytes not yet looked at.
 module k5_fetch
     import k5_pkg::*;
-(
+#(parameter int MODEL = 1) (
     input  logic        clk, rst_n,
     input  logic        flush,
     input  logic [31:0] flush_la,
@@ -40,10 +40,14 @@ module k5_fetch
     input  logic        linv,           // drop the linear tags
     output logic [1:0]  pc_v,           // lines of the prefetch cache, for snoops
     output logic [1:0][31:5] pc_pa,
-    input  logic [1:0]  pc_inv
+    input  logic [1:0]  pc_inv,
+    // Array access (MSR 82h, self-test)
+    input  areq_t       tq,
+    output logic        tdone,
+    output logic [31:0] tdata
 );
-    // Bit widths of a stored line: data and predecode bits
-    typedef struct packed {logic [31:0][4:0] p; logic [31:0][7:0] b;} line_t;
+    // A stored line: byte valid bits, predecode bits and data
+    typedef struct packed {logic [31:0] v; logic [31:0][4:0] p; logic [31:0][7:0] b;} line_t;
     typedef struct packed {logic [19:0] tag; logic us, d;} itag_t;
     typedef struct packed {logic taken; logic [3:0] last; logic [6:0] set; logic half; logic [1:0] way; logic [3:0] off;} pred_t;
     line_t  data [512];
@@ -80,6 +84,7 @@ module k5_fetch
     logic v0, v1, ic0;
     logic [63:0][7:0] wb;
     logic [63:0][4:0] wp;
+    logic [63:0] wv;
     logic [4:0] win, n;
     logic [31:0] tla;
     pred_t pr;
@@ -97,13 +102,13 @@ module k5_fetch
             if (pc[i].la == l0) begin v0 = 1; ic0 = 0; d0 = pc[i].l; end
             if (pc[i].la == l1) begin v1 = 1; d1 = pc[i].l; end
         end
-        wb = {d1.b, d0.b}; wp = {d1.p, d0.p};
+        wb = {d1.b, d0.b}; wp = {d1.p, d0.p}; wv = {d1.v, d0.v};
         win = !v0 ? 5'd0 : la[4:0] <= 16 ? 5'd16 : la[4:0] < 24 ? 5'(6'd32 - {1'b0, la[4:0]}) : v1 ? 5'(6'd40 - {1'b0, la[4:0]}) : 5'(6'd32 - {1'b0, la[4:0]});
         for (int i = 0; i < 16; i++) begin f_b[i] = wb[{1'b0, la[4:0]} + 6'(i)]; f_p[i] = wp[{1'b0, la[4:0]} + 6'(i)]; end
         // Predecoded and consistent bytes
         at = bound; ok = 1; n = 0;
         for (int i = 0; i < 16; i++) if (ok) begin
-            if (5'(i) >= win || !known(f_p[i]) || f_p[i][4] != at) ok = 0;
+            if (5'(i) >= win || !wv[{1'b0, la[4:0]} + 6'(i)] || !known(f_p[i]) || f_p[i][4] != at) ok = 0;
             else begin n = n + 1; at = f_p[i][3]; end
         end
         // Prediction for the 16-byte block that holds the first byte, else the next one
@@ -141,6 +146,7 @@ module k5_fetch
     logic [2:0] wh;
     logic vict;
     logic [31:0] pnext;
+    logic [3:0] wqv;                    // quadwords of the cached line with all bytes valid
     logic wrv, wri;                     // write a prefetch line to the cache
     always_comb begin
         logic [63:0][7:0] b;
@@ -178,6 +184,7 @@ module k5_fetch
         // Stay within one line of the delivery, so that no undelivered line is lost.
         if (want_la[31:5] != l0 && want_la[31:5] != l1 && want_la[31:5] != lis[31:5]) want = 0;
         wh = dic ? 3'd0 : ilook(want_la[31:5]);
+        for (int i = 0; i < 4; i++) wqv[i] = &data[{want_la[11:5], wh[1:0]}].v[8*i +: 8];
         // The prefetch line to replace is the one the engine does not use.
         vict = i0v && want_la[31:5] != pp[31:5] ? !i0 : i1v && !i0v ? !i1 : pc[0].v && !pc[1].v ? 1'b1 : pc[0].v && pc[0].la == want_la[31:5] ? 1'b0 :
                pc[1].v && pc[1].la == want_la[31:5] ? 1'b1 : !pc[0].v ? 1'b0 : rr[0];
@@ -234,7 +241,7 @@ module k5_fetch
         // Load lines
         if (want && !blocked && !flush && !(flt && flt_la == want_la[31:5])) begin
             if (wh[2] && !(pc[vict].v && pc[vict].la == want_la[31:5])) begin
-                pc[vict] <= '{1'b1, want_la[31:5], 27'd0, 4'hf, 1'b0, tags[{want_la[11:5], wh[1:0]}].us, d, 1'b0, 1'b1, wh[1:0],
+                pc[vict] <= '{1'b1, want_la[31:5], 27'd0, wqv, 1'b0, tags[{want_la[11:5], wh[1:0]}].us, d, 1'b0, 1'b1, wh[1:0],
                               data[{want_la[11:5], wh[1:0]}]};
                 if (tags[{want_la[11:5], wh[1:0]}].d != d) pc[vict].l.p <= '0;
             end else if (!iq.v) begin
@@ -247,7 +254,7 @@ module k5_fetch
         if (iack) iq.v <= 0;
         if (is.beat) begin
             if (!drop) begin
-                pc[bent].v <= 1; pc[bent].pa <= is.pa; pc[bent].us <= is.us; pc[bent].nc <= is.nc; pc[bent].qv[is.q] <= 1;
+                pc[bent].v <= 1; pc[bent].pa <= is.pa; pc[bent].us <= is.us; pc[bent].nc <= is.nc; pc[bent].qv[is.q] <= 1; pc[bent].l.v[{is.q, 3'b0} +: 8] <= '1;
                 for (int i = 0; i < 8; i++) pc[bent].l.b[{is.q, 3'(i)}] <= is.data[8*i +: 8];
                 if (!is.nc) pc[bent].dirty <= 1;
             end
@@ -280,6 +287,25 @@ module k5_fetch
                 end else if (!bp.taken) pv[{bp.la[11:5], w[1:0], bp.la[4]}] <= 0;
             end
         end
+        // Array access writes
+        if (tdone && tq.w) case (tq.ptr[7:0])
+            8'he4: begin
+                data[ta].b[tn] <= tq.data[7:0]; data[ta].p[tn] <= tq.data[12:8];
+                data[ta].b[tm] <= tq.data[20:13]; data[ta].p[tm] <= tq.data[25:21];
+            end
+            8'he5: begin
+                tags[ta].tag <= tq.data[19:0];
+                if (MODEL != 0) begin tags[ta].us <= tq.data[20]; tv[ta] <= tq.data[21]; tags[ta].d <= tq.data[22]; end
+            end
+            8'he6: if (MODEL != 0) data[ta].v <= tq.data;
+            else begin
+                data[ta].v[{tq.ptr[12], 4'b0} +: 16] <= tq.data[15:0]; tags[ta].us <= tq.data[16]; tv[ta] <= tq.data[17]; tags[ta].d <= tq.data[18];
+            end
+            default: begin
+                pred[{ta, tq.ptr[12]}] <= '{tq.data[18], tq.data[17:14], tq.data[11:5], tq.data[4], tq.data[13:12], tq.data[3:0]};
+                pv[{ta, tq.ptr[12]}] <= 1;
+            end
+        endcase
         // Invalidation
         for (int i = 0; i < 2; i++) if (pc_inv[i] || inva) begin pc[i].v <= 0; pc[i].dirty <= 0; if (busy && bent == i[0]) drop <= 1; end
         if (inv) begin
@@ -298,6 +324,25 @@ module k5_fetch
         if (!rst_n) begin
             tv <= '0; pv <= '0; rr <= 0; run <= 0; flt <= 0; busy <= 0; iq.v <= 0; drop <= 0; pc <= '0; bound <= 1; la <= 0; lis <= 0;
         end
+    end
+    // ------------------------------------------------------------------
+    // Array access, SDG 20007E tables A-7 to A-10 and A-19 to A-22
+    logic [8:0] ta;
+    logic [4:0] tn, tm;                 // the two bytes of an instruction word
+    always_comb begin
+        pred_t p;
+        ta = {tq.ptr[19:13], tq.ptr[29:28]};
+        tn = MODEL == 0 ? {tq.ptr[12:9], 1'b0} : {tq.ptr[12], 1'b0, tq.ptr[11:9]};
+        tm = MODEL == 0 ? {tq.ptr[12:9], 1'b1} : {tq.ptr[12], 1'b1, tq.ptr[11:9]};
+        tdone = tq.v && !wrv && !busy && !iq.v && tq.ptr[7:0] >= 8'he4 && tq.ptr[7:0] <= 8'he7;
+        p = pred[{ta, tq.ptr[12]}];
+        case (tq.ptr[7:0])
+            8'he4: tdata = {6'b0, data[ta].p[tm], data[ta].b[tm], data[ta].p[tn], data[ta].b[tn]};
+            8'he5: tdata = MODEL == 0 ? {12'b0, tags[ta].tag} : {9'b0, tags[ta].d, tv[ta], tags[ta].us, tags[ta].tag};
+            8'he6: tdata = MODEL == 0 ? {13'b0, tags[ta].d, tv[ta], tags[ta].us, data[ta].v[{tq.ptr[12], 4'b0} +: 16]} : data[ta].v;
+            default: tdata = {13'b0, p.taken && pv[{ta, tq.ptr[12]}], p.last, p.way, p.set, p.half, p.off};
+        endcase
+        if (!tdone) tdata = 0;
     end
     assign tofault = run && want && flt_la == want_la[31:5];
     assign f_fault = flt && f_n == 0 && (flt_la == l0 || tofault);

@@ -4,7 +4,7 @@
 module k5_act
     import k5_pkg::*;
     import k5_sys_pkg::*;
-(
+#(parameter int MODEL = 1) (
     input  logic        clk, rst_n,
     // Microcode actions (B_ACT)
     input  logic        av,
@@ -46,11 +46,9 @@ module k5_act
     output logic        mcreq,
     input  logic        mctaken,
     // Self-test
-    input  logic        bist,
-    output logic [8:0]  bistres,
-    output logic        bistbusy
+    input  logic [8:0]  bistres
 );
-    typedef enum logic [3:0] {A_IDLE, A_DRAIN, A_X1, A_X2, A_X3, A_SHUT, A_STOP, A_REHALT, A_PRDY, A_ARRAY, A_BIST} st_t;
+    typedef enum logic [3:0] {A_IDLE, A_DRAIN, A_X1, A_X2, A_X3, A_SHUT, A_STOP, A_REHALT, A_PRDY, A_ARRAY} st_t;
     st_t st;
     logic fromc;                        // working for the retirement unit
     logic [4:0] op;
@@ -59,17 +57,16 @@ module k5_act
     logic drained, msrok, arr;
     assign drained = sbempty && midle && ewbe_ok;
     always_comb case (aa)
-        32'h0, 32'h1, 32'h10, 32'h82, 32'h83, 32'h85, 32'h86: msrok = 1;
+        32'h0, 32'h1, 32'h10, 32'h82, 32'h83: msrok = 1;
+        32'h85, 32'h86: msrok = MODEL != 0;             // write allocate came with Model 1, stepping 4
         default: msrok = 0;
     endcase
     assign arr = aa == 32'h82;
 
     // Write allocation: three protected ranges (AMD 21326F)
-    assign wa_ok = hwcr[4] && !(watmcr[16] && wa_pa[31:18] == 14'h2 && wa_pa[17:16] >= 2'd2) && !(watmcr[16] && wa_pa[31:18] == 14'h3) &&
+    assign wa_ok = MODEL != 0 && hwcr[4] && !(watmcr[16] && wa_pa[31:18] == 14'h2 && wa_pa[17:16] >= 2'd2) && !(watmcr[16] && wa_pa[31:18] == 14'h3) &&
                    !(watmcr[17] && wa_pa[31:16] >= wapmrr[15:0] && wa_pa[31:16] <= wapmrr[31:16]) &&
                    !(watmcr[18] && wa_pa[31:16] >= watmcr[15:0]);
-
-    assign bistres = 9'd0; assign bistbusy = st == A_BIST;
 
     always_comb begin
         xq = '0; xq.v = (st == A_X1 || st == A_X2 || st == A_X3 || st == A_REHALT); xq.op = X_BUS;
@@ -84,7 +81,7 @@ module k5_act
             default: begin                               // branch trace, SDG table 4-4
                 xq.be = 8'h20;
                 if (st == A_X1) begin xq.addr = {12'b0, ccs, 4'b0}; xq.data = csrc; end
-                else begin xq.addr = {1'b1, cmode[2:1], cmode[0], 8'b0, ctcs, 4'b0}; if (cmode[2]) xq.addr[30:29] = 2'b11; xq.data = ctgt; end
+                else begin xq.addr = {1'b1, cmode[1], cmode[2], cmode[0], 8'b0, ctcs, 4'b0}; xq.data = ctgt; end
             end
         endcase
         if (st == A_REHALT) begin xq.be = 8'h04; xq.addr = 0; end

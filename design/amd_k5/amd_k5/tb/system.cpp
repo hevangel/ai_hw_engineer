@@ -8,10 +8,15 @@
 //   EEh the next data read of page A0000h ends with BUSCHK# (1) or wrong
 //   parity (2); F4h INTR 41h at random intervals up to N clocks.
 //   DAh STPCLK# and DCh R/S# low for 16 times the written number of clocks.
+//   D9h the same for STPCLK#, starting 100 clocks later.
+//   C0h is a device without power until C1h is written (with 2: it loses power after
+//   one more access): an access asserts SMI# before it ends.
 //   D8h selects what F0h reads: 0 counts of flush acknowledge, shutdown and
 //   branch trace cycles and SMIACT#, FERR#; 4 the byte enables of the last
 //   four special cycles; 5 write-back bursts; 6 all bursts; 7 Stop Grant
-//   cycles and PRDY clocks.
+//   cycles and PRDY clocks; 3 the address of the last special cycle; 8 the number of
+//   branch trace cycles, 9 and 10 address and data of the oldest one (10 drops it);
+//   12 the last write to C0h with power on, plus 100h for each.
 // FERR# low raises INTR with vector 2Dh while IGNNE# is high. A shutdown is
 // answered with INIT.
 #include <fstream>
@@ -47,13 +52,22 @@ int main(int argc, char **argv) {
 
     int ev[6] = {}, delay = 0, pend = 0, vec = 0, sel = 0, arm = 0, storm = 0, gap = 0;
     uint32_t nflush = 0, nshut = 0, ntrace = 0, nstop = 0, nprdy = 0, specials = 0;
+    std::vector<std::pair<uint32_t, uint32_t>> trace;
+    uint32_t lastspecial = 0, devw = 0;
+    int power = 0, later = 0, laterv = 0;
     bool sample_mc = false, fault_now = false, ferr_q = true, shut_init = false;
     bus.io_read = [&](uint32_t a, uint8_t) -> uint64_t {
         uint32_t v = ~0u;
+        if (a == 0xc0) { uint8_t d = power ? 0x5a : 0xff; if (power == 2) power = 0; return ~0ull << 8 | d; }
         if ((a & ~7u) == 0xf0) switch (sel) {
             case 0: v = nflush | nshut << 8 | ntrace << 16 | t->smiact_n << 24 | t->ferr_n << 25; break;
             case 4: v = specials; break;
+            case 3: v = lastspecial; break;
             case 5: v = uint32_t(bus.writebacks); break;
+            case 8: v = ntrace; break;
+            case 9: v = trace.empty() ? ~0u : trace[0].first; break;
+            case 10: if (!trace.empty()) { v = trace[0].second; trace.erase(trace.begin()); } break;
+            case 12: v = devw; break;
             case 7: v = nstop | nprdy << 8; break;
             default: v = uint32_t(bus.bursts);
         }
@@ -66,20 +80,24 @@ int main(int argc, char **argv) {
             case 0xe0: t->intr = 1; vec = v; break;
             case 0xe2: delay = 40; pend = v; break;
             case 0xe4: case 0xe6: case 0xe8: case 0xea: ev[(a - 0xe4) / 2] = 16 * v + 4; break;
+            case 0xc0: if (power) devw = (devw & ~0xffu) + 0x100 + v; break;
+            case 0xc1: power = v; break;
+            case 0xd9: later = 100; laterv = v; break;
             case 0xda: t->stpclk_n = 0; ev[4] = 16 * v + 1; break;
             case 0xdc: t->rs_n = 0; ev[5] = 16 * v + 1; break;
             case 0xec: t->a20m_n = v & 1; t->ignne_n = v >> 1 & 1; t->pen_n = v >> 2 & 1; break;
             case 0xee: arm = v & 3; break;
             case 0xf4: storm = v; gap = 1; break;
-            case 0xd8: sel = v & 7; break;
+            case 0xd8: sel = v & 15; break;
         }
     };
-    bus.special = [&](uint8_t be, uint32_t a, uint64_t) {
+    bus.special = [&](uint8_t be, uint32_t a, uint64_t d) {
+        lastspecial = a;
         specials = specials << 8 | be;
         if (verbose) printf("%lu: special %02x addr %x\n", (unsigned long)bus.bus_clocks, be, a);
         if (be == 0x10) nflush++;
         if (be == 0x01) { nshut++; ev[2] = 20; }
-        if (be == 0x20) ntrace++;
+        if (be == 0x20) { ntrace++; trace.push_back({a, uint32_t(d)}); }
         if (be == 0x04 && (a & 0x10)) nstop++;
     };
     bus.inta = [&] { t->intr = 0; return uint8_t(vec); };
@@ -104,6 +122,11 @@ int main(int argc, char **argv) {
         t->nmi = ev[0] >= 1 && ev[0] <= 3; t->smi_n = !(ev[1] >= 1 && ev[1] <= 3); t->init = ev[2] >= 1 && ev[2] <= 3; t->flush_n = !(ev[3] >= 1 && ev[3] <= 3);
         if (!ev[4]) t->stpclk_n = 1;
         if (!ev[5]) t->rs_n = 1;
+        if (later && !--later) { t->stpclk_n = 0; ev[4] = 16 * laterv + 1; }
+        // The device without power: SMI# well before the end of the access
+        static bool trapped = false;
+        if (!bus.active) trapped = false;
+        else if (!trapped && !bus.mio && bus.dc && bus.addr == 0xc0 && (bus.be & 1) && !power) { trapped = true; ev[1] = 4; bus.wait = 12; }
         if (delay && !--delay) { t->intr = 1; vec = pend; }
         if (storm && !t->intr && (t->efl & 0x200) && --gap <= 0) { t->intr = 1; vec = 0x41; gap = 1 + int(rng.below(storm)); }
         t->buschk_n = 1;
@@ -125,7 +148,7 @@ int main(int argc, char **argv) {
             } else if (sn == 8 && snoop) { if (!t->hit_n) hits++; if (!t->hitm_n) mods++; }
             else if (sn > 8 && (t->hitm_n || snkind != 0)) { t->ahold = 0; t->boff_n = 1; t->hold = 0; sn = 0; sngap = 10 + int(rng.below(60)); }
         }
-        bool quiet = t->halted && !(t->efl & 0x200) && !delay;
+        bool quiet = t->halted && !(t->efl & 0x200) && !delay && !later;
         for (int e : ev) quiet &= !e;
         idle = quiet ? idle + 1 : 0;
         if (idle > 60) done = true;

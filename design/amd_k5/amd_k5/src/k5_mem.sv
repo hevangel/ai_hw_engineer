@@ -4,7 +4,7 @@
 // physical tags for one clock, in which the state machine stands still.
 module k5_mem
     import k5_pkg::*;
-(
+#(parameter int MODEL = 1) (
     input  logic        clk, rst_n,
     // Control registers
     input  logic        pg, wp, cd, nw, pse, pge,
@@ -64,7 +64,11 @@ module k5_mem
     input  logic        ewbe_ok,        // no posted write is waiting for EWBE#
     input  snq_t        sn,
     output snr_t        sr,
-    output logic        idle
+    output logic        idle,
+    // Array access (MSR 82h, self-test)
+    input  areq_t       tq,
+    output logic        tdone,
+    output logic [31:0] tdata
 );
     localparam logic [1:0] MI = 0, MS = 1, MM = 2, ME = 3;     // as in the test array format
 
@@ -200,13 +204,13 @@ module k5_mem
                 dwd = 256'(cq.data) << {cq.pa[4:0], 3'b0};
                 if (cq.v && step && !cq.lock && ch.hit && (ch.st[1] || (cd && nw)) && ewbe_ok) begin
                     dwe = 1; cack = 1; upd = 1;
-                end else if (!cq.v && ia_v && step && !dq.v) ia_ok = 1;
+                end else if (!cq.v && ia_v && step && !dq.v && !tqm) ia_ok = 1;
                 // Fetch requests are taken when nothing else waits.
-                if (step && !cq.v && !xq.v && !(dq.v) && !ia_v && !lk && iq.v && ix.hit && !iperm) iack = 1;
-                if (step && !cq.v && !xq.v && !(dq.v) && !ia_v && !lk && iq.v && ix.hit && iperm) begin
+                if (step && !cq.v && !xq.v && !tqm && !(dq.v) && !ia_v && !lk && iq.v && ix.hit && !iperm) iack = 1;
+                if (step && !cq.v && !xq.v && !tqm && !(dq.v) && !ia_v && !lk && iq.v && ix.hit && iperm) begin
                     iack = 1; is.done = 1; is.fault = 1; is.err = 3'b101;
                 end
-                if (dq.v && step && !cq.v) begin
+                if (dq.v && step && !cq.v && !tqm) begin
                     if (dq.io) ;
                     else if (dx.hit && dperm) begin ds.v = 1; ds.fault = 1; ds.err = {dq.user, dq.wr, 1'b1}; end
                     else if (dq.spec && (!dx.hit || dneed)) begin ds.v = 1; ds.nack = 1; end
@@ -301,6 +305,12 @@ module k5_mem
             default: ;
         endcase
         if (st == S_IDLE && step && xq.v && !cq.v && (xq.op == X_INVD || xq.op == X_SYNC)) begin xdone = 1; inva = xq.op == X_INVD; end
+        if (tdone) begin
+            mset = tq.ptr[18:13]; mway = tq.ptr[29:28];
+            dbe = 32'hf << {tq.ptr[12:10], 2'b0}; dwd = {8{tq.data}};
+            twd = '{tq.data[21], tq.data[20:0], tq.data[24], tq.data[23], tq.data[25], tq.data[26], tq.data[27]};
+            dwe = tq.w && (tq.ptr[7:0] == 8'he0 || tq.ptr[7:0] == 8'h00); twe = tq.w && tq.ptr[7:0] == 8'he1;
+        end
         // Inquire cycles
         sr = '0;
         if (sn.v) begin
@@ -325,6 +335,51 @@ module k5_mem
     endtask
     logic [31:0] ent;                   // table entry just read
     assign ent = pteadr[2] ? fb[{pteadr[4:3], 6'd32} +: 32] : fb[{pteadr[4:3], 6'd0} +: 32];
+    // ------------------------------------------------------------------
+    // Array access, SDG 20007E tables A-3 to A-6 and A-11 to A-18
+    logic [7:0] tdt, ttl;               // data cache tag, TLB entry
+    logic [8:0] tit;
+    assign tdt = {tq.ptr[18:13], tq.ptr[29:28]};
+    assign tit = {tq.ptr[19:13], tq.ptr[29:28]};
+    assign ttl = {1'b0, tq.ptr[12:8], tq.ptr[29:28]};
+    logic tqm;                          // the array is one of this unit
+    assign tqm = tq.v && !(tq.ptr[7:0] >= 8'he4 && tq.ptr[7:0] <= 8'he7);
+    assign tdone = st == S_IDLE && step && tqm;
+    always_comb begin
+        t4k_t e;
+        t4m_t m;
+        e = tk[ttl[6:0]]; m = tm[tq.ptr[29:28]];
+        case (tq.ptr[7:0])
+            8'h00, 8'he0: tdata = mline[{tq.ptr[12:10], 5'b0} +: 32];
+            // ASSUMPTION: the WB bit of Models 1 to 3 shows a line in write-back state.
+            8'he1: tdata = {3'b0, MODEL != 0 && dv[tdt] && dpt[tdt].st[1], mtag.pcd, mtag.pwt, mtag.d, mtag.us, mtag.rw, 1'b0, mtag.v, mtag.tag};
+            8'hec: tdata = {9'b0, dv[tdt] ? dpt[tdt].st : 2'b00, dpt[tdt].tag};
+            8'hed: tdata = {11'b0, iv[tit], ipt[tit]};
+            8'he8: tdata = {10'b0, e.a.pcd, e.a.pwt, e.pa};
+            8'he9: tdata = {12'b0, e.a.g, e.a.d, e.a.us, e.a.rw, tkv[ttl[6:0]], e.tag};
+            8'hea: tdata = {20'b0, m.a.pcd, m.a.pwt, m.pa};
+            8'heb: tdata = {17'b0, m.a.g, m.a.d, m.a.us, m.a.rw, tmv[tq.ptr[29:28]], m.tag};
+            default: tdata = 0;
+        endcase
+        if (!tdone) tdata = 0;
+    end
+    task automatic arraywr;
+        case (tq.ptr[7:0])
+            8'hec: begin dpt[tdt] <= '{tq.data[20:0], tq.data[22:21]}; dv[tdt] <= tq.data[22:21] != 0; end
+            8'hed: begin iv[tit] <= tq.data[20]; ipt[tit] <= tq.data[19:0]; end
+            8'he8: begin tk[ttl[6:0]].a.pcd <= tq.data[21]; tk[ttl[6:0]].a.pwt <= tq.data[20]; tk[ttl[6:0]].pa <= tq.data[19:0]; end
+            8'he9: begin
+                {tk[ttl[6:0]].a.g, tk[ttl[6:0]].a.d, tk[ttl[6:0]].a.us, tk[ttl[6:0]].a.rw} <= tq.data[19:16];
+                tkv[ttl[6:0]] <= tq.data[15]; tk[ttl[6:0]].tag <= tq.data[14:0];
+            end
+            8'hea: begin tm[tq.ptr[29:28]].a.pcd <= tq.data[11]; tm[tq.ptr[29:28]].a.pwt <= tq.data[10]; tm[tq.ptr[29:28]].pa <= tq.data[9:0]; end
+            8'heb: begin
+                {tm[tq.ptr[29:28]].a.g, tm[tq.ptr[29:28]].a.d, tm[tq.ptr[29:28]].a.us, tm[tq.ptr[29:28]].a.rw} <= tq.data[14:11];
+                tmv[tq.ptr[29:28]] <= tq.data[10]; tm[tq.ptr[29:28]].tag <= tq.data[9:0];
+            end
+            default: ;
+        endcase
+    endtask
     logic wflt;
     ph_t wh;
     assign wh = dlook(pteadr[31:5]);
@@ -338,7 +393,9 @@ module k5_mem
             S_IDLE: begin
                 startbus;
                 first <= 1;
-                if (cq.v) begin
+                if (tqm) begin                         // no store waits behind an array access
+                    if (tdone && tq.w) arraywr;
+                end else if (cq.v) begin
                     if (upd) dpt[{cq.pa[10:5], ch.way}].st <= MM;
                     else if (ewbe_ok) begin
                         pa <= cq.pa; at <= '{1'b1, 1'b1, 1'b1, 1'b0, cq.pwt, cq.pcd};

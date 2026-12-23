@@ -24,7 +24,10 @@ module k5_useq
     input  fpst_t       afst,             // retired x87 stack state
     output logic        busy,
     output rop_t [3:0]  r,
-    output logic [2:0]  n
+    output logic [2:0]  n,
+    input  logic        bist,             // self-test reads the ROM at bra
+    input  logic [11:0] bra,
+    output logic [3:0][107:0] raw
 );
     uctx_t c;
     logic act, fin, first;
@@ -32,9 +35,8 @@ module k5_useq
     logic [3:0][11:0] stk;
     logic [2:0] sp;
     logic [3:0] pend, npend;
-    logic [3:0][107:0] raw;
     uword_t [3:0] w;
-    k5_urom rom (.addr(pc), .w(raw));
+    k5_urom rom (.addr(bist ? bra : pc), .w(raw));
     always_comb for (int i = 0; i < 4; i++) w[i] = uword_t'(raw[i]);
 
     // ------------------------------------------------------------------

@@ -40,7 +40,13 @@ module k5_decode
     output rop_t [3:0]    q,
     output logic [3:0]    q_n,
     input  logic [2:0]    q_pop,
-    output logic          uc_busy, empty
+    output logic          uc_busy, empty,
+    // Self-test of the ROM and the entry-point PLA
+    input  logic          bist,
+    input  logic [11:0]   bra,
+    output logic [3:0][107:0] brw,
+    input  logic [15:0]   bpk,
+    output logic [11:0]   bpa
 );
     // ------------------------------------------------------------------
     // Byte queue
@@ -111,7 +117,8 @@ module k5_decode
     end
 
     logic [11:0] ue;
-    k5_uentry entry (.key({cc[0].tb, cc[0].op, cc[0].mem, cc[0].mrm[5:3], cc[0].mrm[2:0]}), .addr(ue));
+    assign bpa = ue;
+    k5_uentry entry (.key(bist ? bpk : {cc[0].tb, cc[0].op, cc[0].mem, cc[0].mrm[5:3], cc[0].mrm[2:0]}), .addr(ue));
 
     // ------------------------------------------------------------------
     // Selection of up to four ROPs from whole instructions
@@ -195,7 +202,7 @@ module k5_decode
     k5_useq useq (.clk, .rst_n, .kill(flush && !ev), .start((ustart && !halted_fault) || (flush && ev)), .sctx(sc), .sentry(ev ? ev_addr : ue),
                   .ready(room <= 4 && !flush && !ubr_bad), .ubr_ok, .ubr_bad, .ubr_addr, .idle(rob_empty && rn == 0), .srbusy(srb),
                   .pe, .vm, .ssb, .tmpb, .tss32, .df, .pg, .nt, .vme, .pvi, .smm, .cpl, .iopl, .afst(afst),
-                  .busy(uc_busy), .r(ur), .n(un));
+                  .busy(uc_busy), .r(ur), .n(un), .bist, .bra, .raw(brw));
 
     // ------------------------------------------------------------------
     // Special register writes that have not taken effect

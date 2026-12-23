@@ -18,7 +18,6 @@ import test_core_arch as arch                     # noqa: E402
 import test_core_system as common                 # noqa: E402
 
 
-
 class Enough(Exception):
     """The rest of a program tests P5 performance counters or test registers."""
 
@@ -26,6 +25,7 @@ class Enough(Exception):
 class K5System(common.System):
     """Adjusts the shared programs to the K5's registers."""
     last = None
+    shared = True
 
     def __init__(self, *a, **k):
         super().__init__(*a, **k)
@@ -35,6 +35,9 @@ class K5System(common.System):
 
     def emit(self, *lines):
         for line in lines:
+            if not self.shared:
+                super().emit(line)
+                continue
             if line == "mov ecx, 0x12":               # performance counters: P5 only
                 raise Enough
             if line == "mov ecx, 0xe":                # P5 TR12: use the K5's HWCR
@@ -62,7 +65,10 @@ def shared(kind):
         return K5System.last.build()
 
 
+import k5_programs                                # noqa: E402
+
 KINDS = {n: (lambda n=n: shared(n)) for n in ("events", "debug", "vm", "fpu", "fpuirq", "cache")}
+KINDS.update({n: getattr(k5_programs, n) for n in ("k5isa", "k5page", "k5cache", "k5pins")})
 # check name: value on the K5, None = not checked
 K5 = {
     "CPUID past the maximum leaf": None,          # undocumented for AMD
