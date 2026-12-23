@@ -56,11 +56,13 @@ module k5_lsu
         logic [31:0] ea, la;
         logic [2:0] n;
         logic fault; logic [4:0] vec; logic [15:0] err;
-        logic ld, st, std, lea, probe, io, rmw, phys, lock;
+        logic ld, st, std, lea, probe, io, rmw, phys, lock, wide;
+        logic [28:0] q2;                // quadword of the operand's last byte
         logic [3:0] dbg;
     } ag_t;
     function automatic ag_t agen(input rs_t x);
         logic [31:0] a, b, last;
+        logic [2:0] ext;
         logic [3:0] sg;
         seg_t s;
         logic wrt, lim, bad, user_seg;
@@ -86,7 +88,11 @@ module k5_lsu
         agen.v = x.v && x.ar && (x.r.unit == U_ST && x.r.op != L_OUT || x.br);
         // Protection
         wrt = x.r.unit == U_ST || agen.rmw || agen.probe;
-        last = agen.ea + 32'(agen.n) - 32'd1;
+        // The first locked read of CMPXCHG8B checks all eight bytes.
+        ext = agen.rmw && agen.lock && x.r.cc == 9 ? 3'd7 : agen.n - 3'd1;
+        last = agen.ea + 32'(ext);
+        agen.q2 = 29'((agen.la + 32'(ext)) >> 3);
+        agen.wide = agen.rmw && agen.lock && 6'(agen.la[4:0]) + 6'(ext) > 6'd31;
         user_seg = sg <= S_GS;
         lim = agen.ea > s.limit || last > s.limit || last < agen.ea;
         if (s.attr[3:2] == 2'b01 && s.attr[4])       // expand-down data
@@ -198,7 +204,12 @@ module k5_lsu
     assign nl = 3'(4'd8 - {1'b0, g[0].la[2:0]});
     assign split0 = {1'b0, g[0].la[2:0]} + 4'(g[0].n) > 4'd8 && !g[0].lea && !g[0].std;
     assign n0 = !split0 ? g[0].n : part ? g[0].n - nl : nl;
-    assign la0 = part ? {g[0].la[31:3] + 29'd1, 3'b0} : g[0].la;
+    // A locked operand in two lines: both are translated, checked and thrown out
+    // of the cache before the first locked read (TRM p. 5-73 and 5-93).
+    logic [1:0] prep;                   // lines done
+    logic prepg, nxtprep;
+    assign prepg = g[0].wide && !prep[1];
+    assign la0 = prepg ? (prep[0] ? {g[0].q2, 3'b0} : g[0].la) : part ? {g[0].la[31:3] + 29'd1, 3'b0} : g[0].la;
     assign cla[0] = la0;
     assign cla[1] = g[1].la;
     always_comb begin
@@ -211,7 +222,7 @@ module k5_lsu
         raw0 = sv.v ? sv.data : 32'(chq[0] >> {la0[2:0], 3'b0});
         // The parts of a split load are joined at the first part's length.
         d0 = !part ? raw0 : (pdata & ((32'd1 << {nl[1:0], 3'b0}) - 32'd1)) | (raw0 << {nl[1:0], 3'b0});
-        go0 = 0; fin0 = 0; nxtpart = 0; need = 0; alloc0 = 0;
+        go0 = 0; fin0 = 0; nxtpart = 0; nxtprep = 0; need = 0; alloc0 = 0;
         r0 = '0;
         r0.tag = h[0].tag; r0.dbg = g[0].dbg;
         rmwn = '{g[0].la, g[0].n, part ? ppa : sv.v ? sv.pa : {cptag[0], g[0].la[10:0]}, 32'd0, split0,
@@ -238,6 +249,7 @@ module k5_lsu
                 end else if (!split0) need = 1;
             end else if (hit0) begin
                 if (sv.v && sv.fault) begin fin0 = 1; r0.v = 1; r0.fault = 1; r0.vec = 14; r0.err = {13'b0, sv.err}; r0.d = {9'b0, la0}; r0.dbg = 0; end
+                else if (prepg) nxtprep = 1;
                 else if (split0 && !part) nxtpart = 1;
                 else if (g[0].st) begin
                     if (sbroom) begin fin0 = 1; r0.v = 1; alloc0 = 1; end
@@ -285,7 +297,7 @@ module k5_lsu
     always_ff @(posedge clk) begin
         if (start) begin
             rqv <= 1; rqdead <= 0;
-            dq <= '{1'b1, g[0].ld, g[0].st || g[0].rmw || g[0].probe, g[0].io, g[0].lock, g[0].phys, split0, h[0].r.op == L_OUT, !oldh, user && !h[0].r.sys,
+            dq <= '{1'b1, g[0].ld && !prepg, g[0].st || g[0].rmw || g[0].probe, g[0].io, g[0].lock, g[0].phys, split0, h[0].r.op == L_OUT, !oldh, user && !h[0].r.sys,
                     la0, {1'b0, n0}, h[0].b[31:0]};
         end
         if (rqv && kill[nktag_q]) rqdead <= 1;
@@ -300,9 +312,10 @@ module k5_lsu
             part <= 1; pdata <= raw0; sv.v <= 0; wold <= 0;
             ppa <= rmwn.pa; ppcd <= rmwn.pcd; ppwt <= rmwn.pwt;
         end
-        if (go0 || (h[0].v && kill[h[0].tag])) begin part <= 0; sv.v <= 0; wold <= 0; end
+        if (nxtprep) begin prep <= {prep[0], 1'b1}; sv.v <= 0; wold <= 0; end
+        if (go0 || (h[0].v && kill[h[0].tag])) begin prep <= 0; part <= 0; sv.v <= 0; wold <= 0; end
         if (go0 && g[0].rmw) rmw <= rmwn;
-        if (!rst_n) begin rqv <= 0; dq.v <= 0; part <= 0; sv.v <= 0; wold <= 0; rqdead <= 0; end
+        if (!rst_n) begin prep <= 0; rqv <= 0; dq.v <= 0; part <= 0; sv.v <= 0; wold <= 0; rqdead <= 0; end
     end
 
     // ------------------------------------------------------------------

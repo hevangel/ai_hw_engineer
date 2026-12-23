@@ -47,6 +47,12 @@ enough: a line can leave the caches while its instructions are still under way.
 - A replaced line was forgotten. `src/k5_gone.sv` remembers such lines until 60
   more instructions have retired.
 
+The first version of that table had eight entries and matched every store once it
+overflowed. In BIOS code, where each line leaves the prefetch buffer at once, 89%
+of the stores then restarted the pipeline, and Doom needed 286 instead of 262
+million clocks. All tests passed: only the clock count of the Doom run showed it.
+Repeated lines now share an entry, there are 16, and a restart empties the table.
+
 `k5smc` now also puts one to three other stores before the changing one. With
 only the new check removed it fails in all eight bus variations tried (3 to 9
 of 23 checks); with it, it passes in all of them. Its `smc.evict` checks fail in all eight
@@ -57,6 +63,8 @@ without the flush after an inquire cycle.
 
 - `k5smc` and `k5dma` (code changed by another bus master while its line is
   fetched) are part of `run_sim.sh`.
+- Rule: compare the clock count of a long run before and after a change that
+  may only add a precaution.
 - Rule: when a new test passes after a change that was not aimed at its defect,
   find out why before counting it, and strengthen the test until it fails on
   the new timing without the fix.

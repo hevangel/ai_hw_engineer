@@ -798,3 +798,104 @@ def k5irq():
     p.emit("cmp dword ptr [0x72000], 40", "sbb eax, eax")
     p.check("irq.taken", "eax", 0)
     return p.build()
+
+
+def k5order():
+    """Stores reach the other bus masters in program order, whether they go to the bus or into the cache."""
+    p = program()
+    p.emit("xor eax, eax", "mov [0xa0100], eax", "mov [0x73000], eax", "mov eax, [0xa0100]", *out(0xd5, 1), "xor ecx, ecx")
+    top = p.here
+    p.emit("mov edx, [0x73000]", "inc ecx", "mov [0xa0100], ecx", "mov [0x73000], ecx", "mov [0x73004], ecx", "cmp ecx, 2000")
+    loop(p, top)
+    p.emit("mov eax, [0xa0100]", "sub eax, [0x73000]", "push eax", *out(0xd5, 0), "pop eax")
+    p.check("order.last", "eax", 0)
+    return p.build()
+
+
+def k5lock():
+    """Locked operands across a cache line or a page: nothing may come between the locked cycles.
+
+    18524C p. 5-73 and 5-93: cached lines are written back and invalidated before the locked
+    operation. The bus monitor reports any other cycle inside it, so a fault of the second part
+    must also come before the first locked read.
+    """
+    p = common.System(gdt=(common.descriptor(0, 0x2fff, 0x93, 0x40),))
+    p.shared = False
+    A, B = 0x300000, 0x301000
+
+    def pte(value):
+        p.emit(f"mov dword ptr [{PT + 4 * (B >> 12):#x}], {value:#x}", f"invlpg [{B:#x}]")
+
+    p.emit("cld", f"mov edi, {PT:#x}", "mov eax, 3", "mov ecx, 0x400")
+    top = p.here
+    p.emit("stosd", "add eax, 0x1000", f"loop {top:#x}")
+    p.emit(f"mov dword ptr [{PD:#x}], {PT | 7:#x}", "mov dword ptr [0x2ff8], 0x0f0f0f0f", "mov dword ptr [0x2ffc], 0x1e1e1e1e",
+           f"mov eax, {PD:#x}", "mov cr3, eax", "mov eax, 0x10", "mov cr4, eax", "mov eax, 0x80010011", "mov cr0, eax", b"\xeb\x00")
+    W0, W1, W2 = 0x11223344, 0x55667788, 0x99aabbcc
+    mem = pack("<III", W0, W1, W2)
+    regs = ("mov eax, {eax:#x}", "mov edx, {edx:#x}", "mov ebx, 0x0a0b0c0d", "mov ecx, 0x1a1b1c1d")
+
+    def cases(at):
+        """Locked instructions on an operand that starts `at` bytes into the three words."""
+        old = int.from_bytes(mem[at:at + 4], "little")
+        old8 = int.from_bytes(mem[at:at + 8], "little")
+        new8 = 0x1a1b1c1d0a0b0c0d
+        yield "add", "lock add dword ptr [{m}], ebx", old, 0, 4, old + 0x0a0b0c0d
+        yield "xchg", "xchg dword ptr [{m}], ebx", old, 0, 4, 0x0a0b0c0d
+        yield "cx.eq", "lock cmpxchg dword ptr [{m}], ebx", old, 0, 4, 0x0a0b0c0d
+        yield "cx.ne", "lock cmpxchg dword ptr [{m}], ebx", old ^ 1, 0, 4, old
+        yield "cx8.eq", "lock cmpxchg8b qword ptr [{m}]", old8 & 0xffffffff, old8 >> 32, 8, new8
+        yield "cx8.ne", "lock cmpxchg8b qword ptr [{m}]", old8 & 0xffffffff, old8 >> 32 ^ 1, 8, old8
+
+    def check(name, base, at, n, value):
+        after = bytearray(mem)
+        after[at:at + n] = (value & (1 << 8 * n) - 1).to_bytes(n, "little")
+        for i in range(3):
+            p.check_mem(f"{name}.m{i}", base + 4 * i, int.from_bytes(after[4 * i:4 * i + 4], "little"))
+
+    def fill(base, *order):
+        for i in order:                                  # cached, then written: both lines are modified
+            p.emit(f"mov eax, [{base + 4 * i:#x}]")
+        for i in order:
+            p.emit(f"mov dword ptr [{base + 4 * i:#x}], {(W0, W1, W2)[i]:#x}")
+
+    # Across a line; both lines modified, or only the second or first one cached
+    for at in (1, 2, 3):
+        for name, line, eax, edx, n, value in cases(at):
+            base = 0x40f1c if n == 4 else 0x40f18 + 4 * (at & 1)
+            fill(base, 0, 1, 2)
+            p.emit(*(r.format(eax=eax, edx=edx) for r in regs), line.format(m=hex(base + at)))
+            check(f"line{at}.{name}", base, at, n, value)
+
+    # Across a page whose translation is not in the TLB, absent or read-only
+    for at in (1, 2, 3, 0):
+        for name, line, eax, edx, n, value in cases(at):
+            if n == 4 and at == 0:
+                continue
+            base = A + 0xffc
+            fill(base, 0, 1, 2)
+            for what, bits, error in (("absent", 0, 2), ("readonly", 1, 3)):
+                pte(B | bits)
+                p.emit("xor ebp, ebp", "mov cr2, ebp", *(r.format(eax=eax, edx=edx) for r in regs))
+                p.fault(f"{what}{at}.{name}", line.format(m=hex(base + at)), 14, error)
+                p.emit("mov ebp, cr2")
+                p.check(f"{what}{at}.{name}.cr2", "ebp", B)
+            pte(B | 3)
+            p.emit(*(r.format(eax=eax, edx=edx) for r in regs), line.format(m=hex(base + at)))
+            check(f"page{at}.{name}", base, at, n, value)
+
+    # The upper half of the operand beyond the segment limit
+    p.emit("mov eax, 0x50", "mov es, ax", "mov eax, 0x1e1e1e1e", "xor edx, edx")
+    p.fault("limit.cx8", "lock cmpxchg8b qword ptr es:[0x2ffc]", 13, 0)
+    p.check_mem("limit.kept", 0x2ffc, 0x1e1e1e1e)
+
+    # Two 4-Mbyte pages: the second translation may not push the first one out of the TLB.
+    p.emit(f"mov dword ptr [{PD + 4:#x}], 0x83", f"mov dword ptr [{PD + 8:#x}], 0x83", f"mov dword ptr [{PD + 12:#x}], 0x83",
+           "mov dword ptr [0x3ffffc], 0", "mov dword ptr [0], 0", "mov ecx, 60")
+    top = p.here
+    p.emit(f"mov eax, {PD:#x}", "mov cr3, eax", "mov eax, [0xc00000]", "test cl, 1", b"\x74\x05", "mov eax, [0x800000]",
+           "lock add dword ptr [0x7ffffe], 0x10001", "dec ecx")
+    loop(p, top)
+    p.check_mem("big.low", 0x3ffffc, 60 << 16)
+    p.check_mem("big.high", 0, 60)
+    return p.build()

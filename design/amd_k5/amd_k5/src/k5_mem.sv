@@ -290,7 +290,10 @@ module k5_mem
             S_DP: if (step) begin
                 ds.pa = pa; ds.pcd = at.pcd; ds.pwt = at.pwt;
                 rdw_from_line(ds.data);
-                if (dq.lock && dq.rd) twe = dh.hit;
+                if (dq.lock) begin
+                    // Without a read: only make the line ready for the locked cycles.
+                    twe = dh.hit; ds.v = !dq.rd && !(dh.hit && dh.st == MM);
+                end
                 else if (dh.hit || !dq.rd) begin
                     ds.v = 1;
                     if (dh.hit && !dq.phys && !ddc) begin       // tag recovery
@@ -457,6 +460,9 @@ module k5_mem
             default: ;
         endcase
     endtask
+    // Not the entry filled last: a locked operand in two pages needs both.
+    logic [1:0] tml, tmw;
+    assign tmw = lfsr[1:0] == tml ? lfsr[1:0] + 2'd1 : lfsr[1:0];
     logic wflt;
     assign wh = dlook(pteadr[31:5]);
     always_ff @(posedge clk) begin
@@ -519,21 +525,21 @@ module k5_mem
                     else if (iwalk) begin st <= S_WALK1; pteadr <= {cr3, iq.la[31:22], 2'b0}; end
                 end
             end
-            S_DP: if (ds.v) st <= S_IDLE;
-            else if (dq.lock) begin
+            S_DP: if (dq.lock) begin
                 if (dh.hit) begin
                     dv[{pa[10:5], dh.way}] <= 0;
                     if (dh.st == MM) begin wba <= pa[31:5]; wbd <= mline; wbv <= 1; end
                 end
                 startbus;
-                st <= dh.hit && dh.st == MM ? S_DLKWB : S_DBUS;
-            end else begin
+                st <= ds.v ? S_IDLE : dh.hit && dh.st == MM ? S_DLKWB : S_DBUS;
+            end else if (ds.v) st <= S_IDLE;
+            else begin
                 startbus;
                 // A line that also holds cached instructions is read without caching it.
                 if (cd || at.pcd || ddc || ih[2] || pcd_ != 0 || ipa) st <= S_DBUS;
                 else begin st <= S_FILL; vnew <= 1; end
             end
-            S_DLKWB: if (wbend) begin wbv <= 0; startbus; st <= S_DBUS; end
+            S_DLKWB: if (wbend) begin wbv <= 0; startbus; st <= dq.rd ? S_DBUS : S_DP; end
             S_DBUS: if (fdone) begin st <= S_IDLE; if (dq.lock && !dq.io) lk <= 1; end
             S_FILL, S_CFILL: if (vnew) begin
                 vnew <= 0; vq <= vway;
@@ -596,8 +602,9 @@ module k5_mem
                 st <= S_IDLE;                          // the request finds its translation now
                 if (!werr[3]) begin
                     if (big) begin
-                        tmv[lfsr[1:0]] <= 1;
-                        tm[lfsr[1:0]] <= '{wla[31:22], pde[31:22], '{pde[2], pde[1], pde[6], pde[8] && pge, pde[3], pde[4]}};
+                        tml <= tmw;
+                        tmv[tmw] <= 1;
+                        tm[tmw] <= '{wla[31:22], pde[31:22], '{pde[2], pde[1], pde[6], pde[8] && pge, pde[3], pde[4]}};
                     end else begin
                         logic [1:0] w;
                         w = lfsr[1:0];
@@ -609,7 +616,7 @@ module k5_mem
                         tkv[{wla[16:12], w}] <= 1;
                         tk[{wla[16:12], w}] <= '{wla[31:17], pte[31:12], '{pde[2] && pte[2], pde[1] && pte[1], pte[6], pte[8] && pge, pte[3], pte[4]}};
                     end
-                    for (int k = 0; k < 4; k++) if (big && 2'(k) != lfsr[1:0] && tm[k].tag == wla[31:22]) tmv[k] <= 0;
+                    for (int k = 0; k < 4; k++) if (big && 2'(k) != tmw && tm[k].tag == wla[31:22]) tmv[k] <= 0;
                 end
             end
             S_IP: if (ih[2]) st <= S_IDLE;
@@ -657,7 +664,7 @@ module k5_mem
             end
         end
         if (!rst_n) begin
-            st <= S_IDLE; dv <= '0; iv <= '0; tkv <= '0; tmv <= '0; wbv <= 0; lk <= 0; vnew <= 0; lfsr <= 16'h1; fdone <= 0; fbv <= 0; first <= 0; sent <= 0; ie <= 0; iesent <= 0; iedone <= 0; iestale <= 0; wn <= 0;
+            st <= S_IDLE; tml <= 0; dv <= '0; iv <= '0; tkv <= '0; tmv <= '0; wbv <= 0; lk <= 0; vnew <= 0; lfsr <= 16'h1; fdone <= 0; fbv <= 0; first <= 0; sent <= 0; ie <= 0; iesent <= 0; iedone <= 0; iestale <= 0; wn <= 0;
         end
     end
     assign wflt = (wus && !(ent[2] && pde[2])) || (wwr && !(ent[1] && pde[1]) && (wus || wp));

@@ -43,6 +43,7 @@ struct K5Monitor {
     int hmstart = 0;
     bool eadsv[4] = {}; uint32_t eadsa[4] = {}; bool eadsp[4] = {};
     int lastlockend = -100;
+    bool lockrd = false;                  // the last cycle was a locked read
     void bad(const std::string &s) { if (errors++ < 10) printf("PROTOCOL clock %lu: %s\n", (unsigned long)n, s.c_str()); }
     bool off = false;
     void clock(Vtb_k5 *t) {
@@ -99,6 +100,8 @@ struct K5Monitor {
             if (c.cache && !c.mio) bad("CACHE# outside memory cycles");
             if (c.be == 0) bad("no byte enable");
             if (c.scyc && !c.lock) bad("SCYC without LOCK#");
+            if (lockrd && !hm && !c.lock) bad("unlocked cycle between a locked read and its write");
+            if (!hm) lockrd = c.lock && !c.wr && (c.mio || c.dc);
             if (!c.mio && !c.dc && c.wr && c.be != 0x01 && c.be != 0x02 && c.be != 0x04 && c.be != 0x08 && c.be != 0x10 && c.be != 0x20) bad("unknown special cycle");
             if (!c.mio && !c.dc && !c.wr) {
                 if (c.a || c.be != (inta ? 0x01 : 0x10) || !c.lock) bad("interrupt acknowledge cycle with a wrong address, BE# or LOCK#");

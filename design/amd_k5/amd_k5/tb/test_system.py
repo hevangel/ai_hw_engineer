@@ -68,7 +68,7 @@ def shared(kind):
 import k5_programs                                # noqa: E402
 
 KINDS = {n: (lambda n=n: shared(n)) for n in ("events", "debug", "vm", "fpu", "fpuirq", "cache")}
-KINDS.update({n: getattr(k5_programs, n) for n in ("k5isa", "k5page", "k5fault", "k5cache", "k5icache", "k5smc", "k5dma", "k5irq", "k5pins")})
+KINDS.update({n: getattr(k5_programs, n) for n in ("k5isa", "k5page", "k5fault", "k5cache", "k5icache", "k5smc", "k5dma", "k5irq", "k5order", "k5lock", "k5pins")})
 # check name: value on the K5, None = not checked
 K5 = {
     "CPUID past the maximum leaf": None,          # undocumented for AMD

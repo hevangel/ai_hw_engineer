@@ -13,6 +13,8 @@
 //   one more access): an access asserts SMI# before it ends.
 //   D4h: another master writes the dword at 60001h, after an inquire cycle
 //   with INV, at a random time; D8h/14 reads the last value written so.
+//   D5h (1): half of the inquire cycles go to 73000h, and the dword there may never
+//   get ahead of the one at A0100h, which the program writes first.
 //   D8h selects what F0h reads: 0 counts of flush acknowledge, shutdown and
 //   branch trace cycles and SMIACT#, FERR#; 4 the byte enables of the last
 //   four special cycles; 5 write-back bursts; 6 all bursts; 7 Stop Grant
@@ -58,6 +60,7 @@ int main(int argc, char **argv) {
 
     int ev[6] = {}, delay = 0, pend = 0, vec = 0, sel = 0, arm = 0, storm = 0, gap = 0;
     int sn = 0, sngap = 50, snkind = 0;
+    bool ordered = false; int ahead = 0;
     uint32_t dma = 0, dmadone = 0;
     uint32_t nflush = 0, nshut = 0, ntrace = 0, nstop = 0, nprdy = 0, specials = 0;
     std::vector<std::pair<uint32_t, uint32_t>> trace;
@@ -97,6 +100,7 @@ int main(int argc, char **argv) {
             case 0xda: t->stpclk_n = 0; ev[4] = 16 * v + 1; break;
             case 0xdc: t->rs_n = 0; ev[5] = 16 * v + 1; break;
             case 0xd4: dma = uint32_t(d >> 32); if (!sn) sngap = 1 + int(rng.below(500)); break;
+            case 0xd5: ordered = v; break;
             case 0xec: t->a20m_n = v & 1; t->ignne_n = v >> 1 & 1; t->pen_n = v >> 2 & 1; break;
             case 0xee: arm = v & 3; break;
             case 0xf4: storm = v; gap = 1; break;
@@ -157,10 +161,16 @@ int main(int argc, char **argv) {
                 static const uint32_t pages[] = {0x20000, 0x31000, 0x2f000, 0x2e000, 0x2c000, 0x1000, 0x32000, 0x3000, 0x40000, 0x41000};
                 t->a_i = !nocode && rng.below(2) ? bus.code[rng.below(16)] & ~31u : pages[rng.below(10)] + 32 * rng.below(128);
                 if (!nocode && bus.active && bus.mio && rng.below(3) == 0) t->a_i = bus.addr & ~31u;      // the line in transit
+                if (ordered && rng.below(2)) t->a_i = 0x73000;
                 t->ap_i = __builtin_parity(t->a_i >> 5) ^ (rng.below(4) == 0); t->inv = rng.below(2); t->eads_n = 0; snoops++;
                 if (verbose) printf("%lu: snoop %x inv %d\n", (unsigned long)clk.core, t->a_i, t->inv);
             } else if (sn == 8 && snoop) { if (!t->hit_n) hits++; if (!t->hitm_n) mods++; }
             else if (sn > 8 && (t->hitm_n || snkind != 0)) { t->ahold = 0; t->boff_n = 1; t->hold = 0; sn = 0; sngap = 10 + int(rng.below(60)); }
+        }
+        if (ordered) {
+            uint32_t first, second;
+            memcpy(&first, &bus.mem[0xa0100], 4); memcpy(&second, &bus.mem[0x73000], 4);
+            if (second > first && !ahead++) printf("%lu: memory holds the second write %u before the first %u\n", (unsigned long)bus.bus_clocks, second, first + 1);
         }
         // Not in a clock with BOFF#, which cancels the transfer and its error
         if (!t->brdy_n && t->boff_n && bus.dmio && !bus.done_write && bus.ddc && (bus.daddr >> 12) == 0xa0 && arm) {
@@ -198,6 +208,7 @@ int main(int argc, char **argv) {
         if (getenv("PAIRS")) for (int a = 0; a < 5; a++) for (int b = 0; b < 5; b++) if (clk.mon.pairs[a][b]) printf("pair %d%d %lu\n", a, b, (unsigned long)clk.mon.pairs[a][b]);
     }
     if (clk.mon.errors) { printf("FAIL %lu protocol errors\n", (unsigned long)clk.mon.errors); return 1; }
+    if (ahead) { printf("FAIL %d clocks with stores out of order\n", ahead); return 1; }
     if (bad || !n) { printf("FAIL %d of %d checks\n", bad, n); return 1; }
     printf("PASS %d checks, %lu clocks\n", n, (unsigned long)clk.core);
     return 0;
