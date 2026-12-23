@@ -40,3 +40,19 @@ startup with the upstream kernel and command interpreter.
 
 Full integer and x87 instruction coverage, composite-operand alignment,
 remaining native bus behavior and physical validation are still open.
+
+## Protection cases (2026-12-23, issue #602)
+
+`scripts/run_privilege.sh` with Verilator 5.055:
+
+| Model | 32-bit cases | Debug, x87, delivery | 16-bit cases | Pentium cases |
+| --- | --- | --- | --- | --- |
+| 80286 | - | - | 82, 3 open | - |
+| 386 core, 386 profile | 164, 1 open | 26 | 79 | - |
+| 386 core, 486 profile | 173, 1 open | 30 | 79 | - |
+| 80486DX pipeline | 174 | 30 | - | - |
+| Pentium P5 | 172 | 30 | 78 | 31 |
+
+Every other case matches. The open cases are those on which Intel's manuals
+disagree. See [tb/privilege](../tb/privilege/README.md). The debug cases found
+that the 486 profile did not check the alignment of x87 operands; it does now.

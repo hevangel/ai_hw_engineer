@@ -44,6 +44,14 @@ leave memory unchanged, and the priority of device-not-available. With NE
 clear it checks `ferr_n`, IGNNE#, and an interrupt taken while the
 instruction is held.
 
+## Protection and exceptions
+
+`../i486_reference/scripts/run_privilege.sh pipe` runs the shared
+[protection cases](../../i486_reference/tb/privilege/README.md) on the cached
+pipeline. The gate and task-switch benches check each fault of the two
+sequencers, its error code and the state that it leaves. `tb/interrupt_rom.s`
+checks the segment limit in real mode.
+
 ## Historical software and system instructions
 
 Run the directed page-walk test for nonidentity mapping, A/D updates,

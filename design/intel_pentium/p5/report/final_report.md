@@ -721,8 +721,24 @@ fails with the rebuilt one: the archive ends at a PUSHA that this core has since
 learned to execute (step 1,501,427, PC 22C71h). The same failure occurs on the
 commit before this work.
 
-Limits: the model is not cycle-accurate. The specification lists the timing
+### Protection audit
+
+An external audit ([issue #602](https://github.com/hevangel/ai_hw_engineer/issues/602))
+found four defects, now fixed:
+
+- Far CALL, RET, IRET and call gates used the ring-3 stack with supervisor rights.
+- A task switch ignored the granularity bit of the new LDT.
+- Code could run past offset FFFFh in virtual-8086 and real mode.
+- A task switch did not load VIF and VIP.
+
+`../../i486_reference/scripts/run_privilege.sh p5` now runs in `run_all.sh`. All
+311 cases match: 172 32-bit, 30 debug and x87, 78 16-bit and 31 Pentium cases.
+[Failure note](../../../../failure_notes/2026-12-23-protection-audit.md)
+
+### Limits
+
+The model is not cycle-accurate. The specification lists the timing
 differences and the absent test features. The local APIC was tested with one
 processor and a message agent in the bench, not with a second processor. The
-system features have no independent software regression yet; their tests were
-written from the manuals by the author of the RTL.
+protection cases are independent of the author of the RTL. The tests of the other
+system features were written from the manuals by that author.

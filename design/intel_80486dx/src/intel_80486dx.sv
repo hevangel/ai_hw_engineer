@@ -1586,8 +1586,9 @@ module intel_80486dx #(
         end
     end
 
-    // Debug traps taken after an instruction completes. Loading SS defers them,
-    // so that the following ESP load stays paired with it.
+    // Debug traps taken after an instruction completes.
+    // ASSUMPTION: a load of SS takes no single-step trap, so that the following
+    // ESP load stays paired with it. The trap comes after the next instruction.
     assign trap_now = ex_done && ex.op != INVALID &&
                       ((ex.single_step && !(ex.op inside {IRQ_GATE, INT_REAL, TASK_JMP}) &&
                         !((ex.op == LOAD_SEG || ex.op == POP_SEG) && ex.segment[2:0] == 3'd2)) ||
@@ -2138,7 +2139,7 @@ module intel_80486dx #(
             wb_valid <= ex_done;
             if (ex_done) wb <= ex_result;
             if (ex_done || fpu_yield) ex_valid <= 1'b0;
-            // The held instruction has started, so the STI delay has expired.
+            // ASSUMPTION: the held instruction has started, so the STI delay has expired.
             if (fpu_frozen && !wb_valid) interrupt_shadow <= 1'b0;
             if (advance_d1) begin
                 ex_valid <= 1'b1;

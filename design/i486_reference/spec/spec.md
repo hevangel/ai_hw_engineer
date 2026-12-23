@@ -89,8 +89,9 @@ its accessed or dirty bits. It checks the new value for presence and
 permissions, uses the new address fields, and merges the update into
 the reread entry. LOCK stays asserted through the acknowledged write.
 See Intel 240440-002 §4.5.5. The model retains conservative TLB
-invalidation on MOV to CR0. Alignment checks cover scalar accesses. Composite operands,
-x87 alignment, diagnostic cache/TLB registers and native page-table
+invalidation on MOV to CR0. Alignment checks cover scalar accesses and x87 operands:
+8 and 10 byte formats need an 8-byte boundary, and save areas that of their words.
+Other composite operands, diagnostic cache/TLB registers and native page-table
 update bus timing need separate work.
 
 ## Native bus profile
