@@ -14,7 +14,9 @@
 // middle of a T-state moves here at a T-state boundary. Read data is taken at
 // the clock edge that ends the read strobe, and never after it.
 //
-// WAIT is sampled in T2 and adds one T-state. BUSRQ is honoured at cycle boundaries: BUSACK goes low until
+// WAIT is sampled at the end of T2, or of the last automatic wait of an I/O or
+// acknowledge cycle. While it is low the cycle stays in that T-state with all
+// strobes held. BUSRQ is honoured at cycle boundaries: BUSACK goes low until
 // the request is released.
 //
 // The data bus is split into d_out/d_oe/d_in so simulation harnesses do not
@@ -104,6 +106,7 @@ module zilog_z80_native
   logic [2:0] t;          // T-state within the cycle
   logic [2:0] tlen;       // T-states of the current cycle, without WAIT
   logic [2:0] tsample;    // T-state that ends the read strobe
+  logic [2:0] twait;      // T-state in which WAIT is sampled
   logic       is_m1, is_io, is_write, is_intack;
   logic [15:0] addr_l;
   logic [7:0]  wdata_l;
@@ -156,9 +159,9 @@ module zilog_z80_native
         C_RUN: begin
           if (t == tsample) core_rdata <= d_in_i;
 
-          if ((t == 3'd1) && !wait_n_i) tlen <= tlen + 3'd1;
-
-          if (t + 3'd1 >= tlen) begin
+          if ((t == twait) && !wait_n_i) begin
+            t <= t;                        // WAIT: stay here, strobes unchanged
+          end else if (t + 3'd1 == tlen) begin
             // Last T-state: let the core consume the transaction.
             core_ready <= 1'b1;
             cyc        <= (busrq_n_i ? C_IDLE : C_BUSACK);
@@ -181,10 +184,13 @@ module zilog_z80_native
   always_comb begin
     is_fetch = is_m1 && !is_intack;
     if (is_intack) begin
+      twait   = 3'd3;
       tsample = 3'd3;
     end else if (is_io) begin
+      twait   = 3'd2;
       tsample = 3'd3;
     end else begin
+      twait   = 3'd1;
       tsample = is_fetch ? 3'd1 : 3'd2;
     end
     run     = (cyc == C_RUN);
