@@ -6,8 +6,9 @@ control store: 12-bit words, 4K of core, the eight opcode groups, auto-index,
 the front panel, an ASR-33 style console and paper-tape reader/punch. Status:
 CPU, memory, panel and console are implemented and verified against an
 independent instruction-set model and SIMH; DEC's MAINDEC-8E processor
-diagnostics pass against SIMH; historical application software (FOCAL-69,
-*Lunar Lander*) is **not yet run**.
+diagnostics pass against SIMH; DEC's FOCAL, 1969 interpreter loads from its
+original paper tape and plays the 1969 *Lunar Module* (lunar lander) game,
+printing the same output as SIMH, character for character.
 
 The original PDP-8 did not use Am29xx parts — those are 1970s components. This
 is a retro-computer implemented with deliberately later chips; the architecture
@@ -114,7 +115,20 @@ Known boundaries, recorded in full in the [report](report/final_report.md):
 
 - **DEC MAINDEC-8E diagnostics D0AB, D0BB, D0DB, D0EB and D0GC run to
   their expected halts in lockstep with SIMH** (D0CC, which runs for hours even in SIMH, is checked in lockstep for its first 60,000 instructions; a one-off full run reached the same halt, AC, link and memory as SIMH; `scripts/run_maindec.py`,
-  needs a SIMH build). FOCAL-69 and *Lunar Lander* are not yet run.
+  needs a SIMH build).
+- **FOCAL, 1969 and the Lunar Module game** (`scripts/run_focal.py`, about 25
+  minutes, run by `run_all.sh` when `SIMH_PDP8` is set): the RTL loads DEC's
+  DEC-08-AJAE-PD tape (FOCAL, 1969 with 4K INIT, read from an original tape in
+  Cam Farnell's collection on ibiblio, checked by SHA-256). A typist then
+  answers the initial dialogue, types the 40-line *Lunar Module* listing from
+  DEC's *FOCAL Demonstration Programs* (DEC-08-XJFA-D, 1970;
+  `tests/focal/lunar.fc`), lists it, plays one game and declines another.
+  The 6,278 printed characters equal SIMH's, ending at FOCAL's `*` prompt.
+  The fuel rates reproduce DEC's printed sample run: on the Moon at 191.27
+  seconds, 9.44 M.P.H., 550 lbs of fuel left, "GOOD LANDING-(COULD BE
+  BETTER)". The typist waits for each prompt and types ten characters a
+  second, like an ASR-33 (spec A14). Blanks inside the listing's quoted
+  strings are estimates (spec A15).
 - **No EAE**: group 3 provides only CLA/MQA/MQL/SWP; BSW and the processor
   IOTs (SKON, SRQ, GTF, RTF, SGT, CAF) are PDP-8/E-compatible additions.
 - **Not cycle accurate**: a memory-reference instruction is roughly 12-18

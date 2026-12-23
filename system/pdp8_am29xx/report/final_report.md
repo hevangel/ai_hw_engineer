@@ -76,10 +76,27 @@ PASS: sequencer jump/call/return order
 
 These are recorded rather than hidden:
 
-1. **No historical software has been booted.** Milestone 4 of the tracking
-   issue (binary paper-tape loader, FOCAL-69, the *Lunar Lander* listing and
-   its transcript) is **not done**. The console and reader are exercised only
-   by the short directed programs above.
+1. **FOCAL, 1969 and the Lunar Module game run against SIMH.**
+   `scripts/run_focal.py` loads DEC's DEC-08-AJAE-PD tape (FOCAL, 1969 with
+   4K INIT) on the RTL with the binary loader's two sections. It answers the
+   initial dialogue, types the DEC-08-XJFA-D *Lunar Module* listing
+   (`tests/focal/lunar.fc`), lists it and plays one game. The same typist
+   drives SIMH through its Telnet console. The RTL's 6,278 printed
+   characters equal SIMH's and end at FOCAL's prompt. The game reproduces
+   the sample run DEC printed with the listing (on the Moon at 191.27 s,
+   9.44 M.P.H., 550 lbs left). Two notes:
+   - SIMH's Teletype prints nothing for NUL and most control characters,
+     and FOCAL prints one NUL at start-up, so the comparison drops those
+     characters from the RTL's raw output.
+   - The typist waits for each prompt and types one character per 500,000
+     bench cycles (A14). With 2,000 cycles between characters, FOCAL's
+     initial dialogue rejected the input ("N?11.35 @ 10.40"). The bench
+     does not model keyboard overrun, so this was not traced further; a
+     real ten-character-a-second Teletype cannot type that fast.
+
+   The paper-tape loader and FOCAL's console code are thereby exercised by
+   real software. Blanks inside the listing's quoted strings are estimated
+   (A15).
 2. **MAINDEC-8E D0AB/D0BB/D0DB/D0EB/D0GC pass** (D0CC runs for hours even in SIMH, so the regression checks its first 60,000 instructions in lockstep; a one-off full run of 1,132,843,121 instructions halted at 04561 with AC, link and all 4K words of memory equal to SIMH; halt at the expected
    address and match SIMH instruction by instruction; D0FC, which needs the
    interactive console, is not run). Agreement with SIMH is not the

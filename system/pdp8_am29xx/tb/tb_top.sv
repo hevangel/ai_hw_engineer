@@ -184,6 +184,29 @@ module tb_top;
   int    start_addr, switch_value;
   longint maxcyc;
   int    kb_len, ptr_len, kb_pos, ptr_pos;
+  // Typist model (+kbgap=N): at most one keyboard character every N cycles
+  // (an ASR-33 sends ten a second). A byte 0x01 in the keyboard file starts a
+  // prompt that runs to the next 0x02: typing pauses until the teleprinter's
+  // last output characters (parity bit dropped) match it, as a person waits
+  // for FOCAL's '*' or a program's question before typing the next line.
+  int    kb_gap, kb_wait, kb_done_n, kb_done_c;
+  logic [7:0] out_hist[0:31];
+  function automatic bit prompt_seen(int at);
+    int e, n;
+    e = at + 1;
+    while (e < kb_len && kb_mem[e] != 8'h02) e++;
+    n = e - at - 1;
+    if (n > 32) return 1'b0;
+    for (int k = 0; k < n; k++)
+      if (out_hist[32 - n + k] != (kb_mem[at + 1 + k] & 8'h7f)) return 1'b0;
+    return 1'b1;
+  endfunction
+  function automatic int prompt_end(int at);
+    int e;
+    e = at + 1;
+    while (e < kb_len && kb_mem[e] != 8'h02) e++;
+    return e + 1;
+  endfunction
   longint cycles;
   int    running_seen;
   bit    tracing;
@@ -253,6 +276,11 @@ module tb_top;
     if (!$value$plusargs("start=%d", start_addr)) start_addr = 0;
     if (!$value$plusargs("sw=%d", switch_value)) switch_value = 0;
     if (!$value$plusargs("maxcyc=%d", maxcyc)) maxcyc = 200000;
+    if (!$value$plusargs("kbgap=%d", kb_gap)) kb_gap = 0;
+    if (!$value$plusargs("kbdone=%d", kb_done_n)) kb_done_n = 0;
+    kb_done_c = 0;
+    kb_wait = 0;
+    for (int k = 0; k < 32; k++) out_hist[k] = 8'h00;
 
     $readmemh(prog_path, prog);
 
@@ -301,6 +329,15 @@ module tb_top;
       cycles = cycles + 1;
       if (lamp_run === 1'b1) running_seen = 1;
       if (running_seen != 0 && lamp_run === 1'b0) break;
+      // +kbdone=N: stop N cycles after the keyboard file is used up (for
+      // programs such as FOCAL that wait for input instead of halting).
+      if (kb_done_n > 0 && kb_len > 0 && kb_pos >= kb_len) begin
+        if (kb_done_c >= kb_done_n) begin
+          $display("PASS: keyboard input done; stopped after %0d cycles", cycles);
+          break;
+        end
+        kb_done_c = kb_done_c + 1;
+      end
     end
 
     if (cycles >= maxcyc)
@@ -333,14 +370,26 @@ module tb_top;
   end
 
   always @(posedge clk) begin
+    if (kb_take) begin
+      // A prompt counts only if printed after the last keystroke.
+      for (int k = 0; k < 32; k++) out_hist[k] <= 8'h00;
+    end else if (tty_valid) begin
+      for (int k = 0; k < 31; k++) out_hist[k] <= out_hist[k + 1];
+      out_hist[31] <= tty_data & 8'h7f;
+    end
     if (tty_valid) $fwrite(ttyf, "%c", tty_data);
     if (ptp_valid) $fwrite(ptpf, "%c", ptp_data);
-    if (kb_take && kb_pos < kb_len) kb_pos <= kb_pos + 1;
+    if (kb_pos < kb_len && kb_mem[kb_pos] == 8'h01) begin
+      if (prompt_seen(kb_pos)) kb_pos <= prompt_end(kb_pos);
+    end else if (kb_take && kb_pos < kb_len) begin
+      kb_pos <= kb_pos + 1;
+      kb_wait <= kb_gap;
+    end else if (kb_wait > 0) kb_wait <= kb_wait - 1;
     if (ptr_take && ptr_pos < ptr_len) ptr_pos <= ptr_pos + 1;
   end
 
   always_comb begin
-    if (kb_pos < kb_len) begin
+    if (kb_pos < kb_len && kb_mem[kb_pos] != 8'h01 && kb_wait == 0) begin
       kb_valid = 1'b1;
       kb_data  = kb_mem[kb_pos];
     end else begin
