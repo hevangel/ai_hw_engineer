@@ -95,7 +95,13 @@ These are recorded rather than hidden:
      real ten-character-a-second Teletype cannot type that fast.
 
    The paper-tape loader and FOCAL's console code are thereby exercised by
-   real software. Blanks inside the listing's quoted strings are estimated
+   real software. `scripts/test_loaders.py` also boots the loader chain the
+   way an operator did: the RIM loader for each reader is placed at
+   7756-7775. It reads DEC's binary loader tape (DEC-08-LBAA-PM, 5/10/67),
+   and that loader reads FOCAL's first section and halts with AC 0. This
+   runs once through the ASR-33 low-speed reader (keyboard device 03) and
+   once through the high-speed reader (device 01). Both loads equal SIMH's
+   memory in 0000-7577: 2,985 nonzero words, none different. Blanks inside the listing's quoted strings are estimated
    (A15).
 2. **MAINDEC-8E D0AB/D0BB/D0DB/D0EB/D0GC pass** (D0CC runs for hours even in SIMH, so the regression checks its first 60,000 instructions in lockstep; a one-off full run of 1,132,843,121 instructions halted at 04561 with AC, link and all 4K words of memory equal to SIMH; halt at the expected
    address and match SIMH instruction by instruction; D0FC, which needs the

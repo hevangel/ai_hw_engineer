@@ -135,6 +135,23 @@ Character timing is not modelled: a printed or punched character completes in
 the strobe cycle and the flag is valid in the next cycle. The real ASR-33 runs
 at 110 baud.
 
+Two paper-tape paths, as on the 1965 machine:
+
+- **ASR-33 low-speed reader and punch.** These are part of the Teletype and
+  use the console devices. The reader's frames arrive as keyboard
+  characters (device 03). The punch records whatever the printer prints
+  (device 04). In the bench, `+lsr=FILE` feeds a tape through the keyboard
+  interface, and `+tty=FILE` captures the printer stream, which is the punch
+  output with the punch switched on.
+- **High-speed reader and punch.** In 1965 these were the Type 750 reader
+  and Type 75 punch, not the later PC8E. They have their own devices: reader
+  01 and punch 02, with their own flags and data paths. In the bench they
+  are `+ptr=FILE` and `+ptp=FILE`.
+
+`scripts/test_loaders.py` boots DEC's binary loader through each path using
+that path's RIM loader. The binary loader then loads FOCAL into the same
+memory image as SIMH's loader.
+
 ## 5. Interrupt
 
 `irq = interrupt_enable and any device flag and not ion_delay and running`.
@@ -238,6 +255,7 @@ state, or a deliberate simplification. Each is also marked in the RTL.
 | A13 | When tape events for several TC08 units fall due on the same instruction, the lowest unit number is served first | SIMH orders simultaneous events by queue insertion; the controller serves one unit per instruction boundary | Only status of deselected units decelerating or running off the reel could differ by a few instructions; `test_dt8_units.py` matches SIMH. |
 | A14 | The bench types like a person at an ASR-33: one character every 500,000 bench cycles (about ten a second at the machine's speed), and each line only after its prompt has been printed; a waiting character is held until the program reads it | ASR-33 rate; SIMH is driven by the same prompt script over its Telnet console | The bench does not model keyboard overrun. Typed much faster (2,000 cycles apart), FOCAL's initial dialogue rejects the input, which a real ten-a-second Teletype cannot cause. |
 | A15 | Blanks inside the quoted strings of `tests/focal/lunar.fc` are estimated | DEC-08-XJFA-D prints the listing in a proportional typeface, so runs of blanks cannot be counted; the rest of each line is transcribed exactly | Column alignment of the game's table may differ from Storer's original; the numbers (checked against DEC's printed sample run) and the RTL-versus-SIMH comparison do not depend on it. |
+| A16 | The low-speed reader supplies the next frame each time the program reads the keyboard buffer (KRS/KRB) | SIMH has no low-speed reader; the real ASR-33 reader is advanced by KCC through the reader-run relay at ten frames a second | Programs that read with KRS and clear with KCC, such as the RIM loader, see the same frames in the same order. A program that clears the flag with KCC without reading would skip a frame on real hardware but not here. |
 
 ## 9. Provenance
 

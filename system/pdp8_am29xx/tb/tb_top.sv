@@ -6,7 +6,10 @@
 //   +trace=<path>   per-instruction architectural trace (pc ac l)
 //   +tty=<path>     printer output bytes
 //   +ptp=<path>     punch output bytes
-//   +kb=<path>      keyboard input bytes
+//   +kb=<path>      keyboard input bytes; 0x01 prompt 0x02 records make the
+//                   typist wait for the prompt (+kbgap=N cycles between keys,
+//                   +kbdone=N stop N cycles after the last key)
+//   +lsr=<path>     ASR-33 low-speed reader tape, through the keyboard interface
 //   +ptr=<path>     paper-tape reader input bytes
 //   +maxcyc=<n>     watchdog
 //   +dt0=<hex> / +dt0out=<hex>  DECtape unit 0 image (12-bit words, 1474x129)
@@ -190,6 +193,7 @@ module tb_top;
   // last output characters (parity bit dropped) match it, as a person waits
   // for FOCAL's '*' or a program's question before typing the next line.
   int    kb_gap, kb_wait, kb_done_n, kb_done_c;
+  bit    kb_raw;   // +lsr: ASR-33 low-speed reader tape, no prompt records
   logic [7:0] out_hist[0:31];
   function automatic bit prompt_seen(int at);
     int e, n;
@@ -257,7 +261,13 @@ module tb_top;
     if (!$value$plusargs("ptp=%s", ptp_path)) ptp_path = "ptp.bin";
     kb_len = 0;
     ptr_len = 0;
-    if ($value$plusargs("kb=%s", kb_path)) begin
+    // +lsr=FILE: the ASR-33's own low-speed reader. Its frames reach the
+    // processor through the keyboard interface (device 03), one per read,
+    // exactly as typed characters do; unlike +kb the file has no prompt
+    // records, so every byte value is tape data.
+    kb_raw = 0;
+    if ($value$plusargs("lsr=%s", kb_path)) kb_raw = 1;
+    if (kb_raw || $value$plusargs("kb=%s", kb_path)) begin
       code = $fopen(kb_path, "rb");
       while (!$feof(code)) begin
         i = $fgetc(code);
@@ -379,7 +389,7 @@ module tb_top;
     end
     if (tty_valid) $fwrite(ttyf, "%c", tty_data);
     if (ptp_valid) $fwrite(ptpf, "%c", ptp_data);
-    if (kb_pos < kb_len && kb_mem[kb_pos] == 8'h01) begin
+    if (!kb_raw && kb_pos < kb_len && kb_mem[kb_pos] == 8'h01) begin
       if (prompt_seen(kb_pos)) kb_pos <= prompt_end(kb_pos);
     end else if (kb_take && kb_pos < kb_len) begin
       kb_pos <= kb_pos + 1;
@@ -389,7 +399,7 @@ module tb_top;
   end
 
   always_comb begin
-    if (kb_pos < kb_len && kb_mem[kb_pos] != 8'h01 && kb_wait == 0) begin
+    if (kb_pos < kb_len && (kb_raw || kb_mem[kb_pos] != 8'h01) && kb_wait == 0) begin
       kb_valid = 1'b1;
       kb_data  = kb_mem[kb_pos];
     end else begin

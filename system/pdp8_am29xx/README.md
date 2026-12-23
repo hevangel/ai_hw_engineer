@@ -44,6 +44,8 @@ established ([chip profile](../../design/amd_am29xx/amd_am2910/README.md)).
 | RX8E / RX01 floppy | 075 | disk image and memory vs SIMH |
 | RK8E / RK05 disk (DMA) | 074 | disk image and memory vs SIMH |
 | TM8E / TU10 tape (one drive) | 070-072 | tape image and memory vs SIMH |
+| ASR-33 low-speed reader / punch | 03 / 04 | the reader's frames reach the program as keyboard characters (`+lsr`), and the punch records the printer stream (`+tty`). DEC's low-speed RIM loader reads the DEC-08-LBAA binary loader tape, and that loader reads FOCAL. The result equals SIMH's memory (`test_loaders.py`) |
+| High-speed reader / punch (Type 750 / 75) | 01 / 02 | separate flags and data path (`+ptr`, `+ptp`); the same loader chain through the high-speed RIM loader gives the same memory (`test_loaders.py`) |
 | TC08 / TU56 DECtape (units 0-7, 12b format) | 076-077 | search, write, reverse read, read-all with headers and checksum; memory, tape image and per-wait poll counts (instruction-level timing) vs SIMH (`test_dt8.py`); unit select, a deselected tape running off the reel, write lock, unattached units and CAF decelerating every moving unit vs SIMH (`test_dt8_units.py`) |
 
 Run with `TB=work/obj_new/Vtb_top python3 scripts/test_periph8.py` (and `scripts/test_dt8.py`) after `. work/env.sh`.
@@ -129,6 +131,13 @@ Known boundaries, recorded in full in the [report](report/final_report.md):
   BETTER)". The typist waits for each prompt and types ten characters a
   second, like an ASR-33 (spec A14). Blanks inside the listing's quoted
   strings are estimates (spec A15).
+- **DECtape is the TC08** (a PDP-8/I-era controller), not the 1965 Type 552
+  controller with TU55 transports. Its programming interface differs, and
+  the 552 is not built.
+- **OS/8 is not claimed.** OS/8 needs at least 8K of memory and a system
+  device. This machine has 4K and no memory extension, so OS/8 does not
+  boot. The RK8E, RX8E and TC08 controllers are checked with directed
+  programs only.
 - **No EAE**: group 3 provides only CLA/MQA/MQL/SWP; BSW and the processor
   IOTs (SKON, SRQ, GTF, RTF, SGT, CAF) are PDP-8/E-compatible additions.
 - **Not cycle accurate**: a memory-reference instruction is roughly 12-18
