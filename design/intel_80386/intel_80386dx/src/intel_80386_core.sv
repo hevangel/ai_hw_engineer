@@ -1354,6 +1354,8 @@ module intel_80386_core #(
         // becomes #DF(0); any exception during #DF delivery shuts down.
         S_FAULT: begin
           io_seen <= 1'b0;
+          // A fault while a task switch loads segments ends that sequence.
+          sg_ts <= 1'b0; sg_task <= 1'b0;
           if (dlv_active && dlv_class == 2'd3) begin
             // Shutdown special cycle (byte address 0, datasheet 231630
             // table 5-2), then the shutdown state.
