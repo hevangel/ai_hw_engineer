@@ -665,7 +665,7 @@ in the [specification](../spec/spec.md#general-core-p5_core). Results of
 | Check | Expected values from | Result |
 |---|---|---|
 | Lint `-Wall`, without and with APIC | | clean |
-| 8 directed programs: arch, events, debug, vm, fpu, cache, tlb, apic (73, 68, 88, 199, 70, 21, 22, 99 checks), each in 2 or 3 bus modes | Intel manuals | pass |
+| 9 directed programs: arch, events, debug, vm, fpu, fpuirq, cache, tlb, apic (73, 68, 88, 199, 70, 4, 21, 22, 99 checks), each in 2 or 3 bus modes | Intel manuals | pass |
 | 30 randomized fixtures, each in 6 cache and bus modes, 2 of them with a second bus master | Unicorn | pass |
 | x87, 12,000 recorded vectors | Intel processor | pass |
 | x87 with `FP_REF = 1`, 24,000 vectors | Unicorn | pass |
@@ -702,6 +702,13 @@ mismatch in PC, registers, flags, memory, I/O and 11,663,939 x87 states, with
   Quake's other data came with the checkpoint.
 - The oracle's fast-forward checks against its own exact path only on generated
   programs (`tb/test_checkpoint.py`), not on Quake itself.
+
+Interrupts inside x87 instructions hung the shared 386/486 core in Quake (see
+`failure_notes/2026-12-22-i386-x87-store-interrupt-deadlock.md`). This core does
+not have that defect: it accepts an interrupt only between instructions, and an
+ESC instruction changes TOP and retires in the same clock. The `fpuirq` program
+now tests this with about 150 interrupts at random clocks. It passed with 40
+seeds in three bus modes, and failed on a mutant that restarts a completed store.
 
 Synthesis: all 16 modules reach the fine stage of Yosys 0.71 with 0 problems and
 no latches (`scripts/run_synth.sh`, 11 minutes). No timing or area target was

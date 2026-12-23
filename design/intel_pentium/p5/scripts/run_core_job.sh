@@ -18,7 +18,7 @@ run() {
         arch) python3 tb/test_core_arch.py "$dir" && work/arch_obj/Vtb_arch "+dir=$dir" &&
               work/arch_obj/Vtb_arch "+dir=$dir" +boff +waits=4 &&
               work/arch_obj/Vtb_arch "+dir=$dir" +snoop +boff +waits=4; return ;;
-        events | debug | vm | fpu) python3 tb/test_core_system.py "$kind" "$dir" && work/arch_obj/Vtb_arch "+dir=$dir" &&
+        events | debug | vm | fpu | fpuirq) python3 tb/test_core_system.py "$kind" "$dir" && work/arch_obj/Vtb_arch "+dir=$dir" &&
               work/arch_obj/Vtb_arch "+dir=$dir" +boff +waits=4 &&
               work/arch_obj/Vtb_arch "+dir=$dir" +snoop +boff +waits=4; return ;;
         # Exact counts of bus cycles or clocks: no second bus master

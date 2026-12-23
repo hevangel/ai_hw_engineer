@@ -72,6 +72,7 @@ module tb_arch #(parameter bit APIC = 0);
     logic [1:0] mc_arm = 0;
     logic ferr_q = 1;
     int delay = 0;
+    int storm = 0, storm_gap = 0;   // port F4h: INTR 41h after 1 to N random clocks with IF = 1
     logic [7:0] pend;
     always #5 clk = !clk;
 
@@ -129,6 +130,11 @@ module tb_arch #(parameter bit APIC = 0);
         if (delay != 0) begin
             delay--;
             if (delay == 0) begin intr = 1; inta_vector = pend; end
+        end
+        if (io_wr && io_port == 16'hf4) begin storm = int'(io_data[7:0]); storm_gap = 1; end
+        if (storm != 0 && !intr && eflags_out[9]) begin
+            storm_gap--;
+            if (storm_gap <= 0) begin intr = 1; inta_vector = 8'h41; storm_gap = $urandom_range(storm, 1); end
         end
         #1;
         if (intr_ack) begin

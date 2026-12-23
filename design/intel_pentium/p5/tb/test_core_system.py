@@ -1047,6 +1047,40 @@ def fpu():
     return p.build()
 
 
+def fpuirq():
+    """INTR at random clocks during x87 loads, stores and environment transfers.
+
+    Each value must survive the round trips, and the stack must end empty: an
+    ESC instruction that is abandoned after it changed the x87 state, or run
+    twice, breaks one of them. The handler saves, uses and restores the x87.
+    """
+    D = SCRATCH + 0x200
+    SRC, DST, ENV, SAVE, COUNT, SUM = D, D + 0x20, D + 0x40, D + 0x100, D + 0x200, D + 0x204
+    p = System()
+    p.own.emit(f"inc dword ptr ss:[{COUNT:#x}]", f"fnsave [{SAVE:#x}]", "fldpi", f"fstp tbyte ptr [{SAVE + 0x80:#x}]",
+               f"frstor [{SAVE:#x}]", "iretd")
+    p.idt[0x41] = gate(CODE0, OWN, 0x8e)
+    p.emit("mov eax, 0x31", "mov cr0, eax", "fninit", f"mov dword ptr [{COUNT:#x}], 0", f"mov dword ptr [{SUM:#x}], 0",
+           "mov ebx, 25", *out(0xf4, 250), "sti")
+    loop = p.here
+    p.emit(f"mov [{SRC:#x}], ebx", f"fild dword ptr [{SRC:#x}]", "fld1", "fdivp",
+           f"fstp qword ptr [{DST:#x}]", f"fld qword ptr [{DST:#x}]",
+           f"fstp tbyte ptr [{DST:#x}]", f"fld tbyte ptr [{DST:#x}]",
+           f"fst dword ptr [{DST:#x}]", f"fadd dword ptr [{DST:#x}]",
+           f"fbstp [{DST:#x}]", f"fbld [{DST:#x}]",
+           f"fnstenv [{ENV:#x}]", f"fldenv [{ENV:#x}]", f"fnsave [{ENV:#x}]", f"frstor [{ENV:#x}]",
+           f"fistp dword ptr [{DST:#x}]", f"mov eax, [{DST:#x}]", f"add [{SUM:#x}], eax", "dec ebx")
+    p.emit(b"\x0f\x85" + pack("<i", loop - (p.here + 6)))
+    p.emit("cli", *out(0xf4, 0), "fnstsw ax", "and eax, 0x38ff")
+    p.check("status", "eax", 0)
+    p.emit(f"fnstenv [{ENV:#x}]")
+    p.check_mem("tags", ENV + 8, 0xffffffff)
+    p.check_mem("sum", SUM, 2 * sum(range(1, 26)))
+    p.emit("xor eax, eax", f"cmp dword ptr [{COUNT:#x}], 100", "setae al")
+    p.check("interrupts", "eax", 1)
+    return p.build()
+
+
 def cache():
     """WBINVD, INVD, special cycles, CR0.CD/NW, PWT and PCD (241428-003 sec. 3.5, 3.6 and 6.3.8)."""
     X, PD = SCRATCH + 0x400, 0x40000
@@ -1180,7 +1214,7 @@ def tlb():
 def main(kind, where):
     where = Path(where)
     where.mkdir(parents=True, exist_ok=True)
-    rom, expected = {"events": events, "debug": debug, "vm": vm, "fpu": fpu, "cache": cache, "tlb": tlb, "apic": apic}[kind]()
+    rom, expected = {"events": events, "debug": debug, "vm": vm, "fpu": fpu, "fpuirq": fpuirq, "cache": cache, "tlb": tlb, "apic": apic}[kind]()
     (where / "disk.hex").write_text("".join(f"{b:02x}\n" for b in rom))
     (where / "expected.txt").write_text("".join(f"{a:x} {v & 0xffffffff:08x} {n.replace(' ', '_')}\n" for a, v, n in expected))
 
