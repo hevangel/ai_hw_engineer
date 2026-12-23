@@ -22,7 +22,7 @@ module dp_cassette #(
     parameter int READ_TAIL  = 532,      // 138.6 ms, demodulator Z4 and Z10: motion after a read
     parameter int WRITE_LEAD = 646,      // 168.2 ms, modulator Z4: ones before the first character
     parameter int WRITE_TAIL = 532,      // 138.6 ms, modulator Z3: ones after the last one
-    parameter int SELECT     = 388,      // 101 ms, modulator Z1: not ready after a deck select
+    parameter int SELECT     = 388,      // 101 ms, modulator Z1: not ready after a select or a stop
     parameter int REWIND_OVERRUN = 96,   // 0.2 inch past the edge of the leader
     parameter int LEADER     = 3072      // 6 inches of clear leader at each end
 ) (
@@ -232,7 +232,7 @@ module dp_cassette #(
                 hold_full   <= 1'b0;
                 boot_read   <= 1'b0;
             end
-            if (deck1 || deck2) settle <= 9'(SELECT);
+            if (deck1 || deck2 || moving) settle <= 9'(SELECT);
             else if (cell_tick && settle != 9'd0) settle <= settle - 9'd1;
             if (deck1) deck <= 1'b0;
             if (deck2) deck <= 1'b1;
