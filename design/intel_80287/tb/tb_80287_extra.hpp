@@ -46,5 +46,10 @@ static void extra_tests(Bench &b) {
     // FSETPM, FENI and FDISI leave the exception pointers unchanged.
     b.cmd(0xdb,0xe4,0,0x77777);b.cmd(0xd9,0x30,0x640);
     require(w16(b,0x646)!=0x7777,"FSETPM does not update the instruction pointer");
+    // Status bit 15 (B) is one while an unmasked exception is pending, unlike
+    // on the 8087 (286PRM p. 2-6; escaped defect of GitHub issue 601).
+    b.init();b.load(1);b.cw(0x03fe);b.cmd(0xd8,0xc3);b.cmd(0xdd,0x38,0x400);
+    require((w16(b,0x400)&0x8081)==0x8081,"FSTSW reports B with ERROR# active");
+    b.cmd(0xdb,0xe2);b.cmd(0xdd,0x38,0x400);require((w16(b,0x400)&0x8081)==0,"FCLEX clears B");
     std::cout<<"PASS 80287 FSETPM, FSTSW AX, ERROR# and pointer-image behaviour\n";
 }

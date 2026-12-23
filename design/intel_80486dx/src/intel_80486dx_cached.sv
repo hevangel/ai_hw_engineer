@@ -33,6 +33,9 @@ module intel_80486dx_cached #(
     input  logic         irq_ready,
     input  logic [7:0]   irq_vector,
 
+    output logic         ferr_n,
+    input  logic         ignne_n,
+
     output logic         retire,
     output logic [31:0]  retire_ip,
     output logic         halted,
@@ -45,7 +48,7 @@ module intel_80486dx_cached #(
     output logic [255:0] registers
 );
     logic fetch_valid, fetch_ready, data_valid, data_write, data_ready, user_mode;
-    logic fetch_fault, fetch_fault_present, data_fault, data_probe, data_user, rsp_fault, invalidate_translation;
+    logic fetch_fault, fetch_fault_present, data_fault, data_probe, data_user, rsp_fault, invalidate_translation, flush_cache;
     logic rsp_fault_present, data_fault_present, data_walk_fault;
     logic [31:0] fault_address;
     logic [31:0] unused_cr2;
@@ -123,6 +126,7 @@ module intel_80486dx_cached #(
     );
 
     intel_80486dx_l1 l1 (
+        .flush_l1(flush_l1 || flush_cache),
         .cache_disable(cr0[30]), .no_write_through(cr0[29]),
         .req_valid(physical_valid), .req_data(physical_data), .req_addr(physical_addr),
         .req_write(physical_write), .req_be(physical_be), .req_wdata(physical_wdata),

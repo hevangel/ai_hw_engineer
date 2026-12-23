@@ -975,10 +975,9 @@ module p5_core import p5_pkg::*; #(
         m_sup <= 0;
         m_probe <= 0;
     endtask
-    // Far-transfer stack access: supervisor in protected mode only.
+    // Far-transfer stack access without a stack switch: at the current privilege level (241430-004 sec. 12.8.3).
     task automatic mreq_f(input logic w, input logic [1:0] s, input logic [31:0] a, input logic [31:0] v);
         mreq(w, s, a, v);
-        m_sup <= pe && !vm;
     endtask
     // Implicit supervisor access: descriptor tables, the TSS, interrupt
     // frames and, as in QEMU's helpers, far-transfer stack accesses.
@@ -1102,7 +1101,7 @@ module p5_core import p5_pkg::*; #(
         address.off = o;
         address.lin = sbase[g] + o;
         ip_last = d.pc - sbase[CS] + {28'b0, d.len} - 32'd1;
-        address.ok = !(pe && ip_last > slimit[CS]);
+        address.ok = !(ip_last > slimit[CS]);
         if (u.mrd || u.mwr)
             address.ok = address.ok && seg_ok(g, o, {3'b0, n}, u.mwr) &&
                          {1'b0, address.lin[4:0]} + {2'b0, n} <= 6'd32 &&
@@ -1567,6 +1566,12 @@ module p5_core import p5_pkg::*; #(
     assign desc_base = {dhi[31:24], dhi[7:0], dlo[31:16]};
     assign desc_limit = dhi[23] ? {dhi[19:16], dlo[15:0], 12'hfff} : {12'b0, dhi[19:16], dlo[15:0]};
 
+    // Selectors reach 64 KiB of an LDT, so a larger limit saturates.
+    function automatic logic [15:0] ldt_limit(input logic [31:0] hi, input logic [31:0] lo);
+        if (hi[19:16] != 0 || (hi[23] && lo[15:4] != 0)) ldt_limit = 16'hffff;
+        else ldt_limit = hi[23] ? {lo[3:0], 12'hfff} : lo[15:0];
+    endfunction
+
     task automatic arch_reset(input logic full);
         for (int i = 0; i < 8; i++) R[i] <= 0;
         R[2] <= 32'h00000517;          // Intel 241430-004 table 4-2: EDX holds the signature
@@ -1730,7 +1735,7 @@ module p5_core import p5_pkg::*; #(
                              !(cr4[0] && !(d_op == 8'hfb && eflags[20]) &&
                                !(d_osz && (d_op == 8'h9c || d_op == 8'h9d || d_op == 8'hcf)))) raise(8'd13, 32'd0);
                     // Intel 241430-004 ch. 11: every instruction byte lies within the CS limit.
-                    else if (pe && !vm && {1'b0, eip} + {29'b0, d_len} - 33'd1 > {1'b0, slimit[CS]}) raise(8'd13, 32'd0);
+                    else if ({1'b0, eip} + {29'b0, d_len} - 33'd1 > {1'b0, slimit[CS]}) raise(8'd13, 32'd0);
                     else state <= EXEC;
                 end else if (fetch_fault && !u2.valid && d1_stuck && !fast_redirect) begin
                     // #PF on an instruction fetch, CR2 = the byte the decoder needs.
@@ -2108,7 +2113,7 @@ module p5_core import p5_pkg::*; #(
                         15: begin
                             // Commit the new task; later faults are in its context.
                             logic [31:0] upd;
-                            upd = 32'h00277fd5;              // TF IF IOPL NT RF VM AC ID, OSZAPC, DF
+                            upd = 32'h003f7fd5;              // TF IF IOPL NT RF VM AC VIF VIP ID, OSZAPC, DF
                             if (!t32) upd = upd & 32'h0000ffff;
                             cr0[3] <= 1;
                             tr_sel <= ts_sel;
@@ -2150,7 +2155,7 @@ module p5_core import p5_pkg::*; #(
                             if (ts_rd[12] || ts_rd[11:8] != 4'h2 || !ts_rd[15]) raise(8'd10, {16'b0, n_ldt[15:2], 2'b00});
                             else begin
                                 ldtr_base <= {ts_rd[31:24], ts_rd[7:0], ts_dlo[31:16]};
-                                ldtr_limit_r <= ts_dlo[15:0];
+                                ldtr_limit_r <= ldt_limit(ts_rd, ts_dlo);
                                 ti <= 0;
                                 tk <= 19;
                             end
@@ -2307,8 +2312,10 @@ module p5_core import p5_pkg::*; #(
                                 twrite(g32 ? 2'd2 : 2'd1, base + o, ts_rd, 37);
                             end else if (tk == 37) begin
                                 if (gi == 6'(room)) tk <= 39;
-                                else if (gi >= 2 && gi < {1'b0, np} + 6'd2)
+                                else if (gi >= 2 && gi < {1'b0, np} + 6'd2) begin
                                     tread(g32 ? 2'd2 : 2'd1, sbase[SS] + soff(R[4] + w * (32'(np) + 32'd1 - {26'b0, gi})), 38);
+                                    m_sup <= 0;                        // the caller's stack
+                                end
                                 else begin
                                     gi <= gi + 6'd1;
                                     twrite(g32 ? 2'd2 : 2'd1, base + o,
@@ -2331,9 +2338,9 @@ module p5_core import p5_pkg::*; #(
                             w = g32 ? 32'd4 : 32'd2;
                             if (goff > desc_limit) raise(8'd13, 32'd0);
                             else if (!seg_ok(SS, soff(esp_v - 2 * w), {w[5:0], 1'b0}, 1)) raise(8'd12, 32'd0);
-                            else twrite(g32 ? 2'd2 : 2'd1, sbase[SS] + soff(esp_v - w), {16'b0, sel[CS]}, 45);
+                            else begin twrite(g32 ? 2'd2 : 2'd1, sbase[SS] + soff(esp_v - w), {16'b0, sel[CS]}, 45); m_sup <= 0; end
                         end
-                        45: twrite(g32 ? 2'd2 : 2'd1, sbase[SS] + soff(esp_v - (g32 ? 32'd8 : 32'd4)), ts_next, 46);
+                        45: begin twrite(g32 ? 2'd2 : 2'd1, sbase[SS] + soff(esp_v - (g32 ? 32'd8 : 32'd4)), ts_next, 46); m_sup <= 0; end
                         46: begin R[4] <= new_esp(g32 ? -32'd8 : -32'd4); tk <= 48; end
                         48: begin
                             if (goff > desc_limit) raise(8'd13, 32'd0);
@@ -2536,7 +2543,7 @@ module p5_core import p5_pkg::*; #(
                                 K_LDT: begin
                                     ldtr <= dsel;
                                     ldtr_base <= desc_base;
-                                    ldtr_limit_r <= desc_limit[15:0];
+                                    ldtr_limit_r <= ldt_limit(dhi, dlo);
                                 end
                                 default: ;
                             endcase
@@ -2742,12 +2749,13 @@ module p5_core import p5_pkg::*; #(
                                 hi = fbase + ((fsp - 32'd1) & fmask);
                                 if ((gate32 ? {t1[31:16], t0[15:0]} : {16'b0, t0[15:0]}) > desc_limit) raise(8'd13, {31'b0, ext});
                                 else if (!fit) raise(8'd12, i_outer ? {16'b0, i_ss[15:2], 1'b0, ext} : {31'b0, ext});
-                                else mprobe(1, 1, lo, hi);           // every frame page before the first write
+                                else mprobe(1, i_outer, lo, hi);           // every frame page before the first write
                             end
                             10: begin
                                 // One frame write per pass: SS, ESP (inner level), EFLAGS, CS, EIP, error code.
                                 if (pj < n) begin
-                                    mreq_k(1, gate32 ? 2'd2 : 2'd1, fbase + off, fv);
+                                    mreq(1, gate32 ? 2'd2 : 2'd1, fbase + off, fv);
+                                    m_sup <= i_outer;                  // inner stack only
                                     pj <= pj + 1'b1;
                                     k <= 9;                            // returns to 10 when the write completes
                                 end else k <= 11;
@@ -3352,18 +3360,15 @@ module p5_core import p5_pkg::*; #(
                                     tk <= 40;
                                     state <= TASK;
                                 end else if (!seg_ok(SS, esp_v, {osz, 1'b0} * n, 0)) raise_seg(SS);
-                                else if (prot) mreq_k(0, osz, sbase[SS] + esp_v, 0);
                                 else mreq(0, osz, sbase[SS] + esp_v, 0);
                             end
                             1: begin
                                 t0 <= m_rd & szmask(osz);
-                                if (prot) mreq_k(0, osz, sbase[SS] + soff(esp_v + w2), 0);
-                                else mreq(0, osz, sbase[SS] + soff(esp_v + w2), 0);
+                                mreq(0, osz, sbase[SS] + soff(esp_v + w2), 0);
                             end
                             2: begin
                                 t1 <= m_rd;
                                 if (cls != C_IRET) k <= 3;
-                                else if (prot) mreq_k(0, osz, sbase[SS] + soff(esp_v + 2 * w2), 0);
                                 else mreq(0, osz, sbase[SS] + soff(esp_v + 2 * w2), 0);
                             end
                             3: begin

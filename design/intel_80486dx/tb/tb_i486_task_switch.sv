@@ -6,7 +6,7 @@ module tb_i486_task_switch;
     logic [31:0] old_next_ip = 'h7654, old_flags = 'h202;
     logic [255:0] old_gpr = {32'h77, 32'h66, 32'h55, 32'h44, 32'h33, 32'h22, 32'h11, 32'h00};
     logic [95:0] old_selectors = {16'h0, 16'h18, 16'h18, 16'h18, 16'h10, 16'h18};
-    logic active, done, invalid, valid, write_access, ready, fault = 0, enter_task, load_cr3;
+    logic active, done, invalid, valid, write_access, ready, enter_task, load_cr3;
     logic [31:0] address, wdata, rdata, new_cr3, new_ip, new_flags;
     logic [2:0] size;
     logic [255:0] new_gpr;
@@ -15,6 +15,12 @@ module tb_i486_task_switch;
     logic [15:0] new_tr, new_ldtr;
     logic [31:0] new_tss_base, new_tss_limit, new_ldt_base, new_ldt_limit;
     logic new_code32, new_stack32, cr3_ready = 0;
+    logic abort = 0, nested = 0, returning = 0, external = 0, committed, unsupported, new_trap;
+    logic [7:0] fault_vector;
+    logic [15:0] fault_error;
+    logic [191:0] new_limits;
+    logic [47:0] new_accesses;
+    logic [5:0] new_wide;
     logic [31:0] memory [256];
     int writes, cr3_cycles, entries;
 
@@ -30,7 +36,7 @@ module tb_i486_task_switch;
             cr3_cycles <= 0;
         end else begin
             if (enter_task) begin
-                assert (valid && write_access && size == 1 && wdata[7:0] == 8'h8b)
+                assert (load_cr3 && cr3_ready && memory[(gdt_base + 32'(task_selector & 16'hfff8) + 4) >> 2][15:8] == 8'h8b)
                     else $fatal(1, "task activated before new descriptor became busy");
                 entries <= entries + 1;
             end
@@ -93,6 +99,8 @@ module tb_i486_task_switch;
         rst_n = 1;
         run(1);
         assert (writes == 0 && entries == 0) else $fatal(1, "busy destination modified outgoing state");
+        assert (fault_vector == 13 && fault_error == 'h28 && !committed && !unsupported)
+            else $fatal(1, "wrong fault for a busy destination");
 
         memory['h4b] = 'h0000_8900;
         run(0);
@@ -109,7 +117,8 @@ module tb_i486_task_switch;
         assert (new_ip == 'h3456 && new_flags == 'h602 && new_tr == 'h28 &&
                 new_tss_base == 'h300 && new_tss_limit == 'h67 && cr3_cycles == 3 &&
                 new_code32 && new_stack32 && new_selectors == 96'h0000_0000_003b_003b_0033_003b &&
-                new_bases == 0 && new_ldtr == 0 && new_ldt_base == 0 && new_ldt_limit == 0)
+                new_bases == 0 && new_limits == {64'b0, {4{32'hffff_ffff}}} &&
+                new_accesses == 48'h0000_f3f3_fbf3 && new_wide == 6'b001111 && !new_trap && committed && new_ldtr == 0 && new_ldt_base == 0 && new_ldt_limit == 0)
             else $fatal(1, "wrong incoming task context");
         old_task_index = 5;
         old_tss_base = new_tss_base;
@@ -133,10 +142,45 @@ module tb_i486_task_switch;
         run(0);
         assert (new_flags == 'h20202 && !new_code32 && !new_stack32 &&
                 new_selectors == 96'h2105_2104_2103_2102_2101_2100 &&
+                new_limits == {6{32'hffff}} && new_accesses == {6{8'hf3}} && new_wide == 0 &&
                 new_bases == {32'h21050, 32'h21040, 32'h21030, 32'h21020, 32'h21010, 32'h21000} &&
                 writes == 56 && entries == 3)
             else $fatal(1, "wrong VM86 task context");
-        $display("PASS: JMP task switches between rings 0 and 3, and into VM86");
+        // CALL links back, sets NT and leaves the old TSS busy. IRET undoes all three.
+        memory['h4b] = 'h0000_8900;
+        memory['h49] = 'h0000_8b00;
+        memory['hc9] = 'h202;
+        memory['hd2] = 'h3b;
+        memory['hd3] = 'h33;
+        for (int i = 2; i < 6; i++) memory['hd2+i] = 'h3b;
+        memory['hd9] = 1;
+        nested = 1;
+        run(0);
+        assert (new_flags == 'h4202 && memory['hc0][15:0] == 'h20 && new_trap &&
+                memory['h49] == 'h8b00 && memory['h4b] == 'h8b00)
+            else $fatal(1, "wrong nested task state");
+        nested = 0;
+        returning = 1;
+        old_task_index = 5;
+        old_tss_base = 'h300;
+        old_flags = new_flags;
+        task_selector = 'h20;
+        run(0);
+        assert (new_tr == 'h20 && !new_flags[14] && !memory['hc9][14] &&
+                memory['h49] == 'h8b00 && memory['h4b] == 'h8900)
+            else $fatal(1, "wrong return from a nested task");
+        // A bad selector in the new TSS belongs to the new task.
+        returning = 0;
+        external = 1;
+        old_task_index = 4;
+        old_tss_base = 'h200;
+        task_selector = 'h28;
+        memory['hd4] = 'h38;
+        run(1);
+        assert (committed && fault_vector == 10 && fault_error == 'h39 && new_accesses[23:16] == 0 &&
+                new_tr == 'h28)
+            else $fatal(1, "wrong fault for the new stack selector");
+        $display("PASS: JMP, CALL and IRET task switches between rings 0 and 3, and into VM86, with their faults");
         $finish;
     end
 endmodule

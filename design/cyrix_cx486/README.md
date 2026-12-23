@@ -51,7 +51,9 @@ bash design/cyrix_cx486/common/scripts/run_all.sh
 ```
 
 Results were produced with Verilator 5.054, Yosys 0.33 (`CYRIX_YOSYS` selects
-another binary) and GNU binutils.
+another binary) and GNU binutils. The device-top synthesis step needs Yosys
+0.69 or newer and is reported as skipped with older versions; it treats the
+shared CPU cores as black boxes.
 
 The script runs lint, directed and random simulation, the Linux 1.2.13 boot on
 all three models, bounded formal checks and module synthesis. The media are the

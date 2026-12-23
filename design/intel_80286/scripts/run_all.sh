@@ -68,6 +68,7 @@ sh "$SCRIPT_DIR/run_software.sh"
 # check; it is part of the release gate (issue #284, finding 13). It needs
 # the opt-in submodule external/pce-286.
 sh "$SCRIPT_DIR/run_pce_oracle.sh"
+bash "$SCRIPT_DIR/../../i486_reference/scripts/run_privilege.sh" i286
 sh "$SCRIPT_DIR/run_synth.sh"
 python3 "$SCRIPT_DIR/audit_formal.py" --work-dir "$FORMAL_WORK_DIR" --output "$FORMAL_WORK_DIR/audit.json"
 echo '=== Intel 80286 implemented-subset regression PASSED; full CPU remains incomplete ==='
