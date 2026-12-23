@@ -132,8 +132,8 @@ these SHA-256 values before a run. Copy `zexdoc.cim` and `zexall.cim` there as
 | `prelim.com` | [superzazu/z80 `roms/`](https://github.com/superzazu/z80) (test image, own licence) | `3b3578f19030a4df7e25ce852f763af26053b12582a576c4dffb014aa7c590d1` | PASS |
 | `8080pre.com` | [Altair Clone CPU test archive](https://altairclone.com/downloads/cpu_tests/) | `18eb3c79cba42c0718f160be6a1853cb64cdce7aa47d65780189a57bdd98c4e0` | PASS |
 | `tst8080.com` | same archive (Microcosm Associates, 1980) | `9561c6fb6c99efe3de00eb77e4044fd102151058b39ac2d7bce10483838a08e7` | Fails on a Z80 by design (P/V vs parity) |
-| `zexdoc.com` | [superzazu/z80 `roms/zexdoc.cim`](https://github.com/superzazu/z80) at the pinned commit, built from `zexdoc.src`, GPL-2.0 | `10b7c3972ff6765712ed160e5bd8750e4a13642f62b75711e062ef06a7f2f7b5` | ZEXDOC_RESULT |
-| `zexall.com` | same, `roms/zexall.cim` from `zexall.src` | `af7e5d86146d390a68440fb85668648f14a648602da29a1816d2ef11459411ae` | ZEXALL_RESULT |
+| `zexdoc.com` | [superzazu/z80 `roms/zexdoc.cim`](https://github.com/superzazu/z80) at the pinned commit, built from `zexdoc.src`, GPL-2.0 | `10b7c3972ff6765712ed160e5bd8750e4a13642f62b75711e062ef06a7f2f7b5` | complete run in progress, no result yet |
+| `zexall.com` | same, `roms/zexall.cim` from `zexall.src` | `af7e5d86146d390a68440fb85668648f14a648602da29a1816d2ef11459411ae` | complete run in progress, no result yet |
 | `zexdoc.com` | [agn453/ZEXALL](https://github.com/agn453/ZEXALL), GPL-2.0 | `34923a7ed82285d3038b2d54bd64899e12173eebb61f9d07b4fc72e78af2ae8f` | 67 of 67 groups in the external review (issue 291), before these fixes |
 | `zexall.com` | same, GPL-2.0 | `6e2da55147a04f28d303d5da6a1e6b771557ac244653590a0f24a2d39c8537e8` | 63 of 67 in the same review: LDI, LDD and their repeating forms failed |
 
