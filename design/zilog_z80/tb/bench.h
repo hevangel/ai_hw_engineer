@@ -31,7 +31,7 @@ struct Bench {
 
   explicit Bench(int w, uint16_t at, const std::vector<uint8_t>& code) : waits(w) {
     put(at, code);
-    d.rst_n = 0; d.int_i = 0; d.nmi_i = 0; d.bus_ready_i = 0;
+    d.ce_i = 1; d.rst_n = 0; d.int_i = 0; d.nmi_i = 0; d.bus_ready_i = 0;
     for (int i = 0; i < 4; i++) { d.clk = 0; d.eval(); d.clk = 1; d.eval(); }
     d.rst_n = 1;
   }

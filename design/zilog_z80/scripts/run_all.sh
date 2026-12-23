@@ -18,6 +18,7 @@ step "Instructions against the pinned emulator"; sh "$SCRIPT_DIR/run_instr.sh"
 step "Directed instruction tests";               sh "$SCRIPT_DIR/run_isa.sh"
 step "Interrupts and HALT";                      sh "$SCRIPT_DIR/run_int.sh"
 step "Native engine";                            sh "$SCRIPT_DIR/run_native.sh"
+step "Instruction-timed wrapper";                sh "$SCRIPT_DIR/run_timing.sh"
 step "Preliminary exerciser under CP/M";         sh "$SCRIPT_DIR/run_cpm.sh"
 
 skipped=

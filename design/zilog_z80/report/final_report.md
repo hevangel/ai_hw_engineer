@@ -110,3 +110,23 @@ Post-mortems:
 [EI delay](../../../failure_notes/2026-12-23-z80-ei-delay-stalled-bus.md),
 [LDI flags](../../../failure_notes/2026-12-23-z80-ldi-flags-bus-value.md),
 [native engine](../../../failure_notes/2026-12-23-z80-native-bus-cycles.md).
+
+## Addendum: interrupt timing after the review fixes
+
+The reviewed core acknowledges `INT` without a preceding opcode fetch, which
+the wrapper did not recognise (IM 1 took 12 T instead of 13 after a NOP). The
+wrapper also added the interrupted instruction's internal states a second time.
+The earlier test missed the latter because it interrupted only NOPs. Both are
+fixed; `scripts/run_timing.sh` now covers NMI and IM 0/1/2 after NOP,
+ADD HL,BC, PUSH BC and HALT: 10,654 cases, 18 HALT opcodes skipped, 0
+mismatches. IM 0 with a non-RST instruction is not timed.
+
+## Addendum: merge repair of the `ce_i` port
+
+The benches added by the review fixes did not drive `ce_i`, so the core never
+ran in them, and `tb/int_harness.cpp` carried a leftover fragment from the
+branch merge and did not compile. Both are fixed. The formal properties assume
+`ce_i` high. Re-run on Verilator 5.020 (width warnings waived): ALU,
+instruction, directed, interrupt and native-timing tests pass, and formal
+bmc/cover/prove pass with yices and `proc -norom`. The CP/M exerciser and the
+SingleStepTests corpus were not run.

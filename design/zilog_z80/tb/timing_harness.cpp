@@ -1,6 +1,6 @@
 // Instruction T-state totals of zilog_z80_timed against the pinned
 // superzazu/z80 emulator's cycle counter: every opcode of every prefix page
-// with random register and flag values, plus NMI and IM 1 entry.
+// with random register and flag values, plus NMI, IM 0, IM 1 and IM 2 entry.
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -137,32 +137,34 @@ int main() {
     }
   }
 
-  // Interrupt entry: NOPs, then NMI (11 T) or IM 1 INT (13 T).
-  for (int nmi = 0; nmi < 2; nmi++) {
-    std::memset(g_rtl, 0, sizeof g_rtl);
-    const uint8_t boot[] = {0x31, 0x00, 0x80, 0xED, 0x56, 0xFB};  // IM 1, EI
-    std::memcpy(g_rtl, boot, sizeof boot);
-    rtl.reset();
-    long last = rtl.until_fetch(0x0020);
-    if (nmi) rtl.d.nmi_i = 1; else rtl.d.int_i = 1;
-    const uint16_t vector = nmi ? 0x0066 : 0x0038;
-    long end = -1;
-    uint16_t prev = 0x0020;
-    for (int i = 0; i < 600 && end < 0; i++) {
-      rtl.step();
-      if (rtl.xfer && rtl.m1) {
-        if (rtl.addr == vector) end = (long)rtl.ticks;
-        else if (rtl.addr != prev) { prev = rtl.addr; last = (long)rtl.ticks; }
+  // Interrupt entry after instructions with and without internal T-states:
+  // the previous instruction plus the entry, up to the handler's first fetch.
+  struct Prior { const char* name; uint8_t opcode; long t; };
+  const Prior priors[] = {{"NOP", 0x00, 4}, {"ADD HL,BC", 0x09, 11},
+                          {"PUSH BC", 0xC5, 11}, {"HALT", 0x76, 4}};
+  struct Entry { const char* name; int im; long t; uint16_t vector; };
+  const Entry entries[] = {{"NMI", -1, 11, 0x0066}, {"IM0 RST", 0, 13, 0x0038},
+                           {"IM1", 1, 13, 0x0038}, {"IM2", 2, 19, 0x0200}};
+  for (const Entry& entry : entries) {
+    for (const Prior& prior : priors) {
+      std::memset(g_rtl, 0, sizeof g_rtl);
+      const uint8_t mode = entry.im == 2 ? 0x5E : entry.im == 1 ? 0x56 : 0x46;
+      const uint8_t boot[] = {0x31, 0x00, 0x80, 0x3E, 0x40, 0xED, 0x47,  // SP, I=40
+                              0xED, mode, 0xFB, 0x00};                   // IM n, EI
+      std::memcpy(g_rtl, boot, sizeof boot);
+      g_rtl[0x0020] = prior.opcode;
+      g_rtl[0x40FF] = 0x00; g_rtl[0x4100] = 0x02;       // IM 2 vector (bus FF)
+      rtl.reset();
+      const long start = rtl.until_fetch(0x0020);
+      if (entry.im < 0) rtl.d.nmi_i = 1; else rtl.d.int_i = 1;
+      const long end = rtl.until_fetch(entry.vector);
+      const long got = end - start, want = prior.t + entry.t;
+      compared++;
+      if (start < 0 || end < 0 || got != want) {
+        std::printf("%s after %s: rtl %ld T, expected %ld T\n", entry.name,
+                    prior.name, got, want);
+        mismatches++;
       }
-    }
-    // `last` is the fetch the interrupt displaced, the first 4 T of the entry;
-    // the vector's fetch adds 4 T after it, so the difference is the entry.
-    const long got = end - last;
-    const long want = nmi ? 11 : 13;
-    compared++;
-    if (end < 0 || got != want) {
-      std::printf("%s entry: rtl %ld T, expected %ld T\n", nmi ? "NMI" : "IM1", got, want);
-      mismatches++;
     }
   }
 

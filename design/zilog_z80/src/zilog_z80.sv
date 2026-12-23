@@ -1800,6 +1800,9 @@ module zilog_z80
     // The environment must present a real reset: without it, registers such as
     // `halted` are unconstrained at time zero and no property is meaningful.
     if (f_reset_cnt != 4'hF) assume (!rst_n);
+    // The properties describe the core running every clock. Holding it with
+    // ce_i is checked in simulation (tb/timing_harness.cpp, via the wrapper).
+    assume (ce_i);
   end
 
   always_ff @(posedge clk) begin

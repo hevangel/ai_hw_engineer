@@ -5,9 +5,9 @@
 // its documented length (M1 fetch and I/O 4, memory 3, interrupt
 // acknowledge 6); internal core steps run between T-states and are free; the
 // internal T-states of the documented instruction time are then spent after
-// the instruction retires. Totals per instruction and for NMI and IM 1 entry
-// are exact (tb/timing_harness.cpp); the position of the internal states
-// inside an instruction is not, and IM 2 entry takes 22 T instead of 19.
+// the instruction retires. Totals per instruction and for NMI and IM 0 (RST),
+// IM 1 and IM 2 entry are exact (tb/timing_harness.cpp); the position of the
+// internal states inside an instruction is not.
 module zilog_z80_timed (
     input  logic        clk,
     input  logic        rst_n,
@@ -42,7 +42,8 @@ module zilog_z80_timed (
   logic [7:0]  op;
   logic [15:0] start_pc;
   logic        started;
-  // Interrupt entry in progress: the fetch did not advance PC.
+  // Interrupt entry in progress. NMI starts with an opcode fetch that does not
+  // advance PC; INT starts with an acknowledge cycle.
   logic        m1_seen, irq_seq, irq_second;
   logic [15:0] m1_addr;
 
@@ -119,6 +120,8 @@ module zilog_z80_timed (
   end
 
   // ------------------------------------------------------------- sequencing
+  wire nmi_entry = m1_seen && pc_o == m1_addr && !halt_o;
+  wire int_entry = xfer_o && bus_intack_o;
   wire retiring = retire_o && !irq_seq;
   wire blocked  = (stall != 4'd0) || (retiring && extra != 4'd0);
 
@@ -178,34 +181,22 @@ module zilog_z80_timed (
           irq_second <= 1'b1;
           if (irq_second) begin
             irq_seq <= 1'b0;
-            // NMI is 11 T and IM 1 is 13 T; the fetch and pushes took 10.
-            if (core_im == 2'd1 || nmi_taken) stall <= nmi_taken ? 4'd1 : 4'd3;
+            // One state remains in every mode: NMI is 4+3+3 of 11, IM 0 RST
+            // and IM 1 are 6+3+3 of 13, IM 2 adds two vector reads for 19.
+            stall <= 4'd1;
           end
         end
       end
 
-      if (m1_seen && pc_o == m1_addr && !halt_o) begin
+      // In IM 0 only an RST from the device is an entry sequence; another
+      // instruction byte is left to the core and is not timed here.
+      if (nmi_entry || (int_entry && (core_im != 2'd0 || bus_rdata_i[7:6] == 2'b11
+                                      && bus_rdata_i[2:0] == 3'b111))) begin
         irq_seq <= 1'b1;
         irq_second <= 1'b0;
         have_op <= 1'b0; started <= 1'b0;
+        op <= 8'd0;          // the interrupted instruction's states are spent
         pfx_cb <= 1'b0; pfx_ed <= 1'b0; pfx_idx <= 1'b0;
-      end
-    end
-  end
-
-  // NMI clears IFF1 but the request that was taken is remembered here.
-  logic nmi_prev, nmi_req, nmi_taken;
-  always_ff @(posedge clk) begin
-    if (!rst_n) begin
-      nmi_prev <= 1'b0; nmi_req <= 1'b0; nmi_taken <= 1'b0;
-    end else begin
-      if (core_ce) begin
-        nmi_prev <= nmi_i;
-        if (nmi_i && !nmi_prev) nmi_req <= 1'b1;
-      end
-      if (m1_seen && pc_o == m1_addr && !halt_o) begin
-        nmi_taken <= nmi_req;
-        nmi_req <= 1'b0;
       end
     end
   end
