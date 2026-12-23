@@ -37,7 +37,7 @@ HALT. The native engine puts it on Z80 pins with refresh, `WAIT` and `BUSRQ`.
 | Check | Result |
 |---|---|
 | [SingleStepTests/z80](https://github.com/SingleStepTests/z80), 1,604 encodings, 1,000 cases each: state, MEMPTR, Q latch, memory and every bus transfer | no difference |
-| ZEXDOC and ZEXALL | complete run in progress, no result yet |
+| ZEXDOC and ZEXALL | 67 of 67 groups pass in each |
 | Pinned superzazu/z80 emulator | no difference, except flags that it does not model |
 | Interrupts and HALT with 0, 1 and 3 stalled clocks per transfer | pass |
 | Native engine pin traces | pass |
