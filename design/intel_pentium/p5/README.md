@@ -41,14 +41,26 @@ of those instructions against the Unicorn reference. The
 126 captured page flips. Input, sound and real timing are not modeled, so
 the player stands still.
 
-[p5_core](src/p5_core.sv) is a general IA-32 integer core that runs real
-mode and ring-0 protected mode with 16 and 32-bit code, data and stack
-segments. It uses a [byte-serial decoder](src/p5_x86_decode.sv) for
-prefixes, ModR/M, SIB, displacements and immediates, and a shared
-[8/16/32-bit ALU](src/p5_x86_alu.sv). It keeps the `p5_scalar` ports and
-reuses the fetch unit. The [specification](spec/spec.md#general-core-p5_core)
-lists the supported instructions and the assumptions that follow the
-reference model. `p5_scalar` and its directed benches remain for the
+![Quake start map rendered by p5_core](report/assets/quake_first_frame.png)
+
+Quake 1.06 shareware (`+map start`) also reaches its first 3D frames. This one was
+drawn on an initially blank display, with every instruction checked in the same
+way, but the run started from a checkpoint of the reference, 28 million
+instructions earlier, and not from reset. See the
+[report](report/final_report.md) and
+[Start far into a program](#start-far-into-a-program).
+
+[p5_core](src/p5_core.sv) is a general IA-32 core that runs real mode and
+protected mode at rings 0 to 3 with 16 and 32-bit segments, paging,
+exceptions, VM86, SMM, hardware task switches and [x87](src/p5_fpu.sv). It
+issues up to two instructions per clock into the U and V pipes, with a
+256-entry [branch target buffer](src/p5_btb.sv). [p5_cpu](src/p5_cpu.sv) adds
+the 8 KiB MESI [data cache](src/p5_dcache.sv), separate from the 8 KiB
+[code cache](src/p5_prefetch.sv), and the [64-bit bus](src/p5_biu.sv). The
+[local APIC](src/p5_apic.sv) of the 90 MHz and later parts is included with
+`APIC = 1`. The [specification](spec/spec.md#general-core-p5_core) lists the
+features, the differences from the chip's timing, what is absent and the
+assumptions. `p5_scalar` and its directed benches remain for the
 earlier checkpoints.
 
 [tb_replay](tb/tb_replay.sv) compares the core with any reference archive,
@@ -58,7 +70,7 @@ no device model is needed. It can also write VGA frames and print the
 text screen.
 
 ```sh
-./scripts/run_core.sh                       # lint, build, randomized 32-bit fixtures
+./scripts/run_core.sh                       # lint, build, all fixtures in parallel
 python3 tb/oracle.py "$P5_BIOS" "$P5_VGA_ROM" "$P5_DISK" \
   --record-reference --timer --budget 20000000 --output-dir work/reference/timer
 ./scripts/run_core.sh work/reference/timer +progress=1000000 +text +frames=work/frame
@@ -70,6 +82,38 @@ delivery rows in `disk.irq`. The bench delivers INTR at the same rows.
 [test_core32.py](tb/test_core32.py) builds a ROM that enters flat 32-bit
 protected mode and runs seeded random 32-bit and 16-bit-operand forms.
 Unicorn produces the expected archive through the same oracle.
+[test_core_arch.py](tb/test_core_arch.py) and
+[test_core_system.py](tb/test_core_system.py) are directed programs for behavior
+the emulator gets wrong or does not model. Their expected values come from
+the Intel manuals. [test_fpu_hw.py](tb/test_fpu_hw.py) takes x87 results from the
+Intel processor it runs on; a recorded set is in the repository.
+[p5_snooper.svh](tb/p5_snooper.svh) adds a second bus master with a cache of its
+own to any run (`+snoop`).
+
+### Start far into a program
+
+The exact oracle runs about 14,000 instructions per second. `--fast-forward`
+lets Unicorn run natively between timer ticks, interrupts and exceptions, about
+10 million per second, and saves checkpoints. An exact recording can start from
+one, and `tb_replay` then loads its state into the core
+([p5_start.svh](tb/p5_start.svh)). For Quake (disk from
+[prepare_quake_disk.py](tb/prepare_quake_disk.py)):
+
+```sh
+python3 tb/oracle.py "$P5_BIOS" "$P5_VGA_ROM" work/quake.img --explore \
+  --window-start 0 --window-count 1 --timer --fast-forward --budget 113000000 \
+  --save-state-every 4000000 --state-dir work/states --output-dir work/ffwd
+python3 tb/oracle.py "$P5_BIOS" "$P5_VGA_ROM" work/quake.img --record-reference \
+  --timer --resume-state work/states/state-84000000 --budget 112000000 \
+  --output-dir work/reference/quake-84m
+work/replay_core/Vtb_replay +dir=work/reference/quake-84m +cache +blank \
+  +frames=work/frame +frame_every=500000
+```
+
+The fast-forward counts each REP iteration, so its index is not that of an exact
+run. That does not weaken the check: the core is compared with an exact
+recording from the checkpoint on. [test_checkpoint.py](tb/test_checkpoint.py)
+checks that both paths reach the same state.
 
 The oracle runs 32-bit code segments on a second Unicorn engine, because
 Unicorn's 16-bit mode truncates the resume address to 16 bits. It also

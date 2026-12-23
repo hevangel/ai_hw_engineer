@@ -241,7 +241,6 @@ class ProtectedInterruptTests(unittest.TestCase):
             ("reserved gate byte", gate(reserved=1)),
             ("null target selector", gate(selector=0)),
             ("not present gate", gate(access=0x0e)),
-            ("trap gate is unsupported", gate(access=0x8f)),
             ("target is data", segment(TARGET_BASE, 0x93)),
             ("target not present", segment(TARGET_BASE, 0x1b)),
             ("target 32-bit code", segment(TARGET_BASE, 0xdb, flags=4)),
@@ -250,7 +249,7 @@ class ProtectedInterruptTests(unittest.TestCase):
             with self.subTest(label=label):
                 cpu = machine()
                 if label in ("reserved gate byte", "null target selector",
-                             "not present gate", "trap gate is unsupported"):
+                             "not present gate"):
                     cpu.mem_write(GATE_ADDRESS, replacement)
                 else:
                     cpu.mem_write(GDT_BASE + TARGET_CS, replacement)
@@ -261,10 +260,21 @@ class ProtectedInterruptTests(unittest.TestCase):
                     self.invoke(cpu, transactions)
                 self.assertFalse(any(item[1] for item in transactions))
 
-    def test_more_privileged_target_is_explicitly_unsupported(self):
+    def test_trap_gate_keeps_interrupt_flag(self):
+        cpu = machine()
+        cpu.mem_write(GATE_ADDRESS, gate(access=0x8f))
+        cpu.reg_write(x.UC_X86_REG_EFLAGS, 0x202)
+        self.invoke(cpu, [])
+        self.assertEqual((cpu.reg_read(x.UC_X86_REG_CS), cpu.reg_read(x.UC_X86_REG_IP)),
+                         (TARGET_CS, TARGET_IP))
+        self.assertEqual(cpu.reg_read(x.UC_X86_REG_EFLAGS) & 0x200, 0x200)
+
+    def test_more_privileged_target_without_tss_rejects_before_writes(self):
+        # Inner-ring entry reads SS0:ESP0 from the TSS (tb/test_oracle_paging.py
+        # covers the full path). With TR never loaded there is no TSS.
         cpu = machine(cpl=3, target_dpl=0)
         transactions = []
-        with self.assertRaises(UnsupportedPrivilegeTransition):
+        with self.assertRaisesRegex(ProtectedInterruptFault, "TR does not hold a TSS"):
             self.invoke(cpu, transactions)
         self.assertFalse(any(item[1] for item in transactions))
 

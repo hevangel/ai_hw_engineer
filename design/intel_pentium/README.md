@@ -1,8 +1,9 @@
 # Intel Pentium family
 
 [Family tracker #385](https://github.com/hevangel/ai_hw_engineer/issues/385)
-covers the processor chips. The first implementation is a [P5 scalar subset](p5/).
-The firmware regression runs externally supplied bytes. Full CPU and system support remain open.
+covers the processor chips. The first implementation is the [P5](p5/), with dual
+issue, split caches, branch prediction, x87 and the system features. It is not
+cycle-accurate. System support remains open.
 
 ## Desktop member ledger
 

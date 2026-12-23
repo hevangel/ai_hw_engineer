@@ -8,7 +8,7 @@ CDQ/CWDE, BSWAP and 16-bit operand-size forms. Unicorn, through the same
 oracle used for the Doom archive, supplies every retirement row and memory
 transfer. Intel 241430-004 chapters 17 and 25 define the forms.
 
-    python3 tb/test_core32.py [count] [seed]   # writes work/core32/
+    python3 tb/test_core32.py [count] [seed] [output directory]
 """
 import random
 import sys
@@ -46,7 +46,7 @@ def modrm_mem(rng, reg):
 def instruction(rng):
     data = rng.choice((0, 1, 2))          # destinations are EAX, ECX or EDX
     src = rng.choice((0, 1, 2))
-    kind = rng.randrange(20)
+    kind = rng.randrange(21)
     mem = rng.random() < 0.5
     size16 = rng.random() < 0.15
     p = b"\x66" if size16 else b""
@@ -83,8 +83,12 @@ def instruction(rng):
         return bytes.fromhex("31d2 b9") + pack("<I", rng.randrange(1, 255)) + b"\xf7\xf1"
     if kind == 9:
         op = rng.choice((0xa3, 0xab, 0xb3, 0xbb))
-        rm = bytes((0xc0 | src << 3 | data,))     # register forms only
-        return p + b"\x0f" + bytes((op,)) + rm
+        if mem:
+            # A signed register bit index of up to +-256 bytes around the pointer.
+            base = rng.choice(list(POINTERS))
+            return (bytes((0xb8 | src,)) + pack("<i", rng.randrange(-2048, 2048)) + p + b"\x0f" +
+                    bytes((op, 0x40 | src << 3 | base, 0)))
+        return p + b"\x0f" + bytes((op, 0xc0 | src << 3 | data))
     if kind == 10:
         group = rng.choice((4, 5, 6, 7))
         rm = modrm_mem(rng, group) if mem else bytes((0xc0 | group << 3 | data,))
@@ -110,6 +114,11 @@ def instruction(rng):
                                                            b"\xa5", b"\xad", b"\xf3\xa6", b"\xf2\xae"))
     if kind == 18:
         return rng.choice((b"\x99", b"\x98", b"\x66\x98", b"\x0f\xc8", b"\x0f\xc9", b"\xf5", b"\xf9", b"\xf8"))
+    if kind == 19:
+        # Decimal adjust after an addition or subtraction that leaves AF and CF varied.
+        return (bytes((0x66, 0xb8)) + pack("<H", rng.randrange(1 << 16)) +
+                bytes((rng.choice((0x04, 0x2c, 0x14)), rng.randrange(256), rng.choice((0x27, 0x2f, 0x37, 0x3f)))) +
+                b"\x05\x00\x00\x00\x00")            # OF (and SF, ZF, PF for AAA/AAS) are undefined
     op = rng.choice((0x69, 0x6b))
     imm = pack("<b", rng.randrange(-128, 128)) if op == 0x6b else (
         pack("<h", rng.randrange(-32768, 32768)) if size16 else pack("<i", rng.randrange(-2**31, 2**31)))
@@ -149,8 +158,8 @@ def build(count, seed):
     return bytes(rom), stop
 
 
-def main(count=600, seed=0x5ec0de):
-    out = Path("work/core32")
+def main(count=600, seed=0x5ec0de, out="work/core32"):
+    out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     rom, stop = build(count, seed)
     # Seed the data window with a deterministic pattern in the reference memory.
@@ -162,4 +171,4 @@ def main(count=600, seed=0x5ec0de):
 
 
 if __name__ == "__main__":
-    main(*(int(a, 0) for a in sys.argv[1:]))
+    main(*(int(a, 0) for a in sys.argv[1:3]), *sys.argv[3:4])

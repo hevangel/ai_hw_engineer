@@ -35,6 +35,16 @@ module p5_scalar (
     // stripped segment override.
     logic [7:0] opc;
     localparam logic [31:0] RESET_CR0 = 32'h60000010;
+    logic [47:0] operand;
+    logic [2:0] src, dst;
+    logic stack_ea, ds_access, ds_stop, ss_operand_stop, word_memory_rmw, mem_add_imm8;
+    logic lar, bt, address32, address_stop;
+    logic [31:0] offset32;
+    logic [5:0] modrm32;
+    logic [15:0] saved_selector, es_limit;
+    logic data_pointer, set_accessed, access_pending;
+    logic pointer_prefix, pointer_stop, pointer_ds;
+    logic protected_ret, far_pointer, staged_code, code_ready;
     logic [15:0] fs, gs;
     logic smsw_mem;
     assign smsw_mem = opc == 8'h0f && operand[7:0] == 8'h01 &&
@@ -58,7 +68,6 @@ module p5_scalar (
     logic byte_valid, byte_ready, valid, redirect;
     logic [7:0] byte_data;
     logic [31:0] byte_addr, base;
-    logic [47:0] operand;
     logic [2:0] length, body_length;
     logic [15:0] sequential, next_ip, result;
     logic [8:0] diff;
@@ -109,7 +118,6 @@ module p5_scalar (
     logic [2:0] wide_index;
     logic [32:0] shifted;
     logic [15:0] step;
-    logic [2:0] src, dst;
     logic [7:0] lhs, rhs;
     logic [31:0] ea;
     logic [15:0] sp, cx, di, stack_offset;
@@ -148,7 +156,6 @@ module p5_scalar (
     assign seg_es = override == 1;
     assign seg_ss = override == 2 || (override == 0 && stack_ea);
     assign seg_ds = override == 3 || (override == 0 && !stack_ea);
-    logic stack_ea, ds_access, ds_stop, ss_operand_stop, word_memory_rmw, mem_add_imm8;
     logic [16:0] ds_last;
     logic lods;
     logic [15:0] ds_offset;
@@ -182,8 +189,6 @@ module p5_scalar (
     assign null_load = cr0[0] && opc == 8'h8e && operand[7:6] != 3 && src[2];
     assign bad_null = valid && null_load && mem_ready && mem_in[15:0] != 0;
     assign lldt = opc == 8'h0f && operand[7:0] == 0;
-    logic lar, bt, address32, address_stop;
-    logic [31:0] offset32;
     assign lar = opc == 8'h66 && operand[15:0] == 16'h020f;
     assign bt = opc == 8'h66 && operand[15:0] == 16'hba0f && operand[21:19] == 4;
     logic stack_mov, stack_zx, sib_load, ss_movsd, es_flat, flat_descriptor;
@@ -211,7 +216,6 @@ module p5_scalar (
                         (operand[22] ? {{24{operand[39]}},operand[39:32]} : 0);
     assign address32 = opc == 8'h67 && !ss_movsd;
     logic and32_mem, and8_mem, extend_mem;
-    logic [5:0] modrm32;
     logic [7:0] disp32, masked_byte;
     logic [31:0] masked_dword;
     assign and32_mem = address32 && operand[15:0] == 16'h2366;
@@ -229,7 +233,6 @@ module p5_scalar (
     assign masked_byte = saved_word[7:0] & operand[31:24];
     assign masked_dword = {gpr_hi[modrm32[5:3]*16 +: 16],gpr[modrm32[5:3]*16 +: 16]} & mem_in;
     logic segment_pop, segment_from_mem, staged_selector, selector_ready, es_stop, store32addr;
-    logic [15:0] saved_selector, es_limit;
     logic [2:0] segment_index;
     assign store32addr = address32 && operand[7:0] == 8'h89;
     assign segment_pop = cr0[0] && (opc == 8'h07 || opc == 8'h1f);
@@ -238,11 +241,9 @@ module p5_scalar (
     assign segment_from_mem = cr0[0] && (opc == 8'h8e ? operand[7:6] != 3 :
                               segment_load && operand[15:14] != 3) &&
                               (src == 0 || src == 2 || src == 3);
-    logic data_pointer, set_accessed, access_pending;
     logic [15:0] pointer_offset;
     logic [31:0] descriptor_high, updated_high;
     // Protected LES/LDS, including CS, SS, ES and DS overrides.
-    logic pointer_prefix, pointer_stop, pointer_ds;
     assign pointer_prefix = segment_pointer || ss_pointer;
     assign data_pointer = cr0[0] && (opc[7:1] == 7'h62 || pointer_prefix);
     assign pointer_ds = pointer_prefix ? operand[0] : opc[0];
@@ -278,7 +279,6 @@ module p5_scalar (
             selector_ready <= 1;
         end
     end
-    logic protected_ret, far_pointer, staged_code, code_ready;
     assign far_pointer = cr0[0] && opc == 8'hff && src == 5;
     assign staged_code = protected_ret || far_pointer;
     logic [15:0] staged_ip, staged_cs;
@@ -687,12 +687,18 @@ module p5_scalar (
         .data_out(sequence_data), .target_ip, .target_cs, .next_gpr(sequence_gpr)
     );
 
+    logic [19:0] fetch_vpn;
+    /* verilator lint_off PINCONNECTEMPTY */
     p5_fetch fetch (
         .clk, .rst_n, .redirect, .target(next_pc),
         .fill_we(1'b0), .fill_enable(1'b0),
         .byte_valid, .byte_ready, .byte_data, .byte_addr,
-        .ads_n, .cache_n, .addr, .be_n, .brdy_n, .ken_n, .data_in
+        .ads_n, .cache_n, .addr, .be_n, .brdy_n, .ken_n, .data_in,
+        // No paging in p5_scalar: the code page translates to itself.
+        .xlate_req(), .xlate_vpn(fetch_vpn), .xlate_ok(1'b1), .xlate_fault(1'b0),
+        .xlate_ppn(fetch_vpn), .flush(1'b0), .fetch_fault()
     );
+    /* verilator lint_on PINCONNECTEMPTY */
     // The raw packet operand is not used; the execution view replaces it.
     /* verilator lint_off PINCONNECTEMPTY */
     p5_decode decode (

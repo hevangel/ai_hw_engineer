@@ -638,3 +638,91 @@ input is verified. Paging, VM86, CPL other than 0, task switches,
 exceptions and x87 arithmetic are not implemented; each stops the core.
 Doom 1.9 does not use them on this path. The Pentium's dual issue, branch
 prediction and data cache are not modeled.
+
+### Source audit of the general core
+
+A read of `p5_core` against Intel 241430-004 found and fixed defects in
+fetch faults, undefined encodings, interrupt shadows, task switches, signed
+bit offsets and decimal adjust. The
+[failure note](../../../../failure_notes/2026-12-22-intel-p5-core-audit.md)
+lists them. The "Limits" paragraph above describes the core as it was at that
+milestone; the [specification](../spec/spec.md#general-core-p5_core) lists
+the current scope.
+
+`scripts/run_core.sh` on the audited RTL: lint clean, 73 directed checks,
+22 randomized fixture seeds, 20,000 FPU vectors and 4,000 transcendental
+vectors, all passing. The scalar suite without a disk, the directed
+protected-mode benches, the unit tests, the fetch benches and the four
+default formal proofs also pass.
+
+### Pentium features
+
+The core now has the U and V pipes, branch prediction, split caches with the
+MESI protocol, the P5 bus, the system features and full x87 exceptions listed
+in the [specification](../spec/spec.md#general-core-p5_core). Results of
+`scripts/run_core.sh`, 2026-12-22, Verilator 5.055, Unicorn 2.1.4:
+
+| Check | Expected values from | Result |
+|---|---|---|
+| Lint `-Wall`, without and with APIC | | clean |
+| 9 directed programs: arch, events, debug, vm, fpu, fpuirq, cache, tlb, apic (73, 68, 88, 199, 70, 4, 21, 22, 99 checks), each in 2 or 3 bus modes | Intel manuals | pass |
+| 30 randomized fixtures, each in 6 cache and bus modes, 2 of them with a second bus master | Unicorn | pass |
+| x87, 12,000 recorded vectors | Intel processor | pass |
+| x87 with `FP_REF = 1`, 24,000 vectors | Unicorn | pass |
+
+A separate run compared 240,000 fresh x87 vectors with the host processor
+without a mismatch. Transcendental results may differ by two units in the last
+place there; everything else must be equal.
+
+Of 13 deliberate errors in the snoop, HOLD, fill and self-modifying-code logic,
+the randomized fixtures with `+snoop` detected 12. The one missed grants HOLD
+only when no request waits, which delays HLDA but does not break a program.
+
+PC DOS and Doom startup, 8,000,000 instructions with a timer: no mismatch in PC,
+registers, flags, memory and I/O. The core took 48.8 million clocks, issued
+1.49 million pairs and mispredicted 10% of 1.52 million near branches.
+
+Quake startup, 20,000,000 instructions, with paging, ring 3, the task switches of
+CWSDPMI and 68,881 x87 state checks: no mismatch, in 63.2 million clocks.
+
+Quake to its first 3D frames: 17 windows, 92,000,000 instructions in total, no
+mismatch in PC, registers, flags, memory, I/O and 11,663,939 x87 states, with
+175 timer interrupts. The core took 415 million clocks, issued
+20.5 million pairs and mispredicted 11% of 16.6 million near branches.
+
+![Start map of Quake drawn by the RTL](assets/quake_first_frame.png)
+
+- Each window starts from a checkpoint made by the oracle's fast-forward, not
+  from the end of the previous window, so this is not one continuous RTL run.
+- The windows start every 4 million instructions from 20 to 80 million, and the
+  last runs 28 million from 84 million. Half of the shorter ones used
+  write-through caching and random BOFF#.
+- The picture is the end of the last window. The display started blank there
+  (`+blank`), so the core wrote every pixel. The palette, the loaded map and
+  Quake's other data came with the checkpoint.
+- The oracle's fast-forward checks against its own exact path only on generated
+  programs (`tb/test_checkpoint.py`), not on Quake itself.
+
+Interrupts inside x87 instructions hung the shared 386/486 core in Quake (see
+`failure_notes/2026-12-22-i386-x87-store-interrupt-deadlock.md`). This core does
+not have that defect: it accepts an interrupt only between instructions, and an
+ESC instruction changes TOP and retires in the same clock. The `fpuirq` program
+now tests this with about 150 interrupts at random clocks. It passed with 40
+seeds in three bus modes, and failed on a mutant that restarts a completed store.
+
+Synthesis: all 16 modules reach the fine stage of Yosys 0.71 with 0 problems and
+no latches (`scripts/run_synth.sh`, 11 minutes). No timing or area target was
+checked. AAM uses a single-clock divider, which would limit the clock.
+The script needs the slang frontend of Yosys, which the project's Docker image
+does not have; there it stops with a message.
+
+`scripts/run_scalar.sh`, for the older `p5_scalar` core, passes without a disk and
+fails with the rebuilt one: the archive ends at a PUSHA that this core has since
+learned to execute (step 1,501,427, PC 22C71h). The same failure occurs on the
+commit before this work.
+
+Limits: the model is not cycle-accurate. The specification lists the timing
+differences and the absent test features. The local APIC was tested with one
+processor and a message agent in the bench, not with a second processor. The
+system features have no independent software regression yet; their tests were
+written from the manuals by the author of the RTL.

@@ -678,41 +678,148 @@ dword. CS overrides on data accesses assume a readable code segment.
 ## General core (p5_core)
 
 `p5_core` replaces the instruction-by-instruction admission of `p5_scalar`
-with a general IA-32 integer core. It keeps the `p5_scalar` port list and
-adds `eip_out`, `eflags_out` and `code32_out`. It reuses `p5_fetch` and
-`p5_code_read`. Sources: Intel 241430-004 chapters 11 to 14 and 25, and
-appendix A for the opcode map.
+with a general IA-32 core that has the pipelines, caches and system features
+of the original Pentium. `p5_cpu` joins it with the data cache and the bus
+unit behind the P5 pins. Sources: Intel 241430-004 (architecture, below "the
+manual") and 241428-003 (hardware, below "the data book").
 
-* `p5_x86_decode` collects one instruction byte by byte: the 66, 67, F0,
-  F2, F3 and segment prefixes, one or two opcode bytes, ModR/M, SIB,
-  1/2/4-byte displacement and immediates, at most 15 bytes. Operand and
-  address size are the CS D bit XOR the 66 and 67 prefixes, held with the
-  packet. The packet stays until the core retires it.
+| Module | Function |
+|---|---|
+| `p5_prefetch`, `p5_btb`, `p5_d1`, `p5_uop`, `p5_agu` | Code cache, prefetch queue, branch target buffer, decode and pairing, addresses |
+| `p5_core` | Pipeline control, microcoded sequencer, exceptions, system state |
+| `p5_x86_alu`, `p5_fpu`, `p5_fpu_trans` | Integer and x87 arithmetic |
+| `p5_mmu`, `p5_tlb` | Translation |
+| `p5_dcache`, `p5_biu` | Data cache, bus |
+| `p5_perf`, `p5_apic` | Performance counters, optional local APIC |
+
+### Pipelines
+
+Five stages: prefetch, D1, D2, EX and WB. D1 removes prefixes one per clock,
+decodes two instructions and pairs them by the rules of data book ch. 2:
+both simple, no register dependence between them (with the exceptions for
+compares, pushes and pops), no displacement together with an immediate,
+prefixes only on the U side, and shifts by one and near jumps only on their
+allowed sides. Two accesses to the same data cache bank take a second clock.
+An address register written in the clock before costs one clock (AGI).
+Everything that is not a simple operation on cached operands runs in U as a
+sequence of memory, I/O and register steps.
+
+The BTB has 256 entries in four ways with two-bit counters. It is read in D1
+with the address of the branch. `TR12` bits turn prediction, pairing and
+fills off as the manual describes.
+
+Differences from the chip's timing: a mispredicted branch costs three clocks
+in either pipe (the P5 needs four in V); instructions may pair the first time
+they run from the code cache; many microcoded instructions take more clocks
+than the manual lists; the x87 unit is not pipelined and FXCH does not pair.
+Results do not depend on any of this.
+
+### Caches and bus
+
+* Code cache: 8 KiB, two ways, 32-byte lines, valid or invalid. Data cache:
+  8 KiB, two ways, write-back, MESI, no write allocation, two pipe ports.
+* A store invalidates its line in the code cache and in the prefetch
+  queue. A code miss first writes back a modified copy in the data cache.
+* CR0.CD and NW, PCD and PWT, KEN# and WB/WT# act as in data book ch. 3.
+* The bus unit runs single and burst cycles, locked sequences, interrupt
+  acknowledge and special cycles, with BOFF#, AHOLD, HOLD, EADS# inquiries,
+  parity and BUSCHK#. The write-back of a snooped line has its own path. It
+  goes before every other cycle, also with AHOLD high, between locked cycles
+  and before a cycle that BOFF# aborted (data book sec. 6.3.3.4 and 6.4).
+* Not used or absent: NA# pipelining, SCYC, the cache and TLB test registers
+  TR2 to TR11, JTAG, probe mode, self test, functional redundancy checking and
+  dual processing (a feature of later parts).
+
+ASSUMPTION: Replacement in the data cache is LRU and prefers invalid ways. HIT#
+answers for a line from the start of its fill, not only after KEN#. A snoop
+write-back waits for HOLD and BOFF# to end. The bus unit drives A31-A3 for
+it even with AHOLD high; the system ignores them.
+
+### Instructions and system features
+
+* An instruction has at most 15 bytes. Operand and address size are the CS
+  D bit XOR the 66 and 67 prefixes.
 * `p5_x86_alu` computes the 8/16/32-bit ADD, ADC, SUB, SBB, CMP, logic,
   INC, DEC, NEG, NOT, rotates, shifts, SHLD/SHRD, BT family and BSF/BSR.
-* The core executes one instruction at a time as memory, I/O and register
-  steps. Real mode and CPL 0 protected mode are supported. Code, data and
-  stack segments may be 16 or 32-bit (D/B bit). Addressing covers all
+* Real mode and protected mode at CPL 0 to 3 are supported. Code, data
+  and stack segments may be 16 or 32-bit (D/B bit). Addressing covers all
   16-bit forms and 32-bit forms with SIB.
 * Segment loads read the two descriptor dwords from the GDT or LDT. Data
   and stack loads set a clear Accessed bit with a dword write of the high
   descriptor word. Null selectors make DS, ES, FS and GS unusable. Every
   memory operand is checked against the segment type and limit
-  (expand-up and expand-down) before its first transfer. A violation
-  stops the core.
-* Interrupts: INT n, INT3, and INTR at HLT or any instruction boundary. In
-  real mode the IVT is used. Protected mode supports 16 and 32-bit
-  interrupt and trap gates to ring-0 code, with the frame on the current
-  stack.
-* Instructions: the one-byte integer map apart from BOUND, ARPL, INTO,
-  SALC and the LOCK prefix. Two-byte instructions: Jcc, SETcc, MOVZX/MOVSX, IMUL, BT family,
-  BSF/BSR, SHLD/SHRD, BSWAP, PUSH/POP FS/GS, LFS/LGS/LSS, LAR/LSL, SLDT,
-  LLDT, SGDT/SIDT/LGDT/LIDT, SMSW/LMSW, MOV to and from CR0/CR2/CR3, CLTS
-  and CPUID leaves 0 and 1. x87: FNINIT, FNSETPM, FLDCW, FNSTCW and FNSTSW.
-* Not supported: paging, VM86, CPL other than 0, task switches and call or
-  task gates, LTR/STR, I/O permission checks, exceptions (#DE, #GP, #SS,
-  #PF and so on are reported as stops), x87 arithmetic, RDTSC, MMX and
-  the Pentium's dual issue, branch prediction and data cache.
+  (expand-up and expand-down) before its first transfer; a violation raises
+  #GP(0) or #SS(0).
+* `p5_mmu` translates 4 KB and 4 MB pages, with CR0.WP and Accessed and Dirty
+  updates. The code cache has a TLB of 32 entries. The data cache has one of 64
+  entries for 4 KB pages and one of 8 for 4 MB pages. All have four ways and
+  pseudo LRU replacement (data book sec. 3.7.2). A page fault loads CR2 and pushes the P, W/R
+  and U/S error bits.
+* Interrupts and exceptions: INT n, INT3, INTO, BOUND, faults, and INTR at
+  HLT, at any instruction boundary and between REP string iterations. Real
+  mode uses the table at IDTR.base and checks IDTR.limit. Protected mode uses
+  16 and 32-bit interrupt and trap gates, with a stack switch from the TSS
+  when privilege rises. INTR is held off for one instruction after STI,
+  MOV SS and POP SS (241430-004, STI and MOV).
+  The error code has EXT set when the fault happens while delivering an
+  external interrupt or an exception.
+* A second fault during delivery raises #DF by the table in ch. 14. A fault
+  while delivering #DF is shutdown, reported by a special cycle; NMI, INIT or
+  reset end it.
+* VM86 mode with IOPL checks, the CR4.VME redirection and CR4.PVI; call gates
+  with parameter copy; task gates; nested ENTER; VERR and VERW.
+* Debug registers with code, data and I/O breakpoints, single step, the TSS
+  T bit and general detect; #AC; machine check with MSRs 0 and 1; NMI, SMI# with the
+  state map of manual table 20-1 and RSM; INIT, FLUSH#, A20M#; branch trace
+  cycles; time stamp and the two performance counters.
+* Hardware task switches by far JMP, far CALL and IRET with NT, for 16 and
+  32-bit TSSs. A fault after the new TSS is loaded is taken in the new task.
+* Instructions: the whole one-byte integer map, and the P5 two-byte map
+  including CMPXCHG, XADD, CMPXCHG8B, BSWAP, RDTSC, RDMSR, WRMSR and CPUID.
+  Undefined encodings, and LOCK outside the forms the manual lists, raise #UD.
+
+ASSUMPTION: CR4.VME and CR4.PVI are in Appendix H, which Intel withheld from
+the manual. They follow Intel SDM volume 3 instead. Performance events of
+microcoded instructions count when an access completes; a taken branch or
+BTB hit counts once per branch; FLOPs count x87 arithmetic instructions.
+
+### x87
+
+`p5_fpu` executes one instruction at a time with the 80-bit format, the three
+precisions and four rounding modes, all six exceptions with their masked and
+unmasked responses, stack faults, C1, and exact FPREM and FPREM1. An
+unmasked exception is reported by the next waiting instruction: #MF with
+CR0.NE, otherwise FERR# and a stop until IGNNE# or an interrupt.
+Transcendentals are computed with about 120 bits and rounded once. Argument
+reduction uses the 66-bit pi of manual sec. 6.2.8.
+
+ASSUMPTION: Where the manual is silent or general, `p5_fpu` follows the Intel
+processor that produced `tb/x87_hw_vectors.txt.xz`:
+- FLD of a single or double denormal with DE unmasked pushes the value and
+  reports the exception. Manual sec. 7.1.11 only says operands do not change.
+- Transcendental operands outside the defined range come back unchanged.
+- Reserved environment fields read as ones.
+- An unmasked stack fault in a transcendental clears C2.
+A later processor supplied these vectors, so a P5 may differ in them, and in
+the last place of a transcendental result.
+
+With `FP_REF = 1`, set only by the replay bench, `p5_fpu` gives the results of
+Unicorn (QEMU 5.0): only the ZE flag, no stack faults, FPREM and
+transcendentals in double precision. `TSC_RETIRE = 1` makes RDTSC count
+instructions for the same reason. Both are 0 in the processor.
+
+### Local APIC
+
+`APIC = 1` adds the local APIC of the 90 MHz and later parts (manual sec.
+19.3, data book sec. 19.2). The 60 and 66 MHz P5 has none, so the default is 0.
+It has the register page at FEE00000h, fixed, lowest-priority, NMI, SMI, INIT
+and remote-read messages, the timer, LINT0/1 and the error interrupt.
+
+ASSUMPTION: Messages use a parallel port instead of the three-wire serial bus,
+so there is no arbitration cycle and no checksum. The timer base clock is
+`clk`. The rest is listed in `src/p5_apic.sv`.
+
+### Undefined values
 
 ASSUMPTION: Memory access order and undefined values follow the QEMU and
 Unicorn 2.1.4 reference where Intel leaves them open: CMPS reads ES:DI
