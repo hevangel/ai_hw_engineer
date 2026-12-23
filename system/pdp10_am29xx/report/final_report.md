@@ -169,6 +169,26 @@ Found by DEC's diagnostics after the first report (post-mortem in
   case needs a quotient within one unit of 2^29 and has not come up in the
   random runs.
 
+## Q-fill cleanup after the Am2901 model fix
+
+The datapath used to feed some Q fills from falling-edge copies, because the
+Am2901 model could clock Q after F had moved on to the next word (see
+[the failure note](../../../failure_notes/2026-12-22-am2901-ramqd-q-shift-race.md)).
+The model now holds Q's input in a master latch, so the Q fills take the
+live slice outputs:
+
+* `QF_NOTY0` (the three divide loops) and `QF_Y0` (no microword uses it) take
+  `y_o[35]`. The `y0_q` register, which fed only these, is removed.
+* `QF_RX` (multiply, shift, rotate and floating-point loops) takes the live
+  RAM shift-out bits. `rmsb_q` and `rlsb_q` stay, because the `CC_RMSB` and
+  `CC_RLSB` sequencer conditions are sampled at the rising edge outside the
+  slices, which the model fix does not cover.
+
+`run_all.sh` passes with Verilator 5.054, Yosys 0.71 and SIMH `45ccc784`:
+lint, the directed tests against SIMH, the 21 KA10 diagnostics, the 200 x
+400 fuzz run and synthesis. As a negative check, the new wiring on the
+unfixed model fails the fuzz seeds against SIMH.
+
 ## Boundaries
 
 * Devices: only APR, PI and the console teletype. The paper-tape reader and

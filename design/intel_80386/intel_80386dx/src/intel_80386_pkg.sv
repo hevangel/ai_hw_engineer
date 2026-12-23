@@ -247,6 +247,28 @@ package intel_80386_pkg;
     condition = c ^ cc[0];
   endfunction
 
+  // Side band of the I486_ENHANCED core profile. All controls are active
+  // high and synchronous to the core clock.
+  typedef struct packed {
+    logic [31:0] id;          // DX after reset and CPUID EAX=1 signature
+    logic        smi;         // rising edge requests SMM
+    logic        sreset;      // rising edge requests a soft reset
+    logic        stpclk;      // level: enter and stay in Stop Grant
+    logic        flush;       // rising edge requests write-back and flush
+    logic        tr_ack;      // cache test register access completes
+    logic [31:0] tr_rdata;
+  } enhanced_in_t;
+
+  typedef struct packed {
+    logic        smiact;      // SMRAM is addressed
+    logic        stop_grant;
+    logic        walk;        // the bus request is a page-table access
+    logic        tr_valid;    // TR3, TR4 or TR5 access, held until tr_ack
+    logic        tr_write;
+    logic [2:0]  tr_index;
+    logic [31:0] tr_wdata;
+  } enhanced_out_t;
+
   /* verilator lint_on UNUSEDPARAM */
   /* verilator lint_on UNUSEDSIGNAL */
 endpackage

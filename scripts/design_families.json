@@ -86,7 +86,8 @@
       "intel_80387sx"
     ],
     "ati": [
-      "graphics_solution"
+      "graphics_solution",
+      "ega_wonder"
     ]
   },
   "catalogs": {

@@ -50,6 +50,7 @@ module cyrix_cx486slc (
     logic unused_nx_valid, unused_nx_take, unused_retire, unused_boundary;
     logic [31:2] unused_nx_addr;
     logic [639:0] unused_state;
+    intel_80386_pkg::enhanced_out_t unused_enhanced;
     /* verilator lint_on UNUSEDSIGNAL */
 
     // ASSUMPTION R1: DR7 resets to 400h; the data sheet table prints 0.
@@ -64,7 +65,8 @@ module cyrix_cx486slc (
         .cp_busy_n_i(busy_n), .cp_error_n_i(error_n), .load_i(1'b0), .load_idx_i(5'd0),
         .load_data_i(32'b0), .state_o(unused_state), .dbg_load_i(1'b0), .dbg_idx_i(6'd0),
         .dbg_data_i(32'b0), .dbg_state_o(dbg_state_o), .retire_o(unused_retire),
-        .boundary_o(unused_boundary), .halted_o(halted_o), .shutdown_o(shutdown_o));
+        .boundary_o(unused_boundary), .halted_o(halted_o), .shutdown_o(shutdown_o),
+        .enhanced_i('0), .enhanced_o(unused_enhanced));
 
     intel_80386_pfq queue (
         .clk(clk), .rst_n(rst_n), .flush_i(1'b0),
