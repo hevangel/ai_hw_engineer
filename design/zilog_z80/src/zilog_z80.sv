@@ -152,6 +152,21 @@ module zilog_z80
   } state_t;
   state_t state;
 
+  // ---------------------------------------------------- index-register view
+  logic [15:0] xhl;
+  logic [7:0]  xh, xl;
+  logic [15:0] mem_base;
+
+  always_comb begin
+    case (pfx)
+      2'd1: begin xhl = ix; xh = ix[15:8]; xl = ix[7:0]; end
+      2'd2: begin xhl = iy; xh = iy[15:8]; xl = iy[7:0]; end
+      default: begin xhl = {h, l}; xh = h; xl = l; end
+    endcase
+    // (HL) becomes (IX+d)/(IY+d) under a prefix.
+    mem_base = (pfx == 2'd0) ? xhl : (xhl + {{8{disp[7]}}, disp});
+  end
+
   // ------------------------------------------------------------- register IO
   function automatic logic [7:0] get_r(input logic [2:0] idx);
     case (idx)
@@ -498,21 +513,6 @@ module zilog_z80
     rp_val   = get_rp(ir[5:4]);
     half_sum = {1'b0, hl_val[11:0]} + {1'b0, rp_val[11:0]};
     full_sum = {1'b0, hl_val} + {1'b0, rp_val};
-  end
-
-  // ---------------------------------------------------- index-register view
-  logic [15:0] xhl;
-  logic [7:0]  xh, xl;
-  logic [15:0] mem_base;
-
-  always_comb begin
-    case (pfx)
-      2'd1: begin xhl = ix; xh = ix[15:8]; xl = ix[7:0]; end
-      2'd2: begin xhl = iy; xh = iy[15:8]; xl = iy[7:0]; end
-      default: begin xhl = {h, l}; xh = h; xl = l; end
-    endcase
-    // (HL) becomes (IX+d)/(IY+d) under a prefix.
-    mem_base = (pfx == 2'd0) ? xhl : (xhl + {{8{disp[7]}}, disp});
   end
 
   // Register read with the undocumented IXH/IXL aliases active under a prefix.
