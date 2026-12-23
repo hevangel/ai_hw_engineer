@@ -209,6 +209,18 @@ int main() {
           while (m.instructions == at && m.cycles < end) m.clock();
         }
         m.run(8);                                          // past the word boundary
+      } else if (cmd == "TRACE") {                         // STEP n, one record per instruction
+        std::ostringstream o;
+        o << ",\"trace\":[";
+        for (uint64_t i = 0, n = num(1, 100000); i < n; ++i) {
+          uint64_t at = m.instructions, end = m.cycles + 40 * 400;
+          while (m.instructions == at && m.cycles < end) m.clock();
+          uint64_t when = m.cycles;
+          m.run(8);
+          o << (i ? ",[" : "[") << when << "," << t.address << "," << int(t.a) << "," << int(t.b) << "," << int(t.c) << "," << int(t.d)
+            << "," << int(t.e) << "," << int(t.h) << "," << int(t.l) << "," << int(t.flags) << "," << int(t.sp) << "]";
+        }
+        more = o.str() + "]";
       } else if (cmd == "WORD") m.run(40 * num(1, 1000000));
       else if (cmd == "UNTIL") {                           // run to the fetch of an address
         uint64_t a = num(0, 8191), limit = num(1, MAX_RUN), end = m.cycles + limit;

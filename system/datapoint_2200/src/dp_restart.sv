@@ -29,13 +29,15 @@ module dp_restart (
     output logic eor
 );
     logic key_q, pending, ws_q, trigger;
+    logic [2:0] eor_q;            // the processor starts just after EOR REBOOT
     logic [7:0] shift;
 
-    assign trigger = (restart_key && !key_q) || (auto_tab && halted && !active && !eor);
+    assign trigger = (restart_key && !key_q) || (auto_tab && halted && !active && !eor && eor_q == 3'd0);
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             key_q     <= 1'b0;
+            eor_q     <= 3'd0;
             active    <= 1'b0;
             start     <= 1'b0;
             pending   <= 1'b0;
@@ -46,6 +48,7 @@ module dp_restart (
             tape_taken <= 1'b0;
         end else begin
             key_q      <= restart_key;
+            eor_q      <= {eor_q[1:0], eor};
             ws_q       <= word_select;
             start      <= trigger;
             eor        <= 1'b0;
