@@ -36,7 +36,7 @@ struct K5Bus {
     bool trace = false;
     // Cycle in progress
     bool active = false, burst = false, iswr = false;
-    int beat = 0, wait = 0, inta_n = 0;
+    int beat = 0, wait = 0;
     uint32_t addr = 0;
     uint8_t be = 0;
     int mio = 0, dc = 0, wr = 0, cache = 0;
@@ -89,7 +89,6 @@ struct K5Bus {
         iswr = wr;
         bool ken = !wr && cache && mio && cacheable(addr) && !(mmio && mmio(addr, 0, nullptr, false));
         burst = wr ? cache : ken;
-        if (burst) { bursts++; if (wr) writebacks++; else if (!dc) codefills++; }
         kenq = ken;
         wait = random_waits ? int(rng.below(4)) : waits;
         if (trace) printf("  bus %s %s %08x be=%02x %s%s\n", mio ? "mem" : "io ", wr ? "wr" : "rd", addr, be, burst ? "burst " : "", !t->lock_n ? "lock" : "");
@@ -102,13 +101,16 @@ struct K5Bus {
             uint64_t v;
             if (mio) v = rd(a, be);
             else if (dc) v = io_read(addr | __builtin_ctz(be), be);
-            else v = inta_n++ & 1 ? inta() : 0;
+            else v = addr & 4 ? 0 : inta();       // first cycle: address 4
             t->d_i = v; t->dp_i = parity(v);
             if (trace) printf("      data %016lx\n", (unsigned long)v);
         } else done_write = true;
         waddr = a;
         beat++;
-        if (!burst || beat == 4) active = false;
+        if (!burst || beat == 4) {
+            active = false;
+            if (burst) { bursts++; if (wr) writebacks++; else if (!dc) codefills++; }
+        }
         else wait = random_waits ? int(rng.below(3)) : burst_waits;
     }
     bool done_write = false;
@@ -117,6 +119,7 @@ struct K5Bus {
     void sample() {
         if (!done_write) return;
         done_write = false;
+        if (!t->boff_n) return;              // BOFF# overrides BRDY#
         uint64_t v = t->d_o;
         if (trace) printf("      data %016lx\n", (unsigned long)v);
         if (mio) wrq(waddr, burst ? 0xff : be, v);

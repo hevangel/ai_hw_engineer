@@ -98,7 +98,7 @@ module k5_lsu
                 agen.err = x.r.seg == S_DT ? {x.a[15:2], 2'b0} : sg == S_TMP || (sg == S_TR && x.r.cc != 13) ? {s.sel[15:2], 2'b0} : 16'd0;
             end
         end else if (ac && user && !agen.lea && !agen.io && !agen.std && !agen.phys && !x.r.sys &&
-                     (|(agen.la[1:0] & (2'(agen.n) - 2'd1)) || (x.r.unit == U_LD && x.r.cc[3] && agen.la[2]))) begin
+                     (|(agen.la[1:0] & (2'(agen.n) - 2'd1)) || (x.r.unit == U_LD && x.r.cc == 9 && user_seg && agen.la[2]))) begin
             agen.fault = 1; agen.vec = 17;
         end
         // Data and I/O breakpoints
@@ -107,9 +107,11 @@ module k5_lsu
             logic [31:0] m;
             rw = dr7[16 + 4*i +: 2]; ln = dr7[18 + 4*i +: 2];
             m = ln == 0 ? 32'd0 : ln == 1 ? 32'd1 : 32'd3;
-            if (|dr7[2*i +: 2] && rw != 0 && (agen.io ? rw == 2 && de : rw == 3 || (rw == 1 && wrt)) &&
+            if (rw != 0 && (agen.io ? rw == 2 && de : rw == 3 || (rw == 1 && wrt)) &&
                 (dr[i] & ~m) <= agen.la + 32'(agen.n) - 32'd1 && (dr[i] | m) >= agen.la) agen.dbg[i] = 1;
         end
+        // DR6 also shows matches that are not enabled, once an enabled one traps.
+        if ((agen.dbg & {|dr7[7:6], |dr7[5:4], |dr7[3:2], |dr7[1:0]}) == 0) agen.dbg = 0;
     endfunction
     ag_t [1:0] g;
     assign g[0] = agen(h[0]);
@@ -271,7 +273,7 @@ module k5_lsu
         nkset = start && oldh;
         nktag = h[0].tag;
     end
-    assign sbempty = sbn == 0;
+    assign sbempty = !(sb[0].v && sb[0].ret);         // younger stores may wait behind the action that asks
     always_ff @(posedge clk) begin
         if (start) begin
             rqv <= 1; rqdead <= 0;

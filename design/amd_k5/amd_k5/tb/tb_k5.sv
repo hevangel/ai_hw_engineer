@@ -69,6 +69,10 @@ module tb_k5 (
                 dut.core.flush ? "F" : ".", dut.core.ev ? "E" : ".", dut.core.bad ? "B" : ".", dut.core.ubr_bad ? "U" : ".", dut.core.kill);
             if ($test$plusargs("seg")) $display("         ss %x base %x lim %x attr %x nul %b cs %x efl %x cpl %0d ev %b%b we %b wa %x wd %x", dut.core.seg[2].sel, dut.core.seg[2].base, dut.core.seg[2].limit, dut.core.seg[2].attr, dut.core.seg[2].nul,
                 dut.core.seg[1].sel, dut.core.efl, dut.core.cpl, dut.core.ev, dut.core.sreg.evload, dut.core.sreg.we, dut.core.sreg.wa, dut.core.sreg.wd);
+            if ($test$plusargs("mem")) $display("         mem st %0d sn %b %x inv %b hit %b hitm %b cq %b pa %x n %0d d %x ch %b%b st %b cack %b dwe %b set %x way %0d dbe %x wbv %b wba %x dq %b la %x dv %b dd %x f %b n %b pa %x",
+                dut.core.mem.st, dut.core.mem.sn.v, {dut.core.mem.sn.pa, 5'b0}, dut.core.mem.sn.inv, dut.core.mem.sr.hit, dut.core.mem.sr.hitm, dut.core.mem.cq.v, dut.core.mem.cq.pa, dut.core.mem.cq.n, dut.core.mem.cq.data[31:0],
+                dut.core.mem.ch.hit, dut.core.mem.ch.way, dut.core.mem.ch.st, dut.core.mem.cack, dut.core.mem.dwe, dut.core.mem.mset, dut.core.mem.mway, dut.core.mem.dbe, dut.core.mem.wbv, {dut.core.mem.wba, 5'b0},
+                dut.core.mem.dq.v, dut.core.mem.dq.la, dut.core.mem.ds.v, dut.core.mem.ds.data, dut.core.mem.ds.fault, dut.core.mem.ds.nack, dut.core.mem.pa);
             if ($test$plusargs("fet")) begin
                 $display("         fet la %x lis %x run %b pp %x bnd %b pc0 %b:%x q%b pc1 %b:%x q%b take %0d want %b %x busy %b", dut.core.fetch.la, dut.core.fetch.lis, dut.core.fetch.run, dut.core.fetch.pp, dut.core.fetch.bound,
                     dut.core.fetch.pc[0].v, {dut.core.fetch.pc[0].la, 5'b0}, dut.core.fetch.pc[0].qv, dut.core.fetch.pc[1].v, {dut.core.fetch.pc[1].la, 5'b0}, dut.core.fetch.pc[1].qv, dut.core.fetch.f_take, dut.core.fetch.want, {dut.core.fetch.want_la, 3'b0}, dut.core.fetch.busy);
@@ -90,7 +94,7 @@ module tb_k5 (
                 if (dut.core.lsu.h[0].v) $display("         ls0 tag %0d op %0d a %b:%0d=%x b %b:%0d=%x f %b:%0d", dut.core.lsu.h[0].tag, dut.core.lsu.h[0].r.op, dut.core.lsu.h[0].ar, dut.core.lsu.h[0].at, dut.core.lsu.h[0].a, dut.core.lsu.h[0].br, dut.core.lsu.h[0].bt, dut.core.lsu.h[0].b, dut.core.lsu.h[0].fr, dut.core.lsu.h[0].ft);
                 if (dut.core.lsu.h[1].v) $display("         ls1 tag %0d op %0d a %b:%0d=%x b %b:%0d=%x f %b:%0d", dut.core.lsu.h[1].tag, dut.core.lsu.h[1].r.op, dut.core.lsu.h[1].ar, dut.core.lsu.h[1].at, dut.core.lsu.h[1].a, dut.core.lsu.h[1].br, dut.core.lsu.h[1].bt, dut.core.lsu.h[1].b, dut.core.lsu.h[1].fr, dut.core.lsu.h[1].ft);
             end
-            if ($test$plusargs("biu")) $display("         biu %0d ads %b brdy %b rt %b rs %b btb %0d btc %0d dtb %b dtc %b act %b boffq %b hlda %b rst %b", dut.biu.st, ads_n, brdy_n, dut.biu.rt, dut.biu.rs, dut.biu.btb, dut.biu.btc, dut.biu.dtb, dut.biu.dtc, dut.biu.act, dut.biu.boffq, hlda, dut.biu.rst);
+            if ($test$plusargs("biu")) $display("         act %0d op %0d xq %b.%0d xd %b sbe %b ew %b sbv %b biu %0d ads %b brdy %b rt %b rs %b btb %0d btc %0d dtb %b dtc %b act %b boffq %b hlda %b rst %b", dut.core.act.st, dut.core.act.op, dut.core.act.xq.v, dut.core.act.xq.op, dut.core.act.xdone, dut.core.act.sbempty, dut.core.act.ewbe_ok, {dut.core.lsu.sb[0].v, dut.core.lsu.sb[1].v}, dut.biu.st, ads_n, brdy_n, dut.biu.rt, dut.biu.rs, dut.biu.btb, dut.biu.btc, dut.biu.dtb, dut.biu.dtc, dut.biu.act, dut.biu.boffq, hlda, dut.biu.rst);
             for (int k = 0; k < 5; k++) if (dut.core.res[k].v)
                 $display("         res%0d tag %0d d %011x f %02x fault %b vec %0d", k, dut.core.res[k].tag, dut.core.res[k].d, dut.core.res[k].f, dut.core.res[k].fault, dut.core.res[k].vec);
             for (int k = 0; k < 4; k++) if (k < dut.core.q_pop)

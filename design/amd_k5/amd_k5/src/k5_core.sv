@@ -37,7 +37,7 @@ module k5_core
     logic [3:0] evist, dr6set, oist;
     logic [10:0] fpop;
     logic [13:0] fx;
-    logic [1:0] rsel, inhib, cpl;
+    logic [1:0] rsel, inhib, inht, cpl;
     fpst_t fstn, afst;
     logic [7:0][1:0] ftagc;
     logic [63:0] tsc;
@@ -50,7 +50,7 @@ module k5_core
         .clk, .rst_n, .we, .wa, .wd, .ra, .rarg, .rsel, .rneip, .rd, .eipwn, .eipv, .eipn, .done, .evload, .evvec, .everr, .evist, .evrf,
         .cr2v, .cr2n, .dr6set, .dr6bs, .dr6bd, .iov, .ioin, .iop, .ioesi(r_esi), .ioecx(r_ecx), .ioedi(r_edi), .fpv, .fpop, .fpip, .fdv, .fda, .fdsn,
         .fxv, .fx, .fstv, .fstn, .ftagc, .haltset(1'b0), .haltclr, .smi_halt, .smion, .smioff, .msrlo, .msrhi, .tsc,
-        .cr0, .cr3, .cr4, .efl, .cpl, .seg, .dr, .dr7, .aeip, .fcw, .fexc, .fes, .afst, .dlv, .ovec, .oist, .eipw, .nmim, .smm, .inhib,
+        .cr0, .cr3, .cr4, .efl, .cpl, .seg, .dr, .dr7, .aeip, .fcw, .fexc, .fes, .afst, .dlv, .ovec, .oist, .eipw, .nmim, .smm, .inhib, .inht,
         .tlbf, .tlbg, .linv, .msrhiw);
     logic pe, vm, user, amask;
     assign pe = cr0[0]; assign vm = efl[17]; assign user = cpl == 3; assign amask = a20m && !smm;
@@ -88,7 +88,7 @@ module k5_core
     k5_decode dec (.clk, .rst_n, .f_n, .f_b, .f_p, .f_pt, .f_ptgt, .f_take, .f_fault, .f_err, .f_addr,
                    .flush, .flush_eip, .flush_fst, .afst, .flush_arch, .ev, .ev_addr, .ev_mrm, .ev_neip, .ubr_ok, .ubr_bad, .ubr_addr,
                    .hold(halted || shut), .d(seg[S_CS].attr[10]), .ssb(seg[S_SS].attr[10]), .tmpb(seg[12].attr[10]), .tss32(seg[S_TR].attr[3]), .df(efl[10]), .pg(cr0[31]),
-                   .nt(efl[14]), .vme(cr4[0]), .pvi(cr4[1] && pe && !vm && cpl == 3), .smm, .pe, .vm, .nofp(cr0[2] || cr0[3]), .mpts(cr0[1] && cr0[3]), .rf(efl[16]), .cpl, .iopl(efl[13:12]),
+                   .nt(efl[14]), .vme(cr4[0]), .pvi(cr4[1] && pe && !vm && cpl == 3), .smm, .pe, .vm, .nofp(cr0[2] || cr0[3]), .mpts(cr0[1] && cr0[3]), .rf(efl[16] || inht[1]), .cpl, .iopl(efl[13:12]),
                    .csbase(seg[S_CS].base), .cslimit(seg[S_CS].limit), .ibp_en, .dr, .rob_empty, .srbusy, .q, .q_n, .q_pop, .uc_busy, .empty(dec_empty));
 
     // ------------------------------------------------------------------
@@ -110,7 +110,7 @@ module k5_core
                 .bad, .ubr_bad, .btag, .beip, .bfst, .kill, .flush, .flushx, .flush_eip, .flush_fst, .flush_arch, .ev, .ev_addr, .ev_mrm, .ev_neip,
                 .we, .wa, .wd, .eipwn, .eipv, .eipn, .done, .evload, .evvec, .everr, .evist, .evrf, .cr2v, .cr2n, .dr6set, .dr6bs, .dr6bd,
                 .iov, .ioin, .iop, .fpv, .fpop, .fpip, .fdv, .fda, .fdsn, .fxv, .fx, .fstv, .fstn, .ftagc, .r_esi, .r_ecx, .r_edi,
-                .cr0, .cr4, .efl, .aeip, .seg, .fes, .dlv, .eipw, .nmim, .smm, .ovec, .ovx(oist[2:1] == 0), .inhib, .afst, .haltclr, .smi_halt,
+                .cr0, .cr4, .efl, .aeip, .seg, .fes, .dlv, .eipw, .nmim, .smm, .ovec, .ovx(oist[2:1] == 0), .inhib, .inht, .afst, .haltclr, .smi_halt,
                 .i_init, .i_nmi, .i_smi, .i_flush, .i_mc, .i_intr, .i_stop, .i_rs, .i_smc, .ignne,
                 .t_init, .t_nmi, .t_smi, .t_flush, .t_mc, .t_smc, .ferr, .cop, .cdone, .csrc, .ctgt, .ccs, .btrace, .halted, .shut, .t_n, .t_f, .t_ev);
     assign t_eip = aeip;

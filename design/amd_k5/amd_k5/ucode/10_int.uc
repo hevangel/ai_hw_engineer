@@ -519,12 +519,13 @@ cmps2:  ld.o T0, SEG:[ESI]{a}
         sub.a! ECX, ECX, #1
         sj REPE cmps4
         jz^ cmps3
+        jz cmps3
         nop %ib
-        jnz cmps2 %hint
-        nop %end
+        goto cmps2
 cmps4:  jnz^ cmps3
+        jz cmps3
         nop %ib
-        jnz cmps2 %hint
+        goto cmps2
 cmps3:  nop %end
 .entry 1010111x
         sj REP scas1
@@ -539,12 +540,13 @@ scas2:  ld.o T1, ES:[EDI]{a}
         sub.a! ECX, ECX, #1
         sj REPE scas4
         jz^ scas3
+        jz scas3
         nop %ib
-        jnz scas2 %hint
-        nop %end
+        goto scas2
 scas4:  jnz^ scas3
+        jz scas3
         nop %ib
-        jnz scas2 %hint
+        goto scas2
 scas3:  nop %end
 
 ; ---- Input and output. T0 port; the I/O map is checked for CPL > IOPL

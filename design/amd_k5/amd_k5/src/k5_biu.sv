@@ -123,7 +123,7 @@ module k5_biu
         mio <= sw || !(rq.op == BR_IOR || rq.op == BR_IOW || rq.op == BR_INTA || rq.op == BR_SPEC);
         dc <= sw || !(rq.op == BR_CODE || rq.op == BR_CODEFILL || rq.op == BR_INTA || rq.op == BR_SPEC);
         wr <= sw || rq.op == BR_WRITE || rq.op == BR_WB || rq.op == BR_IOW || rq.op == BR_SPEC;
-        lock_n <= sw || !(rq.lock || rq.op == BR_INTA);
+        lock_n <= sw ? !lkact : !(rq.lock || rq.op == BR_INTA);      // LOCK# stays on between locked cycles
         scyc <= !sw && rq.lock && rq.split;
         pcd <= !sw && rq.pcd; pwt <= !sw && rq.pwt;
     endtask
@@ -141,15 +141,17 @@ module k5_biu
             sdly <= 1;
         end else if (sdly == 1) begin
             sdly <= 0;
-            hit_n <= !shit; hitm <= shitm;
-            if (shitm) begin wblk <= 1; wpa <= eadr; wline <= sline; end
+            // The core may register its answer with this very edge.
+            hit_n <= !(sn.v ? sr.hit : shit); hitm <= sn.v ? sr.hitm : shitm;
+            if (sn.v ? sr.hitm : shitm) begin wblk <= 1; wpa <= eadr; wline <= sn.v ? sr.line : sline; end
         end
         case (st)
             T_I: begin
                 d_oe <= 0; n <= 0; kval <= 0;
                 if (!lkact) lock_n <= 1;
-                // The writeback of a snooped line goes first, also under AHOLD.
-                if (can && wblk && !lkact) begin st <= T_1; snoop <= 1; ads_n <= 0; drive(1); end
+                // The writeback of a snooped line goes first, also under
+                // AHOLD and between two locked cycles (TRM sec. 5.2.35).
+                if (can && wblk) begin st <= T_1; snoop <= 1; ads_n <= 0; drive(1); end
                 else if (can && pend && !ahold && !aholdq && sdly == 0 && !(rq.lock && !lkact && ldead)) begin
                     st <= T_1; snoop <= 0; ads_n <= 0; drive(0);
                     if (rq.lock || rq.op == BR_INTA) lkact <= 1;
@@ -159,8 +161,8 @@ module k5_biu
                 st <= T_2; d_oe <= iswr; d_o <= dout;
             end
             T_2: begin
-                if (!na_n && !kval) begin kval <= 1; kenl <= ken_n; wbl <= !wbwt; end
-                if (!brdy_n) begin
+                if (!na_n && !kval && boff_n) begin kval <= 1; kenl <= ken_n; wbl <= !wbwt; end
+                if (!brdy_n && boff_n) begin               // BOFF# overrides BRDY#
                     if (isrd) pchk1 <= perr;
                     n <= n + 2'd1;
                     d_o <= snoop ? wline[{n + 2'd1, 6'b0} +: 64] : rl[{n + 2'd1, 6'b0} +: 64];
@@ -172,7 +174,11 @@ module k5_biu
                     if (lastb) begin
                         st <= T_DEAD; d_oe <= 0;
                         if (iswr && !special && ewbe_n && mio) ewait <= 1;
-                        if (snoop) begin wblk <= 0; hitm <= 0; end
+                        if (snoop) begin
+                            wblk <= 0; hitm <= 0;
+                            // The same line waited in the writeback buffer: it is in memory now.
+                            if (pend && rq.op == BR_WB && rq.addr[31:5] == wpa) begin rs <= !rs; dtb <= !dtb; end
+                        end
                         else if (rq.op == BR_INTA && !inta2) inta2 <= 1;
                         else begin
                             rs <= !rs; dtb <= !dtb; inta2 <= 0;
@@ -190,7 +196,7 @@ module k5_biu
         // The dead clock may already carry the next address strobe.
         if (st == T_DEAD) begin
             st <= T_I; n <= 0; kval <= 0;
-            if (can && wblk && !lkact) begin st <= T_1; snoop <= 1; ads_n <= 0; drive(1); end
+            if (can && wblk) begin st <= T_1; snoop <= 1; ads_n <= 0; drive(1); end
             else if (can && pend && !ahold && !aholdq && sdly == 0 && !(rq.lock && !lkact && ldead)) begin
                 st <= T_1; snoop <= 0; ads_n <= 0; drive(0);
                 if (rq.lock || rq.op == BR_INTA) lkact <= 1;

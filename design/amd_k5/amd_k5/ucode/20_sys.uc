@@ -60,7 +60,7 @@ lxs1:   mov.v REG, T5 %end %flush
 loadseg: sj PM lseg1
         wrsr RSEG+SX, T7
         sj !SXSS lseg0
-        wrsr INHIB, #0
+        wrsr INHIB, #1                  ; also holds off debug traps
 lseg0:  ret
 lseg1:  sj SXSS lsegss
         and! -, T7, #0xfffc
@@ -82,7 +82,7 @@ lsegss: chk.NUL T7
         shl T3, T3, #16
         or T3, T3, T7
         chk.SS T9, T3
-        wrsr INHIB, #0
+        wrsr INHIB, #1                  ; also holds off debug traps
         goto lseg3
 
 ; ---- Far calls and jumps: T7 selector, T4 offset

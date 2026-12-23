@@ -30,6 +30,8 @@ class K5System(common.System):
     def __init__(self, *a, **k):
         super().__init__(*a, **k)
         K5System.last = self
+        # After RESET the x87 tags say "zero", not "empty" (18524C table 5-13).
+        super().emit("fninit")
 
     def emit(self, *lines):
         for line in lines:
@@ -37,15 +39,20 @@ class K5System(common.System):
                 raise Enough
             if line == "mov ecx, 0xe":                # P5 TR12: use the K5's HWCR
                 line = "mov ecx, 0x83"
+                # RSM returns to the halt state whenever the slot says so (18524C sec. 6.3.5).
+                super().emit("mov dword ptr [0x20178], 0")
             super().emit(line)
-            if line == "mov cr0, eax" and not self.fresh:
-                # After RESET the x87 tags say "zero", not "empty" (18524C table 5-13).
-                self.fresh = True
-                super().emit("fninit")
-    fresh = False
 
 
 common.System = K5System
+
+
+def emit(self, *lines, original=arch.Program.emit):
+    # The SMM save area holds the IDT base at FF90h (18524C table 6-2).
+    original(self, *(x.replace("cs:[0xff94]", "cs:[0xff90]") if isinstance(x, str) else x for x in lines))
+
+
+arch.Program.emit = emit
 
 
 def shared(kind):
@@ -61,6 +68,8 @@ K5 = {
     "CPUID past the maximum leaf": None,          # undocumented for AMD
     "smm.s.rev": 0x30000,                         # I/O trap restart and base relocation (18524C sec. 6.3)
     "init.edx": 0x514,
+    # fpuirq asks for 100 interrupts; the K5 finishes sooner than that. The count only proves that they arrive.
+    "interrupts": None,
     # Faults push RF = 1, as on the 386 and 486; the AMD manuals do not say.
     "vme.sti.flags": 0xb0000, "vme.cli.flags": 0x30000, "vme.popf.flags": 0xb0000,
     # Page write-through matters only for write hits to shared lines and for

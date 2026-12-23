@@ -79,7 +79,7 @@ module k5_rob
     input  logic        fes, dlv, eipw, nmim, smm,
     input  logic [7:0]  ovec,
     input  logic        ovx,           // ... that is an exception, not an interrupt
-    input  logic [1:0]  inhib,
+    input  logic [1:0]  inhib, inht,
     input  fpst_t       afst,
     output logic        haltclr, smi_halt,
     // Interrupts, latched by the pin logic
@@ -286,7 +286,11 @@ module k5_rob
     end
 
     // ------------------------------------------------------------------
-    // Age and speculation
+    // Age and speculation. While an event waits, no access that cannot be
+    // cancelled starts beyond the next instruction boundary.
+    logic bnd;                          // at an instruction boundary (or inside REP)
+    logic evwait;
+    assign evwait = (i_mc && !dlv && !shut) || i_rs || i_flush || (i_smi && !smm) || i_init || (i_nmi && !nmim) || (i_intr && efl[9] && !shut) || i_stop || i_smc;
     always_comb begin
         logic ok;
         logic [3:0] t;
@@ -296,17 +300,18 @@ module k5_rob
             if (5'(j) < rc) begin
                 old[t] = ok && !(rob[t].r.fpi && fes);
                 if (!rob[t].done || rob[t].fault || rob[t].r.flush || rob[t].fx[13] || (rob[t].r.unit == U_BRU && rob[t].r.op == B_WRSR) ||
-                    rob[t].dbg != 0 || (itf && rob[t].r.last) || ((rob[t].r.fpi || rob[t].r.fpn) && fes) || (btrace && rob[t].r.unit == U_BRU)) ok = 0;
+                    rob[t].dbg != 0 || (itf && rob[t].r.last) || ((rob[t].r.fpi || rob[t].r.fpn) && fes) || (btrace && rob[t].r.unit == U_BRU) ||
+                    (evwait && (rob[t].r.last || rob[t].r.ib))) ok = 0;
             end
         end
-        if (pend) old = 0;
+        if (pend || (evwait && bnd && !inhib[1])) old = 0;
     end
 
     // ------------------------------------------------------------------
     // Retirement
-    logic bnd;                          // at an instruction boundary (or inside REP)
     logic itf, itfq, fresh;             // TF at the start of the current instruction
     logic [3:0] dbgacc;
+    logic tbit;                         // trap after a task switch (T bit of the TSS)
     logic pend;                         // a restart follows in the next clock
     logic pev, pwait;
     logic [11:0] paddr;
@@ -435,11 +440,12 @@ module k5_rob
                         eipn = ceip; bn = 1; done = 1; t_f[t_n[1:0]] = afn; t_n = t_n + 3'd1;
                         if (btrace && (brt || (eipwn && !dlv))) begin traceq = 1; stop = 1; end
                         eipwn = 0;
-                        if ((itf && !(we && wa == SR_DLV)) || dbgn != 0) begin trapx = 1; stop = 1; end
+                        if (inht[0] || (we && wa == SR_INHIB && wd[0])) stop = 1;    // SS loaded: a data breakpoint waits one instruction
+                        else if ((itf && !(we && wa == SR_DLV)) || dbgn != 0 || tbit || (we && wa == SR_DEBUG)) begin trapx = 1; stop = 1; end
                         if (inhib != 0) stop = 1;         // boundaries inside the protected window one at a time
                         if (w[j].r.flush || abortx) begin do_flush = 1; stop = 1; end
                         if (itf) stop = 1;
-                    end else if (w[j].r.ib) begin
+                    end else if (w[j].r.ib && !(w[j].r.unit != U_NONE && w[j].f[F_ZF])) begin     // the last iteration ends the instruction
                         bn = 1;
                         if (itf || dbgn != 0) begin trapx = 1; stop = 1; end
                         // Let an interrupt in between two iterations.
@@ -473,7 +479,7 @@ module k5_rob
             do_ev = 1; do_flush = 0; evload = 1; evvec = 1; evist = 4'b1000; bn = 0;
             dr6bs = itf; dr6set = dbgn;
         end
-        if (done || x_v || evload) dbgn = (done || evload) ? 4'd0 : dbgn;
+        if (trapx || evload || x_v) dbgn = 0;
         if (traceq && !do_ev) begin do_flush = 1; copq = C_TRACE; end
         if (do_ev) bn = 0;
         t_ev = do_ev && !pend;
@@ -534,6 +540,7 @@ module k5_rob
         end
         af <= afn; uf <= ufn;
         bnd <= bn; dbgacc <= dbgn;
+        tbit <= !done && !evload && (tbit || (we && wa == SR_DEBUG));
         itfq <= itf; fresh <= done;
         if (evload || (we && wa == SR_DLV)) begin itfq <= 0; if (evload) fresh <= 0; end
         // Restart
@@ -545,7 +552,7 @@ module k5_rob
         // FERR# follows an unmasked exception once the next x87 instruction waits.
         if (fpwait || (x_v && x_vec == 16)) ferr <= 1; else if (!fes) ferr <= 0;
         if (!rst_n) begin
-            hd <= 0; rc <= 0; rf <= '0; af <= 0; uf <= 0; bnd <= 0; dbgacc <= 0; itfq <= 0; fresh <= 0;
+            hd <= 0; rc <= 0; rf <= '0; af <= 0; uf <= 0; bnd <= 0; dbgacc <= 0; tbit <= 0; itfq <= 0; fresh <= 0;
             pend <= 1; pev <= 1; ev_addr <= UE_RESET; ev_mrm <= 0; ev_neip <= 32'hfff0; pwait <= 0; cop <= C_NONE; ferr <= 0;
             fz <= 8'hff; ftagc <= {8{2'b01}};
         end

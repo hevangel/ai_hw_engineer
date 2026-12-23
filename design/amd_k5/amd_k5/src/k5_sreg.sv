@@ -66,6 +66,7 @@ module k5_sreg
     output logic        eipw,          // B_WRSR EIP executed in this instruction
     output logic        nmim, smm,
     output logic [1:0]  inhib,         // interrupts held off: {this, next instruction}
+    output logic [1:0]  inht,          // ... and debug exceptions, after loading SS
     output logic        tlbf, tlbg, linv,
     output logic [31:0] msrhiw         // SR_MSRHI written by WRMSR
 );
@@ -174,7 +175,7 @@ module k5_sreg
             // RF lasts until the next instruction has completed.
             if (!rfn) es[16] <= 0;
             rfn <= 0;
-            inhib <= {inhib[0], 1'b0};
+            inhib <= {inhib[0], 1'b0}; inht <= {inht[0], 1'b0};
         end
         if (iov) begin
             sminfo <= {iop, 14'b0, 1'b1, ioin}; ioeip <= aeip; ioesi_q <= ioesi; ioecx_q <= ioecx; ioedi_q <= ioedi;
@@ -198,8 +199,9 @@ module k5_sreg
         if (smion) smm <= 1;
         if (smioff) smm <= 0;
         if (evload) begin
-            vec <= evvec; err <= everr; ist <= evist; dlv <= 1; irf <= evrf; eipo <= aeip; eipw <= 0; inhib <= 0; rfn <= 0;
+            vec <= evvec; err <= everr; ist <= evist; dlv <= 1; irf <= evrf; eipo <= aeip; eipw <= 0; inhib <= 0; inht <= 0; rfn <= 0;
         end
+        if (evload && evvec == 2) nmim <= 1;
         if (we) case (wa) inside
             SR_CR0: begin
                 cr0 <= (wd & 32'he005003f) | 32'h10;
@@ -252,7 +254,8 @@ module k5_sreg
             SR_MSRHI: msrhiw <= wd;
             SR_DEBUG: dr6 <= dr6 | (wd & 32'he00f);
             SR_DLV: begin dlv <= 0; ist <= 0; irf <= 0; end
-            SR_INHIB: inhib[0] <= 1;
+            SR_INHIB: if (done) begin inhib <= 2'b10; inht <= {wd[0], 1'b0}; end   // the writer ends in this clock
+                      else begin inhib[0] <= 1; inht[0] <= wd[0]; end
             SR_V86SEG: for (int i = 0; i < 6; i++) begin
                 seg[i].limit <= efl[17] ? 32'hffff : 32'hffffffff; seg[i].attr <= efl[17] ? 12'h0f3 : 12'h093; seg[i].nul <= 0;
             end
@@ -272,7 +275,7 @@ module k5_sreg
             seg[S_LDT] <= '{16'b0, 32'b0, 32'hffff, 12'h082, 1'b0};
             seg[S_TR] <= '{16'b0, 32'b0, 32'hffff, 12'h08b, 1'b0};
             tlbf <= 1; tlbg <= 1; linv <= 1; aeip <= 32'hfff0; eipw <= 1;
-            dlv <= 0; ist <= 0; irf <= 0; nmim <= 0; inhib <= 0; rfn <= 0; vec <= 0; err <= 0; eipo <= 0; haltq <= 0;
+            dlv <= 0; ist <= 0; irf <= 0; nmim <= 0; inhib <= 0; inht <= 0; rfn <= 0; vec <= 0; err <= 0; eipo <= 0; haltq <= 0;
         end
         if (!rst_n) begin
             smbase <= 32'h30000; smm <= 0; {tmp0, tmp1, tmp2, tmp3} <= '0; {sminfo, ioeip, ioesi_q, ioecx_q, ioedi_q} <= '0;
