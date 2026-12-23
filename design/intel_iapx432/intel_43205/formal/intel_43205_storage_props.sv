@@ -24,7 +24,7 @@ module intel_43205_storage_props (
     logic [31:0] rd_raw, rd_data;
     logic [6:0]  rd_check, syndrome;
     logic [19:0] cur_addr, slad;
-    logic        slad_oe, ras, we, dein, refresh;
+    logic        slad_oe, ras, we, dein, dein_next, refresh;
 
     // Data does not matter to the control, so the cover traces fix it: a zero
     // word with one bit or all check bits wrong.
@@ -52,7 +52,7 @@ module intel_43205_storage_props (
         .op_start_o(op_start), .op_result_o(op_result), .op_correctable_o(op_corr),
         .op_uncorrectable_o(op_uncorr), .op_writeback_i(wb), .op_done_o(op_done),
         .cur_addr_o(cur_addr), .syndrome_o(syndrome), .slad_o(slad), .slad_oe_o(slad_oe),
-        .slad_i(array_data), .ras_o(ras), .we_o(we), .dein_o(dein), .refresh_o(refresh));
+        .slad_i(array_data), .ras_o(ras), .we_o(we), .dein_o(dein), .dein_next_o(dein_next), .refresh_o(refresh));
 
     // Clocks left before idle, at most. It falls every clock from any state the
     // chip can wake up in, so no cycle and no power-up exceeds 22 clocks. The
@@ -102,6 +102,7 @@ module intel_43205_storage_props (
         started <= 1'b1;
         assume (acc_kind <= 3'd5);
         if (started && $past(busy)) assert (left < $past(left));
+        if (started) assert (dein == $past(dein_next));
 
         // The rest is about normal operation, after the first idle clock.
         if (!started) assume (state == StIdle && low_for == 2'd2);

@@ -26,6 +26,8 @@
 
 The register, refresh, storage and bus properties are proved by induction (`smtbmc --unroll z3`).
 
+The pad logic of `intel_43205` uses two clocks and three edges and has no proofs; only simulation covers it.
+
 The Stage 1 blocks have no state, so checking one clock edge covers all inputs. The ECC result is for all words and addresses, not a sample. Triple errors can be taken for correctable ones; this is a limit of the code itself.
 
 Engines: `abc bmc3` for proofs, because z3 does not finish on wide parity. `smtbmc --unroll z3` for cover; without `--unroll` it does not finish. A failing ECC proof gives no trace (`aigsmt none`), because z3 cannot build it.

@@ -85,10 +85,25 @@ Two modules, each a master and a checker with one memory board, on two buses wit
 
 The meaning of each table row, and K39 to K53, are shared with the RTL.
 
+## Stage 7 (done): `tb_intel_43205`
+
+A master and a checker share a bus, a memory board and the report lines, through the pads only. Inputs are valid just around the clock edge that the specification's section 8.1 gives and are random otherwise. `scripts/check_pins.py` compares the ports with `mcu_pins.tsv`.
+
+| Test | Content |
+| --- | --- |
+| Timing | Every output changes only at its edge. No pin has two drivers, in INIT too |
+| INIT | 40 to 100 clocks; 150 random parameter sets read back from the registers; bad parity; INIT during a one-byte write; waking up in the longest storage cycle |
+| Traffic | 1600 random reads and writes of 1 to 16 bytes, both role assignments, no false report |
+| Faults | Each of the 46 compared pins shorted high; the report type must match `mcu_pins.tsv` |
+| Roles | Two checkers and no master: all shared pins stay idle |
+| Commands | Interchange: report, last message, BUSSEL, error log |
+
+The board model shares K54 and K55 with the RTL.
+
 ## Later stages
 
 | Stage | Tests |
 | --- | --- |
-| 7 | Bus traffic from a 43204 model. Real iAPX 432 software needs an oracle first |
+| Open | Bus traffic from a 43204 model. Real iAPX 432 software needs an oracle first |
 
 Coverage collection is not set up. `scripts/run_coverage.sh` is still the unmodified template.

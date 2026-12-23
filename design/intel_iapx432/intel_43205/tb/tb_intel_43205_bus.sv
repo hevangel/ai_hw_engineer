@@ -42,6 +42,7 @@ module tb_intel_43205_bus;
         end
     endtask
     /* verilator lint_off UNUSEDSIGNAL */
+    /* verilator lint_off PINCONNECTEMPTY */
 
     // -------------------------------------------------------------- the bus
     logic [15:0] macd, biu_macd = '1;
@@ -87,7 +88,7 @@ module tb_intel_43205_bus;
             .clk, .init_i(init), .init_d1_i(d1), .init_d2_i(d2), .macd_i(macd), .ctl_i(ctl),
             .chk_i(chk), .rq_i(rq), .cont_i(cont), .macd_o(m_macd[g]), .ctl_o(m_ctl[g]),
             .chk_o(m_chk[g]), .mbout_o(m_out[g]), .slad_i(si), .slad_o(so), .slad_oe_o(oe),
-            .ras_o(ras), .we_o(we), .dein_o(dein), .refresh_o(refresh),
+            .ras_o(ras), .we_o(we), .dein_o(dein), .dein_next_o(), .refresh_o(refresh),
             // A lone master with nobody on the error report line: recovery has its own
             // test. The signals below are what would start a report.
             .berl_i(2'b00), .berlout_o(berlout), .bussel_o(bussel), .bchk_o(bchk),

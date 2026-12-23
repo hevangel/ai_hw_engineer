@@ -47,7 +47,8 @@ module tb_intel_43205_storage;
     logic [31:0] acc_wdata, rd_raw, rd_data;
     logic [6:0]  rd_check, syndrome;
     logic [19:0] slad_o, slad_i;
-    logic        slad_oe, ras, we, dein, refresh;
+    logic        slad_oe, ras, we, dein, dein_next, refresh;
+    logic        dein_said = 0;                // dein_next of the last clock
 
     // Accesses come from the command block, or else from this test.
     logic        c_req, c_busy, reply_valid, reply_taken = 0;
@@ -131,7 +132,7 @@ module tb_intel_43205_storage;
         .op_uncorrectable_o(op_uncorr), .op_writeback_i(op_wb), .op_done_o(op_done),
         .cur_addr_o(cur_addr), .syndrome_o(syndrome),
         .slad_o(slad_o), .slad_oe_o(slad_oe), .slad_i(slad_i), .ras_o(ras), .we_o(we),
-        .dein_o(dein), .refresh_o(refresh));
+        .dein_o(dein), .dein_next_o(dein_next), .refresh_o(refresh));
 
     // ---------------------------------------------------------------- tables
     logic [6:0] column [59];               // 0-31 data, 32-51 address, 52-58 check
@@ -248,9 +249,11 @@ module tb_intel_43205_storage;
         ras_q <= ras;
         refresh_q <= refresh;
         dein_q <= dein;
+        dein_said <= dein_next;
         oe_q <= slad_oe;
         first_half <= slad_o;
         check(!(slad_oe && dein), "SLAD driven from both sides");
+        check(dein == dein_said, "dein_next tells dein one clock ahead");
         if (!ras) begin
             check(!we && !dein && !slad_oe, "strobe outside a cycle");
             high_for <= high_for + 1;

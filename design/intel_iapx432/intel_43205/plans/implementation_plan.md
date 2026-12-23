@@ -19,7 +19,7 @@ Stages are ordered so that each one uses only settled parts of the [specificatio
 | 6 | `intel_43205_bus_switch` | Bus states and their transitions | 43204 J1 to J3 adopted | Done |
 | 6 | `intel_43205_checker` | FRC on the bus and array pins, buffer check, Test Detection | K41 to K44 adopted. ABCHK open: its expected value is not given | Done without ABCHK |
 | 6 | Changes to stage 5 blocks | Retry, shadow pairs, staging in the permanent error window | K38, K40 adopted | Done |
-| 7 | `intel_43205` | Top level with the documented pads | All above | Next |
+| 7 | `intel_43205` | Top level with the documented pads | K54 to K56 adopted | Done |
 
 Commands are only decoded in stage 2. Each one takes effect through an error report or a storage cycle, so their sequencing belongs to stages 4 and 6.
 
@@ -29,7 +29,7 @@ The storage controller works on one 4-byte word at a time. The bus side splits l
 
 ## Decisions
 
-- One clock (CLKA) with clock enables. The two-phase scheme is not reproduced inside the chip.
-- INIT is a synchronous, active-high pin on the chip. Blocks use `rst_n`.
+- The chip runs on the rising edge of CLKA. Only the pad registers in `intel_43205` use CLKB and the falling edge of CLKA, as the data sheet's waveforms require.
+- The INIT# pad is low when active, as in the data sheet. Inside, `init_i` is synchronous and active high. INIT is the chip's only reset, so there is no `rst_n`.
 - Undocumented timing becomes a named parameter with an `ASSUMPTION:` comment, never a hidden constant.
 - Constants and unpacked types must parse in Yosys 0.33 as well as the pinned version, so matrices are flat vectors.

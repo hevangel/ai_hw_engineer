@@ -266,7 +266,6 @@ module intel_43205_errors (
             unsafe_kept <= 1'b0;
             line_flag   <= 1'b0;
             line_due    <= 1'b0;
-            cmd_send    <= 1'b0;
         end
     end
 

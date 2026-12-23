@@ -73,6 +73,7 @@ module intel_43205_storage #(
     output logic        ras_o,
     output logic        we_o,
     output logic        dein_o,
+    output logic        dein_next_o,       // dein_o of the next clock
     output logic        refresh_o
 );
 
@@ -249,6 +250,7 @@ module intel_43205_storage #(
     // RAS holds the address until the check has decided on the write.
     assign ras_o     = state >= StAddr && state <= StOutLo;
     assign dein_o    = state == StInHi || state == StInLo;
+    assign dein_next_o = (state == StWait && timer == 4'd0) || state == StInHi;
     // The write pulse comes once both halves have been sent.
     assign we_o      = state == StOutLo;
     // ASSUMPTION: K24. Clear Memory cycles refresh all banks as well.

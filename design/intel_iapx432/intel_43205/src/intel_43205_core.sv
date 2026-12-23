@@ -25,6 +25,7 @@ module intel_43205_core (
     output logic        ras_o,
     output logic        we_o,
     output logic        dein_o,
+    output logic        dein_next_o,       // dein_o of the next clock
     output logic        refresh_o,
 
     // Error reporting, pin selection and checking
@@ -182,6 +183,7 @@ module intel_43205_core (
         .op_uncorrectable_o(op_uncorrectable), .op_writeback_i(op_writeback),
         .op_done_o(op_done), .cur_addr_o(cur_addr), .syndrome_o(syndrome), .slad_o(slad_o),
         .slad_oe_o(slad_oe_o), .slad_i(slad_i), .ras_o(ras_o), .we_o(we_o), .dein_o(dein_o),
+        .dein_next_o(dein_next_o),
         .refresh_o(refresh_o));
 
     // With staging, a corrected error is only logged (pp.5-11, 10-4).

@@ -11,6 +11,7 @@
 /* verilator lint_off WIDTHEXPAND */
 /* verilator lint_off WIDTHTRUNC */
 /* verilator lint_off UNUSEDSIGNAL */
+/* verilator lint_off PINCONNECTEMPTY */
 module tb_memory_board (
     input  logic        clk, ras, we, dein, slad_oe,
     input  logic [19:0] slad_out, flip,
@@ -143,7 +144,7 @@ module tb_intel_43205_recovery;
                 .macd_o(c_macd[m][k]), .ctl_o(c_ctl[m][k]), .chk_o(c_chk[m][k]),
                 .mbout_o(c_out[m][k]), .slad_i(slad_pins[m] ^ fake_slad[m]), .slad_o(c_slad[m][k]),
                 .slad_oe_o(c_oe[m][k]), .ras_o(c_array[m][k][3]), .we_o(c_array[m][k][2]),
-                .dein_o(c_array[m][k][1]), .refresh_o(c_array[m][k][0]), .berl_i(berl[s]),
+                .dein_o(c_array[m][k][1]), .dein_next_o(), .refresh_o(c_array[m][k][0]), .berl_i(berl[s]),
                 .berlout_o(c_berl[m][k]), .bussel_o(c_sel[m][k]), .bchk_o(c_bchk[m][k]),
                 .bchkin_i(init ? role_pin[m][k] : c_bchk[m][drv[m]] ^ ((!sel_ok[m] && !fix_loop[m]) || break_loop[m])),
                 .master_o(c_master[m][k]), .mbout_i(c_out[m][drv[m]] ^ break_mbout[m] ^ fake_mbout[m]),
@@ -477,8 +478,7 @@ module tb_intel_43205_recovery;
 
     function automatic logic [2:0] tx_code(input int b, input int n);
         if (n == tx_total[b] - 2) return 3'b000;
-        // The code of the last clock repeats the warning (App. F).
-        return n == tx_total[b] - 1 ? 3'b000 : 3'b001;
+        return 3'b001;                     // the last clock too (p.F-5)
     endfunction
 
     // ------------------------------------------------------------- one clock

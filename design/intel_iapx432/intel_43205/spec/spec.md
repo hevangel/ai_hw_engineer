@@ -1,7 +1,7 @@
 # Specification: Intel iAPX 43205 (Memory Control Unit)
 
 **Status: every function except the points listed in the
-[report](../report/final_report.md) exists in RTL; there is no top level with pads.** The target is architectural behaviour: registers, bus messages, error
+[report](../report/final_report.md) exists in RTL, with a top level that has the documented pads.** The target is architectural behaviour: registers, bus messages, error
 correction, refresh and recovery. Storage array cycle timing is not documented in
 the available manuals and is out of scope.
 
@@ -201,6 +201,25 @@ A **warm start** (MACD11 = 1) keeps both refresh decrementers, Spare Bit Select
 and the array error log [C-14]. The array itself should then survive, though the
 manual does not say so.
 
+### 8.1 Pin timing
+
+Read from the waveform drawings in DS pp.27 to 30. CLKB lags CLKA by a quarter
+period. The drawings give the edge; this project does not model delays.
+
+| Pins | Sampled | Change after |
+| --- | --- | --- |
+| MACD, CTL, CHK | CLKA rise | CLKB rise, also when they are released |
+| MBOUT | CLKA rise | CLKA rise |
+| RQ/, CONT/ | CLKA fall | - |
+| BERL1/, BERL2/, BCHKIN/M, ABCHK, INIT/ | CLKA rise | - |
+| BERLOUT/, BUSSEL | - | CLKA rise |
+| BCHK | - | CLKB rise |
+| SLAD | CLKA fall | CLKA fall |
+| RAS/, WE/, DEIN/, REFRESH | - | CLKA fall |
+
+Master and checker share every pin that the checker compares [5-6]. The checker reads
+RAS/, WE/, DEIN/, REFRESH and MBOUT and leaves them undriven.
+
 ## 9. Error causes
 
 | Detected | Report |
@@ -275,3 +294,6 @@ Ledger J in the 43204 specification covers shared items. "Adopted" and the
 | K51 | BUSSEL polarity | 0 selects the bus whose ID has middle bit 0 |
 | K52 | Refresh Interval Decrementer after a cold start: C-26 says it keeps its value and must be loaded by Clear Memory before FRC works; C-14 says a cold INIT changes it | It loads 77. Otherwise a checker refreshes at another time than its master and reports the module before software can act |
 | K53 | When a sender gives way if the two copies of the line differ | Only when both copies in the message read 1, so noise on one cannot silence everyone. If one copy dies while *different* reports compete, that message can be lost to bad parity |
+| K54 | How the board tells the parameter phases D1 and D2 apart | The MCU reads them like a word from the array: DEIN/ low for two clocks, D1 first, every 16 clocks during INIT |
+| K55 | When the array puts data on SLAD after DEIN/ | First half after the first CLKA rise with DEIN/ low, second half one clock later |
+| K56 | The array buffer check. ABCHK is the OR of the CAS and WE/ signals to the array [5-6], but the level and clock at which the MCU expects it are not given | ABCHK is an input without a function |
