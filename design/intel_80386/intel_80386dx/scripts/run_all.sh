@@ -1,7 +1,7 @@
 #!/bin/sh
 # Release gate for the Intel 80386 core, the 386DX/386SX bus units and the
 # 80387 coprocessor port: lint, formal (divider), physical-capture replay,
-# directed LOADALL bench, synthesis, and the original-software lockstep
+# directed LOADALL bench, protection cases, synthesis, and the original-software lockstep
 # suite (needs the trace oracle from sw/bochs/build_bochs.sh and the inputs
 # from sw/disks/fetch_freedos.sh; set SKIP_SOFTWARE=1 to leave it out).
 set -eu
@@ -12,6 +12,7 @@ echo ">>> Replay";    sh "$SCRIPT_DIR/run_vectors.sh"
 echo ">>> LOADALL";   sh "$SCRIPT_DIR/run_loadall.sh"
 echo ">>> Review";    sh "$SCRIPT_DIR/run_review.sh"
 echo ">>> x87 traps"; sh "$SCRIPT_DIR/run_x87_traps.sh"
+echo ">>> Protection"; bash "$SCRIPT_DIR/../../../i486_reference/scripts/run_privilege.sh" i386
 echo ">>> Synthesis"; sh "$SCRIPT_DIR/run_synth.sh"
 if [ -z "${SKIP_SOFTWARE:-}" ]; then
   echo ">>> Software lockstep"; JOBS=${JOBS:-4} sh "$SCRIPT_DIR/run_software.sh"
