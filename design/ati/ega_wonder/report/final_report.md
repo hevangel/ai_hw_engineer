@@ -15,6 +15,8 @@ Original-board checkpoint: BIOS v4.03 was dumped and examined; its ATI registers
 
 SoftSense checkpoint (spec 5.9): `scripts/check_softsense.py` runs ATI's GSDEMO1.COM through ROM v4.03 with a trap stub. Result: **8/8 checks pass** (76 trapped writes; CRTC data writes replaced by the mode 3 table; 3D8h=0Ah gives mode 4 with the 0254h table; 3D9h=30h gives palette 00 13 15 17; 3D8h=2Dh gives mode 2). A port-code mutation fails 6 of 8. The trap stub is itself an assumption (spec ledger A6), so this checks agreement between the ROM, the stub and CGA semantics; it does not verify the gate array. No RTL exists yet.
 
+Test checkpoint (spec 5.10): `scripts/run_checks.sh` fetches and hash-checks the inputs, then runs `check_softsense.py` (10 checks, including SMS ENAB/DISAB before GSDEMO1) and `check_directed.py` (18 checks: IBM CGA mode-register values, word and byte OUTs, Hercules config and graphics). **28/28 pass** from a clean work directory. The hardware trap rule (ATI 00h bit 3 enable, 01h bit 2 replay mask; ledger A8) matches the CS-based oracle in every BIOS mode set, GSDEMO1 and 14 SMS.COM keywords, with no ROM self-traps; moving the enable bit drops GSDEMO1 to 0 traps. Found and fixed in the bench: ROM mapped as RAM (mode 6 clears up to C7FFFh), missing 2Eh/0Ah read-backs, programs loaded over each other. Found in the ROM: a word OUT to 3D4h loses data <= 18h (second FIFO entry re-classified by value at 4C82); whether real hardware avoids this is open.
+
 ## Reproducing the research
 
 Download the manual from the archive.org link in the [README](../README.md), check its SHA-256, and extract text with any PDF tool. Table OCR is imperfect (the monitor switch table's composite and Compaq rows are ambiguous); re-read those rows from the page image.

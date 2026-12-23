@@ -5,6 +5,7 @@
 """Run the ATI EGA Wonder v4.03 video BIOS on an 8086 (unicorn) and log port writes.
 
 usage: rom_run.py ROM.bin [--dips HEX] [--mode N ...] [--com PROG.COM [--arg A ...]]
+                  [--then PROG.COM[,ARG...] ...]
                   [--trap] [--keys STR] [--ro IDX=VAL ...] [--verbose] [--max N]
 
 The PC is a stub: no motherboard BIOS (F000 segment is all IRET), and DOS
@@ -20,24 +21,32 @@ Card stub (not a card model):
   (IBM EGA convention); bit set = switch OFF. --dips 9 boots BIOS mode 3 on an
   enhanced colour display. 3DA/3BA retrace bits and INT 1Ah run on one
   virtual clock (--io-us per IN, --refresh-hz frame rate). --ro holds an ATI index at a fixed read value.
-* --trap adds a SoftSense trap stub. Each byte that program code (CS != C000h)
-  writes to 3B0h-3BFh or 3D0h-3DFh is not passed to the shadow registers; it
+* The video ROM is mapped read-only: CPU writes to it are ignored, as on the
+  bus (BIOS mode 6 clears B800:0000-FFFF, which reaches C0000h-C7FFFh).
+* --trap adds a SoftSense trap stub. With --trap-rule cs (default) each byte
+  that program code (CS != C000h) writes to 3B0h-3BFh or 3D0h-3DFh is trapped.
+  With --trap-rule hw the decision uses card state only: trap while ATI 00h
+  bit 3 is set and ATI 01h bit 2 is clear (ASSUMPTION A8); a trap taken while
+  CS = C000h is also logged as SPURIOUS. A trapped byte is not passed to the
+  shadow registers; it
   is stored as (value, port code) in the ATI FIFO at indices 20h+2n / 21h+2n,
   2Ch is set to entries-1, and an NMI is delivered after the instruction.
   Port code = 10h | port[3:0]. A write to a 6845 index port (code 10h-17h,
   even) also latches the value into index 08h. Writing ATI 01h with bit 0 = 0
-  after bit 0 = 1 empties the FIFO (2Ch = 07h). All of this is ASSUMPTION
+  after bit 0 = 1 empties the FIFO (2Ch = 07h). Reading ATI 2Eh returns the
+  last value written to 01h, and reading 0Ah returns 03h (ASSUMPTION A9). All of this is ASSUMPTION
   derived from how ROM v4.03 reads those indices (spec 5.8); it is not taken
   from an ATI or gate-array document.
 
 Output: one line per event: PHASE KIND PORT VALUE CS:IP, where PHASE is init,
-boot, mode N or prog, and KIND is OUT, IDX, DAT, ATTR_IDX, ATTR, TRAP or NMI.
+boot, mode N, prog (first program) or progN (later --then programs), and KIND is OUT, IDX, DAT, ATTR_IDX, ATTR, TRAP or NMI.
 """
 import argparse
 import sys
 
 from unicorn import (UC_ARCH_X86, UC_MODE_16, UC_HOOK_CODE, UC_HOOK_INSN,
-                     UC_HOOK_INTR, Uc, UcError)
+                     UC_HOOK_INTR, UC_HOOK_MEM_WRITE_PROT, UC_PROT_EXEC,
+                     UC_PROT_READ, Uc, UcError)
 from unicorn.x86_const import (UC_X86_INS_IN, UC_X86_INS_OUT, UC_X86_REG_AX,
                                UC_X86_REG_BX, UC_X86_REG_CS, UC_X86_REG_CX,
                                UC_X86_REG_DS, UC_X86_REG_DX, UC_X86_REG_ES,
@@ -58,8 +67,14 @@ class Bench:
     def __init__(self, a):
         self.a = a
         mu = self.mu = Uc(UC_ARCH_X86, UC_MODE_16)
-        mu.mem_map(0, 0x100000)
-        mu.mem_write(0xC0000, open(a.rom, "rb").read())
+        rom = open(a.rom, "rb").read()
+        self.rom_end = 0xC0000 + len(rom)
+        mu.mem_map(0, 0xC0000)
+        mu.mem_map(0xC0000, len(rom), UC_PROT_READ | UC_PROT_EXEC)   # ROM: writes ignored
+        mu.mem_map(self.rom_end, 0x100000 - self.rom_end)
+        mu.mem_write(0xC0000, rom)
+        self.rom_writes = 0
+        mu.hook_add(UC_HOOK_MEM_WRITE_PROT, self.on_rom_write)
         mu.mem_write(0xF0000, b"\xcf" * 0xFFF0)          # motherboard BIOS: IRET
         mu.mem_write(0xFFFFE, b"\xfc")                     # PC/AT model byte
         mu.mem_write(IRET_STUB, b"\xcf")
@@ -112,10 +127,22 @@ class Bench:
             txt = (i[0].mnemonic + " " + i[0].op_str) if i else "?"
             print("%04x %-14s %s" % (addr & 0xFFFF, b.hex(), txt), file=sys.stderr)
 
+    def on_rom_write(self, mu, access, addr, size, value, _):
+        self.rom_writes += 1          # a bus write to ROM changes nothing
+        return True
+
     # -- card stub ---------------------------------------------------------
     def trapped(self, port):
-        return (self.a.trap and self.R(UC_X86_REG_CS) != 0xC000
-                and (0x3B0 <= port <= 0x3BF or 0x3D0 <= port <= 0x3DF))
+        if not self.a.trap or not (0x3B0 <= port <= 0x3BF or 0x3D0 <= port <= 0x3DF):
+            return False
+        if self.a.trap_rule == "cs":                     # oracle: who wrote it
+            return self.R(UC_X86_REG_CS) != 0xC000
+        # "hw": decide from card state only, as a gate array must
+        # (ASSUMPTION A8: ATI 00h bit 3 = trap enable, 01h bit 2 = replay mask)
+        armed = (self.vals.get((ATI, 0x00), 0) & 0x08) and not (self.last01 & 0x04)
+        if armed and self.R(UC_X86_REG_CS) == 0xC000:
+            self.ev("SPURIOUS", port, self.pc())
+        return bool(armed)
 
     def on_out(self, mu, port, size, val, _):
         for i in range(size):
@@ -179,6 +206,11 @@ class Bench:
             return (0x80 if self.t % 64 < 8 else 0) | (0x10 if sw else 0) | 0x60
         if port == ATI + 1 and self.idx[ATI] in self.ro:
             return self.ro[self.idx[ATI]]
+        if port == ATI + 1 and self.idx[ATI] == 0x2E and self.a.trap:
+            return self.last01                           # 2Eh reads back 01h
+        if port == ATI + 1 and self.idx[ATI] == 0x0A and self.a.trap:
+            return self.vals.get((ATI, 0x03), 0)        # 0Ah reads back 03h (A9)
+
         for b in INDEXED:
             if port == b + 1:
                 return self.vals.get((b, self.idx[b]), 0)
@@ -302,19 +334,20 @@ class Bench:
         self.W(UC_X86_REG_ES, 0)
         return self.run(0, 0x7D00, 0x7D00 + len(code), limit)
 
-    def run_com(self, path, args, limit):
+    def run_com(self, path, args, limit, seg=PSP):
         mu = self.mu
-        base = PSP << 4
+        base = seg << 4
+        mu.mem_write(base, bytes(0x10000))           # fresh, zeroed program segment
         mu.mem_write(base, b"\xcd\x20")
         tail = (" " + " ".join(args)).encode() if args else b""
         mu.mem_write(base + 0x80, bytes([len(tail)]) + tail + b"\r")
         mu.mem_write(base + 2, (0xA000).to_bytes(2, "little"))
         mu.mem_write(base + 0x100, open(path, "rb").read())
         for r in (UC_X86_REG_DS, UC_X86_REG_ES, UC_X86_REG_SS):
-            self.W(r, PSP)
+            self.W(r, seg)
         self.W(UC_X86_REG_SP, 0xFFFE)
         mu.mem_write(base + 0xFFFE, b"\0\0")
-        return self.run(PSP, 0x100, 0xFFFFF, limit)
+        return self.run(seg, 0x100, 0xFFFFF, limit)
 
 
 def main():
@@ -324,8 +357,11 @@ def main():
     ap.add_argument("--mode", action="append", default=[])
     ap.add_argument("--com")
     ap.add_argument("--arg", action="append", default=[])
+    ap.add_argument("--then", action="append", default=[],
+                    help="run another .COM afterwards: PATH[,ARG...] (repeatable)")
     ap.add_argument("--keys", default="")
     ap.add_argument("--trap", action="store_true")
+    ap.add_argument("--trap-rule", choices=("cs", "hw"), default="cs")
     ap.add_argument("--ro", action="append", default=[])
     ap.add_argument("--max", type=int, default=5_000_000)
     ap.add_argument("--refresh-hz", type=float, default=60.0)
@@ -349,11 +385,15 @@ def main():
         n0 = len(b.log)
         why = b.call_stub(bytes([0xB8, int(m, 16), 0x00, 0xCD, 0x10]), a.max)
         print(f"mode {m}: {why}; {len(b.log) - n0} events", file=sys.stderr)
-    if a.com:
-        b.phase = "prog"
+    progs = ([(a.com, a.arg)] if a.com else []) + [
+        (t.split(",")[0], t.split(",")[1:]) for t in a.then]
+    for n, (path, args) in enumerate(progs):
+        b.phase = "prog" if n == 0 else f"prog{n}"
         n0 = len(b.log)
-        why = b.run_com(a.com, a.arg, a.max)
-        print(f"prog: {why}; {len(b.log) - n0} events", file=sys.stderr)
+        b.console = []
+        why = b.run_com(path, args, a.max, seg=PSP + 0x1000 * n)   # 1000h, 2000h, ...
+        print(f"{b.phase}: {why}; {len(b.log) - n0} events; {b.rom_writes} ignored ROM writes so far",
+              file=sys.stderr)
         print("console: " + "".join(b.console).replace("\r", "").strip()[:300], file=sys.stderr)
     for e in b.log:
         print(*e)

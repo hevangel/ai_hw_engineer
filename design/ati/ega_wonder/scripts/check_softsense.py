@@ -4,7 +4,7 @@
 # ///
 """SoftSense regression: ATI GSDEMO1.COM (1986) through EGA Wonder BIOS v4.03.
 
-usage: check_softsense.py ROM.bin GSDEMO1.COM [LOG]
+usage: check_softsense.py ROM.bin GSDEMO1.COM [LOG [SMS.COM]]
 
 Runs rom_run.py --trap (BIOS init, INT 19h boot, mode 3, then GSDEMO1 on the
 60 Hz colour path) and checks what the BIOS NMI handler does with the CGA
@@ -15,6 +15,12 @@ writes it is handed. Expected values come from outside the run:
   colour, video on), 2Dh = BIOS mode 2 (80x25 text, burst off, blink);
   colour select 30h = palette 1 (cyan/magenta/white) intensified,
   background 0, which the EGA BIOS mode-4 palette encodes as 13h/15h/17h.
+
+With SMS.COM (ATI's EGA Wonder mode switcher v2.07) it also runs
+`SMS ENAB` and `SMS DISAB` before GSDEMO1, with the hardware trap rule.
+Expected from the EGA Wonder manual (App. A, SW8): with enhanced features
+disabled the card is "identical to the IBM EGA", so GSDEMO1's CGA CRTC
+values must reach the EGA CRTC unchanged and nothing is trapped.
 
 The trap stub inside rom_run.py is an assumption (spec 5.8/5.9): a pass
 shows the ROM, the stub and CGA semantics agree, not that the gate array
@@ -110,6 +116,34 @@ def main():
     t = next((t for t in traps if t["port"] == 0x3D8 and t["value"] == 0x2D
               and 0x1A in t["ati"]), None)
     check(t is not None and t["ati"][0x1A] == 2, "3D8h=2Dh switches mode 4 -> BIOS mode 2")
+
+    # 5. SMS ENAB / DISAB, then GSDEMO1 (hardware trap rule)
+    if len(sys.argv) > 4:
+        sms = sys.argv[4]
+        cga = [0x70, 0x50, 0x58, 0x0A, 0x40, 0x06, 0x32, 0x38, 0x02, 0x03, 0x06, 0x07]
+        for kw in ("enab", "disab"):
+            clog = f"{log}.{kw}"
+            cmd = [sys.executable, os.path.join(HERE, "rom_run.py"), rom_path, "--dips", "9",
+                   "--mode", "3", "--com", sms, f"--arg={kw}", "--arg=-nonresident",
+                   "--then", prog, "--trap", "--trap-rule", "hw",
+                   "--keys", r"\r\r\r\r\r\r", "--max", "80000000"]
+            with open(clog, "w") as f:
+                rr = subprocess.run(cmd, stdout=f, stderr=subprocess.PIPE, text=True)
+            ev = [l.split() for l in open(clog) if l.startswith("prog1 ")]
+            ntrap = sum(1 for p in ev if p[1] == "TRAP")
+            direct = [int(p[4].strip(")")) for p in ev if p[1] == "DAT" and p[2] == "980"
+                      and p[3].strip("(,").isdigit() and int(p[3].strip("(,")) < 12
+                      and not p[-1].startswith("c000:")]
+            spur = sum(1 for p in ev if p[1] == "SPURIOUS")
+            ok_exit = "prog1: int 21h AH=00" in rr.stderr
+            if kw == "enab":
+                check(ok_exit and ntrap == 76 and not direct and not spur,
+                      f"SMS ENAB then GSDEMO1: 76 traps, no direct CRTC writes (got {ntrap}, "
+                      f"{len(direct)})")
+            else:
+                check(ok_exit and ntrap == 0 and direct[:12] == cga and not spur,
+                      f"SMS DISAB then GSDEMO1: no traps, CGA CRTC values reach the EGA "
+                      f"unchanged (got {ntrap} traps, {' '.join('%02X' % v for v in direct[:12])})")
 
     print(f"{'FAIL' if fails else 'PASS'}: SoftSense GSDEMO1 regression ({len(fails)} failures)")
     sys.exit(1 if fails else 0)

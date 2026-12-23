@@ -1,6 +1,6 @@
 # Specification: ATI EGA Wonder
 
-Status: **partial. Sections 5.2-5.6 are the EGA Wonder 800+ (1989), recovered from ATI's 800+ utilities. Sections 5.7-5.9 are the original 1987 board: ATI register file at 2C8h/2C9h, NMI-based SoftSense trap, a per-index map recovered from BIOS v4.03, and a run of ATI's GSDEMO1 through the ROM's trap handler. The gate array's own behaviour, the standard EGA registers (C&T chip set) and scan conversion are still unsourced (section 6).**
+Status: **partial. Sections 5.2-5.6 are the EGA Wonder 800+ (1989), recovered from ATI's 800+ utilities. Sections 5.7-5.10 are the original 1987 board: ATI register file at 2C8h/2C9h, NMI-based SoftSense trap, a per-index map recovered from BIOS v4.03, and runs of ATI's GSDEMO1, ATI's SMS.COM and directed CGA/MDA/Hercules programs through the ROM's trap handler. The gate array's own behaviour, the standard EGA registers (C&T chip set) and scan conversion are still unsourced (section 6).**
 
 ## 1. Identification
 
@@ -130,17 +130,17 @@ Port code byte (index 21h+2n), from the dispatch code: **bit 4 set** = a 3Bxh/3D
 
 | Index | Use in BIOS v4.03 | Evidence |
 | --- | --- | --- |
-| 00h | bit 3 cleared before VRAM/font work and copied from 0Bh afterwards (1C50, 1C63): a mode/enable bit mirrored from 0Bh | inferred |
+| 00h | b3 = **trap enable** (ASSUMPTION A8, supported by 5.10): cleared by the BIOS before it touches 3Bxh/3Dxh itself (1C50) and restored from 0Bh afterwards (1C63); `SMS DISAB` clears it, `SMS ENAB` sets it | rule tested in 5.10 |
 | 01h | Trap control and status. **Write** = control: on NMI entry the handler writes (2Eh OR 04h), i.e. b2 = replay in progress; on exit it writes (2Eh OR 01h) AND FBh and then the same with b0 = 0, a 1->0 pulse that re-arms the trap. **Read** = status: b4 set = the NMI did not come from the card (handler chains to the saved INT 2 vector) | write sequence traced in the GSDEMO1 run (5.9); b4 meaning inferred |
-| 03h | b4 = graphics (APA) mode, set for BIOS modes 4, 5, 6, 0Dh, 0Eh, 0Fh and clear for 0-3, 7, 10h; b0-1 written 0-3 by emulation set-up (3760-3903), b2 cleared in 450D | b4 confirmed by trace |
+| 03h | write-only; read back at 0Ah (A9). b0-1 = Hercules configuration (3BFh bits 0-1: allow graphics, page 1): a trapped 3BFh=03h lands here, and `SMS M80`/`H720x348`/`H640x400` leave 03h = 03h. b4 set for BIOS modes 4, 5, 6, 0Dh, 0Eh, 0Fh and for the 200-line CGA-font text modes `SMS C80`/`C40`; clear for modes 0-3 (EGA 8x14 font), 7 and 10h. The b4 meaning is not determined (an earlier reading, "graphics mode", is refuted by C80/C40) | 5.10 |
 | 08h | latched 6845 register number: the handler takes the register for a trapped 3x5h data write from 08h bits 0-4 (52A9). The BIOS never writes it, so the gate array must latch it from the last 3x4h write | ROM use confirmed by trace; the latch is a stub assumption (A6) |
-| 0Bh | b3 = SoftSense installed: set by the INT 19h hook (591E) together with the NMI vector; while set, every INT 10h call re-checks that INT 2 still points at C000:0100 and restores it. (An earlier reading, "clear = chain to INT 42h", was wrong: INT 10h chains to INT 42h only for functions 1Ch and above.) b2 tested in the trap path; b5-7 = 3C2h input bits 0-2 shifted left 5 (5A4A), ATI's monitor-type switches 5-7. `0B & E0h = E0h` selects a special path that writes 3BAh/3DAh | b3 confirmed by trace (00h before boot, 08h after); b5-7 inferred |
+| 0Bh | b3 = SoftSense installed: set by the INT 19h hook (591E) together with the NMI vector; while set, every INT 10h call re-checks that INT 2 still points at C000:0100 and restores it. (An earlier reading, "clear = chain to INT 42h", was wrong: INT 10h chains to INT 42h only for functions 1Ch and above.) b2 tested in the trap path; b5-7 = 3C2h input bits 0-2 shifted left 5 (5A4A), ATI's monitor-type switches 5-7. `0B & E0h = E0h` selects a special path that writes 3BAh/3DAh `SMS DISAB` clears b3 (with 00h b3), `SMS ENAB` sets it, matching the manual's SW8 "ATI enhanced features" | b3 confirmed by trace (00h before boot, 08h after) and SMS runs; b5-7 inferred |
 | 0Ch-0Fh | saved INT 2 (NMI) vector: 0C/0D offset, 0E/0F segment (big-endian pairs) | confirmed (58E0, 4BB5) |
 | 10h | CRTC offset register (CRTC 13h) value of the current mode: 14h for 40-column, 28h for 80-column | confirmed: equals `table[0Ah+13h]` for every mode traced |
 | 11h | trapped data value / scratch: the NMI loop copies entry values here; compared to 18h as a CRTC register bound | inferred |
 | 12h | shadow of the CGA mode register (3D8h); 4CBF derives BIOS mode 0-6 from its bits (b0 80-col, b1 graphics, b2 B&W, b4 640-dot); 2Ch-2Eh code toggles b5 (blink) | inferred |
 | 13h | written from `table[22h]` on mode set (1F0B); reads 0FFh after reset in the stub | inferred |
-| 14h | b2 tested on INT 10h entry: when set, the BIOS skips re-checking the NMI vector | inferred |
+| 14h | b0 = default Hercules mode 640x400 (`SMS H640x400` sets it, `H720x348` clears it); b7 = VGA BIOS entry points enabled (`SMS VGABIOS` sets it, `EGABIOS` clears it); b2 tested on INT 10h entry, skips re-checking the NMI vector | b0/b7 from SMS runs (5.10); b2 inferred |
 | 16h-17h | saved INT 19h (bootstrap) vector offset, high byte in 16h: on a PC/AT (model byte FCh) with no ROM at C800h, init replaces INT 19h with C000:597B and stores the old offset here; 597B returns to F000:(16h,17h) | confirmed (595B, 5987; the bench's boot step) |
 | 18h-19h | **pointer to the current mode's 64-byte EGA parameter table** in ROM (18h high, 19h low) | confirmed: 0614h/0654h/0694h/06D4h for modes 0-3, 0314h mode 7, 0254h mode 4, 0494h 0Dh, 0594h 0Fh, 05D4h 10h; each matches the table's columns, char height and CRTC values |
 | 1Ah | current BIOS video mode number | confirmed (equals AL of the mode set) |
@@ -166,7 +166,39 @@ A mutation that clears bit 4 of the stub's port code fails 6 of the 8 checks, so
 
 What the run establishes: the ROM, the trap stub and IBM CGA semantics agree for byte OUTs to 3D4h/3D5h/3D8h/3D9h/3DDh/3DFh in colour mode. It does not establish the gate array's actual trap conditions (which ports, in which modes, whether the original write also reaches the EGA), word-OUT pairing, the MDA/Hercules (3Bxh) path, the 3Cxh path, FIFO overflow or timing. Those need the chip or a primary description of it.
 
-**Not yet determined:** which indices are hardware and which are plain storage. Several (0Ch-0Fh, 16h-17h, 18h-1Bh) behave like BIOS scratch RAM inside the gate array. The FIFO capture, the NMI generation and 01h/2Ch/2Eh must be hardware. No primary ATI register document has been found. Indices 02h, 04h, 06h, 07h, 09h, 0Ah are read or written at a few sites (rom_sites.py) and are not interpreted yet.
+### 5.10 Directed tests, SMS.COM and the hardware trap rule
+
+**Bench defects found and fixed while testing.** (0) Programs run one after another were loaded at the same segment, so GSDEMO1 started over SMS's leftover code and data; each program now gets its own zeroed segment (1000h, 2000h, ...). (1) `rom_run.py` mapped the video ROM as RAM. BIOS mode 6 clears B800:0000-FFFF, which reaches C7FFFh, so the ROM overwrote its own code at 2808h and looped; the ROM is now read-only and writes to it are ignored (32768 per mode 6 set). Earlier single mode-6 runs were unaffected only because nothing ran afterwards. (2) The stub did not return 01h on a read of 2Eh, although 5.8 already said 2Eh is that read-back. INT 10h calls made inside the NMI handler then cleared the replay mask. (3) 0Ah did not read back 03h (A9), so a trapped 3BFh write could never enable Hercules graphics.
+
+**Hardware trap rule.** The default stub traps program writes by CS, which a gate array cannot see. `--trap-rule hw` decides from card state only: trap 3Bxh/3Dxh writes while ATI 00h bit 3 is set and 01h bit 2 is clear (A8), and log any trap taken while the ROM is executing as SPURIOUS. Compared with the CS rule:
+
+| Run | Traps (hw / cs) | Spurious | Event-log difference |
+| --- | --- | --- | --- |
+| BIOS modes 0-7, 0Dh-10h after boot | 0 / 0 | 0 | none |
+| GSDEMO1 (5.9) | 76 / 76 | 0 | none |
+| `SMS.COM` keywords C80 CE80 C40 CE40 CV80 M80 MV80 H640x400 H720x348 ENAB DISAB VGABIOS EGABIOS CGABIOS | 88 / 88 in total (22 each for the four mono keywords) | 0 | none |
+
+So the ROM never writes a CGA/MDA port while 00h b3 = 1 and 01h b2 = 0, which is what a hardware enable needs. Moving the enable to 00h bit 2 (mutation) drops GSDEMO1 to 0 traps, so its CGA timing would reach the EGA CRTC unfiltered.
+
+**`SMS.COM` v2.07 (ATI's own EGA Wonder mode switcher)** runs to completion for all 14 keywords above. The register each keyword changes is listed in the 5.8 table (00h, 03h, 0Bh, 14h). For `M80` and the Hercules keywords, SMS probes the other adapter's CRTC (writes 3B4h/3B5h index 0Eh/0Fh, then 3D4h/3D5h after switching to mode 7). The ROM replays those trapped cursor-address writes unchanged onto the *current* CRTC (3D4h in mode 3, 3B4h in mode 7), confirming that the base comes from BDA 63h and not from the port code. Keyword `132` reports "m132 is not support by this monitor" with `--dips 9`; the 132-column modes are not exercised.
+
+**Directed programs** (`scripts/check_directed.py`, 18 checks, all pass). Expected values come from IBM CGA/MDA, Hercules and ISA-bus behaviour and from the ROM tables:
+
+| Test | Expected (source) | Result |
+| --- | --- | --- |
+| 3D8h = 2C 28 2D 29 2A 2E 1E 29 from mode 3 | BIOS modes 0 0 2 2 4 5 6 3. IBM BIOS values for modes 0-6; text modes 0/1 and 2/3 differ only in bit 2 (colour burst), which is invisible on an RGB/EGA monitor, and the ROM keeps the mode (4D4A compares exactly those pairs) | pass |
+| Byte OUTs 3D4h/3D5h for CRTC 01h, 0Eh, 0Fh, 0Ah | timing and cursor-shape registers from the mode 3 table (01h = 4Fh, 0Ah = 0Bh), cursor address passes through (0Eh = 12h, 0Fh = 34h) | pass |
+| Same values as `OUT 3D4h,AX` | two FIFO entries per OUT (8-bit ISA splits a word cycle). Static prediction from 4C82: the second entry is re-classified by value, so data <= 18h (0Eh = 12h, 0Ah = 06h) is replayed as an index write and lost; data > 18h (01h, 0Fh) is replayed | pass (matches prediction) |
+| `OUT 3D8h,AX` (0Ah, 30h) vs two byte OUTs | same EGA register writes (codes 8/9 are not re-classified) | pass |
+| Mode 7, 3B8h = 0Ah without 3BFh | stays in mode 7 (Hercules: graphics needs 3BFh bit 0) | pass |
+| Mode 7, 3BFh = 03h, 3B8h = 02h, Hercules graphics CRTC (35 2D 2E 07 5B 02 57 57 02 03 00 00), 3B8h = 0Ah, 3B8h = 20h, text CRTC, 3B8h = 28h | 03h b0-1 = 3; video-off writes (02h, 20h) ignored; 0Ah switches to a graphics mode; 28h returns to mode 7 | pass: graphics mode is ATI BIOS mode 17h, table 0714h, CRTC 00h-09h loaded from it |
+| Every directed run | no SPURIOUS traps | pass |
+
+**SMS ENAB / DISAB followed by GSDEMO1** (hardware trap rule; part of `check_softsense.py`). The manual (App. A) says SW8 OFF makes the card "identical to the IBM EGA". After `SMS DISAB` (00h b3 = 0, 0Bh b3 = 0) GSDEMO1 takes no traps and its CGA CRTC values 70 50 58 0A 40 06 32 38 02 03 06 07 reach the EGA CRTC unchanged; after `SMS ENAB` it takes the same 76 traps as in 5.9 and no write reaches the CRTC directly. Pass.
+
+**Open hardware question raised by the word-OUT result.** EGA software commonly writes the CRTC with `OUT 3D4h,AX`, often with data <= 18h (start address, cursor address high bytes). If the real gate array traps 3D4h/3D5h in EGA modes and captures word OUTs as two entries, such writes would be lost. Either the hardware does not trap 3D4h/3D5h while an EGA mode is active (01h b5/b6 and 0Bh b2 are tested in the trap path and may control this), or it records word cycles differently. The ROM alone cannot decide this, and the stub's current choice (trap all 3Bxh/3Dxh writes while enabled) is the least selective option.
+
+**Not yet determined:** which indices are hardware and which are plain storage. Several (0Ch-0Fh, 16h-17h, 18h-1Bh) behave like BIOS scratch RAM inside the gate array. The FIFO capture, the NMI generation and 01h/2Ch/2Eh must be hardware. No primary ATI register document has been found. Indices 02h, 04h, 06h, 07h and 09h are read or written at a few sites (rom_sites.py) and are not interpreted yet. 0Ah is the read-back of 03h (A9): the ROM never writes 0Ah, and every write to 03h is built from a read of 0Ah with bit 4 kept (3757, 37E3, 386F, 50B3, 4506 and others).
 
 **Model consequence.** An RTL model of the original card is an IBM EGA (C&T 82C431-434 set) plus an ATI gate array that holds a register file at 2C8h/2C9h, decodes and captures CGA/MDA/Hercules port writes into the FIFO, and raises NMI. CGA/MDA compatibility then depends on the BIOS NMI handler running on the CPU, so a verification bench must run the real v4.03 ROM.
 
@@ -190,3 +222,5 @@ What the run establishes: the ROM, the trap stub and IBM CGA semantics agree for
 | A5 | vgadoc 188xx bit meanings hold where the traces are silent | **Unvalidated**; BA b6 already conflicts |
 | A6 | SoftSense trap stub (rom_run.py --trap): program writes to 3B0h-3BFh/3D0h-3DFh are blocked, stored one byte per FIFO entry as (value, 10h OR port[3:0]), 2Ch = entries - 1, 6845 index writes latched into 08h, NMI after the instruction, 01h b0 1->0 empties the FIFO | Derived from how ROM v4.03 reads these indices; agrees with the ROM and CGA semantics for GSDEMO1 (5.9). Not checked against the gate array |
 | A7 | A write to 3C1h is an attribute-controller data write (the ROM uses OUT 3C0h,AX) | Inferred from the ROM's access pattern; IBM EGA documentation not yet checked |
+| A8 | Trap enable is ATI 00h bit 3, masked while 01h bit 2 (replay) is set; when enabled, every write to 3B0h-3BFh/3D0h-3DFh is trapped | Hardware rule gives the same result as the CS oracle in every run, with no ROM self-traps (5.10). Which ports and modes the real chip traps is unknown (5.10 open question) |
+| A9 | ATI 0Ah reads back 03h, as 2Eh reads back 01h | Every 03h write is read-modify-write through 0Ah; needed for Hercules graphics (5.10). Not checked against the chip |
