@@ -9,7 +9,8 @@
 | Linux 1.2.13 boot, cache enabled | Pass, with about 2.3 million cache read hits |
 | Bounded formal (configuration 12 cycles, 2-set cache 10 cycles) | Pass |
 | Yosys 0.33 synthesis of configuration, cache and front-end modules | Pass |
-| Synthesis of the device top | Not passing: Yosys 0.33 and 0.69 (WASM) reject `return {q, r};` in the pre-existing shared 386 core |
+| Yosys 0.69 synthesis of the device top, shared core as a black box | Pass |
+| Full synthesis including the shared core | Not finished: the shared 386 core now parses under Yosys 0.69 (WASM), but a two-hour run stopped while still expanding its function calls (PROC_MUX) |
 
 No FPGA mapping, timing analysis or board test was done.
 
