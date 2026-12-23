@@ -17,7 +17,9 @@
 //
 // ASSUMPTION: general registers and F are undefined after reset on the real
 // part; the model zeroes them so tests are reproducible.
-// In mode 0 only the RST instructions are modelled.
+// ASSUMPTION: in mode 0, PC stays at its value from before the interrupt while
+// the supplied instruction is fetched, and its bytes after the first are normal
+// memory reads at that address (spec.md, assumption ledger).
 module zilog_z80
 (
     input  logic        clk,
@@ -132,6 +134,7 @@ module zilog_z80
   logic        nmi_prev;    // NMI edge detection
   logic        nmi_pending; // latched NMI edge
   logic        fetch_busy;  // the fetch at this boundary is already on the bus
+  logic        im0_insn;    // instruction supplied by the device: PC is held
   logic [15:0] int_vec;
   logic        q_valid;     // the last instruction wrote F (Q latch)
 
@@ -603,7 +606,7 @@ module zilog_z80
     cmp_res   = a - bus_rdata_i;
     cmp_res_h = cmp_res - {7'h00, cmp_h};
     blk_sum   = a + aux_lo;               // LDI/LDD: the byte that was read
-    pc_next   = pc + 16'd1;
+    pc_next   = im0_insn ? pc : pc + 16'd1;
     pc_rep    = pc - 16'd2;               // address of a repeating instruction
     b_dec     = b - 8'h01;
     bc_more   = ({b, c} != 16'h0001);
@@ -648,7 +651,7 @@ module zilog_z80
   // The sequencer is the only caller of wr_hl/wr_r, so their writes belong to
   // this process even though Verilator reports them separately.
   /* verilator lint_off MULTIDRIVEN */
-  // First byte of an instruction.
+  // First byte of an instruction, from a fetch or from an acknowledge in mode 0.
   task automatic decode_first(input logic [7:0] op);
     ir    <= op;
     imm1  <= 8'h00;
@@ -704,6 +707,7 @@ module zilog_z80
       retire_o <= 1'b0;
       ei_block <= 1'b0;
       fetch_busy <= 1'b0;
+      im0_insn <= 1'b0;
       q_valid  <= 1'b0;
       is_ed    <= 1'b0;
       ed_op    <= 8'h00;
@@ -753,7 +757,8 @@ module zilog_z80
             pc       <= pc + 16'd1;
             r_reg    <= {r_reg[7], r_reg[6:0] + 7'd1};
             ei_block <= 1'b0;              // the instruction after EI has started
-                  decode_first(bus_rdata_i);
+            im0_insn <= 1'b0;
+            decode_first(bus_rdata_i);
           end
         end
 
@@ -1706,9 +1711,8 @@ module zilog_z80
           if (bus_ready_i) begin
             r_reg <= {r_reg[7], r_reg[6:0] + 7'd1};
             if (im == 2'd0) begin
-              // Only the RST forms are modelled; other bytes return to PC.
-              push_pc(((bus_rdata_i & 8'hC7) == 8'hC7)
-                          ? {8'h00, (bus_rdata_i & 8'h38)} : pc);
+              im0_insn <= 1'b1;            // run the byte that the device supplied
+              decode_first(bus_rdata_i);
             end else if (im == 2'd1) begin
               push_pc(16'h0038);
             end else begin
@@ -1836,6 +1840,7 @@ module zilog_z80
       cover (halted);                          // HALT is reached
       cover (state == S_IACK);                 // INT is accepted
       cover (state == S_NMI);                  // NMI is accepted
+      cover (im0_insn && retire_o);            // a supplied instruction runs
       cover (sp != 16'h0000);                  // stack traffic changes SP
     end
   end
