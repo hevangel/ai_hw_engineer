@@ -576,7 +576,7 @@ module zilog_z80
     cmp_h     = cmp_nib[4];
     cmp_res   = a - bus_rdata_i;
     cmp_res_h = cmp_res - {7'h00, cmp_h};
-    blk_sum   = a + bus_rdata_i;
+    blk_sum   = a + aux_lo;               // LDI/LDD: the byte that was read
   end
 
   // The sequencer is the only caller of wr_hl/wr_r, so their writes belong to
