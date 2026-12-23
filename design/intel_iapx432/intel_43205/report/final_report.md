@@ -2,7 +2,7 @@
 
 **Partial. The chip exists in RTL with all its documented pads, and does everything the specification describes except the points below. It has not been compared with an independent source.**
 
-Not built: the ABCHK array buffer check (the manuals do not give its expected value, K56), Ripplemode reads and the row crossing check. Known difference: an error report that starts inside the permanent error window but ends after it is treated as a possible repeat; the shared rule adopted later says it is a new error (K57).
+Not built: the ABCHK array buffer check (the manuals do not give its expected value, K56), Ripplemode reads and the row crossing check.
 
 ## Results
 
@@ -17,12 +17,12 @@ Command: `scripts/run_all.sh` (about three minutes on four CPUs).
 | Simulation, refresh | 310,640 checks, 0 failures |
 | Simulation, storage | About 18 million checks (varies with the seed), 0 failures |
 | Simulation, bus | About 7 million checks (varies with the seed), 0 failures |
-| Simulation, errors and recovery | About 143 million checks in eight parts (most are state comparisons repeated each clock), 0 failures with seeds 1, 2 and 43205 |
+| Simulation, errors and recovery | About 182 million checks in nine parts (most are state comparisons repeated each clock), 0 failures with seeds 1, 2 and 43205 |
 | Simulation, complete chip at its pins | About 1.3 million checks, 0 failures with seeds 1 to 10 and 43205 |
 | Pads | All 58 signal pads match the ports in name, width and direction |
 | Formal, prove | All eight property sets pass |
 | Formal, cover | 34 of 34 targets reached |
-| Synthesis, Yosys generic | ECC 505 cells, address recognition 87, array mapping 64, registers 868, refresh 242, storage 1286 (with its ECC and mapping), array commands 173, bus monitor 300, bus side 5656, report line 254, bus switch 145, errors 761 (with those two), checker 234, core 9303, complete chip 9412. No latches, no signal with two drivers |
+| Synthesis, Yosys generic | ECC 505 cells, address recognition 87, array mapping 64, registers 868, refresh 242, storage 1286 (with its ECC and mapping), array commands 173, bus monitor 300, bus side 5655, report line 254, bus switch 145, errors 769 (with those two), checker 234, core 9314, complete chip 9422. No latches, no signal with two drivers |
 
 Fault check, stage 1: nine faults were put into copies of the RTL one at a time. Simulation caught all nine. The proofs caught six; the other three (range end, start address, partial type polarity) still give each word its own address, which is all the address property claims.
 
@@ -39,6 +39,10 @@ Fault check, stage 6: 29 faults. The first run missed 13. Three of those are cov
 Fault check, stage 7: 21 faults in the pad logic. The first run missed six. One showed a needless multiplexer, now removed. The test gained the two-checker case, the wake-up state and the check on DEIN# pulses. All faults left, 21 with one added later, are detected.
 
 ## Found while building
+
+After stage 7:
+
+- **An error report that ended after the permanent error window could still count as a repeat.** The RTL decided by the start of the report. While specifying the 43204, two patents were found to decide by its end (K57). In the new test the old RTL switched buses for what should have been a transient error. The window now runs on during a report. Three faults put into this change are all detected.
 
 Stage 7:
 

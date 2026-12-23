@@ -81,6 +81,7 @@ Two modules, each a master and a checker with one memory board, on two buses wit
 | commands | 17, 1B to 1F from either component; Test Detection with one detector that does not trip |
 | checking | A fault on each SLAD, array, CTL, CHK and MBOUT pin, three pairs of MACD lines, and the BCHK loop |
 | lines | Swapped roles, stuck and late line copies, a bad first or last message, damage found during recovery, a failed module |
+| edge | The same error again, its report ending from well before to after the end of the window, including the last clock and one and two clocks later (K57) |
 | late | Reporting disabled, reporting delay, the passive partner's late error (5-11) |
 
 The meaning of each table row, and K39 to K53, are shared with the RTL.

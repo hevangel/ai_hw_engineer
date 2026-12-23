@@ -84,7 +84,11 @@ module intel_43205_errors (
     logic       open;                      // errors count, and the bus runs
     assign open     = phase == PhRun || phase == PhWindow;
     assign quiet_o  = !open;
-    assign timed_o  = phase == PhWait || phase == PhWindow;
+    // The window runs on while a report comes in, and the interval after the report is
+    // a new one. from_window: this report can still end inside the window.
+    logic       from_window, final_msg;
+    assign timed_o  = phase == PhWait || phase == PhWindow
+                    || (phase == PhReport && from_window && !final_msg);
     assign window_o = phase == PhWindow;
 
     // The bus in use. States 0100, 1010 and 1100 use the back-up bus (p.C-14).
@@ -162,7 +166,7 @@ module intel_43205_errors (
     // ASSUMPTION: K48. It is taken as No Error from this node (p.7-9, for BIUs). If the
     // sequence bit itself is wrong and this bus had no first message, it cannot be told
     // from a first message, and the node waits for the next one.
-    logic seen_first, final_msg, from_window;
+    logic seen_first;
     logic [3:0] rep_type;
     logic [2:0] rep_bus;
     logic [5:0] rep_module;
@@ -173,7 +177,8 @@ module intel_43205_errors (
 
     // ----------------------------------------------------------- decision
     // Areas and permanent errors: Tables 7-1 and 7-2, p.8-6. Correctable errors,
-    // commands and No Error are never permanent.
+    // commands and No Error are never permanent. A repeat counts if its report is complete
+    // by the last clock of the window (43204 ledger J24).
     logic on_bus, on_module, repeated, permanent, act;
     always_comb begin
         unique case (rep_type)
@@ -229,7 +234,7 @@ module intel_43205_errors (
                 seen_first <= 1'b0;
                 if (start) begin
                     phase       <= PhReport;
-                    from_window <= phase == PhWindow;
+                    from_window <= phase == PhWindow && !timer_end_i;
                     line_due    <= 1'b0;
                 end else if (timer_end_i) begin
                     phase <= PhRun;
@@ -238,6 +243,7 @@ module intel_43205_errors (
             PhReport: begin
                 if (done || bad) seen_first <= 1'b1;
                 if (bad) line_flag <= 1'b1;
+                if (timer_end_i) from_window <= 1'b0;
                 if (final_msg) begin
                     phase     <= PhWait;
                     line_due  <= line_flag || bad;

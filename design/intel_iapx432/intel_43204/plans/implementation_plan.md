@@ -32,7 +32,7 @@
 
 Ledger entries J17 to J24 are in the specification. The main question is answered: **an address that no BIU accepts gives a bus error**, because nobody pulls ICS low (J20).
 
-Left for later: the 43205 decides by the start of a report whether an error repeats, and J24 says by its end. Change it before stage 6 at the latest, where both chips recover together.
+The 43205 was changed to follow J24.
 
 ## Shared with the 43205
 

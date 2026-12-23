@@ -38,7 +38,7 @@ wait $s || { echo "FAIL: storage"; rc=1; }
 wait $b || { echo "FAIL: bus"; rc=1; }
 wait $p || { echo "FAIL: pins"; rc=1; }
 # Two modules, two buses and checkers: one build, its parts four at a time.
-PARTS="permanent elsewhere storm switch commands checking lines late"
+PARTS="permanent elsewhere storm switch commands checking lines late edge"
 rm -f "$W"/recovery.*.log
 if verilator --binary --timing --unroll-count 4 --x-initial unique -O3 \
     --top-module tb_intel_43205_recovery -Mdir "$W/recovery" src/*.sv \

@@ -72,9 +72,9 @@ module intel_43205_bus_props (
         halted <= halt || (halted && quiet);
         assume (!quiet || halted);
         assume (!(quiet && (grant || other_request || other_reply)));
-        // An interval is measured to its end, unless a report breaks it off.
+        // An interval is measured to its end, unless a report breaks it off or ends in it.
         may_run_free <= !timed || timer_end || halt || init;
-        assume (timed || may_run_free);
+        assume (timed || may_run_free || quiet);
         assume (!(grant && grants == 2'd3));
         assume (!(other_request && other_reply));
         assume (!other_request || (next_free && grants != 2'd0 && depth != 2'd3));
@@ -127,6 +127,7 @@ module intel_43205_bus_props (
             // A report ends everything at once, and nothing is sent in the quiet phase.
             if ($past(halt)) assert (!drive && depth == 2'd0 && grants == 2'd0 && live == 3'd0);
             if (quiet) assert (!drive);
+            if (halted) assert (depth == 2'd0 && state == 2'd0 && grants == 2'd0);
         end
 
 `ifdef FORMAL_COVER

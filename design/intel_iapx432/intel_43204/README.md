@@ -8,4 +8,4 @@ Primary sources: 210963-001 (preliminary), 172487-001. Arbitration, the RMW queu
 
 Documents: [specification](spec/spec.md), which also holds the rules shared with the 43205, with transcribed tables in `spec/*.tsv` checked by `scripts/check_interconnect_tables.py`. See also the [implementation plan](plans/implementation_plan.md), [test plan](plans/testplan.md) and [formal plan](plans/formal_plan.md). The report and the run scripts are still templates.
 
-Next: stage 1 of the plan, the address map, which is the first RTL. Open: an independent oracle, and one recovery rule (J24) on which the finished 43205 still differs.
+Next: stage 1 of the plan, the address map, which is the first RTL. Open: an independent oracle.

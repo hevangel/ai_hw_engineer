@@ -68,7 +68,7 @@ module tb_intel_43205_recovery;
     logic [19:0] c_slad [2][2];
     logic        c_oe [2][2];
     logic [3:0]  c_array [2][2];
-    logic [1:0]  c_phase [2][2];           // quiet, timed
+    logic [1:0]  c_phase [2][2];           // quiet, waiting or window
     logic [1:0]  c_depth [2][2], c_grants [2][2];
     logic [3:0]  c_state [2][2];
     logic        c_on [2][2], c_married [2][2], c_lock [2][2];
@@ -152,7 +152,7 @@ module tb_intel_43205_recovery;
                 .refresh_i(array_pins[m][0]));
             // INIT waits for the end of a storage cycle (p.C-25).
             always @(posedge clk) if (init && cycle > 40) check(!(mcu.init && mcu.storage_busy), "INIT cuts a storage cycle");
-            assign c_phase[m][k]   = {mcu.quiet, mcu.timed};
+            assign c_phase[m][k]   = {mcu.quiet, mcu.u_errors.phase[1]};
             assign c_depth[m][k]   = mcu.u_bus.u_monitor.depth;
             assign c_grants[m][k]  = mcu.u_bus.u_monitor.grants;
             assign c_state[m][k]   = mcu.bus_state;
@@ -301,7 +301,11 @@ module tb_intel_43205_recovery;
 
     // Recovery model, for each bus. 0 run, 1 report, 2 wait, 3 window
     int         ph [2], left [2];
+    // The window runs on while a report comes in: a repeat counts if it is complete by
+    // the last clock (US 4,503,535 Figures 5 and 6; US 4,438,494; 43204 ledger J24).
     logic       from_window [2];
+    int         past_end [2];              // clocks since the window ran out in a report
+    int         n_edge [4];                // reports ending 1 before, at, 1 and 2 after the end
     logic [15:0] mlog [2][2];              // of module m, component k
     logic [3:0] bstate [2];
     logic       on [2], failed [2], married [2], isolated [2], shadow [2], four [2];
@@ -551,10 +555,18 @@ module tb_intel_43205_recovery;
                             merl_msg = bits_in[b][14:1];
                     end else begin
                         check(ph[b] == 1, "last message ends the reporting phase");
+                        if (from_window[b] && left[b] <= 2) n_edge[2 - left[b]]++;
+                        if (past_end[b] == 1 || past_end[b] == 2) n_edge[1 + past_end[b]]++;
+                        past_end[b] = 0;
                         apply(b, spoil_final ? {4'd10, 3'(2 * b), idmod[b]} : bits_in[b][13:1]);
                         ph[b] = 2;
                         left[b] = Limit + 1;
                     end
+                end
+                if (ph[b] == 1 && past_end[b] != 0) past_end[b]++;
+                if (ph[b] == 1 && from_window[b]) begin
+                    left[b]--;
+                    if (left[b] == 0) begin from_window[b] = 0; past_end[b] = 1; end
                 end
                 if (ph[b] >= 2) begin
                     left[b]--;
@@ -1280,6 +1292,29 @@ module tb_intel_43205_recovery;
 
     endtask
 
+    // The same error again, its report ending around the end of the window. After one
+    // that is too late the new window counts as usual.
+    task automatic run_edge();
+        phase_name = "end of the window";
+        for (int t = 0; t < 3; t++) for (int at_left = 64; at_left > 0; at_left--) begin
+            logic [3:0] kind;
+            // The whole range for one type; around the end for the others.
+            if (t != 0 && (at_left < 45 || at_left > 62)) continue;
+            kind = t == 0 ? 4'd8 : t == 1 ? 4'd9 : 4'd11;
+            start_up(0, 1, 0, 16'h0200);
+            for (int n = 0; n < 3; n++) begin
+                report_from_biu(at_left % 2, kind, 3'd0, idmod[0]);
+                tick(40);
+                until_phase(0, 3);
+                while (left[0] != (n == 0 ? at_left : 100)) tick(1);
+            end
+            settle_down();
+        end
+        $display("Reports ending 1 before, at, 1 and 2 after the end of the window: %0d %0d %0d %0d",
+                 n_edge[0], n_edge[1], n_edge[2], n_edge[3]);
+        foreach (n_edge[i]) check(n_edge[i] > 0, "reports around the end of the window");
+    endtask
+
     task automatic run_late();
         int n0;
         // ---- Diagnostic bit 3: errors are logged by their own node only
@@ -1366,6 +1401,8 @@ module tb_intel_43205_recovery;
             n_turns[m] = 0;
         end
         foreach (n_type[i]) n_type[i] = 0;
+        foreach (n_edge[i]) n_edge[i] = 0;
+        foreach (past_end[i]) past_end[i] = 0;
         foreach (used_row[i]) used_row[i] = 0;
 
         if (!$value$plusargs("PART=%s", part)) part = "all";
@@ -1376,6 +1413,7 @@ module tb_intel_43205_recovery;
         if (part == "commands" || part == "all") run_commands();
         if (part == "checking" || part == "all") run_checking();
         if (part == "lines" || part == "all") run_lines();
+        if (part == "edge" || part == "all") run_edge();
         if (part == "late" || part == "all") run_late();
         $display("Reports: %0d  Permanent: %0d  Retried: %0d  Final: %0d  Cut messages: %0d", n_reports,
                  n_perm, n_retry, n_final, n_cut);
