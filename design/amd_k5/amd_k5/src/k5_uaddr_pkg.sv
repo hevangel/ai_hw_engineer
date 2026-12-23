@@ -4,7 +4,7 @@ package k5_uaddr_pkg;
     localparam logic [11:0] UE_RESET = 12'd186;
     localparam logic [11:0] UE_INIT = 12'd196;
     localparam logic [11:0] UE_SMI = 12'd207;
-    localparam logic [11:0] UE_ASSIST = 12'd1893;
-    localparam int UROM_N = 3421;
-    localparam logic [31:0] UROM_SIG = 32'h00c13f18, UPLA_SIG = 32'h1d5eefdd;
+    localparam logic [11:0] UE_ASSIST = 12'd1886;
+    localparam int UROM_N = 3391;
+    localparam logic [31:0] UROM_SIG = 32'hf9f9f620, UPLA_SIG = 32'he3ac7e16;
 endpackage

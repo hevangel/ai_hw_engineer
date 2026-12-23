@@ -232,13 +232,17 @@ def run(args, seed):
         return seed, "bench: " + r.stdout.decode()[:200]
     k5 = dump.read_bytes()[LOG:SIZE]
     for f in (exe, img, dump): f.unlink()
-    last = prev = ""
+    last = prev = ""; trig = False
     for a, n, kind, text in g.recs:
         h, k = host[a - LOG:a - LOG + n], k5[a - LOG:a - LOG + n]
         if kind == "sw":
             last, prev = f"{text} (sw {prev})", h.hex()
+            trig = trig or text[:10] in ("trans d9f2", "trans d9fb", "trans d9fe", "trans d9ff")
         if h == k:
+            trig = trig and kind != "save"
             continue
+        if trig and kind == "save":
+            return seed, None                                    # the host reduces arguments with a 66-bit pi: see test_trans.py
         if kind == "sw" and args.trans and text.startswith("trans") and not (h[0] ^ k[0]) & ~32 and not (h[1] ^ k[1]) & ~2:
             return seed, None                                    # rounding direction and exactness of a transcendental
         if kind in ("env", "save"):

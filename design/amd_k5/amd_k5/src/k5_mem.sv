@@ -148,7 +148,7 @@ module k5_mem
 
     xl_t dx, ix;
     ph_t dh, ch, sh, vh;
-    logic [2:0] ih, si, ci;
+    logic [2:0] ih, si, ci, dup;
     logic [1:0] pcs, pcc, pcd_;
     logic dperm, iperm, dneed;
     logic [31:0] rdw;                   // requested bytes
@@ -170,6 +170,8 @@ module k5_mem
         ih = ilook(pa[31:5]);
         ci = ilook(cq.pa[31:5]);
         si = ilook(snpa);
+        dup = 0;
+        for (int w = 0; w < 4; w++) if (iv[{ia_set, 2'(w)}] && ipt[{ia_set, 2'(w)}] == ia_pa[31:12] && 2'(w) != ia_way) dup = {1'b1, 2'(w)};
         for (int i = 0; i < 2; i++) begin
             pcs[i] = pc_v[i] && pc_pa[i] == snpa;
             pcc[i] = pc_v[i] && pc_pa[i] == cq.pa[31:5];
@@ -208,7 +210,11 @@ module k5_mem
                 dwd = 256'(cq.data) << {cq.pa[4:0], 3'b0};
                 if (cq.v && step && !cq.lock && ch.hit && (ch.st[1] || (cd && nw)) && ewbe_ok) begin
                     dwe = 1; cack = 1; upd = 1;
-                end else if (!cq.v && ia_v && step && !dq.v && !tqm) ia_ok = 1;
+                end else if (!cq.v && !xq.v && ia_v && step && !dq.v && !tqm) begin
+                    ia_ok = 1;
+                    // The same physical line under another linear address
+                    inv = dup[2]; inv_set = ia_set; inv_way = dup[1:0];
+                end
                 // Fetch requests are taken when nothing else waits.
                 if (step && !cq.v && !xq.v && !tqm && !(dq.v) && !ia_v && !lk && iq.v && ix.hit && !iperm) iack = 1;
                 if (step && !cq.v && !xq.v && !tqm && !(dq.v) && !ia_v && !lk && iq.v && ix.hit && iperm) begin
@@ -415,6 +421,7 @@ module k5_mem
                         else begin st <= S_WALK1; pteadr <= {cr3, dq.la[31:22], 2'b0}; end
                     end
                 end else if (ia_v) begin
+                    if (dup[2]) iv[{ia_set, dup[1:0]}] <= 0;
                     iv[{ia_set, ia_way}] <= 1; ipt[{ia_set, ia_way}] <= ia_pa[31:12];
                 end else if (iq.v && !lk) begin
                     pa <= ix.pa; at <= ix.a; wla <= {iq.la, 3'b0}; isf <= 1; wwr <= 0; wus <= iq.user;

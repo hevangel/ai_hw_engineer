@@ -202,6 +202,9 @@ module k5_fetch
     logic blocked;                      // the wanted line waits for the victim to be saved
     assign blocked = pc[vict].v && pc[vict].la != want_la[31:5] && pc[vict].dirty && pc[vict].qv == 4'hf && !pc[vict].nc && !dic;
 
+    logic evict;                        // the way `rr` gets a new line
+    assign evict = ia_v && ia_ok;
+
     logic [8:0] ta;
     logic [4:0] tn, tm;                 // the two bytes of an instruction word
     always_ff @(posedge clk) begin
@@ -241,7 +244,7 @@ module k5_fetch
             end
         end
         // Load lines
-        if (want && !blocked && !flush && !(flt && flt_la == want_la[31:5])) begin
+        if (want && !blocked && !flush && !(evict && ia_set == want_la[11:5] && wh[2] && ia_way == wh[1:0]) && !(flt && flt_la == want_la[31:5])) begin
             if (wh[2] && !(pc[vict].v && pc[vict].la == want_la[31:5])) begin
                 pc[vict] <= '{1'b1, want_la[31:5], 27'd0, wqv, 1'b0, tags[{want_la[11:5], wh[1:0]}].us, d, 1'b0, 1'b1, wh[1:0],
                               data[{want_la[11:5], wh[1:0]}]};
@@ -276,6 +279,8 @@ module k5_fetch
             tags[{pc[wri].la[11:5], k[1:0]}] <= '{pc[wri].la[31:12], pc[wri].us, pc[wri].d};
             tv[{pc[wri].la[11:5], k[1:0]}] <= 1;
             pc[wri].dirty <= 0; pc[wri].inc <= 1; pc[wri].way <= k[1:0];
+            // The way no longer holds the line that the other prefetch line came from.
+            if (evict && pc[!wri].inc && pc[!wri].la[11:5] == ia_set && pc[!wri].way == rr) begin pc[!wri].v <= 0; pc[!wri].dirty <= 0; end
             if (!pc[wri].inc) begin rr <= rr + 2'd1; pv[{pc[wri].la[11:5], k[1:0], 1'b0} +: 2] <= 0; end
         end
         // Branch prediction

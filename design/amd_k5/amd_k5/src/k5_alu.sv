@@ -97,7 +97,7 @@ module k5_alu
                 A_WRFL: begin r = a; f = {a[11], a[7], a[6], a[4], a[2], a[0]}; end
                 A_SZP: begin r = a; f = szp(a, sz, 0, 0, 0); end
                 A_CARRY: r = {32{i.f[F_CF]}};
-                A_BITOFF: r = sz == 2 ? {{3{b_src[31]}}, b_src[31:5], 2'b0} : {{19{b_src[15]}}, b_src[15:4], 1'b0};
+                A_BITOFF: r = i.r.bsz == 2 ? {{3{b_src[31]}}, b_src[31:5], 2'b0} : {{19{b_src[15]}}, b_src[15:4], 1'b0};
                 A_ARPL: begin
                     r = a; f = i.f; f[F_ZF] = 0;
                     if (a[1:0] < b[1:0]) begin r = {a[31:2], b[1:0]}; f[F_ZF] = 1; end

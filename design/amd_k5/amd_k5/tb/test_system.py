@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Directed system programs for the K5: builds the images that system.cpp runs.
 
-usage: test_system.py KIND OUTPUT_DIR
+usage: test_system.py KIND OUTPUT_DIR [MODEL]
 
 The programs that exercise features common to the Pentium-class system
 architecture (gates, tasks, virtual-8086 mode, SMM, debugging, x87 errors)
@@ -68,12 +68,11 @@ def shared(kind):
 import k5_programs                                # noqa: E402
 
 KINDS = {n: (lambda n=n: shared(n)) for n in ("events", "debug", "vm", "fpu", "fpuirq", "cache")}
-KINDS.update({n: getattr(k5_programs, n) for n in ("k5isa", "k5page", "k5cache", "k5pins")})
+KINDS.update({n: getattr(k5_programs, n) for n in ("k5isa", "k5page", "k5cache", "k5icache", "k5pins")})
 # check name: value on the K5, None = not checked
 K5 = {
     "CPUID past the maximum leaf": None,          # undocumented for AMD
     "smm.s.rev": 0x30000,                         # I/O trap restart and base relocation (18524C sec. 6.3)
-    "init.edx": 0x514,
     # fpuirq asks for 100 interrupts; the K5 finishes sooner than that. The count only proves that they arrive.
     "interrupts": None,
     # Faults push RF = 1, as on the 386 and 486; the AMD manuals do not say.
@@ -84,7 +83,9 @@ K5 = {
 }
 
 
-def main(kind, where):
+def main(kind, where, model=1):
+    k5_programs.MODEL = int(model)
+    K5["init.edx"] = 0x500 | k5_programs.MODEL << 4 | k5_programs.STEPPING
     where = Path(where)
     where.mkdir(parents=True, exist_ok=True)
     rom, expected = arch.build() if kind == "arch" else KINDS[kind]()
@@ -100,4 +101,4 @@ def main(kind, where):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2])
+    main(*sys.argv[1:])

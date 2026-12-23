@@ -10,6 +10,7 @@ from test_core_arch import Program, gate
 from test_core_system import CODE0, CODE3, DATA0, DATA3, EIP, ERR, FRAME, KESP, ROM, SCRATCH, SMRAM, USTACK, V, VEC, load, out, store
 
 PD, PT, PT2 = 0x40000, 0x41000, 0x42000
+MODEL, STEPPING = 1, 4              # of the simulated part; test_system.py sets MODEL
 
 
 def count(select):
@@ -80,14 +81,17 @@ def user(p, name, lines, vector, error=0, v86=False, at=0):
 
 def k5isa():
     p = program()
-    model, stepping = 1, 4
-    sig, feat = 0x500 | model << 4 | stepping, 0x21bf
-    # CPUID, 20734J table 11; reserved fields are not checked.
-    for fn, want in {
-        0: (1, 0x68747541, 0x444d4163, 0x69746e65), 1: (sig, None, None, feat),
+    sig = 0x500 | MODEL << 4 | STEPPING
+    feat = 0x21bf if MODEL else 0x03bf                              # global pages: bit 13, bit 9 on Model 0
+    ext = {
         0x80000000: (0x80000005, None, None, None), 0x80000001: (sig, None, None, feat),
         0x80000002: (0x2d444d41, 0x7428354b, 0x5020296d, 0x65636f72), 0x80000003: (0x726f7373, 0, 0, 0),
         0x80000004: (0, 0, 0, 0), 0x80000005: (None, 0x04800000, 0x08040120, 0x10040120),
+    } if MODEL else {}
+    # CPUID, 20734J table 11; reserved fields are not checked.
+    for fn, want in {
+        0: (1, 0x68747541, 0x444d4163, 0x69746e65), 1: (sig, None, None, feat),
+        **ext,
     }.items():
         for reg, value in zip(("eax", "ebx", "ecx", "edx"), want):
             if value is not None:
@@ -123,15 +127,18 @@ def k5isa():
         undefined(p, "ud." + name, code)
 
     # MSRs, 20007E p. 25 to 28 and 34
-    for n in (2, 0xe, 0x11, 0x12, 0x81, 0x84, 0x87, 0x1b, 0xc0000080):
+    for n in (2, 0xe, 0x11, 0x12, 0x81, 0x84, 0x87, 0x1b, 0xc0000080, *(() if MODEL else (0x85, 0x86))):
         p.emit(f"mov ecx, {n:#x}", "xor eax, eax", "xor edx, edx")
         p.fault(f"rdmsr.{n:x}", "rdmsr", 13)
         p.fault(f"wrmsr.{n:x}", "wrmsr", 13)
     for n, value, back in ((0x83, 0x31, 0x31), (0x83, 0, 0), (0x85, 0x50100, 0x50100), (0x86, 0x00ff00f0, 0x00ff00f0), (0x0, 0x12345678, 0x12345678)):
+        if not MODEL and n in (0x85, 0x86):
+            continue                                                 # write allocate came with Model 1
         p.emit(*wrmsr(n, value), "mov edx, 0x77", "xor eax, eax", *rdmsr(n))
         p.check(f"msr.{n:x}.{value:x}", "eax", back)
         p.check(f"msr.{n:x}.{value:x}.high", "edx", 0)
-    p.emit(*wrmsr(0x85, 0), *wrmsr(0x86, 0))
+    if MODEL:
+        p.emit(*wrmsr(0x85, 0), *wrmsr(0x86, 0))
     # Time stamp counter: writable, counts through RDTSC, CR4.TSD
     p.emit(*wrmsr(0x10, 0xfffffff0, 0x55), b"\x90" * 40, "rdtsc")
     p.check("tsc.high", "edx", 0x56)
@@ -207,29 +214,33 @@ def k5cache():
         p.check(name, "eax", want + 1)                              # one is the load's
     fills("wa.off", X, 0)
     p.emit(*wrmsr(0x83, 0x10))
-    fills("wa.on", X, 1)
-    p.emit(*count(5), "mov esi, eax", f"mov dword ptr [{X + 4:#x}], 0x5678", "wbinvd", *count(5), "sub eax, esi")
-    p.check("wa.modified", "eax", 2)                                 # this line and the one of the results
-    p.check_mem("wa.data0", X, 0x1234)
-    p.check_mem("wa.data1", X + 4, 0x5678)
-    # The protected ranges
-    p.emit(*wrmsr(0x85, 0x40002))                                    # top of memory 20000h
-    fills("wa.top.above", X, 0)
-    fills("wa.top.below", 0x1f000, 1)
-    p.emit(*wrmsr(0x86, 0x00010001), *wrmsr(0x85, 0x20000))          # 10000h to 1FFFFh
-    fills("wa.range.in", 0x1f000, 0)
-    fills("wa.range.out", X, 1)
-    p.emit(*wrmsr(0x85, 0x10000))
-    fills("wa.fixed.below", 0x9f000, 1)
-    p.emit(*wrmsr(0x85, 0), *wrmsr(0x86, 0), *wrmsr(0x83, 0))
-    fills("wa.off.again", X, 0)
+    if MODEL:
+        fills("wa.on", X, 1)
+        p.emit(*count(5), "mov esi, eax", f"mov dword ptr [{X + 4:#x}], 0x5678", "wbinvd", *count(5), "sub eax, esi")
+        p.check("wa.modified", "eax", 2)                                 # this line and the one of the results
+        p.check_mem("wa.data0", X, 0x1234)
+        p.check_mem("wa.data1", X + 4, 0x5678)
+        # The protected ranges
+        p.emit(*wrmsr(0x85, 0x40002))                                    # top of memory 20000h
+        fills("wa.top.above", X, 0)
+        fills("wa.top.below", 0x1f000, 1)
+        p.emit(*wrmsr(0x86, 0x00010001), *wrmsr(0x85, 0x20000))          # 10000h to 1FFFFh
+        fills("wa.range.in", 0x1f000, 0)
+        fills("wa.range.out", X, 1)
+        p.emit(*wrmsr(0x85, 0x10000))
+        fills("wa.fixed.below", 0x9f000, 1)
+        p.emit(*wrmsr(0x85, 0), *wrmsr(0x86, 0), *wrmsr(0x83, 0))
+        fills("wa.off.again", X, 0)
+    else:
+        fills("wa.none", X, 0)                                       # HWCR bit 4 has no effect
+        p.emit(*wrmsr(0x83, 0))
 
     # A cached line in the arrays: find the way by its linear tag.
     p.emit("wbinvd", f"mov dword ptr [{X + 8:#x}], 0x11223344", f"mov eax, [{X + 12:#x}]")   # not the forwarded store
     index = (X >> 5 & 63) << 13
     find(p, index | 0xe1, 0x3fffff, 0x200000 | X >> 11)
     p.emit("mov eax, ebx", "and eax, 0x1f800000")
-    p.check("aar.d.status", "eax", 0x13800000)                       # write-back, dirty bit set, user, writable: paging is off
+    p.check("aar.d.status", "eax", 0x13800000 if MODEL else 0x03800000)                       # write-back, dirty bit set, user, writable: paging is off
     p.emit(f"lea edx, [edi + {index | 0xec:#x}]", "rdmsr", "mov ebx, edx")
     p.check("aar.d.phys", "eax", 3 << 21 | X >> 11)                  # exclusive
     p.emit("sub ebx, edi")
@@ -254,23 +265,23 @@ def k5cache():
     p.emit(f"mov ebx, {R:#x}", "call ebx", "call ebx")
     p.check("icache.loop", "eax", 20)
     iset = (R >> 5 & 127) << 13
-    find(p, iset | 0xe5, 0x2fffff, 0x200000 | R >> 12)
+    find(p, iset | 0xe5, *((0x2fffff, 0x200000 | R >> 12) if MODEL else (0xfffff, R >> 12)))
     p.emit("rdmsr")
-    p.check("aar.i.linear", "eax", 0x700000 | R >> 12)               # D, valid, user (paging off)
+    p.check("aar.i.linear", "eax", (0x700000 if MODEL else 0) | R >> 12)               # D, valid, user (paging off)
     p.emit(f"lea edx, [edi + {iset | 0xed:#x}]", "rdmsr")
     p.check("aar.i.phys", "eax", 0x100000 | R >> 12)
     p.emit(f"lea edx, [edi + {iset | 0xe6:#x}]", "rdmsr")
-    p.check("aar.i.bytes", "eax", 0xffffffff)
+    p.check("aar.i.bytes", "eax", 0xffffffff if MODEL else 0x7ffff)     # Model 0: D, valid, user and 16 bytes
     assert last < R + 16 and u.code[16] == 0xeb
     p.emit(f"lea edx, [edi + {iset | 1 << 12 | 0xe7:#x}]", "rdmsr", "and eax, 0xffffcfff")
     p.check("aar.i.taken", "eax", 1 << 18 | 1 << 14 | (R + 32 >> 4 & 255) << 4)
     p.emit(f"lea edx, [edi + {iset | 0xe7:#x}]", "rdmsr", "mov ebx, edi", "shr ebx, 16")
     p.emit("sub eax, ebx")
     p.check("aar.i.fell_through", "eax", (last & 15) << 14 | (top >> 4 & 255) << 4 | top & 15)
-    # Word n holds the bytes n and n + 8 of a 16-byte packet.
+    # Word n holds the bytes n and n + 8 of a 16-byte packet, on Model 0 2n and 2n + 1.
     p.emit(f"lea edx, [edi + {iset | 0xe4:#x}]", "rdmsr", "mov ebx, eax", "and eax, 0x1cff", "shr ebx, 13", "and ebx, 0xff")
     p.check("aar.i.byte0", "eax", 0x1400 | u.code[0])                # start bit and opcode byte
-    p.check("aar.i.byte8", "ebx", u.code[8])
+    p.check("aar.i.byte8", "ebx", u.code[8 if MODEL else 1])
 
     # 4-Kbyte TLB
     p.emit("cld", f"mov edi, {PT:#x}", "mov eax, 0x7", "mov ecx, 0x400")
@@ -386,4 +397,52 @@ def k5pins():
         p.check(f"btm.{name}.address", "eax", addr)
         p.emit(*count(10))
         p.check(f"btm.{name}.eip", "eax", data)
+    return p.build()
+
+
+def k5icache():
+    """A prefetched line saved while a halt or interrupt acknowledge cycle starts.
+
+    The linear and the physical tags of the instruction cache must agree
+    (failure_notes/2026-12-23-amd-k5-icache-way-reuse.md).
+    """
+    p = program()
+    area, lines = 0x70000, 512
+    p.idt[0x41] = gate(CODE0, p.own.here, 0x8e)
+    p.own.emit("iretd")
+    # 16 Kbytes of code, one line each: ADD EBX, 10001h * (line + 1); JMP to the next
+    p.emit("cld", f"mov edi, {area:#x}", "mov edx, 0x10001")
+    top = p.here
+    p.emit("mov word ptr [edi], 0xc381", "mov [edi + 2], edx", "mov word ptr [edi + 6], 0x18eb", "add edi, 32", "add edx, 0x10001",
+           f"cmp edi, {area + 32 * lines:#x}")
+    loop(p, top, "jb")
+    p.emit("mov byte ptr [edi], 0xc3")
+    total = sum(0x10001 * (i + 1) for i in range(lines)) & 0xffffffff
+    run = ("xor ebx, ebx", f"mov eax, {area:#x}", "call eax")
+    p.emit(*run)
+    p.check("icache.first", "ebx", total)
+    # A halt at each place of two lines never fetched before: NOPs, then STI, HLT, CLI,
+    # INC ESI, 40 NOPs and RET. The ROM is not cacheable, so this code runs from RAM as well.
+    p.emit("mov edi, 0x60000", "mov ecx, 0x800", "mov eax, 0x90909090", b"\xf3\xab", "xor esi, esi", "xor ecx, ecx", "mov ebx, 0x60000")
+    top = p.here
+    p.emit("mov dword ptr [ebx + ecx], 0x46faf4fb", "mov byte ptr [ebx + ecx + 44], 0xc3", *out(0xe2, 0x41), "call ebx",
+           "add ebx, 128", "inc ecx", "cmp ecx, 64")
+    loop(p, top, "jb")
+    p.check("icache.halts", "esi", 64)
+    p.emit("mov eax, cr3", "mov cr3, eax", *run)                     # only the physical tags are left
+    p.check("icache.again", "ebx", total)
+    # 48 pieces of code in 12 pages that compete for a few sets. In each, an ADD
+    # crosses a line boundary, and the jump to the next piece follows.
+    piece = lambda i: 0x60000 + 0x1000 * (i * 5 % 12) + 0x20 * (i // 12) + 0x1c
+    p.emit("mov edi, 0x60000", "mov ecx, 0x3000", "xor eax, eax", b"\xf3\xab", "mov edx, 0x10203")
+    p.emit(*(f"mov dword ptr [{piece(i) + k:#x}], {v:#x}" for i in range(48)
+             for k, v in ((0, 0xc381 | (0x10203 * (i + 1) & 0xffff) << 16),
+                          (4, (0x10203 * (i + 1)) >> 16 | 0xe990 << 16),
+                          (8, (piece(i + 1) - piece(i) - 12) & 0xffffffff)) if i < 47))
+    p.emit(f"mov dword ptr [{piece(47):#x}], 0xc3")
+    p.emit("xor ebx, ebx", "mov esi, 12", f"mov edi, {piece(0):#x}")
+    top = p.here
+    p.emit("call edi", "dec esi")
+    loop(p, top)
+    p.check("icache.conflict", "ebx", 12 * sum(0x10203 * (i + 1) for i in range(47)) & 0xffffffff)
     return p.build()

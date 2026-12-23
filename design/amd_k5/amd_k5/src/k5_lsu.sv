@@ -235,7 +235,7 @@ module k5_lsu
                 else if (split0 && !part) nxtpart = 1;
                 else if (g[0].st) begin
                     if (sbroom) begin fin0 = 1; r0.v = 1; alloc0 = 1; end
-                end else begin fin0 = 1; r0.v = 1; r0.d = {9'b0, trim(d0, h[0].r.sz, h[0].r.dhi)}; end
+                end else begin fin0 = 1; r0.v = 1; r0.d = {9'b0, g[0].probe ? g[0].ea : trim(d0, h[0].r.sz, h[0].r.dhi)}; end
             end else need = 1;
         end
         go0 = fin0;
@@ -246,7 +246,8 @@ module k5_lsu
         raw1 = 32'(chq[1] >> {g[1].la[2:0], 3'b0});
         ns1 = mksb(h[1], g[1].std ? (g[0].rmw ? rmwn : rmw)
                                   : '{g[1].la, g[1].n, {cptag[1], g[1].la[10:0]}, 32'd0, 1'b0, cht[1].pcd, cht[1].pwt, 1'b0, 1'b0});
-        ok1 = go0 && !r0.fault && !split0 && !(|g[0].dbg) && h[1].v && !kill[h[1].tag] && g[1].v && !g[1].fault && !split1 && !fpbus;
+        ok1 = go0 && !r0.fault && !split0 && !(|g[0].dbg) && h[1].v && !kill[h[1].tag] && g[1].v && !g[1].fault && !split1 && !fpbus &&
+              !(g[0].ld && h[0].r.um && h[0].r.cc == 9);       // the halves of a 64-bit operand take two clocks (20007E table 2-3)
         if (ok1) begin
             if (g[1].lea) begin go1 = 1; r1.d = {9'b0, trim(g[1].ea, h[1].r.sz, 0)}; end
             else if (g[1].std) begin

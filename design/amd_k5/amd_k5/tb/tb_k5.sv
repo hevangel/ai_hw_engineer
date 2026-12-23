@@ -118,12 +118,55 @@ module tb_k5 (
         {fpe[i], fpm[i]} = {pads.chip.core.reorder.rf[{2'b10, k, 1'b1}], pads.chip.core.reorder.rf[{2'b10, k, 1'b0}]};
     end
     assign scr = pads.chip.core.reorder.rf[8][31:0];
+    // Instruction cache: a line with a linear tag has a physical tag, no
+    // physical line is in two ways, and a prefetch line marked as cached is
+    // in the way it names (a line read back from the cache has no physical
+    // address here: compared without paging only). The first condition is checked for one line per clock.
+    logic [8:0] ckn = 0, ckl = 0;
+    logic ckv = 0;
+    logic [31:5] ckp = 0;
+    int ckways;
+    always_comb begin
+        ckways = 0;
+        for (int w = 0; w < 4; w++) if (pads.chip.core.mem.iv[{ckl[8:2], 2'(w)}] && pads.chip.core.mem.ipt[{ckl[8:2], 2'(w)}] == ckp[31:12]) ckways++;
+    end
+    always_ff @(posedge cclk) begin
+        ckn <= ckn + 9'd1;
+        ckv <= !reset && pads.chip.core.ia_v && pads.chip.core.ia_ok;
+        ckl <= {pads.chip.core.ia_set, pads.chip.core.ia_way};
+        ckp <= pads.chip.core.ia_pa;
+        if (!reset && !pads.chip.core.brun && !pads.chip.core.tq.v) begin
+            if (pads.chip.core.fetch.tv[ckn] && !pads.chip.core.mem.iv[ckn]) begin
+                $display("K5 CHECK: instruction cache line %x has no physical tag", ckn);
+                $fatal(1);
+            end
+            if (ckv && (ckways != 1 || !pads.chip.core.mem.iv[ckl] || pads.chip.core.mem.ipt[ckl] != ckp[31:12])) begin
+                $display("K5 CHECK: instruction cache line %x stored without its own physical tag", ckp);
+                $fatal(1);
+            end
+            for (int i = 0; i < 2; i++) if (pads.chip.core.fetch.pc[i].v && pads.chip.core.fetch.pc[i].inc && (pads.chip.core.fetch.pc[i].pa != 0 || !pads.chip.core.mem.pg) &&
+                pads.chip.core.mem.iv[{pads.chip.core.fetch.pc[i].la[11:5], pads.chip.core.fetch.pc[i].way}] &&
+                pads.chip.core.mem.ipt[{pads.chip.core.fetch.pc[i].la[11:5], pads.chip.core.fetch.pc[i].way}] !=
+                (pads.chip.core.fetch.pc[i].pa != 0 ? pads.chip.core.fetch.pc[i].pa[31:12] : pads.chip.core.fetch.pc[i].la[31:12])) begin
+                $display("K5 CHECK: prefetch line %0d names a way with another line", i);
+                $fatal(1);
+            end
+        end
+    end
+
 `ifdef K5_DEBUG
     // One line per processor clock
     int cyc = 0, dfrom = 34, dto = 1 << 30;
     initial begin void'($value$plusargs("from=%d", dfrom)); void'($value$plusargs("to=%d", dto)); end
     always_ff @(posedge cclk) begin
         cyc <= cyc + 1;
+        // Dispatch and result clock of every ROP, for tb/test_timing.py
+        if ($test$plusargs("tim") && cyc >= dfrom) begin
+            for (int k = 0; k < 4; k++) if (3'(k) < pads.chip.core.q_pop) $display("D %0d %0d %0d %0d %x %0d", cyc, pads.chip.core.reorder.hd + 4'(k) + pads.chip.core.reorder.rc[3:0], pads.chip.core.q[k].unit, pads.chip.core.q[k].op, pads.chip.core.q[k].eip, pads.chip.core.q[k].um);
+            for (int k = 0; k < 5; k++) if (pads.chip.core.res[k].v) $display("R %0d %0d", cyc, pads.chip.core.res[k].tag);
+            for (int k = 0; k < 4; k++) if (3'(k) < 3'(pads.chip.core.reorder.ret)) $display("T %0d %0d", cyc, pads.chip.core.reorder.hd + 4'(k));
+            if (pads.chip.core.kill != 0) $display("K %0d %x", cyc, pads.chip.core.kill);
+        end
         if (cyc >= dfrom && cyc < dto && $test$plusargs("dbg")) begin
             $display("%6d eip %08x rc %2d hd %2d ret %0d q %0d pop %0d uc %0d.%0d pc %0d bq %2d f_n %2d st %0d dq %b ds %b%b%b cq %b%b iq %b %s%s%s%s kill %04x",
                 cyc, te, pads.chip.core.reorder.rc, pads.chip.core.reorder.hd, pads.chip.core.reorder.ret, pads.chip.core.q_n, pads.chip.core.q_pop, pads.chip.core.dec.useq.act, pads.chip.core.dec.useq.pend, pads.chip.core.dec.useq.pc,

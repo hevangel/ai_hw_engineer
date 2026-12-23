@@ -83,7 +83,9 @@ def exact(op, a, b):
         x = dec(a) * rom.LN2
         return [x + x*x/2 + x**3/6 + x**4/24 if abs(a) < F(1, 2**60) else x.exp() - 1]
     if op == "fyl2x":
-        return [dec(b) * log1(a - 1)] if a > 0 and b and a != 1 else None
+        if a <= 0 or not b or a == 1: return None
+        k = exponent(a)
+        return [dec(b) * (k if a == F(2) ** k else log1(a - 1))]     # exact for a power of two
     if op == "fyl2xp1":
         return [dec(b) * log1(a)] if a and b and -F(29289, 100000) <= a <= F(414, 1000) else None
     if op == "fpatan":

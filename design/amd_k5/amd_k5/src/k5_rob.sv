@@ -263,7 +263,7 @@ module k5_rob
                 U_LD, U_ST: if (ls >= 2 || c_ls + ls >= 4) okd = 0;
                 U_FPU: if (fp == 0) begin
                     // both halves enter together, into an empty station
-                    if (i == 3 || 4'(i) + 1 >= q_n || rc + 5'(i) + 1 >= 16 || !(c_fpu == 0 || (c_fpu == 2 && fpu_pop))) okd = 0;
+                    if (i == 3 || 4'(i) + 1 >= q_n || rc + 5'(i) + 1 >= 16 || !(c_fpu <= 2 || fpu_pop)) okd = 0;
                 end else if (fp >= 2) okd = 0;
                 default: ;
             endcase

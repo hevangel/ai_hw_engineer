@@ -139,7 +139,7 @@ module k5_useq
         o.scale = u.m ? c.scale : 2'd0;
         t = c.neip + (c.osz ? c.imm : {{16{c.imm[15]}}, c.imm[15:0]});
         case (u.isel)
-            1: o.imm = c.disp;
+            1: o.imm = c.disp + u.imm;
             2: o.imm = c.imm;
             3: o.imm = {16'b0, c.imm2};
             4: o.imm = c.osz ? 32'd4 : 32'd2;

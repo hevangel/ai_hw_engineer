@@ -504,9 +504,23 @@ uint8_t interrupt_vector() {
     return s.inta_line < 8 ? s.master.base + s.inta_line : s.slave.base + s.inta_line - 8;
 }
 
-void step() {                           // one CLK
-    while (!clocks_->tick(*bus, [] {})) s.retired += cpu->t_n;
+FILE* trace = nullptr;
+uint64_t trace_from = ~0ull;
+
+// Registers after every processor clock that completes instructions
+void retire() {
     s.retired += cpu->t_n;
+    if (!trace || s.clk < trace_from || !(cpu->t_n || cpu->t_ev)) return;
+    std::fprintf(trace, "%llu %u%s %04x:%08x %05x", (unsigned long long)s.clk, cpu->t_n, cpu->t_ev ? "E" : "",
+                 cpu->sel[1], cpu->eip, cpu->efl);
+    for (int i = 0; i < 8; i++) std::fprintf(trace, " %08x", cpu->gpr[i]);
+    if (cpu->t_ev) std::fprintf(trace, " vector %u", cpu->vec);
+    std::fputc('\n', trace);
+}
+
+void step() {                           // one CLK
+    while (!clocks_->tick(*bus, [] {})) retire();
+    retire();
     s.clk++;
     if (!cpu->ads_n && cpu->mio && !s.ahold && cpu->a_oe) s.history[s.newest = (s.newest + 1) & 15] = cpu->a_o >> 5;
     // Snoops: AHOLD, EADS# four clocks later, HITM# two clocks after that. AHOLD
@@ -555,6 +569,7 @@ std::string text_screen() {
 
 int main(int argc, char** argv) {
     if (argc < 5) fail("usage: bios vgabios disk output [options]");
+    Verilated::commandArgs(argc, argv);
     setvbuf(stdout, nullptr, _IOLBF, 0);
     bios = load(argv[1]);
     vga_bios = load(argv[2]);
@@ -567,16 +582,20 @@ int main(int argc, char** argv) {
     int num = 3, den = 2;
     for (int i = 5; i < argc; i++) {
         const std::string option = argv[i];
+        if (option[0] == '+') continue;     // for the simulator
         if (option == "--wt") { write_through = true; continue; }
         if (option == "--ratio" && i + 2 < argc) { num = std::atoi(argv[++i]); den = std::atoi(argv[++i]); continue; }
         if (++i == argc) fail("missing value for " + option);
         if (option == "--clocks") clocks = std::strtoull(argv[i], nullptr, 0);
         else if (option == "--frames") frames = std::strtoull(argv[i], nullptr, 0);
         else if (option == "--until") until = argv[i];
+        else if (option == "--trace") trace_from = std::strtoull(argv[i], nullptr, 0);   // to OUTPUT/trace.txt, with OUTPUT/memory.bin
         else fail("unknown option " + option);
     }
     frame_log = std::fopen((output + "/frames.txt").c_str(), "w");
     if (!frame_log) fail("cannot write to " + output);
+
+    if (trace_from != ~0ull) trace = std::fopen((output + "/trace.txt").c_str(), "w");
 
     cpu = new Vtb_k5;
     bus = new K5Bus(cpu, kRam);
@@ -637,5 +656,12 @@ int main(int argc, char** argv) {
                 s.sectors_read, s.sectors_written, (unsigned long long)s.hitm,
                 (unsigned long long)s.snoops, s.ferr_count);
     std::fclose(frame_log);
+    if (trace) {
+        std::fclose(trace);
+        FILE* memory = std::fopen((output + "/memory.bin").c_str(), "wb");
+        std::fwrite(bus->mem.data(), 1, bus->mem.size(), memory);
+        std::fclose(memory);
+        std::printf("cr3 %08x cs base %08x ds base %08x es base %08x\n", cpu->cr3, cpu->base[1], cpu->base[3], cpu->base[0]);
+    }
     return reason == "processor shutdown" || (reason == "clock limit" && (frames != ~0ull || !until.empty()));
 }

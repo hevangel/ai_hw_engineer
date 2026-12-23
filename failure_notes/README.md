@@ -26,6 +26,10 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-23 - AMD K5: a prefetch line was written back over another line's cache way](2026-12-23-amd-k5-icache-way-reuse.md)
+  DOS/4GW took a general protection fault on a plain jump because the
+  instruction cache returned another line. The system programs ran from
+  uncacheable ROM, so they hardly used that cache.
 - [2026-12-22 - Intel P5 core: architectural defects found by a source audit](2026-12-22-intel-p5-core-audit.md)
   Undefined encodings, interrupt shadows, task-switch faults, signed bit offsets and decimal adjust were wrong. Snoop write-backs could deadlock. The fixtures never generated those forms and the emulator oracle was silent; a directed program derived from Intel's manual now covers them.
 - [2026-12-22 - Shared 386/486 core: an interrupt during an x87 store hung the processor](2026-12-22-i386-x87-store-interrupt-deadlock.md)

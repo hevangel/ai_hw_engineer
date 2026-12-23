@@ -8,7 +8,7 @@ One line holds one ROP or sequencer operation:
 ! writes the microcode's flags, ^ the architectural flags. Sizes: b w d,
 v operand size, s stack, a address, o byte or v by opcode bit 0. Memory
 operands are SEG:[reg+reg+imm]{w} with w = a, s or t (S_TMP) for the address
-width (32 bits without it), or M, the memory operand of the instruction.
+width (32 bits without it), or M or M+imm, the memory operand of the instruction.
 `.entry` lines give the opcodes that start at the next instruction.
 """
 import re
@@ -99,9 +99,9 @@ class Asm:
             w["imm"] += N["S_" + index]
 
     def memory(self, w, text):
-        """SEG:[a+b+imm]{w} or M"""
-        if text == "M":
-            w.update(m=1, a=REGS["BASE"], b=REGS["INDEX"], isel=ISEL["DISP"], aw=1, seg=14)
+        """SEG:[a+b+imm]{w}, M or M+imm"""
+        if re.fullmatch(r"M(\+\d+)?", text):
+            w.update(imm=int(text[2:] or 0), m=1, a=REGS["BASE"], b=REGS["INDEX"], isel=ISEL["DISP"], aw=1, seg=14)
             return
         m = re.fullmatch(r"(?:(\w+):)?\[([^\]]*)\](?:\{([ast])\})?", text)
         if not m:
@@ -253,7 +253,7 @@ class Asm:
         elif op in ("ld", "ldm", "lea", "in", "probe"):
             w.update(unit=N["U_LD"], op=N[dict(ld="L_LOAD", ldm="L_LOADM", lea="L_LEA", probe="L_PROBE")[op] if op != "in" else "L_IN"])
             w["cc"] = VEC["GP"]
-            if op == "probe":
+            if op == "probe" and len(args) == 1:          # a second argument receives the effective address
                 self.memory(w, args[0])
             else:
                 w["dst"] = self.reg(args[0])
@@ -296,6 +296,8 @@ class Asm:
                     self.operand_b(w, args[2])
             if op in ("rcl", "rcr", "adc", "sbb", "cmc", "lahf", "rdfl", "daa", "das", "aaa", "aas") or (op in ALU1 and flags and op not in ("movsx", "sign", "bswap", "bt")):
                 w["fr"] = G_U if "!" in flags else G_ALL
+            if op == "bitoff":
+                w["bz"] = SIZES["v"]
             if op == "carry":
                 w["fr"] = G_CF
             if "!" in flags:

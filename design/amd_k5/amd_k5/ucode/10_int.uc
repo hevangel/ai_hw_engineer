@@ -217,36 +217,29 @@ calli:  st.v SS:[ESP+NOSB]{s}, T0
 
 ; ---- Bit operations with a register offset in memory, double shifts
 ; Byte offset of the word or doubleword that holds bit REG
-bitof:  sj !OSZ bitof1
-        bitoff.d T0, REG
-        ret
-bitof1: movsx.d T0, REG.w
-        sar.d T0, T0, #3
-        and.d T0, T0, #0xfffffffe
-        ret
 .entry 0f a3 mem
         lea T1, M
-        call bitof
+        bitoff.d T0, REG
         add.a T1, T1, T0
         ld.v T2, SEG:[T1]{a}
         bt.v^ -, T2, REG %end
 .entry 0f ab mem
         lea T1, M
-        call bitof
+        bitoff.d T0, REG
         add.a T1, T1, T0
         ldm.v T2, SEG:[T1]{a} %lock
         bts.v^ T3, T2, REG
         std.v T3 %lock %end
 .entry 0f b3 mem
         lea T1, M
-        call bitof
+        bitoff.d T0, REG
         add.a T1, T1, T0
         ldm.v T2, SEG:[T1]{a} %lock
         btr.v^ T3, T2, REG
         std.v T3 %lock %end
 .entry 0f bb mem
         lea T1, M
-        call bitof
+        bitoff.d T0, REG
         add.a T1, T1, T0
         ldm.v T2, SEG:[T1]{a} %lock
         btc.v^ T3, T2, REG
