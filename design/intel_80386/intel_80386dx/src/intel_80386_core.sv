@@ -770,6 +770,7 @@ module intel_80386_core #(
   logic [4:0] tlb_idx, tlb_fill_idx;
   logic [16:0] x_tag;
   logic tlb_hit, tlb_match, x_user, x_write, x_check_write, x_unaligned;
+  logic [2:0] x_align;
   logic [1:0] walked_access;
   logic pte_fault, pte_needs_update;
   logic [1:0] tlb_victim;
@@ -807,11 +808,20 @@ module intel_80386_core #(
               (!x_check_write || tlb_w[tlb_idx]) && (!x_write || tlb_d[tlb_idx]);
 
     // Check the unsplit linear address after segment checks and page walks.
-    // ASSUMPTION: Wider/composite operands need instruction-specific alignment.
+    // An ESC operand is checked once, with the probe of its first byte: 8 and
+    // 10 byte formats need an 8-byte boundary, and a save area is an array of
+    // words or dwords (i486 PRM table 9-6).
+    case (esc_len(opx[2:0], modrm_q, o32))
+      7'd2: x_align = 3'd1;
+      7'd4: x_align = 3'd3;
+      7'd8, 7'd10: x_align = 3'd7;
+      default: x_align = o32 ? 3'd3 : 3'd1;
+    endcase
+    if (!(ret_state == S_EXEC && opx[8:3] == 6'b0_11011))
+      x_align = mem_size == 3'd4 ? 3'd3 : mem_size == 3'd2 ? 3'd1 : 3'd0;
+    else if (ret_step != 6'd1) x_align = 3'd0;
     x_unaligned = I486_PROFILE && cr0[18] && eflags[18] && x_user && !mem_fetch &&
-                  !(ret_state == S_EXEC && opx[8:3] == 6'b0_11011) &&
-                  ((mem_size == 3'd2 && mem_addr[0]) ||
-                   (mem_size == 3'd4 && mem_addr[1:0] != 2'b00));
+                  (mem_addr[2:0] & x_align) != 3'd0;
     pte_needs_update = !w_pte[5] || (x_write && !x_unaligned && !w_pte[6]);
   end
 
