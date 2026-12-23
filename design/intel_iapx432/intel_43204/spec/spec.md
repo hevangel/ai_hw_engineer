@@ -1,7 +1,7 @@
 # Specification: Intel iAPX 43204 (Bus Interface Unit)
 
-**Status: specification only. No RTL, simulation, formal proof or synthesis
-exists.** The target is architectural behaviour: registers, bus messages,
+**Status: specification of the whole chip. RTL exists for the address map and
+the registers only.** The target is architectural behaviour: registers, bus messages,
 arbitration order, processor bus cycles, error reporting and recovery. Electrical
 compatibility and the BIU's own undocumented latency are out of scope.
 
@@ -67,7 +67,9 @@ tables; section 12 says what it can and cannot show.
 | 6:1 | register in bits 7:0 | module ID |
 | 0 | | byte |
 
-- P-local register 00 is the processor ID and 02 the IPC register.
+- P-local register 00 is the processor ID and 02 the IPC register. IPC accesses
+  use the memory bus on both bus 0 and bus 2, but only one of the two BIUs
+  answers the processor [9-3, J16, J25].
 - Module ID 63 means "my-BIU": the BIU of this module on the addressed bus
   answers without using the memory bus. IDs 0 to 62 are real modules.
 - A two-byte access needs an even address [F-4].
@@ -510,3 +512,11 @@ that depends on an entry carries an `ASSUMPTION:` comment with its number.
 | J22 | When a married pair swaps roles. ICA: "after each bus request (reply for memory modules) issued by this module" [4-15; 6-5 is shorter]. P534 and P494: "after each memory request, or response, or bus blurb" | After every message the BIU sends, notifications included. Notifications need a bus grant as well, so ICA's "bus request" can be read the same way |
 | J23 | ICS with error meaning: GDS, the 43203 data sheet and the component guide say high = error; P308 says low = error. The leading Tv of GDS Figures 13, 15 and 16 is labelled IPC, though Table 2 says error | High = error. P308 is two years older, and only this level makes an unanswered access an error, as P494 requires. Table 2 for the labels; the drawings show no value there |
 | J24 | Whether a second error counts as permanent if its report starts in the window but ends after it. ICA says only that errors "occur twice" within the window | It does not count. P535 decides when the report is done, with a tie counting as permanent; P494 counts errors that "enter the delay phase" before the timeout. The 43205 RTL does this (its ledger, K57) |
+| J25 | Which BIU answers the processor for its processor ID (P-local 00). p.9-3 gives a rule for the IPC register only. With neither range enabled, as after INIT without redundancy [B-11], that rule names no BIU at all | The same rule: bus 0 for its normal range, bus 2 for its back-up range. With neither enabled nobody answers, so software must first set the bus state through my-BIU. Nothing found supports or contradicts this |
+| J26 | What a BIU does with an "other" access that is not one byte or an aligned double byte, has a reserved modifier, or names another P-local register. Whether the reserved address bits are decoded | No answer, hence a bus error (J20). Reserved address bits are ignored |
+| J27 | In two-way 128-byte mode, with one bus down, an access across a 128-byte boundary falls on one bus at two distant bus addresses. One request cannot carry it | Nobody answers. ICA excludes nonstop operation in this mode and leaves it to software to keep each access within one array [6-13, 6-14] |
+| J28 | An access over the end of the enabled ranges, or beyond FFFFFF, where only one half has an owner | Its owner serves that half. The missing half never answers, and stage 5 must turn this into a bus error. No byte beyond FFFFFF has an owner |
+| J29 | In which clock of INIT the parameters are taken | The pins are taken in every clock, so the last one counts |
+| J30 | A register write in the same clock as a hardware change of the same field | The hardware change wins, and a new event wins over clearing. As in the 43205 (K16) |
+| J31 | How software is kept from changing the bus state in operation. The MCU has an enable bit for this, Diagnostic bit 12; the BIU's Diagnostic register has none, and its State register is listed as writable [B-11, 6-14] | Not kept from it. A write to State changes the bus state; ICA leaves the discipline to software |
+| J32 | Interleave mask 100 is reserved [B-22] | Treated as 000 |

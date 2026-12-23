@@ -1,13 +1,13 @@
 # Formal Plan: intel_43204
 
-**Status: planned. Nothing has been proved.** Each property set gets a cover task that shows its cases can be reached.
+**Status: stage 1 proved, the others planned.** Each property set gets a cover task that shows its cases can be reached.
 
 | Property | Block | Stage |
 | --- | --- | --- |
 | Every byte of an access belongs to exactly one bus, for all addresses, lengths and masks | Access map | 1 |
 | Address reordering loses nothing: two addresses never become one | Access map | 1 |
 | Reserved bits read zero; module and bus ID change only in INIT | Registers | 1 |
-| Software cannot change the bus state outside diagnostic use | Registers | 1 |
+| The bus state changes only by hardware or by a write to State. The BIU has no enable bit for such writes (J31) | Registers | 1 |
 | Two arbiters with different logical IDs never both take a grant, from any common history | Arbiter | 2 |
 | Requests of an earlier slot are granted before those of a later one; every request is granted in bounded time | Arbiter | 2 |
 | ACD is driven only in a read's data cycles; a cancelled access leaves no request | Processor bus | 3 |

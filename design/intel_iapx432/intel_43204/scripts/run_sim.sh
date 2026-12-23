@@ -1,47 +1,30 @@
-#!/bin/bash
-# Run simulation with xezim
-# Usage: ./run_sim.sh [test_name] [+seed=N]
+#!/bin/sh
+# Build and run the self-checking tests with Verilator, in parallel.
+# Usage: run_sim.sh [seed]
+set -eu
+cd "$(dirname "$0")/.."
+W=work/sim
+SEED=${1:-43204}
+mkdir -p "$W"
+echo "=== Simulation: intel_43204 ==="
 
-set -e
-
-CHIP_NAME=$(basename $(dirname $(dirname $(realpath $0))))
-DESIGN_DIR=$(dirname $(dirname $(realpath $0)))
-UVM_HOME=${UVM_HOME:-$(realpath $DESIGN_DIR/../../libs/uvm/1800.2-2017)}
-WORK_DIR=$DESIGN_DIR/work/sim
-
-# Default test
-TEST_NAME=${1:-base_test}
-shift 2>/dev/null || true
-
-# Create work directory
-mkdir -p $WORK_DIR
-
-echo "=== Running simulation: $CHIP_NAME / $TEST_NAME ==="
-echo "  Design dir: $DESIGN_DIR"
-echo "  UVM:        $UVM_HOME"
-
-# Collect source files
-SRC_FILES=$(find $DESIGN_DIR/src -name "*.sv" -o -name "*.v" | sort)
-TB_FILES=$(find $DESIGN_DIR/tb -name "*.sv" | sort)
-
-# Run xezim
-xezim --simulate \
-  -s tb_top \
-  -I $UVM_HOME/src \
-  -I $DESIGN_DIR/src \
-  -I $DESIGN_DIR/tb \
-  -D UVM_NO_DPI \
-  -D UVM_REPORT_DISABLE_FILE_LINE \
-  -D SIMULATION \
-  $UVM_HOME/src/uvm_pkg.sv \
-  $SRC_FILES \
-  $TB_FILES \
-  +UVM_TESTNAME=$TEST_NAME \
-  --fst $WORK_DIR/${TEST_NAME}.fst \
-  --max-time 1000000 \
-  -l $WORK_DIR/${TEST_NAME}.log \
-  "$@"
-
-echo "=== Simulation complete ==="
-echo "  Log:      $WORK_DIR/${TEST_NAME}.log"
-echo "  Waveform: $WORK_DIR/${TEST_NAME}.fst"
+# run <name> <RTL files>: test tb/tb_intel_43204_<name>.sv
+run() {
+    n=$1; shift
+    t=tb_intel_43204_$n
+    rm -f "$W/$n.log"
+    # State without a reset starts at random values.
+    verilator --binary --timing --unroll-count 4 --x-initial unique \
+        --top-module "$t" -Mdir "$W/$n" "$@" "tb/$t.sv" \
+        > "$W/$n.build.log" 2>&1 || { cat "$W/$n.build.log"; return 1; }
+    "$W/$n/V$t" +SPEC=spec "+verilator+seed+$SEED" +verilator+rand+reset+2 \
+        > "$W/$n.log" 2>&1 || return 1
+    grep -q "TEST PASSED" "$W/$n.log"
+}
+rc=0
+run map src/intel_43204_access_map.sv & m=$!
+run regs src/intel_43204_regs.sv & r=$!
+wait $m || { echo "FAIL: map"; rc=1; }
+wait $r || { echo "FAIL: regs"; rc=1; }
+for n in map regs; do echo "--- $n"; cat "$W/$n.log" || true; done
+exit $rc

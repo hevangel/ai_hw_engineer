@@ -1,6 +1,6 @@
 # Test Plan: intel_43204
 
-**Status: planned. Nothing here has been run.** The stages are those of the [implementation plan](implementation_plan.md). Tests are self-checking and run in Verilator. Expected values come from the tables in `spec/`, not from the RTL.
+**Status: stages 0 and 1 run, see the [report](../report/final_report.md); the others are planned.** The stages are those of the [implementation plan](implementation_plan.md). Tests are self-checking and run in Verilator. Expected values come from the tables in `spec/`, not from the RTL.
 
 | Stage | Test | Content |
 | --- | --- | --- |

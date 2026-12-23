@@ -1,6 +1,6 @@
 # Implementation Plan: intel_43204
 
-**Status: planned. No RTL exists.** Stages are ordered so that each one uses only settled parts of the [specification](../spec/spec.md), and so that a single BIU talks to the real 43205 as early as possible (stage 4). J numbers refer to the specification's ledger. A stage is done when its checks run in `scripts/run_all.sh`.
+**Status: stages 0 and 1 done, the others planned.** Stages are ordered so that each one uses only settled parts of the [specification](../spec/spec.md), and so that a single BIU talks to the real 43205 as early as possible (stage 4). J numbers refer to the specification's ledger. A stage is done when its checks run in `scripts/run_all.sh`.
 
 | Stage | Module | Content | Depends on |
 | --- | --- | --- | --- |
@@ -33,6 +33,16 @@
 Ledger entries J17 to J24 are in the specification. The main question is answered: **an address that no BIU accepts gives a bus error**, because nobody pulls ICS low (J20).
 
 The 43205 was changed to follow J24.
+
+## Stage 1: address map and registers
+
+**Done.** Results are in the [report](../report/final_report.md). Both blocks are used unchanged by the later stages:
+
+- The address map tells a BIU which part of an access is its own, the bus address and byte count of that part, and how many transfers it waits. It also says whether the BIU answers the processor: for the IPC register both bus 0 and bus 2 take part, but one stays quiet.
+- Two cases are left to stage 5: an access with only one owned half (J28), and the message that keeps both IPC registers equal.
+- The register block has an update port for each event of the later stages.
+
+Ledger entries J25 to J32 are new. J25 matters most: after INIT without redundancy no BIU answers a read of the processor ID.
 
 ## Shared with the 43205
 
