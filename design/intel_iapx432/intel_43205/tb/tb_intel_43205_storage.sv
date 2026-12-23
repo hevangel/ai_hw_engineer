@@ -287,7 +287,7 @@ module tb_intel_43205_storage;
     logic [39:0] m_expect;
     int          m_writes, m_len;
     int          n_ops [8];
-    int          n_ref = 0, n_sweep = 0, n_corr = 0, n_uncorr = 0, n_abort = 0, n_scrubbed = 0;
+    int          n_ref = 0, n_sweep = 0, n_corr = 0, n_uncorr = 0, n_abort = 0, n_again = 0, n_scrubbed = 0;
     int          urgent_wait = 0, max_wait = 0, max_len = 0;
     logic        bad_quarter_check = 0;
 
@@ -337,7 +337,7 @@ module tb_intel_43205_storage;
             logic [38:0] seen;
             logic [31:0] d, good, neu;
             logic [6:0] syn, e;
-            logic is_corr, is_bad, wr;
+            logic is_corr, is_bad, wr, again;
             int hit;
             check(m_active && acc_result == !m_ref, "result for the wrong side");
             check(m_kind != 3'd4, "result while clearing");
@@ -348,6 +348,7 @@ module tb_intel_43205_storage;
             for (int i = 0; i < 59; i++) if (column[i] == syn) hit = i;
             is_corr = hit >= 0 && (hit < 32 || hit >= 52);
             is_bad = syn != 0 && !is_corr;
+            again = is_bad && !m_ref && m_kind == 3'd2 && syn == 7'h7F;  // K58
             good = d;
             if (is_corr && hit < 32) good[hit] = !good[hit];
             if (!m_ref && diag[8]) good = d;
@@ -357,7 +358,7 @@ module tb_intel_43205_storage;
             if (m_ref) check(op_corr == is_corr && op_uncorr == is_bad && !acc_corr && !acc_uncorr,
                              "refresh error flags");
             else check(acc_corr == (is_corr && m_kind != 3'd5) && !op_corr && !op_uncorr
-                       && acc_uncorr == (is_bad && m_kind != 3'd5), "access error flags");
+                       && acc_uncorr == (is_bad && m_kind != 3'd5 && !again), "access error flags");
             neu = good;
             if (!m_ref && m_kind == 3'd1)
                 for (int i = 0; i < 4; i++) if (m_be[i]) neu[8*i +: 8] = m_wdata[8*i +: 8];
@@ -365,12 +366,13 @@ module tb_intel_43205_storage;
             if (!m_ref && m_kind == 3'd2) e = ~e;
             if (!m_ref && m_kind == 3'd3) e = m_wdata[6:0];
             if (m_ref) wr = is_corr && diag[9];
-            else wr = m_kind inside {3'd1, 3'd2, 3'd3} && !(is_bad && diag[9]);
+            else wr = m_kind inside {3'd1, 3'd2, 3'd3} && !(is_bad && diag[9] && !again);
             m_write <= wr;
             m_expect <= make_cell(neu, e, spare);
             if (is_corr) n_corr <= n_corr + 1;
+            if (again) n_again <= n_again + 1;
             if (is_bad) n_uncorr <= n_uncorr + 1;
-            if (is_bad && !m_ref && m_kind inside {3'd1, 3'd2, 3'd3} && diag[9])
+            if (is_bad && !m_ref && m_kind inside {3'd1, 3'd2, 3'd3} && diag[9] && !again)
                 n_abort <= n_abort + 1;
             if (m_ref && wr) n_scrubbed <= n_scrubbed + 1;
         end
@@ -611,12 +613,12 @@ module tb_intel_43205_storage;
         check(max_wait <= 40, $sformatf("longest wait of a timed refresh: %0d", max_wait));
         check(max_len <= 30, $sformatf("longest cycle: %0d", max_len));
         for (int k = 0; k < 6; k++) check(n_ops[k] > 1000, "every kind of access ran");
-        check(n_corr > 1000 && n_uncorr > 500 && n_abort > 100 && n_scrubbed > 100 && n_ref > 5000,
+        check(n_corr > 1000 && n_uncorr > 500 && n_abort > 100 && n_scrubbed > 100 && n_ref > 5000 && n_again > 20,
               "every kind of error ran");
         $display("Accesses: %0d %0d %0d %0d %0d %0d  Refreshes: %0d  Sweep: %0d", n_ops[0], n_ops[1],
                  n_ops[2], n_ops[3], n_ops[4], n_ops[5], n_ref, n_sweep);
-        $display("Correctable: %0d  Uncorrectable: %0d  Aborted writes: %0d  Scrubbed: %0d",
-                 n_corr, n_uncorr, n_abort, n_scrubbed);
+        $display("Correctable: %0d  Uncorrectable: %0d  Aborted writes: %0d  Scrubbed: %0d  Marked again: %0d",
+                 n_corr, n_uncorr, n_abort, n_scrubbed, n_again);
         $display("Longest refresh wait: %0d  Longest cycle: %0d  Clear Memory: %0.1f ms", max_wait,
                  max_len, ms);
         $display("Checks: %0d  Failures: %0d", checks, failures);

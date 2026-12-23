@@ -44,7 +44,8 @@ tag.
   proves that the RAMs hold the right address before anything is changed [5-10].
 - **Force Bad ECC.** Writes the complement of the correct check bits to every
   word that contains an addressed byte [9-4, P307] and sets the FBE flag. Later
-  reads give syndrome 7F, an uncorrectable error.
+  reads give syndrome 7F, an uncorrectable error. The same request may come again
+  after an error report; it is then accepted (K58).
 - **RMW lock.** Held in the MCU, with no timeout [5-10]. It moves with the MCU
   when the bus switches [6-12].
 
@@ -298,3 +299,4 @@ Ledger J in the 43204 specification covers shared items. "Adopted" and the
 | K55 | When the array puts data on SLAD after DEIN/ | First half after the first CLKA rise with DEIN/ low, second half one clock later |
 | K56 | The array buffer check. ABCHK is the OR of the CAS and WE/ signals to the array [5-6], but the level and clock at which the MCU expects it are not given | ABCHK is an input without a function |
 | K57 | An error whose report starts inside the permanent error window but ends after it | It is a new, transient error: 43204 ledger, J24. The window runs on while the report comes in, and a report whose last bit falls in its last clock still counts |
+| K58 | A BIU repeats every unfinished access after an error report, Force Bad ECC included [8-4]. The first try may already have marked the word, and the check before the write then finds an uncorrectable error. The manuals do not mention this case | A Force Bad ECC request that finds syndrome 7F writes the mark again and reports nothing. Any other uncorrectable error is reported as usual, so an address failure is still caught. Without this rule the joint test with the 43204 loses a healthy memory module after a processor module fails |

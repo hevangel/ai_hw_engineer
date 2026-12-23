@@ -111,7 +111,9 @@ module intel_43204_access_map_props (
         assert (regs == 0 || (other && memory == 0));
         // A BIU is quiet only for the IPC register, and then its partner answers if it can.
         assert ((memory & ~answer) == 0);
-        if (regs != answers) assert (regs == 4'b0101 && kind[2:0] == 3'd4 && rn[4:0] == 5'h0C);
+        // With bus 0 as the spare of bus 2 nobody can answer (p.9-3).
+        if (regs != answers) assert ((regs == 4'b0101 || (regs == 4'b0100 && answers == 0))
+                                         && kind[8:6] == 3'd4 && rn[14:10] == 5'h0C);
 
         cover (serves == 4'b0001 && memory == 4'b0011);
         cover (serves == 4'b1000 && memory == 4'b1100 && shift[3]);

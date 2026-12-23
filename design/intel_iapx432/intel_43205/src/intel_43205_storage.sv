@@ -168,12 +168,17 @@ module intel_43205_storage #(
     assign new_word = {(!from_refresh && kind == KindWriteEcc) ? wdata[6:0] : new_check, merged};
 
     // Results
+    // ASSUMPTION: K58. Force Bad ECC may be repeated after an error report (p.8-4). It then
+    // finds its own mark, which is no new error.
+    logic marked;
+    assign marked              = kind == KindForceBad && syndrome_o == 7'h7F;
     logic checked;
     assign checked             = state == StCheck;
     assign acc_result_o        = checked && !from_refresh;
     // Access ECC Bits reads without checking (p.C-31).
     assign acc_correctable_o   = acc_result_o && correctable && kind != KindReadEcc;
-    assign acc_uncorrectable_o = acc_result_o && uncorrectable && kind != KindReadEcc;
+    assign acc_uncorrectable_o = acc_result_o && uncorrectable && kind != KindReadEcc
+                               && !marked;
     assign op_result_o         = checked && from_refresh;
     assign op_correctable_o    = op_result_o && correctable;
     assign op_uncorrectable_o  = op_result_o && uncorrectable;
@@ -186,7 +191,7 @@ module intel_43205_storage #(
     // (pp.10-2, C-16).
     logic write_back;
     assign write_back = from_refresh ? op_writeback_i
-                                     : !is_read && !(uncorrectable && scrub_en_i);
+                                     : !is_read && !(uncorrectable && scrub_en_i && !marked);
 
     // The last clock of an operation. The idle clock after it counts as precharge.
     logic last;

@@ -250,7 +250,7 @@ module tb_intel_43204_map;
             end
             // The bus on duty answers (p.9-3), and both use the bus for the IPC register.
             if (good && top == 0 && addr[7:0] < 4 && (owner_of_ipc() == b
-                || (addr[7:0] >= 2 && (b == 0 || b == 2)))) begin
+                || (addr[7:0] >= 2 && (b == 0 || b == 2) && (state[b][0] || state[b][1])))) begin
                 want = 3'd4;
                 check(rn[b] == (addr[7:0] < 2 ? 5'h0A : 5'h0C), "P-local register");
             end

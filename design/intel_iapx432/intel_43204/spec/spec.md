@@ -1,7 +1,7 @@
 # Specification: Intel iAPX 43204 (Bus Interface Unit)
 
-**Status: specification of the whole chip. RTL exists for the address map and
-the registers only.** The target is architectural behaviour: registers, bus messages,
+**Status: specification of the whole chip, implemented in RTL. Nothing has been
+compared with an independent source.** The target is architectural behaviour: registers, bus messages,
 arbitration order, processor bus cycles, error reporting and recovery. Electrical
 compatibility and the BIU's own undocumented latency are out of scope.
 
@@ -494,7 +494,7 @@ that depends on an entry carries an `ASSUMPTION:` comment with its number.
 | J4 | Table 7-1 lists Toggle as a BIU and MCU command; B-2 says n/a for the BIU, and B-1 to B-29 have no such command | MCU only |
 | J5 | State bit 7: the figure sets it to 1 at INIT, with 1 = memory and interconnect accesses disabled. The text says it is "reset" on a permanent module error, and p.8-7 calls it "Enable Local", cleared then | 1 = disabled. INIT gives 1, and a permanent module error sets it. How software first clears it is not explained; my-BIU access is assumed to work |
 | J6 | Activity bit 1: figure marks it hardware-only; the text says writing 0 clears it | Writable to 0 |
-| J7 | RMW queueing is only in P307. Queue depth and lock size are not given anywhere | Section 3.3. One lock per MCU ("the MCU is already locked", P307) |
+| J7 | RMW queueing is only in P307. Queue depth and lock size are not given anywhere | Section 3.3. A read joins the queue when it appears on the bus, not only when it is refused, and a read that finds others waiting sends RMW Enqueue instead of the read. Otherwise the first version of the RTL could hang: two processors, each with a locked access over the same two buses, took one lock each. One lock per MCU ("the MCU is already locked", P307) |
 | J8 | ICA describes Force Bad ECC but gives no encoding | P307's `1010LLLL`. It collides with no ICA code |
 | J9 | Interconnect write is `0101000B` in ICA F-5 and `0110000L` in P307 | ICA |
 | J10 | How a BIU matches interleave bits with its bus ID is not stated. Nor is the byte position of odd-length or odd-address data | Section 2.2 for selection. Data is packed: byte *n* of an access travels in data cycle *n*/2, on MACD7:0 if *n* is even, whatever its address. Table F-2 gives a reply of "1 or 2 bytes" one data cycle and no address condition, which only packing allows. So 16 bytes always take 8 cycles |
@@ -520,3 +520,15 @@ that depends on an entry carries an `ASSUMPTION:` comment with its number.
 | J30 | A register write in the same clock as a hardware change of the same field | The hardware change wins, and a new event wins over clearing. As in the 43205 (K16) |
 | J31 | How software is kept from changing the bus state in operation. The MCU has an enable bit for this, Diagnostic bit 12; the BIU's Diagnostic register has none, and its State register is listed as writable [B-11, 6-14] | Not kept from it. A write to State changes the bus state; ICA leaves the discipline to software |
 | J32 | Interleave mask 100 is reserved [B-22] | Treated as 000 |
+| J33 | What an N-local access does while State bit 7 disables requests, and how the IPC register is read then | The access does nothing, sets the bad access flag and is acknowledged [9-2]. The IPC register is then read and written inside the module, without a bus. The bad access flag is also set when an N-local request times out, and in a BIU whose bus goes out of use [9-2] |
+| J34 | The IPC register is accessed over buses 0 and 2 together [9-3], but MMAL/ and MMAH/ are only described for memory | Bus 0 uses MMAL/ and bus 2 MMAH/. The two copies of a message bit are cleared together, when both halves are done, so a retry between them loses no message |
+| J35 | Which BIU signals a new message on ICS between accesses | The one that answers for the IPC register (J16). A global message goes to every processor, the sender included |
+| J36 | What the processor sees if an error report cuts an access off while Disable Retry is set | The access ends without a bus error. Data may be wrong: "possibly returns corrupted data" [10-5] |
+| J37 | What a timeout does to the RMW queues. P307 does not mention timeouts | It counts as the end of that read or write, so all queues stay alike and the next BIU gets its turn |
+| J38 | A register request to this BIU that times out before the reply starts; a read of the IPC register just behind a message | The request is dropped. The read waits until the message is in the register |
+| J39 | A BIU reports, but its own receiver hears nothing because the line is stuck | At the last bit of the message it counts as an unreadable one, so the error cycle still ends and the line error follows in the next one |
+| J40 | A first message on BERL that no second one follows, for example noise that looks like a start bit | After 127 idle clocks the BIU sends the second message itself, as No Error from its own node. A normal cycle never waits that long |
+| J41 | The switching diagrams ask for "4WAY", but the BIU has no such bit, only the interleave mask | Four-way if mask bits 1 and 0 are both set: then both address bits choose a bus [Table B-5] |
+| J42 | How long CLRPUOUT stays active. DS shows the edge only | One clock. Software writes Clear PU while the processor of the module is idle |
+| J43 | What the BIU on bus 0 or 2 does with an IPC register access after its bus has been given up | Nothing; its partner carries out the whole access. If the bus is attached again later, its copy may still hold an old message, so the processor can see one message twice |
+| J44 | Table 5-5 marks BERLOUT/ as input and output, but no function of the input is described and Table 7-1 has no report for it | Output only. Master and checker both drive it, or the checker could not report |

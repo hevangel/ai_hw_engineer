@@ -783,7 +783,11 @@ module tb_intel_43205_bus;
                 one(OpWrite, {8'(Base + 8'(m)), w, 2'b11}, 1, 128'($urandom), m);
                 one(OpRead, {8'(Base + 8'(m)), w, 2'b00}, 4, 0, m);
                 one(OpForce, {8'(Base + 8'(m)), w, 2'b10}, 1, 0, m);
+                // Repeated after an error report, it does not complain about its own mark (K58).
                 e0 = n_erep[m]; u0 = n_eunc[m];
+                one(OpForce, {8'(Base + 8'(m)), w, 2'b10}, 1, 0, m);
+                tick(2);
+                check(n_erep[m] == e0 && n_eunc[m] == u0, "report of a repeated Force Bad ECC");
                 one(OpRead, {8'(Base + 8'(m)), w, 2'b00}, 4, 0, m);
                 tick(2);
                 check(n_erep[m] == e0 + 1 && n_eunc[m] == u0 + 1, "report of an uncorrectable error");

@@ -122,9 +122,10 @@ module intel_43204_access_map (
     // IPC accesses use buses 0 and 2. Bus 0 answers if its normal range is enabled, bus 2 if
     // its back-up range is. The other one only keeps its copy of the register up to date
     // (p.9-3). ASSUMPTION: J25. The same BIU answers for the processor ID.
+    // ASSUMPTION: J43. A BIU whose bus is out of use leaves the IPC register to the other.
     assign answers_local = (bus_id_i == 3'd0 && en) || (bus_id_i == 3'd2 && eb);
     assign local_reg = shape_ok && addr_i[23:21] == 3'b000 && addr_i[7:2] == 6'd0
-                     && (answers_local || (addr_i[1] && !bus_id_i[2] && !bus_id_i[0]));
+                     && (answers_local || (addr_i[1] && !bus_id_i[2] && !bus_id_i[0] && (en || eb)));
     assign answer_o  = kind_o != KindNone && (kind_o != KindLocal || answers_local);
 
     assign reg_o        = local_reg ? (addr_i[1] ? 5'h0C : 5'h0A) : addr_i[14:10];
