@@ -20,6 +20,7 @@ module k5_decode
     input  logic          flush,         // discard everything, continue at flush_eip
     input  logic [31:0]   flush_eip,
     input  fpst_t         flush_fst,
+    input  fpst_t         afst,          // retired x87 stack state
     input  logic          flush_arch,    // from retirement: RF applies to the next instruction
     input  logic          ev,            // with flush: enter microcode at ev_addr
     input  logic [11:0]   ev_addr,
@@ -185,11 +186,11 @@ module k5_decode
     uctx_t sc;
     always_comb begin
         sc = cc[0];
-        if (ev) begin sc = '0; sc.eip = flush_eip; sc.neip = ev_neip; sc.mrm = ev_mrm; sc.fst = flush_fst; sc.osz = 1; sc.asz = 1; sc.exc = 1; end
+        if (ev) begin sc = '0; sc.eip = flush_eip; sc.neip = ev_neip; sc.op = 8'hd9; sc.mrm = ev_mrm; sc.fst = flush_fst; sc.osz = 1; sc.asz = 1; sc.exc = 1; end
     end
     k5_useq useq (.clk, .rst_n, .kill(flush && !ev), .start((ustart && !halted_fault) || (flush && ev)), .sctx(sc), .sentry(ev ? ev_addr : ue),
                   .ready(room <= 4 && !flush && !ubr_bad), .ubr_ok, .ubr_bad, .ubr_addr, .idle(rob_empty && rn == 0), .srbusy(srb),
-                  .pe, .vm, .ssb, .tmpb, .tss32, .df, .pg, .nt, .vme, .pvi, .smm, .cpl, .iopl, .afst(flush_fst),
+                  .pe, .vm, .ssb, .tmpb, .tss32, .df, .pg, .nt, .vme, .pvi, .smm, .cpl, .iopl, .afst(afst),
                   .busy(uc_busy), .r(ur), .n(un));
 
     // ------------------------------------------------------------------
@@ -242,7 +243,10 @@ module k5_decode
         if (flush) begin
             cnt <= 0; tn <= 0; pt <= 0; eip <= flush_eip; fst <= flush_fst; halted_fault <= 0; first_rf <= flush_arch && rf;
         end
-        if (!rst_n) begin cnt <= 0; tn <= 0; pt <= 0; halted_fault <= 0; first_rf <= 0; end
+        if (!rst_n) begin
+            cnt <= 0; tn <= 0; pt <= 0; halted_fault <= 0; first_rf <= 0;
+            fst.top <= 0; fst.v <= 8'hff; for (int i = 0; i < 8; i++) fst.map[i] <= 3'(i);
+        end
     end
 
     // ROP queue

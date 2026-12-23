@@ -165,7 +165,7 @@ module k5_useq
         o.fpi = u.fpi; o.fpn = u.fpn; o.fop = {c.op[2:0], c.mrm};
         if (u.fpi) begin
             o.ea = !filled(u.a); o.eb = !filled(u.b);
-            o.ed = (u.dst == 74 || u.dst == 75) && filled(u.dst);
+            o.ed = (u.dst == 74 || u.dst == 75 || ((u.dst == 80 || u.dst == 81) && c.mrm == 8'hf4)) && filled(7'd74);
         end
         fs = c.fst;
         case (u.fst)
@@ -173,13 +173,19 @@ module k5_useq
             2: begin fs.v[fs.top] = 0; fs.top = fs.top + 3'd1; end
             3: begin fs.v[fs.top] = 0; fs.v[fs.top + 3'd1] = 0; fs.top = fs.top + 3'd2; end
             4: begin fs.v = 0; fs.top = 0; end
-            5: fs.v[fs.top + c.mrm[2:0]] = 0;
+            5: begin                     // FFREE; in the FXCH assist both registers become valid
+                fs.v[fs.top + c.mrm[2:0]] = c.exc;
+                if (c.exc) fs.v[fs.top] = 1;
+            end
             6: fs.top = fs.top + 3'd1;
             7: fs.top = fs.top - 3'd1;
             default: ;
         endcase
+        // A result (or the masked response to an empty operand) fills ST0.
+        if (u.fst == 0 && u.unit == U_FPU && u.dst == 81) fs.v[fs.top] = 1;
+        if (u.fst == 1 && u.dst == 75 && c.mrm == 8'hf4) fs.v[c.fst.top] = 1;       // FXTRACT writes two
         o.fst = u.last ? fs : c.fst;
-        o.fpw = u.last && u.fst != 0;
+        o.fpw = u.last && (u.fst != 0 || (u.unit == U_FPU && u.dst == 81));
         return o;
     endfunction
 

@@ -335,7 +335,7 @@ module k5_rob
     assign killq = bad || ubr_bad;
 
     always_comb begin
-        logic stop, grp, brt;
+        logic stop, grp, brt, fxchv;
         logic [2:0] k;
         logic [3:0] t;
         nkany = 0;
@@ -352,7 +352,7 @@ module k5_rob
         ret = 0; stop = pend || pwait; x_v = 0; x_vec = 0; x_err = 0; x_d = 0; x_mrm = 0; x_neip = 0; abortx = 0; trapx = 0; traceq = 0;
         do_flush = 0; do_ev = 0; stret = 0; we = 0; wa = 0; wd = 0; done = 0; eipv = 0; eipn = aeip; ceip = aeip; eipwn = eipw;
         iov = 0; ioin = 0; iop = 0; fpv = 0; fpop = 0; fpip = 0; fdv = 0; fda = 0; fdsn = 0; fxv = 0; fx = 0; fstv = 0; fstn = afst;
-        dr6bs = 0; dr6bd = 0; dr6set = 0; bn = bnd; dbgn = dbgacc; fpwait = 0; t_n = 0; t_f = '0; csrcn = aeip; brt = 0;
+        dr6bs = 0; dr6bd = 0; dr6set = 0; bn = bnd; dbgn = dbgacc; fpwait = 0; t_n = 0; t_f = '0; csrcn = aeip; brt = 0; fxchv = 0;
         afn = af; ufn = uf; grp = 0; k = 0;
         boundary = (bnd || shut) && !stop && !nkany && !nkset;
         // Interrupts, in priority order (TRM table 5-3)
@@ -415,6 +415,7 @@ module k5_rob
                         fpv = 1; fpop = w[j].r.fop; fpip = w[j].r.eip;
                         if (w[j].r.unit == U_LD) begin fdv = 1; fda = w[j].ea; fdsn = seg[w[j].r.seg < 13 ? w[j].r.seg : 4'd0].sel; end
                         if (w[j].r.unit == U_FPU && w[j].r.op != F_FILL) begin fxv = 1; fx = w[j].fx; end
+                        if (w[j].r.unit == U_BRU && w[j].r.op == B_FXCH) begin fxchv = 1; fx[8] = 0; end     // clears C1
                     end
                     if (w[j].r.fpw && !abortx) begin fstv = 1; fstn = w[j].r.fst; end
                     if ((w[j].r.unit == U_LD && w[j].r.op == L_IN) || (w[j].r.unit == U_ST && w[j].r.op == L_OUT)) begin
@@ -449,6 +450,7 @@ module k5_rob
             end
         end
 
+        if (fxchv && !fxv) begin fxv = 1; fx[12] = 1; end
         // Faults and debug traps
         if (x_v) begin
             do_ev = 1; bn = 0;

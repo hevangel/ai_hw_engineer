@@ -15,6 +15,7 @@ BASE = 0x10000
 DATA = 0x60000 if mode == 32 else 0x8000            # offset of the data window
 SPAN = 0x4000
 code = bytearray()
+inner = False
 W = mode // 8
 le = lambda v, n: (v & (1 << 8 * n) - 1).to_bytes(n, "little")
 r8 = lambda: rng.choice([0, 1, 2, 3, 0, 1, 2, 3, 4, 5, 6, 7])
@@ -260,8 +261,10 @@ def ins():
 
 
 def block(n, loop=False):
-    global code
+    global code, inner
     save, code = code, bytearray()
+    outer, inner = inner, inner or loop
+    loop = inner                                    # also for branches inside a loop
     for _ in range(n):
         for _ in range(50):
             mark = len(code)
@@ -273,6 +276,7 @@ def block(n, loop=False):
             code.extend(i)
             break
     body, code = bytes(code), save
+    inner = outer
     return body
 
 

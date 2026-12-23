@@ -86,7 +86,7 @@ module k5_core
     logic [2:0] q_pop;
     always_comb for (int i = 0; i < 4; i++) ibp_en[i] = |dr7[2*i +: 2] && dr7[16 + 4*i +: 4] == 0;
     k5_decode dec (.clk, .rst_n, .f_n, .f_b, .f_p, .f_pt, .f_ptgt, .f_take, .f_fault, .f_err, .f_addr,
-                   .flush, .flush_eip, .flush_fst, .flush_arch, .ev, .ev_addr, .ev_mrm, .ev_neip, .ubr_ok, .ubr_bad, .ubr_addr,
+                   .flush, .flush_eip, .flush_fst, .afst, .flush_arch, .ev, .ev_addr, .ev_mrm, .ev_neip, .ubr_ok, .ubr_bad, .ubr_addr,
                    .hold(halted || shut), .d(seg[S_CS].attr[10]), .ssb(seg[S_SS].attr[10]), .tmpb(seg[12].attr[10]), .tss32(seg[S_TR].attr[3]), .df(efl[10]), .pg(cr0[31]),
                    .nt(efl[14]), .vme(cr4[0]), .pvi(cr4[1] && pe && !vm && cpl == 3), .smm, .pe, .vm, .nofp(cr0[2] || cr0[3]), .mpts(cr0[1] && cr0[3]), .rf(efl[16]), .cpl, .iopl(efl[13:12]),
                    .csbase(seg[S_CS].base), .cslimit(seg[S_CS].limit), .ibp_en, .dr, .rob_empty, .srbusy, .q, .q_n, .q_pop, .uc_busy, .empty(dec_empty));

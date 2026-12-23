@@ -13,7 +13,7 @@ static const int SR[6] = {UC_X86_REG_ES, UC_X86_REG_CS, UC_X86_REG_SS, UC_X86_RE
 enum : uint32_t { CF = 1, PF = 4, AF = 16, ZF = 64, SF = 128, OF = 0x800, ARITH = 0x8d5 };
 
 // Flags the instruction leaves undefined
-static uint32_t undefined_flags(const uint8_t *p, uint32_t ecx) {
+static uint32_t undefined_flags(const uint8_t *p, uint32_t ecx, bool a32) {
     int i = 0;
     while (i < 14 && (p[i] == 0x66 || p[i] == 0x67 || p[i] == 0xf0 || p[i] == 0xf2 || p[i] == 0xf3 || p[i] == 0x26 || p[i] == 0x2e || p[i] == 0x36 ||
                       p[i] == 0x3e || p[i] == 0x64 || p[i] == 0x65)) i++;
@@ -37,7 +37,15 @@ static uint32_t undefined_flags(const uint8_t *p, uint32_t ecx) {
     if (op >= 0x80 && op <= 0x83 && (r == 1 || r == 4 || r == 6)) return AF;
     if (op == 0x84 || op == 0x85 || op == 0xa8 || op == 0xa9) return AF;
     if (op == 0xf6 || op == 0xf7) { if (r < 2) return AF; if (r == 4 || r == 5) return SF | ZF | AF | PF; if (r >= 6) return ARITH; }
-    if (op == 0xc0 || op == 0xc1) { int m = o[1], d = 0; if ((m >> 6) != 3) { d = (m >> 6) == 1 ? 1 : (m >> 6) == 2 || (m & 7) == 5 ? 4 : 0; if ((m & 7) == 4) d += 1 + ((m >> 6) == 0 && (o[2] & 7) == 5 ? 4 : 0); } return shift(o[2 + d]); }
+    if (op == 0xc0 || op == 0xc1) {
+        int m = o[1] >> 6, rm = o[1] & 7, d = 0;
+        for (int k = 0; k < i; k++) if (p[k] == 0x67) a32 = !a32;
+        if (m == 1) d = 1;
+        else if (m == 2) d = a32 ? 4 : 2;
+        else if (m == 0) d = a32 ? (rm == 5 ? 4 : 0) : (rm == 6 ? 2 : 0);
+        if (a32 && m != 3 && rm == 4) d += 1 + (m == 0 && (o[2] & 7) == 5 ? 4 : 0);
+        return shift(o[2 + d]);
+    }
     if (op == 0xd2 || op == 0xd3) return shift(ecx);
     if (op == 0xd0 || op == 0xd1) return shift(1);
     if (op == 0x27 || op == 0x2f) return OF;
@@ -48,7 +56,7 @@ static uint32_t undefined_flags(const uint8_t *p, uint32_t ecx) {
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
-    const char *image = nullptr;
+    const char *image = nullptr, *dump = nullptr;     // -dump: no comparison, write the memory at HLT
     uint64_t limit = 3000000, seed = 1;
     int verbose = 0, wt = 0, waits = 0, rnd = 0, x87 = 0, num = 3, den = 2;
     for (int i = 1; i < argc; i++) {
@@ -60,6 +68,7 @@ int main(int argc, char **argv) {
         else if (a == "-w") waits = atoi(argv[++i]);
         else if (a == "-r") { rnd = 1; seed = strtoull(argv[++i], 0, 10); }
         else if (a == "-x87") x87 = 1;
+        else if (a == "-dump") dump = argv[++i];
         else if (a == "-ratio") { num = atoi(argv[++i]); den = atoi(argv[++i]); }
         else if (a[0] != '+') image = argv[i];
     }
@@ -93,6 +102,13 @@ int main(int argc, char **argv) {
         clk.tick(bus, [&] { tn = t->t_n; for (int i = 0; i < 4; i++) tf[i] = t->t_fl[i]; });
         if (tn) last = clk.core;
         if (clk.core - last > 20000) { printf("no instruction for 20000 clocks, eip %08x\n", t->eip); bad = true; break; }
+        if (dump) {
+            if (!t->halted) continue;
+            printf("%lu clocks\n", (unsigned long)clk.core);
+            for (int i = 0; i < 2000; i++) clk.tick(bus, [] {});
+            std::ofstream(dump, std::ios::binary).write((const char *)bus.mem.data(), bus.mem.size());
+            return 0;
+        }
         if (!cmp && t->base[1] + t->eip == start && tn) {
             cmp = true; c0 = clk.core;
             umem = bus.mem;
@@ -115,7 +131,7 @@ int main(int argc, char **argv) {
             uint32_t csb = mode == 16 ? t->sel[1] * 16 : 0;
             const uint8_t *p = &umem[(csb + upc) & (SIZE - 1)];
             if (p[0] == 0xf4) { c1 = clk.core; break; }
-            uint32_t un = undefined_flags(p, ecx);
+            uint32_t un = undefined_flags(p, ecx, mode == 32);
             char s[100]; snprintf(s, sizeof s, "%08x: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x", upc, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9]);
             hist[n % 16] = s;
             if (verbose) printf("%8lu %s\n", (unsigned long)(clk.core - c0), s);

@@ -1,7 +1,10 @@
 ; x87 instructions that need more than three ROPs, control and state
 
 ; A pending stack fault of FXCH: empty registers become the default NaN
-assist: fault UD
+assist: fp mov FT0, -, ST0 %fpi         ; ends here when the exception is unmasked
+        fp mov FT1, -, STI %fpi
+        fp mov STI, -, FT0
+        fp mov ST0, -, FT1 %ffree %end %flush  ; in an assist: both registers valid
 
 .entry dc /0 mem
         lea T2, M %fpi
@@ -164,7 +167,7 @@ assist: fault UD
         fp stxm T0:T1, ST0 %fpi
         st.d SEG:[T2]{a}, T0
         st.d SEG:[T2+4]{a}, T1
-        fp stxe T3, ST0
+        fp stxe T3, ST0 %fpi
         st.w SEG:[T2+8]{a}, T3 %pop %end
 .entry df /2 mem
         lea T2, M %fpi
@@ -221,15 +224,15 @@ assist: fault UD
 .entry d9 /5.6 reg
         fp ldc STN, -, #6 %fpi %push %end
 .entry d9 /6.7 reg
-        nop %fpi %fincstp %end
+        fp mov FT0, -, FT0 %fpi %fincstp %end
 .entry d9 /6.6 reg
-        nop %fpi %fdecstp %end
+        fp mov FT0, -, FT0 %fpi %fdecstp %end
 .entry dd /0 reg
-        nop %fpi %ffree %end
+        fp mov FT0, -, FT0 %fpi %ffree %end
 .entry d9 /6.4 reg
         fp xexp FT0, ST0 %fpi
-        fp xsig FT1, ST0
-        fp mov ST0, -, FT0
+        fp xsig FT1, ST0 %fpi
+        fp mov ST0, -, FT0 %fpi
         fp mov STN, -, FT1 %fpi %push %end
 ; ---- Partial remainders
 .entry d9 /7.0 reg

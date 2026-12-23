@@ -106,6 +106,9 @@ module k5_fpu
         av = {ah, al};
         bv = hi.r.cc == 0 || hi.r.cc == 3 || hi.r.cc == 5 || hi.r.cc == 6 ? fv_t'({bh, bl}) : cvt(hi.r.cc, bh[31:0], bl[31:0], al[15:0]);
         a = cls(av); b = cls(bv);
+        // Denormal memory operands are normal numbers after the conversion.
+        if (hi.r.cc == 1 && bl[30:23] == 0 && bl[22:0] != 0) b.den = 1;
+        if (hi.r.cc == 2 && bh[30:20] == 0 && !b.z) b.den = 1;
         um = hi.r.um && !hi.r.fpi;      // microcode arithmetic: full precision, no exceptions
         lat = 3; iter = 0;
         case (op)
@@ -141,7 +144,7 @@ module k5_fpu
             if (op == F_MUL && lat == 6) mulbusy <= 1;
             c1 <= '{1'b1, lo.tag, hi.tag, lo.r.dv || hi.r.dv, um, um ? 2'd0 : fcw[11:10], um ? 2'd3 : fcw[9:8], um ? 6'h3f : fcw[5:0],
                     op, hi.r.cc, hi.r.ea, hi.r.eb, hi.r.ed, hi.r.sz};
-            a1 <= a; b1 <= b; ia <= al[31:0]; ib <= bl[31:0]; fin <= hi.f;
+            a1 <= a; b1 <= b; ia <= isint && lo.r.ahi ? {24'b0, al[15:8]} : al[31:0]; ib <= isint && lo.r.bhi ? {24'b0, bl[15:8]} : bl[31:0]; fin <= hi.f;
             if (op == F_ILD || op == F_LDC) b1.m <= op == F_LDC || hi.r.cc != 6 ? {32'b0, bl[31:0]} : {bh[31:0], bl[31:0]};
             if (op == F_BLD) begin b1.m <= {bh[31:0], bl[31:0]}; a1.m[15:0] <= al[15:0]; end
         end
@@ -418,7 +421,7 @@ module k5_fpu
         endcase
         // Exceptions found before the operation, in priority order
         if (!x2.raw && c1.op != F_XAM && c1.op != F_MOV && c1.op != F_CHS && c1.op != F_ABS && c1.op != F_LDC && c1.op != F_COM && c1.op != F_UCOM &&
-            c1.op != F_TST && c1.op != F_ILD) begin
+            c1.op != F_TST && c1.op != F_ILD && c1.op != F_BLD) begin
             if (une || (invop && !anynan)) begin x2.ex = 6'd1; x2.sp = 1; x2.sv = INDEF; x2.c1 = 0; end
             else if (anynan) begin
                 x2.ex = 0; x2.ex[0] = a1.snan || (two && b1.snan); x2.sp = 1; x2.c1 = 0;
@@ -432,7 +435,7 @@ module k5_fpu
         end else if (invop) begin x2.ex = 6'd1; x2.c1 = 0; end
         // Stack faults
         if ((c1.ea && c1.op != F_XAM) || c1.eb || c1.ed) begin
-            x2.ex = 6'd1; x2.sf = 1; x2.c1 = c1.ed; x2.sp = 1; x2.sv = INDEF;
+            x2.ex = 6'd1; x2.sf = 1; x2.c1 = c1.ed && !c1.eb && !(c1.ea && c1.op != F_XAM); x2.sp = 1; x2.sv = INDEF;
             if (x2.ccv) x2.cc = 3'b111;
             if (x2.raw) case (c1.op)
                 F_STS: x2.rlo = 32'hffc00000;
@@ -445,6 +448,8 @@ module k5_fpu
                 default: ;
             endcase
         end
+        // Without a remainder C2 is cleared, so that reduction loops end.
+        if ((c1.op == F_REM || c1.op == F_REM1) && x2.sp) x2.cc = 3'b010;
         if (c1.um) begin x2.ex = 0; x2.sf = 0; end
     end
     logic mvraw, araw, krd;
@@ -572,7 +577,7 @@ module k5_fpu
                     end
                     F_REM, F_REM1: begin
                         if (!x2.sp) begin
-                            if (a1.inf || b1.z) begin iskip <= 1; si.sp <= 1; si.sv <= INDEF; si.ex <= 6'd1; end
+                            if (a1.inf || b1.z) begin iskip <= 1; si.sp <= 1; si.sv <= INDEF; si.ex <= 6'd1; si.cc <= 3'b010; end
                             else if (a1.z || b1.inf || dexp < (c1.op == F_REM1 ? -18'sd1 : 18'sd0)) begin
                                 iskip <= 1; si.ccv <= 1; si.cc <= 0; si.full <= 1; si.s <= a1.s; si.m <= a1.m; si.e <= {3'b0, a1.e};
                                 if (a1.z) begin si.sp <= 1; si.sv <= '{a1.s, a1.e, a1.m}; end

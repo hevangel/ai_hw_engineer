@@ -188,7 +188,7 @@ module k5_sreg
         if (fxv) begin
             fexc <= fexc | fx[5:0];
             if (fx[6]) fsf <= 1;
-            if (fx[11]) fcc3 <= {fx[10], fx[9], fx[7]};
+            if (fx[11]) fcc3 <= {fx[10], fx[9], fx[7]}; else if (fx[9]) fcc3[1] <= 0;
             if (fx[12]) fc1 <= fx[8];
         end
         if (fstv) afst <= fstn;
