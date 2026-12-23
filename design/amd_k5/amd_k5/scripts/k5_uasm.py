@@ -15,6 +15,8 @@ import re
 import sys
 from pathlib import Path
 
+import k5_fprom
+
 ROOT = Path(__file__).resolve().parent.parent
 FIELDS = [("kind", 2), ("unit", 3), ("op", 6), ("sz", 3), ("bz", 3), ("dst", 7), ("a", 7), ("b", 7), ("bi", 1), ("isel", 4),
           ("imm", 32), ("seg", 4), ("aw", 2), ("m", 1), ("fw", 4), ("fr", 4), ("cc", 4), ("last", 1), ("flush", 1), ("ser", 1),
@@ -47,6 +49,7 @@ def numbers():
 
 
 N = numbers()
+N.update({"C_" + k: v for k, v in k5_fprom.NAMES.items()})
 ALU = {k[2:].lower(): v for k, v in N.items() if k.startswith("A_") and k != "A_CMP"}
 ALU0 = {"adc", "sbb", "cmc", "clc", "stc", "lahf", "sahf", "daa", "das", "aaa", "aas", "divh", "divu", "divs", "divr", "rdfl", "wrfl",
         "szp", "arpl", "bitoff"}

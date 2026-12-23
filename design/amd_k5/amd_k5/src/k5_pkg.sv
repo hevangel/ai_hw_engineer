@@ -167,7 +167,8 @@ package k5_pkg;
         logic        nul;       // no valid descriptor
     } seg_t;
 
-    // Result bus
+    // Result buses: 0 ALU 0, 1 ALU 1, 2 load/store 0, 3 load/store 1 or FPU
+    // low half, 4 branch unit or FPU high half
     typedef struct packed {
         logic        v;
         logic [3:0]  tag;
@@ -176,6 +177,9 @@ package k5_pkg;
         logic        fault;
         logic [4:0]  vec;
         logic [15:0] err;
+        logic [3:0]  dbg;       // data breakpoints hit
+        logic        fp;        // from the FPU: already in the internal format
+        logic [13:0] fx;        // {abort, C1 valid, C3 C2 C0 valid, C3, C2, C1, C0, SF, PE, UE, OE, ZE, DE, IE}
     } res_t;
 
     // Reservation station entry: operands or the tags of their producers
@@ -184,6 +188,7 @@ package k5_pkg;
         logic [3:0]  tag;
         rop_t        r;
         logic        ar, br, fr;        // operand present
+        logic        ac, bc;            // operand converted to the FPU format
         logic [3:0]  at, bt, ft;
         logic [40:0] a, b;
         logic [5:0]  f;
@@ -200,6 +205,73 @@ package k5_pkg;
     } iss_t;
 
     // ------------------------------------------------------------------
+    // Load/store unit <-> memory unit. An access never crosses a quadword.
+    typedef struct packed {
+        logic        v;
+        logic        rd, wr;    // read data; check write permission
+        logic        io, lock, phys;
+        logic        split;     // part of a misaligned access
+        logic        out;       // I/O write
+        logic        spec;      // older ROPs are unresolved: answer from TLB and cache or refuse
+        logic        user;
+        logic [31:0] la;
+        logic [3:0]  n;         // bytes
+        logic [31:0] data;
+    } dreq_t;
+    typedef struct packed {
+        logic        v;
+        logic        nack;
+        logic        fault;     // page fault
+        logic [2:0]  err;
+        logic [31:0] data;
+        logic [31:0] pa;
+        logic        pcd, pwt;
+    } drsp_t;
+    typedef struct packed {
+        logic        v;
+        logic [31:0] pa;
+        logic [31:0] la;
+        logic [3:0]  n;
+        logic [63:0] data;
+        logic        lock, last, split;
+        logic        pcd, pwt;
+    } creq_t;
+    // Fetch unit <-> memory unit. A cacheable line comes in four beats,
+    // requested quadword first; otherwise one quadword.
+    typedef struct packed {
+        logic        v;
+        logic [31:3] la;
+        logic        user;
+    } ireq_t;
+    typedef struct packed {
+        logic        beat;
+        logic [1:0]  q;         // quadword in the line
+        logic [63:0] data;
+        logic        nc;        // not cacheable: this quadword only
+        logic        done;
+        logic        ihit;      // the line is in the cache: restore the linear tag of `way`
+        logic [1:0]  way;
+        logic        fault;
+        logic [2:0]  err;
+        logic [31:5] pa;
+        logic        us;
+    } irsp_t;
+    // Branch prediction written by the branch unit
+    typedef struct packed {
+        logic        v;
+        logic        taken;
+        logic [31:0] la;        // last byte of the branch
+        logic [31:0] tgt;
+    } bpu_t;
+    // Linear tag of a data cache line
+    typedef struct packed {
+        logic        v;
+        logic [20:0] tag;       // linear address 31:11
+        logic        us, rw, d; // accessible to users, writable, dirty bit set
+        logic        pwt, pcd;
+    } ltag_t;
+
+    // ------------------------------------------------------------------
     // Bus unit request, one at a time
     typedef enum logic [3:0] {
         BR_READ, BR_FILL, BR_WRITE, BR_WB, BR_IOR, BR_IOW, BR_INTA, BR_SPEC, BR_CODE, BR_CODEFILL
@@ -214,6 +286,34 @@ package k5_pkg;
         logic        split;     // misaligned locked operation: SCYC
         logic        pcd, pwt;
     } bus_req_t;
+
+    // Bus unit answer (core clock domain)
+    typedef struct packed {
+        logic        beat;      // one quadword, requested one first
+        logic [1:0]  q;
+        logic [63:0] data;
+        logic        nc;        // KEN# was high: a single transfer
+        logic        wt;        // WB/WT# was low
+        logic        done;
+    } bus_rsp_t;
+    // Inquire cycle and its answer
+    typedef struct packed {
+        logic        v;
+        logic [31:5] pa;
+        logic        inv;
+    } snq_t;
+    typedef struct packed {
+        logic        hit, hitm;
+        logic [255:0] line;
+    } snr_t;
+    // Cache-wide operations and bus cycles without a memory operand
+    typedef enum logic [2:0] {X_INVD, X_WBINVD, X_BUS, X_INTA, X_SYNC} xop_t;
+    typedef struct packed {
+        logic        v;
+        xop_t        op;
+        logic [7:0]  be;
+        logic [31:0] addr;
+    } xreq_t;
 
     function automatic logic cond(input logic [3:0] cc, input logic [5:0] f);
         logic r;

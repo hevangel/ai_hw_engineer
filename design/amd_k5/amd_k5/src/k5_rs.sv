@@ -17,9 +17,10 @@ module k5_rs
     always_comb for (int i = 0; i < N; i++) live[i] = e[i].v && !kill[e[i].tag];
     function automatic rs_t snoop(input rs_t x, input res_t [4:0] rb);
         snoop = x;
+        snoop.ac = x.ar; snoop.bc = x.br;
         for (int k = 0; k < 5; k++) if (rb[k].v) begin
-            if (!x.ar && x.at == rb[k].tag) begin snoop.a = rb[k].d; snoop.ar = 1; end
-            if (!x.br && x.bt == rb[k].tag) begin snoop.b = rb[k].d; snoop.br = 1; end
+            if (!x.ar && x.at == rb[k].tag) begin snoop.a = rb[k].d; snoop.ar = 1; snoop.ac = rb[k].fp; end
+            if (!x.br && x.bt == rb[k].tag) begin snoop.b = rb[k].d; snoop.br = 1; snoop.bc = rb[k].fp; end
             if (!x.fr && x.ft == rb[k].tag) begin snoop.f = rb[k].f; snoop.fr = 1; end
         end
     endfunction
