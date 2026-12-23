@@ -215,7 +215,7 @@ module k5_mem
             S_DP: if (step) begin
                 ds.pa = pa; ds.pcd = at.pcd; ds.pwt = at.pwt;
                 rdw_from_line(ds.data);
-                if (dq.lock && dq.rd) ;
+                if (dq.lock && dq.rd) twe = dh.hit;
                 else if (dh.hit || !dq.rd) begin
                     ds.v = 1;
                     if (dh.hit && !dq.phys && !ddc) begin       // tag recovery
@@ -239,7 +239,7 @@ module k5_mem
                 bv = !fdone && !vnew; bq.op = BR_FILL; bq.addr = pa; bq.be = 8'hff;
                 ds.pa = pa; ds.pcd = at.pcd; ds.pwt = at.pwt; ds.data = 32'(fb >> {pa[4:0], 3'b0});
                 if (first && fbv != 0) ds.v = 1;
-                mway = vnew ? vway : vq;
+                mway = vnew ? vway : vq; if (vnew && step) twe = 1;
                 if (fdone && step && !fnc && !finv) begin
                     dwe = 1; dbe = '1; dwd = fb;
                     twe = 1; twd = '{!dq_phys && !ddc, wla[31:11], at.us, at.rw, at.d, at.pwt, at.pcd};
@@ -247,7 +247,7 @@ module k5_mem
             end
             S_CFILL: begin                             // write allocation
                 bv = !fdone && !vnew; bq.op = BR_FILL; bq.addr = pa; bq.be = 8'hff;
-                mway = vnew ? vway : vq;
+                mway = vnew ? vway : vq; if (vnew && step) twe = 1;
                 if (fdone && step && !fnc && !finv) begin
                     dwe = 1; dbe = '1; dwd = fb;
                     twe = 1; twd = '0;                 // the linear tag is restored by the next access
@@ -276,11 +276,13 @@ module k5_mem
             S_WALK1U, S_WALK2U: begin                  // locked read-modify-write of the table entry
                 bv = !fdone; bq.op = first ? BR_READ : BR_WRITE; bq.addr = pteadr; bq.be = pteadr[2] ? 8'hf0 : 8'h0f; bq.lock = 1; bq.last = !first;
                 bq.data = {2{st == S_WALK1U ? pde : pte}};
+                mset = pteadr[10:5]; mway = wh.way; twe = fdone && step && wh.hit;
             end
             S_WFILL: if (isf) begin
                 if (step && werr[3]) begin iack = 1; is.done = 1; is.fault = 1; is.err = werr[2:0]; end
             end else if (step && werr[3]) begin ds.v = 1; ds.fault = 1; ds.err = werr[2:0]; end
-            S_IP: if (step && ih[2]) begin is.done = 1; is.ihit = 1; is.way = ih[1:0]; is.us = at.us; is.pa = pa[31:5]; end
+            S_IP: if (step && !ih[2]) twe = dh.hit;
+            else if (step) begin is.done = 1; is.ihit = 1; is.way = ih[1:0]; is.us = at.us; is.pa = pa[31:5]; end
             S_IBUS: begin
                 bv = !fdone; bq.op = cd || at.pcd || dic ? BR_CODE : BR_CODEFILL; bq.addr = pa; bq.be = 8'hff;
                 is.beat = bs.beat; is.q = bs.q; is.data = bs.data; is.nc = bs.nc; is.pa = pa[31:5]; is.us = at.us;
@@ -293,7 +295,7 @@ module k5_mem
             end
             S_XWB: begin mset = xi[7:2]; mway = xi[1:0]; if (xi[8]) begin inva = step; xdone = step; end end
             S_XBUS: begin
-                bv = !fdone; bq.op = xq.op == X_INTA ? BR_INTA : BR_SPEC; bq.addr = xq.addr; bq.be = xq.be;
+                bv = !fdone; bq.op = xq.op == X_INTA ? BR_INTA : BR_SPEC; bq.addr = xq.addr; bq.be = xq.be; bq.data = {32'b0, xq.data};
                 if (fdone && step) xdone = 1;
             end
             default: ;
@@ -302,7 +304,7 @@ module k5_mem
         // Inquire cycles
         sr = '0;
         if (sn.v) begin
-            mset = snpa[10:5]; mway = sh.way;
+            mset = snpa[10:5]; mway = sh.way; dwe = 0; twe = sn.inv && sh.hit; twd = '0;
             sr.hit = sh.hit || si[2] || (wbv && wba == snpa) || pcs != 0;
             sr.hitm = (sh.hit && sh.st == MM) || (wbv && wba == snpa);
             sr.line = wbv && wba == snpa ? wbd : mline;

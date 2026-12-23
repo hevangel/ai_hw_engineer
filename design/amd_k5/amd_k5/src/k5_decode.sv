@@ -23,6 +23,8 @@ module k5_decode
     input  logic          flush_arch,    // from retirement: RF applies to the next instruction
     input  logic          ev,            // with flush: enter microcode at ev_addr
     input  logic [11:0]   ev_addr,
+    input  logic [7:0]    ev_mrm,        // ModR/M byte and next EIP for the assist
+    input  logic [31:0]   ev_neip,
     input  logic          ubr_ok, ubr_bad,
     input  logic [11:0]   ubr_addr,
     input  logic          hold,          // halted or stopped: no decoding
@@ -183,14 +185,21 @@ module k5_decode
     uctx_t sc;
     always_comb begin
         sc = cc[0];
-        if (ev) begin sc = '0; sc.eip = flush_eip; sc.neip = flush_eip; sc.fst = flush_fst; sc.osz = 1; sc.asz = 1; sc.exc = 1; end
+        if (ev) begin sc = '0; sc.eip = flush_eip; sc.neip = ev_neip; sc.mrm = ev_mrm; sc.fst = flush_fst; sc.osz = 1; sc.asz = 1; sc.exc = 1; end
     end
     k5_useq useq (.clk, .rst_n, .kill(flush && !ev), .start((ustart && !halted_fault) || (flush && ev)), .sctx(sc), .sentry(ev ? ev_addr : ue),
-                  .ready(room <= 4 && !flush && !ubr_bad), .ubr_ok, .ubr_bad, .ubr_addr, .idle(rob_empty && rn == 0), .srbusy,
+                  .ready(room <= 4 && !flush && !ubr_bad), .ubr_ok, .ubr_bad, .ubr_addr, .idle(rob_empty && rn == 0), .srbusy(srb),
                   .pe, .vm, .ssb, .tmpb, .tss32, .df, .pg, .nt, .vme, .pvi, .smm, .cpl, .iopl, .afst(flush_fst),
                   .busy(uc_busy), .r(ur), .n(un));
 
     // ------------------------------------------------------------------
+    // Special register writes that have not taken effect
+    logic srb;
+    always_comb begin
+        srb = srbusy;
+        for (int i = 0; i < 8; i++) if (4'(i) < rn && rq[i].unit == U_BRU && rq[i].op == B_WRSR) srb = 1;
+    end
+
     // Byte queue update
     logic [4:0] eaten, left, free;
     assign eaten = halted_fault ? 5'd0 : eat;

@@ -313,7 +313,16 @@ package k5_pkg;
         xop_t        op;
         logic [7:0]  be;
         logic [31:0] addr;
+        logic [31:0] data;
     } xreq_t;
+    // Requests of the retirement unit to the system unit
+    typedef enum logic [2:0] {C_NONE, C_FLUSH, C_STOP, C_PRDY, C_SHUT, C_TRACE} creqop_t;
+    // Array access through MSR 82h
+    typedef struct packed {
+        logic        v, w;
+        logic [31:0] ptr;
+        logic [31:0] data;
+    } areq_t;
 
     function automatic logic cond(input logic [3:0] cc, input logic [5:0] f);
         logic r;

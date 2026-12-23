@@ -9,7 +9,7 @@ One line holds one ROP or sequencer operation:
 v operand size, s stack, a address, o byte or v by opcode bit 0. Memory
 operands are SEG:[reg+reg+imm]{w} with w = a, s or t (S_TMP) for the address
 width (32 bits without it), or M, the memory operand of the instruction.
-`.entry` lines give the opcodes that start at the next label.
+`.entry` lines give the opcodes that start at the next instruction.
 """
 import re
 import sys
@@ -134,6 +134,11 @@ class Asm:
             text = m[2]
             if not text:
                 return
+        if self.pending:                # code without a label of its own
+            name = "op_" + re.sub(r"\W+", "_", self.pending[0])
+            self.labels[name] = len(self.words)
+            self.entries += [(e, name) for e in self.pending]
+            self.pending = []
         text, *attributes = [t.strip() for t in text.split("%")]
         op, _, rest = text.partition(" ")
         args = [a.strip() for a in rest.split(",")] if rest.strip() else []
@@ -287,7 +292,7 @@ class Asm:
                     w["a"] = self.reg(args[1])
                 if len(args) > 2:
                     self.operand_b(w, args[2])
-            if op in ("rcl", "rcr", "adc", "sbb", "cmc", "lahf", "rdfl") or (op in ALU1 and flags and op not in ("movsx", "sign", "bswap", "bt")):
+            if op in ("rcl", "rcr", "adc", "sbb", "cmc", "lahf", "rdfl", "daa", "das", "aaa", "aas") or (op in ALU1 and flags and op not in ("movsx", "sign", "bswap", "bt")):
                 w["fr"] = G_U if "!" in flags else G_ALL
             if op == "carry":
                 w["fr"] = G_CF

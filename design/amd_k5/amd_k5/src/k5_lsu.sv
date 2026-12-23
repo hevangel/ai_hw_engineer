@@ -21,6 +21,7 @@ module k5_lsu
     input  logic        de,
     // Results
     output res_t        r0, r1,
+    output logic [1:0][31:0] rea,       // effective addresses of the results
     output logic [15:0] sdok,           // store data present, by tag
     output logic        nkset,          // a request that must not be repeated started
     output logic [3:0]  nktag,
@@ -58,7 +59,7 @@ module k5_lsu
         logic [31:0] a, b, last;
         logic [3:0] sg;
         seg_t s;
-        logic wr, lim, bad, user_seg;
+        logic wrt, lim, bad, user_seg;
         agen = '0;
         a = x.r.ahi ? {24'b0, x.a[15:8]} : x.a[31:0];
         b = x.b[31:0];
@@ -80,14 +81,14 @@ module k5_lsu
         if (agen.io) agen.la[31:16] = 0;
         agen.v = x.v && x.ar && (x.r.unit == U_ST && x.r.op != L_OUT || x.br);
         // Protection
-        wr = x.r.unit == U_ST || agen.rmw || agen.probe;
+        wrt = x.r.unit == U_ST || agen.rmw || agen.probe;
         last = agen.ea + 32'(agen.n) - 32'd1;
         user_seg = sg <= S_GS;
         lim = agen.ea > s.limit || last > s.limit || last < agen.ea;
         if (s.attr[3:2] == 2'b01 && s.attr[4])       // expand-down data
             lim = agen.ea <= s.limit || last < agen.ea || (!s.attr[10] && last > 32'hffff);
-        bad = user_seg && (s.nul || (pmode && (wr ? s.attr[3] || !s.attr[1] : s.attr[3] && !s.attr[1])));
-        if (user_seg && sg == S_CS && wr && !pmode) bad = 0;
+        bad = user_seg && (s.nul || (pmode && (wrt ? s.attr[3] || !s.attr[1] : s.attr[3] && !s.attr[1])));
+        if (user_seg && sg == S_CS && wrt && !pmode) bad = 0;
         if (sg == S_LDT && s.nul) lim = 1;
         if (!agen.lea && !agen.io && !agen.std && sg != S_PHYS && sg != S_FLAT && (lim || bad)) begin
             agen.fault = 1;
@@ -105,13 +106,14 @@ module k5_lsu
             logic [31:0] m;
             rw = dr7[16 + 4*i +: 2]; ln = dr7[18 + 4*i +: 2];
             m = ln == 0 ? 32'd0 : ln == 1 ? 32'd1 : 32'd3;
-            if (|dr7[2*i +: 2] && rw != 0 && (agen.io ? rw == 2 && de : rw == 3 || (rw == 1 && wr)) &&
+            if (|dr7[2*i +: 2] && rw != 0 && (agen.io ? rw == 2 && de : rw == 3 || (rw == 1 && wrt)) &&
                 (dr[i] & ~m) <= agen.la + 32'(agen.n) - 32'd1 && (dr[i] | m) >= agen.la) agen.dbg[i] = 1;
         end
     endfunction
     ag_t [1:0] g;
     assign g[0] = agen(h[0]);
     assign g[1] = agen(h[1]);
+    assign rea = {g[1].ea, g[0].ea};
 
     // ------------------------------------------------------------------
     // Store buffer: entry 0 is the oldest
@@ -183,14 +185,14 @@ module k5_lsu
         endcase
     endfunction
 
+    // First head: one pass
+    assign nl = 3'(4'd8 - {1'b0, g[0].la[2:0]});
+    assign split0 = {1'b0, g[0].la[2:0]} + 4'(g[0].n) > 4'd8 && !g[0].lea && !g[0].std;
+    assign n0 = !split0 ? g[0].n : part ? g[0].n - nl : nl;
+    assign la0 = part ? {g[0].la[31:3] + 29'd1, 3'b0} : g[0].la;
+    assign cla[0] = la0;
+    assign cla[1] = g[1].la;
     always_comb begin
-        // First head: one pass
-        nl = 3'(4'd8 - {1'b0, g[0].la[2:0]});
-        split0 = {1'b0, g[0].la[2:0]} + 4'(g[0].n) > 4'd8 && !g[0].lea && !g[0].std;
-        n0 = !split0 ? g[0].n : part ? g[0].n - nl : nl;
-        la0 = part ? {g[0].la[31:3] + 29'd1, 3'b0} : g[0].la;
-        cla[0] = la0;
-        cla[1] = g[1].la;
         oldh = old[h[0].tag];
         f0 = look(g[0].la, g[0].n);
         f1 = look(g[1].la, g[1].n);

@@ -102,7 +102,7 @@ module k5_biu
     logic [1:0] order;
     assign order = snoop || rq.op == BR_WB ? n : rq.addr[4:3] ^ n;
     logic can;                          // a new cycle may start
-    assign can = boff_n && !boffq && !hlda && !(hold && !lkact);
+    assign can = boff_n && boffq && !hlda && !(hold && !lkact);
     logic lkact;                        // inside a locked sequence
     logic [63:0] dout;
     assign dout = snoop ? wline[{n, 6'b0} +: 64] : rq.op == BR_WB ? rl[{n, 6'b0} +: 64] : rq.data;

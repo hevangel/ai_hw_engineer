@@ -1,0 +1,155 @@
+// 64-bit bus model for the K5: memory with optional ROM window, wait states,
+// bursts in the 486/Pentium order, and hooks for I/O and special cycles.
+#pragma once
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <vector>
+#include "Vtb_k5.h"
+#include "verilated.h"
+
+struct Rng {
+    uint64_t s;
+    explicit Rng(uint64_t seed = 1) : s(seed * 0x9e3779b97f4a7c15ull + 1) {}
+    uint32_t next() { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return uint32_t(s >> 16); }
+    uint32_t below(uint32_t n) { return next() % n; }
+};
+
+struct K5Bus {
+    Vtb_k5 *t;
+    std::vector<uint8_t> mem;
+    std::vector<uint8_t> rom;            // mapped below 4 GB and below 1 MB
+    Rng rng{1};
+    int waits = 0;                       // wait states before the first transfer
+    int burst_waits = 0;
+    bool random_waits = false;
+    bool writeback = true;
+    uint64_t bus_clocks = 0, cycles = 0, bursts = 0, writebacks = 0, codefills = 0;
+    std::function<uint64_t(uint32_t, uint8_t)> io_read = [](uint32_t, uint8_t) { return ~0ull; };
+    std::function<void(uint32_t, uint8_t, uint64_t)> io_write = [](uint32_t, uint8_t, uint64_t) {};
+    std::function<bool(uint32_t, uint8_t, uint64_t *, bool)> mmio;   // true when it took the access
+    std::function<void(uint8_t, uint32_t, uint64_t)> special = [](uint8_t, uint32_t, uint64_t) {};
+    std::function<uint8_t()> inta = [] { return uint8_t(0xff); };
+    std::function<bool(uint32_t)> cacheable = [](uint32_t a) { return a < 0xa0000 || (a >= 0x100000 && a < 0xf0000000u); };
+    bool trace = false;
+    // Cycle in progress
+    bool active = false, burst = false, iswr = false;
+    int beat = 0, wait = 0, inta_n = 0;
+    uint32_t addr = 0;
+    uint8_t be = 0;
+    int mio = 0, dc = 0, wr = 0, cache = 0;
+
+    K5Bus(Vtb_k5 *top, size_t size) : t(top), mem(size) {}
+
+    uint8_t *at(uint32_t a) {
+        if (!rom.empty()) {
+            if (a >= 0u - uint32_t(rom.size())) return &rom[a + uint32_t(rom.size())];
+            if (a < 0x100000 && a >= 0x100000 - rom.size()) return &rom[a - (0x100000 - uint32_t(rom.size()))];
+        }
+        return a < mem.size() ? &mem[a] : nullptr;
+    }
+    bool isrom(uint32_t a) const {
+        return !rom.empty() && (a >= 0u - uint32_t(rom.size()) || (a < 0x100000 && a >= 0x100000 - rom.size()));
+    }
+    uint64_t rd(uint32_t a, uint8_t en) {
+        uint64_t v = ~0ull;
+        if (mmio && mmio(a, en, &v, false)) return v;
+        uint8_t *p = at(a & ~7u);
+        if (p) memcpy(&v, p, 8);
+        return v;
+    }
+    void wrq(uint32_t a, uint8_t en, uint64_t v) {
+        if (mmio && mmio(a, en, &v, true)) return;
+        if (isrom(a)) return;
+        uint8_t *p = at(a & ~7u);
+        if (p) for (int i = 0; i < 8; i++) if (en >> i & 1) p[i] = uint8_t(v >> (8 * i));
+    }
+    static uint8_t parity(uint64_t v) {
+        uint8_t p = 0;
+        for (int i = 0; i < 8; i++) p |= uint8_t(__builtin_parity(unsigned(v >> (8 * i)) & 0xff) << i);
+        return p;
+    }
+    // Called after each rising CLK edge has been evaluated: looks at the pins
+    // the K5 drives in this clock and sets the inputs for the next edge.
+    void clock() {
+        bus_clocks++;
+        t->brdy_n = 1; t->ken_n = 1; t->wbwt = 0;
+        if (active) {
+            if (!t->c_oe) { active = false; return; }           // BOFF#
+            if (wait > 0) wait--;
+            else transfer();
+        } else if (!t->ads_n && t->c_oe) start();
+    }
+    void start() {
+        active = true; beat = 0; cycles++;
+        addr = t->a_o; be = uint8_t(~t->be_n);
+        mio = t->mio; dc = t->dc; wr = t->wr; cache = !t->cache_n;
+        iswr = wr;
+        bool ken = !wr && cache && mio && cacheable(addr) && !(mmio && mmio(addr, 0, nullptr, false));
+        burst = wr ? cache : ken;
+        if (burst) { bursts++; if (wr) writebacks++; else if (!dc) codefills++; }
+        kenq = ken;
+        wait = random_waits ? int(rng.below(4)) : waits;
+        if (trace) printf("  bus %s %s %08x be=%02x %s%s\n", mio ? "mem" : "io ", wr ? "wr" : "rd", addr, be, burst ? "burst " : "", !t->lock_n ? "lock" : "");
+    }
+    bool kenq = false;
+    void transfer() {
+        uint32_t a = burst ? (wr ? addr + 8 * beat : (addr & ~31u) | ((addr ^ uint32_t(8 * beat)) & 24)) : addr;
+        t->brdy_n = 0; t->ken_n = !kenq; t->wbwt = writeback;
+        if (!wr) {
+            uint64_t v;
+            if (mio) v = rd(a, be);
+            else if (dc) v = io_read(addr | __builtin_ctz(be), be);
+            else v = inta_n++ & 1 ? inta() : 0;
+            t->d_i = v; t->dp_i = parity(v);
+            if (trace) printf("      data %016lx\n", (unsigned long)v);
+        } else done_write = true;
+        waddr = a;
+        beat++;
+        if (!burst || beat == 4) active = false;
+        else wait = random_waits ? int(rng.below(3)) : burst_waits;
+    }
+    bool done_write = false;
+    uint32_t waddr = 0;
+    // Write data is taken at the rising edge that ends the transfer.
+    void sample() {
+        if (!done_write) return;
+        done_write = false;
+        uint64_t v = t->d_o;
+        if (trace) printf("      data %016lx\n", (unsigned long)v);
+        if (mio) wrq(waddr, burst ? 0xff : be, v);
+        else if (dc) io_write(addr | __builtin_ctz(be), be, v);
+        else special(be, addr, v);
+    }
+};
+
+// CLK and processor clock with the ratio num:den, edges aligned
+struct K5Clock {
+    Vtb_k5 *t;
+    int num = 3, den = 2;                // processor clocks per bus clocks
+    uint64_t core = 0;
+    int phase = 0;
+    explicit K5Clock(Vtb_k5 *top) : t(top) {}
+    // One processor clock; returns true when CLK rose with it
+    bool tick(K5Bus &bus, const std::function<void()> &before) {
+        t->cclk = 0; t->clk = 0; t->eval();
+        before();
+        // CLK rises den times in num processor clocks
+        bool rise = (phase + 1) * den / num != phase * den / num;
+        phase = (phase + 1) % num;
+        if (rise) bus.sample();
+        t->cclk = 1; t->clk = rise; t->eval();
+        if (rise) bus.clock();
+        core++;
+        return rise;
+    }
+    void reset(K5Bus &bus) {
+        t->reset = 1; t->init = 0; t->flush_n = 1; t->smi_n = 1; t->nmi = 0; t->intr = 0; t->stpclk_n = 1; t->rs_n = 1; t->ignne_n = 1; t->a20m_n = 1;
+        t->brdy_n = 1; t->ken_n = 1; t->na_n = 1; t->wbwt = 1; t->boff_n = 1; t->ahold = 0; t->hold = 0; t->eads_n = 1; t->inv = 0; t->ewbe_n = 0;
+        t->pen_n = 1; t->buschk_n = 1; t->a_i = 0; t->ap_i = 0; t->d_i = 0; t->dp_i = 0;
+        for (int i = 0; i < 30; i++) tick(bus, [] {});
+        t->reset = 0;
+    }
+};

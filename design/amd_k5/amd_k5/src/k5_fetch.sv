@@ -145,6 +145,7 @@ module k5_fetch
     always_comb begin
         logic [63:0][7:0] b;
         logic [63:0] bv;
+        logic [511:0] sb;
         logic oka;
         i0v = 0; i1v = 0; i0 = 0; i1 = 0;
         for (int i = 0; i < 2; i++) if (pc[i].v) begin
@@ -158,7 +159,9 @@ module k5_fetch
             if (!bv[{1'b0, pp[4:0]} + 6'(i)]) oka = 0;
             if (oka) av = av + 1;
         end
-        pw = 128'(b >> {pp[4:0], 3'b0});
+        sb = b;                         // flat copy: a cast of a shifted array is not portable
+        sb = sb >> {pp[4:0], 3'b0};
+        pw = sb[127:0];
     end
     always_comb begin
         accept = run && i0v && {1'b0, plen} <= av && !flush;
