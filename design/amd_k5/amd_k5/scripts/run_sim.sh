@@ -55,6 +55,11 @@ done | run system-model-1
 for model in 0 2 3; do
     for program in $programs; do echo "model $model $program|work/sim/system$model/Vtb_k5 work/system/$model/$program -r 3 -n 900000"; done
 done | run system-other-models
+for bus in "-snoop" "-snoop -boff -hold" "-snoop -ratio 7 4" "-snoop -ratio 2 1"; do
+    for seed in $(seq 101 $((100 + 5 * seeds))); do
+        echo "$bus $seed|work/sim/system1/Vtb_k5 work/system/1/k5icache $bus -r $seed -n 1200000"
+    done
+done | run icache-snoop
 { for part in reset tap bist0 bist1 bist2; do echo "$part|work/sim/pins/Vtb_k5 $part"; done
   echo "checker|work/sim/frc/Vtb_k5 frc"; } | run pins
 for bus in "-w 0" "-r 3" "-ratio 2 1" "-ratio 7 4 -r 2"; do

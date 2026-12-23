@@ -204,6 +204,8 @@ module k5_fetch
 
     logic evict;                        // the way `rr` gets a new line
     assign evict = ia_v && ia_ok;
+    logic lose;                         // the way that holds the wanted line changes in this clock
+    assign lose = (evict && ia_set == want_la[11:5] && ia_way == wh[1:0]) || (inv && inv_set == want_la[11:5] && inv_way == wh[1:0]);
 
     logic [8:0] ta;
     logic [4:0] tn, tm;                 // the two bytes of an instruction word
@@ -244,7 +246,7 @@ module k5_fetch
             end
         end
         // Load lines
-        if (want && !blocked && !flush && !(evict && ia_set == want_la[11:5] && wh[2] && ia_way == wh[1:0]) && !(flt && flt_la == want_la[31:5])) begin
+        if (want && !blocked && !flush && !(wh[2] && lose) && !(flt && flt_la == want_la[31:5])) begin
             if (wh[2] && !(pc[vict].v && pc[vict].la == want_la[31:5])) begin
                 pc[vict] <= '{1'b1, want_la[31:5], 27'd0, wqv, 1'b0, tags[{want_la[11:5], wh[1:0]}].us, d, 1'b0, 1'b1, wh[1:0],
                               data[{want_la[11:5], wh[1:0]}]};

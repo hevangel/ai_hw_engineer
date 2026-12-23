@@ -29,6 +29,11 @@ Reading the rest of the path turned up three more defects:
 - One physical line fetched through two linear addresses could occupy two
   ways, of which a snoop or a store would invalidate one.
 
+The new tag check then stopped a Doom run after 213 million CLK and showed a
+fifth: a line copied from the cache into a prefetch line in the clock in which
+a snoop, a store or an alias invalidated its way kept its copy, and could later
+mark the way valid again. The load now waits one clock.
+
 ## Why verification did not catch it
 
 - The system programs run from the BIOS ROM area, which the bench, like a PC,
@@ -36,6 +41,7 @@ Reading the rest of the path turned up three more defects:
   cache. All 117 combinations of program and bus variation passed.
 - The random lockstep programs are cacheable but short and contiguous: no two
   of their lines compete for one set.
+- The bench's snoops went to data pages: one in about 3,000 hit a line.
 - The formal properties cover the ALU, reservation stations, bus interface and
   test access port, not the agreement of the two tag arrays.
 
@@ -61,5 +67,8 @@ and 3. DOS/4GW then started Doom.
 - `k5icache` runs from RAM: 512 lines that fill the cache, a halt at each
   offset of two lines never fetched before, a change of CR3 that leaves only
   the physical tags, and code in twelve pages that compete for a few sets.
+- Half of the bench's snoops now go to recently fetched code; more than a
+  quarter hit. `run_sim.sh` repeats `k5icache` this way with 160 seeds. One of 24
+  seeds found the fifth defect.
 - Rule: a cache test counts only if the code or data it uses is cacheable in
   the bench and more lines compete for a set than there are ways.

@@ -448,9 +448,9 @@ def k5icache():
                           (4, (0x10203 * (i + 1)) >> 16 | 0xe990 << 16),
                           (8, (piece(i + 1) - piece(i) - 12) & 0xffffffff)) if i < 47))
     p.emit(f"mov dword ptr [{piece(47):#x}], 0xc3")
-    p.emit("xor ebx, ebx", "mov esi, 12", f"mov edi, {piece(0):#x}")
+    p.emit("xor ebx, ebx", "mov esi, 60", f"mov edi, {piece(0):#x}")
     top = p.here
     p.emit("call edi", "dec esi")
     loop(p, top)
-    p.check("icache.conflict", "ebx", 12 * sum(0x10203 * (i + 1) for i in range(47)) & 0xffffffff)
+    p.check("icache.conflict", "ebx", 60 * sum(0x10203 * (i + 1) for i in range(47)) & 0xffffffff)
     return p.build()

@@ -146,7 +146,7 @@ int main(int argc, char **argv) {
             } else if (snkind == 2 && sn == 1 && !t->hlda) {
             } else if (++sn == 4 && snoop) {
                 static const uint32_t pages[] = {0x20000, 0x31000, 0x2f000, 0x2e000, 0x2c000, 0x1000, 0x32000, 0x3000, 0x40000, 0x41000};
-                t->a_i = pages[rng.below(10)] + 32 * rng.below(128); t->ap_i = __builtin_parity(t->a_i >> 5) ^ (rng.below(4) == 0); t->inv = rng.below(2); t->eads_n = 0; snoops++;
+                t->a_i = rng.below(2) ? bus.code[rng.below(16)] & ~31u : pages[rng.below(10)] + 32 * rng.below(128); t->ap_i = __builtin_parity(t->a_i >> 5) ^ (rng.below(4) == 0); t->inv = rng.below(2); t->eads_n = 0; snoops++;
                 if (verbose) printf("%lu: snoop %x inv %d\n", (unsigned long)clk.core, t->a_i, t->inv);
             } else if (sn == 8 && snoop) { if (!t->hit_n) hits++; if (!t->hitm_n) mods++; }
             else if (sn > 8 && (t->hitm_n || snkind != 0)) { t->ahold = 0; t->boff_n = 1; t->hold = 0; sn = 0; sngap = 10 + int(rng.below(60)); }

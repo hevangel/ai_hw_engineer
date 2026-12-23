@@ -89,6 +89,7 @@ struct K5Bus {
         mio = t->mio; dc = t->dc; wr = t->wr; cache = !t->cache_n;
         iswr = wr;
         if (mio && dc && !wr) readbe = be;
+        if (mio && !dc && !wr) code[ncode++ & 15] = addr;
         bool ken = !wr && cache && mio && cacheable(addr) && !(mmio && mmio(addr, 0, nullptr, false));
         burst = wr ? cache : ken;
         kenq = ken;
@@ -96,6 +97,7 @@ struct K5Bus {
         if (trace) printf("  bus %s %s %08x be=%02x %s%s\n", mio ? "mem" : "io ", wr ? "wr" : "rd", addr, be, burst ? "burst " : "", !t->lock_n ? "lock" : "");
     }
     bool kenq = false;
+    uint32_t code[16] = {}; unsigned ncode = 0;     // the last instruction reads
     uint8_t readbe = 0;                 // byte enables of the last data read
     void transfer() {
         uint32_t a = burst ? (wr ? addr + 8 * beat : (addr & ~31u) | ((addr ^ uint32_t(8 * beat)) & 24)) : addr;
