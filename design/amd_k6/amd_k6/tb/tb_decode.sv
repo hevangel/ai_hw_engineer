@@ -6,7 +6,7 @@ module tb_decode
     input  logic [127:0][7:0] mem,
     input  logic [6:0]        at,       // offset of the next byte
     input  logic [4:0]        avail,
-    input  logic [31:0]       pc,
+    input  logic [31:0]       pc, limit,
     input  logic              cs_d, ss_b, df, single, fault, na, ud, err,
     output logic              valid, vector, branch, is_call,
     output logic [3:0]        used, ilen0, second,
@@ -41,7 +41,7 @@ module tb_decode
             ibp[a[3:0]] = 5'(i) < avail ? p[a] : 5'h1f;
         end
 
-    k6_decode dut (.clk, .rst_n, .ib, .ibp, .avail, .pc, .lpc(at[3:0]), .fetch_fault(fault), .cs_d,
+    k6_decode dut (.clk, .rst_n, .ib, .ibp, .avail, .pc, .lpc(at[3:0]), .fetch_fault(fault), .cs_limit(limit), .cs_d,
         .ss_b, .eflags_df(df), .single, .fpu_na(na), .mmx_ud(ud), .fpu_err(err),
         .ras_top(32'h12345678), .flush, .ready, .valid, .ops, .second, .count, .used, .ilen0, .ipc,
         .branch, .is_call, .br_seq, .br_target, .vector, .exc(x), .v_two(), .v_op(), .v_modrm(),

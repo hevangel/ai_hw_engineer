@@ -28,7 +28,7 @@ module tb_exec
     output logic [31:0]       lu2_ea, su2_ea, su2_data,
     input  logic              lu2_done, lu2_fault, su2_done, su2_fault,
     input  logic [31:0]       lu2_data, su2_info,
-    output logic [3:0]        sr_num,
+    output logic [4:0]        sr_num,
     input  logic [31:0]       sr_rdata,
     output logic              sr_we,
     output logic [31:0]       sr_wdata,
@@ -82,11 +82,17 @@ module tb_exec
             ib[a[3:0]]  = 5'(i) < avail ? mem[a] : 8'hf0 ^ 8'(i * 7);
             ibp[a[3:0]] = 5'(i) < avail ? p[a] : 5'h1f;
         end
-    k6_decode dec (.clk, .rst_n, .ib, .ibp, .avail(x86 ? avail : 5'd0), .pc, .lpc(at[3:0]), .fetch_fault(1'b0), .cs_d,
+    k6_decode dec (.clk, .rst_n, .ib, .ibp, .avail(x86 ? avail : 5'd0), .pc, .lpc(at[3:0]), .fetch_fault(1'b0), .cs_limit('1), .cs_d,
         .ss_b, .eflags_df(df), .single, .fpu_na(1'b0), .mmx_ud(1'b0), .fpu_err(1'b0),
         .ras_top(32'd0), .flush(restart || set), .ready(ready && !vector), .valid(d_valid), .ops(d_ops), .second, .count,
         .used(d_used), .ilen0, .ipc, .branch, .is_call(), .br_seq, .br_target, .vector, .exc(x), .v_two(),
         .v_op(), .v_modrm(), .v_rep(), .v_lock(), .v_env(), .v_seg());
+
+    // A group that is fed directly may go on in the ROM; then this address is shown
+    logic        u_on;
+    logic [11:0] u_addr;
+    logic [31:0] x86_pc;
+    assign restart_pc = !x86 && u_on ? 32'(u_addr) : x86_pc;
 
     logic uncond;
     assign uncond  = d_ops[0].op[37:26] == {ID_SPEC, 4'd0, CC_TRUE} || d_ops[1].op[37:26] == {ID_SPEC, 4'd0, CC_TRUE} ||
@@ -104,17 +110,27 @@ module tb_exec
     assign ops      = x86 ? d_ops : raw;
     op_t [3:0] raw;
     for (genvar i = 0; i < 4; i++) assign raw[i] = {raw_op[i], raw_val[i]};
-    assign quad     = x86 ? '{1'b1, 1'b0, second, count, ilen0, ipc, 15'd0, 15'd0} : '{1'b1, raw_emc, 4'd0, 2'd1, 4'd1, raw_ipc, 15'd0, 15'd0};
+    always_comb begin
+        quad       = '0;
+        quad.v     = 1'b1;
+        quad.last  = 1'b1;
+        quad.emc   = !x86 && raw_emc;
+        quad.count = x86 ? count : 2'd1;
+        quad.ilen0 = x86 ? ilen0 : 4'd1;
+        quad.ipc   = x86 ? ipc : raw_ipc;
+        if (x86) quad.second = second;
+    end
     assign fetched  = in_v && ready;
     assign used     = restart ? 4'd0 : d_valid ? (fetched ? d_used : 4'd0) : d_used;
     assign next_pc  = branch && d_valid ? (go_taken ? br_target : br_seq) : pc + 32'(used);
 
     k6_exec dut (.clk, .rst_n, .in_v, .in_ops(ops), .in_quad(quad),
-        .in_alt(x86 ? (go_taken ? br_seq : br_target) : raw_alt), .in_untaken(x86 && branch && !go_taken), .ready, .lu2_v, .su2_v, .su2_ready, .su2_older,
+        .in_alt(x86 ? (go_taken ? br_seq : br_target) : raw_alt), .in_untaken(x86 && branch && !go_taken), .ready, .quiet(1'b1),
+        .u_restart(), .u_on, .last(), .u_addr, .hset_a(), .u_from(), .hset(), .sr_typ(), .lu2_v, .su2_v, .su2_ready, .su2_older,
         .lu2_wait, .lu2_skip, .lu2_op, .su2_op, .lu2_ea, .su2_ea, .su2_data, .lu2_done, .lu2_fault, .su2_done,
         .su2_fault, .lu2_data, .su2_info, .sr_num, .sr_rdata, .sr_we, .sr_wdata, .stop, .restart, .kill, .commit,
-        .exc_v, .restart_pc, .commit_ipc, .exc_pc, .exc_info, .commit_n, .flags(f),
-        .st_go, .st_adv, .st_addr(15'h7fff), .dec_smc(1'b0), .dec_ipc(32'd0), .exc_code(), .lu2_code(3'd0), .su2_code(3'd0),
+        .exc_v, .restart_pc(x86_pc), .commit_ipc, .exc_pc, .exc_info, .commit_n, .flags(f),
+        .st_go, .st_adv, .st_addr(15'h7fff), .dec_smc(1'b0), .dec_ipc(32'd0), .exc_code(), .lu2_code(6'd0), .su2_code(6'd0),
         .lu2_park, .lm_done, .lm_data, .lu2_safe, .su2_safe, .lm_safe, .lu1_go(), .su1_go(), .lu1_op(), .su1_op(), .lu1_ea(),
         .su1_ea());
     assign flags = f;

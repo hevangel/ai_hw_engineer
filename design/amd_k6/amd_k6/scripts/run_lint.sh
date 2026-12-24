@@ -2,8 +2,13 @@
 set -eu
 cd "$(dirname "$0")/.."
 . scripts/common.sh
-for top in k6_predecode k6_decode k6_exec k6_core k6_biu k6_pins; do
+for top in k6_predecode k6_decode k6_useq k6_sys k6_exec k6_core k6_biu k6_pins; do
     verilator --lint-only -Wall -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-PINCONNECTEMPTY \
         -y src --top-module $top src/k6_pkg.sv src/$top.sv
 done
+# The microcode ROM is the one that the assembler makes from its source
+mkdir -p work/ucode
+"$PYTHON" ucode/k6.py work/ucode/k6_urom.sv work/ucode/k6_uent.sv > /dev/null
+cmp work/ucode/k6_urom.sv src/k6_urom.sv
+cmp work/ucode/k6_uent.sv src/k6_uent.sv
 echo "PASS: lint"

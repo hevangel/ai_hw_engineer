@@ -1,6 +1,7 @@
 // Runs programs through the decoder. One program per input line:
 //   FLAGS EIP SEED OFFSET HEXBYTES     FLAGS: 1 D, 2 B, 4 DF, 8 single, 16 NA, 32 UD, 64 FP error,
-//                                        128 vary the number of valid bytes, 256 fault at the end
+//                                        128 vary the number of valid bytes, 256 fault at the end,
+//                                        512 the segment ends with the program
 // One output line per clock with a group or prefix, and "." after the program.
 #include "Vtb_decode.h"
 #include <cstdio>
@@ -24,6 +25,7 @@ int main() {
         t.na = flags >> 4 & 1; t.ud = flags >> 5 & 1; t.err = flags >> 6 & 1;
         t.flush = 1; t.clk = 0; t.eval(); t.clk = 1; t.eval(); t.flush = 0;
         t.at = off; t.pc = eip;
+        t.limit = flags & 512 ? eip + n - off - 1 : 0xffffffff;
         for (int idle = 0; idle < 60;) {
             unsigned left = n - t.at, a = left < 16 ? left : 16;
             if (flags & 128) a = rng() % (a + 1);
@@ -51,7 +53,7 @@ int main() {
             t.clk = 1; t.eval();
             t.at += used; t.pc += used;
             if (!(flags & 1)) t.pc &= 0xffff;
-            if (stop || (t.at >= n && !(flags & 256))) break;
+            if (stop || (t.at >= n && !(flags & 768))) break;
         }
         printf(".\n");
     }

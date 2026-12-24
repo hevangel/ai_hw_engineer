@@ -25,8 +25,12 @@ for i in 0 1 2 3; do echo "$((${SEED:-1} * 4 + i)) $((${COUNT:-3000} * 200))"; d
     xargs -P "$JOBS" -L 1 bash -c './work/biu/Vtb_biu "$0" "$1" > "work/biu_$0.log" || { cat "work/biu_$0.log"; exit 1; }; tail -n 3 "work/biu_$0.log"'
 for part in "decode table" "decode length" "decode stream" "decode rules" "decode vector" \
         "exec timing" "exec stream" "exec units" "exec ops" \
-        "core stream" "core smc" "core cache" "core rules"; do
+        "core stream" "core smc" "core cache" "core vector" "core rules" "real" "sys"; do
     echo "$part"
 done | xargs -P "$JOBS" -L 1 bash -c \
-    '"$PYTHON" "tb/test_$2.py" "work/$2/Vtb_$2" "$0" "$([ "$2" = core ] && echo $(($1 / 3)) || echo "$1")" "$3"' "${SEED:-1}" "${COUNT:-3000}"
+    'case $2 in
+        real) exec "$PYTHON" tb/test_real.py work/core/Vtb_core "$0" "$(($1 / 6))" ;;
+        sys) exec "$PYTHON" tb/test_sys.py work/core/Vtb_core ;;
+    esac
+    "$PYTHON" "tb/test_$2.py" "work/$2/Vtb_$2" "$0" "$([ "$2" = core ] && echo $(($1 / 3)) || echo "$1")" "$3"' "${SEED:-1}" "${COUNT:-3000}"
 echo "PASS: simulation"

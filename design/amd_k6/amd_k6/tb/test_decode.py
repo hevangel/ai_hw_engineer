@@ -436,7 +436,7 @@ def clocks_text(clocks):
 
 def test_rules(rng, count):
     h = bytes.fromhex
-    D, S16, ONE, NA, UD, ERR, FAULT = 3, 0, 8, 16, 32, 64, 256
+    D, S16, ONE, NA, UD, ERR, FAULT, LIMIT = 3, 0, 8, 16, 32, 64, 256, 512
     cases = [
         ("two short", D, 0, "01d8 01cb", "2"),
         ("four short", D, 0, "01d8 01cb 40 41", "2 2"),
@@ -493,6 +493,11 @@ def test_rules(rng, count):
         ("fetch fault behind a whole instruction", D | FAULT, 0, "01d8", "1 x1"),
         ("fetch fault inside an instruction", D | FAULT, 0, "40 0145", "1 x1"),
         ("too long comes before the fetch fault", D | FAULT, 0, "26" * 10 + "81840011111", "p " * 10 + "x2"),
+        ("segment ends behind an instruction", D | LIMIT, 0, "01d8", "1 x7"),
+        ("segment ends inside an instruction", D | LIMIT, 0, "40 0145", "1 x7"),
+        ("segment ends behind a prefix", D | LIMIT, 0, "40 26", "1+ x7"),
+        ("too long comes before the end of the segment", D | LIMIT, 0, "26" * 10 + "81840011111", "p " * 10 + "x2"),
+        ("the limit comes before the fetch fault", D | LIMIT | FAULT, 0, "01d8", "1 x7"),
         ("x87 not available", D | NA, 0, "40 d8c1", "1 x4"),
         ("MMX not available", D | NA, 0, "0ffcc1", "x4"),
         ("EMMS not available", D | NA, 0, "0f77", "x4"),
