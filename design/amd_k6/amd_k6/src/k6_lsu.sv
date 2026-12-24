@@ -167,6 +167,7 @@ module k6_lsu
         good[0] = plain[0] || (thit[0] && allowed(tent[0], lu1_go ? writes(lu1_op[35:32]) : lwr, lu1_go ? user && lseg < HS : lusr));
         good[1] = plain[1] || (thit[1] && allowed(tent[1], 1'b1, su1_go ? user && sseg < HS : susr));
     end
+    logic         l_again;                      // a locked read: the lines are out of the caches, now from the bus
     always_ff @(posedge clk) begin
         if (lu1_go) begin
             lla <= ll;
@@ -253,7 +254,6 @@ module k6_lsu
 
     // ---- Load unit, stage 2 ----
     logic         lhold, lgot, lmiss, lbus;    // lbus: does not look into the cache
-    logic         l_again;
     logic         mv, mpark, moff_v;           // a load that missed; it has left stage 2
     logic [28:0]  ma;
     logic [2:0]   moff;

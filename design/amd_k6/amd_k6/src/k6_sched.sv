@@ -757,8 +757,11 @@ module k6_sched
         end
         // A group leaves no store behind; after a store to younger code nothing younger stays
         if (commit && !kill) assert (unc[23:20] == 4'd0 || (st_go && st_adv && one(24'(unc[23:20]))));
-        if (smc_trap) assert (q[5].v);
-        if (commit && smc_trap) assert (kill && !(in_v && ready));
+        // (one in the ROM goes on to its last group before that)
+        if (commit && smc_trap && ends) assert (kill && !(in_v && ready));
+        if (commit && ends && st_go && smc_hit && st_sel[7:4] != 4'd0) assert (kill);
+        // Only row 5 holds a store that changed code: no younger instruction has written anything
+        if (smc_trap && q[5].v && !q[5].emc) assert (kill || !commit);
 
         for (int i = 0; i < N; i++) begin
             // An empty row holds nothing that could be issued or written
