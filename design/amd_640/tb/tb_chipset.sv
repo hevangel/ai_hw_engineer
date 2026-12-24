@@ -26,6 +26,15 @@ module tb_chipset (
     input  wire logic [63:0] md_i,
     input  wire logic [7:0]  md_check_i,
     output wire logic        serr_n,
+    // L2 SRAM of the AMD-640
+    output wire logic [15:0] l2_tag_index,
+    output wire logic        l2_tag_we,
+    output wire logic [15:0] l2_tag_wdata,
+    input  wire logic [15:0] l2_tag_rdata,
+    output wire logic [17:0] l2_data_index,
+    output wire logic [7:0]  l2_data_we,
+    output wire logic [63:0] l2_data_wdata,
+    input  wire logic [63:0] l2_data_rdata,
     // PCI
     input  wire logic [4:0]  pci_req_n,
     output wire logic [4:0]  pci_gnt_n,
@@ -125,7 +134,10 @@ module tb_chipset (
         .pci_gnt_n, .frame_n_o, .irdy_n_o, .pci_drive, .ad_o, .ad_oe,
         .cbe_n_o, .par_o, .par_oe, .ad_i,
         .frame_n_i(frame_n_o & ext_frame_n), .irdy_n_i(irdy_n_o & ext_irdy_n),
-        .devsel_n_i, .trdy_n_i, .stop_n_i
+        .devsel_n_i, .trdy_n_i, .stop_n_i, .cbe_n_i(cbe_n_o), .l2_tag_index,
+        .l2_tag_we, .l2_tag_wdata, .l2_tag_rdata, .l2_data_index, .l2_data_we,
+        .l2_data_wdata, .l2_data_rdata, .devsel_n_o(), .trdy_n_o(),
+        .stop_n_o(), .tgt_ad_o(), .tgt_ad_oe()
     );
 
     amd645_top u_sb (
@@ -134,7 +146,8 @@ module tb_chipset (
         .cfg_present, .io_req, .io_we, .io_addr, .io_wdata, .io_ack, .io_claim,
         .io_rdata, .kbc_cs, .ide_cs, .isa_irq, .pirq_n, .mirq, .usb_irq, .intr,
         .inta_n, .int_vector, .dreq, .dack_n, .dma_hlda, .dma_hrq, .dma_addr,
-        .dma_memr_n, .dma_memw_n, .dma_ior_n, .dma_iow_n, .ide_irq,
+        .dma_memr_n, .dma_memw_n, .dma_ior_n, .dma_iow_n, .dma_ready(1'b1),
+        .dma_done(), .dma_word(), .ide_bm_en(), .ide_irq,
         .ide_mem_req, .ide_mem_we, .ide_mem_addr, .ide_mem_be, .ide_mem_wdata,
         .ide_mem_ack, .ide_mem_rdata, .ide_dmarq, .ide_dmack, .ide_dior,
         .ide_diow, .ide_dd_i, .ide_dd_o, .pwrbtn_n, .bus_master, .gp_event,
@@ -154,7 +167,7 @@ module tb_chipset (
     amd640_l2 u_l2 (
         .clk, .rst_n, .cfg(l2_cfg), .req(l2_req), .we(l2_we),
         .cacheable(l2_cacheable), .write_protect(l2_wprot), .addr(l2_addr),
-        .be(l2_be), .wdata(l2_wdata), .ack(l2_ack), .rdata(l2_rdata),
+        .no_alloc(1'b0), .be(l2_be), .wdata(l2_wdata), .ack(l2_ack), .rdata(l2_rdata),
         .tag_index, .tag_we, .tag_wdata, .tag_rdata, .data_index, .data_we,
         .data_wdata, .data_rdata, .mem_req, .mem_we, .mem_addr, .mem_be,
         .mem_wdata, .mem_ack, .mem_rdata

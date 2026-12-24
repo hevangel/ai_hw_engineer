@@ -25,7 +25,7 @@ arbiter: read_verilog -sv -formal amd640_arbiter.sv amd640_arbiter_props.sv
 arbiter: prep -top amd640_arbiter_props
 refresh: read_verilog -sv -formal amd640_refresh.sv amd640_refresh_props.sv
 refresh: prep -top amd640_refresh_props
-decode: read_verilog -sv -formal amd640_decode.sv amd640_decode_props.sv
+decode: read_verilog -sv -formal amd640_bank.sv amd640_decode.sv amd640_decode_props.sv
 decode: prep -top amd640_decode_props
 dram_ctrl: read_verilog -sv -formal amd640_ma_map.sv amd640_dram_ctrl.sv amd640_dram_ctrl_props.sv
 dram_ctrl: prep -top amd640_dram_ctrl_props
@@ -36,6 +36,7 @@ pci_initiator: prep -top amd640_pci_initiator_props
 ../src/amd640_ecc.sv
 ../src/amd640_arbiter.sv
 ../src/amd640_refresh.sv
+../src/amd640_bank.sv
 ../src/amd640_decode.sv
 ../src/amd640_ma_map.sv
 ../src/amd640_dram_ctrl.sv

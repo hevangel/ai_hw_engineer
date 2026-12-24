@@ -1,10 +1,10 @@
 // AMD-640 system controller: transaction-level host interface in front of the
-// configuration space, address decoder, DRAM controller (with refresh and
-// ECC) and the processor-to-PCI path.
+// configuration space, address decoder, L2 cache controller, DRAM controller
+// (with refresh and ECC), the processor-to-PCI path and the PCI target that
+// gives other initiators access to DRAM.
 //
 // The host port is one 64-bit transfer per request with byte enables; it is
-// not a pin model of the Socket 7 bus (no ADS#/BRDY# bursts or pipelining).
-// PCI initiators' accesses to DRAM and the L2 cache are not connected here.
+// not a pin model of the Socket 7 bus (see amd640_socket7 for that).
 `default_nettype none
 module amd640_top #(
     parameter logic [7:0] REVISION = 8'h04
@@ -43,6 +43,16 @@ module amd640_top #(
     input  wire logic [7:0]  md_check_i,
     output logic             serr_n,
 
+    // L2 tag and data SRAM (synchronous write, combinational read)
+    output logic [15:0]      l2_tag_index,
+    output logic             l2_tag_we,
+    output logic [15:0]      l2_tag_wdata,
+    input  wire logic [15:0] l2_tag_rdata,
+    output logic [17:0]      l2_data_index,
+    output logic [7:0]       l2_data_we,
+    output logic [63:0]      l2_data_wdata,
+    input  wire logic [63:0] l2_data_rdata,
+
     // PCI
     input  wire logic [4:0]  pci_req_n,     // REQ1-4#, PREQ#
     output logic [4:0]       pci_gnt_n,
@@ -59,7 +69,14 @@ module amd640_top #(
     input  wire logic        irdy_n_i,
     input  wire logic        devsel_n_i,
     input  wire logic        trdy_n_i,
-    input  wire logic        stop_n_i
+    input  wire logic        stop_n_i,
+    input  wire logic [3:0]  cbe_n_i,
+    // PCI target side
+    output logic             devsel_n_o,
+    output logic             trdy_n_o,
+    output logic             stop_n_o,
+    output logic [31:0]      tgt_ad_o,
+    output logic             tgt_ad_oe
 );
     logic [1023:0] cfg;
     logic          set_retry, set_mabort, set_tabort, set_sbe, set_mbe;
@@ -80,7 +97,7 @@ module amd640_top #(
         .io_be(dw_be), .io_wdata(dw_wdata), .io_rdata(cfg_rdata),
         .io_claim(cfg_claim), .cfg_fwd, .cfg_addr,
         .set_retry, .set_mabort, .set_tabort, .set_sbe, .set_mbe,
-        .err_bank(bank), .cfg
+        .err_bank(mbank), .cfg
     );
 
     logic [29:0] dram_addr;
@@ -99,32 +116,85 @@ module amd640_top #(
         .done(ref_done), .req(ref_req), .pending(ref_pending)
     );
 
+    // ---- PCI target (other initiators to DRAM) --------------------
+    logic        t_req, t_we, t_ack, t_dec_we, t_dram, t_cacheable;
+    logic [31:0] t_addr, t_wdata;
+    logic [3:0]  t_be;
+    logic [63:0] l2_rdata;
+    logic [29:0] t_dram_addr;
+    logic        l2_ack;
+    amd640_pci_target u_target (
+        .clk, .rst_n, .own_cycle(pci_drive), .frame_n_i, .irdy_n_i, .ad_i,
+        .cbe_n_i, .devsel_n_o, .trdy_n_o, .stop_n_o, .ad_o(tgt_ad_o),
+        .ad_oe(tgt_ad_oe), .dec_addr(t_addr), .dec_we(t_dec_we),
+        .dec_dram(t_dram), .req(t_req), .we(t_we), .be(t_be), .wdata(t_wdata),
+        .ack(t_ack), .rdata(t_addr[2] ? l2_rdata[63:32] : l2_rdata[31:0])
+    );
+    // verilator lint_off PINCONNECTEMPTY
+    amd640_decode u_tdecode (
+        .cfg, .addr(t_addr), .we(t_dec_we), .smiact_n(1'b1), .to_dram(t_dram),
+        .dram_addr(t_dram_addr), .bank(), .cacheable(t_cacheable),
+        .write_protect()
+    );
+    // verilator lint_on PINCONNECTEMPTY
+
+    // ---- L2 and DRAM ----------------------------------------------
+    // One owner of the L2 at a time; the PCI initiator wins a tie so that the
+    // bus is not held while the processor runs.
+    typedef enum logic [1:0] {M_IDLE, M_CPU, M_PCI} mown_t;
+    mown_t owner;
+    logic  cpu_mreq;
+    always_ff @(posedge clk) begin
+        if (!rst_n) owner <= M_IDLE;
+        else unique case (owner)
+            M_IDLE: if (t_req) owner <= M_PCI;
+                    else if (cpu_mreq) owner <= M_CPU;
+            default: if (l2_ack) owner <= M_IDLE;
+        endcase
+    end
+    assign t_ack = owner == M_PCI && l2_ack;
+
+    logic        mem_req, mem_we, mem_ack;
+    logic [31:0] mem_addr;
+    logic [7:0]  mem_be;
+    logic [63:0] mem_wdata, mem_rdata;
+    amd640_l2 u_l2 (
+        .clk, .rst_n, .cfg, .req(owner != M_IDLE),
+        .we(owner == M_PCI ? t_we : host_we),
+        .cacheable(owner == M_PCI ? t_cacheable : dec_cacheable),
+        .write_protect(owner == M_CPU && dec_wp), .no_alloc(owner == M_PCI),
+        .addr({2'b00, owner == M_PCI ? t_dram_addr[29:3] : dram_addr[29:3], 3'b000}),
+        .be(owner == M_PCI ? (t_addr[2] ? {t_be, 4'h0} : {4'h0, t_be}) : host_be),
+        .wdata(owner == M_PCI ? {2{t_wdata}} : host_wdata),
+        .ack(l2_ack), .rdata(l2_rdata),
+        .tag_index(l2_tag_index), .tag_we(l2_tag_we), .tag_wdata(l2_tag_wdata),
+        .tag_rdata(l2_tag_rdata), .data_index(l2_data_index),
+        .data_we(l2_data_we), .data_wdata(l2_data_wdata),
+        .data_rdata(l2_data_rdata), .mem_req, .mem_we, .mem_addr, .mem_be,
+        .mem_wdata, .mem_ack, .mem_rdata
+    );
+
     logic        dram_req, dram_we, dram_ack;
-    logic [63:0] dram_rdata, dram_wdata;
-    logic [7:0]  dram_rcheck, enc_check;
+    logic [29:0] maddr;
+    logic [2:0]  mbank;
+    logic [7:0]  dram_be, wcheck, rcheck;
+    logic [63:0] dram_wdata, dram_rdata;
+    amd640_mem_if u_memif (
+        .clk, .rst_n, .cfg, .req(mem_req), .we(mem_we), .addr(mem_addr),
+        .be(mem_be), .wdata(mem_wdata), .ack(mem_ack), .rdata(mem_rdata),
+        .set_sbe, .set_mbe, .bank(mbank), .dram_req, .dram_we,
+        .dram_addr(maddr), .dram_be, .dram_wdata, .dram_wcheck(wcheck),
+        .dram_ack, .dram_rdata, .dram_rcheck(rcheck)
+    );
     amd640_dram_ctrl u_dram (
         .clk, .rst_n, .cfg,
-        .req(dram_req), .we(dram_we), .addr(dram_addr), .bank, .be(dram_be),
-        .wdata(dram_wdata), .wcheck(enc_check), .ack(dram_ack),
-        .rdata(dram_rdata), .rcheck(dram_rcheck), .ref_req, .ref_done,
-        .ma, .ras_n, .cas_n, .sras_n, .scas_n, .we_n, .md_o, .md_check_o,
-        .md_oe, .md_i, .md_check_i
+        .req(dram_req), .we(dram_we), .addr(maddr), .bank(mbank), .be(dram_be),
+        .wdata(dram_wdata), .wcheck, .ack(dram_ack), .rdata(dram_rdata),
+        .rcheck, .ref_req, .ref_done, .ma, .ras_n, .cas_n, .sras_n, .scas_n,
+        .we_n, .md_o, .md_check_o, .md_oe, .md_i, .md_check_i
     );
-
-    // 6Eh bit 7 selects ECC; bits 2-0 enable it per bank pair. Partial writes
-    // to an ECC bank are done as read-modify-write so the check bits stay
-    // valid.
-    logic        ecc_on, rmw_needed;
-    logic [63:0] corrected, merged_q;
-    logic        single_err, double_err;
-    logic [7:0]  dram_be;
-    assign ecc_on     = cfg[8*'h6E + 7] && cfg[{7'h6E, 1'b0, bank[2:1]}];
-    assign rmw_needed = ecc_on && host_we && host_be != 8'hFF;
-
-    amd640_ecc u_ecc (
-        .enc_data(dram_wdata), .enc_check, .dec_data(dram_rdata),
-        .dec_check(dram_rcheck), .corrected, .single_err, .double_err
-    );
+    // 6Eh bits 5 and 4: SERR# on multi-bit and single-bit errors.
+    assign serr_n = !((set_mbe && cfg[8*'h6E + 5]) || (set_sbe && cfg[8*'h6E + 4]));
 
     // ---- PCI ------------------------------------------------------
     logic        pci_req_int, pci_done, pci_backoff;
@@ -182,30 +252,19 @@ module amd640_top #(
     assign pci_gnt_n = ~gnt[4:0];
 
     // ---- host sequencer -------------------------------------------
-    typedef enum logic [2:0] {H_IDLE, H_IO, H_PCI, H_DRAM, H_RMW, H_ACK} hstate_t;
+    typedef enum logic [2:0] {H_IDLE, H_IO, H_PCI, H_DRAM, H_ACK} hstate_t;
     hstate_t hstate;
     logic    cfg_fwd_q;
 
     assign cfg_io_valid = hstate == H_IO && dw_be != 4'h0;
     assign pci_req_int  = hstate == H_PCI;
-    assign dram_req     = hstate == H_DRAM || hstate == H_RMW;
-    assign dram_we      = hstate == H_DRAM && host_we;
-    // H_DRAM of a read-modify-write writes the merged quadword.
-    assign dram_wdata   = rmw_needed ? merged_q : host_wdata;
-    assign dram_be      = rmw_needed ? 8'hFF : host_be;
+    assign cpu_mreq     = hstate == H_DRAM;
     assign host_ack     = hstate == H_ACK;
-
-    logic read_ok;
-    assign read_ok = dram_ack && ecc_on && !dram_we;
-    assign set_sbe = read_ok && single_err;
-    assign set_mbe = read_ok && double_err;
-    // 6Eh bits 5 and 4: SERR# on multi-bit and single-bit errors.
-    assign serr_n  = !((set_mbe && cfg[8*'h6E + 5]) || (set_sbe && cfg[8*'h6E + 4]));
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             hstate <= H_IDLE; hi <= 1'b0; host_rdata <= 64'h0;
-            host_boff <= 1'b0; cfg_fwd_q <= 1'b0; merged_q <= 64'h0;
+            host_boff <= 1'b0; cfg_fwd_q <= 1'b0;
         end else unique case (hstate)
             H_IDLE: if (host_req) begin
                 host_boff  <= 1'b0;
@@ -214,7 +273,7 @@ module amd640_top #(
                 hi         <= host_be[3:0] == 4'h0;
                 if (host_io) hstate <= H_IO;
                 else if (!dec_dram) hstate <= H_PCI;
-                else hstate <= rmw_needed ? H_RMW : H_DRAM;
+                else hstate <= H_DRAM;
             end
             H_IO: begin
                 if (dw_be != 4'h0 && cfg_claim) begin
@@ -235,14 +294,8 @@ module amd640_top #(
                     hstate <= host_io ? H_IO : H_PCI;
                 end else hstate <= H_ACK;
             end
-            H_RMW: if (dram_ack) begin
-                for (int i = 0; i < 8; i++)
-                    merged_q[8*i +: 8] <= host_be[i] ? host_wdata[8*i +: 8]
-                        : (ecc_on ? corrected[8*i +: 8] : dram_rdata[8*i +: 8]);
-                hstate <= H_DRAM;
-            end
-            H_DRAM: if (dram_ack) begin
-                if (!host_we) host_rdata <= ecc_on ? corrected : dram_rdata;
+            H_DRAM: if (owner == M_CPU && l2_ack) begin
+                if (!host_we) host_rdata <= l2_rdata;
                 hstate <= H_ACK;
             end
             H_ACK: hstate <= H_IDLE;
@@ -251,6 +304,7 @@ module amd640_top #(
     end
 
     logic unused;
-    assign unused = &{1'b0, ref_pending, cfg_addr[31:24], cfg_addr[1:0]};
+    assign unused = &{1'b0, ref_pending, cfg_addr[31:24], cfg_addr[1:0], bank,
+                      t_dram_addr[2:0], dram_addr[2:0]};
 endmodule
 `default_nettype wire

@@ -1,7 +1,8 @@
 // Direct-mapped second-level cache controller: 32-byte lines, 256 KB to 2 MB
 // (51h bits 1-0), write-back or write-through (52h bit 0), external tag and
 // data SRAM. Enable and initialisation modes come from 50h bits 7-6.
-// Standalone model: amd640_top does not instantiate it.
+// no_alloc marks a PCI initiator's access: it is served from a line that hits
+// (so write-back data stays visible to DMA) and never allocates one.
 `default_nettype none
 module amd640_l2 (
     input  wire logic          clk,
@@ -15,6 +16,7 @@ module amd640_l2 (
     input  wire logic          we,
     input  wire logic          cacheable,
     input  wire logic          write_protect,
+    input  wire logic          no_alloc,
     input  wire logic [31:0]   addr,
     input  wire logic [7:0]    be,
     input  wire logic [63:0]   wdata,
@@ -87,7 +89,7 @@ module amd640_l2 (
                 tag_wdata = 16'h0;
             end else if (use_cache && hit && we && !write_protect) begin
                 data_we   = be;
-                tag_we    = !wt;
+                tag_we    = !wt && !no_alloc;
                 tag_wdata = {1'b1, 1'b1, atag};
             end
             EVICT: begin
@@ -127,8 +129,8 @@ module amd640_l2 (
                     if (!use_cache) state <= THRU;
                     else if (hit) begin
                         if (!we) begin rdata <= data_rdata; state <= DONE; end
-                        else state <= (wt || write_protect) ? THRU : DONE;
-                    end else if (we) state <= THRU;      // no write allocate
+                        else state <= (wt || write_protect || no_alloc) ? THRU : DONE;
+                    end else if (we || no_alloc) state <= THRU; // no write allocate
                     else state <= (valid && dirty) ? EVICT : FILL;
                 end
                 EVICT: if (mem_ack) begin

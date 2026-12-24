@@ -60,6 +60,9 @@ module amd645_top #(
     output logic             dma_memw_n,
     output logic             dma_ior_n,
     output logic             dma_iow_n,
+    input  wire logic        dma_ready,     // low inserts wait states
+    output logic             dma_done,      // one cycle per byte or word
+    output logic             dma_word,      // 16-bit channel (5-7) active
 
     // IDE bus masters, 0 = primary, 1 = secondary
     input  wire logic [1:0]  ide_irq,
@@ -70,6 +73,7 @@ module amd645_top #(
     output logic [63:0]      ide_mem_wdata,
     input  wire logic [1:0]  ide_mem_ack,
     input  wire logic [31:0] ide_mem_rdata,
+    output logic             ide_bm_en,     // function 1 bus master enable
     input  wire logic [1:0]  ide_dmarq,
     output logic [1:0]       ide_dmack,
     output logic [1:0]       ide_dior,
@@ -242,22 +246,26 @@ module amd645_top #(
     logic [7:0]  d1, d2;
     logic        mr1, mw1, ir1, iw1, mr2, mw2, ir2, iw2;
     logic [1:0]  ch1, ch2;
+    logic        tv1, tv2;
+    assign dma_done  = aen1 ? tv1 : tv2;
+    assign dma_word  = !aen1;
+    assign ide_bm_en = cfg[8*'h104 + 2];
     intel_8237 u_dma1 (
         .clk, .rst_n, .cs_n(!(strobe && cs_dma1)), .ior_n(!(strobe && !io_we)),
         .iow_n(!(strobe && io_we)), .reg_addr(io_addr[3:0]), .data_i(io_wdata),
         .data_o(d1), .data_oe(), .dreq(dreq[3:0]), .dack(dack1), .hrq(hrq1),
-        .hlda(!dack2[0]), .ready(1'b1), .eop_n(1'b1), .eop_out_n(),
+        .hlda(!dack2[0]), .ready(dma_ready), .eop_n(1'b1), .eop_out_n(),
         .dma_addr(a1), .addr_oe(), .adstb(), .aen(aen1), .memr_n(mr1),
-        .memw_n(mw1), .dma_ior_n(ir1), .dma_iow_n(iw1), .transfer_valid(),
+        .memw_n(mw1), .dma_ior_n(ir1), .dma_iow_n(iw1), .transfer_valid(tv1),
         .transfer_channel(ch1)
     );
     intel_8237 u_dma2 (
         .clk, .rst_n, .cs_n(!(strobe && cs_dma2)), .ior_n(!(strobe && !io_we)),
         .iow_n(!(strobe && io_we)), .reg_addr(io_addr[4:1]), .data_i(io_wdata),
         .data_o(d2), .data_oe(), .dreq({dreq[7:5], hrq1}), .dack(dack2),
-        .hrq(hrq2), .hlda(dma_hlda), .ready(1'b1), .eop_n(1'b1), .eop_out_n(),
+        .hrq(hrq2), .hlda(dma_hlda), .ready(dma_ready), .eop_n(1'b1), .eop_out_n(),
         .dma_addr(a2), .addr_oe(), .adstb(), .aen(), .memr_n(mr2),
-        .memw_n(mw2), .dma_ior_n(ir2), .dma_iow_n(iw2), .transfer_valid(),
+        .memw_n(mw2), .dma_ior_n(ir2), .dma_iow_n(iw2), .transfer_valid(tv2),
         .transfer_channel(ch2)
     );
     assign dma_hrq = hrq2;

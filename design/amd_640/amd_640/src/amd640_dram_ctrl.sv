@@ -1,7 +1,10 @@
 // DRAM sequencer: one 64-bit access or one refresh at a time, for FPM, EDO
 // and SDRAM banks. RAS#/CAS# phase lengths follow register 64h, 66h and 6Ch.
-// ASSUMPTION A10: every access closes its page (65h bits 7-6 = 00 behaviour);
-// open-page and idle-close modes are not modelled.
+// 65h bits 7-6 select the page policy: 00 (and reserved 01) close after every
+// access, 10 keeps the page open until another page or a refresh needs the
+// bank, 11 also closes it after 8 idle clocks.
+// ASSUMPTION A10: one page is open at a time, and the unspecified "page time
+// out" of mode 10 is the refresh.
 `default_nettype none
 module amd640_dram_ctrl (
     input  wire logic          clk,
@@ -37,7 +40,7 @@ module amd640_dram_ctrl (
     input  wire logic [7:0]    md_check_i
 );
     typedef enum logic [3:0] {
-        IDLE, ROW, RCD, CAS, DATA, PRE, REF_SETUP, REF_RAS
+        IDLE, ROW, RCD, CAS, DATA, PRE, REF_SETUP, REF_RAS, CLOSE
     } state_t;
     state_t state;
 
@@ -48,6 +51,13 @@ module amd640_dram_ctrl (
     logic [3:0] t_rp, t_ras, t_cas, t_wp, t_cac, t_rcd, t_cl;
     logic [3:0] cnt;
     logic       refreshing;
+
+    logic        page_open, first_close;
+    logic [2:0]  open_bank;
+    logic [13:0] open_row;
+    logic [3:0]  idle_cnt;
+    logic        keep_open, hit;
+    assign keep_open = cfg[8*'h65 + 7];
 
     assign r64   = cfg[8*'h64 +: 8];
     assign pair  = bank[2:1];
@@ -84,9 +94,10 @@ module amd640_dram_ctrl (
 
     logic [13:0] row, col;
     amd640_ma_map u_map (
-        .sdram(sdram), .map_type(map_type), .a(addr), .precharge_all(1'b1),
+        .sdram(sdram), .map_type(map_type), .a(addr), .precharge_all(!keep_open),
         .row(row), .col(col)
     );
+    assign hit = page_open && open_bank == bank && open_row == row;
 
     logic [3:0] data_len;
     assign data_len = sdram ? (we ? 4'd1 : t_cl) : (we ? t_wp : t_cas);
@@ -101,6 +112,13 @@ module amd640_dram_ctrl (
         we_n   = 1'b1;
         md_oe  = 1'b0;
         unique case (state)
+            // An open FPM/EDO page keeps its RAS# low.
+            IDLE: if (page_open && !sdram) ras_n[open_bank] = 1'b0;
+            CLOSE: if (first_close && sdram) begin                // PRECHARGE
+                ras_n[open_bank] = 1'b0;
+                sras_n = 1'b0;
+                we_n   = 1'b0;
+            end
             ROW: begin
                 ma = row;
                 ras_n[bank] = 1'b0;
@@ -148,16 +166,42 @@ module amd640_dram_ctrl (
         if (!rst_n) begin
             state <= IDLE; cnt <= 4'd0; ack <= 1'b0; ref_done <= 1'b0;
             rdata <= 64'h0; rcheck <= 8'h0; refreshing <= 1'b0;
+            page_open <= 1'b0; first_close <= 1'b0; open_bank <= 3'd0;
+            open_row <= 14'h0; idle_cnt <= 4'd0;
         end else begin
+            first_close <= 1'b0;
             ack      <= 1'b0;
             ref_done <= 1'b0;
             if (cnt != 4'd0) cnt <= cnt - 4'd1;
             unique case (state)
                 // ref_done: the pending count drops one clock later
-                IDLE: if (ref_req && !ref_done) begin
-                    state <= REF_SETUP; refreshing <= 1'b1;
-                end else if (req && !ack) begin
-                    state <= ROW; refreshing <= 1'b0;
+                IDLE: begin
+                    idle_cnt <= (idle_cnt == 4'd8) ? idle_cnt : idle_cnt + 4'd1;
+                    if (ref_req && !ref_done) begin
+                        if (page_open) begin
+                            state <= CLOSE; first_close <= 1'b1; cnt <= t_rp - 4'd1;
+                        end else begin
+                            state <= REF_SETUP; refreshing <= 1'b1;
+                        end
+                    end else if (req && !ack) begin
+                        refreshing <= 1'b0;
+                        idle_cnt   <= 4'd0;
+                        if (hit) begin
+                            state <= CAS;
+                            cnt   <= sdram ? 4'd0 : t_cac - 4'd1;
+                        end else if (page_open) begin
+                            state <= CLOSE; first_close <= 1'b1; cnt <= t_rp - 4'd1;
+                        end else
+                            state <= ROW;
+                    end else if (page_open
+                                 && (!keep_open || (cfg[8*'h65 + 6] && idle_cnt == 4'd8))) begin
+                        state <= CLOSE; first_close <= 1'b1; cnt <= t_rp - 4'd1;
+                    end
+                end
+                // Precharge the open page, then take the next action.
+                CLOSE: if (cnt == 4'd0) begin
+                    state     <= IDLE;
+                    page_open <= 1'b0;
                 end
                 ROW: begin
                     state <= RCD;
@@ -173,8 +217,17 @@ module amd640_dram_ctrl (
                 end
                 DATA: if (cnt == 4'd0) begin
                     if (!we) begin rdata <= md_i; rcheck <= md_check_i; end
-                    state <= PRE;
-                    cnt   <= t_rp - 4'd1;
+                    if (keep_open) begin
+                        state     <= IDLE;
+                        ack       <= 1'b1;
+                        page_open <= 1'b1;
+                        open_bank <= bank;
+                        open_row  <= row;
+                        idle_cnt  <= 4'd0;
+                    end else begin
+                        state <= PRE;
+                        cnt   <= t_rp - 4'd1;
+                    end
                 end
                 PRE: if (cnt == 4'd0) begin
                     state    <= IDLE;

@@ -33,3 +33,12 @@ all|amd_645)
     run amd645_udma_crc "$S/amd645_udma_crc.sv"
     ;;
 esac
+case ${1:-all} in
+all)
+    run amd640_chipset "$HERE"/src/*.sv "$HERE"/amd_640/src/*.sv \
+        "$HERE"/amd_645/src/*.sv "$D"/intel_8259/src/intel_8259.sv \
+        "$D"/intel_8237/src/intel_8237.sv \
+        "$D"/intel_8253_8254/src/intel_8253_8254.sv \
+        "$D"/motorola_mc146818/src/motorola_mc146818.sv
+    ;;
+esac

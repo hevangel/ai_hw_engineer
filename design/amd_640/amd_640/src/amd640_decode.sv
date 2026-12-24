@@ -55,21 +55,10 @@ module amd640_decode (
         if (redirect) dram_addr[19:16] = (addr[19:16] == 4'h3) ? 4'hB : 4'hA;
     end
 
-    // Row selection: registers 5Ah-5Fh hold the ending address (HA29-22) of
-    // each bank; 59h bits 2-0 name the last populated bank.
-    logic [2:0] last;
-    logic       in_dram;
-    assign last = (cfg[8*'h59 +: 3] > 3'd5) ? 3'd5 : cfg[8*'h59 +: 3];
-    always_comb begin
-        in_dram = 1'b0;
-        bank    = 3'd0;
-        for (int i = 5; i >= 0; i--)
-            if (3'(i) <= last && dram_addr[29:22] < cfg[8*('h5A + i) +: 8]) begin
-                in_dram = 1'b1;
-                bank    = 3'(i);
-            end
-        if (addr[31:30] != 2'b00) in_dram = 1'b0;
-    end
+    // Row selection.
+    logic in_banks, in_dram;
+    amd640_bank u_bank (.cfg, .addr(dram_addr[29:22]), .hit(in_banks), .bank);
+    assign in_dram = in_banks && addr[31:30] == 2'b00;
 
     always_comb begin
         if (redirect)      to_dram = in_dram;

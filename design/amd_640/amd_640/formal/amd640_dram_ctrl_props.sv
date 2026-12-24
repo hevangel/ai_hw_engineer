@@ -26,7 +26,8 @@ module amd640_dram_ctrl_props (input logic clk);
         if (rst_n) begin
             assert (low == 0 || low == 6'h3F || (low & (low - 6'd1)) == 0);
             assert (!(ack && ref_done));
-            if (!we_n) assert (we);
+            // WE# also qualifies the SDRAM PRECHARGE command.
+            if (!we_n) assert (we || !sras_n);
         end
         cover (rst_n && ack && we);
         cover (rst_n && ref_done);
