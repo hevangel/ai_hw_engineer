@@ -7,7 +7,7 @@ module k6_pins (
     input  logic        brdyc_n, flush_n, smi_n, nmi, init, intr, stpclk_n, ignne_n, a20m_n,
     output logic        rst_n,
     output logic [3:0]  ratio,                   // processor clocks in two clocks of CLK
-    output logic        drive_hi,                  // drivers of A[20:3], ADS#, HITM#, W/R#
+    output logic        drive_hi,                //  drivers of A[20:3], ADS#, HITM#, W/R#
     output logic        float_all,               // Tri-State Test mode
     // Requests, until they are taken
     output logic        nmi_q, init_q, flush_q, smi_q,
@@ -50,7 +50,7 @@ module k6_pins (
                     3'b110: ratio <= 4'd4;
                     3'b111: ratio <= 4'd7;
                 endcase
-                drive_hi    <= !brdyc_n;
+                drive_hi  <= !brdyc_n;
                 float_all <= 1'b0;
                 test      <= !flush_n;
             end else if (s1[8]) float_all <= test;

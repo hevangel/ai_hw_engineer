@@ -1,8 +1,8 @@
-// The core with its caches and TLBs. The C++ side is the bus unit and memory.
+// The core with its caches and TLBs, the bus unit and the other pins. The C++ side is the board.
 module tb_core
     import k6_pkg::*;
 (
-    input  logic              clk, rst_n,
+    input  logic              clk, ce,
     input  logic              pg, wp, cd, nw, pse, ci, user,
     input  logic [31:0]       cr3,
     input  logic [7:0]        whcr,
@@ -13,18 +13,27 @@ module tb_core
     input  logic [31:0]       start_pc,
     input  logic              taken, tlb_flush, tlb_inv,
     input  logic [19:0]       tlb_la,
-    // Requests and answers, fields spread out
-    output logic              p_v, p_wr, p_burst, p_code, p_lock, p_cache, p_ack, p_pcd, p_pwt,
-    output logic [31:0]       p_addr,
-    output logic [7:0]        p_be,
-    output logic [255:0]      p_data,
-    input  logic              p_ready,
-    input  logic              r_v, r_last, r_ken, r_wb,
-    input  logic [1:0]        r_qw,
-    input  logic [63:0]       r_data,
-    input  logic              q_req, q_inv,
-    input  logic [26:0]       q_a,
-    output logic              q_done, q_hit, q_hitm,
+    // Pins
+    input  logic              reset,
+    input  logic [2:0]        bf,
+    input  logic              a20m_n,
+    output logic              ads_n,
+    output logic [28:0]       a_o,
+    output logic              ap_o,
+    output logic [7:0]        be_n,
+    output logic              cache_n, dc, mio, wr, lock_n, pcd, pwt, scyc,
+    output logic [63:0]       d_o,
+    output logic [7:0]        dp_o,
+    output logic              a_oe, be_oe, c_oe, d_oe,
+    output logic              breq, hlda, hit_n, hitm_n, apchk_n, pchk_n,
+    input  logic [26:0]       a_i,
+    input  logic              ap_i,
+    input  logic [63:0]       d_i,
+    input  logic [7:0]        dp_i,
+    input  logic              brdy_n, brdyc_n, na_n, ken_n, wbwt, ewbe_n,
+    input  logic              boff_n, ahold, hold, eads_n, inv,
+    output logic [3:0]        ratio,
+    output logic              empty, writing,    // the bus unit has nothing to do; a write is on its way
     input  logic              f_req, f_wb,
     output logic              f_done,
     // Results
@@ -53,28 +62,32 @@ module tb_core
     // Events for coverage
     output logic              code_a,                // sets A for a page of code
     output logic [19:0]       code_page,
-    output logic [15:0]       ev
+    output logic [22:0]       ev
 );
-    preq_t  preq;
-    prsp_t  prsp;
+    preq_t   preq;
+    prsp_t   prsp;
+    snoop_t  sn;
+    sreply_t sr;
+    logic    rst_n, p_v, p_ready, ordered, a20m;
     exc_t   x;
     stat_t  f;
     logic   idle, sr_we;
     logic [3:0]  sr_num;
     logic [31:0] sr_rdata, sr_wdata;
-    assign {p_wr, p_burst, p_code, p_lock, p_cache, p_ack, p_pcd, p_pwt} =
-        {preq.wr, preq.burst, preq.code, preq.lock, preq.cache, preq.ack, preq.pcd, preq.pwt};
-    assign {p_addr, p_be, p_data} = {preq.addr, 3'd0, preq.be, preq.data};
-    assign prsp = '{r_v, r_last, r_qw, r_ken, r_wb, r_data};
     assign vexc = x;
     assign flags = f;
     assign sr_rdata = sr_num < 4'd6 ? sel[sr_num[2:0]] : 32'd0;
 
     k6_core dut (.clk, .rst_n, .pg, .wp, .cd, .nw, .pse, .ci, .user, .cr3, .whcr, .base, .cs_d, .ss_b, .df, .single,
-        .stop(1'b0), .start, .start_pc, .taken, .tlb_flush, .tlb_inv, .tlb_la, .p_v, .preq, .p_ready, .prsp, .q_req, .q_inv,
-        .q_a, .q_done, .q_hit, .q_hitm, .f_req, .f_wb, .f_done, .sr_num, .sr_rdata, .sr_we, .sr_wdata, .commit, .exc_v,
+        .stop(1'b0), .start, .start_pc, .taken, .tlb_flush, .tlb_inv, .tlb_la, .a20m, .p_v, .preq, .p_ready, .prsp,
+        .sn, .sr, .ordered, .f_req, .f_wb, .f_done, .sr_num, .sr_rdata, .sr_we, .sr_wdata, .commit, .exc_v,
         .restart, .kill, .commit_n, .commit_ipc, .exc_pc, .exc_info, .exc_code, .vector, .vexc(x), .vpc, .fault,
         .fault_a, .fault_code, .flags(f), .idle);
+    k6_biu biu (.p(preq), .r(prsp), .*);
+    // verilator lint_off PINCONNECTEMPTY
+    k6_pins pins (.flush_n(1'b1), .smi_n(1'b1), .nmi(1'b0), .init(1'b0), .intr(1'b0), .stpclk_n(1'b1), .ignne_n(1'b1),
+        .nmi_ack(1'b0), .init_ack(1'b0), .flush_ack(1'b0), .smi_ack(1'b0), .a20m_q(a20m), .drive_hi(), .float_all(),
+        .nmi_q(), .init_q(), .flush_q(), .smi_q(), .intr_q(), .stpclk_q(), .ignne_q(), .*);
 
     always_comb begin
         busy = !idle;
@@ -93,6 +106,8 @@ module tb_core
         u_lu = dut.lu2_v && dut.lu2_done;
         u_su = dut.su2_v && dut.su2_done;
         u_lm = dut.lm_done;
+        writing = dut.mem.st == dut.mem.WBACK;
+        for (int i = 0; i < 3; i++) writing |= biu.v[i] && biu.c[i].wr;
         mem_idle = dut.mem.st == dut.mem.IDLE;
         code_a    = dut.mem.st == dut.mem.UPDATE && dut.mem.who;
         code_page = dut.mem.la;
@@ -112,6 +127,13 @@ module tb_core
         ev[12] = dut.mem.job == dut.mem.J_WALK && dut.mem.st == dut.mem.FLUSH && dut.d_state == MOD;
         ev[13] = dut.mem.job == dut.mem.J_CODE && dut.mem.st == dut.mem.FLUSH && dut.d_state == MOD;
         ev[14] = dut.i_inv && dut.i_mhit;
+        ev[16] = sn.v && dut.mem.coming[sn.a[0]];                             // inquiry for a line that is being filled
+        ev[17] = dut.mem.st == dut.mem.EVICT && dut.mem.gone[dut.mem.a[2]];   // which is then not kept
+        ev[18] = sn.v && dut.mem.w_hit;                                       // for a line between cache and bus unit
+        ev[19] = sn.v && biu.mine != 2'b00;                                   // for a line in the bus unit
+        ev[20] = dut.mem.asked && biu.st == biu.PIPE_A;                       // second code line overlaps the first
+        ev[21] = !ordered && dut.c2_v && (dut.s_state == EXC || dut.s_state == MOD);   // a store waits for the bus
+        ev[22] = sn.v && sr.hitm;
         ev[15] = dut.fetch.hh && dut.fetch.load != 5'd0;
     end
     always_ff @(posedge clk) if (set) begin

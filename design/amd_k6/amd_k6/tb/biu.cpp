@@ -30,7 +30,6 @@ struct Bench {
     std::array<u64, 4> snooped = {}; uint32_t snooped_a = 1; bool snooped_due = false;
     long accepted = 0, finished = 0, inquiries = 0, twice = 0;
     long moves[8][8] = {};
-    int phase = 0;
     unsigned step = 0;
     int lock_off = -1;                           // LOCK# must be on or off in the clock after a cycle
     static u64 fill(uint32_t a) { u64 x = (a >> 3) * 0x9E3779B97F4A7C15ull; return x ^ x >> 29; }
@@ -134,11 +133,7 @@ struct Bench {
 
     // One processor clock
     void clock(bool requests) {
-        // CLK rises RATIO / 2 processor clocks apart, 5 halves as 2 and 3
-        int ratio = t.ratio;
-        phase += 2;
-        bool ce = phase >= ratio;
-        if (ce) phase -= ratio;
+        bool ce = b.edge();
         t.ce = ce;
         // Requests
         if (requests && todo.empty() && below(idle) == 0) make();
@@ -244,7 +239,7 @@ struct Bench {
         todo.clear(); waiting.clear(); reads.clear(); expect.clear(); dirty.clear(); clean.clear(); snooped_due = false; ewbe_wait = false; lock_off = -1;
         b.mon.more = false;
         for (int i = 0; i < 60; i++) { t.ce = i & 1; if (t.ce) b.sample(); t.clk = 1; t.eval(); t.clk = 0; t.eval(); if (t.ce) b.drive(); }
-        phase = 0;
+        b.phase = 0;
     }
     void settle() {
         int k = 0;

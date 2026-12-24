@@ -25,7 +25,9 @@ PG, WP, CD, NW, PSE, TRCI, USER = (1 << i for i in range(7))    # MODE of the si
 KEEP, LEAVE, INVD, IDEAL, SNOOPS, BUS, TIMES = 0x100, 0x200, 0x400, 0x40, 0x80, 0x20, 0x800
 EVENTS = ("hit under miss", "load parked", "forwarded", "load waits for store", "load split", "store split",
           "SMC by scheduler", "SMC in buffer", "modified line replaced", "write allocate", "code sector filled",
-          "A or D written", "table in data cache", "code in data cache", "data in code cache", "from bus to buffer")
+          "A or D written", "table in data cache", "code in data cache", "data in code cache", "from bus to buffer",
+          "inquiry during fill", "fill not kept", "inquiry before write-back", "inquiry during write-back",
+          "code lines overlap", "store waits for bus", "inquiry of modified line")
 CS16, CS32 = [capstone.Cs(capstone.CS_ARCH_X86, m) for m in (capstone.CS_MODE_16, capstone.CS_MODE_32)]
 CS16.detail = CS32.detail = True
 
@@ -694,7 +696,7 @@ def rules():
     yield R("code: second line is fetched after the first").step(eip=X, code_bus=["BcC %x" % X, "BcC %x" % (X + 32)])
     yield R("code: first line is not fetched after the second").step(eip=X + 32, code_bus=["BcC %x" % (X + 32)], lines=[
         (X + 32, 0, 1), (X, 0, 0)]).step(eip=X, code_bus=["BcC %x" % X], lines=[(X, 0, 1), (X + 32, 0, 1)])
-    yield R("code: not cacheable").step(eip=X, mode=CD, code_bus=["rc %x" % X, "rc %x" % (X + 8), ...], lines=[(X, 0, 0)])
+    yield R("code: not cacheable").step().step(b"\x90" * 24, eip=X, mode=CD, code_bus=["rc %x" % (X + 8 * i) for i in range(4)] + [...], lines=[(X, 0, 0)])
     yield R("exclusion: code miss takes a modified data line").step(load(X) + store(X) + load(X + 8), poke=[(X, b"\xf4" * 32)]).step(
         eip=X + 8, bus=["W %x" % X], lines=[(X, INV, 1)])
     yield R("exclusion: read takes a code line").step(eip=X).step(load(X), ["BC %x" % X], [(X, EXC, 0), (X + 32, 0, 1)])

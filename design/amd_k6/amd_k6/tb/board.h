@@ -38,6 +38,15 @@ template <class T> struct Board {
     std::function<void(uint32_t, bool, bool, bool)> answered = [](uint32_t, bool, bool, bool) {};   // line, INV, HIT#, HITM#
     long clocks = 0, aborted = 0;
     bool turn = false, second_new = false;
+    int latency = 0, phase = 0;                  // waits before the first transfer if calm
+    // Whether the next processor clock ends with a rising edge of CLK; the ratio may be a half
+    bool edge() {
+        int ratio = t.ratio < 4 ? 4 : t.ratio;   // not known before the first RESET
+        phase += 2;
+        if (phase < ratio) return false;
+        phase -= ratio;
+        return true;
+    }
 
     // ---- Inquiries that a test asks for: AHOLD, one after another ----
     struct Ask { uint32_t a; bool inv; };
@@ -49,10 +58,11 @@ template <class T> struct Board {
     bool told = false;
     struct Pending { uint32_t a; bool inv; int at; };
     std::deque<Pending> eads;
+    int awake = 0;                                // clocks since RESET: no other master in the first ones
     int off = 0;                                  // clocks in which the address bus was not driven
 
     void reset() {
-        run.clear(); asks.clear(); kind = step = left = 0; pause = 5; eads.clear(); off = 0; turn = false;
+        run.clear(); asks.clear(); kind = step = left = 0; pause = 5; phase = 0; eads.clear(); off = 0; turn = false;
         t.brdy_n = t.brdyc_n = t.na_n = t.ken_n = t.boff_n = t.eads_n = 1;
         t.ahold = t.hold = t.inv = t.ewbe_n = 0; t.wbwt = 1; t.a_i = 0; t.ap_i = 0; t.d_i = 0; t.dp_i = 0;
     }
@@ -61,6 +71,7 @@ template <class T> struct Board {
     void sample() {
         mon.clock(t);
         clocks++;
+        awake = t.reset ? 0 : awake + 1;
         if (t.reset) { run.clear(); return; }
         bool ads = !t.ads_n && t.c_oe;
         turn = false;
@@ -88,7 +99,7 @@ template <class T> struct Board {
                 c.ken = c.cache && !c.wr && ken(c.a);
                 c.wb = wb(c.a);
                 c.burst = c.cache && (c.wr || c.ken);
-                c.wait = calm ? 0 : below(slow);
+                c.wait = calm ? latency : below(slow);
                 started(c);
                 run.push_back(c);
             }
@@ -154,7 +165,7 @@ template <class T> struct Board {
         t.eads_n = 1; t.a_i = calm ? 0 : rng() >> 5; t.inv = calm ? 0 : below(2); t.ap_i = __builtin_parity(t.a_i);
         if (!kind) {
             if (!asks.empty()) { kind = 1; step = 0; left = 1; told = true; }
-            else if (pause > 0) pause--;
+            else if (pause > 0 || awake < 6) pause -= pause > 0;
             else if (masters && below(masters) == 0) { kind = 1 + below(3); step = 0; left = 1 + below(3); told = false; }
         }
         if (kind) {
@@ -173,6 +184,6 @@ template <class T> struct Board {
             } else if (step > 40 && !told) left = 0;                       // it could not ask
         }
         // Inquiries that do not count: the processor drives the address, or HITM# is on
-        if (!calm && t.eads_n && (t.a_oe || !t.hitm_n || (!eads.empty() && eads.back().at == 2)) && below(4) == 0) t.eads_n = 0;
+        if (!calm && awake > 6 && t.eads_n && (t.a_oe || !t.hitm_n || (!eads.empty() && eads.back().at == 2)) && below(4) == 0) t.eads_n = 0;
     }
 };
