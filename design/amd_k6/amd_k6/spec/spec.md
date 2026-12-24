@@ -160,7 +160,8 @@ The contract for `src/k6_fetch.sv`, `k6_icache.sv`, `k6_dcache.sv`, `k6_tlb.sv`,
 
 | Rule | Source |
 | --- | --- |
-| One state machine does one job at a time. Order: snoop, data write, data read, code read, walk for the data TLB, walk for the code TLB | MEM |
+| One state machine does one job at a time. Order: data write, data read, code read, walk for the data TLB, walk for the code TLB | MEM |
+| An inquiry does not wait for a job, as in MEM, because HIT# is due at the next edge of CLK: it takes one clock of the caches, in which the state machine stands still | DS 5.23 |
 | A TLB miss walks the tables in memory. Entries are never cached; a cached line that holds one is written back and invalidated first | DS 8.4, LOCK# |
 | If A or D has to be set, the entry is read again and written in one locked sequence | MEM, DS LOCK# |
 
@@ -304,6 +305,7 @@ part, before that milestone counts as done. What changes for the K6:
 | A29 | How soon a write-back follows HITM# | Two clocks, as in DS figure 56 |
 | A30 | Fetches ahead into the second line of a code sector | Asked for as soon as KEN# of the first line is known to be low, so that the two bursts can overlap (DS 8, "pipelined burst transaction") |
 | A31 | Asynchronous inputs | Sampled at two edges in a row before they count |
+| A32 | KEN# when a cycle starts again after BOFF# | The same as the first time, if it was sampled then. A board decides it by the address |
 
 ## Not modelled
 

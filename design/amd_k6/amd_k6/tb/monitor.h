@@ -36,7 +36,7 @@ template <class T> struct Monitor {
     // How often
     long cycles = 0, snoops = 0, hits = 0, boffs = 0, holds = 0, overlap = 0, turns = 0, wb_twice = 0;
 
-    void bad(const std::string &s) { if (errors++ < 10) printf("error: bus clock %ld: %s\n", n, s.c_str()); }
+    void bad(const std::string &s) { if (errors++ < 10) { printf("error: bus clock %ld: %s\n", n, s.c_str()); fflush(stdout); } }
 
     void clock(T &t) {
         n++;

@@ -1,9 +1,9 @@
 # Verification report: AMD-K6
 
-Interim report of 24 December 2026, for steps 1 to 3 of the
+Interim report of 24 December 2026, for steps 1 to 4 of the
 [plan](../plans/implementation_plan.md): the instruction decoder; the integer core of
-scheduler, units X and Y, branch unit and registers; and the caches, TLBs, load and
-store units, store queue and memory control.
+scheduler, units X and Y, branch unit and registers; the caches, TLBs, load and
+store units, store queue and memory control; and the bus unit with its pins.
 Command: `scripts/run_all.sh`.
 
 ## Decoder
@@ -28,20 +28,33 @@ Command: `scripts/run_all.sh`.
 
 ## Caches, TLBs, load and store path
 
-The whole core runs with a memory that answers after random delays, snoops, and pages of
+The whole core runs on a board that it sees only through its pins (next section), with pages of
 all kinds. After each instruction the registers and flags are compared with Unicorn's, at the end
 all of memory, including the A and D bits.
 
 | Check | Result |
 | --- | --- |
 | Random programs with paging, faults, user mode, segment bases, uncached and write-through pages, snoops | PASS, 1,000 programs, 15,892 instructions, 275 page faults, 4 of them of fetches |
-| Programs that write into the code that follows, also through a second mapping | PASS, 1,000 programs, 27,215 instructions, 24,253 detections |
+| Programs that write into the code that follows, also through a second mapping | PASS, 1,000 programs, 27,343 instructions, 71,315 detections |
 | Programs that replace many cache lines | PASS, 333 programs, 43,676 instructions |
-| Directed rules: bus requests, line states, TLB, faults, order, SMC, clocks of OPT table 13 | PASS, 192 rules |
+| Directed rules: bus requests, line states, TLB, faults, order, SMC, clocks of OPT table 13, and the bus | PASS, 341 rules |
 | Proofs of the store queue, TLBs, cache tags and states, and order of stores in the scheduler ([plan](../plans/formal_plan.md)) | PASS, by induction, covers reached; caches and TLBs with fewer sets |
 
-The numbers are of seed 1. All simulation parts, those of the decoder and the integer core
-included, also pass with seed 5, and the random programs of this section with 13, 51 to 55.
+The numbers are of seed 1. All simulation parts, those of the decoder, the integer core and the bus unit
+included, also pass with seed 5.
+
+## Bus unit and pins
+
+The board of `tb/board.h` answers with random wait states, NA#, KEN#, WB/WT#, EWBE# and parity errors, and other
+masters take the bus by HOLD, AHOLD and BOFF# and send inquiries. `tb/monitor.h` checks the pins in each clock
+against DS chapters 5 and 6. Both see pins only, and the core programs above run with them.
+
+| Check | Result |
+| --- | --- |
+| Bus unit and pins alone, all kinds of cycles: data, order, answers, protocol, inquiries, all clock ratios, RESET at any time | PASS, 4 seeds of 600,000 clocks of CLK: 273,598 requests, 56,972 inquiries, 12,554 cycles stopped by BOFF#, 54,178 overlapped. Also 40 seeds of 200,000 |
+| Each arrow of DS figure 44 | Taken in each run |
+| Proof against figure 44, for any core, caches and board ([plan](../plans/formal_plan.md)) | PASS, by induction, cover reached |
+| Core: inquiries in each phase of fills and write-backs, BOFF#, NA#, EWBE#, A20M#, PCD, PWT, byte enables | PASS, part of the 341 rules |
 
 Lint passes. Yosys synthesizes all units and the core without latches. On the two cache
 arrays, and on the core that contains them, its `check` pass does not finish; there `scc` looks
@@ -74,6 +87,13 @@ In step 3:
 - A page table entry that another bus master takes away during the locked update left LOCK#
   without its write. Found by reading, while a planted fault was examined (A22).
 
+In step 4:
+
+- The **state Transition** went to Pipeline Address one clock too early if NA# came in it. Figure 44
+  prints it so, but DS 5.34 forbids it (C21). Found by the monitor.
+- **RESET** left HLDA, the sampled HOLD and the driver enables as they were. Found by the
+  proof. The simulation now resets the unit at any time, but still would not notice HLDA (see below).
+
 ## Planted faults
 
 Decoder: 12, all found after tests were added for four. Integer core: 16. One
@@ -92,10 +112,22 @@ The proofs were run on 22 of these faults and find 19, four of them only after p
 added to the cache and queue proofs. The other three are in the scheduler: that it
 notices each store to younger code, and keeps what follows from going on. Only simulation covers that.
 
+Bus unit, pins and memory control: 73. Four changed nothing that can be observed: they were in conditions that
+were not needed, which were removed. Of the other 69, simulation finds 66. The proof finds all 38 in its
+scope, among them the three that simulation misses: BREQ while a cycle waits, and two registers without
+reset. To get there, rules were added for five faults that the core tests missed at first (inquiries while code
+is read, and for a line on its way to the bus), checks to the bus unit's bench for two, and properties to the
+proof for three.
+
 ## Limits
 
-- No bus unit: the test bench has a simple port to memory in place of the pins. Clocks
-  of misses therefore mean nothing yet.
+- I/O, special and interrupt acknowledge cycles and SCYC are tested with the bus unit alone. The core
+  cannot start them before there is microcode. The same is true of what follows NMI, INIT, FLUSH# and SMI#.
+- The proof does not cover parity. The monitor does not check BREQ while a cycle waits.
+- In random programs other masters do not write to memory. Inquiries that take a line away, followed by a
+  change of memory, are tested by rules only.
+- The clock ratio is an input of the bench: the PLL is outside the design (A1).
+- KEN# has to be the same when a cycle starts again after BOFF# (A32).
 - Restrictions of the random programs of step 3: 16 Mbytes of memory; control registers
   do not change during a program; what assumption A18 allows is recognized and ends
   the comparison; an A bit is not compared for a page that was fetched, nor

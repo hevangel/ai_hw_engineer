@@ -16,7 +16,7 @@ struct Req {
     int beats = 0; bool got[4] = {}, done = false;
 };
 static long wrong = 0;
-static void bad(const char *s, long n) { if (wrong++ < 10) printf("error: bus clock %ld: %s\n", n, s); }
+static void bad(const char *s, long n) { if (wrong++ < 10) { printf("error: bus clock %ld: %s\n", n, s); fflush(stdout); } }
 
 struct Bench {
     Vtb_biu t;
@@ -73,6 +73,7 @@ struct Bench {
                 finished++;
                 return;
             }
+            if (waiting.empty()) return bad("the end of a cycle that nobody asked for", b.mon.n);
             Req q = waiting.front(); waiting.pop_front(); finished++;
             if (c.wr) for (int i = 0; i < (c.burst ? 4 : 1); i++) if (c.d[i] != q.d[i]) bad("wrong write data", b.mon.n);
             if (q.lock) lock_off = !q.more;
@@ -80,6 +81,7 @@ struct Bench {
         };
         b.answered = [this](uint32_t a, bool, bool hit, bool hitm) {
             inquiries++;
+            if (expect.empty()) return bad("the answer to an inquiry that the processor should ignore", b.mon.n);
             auto e = expect.front(); expect.pop_front();
             if (e[0] != hit || e[1] != hitm) bad("HIT# or HITM#", b.mon.n);
             (void)a;
