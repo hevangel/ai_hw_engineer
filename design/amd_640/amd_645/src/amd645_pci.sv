@@ -33,6 +33,17 @@ module amd645_pci (
     output logic     [1:0]    ide_diow,
     input  wire logic[31:0]   ide_dd_i,
     output logic     [31:0]   ide_dd_o,
+    input  wire logic         kbd_valid,
+    input  wire logic[7:0]    kbd_data,
+    output logic              kbd_ready,
+    output logic              kbd_tx_valid,
+    output logic     [7:0]    kbd_tx,
+    input  wire logic         mouse_valid,
+    input  wire logic[7:0]    mouse_data,
+    output logic              mouse_ready,
+    output logic              mouse_tx_valid,
+    output logic     [7:0]    mouse_tx,
+    input  wire logic         keylock_n,
     input  wire logic         pwrbtn_n,
     input  wire logic         bus_master,
     input  wire logic[9:0]    gp_event,
@@ -79,6 +90,7 @@ module amd645_pci (
 
     // verilator lint_off PINCONNECTEMPTY
     amd645_top u_core (
+        .kbd_valid, .kbd_data, .kbd_ready, .kbd_tx_valid, .kbd_tx, .mouse_valid, .mouse_data, .mouse_ready, .mouse_tx_valid, .mouse_tx, .keylock_n,
         .clk, .rst_n, .pit_clk, .rtc_tick, .pm_tick, .usb_tick, .kbc_cs,
         .ide_cs, .isa_irq, .pirq_n, .mirq, .usb_irq, .intr, .inta_n,
         .int_vector, .dreq, .dack_n, .dma_hlda, .dma_hrq, .dma_addr,

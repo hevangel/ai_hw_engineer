@@ -7,10 +7,14 @@ between the RTL (data sheet) and 86Box must match oracle/expected_diffs.txt
 line for line: a new difference, or a listed one that disappears, fails.
 Random shadow-RAM and interrupt-routing programmings are compared directly.
 
-Usage: diff.py <oracle_86box> <tb> [--update]
+The keyboard controller's scan code translation is compared with the table in
+86Box's kbc_at.c, read from the submodule as data.
+
+Usage: diff.py <oracle_86box> <tb> <sys> [--update]
 """
 import os
 import random
+import re
 import subprocess
 import sys
 
@@ -72,6 +76,19 @@ def main():
                 route_diffs.append(f"route {reg:02x}.{nibble} rtl={rtl} 86box={ref}")
     diffs += route_diffs
 
+    src = os.path.join(HERE, "../../../external/86box/86Box/src/device/kbc_at.c")
+    with open(src, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    start = text.index("{", text.index("nont_to_t[256]"))
+    table = re.findall(r"0x([0-9a-fA-F]{2})", text[start:text.index("}", start)])
+    mine = run([sys.argv[3], "xlate"], [""])[-1].split()
+    bad = [f"{i:02x}: rtl {a} 86box {b.lower()}"
+           for i, (a, b) in enumerate(zip(mine, table[:128])) if a != b.lower()]
+    compared += 128
+    ok = len(mine) == 128 and not bad
+    if not ok:
+        print("scan code translation differs:", len(mine), bad[:8])
+
     path = os.path.join(HERE, "expected_diffs.txt")
     if "--update" in sys.argv:
         with open(path, encoding="utf-8") as f:
@@ -82,7 +99,6 @@ def main():
         expected = [line.split("#")[0].strip() for line in f
                     if line.strip() and not line.startswith("#")]
 
-    ok = True
     for line in diffs:
         if line not in expected:
             print("unexpected difference:", line)

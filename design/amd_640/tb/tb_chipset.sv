@@ -94,6 +94,17 @@ module tb_chipset (
     output wire logic [2:0]  sleep_type,
     output wire logic        a20gate, cpu_init, speaker, nmi_mask,
 
+    input  wire logic          kbd_valid,
+    input  wire logic [7:0]    kbd_data,
+    output wire logic          kbd_ready,
+    output wire logic          kbd_tx_valid,
+    output wire logic [7:0]    kbd_tx,
+    input  wire logic          mouse_valid,
+    input  wire logic [7:0]    mouse_data,
+    output wire logic          mouse_ready,
+    output wire logic          mouse_tx_valid,
+    output wire logic [7:0]    mouse_tx,
+    input  wire logic          keylock_n,
     // stand-alone interrupt router
     input  wire logic [7:0]  t_r55, t_r56, t_r57, t_r58,
     input  wire logic [3:0]  t_pirq_n,
@@ -141,6 +152,7 @@ module tb_chipset (
     );
 
     amd645_top u_sb (
+        .kbd_valid, .kbd_data, .kbd_ready, .kbd_tx_valid, .kbd_tx, .mouse_valid, .mouse_data, .mouse_ready, .mouse_tx_valid, .mouse_tx, .keylock_n,
         .clk, .rst_n, .pit_clk, .rtc_tick, .pm_tick, .usb_tick, .cfg_req,
         .cfg_we, .cfg_func, .cfg_reg, .cfg_be, .cfg_wdata, .cfg_rdata,
         .cfg_present, .io_req, .io_we, .io_addr, .io_wdata, .io_ack, .io_claim,

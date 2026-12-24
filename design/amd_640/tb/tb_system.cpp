@@ -344,6 +344,7 @@ static void test_pages(Sys *&bp) {
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     Sys *b = new Sys;
+    if (argc > 1 && !std::strcmp(argv[1], "xlate")) { dump_translation(*b); return 0; }
     struct T { const char *name; std::function<void()> run; };
     auto fresh = [&] { delete b; b = new Sys; };
     const T tests[] = {

@@ -28,4 +28,4 @@ verilator --cc --exe --build -j 4 -O3 -CFLAGS -O2 -Wno-fatal \
     { cat "$W/verilator_sys.log"; exit 1; }
 "$W/obj_sys/sys" | tee "$W/sys.log"
 grep -q '^PASS' "$W/sys.log"
-python3 "$HERE/oracle/diff.py" "$W/oracle/oracle_86box" "$W/obj/tb"
+python3 "$HERE/oracle/diff.py" "$W/oracle/oracle_86box" "$W/obj/tb" "$W/obj_sys/sys"

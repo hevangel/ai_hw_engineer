@@ -4,8 +4,9 @@
 // IDE channels, the USB register file and ACPI power management.
 //
 // The PCI side is a transaction port (one configuration dword or one I/O byte
-// per request), not a pin model. The keyboard controller, the ISA bus timing
-// and the XD bus are not modelled; ports 60h/64h raise kbc_cs.
+// per request); amd645_pci puts the PCI pins on it. ISA and XD bus timing are
+// not modelled. With XD_STRAPS bit 0 clear the keyboard controller is external
+// and ports 60h/64h only raise kbc_cs.
 `default_nettype none
 module amd645_top #(
     parameter logic [7:0] REVISION  = 8'h00,
@@ -82,6 +83,17 @@ module amd645_top #(
     output logic [31:0]      ide_dd_o,
 
     // power management and board signals
+    input  wire logic         kbd_valid,
+    input  wire logic[7:0]    kbd_data,
+    output logic              kbd_ready,
+    output logic              kbd_tx_valid,
+    output logic     [7:0]    kbd_tx,
+    input  wire logic         mouse_valid,
+    input  wire logic[7:0]    mouse_data,
+    output logic              mouse_ready,
+    output logic              mouse_tx_valid,
+    output logic     [7:0]    mouse_tx,
+    input  wire logic         keylock_n,
     input  wire logic        pwrbtn_n,
     input  wire logic        bus_master,
     input  wire logic [9:0]  gp_event,
@@ -127,7 +139,7 @@ module amd645_top #(
     assign bm_base  = cfg[8*'h120 + 4 +: 12];
 
     logic cs_dma1, cs_pic1, cs_pit, cs_portb, cs_rtc, cs_page, cs_92,
-          cs_pic2, cs_dma2, cs_elcr, cs_pm, cs_usb, cs_bm;
+          cs_pic2, cs_dma2, cs_elcr, cs_pm, cs_usb, cs_bm, cs_kbc;
     logic low;
     assign low      = io_addr[15:8] == 8'h00;
     assign cs_dma1  = low && io_addr[7:4] == 4'h0;
@@ -148,6 +160,8 @@ module amd645_top #(
                       && io_addr[15:4] == bm_base;
 
     assign kbc_cs = io_req && low && (io_addr[7:0] == 8'h60 || io_addr[7:0] == 8'h64);
+    assign cs_kbc = low && (io_addr[7:0] == 8'h60 || io_addr[7:0] == 8'h64)
+                    && XD_STRAPS[0];
     // Legacy task-file ranges, enabled per channel by function 1 40h.
     assign ide_cs[0] = io_req && cfg[8*'h104] && cfg[8*'h140 + 1]
                        && (io_addr[15:3] == 13'h003E || io_addr == 16'h03F6);
@@ -157,7 +171,19 @@ module amd645_top #(
     logic claim;
     assign claim = cs_dma1 || cs_pic1 || cs_pit || cs_portb || cs_rtc
                    || cs_page || cs_92 || cs_pic2 || cs_dma2 || cs_elcr
-                   || cs_pm || cs_usb || cs_bm;
+                   || cs_pm || cs_usb || cs_bm || cs_kbc;
+
+    // ---- keyboard and mouse ---------------------------------------
+    logic [7:0] kbc_d;
+    logic       kbc_irq1, kbc_irq12, kbc_a20, kbc_reset;
+    amd645_kbc u_kbc (
+        .clk, .rst_n, .wr(strobe && io_we && cs_kbc),
+        .rd(strobe && !io_we && cs_kbc), .port64(io_addr[2]),
+        .wdata(io_wdata), .rdata(kbc_d), .kbd_valid, .kbd_data, .kbd_ready,
+        .kbd_tx_valid, .kbd_tx, .mouse_valid, .mouse_data, .mouse_ready,
+        .mouse_tx_valid, .mouse_tx, .keylock_n, .irq1(kbc_irq1),
+        .irq12(kbc_irq12), .a20(kbc_a20), .cpu_reset(kbc_reset)
+    );
 
     // ---- interrupts -----------------------------------------------
     // verilator lint_off UNUSEDSIGNAL
@@ -174,6 +200,8 @@ module amd645_top #(
         board_irq[0]  = pit_out[0];
         board_irq[2]  = 1'b0;
         board_irq[8]  = !rtc_irq_n;
+        board_irq[1]  = isa_irq[1] | kbc_irq1;
+        board_irq[12] = isa_irq[12] | kbc_irq12;
         board_irq[13] = isa_irq[13];
         board_irq[14] = isa_irq[14] | ide_irq[0];
         board_irq[15] = isa_irq[15] | ide_irq[1];
@@ -325,7 +353,7 @@ module amd645_top #(
 
     // ---- miscellaneous registers and read multiplexer -------------
     logic [1:0]  port92;
-    assign a20gate = port92[1];
+    assign a20gate = port92[1] || kbc_a20;
 
     logic [7:0] rmux;
     always_comb begin
@@ -343,11 +371,12 @@ module amd645_top #(
         if (cs_bm) rmux = bm_d[io_addr[3]];
         if (cs_usb) rmux = usb_d;
         if (cs_pm) rmux = pm_d;
+        if (cs_kbc) rmux = kbc_d;
     end
 
     assign io_ack = io_state == IO_ACK;
     always_ff @(posedge clk) begin
-        cpu_init <= 1'b0;
+        cpu_init <= kbc_reset;
         if (!rst_n) begin
             io_state <= IO_IDLE; io_rdata <= 8'hFF; io_claim <= 1'b0;
             port61 <= 4'h0; port92 <= 2'h0; elcr <= 16'h0; nmi_mask <= 1'b0;
