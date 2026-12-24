@@ -18,29 +18,30 @@ Section and table numbers are from the data book of March 1993
 | PCI target: configuration, I/O, memory, interrupt acknowledge, subtractive sample point, target abort | `sio_pci_target` | 4.1.6, 5.1 |
 | DMA controllers, low and high page registers | `sio_at` | 4.2 |
 | Interrupt controllers, timer, ports 61h, 70h, 92h, F0h, IRQ12/M, coprocessor error, NMI | `sio_at` | 4.3-4.5, 5.7-5.9 |
+| ISA cycles: SYSCLK, sizing and byte assembly, wait states, recovery, refresh | `sio_isa` | 4.1.17, 4.1.18, 5.3, 5.4.9 |
+| DMA cycles in compatible timing (8 SYSCLKs), DACK#, TC, byte swap, ISA or PCI memory | `sio_isa` | 5.3.5, 5.4, Table 5-6 |
+| PCI master for DMA memory: retry, master and target abort | `sio_pci_master` | 5.1 |
 
 ## Interface notes
 
-Expansion bus accesses leave on a byte-wide port: `isa_req` is held with
-address and data until `isa_ack`. A PCI dword becomes its enabled byte cycles
-in order. `isa_bios` marks the BIOS ranges and the `cs_*` outputs follow the
-byte address of I/O cycles.
+ISA and PCI bidirectional pins appear as input, output and enable signals.
+`sa[23:0]` carries both SA and LA. Command lengths: 8-bit 5 SYSCLKs after one
+of BALE, 16-bit 2; ZEROWS# shortens them to 2 and 1. `master_oe` marks the
+cycles the SIO drives on PCI.
 
 `dma_addr` is high page, low page and the 8237 address (word channels shifted
-by one).
-
-`MEMCS#`, `GNT#` and `REQ#` are active high in the model. The arbiter's inputs
-are, from bit 0: the SIO itself, REQ0#, CPUREQ#, REQ1#.
+by one). The ISA address decoder (48h-4Bh) decides whether it is on PCI.
 
 ## Not modelled
 
-PCI parity, retry, posted write and line buffers, the PCI master, ISA bus
-timing and ISA masters (so ISA-side access to internal registers), scatter/
-gather and the extended DMA modes (their registers are claimed, read zero and
-ignore writes), the 32-bit address carry of extended DMA, the floppy digital
+PCI parity, posted write and line buffers (so every DMA transfer is one PCI
+cycle), ISA masters (MASTER#, and so ISA-side access to internal registers),
+scatter/gather and the extended DMA modes (their registers are claimed, read
+zero and ignore writes), type A, B and F DMA timing, the DREQ-to-DACK# delay of
+compatible timing, the 32-bit address carry of extended DMA, the floppy digital
 output register's UBUSOE# effect, the encoded chip selects, the master retry
 timer and bus or resource lock (41h), guaranteed access time with MEMREQ#/
-FLSHREQ#/MEMACK#.
+FLSHREQ#/MEMACK#. A DMA block transfer holds off refresh until it ends.
 
 The 82378IB has no PIRQ routing registers (58h-7Fh are reserved); later SIO
 parts add them.
@@ -61,6 +62,9 @@ Behaviour the data book does not state, or that the scan leaves unclear. None ha
 | A8 | A DMA address is the pages concatenated with the 8237 address | Extended mode's 32-bit increment is not modelled |
 | A9 | 90h-9Fh alias 80h-8Fh except 92h | Table 4-2 lists some of them as reserved page registers |
 | A10 | A port 92h read returns the SIO's bits | The cycle runs on ISA too; which side drives is not stated |
+| A11 | The ISA bus goes to refresh, then DMA, then PCI | The book's three-way rotation is not modelled |
+| A12 | A refresh cycle lasts four SYSCLKs | Read from a waveform figure that the scan does not preserve |
+| A13 | A DMA cycle's destination strobe starts at the third command SYSCLK | As above |
 
 Cases where the scan is hard to read, taken as follows: the LPT2 range is
 378h-37Fh, and configuration RAM is 800h-8FFh (Table 5-19 gives the bits).

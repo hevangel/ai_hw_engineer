@@ -1,7 +1,6 @@
-// Intel 82378IB System I/O: PCI target, AT-compatible blocks, decoders,
-// arbiter and BIOS timer. Expansion bus accesses leave on a byte-wide
-// request/acknowledge port; ISA timing, ISA masters and the PCI master used
-// by DMA are not modelled.
+// Intel 82378IB System I/O: PCI target and master, ISA bus controller,
+// AT-compatible blocks, decoders, arbiter and BIOS timer. ISA masters, the
+// line and posted write buffers and scatter/gather DMA are not modelled.
 `default_nettype none
 module intel_82378ib #(
     parameter logic [7:0] REVISION = 8'h00
@@ -15,6 +14,12 @@ module intel_82378ib #(
     input  wire logic        devsel_n_i,
     input  wire logic [31:0] ad_i,
     input  wire logic [3:0]  cbe_n_i,
+    input  wire logic        trdy_n_i,     // seen as master
+    input  wire logic        stop_n_i,
+    output logic             frame_n_o,
+    output logic             irdy_n_o,
+    output logic             master_oe,    // drives FRAME#, IRDY#, C/BE#
+    output logic [3:0]       cbe_n_o,
     output logic             devsel_n_o,
     output logic             trdy_n_o,
     output logic             stop_n_o,
@@ -28,21 +33,23 @@ module intel_82378ib #(
     output logic             gnt0_n, gnt1_n, cpugnt_n,
     output logic             siognt_n,     // internal, for observation
 
-    // expansion bus
-    output logic             isa_req, isa_we, isa_mem, isa_bios,
-    output logic [23:0]      isa_addr,
-    output logic [7:0]       isa_wdata,
-    input  wire logic        isa_ack,
-    input  wire logic [7:0]  isa_rdata,
+    // ISA bus
+    output logic             sysclk, bale, aen,
+    output logic [23:0]      sa,
+    output logic             sbhe_n,
+    output logic             memr_n, memw_n, smemr_n, smemw_n, ior_n, iow_n,
+    output logic [15:0]      sd_o,
+    output logic [1:0]       sd_oe,
+    input  wire logic [15:0] sd_i,
+    input  wire logic        memcs16_n, iocs16_n, iochrdy, zerows_n,
+    output logic             refresh_n,
+    output logic             tc,
+    output logic             bios_cs,      // BIOSCS#, active high
     // utility bus chip selects, during I/O cycles
     output logic             cs_rtc, cs_kbc, cs_ide, cs_fdc, cs_com_a,
     output logic             cs_com_b, cs_lpt, cs_port92, cs_cfg_page,
     output logic             cs_cfg_ram,
     output logic             rstdrv,
-
-    // ISA master address decode
-    input  wire logic [31:0] isa_master_addr,
-    output logic             isa_to_pci,
 
     input  wire logic        pit_clk,
     input  wire logic [15:0] irq,
@@ -56,16 +63,22 @@ module intel_82378ib #(
     output logic             alt_a20,
     output logic             alt_rst_n,
 
-    input  wire logic [7:0]  dreq,
-    output logic [7:0]       dack_n,
-    output logic             dma_hrq,
-    input  wire logic        dma_hlda,
-    input  wire logic        dma_ready,
-    output logic [31:0]      dma_addr,
-    output logic             dma_memr_n, dma_memw_n, dma_ior_n, dma_iow_n,
-    output logic             dma_done, dma_word
+    input  wire logic [7:0]  dreq,         // channel 4 is the cascade
+    output logic [7:0]       dack_n
 );
-    logic        cfg_we, set_stabort, is_write, mem_cycle;
+    logic        cfg_we, set_stabort, set_mabort, set_rtabort, is_write;
+    logic        mem_cycle, isa_to_pci;
+    logic        isa_req, isa_we, isa_mem, isa_bios, isa_word, isa_ack;
+    logic [23:0] isa_addr;
+    logic [15:0] isa_wdata, isa_rdata;
+    logic        pci_busy, at_snoop, refresh_req, refresh_done;
+    logic        dma_hrq, dma_hlda, dma_ready, dma_done, dma_word, dma_eop;
+    logic        dma_memr_n, dma_memw_n, dma_ior_n, dma_iow_n;
+    logic [31:0] dma_addr;
+    logic [7:0]  dma_dack_n, icrt;
+    logic        m_req, m_we, m_done, m_active, m_ad_oe, bus_req, t_ad_oe;
+    logic [31:0] m_addr, m_wdata, m_rdata, m_ad_o, t_ad_o;
+    logic [3:0]  m_be;
     logic [7:2]  cfg_addr;
     logic [3:0]  cfg_be, gnt;
     logic [31:0] cfg_wdata, cfg_rdata, mem_addr;
@@ -79,28 +92,32 @@ module intel_82378ib #(
 
     intel_82378ib_core #(.REVISION(REVISION)) u_core (
         .clk, .rst_n, .cfg_we, .cfg_addr, .cfg_be, .cfg_wdata, .cfg_rdata,
-        .pcicon, .icd, .port92_en,
-        .set_mabort(1'b0), .set_rtabort(1'b0), .set_stabort,
+        .pcicon, .icd, .icrt, .port92_en,
+        .set_mabort, .set_rtabort, .set_stabort,
         .pci_addr(mem_addr), .pci_write(is_write), .memcs, .bios_hit,
-        .bios_positive, .isa_addr(isa_master_addr), .isa_to_pci,
+        .bios_positive, .isa_addr(dma_addr), .isa_to_pci,
         .io_addr, .io_write(is_write),
         .cs_rtc(ub[0]), .cs_kbc(ub[1]), .cs_ide(ub[2]), .cs_fdc(ub[3]),
         .cs_com_a(ub[4]), .cs_com_b(ub[5]), .cs_lpt(ub[6]),
         .cs_port92(ub[7]), .cs_cfg_page(ub[8]), .cs_cfg_ram(ub[9]),
         .cs_bios_timer, .cs_sg,
         .timer_we, .timer_wdata, .timer_count,
-        .arb_req({!req1_n, !cpureq_n, !req0_n, dma_hrq}),
-        .frame(!frame_n_i), .irdy(!irdy_n_i), .arb_gnt(gnt)
+        .arb_req({!req1_n, !cpureq_n, !req0_n, bus_req}),
+        .frame(!frame_n_i || m_active && !frame_n_o),
+        .irdy(!irdy_n_i || m_active && !irdy_n_o), .arb_gnt(gnt)
     );
     assign memcs_n = !(mem_cycle && memcs);
     assign {gnt1_n, cpugnt_n, gnt0_n, siognt_n} = ~gnt;
     assign {cs_cfg_ram, cs_cfg_page, cs_port92, cs_lpt, cs_com_b, cs_com_a,
-            cs_fdc, cs_ide, cs_kbc, cs_rtc} = (isa_req && !isa_mem) ? ub : 10'h0;
+            cs_fdc, cs_ide, cs_kbc, cs_rtc} = (!aen && !(ior_n && iow_n)) ? ub : 10'h0;
+    assign bios_cs = isa_bios && !(memr_n && memw_n) && !aen;
     assign rstdrv = !rst_n || icd[3];
 
     sio_pci_target u_pci (
         .clk, .rst_n, .idsel, .frame_n_i, .irdy_n_i, .devsel_n_i, .ad_i,
-        .cbe_n_i, .devsel_n_o, .trdy_n_o, .stop_n_o, .ad_o, .ad_oe, .pcicon,
+        .cbe_n_i, .devsel_n_o, .trdy_n_o, .stop_n_o, .ad_o(t_ad_o),
+        .ad_oe(t_ad_oe), .pcicon, .own_cycle(m_active), .dma_active(dma_hlda),
+        .busy(pci_busy), .at_snoop, .isa_word,
         .set_stabort, .cfg_we, .cfg_addr, .cfg_be, .cfg_wdata, .cfg_rdata,
         .mem_addr, .mem_cycle, .is_write, .bios_hit, .bios_positive,
         .io_addr, .at_claim, .at_to_isa, .at_local_rd, .at_strobe,
@@ -112,12 +129,35 @@ module intel_82378ib #(
     sio_at u_at (
         .clk, .rst_n, .icd, .port92_en, .addr(io_addr), .we(is_write),
         .claim(at_claim), .to_isa(at_to_isa), .local_rd(at_local_rd),
+        .snoop(at_snoop), .refresh_req, .refresh_done,
         .strobe(at_strobe), .wdata(byte_wdata), .rdata(at_rdata),
         .inta_start, .inta_done, .inta_vector, .pit_clk, .irq, .irq8_n,
         .ferr_irq13, .ignne_n, .intr, .nmi, .serr_n, .iochk_n, .spkr,
-        .alt_a20, .alt_rst_n, .dreq, .dack_n, .dma_hrq, .dma_hlda, .dma_ready,
-        .dma_addr, .dma_memr_n, .dma_memw_n, .dma_ior_n, .dma_iow_n,
-        .dma_done, .dma_word
+        .alt_a20, .alt_rst_n, .dreq, .dack_n(dma_dack_n), .dma_hrq, .dma_hlda,
+        .dma_ready, .dma_addr, .dma_memr_n, .dma_memw_n, .dma_ior_n,
+        .dma_iow_n, .dma_done, .dma_word, .dma_eop
     );
+    sio_isa u_isa (
+        .clk, .rst_n, .icd, .icrt, .req(isa_req), .we(isa_we), .mem(isa_mem),
+        .word(isa_word), .addr(isa_addr), .wdata(isa_wdata), .ack(isa_ack),
+        .rdata(isa_rdata), .pci_busy, .refresh_req, .refresh_done,
+        .hrq(dma_hrq), .hlda(dma_hlda), .dma_memr_n, .dma_memw_n, .dma_ior_n,
+        .dma_iow_n, .dma_word, .dma_addr, .dma_to_pci(isa_to_pci),
+        .dma_dack_n, .dma_eop, .dma_done, .dma_ready, .m_req, .m_we, .m_addr,
+        .m_be, .m_wdata, .m_done, .m_rdata, .sysclk, .bale, .aen, .sa,
+        .sbhe_n, .memr_n, .memw_n, .smemr_n, .smemw_n, .ior_n, .iow_n, .sd_o,
+        .sd_oe, .sd_i, .memcs16_n, .iocs16_n, .iochrdy, .zerows_n, .refresh_n,
+        .dack_n, .tc
+    );
+    sio_pci_master u_master (
+        .clk, .rst_n, .req(m_req), .we(m_we), .addr(m_addr), .be(m_be),
+        .wdata(m_wdata), .done(m_done), .rdata(m_rdata), .set_mabort,
+        .set_rtabort, .bus_req, .bus_gnt(gnt[0]), .frame_n_i, .irdy_n_i,
+        .devsel_n_i, .trdy_n_i, .stop_n_i, .ad_i, .active(m_active),
+        .frame_n_o, .irdy_n_o, .ad_o(m_ad_o), .ad_oe(m_ad_oe), .cbe_n_o
+    );
+    assign master_oe = m_active;
+    assign ad_oe = t_ad_oe || m_ad_oe;
+    assign ad_o  = m_ad_oe ? m_ad_o : t_ad_o;
 endmodule
 `default_nettype wire

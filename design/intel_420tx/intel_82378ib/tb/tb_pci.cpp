@@ -17,34 +17,170 @@ static int checks = 0, failures = 0;
 
 static std::unique_ptr<Vintel_82378ib> d;
 
-struct Cycle { bool we, mem, bios; uint32_t addr; uint8_t data; unsigned cs; };
-static std::vector<Cycle> isa;               // expansion bus cycles seen
-static std::map<uint32_t, uint8_t> isa_io, isa_memory;
-static int isa_wait, pit_div, rst_low_clocks, rst_pulses;
+// One finished ISA command. width is the command time in PCICLKs.
+struct Cycle { bool we, mem, bios; uint32_t addr; uint16_t data; unsigned cs;
+               int width; bool wide, aen; int at; };
+static std::vector<Cycle> isa;
+static std::map<uint32_t, uint8_t> isa_io, isa_memory, pci_mem;
+static int now_clk, pit_div, rst_low_clocks, rst_pulses;
 static bool prev_rst = true;
+// ISA devices: 16-bit ranges, wait states, zero wait state
+static uint32_t mem16_lo, mem16_hi, io16_lo, io16_hi;
+static int chrdy_low;                 // PCICLKs IOCHRDY stays low per command
+static bool zerows;
+// DMA device on the channel being served
+static std::vector<uint16_t> dev_out, dev_in;
+static size_t dev_pos;
+static int tc_seen, refresh_cycles, dma_dreq_channel = -1;
+static int tc_bad, dma_cmd_bad, smem_bad, smemw_clocks, tc_pulses;
+// PCI memory target
+static int pci_wait, pci_retries, pci_reads, pci_writes;
+static bool pci_busy_cycle, pci_absent, host_claims;
+static uint32_t pci_cycle_addr;
+static bool pci_cycle_write;
 
 static unsigned chip_selects() {
     return d->cs_rtc | d->cs_kbc << 1 | d->cs_ide << 2 | d->cs_fdc << 3
          | d->cs_com_a << 4 | d->cs_com_b << 5 | d->cs_lpt << 6
          | d->cs_port92 << 7;
 }
+struct Strobe { bool active; int width; Cycle c; };
+static Strobe strobes[4];             // MEMR#, MEMW#, IOR#, IOW#
+
+static uint8_t get(std::map<uint32_t, uint8_t> &m, uint32_t a) {
+    return m.count(a) ? m[a] : 0xff;
+}
+// Drive SD and the ready lines for the present bus state, then eval.
+static void isa_bus() {
+    const uint32_t a = d->sa;
+    const bool m16 = a >= mem16_lo && a < mem16_hi;
+    const bool i16 = a >= io16_lo && a < io16_hi;
+    d->memcs16_n = !m16; d->iocs16_n = !i16;
+    d->zerows_n = !zerows;
+    bool commanding = !(d->memr_n && d->memw_n && d->ior_n && d->iow_n);
+    int longest = 0;
+    for (auto &st : strobes) if (st.active) longest = std::max(longest, st.width);
+    d->iochrdy = !(commanding && longest < chrdy_low);
+    const bool dma = d->aen && d->refresh_n;
+    uint16_t dev = 0xffff;
+    if (!d->ior_n) {
+        if (dma) dev = dev_pos < dev_out.size() ? dev_out[dev_pos] : 0xffff;
+        else if (i16) dev = get(isa_io, a & ~1u) | get(isa_io, a | 1) << 8;
+        else dev = 0xff00 | get(isa_io, a);
+        if (dma && dma_dreq_channel < 4) dev |= 0xff00;
+    }
+    if (!d->memr_n && d->refresh_n) {
+        if (m16) dev = get(isa_memory, a & ~1u) | get(isa_memory, a | 1) << 8;
+        else dev = 0xff00 | get(isa_memory, a);
+    }
+    const uint16_t drive = (d->sd_oe & 1 ? 0x00ff : 0) | (d->sd_oe & 2 ? 0xff00 : 0);
+    d->sd_i = (d->sd_o & drive) | (dev & ~drive);
+    d->eval();
+    const uint16_t drive2 = (d->sd_oe & 1 ? 0x00ff : 0) | (d->sd_oe & 2 ? 0xff00 : 0);
+    d->sd_i = (d->sd_o & drive2) | (dev & ~drive2);
+    d->eval();
+}
+static void end_strobe(int k) {
+    Cycle c = strobes[k].c;
+    c.width = strobes[k].width;
+    const bool dma = c.aen;
+    const uint16_t v = c.data;
+    if (dma && !c.mem) {                       // the DMA device
+        if (c.we) dev_in.push_back(dma_dreq_channel < 4 ? v & 0xff : v);
+        else dev_pos++;
+    } else if (c.we) {
+        auto &m = c.mem ? isa_memory : isa_io;
+        if (c.wide) {                          // lanes by SA0 and SBHE#
+            if (!(c.addr & 1)) m[c.addr] = v;
+            if (c.cs & 0x8000) m[c.addr | 1] = v >> 8;
+        } else
+            m[c.addr] = v;
+    }
+    c.cs &= 0x7fff;
+    isa.push_back(c);
+}
+static void isa_sample() {
+    const bool on[4] = {!d->memr_n && d->refresh_n, !d->memw_n, !d->ior_n,
+                        !d->iow_n};
+    for (int k = 0; k < 4; k++) {
+        if (on[k]) {
+            Strobe &st = strobes[k];
+            const bool mem = k < 2, wr = k & 1;
+            const bool wide = mem ? (d->sa >= mem16_lo && d->sa < mem16_hi)
+                                  : (d->sa >= io16_lo && d->sa < io16_hi);
+            if (!st.active) { st.active = true; st.width = 0; }
+            st.width++;
+            uint16_t data = d->sd_i;
+            const bool high = !d->aen && (d->sa & 1);
+            if (!(wide && !(d->sa & 1) && !d->sbhe_n) && !d->aen)
+                data = (high && wide) ? data >> 8 : data & 0xff;
+            st.c = {wr, mem, bool(d->bios_cs), d->sa, data,
+                    chip_selects() | (d->sbhe_n ? 0u : 0x8000u), 0, wide,
+                    bool(d->aen), now_clk};
+        } else if (strobes[k].active) {
+            strobes[k].active = false;
+            end_strobe(k);
+        }
+    }
+}
+// PCI memory, medium decode, one wait state.
+static void pci_memory() {
+    d->devsel_n_i = !host_claims; d->trdy_n_i = 1; d->stop_n_i = 1;
+    if (!d->master_oe) { pci_busy_cycle = false; return; }
+    if (!d->frame_n_o) {
+        pci_busy_cycle = true; pci_wait = 0;
+        pci_cycle_addr = d->ad_o; pci_cycle_write = d->cbe_n_o == 7;
+        return;
+    }
+    if (!pci_busy_cycle || d->irdy_n_o || pci_absent) return;
+    if (++pci_wait < 2) return;
+    d->devsel_n_i = 0;
+    if (pci_retries > 0) {
+        d->stop_n_i = 0;
+        pci_retries--; pci_busy_cycle = false;
+        return;
+    }
+    if (pci_wait < 3) return;
+    d->trdy_n_i = 0;
+    const int be = ~d->cbe_n_o & 0xf;
+    uint32_t v = 0;
+    for (int i = 0; i < 4; i++) {
+        if (pci_cycle_write && (be >> i & 1)) pci_mem[pci_cycle_addr + i] = d->ad_o >> 8 * i;
+        v |= uint32_t(get(pci_mem, pci_cycle_addr + i)) << 8 * i;
+    }
+    if (!pci_cycle_write) d->ad_i = v;
+    (pci_cycle_write ? pci_writes : pci_reads)++;
+    pci_busy_cycle = false;
+}
 // One PCICLK; inputs were set by the caller.
 static void tick() {
     d->pit_clk = (pit_div++ >> 2) & 1;
-    d->isa_ack = 0;
     d->clk = 0; d->eval();
-    if (d->isa_req && ++isa_wait >= 3) {
-        const uint32_t a = d->isa_addr;
-        auto &m = d->isa_mem ? isa_memory : isa_io;
-        const uint8_t data = d->isa_we ? d->isa_wdata
-                                       : (m.count(a) ? m[a] : 0xff);
-        if (d->isa_we) m[a] = data;
-        d->isa_rdata = data; d->isa_ack = 1; d->eval();
-        isa.push_back({bool(d->isa_we), bool(d->isa_mem), bool(d->isa_bios), a,
-                       data, chip_selects()});
-        isa_wait = 0;
+    pci_memory();
+    isa_bus();
+    isa_sample();
+    if (d->tc) tc_seen++;
+    static bool prev_tc = false;
+    if (d->tc && !prev_tc) tc_pulses++;
+    prev_tc = d->tc;
+    const bool cmd = !(d->memr_n && d->memw_n && d->ior_n && d->iow_n);
+    if (d->aen && d->refresh_n && cmd) {
+        // the served channel's DACK#, BALE and AEN stand with the commands
+        if (dma_dreq_channel >= 0
+            && (d->dack_n != (0xff ^ 1 << dma_dreq_channel) || !d->bale))
+            dma_cmd_bad++;
     }
+    if (d->tc && (!cmd || !d->aen)) tc_bad++;
+    if (d->smemw_n != (d->memw_n || d->sa >= 0x100000)) smem_bad++;
+    if (!d->smemw_n) smemw_clocks++;
+    if (dma_dreq_channel >= 0) {
+        if (d->tc) d->dreq = 0;
+    }
+    static bool prev_ref = true;
+    if (prev_ref && !d->refresh_n) refresh_cycles++;
+    prev_ref = d->refresh_n;
     d->clk = 1; d->eval();
+    now_clk++;
     if (!d->alt_rst_n) rst_low_clocks++;
     if (prev_rst && !d->alt_rst_n) rst_pulses++;
     prev_rst = d->alt_rst_n;
@@ -53,18 +189,25 @@ static void run(int n) { while (n--) tick(); }
 
 static void reset() {
     d = std::make_unique<Vintel_82378ib>();
-    isa.clear(); isa_io.clear(); isa_memory.clear(); isa_wait = 0;
+    isa.clear(); isa_io.clear(); isa_memory.clear(); pci_mem.clear();
+    mem16_lo = mem16_hi = io16_lo = io16_hi = 0; chrdy_low = 0; zerows = false;
+    dev_out.clear(); dev_in.clear(); dev_pos = 0; tc_seen = refresh_cycles = 0;
+    tc_bad = dma_cmd_bad = smem_bad = smemw_clocks = tc_pulses = 0;
+    dma_dreq_channel = -1; pci_retries = pci_reads = pci_writes = 0;
+    pci_busy_cycle = pci_absent = host_claims = false;
+    for (auto &s : strobes) s.active = false;
     d->frame_n_i = d->irdy_n_i = d->devsel_n_i = 1;
+    d->trdy_n_i = d->stop_n_i = 1;
     d->serr_n = d->iochk_n = 1;
     d->req0_n = d->req1_n = d->cpureq_n = 1;
-    d->irq8_n = 1; d->ferr_irq13 = 1; d->irq = 0; d->dreq = 0;
-    d->dma_hlda = 0; d->dma_ready = 1; d->idsel = 0;
+    d->irq8_n = 1; d->ferr_irq13 = 1; d->irq = 0; d->dreq = 0; d->idsel = 0;
+    d->memcs16_n = d->iocs16_n = d->iochrdy = d->zerows_n = 1; d->sd_i = 0xffff;
     d->rst_n = 0; run(4); d->rst_n = 1; run(2);
     rst_low_clocks = rst_pulses = 0;
 }
 
 // ---- PCI master --------------------------------------------------------
-enum Result { OK, MASTER_ABORT, TARGET_ABORT };
+enum Result { OK, MASTER_ABORT, TARGET_ABORT, RETRY };
 struct Pci { Result result; uint32_t data; int devsel; };   // clocks to DEVSEL#
 
 static Pci pci(int cmd, uint32_t addr, uint32_t wdata = 0, int be = 0xf,
@@ -83,7 +226,10 @@ static Pci pci(int cmd, uint32_t addr, uint32_t wdata = 0, int be = 0xf,
         if (!d->trdy_n_o) {
             r.result = OK; r.data = d->ad_o; tick(); break;
         }
-        if (!r.devsel && clock > 6) break;
+        if (!d->devsel_n_o && !d->stop_n_o) {
+            r.result = RETRY; tick(); break;
+        }
+        if (!r.devsel && clock > 12) break;
         tick();
     }
     d->irdy_n_i = 1; d->cbe_n_i = 0xf;
@@ -132,9 +278,9 @@ static void test_decode_timing() {                            // 4.1.6, 5.1.2.2
     // another target answering first stops the subtractive decode
     cfgwr(0x40, 0x20);
     isa.clear();
-    d->devsel_n_i = 0;
+    host_claims = true;
     CHECK(pci(2, 0x300, 0, 1).result == MASTER_ABORT && isa.empty(), "claimed");
-    d->devsel_n_i = 1;
+    host_claims = false;
     CHECK(pci(2, 0x10000, 0, 1).result == MASTER_ABORT, "I/O above 64 KB");
     CHECK(pci(1, 0x300).result == MASTER_ABORT, "special cycle ignored");
 }
@@ -192,9 +338,9 @@ static void test_memory() {                                   // 5.1.2.3, 4.1.19
         bool seen = false;
         d->frame_n_i = 0; d->ad_i = a; d->cbe_n_i = 6; tick();
         d->frame_n_i = 1; d->irdy_n_i = 0; d->cbe_n_i = 0;
-        d->devsel_n_i = 0;                  // the host bridge claims it
+        host_claims = true;                 // the host bridge claims it
         for (int i = 0; i < 4; i++) { tick(); seen |= !d->memcs_n; }
-        d->irdy_n_i = 1; d->devsel_n_i = 1; run(3);
+        d->irdy_n_i = 1; host_claims = false; run(3);
         return seen;
     };
     CHECK(memcs_seen(0x1000) && !memcs_seen(0xa0000) && memcs_seen(0x100000)
@@ -233,40 +379,183 @@ static void test_page_registers() {                           // 4.2.6-4.2.8
     }
 }
 
-// Runs one byte or word of a DMA channel and returns the address driven.
-static uint32_t dma_one(int ch) {
+// Request a channel and run until its terminal count.
+static void dma_run(int ch, int clocks = 4000) {
+    dma_dreq_channel = ch; tc_seen = 0;
     d->dreq = 1 << ch;
-    uint32_t a = 0;
-    for (int i = 0; i < 100; i++) {
-        d->dma_hlda = d->dma_hrq;
-        d->clk = 0; d->eval();
-        if (d->dma_done) { a = d->dma_addr; d->dreq = 0; }
-        tick();
-    }
-    d->dma_hlda = 0; run(5);
-    return a;
+    for (int i = 0; i < clocks && !tc_seen; i++) tick();
+    d->dreq = 0; run(60);
 }
-static void test_dma() {                                      // 4.2, 5.6
-    reset();
+static void dma_setup(int ch, uint32_t addr, int count, int mode) {
+    const int page[8] = {0x87, 0x83, 0x81, 0x82, 0, 0x8b, 0x89, 0x8a};
+    const int c = ch & 3;
+    if (ch < 4) {
+        iowr(0x0c, 0); iowr(c * 2, addr & 0xff); iowr(c * 2, addr >> 8 & 0xff);
+        iowr(c * 2 + 1, (count - 1) & 0xff); iowr(c * 2 + 1, (count - 1) >> 8);
+    } else {                                   // word address and count
+        iowr(0xd8, 0); iowr(0xc0 + c * 4, addr >> 1 & 0xff);
+        iowr(0xc0 + c * 4, addr >> 9 & 0xff);
+        iowr(0xc2 + c * 4, (count - 1) & 0xff);
+        iowr(0xc2 + c * 4, (count - 1) >> 8);
+    }
+    iowr(page[ch], addr >> 16 & 0xff);
+    iowr(page[ch] + 0x400, addr >> 24);
+    iowr(ch < 4 ? 0x0b : 0xd6, mode | c);
+    iowr(ch < 4 ? 0x0a : 0xd4, c);
+}
+static void dma_init() {
     iowr(0x0d, 0); iowr(0xda, 0);
-    iowr(0xd6, 0xc0); iowr(0xd4, 0x00);               // channel 4 cascade
-    iowr(0x0c, 0);
-    iowr(0x04, 0x34); iowr(0x04, 0x12); iowr(0x05, 0x01); iowr(0x05, 0x00);
-    iowr(0x81, 0xab); iowr(0x481, 0x7e);
-    iowr(0x0b, 0x46); iowr(0x0a, 0x02);               // channel 2, write memory
-    uint32_t a = dma_one(2);
-    CHECK(a == 0x7eab1234u, "channel 2 %08x", a);
-    CHECK((iord(0x08) & 0x04) == 0, "not yet terminal");
-    a = dma_one(2);
-    CHECK(a == 0x7eab1235u && (iord(0x08) & 0x04), "terminal count %08x", a);
-    iowr(0xd8, 0);
-    iowr(0xc4, 0x34); iowr(0xc4, 0x12); iowr(0xc6, 0x00); iowr(0xc6, 0x00);
-    iowr(0x8b, 0xab);
-    iowr(0xd6, 0x45); iowr(0xd4, 0x01);               // channel 5
-    a = dma_one(5);
-    CHECK(a == 0x00aa2468u && d->dma_word == 1, "channel 5 %08x", a);
-    d->dreq = 1; iowr(0x0a, 0x00); run(10);
-    CHECK(d->dma_hrq && !d->siognt_n, "SIO wins the PCI arbiter for DMA");
+    iowr(0xd6, 0xc0); iowr(0xd4, 0x00);       // channel 4 cascade
+}
+enum { WRITE_MEM = 0x44, READ_MEM = 0x48 };   // single mode
+
+static void test_dma_to_pci() {                               // 5.4, 5.5
+    reset(); dma_init();
+    dev_out = {0x11, 0x22, 0x33, 0x44, 0x55};
+    isa.clear();
+    dma_setup(2, 0x012ffe, 5, WRITE_MEM);
+    dma_run(2);
+    for (int i = 0; i < 5; i++)
+        CHECK(pci_mem[0x012ffe + i] == 0x11 * (i + 1), "byte %d: %02x", i,
+              pci_mem[0x012ffe + i]);
+    CHECK(pci_writes == 5 && pci_mem.size() == 5, "byte enables only");
+    CHECK(tc_seen && (iord(0x08) & 0x04), "terminal count");
+    CHECK(tc_pulses == 1 && !tc_bad && !dma_cmd_bad, "TC %d/%d, DACK# %d",
+          tc_pulses, tc_bad, dma_cmd_bad);
+
+    for (int i = 0; i < 4; i++) pci_mem[0x020001 + i] = 0xc0 + i;
+    dev_in.clear();
+    dma_setup(1, 0x020001, 4, READ_MEM);
+    dma_run(1);
+    CHECK((dev_in == std::vector<uint16_t>{0xc0, 0xc1, 0xc2, 0xc3}),
+          "device got %zu", dev_in.size());
+
+    // 16-bit channel, above 16 MB through the high page register
+    reset(); dma_init();
+    dev_out = {0xbeef, 0x1234};
+    dma_setup(5, 0x12345678, 2, WRITE_MEM);
+    dma_run(5);
+    const uint32_t a = 0x12345678;
+    CHECK(pci_mem[a] == 0xef && pci_mem[a + 1] == 0xbe && pci_mem[a + 2] == 0x34
+          && pci_mem[a + 3] == 0x12 && pci_mem.size() == 4, "words");
+}
+
+static void test_dma_to_isa() {                               // Table 5-6
+    // 0A0000h is not forwarded by the default ISA address decoder
+    reset(); dma_init();
+    dev_out = {0x5a, 0xa5};
+    isa.clear();
+    dma_setup(3, 0x0a0000, 2, WRITE_MEM);
+    dma_run(3);
+    CHECK(isa_memory[0xa0000] == 0x5a && isa_memory[0xa0001] == 0xa5
+          && pci_writes == 0, "8-bit memory");
+    CHECK(smemw_clocks > 0 && !smem_bad && !tc_bad && !dma_cmd_bad,
+          "SMEMW# below 1 MB");
+    // 16-bit memory with an 8-bit device: odd bytes are swapped
+    mem16_lo = 0xa0000; mem16_hi = 0xb0000;
+    dev_out = {0x01, 0x02, 0x03}; dev_pos = 0;
+    dma_setup(3, 0x0a0100, 3, WRITE_MEM);
+    dma_run(3);
+    CHECK(isa_memory[0xa0100] == 1 && isa_memory[0xa0101] == 2
+          && isa_memory[0xa0102] == 3, "%02x %02x %02x", isa_memory[0xa0100],
+          isa_memory[0xa0101], isa_memory[0xa0102]);
+    dev_in.clear();
+    dma_setup(0, 0x0a0101, 2, READ_MEM);
+    dma_run(0);
+    CHECK((dev_in == std::vector<uint16_t>{2, 3}), "read with swap");
+    // 8 SYSCLKs a transfer in demand mode (5.4.4.1)
+    mem16_lo = mem16_hi = 0;
+    dev_out.assign(8, 0x77); dev_pos = 0; isa.clear();
+    dma_setup(3, 0x0a0200, 8, 0x04);
+    dma_run(3);
+    std::vector<int> starts;
+    for (auto &c : isa) if (c.aen && !c.mem) starts.push_back(c.at - c.width);
+    CHECK(starts.size() == 8, "cycles %zu", starts.size());
+    if (starts.size() == 8)
+        CHECK(starts[4] - starts[3] == 32, "period %d", starts[4] - starts[3]);
+    // IOCHRDY stretches the cycle
+    chrdy_low = 48; dev_pos = 0; isa.clear();
+    dma_setup(3, 0x0a0300, 2, 0x04);
+    dma_run(3);
+    CHECK(!isa.empty() && isa[0].width >= 48, "wait states");
+}
+
+static void test_dma_bus_rules() {
+    reset(); dma_init();
+    // while DMA owns ISA, PCI cycles other than configuration are retried
+    dev_out.assign(64, 0x99);
+    dma_setup(2, 0x0a0000, 64, 0x84);          // block mode
+    dma_dreq_channel = 2; d->dreq = 1 << 2;
+    run(80);
+    CHECK(pci(2, 0x300, 0, 1).result == RETRY, "ISA read retried");
+    CHECK(pci(2, 0x21, 0, 2).result == RETRY, "register read retried");
+    CHECK(cfgrd(0x00, 2) == 0x8086, "configuration still answers");
+    CHECK(!d->siognt_n || d->gnt0_n, "no other grant conflict");
+    d->dreq = 0; run(3000);
+    CHECK(iord(0x300) == 0xff, "answers again");
+    // a target retry and then a master abort on the DMA's PCI cycle
+    reset(); dma_init();
+    dev_out = {0x42};
+    pci_retries = 2;
+    dma_setup(2, 0x001000, 1, WRITE_MEM);
+    dma_run(2);
+    CHECK(pci_mem[0x1000] == 0x42 && pci_retries == 0, "retried until done");
+    dev_out = {0x43}; dev_pos = 0; pci_absent = true;
+    dma_setup(2, 0x002000, 1, WRITE_MEM);
+    dma_run(2);
+    CHECK(tc_seen && (cfgrd(0x06, 2) & 0x2000), "master abort status %04x",
+          cfgrd(0x06, 2));
+}
+
+static void test_isa_timing() {                               // 5.3.2, 4.1.17
+    reset();
+    auto width = [](int port, int n) {
+        isa.clear(); iord(port, n);
+        return isa.empty() ? -1 : isa.back().width;
+    };
+    CHECK(width(0x300, 1) == 20, "8-bit: 6 SYSCLK, command 20: %d", width(0x300, 1));
+    io16_lo = 0x1f0; io16_hi = 0x1f8;
+    isa_io[0x1f0] = 0x34; isa_io[0x1f1] = 0x12;
+    isa.clear();
+    CHECK(iord(0x1f0, 2) == 0x1234 && isa.size() == 1 && isa[0].width == 8,
+          "one 16-bit cycle, %zu", isa.size());
+    iowr(0x1f0, 0xcafe, 2);
+    CHECK(isa_io[0x1f0] == 0xfe && isa_io[0x1f1] == 0xca && isa.size() == 2,
+          "16-bit write");
+    isa.clear();
+    CHECK(iord(0x1f1) == 0xca, "odd byte on SD15-8");
+    mem16_lo = 0xc0000; mem16_hi = 0xd0000;
+    isa.clear();
+    pci(7, 0x000c0000, 0x44332211, 0xf);
+    CHECK(isa.size() == 2 && isa_memory[0xc0003] == 0x44 && isa[0].width == 8,
+          "dword to 16-bit memory: %zu", isa.size());
+    zerows = true;
+    CHECK(width(0x300, 1) == 8, "compressed 8-bit: 3 SYSCLK: %d", width(0x300, 1));
+    CHECK(width(0x1f0, 2) == 8, "16-bit I/O ignores ZEROWS#");
+    isa.clear(); pci(6, 0x000c0000, 0, 3);
+    CHECK(isa[0].width == 4, "compressed 16-bit memory: %d", isa[0].width);
+    zerows = false; chrdy_low = 40;
+    CHECK(width(0x300, 1) >= 40, "IOCHRDY");
+    chrdy_low = 0;
+    // recovery: command end to the next command, back to back
+    auto gap = [](int icrt) {
+        cfgwr(0x4c, icrt);
+        isa.clear(); iord(0x300); iord(0x300);
+        return isa[1].at - isa[1].width - isa[0].at;
+    };
+    const int off = gap(0x00), most = gap(0x40), def = gap(0x56);
+    CHECK(off >= 16 && most >= 48 && def >= 24 && off < def && def < most,
+          "recovery %d %d %d", off, def, most);
+    // SYSCLK divide by 3
+    cfgwr(0x4d, 0x41);
+    CHECK(width(0x300, 1) == 15, "divide by 3: %d", width(0x300, 1));
+}
+
+static void test_refresh() {                                  // 5.4.9
+    reset(); dma_init();
+    iowr(0x43, 0x54); iowr(0x41, 18);
+    refresh_cycles = 0; run(2000);
+    CHECK(refresh_cycles >= 10, "cycles %d", refresh_cycles);
 }
 
 static void pic_init() {
@@ -423,7 +712,11 @@ int main(int argc, char **argv) {
     test_isa_forward();
     test_memory();
     test_page_registers();
-    test_dma();
+    test_dma_to_pci();
+    test_dma_to_isa();
+    test_dma_bus_rules();
+    test_isa_timing();
+    test_refresh();
     test_interrupts();
     test_coprocessor_and_mouse();
     test_timer_and_port61();

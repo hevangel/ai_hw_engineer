@@ -17,6 +17,7 @@ module sio_at (
     output logic             claim,        // positively decoded by the SIO
     output logic             to_isa,       // cycle also appears on ISA
     output logic             local_rd,     // read data comes from rdata
+    output logic             snoop,        // the SIO watches the ISA cycle
     // one-clock access
     input  wire logic        strobe,
     input  wire logic [7:0]  wdata,
@@ -26,6 +27,9 @@ module sio_at (
     input  wire logic        inta_start,
     output logic             inta_done,
     output logic [7:0]       inta_vector,
+
+    output logic             refresh_req,  // counter 1
+    input  wire logic        refresh_done,
 
     input  wire logic        pit_clk,      // 1.193 MHz square wave
     input  wire logic [15:0] irq,          // IRQ1, 3-7, 9-12, 14, 15
@@ -50,7 +54,8 @@ module sio_at (
     output logic [31:0]      dma_addr,
     output logic             dma_memr_n, dma_memw_n, dma_ior_n, dma_iow_n,
     output logic             dma_done,     // one clock per byte or word
-    output logic             dma_word      // channels 5-7
+    output logic             dma_word,     // channels 5-7
+    output logic             dma_eop       // terminal count
 );
     // ---- decode (Table 4-2) ----------------------------------------
     logic low;
@@ -88,6 +93,7 @@ module sio_at (
     // ASSUMPTION A10: a port 92h read returns the SIO's bits although the
     // cycle also runs on ISA.
     assign local_rd = claim || cs_92;
+    assign snoop    = cs_60 || cs_70 || cs_92 || cs_f0;
 
     logic wr, rd;
     assign wr = strobe && we;
@@ -158,6 +164,7 @@ module sio_at (
         .out_o(pit_out)
     );
     assign spkr = pit_out[2] && port61[1];
+    assign refresh_req = pit_out[1] && !out1_q;
     assign nmi  = (serr_latch || iochk_latch) && !nmi_off;
 
     logic [1:0] port92;
@@ -174,7 +181,7 @@ module sio_at (
             ignne_n <= 1'b1;
         end else begin
             out1_q <= pit_out[1];
-            if (pit_out[1] && !out1_q) refresh_toggle <= !refresh_toggle;
+            if (refresh_done) refresh_toggle <= !refresh_toggle;
             if (rst_cnt != 5'd0) rst_cnt <= rst_cnt - 5'd1;
             if (wr && cs_61) port61 <= wdata[3:0];
             if (wr && cs_70) nmi_off <= wdata[7];
@@ -209,11 +216,13 @@ module sio_at (
     logic        mr1, mw1, ir1, iw1, mr2, mw2, ir2, iw2;
     logic [1:0]  ch1, ch2;
     logic        tv1, tv2;
+    logic        eop1_n, eop2_n;
+    assign dma_eop = !eop1_n || !eop2_n;
     intel_8237 u_dma1 (
         .clk, .rst_n, .cs_n(!(strobe && cs_dma1)), .ior_n(!rd), .iow_n(!wr),
         .reg_addr(addr[3:0]), .data_i(wdata), .data_o(d1), .data_oe(),
         .dreq(dreq[3:0]), .dack(dack1), .hrq(hrq1), .hlda(!dack2[0]),
-        .ready(dma_ready), .eop_n(1'b1), .eop_out_n(), .dma_addr(a1),
+        .ready(dma_ready), .eop_n(1'b1), .eop_out_n(eop1_n), .dma_addr(a1),
         .addr_oe(), .adstb(), .aen(aen1), .memr_n(mr1), .memw_n(mw1),
         .dma_ior_n(ir1), .dma_iow_n(iw1), .transfer_valid(tv1),
         .transfer_channel(ch1)
@@ -222,7 +231,7 @@ module sio_at (
         .clk, .rst_n, .cs_n(!(strobe && cs_dma2)), .ior_n(!rd), .iow_n(!wr),
         .reg_addr(addr[4:1]), .data_i(wdata), .data_o(d2), .data_oe(),
         .dreq({dreq[7:5], hrq1}), .dack(dack2), .hrq(hrq2), .hlda(dma_hlda),
-        .ready(dma_ready), .eop_n(1'b1), .eop_out_n(), .dma_addr(a2),
+        .ready(dma_ready), .eop_n(1'b1), .eop_out_n(eop2_n), .dma_addr(a2),
         .addr_oe(), .adstb(), .aen(), .memr_n(mr2), .memw_n(mw2),
         .dma_ior_n(ir2), .dma_iow_n(iw2), .transfer_valid(tv2),
         .transfer_channel(ch2)

@@ -18,4 +18,8 @@ decode timing (4.1.6, 5.1), byte enable rules, forwarding and memory cycles,
 page registers and DMA addressing (4.2), interrupts, coprocessor and mouse
 interrupts, timer and port 61h, port 92h, NMI (4.5) and the BIOS timer.
 
+It also models the ISA bus (memory, I/O and DMA devices) and a PCI memory
+target: DMA to PCI and to ISA memory with byte swapping, retry and abort, ISA
+cycle lengths, recovery and refresh.
+
 No independent implementation has been compared yet.

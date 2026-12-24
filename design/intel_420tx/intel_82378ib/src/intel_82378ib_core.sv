@@ -16,6 +16,7 @@ module intel_82378ib_core #(
     output logic [31:0]      cfg_rdata,
     output logic [7:0]       pcicon,          // 40h
     output logic [7:0]       icd,             // 4Dh
+    output logic [7:0]       icrt,            // 4Ch
     output logic             port92_en,       // 4Fh bit 6
     input  wire logic        set_mabort, set_rtabort, set_stabort,
     // memory decode
@@ -44,6 +45,7 @@ module intel_82378ib_core #(
     logic [15:0]   timer_base;
     assign pcicon    = cfg[8*'h40 +: 8];
     assign icd       = cfg[8*'h4D +: 8];
+    assign icrt      = cfg[8*'h4C +: 8];
     assign port92_en = cfg[8*'h4F + 6];
     sio_cfg #(.REVISION(REVISION)) u_cfg (
         .clk, .rst_n, .we(cfg_we), .addr(cfg_addr), .be(cfg_be),

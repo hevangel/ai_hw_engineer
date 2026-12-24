@@ -1,8 +1,9 @@
 // The 82378IB as a PCI target (data book 5.1): type 0 configuration, I/O and
 // memory cycles (positive or subtractive), interrupt acknowledge. One data
-// phase per transaction. A dword bound for ISA runs as its enabled byte
-// cycles on a request/acknowledge port; the ISA bus itself is not modelled.
-// Parity, posted writes, retry and bus lock are not modelled.
+// phase per transaction. What is bound for ISA goes to sio_isa a byte or an
+// aligned byte pair at a time. While DMA owns the ISA bus, cycles other than
+// configuration are retried. Parity, posted writes and bus lock are not
+// modelled.
 `default_nettype none
 module sio_pci_target (
     input  wire logic        clk,
@@ -55,18 +56,24 @@ module sio_pci_target (
     input  wire logic        inta_done,
     input  wire logic [7:0]  inta_vector,
 
-    // byte cycles on the expansion bus, held until acknowledged
+    input  wire logic        own_cycle,    // the SIO's master is driving
+    input  wire logic        dma_active,   // DMA owns the ISA bus
+    output logic             busy,         // inside a cycle
+    input  wire logic        at_snoop,     // the SIO watches this ISA cycle
+
+    // cycles for the ISA bus, held until acknowledged
     output logic             isa_req,
+    output logic             isa_word,     // two bytes from an even address
     output logic             isa_we,
     output logic             isa_mem,
     output logic             isa_bios,     // BIOS range (BIOSCS#)
     output logic [23:0]      isa_addr,
-    output logic [7:0]       isa_wdata,
+    output logic [15:0]      isa_wdata,
     input  wire logic        isa_ack,
-    input  wire logic [7:0]  isa_rdata
+    input  wire logic [15:0]  isa_rdata
 );
     typedef enum logic [3:0] {T_IDLE, T_DECODE, T_DATA, T_REG, T_ISA, T_GAP,
-                              T_INTA, T_XFER, T_ABORT, T_BUSY} state_t;
+                              T_INTA, T_XFER, T_ABORT, T_RETRY, T_BUSY} state_t;
     state_t      state;
     logic [31:0] addr, data;
     logic [3:0]  cmd, be;
@@ -131,6 +138,7 @@ module sio_pci_target (
                         && (state == T_REG || state == T_ISA && isa_ack);
     // The BIOS timer is written and read as a whole (16 bits).
     assign timer_we    = state == T_DATA && is_io_cmd && cmd[0] && !irdy_n_i
+                         && !dma_active
                          && addr[31:16] == 16'h0 && cs_bios_timer
                          ? be_in[1:0] : 2'b00;
     assign timer_wdata = ad_i[15:0];
@@ -140,15 +148,28 @@ module sio_pci_target (
     assign isa_mem   = is_mem_cmd;
     assign isa_bios  = is_mem_cmd && bios_hit;
     assign isa_addr  = is_mem_cmd ? {addr[23:2], lane} : {8'h00, addr[15:2], lane};
-    assign isa_wdata = byte_wdata;
+    logic [1:0] hi;
+    assign hi = {lane[1], 1'b1};
+    assign isa_word  = !lane[0] && be[hi] && !(is_io_cmd && at_snoop);
+    assign isa_wdata = {data[8*hi +: 8], byte_wdata};
+
+    logic pair;                             // this ISA cycle covers two lanes
+    assign pair = state == T_ISA && isa_word;
+    logic last_lane;
+    assign last_lane = lane == 2'd3 || pair && lane == 2'd2;
+
+    assign busy = !is_cfg_cmd && (state == T_DATA || state == T_REG
+                  || state == T_ISA || state == T_GAP || state == T_INTA
+                  || state == T_XFER);
 
     assign inta_start = state == T_INTA && !inta_done;
 
     assign devsel_n_o = !(state == T_DATA || state == T_REG || state == T_ISA
                           || state == T_GAP || state == T_INTA
-                          || state == T_XFER);
+                          || state == T_XFER || state == T_RETRY);
     assign trdy_n_o   = !(state == T_XFER);
-    assign stop_n_o   = !(state == T_XFER && !frame_n_i || state == T_ABORT);
+    assign stop_n_o   = !(state == T_XFER && !frame_n_i || state == T_ABORT
+                          || state == T_RETRY);
     assign ad_o       = data;
     assign ad_oe      = state == T_XFER && !cmd[0];
     assign set_stabort = state == T_DATA && !irdy_n_i && abort;
@@ -161,7 +182,7 @@ module sio_pci_target (
         end else begin
             frame_q <= frame_n_i;
             unique case (state)
-                T_IDLE: if (frame_q && !frame_n_i) begin
+                T_IDLE: if (frame_q && !frame_n_i && !own_cycle) begin
                     addr     <= ad_i;
                     cmd      <= cbe_n_i;
                     cfg_sel  <= idsel;
@@ -182,6 +203,8 @@ module sio_pci_target (
                     if (is_cfg_cmd) begin
                         if (!cmd[0]) data <= cfg_rdata;
                         state <= T_XFER;
+                    end else if (dma_active) begin
+                        state <= T_RETRY;
                     end else if (is_inta_cmd) begin
                         data  <= 32'h0;
                         state <= T_INTA;
@@ -205,25 +228,34 @@ module sio_pci_target (
                     state <= lane == 2'd3 ? T_XFER : T_GAP;
                 end
                 T_ISA: if (isa_ack) begin
-                    if (!cmd[0])
+                    if (!cmd[0]) begin
                         data[8*lane +: 8] <= is_io_cmd && at_local_rd
-                                             ? at_rdata : isa_rdata;
-                    state <= lane == 2'd3 ? T_XFER : T_GAP;
+                                             ? at_rdata : isa_rdata[7:0];
+                        if (pair) data[8*hi +: 8] <= isa_rdata[15:8];
+                    end
+                    state <= last_lane ? T_XFER : T_GAP;
                 end
                 T_INTA: if (inta_done) begin
                     data  <= {24'h0, inta_vector};
                     state <= T_XFER;
                 end
                 T_XFER: if (!irdy_n_i) state <= T_BUSY;
-                T_ABORT: if (frame_n_i) state <= T_BUSY;
+                T_ABORT, T_RETRY: if (frame_n_i) state <= T_BUSY;
                 T_BUSY: if (frame_n_i && irdy_n_i) state <= T_IDLE;
                 default: state <= T_IDLE;
             endcase
             // step over lanes
-            if ((state == T_GAP && !be[lane] || state == T_REG
-                 || state == T_ISA && isa_ack) && lane != 2'd3)
+            if ((state == T_GAP && !be[lane] || state == T_REG) && lane != 2'd3)
                 lane <= lane + 2'd1;
+            if (state == T_ISA && isa_ack && !last_lane)
+                lane <= lane + (pair ? 2'd2 : 2'd1);
         end
     end
+`ifdef FORMAL
+    // configuration cycles never reach the ISA states
+    always @(posedge clk)
+        if (rst_n && (state == T_GAP || state == T_ISA || state == T_REG))
+            assert (!is_cfg_cmd);
+`endif
 endmodule
 `default_nettype wire

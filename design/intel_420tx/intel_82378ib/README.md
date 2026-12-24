@@ -15,18 +15,25 @@ and interrupt controllers, the ISA address decoder and the utility bus decode.
 
 ## Status
 
-Second milestone. [`intel_82378ib`](src/intel_82378ib.sv) is a PCI target:
-type 0 configuration, I/O and memory cycles with positive or subtractive
-decode, and interrupt acknowledge. Behind it are two 8237 DMA controllers
-with page registers, two 8259 interrupt controllers and the 8254 timer (the
-repository's [8237](../../intel_8237/), [8259](../../intel_8259/) and
-[8253/8254](../../intel_8253_8254/) designs), ports 61h, 70h, 92h and F0h,
-the IRQ12/M and coprocessor error logic, NMI, the BIOS timer, the decoders
-and the PCI arbiter.
+Third milestone. [`intel_82378ib`](src/intel_82378ib.sv) is a PCI target and
+master and drives an ISA bus:
 
-It does **not yet run software in a system**: there is no ISA bus timing, no
-PCI master (so DMA moves no data by itself), no ISA master, no buffers and no
-scatter/gather DMA, and no BIOS has been executed against it.
+- **PCI:** configuration, I/O, memory and interrupt acknowledge; positive or
+  subtractive decode; retry while DMA owns ISA; a master for DMA memory.
+- **ISA:** SYSCLK, 8 and 16-bit cycles with byte assembly, IOCHRDY, ZEROWS#,
+  I/O recovery, refresh, and DMA cycles with DACK#, TC and byte swap, to ISA
+  memory or across PCI.
+- **AT blocks:** two 8237 DMA controllers with page registers, two 8259
+  interrupt controllers and the 8254 timer (the repository's
+  [8237](../../intel_8237/), [8259](../../intel_8259/) and
+  [8253/8254](../../intel_8253_8254/) designs), ports 61h, 70h, 92h and F0h,
+  the IRQ12/M and coprocessor error logic, NMI, the BIOS timer and the PCI
+  arbiter.
+
+It has **not run software**: ISA masters, the line and posted write buffers,
+scatter/gather and the type A, B and F DMA timings are missing, and no BIOS has
+been executed against it. Cycle lengths are whole SYSCLKs, not checked edge by
+edge against the data book's waveforms.
 
 ## Documents
 
