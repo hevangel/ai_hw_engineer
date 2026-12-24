@@ -636,7 +636,46 @@ public:
         std::cerr << "TRACE end=" << trace_end << " instructions=" << trace_retired << " clocks=" << cycle << '\n';
     }
 
+    uint64_t audio_samples = 0;
+
+    void open_audio_wav(const std::string& path) {
+        audio_path = path;
+        audio_samples = 0;
+        audio_wav.open(path, std::ios::binary | std::ios::trunc);
+        if (!audio_wav) throw std::runtime_error("cannot open audio WAV " + path);
+        uint8_t hdr[44] = {};
+        audio_wav.write(reinterpret_cast<const char*>(hdr), 44);
+        flush_audio_wav();
+    }
+
+    void flush_audio_wav() {
+        if (!audio_wav.is_open()) return;
+        audio_wav.flush();
+        const uint32_t data_bytes = uint32_t(audio_samples * 4);
+        const uint32_t riff_size = 36 + data_bytes;
+        const uint32_t fmt_size = 16, sample_rate = 49716, byte_rate = sample_rate * 4;
+        const uint16_t audio_fmt = 1, channels = 2, block_align = 4, bits = 16;
+        const auto pos = audio_wav.tellp();
+        audio_wav.seekp(0);
+        audio_wav.write("RIFF", 4);
+        audio_wav.write(reinterpret_cast<const char*>(&riff_size), 4);
+        audio_wav.write("WAVEfmt ", 8);
+        audio_wav.write(reinterpret_cast<const char*>(&fmt_size), 4);
+        audio_wav.write(reinterpret_cast<const char*>(&audio_fmt), 2);
+        audio_wav.write(reinterpret_cast<const char*>(&channels), 2);
+        audio_wav.write(reinterpret_cast<const char*>(&sample_rate), 4);
+        audio_wav.write(reinterpret_cast<const char*>(&byte_rate), 4);
+        audio_wav.write(reinterpret_cast<const char*>(&block_align), 2);
+        audio_wav.write(reinterpret_cast<const char*>(&bits), 2);
+        audio_wav.write("data", 4);
+        audio_wav.write(reinterpret_cast<const char*>(&data_bytes), 4);
+        audio_wav.seekp(pos);
+        audio_wav.flush();
+    }
+
 private:
+    std::ofstream audio_wav;
+    std::string audio_path;
     std::vector<std::vector<uint32_t>> lines;
     bool was_hsync = false, was_vsync = false;
     uint64_t timer_acc = 0;
@@ -677,12 +716,21 @@ private:
         was_hsync = d->hsync_o; was_vsync = d->vsync_o;
         if (d->de_o) lines.back().push_back(pixel());
     }
+    void audio_sample() {
+        if (!d->audio_valid_o) return;
+        if (audio_wav.is_open()) {
+            int16_t lr[2] = { int16_t(d->audio_l_o), int16_t(d->audio_r_o) };
+            audio_wav.write(reinterpret_cast<const char*>(lr), 4);
+        }
+        ++audio_samples;
+    }
     // post_runner's half_clock with VID_SECOND = 1 (the VGA build).
     void half_clock(bool rising) {
         d->clk_i = rising; d->clk_2x_i = 1;
         d->vid_clk_i = 1;
         d->eval();
         video_sample();
+        audio_sample();
         dump();
         d->clk_2x_i = 0;
         d->vid_clk_i = 0;
@@ -814,6 +862,7 @@ private:
             }
         }
         video_sample();
+        audio_sample();
         dump();
         d->clk_2x_i = 0;
         d->vid_clk_i = 0;
@@ -916,13 +965,9 @@ public:
 
 namespace {
 void write_text(const std::filesystem::path& p, const std::string& s) {
-    const auto tmp = p.string() + ".next";
-    {
-        std::ofstream f(tmp, std::ios::binary);
-        f << s;
-        if (!f) throw std::runtime_error("cannot write " + tmp);
-    }
-    std::filesystem::rename(tmp, p);
+    std::ofstream f(p, std::ios::binary | std::ios::trunc);
+    f << s;
+    if (!f) throw std::runtime_error("cannot write " + p.string());
 }
 
 std::string screen_json(const std::vector<std::string>& rows) {
@@ -939,6 +984,7 @@ int batch(Machine& m, Script& script, uint64_t clocks, uint64_t save_every, cons
           bool until_script) {
     namespace fs = std::filesystem;
     fs::create_directories(fs::path(dir) / "frames");
+    m.open_audio_wav((fs::path(dir) / "audio.wav").string());
     std::vector<std::pair<uint64_t, std::string>> saved;
     uint64_t saved_hash = 0;
     const auto t0 = std::chrono::steady_clock::now();
@@ -950,9 +996,8 @@ int batch(Machine& m, Script& script, uint64_t clocks, uint64_t save_every, cons
             const auto p = m.frame_png();
             uint64_t h = 1469598103934665603ull;
             for (uint8_t b : p) h = (h ^ b) * 1099511628211ull;
-            std::ofstream(fs::path(dir) / "latest.png.next", std::ios::binary).write(
+            std::ofstream(fs::path(dir) / "latest.png", std::ios::binary | std::ios::trunc).write(
                 reinterpret_cast<const char*>(p.data()), long(p.size()));
-            fs::rename(fs::path(dir) / "latest.png.next", fs::path(dir) / "latest.png");
             if (h != saved_hash) {
                 saved_hash = h;
                 const std::string name = hex(uint32_t(m.cycle >> 32), 4) + hex(uint32_t(m.cycle), 8) + ".png";
@@ -966,6 +1011,7 @@ int batch(Machine& m, Script& script, uint64_t clocks, uint64_t save_every, cons
             list += std::string(i ? "," : "") + "{\"clock\":" + std::to_string(saved[i].first) +
                     ",\"file\":\"" + saved[i].second + "\"}";
         write_text(fs::path(dir) / "frames.json", list + "]\n");
+        m.flush_audio_wav();
         std::string text;
         for (const auto& r : rows) text += r + "\n";
         write_text(fs::path(dir) / "screen.txt", text);
