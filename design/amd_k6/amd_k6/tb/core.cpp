@@ -24,7 +24,7 @@
 //   i PORT BE; o PORT BE DATA; z BE A    I/O read, write; special cycle
 //   b KIND ADDRESS BE PCD PWT CLOCK    ADS#: r read, B burst read, w write, W burst write, with c d L, S SCYC
 //   x PC ADDRESS CODE        a page fault;   f ADDRESS CODE: one of a fetch
-//   v PC                     HLT
+//   v PC                     HLT;   d: shutdown
 //   l ADDRESS DATA CODE      state of a line
 //   m ADDRESS HEX            32 bytes that differ from the start, after the caches were written back
 //   q ADDRESS HIT HITM       answer to an inquiry of Q or J
@@ -71,6 +71,7 @@ int main(int, char** av) {
     long bus_start = 0;
     bool started = false;                       // after RESET, the processor reads code on its own
     int answers = 0, boff = 0;
+    bool down = false;                          // the cycle of shutdown has been on the bus
     long written = -40;                          // clock of the last single write
     unsigned P[7] = {}, regs[8], fl = 0, seg[12], sys[3] = {}, was[7] = {};
     bool have = false;
@@ -105,7 +106,7 @@ int main(int, char** av) {
     };
     bus.ended = [&](Bus::Cycle& c) {
         if (!c.mio && !c.wr) printf("i %x %x\n", c.a, c.be);
-        else if (!c.mio && !c.dc) printf("z %x %x\n", c.be, c.a);
+        else if (!c.mio && !c.dc) { printf("z %x %x\n", c.be, c.a); down |= c.be == 1 && !c.a; }
         else if (!c.mio) printf("o %x %x %llx\n", c.a, c.be, (unsigned long long)c.d[0]);
         if (c.wr && !c.cache) written = bus.mon.n; };
     bus.answered = [&](uint32_t a, bool, bool hit, bool hitm) {
@@ -189,6 +190,7 @@ int main(int, char** av) {
             if (!t.booted) printf("error: no routine of RESET\n");
         }
         bus_start = bus.mon.n;
+        down = false;
         started = true;
         t.set = 1; t.tlb_flush = flush;
         unsigned clocks = 0, done = 0, quiet = 0, alive = 0;
@@ -235,6 +237,7 @@ int main(int, char** av) {
             if (exc && t.fault) snprintf(text, sizeof text, "f %x %x\n", t.fault_a, t.fault_code);
             else if (exc) snprintf(text, sizeof text, "x %x %x %x\n", t.exc_pc, t.exc_info, t.exc_code);
             else if (!stop && t.hlt && clocks) snprintf(text, sizeof text, "v %x\n", hlt);
+            else if (!stop && down) snprintf(text, sizeof text, "d\n");
             unsigned now[7] = {t.now_efl};
             for (int i = 0; i < 6; i++) now[1 + i] = t.now_sel[i];
             bool smc = t.ev >> 6 & 3;
@@ -251,7 +254,7 @@ int main(int, char** av) {
                 for (int i = 0; i < 8; i++) printf(" %x", ahead ? before8[i] : t.regs[i]);
                 printf("\n");
             }
-            if (*text) { fputs(text, stdout); stop = !on; }
+            if (*text) { fputs(text, stdout); stop = !on || *text == 'v' || *text == 'd'; }
             if (smc && !stop) printf("s\n");
             if (flushed && !t.writing) break;
             flushed |= fd && flushing;

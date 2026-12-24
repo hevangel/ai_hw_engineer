@@ -220,7 +220,7 @@ def run(rules):
 def verify(rule, lines):
     name, code, r, memory, start, efl, limit, want = rule
     want = dict(want)
-    end = next((w for w in lines if w[0] in ("v", "hang", "error:", "limit")), ["nothing"])
+    end = next((w for w in lines if w[0] in ("v", "d", "hang", "error:", "limit")), ["nothing"])
     before = lines[:lines.index(end)] if end in lines else lines
     regs = [int(x, 16) for x in next(w for w in reversed(lines) if w[0] == ".")[4:]]
     now = {}
@@ -248,7 +248,7 @@ def verify(rule, lines):
         if not any(w[0] == kind for w in lines[:first]):
             return "%s: the next instruction was faster" % name
     if want.get("bus") == [SHUTDOWN]:
-        return None if end[0] in ("hang", "limit") else "%s: %s after shutdown" % (name, end)
+        return None if end[0] == "d" else "%s: %s after shutdown" % (name, end)
     stop = START + len(code)
     sp = want.get("sp")
     if want.get("vector") is not None:

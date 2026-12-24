@@ -157,6 +157,7 @@ class Rom:
         imm = isinstance(b, tuple)
         value = b[1] if imm else b
         assert not imm or -128 <= value < 128, value
+        assert sz != 1 or not any(r > 8 and r & 4 and r not in (T0, RG, RM) for r in (dst, a, 0 if imm else b)), "high byte"
         srw = typ in (WRDR, WRDL, WRDH, WRSR, WRSR + 1)
         x = typ not in BOTH or sz == 1
         num = None
@@ -196,6 +197,7 @@ class Rom:
         asz = asz if asz is not None else S if seg == SS else 4 if seg in (TSS, TS, LS, MS) else A
         assert -128 <= disp < 128 and base < 16 and idx < 16
         load, lea = typ < 8, typ == 15
+        assert sz != 1 or not (data > 8 and data & 4 and data not in (T0, RG, RM)), "high byte"
         writes = self.names(data) if load or lea else {base} if typ == 10 else set()
         # The base that STUPD writes is not lost if it faults itself
         self.put(1 << 36 | typ << 32 | sc << 30 | seg << 26 | {"A": 0, "S": 1, 4: 2, "D": 3}[asz] << 24 |

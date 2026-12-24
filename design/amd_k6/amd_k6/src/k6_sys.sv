@@ -35,6 +35,7 @@ module k6_sys
     seg_t             ldt;
     logic [31:0] cr0, cr2, cr4, efl, fpc, faddr, gdtb, idtb, idx;
     logic [16:0] fid;
+    logic [8:0][7:0] acc;                       // access bytes of the segments; 8: LDT
     logic [15:0] gdtl, idtl;
     logic [1:0]  cpl;
     logic [63:0] tsc;
@@ -61,7 +62,7 @@ module k6_sys
     assign pm   = cr0[0] && !efl[17];
     assign df   = efl[10];
 
-    // ---- Indexed: 0 to 7 debug registers; 2xh base, 3xh limit, 4xh attributes of a segment; 10h WHCR, 11h TR12 ----
+    // ---- Indexed: 0 to 7 debug registers; 2xh base, 3xh limit, 4xh attributes, 5xh access byte of a segment; 10h WHCR, 11h TR12 ----
     logic [7:0][31:0] dr;
     logic [31:0]      data;
     seg_t             is;
@@ -72,6 +73,7 @@ module k6_sys
             3'd1: data = {24'd0, idx[0] ? tr12 : whcr};
             3'd2: data = is.base;
             3'd3: data = is.limit;
+            3'd5: data = {24'd0, acc[idx[3:0]]};
             default: data = {27'd0, is.v, is.r, is.w, is.down, is.big};
         endcase
     end
@@ -129,7 +131,17 @@ module k6_sys
                 cr4       <= wdata;
                 tlb_flush <= 1'b1;
             end
-            SR_CPL:   cpl <= wdata[1:0];
+            SR_CPL: begin
+                cpl <= wdata[1:0];
+                // Bit 8, return to an outer level: data segments that it may not use are gone
+                if (wdata[8])
+                    for (int i = 0; i < 6; i++)
+                        if (i != int'(CS) && i != int'(SS) && acc[i][4:2] != 3'b111 && acc[i][6:5] < wdata[1:0]) begin
+                            sel[i] <= 16'd0;
+                            d[i].v <= 1'b0;
+                            acc[i] <= 8'd0;
+                        end
+            end
             SR_TSCL:  tsc[31:0] <= wdata;
             SR_TSCH:  tsc[63:32] <= wdata;
             SR_CACHE: begin
@@ -152,6 +164,7 @@ module k6_sys
             sel[num[3:0]]         <= wdata[15:0];
             d[num[2:0]].base      <= {12'd0, wdata[15:0], 4'd0};
             {d[num[2:0]].v, d[num[2:0]].r, d[num[2:0]].w, d[num[2:0]].down} <= 4'b1110;
+            acc[num[3:0]]         <= {1'b1, cpl, 5'b10011};
         end
         // Low half of a descriptor, then the high half with the type
         if (we && typ == R_WRDL) begin
@@ -169,6 +182,7 @@ module k6_sys
             s.base[31:16] = {wdata[31:24], wdata[7:0]};
             s.limit = scale({wdata[19:16], s.limit[15:0]}, wdata[23]);
             s.v     = wdata[15];
+            acc[num[3:0]] <= wdata[15:8];
             s.big   = wdata[22];
             // Code may be read with type bit 1, and never written; system segments are for the processor alone
             s.r     = !wdata[12] || !wdata[11] || wdata[9];
@@ -179,7 +193,7 @@ module k6_sys
         end
         if (exc_v) begin
             fpc <= exc_pc;
-            // Vector, error code pushed (bit 5), page fault with its code (bits 7, 10:8)
+            // Vector, error code pushed (bit 5), the selector in T15 is the code (6), page fault with its code (7, 10:8)
             case (exc_code[5:3])
                 F_PAGE: begin
                     fid   <= {6'd0, exc_code[2:0], 8'h80 | 8'h2e};
@@ -187,6 +201,8 @@ module k6_sys
                 end
                 F_STK:   fid <= 17'h2c;
                 F_ALIGN: fid <= 17'h31;
+                F_TAB:   fid <= 17'h6d;
+                F_TSS:   fid <= 17'h6a;
                 F_OP: begin
                     fid <= exc_info[16:0];
                     if (exc_info[7]) begin                      // the decoder: a page fault of the code
@@ -203,6 +219,7 @@ module k6_sys
             sel[1] <= 16'hf000;
             d      <= {8{32'd0, 32'hffff, 5'b11100}};
             d[1].base <= 32'hffff_0000;
+            acc    <= {8'h82, 8'h8b, {7{8'h93}}};
             ldt    <= {32'd0, 32'hffff, 5'b11100};
             cr0    <= 32'h6000_0010;
             {cr2, cr3, cr4, efl} <= '0;

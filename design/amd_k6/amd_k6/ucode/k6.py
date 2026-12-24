@@ -10,6 +10,7 @@ An instruction may write its registers only when it cannot fault any more.
 """
 import sys
 from asm import *
+import protected
 
 r = Rom()
 SHIFTS = [RLD, RRD, SLC, SRC, SLL, SRL, SLL, SRA]
@@ -190,8 +191,8 @@ for op, sz, wide in ((0xF6, 1, None), (0xF7, 2, 0), (0xF7, 4, 1)):  # DIV, IDIV
         r.and_(T0, T8, T8, sz, E)
         ok = "idiv%d%d" % (sz, m)
         r.br(ZERO, ok)
-        r.xor(T14, T8, T11, sz)
-        sign(T14)
+        r.xor(T10, T8, T11, sz)
+        sign(T10)
         r.br(CARRY, "divide_error")
         r.label(ok)
         r.sub(T1, T0, T9, sz)
@@ -440,6 +441,7 @@ for op, bit, on in ((0xFC, DF, 0), (0xFD, DF, 1)):                  # CLD, STD
     r.end()
 for op, on in ((0xFA, 0), (0xFB, 1)):                               # CLI, STI
     r.routine(op, pm=0)
+    r.label("sti" if on else "cli")
     r.rdsr(T8, EFL)
     r.li(T3, IF if on else ~IF)
     r.reg(MOV if on else AND, T8, T8, T3, 4)
@@ -707,10 +709,16 @@ r.label("fault")                                                    # where ever
 r.handler("double", alternate=True)
 r.rdsr(T3, FID)
 r.rdsr(T7, FPC)
+r.rdsr(T8, CR0)
+r.and_(T0, T8, const(1), 4, E)
+r.br(ZERO ^ 1, "fault_pm")
 r.and_(T3, T3, const(31), 4)
+r.jmp("interrupt_real")
 r.label("interrupt")                                                # vector T3, return address T7
 r.rdsr(T8, CR0)
 r.and_(T0, T8, const(1), 4, E)
+r.li(T4, protected.SOFT)
+r.mov(T14, T4, 4)
 r.br(ZERO ^ 1, "interrupt_pm")
 r.label("interrupt_real")
 r.rdsr(T4, IDTB)
@@ -739,12 +747,15 @@ r.wrip(T3, 4)
 r.end()
 
 r.label("double")
+r.handler("double", alternate=True)
+r.rdsr(T3, FID)
+r.rdsr(T7, FPC)
+r.rdsr(T8, CR0)
+r.and_(T0, T8, const(1), 4, E)
+r.br(ZERO ^ 1, "double_pm")
 r.handler("shutdown", alternate=True)
 r.k(T3, 8)
-r.rdsr(T7, FPC)
-r.jmp("interrupt")
-r.label("interrupt_pm")                                             # step 5b
-r.jmp("shutdown")
+r.jmp("interrupt_real")
 r.label("shutdown")
 r.li(T3, CYCLE)
 r.st(T0, MS, T3, 0, sz=1)
@@ -868,17 +879,23 @@ def outs(sz):
     step(SI)
 
 
+def port_dx():
+    port(False)
+
+
 for op, body, reps, start, compare in (
         (0xA4, movs, (), None, False), (0xAA, stos, (), None, False), (0xAC, lods, (), None, False),
         (0xA6, cmps, (0,), None, True), (0xAE, scas, (0,), None, True),
-        (0x6C, ins, (0,), lambda: port(False), False), (0x6E, outs, (0,), lambda: port(False), False)):
+        (0x6C, ins, (0,), port_dx, False), (0x6E, outs, (0,), port_dx, False)):
     for o, sz in sizes(op):
         string(o, sz, body, reps, start, compare, body is outs)
 
+protected.build(r, port)
+
 # ---- System --------------------------------------------------------------------------------------
 r.routine(0xF4)                                                     # HLT
-r.wrsr(SYNC, T0)
 privileged()
+r.wrsr(SYNC, T0)
 r.li(T3, CYCLE)
 r.st(T0, MS, T3, 2, sz=1)
 r.wrsr(SYNC, T0)

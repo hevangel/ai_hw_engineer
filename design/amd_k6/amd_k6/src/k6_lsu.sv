@@ -111,7 +111,13 @@ module k6_lsu
         in = s.down ? a > s.limit && e <= (s.big ? 33'h0_ffff_ffff : 33'h0_0000_ffff) :
             s.limit == 32'hffff_ffff || e <= {1'b0, s.limit};
         check.bad  = !in || (!code && (!s.v || (rd && !s.r) || (wr && !s.w)));
-        check.kind = n == SS ? F_STK : F_SEG;
+        case (n)
+            SS:       check.kind = F_STK;
+            HS:       check.kind = code ? F_SEG : F_STK;    // the stack of an inner level, or new code
+            TSS:      check.kind = F_TSS;
+            TS, 4'd9: check.kind = F_TAB;
+            default:  check.kind = F_SEG;
+        endcase
         if (!check.bad && !code && ac && n < HS && (32'(a[2:0]) & ((32'd1 << sz) - 32'd1)) != 32'd0) check = {1'b1, F_ALIGN};
     endfunction
 

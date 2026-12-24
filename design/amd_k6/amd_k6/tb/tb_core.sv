@@ -90,7 +90,7 @@ module tb_core
     assign fault_code = dut.fault_code;
     assign now_efl    = dut.sys.efl;
     assign hlt_v      = dut.u_start && !dut.v_two && dut.v_op == 8'hf4;
-    // HLT begins with SYNC, which waits until all before it is done
+    // HLT at level 0 goes on to SYNC, which waits until all before it is done
     logic in_hlt;
     assign hlt        = in_hlt && dut.sr_we && dut.sr_num == SR_SYNC;
     always_ff @(posedge clk)

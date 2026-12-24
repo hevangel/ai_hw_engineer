@@ -69,7 +69,8 @@ package k6_pkg;
         SR_IDX = 5'd26, SR_DATA = 5'd27; // the register that IDX selects: see k6_sys
 
     // What went wrong: kinds of faults
-    localparam logic [2:0] F_PAGE = 3'd0, F_SEG = 3'd1, F_STK = 3'd2, F_ALIGN = 3'd3, F_OP = 3'd4, F_LIM = 3'd5;
+    localparam logic [2:0] F_PAGE = 3'd0, F_SEG = 3'd1, F_STK = 3'd2, F_ALIGN = 3'd3, F_OP = 3'd4, F_LIM = 3'd5,
+        F_TAB = 3'd6, F_TSS = 3'd7;     // beyond the limit of a descriptor table, of the task state segment
 
     // A segment as the load and store units check it
     typedef struct packed {

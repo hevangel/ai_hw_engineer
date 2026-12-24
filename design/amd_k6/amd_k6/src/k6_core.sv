@@ -124,7 +124,16 @@ module k6_core
         .restart_env(u_from.env), .busy(u_busy), .valid(u_v), .ready(ready && !u_restart && !start), .ops(u_ops), .last(u_last), .again(u_again),
         .alt(u_alt), .env(u_now));
     always_ff @(posedge clk) begin
-        if (u_restart) u_quad <= u_from;
+        if (u_restart) begin
+            u_quad <= u_from;
+            // The handler of a fault runs from the ROM, also behind an instruction of the decoders,
+            // and all of it belongs to the instruction that faulted
+            if (exc_v) begin
+                u_quad.emc    <= 1'b1;
+                u_quad.second <= '0;
+                u_quad.ipc    <= exc_pc;
+            end
+        end
         else if (go && vector) u_quad <= quad;
         if (hset[0]) dha <= hset_a;
         if (hset[1]) {aha_v, aha} <= {1'b1, hset_a};
