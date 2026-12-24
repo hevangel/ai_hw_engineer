@@ -48,7 +48,10 @@ struct Bench {
         b.read = [this](uint32_t a, const Board<Vtb_biu>::Cycle &c) { return c.mio ? line(a)[a >> 3 & 3] : fill(a + c.be * 7919 + 1); };
         b.write = [this](uint32_t a, uint8_t be, u64 v) { for (int i = 0; i < 8; i++) if (be >> i & 1) ((uint8_t *)&line(a)[a >> 3 & 3])[i] = v >> 8 * i; };
         b.started = [this](Board<Vtb_biu>::Cycle &c) {
-            if (c.inquiry) return;
+            if (c.inquiry) {
+                if (c.pcd != t.cd && snooped_due) bad("PCD of the write-back of an inquiry", b.mon.n);
+                return;
+            }
             // The cycles that run are the oldest ones, in order
             size_t i = b.run.size();
             if (i >= waiting.size()) return bad("a cycle that nobody asked for", b.mon.n);
@@ -273,6 +276,10 @@ struct Bench {
             }
         }
         restart(6); t.reset = 0; edge(); edge(); edge(); edge();
+        t.hold = 1; edge(); edge(); edge();
+        if (!t.hlda) bad("HLDA", b.mon.n);
+        t.reset = 1; for (int i = 0; i < 8; i++) edge();           // the monitor looks at the levels
+        t.hold = 0; edge(); edge(); t.reset = 0; edge(); edge(); edge(); edge();
         auto state = [&] { return t.nmi_q | t.init_q << 1 | t.flush_q << 2 | t.smi_q << 3; };
         auto set = [&](int i, bool on) { if (i == 0) t.nmi = on; if (i == 1) t.init = on; if (i == 2) t.flush_n = !on; if (i == 3) t.smi_n = !on; };
         auto ack = [&](int m) { t.nmi_ack = m & 1; t.init_ack = m >> 1 & 1; t.flush_ack = m >> 2 & 1; t.smi_ack = m >> 3 & 1; tick(); t.nmi_ack = t.init_ack = t.flush_ack = t.smi_ack = 0; };
@@ -320,7 +327,7 @@ int main(int ac, char **av) {
         x.idle = 1 + x.below(6);
         x.t.cd = i & 1;
         for (long end = x.b.mon.n + clocks / parts; x.b.mon.n < end;) x.clock(true);
-        x.settle();
+        if (i % 4 != 2) x.settle();              // else RESET comes in the middle
         if (wrong || x.b.mon.errors) { printf("in part %d\n", i); break; }
     }
     auto &m = x.b.mon;

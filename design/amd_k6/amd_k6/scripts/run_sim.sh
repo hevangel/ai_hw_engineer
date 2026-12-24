@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds and runs the tests of the decoder, the integer core, and the core with caches.
+# Builds and runs the tests of the decoder, the integer core, the bus unit with the
+# other pins, and the core with caches on a board.
 # SEED and COUNT (random programs) may be set. The core with caches gets a third of COUNT.
 set -eu
 cd "$(dirname "$0")/.."
@@ -16,8 +17,12 @@ build() {
 }
 build decode
 build exec
+build biu
 build core
 export PYTHON
+# Four seeds of the bus unit, 200 bus clocks for each random program
+for i in 0 1 2 3; do echo "$((${SEED:-1} * 4 + i)) $((${COUNT:-3000} * 200))"; done |
+    xargs -P "$JOBS" -L 1 bash -c './work/biu/Vtb_biu "$0" "$1" > "work/biu_$0.log" || { cat "work/biu_$0.log"; exit 1; }; tail -n 3 "work/biu_$0.log"'
 for part in "decode table" "decode length" "decode stream" "decode rules" "decode vector" \
         "exec timing" "exec stream" "exec units" "exec ops" \
         "core stream" "core smc" "core cache" "core rules"; do

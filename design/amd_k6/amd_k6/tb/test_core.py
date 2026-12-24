@@ -868,6 +868,11 @@ def rules():
     yield R("bus: code lines overlap with NA#").step().step(eip=X, near=4, flags=NEXT)
     yield R("bus: code lines do not overlap without NA#").step().step(eip=X, near=-6)
     yield R("bus: nor if KEN# is high").step().step(b"\x90" * 16, eip=X, code_bus=["BcC %x" % X, "BcC %x" % (X + 8), ...], ken=[X], flags=NEXT)
+    for flags in 0, NEXT:
+        yield R("bus: the second code line is modified in the data cache" + ", NA#" * (flags > 0)).step(
+            load(X + 32) + b"\xc7\x05" + struct.pack("<I", X + 32) + b"\x40\x40\x40\xf4", poke=[(X, b"\x90" * 32)]).step(
+            b"\xe9" + struct.pack("<I", X - 0x4045), eip=0x4040, bus=["W %x" % (X + 32)], flags=flags, end="v %x" % (X + 35),
+            lines=[(X, 0, 1), (X + 32, 0, 1)], eax=0x11223347)
     for inv in 0, 1:
         for at in 1, 3, 8, 9, 10, 11:
             t = "INV = %d, clock %d" % (inv, at)
@@ -879,11 +884,22 @@ def rules():
             yield R("bus: inquiry while a line is allocated, " + t).step(
                 store(X), ["BC %x" % X] + ["w %x" % X] * (at < 10), [(X, INV if inv else EXC if at < 10 else SHR, 0)],
                 whcr=0xFE, flags=slow(8), ask=[("BC", X, X, inv, at, 1, at > 9)]).step(mem={X: b"\x44\x33\x22\x11"}, flags=INVD)
-            yield R("bus: inquiry while code is read, " + t).step().step(b"\x40" * 8, eip=X, flags=slow(8), ask=[("BcC", X, X, inv, at, 1, 0)], 
-                lines=[(X, 0, at < 10 or not inv), (X + 32, 0, 1)], eax=0x1122334C)
+            # The program starts elsewhere, so that the line is not read again at its end
+            yield R("bus: inquiry while code is read, " + t).step().step(b"\xe9" + struct.pack("<I", X - 0x4045), eip=0x4040,
+                poke=[(X, b"\x40" * 8 + HLT)], flags=slow(8), ask=[("BcC", X, X, inv, at, 1, 0)],
+                lines=[(X, 0, not inv), (X + 32, 0, 1)], eax=0x1122334C, end="v %x" % (X + 8))
+            for name, more in ("", 0), (" that overlaps", NEXT):
+                yield R("bus: inquiry while the second code line%s is read, %s" % (name, t)).step().step(
+                    b"\xe9" + struct.pack("<I", X - 0x4045), eip=0x4040, poke=[(X, b"\x40" * 8 + HLT)], flags=slow(8) | more,
+                    ask=[("BcC", X + 32, X + 32, inv, at, 1, 0)], lines=[(X, 0, 1), (X + 32, 0, not inv)], eax=0x1122334C)
         yield R("bus: inquiry for a line that waits to be replaced, INV = %d" % inv).step(load(a) + store(a) + load(b)).step(
             load(c), ["BC %x" % c, "W %x" % a], [(a, INV, 0), (c, EXC, 0)], flags=slow(8),
             ask=[("BC", c, a, inv, 1, 1, 1)]).step(mem={a: b"\x44\x33\x22\x11"}, flags=INVD)
+        for at in 0, 1, 4, 7:                                   # it has left the cache, but the bus unit has no room yet
+            yield R("bus: inquiry for a line that waits for the bus unit, INV = %d, clock %d" % (inv, at)).step(
+                load(a) + store(a) + load(a + 32) + store(a + 32) + load(b)).step(
+                load(c) + load(Y), ["BC %x" % c, "W %x" % a, "W %x" % (a + 32), "BC %x" % Y],
+                [(a, INV, 0), (a + 32, INV, 0), (c, EXC, 0)], flags=slow(8), ask=[("W", a, a + 32, inv, at, 1, 1)]).step(mem={a: b"\x44\x33\x22\x11", a + 32: b"\x44\x33\x22\x11"}, flags=INVD)
         for at in range(9):
             yield R("bus: inquiry for a line that is written back, INV = %d, clock %d" % (inv, at)).step(
                 load(a) + store(a) + load(b)).step(

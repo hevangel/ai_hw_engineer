@@ -245,17 +245,12 @@ module k6_biu
             be_oe  <= boff_n && !hlda_d;
             a_oe   <= boff_n && !hlda_d && !ahold;
             a_oe_q <= a_oe;
-            if (!boff_n) begin
-                on           <= 3'd0;
-                {kv, nkv}    <= 2'b00;
-                na_q         <= 1'b0;
-                beat         <= 2'd0;
-            end
+            if (!boff_n) on <= 3'd0;             // all cycles start again
             // ---- Inquiries ----
             eads_q <= eads;
             hitm_q <= !hitm_n;
             sn     <= '{eads, inv, a_i};
-            if (eads) ap_bad <= ^{a_i, ap_i};
+            ap_bad <= ^{a_i, ap_i};
             seen    <= 1'b0;
             apchk_n <= !(seen && ap_bad);
             if (seen) begin
@@ -277,9 +272,16 @@ module k6_biu
             {kv, nkv, na_q, na_skip, eads_q, hitm_q, par_q} <= '0;
             // Levels of DS table 25
             {ads_n, cache_n, lock_n, hit_n, hitm_n, apchk_n, pchk_n} <= '1;
-            {breq, dc, mio, wr, pcd, pwt, scyc} <= '0;
-            {a_oe, be_oe, d_oe} <= '0;
+            {breq, dc, mio, wr, pcd, pwt, scyc, hlda, hold_q} <= '0;
+            {a_oe, a_oe_q, be_oe, d_oe} <= '0;
+            c_oe   <= 1'b1;
         end
     end
-
+`ifdef FORMAL
+    (* keep *) logic cov;
+    logic [2:0][46:0] d_c;
+    logic [2:0][63:0] d_cd;
+    always_comb for (int i = 0; i < 3; i++) {d_c[i], d_cd[i]} = c[i];
+    k6_biu_props props (.st(3'(st)), .d_seen(seen), .d_hm(hm), .d_beat(beat), .d_k({kv, kk, kb}), .d_nk({nkv, nkk, nkb}), .*);
+`endif
 endmodule

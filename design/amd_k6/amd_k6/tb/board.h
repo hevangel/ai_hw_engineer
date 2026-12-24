@@ -62,7 +62,7 @@ template <class T> struct Board {
     int off = 0;                                  // clocks in which the address bus was not driven
 
     void reset() {
-        run.clear(); asks.clear(); kind = step = left = 0; pause = 5; phase = 0; eads.clear(); off = 0; turn = false;
+        run.clear(); asks.clear(); kind = step = left = 0; pause = 5; phase = 0; eads.clear(); off = 0; turn = second_new = false;
         t.brdy_n = t.brdyc_n = t.na_n = t.ken_n = t.boff_n = t.eads_n = 1;
         t.ahold = t.hold = t.inv = t.ewbe_n = 0; t.wbwt = 1; t.a_i = 0; t.ap_i = 0; t.d_i = 0; t.dp_i = 0;
     }
@@ -183,7 +183,7 @@ template <class T> struct Board {
                 t.ahold = t.hold = 0; t.boff_n = 1;
             } else if (step > 40 && !told) left = 0;                       // it could not ask
         }
-        // Inquiries that do not count: the processor drives the address, or HITM# is on
-        if (!calm && awake > 6 && t.eads_n && (t.a_oe || !t.hitm_n || (!eads.empty() && eads.back().at == 2)) && below(4) == 0) t.eads_n = 0;
+        // Inquiries that do not count: the processor drives the address or just did, or HITM# is on
+        if (!calm && awake > 6 && t.eads_n && (t.a_oe || off < 1 || !t.hitm_n || (!eads.empty() && eads.back().at == 2)) && below(4) == 0) t.eads_n = 0;
     }
 };

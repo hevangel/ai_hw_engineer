@@ -22,5 +22,5 @@ export -f synth
 export YOSYS
 {
     for top in k6_core k6_dcache k6_icache; do echo "$top scc -expect 0"; done
-    for top in k6_predecode k6_decode k6_exec k6_tlb k6_storeq k6_lsu k6_mem k6_fetch; do echo "$top check -assert"; done
+    for top in k6_predecode k6_decode k6_exec k6_tlb k6_storeq k6_lsu k6_mem k6_fetch k6_biu k6_pins; do echo "$top check -assert"; done
 } | xargs -P "$JOBS" -I{} bash -c 'a="{}"; synth "${a%% *}" "${a#* }"'

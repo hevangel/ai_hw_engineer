@@ -52,8 +52,8 @@ template <class T> struct Monitor {
         if (since_reset < 4) {
             act = two = hm = inta = lockrd = inlock = was_busy = false; last_end = freed = n - 100;
             if (since_reset == 0 && q.reset && r.reset && p[3].reset) {   // DS table 25
-                if (c.a_oe || c.be_oe || c.d_oe) bad("a bus is driven during RESET");
-                if (c.ads || c.apchk || c.breq || c.cache || c.dc || c.hit || c.hitm || c.lock || c.mio || c.pcd || c.pchk || c.pwt || c.scyc || c.wr) bad("level of an output during RESET");
+                if (c.a_oe || c.be_oe || c.d_oe || !c.c_oe) bad("a bus is driven during RESET, or control floats");
+                if (c.ads || c.hlda || c.apchk || c.breq || c.cache || c.dc || c.hit || c.hitm || c.lock || c.mio || c.pcd || c.pchk || c.pwt || c.scyc || c.wr) bad("level of an output during RESET");
             }
             return;
         }

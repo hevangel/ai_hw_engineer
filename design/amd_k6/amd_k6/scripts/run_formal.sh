@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Proofs of the scheduler (its operand bus for any contents, its invariants by
-# induction), of the store queue, the TLBs and the tags of the caches. Each also needs a cover that can be reached.
+# induction), of the store queue, the TLBs, the tags of the caches, and of the bus
+# unit against figure 44 of the data sheet. Each also needs a cover that can be reached.
 set -eu
 cd "$(dirname "$0")/.."
 . scripts/common.sh
@@ -35,5 +36,7 @@ printf '%s\n' \
     "icache|k6_icache -G SETS=8|src/k6_icache.sv|prove|-verify -tempinduct -prove-asserts -seq 1 -maxsteps 1" \
     "icache-cover|k6_icache -G SETS=8|src/k6_icache.sv|cover|-seq 6 -prove cov 0 -falsify" \
     "itlb|k6_tlb -G SETS=8 -G WAYS=1|src/k6_tlb.sv|prove|-verify -tempinduct -prove-asserts -seq 1 -maxsteps 1" \
+    "biu|k6_biu|src/k6_biu.sv formal/k6_biu_props.sv|prove|-verify -tempinduct -prove-asserts -seq 1 -maxsteps 1" \
+    "biu-cover|k6_biu|src/k6_biu.sv formal/k6_biu_props.sv|cover|-seq 16 -prove cov 0 -falsify" \
     "operand-cover|$O|cover|-seq 1 -prove cov 0 -falsify" |
     xargs -P "$JOBS" -d '\n' -I{} bash -c 'IFS="|" read -r -a a <<< "{}"; prove "${a[@]}"'
