@@ -22,7 +22,7 @@
 //   c N IPC FLAGS r0..r7     after each commit
 //   k EFLAGS s0..s5          system flags and selectors, if they changed: before the line c
 //   i PORT BE; o PORT BE DATA; z BE A    I/O read, write; special cycle
-//   b KIND ADDRESS BE PCD PWT CLOCK    ADS#: r read, B burst read, w write, W burst write, with c d L
+//   b KIND ADDRESS BE PCD PWT CLOCK    ADS#: r read, B burst read, w write, W burst write, with c d L, S SCYC
 //   x PC ADDRESS CODE        a page fault;   f ADDRESS CODE: one of a fetch
 //   v PC                     HLT
 //   l ADDRESS DATA CODE      state of a line
@@ -79,7 +79,7 @@ int main(int, char** av) {
     auto poke = [&](unsigned a, u8 v) { mem[a & (SPACE - 1)] = v; touched.insert((a & (SPACE - 1)) >> 5); };
     auto in = [&](std::vector<Range>& v, unsigned a) { for (auto& r : v) if (a >= r.lo && a < r.hi) return true; return false; };
     auto kind = [](const Bus::Cycle& c) {
-        return std::string(c.wr ? c.cache ? "W" : "w" : c.cache ? "B" : "r") + (c.dc || c.wr ? "" : "c") + (c.cache && !c.wr ? "C" : "") + (c.lock ? "L" : "");
+        return std::string(c.wr ? c.cache ? "W" : "w" : c.cache ? "B" : "r") + (c.dc || c.wr ? "" : "c") + (c.cache && !c.wr ? "C" : "") + (c.lock ? "L" : "") + (c.scyc ? "S" : "");
     };
     bus.ken = [&](uint32_t a) { return !in(ken, a); };
     bus.wb = [&](uint32_t a) { return !in(wt, a); };

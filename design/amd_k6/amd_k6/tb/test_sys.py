@@ -113,6 +113,8 @@ for limit, code, vector in (0x103, "cd40", 0x40), (0x102, "cd40", GP), (0x37, "c
         rule("IDT limit %X: %s" % (limit, code), h(code), limit=limit, vector=vector, ip=START + 2)
 rule("IDT elsewhere", h("0f011e0030cd40"), memory=[(DS + 0x3000, word(0x1FF) + dword(0x35000)), (0x35100, word(0x6000, CS >> 4)), (CS + 0x6000, HLT)],
      stop=0x6000)
+rule("LIDT: the limit", h("0f011e0030 0f010e1030 cd40"), memory=[(DS + 0x3000, word(0x3F) + dword(IDT))], vector=GP, ip=START + 10,
+     mem=[(DS + 0x3010, word(0x3F) + dword(IDT))])
 # ---- Faults: what they push, and that nothing else changes ----
 rule("fault: frame", h("0f0b"), efl=0x7202, vector=UD, ip=START, sp=0x6FFA, mem=[(SS + 0x6FFA, word(START, CS >> 4, 0x7202))], k=0x7000)
 fault("DIV by 0", h("f7f1"), DE, regs={CX: 0})
@@ -148,6 +150,8 @@ rule("CALL far with 32 bits, RETF", h("669a 00500000 0030 f4"), memory=[(0x35000
 fault("an instruction that crosses 64 Kbytes", h("90 b8"), GP, at=0xFFFF, start=0xFFFE)
 rule("code behind 64 Kbytes", h("9090"), start=0xFFFE, vector=GP, ip=0, no_hlt=True)
 rule("Jcc not taken beyond the limit", h("660f8409c00000"))
+for text, name in ("e0", "LOOPNE"), ("e2", "LOOP"), ("e3", "JECXZ"), ("75", "JNZ"), ("eb", "JMP short"):
+    fault("%s to 10013h" % name, h("66%s20" % text), GP, at=0xFFF0, start=0xFFF0, regs={CX: 0 if text == "e3" else 5})
 # ---- Segment registers ----
 rule("MOV SS, POP SS and LSS", h("b80030 8ed0 58"), regs_={AX: 0x11110000 | FILL[0x37000] | FILL[0x37001] << 8, SP: 0x7002})
 rule("PUSH DS and POP ES with 32 bits", h("661e 6607 268b07"), {BX: 0x100}, regs_={AX: 0x11110000 | FILL[DS + 0x100] | FILL[DS + 0x101] << 8}, sp=0x7000)
@@ -189,8 +193,8 @@ rule("WBINVD: modified lines, then two special cycles", h("8807 8807 0f09"), {BX
 rule("INVD", h("0f08"), only="Wz", bus=[FLUSH])
 rule("INVLPG in real mode", h("0f013f"), {BX: 0x300}, bus=[])
 rule("XCHG locks without the prefix", h("8707"), {BX: 0x300}, only="L", bus=["rL 40300 3", "wL 40300 3"])
-rule("LOCK: split over 8 bytes", h("f0ff07"), {BX: 0x307}, only="L", bus=["rL 40300 80", "rL 40308 1", "wL 40300 80", "wL 40308 1"])
-rule("LOCK: split over 4 bytes", h("f0ff07"), {BX: 0x303}, only="L", bus=["rL 40300 8", "rL 40300 10", "wL 40300 8", "wL 40300 10"])
+rule("LOCK: split over 8 bytes", h("f0ff07"), {BX: 0x307}, only="L", bus=["rLS 40300 80", "rLS 40308 1", "wLS 40300 80", "wLS 40308 1"])
+rule("LOCK: split over 4 bytes", h("f0ff07"), {BX: 0x303}, only="L", bus=["rLS 40300 8", "rLS 40300 10", "wLS 40300 8", "wLS 40300 10"])
 rule("LOCK CMPXCHG8B over two modified lines: both leave first", h("8807 884704 f00fc70f"), {BX: 0x31C}, warm=True, only="WL",
      bus=["W 40300 ff", "W 40320 ff", "rL 40318 f0", "rL 40320 f", "wL 40318 f0", "wL 40320 f"])
 rule("LOCK CMPXCHG writes in any case", h("f00fb10f"), {BX: 0x300, AX: 1}, only="L", bus=["rL 40300 3", "wL 40300 3"], mem=[(DS + 0x300, FILL[DS + 0x300:DS + 0x302])])
@@ -234,7 +238,7 @@ def verify(rule, lines):
     for w in before if want.get("vector") is None else lines:
         if w[0] in "ioz" and w[0] in only:
             cycles.append(" ".join(w[:3]))
-        elif w[0] == "b" and len(w[1]) <= 2 and (w[1][0] in only or w[1][1:] in only and w[1][1:]) and "c" not in w[1]:
+        elif w[0] == "b" and (w[1][0] in only or "L" in only and "L" in w[1]) and "c" not in w[1]:
             cycles.append(" ".join(w[1:4]))
     if "bus" in want and cycles != want["bus"]:
         return "%s: cycles %s, expected %s" % (name, cycles, want["bus"])
