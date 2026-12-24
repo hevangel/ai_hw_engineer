@@ -276,7 +276,7 @@ endmodule
         rows.append(f"{index:04o} {encoded[index]:018x} {tags:<20} {entry['src']}")
     listing.write_text("\n".join(rows) + "\n", encoding="utf-8", newline="\n")
 
-    pathlib.Path("work/ucode_labels.json").write_text(
+    (pathlib.Path(__file__).resolve().parents[1] / "work/ucode_labels.json").write_text(
         json.dumps({"labels": labels, "words": len(encoded)}, indent=1), encoding="utf-8"
     )
     print(f"assembled {len(encoded)} microinstructions, {len(labels)} labels")
