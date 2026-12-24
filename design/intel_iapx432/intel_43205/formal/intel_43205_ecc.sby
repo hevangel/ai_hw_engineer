@@ -1,0 +1,24 @@
+# Combinational block: one checked clock edge is a full proof.
+[tasks]
+prove
+cover
+
+[options]
+prove: mode bmc
+prove: depth 2
+prove: aigsmt none
+cover: mode cover
+cover: depth 2
+
+[engines]
+prove: abc bmc3
+cover: smtbmc --unroll z3
+
+[script]
+prove: read -formal -sv intel_43205_ecc.sv intel_43205_ecc_props.sv
+cover: read -formal -sv -D FORMAL_COVER intel_43205_ecc.sv intel_43205_ecc_props.sv
+prep -top intel_43205_ecc_props
+
+[files]
+../src/intel_43205_ecc.sv
+intel_43205_ecc_props.sv

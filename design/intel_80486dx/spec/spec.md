@@ -99,7 +99,7 @@ and the virtual stack from the frame. Virtual-8086 I/O always checks the
 32-bit TSS bitmap. Protected-mode I/O checks it when CPL exceeds IOPL.
 Denied port operations and IOPL-sensitive virtual-8086 operations raise
 #GP before touching the port or stack.
-Task gates and the later virtual-mode extensions remain open.
+The later virtual-mode extensions of the Pentium do not exist here.
 Real-mode startup also supports ENTER with nesting level zero.
 PUSHA and POPA use the same stack sequence with paging enabled or
 disabled. Operand size selects the register width and stack size
@@ -120,15 +120,31 @@ most recent usable translation and clears it on
 MOV CR3 or a paging transition. A paged store waits for the memory
 response. A split-page store checks write permission on both pages
 before issuing either write. A failed check reports the faulting linear
-address without writing either half. Faults in x87 memory operands and during gate
-delivery stop bring-up at the instruction.
+address without writing either half. A page fault in an x87 memory operand restarts the
+instruction.
 The current path omits page-level cache attributes.
 
 The numeric unit receives escape instructions directly from EX and reads
 or writes operands through the data port. The Linux probe exercises
 FNINIT, FNSTSW and the legacy FNSETPM instruction. EM and TS cause
 a device-not-available fault on x87 opcodes, and MP with TS does so
-for WAIT. Unmasked numeric error delivery remains open.
+for WAIT.
+
+An unmasked numeric error is reported at the next WAIT or waiting ESC
+instruction. FNINIT, FNCLEX, FNSTSW, FNSTCW, FNSTENV, FNSAVE and the
+FNENI, FNDISI and FNSETPM no-ops run without waiting. With CR0.NE set, the
+waiting instruction takes vector 16 with its own address on the stack. With
+NE clear, `ferr_n` is low while the error is pending, and the waiting
+instruction is held until an interrupt arrives. The interrupt frame names the
+held instruction, which runs again after IRET. A low `ignne_n` lets it run
+despite the error. Device-not-available takes precedence over vector 16.
+ASSUMPTION: a held instruction ends the one-instruction interrupt shadow of
+STI and MOV SS, because otherwise the error could never be serviced.
+
+The x87 pointers hold the address of the instruction including its prefixes,
+and that of its memory operand. Real and virtual-8086 mode record linear
+addresses, from which the unit forms its images. Protected mode records the
+offset and the selector of the segment that was used, overrides included.
 [Intel i486 Programmer's Reference Manual, Chapters 4, 6 and 9](https://bitsavers.trailing-edge.com/components/intel/80486/)
 
 ### Protected far jumps
@@ -138,10 +154,74 @@ The selector's descriptor determines whether to jump to code or switch
 to an available 32-bit TSS in the GDT. The task switch saves the outgoing return EIP,
 EFLAGS, registers and selectors, updates both busy bits, sets CR0.TS,
 and reloads CR3 before validating the incoming LDTR and segment caches.
+The new TSS is read before the old state is saved, so a fault on it still
+belongs to the old task. Faults in the incoming LDTR and segments belong to
+the new task and name its first instruction.
 The incoming CS selector supplies the privilege level for validating
 the code, stack and data segments unless the incoming task sets VM.
 Task and gate transitions transfer the sequencer's full flags value
 independently of the operand width of the triggering instruction.
-Task gates, task calls, nested task
-returns and architectural delivery of faults during the task switch remain open.
+CALL, a task gate, an interrupt through a task gate, and IRET with NT set also
+switch tasks. CALL and interrupts store the back link and set NT. IRET checks
+that the task it returns to is busy, and frees the old one. An error code goes
+to the stack of the new task. The T bit of a TSS raises vector 1 before the
+first instruction of the task. A switch to an 80286 TSS stops the model.
 [Intel i486 Programmer's Reference Manual §§7.1–7.6](https://bitsavers.trailing-edge.com/components/intel/80486/)
+
+### Protection
+
+All references are to the i486 Programmer's Reference Manual.
+
+- **Segment state (6.2).** Every segment register keeps its base, limit and
+  access rights. The limit, type and null checks come before the bus cycle, for
+  each data access, stack access, instruction fetch and branch target. Real and
+  virtual-8086 mode use a limit of FFFFh. A stack-segment fault raises #SS, any
+  other #GP. An operand that crosses the limit has no effect.
+- **Privilege (6.6.1, 8.3).** HLT, LGDT, LIDT, LLDT, LTR, LMSW, CLTS, INVD,
+  WBINVD, INVLPG and moves to and from CR and DR need CPL 0. CLI, STI and port
+  accesses need CPL <= IOPL or, for ports, two clear bits in the I/O map. The map
+  read is always two bytes. POPF and IRET change IOPL only at CPL 0, and IF only
+  if IOPL allows it.
+- **Returns to an outer ring (6.5.2).** DS, ES, FS and GS become null if the new
+  ring may not use them.
+- **Virtual-8086 mode (chapter 23).** INT n with IOPL 3 goes through the
+  protected-mode IDT. With a lower IOPL it raises #GP(0). ARPL, LAR, LSL, VERR,
+  VERW, LLDT, LTR, SLDT and STR raise #UD. IRETD with an EIP above FFFFh raises
+  #GP(0).
+- **Paging.** Implicit accesses to descriptor tables and the TSS use supervisor
+  rights. Accesses to the stack of a ring-3 program use user rights.
+
+### Exceptions
+
+Each fault leaves the registers as they were before the instruction, except for
+completed iterations of a repeated string instruction. All of them use one
+delivery path. An error code holds the selector, the IDT bit and the external
+bit. A second contributory fault, or a fault after #PF, becomes #DF. A fault
+while #DF is delivered shuts the processor down (9.9.8).
+
+Debug support (chapter 11):
+
+- single step, after each iteration of a repeated string instruction;
+- four breakpoint registers, for instructions and for data;
+- GD, RF, and the T bit of a TSS.
+
+With CR0.AM and EFLAGS.AC set, a misaligned operand at CPL 3 raises #AC (table
+9-6). An x87 operand of 8 or 10 bytes needs an 8-byte boundary.
+
+LOCK is accepted only before the instructions that chapter 26 lists, with a
+memory destination. Otherwise it raises #UD. The bus of this model has no LOCK#
+signal.
+
+ASSUMPTION: a load of SS takes no single-step trap. The trap comes after the next
+instruction.
+
+### Limits
+
+- Not decoded, so they stop the model: BOUND, the decimal adjust instructions,
+  CMPXCHG, XADD, BSWAP, REP LODS, LLDT and LTR from memory, and 32-bit INT, IRET
+  and far transfers in real and virtual-8086 mode.
+- Loading a data segment does not set the accessed bit of its descriptor.
+- Data breakpoints see operands and stack accesses, not descriptor or TSS reads.
+- #AC does not treat a 32-bit far pointer as a special case.
+- LAR accepts interrupt and trap gates, as the i486 manual says. The shared 386
+  core and the Pentium reject them, as the Pentium manual says.

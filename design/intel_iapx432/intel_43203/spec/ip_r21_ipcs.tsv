@@ -1,0 +1,14 @@
+# iAPX 43203 Release 2.0/2.1 interprocessor messages. Source: Intel 171863-003 pp.A-21, A-22. Codes 9-14 are defined for GDPs and unused by IPs.
+code	name	class	page	note
+0	Select Process	GDP+IP	A-21	examine the processor carrier; if a process arrived, select it, set the dispatching flag and copy the selected index and state; invalidates the current process index
+1	Start Processor	GDP+IP	A-21	
+2	Stop Processor	GDP+IP	A-21	
+3	Set Broadcast Acceptance Mode	GDP+IP	A-21	
+4	Clear Broadcast Acceptance Mode	GDP+IP	A-22	
+5	Flush Object Table	GDP+IP	A-22	Release 2.1: also invalidates the process selection index
+6	Suspend and Fully Requalify Processor	GDP+IP	A-22	closes windows 0-3; force-terminates a block transfer (pp.3-2, 3-16)
+7	Suspend and Requalify Processor	GDP+IP	A-22	
+8	Invalidate Process Selection Index	IP	A-22	IP equivalent of suspend and requalify process; class not stated by the manual, see ledger I9
+15	Close Windows and Unlock I/O Locks	IP	A-22	windows 0-3
+16	Generate PS Reset	IP	A-22	asserts PSR
+17	Close Windows and Enter Physical Mode	IP	A-22	windows 0-3, unlocks I/O locks

@@ -18,6 +18,7 @@ and a host bridge for external storage, media and user input.
 | Apple IIe functional virtual platform | 1983 | NMOS 6502, IIe MMU, IOU, timing PAL, 128 KiB RAM | [apple_iie/](apple_iie/) |
 | Apple II revision-0 (functional; fidelity validation ongoing) | 1977 | MOS 6502 plus 82 support IC packages | [apple_ii/](apple_ii/) |
 | BUSICOM 141-PF printing calculator | 1971 | 4004, 5×4001, 2×4002, 3×4003 | [busicom_141pf/](busicom_141pf/) |
+| Datapoint 2200 Version I (discrete-TTL serial processor from the original drawings; boots CTOS 3.2 and Datapoint's diagnostics from cassette) | 1970 | No CPU chip: 74xx registers and control, 1405-type recirculating memory, display, keyboard and cassette logic | [datapoint_2200/](datapoint_2200/) |
 | Micral N | 1973 | Intel 8008, 16 KiB memory, I/O bus | [micral_n/](micral_n/) |
 | Intel SIM8-01 | 1972 | Intel 8008-1, PROM sockets (1702), 1101 RAM, ASR-33 TTY, input/output ports | [intel_sim8_01/](intel_sim8_01/) |
 | Mark-8 (Radio-Electronics "Personal Minicomputer") | 1974 | Intel 8008, address/manual-control board, 4 KiB 1101 RAM, input multiplexer, 7 output latches, LED display, front panel | [mark_8/](mark_8/) |
@@ -29,6 +30,7 @@ and a host bridge for external storage, media and user input.
 | Commodore 64 (PAL cycle-exact vs VICE; NTSC functional) | 1982 | MOS 6510, 6569/6567 VIC-II, 6581 SID, 2×6526 CIA, 906114-01 PLA, 64 KiB DRAM | [commodore_64/](commodore_64/) |
 | IBM PS/2 Model 30 | 1987 | Native 8086, planar gate arrays, 8259, 8253, 8237, 8272, MM58167-compatible RTC, MCGA, integrated DBA fixed-disk controller | [ibm_ps2_model30/](ibm_ps2_model30/) |
 | Nintendo Entertainment System (NTSC/PAL) | 1983 | Ricoh 2A03/2A07 CPU+APU, 2C02/2C07 PPU, 2 KiB RAM, CIRAM, NROM/MMC1/UxROM/CNROM cartridges, two pads | [nes/](nes/) |
+| Sega SG-1000 (NTSC) | 1983 | Z80, TMS9918A with 16 KiB VRAM, SN76489AN, 1 KiB RAM, cartridge slot, two joypads | [sega_sg_1000/](sega_sg_1000/) |
 | Super Nintendo Entertainment System (NTSC/PAL) | 1990 | Ricoh 5A22 (65C816) CPU, 5C77/5C78 PPUs, Sony S-SMP (SPC700) and S-DSP, 128 KiB work RAM, 64 KiB VRAM and audio RAM, LoROM/HiROM cartridges, two pads | [snes/](snes/) |
 | IBM System/360 Model 20 (2020 16-bit functional RTL system) | 1966 | Authentic 16-bit Model 20 CPU (`R8..R15`, 32-bit PSW, `BAS`/`BASR`), 16 KiB core, 2020 control panel, integrated 2560 MFCM & 2203 printer | [ibm_s360_model20/](ibm_s360_model20/) |
 | IBM System/360 Model 22 (2022E functional RTL system) | 1971 | Shared S/360 CPU + Channel Subsystem, 32 KiB core storage, Ch 0 Mux + Ch 1 Sel (2540, 1403, 1052, 2311) | [ibm_s360_model22/](ibm_s360_model22/) |
@@ -69,6 +71,8 @@ system README includes a **Web interface and waveform** section with a real
 browser screenshot showing captured signals where supported, or an explicit
 note identifying the missing web-interface or waveform feature. Screenshot
 assets live in each system's `assets/` folder.
+
+The SG-1000 year follows the [SG-1000 history](https://en.wikipedia.org/wiki/SG-1000) (Japan, 15 July 1983). Its MAME comparison and limits are in the [system overview](sega_sg_1000/README.md).
 
 The Micral N year follows the [Computer History Museum catalog](https://www.computerhistory.org/revolution/artifact/297/1147). Its reconstruction and documented limits are in the [system overview](micral_n/README.md).
 

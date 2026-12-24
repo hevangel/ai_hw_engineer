@@ -65,13 +65,38 @@ one flag bit and reports that all 648,328 cases are rejected, which shows the
 comparison can actually detect drift. The result is recorded in
 [the report](../report/final_report.md).
 
+## Instruction corpus
+
+[SingleStepTests/z80](https://github.com/SingleStepTests/z80), MIT license,
+commit `ebe1875d48f374bcfd4b505d8eb8ee751568b5f7`: 1,604 encodings with 1,000
+cases each. Every case has the full state before and after, with MEMPTR and the Q
+latch, and the pins at every T-state. It was generated from the Z80 core of the
+ares emulator, so it is independent of superzazu/z80. It is 1.6 GB and is not
+vendored:
+
+```sh
+git clone https://github.com/SingleStepTests/z80 /path/to/z80
+git -C /path/to/z80 checkout ebe1875d48f374bcfd4b505d8eb8ee751568b5f7
+Z80_CORPUS=/path/to/z80/v1 sh design/zilog_z80/scripts/run_corpus.sh
+```
+
+It has no case with an interrupt accepted.
+
+## What the pinned emulator leaves out
+
+superzazu/z80 keeps the old F5 and F3 in `LD A,I`, `LD A,R` and `IN r,(C)`, sets
+only Z correctly in the block I/O group, has no Q latch, puts B on the port
+address of `OUTI` before decrementing it, and writes the low byte first in
+`EX (SP),HL`. The first RTL agreed with it on every point. `run_instr.sh` leaves
+those flags out, and `run_isa.sh` and `run_corpus.sh` check them.
+
 ## Exercisers
 
 | Program | Provenance | Handling |
 |---|---|---|
-| ZEXDOC.COM, ZEXALL.COM | Frank D. Cringle, GPL-2.0, extracted from YAZE-AG 2.51.1; distributed in [agn453/ZEXALL](https://github.com/agn453/ZEXALL) | GPL binaries are downloaded into ignored `work/`, SHA-256 recorded, never committed |
+| ZEXDOC.COM, ZEXALL.COM | Frank D. Cringle, GPL-2.0; two builds, listed below | GPL binaries are downloaded into ignored `work/`, SHA-256 recorded, never committed |
 | prelim.com | Vectored through the same public suites; license recorded before use | ignored `work/`, hash-checked |
-| z80test | Patrik Rak's suite for MEMPTR/WZ behavior that ZEXALL does not cover | license and pinned release recorded before use |
+| z80test | Patrik Rak's suite for MEMPTR/WZ behavior that ZEXALL does not cover | MIT license; source at commit `c490c0ca94f1021509f8bd656b413861bd7cfb41`. Not run: it needs the sjasm assembler |
 
 ZEXDOC checks the six documented flags only; ZEXALL checks all eight, which is
 why the undocumented-F3/F5 work cannot be signed off with ZEXDOC alone.
@@ -99,15 +124,18 @@ the harness refuses to run a binary whose hash does not match.
 ## Software run through the CP/M harness
 
 Binaries are downloaded into the ignored `work/cpm/` directory and checked with
-these SHA-256 values before a run:
+these SHA-256 values before a run. Copy `zexdoc.cim` and `zexall.cim` there as
+`zexdoc.com` and `zexall.com`:
 
 | Image | Source | SHA-256 | Result |
 |---|---|---|---|
 | `prelim.com` | [superzazu/z80 `roms/`](https://github.com/superzazu/z80) (test image, own licence) | `3b3578f19030a4df7e25ce852f763af26053b12582a576c4dffb014aa7c590d1` | PASS |
 | `8080pre.com` | [Altair Clone CPU test archive](https://altairclone.com/downloads/cpu_tests/) | `18eb3c79cba42c0718f160be6a1853cb64cdce7aa47d65780189a57bdd98c4e0` | PASS |
 | `tst8080.com` | same archive (Microcosm Associates, 1980) | `9561c6fb6c99efe3de00eb77e4044fd102151058b39ac2d7bce10483838a08e7` | Fails on a Z80 by design (P/V vs parity) |
-| `zexdoc.com` | [agn453/ZEXALL](https://github.com/agn453/ZEXALL), GPL-2.0 | `34923a7ed82285d3038b2d54bd64899e12173eebb61f9d07b4fc72e78af2ae8f` | Entered; full run is ~5.7e9 instructions |
-| `zexall.com` | same, GPL-2.0 | `6e2da55147a04f28d303d5da6a1e6b771557ac244653590a0f24a2d39c8537e8` | Not run (same size as ZEXDOC) |
+| `zexdoc.com` | [superzazu/z80 `roms/zexdoc.cim`](https://github.com/superzazu/z80) at the pinned commit, built from `zexdoc.src`, GPL-2.0 | `10b7c3972ff6765712ed160e5bd8750e4a13642f62b75711e062ef06a7f2f7b5` | 67 of 67 groups on the current source |
+| `zexall.com` | same, `roms/zexall.cim` from `zexall.src` | `af7e5d86146d390a68440fb85668648f14a648602da29a1816d2ef11459411ae` | 67 of 67 groups on the current source |
+| `zexdoc.com` | [agn453/ZEXALL](https://github.com/agn453/ZEXALL), GPL-2.0 | `34923a7ed82285d3038b2d54bd64899e12173eebb61f9d07b4fc72e78af2ae8f` | 67 of 67 groups in the external review (issue 291), before these fixes |
+| `zexall.com` | same, GPL-2.0 | `6e2da55147a04f28d303d5da6a1e6b771557ac244653590a0f24a2d39c8537e8` | 63 of 67 in the same review: LDI, LDD and their repeating forms failed |
 
 The two 8080 diagnostics use the same hashes already recorded by the
 `intel_8080` design, which is a useful cross-check on the downloads. GPL binaries

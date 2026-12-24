@@ -1,0 +1,134 @@
+# iAPX 43203 Release 2.0/2.1 fault groups and per-function faults. Source: Intel 171863-003 C-3 and C-4 (pp.C-6 to C-10), read from the page images; values as printed.
+# scope: group = fault group, op = function, interface = non-instruction interface. item: a fault, "<Group>" (includes that group), or "none" (manual: no explicit fault cases). encoding: TT EEEE for FF, QPPKKKKK for TS; "-" = none printed.
+scope	owner	item	type	encoding	page
+group	Common	<Memory Reference>	-	-	C-6
+group	Common	Invalid Opcode Fault	FF	00 1100	C-6
+group	Common	Processor Stopped Fault	FF	11 1101	C-6
+group	Common	<Object Table Cache Qualification>	-	-	C-6
+group	Common	<Segment Altered>	-	-	C-6
+group	Memory Reference	Access Rights Fault	AR	-	C-6
+group	Memory Reference	Segment Bound Fault	SB	-	C-6
+group	Memory Reference	Memory Overflow Fault	MO	-	C-6
+group	Memory Reference	Bus Error Fault	BE	-	C-6
+group	Memory Reference	Test Write Rights Fault	WR	-	C-6
+group	Object Table Cache Qualification	Object Table Entry Type Fault	TS	10010111	C-6
+group	Object Table Cache Qualification	Object System Type Fault	TS	10000010	C-6
+group	Segment Altered	<Object Qualification>	-	-	C-6
+group	Store Access Descriptor	Level Fault	FF	01 0100	C-7
+group	Store Access Descriptor	Destination Delete Rights Fault	FF	01 0011	C-7
+group	Object Qualification	Access Descriptor Validity Fault	FF	01 0000	C-7
+group	Object Qualification	Object Table Entry Type Fault	TS	00010111	C-7
+group	Object Qualification	Object Table Entry Type Fault	TS	00011111	C-7
+group	Object Qualification	Memory Overflow Fault	FF	01 1011	C-7
+group	Object Qualification	Read/Write Rights Fault	FF	01 0110	C-7
+group	Port Operation	<Object Qualification> (Carrier AS)	TS	00001000	C-7
+group	Port Operation	<Object Qualification> (Carrier DS)	TS	00001000	C-7
+group	Port Operation	<Object Qualification> (Port AS)	TS	00000111	C-7
+group	Port Operation	<Object Qualification> (Port DS)	TS	00000111	C-7
+group	Port Operation	Send Rights Fault	FF	01 1110	C-7
+group	Port Operation	Carrier Lock Fault	FF	01 1001	C-7
+group	Port Operation	Wakeup IPC Fault	FF	11 0100	C-7
+group	Port Operation	Port Lock Fault	FF	01 1010	C-7
+group	Port Operation	Carrier Queued Fault	FF	11 0110	C-7
+group	Context Qualification	<Object Qualification> (Context AS)	TS	00000100	C-7
+group	Context Qualification	<Object Qualification> (Context DS)	TS	00000100	C-7
+group	Context Qualification	<Entered Access Segment Qualification>	-	-	C-7
+group	Process Binding and Qualification	<Object Qualification> (Process AS)	TS	00000101	C-7
+group	Process Binding and Qualification	<Object Qualification> (Process DS)	TS	00000101	C-7
+group	Process Binding and Qualification	Process Level Objects Lock Fault	FF	11 0010	C-7
+group	Process Binding and Qualification	Process Not Ready Fault	FF	11 0110	C-7
+group	Process Binding and Qualification	<Context Qualification>	-	-	C-7
+group	Processor Binding and Qualification	<Object Qualification> (Processor AD)	TS	00000101	C-7
+group	Processor Binding and Qualification	<Object Qualification> (Processor DS)	TS	00000101	C-7
+group	Processor Binding and Qualification	Control Window Mask/Base Incompatibility Fault	FF	11 1000	C-7
+group	Processor Binding and Qualification	Processor Object Lock Fault	Fatal	-	C-7
+group	Processor Binding and Qualification	Cannot Lock Processor Carrier Fault	FF	11 0000	C-7
+op	ALTER MAP AND SELECT DATA SEGMENT	Interconnect Descriptor Fault	FF	00 0100	C-8
+op	ALTER MAP AND SELECT DATA SEGMENT	Windowed and Object Table Entry Validity Fault	FF	00 0101	C-8
+op	ALTER MAP AND SELECT DATA SEGMENT	Transfer Direction Fault	FF	00 0110	C-8
+op	ALTER MAP AND SELECT DATA SEGMENT	Length Validity Fault	FF	00 0111	C-8
+op	ALTER MAP AND SELECT DATA SEGMENT	Window Subrange Overlap Fault	FF	00 1000	C-8
+op	ALTER MAP AND SELECT DATA SEGMENT	Incomplete Block Transfer Fault	FF	00 1001	C-8
+op	ALTER MAP AND SELECT DATA SEGMENT	Operand Validity Fault	FF	00 1010	C-8
+op	ALTER MAP AND SELECT DATA SEGMENT	Forced Termination Fault	FF	00 1011	C-8
+op	COPY ACCESS DESCRIPTOR	<Store Access Descriptor>	-	-	C-8
+op	NULL ACCESS DESCRIPTOR	Destination Delete Rights Fault	FF	01 0011	C-8
+op	AMPLIFY RIGHTS	Type Control Object Rights Fault	FF	01 0110	C-8
+op	AMPLIFY RIGHTS	<Object Qualification> (Descriptor Control Object)	TS	00001011	C-8
+op	AMPLIFY RIGHTS	Source Object Validity Fault	FF	01 0101	C-8
+op	AMPLIFY RIGHTS	Type Fault	FF	01 1000	C-8
+op	AMPLIFY RIGHTS	Race Condition Fault	FF	01 1000	C-8
+op	RESTRICT RIGHTS	none	-	-	C-8
+op	RETRIEVE PUBLIC TYPE REPRESENTATION	Source Object Validity Fault	FF	01 0101	C-8
+op	RETRIEVE PUBLIC TYPE REPRESENTATION	Object Table Entry Type Fault	TS	00010111	C-8
+op	RETRIEVE PUBLIC TYPE REPRESENTATION	<Store Access Descriptor>	-	-	C-8
+op	RETRIEVE TYPE REPRESENTATION	Type Definition Validity Fault	FF	01 0110	C-8
+op	RETRIEVE TYPE REPRESENTATION	Source Object Validity Fault	FF	01 0101	C-8
+op	RETRIEVE TYPE REPRESENTATION	Object Table Entry Type Fault	TS	00010111	C-8
+op	RETRIEVE TYPE REPRESENTATION	Type Definition System Rights Fault	FF	01 0110	C-8
+op	RETRIEVE TYPE REPRESENTATION	Private Type Retrieve Rights Fault	FF	01 0111	C-8
+op	RETRIEVE TYPE REPRESENTATION	Type Fault	FF	01 1000	C-8
+op	RETRIEVE TYPE REPRESENTATION	<Store Access Descriptor>	-	-	C-8
+op	RETRIEVE TYPE DEFINITION	Source Object Validity Fault	FF	01 0101	C-8
+op	RETRIEVE TYPE DEFINITION	Object Table Entry Type Fault	TS	00010111	C-8
+op	RETRIEVE TYPE DEFINITION	<Store Access Descriptor>	-	-	C-8
+op	INSPECT ACCESS DESCRIPTOR	none	-	-	C-9
+op	INSPECT OBJECT	Access Path Object Descriptor Type Faults	FF	01 0101	C-9
+op	LOCK OBJECT	<Object Qualification> (Data Segment)	-	-	C-9
+op	LOCK OBJECT	Source Object Access Rights Fault	FF	01 0110	C-9
+op	UNLOCK OBJECT	<Object Qualification> (Data Segment)	-	-	C-9
+op	UNLOCK OBJECT	Source Object Access Rights Fault	FF	01 0110	C-9
+op	UNLOCK OBJECT	Object Lock ID or Type Fault	FF	01 1001	C-9
+op	INDIVISIBLE ADD SHORT ORDINAL	none	-	-	C-9
+op	INDIVISIBLE INSERT SHORT ORDINAL	none	-	-	C-9
+op	ENTER ACCESS SEGMENT	Entry Index Range Fault	FF	01 0101	C-9
+op	ENTER ACCESS SEGMENT	Access Segment Read Rights Fault	FF	01 0110	C-9
+op	ENTER ACCESS SEGMENT	<Object Qualification> (Access Segment)	-	-	C-9
+op	ENTER GLOBAL ACCESS SEGMENT	Entry Index Range Fault	FF	01 0101	C-9
+op	ENTER GLOBAL ACCESS SEGMENT	Access Segment Read Rights Fault	FF	01 0110	C-9
+op	ENTER GLOBAL ACCESS SEGMENT	<Object Qualification> (Access Segment)	-	-	C-9
+op	SET PERIPHERAL SUBSYSTEM MODE	Set PS Rights Fault	FF	00 1101	C-9
+op	SET PERIPHERAL SUBSYSTEM MODE	Illegal Combinations Fault	FF	00 1100	C-9
+op	SEND	Port Type Rights Fault	FF	01 0110	C-9
+op	SEND	<Port Operation>	-	-	C-9
+op	RECEIVE	Port Type Rights Fault	FF	01 0110	C-9
+op	RECEIVE	<Port Operation>	-	-	C-9
+op	CONDITIONAL SEND	Port Type Rights Fault	FF	01 0110	C-9
+op	CONDITIONAL SEND	<Port Operation>	-	-	C-9
+op	CONDITIONAL RECEIVE	Port Type Rights Fault	FF	01 0110	C-9
+op	CONDITIONAL RECEIVE	<Port Operation>	-	-	C-9
+op	SURROGATE SEND	Surrogate Carrier Validity and System Rights Fault	FF	01 0101	C-9
+op	SURROGATE SEND	Port Type Rights Fault	FF	01 0110	C-9
+op	SURROGATE SEND	<Port Operation>	-	-	C-9
+op	SURROGATE RECEIVE	Surrogate Carrier Validity and System Rights Fault	FF	01 0101	C-9
+op	SURROGATE RECEIVE	Port Type Rights Fault	FF	01 0110	C-9
+op	SURROGATE RECEIVE	<Port Operation>	-	-	C-9
+op	SEND TO PROCESSOR	Processor System Rights Fault	FF	01 0110	C-9
+op	SEND TO PROCESSOR	<Object Qualification> (Processor AS)	TS	00000110	C-9
+op	SEND TO PROCESSOR	<Object Qualification> (Communication Segment)	TS	00001010	C-9
+op	SEND TO PROCESSOR	Communication Segment Lock Fault	FF	01 1001	C-9
+op	BROADCAST TO PROCESSORS	Processor System Rights Fault	FF	01 0110	C-9
+op	BROADCAST TO PROCESSORS	<Object Qualification> (Processor AS)	TS	00000110	C-9
+op	BROADCAST TO PROCESSORS	<Object Qualification> (Communication Segment)	TS	00001010	C-9
+op	BROADCAST TO PROCESSORS	Communication Segment Lock Fault	FF	01 1001	C-9
+op	READ PROCESSOR STATUS	none	-	-	C-10
+op	DISPATCH	Processor Carrier Already Enqueued Fault	FF	00 1110	C-10
+op	DISPATCH	Dispatch Rights Fault	FF	00 1101	C-10
+op	DISPATCH	<Port Operation>	-	-	C-10
+interface	Initialization	<Object Qualification> (Processor AS)	TS	00000110	C-10
+interface	Initialization	<Object Qualification> (Object Table Directory)	TS	00000010	C-10
+interface	Initialization	<Object Qualification> (Processor DS)	TS	00000110	C-10
+interface	Initialization	Processor Object Lock Fault	FF	11 0001	C-10
+interface	Initialization	<IPC>	-	-	C-10
+interface	Initialization	Base/Mask Incompatibility Fault	FF	11 1000	C-10
+interface	IPC	<Object Qualification> (Communication Segment)	TS	00001010	C-10
+interface	IPC	Communication Segment Lock Fault	FF	11 0011	C-10
+interface	IPC	Response Count Fault	FF	11 0010	C-10
+interface	Process Binding	<Object Qualification> (Carrier AS)	TS	00001000	C-10
+interface	Process Binding	<Object Qualification> (Carrier DS)	TS	00001000	C-10
+interface	Process Binding	Process Object Lock Fault	FF	11 0001	C-10
+interface	Process Binding	<Process Binding and Qualification>	-	-	C-10
+interface	Process Binding	<Port Operation>	-	-	C-10
+interface	Process Selection	<Object Qualification> (Carrier AS)	TS	00001000	C-10
+interface	Process Selection	<Object Qualification> (Carrier DS)	TS	00001000	C-10
+interface	Process Selection	<Port Operation>	-	-	C-10

@@ -54,7 +54,7 @@ Sorted by first-introduced year; within a year, entries are grouped by company a
 | By 1976* (KIM-1 manual; launch year unconfirmed) | MOS Technology 6530 RRIOT | Mask ROM, 64-byte RAM, ports and timer; both KIM-1 masks and original monitor regression | [mos_6530](mos_6530/) |
 | 1976* (availability evidence) | AMD Am2911 | Four-bit microprogram sequencer; shared direct/register bus, four-word return stack | [amd_am2911](amd_am29xx/amd_am2911//) |
 | 1976 | Intel 8259 / 8259A | Eight-input programmable interrupt controller; manufacturer-based request-withdrawal regression | [intel_8259](intel_8259/) |
-| 1976 (July launch) | Zilog Z80 | 8-bit microprocessor; 8080-compatible ISA plus alternate register file, IX/IY, bit and block instructions, three interrupt modes and DRAM refresh. Work in progress: complete instruction set (primary, CB incl. DD-CB/FD-CB, ED incl. block groups, DD/FD index pages) verified against a pinned oracle, with interrupt entry, a native M-cycle engine for the bus-cycle-exact subset, formal bmc/cover/prove and synthesis; full ZEXALL and internal-T timing outstanding | [zilog_z80](zilog_z80/) |
+| 1976 (July launch) | Zilog Z80 | 8-bit microprocessor; 8080-compatible ISA plus alternate register file, IX/IY, bit and block instructions, three interrupt modes and DRAM refresh. The complete NMOS instruction set with MEMPTR and the Q latch matches the SingleStepTests/z80 corpus, bus transfers included. Interrupts, HALT refresh, a native M-cycle engine, formal and synthesis; internal T-states of the native engine are open | [zilog_z80](zilog_z80/) |
 | 1977 (manufacturer history) | AMD Am9511 | Signed integer/native floating arithmetic, conversions and transcendental processing unit | [amd_am9511](amd_am9511/) |
 | 1977* | AMD Am26LS31 | Quad differential RS-422 line driver; complementary 3-state pairs and OR-ed complementary enables | [amd_am26xx/members/am26ls31](amd_am26xx/members/am26ls31//) |
 | 1977* | AMD Am26LS32 | Quad differential RS-422/RS-423 line receiver; ±200 mV over ±7 V, fail-safe open-line outputs | [amd_am26xx/members/am26ls32](amd_am26xx/members/am26ls32//) |
@@ -82,11 +82,14 @@ Sorted by first-introduced year; within a year, entries are grouped by company a
 | 1978 | Intel 8086 | 16-bit microprocessor; complete documented ISA and native digital BIU with independent physical-chip tests | [intel_8086](intel_8086_8088/intel_8086/) |
 | 1979 | Intel 8088 | 8-bit-bus 16-bit microprocessor; shared 8086 execution unit behind a four-byte byte-fetch BIU with independent physical-8088 tests | [intel_8088](intel_8086_8088/intel_8088/) |
 | 1978 | Motorola MC6809 | 8-bit microprocessor; full documented ISA (pages 1/2/3, indexed postbyte indirection, TFR/EXG, MUL, long branches, FIRQ/CWAI/SYNC) passing the hardware-validated reyco2000 functional and interrupt suites; formal bmc/prove/cover | [motorola_6809](motorola_6809/) |
+| 1979* | TI SN76489AN | Programmable sound generator: three tone channels, noise and per-channel attenuation; used by the Sega SG-1000 | [ti_sn76489](ti_sn76489/) |
 | 1979 (September announcement) | Motorola MC68000 | Work in progress: 16/32-bit processor; verification harness complete (SingleStepTests 680x0 suite, 1,000,060 single-instruction vectors) and RTL skeleton lint/synthesis clean; instruction classes land incrementally against the vectors | [motorola_68000](motorola_68000/) |
 | 1979* (family) | Intel 8237 / 8237A | Four-channel programmable DMA controller; original IBM PC BIOS integration | [intel_8237](intel_8237/) |
 | 1980 | Intel 8087 | Architectural numeric coprocessor core; 80-bit stack, original ESC instructions and transactional memory interface | [intel_8087](intel_8087/) |
 | 1980* / 1982* | Intel 8272 / 8272A | Four-drive decoded-media floppy controller; FM/MFM/CRC helpers and original IBM PC BIOS/DMA regression | [intel_8272](intel_8272/) |
 | By 1981* (data-book evidence; launch unconfirmed) | Motorola MC146818 | Real-time clock plus 64-byte CMOS RAM (the IBM PC AT RT/CMOS): BCD/binary calendar with leap years and daylight saving, alarm with don't-care codes, periodic interrupt/SQW, update cycle, RESET/PS pins, multiplexed Motorola bus; data-sheet reference model in lockstep (directed, 32 random seeds), IBM AT BIOS port 70h/71h sequences, formal, mutation check and synthesis | [motorola_mc146818](motorola_mc146818/) |
+| 1981* (43201/43202/43203 data sheets dated February 1981; 43204/43205 preliminary data sheet March 1983) | Intel iAPX 432 family (43201, 43202, 43203, 43204, 43205) | Specifications written, 43204 and 43205 in RTL with their pads and working together in simulation, but without an independent oracle and the 43205 without three functions, no RTL for the processors: object-based, capability-addressed 32-bit GDP, Interface Processor, fault-tolerant BIU and MCU; Release 3.2 GDP selected pending source audit | [intel_iapx432](intel_iapx432/) |
+| 1981* (with the TI-99/4A) | TI TMS9918A | Video display processor: four modes, 32 sprites, 16 KiB VRAM port; used by the Sega SG-1000 | [ti_tms9918a](ti_tms9918a/) |
 | 1982 | Intel 80286 | Work in progress: 24-bit CPU core with real and protected mode, physical-capture and PCE-286 oracle replays and IBM AT BIOS runs; see its README for what remains open | [intel_80286](intel_80286/) |
 | By 1982* (catalog evidence; launch year unconfirmed) | MOS Technology 6532 RIOT | 128-byte RAM, two eight-bit ports, interval timer and PA7 edge interrupts | [mos_6532](mos_6532/) |
 | 1982* (fitted to the 1982 Commodore 64; chip launch unconfirmed) | Commodore 906114-01 PLA (82S100) | C64 address decoder: RAM/ROM/I/O/color-RAM/cartridge selects for CPU and VIC cycles; all 65,536 input words checked against unchanged VICE memory tables, formal, nine mutants, synthesis; boots the original C64 ROMs cycle-exact against VICE | [commodore_906114](commodore_906114/) |
@@ -169,6 +172,10 @@ Sorted by first-introduced year; within a year, entries are grouped by company a
 ## Date provenance notes
 
 A year marked with an asterisk (`*`) is the earliest located dated documentation or announcement, not a claim of an exact commercial launch date; availability may have preceded or followed that document, and the uncertainty is retained rather than guessed. The notes below record the sources behind each index date and are grouped by company and chip series.
+
+### Texas Instruments: SN76489AN and TMS9918A
+
+Both years come from secondary sources; no TI launch announcement was located. The SN76489 is dated 1979 (some sources say 1980) by the [SN76489 history](https://en.wikipedia.org/wiki/Texas_Instruments_SN76489). The TMS9918A is dated with the June 1981 [TI-99/4A](https://en.wikipedia.org/wiki/TI-99/4A), its first known use; the original TMS9918 dates to 1979 ([TMS9918 history](https://en.wikipedia.org/wiki/TMS9918)). See [SN76489AN](ti_sn76489/README.md) and [TMS9918A](ti_tms9918a/README.md).
 
 ### AMD â€” Am9300
 ### MOS — 6522, 6530, 6532 and reconstruction series
@@ -267,7 +274,7 @@ The Intel 8080 entry records **1974**, following Intel's [manufacturer history](
 
 ### Zilog — Z80
 
-The Zilog Z80 entry records **July 1976**, the launch month given by the [Z80 historical summary](https://en.wikipedia.org/wiki/Zilog_Z80), which also dates the first working Mostek samples to 9 March 1976. No primary Zilog announcement fixing a specific day was located, so only the month is claimed. The design targets the NMOS Z8400 family and separates a functional transaction-bus engine from a later native M-cycle engine; the undocumented encodings that the ZEXALL exerciser and the published undocumented-instruction list agree on are part of the compatibility contract, while the MEMPTR flag leaks need the separate z80test gate. See the [chip overview](zilog_z80/README.md) and [specification](zilog_z80/spec/spec.md).
+The Zilog Z80 entry records **July 1976**, the launch month given by the [Z80 historical summary](https://en.wikipedia.org/wiki/Zilog_Z80), which also dates the first working Mostek samples to 9 March 1976. No primary Zilog announcement fixing a specific day was located, so only the month is claimed. The design targets the NMOS Z8400 family and separates a functional transaction-bus engine from a later native M-cycle engine; the undocumented encodings that the ZEXALL exerciser and the published undocumented-instruction list agree on are part of the compatibility contract, and so are the MEMPTR and Q latch flag leaks, which the SingleStepTests/z80 corpus checks. See the [chip overview](zilog_z80/README.md) and [specification](zilog_z80/spec/spec.md).
 
 ### Intel â€” 8086
 
@@ -1858,7 +1865,7 @@ Sorted by first-introduced year; within a year, entries are grouped by company a
 | By 1976* (KIM-1 manual; launch year unconfirmed) | MOS Technology 6530 RRIOT | Mask ROM, 64-byte RAM, ports and timer; both KIM-1 masks and original monitor regression | [mos_6530](mos_6530/) |
 | 1976* (availability evidence) | AMD Am2911 | Four-bit microprogram sequencer; shared direct/register bus, four-word return stack | [amd_am2911](amd_am29xx/amd_am2911//) |
 | 1976 | Intel 8259 / 8259A | Eight-input programmable interrupt controller; manufacturer-based request-withdrawal regression | [intel_8259](intel_8259/) |
-| 1976 (July launch) | Zilog Z80 | 8-bit microprocessor; 8080-compatible ISA plus alternate register file, IX/IY, bit and block instructions, three interrupt modes and DRAM refresh. Work in progress: complete instruction set (primary, CB incl. DD-CB/FD-CB, ED incl. block groups, DD/FD index pages) verified against a pinned oracle, with interrupt entry, a native M-cycle engine for the bus-cycle-exact subset, formal bmc/cover/prove and synthesis; full ZEXALL and internal-T timing outstanding | [zilog_z80](zilog_z80/) |
+| 1976 (July launch) | Zilog Z80 | 8-bit microprocessor; 8080-compatible ISA plus alternate register file, IX/IY, bit and block instructions, three interrupt modes and DRAM refresh. The complete NMOS instruction set with MEMPTR and the Q latch matches the SingleStepTests/z80 corpus, bus transfers included. Interrupts, HALT refresh, a native M-cycle engine, formal and synthesis; internal T-states of the native engine are open | [zilog_z80](zilog_z80/) |
 | 1977 (manufacturer history) | AMD Am9511 | Signed integer/native floating arithmetic, conversions and transcendental processing unit | [amd_am9511](amd_am9511/) |
 | 1977* | AMD Am26LS31 | Quad differential RS-422 line driver; complementary 3-state pairs and OR-ed complementary enables | [amd_am26xx/members/am26ls31](amd_am26xx/members/am26ls31//) |
 | 1977* | AMD Am26LS32 | Quad differential RS-422/RS-423 line receiver; ±200 mV over ±7 V, fail-safe open-line outputs | [amd_am26xx/members/am26ls32](amd_am26xx/members/am26ls32//) |
@@ -2091,6 +2098,7 @@ first-shipment month is asserted.
 | 1993 (Intel 243326-001 p. 4, note 4) | Intel Pentium P5 | Original 60/66 MHz part: dual-issue pipelines, split 8 KiB caches, branch prediction, x87, 64-bit bus; optional local APIC of later parts | [intel_pentium](intel_pentium/p5/) |
 | 1993 (AMD annual filing) | AMD Am486DX | Original single-clock 486 with an 8 KiB write-through cache and integrated x87 | [amd_am486dx](amd_am486/amd_am486dx/) |
 | 1995 (*Microprocessor Report*, Nov 13, 1995) | AMD Am5x86 | Clock-quadrupled 486-class processor with a 16 KB MESI write-back cache, System Management Mode, Stop Grant and CPUID; boots Linux 1.2.13 and runs Doom and Quake | [amd_am5x86](amd_am5x86/amd_am5x86/) |
+| 1996 (*Microprocessor Report*, Mar 25, 1996) | AMD K5 (AMD-K5, 5K86) | Four-way superscalar out-of-order x86 with a 16-entry reorder buffer, predecoded 16 KB instruction and 8 KB MESI data caches, pipelined x87 and the Pentium-compatible 64-bit bus; Models 0 to 3 | [amd_k5](amd_k5/amd_k5/) |
 | 1993* (Pub. # 09075 Rev. E, Feb 1993) | AMD Am29005 | Cost-reduced 32-bit three-bus 29K RISC processor: Am29000 core without MMU/TLB or BTC (`mpgm_o` forced `00`); 4-stage oracle + 1997 G11 boot ROM simulation PASS, SBY bmc/prove/cover PASS, Yosys synthesis clean | [amd_am29005](amd_am29xxx/members/am29005/) |
 | 1991* (29K Programming Guide; Pub. # 18150 Rev. A, Aug 1993) | AMD Am29030 | Two-bus 32-bit 29K RISC processor: 8 KB 2-way synchronous-SRAM instruction cache, 8/16/32-bit dynamic bus sizing, IEEE 1149.1 JTAG (`IDCODE=0x00029030`); 3-stage oracle + cache benchmark + G11 boot ROM PASS, SBY PASS, Yosys synthesis clean | [amd_am29030](amd_am29xxx/members/am29030/) |
 | 1991* (29K Programming Guide; Pub. # 18150 Rev. A, Aug 1993) | AMD Am29035 | Two-bus 32-bit 29K RISC processor: 4 KB direct-mapped instruction cache (`CFG.PRL=0x60`), 8/16/32-bit bus sizing, IEEE 1149.1 JTAG (`IDCODE=0x00029035`); 3-stage oracle + cache benchmark + G11 boot ROM PASS, SBY PASS, Yosys synthesis clean | [amd_am29035](amd_am29xxx/members/am29035/) |
@@ -2135,7 +2143,7 @@ The Intel 8080 entry records **1974**, following Intel's [manufacturer history](
 
 ### Zilog — Z80
 
-The Zilog Z80 entry records **July 1976**, the launch month given by the [Z80 historical summary](https://en.wikipedia.org/wiki/Zilog_Z80), which also dates the first working Mostek samples to 9 March 1976. No primary Zilog announcement fixing a specific day was located, so only the month is claimed. The design targets the NMOS Z8400 family and separates a functional transaction-bus engine from a later native M-cycle engine; the undocumented encodings that the ZEXALL exerciser and the published undocumented-instruction list agree on are part of the compatibility contract, while the MEMPTR flag leaks need the separate z80test gate. See the [chip overview](zilog_z80/README.md) and [specification](zilog_z80/spec/spec.md).
+The Zilog Z80 entry records **July 1976**, the launch month given by the [Z80 historical summary](https://en.wikipedia.org/wiki/Zilog_Z80), which also dates the first working Mostek samples to 9 March 1976. No primary Zilog announcement fixing a specific day was located, so only the month is claimed. The design targets the NMOS Z8400 family and separates a functional transaction-bus engine from a later native M-cycle engine; the undocumented encodings that the ZEXALL exerciser and the published undocumented-instruction list agree on are part of the compatibility contract, and so are the MEMPTR and Q latch flag leaks, which the SingleStepTests/z80 corpus checks. See the [chip overview](zilog_z80/README.md) and [specification](zilog_z80/spec/spec.md).
 
 ### Intel â€” 8086
 
@@ -3659,6 +3667,7 @@ Family issues own the corresponding root folder; physical chips use member sub-i
 - [amd_am29xxx](amd_am29xxx/README.md)
 - [amd_am486](amd_am486/README.md)
 - [amd_am5x86](amd_am5x86/README.md)
+- [amd_k5](amd_k5/README.md)
 - [intel_8086_8088](intel_8086_8088/README.md)
 - [intel_80386](intel_80386/README.md)
 - [intel_80387](intel_80387/README.md)

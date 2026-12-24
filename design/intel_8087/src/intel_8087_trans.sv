@@ -9,6 +9,9 @@ module intel_8087_trans #(
     input logic [2:0] op_i, // 0=2xm1, 1=yl2x, 2=tan, 3=atan, 4=yl2xp1,
                             // 80387 only: 5=sin, 6=cos, 7=sincos
     input logic [79:0] x_i, y_i,
+    // Unbiased exponent of x for FYL2X, which an 80387 denormal takes below
+    // the format's range; x_i then carries only the significand.
+    input logic signed [16:0] x_exp_i,
     output logic done_o,
     output logic [79:0] result_o,
     output logic [79:0] result2_o   // FSINCOS cosine (80387)
@@ -119,10 +122,10 @@ module intel_8087_trans #(
                         // base_exp == 0 and avoids significand cancellation.
                         if(x_i[63:0]>=64'hb504f333f9de6484) begin
                             x<={1'b0,15'h3ffe,x_i[63:0]};
-                            base_exp<=fp_integer($signed({49'b0,x_i[78:64]})-64'sd16382);
+                            base_exp<=fp_integer(64'(x_exp_i)+64'sd1);
                         end else begin
                             x<={1'b0,15'h3fff,x_i[63:0]};
-                            base_exp<=fp_integer($signed({49'b0,x_i[78:64]})-64'sd16383);
+                            base_exp<=fp_integer(64'(x_exp_i));
                         end
                         phase<=10;
                     end

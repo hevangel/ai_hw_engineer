@@ -1,0 +1,248 @@
+# iAPX 432 GDP Release 3.2 operator encodings. Source: Intel 171860-004 (Jan 1984), Ch.11 "Opcode Encoding Summary" pp.11-10..11-16, reconciled against Ch.10 operator descriptions.
+# Bit strings are MSB..LSB as printed; the instruction stream is consumed LSB first. opcode "none" = class alone selects the operator. Columns mnemonic/page: the operator description in ch.10 (printed page = PDF page - 234).
+group	operator	mnemonic	page	order	operand_lengths	class	opcode	ch11_opcode	note
+CHARACTER	Move Character	MOV_C	10-15	2	b,b	011110	00	00	
+CHARACTER	Zero Character	ZRO_C	10-15	1	b	010110	0	0	
+CHARACTER	One Character	ONE_C	10-15	1	b	010110	01	01	
+CHARACTER	Save Character	SAV_C	10-15	1	b	010110	11	11	
+CHARACTER	AND Character	AND_C	10-16	3	b,b,b	011101	000	000	
+CHARACTER	Inclusive OR Character	IOR_C	10-16	3	b,b,b	011101	100	100	
+CHARACTER	Exclusive OR Character	XOR_C	10-16	3	b,b,b	011101	010	010	
+CHARACTER	Equivalence Character	EQV_C	10-16	3	b,b,b	011101	110	110	
+CHARACTER	NOT Character	NOT_C	10-17	2	b,b	011110	10	10	
+CHARACTER	Add Character	ADD_C	10-17	3	b,b,b	011101	001	001	
+CHARACTER	Subtract Character	SUB_C	10-17	3	b,b,b	011101	101	101	
+CHARACTER	Increment Character	INC_C	10-17	2	b,b	011110	001	001	
+CHARACTER	Decrement Character	DEC_C	10-17	2	b,b	011110	101	101	
+CHARACTER	Equal Character	EQL_C	10-18	3	b,b,b	011101	0011	0011	
+CHARACTER	Not Equal Character	NEQ_C	10-18	3	b,b,b	011101	1011	1011	
+CHARACTER	Equal Zero Character	EQZ_C	10-18	2	b,b	011110	011	011	
+CHARACTER	Not Equal Zero Character	NEZ_C	10-18	2	b,b	011110	111	111	
+CHARACTER	Less Than Character	LSS_C	10-19	3	b,b,b	011101	0111	0111	
+CHARACTER	Less Than or Equal Character	LEQ_C	10-19	3	b,b,b	011101	1111	1111	
+CHARACTER	Convert Character to Short Ordinal	CVT_C_SO	10-19	2	b,db	111110	none	none	
+CHARACTER	Convert Character to Integer	CVT_C_I	10-19	2	b,w	000001	none	none	
+SHORT-ORDINAL	Move Short Ordinal	MOV_SO	10-20	2	db,db	0100	0000	0000	
+SHORT-ORDINAL	Zero Short Ordinal	ZRO_SO	10-20	1	db	0000	000	0000	Ch.11 table gives 0000; Ch.10 p.10-20 gives 000; Ch.10 adopted
+SHORT-ORDINAL	One Short Ordinal	ONE_SO	10-20	1	db	0000	0100	0100	
+SHORT-ORDINAL	Save Short Ordinal	SAV_SO	10-20	1	db	0000	1100	1100	
+SHORT-ORDINAL	AND Short Ordinal	AND_SO	10-21	3	db,db,db	0010	0000	0000	
+SHORT-ORDINAL	Inclusive OR Short Ordinal	IOR_SO	10-21	3	db,db,db	0010	1000	1000	
+SHORT-ORDINAL	Exclusive OR Short Ordinal	XOR_SO	10-21	3	db,db,db	0010	0100	0100	
+SHORT-ORDINAL	Equivalence Short Ordinal	EQV_SO	10-21	3	db,db,db	0010	1100	1100	
+SHORT-ORDINAL	NOT Short Ordinal	NOT_SO	10-22	2	db,db	0100	1000	1000	
+SHORT-ORDINAL	Extract Short Ordinal	EXT_SO	10-22	3	db,db,db	0010	0010	0010	
+SHORT-ORDINAL	Insert Short Ordinal	INS_SO	10-22	3	db,db,db	0010	1010	1010	
+SHORT-ORDINAL	Significant Bit Short Ordinal	SIG_SO	10-22	2	db,db	0100	0100	0100	
+SHORT-ORDINAL	Add Short Ordinal	ADD_SO	10-23	3	db,db,db	0010	0110	0110	
+SHORT-ORDINAL	Subtract Short Ordinal	SUB_SO	10-23	3	db,db,db	0010	1110	1110	
+SHORT-ORDINAL	Increment Short Ordinal	INC_SO	10-23	2	db,db	0100	1100	1100	
+SHORT-ORDINAL	Decrement Short Ordinal	DEC_SO	10-23	2	db,db	0100	0010	0010	
+SHORT-ORDINAL	Multiply Short Ordinal	MUL_SO	10-23	3	db,db,db	0010	0001	0001	
+SHORT-ORDINAL	Divide Short Ordinal	DIV_SO	10-24	3	db,db,db	0010	1001	1001	
+SHORT-ORDINAL	Remainder Short Ordinal	REM_SO	10-24	3	db,db,db	0010	0101	0101	
+SHORT-ORDINAL	Equal Short Ordinal	EQL_SO	10-24	3	db,db,b	111101	000	000	
+SHORT-ORDINAL	Not Equal Short Ordinal	NEQ_SO	10-24	3	db,db,b	111101	100	100	
+SHORT-ORDINAL	Equal Zero Short Ordinal	EQZ_SO	10-24	2	db,b	100001	00	00	
+SHORT-ORDINAL	Not Equal Zero Short Ordinal	NEZ_SO	10-25	2	db,b	100001	10	10	
+SHORT-ORDINAL	Less Than Short Ordinal	LSS_SO	10-25	3	db,db,b	111101	010	010	
+SHORT-ORDINAL	Less Than or Equal Short Ordinal	LEQ_SO	10-25	3	db,db,b	111101	110	110	
+SHORT-ORDINAL	Convert Short Ordinal to Integer	CVT_SO_I	10-25	2	db,w	010001	00	00	
+SHORT-INTEGER	Move Short Integer	MOV_SI	10-26	2	db,db	0100	0000	0000	
+SHORT-INTEGER	Zero Short Integer	ZRO_SI	10-26	1	db	0000	000	000	
+SHORT-INTEGER	One Short Integer	ONE_SI	10-26	1	db	0000	0100	0100	
+SHORT-INTEGER	Save Short Integer	SAV_SI	10-26	1	db	0000	1100	1100	
+SHORT-INTEGER	Add Short Integer	ADD_SI	10-27	3	db,db,db	0010	1101	1101	
+SHORT-INTEGER	Subtract Short Integer	SUB_SI	10-27	3	db,db,db	0010	0011	0011	
+SHORT-INTEGER	Increment Short Integer	INC_SI	10-27	2	db,db	0100	1010	1010	
+SHORT-INTEGER	Decrement Short Integer	DEC_SI	10-27	2	db,db	0100	0110	0110	
+SHORT-INTEGER	Negate Short Integer	NEG_SI	10-27	2	db,db	0100	1110	1110	
+SHORT-INTEGER	Multiply Short Integer	MUL_SI	10-28	3	db,db,db	0010	01011	01011	
+SHORT-INTEGER	Divide Short Integer	DIV_SI	10-28	3	db,db,db	0010	11011	11011	
+SHORT-INTEGER	Remainder Short Integer	REM_SI	10-28	3	db,db,db	0010	00111	00111	
+SHORT-INTEGER	Equal Short Integer	EQL_SI	10-28	3	db,db,b	111101	000	000	
+SHORT-INTEGER	Not Equal Short Integer	NEQ_SI	10-29	3	db,db,b	111101	100	100	
+SHORT-INTEGER	Equal Zero Short Integer	EQZ_SI	10-29	2	db,b	100001	00	00	
+SHORT-INTEGER	Not Equal Zero Short Integer	NEZ_SI	10-29	2	db,b	100001	10	10	
+SHORT-INTEGER	Less Than Short Integer	LSS_SI	10-29	3	db,db,b	111101	001	001	
+SHORT-INTEGER	Less Than or Equal Short Integer	LEQ_SI	10-30	3	db,db,b	111101	101	101	
+SHORT-INTEGER	Positive Short Integer	PTV_SI	10-30	2	db,b	100001	01	01	
+SHORT-INTEGER	Negative Short Integer	NTV_SI	10-30	2	db,b	100001	011	011	
+SHORT-INTEGER	Move in Range Short Integer	MIR_SI	10-30	3	w,db,db	110011	none	none	
+SHORT-INTEGER	Convert Short Integer to Integer	CVT_SI_I	10-31	2	db,w	010001	010	010	
+ORDINAL	Move Ordinal	MOV_O	10-32	2	w,w	1100	000	000	
+ORDINAL	Zero Ordinal	ZRO_O	10-32	1	w	110110	00	00	
+ORDINAL	One Ordinal	ONE_O	10-32	1	w	110110	010	010	
+ORDINAL	Save Ordinal	SAV_O	10-32	1	w	110110	110	110	
+ORDINAL	AND Ordinal	AND_O	10-33	3	w,w,w	1010	000	000	
+ORDINAL	Inclusive OR Ordinal	IOR_O	10-33	3	w,w,w	1010	0100	0100	
+ORDINAL	Exclusive OR Ordinal	XOR_O	10-33	3	w,w,w	1010	1100	1100	
+ORDINAL	Equivalence Ordinal	EQV_O	10-33	3	w,w,w	1010	0010	0010	
+ORDINAL	NOT Ordinal	NOT_O	10-34	2	w,w	1100	100	100	
+ORDINAL	Extract Ordinal	EXT_O	10-34	3	db,w,w	100011	00	00	
+ORDINAL	Insert Ordinal	INS_O	10-34	3	db,w,w	100011	10	10	
+ORDINAL	Significant Bit Ordinal	SIG_O	10-34	2	w,db	101001	00	00	
+ORDINAL	Add Ordinal	ADD_O	10-34	3	w,w,w	1010	1010	1010	
+ORDINAL	Subtract Ordinal	SUB_O	10-35	3	w,w,w	1010	0110	0110	
+ORDINAL	Increment Ordinal	INC_O	10-35	2	w,w	1100	010	010	
+ORDINAL	Decrement Ordinal	DEC_O	10-35	2	w,w	1100	0110	1110	Ch.11 table gives 1110; Ch.10 p.10-35 gives 0110; Ch.10 adopted
+ORDINAL	Multiply Ordinal	MUL_O	10-35	3	w,w,w	1010	1110	1110	
+ORDINAL	Divide Ordinal	DIV_O	10-35	3	w,w,w	1010	0001	0001	
+ORDINAL	Remainder Ordinal	REM_O	10-36	3	w,w,w	1010	1001	1001	
+ORDINAL	Index Ordinal	IDX_O	10-36	3	w,w,w	1010	0101	0101	
+ORDINAL	Equal Ordinal	EQL_O	10-37	3	w,w,b	001011	000	000	
+ORDINAL	Not Equal Ordinal	NEQ_O	10-37	3	w,w,b	001011	100	100	
+ORDINAL	Equal Zero Ordinal	EQZ_O	10-37	2	w,b	001001	000	000	
+ORDINAL	Not Equal Zero Ordinal	NEZ_O	10-37	2	w,b	001001	100	100	
+ORDINAL	Less Than Ordinal	LSS_O	10-38	3	w,w,b	001011	010	010	
+ORDINAL	Less Than or Equal Ordinal	LEQ_O	10-38	3	w,w,b	001011	110	110	
+ORDINAL	Convert Ordinal to Integer	CVT_O_I	10-38	2	w,w	1100	1110	1110	
+ORDINAL	Convert Ordinal to Temporary Real	CVT_O_TR	10-38	2	w,ew	011001	0	0	
+INTEGER	Move Integer	MOV_I	10-39	2	w,w	1100	000	000	
+INTEGER	Zero Integer	ZRO_I	10-39	1	w	110110	00	00	
+INTEGER	One Integer	ONE_I	10-39	1	w	110110	010	010	
+INTEGER	Save Integer	SAV_I	10-39	1	w	110110	110	110	
+INTEGER	Add Integer	ADD_I	10-40	3	w,w,w	1010	1101	1101	
+INTEGER	Subtract Integer	SUB_I	10-40	3	w,w,w	1010	0011	0011	
+INTEGER	Increment Integer	INC_I	10-40	2	w,w	1100	0001	0001	
+INTEGER	Decrement Integer	DEC_I	10-40	2	w,w	1100	1001	1001	
+INTEGER	Negate Integer	NEG_I	10-40	2	w,w	1100	0101	1101	Ch.11 table gives 1101; Ch.10 p.10-40 gives 0101; Ch.10 adopted
+INTEGER	Multiply Integer	MUL_I	10-41	3	w,w,w	1010	1011	1011	
+INTEGER	Divide Integer	DIV_I	10-41	3	w,w,w	1010	0111	0111	
+INTEGER	Remainder Integer	REM_I	10-41	3	w,w,w	1010	1111	1111	
+INTEGER	Equal Integer	EQL_I	10-41	3	w,w,b	001011	000	000	
+INTEGER	Not Equal Integer	NEQ_I	10-42	3	w,w,b	001011	100	100	
+INTEGER	Equal Zero Integer	EQZ_I	10-42	2	w,b	001001	000	000	
+INTEGER	Not Equal Zero Integer	NEZ_I	10-42	2	w,b	001001	100	100	
+INTEGER	Less Than Integer	LSS_I	10-42	3	w,w,b	001011	001	001	
+INTEGER	Less Than or Equal Integer	LEQ_I	10-43	3	w,w,b	001011	101	101	
+INTEGER	Positive Integer	PTV_I	10-43	2	w,b	001001	010	010	
+INTEGER	Negative Integer	NTV_I	10-43	2	w,b	001001	110	110	
+INTEGER	Move in Range Integer	MIR_I	10-43	3	dw,w,w	111011	none	none	
+INTEGER	Convert Integer to Character	CVT_I_C	10-44	2	w,b	001001	001	001	
+INTEGER	Convert Integer to Short Ordinal	CVT_I_SO	10-44	2	w,db	101001	10	10	
+INTEGER	Convert Integer to Short Integer	CVT_I_SI	10-44	2	w,db	101001	01	01	
+INTEGER	Convert Integer to Ordinal	CVT_I_O	10-44	2	w,w	1100	1110	1110	alias of Convert Ordinal to Integer (Ch.10 ID 88: one operator, two names)
+INTEGER	Convert Integer to Temporary Real	CVT_I_TR	10-44	2	w,ew	011001	01	01	
+SHORT-REAL	Move Short Real	MOV_SR	10-45	2	w,w	1100	000	000	
+SHORT-REAL	Zero Short Real	ZRO_SR	10-45	1	w	110110	00	00	
+SHORT-REAL	Save Short Real	SAV_SR	10-45	1	w	110110	110	110	
+SHORT-REAL	Add Short Real	ADD_SR	10-46	3	w,w,ew	101011	00	00	
+SHORT-REAL	Add Temporary Real to Short Real	ADD_TR_SR	10-46	3	ew,w,ew	110111	00	00	
+SHORT-REAL	Add Short Real to Temporary Real	ADD_SR_TR	10-46	3	w,ew,ew	011011	00	00	
+SHORT-REAL	Subtract Short Real	SUB_SR	10-46	3	w,w,ew	101011	10	10	
+SHORT-REAL	Subtract Temporary Real from Short Real	SUB_TR_SR	10-47	3	ew,w,ew	110111	10	10	
+SHORT-REAL	Subtract Short Real from Temporary Real	SUB_SR_TR	10-47	3	w,ew,ew	011011	10	10	
+SHORT-REAL	Multiply Short Real	MUL_SR	10-47	3	w,w,ew	101011	01	01	
+SHORT-REAL	Multiply Temporary Real by Short Real	MUL_TR_SR	10-47	3	ew,w,ew	110111	01	01	
+SHORT-REAL	Multiply Short Real by Temporary Real	MUL_SR_TR	10-48	3	w,ew,ew	011011	01	01	
+SHORT-REAL	Divide Short Real	DIV_SR	10-48	3	w,w,ew	101011	11	11	
+SHORT-REAL	Divide Temporary Real into Short Real	DIV_TR_SR	10-48	3	ew,w,ew	110111	11	11	
+SHORT-REAL	Divide Short Real into Temporary Real	DIV_SR_TR	10-48	3	w,ew,ew	011011	11	11	
+SHORT-REAL	Negate Short Real	NEG_SR	10-49	2	w,w	1100	1101	1101	
+SHORT-REAL	Absolute Value Short Real	ABS_SR	10-49	2	w,w	1100	0011	0011	
+SHORT-REAL	Equal Short Real	EQL_SR	10-49	3	w,w,b	001011	011	011	
+SHORT-REAL	Equal Zero Short Real	EQZ_SR	10-49	2	w,b	001001	101	101	
+SHORT-REAL	Less Than Short Real	LSS_SR	10-49	3	w,w,b	001011	0111	0111	
+SHORT-REAL	Less Than or Equal Short Real	LEQ_SR	10-50	3	w,w,b	001011	1111	1111	
+SHORT-REAL	Positive Short Real	PTV_SR	10-50	2	w,b	001001	011	011	
+SHORT-REAL	Negative Short Real	NTV_SR	10-50	2	w,b	001001	111	111	
+SHORT-REAL	Convert Short Real to Temporary Real	CVT_SR_TR	10-50	2	w,ew	011001	11	11	
+REAL	Move Real	MOV_R	10-51	2	dw,dw	000101	00	00	
+REAL	Zero Real	ZRO_R	10-51	1	dw	001110	0	0	
+REAL	Save Real	SAV_R	10-51	1	dw	001110	1	1	
+REAL	Add Real	ADD_R	10-52	3	dw,dw,ew	100111	00	00	
+REAL	Add Temporary Real to Real	ADD_TR_R	10-52	3	ew,dw,ew	001111	00	00	
+REAL	Add Real to Temporary Real	ADD_R_TR	10-52	3	dw,ew,ew	010111	00	00	
+REAL	Subtract Real	SUB_R	10-52	3	dw,dw,ew	100111	10	10	
+REAL	Subtract Temporary Real from Real	SUB_TR_R	10-53	3	ew,dw,ew	001111	10	10	
+REAL	Subtract Real from Temporary Real	SUB_R_TR	10-53	3	dw,ew,ew	010111	10	10	
+REAL	Multiply Real	MUL_R	10-53	3	dw,dw,ew	100111	01	01	
+REAL	Multiply Temporary Real by Real	MUL_TR_R	10-53	3	ew,dw,ew	001111	01	01	
+REAL	Multiply Real by Temporary Real	MUL_R_TR	10-54	3	dw,ew,ew	010111	01	01	
+REAL	Divide Real	DIV_R	10-54	3	dw,dw,ew	100111	11	11	
+REAL	Divide Temporary Real into Real	DIV_TR_R	10-54	3	ew,dw,ew	001111	11	11	
+REAL	Divide Real into Temporary Real	DIV_R_TR	10-54	3	dw,ew,ew	010111	11	11	
+REAL	Negate Real	NEG_R	10-55	2	dw,dw	000101	10	10	
+REAL	Absolute Value Real	ABS_R	10-55	2	dw,dw	000101	01	01	
+REAL	Equal Real	EQL_R	10-55	3	dw,dw,b	000111	0	0	
+REAL	Equal Zero Real	EQZ_R	10-55	2	dw,b	111001	0	0	
+REAL	Less Than Real	LSS_R	10-55	3	dw,dw,b	000111	01	01	
+REAL	Less Than or Equal Real	LEQ_R	10-56	3	dw,dw,b	000111	11	11	
+REAL	Positive Real	PTV_R	10-56	2	dw,b	111001	01	01	
+REAL	Negative Real	NTV_R	10-56	2	dw,b	111001	11	11	
+REAL	Convert Real to Temporary Real	CVT_R_TR	10-56	2	dw,ew	100101	none	none	
+TEMPORARY-REAL	Move Temporary Real	MOV_TR	10-57	2	ew,ew	101101	00	00	
+TEMPORARY-REAL	Zero Temporary Real	ZRO_TR	10-57	1	ew	101110	0	0	
+TEMPORARY-REAL	Save Temporary Real	SAV_TR	10-57	1	ew	101110	1	1	
+TEMPORARY-REAL	Add Temporary Real	ADD_TR	10-58	3	ew,ew,ew	011111	00	00	
+TEMPORARY-REAL	Subtract Temporary Real	SUB_TR	10-58	3	ew,ew,ew	011111	10	10	
+TEMPORARY-REAL	Multiply Temporary Real	MUL_TR	10-58	3	ew,ew,ew	011111	01	01	
+TEMPORARY-REAL	Divide Temporary Real	DIV_TR	10-58	3	ew,ew,ew	011111	011	011	
+TEMPORARY-REAL	Remainder Temporary Real	REM_TR	10-59	3	ew,ew,ew	011111	111	111	
+TEMPORARY-REAL	Negate Temporary Real	NEG_TR	10-59	2	ew,ew	101101	10	10	
+TEMPORARY-REAL	Square Root Temporary Real	SQT_TR	10-59	2	ew,ew	101101	01	01	
+TEMPORARY-REAL	Absolute Value Temporary Real	ABS_TR	10-59	2	ew,ew	101101	11	11	
+TEMPORARY-REAL	Equal Temporary Real	EQL_TR	10-60	3	ew,ew,b	101111	0	0	
+TEMPORARY-REAL	Equal Zero Temporary Real	EQZ_TR	10-60	2	ew,b	010101	0	0	
+TEMPORARY-REAL	Less Than Temporary Real	LSS_TR	10-60	3	ew,ew,b	101111	01	01	
+TEMPORARY-REAL	Less Than or Equal Temporary Real	LEQ_TR	10-60	3	ew,ew,b	101111	11	11	
+TEMPORARY-REAL	Positive Temporary Real	PTV_TR	10-61	2	ew,b	010101	01	01	
+TEMPORARY-REAL	Negative Temporary Real	NTV_TR	10-61	2	ew,b	010101	11	11	
+TEMPORARY-REAL	Convert Temporary Real to Ordinal	CVT_TR_O	10-61	2	ew,w	110101	0	0	
+TEMPORARY-REAL	Convert Temporary Real to Integer	CVT_TR_I	10-61	2	ew,w	110101	01	01	
+TEMPORARY-REAL	Convert Temporary Real to Short Real	CVT_TR_SR	10-62	2	ew,w	110101	11	11	
+TEMPORARY-REAL	Convert Temporary Real to Real	CVT_TR_R	10-62	2	ew,dw	001101	none	none	
+OBJECT	Branch	BR	10-65	0	none	100110	none	none	
+OBJECT	Branch True	BR_T	10-65	1	b	1000	0	0	
+OBJECT	Branch False	BR_F	10-65	1	b	1000	1	1	
+OBJECT	Branch Indirect	BR_INDIRECT	10-66	1	db	0000	0010	0010	
+OBJECT	Branch Intersegment	BR_ISEG	10-66	1	w	110110	001	001	
+OBJECT	Branch Intersegment without Trace	BR_ISEG_WO_TRACE	10-66	1	w	110110	101	101	
+OBJECT	Branch Intersegment and Link	BR_ISEG_LINK	10-67	2	w,w	1100	1011	1011	
+OBJECT	Breakpoint	BREAKPOINT	10-67	0	none	111111	none	none	
+OBJECT	Copy Access Descriptor	COPY_AD	10-68	2	db,db	0100	0001	0001	
+OBJECT	Null Access Descriptor	NULL_AD	10-68	1	db	0000	1010	1010	
+OBJECT	Amplify Rights	AMPLIFY_RIGHTS	10-69	2	db,db	0100	1001	1001	
+OBJECT	Restrict Rights	RESTRICT_RIGHTS	10-70	2	w,db	101001	011	011	
+OBJECT	Retrieve Type Definition	RETRIEVE_TYPE_DEF	10-71	2	db,db	0100	0101	0101	
+OBJECT	Create Refinement	CREATE_RFN	10-72	3	db,w,dw	010011	none	none	
+OBJECT	Create Typed Refinement	CREATE_TYPED_RFN	10-74	2	dw,dw	000101	11	11	
+OBJECT	Create Object	CREATE_OBJ	10-76	3	db,db,w	000011	0	0	
+OBJECT	Create Typed Object	CREATE_TYPED_OBJ	10-77	3	db,w,w	100011	01	01	
+OBJECT	Inspect Access Descriptor	INSPECT_AD	10-78	2	db,w	010001	110	110	
+OBJECT	Inspect Object	INSPECT_OBJ	10-78	2	db,w	010001	001	001	
+OBJECT	Equal Access	EQL_ACCESS	10-79	3	db,db,b	111101	0011	0011	
+OBJECT	Move to Embedded Data Value	MOV_TO_EDV	10-79	2	w,db	101001	111	111	
+OBJECT	Move from Embedded Data Value	MOV_FM_EDV	10-79	2	db,w	010001	110	110	alias of Inspect Access Descriptor (Ch.10 ID 187, p.10-79: "identical")
+OBJECT	Lock Object	LOCK_OBJ	10-80	3	db,db,b	111101	1011	1011	
+OBJECT	Unlock Object	UNLOCK_OBJ	10-80	2	db,db	0100	1101	1101	
+OBJECT	Indivisibly Add Short Ordinal	INDIV_ADD_SO	10-81	2	db,db	0100	0011	0011	
+OBJECT	Indivisibly Add Ordinal	INDIV_ADD_O	10-81	2	w,w	1100	0111	0111	
+OBJECT	Indivisibly Insert Short Ordinal	INDIV_INS_SO	10-82	3	db,db,db	0010	10111	10111	
+OBJECT	Indivisibly Insert Ordinal	INDIV_INS_O	10-82	3	db,w,w	100011	011	011	
+OBJECT	Enter Environment 1	ENTER_ENV_1	10-85	1	db	0000	0110	0110	
+OBJECT	Enter Environment 2	ENTER_ENV_2	10-85	1	db	0000	1110	1110	
+OBJECT	Enter Environment 3	ENTER_ENV_3	10-85	1	db	0000	0001	0001	
+OBJECT	Copy Process Globals	COPY_PRCS_GLOBALS	10-86	1	db	0000	1001	1001	
+OBJECT	Set Context Mode	SET_CTXT_MODE	10-86	1	db	0000	0101	0101	
+OBJECT	Adjust Stack Pointer	ADJ_SP	10-86	2	db,db	0100	01011	01011	
+OBJECT	Call	CALL	10-87	2	db,w	010001	101	101	
+OBJECT	Call Through Domain	CALL_THRU_DOMAIN	10-87	2	db,w	010001	011	011	
+OBJECT	Return	RET	10-88	0	none	000110	0	0	
+OBJECT	Return and Fault	RET_FAULT	10-88	0	none	000110	1	1	
+OBJECT	Send	SEND	10-93	2	db,db	0100	11011	01111	Ch.11 table gives 01111; Ch.10 p.10-93 gives 11011; Ch.10 adopted
+OBJECT	Receive	RECEIVE	10-94	1	db	0000	1101	1011	Ch.11 table gives 1011; Ch.10 p.10-94 gives 1101; Ch.10 adopted
+OBJECT	Conditional Send	COND_SEND	10-95	3	db,db,b	111101	0111	0111	
+OBJECT	Conditional Receive	COND_RECEIVE	10-96	2	db,b	100001	111	111	
+OBJECT	Surrogate Send	SUR_SEND	10-97	3	db,db,w	000011	1	1	
+OBJECT	Surrogate Receive	SUR_RECEIVE	10-98	2	db,w	010001	111	111	
+OBJECT	Delay Process	DELAY_PRCS	10-99	1	db	0000	0011	0111	Ch.11 table gives 0111; Ch.10 p.10-99 gives 0011; Ch.10 adopted
+OBJECT	Send Process	SEND_PRCS	10-100	1	db	0000	1011	1111	Ch.11 table gives 1111; Ch.10 p.10-100 gives 1011; Ch.10 adopted
+OBJECT	Set Process Mode	SET_PRCS_MODE	10-100	2	db,db	0100	00111	11111	Ch.11 table gives 11111; Ch.10 p.10-100 gives 00111; Ch.10 adopted
+OBJECT	Read Process Clock	READ_PRCS_CLOCK	10-101	1	w	110110	011	011	
+OBJECT	Send to Processor	SEND_PSOR	10-102	3	db,db,b	111101	1111	1111	
+OBJECT	Read Processor Status	READ_PSOR_STATUS	10-103	1	w	110110	111	111	
+OBJECT	Move to Interconnect	MOV_TO_ICT	10-104	3	db,db,db	0010	01111	01111	
+OBJECT	Move from Interconnect	MOV_FM_ICT	10-104	3	db,db,db	0010	11111	11111	
+OBJECT	Block Move	BLK_MOV	10-105	3	w,w,db	110001	none	none	

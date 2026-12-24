@@ -199,11 +199,16 @@ static void formats(Bench &b) {
         b.cmd(0xdf,0x38,0x300);require(b.get<int64_t>(0x300)==n,"FISTP64");
     }
     for(double n:{0.0,-0.0,1.0,-1.25,1e-300,1e300,std::numeric_limits<double>::denorm_min()}) {
-        b.init();b.put(0x200,n);b.cmd(0xdd,0x00,0x200);b.expect(n,"FLD64");
+        b.init();b.put(0x200,n);b.cmd(0xdd,0x00,0x200);
+        // Table S-24: a short or long denormal loads as the equivalent unnormal.
+        if(n!=0&&std::fpclassify(n)==FP_SUBNORMAL) require(b.top_bits()==encoded_bits(0x3c01,0x800)&&(b.d.status_o&0x3f)==2,"FLD64 denormal");
+        else b.expect(n,"FLD64");
         b.cmd(0xdd,0x18,0x300);double got=b.get<double>(0x300);require(std::memcmp(&got,&n,8)==0,"FSTP64 exact");
     }
     for(float n:{0.0f,-0.0f,1.0f,-1.25f,1e-30f,1e30f,std::numeric_limits<float>::denorm_min()}) {
-        b.init();b.put(0x200,n);b.cmd(0xd9,0x00,0x200);b.expect(n,"FLD32");
+        b.init();b.put(0x200,n);b.cmd(0xd9,0x00,0x200);
+        if(n!=0&&std::fpclassify(n)==FP_SUBNORMAL) require(b.top_bits()==encoded_bits(0x3f81,1ULL<<40)&&(b.d.status_o&0x3f)==2,"FLD32 denormal");
+        else b.expect(n,"FLD32");
         b.cmd(0xd9,0x18,0x300);float got=b.get<float>(0x300);require(std::memcmp(&got,&n,4)==0,"FSTP32 exact");
     }
     for(int64_t n:{INT64_C(123456789012345678),INT64_C(-999999999999999999),INT64_C(0)}) {
@@ -295,6 +300,64 @@ static void extremes(Bench &b) {
     std::cout<<"PASS extreme exponents, original trap retirement, NaNs and 180 independent square roots\n";
 }
 
+// Escaped defects of GitHub issue 601
+// (failure_notes/2026-12-23-x87-intel-table-and-exception-gaps.md). Expected
+// values: 8087 numerics supplement (121586-001) tables S-6, S-13, S-19, S-24 to
+// S-27, S-32 and S-33, and 387PRM appendix C, "8087/80287" column.
+static void intel_tables(Bench &b) {
+    const Ext inf=encoded(0x7fff,1ULL<<63),indefinite=encoded(0xffff,3ULL<<62);
+    const Ext half_unnormal=encoded(0x3fff,1ULL<<62);      // 0.5 with a leading zero
+    auto flags=[&]{return unsigned(b.d.status_o&0x3f);};
+    auto top=[&]{return unsigned(b.d.status_o>>11)&7;};
+    auto codes=[&]{return unsigned(b.d.status_o&0x4500);};
+    auto short_denormal=[&]{b.put<uint32_t>(0x200,1);b.cmd(0xd9,0x00,0x200);b.cmd(0xdb,0xe2);};
+    // One pop for every memory form of the compare-and-pop instructions.
+    for(auto op:{std::array<uint8_t,2>{0xde,0x18},std::array<uint8_t,2>{0xda,0x18},
+                 std::array<uint8_t,2>{0xd8,0x18},std::array<uint8_t,2>{0xdc,0x18}}) {
+        b.init();b.load(1);b.load(2);b.load(3);b.put<uint64_t>(0x200,3);b.cmd(op[0],op[1],0x200);
+        require(top()==6,"memory compare pops once");
+    }
+    // Packed decimal zero keeps its sign (S-26).
+    b.init();b.put<uint64_t>(0x200,0);b.put<uint16_t>(0x208,0x8000);b.cmd(0xdf,0x20,0x200);
+    require(b.top_bits()==encoded(0x8000,0),"FBLD -0");
+    // Unnormals: FXAM class (S-13), invalid operands of FSQRT and FDIV (S-25).
+    b.init();short_denormal();b.cmd(0xd9,0xe5);require(codes()==0,"FXAM +unnormal");
+    b.cmd(0xd9,0xfa);require(flags()==1,"FSQRT unnormal");
+    b.init();b.load(1);short_denormal();b.cmd(0xde,0xf9);require(flags()==1,"division by an unnormal");
+    // Products keep leading zeros; sums do when the unnormal is the larger.
+    b.init();b.load_bits(half_unnormal);b.load(3);b.cmd(0xd8,0xc9);
+    require(b.top_bits()==encoded(0x4000,3ULL<<61)&&flags()==0,"unnormal times normal");
+    b.init();b.load_bits(encoded(0x4005,1ULL<<62));b.load(1);b.cmd(0xde,0xc1);
+    require(b.top_bits()==encoded(0x4005,(1ULL<<62)+(1ULL<<57))&&flags()==0,"large unnormal plus normal");
+    b.init();b.load(1024);b.load_bits(half_unnormal);b.cmd(0xde,0xc1);b.expect(1024.5L,"normal plus small unnormal");
+    // Stores (S-25, S-32): invalid in range, underflow below the boundary.
+    b.init();b.load_bits(half_unnormal);b.cmd(0xd9,0x18,0x300);require(flags()==1,"FSTP32 in-range unnormal");
+    b.init();b.load_bits(encoded(0x3fff-200,1ULL<<62));b.cmd(0xd9,0x18,0x300);
+    require((flags()&0x11)==0x10,"FSTP32 tiny unnormal");
+    b.init();b.load_bits(encoded(0x4001,1ULL<<62));b.cmd(0xd9,0xfc);
+    require(b.top_bits()==bits(2)&&flags()==0,"FRNDINT unnormal");
+    b.init();b.load_bits(encoded(0x4001,0));b.cmd(0xd9,0xe4);require(codes()==0x4000&&flags()==0,"FTST pseudo-zero");
+    b.init();b.load_bits(encoded(0,1));require(flags()==2,"FLD80 denormal reports D");
+    // Infinities and NaNs (S-27, S-32).
+    b.init();b.load_bits(inf);b.cmd(0xd9,0xf4);require(flags()==1,"FXTRACT infinity");
+    b.init();b.load_bits(encoded(0x7fff,(3ULL<<62)|5));b.cmd(0xd9,0xf4);require(flags()==1,"FXTRACT NaN");
+    b.init();b.load_bits(inf);b.load(3);b.cmd(0xd9,0xfd);require(flags()==1&&b.top_bits()==indefinite,"FSCALE by infinity");
+    b.init();b.load_bits(inf);b.load_bits(inf);b.cmd(0xd9,0xfd);require(flags()==1,"FSCALE infinity by infinity");
+    b.init();b.load_bits(inf);b.load(0);b.cmd(0xd9,0xfd);require(flags()==0&&b.top_bits()==bits(0),"FSCALE zero by infinity");
+    // Exceptions (387PRM app. C).
+    b.init();for(int i=1;i<=8;++i)b.load(i==8?0.5L:i);
+    b.cmd(0xd9,0xf2);require(b.top_bits(1)==bits(0.5L)&&(flags()&1),"FPTAN on a full stack keeps its operand");
+    const Ext big=encoded(0x7ffe,0xc000000000000001ULL);
+    b.init();b.load_bits(big);b.load_bits(big);b.cw(0x03f7);b.cmd(0xd8,0xc9);require(flags()==8,"no P with an unmasked overflow");
+    // D, when unmasked, comes before the invalid division by a denormal.
+    b.init();b.load(1);b.load_bits(encoded(0,1));b.cmd(0xdb,0xe2);b.cw(0x03fd);b.cmd(0xd8,0xf9);
+    require(flags()==2&&b.top_bits()==encoded(0,1),"unmasked D precedes I");
+    // Blocked instructions change nothing but the reported exception.
+    b.init();b.load(1e10L);b.cw(0x03fe);b.put<uint32_t>(0x300,0x5555aaaa);b.cmd(0xdf,0x18,0x300);
+    require(flags()==1&&top()==7&&b.get<uint32_t>(0x300)==0x5555aaaa,"blocked FISTP");
+    std::cout<<"PASS Intel tables: unnormals, infinities, decimal zero and exception precedence\n";
+}
+
 // Intel July 1980 supplement, figure S-24, printed S-64--S-66:
 // original ARRSUM numeric instruction sequence, executed in original reverse
 // array order with the CPU's loop/index operations provided by this harness.
@@ -358,7 +421,7 @@ int main(int argc,char **argv) {
     Verilated::commandArgs(argc,argv);
     try {
         Bench b;
-        architecture(b);formats(b);arithmetic(b);extremes(b);manufacturer_software(b);transcendental(b);
+        architecture(b);formats(b);arithmetic(b);extremes(b);intel_tables(b);manufacturer_software(b);transcendental(b);
 #ifdef X87_EXTRA_TESTS
         extra_tests(b);
 #endif

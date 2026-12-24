@@ -1,0 +1,19 @@
+{
+  "family": "x86_dos",
+  "description": "Pinned MIT-licensed Microsoft MS-DOS 1.25 binaries (shared by intel_8086, intel_8088, and DOS systems).",
+  "artifacts": [
+    {
+      "id": "msdos_125_debug_com",
+      "kind": "com",
+      "description": "Microsoft MS-DOS 1.25 DEBUG.COM (MIT license)",
+      "url": "https://raw.githubusercontent.com/microsoft/MS-DOS/2d04cacc5322951f187bb17e017c12920ac8ebe2/v1.25/bin/DEBUG.COM",
+      "allowed_hosts": ["raw.githubusercontent.com"],
+      "hash_type": "sha256",
+      "hash": "217b59ff054a238ace99c51831e227c9edfe0c0c6925a51c99a2d0c6107402ef",
+      "sha256": "217b59ff054a238ace99c51831e227c9edfe0c0c6925a51c99a2d0c6107402ef",
+      "converter": "raw",
+      "output": "DEBUG.COM",
+      "redistributable": true
+    }
+  ]
+}

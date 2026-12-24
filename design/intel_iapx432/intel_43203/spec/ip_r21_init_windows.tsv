@@ -1,0 +1,5 @@
+# iAPX 43203 window attributes after INIT (physical reference mode). Source: Intel 171863-003 Table E-1 p.E-7. base and size in hex; segment_length is printed as length minus one. Windows 2 and 3 are not listed.
+window	status	mode	base	size	segment_base	segment_length	direction	transfer_state	overlay
+0	open	block	7E00	0100	0	65535	write	in progress	yes
+1	open	interconnect	8000	8000	0	65535	read/write	in progress	yes
+4	open	random	7F00	0100	0	65535	read/write	in progress	yes

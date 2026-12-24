@@ -26,8 +26,33 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-24 - AMD K5: a user program could stop the processor; x87 exceptions were tested only when masked](2026-12-24-amd-k5-unmasked-exceptions-and-user-fetch.md)
 - [2026-12-23 - PDP-1 assembler encoded shift counts wrongly](2026-12-23-pdp1asm-shift-count-encoding.md)
   `pdp1asm.py` wrote popcount(n) into the shift field instead of n ones, so multi-step shifts ran one or two steps. RTL and SIMH ran the same image and agreed; a paper-tape round trip checked against frames predicted from the input tape exposed it.
+- [2026-12-23 - AMD K5: a locked operand in two cache lines was not atomic and could stop the processor](2026-12-23-amd-k5-split-locked-access.md)
+- [2026-12-23 - AMD K5: an interrupt during a misaligned load stopped the processor](2026-12-23-amd-k5-interrupt-split-load-deadlock.md)
+- [2026-12-23 - AMD K5: instructions ran from a line that a retired store was about to change](2026-12-23-amd-k5-self-modifying-code.md)
+- [2026-12-23 - AMD K5: every cacheable-type read enabled all eight bytes](2026-12-23-amd-k5-read-byte-enables.md)
+  Doom's border was drawn wrong through the VGA latches. The program's data
+  was right, and no check looked at which bytes BE# named.
+- [2026-12-23 - AMD K5: a prefetch line was written back over another line's cache way](2026-12-23-amd-k5-icache-way-reuse.md)
+  DOS/4GW took a general protection fault on a plain jump because the
+  instruction cache returned another line. The system programs ran from
+  uncacheable ROM, so they hardly used that cache.
+- [2026-12-23 - 43205: a repeated Force Bad ECC request shut down healthy memory](2026-12-23-intel43205-repeated-force-bad-ecc.md)
+  The chip took its own mark for damage. Found when the real 43204 was connected; the modelled BIU had never repeated this request.
+- [2026-12-23 - Datapoint 2200: DECK READY followed the manual, not the drawing](2026-12-23-datapoint-2200-tape-ready.md)
+  Datapoint's TAPTIM cassette hung after a rewind. The tests repeated a sentence of the manual that the original drawing contradicts.
+- [2026-12-23 - Z80: interrupt taken straight after EI when the bus stalls](2026-12-23-z80-ei-delay-stalled-bus.md)
+  The EI delay counted clocks, not instructions. Every interrupt test used a bus that was always ready.
+- [2026-12-23 - Z80: LDI and LDD flags taken from the bus during the write](2026-12-23-z80-ldi-flags-bus-value.md)
+  The benches put memory data on the bus during writes and moved only zeros, which hid it. ZEXALL had not been run.
+- [2026-12-23 - Z80 native engine: data sampling, WAIT and refresh address](2026-12-23-z80-native-bus-cycles.md)
+  The bench ignored the strobes, never used WAIT and compared only clock totals. The refresh address was wrong in the specification as well.
+- [2026-12-23 - Protection: rings, task switches and virtual-8086 mode](2026-12-23-protection-audit.md)
+  An external audit found that ring 3 was not confined on the 80486DX pipeline, and eight smaller defects on the 386 core and the Pentium. Booting real operating systems had hidden all of them, because correct software does not violate protection.
+- [2026-12-23 - x87 family: special operands, unmasked exceptions and pointers](2026-12-23-x87-intel-table-and-exception-gaps.md)
+  An external audit found wrong logarithms of special operands, 8087 unnormal rules, stores that wrote memory after a blocked exception, and no numeric error delivery in the 80486DX pipeline. The host bench had masked every exception and skipped the forms and flags that differed.
 - [2026-12-22 - Intel P5 core: architectural defects found by a source audit](2026-12-22-intel-p5-core-audit.md)
   Undefined encodings, interrupt shadows, task-switch faults, signed bit offsets and decimal adjust were wrong. Snoop write-backs could deadlock. The fixtures never generated those forms and the emulator oracle was silent; a directed program derived from Intel's manual now covers them.
 - [2026-12-22 - Shared 386/486 core: an interrupt during an x87 store hung the processor](2026-12-22-i386-x87-store-interrupt-deadlock.md)

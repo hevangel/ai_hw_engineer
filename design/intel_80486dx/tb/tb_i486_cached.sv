@@ -25,7 +25,7 @@ module tb_i486_cached;
         .flush_l1(1'b0), .snoop_valid(1'b0), .snoop_addr('0),
         .agi_stall(unused_agi), .retire_ip(unused_retire_ip), .eip(unused_eip),
         .eflags(unused_eflags), .cs(unused_cs), .registers(unused_registers), .*,
-        .intr(1'b0), .irq_request(), .irq_ready(1'b0), .irq_vector('0)
+        .intr(1'b0), .irq_request(), .irq_ready(1'b0), .irq_vector('0), .ferr_n(), .ignne_n(1'b1)
     );
 
     /* verilator lint_on PINCONNECTEMPTY */
@@ -110,7 +110,7 @@ module tb_i486_cached;
             if (retire) retired++;
             assert (!unsupported) else $fatal(1, "cache ROM stopped on unsupported opcode");
         end
-        assert (halted && retired == 14 && data_reads == 16 && data_writes == 3 &&
+        assert (halted && retired == 16 && data_reads == 16 && data_writes == 3 &&
                 code_line_fills == 1 && cr0 == 32'h10)
             else $fatal(1, "wrong halt or transaction totals (%0d, %0d, %0d, %0d)",
                         retired, data_reads, data_writes, code_line_fills);
