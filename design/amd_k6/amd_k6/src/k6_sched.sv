@@ -399,7 +399,7 @@ module k6_sched
     stat_t flags_next;
     logic  from4;                        // registers are written from row 4
     // ASSUMPTION: a register is not written while a later memory access of the
-    // same instruction can still fault. Table B.53 does not say this, but POP
+    // same instruction, or its jump beyond the code limit, can still fault. Table B.53 does not say this, but POP
     // changes ESP in its first operation. Microcode has to put such changes last.
     logic [1:0][3:0] safe;               // rows 4 and 5, by program order
     always_comb begin
@@ -410,7 +410,7 @@ module k6_sched
                     ent_t t;
                     t = e[4 * r + 19 - j];
                     if (!q[4 + r].emc && q[4 + r].second[k] == q[4 + r].second[j] &&
-                            (t.typ == K_LU || t.typ == K_ST) && (t.state != S_DONE || t.fault))
+                            (t.typ == K_LU || t.typ == K_ST || (is_branch(t) && t.op[25])) && (t.state != S_DONE || t.fault))
                         safe[r][k] = 1'b0;
                 end
     end
