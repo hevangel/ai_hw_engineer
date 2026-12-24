@@ -19,6 +19,7 @@
 //   l ADDRESS DATA CODE      state of a line
 //   m ADDRESS HEX            32 bytes that differ from the start, after the caches were written back
 //   q ADDRESS HIT HITM       answer to a snoop
+//   e                        the caches are written back now
 //   s                        a store wrote to the code of a younger group or the instruction buffer
 //   u CLOCK KIND             with FLAGS 800: l load done, s store done, p load parked, m its data
 //   . CLOCKS ALL FLAGS r0..r7     end; argv[2] gets the counts of events
@@ -94,6 +95,7 @@ int main(int, char** av) {
         unsigned clocks = 0, done = 0, quiet = 0, alive = 0;
         bool stop = false, flushing = false;
         size_t inv = 0, snoop = 0;
+        unsigned settle = ideal ? 60 : 3;       // clocks until everything has come to rest
         unsigned slow = ideal ? 1 : 1 + rng() % 12;
         for (;; clocks++) {
             // The first clocks set up the program
@@ -103,7 +105,10 @@ int main(int, char** av) {
             t.tlb_flush = clocks == 0 && flush;
             t.tlb_inv = clocks && inv < invs.size();
             if (t.tlb_inv) t.tlb_la = invs[inv++];
-            if (stop && quiet > 3 && snoop == snoops.size() && !leave) flushing = true;
+            if (stop && quiet > settle && snoop == snoops.size() && !leave) {
+                if (!flushing) printf("e\n");
+                flushing = true;
+            }
             t.f_req = flushing;
             t.taken = ideal ? 0 : rng() & 1;
             // Answers
@@ -114,7 +119,7 @@ int main(int, char** av) {
                 t.r_v = 1; t.r_last = b.last; t.r_ken = b.ken; t.r_wb = b.wb; t.r_qw = b.qw; t.r_data = b.d;
             }
             t.p_ready = ideal || rng() % 4 != 0;
-            if (stop && quiet > 3 && snoop < snoops.size()) {
+            if (stop && quiet > settle && snoop < snoops.size()) {
                 t.q_a = snoops[snoop].first >> 5; t.q_inv = snoops[snoop].second; t.q_req = 1;
             }
             // Snoops of lines that the program uses
@@ -180,8 +185,8 @@ int main(int, char** av) {
             if (*text) { fputs(text, stdout); stop = true; }
             if (smc && !stop) printf("s\n");
             if (fd) break;
-            if (leave && quiet > 3 && snoop == snoops.size() && parked) break;
-            if (stop && quiet == 3) for (unsigned a : looks) { t.look = a; t.eval(); printf("l %x %x %x\n", a, t.look_d, t.look_i); }
+            if (leave && quiet > settle && snoop == snoops.size() && parked) break;
+            if (stop && quiet == settle) for (unsigned a : looks) { t.look = a; t.eval(); printf("l %x %x %x\n", a, t.look_d, t.look_i); }
             if (commit || t.p_v || t.exc_v) alive = clocks;
             if (clocks > alive + 3000 || clocks > 100 * count + 20000) { printf("hang\n"); break; }
             if (done > count && !stop) { printf("limit\n"); break; }

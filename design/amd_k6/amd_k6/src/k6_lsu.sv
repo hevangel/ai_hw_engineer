@@ -91,7 +91,7 @@ module k6_lsu
     logic [31:0] ll, sl, lcur, scur;           // addresses that are translated now
     logic [1:0]  thit;
     tlbe_t [1:0] tent;
-    logic        l_new, s_new_a;
+    logic        l_new, s_new_a, l_next;     // l_next: the second quadword of the load
     logic        lcross, scross, spage;        // crosses a quadword, a page
     assign ll     = base[lu1_op[29:26]] + lu1_ea;
     assign sl     = base[su1_op[29:26]] + su1_ea;
@@ -185,7 +185,7 @@ module k6_lsu
     assign idle = empty && !c2_v;
 
     // ---- Load unit, stage 2 ----
-    logic         lhold, lgot, lmiss, l_next;
+    logic         lhold, lgot, lmiss;
     logic         mv, mpark, moff_v;           // a load that missed; it has left stage 2
     logic [28:0]  ma;
     logic [2:0]   moff;

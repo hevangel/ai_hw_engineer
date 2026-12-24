@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds and runs the tests of the decoder and of the integer core.
+# Builds and runs the tests of the decoder, the integer core, and the core with caches.
 # SEED and COUNT (random programs) may be set.
 set -eu
 cd "$(dirname "$0")/.."
@@ -16,9 +16,11 @@ build() {
 }
 build decode
 build exec
+build core
 export PYTHON
 for part in "decode table" "decode length" "decode stream" "decode rules" "decode vector" \
-        "exec timing" "exec stream" "exec units" "exec ops"; do
+        "exec timing" "exec stream" "exec units" "exec ops" \
+        "core stream" "core smc" "core cache" "core rules"; do
     echo "$part"
 done | xargs -P "$JOBS" -L 1 bash -c \
     '"$PYTHON" "tb/test_$2.py" "work/$2/Vtb_$2" "$0" "$1" "$3"' "${SEED:-1}" "${COUNT:-3000}"

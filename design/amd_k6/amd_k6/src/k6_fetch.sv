@@ -97,7 +97,8 @@ module k6_fetch
     k6_tlb #(.SETS(64), .WAYS(1)) itlb (.clk, .rst_n, .use_v(1'b1), .la(fa_next[31:12]), .hit(t_hit), .ent(t_look),
         .fill_v(w_done && !w_fault), .fill_la(w_page), .fill_ent(w_ent), .flush(tlb_flush), .inv_v(tlb_inv),
         .inv_la(tlb_la));
-    assign w_req = pg && !t_ok && !fault && quiet;
+    logic walked;                               // a walk has just ended; the look-up comes a clock later
+    assign w_req = pg && !t_ok && !fault && !walked && quiet;
     assign w_la  = fa[31:12];
 
     // ---- Requests ----
@@ -153,6 +154,7 @@ module k6_fetch
             fault      <= 1'b1;
             fault_code <= w_code;
         end
+        walked <= w_done;
         if (restart || jump || !rst_n) fault <= 1'b0;
         if (!rst_n) begin
             n    <= 5'd0;

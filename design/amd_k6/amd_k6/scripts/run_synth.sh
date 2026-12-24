@@ -1,15 +1,26 @@
 #!/usr/bin/env bash
-# Generic synthesis of the decoder and the integer core. Needs a Yosys with read_slang.
+# Generic synthesis of each larger unit and of the core. Needs a Yosys with read_slang.
+# On the two cache arrays, and the core that contains them, `check` does not
+# finish; there `scc` looks for combinational loops, and lint for drivers.
 set -eu
 cd "$(dirname "$0")/.."
 . scripts/common.sh
 mkdir -p work
-for top in k6_predecode k6_decode k6_exec; do
-    "$YOSYS" -Q -p "read_slang --threads 1 --top $top -y src src/k6_pkg.sv src/$top.sv;
-        hierarchy -check -top $top; proc; opt_expr; opt_clean; check -assert;
-        select -assert-none t:\$dlatch t:\$adlatch t:\$dlatchsr; stat" > work/synth_$top.log 2>&1 || {
-        tail -n 30 work/synth_$top.log
-        exit 1
-    }
-    echo "PASS: synthesis of $top"
-done
+synth() {   # top, command that checks it
+    local log=work/synth_$1.log
+    if "$YOSYS" -Q -p "read_slang --threads 1 --top $1 -y src src/k6_pkg.sv src/$1.sv;
+            hierarchy -check -top $1; proc; opt_expr; opt_clean; $2;
+            select -assert-none t:\$dlatch t:\$adlatch t:\$dlatchsr; stat" > "$log" 2>&1; then
+        echo "PASS: synthesis of $1"
+    else
+        tail -n 30 "$log"
+        echo "FAIL: synthesis of $1"
+        return 1
+    fi
+}
+export -f synth
+export YOSYS
+{
+    for top in k6_core k6_dcache k6_icache; do echo "$top scc -expect 0"; done
+    for top in k6_predecode k6_decode k6_exec k6_tlb k6_storeq k6_lsu k6_mem k6_fetch; do echo "$top check -assert"; done
+} | xargs -P "$JOBS" -I{} bash -c 'a="{}"; synth "${a%% *}" "${a#* }"'

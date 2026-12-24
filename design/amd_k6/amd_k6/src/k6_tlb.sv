@@ -91,4 +91,50 @@ module k6_tlb
             next <= '0;
         end
     end
+`ifdef FORMAL
+    logic past;
+    initial past = 1'b0;
+    always_ff @(posedge clk) past <= 1'b1;
+    always_comb assume (rst_n == past);
+    // Any one page: a hit gives what was filled last, and nothing after a flush or INVLPG
+    // Any constant: what an input happens to be during reset
+    logic [19:0] f_la;
+    always_ff @(posedge clk) if (!rst_n) f_la <= la[0];
+    logic  f_ok, f_big, f_two;
+    tlbe_t f_e;
+    logic  f_new;
+    logic  f_page;
+    always_ff @(posedge clk) if (!rst_n) f_page <= fill_v;
+    assign f_new = fill_v && (fill_ent.big ? fill_la[19:10] == f_la[19:10] : fill_la == f_la);
+    always_ff @(posedge clk) begin
+        if (f_new) begin
+            f_ok <= 1'b1;
+            f_e  <= fill_ent;
+            if (fill_ent.big) f_e.pfn[9:0] <= f_la[9:0];
+        end
+        if (!rst_n || flush || (inv_v && (f_ok && f_e.big ? inv_la[19:10] == f_la[19:10] : inv_la == f_la))) f_ok <= 1'b0;
+        if (!rst_n || flush) f_big <= f_big ^ f_page;
+    end
+    // A region changes between small pages and one large page only with a flush
+    always_comb begin
+        assume (!(fill_v && fill_la[19:10] == f_la[19:10]) || fill_ent.big == f_big);
+        if (rst_n) assume (la[0] == f_la);
+        assume (!(fill_v && (flush || inv_v)));
+    end
+    always_comb begin
+        logic [2:0] c;
+        c = 3'd0;
+        for (int w = 0; w < WAYS; w++) c += 3'(v[w][f_la[S-1:0]] && tag[w][f_la[S-1:0]] == f_la[19:S]);
+        for (int i = 0; i < BIG; i++) c += 3'(bv[i] && btag[i] == f_la[19:10]);
+        f_two = c > 3'd1;
+    end
+    always_comb if (past) begin
+        assert (!f_two);
+        for (int w = 0; w < WAYS; w++) if (v[w][f_la[S-1:0]]) assert (!e[w][f_la[S-1:0]].big);
+        for (int i = 0; i < BIG; i++) if (bv[i]) assert (be[i].big);
+        if (hit[0]) assert (f_ok && ent[0] == f_e && ent[0].big == f_big);
+    end
+    (* keep *) logic cov;
+    assign cov = past && hit[0] && ent[0].big;
+`endif
 endmodule

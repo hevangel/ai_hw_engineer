@@ -3,7 +3,9 @@
 // allocated sector is replaced (DS 8.6). One read and one write per clock.
 module k6_dcache
     import k6_pkg::*;
-(
+#(
+    parameter int SETS = 256
+) (
     input  logic          clk, rst_n,
     // Load unit
     input  logic [28:0]   l_a,             // physical address of a quadword
@@ -32,55 +34,81 @@ module k6_dcache
     input  logic [255:0]  m_data,
     input  logic          clear
 );
-    mesi_t [1:0][255:0][1:0] st;
-    logic [255:0]            old;          // way 1 was allocated first
-    logic [17:0]             tag  [2][256];
-    logic [255:0]            data [2][512];
+    localparam int S = $clog2(SETS);       // a line's address: tag, set, line of the sector
+    mesi_t [1:0][SETS-1:0][1:0] st;
+    logic [SETS-1:0]            old;       // way 1 was allocated first
+    logic [25-S:0]              tag  [2][SETS];
+    logic [255:0]               data [2][2 * SETS];
 
     function automatic logic there(logic w, logic [26:0] a);
-        return (st[w][a[8:1]][0] != INV || st[w][a[8:1]][1] != INV) && tag[w][a[8:1]] == a[26:9];
+        return (st[w][a[S:1]][0] != INV || st[w][a[S:1]][1] != INV) && tag[w][a[S:1]] == a[26:S+1];
     endfunction
 
     logic lw, sw, tw, vw, mw, ml;
-    logic [7:0] ms;
+    logic [S-1:0] ms;
     always_comb begin
         lw      = there(1'b1, l_a[28:2]);
-        l_hit   = (lw || there(1'b0, l_a[28:2])) && st[lw][l_a[10:3]][l_a[2]] != INV;
-        l_data  = data[lw][l_a[10:2]][64 * l_a[1:0] +: 64];
+        l_hit   = (lw || there(1'b0, l_a[28:2])) && st[lw][l_a[S+2:3]][l_a[2]] != INV;
+        l_data  = data[lw][l_a[S+2:2]][64 * l_a[1:0] +: 64];
         sw      = there(1'b1, s_a[28:2]);
         s_sect  = sw || there(1'b0, s_a[28:2]);
-        s_state = s_sect ? st[sw][s_a[10:3]][s_a[2]] : INV;
+        s_state = s_sect ? st[sw][s_a[S+2:3]][s_a[2]] : INV;
 
     end
     assign tw     = there(1'b1, m_a);
     assign m_sect = tw || there(1'b0, m_a);
     always_comb begin
-        vw      = st[0][m_a[8:1]] == {INV, INV} ? 1'b0 : st[1][m_a[8:1]] == {INV, INV} ? 1'b1 : old[m_a[8:1]];
-        mw      = m_idx ? m_ix[9] : m_sect ? tw : vw;
-        ms      = m_idx ? m_ix[8:1] : m_a[8:1];
+        vw      = st[0][m_a[S:1]] == {INV, INV} ? 1'b0 : st[1][m_a[S:1]] == {INV, INV} ? 1'b1 : old[m_a[S:1]];
+        mw      = m_idx ? m_ix[S+1] : m_sect ? tw : vw;
+        ms      = m_idx ? m_ix[S:1] : m_a[S:1];
         ml      = m_idx ? m_ix[0] : m_vic ? m_vl : m_a[0];
         m_state = m_sect || m_vic || m_idx ? st[mw][ms][ml] : INV;
         m_adr   = {tag[mw][ms], ms, ml};
         m_line  = data[mw][{ms, ml}];
     end
 
+    logic ms_l;                            // the line whose state changes
+    assign ms_l = m_put ? m_a[0] : ml;
+
     always_ff @(posedge clk) begin
         if (s_we) begin
             for (int i = 0; i < 8; i++)
-                if (s_be[i]) data[sw][s_a[10:2]][64 * s_a[1:0] + 8 * i +: 8] <= s_data[8 * i +: 8];
-            st[sw][s_a[10:3]][s_a[2]] <= s_new;
+                if (s_be[i]) data[sw][s_a[S+2:2]][64 * s_a[1:0] + 8 * i +: 8] <= s_data[8 * i +: 8];
         end
-        if (m_set) st[mw][ms][ml] <= m_new;
         if (m_put) begin
-            data[mw][m_a[8:0]] <= m_data;
-            tag[mw][ms]        <= m_a[26:9];
-            if (!m_sect) begin
-                st[mw][ms][!m_a[0]] <= INV;
-                old[ms]             <= !mw;
-            end
-            st[mw][ms][m_a[0]] <= m_new;
+            data[mw][m_a[S:0]] <= m_data;
+            tag[mw][ms]        <= m_a[26:S+1];
         end
-        if (clear || !rst_n) st <= '0;
+        for (int s = 0; s < SETS; s++) begin
+            if (m_put && !m_sect && ms == S'(s)) old[s] <= !mw;
+            for (int w = 0; w < 2; w++) begin
+                if (s_we && s_a[S+2:3] == S'(s) && sw == (w != 0)) st[w][s][s_a[2]] <= s_new;
+                if ((m_set || m_put) && ms == S'(s) && mw == (w != 0)) begin
+                    st[w][s][ms_l] <= m_new;
+                    if (m_put && !m_sect) st[w][s][!ms_l] <= INV;
+                end
+                if (clear || !rst_n) st[w][s] <= {INV, INV};
+            end
+        end
         if (!rst_n) old <= '0;
     end
+`ifdef FORMAL
+    logic past;
+    initial past = 1'b0;
+    always_ff @(posedge clk) past <= 1'b1;
+    always_comb assume (rst_n == past);
+    // Any one line: its sector is in one way at most, whatever the memory control does
+    // Any constant: what an input happens to be during reset
+    logic [26:0] f_a;
+    always_ff @(posedge clk) if (!rst_n) f_a <= m_a;
+    always_comb begin
+        assume (!s_we || s_state != INV);
+        assume (!(s_we && (m_set || m_put || clear)));
+        assume (!m_put || (!m_idx && m_new != INV));
+        assume (!m_set || m_new == INV || m_state != INV);
+    end
+    always_comb if (past) assert (!(there(1'b0, f_a) && there(1'b1, f_a)));
+    (* keep *) logic cov;
+    assign cov = past && there(1'b0, f_a) && there(1'b1, {f_a[26:S+2], !f_a[S+1], f_a[S:0]}) && m_put && !m_sect;
+`endif
 endmodule

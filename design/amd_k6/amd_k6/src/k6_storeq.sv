@@ -92,4 +92,68 @@ module k6_storeq
             c2_v <= 1'b0;
         end
     end
+`ifdef FORMAL
+    logic past;
+    initial past = 1'b0;
+    always_ff @(posedge clk) past <= 1'b1;
+    always_comb assume (rst_n == past);
+    always_comb begin
+        assume (!put || (!full && !kill));
+        assume (!st_go || !empty);
+        assume (!c2_done || c2_v);
+    end
+    // Any one store that enters: it stays as it is, keeps its place and leaves in order
+    // Any constant: what an input happens to be during reset
+    logic [7:0] f_num, f_cnt;
+    logic       f_pick;
+    always_ff @(posedge clk) if (!rst_n) f_num <= put_data[7:0];
+    always_ff @(posedge clk) f_cnt <= !rst_n ? 8'd0 : f_cnt + 8'(put);
+    assign f_pick = f_cnt == f_num;
+    logic       f_q, f_c2;               // in the queue, in stage 2
+    logic [2:0] f_at;                    // so many are older
+    sq_t        f_e;
+    always_ff @(posedge clk)
+        if (!rst_n) {f_q, f_c2} <= 2'b00;
+        else begin
+            if (put && f_pick && !f_q && !f_c2) begin
+                f_q  <= 1'b1;
+                f_at <= n - 3'(pop);
+                f_e  <= '{put_last, put_a, put_be, put_data, put_pcd, put_pwt};
+            end else if (f_q) begin
+                f_q  <= !(kill || (pop && f_at == 3'd0));
+                f_at <= f_at - 3'(pop);
+            end
+            f_c2 <= (f_q && pop && f_at == 3'd0) || (f_c2 && !c2_done);
+        end
+    // Any one byte of a load
+    logic [2:0] f_b;
+    always_ff @(posedge clk) if (!rst_n) f_b <= l_a[2:0];
+    logic       f_any, f_young;
+    logic [7:0] f_byte;                  // from the youngest older store that has it
+    logic [2:0] f_ends;
+    always_comb begin
+        f_any  = c2_v && c2.a == l_a && c2.be[f_b];
+        f_byte = c2.data[8 * f_b +: 8];
+        for (int i = 0; i < 7; i++) begin
+            // Younger: the last l_skip complete stores, and an open first part
+            f_ends = 3'd0;
+            for (int j = i; j < 7; j++) f_ends += 3'(3'(j) < n && q[j].last);
+            f_young = f_ends == 3'd0 ? l_open : f_ends <= l_skip;
+            if (3'(i) < n && !f_young && q[i].a == l_a && q[i].be[f_b]) begin
+                f_any  = 1'b1;
+                f_byte = q[i].data[8 * f_b +: 8];
+            end
+        end
+    end
+    always_comb if (past) begin
+        if (f_q) assert (f_at < n && q[f_at] == f_e);
+        if (f_c2) assert (c2_v && c2 == f_e);
+        assert (!(f_q && f_c2));
+        assert (st_adv == (!empty && (!c2_v || c2_done) && q[0].last));
+        if (l_be[f_b] && l_all) assert (f_any && l_data[8 * f_b +: 8] == f_byte);
+        if (l_be[f_b] && !l_any) assert (!f_any);
+    end
+    (* keep *) logic cov;
+    assign cov = past && f_q && f_at == 3'd2 && l_all && l_skip == 3'd1 && c2_v;
+`endif
 endmodule

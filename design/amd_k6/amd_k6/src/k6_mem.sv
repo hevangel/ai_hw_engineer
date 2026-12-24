@@ -94,6 +94,11 @@ module k6_mem
     logic [19:0]  la;
     logic [31:0]  ent;
     logic         dir_u, dir_w;                // rights from the directory
+    logic         a_hi;                        // which half of the quadword has the entry
+    assign a_hi = leaf ? la[0] : la[10];
+    // Replacement, and writing back everything
+    logic         vl_q;                        // the line of the sector to be replaced
+    logic         scan_end;
     // Page of the last fill
     logic         ccr_v;
     logic [19:0]  ccr;
@@ -168,9 +173,6 @@ module k6_mem
             default: ;
         endcase
     end
-    logic a_hi;                                // which half of the quadword has the entry
-    assign a_hi = leaf ? la[0] : la[10];
-
     // ---- Caches ----
     assign d_a     = a[28:2];
     assign i_a     = a[28:2];
@@ -218,9 +220,7 @@ module k6_mem
             default: ;
         endcase
     end
-    logic       scan_end;
     assign scan_end = !f_wb || (ix == 10'h3ff && d_state != MOD);
-    logic       vl_q;                          // the line of the sector to be replaced
 
     // ---- Predecoding of a full code line ----
     for (genvar q = 0; q < 4; q++) begin : pd

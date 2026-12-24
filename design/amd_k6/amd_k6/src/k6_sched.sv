@@ -668,8 +668,18 @@ module k6_sched
     function automatic logic ahead(vec_t a, vec_t b);
         return a == '0 || b == '0 || (a & ~(a - 24'd1)) > b;
     endfunction
-    vec_t lw, sw, wt, done, broken;
+    vec_t lw, sw, wt, done, broken, unc, settled, f_st;
     logic [5:0] f_v;
+    // Everything older than this one is finished and its stores have committed
+    function automatic logic oldest(vec_t a);
+        return a == '0 || (~settled & ~a) < a;
+    endfunction
+    // The load path parks one load at a time, and answers only for that one
+    always_comb begin
+        assume (!lu2_park || (lu2_v && !lu2_done && (pk == '0)));
+        assume (!lm_done || pk != '0);
+        assume (!lu2_done || lu2_v);
+    end
     always_comb begin
         for (int i = 0; i < N; i++) begin
             wt[i]     = e[i].state == S_WAIT;
@@ -677,11 +687,15 @@ module k6_sched
             sw[i]     = wt[i] && e[i].typ[2:1] == 2'b10;
             done[i]   = e[i].state == S_DONE;
             broken[i] = e[i].fault || e[i].wrong;
+            unc[i]    = e[i].unc;
         end
+        settled = done & ~broken & ~unc;
+        f_st = '0;
+        for (int i = 16; i < N; i++) f_st[i] = st_sel[3'(23 - i) ^ 3'd4];
         for (int r = 0; r < 6; r++) f_v[r] = q[r].v;
     end
 
-    always_ff @(posedge clk) if (past) begin
+    always_comb if (past) begin
         // Each stage of each unit holds one operation, and the units agree
         assert (one(l0) && one(l1) && one(l2) && one(s0) && one(s1) && one(s2));
         assert (one(x0) && one(x1) && one(y0) && one(y1));
@@ -691,9 +705,23 @@ module k6_sched
         assert (ahead(l2, l1) && ahead(l2, l0) && ahead(l2, lw) && ahead(l1, l0) && ahead(l1, lw) && ahead(l0, lw));
         assert (ahead(s2, s1) && ahead(s2, s0) && ahead(s2, sw) && ahead(s1, s0) && ahead(s1, sw) && ahead(s0, sw));
 
+        assert (one(pk) && ahead(pk, l2) && ahead(pk, l1) && ahead(pk, l0) && ahead(pk, lw));
+        // Stores commit one by one in program order, each when everything older is
+        // finished and has committed. What must not be called back waits likewise.
+        if (st_go) assert (f_st != '0 && one(f_st) && (f_st & unc & done & ~broken) == f_st && oldest(f_st));
+        assert ((!lu2_safe || oldest(l2)) && (!su2_safe || oldest(s2)) && (!lm_safe || oldest(pk)));
+        for (int i = 0; i < N; i++) begin
+            if (unc[i]) assert (e[i].typ == K_ST);
+            if (pk[i]) assert (e[i].typ == K_LU && e[i].state == S_2);
+        end
+        // A group leaves no store behind; after a store to younger code nothing younger stays
+        if (commit && !kill) assert (unc[23:20] == 4'd0 || (st_go && st_adv && one(24'(unc[23:20]))));
+        if (smc_trap) assert (q[5].v);
+        if (commit && smc_trap) assert (kill && !(in_v && ready));
+
         for (int i = 0; i < N; i++) begin
             // An empty row holds nothing that could be issued or written
-            if (!q[i / 4].v) assert (done[i] && e[i].dbm == 3'd0 && !broken[i] && e[i].typ == K_NONE);
+            if (!q[i / 4].v) assert (done[i] && e[i].dbm == 3'd0 && !broken[i] && !unc[i] && e[i].typ == K_NONE);
             assert (e[i].state inside {S_WAIT, S_0, S_1, S_2, S_DONE});
             if (e[i].typ[2:1] == 2'b11) assert (e[i].state != S_2);
             if (e[i].typ == K_NONE && !is_branch(e[i])) assert (done[i]);
