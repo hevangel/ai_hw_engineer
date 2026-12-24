@@ -119,7 +119,7 @@ module intel_43204_core (
         .clk(clk), .init_i(init), .acd_i(acd_i), .prq_i(prq_i), .ics_i(ics_i),
         .ics_low_next_o(ics_low_next_o), .acd_next_o(acd_next_o), .acd_oe_next_o(acd_oe_next_o),
         .mmal_i(mmal_i), .mmah_i(mmah_i), .mmal_o(mmal_o), .mmah_o(mmah_o),
-        .open_i(open && !stop), .hold_i(waiting), .retry_i(retry), .stop_i(stop),
+        .open_i(open), .hold_i(waiting), .retry_i(retry), .stop_i(stop),
         .module_failed_i(module_failed), .bus_id_i(bus_id), .node_id_i(node_id),
         .bus_state_i(bus_state), .disable_i(disable_req), .mask_i(mask),
         .mem_start_i(mem_start), .mem_end_i(mem_end),
@@ -161,7 +161,7 @@ module intel_43204_core (
 `ifdef FORMAL
         .f_state_o(), .f_mode_o(), .f_bit_no_o(), .f_slots_o(), .f_place_o(), .f_waiting_o(),
 `endif
-        .clk(!clk), .flush_i(init || stop || (!open && !retry)), .new_i(arb_new),
+        .clk(!clk), .flush_i(init || (!open && !retry)), .new_i(arb_new),
         .load_i(retry), .load_first_i(req_first), .load_second_i(req_second), .won_o(arb_won),
         .id_i(logical_id), .room_i(arb_room), .active_i(active), .nreqout_o(nreqout_o),
         .rqout_o(rqout_o), .nreq_i(nreq_i), .rq_i(rq_i), .cont_i(cont_i), .rq_o(rq),

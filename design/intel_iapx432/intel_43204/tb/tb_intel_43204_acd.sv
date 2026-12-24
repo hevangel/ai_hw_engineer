@@ -212,7 +212,9 @@ module tb_intel_43204_acd;
         cycle <= cycle + 1;
         #10;
         for (int b = 0; b < N; b++) begin
-            q_done[b] = 0; q_exp[b] = 0; rxwe[b] = 0; stop[b] = 0;
+            q_done[b] = 0; q_exp[b] = 0; rxwe[b] = 0;
+            if (stop[b]) open[b] = 0;          // one clock after the report, as in the chip
+            stop[b] = 0;
             rgrant[b] = $urandom_range(2) != 0;
         end
         retry = 0;
@@ -222,8 +224,8 @@ module tb_intel_43204_acd;
             0: ;
             1: begin                       // the first bus stops, then the others
                 timer--;
-                if (timer == 38) begin stop[first_bus] = 1; open[first_bus] = 0; end
-                if (timer == 18) for (int b = 0; b < N; b++) if (open[b]) begin stop[b] = 1; open[b] = 0; end
+                if (timer == 38) stop[first_bus] = 1;
+                if (timer == 18) for (int b = 0; b < N; b++) if (open[b]) stop[b] = 1;
                 if (timer == 0) begin
                     hold = 1;
                     phase = 2;
@@ -273,7 +275,7 @@ module tb_intel_43204_acd;
                 if (first) n_retry1++; else n_retry2++;
                 if (oth || mine) n_half[{cspec[13], cwrite}]++;
             end
-            if (q_new[b] || again) begin
+            if ((q_new[b] && !stop[b]) || again) begin
                 st[b] = 1;
                 delay[b] = 4 + $urandom_range($urandom_range(40));
                 word_no[b] = 0;
@@ -339,7 +341,7 @@ module tb_intel_43204_acd;
         // A message arrives on both buses, if both are in use (ledger J43). The memory bus gives it one place before or after
         // a read of the register (p.9-3).
         ipc_set = 0;
-        if (!quiet_ipc && !init && open[0] && open[2]
+        if (!quiet_ipc && !init && open[0] && open[2] && !stop[0] && !stop[2]
             && (!ipc_busy || ((seen_ipc[0] == seen_ipc[2] || !in_use(0) || !in_use(2))
                               && (st[0] != 3 || !in_use(0)) && (st[2] != 3 || !in_use(2))))
             && $urandom_range(ipc_busy ? 6 : 60) == 0) begin
