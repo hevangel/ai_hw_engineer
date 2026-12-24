@@ -81,7 +81,7 @@ silent fall-through that only a real program exposed.
 
 ## What was not verified
 
-- **Spacewar! 3.1 is compared with SIMH while it runs, not only after loading.** The point stream the game plots on the Type 30 equals SIMH's (29,348 points in order, with position and intensity) when SIMH runs headless with a logging display (`system/_shared/simh_display`). SIMH counts display-completion waits as steps, so instruction counts cannot be compared directly. A step-by-step comparison of the start found that `law i` loaded +N instead of -N (failure note 2026-12-24); 5,500 instructions agree after the fix. Control-box input is not compared. **Spacewar! 4.1 is not run.** `sw41f.rim` is archived with provenance
+- **Spacewar! 3.1 is compared with SIMH while it runs, not only after loading.** The point stream the game plots on the Type 30 equals SIMH's (all of the 27,000-29,000 points SIMH plots in a run, in order, with position and intensity; the count varies because SIMH paces display waits by host time) when SIMH runs headless with a logging display (`system/_shared/simh_display`). SIMH counts display-completion waits as steps, so instruction counts cannot be compared directly. A step-by-step comparison of the start found that `law i` loaded +N instead of -N (failure note 2026-12-24); 5,500 instructions agree after the fix. Control-box input is not compared. **Spacewar! 4.1 is not run.** `sw41f.rim` is archived with provenance
   (bitsavers, CHM 2005 modification of the 2/20/63 source). Booting it needs
   the paper-tape read-in path and the display break timing, which are open.
   SIMH itself needs the tape attached to its PTR device to boot the RIM image,

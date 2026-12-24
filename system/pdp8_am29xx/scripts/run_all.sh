@@ -34,6 +34,7 @@ TB="$SYSTEM/work/obj_tb_top/Vtb_top" python3 "$SYSTEM/scripts/test_dt8_units.py"
 
 echo "== DEC RIM and binary loaders through the ASR-33 and high-speed readers"
 python3 "$SYSTEM/scripts/test_loaders.py"
+python3 "$SYSTEM/scripts/test_punch.py"
 
 if [ -n "${SIMH_PDP8:-}" ] && [ "${PDP8_FOCAL:-1}" != 0 ]; then
     # About 25 minutes: the typist types at Teletype speed. PDP8_FOCAL=0 skips it.

@@ -36,7 +36,8 @@ path was dead.
   `law i` instructions among them.
 - `test_spacewar.py` now compares the game's Type 30 point stream with SIMH,
   using a headless SIMH display build (`system/_shared/simh_display`). The
-  29,348 points SIMH plotted are identical in order.
+  points SIMH plotted (29,348 in that run; the count varies with host
+  timing) are identical in order.
 
 ## Prevention
 

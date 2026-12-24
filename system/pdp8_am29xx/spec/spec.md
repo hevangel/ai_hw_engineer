@@ -152,6 +152,11 @@ Two paper-tape paths, as on the 1965 machine:
 that path's RIM loader. The binary loader then loads FOCAL into the same
 memory image as SIMH's loader.
 
+`scripts/test_punch.py` punches through the ASR-33: DEC's Binary
+Punch-Teletype (DEC-08-YX1A-PB) sends leader, BIN-format data, checksum and
+trailer to the teleprinter. The bench's `+swseq=FILE` plays the operator,
+setting the switch register at each halt and pressing CONTINUE on the panel.
+
 ## 5. Interrupt
 
 `irq = interrupt_enable and any device flag and not ion_delay and running`.
