@@ -269,7 +269,7 @@ Shift subcodes (`IR[12:9]`): 1 RAL, 2 RIL, 3 RCL, 5 SAL, 6 SIL, 7 SCL,
 | --- | --- | --- |
 | 01, 02, 030 | paper-tape reader: `rpa` one 8-channel frame, `rpb` one word from three frames with channel 8 (others skipped), `rrb` reads the buffer | host tape of 8-bit frames. With a completion pulse (`rpa i`, `rpb i`) the processor waits and gets the word in IO; without one the reader runs on, then sets its flag (check-status bit 1) and requests a break, and `rrb` takes the word and clears the flag (SIMH `ptr`/`ptr_svc`) |
 | 03 | typewriter output | six-bit FIO-DEC codes to the host typewriter, which holds case (074/072) and ribbon (034/035) and acts on carriage return, tab and backspace (`host/fiodec.py`) |
-| 04 | typewriter keyboard input | panel key queue, `tyi` returns the character |
+| 04 | typewriter keyboard input | the host offers one six-bit code at a time (the bench types ASCII with SIMH's FIO-DEC table and case shifts); each code goes to the keyboard buffer, sets the keyboard flag (status bit 3) and program flag 1 and requests a break (SIMH `tti_svc`); `tyi` returns the buffer and clears the flag; `tyi` with wait waits for the flag (SIMH stops instead) |
 | 05, 06 | paper-tape punch | `ppa` punches IO bits 10-17 as a frame; `ppb` punches IO bits 0-5 with channel 8 (a binary frame); host punch file (`--ptp`) |
 | 07 | Type 30 display point plot | X = AC[17:8], Y = IO[17:8], intensity = pulse bits |
 | 032 | clock: 1 ms counter 0-59999 (host tick), returned in IO | SIMH `pdp1_clk.c` |

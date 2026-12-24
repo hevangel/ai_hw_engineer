@@ -1,0 +1,39 @@
+; Typewriter keyboard (scripts/test_kbd.py): wait for program flag 1, which
+; each keystroke sets, read the six-bit code with tyi and store it, until a
+; carriage return (077). The status word (cks) is saved once with a key
+; waiting and once after the tyi that took it.
+.org 0
+        jmp main
+.org 0o100
+ptr:    .word buf
+code:   .word 0
+cr:     .word 0o77
+st1:    .word 0
+st2:    .word 0
+.org 0o200
+main:   clf 1
+wait:   szf 1           ; flag 1 still clear: keep waiting
+        jmp got
+        jmp wait
+got:    clf 1
+        lac st1         ; status with the key waiting, first key only
+        sza
+        jmp rd
+        cks
+        dio st1
+rd:     tyi
+        dio code
+        dio i ptr
+        idx ptr
+        lac st2         ; status after the read, first key only
+        sza
+        jmp chk
+        cks
+        dio st2
+chk:    lac code
+        sad cr
+        jmp end
+        jmp wait
+end:    hlt
+.org 0o400
+buf:    .word 0
