@@ -14,7 +14,11 @@ module pdp10_memory (
     input  logic [17:0] host_addr_i,
     input  logic [35:0] host_wdata_i,
     input  logic        host_we_i,
-    output logic [35:0] host_rdata_o
+    output logic [35:0] host_rdata_o,
+    input  logic [17:0] ch_addr_i,      // data channel (DF10) port
+    input  logic [35:0] ch_wdata_i,
+    input  logic        ch_we_i,
+    output logic [35:0] ch_rdata_o
 );
   logic [35:0] word_q;
   always_ff @(posedge clk_i) begin
@@ -22,4 +26,5 @@ module pdp10_memory (
   end
   assign cpu_rdata_o = word_q;
   assign host_rdata_o = word_q;
+  assign ch_rdata_o = word_q;
 endmodule

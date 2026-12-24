@@ -22,8 +22,9 @@ module pdp1_datapath (
     input  logic [17:0]            ir_i,
     input  logic [17:0]            mb_i,
     input  logic [17:0]            mem_i,
-    input  logic [11:0]            pc_i,
-    input  logic [11:0]            ma_i,
+    input  logic [15:0]            pc_i,
+    input  logic [15:0]            ma_i,
+    input  logic [3:0]             eabank_i,   // bank of the effective address
     input  logic [17:0]            tw_i,
     input  logic [5:0]             ss_i,
     input  logic [17:0]            status_i,
@@ -125,9 +126,11 @@ module pdp1_datapath (
       D_MB:      d_value = mb_i;
       D_MEM:     d_value = mem_i;
       D_ADDR:    d_value = {6'd0, ir_i[11:0]};
-      D_ADDR1:   d_value = {6'd0, ir_i[11:0] + 12'd1};
-      D_PC:      d_value = {6'd0, pc_i};
-      D_MA:      d_value = {6'd0, ma_i};
+      D_ADDR1:   d_value = {2'd0, eabank_i, ir_i[11:0] + 12'd1};   // SIMH INCR_ADDR
+      D_PC:      d_value = {2'd0, pc_i};
+      D_MA:      d_value = {2'd0, ma_i};
+      D_EA:      d_value = {2'd0, eabank_i, ir_i[11:0]};
+      D_IMMB:    d_value = {2'd0, pc_i[15:12], uc_i.imm[11:0]};
       D_TW:      d_value = tw_i;
       D_SS:      d_value = {12'd0, ss_i};
       D_Y:       d_value = y_bus[17:0];

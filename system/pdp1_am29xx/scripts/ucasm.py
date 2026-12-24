@@ -94,7 +94,8 @@ CC = {
     "IR_A12": 30,
     "IR_A2_0": 20, "IR_A5_3": 21, "PF_ALL_ZERO": 22, "SS_ALL_ZERO": 23,
     "IO_SKIP": 24, "IR_A5": 25, "IO_ZERO": 26, "DT_DUE": 27,
-    "HALTED": 28, "RESULT_ZERO": 29, "ALWAYS": 31,
+    "HALTED": 28, "RESULT_ZERO": 29,
+    "DRP_HOLD": 31,   # the Type 23 drum is due or moving core (was ALWAYS, unused)
 }
 
 FN = {"ADD": 0, "SUBR": 1, "SUB": 2, "OR": 3, "AND": 4, "ANDNOT": 5, "XOR": 6, "XNOR": 7}
@@ -109,7 +110,7 @@ REG = {"AC": 0, "IO": 1, "TMP0": 2, "TMP1": 3, "ZERO": 4}
 D = {
     "ZERO": 0, "ONE": 1, "ONES": 2, "MB": 3, "MEM": 4, "ADDR": 5,
     "ADDR1": 6, "PC": 7, "MA": 8, "TW": 9, "SS": 10, "Y": 11,
-    "SHF": 12, "IMM": 13, "STATUS": 14, "DEVDATA": 15, "EPC": 16,
+    "SHF": 12, "IMM": 13, "STATUS": 14, "DEVDATA": 15, "EPC": 16, "EA": 17, "IMMB": 18,
 }
 
 SHF = {"NONE": 0, "LEFT": 1, "RIGHT": 2}

@@ -30,6 +30,17 @@ TB="$SYSTEM/work/obj_tb_top/Vtb_top" python3 "$SYSTEM/scripts/test_periph8.py"
 
 echo "== TC08 DECtape (vs SIMH when SIMH_PDP8 is set)"
 TB="$SYSTEM/work/obj_tb_top/Vtb_top" python3 "$SYSTEM/scripts/test_dt8.py"
+TB="$SYSTEM/work/obj_tb_top/Vtb_top" python3 "$SYSTEM/scripts/test_dt8_units.py"
+
+echo "== DEC RIM and binary loaders through the ASR-33 and high-speed readers"
+python3 "$SYSTEM/scripts/test_loaders.py"
+
+if [ -n "${SIMH_PDP8:-}" ] && [ "${PDP8_FOCAL:-1}" != 0 ]; then
+    # About 25 minutes: the typist types at Teletype speed. PDP8_FOCAL=0 skips it.
+    echo "== FOCAL, 1969 and the Lunar Module game vs SIMH"
+    rc=0; python3 "$SYSTEM/scripts/run_focal.py" > "$SYSTEM/work/focal.log" 2>&1 || rc=$?
+    tail -3 "$SYSTEM/work/focal.log"; [ "$rc" = 0 ]
+fi
 
 echo "== Synthesis"
 sh "$SYSTEM/scripts/run_synth.sh"

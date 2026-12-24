@@ -2,7 +2,9 @@
 //
 // Batch mode:
 //   Vpdp10_am29xx --image FILE [--trace FILE] [--max-micro N] [--sw N] [--memk K]
-//                [--memout FILE] [--tape FILE] [--punch FILE] [--tty FILE]
+//                [--memout FILE] [--tape FILE] [--punch FILE] [--tty FILE] [--readin]
+//                [--lpt FILE] [--dt U:FILE]... [--dp U:FILE]...
+//                [--as ADDR --acond C] [--cont N]
 //                [--kbd TEXT] [--kbd-every N] [--tick-every N]
 //                [--fst FILE [--fst-cycles N]]
 // Server mode (--server): one command per line on stdin, one JSON object per
@@ -13,7 +15,10 @@
 // effective address, before execution): PC AC EA FLAGS IR, octal. FLAGS is
 // SIMH's history encoding (flags << 5 | push overflow << 3). A byte
 // instruction's second pass is marked "B" and has no IR. A batch run ends
-// at a halt or at --max-micro.
+// at a halt or at --max-micro; --cont N continues after the first N halts.
+// --as and --acond set the console address switches and the address
+// condition switches (octal: 20 instruction fetch, 10 data fetch, 4 write,
+// 2 address stop, 1 address break), as SIMH's AS and ACOND registers.
 //
 // A microcycle is one clock period: the rising edge updates the glue
 // registers and the Am2910, the slice latches read during the high phase and
@@ -34,10 +39,153 @@
 
 namespace {
 
+// The line printer mechanism and its paper (SIMH kx10_lp.c lpt_svc,
+// lpt_output and lpt_printline): the LP10 controller in the RTL hands over
+// each character of a DATAO word, or a line clear. Lines are 132 columns;
+// a page is 66 lines with a 6-line margin.
+struct Printer {
+  FILE *f = nullptr;
+  int col = 0, pos = 0, line = 1;
+  bool del = false;
+  char buf[134 * 3];
+  static constexpr int capac = 66, margin = 6;
+
+  void printline(int nl) {
+    bool trim = false;
+    while (col >= 0 && pos > 0 && buf[pos - 1] == ' ') { col--; pos--; trim = true; }
+    if (col != 0 || trim) buf[pos++] = '\r';
+    if (nl != 0) { buf[pos++] = '\n'; line++; }
+    if (nl > 0 && line >= capac - margin) { buf[pos++] = '\f'; line = 0; }
+    else if (nl < 0 && line >= capac) line = 0;
+    if (f) std::fwrite(buf, 1, pos, f);
+    col = 0;
+    pos = 0;
+  }
+  void output(char c) {
+    if (c == 0) return;
+    if (col == 132) printline(1);
+    if (c >= 040 && c < 0177) { buf[pos++] = c; col++; }
+  }
+  void skip(int mod) {
+    printline(1);
+    while (line % mod != 0) { if (f) std::fputs("\r\n", f); line++; }
+  }
+  void clear() {
+    del = false;
+    for (int p = 0; p < col; p++) buf[p] = ' ';
+    pos = col;
+    printline(0);
+  }
+  void put(char c) {
+    if (del) { output(c); del = false; return; }
+    if (c == 0177) { del = true; return; }
+    if (c >= 040) { output(c); return; }
+    switch (c) {
+    case 011: output(' '); while ((col & 07) != 0) output(' '); break;
+    case 015: printline(0); break;
+    case 012: printline(1); break;
+    case 014: printline(0); if (f) std::fputc('\f', f); line = 0; break;
+    case 013: skip(20); break;
+    case 020: skip(30); break;
+    case 021: skip(2); break;
+    case 022: skip(3); break;
+    case 023: printline(-1); break;
+    default: break;
+    }
+  }
+};
+
+// A DECtape on a TU55/TU56 transport, as SIMH's 18b/36b image: one
+// little-endian 32-bit word per 18-bit half word, 578 blocks of 128 words.
+// The image is written back on exit only if the program wrote to it, then
+// at full length, as SIMH's dt_flush.
+struct DecTape {
+  static constexpr unsigned kHalves = 578 * 256;
+  std::string path;
+  std::vector<uint32_t> buf;
+  bool mounted = false, written = false;
+
+  bool mount(const std::string &p) {
+    path = p;
+    buf.assign(kHalves, 0);
+    FILE *f = std::fopen(p.c_str(), "rb");
+    if (!f) return false;
+    size_t n = std::fread(buf.data(), sizeof(uint32_t), kHalves, f);
+    (void)n;
+    std::fclose(f);
+    mounted = true;
+    return true;
+  }
+  static unsigned off(unsigned a) { return (((a >> 7) & 01777) * 128 + (a & 0177)) * 2; }
+  uint64_t read(unsigned a) const {
+    unsigned o = off(a);
+    if (!mounted || o + 1 >= kHalves) return 0;
+    return ((uint64_t)(buf[o] & 0777777) << 18) | (buf[o + 1] & 0777777);
+  }
+  void write(unsigned a, uint64_t w) {
+    unsigned o = off(a);
+    if (!mounted || o + 1 >= kHalves) return;
+    buf[o] = (uint32_t)((w >> 18) & 0777777);
+    buf[o + 1] = (uint32_t)(w & 0777777);
+    written = true;
+  }
+  void flush() {
+    if (!mounted || !written) return;
+    FILE *f = std::fopen(path.c_str(), "wb");
+    if (!f) { std::perror(path.c_str()); return; }
+    std::fwrite(buf.data(), sizeof(uint32_t), kHalves, f);
+    std::fclose(f);
+  }
+};
+
+// A disk pack on an RP03 drive, as SIMH's disk image ("SIMH" format): one
+// little-endian 64-bit word per 36-bit word, sector after sector (128
+// words, 10 sectors per surface, 20 surfaces per cylinder). Words past the
+// end of the file read as zero; a write extends the file to the end of its
+// sector, as SIMH writes whole sectors. Written back on exit if written.
+struct DiskPack {
+  std::string path;
+  std::vector<uint64_t> w;
+  bool mounted = false, written = false;
+
+  bool mount(const std::string &p) {
+    path = p;
+    w.clear();
+    FILE *f = std::fopen(p.c_str(), "rb");
+    if (!f) return false;
+    uint64_t v;
+    while (std::fread(&v, sizeof v, 1, f) == 1) w.push_back(v);
+    std::fclose(f);
+    mounted = true;
+    return true;
+  }
+  uint64_t read(unsigned a) const {
+    return (mounted && a < w.size()) ? (w[a] & 0777777777777ULL) : 0;
+  }
+  void write(unsigned a, uint64_t v) {
+    if (!mounted) return;
+    size_t end = ((size_t)a / 128 + 1) * 128;
+    if (w.size() < end) w.resize(end, 0);
+    w[a] = v & 0777777777777ULL;
+    written = true;
+  }
+  void flush() {
+    if (!mounted || !written) return;
+    FILE *f = std::fopen(path.c_str(), "r+b");
+    if (!f) { std::perror(path.c_str()); return; }
+    std::fwrite(w.data(), sizeof(uint64_t), w.size(), f);
+    std::fclose(f);
+  }
+};
+
 struct Machine {
   VerilatedContext *ctx = nullptr;
   Vpdp10_am29xx *top = nullptr;
-  std::deque<unsigned> tape, keys;
+  std::deque<unsigned> keys;
+  Printer lpt;
+  DecTape dt[8];
+  DiskPack dp[8];
+  std::vector<unsigned char> tape;
   std::string tty_out;
   FILE *ftr = nullptr, *fpu = nullptr, *ftt = nullptr;
   unsigned long kbd_every = 0, tick_every = 0;
@@ -118,16 +266,32 @@ struct Machine {
 
   // One microcycle with the host devices attached.
   void step() {
-    top->tape_valid_i = !tape.empty();
-    top->tape_data_i = tape.empty() ? 0 : tape.front();
+    // The reader's tape is memory at the position the reader asks for.
+    top->tape_valid_i = top->tape_addr_o < tape.size();
+    top->tape_data_i = top->tape_addr_o < tape.size() ? tape[top->tape_addr_o] : 0;
+    {
+      unsigned a = top->dt_rd_addr_o;
+      top->dt_rd_data_i = dt[(a >> 17) & 7].read(a & 0377777);
+      unsigned d = top->dp_rd_addr_o;
+      top->dp_rd_data_i = dp[(d >> 24) & 7].read(d & 077777777);
+    }
     top->kbd_valid_i = !keys.empty() && (kbd_every == 0 || insts >= last_key + kbd_every);
     top->kbd_data_i = keys.empty() ? 0 : keys.front();
     top->tick_i = tick_every && micro && (micro % tick_every) == 0;
     cycle();
     micro++;
-    if (top->tape_pop_o && !tape.empty()) tape.pop_front();
     if (top->kbd_pop_o && !keys.empty()) { keys.pop_front(); last_key = insts; }
     if (top->punch_stb_o && fpu) std::fputc(top->punch_data_o, fpu);
+    if (top->dt_wr_o) {
+      unsigned a = top->dt_wr_addr_o;
+      dt[(a >> 17) & 7].write(a & 0377777, top->dt_wr_data_o);
+    }
+    if (top->dp_wr_o) {
+      unsigned a = top->dp_wr_addr_o;
+      dp[(a >> 24) & 7].write(a & 077777777, top->dp_wr_data_o);
+    }
+    if (top->lpt_clr_o) lpt.clear();
+    if (top->lpt_stb_o) lpt.put((char)top->lpt_data_o);
     if (top->tty_stb_o) {
       char c = top->tty_data_o & 0177;
       if (ftt) std::fputc(c, ftt);
@@ -268,11 +432,12 @@ int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   std::string fst_path;
   unsigned long long fst_cycles = 4000;
-  std::string image, trace_path, memout, tape_path, punch_path, tty_path, kbd;
+  std::string image, trace_path, memout, tape_path, punch_path, tty_path, kbd, lpt_path;
   unsigned long long max_micro = 200000000ULL;
   unsigned long long sw = 0;
   unsigned memk = 256;
-  bool server = false;
+  bool server = false, readin = false;
+  unsigned long long as = 0, acond = 0, conts = 0;
   Machine m;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
@@ -284,7 +449,28 @@ int main(int argc, char **argv) {
     else if (a == "--memk") memk = std::strtoul(next().c_str(), nullptr, 10);
     else if (a == "--memout") memout = next();
     else if (a == "--tape") tape_path = next();
+    else if (a == "--readin") readin = true;
+    else if (a == "--lpt") lpt_path = next();
     else if (a == "--punch") punch_path = next();
+    else if (a == "--as") as = std::strtoull(next().c_str(), nullptr, 8);
+    else if (a == "--acond") acond = std::strtoull(next().c_str(), nullptr, 8);
+    else if (a == "--cont") conts = std::strtoull(next().c_str(), nullptr, 0);
+    else if (a == "--dt") {
+      std::string v = next();
+      unsigned u = v.size() > 2 && v[1] == ':' ? (unsigned)(v[0] - '0') : 8;
+      if (u > 7 || !m.dt[u].mount(v.substr(2))) {
+        std::fprintf(stderr, "--dt U:FILE: cannot mount %s\n", v.c_str());
+        return 2;
+      }
+    }
+    else if (a == "--dp") {
+      std::string v = next();
+      unsigned u = v.size() > 2 && v[1] == ':' ? (unsigned)(v[0] - '0') : 8;
+      if (u > 7 || !m.dp[u].mount(v.substr(2))) {
+        std::fprintf(stderr, "--dp U:FILE: cannot mount %s\n", v.c_str());
+        return 2;
+      }
+    }
     else if (a == "--tty") tty_path = next();
     else if (a == "--kbd") kbd = next();
     else if (a == "--kbd-every") m.kbd_every = std::strtoul(next().c_str(), nullptr, 0);
@@ -298,6 +484,8 @@ int main(int argc, char **argv) {
   if (!fst_path.empty()) m.ctx->traceEverOn(true);
   m.top = new Vpdp10_am29xx{m.ctx};
   m.top->sw_i = sw & 0777777777777ULL;
+  m.top->as_i = as & 0777777;
+  m.top->acond_i = acond & 037;
   m.top->mem_size_i = (memk >= 256 ? 256 : memk) * 1024;
   m.top->rst_n_i = 0;
   for (int i = 0; i < 4; i++) m.cycle();
@@ -309,12 +497,12 @@ int main(int argc, char **argv) {
     m.top->tty_fast_i = 1;   // the panel is not a SIMH comparison: fast teletype
     return serve(m);
   }
-  if (image.empty()) {
+  if (image.empty() && !readin) {
     std::fprintf(stderr, "usage: %s --image FILE ... | --server\n", argv[0]);
     return 2;
   }
   // Load while reset holds the sequencer at its power-up vector.
-  if (!m.load(image)) { std::perror(image.c_str()); return 2; }
+  if (!image.empty() && !m.load(image)) { std::perror(image.c_str()); return 2; }
   if (!tape_path.empty()) {
     FILE *ft = std::fopen(tape_path.c_str(), "rb");
     if (!ft) { std::perror(tape_path.c_str()); return 2; }
@@ -333,11 +521,41 @@ int main(int argc, char **argv) {
     m.fst->open(fst_path.c_str());
     m.fst_left = fst_cycles;
   }
+  m.top->tape_att_i = !tape_path.empty();
+  m.top->punch_att_i = m.fpu != nullptr;
+  m.lpt.f = lpt_path.empty() ? nullptr : std::fopen(lpt_path.c_str(), "wb");
+  m.top->lpt_att_i = m.lpt.f != nullptr;
+  {
+    unsigned att = 0;
+    for (int u = 0; u < 8; u++) if (m.dt[u].mounted) att |= 1u << u;
+    m.top->dt_att_i = att;
+    att = 0;
+    for (int u = 0; u < 8; u++) if (m.dp[u].mounted) att |= 1u << u;
+    m.top->dp_att_i = att;
+    m.top->dp_wprt_i = 0;
+  }
   m.top->rst_n_i = 1;
-  m.set_pc(m.start);
+  if (readin) {
+    // READ IN: one press of the key; the run starts when the read-in
+    // sequence ends.
+    m.top->readin_i = 1;
+    m.step();
+    m.top->readin_i = 0;
+    while (m.micro < max_micro && m.top->halted_o) m.step();
+  } else {
+    m.set_pc(m.start);
+  }
+  // --cont N: press CONTINUE after each of the first N halts (an address
+  // stop, or a HALT the program means to be continued from).
   while (m.micro < max_micro) {
     m.step();
-    if (m.stopped()) break;
+    if (m.stopped()) {
+      if (conts == 0) break;
+      conts--;
+      m.top->resume_i = 1;
+      m.step();
+      m.top->resume_i = 0;
+    }
   }
   std::printf("%s pc=%06o flags=%05o insts=%llu micro=%llu\n",
               m.top->halted_o ? "HALT" : "LIMIT", (unsigned)m.top->pc_o,
@@ -353,6 +571,9 @@ int main(int argc, char **argv) {
   if (m.fst) { m.fst->close(); delete m.fst; }
   if (m.ftr) std::fclose(m.ftr);
   if (m.fpu) std::fclose(m.fpu);
+  if (m.lpt.f) std::fclose(m.lpt.f);
+  for (auto &t : m.dt) t.flush();
+  for (auto &d : m.dp) d.flush();
   if (m.ftt) std::fclose(m.ftt);
   delete m.top;
   delete m.ctx;

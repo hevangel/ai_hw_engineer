@@ -1,0 +1,48 @@
+; Paper-tape reader and punch round trip (scripts/test_ptr.py).
+; Section A copies NA frames with rpa i / ppa i (alphanumeric: every frame,
+; all eight channels). Section B copies NB words with rpb i, which skips
+; frames without channel 8 and assembles three 6-bit frames per word, and
+; punches each word as three ppb i frames. Section C copies NC more words
+; with rpb and no completion pulse: the program polls the reader flag
+; (check-status bit 1) and takes the word with rrb, as a program running
+; the reader in the background does. The script patches na/nb/nc.
+.org 0
+        jmp main
+.org 0o100
+na:     .word 0
+nb:     .word 0
+nc:     .word 0
+ca:     .word 0
+cb:     .word 0
+cc:     .word 0
+.org 0o200
+main:
+a1:     ioti 0o01       ; rpa i: one frame into IO
+        ioti 0o05       ; ppa i: punch IO bits 10-17
+        idx ca
+        sas na
+        jmp a1
+b1:     ioti 0o02       ; rpb i: one binary word into IO
+        jsp pw
+        idx cb
+        sas nb
+        jmp b1
+c1:     rpb             ; start the reader, no completion pulse
+cw:     cks
+        ril 1           ; reader flag (bit 1) into the sign
+        spi             ; skip while it is clear
+        jmp c2
+        jmp cw
+c2:     rrb             ; take the word, clear the flag
+        jsp pw
+        idx cc
+        sas nc
+        jmp c1
+end:    hlt
+pw:     dap pwx         ; punch IO as three binary frames
+        ioti 0o06
+        ril 6
+        ioti 0o06
+        ril 6
+        ioti 0o06
+pwx:    jmp 0

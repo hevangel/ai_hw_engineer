@@ -2,17 +2,11 @@
 ; sends the next character from a byte pointer; the main loop waits for
 ; the NUL. Exercises CONO/DATAO/CONSZ, JSR at 42, JEN dismiss and the PI
 ; hold/restore sequence.
-;
-; The program first idles for 2000 loop passes: SIMH's first device event
-; after "step" lands up to ~80 counts late while its event queue settles
-; (see report/final_report.md), and the RTL matches it from then on.
         LOC 42
         JSR TTYINT
         LOC 1000
 START GO
-GO:     MOVEI 7,2000.
-        SOJG 7,.
-        CONO PI,10000           ; clear the PI system
+GO:     CONO PI,10000           ; clear the PI system
         CONO TTY,0
         MOVE 1,MSGP
         MOVEM 1,CPTR

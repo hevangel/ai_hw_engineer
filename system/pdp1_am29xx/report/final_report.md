@@ -8,15 +8,15 @@ Date: 2026-11-04. Issue [#184](https://github.com/hevangel/ai_engineer/issues/18
 | --- | --- | --- |
 | Lint | `sh scripts/run_lint.sh` | clean (`verilator --lint-only -Wall`, documented local waivers) |
 | Build | `sh scripts/build_sim.sh` | `work/obj/Vpdp1_am29xx` built |
-| Instruction-level oracle | `oracle_simh.sh` + `oracle_compare.py` | **100 / 100 instructions match SIMH exactly** (PC, AC, IO, OV) on seven programs; two programs reproduce known arithmetic defects |
-| Synthesis | `sh scripts/run_synth.sh` | 65,258 cells with all peripherals (6,350 for the original CPU-only build); 360 latch bits, all inside the five Am2901 slices |
+| Instruction-level oracle | `oracle_simh.sh` + `oracle_compare.py` | **100 / 100 instructions match SIMH exactly** (PC, AC, IO, OV) on the directed programs; the two early defect reproducers (`smoke`, `demo`) now match too |
+| Synthesis | `sh scripts/run_synth.sh` | 66,870 cells with all peripherals (6,350 for the original CPU-only build); 360 latch bits, all inside the five Am2901 slices |
 | Panel demo | `run_panel.sh`, LOAD DEMO → RUN | 64 display points, typewriter codes `P D P 1 CR`, machine halts |
 
 Per-program oracle results (RTl vs SIMH PDP-1, commit `698dc8a1`):
 
 | Program | Instructions compared | Result |
 | --- | --- | --- |
-| `smoke` | 5 | **mismatch** (defect 2) |
+| `smoke` | 11 | match (was defect 2, fixed) |
 | `arith` (one's complement, ±0, EAC, overflow) | 8 | match |
 | `logic` | 10 | match |
 | `shift` (12 subcodes, multi-step) | 35 | match |
@@ -24,14 +24,17 @@ Per-program oracle results (RTl vs SIMH PDP-1, commit `698dc8a1`):
 | `skip` (all members + inverted) | 15 | match |
 | `index` (idx/isp/sad/sas) | 9 | match |
 | `operate` (cla/cma/lat/cli/clf/stf) | 10 | match |
-| `demo` (display + typewriter) | 690 | **mismatch on OV** (defect 1) |
+| `demo` (display + typewriter) | 717 | match (was defect 1, fixed) |
 
 The comparison reads SIMH's `show cpu history` dump and the RTL's
 instruction-start trace, both at the same state point, and stops at the first
 difference. It is an independent implementation: SIMH's PDP-1 is a separate
 C code base, not derived from this RTL.
 
-### Known defects (found by the oracle, not fixed)
+### Early defects (found by the oracle, since fixed)
+
+Both were fixed in the ADD/SUB overflow formula and the end-around-carry
+loop; the reproducers below now match SIMH. The text is kept as the record.
 
 **Defect 1 — spurious overflow.** `0o370000 + 0o4000` produces the correct sum
 `0o374000` but sets OV; SIMH and the handbook rule leave OV clear (the operands
@@ -89,11 +92,17 @@ silent fall-through that only a real program exposed.
   They are covered by the handbook rule and by directed runs only.
 - **Device oracle coverage.** Line printer, serial drum, completion breaks and the paper-tape
   boot of Spacewar! 3.1 are compared with SIMH (`test_lpt/drum/drumsbs/spacewar.py`); the
-  clock is checked against its host tick only. Typewriter, punch and the Type 30 point plot
-  are functional models checked through the panel demo. The light pen and control boxes are checked against expected values (`test_pen.py`; SIMH's pen needs its display library). The parallel drum is not built.
+  clock is checked against its host tick only. The paper-tape reader and punch work frame by frame: `test_ptr.py` copies the historic Spacewar! 3.1 RIM tape through `rpa i`, `rpb i` and `rpb`/reader flag/`rrb` to the punch (`ppa i`, `ppb i`), and the 8,331 punched frames equal the predicted frames and SIMH's punch file. Before this the bench assembled 18-bit words on the host, so `rpa` returned a word instead of a frame and the punch kept no frames. `test_tty.py` prints all 62 typewriter codes in both cases with case and ribbon shifts through the host typewriter model, `host/fiodec.py`; the text equals SIMH's typewriter output (failure note 2026-12-23 covers an assembler shift-count bug this test exposed). Keyboard input and the Type 30 point plot are functional models checked through the panel demo. The light pen and control boxes are checked against expected values (`test_pen.py`; SIMH's pen needs its display library). The Type 23 parallel drum (`test_drp.py`) matches SIMH in memory, the whole drum image, the DRA positions and the PC saved by its break on address. Building it moved the check-status word (CKS) to SIMH's (and the real machine's) bit positions; it had been a four-bit subset at the low end. The punch, print-done, space-done and light-pen bits were added later; `test_cks.py` compares CKS with SIMH after each completion and found the sequence-break bit showing a request with the system off (now the enable alone, as SIMH; failure note 2026-12-14).
 - **Type 550 DECtape** is compared with SIMH (`test_dectape.py`): memory and tape image are identical
   after search, write, reverse search, read-all and read with checksum. One transport only; off-reel,
   deselect-while-moving and write lock are not modelled.
+- **Memory extension (Type 15).** The PC, MA and the drums' memory addresses are 16 bits;
+  EEM/LEM, extend-mode indirection and the OV'EXT'PC link word follow SIMH. `test_ext.py`
+  matches SIMH on an 8K machine instruction by instruction and in all of memory, and takes
+  a break in bank 1 (memory compared except the timing-dependent break block). Mutations
+  (no extend restore on dismissal; PC counting across banks) are caught. While adding it,
+  the build was found not to regenerate the control store from the microcode source;
+  `build_sim.sh` now assembles it on every build.
 - **Sequence break** follows SIMH: AC, OV'PC and IO are saved at 4*level..+2 and the handler
   is entered at +3 (the earlier two-word AC/PC, entry-at-2 model was corrected).
 - **Formal properties** for the guard-bit/EAC/overflow/shift contracts are
@@ -108,8 +117,8 @@ silent fall-through that only a real program exposed.
   sequencing is a reconstruction, not the original machine's.
 - Memory: combinational read port, no destructive read, no core endurance or
   analog behaviour.
-- Profile: no PDP-1D extensions, no 64K memory, no 16-channel sequence break,
-  no DECtape/printer/clock, no display-list revision.
+- Profile: no PDP-1D extensions and no display-list revision. The 64K memory
+  extension is built (4K by default).
 - FPGA acceptance is a separate issue and is not claimed here.
 
 ## Reproducing the oracle

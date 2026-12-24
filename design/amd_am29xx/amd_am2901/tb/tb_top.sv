@@ -15,7 +15,10 @@ module tb_top (
     output logic [3:0] ram0_enabled_o,ram3_enabled_o,q0_enabled_o,q3_enabled_o,
     output logic [3:0] p_group_n_o,g_group_n_o,sign_bits_o,overflow_bits_o
 );
+  // The ripple carry passes through each slice's cn4_o, waived in the slice.
+  /* verilator lint_off UNOPTFLAT */
   logic [4:0] carry;
+  /* verilator lint_on UNOPTFLAT */
   logic [3:0] ram_lo,ram_hi,q_lo,q_hi;
   logic [3:0] zero_bits;
   // Manufacturer sign-correction feedback crosses closed RAM read latches

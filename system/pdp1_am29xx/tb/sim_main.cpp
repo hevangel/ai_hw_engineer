@@ -30,10 +30,12 @@
 static unsigned long sbs_every = 0;
 static FILE *lpt_fp = nullptr;
 static unsigned long tick_every = 0;
-static bool sbs16 = false;
+static bool sbs16 = false, drp = false;
 static unsigned ctl_word = 0;
 static int pen_x = -1, pen_y = -1;
 static std::string tape_path;
+static FILE *ptp_fp = nullptr;   // --ptp: punched frames
+static FILE *tty_fp = nullptr;   // --tty: typewriter codes, one 6-bit code per byte
 static long stop_pc = -1;
 static std::vector<uint32_t> drum(131072, 0);
 static std::vector<uint32_t> dtape(578 * 256, 0);
@@ -42,7 +44,8 @@ static std::string drum_path, memout_path;
 
 namespace {
 
-constexpr int kMemWords = 4096;
+constexpr int kMemWords = 4096;   // one bank
+unsigned mem_banks = 1;           // --mem K: fitted core, 4K-64K words
 
 struct Machine {
   Vpdp1_am29xx *top = nullptr;
@@ -77,7 +80,7 @@ struct Machine {
   }
 
   void load_word(unsigned addr, unsigned word) {
-    top->host_addr_i = addr & 0xfff;
+    top->host_addr_i = addr & 0xffff;
     top->host_wdata_i = word & 0x3ffff;
     top->host_we_i = 1;
     clock_cycle();
@@ -85,7 +88,7 @@ struct Machine {
   }
 
   unsigned read_word(unsigned addr) {
-    top->host_addr_i = addr & 0xfff;
+    top->host_addr_i = addr & 0xffff;
     top->eval();
     return top->host_rdata_o & 0x3ffff;
   }
@@ -119,6 +122,8 @@ struct Machine {
       if (plots.size() > 20000) plots.erase(plots.begin(), plots.begin() + 10000);
     }
     if (top->lpt_stb_o && lpt_fp) std::fputc((int)top->lpt_char_o, lpt_fp);
+    if (top->punch_stb_o && ptp_fp) std::fputc((int)(top->punch_data_o & 0377), ptp_fp);
+    if (top->tty_stb_o && tty_fp) std::fputc((int)(top->tty_data_o & 077), tty_fp);
     if (top->tty_stb_o) {
       tty_codes.push_back((unsigned)top->tty_data_o & 0x3fff);
       if (tty_codes.size() > 4000) tty_codes.erase(tty_codes.begin(), tty_codes.begin() + 2000);
@@ -171,7 +176,7 @@ void run_cycles(Machine &m, unsigned long cycles) {
     if (m.top->trace_o) {
       char buf[256];
       std::snprintf(buf, sizeof(buf), "%04o %06o %06o %06o %o %02o %llu\n",
-                    (unsigned)m.top->trace_pc_o & 0xfff,
+                    (unsigned)m.top->trace_pc_o & 0xffff,
                     (unsigned)m.top->trace_ir_o & 0x3ffff,
                     (unsigned)m.top->trace_ac_o & 0x3ffff,
                     (unsigned)m.top->trace_io_o & 0x3ffff,
@@ -181,7 +186,7 @@ void run_cycles(Machine &m, unsigned long cycles) {
       m.trace_lines.emplace_back(buf);
     }
     if (m.top->halted_o) break;
-    if (stop_pc >= 0 && m.top->trace_o && (long)(m.top->trace_pc_o & 0xfff) == stop_pc) break;
+    if (stop_pc >= 0 && m.top->trace_o && (long)(m.top->trace_pc_o & 0xffff) == stop_pc) break;
   }
 }
 
@@ -208,6 +213,7 @@ int main(int argc, char **argv) {
     else if (a == "--tw" && i + 1 < argc) tw = std::strtoul(argv[++i], nullptr, 8);
     else if (a == "--ss" && i + 1 < argc) ss = std::strtoul(argv[++i], nullptr, 8);
     else if (a == "--sbs16") sbs16 = true;
+    else if (a == "--drp") drp = true;   // Type 23 parallel drum on --drum
     else if (a == "--ctl" && i + 1 < argc) ctl_word = std::strtoul(argv[++i], nullptr, 8);
     else if (a == "--pen" && i + 1 < argc) std::sscanf(argv[++i], "%d,%d", &pen_x, &pen_y);
     else if (a == "--tick" && i + 1 < argc) tick_every = std::strtoul(argv[++i], nullptr, 0);
@@ -217,8 +223,14 @@ int main(int argc, char **argv) {
     else if (a == "--drum" && i + 1 < argc) drum_path = argv[++i];
     else if (a == "--memout" && i + 1 < argc) memout_path = argv[++i];
     else if (a == "--lpt" && i + 1 < argc) lpt_fp = std::fopen(argv[++i], "wb");
+    else if (a == "--ptp" && i + 1 < argc) ptp_fp = std::fopen(argv[++i], "wb");
+    else if (a == "--tty" && i + 1 < argc) tty_fp = std::fopen(argv[++i], "wb");
     else if (a == "--sbs-every" && i + 1 < argc) sbs_every = std::strtoul(argv[++i], nullptr, 0);
     else if (a == "--batch") batch = true;
+    else if (a == "--mem" && i + 1 < argc) {
+      unsigned k = std::strtoul(argv[++i], nullptr, 0);   // K words, multiple of 4
+      mem_banks = (k < 4 ? 4 : k > 64 ? 64 : k) / 4;
+    }
   }
 
   m.top->tw_i = tw & 0x3ffff;
@@ -227,11 +239,13 @@ int main(int argc, char **argv) {
   m.top->kbd_valid_i = 0;
   m.top->sbs_req_i = 0;
   m.top->sbs16_i = sbs16;
+  m.top->drp_sel_i = drp;
   m.top->ctl_i = ctl_word;
   m.top->pen_en_i = pen_x >= 0;
   m.top->pen_x_i = pen_x < 0 ? 0 : pen_x;
   m.top->pen_y_i = pen_y < 0 ? 0 : pen_y;
   m.top->host_we_i = 0;
+  m.top->mem_banks_i = mem_banks;
   m.top->rst_n_i = 0;
   m.top->resume_i = 0;
   m.top->eval();
@@ -252,13 +266,12 @@ int main(int argc, char **argv) {
   }
 
   if (!tape_path.empty()) {
-    // Binary-mode reader: bytes with bit 8 set contribute 6 bits, three per word.
+    // The reader takes the tape frame by frame (8 channels); rpb assembles
+    // words from frames with channel 8 punched.
     FILE *f = std::fopen(tape_path.c_str(), "rb");
     if (f) {
-      int c; unsigned w = 0; int n = 0;
-      while ((c = std::fgetc(f)) != EOF) {
-        if (c & 0200) { w = (w << 6) | (c & 077); if (++n == 3) { m.tape.push_back(w & 0x3ffff); w = 0; n = 0; } }
-      }
+      int c;
+      while ((c = std::fgetc(f)) != EOF) m.tape.push_back((unsigned)c & 0377);
       std::fclose(f);
     }
   }
@@ -298,7 +311,7 @@ int main(int argc, char **argv) {
     }
     if (!memout_path.empty()) {
       FILE *f = std::fopen(memout_path.c_str(), "w");
-      if (f) { for (unsigned a = 0; a < 4096; a++) std::fprintf(f, "%06o\n", m.read_word(a)); std::fclose(f); }
+      if (f) { for (unsigned a = 0; a < kMemWords * mem_banks; a++) std::fprintf(f, "%06o\n", m.read_word(a)); std::fclose(f); }
     }
     std::printf("%s\n", json_state(m).c_str());
     std::printf("TRACES %zu\n", m.trace_lines.size());
@@ -327,7 +340,7 @@ int main(int argc, char **argv) {
           if (m.top->trace_o) {
             char buf[256];
             std::snprintf(buf, sizeof(buf), "%04o %06o %06o %06o %o %02o %llu\n",
-                          (unsigned)m.top->trace_pc_o & 0xfff,
+                          (unsigned)m.top->trace_pc_o & 0xffff,
                           (unsigned)m.top->trace_ir_o & 0x3ffff,
                           (unsigned)m.top->trace_ac_o & 0x3ffff,
                           (unsigned)m.top->trace_io_o & 0x3ffff,
@@ -404,7 +417,7 @@ int main(int argc, char **argv) {
       unsigned word = 0;
       int count = 0;
       while (in >> std::oct >> word) {
-        m.tape.push_back(word & 0x3ffff);
+        for (int k = 12; k >= 0; k -= 6) m.tape.push_back(0200 | ((word >> k) & 077));   // binary frames
         count++;
       }
       std::cout << "{\"ok\":true,\"words\":" << count << "}\n";
