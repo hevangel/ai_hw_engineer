@@ -1,0 +1,14 @@
+# AMD-K6 (Models 6 and 7)
+
+**State: specification and plans only. There is no RTL yet.**
+
+The K6 came out in 1997. *Microprocessor Report* of
+[28 October 1996](https://www.cecs.uci.edu/~papers/mpr/MPR/ARTICLES/101406.PDF)
+announced it for the first half of that year; the exact day is not sourced here.
+It fits the Pentium socket and competed with the Pentium MMX and Pentium II. It is
+not a faster K5: the core comes from NexGen's Nx686, and only the bus and the
+idea of splitting x86 instructions into simple operations are common to both.
+
+- [Specification](spec/spec.md), with a comparison to the K5
+- [Implementation plan](plans/implementation_plan.md)
+- [Test plan](plans/testplan.md)

@@ -1,0 +1,110 @@
+# Specification: AMD-K6, Models 6 and 7
+
+## Sources
+
+| Short | Document |
+| --- | --- |
+| DS | [20695H](https://www.ardent-tool.com/CPU/docs/AMD/K6/20695.pdf), AMD-K6 Processor Data Sheet, March 1998 |
+| OPT | [21924D](https://www.ardent-tool.com/CPU/docs/AMD/K6/21924d.pdf), Code Optimization Application Note, January 2000. It covers the whole family; "3DNow!" parts do not apply |
+| BIOS | [21329L](https://www.ardent-tool.com/CPU/docs/AMD/K6/21329l.pdf), BIOS Design Application Note, December 1999 |
+| ID | [20734N](https://www.ardent-tool.com/CPU/docs/AMD/recognition/20734n.pdf), Processor Recognition, August 1999 |
+| SYS | [21086C](https://www.ardent-tool.com/CPU/docs/AMD/21086.pdf), SYSCALL and SYSRET, May 1998 |
+| MPR | [Microprocessor Report 10-14](https://www.cecs.uci.edu/~papers/mpr/MPR/ARTICLES/101406.PDF), 28 October 1996 |
+
+## Differences from the K5
+
+K5 values are from its [specification](../../../amd_k5/amd_k5/spec/spec.md).
+
+| | K5 | K6 | Source |
+| --- | --- | --- | --- |
+| Origin | AMD's own design | NexGen Nx686 with a new bus and MMX | MPR |
+| L1 caches | 16 KB code, 8 KB data | 32 KB code, 32 KB data, both two-way | DS 2.3 |
+| Cache organization | A tag for each 32-byte line; found by linear address | 64-byte sectors: one tag, two lines, each with its own state; the second line is prefetched | DS 2.3 |
+| Replacement | Not compared | Code: least recently used; data: least recently allocated | DS 8.6 |
+| TLBs | 128 entries of 4 KB, 4 of 4 MB, shared | Code 64 entries, data 128 entries two-way | DS 2.3, ID table 19 |
+| Predecode | Five bits: start, end, opcode, ROP count | Distance to the next instruction | DS 2.3 |
+| Decode | Up to four ROPs from up to four instructions | Two short, **or** one long, **or** one vector instruction; always a group of four operations, filled with NOPs | DS 2.4 |
+| Waiting for operands | Reservation stations at each unit | One central scheduler: 24 operations in six groups of four | DS 2.5 |
+| Order | 16-entry reorder buffer | The scheduler itself | DS 2.5 |
+| Operations per clock | Four dispatched and retired | Four decoded, six issued, four retired | DS 2.2, 2.5 |
+| Renaming | Reorder buffer entries | 48 physical registers: 8 x86, 16 scratch, 24 rename | DS 2.2 |
+| Integer units | Two ALUs, one with the shifter | X: everything; Y: 16- and 32-bit ALU operations | DS 2.6 |
+| Memory units | Two load/store units | One load unit (2 clocks), one store unit, 7-entry store queue | OPT ch. 3 |
+| Branch prediction | One bit and a target in each half line | 8192-entry two-level history, 16 targets of 16 bytes, 16 return addresses, seven branches open | DS 2.7 |
+| x87 | Pipelined | Not pipelined: add and multiply take two clocks and start every two | DS table 1 |
+| MMX | None | All instructions, one multimedia unit | DS 9.2 |
+| Integer multiply | 4 clocks, pipelined | 2 to 3 clocks, not pipelined | OPT table 11 |
+| Clock ratios | 1.5, 1.75, 2 | 2 to 5.5 in steps of 0.5, by BF2 to BF0 | DS table 13 |
+| Pins gone | Has them | BUSCHK#, PEN#, IERR#, FRCMC#, R/S#, PRDY | DS ch. 5 lists none |
+| Pins new | BF1 and BF0 only | VCC2DET, BF2 | DS 5.50, 5.9 |
+| Machine check | Raised by BUSCHK# or parity | Never raised; the registers can only be written | DS 3.1 |
+| CR4 | VME, PVI, TSD, DE, PSE, MCE, GPE | The same without GPE | DS figure 19 |
+| Write allocate | By MSR ranges | By the last filled page, a valid sector, or a limit in WHCR | DS 8.7 |
+| Cache test registers | Array access through MSRs | None; TR12 can only disable the L1 caches | DS 3.1, BIOS p. 3 |
+| Test port | RUNBIST | HIGHZ; no RUNBIST | DS table 40 |
+| Self-test | Only when asked for at reset | Always after reset, about 295,000 processor clocks | DS 11.1 |
+
+## Structure
+
+The K6 has six pipeline stages (DS 2.2). This table is the contract for the RTL.
+
+| Part | Contract | Source |
+| --- | --- | --- |
+| Fetch | 16 bytes per clock from the code cache or branch target cache, anywhere within 32 bytes; a 16-byte buffer refilled by words and flushed at a taken branch | DS 2.4 |
+| Short decoders | Two; instructions up to 7 bytes, 0 to 2 operations each. x87 and MMX only in the first | DS 2.4 |
+| Long decoder | One instruction up to 11 bytes, up to 4 operations | DS 2.4 |
+| Vector decoder | First group from logic, the others from ROM; also exceptions and interrupts | DS 2.4 |
+| Instruction classes | Decode type and operations of every opcode as printed | DS tables 10 to 12 |
+| Scheduler | 24 operations; issues up to six per clock: load, store, X or MMX, Y, x87, branch; retires up to four, x86 instructions in order | DS 2.5 |
+| Integer Y | An operation that has to wait more than a clock leaves unit Y and is issued again, to X if that is free | OPT table 2, note 5 |
+| Load unit | Two clocks; hits pass an earlier miss; data comes from the store queue without delay | OPT ch. 3 |
+| Store unit | Address, then data; also LEA and the ESP update of PUSH, one clock | OPT ch. 3 |
+| Store queue | Seven entries of up to 64 bits | OPT ch. 3 |
+| Load immediate | Needs no unit; the value is ready at once | OPT table 2, note 3 |
+| Mispredicted branch | 1 to 4 clocks | OPT table 12 |
+| Bus | The seven states of DS figure 44, pipelined by NA#; burst order of DS table 21 | DS ch. 6 |
+
+## Identification and reset
+
+| Item | Model 6 | Model 7 | Source |
+| --- | --- | --- | --- |
+| EDX after reset, function 1 EAX | 056Xh | 057Xh | DS table 26, ID table 19 |
+| Function 1 EDX | 008001BFh | 008001BFh | ID table 19 |
+| Function 80000001h EAX, EDX | 066Xh, 008005BFh | 067Xh, 008005BFh | ID table 19 |
+| Function 80000005h EBX, ECX, EDX | 02800140h, 20020220h, 20020220h | the same | ID table 19 |
+| Name | "AMD-K6tm w/ multimedia extensions" | the same | ID table 19 |
+| Test port ID | X0560003h | X0570003h | DS table 39, DS part for Model 7 |
+
+INIT keeps the caches, x87, MMX, MSRs, and CR0.CD and NW, and drops a pending NMI (DS 7.4).
+
+## Inherited x86 rules
+
+The K5's specification lists the paging, mode-change and x87-error rules with
+sources and tests ([section](../../../amd_k5/amd_k5/spec/spec.md#inherited-x86-rules)).
+All of them apply. Each gets its test on the K6 in the milestone that builds the
+part, before that milestone counts as done. What changes for the K6:
+
+| Rule | Source |
+| --- | --- |
+| An MMX instruction with a pending x87 exception reports it first; EMMS and the x87 registers share their state | DS 9.3 |
+| CR4 bit 7 is reserved | DS figure 19 |
+| A code fetch miss writes back and invalidates the same line in the data cache; a data miss invalidates it in the code cache | DS 8.10 |
+
+## Contradictions and assumptions
+
+| No. | Question | Decision |
+| --- | --- | --- |
+| C1 | DS ch. 24 gives only Model 7 EFER, STAR, SYSCALL and SYSRET. BIOS p. 2 says that Models 6 and 7 have the same six MSRs and that STAR came with Model 8. ID table 19 leaves the SYSCALL bit (11) clear in both but sets bit 10 | **Open.** Proposal: follow the data sheet, the only one that describes the part itself, and return the CPUID values as printed |
+| C2 | OPT describes two multimedia pipes, DS one | One. OPT covers the K6-2 as well |
+| C3 | ADC and SBB: short or long decode in DS table 10, vector in OPT table 6 | **Open.** Proposal: the data sheet, as for C1. It affects clocks, not results |
+| C4 | Encodings misprinted in DS: JB (71h), LMSW (/4), FSTP to 80-bit memory (D9h), PACKSSWB from memory (64h), FDIVR and FSUBR register forms, MOVSD and MOVSW exchanged, MMX shifts by memory printed as register forms | The architectural encodings; found because two instructions shared one encoding, or by comparing with OPT |
+| C5 | DS table 12 lists PSRAQ (0Fh E3h, and 0Fh 73h /4); OPT does not, and MMX has no such instruction | Invalid opcode |
+| C6 | MOVD from an integer register: store and mload in DS, meu in OPT | DS. It affects clocks only |
+| A1 | The PLL is outside the RTL, as in the K5 | |
+| A2 | AMD does not publish the history algorithm of the branch predictor | To be chosen and marked in the RTL |
+| A3 | AMD does not publish the encoding of RISC86 operations or the ROM | Own encoding; the operation *types* follow DS tables 10 to 12 |
+
+## Not modelled
+
+Analog behaviour, errata, and equality with silicon in anything the documents do
+not state.
