@@ -361,7 +361,7 @@ H_SFT:      nfc_load, src=DZ, dest=1
 
 ; ---------------------------------------------------------------- law
 @org 0x5C1
-H_LAW:      seq=CJP, cc=IR_IND, next=LAW_NEG
+H_LAW:      seq=CJP, cc=IR_A12, next=LAW_NEG          ; law i: complement (IR bit 5 is not an indirect request here)
             a=ZERO, b=AC, d=ADDR, src=DZ, fn=ADD, cn=0, dest=3, seq=JMAP, next=F0
 LAW_NEG:    a=ZERO, b=AC, d=ADDR, d_inv, src=DZ, fn=ADD, cn=0, dest=3, seq=JMAP, next=F0
 

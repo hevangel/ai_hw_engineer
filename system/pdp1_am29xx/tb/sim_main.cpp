@@ -35,7 +35,8 @@ static unsigned ctl_word = 0;
 static int pen_x = -1, pen_y = -1;
 static std::string tape_path;
 static FILE *ptp_fp = nullptr;   // --ptp: punched frames
-static FILE *tty_fp = nullptr;   // --tty: typewriter codes, one 6-bit code per byte
+static FILE *tty_fp = nullptr;
+static FILE *dpy_fp = nullptr;   // --dpy: Type 30 points, "x y intensity" per plot   // --tty: typewriter codes, one 6-bit code per byte
 static long stop_pc = -1;
 static std::vector<uint32_t> drum(131072, 0);
 static std::vector<uint32_t> dtape(578 * 256, 0);
@@ -117,6 +118,8 @@ struct Machine {
     feed_io();
     top->tick_i = (tick_every && (++tick_cnt % tick_every) == 0);
     clock_cycle();
+    if (top->dpy_stb_o && dpy_fp)
+      std::fprintf(dpy_fp, "%d %d %d\n", (int)top->dpy_x_o, (int)top->dpy_y_o, (int)top->dpy_int_o);
     if (top->dpy_stb_o) {
       plots.push_back({(int)top->dpy_x_o, (int)top->dpy_y_o, (int)top->dpy_int_o});
       if (plots.size() > 20000) plots.erase(plots.begin(), plots.begin() + 10000);
@@ -224,6 +227,7 @@ int main(int argc, char **argv) {
     else if (a == "--memout" && i + 1 < argc) memout_path = argv[++i];
     else if (a == "--lpt" && i + 1 < argc) lpt_fp = std::fopen(argv[++i], "wb");
     else if (a == "--ptp" && i + 1 < argc) ptp_fp = std::fopen(argv[++i], "wb");
+    else if (a == "--dpy" && i + 1 < argc) dpy_fp = std::fopen(argv[++i], "w");
     else if (a == "--tty" && i + 1 < argc) tty_fp = std::fopen(argv[++i], "wb");
     else if (a == "--sbs-every" && i + 1 < argc) sbs_every = std::strtoul(argv[++i], nullptr, 0);
     else if (a == "--batch") batch = true;

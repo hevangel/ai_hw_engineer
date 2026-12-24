@@ -357,7 +357,7 @@ module pdp1_uc (
       12'h5b1: word_o = 104'h000e008e000000000002000000;  // H_SFT nfc_load, src=DZ, dest=1
       12'h5b2: word_o = 104'h00234080000000000000000000;  //  seq=CJP, cc=NFC_ZERO, next=F0
       12'h5b3: word_o = 104'h0002008e0000000000000c0000;  //  seq=JMAP, disp=OPX, src=DZ, dest=1
-      12'h5c1: word_o = 104'h5c331080000000000000000000;  // H_LAW seq=CJP, cc=IR_IND, next=LAW_NEG
+      12'h5c1: word_o = 104'h5c33f080000000000000000000;  // H_LAW seq=CJP, cc=IR_A12, next=LAW_NEG
       12'h5c2: word_o = 104'h0022018e801400000000000000;  //  a=ZERO, b=AC, d=ADDR, src=DZ, fn=ADD, cn=0, dest=3, seq=JMAP, next=F0
       12'h5c3: word_o = 104'h0022018e801600000000000000;  // LAW_NEG a=ZERO, b=AC, d=ADDR, d_inv, src=DZ, fn=ADD, cn=0, dest=3, seq=JMAP, next=F0
       12'h5d1: word_o = 104'h0002008e000000000000080000;  // H_IOT seq=JMAP, disp=DEV, src=DZ, dest=1
