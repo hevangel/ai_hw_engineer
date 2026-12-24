@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Read the opcode tables 10 to 12 of AMD 20695H into JSON for the decoder test.
+"""Read the opcode tables 10 to 12 of AMD 20695H for the decoder test.
 
 usage: read_tables.py TEXT OUT      TEXT: pdftotext -layout of the data sheet
+
+OUT gets one line per row: bytes, mod r/m pattern, decode type, operations.
+Rows in FIX are corrected as listed in the specification (C4, C5).
 """
-import json
 import re
 import sys
 
@@ -14,6 +16,36 @@ ROW = re.compile(
     r"^ {0,3}(?P<name>[A-Z][A-Z0-9]*\b.*?) {2,}(?P<b1>%s)(?P<mid>.*?)"
     r"\b(?P<type>short|long|vector)\b(?P<ops>.*)$" % HEX)
 MODRM = re.compile(r"\b(?:11|mm|xx)-(?:[01x]{3})-(?:[01x]{3})\b")
+
+
+# Instruction name pattern: (bytes, mod r/m) in place of the printed ones; None: no such instruction
+FIX = [
+    (r"JB/JNAE short", "72", "-"),
+    (r"LMSW mreg", "0F 01", "11-110-xxx"),
+    (r"LMSW mem", "0F 01", "mm-110-xxx"),
+    (r"FSTP mem80", "DB", "mm-111-xxx"),
+    (r"PACKSSWB mmreg, mem", "0F 63", "mm-xxx-xxx"),
+    (r"FDIVR ST\(0\), ST", "D8", "11-111-xxx"),
+    (r"FDIVR ST\(I\), ST", "DC", "11-110-xxx"),
+    (r"FSUBR ST\(0\), ST", "D8", "11-101-xxx"),
+    (r"FSUBR ST\(i\), ST", "DC", "11-100-xxx"),
+    (r"FABS", "D9 E1", "-"),
+    (r"FST ST\(i\)", "DD", "11-010-xxx"),
+    (r"PS[LR][LA][WDQ] mmreg, mem", None, "mm-xxx-xxx"),
+    (r"PSRAQ", None, None),
+]
+
+
+def fix(row):
+    for pattern, code, modrm in FIX:
+        if re.match(pattern, row["name"]):
+            if modrm is None:
+                return None
+            row["bytes"] = code.split() if code else row["bytes"]
+            row["modrm"] = None if modrm == "-" else modrm
+            if row["name"].startswith("PS") and "mem" in row["name"]:
+                row["ops"] = ["mload", "meu"]
+    return row
 
 
 def main():
@@ -41,7 +73,6 @@ def main():
                      "bytes": [m["b1"][:2]] + [b[:2] for b in second],
                      "modrm": modrm[0] if modrm else None,
                      "type": m["type"], "ops": ops})
-    json.dump(rows, open(sys.argv[2], "w"), indent=0)
     for t in (10, 11, 12):
         print("table", t, sum(r["table"] == t for r in rows), "rows")
     print(len(odd), "lines not understood")
@@ -57,6 +88,13 @@ def main():
         if key in seen and seen[key]["name"].split()[0] != r["name"].split()[0]:
             print("same encoding:", seen[key]["name"], "|", r["name"], key)
         seen.setdefault(key, r)
+
+    rows = [r for r in map(fix, rows) if r]
+    with open(sys.argv[2], "w") as out:
+        out.write("# AMD 20695H tables 10 to 12 with corrections, made by read_tables.py\n")
+        for r in rows:
+            out.write(" | ".join([" ".join(r["bytes"]), r["modrm"] or "-", r["type"],
+                                  " ".join(r["ops"]) or "-", r["name"]]) + "\n")
 
 
 main()

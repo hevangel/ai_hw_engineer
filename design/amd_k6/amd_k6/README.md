@@ -1,6 +1,7 @@
 # AMD-K6 (Models 6 and 7)
 
-**State: specification and plans only. There is no RTL yet.**
+**State: the predecoder and the instruction decoder exist and are tested.
+The rest of the processor is specified and planned.**
 
 The K6 came out in 1997. *Microprocessor Report* of
 [28 October 1996](https://www.cecs.uci.edu/~papers/mpr/MPR/ARTICLES/101406.PDF)
@@ -12,3 +13,11 @@ idea of splitting x86 instructions into simple operations are common to both.
 - [Specification](spec/spec.md), with a comparison to the K5
 - [Implementation plan](plans/implementation_plan.md)
 - [Test plan](plans/testplan.md)
+- [Results so far](report/final_report.md)
+
+```sh
+design/amd_k6/amd_k6/scripts/run_all.sh
+```
+
+This needs Verilator, Python and a Yosys with `read_slang`. `run_sim.sh` installs
+Unicorn and Capstone into `work/` if Python does not have them.

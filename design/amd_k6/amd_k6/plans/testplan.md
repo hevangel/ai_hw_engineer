@@ -2,6 +2,8 @@
 
 | Check | Oracle |
 | --- | --- |
+| Length of each opcode in all size combinations | Capstone |
+| Meaning of the decoded operations | An interpreter of the operations against Unicorn |
 | Decode type and operations of each opcode | DS tables 10 to 12, read from the document by `tb/read_tables.py` (805 rows; two IMUL rows by hand), with corrections C4 and C5 |
 | Clocks of short sequences | The sample tables of OPT ch. 3, clock by clock |
 | Integer programs, every retired instruction | Unicorn |

@@ -9,6 +9,7 @@
 | BIOS | [21329L](https://www.ardent-tool.com/CPU/docs/AMD/K6/21329l.pdf), BIOS Design Application Note, December 1999 |
 | ID | [20734N](https://www.ardent-tool.com/CPU/docs/AMD/recognition/20734n.pdf), Processor Recognition, August 1999 |
 | SYS | [21086C](https://www.ardent-tool.com/CPU/docs/AMD/21086.pdf), SYSCALL and SYSRET, May 1998 |
+| PAT | [US 5,926,642](https://patents.google.com/patent/US5926642A/en), RISC86 Instruction Set, by J. G. Favor of AMD. It describes the core in detail. Where its sizes differ from DS (three short decoders, eight return addresses), DS holds |
 | MPR | [Microprocessor Report 10-14](https://www.cecs.uci.edu/~papers/mpr/MPR/ARTICLES/101406.PDF), 28 October 1996 |
 
 ## Differences from the K5
@@ -22,7 +23,7 @@ K5 values are from its [specification](../../../amd_k5/amd_k5/spec/spec.md).
 | Cache organization | A tag for each 32-byte line; found by linear address | 64-byte sectors: one tag, two lines, each with its own state; the second line is prefetched | DS 2.3 |
 | Replacement | Not compared | Code: least recently used; data: least recently allocated | DS 8.6 |
 | TLBs | 128 entries of 4 KB, 4 of 4 MB, shared | Code 64 entries, data 128 entries two-way | DS 2.3, ID table 19 |
-| Predecode | Five bits: start, end, opcode, ROP count | Distance to the next instruction | DS 2.3 |
+| Predecode | Five bits: start, end, opcode, ROP count | Five bits: distance to the next instruction (three), length depends on the D bit, mod r/m byte present | DS 2.3, PAT |
 | Decode | Up to four ROPs from up to four instructions | Two short, **or** one long, **or** one vector instruction; always a group of four operations, filled with NOPs | DS 2.4 |
 | Waiting for operands | Reservation stations at each unit | One central scheduler: 24 operations in six groups of four | DS 2.5 |
 | Order | 16-entry reorder buffer | The scheduler itself | DS 2.5 |
@@ -64,6 +65,23 @@ The K6 has six pipeline stages (DS 2.2). This table is the contract for the RTL.
 | Mispredicted branch | 1 to 4 clocks | OPT table 12 |
 | Bus | The seven states of DS figure 44, pipelined by NA#; burst order of DS table 21 | DS ch. 6 |
 
+## Decoding
+
+These rules decide which instructions decode together. `tb/test_decode.py` has a
+case for each.
+
+| Rule | Source |
+| --- | --- |
+| The length for the second decoder comes from predecode bits. There are none if the length needs more than three bytes, bytes of the next line, exceeds seven, or for `[ESI]` without displacement (its code means a 16-bit address in 16-bit code) | OPT ch. 5 |
+| Without predecode bits an instruction is long decoded; MMX and x87 instructions are vector decoded | OPT ch. 5 |
+| In 16-bit code, an instruction whose length depends on the D bit decodes alone | PAT |
+| A branch ends the clock, taken or not | PAT |
+| MMX, x87, ADC and SBB need the first decoder | DS 2.4, PAT |
+| One prefix and its instruction decode in one clock. With more prefixes each takes a clock. 0Fh is no prefix | OPT table 10 |
+| LOCK, and REP with a string instruction, force a vector decode | PAT |
+| The vector decoder passes the immediate in t2, displacement in t1, address in t6 and the next EIP in t7 | PAT |
+| Branch history: 8192 two-bit counters, indexed by four address bits and the last nine directions | PAT |
+
 ## Identification and reset
 
 | Item | Model 6 | Model 7 | Source |
@@ -99,10 +117,16 @@ part, before that milestone counts as done. What changes for the K6:
 | C3 | ADC and SBB: short or long decode in DS table 10, vector in OPT table 6 | **Open.** Proposal: the data sheet, as for C1. It affects clocks, not results |
 | C4 | Encodings misprinted in DS: JB (71h), LMSW (/4), FSTP to 80-bit memory (D9h), PACKSSWB from memory (64h), FDIVR and FSUBR register forms, MOVSD and MOVSW exchanged, MMX shifts by memory printed as register forms | The architectural encodings; found because two instructions shared one encoding, or by comparing with OPT |
 | C5 | DS table 12 lists PSRAQ (0Fh E3h, and 0Fh 73h /4); OPT does not, and MMX has no such instruction | Invalid opcode |
-| C6 | MOVD from an integer register: store and mload in DS, meu in OPT | DS. It affects clocks only |
+| C6 | MOVD between MMX and integer registers: store and load operations in DS, meu in OPT for one direction | DS, through the emulation memory segment of PAT |
+| C7 | DS table 10: shifts, ADC and SBB of 16 and 32 bits are "alu", which either unit could run. DS 2.6 gives shifts to unit X only and does not list ADC and SBB for unit Y; PAT runs flag-reading operations in X | Unit X |
+| C8 | LEA: "load, alu" in both tables, but the store unit in DS 2.6 and OPT table 1 | One store unit operation |
+| C9 | CMP register, imm8: long with "load, alu", as for memory | Long, one alu operation; there is nothing to load |
+| C10 | x87 rows: FLDENV as short with two operations although it reads 28 bytes; FIST and FISTP with a load; FLD ST(i) and FLD1 with a load; FST ST(i) as a store | FLDENV is vector decoded; FIST converts, then stores; the register forms are one float operation |
 | A1 | The PLL is outside the RTL, as in the K5 | |
-| A2 | AMD does not publish the history algorithm of the branch predictor | To be chosen and marked in the RTL |
-| A3 | AMD does not publish the encoding of RISC86 operations or the ROM | Own encoding; the operation *types* follow DS tables 10 to 12 |
+| A2 | Encodings that PAT leaves out: x87 and MMX operations, BSWAP, source size of MOVZX and MOVSX | Own, marked in `src/k6_pkg.sv`. PAT prints one code for sign and zero extension |
+| A3 | The contents of the microcode ROM are not published | Own microcode in the operation format of PAT |
+| A4 | How a short operation gets a 32-bit displacement and immediate. PAT puts them in extra LIMM operations, which would make many instructions long that DS lists as short | They travel beside the operation, in the scheduler field that PAT names DestVal |
+| A5 | A flag-reading instruction behind a single prefix | May use the second decoder; nothing precedes it in that clock |
 
 ## Not modelled
 

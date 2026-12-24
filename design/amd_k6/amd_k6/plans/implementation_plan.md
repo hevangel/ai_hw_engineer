@@ -5,9 +5,11 @@ caches, load and store path, x87 timing and microcode differ in structure.
 Test programs, the PC board and the reference comparisons of the K5 are reused.
 These were not derived from the K5's RTL.
 
+**State:** step 1 is done. Results are in the [report](../report/final_report.md).
+
 | Step | Content | Done when |
 | --- | --- | --- |
-| 1 | Package, operation format, the DS decode tables as data, short, long and vector decoders | Every opcode of DS tables 10 to 12 decodes to the printed type and operations |
+| 1 | Package, operation format, predecode, short, long and vector decoders | Every opcode of DS tables 10 to 12 decodes to the printed type and operations |
 | 2 | Scheduler with renaming, units X and Y, branch unit | Proofs of issue, renaming and in-order retirement; OPT table 2 clock by clock |
 | 3 | Sectored caches, TLBs, load and store units, store queue | Random programs with paging and self-modifying code match Unicorn |
 | 4 | Bus unit and pins | Proof against DS figure 44; the K5's bus monitor adapted to DS ch. 6 |
