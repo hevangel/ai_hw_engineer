@@ -154,15 +154,45 @@ module tb_replay;
     `include "p5_start.svh"
 
     task automatic read_fpu_row(input integer f, output integer row, output logic [31:0] cw, sw, tag,
-                                output logic [79:0] regs [8]);
+                                output logic [7:0][79:0] regs);
         if ($fscanf(f, "%h %h %h %h", row, cw, sw, tag) != 4) row = -1;
-        else for (int i = 0; i < 8; i++) if ($fscanf(f, "%h", regs[i]) != 1) $fatal(1, "short disk.fpu row");
+        else for (int i = 0; i < 8; i++) begin
+            logic [79:0] v;
+            if ($fscanf(f, "%h", v) != 1) $fatal(1, "short disk.fpu row");
+            regs[i] = v;
+        end
     endtask
 
     task automatic tick;
         #5 clk = 1;
         #5 clk = 0;
         #1;
+    endtask
+
+    // x87 state of the last x87 row that retired, not compared yet
+    integer ffd = 0, fpu_row = -1, fpu_checks = 0, fpu_merged = 0, fpu_piped = 0, fpu_pairs = 0, w_row;
+    logic [31:0] e_fcw, e_fsw, e_ftag, w_fcw, w_fsw, w_ftag;
+    logic [7:0][79:0] e_st, w_st;
+    logic w_valid = 0;
+    task automatic take_fpu_row;
+        if (w_valid) fpu_merged++;
+        w_valid = 1;
+        w_row = fpu_row; w_fcw = e_fcw; w_fsw = e_fsw; w_ftag = e_ftag; w_st = e_st;
+        read_fpu_row(ffd, fpu_row, e_fcw, e_fsw, e_ftag, e_st);
+    endtask
+    task automatic check_fpu;
+        if (w_valid) begin
+            if (dut.core.fpu_fcw != w_fcw[15:0] || dut.core.fpu_fsw != w_fsw[15:0] ||
+                dut.core.fpu.tagword != w_ftag[15:0] || dut.core.fpu_st != w_st) begin
+                $display("step %0d, checked at PC %h: x87 FCW %h FSW %h tags %h, expected %h %h %h", w_row, pc,
+                         dut.core.fpu_fcw, dut.core.fpu_fsw, dut.core.fpu.tagword, w_fcw[15:0], w_fsw[15:0], w_ftag[15:0]);
+                for (int i = 0; i < 8; i++) $display("   R%0d %h expected %h%s", i, dut.core.fpu_st[i], w_st[i],
+                                                     dut.core.fpu_st[i] != w_st[i] ? "  <--" : "");
+                $fatal(1, "x87 state mismatch");
+            end
+            fpu_checks++;
+            w_valid = 0;
+        end
     endtask
 
     // One reference row
@@ -225,9 +255,6 @@ module tb_replay;
         logic [31:0] stop;
         logic [7:0] stop_op;
         logic [63:0] split_value;
-        integer ffd, fpu_row, fpu_checks;
-        logic [31:0] e_fcw, e_fsw, e_ftag;
-        logic [79:0] e_st [8];
         integer ifd, irq_row, irq_count;
         logic [31:0] irq_vector;
         logic after_halt, single;
@@ -263,7 +290,6 @@ module tb_replay;
         // row FCW FSW tag-word, then physical registers R0..R7.
         ffd = $fopen({dir, "/disk.fpu"}, "r");
         fpu_row = -1;
-        fpu_checks = 0;
         if (ffd != 0) read_fpu_row(ffd, fpu_row, e_fcw, e_fsw, e_ftag, e_st);
         after_halt = 0;
         tick();
@@ -340,14 +366,17 @@ module tb_replay;
                     else begin next_transfer(n); io_value = m_val[31:0]; end
                     #1;
                 end
+                // The status of pipelined x87 instructions is final when the FPU
+                // is idle, and that is before any other kind of x87 instruction.
+                if (dut.core.fpu_idle) check_fpu();
                 if (retire) break;
                 tick();
                 cycles++;
             end
             // Pipe transfers of the retiring instruction(s)
             if (dut.p_use[0]) begin
-                if (dut.core.uux.mrd) transfer(n, 1'b0, dut.p_addr[0], 4'd1 << dut.p_size[0], {32'b0, dut.p_rdata[0]});
-                if (dut.core.uux.mwr) transfer(n, 1'b1, dut.p_addr[0], 4'd1 << dut.p_size[0], {32'b0, dut.p_wdata[0]});
+                if (dut.core.uux.mrd) transfer(n, 1'b0, dut.p_addr[0], 4'd1 << dut.p_size[0], {dut.p_rhi, dut.p_rdata[0]});
+                if (dut.core.uux.mwr) transfer(n, 1'b1, dut.p_addr[0], 4'd1 << dut.p_size[0], {dut.p_whi, dut.p_wdata[0]});
             end
             done_u = transactions;
             if (pc != r.pc || next_pc != r.next || op != r.op)
@@ -373,6 +402,7 @@ module tb_replay;
                     hi[16*i +: 16] = dut.core.R_u[i][31:16];
                 end
                 compare(n, r, dut.core.ueip, dut.core.fl_u, lo, hi, done_u);
+                if (n == fpu_row) take_fpu_row();
                 n++;
                 read_row(n, r2);
                 r = r2;
@@ -384,6 +414,7 @@ module tb_replay;
                     $fatal(1, "step %0d (V) expected PC %h op %h next %h, got PC %h op %h next %h",
                            n, r.pc, r.op, r.next, dut.core.vx.pc, dut.core.vx.first, dut.core.next_v);
             end
+            if (dut.core.x_fire) begin fpu_piped++; if (dut.core.x_xch) fpu_pairs++; end
             tick();
             cycles++;
             compare(n, r, eip_out, eflags_out, gpr, gpr_hi, transactions);
@@ -404,24 +435,15 @@ module tb_replay;
                     #1;
                 end
             end
-            if (n == fpu_row) begin
-                logic bad;
-                bad = dut.core.fpu_fcw != e_fcw[15:0] || dut.core.fpu_fsw != e_fsw[15:0] || dut.core.fpu.tagword != e_ftag[15:0];
-                for (int i = 0; i < 8; i++) if (dut.core.fpu_st[i] != e_st[i]) bad = 1;
-                if (bad) begin
-                    $display("step %0d PC %h op %h: x87 FCW %h FSW %h tags %h, expected %h %h %h", n, r.pc, r.op,
-                             dut.core.fpu_fcw, dut.core.fpu_fsw, dut.core.fpu.tagword, e_fcw[15:0], e_fsw[15:0], e_ftag[15:0]);
-                    for (int i = 0; i < 8; i++) $display("   R%0d %h expected %h%s", i, dut.core.fpu_st[i], e_st[i],
-                                                         dut.core.fpu_st[i] != e_st[i] ? "  <--" : "");
-                    $fatal(1, "x87 state mismatch");
-                end
-                fpu_checks++;
-                read_fpu_row(ffd, fpu_row, e_fcw, e_fsw, e_ftag, e_st);
-            end
+            if (n == fpu_row) take_fpu_row();
+            if (dut.core.fpu_idle) check_fpu();
             if (frame_every > 0 && n / frame_every != (n + 1) / frame_every) dump_frame();
             if (progress > 0 && n / progress != (n + 1) / progress)
                 $display("progress %0d retirements, %0d transfers, PC %h", n + 1, transactions, r.pc);
         end
+        // Finish pipelined x87 instructions, but do not run past the archive.
+        for (int i = 0; i < 200 && !dut.core.fpu_idle && !retire; i++) tick();
+        if (dut.core.fpu_idle) check_fpu();
         // Memory through the data cache equals the reference image.
         begin
             integer bad;
@@ -435,7 +457,8 @@ module tb_replay;
         dump_frame();
         if ($test$plusargs("text")) print_text();
         if (frames_on) $display("VGA frames written: %0d", frame_count);
-        if (ffd != 0) $display("x87 state checks: %0d", fpu_checks);
+        if (ffd != 0) $display("x87 state checks: %0d, and %0d results checked with a later one; %0d pipelined, %0d with FXCH",
+                               fpu_checks, fpu_merged, fpu_piped, fpu_pairs);
         $display("clocks %0d, pairs %0d, near branches %0d, mispredicted %0d, bus cycles %0d, bursts %0d, locked %0d, BOFF# %0d",
                  cycles, pairs, jumps, misses, n_cycles, n_bursts, n_locked, n_boff);
         if (count != limit) begin
