@@ -671,7 +671,7 @@ def k5fault():
     p.fault("down.16.low", "mov al, fs:[0x2fff]", 13)
     p.fault("down.16.high", "mov al, fs:[0x10000]", 13)
     # An unmasked x87 exception that is found after the operation: the next waiting instruction reports it,
-    # also one that is ready to retire in the same clock. SDG 20007E sec. 3.4; CR0.NE = 1.
+    # also one that is ready to retire in the same clock. TRM p. 5-63 and 5-79; CR0.NE = 1.
     p.emit("mov eax, cr0", "mov edi, eax", "or eax, 0x20", "mov cr0, eax", f"mov dword ptr [{C + 16:#x}], 0x31f", f"mov dword ptr [{C + 20:#x}], 3")
     for name, setup, op, status in (("div", ["fld1", f"fidiv dword ptr [{C + 20:#x}]", "fld1"], b"\xd8\xf1", 0xa0), ("sqrt", [f"fild dword ptr [{C + 20:#x}]"], b"\xd9\xfa", 0xa0),
                                     ("sin", ["fld1"], b"\xd9\xfe", 0xa0), ("sincos", ["fld1"], b"\xd9\xfb", 0xa0), ("tan", ["fld1"], b"\xd9\xf2", 0xa0)):
@@ -680,7 +680,48 @@ def k5fault():
             p.fault(f"mf.{name}{wait}", op + second, 16, at=p.here + 20 + len(op))
             p.emit("fnstsw ax", "and eax, 0xff", "fninit")
             p.check(f"mf.{name}{wait}.status", "eax", status)
-    p.emit("mov cr0, edi")
+    # FERR# goes low at the next waiting instruction, whatever NE and IGNNE# are, and high again after
+    # FNCLEX, FNINIT, FNSAVE and FNSTENV (TRM p. 5-63, 5-79).
+    def ferr(name, low):
+        p.emit(*common.out(0xd8, 0), "mov edx, 0xf0", "in eax, dx", "and eax, 0x2000000")
+        p.check(name, "eax", 0 if low else 0x2000000)
+    p.emit("mov eax, cr0", "and eax, 0xffffffdf", "mov cr0, eax", *common.out(0xec, 5), f"mov dword ptr [{C + 16:#x}], 0x37b")
+    for name, clear in (("fnclex", "fnclex"), ("fninit", "fninit"), ("fnsave", f"fnsave [{C + 0x40:#x}]"), ("fnstenv", f"fnstenv [{C + 0x40:#x}]")):
+        p.emit("fninit", f"fldcw [{C + 16:#x}]", "fldz", "fld1", b"\xd8\xf1")
+        ferr(f"ferr.{name}.before", False)
+        p.emit("fwait")
+        ferr(f"ferr.{name}.ignne", True)
+        p.emit(clear)
+        ferr(f"ferr.{name}.after", False)
+    # FLDCW, FLDENV and FRSTOR end it when they mask the exception or load a state without one.
+    p.emit("fninit", f"fnstenv [{C + 0x40:#x}]", f"fnsave [{C + 0x80:#x}]", f"mov dword ptr [{C + 20:#x}], 0x37f")
+    for name, clear in (("fldcw", f"fldcw [{C + 20:#x}]"), ("fldenv", f"fldenv [{C + 0x40:#x}]"), ("frstor", f"frstor [{C + 0x80:#x}]")):
+        p.emit("fninit", f"fldcw [{C + 16:#x}]", "fldz", "fld1", b"\xd8\xf1", "fwait")
+        ferr(f"ferr.{name}.ignne", True)
+        p.emit(clear)
+        ferr(f"ferr.{name}.after", False)
+    # NE = 1: #MF and FERR# together, with IGNNE# high
+    p.emit(*common.out(0xec, 7), "mov eax, cr0", "or eax, 0x20", "mov cr0, eax", "fninit", f"fldcw [{C + 16:#x}]", "fldz", "fld1", b"\xd8\xf1")
+    p.fault("ferr.ne", b"\x9b", 16)
+    ferr("ferr.ne.low", True)
+    p.emit("fninit", "mov eax, cr0", "and eax, 0xffffffdf", "mov cr0, eax")
+    # With NE = 0 and IGNNE# high the instruction waits; an NMI ends the wait, and here clears the exception.
+    nmi = p.own.here
+    p.own.emit("push eax", "mov eax, [esp + 4]", f"mov ss:[{C + 24:#x}], eax", "pop eax", "fnclex", "iretd")
+    p.idt[2] = common.gate(CODE0, nmi, 0x8e)
+    p.emit("fninit", *common.out(0xec, 7), f"fldcw [{C + 16:#x}]", f"mov dword ptr [{C + 24:#x}], 0", "fldz", "fld1", *common.out(0xe4, 20), b"\xd8\xf1")
+    wait = p.here
+    p.emit("fwait")
+    p.check_mem("mf.wait.nmi.eip", C + 24, wait)
+    p.emit("fninit")
+    # x87 instructions with EM or TS, and FWAIT only with MP and TS, raise #NM (486 PRM 9.9.7)
+    for bits in range(8):
+        p.emit("mov eax, edi", "and eax, 0xfffffff1", f"or eax, {bits << 1:#x}", "mov cr0, eax")
+        mp, em, ts = bits & 1, bits >> 1 & 1, bits >> 2
+        for name, code, trap in (("esc", b"\xd9\xe8", em | ts), ("fnstsw", b"\xdf\xe0", em | ts), ("fwait", b"\x9b", mp & ts)):
+            if trap: p.fault(f"nm.{name}{bits}", code, 7)
+            else: p.emit(code)
+    p.emit("mov cr0, edi", "fninit")
     p.emit(f"mov eax, {DATA0:#x}", "mov es, ax", "mov fs, ax", "xor eax, eax", "mov cr4, eax")
     return p.build()
 

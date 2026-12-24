@@ -23,6 +23,12 @@ By x87 programs with unmasked exceptions, compared with the host processor:
    or double denormal did not push its value. FXTRACT with a full stack wrote
    ST0. FSCALE wrapped around when even the adjusted exponent was out of range.
 
+By writing down the inherited x86 rules in the specification, each with its source
+and its test:
+
+6. FERR# stayed high while IGNNE# was low. AMD's manual (18524C p. 5-63) says that
+   IGNNE# does not affect it.
+
 ## Root cause
 
 1. `src/k5_fetch.sv` looked lines up in two places. The one that delivers bytes
@@ -32,6 +38,10 @@ By x87 programs with unmasked exceptions, compared with the host processor:
    flags of the clock before. Instructions of two x87 results met their own
    exception, and an instruction in the same clock met none.
 5. `src/k5_fpu.sv` cancelled the result but not the flags.
+6. FERR# was tied to waiting or to #MF, not to meeting the exception.
+
+The manuals state nearly all of these rules. The K5 specification did not: it covered
+what is new in the K5 and took the ordinary x86 rules as known.
 
 ## Why verification did not catch it
 
@@ -52,6 +62,8 @@ those three with their sources.
 
 ## Prevention
 
+- The specification has a section *Inherited x86 rules*: paging, changes of mode and
+  x87 errors, with source and test for each. Rules without a test are marked.
 - `run_sim.sh` runs the protection cases, also with random bus timing, and 800
   short x87 programs in which a third of the instructions run with random masks.
 - `k5fault` checks the exact address of #MF after five instructions and three

@@ -104,6 +104,62 @@ tri-state. `pll_clk` is not a pin: it is the multiplied clock (A1).
 | Flush acknowledge | EFh | 0 |
 | Branch trace message | DFh | SDG table 4-4 |
 
+## Inherited x86 rules
+
+Rules that the K5 shares with the 486 and Pentium and that its new core has to
+keep. *PRM* is Intel's 486 programmer's manual, *PM* the Pentium manual
+(241430-004), *TRM* AMD 18524C. Tests with a dot are checks in `k5fault` or
+`k5page` (`tb/k5_programs.py`), or cases (**c**) of
+`../../i486_reference/tb/privilege`; a star stands for a group. This list covers
+paging, mode changes and x87 errors, where the escaped defects were. It is not a
+list of all x86 rules.
+
+### Paging
+
+| Rule | Source | Test |
+| --- | --- | --- |
+| A page that is not present faults; the error code gives P, W/R and U/S, CR2 the address | PRM 6.8, 9.9.14 | `np.*`, `user.np.*` |
+| CPL 3 may not read, write or fetch from a supervisor page, also when its line is in the cache, a prefetch buffer or a TLB | PRM 6.8 | `user.super.*`, `user.super.prefetched*`, **c** `page.user-*` |
+| Directory and table entry combine: the stricter one counts | PRM 6.8.2 | `dir.super*`, `dir.ro*`, **c** `page.user-pde-supervisor` |
+| CPL 3 may not write a read-only page; CPL 0 only if CR0.WP = 0 | PRM 6.8.3 | `user.ro.store*`, `wp.*`, **c** `page.kernel-writes-read-only-*` |
+| Descriptor tables, TSS and inner stacks are accessed as supervisor at every CPL | PRM 6.8.3 | `ldt.user*`, **c** `page.system-table-supervisor-*` |
+| V86 mode counts as CPL 3 | PRM 6.8 | **c** `page.v86-reads-supervisor` |
+| 4-Mbyte pages follow the same rules | PM 11.3.3, 12.8 | `big.*`, **c** `page.4mb-*` |
+| Both parts of a split access are checked before anything is written | PRM 9.9.14 (restart) | `np.split.*`, **c** `x87.page-split-store` |
+| Registers and x87 state are as before the instruction; REP goes on where it stopped | PRM 9.9.14 | `keep.*`, `rep.*`, `fpu.*`, `user.push*.esp` |
+| A wrong path raises no fault | TRM ch. 2 | `wrong.load` |
+| A is set by every access, D by a write that is allowed | PRM 5.3 | `ad.*`, `big.accessed`, `big.dirty` |
+| A translation lives until CR3 is written or INVLPG; a global one survives CR3 | PRM 5.3, SDG p. 9 to 11 | `local.*`, `global.*`, `big.invlpg.*` |
+| A fault while #PF is delivered is #DF; a fault then is shutdown | PRM 9.9.8 | `double*`, **c** `df.*` |
+
+### Changes of mode and privilege
+
+| Rule | Source | Test |
+| --- | --- | --- |
+| The new EIP is checked against the new CS limit before the change, FFFFh for V86 mode | PRM IRET, RET, CALL, JMP | **c** `v86.iretd-eip-over-ffff`, `limit.*`, `seg.code-limit-jmp-far` |
+| IRETD at CPL 0 enters V86 mode; at CPL 3 it leaves VM and IOPL alone | PRM IRET, 8.3.1 | **c** `ctl.v86-entry`, `xfer.iret-vm-image-at-cpl3`, `iopl0.iret-raises-iopl` |
+| A return to an outer level checks SS and clears DS to GS if they are more privileged | PRM RET, IRET | **c** `ret.*`, `xfer.*-outer-nulls-ds` |
+| A gate to an inner level takes SS:ESP from the TSS and checks it | PRM CALL, INT | **c** `inner.*`, `xfer.call-gate-*` |
+| V86 interrupts push the frame of figure 23-3 and need a CPL 0 handler | PRM 23.3 | **c** `v86.frame`, `v86.int-to-handler-not-ring0` |
+| In V86 mode CLI, STI, PUSHF, POPF, INT n and IRET need IOPL 3; code and data stay within 64 Kbytes | PRM 23.1, 23.4 | **c** `v86.*` |
+| A task switch reports faults of the new task in that task | PRM 7.5, table 7-1 | **c** `task.*` |
+| Privileged instructions fault outside CPL 0 | PRM 6.6.1 | **c** `cpl3.*`, `p5.*-ring3` |
+
+### x87 errors
+
+| Rule | Source | Test |
+| --- | --- | --- |
+| An unmasked exception is reported at the next waiting x87 instruction or WAIT, never by the instruction that raised it, even if that has several ROPs or both retire in one clock | TRM p. 5-63 | `mf.*` |
+| NE = 1: #MF there | TRM p. 5-79 | `mf.*` |
+| NE = 0, IGNNE# high: the instruction waits for IGNNE#, INTR, SMI#, NMI or INIT | TRM p. 5-79 | INTR: `ferr.count` in `events`; NMI: `mf.wait.nmi.eip`; **SMI#, INIT and IGNNE# going low during the wait: no test** |
+| NE = 0, IGNNE# low: the instruction runs | TRM p. 5-79 | `ferr.*.ignne`, `ignne` in `events` |
+| FERR# goes low at that instruction, whatever NE and IGNNE# are | TRM p. 5-63 | `ferr.*.ignne`, `ferr.ne.low` |
+| FNCLEX, FNINIT, FNSAVE and FNSTENV end FERR#; so do FLDCW, FLDENV and FRSTOR that mask or replace the exception | TRM p. 5-63 | `ferr.*.after` |
+| FN instructions ignore a pending exception | TRM p. 5-79 | `mf.*.status` |
+| Invalid, zero-divide and denormal exceptions prevent the operation, the others are found after it | A26, A17 | `tb/test_x87.py` |
+| ESC with CR0.EM or TS, and WAIT with MP and TS, raise #NM | PRM 9.9.7 | `nm.*` |
+| Segment and page faults on x87 operands | PRM chapter 9 | `fpu.*`, **c** `x87.*` |
+
 ## Assumption ledger
 
 AMD's documents leave these points open or contradict each other. The RTL and
@@ -137,6 +193,7 @@ microcode carry the same numbers in `ASSUMPTION` comments where one line decides
 | A24 | NA# is ignored while two cycles are under way | The manuals show no third cycle |
 | A25 | EWBE# high at the end of a snoop writeback also holds the next write | TRM p. 5-62 speaks of writes in general |
 | A26 | An unmasked invalid, zero-divide or denormal exception prevents the operation and leaves the other flags alone; FSCALE returns zero or infinity when even the adjusted exponent is out of range | As the host processor |
+| A27 | FERR# goes low at the next *waiting* x87 instruction; FNSTSW and the other FN instructions leave it high | TRM p. 5-63 says "the next floating-point instruction or WAIT" and p. 5-79 does not settle it |
 
 ## Not modelled
 

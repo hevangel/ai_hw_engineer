@@ -338,6 +338,7 @@ module k5_rob
     assign itf = fresh ? efl[8] : itfq;
     logic x_v; logic [4:0] x_vec; logic [15:0] x_err; logic [31:0] x_d; logic [7:0] x_mrm; logic [31:0] x_neip;  // fault at the head
     logic abortx, trapx, traceq;
+    logic fperr;                        // a waiting x87 instruction has met a pending exception
     logic fpgo, fpgon;                  // the current instruction has passed the check for pending x87 exceptions
     logic bn;
     logic [3:0] dbgn;
@@ -366,7 +367,7 @@ module k5_rob
         ret = 0; stop = pend || pwait; x_v = 0; x_vec = 0; x_err = 0; x_d = 0; x_mrm = 0; x_neip = 0; abortx = 0; trapx = 0; traceq = 0;
         do_flush = 0; do_ev = 0; stret = 0; we = 0; wa = 0; wd = 0; done = 0; eipv = 0; eipn = aeip; ceip = aeip; eipwn = eipw;
         iov = 0; ioin = 0; iop = 0; fpv = 0; fpop = 0; fpip = 0; fdv = 0; fda = 0; fdsn = 0; fxv = 0; fx = 0; fstv = 0; fstn = afst;
-        dr6bs = 0; dr6bd = 0; dr6set = 0; bn = bnd; dbgn = dbgacc; fpwait = 0; fpgon = fpgo; t_n = 0; t_f = '0; csrcn = aeip; brt = 0; fxchv = 0;
+        dr6bs = 0; dr6bd = 0; dr6set = 0; bn = bnd; dbgn = dbgacc; fpwait = 0; fperr = 0; fpgon = fpgo; t_n = 0; t_f = '0; csrcn = aeip; brt = 0; fxchv = 0;
         afn = af; ufn = uf; grp = 0; k = 0;
         boundary = (bnd || shut) && !stop && !nkany && !nkset;
         // Interrupts, in priority order (TRM table 5-3)
@@ -399,7 +400,7 @@ module k5_rob
             for (int j = i; j < 4; j++) if (grp && 3'(j) == k) begin
                 if (!w_rdy[j]) begin grp = 0; stop = 1; end
                 // An exception that this clock raises is reported in the next one.
-                else if ((w[j].r.fpi || w[j].r.fpn) && !fpgon && !ignne && fxv && (fx[5:0] & ~fcw[5:0]) != 0) begin grp = 0; stop = 1; end
+                else if ((w[j].r.fpi || w[j].r.fpn) && !fpgon && fxv && (fx[5:0] & ~fcw[5:0]) != 0) begin grp = 0; stop = 1; end
                 else if ((w[j].r.fpi || w[j].r.fpn) && !fpgon && fes && !ignne) begin
                     grp = 0; stop = 1;
                     if (i == 0) begin if (cr0[5]) begin x_v = 1; x_vec = 16; end else fpwait = 1; end
@@ -420,6 +421,7 @@ module k5_rob
                 if (w[j].fx[13:11] != 0 && fxv) begin grp = 0; stop = 1; end
             end
             if (grp) begin
+                for (int j = i; j < 4; j++) if (3'(j) <= k && (w[j].r.fpi || w[j].r.fpn) && !fpgon && fes) fperr = 1;    // IGNNE# is low
                 for (int j = i; j < 4; j++) if (3'(j) <= k && w[j].r.unit == U_FPU && w[j].r.fpi && w[j].fx[13]) abortx = 1;
                 for (int j = i; j < 4; j++) if (3'(j) <= k && !stop) begin
                     ret = 3'(j) + 1;
@@ -563,8 +565,9 @@ module k5_rob
         if (copq != C_NONE && !pend) begin pwait <= 1; cop <= copq; end
         if (cdone) begin pwait <= 0; cop <= C_NONE; bnd <= 1; end
         if (traceq) begin ctgt <= ceip; ccs <= seg[S_CS].sel; end
-        // FERR# follows an unmasked exception once the next x87 instruction waits.
-        if (fpwait || (x_v && x_vec == 16)) ferr <= 1; else if (!fes) ferr <= 0;
+        // FERR# reports an unmasked exception at the next waiting x87 instruction, whatever NE and IGNNE# are.
+        // ASSUMPTION A27: the FN instructions, which do not look at the exception, leave FERR# high.
+        if (fpwait || fperr || (x_v && x_vec == 16)) ferr <= 1; else if (!fes) ferr <= 0;
         if (!rst_n) begin
             hd <= 0; rc <= 0; fpgo <= 0; rf <= '0; af <= 0; uf <= 0; bnd <= 0; dbgacc <= 0; tbit <= 0; itfq <= 0; fresh <= 0;
             pend <= 1; pev <= 1; ev_addr <= UE_RESET; ev_mrm <= 0; ev_neip <= 32'hfff0; pwait <= 0; cop <= C_NONE; ferr <= 0;
