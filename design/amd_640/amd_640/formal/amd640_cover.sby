@@ -1,0 +1,48 @@
+[tasks]
+ecc        cover
+arbiter    cover
+refresh    cover
+decode     cover
+dram_ctrl  cover
+pci        cover pci_initiator
+
+[options]
+mode cover
+ecc: depth 3
+arbiter: depth 12
+refresh: depth 60
+decode: depth 3
+dram_ctrl: depth 24
+pci_initiator: depth 20
+
+[engines]
+smtbmc yices
+
+[script]
+ecc: read_verilog -sv -formal amd640_ecc.sv amd640_ecc_props.sv
+ecc: prep -top amd640_ecc_props
+arbiter: read_verilog -sv -formal amd640_arbiter.sv amd640_arbiter_props.sv
+arbiter: prep -top amd640_arbiter_props
+refresh: read_verilog -sv -formal amd640_refresh.sv amd640_refresh_props.sv
+refresh: prep -top amd640_refresh_props
+decode: read_verilog -sv -formal amd640_decode.sv amd640_decode_props.sv
+decode: prep -top amd640_decode_props
+dram_ctrl: read_verilog -sv -formal amd640_ma_map.sv amd640_dram_ctrl.sv amd640_dram_ctrl_props.sv
+dram_ctrl: prep -top amd640_dram_ctrl_props
+pci_initiator: read_verilog -sv -formal amd640_pci_initiator.sv amd640_pci_initiator_props.sv
+pci_initiator: prep -top amd640_pci_initiator_props
+
+[files]
+../src/amd640_ecc.sv
+../src/amd640_arbiter.sv
+../src/amd640_refresh.sv
+../src/amd640_decode.sv
+../src/amd640_ma_map.sv
+../src/amd640_dram_ctrl.sv
+../src/amd640_pci_initiator.sv
+amd640_ecc_props.sv
+amd640_arbiter_props.sv
+amd640_refresh_props.sv
+amd640_decode_props.sv
+amd640_dram_ctrl_props.sv
+amd640_pci_initiator_props.sv
