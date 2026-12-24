@@ -12,4 +12,5 @@ Documents:
 - [Class encodings](spec/gdp_r32_classes.tsv) and [operator encodings](spec/gdp_r32_opcodes.tsv), transcribed from 171860-004 chapter 11 and reconciled against chapter 10.
 - Table check: `python3 scripts/check_opcode_table.py` (prefix-code, gap and class/length consistency; currently 0 errors).
 - Third-party check: `python3 scripts/check_external.py --adapx DIR --image-builder DIR` (needs clones of the two repositories named in the script; currently 0 errors).
+- Comparison with the running AdaPX emulator: `python3 scripts/check_adapx.py PATH/libadapx.so` (build instructions in the script; about 30 seconds). Decoding, operand formats and data operators agree, except for the five opcodes of ledger A1.
 - Plans for both chips together: [implementation](plans/implementation_plan.md), [test](plans/testplan.md), [formal](plans/formal_plan.md).

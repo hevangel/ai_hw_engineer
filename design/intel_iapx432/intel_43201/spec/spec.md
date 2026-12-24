@@ -207,6 +207,31 @@ by others from the same manual. It reads their files as text only.
 Agreement rules out copying errors here. It does not settle contradictions
 in the manual, because all three transcriptions share that source.
 
+### 6.2 Comparison with the running emulator
+
+`scripts/check_adapx.py` runs AdaPX (`b8afde0`, processor core only, built
+with GNAT 13.3; its own core tests pass) and compares it with this project's
+tables. Checked on 2026-12-24 with 500 cases per data operator:
+
+| Compared | Cases | Result |
+| --- | --- | --- |
+| Length and operator of random instructions: all 245 rows, every format, all reference forms, 32 bit positions | 149,120 | same, except the five opcodes in A1 |
+| Meaning of all 21 operand formats, with stack order and stack pointer | 1,921 | same |
+| Data operators except save: result, fault, unchanged memory and next instruction address, in all precision and rounding modes, with and without the inexact fault | 91,913 | same |
+
+The expected values come from `gdp_model.py` in the 43202 folder, which uses
+exact integers and the host's x87 unit. In 74 more cases one remainder step
+may not finish; there only the rules every correct step obeys are checked.
+13 more cases were run but not compared, because their unnormal operand is
+too small to normalize. Thirteen planted errors in the encoder and the model
+were found.
+
+This agreement says that this project reads the manual as AdaPX does. The
+unnormal, remainder and negative-to-ordinal cases (43202 ledger B26 to B28)
+agree by choice, not by evidence. Not compared yet: the address that a
+reference form computes, branches, SAVE, and the object operators and their
+faults.
+
 ## 7. Assumption and discrepancy ledger
 
 - **A1 — Chapter 10 governs opcode conflicts.** [ARM] contradicts itself for

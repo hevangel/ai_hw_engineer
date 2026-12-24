@@ -534,9 +534,10 @@ leaving IEEE completion to software:
 Unnormal and pseudo-zero temporary reals are invalid only for SQT_TR,
 EQL/EQZ/LSS/LEQ/PTV/NTV_TR and CVT_TR_O/I/SR/R. For DIV_TR, REM_TR,
 DIV_TR_SR and DIV_TR_R they are invalid only as the divisor [p.8-17].
-Moves, zero, save, negate and absolute value are not listed, so they do
-not classify operands. This assumption follows from the ch.12 table, which
-lists no fault for moves and Domain Error only for the others.
+Move, zero and save never fault, so they pass any bit pattern. Negate and
+absolute value raise Domain Error on an invalid operand [pp.12-24, 12-26,
+12-27] but accept unnormals, for which the table names no condition
+(corrected, D4).
 
 **Arithmetic model.** All order-3 arithmetic produces a temporary-real
 result. Precision Control (context status bits 13:12: 00 temporary real,
@@ -742,6 +743,26 @@ process scheduling, dispatching modes, initialization and storage lifetimes.
 - **B25 — Requalify Process.** The manual says IPC 8 does not function
   correctly if GDPs may go idle, without saying what goes wrong [p.6-5]. The
   documented function is specified. The defect is not modelled.
+- **B26 — Results from unnormal operands.** Add, subtract, multiply and
+  divide accept unnormal operands [p.8-17], but the manual does not say
+  whether the result is normalized. ASSUMPTION: the operand's exact value is
+  used and the result is normalized and rounded as usual, following "The GDP
+  performs floating-point arithmetic using normalized floating-point
+  numbers" [p.8-10]. AdaPX does the same. **Open.**
+- **B27 — Size of a remainder step.** REM_TR performs "one step of the
+  division algorithm" [p.10-59] without saying how many quotient bits a step
+  produces. ASSUMPTION: up to 64, which also AdaPX uses. Software that loops
+  as on p.8-18 gets the same final remainder with any step size, but the
+  intermediate values and the number of passes differ. **Open.**
+- **B28 — Negative number to ordinal.** For CVT_TR_O, page 10-61 raises
+  Ordinal Overflow when the rounded value is below 0. Page 12-28 raises
+  Domain Error for a negative operand. They differ for every negative
+  operand, also for one that rounds to 0. The chapter 12 table is adopted,
+  because it separates this case from the overflow above 4,294,967,295.
+  AdaPX does the same. Minus zero converts to 0. **Open.**
+- **D4 — Negate and absolute value. Corrected.** Section 6.2 used to say
+  that they do not check their operand, against the fault table of this same
+  specification. The comparison with AdaPX exposed it.
 - **D3 — Event order between instructions.** The manual leaves the order of
   the IPC, timeout and trace checks undefined [p.6-7]. Any fixed order
   conforms, and a comparison against another model must allow for this.

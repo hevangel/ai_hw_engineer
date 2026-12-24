@@ -10,7 +10,7 @@
 | 3 | `tb_intel_43202_address` | Random directories, tables and refinements. Hits, misses and each flush; stale entries must stay visible until the flush. Every type, rights and length fault |
 | 4 | `tb_intel_43202_alu` | Every operator with corner values and random values against exact arithmetic. All rows of the data operator fault table |
 | 4 | `tb_intel_gdp_programs` | Random programs with exact memory, stack, SP and IP compared after each instruction, and hand-written programs |
-| 5 | `tb_intel_43202_fpu` | Results of the host's x87 unit in every precision and rounding mode; exact fractions for unnormal operands; all 110 cells of the signed zero table; each invalid operand class |
+| 5 | `tb_intel_43202_fpu` | Results of the host's x87 unit in every precision and rounding mode; unnormal operands after normalization (43202 ledger B26); all 110 cells of the signed zero table; each invalid operand class |
 | 6 | Fault tests | Every data operator fault, with every byte of the fault data area. Trace modes and the changes between open and closed objects |
 | 7 to 9 | Operator tests | Each object operator: normal case, each fault in its list, and a fault at every step. The complete memory is compared, so stray writes are found |
 | 9, 10 | Two processors on one memory | Ports full and empty, blocked senders and receivers, locks held for longer than 32 retries, messages during every kind of instruction |

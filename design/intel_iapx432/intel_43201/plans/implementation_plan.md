@@ -63,7 +63,7 @@ Until stage 10 the processor cannot start itself. The test loads the context reg
 | Interface between the chips | Define microinstructions, status and the ROM source format |
 | Caches | Sizes, and exactly when each entry is dropped |
 | Queue entry to access descriptor (B9) | Search the manual again; otherwise adopt "entry n belongs to AD 2 + n" |
-| Test images | Layout of a smallest valid memory image: directory, tables, processor, process, context, domain, instruction object |
+| Test images | `intel_43201/scripts/gdp_image.py` builds an image that AdaPX accepts for data operators. Still missing: a domain, and the fields that later stages need |
 
 ## What can be checked against an outside source
 
@@ -73,14 +73,14 @@ The repository's rules ask for a reference model that does not come from the sam
 | --- | --- | --- |
 | Instruction encoding | Two transcriptions by others, already compared: same, apart from the five opcodes of A1 | Rules out copying errors, not errors in the manual |
 | Integer operators | Ordinary arithmetic | Strong for results, none for fault rules |
-| Floating point | The x87 unit of the host computer. A trial of 1/3 gave correct results in all three precisions and four rounding directions | Strong for normal numbers. Not usable for unnormal operands, which newer x87 units reject. Those are checked by exact fractions and the 8087 in this repository |
+| Floating point | The x87 unit of the host computer. A trial of 1/3 gave correct results in all three precisions and four rounding directions | Strong for normal numbers. Newer x87 units reject unnormal operands, so the model normalizes them first (43202 ledger B26) |
 | Processor bus | The 43204 of this project | Consistency only |
 | Object operators, faults, scheduling | AdaPX, an emulator of Release 3.2 by another author, from the same manual | Would find our own mistakes, not the manual's |
 | Real programs | **None found for Release 3.2** | - |
 
-**Without AdaPX, stages 6 to 10 have no outside check at all.** Whether it may be built and run here is a decision for the user, and it is needed before stage 6. Stages 0 to 5 do not depend on it. Permission to run its tests was refused once, so it has only been read as text.
+**AdaPX is the only outside check for stages 6 to 10.** The user approved building and running it. It is built outside the repository from its own sources, and none of its code is copied here. `intel_43201/scripts/check_adapx.py` already compares decoding, operand formats and data operators ([results](../spec/spec.md#62-comparison-with-the-running-emulator)). Each later stage extends the comparison to its own operators before its RTL counts as checked: reference addresses in stage 3, branches in stage 4, object operators and faults from stage 6 on.
 
-If it stays unused, a model in Python written from the specification takes its place, and the reports will say that model and RTL share one reading. The chips cannot be signed off under the repository's rules in either case until real Release 3.2 code or hardware results turn up.
+Agreement with AdaPX is not enough for sign-off, because it comes from the same manual. The chips cannot be signed off under the repository's rules until real Release 3.2 code or hardware results turn up.
 
 ## Risks
 
