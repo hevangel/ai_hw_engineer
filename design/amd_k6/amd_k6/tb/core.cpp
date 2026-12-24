@@ -96,7 +96,7 @@ int main(int, char** av) {
     };
     bus.started = [&](Bus::Cycle& c) {
         std::string k = kind(c);
-        if (flags & 0x20 && started) printf("b %s %x %x %x %x %lx\n", k.c_str(), c.a, c.be, c.pcd, c.pwt, bus.mon.n - bus_start);
+        if (flags & 0x20 && started && c.a != 0xfffffff0) printf("b %s %x %x %x %x %lx\n", k.c_str(), c.a, c.be, c.pcd, c.pwt, bus.mon.n - bus_start);
         if (c.lock && !c.wr && other.first && (other.first & ~7u) == (c.a & ~7u)) {
             for (int i = 0; i < 4; i++) poke(other.first + i, other.second >> 8 * i);
             other.first = 0;
@@ -172,6 +172,7 @@ int main(int, char** av) {
             if (flags & 0x4000) t.ewbe_n = bus.mon.n < written + 40 || (!bus.run.empty() && bus.run.front().wr && !bus.run.front().cache);
         };
         t.clk = 0;
+        bus.mon.count = true;
         bus.calm = ideal; bus.latency = flags >> 16 & 0xff; bus.rng.seed(P[1] + 1);
         bus.slow = 1 + rng() % 12;
         bus.na = ideal ? flags >> 12 & 1 : rng() % 4;
@@ -184,7 +185,7 @@ int main(int, char** av) {
             t.reset = 1; t.bf = ideal ? 6 : rng() % 8; t.a20m_n = !(flags & 0x2000);
             for (int i = 0; i < 24; i++) { t.eval(); clock(); }
             t.reset = 0; t.set = 1;             // as soon as the microcode is ready
-            for (int i = 0; i < 40 || (!t.booted && i < 2000); i++) { t.eval(); clock(); }
+            for (int i = 0; i < 40 || (!t.booted && i < 2000); i++) { t.eval(); started = t.booted; clock(); }
             if (!t.booted) printf("error: no routine of RESET\n");
         }
         bus_start = bus.mon.n;

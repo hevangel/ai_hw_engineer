@@ -59,7 +59,8 @@ module k6_core
     logic [11:0]      u_addr, u_entry, u_alt, hset_a, dha, aha;
     logic             aha_v;
     logic [1:0]       hset;
-    emenv_t           u_env, u_now, u_first;
+    emenv_t           u_now, u_first;
+    quad_t            u_from;
 
     logic [28:0]      st_a, c2_a, l_a, c_a, c_va, d_la;
     logic             c2_v, i_use, i_hit, c_req, c_pcd, c_pwt, c_busy, c_v;
@@ -119,10 +120,11 @@ module k6_core
         .lock(v_lock), .pm, .d32(v_env.d32), .entry(u_entry));
     k6_useq useq (.clk, .rst_n, .start(u_start), .entry(u_entry), .env_in(u_first), .ss_b(seg[SS].big),
         .restart(u_restart || start), .restart_u(u_on && !start), .restart_ua(exc_v ? (aha_v ? aha : dha) : u_addr),
-        .restart_env(u_env), .busy(u_busy), .valid(u_v), .ready(ready && !u_restart && !start), .ops(u_ops), .last(u_last), .again(u_again),
+        .restart_env(u_from.env), .busy(u_busy), .valid(u_v), .ready(ready && !u_restart && !start), .ops(u_ops), .last(u_last), .again(u_again),
         .alt(u_alt), .env(u_now));
     always_ff @(posedge clk) begin
-        if (go && vector) u_quad <= quad;
+        if (u_restart) u_quad <= u_from;
+        else if (go && vector) u_quad <= quad;
         if (hset[0]) dha <= hset_a;
         if (hset[1]) {aha_v, aha} <= {1'b1, hset_a};
         else if (last || exc_v) aha_v <= 1'b0;
@@ -153,7 +155,7 @@ module k6_core
     logic [63:0] lu2_data, lm_data;
     k6_exec exec (.clk, .rst_n, .in_v(go || (u_v && !u_restart && !start)), .in_ops(ops), .in_quad(quad),
         .in_alt(u_busy ? 32'(u_alt) : follow ? br_seq : br_target), .in_untaken(!u_busy && branch && !follow), .ready,
-        .quiet(idle && ordered && !f_req), .u_restart, .u_on, .last, .u_addr, .hset_a, .u_env, .hset, .lu2_v, .su2_v, .su2_ready, .su2_older, .lu2_wait, .lu2_skip, .lu2_op(),
+        .quiet(idle && ordered && !f_req), .u_restart, .u_on, .last, .u_addr, .hset_a, .u_from, .hset, .lu2_v, .su2_v, .su2_ready, .su2_older, .lu2_wait, .lu2_skip, .lu2_op(),
         .su2_op(), .lu2_ea(), .su2_ea(), .su2_data, .lu2_done, .lu2_fault, .su2_done, .su2_fault,
         .lu2_data(lu2_data[31:0]), .su2_info, .lu2_code, .su2_code, .lu2_park, .lm_done, .lm_data(lm_data[31:0]),
         .lu2_safe, .su2_safe, .lm_safe, .lu1_go, .su1_go, .lu1_op, .su1_op, .lu1_ea, .su1_ea, .sr_num, .sr_rdata, .sr_we,

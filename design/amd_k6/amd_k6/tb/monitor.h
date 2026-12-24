@@ -26,6 +26,8 @@ template <class T> struct Monitor {
     long nak = 0, nnak = 0, skip = -9;           // clock of NA#, also for the second cycle; clock in which it does not count
     long last_end = -100, freed = -100;          // last BRDY#; the same if NA# came before it
     bool was_busy = false;                       // a cycle was under way in the clock before
+    bool count = false;                          // a locked sequence has as many writes as reads (the core)
+    int owed = 0;
     bool inta = false, lockrd = false, inlock = false;
     // Inquiries
     bool hm = false, wbsn = false, wbsn_nx = false;
@@ -104,6 +106,7 @@ template <class T> struct Monitor {
             }
             if (inta && !hm && (c.mio || c.dc || c.wr)) bad("a cycle between the two interrupt acknowledge cycles");
             if (c.lock && !hm) {
+                if (!inlock) owed = 0;
                 inlock = true;
                 lockrd = !c.wr;
             }
@@ -158,8 +161,9 @@ template <class T> struct Monitor {
                     freed = nak && nak < n && !cy.lock ? n : -100;
                     if (cy.cache && cy.wr) { wb_end = n; wb_end_a = cy.a_ok ? cy.a & ~31u : hma; }
                     if (cy.lock && !wbsn) {
+                        owed += !cy.wr;
                         if (!cy.mio && !cy.dc) { inta = !inta; if (!inta) inlock = false; }
-                        else if (cy.wr && !more) inlock = false;
+                        else if (cy.wr && !(count ? --owed > 0 : more)) inlock = false;
                     }
                     if (wbsn) { hm = false; wbsn = false; }
                     act = false;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of the core with caches, TLBs, load and store path.
 
-usage: test_core.py SIMULATOR SEED COUNT [part ...]     parts: stream smc cache rules
+usage: test_core.py SIMULATOR SEED COUNT [part ...]     parts: stream vector smc cache rules
 """
 import random
 import struct
@@ -15,8 +15,10 @@ from unicorn import x86_const as ux
 
 from test_decode import REGS, SEGS, random_instruction
 from test_exec import pack, program, unpack
+from vectors import correct, lock_neg, repeats, undefined, vector_instruction, writes
 
 SIM = sys.argv[1]
+LIMIT = 6                                       # messages in each part
 SPACE = 1 << 24
 FILL = random.Random(7).randbytes(SPACE)
 PD, PT, GDT, STUB = 0xC00000, 0xC01000, 0xC08000, 0x8000    # page tables lie in no mapped page
@@ -30,6 +32,7 @@ EVENTS = ("hit under miss", "load parked", "forwarded", "load waits for store", 
           "code lines overlap", "store waits for bus", "inquiry of modified line")
 CS16, CS32 = [capstone.Cs(capstone.CS_ARCH_X86, m) for m in (capstone.CS_MODE_16, capstone.CS_MODE_32)]
 CS16.detail = CS32.detail = True
+SEGMENTS = [0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65]        # prefixes
 
 
 def simulate(programs):
@@ -114,7 +117,18 @@ class Reference:
             # A jump to a page that is not there: it is done, the fault belongs to the next instruction
             self.pending = self.uc.reg_read(ux.UC_X86_REG_EIP) != pc
             return None if self.pending else "fault"
-        return "interrupt %d" % self.faulted if self.faulted else None
+        return "interrupt %d" % self.faulted if self.faulted is not False else None
+
+    def whole(self, pc, after, repeat):
+        """The same with all repetitions of a string instruction."""
+        writes = []
+        for _ in range(100000):
+            got = self.step(pc, after)
+            writes += self.writes
+            if got or not repeat or self.uc.reg_read(ux.UC_X86_REG_EIP) != pc:
+                break
+        self.writes = writes
+        return got
 
     def u32(self, a):
         return struct.unpack("<I", self.uc.mem_read(a, 4))[0]
@@ -197,6 +211,7 @@ def compare(ref, case, lines, stats):
     base, pc = bases[1], eip
     disasm = CS32 if d else CS16
     kept = regs, eflags & 0x8D5
+    system = eflags & 0x400
     end = None
     # Pages whose A bit an early fetch may set
     fetched = {(base + eip + i) >> 12 & 0xFFFFF for i in range(-256, len(code) + 512, 256)}
@@ -229,7 +244,8 @@ def compare(ref, case, lines, stats):
                 after, ins = 0, instruction()
                 if ins and ref.walk(mode, cr3, (base + pc + ins.size) & 0xFFFFFFFF):
                     after = (base + pc + ins.size) & 0xFFFFFFFF
-                got = ref.step(pc, after)
+                cl, ebp = [ref.uc.reg_read(r) for r in (ux.UC_X86_REG_CL, ux.UC_X86_REG_EBP)]
+                got = ref.whole(pc, after, bool(ins) and repeats(ins))
                 if got == "fault":
                     return "commit at %x, page fault in Unicorn at %x" % (pc, ref.uc.reg_read(ux.UC_X86_REG_CR2))
                 if got:
@@ -246,20 +262,52 @@ def compare(ref, case, lines, stats):
                         stats["stale"] += 1             # assumption A18: the old instruction may run
                         return None
             kept = ref.regs(), ref.flags()
+            free = undefined(ins, cl) if ins else 0
+            if ins:
+                correct(ref.uc, ins, 4 if d ^ (0x66 in ins.prefix) else 2, ebp, d)
+                if ins.mnemonic == "lock neg":
+                    a, n = ref.writes[0][0], ins.operands[0].size
+                    ref.uc.reg_write(ux.UC_X86_REG_EFLAGS, ref.uc.reg_read(ux.UC_X86_REG_EFLAGS) & ~0x8D5 |
+                                     lock_neg(int.from_bytes(ref.uc.mem_read(a, n), "little"), n))
+                kept = ref.regs(), ref.flags()
+            if free:
+                ref.uc.reg_write(ux.UC_X86_REG_EFLAGS, ref.uc.reg_read(ux.UC_X86_REG_EFLAGS) & ~free | unpack(v[2]) & free)
+                kept = kept[0], ref.flags()
             if v[3:] != kept[0]:
                 return "registers after %x: %s, Unicorn %s" % (v[1], w[4:], ["%x" % x for x in kept[0]])
             if unpack(v[2]) & 0x8D5 != kept[1]:
                 return "flags after %x: %x, Unicorn %x" % (v[1], unpack(v[2]) & 0x8D5, kept[1])
+            if system != ref.uc.reg_read(ux.UC_X86_REG_EFLAGS) & 0x400:
+                return "DF after %x: %x" % (v[1], system)
+        elif w[0] == "k":
+            system = v[0]
+        elif w[0] == "x" and v[2] >> 3:                 # not a page fault
+            end, ins = "x", instruction()
+            got = ref.whole(pc, 0, bool(ins) and repeats(ins))
+            got = "interrupt 6" if got and got[:7] == "Invalid" else got
+            if v[0] != pc or v[2] >> 3 != 4 or got != "interrupt %d" % (v[1] & 31):
+                return "%s, in Unicorn %s at %x" % (" ".join(w), got, pc)
+            stats["faults"] += 1
         elif w[0] in "xf":
             end = w[0]
             esp = ref.uc.reg_read(ux.UC_X86_REG_ESP)
             ins = instruction()
             if w[0] == "x" and v[0] != pc:
                 return "fault at %x, Unicorn at %x" % (v[0], pc)
-            got = ref.step(pc)
+            got = ref.whole(pc, 0, bool(ins) and repeats(ins))
+            if ins and repeats(ins):
+                kept = ref.regs(), ref.flags()          # what was done stays done
             if got != "fault":
                 return "%s, in Unicorn %s at %x" % (" ".join(w), got, pc)
             cr2 = ref.uc.reg_read(ux.UC_X86_REG_CR2)
+            if ins and ins.mnemonic.split()[-1][:4] == "cmps" and w[0] == "x":     # Unicorn begins with the operand at EDI
+                seg = bases[SEGMENTS.index(ins.prefix[1])] if ins.prefix[1] in SEGMENTS else bases[3]
+                for b, r in (bases[0], ux.UC_X86_REG_EDI), (seg, ux.UC_X86_REG_ESI):
+                    a = ref.uc.reg_read(r)
+                    operand = {b + x + i & 0xFFFFFFFF for x in (a, a & 0xFFFF) for i in range(4)}
+                    fetched |= {x >> 12 for x in operand}
+                if v[-2] in operand:                    # both have no access; the core begins with ESI
+                    cr2 = v[-2]
             present = ref.walk(mode, cr3, cr2) is not None
             code = v[-1]
             if code & 3 == 3:
@@ -273,14 +321,17 @@ def compare(ref, case, lines, stats):
                 if code & 2:
                     return "write in the code of a fetch fault"
             elif ins is not None:
-                stack = ins.id in (capstone.x86.X86_INS_PUSH, capstone.x86.X86_INS_CALL)
+                stack = ins.id in (capstone.x86.X86_INS_PUSH, capstone.x86.X86_INS_CALL, capstone.x86.X86_INS_PUSHAL,
+                                   capstone.x86.X86_INS_PUSHAW)
                 reads = [o for o in ins.operands if o.type == capstone.x86.X86_OP_MEM]
-                writes = [o for o in reads if o.access & capstone.CS_AC_WRITE]
+                written = [o for o in reads if o.access & capstone.CS_AC_WRITE] or writes(ins)
                 top = (bases[2] + (esp if d else esp & 0xFFFF)) & 0xFFFFFFFF
                 near = (cr2 - top + 8) & 0xFFFFFFFF < 12
-                if (writes and len(reads) == 1 and ins.id != capstone.x86.X86_INS_POP) or (stack and not reads):
+                if ins.mnemonic == "enter":                # it also reads the frames before
+                    want = code & 2
+                elif (written and len(reads) == 1 and ins.id != capstone.x86.X86_INS_POP) or (stack and not reads):
                     want = 2
-                elif not writes and not stack:
+                elif not written and not stack:
                     want = 0
                 else:
                     want = 2 if stack and near else code & 2
@@ -298,7 +349,7 @@ def compare(ref, case, lines, stats):
         elif w[0] == ".":
             stats["clocks"] += v[0]
             if end and (v[3:] != kept[0] or unpack(v[2]) & 0x8D5 != kept[1]):
-                return "registers at the end: %s, Unicorn %s" % (w[4:], ["%x" % x for x in kept[0]])
+                return "registers at the end: %s %x, Unicorn %s %x" % (w[4:], unpack(v[2]) & 0x8D5, ["%x" % x for x in kept[0]], kept[1])
     # Memory, after the caches were written back
     want = ref.uc.mem_read(0, SPACE)
     got = bytearray(FILL)
@@ -328,8 +379,12 @@ def check(name, cases, texts, extra=""):
         message = compare(Reference(), case, lines, stats)
         if message:
             wrong += 1
-            if wrong < 6:
+            if wrong < LIMIT:
                 print("%s %d: D=%d %s MODE=%x: %s" % (name, wrong_at, case[0], text.split("\n")[0], case[6], message))
+                text = message.replace(",", "").split()
+                last = next((int(b, 16) for a, b in zip(text, text[1:]) if a in ("at", "after", "after:") and b[0] in "456" and len(b) == 4), 0) or next((int(w[2], 16) for w in reversed(lines) if w[0] == "c" and w[1] != "0"), case[2])
+                code = [i for i in (CS32 if case[0] else CS16).disasm(case[1], case[2])]
+                print("    ... " + "; ".join("%x %s %s" % (i.address, i.mnemonic, i.op_str) for i in code if -8 < i.address - last < 3) + " | " + case[1][max(0, last - case[2]):][:8].hex())
     print("%s: %d programs, %s, %d wrong" % (name, len(cases), ", ".join("%d %s" % (v, k) for k, v in stats.items()), wrong))
     print("%s events: %s" % (name, ", ".join("%d %s" % (v, k) for v, k in zip(events, EVENTS))))
     missing = [k for v, k in zip(events, EVENTS) if not v]
@@ -509,6 +564,18 @@ def cache_program(rng, d):
 def test_cache(rng, count):
     cases, texts = build(rng, count // 3, cache_program, False)
     return check("cache", cases, texts)
+
+
+def vector_program(rng, d):
+    parts = []
+    for _ in range(rng.randrange(4, 25)):
+        parts += vector_instruction(rng, d, False) if rng.random() < 0.7 else [random_instruction(rng, d)]
+    return b"".join(parts) + HLT
+
+
+def test_vector(rng, count):
+    cases, texts = build(rng, count, vector_program, False)
+    return check("vector", cases, texts)
 
 
 def test_smc(rng, count):
@@ -964,7 +1031,7 @@ def test_rules(rng, count):
 
 def main():
     seed, count = int(sys.argv[2]), int(sys.argv[3])
-    parts = sys.argv[4:] or ["stream", "smc", "cache", "rules"]
+    parts = sys.argv[4:] or ["stream", "vector", "smc", "cache", "rules"]
     wrong = sum(globals()["test_" + p](random.Random(seed), count) for p in parts)
     print("FAIL" if wrong else "PASS")
     sys.exit(bool(wrong))

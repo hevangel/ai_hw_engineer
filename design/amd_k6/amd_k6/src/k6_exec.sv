@@ -15,7 +15,7 @@ module k6_exec
     input  logic        quiet,
     output logic        u_restart, u_on, last,
     output logic [11:0] u_addr, hset_a,
-    output emenv_t      u_env,
+    output quad_t       u_from,
     output logic [1:0]  hset,
     // Execution stage 2 of load and store unit
     output logic        lu2_v, su2_v, su2_ready, su2_older, lu2_wait,

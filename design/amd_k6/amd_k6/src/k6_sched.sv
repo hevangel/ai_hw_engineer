@@ -61,7 +61,7 @@ module k6_sched
     output logic             kill,      // everything that is not committed is discarded
     output logic             u_restart, u_on, // so is what the sequencer does; it goes on
     output logic [11:0]      u_addr,     // there, except after a fault: then at the fault handler
-    output emenv_t           u_env,
+    output quad_t            u_from,     // the group with the fault or branch
     input  logic             quiet,      // no store is on its way
     // Commit
     output logic             commit,
@@ -496,7 +496,7 @@ module k6_sched
         u_restart  = wrong || (kill && (exc || wrip || smc));
         u_on       = kill && (exc || wrip || smc) ? exc : q[4].emc;
         u_addr     = br_alt[11:0];
-        u_env      = kill && exc ? q[5].env : q[4].env;
+        u_from     = kill && exc ? q[5] : q[4];
     end
 
     // ---- Memory order ----
