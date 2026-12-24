@@ -26,8 +26,9 @@ rather than from the RTL author's reading of the handbook.
 | Directed tests vs SIMH | `scripts/oracle.py tests/NAME.s` | all PASS (table below) |
 | DEC diagnostics | `sh scripts/run_maindec.sh` | PASS: MAINDEC 701 and CONTEST II (table below), 2 min 37 s |
 | Random programs vs SIMH | `sh scripts/run_fuzz.sh 40 2000` | 40 / 40 seeds identical (memory reference, OPR, LAW, EAE mixes) |
+| Type 340 display vs SIMH | `SIMH_PDP7_DPY=... python3 scripts/test_dpy.py [--fuzz SEED --lists 40]` | directed lists: 3,444 points identical in order (x, y, intensity), final registers and memory identical, 8 edge flags; random lists: 57 seeds x 40 lists, 1,038,257 points identical |
 | Keyboard and clock | `python3 scripts/test_io.py` | PASS (functional: SIMH paces both from wall time) |
-| Synthesis | `sh scripts/run_synth.sh` | 86,467 cells (75,381 in the eight-drive DECtape control, mostly its per-drive position and block arithmetic, 24,046 of them in the two position-distance units; 1,275 in the drum and 764 in the printer control), 360 latch bits (the five slices' A/B latches), `check -assert` clean, Yosys 0.33 |
+| Synthesis | `sh scripts/run_synth.sh` | 94,220 cells (75,381 in the eight-drive DECtape control, mostly its per-drive position and block arithmetic, 24,046 of them in the two position-distance units; 1,275 in the drum, 764 in the printer control and 7,692 in the Type 340 display control), 360 latch bits (the five slices' A/B latches), `check -assert` clean, Yosys 0.33 |
 | Front panel | `sh scripts/run_panel.sh`, LOAD DEMO, START, type `hi` | banner, squares table and echo `HI` on the teletype; screenshot in `assets/` |
 | Waveform | `Vpdp7_am29xx --fst work/waveform.fst --fst-cycles 4000` | FST written (28 KB for 4,000 microcycles of the demo) |
 
@@ -132,9 +133,35 @@ the cascade testbench lint warns UNOPTFLAT on `carry`, and the chip's formal
 run does not complete under Yosys 0.33 (an `int` declaration in the ALU
 properties is rejected). Both behave the same with the original file.
 
+12. **Type 340 vector-continue at an edge (found by the directed display
+    test, before commit).** A non-intensified vector-continue word that
+    reached the raster edge raised its edge flag one cycle after the word
+    ended, so the display kept fetching. It ran on into the next display
+    list and plotted two extra points. The flags of a vector clamp now go
+    through the same path as the dot flags, which commits them when the word
+    ends.
+13. **SIMH's PDP-7 display needs the Graphics-2 devices off.** With `set dpy
+    enabled` alone SIMH reports a device number conflict at 05 with G2OUT
+    and stops at the first instruction. The test disables G2OUT and G2IN.
+14. **06 pulse 02 restarts a running display.** It clears the status, so a
+    display that is still active fetches the word at its new address within
+    a few instructions on the RTL, while SIMH waits up to 100 us. A test that
+    reads DAC right after 06 pulse 02 therefore races. `test_dpy.py` stops
+    the display with CAF first; the race is the hardware's, not a defect.
+15. **The display oracle is built from SIMH's own display code.**
+    `system/_shared/simh_display/build.sh` links SIMH's PDP-7 with a null
+    window system that logs every `display_point` call. The point log is then
+    SIMH's complete output.
+
 ## Boundaries
 
-* The display is not built.
+* The Type 340 display is checked against SIMH's display code on generated
+  display lists only: the directed lists and 57 random seeds, 1.04 million
+  points identical in order, with the final registers and memory. No real
+  PDP-7 display program (for example the PDP-7 UNIX Space Travel port) has
+  been run. Display timing is not compared, because SIMH's service interval
+  comes from its calibrated host rate (spec A11). The vector dot pattern is
+  SIMH's (A12), not a model of the 340's analogue vector generator.
 * The real-time clock and the keyboard are tested functionally only. SIMH
   runs both from wall time, so there is no exact trace to compare.
 * The real software run is DEC's MAINDEC 701 and CONTEST II diagnostics.

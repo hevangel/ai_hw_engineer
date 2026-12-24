@@ -14,13 +14,16 @@ module pdp7_memory (
     input  logic [14:0] host_addr_i,
     input  logic [17:0] host_wdata_i,
     input  logic        host_we_i,
-    output logic [17:0] host_rdata_o
+    output logic [17:0] host_rdata_o,
+    input  logic [14:0] dpy_addr_i,     // Type 340 data channel (read only)
+    output logic [17:0] dpy_rdata_o
 );
   // ASSUMPTION: power-up core contents are undefined; start at +0.
   logic [17:0] mem[0:32767];
 
   assign cpu_rdata_o = mem[cpu_addr_i];
   assign host_rdata_o = mem[host_addr_i];
+  assign dpy_rdata_o = mem[dpy_addr_i];
 
   always_ff @(posedge clk_i) begin
     if (cpu_we_i) mem[cpu_addr_i] <= cpu_wdata_i;

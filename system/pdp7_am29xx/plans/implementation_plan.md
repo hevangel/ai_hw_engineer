@@ -18,5 +18,4 @@ results are in [the report](../report/final_report.md).
 | 10 | Type 647 line printer control, line buffer on the host side (`src/pdp7_lpt.sv`) | done |
 | 11 | Type 550 DECtape, unit 1, on the PDP-1 system's tape engine (`src/pdp7_dt.sv`) | done |
 | 12 | Type 550 drives 0-7, off-reel, write lock, CAF on every drive | done |
-
-Not built: display.
+| 13 | Type 340 display with the Type 342 symbol generator (`src/pdp7_dpy.sv`), against SIMH with a logging display | done |

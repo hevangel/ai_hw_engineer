@@ -127,7 +127,7 @@ module pdp1_am29xx (
   logic [5:0]  flag_q;
   logic [5:0]  flag_set, flag_clr;
   logic [17:0] devdata;
-  logic        io_ready, rdr_busy;
+  logic        io_ready, rdr_busy, tti_flag;
   logic        lpt_busy;
   // ------------------------------------------------ Type 550 DECtape
   logic        dt_strobe, dt_due, dt_req, dt_sel_q;
@@ -210,6 +210,7 @@ module pdp1_am29xx (
       .pulse_i(ir_q[11:6]),
       .iot_wait_i(ir_q[12]),
       .rdr_busy_o(rdr_busy),
+      .tti_flag_o(tti_flag),
       .io_i(io_mirror[17:0]),
       .ac_i(ac_mirror[17:0]),
       .devdata_o(io_devdata),
@@ -380,7 +381,7 @@ module pdp1_am29xx (
       // rpa/rpb: with a completion pulse (IR bits 5 and 6 differ) the
       // processor waits for the word; without one it goes on at once.
       6'o01, 6'o02:  io_ready = !rdr_busy || !(ir_q[12] ^ ir_q[11]);
-      6'o04: io_ready = kbd_valid_i;
+      6'o04: io_ready = tti_flag;   // tyi with wait (SIMH stops instead)
       6'o45: io_ready = !lpt_busy;
       default: io_ready = 1'b1;
     endcase

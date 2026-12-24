@@ -4,6 +4,8 @@
 //   * batch:  --image FILE --trace FILE [--max-micro N] [--tw N] [--ss N]
 //             runs from reset and writes one line per retired instruction
 //             for the external-oracle diff.
+//             --kbd TEXT types ASCII text on the typewriter keyboard (SIMH's
+//             FIO-DEC translation and case shifts), --kbd-gap N paces it.
 //   * server: line commands on stdin, one JSON object per line on stdout,
 //             used by the web front panel and the system tests.
 //
@@ -35,7 +37,8 @@ static unsigned ctl_word = 0;
 static int pen_x = -1, pen_y = -1;
 static std::string tape_path;
 static FILE *ptp_fp = nullptr;   // --ptp: punched frames
-static FILE *tty_fp = nullptr;   // --tty: typewriter codes, one 6-bit code per byte
+static FILE *tty_fp = nullptr;
+static FILE *dpy_fp = nullptr;   // --dpy: Type 30 points, "x y intensity" per plot   // --tty: typewriter codes, one 6-bit code per byte
 static long stop_pc = -1;
 static std::vector<uint32_t> drum(131072, 0);
 static std::vector<uint32_t> dtape(578 * 256, 0);
@@ -47,11 +50,50 @@ namespace {
 constexpr int kMemWords = 4096;   // one bank
 unsigned mem_banks = 1;           // --mem K: fitted core, 4K-64K words
 
+// SIMH pdp1_stddev.c ascii_to_fiodec: FIO-DEC code, 0100 = upper case,
+// 0200 = either case, 0 = no key.
+static const unsigned kAsciiToFiodec[128] = {
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0275, 0236, 0277, 0, 0213, 0277, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0200, 0105, 0101, 0104, 0, 0, 0106, 0102,
+    057, 055, 0173, 0154, 033, 054, 073, 021,
+    020, 001, 002, 003, 004, 005, 006, 007,
+    010, 011, 0, 0, 0107, 0133, 0110, 0121,
+    040, 0161, 0162, 0163, 0164, 0165, 0166, 0167,
+    0170, 0171, 0141, 0142, 0143, 0144, 0145, 0146,
+    0147, 0150, 0151, 0122, 0123, 0124, 0125, 0126,
+    0127, 0130, 0131, 0157, 056, 0155, 0111, 0140,
+    0120, 061, 062, 063, 064, 065, 066, 067,
+    070, 071, 041, 042, 043, 044, 045, 046,
+    047, 050, 051, 022, 023, 024, 025, 026,
+    027, 030, 031, 0, 0156, 0, 0103, 0275};
+
 struct Machine {
   Vpdp1_am29xx *top = nullptr;
   VerilatedContext *ctx = nullptr;
   std::deque<unsigned> tape;
   std::deque<unsigned> keys;
+  // Keys are offered at least kbd_gap microcycles apart (--kbd-gap), as a
+  // typist or SIMH's keyboard poll would: the keyboard buffer holds one code.
+  unsigned long long kbd_gap = 30000, kbd_next = 0;
+  unsigned kbd_uc = 0;                            // typist's case, as SIMH tty_uc
+  // Type ASCII text as SIMH's keyboard does: rubout is backspace, a key in
+  // the other case is preceded by the case-shift code (074 upper, 072 lower).
+  void type_text(const std::string &text) {
+    for (unsigned char ch : text) {
+      unsigned c = ch & 0177;
+      if (c == 0177) c = '\b';
+      unsigned in = kAsciiToFiodec[c];
+      if (in == 0) continue;
+      if (!(in & 0200) && (in & 0100) != kbd_uc) {
+        kbd_uc = in & 0100;
+        keys.push_back(kbd_uc ? 074 : 072);
+      }
+      keys.push_back(in & 077);
+    }
+  }
   std::vector<std::string> trace_lines;
   std::vector<std::array<int, 3>> plots;
   std::vector<unsigned> tty_codes;
@@ -106,10 +148,10 @@ struct Machine {
     }
     top->tape_valid_i = !tape.empty();
     top->tape_data_i = tape.empty() ? 0 : tape.front();
-    top->kbd_valid_i = !keys.empty();
+    top->kbd_valid_i = !keys.empty() && total_micro >= kbd_next;
     top->kbd_data_i = keys.empty() ? 0 : keys.front();
     if (top->tape_pop_o && !tape.empty()) tape.pop_front();
-    if (top->kbd_pop_o && !keys.empty()) keys.pop_front();
+    if (top->kbd_pop_o && !keys.empty()) { keys.pop_front(); kbd_next = total_micro + kbd_gap; }
   }
 
   unsigned long tick_cnt = 0;
@@ -117,6 +159,8 @@ struct Machine {
     feed_io();
     top->tick_i = (tick_every && (++tick_cnt % tick_every) == 0);
     clock_cycle();
+    if (top->dpy_stb_o && dpy_fp)
+      std::fprintf(dpy_fp, "%d %d %d\n", (int)top->dpy_x_o, (int)top->dpy_y_o, (int)top->dpy_int_o);
     if (top->dpy_stb_o) {
       plots.push_back({(int)top->dpy_x_o, (int)top->dpy_y_o, (int)top->dpy_int_o});
       if (plots.size() > 20000) plots.erase(plots.begin(), plots.begin() + 10000);
@@ -200,7 +244,7 @@ int main(int argc, char **argv) {
   m.ctx->commandArgs(argc, argv);
   m.top = new Vpdp1_am29xx{m.ctx};
 
-  std::string image, trace_path;
+  std::string image, trace_path, kbd_text;
   unsigned long max_micro = 400000;
   unsigned tw = 0, ss = 0;
   bool batch = false;
@@ -224,7 +268,10 @@ int main(int argc, char **argv) {
     else if (a == "--memout" && i + 1 < argc) memout_path = argv[++i];
     else if (a == "--lpt" && i + 1 < argc) lpt_fp = std::fopen(argv[++i], "wb");
     else if (a == "--ptp" && i + 1 < argc) ptp_fp = std::fopen(argv[++i], "wb");
+    else if (a == "--dpy" && i + 1 < argc) dpy_fp = std::fopen(argv[++i], "w");
     else if (a == "--tty" && i + 1 < argc) tty_fp = std::fopen(argv[++i], "wb");
+    else if (a == "--kbd" && i + 1 < argc) kbd_text = argv[++i];
+    else if (a == "--kbd-gap" && i + 1 < argc) m.kbd_gap = std::strtoull(argv[++i], nullptr, 0);
     else if (a == "--sbs-every" && i + 1 < argc) sbs_every = std::strtoul(argv[++i], nullptr, 0);
     else if (a == "--batch") batch = true;
     else if (a == "--mem" && i + 1 < argc) {
@@ -237,6 +284,8 @@ int main(int argc, char **argv) {
   m.top->ss_i = ss & 0x3f;
   m.top->tape_valid_i = 0;
   m.top->kbd_valid_i = 0;
+  m.type_text(kbd_text);
+  m.kbd_next = m.kbd_gap;   // the first key comes one gap after the start
   m.top->sbs_req_i = 0;
   m.top->sbs16_i = sbs16;
   m.top->drp_sel_i = drp;

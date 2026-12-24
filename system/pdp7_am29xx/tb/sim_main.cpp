@@ -5,7 +5,9 @@
 //                [--memout FILE] [--tape FILE] [--punch FILE] [--tty FILE] [--drm FILE]
 //                [--lpt FILE] [--dt FILE] [--dtN FILE ...] [--dtwlk MASK]
 //                [--kbd TEXT] [--kbd-every N] [--tick-every N]
-//                [--fst FILE [--fst-cycles N]]
+//                [--fst FILE [--fst-cycles N]] [--dpy FILE]
+//
+// --dpy FILE writes one line "x y intensity" per Type 340 point plotted.
 // Server mode (--server): one command per line on stdin, one JSON object per
 // line on stdout; used by the web front panel (host/server.py).
 //
@@ -72,7 +74,7 @@ struct Machine {
     }
   }
   std::string tty_out;
-  FILE *ftr = nullptr, *fpu = nullptr, *ftt = nullptr;
+  FILE *ftr = nullptr, *fpu = nullptr, *ftt = nullptr, *fdp = nullptr;
   unsigned long kbd_every = 0, tick_every = 0;
   unsigned long long micro = 0, insts = 0, last_key = 0;
   unsigned long long max_insts = 0;   // 0: no instruction limit
@@ -173,6 +175,8 @@ struct Machine {
     if (top->kbd_pop_o && !keys.empty()) { keys.pop_front(); last_key = insts; }
     if (top->lpt_stb_o) lpt(top->lpt_cmd_o, top->lpt_word_o);
     if (top->punch_stb_o && fpu) std::fputc(top->punch_data_o, fpu);
+    if (top->dpy_stb_o && fdp)
+      std::fprintf(fdp, "%u %u %u\n", (unsigned)top->dpy_x_o, (unsigned)top->dpy_y_o, (unsigned)top->dpy_int_o);
     if (top->tty_stb_o) {
       char c = top->tty_data_o & 0177;
       if (ftt) std::fputc(c, ftt);
@@ -300,7 +304,7 @@ int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   std::string fst_path;
   unsigned long long fst_cycles = 4000;
-  std::string image, trace_path, memout, tape_path, punch_path, tty_path, kbd, drm_path, lpt_path, dt_path[8];
+  std::string image, trace_path, memout, tape_path, punch_path, tty_path, dpy_path, kbd, drm_path, lpt_path, dt_path[8];
   unsigned dt_wlk = 0;
   unsigned long long max_micro = 200000000ULL;
   unsigned sr = 0;
@@ -323,6 +327,7 @@ int main(int argc, char **argv) {
       dt_path[a[4] - '0'] = next();
     else if (a == "--dtwlk") dt_wlk = std::strtoul(next().c_str(), nullptr, 8);
     else if (a == "--tty") tty_path = next();
+    else if (a == "--dpy") dpy_path = next();
     else if (a == "--kbd") kbd = next();
     else if (a == "--kbd-every") m.kbd_every = std::strtoul(next().c_str(), nullptr, 0);
     else if (a == "--tick-every") m.tick_every = std::strtoul(next().c_str(), nullptr, 0);
@@ -377,6 +382,7 @@ int main(int argc, char **argv) {
   m.ftr = trace_path.empty() ? nullptr : std::fopen(trace_path.c_str(), "w");
   m.fpu = punch_path.empty() ? nullptr : std::fopen(punch_path.c_str(), "wb");
   m.ftt = tty_path.empty() ? nullptr : std::fopen(tty_path.c_str(), "wb");
+  m.fdp = dpy_path.empty() ? nullptr : std::fopen(dpy_path.c_str(), "w");
   m.flp = lpt_path.empty() ? nullptr : std::fopen(lpt_path.c_str(), "wb");
 
   if (!fst_path.empty()) {
@@ -418,6 +424,7 @@ int main(int argc, char **argv) {
   if (m.ftr) std::fclose(m.ftr);
   if (m.fpu) std::fclose(m.fpu);
   if (m.ftt) std::fclose(m.ftt);
+  if (m.fdp) std::fclose(m.fdp);
   delete m.top;
   delete m.ctx;
   return 0;

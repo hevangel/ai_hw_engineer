@@ -40,6 +40,7 @@ module pdp1_io (
     input  logic [5:0]  pulse_i,
     input  logic        iot_wait_i,     // IR bit 5 (the IOT's "i" bit)
     output logic        rdr_busy_o,     // reader assembling a frame or word
+    output logic        tti_flag_o,     // keyboard character waiting (tyi with wait)
     input  logic [17:0] io_i,
     input  logic [17:0] ac_i,
     output logic [17:0] devdata_o,
@@ -148,6 +149,16 @@ module pdp1_io (
   assign tty_stb_o = tty_stb_q;
   assign punch_data_o = punch_q;
   assign rdr_busy_o = rdr_busy_q;
+  // Typewriter keyboard (SIMH tti_svc): the host offers one six-bit FIO-DEC
+  // code at a time, paced as a typist (or SIMH's keyboard poll) would; the
+  // code goes into the keyboard buffer, sets the keyboard flag (status bit
+  // 3), sets program flag 1 and requests a break. tyi returns the buffer
+  // and clears the flag. A code offered before the last is read replaces
+  // it, as in SIMH.
+  logic [5:0] tti_buf_q;
+  logic       tti_flag_q;
+  wire        kbd_acc = kbd_valid_i && !kbd_pop_q;
+  assign tti_flag_o = tti_flag_q;
   assign punch_stb_o = punch_stb_q;
   assign dpy_x_o = dpy_x_q;
   assign dpy_y_o = dpy_y_q;
@@ -412,21 +423,18 @@ module pdp1_io (
   // (bit 4) is set by the punch IOT itself (clear from power-up until the
   // first punch, as SIMH's). The light-pen flag (bit 0) shows whether the
   // pen saw the last point plotted (A14).
-  assign cks = {lpn_flag_q, ptr_flag_q, 1'b1, kbd_valid_i, ptp_flag_q, drm_done_q, sbs_enb_q,
+  assign cks = {lpn_flag_q, ptr_flag_q, 1'b1, tti_flag_q, ptp_flag_q, drm_done_q, sbs_enb_q,
                 7'd0, lpt_pnt_q, lpt_spc_q, 1'b0, drp_busy};
   assign status_o = cks;
 
   always_ff @(posedge clk_i or negedge rst_n_i)
     if (!rst_n_i) lpt_busy_d <= 1'b0; else lpt_busy_d <= lpt_busy_q;
   assign drm_fin_c = drm_run_q && drm_i_q == 8'd255;
-  logic kbd_valid_d;
-  always_ff @(posedge clk_i or negedge rst_n_i)
-    if (!rst_n_i) kbd_valid_d <= 1'b0; else kbd_valid_d <= kbd_valid_i;
   // SIMH stddev: typewriter output and punch completions and keyboard input
   // request a break, and so does the reader when a word completes without
   // a completion pulse.
   assign sbs_dev_req = (lpt_busy_d && !lpt_busy_q) || drm_fin_c || drp_req || dt_req_i || rdr_done_req ||
-                       tty_stb_q || punch_stb_q || (kbd_valid_i && !kbd_valid_d) ||
+                       tty_stb_q || punch_stb_q || kbd_acc ||
                        (tick_i && (((clk_cnt_q + 16'd1) & 16'd31) == 16'd0));
 
   always_ff @(posedge clk_i or negedge rst_n_i) begin
@@ -446,6 +454,7 @@ module pdp1_io (
       sbs16_enb_q <= 16'd0; sbs16_req_q <= 16'd0; sbs16_act_q <= 16'd0;
       flag_q <= 6'd0;
       kbd_pop_q <= 1'b0;
+      tti_buf_q <= 6'd0; tti_flag_q <= 1'b0;
       tape_pop_q <= 1'b0;
       devdata_q <= 18'd0;
       rdr_busy_q <= 1'b0; rdr_bin_q <= 1'b0; rdr_cpls_q <= 1'b0; ptr_flag_q <= 1'b0;
@@ -458,7 +467,12 @@ module pdp1_io (
       dpy_stb_q <= 1'b0;
       kbd_pop_q <= 1'b0;
       tape_pop_q <= 1'b0;
-      flag_q <= (flag_q & ~flag_clr_i) | flag_set_i | {3'b000, pen_hit, 2'b00};
+      flag_q <= (flag_q & ~flag_clr_i) | flag_set_i | {3'b000, pen_hit, 1'b0, kbd_acc};
+      if (kbd_acc) begin
+        tti_buf_q <= kbd_data_i[5:0];
+        tti_flag_q <= 1'b1;
+        kbd_pop_q <= 1'b1;
+      end
       if (dev_strobe_i) rdr_sel_q <= (dev_i == DEV_READER || dev_i == DEV_READER2);
       // Reader: take one frame every other clock (the pop takes a cycle).
       if (rdr_busy_q && tape_valid_i && !tape_pop_q) begin
@@ -515,10 +529,8 @@ module pdp1_io (
             tty_stb_q <= 1'b1;
           end
           DEV_TTI: begin
-            if (kbd_valid_i) begin
-              devdata_q <= kbd_data_i;
-              kbd_pop_q <= 1'b1;
-            end
+            devdata_q <= {12'd0, tti_buf_q};
+            tti_flag_q <= 1'b0;
           end
           DEV_PUNCH, DEV_PUNCH2: begin
             // ppa punches IO bits 10-17 as a frame; ppb punches IO bits 0-5

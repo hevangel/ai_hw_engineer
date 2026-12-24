@@ -12,6 +12,9 @@
 //   +lsr=<path>     ASR-33 low-speed reader tape, through the keyboard interface
 //   +ptr=<path>     paper-tape reader input bytes
 //   +maxcyc=<n>     watchdog
+//   +swseq=<hex>    operator switch settings: at each halt, set the switch
+//                   register to the next value and press CONTINUE; stop at
+//                   the first halt after the list is used up
 //   +dt0=<hex> / +dt0out=<hex>  DECtape unit 0 image (12-bit words, 1474x129)
 `timescale 1ns/1ps
 module tb_top;
@@ -215,6 +218,9 @@ module tb_top;
   int    running_seen;
   bit    tracing;
   int    tf, ttyf, ptpf;
+  logic [11:0] swseq [0:63];
+  int    sq_len, sq_pos;
+  string sq_path;
   int    i, code;
 
   initial begin
@@ -288,6 +294,16 @@ module tb_top;
     if (!$value$plusargs("maxcyc=%d", maxcyc)) maxcyc = 200000;
     if (!$value$plusargs("kbgap=%d", kb_gap)) kb_gap = 0;
     if (!$value$plusargs("kbdone=%d", kb_done_n)) kb_done_n = 0;
+    sq_len = 0; sq_pos = 0;
+    if ($value$plusargs("swseq=%s", sq_path)) begin
+      int sqf, v;
+      sqf = $fopen(sq_path, "r");
+      while (sq_len < 64 && $fscanf(sqf, "%h", v) == 1) begin
+        swseq[sq_len] = 12'(v);
+        sq_len++;
+      end
+      $fclose(sqf);
+    end
     kb_done_c = 0;
     kb_wait = 0;
     for (int k = 0; k < 32; k++) out_hist[k] = 8'h00;
@@ -338,7 +354,19 @@ module tb_top;
       @(posedge clk);
       cycles = cycles + 1;
       if (lamp_run === 1'b1) running_seen = 1;
-      if (running_seen != 0 && lamp_run === 1'b0) break;
+      if (running_seen != 0 && lamp_run === 1'b0) begin
+        if (sq_pos >= sq_len) break;
+        // Operator: next switch setting, then CONTINUE on the panel.
+        $display("HALT %0d: switches %o, CONTINUE", sq_pos + 1, swseq[sq_pos]);
+        #1; sw = swseq[sq_pos];
+        sq_pos = sq_pos + 1;
+        repeat (2) @(posedge clk);
+        #1; key_cont = 1'b1;
+        repeat (3) @(posedge clk);
+        #1; key_cont = 1'b0;
+        running_seen = 0;
+        cycles = cycles + 5;
+      end
       // +kbdone=N: stop N cycles after the keyboard file is used up (for
       // programs such as FOCAL that wait for input instead of halting).
       if (kb_done_n > 0 && kb_len > 0 && kb_pos >= kb_len) begin
