@@ -69,7 +69,8 @@ None of the 386/486 core RTL, nor of the repository's P5 core, is used here.
    A mispredicted branch discards younger work with a three-clock penalty.
 6. **Caches and MMU** (`k5_dcache`, `k5_mem`). Two data accesses per clock to
    different banks. A miss goes to the memory unit, which holds the TLBs and the
-   physical tags, walks page tables and keeps MESI states.
+   physical tags, walks page tables and keeps MESI states. `k5_gone` remembers
+   code lines that left the caches while their instructions may be under way.
 7. **Bus unit** (`k5_biu`) on CLK; the core runs on the multiplied clock.
 
 `k5_act` holds the time stamp counter, the MSRs and special bus cycles,
@@ -116,7 +117,7 @@ microcode carry the same numbers in `ASSUMPTION` comments where one line decides
 | A4 | Boundary-scan control cells after BF move by one on Models 1 to 3, which have one more pin | SDG tables 4-7 and 4-8 |
 | A5 | An IDCODE pattern is captured into the instruction register, not binary ...01 | SDG says so; IEEE 1149.1 asks for 01 in the low bits |
 | A6 | BIST reports TLB failures in bit 8, and tests the microcode entry PLA by signature | SDG table has no bit for the TLBs |
-| A7 | A misaligned access is split at quadwords; two bus cycles with SCYC when locked | TRM describes the split only for the bus |
+| A7 | A misaligned access is split at quadwords; two bus cycles with SCYC when locked | TRM describes the split only for the bus. A locked operand in two lines is translated, checked and evicted as a whole before LOCK# (TRM p. 5-73, 5-93) |
 | A8 | A load or fetch miss goes to the bus only when it is the oldest work | TRM: no speculative bus reads of uncacheable memory; the RTL applies it to all data reads |
 | A9 | Predecode encoding: the opcode-map bit marks predecoded bytes in the other bytes of an instruction | SDG shows five bits, not every code |
 | A10 | The WB bit of the data-tag array (E1h) shows a line in write-back state | SDG names the bit only |

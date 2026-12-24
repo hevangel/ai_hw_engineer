@@ -54,6 +54,13 @@ scripts/run_games.sh doom work/doom
 scripts/run_games.sh quake work/quake
 ```
 
+The first frame comes after 111 million CLK in Doom and 197 million in Quake, at
+about 0.12 million CLK per second of host time. `GAME_FRAMES` sets the number of
+frames.
+
+![Doom drawn by the RTL](report/assets/doom.png)
+![Quake drawn by the RTL](report/assets/quake.png)
+
 [Implementation plan](plans/implementation_plan.md) ·
 [Test plan](plans/testplan.md) ·
 [Formal plan](plans/formal_plan.md) ·
