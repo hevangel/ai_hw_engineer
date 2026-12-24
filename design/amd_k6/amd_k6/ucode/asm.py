@@ -81,7 +81,6 @@ class Rom:
         g.ops.append(bits)
         g.info.append(i)
         if len(g.ops) == 4 and not i["br"]:
-            self.full = g
 
     @staticmethod
     def fits(g, i):

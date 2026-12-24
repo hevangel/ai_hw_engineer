@@ -15,7 +15,7 @@ from unicorn import x86_const as ux
 
 from test_decode import REGS, SEGS, random_instruction
 from test_exec import pack, program, unpack
-from vectors import correct, lock_neg, repeats, test_alias, undefined, vector_instruction, writes
+from vectors import below, correct, lock_neg, not_yet, repeats, test_alias, undefined, vector_instruction, writes
 
 SIM = sys.argv[1]
 LIMIT = 6                                       # messages in each part
@@ -235,6 +235,7 @@ def compare(ref, case, lines, stats):
                 found.add(got[0])
         return found
 
+    loose = []                                          # assumption A39
     for w in lines:
         v = [int(x, 16) for x in w[1:]] if w[0] not in ("hang", "limit", "error:", "b") else []
         if w[0] == "c":
@@ -272,7 +273,8 @@ def compare(ref, case, lines, stats):
             kept = ref.regs(), ref.flags()
             free = undefined(ins, cl) if ins else 0
             if ins:
-                correct(ref.uc, ins, 4 if d ^ (0x66 in ins.prefix) else 2, ebp, d)
+                correct(ref.uc, ins, 4 if d ^ (0x66 in ins.prefix) else 2, ebp, d, lambda at, b: ref.uc.mem_write(
+                    ref.walk(mode, cr3, (bases[2] + at) & 0xFFFFFFFF)[0], bytes([b])))
                 if ins.mnemonic == "lock neg":
                     a, n = ref.writes[0][0], ins.operands[0].size
                     ref.uc.reg_write(ux.UC_X86_REG_EFLAGS, ref.uc.reg_read(ux.UC_X86_REG_EFLAGS) & ~0x8D5 |
@@ -293,6 +295,9 @@ def compare(ref, case, lines, stats):
             end, ins = "x", instruction()
             got = ref.whole(pc, 0, bool(ins) and repeats(ins))
             got = "interrupt 6" if got and got[:7] == "Invalid" else got
+            if ins and not_yet(ins):
+                stats["left"] += 1                      # code changed to it
+                return None
             if v[0] != pc or v[2] >> 3 != 4 or got != "interrupt %d" % (v[1] & 31):
                 return "%s, in Unicorn %s at %x" % (" ".join(w), got, pc)
             stats["faults"] += 1
@@ -300,6 +305,8 @@ def compare(ref, case, lines, stats):
             end = w[0]
             esp = ref.uc.reg_read(ux.UC_X86_REG_ESP)
             ins = instruction()
+            if w[0] == "x":
+                loose = [ref.walk(mode, cr3, bases[2] + x & 0xFFFFFFFF) for x in below(ins, esp, 0xFFFFFFFF if d else 0xFFFF)]
             if w[0] == "x" and v[0] != pc:
                 return "fault at %x, Unicorn at %x" % (v[0], pc)
             got = ref.whole(pc, 0, bool(ins) and repeats(ins))
@@ -369,6 +376,9 @@ def compare(ref, case, lines, stats):
     for w in lines:
         if w[0] == "m":
             got[int(w[1], 16):int(w[1], 16) + 32] = bytes.fromhex(w[2])
+    for x in loose:
+        if x:
+            got[x[0] % SPACE] = want[x[0] % SPACE]
     if mode & PG:
         fetched |= {int(w[1], 16) for w in lines if w[0] == "g"}    # also on paths that were not taken (A23)
         for p in fetched:                               # A bits of pages that were fetched
@@ -930,7 +940,7 @@ def rules():
     for at in range(8):
         for size, op in (1, byte), (2, lambda a: b"\x66" + load(a)), (4, load):
             be = (1 << size) - 1 << at
-            pins = ["r %x %x 1 0" % (X, be & 0xFF)] + ["r %x %x 1 0" % (X + 8, be >> 8)] * (be > 0xFF)
+            pins = ["r %x %x 1 0" % (X + i // 2 * 8, (be >> 4 * i & 15) << 4 * (i & 1)) for i in range(3) if be >> 4 * i & 15]
             yield R("bus: byte enables of a read of %d at %d" % (size, at)).step(
                 op(X + at), pins=pins + [...], mode=CD)
     yield R("bus: PCD with CR0.CD").step(

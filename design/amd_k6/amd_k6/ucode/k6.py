@@ -371,16 +371,16 @@ for op, sz in ((0xB0, 1), (0xB1, D)):                               # CMPXCHG
     r.end()
 r.routine(0xC7, 1, mem=1, ext=1)                                    # CMPXCHG8B
 r.cdaf(OS, T6, 0, sz=4)                                             # both halves leave the caches first
-r.cdaf(OS, T6, 4, sz=4)
+r.cdaf(OS, T6, 4, sz=4, asz=4)
 r.ldst(T8, OS, T6, 0, sz=4)
-r.ldst(T9, OS, T6, 4, sz=4)
+r.ldst(T9, OS, T6, 4, sz=4, asz=4)
 r.xor(T10, T8, AX, 4)
 r.xor(T11, T9, DX, 4)
 r.or_(T12, T10, T11, 4, E)
 r.movcc(ZERO, T10, T8, BX, 4)
 r.movcc(ZERO, T11, T9, CX, 4)
 r.st(T10, OS, T6, 0, sz=4)
-r.st(T11, OS, T6, 4, sz=4, risk=True)                               # it was checked above
+r.st(T11, OS, T6, 4, sz=4, asz=4, risk=True)                               # it was checked above
 r.reg(RDFLGS, T10, sz=4)
 r.k(T13, -0x41)
 r.and_(T10, T10, T13, 4)
@@ -394,9 +394,8 @@ r.end()
 r.routine(0x62, mem=1)                                              # BOUND: signed, without a change of flags
 r.li(T3, 0x80000000)
 r.ld(T8, OS, T6)
-r.k(T5, 2, D, scaled=True)
-r.lea(T6, T6, 0, T5)
-r.ld(T9, OS, T6)
+r.k(T5, 2, 4, scaled=True)
+r.ld(T9, OS, T6, 0, T5, asz=4)
 r.call("bound_signs")
 r.sub(T0, T13, T8, 4, E)
 r.br(CARRY, "bound_fault")
@@ -624,7 +623,7 @@ def far_pointer():
     """T3 offset, T8 selector"""
     r.k(T5, 2, 4, scaled=True)
     r.ld(T3, OS, T6)
-    r.ld(T8, OS, T6, 0, T5, sz=2)
+    r.ld(T8, OS, T6, 0, T5, sz=2, asz=4)                            # the operand does not wrap at 64 Kbytes
 
 
 for op, two, n in ((0xC4, 0, ES), (0xC5, 0, DS), (0xB2, 1, SS), (0xB4, 1, FS), (0xB5, 1, GS)):
@@ -898,13 +897,13 @@ for ext, base, limit in ((0, GDTB, GDTL), (1, IDTB, IDTL)):
     r.rdsr(T8, limit)
     r.rdsr(T9, base)
     r.st(T8, OS, T6, sz=2)
-    r.st(T9, OS, T6, 2, sz=4)
+    r.st(T9, OS, T6, 2, sz=4, asz=4)
     r.end()
     for wide in (0, 1):
         r.routine(0x01, 1, mem=1, ext=ext + 2, d32=wide)            # LGDT, LIDT
         privileged()
         r.ld(T8, OS, T6, sz=2)
-        r.ld(T9, OS, T6, 2, sz=4)
+        r.ld(T9, OS, T6, 2, sz=4, asz=4)
         if not wide:
             r.li(T3, 0xFFFFFF)
             r.and_(T9, T9, T3, 4)

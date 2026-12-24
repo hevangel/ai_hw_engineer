@@ -68,12 +68,33 @@ def writes(ins):
     return ins.mnemonic.split()[-1] in WRITES or ins.mnemonic[:3] == "set"
 
 
-def correct(uc, ins, size, before, stack32):
+def correct(uc, ins, size, before, stack32, poke):
     """Where Unicorn is wrong: ENTER copies ESP to EBP with 32-bit operands, SP to BP with 16-bit
-    operands (Intel's manual), whatever the size of the stack is. before: EBP."""
+    operands (Intel's manual), whatever the size of the stack is. before: EBP. With nested frames
+    that pointer is also in memory; poke(offset, byte) writes to the stack segment."""
     if ins.mnemonic == "enter" and (size == 4) != bool(stack32):
         now, sp = [uc.reg_read(r) for r in (unicorn.x86_const.UC_X86_REG_EBP, unicorn.x86_const.UC_X86_REG_ESP)]
         uc.reg_write(unicorn.x86_const.UC_X86_REG_EBP, (before if size == 2 else sp) & 0xFFFF0000 | now & 0xFFFF)
+        level = ins.operands[1].imm & 31
+        if size == 4 and level:
+            for i in 2, 3:
+                poke((now - 4 * level + i) & 0xFFFF, sp >> 8 * i & 255)
+
+
+def not_yet(ins):
+    """x87 and MMX come with milestone 6, these instructions of protected mode with 5b."""
+    b = bytes(ins.bytes).lstrip(bytes(PREFIXES))
+    if b[0] == 0x0F:
+        return b[1] < 0x0A or 0x20 <= b[1] < 0x40 or 0x60 <= b[1] < 0x80 or b[1] >= 0xD0 or b[1] in (0xA1, 0xA9, 0xB2, 0xB4, 0xB5)
+    return b[0] in (0x07, 0x17, 0x1F, 0x62, 0x63, 0x8C, 0x8E, 0x9A, 0x9C, 0x9D, 0xC4, 0xC5, 0xCA, 0xCB, 0xCC, 0xCD, 0xCE, 0xCF, 0xEA, 0xF4,
+                    0xFA, 0xFB) or 0x6C <= b[0] < 0x70 or 0xD8 <= b[0] < 0xE0 or 0xE4 <= b[0] < 0xE8 or 0xEC <= b[0] < 0xF0 or \
+        b[0] == 0xFF and b[1] >> 3 & 7 in (3, 5)
+
+
+def below(ins, sp, mask):
+    """Offsets below the stack pointer where a faulting ENTER, PUSHA or far CALL may have written (assumption A39)."""
+    n = {"enter": 4 * 33, "pushal": 32, "pushaw": 16, "lcall": 8}.get(ins.mnemonic, 0) if ins else 0
+    return [sp - i & mask for i in range(1, n + 1)]
 
 
 def lock_neg(value, size):
@@ -81,6 +102,15 @@ def lock_neg(value, size):
     value &= (1 << 8 * size) - 1
     return CF * (value != 0) | PF * (bin(value & 255).count("1") % 2 == 0) | AF * (value & 15 != 0) | ZF * (value == 0) | \
         SF * (value >> 8 * size - 1) | OF * (value == 1 << 8 * size - 1)
+
+
+def vague(ins, cl):
+    """Results that the manuals leave undefined: SHLD and SHRD of 16 bits by more than 16, BSWAP of 16 bits."""
+    if ins.mnemonic in ("shld", "shrd") and ins.operands[0].size == 2:
+        last = ins.operands[2]
+        return (last.imm if last.type == X.X86_OP_IMM else cl) & 31 > 16
+    b = bytes(ins.bytes).lstrip(bytes(PREFIXES))
+    return b[0] == 0x0F and b[1] & 0xF8 == 0xC8 and ins.operands[0].size == 2
 
 
 def vector_instruction(rng, d, real):
@@ -188,6 +218,8 @@ def vector_instruction(rng, d, real):
         body += ib() if body[0] & 8 == 0 else b""
     elif k == 27:
         body = b"\x0f\x01" + (tail(4) if rng.random() < 0.5 else tail(rng.randrange(2), "m"))
+        if body[2] >= 0xC0:                                     # the upper half would be undefined
+            pre = pre.replace(b"\x66", b"")
     elif k == 28:
         body = bytes([rng.choice([0xFA, 0xFB, 0x9C])])
     elif k == 29:

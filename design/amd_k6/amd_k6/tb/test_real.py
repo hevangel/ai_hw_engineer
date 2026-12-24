@@ -18,7 +18,7 @@ from unicorn import x86_const as ux
 from test_core import CS16, FILL, HLT, IDEAL, SNOOPS, SPACE, poke, ranges, simulate
 from test_decode import PREFIXES, REGS, SEGS, random_instruction
 from test_exec import pack, unpack
-from vectors import FLAGS, STRINGS, correct, lock_neg, repeats, test_alias, undefined, vector_instruction
+from vectors import below, FLAGS, STRINGS, correct, lock_neg, repeats, test_alias, undefined, vague, vector_instruction
 
 REAL, HANDLERS, STOPS = 0x1000000, 0x2000000, 0x4000000
 IF, TF, DF, AC, RF = 0x200, 0x100, 0x400, 0x40000, 0x10000
@@ -53,7 +53,7 @@ class Machine:
         uc.reg_write(ux.UC_X86_REG_EFLAGS, eflags)
         uc.reg_write(ux.UC_X86_REG_IDTR, (0, self.idt, self.idtl, 0))
         uc.reg_write(ux.UC_X86_REG_GDTR, (0, 0, 0xFFFF, 0))
-        self.pc, self.vector, self.ios, self.wrapped = eip, None, [], False
+        self.pc, self.vector, self.ios, self.wrapped, self.loose = eip, None, [], False, set()
         uc.hook_add(unicorn.UC_HOOK_INTR, self.interrupt)
         uc.hook_add(unicorn.UC_HOOK_MEM_WRITE, self.write)
         uc.hook_add(unicorn.UC_HOOK_MEM_READ, self.read)
@@ -117,6 +117,9 @@ class Machine:
             return out
         if ins.mnemonic in ("lea", "nop"):
             return out
+        if ins.mnemonic == "enter":                     # Unicorn reads the frames before without a wrap
+            size, bp = 4 if 0x66 in head(ins.bytes) else 2, self.get(ux.UC_X86_REG_BP)
+            return {SS_ for i in range(1, ins.operands[1].imm & 31) if (bp - size * i & 0xFFFF) + size > 0x10000}
         for o in ins.operands:
             if o.type == capstone.x86.X86_OP_MEM:
                 reg = lambda n: self.get(getattr(ux, "UC_X86_REG_" + ins.reg_name(n).upper())) if n else 0
@@ -180,6 +183,7 @@ class Machine:
         if self.vector == UD and not trap:
             self.over = set()
         if self.over or (self.vector is not None and not trap):
+            self.loose |= {(self.sel[2] << 4) + x for x in below(ins, before[0][4], 0xFFFF)}
             for a, data in reversed(self.undo):
                 self.uc.mem_write(a, data)
             for r, v in zip(REGS, before[0]):
@@ -212,7 +216,9 @@ class Machine:
             if got or not ins or not repeats(ins) or self.pc != pc:
                 break
         if not got and ins:
-            correct(self.uc, ins, 4 if 0x66 in ins.prefix else 2, ebp, False)
+            self.wrapped |= bool(vague(ins, cl))
+            correct(self.uc, ins, 4 if 0x66 in ins.prefix else 2, ebp, False,
+                    lambda at, b: self.uc.mem_write((self.sel[2] << 4) + at, bytes([b])))
             if ins.mnemonic == "lock neg":
                 a, n = self.undo[0][0], ins.operands[0].size
                 self.uc.reg_write(ux.UC_X86_REG_EFLAGS, self.get(ux.UC_X86_REG_EFLAGS) & ~FLAGS |
@@ -404,8 +410,6 @@ def follow(m, case, lines, stats):
                 if i == 0 and v[1] != m.pc:
                     return "commit at %x, Unicorn at %x" % (v[1], m.pc)
                 got, free = m.step()
-                if m.text.lstrip(bytes([0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65, 0x67]))[0] == 0x0F and m.text.lstrip(bytes(PREFIXES))[1] & 0xF8 == 0xC8:
-                    m.wrapped = True                    # BSWAP of 16 bits is undefined
                 if m.wrapped or m.get(ux.UC_X86_REG_EFLAGS) & TF:    # a stray IRET or POPF: single step is not there yet
                     stats["left"] += 1
                     return None
@@ -463,6 +467,8 @@ def follow(m, case, lines, stats):
         if w[0] == "m":
             got[int(w[1], 16):int(w[1], 16) + 32] = bytes.fromhex(w[2])
     want = m.uc.mem_read(0, SPACE)
+    for x in m.loose:
+        got[x] = want[x]
     if got != want:
         a = next(i for i in range(0, SPACE, 4096) if got[i:i + 4096] != want[i:i + 4096])
         a = next(i for i in range(a, a + 4096) if got[i] != want[i])

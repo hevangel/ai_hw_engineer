@@ -93,6 +93,8 @@ module k6_mem
     logic         held, half;                  // LOCK# until the stores of the operands
     logic [1:0]   owed;                        // so many of them
     logic         drop;
+    logic         two, hi;                     // bytes in both halves of the quadword: two cycles; the second
+    logic [31:0]  low;
     logic         ken, wb, first;
     logic         second;                      // the other line of the code sector follows
     logic         looked, asked, look;         // it is not in the data cache; it was requested
@@ -113,6 +115,12 @@ module k6_mem
     // Page of the last fill
     logic         ccr_v;
     logic [19:0]  ccr;
+
+    // An operand of 2 or 4 bytes that crosses 4 bytes takes two cycles on the bus (DS 5.41)
+    function automatic logic crosses(logic [7:0] b);
+        return b inside {8'h18, 8'h1e, 8'h3c, 8'h78};
+    endfunction
+    assign two = job == J_LOAD ? crosses(be) && !cache : job == J_STORE && crosses(s_be);
 
     // ---- Write allocate (DS 8.7) ----
     logic alloc;
@@ -165,7 +173,7 @@ module k6_mem
                 p.burst = cache;
                 p.lock  = (job == J_WALK && upd) || (job == J_LOAD && lk);
                 p.more  = p.lock;
-                p.scyc  = job == J_LOAD && lk && split;
+                p.scyc  = job == J_LOAD && lk && (split || two);
                 if (job == J_LOAD && ms) begin
                     {p.mio, p.dc} = {1'b0, a[27:25] == 3'd1};
                     p.addr[28:25] = 4'd0;
@@ -173,7 +181,7 @@ module k6_mem
                     p.more        = p.lock && a[24];
                     p.addr[24]    = 1'b0;
                 end
-                p.be    = job == J_WALK ? (a_hi ? 8'hf0 : 8'h0f) : be;
+                p.be    = job == J_WALK ? (a_hi ? 8'hf0 : 8'h0f) : two ? be & {{4{hi}}, {4{!hi}}} : be;
             end
             DATA: begin                        // the second code line, while the first one comes
                 p_v     = looked && !asked;
@@ -183,12 +191,12 @@ module k6_mem
             WRITE: begin
                 p_v    = 1'b1;
                 p.wr   = 1'b1;
-                p.be   = s_be;
+                p.be   = two ? s_be & {{4{hi}}, {4{!hi}}} : s_be;
                 p.data = {192'd0, s_data};
-                p.ack  = s_state == SHR;
+                p.ack  = s_state == SHR && (hi || !two);
                 p.lock = held;
-                p.more = held && !(s_last && owed == 2'd1);
-                p.scyc = held && split;
+                p.more = held && !(s_last && owed == 2'd1 && (hi || !two));
+                p.scyc = held && (split || two);
                 if (s_ms) begin
                     {p.mio, p.dc} = {1'b0, s_a[27:25] == 3'd1};
                     p.addr[28:25] = 4'd0;
@@ -288,12 +296,12 @@ module k6_mem
     end
 
     // ---- Answers ----
-    assign l_v      = job == J_LOAD && ((st == SNOOP && d_state != INV && !sn.v) || (st == DATA && r.v && first) ||
+    assign l_v      = job == J_LOAD && ((st == SNOOP && d_state != INV && !sn.v) || (st == DATA && r.v && first && (hi || !two)) ||
         (fl && ((st == FLUSH && d_state != MOD && !sn.v) || (st == WBACK && (p_ready || (sn.v && w_hit))))));
-    assign l_data   = st == SNOOP ? d_line[64 * a[1:0] +: 64] : r.data;
+    assign l_data   = st == SNOOP ? d_line[64 * a[1:0] +: 64] : {r.data[63:32], hi ? low : r.data[31:0]};
     assign c_v      = job == J_CODE && st == DATA && r.v;
     assign c_va     = {a[28:2], r.qw};
-    assign s_done   = job == J_STORE && ((st == WRITE && p_ready && s_state != SHR) || (st == ACK && r.v));
+    assign s_done   = job == J_STORE && ((st == WRITE && p_ready && s_state != SHR && (hi || !two)) || (st == ACK && r.v));
     assign s_wb     = r.wb && !s_pwt;
     assign s_denied = job == J_ALLOC && ((st == DATA && r.v && r.last && !(first ? r.ken : ken)) ||
         (st == EVICT && gone[a[2]]));
@@ -329,6 +337,7 @@ module k6_mem
                 vl_q   <= 1'b0;
                 ix     <= '0;
                 fl     <= 1'b0;
+                hi     <= 1'b0;
                 if (held) begin                // only the operand itself
                     if (s_req) begin
                         job   <= J_STORE;
@@ -411,7 +420,7 @@ module k6_mem
             READ: if (p_ready) begin
                 if (job == J_LOAD && lk) begin
                     held <= 1'b1;
-                    if (!half) owed <= owed + 2'd1;
+                    if (!half && !hi) owed <= owed + 2'd1;
                 end
                 st    <= DATA;
                 first <= 1'b1;
@@ -423,10 +432,13 @@ module k6_mem
                     fb[64 * r.qw +: 64] <= r.data;
                     first <= 1'b0;
                     if (first) {ken, wb} <= {r.ken, r.wb};
+                    if (!hi) low <= r.data[31:0];
+                    hi <= two;
                     if (job == J_WALK) begin
                         ent <= a_hi ? r.data[63:32] : r.data[31:0];
                         st  <= upd ? UPDATE : CHECK;
-                    end else if (r.last) st <= cache && (first ? r.ken : ken) ? EVICT : IDLE;
+                    end else if (two && !hi) st <= READ;
+                    else if (r.last) st <= cache && (first ? r.ken : ken) ? EVICT : IDLE;
                 end
             end
             EVICT: if (job == J_CODE) begin
@@ -448,7 +460,8 @@ module k6_mem
                 ccr_v <= 1'b1;
                 st    <= IDLE;
             end
-            WRITE: if (p_ready) begin
+            WRITE: if (p_ready && two && !hi) hi <= 1'b1;
+            else if (p_ready) begin
                 st <= s_state == SHR ? ACK : IDLE;
                 if (held && s_last) begin
                     owed <= owed - 2'd1;

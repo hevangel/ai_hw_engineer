@@ -347,6 +347,7 @@ part, before that milestone counts as done. What changes for the K6:
 | A36 | Segment numbers and selection that SEQ leaves open: task state segment, LDT or GDT, supervisor accesses | As in the table above |
 | A37 | How microcode reaches I/O space and special cycles | Through the emulation memory segment |
 | A38 | What a segment load in real mode changes | Selector and base; limit and type stay, except that CS becomes a writable data segment. So large limits set in protected mode survive |
+| A39 | What ENTER, PUSHA and a far CALL leave behind when one of their later words faults | The registers do not change, so that the instruction can start again. Words below the stack pointer may have been written |
 
 ## Not modelled
 
