@@ -80,7 +80,6 @@ class Rom:
         g = self.group()
         g.ops.append(bits)
         g.info.append(i)
-        if len(g.ops) == 4 and not i["br"]:
 
     @staticmethod
     def fits(g, i):
