@@ -45,6 +45,11 @@ module pdp7_io #(
     input  logic        lpt_err_i,     // Type 647 printer error status
     input  logic        dt_int_i,      // Type 550 DECtape interrupt request (pdp7_dt.sv)
     input  logic        dt_iors_i,     // Type 550 DECtape IORS bit (data flag or error)
+    input  logic [11:0] dpy_dac_i,     // Type 340 display address (pdp7_dpy.sv)
+    input  logic        dpy_vedge_i,   // Type 340 status: vertical edge, light-pen hit,
+    input  logic        dpy_lphit_i,   //   horizontal edge, stopped
+    input  logic        dpy_hedge_i,
+    input  logic        dpy_stop_i,
     output logic        evt_o,         // an event is due at this boundary
     output logic        clk_inc_o,     // the due event includes a clock increment
     output logic [17:0] data_o,        // AC | device data, valid after strobe
@@ -232,6 +237,15 @@ module pdp7_io #(
               end
             end
           end
+          // Type 340 display: skips and the address read; the display's
+          // own state changes are in pdp7_dpy.sv.
+          6'o05: begin
+            if (pulse[0] && dpy_vedge_i) s = 1'b1;
+            if (pulse[1]) d = d | {6'd0, dpy_dac_i};
+          end
+          6'o06: if (pulse[0] && dpy_stop_i) s = 1'b1;
+          6'o07: if (pulse[0] && dpy_lphit_i) s = 1'b1;
+          6'o10: if (pulse[0] && dpy_hedge_i) s = 1'b1;   // pulse 02: no Type 347 save register
           6'o61: if (pulse[0] && drm_done_i) s = 1'b1;   // DRSF
           6'o62: if (pulse[0]) s = 1'b1;                 // DRSN: the drum has no errors (A8)
           6'o65: if (pulse[0] && lpt_done_i) s = 1'b1;   // LPSF

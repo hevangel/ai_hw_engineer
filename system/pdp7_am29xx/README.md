@@ -40,10 +40,10 @@ the 1964 machine; the reference for behaviour is the SIMH PDP-7 simulator
 | DEC diagnostics | MAINDEC 701 instruction test (1966) and CONTEST II, read from DEC's paper tapes through the RIM loader: the 701 load and full test series match SIMH, CONTEST II matches SIMH for 25 million instructions and reaches its FINAL STOP with the clock test on the RTL |
 | Random-program regression | 40 seeds x 2,000 operations (memory reference, OPR, LAW, EAE) identical to SIMH |
 | Verilator lint | clean (`-Wall` with documented waivers) |
-| Synthesis | 86,467 cells (75,381 in the eight-drive DECtape control, mostly its per-drive position and block arithmetic, 24,046 of them in the two position-distance units; 1,275 in the drum and 764 in the printer control), 360 latch bits, all inside the five Am2901 slices (Yosys 0.33, generic gates, core memory as a stub) |
+| Synthesis | 94,220 cells (75,381 in the eight-drive DECtape control, mostly its per-drive position and block arithmetic, 24,046 of them in the two position-distance units; 1,275 in the drum, 764 in the printer control and 7,692 in the Type 340 display control), 360 latch bits, all inside the five Am2901 slices (Yosys 0.33, generic gates, core memory as a stub) |
 | Web front panel | lamps, switches, START/STOP/CONTINUE/SINGLE STEP/EXAMINE/DEPOSIT, teletype in and out; driven by the RTL |
 | Waveform capture | `--fst FILE` on the simulator writes an FST of the first N microcycles; no in-browser viewer |
-| Not built | the Type 340 display |
+| Type 340 display (05, 06, 07, 10) with the Type 342 symbol generator | `src/pdp7_dpy.sv`: display list fetched from core through its own read port; parameter, point, vector, vector continue, increment and character modes, slave and subroutine stops, scale, intensity, raster-edge flags and the hold they cause, CAF. Points leave as (x, y, intensity) strobes (`--dpy FILE`). Against SIMH built with a logging display (`system/_shared/simh_display`), `scripts/test_dpy.py` compares every plotted point in order, the final registers and memory: the directed lists (3,444 points) and 57 random seeds of 40 lists (1,038,257 points) are identical. Timing is not compared (spec A11); no light pen (A13); no real PDP-7 display program has been run |
 
 ## Web interface and waveform
 
@@ -96,6 +96,12 @@ SIMH_PDP7=/path/to/pdp7 sh scripts/run_all.sh
 SIMH history columns (PC, L, AC, MQ before every instruction), the final
 registers, all of memory and the punched tape. A memory image
 (`NAME.img`) can be given instead of a source file.
+
+`scripts/test_dpy.py [--fuzz SEED [--lists N]]` runs Type 340 display
+lists; it needs `SIMH_PDP7_DPY`, SIMH's PDP-7 built by
+`sh ../_shared/simh_display/build.sh SIMH_SOURCE OUTDIR` (`OUTDIR/pdp7dpy`).
+`run_all.sh` runs it, the directed lists and eight random seeds, when the
+variable is set.
 
 `scripts/run_maindec.sh` fetches DEC's MAINDEC 701 and CONTEST II tapes from
 the bitsavers archive (they are not stored here), toggles in the RIM loader

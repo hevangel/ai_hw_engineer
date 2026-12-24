@@ -62,6 +62,8 @@ def run_simh(script, work, sr, maxi, pre=""):
                    "show cpu history\nex pc\nex l\nex ac\nex mq\nex 0-77777\n" + post + "quit\n")
     out = subprocess.run([SIMH], stdin=open(cmd), capture_output=True, text=True,
                          timeout=600).stdout
+    # A SIMH built without line editing prompts even on a pipe.
+    out = out.replace("sim> ", "")
     rows = []
     regs = {}
     memory = {}

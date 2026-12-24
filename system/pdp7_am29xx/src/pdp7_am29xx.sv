@@ -67,7 +67,12 @@ module pdp7_am29xx (
     input  logic [17:0] dt_mrdata_i,
     output logic [17:0] dt_mwdata_o,
     output logic        dt_mwe_o,
-    output logic        dt_csum_miss_o
+    output logic        dt_csum_miss_o,
+    // Type 340 display: one plotted point per strobe (raster 0-1023).
+    output logic        dpy_stb_o,
+    output logic [9:0]  dpy_x_o,
+    output logic [9:0]  dpy_y_o,
+    output logic [2:0]  dpy_int_o
 );
 
   `include "pdp7_defs.svh"
@@ -94,6 +99,9 @@ module pdp7_am29xx (
   logic [17:0] dt_data;
   logic [14:0] drm_maddr;
   logic [17:0] drm_mwdata;
+  logic [11:0] dpy_maddr, dpy_dac;
+  logic [17:0] dpy_mrdata;
+  logic        dpy_vedge, dpy_hedge, dpy_lphit, dpy_stop;
 
   wire [3:0] op = ir_q[17:14];
   wire [14:0] pc_next = {pc_q[14:13], pc_q[12:0] + 13'd1};
@@ -108,7 +116,9 @@ module pdp7_am29xx (
       .host_addr_i(drm_dma ? drm_maddr : host_addr_i),
       .host_wdata_i(drm_dma ? drm_mwdata : host_wdata_i),
       .host_we_i(drm_dma ? drm_mwe : host_we_i),
-      .host_rdata_o(host_rdata_o)
+      .host_rdata_o(host_rdata_o),
+      .dpy_addr_i({3'd0, dpy_maddr}),
+      .dpy_rdata_o(dpy_mrdata)
   );
 
   // ---------------------------------------------------------- datapath
@@ -161,6 +171,11 @@ module pdp7_am29xx (
       .lpt_err_i(lpt_err),
       .dt_int_i(dt_int),
       .dt_iors_i(dt_iors),
+      .dpy_dac_i(dpy_dac),
+      .dpy_vedge_i(dpy_vedge),
+      .dpy_lphit_i(dpy_lphit),
+      .dpy_hedge_i(dpy_hedge),
+      .dpy_stop_i(dpy_stop),
       .evt_o(io_evt),
       .clk_inc_o(io_clkinc),
       .data_o(io_data),
@@ -194,6 +209,14 @@ module pdp7_am29xx (
       .dev_i(ir_q[11:6]), .pulse_i({ir_q[5:4], 1'b0, ir_q[2:0]}), .ac_i(ac_m),
       .evt_ack_i(uc.evt_ack), .evt_o(lpt_evt), .done_o(lpt_done), .err_o(lpt_err),
       .online_i(lpt_online_i), .stb_o(lpt_stb_o), .cmd_o(lpt_cmd_o), .word_o(lpt_word_o));
+
+  // ------------------------------------------------- Type 340 display
+  pdp7_dpy dpy (
+      .clk_i(clk_i), .rst_n_i(rst_n_i), .inst_i(uc.trace), .strobe_i(uc.io_strobe),
+      .dev_i(ir_q[11:6]), .pulse_i({ir_q[5:4], 1'b0, ir_q[2:0]}), .ac_i(ac_m),
+      .maddr_o(dpy_maddr), .mrdata_i(dpy_mrdata), .dac_o(dpy_dac),
+      .vedge_o(dpy_vedge), .hedge_o(dpy_hedge), .lphit_o(dpy_lphit), .stopped_o(dpy_stop),
+      .pt_stb_o(dpy_stb_o), .pt_x_o(dpy_x_o), .pt_y_o(dpy_y_o), .pt_int_o(dpy_int_o));
 
   // ------------------------------------------------ Type 550 DECtape
   pdp7_dt dt (
