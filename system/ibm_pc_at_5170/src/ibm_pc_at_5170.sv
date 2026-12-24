@@ -350,7 +350,7 @@ module ibm_pc_at_5170 #(
 
     /* verilator lint_off PINCONNECTEMPTY */
     intel_8259 pic1 (
-        .clk(clk_i), .rst_n(!reset_i),
+        .level_i(8'h00), .clk(clk_i), .rst_n(!reset_i),
         .cs_n(!pic1_sel), .rd_n(!pic1_valid), .wr_n(!(pic1_sel && io_write && io_accept)),
         .a0(io_addr[0]), .data_i(io_wdata), .data_o(pic1_rdata), .data_oe(pic1_oe),
         .ir({chan_irq_i[7:3], pic2_int, kbc_obf_o, timer_out[0]}),
@@ -359,7 +359,7 @@ module ibm_pc_at_5170 #(
         .sp_n_i(1'b1), .en_n_o(), .en_n_oe()
     );
     intel_8259 pic2 (
-        .clk(clk_i), .rst_n(!reset_i),
+        .level_i(8'h00), .clk(clk_i), .rst_n(!reset_i),
         .cs_n(!pic2_sel), .rd_n(!pic2_valid), .wr_n(!(pic2_sel && io_write && io_accept)),
         .a0(io_addr[0]), .data_i(io_wdata), .data_o(pic2_rdata), .data_oe(pic2_oe),
         .ir({chan_irq_i[15:14], irq13, chan_irq_i[12:9], irq8_o}),

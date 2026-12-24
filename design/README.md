@@ -168,10 +168,15 @@ Sorted by first-introduced year; within a year, entries are grouped by company a
 | 1990 | Sony S-SMP | SNES sound CPU chip: SPC700 core, IPL boot ROM interface, four CPU ports, three timers, DSP register window; Peter Lemon SPC700 test ROMs | [sony_s_smp](sony_s_smp/) |
 | 1990 | Sony S-DSP | SNES sound generator: eight BRR voices, gaussian interpolation, ADSR/GAIN, noise, pitch modulation, FIR echo on a 32-phase schedule; registers, samples and echo RAM match blargg's SPC_DSP phase by phase | [sony_s_dsp](sony_s_dsp/) |
 | 1991 | Yamaha YMF262 (OPL3) | Stereo 18-channel / 36-operator FM synthesizer and YAC512 DAC profile: 6 four-operator channel pairs (all 4 algorithms), 8 waveforms, CHA/CHB stereo panning, OPL2 backward compatibility; 1,500-sample lockstep vs independent oracle, formal bmc/prove/cover, Yosys synthesis | [yamaha_ymf262](yamaha_ymf262/) |
+| 1997* (data sheets June 1997) | AMD AMD-640 chipset (AMD-640 + AMD-645) | Socket 7 core logic: DRAM/L2/PCI north bridge and PCI-ISA/IDE/USB/ACPI south bridge; Socket 7 and PCI pins, boots the Bochs legacy BIOS on the P5 core to "No bootable device"; not cycle accurate; 86Box differential, formal and Yosys checks PASS | [amd_640](amd_640/) |
 
 ## Date provenance notes
 
 A year marked with an asterisk (`*`) is the earliest located dated documentation or announcement, not a claim of an exact commercial launch date; availability may have preceded or followed that document, and the uncertainty is retained rather than guessed. The notes below record the sources behind each index date and are grouped by company and chip series.
+
+### AMD — AMD-640 chipset
+
+The year rests on AMD documents: BIOS design note 21338A (March 1997) and the preliminary data sheets 21090C and 21095B (June 1997). No launch announcement or first-shipment date was located. See [amd_640](amd_640/README.md).
 
 ### Texas Instruments: SN76489AN and TMS9918A
 
@@ -1792,6 +1797,7 @@ the SNESdev wiki; see each chip README and its measured report.
 
 Family issues own the corresponding root folder; physical chips use member sub-issues and member folders. Shared RTL is linked rather than copied. The historical chip index above retains each sourced introduction year.
 
+- [amd_640](amd_640/README.md)
 - [amd_am25xx](amd_am25xx/README.md)
 - [amd_am26xx](amd_am26xx/README.md)
 - [amd_am29xx](amd_am29xx/README.md)

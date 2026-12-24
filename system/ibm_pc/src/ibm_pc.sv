@@ -150,7 +150,7 @@ module ibm_pc (
         .eop_out_n(dma_eop_n),.dma_addr(dma_address),.addr_oe(dma_addr_oe),
         .adstb(dma_adstb),.aen(dma_aen),.memr_n(dma_memr_n),.memw_n(dma_memw_n),
         .dma_ior_n(dma_ior_n),.dma_iow_n(dma_iow_n),.transfer_valid(dma_valid),.transfer_channel(dma_channel));
-    intel_8259 pic(.clk(clk),.rst_n(rst_n),.cs_n(!pic_select),.rd_n(!io_read),
+    intel_8259 pic(.level_i(8'h00), .clk(clk),.rst_n(rst_n),.cs_n(!pic_select),.rd_n(!io_read),
         .wr_n(!io_write),.a0(bus_addr[0]),.data_i(bus_data),.data_o(pic_data),.data_oe(pic_oe),
         .ir({1'b0,fdc_irq && floppy_dor[3],4'b0,key_irq,pit_out[0]}),.int_o(pic_int),
         .inta_n(!inta_active),.cas_i(3'b0),.cas_o(unused_cas),

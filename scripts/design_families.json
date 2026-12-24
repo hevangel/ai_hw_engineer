@@ -92,6 +92,10 @@
       "intel_43204",
       "intel_43205"
     ],
+    "amd_640": [
+      "amd_640",
+      "amd_645"
+    ],
     "ati": [
       "graphics_solution",
       "ega_wonder"
