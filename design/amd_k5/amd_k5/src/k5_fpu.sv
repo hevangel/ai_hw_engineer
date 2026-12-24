@@ -706,7 +706,7 @@ module k5_fpu
         isstore = oc.op == F_STS || oc.op == F_STD;
         // ASSUMPTION A17: an unmasked overflow or underflow on a store sets neither PE nor C1.
         nost = isstore && |(oex[4:3] & ~oc.mk[4:3]);     // nothing stored, so nothing was rounded either
-        // Found before the operation, which then does not take place and sets no other flag.
+        // ASSUMPTION A26: found before the operation, which then does not take place and sets no other flag.
         // FLD of a single or double denormal loads its value nevertheless.
         pre = |(oex[2:0] & ~oc.mk[2:0]) && !(oc.op == F_MOV && !oex[0]);
         abort = pre || nost;

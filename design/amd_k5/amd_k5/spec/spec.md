@@ -136,6 +136,7 @@ microcode carry the same numbers in `ASSUMPTION` comments where one line decides
 | A23 | An I/O read is never the first cycle of a pipelined pair | TRM p. 5-96; the data sheet's lists name no such pair |
 | A24 | NA# is ignored while two cycles are under way | The manuals show no third cycle |
 | A25 | EWBE# high at the end of a snoop writeback also holds the next write | TRM p. 5-62 speaks of writes in general |
+| A26 | An unmasked invalid, zero-divide or denormal exception prevents the operation and leaves the other flags alone; FSCALE returns zero or infinity when even the adjusted exponent is out of range | As the host processor |
 
 ## Not modelled
 

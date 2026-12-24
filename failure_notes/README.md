@@ -26,6 +26,7 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-24 - AMD K5: a user program could stop the processor; x87 exceptions were tested only when masked](2026-12-24-amd-k5-unmasked-exceptions-and-user-fetch.md)
 - [2026-12-23 - AMD K5: a locked operand in two cache lines was not atomic and could stop the processor](2026-12-23-amd-k5-split-locked-access.md)
 - [2026-12-23 - AMD K5: an interrupt during a misaligned load stopped the processor](2026-12-23-amd-k5-interrupt-split-load-deadlock.md)
 - [2026-12-23 - AMD K5: instructions ran from a line that a retired store was about to change](2026-12-23-amd-k5-self-modifying-code.md)

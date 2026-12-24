@@ -9,6 +9,7 @@ pipeline.
 | `k5_bus.h`, `k5_monitor.h` | Memory and I/O on the 64-bit bus; protocol monitor |
 | `lockstep.cpp`, `gen_int.py` | Integer programs against Unicorn |
 | `system.cpp`, `test_system.py`, `k5_programs.py` | Self-checking system programs; ports drive the pins |
+| `privilege.cpp` | Runs the cases of `../../i486_reference/tb/privilege` |
 | `pins.cpp`, `bsr_cells.h` | Reset, BIST, boundary scan, checker mode |
 | `test_x87.py`, `test_trans.py`, `test_timing.py` | x87 against the host, accuracy, instruction timing |
 | `pc_board.cpp` | PC board for DOS games |
