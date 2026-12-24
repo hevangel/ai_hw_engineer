@@ -1,0 +1,8 @@
+# Formal plan
+
+| Target | Properties |
+|---|---|
+| `sio_arbiter` | At most one grant; a new grant goes to a requester or parks on the CPU; no move on an idle bus without a clock between; a lone requester is served; every grant reachable |
+| `sio_bios_timer` | Counts down by one only, stays at zero, loads the written value |
+
+The decoders are combinational and covered by simulation.
