@@ -81,8 +81,9 @@ module k6_core
         .c_data(prsp.data), .w_req(w_req[1]), .w_la(w_la[1]), .w_done(w_done[1]), .w_fault, .w_code, .w_page, .w_ent,
         .tlb_flush, .tlb_inv, .tlb_la);
 
+    // The units for x87 and MMX come with milestone 6. Until then their instructions fault
     k6_decode dec (.clk, .rst_n, .ib, .ibp, .avail, .pc, .lpc, .fetch_fault(fault), .cs_limit(seg[CS].limit), .cs_d(seg[CS].big), .ss_b(seg[SS].big), .eflags_df(df),
-        .single, .fpu_na(1'b0), .mmx_ud(1'b0), .fpu_err(1'b0), .ras_top(32'd0), .flush(restart || start),
+        .single, .fpu_na(1'b1), .mmx_ud(1'b1), .fpu_err(1'b0), .ras_top(32'd0), .flush(restart || start),
         .ready(go), .valid, .ops(d_ops), .second, .count, .used(d_used), .ilen0, .ipc, .branch, .is_call(), .br_seq,
         .br_target, .vector, .exc(vexc), .v_two, .v_op, .v_modrm, .v_rep, .v_lock, .v_env, .v_seg);
 

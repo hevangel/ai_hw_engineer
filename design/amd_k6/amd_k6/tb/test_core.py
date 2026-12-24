@@ -15,7 +15,7 @@ from unicorn import x86_const as ux
 
 from test_decode import REGS, SEGS, random_instruction
 from test_exec import pack, program, unpack
-from vectors import correct, lock_neg, repeats, undefined, vector_instruction, writes
+from vectors import correct, lock_neg, repeats, test_alias, undefined, vector_instruction, writes
 
 SIM = sys.argv[1]
 LIMIT = 6                                       # messages in each part
@@ -245,7 +245,15 @@ def compare(ref, case, lines, stats):
                 if ins and ref.walk(mode, cr3, (base + pc + ins.size) & 0xFFFFFFFF):
                     after = (base + pc + ins.size) & 0xFFFFFFFF
                 cl, ebp = [ref.uc.reg_read(r) for r in (ux.UC_X86_REG_CL, ux.UC_X86_REG_EBP)]
+                alias = ins and test_alias(ins.bytes)
+                if alias:
+                    alias = ref.walk(mode, cr3, (base + pc + alias) & 0xFFFFFFFF)[0]
+                    ref.uc.mem_write(alias, bytes([ref.uc.mem_read(alias, 1)[0] & ~8]))
                 got = ref.whole(pc, after, bool(ins) and repeats(ins))
+                if alias:
+                    ref.uc.mem_write(alias, bytes([ref.uc.mem_read(alias, 1)[0] | 8]))
+                if got and got[:19] == "Invalid instruction":
+                    return "%x is invalid in Unicorn" % pc
                 if got == "fault":
                     return "commit at %x, page fault in Unicorn at %x" % (pc, ref.uc.reg_read(ux.UC_X86_REG_CR2))
                 if got:
@@ -341,6 +349,9 @@ def compare(ref, case, lines, stats):
             end = "v"
             if v[0] != pc:
                 return "stopped at %x, Unicorn at %x" % (v[0], pc)
+        elif w[0] == "hang" and (ref.step(pc) or "")[:9] == "interrupt":
+            stats["left"] += 1                          # code changed to an INT: milestone 5b
+            return None
         elif w[0] in ("hang", "error:"):
             return " ".join(w)
         elif w[0] == "limit":

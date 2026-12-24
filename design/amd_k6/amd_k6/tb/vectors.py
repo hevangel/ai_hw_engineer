@@ -47,8 +47,17 @@ def undefined(ins, cl):
 def repeats(ins):
     """A string instruction with REP. Capstone does not show F2h with all of them."""
     b = bytes(ins.bytes)
-    n = next(i for i, x in enumerate(b) if x not in (0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65, 0x66, 0x67, 0xF0, 0xF2, 0xF3))
+    n = next(i for i, x in enumerate(b) if x not in PREFIXES)
     return b[n] in STRINGS and bool(set(b[:n]) & {0xF2, 0xF3})
+
+
+PREFIXES = {0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65, 0x66, 0x67, 0xF0, 0xF2, 0xF3}
+
+
+def test_alias(code):
+    """The place of the mod r/m byte of TEST with the other extension, /1. Unicorn does not know it."""
+    n = next((i for i, x in enumerate(code) if x not in PREFIXES), 0)
+    return n + 1 if code[n] in (0xF6, 0xF7) and code[n + 1] >> 3 & 7 == 1 else None
 
 
 # Instructions that Capstone takes for reads
