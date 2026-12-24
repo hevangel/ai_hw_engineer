@@ -735,6 +735,56 @@ found four defects, now fixed:
 311 cases match: 172 32-bit, 30 debug and x87, 78 16-bit and 31 Pentium cases.
 [Failure note](../../../../failure_notes/2026-12-23-protection-audit.md)
 
+### FPU pipeline
+
+2026-12-24. The common x87 instructions run through the pipeline of the
+[specification](../spec/spec.md#fpu-pipeline); before, `p5_fpu` took them one at a
+time through the sequencer, about 9 clocks for an FADD.
+
+| Check | Expected values from | Result |
+|---|---|---|
+| `fpclk`: clocks of 33 sequences | Intel 241430-004 appendix F, 241428-003 sec. 3.6 | exact |
+| 12,000 recorded vectors, 5,069 of them through the pipeline | Intel processor | pass |
+| 20,000 vectors, 3,846 of them through the pipeline | Unicorn | pass |
+| `x87pipe`: 1.2 million random instructions at full rate, 58,214 paired FXCH | sequential path of `p5_fpu` | pass |
+| `fpipe`: 8 hot-loop programs, 6 cache and bus modes | Unicorn | pass |
+| `p5_fpu_pipe.sby`: map, write ports, write order, unsafe hold | induction, any data | proven; all covers reached |
+| `run_core.sh`, all jobs | | pass |
+| Quake, 112 million instructions (below) | Unicorn | pass |
+
+Quake was replayed again with new recordings of the same 17 windows and the
+startup: no mismatch in PC, registers, flags, memory, I/O and x87 state.
+
+| Quake window | Clocks before | Clocks now | Change |
+|---|---|---|---|
+| First 3D frames, 28 million instructions from 84 million | 113,483,975 | 61,919,496 | -45% |
+| From 80 million | 10,648,447 | 6,782,003 | -36% |
+| From 76 million | 14,396,699 | 11,642,390 | -19% |
+| From 68 million | 17,318,558 | 9,860,963 | -43% |
+| From 36 million | 23,240,161 | 18,232,086 | -22% |
+| Without x87 (20, 24, 28 million) | | | identical |
+
+In the 3D frames 4.9 million x87 instructions used the pipeline and 1.2 million
+FXCH paired.
+
+While the pipeline is busy its status is not final, so the replay bench
+compares the x87 state whenever the FPU is idle. In that window it compared
+1.5 million states directly; the results of another 5.1 million instructions
+were compared with a later state. Stored values and FNSTSW are compared at once.
+
+Of 16 deliberate errors in bypasses, stalls, the unsafe hold, FXCH and the stack,
+`x87pipe` detected 15. The first version missed three about
+unmasked exceptions, so it now also checks that the instruction behind
+one is refused. The last, a wrong divider length, is invisible there because both
+units divide the same way; the Intel vectors detect it.
+
+The work also corrected the instruction pointer after FNOP and FNSTSW AX
+([failure note](../../../../failure_notes/2026-12-24-p5-fip-fnop-fnstsw.md)).
+
+All 16 modules synthesize with 0 problems. E holds a cache read, the format conversion and
+the operand checks, and WF normalizes and rounds in one clock. The critical path
+was not measured.
+
 ### Limits
 
 The model is not cycle-accurate. The specification lists the timing
