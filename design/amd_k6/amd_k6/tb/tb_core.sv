@@ -8,11 +8,13 @@ module tb_core
     input  logic [7:0]        whcr,
     input  logic [15:0][31:0] base,
     input  logic [5:0][31:0]  sel,
-    input  logic              cs_d, ss_b, df, single,
+    input  logic              cs_d, ss_b, single, stop,
+    input  logic              real_mode,
+    output logic              booted,
+    input  logic [31:0]       efl, idtb, idtl,
     input  logic              start,
     input  logic [31:0]       start_pc,
-    input  logic              taken, tlb_flush, tlb_inv,
-    input  logic [19:0]       tlb_la,
+    input  logic              taken, tlb_flush,
     // Pins
     input  logic              reset,
     input  logic [2:0]        bf,
@@ -40,13 +42,15 @@ module tb_core
     output logic              commit, exc_v, restart, kill,
     output logic [1:0]        commit_n,
     output logic [31:0]       commit_ipc, exc_pc, exc_info,
-    output logic [2:0]        exc_code,
-    output logic              vector,
-    output logic [2:0]        vexc,
-    output logic [31:0]       vpc,
-    output logic              fault,
+    output logic [5:0]        exc_code,
+    output logic              hlt,               // everything is done, and HLT is next
+    output logic              hlt_v,             // HLT enters the scheduler
+    output logic [31:0]       ipc,
+    output logic              fault,             // the exception is a page fault of the code
     output logic [31:0]       fault_a,
     output logic [2:0]        fault_code,
+    output logic [31:0]       now_efl,
+    output logic [5:0][31:0]  now_sel,
     output logic [7:0]        flags,
     output logic              busy, both,        // work in progress; a line is in both caches
     output logic              from4,
@@ -69,28 +73,37 @@ module tb_core
     snoop_t  sn;
     sreply_t sr;
     logic    rst_n, p_v, p_ready, ordered, a20m;
-    exc_t   x;
     stat_t  f;
-    logic   idle, sr_we;
-    logic [3:0]  sr_num;
-    logic [31:0] sr_rdata, sr_wdata;
-    assign vexc = x;
+    logic   idle;
     assign flags = f;
-    assign sr_rdata = sr_num < 4'd6 ? sel[sr_num[2:0]] : 32'd0;
 
-    k6_core dut (.clk, .rst_n, .pg, .wp, .cd, .nw, .pse, .ci, .user, .cr3, .whcr, .base, .cs_d, .ss_b, .df, .single,
-        .stop(1'b0), .start, .start_pc, .taken, .tlb_flush, .tlb_inv, .tlb_la, .a20m, .p_v, .preq, .p_ready, .prsp,
-        .sn, .sr, .ordered, .f_req, .f_wb, .f_done, .sr_num, .sr_rdata, .sr_we, .sr_wdata, .commit, .exc_v,
-        .restart, .kill, .commit_n, .commit_ipc, .exc_pc, .exc_info, .exc_code, .vector, .vexc(x), .vpc, .fault,
-        .fault_a, .fault_code, .flags(f), .idle);
-    k6_biu biu (.p(preq), .r(prsp), .*);
+    // A program starts when the microcode of RESET has told where faults go
+    always_ff @(posedge clk) booted <= rst_n && (booted || dut.hset[0]);
+
+    k6_core dut (.clk, .rst_n, .single, .stop, .start(start && booted), .start_pc, .taken, .a20m, .p_v, .preq, .p_ready,
+        .prsp, .sn, .sr, .ordered, .commit, .exc_v, .restart, .kill, .commit_n, .commit_ipc, .exc_pc, .exc_info, .exc_code,
+        .ipc, .flags(f), .idle);
+    k6_biu biu (.p(preq), .r(prsp), .cd(dut.cd), .*);
+    assign f_done     = dut.f_done;
+    assign fault      = exc_code[5:3] == F_OP && exc_info[7];
+    assign fault_a    = dut.fault_a;
+    assign fault_code = dut.fault_code;
+    assign now_efl    = dut.sys.efl;
+    assign hlt_v      = dut.u_start && !dut.v_two && dut.v_op == 8'hf4;
+    // HLT begins with SYNC, which waits until all before it is done
+    logic in_hlt;
+    assign hlt        = in_hlt && dut.sr_we && dut.sr_num == SR_SYNC;
+    always_ff @(posedge clk)
+        if (!rst_n || start || dut.restart) in_hlt <= 1'b0;
+        else if (dut.u_start) in_hlt <= hlt_v;
     // verilator lint_off PINCONNECTEMPTY
     k6_pins pins (.flush_n(1'b1), .smi_n(1'b1), .nmi(1'b0), .init(1'b0), .intr(1'b0), .stpclk_n(1'b1), .ignne_n(1'b1),
         .nmi_ack(1'b0), .init_ack(1'b0), .flush_ack(1'b0), .smi_ack(1'b0), .a20m_q(a20m), .drive_hi(), .float_all(),
         .nmi_q(), .init_q(), .flush_q(), .smi_q(), .intr_q(), .stpclk_q(), .ignne_q(), .*);
 
     always_comb begin
-        busy = !idle;
+        busy = !idle || dut.u_busy;
+        for (int i = 0; i < 6; i++) now_sel[i] = {16'd0, dut.sys.sel[i]};
         for (int r = 0; r < 6; r++) busy |= dut.exec.sched.q[r].v;
         for (int i = 0; i < 8; i++) regs[i] = dut.exec.regs.r[i];
         from4 = dut.exec.sched.from4;
@@ -139,5 +152,25 @@ module tb_core
     always_ff @(posedge clk) if (set) begin
         for (int i = 0; i < 8; i++) dut.exec.regs.r[i] <= set_regs[i];
         dut.exec.sched.flags <= set_flags;
+    end else if (f_req && !f_done) begin
+        dut.sys.f_req <= 1'b1;
+        dut.sys.f_wb  <= f_wb;
+    end
+    // The special registers change between the clock edges, so that fetching starts with them
+    always @(negedge clk) if (set && booted) begin
+        for (int i = 0; i < 8; i++)
+            dut.sys.d[i] = '{i < 6 ? base[i] : 32'd0, real_mode ? 32'hffff : 32'hffff_ffff, 1'b1, 1'b1, 1'b1, 1'b0,
+                              i == 1 ? cs_d : i == 2 ? ss_b : 1'b0};
+        for (int i = 0; i < 6; i++) dut.sys.sel[i] = sel[i][15:0];
+        dut.sys.cr0  = {pg, cd, nw, 12'd0, wp, 11'd0, 4'd0, !real_mode};
+        dut.sys.cr4  = {27'd0, pse, 4'd0};
+        dut.sys.cr3  = cr3;
+        dut.sys.efl  = efl;
+        dut.sys.idtb = idtb;
+        dut.sys.idtl = idtl[15:0];
+        dut.sys.cpl  = {2{user}};
+        dut.sys.whcr = whcr;
+        dut.sys.tr12 = {4'd0, ci, 3'd0};
+        if (tlb_flush) dut.sys.tlb_flush = 1'b1;
     end
 endmodule

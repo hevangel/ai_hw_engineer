@@ -19,6 +19,7 @@ module k6_decode
     input  logic [31:0]      pc,         // logical address of the next byte
     input  logic [3:0]       lpc,        // low bits of its linear address
     input  logic             fetch_fault,// the byte after the valid ones faults
+    input  logic [31:0]      cs_limit,
     // Mode
     input  logic             cs_d, ss_b, eflags_df,
     input  logic             single,     // decode one instruction per clock
@@ -55,6 +56,7 @@ module k6_decode
         logic [3:0] n;
     } pfx_t;
     pfx_t pfx, pfx_next;
+    logic stuck;                        // an exception was given away: wait for a restart
 
     function automatic pfx_t add_prefix(pfx_t p, logic [7:0] b);
         add_prefix = p;
@@ -79,6 +81,14 @@ module k6_decode
     function automatic env_t environment(pfx_t p);
         return '{p.a ^ cs_d, p.d ^ cs_d, ss_b, p.seg_v, p.seg, eflags_df};
     endfunction
+
+    // Code behind the limit of the segment does not exist
+    logic [4:0]  have;
+    logic        limited;
+    logic [31:0] left;
+    assign left    = cs_limit - pc;
+    assign limited = pc > cs_limit || left < 32'(avail);
+    assign have    = pc > cs_limit ? 5'd0 : limited ? 5'(left) + 5'd1 : avail;
 
     // Rotators
     logic [10:0][7:0] b0;
@@ -144,19 +154,19 @@ module k6_decode
     always_comb begin
         first_only0 = is_mmx(f0, op0) || is_esc(f0, op0);
         first_only1 = is_mmx(f1, op1) || is_esc(f1, op1);
-        whole0  = 5'(len0) <= avail;
+        whole0  = 5'(len0) <= have;
         // REP makes the string instructions vector decoded
-        stringy = !f0 && op0 inside {[8'ha4:8'ha7], [8'haa:8'haf], [8'h6c:8'h6f]};
+        stringy = is_string(f0, op0);
         is_ret  = !f0 && op0 inside {8'hc2, 8'hc3};
         short0  = p0.len != 3'd0 && len0 < 4'd8 && cls0 == SHORT && !pfx.lock;
         long0   = cls0 != VEC && !first_only0 && !pfx.lock && !(stringy && pfx.rep != 2'd0);
         // The second decoder
         starts_pfx = is_prefix(b1[0]);
         short1  = p1.len != 3'd0 && len1 < 4'd8 && cls1 == SHORT && !first_only1 &&
-            5'(skip) + 5'(len1) <= avail;
+            5'(skip) + 5'(len1) <= have;
         // Both predecode lengths must hold in the current mode
         pair = !single && short0 && !br0 && !(p0.ddep && !(env0.a32 && env0.d32)) &&
-            5'({1'b0, p0.len}) < avail;
+            5'({1'b0, p0.len}) < have;
         if (!cs_d && p1.ddep && !lead) short1 = 1'b0;
         if (cc1 && !lead) short1 = 1'b0;
         // Exceptions that the decoder finds. 15 bytes is the limit.
@@ -206,12 +216,14 @@ module k6_decode
         is_call   = !f0 && op0 == 8'he8;
         pfx_next  = pfx;
         n0        = 3'd0;
-        if (avail == 5'd0) begin
-            if (fetch_fault) exc = X_FETCH;
+        if (stuck) begin
+        end else if (have == 5'd0) begin
+            if (limited) exc = X_LIM;
+            else if (fetch_fault) exc = X_FETCH;
         end else if (pfx.n == 4'd15) begin
             exc = X_LONG;
         end else if (lead) begin
-            if (!single && pfx.n == 4'd0 && short1 && !pfx1.lock && !is_prefix(b1[0]) && avail > 5'd1) begin
+            if (!single && pfx.n == 4'd0 && short1 && !pfx1.lock && !is_prefix(b1[0]) && have > 5'd1) begin
                 valid     = 1'b1;
                 ops[0]    = s1[0];
                 if (v1[1]) ops[1] = s1[1];
@@ -227,7 +239,8 @@ module k6_decode
                 pfx_next = pfx1;
             end
         end else if (!whole0) begin
-            if (5'({1'b0, pfx.n}) + avail >= 5'd15) exc = X_LONG;
+            if (5'({1'b0, pfx.n}) + have >= 5'd15) exc = X_LONG;
+            else if (limited) exc = X_LIM;
             else if (fetch_fault) exc = X_FETCH;
         end else if (x_too_long) begin
             exc = X_LONG;
@@ -273,12 +286,15 @@ module k6_decode
                     ops[2] = mem_op(M_LD, 2'd0, SS, ss_b ? B4 : B2, env0.d32 ? B4 : B2, T6, 4'd4, 4'd15, 32'd0);
                 else if (mrm0 && m0[7:6] != 2'b11)
                     ops[2] = lea;
+                else if (stringy)                                       // to start again after an interrupt
+                    ops[2] = limm(T6, ipc);
             end
         end
         if (exc != X_NONE) begin
             valid    = 1'b1;
             vector   = 1'b1;
             count    = 2'd0;
+            ops      = {{3{NOOP}}, fault_op(exc)};
             pfx_next = '0;
         end
         if (!valid && !lead) used = 4'd0;
@@ -296,5 +312,7 @@ module k6_decode
     always_ff @(posedge clk) begin
         if (!rst_n || flush) pfx <= '0;
         else if (ready || !valid) pfx <= pfx_next;
+        if (!rst_n || flush) stuck <= 1'b0;
+        else if (ready && exc != X_NONE) stuck <= 1'b1;
     end
 endmodule

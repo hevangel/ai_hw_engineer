@@ -4,14 +4,18 @@
 // Stage 1 computes an address and looks it up in the TLB, stage 2 accesses cache
 // and store queue. What misses goes to the memory control, but only when
 // nothing older can fault, branch or write any more.
+//
+// Limits, rights and alignment are checked in stage 1. A locked load goes twice over
+// its operand: first both parts are translated and leave the caches, then they are
+// read on the bus. Segment MS is not memory: see the specification, "Microcode".
 module k6_lsu
     import k6_pkg::*;
 (
     input  logic               clk, rst_n, kill,
     // Mode
-    input  logic               pg, wp, user, cd, nw,
+    input  logic               pg, wp, user, cd, nw, ac,
     input  logic               a20m,           // clear bit 20 of addresses
-    input  logic [15:0][31:0]  base,           // segment bases
+    input  seg_t [15:0]        seg,
     // Stage 1
     input  logic               lu1_go, su1_go,
     input  logic [37:0]        lu1_op, su1_op,
@@ -21,7 +25,7 @@ module k6_lsu
     input  logic [2:0]         lu2_skip,
     output logic               lu2_done, lu2_fault, lu2_park,
     output logic [63:0]        lu2_data,       // or the address of a page fault
-    output logic [2:0]         lu2_code,
+    output logic [5:0]         lu2_code,
     // The load that missed
     input  logic               lm_safe,
     output logic               lm_done,
@@ -31,7 +35,7 @@ module k6_lsu
     input  logic [63:0]        su2_data,
     output logic               su2_done, su2_fault,
     output logic [31:0]        su2_info,
-    output logic [2:0]         su2_code,
+    output logic [5:0]         su2_code,
     // Commitment
     input  logic               st_go,
     output logic               st_adv,
@@ -51,22 +55,26 @@ module k6_lsu
     // Memory control
     input  logic               d_lock, d_rd,
     input  logic               ordered,        // no write is on its way
-    output logic               s_req, s_pcd, s_pwt, s_nofill,
+    output logic               s_req, s_pcd, s_pwt, s_nofill, s_ms, s_last,
     input  logic               s_done, s_wb, s_denied,
     output logic               l_req,
     output logic [28:0]        l_a,
     output logic [7:0]         l_be,
-    output logic               l_pcd, l_pwt,
+    output logic               l_pcd, l_pwt, l_ms,
+    output logic               l_lock, l_flush, // with LOCK#; the line only leaves the caches
+    output logic               l_split, l_half, // operand in two parts; this is not the last
     input  logic               l_v,
     input  logic [63:0]        l_data,
     input  logic               fill_v,
     input  logic [26:0]        fill_a,
-    output logic               w_req, w_wr,
+    output logic               w_req, w_wr, w_user,
     output logic [19:0]        w_la,
     input  logic               w_done, w_fault,
     input  logic [2:0]         w_code,
     input  tlbe_t              w_ent,
     // TLB
+    output logic               tia_v,
+    output logic [19:0]        tia_la,
     input  logic               tlb_flush, tlb_inv,
     input  logic [19:0]        tlb_la
 );
@@ -81,14 +89,40 @@ module k6_lsu
         endcase
         return m << off;
     endfunction
-    function automatic logic allowed(tlbe_t t, logic wr);
-        return (!user || t.u) && (!wr || (t.d && (t.w || (!user && !wp))));
+    function automatic logic allowed(tlbe_t t, logic wr, logic u);
+        return (!u || t.u) && (!wr || (t.d && (t.w || (!u && !wp))));
+    endfunction
+    // Kind of a fault of an access at `a`, before translation
+    function automatic logic writes(logic [3:0] t);
+        return t inside {M_LDST, M_LDSTL, M_CDAF};
+    endfunction
+    typedef struct packed {
+        logic       bad;
+        logic [2:0] kind;
+    } chk_t;
+    function automatic logic [3:0] number(logic [3:0] s, logic hi);   // TS holds two tables
+        return s == TS && hi ? 4'd9 : s;
+    endfunction
+    // ASSUMPTION: with a limit of 4 Gbytes an operand may wrap around
+    function automatic chk_t check(seg_t s, logic [3:0] n, logic [31:0] a, logic [1:0] sz, logic rd, wr, code);
+        logic [32:0] e;
+        logic        in;
+        e  = {1'b0, a} + (code ? 33'd0 : (33'd1 << sz) - 33'd1);
+        in = s.down ? a > s.limit && e <= (s.big ? 33'h0_ffff_ffff : 33'h0_0000_ffff) :
+            s.limit == 32'hffff_ffff || e <= {1'b0, s.limit};
+        check.bad  = !in || (!code && (!s.v || (rd && !s.r) || (wr && !s.w)));
+        check.kind = code ? F_LIM : n == SS ? F_STK : F_SEG;
+        if (!check.bad && !code && ac && n < HS && (32'(a[2:0]) & ((32'd1 << sz) - 32'd1)) != 32'd0) check = {1'b1, F_ALIGN};
     endfunction
 
     // ---- Translation ----
     logic [31:0] lla, sla;                     // linear addresses in stage 2
     logic [15:0] lbm, sbm;
-    logic        lwr, sst;                     // checks for writing; accesses memory
+    logic        lwr, sst, sput_v;             // checks for writing; translates; writes
+    logic        lms, sms, lusr, susr, lread;  // segment MS; checked as user; second pass of a locked load
+    logic        llk, lcf, tia;                // LDSTL or CDAF; CDAF; TIA
+    chk_t        lbad, sbad, lchk, schk;
+    logic [31:0] lofs, sofs;
     logic        lpart, l_ok, s_ok0, s_ok1;
     tlbe_t       lt, st0, st1;
     logic [31:0] ll, sl, lcur, scur;           // addresses that are translated now
@@ -96,15 +130,22 @@ module k6_lsu
     tlbe_t [1:0] tent;
     logic        l_new, s_new_a, l_next;     // l_next: the second quadword of the load
     logic        lcross, scross, spage;        // crosses a quadword, a page
-    assign ll     = base[lu1_op[29:26]] + lu1_ea;
-    assign sl     = base[su1_op[29:26]] + su1_ea;
+    logic [3:0]  lseg, sseg;
+    assign lseg   = number(lu1_op[29:26], lu1_ea[31]);
+    assign sseg   = number(su1_op[29:26], su1_ea[31]);
+    assign lofs   = {lu1_ea[31] && lseg != 4'd9, lu1_ea[30:0]};
+    assign sofs   = {su1_ea[31] && sseg != 4'd9, su1_ea[30:0]};
+    assign ll     = seg[lseg].base + lofs;
+    assign sl     = seg[sseg].base + sofs;
+    assign lchk   = check(seg[lseg], lseg, lofs, lu1_op[23:22], 1'b1, writes(lu1_op[35:32]), 1'b0);
+    assign schk   = su1_op[35:32] == M_TIA ? '0 : check(seg[sseg], sseg, sofs, su1_op[23:22], 1'b0, 1'b1, su1_op[35:32] == M_CIA);
     assign lcross = lbm[15:8] != 8'd0;
     assign scross = sbm[15:8] != 8'd0;
     assign spage  = scross && sla[11:3] == 9'h1ff;
     assign lcur   = lpart ? {lla[31:3] + 29'd1, 3'd0} : lla;
     assign scur   = s_ok0 ? {sla[31:3] + 29'd1, 3'd0} : sla;
-    assign l_new  = lu2_v && !l_ok;
-    assign s_new_a = su2_v && sst && (!s_ok0 || (spage && !s_ok1));
+    assign l_new  = lu2_v && !l_ok && !lbad.bad;
+    assign s_new_a = su2_v && sst && !sbad.bad && (!s_ok0 || (spage && !s_ok1));
 
     logic [1:0][19:0] tla;
     tlbe_t [1:0]      now;
@@ -114,31 +155,48 @@ module k6_lsu
         .la(tla), .hit(thit), .ent(tent), .fill_v(w_done && !w_fault), .fill_la(w_la), .fill_ent(w_ent),
         .flush(tlb_flush), .inv_v(tlb_inv), .inv_la(tlb_la));
     always_comb begin
-        now[0]  = pg ? tent[0] : {1'b0, tla[0], 5'b11100};
-        now[1]  = pg ? tent[1] : {1'b0, tla[1], 5'b11100};
-        if (a20m) {now[1].pfn[8], now[0].pfn[8]} = 2'b00;
-        good[0] = !pg || (thit[0] && allowed(tent[0], lu1_go ? lu1_op[35:32] == M_LDST : lwr));
-        good[1] = !pg || (thit[1] && allowed(tent[1], 1'b1));
+        logic [1:0] plain;                       // not translated
+        plain[0] = !pg || (lu1_go ? lseg == MS : lms);
+        plain[1] = !pg || (su1_go ? sseg == MS : sms);
+        now[0]  = !plain[0] ? tent[0] : {1'b0, tla[0], 5'b11100};
+        now[1]  = !plain[1] ? tent[1] : {1'b0, tla[1], 5'b11100};
+        if (a20m) begin
+            if (!(lu1_go ? lseg == MS : lms)) now[0].pfn[8] = 1'b0;
+            if (!(su1_go ? sseg == MS : sms)) now[1].pfn[8] = 1'b0;
+        end
+        good[0] = plain[0] || (thit[0] && allowed(tent[0], lu1_go ? writes(lu1_op[35:32]) : lwr, lu1_go ? user && lseg < HS : lusr));
+        good[1] = plain[1] || (thit[1] && allowed(tent[1], 1'b1, su1_go ? user && sseg < HS : susr));
     end
     always_ff @(posedge clk) begin
         if (lu1_go) begin
             lla <= ll;
             lbm <= bytes(lu1_op[23:22], ll[2:0]);
-            lwr <= lu1_op[35:32] == M_LDST;
+            lwr <= writes(lu1_op[35:32]);
+            lms <= lseg == MS;
+            lusr <= user && lseg < HS;
+            llk <= lu1_op[35:32] inside {M_LDSTL, M_CDAF};
+            lcf <= lu1_op[35:32] == M_CDAF;
+            lbad <= lchk;
         end
         if (su1_go) begin
             sla <= sl;
             sbm <= bytes(su1_op[23:22], sl[2:0]);
-            sst <= su1_op[35:32] != M_LEA;
+            sst <= !(su1_op[35:32] inside {M_LEA, M_CIA, M_TIA});
+            tia <= su1_op[35:32] == M_TIA;
+            sput_v <= su1_op[35:32] != M_CDA;
+            sms <= sseg == MS;
+            susr <= user && sseg < HS;
+            sbad <= schk;
         end
         if (lu1_go || l_new) begin
             lt   <= now[0];
-            l_ok <= good[0];
+            l_ok <= good[0] && !(lu1_go && lchk.bad);
         end
         if (l_next) l_ok <= l_ok && lla[11:3] != 9'h1ff;
+        if (l_again) l_ok <= l_ok && !(lpart && lla[11:3] == 9'h1ff);
         if (su1_go) begin
             st0   <= now[1];
-            s_ok0 <= good[1];
+            s_ok0 <= good[1] && !schk.bad;
             s_ok1 <= 1'b0;
         end else if (s_new_a) begin
             if (!s_ok0) begin
@@ -152,7 +210,7 @@ module k6_lsu
     end
 
     // One of the two is the oldest that has not finished, so only one can ask
-    logic lwalk, swalk, lflt, sflt;
+    logic lwalk, swalk, lflt, sflt, sgone;
     assign lwalk = l_new && !lu2_wait && lu2_safe && !good[0];
     assign swalk = s_new_a && su2_safe && !good[1];
     assign w_req = lwalk || swalk;
@@ -160,8 +218,9 @@ module k6_lsu
     assign w_la  = lwalk ? lcur[31:12] : scur[31:12];
     assign lflt  = l_new && !lu2_wait && lu2_safe && w_done && w_fault;
     assign sflt  = s_new_a && su2_safe && w_done && w_fault;
-    assign lu2_code = w_code;
-    assign su2_code = w_code;
+    assign w_user   = lwalk ? lusr : susr;
+    assign lu2_code = lbad.bad ? {lbad.kind, 3'd0} : {F_PAGE, w_code};
+    assign su2_code = sbad.bad ? {sbad.kind, 3'd0} : {F_PAGE, w_code};
 
     // ---- Store unit, stage 2: entries for the queue ----
     logic         spart, full, empty, sput;
@@ -169,9 +228,13 @@ module k6_lsu
     tlbe_t        sthis;
     assign sshift = {64'd0, su2_data} << {sla[2:0], 3'b000};
     assign sthis  = spart && spage ? st1 : st0;
-    assign sput   = su2_v && sst && su2_ready && s_ok0 && (!spage || s_ok1) && !full && !kill;
-    assign su2_done  = (sput && (spart || !scross)) || sflt;
-    assign su2_fault = sflt;
+    assign sput   = su2_v && sst && sput_v && !sbad.bad && su2_ready && s_ok0 && (!spage || s_ok1) && !full && !kill;
+    // CDA and CIA only check
+    assign sgone     = su2_v && !sput_v && s_ok0 && (!spage || s_ok1);
+    assign su2_done  = (sput && (spart || !scross)) || sflt || (su2_v && (sbad.bad || sgone || tia_v || (!sst && !tia)));
+    assign tia_v     = su2_v && tia && su2_safe;
+    assign tia_la    = sla[31:12];
+    assign su2_fault = sflt || (su2_v && sbad.bad);
     assign su2_info  = scur;
     always_ff @(posedge clk)
         if (su1_go || kill || !rst_n) spart <= 1'b0;
@@ -182,14 +245,15 @@ module k6_lsu
     logic [7:0]   lbe;
     k6_storeq sq (.clk, .rst_n, .kill, .put(sput), .put_last(spart || !scross),
         .put_a({sthis.pfn, sla[11:3] + 9'(spart)}), .put_be(spart ? sbm[15:8] : sbm[7:0]),
-        .put_data(spart ? sshift[127:64] : sshift[63:0]), .put_pcd(pg && sthis.pcd), .put_pwt(pg && sthis.pwt),
-        .full, .empty, .st_go, .st_adv, .front_a(st_a), .c2_v, .c2_a, .c2_be(s_be), .c2_data(s_data), .c2_pcd, .c2_pwt,
+        .put_data(spart ? sshift[127:64] : sshift[63:0]), .put_pcd(pg && sthis.pcd), .put_pwt(pg && sthis.pwt), .put_ms(sms),
+        .full, .empty, .st_go, .st_adv, .front_a(st_a), .c2_v, .c2_a, .c2_be(s_be), .c2_data(s_data), .c2_pcd, .c2_pwt, .c2_ms(s_ms), .c2_last(s_last),
         .c2_done, .l_a(d_la), .l_be(lbe), .l_skip(lu2_skip), .l_open(spart && !su2_older), .l_any(any), .l_all(all),
         .l_data(qdata));
     assign idle = empty && !c2_v;
 
     // ---- Load unit, stage 2 ----
-    logic         lhold, lgot, lmiss;
+    logic         lhold, lgot, lmiss, lbus;    // lbus: does not look into the cache
+    logic         l_again;
     logic         mv, mpark, moff_v;           // a load that missed; it has left stage 2
     logic [28:0]  ma;
     logic [2:0]   moff;
@@ -204,19 +268,20 @@ module k6_lsu
         // Older stores: without an address, or in stage 2 and perhaps for the same
         // quadword, or in the queue with only some of the bytes
         lhold = !l_ok || lu2_wait || (su2_v && su2_older && (lcur[11:3] == sq0 || (scross && lcur[11:3] == sq1))) ||
-            (any && !all);
+            (any && !all && !lbus) || (lbus && (!lu2_safe || c2_v || !ordered));
         if (mv && !mpark) begin                  // waits here: an operand in two quadwords
             lq   = l_data;
             lgot = l_v;
         end else begin
             lq   = any ? qdata : d_data;
-            lgot = lu2_v && !lhold && (any || (d_hit && !d_rd));
+            lgot = lu2_v && !lhold && !lbus && (any || (d_hit && !d_rd));
         end
-        lmiss = lu2_v && !lhold && !any && !d_hit && !mv && !(fill_v && fill_a == d_la[28:2]);
+        lmiss = lu2_v && !lhold && (lbus || (!any && !d_hit && !(fill_v && fill_a == d_la[28:2]))) && !mv;
         l_next    = lgot && lcross && !lpart;
-        lu2_done  = (lgot && (lpart || !lcross)) || lflt;
-        lu2_fault = lflt;
-        lu2_park  = lmiss && !lcross;
+        l_again   = lgot && llk && !lread && !lcf && (lpart || !lcross);
+        lu2_done  = (lgot && (lpart || !lcross) && !l_again) || lflt || (lu2_v && lbad.bad);
+        lu2_fault = lflt || (lu2_v && lbad.bad);
+        lu2_park  = lmiss && !lcross && !lbus;
         lu2_data  = lpart ? low | (lq << {4'd8 - {1'b0, lla[2:0]}, 3'b000}) : lq >> {lla[2:0], 3'b000};
         if (lflt) lu2_data = {32'd0, lcur};
     end
@@ -227,15 +292,23 @@ module k6_lsu
     // tells whether the address is a device.
     assign l_req = mv && (mpark ? lm_safe : lu2_safe);
     assign {l_a, l_pcd, l_pwt} = {ma, mpcd, mpwt};
+    assign lbus    = llk || lms;
+    assign l_ms    = lms && !mpark;
+    assign l_lock  = llk && !mpark;
+    assign l_flush = l_lock && !lread;
+    assign l_split = lcross;
+    assign l_half  = lcross && !lpart;
     always_ff @(posedge clk) begin
-        if (lu1_go || !rst_n) lpart <= 1'b0;
+        if (lu1_go || l_again || !rst_n) lpart <= 1'b0;
         else if (l_next) lpart <= 1'b1;
+        if (lu1_go || !rst_n) lread <= 1'b0;
+        else if (l_again) lread <= 1'b1;
         if (l_next) low <= lq >> {lla[2:0], 3'b000};
         if (lmiss) begin
             ma    <= d_la;
             l_be  <= lbe;
             moff  <= lla[2:0];
-            mpark <= !lcross;
+            mpark <= !lcross && !lbus;
             mpcd  <= pg && lt.pcd;
             mpwt  <= pg && lt.pwt;
         end
@@ -250,7 +323,10 @@ module k6_lsu
         c2_done = 1'b0;
         s_req   = 1'b0;
         if (c2_v) begin
-            if (s_state == EXC || s_state == MOD || (s_state == SHR && cd && nw)) begin
+            if (s_ms) begin
+                s_req   = 1'b1;
+                c2_done = s_done;
+            end else if (s_state == EXC || s_state == MOD || (s_state == SHR && cd && nw)) begin
                 s_we    = !d_lock && ordered;
                 c2_done = s_we;
                 if (s_state == SHR) s_new = SHR;

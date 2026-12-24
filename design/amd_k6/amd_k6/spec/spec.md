@@ -12,6 +12,7 @@
 | PAT | [US 5,926,642](https://patents.google.com/patent/US5926642A/en), RISC86 Instruction Set, by J. G. Favor of AMD. It describes the core in detail. Where its sizes differ from DS (three short decoders, eight return addresses), DS holds |
 | SCH | [US 6,195,744](https://patents.google.com/patent/US6195744B1/en), Unified multi-function operation scheduler, by J. G. Favor and others of AMD. The same scheduler with its logic equations (tables B.1 to B.62) |
 | MEM | [US 5,960,463](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/5960463), Cache controller with table walk logic, AMD. The memory control behind the caches and TLBs. SCH cites it with a wrong number (5,960,464) |
+| SEQ | [US 6,336,178](https://patents.google.com/patent/US6336178B1/en), Internal instruction set with an emulation code sequencer, by J. G. Favor and W. L. Stiles of AMD. The microcode sequencer and what it substitutes in operations |
 | SMC | [US 5,826,073](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/5826073), Self-modifying code handling system, by J. G. Favor and A. Ben-Meir of AMD |
 | MPR | [Microprocessor Report 10-14](https://www.cecs.uci.edu/~papers/mpr/MPR/ARTICLES/101406.PDF), 28 October 1996 |
 
@@ -173,6 +174,40 @@ The contract for `src/k6_fetch.sv`, `k6_icache.sv`, `k6_dcache.sv`, `k6_tlb.sv`,
 | On a match the store waits until its group is in row 5. The group retires, everything behind it is discarded, and fetching starts again behind it | SMC |
 | Fetches of a line are void while a store to it is on its way to memory | SMC claim 25 |
 
+## Microcode
+
+The contract for `src/k6_useq.sv`, `k6_sys.sv`, the ROM made by `ucode/asm.py` from
+`ucode/k6.py`, and the checks in `k6_lsu.sv` and `k6_decode.sv`. The text of AMD's ROM is not
+published (A3); its machine is.
+
+### Sequencer
+
+| Rule | Source |
+| --- | --- |
+| The ROM gives four operations and one sequencing field per clock. The field selects the next address: branch, call, return from a call, or return to the decoders | SEQ, figure 7 |
+| One branch operation in a group makes it conditional. The field holds the predicted way, the operation the other one | SEQ |
+| Calls have one level. The branch operation of the group holds the return address | SEQ |
+| The decoders make the first group of the instruction, and wait until its last group has entered the scheduler | SEQ |
+| An environment kept from the decoding of the instruction fills in register numbers, operand, address and stack size, segment, and the lock of a read-modify-write | SEQ |
+| A wrong branch, or a fault, starts the sequencer at the other address, or at the fault handler. One default handler, and one alternative that counts until the end of the instruction | SCH VIII.C, tables B.59, B.62 |
+| Each group in the scheduler keeps the environment, the return address and the address of the next instruction, so that a wrong branch finds them again | A33 |
+| Nothing enters the scheduler behind a write of a special register until it has executed | A34 |
+| A store that hits younger code lets its instruction finish | A35 |
+
+### Segments and faults
+
+| Rule | Source |
+| --- | --- |
+| Segment registers 0 to 5 as in x86, 6 HS (temporary), 8 and 9 TS (descriptor table), 10 LS (linear), 11 MS (emulation memory) | SEQ |
+| 7 is the task state segment. In TS bit 31 of the address selects the LDT, where the selector check puts it | A36 |
+| MS selects by address bits 31:28: 1 I/O space, 2 special cycles, 3 interrupt acknowledge | A37 |
+| The load and the store unit check limit, type and, at CPL 3, alignment, then translate. Segments 6 and above count as supervisor | PRM ch. 6, A36 |
+| Operations CDA and CIA check an address without an access: data, and a jump target against the code limit | SEQ |
+| Instructions behind the code limit are not decoded; a jump to such an address faults at the jump if it is taken | SEQ |
+| Descriptors are loaded by CHKS, WRDL and WRDH, and by WRDR in real mode | SEQ |
+| Real mode loads change base and selector only. A load of CS makes it writable | A38 |
+| LOCK#: the line is written back and invalidated, then read and written on the bus | DS 5.32 |
+
 ## Bus unit and pins
 
 The contract for `src/k6_biu.sv` and `src/k6_pins.sv`. "Edge" is a rising edge of CLK.
@@ -306,6 +341,12 @@ part, before that milestone counts as done. What changes for the K6:
 | A30 | Fetches ahead into the second line of a code sector | Asked for as soon as KEN# of the first line is known to be low, so that the two bursts can overlap (DS 8, "pipelined burst transaction") |
 | A31 | Asynchronous inputs | Sampled at two edges in a row before they count |
 | A32 | KEN# when a cycle starts again after BOFF# | The same as the first time, if it was sampled then. A board decides it by the address |
+| A33 | How the sequencer finds the environment of an instruction again after a wrong branch, when the decoders have already gone on | Every group carries it |
+| A34 | When a changed special register counts | Nothing enters the scheduler behind such an operation until it has executed. So mode, segments and DF need no other interlock |
+| A35 | Self-modifying code hit by a store of a microcoded instruction | The rest of the instruction runs; then what follows is fetched again |
+| A36 | Segment numbers and selection that SEQ leaves open: task state segment, LDT or GDT, supervisor accesses | As in the table above |
+| A37 | How microcode reaches I/O space and special cycles | Through the emulation memory segment |
+| A38 | What a segment load in real mode changes | Selector and base; limit and type stay, except that CS becomes a writable data segment. So large limits set in protected mode survive |
 
 ## Not modelled
 

@@ -3,23 +3,28 @@
 //       FLAGS: 1 D, 2 B, 4 DF, 8 single, 20 trace of the bus, 40 no waits, ratio 2, fixed prediction,
 //              80 other bus masters, 100 keep caches, TLBs and memory of the program before, 200 leave
 //              them for the next, 400 INVD instead of a write back at the end, 800 print when units finish,
+//              1000000 real mode, 2000000 go on after a fault, at its handler, 4000000 random signals
+//              that something waits which ends the loops of string instructions,
 //              1000 NA# in every clock, 2000 A20M#, 4000 EWBE# is high during each single write and for 40 clocks more, ff0000 waits (with 40)
 //       MODE:  1 PG, 2 WP, 4 CD, 8 NW, 10 PSE, 20 TR12.CI, 40 CPL 3
 //   R r0..r7 flags           S six bases, six selectors
+//   X EFLAGS BASE LIMIT      system flags instead of DF alone; table of interrupts
 //   M ADDRESS HEX            memory contents, besides the image argv[1] of 16 MB
 //   K LOW HIGH               KEN# is high here;   T LOW HIGH: WB/WT# is low here
 //   L ADDRESS                print the state of this line at the end
 //   N ADDRESS VALUE          another bus master writes this just before the first locked read there
 //   J KIND ADDRESS LINE INV DELAY   AHOLD and an inquiry for LINE, DELAY clocks after ADS# of this cycle
 //   H KIND ADDRESS DELAY     BOFF# for two clocks then
-//   F;   I ADDRESS           before the start: flush the TLBs;  INVLPG
+//   F                        before the start: flush the TLBs
 //   Q ADDRESS INV            inquiry for this line at the end (after L, before the caches are written back)
-//   E                        run until a fault or an instruction for the ROM
+//   E                        run until a fault or HLT
 // Output, all numbers hexadecimal:
 //   c N IPC FLAGS r0..r7     after each commit
+//   k EFLAGS s0..s5          system flags and selectors, if they changed: before the line c
+//   i PORT BE; o PORT BE DATA; z BE A    I/O read, write; special cycle
 //   b KIND ADDRESS BE PCD PWT CLOCK    ADS#: r read, B burst read, w write, W burst write, with c d L
 //   x PC ADDRESS CODE        a page fault;   f ADDRESS CODE: one of a fetch
-//   v PC                     the decoder stopped at an instruction for the ROM
+//   v PC                     HLT
 //   l ADDRESS DATA CODE      state of a line
 //   m ADDRESS HEX            32 bytes that differ from the start, after the caches were written back
 //   q ADDRESS HIT HITM       answer to an inquiry of Q or J
@@ -56,7 +61,7 @@ int main(int, char** av) {
     mem = image;
     std::set<unsigned> touched;                 // lines that differ from the image
     std::vector<Range> ken, wt;
-    std::vector<unsigned> looks, invs;
+    std::vector<unsigned> looks;
     std::vector<std::pair<unsigned, unsigned>> snoops;
     std::pair<unsigned, unsigned> other = {0, 0};
     bool flush = false;
@@ -64,9 +69,11 @@ int main(int, char** av) {
     std::vector<After> later;
     unsigned flags = 0;
     long bus_start = 0;
+    bool started = false;                       // after RESET, the processor reads code on its own
     int answers = 0, boff = 0;
     long written = -40;                          // clock of the last single write
-    unsigned P[7] = {}, regs[8], fl = 0, seg[12];
+    unsigned P[7] = {}, regs[8], fl = 0, seg[12], sys[3] = {}, was[7] = {};
+    bool have = false;
     unsigned long long events[EVENTS] = {};
     static char line[1 << 20];
     auto poke = [&](unsigned a, u8 v) { mem[a & (SPACE - 1)] = v; touched.insert((a & (SPACE - 1)) >> 5); };
@@ -76,7 +83,10 @@ int main(int, char** av) {
     };
     bus.ken = [&](uint32_t a) { return !in(ken, a); };
     bus.wb = [&](uint32_t a) { return !in(wt, a); };
-    bus.read = [&](uint32_t a, const Bus::Cycle&) { uint64_t d; memcpy(&d, &mem[a & (SPACE - 1) & ~7u], 8); return d; };
+    bus.read = [&](uint32_t a, const Bus::Cycle& c) {
+        uint64_t d = 0;
+        if (!c.mio) { for (int i = 0; i < 8; i++) d |= uint64_t(u8((a + i) * 37 + 11 ^ (a + i) >> 8)) << 8 * i; return d; }
+        memcpy(&d, &mem[a & (SPACE - 1) & ~7u], 8); return d; };
     bus.write = [&](uint32_t a, uint8_t be, uint64_t d) { for (int i = 0; i < 8; i++) if (be >> i & 1) poke((a & ~7u) + i, d >> 8 * i); };
     bus.line = [&]() -> uint32_t {               // for inquiries: a line that is on the bus, or one that the program uses
         if (!bus.run.empty() && bus.below(2)) return bus.run[bus.below(bus.run.size())].a & ~31u;
@@ -86,14 +96,18 @@ int main(int, char** av) {
     };
     bus.started = [&](Bus::Cycle& c) {
         std::string k = kind(c);
-        if (flags & 0x20) printf("b %s %x %x %x %x %lx\n", k.c_str(), c.a, c.be, c.pcd, c.pwt, bus.mon.n - bus_start);
+        if (flags & 0x20 && started) printf("b %s %x %x %x %x %lx\n", k.c_str(), c.a, c.be, c.pcd, c.pwt, bus.mon.n - bus_start);
         if (c.lock && !c.wr && other.first && (other.first & ~7u) == (c.a & ~7u)) {
             for (int i = 0; i < 4; i++) poke(other.first + i, other.second >> 8 * i);
             other.first = 0;
         }
         for (auto& l : later) if (!l.on && l.delay >= 0 && l.kind == k && l.a == c.a) l.on = true;
     };
-    bus.ended = [&](Bus::Cycle& c) { if (c.wr && !c.cache) written = bus.mon.n; };
+    bus.ended = [&](Bus::Cycle& c) {
+        if (!c.mio && !c.wr) printf("i %x %x\n", c.a, c.be);
+        else if (!c.mio && !c.dc) printf("z %x %x\n", c.be, c.a);
+        else if (!c.mio) printf("o %x %x %llx\n", c.a, c.be, (unsigned long long)c.d[0]);
+        if (c.wr && !c.cache) written = bus.mon.n; };
     bus.answered = [&](uint32_t a, bool, bool hit, bool hitm) {
         if (bus.told) { printf("q %x %x %x\n", a, hit, hitm); answers++; }
     };
@@ -102,14 +116,14 @@ int main(int, char** av) {
         auto num = [&] { return (unsigned)strtoul(p, &p, 16); };
         auto range = [&] { unsigned lo = num(); return Range{lo, num()}; };
         switch (*line) {
-            case 'P': for (auto& v : P) v = num(); ken.clear(); wt.clear(); looks.clear(); invs.clear(); snoops.clear(); later.clear(); flush = false; other = {0, 0}; continue;
+            case 'P': for (auto& v : P) v = num(); ken.clear(); wt.clear(); looks.clear(); have = false; snoops.clear(); later.clear(); flush = false; other = {0, 0}; continue;
             case 'R': for (auto& r : regs) r = num(); fl = num(); continue;
             case 'S': for (auto& s : seg) s = num(); continue;
             case 'K': ken.push_back(range()); continue;
             case 'T': wt.push_back(range()); continue;
             case 'N': { unsigned a = num(); other = {a, num()}; continue; }
             case 'F': flush = true; continue;
-            case 'I': invs.push_back(num() >> 12); continue;
+            case 'X': for (auto& s : sys) s = num(); have = true; continue;
             case 'Q': { unsigned a = num(); snoops.push_back({a, num()}); continue; }
             case 'J': case 'H': {
                 After l = {}; char k[8]; int n = 0;
@@ -133,12 +147,14 @@ int main(int, char** av) {
         if (!keep) for (unsigned a : touched) memcpy(&old[a << 5], &mem[a << 5], 32);     // to print what changed
         t.pg = mode & 1; t.wp = mode >> 1 & 1; t.cd = mode >> 2 & 1; t.nw = mode >> 3 & 1; t.pse = mode >> 4 & 1;
         t.ci = mode >> 5 & 1; t.user = mode >> 6 & 1; t.whcr = P[5]; t.cr3 = P[6];
-        t.cs_d = flags & 1; t.ss_b = flags >> 1 & 1; t.df = flags >> 2 & 1; t.single = flags >> 3 & 1;
+        t.cs_d = flags & 1; t.ss_b = flags >> 1 & 1; t.single = flags >> 3 & 1;
+        t.real_mode = flags >> 24 & 1; t.efl = have ? sys[0] : flags & 4 ? 0x400 : 0; t.idtb = have ? sys[1] : 0; t.idtl = have ? sys[2] : 0xffff;
+        was[0] = t.efl; for (int i = 0; i < 6; i++) was[1 + i] = seg[6 + i] & 0xffff;
         for (int i = 0; i < 16; i++) t.base[i] = i < 6 ? seg[i] : 0;
         for (int i = 0; i < 6; i++) t.sel[i] = seg[6 + i];
         for (int i = 0; i < 8; i++) t.set_regs[i] = regs[i];
         t.set_flags = fl; t.start_pc = P[2]; t.start = 1; t.set = 0; t.f_req = 0;
-        t.f_wb = !(flags & 0x400); t.tlb_flush = 0; t.tlb_inv = 0; t.taken = 0;
+        t.f_wb = !(flags & 0x400); t.tlb_flush = 0; t.stop = 0; t.taken = 0;
         // One processor clock; t.eval() comes before it, with clk = 0
         auto clock = [&] {
             t.ce = bus.edge();
@@ -163,17 +179,20 @@ int main(int, char** av) {
         bus.ewbe = !ideal && rng() % 2 ? 2 + rng() % 6 : 0;
         answers = boff = 0;
         if (!keep) {
+            started = false;
             bus.reset();
             t.reset = 1; t.bf = ideal ? 6 : rng() % 8; t.a20m_n = !(flags & 0x2000);
             for (int i = 0; i < 24; i++) { t.eval(); clock(); }
-            t.reset = 0;
-            for (int i = 0; i < 24; i++) { t.eval(); clock(); }
+            t.reset = 0; t.set = 1;             // as soon as the microcode is ready
+            for (int i = 0; i < 40 || (!t.booted && i < 2000); i++) { t.eval(); clock(); }
+            if (!t.booted) printf("error: no routine of RESET\n");
         }
         bus_start = bus.mon.n;
+        started = true;
         t.set = 1; t.tlb_flush = flush;
         unsigned clocks = 0, done = 0, quiet = 0, alive = 0;
+        unsigned hlt = 0;                       // address of the last HLT that was decoded
         bool stop = false, flushing = false, flushed = false;
-        size_t inv = 0;
         int expected = 0;
         for (auto& l : later) expected += !l.boff;
         unsigned settle = ideal ? 60 : 3;       // clocks until everything has come to rest
@@ -181,12 +200,11 @@ int main(int, char** av) {
         auto rest = [&] { return stop && quiet > settle && answers == expected; };
         for (;; clocks++) {
             // The first clocks set up the program
-            bool setup = clocks == 0 || inv < invs.size();
+            bool setup = clocks == 0;
             t.start = setup || stop;
             t.set = clocks == 0;
             t.tlb_flush = clocks == 0 && flush;
-            t.tlb_inv = clocks && inv < invs.size();
-            if (t.tlb_inv) t.tlb_la = invs[inv++];
+            if (flags >> 26 & 1) t.stop = t.stop ? rng() % 8 != 0 : rng() % 60 == 0;
             if (rest() && !asked) {
                 asked = true;
                 for (auto& q : snoops) { bus.asks.push_back({q.first, bool(q.second)}); expected++; }
@@ -198,6 +216,7 @@ int main(int, char** av) {
             t.f_req = flushing && !flushed;
             t.taken = ideal ? 0 : rng() & 1;
             t.eval();
+            if (t.hlt_v) hlt = t.ipc;
             for (int i = 0; i < EVENTS; i++) events[i] += t.ev >> i & 1;
             if (flags & 0x800) {
                 if (t.u_lu) printf("u %x l\n", clocks);
@@ -211,22 +230,27 @@ int main(int, char** av) {
             unsigned cn = t.commit_n, cipc = t.commit_ipc, before8[8];
             for (int i = 0; i < 8; i++) before8[i] = t.regs[i];
             char text[80] = "";
-            if (exc) snprintf(text, sizeof text, "x %x %x %x\n", t.exc_pc, t.exc_info, t.exc_code);
-            else if (!stop && t.vector && !t.restart && !t.busy && clocks) {
-                if (t.vexc == 1) snprintf(text, sizeof text, "f %x %x\n", t.fault_a, t.fault_code);
-                else snprintf(text, sizeof text, "v %x\n", t.vpc);
-            }
+            bool on = exc && flags >> 25 & 1;
+            if (exc && t.fault) snprintf(text, sizeof text, "f %x %x\n", t.fault_a, t.fault_code);
+            else if (exc) snprintf(text, sizeof text, "x %x %x %x\n", t.exc_pc, t.exc_info, t.exc_code);
+            else if (!stop && t.hlt && clocks) snprintf(text, sizeof text, "v %x\n", hlt);
+            unsigned now[7] = {t.now_efl};
+            for (int i = 0; i < 6; i++) now[1 + i] = t.now_sel[i];
             bool smc = t.ev >> 6 & 3;
             bool parked = t.mem_idle && t.empty && bus.run.empty() && t.hitm_n;
             quiet = stop && !t.busy ? quiet + 1 : 0;
             clock();
-            if (commit) {
+            if (commit && cn) {
                 done += cn;
+                if (memcmp(now, was, sizeof now)) {
+                    memcpy(was, now, sizeof now);
+                    printf("k"); for (unsigned x : now) printf(" %x", x); printf("\n");
+                }
                 printf("c %x %x %x", cn, cipc, t.flags);
                 for (int i = 0; i < 8; i++) printf(" %x", ahead ? before8[i] : t.regs[i]);
                 printf("\n");
             }
-            if (*text) { fputs(text, stdout); stop = true; }
+            if (*text) { fputs(text, stdout); stop = !on; }
             if (smc && !stop) printf("s\n");
             if (flushed && !t.writing) break;
             flushed |= fd;

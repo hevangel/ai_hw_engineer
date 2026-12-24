@@ -12,6 +12,11 @@ module k6_exec
     input  logic [31:0] in_alt,
     input  logic        in_untaken,
     output logic        ready,
+    input  logic        quiet,
+    output logic        u_restart, u_on, last,
+    output logic [11:0] u_addr, hset_a,
+    output emenv_t      u_env,
+    output logic [1:0]  hset,
     // Execution stage 2 of load and store unit
     output logic        lu2_v, su2_v, su2_ready, su2_older, lu2_wait,
     output logic [2:0]  lu2_skip,
@@ -19,7 +24,7 @@ module k6_exec
     output logic [31:0] lu2_ea, su2_ea, su2_data,
     input  logic        lu2_done, lu2_fault, su2_done, su2_fault,
     input  logic [31:0] lu2_data, su2_info,
-    input  logic [2:0]  lu2_code, su2_code,
+    input  logic [5:0]  lu2_code, su2_code,
     input  logic        lu2_park, lm_done,
     input  logic [31:0] lm_data,
     output logic        lu2_safe, su2_safe, lm_safe,
@@ -28,7 +33,8 @@ module k6_exec
     output logic [37:0] lu1_op, su1_op,
     output logic [31:0] lu1_ea, su1_ea,
     // Special registers
-    output logic [3:0]  sr_num,
+    output logic [4:0]  sr_num,
+    output logic [5:0]  sr_typ,
     input  logic [31:0] sr_rdata,
     output logic        sr_we,
     output logic [31:0] sr_wdata,
@@ -41,7 +47,7 @@ module k6_exec
     input  logic        st_adv, dec_smc,
     input  logic [14:0] st_addr,
     input  logic [31:0] dec_ipc,
-    output logic [2:0]  exc_code,
+    output logic [5:0]  exc_code,
     output stat_t       flags
 );
     logic [8:0][4:0]  ra;
@@ -59,7 +65,7 @@ module k6_exec
     k6_sched sched (.*);
     k6_regs regs (.*);
     k6_rux rux (.clk, .v(x1_v && !kill), .op(x1_op), .src1(x1_a), .src2(x1_b), .flags(x1_flags), .stop,
-        .res(x_res), .st(x_st), .no_stat(x_no_stat), .sr_num, .sr_rdata, .sr_we, .sr_wdata);
+        .res(x_res), .st(x_st), .no_stat(x_no_stat), .sr_num, .sr_rdata, .sr_we, .sr_typ, .sr_wdata);
     k6_ruy ruy (.op(y1_op), .src1(y1_a), .src2(y1_b), .cf(1'b0), .a(), .b(), .res(y_res), .st(y_st));
 
     function automatic logic [31:0] address(logic [37:0] op, logic [31:0] b, x, d);

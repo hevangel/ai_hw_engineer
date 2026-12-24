@@ -16,9 +16,10 @@ module k6_rux
     output stat_t       st,
     output logic        no_stat,        // the operation leaves the flags alone
     // Special registers, by the EXT field
-    output logic [3:0]  sr_num,
+    output logic [4:0]  sr_num,
     input  logic [31:0] sr_rdata,
     output logic        sr_we,
+    output logic [5:0]  sr_typ,         // how it is written
     output logic [31:0] sr_wdata
 );
     logic [31:0] a, b, ares;
@@ -35,8 +36,9 @@ module k6_rux
     assign top  = 5'(bits - 6'd1);
     assign ones = dsz == B1 ? 32'h000000ff : dsz == B2 ? 32'h0000ffff : 32'hffffffff;
 
-    assign sr_num   = op[29:26];
-    assign sr_we    = v && typ[5:1] == R_WRSR[5:1] && !op[9];
+    assign sr_num   = {typ[0] && typ[5:1] inside {R_RDSEG[5:1], R_WRSR[5:1]}, op[29:26]};
+    assign sr_we    = v && ((typ[5:1] == R_WRSR[5:1] && !op[9]) || typ inside {R_WRDR, R_WRDL, R_WRDH});
+    assign sr_typ   = typ;
     assign sr_wdata = b;
 
     // Extension register: the bits that SHLD and SHRD shift in, or the low
@@ -190,6 +192,7 @@ module k6_rux
             6'h2e: res = rem[31:0];
             6'h2f: res = quo;
             6'h30, 6'h31: res = sr_rdata;
+            R_CHKS: res = {b[2], 15'd0, b[15:3], 3'd0};                 // offset in TS
             [6'h34:6'h37]: res = {16'd0, dres};
             default: ;
         endcase
@@ -217,6 +220,8 @@ module k6_rux
         end else if (typ == R_DIV1) begin
             // The quotient does not fit; also for a divisor of 0
             st.ecf = a >= b;
+        end else if (typ == R_CHKS) begin
+            st.ezf = b[15:2] == 14'd0;                                  // null
         end else if (typ[5:1] == R_WRSR[5:1]) begin
             st = '{b[11], b[7], b[6], b[4], b[2], b[0], 1'b0, 1'b0};
         end

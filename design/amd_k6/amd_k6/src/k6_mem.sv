@@ -21,6 +21,7 @@ module k6_mem
     input  logic [7:0]    s_be,
     input  logic [63:0]   s_data,
     input  logic          s_pcd, s_pwt, s_nofill,
+    input  logic          s_ms, s_last,        // not memory; the last part of an operand
     input  mesi_t         s_state,
     input  logic          s_sect,
     output logic          s_done, s_wb,        // written; the line may become exclusive
@@ -30,6 +31,7 @@ module k6_mem
     input  logic [28:0]   l_a,
     input  logic [7:0]    l_be,
     input  logic          l_pcd, l_pwt,
+    input  logic          l_ms, l_lock, l_flush, l_split, l_half,
     output logic          l_v,                 // its quadword
     output logic [63:0]   l_data,
     output logic          fill_v,              // a data line is being filled
@@ -46,6 +48,7 @@ module k6_mem
     input  logic [1:0][19:0]  w_la,
     input  logic              w_wr,            // only for data
     input  logic [1:0]        w_user,
+    input  logic              w_drop,          // TLBs are flushed: forget the walk that runs
     output logic [1:0]        w_done,
     output logic              w_fault,
     output logic [2:0]        w_code,          // U/S, W/R, P
@@ -86,6 +89,10 @@ module k6_mem
     logic [28:0]  a;                           // quadword
     logic [7:0]   be;
     logic         cache, pcd, pwt;
+    logic         ms, lk, fl, split;           // of a load; a store takes `split` from the load before it
+    logic         held, half;                  // LOCK# until the stores of the operands
+    logic [1:0]   owed;                        // so many of them
+    logic         drop;
     logic         ken, wb, first;
     logic         second;                      // the other line of the code sector follows
     logic         looked, asked, look;         // it is not in the data cache; it was requested
@@ -115,7 +122,7 @@ module k6_mem
         // Not between 640 Kbytes and 1 Mbyte, and from 15 to 16 Mbytes on demand
         if (s_a[28:17] == 12'd0 && s_a[16] && (s_a[15] || s_a[14])) limit = 1'b0;
         if (s_a[28:17] == 12'h00f && !whcr[0]) limit = 1'b0;
-        alloc = !cd && !ci && !s_pcd && !s_nofill && s_state == INV &&
+        alloc = !cd && !ci && !s_pcd && !s_nofill && s_state == INV && !s_ms && !held &&
             ((ccr_v && ccr == s_a[28:9]) || s_sect || limit);
     end
 
@@ -156,8 +163,16 @@ module k6_mem
             READ: begin
                 p_v     = 1'b1;
                 p.burst = cache;
-                p.lock  = job == J_WALK && upd;
+                p.lock  = (job == J_WALK && upd) || (job == J_LOAD && lk);
                 p.more  = p.lock;
+                p.scyc  = job == J_LOAD && lk && split;
+                if (job == J_LOAD && ms) begin
+                    {p.mio, p.dc} = {1'b0, a[27:25] == 3'd1};
+                    p.addr[28:25] = 4'd0;
+                    p.lock        = a[27:25] == 3'd3;                  // interrupt acknowledge
+                    p.more        = p.lock && a[24];
+                    p.addr[24]    = 1'b0;
+                end
                 p.be    = job == J_WALK ? (a_hi ? 8'hf0 : 8'h0f) : be;
             end
             DATA: begin                        // the second code line, while the first one comes
@@ -171,6 +186,13 @@ module k6_mem
                 p.be   = s_be;
                 p.data = {192'd0, s_data};
                 p.ack  = s_state == SHR;
+                p.lock = held;
+                p.more = held && !(s_last && owed == 2'd1);
+                p.scyc = held && split;
+                if (s_ms) begin
+                    {p.mio, p.dc} = {1'b0, s_a[27:25] == 3'd1};
+                    p.addr[28:25] = 4'd0;
+                end
             end
             UPDATE: begin
                 p_v    = 1'b1;
@@ -266,7 +288,8 @@ module k6_mem
     end
 
     // ---- Answers ----
-    assign l_v      = job == J_LOAD && ((st == SNOOP && d_state != INV && !sn.v) || (st == DATA && r.v && first));
+    assign l_v      = job == J_LOAD && ((st == SNOOP && d_state != INV && !sn.v) || (st == DATA && r.v && first) ||
+        (fl && ((st == FLUSH && d_state != MOD && !sn.v) || (st == WBACK && (p_ready || (sn.v && w_hit))))));
     assign l_data   = st == SNOOP ? d_line[64 * a[1:0] +: 64] : r.data;
     assign c_v      = job == J_CODE && st == DATA && r.v;
     assign c_va     = {a[28:2], r.qw};
@@ -277,7 +300,7 @@ module k6_mem
     assign w_page   = la;
     assign w_code   = {user, wr, ent[0]};
     assign w_fault  = bad;
-    assign w_done   = st == CHECK && (bad || ((leaf || ent_big) && !need_a && !need_d)) ? 2'b01 << who : 2'b00;
+    assign w_done   = st == CHECK && !drop && !w_drop && (bad || ((leaf || ent_big) && !need_a && !need_d)) ? 2'b01 << who : 2'b00;
     assign w_ent    = '{ent_big, ent_big ? {ent[31:22], la[9:0]} : ent[31:12], ok_u, ok_w, ent[6], ent[4], ent[3]};
     assign f_done   = st == SCAN && scan_end && !sn.v;
 
@@ -293,6 +316,7 @@ module k6_mem
                 if (sn.inv) gone[i] <= 1'b1;
                 shared[i] <= 1'b1;
             end
+        drop <= st != IDLE && (drop || w_drop);
         if (!still) case (st)
             IDLE: begin
                 first  <= 1'b1;
@@ -304,7 +328,25 @@ module k6_mem
                 be     <= 8'hff;
                 vl_q   <= 1'b0;
                 ix     <= '0;
-                if (f_req) begin
+                fl     <= 1'b0;
+                if (held) begin                // only the operand itself
+                    if (s_req) begin
+                        job   <= J_STORE;
+                        a     <= s_a;
+                        cache <= 1'b0;
+                        pcd   <= s_pcd;
+                        pwt   <= s_pwt;
+                        st    <= SNOOP;
+                    end else if (l_req) begin  // its second part, or another operand that left the caches before
+                        job   <= J_LOAD;
+                        a     <= l_a;
+                        be    <= l_be;
+                        fl    <= l_flush;
+                        split <= l_split;
+                        half  <= l_half;
+                        st    <= l_flush ? FLUSH : READ;
+                    end
+                end else if (f_req) begin
                     job <= J_FLUSH;
                     st  <= SCAN;
                 end else if (s_req) begin
@@ -314,15 +356,16 @@ module k6_mem
                     cache <= alloc;
                     pcd   <= s_pcd;
                     pwt   <= s_pwt;
-                    st    <= SNOOP;
+                    st    <= s_ms ? WRITE : SNOOP;
                 end else if (l_req) begin
                     job   <= J_LOAD;
                     a     <= l_a;
                     be    <= l_be;
-                    cache <= !cd && !ci && !l_pcd;
+                    cache <= !cd && !ci && !l_pcd && !l_ms && !l_lock;
                     pcd   <= l_pcd;
                     pwt   <= l_pwt;
-                    st    <= SNOOP;
+                    {ms, lk, fl, split, half} <= {l_ms, l_lock, l_flush, l_split, l_half};
+                    st    <= l_flush ? FLUSH : l_ms || l_lock ? READ : SNOOP;
                 end else if (c_req) begin
                     job   <= J_CODE;
                     a     <= c_a;
@@ -349,18 +392,27 @@ module k6_mem
                 if (job == J_CODE && first) second <= cache && !i_sect && !a[2];
                 wbuf   <= d_line;
                 wbuf_a <= d_adr;
-                st     <= d_state == MOD ? WBACK : READ;
+                st     <= d_state == MOD ? WBACK : fl ? IDLE : READ;
             end
             WBACK: if (p_ready || (sn.v && w_hit))
                 case (job)
                     J_CODE, J_WALK: st <= READ;
                     J_FLUSH: st <= SCAN;
+                    J_LOAD: if (fl) st <= IDLE;
+                    else begin
+                        st   <= EVICT;
+                        vl_q <= 1'b0;
+                    end
                     default: begin             // a store may have hit line 0 meanwhile
                         st   <= EVICT;
                         vl_q <= 1'b0;
                     end
                 endcase
             READ: if (p_ready) begin
+                if (job == J_LOAD && lk) begin
+                    held <= 1'b1;
+                    if (!half) owed <= owed + 2'd1;
+                end
                 st    <= DATA;
                 first <= 1'b1;
             end
@@ -396,10 +448,16 @@ module k6_mem
                 ccr_v <= 1'b1;
                 st    <= IDLE;
             end
-            WRITE: if (p_ready) st <= s_state == SHR ? ACK : IDLE;
+            WRITE: if (p_ready) begin
+                st <= s_state == SHR ? ACK : IDLE;
+                if (held && s_last) begin
+                    owed <= owed - 2'd1;
+                    held <= owed != 2'd1;
+                end
+            end
             ACK: if (r.v) st <= IDLE;
             CHECK: begin
-                if (bad) st <= IDLE;
+                if (bad || drop) st <= IDLE;
                 else if (need_a || need_d) begin
                     upd <= 1'b1;
                     st  <= FLUSH;
@@ -433,6 +491,8 @@ module k6_mem
         if (!rst_n) begin
             st    <= IDLE;
             ccr_v <= 1'b0;
+            held  <= 1'b0;
+            owed  <= 2'd0;
         end
     end
 endmodule

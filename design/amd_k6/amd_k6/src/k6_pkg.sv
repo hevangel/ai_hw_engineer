@@ -28,12 +28,20 @@ package k6_pkg;
         // Own, in codes that the patent leaves blank: byte swap, load of the
         // extension register, decimal adjustments
         R_BSWAP = 6'h32, R_WRX = 6'h33, R_DAA = 6'h34, R_DAS = 6'h35, R_AAA = 6'h36, R_AAS = 6'h37,
-        R_WRSR = 6'h3a,                 // WRxxx; with SS it is WRFLG
+        R_WRDR = 6'h38, R_WRDL = 6'h39, // descriptor from a selector in real mode; low half
+        R_WRSR = 6'h3a,                 // WRxxx; with SS it is WRFLG. Bit 0 (own): registers 16 to 31
+        R_CHKS = 6'h3c,                 // selector to address in TS; EZF: null
+        R_WRDH = 6'h3d,                 // high half of a descriptor
         R_WRIP = 6'h3e;
 
     // LdStOp types
     localparam logic [3:0] M_LD = 4'h0, M_LDF = 4'h1, M_LDST = 4'h2, M_LDM = 4'h3,
-        M_ST = 4'h8, M_STF = 4'h9, M_STUPD = 4'ha, M_STM = 4'hb, M_LEA = 4'hf;
+        M_CDAF = 4'h4,                  // check for writing; the line leaves the caches
+        M_LDSTL = 4'h6,                 // with LOCK#
+        M_ST = 4'h8, M_STF = 4'h9, M_STUPD = 4'ha, M_STM = 4'hb,
+        M_CDA = 4'hc, M_CIA = 4'hd,     // check an address: of data for writing, of code
+        M_TIA = 4'he,                   // the page leaves the TLBs
+        M_LEA = 4'hf;
 
     // Sizes of operands and addresses
     localparam logic [1:0] B1 = 2'd0, B2 = 2'd1, B4 = 2'd2;
@@ -44,8 +52,51 @@ package k6_pkg;
     localparam logic [4:0] SP = 5'd4, T1 = 5'd8, T2 = 5'd9, T6 = 5'd13, T7 = 5'd14,
         T0 = 5'd15, T8 = 5'd16;
 
-    // Segment registers: 0 to 5 as in x86
-    localparam logic [3:0] ES = 4'd0, CS = 4'd1, SS = 4'd2, DS = 4'd3, MS = 4'd11;
+    // Segment registers: 0 to 5 as in x86; own: the number of the task state segment
+    localparam logic [3:0] ES = 4'd0, CS = 4'd1, SS = 4'd2, DS = 4'd3, HS = 4'd6, TSS = 4'd7,
+        TS = 4'd8, LS = 4'd10, MS = 4'd11;
+
+    // Special registers. 0 to 8: selectors of ES to GS, HS, TSS and LDT
+    localparam logic [4:0] SR_GDTB = 5'd9, SR_GDTL = 5'd10, SR_IDTB = 5'd11, SR_IDTL = 5'd12, SR_CR0 = 5'd13,
+        SR_EFL = 5'd14,                 // EFLAGS without the six arithmetic flags
+        SR_FPC = 5'd15,                 // address of the instruction that had a fault
+        SR_CR2 = 5'd16, SR_CR3 = 5'd17, SR_CR4 = 5'd18, SR_CPL = 5'd19,
+        SR_FID = 5'd20,                 // kind of the fault, and the immediate of FAULT or the page fault code
+        SR_FADDR = 5'd21,               // linear address of a page fault
+        SR_TSCL = 5'd22, SR_TSCH = 5'd23,
+        SR_SYNC = 5'd24,                // a write waits until all stores have ended
+        SR_CACHE = 5'd25,               // empty the caches; bit 0: write them back
+        SR_IDX = 5'd26, SR_DATA = 5'd27; // the register that IDX selects: see k6_sys
+
+    // What went wrong: kinds of faults
+    localparam logic [2:0] F_PAGE = 3'd0, F_SEG = 3'd1, F_STK = 3'd2, F_ALIGN = 3'd3, F_OP = 3'd4, F_LIM = 3'd5;
+
+    // A segment as the load and store units check it
+    typedef struct packed {
+        logic [31:0] base, limit;
+        logic        v;                 // usable: not null
+        logic        r, w;              // may be read, written
+        logic        down;              // expand down
+        logic        big;               // D or B bit
+    } seg_t;
+
+    // Environment of the instruction that runs from the ROM
+    typedef struct packed {
+        logic [2:0]  rg, rm;            // registers of the mod r/m byte
+        logic        a32, d32;
+        logic [3:0]  seg;
+        logic        lock;
+        logic [11:0] ret;               // where a call returns
+        logic [31:0] npc;               // the next x86 instruction
+    } emenv_t;
+
+    // Fields of a group of the ROM: what follows it, and four operations
+    localparam logic [1:0] A_BR = 2'd0, A_BSR = 2'd1, A_ERET = 2'd2, A_SRET = 2'd3;
+    typedef struct packed {
+        logic [1:0]       act;
+        logic [11:0]      next;
+        logic [3:0][37:0] ops;          // 0 is the first
+    } uquad_t;
 
     // Status groups that a RegOp changes: {EZF ECF, OF, SF ZF AF PF, CF}
     localparam logic [3:0] ST_ALL = 4'b0111, ST_NC = 4'b0110, ST_E = 4'b1000;
@@ -132,7 +183,9 @@ package k6_pkg;
     // Fields for a group of four entries
     typedef struct packed {
         logic        v;
-        logic        emc;                   // from the ROM
+        logic        emc;                   // of an instruction that runs from the ROM
+        logic        last;                  // and its last group
+        emenv_t      env;
         logic [3:0]  second;
         logic [1:0]  count;
         logic [3:0]  ilen0;
@@ -155,11 +208,17 @@ package k6_pkg;
     endfunction
 
     function automatic logic is_nonab(ent_t e);
-        return e.typ[2:1] == 2'b11 && e.op[35:32] == 4'b1110;
+        return e.typ[2:1] == 2'b11 && (e.op[35:32] == 4'b1110 || e.op[35:30] == R_WRDH) &&
+            !(e.op[35:31] == R_WRSR[5:1] && e.op[9]);          // WRFLG can be undone
     endfunction
 
     function automatic logic is_wrip(ent_t e);
         return e.typ[2:1] == 2'b11 && e.op[35:31] == 5'b11111;
+    endfunction
+
+    // Special operations that only the commitment looks at
+    function automatic logic is_handler(ent_t e);              // LDDHA, LDAHA
+        return e.op[37:33] == {ID_SPEC, 2'b01};
     endfunction
 
     function automatic logic is_branch(ent_t e);
@@ -240,7 +299,7 @@ package k6_pkg;
             e.bm1   = marks(op[25:24], e.src1);
             e.bm2   = marks(op[25:24], e.src2);
             if (!op[16]) e.val = {{24{op[11]}}, op[11:4]};
-            e.unc = e.typ == K_ST;
+            e.unc = e.typ == K_ST && op[35:34] != M_CDA[3:2];   // CDA, CIA and TIA write nothing
             if (e.typ == K_ST) begin
                 e.srcst = reg_num(byt, op[21:17]);
                 e.bmst  = marks(dsz, op[21:17]);
@@ -259,6 +318,10 @@ package k6_pkg;
             e.state = S_WAIT;
             e.val   = alt;
             e.op[26] = op[26] ^ untaken;
+        end else if (op[37:33] == {ID_SPEC, 2'b11}) begin       // FAULT
+            e.fault = 1'b1;
+            e.val   = {15'd0, op[16:0]};
+            e.sval  = {2'b00, F_OP, 3'd0};
         end else begin                                          // LDK
             e.dst = reg_num(byt, op[21:17]);
             e.dbm = marks(dsz, op[21:17]);
@@ -292,7 +355,7 @@ package k6_pkg;
     } env_t;
 
     // Exceptions that the decoder itself raises, in place of an instruction
-    typedef enum logic [2:0] {X_NONE, X_FETCH, X_LONG, X_LOCK, X_NA, X_FPERR, X_UD} exc_t;
+    typedef enum logic [2:0] {X_NONE, X_FETCH, X_LONG, X_LOCK, X_NA, X_FPERR, X_UD, X_LIM} exc_t;
 
     function automatic logic is_prefix(logic [7:0] b);
         return b inside {8'h26, 8'h2e, 8'h36, 8'h3e, [8'h64:8'h67], 8'hf0, 8'hf2, 8'hf3};
@@ -345,6 +408,24 @@ package k6_pkg;
             8'hf7: return ext < 3'd2 ? z : 3'd0;
             default: return 3'd0;
         endcase
+    endfunction
+
+    // The microcoded instructions that address memory in steps of an element
+    function automatic logic is_string(logic f, logic [7:0] op);
+        return !f && op inside {[8'ha4:8'ha7], [8'haa:8'haf], [8'h6c:8'h6f]};
+    endfunction
+
+    // An exception in place of an operation: vector, error code pushed, page fault of the code
+    function automatic op_t fault_op(exc_t x);
+        logic [7:0] n;
+        unique case (x)
+            X_FETCH:       n = 8'hae;
+            X_LONG, X_LIM: n = 8'h2d;
+            X_NA:          n = 8'h07;
+            X_FPERR:       n = 8'h10;
+            default:       n = 8'h06;
+        endcase
+        return '{{ID_SPEC, 2'b11, 2'b00, 7'd0, 2'b00, T0, 9'd0, n}, {24'd0, n}};
     endfunction
 
     // An MMX instruction that the first short decoder takes (all but EMMS)

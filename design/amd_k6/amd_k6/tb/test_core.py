@@ -546,12 +546,13 @@ class Rule:
              empty=False, other=(), pins=None, near=None, ask=(), boff=()):
         if eip is None:
             eip, self.at = self.at, self.at + 0x40
+        code = b"".join(b"\x0f\x01\x3d" + struct.pack("<I", a) for a in inv) + code      # INVLPG
         if not self.steps:
             self.start = {a + i: v for a, b in poke for i, v in enumerate(bytes(b))}
         text = [(flags, eip, mode, whcr, cr3, empty)]
         text += ["K%x %x\n" % (a, a + 32) for a in ken] + ["T%x %x\n" % (a, a + 32) for a in wt]
         text += ["M%x %s\n" % (a, bytes(b).hex()) for a, b in poke] + ["M%x %s\n" % (eip, (code + HLT).hex())]
-        text += ["F\n"] * flush + ["I%x\n" % a for a in inv] + ["L%x\n" % l[0] for l in lines]
+        text += ["F\n"] * flush + ["L%x\n" % l[0] for l in lines]
         text += ["Q%x %x\n" % q[:2] for q in snoop] + ["N%x %x\n" % n for n in other]
         text += ["J%s %x %x %x %x\n" % j[:5] for j in ask] + ["H%s %x %x\n" % h for h in boff]
         self.steps.append((text, dict(bus=bus, lines=list(lines), snoop=list(snoop), end=end, eax=eax, mem=mem,
@@ -817,7 +818,7 @@ def rules():
 
     for prefixes in b"\x67", b"\x66\x2e", b"\xf3\x66\x67":
         yield R("prefixes stay while an instruction for the ROM waits, %d" % len(prefixes)).step(
-            load(X) + prefixes + b"\xcc", end="v 4005").step(load(X) + b"\x40" + prefixes + b"\xcc", end="v 4046")
+            load(X) + prefixes + HLT, end="v 4005").step(load(X) + b"\x40" + prefixes + HLT, end="v 4046")
 
     # A store changes the first of four prefixes from 66 to NOP; it is the last byte of a line
     # that holds nothing else of what runs. Or it changes a jump whose last bytes are alone in theirs

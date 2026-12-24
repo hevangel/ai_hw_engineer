@@ -11,7 +11,7 @@ module k6_storeq
     input  logic [28:0]   put_a,
     input  logic [7:0]    put_be,
     input  logic [63:0]   put_data,
-    input  logic          put_pcd, put_pwt,
+    input  logic          put_pcd, put_pwt, put_ms,
     output logic          full, empty,
     // Commitment
     input  logic          st_go,           // the oldest store commits
@@ -21,7 +21,7 @@ module k6_storeq
     output logic [28:0]   c2_a,
     output logic [7:0]    c2_be,
     output logic [63:0]   c2_data,
-    output logic          c2_pcd, c2_pwt,
+    output logic          c2_pcd, c2_pwt, c2_ms, c2_last,
     input  logic          c2_done,
     // Look-up for a load among the stores that are older
     input  logic [28:0]   l_a,
@@ -37,6 +37,7 @@ module k6_storeq
         logic [7:0]  be;
         logic [63:0] data;
         logic        pcd, pwt;
+        logic        ms;                   // not memory: no load looks here
     } sq_t;
     sq_t [6:0]  q;                         // 0 is the oldest
     sq_t        c2;
@@ -48,7 +49,7 @@ module k6_storeq
     assign front_a = q[0].a;
     assign pop     = st_go && !empty && (!c2_v || c2_done);
     assign st_adv  = !empty && (!c2_v || c2_done) && q[0].last;
-    assign {c2_a, c2_be, c2_data, c2_pcd, c2_pwt} = {c2.a, c2.be, c2.data, c2.pcd, c2.pwt};
+    assign {c2_a, c2_be, c2_data, c2_pcd, c2_pwt, c2_ms, c2_last} = {c2.a, c2.be, c2.data, c2.pcd, c2.pwt, c2.ms, c2.last};
 
     always_comb begin
         logic [2:0] skip;
@@ -56,7 +57,7 @@ module k6_storeq
         l_any  = 1'b0;
         l_all  = 1'b0;
         l_data = c2.data;
-        if (c2_v && c2.a == l_a && (c2.be & l_be) != 8'd0) begin
+        if (c2_v && !c2.ms && c2.a == l_a && (c2.be & l_be) != 8'd0) begin
             l_any = 1'b1;
             l_all = (l_be & ~c2.be) == 8'd0;
         end
@@ -73,7 +74,7 @@ module k6_storeq
                 older[i] = 3'(i) < n && !young;
             end
             for (int i = 0; i < 7; i++)
-                if (older[i] && q[i].a == l_a && (q[i].be & l_be) != 8'd0) begin
+                if (older[i] && !q[i].ms && q[i].a == l_a && (q[i].be & l_be) != 8'd0) begin
                     l_any  = 1'b1;
                     l_all  = (l_be & ~q[i].be) == 8'd0;
                     l_data = q[i].data;
@@ -83,7 +84,7 @@ module k6_storeq
 
     always_ff @(posedge clk) begin
         if (pop) for (int i = 0; i < 6; i++) q[i] <= q[i + 1];
-        if (put) q[n - 3'(pop)] <= '{put_last, put_a, put_be, put_data, put_pcd, put_pwt};
+        if (put) q[n - 3'(pop)] <= '{put_last, put_a, put_be, put_data, put_pcd, put_pwt, put_ms};
         n <= kill ? 3'd0 : n + 3'(put) - 3'(pop);
         if (pop) c2 <= q[0];
         c2_v <= pop || (c2_v && !c2_done);
@@ -118,7 +119,7 @@ module k6_storeq
             if (put && f_pick && !f_q && !f_c2) begin
                 f_q  <= 1'b1;
                 f_at <= n - 3'(pop);
-                f_e  <= '{put_last, put_a, put_be, put_data, put_pcd, put_pwt};
+                f_e  <= '{put_last, put_a, put_be, put_data, put_pcd, put_pwt, put_ms};
             end else if (f_q) begin
                 f_q  <= !(kill || (pop && f_at == 3'd0));
                 f_at <= f_at - 3'(pop);
@@ -134,14 +135,14 @@ module k6_storeq
     logic [7:0] f_byte;                  // from the youngest older store that has it
     logic [2:0] f_ends;
     always_comb begin
-        f_any  = c2_v && c2.a == l_a && c2.be[f_b];
+        f_any  = c2_v && !c2.ms && c2.a == l_a && c2.be[f_b];
         f_byte = c2.data[8 * f_b +: 8];
         for (int i = 0; i < 7; i++) begin
             // Younger: the last l_skip complete stores, and an open first part
             f_ends = 3'd0;
             for (int j = i; j < 7; j++) f_ends += 3'(3'(j) < n && q[j].last);
             f_young = f_ends == 3'd0 ? l_open : f_ends <= l_skip;
-            if (3'(i) < n && !f_young && q[i].a == l_a && q[i].be[f_b]) begin
+            if (3'(i) < n && !f_young && !q[i].ms && q[i].a == l_a && q[i].be[f_b]) begin
                 f_any  = 1'b1;
                 f_byte = q[i].data[8 * f_b +: 8];
             end

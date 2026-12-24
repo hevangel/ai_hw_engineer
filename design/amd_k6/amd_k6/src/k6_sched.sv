@@ -45,7 +45,7 @@ module k6_sched
     output logic             su2_older,           // the store in stage 2 is older than the load there
     input  logic             lu2_done, lu2_fault,
     input  logic [31:0]      lu2_data,            // aligned to bit 0; address of a fault
-    input  logic [2:0]       lu2_code, su2_code,  // page fault error code
+    input  logic [5:0]       lu2_code, su2_code,  // kind of a fault, and its page fault error code
     input  logic             lu2_park,            // it missed: stage 2 is free for the next load
     input  logic             lm_done,             // the parked load has its data
     input  logic [31:0]      lm_data,
@@ -59,6 +59,10 @@ module k6_sched
     output logic             restart,    // the decoders go on at restart_pc
     output logic [31:0]      restart_pc,
     output logic             kill,      // everything that is not committed is discarded
+    output logic             u_restart, u_on, // so is what the sequencer does; it goes on
+    output logic [11:0]      u_addr,     // there, except after a fault: then at the fault handler
+    output emenv_t           u_env,
+    input  logic             quiet,      // no store is on its way
     // Commit
     output logic             commit,
     output logic [1:0]       commit_n,   // x86 instructions
@@ -70,7 +74,10 @@ module k6_sched
     input  logic [31:0]      dec_ipc,    // the next instruction there
     output logic             exc_v,
     output logic [31:0]      exc_pc, exc_info,
-    output logic [2:0]       exc_code,
+    output logic [5:0]       exc_code,
+    output logic             last,       // the last group of a microcoded instruction retires
+    output logic [1:0]       hset,       // LDDHA, LDAHA retires
+    output logic [11:0]      hset_a,
     output stat_t            flags       // committed
 );
     localparam int N = 24;
@@ -238,7 +245,7 @@ module k6_sched
                 x_stat = x_low || (i / 4 == 3 && !cc_held && (need & ~srdy[i]) == 4'd0);
                 x_sv   = sv[i];
             end
-            if (x_na) x_stat = i / 4 == 4 && clean[2'(i)];
+            if (x_na) x_stat = i / 4 == 4 && clean[2'(i)] && (quiet || e[i].op[35:30] != {R_WRSR[5:1], 1'b1} || !e[i].op[29]);
         end
     end
     // An older operation of the group had a fault. Such an operation holds no row,
@@ -297,18 +304,20 @@ module k6_sched
     end
     // ---- Branches: resolved in row 4 ----
     vec_t br;
-    logic br_ok, br_true, resolve;
+    logic br_ok, br_true, br_lim, resolve;
     logic [31:0] br_alt;
     always_comb begin
         br      = '0;
         br_ok   = 1'b0;
         br_true = 1'b0;
         br_alt  = 32'd0;
+        br_lim  = 1'b0;
         for (int i = 16; i < 20; i++) if (!dead[i] && is_branch(e[i]) && e[i].state == S_WAIT) begin
             br[i]   = 1'b1;
             br_ok   = (cc_groups(e[i].op[30:26]) & ~srdy[i]) == 4'd0;
             br_true = cc_true(e[i].op[30:26], sv[i], stop);
             br_alt  = e[i].val;
+            br_lim  = e[i].op[25];               // it goes behind the code limit
         end
         resolve = br_ok && !mispred;
     end
@@ -320,11 +329,12 @@ module k6_sched
     // and stores follow when the whole group is finished. Row 4 writes registers
     // in clocks in which row 5 has nothing left to write: a branch waiting in row 4
     // may need a result that needs such bytes.
-    logic       smc, smc_trap, smc_hit;
+    logic       smc, smc_now, smc_trap, smc_hit;
     logic [7:0] st_sel;                  // the oldest store that has not committed: rows 4 and 5, by program order
     logic [3:0] take, bad;               // by program order
     logic [3:0] early;                   // this one and all before it are finished
-    logic       done5, exc, wrip, stopped;
+    logic       done5, exc, wrip, stopped, ends;
+    logic [1:0] hset_try;
     always_comb begin
         logic [1:0] at;
         done5     = q[5].v;
@@ -333,7 +343,9 @@ module k6_sched
         wrip      = 1'b0;
         at        = 2'd0;
         exc_info  = 32'd0;
-        exc_code  = 3'd0;
+        exc_code  = 6'd0;
+        hset_try  = 2'b00;
+        hset_a    = 12'd0;
         take      = 4'd0;
         bad       = 4'd0;
         early     = 4'd0;
@@ -349,10 +361,14 @@ module k6_sched
                     exc      = t.fault;
                     at       = 2'(k);
                     exc_info = t.val;
-                    exc_code = t.sval[2:0];
+                    exc_code = t.sval[5:0];
                 end
                 if (is_wrip(t)) wrip = 1'b1;
                 early[k] = q[5].v && done5 && !bad[k];
+                if (is_handler(t) && !bad[k]) begin
+                    hset_try[t.op[32]] = 1'b1;
+                    hset_a = t.val[11:0];
+                end
             end
         end
         // A faulting instruction leaves no trace, the one before it does
@@ -363,7 +379,9 @@ module k6_sched
         end
         exc_pc     = q[5].ipc + (q[5].second[at] ? 32'(q[5].ilen0) : 32'd0);
         commit_ipc = q[5].ipc;
-        commit_n   = exc ? {1'b0, q[5].second[at]} : q[5].count;
+        // The last group of an instruction in the ROM, if it was not left by a wrong branch
+        ends       = !q[5].emc || (q[5].last && !stopped);
+        commit_n   = exc ? {1'b0, q[5].second[at]} : ends ? q[5].count : 2'd0;
     end
 
     always_comb begin
@@ -371,9 +389,12 @@ module k6_sched
         commit = done5;
         for (int k = 0; k < 4; k++)
             if (take[k] && e[23 - k].unc && !(st_sel[4 + k] && st_go && st_adv)) commit = 1'b0;
-        smc        = smc_trap || (st_go && smc_hit && st_sel[7:4] != 4'd0);
+        smc_now    = smc_trap || (st_go && smc_hit && st_sel[7:4] != 4'd0);
+        smc        = smc_now && ends;     // ASSUMPTION: an instruction in the ROM goes on to its end
         kill       = commit && (stopped || wrip || smc);
         exc_v      = commit && exc;
+        last       = commit && q[5].emc && ends;
+        hset       = commit && !exc ? hset_try : 2'b00;
     end
 
     stat_t flags_next;
@@ -440,11 +461,13 @@ module k6_sched
     // ---- Accesses that nothing older can call back ----
     // ASSUMPTION: only these may go to the bus.
     always_comb begin
-        logic ok;
+        logic ok, own;
+        own = !q[5].v || q[5].emc;       // still the instruction whose store changed code
         {lu2_safe, su2_safe, lm_safe} = '0;
         ok = 1'b1;
         for (int i = N - 1; i >= 0; i--) begin
-            if (i < 20 && smc_trap) ok = 1'b0;    // only its own group goes on
+            if (i % 4 == 3 && i < 20 && ((q[i / 4 + 1].v && q[i / 4 + 1].last) || !q[i / 4].emc)) own = 1'b0;
+            if (i < 20 && smc_trap && !own) ok = 1'b0;
             if (l2[i] && ok) lu2_safe = 1'b1;
             if (s2[i] && ok) su2_safe = 1'b1;
             if (pk[i] && ok) lm_safe = 1'b1;
@@ -459,11 +482,21 @@ module k6_sched
         if (!stopped) for (int r = 0; r < 5; r++) if (q[r].v) smc_pc = q[r].ipc;
     end
     logic [31:0] wrip_pc;
+    logic        passed, wrong;
     always_comb begin
         wrip_pc = 32'd0;
         for (int i = 20; i < 24; i++) if (is_wrip(e[i])) wrip_pc = e[i].val;
-        restart    = (resolve && !br_true) || (kill && (exc || wrip || smc));
-        restart_pc = kill ? (exc ? exc_pc : wrip ? wrip_pc : smc_pc) : br_alt;
+        // A wrong branch in the ROM: the decoders have gone on only if the instruction
+        // had been thought to be at its end
+        passed = 1'b0;
+        for (int r = 0; r < 5; r++) if (q[r].v && q[r].last) passed = 1'b1;
+        wrong      = resolve && !br_true && !br_lim;
+        restart    = (wrong && (!q[4].emc || passed)) || (kill && (exc || wrip || smc));
+        restart_pc = kill && (exc || wrip || smc) ? (exc ? exc_pc : wrip ? wrip_pc : smc_pc) : q[4].emc ? q[4].env.npc : br_alt;
+        u_restart  = wrong || (kill && (exc || wrip || smc));
+        u_on       = kill && (exc || wrip || smc) ? exc : q[4].emc;
+        u_addr     = br_alt[11:0];
+        u_env      = kill && exc ? q[5].env : q[4].env;
     end
 
     // ---- Memory order ----
@@ -493,7 +526,13 @@ module k6_sched
         go[0] = !q[0].v || go[1];
     end
     // After a wrong prediction the new path waits for the abort
-    assign ready = kill ? !exc && !wrip && !smc : go[0] && !mispred;
+    // ASSUMPTION: nothing enters behind a write of a special register until it is done
+    logic changing;
+    always_comb begin
+        changing = 1'b0;
+        for (int i = 0; i < N; i++) if (is_nonab(e[i]) && e[i].state != S_DONE) changing = 1'b1;
+    end
+    assign ready = kill ? !exc && !wrip && !smc : go[0] && !mispred && !changing;
 
     ent_t [N-1:0] n;                     // the entries after this clock, in place
     always_comb begin
@@ -522,7 +561,7 @@ module k6_sched
                 else n[i].pk = 1'b1;
                 n[i].val   = lu2_fault ? lu2_data : l_put;
                 n[i].fault = lu2_done && lu2_fault;
-                n[i].sval[2:0] = lu2_code;
+                n[i].sval[5:0] = lu2_code;
             end
             if (pk[i] && lm_done) begin
                 n[i].state = S_DONE;
@@ -533,7 +572,7 @@ module k6_sched
                 n[i].state = S_DONE;
                 n[i].fault = su2_fault && !su2_lea;
                 if (su2_fault && !su2_lea) n[i].val = su2_info;
-                n[i].sval[2:0] = su2_code;
+                n[i].sval[5:0] = su2_code;
             end
             if (x1[i]) begin
                 n[i].state = S_DONE;
@@ -550,7 +589,9 @@ module k6_sched
             if (i >= 16 && st_sel[3'(23 - i) ^ 3'd4] && st_go && st_adv) n[i].unc = 1'b0;
             if (br[i] && resolve) begin
                 n[i].state = S_DONE;
-                n[i].wrong = !br_true;
+                n[i].wrong = !br_true && !br_lim;
+                n[i].fault = !br_true && br_lim;
+                n[i].sval  = {2'b00, F_LIM, 3'd0};
             end
         end
     end
@@ -593,8 +634,8 @@ module k6_sched
                 e[3:0] <= fresh;
             end
             if (commit) flags <= flags_next;
-            mispred <= !kill && (mispred || (resolve && !br_true));
-            smc_trap <= !kill && smc;
+            mispred <= !kill && (mispred || wrong);
+            smc_trap <= smc_now && !(kill && (exc || wrip || smc));
             cc_held <= !kill && (cc_held ? !(x_cc && x_low && xgo) : leave && q[3].v && go[3]);
             // ASSUMPTION: the start value; the patent says "a start value" of 3 bits
             x_time <= x0 == '0 || xgo || xbump ? 3'd7 : x_time - 3'(x_time != 3'd0);
