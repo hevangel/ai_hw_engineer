@@ -530,6 +530,10 @@ class Rule:
     lines (address, state in the data cache, in the code cache)
     snoop (address, INV, HIT#, HITM#)
     end   first letter and numbers of the line that ended it; eax: EAX afterwards
+    pins  kind, address, byte enables, PCD, PWT of all cycles
+    near  the first two cycles of code start within so many clocks; negative: at least
+    ask   (kind, address, line, INV, clocks, HIT#, HITM#): inquiry so long after ADS# of this cycle
+    boff  (kind, address, clocks): BOFF# then
     other: (address, value) that another bus master writes in front of a locked read
     empty: the caches are written back or, with INVD, only cleared at its end
     """
@@ -539,7 +543,7 @@ class Rule:
 
     def step(self, code=b"", bus=None, lines=(), snoop=(), end=None, eax=None, mem=None, code_bus=None, times=None,
              mode=0, whcr=0, ken=(), wt=(), poke=(), flush=False, inv=(), flags=0, eip=None, cr3=PD,
-             empty=False, other=()):
+             empty=False, other=(), pins=None, near=None, ask=(), boff=()):
         if eip is None:
             eip, self.at = self.at, self.at + 0x40
         if not self.steps:
@@ -549,8 +553,10 @@ class Rule:
         text += ["M%x %s\n" % (a, bytes(b).hex()) for a, b in poke] + ["M%x %s\n" % (eip, (code + HLT).hex())]
         text += ["F\n"] * flush + ["I%x\n" % a for a in inv] + ["L%x\n" % l[0] for l in lines]
         text += ["Q%x %x\n" % q[:2] for q in snoop] + ["N%x %x\n" % n for n in other]
+        text += ["J%s %x %x %x %x\n" % j[:5] for j in ask] + ["H%s %x %x\n" % h for h in boff]
         self.steps.append((text, dict(bus=bus, lines=list(lines), snoop=list(snoop), end=end, eax=eax, mem=mem,
-                                      code_bus=code_bus, times=times)))
+                                      code_bus=code_bus, times=times, pins=pins, near=near, ask=list(ask))))
+
         return self
 
     def texts(self):
@@ -570,11 +576,15 @@ class Rule:
             return got[:len(want) - 1] == want[:-1] if isinstance(want, list) and want[-1:] == [...] else got == want
 
         for i, ((_, want), lines) in enumerate(zip(self.steps, results)):
-            stop = next((k for k, w in enumerate(lines) if w[0] in "l.qe"), len(lines))
+            last = next((k for k, w in enumerate(lines) if w[0] in "vxf"), len(lines))
+            stop = next((k for k, w in enumerate(lines) if w[0] in "l.e" or (w[0] == "q" and k > last)), len(lines))
             requests = [(w[1], int(w[2], 16)) for w in lines[:stop] if w[0] == "b"]
+            clock = [int(w[6], 16) for w in lines[:stop] if w[0] == "b" and "c" in w[1]]
             got = dict(
                 bus=["%s %x" % r for r in requests if "c" not in r[0]],
                 code_bus=["%s %x" % r for r in requests if "c" in r[0]],
+                pins=[" ".join(w[1:6]) for w in lines[:stop] if w[0] == "b" and ("c" in w[1]) == ("c" in (want["pins"] or ["r"])[0].split()[0])],
+                near=clock[1] - clock[0] if len(clock) > 1 else None,
                 lines=[tuple(int(x, 16) for x in w[1:]) for w in lines if w[0] == "l"],
                 snoop=[tuple(int(x, 16) for x in w[1:]) for w in lines if w[0] == "q"],
                 end=next((" ".join(w) for w in lines if w[0] in "xfv"), None),
@@ -591,7 +601,10 @@ class Rule:
                     got["times"], want["times"] = sorted(set(gap)), [2, 3]
                 else:
                     got["times"], want["times"] = gap, [gaps] * len(gap)
-            want["snoop"] = [(a, hit, hitm) for a, _, hit, hitm in want["snoop"]]
+            if want["near"] is not None and got["near"] is not None:
+                n = want["near"]
+                got["near"], want["near"] = (got["near"] <= n if n > 0 else got["near"] >= -n), True
+            want["snoop"] = [(j[2],) + j[5:] for j in want.pop("ask")] + [(a, hit, hitm) for a, _, hit, hitm in want["snoop"]]
             if want["mem"] is not None:
                 for a, b in want["mem"].items():
                     is_now = bytes(got["mem"][x & ~31][x & 31] if x & ~31 in got["mem"] else self.start.get(x, FILL[x])
@@ -829,6 +842,74 @@ def rules():
                     code, eip=0x5000, mode=mode, ken=[Y], poke=identity(p123=X & ~0xFFF | P | W, p345=Y & ~0xFFF | ALL | PCD)).step(
                     code, eip=0x5000, mode=mode, ken=[Y], eax=0x1122338D,
                     mem={X: FILL[X:X + 4], PT + 0x48C: struct.pack("<I", X & ~0xFFF | P | W)})
+
+    # ---- The bus ----
+    NEXT, EWBE, A20 = 0x1000, 0x4000, 0x2000
+    slow = lambda n: n << 16
+    byte = lambda a: b"\xa0" + struct.pack("<I", a)
+    a, b, c = X, X + way, X + 2 * way
+    for at in range(8):
+        for size, op in (1, byte), (2, lambda a: b"\x66" + load(a)), (4, load):
+            be = (1 << size) - 1 << at
+            pins = ["r %x %x 1 0" % (X, be & 0xFF)] + ["r %x %x 1 0" % (X + 8, be >> 8)] * (be > 0xFF)
+            yield R("bus: byte enables of a read of %d at %d" % (size, at)).step(
+                op(X + at), pins=pins + [...], mode=CD)
+    yield R("bus: PCD with CR0.CD").step(
+        store(X), pins=["w %x f 1 0" % X, ...], mode=CD).step(
+        store(X), pins=["w %x f 0 0" % X])
+    yield R("bus: PCD of uncached code").step().step(b"\x90" * 16, eip=X, mode=CD, pins=["rc %x ff 1 0" % X, "rc %x ff 1 0" % (X + 8), ...])
+    yield R("bus: PCD and PWT of pages").step(mode=PG, poke=identity(
+        p123=X & ~0xFFF | ALL | PCD, p345=Y & ~0xFFF | ALL | PWT)).step(load(X) + store(X) + load(Y) + store(Y), mode=PG, pins=[
+        "r c00000 f 0 0", "r %x f0 0 0" % (PT + 0x488), "r %x f 1 0" % X, "w %x f 1 0" % X,
+        "r c00000 f 0 0", "r %x f0 0 0" % (PT + 0xD10), "BC %x f 0 1" % Y, "w %x f 0 1" % Y])
+    yield R("bus: PCD and PWT of the tables").step(mode=PG, poke=[*identity()[1:], (PD, struct.pack(
+        "<I", PT | ALL | PWT))]).step(load(X), mode=PG, cr3=PD | PCD, pins=[
+        "r c00000 f 1 0", "r %x f0 0 1" % (PT + 0x488), "BC %x f 0 0" % X])
+    yield R("bus: code lines overlap with NA#").step().step(eip=X, near=4, flags=NEXT)
+    yield R("bus: code lines do not overlap without NA#").step().step(eip=X, near=-6)
+    yield R("bus: nor if KEN# is high").step().step(b"\x90" * 16, eip=X, code_bus=["BcC %x" % X, "BcC %x" % (X + 8), ...], ken=[X], flags=NEXT)
+    for inv in 0, 1:
+        for at in 1, 3, 8, 9, 10, 11:
+            t = "INV = %d, clock %d" % (inv, at)
+            keep = INV if inv else SHR
+            yield R("bus: inquiry while a line is read, " + t).step(load(X), ["BC %x" % X], [(X, keep, 0)], flags=slow(8),
+                       ask=[("BC", X, X, inv, at, 1, 0)], eax=word(X))
+            yield R("bus: inquiry for the line beside it, " + t).step(load(X), ["BC %x" % X], [(X, EXC, 0)], flags=slow(8),
+                       ask=[("BC", X, X + 32, inv, at, 0, 0)], eax=word(X))
+            yield R("bus: inquiry while a line is allocated, " + t).step(
+                store(X), ["BC %x" % X] + ["w %x" % X] * (at < 10), [(X, INV if inv else EXC if at < 10 else SHR, 0)],
+                whcr=0xFE, flags=slow(8), ask=[("BC", X, X, inv, at, 1, at > 9)]).step(mem={X: b"\x44\x33\x22\x11"}, flags=INVD)
+            yield R("bus: inquiry while code is read, " + t).step().step(b"\x40" * 8, eip=X, flags=slow(8), ask=[("BcC", X, X, inv, at, 1, 0)], 
+                lines=[(X, 0, at < 10 or not inv), (X + 32, 0, 1)], eax=0x1122334C)
+        yield R("bus: inquiry for a line that waits to be replaced, INV = %d" % inv).step(load(a) + store(a) + load(b)).step(
+            load(c), ["BC %x" % c, "W %x" % a], [(a, INV, 0), (c, EXC, 0)], flags=slow(8),
+            ask=[("BC", c, a, inv, 1, 1, 1)]).step(mem={a: b"\x44\x33\x22\x11"}, flags=INVD)
+        for at in range(9):
+            yield R("bus: inquiry for a line that is written back, INV = %d, clock %d" % (inv, at)).step(
+                load(a) + store(a) + load(b)).step(
+                load(c), ["BC %x" % c, "W %x" % a], [(a, INV, 0), (c, EXC, 0)], flags=slow(4),
+                ask=[("W", a, a, inv, at, at < 4, at < 4)]).step(mem={a: b"\x44\x33\x22\x11"}, flags=INVD)
+    for n in range(1, 7):
+        yield R("bus: BOFF# in a line fill, clock %d" % n).step(load(X), ["BC %x" % X] * 2, [(X, EXC, 0)], flags=slow(3), boff=[("BC", X, n)], eax=word(X))
+    for n in range(1, 4):
+        yield R("bus: BOFF# in a write, clock %d" % n).step(store(X), ["w %x" % X] * 2, flags=slow(3), boff=[("w", X, n)], mem={X: b"\x44\x33\x22\x11"})
+    yield R("bus: LOCK# stays on while an inquiry gets its line").step(load(Y) + store(Y), mode=PG, poke=identity(p123=X & ~0xFFF | P | W)).step(
+        load(X), ["r c00000", "r c01488", "rL c01488", "WL %x" % Y, "wL c01488", "BC %x" % X], mode=PG, flags=slow(8),
+        ask=[("rL", 0xC01488, Y, 1, 1, 1, 1)])
+    # EWBE#: a write to a line of the cache waits until the write before it is out
+    yield R("bus: EWBE# high holds a write to the cache").step(load(X) + b"\x90" * 0x20).step(
+        store(Y) + store(X), ["w %x" % Y, "BC %x" % X], [(X, MOD, 0)], flags=EWBE, ask=[("w", Y, X, 1, 12, 1, 0)])
+    yield R("bus: EWBE# low does not").step(load(X) + b"\x90" * 0x20).step(
+        store(Y) + store(X), ["w %x" % Y], [(X, INV, 0)], ask=[("w", Y, X, 1, 12, 1, 1)])
+    yield R("bus: EWBE# high does not hold reads and other writes").step(
+        store(Y) + load(X) + store(Y + 8), ["w %x" % Y, "BC %x" % X, "w %x" % (Y + 8)], flags=EWBE,
+        ask=[("w", Y + 8, X, 0, 1, 1, 0)])
+    yield R("bus: a write waits for the one before it even with EWBE# low").step(load(X) + b"\x90" * 0x20).step(
+        store(Y) + store(X), ["w %x" % Y, "BC %x" % X], [(X, MOD, 0)], flags=slow(20), ask=[("w", Y, X, 1, 12, 1, 0)])
+    low = X & ~0x100000
+    yield R("bus: A20M# clears bit 20 of data").step(load(X), ["BC %x" % low], [(low, EXC, 0), (X, INV, 0)], flags=A20, eax=word(low)).step(
+        load(low) + store(X) + load(low), [], [(low, MOD, 0)], flags=A20, eax=0x11223344).step(load(X), ["BC %x" % X], eax=word(X))
+    yield R("bus: A20M# clears bit 20 of code").step(eip=low, lines=[(low, 0, 1)], flags=A20).step(eip=X, code_bus=[], flags=A20, poke=[(low, HLT)])
 
     # ---- Clocks ----
     loads = lambda *a: b"".join(b"\x8b\x05" + struct.pack("<I", X + x) for x in a)

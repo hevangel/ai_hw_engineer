@@ -3,7 +3,7 @@
 //       FLAGS: 1 D, 2 B, 4 DF, 8 single, 20 trace of the bus, 40 no waits, ratio 2, fixed prediction,
 //              80 other bus masters, 100 keep caches, TLBs and memory of the program before, 200 leave
 //              them for the next, 400 INVD instead of a write back at the end, 800 print when units finish,
-//              1000 NA# in every clock, 2000 A20M#, 4000 EWBE# stays high, ff0000 waits (with 40)
+//              1000 NA# in every clock, 2000 A20M#, 4000 EWBE# is high during each single write and for 40 clocks more, ff0000 waits (with 40)
 //       MODE:  1 PG, 2 WP, 4 CD, 8 NW, 10 PSE, 20 TR12.CI, 40 CPL 3
 //   R r0..r7 flags           S six bases, six selectors
 //   M ADDRESS HEX            memory contents, besides the image argv[1] of 16 MB
@@ -60,11 +60,12 @@ int main(int, char** av) {
     std::vector<std::pair<unsigned, unsigned>> snoops;
     std::pair<unsigned, unsigned> other = {0, 0};
     bool flush = false;
-    std::vector<u8> old;
+    std::vector<u8> old = image;                // the memory when the program started
     std::vector<After> later;
     unsigned flags = 0;
     long bus_start = 0;
     int answers = 0, boff = 0;
+    long written = -40;                          // clock of the last single write
     unsigned P[7] = {}, regs[8], fl = 0, seg[12];
     unsigned long long events[EVENTS] = {};
     static char line[1 << 20];
@@ -92,6 +93,7 @@ int main(int, char** av) {
         }
         for (auto& l : later) if (!l.on && l.delay >= 0 && l.kind == k && l.a == c.a) l.on = true;
     };
+    bus.ended = [&](Bus::Cycle& c) { if (c.wr && !c.cache) written = bus.mon.n; };
     bus.answered = [&](uint32_t a, bool, bool hit, bool hitm) {
         if (bus.told) { printf("q %x %x %x\n", a, hit, hitm); answers++; }
     };
@@ -128,7 +130,7 @@ int main(int, char** av) {
         std::mt19937 rng(P[1]);
         bool ideal = flags & 0x40;
         bool keep = flags & 0x100, leave = flags & 0x200;
-        if (!keep) old = mem;                   // to print what changed
+        if (!keep) for (unsigned a : touched) memcpy(&old[a << 5], &mem[a << 5], 32);     // to print what changed
         t.pg = mode & 1; t.wp = mode >> 1 & 1; t.cd = mode >> 2 & 1; t.nw = mode >> 3 & 1; t.pse = mode >> 4 & 1;
         t.ci = mode >> 5 & 1; t.user = mode >> 6 & 1; t.whcr = P[5]; t.cr3 = P[6];
         t.cs_d = flags & 1; t.ss_b = flags >> 1 & 1; t.df = flags >> 2 & 1; t.single = flags >> 3 & 1;
@@ -137,22 +139,21 @@ int main(int, char** av) {
         for (int i = 0; i < 8; i++) t.set_regs[i] = regs[i];
         t.set_flags = fl; t.start_pc = P[2]; t.start = 1; t.set = 0; t.f_req = 0;
         t.f_wb = !(flags & 0x400); t.tlb_flush = 0; t.tlb_inv = 0; t.taken = 0;
-        // One processor clock
+        // One processor clock; t.eval() comes before it, with clk = 0
         auto clock = [&] {
-            t.ce = bus.edge(); t.eval();
+            t.ce = bus.edge();
             bool ce = t.ce;
             if (ce) bus.sample();
-            t.clk = 1; t.eval(); t.clk = 0; t.eval();
+            t.clk = 1; t.eval(); t.clk = 0;
             if (!ce) return;
             bus.drive();
             for (auto& l : later) if (l.on && l.delay-- == 0) {
                 l.on = false;
-                if (l.boff) boff = 2; else bus.asks.push_back({l.line, l.inv});
+                if (l.boff) boff = 3; else bus.asks.push_back({l.line, l.inv});
             }
-            if (boff) t.boff_n = !boff--;
+            if (boff) t.boff_n = --boff == 0;
             t.a20m_n = !(flags & 0x2000);
-            if (flags & 0x4000) t.ewbe_n = 1;
-            t.eval();
+            if (flags & 0x4000) t.ewbe_n = bus.mon.n < written + 40 || (!bus.run.empty() && bus.run.front().wr && !bus.run.front().cache);
         };
         t.clk = 0;
         bus.calm = ideal; bus.latency = flags >> 16 & 0xff; bus.rng.seed(P[1] + 1);
@@ -164,9 +165,9 @@ int main(int, char** av) {
         if (!keep) {
             bus.reset();
             t.reset = 1; t.bf = ideal ? 6 : rng() % 8; t.a20m_n = !(flags & 0x2000);
-            for (int i = 0; i < 24; i++) clock();
+            for (int i = 0; i < 24; i++) { t.eval(); clock(); }
             t.reset = 0;
-            for (int i = 0; i < 24; i++) clock();
+            for (int i = 0; i < 24; i++) { t.eval(); clock(); }
         }
         bus_start = bus.mon.n;
         t.set = 1; t.tlb_flush = flush;
@@ -244,7 +245,7 @@ int main(int, char** av) {
         for (int i = 0; i < 8; i++) printf(" %x", t.regs[i]);
         printf("\n");
         if (leave) continue;
-        for (unsigned a : touched) memcpy(&mem[a << 5], &image[a << 5], 32);
+        for (unsigned a : touched) { memcpy(&mem[a << 5], &image[a << 5], 32); memcpy(&old[a << 5], &image[a << 5], 32); }
         touched.clear();
     }
     FILE* e = fopen(av[2], "a");
