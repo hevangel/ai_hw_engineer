@@ -9,7 +9,8 @@ module amd640_pci_initiator_props (input logic clk);
     logic        frame_n, irdy_n, drive, ad_oe, par_o, par_oe;
     logic [31:0] rdata, ad_o;
     logic [3:0]  cbe_n;
-    amd640_pci_initiator dut (.clk, .rst_n, .retry_sel, .retry_abort, .req,
+    (* anyseq *) logic cancel;
+    amd640_pci_initiator dut (.clk, .rst_n, .cancel, .retry_sel, .retry_abort, .req,
         .cmd(4'h6), .addr(32'h1000), .be(4'hF), .wdata(32'h0), .done, .backoff,
         .rdata, .set_mabort, .set_tabort, .set_retry, .pci_req_n, .pci_gnt_n,
         .frame_n_o(frame_n), .irdy_n_o(irdy_n), .drive, .ad_o, .ad_oe,
@@ -28,7 +29,10 @@ module amd640_pci_initiator_props (input logic clk);
             if (!$past(frame_n)) assert (frame_n && !irdy_n);
             if (!frame_n) assert ($past(!pci_gnt_n));
             if ($past(done)) assert (!done);
-            if (backoff) assert (!retry_sel[0]);
+            // backed off by the retry limit, or cancelled before the bus
+            if (backoff && !$past(backoff))
+                assert (!retry_sel[0] || $past(cancel));
+            if ($past(cancel && !pci_req_n)) assert (done && backoff);
         end
         cover (past && done && rdata == 32'h12345678);
         cover (past && set_mabort);

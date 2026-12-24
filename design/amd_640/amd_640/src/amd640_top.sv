@@ -53,10 +53,14 @@ module amd640_top #(
     output logic [63:0]      l2_data_wdata,
     input  wire logic [63:0] l2_data_rdata,
 
-    // L1 snoop: a PCI initiator wrote this line of DRAM
+    // L1 snoop: before a PCI initiator reads or writes cacheable DRAM the
+    // request is held until snoop_done. host_boff_req asks for a processor
+    // cycle that is still waiting for the PCI bus to be backed off.
     output logic             snoop_valid,
+    output logic             snoop_inv,
     output logic [31:5]      snoop_addr,
-    input  wire logic        snoop_busy,
+    input  wire logic        snoop_done,
+    input  wire logic        host_boff_req,
     // PCI
     input  wire logic [4:0]  pci_req_n,     // REQ1-4#, PREQ#
     output logic [4:0]       pci_gnt_n,
@@ -151,15 +155,20 @@ module amd640_top #(
     always_ff @(posedge clk) begin
         if (!rst_n) owner <= M_IDLE;
         else unique case (owner)
-            // a PCI write waits until the previous snoop has gone out
-            M_IDLE: if (t_req && !(t_we && snoop_busy)) owner <= M_PCI;
+            M_IDLE: if (t_req && (snooped || !t_cacheable)) owner <= M_PCI;
                     else if (cpu_mreq) owner <= M_CPU;
             default: if (l2_ack) owner <= M_IDLE;
         endcase
     end
     assign t_ack = owner == M_PCI && l2_ack;
-    assign snoop_valid = t_ack && t_we;
+    assign snoop_valid = t_req && t_cacheable && !snooped;
+    assign snoop_inv   = t_we;
     assign snoop_addr  = t_addr[31:5];
+    logic snooped;
+    always_ff @(posedge clk) begin
+        if (!rst_n || t_ack) snooped <= 1'b0;
+        else if (snoop_valid && snoop_done) snooped <= 1'b1;
+    end
 
     logic        mem_req, mem_we, mem_ack;
     logic [31:0] mem_addr;
@@ -241,7 +250,7 @@ module amd640_top #(
 
     amd640_pci_initiator u_pci (
         .clk, .rst_n,
-        .retry_sel(cfg[8*'h72 + 4 +: 2]), .retry_abort(cfg[8*'h72 + 6]),
+        .cancel(host_boff_req), .retry_sel(cfg[8*'h72 + 4 +: 2]), .retry_abort(cfg[8*'h72 + 6]),
         .req(pci_req_int), .cmd(pci_cmd), .addr(pci_addr), .be(dw_be),
         .wdata(dw_wdata), .done(pci_done), .backoff(pci_backoff),
         .rdata(pci_rdata), .set_mabort, .set_tabort, .set_retry,

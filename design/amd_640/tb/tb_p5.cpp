@@ -43,7 +43,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 5; i++) b.raw_tick();
     d.rst_n = 1;
 
-    std::string text, line;
+    std::string text, line, dma_text;
     std::deque<int> keys;              // bytes the keyboard will send
     std::vector<int> sent;
     uint64_t retired = 0, halted_for = 0, kbd_wait = 0;
@@ -74,6 +74,7 @@ int main(int argc, char **argv) {
                 if (vbe >> i & 1) vga[off + i] = vd >> (8 * i);
         if (taken) { keys.pop_front(); kbd_wait = 0; }
         kbd_wait++;
+        if (d.dma_out_valid) dma_text += char(d.dma_out & 0xff);
         if (d.kbd_tx_valid) {
             sent.push_back(d.kbd_tx);
             keys.push_back(0xfa);                    // acknowledge
@@ -105,6 +106,8 @@ int main(int argc, char **argv) {
     std::printf("DRAM activates %llu, refreshes %llu, errors %llu; L2 lines %zu\n",
                 (unsigned long long)b.activates, (unsigned long long)b.refreshes,
                 (unsigned long long)b.dram_errors, b.l2_tags.size());
+    if (!dma_text.empty()) std::printf("DMA read from memory: %s\n", dma_text.c_str());
+    std::printf("modified lines written back: %u\n", unsigned(d.n_writeback));
     std::printf("keyboard commands:");
     for (int c : sent) std::printf(" %02x", c);
     std::printf("\ninterrupts ended with EOI: %d\nscreen:\n", eoi);
@@ -121,7 +124,8 @@ int main(int argc, char **argv) {
     }
     // the BIOS run ends on the screen, the snoop test on the debug port
     const bool ok = (screen.find("No bootable device") != std::string::npos
-                     || text.find("SNOOP PASS") != std::string::npos)
+                     || (text.find("SNOOP PASS") != std::string::npos
+                         && dma_text == "DIRTY!!!"))
                     && b.dram_errors == 0;
     std::printf("%s\n", ok ? "PASS: firmware reached the end of the boot sequence"
                            : "FAIL: no boot message on the screen");

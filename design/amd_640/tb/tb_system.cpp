@@ -23,6 +23,7 @@ struct Sys : BenchT<Vamd640_chipset> {
     UdmaDrive *udma = nullptr;          // replaces drive 0
     Sys() {
         d.rst_n = 0; d.clk = 0; d.smiact_n = 1; d.pci_req_n = 0xf;
+        d.snoop_done = 1;
         d.ext_frame_n = 1; d.ext_irdy_n = 1; d.ext_devsel_n = 1;
         d.ext_trdy_n = 1; d.ext_stop_n = 1; d.ext_cbe_n = 0xf;
         d.inta_n = 1; d.pirq_n = 0xf; d.pwrbtn_n = 1;

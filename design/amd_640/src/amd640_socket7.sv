@@ -1,12 +1,13 @@
 // Socket 7 pin interface of the AMD-640 (data sheet 21090C sections 3 and 5.1)
 // in front of the transaction level host port. Pins as on the P5 processor
 // bus (Intel 241428-003 chapters 5 and 6): single and burst cycles with
-// BRDY#, KEN#, BOFF# when a PCI target retries, interrupt acknowledge and
-// special cycles, and L1 invalidation with AHOLD/EADS# after PCI writes.
+// BRDY#, KEN#, WB/WT#, BOFF#, interrupt acknowledge and special cycles, and
+// inquire cycles before a PCI master reaches DRAM: AHOLD, EADS# with INV for a
+// write, HITM# and the write-back of a modified line. A processor cycle that
+// waits for the PCI bus is backed off meanwhile, so the write-back can run.
 //
-// ASSUMPTION A12: WB/WT# is always low, so the processor keeps its data cache
-// write-through and a snoop never finds a modified line (the real chip also
-// supports write-back with HITM#). NA# pipelining is not used.
+// ASSUMPTION A12: lines are cached write-back (WB/WT# high) wherever the
+// address is cacheable and not write protected. NA# pipelining is not used.
 `default_nettype none
 module amd640_socket7 (
     input  wire logic        clk,
@@ -20,6 +21,7 @@ module amd640_socket7 (
     output logic [63:0]      d_o,           // to the processor
     output logic             brdy_n, ken_n, wb_wt_n, boff_n,
     output logic             ahold, eads_n, inv,
+    input  wire logic        hitm_n,
     output logic [31:5]      a_snoop,
 
     // 8259 pair in the southbridge
@@ -33,11 +35,13 @@ module amd640_socket7 (
     output logic [63:0]      host_wdata,
     input  wire logic        host_ack, host_boff,
     input  wire logic [63:0] host_rdata,
-    input  wire logic        dec_cacheable,
+    input  wire logic        dec_cacheable, dec_wp,
 
     input  wire logic        snoop_valid,
+    input  wire logic        snoop_inv,
     input  wire logic [31:5] snoop_addr,
-    output logic             snoop_busy
+    output logic             snoop_done,
+    output logic             host_boff_req
 );
     typedef enum logic [2:0] {S_IDLE, S_SETUP, S_REQ, S_INTA, S_READY, S_GAP}
         state_t;
@@ -47,7 +51,6 @@ module amd640_socket7 (
     logic [31:5] line;
     logic [2:0]  inta_cnt;
 
-    assign wb_wt_n = 1'b0;
     assign host_req  = state == S_REQ;
     assign host_io   = !mem;
     assign host_we   = write;
@@ -58,7 +61,7 @@ module amd640_socket7 (
             state <= S_IDLE; mem <= 1'b0; data_code <= 1'b0; write <= 1'b0;
             cacheable <= 1'b0; burst <= 1'b0; beat <= 2'd0; first <= 2'd0;
             line <= 27'h0; inta_cnt <= 3'd0; host_be <= 8'h0;
-            host_wdata <= 64'h0; d_o <= 64'h0; brdy_n <= 1'b1; ken_n <= 1'b1;
+            host_wdata <= 64'h0; d_o <= 64'h0; brdy_n <= 1'b1; ken_n <= 1'b1; wb_wt_n <= 1'b0;
             boff_n <= 1'b1; inta_n <= 1'b1;
         end else begin
             brdy_n <= 1'b1;
@@ -94,6 +97,8 @@ module amd640_socket7 (
                     else begin
                         d_o    <= host_rdata;
                         brdy_n <= 1'b0;
+                        if (beat == 2'd0)
+                            wb_wt_n <= mem && dec_cacheable && !dec_wp;
                         // the first BRDY# with KEN# makes a read a line fill
                         if (!write && beat == 2'd0) begin
                             ken_n <= !(mem && dec_cacheable);
@@ -115,19 +120,27 @@ module amd640_socket7 (
     end
 
     // ---- inquire cycles -------------------------------------------
-    typedef enum logic [1:0] {I_IDLE, I_HOLD, I_SETTLE, I_EADS} snp_t;
+    typedef enum logic [2:0] {I_IDLE, I_HOLD, I_SETTLE, I_EADS, I_WAIT1,
+                              I_WAIT2, I_CHECK, I_DONE} snp_t;
     snp_t snp;
-    assign snoop_busy = snp != I_IDLE;
-    assign ahold      = snp != I_IDLE;
-    assign eads_n     = snp != I_EADS;
-    assign inv        = 1'b1;
+    assign ahold         = snp != I_IDLE && snp != I_DONE;
+    assign eads_n        = snp != I_EADS;
+    assign snoop_done    = snp == I_DONE;
+    // HITM# stays low until the modified line has been written back.
+    assign host_boff_req = snp == I_CHECK && !hitm_n;
     always_ff @(posedge clk) begin
         if (!rst_n) begin
-            snp <= I_IDLE; a_snoop <= 27'h0;
+            snp <= I_IDLE; a_snoop <= 27'h0; inv <= 1'b0;
         end else unique case (snp)
-            I_IDLE:   if (snoop_valid) begin a_snoop <= snoop_addr; snp <= I_HOLD; end
+            I_IDLE: if (snoop_valid) begin
+                a_snoop <= snoop_addr; inv <= snoop_inv; snp <= I_HOLD;
+            end
             I_HOLD:   snp <= I_SETTLE;
             I_SETTLE: snp <= I_EADS;
+            I_EADS:   snp <= I_WAIT1;
+            I_WAIT1:  snp <= I_WAIT2;
+            I_WAIT2:  snp <= I_CHECK;
+            I_CHECK:  if (hitm_n) snp <= I_DONE;
             default:  snp <= I_IDLE;
         endcase
     end

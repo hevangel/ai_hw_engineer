@@ -8,6 +8,8 @@ module amd640_pci_initiator (
     input  wire logic [1:0]  retry_sel,      // 72h bits 5-4
     input  wire logic        retry_abort,    // 72h bit 6
 
+    // give the processor cycle back if it has not reached the bus
+    input  wire logic        cancel,
     input  wire logic        req,
     input  wire logic [3:0]  cmd,
     input  wire logic [31:0] addr,
@@ -80,7 +82,9 @@ module amd640_pci_initiator (
             IDLE: if (req) begin
                 state <= ARB; tries <= 7'd0; backoff <= 1'b0;
             end
-            ARB: if (!pci_gnt_n && frame_n_i && irdy_n_i) state <= ADDR;
+            ARB: if (cancel) begin
+                backoff <= 1'b1; state <= DONE;
+            end else if (!pci_gnt_n && frame_n_i && irdy_n_i) state <= ADDR;
             ADDR: begin
                 state <= DATA; devsel_cnt <= 3'd0; seen_devsel <= 1'b0;
                 again <= 1'b0;

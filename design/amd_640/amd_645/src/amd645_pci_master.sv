@@ -108,7 +108,7 @@ module amd645_pci_master (
     // repeated without limit.
     // verilator lint_off PINCONNECTEMPTY
     amd640_pci_initiator u_init (
-        .clk, .rst_n, .retry_sel(2'b11), .retry_abort(1'b0), .req,
+        .clk, .rst_n, .cancel(1'b0), .retry_sel(2'b11), .retry_abort(1'b0), .req,
         .cmd({3'b011, we}), .addr, .be, .wdata, .done, .backoff(), .rdata,
         .set_mabort(), .set_tabort(), .set_retry(), .pci_req_n(preq_n),
         .pci_gnt_n(pgnt_n), .frame_n_o, .irdy_n_o, .drive, .ad_o, .ad_oe,

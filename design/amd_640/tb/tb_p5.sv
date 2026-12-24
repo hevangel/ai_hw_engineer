@@ -34,6 +34,11 @@ module tb_p5 (
     output logic             kbd_tx_valid,
     output logic [7:0]       kbd_tx,
 
+    // ISA DMA data taken from memory, one pulse per transfer
+    output logic             dma_out_valid,
+    output logic [15:0]      dma_out,
+    output logic [31:0]      n_writeback,   // snoops that found a dirty line
+
     // video card memory
     output logic [19:2]      vga_addr,
     output logic             vga_we,
@@ -53,15 +58,19 @@ module tb_p5 (
     logic [31:3] a;
     logic [7:0]  be_n;
     logic [63:0] cpu_d_o, cpu_d_i;
-    logic        brdy_n, ken_n, wb_wt_n, boff_n, ahold, eads_n, inv;
+    logic        brdy_n, ken_n, wb_wt_n, boff_n, ahold, eads_n, inv, hitm_n;
     logic [31:5] a_snoop, snoop_addr;
-    logic        inta_n, intr, a20gate, cpu_init, snoop_valid, snoop_busy;
+    logic        inta_n, intr, a20gate, cpu_init, snoop_valid, snoop_inv;
+    logic        snoop_done, host_boff_req, dec_wp;
     logic [7:0]  int_vector;
     logic        host_req, host_io, host_we, host_ack, host_boff, dec_cacheable;
     logic [31:3] host_addr;
     logic [7:0]  host_be;
     logic [63:0] host_wdata, host_rdata;
     logic [31:0] eflags;
+    logic        dma_iow_n, iow_q, boff_q, ack_q;
+    logic [15:0] isa_dd_o;
+    logic [7:0]  dack_n;
     logic        dma_hrq;        // granted at once: no ISA slot masters
     logic        pci_frame_n, pci_irdy_n;
     logic [31:0] pci_ad, vga_ad;
@@ -82,7 +91,7 @@ module tb_p5 (
         .clk, .rst_n, .ads_n, .m_io_n, .d_c_n, .w_r_n, .cache_n, .lock_n(),
         .pcd(), .pwt(), .a, .be_n, .d_out(cpu_d_o), .d_oe, .d_in(cpu_d_i),
         .brdy_n, .ken_n, .wb_wt_n, .boff_n, .hold(1'b0), .ahold, .eads_n, .inv,
-        .a_in(a_snoop), .hlda(), .hit_n(), .hitm_n(), .breq(), .intr,
+        .a_in(a_snoop), .hlda(), .hit_n(), .hitm_n, .breq(), .intr,
         .intr_vector_valid(1'b0), .intr_vector(8'h00), .intr_ack(),
         .halted(cpu_halted), .nmi(1'b0), .smi_n(1'b1), .init(init_cnt != 3'd0),
         .flush_n(1'b1), .a20m_n(a20gate), .ignne_n(1'b1), .smiact_n(),
@@ -102,19 +111,19 @@ module tb_p5 (
     amd640_socket7 u_bus (
         .clk, .rst_n, .ads_n, .m_io_n, .d_c_n, .w_r_n, .cache_n, .a, .be_n,
         .d_i(cpu_d_o), .d_o(cpu_d_i), .brdy_n, .ken_n, .wb_wt_n, .boff_n,
-        .ahold, .eads_n, .inv, .a_snoop, .inta_n, .int_vector, .host_req,
+        .ahold, .eads_n, .inv, .hitm_n, .a_snoop, .inta_n, .int_vector, .host_req,
         .host_io, .host_we, .host_addr, .host_be, .host_wdata, .host_ack,
-        .host_boff, .host_rdata, .dec_cacheable, .snoop_valid, .snoop_addr,
-        .snoop_busy
+        .host_boff, .host_rdata, .dec_cacheable, .dec_wp, .snoop_valid,
+        .snoop_inv, .snoop_addr, .snoop_done, .host_boff_req
     );
 
     amd640_chipset u_chipset (
         .clk, .rst_n, .host_req, .host_io, .host_we, .host_addr, .host_be,
         .host_wdata, .smiact_n(1'b1), .host_ack, .host_boff, .host_rdata,
-        .dec_cacheable, .ma, .ras_n, .cas_n, .sras_n, .scas_n, .we_n, .md_o,
+        .dec_cacheable, .dec_wp, .ma, .ras_n, .cas_n, .sras_n, .scas_n, .we_n, .md_o,
         .md_check_o, .md_i, .md_check_i, .l2_tag_index, .l2_tag_we,
         .l2_tag_wdata, .l2_tag_rdata, .l2_data_index, .l2_data_we,
-        .l2_data_wdata, .l2_data_rdata, .snoop_valid, .snoop_addr, .snoop_busy,
+        .l2_data_wdata, .l2_data_rdata, .snoop_valid, .snoop_inv, .snoop_addr, .snoop_done, .host_boff_req,
         .pit_clk, .rtc_tick(1'b0), .pm_tick(1'b0), .usb_tick(1'b0),
         .isa_irq(16'h0), .pirq_n(4'hF), .mirq(3'b000), .usb_irq(1'b0), .intr,
         .inta_n, .int_vector, .dreq(8'h00), .dma_hrq, .dma_hlda(dma_hrq), .ide_irq(2'b00),
@@ -124,7 +133,7 @@ module tb_p5 (
         .usb_rx_valid(1'b0), .usb_rx_data(8'h00), .usb_resp_valid(1'b0),
         .usb_resp(2'b00), .pwrbtn_n(1'b1), .bus_master(1'b0),
         .gp_event(10'h0), .usb_connected(2'b00), .a20gate, .cpu_init,
-        .rom_cs, .rom_addr, .rom_data, .isa_dd_i(16'h5A5A), .pci_req_n(4'hF),
+        .rom_cs, .rom_addr, .rom_data, .isa_dd_i(16'h5A5A), .isa_dd_o, .dma_iow_n, .dack_n, .pci_req_n(4'hF),
         .ext_frame_n(1'b1), .ext_irdy_n(1'b1), .ext_devsel_n(vga_devsel_n),
         .ext_trdy_n(vga_trdy_n), .ext_stop_n(vga_stop_n), .ext_ad(vga_ad),
         .ext_ad_oe(vga_ad_oe), .ext_cbe_n(4'hF), .pci_frame_n, .pci_irdy_n,
@@ -140,6 +149,17 @@ module tb_p5 (
         .mem_addr(vga_addr), .mem_we(vga_we), .mem_be(vga_be),
         .mem_wdata(vga_wdata), .mem_rdata(vga_rdata)
     );
+
+    always_ff @(posedge clk) begin
+        iow_q  <= dma_iow_n;
+        ack_q  <= dack_n != 8'hFF;
+        if (!dma_iow_n) dma_out <= isa_dd_o;
+        boff_q <= hitm_n;
+        if (!rst_n) n_writeback <= 32'd0;
+        else if (boff_q && !hitm_n) n_writeback <= n_writeback + 32'd1;
+    end
+    // the 8237 releases IOW# once the byte has been delivered
+    assign dma_out_valid = dma_iow_n && !iow_q && ack_q;
 
     // I/O writes as the chipset completes them.
     logic [1:0] lane;

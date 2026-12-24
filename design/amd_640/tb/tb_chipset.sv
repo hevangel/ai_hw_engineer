@@ -131,8 +131,10 @@ module tb_chipset (
     output wire logic [7:0]  rom_ctl,
 
     output wire logic        snoop_valid,
+    output wire logic        snoop_inv,
     output wire logic [31:5] snoop_addr,
-    input  wire logic        snoop_busy,
+    input  wire logic        snoop_done,
+    input  wire logic        host_boff_req,
 
     // stand-alone interrupt router
     input  wire logic [7:0]  t_r55, t_r56, t_r57, t_r58,
@@ -167,7 +169,7 @@ module tb_chipset (
     input  wire logic [63:0] mem_rdata
 );
     amd640_top u_nb (
-        .snoop_valid, .snoop_addr, .snoop_busy,
+        .snoop_valid, .snoop_inv, .snoop_addr, .snoop_done, .host_boff_req,
         .clk, .rst_n, .host_req, .host_io, .host_we, .host_addr, .host_be,
         .host_wdata, .smiact_n, .host_ack, .host_boff, .host_rdata, .dec_dram,
         .dec_cacheable, .dec_wp, .ma, .ras_n, .cas_n, .sras_n, .scas_n, .we_n,
