@@ -1,0 +1,33 @@
+# Control of the x87 pipeline in p5_fpu. The arithmetic results are free
+# values, so the properties hold for any data.
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 14
+
+[engines]
+smtbmc boolector
+
+[script]
+read_slang --keep-hierarchy -D FORMAL --top p5_fpu p5_fpu_pkg.sv p5_fpu_trans.sv p5_fpu.sv
+hierarchy -top p5_fpu
+delete p5_fpu/c:trans
+hierarchy -purge_lib -top p5_fpu
+# Drop the data path: free results, and no outputs that need it.
+cutpoint p5_fpu/w:x1_val p5_fpu/w:wf_val p5_fpu/w:mul_p p5_fpu/w:x_rs
+delete -port p5_fpu/o:*
+opt_clean
+proc
+opt_clean
+prep -top p5_fpu
+setundef -anyseq
+
+[files]
+src/p5_fpu_pkg.sv
+src/p5_fpu_trans.sv
+src/p5_fpu.sv

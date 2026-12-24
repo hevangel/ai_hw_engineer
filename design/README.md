@@ -88,7 +88,7 @@ Sorted by first-introduced year; within a year, entries are grouped by company a
 | 1980 | Intel 8087 | Architectural numeric coprocessor core; 80-bit stack, original ESC instructions and transactional memory interface | [intel_8087](intel_8087/) |
 | 1980* / 1982* | Intel 8272 / 8272A | Four-drive decoded-media floppy controller; FM/MFM/CRC helpers and original IBM PC BIOS/DMA regression | [intel_8272](intel_8272/) |
 | By 1981* (data-book evidence; launch unconfirmed) | Motorola MC146818 | Real-time clock plus 64-byte CMOS RAM (the IBM PC AT RT/CMOS): BCD/binary calendar with leap years and daylight saving, alarm with don't-care codes, periodic interrupt/SQW, update cycle, RESET/PS pins, multiplexed Motorola bus; data-sheet reference model in lockstep (directed, 32 random seeds), IBM AT BIOS port 70h/71h sequences, formal, mutation check and synthesis | [motorola_mc146818](motorola_mc146818/) |
-| 1981* (43201/43202/43203 data sheets dated February 1981; 43204/43205 preliminary data sheet March 1983) | Intel iAPX 432 family (43201, 43202, 43203, 43204, 43205) | Specifications written, 43205 in RTL with its pads but not complete, first two blocks of the 43204, no RTL for the others: object-based, capability-addressed 32-bit GDP, Interface Processor, fault-tolerant BIU and MCU; Release 3.2 GDP selected pending source audit | [intel_iapx432](intel_iapx432/) |
+| 1981* (43201/43202/43203 data sheets dated February 1981; 43204/43205 preliminary data sheet March 1983) | Intel iAPX 432 family (43201, 43202, 43203, 43204, 43205) | Specifications written, 43204 and 43205 in RTL with their pads and working together in simulation, but without an independent oracle and the 43205 without three functions, no RTL for the processors: object-based, capability-addressed 32-bit GDP, Interface Processor, fault-tolerant BIU and MCU; Release 3.2 GDP selected pending source audit | [intel_iapx432](intel_iapx432/) |
 | 1981* (with the TI-99/4A) | TI TMS9918A | Video display processor: four modes, 32 sprites, 16 KiB VRAM port; used by the Sega SG-1000 | [ti_tms9918a](ti_tms9918a/) |
 | 1982 | Intel 80286 | Work in progress: 24-bit CPU core with real and protected mode, physical-capture and PCE-286 oracle replays and IBM AT BIOS runs; see its README for what remains open | [intel_80286](intel_80286/) |
 | By 1982* (catalog evidence; launch year unconfirmed) | MOS Technology 6532 RIOT | 128-byte RAM, two eight-bit ports, interval timer and PA7 edge interrupts | [mos_6532](mos_6532/) |
@@ -2104,6 +2104,7 @@ first-shipment month is asserted.
 | 1993 (Intel 243326-001 p. 4, note 4) | Intel Pentium P5 | Original 60/66 MHz part: dual-issue pipelines, split 8 KiB caches, branch prediction, x87, 64-bit bus; optional local APIC of later parts | [intel_pentium](intel_pentium/p5/) |
 | 1993 (AMD annual filing) | AMD Am486DX | Original single-clock 486 with an 8 KiB write-through cache and integrated x87 | [amd_am486dx](amd_am486/amd_am486dx/) |
 | 1995 (*Microprocessor Report*, Nov 13, 1995) | AMD Am5x86 | Clock-quadrupled 486-class processor with a 16 KB MESI write-back cache, System Management Mode, Stop Grant and CPUID; boots Linux 1.2.13 and runs Doom and Quake | [amd_am5x86](amd_am5x86/amd_am5x86/) |
+| 1996 (*Microprocessor Report*, Mar 25, 1996) | AMD K5 (AMD-K5, 5K86) | Four-way superscalar out-of-order x86 with a 16-entry reorder buffer, predecoded 16 KB instruction and 8 KB MESI data caches, pipelined x87 and the Pentium-compatible 64-bit bus; Models 0 to 3 | [amd_k5](amd_k5/amd_k5/) |
 | 1993* (Pub. # 09075 Rev. E, Feb 1993) | AMD Am29005 | Cost-reduced 32-bit three-bus 29K RISC processor: Am29000 core without MMU/TLB or BTC (`mpgm_o` forced `00`); 4-stage oracle + 1997 G11 boot ROM simulation PASS, SBY bmc/prove/cover PASS, Yosys synthesis clean | [amd_am29005](amd_am29xxx/members/am29005/) |
 | 1991* (29K Programming Guide; Pub. # 18150 Rev. A, Aug 1993) | AMD Am29030 | Two-bus 32-bit 29K RISC processor: 8 KB 2-way synchronous-SRAM instruction cache, 8/16/32-bit dynamic bus sizing, IEEE 1149.1 JTAG (`IDCODE=0x00029030`); 3-stage oracle + cache benchmark + G11 boot ROM PASS, SBY PASS, Yosys synthesis clean | [amd_am29030](amd_am29xxx/members/am29030/) |
 | 1991* (29K Programming Guide; Pub. # 18150 Rev. A, Aug 1993) | AMD Am29035 | Two-bus 32-bit 29K RISC processor: 4 KB direct-mapped instruction cache (`CFG.PRL=0x60`), 8/16/32-bit bus sizing, IEEE 1149.1 JTAG (`IDCODE=0x00029035`); 3-stage oracle + cache benchmark + G11 boot ROM PASS, SBY PASS, Yosys synthesis clean | [amd_am29035](amd_am29xxx/members/am29035/) |
@@ -3672,6 +3673,7 @@ Family issues own the corresponding root folder; physical chips use member sub-i
 - [amd_am29xxx](amd_am29xxx/README.md)
 - [amd_am486](amd_am486/README.md)
 - [amd_am5x86](amd_am5x86/README.md)
+- [amd_k5](amd_k5/README.md)
 - [intel_8086_8088](intel_8086_8088/README.md)
 - [intel_80386](intel_80386/README.md)
 - [intel_80387](intel_80387/README.md)

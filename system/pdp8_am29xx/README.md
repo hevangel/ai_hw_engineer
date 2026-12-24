@@ -5,8 +5,10 @@ Am2901 4-bit slices**, an **Am2910 microprogram sequencer** and a microcoded
 control store: 12-bit words, 4K of core, the eight opcode groups, auto-index,
 the front panel, an ASR-33 style console and paper-tape reader/punch. Status:
 CPU, memory, panel and console are implemented and verified against an
-independent instruction-set model; historical application software (FOCAL-69,
-*Lunar Lander*) and DEC diagnostics are **not yet run**.
+independent instruction-set model and SIMH; DEC's MAINDEC-8E processor
+diagnostics pass against SIMH; DEC's FOCAL, 1969 interpreter loads from its
+original paper tape and plays the 1969 *Lunar Module* (lunar lander) game,
+printing the same output as SIMH, character for character.
 
 The original PDP-8 did not use Am29xx parts — those are 1970s components. This
 is a retro-computer implemented with deliberately later chips; the architecture
@@ -42,14 +44,16 @@ established ([chip profile](../../design/amd_am29xx/amd_am2910/README.md)).
 | RX8E / RX01 floppy | 075 | disk image and memory vs SIMH |
 | RK8E / RK05 disk (DMA) | 074 | disk image and memory vs SIMH |
 | TM8E / TU10 tape (one drive) | 070-072 | tape image and memory vs SIMH |
-| TC08 / TU56 DECtape (unit 0, 12b format) | 076-077 | search, write, reverse read, read-all with headers and checksum; memory, tape image and per-wait poll counts (instruction-level timing) vs SIMH (`test_dt8.py`) |
+| ASR-33 low-speed reader / punch | 03 / 04 | the reader's frames reach the program as keyboard characters (`+lsr`), and the punch records the printer stream (`+tty`). DEC's low-speed RIM loader reads the DEC-08-LBAA binary loader tape, and that loader reads FOCAL. The result equals SIMH's memory (`test_loaders.py`) |
+| High-speed reader / punch (Type 750 / 75) | 01 / 02 | separate flags and data path (`+ptr`, `+ptp`); the same loader chain through the high-speed RIM loader gives the same memory (`test_loaders.py`) |
+| TC08 / TU56 DECtape (units 0-7, 12b format) | 076-077 | search, write, reverse read, read-all with headers and checksum; memory, tape image and per-wait poll counts (instruction-level timing) vs SIMH (`test_dt8.py`); unit select, a deselected tape running off the reel, write lock, unattached units and CAF decelerating every moving unit vs SIMH (`test_dt8_units.py`) |
 
 Run with `TB=work/obj_new/Vtb_top python3 scripts/test_periph8.py` (and `scripts/test_dt8.py`) after `. work/env.sh`.
 TC08 timing uses SIMH's time base, one tick per instruction; a due tape event holds the
 processor at its instruction-boundary test while the data-break cycles (7754/7755) run.
-Not built: TC08 units 1-7, off-reel and write lock. Simplifications: RK8E ignores memory-extension fields, RX8E has no
+Simplifications: RK8E ignores memory-extension fields, RX8E has no
 RX02 or timing, TM8E compare mode only reads and units 1-7 are absent. MAINDEC-8E D0AB, D0BB,
-D0DB, D0EB and D0GC pass in full lockstep with SIMH; D0CC passes the first 60,000 instructions.
+D0DB, D0EB and D0GC pass in full lockstep with SIMH; D0CC is checked in lockstep for its first 60,000 instructions and was also run to completion once (1.13 billion instructions, about 3.9 hours) with the halt address, AC, link and all 4K of memory equal to SIMH's.
 
 ## Web interface and waveform
 
@@ -106,14 +110,34 @@ addressing/control, 40 random programs) against the independent model in
 `scripts/pdp8_ref.py`, the panel/interrupt sequence, and Yosys synthesis.
 Latest results: **47 passed, 0 failed; panel and interrupt PASS; synthesis
 5,365 cells (4,829 LUT4, 216 latches, 319 flip-flops)** for the CPU-only
-build; with every peripheral the generic-gate netlist is 162,214 cells (see
+build; with every peripheral the generic-gate netlist is 250,099 cells (see
 the report).
 
 Known boundaries, recorded in full in the [report](report/final_report.md):
 
 - **DEC MAINDEC-8E diagnostics D0AB, D0BB, D0DB, D0EB and D0GC run to
-  their expected halts in lockstep with SIMH** (D0CC, which runs for hours even in SIMH, is checked in lockstep for its first 60,000 instructions; `scripts/run_maindec.py`,
-  needs a SIMH build). FOCAL-69 and *Lunar Lander* are not yet run.
+  their expected halts in lockstep with SIMH** (D0CC, which runs for hours even in SIMH, is checked in lockstep for its first 60,000 instructions; a one-off full run reached the same halt, AC, link and memory as SIMH; `scripts/run_maindec.py`,
+  needs a SIMH build).
+- **FOCAL, 1969 and the Lunar Module game** (`scripts/run_focal.py`, about 25
+  minutes, run by `run_all.sh` when `SIMH_PDP8` is set): the RTL loads DEC's
+  DEC-08-AJAE-PD tape (FOCAL, 1969 with 4K INIT, read from an original tape in
+  Cam Farnell's collection on ibiblio, checked by SHA-256). A typist then
+  answers the initial dialogue, types the 40-line *Lunar Module* listing from
+  DEC's *FOCAL Demonstration Programs* (DEC-08-XJFA-D, 1970;
+  `tests/focal/lunar.fc`), lists it, plays one game and declines another.
+  The 6,278 printed characters equal SIMH's, ending at FOCAL's `*` prompt.
+  The fuel rates reproduce DEC's printed sample run: on the Moon at 191.27
+  seconds, 9.44 M.P.H., 550 lbs of fuel left, "GOOD LANDING-(COULD BE
+  BETTER)". The typist waits for each prompt and types ten characters a
+  second, like an ASR-33 (spec A14). Blanks inside the listing's quoted
+  strings are estimates (spec A15).
+- **DECtape is the TC08** (a PDP-8/I-era controller), not the 1965 Type 552
+  controller with TU55 transports. Its programming interface differs, and
+  the 552 is not built.
+- **OS/8 is not claimed.** OS/8 needs at least 8K of memory and a system
+  device. This machine has 4K and no memory extension, so OS/8 does not
+  boot. The RK8E, RX8E and TC08 controllers are checked with directed
+  programs only.
 - **No EAE**: group 3 provides only CLA/MQA/MQL/SWP; BSW and the processor
   IOTs (SKON, SRQ, GTF, RTF, SGT, CAF) are PDP-8/E-compatible additions.
 - **Not cycle accurate**: a memory-reference instruction is roughly 12-18

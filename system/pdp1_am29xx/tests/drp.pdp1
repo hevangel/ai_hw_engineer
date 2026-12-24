@@ -1,0 +1,141 @@
+; Type 23 parallel drum (run with --drp): write 256 words to field 3, read
+; them back, read field 3 while writing field 5, read and write field 7
+; together (memory unchanged), drum positions by DRA, a break on address by
+; DBA with the sequence break on, and a full-track (word count 0) write of
+; all of core to field 1. Memory and the drum image are compared with SIMH
+; by scripts/test_drp.py. Busy is check-status bit 17.
+.org 0
+        jmp main
+.org 2
+        cla             ; M[2] receives IO; the handler is entered at 3
+hand:   idx brk
+        lac 0
+        jmp i 1
+.org 0o100
+brk:    .word 0
+ptr:    .word 0
+endp:   .word 0
+val:    .word 0
+step:   .word 0o1001
+one:    .word 1
+tmp:    .word 0
+pos1:   .word 0
+pos2:   .word 0
+pos3:   .word 0
+pos4:   .word 0
+pos5:   .word 0
+b1:     .word 0o1000
+e1:     .word 0o1400
+v1:     .word 0o123
+b2:     .word 0o3000
+e2:     .word 0o3100
+v2:     .word 0o654321
+; operations: DIA (or DBA), DWC, DCL words
+dia1:   .word 0o000100        ; no read, track 100
+dwc1:   .word 0o430400        ; write field 3, 256 words
+dcl1:   .word 0o1000
+dia2:   .word 0o430100        ; read field 3, track 100
+dwc2:   .word 0o000400        ; no write, 256 words
+dcl2:   .word 0o2000
+dia3:   .word 0o430200        ; read field 3 at track 200
+dwc3:   .word 0o450100        ; while writing field 5, 64 words
+dcl3:   .word 0o3000
+dia4:   .word 0o470010        ; read field 7, track 10
+dwc4:   .word 0o470020        ; and write field 7, 16 words
+dcl4:   .word 0o1200
+dba5:   .word 0o000300        ; break at track 300
+dia6:   .word 0o000000        ; track 0
+dwc6:   .word 0o410000        ; write field 1, word count 0 = 4096
+dcl6:   .word 0o0000
+.org 0o200
+main:   lac b1                ; fill 1000-1377
+        dac ptr
+        lac e1
+        dac endp
+        lac v1
+        dac val               ; first value (jsp replaces AC)
+        jsp fill
+        lac b2                ; fill 3000-3077
+        dac ptr
+        lac e2
+        dac endp
+        lac v2
+        dac val
+        jsp fill
+        lio dia1              ; write field 3
+        iot 0o61 1
+        lio dwc1
+        iot 0o62 1
+        iot 0o62 0o20         ; DRA
+        dio pos1
+        lio dcl1
+        iot 0o63 1
+        jsp wait
+        lio dia2              ; read it back to 2000
+        iot 0o61 1
+        lio dwc2
+        iot 0o62 1
+        lio dcl2
+        iot 0o63 1
+        jsp wait
+        iot 0o62 0o20
+        dio pos2
+        lio dia3              ; read field 3 / write field 5
+        iot 0o61 1
+        lio dwc3
+        iot 0o62 1
+        lio dcl3
+        iot 0o63 1
+        jsp wait
+        lio dia4              ; field 7 both ways
+        iot 0o61 1
+        lio dwc4
+        iot 0o62 1
+        lio dcl4
+        iot 0o63 1
+        jsp wait
+        iot 0o62 0o20
+        dio pos3
+        iot esm               ; break on address
+        lio dba5
+        iot 0o61 0o20
+bw:     lac brk
+        sza
+        jmp bgot
+        jmp bw
+bgot:   iot lsm
+        iot 0o62 0o20
+        dio pos4
+        lio dia6              ; all of core to field 1
+        iot 0o61 1
+        lio dwc6
+        iot 0o62 1
+        lio dcl6
+        iot 0o63 1
+        jsp wait
+        iot 0o62 0o20
+        dio pos5
+        hlt
+
+; fill: val = first value, ptr..endp-1 get value, value+1001, ...
+fill:   dap fret
+floop:  lac val
+        dac i ptr
+        add step
+        dac val
+        idx ptr
+        lac ptr
+        sad endp
+        jmp fret
+        jmp floop
+fret:   jmp 0
+
+; wait while the drum is busy (check status bit 17)
+wait:   dap wret
+wl:     iot cks
+        dio tmp
+        lac tmp
+        and one
+        sza
+        jmp wl
+wret:   jmp 0

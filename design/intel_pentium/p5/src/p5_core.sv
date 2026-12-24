@@ -58,6 +58,8 @@ module p5_core import p5_pkg::*; #(
     output logic [1:0] p_wt, p_use, p_we,
     output logic [1:0][1:0] p_size,
     output logic [1:0][31:0] p_wdata,
+    output logic [31:0] p_whi,           // bytes 4 to 7 of an x87 access in U
+    input  logic [31:0] p_rhi,
     input logic [1:0] p_hit, p_wr_ok,
     input logic [1:0][31:0] p_rdata,
     // cache flush instructions and special bus cycles
@@ -291,7 +293,8 @@ module p5_core import p5_pkg::*; #(
         v1.segv = 0; v1.seg = 3; v1.rep = 0; v1.repne = 0; v1.lock = 0;
         // Pairing, Intel 241428-003 ch. 2: both simple, no register written by
         // U read or written by V, neither with displacement and immediate.
-        pair = u1.valid && v1.valid && !u1.too_long && u1_len <= 7 && uu1.pu && uv1.pv && !u1_both && !v1_both &&
+        // x87 instructions pair only as one of the set F with FXCH (sec. 3.6.2).
+        pair = u1.valid && v1.valid && !u1.too_long && u1_len <= 7 && ((uu1.pu && uv1.pv) || (uu1.fset && uv1.fxch)) && !u1_both && !v1_both &&
                (uu1.wr & (uv1.rd | uv1.wr)) == 0 &&
                !((uu1.push || uu1.pop) && (uv1.rd[4] || uv1.wr[4])) &&
                !((uv1.push || uv1.pop) && uu1.wr[4]) && !tr12[2];
@@ -873,7 +876,9 @@ module p5_core import p5_pkg::*; #(
     logic [2:0] fenv_widx, fst_widx, fi;
     logic [15:0] fpu_fsw, fpu_fcw;
     logic [31:0] fenv_wdata;
-    logic fpu_nostore;
+    logic fpu_nostore, fpu_idle;
+    logic x_wait, x_ok, x_pair, x_fire, x_xch;
+    logic [63:0] x_store;
     logic [79:0] fmval, fst_wdata, fpu_sval, fpu_st_rd;
     logic [63:0] fq;
     logic [31:0] fpu_env_rd, f_ip, f_dp;
@@ -890,7 +895,10 @@ module p5_core import p5_pkg::*; #(
         .env_rd_idx(fenv_wr ? fenv_widx : 3'(k - 7'd51)), .env_rd(fpu_env_rd),
         .st_idx(fst_wr ? fst_widx : fi), .st_rd(fpu_st_rd),
         .env_wr(fenv_wr), .env_wdata(fenv_wdata), .st_wr(fst_wr), .st_wdata(fst_wdata),
-        .fsw(fpu_fsw), .fcw_out(fpu_fcw), .st_out(fpu_st), .empty_out(fpu_empty)
+        .fsw(fpu_fsw), .fcw_out(fpu_fcw), .st_out(fpu_st), .empty_out(fpu_empty),
+        .x_opc({ux.op[2:0], ux.modrm}), .x_memop(ux.modrm[7:6] != 3), .x_mem({p_rhi, p_rdata[0]}),
+        .x_wait, .x_ok, .x_pair, .x_store, .x_fire, .x_xch, .x_xi(vx.modrm[2:0]),
+        .x_ip(eip), .x_xip(ueip), .x_dp(uq.off), .x_cs(sel[CS]), .x_ds(sel[ea_seg]), .idle(fpu_idle)
     );
     // Memory plan of an ESC instruction with a memory operand. Sizes in
     // bytes; 10 is an m80 operand (qword then word), 11 packed BCD (bytes).
@@ -1087,7 +1095,7 @@ module p5_core import p5_pkg::*; #(
         logic [31:0] o, ip_last;
         logic [2:0] g;
         logic [3:0] n;
-        n = u.size == 0 ? 4'd1 : u.size == 1 ? 4'd2 : 4'd4;
+        n = 4'd1 << u.size;
         o = ea;
         g = eseg;
         if (u.push || u.pop) begin
@@ -1105,7 +1113,7 @@ module p5_core import p5_pkg::*; #(
         if (u.mrd || u.mwr)
             address.ok = address.ok && seg_ok(g, o, {3'b0, n}, u.mwr) &&
                          {1'b0, address.lin[4:0]} + {2'b0, n} <= 6'd32 &&
-                         !(ac_on && (address.lin[1:0] & (n[2] ? 2'd3 : {1'b0, n[1]})) != 0);
+                         !(ac_on && (address.lin[2:0] & 3'(n - 4'd1)) != 0);
     endfunction
     assign ua2 = address(u2, uu2, uoff2, useg2, esp_d2);
     assign va2 = address(v2, uv2, voff2, vseg2, add_esp(esp_d2, udelta));
@@ -1123,7 +1131,7 @@ module p5_core import p5_pkg::*; #(
 
     // EX operands
     logic [1:0][4:0] bank_first, bank_last;
-    logic bank_conflict, no_pipes;
+    logic bank_conflict, no_pipes, fp_nm, ex_hold, fp_pair;
     logic [1:0] fx, fx_last;
     logic [31:0] ub, vb, ualu, valu, uld, vld, ufl, vfl, useq, vseq, utgt, vtgt;
     logic [31:0] next_u, next_v;
@@ -1204,7 +1212,7 @@ module p5_core import p5_pkg::*; #(
         veip = vjump ? vtgt : vseq;
     end
     always_comb begin
-        R_u = write_reg(R, uux, ux, ualu, R[4]);
+        R_u = write_reg(R, uux, ux, uux.fp ? {16'b0, fpu_fsw} : ualu, R[4]);   // FNSTSW AX
         R_v = write_reg(R_u, uvx, vx, valu, R_u[4]);
 
         // Data cache: eight 4-byte banks; V waits for U on a shared bank.
@@ -1214,7 +1222,7 @@ module p5_core import p5_pkg::*; #(
             l = i == 0 ? uq.lin : vq.lin;
             z = i == 0 ? uux.size : uvx.size;
             bank_first[i] = {2'b0, l[4:2]};
-            bank_last[i] = 5'((l[4:0] + (z == 0 ? 5'd0 : z == 1 ? 5'd1 : 5'd3)) >> 2);
+            bank_last[i] = 5'((l[4:0] + (5'd1 << z) - 5'd1) >> 2);
         end
         bank_conflict = (uux.mrd || uux.mwr) && (uvx.mrd || uvx.mwr) &&
                         (bank_first[0] <= bank_last[1] && bank_first[1] <= bank_last[0]);
@@ -1222,7 +1230,8 @@ module p5_core import p5_pkg::*; #(
         p_wt = pipe_pwt;
         p_size[0] = uux.size;
         p_size[1] = uvx.size;
-        p_wdata[0] = uux.br == BR_CALL ? useq : ualu;
+        p_wdata[0] = uux.fp ? x_store[31:0] : uux.br == BR_CALL ? useq : ualu;
+        p_whi = x_store[63:32];
         p_wdata[1] = uvx.br == BR_CALL ? vseq : valu;
 
     end
@@ -1233,14 +1242,22 @@ module p5_core import p5_pkg::*; #(
                    fast_redirect;
         usmc = uux.mwr && hits_pipe(uq.lin, 1'b1);
         vsmc = uvx.mwr && hits_pipe(vq.lin, 1'b0);
+        // An x87 instruction waits in E for the FPU; #NM is left to the
+        // microcode. An integer instruction directly behind an FP pair waits one
+        // clock (Intel 241428-003 sec. 3.6.2).
+        fp_nm = uux.fp && (cr0[2] || cr0[3]);
+        ex_hold = ux.valid && uux.fast && uq.ok && !no_pipes && !fp_nm && (uux.fp ? x_wait : fp_pair);
         u_can = ux.valid && uux.fast && uq.ok && !no_pipes && !(ujump && utgt > slimit[CS]) &&
+                !ex_hold && !fp_nm && (!uux.fp || x_ok) &&
                 (!(uux.mrd || uux.mwr) || (pipe_ok[0] && p_hit[0] && (!uux.mwr || p_wr_ok[0])));
-        v_can = u_can && vx.valid && uvx.fast && vq.ok && !dbg_single && !usmc && !bank_conflict &&
+        v_can = u_can && vx.valid && uvx.fast && vq.ok && !dbg_single && !usmc && !bank_conflict && (!uvx.fp || x_pair) &&
                 next_u == ux.pnext && !(vjump && vtgt > slimit[CS]) &&
                 (!(uvx.mrd || uvx.mwr) || (pipe_ok[1] && p_hit[1] && (!uvx.mwr || p_wr_ok[1])));
         fx_last = v_can && uvx.clocks > uux.clocks ? uvx.clocks : uux.clocks;
         fast_u = u_can && fx >= fx_last;
         fast_v = fast_u && v_can;
+        x_fire = fast_u && uux.fp;
+        x_xch = fast_v && uvx.fxch;
         p_use = {fast_v && (uvx.mrd || uvx.mwr), fast_u && (uux.mrd || uux.mwr)};
         p_we = {fast_v && uvx.mwr, fast_u && uux.mwr};
         fast_kill = fast_u && (fast_v ? next_v != vx.pnext || usmc || vsmc : usmc || next_u != ux.pnext);
@@ -1248,10 +1265,12 @@ module p5_core import p5_pkg::*; #(
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             fx <= 0;
+            fp_pair <= 0;
             fast_redirect <= 0;
             fast_target <= 0;
         end else begin
             fx <= u_can && !fast_u ? fx + 2'd1 : 2'd0;
+            fp_pair <= x_xch;
             // A mispredicted branch is detected in EX and steers PF from WB.
             fast_redirect <= fast_kill;
             fast_target <= fast_v ? next_v : next_u;
@@ -1312,7 +1331,7 @@ module p5_core import p5_pkg::*; #(
         pev[29] = {1'b0, perf_ext.io_cycle};
         pev[30] = {1'b0, perf_ext.nc_read};
         pev[31] = {1'b0, u2.valid && d2_slot && agi};
-        pev[34] = {1'b0, ffin && cls == C_FPU && (!d_op[0] || fop[5:3] == 3'd4 || fop[5:3] == 3'd6)};
+        pev[34] = {1'b0, ((ffin && cls == C_FPU) || x_fire) && (!d_op[0] || fop[5:3] == 3'd4 || fop[5:3] == 3'd6)};
         for (int i = 0; i < 4; i++) pev[35 + i] = {1'b0, db_new[i]};
         pev[39] = {1'b0, ev_nmi || intr_ack};
     end
@@ -1713,7 +1732,7 @@ module p5_core import p5_pkg::*; #(
                     eip <= fast_v ? veip : ueip;
                     inhibit <= 0;
                     inhibit_ss <= 0;
-                end else if (u_can) ;                            // multi-clock pipe instruction
+                end else if (u_can || ex_hold) ;                 // multi-clock pipe instruction, or E held
                 else if (d_valid && !eflags[16] && !inhibit_ss && (bp_match(d_pc, 3'd1, 2'd0) & bp_on) != 0) begin
                     // Instruction breakpoint: a fault before anything else.
                     raise(8'd1, 32'd0);
@@ -3799,6 +3818,7 @@ module p5_core import p5_pkg::*; #(
                     C_WAIT: begin
                         // QEMU: #NM when CR0.MP and CR0.TS, then helper_fwait (#MF if ES and CR0.NE).
                         if (cr0[1] && cr0[3]) raise(8'd7, 32'd0);
+                        else if (!fpu_idle) ;
                         else if (fp_hold) fp_error();
                         else finish(seq_eip);
                     end
@@ -3811,6 +3831,8 @@ module p5_core import p5_pkg::*; #(
                         if (k == 0) begin
                             // ESC with CR0.EM or CR0.TS: #NM before any transfer.
                             if (cr0[2] || cr0[3]) raise(8'd7, 32'd0);
+                            // The FPU pipeline and a division in the background finish first.
+                            else if (!fpu_idle) ;
                             else if (fpu_ud) raise(8'd6, 32'd0);
                             else if (fpu_unsup) raise(8'd6, 32'd0);           // FCMOV, FCOMI: P6
                             else if (fp_hold) fp_error();

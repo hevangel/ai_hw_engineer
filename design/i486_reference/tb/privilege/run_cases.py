@@ -9,6 +9,10 @@ H = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, H); sys.dont_
 # Differences left as they are because Intel's texts disagree. See the README.
 OPEN = {("i386", "task.jmp-clears-nt"), ("ref", "task.jmp-clears-nt"), ("i286", "task.ss-rpl-mismatch"),
         ("i286", "task.ss-read-only"), ("i286", "task.ds-dpl0-in-ring3-task")}
+# Results in which a processor's own manual differs from the one a case cites
+DIFFERS = {("k5", "p5.rdtsc-tsd-v86"): dict(vec=6, err=0xffff),             # AMD 18524C p. 3-32: invalid opcode in V86 mode
+           ("k5", "p5.cr4-reserved"): dict(vec=None, err=0, mark=1),        # AMD 18524C p. 3-3: bit 7 enables global pages
+           ("k5", "vme.popf-cannot-set-if"): dict(m514=0xb0002)}            # K5 specification A18: faults push RF = 1
 work, base, modname, *duts = [a for a in sys.argv[1:] if a != "-v"]; verbose = "-v" in sys.argv
 cases = importlib.import_module(modname).C
 os.makedirs(work, exist_ok=True)
@@ -37,7 +41,7 @@ def run(c, built, dut):
     end, ios = re.search(r"END +(\w+) ios=(\d+)", out).groups()
     got = dict(end=end, vec=m[0x504] if m[0x500] else None, err=m[0x508], mark=m[0x53c] & 1, ivt=m[0x534] & 1, io=int(ios), two=(m[0x554], m[0x558], m[0x55c]) if m[0x500] and m[0x55c] else None)
     bad = []
-    for k, want in c["exp"].items():
+    for k, want in {**c["exp"], **DIFFERS.get((name, c["name"]), {})}.items():
         g = m[int(k[1:], 16)] if re.fullmatch("m[0-9a-f]+", k) else got[k]
         if isinstance(want, str) and want in syms: want = syms[want]
         if re.fullmatch("m5[45][0-9a-f]", k) and want in (0, 1) and "setz" in c["body"]: g &= 0xff

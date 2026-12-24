@@ -66,7 +66,8 @@ module tb_intel_43204_joint;
     logic [15:0] macd [B], x_macd [B];     // x_*: disturbance of the wire
     logic [2:0]  ctl [B];
     logic [1:0]  chk [B], x_chk [B];
-    logic        nreq [B], rq [B], cont [B], berl [B], x_berl [B], b_dead [B];
+    logic        nreq [B], rq [B], cont [B], berl [B], x_berl [B];
+    logic [1:0]  berl2 [B], b_low [B], b_high [B];  // the two copies of BERL and their faults
     // Of each BIU: module, bus, component (0 is the master)
     logic [15:0] c_macd [M][B][2], x_out [M][B];
     logic [2:0]  c_ctl [M][B][2];
@@ -92,6 +93,7 @@ module tb_intel_43204_joint;
     // Processors
     logic [15:0] cpu_acd [M], acd [M];
     logic        cpu_drive [M], cpu_prq [M], prq [M], ics [M], mmal [M], mmah [M], merl [M];
+    logic        x_merl [M];
     logic        paired = 0;               // module 2 follows processor 1
     logic        dead [M];                 // the module has been switched off
     function automatic int seen_by(input int p); // module that serves the processor
@@ -150,7 +152,8 @@ module tb_intel_43204_joint;
             end
             macd[b] ^= x_macd[b];
             chk[b]  ^= x_chk[b];
-            berl[b]  = (berl[b] ^ x_berl[b]) && !b_dead[b];
+            berl[b]  = berl[b] ^ x_berl[b];
+            berl2[b] = ({2{berl[b]}} & ~b_low[b]) | b_high[b];
             rq[b]   = n >= 1;
             cont[b] = n >= 2;
         end
@@ -167,6 +170,7 @@ module tb_intel_43204_joint;
                 for (int i = 0; i < 2; i++)
                     if (q_oe[m][b][k][i]) acd[m][8*i +: 8] &= q_acd[m][b][k][8*i +: 8];
             end
+            merl[m] ^= x_merl[m];
             if (cpu_drive[cpu_of(m)]) acd[m] = cpu_acd[cpu_of(m)];
             prq[m] = cpu_prq[cpu_of(m)];
             if (init) acd[m] = init_acd(m);
@@ -174,6 +178,25 @@ module tb_intel_43204_joint;
     end
 `ifdef PADS
     tri1 [M-1:0] mmal_n, mmah_n;
+    // The inputs of the 43204 are valid for 4 units before and after their edge, a tenth of
+    // a clock, and carry noise the rest of the time. The value is that before the edge.
+    logic        win_a = 1, win_b = 0, win_f = 0;   // around CLKA rise, CLKB rise, CLKA fall
+    logic [15:0] noise = 0;
+    always @(posedge clk) begin
+        #4 win_a = 0; noise = 16'($urandom);
+        #2 win_b = 1;
+        #8 win_b = 0;
+        #2 win_f = 1;
+        #8 win_f = 0; noise = 16'($urandom);
+        #12 win_a = 1;
+    end
+    // Outputs change only after their edge.
+    int n_edges [4];
+    function automatic void edge_at(input int want, input int kind, input string what);
+        if (init || !watch) return;
+        n_edges[kind]++;
+        check(int'(($time + 20) % 40) == want, $sformatf("%s changes at %0d of 40, not %0d", what, ($time + 20) % 40, want));
+    endfunction
 `else
     always @(posedge clk) begin
         q_low <= c_low;
@@ -202,23 +225,41 @@ module tb_intel_43204_joint;
                 wire         p_out, p_nreq, p_rq, p_bchk, icsout_n, merlout_n, p_berl_n;
                 logic        drives;
                 assign drives = k == 0 && p_out;
+                logic [15:0] v_acd, v_macd;
+                logic [2:0]  v_ctl;
+                logic [1:0]  v_chk, v_berl;
+                logic        v_prq, v_ics, v_merl, v_out, v_bchk, v_rq, v_cont, v_nreq, v_nreqout, v_rqout;
+                always @(posedge win_a) {v_macd, v_ctl, v_chk, v_out, v_bchk, v_merl, v_berl}
+                    <= {in_macd, in_ctl, in_chk, c_out[m][b][0], c_bchk[m][b][0], merl[m], berl2[b]};
+                always @(posedge win_b) {v_acd, v_prq, v_ics} <= {acd[m] | 16'(init && k == 0), prq[m], ics[m]};
+                always @(posedge win_f) {v_rq, v_cont, v_nreq, v_nreqout, v_rqout}
+                    <= {rq[b], cont[b], nreq[b], c_nreq[m][b][0] ^ x_nreq[m][b], c_rq[m][b][0]};
                 for (genvar i = 0; i < 2; i++) begin : half
-                    assign p_acd[8*i +: 8] = biu.acd_oe[i] ? 8'hzz : acd[m][8*i +: 8] | 8'(init && k == 0 && i == 0);
+                    assign p_acd[8*i +: 8] = biu.acd_oe[i] ? 8'hzz : win_b ? v_acd[8*i +: 8] : noise[8*i +: 8];
                 end
-                assign p_macd = drives ? 16'hzzzz : in_macd;
-                assign p_ctl  = drives ? 3'bzzz : in_ctl;
-                assign p_chk  = drives ? 2'bzz : in_chk;
-                assign p_out  = k == 0 ? 1'bz : c_out[m][b][0];
-                assign p_nreq = k == 0 ? 1'bz : c_nreq[m][b][0] ^ x_nreq[m][b];
-                assign p_rq   = k == 0 ? 1'bz : c_rq[m][b][0];
-                assign p_bchk = k == 0 ? 1'bz : c_bchk[m][b][0];
+                assign p_macd = drives ? 16'hzzzz : win_a ? v_macd : noise;
+                assign p_ctl  = drives ? 3'bzzz : win_a ? v_ctl : noise[2:0];
+                assign p_chk  = drives ? 2'bzz : win_a ? v_chk : noise[4:3];
+                assign p_out  = k == 0 ? 1'bz : win_a ? v_out : noise[5];
+                assign p_bchk = k == 0 ? 1'bz : win_a ? v_bchk : noise[6];
+                assign p_nreq = k == 0 ? 1'bz : win_f ? v_nreqout : noise[7];
+                assign p_rq   = k == 0 ? 1'bz : win_f ? v_rqout : noise[8];
                 intel_43204 biu (
-                    .clka(clk), .clkb, .init_n(!init), .acd(p_acd), .prq(prq[m]), .ics(ics[m]),
-                    .icsout_n, .clrpuout(c_clr[m][b][k]), .mmal_n(mmal_n[m]), .mmah_n(mmah_n[m]),
-                    .merl_n(!merl[m]), .merlout_n, .macd(p_macd), .ctl(p_ctl), .chk(p_chk),
-                    .mbout(p_out), .berl1_n(!berl[b]), .berl2_n(!berl[b]), .berlout_n(p_berl_n),
-                    .bchk(p_bchk), .rq_n(!rq[b]), .cont_n(!cont[b]), .nreq_n(!nreq[b]),
+                    .clka(clk), .clkb, .init_n(!init), .acd(p_acd), .prq(win_b ? v_prq : noise[0]),
+                    .ics(win_b ? v_ics : noise[1]), .icsout_n, .clrpuout(c_clr[m][b][k]),
+                    .mmal_n(mmal_n[m]), .mmah_n(mmah_n[m]), .merl_n(win_a ? !v_merl : noise[2]),
+                    .merlout_n, .macd(p_macd), .ctl(p_ctl), .chk(p_chk), .mbout(p_out),
+                    .berl1_n(win_a ? !v_berl[0] : noise[3]), .berl2_n(win_a ? !v_berl[1] : noise[4]),
+                    .berlout_n(p_berl_n), .bchk(p_bchk), .rq_n(win_f ? !v_rq : noise[5]),
+                    .cont_n(win_f ? !v_cont : noise[6]), .nreq_n(win_f ? !v_nreq : noise[7]),
                     .nreqout(p_nreq), .rqout(p_rq));
+                always @(biu.macd_out or biu.ctl_out or biu.chk_out or biu.bus_oe or biu.bchk_out)
+                    edge_at(10, 0, "MACD, CTL, CHK, BCHK");
+                always @(biu.mbout_core or merlout_n or p_berl_n or biu.mmal_core or biu.mmah_core)
+                    edge_at(0, 1, "MBOUT, MERLOUT, BERLOUT, MMAL, MMAH");
+                always @(biu.nreqout_core or biu.rqout_core) edge_at(20, 2, "NREQOUT, RQOUT");
+                always @(biu.acd_oe or icsout_n or c_clr[m][b][k]) edge_at(30, 3, "ACD, ICSOUT, CLRPUOUT");
+                always @(p_acd) if (biu.acd_oe == 2'b11) edge_at(30, 3, "ACD");
                 assign c_low[m][b][k]  = biu.ics_low_core;
                 assign q_acd[m][b][k]  = p_acd;
                 assign q_oe[m][b][k]   = biu.acd_oe;
@@ -243,7 +284,7 @@ module tb_intel_43204_joint;
                     .mmah_o(c_mmah[m][b][k]), .merl_i(merl[m]), .merlout_o(c_merl[m][b][k]),
                     .macd_i(in_macd), .ctl_i(in_ctl), .chk_i(in_chk), .macd_o(c_macd[m][b][k]),
                     .ctl_o(c_ctl[m][b][k]), .chk_o(c_chk[m][b][k]), .mbout_o(c_out[m][b][k]),
-                    .mbout_i(c_out[m][b][0]), .berl_i({2{berl[b]}}), .berlout_o(c_berl[m][b][k]),
+                    .mbout_i(c_out[m][b][0]), .berl_i(berl2[b]), .berlout_o(c_berl[m][b][k]),
                     .bchk_o(c_bchk[m][b][k]), .bchk_i(c_bchk[m][b][0]), .nreq_i(nreq[b]),
                     .rq_i(rq[b]), .cont_i(cont[b]), .nreqout_o(c_nreq[m][b][k]),
                     .rqout_o(c_rq[m][b][k]), .nreqout_i(c_nreq[m][b][0] ^ x_nreq[m][b]),
@@ -279,8 +320,8 @@ module tb_intel_43204_joint;
         assign slad   = board_oe ? board_slad : 20'hzzzzz;
         intel_43205 mcu (
             .clka(clk), .clkb, .init_n(!init), .macd(p_macd), .ctl(p_ctl), .chk(p_chk),
-            .mbout(p_out), .rq_n(!rq[s]), .cont_n(!cont[s]), .berl1_n(!berl[s]),
-            .berl2_n(!berl[s]), .berlout_n, .bussel(r_sel[c]), .bchk(bchk),
+            .mbout(p_out), .rq_n(!rq[s]), .cont_n(!cont[s]), .berl1_n(!berl2[s][0]),
+            .berl2_n(!berl2[s][1]), .berlout_n, .bussel(r_sel[c]), .bchk(bchk),
             .bchkin_m(init ? 1'b1 : bchk), .slad, .ras_n, .we_n, .dein_n, .refresh(p_refresh),
             .abchk(1'b1));
         tb_joint_array board (.clk, .ras(!ras_n), .we(!we_n && !init), .dein(!dein_n),
@@ -305,7 +346,7 @@ module tb_intel_43204_joint;
             .macd_o(r_macd[c]), .ctl_o(r_ctl[c]), .chk_o(r_chk[c]), .mbout_o(r_out[c]),
             .slad_i(params ? init_slad : oe ? slad_o : slad_in), .slad_o(slad_o), .slad_oe_o(oe),
             .ras_o(ras), .we_o(we), .dein_o(dein), .dein_next_o(), .refresh_o(refresh),
-            .berl_i({2{berl[s]}}), .berlout_o(r_berl[c]), .bussel_o(r_sel[c]), .bchk_o(bchk),
+            .berl_i(berl2[s]), .berlout_o(r_berl[c]), .bussel_o(r_sel[c]), .bchk_o(bchk),
             .bchkin_i(init ? 1'b1 : bchk), .master_o(), .mbout_i(r_out[c]), .ras_i(ras),
             .we_i(we), .dein_i(dein), .refresh_i(refresh));
         tb_joint_array board (.clk, .ras, .we, .dein, .slad_oe(oe), .slad_out(slad_o), .slad_in,
@@ -348,6 +389,7 @@ module tb_intel_43204_joint;
     logic        save = 0, restore = 0;
     logic        due [M][2], sent [M][2];  // messages: local, global
     longint      longest = 0;
+    logic        chatty = 0;               // many messages
     int          quiet_bus = -1;           // N-local accesses avoid this bus
     for (genvar p = 0; p < M; p++) begin : cpu
         logic [7:0] mine [int];
@@ -495,7 +537,8 @@ module tb_intel_43204_joint;
                     if (ipcs && !ics[seen_by(p)]) begin step(); take_message(); end
                     else begin
                         step();
-                        if (k < 60) private_access();
+                        if (chatty && $urandom_range(1) == 0) send_message();
+                        else if (k < 60) private_access();
                         else if (k < 75 && locks) count_up();
                         else if (k < 82 && ipcs) send_message();
                         else if (k < 90) read_register();
@@ -678,6 +721,135 @@ module tb_intel_43204_joint;
         check_logs(kind == 0 ? 8 : kind == 3 ? 15 : 9, b, kind == 1 || kind == 2 ? 5 + 9 * m : -1, 0);
     endtask
 
+    // Cases that random traffic seldom or never meets
+    task automatic one_byte(input int p, input logic wr, input logic [23:0] a, input logic [7:0] v, output logic [7:0] g);
+        cpu_access(p, wr ? 16'hC300 : 16'h8300, a, 1, 128'(v));
+        check(!cmd_err[p], "one byte of a register");
+        g = cmd_got[p][7:0];
+    endtask
+    // The log stays as it is.
+    task automatic no_report(input logic [15:0] log0, input string what);
+        tick(300);
+        until_quiet();
+        check(c_log[0][quiet_bus == 0 ? 1 : 0][0] == log0, what);
+    endtask
+    function automatic logic [15:0] log_now();
+        return c_log[0][quiet_bus == 0 ? 1 : 0][0];
+    endfunction
+    task automatic special_cases();
+        logic [15:0] g, v;
+        logic [7:0] h, unused;
+        logic [23:0] a;
+        logic [15:0] log0;
+        int b, b2, m, p;
+        settle();
+        // Nobody has this ID, though all but the top bit match: the request times out.
+        for (int i = 0; i < 6; i++) begin
+            b = i % B; p = i % M; m = $urandom_range(M - 1);
+            reg_read(p, 5 + 9 * m + 32, b, 'h0B, g);
+            reg_read(p, My, b, 'h07, g);
+            check(g[6], "bad access flag after a timeout");
+            reg_write(p, My, b, 'h07, 16'h0000);
+        end
+        // Bytes of a register, over the bus and in the own module
+        for (int i = 0; i < 24; i++) begin
+            b = $urandom_range(B - 1); p = $urandom_range(M - 1); m = $urandom_range(M - 1);
+            v = 16'($urandom);
+            a = {3'b111, 6'd0, 5'h0B, 3'(b), 6'(5 + 9 * m), 1'b0};
+            reg_write(p, 5 + 9 * m, b, 'h0B, v);
+            h = 8'($urandom);
+            one_byte(p, 1, a | 24'(i % 2), h, unused);
+            reg_read(p, 5 + 9 * m, b, 'h0B, g);
+            check(g == (i % 2 == 1 ? {h, v[7:0]} : {v[15:8], h}), "word and byte written to a register");
+            one_byte((p + 1) % M, 0, a, 0, h);
+            check(h == g[7:0], "low byte of a register");
+            one_byte((p + 1) % M, 0, a | 24'd1, 0, h);
+            check(h == g[15:8], "high byte of a register");
+        end
+        // A read that follows a write of another module on the bus gets the new value.
+        for (int i = 0; i < 40; i++) begin
+            longint t_write, t_read;
+            b = i % B;
+            v = 16'($urandom);
+            a = {3'b111, 6'd0, 5'h0B, 3'(b), 6'd23, 1'b0};
+            t_write = 0; t_read = 0;
+            cmd_spec[0] = 16'hC700; cmd_addr[0] = a; cmd_len[0] = 2; cmd_data[0] = 128'(v);
+            cmd_spec[1] = 16'h8700; cmd_addr[1] = a; cmd_len[1] = 2;
+            cmd[0] = 1;
+            repeat ($urandom_range(6)) tick(1);
+            cmd[1] = 1;
+            while (cmd[0] || cmd[1]) begin
+                #13;
+                if (t_write == 0 && drivers[b] != 0 && {macd[b][15:12], macd[b][7:5]} == 7'b0101_111) t_write = cycle;
+                if (t_read == 0 && drivers[b] != 0 && {macd[b][15:12], macd[b][7:5]} == 7'b0100_111) t_read = cycle;
+                tick(1);
+            end
+            if (t_read > t_write) begin
+                n_behind++;
+                check(cmd_got[1][15:0] == v, "a register read right behind a write");
+            end
+        end
+        check(n_behind > 5, "reads behind a write");
+        // A Test Report command for the other role of a married pair
+        log0 = log_now();
+        reg_write(0, 14, 1, 'h1C, 16'h0002);
+        no_report(log0, "Test Report for another role");
+        // Many messages: they follow each other at the shortest distance.
+        chatty = 1;
+        work(4000);
+        chatty = 0;
+        // The last word of a reply and the only one of a message
+        run = 1;
+        for (int i = 0; i < 24; i++) begin
+            b = i % 3 == 0 ? 0 : $urandom_range(B - 1);
+            #13;
+            while (!(drivers[b] != 0 && ctl[b] == (i % 3 == 0 ? 3'b100 : 3'b010))) begin tick(1); #13; end
+            x_macd[b] = 16'(1 << $urandom_range(15)); tick(1); x_macd[b] = 0;
+            tick(100);
+            until_quiet();
+            check_logs(8, b, -1, 0);
+            // A message cut off is sent again.
+            if (i % 3 == 0) begin settle(); work(1); run = 1; end
+        end
+        // Errors of the same type on different buses do not make one permanent.
+        for (int i = 0; i < 6; i++) begin
+            b = $urandom_range(B - 1); b2 = (b + $urandom_range(1, B - 1)) % B;
+            #13;
+            while (drivers[b] == 0) begin tick(1); #13; end
+            x_macd[b] = 16'h0010; tick(1); x_macd[b] = 0;
+            while (c_phase[0][b2][0] != 3) tick(1);
+            #13;
+            while (drivers[b2] == 0 && c_phase[0][b2][0] == 3) begin tick(1); #13; end
+            if (c_phase[0][b2][0] == 3) begin
+                n_window++;
+                x_macd[b2] = 16'h0010; tick(1); x_macd[b2] = 0;
+                tick(100);
+                b = b2;
+            end
+            until_quiet();
+            check_logs(8, b, -1, 0);
+        end
+        check(n_window > 0, "two errors within the window");
+        // One copy of a report line stays 0 or 1: the other one is enough (43205, K39).
+        for (int i = 0; i < 16; i++) begin
+            b = $urandom_range(B - 1);
+            b2 = $urandom_range(1);
+            if (i % 2 == 0) b_low[b][b2] = 1; else b_high[b][b2] = 1;
+            run = 1;
+            tick($urandom_range(20, 200));
+            #13;
+            while (drivers[b] == 0) begin tick(1); #13; end
+            x_macd[b] = 16'h0010; tick(1); x_macd[b] = 0;
+            tick(100);
+            until_quiet();
+            check_logs(8, b, -1, 0);
+            b_low[b] = 0; b_high[b] = 0;
+        end
+        work(1000);
+        check_counters();
+    endtask
+    int n_window = 0, n_behind = 0;
+
     task automatic command(input int p, input int node, input int b, input int r, input int t, input logic [15:0] v);
         logic [15:0] g;
         if (r == 'h1B) reg_read(p, node, b, r, g); else reg_write(p, node, b, r, v);
@@ -751,6 +923,13 @@ module tb_intel_43204_joint;
         until_quiet();
         check_logs(8, b, -1, 1);
         bus_states(4'b1100, 4'b0011, b);
+        // Errors on the bus given up stay there (p.8-7).
+        begin
+            logic [15:0] log0;
+            log0 = log_now();
+            x_nreq[0][b] = 1; tick(1); x_nreq[0][b] = 0;
+            no_report(log0, "a report from the bus given up");
+        end
         work(5000);
         for (int i = 0; i < 4; i++) transient(i);
         work(1000);
@@ -787,6 +966,18 @@ module tb_intel_43204_joint;
         work(4000);
         ipcs = 1;
         check_counters();
+        // The dead module ignores its own report line and reports nothing but type 7 (p.8-7).
+        begin
+            logic [15:0] log0;
+            log0 = log_now();
+            x_merl[m] = 1; tick(1); x_merl[m] = 0;
+            no_report(log0, "a report from the MERL line of a dead module");
+            sticky = 1;
+            x_nreq[m][(b + 1) % B] = 1; tick(1); x_nreq[m][(b + 1) % B] = 0;
+            tick(100);
+            until_quiet();
+            check_logs(7, (b + 1) % B, 5 + 9 * m, 0);
+        end
         quiet_bus = -1;
         // What the module left unfinished stays locked with bad check bits (p.9-4), and a
         // read of it would take the memory module out. So the memory starts anew.
@@ -832,8 +1023,9 @@ module tb_intel_43204_joint;
 
     initial begin
         show = $test$plusargs("show") != 0;
-        for (int b = 0; b < B; b++) begin x_macd[b] = 0; x_chk[b] = 0; x_berl[b] = 0; b_dead[b] = 0; end
+        for (int b = 0; b < B; b++) begin x_macd[b] = 0; x_chk[b] = 0; x_berl[b] = 0; b_low[b] = 0; b_high[b] = 0; end
         for (int m = 0; m < M; m++) begin
+            x_merl[m] = 0;
             cmd[m] = 0; dead[m] = 0; n_acc[m] = 0; n_rmw[m] = 0; n_turns[m] = 0;
             for (int b = 0; b < B; b++) begin x_out[m][b] = 0; x_nreq[m][b] = 0; end
         end
@@ -855,6 +1047,8 @@ module tb_intel_43204_joint;
         work(3000);
         check_counters();
         $display("clock %0d: transient faults", cycle);
+        special_cases();
+        $display("clock %0d: special cases", cycle);
         commands();
         $display("clock %0d: commands", cycle);
         bus_failure($urandom_range(3));
@@ -863,6 +1057,9 @@ module tb_intel_43204_joint;
         $display("clock %0d: module failure", cycle);
         married_pair($urandom_range(1, 2));
         $display("clock %0d: married pair", cycle);
+`ifdef PADS
+        for (int i = 0; i < 4; i++) check(n_edges[i] > 1000, "outputs of every group");
+`endif
         for (int i = 0; i < 16; i++) if (n_type[i] > 0) $write("type %0d: %0d  ", i, n_type[i]);
         $display("");
         $display("Accesses %0d/%0d/%0d, RMW %0d/%0d/%0d, messages sent %0d and seen %0d, registers %0d, longest access %0d clocks",

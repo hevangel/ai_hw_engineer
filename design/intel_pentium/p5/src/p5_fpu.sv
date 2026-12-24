@@ -34,6 +34,12 @@
 //        and pop forms, FNINIT for FNSAVE, and the instruction and data
 //        pointer updates.
 //  env_*/st_*: the FNSTENV/FLDENV/FNSAVE/FRSTOR transfers.
+//
+// Pipelined interface (x_*). The common instructions on ordinary operands
+// bypass the sequence above and run through the stages of Intel 241428-003
+// sec. 3.6: E (operands, in the core's EX clock), X1, X2, WF (rounding,
+// register write) and ER (status word). One starts per clock, an FXCH may
+// start with it. See the section "Pipelined instructions".
 /* verilator lint_off WIDTHEXPAND */
 /* verilator lint_off WIDTHTRUNC */
 /* verilator lint_off UNUSEDSIGNAL */
@@ -68,13 +74,31 @@ module p5_fpu
     input  logic st_wr,                  // FRSTOR: ST(st_idx) <= st_wdata
     input  logic [79:0] st_wdata,
     output logic [15:0] fsw, fcw_out,
+    // Pipelined instructions
+    input  logic [10:0] x_opc,
+    input  logic x_memop,
+    input  logic [63:0] x_mem,           // memory operand
+    output logic x_wait,                 // stay in E: a resource or operand is busy
+    output logic x_ok,                   // else: can run here; if not, the core uses `go`
+    output logic x_pair,                 // an FXCH ST(x_xi) may start together with it
+    output logic [63:0] x_store,         // FST data
+    input  logic x_fire, x_xch,          // it starts; so does the FXCH
+    input  logic [2:0] x_xi,
+    input  logic [31:0] x_ip, x_xip, x_dp,
+    input  logic [15:0] x_cs, x_ds,
+    output logic idle,                   // nothing in flight, the state is final
     // State for the replay bench: physical registers, empty bits, status.
     output logic [7:0][79:0] st_out,
     output logic [7:0] empty_out
 );
     // ------------------------------------------------------------------
     // Architectural state
-    logic [7:0][79:0] st;                // physical registers
+    logic [7:0][79:0] st;                // register file
+    // Register R(i) of the programming model lives in st[map[i]]. FXCH
+    // exchanges two entries of the map and moves no data (sec. 3.6.2).
+    logic [7:0][2:0] map;
+    logic [7:0][79:0] vst;               // the registers in model order
+    always_comb for (int i = 0; i < 8; i++) vst[i] = st[map[i]];
     logic [7:0] empty;                   // QEMU fptags: 1 = empty
     logic [2:0] top;
     logic [15:0] fpus;                   // status word without TOP
@@ -88,15 +112,15 @@ module p5_fpu
     assign es = REF ? fpus[7] : (fpus[5:0] & ~fpuc[5:0]) != 0;
     assign fsw = {REF ? fpus[15] : es, fpus[14], top, fpus[10:8], es, fpus[6:0]};
     assign fcw_out = fpuc;
-    assign st_out = st;
+    assign st_out = vst;
     assign empty_out = empty;
 
     function automatic logic [2:0] phys(input logic [2:0] i);
         phys = top + i;
     endfunction
     logic [79:0] st0, st1;
-    assign st0 = st[top];
-    assign st1 = st[top + 3'd1];
+    assign st0 = vst[top];
+    assign st1 = vst[top + 3'd1];
 
     // Two-bit tags as FSTENV stores them.
     logic [15:0] tagword;
@@ -105,8 +129,8 @@ module p5_fpu
         for (int i = 0; i < 8; i++) begin
             logic [1:0] t;
             if (empty[i]) t = 3;
-            else if (st[i][78:64] == 0 && st[i][63:0] == 0) t = 1;
-            else if (st[i][78:64] == 0 || st[i][78:64] == 15'h7fff || !st[i][63]) t = 2;
+            else if (vst[i][78:64] == 0 && vst[i][63:0] == 0) t = 1;
+            else if (vst[i][78:64] == 0 || vst[i][78:64] == 15'h7fff || !vst[i][63]) t = 2;
             else t = 0;
             tagword[2*i +: 2] = t;
         end
@@ -138,7 +162,7 @@ module p5_fpu
             else if (env_rd_idx == 4) env_rd[31:16] = {5'b0, fpop};
         end
     end
-    assign st_rd = st[phys(st_idx)];
+    assign st_rd = vst[phys(st_idx)];
 
     // ------------------------------------------------------------------
     // Rounding control and precision control
@@ -200,16 +224,17 @@ module p5_fpu
     fstate_t fs;
     logic [7:0] it;
     logic [64:0] dr;                      // partial remainder
-    logic [127:0] feed;                   // dividend bits still to enter
-    logic [127:0] quo;
+    logic [63:0] feed;                    // dividend bits still to enter
+    logic [65:0] quo;
+    logic [7:0] it_n;                     // clocks of this division
     logic [63:0] dvs;
     logic signed [31:0] rexp;
     logic rsign;
     logic [2:0] rdst;                     // ST index of the result
     logic rpop;                           // pop after the result is written
-    logic [255:0] sq_a;                   // square root radicand bits, consumed two at a time
-    logic [131:0] sq_r;                   // root remainder
-    logic [127:0] sq_q;                   // root
+    logic [127:0] sq_a;                   // square root radicand bits, consumed two at a time
+    logic [65:0] sq_r;                    // root remainder
+    logic [64:0] sq_q;                    // root
     logic [63:0] bcd_bin;
     logic [79:0] bcd_digits;
     logic bcd_neg, bcd_min;
@@ -278,11 +303,276 @@ module p5_fpu
         if (op[4]) {msn, mden} = 2'b00;
     end
 
+    // ------------------------------------------------------------------
+    // Pipelined instructions, Intel 241428-003 sec. 3.6
+    //
+    // Here run FADD, FSUB, FMUL, FCOM, FUCOM, FTST (register and real memory
+    // forms), FLD and FILD from memory, FLD ST(i), FLD1, FLDZ, FCHS, FABS, FXCH,
+    // FST ST(i) and FST m32/m64, with their popping forms, when no operand is
+    // a NaN, unsupported or denormal, only loads, copies and compares see
+    // infinities, and the register stack neither over- nor underflows. FDIV and FSQRT on such
+    // operands start here too and finish in the background in the iterative
+    // unit. Every other case goes through `go`, as microcode.
+    //
+    // TOP, the tags, the map and the instruction pointers change in E: from
+    // there on an instruction cannot be stopped. Overflow, underflow and
+    // unmasked precision only change the result and the status word. An
+    // instruction that might do so is unsafe (sec. 3.6.3): it holds the
+    // next one in E until its status is final after ER.
+    typedef enum logic [2:0] {P_NONE, P_COPY, P_F32, P_F64, P_INT, P_ADD, P_MUL, P_COMP} pkind_t;
+    typedef struct packed {
+        logic v, wr, unsafe, pe, c1;     // pe, c1: known in E (FST)
+        logic xch;                       // the FXCH started with it clears C1
+        pkind_t k;
+        logic [2:0] dst;                 // register file index
+        logic [79:0] a, b;
+    } x1_t;
+    typedef struct packed {
+        logic v, wr, unsafe, pe, c1, xch, exact, mul, comp;
+        logic [2:0] dst;
+        logic [79:0] val;                // result that needs no rounding
+        logic [15:0] cc;
+        align_t al;
+        logic s;                         // product
+        logic signed [31:0] e;
+        logic [63:0] ma;
+        logic [31:0] mb;
+        logic [95:0] pl;
+    } x2_t;
+    typedef struct packed {
+        logic v, wr, unsafe, pe, c1, xch, exact, comp;
+        logic [2:0] dst;
+        logic [79:0] val;
+        logic [15:0] cc;
+        u_t u;
+    } wf_t;
+    typedef struct packed {
+        logic v, unsafe, pe, ue, oe, c1, comp;
+        logic [15:0] cc;
+    } er_t;
+    x1_t e1, p1;
+    x2_t e2, p2;
+    wf_t e3, p3;
+    er_t e4, p4;
+    logic bg;                             // the iterative unit works in the background
+    logic [2:0] bg_dst;
+    logic bg_xch;                         // paired with an FXCH
+    logic x_long;                         // FDIV or FSQRT
+
+    function automatic logic late(input pkind_t k);    // result in WF instead of X1
+        late = k == P_INT || k == P_ADD || k == P_MUL;
+    endfunction
+    function automatic logic normal(input logic [79:0] v);
+        normal = v[78:64] != 0 && v[78:64] != 15'h7fff && v[63];
+    endfunction
+    function automatic logic safe_exp(input logic [79:0] v);
+        safe_exp = is_zero(v) || (v[78:64] >= 15'h2001 && v[78:64] <= 15'h5ffd);
+    endfunction
+
+    // X1: conversion of loads, alignment, low half of the product, compare
+    logic [79:0] x1_val;
+    logic [31:0] mul_b;
+    logic [63:0] mul_a;
+    logic [95:0] mul_p;
+    always_comb begin
+        case (p1.k)
+            P_F32: x1_val = from_f32(p1.a[31:0]);
+            P_F64: x1_val = from_f64(p1.a[63:0]);
+            default: x1_val = p1.a;
+        endcase
+        // One 64 x 32 multiplier serves X1 and X2, so a product can start
+        // only every second clock (241430-004 table F-19 note 4).
+        mul_a = p2.v && p2.mul ? p2.ma : p1.a[63:0];
+        mul_b = p2.v && p2.mul ? p2.mb : p1.b[31:0];
+        mul_p = {32'b0, mul_a} * {64'b0, mul_b};
+        e2 = '0;
+        e2.v = p1.v;
+        e2.wr = p1.wr && late(p1.k);
+        e2.unsafe = p1.unsafe;
+        e2.pe = p1.pe;
+        e2.c1 = p1.c1;
+        e2.xch = p1.xch;
+        e2.dst = p1.dst;
+        e2.mul = p1.k == P_MUL && !REF;
+        e2.comp = p1.k == P_COMP;
+        e2.cc = REF ? fcmp(p1.a, p1.b) : ucmp(p1.a, p1.b);
+        e2.exact = p1.k == P_INT || REF;
+        if (p1.k == P_INT) e2.val = from_i64(p1.a[63:0]);
+        else if (REF) e2.val = p1.k == P_MUL ? fmul(p1.a, p1.b, pc, rc) : fadd(p1.a, p1.b, 1'b0, pc, rc);
+        else if (p1.k == P_ADD && is_zero(p1.a) && is_zero(p1.b)) begin
+            e2.exact = 1;
+            e2.val = {p1.a[79] == p1.b[79] ? p1.a[79] : rc == RD, 79'b0};
+        end
+        e2.al = ualign(p1.a, p1.b);
+        e2.s = p1.a[79] ^ p1.b[79];
+        e2.e = 32'(p1.a[78:64]) + 32'(p1.b[78:64]) - 32'sh3ffe;
+        e2.ma = p1.a[63:0];
+        e2.mb = p1.b[63:32];
+        e2.pl = mul_p;
+    end
+    // X2: addition, high half of the product
+    always_comb begin
+        logic [127:0] prod;
+        prod = {mul_p, 32'b0} + {32'b0, p2.pl};
+        e3 = '{v: p2.v, wr: p2.wr, unsafe: p2.unsafe, pe: p2.pe, c1: p2.c1, xch: p2.xch, exact: p2.exact, comp: p2.comp,
+               dst: p2.dst, val: p2.val, cc: p2.cc, u: usum(p2.al, rc)};
+        if (p2.mul) e3.u = '{s: p2.s, e: p2.e, m: prod};
+    end
+    // WF: normalize a product by at most one bit, round, write
+    r80_t wf_r;
+    logic [79:0] wf_val;
+    always_comb begin
+        u_t u;
+        u = p3.u;
+        if (!u.m[127]) begin u.m = u.m << 1; u.e = u.e - 1; end
+        wf_r = round80(u, pc, rc, fpuc[4], fpuc[3]);
+        wf_val = p3.exact ? p3.val : wf_r.v;
+        e4 = '{v: p3.v, unsafe: p3.unsafe, pe: p3.pe, ue: 1'b0, oe: 1'b0, c1: p3.c1, comp: p3.comp, cc: p3.cc};
+        if (p3.wr && !p3.exact) begin
+            e4.pe = wf_r.pe; e4.ue = wf_r.ue; e4.oe = wf_r.oe; e4.c1 = wf_r.up && !p3.xch;
+        end
+    end
+
+    // E: decode, operands through the two bypasses, checks
+    logic [5:0] xop;
+    logic [2:0] xrm, xf3, x_ra, x_rb, x_rd, x_ntop;
+    logic x_arith, x_div, x_sqrt, x_comp, x_push, x_pop, x_pop2, x_isxch, x_st, x_stmem, x_isfsw, x_rdb, x_fset;
+    logic x_wr, x_early, x_unsafe, x_msn, x_mden, x_empty_dst;
+    logic [7:0] x_nempty;
+    logic [79:0] x_a, x_b, x_mv;
+    pkind_t x_k;
+    function automatic logic pending(input logic [2:0] r);  // written in WF, not there yet
+        pending = (p1.v && p1.wr && late(p1.k) && p1.dst == r) || (p2.v && p2.wr && p2.dst == r);
+    endfunction
+    function automatic logic [79:0] operand(input logic [2:0] r);
+        if (p1.v && p1.wr && !late(p1.k) && p1.dst == r) operand = x1_val;            // bypass 1
+        else if (p3.v && p3.wr && p3.dst == r) operand = wf_val;                      // bypass 2
+        else operand = st[r];
+    endfunction
+    logic unsafe_busy, pipe_busy;
+    assign unsafe_busy = (p1.v && p1.unsafe) || (p2.v && p2.unsafe) || (p3.v && p3.unsafe) || (p4.v && p4.unsafe);
+    assign pipe_busy = p1.v || p2.v || p3.v || p4.v;
+    assign idle = fs == S_IDLE && !done && !go && !pipe_busy;
+    rmem_t x_rs;
+    always_comb begin
+        logic ok, reals;
+        xop = {x_opc[10:8], x_opc[5:3]};
+        xrm = x_opc[2:0];
+        xf3 = x_opc[5:3];
+        // forms with two operands: D8, DC, DE and the memory forms D8, DC
+        reals = x_memop ? !xop[3] && !xop[4] : (xop[5:3] == 0 || xop[5:3] == 4 || xop[5:3] == 6) && xf3[2:1] != 1;
+        x_arith = reals && !xf3[1];
+        x_div = reals && xf3[2:1] == 3;
+        x_sqrt = !x_memop && xop == 6'h0f && xrm == 2;
+        x_long = x_div || x_sqrt;
+        x_comp = x_memop ? reals && xf3[2:1] == 1 :
+                 xop == 6'h02 || xop == 6'h03 || xop == 6'h2c || xop == 6'h2d || ((xop == 6'h33 || xop == 6'h15) && xrm == 1) ||
+                 (xop == 6'h0c && xrm == 4);
+        x_isxch = !x_memop && xop == 6'h09;
+        x_st = !x_memop && (xop == 6'h2a || xop == 6'h2b);
+        x_stmem = x_memop && (xop == 6'h0a || xop == 6'h0b || xop == 6'h2a || xop == 6'h2b);
+        x_isfsw = !x_memop && xop == 6'h3c && xrm == 0;
+        x_k = P_NONE;
+        x_push = 0;
+        if (x_memop) case (xop)
+            6'h08: begin x_k = P_F32; x_push = 1; end
+            6'h28: begin x_k = P_F64; x_push = 1; end
+            6'h18, 6'h38, 6'h3d: begin x_k = P_INT; x_push = 1; end
+            default: ;
+        endcase
+        else if (xop == 6'h08 || (xop == 6'h0d && (xrm == 0 || xrm == 6))) begin x_k = P_COPY; x_push = 1; end
+        else if (x_st || (xop == 6'h0c && xrm[2:1] == 0)) x_k = P_COPY;
+        if (x_arith) x_k = xf3 == 1 ? P_MUL : P_ADD;
+        if (x_comp) x_k = P_COMP;
+        x_pop = x_memop ? (x_comp || x_stmem) && xop[0] :
+                (x_comp && (xop[0] && xop != 6'h0c)) || (reals && xop[5:3] == 6) || xop == 6'h2b;
+        x_pop2 = !x_memop && x_comp && (xop == 6'h33 || xop == 6'h15);
+        x_rdb = !x_memop && (reals || xop == 6'h08 || (x_comp && xop != 6'h0c));  // reads ST(i)
+
+        x_ra = map[top];
+        x_rb = map[top + xrm];
+        x_rd = x_push ? map[top - 3'd1] : !x_memop && ((reals && xop[5]) || x_st) ? x_rb : x_ra;
+        x_early = x_k == P_COPY || x_k == P_F32 || x_k == P_F64;
+        x_wr = x_early || late(x_k);
+        x_empty_dst = empty[top + xrm];
+
+        // Memory operand as mconv, msn and mden above, for m32real and m64real
+        x_mv = xop[5] ? from_f64(x_mem) : from_f32(x_mem[31:0]);
+        if (xop[5]) begin
+            x_msn = x_mem[62:52] == 11'h7ff && !x_mem[51] && x_mem[50:0] != 0;
+            x_mden = x_mem[62:52] == 0 && x_mem[51:0] != 0;
+        end else begin
+            x_msn = x_mem[30:23] == 8'hff && !x_mem[22] && x_mem[21:0] != 0;
+            x_mden = x_mem[30:23] == 0 && x_mem[22:0] != 0;
+        end
+        x_a = operand(x_ra);
+        x_b = x_memop ? x_mv : xop == 6'h0c ? 80'b0 : operand(x_rb);
+        if (reals && xf3[2] && xf3[0]) {x_a, x_b} = {x_b, x_a};
+        x_rs = roundmem(st[x_ra], xop[5], rc, fpuc[4], fpuc[3]);
+        x_store = REF ? (xop[5] ? to_f64(st[x_ra], rc) : {32'b0, to_f32(st[x_ra], rc)}) : x_rs.v;
+
+        // Resources
+        x_wait = fs != S_IDLE || done || go || unsafe_busy || (x_isfsw && pipe_busy) ||
+                 ((!x_push && !x_isxch && !x_isfsw) && pending(x_ra)) || (x_rdb && pending(x_rb)) ||
+                 (x_early && pending(x_rd)) || (x_k == P_MUL && p1.v && p1.k == P_MUL) ||
+                 // sec. 3.6.4: FST reads the register file without a bypass
+                 (x_stmem && ((p1.v && p1.wr && p1.dst == x_ra) || (p3.v && p3.wr && p3.dst == x_ra)));
+
+        // Operands
+        ok = !es;
+        if (x_push) ok = ok && empty[top - 3'd1] && !(x_rdb && x_empty_dst);
+        else ok = ok && !empty[top] && !(x_rdb && x_empty_dst);
+        if (x_isxch || (x_st && REF)) ok = ok && !x_empty_dst;
+        if (x_memop && (reals || x_comp || x_k == P_F32 || x_k == P_F64)) ok = ok && !x_msn && !x_mden;
+        if (x_arith) ok = ok && (normal(x_a) || is_zero(x_a)) && (normal(x_b) || is_zero(x_b));
+        if (x_comp) ok = ok && (normal(x_a) || is_zero(x_a) || is_inf(x_a)) && (normal(x_b) || is_zero(x_b) || is_inf(x_b));
+        if (x_div) ok = ok && normal(x_a) && normal(x_b);
+        if (x_sqrt) ok = ok && normal(x_a) && !x_a[79];
+        if (x_stmem) ok = ok && (normal(st[x_ra]) || is_zero(st[x_ra])) &&
+                          (REF || !(x_rs.stop || x_rs.ue || x_rs.oe));
+        x_ok = x_isfsw || ok;
+        x_unsafe = !REF && ((x_arith || x_div) && !(safe_exp(x_a) && safe_exp(x_b)) || ((x_arith || x_long || x_stmem) && !fpuc[5]));
+
+        // Register stack after the instruction
+        x_nempty = empty;
+        x_ntop = top;
+        if (x_st) x_nempty[top + xrm] = 0;
+        if (x_push) begin
+            x_ntop = top - 3'd1;
+            x_nempty[x_ntop] = 0;
+        end else if (x_pop) begin
+            x_nempty[top] = 1;
+            if (x_pop2) x_nempty[top + 3'd1] = 1;
+            x_ntop = top + (x_pop2 ? 3'd2 : 3'd1);
+        end
+        // The set F of sec. 3.6.2, and only when nothing can go wrong with it
+        x_fset = reals || x_comp || x_k == P_F32 || x_k == P_F64 || (!x_memop && (xop == 6'h08 || (xop == 6'h0c && xrm[2:1] == 0)));
+        x_pair = x_fset && !x_unsafe && !x_nempty[x_ntop] && !x_nempty[x_ntop + x_xi];
+    end
+    always_comb begin
+        e1 = '{v: x_fire && !x_long && !x_isfsw, wr: x_wr, unsafe: x_unsafe, pe: x_stmem && x_rs.pe,
+               c1: x_stmem && x_rs.up, xch: x_xch, k: x_k, dst: x_rd, a: x_a, b: x_b};
+        case (x_k)
+            P_F32, P_F64: e1.a = {16'b0, x_mem};
+            P_INT: e1.a = {16'b0, xop == 6'h3d ? x_mem : xop == 6'h18 ? {{32{x_mem[31]}}, x_mem[31:0]} : {{48{x_mem[15]}}, x_mem[15:0]}};
+            P_COPY: if (xop == 6'h08) e1.a = x_b;
+                    else if (xop == 6'h0c) e1.a[79] = !xrm[0] && !x_a[79];
+                    else if (xop == 6'h0d) e1.a = xrm == 0 ? {16'h3fff, 64'h8000000000000000} : 80'b0;
+            P_ADD: if (xf3[2]) e1.b[79] = !x_b[79];
+            default: ;
+        endcase
+    end
+
     task automatic set_st(input logic [2:0] i, input logic [79:0] v);
-        st[top + i] <= v;
+        st[map[top + i]] <= v;
+    endtask
+    // Result of a division or root: background ones know their register.
+    task automatic put(input logic [2:0] i, input logic [79:0] v);
+        if (bg) st[bg_dst] <= v;
+        else set_st(i, v);
     endtask
     task automatic push(input logic [79:0] v);
-        st[top - 3'd1] <= v;
+        st[map[top - 3'd1]] <= v;
         empty[top - 3'd1] <= 0;
         top <= top - 3'd1;
     endtask
@@ -292,7 +582,7 @@ module p5_fpu
             // Reset state. Intel 241430-004 table 4-2 gives FCW 0040h, FSW 0,
             // TW 5555h (all registers valid, +0). ASSUMPTION (measured, spec.md):
             // the reference resets FCW to 0000h; the RTL follows it.
-            for (int i = 0; i < 8; i++) st[i] <= 0;
+            for (int i = 0; i < 8; i++) begin st[i] <= 0; map[i] <= 3'(i); end
             empty <= 8'h00;
             top <= 0;
             fpus <= 0;
@@ -302,12 +592,13 @@ module p5_fpu
             fpip <= 0; fpdp <= 0; fpcs <= 0; fpds <= 0; fpop <= 0;
             fs <= S_IDLE;
             done <= 0;
+            p1 <= '0; p2 <= '0; p3 <= '0; p4 <= '0;
             sval_r <= 0;
             fin_pop <= 0; fin_pop2 <= 0; fin_init <= 0; fin_ip <= 0; fin_dp <= 0;
             lop <= 0; lmem <= 0;
             tr_go <= 0;
             nostore <= 0;
-            xinx <= 0;
+            xinx <= 0; bg <= 0; bg_dst <= 0; bg_xch <= 0;
             xk <= K_ARITH; xalu <= A_ADD; xa <= 0; xb <= 0; xv <= 0; xv1 <= 0; xea <= 0; xeb <= 0; xie <= 0; xde <= 0;
             xuno <= 0; xdst <= 0; xw <= W_NONE; xf <= 0; xsf <= 0; xc1 <= 0; xabort <= 0; xsecond <= 0; xcc <= 0;
             xccm <= 0; xp <= 0; xu <= '0; xu1 <= '0; rm_r <= 0; rm_b <= 0; rm_q <= 0; rm_n <= 0; rm_near <= 0; rm_part <= 0;
@@ -315,6 +606,30 @@ module p5_fpu
         end else begin
             done <= 0;
             tr_go <= 0;
+            // Pipelined instructions
+            p1 <= e1;
+            p2 <= e2;
+            p3 <= e3;
+            p4 <= e4;
+            if (p3.v && p3.wr) st[p3.dst] <= wf_val;
+            if (p1.v && p1.wr && !late(p1.k)) st[p1.dst] <= x1_val;
+            if (p4.v) begin
+                if (REF) begin if (p4.comp) fpus <= (fpus & ~16'h4500) | p4.cc; end
+                else fpus <= (fpus & (p4.comp ? ~16'h4700 : ~16'h0200)) | (p4.comp ? p4.cc : 16'h0) |
+                             {6'b0, p4.c1, 3'b0, p4.pe, p4.ue, p4.oe, 3'b0};
+            end
+            if (x_fire && (!x_isfsw || REF)) begin        // FNSTSW AX keeps the pointers
+                logic [2:0] i, j;
+                top <= x_ntop;
+                empty <= x_nempty;
+                i = x_isxch ? xrm : x_xi;
+                j = x_ntop + i;
+                if (x_isxch || x_xch) begin map[x_ntop] <= map[j]; map[j] <= map[x_ntop]; end
+                fpip <= x_xch ? x_xip : x_ip;
+                fpcs <= x_cs;
+                fpop <= x_xch ? {8'h39, x_xi} : x_opc;
+                if (x_memop) begin fpdp <= x_dp; fpds <= x_ds; end
+            end
             if (env_wr) begin
                 case (env_rd_idx)
                     0: set_fcw(env_wdata[15:0]);
@@ -342,7 +657,7 @@ module p5_fpu
                              else fpds <= env_wdata[15:0];
                 endcase
             end
-            if (st_wr) st[top + st_idx] <= st_wdata;
+            if (st_wr) st[map[top + st_idx]] <= st_wdata;
             if (fin) begin
                 if (fin_init) begin
                     fpus <= 0; top <= 0; fpcs <= 0; fpds <= 0; fpip <= 0; fpdp <= 0; fpop <= 0;
@@ -362,7 +677,8 @@ module p5_fpu
                 fin_pop <= 0; fin_pop2 <= 0; fin_init <= 0;
             end
             case (fs)
-            S_IDLE: if (go && !REF) start_op();
+            S_IDLE: if (x_fire && x_long) start_background();
+            else if (go && !REF) start_op();
             else if (go) begin
                 logic [79:0] ft, a, r;
                 logic [2:0] op1;
@@ -374,6 +690,7 @@ module p5_fpu
                 fin_pop <= 0; fin_pop2 <= 0; fin_init <= 0;
                 fin_ip <= 1;
                 fin_dp <= memop;
+                bg <= 0;
                 fs <= S_DONE;
                 op1 = op[2:0];
                 if (memop) begin
@@ -450,13 +767,13 @@ module p5_fpu
                 end else case (op)
                     6'h08: begin
                         // FLD ST(i): push, then ST0 = old ST(i)
-                        push(st[top + rm]);
+                        push(vst[top + rm]);
                     end
                     6'h09, 6'h29, 6'h39: begin
-                        st[top] <= st[top + rm];
-                        st[top + rm] <= st0;
+                        st[map[top]] <= vst[top + rm];
+                        st[map[top + rm]] <= st0;
                     end
-                    6'h0a: fin_ip <= 0;                                   // FNOP
+                    6'h0a: fin_ip <= 0;                                   // FNOP: as Unicorn, unlike the processor
                     6'h0c: case (rm)
                         0: set_st(0, {!st0[79], st0[78:0]});
                         1: set_st(0, {1'b0, st0[78:0]});
@@ -483,10 +800,10 @@ module p5_fpu
                     6'h0e: case (rm)
                         4: begin                                           // FXTRACT
                             if (st0[78:0] == 0) begin
-                                st[top] <= {1'b1, X_INF[78:0]};
+                                st[map[top]] <= {1'b1, X_INF[78:0]};
                                 push(st0);
                             end else begin
-                                st[top] <= from_i64(64'({49'b0, st0[78:64]}) - 64'd16383);
+                                st[map[top]] <= from_i64(64'({49'b0, st0[78:64]}) - 64'd16383);
                                 push({st0[79], 15'h3fff, st0[63:0]});
                             end
                         end
@@ -517,7 +834,7 @@ module p5_fpu
                         end
                     endcase
                     6'h00, 6'h01, 6'h04, 6'h05, 6'h06, 6'h07: begin
-                        ft = st[top + rm];
+                        ft = vst[top + rm];
                         case (op1)
                             0: set_st(0, fadd(st0, ft, 0, pc, rc));
                             1: set_st(0, fmul(st0, ft, pc, rc));
@@ -529,7 +846,7 @@ module p5_fpu
                     end
                     6'h20, 6'h21, 6'h24, 6'h25, 6'h26, 6'h27,
                     6'h30, 6'h31, 6'h34, 6'h35, 6'h36, 6'h37: begin
-                        a = st[top + rm];
+                        a = vst[top + rm];
                         case (op1)
                             0: set_st(rm, fadd(a, st0, 0, pc, rc));
                             1: set_st(rm, fmul(a, st0, pc, rc));
@@ -541,7 +858,7 @@ module p5_fpu
                         fin_pop <= op[4];
                     end
                     6'h02, 6'h22, 6'h03, 6'h23, 6'h32: begin
-                        fpus <= (fpus & ~16'h4500) | fcmp(st0, st[top + rm]);
+                        fpus <= (fpus & ~16'h4500) | fcmp(st0, vst[top + rm]);
                         fin_pop <= op != 6'h02 && op != 6'h22;
                     end
                     6'h15: begin                                           // FUCOMPP
@@ -564,52 +881,59 @@ module p5_fpu
                     6'h2a: set_st(rm, st0);                                // FST ST(i)
                     6'h2b, 6'h0b, 6'h3a, 6'h3b: begin set_st(rm, st0); fin_pop <= 1; end
                     6'h2c, 6'h2d: begin
-                        fpus <= (fpus & ~16'h4500) | fcmp(st0, st[top + rm]);
+                        fpus <= (fpus & ~16'h4500) | fcmp(st0, vst[top + rm]);
                         fin_pop <= op[0];
                     end
                     6'h38: begin empty[top + rm] <= 1; fin_pop <= 1; end   // FFREEP
-                    6'h3c: ;                                               // FNSTSW AX (core reads fsw)
+                    6'h3c: ;                                               // FNSTSW AX (core reads fsw), likewise
                     default: ;
                 endcase
             end
             S_DIV: begin
-                // Restoring division, one quotient bit per cycle: 128 bits of
-                // num * 2^64 / dvs, where num < dvs * 2^64.
+                // Restoring division of num * 2^64 / dvs, two quotient bits per
+                // clock. The first bit is 1, so p + 1 bits and the remainder
+                // decide the rounding to p bits.
                 logic [64:0] r2;
-                logic qb;
-                r2 = {dr[63:0], feed[127]};
-                qb = r2 >= {1'b0, dvs};
-                dr <= qb ? r2 - {1'b0, dvs} : r2;
-                feed <= {feed[126:0], 1'b0};
-                quo <= {quo[126:0], qb};
-                if (it == 127 && !REF) begin
-                    xu <= '{s: rsign, e: rexp, m: {quo[126:0], qb} | {127'b0, (qb ? r2 - {1'b0, dvs} : r2) != 0 || xinx}};
-                    fs <= S_RND;
-                end else if (it == 127) begin
-                    fs <= S_DONE;
-                    set_st(rdst, rpack(pc, rc, rsign, rexp, quo[126:63],
-                                       {quo[62:0], qb} | {63'b0, (qb ? r2 - {1'b0, dvs} : r2) != 0}));
-                end else it <= it + 1'b1;
+                logic [1:0] qb;
+                logic [127:0] q;
+                r2 = {dr[63:0], feed[63]};
+                qb[1] = r2 >= {1'b0, dvs};
+                if (qb[1]) r2 = r2 - {1'b0, dvs};
+                r2 = {r2[63:0], feed[62]};
+                qb[0] = r2 >= {1'b0, dvs};
+                if (qb[0]) r2 = r2 - {1'b0, dvs};
+                dr <= r2;
+                feed <= {feed[61:0], 2'b0};
+                quo <= {quo[63:0], qb};
+                it <= it - 1'b1;
+                q = it_n == 13 ? {quo[23:0], qb, 102'b0} : it_n == 27 ? {quo[51:0], qb, 74'b0} : {quo[63:0], qb, 62'b0};
+                q[0] = r2 != 0 || xinx;
+                if (it == 1) begin
+                    xu <= '{s: rsign, e: rexp, m: q};
+                    if (REF) put(rdst, rpack(pc, rc, rsign, rexp, q[127:64], q[63:0]));
+                    fs <= REF ? S_DONE : S_RND;
+                end
             end
             S_SQRT: begin
                 // Digit-by-digit square root: two radicand bits per result bit.
-                logic [133:0] r2, t2;
+                // The first of the 65 bits is always 1 and set at the start.
+                logic [67:0] r2, t2;
                 logic qb;
-                r2 = {sq_r, sq_a[255:254]};
-                t2 = {4'b0, sq_q, 2'b01};
+                logic [127:0] root;
+                r2 = {sq_r, sq_a[127:126]};
+                t2 = {1'b0, sq_q, 2'b01};
                 qb = r2 >= t2;
-                sq_r <= qb ? 132'(r2 - t2) : 132'(r2);
-                sq_q <= {sq_q[126:0], qb};
-                sq_a <= {sq_a[253:0], 2'b00};
-                if (it == 127) begin
-                    logic [127:0] root;
-                    root = {sq_q[126:0], qb};
-                    xu <= '{s: 1'b0, e: rexp, m: {root[126:0], (qb ? r2 - t2 : r2) != 0}};
-                    // QEMU: result = (zSig0:zSig1) << 1, zSig1 with a sticky bit
-                    if (REF) set_st(0, rpack(pc, rc, 1'b0, rexp, root[126:63],
-                                    {root[62:0], 1'b0} | {63'b0, (qb ? r2 - t2 : r2) != 0}));
+                if (qb) r2 = r2 - t2;
+                sq_r <= r2[65:0];
+                sq_q <= {sq_q[63:0], qb};
+                sq_a <= sq_a << 2;
+                it <= it - 1'b1;
+                root = {sq_q[63:0], qb, 62'b0, r2 != 0};
+                if (it == 1) begin
+                    xu <= '{s: 1'b0, e: rexp, m: root};
+                    if (REF) put(3'd0, rpack(pc, rc, 1'b0, rexp, root[127:64], root[63:0]));
                     fs <= REF ? S_DONE : S_RND;
-                end else it <= it + 1'b1;
+                end
             end
             S_BCD: begin
                 // Double dabble: 64 shifts of the magnitude into 20 BCD digits.
@@ -626,7 +950,9 @@ module p5_fpu
                     fs <= REF ? S_DONE : S_COM;
                 end else it <= it + 1'b1;
             end
-            S_CHK: check_op();
+            S_CHK: if (!REF) check_op();
+            else if (xalu == A_DIV) start_div(xa, xb, 3'd0, 1'b0);     // background only
+            else start_sqrt(xa);
             S_REM: begin
                 // Restoring division for FPREM and FPREM1: rm_n + 1 quotient bits
                 logic [65:0] r2;
@@ -653,7 +979,7 @@ module p5_fpu
                 if (xsecond) xv1 <= r.v;
                 else xv <= r.v;
                 xf <= xf | {r.pe, r.ue, r.oe, 3'b0};
-                if (!xsecond) xc1 <= r.up;
+                if (!xsecond) xc1 <= r.up && !(bg && bg_xch);
                 xsecond <= xw == W_TWO && !xsecond;
                 fs <= xw == W_TWO && !xsecond ? S_RND : S_COM;
             end
@@ -665,7 +991,7 @@ module p5_fpu
                 if (xabort) begin
                     fin_pop <= 0; fin_pop2 <= 0;
                 end else case (xw)
-                    W_ST: begin set_st(xdst, xv); empty[top + xdst] <= 0; end
+                    W_ST: begin put(xdst, xv); if (!bg) empty[top + xdst] <= 0; end
                     W_PUSH: push(xv);
                     W_TWO: begin set_st(0, xv); empty[top] <= 0; push(xv1); end
                     default: ;
@@ -684,7 +1010,7 @@ module p5_fpu
                     1: begin set_st(1, tr_r0); empty[top] <= 1; top <= top + 3'd1; end
                     default: begin
                         set_st(0, tr_r0);
-                        st[top - 3'd1] <= tr_r1;
+                        st[map[top - 3'd1]] <= tr_r1;
                         empty[top - 3'd1] <= 0;
                         top <= top - 3'd1;
                     end
@@ -700,6 +1026,23 @@ module p5_fpu
         end
     end
 
+    // FDIV and FSQRT started by the pipeline: finite, normal operands, so the
+    // unit cannot find a fault, and the stack has been updated already.
+    task automatic start_background;
+        bg <= 1;
+        bg_dst <= x_rd;
+        bg_xch <= x_xch;
+        xinx <= 0;
+        xk <= K_ARITH; xalu <= x_div ? A_DIV : A_SQRT;
+        xa <= x_a; xb <= x_div ? x_b : 80'b0;
+        xea <= 0; xeb <= 0; xie <= 0; xde <= 0; xuno <= 0;
+        xdst <= 0; xw <= W_ST;
+        xf <= 0; xsf <= 0; xc1 <= 0; xabort <= 0; xsecond <= 0;
+        xcc <= 0; xccm <= 0;
+        xp <= pc;
+        fs <= S_CHK;
+    endtask
+
     // REF = 0: read the operands.
     task automatic start_op;
         logic [2:0] f;
@@ -713,7 +1056,7 @@ module p5_fpu
         xinx <= 0;
         xk <= K_ARITH; xalu <= A_ADD;
         xa <= st0; xea <= empty[top];
-        xb <= st[top + rm]; xeb <= empty[top + rm];
+        xb <= vst[top + rm]; xeb <= empty[top + rm];
         xie <= 0; xde <= 0; xuno <= 0;
         xdst <= 0;
         xw <= W_ST;
@@ -721,6 +1064,7 @@ module p5_fpu
         xcc <= 0; xccm <= 0;
         xp <= pc;
         xu <= '0;
+        bg <= 0;
         fs <= S_CHK;
         if (memop && !op[3]) begin
             // ST0 with a memory operand: 0 ADD 1 MUL 2 COM 3 COMP 4 SUB 5 SUBR 6 DIV 7 DIVR
@@ -768,7 +1112,7 @@ module p5_fpu
                 // ST0 op ST(i), or the reverse operand order into ST(i)
                 xalu <= f == 1 ? A_MUL : f == 0 ? A_ADD : f[1] ? A_DIV : A_SUB;
                 if (f[0] && f[2]) begin
-                    xa <= st[top + rm]; xea <= empty[top + rm];
+                    xa <= vst[top + rm]; xea <= empty[top + rm];
                     xb <= st0; xeb <= empty[top];
                 end
                 if (op[5]) xdst <= rm;
@@ -781,7 +1125,7 @@ module p5_fpu
                 fin_pop <= op[0] || op == 6'h32;
                 fin_pop2 <= op == 6'h33 || op == 6'h15;
             end
-            6'h08: begin xk <= K_PUSH; xw <= W_PUSH; xa <= st[top + rm]; xea <= empty[top + rm]; end
+            6'h08: begin xk <= K_PUSH; xw <= W_PUSH; xa <= vst[top + rm]; xea <= empty[top + rm]; end
             6'h09, 6'h29, 6'h39: begin xk <= K_XCH; xw <= W_NONE; end
             6'h0c: case (rm)
                 0, 1: xk <= K_MOVE;
@@ -837,7 +1181,7 @@ module p5_fpu
             end
             6'h28, 6'h38: begin empty[top + rm] <= 1; fpus <= fpus & ~16'h0200; fin_pop <= op[4]; fs <= S_DONE; end    // FFREE, FFREEP
             6'h2a, 6'h2b, 6'h0b, 6'h3a, 6'h3b: begin xk <= K_MOVE; xdst <= rm; fin_pop <= op != 6'h2a; end
-            default: begin fin_ip <= op != 6'h0a; fs <= S_DONE; end          // FNOP, FNSTSW AX
+            default: begin fin_ip <= op != 6'h3c; fs <= S_DONE; end          // FNOP, FNSTSW AX
         endcase
     endtask
     task automatic start_trans;
@@ -1145,8 +1489,8 @@ module p5_fpu
             xabort <= stop;
             fs <= rounds ? S_RND : ie || ze ? S_COM : nx;
             if (xk == K_XCH) begin
-                st[top] <= xeb ? X_NAN : xb;
-                st[top + lop[2:0]] <= xea ? X_NAN : xa;
+                st[map[top]] <= xeb ? X_NAN : xb;
+                st[map[top + lop[2:0]]] <= xea ? X_NAN : xa;
                 empty[top] <= 0;
                 empty[top + lop[2:0]] <= 0;
             end
@@ -1154,25 +1498,26 @@ module p5_fpu
     endtask
     task automatic start_quotient(input u_t a, input u_t b);
         logic lt;
-        logic [127:0] num;
+        logic [7:0] n;
         lt = a.m[127:64] < b.m[127:64];
-        num = lt ? {a.m[127:64], 64'b0} : {1'b0, a.m[127:64], 63'b0};
-        dr <= {1'b0, num[127:64]};
-        feed <= {num[63:0], 64'b0};
+        dr <= {1'b0, lt ? a.m[127:64] : {1'b0, a.m[127:65]}};
+        feed <= {!lt && a.m[64], 63'b0};
         dvs <= b.m[127:64];
         quo <= 0;
         rexp <= a.e - b.e + (lt ? 32'sh3ffe : 32'sh3fff);
         rsign <= a.s ^ b.s;
-        it <= 0;
+        n = REF || xp == 2 ? 8'd33 : xp == 1 ? 8'd27 : 8'd13;
+        it <= n;
+        it_n <= n;
     endtask
     task automatic start_root(input u_t a);
         logic [127:0] rad;
+        rad = {a.m[127:64], 64'b0} >> a.e[0];
         rexp <= ((a.e - 32'sh3fff) >>> 1) + 32'sh3fff;
-        rad = {a.m[127:64], 64'b0} >> (2 + a.e[0]);
-        sq_a <= {rad, 128'b0};
-        sq_r <= 0;
-        sq_q <= 0;
-        it <= 0;
+        sq_a <= rad << 2;
+        sq_r <= {64'b0, rad[127:126]} - 66'd1;
+        sq_q <= 65'd1;
+        it <= 8'd64;
     endtask
 
     // floatx80_div special cases; the general case starts S_DIV.
@@ -1180,7 +1525,6 @@ module p5_fpu
         logic signed [31:0] ae, be;
         logic [63:0] as_, bs;
         logic zs;
-        logic [6:0] n;
         as_ = a[63:0]; bs = b[63:0];
         ae = a[78:64]; be = b[78:64];
         zs = a[79] ^ b[79];
@@ -1201,22 +1545,7 @@ module p5_fpu
         else if (be == 0 && bs == 0) set_st(dst, (ae == 0 && as_ == 0) ? X_NAN : {zs, X_INF[78:0]});
         else if (ae == 0 && as_ == 0) set_st(dst, {zs, 79'b0});
         else begin
-            logic signed [31:0] ze;
-            logic [127:0] num;
-            if (be == 0) begin n = clz64(bs); bs = bs << n; be = 32'sd1 - n; end
-            if (ae == 0) begin n = clz64(as_); as_ = as_ << n; ae = 32'sd1 - n; end
-            ze = ae - be + 32'sh3ffe;
-            num = {as_, 64'b0};
-            if (bs <= as_) begin num = num >> 1; ze = ze + 1; end
-            // Quotient bits of num * 2^64 / bs: the dividend is num (128 bits)
-            // followed by 64 zero bits, so 128 quotient bits come out.
-            dr <= {1'b0, num[127:64]};
-            feed <= {num[63:0], 64'b0};
-            dvs <= bs;
-            quo <= 0;
-            rexp <= ze;
-            rsign <= zs;
-            it <= 0;
+            start_quotient(u80(a), u80(b));
             fs <= S_DIV;
         end
     endtask
@@ -1225,8 +1554,6 @@ module p5_fpu
     task automatic start_sqrt(input logic [79:0] a);
         logic signed [31:0] ae;
         logic [63:0] s;
-        logic [6:0] n;
-        logic [127:0] rad;
         s = a[63:0];
         ae = a[78:64];
         if (bad_enc(a)) set_st(0, X_NAN);
@@ -1237,18 +1564,51 @@ module p5_fpu
             if (!(ae == 0 && s == 0)) set_st(0, X_NAN);
         end else if (ae == 0 && s == 0) set_st(0, 80'b0);
         else begin
-            if (ae == 0) begin n = clz64(s); s = s << n; ae = 32'sd1 - n; end
-            rexp <= ((ae - 32'sh3fff) >>> 1) + 32'sh3fff;
-            // QEMU: (aSig0:aSig1) = aSig >> (2 + (aExp & 1)) as a 128-bit value;
-            // the result is floor(sqrt(that * 2^128)) shifted left by one.
-            rad = {s, 64'b0} >> (2 + ae[0]);
-            sq_a <= {rad, 128'b0};
-            sq_r <= 0;
-            sq_q <= 0;
-            it <= 0;
+            start_root(u80(a));
             fs <= S_SQRT;
         end
     endtask
+`ifdef FORMAL
+    // Control of the pipeline, for any data (formal/p5_fpu_pipe.sby): the core
+    // starts instructions only as x_wait, x_ok and x_pair allow, and uses the
+    // sequential interface only while the pipeline is empty.
+    logic f_past = 0;
+    always_ff @(posedge clk) f_past <= 1;
+    always_comb begin
+        if (!f_past) assume (!rst_n);
+        assume (!x_fire || (!x_wait && x_ok));
+        assume (!x_xch || (x_fire && x_pair));
+        assume ({2'b0, go} + {2'b0, fin} + {2'b0, x_fire} + {2'b0, env_wr} + {2'b0, st_wr} <= 3'd1);
+        assume (!(go || fin || env_wr || st_wr) || (fs == S_IDLE && !pipe_busy && !done));
+    end
+    function automatic logic f_perm(input logic [7:0][2:0] m);
+        logic [7:0] u;
+        u = 0;
+        for (int i = 0; i < 8; i++) u[m[i]] = 1;
+        f_perm = &u;
+    endfunction
+    logic f_early, f_late;
+    assign f_early = p1.v && p1.wr && !late(p1.k);
+    assign f_late = p3.v && p3.wr;
+    always_ff @(posedge clk) if (f_past && rst_n) begin
+        a_map: assert (f_perm(map));
+        // One write per register and clock, and no early write passes a late one.
+        // Two late writes to one register are in order (FADDP ST(0), then FILD).
+        a_ports: assert (!(f_early && f_late && p1.dst == p3.dst));
+        a_order: assert (!(f_early && p2.v && p2.wr && p2.dst == p1.dst));
+        // The iterative unit works on a register nobody else writes
+        a_long: assert (!(bg && fs != S_IDLE && ((p1.v && p1.wr && p1.dst == bg_dst) || pending(bg_dst) ||
+                                                (f_late && p3.dst == bg_dst))) || fs == S_CHK);
+        a_multiplier: assert (!(p1.v && p1.k == P_MUL && p2.v && p2.mul));
+        // Nothing follows an unsafe instruction before its status is final
+        a_unsafe: assert (!((p2.v && p2.unsafe && p1.v) || (p3.v && p3.unsafe && (p1.v || p2.v)) ||
+                            (p4.v && p4.unsafe && (p1.v || p2.v || p3.v))));
+        a_sequential: assert (fs == S_IDLE || bg || !pipe_busy);
+        c_full: cover (p1.v && p2.v && p3.v && p4.v);
+        c_long: cover (bg && fs == S_DIV && pipe_busy);
+        c_xch: cover (map[0] != 0 && f_early && f_late);
+    end
+`endif
 endmodule
 /* verilator lint_on BLKSEQ */
 /* verilator lint_on UNUSEDSIGNAL */

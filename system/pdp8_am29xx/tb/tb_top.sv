@@ -6,7 +6,10 @@
 //   +trace=<path>   per-instruction architectural trace (pc ac l)
 //   +tty=<path>     printer output bytes
 //   +ptp=<path>     punch output bytes
-//   +kb=<path>      keyboard input bytes
+//   +kb=<path>      keyboard input bytes; 0x01 prompt 0x02 records make the
+//                   typist wait for the prompt (+kbgap=N cycles between keys,
+//                   +kbdone=N stop N cycles after the last key)
+//   +lsr=<path>     ASR-33 low-speed reader tape, through the keyboard interface
 //   +ptr=<path>     paper-tape reader input bytes
 //   +maxcyc=<n>     watchdog
 //   +dt0=<hex> / +dt0out=<hex>  DECtape unit 0 image (12-bit words, 1474x129)
@@ -113,14 +116,18 @@ module tb_top;
   end
 
   // ---- DECtape model (12b format: 1474 blocks x 129 words, unit 0)
-  logic        dt_att = 1'b0;
-  logic [17:0] dt_addr;
+  // Units 0-7: +dtN=hex attaches unit N, +dtNout=hex writes it back,
+  // +dtwlk=MASK write-locks units (bit N = unit N).
+  localparam int DTW = 190146;
+  logic [7:0]  dt_att = 8'd0, dt_wlk = 8'd0;
+  logic [20:0] dt_addr;
   logic [11:0] dt_wdata, dt_rdata;
   logic        dt_we;
-  logic [11:0] dtmem [0:190145];
+  logic [11:0] dtmem [0:8*DTW-1];
+  logic [11:0] dtone [0:DTW-1];
   string       dt_path, dto_path;
-  assign dt_rdata = (dt_addr < 18'd190146) ? dtmem[dt_addr] : 12'd0;
-  always @(posedge clk) if (dt_we && dt_addr < 18'd190146) dtmem[dt_addr] <= dt_wdata;
+  assign dt_rdata = (dt_addr < 21'(8 * DTW)) ? dtmem[dt_addr] : 12'd0;
+  always @(posedge clk) if (dt_we && dt_addr < 21'(8 * DTW)) dtmem[dt_addr] <= dt_wdata;
 
   logic        load_we;
   logic [11:0] load_addr, load_data;
@@ -150,7 +157,7 @@ module tb_top;
       .mt_tape_len_o(mt_len), .mt_tape_ack_i(mt_ack), .mt_tape_res_i(mt_res),
       .mt_tape_rlen_i(mt_rlen), .mt_tape_eot_i(mt_eot), .mt_tape_addr_o(mt_addr),
       .mt_tape_wdata_o(mt_wdata), .mt_tape_we_o(mt_we), .mt_tape_rdata_i(mt_rdata),
-      .dt_att_i(dt_att), .dt_media_addr_o(dt_addr), .dt_media_rdata_i(dt_rdata),
+      .dt_att_i(dt_att), .dt_wlk_i(dt_wlk), .dt_media_addr_o(dt_addr), .dt_media_rdata_i(dt_rdata),
       .dt_media_wdata_o(dt_wdata), .dt_media_we_o(dt_we),
       .clk_tick_i(clk_tick), .lpt_data_o(lpt_data), .lpt_valid_o(lpt_valid),
       .load_we_i(load_we), .load_addr_i(load_addr), .load_data_i(load_data),
@@ -177,9 +184,35 @@ module tb_top;
   longint nrows = 0, tmax = 64'h7fffffffffffffff;
   int last_pc = 0;
   string prog_path, trace_path, tty_path, ptp_path, kb_path, ptr_path;
-  int    start_addr, maxcyc, switch_value;
+  int    start_addr, switch_value;
+  longint maxcyc;
   int    kb_len, ptr_len, kb_pos, ptr_pos;
-  int    cycles, running_seen;
+  // Typist model (+kbgap=N): at most one keyboard character every N cycles
+  // (an ASR-33 sends ten a second). A byte 0x01 in the keyboard file starts a
+  // prompt that runs to the next 0x02: typing pauses until the teleprinter's
+  // last output characters (parity bit dropped) match it, as a person waits
+  // for FOCAL's '*' or a program's question before typing the next line.
+  int    kb_gap, kb_wait, kb_done_n, kb_done_c;
+  bit    kb_raw;   // +lsr: ASR-33 low-speed reader tape, no prompt records
+  logic [7:0] out_hist[0:31];
+  function automatic bit prompt_seen(int at);
+    int e, n;
+    e = at + 1;
+    while (e < kb_len && kb_mem[e] != 8'h02) e++;
+    n = e - at - 1;
+    if (n > 32) return 1'b0;
+    for (int k = 0; k < n; k++)
+      if (out_hist[32 - n + k] != (kb_mem[at + 1 + k] & 8'h7f)) return 1'b0;
+    return 1'b1;
+  endfunction
+  function automatic int prompt_end(int at);
+    int e;
+    e = at + 1;
+    while (e < kb_len && kb_mem[e] != 8'h02) e++;
+    return e + 1;
+  endfunction
+  longint cycles;
+  int    running_seen;
   bit    tracing;
   int    tf, ttyf, ptpf;
   int    i, code;
@@ -209,10 +242,18 @@ module tb_top;
       mt_att = 1'b1;
       if ($value$plusargs("mt0len=%d", tl)) tape_end = tl;
     end
-    for (int q = 0; q < 190146; q++) dtmem[q] = 12'd0;
-    if ($value$plusargs("dt0=%s", dt_path)) begin
-      $readmemh(dt_path, dtmem);
-      dt_att = 1'b1;
+    for (int q = 0; q < 8 * DTW; q++) dtmem[q] = 12'd0;
+    for (int u = 0; u < 8; u++) begin
+      if ($value$plusargs($sformatf("dt%0d=%%s", u), dt_path)) begin
+        for (int q = 0; q < DTW; q++) dtone[q] = 12'd0;
+        $readmemh(dt_path, dtone);
+        for (int q = 0; q < DTW; q++) dtmem[u * DTW + q] = dtone[q];
+        dt_att[u] = 1'b1;
+      end
+    end
+    begin
+      int wl;
+      if ($value$plusargs("dtwlk=%d", wl)) dt_wlk = 8'(wl);
     end
     lptf = 0;
     if ($value$plusargs("lpt=%s", lpt_path)) lptf = $fopen(lpt_path, "w");
@@ -220,7 +261,13 @@ module tb_top;
     if (!$value$plusargs("ptp=%s", ptp_path)) ptp_path = "ptp.bin";
     kb_len = 0;
     ptr_len = 0;
-    if ($value$plusargs("kb=%s", kb_path)) begin
+    // +lsr=FILE: the ASR-33's own low-speed reader. Its frames reach the
+    // processor through the keyboard interface (device 03), one per read,
+    // exactly as typed characters do; unlike +kb the file has no prompt
+    // records, so every byte value is tape data.
+    kb_raw = 0;
+    if ($value$plusargs("lsr=%s", kb_path)) kb_raw = 1;
+    if (kb_raw || $value$plusargs("kb=%s", kb_path)) begin
       code = $fopen(kb_path, "rb");
       while (!$feof(code)) begin
         i = $fgetc(code);
@@ -239,6 +286,11 @@ module tb_top;
     if (!$value$plusargs("start=%d", start_addr)) start_addr = 0;
     if (!$value$plusargs("sw=%d", switch_value)) switch_value = 0;
     if (!$value$plusargs("maxcyc=%d", maxcyc)) maxcyc = 200000;
+    if (!$value$plusargs("kbgap=%d", kb_gap)) kb_gap = 0;
+    if (!$value$plusargs("kbdone=%d", kb_done_n)) kb_done_n = 0;
+    kb_done_c = 0;
+    kb_wait = 0;
+    for (int k = 0; k < 32; k++) out_hist[k] = 8'h00;
 
     $readmemh(prog_path, prog);
 
@@ -287,6 +339,15 @@ module tb_top;
       cycles = cycles + 1;
       if (lamp_run === 1'b1) running_seen = 1;
       if (running_seen != 0 && lamp_run === 1'b0) break;
+      // +kbdone=N: stop N cycles after the keyboard file is used up (for
+      // programs such as FOCAL that wait for input instead of halting).
+      if (kb_done_n > 0 && kb_len > 0 && kb_pos >= kb_len) begin
+        if (kb_done_c >= kb_done_n) begin
+          $display("PASS: keyboard input done; stopped after %0d cycles", cycles);
+          break;
+        end
+        kb_done_c = kb_done_c + 1;
+      end
     end
 
     if (cycles >= maxcyc)
@@ -294,12 +355,17 @@ module tb_top;
     else
       $display("PASS: stopped after %0d cycles", cycles);
     $display("LAST rows=%0d pc=%0d", nrows, last_pc);
+    $display("HALTSTATE ac=%0d l=%0d", dbg_ac, dbg_l);
     $fclose(tf); $fclose(ttyf); $fclose(ptpf);
     if (lptf != 0) $fclose(lptf);
     if ($value$plusargs("memout=%s", memo_path)) $writememh(memo_path, dut.u_core.mem);
     if ($value$plusargs("mt0out=%s", mto_path)) $writememh(mto_path, tapemem);
     if (mt_att) $display("MTEND %0d", tape_end);
-    if ($value$plusargs("dt0out=%s", dto_path)) $writememh(dto_path, dtmem);
+    for (int u = 0; u < 8; u++)
+      if ($value$plusargs($sformatf("dt%0dout=%%s", u), dto_path)) begin
+        for (int q = 0; q < DTW; q++) dtone[q] = dtmem[u * DTW + q];
+        $writememh(dto_path, dtone);
+      end
     if ($value$plusargs("rk0out=%s", rko_path)) $writememh(rko_path, rkmem);
     if ($value$plusargs("rx0out=%s", rxo_path)) $writememh(rxo_path, rxmem);
     $finish;
@@ -314,14 +380,26 @@ module tb_top;
   end
 
   always @(posedge clk) begin
+    if (kb_take) begin
+      // A prompt counts only if printed after the last keystroke.
+      for (int k = 0; k < 32; k++) out_hist[k] <= 8'h00;
+    end else if (tty_valid) begin
+      for (int k = 0; k < 31; k++) out_hist[k] <= out_hist[k + 1];
+      out_hist[31] <= tty_data & 8'h7f;
+    end
     if (tty_valid) $fwrite(ttyf, "%c", tty_data);
     if (ptp_valid) $fwrite(ptpf, "%c", ptp_data);
-    if (kb_take && kb_pos < kb_len) kb_pos <= kb_pos + 1;
+    if (!kb_raw && kb_pos < kb_len && kb_mem[kb_pos] == 8'h01) begin
+      if (prompt_seen(kb_pos)) kb_pos <= prompt_end(kb_pos);
+    end else if (kb_take && kb_pos < kb_len) begin
+      kb_pos <= kb_pos + 1;
+      kb_wait <= kb_gap;
+    end else if (kb_wait > 0) kb_wait <= kb_wait - 1;
     if (ptr_take && ptr_pos < ptr_len) ptr_pos <= ptr_pos + 1;
   end
 
   always_comb begin
-    if (kb_pos < kb_len) begin
+    if (kb_pos < kb_len && (kb_raw || kb_mem[kb_pos] != 8'h01) && kb_wait == 0) begin
       kb_valid = 1'b1;
       kb_data  = kb_mem[kb_pos];
     end else begin

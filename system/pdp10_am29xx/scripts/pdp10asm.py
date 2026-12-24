@@ -7,10 +7,13 @@ Syntax:
     START GO            start address of the image (also END GO)
     TAG: MOVE 1,@X(2)   label, then OP AC,@E(X); AC, @ and (X) are optional
     CONO PI,200         I/O instructions name a device (APR PI TTY PTR PTP
-                        CLK or a number) in place of the AC
+                        LPT DTC DTS DP CLK or a number) in place of the AC
     HALT .              JRST 4, (also JRSTF, JEN)
     XWD L,R             data words; a bare expression is a data word too
     EXP A,B,C
+    ASCIZ "text"        7-bit characters, five to a word from the left,
+                        then a zero character (ASCII: no zero); \\t \\r
+                        \\n \\f and \\ooo escapes, no ";" in the text
     POINT S,Y,P         byte pointer, P the position of the byte's
                         rightmost bit (omitted: 36, before bit 0)
     FLT -1.5            KA10 single-precision floating constant
@@ -85,7 +88,7 @@ IOS = {"BLKI": 0, "DATAI": 1, "BLKO": 2, "DATAO": 3, "CONO": 4, "CONI": 5,
 ALIAS = {"HALT": (0o254, 4), "JRSTF": (0o254, 2), "JEN": (0o254, 0o12),
          "JOV": (0o255, 0o10), "JCRY0": (0o255, 4), "JCRY1": (0o255, 2),
          "JCRY": (0o255, 6), "JFOV": (0o255, 1)}
-DEVICES = {"APR": 0, "PI": 4, "PTP": 0o100, "PTR": 0o104, "TTY": 0o120, "CTY": 0o120,
+DEVICES = {"APR": 0, "PI": 4, "PTP": 0o100, "PTR": 0o104, "TTY": 0o120, "CTY": 0o120, "LPT": 0o124, "DTC": 0o320, "DTS": 0o324, "DP": 0o250,
            "CLK": 0o70}
 
 
@@ -179,6 +182,22 @@ class Asm:
             return [((self.value(l, final) & 0o777777) << 18) | (self.value(r, final) & 0o777777)]
         if mnem == "EXP":
             return [self.value(t, final) & M36 for t in rest.split(",")]
+        if mnem in ("ASCII", "ASCIZ"):
+            m = re.fullmatch(r'\s*"(.*)"\s*', rest)
+            if not m:
+                raise ValueError("expected a quoted string")
+            text = re.sub(r"\\([0-7]{1,3})", lambda g: chr(int(g.group(1), 8)), m.group(1))
+            text = text.replace("\\t", "\t").replace("\\r", "\r").replace("\\n", "\n")
+            text = text.replace("\\f", "\f")
+            codes = [ord(c) & 0o177 for c in text] + ([0] if mnem == "ASCIZ" else [])
+            codes += [0] * (-len(codes) % 5)
+            out = []
+            for i in range(0, len(codes), 5):
+                w = 0
+                for c in codes[i:i + 5]:
+                    w = (w << 7) | c
+                out.append(w << 1)
+            return out
         if mnem == "FLT":
             return [flt(float(t)) for t in rest.split(",")]
         if mnem == "POINT":

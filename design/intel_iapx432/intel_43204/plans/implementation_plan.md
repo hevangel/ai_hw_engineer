@@ -1,6 +1,6 @@
 # Implementation Plan: intel_43204
 
-**Status: stages 0 and 1 done, the others planned.** Stages are ordered so that each one uses only settled parts of the [specification](../spec/spec.md), and so that a single BIU talks to the real 43205 as early as possible (stage 4). J numbers refer to the specification's ledger. A stage is done when its checks run in `scripts/run_all.sh`.
+**Status: all stages done.** Results and gaps are in the [report](../report/final_report.md). Stages 4 to 7 and 9 were tested with one joint test instead of one test per stage. Stages are ordered so that each one uses only settled parts of the [specification](../spec/spec.md), and so that a single BIU talks to the real 43205 as early as possible (stage 4). J numbers refer to the specification's ledger. A stage is done when its checks run in `scripts/run_all.sh`.
 
 | Stage | Module | Content | Depends on |
 | --- | --- | --- | --- |
@@ -16,7 +16,7 @@
 | 7 | `intel_43204_checker` | FRC, buffer check, Test Detection (1B) | J12 |
 | 7 | Changes to `bus` and `arbiter` | Married pairs: alternating roles, logical ID, Clear PU (18) | J22 |
 | 8 | `intel_43204` | Top level with the documented pads | J19 |
-| 9 | Joint system test | Two processors, two buses, BIUs and MCUs with their pads, bus and module failures | All above |
+| 9 | Joint system test | Three processor modules, four buses, BIUs and MCUs with their pads, bus and module failures | All above |
 
 ## Stage 0: specification additions
 
@@ -50,9 +50,9 @@ These stay in `../intel_43205/src`, with one copy, and the scripts here refer to
 
 | Module | Use here |
 | --- | --- |
-| `intel_43205_bus_monitor` | Message framing, order of replies, timeout, parity. It needs new outputs: a grant is waiting, a request or notification may start |
+| `intel_43205_bus_monitor` | Message framing, order of replies, timeout, parity. It got new outputs: a grant is waiting, a request or notification may start |
 | `intel_43205_report_line` | As it is, once for BERL and once for MERL |
-| `intel_43205_bus_switch` | Needs a SPARE input (J1). The MCU ties it to 0 |
+| `intel_43205_bus_switch` | Got a SPARE input (J1). The MCU ties it to 0 |
 
 `regs`, `errors` and `checker` are written anew. The register sets, report causes and pins differ, and the BIU repeats reports on MERL where the MCU only listens.
 

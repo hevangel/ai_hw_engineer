@@ -28,7 +28,9 @@
   localparam logic [4:0] D_IMM = 5'd13;
   localparam logic [4:0] D_STATUS = 5'd14;
   localparam logic [4:0] D_DEVDATA = 5'd15;
-  localparam logic [4:0] D_EPC = 5'd16;     // OV'PC break word
+  localparam logic [4:0] D_EPC = 5'd16;     // OV'EXT'PC break word (SIMH EPC_WORD)
+  localparam logic [4:0] D_EA = 5'd17;      // effective address {bank, IR<11:0>}
+  localparam logic [4:0] D_IMMB = 5'd18;    // {PC bank, imm<11:0>} (CAL)
   // D_STATUS = sequence-break block address 4*level + imm<1:0>
 
   // Microcode conditions. Must match scripts/ucasm.py `CC`.
@@ -63,7 +65,7 @@
   localparam logic [4:0] CC_HALTED = 5'd28;
   localparam logic [4:0] CC_RESULT_ZERO = 5'd29;
   localparam logic [4:0] CC_IR_A12 = 5'd30;
-  localparam logic [4:0] CC_ALWAYS = 5'd31;
+  localparam logic [4:0] CC_DRP_HOLD = 5'd31;   // Type 23 drum due or moving (was ALWAYS)
 
   // Slice register-file words. Must match scripts/ucasm.py `REG`.
   localparam logic [3:0] REG_AC = 4'd0;

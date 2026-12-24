@@ -26,6 +26,23 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-24 - Pentium FPU: instruction pointer of FNOP and FNSTSW AX](2026-12-24-p5-fip-fnop-fnstsw.md)
+  FNOP kept the x87 instruction pointer and FNSTSW AX changed it, the reverse of the processor. Unicorn has the same error, and no other check looked at FIP.
+- [2026-12-24 - AMD K5: a user program could stop the processor; x87 exceptions were tested only when masked](2026-12-24-amd-k5-unmasked-exceptions-and-user-fetch.md)
+- [2026-12-23 - PDP-1 assembler encoded shift counts wrongly](2026-12-23-pdp1asm-shift-count-encoding.md)
+  `pdp1asm.py` wrote popcount(n) into the shift field instead of n ones, so multi-step shifts ran one or two steps. RTL and SIMH ran the same image and agreed; a paper-tape round trip checked against frames predicted from the input tape exposed it.
+- [2026-12-23 - AMD K5: a locked operand in two cache lines was not atomic and could stop the processor](2026-12-23-amd-k5-split-locked-access.md)
+- [2026-12-23 - AMD K5: an interrupt during a misaligned load stopped the processor](2026-12-23-amd-k5-interrupt-split-load-deadlock.md)
+- [2026-12-23 - AMD K5: instructions ran from a line that a retired store was about to change](2026-12-23-amd-k5-self-modifying-code.md)
+- [2026-12-23 - AMD K5: every cacheable-type read enabled all eight bytes](2026-12-23-amd-k5-read-byte-enables.md)
+  Doom's border was drawn wrong through the VGA latches. The program's data
+  was right, and no check looked at which bytes BE# named.
+- [2026-12-23 - AMD K5: a prefetch line was written back over another line's cache way](2026-12-23-amd-k5-icache-way-reuse.md)
+  DOS/4GW took a general protection fault on a plain jump because the
+  instruction cache returned another line. The system programs ran from
+  uncacheable ROM, so they hardly used that cache.
+- [2026-12-23 - 43205: a repeated Force Bad ECC request shut down healthy memory](2026-12-23-intel43205-repeated-force-bad-ecc.md)
+  The chip took its own mark for damage. Found when the real 43204 was connected; the modelled BIU had never repeated this request.
 - [2026-12-23 - Datapoint 2200: DECK READY followed the manual, not the drawing](2026-12-23-datapoint-2200-tape-ready.md)
   Datapoint's TAPTIM cassette hung after a rewind. The tests repeated a sentence of the manual that the original drawing contradicts.
 - [2026-12-23 - Z80: interrupt taken straight after EI when the bus stalls](2026-12-23-z80-ei-delay-stalled-bus.md)
@@ -48,6 +65,18 @@ author is the same agent in every session — the useful question is never
   evaluation in which the read latches reopened, and a test-fixture hold
   adapter had hidden the race from the Am2901's own suite. Q now has a
   master latch, and a new race test covers it.
+- [2026-12-14 - PDP-1: check-status showed "break on" for a request](2026-12-14-pdp1-cks-sequence-break-bit.md)
+  CKS bit 6 was enable OR request OR in progress, so a device completion with
+  the break system off showed it on; SIMH shows the enable alone. Found by the
+  new check-status test, which reads CKS after every completion.
+- [2026-12-14 - PDP-8 TC08: units test passed while its last read never ran](2026-12-14-pdp8-tc08-units-test-ran-to-tape-end.md)
+  A search for block 2 from rest could never succeed (acceleration passes
+  blocks 0-2); RTL and SIMH ran to the tape end alike, so the comparison
+  passed. Device tests now require the halt at the program's final HLT.
+- [2026-12-14 - PDP-10 KA10: a misdiagnosed SIMH flake and DATAO one count early](2026-12-14-pdp10-device-timing-oracle.md)
+  A retry loop absorbed SIMH's late-event catch-up bug and hid a DATAO
+  timing fault until the paper tape and LP10 tests exposed both; the oracle
+  is now a pinned, patched SIMH build.
 - [2026-12-14 - PDP-11: device DONE one instruction early at the end of a wait](2026-12-14-pdp11-device-wait-edge.md)
 - [2026-12-14 - PDP-11: regression log truncated by `tee /dev/stderr`](2026-12-14-pdp11-regression-log-truncation.md)
   Adding the LP11 showed polls through a 100-count wait seeing DONE one
@@ -64,6 +93,9 @@ author is the same agent in every session — the useful question is never
   but never sets IORS bit 7, and the RTL had copied SIMH.
 - [2026-12-09 - x87 core: FYL2X lost precision for arguments just below 1.0](2026-12-09-x87-fyl2x-near-one-cancellation.md)
   Paranoia's `X^((X+1)/(X-1))` test found a `1.18e-2` error because `FYL2X` normalized `[0.5, 1)` to `[1, 2)` before subtracting `1`, causing 53-bit significand cancellation near `1.0`.
+
+- [2026-12-14 - Am2901 model: F changed in the step Q sampled](2026-12-14-am2901-q-edge-race.md)
+  The slice's read latches reopened at Q's edge; worked around in the fixture, the PDP-10 and the PDP-11 until fixed in the model; that `cp_late` fix was later replaced by the master-latch fix of 2026-12-22.
 
 - [2026-12-09 - x87 core: projective infinity comparison raised IE instead of equal](2026-12-09-x87-projective-infinity-compare.md)
   DOS 8087 detection failed because `compare_value()` raised Invalid Operation on projective `±∞ : ±∞` instead of returning `C3=1` (equal) per Intel 121586-001 Table S-27.

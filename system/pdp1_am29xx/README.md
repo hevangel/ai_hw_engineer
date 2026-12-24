@@ -12,7 +12,7 @@ Am2901 four-bit slices and one Am2910 microsequencer**, with the 18-bit
 architectural word carried inside a 20-bit slice chain. It is a working
 machine, not a behavioural CPU standing in for the parts: the microcode drives
 the real slice ALU and register file, the Am2910 sequences the control store,
-and 4096 words of core memory, the console, the paper-tape reader and punch,
+and 4096 words of core memory (up to 64K with the Type 15 memory extension), the console, the paper-tape reader and punch,
 the typewriter and a Type 30 point-plot display are wired around them.
 
 The original PDP-1 was built from DEC 5000-series discrete modules; the Am2900
@@ -28,19 +28,23 @@ ledger and the stated limits.
 | Area | State |
 | --- | --- |
 | 1961 instruction set (27 legal opcodes incl. `mus`/`dis`) | implemented in microcode and verified |
-| External oracle comparison | 148 instructions of nine directed programs match the SIMH PDP-1 exactly (PC/AC/IO/OV/program flags); two arithmetic defects remain (see below) |
+| External oracle comparison | 148 instructions of nine directed programs match the SIMH PDP-1 exactly (PC/AC/IO/OV/program flags); the directed programs, a differential fuzz and every device test match SIMH |
 | Verilator lint | clean (`-Wall` with documented local waivers) |
-| Synthesis | 65,258 cells with every peripheral (Yosys 0.33); 360 latch bits, all inside the five Am2901 slices |
-| Console, typewriter, paper tape, Type 30 display | functional models, exercised by the panel demo |
-| Sequence break | one channel and 16-channel (`--sbs16`, SIMH `set cpu sbs`); block 4*level gets AC, OV'PC, IO, entry at +3, `JMP I` 4l+1 dismisses and restores OV. Nesting test (`test_sbs.py`), device-completion breaks (`test_drumsbs.py`) and 16-channel priority/ISB/ASC/DSC/CAC (`test_sbs16.py`) checked against SIMH |
+| Synthesis | 66,870 cells with every peripheral (Yosys 0.33); 360 latch bits, all inside the five Am2901 slices |
+| Paper-tape reader and punch (IOT 01, 02, 30, 05, 06) | frame-level reader (`rpa` frames, `rpb` words from channel-8 frames, completion pulse or reader flag and `rrb`) and punch (`ppa`, `ppb`): the RTL copies the historic Spacewar! 3.1 RIM tape (8,570 frames) through all three read modes to its punch, and the punched tape is identical to the predicted frames and to SIMH's (`test_ptr.py`) |
+| Typewriter (IOT 03) | FIO-DEC codes to the host typewriter model (`host/fiodec.py`), which holds case and ribbon; all 62 printing codes in both cases, case and ribbon shifts and carriage return print the same text as SIMH's typewriter (`test_tty.py`). Keyboard input is not compared with SIMH |
+| Type 30 display | functional point-plot model, exercised by the panel demo |
+| Sequence break | one channel and 16-channel (`--sbs16`, SIMH `set cpu sbs`); block 4*level gets AC, OV'EXT'PC, IO, entry at +3, `JMP I` 4l+1 dismisses and restores OV. Nesting test (`test_sbs.py`), device-completion breaks (`test_drumsbs.py`) and 16-channel priority/ISB/ASC/DSC/CAC (`test_sbs16.py`) checked against SIMH |
 | Type 64 line printer (IOT 45) | output byte-identical to SIMH (`test_lpt.py`) |
 | Type 32 clock (IOT 32) | 1 ms counter with host tick (`test_clock.py`); no SIMH comparison (SIMH uses wall time) |
 | Type 24 serial drum (IOT 61-64) | memory and drum image identical to SIMH (`test_drum.py`) |
+| Type 23 parallel drum (IOT 61-63, `--drp`) | in place of the Type 24 as in SIMH: 32 fields of 4096 words, simultaneous read and write fields, word count, break on address (DBA), drum position (DRA) on SIMH's instruction time base; memory, drum image, positions and break PC identical to SIMH (`test_drp.py`) |
 | Spacewar! 3.1 | boots through the RIM loader and paper-tape reader (RPB I); core image at start equals SIMH's (`test_spacewar.py`), then runs 3M micro-cycles without an illegal instruction; **no instruction-level lockstep** (SIMH history drops rows) and no display/controls check |
 | Type 550 DECtape (IOT 01 pulses 03-07) | one transport (unit 1); SIMH motion/position model with an instruction time base; search, read, write, read-all, checksum, reverse complement-obverse. Memory and tape image identical to SIMH over a 1.4M-instruction run (`test_dectape.py`) |
 | Type 32 light pen, Spacewar! control boxes | pen sets flag 3 when a plot lands within 16 screen units of the host pen position (`--pen x,y`); IOT 11 reads the host control word (`--ctl`), as SIMH's `spacewar_switches` (`test_pen.py`, no SIMH run: SIMH needs its display library) |
 | Program flags, `lap` | `stf/clf n` (n = 7 all), `szf`, `lap` compared with SIMH (`tests/flags.pdp1`); fixed an assembler off-by-one in `stf/clf`, flags that could only be cleared, missing `lap`, and wrong Type 30 scaling for negative coordinates |
-| Not built | Type 23 parallel drum |
+| Check-status word (IOT 33) | every SIMH bit: light pen, reader, typewriter out/in, punch, serial drum, sequence break on, print and space done, parallel drum busy; compared with SIMH after punch, print and space completions (`test_cks.py`); light-pen bit checked in `test_pen.py` |
+| Memory extension (Type 15, up to 64K, `--mem K`) | 16-bit PC with bank-relative direct addresses, EEM/LEM (IOT 74), one-level 16-bit indirection in extend mode, OV'EXT'PC link words for JSP/JDA/CAL/LAP and breaks, CAL in the current bank, break dismissal restoring extend mode; unfitted memory reads 0. An 8K program is identical to SIMH instruction by instruction and in memory (`test_ext.py`, which also takes a break in bank 1) |
 
 What runs today: the machine boots from the front panel, executes the full
 1961 instruction set, plots points on the Type 30 model, types concise-coded
@@ -99,32 +103,24 @@ The oracle is SIMH's PDP-1 simulator (`PDP1/pdp1_cpu.c`, commit pinned in
 `spec/reference/simh_commit.txt`), an independent implementation that runs the
 same memory image and prints its instruction history. The comparison covers
 PC, AC, IO and OV at every instruction start and stops at the first difference.
-Current result: **100 of 100 instructions match** across seven directed
+Current result: every instruction matches across the directed
 programs (arithmetic with positive/negative zero and end-around carry, logic,
 all twelve shift/rotate subcodes, jumps and subroutine linkage, the skip group,
 index/compare, and the operate group).
 
-Two arithmetic defects remain, both found by the oracle and both with exact
-reproducers in [the report](report/final_report.md):
-
-1. **Spurious overflow flag.** `0o370000 + 0o4000` sets OV although the
-   operands and result share a sign. Software that tests `szo` (Spacewar!
-   included) cannot be trusted yet.
-2. **End-around-carry repair loop on subtraction.** `0o1235 - 0o000001`
-   enters the repair loop and leaves AC = 0 instead of `0o1234`; the loop runs
-   hundreds of iterations before the machine continues. The `arith` program
-   passes because its subtraction cases happen to avoid the condition.
-
-Neither defect is worked around in the tests: `tests/smoke.pdp1` and
-`tests/demo.pdp1` exist to reproduce them.
+The two arithmetic defects this oracle first found (a spurious overflow on
+`0o370000 + 0o4000`, and an end-around-carry repair loop on `0o1235 - 1`)
+were fixed in the ADD/SUB microcode and glue; `tests/smoke.pdp1` and
+`tests/demo.pdp1`, which reproduced them, now match SIMH instruction by
+instruction (11 and 717 instructions), and `tests/eac.pdp1` covers signed
+zero, sticky OV and the OV'PC link.
 
 Not covered, and stated as limits rather than implied: no transistor-level or
-electrical timing, no destructive core read, no PDP-1D extensions, no
-16-channel sequence break, no DECtape/printer/clock, and no display-list
-revision. `mus`/`dis` follow the 1961 handbook's multiply/divide *step*
+electrical timing, no destructive core read and no PDP-1D extensions.
+`mus`/`dis` follow the 1961 handbook's multiply/divide *step*
 definition; SIMH implements a later AC×M/AC÷M option for the same opcodes, so
 those two instructions are excluded from the oracle diff and checked against
-the handbook rule instead. Spacewar! is not yet run.
+the handbook rule instead. Spacewar! boots and runs, but without instruction-level lockstep.
 
 - [Specification](spec/spec.md)
 - [Implementation plan](plans/implementation_plan.md)

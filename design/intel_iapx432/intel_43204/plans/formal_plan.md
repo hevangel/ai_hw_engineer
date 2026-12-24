@@ -1,6 +1,6 @@
 # Formal Plan: intel_43204
 
-**Status: stage 1 proved, the others planned.** Each property set gets a cover task that shows its cases can be reached.
+**Status: stages 1 and 2 (address map, registers, arbiter) proved. The properties of stages 3 to 7 are not written; simulation alone covers those blocks.** Each property set gets a cover task that shows its cases can be reached.
 
 | Property | Block | Stage |
 | --- | --- | --- |

@@ -15,12 +15,12 @@ module amd_am2901_alu_props (
       .f_o(f),.cn4_o(cn4),.p_n_o(pn),.g_n_o(gn),.ovr_o(ov),.f3_o(sign_f),.zero_o(zero_f));
   // Independent manufacturer-table model: integer addition and signed overflow.
   always_comb begin
-    x=int'(r_i); y=int'(s_i);
+    x=r_i; y=s_i;   // zero-extended into integers
     if (function_i==1 || function_i==5 || function_i==6) x=15-x;
     if (function_i==2) y=15-y;
-    p=x|y; g=x&y; total=x+y+int'(cn_i); carry3=(x&7)+(y&7)+int'(cn_i);
+    p=x|y; g=x&y; total=x+y+cn_i; carry3=(x&7)+(y&7)+cn_i;
     expected=4'(total); ep=(p!=15); eg=(x+y<16); ec=(total>=16);
-    eo=((x<8)==(y<8)) && ((int'(expected)<8)!=(x<8));
+    eo=((x<8)==(y<8)) && ((expected<8)!=(x<8));
     inverse_chain={4'b0,cn_i};
     for (int k=0;k<4;k++) inverse_chain[k+1]=!p[k] || (!g[k] && inverse_chain[k]);
     case (function_i)

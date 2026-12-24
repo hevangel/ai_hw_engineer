@@ -80,7 +80,7 @@ class Assembler:
     def emit(self, word: int, source: str) -> None:
         self.words[self.address] = word & 0o777777
         self.listing.append(f"{self.address:04o}  {word & 0o777777:06o}  {source}")
-        self.address = (self.address + 1) & 0o7777
+        self.address = (self.address & 0o170000) | ((self.address + 1) & 0o7777)
 
     def assemble(self, text: str) -> None:
         lines = []
@@ -106,7 +106,8 @@ class Assembler:
                 self.labels[label] = address
             placed.append((address, label, line, raw))
             if line and not line.startswith(".org") and not line.startswith(".="):
-                address = (address + 1) & 0o7777
+                # counts within the 4K bank, as the PC does (memory extension)
+                address = (address & 0o170000) | ((address + 1) & 0o7777)
         self.words.clear()
         self.listing.clear()
         for address, label, line, raw in placed:
@@ -163,11 +164,11 @@ class Assembler:
             self.emit((0o32 << 13) | (int(indirect) << 12) | (base * index), raw)
             return
         if mnemonic in SHIFTS:
-            count = self.value(operand) & 0o777 if operand else 0
-            if count == 0:
-                count = 1
-            steps = bin(count).count("1")
-            field = (steps & 0o777)
+            # The operand is the number of steps (1-9). The hardware shifts
+            # once for each 1 bit in IR<8:0>, so n steps are n low-order ones.
+            steps = self.value(operand) if operand else 1
+            steps = min(max(steps, 1), 9)
+            field = (1 << steps) - 1
             self.emit((0o33 << 13) | (SHIFTS[mnemonic] << 9) | field, raw)
             return
         if mnemonic in OPERATES:
