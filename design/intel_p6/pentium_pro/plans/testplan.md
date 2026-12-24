@@ -1,0 +1,17 @@
+# Test plan: Pentium Pro
+
+| Area | Test | Expected values from |
+|---|---|---|
+| Predictor | Branch patterns of period 2 to 5 without error, loops of 5 and 6, calls from several places | FOG 3.3; independent C++ model |
+| Rename, reorder buffer, station | Random micro-ops with random latencies, faults and mispredictions | Sequential model |
+| Memory order buffer | Random sizes, overlaps, late store addresses, misses and snoops | Sequential memory |
+| Instructions | Random 16- and 32-bit programs, registers and flags after every instruction | Unicorn |
+| x87 | Recorded processor vectors and random programs | Intel processor, Unicorn |
+| System | Directed programs and the shared protection cases | V3 |
+| New instructions, PAE, MTRR, machine check | Directed programs | V2, V3 |
+| Bus | Protocol monitor, random wait, snoop, retry and defer | V1 chapters 3 to 5 |
+| Timing | One program per row of the latency and penalty tables | OPT table 2-1, 2.2.3 |
+| Speed | Each feature on and off, same program and memory | A feature that does not save clocks where the source says it should is a failure |
+| Software | DOS, Doom, Quake | QEMU frames, Unicorn |
+
+Every block test is also run against deliberate errors in the RTL. An error it misses is a gap to close or to report.

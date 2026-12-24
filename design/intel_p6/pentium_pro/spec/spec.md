@@ -1,0 +1,106 @@
+# Intel Pentium Pro contract
+
+## Sources
+
+Short names used here, in the RTL and in the tests:
+
+- **V1**: Intel, *Pentium Pro Family Developer's Manual, Volume 1: Specifications*, 242690-001, January 1996.
+  [PDF](https://kib.kiev.ua/x86docs/Intel/PentiumPro/242690-001.pdf)
+- **V2**: *Volume 2: Programmer's Reference Manual*, 242691-001.
+  [PDF](https://kib.kiev.ua/x86docs/Intel/PentiumPro/242691-001.pdf)
+- **V3**: *Volume 3: Operating System Writer's Guide*, 242692-001, December 1995.
+  [PDF](https://kib.kiev.ua/x86docs/Intel/PentiumPro/242692-001.pdf)
+- **OPT**: Intel, *Intel Architecture Optimization Manual*, 242816-003, 1997.
+  [PDF](https://www.cl.cam.ac.uk/teaching/2006/CompArch/documents/all/processors/ia32/intel-opt.pdf)
+- **MPR**: *Microprocessor Report* 9-2, 16 February 1995, "Intel's P6 Uses Decoupled Superscalar Design".
+  [PDF](https://www.cecs.uci.edu/~papers/mpr/MPR/ARTICLES/090202.pdf)
+- **FOG**: A. Fog, *The microarchitecture of Intel, AMD and VIA CPUs*, chapters 3.3 and 6: measurements, not
+  a manufacturer's document. [PDF](https://www.agner.org/optimize/microarchitecture.pdf)
+
+Where they disagree, Intel's manuals win over MPR and FOG. FOG supplies measured behaviour that Intel does not describe.
+
+## Chip boundary
+
+The package holds two dies: the processor and its L2 cache (V2 table 2-1). The RTL models both.
+Parameter `L2_KB` is 256 (default) or 512. Default ratio 5/2, 60 MHz bus: the 150 MHz part.
+
+## What makes it fast
+
+Each row is a requirement on the RTL. "Off" is the parameter that disables the
+feature, so that its effect can be measured on the same program.
+
+| Feature | Contract | Source | Off |
+|---|---|---|---|
+| Fetch | 16 aligned bytes per clock into a double buffer | OPT fig. 2-4, FOG 6.2 | |
+| Decode | Three decoders, 4-1-1 micro-ops; D1 and D2 take one-micro-op instructions of up to 7 bytes; longer sequences come from microcode through D0 | OPT 2.2 | `DECODERS=1` |
+| Branch prediction | 512-entry BTB, 16 ways, 4-bit local history per branch, two-level adaptive; return stack; static rule in the decoder on a BTB miss | OPT 2.2.3, 3.2.2, FOG 3.3 | `BP=0` |
+| Renaming | Register alias table, 3 micro-ops per clock; flags and x87 registers are renamed too; FXCH only changes the table | OPT 2.2, FOG 6.4 | |
+| Reorder buffer | 40 entries, 3 retire per clock; values live in the buffer until retirement copies them to the register file | OPT fig. 2-5, MPR | `ROB_N` |
+| Reservation station | One pool of 20 micro-ops, oldest ready first per port | MPR, FOG 6.6 | `INORDER=1` |
+| Ports | 0: ALU, shift, LEA, multiply, divide, x87. 1: ALU, jump. 2: load. 3: store address. 4: store data | OPT table 2-1 | |
+| Memory order | Loads run speculatively and pass loads and buffered stores; stores commit in program order; a store forwards to a later load | V3 7.2, OPT 2.2.4 | `FORWARD=0` |
+| L1 caches | 8 KB instruction, 4-way; 8 KB data, 2-way, write-back, one load and one store per clock in different banks | V2 table 2-1, OPT 2.2.1 | |
+| Non-blocking data cache | Hits go on under up to four outstanding line misses | MPR | `MSHR=1` |
+| L2 cache | 256 KB, 4-way, 32-byte lines, own 64-bit bus at the full core clock | V2 table 2-1 | `L2_KB=0` |
+| External bus | Transactions in overlapping phases, up to four outstanding per processor | V1 1.2.2, 3.3 | `IOQ=1` |
+
+### Latencies (OPT table 2-1)
+
+| Operation | Latency | A new one every |
+|---|---|---|
+| ALU, LEA, shift | 1 | 1 |
+| Integer multiply | 4 | 1 |
+| FADD | 3 | 1 |
+| FMUL | 5 | 2; never in the clock after another FMUL |
+| FDIV single, double, extended | 17, 36, 56 | not pipelined |
+| Load, cache hit | 3 | 1 |
+| Store data | 1 | 1 |
+
+| Event | Clocks | Source |
+|---|---|---|
+| Correctly predicted taken branch | about 1 lost fetch clock | OPT 2.2.3 |
+| BTB miss, static rule right | 5 to 6 | OPT 2.2.3.1 |
+| Mispredicted branch | at least 9, typically 10 to 15 | OPT 2.2.3 |
+| Reading a register whose newer part has not retired | waits for retirement | FOG 6.8 |
+| More than two register-file reads in one group of three | 1 per two more | OPT fig. 2-4, FOG 6.5 |
+
+## Architecture beyond the Pentium
+
+- CMOVcc, FCMOVcc, FCOMI, FCOMIP, FUCOMI, FUCOMIP, RDPMC, UD2 (V2 2.1)
+- CR4.PAE with 36-bit physical addresses and 2 MB pages, CR4.PGE, CR4.PCE (V3 3.8)
+- MTRRs: 88 fixed ranges, eight variable ranges, MTRRcap = 508h (V3 11.11)
+- Memory types UC, WC, WT, WP and WB (V3 11.3)
+- Machine check architecture with five banks (V3 chapter 16)
+- Local APIC, also through APICBASE (V3 7.4)
+- Two performance counters, last-branch and last-exception registers (V3 chapter 10, appendix B)
+- CPUID leaves 0 to 2; family 6, model 1 (V2 11-73 to 11-77)
+
+Not present: MMX, SYSENTER, FXSAVE and SSE. These belong to later members.
+
+## Memory ordering (V3 7.2)
+
+1. Loads may run speculatively and in any order.
+2. Loads may pass buffered stores, with the result of program order.
+3. Stores become visible in program order. No store is speculative.
+4. Loads do not pass I/O, locked or serializing instructions.
+5. Another agent sees processor ordering. A snoop or eviction that hits a completed but unretired load replays that load.
+
+## Assumption ledger
+
+The RTL marks each with `ASSUMPTION Pn`.
+
+| No. | Behaviour | Basis |
+|---|---|---|
+| P1 | Load buffer of 16 and store buffer of 12 entries | Published descriptions of the P6 name these sizes; the manuals above do not. FOG 6.6 speaks of four write buffers, taken here as the fill buffers |
+| P2 | Pattern table of 16 two-bit counters per BTB set | Sources give the 4-bit history but not how the tables are shared |
+| P3 | History is updated at prediction and repaired after a misprediction | Needed for the behaviour of short loops in FOG 3.3 |
+| P4 | Return stack of 4 entries | OPT names the stack without a size |
+| P5 | BTB replacement is round robin | Not published |
+| P6 | The micro-op encoding and the microcode are my own | Intel never published them. Micro-op counts follow OPT appendix C |
+| P7 | A load that ran before an older store to the same address is found when the store address is known, and is replayed from the load | FOG 6.6 gives the effect and about 3 clocks |
+
+## Limits
+
+- No equivalence with Intel silicon is claimed.
+- GTL+ levels, PLL, power, thermal and AC timing are outside the RTL.
+- Errata and microcode update contents are not modelled.
