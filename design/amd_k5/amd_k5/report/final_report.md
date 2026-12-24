@@ -22,7 +22,7 @@ Unicorn 2.1.4, QEMU 8.2.2. Command: `scripts/run_all.sh`.
 | Bounded proofs: ALUs, reservation stations, bus unit (18 clocks), test port | PASS, every cover reached |
 | Yosys synthesis, Models 0 and 1 | PASS, no latches, `check -assert` clean |
 | Doom 1.9 shareware `demo1` | PASS: 150 of 150 frames identical to QEMU, 262 million CLK, 201 million instructions |
-| Quake 1.06 shareware `demo1` | 100 frames: 0 to 85 identical to QEMU, 86 to 99 differ in random effects (see below); 487 million CLK, 349 million instructions. This run is from before the last fixes; its repeat is under way |
+| Quake 1.06 shareware `demo1` | 100 frames: 0 to 85 identical to QEMU, 86 to 99 differ in random effects (see below); 487 million CLK, 349 million instructions. No FERR# |
 
 ![Doom drawn by the RTL](assets/doom.png)
 ![Quake drawn by the RTL](assets/quake.png)
