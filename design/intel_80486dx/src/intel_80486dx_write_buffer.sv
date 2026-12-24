@@ -25,14 +25,11 @@ module intel_80486dx_write_buffer #(
     output logic         forwarded,      // this load is answered from a posted store
     output logic [31:0]  forward_data
 );
-    typedef struct packed {
-        logic [31:0] address;
-        logic [2:0] size;
-        logic [31:0] value;
-    } write_t;
-
-    write_t entries [4];
-    write_t head_entry;
+    // One posted store per slot, in three plain arrays: Yosys does not read an
+    // array of packed structures correctly.
+    logic [31:0] entry_address [4];
+    logic [2:0] entry_size [4];
+    logic [31:0] entry_value [4];
     logic [1:0] head, tail;
     logic [2:0] count;
     logic pop, push;
@@ -40,7 +37,6 @@ module intel_80486dx_write_buffer #(
     logic may_pass, overlap, match, read_first, read_held, write_held;
 
     assign empty = count == 0;
-    assign head_entry = entries[head];
     assign pop = !empty && data_valid && data_write && data_ready;
     assign push = allow_post && request_valid && request_write && request_ready && (!empty || !data_ready);
 
@@ -56,13 +52,13 @@ module intel_80486dx_write_buffer #(
             logic [31:0] store_end, load_end;
             /* verilator lint_on UNUSEDSIGNAL */
             slot = head + 2'(i);
-            store_end = entries[slot].address + 32'(entries[slot].size) - 1;
+            store_end = entry_address[slot] + 32'(entry_size[slot]) - 1;
             load_end = request_addr + 32'(request_size) - 1;
-            if (3'(i) < count && entries[slot].address[19:2] <= load_end[19:2] &&
+            if (3'(i) < count && entry_address[slot][19:2] <= load_end[19:2] &&
                 request_addr[19:2] <= store_end[19:2]) begin
                 overlap = 1'b1;
-                match = entries[slot].address == request_addr && entries[slot].size == request_size;
-                forward_data = entries[slot].value;
+                match = entry_address[slot] == request_addr && entry_size[slot] == request_size;
+                forward_data = entry_value[slot];
             end
         end
     end
@@ -75,9 +71,9 @@ module intel_80486dx_write_buffer #(
 
     assign data_valid = rst_n && (!empty || request_valid) && !(forwarded && !write_held && !read_held);
     assign data_write = read_first ? 1'b0 : !empty || request_write;
-    assign data_addr = empty || read_first ? request_addr : head_entry.address;
-    assign data_size = empty || read_first ? request_size : head_entry.size;
-    assign data_wdata = empty || read_first ? request_wdata : head_entry.value;
+    assign data_addr = empty || read_first ? request_addr : entry_address[head];
+    assign data_size = empty || read_first ? request_size : entry_size[head];
+    assign data_wdata = empty || read_first ? request_wdata : entry_value[head];
 
     // Without bypass, pending writes drain before a read.
     assign request_ready = request_write && allow_post ? (count < 3'd4 || pop) :
@@ -102,7 +98,9 @@ module intel_80486dx_write_buffer #(
             count <= count + {2'b0, push} - {2'b0, pop};
             if (pop) head <= head + 2'd1;
             if (push) begin
-                entries[tail] <= {request_addr, request_size, request_wdata};
+                entry_address[tail] <= request_addr;
+                entry_size[tail] <= request_size;
+                entry_value[tail] <= request_wdata;
                 tail <= tail + 2'd1;
             end
         end

@@ -19,3 +19,12 @@ for wait in 0 3; do
     grep -E '^(STATS|EXIT)' "$build/run.log"
 done
 echo "PASS: directed program"
+
+verilator --binary --timing --assert -Wall -Wno-TIMESCALEMOD -Wno-UNUSEDSIGNAL -Wno-PROCASSINIT \
+    -Wno-BLKSEQ -Wno-WIDTHEXPAND -j 2 --top-module tb_cyrix_cx5x86_l1 --Mdir "$build/l1" \
+    "$member/src/cyrix_cx5x86_l1.sv" "$member/tb/tb_cyrix_cx5x86_l1.sv" > "$build/compile.log" ||
+    { cat "$build/compile.log"; exit 1; }
+"$build/l1/Vtb_cyrix_cx5x86_l1" | grep -E '^PASS'
+
+# The host CPU is the reference for random programs (x86-64 Linux only).
+python3 "$member/tb/native_compare.py" "$build/chip/Vtb_cyrix_cx5x86" "$build/random" "${CX5X86_PROGRAMS:-20}"

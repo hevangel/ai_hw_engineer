@@ -3,7 +3,13 @@
 //
 // The buffer is addressed by linear address: bytes [start, tail) are held and
 // head is the next byte to decode.
-module cyrix_cx5x86_prefetch (
+module cyrix_cx5x86_prefetch #(
+    // Sizes in bytes, powers of two except HOLD. Formal checks use a smaller
+    // buffer with the same logic.
+    parameter int LINE = 16,
+    parameter int STORE = 64,
+    parameter int HOLD = 48
+) (
     input  logic         clk,
     input  logic         rst_n,
     input  logic         enable,
@@ -26,9 +32,11 @@ module cyrix_cx5x86_prefetch (
     output logic         fetch_blocked, blocked_present,
     input  logic [31:0]  fetch_rdata,
     input  logic         line_valid,
-    input  logic [127:0] line
+    input  logic [8*LINE-1:0] line
 );
-    logic [7:0] bytes [64];
+    localparam int AT = $clog2(STORE);
+    localparam int IN_LINE = $clog2(LINE);
+    logic [7:0] bytes [STORE];
     logic [31:0] head, tail, start, held_addr;
     logic pending, discard, modified;
     logic accepted, append, whole_line, jump, reuse;
@@ -36,7 +44,7 @@ module cyrix_cx5x86_prefetch (
     logic [31:0] jump_addr, new_tail;
 
     assign queued_bytes = 6'(tail - head);
-    assign fetch_valid = pending || (enable && !fetch_blocked && queued_bytes <= 6'd44);
+    assign fetch_valid = pending || (enable && !fetch_blocked && queued_bytes <= 6'(HOLD - 4));
     assign fetch_addr = pending ? held_addr : {tail[31:2], 2'b00};
     assign accepted = fetch_valid && fetch_ready;
 
@@ -51,16 +59,16 @@ module cyrix_cx5x86_prefetch (
     // A reused target moves head back, so a fetch that was already under way may
     // no longer fit; it is dropped and made again later. Nothing is appended in
     // the clock of a jump.
-    assign append = accepted && !fetch_fault && !jump && !(pending && discard) && queued_bytes <= 6'd44;
+    assign append = accepted && !fetch_fault && !jump && !(pending && discard) && queued_bytes <= 6'(HOLD - 4);
     // The rest of the line arrives at once when there is room for it.
-    assign whole_line = line_valid && queued_bytes <= 6'd32;
-    assign append_count = !append ? 5'd0 : whole_line ? 5'(5'd16 - {1'b0, tail[3:0]})
+    assign whole_line = line_valid && queued_bytes <= 6'(HOLD - LINE);
+    assign append_count = !append ? 5'd0 : whole_line ? 5'(5'(LINE) - 5'(tail[IN_LINE-1:0]))
                                                       : 5'(3'd4 - {1'b0, tail[1:0]});
     assign new_tail = tail + 32'(append_count);
 
     always_comb begin
         for (int i = 0; i < 16; i++)
-            window[8*i +: 8] = bytes[6'(head[5:0] + 6'(i))];
+            window[8*i +: 8] = bytes[AT'(head[AT-1:0] + AT'(i))];
     end
 
     always_ff @(posedge clk) begin
@@ -87,11 +95,11 @@ module cyrix_cx5x86_prefetch (
             if (append) begin
                 for (int i = 0; i < 16; i++)
                     if (5'(i) < append_count)
-                        bytes[6'(tail[5:0] + 6'(i))] <=
-                            whole_line ? line[{4'(tail[3:0] + 4'(i)), 3'b0} +: 8]
+                        bytes[AT'(tail[AT-1:0] + AT'(i))] <=
+                            whole_line ? line[{IN_LINE'(tail[IN_LINE-1:0] + IN_LINE'(i)), 3'b0} +: 8]
                                        : fetch_rdata[{2'(tail[1:0] + 2'(i)), 3'b0} +: 8];
                 tail <= new_tail;
-                if (new_tail - start > 32'd48) start <= new_tail - 32'd48;
+                if (new_tail - start > 32'(HOLD)) start <= new_tail - 32'(HOLD);
             end
             if (jump && !reuse) begin
                 fetch_blocked <= 1'b0;

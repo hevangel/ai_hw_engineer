@@ -1,7 +1,9 @@
 // Cyrix 5x86 unified cache: 16 KB, four ways, 256 sets of 16-byte lines, one
 // valid bit per line and one dirty bit per doubleword (Cyrix 94220-00). It
 // writes through, or writes back when `write_back` is set.
-module cyrix_cx5x86_l1 (
+module cyrix_cx5x86_l1 #(
+    parameter int SET_BITS = 8               // 256 sets; formal checks use fewer
+) (
     input  logic         clk,
     input  logic         rst_n,
     input  logic         cache_disable,      // CR0.CD: no new lines
@@ -47,11 +49,16 @@ module cyrix_cx5x86_l1 (
     } state_t;
     state_t state;
 
-    logic [1023:0] valid;
-    logic [3:0] dirty [1024];
-    logic [19:0] tags [1024];
-    logic [127:0] data [1024];
-    logic [2:0] plru [256];
+    localparam int SETS = 1 << SET_BITS;
+    localparam int LINES = 4 * SETS;
+    localparam int LINE_BITS = SET_BITS + 2;
+    localparam int TAG_BITS = 28 - SET_BITS;
+
+    logic [LINES-1:0] valid;
+    logic [3:0] dirty [LINES];
+    logic [TAG_BITS-1:0] tags [LINES];
+    logic [127:0] data [LINES];
+    logic [2:0] plru [SETS];
 
     logic [31:2] address;
     logic [31:0] write_data, critical_data;
@@ -62,38 +69,38 @@ module cyrix_cx5x86_l1 (
 
     // Copy-back bookkeeping for snoops and whole-cache write-back.
     logic flushing, copy_for_snoop, pending_flush, pending_writeback;
-    logic [10:0] scan;
-    logic [9:0] copy_line;
+    logic [LINE_BITS:0] scan;
+    logic [LINE_BITS-1:0] copy_line;
     logic [3:0] copy_mask;
 
     logic lookup, immediate_hit, hit, snoop_hit, store_back, snoop_now, device_window;
     /* verilator lint_off UNUSEDSIGNAL */
     logic [31:2] array_addr;
     /* verilator lint_on UNUSEDSIGNAL */
-    logic [7:0] set_index;
+    logic [SET_BITS-1:0] set_index;
     logic [1:0] hit_way, victim;
-    logic [9:0] hit_line, victim_line;
+    logic [LINE_BITS-1:0] hit_line, victim_line;
     logic [1:0] word;
 
+    // Three or more dirty doublewords go out as the whole line.
     function automatic logic [3:0] burst(input logic [3:0] mask);
-        // Three or more dirty doublewords go out as the whole line.
-        return 3'(mask[0]) + 3'(mask[1]) + 3'(mask[2]) + 3'(mask[3]) >= 3'd3 ? 4'b1111 : mask;
+        burst = 3'(mask[0]) + 3'(mask[1]) + 3'(mask[2]) + 3'(mask[3]) >= 3'd3 ? 4'b1111 : mask;
     endfunction
     /* verilator lint_off UNUSEDSIGNAL */
     function automatic logic [1:0] first_of(input logic [3:0] mask);
-        return mask[0] ? 2'd0 : mask[1] ? 2'd1 : mask[2] ? 2'd2 : 2'd3;
+        first_of = mask[0] ? 2'd0 : mask[1] ? 2'd1 : mask[2] ? 2'd2 : 2'd3;
     endfunction
     /* verilator lint_on UNUSEDSIGNAL */
 
     assign snoop_now = snoop_valid && state == IDLE && !pending_flush && !flushing;
     assign array_addr = snoop_now ? {snoop_addr, 2'b00} : state == IDLE ? req_addr : address;
-    assign set_index = array_addr[11:4];
+    assign set_index = array_addr[4+SET_BITS-1:4];
 
     always_comb begin
         hit = 1'b0;
         hit_way = '0;
         for (int way = 0; way < 4; way++)
-            if (valid[{set_index, 2'(way)}] && tags[{set_index, 2'(way)}] == array_addr[31:12]) begin
+            if (valid[{set_index, 2'(way)}] && tags[{set_index, 2'(way)}] == array_addr[31:32-TAG_BITS]) begin
                 hit = 1'b1;
                 hit_way = 2'(way);
             end
@@ -132,7 +139,7 @@ module cyrix_cx5x86_l1 (
     assign mem_fill_last = mem_fill_follow && beat == 2'd3;
     assign mem_copy_back = state == EVICT || state == COPY_BACK;
     assign mem_write = state == WRITE_BUS || mem_copy_back;
-    assign mem_addr = mem_copy_back ? {tags[copy_line], copy_line[9:2], word} :
+    assign mem_addr = mem_copy_back ? {tags[copy_line], copy_line[LINE_BITS-1:2], word} :
                       mem_fill_follow ? {address[31:4], fill_word} : address;
     assign mem_be = mem_fill_follow || mem_copy_back ? 4'b1111 : byte_enable;
     assign mem_wdata = mem_copy_back ? data[copy_line][{word, 5'b0} +: 32] : write_data;
@@ -159,8 +166,8 @@ module cyrix_cx5x86_l1 (
             scan <= '0;
             copy_line <= '0;
             copy_mask <= '0;
-            for (int i = 0; i < 256; i++) plru[i] <= '0;
-            for (int i = 0; i < 1024; i++) dirty[i] <= '0;
+            for (int i = 0; i < SETS; i++) plru[i] <= '0;
+            for (int i = 0; i < LINES; i++) dirty[i] <= '0;
         end else begin
             if (flush) begin
                 pending_flush <= 1'b1;
@@ -199,17 +206,17 @@ module cyrix_cx5x86_l1 (
                             flushing <= 1'b1;
                             pending_flush <= 1'b0;
                             scan <= '0;
-                        end else if (scan[10] || !pending_writeback) begin
+                        end else if (scan[LINE_BITS] || !pending_writeback) begin
                             valid <= '0;
-                            for (int i = 0; i < 1024; i++) dirty[i] <= '0;
+                            for (int i = 0; i < LINES; i++) dirty[i] <= '0;
                             flushing <= 1'b0;
                             pending_writeback <= 1'b0;
-                        end else if (valid[scan[9:0]] && |dirty[scan[9:0]]) begin
-                            copy_line <= scan[9:0];
-                            copy_mask <= burst(dirty[scan[9:0]]);
+                        end else if (valid[scan[LINE_BITS-1:0]] && |dirty[scan[LINE_BITS-1:0]]) begin
+                            copy_line <= scan[LINE_BITS-1:0];
+                            copy_mask <= burst(dirty[scan[LINE_BITS-1:0]]);
                             copy_for_snoop <= 1'b0;
                             state <= COPY_BACK;
-                        end else scan <= scan + 11'd1;
+                        end else scan <= scan + 1'b1;
                     end else if (lookup && !immediate_hit) begin
                         address <= req_addr;
                         write_data <= req_wdata;
@@ -254,7 +261,7 @@ module cyrix_cx5x86_l1 (
                     if (!discard_fill && !flush && !cache_disable) begin
                         valid[victim_line] <= 1'b1;
                         dirty[victim_line] <= '0;
-                        tags[victim_line] <= address[31:12];
+                        tags[victim_line] <= address[31:32-TAG_BITS];
                         data[victim_line] <= line_data;
                         plru[set_index][0] <= !victim_way[1];
                         if (victim_way[1]) plru[set_index][2] <= !victim_way[0];
