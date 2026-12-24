@@ -1,8 +1,8 @@
 # AMD-K6 (Models 6 and 7)
 
-**State: the instruction decoder and the integer core (scheduler, both integer
-units, branch unit) exist and are tested. Caches, bus, microcode, x87 and MMX are
-specified and planned.**
+**State: the instruction decoder, the integer core (scheduler, both integer units,
+branch unit) and the caches with TLBs, load and store path exist and are tested.
+Bus and pins, microcode, x87 and MMX are specified and planned.**
 
 The K6 came out in 1997. *Microprocessor Report* of
 [28 October 1996](https://www.cecs.uci.edu/~papers/mpr/MPR/ARTICLES/101406.PDF)

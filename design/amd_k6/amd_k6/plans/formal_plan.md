@@ -23,6 +23,19 @@ Scheduler, properties written at the end of `src/k6_sched.sv`:
 4. **Branches.** None passes row 4 undecided, except behind a fault or another
    wrong branch. After a wrong one nothing enters before the abort.
 
+| Unit | Properties of step 3 |
+| --- | --- |
+| `k6_storeq` | A discard empties the queue. Any other store that enters keeps its contents and its place and leaves in order. Each byte given to a load is from the youngest older store that has it, whatever is in the queue |
+| `k6_tlb` | A hit gives the last translation filled for that page, and nothing after a flush or INVLPG. No page has two entries |
+| `k6_dcache`, `k6_icache` | Whatever the memory control does: a sector is in one way at most; a line is there only if it was filled after its sector came in; a data line has the state written last |
+| `k6_sched` | Stores commit in order, and only when everything older is finished without a fault. Reads that may go to the bus have nothing unfinished before them. Once a store is noted to have hit younger code, that code is discarded; that every hit is noted is not proven, only simulated |
+
+The properties are proven by one-step induction, those of the TLBs and caches with fewer sets: eight in the caches
+and the code TLB, two sets and two large pages in the data TLB. The sets do not
+influence each other; that the full size behaves the same is assumed, not proven.
+Yosys leaves an `anyconst` of SystemVerilog without a value here. Constants are therefore
+registers that take an input during reset.
+
 Not proven: that the scheduler never stops (simulation found three such
 deadlocks, see the report), and the units' results, which are compared in simulation.
 

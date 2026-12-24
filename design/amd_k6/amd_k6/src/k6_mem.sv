@@ -164,11 +164,11 @@ module k6_mem
                 p.ack  = s_state == SHR;
             end
             UPDATE: begin
-                p_v    = !bad;
+                p_v    = 1'b1;
                 p.wr   = 1'b1;
                 p.lock = 1'b1;
                 p.be   = a_hi ? 8'hf0 : 8'h0f;
-                p.data = {192'd0, ent_new, ent_new};
+                p.data = {192'd0, {2{bad ? ent : ent_new}}};
             end
             default: ;
         endcase
@@ -362,12 +362,10 @@ module k6_mem
                     st    <= FLUSH;
                 end
             end
-            // Write the entry that was just read again under LOCK#
-            UPDATE: if (bad) begin
-                st  <= CHECK;
-                upd <= 1'b0;
-            end else if (p_ready) begin
-                ent <= ent_new;
+            // Write the entry that was just read again under LOCK#.
+            // ASSUMPTION: as it is, if another bus master took it away meanwhile
+            UPDATE: if (p_ready) begin
+                if (!bad) ent <= ent_new;
                 upd <= 1'b0;
                 st  <= CHECK;
             end

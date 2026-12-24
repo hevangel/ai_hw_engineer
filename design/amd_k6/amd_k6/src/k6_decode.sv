@@ -25,7 +25,7 @@ module k6_decode
     input  logic             fpu_na, mmx_ud, fpu_err,
     input  logic [31:0]      ras_top,    // predicted return address
     input  logic             flush,      // a restart: forget prefixes
-    input  logic             ready,      // the scheduler takes a group
+    input  logic             ready,      // the group, or a vector instruction, is taken
     // Result
     output logic             valid,      // a group of operations
     output op_t [3:0]        ops,

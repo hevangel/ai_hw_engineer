@@ -10,6 +10,10 @@
 | Microcode operations: scratch registers, wrong branches, special registers | Random groups against the interpreter |
 | Shifts through carry, double shifts, multiply, divide, decimal, conditional moves in unit X | Unicorn running the x86 instruction |
 | Integer programs, every retired instruction | Unicorn |
+| Core with caches and paging: random programs with page faults, 4-Mbyte pages, user and supervisor, WP, non-cacheable and write-through pages, snoops | Unicorn, after every instruction and for all of memory at the end |
+| Self-modifying code: stores into the instructions that follow, also in pages mapped twice | Unicorn; what A18 allows is told apart by the test |
+| Replacement: programs that use few sets with many tags | Unicorn |
+| Bus requests, line states, order and clocks of loads and stores | Directed rules from DS ch. 8 and OPT table 13 in `tb/test_core.py` |
 | x87, 30% of the instructions with random exception masks | The host processor |
 | MMX, all instructions and mixed with x87 | The host processor |
 | Paging, mode changes, x87 errors | The K5 specification's list of inherited rules, each with its test |

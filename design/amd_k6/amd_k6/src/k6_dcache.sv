@@ -97,7 +97,8 @@ module k6_dcache
     initial past = 1'b0;
     always_ff @(posedge clk) past <= 1'b1;
     always_comb assume (rst_n == past);
-    // Any one line: its sector is in one way at most, whatever the memory control does
+    // Any one line: its sector is in one way at most, whatever the memory control does, and
+    // it has the state written last since it came in; none if it went with its sector
     // Any constant: what an input happens to be during reset
     logic [26:0] f_a;
     always_ff @(posedge clk) if (!rst_n) f_a <= m_a;
@@ -107,7 +108,18 @@ module k6_dcache
         assume (!m_put || (!m_idx && m_new != INV));
         assume (!m_set || m_new == INV || m_state != INV);
     end
-    always_comb if (past) assert (!(there(1'b0, f_a) && there(1'b1, f_a)));
+    mesi_t f_st;
+    always_ff @(posedge clk) begin
+        if (s_we && s_a[28:2] == f_a) f_st <= s_new;
+        if (m_set && !m_put && m_state != INV && m_adr == f_a) f_st <= m_new;
+        if (m_put && !m_sect && m_a[26:1] == f_a[26:1]) f_st <= INV;
+        if (m_put && m_a == f_a) f_st <= m_new;
+        if (clear || !rst_n) f_st <= INV;
+    end
+    always_comb if (past) begin
+        assert (!(there(1'b0, f_a) && there(1'b1, f_a)));
+        for (int w = 0; w < 2; w++) if (there(w != 0, f_a) && st[w][f_a[S:1]][f_a[0]] != INV) assert (st[w][f_a[S:1]][f_a[0]] == f_st);
+    end
     (* keep *) logic cov;
     assign cov = past && there(1'b0, f_a) && there(1'b1, {f_a[26:S+2], !f_a[S+1], f_a[S:0]}) && m_put && !m_sect;
 `endif

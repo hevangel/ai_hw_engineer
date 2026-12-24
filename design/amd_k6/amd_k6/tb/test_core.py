@@ -306,6 +306,7 @@ def compare(ref, case, lines, stats):
         if w[0] == "m":
             got[int(w[1], 16):int(w[1], 16) + 32] = bytes.fromhex(w[2])
     if mode & PG:
+        fetched |= {int(w[1], 16) for w in lines if w[0] == "g"}    # also on paths that were not taken (A23)
         for p in fetched:                               # A bits of pages that were fetched
             for a in (cr3 + (p >> 10) * 4, PT + p % 4096 * 4):
                 got[a] |= A
@@ -526,20 +527,26 @@ class Rule:
     bus   requests of data and page tables, "kind address"; code=True: those of code instead
     lines (address, state in the data cache, in the code cache)
     snoop (address, INV, HIT#, HITM#)
-    end   first letter and numbers of the line that ended it; regs: EAX afterwards
+    end   first letter and numbers of the line that ended it; eax: EAX afterwards
+    other: (address, value) that another bus master writes in front of a locked read
+    empty: the caches are written back or, with INVD, only cleared at its end
     """
     def __init__(self, name):
         self.name, self.steps, self.at = name, [], 0x4000
+        self.start = {}                             # memory of the first step that is not as in FILL
 
     def step(self, code=b"", bus=None, lines=(), snoop=(), end=None, eax=None, mem=None, code_bus=None, times=None,
-             mode=0, whcr=0, ken=(), wt=(), poke=(), flush=False, inv=(), flags=0, eip=None, cr3=PD):
+             mode=0, whcr=0, ken=(), wt=(), poke=(), flush=False, inv=(), flags=0, eip=None, cr3=PD,
+             empty=False, other=()):
         if eip is None:
             eip, self.at = self.at, self.at + 0x40
-        text = [(flags, eip, mode, whcr, cr3)]
+        if not self.steps:
+            self.start = {a + i: v for a, b in poke for i, v in enumerate(bytes(b))}
+        text = [(flags, eip, mode, whcr, cr3, empty)]
         text += ["K%x %x\n" % (a, a + 32) for a in ken] + ["T%x %x\n" % (a, a + 32) for a in wt]
         text += ["M%x %s\n" % (a, bytes(b).hex()) for a, b in poke] + ["M%x %s\n" % (eip, (code + HLT).hex())]
         text += ["F\n"] * flush + ["I%x\n" % a for a in inv] + ["L%x\n" % l[0] for l in lines]
-        text += ["Q%x %x\n" % q[:2] for q in snoop]
+        text += ["Q%x %x\n" % q[:2] for q in snoop] + ["N%x %x\n" % n for n in other]
         self.steps.append((text, dict(bus=bus, lines=list(lines), snoop=list(snoop), end=end, eax=eax, mem=mem,
                                       code_bus=code_bus, times=times)))
         return self
@@ -547,8 +554,8 @@ class Rule:
     def texts(self):
         out = []
         for i, (text, _) in enumerate(self.steps):
-            flags, eip, mode, whcr, cr3 = text[0]
-            flags |= 3 | IDEAL | BUS | TIMES | (KEEP if i else 0) | (LEAVE if i < len(self.steps) - 1 else 0)
+            flags, eip, mode, whcr, cr3, empty = text[0]
+            flags |= 3 | IDEAL | BUS | TIMES | (KEEP if i else 0) | (LEAVE if i < len(self.steps) - 1 and not empty else 0)
             regs = [0x11223344, 0, 0, 0, 0x8000, 0, 0, 0]
             out.append(head(flags, 1, eip, 100, mode, whcr, cr3, regs, 2, [0] * 6, [0] * 6) + "".join(text[1:]) + "E\n")
         return out
@@ -585,7 +592,8 @@ class Rule:
             want["snoop"] = [(a, hit, hitm) for a, _, hit, hitm in want["snoop"]]
             if want["mem"] is not None:
                 for a, b in want["mem"].items():
-                    is_now = bytes(got["mem"].get(x & ~31, FILL[x & ~31:(x & ~31) + 32])[x & 31] for x in range(a, a + len(b)))
+                    is_now = bytes(got["mem"][x & ~31][x & 31] if x & ~31 in got["mem"] else self.start.get(x, FILL[x])
+                                   for x in range(a, a + len(b)))     # a line that did not change is not printed
                     if is_now != b:
                         return "step %d: memory at %x: %s, expected %s" % (i, a, is_now.hex(), b.hex())
             for key, value in want.items():
@@ -656,6 +664,10 @@ def rules():
     yield R("inquire: code cache").step(b"", eip=X, snoop=[(X, 0, 1, 0)]).step(b"", lines=[(X, 0, 1)], snoop=[(X, 1, 1, 0)]).step(
         b"", lines=[(X, 0, 0)])
     yield R("INVD forgets modified lines, WBINVD writes them").step(load(X) + store(X)).step(b"", mem={X: FILL[X:X + 4]}, flags=INVD)
+    for name, flags in ("INVD", INVD), ("WBINVD", 0):
+        yield R("%s empties both caches" % name).step(eip=Y, lines=[(Y, 0, 1), (Y + 32, 0, 1)]).step(load(X) + store(X) + load(X + 0x4000), lines=[(X, MOD, 0)], flags=flags, empty=True).step(
+            load(X), ["BC %x" % X], [(X + 0x4000, INV, 0), (Y, 0, 0), (Y + 32, 0, 0)],
+            eax=word(X))
     way = 0x4000
     a, b, c = X, X + way, X + 2 * way
     yield R("data sectors: least recently allocated is replaced").step(load(a) + load(a + 32) + load(b)).step(load(a), []).step(
@@ -666,8 +678,19 @@ def rules():
         b"", mem={a: b"\x44\x33\x22\x11", a + 32: b"\x44\x33\x22\x11"}, flags=INVD)
     yield R("data sectors: second line modified only").step(load(a) + load(a + 32) + store(a + 32) + load(b)).step(
         load(c), ["BC %x" % c, "W %x" % (a + 32)])
+    for n in range(24):
+        yield R("data sectors: a store hits one that is being replaced, %d" % n).step(
+            load(a) + load(a + 32) + store(a + 32) + load(b)).step(load(c) + b"\x90" * n + store(a)).step(
+            b"", mem={a: b"\x44\x33\x22\x11", a + 32: b"\x44\x33\x22\x11"})
+    last = 0x103FE0
+    yield R("write back: the last line of the last sector").step(load(last) + load(last + way) + store(last + way), lines=[
+        (last, EXC, 0), (last + way, MOD, 0)]).step(b"", mem={last + way: b"\x44\x33\x22\x11"})
+    yield R("write allocate: the page of the last fill is forgotten by INVD").step(load(X), flags=INVD, empty=True).step(
+        store(X + 0x80), ["w %x" % (X + 0x80)])
     yield R("code sectors: least recently used is replaced").step(eip=a).step(eip=b).step(eip=a).step(eip=c).step(
         b"", lines=[(a, 0, 1), (a + 32, 0, 1), (b, 0, 0), (b + 32, 0, 0), (c, 0, 1)])
+    yield R("code sectors: the other line of the old sector goes").step(eip=a).step(eip=b).step(
+        eip=c + 32, lines=[(a, 0, 0), (a + 32, 0, 0), (c, 0, 0), (c + 32, 0, 1), (b, 0, 1), (b + 32, 0, 1)])
     yield R("code: second line is fetched after the first").step(eip=X, code_bus=["BcC %x" % X, "BcC %x" % (X + 32)])
     yield R("code: first line is not fetched after the second").step(eip=X + 32, code_bus=["BcC %x" % (X + 32)], lines=[
         (X + 32, 0, 1), (X, 0, 0)]).step(eip=X, code_bus=["BcC %x" % X], lines=[(X, 0, 1), (X + 32, 0, 1)])
@@ -684,6 +707,17 @@ def rules():
         load(X), own + walk(X) + ["BC %x" % (Y & ~0xFFF | X & 0xFFF)], mode=PG, flush=True, eax=word(Y & ~0xFFF | X & 0xFFF))
     yield R("TLB: INVLPG drops one page").step(load(X) + load(Y), mode=PG, poke=identity()).step(
         load(X) + load(Y), walk(X), mode=PG, inv=[X])
+    yield R("TLB: INVLPG drops it from either way, and the other page stays").step(
+        load(0x100000) + load(0x140040), mode=PG, poke=identity()).step(
+        load(0x100000) + load(0x140040), walk(0x140040), mode=PG, inv=[0x140000]).step(
+        load(0x100000) + load(0x140040), walk(0x100000), mode=PG, inv=[0x100000])
+    yield R("TLB: a page looked up again for a right keeps its place").step(
+        load(0x140040) + load(0x100000), mode=PG, poke=identity(p100=0x100000 | P | W | A)).step(
+        store(0x100000), mode=PG).step(load(0x140040) + load(0x100000), [], mode=PG)
+    big = {"d%x" % i: (i - 1) << 22 | P | W | A | PS for i in range(1, 5)}
+    four = b"".join(load(i * 0x400000 + 0x300000 + 32 * i) for i in range(1, 5))
+    yield R("TLB: so does one of 4 Mbytes").step(four, mode=PG | PSE, poke=identity(**big)).step(
+        store(0x1300080), mode=PG | PSE).step(four, [], mode=PG | PSE)
     yield R("TLB: INVLPG drops a 4-Mbyte page").step(load(X + 0x400000), own + ["r c00000", "BC %x" % (X + 0x800000)], mode=PG | PSE,
         poke=identity(d1=0x800000 | ALL | PS)).step(load(X + 0x400000), [], mode=PG | PSE).step(
         load(X + 0x400000), ["r c00000"], mode=PG | PSE, inv=[0x7FF000])
@@ -699,6 +733,12 @@ def rules():
         store(X), [], mode=PG).step(b"", mem={PT + 0x48C: struct.pack("<I", X & ~0xFFF | P | W | A | D)})
     yield R("A of the directory, D of a 4-Mbyte page").step(store(0x400000), own + ["r c00000", "rL c00000", "wL c00000", "w 800000"],
         mode=PG | PSE, poke=identity(d1=0x800000 | P | W | PS)).step(b"", mem={PD + 4: struct.pack("<I", 0x800000 | P | W | PS | A | D)})
+    p = X & ~0xFFF | P | W
+    yield R("A and D: another bus master takes the page away").step(store(X), own + ["r c00000", "r c01488", "rL c01488", "wL c01488"],
+        end="x 4000 %x 2" % X, mode=PG, poke=identity(p123=p), other=[(PT + 0x48C, p & ~P)]).step(
+        b"", mem={PT + 0x48C: struct.pack("<I", p & ~P)})
+    yield R("A and D: another bus master changes the page").step(load(X), own + ["r c00000", "r c01488", "rL c01488", "wL c01488",
+        "BC %x" % (Y & ~0xFFF | X & 0xFFF)], mode=PG, poke=identity(p123=p), other=[(PT + 0x48C, Y & ~0xFFF | P | W)])
     yield R("a right just granted counts without INVLPG").step(load(X), mode=PG | WP, poke=identity(p123=X & ~0xFFF | P | A)).step(
         store(X), end="v", mode=PG | WP, poke=[entry(X >> 12, X & ~0xFFF | P | A | W)])
     yield R("page tables in the data cache are written back first").step(load(PT + 0x48C) + store(PT + 0x48C), own + [
@@ -727,12 +767,66 @@ def rules():
         yield R("fault: split %s writes nothing" % name).step(store(a), end="x 4000 %x 2" % (a if a >> 12 == bad else (a | 0xFFF) + 1),
             mode=PG, poke=identity(**{"p%x" % bad: 0}), mem={a: FILL[a:a + 4]})
 
+    for name, a in ("load", X | 0xFFE), ("load, first part refused", X - 0x1000 | 0xFFE):
+        bad = (a >> 12) + ("first" not in name)
+        yield R("fault: split %s, address" % name).step(load(a), end="x 4000 %x 0" % (a if a >> 12 == bad else (a | 0xFFF) + 1),
+            mode=PG, poke=identity(**{"p%x" % bad: 0}), eax=0x11223344)
+    yield R("a store to a page table counts for the next instruction").step(
+        b"\xc7\x05" + struct.pack("<II", PT + 0x48C, X & ~0xFFF | ALL) + load(X), end="v", mode=PG, poke=identity(p123=0), eax=word(X))
+
     # ---- Order of accesses ----
+    slow = b"\x31\xc0" + b"\x8b\x00" * 4 + b"\x40\x48" * 4 + b"\x85\xc0\x74\x05"     # decided late, predicted wrongly
+    yield R("order: no read on a path that is found wrong later").step(slow + load(X), end="v 401b", poke=[(0, bytes(4))]).step(
+        slow + load(Y), [], end="v 405b").step(slow + load(Y + 7), [], end="v 409b")
+    for n in range(1, 5):                                       # the right path starts in a line that is not in the cache
+        jump = b"\x31\xc0" + b"\x8b\x00" * 4 + b"\x40\x48" * n + b"\x85\xc0\x74"
+        jump += bytes([0x7F - len(jump)]) + b"\xe9" + struct.pack("<I", 0x500000 - 0x5006 - len(jump))
+        jump += b"\x90" * (0x80 - len(jump))
+        yield R("order: a page fault of fetching on such a path, %d" % n).step(jump, eip=0x5000, end="v 5080", mode=PG,
+            poke=(*identity(d1=0), (0, bytes(4))), snoop=[(0x5080, 1, 1, 0)]).step(jump, eip=0x5000, end="v 5080", mode=PG)
+    for at in 0, 5, 8, 11:                                      # with a write to X + 5 to X + 8
+        code = b"\x89\x1d" + struct.pack("<I", X + 5) + load(X + at)
+        now = bytearray(b"\x99" * 16)
+        now[5:9] = bytes(4)
+        yield R("order: read of 4 bytes at %d behind a split write" % at).step(load(X) + load(Y), poke=[(X, b"\x99" * 16)]).step(
+            code, eip=0x5000, snoop=[(X, 1, 1, 1)]).step(load(X), poke=[(X, b"\x99" * 16)]).step(
+            code, eip=0x5000, eax=struct.unpack_from("<I", now, at)[0])
     yield R("order: no read on a path that was not taken").step(b"\x31\xc0\x74\x05" + load(X), [], ken=[X], end="v")
     yield R("order: read waits for an older write").step(store(X) + load(Y), ["w %x" % X, "BC %x" % Y])
     yield R("order: read of the bytes just written").step(store(X) + load(X), ["w %x" % X], eax=0x11223344)
+    early = b"\x8b\x15" + struct.pack("<I", Y) + b"\xa0" + struct.pack("<I", X + 5) + b"\x89\x1d" + struct.pack("<I", X + 5)
+    yield R("order: read before a younger split write of the same bytes").step(early, eip=0x5000, snoop=[(X, 1, 1, 1), (Y, 1, 1, 0)]).step(
+        early, eip=0x5000, poke=[(X + 5, b"\x99")], eax=0x11223399)
     yield R("order: read of more than was written").step(b"\xa2" + struct.pack("<I", X + 1) + load(X), ["w %x" % X, "BC %x" % X],
                                                        eax=word(X) & 0xFFFF00FF | 0x4400)
+
+    for prefixes in b"\x67", b"\x66\x2e", b"\xf3\x66\x67":
+        yield R("prefixes stay while an instruction for the ROM waits, %d" % len(prefixes)).step(
+            load(X) + prefixes + b"\xcc", end="v 4005").step(load(X) + b"\x40" + prefixes + b"\xcc", end="v 4046")
+
+    # A store changes the first of four prefixes from 66 to NOP; it is the last byte of a line
+    # that holds nothing else of what runs. Or it changes a jump whose last bytes are alone in theirs
+    for n in range(24):
+        to = lambda a: b"\x90" * n + b"\xeb" + bytes([a - 0x5009 - n])
+        code = b"\xb0\x90\xa2" + struct.pack("<I", 0x505F) + to(0x505F)
+        code += b"\x90" * (0x5F - len(code)) + b"\x66\x3e\x3e\x3e\xb8\x11\x22\x90\x90"
+        yield R("self-modifying code: a prefix that was taken already, %d" % n).step(code, eip=0x5000, snoop=[(0x5040, 1, 1, 0)]).step(
+            code[0x5F:], eip=0x505F).step(code, eip=0x5000, eax=0x90902211)
+        code = b"\xb0\x6c\xa2" + struct.pack("<I", 0x5040) + to(0x503F)
+        code += b"\x90" * (0x3F - len(code)) + b"\xe9\x5c\x00\x00\x00"
+        code += b"\x90" * (0xA0 - len(code)) + b"\xb8\x11\x11\x11\x11\xf4" + b"\x90" * 10 + b"\xb8\x22\x22\x22\x22"
+        yield R("self-modifying code: the last byte of a jump, %d" % n).step(code, eip=0x5000, snoop=[(0x5040, 1, 1, 0)]).step(
+            code[0x3F:], eip=0x503F, eax=0x11111111).step(code, eip=0x5000, eax=0x22222222)
+    # A store turns the access behind it into a LEA while a slow read in its own group is under way
+    for n in range(4):
+        for op, name in (b"\x88\x1d", "write"), (b"\x8a\x1d", "read"):
+            code = b"\xb0\x8d" + b"\x90" * n + b"\x88\x05" + struct.pack("<I", 0x500E + n)
+            code += b"\x8b\x15" + struct.pack("<I", Y) + op + struct.pack("<I", X)
+            for mode in 0, PG:
+                yield R("self-modifying code: a %s that is taken back, %d%s" % (name, n, ", paging" if mode else "")).step(
+                    code, eip=0x5000, mode=mode, ken=[Y], poke=identity(p123=X & ~0xFFF | P | W, p345=Y & ~0xFFF | ALL | PCD)).step(
+                    code, eip=0x5000, mode=mode, ken=[Y], eax=0x1122338D,
+                    mem={X: FILL[X:X + 4], PT + 0x48C: struct.pack("<I", X & ~0xFFF | P | W)})
 
     # ---- Clocks ----
     loads = lambda *a: b"".join(b"\x8b\x05" + struct.pack("<I", X + x) for x in a)
@@ -744,9 +838,10 @@ def rules():
             ("a load that needs the one before", b"\x8b\x00" * 9, 2.5),
             ("a store each clock", b"".join(b"\x89\x0d" + struct.pack("<I", X + 8 * i) for i in range(6)), 1),
             ("hits pass one miss", loads(0x4000, 0, 8, 16), "plllm"),
+            ("a load of the same line waits for it", loads(0x4000, 0x4008), "pml"),
             ("a second miss waits", loads(0x4000, 0x4100, 0, 8), "pmpllm")):
         yield R("clocks: " + name).step(first, poke=[(0, bytes(4))]).step(
-            code, eip=0x5000, snoop=[(X + a, 1, n, 0) for a, n in ((0x4000, "miss" in name), (0x4100, "second" in name))]).step(
+            code, eip=0x5000, snoop=[(X + a, 1, n, 0) for a, n in ((0x4000, "miss" in name or "same" in name), (0x4100, "second" in name))]).step(
             code, eip=0x5000, times=("ls", gaps))
     forward = b"\xb9\x78\x56\x34\x12" + b"\x89\x0d" + struct.pack("<I", X) + loads(0)
     yield R("clocks: a load takes the data of the store just before").step(first).step(forward, eip=0x5000).step(

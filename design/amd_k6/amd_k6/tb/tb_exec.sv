@@ -84,7 +84,7 @@ module tb_exec
         end
     k6_decode dec (.clk, .rst_n, .ib, .ibp, .avail(x86 ? avail : 5'd0), .pc, .lpc(at[3:0]), .fetch_fault(1'b0), .cs_d,
         .ss_b, .eflags_df(df), .single, .fpu_na(1'b0), .mmx_ud(1'b0), .fpu_err(1'b0),
-        .ras_top(32'd0), .flush(restart || set), .ready(ready || vector), .valid(d_valid), .ops(d_ops), .second, .count,
+        .ras_top(32'd0), .flush(restart || set), .ready(ready && !vector), .valid(d_valid), .ops(d_ops), .second, .count,
         .used(d_used), .ilen0, .ipc, .branch, .is_call(), .br_seq, .br_target, .vector, .exc(x), .v_two(),
         .v_op(), .v_modrm(), .v_rep(), .v_lock(), .v_env(), .v_seg());
 

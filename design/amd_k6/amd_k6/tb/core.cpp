@@ -8,6 +8,7 @@
 //   M ADDRESS HEX            memory contents, besides the image argv[1] of 16 MB
 //   K LOW HIGH               KEN# is high here;   T LOW HIGH: WB/WT# is low here
 //   L ADDRESS                print the state of this line at the end
+//   N ADDRESS VALUE          another bus master writes this just before the first locked read there
 //   F;   I ADDRESS           before the start: flush the TLBs;  INVLPG
 //   Q ADDRESS INV            snoop this line at the end (after L, before the caches are written back)
 //   E                        run until a fault or an instruction for the ROM
@@ -20,6 +21,7 @@
 //   m ADDRESS HEX            32 bytes that differ from the start, after the caches were written back
 //   q ADDRESS HIT HITM       answer to a snoop
 //   e                        the caches are written back now
+//   g PAGE                   the A bits of this page may be set because code was fetched there
 //   s                        a store wrote to the code of a younger group or the instruction buffer
 //   u CLOCK KIND             with FLAGS 800: l load done, s store done, p load parked, m its data
 //   . CLOCKS ALL FLAGS r0..r7     end; argv[2] gets the counts of events
@@ -48,6 +50,7 @@ int main(int, char** av) {
     std::vector<Range> ken, wt;
     std::vector<unsigned> looks, invs;
     std::vector<std::pair<unsigned, unsigned>> snoops;
+    std::pair<unsigned, unsigned> other = {0, 0};
     bool flush = false;
     std::vector<u8> old;
     std::deque<Beat> q;
@@ -61,11 +64,12 @@ int main(int, char** av) {
         auto num = [&] { return (unsigned)strtoul(p, &p, 16); };
         auto range = [&] { unsigned lo = num(); return Range{lo, num()}; };
         switch (*line) {
-            case 'P': for (auto& v : P) v = num(); ken.clear(); wt.clear(); looks.clear(); invs.clear(); snoops.clear(); flush = false; continue;
+            case 'P': for (auto& v : P) v = num(); ken.clear(); wt.clear(); looks.clear(); invs.clear(); snoops.clear(); flush = false; other = {0, 0}; continue;
             case 'R': for (auto& r : regs) r = num(); fl = num(); continue;
             case 'S': for (auto& s : seg) s = num(); continue;
             case 'K': ken.push_back(range()); continue;
             case 'T': wt.push_back(range()); continue;
+            case 'N': { unsigned a = num(); other = {a, num()}; continue; }
             case 'F': flush = true; continue;
             case 'I': invs.push_back(num() >> 12); continue;
             case 'Q': { unsigned a = num(); snoops.push_back({a, num()}); continue; }
@@ -144,6 +148,10 @@ int main(int, char** av) {
                     t.p_code ? "c" : "", t.p_cache && !t.p_wr ? "C" : "", t.p_lock ? "L" : "", a, t.p_be);
                 if (locked && !(t.p_lock && t.p_wr)) printf("error: a locked read without its write\n");
                 locked = t.p_lock && !t.p_wr;
+                if (locked && other.first && (other.first & ~7u) == (a & ~7u)) {
+                    for (int i = 0; i < 4; i++) poke(other.first + i, other.second >> 8 * i);
+                    other.first = 0;
+                }
                 int wait = ideal ? 0 : rng() % slow;
                 bool wb = !in(wt, a);
                 if (t.p_wr) {
@@ -161,6 +169,7 @@ int main(int, char** av) {
                     }
                 }
             }
+            if (t.code_a) printf("g %x\n", t.code_page);
             bool commit = t.commit && !stop, ahead = t.from4, exc = t.exc_v && !stop, qd = t.q_done, fd = t.f_done;
             unsigned cn = t.commit_n, cipc = t.commit_ipc, before8[8];
             for (int i = 0; i < 8; i++) before8[i] = t.regs[i];

@@ -1,8 +1,9 @@
 # Verification report: AMD-K6
 
-Interim report of 24 December 2026, for steps 1 and 2 of the
-[plan](../plans/implementation_plan.md): the instruction decoder, and the
-integer core of scheduler, units X and Y, branch unit and registers.
+Interim report of 24 December 2026, for steps 1 to 3 of the
+[plan](../plans/implementation_plan.md): the instruction decoder; the integer core of
+scheduler, units X and Y, branch unit and registers; and the caches, TLBs, load and
+store units, store queue and memory control.
 Command: `scripts/run_all.sh`.
 
 ## Decoder
@@ -25,7 +26,26 @@ Command: `scripts/run_all.sh`.
 | Random groups of operations with scratch registers, wrong branches and special registers, against the interpreter | PASS, 3,000 programs, 104,663 groups, 5,856 wrong branches |
 | Proofs of operand delivery, issue, renaming and in-order retirement ([plan](../plans/formal_plan.md)) | PASS, by induction, covers reached |
 
-All simulation parts also pass with seed 2. Lint and Yosys synthesis pass, without latches.
+## Caches, TLBs, load and store path
+
+The whole core runs with a memory that answers after random delays, snoops, and pages of
+all kinds. After each instruction the registers and flags are compared with Unicorn's, at the end
+all of memory, including the A and D bits.
+
+| Check | Result |
+| --- | --- |
+| Random programs with paging, faults, user mode, segment bases, uncached and write-through pages, snoops | PASS, 1,000 programs, 15,892 instructions, 275 page faults, 4 of them of fetches |
+| Programs that write into the code that follows, also through a second mapping | PASS, 1,000 programs, 27,215 instructions, 24,253 detections |
+| Programs that replace many cache lines | PASS, 333 programs, 43,676 instructions |
+| Directed rules: bus requests, line states, TLB, faults, order, SMC, clocks of OPT table 13 | PASS, 192 rules |
+| Proofs of the store queue, TLBs, cache tags and states, and order of stores in the scheduler ([plan](../plans/formal_plan.md)) | PASS, by induction, covers reached; caches and TLBs with fewer sets |
+
+The numbers are of seed 1. All simulation parts, those of the decoder and the integer core
+included, also pass with seed 5, and the random programs of this section with 13, 51 to 55.
+
+Lint passes. Yosys synthesizes all units and the core without latches. On the two cache
+arrays, and on the core that contains them, its `check` pass does not finish; there `scc` looks
+for combinational loops and finds none.
 
 ## What the tests found
 
@@ -42,6 +62,18 @@ errors of design:
 - A **fault address** without the prefixes of the instruction before it.
 - A load could miss the data of a queued store if a younger store had a fault.
 
+In step 3:
+
+- **Self-modifying code** stopped the core when the store shared a group with another
+  store or a load: both were blocked as if they were behind it.
+- The **first half of a split store** was not compared with younger code.
+- A quadword that arrived in the clock in which a **store to its line** committed was decoded with the old bytes.
+- Fetching **walked the page tables** with paging off, and twice for one miss.
+- An instruction for the ROM **lost its prefixes** if it had to wait. Random programs found this only with
+  a new seed; it has a directed rule now. The same error was in the test bench of step 2.
+- A page table entry that another bus master takes away during the locked update left LOCK#
+  without its write. Found by reading, while a planted fault was examined (A22).
+
 ## Planted faults
 
 Decoder: 12, all found after tests were added for four. Integer core: 16. One
@@ -50,10 +82,25 @@ Of the other 15 simulation found 13; it finds all 15 since tight sequences of pa
 writes, forwarding and faults were added. The proofs were run on the six faults in their scope and
 found five; for the sixth, a lost result, a property was missing. With it they find all six.
 
+Caches and memory path: 71. The first tests found 49. Two of the other 22 changed nothing that can be
+observed: they showed conditions that were not needed, because the memory control takes stores first
+anyway; these were removed. For the other 20 there were no tests. Most were rules that random programs
+hit too rarely: INVLPG in the second way, a cache cleared by INVD, the unused half of a replaced sector,
+a load of the second half of a split store. With the added rules all 69 are found.
+
+The proofs were run on 22 of these faults and find 19, four of them only after properties were
+added to the cache and queue proofs. The other three are in the scheduler: that it
+notices each store to younger code, and keeps what follows from going on. Only simulation covers that.
+
 ## Limits
 
-- No caches, TLBs, store queue or bus: the test bench stands in for them. Its
-  memory model decides how long a load takes.
+- No bus unit: the test bench has a simple port to memory in place of the pins. Clocks
+  of misses therefore mean nothing yet.
+- Restrictions of the random programs of step 3: 16 Mbytes of memory; control registers
+  do not change during a program; what assumption A18 allows is recognized and ends
+  the comparison; an A bit is not compared for a page that was fetched, nor
+  for one read by a read-modify-write that then faults, because Unicorn differs there.
+- Never seen in random programs, only in rules: page tables that are in the data cache.
 - No microcode. Instructions that need the ROM end a test program. Their operations are only
   tested as groups written for the test.
 - Code segment limits, protection, interrupts and traps are not there.

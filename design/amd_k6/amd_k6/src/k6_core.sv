@@ -78,7 +78,7 @@ module k6_core
 
     k6_decode dec (.clk, .rst_n, .ib, .ibp, .avail, .pc, .lpc, .fetch_fault(fault), .cs_d, .ss_b, .eflags_df(df),
         .single, .fpu_na(1'b0), .mmx_ud(1'b0), .fpu_err(1'b0), .ras_top(32'd0), .flush(restart || start),
-        .ready(ready || vector), .valid, .ops, .second, .count, .used(d_used), .ilen0, .ipc, .branch, .is_call(), .br_seq,
+        .ready(go), .valid, .ops, .second, .count, .used(d_used), .ilen0, .ipc, .branch, .is_call(), .br_seq,
         .br_target, .vector, .exc(vexc), .v_two(), .v_op(), .v_modrm(), .v_rep(), .v_lock(), .v_env(), .v_seg());
     assign vpc = ipc;
 

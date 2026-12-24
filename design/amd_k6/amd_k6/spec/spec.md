@@ -239,6 +239,8 @@ part, before that milestone counts as done. What changes for the K6:
 | A19 | How the first bytes of a code line fill reach the decoders | The quadword that is waited for goes to the instruction buffer at once, predecoded without the bytes behind it; the others with the full line |
 | A20 | LDST, the load of a read-modify-write | Checks the right to write and sets D, as PAT says, so a page fault there reports a write |
 | A21 | Reserved bits 21:12 of a 4-Mbyte directory entry | Ignored |
+| A22 | Another bus master takes a page away between the first and the locked read of its entry | The entry is written back unchanged, which ends the locked sequence; then the fault is raised |
+| A23 | Fetching ahead into a page whose A bit is clear, behind a branch that turns out otherwise | The tables are walked and A is set, as if the page had been used. D is never set this way |
 
 ## Not modelled
 

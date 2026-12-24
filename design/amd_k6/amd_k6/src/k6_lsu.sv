@@ -149,8 +149,8 @@ module k6_lsu
 
     // One of the two is the oldest that has not finished, so only one can ask
     logic lwalk, swalk, lflt, sflt;
-    assign lwalk = l_new && !lu2_wait && lu2_safe && !c2_v && !good[0];
-    assign swalk = s_new_a && su2_safe && !c2_v && !good[1];
+    assign lwalk = l_new && !lu2_wait && lu2_safe && !good[0];
+    assign swalk = s_new_a && su2_safe && !good[1];
     assign w_req = lwalk || swalk;
     assign w_wr  = lwalk ? lwr : 1'b1;
     assign w_la  = lwalk ? lcur[31:12] : scur[31:12];
@@ -219,8 +219,9 @@ module k6_lsu
     assign lm_done = mv && mpark && l_v;
     assign lm_data = l_data >> {moff, 3'b000};
     // ASSUMPTION: a read goes to the bus only when nothing older can call it back or
-    // still has to write. Only KEN# tells whether the address is a device.
-    assign l_req = mv && !c2_v && (mpark ? lm_safe : lu2_safe);
+    // still has to write: the memory control takes a waiting store first. Only KEN#
+    // tells whether the address is a device.
+    assign l_req = mv && (mpark ? lm_safe : lu2_safe);
     assign {l_a, l_pcd, l_pwt} = {ma, mpcd, mpwt};
     always_ff @(posedge clk) begin
         if (lu1_go || !rst_n) lpart <= 1'b0;

@@ -72,13 +72,24 @@ module k6_icache
     initial past = 1'b0;
     always_ff @(posedge clk) past <= 1'b1;
     always_comb assume (rst_n == past);
-    // Any one line: its sector is in one way at most
+    // Any one line: its sector is in one way at most, and it is valid only if it was put
+    // there since its sector came in, and not dropped since
     // Any constant: what an input happens to be during reset
     logic [26:0] f_x;
     always_ff @(posedge clk) if (!rst_n) f_x <= m_a;
     logic [1:0] f_in;
     always_comb for (int w = 0; w < 2; w++) f_in[w] = v[w][f_x[S:1]] != 2'b00 && tag[w][f_x[S:1]] == f_x[26:S+1];
-    always_comb if (past) assert (f_in != 2'b11);
+    logic f_ok;
+    always_ff @(posedge clk) begin
+        if (m_inv && m_a == f_x) f_ok <= 1'b0;
+        if (m_put && !m_sect && m_a[26:1] == f_x[26:1]) f_ok <= 1'b0;
+        if (m_put && m_a == f_x) f_ok <= 1'b1;
+        if (clear || !rst_n) f_ok <= 1'b0;
+    end
+    always_comb if (past) begin
+        assert (f_in != 2'b11);
+        for (int w = 0; w < 2; w++) if (f_in[w] && v[w][f_x[S:1]][f_x[0]]) assert (f_ok);
+    end
     (* keep *) logic cov;
     assign cov = past && f_in == 2'b10;
 `endif

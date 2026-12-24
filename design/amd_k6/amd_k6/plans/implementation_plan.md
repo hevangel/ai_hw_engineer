@@ -5,7 +5,7 @@ caches, load and store path, x87 timing and microcode differ in structure.
 Test programs, the PC board and the reference comparisons of the K5 are reused.
 These were not derived from the K5's RTL.
 
-**State:** steps 1 and 2 are done. Results are in the [report](../report/final_report.md).
+**State:** steps 1 to 3 are done. Results are in the [report](../report/final_report.md).
 
 | Step | Content | Done when |
 | --- | --- | --- |
@@ -19,3 +19,10 @@ These were not derived from the K5's RTL.
 | 8 | Branch prediction: history, target cache, return stack | Wrong predictions change timing only |
 | 9 | Model 7, self-test, boundary scan, clock control | Data sheet values |
 | 10 | Doom and Quake; synthesis | Frames as in QEMU |
+
+Left by step 3 for later steps:
+
+- Step 4: snoops arrive through signals of the test bench, and KEN# and WB/WT# with the data.
+- Step 5: segment limits and the wrap at 64 Kbytes are not checked. In a group of
+  operations from the ROM, no store may be placed before an access that can fault, and a
+  store that hits code must let the whole instruction end first.

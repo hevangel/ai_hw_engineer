@@ -51,6 +51,8 @@ module tb_core
     output logic              look_i,
     output logic              u_lu, u_su, u_lm, mem_idle,
     // Events for coverage
+    output logic              code_a,                // sets A for a page of code
+    output logic [19:0]       code_page,
     output logic [15:0]       ev
 );
     preq_t  preq;
@@ -92,6 +94,8 @@ module tb_core
         u_su = dut.su2_v && dut.su2_done;
         u_lm = dut.lm_done;
         mem_idle = dut.mem.st == dut.mem.IDLE;
+        code_a    = dut.mem.st == dut.mem.UPDATE && dut.mem.who;
+        code_page = dut.mem.la;
         ev = '0;
         ev[0]  = dut.lu2_v && dut.lu2_done && !dut.lu2_fault && dut.lsu.mv && dut.lsu.mpark; // hit under miss
         ev[1]  = dut.lu2_park;

@@ -125,6 +125,8 @@ module k6_storeq
             end
             f_c2 <= (f_q && pop && f_at == 3'd0) || (f_c2 && !c2_done);
         end
+    logic f_kill;
+    always_ff @(posedge clk) f_kill <= kill && rst_n;
     // Any one byte of a load
     logic [2:0] f_b;
     always_ff @(posedge clk) if (!rst_n) f_b <= l_a[2:0];
@@ -149,6 +151,7 @@ module k6_storeq
         if (f_q) assert (f_at < n && q[f_at] == f_e);
         if (f_c2) assert (c2_v && c2 == f_e);
         assert (!(f_q && f_c2));
+        if (f_kill) assert (empty);
         assert (st_adv == (!empty && (!c2_v || c2_done) && q[0].last));
         if (l_be[f_b] && l_all) assert (f_any && l_data[8 * f_b +: 8] == f_byte);
         if (l_be[f_b] && !l_any) assert (!f_any);
