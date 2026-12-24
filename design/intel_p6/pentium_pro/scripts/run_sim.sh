@@ -14,12 +14,14 @@ for v in "mob" "mob_mshr1 -GMSHR=1" "mob_nofwd -GFORWARD=0"; do
 done
 gcc -O1 -no-pie -mno-red-zone -w -o work/alu_vectors tb/alu_vectors.c
 verilator $opt --top-module tb_exec --Mdir work/exec src/p6_pkg.sv src/p6_alu.sv src/p6_div.sv src/p6_port0.sv src/p6_port1.sv tb/tb_exec.sv > work/build_exec.log 2>&1 & pids="$pids $!"
+verilator $opt --top-module tb_ooo --Mdir work/ooo_inorder -GINORDER=1 $engine tb/tb_ooo.sv > work/build_ooo_inorder.log 2>&1 & pids="$pids $!"
 for p in $pids; do wait $p; done
 # Integer units against vectors from the processor this runs on
 work/alu_vectors 1000000 > work/alu.txt
 work/exec/Vtb_exec | grep -v '^- '
 work/bpu/Vtb_bpu | grep -v '^- '
 work/ooo/Vtb_ooo +mode=1 | grep -v '^- '
+echo "In program order:"; work/ooo_inorder/Vtb_ooo +mode=1 | grep -v '^- '
 work/mob/Vtb_mob +mode=1 | grep -v '^- '
 echo "One line fetched at a time:"; work/mob_mshr1/Vtb_mob +mode=1 | grep -v '^- '
 echo "Without store forwarding:"; work/mob_nofwd/Vtb_mob +mode=1 | grep -v '^- '
