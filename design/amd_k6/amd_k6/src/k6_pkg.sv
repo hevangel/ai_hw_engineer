@@ -125,6 +125,8 @@ package k6_pkg;
         stat_t       sval;
         logic        fault;                 // val holds the reason
         logic        wrong;                 // branch resolved: not as predicted
+        logic        unc;                   // store to memory that has not committed
+        logic        pk;                    // load that missed and has left stage 2
     } ent_t;
 
     // Fields for a group of four entries
@@ -135,6 +137,7 @@ package k6_pkg;
         logic [1:0]  count;
         logic [3:0]  ilen0;
         logic [31:0] ipc;
+        logic [14:0] sa1, sa2;              // physical address bits 19:5 of the code, first and last byte
     } quad_t;
 
     // Byte operands name AH to BH as 4 to 7
@@ -237,6 +240,7 @@ package k6_pkg;
             e.bm1   = marks(op[25:24], e.src1);
             e.bm2   = marks(op[25:24], e.src2);
             if (!op[16]) e.val = {{24{op[11]}}, op[11:4]};
+            e.unc = e.typ == K_ST;
             if (e.typ == K_ST) begin
                 e.srcst = reg_num(byt, op[21:17]);
                 e.bmst  = marks(dsz, op[21:17]);
@@ -261,7 +265,7 @@ package k6_pkg;
             if (byt && op[21:17] != T0 && op[19]) e.val = {16'd0, o.val[7:0], 8'd0};
         end
         if (!v) begin
-            e.typ = K_NONE; e.state = S_DONE; e.dbm = 3'd0; e.smod = 4'd0; e.op = NOOP.op;
+            e.typ = K_NONE; e.state = S_DONE; e.dbm = 3'd0; e.smod = 4'd0; e.op = NOOP.op; e.unc = 1'b0;
         end
         return e;
     endfunction
@@ -421,4 +425,35 @@ package k6_pkg;
             (op[7:1] == 7'h7f && m[5:3] < 3'd2) || (op[7:1] == 7'h7b && m[5:3] inside {3'd2, 3'd3});
     endfunction
 
+
+    // ---- Caches and memory ----
+
+    typedef enum logic [1:0] {INV, SHR, EXC, MOD} mesi_t;
+
+    // A translation as a TLB holds it
+    typedef struct packed {
+        logic        big;                   // 4-Mbyte page
+        logic [19:0] pfn;
+        logic        u, w, d;               // user, writable, dirty
+        logic        pcd, pwt;
+    } tlbe_t;
+
+    // Request to the bus unit
+    typedef struct packed {
+        logic         wr, burst, code, lock;
+        logic         cache;                // CACHE#: may be filled into a cache
+        logic         ack;                  // a write that needs the answer of WB/WT#
+        logic         pcd, pwt;
+        logic [28:0]  addr;                 // quadword
+        logic [7:0]   be;
+        logic [255:0] data;                 // a single write uses bits 63:0
+    } preq_t;
+
+    // Its answer: one quadword per clock, for a burst in the order of data sheet table 21
+    typedef struct packed {
+        logic        v, last;
+        logic [1:0]  qw;                    // which quadword of the line
+        logic        ken, wb;               // KEN# low and WB/WT# high at the first
+        logic [63:0] data;
+    } prsp_t;
 endpackage

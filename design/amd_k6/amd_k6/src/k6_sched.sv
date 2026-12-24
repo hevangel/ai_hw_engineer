@@ -44,7 +44,12 @@ module k6_sched
     output logic [2:0]       lu2_skip,            // so many of the last queued stores are younger
     output logic             su2_older,           // the store in stage 2 is older than the load there
     input  logic             lu2_done, lu2_fault,
-    input  logic [31:0]      lu2_data,            // aligned to bit 0; reason of a fault
+    input  logic [31:0]      lu2_data,            // aligned to bit 0; address of a fault
+    input  logic [2:0]       lu2_code, su2_code,  // page fault error code
+    input  logic             lu2_park,            // it missed: stage 2 is free for the next load
+    input  logic             lm_done,             // the parked load has its data
+    input  logic [31:0]      lm_data,
+    output logic             lu2_safe, su2_safe, lm_safe, // nothing older can fault, branch or write any more
     output logic             su2_ready,           // the store data is there
     output logic [31:0]      su2_data,
     input  logic             su2_done, su2_fault,
@@ -58,9 +63,14 @@ module k6_sched
     output logic             commit,
     output logic [1:0]       commit_n,   // x86 instructions
     output logic [31:0]      commit_ipc,
-    output logic [2:0]       st_commit,  // stores that may now write memory
+    output logic             st_go,      // the oldest store of the queue commits,
+    input  logic             st_adv,     // if this clock takes it, or its last part
+    input  logic [14:0]      st_addr,    // bits 19:5 of its address
+    input  logic             dec_smc,    // they match code in front of the scheduler
+    input  logic [31:0]      dec_ipc,    // the next instruction there
     output logic             exc_v,
     output logic [31:0]      exc_pc, exc_info,
+    output logic [2:0]       exc_code,
     output stat_t            flags       // committed
 );
     localparam int N = 24;
@@ -69,7 +79,7 @@ module k6_sched
     typedef logic [N-1:0] vec_t;
 
     // The stages of the entries, one-hot for each unit
-    vec_t l0, l1, l2, s0, s1, s2, x0, x1, y0, y1;
+    vec_t l0, l1, l2, pk, s0, s1, s2, x0, x1, y0, y1;
     always_comb
         for (int i = 0; i < N; i++) begin
             logic lu, su, rg;
@@ -78,7 +88,8 @@ module k6_sched
             rg = e[i].typ[2:1] == 2'b11;
             l0[i] = lu && e[i].state == S_0;
             l1[i] = lu && e[i].state == S_1;
-            l2[i] = lu && e[i].state == S_2;
+            l2[i] = lu && e[i].state == S_2 && !e[i].pk;
+            pk[i] = e[i].pk;
             s0[i] = su && e[i].state == S_0;
             s1[i] = su && e[i].state == S_1;
             s2[i] = su && e[i].state == S_2;
@@ -121,24 +132,26 @@ module k6_sched
     logic [N-1:0][31:0] val;
     logic [N-1:0][4:0]  dst;
     logic [N-1:0][2:0]  dbm;
-    logic [31:0] x_put, y_put, l_put;
+    logic [31:0] x_put, y_put, l_put, m_put;
 
     function automatic logic [31:0] put(logic [31:0] r, logic [1:0] size, logic [4:0] d);
         return size == B1 && d[2] ? {16'd0, r[7:0], 8'd0} : r;
     endfunction
-    logic [37:0] lu2_op, su2_op;
+    logic [37:0] lu2_op, su2_op, lm_op;
     logic        su2_lea;                // no memory access
     assign su2_lea = su2_op[35:32] == M_LEA;
     assign x_put = put(x_res, x1_op[23:22], x1_op[21:17]);
     assign y_put = put(y_res, y1_op[23:22], y1_op[21:17]);
     assign l_put = put(lu2_data, lu2_op[23:22], lu2_op[21:17]);
+    assign m_put = put(lm_data, lm_op[23:22], lm_op[21:17]);
 
     always_comb
         for (int i = 0; i < N; i++) begin
             dst[i]  = e[i].dst;
             dbm[i]  = e[i].dbm;
-            val[i]  = x1[i] ? x_put : y1[i] ? y_put : l2[i] ? l_put : s1[i] ? su1_ea : e[i].val;
-            have[i] = e[i].state == S_DONE || x1[i] || y1[i] || (l2[i] && lu2_done) || s1[i] || s2[i];
+            val[i]  = x1[i] ? x_put : y1[i] ? y_put : l2[i] ? l_put : pk[i] ? m_put : s1[i] ? su1_ea : e[i].val;
+            have[i] = e[i].state == S_DONE || x1[i] || y1[i] || (l2[i] && lu2_done) ||
+                (pk[i] && lm_done) || s1[i] || s2[i];
             // Table B.43: issued, and a load is past stage 0. The same for an address
             // that must wait there itself: OPT table 4, last row, clock 8.
             near[i] = e[i].state != S_WAIT && !l0[i] && !(s0[i] && !sgo0);
@@ -254,7 +267,7 @@ module k6_sched
     logic x_older;                       // the operation for unit X is older than the one there
     logic [2:0] x_time, y_time;          // clocks until an operation has waited too long in stage 0
     always_comb begin
-        lgo2  = lu2_v && lu2_done;
+        lgo2  = lu2_v && (lu2_done || lu2_park);
         lgo1  = lu1_v && (!lu2_v || lgo2);
         lgo0  = l0 != '0 && rdy[0] && rdy[1] && (!lu1_v || lgo1);
         sgo2  = su2_v && su2_ready && (su2_done || su2_lea);
@@ -307,11 +320,12 @@ module k6_sched
     // and stores follow when the whole group is finished. Row 4 writes registers
     // in clocks in which row 5 has nothing left to write: a branch waiting in row 4
     // may need a result that needs such bytes.
+    logic       smc, smc_trap, smc_hit;
+    logic [7:0] st_sel;                  // the oldest store that has not committed: rows 4 and 5, by program order
     logic [3:0] take, bad;               // by program order
     logic [3:0] early;                   // this one and all before it are finished
-    logic       done5, exc, wrip;
+    logic       done5, exc, wrip, stopped;
     always_comb begin
-        logic stopped;
         logic [1:0] at;
         done5     = q[5].v;
         stopped   = 1'b0;
@@ -319,6 +333,7 @@ module k6_sched
         wrip      = 1'b0;
         at        = 2'd0;
         exc_info  = 32'd0;
+        exc_code  = 3'd0;
         take      = 4'd0;
         bad       = 4'd0;
         early     = 4'd0;
@@ -334,6 +349,7 @@ module k6_sched
                     exc      = t.fault;
                     at       = 2'(k);
                     exc_info = t.val;
+                    exc_code = t.sval[2:0];
                 end
                 if (is_wrip(t)) wrip = 1'b1;
                 early[k] = q[5].v && done5 && !bad[k];
@@ -345,12 +361,19 @@ module k6_sched
             for (int k = 0; k < 4; k++)
                 if (q[5].emc || !q[5].second[at] || q[5].second[k]) take[k] = 1'b0;
         end
-        commit     = done5;
-        kill      = done5 && (stopped || wrip);
-        exc_v      = done5 && exc;
         exc_pc     = q[5].ipc + (q[5].second[at] ? 32'(q[5].ilen0) : 32'd0);
         commit_ipc = q[5].ipc;
         commit_n   = exc ? {1'b0, q[5].second[at]} : q[5].count;
+    end
+
+    always_comb begin
+        // A group leaves when its stores have committed (Table B.56)
+        commit = done5;
+        for (int k = 0; k < 4; k++)
+            if (take[k] && e[23 - k].unc && !(st_sel[4 + k] && st_go && st_adv)) commit = 1'b0;
+        smc        = smc_trap || (st_go && smc_hit && st_sel[7:4] != 4'd0);
+        kill       = commit && (stopped || wrip || smc);
+        exc_v      = commit && exc;
     end
 
     stat_t flags_next;
@@ -373,9 +396,8 @@ module k6_sched
     end
     always_comb begin
         flags_next = flags;
-        st_commit  = 3'd0;
         written    = '0;
-        from4      = !q[5].v || (done5 && !kill);
+        from4      = !q[5].v || (commit && !kill);
         for (int i = 20; i < 24; i++) if (e[i].dbm != 3'd0) from4 = 1'b0;
         for (int k = 0; k < 4; k++) begin
             ent_t t;
@@ -392,18 +414,56 @@ module k6_sched
             wd[k]  = from4 ? e[19 - k].val : t.val;
             if (commit && take[k]) begin
                 flags_next = (flags_next & ~stat_mask(t.smod)) | (t.sval & stat_mask(t.smod));
-                if (t.typ == K_ST) st_commit++;
             end
         end
     end
 
+    // ---- Commit of stores (Table B.55) and self-modifying code (Table B.52) ----
+    always_comb begin
+        logic ok;
+        st_sel = 8'd0;
+        for (int k = 3; k >= 0; k--) if (q[4].v && e[19 - k].unc) st_sel = 8'd1 << k;
+        for (int k = 3; k >= 0; k--) if (q[5].v && e[23 - k].unc) st_sel = 8'd16 << k;
+        smc_hit = dec_smc;
+        for (int r = 0; r < 5; r++)
+            if (q[r].v && (q[r].sa1 == st_addr || q[r].sa2 == st_addr)) smc_hit = 1'b1;
+        st_go = 1'b0;
+        for (int k = 0; k < 4; k++) if (st_sel[4 + k] && early[k] && safe[1][k]) st_go = 1'b1;
+        // From row 4 only if row 5 leaves nothing behind, and the code was not changed
+        ok = (!q[5].v || (done5 && !stopped && !wrip)) && !smc_hit;
+        for (int k = 0; k < 4; k++) begin
+            if (e[19 - k].state != S_DONE || e[19 - k].fault || e[19 - k].wrong) ok = 1'b0;
+            if (st_sel[k] && ok && safe[0][k] && !smc_trap) st_go = 1'b1;
+        end
+    end
+
+    // ---- Accesses that nothing older can call back ----
+    // ASSUMPTION: only these may go to the bus.
+    always_comb begin
+        logic ok;
+        {lu2_safe, su2_safe, lm_safe} = '0;
+        ok = 1'b1;
+        for (int i = N - 1; i >= 0; i--) begin
+            if (i < 20 && smc_trap) ok = 1'b0;    // only its own group goes on
+            if (l2[i] && ok) lu2_safe = 1'b1;
+            if (s2[i] && ok) su2_safe = 1'b1;
+            if (pk[i] && ok) lm_safe = 1'b1;
+            if (e[i].state != S_DONE || e[i].fault || e[i].wrong || e[i].unc || is_wrip(e[i])) ok = 1'b0;
+        end
+    end
+
     // ---- Restart of the decoders ----
+    logic [31:0] smc_pc;
+    always_comb begin
+        smc_pc = dec_ipc;
+        if (!stopped) for (int r = 0; r < 5; r++) if (q[r].v) smc_pc = q[r].ipc;
+    end
     logic [31:0] wrip_pc;
     always_comb begin
         wrip_pc = 32'd0;
         for (int i = 20; i < 24; i++) if (is_wrip(e[i])) wrip_pc = e[i].val;
-        restart    = (resolve && !br_true) || (kill && (exc || wrip));
-        restart_pc = kill ? (exc ? exc_pc : wrip_pc) : br_alt;
+        restart    = (resolve && !br_true) || (kill && (exc || wrip || smc));
+        restart_pc = kill ? (exc ? exc_pc : wrip ? wrip_pc : smc_pc) : br_alt;
     end
 
     // ---- Memory order ----
@@ -417,7 +477,7 @@ module k6_sched
             if (e[i].typ == K_ST) begin
                 if (seen && e[i].state inside {S_WAIT, S_0, S_1}) lu2_wait = 1'b1;
                 if (seen && s2[i]) su2_older = 1'b1;
-                if (!seen && e[i].state == S_DONE && !e[i].fault && lu2_v) lu2_skip++;
+                if (!seen && e[i].state == S_DONE && !e[i].fault && e[i].unc && lu2_v) lu2_skip++;
             end
             if (l2[i]) seen = 1'b1;
         end
@@ -433,7 +493,7 @@ module k6_sched
         go[0] = !q[0].v || go[1];
     end
     // After a wrong prediction the new path waits for the abort
-    assign ready = kill ? !exc && !wrip : go[0] && !mispred;
+    assign ready = kill ? !exc && !wrip && !smc : go[0] && !mispred;
 
     ent_t [N-1:0] n;                     // the entries after this clock, in place
     always_comb begin
@@ -458,14 +518,22 @@ module k6_sched
                 if (sgo1) n[i].state = S_2;
             end
             if (l2[i] && lgo2) begin
-                n[i].state = S_DONE;
+                if (lu2_done) n[i].state = S_DONE;
+                else n[i].pk = 1'b1;
                 n[i].val   = lu2_fault ? lu2_data : l_put;
-                n[i].fault = lu2_fault;
+                n[i].fault = lu2_done && lu2_fault;
+                n[i].sval[2:0] = lu2_code;
+            end
+            if (pk[i] && lm_done) begin
+                n[i].state = S_DONE;
+                n[i].pk    = 1'b0;
+                n[i].val   = m_put;
             end
             if (s2[i] && sgo2) begin
                 n[i].state = S_DONE;
                 n[i].fault = su2_fault && !su2_lea;
                 if (su2_fault && !su2_lea) n[i].val = su2_info;
+                n[i].sval[2:0] = su2_code;
             end
             if (x1[i]) begin
                 n[i].state = S_DONE;
@@ -479,6 +547,7 @@ module k6_sched
                 n[i].sval  = y_st;
             end
             if (written[i]) n[i].dbm = 3'd0;
+            if (i >= 16 && st_sel[3'(23 - i) ^ 3'd4] && st_go && st_adv) n[i].unc = 1'b0;
             if (br[i] && resolve) begin
                 n[i].state = S_DONE;
                 n[i].wrong = !br_true;
@@ -499,6 +568,7 @@ module k6_sched
             e     <= {6{none}};
             flags <= '0;
             mispred <= 1'b0;
+            smc_trap <= 1'b0;
             cc_held <= 1'b0;
             {x_time, y_time} <= '1;
         end else begin
@@ -524,6 +594,7 @@ module k6_sched
             end
             if (commit) flags <= flags_next;
             mispred <= !kill && (mispred || (resolve && !br_true));
+            smc_trap <= !kill && smc;
             cc_held <= !kill && (cc_held ? !(x_cc && x_low && xgo) : leave && q[3].v && go[3]);
             // ASSUMPTION: the start value; the patent says "a start value" of 3 bits
             x_time <= x0 == '0 || xgo || xbump ? 3'd7 : x_time - 3'(x_time != 3'd0);
@@ -549,6 +620,7 @@ module k6_sched
         if (sgo0) {su1_base, su1_index, su1_disp} <= {opv[2], opv[3], imv[2]};
         if (lgo1) lu2_op <= lu1_op;
         if (sgo1) su2_op <= su1_op;
+        if (lu2_v && lu2_park) lm_op <= lu2_op;
         x1_op <= '0;
         y1_op <= '0;
         for (int i = 0; i < N; i++) begin

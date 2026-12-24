@@ -37,7 +37,12 @@ module tb_exec
     output logic              restart, kill, commit, exc_v,
     output logic [31:0]       restart_pc, commit_ipc, exc_pc, exc_info,
     output logic [1:0]        commit_n,
-    output logic [2:0]        st_commit,
+    output logic              st_go, st_row4,
+    input  logic              st_adv,
+    // Loads that miss: the next one parks, and gets its data later
+    input  logic              lu2_park, lm_done,
+    input  logic [31:0]       lm_data,
+    output logic              lu2_safe, su2_safe, lm_safe,
     output logic [7:0]        flags,
     output logic              busy,
     // State of the test
@@ -50,7 +55,7 @@ module tb_exec
     output logic [23:0][31:0] t_ipc,
     output logic [23:0][7:0]  t_stage,
     output logic               from4,
-output logic [23:0]       t_v
+    output logic [23:0]       t_v
 );
     pre_t [127:0]     p;
     logic [15:0][7:0] ib;
@@ -99,7 +104,7 @@ output logic [23:0]       t_v
     assign ops      = x86 ? d_ops : raw;
     op_t [3:0] raw;
     for (genvar i = 0; i < 4; i++) assign raw[i] = {raw_op[i], raw_val[i]};
-    assign quad     = x86 ? '{1'b1, 1'b0, second, count, ilen0, ipc} : '{1'b1, raw_emc, 4'd0, 2'd1, 4'd1, raw_ipc};
+    assign quad     = x86 ? '{1'b1, 1'b0, second, count, ilen0, ipc, 15'd0, 15'd0} : '{1'b1, raw_emc, 4'd0, 2'd1, 4'd1, raw_ipc, 15'd0, 15'd0};
     assign fetched  = in_v && ready;
     assign used     = restart ? 4'd0 : d_valid ? (fetched ? d_used : 4'd0) : d_used;
     assign next_pc  = branch && d_valid ? (go_taken ? br_target : br_seq) : pc + 32'(used);
@@ -108,8 +113,12 @@ output logic [23:0]       t_v
         .in_alt(x86 ? (go_taken ? br_seq : br_target) : raw_alt), .in_untaken(x86 && branch && !go_taken), .ready, .lu2_v, .su2_v, .su2_ready, .su2_older,
         .lu2_wait, .lu2_skip, .lu2_op, .su2_op, .lu2_ea, .su2_ea, .su2_data, .lu2_done, .lu2_fault, .su2_done,
         .su2_fault, .lu2_data, .su2_info, .sr_num, .sr_rdata, .sr_we, .sr_wdata, .stop, .restart, .kill, .commit,
-        .exc_v, .restart_pc, .commit_ipc, .exc_pc, .exc_info, .commit_n, .st_commit, .flags(f));
+        .exc_v, .restart_pc, .commit_ipc, .exc_pc, .exc_info, .commit_n, .flags(f),
+        .st_go, .st_adv, .st_addr(15'h7fff), .dec_smc(1'b0), .dec_ipc(32'd0), .exc_code(), .lu2_code(3'd0), .su2_code(3'd0),
+        .lu2_park, .lm_done, .lm_data, .lu2_safe, .su2_safe, .lm_safe, .lu1_go(), .su1_go(), .lu1_op(), .su1_op(), .lu1_ea(),
+        .su1_ea());
     assign flags = f;
+    assign st_row4 = dut.sched.st_sel[7:4] == 4'd0;
     always_comb begin
         busy = 1'b0;
         for (int r = 0; r < 6; r++) busy |= dut.sched.q[r].v;

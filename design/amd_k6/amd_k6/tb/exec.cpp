@@ -58,6 +58,8 @@ int main(int, char** av) {
         for (size_t i = 0; i < bytes.size(); i++) mem[base[1] + eip + i] = bytes[i];
         auto rd = [&](unsigned a) -> unsigned char { auto i = mem.find(a); return i != mem.end() ? i->second : a < SPACE ? image[a] : 0xCC; };
         std::deque<Store> q;
+        bool parked = false;                            // a load that missed
+        unsigned late = 0;
         t.rst_n = 0; t.eval(); t.clk = 1; t.eval(); t.clk = 0; t.rst_n = 1;
         for (int i = 0; i < 24; i++) t.set_regs[i] = regs[i];
         t.set_flags = fl; t.set = 1;
@@ -94,7 +96,11 @@ int main(int, char** av) {
             }
             t.eval();
             // Data memory
-            t.lu2_done = 0; t.lu2_fault = 0; t.su2_done = 0; t.su2_fault = 0;
+            t.lu2_done = 0; t.lu2_fault = 0; t.su2_done = 0; t.su2_fault = 0; t.lu2_park = 0;
+            t.lm_done = parked && t.lm_safe && rng() % 4 == 0;
+            t.lm_data = t.lm_done ? late : rng();
+            t.st_adv = ideal || rng() % 4;
+            unsigned park = 0;
             t.sr_rdata = t.sr_num < 6 ? regs[8 + t.sr_num] : 0x5EED0000 + t.sr_num;
             auto field = [](unsigned long long op, int lo, int n) { return (unsigned)(op >> lo & ((1u << n) - 1)); };
             bool put = false;
@@ -118,7 +124,11 @@ int main(int, char** av) {
                     }
                     t.lu2_data = v;
                     t.lu2_done = !wait && (ideal || rng() % 4);
-                    if (!t.lu2_done) t.lu2_data = rng();
+                    if (!t.lu2_done) {
+                        // A miss: the load leaves stage 2, its data comes later
+                        if (!wait && !parked && !ideal && rng() % 2) { t.lu2_park = 1; park = v; }
+                        t.lu2_data = rng();
+                    }
                 }
             }
             if (t.su2_v) {
@@ -138,10 +148,17 @@ int main(int, char** av) {
             unsigned cn = t.commit_n, cipc = t.commit_ipc, epc = t.exc_pc, einfo = t.exc_info;
             if (t.sr_we) printf("s %x %x\n", t.sr_num, t.sr_wdata);
             if (put) q.push_back(st);
-            for (unsigned i = 0, k = commit ? t.st_commit : 0; i < q.size() && k; i++) if (!q[i].committed) {
+            std::string behind;
+            for (unsigned i = 0, k = t.st_go && t.st_adv; i < q.size() && k; i++) if (!q[i].committed) {
                 q[i].committed = true; k--;
-                printf("w %x %x %x\n", q[i].a, q[i].n, q[i].d);
+                char text[40];
+                snprintf(text, sizeof text, "w %x %x %x\n", q[i].a, q[i].n, q[i].d);
+                // A store from row 4 belongs to the group behind the one that retires
+                if (t.st_row4 && commit) behind = text; else fputs(text, stdout);
             }
+            if (t.lu2_park) { parked = true; late = park; }
+            else if (t.lm_done) parked = false;
+            if (kill) parked = false;
             if (kill) while (!q.empty() && !q.back().committed) q.pop_back();
             bool vec = !raw && t.vector && !t.restart;
             unsigned next = raw ? pc + (t.fetched ? 1 : 0) : vec ? pc : t.next_pc;
@@ -168,6 +185,7 @@ int main(int, char** av) {
                 for (int i = 0; i < 8; i++) printf(" %x", ahead ? before[i] : t.regs[i]);
                 printf("\n");
             }
+            fputs(behind.c_str(), stdout);
             if (exc) { printf("x %x %x\n", epc, einfo); break; }
             if (vec && !t.busy) { printf("v %x\n", pc); break; }
         }

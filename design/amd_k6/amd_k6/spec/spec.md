@@ -11,6 +11,8 @@
 | SYS | [21086C](https://www.ardent-tool.com/CPU/docs/AMD/21086.pdf), SYSCALL and SYSRET, May 1998 |
 | PAT | [US 5,926,642](https://patents.google.com/patent/US5926642A/en), RISC86 Instruction Set, by J. G. Favor of AMD. It describes the core in detail. Where its sizes differ from DS (three short decoders, eight return addresses), DS holds |
 | SCH | [US 6,195,744](https://patents.google.com/patent/US6195744B1/en), Unified multi-function operation scheduler, by J. G. Favor and others of AMD. The same scheduler with its logic equations (tables B.1 to B.62) |
+| MEM | [US 5,960,463](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/5960463), Cache controller with table walk logic, AMD. The memory control behind the caches and TLBs. SCH cites it with a wrong number (5,960,464) |
+| SMC | [US 5,826,073](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/5826073), Self-modifying code handling system, by J. G. Favor and A. Ben-Meir of AMD |
 | MPR | [Microprocessor Report 10-14](https://www.cecs.uci.edu/~papers/mpr/MPR/ARTICLES/101406.PDF), 28 October 1996 |
 
 ## Differences from the K5
@@ -105,6 +107,71 @@ Rules for microcode that follow from this and are not printed: no special
 register write before a flag reader in one group; no operation bound to unit X
 before a flag reader that needs bytes of two writers, one of them in the group.
 
+## Caches, TLBs, load and store path
+
+The contract for `src/k6_fetch.sv`, `k6_icache.sv`, `k6_dcache.sv`, `k6_tlb.sv`,
+`k6_lsu.sv`, `k6_storeq.sv` and `k6_mem.sv`.
+
+### Organization
+
+| Rule | Source |
+| --- | --- |
+| Each cache: 32 KB, two ways, 256 sectors of 64 bytes per way. A sector has one tag and two 32-byte lines | DS 2.3, 8, ID table 19 |
+| Each data line is modified, exclusive, shared or invalid; each code line valid or invalid | DS 8.1, figure 68 |
+| A miss with a matching tag fills the line and leaves the other as it is. A miss without one replaces the sector: the other line becomes invalid | DS 8.6 |
+| Replaced is the least recently used code sector, and the least recently allocated data sector | DS 8.6 |
+| After a code sector replacement for the first line of a sector the second is fetched too, not the other way round. Data lines are not prefetched | DS 8.8 |
+| No line is in both caches. A code miss writes back and invalidates the data line; a data miss, read or write, invalidates the code line | DS 8.10, table 32; MEM |
+| Code TLB: 64 entries, direct mapped. Data TLB: 128 entries, two ways | ID table 19 |
+| 4-Mbyte pages have TLBs of their own | DS p. 42 |
+
+### Load and store units
+
+| Rule | Source |
+| --- | --- |
+| A load that hits takes two clocks, one per clock can start. Data comes from the cache or, without delay, from the store queue | OPT ch. 3 |
+| Loads that hit pass one earlier load that missed | OPT ch. 3 |
+| Loads and stores that cross an 8-byte boundary take one clock more; the store takes two entries of the queue | OPT table 13, SCH |
+| The queue holds seven entries of up to eight bytes, first in, first out | OPT ch. 3, SCH |
+| A store commits when everything older has finished, from row 5 or 4, one entry per clock. Its cache look-up is one stage, its write the next; the rest is independent of the scheduler | SCH VIII.A, table B.55 |
+| A group leaves row 5 when its stores have committed | SCH table B.56 |
+
+### Data cache states (DS tables 30 and 31)
+
+| Before | Access | Bus | After |
+| --- | --- | --- | --- |
+| Invalid | Read, cacheable | Burst read | Shared if PWT or WB/WT# is low, else exclusive |
+| Invalid | Read, not cacheable (CACHE# or KEN# high) | Single read | Invalid |
+| Invalid | Write with write allocate | Burst read | As above, then as a write hit |
+| Invalid | Write without | Single write | Invalid |
+| Shared | Write | Single write, and the cache | Shared if PWT or WB/WT# is low, else exclusive |
+| Exclusive, modified | Write | None | Modified |
+| Any | Inquire, INV = 0 | Burst write if modified | Shared |
+| Any | Inquire with INV = 1, internal snoop, FLUSH#, WBINVD, replacement | Burst write if modified | Invalid |
+| Any | INVD | None | Invalid |
+
+| Rule | Source |
+| --- | --- |
+| Not cacheable: CR0.CD, PCD of the page with paging on, TR12.CI. The cache is still looked up | DS 8.3, tables 28 and 29 |
+| CR0.CD = NW = 1: writes that hit stay in the cache | DS 8.3 |
+| Write allocate, if cacheable: the page of the last fill (CCR), a sector with a matching tag, or below WHCR.WAELIM times 4 Mbytes. The limit does not count for A0000h to FFFFFh, nor for 15 to 16 Mbytes unless WAE15M is set | DS 8.7 |
+
+### Memory control
+
+| Rule | Source |
+| --- | --- |
+| One state machine does one job at a time. Order: snoop, data write, data read, code read, walk for the data TLB, walk for the code TLB | MEM |
+| A TLB miss walks the tables in memory. Entries are never cached; a cached line that holds one is written back and invalidated first | DS 8.4, LOCK# |
+| If A or D has to be set, the entry is read again and written in one locked sequence | MEM, DS LOCK# |
+
+### Self-modifying code
+
+| Rule | Source |
+| --- | --- |
+| When a store commits, bits 19:5 of its address are compared with both lines of the code of each younger group, and with the instruction buffer | SMC, SCH table B.52 |
+| On a match the store waits until its group is in row 5. The group retires, everything behind it is discarded, and fetching starts again behind it | SMC |
+| Fetches of a line are void while a store to it is on its way to memory | SMC claim 25 |
+
 ## Identification and reset
 
 | Item | Model 6 | Model 7 | Source |
@@ -148,18 +215,30 @@ part, before that milestone counts as done. What changes for the K6:
 | C11 | OPT table 4, clocks 7 to 11: two stores share stage 2 in clock 8, and LEA is in stage 1 in the clock in which its operand is computed. OPT ch. 3 allows neither | The text and the other rows: LEA ends one clock later than printed, and so does the MOV that needs it |
 | C12 | SCH table B.43 does not bump an operation that waits for an address in stage 0; OPT table 4 (MOV EDI,EBX, clock 8) does | It is bumped if the address waits too |
 | C13 | SCH writes the results of a group one by one, whatever instruction they belong to. That is safe if memory operations come first, as in the printed "load, store, alu" of POP to memory. POP ESP here adds first, so that the loaded value wins | A result waits until the later memory operations of the same instruction are finished. Groups from the ROM must be in a safe order |
+| C14 | MEM keeps table walks away from the first-level cache, "because of the low probability of a hit". DS (LOCK#) flushes and invalidates the operand's line first | DS. Without that, a page table written by a program would stay unseen in the data cache |
+| C15 | DS 8.7 names two contents of the CCR: the page of every line fill, and the page of the last fill for a read miss | Every fill of the data cache; code fills leave it |
+| C16 | DS LOCK# lists all accesses to page tables as locked; MEM locks only the sequence that sets A or D | MEM |
 | A1 | The PLL is outside the RTL, as in the K5 | |
 | A2 | Encodings that PAT leaves out: x87 and MMX operations, BSWAP, source size of MOVZX and MOVSX | Own, marked in `src/k6_pkg.sv`. PAT prints one code for sign and zero extension |
 | A3 | The contents of the microcode ROM are not published | Own microcode in the operation format of PAT |
 | A4 | How a short operation gets a 32-bit displacement and immediate. PAT puts them in extra LIMM operations, which would make many instructions long that DS lists as short | They travel beside the operation, in the scheduler field that PAT names DestVal |
 | A5 | A flag-reading instruction behind a single prefix | May use the second decoder; nothing precedes it in that clock |
-
 | A6 | Two operations bound to unit X never change places in SCH. Then an older one that was sent back can wait for ever | They do if the waiting one is older |
 | A7 | An operation that waits too long in stage 0 is sent back; SCH gives a 3-bit counter but not its start | 7 |
 | A8 | A fault in front of a flag reader, special register write or branch of the same group | They hold no row any more; what they wait for may never come |
 | A9 | Encodings of RISC86 that PAT leaves out or does not name | BSWAP 32h, extension register for double shifts and division 33h, DAA, DAS, AAA, AAS 34h to 37h; marked in `src/k6_pkg.sv` |
 | A10 | POP to memory with a 32-bit address based on ESP, on a 16-bit stack that wraps at just this POP | Not handled: the address carries into bit 16 |
 | A11 | Registers may already be written from row 4 for the group behind the one that retires | An interrupt has to stop these writes before it is taken between the groups (step 5) |
+| A12 | Size of the TLBs for 4-Mbyte pages | Four entries each, replaced in turn |
+| A13 | Which TLB entry of a set is replaced | The least recently used |
+| A14 | A TLB entry that forbids the access | The tables are read again before a fault is raised, so that a right just granted counts |
+| A15 | When a load that misses, or a walk for data, may go to the bus. The K6 has no registers that mark memory-mapped devices; only KEN# tells, after the read has begun | When nothing older can fault or branch any more and all older stores have left the queue. So no device is read by mistake, twice, or before an older write |
+| A16 | A load that needs some bytes of a queued store and some from the cache | It waits until the store is in the cache |
+| A17 | How a load that missed leaves the load unit | One place beside stage 2 holds it |
+| A18 | SMC does not compare a group with its own stores. If an instruction changes the one that was decoded with it, the old one runs | As in SMC. A program must jump after such a change, as Intel requires |
+| A19 | How the first bytes of a code line fill reach the decoders | The quadword that is waited for goes to the instruction buffer at once, predecoded without the bytes behind it; the others with the full line |
+| A20 | LDST, the load of a read-modify-write | Checks the right to write and sets D, as PAT says, so a page fault there reports a write |
+| A21 | Reserved bits 21:12 of a 4-Mbyte directory entry | Ignored |
 
 ## Not modelled
 

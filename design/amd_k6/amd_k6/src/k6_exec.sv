@@ -19,6 +19,14 @@ module k6_exec
     output logic [31:0] lu2_ea, su2_ea, su2_data,
     input  logic        lu2_done, lu2_fault, su2_done, su2_fault,
     input  logic [31:0] lu2_data, su2_info,
+    input  logic [2:0]  lu2_code, su2_code,
+    input  logic        lu2_park, lm_done,
+    input  logic [31:0] lm_data,
+    output logic        lu2_safe, su2_safe, lm_safe,
+    // What moves from stage 1 to stage 2 at the end of this clock
+    output logic        lu1_go, su1_go,
+    output logic [37:0] lu1_op, su1_op,
+    output logic [31:0] lu1_ea, su1_ea,
     // Special registers
     output logic [3:0]  sr_num,
     input  logic [31:0] sr_rdata,
@@ -29,7 +37,11 @@ module k6_exec
     output logic        restart, kill, commit, exc_v,
     output logic [31:0] restart_pc, commit_ipc, exc_pc, exc_info,
     output logic [1:0]  commit_n,
-    output logic [2:0]  st_commit,
+    output logic        st_go,
+    input  logic        st_adv, dec_smc,
+    input  logic [14:0] st_addr,
+    input  logic [31:0] dec_ipc,
+    output logic [2:0]  exc_code,
     output stat_t       flags
 );
     logic [8:0][4:0]  ra;
@@ -38,9 +50,9 @@ module k6_exec
     logic [3:0][4:0]  wa;
     logic [3:0][2:0]  wbm;
     logic [3:0][31:0] wd;
-    logic        x1_v, y1_v, x_no_stat, lu1_v, su1_v, lu1_go, su1_go;
-    logic [37:0] x1_op, y1_op, lu1_op, su1_op;
-    logic [31:0] x1_a, x1_b, y1_a, y1_b, x_res, y_res, su1_ea;
+    logic        x1_v, y1_v, x_no_stat, lu1_v, su1_v;
+    logic [37:0] x1_op, y1_op;
+    logic [31:0] x1_a, x1_b, y1_a, y1_b, x_res, y_res;
     logic [31:0] lu1_base, lu1_index, lu1_disp, su1_base, su1_index, su1_disp;
     stat_t       x1_flags, x_st, y_st;
 
@@ -55,12 +67,13 @@ module k6_exec
         s = b + (x << op[31:30]) + d;
         return op[25:24] == B2 ? {16'd0, s[15:0]} : s;
     endfunction
+    assign lu1_ea = address(lu1_op, lu1_base, lu1_index, lu1_disp);
     assign su1_ea = address(su1_op, su1_base, su1_index, su1_disp);
 
     always_ff @(posedge clk) begin
         if (lu1_go) begin
             lu2_op <= lu1_op;
-            lu2_ea <= address(lu1_op, lu1_base, lu1_index, lu1_disp);
+            lu2_ea <= lu1_ea;
         end
         if (su1_go) begin
             su2_op <= su1_op;
