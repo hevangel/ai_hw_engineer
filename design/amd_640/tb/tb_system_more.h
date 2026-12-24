@@ -103,3 +103,72 @@ static void dump_translation(Sys &b) {
     }
     std::printf("\n");
 }
+
+static void task_file_udma(Sys &b, int drive, int mode) {
+    b.iow(0x1f6, 0xa0 | drive << 4);
+    b.iow(0x1f1, 0x03); b.iow(0x1f2, mode); b.iow(0x1f7, 0xef);
+}
+
+static void test_udma(Sys &b) {
+    setup(b);
+    l2_on(b);
+    b.pci_write(7, 1, 0x20, 0xf000, 2);
+    b.pci_write(7, 1, 0x04, 0x05);
+    b.pci_write(7, 1, 0x40, 0x02);                      // primary channel on
+    UdmaDrive u;
+    b.udma = &u;
+    int n = 0;
+    auto run = [&](bool to_mem, int rate, int cyc, int pause, uint32_t buf) {
+        u = UdmaDrive();
+        u.to_mem = to_mem; u.rate = rate; u.pause_at = pause; u.total = 100;
+        for (int i = 0; i < 100; i++) u.give.push_back(0x8000 + 257 * i + n);
+        n++;
+        // two regions so a PRD boundary falls inside the burst
+        b.mem32w(0x1000, buf); b.mem32w(0x1004, 60);
+        b.mem32w(0x1008, buf + 0x102); b.mem32w(0x100c, 0x80000000u | 140);
+        auto half = [&](int i) { return i < 30 ? buf + 2 * i : buf + 0x102 + 2 * (i - 30); };
+        if (!to_mem)
+            for (int i = 0; i < 100; i++) {
+                const uint32_t a = half(i);
+                b.cpu(false, true, a & ~7u, 3 << (a & 6), uint64_t(u.give[i]) << 8 * (a & 6));
+            }
+        (void)cyc;
+        start_dma(b, 0x1000, to_mem);
+        finish_dma(b);
+        int bad = 0;
+        if (to_mem)
+            for (int i = 0; i < 100; i++) {
+                const uint32_t a = half(i);
+                bad += uint16_t(b.cpu(false, false, a & ~7u, 0xff, 0) >> 8 * (a & 6)) != u.give[i];
+            }
+        else {
+            bad = u.got.size() != 100;
+            for (int i = 0; i < 100 && !bad; i++) bad += u.got[i] != u.give[i];
+        }
+        CHECK(bad == 0, "UDMA %s rate %d pause %d: %d wrong (%zu words)",
+              to_mem ? "in" : "out", rate, pause, bad, u.got.size());
+        CHECK(u.crc_errors == 0 && u.bursts == (pause < 0 ? 1 : 2),
+              "crc errors %d, bursts %d", u.crc_errors, u.bursts);
+    };
+    // Enabled by SET FEATURES (method bit 7 = 0, the default).
+    task_file_udma(b, 0, 0x42);
+    for (int to_mem = 1; to_mem >= 0; to_mem--)
+        for (int rate : {1, 2, 5})
+            for (int pause : {-1, 37})
+                run(to_mem, rate, 3, pause, 0x20000 + 0x1000 * n);
+    // Enabled by 53h bits 7 and 6, at each cycle time.
+    task_file_udma(b, 0, 0x22);                          // multiword again
+    for (int cyc = 0; cyc < 4; cyc++) {
+        b.pci_write(7, 1, 0x53, 0xc0 | cyc);
+        run(false, 2, cyc, -1, 0x40000 + 0x1000 * cyc);
+    }
+    b.udma = nullptr;
+    // With UDMA off the multiword handshake is used again.
+    b.pci_write(7, 1, 0x53, 0x03);
+    Drive &v = b.drive[0];
+    v = Drive(); v.give = {1, 2, 3, 4}; v.want = 4;
+    prd(b, 0x1000, 0x50000, 8);
+    start_dma(b, 0x1000, true);
+    finish_dma(b);
+    CHECK(b.mem32(0x50000) == 0x00020001 && b.mem32(0x50004) == 0x00040003, "multiword fallback");
+}

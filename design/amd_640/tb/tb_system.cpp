@@ -3,6 +3,7 @@
 // drives, an ISA DMA device and one external PCI master.
 #include "Vamd640_chipset.h"
 #include "bench_base.h"
+#include "udma_drive.h"
 #include <cstring>
 
 static int checks = 0, failures = 0;
@@ -17,6 +18,7 @@ struct Drive {
 
 struct Sys : BenchT<Vamd640_chipset> {
     Drive drive[2];
+    UdmaDrive *udma = nullptr;          // replaces drive 0
     Sys() {
         d.rst_n = 0; d.clk = 0; d.smiact_n = 1; d.pci_req_n = 0xf;
         d.ext_frame_n = 1; d.ext_irdy_n = 1; d.ext_devsel_n = 1;
@@ -35,12 +37,23 @@ struct Sys : BenchT<Vamd640_chipset> {
             if (v.pos < v.want) rq |= 1 << c;
             if (v.pos < v.give.size()) dd |= uint32_t(v.give[v.pos]) << 16 * c;
         }
+        if (udma) {
+            d.eval();
+            static uint16_t udd = 0;
+            int q = 0, rdy = 0;
+            udma->step(d.ide_dmack & 1, d.ide_dior & 1, d.ide_diow & 1,
+                       d.ide_dd_o, udd, q, rdy);
+            d.ide_iordy = rdy;
+            rq = q;
+            dd = udd;
+        }
         d.ide_dmarq = rq;
         d.ide_dd_i = dd;
         d.eval();
         const int rd = d.ide_dior, wr = d.ide_diow;
         const uint32_t out = d.ide_dd_o;
         raw_tick();
+        if (udma) return;
         for (int c = 0; c < 2; c++) {
             if (wr >> c & 1) drive[c].got.push_back(out >> 16 * c);
             if ((rd | wr) >> c & 1) drive[c].pos++;

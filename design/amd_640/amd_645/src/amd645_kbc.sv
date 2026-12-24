@@ -72,7 +72,7 @@ module amd645_kbc (
         end else if (wr && port64) begin
             last_cmd <= 1'b1;
             pending  <= 8'h00;
-            unique case (wdata) inside
+            unique case (wdata)
                 8'h20: put(ctl, 1'b0);
                 8'h60, 8'hD1, 8'hD2, 8'hD3, 8'hD4: pending <= wdata;
                 8'hA1, 8'hAF, 8'hA9, 8'hAB: put(8'h00, 1'b0);
@@ -86,8 +86,8 @@ module amd645_kbc (
                 8'hCA: put(8'h01, 1'b0);                  // PS/2 mode
                 8'hD0: put({2'b11, irq12, irq1, 2'b11, a20, 1'b1}, 1'b0);
                 8'hE0: put(8'h03, 1'b0);
-                [8'hF0:8'hFF]: cpu_reset <= !wdata[0];    // pulse P20 low
-                default: ;
+                default:                                  // Fxh: pulse P20 low
+                    if (wdata[7:4] == 4'hF) cpu_reset <= !wdata[0];
             endcase
         end else if (wr) begin
             last_cmd <= 1'b0;

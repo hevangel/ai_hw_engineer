@@ -94,6 +94,7 @@ module amd645_top #(
     output logic              mouse_tx_valid,
     output logic     [7:0]    mouse_tx,
     input  wire logic         keylock_n,
+    input  wire logic[1:0]    ide_iordy,
     input  wire logic        pwrbtn_n,
     input  wire logic        bus_master,
     input  wire logic [9:0]  gp_event,
@@ -320,6 +321,40 @@ module amd645_top #(
     assign dma_iow_n  = aen1 ? iw1 : iw2;
 
     // ---- IDE bus masters ------------------------------------------
+    // Function 1 50h-53h, one byte per drive (53h primary master). Bit 7
+    // picks the enable method: bit 6 of the same byte, or the drive's SET
+    // FEATURES command, which the chip watches go by on the task file.
+    logic [1:0] drv, udma_on;
+    logic [1:0] udma_cycle [2];
+    logic [1:0] sf_udma [2];
+    logic [7:0] sf_feat [2], sf_count [2];
+    for (genvar c = 0; c < 2; c++) begin : g_udma
+        // verilator lint_off UNUSEDSIGNAL
+        logic [7:0] ub;                  // bit 5 (PIO-based) has no effect here
+        // verilator lint_on UNUSEDSIGNAL
+        assign ub = drv[c] ? cfg[8*(12'h152 - 2*c) +: 8]
+                           : cfg[8*(12'h153 - 2*c) +: 8];
+        assign udma_on[c]    = ub[7] ? ub[6] : sf_udma[c][drv[c]];
+        assign udma_cycle[c] = ub[1:0];
+        always_ff @(posedge clk) begin
+            if (!rst_n) begin
+                drv[c] <= 1'b0; sf_udma[c] <= 2'b00;
+                sf_feat[c] <= 8'h0; sf_count[c] <= 8'h0;
+            end else if (strobe && io_we && ide_cs[c] && io_addr[15:4] != 12'h03F
+                         && io_addr[15:4] != 12'h037) begin
+                unique case (io_addr[2:0])
+                    3'd1: sf_feat[c]  <= io_wdata;
+                    3'd2: sf_count[c] <= io_wdata;
+                    3'd6: drv[c]      <= io_wdata[4];
+                    // EFh, feature 03h: set transfer mode; 40h-47h = UDMA.
+                    3'd7: if (io_wdata == 8'hEF && sf_feat[c] == 8'h03)
+                              sf_udma[c][drv[c]] <= sf_count[c][7:3] == 5'b01000;
+                    default: ;
+                endcase
+            end
+        end
+    end
+
     logic [7:0] bm_d [2];
     for (genvar c = 0; c < 2; c++) begin : g_ide
         amd645_ide_bm u_bm (
@@ -332,6 +367,7 @@ module amd645_top #(
             .mem_wdata(ide_mem_wdata[32*c +: 32]), .mem_ack(ide_mem_ack[c]),
             .mem_rdata(ide_mem_rdata), .dmarq(ide_dmarq[c]),
             .dmack(ide_dmack[c]), .dior(ide_dior[c]), .diow(ide_diow[c]),
+            .udma(udma_on[c]), .cycle(udma_cycle[c]), .iordy(ide_iordy[c]),
             .dd_i(ide_dd_i[16*c +: 16]), .dd_o(ide_dd_o[16*c +: 16])
         );
     end

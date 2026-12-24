@@ -80,6 +80,7 @@ module amd640_chipset #(
     output logic              mouse_tx_valid,
     output logic     [7:0]    mouse_tx,
     input  wire logic         keylock_n,
+    input  wire logic[1:0]    ide_iordy,
     input  wire logic         pwrbtn_n,
     input  wire logic         bus_master,
     input  wire logic[9:0]    gp_event,
@@ -147,6 +148,7 @@ module amd640_chipset #(
 
     // IDSEL is wired to AD[11 + SB_DEVICE].
     amd645_pci u_sb (
+        .ide_iordy,
         .kbd_valid, .kbd_data, .kbd_ready, .kbd_tx_valid, .kbd_tx, .mouse_valid, .mouse_data, .mouse_ready, .mouse_tx_valid, .mouse_tx, .keylock_n,
         .clk, .rst_n, .pit_clk, .rtc_tick, .pm_tick, .usb_tick, .kbc_cs,
         .ide_cs, .isa_irq, .pirq_n, .mirq, .usb_irq, .intr, .inta_n,
