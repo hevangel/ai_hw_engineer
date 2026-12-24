@@ -1,0 +1,159 @@
+// Reorder buffer (40 entries) and retirement register file. Results wait
+// here until every older micro-op has finished; three retire per clock.
+// A mispredicted branch cancels younger entries when it executes. The alias
+// table is only reset when the branch retires, as in the P6.
+module p6_rob
+    import p6_pkg::*;
+#(parameter int ROB_N = 40) (
+    input  logic          clk, rst_n,
+    // Allocation, by the alias table
+    input  uop_t [2:0]    q,
+    input  logic [1:0]    al_n,
+    output tag_t          tail,
+    output logic [6:0]    room,
+    // Operand reads
+    input  logic [2:0]    s_ain, s_bin, s_fin,
+    input  tag_t [2:0]    s_at, s_bt, s_ft,
+    input  uop_t [2:0]    s_u,
+    input  logic [2:0]    s_ash, s_bsh,
+    output logic [2:0]    s_ar, s_br, s_fr,      // value present
+    output logic [2:0][DW-1:0] s_a, s_b,
+    output logic [2:0][5:0]    s_f,
+    // Results: port 0, port 1, load; store address and data only finish
+    input  wb_t [2:0]     wb,
+    input  logic [1:0]    fin_v,
+    input  tag_t [1:0]    fin_tag,
+    input  logic [1:0]    fin_fault,
+    // Retirement
+    input  logic          hold,                  // an interrupt waits for this instruction boundary
+    output logic [2:0]    rt_v,
+    output tag_t [2:0]    rt_tag,
+    output uop_t [2:0]    rt_u,
+    output logic          boundary,              // the next micro-op starts an instruction
+    output tag_t          head,
+    // Recovery
+    output logic          restart,               // cancel entries younger than restart_tag
+    output tag_t          restart_tag,
+    output logic          clear,
+    output logic          fault,                 // the oldest micro-op has an exception
+    output logic          flush                  // the last retired micro-op restarts fetching
+);
+    typedef struct packed {
+        logic          done, fault, bad, taken;
+        logic [DW-1:0] d;
+        logic [5:0]    f;
+    } ent_t;
+    ent_t rob [ROB_N];
+    uop_t rou [ROB_N];
+    logic [31:0][DW-1:0] rrf;
+    logic [5:0]  af;
+    logic [6:0]  cnt;
+
+    function automatic tag_t add(input tag_t t, input logic [6:0] n);
+        logic [6:0] s;
+        s = {1'b0, t} + n;
+        return s >= 7'(ROB_N) ? 6'(s - 7'(ROB_N)) : s[5:0];
+    endfunction
+    function automatic logic [6:0] age(input tag_t t);
+        return t >= head ? {1'b0, t} - {1'b0, head} : {1'b0, t} + 7'(ROB_N) - {1'b0, head};
+    endfunction
+
+    assign tail = add(head, cnt);
+    assign room = 7'(ROB_N) - cnt;
+
+    // ------------------------------------------------------------------
+    // Operand reads: register file, finished entry or result bus
+    always_comb for (int i = 0; i < 3; i++) begin
+        logic [DW-1:0] x;
+        s_ar[i] = 1; x = rrf[s_u[i].a.r];
+        if (s_ain[i]) begin
+            s_ar[i] = rob[s_at[i]].done; x = rob[s_at[i]].d;
+            for (int k = 0; k < 3; k++) if (wb[k].v && wb[k].tag == s_at[i]) begin s_ar[i] = 1; x = wb[k].d; end
+        end
+        s_a[i] = opart(x, s_ash[i], s_u[i].a);
+        s_br[i] = 1; x = rrf[s_u[i].b.r];
+        if (s_bin[i]) begin
+            s_br[i] = rob[s_bt[i]].done; x = rob[s_bt[i]].d;
+            for (int k = 0; k < 3; k++) if (wb[k].v && wb[k].tag == s_bt[i]) begin s_br[i] = 1; x = wb[k].d; end
+        end
+        s_b[i] = s_u[i].bimm ? {{(DW-32){1'b0}}, s_u[i].imm} : opart(x, s_bsh[i], s_u[i].b);
+        s_fr[i] = 1; s_f[i] = af;
+        if (s_fin[i]) begin
+            s_fr[i] = rob[s_ft[i]].done; s_f[i] = rob[s_ft[i]].f;
+            for (int k = 0; k < 3; k++) if (wb[k].v && wb[k].tag == s_ft[i]) begin s_fr[i] = 1; s_f[i] = wb[k].f; end
+        end
+    end
+
+    // ------------------------------------------------------------------
+    // Retirement
+    logic [1:0] rn;
+    logic bnd;
+    assign boundary = bnd;
+    always_comb begin
+        logic stop;
+        tag_t t;
+        rt_v = 0; rn = 0; stop = 0; fault = 0; flush = 0; clear = 0;
+        for (int i = 0; i < 3; i++) begin
+            t = add(head, 7'(i));
+            rt_tag[i] = t; rt_u[i] = rou[t];
+            if (7'(i) >= cnt || !rob[t].done) stop = 1;
+            // Interrupts are taken between instructions
+            if (hold && (i == 0 ? bnd : rt_u[i-1].last)) stop = 1;
+            // Taken branches retire in the first slot (OPT fig. 2-5)
+            if (i != 0 && rob[t].taken) stop = 1;
+            if (!stop && rob[t].fault) begin
+                stop = 1;
+                if (i == 0) begin fault = 1; clear = 1; end
+            end
+            if (!stop) begin
+                rt_v[i] = 1; rn = 2'(i) + 2'd1;
+                if (rou[t].flush) begin flush = 1; clear = 1; stop = 1; end
+                if (rob[t].bad) begin clear = 1; stop = 1; end
+            end
+        end
+    end
+
+    // The oldest mispredicted branch of this clock that is still wanted. Entries
+    // younger than an earlier one are gone: `cnt` ends behind it.
+    always_comb begin
+        restart = 0; restart_tag = head;
+        for (int k = 0; k < 3; k++) if (wb[k].v && wb[k].bad && age(wb[k].tag) < cnt &&
+            (!restart || age(wb[k].tag) < age(restart_tag))) begin
+            restart = 1; restart_tag = wb[k].tag;
+        end
+        if (clear) restart = 0;
+    end
+
+    always_ff @(posedge clk) begin
+        logic [6:0] c;
+        for (int i = 0; i < 3; i++) if (2'(i) < al_n) begin
+            rou[add(tail, 7'(i))] <= q[i];
+            rob[add(tail, 7'(i))] <= '0;
+            if (q[i].port == P_NONE) begin rob[add(tail, 7'(i))].done <= 1; rob[add(tail, 7'(i))].fault <= q[i].fault; end
+        end
+        for (int k = 0; k < 3; k++) if (wb[k].v)
+            rob[wb[k].tag] <= '{done: 1'b1, fault: wb[k].fault, bad: wb[k].bad, taken: wb[k].taken, d: wb[k].d, f: wb[k].f};
+        for (int k = 0; k < 2; k++) if (fin_v[k]) begin rob[fin_tag[k]].done <= 1; rob[fin_tag[k]].fault <= fin_fault[k]; end
+        for (int i = 0; i < 3; i++) if (rt_v[i]) begin
+            if (rt_u[i].d.v) begin
+                if (rt_u[i].d.r[4:3] != 0) rrf[rt_u[i].d.r] <= rob[rt_tag[i]].d;
+                else if (rt_u[i].d.hi) rrf[rt_u[i].d.r][15:8] <= rob[rt_tag[i]].d[7:0];
+                else begin
+                    rrf[rt_u[i].d.r][7:0] <= rob[rt_tag[i]].d[7:0];
+                    if (rt_u[i].d.sz != 0) rrf[rt_u[i].d.r][15:8] <= rob[rt_tag[i]].d[15:8];
+                    if (rt_u[i].d.sz == 2) rrf[rt_u[i].d.r][31:16] <= rob[rt_tag[i]].d[31:16];
+                end
+            end
+            if (rt_u[i].fw[0]) af[0] <= rob[rt_tag[i]].f[0];
+            if (rt_u[i].fw[1]) af[5:1] <= rob[rt_tag[i]].f[5:1];
+            bnd <= rt_u[i].last;
+        end
+        c = cnt;
+        if (restart) begin c = age(restart_tag) + 7'd1; end
+        else c = c + 7'(al_n);
+        head <= add(head, 7'(rn));
+        cnt <= c - 7'(rn);
+        if (clear) begin cnt <= 0; bnd <= 1; end
+        if (!rst_n) begin head <= 0; cnt <= 0; bnd <= 1; af <= 0; rrf <= '0; end
+    end
+endmodule

@@ -4,19 +4,21 @@ Issue: [#422](https://github.com/hevangel/ai_hw_engineer/issues/422), family
 [#393](https://github.com/hevangel/ai_hw_engineer/issues/393).
 Branch `design/intel-p6-pentium-pro`.
 
-## What is new and what is taken over
+## Design rule
 
-The features that define the P6 are written new: predictor, 4-1-1 decoder,
-alias table, reorder buffer, reservation station, memory order buffer,
-non-blocking caches, L2 and split-transaction bus.
+The P6 was much faster than its contemporaries because of specific choices:
+a deep pipeline fed by good branch prediction, a large window (40 entries,
+one pool of 20 waiting micro-ops), few micro-ops per instruction, loads that
+pass stores, caches that keep working during misses and a fast private L2.
+The RTL implements those choices and not a similar machine:
 
-Three parts come from verified designs in this repository, copied and adapted so that the folder stands alone:
-
-| Part | From | Change |
-|---|---|---|
-| Microcode assembler and programs for segmentation, gates, tasks, SMM | `design/amd_k5` | Three micro-ops per clock, new instructions, PAE and Intel's MSRs |
-| x87 arithmetic (align, add, multiply, round, divide, transcendentals) | `design/intel_pentium/p5` | One 80-bit result per micro-op, P6 latencies |
-| Local APIC | `design/intel_pentium/p5` | APICBASE, P6 registers |
+- **Nothing of the structure of `design/amd_k5` is used.** It is only a functional reference: what an instruction,
+  gate or task switch has to do.
+- **Micro-op flows follow Intel's counts** (OPT appendix C), for common instructions exactly. The microcode is written new for them.
+- **Every feature must pay.** Its test measures clocks with the feature on
+  and off. A feature without the gain that the sources describe is a defect.
+- x87 arithmetic (align, add, multiply, round, divide, transcendentals) and the local APIC start from
+  `design/intel_pentium/p5`, Intel's own previous design, with P6 latencies and registers.
 
 ## Steps
 

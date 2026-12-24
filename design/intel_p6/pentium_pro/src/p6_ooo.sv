@@ -1,0 +1,41 @@
+// Out-of-order engine without its execution units: alias table, reorder
+// buffer and reservation station.
+module p6_ooo
+    import p6_pkg::*;
+#(parameter int ROB_N = 40, parameter int RS_N = 20, parameter bit INORDER = 0) (
+    input  logic          clk, rst_n,
+    input  uop_t [2:0]    q,
+    input  logic [1:0]    q_n,
+    output logic [1:0]    q_pop,
+    input  logic [4:0]    ready,
+    output iss_t [4:0]    iss,
+    input  wb_t [2:0]     wb,
+    input  logic [1:0]    fin_v,
+    input  tag_t [1:0]    fin_tag,
+    input  logic [1:0]    fin_fault,
+    input  logic          hold,
+    output logic [2:0]    rt_v,
+    output tag_t [2:0]    rt_tag,
+    output uop_t [2:0]    rt_u,
+    output logic          boundary, restart, clear, fault, flush,
+    output tag_t          restart_tag, head
+);
+    tag_t tail;
+    logic [6:0] room;
+    logic [2:0] s_v, s_ain, s_bin, s_fin, s_ash, s_bsh, s_ar, s_br, s_fr;
+    uop_t [2:0] s_u;
+    tag_t [2:0] s_tag, s_at, s_bt, s_ft;
+    logic s_ready, take;
+    logic [2:0][DW-1:0] s_a, s_b;
+    logic [2:0][5:0] s_f;
+    iss_t [2:0] in;
+
+    p6_rat #(.ROB_N(ROB_N)) u_rat (.*, .s_take(take));
+    p6_rob #(.ROB_N(ROB_N)) u_rob (.*, .al_n(q_pop));
+    always_comb for (int i = 0; i < 3; i++) begin
+        in[i].v = s_v[i]; in[i].tag = s_tag[i]; in[i].u = s_u[i];
+        in[i].a = s_a[i]; in[i].b = s_b[i]; in[i].f = s_f[i];
+    end
+    p6_rs #(.RS_N(RS_N), .ROB_N(ROB_N), .INORDER(INORDER)) u_rs (.*, .in_v(s_v & {3{s_ready}}), .in_ar(s_ar), .in_br(s_br), .in_fr(s_fr),
+        .in_at(s_at), .in_bt(s_bt), .in_ft(s_ft), .in_ash(s_ash), .in_bsh(s_bsh));
+endmodule
