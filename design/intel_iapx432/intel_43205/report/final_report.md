@@ -22,7 +22,7 @@ Command: `scripts/run_all.sh` (about three minutes on four CPUs).
 | Pads | All 58 signal pads match the ports in name, width and direction |
 | Formal, prove | All eight property sets pass |
 | Formal, cover | 34 of 34 targets reached |
-| Synthesis, Yosys generic | ECC 505 cells, address recognition 87, array mapping 64, registers 868, refresh 242, storage 1286 (with its ECC and mapping), array commands 173, bus monitor 300, bus side 5655, report line 254, bus switch 145, errors 769 (with those two), checker 234, core 9314, complete chip 9422. No latches, no signal with two drivers |
+| Synthesis, Yosys generic | ECC 505 cells, address recognition 87, array mapping 64, registers 868, refresh 242, storage 1288 (with its ECC and mapping), array commands 173, bus monitor 300, bus side 5656, report line 254, bus switch 145, errors 769 (with those two), checker 234, core 9314, complete chip 9431. No latches, no signal with two drivers |
 
 Fault check, stage 1: nine faults were put into copies of the RTL one at a time. Simulation caught all nine. The proofs caught six; the other three (range end, start address, partial type polarity) still give each word its own address, which is all the address property claims.
 
@@ -39,6 +39,10 @@ Fault check, stage 6: 29 faults. The first run missed 13. Three of those are cov
 Fault check, stage 7: 21 faults in the pad logic. The first run missed six. One showed a needless multiplexer, now removed. The test gained the two-checker case, the wake-up state and the check on DEIN# pulses. All faults left, 21 with one added later, are detected.
 
 ## Found while building
+
+With the real 43204:
+
+- **A repeated Force Bad ECC request shut down healthy memory.** If an error report came between the write and its acknowledgment, the BIU sends the request again. The MCU then found its own mark, took it for an uncorrectable error and reported the module. It now writes the mark again and reports nothing (K58).
 
 After stage 7:
 

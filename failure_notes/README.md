@@ -26,6 +26,8 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-23 - 43205: a repeated Force Bad ECC request shut down healthy memory](2026-12-23-intel43205-repeated-force-bad-ecc.md)
+  The chip took its own mark for damage. Found when the real 43204 was connected; the modelled BIU had never repeated this request.
 - [2026-12-23 - Datapoint 2200: DECK READY followed the manual, not the drawing](2026-12-23-datapoint-2200-tape-ready.md)
   Datapoint's TAPTIM cassette hung after a rewind. The tests repeated a sentence of the manual that the original drawing contradicts.
 - [2026-12-23 - Z80: interrupt taken straight after EI when the bus stalls](2026-12-23-z80-ei-delay-stalled-bus.md)

@@ -181,7 +181,7 @@ module intel_43204_bus (
     logic       head_locked;               // its read has been answered
     logic       my_turn;
     logic [3:0] is_lock, is_unlock;        // of the unanswered requests, oldest in bit 0
-    logic       read_seen, enter, leave, refused, called, my_entry;
+    logic       read_seen, enter, leave, refused, called, called1, my_entry;
     logic [5:0] entry_pos;
     assign read_seen = req_first && macd_i[15:12] == OpRmwRead;
     assign enter     = (note_first && macd_i == WordEnqueue) || (read_seen && queue_len == 6'd0);
@@ -206,7 +206,10 @@ module intel_43204_bus (
     assign note_final    = note_own2 && !stop_i;
     assign req_done_o    = reply_final || note_final;
     assign req_expired_o = my_reply && expire && !stop_i;
-    assign arb_new_o     = req_new_i || (called && !stop_i);
+    // The arbiter works on the falling edge of CLKA, when the pins of the bus and of the
+    // report lines carry nothing valid. So it gets nothing that depends on them directly.
+    // In the clock of stop_i a request may still reach it; it is flushed one clock later.
+    assign arb_new_o     = req_new_i || called1;
     assign rx_we_o       = in_reply && (get || my_reply) && ctl_i[2:1] == 2'b01 && beat < 4'd8;
     assign rx_word_o     = beat[2:0];
 
@@ -307,7 +310,8 @@ module intel_43204_bus (
         if (my_entry && tx_kind == TxEnqueue) rq <= RqQueued;
         if (leave) head_locked <= 1'b0;
         else if (reply_first && is_lock[0]) head_locked <= 1'b1;
-        if (called) my_turn <= 1'b1;
+        called1 <= called;
+        if (called1) my_turn <= 1'b1;
         if (req_new_i || retry_i) my_turn <= 1'b0;
         // A new request, or one that has been called up
         if (arb_new_o || (retry_i && req_load_i)) begin
@@ -361,6 +365,7 @@ module intel_43204_bus (
             {tx, granted, wait_reply, get, get1, get2, note_own, note_own1, note_own2} <= '0;
             {note_ipc, note1, note2, sending_reply, ack1, ack2, settle} <= '0;
             {wr, ready, rd} <= '0;
+            called1     <= 1'b0;
             queue_len   <= '0;
             head_locked <= 1'b0;
             turn      <= 1'b0;
