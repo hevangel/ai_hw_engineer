@@ -26,6 +26,8 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-24 - Pentium FPU: instruction pointer of FNOP and FNSTSW AX](2026-12-24-p5-fip-fnop-fnstsw.md)
+  FNOP kept the x87 instruction pointer and FNSTSW AX changed it, the reverse of the processor. Unicorn has the same error, and no other check looked at FIP.
 - [2026-12-24 - AMD K5: a user program could stop the processor; x87 exceptions were tested only when masked](2026-12-24-amd-k5-unmasked-exceptions-and-user-fetch.md)
 - [2026-12-23 - PDP-1 assembler encoded shift counts wrongly](2026-12-23-pdp1asm-shift-count-encoding.md)
   `pdp1asm.py` wrote popcount(n) into the shift field instead of n ones, so multi-step shifts ran one or two steps. RTL and SIMH ran the same image and agreed; a paper-tape round trip checked against frames predicted from the input tape exposed it.

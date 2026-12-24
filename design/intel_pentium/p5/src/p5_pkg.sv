@@ -18,7 +18,9 @@ package p5_pkg;
     typedef struct packed {
         logic fast;                  // hardwired; otherwise microcoded
         logic pu, pv;                // may issue in U with a partner, or in V
-        logic [1:0] size;            // 0 byte, 1 word, 2 dword
+        logic fp, fxch;              // x87 instruction for the FPU pipeline; it is FXCH
+        logic fset;                  // may start together with an FXCH
+        logic [1:0] size;            // 0 byte, 1 word, 2 dword, 3 qword (x87)
         logic [4:0] alu;             // p5_x86_alu operation
         logic a_rm;                  // operand a is r/m, else the register dreg
         bsel_t b;

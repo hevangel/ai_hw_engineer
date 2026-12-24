@@ -26,9 +26,11 @@ module p5_dcache (
     input  logic [1:0] p_wt,                 // page write-through (PWT)
     output logic [1:0] p_hit, p_wr_ok,       // readable; writable without a bus cycle
     output logic [1:0][31:0] p_rdata,
+    output logic [31:0] p_rhi,               // U: bytes 4 to 7 of an x87 operand
     input  logic [1:0] p_use, p_we,          // the access completes; it is a store
     input  logic [1:0][1:0] p_size,
     input  logic [1:0][31:0] p_wdata,
+    input  logic [31:0] p_whi,
     // sequencer port
     input  logic req, req_write, req_lock, req_pcd, req_pwt,
     input  logic [3:0] req_bytes,
@@ -95,6 +97,7 @@ module p5_dcache (
             p_wr_ok[i] = (s == E || s == M) && !hold && !p_wt[i];
             p_rdata[i] = pick(h0 ? data0[pidx[i]] : data1[pidx[i]], p_addr[i][4:0]);
         end
+        p_rhi = pick(w1[0] ? data1[pidx[0]] : data0[pidx[0]], p_addr[0][4:0] + 5'd4);
     end
 
     // ---------------- sequencer port ----------------
@@ -217,6 +220,10 @@ module p5_dcache (
                     for (int b = 0; b < 4; b++) if (b == 0 || (b == 1 && p_size[i] != 0) || p_size[i][1]) begin
                         if (w1[i]) data1[pidx[i]][{p_addr[i][4:0] + 5'(b), 3'b000} +: 8] <= p_wdata[i][8*b +: 8];
                         else data0[pidx[i]][{p_addr[i][4:0] + 5'(b), 3'b000} +: 8] <= p_wdata[i][8*b +: 8];
+                    end
+                    if (i == 0 && p_size[0] == 3) for (int b = 0; b < 4; b++) begin
+                        if (w1[0]) data1[pidx[0]][{p_addr[0][4:0] + 5'(b) + 5'd4, 3'b000} +: 8] <= p_whi[8*b +: 8];
+                        else data0[pidx[0]][{p_addr[0][4:0] + 5'(b) + 5'd4, 3'b000} +: 8] <= p_whi[8*b +: 8];
                     end
                     set_state(w1[i], pidx[i], M);
                 end

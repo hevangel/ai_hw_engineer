@@ -52,8 +52,8 @@ instructions earlier, and not from reset. See the
 
 [p5_core](src/p5_core.sv) is a general IA-32 core that runs real mode and
 protected mode at rings 0 to 3 with 16 and 32-bit segments, paging,
-exceptions, VM86, SMM, hardware task switches and [x87](src/p5_fpu.sv). It
-issues up to two instructions per clock into the U and V pipes, with a
+exceptions, VM86, SMM, hardware task switches and [x87](src/p5_fpu.sv) with the
+[eight-stage FPU pipeline](spec/spec.md#fpu-pipeline). It issues up to two instructions per clock into the U and V pipes, with a
 256-entry [branch target buffer](src/p5_btb.sv). [p5_cpu](src/p5_cpu.sv) adds
 the 8 KiB MESI [data cache](src/p5_dcache.sv), separate from the 8 KiB
 [code cache](src/p5_prefetch.sv), and the [64-bit bus](src/p5_biu.sv). The
