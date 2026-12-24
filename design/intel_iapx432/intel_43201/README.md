@@ -2,7 +2,7 @@
 
 Member of the [Intel iAPX 432 family](../README.md). Issue: [#480](https://github.com/hevangel/ai_hw_engineer/issues/480); family issue [#479](https://github.com/hevangel/ai_hw_engineer/issues/479).
 
-**Status: specified and planned. No RTL exists.** First introduced: 1981 (earliest located source dated February 1981 for the 43201/43202/43203; March 1983 preliminary data sheet for the 43204/43205, so their introduction year is unconfirmed and no earlier date is claimed).
+**Status: specified, stage 0 of the plan done. No RTL exists.** First introduced: 1981 (earliest located source dated February 1981 for the 43201/43202/43203; March 1983 preliminary data sheet for the 43204/43205, so their introduction year is unconfirmed and no earlier date is claimed).
 
 Primary sources: 171860-004 (Release 3.2 architecture), 171873-001 data sheet. See the family [source audit](../README.md#sources) for the release decision.
 
@@ -13,4 +13,6 @@ Documents:
 - Table check: `python3 scripts/check_opcode_table.py` (prefix-code, gap and class/length consistency; currently 0 errors).
 - Third-party check: `python3 scripts/check_external.py --adapx DIR --image-builder DIR` (needs clones of the two repositories named in the script; currently 0 errors).
 - Comparison with the running AdaPX emulator: `python3 scripts/check_adapx.py PATH/libadapx.so` (build instructions in the script; about 30 seconds). Decoding, operand formats and data operators agree, except for the five opcodes of ledger A1.
+- [Interface to the 43202](spec/chip_interface.md): pins, [microinstructions](spec/microinstructions.tsv), status lines and ROM source. The coding is this project's own.
+- [Trial microprogram](microcode/trial.uc) with nine object operators. Check: `python3 scripts/check_microcode.py [PATH/libadapx.so]` (currently 0 errors, with and without AdaPX).
 - Plans for both chips together: [implementation](plans/implementation_plan.md), [test](plans/testplan.md), [formal](plans/formal_plan.md).

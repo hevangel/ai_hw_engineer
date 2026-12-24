@@ -159,9 +159,10 @@ values and the adopted one (section 7).
 
 ## 4. Interfaces
 
-Not yet specified. The 43201/43202 pins, the inter-chip microinstruction bus
-and the processor packet bus come from [DS] and must be audited for
-Release 3.2 applicability before use (A5).
+[`chip_interface.md`](chip_interface.md) lists the pins with the audit of the
+data sheet (A5), and defines the microinstructions, the status lines and the
+source format of the ROM. That coding is this project's own. The processor
+bus is in the 43204 specification, section 11.
 
 ## 5. Out of scope for this milestone
 
@@ -217,6 +218,7 @@ tables. Checked on 2026-12-24 with 500 cases per data operator:
 | --- | --- | --- |
 | Length and operator of random instructions: all 245 rows, every format, all reference forms, 32 bit positions | 149,120 | same, except the five opcodes in A1 |
 | Meaning of all 21 operand formats, with stack order and stack pointer | 1,921 | same |
+| Start: test image and START message, up to the first instruction; two processor IDs, and two images with a missing field that must not start | 4 | as expected |
 | Data operators except save: result, fault, unchanged memory and next instruction address, in all precision and rounding modes, with and without the inexact fault | 91,913 | same |
 
 The expected values come from `gdp_model.py` in the 43202 folder, which uses
@@ -277,8 +279,10 @@ faults.
   also list it, and ENTER ENVIRONMENT 1 exists (ID 197, p.10-85). The strike
   is taken as an editing artifact. **Resolved.**
 - **A5 — Data sheet era.** [DS] predates Release 3.2 by two and a half years.
-  Its pin and bus descriptions apply only after checking them against a
-  Release 3.x source.
+  Checked against the interconnect manual of December 1982, the 43204 and
+  [ARM]: no contradiction was found, but not every pin has a later source
+  ([`chip_interface.md`](chip_interface.md), section 1). Pins without one are
+  kept as printed. ASSUMPTION.
 - **A6 — Pop order with reversed data references.** Page 7-25 says stack
   items are popped in the order they are met in the instruction. Page 7-26
   says operand 1's address is formed and its value fetched first. The rules
@@ -287,3 +291,7 @@ faults.
   the result depends on which rule wins. Operand order is adopted, because
   the order-three paragraph states it explicitly. **Open** until checked
   against real code.
+- **A7 — Own checker error.** A processor whose checker finds an error enters
+  diagnostic mode [ARM p.6-8]. The data sheet documents HERR/ as an output
+  only, so it is not known how the processor learns of it. **Open.** Needed
+  in stage 11.

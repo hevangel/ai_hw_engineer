@@ -54,6 +54,26 @@ class Machine:
         return status, detail.value, ip.value
 
 
+def check_start(m):
+    """The image alone must take the processor from a START message to its first instruction."""
+    start = m.lib.adapx_start_processor
+    start.argtypes = [C.c_void_p, C.c_void_p, U32, U32, C.POINTER(U32), C.POINTER(U32), C.POINTER(U32), U32]
+    results = []
+    for processor_id in (1, 2, 1, 1):
+        image = img.Image(processor_id)
+        if len(results) == 2:
+            image.put(img.OBJECT["PCO"][1] + 6, 0, 2)  # no message waiting: must not start
+        if len(results) == 3:
+            image.slot(img.CONTEXT, 3, 0)              # no domain: must not start
+        ram = (C.c_uint8 * len(image.ram)).from_buffer(image.ram)
+        state, code, context, ip = m.lib.adapx_create(0), U32(), U32(), U32()
+        status = start(state, ram, len(image.ram), processor_id, C.byref(code), C.byref(context), C.byref(ip), 0)
+        m.lib.adapx_destroy(state)
+        results.append(status == 0 and (code.value, context.value, ip.value) == (image.code, image.context, 64))
+    print(f"start from the image: {results[:2]}, with a missing field: {results[2:]}")
+    return results == [True, True, False, False]
+
+
 def check_decoding(m, rows, rng):
     count, different, names = 0, collections.Counter(), collections.defaultdict(set)
     for row in rows:                                   # several operators can share one encoding
@@ -106,7 +126,7 @@ def number(rng, t):
 def check_formats(m, rows, rng, x87):
     """Every operand format, with operators whose operands cannot be exchanged."""
     names = ("ONE_O", "ZRO_TR", "NOT_SO", "CVT_O_TR", "CVT_SR_TR", "SUB_O", "SUB_SI", "EXT_O", "DIV_TR_SR", "SUB_R_TR")
-    image, count, different = img.Image(), 0, collections.Counter()
+    image, count, different = img.Image(domain=False), 0, collections.Counter()
     empty, stack = bytes(image.ram), img.CONTEXT + 16
     for row in (r for r in rows if r["mnemonic"] in names):
         name, sizes = row["mnemonic"], row["bytes"]
@@ -154,7 +174,7 @@ def run_operators(job):
     """Compare some operators; one process of several."""
     library, seed, x87_dir, rows, mode_row, per_operator = job
     m, x87, rng = Machine(C.CDLL(library)), C.CDLL(x87_dir + "/x87_ref.so"), random.Random(seed)
-    empty = img.Image()
+    empty = img.Image(domain=False)
     seen, different, skipped, faults = 0, {}, collections.Counter(), collections.Counter()
     at = [0, 32, 64, 96]
     for row in rows:
@@ -253,7 +273,7 @@ def main():
     per_operator = int(sys.argv[2]) if len(sys.argv) > 2 else 500
     rows = enc.load()
     m, rng = Machine(C.CDLL(library)), random.Random(432)
-    ok = check_decoding(m, rows, rng)
+    ok = check_start(m) & check_decoding(m, rows, rng)
     with tempfile.TemporaryDirectory() as d:
         ok &= check_formats(m, rows, rng, model.load_x87(d))
         ok &= check_operators(library, rows, per_operator, d)

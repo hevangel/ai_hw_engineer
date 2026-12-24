@@ -1,0 +1,103 @@
+# Interface between the 43201 and 43202, and their pins
+
+Sources: [DS] = data sheet 171873-001 (February 1981, Release 1.0), [ARM] = 171860-004 (Release 3.2), [ICA] = 172487-001 (December 1982). A numbers refer to the [43201 ledger](spec.md#7-assumption-and-discrepancy-ledger), B numbers to the [43202 ledger](../../intel_43202/spec/spec.md#7-assumption-and-discrepancy-ledger).
+
+**Intel's microinstruction coding is not documented.** Sections 2 to 5 are this project's own design. A chip built from them cannot work with an original partner chip. No RTL exists yet.
+
+## 1. Pins, and what of the data sheet still holds (A5)
+
+| Item in [DS] | Release 3.x evidence | Decision |
+| --- | --- | --- |
+| ACD15:0, PRQ, ICS, BOUT: request, stretch, cancel | The 43204 data sheet and [ICA] describe the same processor bus | Kept; rules in the [43204 specification](../../intel_43204/spec/spec.md), section 11 |
+| Access lengths 1, 2, 4, 6, 8 and 10 bytes; 16 and 32 "not implemented" | The 43204 accepts up to 16 | The processor uses only 1, 2, 4, 8 and 10 |
+| Access modifiers: instruction, stack, context control, other | None found | Kept as printed. Memory ignores them |
+| Interconnect address 0 = processor ID, address 2 = message register | [ICA] p.B-20 and the 43204 | Kept |
+| Message bits: 0 local, 1 global, 2 reconfiguration | [ICA] confirms the reconfiguration message; [ARM] p.6-6 the other two | Kept |
+| PCLK/: one clock low advances the system timer, longer clears it | [ARM] uses the system timer but does not name the pin | Kept |
+| INIT/, CLR/, FATAL/, MASTER, HERR/, CLKA, CLKB | [ARM] pp.6-7, 6-8 describe initialization, fatal state, and master and checker | Kept |
+| ALARM/ | [ARM] p.6-7: the pin enters alarm mode | Pin kept, effect from [ARM] |
+| RDROM/ shows the microprogram ROM on uI15:0 | None | Kept, with this project's ROM |
+| How a processor learns of its own checker's error (diagnostic mode, [ARM] p.6-8) | HERR/ is documented as an output only | **Open**, A7 |
+
+Electrical values and set-up times are taken from [DS] only. Stage 11 builds the pads.
+
+## 2. Exchange
+
+- **uI15:0**, 43201 to 43202: one 16-bit word per clock. A microinstruction has one word, or a first word and an extension word. `FORM` has up to 7 extension words.
+- **IS6:0**, 43202 to 43201, every clock:
+
+| Bits | Name | Meaning |
+| --- | --- | --- |
+| 6 | READY | All earlier microinstructions are finished; COND and the class are valid |
+| 5 | COND | Result of the last test |
+| 4:0 | Class | 0 none, 1 fault (code in `FAULT_CODE`), 2 bus error, 3 cannot continue: FATAL/ |
+
+- A new microinstruction may start only in a clock after READY was sampled high. The words of one microinstruction follow without a gap. In every other clock the 43201 sends NOP.
+- `BC` and `FAULT` wait for READY.
+- After a fault the 43202 performs no more accesses for this instruction. The 43201 enters the fault microprogram.
+- The conditions IPC and ALARM are known in the 43201: ALARM/ is its pin, and it sees messages on ICS.
+
+[`microinstructions.tsv`](microinstructions.tsv) lists all 54 microinstructions with their bits.
+
+## 3. FORM: address of an operand
+
+The decoder sends one `FORM` per operand, with all lengths already expanded to 16 bits:
+
+| Extension word | Content |
+| --- | --- |
+| 1, bits 1:0 | Data reference mode, coded as in the instruction |
+| 1, bits 3:2 | Access selection mode, coded as in the instruction |
+| 1, bits 5:4 and 7:6 | Base and index indirect reference: 0 none, 1 stack, 2 intrasegment, 3 general |
+| 1, bits 10:8 | Operand length: 0 = 1 byte, 1 = 2, 2 = 4, 3 = 8, 4 = 10. It also sets the index scale |
+| 1, bits 13:12 | 0 read, 1 write, 2 read and write |
+| 1, bit 14 | Operand is on the operand stack. No further word follows |
+| Access selection | Direct: selector. General: selector, displacement. Stack: nothing |
+| Direct value | Displacement, index or base. Missing for a dynamic array element |
+| Base, then index | Intrasegment: displacement. General: selector, displacement. Stack: nothing |
+
+The longest case is a dynamic array element with three general indirect parts: 1 + 2 + 2 + 2 = 7 words. Stack parts are popped in the order base, index, access selector, whatever the word order. After `FORM` the 43202 fetches a source operand at once. Operand 1 goes to W0, W1 and A, operand 2 to W2, W3 and B. Operand 2 of an order-2 operator is a destination, so its routine reads it with `GET` or `GETL` if it needs the old value.
+
+## 4. Registers of the 43202 that a microprogram uses
+
+| Register | Width | Use |
+| --- | --- | --- |
+| W0 to W15 | 32 | Working registers. W0 to W3 hold the source operands at entry; the others are undefined |
+| A, B, R | 80 | Data operands and result. An `LD` or `ST` of 8 or 10 bytes uses them |
+| S0 to S15 | - | Translated objects: base, lengths, rights, level, type. S0 context, S1 to S3 entered environments, S4 process, S5 processor, S6 instruction object, S7 object table directory, S8 to S15 free |
+| SLOT | - | Place of the AD that `SEL` found last |
+| Special registers | up to 32 | SP, IP, DAI, status, process ID, clocks, fault information. Numbers in `gdp_uasm.py` |
+
+The parts of an object in `LD` and `ST` are DP (data part, offset in bytes), AP (access part, offset in ADs), SLOT and ICT (interconnect).
+
+Checks are done by the 43202: valid AD, valid descriptor, type, rights and length. A failed check gives the fault code itself. The microprogram checks only what is special to an operator.
+
+## 5. ROM and its source
+
+The ROM has 4,096 words of 16 bits, as many as [DS] gives for the original. Source files are in [`microcode/`](../microcode):
+
+```
+        .entry NULL_AD 10-68        ; operator and page in [ARM]
+        GET   W0 1
+        LIT   W8 0
+        SEL   W9 W0 1
+        CALL  store_ad
+        END
+```
+
+`label:` marks an address and `;` a comment. Operands are in the order of the table's `fields` column. A fault is written by its name in `gdp_r32_faults.tsv`. [`gdp_uasm.py`](../scripts/gdp_uasm.py) assembles the source and refuses unknown names, values out of range and more than 4,096 words.
+
+## 6. Is this interface enough?
+
+[`trial.uc`](../microcode/trial.uc) contains nine object operators in 134 words: `COPY_AD`, `NULL_AD`, `MOV_TO_EDV`, `INSPECT_AD`, `RESTRICT_RIGHTS`, `LOCK_OBJ`, `UNLOCK_OBJ`, `INDIV_ADD_SO` and `INDIV_ADD_O`. [`check_microcode.py`](../scripts/check_microcode.py) runs them in a small simulator, 400 random cases each. Checked on 2026-12-24:
+
+| Check | Result |
+| --- | --- |
+| Codes do not overlap; assembler and decoder agree | 54 microinstructions, 0 errors |
+| Memory accesses follow the [access rules](../../intel_43202/spec/memory_accesses.md) that the log can show | 0 errors |
+| Memory after 2,403 normal cases against AdaPX | same |
+| Fault after 1,197 faulting cases against AdaPX | same code in 1,066; in 131 AdaPX reports a fault without a code |
+| `LOCK_OBJ` while another processor holds the lock | 32 retries, 300 clocks apart |
+
+Twelve planted errors in the microprogram and the table were all found.
+
+Not shown by this trial: `FORM`, `DATA`, `FETCH`, the exchange on IS6:0, refinements, and long operators such as CALL and SEND. Codes may still be added in the stages that build them.

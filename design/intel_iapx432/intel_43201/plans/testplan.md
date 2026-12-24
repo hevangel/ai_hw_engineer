@@ -1,10 +1,10 @@
 # Test Plan: iAPX 432 General Data Processor (43201 and 43202)
 
-**Status: planned.** This covers both chips. The stages are those of the [implementation plan](implementation_plan.md).
+**Status: stage 0 runs, the rest is planned.** This covers both chips. The stages are those of the [implementation plan](implementation_plan.md).
 
 | Stage | Test | Content |
 | --- | --- | --- |
-| 0 | Table checks | The existing checkers of both `spec/` folders run in `scripts/run_all.sh` |
+| 0 | Table checks | The checkers of both `spec/` folders and `check_microcode.py` run in `scripts/run_all.sh`. With AdaPX: `check_adapx.py` and `check_microcode.py` with the library |
 | 1 | `tb_intel_43201_decoder` | All 245 operator rows with every format and reference form, at all 32 bit positions, with random gaps in the stream. Expected fields come from an encoder in Python that reads the tables. Undefined codes and streams cut off at the end of the object |
 | 2 | `tb_intel_43202_bus` | All lengths, stretch, cancel, bus error, message signal in every state. Partner: the slave model of the 43204 tests, then the real 43204 |
 | 3 | `tb_intel_43202_address` | Random directories, tables and refinements. Hits, misses and each flush; stale entries must stay visible until the flush. Every type, rights and length fault |

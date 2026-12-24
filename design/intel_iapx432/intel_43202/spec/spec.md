@@ -634,9 +634,13 @@ process scheduling, dispatching modes, initialization and storage lifetimes.
 - **B8 — OCR page label.** The scan's text layer labels p.9-35 as "9-15".
   The table uses 9-35.
 - **B9 — Message queue AD mapping.** Each message queue entry has a
-  corresponding AD from AD 2 [p.9-51], but the formula from an entry's byte
-  offset to its AD index is not stated on these pages. It must come from the
-  SEND and RECEIVE "Common" sub-operators in chapter 10.
+  corresponding AD from AD 2 [p.9-51]. The page image of p.9-53 shows
+  entries of 8 bytes from displacement 16: next entry, queuing value and a
+  reserved double-byte. Entry n is thus at 16 + 8n and belongs to AD 2 + n,
+  so the AD index is the displacement divided by 8. The Release 1.0
+  definitions by others also use 8-byte entries. Our table used to say 6
+  bytes, which was a transcription error; AdaPX uses 6 too. The manual does
+  not print the formula. ASSUMPTION, strong inference.
 - **B10 — CVT_I_O fault.** CVT_O_I and CVT_I_O are one operator (43201 A2:
   ID 88, class/opcode `1100`/`1110`), and both chapter 10 descriptions
   raise an overflow fault when bit 31 is set [pp.10-38, 10-44]. The chapter
@@ -760,6 +764,24 @@ process scheduling, dispatching modes, initialization and storage lifetimes.
   operand, also for one that rounds to 0. The chapter 12 table is adopted,
   because it separates this case from the overflow above 4,294,967,295.
   AdaPX does the same. Minus zero converts to 0. **Open.**
+- **B29 — Memory accesses and cache sizes.** The manual gives neither the
+  length and order of an instruction's accesses nor the number of cache
+  entries. ASSUMPTION: the rules in
+  [`memory_accesses.md`](memory_accesses.md) and section 3.1 of
+  [`processor_behaviour.md`](processor_behaviour.md). Sizes are parameters.
+  **Open.**
+- **B30 — What finds a data object cache entry.** Page 7-27 says the cache is
+  searched by the access selector. With that key, an entry would go stale
+  when software overwrites an AD, when an environment is entered and on
+  every CALL. Yet pages 6-1 and 6-2 name only descriptor changes as hazards,
+  and p.6-4 says that a process switch does not affect the cache.
+  ASSUMPTION: entries are found by object. The difference shows only if the
+  original really returned stale ADs. **Open.**
+- **B31 — Access kind in a length fault.** For an operand beyond the end of
+  an object that a program names by an access selector, p.12-14 fits twice:
+  "Access Environment" (AAA = 100), and "data part" with segment "Object
+  Cache" (0xx and 1110) [p.12-15]. Both give the access selector.
+  ASSUMPTION: 100. AdaPX does the same. **Open.**
 - **D4 — Negate and absolute value. Corrected.** Section 6.2 used to say
   that they do not check their operand, against the fault table of this same
   specification. The comparison with AdaPX exposed it.
