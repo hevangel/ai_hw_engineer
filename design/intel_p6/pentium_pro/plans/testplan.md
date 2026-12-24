@@ -5,6 +5,7 @@
 | Predictor | Branch patterns of period 2 to 5 without error, loops of 5 and 6, calls from several places | FOG 3.3; independent C++ model |
 | Rename, reorder buffer, station | Random micro-ops with random latencies, faults and mispredictions | Sequential model |
 | Memory order buffer | Random sizes, overlaps, late store addresses, misses and snoops | Sequential memory |
+| Integer units | One million operations of all kinds and sizes | The x86 processor the test runs on (`tb/alu_vectors.c`) |
 | Instructions | Random 16- and 32-bit programs, registers and flags after every instruction | Unicorn |
 | x87 | Recorded processor vectors and random programs | Intel processor, Unicorn |
 | System | Directed programs and the shared protection cases | V3 |

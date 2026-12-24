@@ -8,7 +8,9 @@ It was the first P6 processor: the first Intel x86 chip that translates instruct
 executes them out of order. The L2 cache sits in the same package on its own full-speed bus.
 The Pentium II and III, and much later the Core line, build on this design.
 
-**State: in progress.** The [plan](plans/implementation_plan.md) lists the steps; nothing here runs x86 code yet.
+**State: in progress.** The [plan](plans/implementation_plan.md) lists the steps. The out-of-order engine,
+branch predictor, integer units, memory order buffer and data cache work and are tested separately
+([results](report/final_report.md)). There is no fetch unit or decoder yet, so nothing here runs x86 code.
 
 [Specification](spec/spec.md) · [Implementation plan](plans/implementation_plan.md) ·
-[Test plan](plans/testplan.md) · [Tracker #422](https://github.com/hevangel/ai_hw_engineer/issues/422)
+[Test plan](plans/testplan.md) · [Report](report/final_report.md) · [Tracker #422](https://github.com/hevangel/ai_hw_engineer/issues/422)

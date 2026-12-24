@@ -32,7 +32,8 @@ package p6_pkg;
         logic        first, last;                // of an instruction
         logic        flush;                      // restart fetching after retirement
         logic        fault;                      // exception found by the front end
-        logic [31:0] eip;
+        logic        ptaken;                     // branch: predicted taken
+        logic [31:0] eip, next;                  // of this and the following instruction
     } uop_t;
 
     // A micro-op leaving the reservation station with its operands
@@ -69,6 +70,41 @@ package p6_pkg;
         return y;
     endfunction
     /* verilator lint_on UNUSEDSIGNAL */
+
+    // Operations of ports 0 and 1. `d.sz` is the operation size, also without
+    // a destination. As in the P6 a micro-op has two sources: one that needs
+    // two registers and the flags (ADC, SBB, RCL, RCR, CMOV) takes a
+    // temporary made by X_CC, which carries the flags in bits 69-64.
+    typedef enum logic [6:0] {
+        X_ADD = 0, X_OR = 1, X_ADC = 2, X_SBB = 3, X_AND = 4, X_SUB = 5, X_XOR = 6, X_CMP = 7,
+        X_ROL = 8, X_ROR = 9, X_RCL = 10, X_RCR = 11, X_SHL = 12, X_SHR = 13, X_SHLD = 14, X_SAR = 15,
+        X_BT = 16, X_BTS = 17, X_BTR = 18, X_BTC = 19, X_BSF = 20, X_BSR = 21, X_BSWAP = 22, X_SHRD = 23,
+        X_LEA = 24,                              // 24-27: a + (b << op[1:0]) + imm
+        X_MOV = 28, X_SX8 = 29, X_SX16 = 30, X_NOT = 31,
+        X_CC = 32, X_CMOV = 33, X_SET = 34,      // condition in imm[3:0]
+        X_CAT = 35,                              // {a, b} as one operand of twice the size
+        X_HIGH = 36,                             // upper half of such an operand
+        X_RDF = 37, X_WRF = 38, X_CMC = 39,      // flags as in EFLAGS 7-0 and 11
+        X_DAA = 40, X_DAS = 41, X_AAA = 42, X_AAS = 43,
+        X_MUL = 48, X_IMUL = 49, X_DIV = 50, X_IDIV = 51,
+        X_JMP = 57, X_JIND = 58,                 // port 1
+        X_JCC = 64                               // 64-79, by condition
+    } xop_t;
+
+    function automatic logic cond(input logic [3:0] c, input logic [5:0] f);
+        logic r;
+        case (c[3:1])
+            0: r = f[F_OF];
+            1: r = f[F_CF];
+            2: r = f[F_ZF];
+            3: r = f[F_CF] || f[F_ZF];
+            4: r = f[F_SF];
+            5: r = f[F_PF];
+            6: r = f[F_SF] != f[F_OF];
+            default: r = f[F_ZF] || f[F_SF] != f[F_OF];
+        endcase
+        return r ^ c[0];
+    endfunction
 
     typedef enum logic [1:0] {BT_COND = 0, BT_JUMP = 1, BT_CALL = 2, BT_RET = 3} btype_t;
 endpackage

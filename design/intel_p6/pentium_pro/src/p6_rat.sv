@@ -16,6 +16,7 @@ module p6_rat
     // Allocation in the reorder buffer
     input  tag_t          tail,
     input  logic [6:0]    room,
+    input  logic [4:0]    lb_room, sb_room,      // load and store buffer
     // Retirement
     input  logic [2:0]    rt_v,
     input  tag_t [2:0]    rt_tag,
@@ -82,6 +83,7 @@ module p6_rat
         logic stop;
         tag_t t;
         logic [2:0] g;
+        logic [4:0] nl, ns;
         lon = lo; hin = hi; uzn = uz; cinn = cin; oinn = oin; ctn = ct; otn = ot;
         // Retirement first: a value that retires now is read from the register file
         for (int k = 0; k < 3; k++) if (rt_v[k]) begin
@@ -91,7 +93,7 @@ module p6_rat
             if (otn == rt_tag[k]) oinn = 0;
         end
         q_pop = 0; stop = !adv || wait_clear || restart || clear;
-        ra = '0; rb = '0; rf = '0;
+        ra = '0; rb = '0; rf = '0; nl = 0; ns = 0;
         for (int i = 0; i < 3; i++) begin
             t = add(tail, 2'(i));
             g = q[i].d.r[2:0];
@@ -108,6 +110,8 @@ module p6_rat
                 end
                 default: ;
             endcase
+            nl = nl + 5'(q[i].port == P_LD); ns = ns + 5'(q[i].port == P_STA);
+            if (nl > lb_room || ns > sb_room) stop = 1;
             if (2'(i) >= q_n || room <= 7'(i) || !ra[i].ok || !rb[i].ok || !rf[i].ok) stop = 1;
             if (!stop) begin
                 q_pop = 2'(i) + 2'd1;

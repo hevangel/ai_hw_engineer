@@ -7,6 +7,8 @@ module p6_ooo
     input  uop_t [2:0]    q,
     input  logic [1:0]    q_n,
     output logic [1:0]    q_pop,
+    input  logic [4:0]    lb_room, sb_room,
+    output tag_t          tail,
     input  logic [4:0]    ready,
     output iss_t [4:0]    iss,
     input  wb_t [2:0]     wb,
@@ -17,10 +19,12 @@ module p6_ooo
     output logic [2:0]    rt_v,
     output tag_t [2:0]    rt_tag,
     output uop_t [2:0]    rt_u,
+    input  logic          nuke,
+    input  tag_t          nuke_tag,
+    output logic          refetch,
     output logic          boundary, restart, clear, fault, flush,
     output tag_t          restart_tag, head
 );
-    tag_t tail;
     logic [6:0] room;
     logic [2:0] s_v, s_ain, s_bin, s_fin, s_ash, s_bsh, s_ar, s_br, s_fr;
     uop_t [2:0] s_u;

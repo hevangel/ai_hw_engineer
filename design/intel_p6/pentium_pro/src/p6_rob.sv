@@ -32,6 +32,9 @@ module p6_rob
     output logic          boundary,              // the next micro-op starts an instruction
     output tag_t          head,
     // Recovery
+    input  logic          nuke,                  // this load has to be repeated
+    input  tag_t          nuke_tag,
+    output logic          refetch,               // ... it is the oldest micro-op now
     output logic          restart,               // cancel entries younger than restart_tag
     output tag_t          restart_tag,
     output logic          clear,
@@ -92,7 +95,7 @@ module p6_rob
     always_comb begin
         logic stop;
         tag_t t;
-        rt_v = 0; rn = 0; stop = 0; fault = 0; flush = 0; clear = 0;
+        rt_v = 0; rn = 0; stop = 0; fault = 0; flush = 0; clear = 0; refetch = 0;
         for (int i = 0; i < 3; i++) begin
             t = add(head, 7'(i));
             rt_tag[i] = t; rt_u[i] = rou[t];
@@ -101,6 +104,10 @@ module p6_rob
             if (hold && (i == 0 ? bnd : rt_u[i-1].last)) stop = 1;
             // Taken branches retire in the first slot (OPT fig. 2-5)
             if (i != 0 && rob[t].taken) stop = 1;
+            if (!stop && nuke && nuke_tag == t) begin
+                stop = 1;
+                if (i == 0) begin refetch = 1; clear = 1; end
+            end
             if (!stop && rob[t].fault) begin
                 stop = 1;
                 if (i == 0) begin fault = 1; clear = 1; end

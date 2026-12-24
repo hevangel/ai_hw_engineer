@@ -15,6 +15,7 @@ module tb_ooo;
     logic [1:0] fin_v, fin_fault; tag_t [1:0] fin_tag;
     logic hold, boundary, restart, clear, fault, flush;
     logic [2:0] rt_v; tag_t [2:0] rt_tag; uop_t [2:0] rt_u; tag_t restart_tag, head;
+    logic [4:0] lb_room = 16, sb_room = 12; tag_t tail, nuke_tag = 0; logic nuke = 0, refetch;
     p6_ooo #(.ROB_N(ROB_N), .RS_N(RS_N), .INORDER(INORDER)) dut (.*);
 
     // What a micro-op computes. The value depends on every operand bit that it may read.

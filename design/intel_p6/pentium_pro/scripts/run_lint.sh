@@ -4,5 +4,8 @@ set -eu
 cd "$(dirname "$0")/.."
 engine="src/p6_pkg.sv src/p6_rat.sv src/p6_rob.sv src/p6_rs.sv src/p6_ooo.sv"
 verilator --lint-only -Wall -Wno-UNUSEDPARAM --top-module p6_ooo $engine
+verilator --lint-only -Wall -Wno-UNUSEDPARAM --top-module p6_mob src/p6_pkg.sv src/p6_mob.sv
+verilator --lint-only -Wall -Wno-UNUSEDPARAM --top-module p6_port0 src/p6_pkg.sv src/p6_alu.sv src/p6_div.sv src/p6_port0.sv
+verilator --lint-only -Wall -Wno-UNUSEDPARAM --top-module p6_port1 src/p6_pkg.sv src/p6_alu.sv src/p6_port1.sv
 verilator --lint-only -Wall -Wno-UNUSEDPARAM --top-module p6_bpu src/p6_pkg.sv src/p6_bpu.sv
 echo "PASS: lint"

@@ -97,7 +97,12 @@ The RTL marks each with `ASSUMPTION Pn`.
 | P4 | Return stack of 4 entries | OPT names the stack without a size |
 | P5 | BTB replacement is round robin | Not published |
 | P6 | The micro-op encoding and the microcode are my own | Intel never published them. Micro-op counts follow OPT appendix C |
-| P7 | A load that ran before an older store to the same address is found when the store address is known, and is replayed from the load | FOG 6.6 gives the effect and about 3 clocks |
+| P7 | A load that meets an older store with an unknown address, unfinished data or a partial overlap waits in the load buffer and is dispatched again. It never runs ahead of an unknown store address | FOG 6.6 (about 3 clocks) and 6.9. Guessing past unknown store addresses came with later cores |
+| P8 | Data cache banks are the four quadwords of a line. A store waits for a load in the same bank | OPT 2.2.1 names banks, not their number |
+| P9 | Overlap of loads and stores is decided on address bits 11-0, so equal offsets in different pages delay a load | FOG 6.9, "bogus" stall |
+| P10 | SHLD and SHRD of 16 bits with a count above 16 continue with the destination; the manual leaves the result undefined | V2 |
+| P11 | BSF and BSR of zero leave the destination unchanged, as the x86 processor used for the vectors does; the manual leaves it undefined | V2, tb/alu_vectors.c |
+| P12 | MUL and IMUL set SF and PF from the lower half and clear ZF and AF; the manual leaves them undefined | V2 |
 
 ## Limits
 

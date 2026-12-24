@@ -8,7 +8,22 @@ engine="src/p6_pkg.sv src/p6_rat.sv src/p6_rob.sv src/p6_rs.sv src/p6_ooo.sv"
 verilator $opt --top-module tb_ooo --Mdir work/ooo $engine tb/tb_ooo.sv > work/build_ooo.log 2>&1 & a=$!
 verilator $opt --top-module tb_bpu --Mdir work/bpu src/p6_pkg.sv src/p6_bpu.sv tb/tb_bpu.sv > work/build_bpu.log 2>&1 & b=$!
 wait $a; wait $b
+for v in "mob" "mob_mshr1 -GMSHR=1" "mob_nofwd -GFORWARD=0"; do
+    set -- $v; d=$1; shift
+    verilator $opt --top-module tb_mob --Mdir work/$d "$@" $engine src/p6_mob.sv tb/tb_mob.sv > work/build_$d.log 2>&1 & pids="${pids:-} $!"
+done
+gcc -O1 -no-pie -mno-red-zone -w -o work/alu_vectors tb/alu_vectors.c
+verilator $opt --top-module tb_exec --Mdir work/exec src/p6_pkg.sv src/p6_alu.sv src/p6_div.sv src/p6_port0.sv src/p6_port1.sv tb/tb_exec.sv > work/build_exec.log 2>&1 & pids="$pids $!"
+for p in $pids; do wait $p; done
+# Integer units against vectors from the processor this runs on
+work/alu_vectors 1000000 > work/alu.txt
+work/exec/Vtb_exec | grep -v '^- '
 work/bpu/Vtb_bpu | grep -v '^- '
 work/ooo/Vtb_ooo +mode=1 | grep -v '^- '
+work/mob/Vtb_mob +mode=1 | grep -v '^- '
+echo "One line fetched at a time:"; work/mob_mshr1/Vtb_mob +mode=1 | grep -v '^- '
+echo "Without store forwarding:"; work/mob_nofwd/Vtb_mob +mode=1 | grep -v '^- '
 seq 1 "${SEEDS:-9}" | xargs -P 3 -I{} sh -c 'work/ooo/Vtb_ooo +seed={} +n=300000 > work/ooo_{}.log; r=$?; grep "PASS\|FAIL" work/ooo_{}.log; exit $r'
+# Memory: one processor, then a second one that writes the same lines
+seq 1 "${SEEDS:-9}" | xargs -P 4 -I{} sh -c 'for x in "" +agent; do work/mob/Vtb_mob +seed={} +n=200000 $x > work/mob_{}$x.log; r=$?; grep "PASS\|FAIL" work/mob_{}$x.log; [ $r = 0 ] || exit 1; done'
 echo "PASS: block tests"
