@@ -2,7 +2,7 @@
 
 Sources: [DS] = data sheet 171873-001 (February 1981, Release 1.0), [ARM] = 171860-004 (Release 3.2), [ICA] = 172487-001 (December 1982). A numbers refer to the [43201 ledger](spec.md#7-assumption-and-discrepancy-ledger), B numbers to the [43202 ledger](../../intel_43202/spec/spec.md#7-assumption-and-discrepancy-ledger).
 
-**Intel's microinstruction coding is not documented.** Sections 2 to 5 are this project's own design. A chip built from them cannot work with an original partner chip. No RTL exists yet.
+**Intel's microinstruction coding is not documented.** Sections 2 to 5 are this project's own design. A chip built from them cannot work with an original partner chip. RTL exists for the decoder and the fetch unit, not yet for this interface.
 
 ## 1. Pins, and what of the data sheet still holds (A5)
 
@@ -50,10 +50,13 @@ The decoder sends one `FORM` per operand, with all lengths already expanded to 1
 | 1, bits 5:4 and 7:6 | Base and index indirect reference: 0 none, 1 stack, 2 intrasegment, 3 general |
 | 1, bits 10:8 | Operand length: 0 = 1 byte, 1 = 2, 2 = 4, 3 = 8, 4 = 10. It also sets the index scale |
 | 1, bits 13:12 | 0 read, 1 write, 2 read and write |
-| 1, bit 14 | Operand is on the operand stack. No further word follows |
+| 1, bit 14 | Operand is on the operand stack: bit 0 = 1 if it is popped as the second element. No further word follows |
+| 1, bit 15 | Same address as the operand given in bits 1:0, which was formed before. No further word follows |
 | Access selection | Direct: selector. General: selector, displacement. Stack: nothing |
 | Direct value | Displacement, index or base. Missing for a dynamic array element |
 | Base, then index | Intrasegment: displacement. General: selector, displacement. Stack: nothing |
+
+If two operands share a data reference, only the first `FORM` describes it, with "read and write" in bits 13:12. The second one uses bit 15. Otherwise stack parts would be popped twice (A9).
 
 The longest case is a dynamic array element with three general indirect parts: 1 + 2 + 2 + 2 = 7 words. Stack parts are popped in the order base, index, access selector, whatever the word order. After `FORM` the 43202 fetches a source operand at once. Operand 1 goes to W0, W1 and A, operand 2 to W2, W3 and B. Operand 2 of an order-2 operator is a destination, so its routine reads it with `GET` or `GETL` if it needs the old value.
 

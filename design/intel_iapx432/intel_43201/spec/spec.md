@@ -1,6 +1,7 @@
 # Specification: Intel iAPX 43201 (GDP instruction decode unit)
 
-**Status: specification in progress. No RTL exists.** This document records
+**Status: specification in progress. RTL exists for the instruction decoder and
+the fetch unit (section 4.1).** This document records
 the source-backed instruction-stream contract that the 43201 must decode for
 the selected GDP revision. Everything here is transcribed from the primary
 source with page references; assumptions are listed in section 7.
@@ -164,6 +165,24 @@ data sheet (A5), and defines the microinstructions, the status lines and the
 source format of the ROM. That coding is this project's own. The processor
 bus is in the 43204 specification, section 11.
 
+### 4.1 Decoder and fetch unit
+
+| Block | Function |
+| --- | --- |
+| `intel_43201_fetch` | 64-bit buffer. Reads 4 bytes from even addresses, one read at a time, ahead of the decoder. After a restart at any bit it drops the old stream, also an answer still on its way |
+| `intel_43201_decoder` | Takes at most one field a clock and hands over one complete instruction: first bit, length, operator, operand sizes and places, data references, branch reference |
+| `intel_43201_field` | Combinational: length and meaning of the next field |
+| `intel_43201_tables` | Generated from the tables in `spec/` by `scripts/gen_decode_tables.py` |
+
+- An instruction is complete before its operands are fetched. This takes more
+  time than decoding during execution, but software cannot see it.
+- Instead of an instruction, the decoder can report an undefined opcode (A8),
+  the end of the object inside the instruction, or a bus error. All three are
+  reported only when the bits are needed, so reading ahead never causes a
+  fault.
+- End of the object is an Instruction Fetch Fault (type 0, 10 0000)
+  [ARM pp.7-2, 12-11]. The object cannot supply bits after bit 65535.
+
 ## 5. Out of scope for this milestone
 
 Microcode, native cycle timing, electrical behavior and pin compatibility are
@@ -295,3 +314,12 @@ faults.
   diagnostic mode [ARM p.6-8]. The data sheet documents HERR/ as an output
   only, so it is not known how the processor learns of it. **Open.** Needed
   in stage 11.
+- **A8 — Undefined opcodes.** The class codes leave no gap. Seven opcode values
+  in four classes are undefined: 0111 and 1111 (class 0000), 01111, 10111 and
+  11111 (0100), 1111 (1100), 111 (100011). The manual does not say what
+  happens. ASSUMPTION: an Instruction Fetch Fault, before any operand is
+  fetched. Compilers do not produce these codes. **Open.**
+- **A9 — One reference for two operands.** ASSUMPTION: the address is formed
+  once, so values that it takes from the operand stack are popped once. It fits
+  p.7-25, where items are popped in the order in which they are met in the
+  instruction, but the manual does not say so directly. **Open.**

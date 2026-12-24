@@ -1,6 +1,6 @@
 # Implementation Plan: iAPX 432 General Data Processor (43201 and 43202)
 
-**Status: stage 0 (specification) done, no RTL.** The two chips form one processor and cannot be tested usefully apart, so this is the plan for both. The target is the architecture of Release 3.2: results, memory contents, faults. Original microcode, cycle timing and electrical behaviour are out of scope.
+**Status: stages 0 (specification) and 1 (decoder and fetch unit) done.** Results are in the [report](../report/final_report.md). The two chips form one processor and cannot be tested usefully apart, so this is the plan for both. The target is the architecture of Release 3.2: results, memory contents, faults. Original microcode, cycle timing and electrical behaviour are out of scope.
 
 A and B to D numbers refer to the ledgers of the [43201](../spec/spec.md) and [43202](../../intel_43202/spec/spec.md) specifications. A stage is done when its checks run in `scripts/run_all.sh`.
 
@@ -33,8 +33,8 @@ The original split is kept where it is documented [171873-001 pp.19 to 22]:
 | Stage | Chip | Module | Content | Rests on |
 | --- | --- | --- | --- | --- |
 | 0 | Both | Specification | Done, see below. No RTL | - |
-| 1 | 43201 | `intel_43201_decoder` | Class, format, data references, branch reference and opcode from a bit stream; faults for undefined codes | A1 to A4 |
-| 1 | 43201 | `intel_43201_fetch` | Instruction buffer, start at any bit, refill in 32-bit units, restart after a branch | - |
+| 1 | 43201 | `intel_43201_decoder` | **Done.** Class, format, data references, branch reference and opcode from a bit stream; faults for undefined codes | A1 to A4, A8, A9 |
+| 1 | 43201 | `intel_43201_fetch` | **Done.** Instruction buffer, start at any bit, refill in 32-bit units, restart after a branch | - |
 | 2 | 43202 | `intel_43202_bus` | Processor bus master: all lengths, read-modify-write, stretch, cancel, bus error, message signal on ICS | 43204 section 11 |
 | 3 | 43202 | `intel_43202_address` | Access selector to physical address, both object caches, refinements, type, rights and length checks, Accessed and Altered bits | B4, B5 |
 | 4 | 43201 | `intel_43201_sequencer` | Microprogram ROM and control, script that builds the ROM | B29 |
@@ -89,7 +89,7 @@ Agreement with AdaPX is not enough for sign-off, because it comes from the same 
 | Risk | Handling |
 | --- | --- |
 | Model and RTL share a misreading | The table above. Model and RTL take encodings and layouts from the checked tables in `spec/`, and every rule not in a table cites its page |
-| Very long instructions. By the tables an instruction can reach 272 bits, if every combination is legal | The buffer holds a part and refills during decoding. No limit on instruction length is built in |
+| Very long instructions. By the tables an instruction can reach 272 bits, if every combination is legal | The buffer holds a part and refills during decoding. The decoder keeps the decoded parts of three data references, so the longest instruction fits |
 | An access or a fault in the middle of a long operator | Each operator gets a list of its steps, with the point after which it can no longer be undone. The test injects a fault at every step |
 | The size of the microprogram | Shared routines (Store AD, Level Check, Object Locking, allocation, Send Common) are written and tested first |
 | Several processors change the same object | The stage 9 and 10 tests run two processors on one memory; the visible order is listed in [memory_accesses.md](../../intel_43202/spec/memory_accesses.md) |

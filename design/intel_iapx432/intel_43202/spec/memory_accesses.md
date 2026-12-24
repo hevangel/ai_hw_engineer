@@ -7,7 +7,7 @@ The Release 3.2 manual does not give the length and order of the accesses that a
 | Access | Length in bytes |
 | --- | --- |
 | Data operand | One access of the operand's length: 1, 2, 4, 8 or 10 |
-| Instruction fetch | 4, at an even address |
+| Instruction fetch | 4, at an even address; fewer at the end of the object |
 | Access descriptor | 4 |
 | Object descriptor | 8 + 8 |
 | Object lock, descriptor status bits | Read-modify-write of 2 |
@@ -30,7 +30,7 @@ Fields held in the context cache go to memory only at a CALL, at a suspension, o
 
 ## 3. Special cases
 
-- **Instruction fetch.** The processor fetches ahead, but never beyond the end of the instruction object. The overflow fault is raised only when the decoder needs the missing bits. Code that changes itself is seen only after a branch.
+- **Instruction fetch.** The processor fetches ahead, but never beyond the end of the instruction object. The fault is raised only when the decoder needs the missing bits. The original always reads 4 bytes and can fault on bits that no instruction uses, so software must leave 4 spare bytes at the end [pp.2-4, 7-2, 9-49]. Software that does so sees no difference. Code that changes itself is seen only after a branch.
 - **Locks.** Each try is a read-modify-write. If the lock is taken, the old value is written back. The next try follows after 300 clocks, at most 32 times [p.10-63].
 - **Between the two halves of a read-modify-write** the processor makes no other access. If the second half cannot be done, the old value is written back.
 - **SEND TO PROCESSOR** writes the message code and the counts before it writes the message register.

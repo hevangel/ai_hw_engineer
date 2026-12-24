@@ -1,6 +1,6 @@
 # Test Plan: iAPX 432 General Data Processor (43201 and 43202)
 
-**Status: stage 0 runs, the rest is planned.** This covers both chips. The stages are those of the [implementation plan](implementation_plan.md).
+**Status: stages 0 and 1 run, the rest is planned.** This covers both chips. The stages are those of the [implementation plan](implementation_plan.md).
 
 | Stage | Test | Content |
 | --- | --- | --- |

@@ -1,47 +1,27 @@
-#!/bin/bash
-# Run simulation with xezim
-# Usage: ./run_sim.sh [test_name] [+seed=N]
-
-set -e
-
-CHIP_NAME=$(basename $(dirname $(dirname $(realpath $0))))
-DESIGN_DIR=$(dirname $(dirname $(realpath $0)))
-UVM_HOME=${UVM_HOME:-$(realpath $DESIGN_DIR/../../libs/uvm/1800.2-2017)}
-WORK_DIR=$DESIGN_DIR/work/sim
-
-# Default test
-TEST_NAME=${1:-base_test}
-shift 2>/dev/null || true
-
-# Create work directory
-mkdir -p $WORK_DIR
-
-echo "=== Running simulation: $CHIP_NAME / $TEST_NAME ==="
-echo "  Design dir: $DESIGN_DIR"
-echo "  UVM:        $UVM_HOME"
-
-# Collect source files
-SRC_FILES=$(find $DESIGN_DIR/src -name "*.sv" -o -name "*.v" | sort)
-TB_FILES=$(find $DESIGN_DIR/tb -name "*.sv" | sort)
-
-# Run xezim
-xezim --simulate \
-  -s tb_top \
-  -I $UVM_HOME/src \
-  -I $DESIGN_DIR/src \
-  -I $DESIGN_DIR/tb \
-  -D UVM_NO_DPI \
-  -D UVM_REPORT_DISABLE_FILE_LINE \
-  -D SIMULATION \
-  $UVM_HOME/src/uvm_pkg.sv \
-  $SRC_FILES \
-  $TB_FILES \
-  +UVM_TESTNAME=$TEST_NAME \
-  --fst $WORK_DIR/${TEST_NAME}.fst \
-  --max-time 1000000 \
-  -l $WORK_DIR/${TEST_NAME}.log \
-  "$@"
-
-echo "=== Simulation complete ==="
-echo "  Log:      $WORK_DIR/${TEST_NAME}.log"
-echo "  Waveform: $WORK_DIR/${TEST_NAME}.fst"
+#!/bin/sh
+# Build and run the self-checking test with Verilator, three seeds in parallel.
+# Usage: run_sim.sh [first seed]
+set -eu
+cd "$(dirname "$0")/.."
+W=work/sim
+SEED=${1:-43201}
+T=tb_intel_43201_decoder
+mkdir -p "$W"
+echo "=== Simulation: intel_43201 ==="
+# State without a reset starts at random values.
+verilator --binary --timing --x-initial unique -CFLAGS -O1 -j 4 --top-module $T -Mdir "$W/decoder" \
+    src/*.sv tb/$T.sv > "$W/build.log" 2>&1 || { cat "$W/build.log"; exit 1; }
+run() {
+    rm -f "$W/$1.log"
+    python3 scripts/gen_decoder_vectors.py "$W/vectors_$1" "$1" 64 > "$W/$1.log"
+    "$W/decoder/V$T" "+VECTORS=$W/vectors_$1" "+verilator+seed+$1" +verilator+rand+reset+2 >> "$W/$1.log" 2>&1
+    grep -q "TEST PASSED" "$W/$1.log"
+}
+pids=
+for i in 0 1 2; do s=$((SEED + i)); run $s & pids="$pids $s:$!"; done
+rc=0
+for p in $pids; do
+    wait "${p#*:}" || { echo "FAIL: seed ${p%%:*}"; rc=1; }
+    cat "$W/${p%%:*}.log"
+done
+exit $rc
