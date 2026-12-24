@@ -22,6 +22,8 @@ Command: `scripts/run_all.sh` (under two minutes on four CPUs). Tools: Verilator
 
 ## The joint test
 
+The scripts of the 43202 also run this test with that processor's own [bus blocks](../../intel_43202/report/final_report.md) in place of the models described here.
+
 `tb_intel_43204_joint` has three processor modules with a master and a checker BIU on each of four buses, and four 43205 cores with their arrays. The processors are models that run random traffic. It covers:
 
 - Private memory, checked byte by byte; counters shared under read-modify-write locks, also across two buses; interprocessor messages; registers of all nodes, by word and byte; timeouts.

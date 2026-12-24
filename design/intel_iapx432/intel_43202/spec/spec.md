@@ -1,6 +1,7 @@
 # Specification: Intel iAPX 43202 (GDP execution unit)
 
-**Status: specification in progress. No RTL exists.** This part records
+**Status: specification in progress. RTL exists for the processor bus (section
+6.4).** This part records
 the Release 3.2 object-addressing data structures and fault codes that the
 GDP execution unit implements. The instruction encoding shared with the 43201
 is in the [43201 specification](../../intel_43201/spec/spec.md). The
@@ -587,6 +588,40 @@ process scheduling, dispatching modes, initialization and storage lifetimes.
 [`gdp_r32_ipcs.tsv`](gdp_r32_ipcs.tsv) lists the messages and is checked by
 `scripts/check_ipcs.py`.
 
+### 6.4 Processor bus
+
+The rules of the bus are in the
+[43204 specification](../../intel_43204/spec/spec.md), section 11. Both chips
+have the ICS pin, but only the 43202 drives ACD and PRQ [171873-001 pp.19 to
+22]. So there are two blocks:
+
+| Block | Function |
+| --- | --- |
+| `intel_43202_bus` | Bus master. Takes one request at a time and answers it once: done, bus error or cancelled |
+| `intel_43201_monitor` | Follows the bus from its pins. Hands the instruction data to the fetch unit and notices messages |
+
+- **Clock.** One clock of these blocks is one bus state, from one falling edge
+  of CLKA to the next. ACD and PRQ change there and ACD is sampled there. ICS
+  is sampled, and BOUT changes, at the rising edge in the middle [Table 5].
+  BOUT therefore never depends on ICS.
+- **Speed.** As in Figures 12 to 15: a read takes 5 clocks up to the next
+  access, a write 5, or 3 if the next access overlaps it.
+- **Lengths.** 1, 2, 4, 6, 8 and 10 bytes. The data sheet calls 16 and 32 "not
+  implemented" [Table 1].
+- **Cancel.** The unit that forms addresses can cancel an access in its first
+  clock, before the slave acts on it.
+- **Bus error behind an overlapped write.** The error arrives when the first
+  clock of the next access is already on the bus. The bus master cancels that
+  access, so nothing happens after an error.
+- **Read-modify-write.** After its read, only its write is accepted. The write
+  is never cancelled, because the memory would stay locked.
+- **Messages.** A message is a fall of ICS from high to low, seen only in the
+  states in which ICS speaks of messages. The microprogram first clears the
+  mark and then reads interconnect register 2, so a second message is not
+  lost.
+- **One byte.** The upper half of ACD is undefined for a single byte. The
+  blocks read it as 0 and write 0, so that a master and its checker agree.
+
 ## 7. Assumption and discrepancy ledger
 
 - **D1 — Domain Error result. Resolved.** Pages 8-23 and 8-24 make every
@@ -782,6 +817,13 @@ process scheduling, dispatching modes, initialization and storage lifetimes.
   "Access Environment" (AAA = 100), and "data part" with segment "Object
   Cache" (0xx and 1110) [p.12-15]. Both give the access selector.
   ASSUMPTION: 100. AdaPX does the same. **Open.**
+- **B32 — CLR/ during an access.** The data sheet ends the access at once and
+  says that ICS means nothing while CLR/ is low. It does not say what the
+  slave does with the rest. ASSUMPTION: the bus is idle in the next clock, and
+  ICS is ignored for five more clocks, the time in which no message is
+  serviced [171873-001 p.20]. A 43204 that is still stretching then could be
+  mistaken for a message. The [43204](../../intel_43204/spec/spec.md) expects
+  Clear PU only while the processor is idle (J42). **Open.**
 - **D4 — Negate and absolute value. Corrected.** Section 6.2 used to say
   that they do not check their operand, against the fault table of this same
   specification. The comparison with AdaPX exposed it.

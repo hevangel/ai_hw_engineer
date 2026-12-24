@@ -1,6 +1,6 @@
 # Implementation Plan: iAPX 432 General Data Processor (43201 and 43202)
 
-**Status: stages 0 (specification) and 1 (decoder and fetch unit) done.** Results are in the [report](../report/final_report.md). The two chips form one processor and cannot be tested usefully apart, so this is the plan for both. The target is the architecture of Release 3.2: results, memory contents, faults. Original microcode, cycle timing and electrical behaviour are out of scope.
+**Status: stages 0 (specification), 1 (decoder and fetch unit) and 2 (processor bus) done.** Results are in the reports of the [43201](../report/final_report.md) and [43202](../../intel_43202/report/final_report.md). The two chips form one processor and cannot be tested usefully apart, so this is the plan for both. The target is the architecture of Release 3.2: results, memory contents, faults. Original microcode, cycle timing and electrical behaviour are out of scope.
 
 A and B to D numbers refer to the ledgers of the [43201](../spec/spec.md) and [43202](../../intel_43202/spec/spec.md) specifications. A stage is done when its checks run in `scripts/run_all.sh`.
 
@@ -22,7 +22,7 @@ The original split is kept where it is documented [171873-001 pp.19 to 22]:
 
 1. **An own microprogram runs the object operators.** The 53 object operators, the faults, process switching and interprocessor messages are long lists of memory accesses and checks. As separate state machines they would be hard to test and to change. The microprogram is written from chapter 10 of the manual, kept as readable source, and turned into a ROM by a script in the repository. Data operators need only a few steps each and use the same mechanism.
 2. **Faults are designed in from the first stage that executes instructions.** The instruction pointer and stack pointer before the instruction are kept until it completes, and nothing is stored before the checks have passed. The 43204 and 43205 showed that such state is the hardest thing to add later.
-3. **The bus side is the processor bus of the 43204 from the start,** with its access lengths of 1 to 16 bytes, stretching, cancelling and bus errors. The processor can then replace the processor models in the joint test without changes.
+3. **The bus side is the processor bus of the 43204 from the start,** with stretching, cancelling and bus errors. The processor can then replace the processor models in the joint test without changes.
 4. **Signals sampled at one clock edge never feed logic at another edge directly,** and pad tests drive noise outside the valid times. This rule comes from the 43204 arbiter bug.
 5. **Cache sizes are parameters.** The manual gives no entry counts. The flush rules are visible to software and must be exact; the sizes are not (43202 ledger B29).
 6. **Disputed encodings and rules stay in one place each,** so that a later finding changes one line: the five opcodes of A1, the pop order of A6, the fault of B10, the index bits of B12.
@@ -35,7 +35,8 @@ The original split is kept where it is documented [171873-001 pp.19 to 22]:
 | 0 | Both | Specification | Done, see below. No RTL | - |
 | 1 | 43201 | `intel_43201_decoder` | **Done.** Class, format, data references, branch reference and opcode from a bit stream; faults for undefined codes | A1 to A4, A8, A9 |
 | 1 | 43201 | `intel_43201_fetch` | **Done.** Instruction buffer, start at any bit, refill in 32-bit units, restart after a branch | - |
-| 2 | 43202 | `intel_43202_bus` | Processor bus master: all lengths, read-modify-write, stretch, cancel, bus error, message signal on ICS | 43204 section 11 |
+| 2 | 43202 | `intel_43202_bus` | **Done.** Processor bus master: all lengths, read-modify-write, stretch, cancel, bus error, overlapped writes | 43204 section 11, B32 |
+| 2 | 43201 | `intel_43201_monitor` | **Done.** Follows the bus: instruction data, message signal on ICS | 43204 section 11, B32 |
 | 3 | 43202 | `intel_43202_address` | Access selector to physical address, both object caches, refinements, type, rights and length checks, Accessed and Altered bits | B4, B5 |
 | 4 | 43201 | `intel_43201_sequencer` | Microprogram ROM and control, script that builds the ROM | B29 |
 | 4 | 43202 | `intel_43202_alu` | Character, short ordinal, short integer, ordinal and integer operators | B10, B12 |

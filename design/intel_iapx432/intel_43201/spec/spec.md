@@ -1,7 +1,7 @@
 # Specification: Intel iAPX 43201 (GDP instruction decode unit)
 
 **Status: specification in progress. RTL exists for the instruction decoder and
-the fetch unit (section 4.1).** This document records
+the fetch unit (section 4.1), and for the bus monitor.** This document records
 the source-backed instruction-stream contract that the 43201 must decode for
 the selected GDP revision. Everything here is transcribed from the primary
 source with page references; assumptions are listed in section 7.
@@ -173,6 +173,9 @@ bus is in the 43204 specification, section 11.
 | `intel_43201_decoder` | Takes at most one field a clock and hands over one complete instruction: first bit, length, operator, operand sizes and places, data references, branch reference |
 | `intel_43201_field` | Combinational: length and meaning of the next field |
 | `intel_43201_tables` | Generated from the tables in `spec/` by `scripts/gen_decode_tables.py` |
+
+The instruction data comes from `intel_43201_monitor`, described with the
+[processor bus](../../intel_43202/spec/spec.md#64-processor-bus).
 
 - An instruction is complete before its operands are fetched. This takes more
   time than decoding during execution, but software cannot see it.

@@ -1,6 +1,6 @@
 # Report: intel_43201
 
-**The instruction decoder and the fetch unit exist in RTL (stage 1 of the [joint plan](../plans/implementation_plan.md)). Nothing executes instructions yet, and no real Release 3.2 code was available to run through the decoder.**
+**The instruction decoder and the fetch unit exist in RTL (stage 1 of the [joint plan](../plans/implementation_plan.md)). The bus monitor of stage 2 is covered by the [43202 report](../../intel_43202/report/final_report.md). Nothing executes instructions yet, and no real Release 3.2 code was available to run through the decoder.**
 
 ## Results
 
@@ -12,7 +12,7 @@ Command: `scripts/run_all.sh` (about one minute on four CPUs). Tools: Verilator 
 | Lint, Verilator `-Wall` | Clean, RTL and testbench |
 | Simulation, seeds 43201 to 43203 | About 157,000 instructions a seed, 0 failures |
 | Formal, prove and cover | Field parser, decoder and fetch unit pass |
-| Synthesis, Yosys generic | Fetch 1,247 cells, decoder 3,761 including the field parser (2,112) and tables (1,672). No latches, no signal with two drivers |
+| Synthesis, Yosys generic | Fetch 1,247 cells, decoder 3,761 including the field parser (2,113) and tables (1,672). No latches, no signal with two drivers |
 
 ## What the simulation covers
 
