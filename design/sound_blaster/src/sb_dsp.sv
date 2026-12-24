@@ -39,6 +39,7 @@ module sb_dsp #(
 );
     // Small 4-byte read FIFO (for 0xAA reset ack, 0xE1 2-byte version, etc.)
     logic [7:0] rd_fifo [0:3];
+    logic [7:0] rd_latched;
     logic [1:0] rd_head, rd_tail;
     logic [2:0] rd_cnt;
 
@@ -70,9 +71,11 @@ module sb_dsp #(
     assign pcm_r_o      = speaker_on ? cur_pcm_r : 16'sd0;
 
     // Combinational register read mux
+    // On +0Ah, hold the popped byte across multi-cycle ISA -IOR strobes
+    // (rd_edge_i fires on the leading cycle; subsequent cycles return rd_latched).
     always_comb begin
         case (reg_off_i)
-            4'hA:    d_o = (rd_cnt != 3'd0) ? rd_fifo[rd_head] : 8'hFF;
+            4'hA:    d_o = rd_edge_i ? ((rd_cnt != 3'd0) ? rd_fifo[rd_head] : 8'hFF) : rd_latched;
             4'hC:    d_o = {dsp_reset_hold, 7'h7F}; // bit 7 = 0 means ready to accept cmd
             4'hE:    d_o = {(rd_cnt != 3'd0), 7'h7F};
             4'hF:    d_o = 8'hFF;
@@ -121,6 +124,7 @@ module sb_dsp #(
             rd_fifo[1]     <= 8'h00;
             rd_fifo[2]     <= 8'h00;
             rd_fifo[3]     <= 8'h00;
+            rd_latched     <= 8'hFF;
             dsp_reset_hold <= 1'b0;
             speaker_on     <= 1'b0;
             test_reg       <= 8'h00;
@@ -217,9 +221,14 @@ module sb_dsp #(
 
             // ---- CPU Read side effects ----
             if (cs_i && rd_edge_i) begin
-                if (reg_off_i == 4'hA && rd_cnt != 3'd0) begin
-                    rd_head <= rd_head + 2'd1;
-                    rd_cnt  <= rd_cnt - 3'd1;
+                if (reg_off_i == 4'hA) begin
+                    if (rd_cnt != 3'd0) begin
+                        rd_latched <= rd_fifo[rd_head];
+                        rd_head    <= rd_head + 2'd1;
+                        rd_cnt     <= rd_cnt - 3'd1;
+                    end else begin
+                        rd_latched <= 8'hFF;
+                    end
                 end else if (reg_off_i == 4'hE) begin
                     irq8_o <= 1'b0; // Reading +0Eh acknowledges 8-bit DMA IRQ
                 end else if (reg_off_i == 4'hF) begin
