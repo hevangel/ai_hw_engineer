@@ -39,9 +39,9 @@ ledger and the stated limits.
 | Type 32 clock (IOT 32) | 1 ms counter with host tick (`test_clock.py`); no SIMH comparison (SIMH uses wall time) |
 | Type 24 serial drum (IOT 61-64) | memory and drum image identical to SIMH (`test_drum.py`) |
 | Type 23 parallel drum (IOT 61-63, `--drp`) | in place of the Type 24 as in SIMH: 32 fields of 4096 words, simultaneous read and write fields, word count, break on address (DBA), drum position (DRA) on SIMH's instruction time base; memory, drum image, positions and break PC identical to SIMH (`test_drp.py`) |
-| Spacewar! 3.1 | boots through the RIM loader and paper-tape reader (RPB I); the core image at start equals SIMH's. The game then runs with no player input, and every Type 30 point SIMH plots (27,000-29,000 per run: SIMH paces its display waits by host time) is identical in order, position and intensity on the RTL (`test_spacewar.py` with `PDP1_DPY_BIN`, a headless SIMH display build from `system/_shared/simh_display`). This comparison found the `law i` defect (failure note 2026-12-24). Control-box input is not compared |
+| Spacewar! 3.1 | boots through the RIM loader and paper-tape reader (RPB I); the core image at start equals SIMH's. The game then runs with no player input, and every Type 30 point SIMH plots (27,000-29,000 per run: SIMH paces its display waits by host time) is identical in order, position and intensity on the RTL (`test_spacewar.py` with `PDP1_DPY_BIN`, a headless SIMH display build from `system/_shared/simh_display`). This comparison found the `law i` defect (failure note 2026-12-24). A second run with scripted control-box input (`--ctl-script`) matches in all of its roughly 41,900 points |
 | Type 550 DECtape (IOT 01 pulses 03-07) | one transport (unit 1); SIMH motion/position model with an instruction time base; search, read, write, read-all, checksum, reverse complement-obverse. Memory and tape image identical to SIMH over a 1.4M-instruction run (`test_dectape.py`) |
-| Type 32 light pen, Spacewar! control boxes | pen sets flag 3 when a plot lands within 16 screen units of the host pen position (`--pen x,y`); IOT 11 reads the host control word (`--ctl`), as SIMH's `spacewar_switches` (`test_pen.py`, no SIMH run: SIMH needs its display library) |
+| Type 32 light pen, Spacewar! control boxes | pen sets flag 3 when a plot lands within 16 screen units of the host pen position (`--pen x,y`); IOT 11 reads the host control word (`--ctl`, or `--ctl-script FILE` with `POINTS WORD` lines), as SIMH's `spacewar_switches` (`test_pen.py`, no SIMH run: SIMH needs its display library) |
 | Program flags, `lap` | `stf/clf n` (n = 7 all), `szf`, `lap` compared with SIMH (`tests/flags.pdp1`); fixed an assembler off-by-one in `stf/clf`, flags that could only be cleared, missing `lap`, and wrong Type 30 scaling for negative coordinates |
 | Check-status word (IOT 33) | every SIMH bit: light pen, reader, typewriter out/in, punch, serial drum, sequence break on, print and space done, parallel drum busy; compared with SIMH after punch, print and space completions (`test_cks.py`); light-pen bit checked in `test_pen.py` |
 | Memory extension (Type 15, up to 64K, `--mem K`) | 16-bit PC with bank-relative direct addresses, EEM/LEM (IOT 74), one-level 16-bit indirection in extend mode, OV'EXT'PC link words for JSP/JDA/CAL/LAP and breaks, CAL in the current bank, break dismissal restoring extend mode; unfitted memory reads 0. An 8K program is identical to SIMH instruction by instruction and in memory (`test_ext.py`, which also takes a break in bank 1) |
@@ -117,10 +117,11 @@ zero, sticky OV and the OV'PC link.
 
 Not covered, and stated as limits rather than implied: no transistor-level or
 electrical timing, no destructive core read and no PDP-1D extensions.
-`mus`/`dis` follow the 1961 handbook's multiply/divide *step*
-definition; SIMH implements a later AC×M/AC÷M option for the same opcodes, so
-those two instructions are excluded from the oracle diff and checked against
-the handbook rule instead. Spacewar! boots and runs, but without instruction-level lockstep.
+`mus`/`dis` are the 1961 *step* instructions, compared with SIMH by the fuzz
+runs; the later hardware multiply-divide option is not built.
+
+`scripts/run_formal.py` proves every instruction except `xct` and `iot` on the
+real microcode and slices (yosys and yosys-abc, about four minutes).
 
 - [Specification](spec/spec.md)
 - [Implementation plan](plans/implementation_plan.md)

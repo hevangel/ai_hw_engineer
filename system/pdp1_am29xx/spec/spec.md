@@ -45,10 +45,11 @@ the Type 30 point-plot display.**
 | Display | Type 30 point plot: X from AC[17:8], Y from IO[17:8], intensity from IOT pulse bits | F-16 `dpy 730007`; SIMH `pdp1_dpy.c` |
 
 Deliberately **not** in this profile: PDP-1D extensions (`lch`, `dch`,
-`tad`, field relocation, ring/restrict mode), the 16-channel sequence-break
-option, Type 550/555 multiply-divide hardware, the
-Type 30 display-list processor revision, DECtape, line printer, card
-equipment, and the clock option. Opcodes 00, 05, 06 and 17 are illegal in
+`tad`, field relocation, ring/restrict mode), the hardware multiply-divide
+option (SIMH `MDV`), the Type 30 display-list processor revision and card
+equipment. The options that are built (16-channel sequence break, memory
+extension, DECtape, line printer, drums, clock, light pen, control boxes) are
+listed in the README. Opcodes 00, 05, 06, 17 and 36 are illegal in
 this profile and halt the machine with an illegal-instruction indication.
 
 ### Primary references
@@ -128,9 +129,9 @@ asserted equal to the same condition in formal properties.
 | AC | 18 | slice RAM word 0 | architectural accumulator |
 | IO | 18 | slice RAM word 1 | in-out register |
 | TMP0, TMP1 | 18 | slice RAM words 2, 3 | microcode scratch |
-| ZERO | 18 | slice RAM word 4 | constant, never written |
-| PC | 12 | glue | incrementer, load |
-| MA | 12 | glue | memory address |
+| ZERO | 18 | slice RAM word 4 | constant; written once by the reset microcode (the slice RAM powers up undefined) |
+| PC | 16 | glue | incrementer (low 12 bits, within the bank), load |
+| MA | 16 | glue | memory address, bank in the top 4 bits |
 | IR | 18 | glue | instruction register (fetched word) |
 | MB | 18 | glue | memory buffer / operand |
 | OV, PF1–6, HALT, SBS, IOS | 1/6 | glue | status flip-flops |
@@ -157,7 +158,8 @@ through the slices:
   captures AC's shifted-out edge, the IO phase consumes it and captures
   IO's edge for the next iteration. Count `N = popcount(IR[8:0])` is
   computed in glue; a microcode loop with a 4-bit counter repeats `N`
-  times. Invalid shift subcodes (0, 4, 8, 10, 14) halt as illegal.
+  times. Invalid shift subcodes (0, 4, 8 and 12; octal 00, 04, 10, 14) halt as
+  illegal when the count is not zero.
 
 ### 3.5 Microsequencer and control store
 
@@ -230,7 +232,7 @@ DEC documentation numbers bit 0 as the most significant bit, so DEC bit
 | 20 | add | AC ← AC + M[Y] (EAC) |
 | 21 | sub | AC ← AC − M[Y] (EAC) |
 | 22 | idx | AC ← M[Y] ← M[Y] + 1 |
-| 23 | isp | AC ← M[Y] ← M[Y] + 1; skip if AC > 0 (AC[17]=0 and AC ≠ 0) |
+| 23 | isp | AC ← M[Y] ← M[Y] + 1; skip if the result's sign is clear (AC[17]=0, so +0 skips) |
 | 24 | sad | skip if AC ≠ M[Y] |
 | 25 | sas | skip if AC = M[Y] |
 | 26 | mus | if IO[0]: AC ← AC + M[Y]; {AC,IO} ← {AC,IO} >> 1, AC[17] ← 0 |
@@ -312,9 +314,12 @@ after the read-in mode had been started.
    diagnostic or historical program run on the RTL; exact PC/state checked
    for the first N instructions against SIMH, then the program's own
    behavior (display list, typewriter output) is checked.
-5. **Formal**: glue properties for the EAC/overflow/zero contract, the
-   shift network and the Am2910 wait-state stalling; cover properties for
-   non-vacuity.
+5. **Formal** (`scripts/run_formal.py`, properties in `formal/`): one
+   arbitrary instruction with arbitrary AC, IO, operand and address, run from
+   reset on the real microcode, Am2910 and Am2901 slices, must give the
+   specified AC, IO, OV, PC, program flags and memory write. `xct`, `iot`,
+   extend mode, sequence breaks and more than one indirect step are outside
+   the proof. Cover and mutant jobs show it is not vacuous.
 6. **Synthesis**: Yosys elaboration and cell count for the full machine,
    excluding the memory array, with latch-free check.
 7. **Lint**: `verilator --lint-only -Wall` clean.
@@ -327,15 +332,15 @@ and is validated by the oracle comparison where observable.
 
 | # | Assumption | Why it is needed | Validation |
 | --- | --- | --- | --- |
-| A1 | The 18-bit field occupies bits [17:0] of the 20-bit chain and guard bits are always written zero. | Five 4-bit slices give 20 bits; the PDP-1 has 18. | `pdp1_glue_props`: all register writes force guard = 0. |
+| A1 | The 18-bit field occupies bits [17:0] of the 20-bit chain and guard bits are always written zero. | Five 4-bit slices give 20 bits; the PDP-1 has 18. | Instruction results checked by `run_formal.py`; SIMH agreement. |
 | A2 | EAC is applied by a conditional `+1` micro-op, looping at most twice. | Slice carry pins do not expose bit 17's carry. | Directed vectors `777777+1`, `777777+777777`, `-0 + -0`; SIMH agreement. |
-| A3 | Overflow is derived from operand/result signs, not the slice OVR pin. | OVR observes bit 19 (always zero). | Formal property vs. one's-complement add model; SIMH agreement on overflow cases. |
+| A3 | Overflow is derived from operand/result signs, not the slice OVR pin. | OVR observes bit 19 (always zero). | `run_formal.py` (`prove_add`, `prove_sub`, `prove_index`); SIMH agreement on overflow cases. |
 | A4 | Shift/rotate uses an external 18-bit network rather than the slice shift pins. | Two guard bits would displace the fill bit. | All 12 subcodes × counts 0–9 vs. handbook rule and SIMH. |
-| A5 | `isp` skips when AC > 0 (sign clear and non-zero). | The handbook says "positive"; SIMH tests `AC >= 0` on a 18-bit value. | Directed `+0`, `+1`, `-0` cases; oracle diff. |
-| A6 | `mus`/`dis` implement the 1961 multiply/divide *step* instructions, not the SIMH AC×M / AC÷M extension. | SIMH implements a later multiply/divide option for these opcodes. | Handbook text is the contract; the difference is recorded in the report and the oracle diff excludes post-`mus`/`dis` state. |
+| A5 | `isp` skips when the incremented word's sign is clear, so a result of +0 skips. | The handbook says "positive"; SIMH tests the sign bit. | `tests/index.pdp1` and fuzz against SIMH; `run_formal.py` (`prove_index`). |
+| A6 | `mus`/`dis` are the 1961 multiply/divide *step* instructions, not the later hardware multiply-divide option. | SIMH implements both and uses the step form unless `MDV` is set. | Fuzz against SIMH without `MDV`; `run_formal.py` (`prove_mus`, `prove_dis`). |
 | A7 | Display `dpy` is the point-plot IOT of the 1961 list, with X/Y from the high 10 bits of AC/IO. | The display-list revision and the point-plot revision differ; the authentic Spacewar! CHM build is written for the point-plot interface. | Display word stream vs. the program's expectations; panel rendering. |
 | A8 | Sequence break occurs between instructions only, and the machine completes the current instruction first. | Documentation describes the trap sequence, not exact arbitration. | Directed SBS test, `M[0]`/`M[1]`/`PC` check. |
-| A9 | Unused opcodes (00, 05, 06, 17, 36) halt with an illegal-instruction indication, whether fetched or reached through `xct`. | The 1961 list marks them unused. | `test_illegal.py`: 20 cases; SIMH also halts on 00 (its 05/06/17/36 stop only with STOP_INST set). |
+| A9 | Unused opcodes (00, 05, 06, 17, 36) and shifts with an undefined subcode (00, 04, 10, 14) and a nonzero count halt with an illegal-instruction indication, whether fetched or reached through `xct`. | The 1961 list marks them unused. | `test_illegal.py`: 28 cases; `run_formal.py`. SIMH also halts on opcode 00; the others stop there only with STOP_INST set. |
 | A10 | Memory is modeled with one-microcycle read latency and unlimited endurance. | Core memory's destructive read and 5 µs cycle are not reproduced electrically. | Documented limit; visible timing is modeled in `core_cycles`. |
 | A11 | The typewriter, reader and punch are functional models with no mechanical timing: the punch-done status bit is set by the punch IOT itself, the typewriter-out bit is always set, and the reader takes one frame every other clock once started. | The originals are electromechanical. | Documented limit; `test_cks.py` reads the bits after completion waits, where SIMH agrees. |
 | A14 | The light-pen status bit (CKS bit 0) shows whether the pen saw the last point plotted: each display IOT sets or clears it. | SIMH sets and clears a status bit the same way on each plot, but its code uses the typewriter-in bit (an apparent slip); the handbook names bit 0 the light pen. | `test_pen.py`: bit set only after the plot under the pen. |
@@ -348,8 +353,8 @@ and is validated by the oracle comparison where observable.
   digital contracts, not bipolar electrical models.
 - Not cycle-exact against a real PDP-1: microcycles are a reconstruction;
   only the documented instruction times (5/10 µs + indirect) are modeled.
-- No PDP-1D modes, no 16-channel SBS, no DECtape, printer or
-  clock, no display-list processor revision, no analog CRT persistence.
+- No PDP-1D modes, no hardware multiply-divide option, no display-list
+  processor revision, no analog CRT persistence.
 - The Am2901's internal RAM is 16 words; the architectural registers are
   mapped into four of them plus glue registers, which is a design choice,
   not a claim about how DEC or AMD would have wired such a machine.

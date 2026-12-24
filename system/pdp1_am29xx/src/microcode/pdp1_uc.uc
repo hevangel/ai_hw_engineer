@@ -24,7 +24,7 @@ JZ:         seq=JZ
 
 @org 0x000
 RESET1:     a=AC, b=AC, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, pc_load, imm=0, ov_clr, flag_we, flag_clr, flag_sel=7
-RESET2:     a=IO, b=IO, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3
+RESET2:     a=IO, b=IO, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, seq=JMAP, next=RESET3
 
 ; ---------------------------------------------------------------- fetch
 ; Fetch is three microinstructions (address, read, decode) and one core
@@ -93,6 +93,9 @@ SUB_FLAGS:  flag_we, flag_dyn, src=DZ, dest=1, seq=CRTN, cc=TRUE
 ; lap: AC |= OV'EXT'PC (SIMH EPC_WORD)
 SUB_LAP:    a=AC, b=AC, d=EPC, src=DA, fn=OR, cn=0, dest=3, seq=CRTN, cc=TRUE
 SUB_HALT:   halt, src=DZ, dest=1, seq=JMAP, next=HALT_WAIT
+; Slice word ZERO is the constant that dzm stores. The slice RAM powers up
+; with arbitrary contents, so reset must write it (found by formal/pdp1_isa).
+RESET3:     a=ZERO, b=ZERO, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, seq=JMAP, next=F0
 
 ; --------------------------------------------------------------- opcodes
 ; One eight-word slot per opcode at 0x100 + 8*opcode; the slot jumps to the
@@ -413,6 +416,9 @@ SFT_RCL_AC: a=AC, b=AC, d=SHF, shf=LEFT, fill=EXT_B, src=DZ, fn=ADD, cn=0, dest=
 SFT_RCL_T:  seq=CJP, cc=NFC_ZERO, next=F0
             seq=JMAP, next=SFT_RCL, src=DZ, dest=1
 
+@org 0x320
+SFT_BAD4:   seq=JMAP, next=ILLEGAL                    ; subcode 4 (invalid)
+
 @org 0x328
 ; SAL: shift AC left, sign preserved
 SFT_SAL:    a=AC, b=AC, d=SHF, shf=LEFT, fill=SIGN, shf_sign, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec
@@ -434,6 +440,9 @@ SFT_SCL_AC: a=AC, b=AC, d=SHF, shf=LEFT, fill=EXT_B, shf_sign, src=DZ, fn=ADD, c
 SFT_SCL_T:  seq=CJP, cc=NFC_ZERO, next=F0
             seq=JMAP, next=SFT_SCL, src=DZ, dest=1
 
+@org 0x340
+SFT_BAD8:   seq=JMAP, next=ILLEGAL                    ; subcode 8 (invalid)
+
 @org 0x348
 ; RAR: rotate AC right
 SFT_RAR:    a=AC, b=AC, d=SHF, shf=RIGHT, fill=ROT, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec
@@ -454,6 +463,9 @@ SFT_RCR_IO: a=IO, b=IO, d=SHF, shf=RIGHT, fill=EXT_A, src=DZ, fn=ADD, cn=0, dest
 SFT_RCR_AC: a=AC, b=AC, d=SHF, shf=RIGHT, fill=EXT_B, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec
 SFT_RCR_T:  seq=CJP, cc=NFC_ZERO, next=F0
             seq=JMAP, next=SFT_RCR, src=DZ, dest=1
+
+@org 0x360
+SFT_BAD12:   seq=JMAP, next=ILLEGAL                    ; subcode 12 (invalid)
 
 @org 0x368
 ; SAR: shift AC right, sign fill

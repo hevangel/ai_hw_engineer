@@ -49,33 +49,77 @@ if bad:
     sys.exit(1)
 
 # Display: the Type 30 points the game plots. PDP1_DPY_BIN is SIMH's PDP-1
-# built with a logging display (system/_shared/simh_display/build.sh). Both
-# machines run the game with no player input; the RTL's point stream must
-# begin with every point SIMH plotted, in order, at the same screen position
-# and with the matching intensity. SIMH waits for display completions in
-# wall-clock time, so it plots fewer points per step; the comparison covers
-# what SIMH plotted.
+# built with a logging display (system/_shared/simh_display/build.sh). The game
+# runs twice: with no player input, and with both players' control boxes
+# (IOT 11) driven by a script. The script changes the control word after given
+# numbers of plotted points, so both machines get the same input at the same
+# place in the game. The RTL's point stream must begin with every point SIMH
+# plotted, in order, at the same screen position and with the matching
+# intensity. SIMH waits for display completions in wall-clock time, so it plots
+# fewer points per step; the comparison covers what SIMH plotted.
 dsim = os.environ.get("PDP1_DPY_BIN")
 if not dsim:
     print("spacewar display: not compared (set PDP1_DPY_BIN)")
     sys.exit(0)
-subprocess.run([str(W / "obj/Vpdp1_am29xx"), "--batch", "--image", str(W / "sw.hex"), "--tape", str(W / "sw_tail.rim"),
-                "--max-micro", "40000000", "--dpy", str(W / "sw.rtl.dpy")], check=True, capture_output=True)
-log = W / "sw.simh.dpy"
-log.unlink(missing_ok=True)
-(W / "swd.simh").write_text("\n".join(["set dpy enabled", "load %s" % (W / "sw_loader.rim"),
-                                        "attach ptr %s" % (W / "sw_tail.rim"), "break 4", "go", "nobreak 4",
-                                        "step 600000000", "exit"]) + "\n")
-subprocess.run([dsim, str(W / "swd.simh")], capture_output=True, cwd=S, timeout=600, env=dict(os.environ, DPY_LOG=str(log)))
-rtl = [tuple(map(int, l.split())) for l in (W / "sw.rtl.dpy").read_text().splitlines()]
-ref = [tuple(map(int, l.split())) for l in log.read_text().splitlines()]
+
+# Control word (SIMH display.h): fire 01, thrust 02, clockwise 04,
+# counterclockwise 010; the second player's bits are 14 places higher.
+FIRE, THRUST, CW, CCW = 0o1, 0o2, 0o4, 0o10
+def both(p1, p2): return p1 | p2 << 14
+CTL = [(1500, both(CCW, 0)), (3000, both(THRUST, CW)), (5000, both(FIRE, THRUST)), (6500, 0),
+       (7500, both(CW | THRUST, FIRE)), (9000, both(FIRE, CCW | THRUST)), (11000, 0),
+       (12000, both(CW | CCW, 0)),      # both turn switches: hyperspace
+       (13000, both(0, CW | CCW)), (14500, both(FIRE | THRUST, FIRE | THRUST))]
+(W / "sw.ctl").write_text("".join("%d %o\n" % c for c in CTL))
 # RTL intensity is the IOT's pulse bits 0-2; SIMH maps pulse 1 -> level 2,
-# 3 -> 5 and anything else -> 7 (pdp1_dpy.c), and 2 is not used by the game.
-level = {1: 2, 3: 5}
-n = len(ref)
-k = next((i for i in range(min(n, len(rtl))) if rtl[i][:2] != ref[i][:2] or level.get(rtl[i][2], 7) != ref[i][2]),
-         min(n, len(rtl)))
-ok = n >= 10000 and k == n
-print(f"spacewar display: {'PASS' if ok else 'FAIL'} {k} of SIMH's {n} points identical in order"
-      f"{'' if ok else f'; first difference at {k}: rtl {rtl[k:k+1]} simh {ref[k:k+1]}'}")
-sys.exit(0 if ok else 1)
+# 2 -> 3, 3 -> 5 and anything else -> 7 (pdp1_dpy.c). Only exploding ships use 2.
+LEVEL = {1: 2, 2: 3, 3: 5}
+
+
+def points(path):
+    return [tuple(map(int, l.split())) for l in path.read_text().splitlines()]
+
+
+def start_display(name, ctl):
+    """Start both machines; ctl is the control script or None."""
+    r = subprocess.Popen([str(W / "obj/Vpdp1_am29xx"), "--batch", "--image", str(W / "sw.hex"), "--tape",
+                          str(W / "sw_tail.rim"), "--max-micro", "40000000", "--dpy", str(W / f"{name}.rtl.dpy")]
+                         + (["--ctl-script", str(ctl)] if ctl else []),
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    log = W / f"{name}.simh.dpy"
+    log.unlink(missing_ok=True)
+    (W / f"{name}d.simh").write_text("\n".join(["set dpy enabled", "load %s" % (W / "sw_loader.rim"),
+                                                "attach ptr %s" % (W / "sw_tail.rim"), "break 4", "go", "nobreak 4",
+                                                "step 600000000", "exit"]) + "\n")
+    env = dict(os.environ, DPY_LOG=str(log))
+    env.pop("DPY_CTL", None)
+    if ctl:
+        env["DPY_CTL"] = str(ctl)
+    s = subprocess.Popen([dsim, str(W / f"{name}d.simh")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         stdin=subprocess.DEVNULL, cwd=S, env=env)
+    return r, s
+
+
+def compare_display(name, label, least):
+    rtl, ref = points(W / f"{name}.rtl.dpy"), points(W / f"{name}.simh.dpy")
+    n = len(ref)
+    k = next((i for i in range(min(n, len(rtl))) if rtl[i][:2] != ref[i][:2] or LEVEL.get(rtl[i][2], 7) != ref[i][2]),
+             min(n, len(rtl)))
+    ok = n >= least and k == n
+    print(f"{label}: {'PASS' if ok else 'FAIL'} {k} of SIMH's {n} points identical in order"
+          f"{'' if ok else f'; first difference at {k}: rtl {rtl[k:k+1]} simh {ref[k:k+1]}'}")
+    return ok, ref
+
+
+procs = start_display("sw", None) + start_display("swc", W / "sw.ctl")
+bad_rc = [p.args[0] for p in procs if p.wait(timeout=600)]
+ok1, idle = compare_display("sw", "spacewar display", 10000)
+# Past the last control change, so the whole script has acted on both machines.
+ok2, played = compare_display("swc", "spacewar control boxes", CTL[-1][0] + 2000)
+# The input must have changed the game, or the second run proves nothing.
+split = next((i for i, (a, b) in enumerate(zip(idle, played)) if a != b), None)
+ok3 = split is not None and split >= CTL[0][0]
+print(f"spacewar control input: {'PASS' if ok3 else 'FAIL'} play departs from the idle game at point {split}")
+if bad_rc:
+    print("spacewar: a simulator failed:", bad_rc)
+sys.exit(0 if ok1 and ok2 and ok3 and not bad_rc else 1)

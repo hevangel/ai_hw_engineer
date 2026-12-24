@@ -61,7 +61,7 @@ module pdp1_uc (
     word_o = 104'h000e0000000000000000000000;
     case (addr_i)
       12'h000: word_o = 104'h000e018e0000008200b8000000;  // RESET1 a=AC, b=AC, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, pc_load, imm=0, ov_clr, flag_we, flag_clr, flag_sel=7
-      12'h001: word_o = 104'h000e018e220000000000000000;  // RESET2 a=IO, b=IO, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3
+      12'h001: word_o = 104'h0252018e220000000000000000;  // RESET2 a=IO, b=IO, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, seq=JMAP, next=RESET3
       12'h002: word_o = 104'h00b35880000000000000000000;  // F0 seq=CJP, cc=SBS_REQ, next=EVT
       12'h003: word_o = 104'h000e008e001c00080000000000;  // F1 ma_load, d=PC, src=DZ, dest=1
       12'h004: word_o = 104'h000e0080000001401000400000;  // F2 ir_load, pc_inc, mem=READ, core
@@ -97,6 +97,7 @@ module pdp1_uc (
       12'h022: word_o = 104'h000a088e000000000084000000;  // SUB_FLAGS flag_we, flag_dyn, src=DZ, dest=1, seq=CRTN, cc=TRUE
       12'h023: word_o = 104'h000a09ba004000000000000000;  // SUB_LAP a=AC, b=AC, d=EPC, src=DA, fn=OR, cn=0, dest=3, seq=CRTN, cc=TRUE
       12'h024: word_o = 104'h01a2008e000000008000000000;  // SUB_HALT halt, src=DZ, dest=1, seq=JMAP, next=HALT_WAIT
+      12'h025: word_o = 104'h0022018e880000000000000000;  // RESET3 a=ZERO, b=ZERO, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, seq=JMAP, next=F0
       12'h0f0: word_o = 104'h000e008e000000000000000000;  // DTEV0 src=DZ, dest=1
       12'h0f1: word_o = 104'h0022008e000000000000000000;  // DTEV1 seq=JMAP, next=F0, src=DZ, dest=1
       12'h0f8: word_o = 104'h00000080000000000000000000;  // JZ seq=JZ
@@ -200,6 +201,7 @@ module pdp1_uc (
       12'h31b: word_o = 104'h000e010e0030b0000001000000;  // SFT_RCL_AC a=AC, b=AC, d=SHF, shf=LEFT, fill=EXT_B, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec
       12'h31c: word_o = 104'h00234080000000000000000000;  // SFT_RCL_T seq=CJP, cc=NFC_ZERO, next=F0
       12'h31d: word_o = 104'h3182008e000000000000000000;  //  seq=JMAP, next=SFT_RCL, src=DZ, dest=1
+      12'h320: word_o = 104'h01c20080000000000000000000;  // SFT_BAD4 seq=JMAP, next=ILLEGAL
       12'h328: word_o = 104'h000e010e003098000001000000;  // SFT_SAL a=AC, b=AC, d=SHF, shf=LEFT, fill=SIGN, shf_sign, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec
       12'h329: word_o = 104'h00234080000000000000000000;  // SFT_SAL_T seq=CJP, cc=NFC_ZERO, next=F0
       12'h32a: word_o = 104'h3282008e000000000000000000;  //  seq=JMAP, next=SFT_SAL, src=DZ, dest=1
@@ -212,6 +214,7 @@ module pdp1_uc (
       12'h33b: word_o = 104'h000e010e0030b8000001000000;  // SFT_SCL_AC a=AC, b=AC, d=SHF, shf=LEFT, fill=EXT_B, shf_sign, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec
       12'h33c: word_o = 104'h00234080000000000000000000;  // SFT_SCL_T seq=CJP, cc=NFC_ZERO, next=F0
       12'h33d: word_o = 104'h3382008e000000000000000000;  //  seq=JMAP, next=SFT_SCL, src=DZ, dest=1
+      12'h340: word_o = 104'h01c20080000000000000000000;  // SFT_BAD8 seq=JMAP, next=ILLEGAL
       12'h348: word_o = 104'h000e010e003140000001000000;  // SFT_RAR a=AC, b=AC, d=SHF, shf=RIGHT, fill=ROT, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec
       12'h349: word_o = 104'h00234080000000000000000000;  // SFT_RAR_T seq=CJP, cc=NFC_ZERO, next=F0
       12'h34a: word_o = 104'h3482008e000000000000000000;  //  seq=JMAP, next=SFT_RAR, src=DZ, dest=1
@@ -224,6 +227,7 @@ module pdp1_uc (
       12'h35b: word_o = 104'h000e010e003130000001000000;  // SFT_RCR_AC a=AC, b=AC, d=SHF, shf=RIGHT, fill=EXT_B, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec
       12'h35c: word_o = 104'h00234080000000000000000000;  // SFT_RCR_T seq=CJP, cc=NFC_ZERO, next=F0
       12'h35d: word_o = 104'h3582008e000000000000000000;  //  seq=JMAP, next=SFT_RCR, src=DZ, dest=1
+      12'h360: word_o = 104'h01c20080000000000000000000;  // SFT_BAD12 seq=JMAP, next=ILLEGAL
       12'h368: word_o = 104'h000e010e003110000001000000;  // SFT_SAR a=AC, b=AC, d=SHF, shf=RIGHT, fill=SIGN, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec
       12'h369: word_o = 104'h00234080000000000000000000;  // SFT_SAR_T seq=CJP, cc=NFC_ZERO, next=F0
       12'h36a: word_o = 104'h3682008e000000000000000000;  //  seq=JMAP, next=SFT_SAR, src=DZ, dest=1

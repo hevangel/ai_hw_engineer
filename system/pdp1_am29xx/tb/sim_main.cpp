@@ -34,6 +34,10 @@ static FILE *lpt_fp = nullptr;
 static unsigned long tick_every = 0;
 static bool sbs16 = false, drp = false;
 static unsigned ctl_word = 0;
+// --ctl-script: "N WORD" lines (N decimal and ascending, WORD octal). Once N
+// points have been plotted the control boxes read WORD (SIMH: ws_log.c).
+static std::deque<std::pair<unsigned long, unsigned>> ctl_script;
+static unsigned long dpy_points = 0;
 static int pen_x = -1, pen_y = -1;
 static std::string tape_path;
 static FILE *ptp_fp = nullptr;   // --ptp: punched frames
@@ -162,6 +166,11 @@ struct Machine {
     if (top->dpy_stb_o && dpy_fp)
       std::fprintf(dpy_fp, "%d %d %d\n", (int)top->dpy_x_o, (int)top->dpy_y_o, (int)top->dpy_int_o);
     if (top->dpy_stb_o) {
+      dpy_points++;
+      while (!ctl_script.empty() && dpy_points >= ctl_script.front().first) {
+        top->ctl_i = ctl_script.front().second & 0x3ffff;
+        ctl_script.pop_front();
+      }
       plots.push_back({(int)top->dpy_x_o, (int)top->dpy_y_o, (int)top->dpy_int_o});
       if (plots.size() > 20000) plots.erase(plots.begin(), plots.begin() + 10000);
     }
@@ -259,6 +268,12 @@ int main(int argc, char **argv) {
     else if (a == "--sbs16") sbs16 = true;
     else if (a == "--drp") drp = true;   // Type 23 parallel drum on --drum
     else if (a == "--ctl" && i + 1 < argc) ctl_word = std::strtoul(argv[++i], nullptr, 8);
+    else if (a == "--ctl-script" && i + 1 < argc) {
+      std::ifstream in(argv[++i]);
+      if (!in) { std::cerr << "cannot open " << argv[i] << "\n"; return 1; }
+      unsigned long n; unsigned w;
+      while (in >> std::dec >> n >> std::oct >> w) ctl_script.emplace_back(n, w);
+    }
     else if (a == "--pen" && i + 1 < argc) std::sscanf(argv[++i], "%d,%d", &pen_x, &pen_y);
     else if (a == "--tick" && i + 1 < argc) tick_every = std::strtoul(argv[++i], nullptr, 0);
     else if (a == "--tape" && i + 1 < argc) tape_path = argv[++i];

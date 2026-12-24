@@ -26,6 +26,10 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-24 - PDP-1 `dzm` stored an unwritten slice register; three undefined shifts ran](2026-12-24-pdp1-instruction-proof-findings.md)
+  Simulation starts the Am2901 RAM at zero, which hid a constant that reset never wrote. The first whole-instruction proof found both.
+- [2026-12-24 - PDP-8 printer flag set at power-on; SIMH display logger did not compile](2026-12-24-pdp8-printer-flag-and-display-oracle.md)
+  D0FC had been skipped for a wrong reason. The display oracle's source was edited but not rebuilt.
 - [2026-12-24 - PDP-1 `law i` loaded +N instead of -N](2026-12-24-pdp1-law-indirect-complement.md)
   The LAW handler tested the memory-reference indirect flag, which is forced to 0 for LAW. The tests never used `law i`; comparing Spacewar! with SIMH as it ran found it.
 - [2026-12-24 - PDP-1 unused opcodes ran a DECtape step instead of halting](2026-12-24-pdp1-illegal-opcodes-ran-dectape-step.md)
