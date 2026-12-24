@@ -79,6 +79,15 @@ The first two produced wrong architectural state that per-instruction unit
 tests written from the same reading would have missed; the third produced a
 silent fall-through that only a real program exposed.
 
+A later defect escaped this list. Unused opcodes (00, 05, 06, 17, 36) ran a
+DECtape event step and continued instead of halting: the dispatch ROM's
+fixed illegal address had been given to the DECtape handler. The fuzz
+compare missed it because it accepted traces of different lengths. It was
+found by the PDP-1 Rust emulator in ai_sw_engineer, an independent model
+compared with this RTL instruction by instruction. `test_illegal.py` (20
+cases) and a length check in `oracle_compare.py` now cover it (failure note
+2026-12-24, illegal opcodes).
+
 ## What was not verified
 
 - **Spacewar! 3.1 is compared with SIMH while it runs, not only after loading.** The point stream the game plots on the Type 30 equals SIMH's (all of the 27,000-29,000 points SIMH plots in a run, in order, with position and intensity; the count varies because SIMH paces display waits by host time) when SIMH runs headless with a logging display (`system/_shared/simh_display`). SIMH counts display-completion waits as steps, so instruction counts cannot be compared directly. A step-by-step comparison of the start found that `law i` loaded +N instead of -N (failure note 2026-12-24); 5,500 instructions agree after the fix. Control-box input is not compared. **Spacewar! 4.1 is not run.** `sw41f.rim` is archived with provenance

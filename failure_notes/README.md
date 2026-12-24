@@ -27,6 +27,7 @@ author is the same agent in every session — the useful question is never
 ## Index
 
 - [2026-12-24 - PDP-1 `law i` loaded +N instead of -N](2026-12-24-pdp1-law-indirect-complement.md)
+- [2026-12-24 - PDP-1 unused opcodes ran a DECtape step instead of halting](2026-12-24-pdp1-illegal-opcodes-ran-dectape-step.md)
   The LAW handler tested the memory-reference indirect flag, which is forced to 0 for LAW. The tests never used `law i`; comparing Spacewar! with SIMH as it ran found it.
 - [2026-12-24 - AMD K5: a user program could stop the processor; x87 exceptions were tested only when masked](2026-12-24-amd-k5-unmasked-exceptions-and-user-fetch.md)
 - [2026-12-23 - PDP-1 assembler encoded shift counts wrongly](2026-12-23-pdp1asm-shift-count-encoding.md)
