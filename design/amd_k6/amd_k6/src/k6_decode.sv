@@ -56,7 +56,6 @@ module k6_decode
         logic [3:0] n;
     } pfx_t;
     pfx_t pfx, pfx_next;
-    logic stuck;                        // an exception was given away: wait for a restart
 
     function automatic pfx_t add_prefix(pfx_t p, logic [7:0] b);
         add_prefix = p;
@@ -212,8 +211,7 @@ module k6_decode
         is_call   = !f0 && op0 == 8'he8;
         pfx_next  = pfx;
         n0        = 3'd0;
-        if (stuck) begin
-        end else if (have == 5'd0) begin
+        if (have == 5'd0) begin
             if (limited) exc = X_LIM;
             else if (fetch_fault) exc = X_FETCH;
         end else if (pfx.n == 4'd15) begin
@@ -308,7 +306,5 @@ module k6_decode
     always_ff @(posedge clk) begin
         if (!rst_n || flush) pfx <= '0;
         else if (ready || !valid) pfx <= pfx_next;
-        if (!rst_n || flush) stuck <= 1'b0;
-        else if (ready && exc != X_NONE) stuck <= 1'b1;
     end
 endmodule

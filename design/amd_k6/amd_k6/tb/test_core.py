@@ -342,6 +342,8 @@ def compare(ref, case, lines, stats):
                 written = [o for o in reads if o.access & capstone.CS_AC_WRITE] or writes(ins)
                 top = (bases[2] + (esp if d else esp & 0xFFFF)) & 0xFFFFFFFF
                 near = (cr2 - top + 8) & 0xFFFFFFFF < 12
+                if any(ins.reg_name(o.mem.base) in ("esp", "sp") for o in reads if o.mem.base):
+                    near = near and code & 2            # the operand may lie there as well
                 if ins.mnemonic == "enter":                # it also reads the frames before
                     want = code & 2
                 elif (written and len(reads) == 1 and ins.id != capstone.x86.X86_INS_POP) or (stack and not reads):

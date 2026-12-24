@@ -549,7 +549,7 @@ for wide in (0, 1):
     r.ld(T8, SS, SP)
     r.k(T5, 2, 4, scaled=True)
     r.add(SP, SP, T5, S)
-    set_flags(T8, 0x257700 if wide else 0x7700)
+    set_flags(T8, 0x247700 if wide else 0x7700)                     # not RF
     r.end()
 
 # ---- Near transfers ------------------------------------------------------------------------------

@@ -11,7 +11,7 @@ import struct
 import sys
 
 from test_core import FILL, HLT, poke, simulate
-from test_exec import pack
+from test_exec import pack, unpack
 
 BUS, REAL, HANDLERS = 0x20, 0x1000000, 0x2000000
 CS, DS, ES, SS, FS, GS = 0x20000, 0x40000, 0x60000, 0x80000, 0xA0000, 0xC0000
@@ -72,6 +72,8 @@ for at in 0xFFFB, 0xFFFE, 0xFFFF:
     fault("limit: SIDT at %X" % at, h("0f010f"), GP, regs={BX: at})
 fault("limit: BOUND, second word", h("6207"), GP, regs={BX: 0xFFFE, AX: 0})
 fault("limit: 32-bit address beyond 64 Kbytes", h("678a03"), GP, regs={BX: 0x10000})
+for at in 0xFFFFFFFD, 0xFFFFFFFE, 0xFFFFFFFF:
+    fault("limit: dword at %X" % at, h("66678b03"), GP, regs={BX: at})
 fault("limit: 32-bit address of the stack", h("678a4500"), STACK, regs={BP: 0x10000})
 fault("limit: word at BP = FFFFh", h("8b4600"), STACK, regs={BP: 0xFFFF})
 fault("limit: SS prefix", h("368b07"), STACK, regs={BX: 0xFFFF})
@@ -100,6 +102,7 @@ rule("IRETD: VM, VIF, VIP do not change", h("66cf"), memory=[(SS + 0x7000, dword
 fault("IRETD to 10000h", h("66cf"), GP, memory=[(SS + 0x7000, dword(0x10000) + dword(CS >> 4) + dword(2))])
 rule("POPF: IOPL, IF, NT", h("6800729d"), k=0x7200)
 rule("POPF: 16 bits keep AC and ID", h("6668020024 00669d6a029d".replace(" ", "")), k=0x240000)
+rule("POPFD: VIF, VIP, VM and RF do not change", h("666802001b00669d"), k=0)
 rule("PUSHFD: RF and VM are 0", h("669c6658"), efl=0x240002, regs_={AX: 0x240002})
 for limit, code, vector in (0x103, "cd40", 0x40), (0x102, "cd40", GP), (0x37, "cd40", GP), (0x36, "cd40", DF_), (0x23, "cd40", DF_), (0x1B, "0f0b", UD), (0x1A, "0f0b", None):
     if vector is None:                                          # nor #GP, nor #DF
@@ -139,6 +142,7 @@ fault("JMP ptr16:32 beyond the limit", h("66ea 00000100 0030"), GP)
 fault("RET to 10000h", h("66c3"), GP, memory=[(SS + 0x7000, dword(0x10000))])
 rule("JMP r16 ignores the upper half", h("ffe0"), {AX: 0x15000}, memory=[(CS + 0x5000, HLT)], stop=0x5000)
 rule("JMP wraps with 16 bits", h("e9 fd b0"), memory=[(CS + 0xF100, HLT)], stop=0xF100)
+rule("CALL far: the upper half of ESP stays", h("9a 0050 0030 f4"), {SP: 0x12340002}, memory=[(0x35000, HLT)], stop=0x5000, regs_={SP: 0x1234FFFE})
 rule("CALL far, RETF n", h("9a 0050 0030 f4"), memory=[(0x35000, h("ca0400"))], stop=START + 5, sp=0x7004, mem=[(SS + 0x6FFC, word(START + 5, CS >> 4))])
 rule("CALL far with 32 bits, RETF", h("669a 00500000 0030 f4"), memory=[(0x35000, h("66cb"))], stop=START + 8, sp=0x7000, mem=[(SS + 0x6FF8, dword(START + 8) + word(CS >> 4))])
 fault("an instruction that crosses 64 Kbytes", h("90 b8"), GP, at=0xFFFF, start=0xFFFE)
@@ -159,16 +163,24 @@ rule("MOV CR4", h("0f22e0 0f20e3"), {AX: 0x5F}, regs_={BX: 0x5F})
 rule("MOV CR3 and CR2", h("0f22d8 0f22d1 0f20db 0f20d6"), {AX: 0x12345018, CX: 0xFFFFFFFF}, regs_={BX: 0x12345018, SI: 0xFFFFFFFF})
 rule("CLTS", h("b80800 0f01f0 0f06 0f01e0"), regs_={AX: 0x11110010})
 rule("LMSW: TS, EM, MP only", h("b8feff 0f01f0 0f20c0"), regs_={AX: 0x1E})
+rule("LMSW does not clear PE", h("0f20c0 6683c801 0f22c0 31db 0f01f3 0f20c0"), regs_={AX: 0x11})
 rule("LGDT with 16 bits: 24 bits of the base", h("0f0117 0f014708"), {BX: 0x300}, memory=[(DS + 0x300, h("3412785634120000"))],
      mem=[(DS + 0x308, h("341278563400"))])
 rule("LGDT with 32 bits", h("660f0117 0f014708"), {BX: 0x300}, memory=[(DS + 0x300, h("3412785634120000"))],
      mem=[(DS + 0x308, h("341278563412"))])
+# ---- Self-modifying code: the instruction that wrote finishes, and is not run again ----
+rule("SMC: CMPXCHG in front of its operand", h("2e0fb10e0640 9090"), {AX: 0x9090, CX: 0x4343}, regs_={AX: 0x9090, BX: 0x11110302}, flags=0)
+rule("SMC: XADD", h("2e0fc10e0640 9090"), {CX: 0xB2B3}, regs_={CX: 0x9090, BX: 0x11110302})
+rule("SMC: XCHG", h("2e870e0640 9090"[:4] + "0e0540 9090"), {CX: 0x4343}, regs_={CX: 0x9090, BX: 0x11110302})
+rule("SMC: MOVS", h("a5 9090"), {SI: 0x300, DI: 0x4001}, memory=[(DS + 0x300, h("4343"))], es=CS, regs_={SI: 0x302, DI: 0x4003, BX: 0x11110302})
 # ---- Bus: ports, special cycles, order ----
 rule("IN AL", h("e443"), bus=["i 40 8"], regs_={AX: 0x11110000 | (0x43 * 37 + 11 ^ 0) & 255})
 rule("IN EAX, split", h("66ed"), {DX: 0x102}, bus=["i 100 c", "i 100 30"])
 rule("IN AX over 8 bytes", h("ed"), {DX: 0x107}, bus=["i 100 80", "i 108 1"])
 rule("OUT EAX, split: the lower bytes first", h("66ef"), {DX: 0x203, AX: 0x44332211}, bus=["o 200 8", "o 200 70"])
 rule("OUT AX in 4 bytes", h("ef"), {DX: 0x201}, bus=["o 200 6"])
+rule("OUT ends when its cycle has ended", h("ee 40"), {DX: 0x80}, order=("o", START + 1))
+rule("OUTS ends when its cycle has ended", h("6e 40"), {DX: 0x80}, order=("o", START + 1))
 rule("OUT after a write", h("8807 ee 8807"), {BX: 0x300, DX: 0x80}, only="wo", bus=["w 40300 1", "w 80 1", "o 80 1", "w 40300 1"])
 rule("INS: the segment is checked before the port", h("6d"), {DI: 0xFFFF, DX: 0x80}, vector=GP, ip=START, bus=[])
 rule("REP INSB and OUTSB", h("b90200 f36c b90200 f36e"), {DX: 0x80, SI: 0x300, DI: 0x500}, bus=["i 80 1", "i 80 1", "o 80 1", "o 80 1"], regs_={CX: 0x11110000})
@@ -179,6 +191,8 @@ rule("INVLPG in real mode", h("0f013f"), {BX: 0x300}, bus=[])
 rule("XCHG locks without the prefix", h("8707"), {BX: 0x300}, only="L", bus=["rL 40300 3", "wL 40300 3"])
 rule("LOCK: split over 8 bytes", h("f0ff07"), {BX: 0x307}, only="L", bus=["rL 40300 80", "rL 40308 1", "wL 40300 80", "wL 40308 1"])
 rule("LOCK: split over 4 bytes", h("f0ff07"), {BX: 0x303}, only="L", bus=["rL 40300 8", "rL 40300 10", "wL 40300 8", "wL 40300 10"])
+rule("LOCK CMPXCHG8B over two modified lines: both leave first", h("8807 884704 f00fc70f"), {BX: 0x31C}, warm=True, only="WL",
+     bus=["W 40300 ff", "W 40320 ff", "rL 40318 f0", "rL 40320 f", "wL 40318 f0", "wL 40320 f"])
 rule("LOCK CMPXCHG writes in any case", h("f00fb10f"), {BX: 0x300, AX: 1}, only="L", bus=["rL 40300 3", "wL 40300 3"], mem=[(DS + 0x300, FILL[DS + 0x300:DS + 0x302])])
 rule("CMPXCHG without LOCK", h("0fb10f"), {BX: 0x300, AX: 1}, only="L", bus=[])
 
@@ -189,10 +203,12 @@ def run(rules):
         for ideal in (0x40, 0):
             table = b"".join(word(HANDLER + n, CS >> 4) for n in range(256))
             mem = [(IDT, table), (CS + HANDLER, HLT * 256), (CS + start, code + HLT * (not want.get("no_hlt")))] + memory
+            bases = list(BASES)
+            bases[0], bases[2] = want.get("es", ES), want.get("ss", SS)
             flags = REAL | HANDLERS | ideal | BUS
             texts.append("P%x 1 %x 64 0 %x 0\nR%s %x\nS%s\nX%x %x %x\n" % (
                 flags, start, 0xFE if want.get("warm") else 0, " ".join("%x" % x for x in r), pack(want.get("flags_in", 0)),
-                " ".join("%x" % x for x in BASES + [b >> 4 for b in BASES]), efl & 0x3F7700, IDT, limit) + poke(mem) + "E\n")
+                " ".join("%x" % x for x in bases + [b >> 4 for b in bases]), efl & 0x3F7700, IDT, limit) + poke(mem) + "E\n")
     results, _ = simulate(texts)
     return [verify(rule, lines) for i, rule in enumerate(rules) for lines in results[2 * i:2 * i + 2]]
 
@@ -222,6 +238,11 @@ def verify(rule, lines):
             cycles.append(" ".join(w[1:4]))
     if "bus" in want and cycles != want["bus"]:
         return "%s: cycles %s, expected %s" % (name, cycles, want["bus"])
+    if "order" in want:
+        kind, at_ip = want["order"]
+        first = next(i for i, w in enumerate(lines) if w[0] == "c" and int(w[2], 16) == at_ip)
+        if not any(w[0] == kind for w in lines[:first]):
+            return "%s: the next instruction was faster" % name
     if want.get("bus") == [SHUTDOWN]:
         return None if end[0] in ("hang", "limit") else "%s: %s after shutdown" % (name, end)
     stop = START + len(code)
@@ -247,6 +268,9 @@ def verify(rule, lines):
     for a, data in want.get("mem", []):
         if at(a, len(data)) != data:
             return "%s: memory at %x: %s, expected %s" % (name, a, at(a, len(data)).hex(), data.hex())
+    flags = unpack(int(next(w for w in reversed(lines) if w[0] == ".")[3], 16)) & 0x8D5
+    if "flags" in want and flags != want["flags"] & 0x8D5:
+        return "%s: flags %x, expected %x" % (name, flags, want["flags"])
     if "k" in want and k != want["k"]:
         return "%s: system flags %x, expected %x" % (name, k, want["k"])
     return None

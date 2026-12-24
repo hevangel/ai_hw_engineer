@@ -134,6 +134,7 @@ class Rom:
 
     def end(self, again=False):
         g = self.group()
+        assert g.alt is None                    # the scheduler takes it for the end of the instruction
         g.act, g.next = ERET, int(again)
         self.close()
 

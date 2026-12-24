@@ -379,9 +379,8 @@ module k6_sched
         end
         exc_pc     = q[5].ipc + (q[5].second[at] ? 32'(q[5].ilen0) : 32'd0);
         commit_ipc = q[5].ipc;
-        // The last group of an instruction in the ROM, if it was not left by a wrong branch
-        ends       = !q[5].emc || (q[5].last && !stopped);
-        commit_n   = exc ? {1'b0, q[5].second[at]} : ends ? q[5].count : 2'd0;
+        ends       = !q[5].emc || q[5].last;      // no branch is in the last group of an instruction
+        commit_n   = exc ? {1'b0, q[5].second[at]} : q[5].count;
     end
 
     always_comb begin
