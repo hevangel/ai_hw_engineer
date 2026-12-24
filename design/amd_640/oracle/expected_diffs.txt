@@ -143,10 +143,3 @@
 645.3 44 rtl=00/00/ff 86box=00/00/fb
 645.3 48 rtl=00/00/00 86box=01/01/01
 645.3 49 rtl=00/00/00 86box=00/00/ff
-
-# PIRQ steering fields. The RTL follows the AMD bit diagrams (56h low = PIRQA#, high = PIRQB#); 86Box follows VIA 586B silicon. OPEN: not resolved against hardware.
-route 55.4 rtl=MIRQ1 86box=PIRQD
-route 56.0 rtl=PIRQA 86box=PIRQB
-route 56.4 rtl=PIRQB 86box=PIRQA
-route 57.0 rtl=PIRQC 86box=MIRQ1
-route 57.4 rtl=PIRQD 86box=PIRQC

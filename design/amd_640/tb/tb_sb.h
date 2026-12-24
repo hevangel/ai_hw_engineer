@@ -126,7 +126,7 @@ static void test_sb_irq(Bench &b) {
     for (int i = 0; i < 10; i++) b.tick();
     if (b.d.intr) { inta(b); eoi(b); }
     // PIRQA#-D# to IRQ 9, 10, 11, 12 (55h-57h), MIRQ0 to IRQ 5.
-    sb_w(b, 0, 0x56, 0xa9); sb_w(b, 0, 0x57, 0xcb); sb_w(b, 0, 0x55, 0x05);
+    sb_w(b, 0, 0x55, 0xc5); sb_w(b, 0, 0x56, 0x9a); sb_w(b, 0, 0x57, 0xb0);
     for (int line = 0; line < 5; line++) {
         if (line < 4) b.d.pirq_n = 0xf & ~(1 << line); else b.d.mirq = 1;
         for (int i = 0; i < 6; i++) b.tick();
@@ -140,6 +140,22 @@ static void test_sb_irq(Bench &b) {
         eoi(b);
         CHECK(!b.d.intr, "interrupt stuck after line %d", line);
     }
+    // ELCR level mode: a request still asserted after EOI interrupts again;
+    // an edge-mode line does not.
+    sb_w(b, 0, 0x47, 0x20);
+    for (int level = 0; level < 2; level++) {
+        iow(b, 0x4d1, level ? 0x02 : 0x00);         // IRQ 9
+        b.d.pirq_n = 0xe;
+        for (int i = 0; i < 6; i++) b.tick();
+        CHECK(inta(b) == 0x71, "IRQ 9 vector");
+        eoi(b);
+        for (int i = 0; i < 8; i++) b.tick();
+        CHECK(bool(b.d.intr) == bool(level), "IRQ 9 %s retrigger", level ? "level" : "edge");
+        b.d.pirq_n = 0xf;
+        for (int i = 0; i < 8; i++) b.tick();
+        CHECK(!b.d.intr, "request withdrawn");
+    }
+    sb_w(b, 0, 0x47, 0x00);
     // ISA lines and the IDE channels on 14 and 15.
     for (int c = 0; c < 2; c++) {
         b.d.ide_irq = 1 << c;

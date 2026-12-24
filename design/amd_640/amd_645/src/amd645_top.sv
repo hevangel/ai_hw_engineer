@@ -184,6 +184,9 @@ module amd645_top #(
     );
 
     logic       int1, int2;
+    logic [15:0] elcr;              // 4D0h/4D1h, enabled by 47h bit 5
+    logic        elcr_en;
+    assign elcr_en = cfg[8*'h47 + 5];
     logic [2:0] cas_o, cas_oe;
     logic [7:0] pic1_d, pic2_d;
     logic       pic1_oe, pic2_oe;
@@ -191,14 +194,16 @@ module amd645_top #(
         .clk, .rst_n, .cs_n(!(strobe && cs_pic1)), .rd_n(!(strobe && !io_we)),
         .wr_n(!(strobe && io_we)), .a0(io_addr[0]), .data_i(io_wdata),
         .data_o(pic1_d), .data_oe(pic1_oe),
-        .ir({irq_lines[7:3], int2, irq_lines[1:0]}), .int_o(int1), .inta_n,
+        .ir({irq_lines[7:3], int2, irq_lines[1:0]}), .level_i(elcr_en ? elcr[7:0] : 8'h00),
+        .int_o(int1), .inta_n,
         .cas_i(3'b000), .cas_o, .cas_oe, .sp_n_i(1'b1), .en_n_o(), .en_n_oe()
     );
     intel_8259 u_pic2 (
         .clk, .rst_n, .cs_n(!(strobe && cs_pic2)), .rd_n(!(strobe && !io_we)),
         .wr_n(!(strobe && io_we)), .a0(io_addr[0]), .data_i(io_wdata),
         .data_o(pic2_d), .data_oe(pic2_oe),
-        .ir(irq_lines[15:8]), .int_o(int2), .inta_n,
+        .ir(irq_lines[15:8]), .level_i(elcr_en ? elcr[15:8] : 8'h00),
+        .int_o(int2), .inta_n,
         .cas_i(cas_o & cas_oe), .cas_o(), .cas_oe(), .sp_n_i(1'b0),
         .en_n_o(), .en_n_oe()
     );
@@ -311,7 +316,6 @@ module amd645_top #(
     assign sci = sci_int;
 
     // ---- miscellaneous registers and read multiplexer -------------
-    logic [15:0] elcr;
     logic [1:0]  port92;
     assign a20gate = port92[1];
 

@@ -13,6 +13,9 @@ copies used.
 Related VIA documentation:
 
 - [VT82C595 (Apollo VP2 north bridge) data sheet](https://theretroweb.com/chip/documentation/vt82c595-630fa958ee258905873514.pdf)
+- [VT82C586B (south bridge) data sheet](https://theretroweb.com/chip/documentation/586b-663cbc8bc3169191692915.pdf),
+  SHA-256 `2d1eb6757029a179c6e092164d7d6c66ac6b5b1622e85f9569cc5ecd393e0a02`;
+  source of the corrected PIRQ steering fields
 
 Behaviour that neither AMD document states:
 

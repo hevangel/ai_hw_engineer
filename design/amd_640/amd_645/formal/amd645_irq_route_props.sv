@@ -12,7 +12,7 @@ module amd645_irq_route_props (input logic clk);
         assert ((irq & 16'h2105) == (isa & 16'h2105));
         assert ((irq & isa) == isa);
         if (pirq_n == 4'hF && mirq == 0) assert (irq == isa);
-        if (!pirq_n[0] && r56[3:0] == 4'd10) assert (irq[10]);
+        if (!pirq_n[0] && r56[7:4] == 4'd10) assert (irq[10]);
         cover (irq[15] && !isa[15]);
     end
 endmodule

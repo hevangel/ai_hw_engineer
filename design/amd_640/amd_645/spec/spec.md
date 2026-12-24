@@ -39,17 +39,28 @@ management inputs. `amd645_udma_crc` is stand-alone.
 - IDE status reads 0280h in the table and 0200h in the bit detail; the model
   uses 0280h.
 
-## Open question
+## PIRQ steering field order (data-sheet erratum)
 
-The PIRQ steering fields follow the AMD bit diagrams (56h low nibble PIRQA#,
-high PIRQB#; 57h low PIRQC#, high PIRQD#; 55h low MIRQ0, high MIRQ1; 58h
-MIRQ2). 86Box, which follows VIA VT82C586B silicon, places several of them in
-other nibbles. Neither was checked against hardware; a PC firmware built for
-real boards is likely to expect the VIA order.
+The AMD bit diagrams do not match silicon. The VT82C586B data sheet (see the
+bibliography) says these fields "were incorrectly documented in some earlier
+revisions of this document. The silicon has not changed". The model uses the
+corrected order, which 86Box also implements:
+
+| Register | Bits 7-4 | Bits 3-0 |
+|---|---|---|
+| 55h | PIRQD# | MIRQ0 |
+| 56h | PIRQA# | PIRQB# |
+| 57h | PIRQC# | MIRQ1 |
+| 58h | reserved | MIRQ2 |
+
+That the AMD-645 behaves like the 586B here is an inference from the parts
+being the same design; it was not checked on an AMD-645.
+
+With 47h bit 5 set, the ELCR bits at 4D0h/4D1h put individual 8259 inputs in
+level-triggered mode (`level_i` of [intel_8259](../../../intel_8259/)).
 
 ## Not modelled
 
-PCI pin protocol; keyboard controller; ISA and XD bus timing; level-triggered
-mode inside the 8259 (ELCR is stored only); PIO and Ultra DMA signalling on
+PCI pin protocol; keyboard controller; ISA and XD bus timing; PIO and Ultra DMA signalling on
 the IDE bus; USB schedule and transactions; SMBus; distributed DMA and
 PC/PCI DMA cycles; suspend states.

@@ -15,10 +15,12 @@ module amd645_irq_route (
 );
     logic [3:0] sel [7];
     logic [6:0] act;
-    assign sel[0] = r56[3:0];   assign sel[1] = r56[7:4];
-    assign sel[2] = r57[3:0];   assign sel[3] = r57[7:4];
-    assign sel[4] = r55[3:0];   assign sel[5] = r55[7:4];
-    assign sel[6] = r58[3:0];
+    // Field order from the VT82C586B data sheet, which states that earlier
+    // revisions (and, we infer, AMD 21095B) document these fields wrongly.
+    assign sel[0] = r56[7:4];   assign sel[1] = r56[3:0];     // PIRQA#, B#
+    assign sel[2] = r57[7:4];   assign sel[3] = r55[7:4];     // PIRQC#, D#
+    assign sel[4] = r55[3:0];   assign sel[5] = r57[3:0];     // MIRQ0, 1
+    assign sel[6] = r58[3:0];                                 // MIRQ2
     // ASSUMPTION B10: the routed request presented to the 8259 is active
     // high while the PCI line is low, whichever sense 54h selects.
     assign act = {mirq, ~pirq_n};

@@ -8,8 +8,8 @@
 |---|---|
 | Verilator 5.020 `--lint-only -Wall` | pass (PINCONNECTEMPTY and TIMESCALEMOD waived for the reused cores in the AMD-645) |
 | Formal (SymbiYosys with Yices and Yosys 0.33; ECC by Yosys 0.72 SAT) | 9 proofs and their covers pass |
-| Simulation | 1701 checks, 0 failures |
-| 86Box comparison | 7096 values compared; 125 documented differences; 0 shadow-decode mismatches |
+| Simulation | 1707 checks, 0 failures |
+| 86Box comparison | 7096 values compared; 120 documented differences; 0 shadow-decode mismatches |
 | Yosys 0.72 generic synthesis | no latches |
 
 | Top | Cells |
@@ -31,11 +31,11 @@ Synthesis uses `-nofsm` because Yosys 0.72 hits an internal assertion in
 
 ## Differences from 86Box
 
-All 125 are listed with reasons in
+All 120 are listed with reasons in
 [expected_diffs.txt](../oracle/expected_diffs.txt). 86Box models VIA parts
-and is evidence of VIA behaviour, not of the AMD documents. The one that
-matters most is the **PIRQ steering nibble order**, which is unresolved; see
-the [AMD-645 specification](../amd_645/spec/spec.md).
+and is evidence of VIA behaviour, not of the AMD documents. An earlier version
+differed in PIRQ steering; the VT82C586B data sheet showed that the AMD bit
+diagrams are wrong, and the RTL now agrees with 86Box.
 
 ## Limits
 
@@ -45,7 +45,7 @@ the [AMD-645 specification](../amd_645/spec/spec.md).
   top levels.
 - IDE and DMA masters cannot reach the AMD-640 DRAM controller.
 - DRAM closes the page after every access.
-- No USB transactions, keyboard controller or level-triggered 8259 mode.
+- No USB transactions or keyboard controller.
 - **No real BIOS has run on this design.** Enumeration is a test-bench
   program that follows the BIOS design note; it is not firmware.
 - Expected values and RTL come from the same author's reading of the data
