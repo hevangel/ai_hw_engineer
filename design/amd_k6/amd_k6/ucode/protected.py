@@ -166,8 +166,8 @@ def build(r, port):
     zero(T8, 8, "tss_stack16")
     r.reg(SLL, T5, T13, const(3), 4)
     r.ld(T4, TSS, T5, 4, sz=4)
-    r.ld(T12, TSS, T5, 8, sz=2)
-    r.mov(T8, T12, 4)
+    r.ld(T12, TSS, T5, 8, sz=4)                                     # all eight bytes must be within the limit
+    r.zext(T8, T12, 1)
     r.ret()
     r.label("tss_stack16")
     r.reg(SLL, T5, T13, const(2), 4)
@@ -326,8 +326,8 @@ def build(r, port):
         r.label(narrow)
 
     def is_code():
-        r.and_(T5, T11, const(0x18), 4)
-        other(T5, const(0x18), "gp_sel")
+        zero(T11, 0x10, "gp_sel")
+        zero(T11, 8, "gp_sel")                                      # T5 is still needed
 
     r.label("jump_pm")
     r.rdsr(T13, CPL)
@@ -880,9 +880,12 @@ def build(r, port):
     r.rdsr(T3, FID)
     r.reg(SRL, T3, T3, const(6), 4)
     zero(T3, 1, "fault")
-    r.k(T8, 0)
-    r.wrip(T7, 4)                                                   # the decoders are at this instruction again
-    r.jmp("set_zf")
+    r.reg(RDFLGS, T10, sz=4)
+    r.k(T9, -0x41)
+    r.and_(T10, T10, T9, 4)
+    r.wrflg(T10, P)
+    r.wrip(T7, 4)                                                   # the decoders are at this instruction again; what
+    r.end()                                                         # follows this operation would be lost
     r.label("invisible")
     r.k(T8, 0)
     r.label("set_zf")                                               # ZF = T8, the other flags stay

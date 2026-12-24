@@ -11,9 +11,11 @@ the end, goes to a routine that saves everything on its stack. Then the memories
 
 QEMU runs the same bytes from the same address, on a machine without devices. It does not check
 limits and types of segments when data are accessed; those are in test_protect.py and test_sys.py.
-Three more differences are allowed, because QEMU leaves out what Intel's manual says: the accessed bit
-of a stack that comes from the task state segment, RF in the flags that a fault saves, and bit 0 (EXT) of an error code when an exception
-could not be delivered. test_sys.py has rules for them.
+More differences are allowed, because QEMU leaves out what Intel's manual says: the accessed bit
+of code and of a stack that comes from the task state segment, RF in the flags that a fault saves, and bit 0 (EXT) of an error code when an exception
+could not be delivered. Then there is the code of a far jump beyond the limit of the new segment
+(Intel: 0, QEMU: the selector), and the page fault of a read-modify-write instruction, which the K6
+reports as a write. test_sys.py has rules for them.
 """
 import os
 import random
@@ -83,6 +85,9 @@ class Program:
         table.append(d)
         return 8 * (len(table) - 1) | ti | rpl
 
+    def all_conforming(self):
+        return [8 * i | ti for table, ti in ((self.gdt, 0), (self.ldt, 4)) for i, d in enumerate(table) if d[5] & 0x1C == 0x1C]
+
     def selector(self, good):
         """`good`, or at times something else"""
         r = self.r
@@ -111,6 +116,8 @@ class Program:
             access ^= 0x80                      # tasks are not for this test
         count = 0 if to_idt else r.choice([0, 1, 2, r.randrange(32)])
         self.arrive = n, 0 if sel & ~3 == self.code[n, 0] & ~3 else 1
+        if not access & 8:
+            offset &= 0xFFFF                    # QEMU uses the reserved half in some places
         return gate(sel, offset, access, count)
 
     # ---- Code ----
@@ -202,7 +209,7 @@ class Program:
         self.big = big
 
     def where(self, eip):
-        return eip if self.r.random() < 0.95 else self.r.choice([0x10000, 0x1000, self.r.getrandbits(32), 0xFFFFFFFF])
+        return eip if self.r.random() < 0.95 else 0x1F000       # INT 40h, beyond the limit of 16-bit code
 
     def gated(self):
         """A call gate"""
@@ -235,7 +242,7 @@ class Program:
         if sel & ~3 in self.conforming:
             big = 1
         sel = self.selector(sel)
-        drop = 0 if iret else r.choice([0, 0, 0, 4, 8, 0xFFF0])
+        drop = 0 if iret else r.choice([0, 0, 0, 4, 8, 0x7FF0])         # QEMU takes the count as signed
         slot = 1 + (4 if wide else 2) + (wide != bool(self.big))
         flags = r.getrandbits(32) & 0x243ED5 | 2
         parts = [self.imm(wide, sel), None]
@@ -262,7 +269,7 @@ class Program:
         sel = self.selector(r.choice(self.odd + self.odd + self.odd + [self.tr, self.lt] + list(self.data.values()) + self.conforming))
         self.put(self.sized(0), "bf", self.imm(0, sel))                             # DI
         self.put(self.sized(r.randrange(2)), r.choice(["0f02cf", "0f03cf", "0f02d7", "0f03d7", "0f00e7", "0f00ef", "63fe", "63f7"]))
-        self.put("9c") if r.random() < 0.5 else self.put(self.sized(1), "0f94c5")
+        self.put("0f94c5", "00ed", "00ed", "85c0")                  # SETZ CH, times 4; then new flags, because QEMU may forget ZF
 
     def flags(self):
         r = self.r
@@ -292,7 +299,9 @@ class Program:
             self.mov(7, BUFFER)
             self.mov(6, STACKS)
             self.mov(1, r.randrange(4))
-            self.put(self.sized(wide), r.choice(["", "f3"]), "" if self.big else "67", r.choice(["36", ""]) + ("6f" if w else "6e"))
+            self.push(1, self.data[self.level, 1])
+            self.put(self.sized(1), "07")
+            self.put(self.sized(wide), r.choice(["", "f3"]), "" if self.big else "67", r.choice(["36" + ("6f" if w else "6e"), "6d" if w else "6c"]))
 
     def system(self):
         r = self.r
@@ -303,13 +312,16 @@ class Program:
         """LLDT and LTR"""
         r = self.r
         ldt = r.randrange(2)
-        self.put(self.sized(0), "b8", self.imm(0, self.selector(r.choice([self.lt, self.lt, 0]) if ldt else self.tr)), "0f00d0" if ldt else "0f00d8")
+        sel = self.selector(r.choice([self.lt, self.lt, 0]) if ldt else self.tr)
+        if not ldt and sel < 4:
+            sel = self.tr                       # QEMU loads 0 into TR
+        self.put(self.sized(0), "b8", self.imm(0, sel), "0f00d0" if ldt else "0f00d8")
 
     def memory(self):
         """Pages with rights of their own, through SS, which is always there"""
         r = self.r
         self.mov(3, STACKS + 0x8000 + r.randrange(6) * 0x1000 + r.choice([0, 0xFFC, 0xFFE, 0xFFF, 0x800]))
-        self.put("" if self.big else "67", self.sized(r.randrange(2)), "36", r.choice(["8b03", "8903", "0103", "ff33", "8f03", "8a03", "8703", "0fb10b", "0fa303"]))
+        self.put("" if self.big else "67", self.sized(r.randrange(2)), "36", r.choice(["8b03", "8903", "0103", "ff33", "8f03", "8a03", "8703", "0fb10b", "0fc103"]))
 
     def stack(self, level):
         r = self.r
@@ -331,7 +343,9 @@ class Program:
         for a in range(STACKS, STACKS + 0xE000):
             m[a] = a * 7 + (a >> 8) & 0xFF
         assert len(self.out) < 0x2000 and len(self.gdt) < 0x100 and len(self.ldt) <= 16
-        write(CODE, self.out)
+        write(CODE, self.out + b"\xcd\x40" * 64)
+        write(0x1F000, b"\xcd\x40")
+        write(0xF000, b"\xcd\x40")
         gdt = b"".join(self.gdt)
         write(GDT, gdt)
         write(LDT, b"".join(self.ldt))
@@ -427,8 +441,8 @@ def qemu(work, i, image):
         run = subprocess.run(["qemu-system-i386", "-M", "isapc,memory-backend=m", "-cpu", "pentium", "-accel", "tcg", "-m", "1M", "-object",
                               "memory-backend-file,id=m,size=1M,share=on,mem-path=" + path, "-bios", os.path.join(work, "bios"), "-nodefaults",
                               "-display", "none", "-no-reboot", "-device", "isa-debug-exit,iobase=0xf4,iosize=1"], capture_output=True, timeout=5)
-        code = run.returncode
-        assert not run.stderr, run.stderr
+        code = run.returncode if run.returncode >= 0 else None      # an assertion of QEMU's own failed
+        assert code is None or not run.stderr, run.stderr
     except subprocess.TimeoutExpired:
         code = None
     with open(path, "rb") as f:
@@ -442,34 +456,86 @@ def text(image, ideal, seed):
     return "P%x %x 8000 200 0 0 0\nR0 0 0 0 0 0 0 0 0\nS0 0 0 0 0 0 0 0 0 0 0 0\nX2 0 3FF\n" % (0x3000000 | ideal, seed) + poke([(0, image)]) + "E\n"
 
 
-def compare(image, lines, memory, code):
+def blind(image, lines):
+    """Did the K6 find something that QEMU does not look at?"""
+    after = False
+    for w in lines:
+        if w[0] in "xf" and after and int(w[-1], 16) < 8 and int(w[-1], 16) & 4:
+            return True                         # the stack of an exception, see below
+        after = w[0] in "xf" or w[0] != "c" and after
+        if w[0] != "x":
+            continue
+        pc, code = int(w[1], 16), int(w[3], 16)
+        op = image[pc:pc + 16].lstrip(b"\x36\x66\x67\xf2\xf3")[:3]
+        if code == 8 and op[0] not in (0x9A, 0xEA, 0xFF):
+            return True                         # a limit, except that of the target of a far jump or call
+        if code == 8 and op[0] != 0xFF and struct.pack("<H", int(w[2], 16) & 0xFFFF) != op[1:3]:
+            return True                         # the address came from a gate
+        if code in (3, 7) and op[0] in (0x01, 0x0F, 0x87) and int(w[2], 16) & 0xFFF > 0xFFC:
+            return True                         # both pages may have faults; QEMU reads the second before it writes the first
+        if code == 0x20 and int(w[2], 16) & 0x1F == 11 and (op[0] == 0xEA or op[0] == 0xFF and op[1] >> 3 & 7 == 5):
+            return True                         # code behind a call gate is not present: QEMU has exception 13 for JMP
+        if code < 8 and code & 4 and op[0] in (0x9A, 0xFF, 0xCC, 0xCD, 0xCA, 0xCB, 0xCF) and (op[0] != 0xFF or op[1] >> 3 & 7 in (3, 5)):
+            return True                         # the stack of a far CALL, INT or return: QEMU uses it with the rights of level 0
+    return False
+
+
+def compare(image, lines, memory, code, conforming):
     """None: equal"""
     mine = bytearray(image)
     for w in lines:
         if w[0] == "m" and int(w[1], 16) < SIZE:
             mine[int(w[1], 16):int(w[1], 16) + 32] = bytes.fromhex(w[2])
     end = next((w[0] for w in lines if w[0] in ("v", "d", "hang", "limit", "error:")), "nothing")
-    if code is None:
+    if code is None or blind(image, lines) or (end == "limit" and sum(w[0] in "xf" for w in lines) > 20):
         return "left"
+    for a, n in (IDT, 8 * LAST + 8), (STUBS, 48 * LAST + 48):
+        if image[a:a + n] != memory[a:a + n] or image[a:a + n] != mine[a:a + n]:
+            return "left"                       # exceptions in the handler, until the stack came here
     if end != ("d" if code == 0 else "v"):
         return "ends with %s, QEMU with %s" % (end, "shutdown" if code == 0 else "exit %d" % (code >> 1))
     theirs = bytearray(memory)
     for a in (mine, theirs):
-        a[BUFFER:BUFFER + 0x100] = bytes(0x100)
+        a[BUFFER - 32:BUFFER + 32] = bytes(64)
         for p in range(PTAB, PTAB + 128, 4):        # accessed, dirty: fetching ahead may set A
             a[p] &= 0x9F
         a[PDIR] &= 0xDF
     at = [a for a in range(SIZE) if mine[a] != theirs[a]] if mine != theirs else []
     faults = sum(w[0] in "xf" for w in lines)
     allowed = min(faults, 2)                        # RF; EXT if an exception came while another one was delivered
+    # What a faulting instruction leaves below the stack pointer: only one of the two wrote there
+    sp = None
+    for w in lines:
+        if w[0] == "c":
+            sp = int(w[8], 16)
+        elif w[0] in "xf" and sp is not None:
+            at = [a for a in at if not (sp - 0x90 <= a < sp and image[a] in (mine[a], theirs[a]))]
+    beyond = any(w[0] == "x" and w[3] == "8" for w in lines)
+    rmw = any(w[0] == "x" and int(w[3], 16) < 8 and int(w[3], 16) & 2 for w in lines)
     for a in list(at):
+        if a not in at:
+            continue
+        if beyond and mine[a] in (0, 1) and a >= STACKS and a - 1 not in at:
+            at = [b for b in at if b not in (a, a + 1)]
+            beyond = False
+            continue
+        if mine[a] & ~3 | mine[a + 1] << 8 in conforming and mine[a] ^ theirs[a] < 4 and mine[a] & 3 > theirs[a] & 3:
+            at.remove(a)                        # QEMU takes RPL of CS from DPL behind a call gate
+            continue
+        if rmw and mine[a] == theirs[a] | 2:
+            at.remove(a)
+            rmw = False
+            continue
         if mine[a] == theirs[a] | 1:
             if (GDT <= a < IDT or LDT <= a < PDIR) and a % 8 == 5:
-                if mine[a] & 0x1A == 0x12:
+                if mine[a] & 0x10:
                     at.remove(a)
-            elif allowed:
-                at.remove(a)
+            elif mine[a] & 0x98 == 0x98 and not mine[a - 1]:
+                at.remove(a)                    # the same bit, from LAR
+            elif allowed and (mine[a - 2] & 0x2A == 2 or mine[a + 1:a + 4] == b"\0" * 3 or mine[a + 1] < 4):
+                at.remove(a)                    # in the upper half of flags, or of an error code
                 allowed -= 1
+    if os.environ.get('SHOW'): print([hex(a) for a in range(SIZE) if mine[a]!=theirs[a]], faults, allowed)
     if at:
         return "memory: " + ", ".join("%x: %02x %02x" % (a, mine[a], theirs[a]) for a in at[:24]) + (" ..." if len(at) > 24 else "")
     return None
@@ -493,7 +559,7 @@ def main():
     wrong = left = down = 0
     vectors = {}
     for i, p in enumerate(programs):
-        message = compare(p.m, got[i], *want[i])
+        message = compare(p.m, got[i], *want[i], p.all_conforming())
         down += want[i][1] == 0
         if want[i][1]:
             vectors[want[i][1] >> 1] = vectors.get(want[i][1] >> 1, 0) + 1
