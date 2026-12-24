@@ -440,20 +440,33 @@ package k6_pkg;
 
     // Request to the bus unit
     typedef struct packed {
-        logic         wr, burst, code, lock;
-        logic         cache;                // CACHE#: may be filled into a cache
-        logic         ack;                  // a write that needs the answer of WB/WT#
+        logic         wr, mio, dc;          // W/R#, M/IO#, D/C#
+        logic         burst;                // a line: CACHE# low
+        logic         lock, more;           // LOCK#; more cycles of the locked sequence follow
+        logic         scyc;                 // the sequence has a misaligned operand
+        logic         ack;                  // tell when it has ended; reads always do
         logic         pcd, pwt;
         logic [28:0]  addr;                 // quadword
         logic [7:0]   be;
         logic [255:0] data;                 // a single write uses bits 63:0
     } preq_t;
 
-    // Its answer: one quadword per clock, for a burst in the order of data sheet table 21
+    // Its answer: one quadword per transfer, for a burst in the order of data sheet table 21
     typedef struct packed {
         logic        v, last;
         logic [1:0]  qw;                    // which quadword of the line
-        logic        ken, wb;               // KEN# low and WB/WT# high at the first
+        logic        ken, wb;               // KEN# low and WB/WT# high, as they counted for this cycle
         logic [63:0] data;
+        logic        early;                 // at any time: KEN# of the running read is known to be low
     } prsp_t;
+
+    // Inquiry of another bus master, for one clock, and the answer in the same clock
+    typedef struct packed {
+        logic        v, inv;
+        logic [26:0] a;                     // line
+    } snoop_t;
+    typedef struct packed {
+        logic         hit, hitm;
+        logic [255:0] line;                 // valid with hitm; it has left the caches
+    } sreply_t;
 endpackage

@@ -104,7 +104,7 @@ module k6_dcache
     always_ff @(posedge clk) if (!rst_n) f_a <= m_a;
     always_comb begin
         assume (!s_we || s_state != INV);
-        assume (!(s_we && (m_set || m_put || clear)));
+        assume (!(s_we && (m_put || clear)));      // if both set a state, that of m_set stays
         assume (!m_put || (!m_idx && m_new != INV));
         assume (!m_set || m_new == INV || m_state != INV);
     end

@@ -6,6 +6,7 @@ module k6_fetch
 (
     input  logic             clk, rst_n,
     input  logic             pg, user,
+    input  logic             a20m,              // clear bit 20 of addresses
     input  logic [31:0]      base,              // of the code segment
     input  logic             cs_d,
     // Where to go on
@@ -70,7 +71,7 @@ module k6_fetch
     assign lpc   = lin[3:0];
     assign avail = n;
     assign fa    = lin + 32'(n);
-    assign pa    = {t.pfn, fa[11:3]};
+    assign pa    = {t.pfn & ~{11'd0, a20m, 8'd0}, fa[11:3]};
     assign i_a   = pa[28:2];
 
     // ---- Bytes of this clock ----

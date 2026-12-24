@@ -10,6 +10,7 @@ module k6_lsu
     input  logic               clk, rst_n, kill,
     // Mode
     input  logic               pg, wp, user, cd, nw,
+    input  logic               a20m,           // clear bit 20 of addresses
     input  logic [15:0][31:0]  base,           // segment bases
     // Stage 1
     input  logic               lu1_go, su1_go,
@@ -49,10 +50,12 @@ module k6_lsu
     output mesi_t              s_new,
     // Memory control
     input  logic               d_lock, d_rd,
+    input  logic               ordered,        // no write is on its way
     output logic               s_req, s_pcd, s_pwt, s_nofill,
     input  logic               s_done, s_wb, s_denied,
     output logic               l_req,
     output logic [28:0]        l_a,
+    output logic [7:0]         l_be,
     output logic               l_pcd, l_pwt,
     input  logic               l_v,
     input  logic [63:0]        l_data,
@@ -113,6 +116,7 @@ module k6_lsu
     always_comb begin
         now[0]  = pg ? tent[0] : {1'b0, tla[0], 5'b11100};
         now[1]  = pg ? tent[1] : {1'b0, tla[1], 5'b11100};
+        if (a20m) {now[1].pfn[8], now[0].pfn[8]} = 2'b00;
         good[0] = !pg || (thit[0] && allowed(tent[0], lu1_go ? lu1_op[35:32] == M_LDST : lwr));
         good[1] = !pg || (thit[1] && allowed(tent[1], 1'b1));
     end
@@ -229,6 +233,7 @@ module k6_lsu
         if (l_next) low <= lq >> {lla[2:0], 3'b000};
         if (lmiss) begin
             ma    <= d_la;
+            l_be  <= lbe;
             moff  <= lla[2:0];
             mpark <= !lcross;
             mpcd  <= pg && lt.pcd;
@@ -246,7 +251,7 @@ module k6_lsu
         s_req   = 1'b0;
         if (c2_v) begin
             if (s_state == EXC || s_state == MOD || (s_state == SHR && cd && nw)) begin
-                s_we    = !d_lock;
+                s_we    = !d_lock && ordered;
                 c2_done = s_we;
                 if (s_state == SHR) s_new = SHR;
             end else begin

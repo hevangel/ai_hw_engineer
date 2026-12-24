@@ -7,6 +7,7 @@ module k6_core
     input  logic              clk, rst_n,
     // Mode
     input  logic              pg, wp, cd, nw, pse, ci, user,
+    input  logic              a20m,              // clear bit 20 of addresses
     input  logic [31:0]       cr3,
     input  logic [7:0]        whcr,
     input  logic [15:0][31:0] base,
@@ -21,9 +22,9 @@ module k6_core
     output preq_t             preq,
     input  logic              p_ready,
     input  prsp_t             prsp,
-    input  logic              q_req, q_inv,      // snoop
-    input  logic [26:0]       q_a,
-    output logic              q_done, q_hit, q_hitm,
+    input  snoop_t            sn,
+    output sreply_t           sr,
+    input  logic              ordered,           // no write is on its way
     input  logic              f_req, f_wb,       // empty the caches, with or without writing back
     output logic              f_done,
     // Special registers
@@ -69,7 +70,7 @@ module k6_core
     logic [19:0]      w_page;
     tlbe_t            w_ent;
 
-    k6_fetch fetch (.clk, .rst_n, .pg, .user, .base(base[CS]), .cs_d, .restart(restart || start),
+    k6_fetch fetch (.clk, .rst_n, .pg, .a20m, .user, .base(base[CS]), .cs_d, .restart(restart || start),
         .restart_pc(start ? start_pc : restart_pc), .jump, .jump_pc(br_target), .ib, .ibp, .avail, .pc, .lpc, .fault,
         .fault_a, .fault_code, .used, .taken(go), .sa1, .sa2, .st_addr(st_a[16:2]), .smc(dec_smc), .c2_v, .c2_a,
         .quiet(idle), .i_a(i_fa), .i_use, .i_hit, .i_data, .i_pre, .c_req, .c_pcd, .c_pwt, .c_a, .c_busy, .c_v, .c_va,
@@ -116,18 +117,18 @@ module k6_core
     logic          d_hit, s_we, s_req, s_pcd, s_pwt, s_nofill, s_done, s_wb, s_denied, l_req, l_pcd, l_pwt, l_v;
     logic          d_lock, d_rd, fill_v;
     logic [63:0]   d_data, s_data, l_data;
-    logic [7:0]    s_be;
+    logic [7:0]    s_be, l_be;
     mesi_t         s_state, s_new, d_state, d_new;
     logic [26:0]   fill_a, d_a, d_adr, i_a;
     logic          s_sect, d_vic, d_idx, d_vl, d_sect, d_set, d_put, d_clear, i_mhit, i_sect, i_inv, i_put, i_clear;
     logic [9:0]    d_ix;
     logic [255:0]  d_line, fill;
-    k6_lsu lsu (.clk, .rst_n, .kill, .pg, .wp, .user, .cd, .nw, .base, .lu1_go, .su1_go, .lu1_op, .su1_op, .lu1_ea,
+    k6_lsu lsu (.clk, .rst_n, .kill, .a20m, .ordered, .pg, .wp, .user, .cd, .nw, .base, .lu1_go, .su1_go, .lu1_op, .su1_op, .lu1_ea,
         .su1_ea, .lu2_v, .lu2_wait, .lu2_safe, .lu2_skip, .lu2_done, .lu2_fault, .lu2_park, .lu2_data, .lu2_code, .lm_safe,
         .lm_done, .lm_data, .su2_v, .su2_ready, .su2_older, .su2_safe, .su2_data({32'd0, su2_data}), .su2_done,
         .su2_fault, .su2_info, .su2_code, .st_go, .st_adv, .st_a, .idle, .c2_v, .c2_a, .d_la, .d_hit, .d_data, .s_state,
         .s_we, .s_be, .s_data, .s_new, .d_lock, .d_rd, .s_req, .s_pcd, .s_pwt, .s_nofill, .s_done, .s_wb, .s_denied, .l_req,
-        .l_a, .l_pcd, .l_pwt, .l_v, .l_data, .fill_v, .fill_a, .w_req(w_req[0]), .w_wr, .w_la(w_la[0]), .w_done(w_done[0]),
+        .l_a, .l_be, .l_pcd, .l_pwt, .l_v, .l_data, .fill_v, .fill_a, .w_req(w_req[0]), .w_wr, .w_la(w_la[0]), .w_done(w_done[0]),
         .w_fault, .w_code, .w_ent, .tlb_flush, .tlb_inv, .tlb_la);
     k6_dcache dcache (.clk, .rst_n, .l_a(d_la), .l_hit(d_hit), .l_data(d_data), .s_a(c2_a), .s_state, .s_sect, .s_we, .s_be,
         .s_data, .s_new, .m_a(d_a), .m_vic(d_vic), .m_idx(d_idx), .m_vl(d_vl), .m_ix(d_ix), .m_state(d_state),
@@ -136,10 +137,10 @@ module k6_core
     k6_icache icache (.clk, .rst_n, .f_a(i_fa), .f_use(i_use), .f_hit(i_hit), .f_data(i_data), .f_pre(i_pre), .m_a(i_a),
         .m_hit(i_mhit), .m_sect(i_sect), .m_inv(i_inv), .m_put(i_put), .m_data(fill), .m_pre, .clear(i_clear));
     k6_mem mem (.clk, .rst_n, .cd, .wp, .pse, .ci, .cr3(cr3[31:12]), .cr3_pcd(cr3[4]), .cr3_pwt(cr3[3]), .whcr, .s_req,
-        .s_a(c2_a), .s_be, .s_data, .s_pcd, .s_pwt, .s_nofill, .s_state, .s_sect, .s_done, .s_wb, .s_denied, .l_req, .l_a,
+        .s_a(c2_a), .s_be, .s_data, .s_pcd, .s_pwt, .s_nofill, .s_state, .s_sect, .s_done, .s_wb, .s_denied, .l_req, .l_a, .l_be,
         .l_pcd, .l_pwt, .l_v, .l_data, .fill_v, .fill_a, .c_req, .c_a, .c_pcd, .c_pwt, .c_v, .c_va, .c_busy, .w_req, .w_la,
         .w_wr, .w_user({2{user}}), .w_done, .w_fault, .w_code, .w_page, .w_ent, .d_lock, .d_rd, .d_a, .d_vic, .d_idx,
         .d_vl, .d_ix, .d_state, .d_sect, .d_adr, .d_line, .d_set, .d_put, .d_clear, .d_new, .fill, .i_a,
-        .i_hit(i_mhit), .i_sect, .i_inv, .i_put, .i_clear, .i_pre(m_pre), .q_req, .q_inv, .q_a, .q_done, .q_hit, .q_hitm,
+        .i_hit(i_mhit), .i_sect, .i_inv, .i_put, .i_clear, .i_pre(m_pre), .sn, .sr,
         .f_req, .f_wb, .f_done, .p_v, .p(preq), .p_ready, .r(prsp));
 endmodule

@@ -1,6 +1,7 @@
 // Memory control of the K6: one state machine that does one job at a time for the
-// caches and TLBs, after US 5,960,463. Order: snoops, data writes, data reads,
-// code reads, page walks for data, page walks for code.
+// caches and TLBs, after US 5,960,463. Order: data writes, data reads, code
+// reads, page walks for data, page walks for code. Inquiries of other bus masters
+// do not wait for a job: they take one clock, in which the state machine stands still.
 //
 // It keeps each line out of one cache when the other takes it (DS 8.10), and
 // writes a cached page table entry back before it reads it from memory (DS, LOCK#).
@@ -27,6 +28,7 @@ module k6_mem
     // A load that missed
     input  logic          l_req,
     input  logic [28:0]   l_a,
+    input  logic [7:0]    l_be,
     input  logic          l_pcd, l_pwt,
     output logic          l_v,                 // its quadword
     output logic [63:0]   l_data,
@@ -66,10 +68,9 @@ module k6_mem
     input  logic          i_hit, i_sect,
     output logic          i_inv, i_put, i_clear,
     output pre_t [31:0]   i_pre,
-    // Snoops from the bus, and FLUSH#, WBINVD, INVD
-    input  logic          q_req, q_inv,
-    input  logic [26:0]   q_a,
-    output logic          q_done, q_hit, q_hitm,
+    // Inquiries, and FLUSH#, WBINVD, INVD
+    input  snoop_t        sn,
+    output sreply_t       sr,
     input  logic          f_req, f_wb,
     output logic          f_done,
     // Bus unit
@@ -79,13 +80,16 @@ module k6_mem
     input  prsp_t         r
 );
     typedef enum logic [3:0] {IDLE, SNOOP, FLUSH, WBACK, READ, DATA, EVICT, WRITE, ACK, CHECK, UPDATE, SCAN} st_t;
-    typedef enum logic [2:0] {J_STORE, J_ALLOC, J_LOAD, J_CODE, J_WALK, J_QUERY, J_FLUSH} job_t;
+    typedef enum logic [2:0] {J_STORE, J_ALLOC, J_LOAD, J_CODE, J_WALK, J_FLUSH} job_t;
     st_t          st;
     job_t         job;
     logic [28:0]  a;                           // quadword
+    logic [7:0]   be;
     logic         cache, pcd, pwt;
     logic         ken, wb, first;
     logic         second;                      // the other line of the code sector follows
+    logic         looked, asked, look;         // it is not in the data cache; it was requested
+    logic [1:0]   coming, gone, shared;        // lines of the sector that are being filled; inquiries hit them
     logic [255:0] fb, wbuf;
     logic [26:0]  wbuf_a;
     logic [9:0]   ix;
@@ -133,9 +137,10 @@ module k6_mem
         p       = '0;
         p_v     = 1'b0;
         p.addr  = a;
+        p.mio   = 1'b1;
+        p.dc    = job != J_CODE;
         p.pcd   = pcd;
         p.pwt   = pwt;
-        p.code  = job == J_CODE;
         p.be    = 8'hff;
         p.data  = wbuf;
         case (st)
@@ -143,18 +148,22 @@ module k6_mem
                 p_v     = 1'b1;
                 p.wr    = 1'b1;
                 p.burst = 1'b1;
-                p.cache = 1'b1;
                 p.addr  = {wbuf_a, 2'b00};
-                p.code  = 1'b0;
+                p.dc    = 1'b1;
                 p.pcd   = 1'b0;
                 p.pwt   = 1'b0;
             end
             READ: begin
                 p_v     = 1'b1;
                 p.burst = cache;
-                p.cache = cache;
                 p.lock  = job == J_WALK && upd;
-                if (!cache && job == J_WALK) p.be = a_hi ? 8'hf0 : 8'h0f;
+                p.more  = p.lock;
+                p.be    = job == J_WALK ? (a_hi ? 8'hf0 : 8'h0f) : be;
+            end
+            DATA: begin                        // the second code line, while the first one comes
+                p_v     = looked && !asked;
+                p.burst = 1'b1;
+                p.addr  = {a[28:3], 3'b100};
             end
             WRITE: begin
                 p_v    = 1'b1;
@@ -172,13 +181,32 @@ module k6_mem
             end
             default: ;
         endcase
+        if (cd) p.pcd = 1'b1;
     end
+
+    // ---- Inquiries ----
+    logic w_hit;                               // the line waits for the bus unit
+    assign w_hit  = st == WBACK && wbuf_a == sn.a;
+    always_comb begin
+        coming = 2'b00;
+        if (st != IDLE && cache && (job == J_LOAD || job == J_ALLOC || job == J_CODE)) begin
+            coming[a[2]] = 1'b1;
+            if (job == J_CODE && second) coming[1] = 1'b1;
+        end
+        if (sn.a[26:1] != a[28:3]) coming = 2'b00;
+    end
+    // ASSUMPTION: a line that is being filled counts as a hit
+    assign sr = '{d_state != INV || i_hit || w_hit || (coming[sn.a[0]] && !gone[sn.a[0]]),
+                  d_state == MOD || w_hit, w_hit ? wbuf : d_line};
+
     // ---- Caches ----
-    assign d_a     = a[28:2];
-    assign i_a     = a[28:2];
+    // The second code line can be asked for once KEN# of the first is known
+    assign look    = st == DATA && job == J_CODE && second && !looked && !sn.v && (r.early || (!first && ken));
+    assign d_a     = sn.v ? sn.a : {a[28:3], a[2] || look};
+    assign i_a     = sn.v ? sn.a : a[28:2];
     assign d_ix    = ix;
-    assign d_idx   = st == SCAN;
-    assign d_vic   = st == EVICT && job != J_CODE && !d_sect;
+    assign d_idx   = st == SCAN && !sn.v;
+    assign d_vic   = st == EVICT && job != J_CODE && !d_sect && !sn.v && !gone[a[2]];
     assign d_vl    = vl_q;
     assign fill_v  = (job == J_LOAD || job == J_ALLOC) && st != IDLE;
     assign fill_a  = a[28:2];
@@ -188,27 +216,35 @@ module k6_mem
         {d_lock, d_rd, d_set, d_put, d_clear} = '0;
         {i_inv, i_put, i_clear} = '0;
         d_new = INV;
-        case (st)
-            // A line leaves the data cache, or becomes shared
+        if (sn.v) begin
+            d_lock = 1'b1;
+            d_rd   = d_state == MOD;
+            d_set  = d_state != INV;
+            d_new  = sn.inv ? INV : SHR;
+            i_inv  = sn.inv;
+        end else case (st)
+            // A line leaves the data cache
             FLUSH: begin
                 d_lock = 1'b1;
                 d_rd   = d_state == MOD;
                 d_set  = d_state != INV;
-                d_new  = job == J_QUERY && !q_inv ? SHR : INV;
-                i_inv  = job == J_QUERY && q_inv;
+            end
+            DATA: if (look) begin
+                d_lock = 1'b1;
+                d_set  = d_state != INV && d_state != MOD;
             end
             SNOOP: begin
                 i_inv = 1'b1;
                 d_rd  = job == J_LOAD;
             end
-            EVICT: if (job == J_CODE) i_put = 1'b1;
-            else begin
+            EVICT: if (job == J_CODE) i_put = !gone[a[2]];
+            else if (!gone[a[2]]) begin
                 d_lock = 1'b1;
                 // A sector is replaced: its modified lines go first
                 d_rd   = d_vic;
                 d_set  = d_vic && d_state == MOD;
                 d_put  = !d_vic || (vl_q && !d_set);
-                if (d_put) d_new = pwt || !wb ? SHR : EXC;
+                if (d_put) d_new = pwt || !wb || shared[a[2]] ? SHR : EXC;
             end
             SCAN: begin
                 d_lock  = 1'b1;
@@ -230,42 +266,51 @@ module k6_mem
     end
 
     // ---- Answers ----
-    assign l_v      = job == J_LOAD && ((st == SNOOP && d_state != INV) || (st == DATA && r.v && first));
+    assign l_v      = job == J_LOAD && ((st == SNOOP && d_state != INV && !sn.v) || (st == DATA && r.v && first));
     assign l_data   = st == SNOOP ? d_line[64 * a[1:0] +: 64] : r.data;
     assign c_v      = job == J_CODE && st == DATA && r.v;
     assign c_va     = {a[28:2], r.qw};
     assign s_done   = job == J_STORE && ((st == WRITE && p_ready && s_state != SHR) || (st == ACK && r.v));
     assign s_wb     = r.wb && !s_pwt;
-    assign s_denied = job == J_ALLOC && st == DATA && r.v && r.last && !(first ? r.ken : ken);
+    assign s_denied = job == J_ALLOC && ((st == DATA && r.v && r.last && !(first ? r.ken : ken)) ||
+        (st == EVICT && gone[a[2]]));
     assign w_page   = la;
     assign w_code   = {user, wr, ent[0]};
     assign w_fault  = bad;
     assign w_done   = st == CHECK && (bad || ((leaf || ent_big) && !need_a && !need_d)) ? 2'b01 << who : 2'b00;
     assign w_ent    = '{ent_big, ent_big ? {ent[31:22], la[9:0]} : ent[31:12], ok_u, ok_w, ent[6], ent[4], ent[3]};
-    assign q_done   = job == J_QUERY && st == FLUSH;
-    assign q_hit    = d_state != INV || i_hit;
-    assign q_hitm   = d_state == MOD;
-    assign f_done   = st == SCAN && scan_end;
+    assign f_done   = st == SCAN && scan_end && !sn.v;
+
+    logic still;                               // these states use the ports of the caches
+    assign still = sn.v && (st inside {SNOOP, FLUSH, EVICT, SCAN});
 
     always_ff @(posedge clk) begin
-        case (st)
+        if (st == IDLE) begin
+            gone   <= 2'b00;
+            shared <= 2'b00;
+        end else if (sn.v)
+            for (int i = 0; i < 2; i++) if (coming[i] && sn.a[0] == (i != 0)) begin
+                if (sn.inv) gone[i] <= 1'b1;
+                shared[i] <= 1'b1;
+            end
+        if (!still) case (st)
             IDLE: begin
                 first  <= 1'b1;
                 leaf   <= 1'b0;
                 upd    <= 1'b0;
                 second <= 1'b0;
+                looked <= 1'b0;
+                asked  <= 1'b0;
+                be     <= 8'hff;
                 vl_q   <= 1'b0;
                 ix     <= '0;
                 if (f_req) begin
                     job <= J_FLUSH;
                     st  <= SCAN;
-                end else if (q_req) begin
-                    job <= J_QUERY;
-                    a   <= {q_a, 2'b00};
-                    st  <= FLUSH;
                 end else if (s_req) begin
                     job   <= alloc ? J_ALLOC : J_STORE;
                     a     <= s_a;
+                    be    <= s_be;
                     cache <= alloc;
                     pcd   <= s_pcd;
                     pwt   <= s_pwt;
@@ -273,6 +318,7 @@ module k6_mem
                 end else if (l_req) begin
                     job   <= J_LOAD;
                     a     <= l_a;
+                    be    <= l_be;
                     cache <= !cd && !ci && !l_pcd;
                     pcd   <= l_pcd;
                     pwt   <= l_pwt;
@@ -303,13 +349,12 @@ module k6_mem
                 if (job == J_CODE && first) second <= cache && !i_sect && !a[2];
                 wbuf   <= d_line;
                 wbuf_a <= d_adr;
-                st     <= d_state == MOD ? WBACK : job == J_QUERY ? IDLE : READ;
+                st     <= d_state == MOD ? WBACK : READ;
             end
-            WBACK: if (p_ready)
+            WBACK: if (p_ready || (sn.v && w_hit))
                 case (job)
                     J_CODE, J_WALK: st <= READ;
                     J_FLUSH: st <= SCAN;
-                    J_QUERY: st <= IDLE;
                     default: begin             // a store may have hit line 0 meanwhile
                         st   <= EVICT;
                         vl_q <= 1'b0;
@@ -319,22 +364,29 @@ module k6_mem
                 st    <= DATA;
                 first <= 1'b1;
             end
-            DATA: if (r.v) begin
-                fb[64 * r.qw +: 64] <= r.data;
-                first <= 1'b0;
-                if (first) {ken, wb} <= {r.ken, r.wb};
-                if (job == J_WALK) begin
-                    ent <= a_hi ? r.data[63:32] : r.data[31:0];
-                    st  <= upd ? UPDATE : CHECK;
-                end else if (r.last) st <= cache && (first ? r.ken : ken) ? EVICT : IDLE;
+            DATA: begin
+                if (look && d_state != MOD) looked <= 1'b1;
+                if (p_v && p_ready) asked <= 1'b1;
+                if (r.v) begin
+                    fb[64 * r.qw +: 64] <= r.data;
+                    first <= 1'b0;
+                    if (first) {ken, wb} <= {r.ken, r.wb};
+                    if (job == J_WALK) begin
+                        ent <= a_hi ? r.data[63:32] : r.data[31:0];
+                        st  <= upd ? UPDATE : CHECK;
+                    end else if (r.last) st <= cache && (first ? r.ken : ken) ? EVICT : IDLE;
+                end
             end
             EVICT: if (job == J_CODE) begin
                 a[2]   <= 1'b1;
                 a[1:0] <= 2'b00;
                 second <= 1'b0;
-                first  <= 1'b0;                // keeps `second` as it is
-                st     <= second ? FLUSH : IDLE;
-            end else if (d_set) begin
+                looked <= 1'b0;
+                asked  <= 1'b0;
+                first  <= asked;               // in FLUSH, 0 keeps `second` as it is
+                st     <= !second ? IDLE : asked ? DATA : looked ? READ : FLUSH;
+            end else if (gone[a[2]]) st <= IDLE;
+            else if (d_set) begin
                 wbuf   <= d_line;
                 wbuf_a <= d_adr;
                 st     <= WBACK;

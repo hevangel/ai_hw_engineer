@@ -172,6 +172,56 @@ The contract for `src/k6_fetch.sv`, `k6_icache.sv`, `k6_dcache.sv`, `k6_tlb.sv`,
 | On a match the store waits until its group is in row 5. The group retires, everything behind it is discarded, and fetching starts again behind it | SMC |
 | Fetches of a line are void while a store to it is on its way to memory | SMC claim 25 |
 
+## Bus unit and pins
+
+The contract for `src/k6_biu.sv` and `src/k6_pins.sv`. "Edge" is a rising edge of CLK.
+
+### Cycles
+
+| Rule | Source |
+| --- | --- |
+| Seven states: Idle, Address, Data, Data-NA# Requested, Pipeline Address, Pipeline Data, Transition. Two cycles at most are under way | DS 6.2, figure 44 |
+| ADS# lasts one clock. BRDY# or BRDYC# is sampled from the edge after the one that ends ADS# | DS 5.3, 5.11 |
+| Four transfers for a line fill or write-back, one for everything else, also for a read with CACHE# low if KEN# is high | DS 5.11, 5.31 |
+| Quadwords of a burst come in the order of DS table 21; a write-back starts at quadword 0 | DS 6.3 |
+| KEN# and WB/WT# are sampled at the first BRDY# or, if earlier, at NA# | DS 5.31, 5.52 |
+| NA# is sampled in each clock of a cycle in which BRDY# may be, except the first one after the ADS# of a second cycle. One clock is enough | DS 5.34 |
+| With NA#, the next ADS# may come at the next edge. Between a read and a write whose cycles overlap, in either order, the data bus rests for one clock (Transition) | DS 6.2, 5.17 |
+| Write data comes one clock after ADS# and changes after each BRDY# | DS 5.17 |
+| A misaligned operand takes two cycles, the lower bytes first | DS tables 20 and 22 |
+| M/IO#, D/C#, W/R#, CACHE# for each kind of cycle; BE# and A4 for special cycles | DS tables 18, 19, 24 |
+| Interrupt acknowledge: two locked reads of address 0 with BE# = EFh, then FEh | DS table 23 |
+| PCD = CR0.CD, or the PCD bit with paging on; PWT = the PWT bit with paging on. CACHE# is low for write-backs and for cacheable reads that are not locked | DS tables 27 to 29 |
+| LOCK# falls with the first ADS# of a sequence, rises at the last BRDY# of its last cycle, and is high for at least one clock before the next sequence | DS 5.32 |
+| SCYC is high in locked sequences with a misaligned operand | DS 5.41 |
+| BREQ is high with ADS# and while a cycle waits | DS 5.13 |
+
+### Other bus masters
+
+| Rule | Source |
+| --- | --- |
+| BOFF# stops all cycles at once, also against BRDY# in the same clock. All of them start again from their first transfer | DS 5.10 |
+| HOLD: the cycles under way and a locked sequence end, then HLDA rises one edge after the last BRDY#, or one edge after HOLD. It falls one edge after HOLD; ADS# may come with it | DS 5.25, 6.5 |
+| AHOLD takes only the address bus. Then only the write-back of an inquired line starts | DS 5.5 |
+| Floated from the edge at which BOFF# is sampled or HLDA rises: address, AP, BE#, data, DP, ADS#, ADSC#, CACHE#, D/C#, LOCK#, M/IO#, PCD, PWT, SCYC, W/R#. By AHOLD: address and AP | DS tables 15 and 16 |
+| EADS# is sampled from the second edge after AHOLD, BOFF# or HLDA; not at the edge after another EADS#, and not while HITM# is low | DS 5.19 |
+| HIT# and HITM# answer at the next edge. HIT# stays until the next inquiry, HITM# until one edge after the last BRDY# of the write-back | DS 5.23, 5.24 |
+| The write-back of the inquired line comes before every other cycle, also before those that BOFF# stopped, and with LOCK# low in a locked sequence | DS 6.5 |
+| A line that is being written back already is not written twice, although HITM# falls | DS 5.24 |
+| INV = 1 invalidates in both caches; INV = 0 makes a data line shared and leaves a code line | DS table 32 |
+| Parity is even. APCHK# answers one edge after EADS#, PCHK# one edge after BRDY#, for one clock; for bytes with BE# low, for all in a line fill, and not for the first interrupt acknowledge cycle | DS 5.7, 5.18, 5.37 |
+| EWBE# is sampled with the BRDY# of each write but write-backs, and of special cycles; if high, at each edge until it is low. As long, no store changes an exclusive or modified line | DS 5.20 |
+
+### Other pins
+
+| Rule | Source |
+| --- | --- |
+| While RESET is high BF2 to BF0, BRDYC# and FLUSH# are sampled; the last sample counts. They select the clock ratio, stronger drivers for A20 to A3, ADS#, HITM# and W/R#, and Tri-State Test mode | DS 7.1, 5.22, table 13 |
+| Tri-State Test mode floats every output but VCC2DET and TDO until the next RESET | DS 11.2 |
+| During RESET: address, AP, BE# and data float, the other outputs have the levels of DS table 25. HOLD, AHOLD and BOFF# work | DS 7.3, 5.5, 5.10, 5.26 |
+| NMI and INIT are remembered at a rising edge, FLUSH# and SMI# at a falling one, until they are taken. INIT drops a pending NMI, not FLUSH# and SMI#. INTR, STPCLK#, IGNNE# and A20M# count by level | DS 5.22 to 5.44, 7.4 |
+| A20M# clears bit 20 of each physical address before the caches are looked up; not for inquiries and write-backs | DS 5.1, 8.12 |
+
 ## Identification and reset
 
 | Item | Model 6 | Model 7 | Source |
@@ -218,6 +268,11 @@ part, before that milestone counts as done. What changes for the K6:
 | C14 | MEM keeps table walks away from the first-level cache, "because of the low probability of a hit". DS (LOCK#) flushes and invalidates the operand's line first | DS. Without that, a page table written by a program would stay unseen in the data cache |
 | C15 | DS 8.7 names two contents of the CCR: the page of every line fill, and the page of the last fill for a read miss | Every fill of the data cache; code fills leave it |
 | C16 | DS LOCK# lists all accesses to page tables as locked; MEM locks only the sequence that sets A or D | MEM |
+| C17 | DS 6.3 guarantees an idle clock between any two cycles. In DS figure 44 the state Data-NA# Requested goes to Address at once | The figure: none after NA# |
+| C18 | DS 6.3 and 6.6 name the flush acknowledge cycle before the write-backs, DS 5.22 after them and after the caches are empty | After them |
+| C19 | DS figure 44 samples NA# in every clock of the state Data, DS 5.34 not in the first clock after the ADS# of a second cycle | DS 5.34. A board that respects either sees no difference |
+| C20 | DS table 25 floats BE# during RESET, table 15 only by BOFF# and HLDA | Both |
+| C21 | In DS figure 44 the state Transition goes to Pipeline Address if NA# is sampled. DS 5.34 lets ADS# follow NA# one edge later at the earliest | At once if NA# came before the state Transition; else through Data-NA# Requested |
 | A1 | The PLL is outside the RTL, as in the K5 | |
 | A2 | Encodings that PAT leaves out: x87 and MMX operations, BSWAP, source size of MOVZX and MOVSX | Own, marked in `src/k6_pkg.sv`. PAT prints one code for sign and zero extension |
 | A3 | The contents of the microcode ROM are not published | Own microcode in the operation format of PAT |
@@ -241,6 +296,14 @@ part, before that milestone counts as done. What changes for the K6:
 | A21 | Reserved bits 21:12 of a 4-Mbyte directory entry | Ignored |
 | A22 | Another bus master takes a page away between the first and the locked read of its entry | The entry is written back unchanged, which ends the locked sequence; then the fault is raised |
 | A23 | Fetching ahead into a page whose A bit is clear, behind a branch that turns out otherwise | The tables are walked and A is set, as if the page had been used. D is never set this way |
+| A24 | Which cycles overlap | Reads and writes of memory, unless locked or caused by an inquiry. All others begin after an idle clock |
+| A25 | NA# while two cycles are under way | It asks for the third. KEN# and WB/WT# sampled with it belong to the second cycle |
+| A26 | An inquiry of a line that is being filled | HIT# falls. The data goes to those that wait for it; the line then stays out of the caches with INV = 1, and becomes shared with INV = 0 |
+| A27 | An inquiry of a modified line that has left the cache but not reached the bus | As in the cache: HITM# falls, and the line is written before every other cycle |
+| A28 | DS 5.20 tells what EWBE# delays, not what a write does that waits inside the processor | A store changes an exclusive or modified line only when no write to memory or I/O waits or runs any more. So writes leave in program order, as the BIOS guide says for K6 processors |
+| A29 | How soon a write-back follows HITM# | Two clocks, as in DS figure 56 |
+| A30 | Fetches ahead into the second line of a code sector | Asked for as soon as KEN# of the first line is known to be low, so that the two bursts can overlap (DS 8, "pipelined burst transaction") |
+| A31 | Asynchronous inputs | Sampled at two edges in a row before they count |
 
 ## Not modelled
 
