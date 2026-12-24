@@ -700,19 +700,25 @@ module k5_fpu
         end
         if (!rst_n) ov <= 0;
     end
-    logic isstore, abort, nost;
+    logic isstore, abort, nost, pre, rem;
+    logic [2:0] cc;
     always_comb begin
         isstore = oc.op == F_STS || oc.op == F_STD;
         // ASSUMPTION A17: an unmasked overflow or underflow on a store sets neither PE nor C1.
         nost = isstore && |(oex[4:3] & ~oc.mk[4:3]);     // nothing stored, so nothing was rounded either
-        abort = |(oex[2:0] & ~oc.mk[2:0]) || nost;
+        // Found before the operation, which then does not take place and sets no other flag.
+        // FLD of a single or double denormal loads its value nevertheless.
+        pre = |(oex[2:0] & ~oc.mk[2:0]) && !(oc.op == F_MOV && !oex[0]);
+        abort = pre || nost;
+        rem = pre && (oc.op == F_REM || oc.op == F_REM1);
+        cc = rem ? 3'b010 : o.cc;              // it only clears C2
         rl = '0; rh = '0;
         rl.v = ov; rl.tag = oc.tl; rl.fp = !o.raw;
         rh.v = ov; rh.tag = oc.th; rh.fp = !o.raw;
         {rh.d, rl.d} = of;
         if (o.raw) begin rl.d = {9'b0, o.rlo}; rh.d = {9'b0, o.rhi}; end
         rh.f = o.f; rl.f = o.f;
-        rh.fx = {abort, !oc.um, o.ccv, o.cc[2], o.cc[1], oc1 && !nost, o.cc[0], o.sf, oex[5] && !nost, oex[4:0]};
+        rh.fx = {abort, !oc.um, o.ccv && !rem, cc[2], cc[1], oc1 && !nost && (!pre || o.sf), cc[0], o.sf, oex[5] && !nost && !pre, oex[4:3] & {2{!pre}}, oex[2:0]};
         if (oc.op == F_IMUL || oc.op == F_UMUL) rh.fx = 0;
     end
 endmodule

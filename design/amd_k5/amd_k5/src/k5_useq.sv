@@ -169,7 +169,7 @@ module k5_useq
         two = c.op == 8'hd9 && (c.mrm == 8'hf4 || c.mrm == 8'hf2 || c.mrm == 8'hfb);     // FXTRACT, FPTAN, FSINCOS write two
         if (u.fpi || (u.unit == U_FPU && u.op == F_CLS)) begin
             o.ea = !filled(u.a); o.eb = !filled(u.b);
-            o.ed = (u.dst == 74 || u.dst == 75 || (two && (u.dst == 80 || u.dst == 81 || u.op == F_XEXP || u.op == F_CLS))) &&
+            o.ed = (u.dst == 74 || u.dst == 75 || (two && (u.dst == 80 || u.dst == 81 || u.op == F_XEXP || u.op == F_XSIG || u.op == F_CLS))) &&
                    filled(7'd74) && !(two && !filled(7'd80));
         end
         fs = c.fst;

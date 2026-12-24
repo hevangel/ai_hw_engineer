@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # All simulations except the PC board: system programs, pins, functional
 # redundancy checking, random programs against Unicorn, x87 against the host
-# processor, transcendental accuracy and instruction timing.
+# processor, transcendental accuracy, the protection cases and instruction timing.
 #
 #   run_sim.sh [SEEDS]     random programs of each kind (default 8)
 #
@@ -23,6 +23,7 @@ echo "--- building"
 pids=()
 OPT=-O2 build lockstep lockstep & pids+=($!)
 build timing lockstep -DK5_DEBUG & pids+=($!)
+build privilege privilege & pids+=($!)
 for pid in "${pids[@]}"; do wait "$pid"; done
 pids=()
 build pins pins -DK5_FAULTS & pids+=($!)
@@ -90,8 +91,18 @@ check() {   # name, text of a good result, command
     if "$@" > "$logs/$name.log" 2>&1 && grep -q -- "$good" "$logs/$name.log"; then echo "$name: $(tail -n 1 "$logs/$name.log")"
     else tail -n 20 "$logs/$name.log"; echo "$name: FAIL"; echo "$name" >> "$failed"; fi
 }
-check x87 "$((5 * seeds)) of $((5 * seeds)) programs match" "$PYTHON" tb/test_x87.py work/sim/lockstep/Vtb_k5 work/x87 1 $((5 * seeds)) --ops 40 --jobs "$JOBS"
+check x87 "$((5 * seeds)) of $((5 * seeds)) programs match" "$PYTHON" tb/test_x87.py work/sim/lockstep/Vtb_k5 work/x87 1 $((5 * seeds)) --ops 400 --jobs "$JOBS"
+check x87-short "$((50 * seeds)) of $((50 * seeds)) programs match" "$PYTHON" tb/test_x87.py work/sim/lockstep/Vtb_k5 work/x87 1001 $((50 * seeds)) --ops 40 --jobs "$JOBS"
+check x87-functions "$((50 * seeds)) of $((50 * seeds)) programs match" "$PYTHON" tb/test_x87.py work/sim/lockstep/Vtb_k5 work/x87 5001 $((50 * seeds)) --ops 40 --trans --jobs "$JOBS"
 check transcendentals ", 0 wrong" "$PYTHON" tb/test_trans.py work/sim/lockstep/Vtb_k5 work/trans 1 $((250 * seeds)) --jobs "$JOBS"
+# The protection cases of the 486 and Pentium cores
+cases=../../i486_reference/tb/privilege
+for random in "" 1 2; do
+    for module in "base32.s cases32" "base32.s cases_debug" "base16.s cases16" "base32.s casesp5"; do
+        set -- $module
+        K5_RANDOM=$random check "privilege-$2${random:+-random$random}" " 0 mismatch, 0 open" "$PYTHON" $cases/run_cases.py "work/privilege/$2" "$1" "$2" k5=work/sim/privilege/Vtb_k5:p5
+    done
+done
 check timing ", 0 unexpected" "$PYTHON" tb/test_timing.py work/sim/timing/Vtb_k5 work/timing
 [ ! -e "$failed" ] || { echo "FAIL: simulation: $(paste -sd " " "$failed")"; exit 1; }
 echo "PASS: simulation"

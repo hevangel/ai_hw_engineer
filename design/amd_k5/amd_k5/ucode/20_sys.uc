@@ -414,7 +414,8 @@ iretv:  ld.d T12, SS:[T13]{s}
         ld.d T9, SS:[T13+12]{s}
         ld.d T10, SS:[T13+16]{s}
         ld.d T5, SS:[T13+20]{s}
-        and T4, T4, #0xffff
+        mov T3, #0xffff
+        chk.LIM T4, T3
         mov T3, #3
         wrsr EFL, T6
         wrfl^ -, T6

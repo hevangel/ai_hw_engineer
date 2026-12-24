@@ -619,6 +619,17 @@ def k5fault():
     upf("user.super.store", [f"mov [{B + 4:#x}], eax"], 7, B + 4)
     upf("user.super.fetch", ["nop", f"jmp {B:#x}"], 5, B, at=None)
     p.check_mem("user.super.fetch.eip", EIP, B)
+    # IRETD to user mode at a supervisor line that a prefetch buffer still holds: its own or a neighbour
+    for i in range(4):
+        def enter():
+            line = (p.here & ~31) + 32 * i - 32
+            p.emit(f"push {DATA3 | 3:#x}", f"push {USTACK:#x}", "push 0x3002", f"push {CODE3 | 3:#x}", f"push {line:#x}", "iretd")
+            enter.line = line
+        p.emit("xor ebp, ebp", "mov cr2, ebp")
+        p.escape(enter)
+        p.raised(f"user.super.prefetched{i}", 14, 5, None)
+        cr2(f"user.super.prefetched{i}", enter.line)
+        p.check_mem(f"user.super.prefetched{i}.eip", EIP, enter.line)
     pte(B | 5)
     upf("user.ro.store", [f"mov eax, [{B + 4:#x}]", f"mov [{B + 4:#x}], eax"], 7, B + 4, at=1)
     pf("dir.np", f"mov eax, [{BIG + 0x10:#x}]", 0, BIG + 0x10)
@@ -659,6 +670,17 @@ def k5fault():
     p.fault("down.16.top", "mov eax, fs:[0xfffd]", 13)
     p.fault("down.16.low", "mov al, fs:[0x2fff]", 13)
     p.fault("down.16.high", "mov al, fs:[0x10000]", 13)
+    # An unmasked x87 exception that is found after the operation: the next waiting instruction reports it,
+    # also one that is ready to retire in the same clock. SDG 20007E sec. 3.4; CR0.NE = 1.
+    p.emit("mov eax, cr0", "mov edi, eax", "or eax, 0x20", "mov cr0, eax", f"mov dword ptr [{C + 16:#x}], 0x31f", f"mov dword ptr [{C + 20:#x}], 3")
+    for name, setup, op, status in (("div", ["fld1", f"fidiv dword ptr [{C + 20:#x}]", "fld1"], b"\xd8\xf1", 0xa0), ("sqrt", [f"fild dword ptr [{C + 20:#x}]"], b"\xd9\xfa", 0xa0),
+                                    ("sin", ["fld1"], b"\xd9\xfe", 0xa0), ("sincos", ["fld1"], b"\xd9\xfb", 0xa0), ("tan", ["fld1"], b"\xd9\xf2", 0xa0)):
+        for wait, second in enumerate((b"\x9b", b"\xd9\xe8", b"\xd9\xc9")):      # FWAIT, FLD1, FXCH
+            p.emit("fninit", *setup, "fnclex", f"fldcw [{C + 16:#x}]", "fnop")
+            p.fault(f"mf.{name}{wait}", op + second, 16, at=p.here + 20 + len(op))
+            p.emit("fnstsw ax", "and eax, 0xff", "fninit")
+            p.check(f"mf.{name}{wait}.status", "eax", status)
+    p.emit("mov cr0, edi")
     p.emit(f"mov eax, {DATA0:#x}", "mov es, ax", "mov fs, ax", "xor eax, eax", "mov cr4, eax")
     return p.build()
 

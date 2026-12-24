@@ -57,11 +57,17 @@ module k5_fround (
             eo = emin + 20'(n) - 20'sd63;
         end else if (r[66]) begin mo = 64'h8000000000000000; eo = e + 20'sd1; end
         ue = tiny && (pe || !umask);
-        if (tiny && !umask) eo = eo + WRAP;
-        oe = !zero && eo > emax;
+        // FSCALE can leave the range even after the adjustment by 24576: zero or infinity then.
+        if (tiny && !umask) begin
+            eo = eo + WRAP;
+            if (eo < emin) begin zero = 1; pe = 1; up = 0; end
+        end
+        oe = !zero && !(tiny && !umask) && eo > emax;
         if (oe) begin
-            if (!omask) eo = eo - WRAP;
-            else begin
+            if (!omask) begin
+                eo = eo - WRAP;
+                if (eo > emax) begin inf = 1; pe = 1; up = 1; end
+            end else begin
                 pe = 1;
                 inf = rc == 0 || (rc == 1 && s) || (rc == 2 && !s);
                 up = inf;

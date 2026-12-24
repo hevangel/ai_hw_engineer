@@ -19,6 +19,7 @@ module k5_rob
     output rs_t [1:0]   d_ls, d_fpu,
     input  logic [2:0]  c_alu0, c_alu1, c_bru, c_ls, c_fpu,
     input  logic        fpu_pop,
+    input  logic [15:0] fcw,
     // Results
     input  res_t [4:0]  res,
     input  logic [1:0][31:0] lsea,      // effective addresses of the load/store results
@@ -337,6 +338,7 @@ module k5_rob
     assign itf = fresh ? efl[8] : itfq;
     logic x_v; logic [4:0] x_vec; logic [15:0] x_err; logic [31:0] x_d; logic [7:0] x_mrm; logic [31:0] x_neip;  // fault at the head
     logic abortx, trapx, traceq;
+    logic fpgo, fpgon;                  // the current instruction has passed the check for pending x87 exceptions
     logic bn;
     logic [3:0] dbgn;
     logic [31:0] csrcn;
@@ -364,7 +366,7 @@ module k5_rob
         ret = 0; stop = pend || pwait; x_v = 0; x_vec = 0; x_err = 0; x_d = 0; x_mrm = 0; x_neip = 0; abortx = 0; trapx = 0; traceq = 0;
         do_flush = 0; do_ev = 0; stret = 0; we = 0; wa = 0; wd = 0; done = 0; eipv = 0; eipn = aeip; ceip = aeip; eipwn = eipw;
         iov = 0; ioin = 0; iop = 0; fpv = 0; fpop = 0; fpip = 0; fdv = 0; fda = 0; fdsn = 0; fxv = 0; fx = 0; fstv = 0; fstn = afst;
-        dr6bs = 0; dr6bd = 0; dr6set = 0; bn = bnd; dbgn = dbgacc; fpwait = 0; t_n = 0; t_f = '0; csrcn = aeip; brt = 0; fxchv = 0;
+        dr6bs = 0; dr6bd = 0; dr6set = 0; bn = bnd; dbgn = dbgacc; fpwait = 0; fpgon = fpgo; t_n = 0; t_f = '0; csrcn = aeip; brt = 0; fxchv = 0;
         afn = af; ufn = uf; grp = 0; k = 0;
         boundary = (bnd || shut) && !stop && !nkany && !nkset;
         // Interrupts, in priority order (TRM table 5-3)
@@ -396,7 +398,9 @@ module k5_rob
             k = 3'(i); grp = w_v[i];
             for (int j = i; j < 4; j++) if (grp && 3'(j) == k) begin
                 if (!w_rdy[j]) begin grp = 0; stop = 1; end
-                else if ((w[j].r.fpi || w[j].r.fpn) && fes && !ignne) begin
+                // An exception that this clock raises is reported in the next one.
+                else if ((w[j].r.fpi || w[j].r.fpn) && !fpgon && !ignne && fxv && (fx[5:0] & ~fcw[5:0]) != 0) begin grp = 0; stop = 1; end
+                else if ((w[j].r.fpi || w[j].r.fpn) && !fpgon && fes && !ignne) begin
                     grp = 0; stop = 1;
                     if (i == 0) begin if (cr0[5]) begin x_v = 1; x_vec = 16; end else fpwait = 1; end
                 end else if (w[j].fault) begin
@@ -425,6 +429,7 @@ module k5_rob
                     if (!abortx) afn = (afn & ~fmask({1'b0, w[j].r.fw[2:0]})) | (w[j].f & fmask({1'b0, w[j].r.fw[2:0]}));
                     dbgn = dbgn | w[j].dbg;
                     if (w[j].r.fpi) begin
+                        fpgon = 1;
                         fpv = 1; fpop = w[j].r.fop; fpip = w[j].r.eip;
                         if (w[j].r.unit == U_LD) begin fdv = 1; fda = w[j].ea; fdsn = seg[w[j].r.seg < 13 ? w[j].r.seg : 4'd0].sel; end
                         if (w[j].r.unit == U_FPU && w[j].r.op != F_FILL) begin fxv = 1; fx = w[j].fx; end
@@ -436,7 +441,7 @@ module k5_rob
                     end
                     bn = 0;
                     if (w[j].r.last || (abortx && 3'(j) == k)) begin
-                        csrcn = w[j].r.eip;
+                        csrcn = w[j].r.eip; fpgon = 0;
                         if (abortx) ceip = w[j].r.neip;
                         else if (w[j].r.unit == U_BRU && w[j].r.op inside {B_JCC, B_JMP, B_JMPR, B_JCXZ, B_LOOP, B_LOOPCC}) begin
                             ceip = w[j].d[31:0];
@@ -530,6 +535,7 @@ module k5_rob
         end
         // Retirement
         hd <= hd + 4'(ret);
+        fpgo <= fpgon && !do_ev;
         m = rc - 5'(ret) + 5'(q_pop);
         if (killq) m = {1'b0, bdist} + 5'd1 - 5'(ret);
         if (pend) m = 0;
@@ -560,7 +566,7 @@ module k5_rob
         // FERR# follows an unmasked exception once the next x87 instruction waits.
         if (fpwait || (x_v && x_vec == 16)) ferr <= 1; else if (!fes) ferr <= 0;
         if (!rst_n) begin
-            hd <= 0; rc <= 0; rf <= '0; af <= 0; uf <= 0; bnd <= 0; dbgacc <= 0; tbit <= 0; itfq <= 0; fresh <= 0;
+            hd <= 0; rc <= 0; fpgo <= 0; rf <= '0; af <= 0; uf <= 0; bnd <= 0; dbgacc <= 0; tbit <= 0; itfq <= 0; fresh <= 0;
             pend <= 1; pev <= 1; ev_addr <= UE_RESET; ev_mrm <= 0; ev_neip <= 32'hfff0; pwait <= 0; cop <= C_NONE; ferr <= 0;
             fz <= 8'hff; ftagc <= {8{2'b01}};
         end

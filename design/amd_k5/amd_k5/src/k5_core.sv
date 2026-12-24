@@ -121,7 +121,7 @@ module k5_core
     creqop_t cop;
     logic i_mc, t_mc;
     k5_rob reorder (.clk, .rst_n(prst_n), .q, .q_n, .q_pop, .empty(rob_empty), .srbusy, .d_alu0, .d_alu1, .d_bru, .d_ls, .d_fpu,
-                .c_alu0, .c_alu1, .c_bru, .c_ls, .c_fpu, .fpu_pop, .res, .lsea, .sdok, .nkset, .nktag, .old, .stret,
+                .c_alu0, .c_alu1, .c_bru, .c_ls, .c_fpu, .fpu_pop, .fcw, .res, .lsea, .sdok, .nkset, .nktag, .old, .stret,
                 .bad, .ubr_bad, .btag, .beip, .bfst, .kill, .flush, .flushx, .flush_eip, .flush_fst, .flush_arch, .ev, .ev_addr, .ev_mrm, .ev_neip,
                 .we, .wa, .wd, .eipwn, .eipv, .eipn, .done, .evload, .evvec, .everr, .evist, .evrf, .cr2v, .cr2n, .dr6set, .dr6bs, .dr6bd,
                 .iov, .ioin, .iop, .fpv, .fpop, .fpip, .fdv, .fda, .fdsn, .fxv, .fx, .fstv, .fstn, .ftagc, .r_esi, .r_ecx, .r_edi,

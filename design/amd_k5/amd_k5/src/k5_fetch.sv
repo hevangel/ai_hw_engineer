@@ -154,7 +154,8 @@ module k5_fetch
         logic [511:0] sb;
         logic oka;
         i0v = 0; i1v = 0; i0 = 0; i1 = 0;
-        for (int i = 0; i < 2; i++) if (pc[i].v) begin
+        // A supervisor line is asked for again at CPL 3: the memory unit reports the page fault.
+        for (int i = 0; i < 2; i++) if (pc[i].v && (!user || pc[i].us)) begin
             if (pc[i].la == pp[31:5]) begin i0v = 1; i0 = i[0]; end
             if (pc[i].la == pp[31:5] + 27'd1) begin i1v = 1; i1 = i[0]; end
         end

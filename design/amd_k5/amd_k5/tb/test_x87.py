@@ -4,7 +4,8 @@
 usage: test_x87.py BENCH WORK SEED [SEEDS] [--ops N] [--trans] [--jobs N]
 The same machine code runs as a 32-bit Linux program and from the K5's boot
 image. After each instruction the program logs the status word, and after
-every fourth one the complete state (FNSAVE). The host is a later x86
+every fourth one the complete state (FNSAVE). A third of them run with
+some exceptions unmasked, followed by the complete state. The host is a later x86
 processor: the instruction and data pointers and the opcode field are not
 compared, transcendental results may differ by one unit in the last place.
 """
@@ -84,6 +85,8 @@ class Gen:
         for _ in range(30): pool.append(("l", struct.pack("<I", ival(rng, 32))))
         for _ in range(30): pool.append(("w", struct.pack("<H", ival(rng, 16))))
         for _ in range(20): pool.append(("b", le(bcd(rng), 10)))
+        # Operands for which F2XM1 and FYL2XP1 are defined
+        for _ in range(20): pool.append(("r", struct.pack("<QH", rng.getrandbits(63) | 1 << 63, rng.getrandbits(1) << 15 | 0x3fff - rng.randrange(3, 70))))
         self.pool = {}
         for k, v in pool:
             self.pool.setdefault(k, []).append(DATA + len(self.data))
@@ -93,8 +96,12 @@ class Gen:
         for i in range(ops):
             if i % 16 == 0:
                 self.cw()
-            self.op()
-            if i % 4 == 3:
+            if rng.random() < .3:
+                self.unmasked()
+                continue
+            t = self.function()
+            self.op(t)
+            if t or i % 4 == 3:
                 self.save()
         self.save()
 
@@ -112,6 +119,27 @@ class Gen:
         v = 0x3f | self.rng.choice([0, 2, 3, 3, 3]) << 8 | self.rng.randrange(4) << 10
         self.emit(b"\x66\xc7\x05" + le(DATA + 0x8000, 4) + le(v, 2) + b"\xd9\x2d" + le(DATA + 0x8000, 4))
 
+    def function(self):
+        """A transcendental function for some of the operations"""
+        if not self.trans or self.rng.random() >= .06:
+            return None
+        t = bytes([0xd9, self.rng.choice([0xf0, 0xf1, 0xf2, 0xf3, 0xf9, 0xfb, 0xfe, 0xff])])
+        if t[1] in (0xf0, 0xf9):
+            self.emit(b"\xdd\xd8\xdb"); self.mem(5, "r")
+        return t
+
+    def unmasked(self):
+        """One instruction with some exceptions unmasked, and all that it leaves"""
+        t = self.function()
+        self.emit(b"\xdb\xe2")                                # FNCLEX
+        v = self.rng.getrandbits(6) | self.rng.choice([0, 2, 3, 3]) << 8 | self.rng.randrange(4) << 10
+        load = lambda v: b"\x66\xc7\x05" + le(DATA + 0x8000, 4) + le(v, 2) + b"\xd9\x2d" + le(DATA + 0x8000, 4)
+        self.emit(load(v))
+        self.op(t)
+        self.recs[-1] = self.recs[-1][:3] + (self.recs[-1][3] + f" cw {v:03x}",)
+        self.save()                                          # reloads the state with the exception pending
+        self.emit(b"\xdb\xe2" + load(0x33f | v & 0xc00))
+
     def save(self):
         self.emit(b"\xdd\x35" + le(self.log, 4) + b"\xdd\x25" + le(self.log, 4))
         self.note("fnsave", 108, "save")
@@ -120,12 +148,14 @@ class Gen:
         self.emit(bytes([op, 0x05 | reg << 3]) + le(self.log, 4))
         self.note(text, n, "mem")
 
-    def op(self):
+    def op(self, function=None):
         rng = self.rng
         mark = len(self.code)
-        k = rng.randrange(100)
+        k = rng.randrange(94)
         i = rng.randrange(8)
-        if k < 22:
+        if function:
+            self.emit(function); text = "trans " + function.hex()
+        elif k < 22:
             f, op, reg = rng.choice([("t", 0xdb, 5), ("d", 0xdd, 0), ("s", 0xd9, 0), ("q", 0xdf, 5), ("l", 0xdb, 0), ("w", 0xdf, 0), ("b", 0xdf, 4)])
             if rng.random() < .15: self.emit(b"\xdd\xc0" + bytes([]))      # free a register first
             self.emit(bytes([op])); self.mem(reg, f); text = "fld " + f
@@ -150,9 +180,6 @@ class Gen:
         elif k < 82:
             t = rng.choice([b"\xd9\xf6", b"\xd9\xf7", b"\xdd" + bytes([0xc0 + i]), b"\xdb\xe2", b"\xd9\xd0"])
             self.emit(t); text = "control " + t.hex()
-        elif self.trans and k < 88:
-            t = bytes([0xd9, rng.choice([0xf0, 0xf1, 0xf2, 0xf3, 0xf9, 0xfb, 0xfe, 0xff])])
-            self.emit(t); text = "trans " + t.hex()
         else:                                                   # stores
             op, reg, n = rng.choice([(0xd9, 2, 4), (0xd9, 3, 4), (0xdd, 2, 8), (0xdd, 3, 8), (0xdb, 7, 10), (0xdb, 2, 4), (0xdb, 3, 4), (0xdf, 2, 2), (0xdf, 3, 2),
                                      (0xdf, 7, 8), (0xdf, 6, 10), (0xd9, 6, 28), (0xd9, 7, 2)])
@@ -243,7 +270,9 @@ def run(args, seed):
             continue
         if trig and kind == "save":
             return seed, None                                    # the host reduces arguments with a 66-bit pi: see test_trans.py
-        if kind == "sw" and args.trans and text.startswith("trans") and not (h[0] ^ k[0]) & ~32 and not (h[1] ^ k[1]) & ~2:
+        # An exact result that the host calls inexact also differs in the summary bits when PE is unmasked.
+        es = 0x80 if (h[0] ^ k[0]) & 32 and " cw " in text and not int(text[-3:], 16) & 32 else 0
+        if kind == "sw" and args.trans and text.startswith("trans") and not (h[0] ^ k[0]) & ~(32 | es) and not (h[1] ^ k[1]) & ~(2 | es):
             return seed, None                                    # rounding direction and exactness of a transcendental
         if kind in ("env", "save"):
             hh, kk = bytearray(h), bytearray(k)
@@ -271,7 +300,7 @@ def main():
         for seed, err in ex.map(lambda s: run(args, s), range(args.seed, args.seed + args.seeds)):
             if err:
                 bad += 1
-                if bad <= 12: print(f"seed {seed}: {err}"[:420])
+                if bad <= 40: print(f"seed {seed}: {err}"[:420])
     print(f"{args.seeds - bad} of {args.seeds} programs match, {args.seeds * args.ops} x87 instructions")
     return bad != 0
 
