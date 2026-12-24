@@ -18,10 +18,18 @@ package k6_pkg;
     // RegOp types
     localparam logic [5:0] R_ADD = 6'h00, R_MOV = 6'h02, R_ADC = 6'h04, R_SBB = 6'h06,
         R_AND = 6'h08, R_SUB = 6'h0a, R_XOR = 6'h0c,
-        R_SLL = 6'h10, R_SRL = 6'h12, R_SRA = 6'h1a,
-        R_SEXT = 6'h22, R_ZEXT = 6'h23, // the patent prints 22h for both
-        R_BSWAP = 6'h36,                // own; EXT of R_SEXT and R_ZEXT: source size, own
-        R_RDSEG = 6'h30;                // RDxxx; EXT selects the segment register
+        R_SLL = 6'h10, R_SRL = 6'h12, R_SLC = 6'h14, R_SRC = 6'h16, R_SRA = 6'h1a,
+        R_SLD = 6'h1c, R_RLD = 6'h1d, R_SRD = 6'h1e, R_RRD = 6'h1f, // own: bit 0 rotates one operand
+        R_SEXT = 6'h22, R_ZEXT = 6'h23, // the patent prints 22h for both; EXT: source size, own
+        R_RDFLGS = 6'h24, R_MOVCC = 6'h26,
+        R_MUL1S = 6'h28, R_MUL1U = 6'h29, R_MULEH = 6'h2a, R_MULEL = 6'h2b,
+        R_DIV1 = 6'h2c, R_DIV2 = 6'h2d, R_DIVER = 6'h2e, R_DIVEQ = 6'h2f,
+        R_RDSEG = 6'h30,                // RDxxx; EXT selects the special register
+        // Own, in codes that the patent leaves blank: byte swap, load of the
+        // extension register, decimal adjustments
+        R_BSWAP = 6'h32, R_WRX = 6'h33, R_DAA = 6'h34, R_DAS = 6'h35, R_AAA = 6'h36, R_AAS = 6'h37,
+        R_WRSR = 6'h3a,                 // WRxxx; with SS it is WRFLG
+        R_WRIP = 6'h3e;
 
     // LdStOp types
     localparam logic [3:0] M_LD = 4'h0, M_LDF = 4'h1, M_LDST = 4'h2, M_LDM = 4'h3,
@@ -85,6 +93,178 @@ package k6_pkg;
     endfunction
 
     localparam op_t NOOP = {ID_LIMM, 16'd0, 4'd15, 16'd0, 32'd0};
+
+    // ---- Scheduler ----
+
+    // Execution classes: {executes in, register unit, any of the two}
+    localparam logic [2:0] K_NONE = 3'b000, K_LU = 3'b010, K_SU = 3'b100, K_ST = 3'b101,
+        K_X = 3'b110, K_XY = 3'b111;
+
+    // State of an operation, a growing field of ones
+    localparam logic [3:0] S_WAIT = 4'b0000, S_0 = 4'b0001, S_1 = 4'b0011, S_2 = 4'b0111, S_DONE = 4'b1111;
+
+    // Status flags and their groups in StatMod: {OF SF ZF AF PF CF EZF ECF}
+    typedef struct packed {
+        logic of, sf, zf, af, pf, cf, ezf, ecf;
+    } stat_t;
+
+    function automatic stat_t stat_mask(logic [3:0] g);
+        return '{g[2], g[1], g[1], g[1], g[1], g[0], g[3], g[3]};
+    endfunction
+
+    // One of the 24 entries
+    typedef struct packed {
+        logic [2:0]  typ;
+        logic [37:0] op;
+        logic [4:0]  src1, src2, srcst, dst;
+        logic [2:0]  bm1, bm2, bmst, dbm;   // bytes 31:16, 15:8, 7:0
+        logic [3:0]  state;
+        logic        x;                     // issued to unit X
+        logic [31:0] val;                   // immediate or displacement, then the result
+        logic [3:0]  smod;
+        stat_t       sval;
+        logic        fault;                 // val holds the reason
+        logic        wrong;                 // branch resolved: not as predicted
+    } ent_t;
+
+    // Fields for a group of four entries
+    typedef struct packed {
+        logic        v;
+        logic        emc;                   // from the ROM
+        logic [3:0]  second;
+        logic [1:0]  count;
+        logic [3:0]  ilen0;
+        logic [31:0] ipc;
+    } quad_t;
+
+    // Byte operands name AH to BH as 4 to 7
+    function automatic logic [4:0] reg_num(logic byt, logic [4:0] r);
+        return byt && r != T0 ? r & 5'b11011 : r;
+    endfunction
+
+    function automatic logic [2:0] marks(logic [1:0] size, logic [4:0] r);
+        if (r == T0) return 3'b000;
+        return size == B1 ? (r[2] ? 3'b010 : 3'b001) : size == B2 ? 3'b011 : 3'b111;
+    endfunction
+
+    function automatic logic is_ccdep(ent_t e);
+        return e.typ[2:1] == 2'b11 && e.op[33:32] == 2'b01;
+    endfunction
+
+    function automatic logic is_nonab(ent_t e);
+        return e.typ[2:1] == 2'b11 && e.op[35:32] == 4'b1110;
+    endfunction
+
+    function automatic logic is_wrip(ent_t e);
+        return e.typ[2:1] == 2'b11 && e.op[35:31] == 5'b11111;
+    endfunction
+
+    function automatic logic is_branch(ent_t e);
+        return e.op[37:31] == {ID_SPEC, 4'b0000};
+    endfunction
+
+    // Flag groups that a condition reads
+    function automatic logic [3:0] cc_groups(logic [4:0] cc);
+        unique case (cc[4:1])
+            4'd0: return 4'b0000;
+            4'd1, 4'd2, 4'd4, 4'd5, 4'd6: return 4'b1000;
+            4'd3, 4'd7: return 4'b1010;
+            4'd8: return 4'b0100;
+            4'd9: return 4'b0001;
+            4'd10, 4'd12, 4'd13: return 4'b0010;
+            4'd11: return 4'b0011;
+            4'd14, 4'd15: return 4'b0110;
+        endcase
+    endfunction
+
+    // `stop`: an interrupt or trap waits, which ends the loops of string instructions
+    function automatic logic cc_true(logic [4:0] cc, stat_t s, logic stop);
+        logic t;
+        unique case (cc[4:1])
+            4'd0: t = 1'b1;
+            4'd1: t = s.ecf;
+            4'd2: t = s.ezf;
+            4'd3: return s.ezf || (cc[0] ^ !s.zf);
+            4'd4, 4'd5: t = !s.ezf && !stop;
+            4'd6: t = !s.ecf && !stop;
+            4'd7: return !s.ezf && !stop && (cc[0] ^ s.zf);
+            4'd8: t = s.of;
+            4'd9: t = s.cf;
+            4'd10: t = s.zf;
+            4'd11: t = s.cf || s.zf;
+            4'd12: t = s.sf;
+            4'd13: t = s.pf;
+            4'd14: t = s.sf ^ s.of;
+            4'd15: t = (s.sf ^ s.of) || s.zf;
+        endcase
+        return t ^ cc[0];
+    endfunction
+
+    // An operation as it enters the scheduler. A branch operation asks whether the
+    // prediction was right, so its condition turns around with `untaken`.
+    // `alt`: where execution goes on after a wrong one
+    function automatic ent_t new_entry(op_t o, logic v, logic [31:0] alt, logic untaken);
+        logic [37:0] op;
+        logic [1:0]  dsz;
+        logic        byt, ext;
+        ent_t e;
+        op    = o.op;
+        dsz   = op[23:22];
+        byt   = dsz == B1;
+        e     = '0;
+        e.op  = op;
+        e.val = o.val;
+        e.state = S_DONE;
+        e.src1 = T0; e.src2 = T0; e.srcst = T0; e.dst = T0;
+        if (op[37:36] == ID_REG) begin
+            ext     = op[35:31] == R_SEXT[5:1];                 // the source has its own size
+            e.typ   = op[25] ? K_X : K_XY;
+            e.state = S_WAIT;
+            e.src1  = reg_num(byt, op[16:12]);
+            e.bm1   = marks(dsz, op[16:12]);
+            if (!op[8]) begin
+                e.src2 = reg_num(ext ? !op[26] : byt, op[4:0]);
+                e.bm2  = marks(ext ? {1'b0, op[26]} : dsz, op[4:0]);
+            end else if (!op[10]) e.val = {{24{op[7]}}, op[7:0]};
+            e.dst  = reg_num(byt, op[21:17]);
+            e.dbm  = marks(dsz, op[21:17]);
+            if (op[9]) e.smod = op[29:26];
+        end else if (op[37:36] == ID_LDST) begin
+            e.typ   = !op[35] ? K_LU : op[35:32] == M_LEA ? K_SU : K_ST;
+            e.state = S_WAIT;
+            e.src1  = {1'b0, op[15:12]};
+            e.src2  = {1'b0, op[3:0]};
+            e.bm1   = marks(op[25:24], e.src1);
+            e.bm2   = marks(op[25:24], e.src2);
+            if (!op[16]) e.val = {{24{op[11]}}, op[11:4]};
+            if (e.typ == K_ST) begin
+                e.srcst = reg_num(byt, op[21:17]);
+                e.bmst  = marks(dsz, op[21:17]);
+            end else begin
+                e.dst = reg_num(byt, op[21:17]);
+                e.dbm = marks(dsz, op[21:17]);
+            end
+            if (op[35:32] == M_STUPD) begin
+                e.dst = e.src1;
+                e.dbm = marks(op[25:24], e.src1);
+            end
+        end else if (op[37:36] == ID_LIMM) begin
+            e.dst = {1'b0, op[19:16]};
+            e.dbm = marks(B4, e.dst);
+        end else if (op[37:31] == {ID_SPEC, 4'b0000}) begin
+            e.state = S_WAIT;
+            e.val   = alt;
+            e.op[26] = op[26] ^ untaken;
+        end else begin                                          // LDK
+            e.dst = reg_num(byt, op[21:17]);
+            e.dbm = marks(dsz, op[21:17]);
+            if (byt && op[21:17] != T0 && op[19]) e.val = {16'd0, o.val[7:0], 8'd0};
+        end
+        if (!v) begin
+            e.typ = K_NONE; e.state = S_DONE; e.dbm = 3'd0; e.smod = 4'd0; e.op = NOOP.op;
+        end
+        return e;
+    endfunction
 
     // Five predecode bits per byte: distance to the next instruction (0: not a
     // short decodable start), length depends on the D bit, has a mod r/m byte

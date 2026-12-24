@@ -1,0 +1,129 @@
+// Decoders and execution engine without caches: the C++ side supplies code,
+// predicts branches at random and models the data memory. Groups of operations
+// can also be fed directly.
+module tb_exec
+    import k6_pkg::*;
+(
+    input  logic              clk, rst_n,
+    // x86 code: a 128-byte window and the offset of the next byte
+    input  logic              x86,
+    input  logic [127:0][7:0] mem,
+    input  logic [6:0]        at,
+    input  logic [4:0]        avail,
+    input  logic [31:0]       pc,
+    input  logic              cs_d, ss_b, df, single, taken,
+    output logic              fetched, vector,      // a group was taken; the decoder needs the ROM
+    output logic [3:0]        used,
+    output logic [31:0]       next_pc,
+    // Operations
+    input  logic              raw_v, raw_emc,
+    input  logic [3:0][37:0]  raw_op,
+    input  logic [3:0][31:0]  raw_val,
+    input  logic [31:0]       raw_ipc, raw_alt,
+    output logic              ready,
+    // Memory
+    output logic              lu2_v, su2_v, su2_ready, su2_older, lu2_wait,
+    output logic [2:0]        lu2_skip,
+    output logic [37:0]       lu2_op, su2_op,
+    output logic [31:0]       lu2_ea, su2_ea, su2_data,
+    input  logic              lu2_done, lu2_fault, su2_done, su2_fault,
+    input  logic [31:0]       lu2_data, su2_info,
+    output logic [3:0]        sr_num,
+    input  logic [31:0]       sr_rdata,
+    output logic              sr_we,
+    output logic [31:0]       sr_wdata,
+    input  logic              stop,
+    // Results
+    output logic              restart, kill, commit, exc_v,
+    output logic [31:0]       restart_pc, commit_ipc, exc_pc, exc_info,
+    output logic [1:0]        commit_n,
+    output logic [2:0]        st_commit,
+    output logic [7:0]        flags,
+    output logic              busy,
+    // State of the test
+    input  logic              set,                  // load the registers
+    input  logic [23:0][31:0] set_regs,
+    input  logic [7:0]        set_flags,
+    output logic [23:0][31:0] regs,
+    // Stages: for each entry, address and slot of the operation and
+    // {issue X, issue Y, issue other, unit X} and state
+    output logic [23:0][31:0] t_ipc,
+    output logic [23:0][7:0]  t_stage,
+    output logic               from4,
+output logic [23:0]       t_v
+);
+    pre_t [127:0]     p;
+    logic [15:0][7:0] ib;
+    pre_t [15:0]      ibp;
+    op_t [3:0]        ops, d_ops;
+    exc_t             x;
+    quad_t            quad;
+    stat_t            f;
+    logic             d_valid, branch, in_v, take_x86;
+    logic [3:0]       d_used, ilen0, second;
+    logic [1:0]       count;
+    logic [31:0]      ipc, br_seq, br_target;
+
+    for (genvar q = 0; q < 16; q++) begin : pd
+        logic [1:0][7:0] next;
+        if (q % 4 == 3) assign next = 16'hffff;
+        else assign next = mem[8*q+8 +: 2];
+        k6_predecode u (.b(mem[8*q +: 8]), .next, .last(q % 4 == 3), .pre(p[8*q +: 8]));
+    end
+    always_comb
+        for (int i = 0; i < 16; i++) begin
+            logic [6:0] a;
+            a = at + 7'(i);
+            ib[a[3:0]]  = 5'(i) < avail ? mem[a] : 8'hf0 ^ 8'(i * 7);
+            ibp[a[3:0]] = 5'(i) < avail ? p[a] : 5'h1f;
+        end
+    k6_decode dec (.clk, .rst_n, .ib, .ibp, .avail(x86 ? avail : 5'd0), .pc, .lpc(at[3:0]), .fetch_fault(1'b0), .cs_d,
+        .ss_b, .eflags_df(df), .single, .fpu_na(1'b0), .mmx_ud(1'b0), .fpu_err(1'b0),
+        .ras_top(32'd0), .flush(restart || set), .ready(ready || vector), .valid(d_valid), .ops(d_ops), .second, .count,
+        .used(d_used), .ilen0, .ipc, .branch, .is_call(), .br_seq, .br_target, .vector, .exc(x), .v_two(),
+        .v_op(), .v_modrm(), .v_rep(), .v_lock(), .v_env(), .v_seg());
+
+    logic uncond;
+    assign uncond  = d_ops[0].op[37:26] == {ID_SPEC, 4'd0, CC_TRUE} || d_ops[1].op[37:26] == {ID_SPEC, 4'd0, CC_TRUE} ||
+        d_ops[2].op[37:26] == {ID_SPEC, 4'd0, CC_TRUE} || d_ops[3].op[37:26] == {ID_SPEC, 4'd0, CC_TRUE};
+    logic call, go_taken;                           // CALL has no branch operation
+    assign call     = branch && !has_brcond(d_ops);
+    assign go_taken = taken || call || uncond;
+    function automatic logic has_brcond(op_t [3:0] o);
+        has_brcond = 1'b0;
+        for (int i = 0; i < 4; i++) if (o[i].op[37:31] == {ID_SPEC, 4'd0}) has_brcond = 1'b1;
+    endfunction
+
+    assign take_x86 = x86 && d_valid && !vector;
+    assign in_v     = !restart && (take_x86 || raw_v);
+    assign ops      = x86 ? d_ops : raw;
+    op_t [3:0] raw;
+    for (genvar i = 0; i < 4; i++) assign raw[i] = {raw_op[i], raw_val[i]};
+    assign quad     = x86 ? '{1'b1, 1'b0, second, count, ilen0, ipc} : '{1'b1, raw_emc, 4'd0, 2'd1, 4'd1, raw_ipc};
+    assign fetched  = in_v && ready;
+    assign used     = restart ? 4'd0 : d_valid ? (fetched ? d_used : 4'd0) : d_used;
+    assign next_pc  = branch && d_valid ? (go_taken ? br_target : br_seq) : pc + 32'(used);
+
+    k6_exec dut (.clk, .rst_n, .in_v, .in_ops(ops), .in_quad(quad),
+        .in_alt(x86 ? (go_taken ? br_seq : br_target) : raw_alt), .in_untaken(x86 && branch && !go_taken), .ready, .lu2_v, .su2_v, .su2_ready, .su2_older,
+        .lu2_wait, .lu2_skip, .lu2_op, .su2_op, .lu2_ea, .su2_ea, .su2_data, .lu2_done, .lu2_fault, .su2_done,
+        .su2_fault, .lu2_data, .su2_info, .sr_num, .sr_rdata, .sr_we, .sr_wdata, .stop, .restart, .kill, .commit,
+        .exc_v, .restart_pc, .commit_ipc, .exc_pc, .exc_info, .commit_n, .st_commit, .flags(f));
+    assign flags = f;
+    always_comb begin
+        busy = 1'b0;
+        for (int r = 0; r < 6; r++) busy |= dut.sched.q[r].v;
+        from4 = dut.sched.from4;
+        for (int i = 0; i < 24; i++) begin
+            regs[i]    = dut.regs.r[i];
+            t_ipc[i]   = {dut.sched.q[i / 4].ipc[29:0], 2'(3 - i % 4)};
+            t_v[i]     = dut.sched.q[i / 4].v;
+            t_stage[i] = {dut.sched.ix[i], dut.sched.iy[i], dut.sched.il[i] | dut.sched.is[i], dut.sched.e[i].x,
+                          dut.sched.e[i].state};
+        end
+    end
+    always_ff @(posedge clk) if (set) begin
+        for (int i = 0; i < 24; i++) dut.regs.r[i] <= set_regs[i];
+        dut.sched.flags <= set_flags;
+    end
+endmodule

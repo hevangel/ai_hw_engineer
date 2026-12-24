@@ -10,6 +10,7 @@
 | ID | [20734N](https://www.ardent-tool.com/CPU/docs/AMD/recognition/20734n.pdf), Processor Recognition, August 1999 |
 | SYS | [21086C](https://www.ardent-tool.com/CPU/docs/AMD/21086.pdf), SYSCALL and SYSRET, May 1998 |
 | PAT | [US 5,926,642](https://patents.google.com/patent/US5926642A/en), RISC86 Instruction Set, by J. G. Favor of AMD. It describes the core in detail. Where its sizes differ from DS (three short decoders, eight return addresses), DS holds |
+| SCH | [US 6,195,744](https://patents.google.com/patent/US6195744B1/en), Unified multi-function operation scheduler, by J. G. Favor and others of AMD. The same scheduler with its logic equations (tables B.1 to B.62) |
 | MPR | [Microprocessor Report 10-14](https://www.cecs.uci.edu/~papers/mpr/MPR/ARTICLES/101406.PDF), 28 October 1996 |
 
 ## Differences from the K5
@@ -57,7 +58,7 @@ The K6 has six pipeline stages (DS 2.2). This table is the contract for the RTL.
 | Vector decoder | First group from logic, the others from ROM; also exceptions and interrupts | DS 2.4 |
 | Instruction classes | Decode type and operations of every opcode as printed | DS tables 10 to 12 |
 | Scheduler | 24 operations; issues up to six per clock: load, store, X or MMX, Y, x87, branch; retires up to four, x86 instructions in order | DS 2.5 |
-| Integer Y | An operation that has to wait more than a clock leaves unit Y and is issued again, to X if that is free | OPT table 2, note 5 |
+| Bumping | An operation in stage 0 of unit X or Y whose source is not issued yet goes back to waiting and is issued again, to any free unit | OPT table 2, note 5; SCH table B.43 |
 | Load unit | Two clocks; hits pass an earlier miss; data comes from the store queue without delay | OPT ch. 3 |
 | Store unit | Address, then data; also LEA and the ESP update of PUSH, one clock | OPT ch. 3 |
 | Store queue | Seven entries of up to 64 bits | OPT ch. 3 |
@@ -81,6 +82,28 @@ case for each.
 | LOCK, and REP with a string instruction, force a vector decode | PAT |
 | The vector decoder passes the immediate in t2, displacement in t1, address in t6 and the next EIP in t7 | PAT |
 | Branch history: 8192 two-bit counters, indexed by four address bits and the last nine directions | PAT |
+
+## Scheduler and integer units
+
+The contract for `src/k6_sched.sv`, `k6_operand.sv`, `k6_rux.sv` and `k6_ruy.sv`.
+
+| Rule | Source |
+| --- | --- |
+| Six rows of four entries. Groups enter row 0, move down one row per clock if the next is free, and retire from row 5 | SCH |
+| Each clock the oldest waiting load, store and register operation, and the next one that unit Y can run, are issued without a look at their operands | SCH tables B.29, B.30 |
+| Operands are fetched one clock later, in stage 0, from the youngest older operation that writes the register, from a result bus, or from the register file | SCH tables B.34 to B.45 |
+| If that operation does not write all needed bytes, the reader waits until the register file has them | SCH, "Commitment to the register file" |
+| Registers are written by an operation as soon as all older ones are finished: from row 5, or from row 4 if row 5 has nothing left to write | SCH table B.53 |
+| Store data is fetched in stage 2 of the store | SCH table B.46 |
+| Loads take stages 1 and 2, LEA and the address of a store stage 1. A load waits in stage 2 for the addresses of older stores | OPT ch. 3, SCH table B.40 |
+| Operations that read flags get them in row 3, one clock after the operation that sets them. Their group moves on once they have the flags | SCH tables B.48, B.49 |
+| Writes of special registers cannot be undone; they execute in row 4 | SCH table B.51 |
+| Branches are resolved in row 4. After a wrong prediction the decoders start again at once, but the new operations wait until the branch reaches row 5 and everything behind it is discarded | SCH tables B.50, B.61 |
+| Microcode groups: one flag reader, no flag writer before it; one branch, no flag writer behind it, no special register write beside it; one special register write | SCH, "Status flags" |
+
+Rules for microcode that follow from this and are not printed: no special
+register write before a flag reader in one group; no operation bound to unit X
+before a flag reader that needs bytes of two writers, one of them in the group.
 
 ## Identification and reset
 
@@ -122,11 +145,21 @@ part, before that milestone counts as done. What changes for the K6:
 | C8 | LEA: "load, alu" in both tables, but the store unit in DS 2.6 and OPT table 1 | One store unit operation |
 | C9 | CMP register, imm8: long with "load, alu", as for memory | Long, one alu operation; there is nothing to load |
 | C10 | x87 rows: FLDENV as short with two operations although it reads 28 bytes; FIST and FISTP with a load; FLD ST(i) and FLD1 with a load; FST ST(i) as a store | FLDENV is vector decoded; FIST converts, then stores; the register forms are one float operation |
+| C11 | OPT table 4, clocks 7 to 11: two stores share stage 2 in clock 8, and LEA is in stage 1 in the clock in which its operand is computed. OPT ch. 3 allows neither | The text and the other rows: LEA ends one clock later than printed, and so does the MOV that needs it |
+| C12 | SCH table B.43 does not bump an operation that waits for an address in stage 0; OPT table 4 (MOV EDI,EBX, clock 8) does | It is bumped if the address waits too |
+| C13 | SCH writes the results of a group one by one, whatever instruction they belong to. That is safe if memory operations come first, as in the printed "load, store, alu" of POP to memory. POP ESP here adds first, so that the loaded value wins | A result waits until the later memory operations of the same instruction are finished. Groups from the ROM must be in a safe order |
 | A1 | The PLL is outside the RTL, as in the K5 | |
 | A2 | Encodings that PAT leaves out: x87 and MMX operations, BSWAP, source size of MOVZX and MOVSX | Own, marked in `src/k6_pkg.sv`. PAT prints one code for sign and zero extension |
 | A3 | The contents of the microcode ROM are not published | Own microcode in the operation format of PAT |
 | A4 | How a short operation gets a 32-bit displacement and immediate. PAT puts them in extra LIMM operations, which would make many instructions long that DS lists as short | They travel beside the operation, in the scheduler field that PAT names DestVal |
 | A5 | A flag-reading instruction behind a single prefix | May use the second decoder; nothing precedes it in that clock |
+
+| A6 | Two operations bound to unit X never change places in SCH. Then an older one that was sent back can wait for ever | They do if the waiting one is older |
+| A7 | An operation that waits too long in stage 0 is sent back; SCH gives a 3-bit counter but not its start | 7 |
+| A8 | A fault in front of a flag reader, special register write or branch of the same group | They hold no row any more; what they wait for may never come |
+| A9 | Encodings of RISC86 that PAT leaves out or does not name | BSWAP 32h, extension register for double shifts and division 33h, DAA, DAS, AAA, AAS 34h to 37h; marked in `src/k6_pkg.sv` |
+| A10 | POP to memory with a 32-bit address based on ESP, on a 16-bit stack that wraps at just this POP | Not handled: the address carries into bit 16 |
+| A11 | Registers may already be written from row 4 for the group behind the one that retires | An interrupt has to stop these writes before it is taken between the groups (step 5) |
 
 ## Not modelled
 

@@ -1,7 +1,8 @@
 # AMD-K6 (Models 6 and 7)
 
-**State: the predecoder and the instruction decoder exist and are tested.
-The rest of the processor is specified and planned.**
+**State: the instruction decoder and the integer core (scheduler, both integer
+units, branch unit) exist and are tested. Caches, bus, microcode, x87 and MMX are
+specified and planned.**
 
 The K6 came out in 1997. *Microprocessor Report* of
 [28 October 1996](https://www.cecs.uci.edu/~papers/mpr/MPR/ARTICLES/101406.PDF)
@@ -12,7 +13,7 @@ idea of splitting x86 instructions into simple operations are common to both.
 
 - [Specification](spec/spec.md), with a comparison to the K5
 - [Implementation plan](plans/implementation_plan.md)
-- [Test plan](plans/testplan.md)
+- [Test plan](plans/testplan.md) and [formal plan](plans/formal_plan.md)
 - [Results so far](report/final_report.md)
 
 ```sh

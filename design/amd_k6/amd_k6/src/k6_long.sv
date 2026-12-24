@@ -59,7 +59,7 @@ module k6_long
         if (!f) case (op) inside
             [8'h00:8'h3f]:
                 if (op[2:1] == 2'b11) begin                             // PUSH ES, PUSH DS
-                    ops[0] = reg_op(R_RDSEG, {2'b00, op[4:3]}, 1'b0, B4, T8, T0, {3'd0, T0});
+                    ops[0] = reg_op(R_RDSEG, {2'b00, op[4:3]}, 1'b1, B4, T8, T0, {3'd0, T0});
                     ops[1] = push(T8);
                 end else if (mem && !op[2] && !op[1] && op[5:3] != 3'd7) begin
                     ops[0].op[35:32] = M_LDST;
@@ -76,13 +76,16 @@ module k6_long
                     if (op[1]) ops[1].op[25] = 1'b1;
                     ops[2] = ea_op(M_ST, T8);
                 end
-            8'h8c: ops[0] = reg_op(R_RDSEG, {1'b0, m[5:3]}, 1'b0, env.d32 ? B4 : B2, rm, T0, {3'd0, T0});
+            8'h8c: ops[0] = reg_op(R_RDSEG, {1'b0, m[5:3]}, 1'b1, env.d32 ? B4 : B2, rm, T0, {3'd0, T0});
             8'h8f:                                                      // POP memory
                 if (mem) begin
-                    // The address uses the ESP after the increment
+                    // The address uses the ESP after the increment, but ESP changes last,
+                    // in AMD's order: the store can fault.
+                    // ASSUMPTION: a 16-bit stack that wraps at just this POP, with a
+                    // 32-bit address on ESP, is not handled.
                     ops[0] = mem_op(M_LD, 2'd0, SS, ssz, dsz, T8, 4'd4, 4'd15, 32'd0);
-                    ops[1] = reg_op(R_ADD, 4'd0, 1'b0, ssz, SP, SP, env.d32 ? 8'd4 : 8'd2, 1'b0, 1'b1);
-                    ops[2] = ea_op(M_ST, T8);
+                    ops[1] = mem_op(M_ST, isf, seg, asz, dsz, T8, base, index, disp + (base == 4'd4 ? 32'(step) : 32'd0));
+                    ops[2] = reg_op(R_ADD, 4'd0, 1'b0, ssz, SP, SP, env.d32 ? 8'd4 : 8'd2, 1'b0, 1'b1);
                 end
             [8'h91:8'h97]: begin                                        // XCHG
                 ops[0] = reg_op(R_MOV, 4'd0, 1'b0, env.d32 ? B4 : B2, T8, T0, 8'd0);

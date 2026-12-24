@@ -178,7 +178,7 @@ def test_length(rng, count):
         n = 0
         for c in clocks:
             if c.valid:
-                n += c.ilen0
+                n = c.ilen0                     # with prefixes of earlier clocks
                 break
             n += c.used
         if n != ins.size or c.exc:
@@ -568,4 +568,5 @@ def main():
     sys.exit(bool(wrong))
 
 
-main()
+if __name__ == "__main__":
+    main()

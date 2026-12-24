@@ -1,16 +1,25 @@
 #!/usr/bin/env bash
-# Builds and runs the decoder tests. SEED and COUNT (random programs) may be set.
+# Builds and runs the tests of the decoder and of the integer core.
+# SEED and COUNT (random programs) may be set.
 set -eu
 cd "$(dirname "$0")/.."
 . scripts/common.sh
 python_packages
 mkdir -p work
-verilator --cc --exe --build -j "$JOBS" -O3 -Wno-fatal -Wno-lint -Wno-style -y src --Mdir work/decode \
-    --top-module tb_decode src/k6_pkg.sv tb/tb_decode.sv tb/decode.cpp > work/build.log 2>&1 || {
-    tail -n 30 work/build.log
-    exit 1
+build() {
+    verilator --cc --exe --build -j "$JOBS" -O3 -Wno-fatal -Wno-lint -Wno-style -MAKEFLAGS OPT_FAST=-O1 \
+        -y src --Mdir "work/$1" --top-module "tb_$1" src/k6_pkg.sv "tb/tb_$1.sv" "tb/$1.cpp" \
+        > "work/build_$1.log" 2>&1 || {
+        tail -n 30 "work/build_$1.log"
+        exit 1
+    }
 }
+build decode
+build exec
 export PYTHON
-printf '%s\n' table length stream rules vector | xargs -P "$JOBS" -I{} \
-    "$PYTHON" tb/test_decode.py work/decode/Vtb_decode "${SEED:-1}" "${COUNT:-3000}" {}
+for part in "decode table" "decode length" "decode stream" "decode rules" "decode vector" \
+        "exec timing" "exec stream" "exec units" "exec ops"; do
+    echo "$part"
+done | xargs -P "$JOBS" -L 1 bash -c \
+    '"$PYTHON" "tb/test_$2.py" "work/$2/Vtb_$2" "$0" "$1" "$3"' "${SEED:-1}" "${COUNT:-3000}"
 echo "PASS: simulation"

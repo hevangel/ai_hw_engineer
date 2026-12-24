@@ -32,7 +32,7 @@ module k6_decode
     output logic [3:0]       second,     // the operation belongs to the second instruction
     output logic [1:0]       count,      // instructions in the group
     output logic [3:0]       used,       // bytes consumed this clock, prefixes included
-    output logic [3:0]       ilen0,      // bytes of the first instruction in this clock
+    output logic [3:0]       ilen0,      // bytes of the first instruction, with prefixes
     output logic [31:0]      ipc,        // address of the first instruction, with prefixes
     // A branch in the group; the target is relative to the next instruction
     output logic             branch, is_call,
@@ -199,7 +199,7 @@ module k6_decode
         exc       = X_NONE;
         count     = 2'd1;
         used      = 4'd0;
-        ilen0     = len0;
+        ilen0     = len0 + pfx.n;         // prefixes may have come a clock earlier
         branch    = 1'b0;
         br_seq    = clip(next0);
         br_target = env0.d32 ? next0 + imm0 : (next0 + imm0) & 32'h0000ffff;
