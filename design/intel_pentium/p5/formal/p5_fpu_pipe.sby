@@ -16,7 +16,8 @@ smtbmc boolector
 [script]
 read_slang --keep-hierarchy -D FORMAL --top p5_fpu p5_fpu_pkg.sv p5_fpu_trans.sv p5_fpu.sv
 hierarchy -top p5_fpu
-blackbox p5_fpu_trans
+delete p5_fpu/c:trans
+hierarchy -purge_lib -top p5_fpu
 # Drop the data path: free results, and no outputs that need it.
 cutpoint p5_fpu/w:x1_val p5_fpu/w:wf_val p5_fpu/w:mul_p p5_fpu/w:x_rs
 delete -port p5_fpu/o:*

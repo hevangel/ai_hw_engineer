@@ -1592,11 +1592,10 @@ module p5_fpu
     assign f_late = p3.v && p3.wr;
     always_ff @(posedge clk) if (f_past && rst_n) begin
         a_map: assert (f_perm(map));
-        // One write per register and clock, and writes in program order
+        // One write per register and clock, and no early write passes a late one.
+        // Two late writes to one register are in order (FADDP ST(0), then FILD).
         a_ports: assert (!(f_early && f_late && p1.dst == p3.dst));
         a_order: assert (!(f_early && p2.v && p2.wr && p2.dst == p1.dst));
-        a_single: assert (!(p2.v && p2.wr && f_late && p2.dst == p3.dst));
-        a_single1: assert (!(p1.v && p1.wr && p2.v && p2.wr && p1.dst == p2.dst));
         // The iterative unit works on a register nobody else writes
         a_long: assert (!(bg && fs != S_IDLE && ((p1.v && p1.wr && p1.dst == bg_dst) || pending(bg_dst) ||
                                                 (f_late && p3.dst == bg_dst))) || fs == S_CHK);
