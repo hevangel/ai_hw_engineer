@@ -2,7 +2,7 @@
 
 **State: the instruction decoder, the integer core (scheduler, both integer units,
 branch unit), the caches with TLBs, load and store path, the bus unit, and the microcode of all
-integer instructions with real mode exist and are tested. Protected mode, x87 and MMX are specified and planned.**
+integer instructions with real mode and protected mode exist and are tested. Tasks, V86 mode, SMM, x87 and MMX are specified and planned.**
 
 The K6 came out in 1997. *Microprocessor Report* of
 [28 October 1996](https://www.cecs.uci.edu/~papers/mpr/MPR/ARTICLES/101406.PDF)
@@ -20,5 +20,5 @@ idea of splitting x86 instructions into simple operations are common to both.
 design/amd_k6/amd_k6/scripts/run_all.sh
 ```
 
-This needs Verilator, Python and a Yosys with `read_slang`. `run_sim.sh` installs
+This needs Verilator, Python, QEMU (`qemu-system-i386`), GNU `as` and `ld`, and a Yosys with `read_slang`. `run_sim.sh` installs
 Unicorn and Capstone into `work/` if Python does not have them.

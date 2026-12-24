@@ -487,7 +487,7 @@ def compare(image, lines, memory, code, conforming):
         if w[0] == "m" and int(w[1], 16) < SIZE:
             mine[int(w[1], 16):int(w[1], 16) + 32] = bytes.fromhex(w[2])
     end = next((w[0] for w in lines if w[0] in ("v", "d", "hang", "limit", "error:")), "nothing")
-    if code is None or blind(image, lines) or (end == "limit" and sum(w[0] in "xf" for w in lines) > 20):
+    if code is None or blind(image, lines) or (end == "limit" and code == 0 and sum(w[0] in "xf" for w in lines) > 20):
         return "left"
     for a, n in (IDT, 8 * LAST + 8), (STUBS, 48 * LAST + 48):
         if image[a:a + n] != memory[a:a + n] or image[a:a + n] != mine[a:a + n]:

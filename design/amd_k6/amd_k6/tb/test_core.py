@@ -295,7 +295,8 @@ def compare(ref, case, lines, stats):
             end, ins = "x", instruction()
             got = ref.whole(pc, 0, bool(ins) and repeats(ins))
             got = "interrupt 6" if got and got[:7] == "Invalid" else got
-            if ins and not_yet(ins):
+            at = ref.walk(mode, cr3, (base + pc) & 0xFFFFFFFF)
+            if ins and not_yet(ins) or not ins and at and ref.uc.mem_read(at[0] % SPACE, 1)[0] >> 3 == 0x1B:    # x87, unknown to Capstone
                 stats["left"] += 1                      # code changed to it
                 return None
             if v[0] != pc or v[2] >> 3 != 4 or got != "interrupt %d" % (v[1] & 31):

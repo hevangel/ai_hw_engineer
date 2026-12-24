@@ -17,6 +17,8 @@
 | Microcoded instructions in flat code with paging and faults: random programs | Unicorn, with corrections for ENTER, LOCK NEG and TEST /1, and without what the manuals leave undefined (`tb/vectors.py`) |
 | Real mode: random programs with far transfers, interrupts, IRET, faults and their handlers, ports, strings that something interrupts | Unicorn for the instructions; limits, delivery through the table and ports from `tb/test_real.py` |
 | Limits, IDT limit, frames, LOCK rules, invalid opcodes, transfers, system registers, order and bytes of I/O and special cycles | Directed rules from Intel's manuals and DS in `tb/test_sys.py` |
+| Protected mode: random programs with their own tables, gates, levels, stacks and pages | QEMU 8.2.2, all of memory at the end, in `tb/test_levels.py`. What QEMU leaves out is told apart there |
+| Limits and types of segments, room on stacks, pairs of exceptions, EXT, accessed bits, LAR and LSL of every type | Directed rules from Intel's manuals in `tb/test_segments.py` |
 | Bus unit alone: all kinds of cycles, overlapped, stopped by BOFF#, with inquiries for lines in it, all clock ratios, RESET at any time | `tb/biu.cpp`: the requests that were given, and DS figure 44, each arrow of which must be taken |
 | Reset options, NMI, INIT, FLUSH#, SMI# and level inputs | DS table 13, 5.22 to 5.44, 7.4, in `tb/biu.cpp` |
 | Bus states, completion and order of cycles, drivers | [Proof](formal_plan.md) |
@@ -25,7 +27,7 @@
 | x87, 30% of the instructions with random exception masks | The host processor |
 | MMX, all instructions and mixed with x87 | The host processor |
 | Paging, mode changes, x87 errors | The K5 specification's list of inherited rules, each with its test |
-| Protection | `design/i486_reference/tb/privilege` |
+| Protection | `design/i486_reference/tb/privilege`, by `tb/test_protect.py` |
 | Real software | Doom and Quake against QEMU |
 
 Rules taken from the K5's escaped defects:

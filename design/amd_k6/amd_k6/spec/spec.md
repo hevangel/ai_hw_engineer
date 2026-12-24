@@ -212,6 +212,10 @@ published (A3); its machine is.
 | OUT ends when its cycle has ended; memory writes before it are on the bus first | PRM ch. 8 |
 | Real mode loads change base and selector only. A load of CS makes it writable | A38 |
 | LOCK#: the line is written back and invalidated, then read and written on the bus | DS 5.32 |
+| Protected mode: descriptors are read through TS, inner stacks and new code are checked in HS before the registers change. All checks of a far transfer, interrupt or return come before the first change of a register that a program sees | PRM ch. 6, 9; A39 |
+| The access byte of each segment register is kept, so that a return to an outer level clears data segments that this level may not use | PRM RET, IRET |
+| An exception while another one is delivered: exception 8 for the pairs that Intel lists there, else the second one with bit EXT in its code, and shutdown if exception 8 fails too | PRM 9.9.8 |
+| A selector beyond the limit of its table is exception 13, a task state segment that is too short exception 10. LAR, LSL, VERR and VERW clear ZF instead | PRM ch. 9, LAR |
 
 ## Bus unit and pins
 
@@ -289,6 +293,21 @@ part, before that milestone counts as done. What changes for the K6:
 | CR4 bit 7 is reserved | DS figure 19 |
 | A code fetch miss writes back and invalidates the same line in the data cache; a data miss invalidates it in the code cache | DS 8.10 |
 
+Where the K6 tests them. **c** marks cases of `design/i486_reference`, run by `tb/test_protect.py`; "levels" is the
+comparison with QEMU in `tb/test_levels.py`, "segments" `tb/test_segments.py`, "rules" the directed part of `tb/test_core.py`.
+
+| Rules | Test |
+| --- | --- |
+| Paging: present, supervisor, read-only, WP, 4-Mbyte pages, split accesses, A and D, TLB | rules, **c** `page.*`, levels |
+| Tables, task state segment and inner stacks are accessed as supervisor | **c** `page.system-table-supervisor-*`, levels |
+| Double fault and shutdown | segments, **c** `df.*`, levels |
+| The new EIP against the new limit, before the change | segments, **c** `seg.*` |
+| Return to an outer level: SS, and data segments that are cleared | levels, **c** `ret.*`, `xfer.*` |
+| Gate to an inner level: SS and ESP, room, parameters | levels, segments, **c** `inner.*`, `xfer.*` |
+| Privileged instructions, IOPL, permission map | levels, **c** `cpl3.*`, `iopl*` |
+| V86 mode, tasks | step 5c |
+| x87 errors | step 6 |
+
 ## Contradictions and assumptions
 
 | No. | Question | Decision |
@@ -356,6 +375,16 @@ part, before that milestone counts as done. What changes for the K6:
 | A40 | CMPXCHG8B on the bus | Both halves leave the caches, then two locked reads and two locked writes of four bytes, one LOCK# sequence. DS does not show whether the K6 uses one quadword instead |
 | A41 | EDX after RESET. DS table 26 gives 056Xh | X = 2 |
 | A42 | A software interrupt beyond the limit of the IDT in real mode. Intel's INT pseudocode asks for exception 13, its older table of real mode exceptions for 8 | 13; if that entry is outside too 8, then shutdown |
+| A43 | RF in the flags that a fault saves in protected mode. AMD's documents do not say | 1, as Intel describes it and as in the K5 (its A18). QEMU 8.2.2 saves 0 |
+| A44 | No room on the stack of an inner level: the error code | 0, as in Intel's pseudocode of CALL and INT |
+| A45 | How much of a 32-bit task state segment must exist for the stack of level n | Bytes 4 + 8n to 11 + 8n, that is the reserved half after SS too. QEMU asks for the same; Intel's later manuals ask for two bytes less |
+| A46 | SP = 0 for the frame on a 16-bit stack of an inner level | Counts as 10000h. Otherwise the frame does not wrap |
+| A47 | ESP after a change to a stack with 16 bits | The upper half keeps its old value |
+| A48 | Bit EXT when an exception during the delivery of an exception is reported | 1, also if the first one was a fault of the program. INT n and the page fault code leave it alone |
+| A49 | INT1 (F1h) and the DPL of its gate | Checked as for INT n |
+| A50 | RPL of CS after a call gate to conforming code | The level that goes on, not the DPL. QEMU takes the DPL |
+| A51 | LAR with 32 bits | Bits 8 to 15 and 20 to 23 of the descriptor, the others 0 |
+| A52 | A read-modify-write that crosses a page, with a fault in both | The first page is reported, as a write |
 
 ## Not modelled
 

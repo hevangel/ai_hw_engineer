@@ -5,7 +5,7 @@ caches, load and store path, x87 timing and microcode differ in structure.
 Test programs, the PC board and the reference comparisons of the K5 are reused.
 These were not derived from the K5's RTL.
 
-**State:** steps 1 to 4 and 5a are done. Results are in the [report](../report/final_report.md).
+**State:** steps 1 to 4, 5a and 5b are done. Results are in the [report](../report/final_report.md).
 
 | Step | Content | Done when |
 | --- | --- | --- |
@@ -28,6 +28,8 @@ Left for later steps:
 - Step 5: the bus unit accepts I/O, special and interrupt acknowledge cycles and SCYC, and `k6_pins`
   remembers NMI, INIT, FLUSH# and SMI#; the microcode has to use them. So does the top `k6.sv`, with the pins that
   belong to it: FERR#, SMIACT#, ADSC#, VCC2DET, and the Tri-State Test mode's effect on all outputs.
-- Step 5: segment limits and the wrap at 64 Kbytes are not checked. In a group of
-  operations from the ROM, no store may be placed before an access that can fault, and a
+- Step 5c: the labels `task` and `to_v86` of the microcode lead to shutdown: JMP, CALL, INT and exceptions through a
+  task gate, IRET with NT, and IRETD with VM at level 0. The cases that `tb/test_protect.py` lists in LATER belong to
+  5c, 5d and 6; the list has to be empty in the end.
+- Always: in a group of operations from the ROM, no store may be placed before an access that can fault, and a
   store that hits code must let the whole instruction end first.

@@ -1,10 +1,10 @@
 # Verification report: AMD-K6
 
-Interim report of 24 December 2026, for steps 1 to 4 and part 5a of the
+Interim report of 24 December 2026, for steps 1 to 4 and parts 5a and 5b of the
 [plan](../plans/implementation_plan.md): the instruction decoder; the integer core of
 scheduler, units X and Y, branch unit and registers; the caches, TLBs, load and
 store units, store queue and memory control; the bus unit with its pins; and the microcode
-sequencer with its ROM, the special registers, segment limits, and real mode.
+sequencer with its ROM, the special registers, segment limits, real mode, and protected mode without tasks.
 Command: `scripts/run_all.sh`.
 
 ## Decoder
@@ -59,7 +59,7 @@ against DS chapters 5 and 6. Both see pins only, and the core programs above run
 
 ## Microcode, segments and real mode
 
-The ROM has 926 groups of four operations. `ucode/k6.py` is their source; lint checks that the ROM is
+The ROM has 1576 groups of four operations. `ucode/k6.py` is their source; lint checks that the ROM is
 made from it. The core starts from RESET by itself, with the first fetch from FFFFFFF0h.
 
 | Check | Result |
@@ -67,6 +67,24 @@ made from it. The core starts from RESET by itself, with the first fetch from FF
 | Random programs with microcoded instructions in flat 16- and 32-bit code, with paging, faults, other bus masters, and signals that end string instructions between two rounds, against Unicorn | PASS, 1,000 programs, 10,586 instructions, 332 faults |
 | Random programs in real mode: far transfers, interrupts, IRET, ports, segment loads, faults through their handlers | PASS, 500 programs, 10,067 instructions, 153 exceptions |
 | Rules from Intel's manuals and the data sheet: segment and IDT limits, frames, invalid opcodes, LOCK, transfers, system registers, bytes and order of I/O, special cycles, SCYC, shutdown, code that changes itself | PASS, 204 rules |
+
+## Protected mode
+
+Descriptor tables, segment loads, far transfers through code segments and call gates, interrupts and exceptions with
+error codes, inner stacks, returns to outer levels, IOPL and the permission map, and the descriptor instructions. Task
+switches and V86 mode follow in step 5c.
+
+| Check | Result |
+| --- | --- |
+| Random programs, each with its own GDT, LDT, IDT, task state segment, stacks and pages, partly wrong ones, from random levels: segment loads, far transfers, gates, interrupts, returns, ports, flags, descriptor instructions, pages with rights. All of memory at the end, against QEMU 8.2.2 | RANDOM |
+| Rules that QEMU does not check, from Intel's manuals: limits and types of segments, room on inner stacks, the task state segment's limit, pairs of exceptions, EXT, accessed bits, LAR and LSL of every type | PASS, RULES rules |
+| Cases of `design/i486_reference` that need no task, V86 mode, debug register or x87 | PASS, 185 cases; 129 wait for later steps |
+
+QEMU leaves things out, so the comparison allows some differences, each only in its place: accessed bits of code
+and of stacks from the task state segment, RF and EXT, the RPL that a call gate to conforming code leaves in CS, the error code of a
+far jump beyond a limit, and W/R of a read-modify-write that faults. Programs in which the K6 found something that QEMU never looks at,
+such as a limit, are counted as left; so are those where exceptions repeat without end. At first the mask for RF was too wide and
+hid one real error, the third in the list below; it now fits only where flags or an error code lie.
 
 Lint passes. Yosys synthesizes all units and the core without latches. On the two cache
 arrays, and on the core that contains them, its `check` pass does not finish; there `scc` looks
@@ -117,6 +135,17 @@ In step 5a:
 - A fault in the ROM reported the **address of the next instruction**.
 - The fetch unit read from an **old address after RESET**.
 
+In step 5b:
+
+- **A fault of an instruction from the short or long decoder** started its handler as if it still belonged to the decoders. A wrong branch in the handler then
+  went on with x86 code at an address of the ROM. This was in step 5a already, whose tests did not find it.
+- **The accessed bit of a new code segment** was written to the wrong address, because the check of the type
+  overwrote the register with the descriptor's address.
+- **LAR, LSL, VERR and VERW** with a selector beyond the table ran in a loop, and after the first correction left ZF as it was.
+- The access byte with its new accessed or busy bit went to the **high byte of another register**: a byte operation
+  on some temporaries means that. The assembler now rejects such operations.
+- A task state segment that ends in the middle of SS and its reserved half was accepted (A45).
+
 ## Planted faults
 
 Decoder: 12, all found after tests were added for four. Integer core: 16. One
@@ -162,8 +191,9 @@ is now always among the candidates and has to pass.
   the comparison; an A bit is not compared for a page that was fetched, nor
   for one read by a read-modify-write that then faults, because Unicorn differs there.
 - Never seen in random programs, only in rules: page tables that are in the data cache.
-- Protected mode has no privilege yet: segment loads, far transfers, interrupts, I/O and changes of the
-  interrupt flag there are invalid opcodes, and an exception ends in shutdown (step 5b).
+- A task gate, a jump or call to a task state segment, IRET with NT, and IRETD to V86 mode end in shutdown (step 5c).
+- QEMU does not check limits and types for data; these have rules only. No random program changes a table while it
+  runs, or uses segments with a base, except in rules.
 - Tasks, V86 mode, SMM, debug registers, single step, MSRs, RDTSC and CPUID are not there (5c, 5d).
 - x87 and MMX instructions raise exception 7 or 6 until step 6.
 - About a third of the random real mode programs, and a tenth of the others with microcode, end early: at an x87

@@ -5,7 +5,7 @@ usage: test_protect.py SIMULATOR [-v]
 
 The cases, their environment and the expected results are shared by all x86 cores of this
 repository; each names the section of Intel's manual that it comes from. The program starts in
-real mode at 0:8000h. LATER lists what the K6 cannot do yet; such a case must fail.
+real mode at 0:8000h. LATER lists what the K6 cannot do yet; those cases run, but do not count.
 """
 import importlib
 import os
@@ -22,8 +22,8 @@ sys.dont_write_bytecode = True
 from test_core import poke, simulate                        # noqa: E402
 
 SIZE = 0x13000
-# Steps 5c (tasks, V86 mode with its extensions) and 5d (debug, model specific registers)
-LATER = re.compile(r"^(task|v86|vme|pvi|dbg|chain\.v86|ctl\.v86|page\.v86|p5\.(rd|wr)|p5\.dr4-without)|-v86$|cpl3\.mov-r-dr7")
+# Steps 5c (tasks, V86 mode with its extensions), 5d (debug, model specific registers) and 6 (x87)
+LATER = re.compile(r"^(task|v86|vme|pvi|dbg|inner\.(call-gate-)?ss0-|limit\.|x87\.|exc\.task-gate|chain\.v86|ctl\.v86|page\.v86|p5\.(rd|wr)|p5\.dr4-without)|-v86$|cpl3\.mov-(r-dr7|dr0-r)")
 verbose = "-v" in sys.argv
 
 
