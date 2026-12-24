@@ -1,5 +1,5 @@
 #!/bin/sh
 set -e
-HERE=$(cd "$(dirname "$0")/.." && pwd)
-verilator --lint-only -Wall -Wno-DECLFILENAME --top-module intel_82378ib_core "$HERE"/src/*.sv
+. "$(dirname "$0")/sources.sh"
+verilator --lint-only $VFLAGS --top-module intel_82378ib $SRC
 echo "lint: PASS"

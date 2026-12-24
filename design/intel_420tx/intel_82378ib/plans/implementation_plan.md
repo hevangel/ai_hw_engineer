@@ -1,9 +1,9 @@
 # Implementation plan
 
 1. **Done:** configuration space, memory and I/O decode, arbiter, BIOS timer.
-2. PCI target (configuration, I/O, subtractive decode, interrupt acknowledge)
-   with the repository's 8259, 8254 and 8237, the page registers and ports 61h,
-   70h, 92h and F0h, NMI logic.
+2. **Done:** PCI target (configuration, I/O, subtractive decode, interrupt
+   acknowledge) with the repository's 8259, 8254 and 8237, the page registers,
+   ports 61h, 70h, 92h and F0h, NMI logic.
 3. ISA bus cycles and clock, PCI master for DMA and ISA masters, buffers,
    scatter/gather DMA and the extended DMA modes.
 4. Register comparison with 86Box's SIO model, and a boot with the 82424TX and

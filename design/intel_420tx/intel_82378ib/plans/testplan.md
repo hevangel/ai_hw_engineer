@@ -13,4 +13,9 @@ derived from the RTL.
 | arbiter_fixed, arbiter_rotate | Tables 5-2 and 5-3 |
 | timer | 5.7.2 |
 
+`tb/tb_pci.cpp` drives the whole bridge from its PCI pins: configuration and
+decode timing (4.1.6, 5.1), byte enable rules, forwarding and memory cycles,
+page registers and DMA addressing (4.2), interrupts, coprocessor and mouse
+interrupts, timer and port 61h, port 92h, NMI (4.5) and the BIOS timer.
+
 No independent implementation has been compared yet.

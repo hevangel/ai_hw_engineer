@@ -5,19 +5,22 @@ Yices, Yosys 0.72).
 
 | Step | Result |
 |---|---|
-| Lint (`-Wall`, DECLFILENAME waived) | pass |
-| Formal | arbiter and BIOS timer prove and cover pass |
-| Simulation | 847 checks, 0 failures |
-| Generic synthesis | 1312 cells, no latches |
+| Lint (`-Wall`; DECLFILENAME, and PINCONNECTEMPTY and TIMESCALEMOD for the reused cores, waived) | pass |
+| Formal | arbiter, BIOS timer and PCI target prove and cover pass |
+| Simulation, block level | 847 checks, 0 failures |
+| Simulation, from the PCI pins | 120 checks, 0 failures |
+| Generic synthesis | 12212 cells, no latches |
 
-Two deliberate bugs were inserted to see the tests fail: an off-by-one in the
-ISA top of memory (7 failures) and a rotation that toggles every bank
-(6 failures).
+Deliberate bugs inserted to see the tests fail, all caught: an off-by-one in
+the ISA top of memory, a rotation that toggles every bank, a low page write
+that keeps the high page, a subtractive sample point stuck at slow, and a
+reserved page write that does not reach ISA.
 
 ## Limits
 
-- Not a working bridge: no bus interfaces or AT-compatible blocks.
-- One author read the data book for both the RTL and the expected values. The
-  data book's own examples (Tables 4-20, 5-2, 5-3, 5-19) reduce but do not
-  remove that risk.
+- No ISA bus, PCI master, buffers or scatter/gather; DMA is checked only for
+  the addresses and grant it produces.
+- No software has run against it and nothing has been compared with another
+  implementation.
+- One author read the data book for both the RTL and the expected values.
 - The scan is OCR text; garbled values were resolved as noted in the spec.

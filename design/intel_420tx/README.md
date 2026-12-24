@@ -5,7 +5,7 @@ Intel's first PCI chipset, for Intel486 systems, announced in late 1992. Issue
 
 | Chip | Function | Status |
 |---|---|---|
-| [82378IB](intel_82378ib/README.md) (SIO) | PCI-to-ISA bridge | First milestone: configuration, decoders, arbiter, BIOS timer |
+| [82378IB](intel_82378ib/README.md) (SIO) | PCI-to-ISA bridge | PCI target with the DMA, interrupt and timer blocks; no ISA bus or PCI master yet |
 | 82424TX (CDC, [#625](https://github.com/hevangel/ai_hw_engineer/issues/625)) | Cache and DRAM controller | Not started |
 | 82423TX (DPU, [#626](https://github.com/hevangel/ai_hw_engineer/issues/626)) | Data path unit | Not started |
 

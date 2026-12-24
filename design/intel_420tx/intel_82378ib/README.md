@@ -15,11 +15,18 @@ and interrupt controllers, the ISA address decoder and the utility bus decode.
 
 ## Status
 
-First milestone. [`intel_82378ib_core`](src/intel_82378ib_core.sv) has the
-configuration registers, MEMCS# / ISA-to-PCI / BIOS decode, utility bus and
-relocatable I/O decode, the PCI arbiter and the BIOS timer. It has **no PCI or
-ISA bus interface and no DMA, timer or interrupt controller yet**, so it
-cannot run software.
+Second milestone. [`intel_82378ib`](src/intel_82378ib.sv) is a PCI target:
+type 0 configuration, I/O and memory cycles with positive or subtractive
+decode, and interrupt acknowledge. Behind it are two 8237 DMA controllers
+with page registers, two 8259 interrupt controllers and the 8254 timer (the
+repository's [8237](../../intel_8237/), [8259](../../intel_8259/) and
+[8253/8254](../../intel_8253_8254/) designs), ports 61h, 70h, 92h and F0h,
+the IRQ12/M and coprocessor error logic, NMI, the BIOS timer, the decoders
+and the PCI arbiter.
+
+It does **not yet run software in a system**: there is no ISA bus timing, no
+PCI master (so DMA moves no data by itself), no ISA master, no buffers and no
+scatter/gather DMA, and no BIOS has been executed against it.
 
 ## Documents
 
