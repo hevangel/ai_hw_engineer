@@ -19,6 +19,9 @@ bash design/i486_reference/scripts/run_privilege.sh -v ref     # list each case
 | `pipe` | `design/intel_80486dx` |
 | `p5` | `design/intel_pentium/p5` |
 
+The AMD K5 runs the same cases from its own script, `design/amd_k5/amd_k5/scripts/run_sim.sh`.
+Three results in which AMD's manual or the K5 specification differs are in `DIFFERS` in `run_cases.py`.
+
 `cases16.py`, `cases32.py` and `casesp5.py` come from the protection audit in
 [issue #602](https://github.com/hevangel/ai_hw_engineer/issues/602).
 `cases_debug.py` adds debug traps, x87 operands, branch limits, exception
