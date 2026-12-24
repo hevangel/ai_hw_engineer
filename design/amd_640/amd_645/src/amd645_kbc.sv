@@ -67,7 +67,8 @@ module amd645_kbc (
         cpu_reset      <= 1'b0;
         if (!rst_n) begin
             ctl <= 8'h40; obuf <= 8'h00; pending <= 8'h00; obf <= 1'b0;
-            from_mouse <= 1'b0; last_cmd <= 1'b0; brk <= 1'b0; a20 <= 1'b0;
+            from_mouse <= 1'b0; last_cmd <= 1'b0; brk <= 1'b0;
+            a20 <= 1'b1;                    // ASSUMPTION B13: port pins high
             kbd_tx <= 8'h00; mouse_tx <= 8'h00;
         end else if (wr && port64) begin
             last_cmd <= 1'b1;

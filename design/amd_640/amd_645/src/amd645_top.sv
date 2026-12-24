@@ -116,6 +116,7 @@ module amd645_top #(
     output logic [3:0]       usb_mem_be,
     output logic [31:0]      usb_mem_wdata,
     input  wire logic        usb_mem_ack,
+    output logic [7:0]       rom_ctl,       // function 0 offset 43h
     input  wire logic        pwrbtn_n,
     input  wire logic        bus_master,
     input  wire logic [9:0]  gp_event,
@@ -430,7 +431,8 @@ module amd645_top #(
 
     // ---- miscellaneous registers and read multiplexer -------------
     logic [1:0]  port92;
-    assign a20gate = port92[1] || kbc_a20;
+    assign rom_ctl = cfg[8*'h043 +: 8];
+    assign a20gate = port92[1] || (kbc_a20 && XD_STRAPS[0]);
 
     logic [7:0] rmux;
     always_comb begin

@@ -5,6 +5,7 @@ refresh    cover
 decode     cover
 dram_ctrl  cover
 pci        cover pci_initiator
+socket7    cover
 
 [options]
 mode cover
@@ -14,6 +15,7 @@ refresh: depth 60
 decode: depth 3
 dram_ctrl: depth 24
 pci_initiator: depth 20
+socket7: depth 60
 
 [engines]
 smtbmc yices
@@ -31,6 +33,8 @@ dram_ctrl: read_verilog -sv -formal amd640_ma_map.sv amd640_dram_ctrl.sv amd640_
 dram_ctrl: prep -top amd640_dram_ctrl_props
 pci_initiator: read_verilog -sv -formal amd640_pci_initiator.sv amd640_pci_initiator_props.sv
 pci_initiator: prep -top amd640_pci_initiator_props
+socket7: read_verilog -sv -formal amd640_socket7.sv amd640_socket7_props.sv
+socket7: prep -top amd640_socket7_props
 
 [files]
 ../src/amd640_ecc.sv
@@ -41,9 +45,11 @@ pci_initiator: prep -top amd640_pci_initiator_props
 ../src/amd640_ma_map.sv
 ../src/amd640_dram_ctrl.sv
 ../src/amd640_pci_initiator.sv
+../../src/amd640_socket7.sv
 amd640_ecc_props.sv
 amd640_arbiter_props.sv
 amd640_refresh_props.sv
 amd640_decode_props.sv
 amd640_dram_ctrl_props.sv
 amd640_pci_initiator_props.sv
+amd640_socket7_props.sv

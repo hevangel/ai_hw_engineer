@@ -40,6 +40,10 @@ module amd640_chipset #(
     output logic     [7:0]    l2_data_we,
     output logic     [63:0]   l2_data_wdata,
     input  wire logic[63:0]   l2_data_rdata,
+    // L1 snoop: a PCI initiator wrote this line of DRAM
+    output logic             snoop_valid,
+    output logic [31:5]      snoop_addr,
+    input  wire logic        snoop_busy,
     input  wire logic         pit_clk,
     input  wire logic         rtc_tick,
     input  wire logic         pm_tick,
@@ -96,6 +100,9 @@ module amd640_chipset #(
     output logic              usb_rx_ready,
     input  wire logic         usb_resp_valid,
     input  wire logic[1:0]    usb_resp,
+    output logic             rom_cs,
+    output logic [18:0]      rom_addr,
+    input  wire logic [7:0]  rom_data,
     input  wire logic         pwrbtn_n,
     input  wire logic         bus_master,
     input  wire logic[9:0]    gp_event,
@@ -144,6 +151,7 @@ module amd640_chipset #(
 
     // verilator lint_off PINCONNECTEMPTY
     amd640_top u_nb (
+        .snoop_valid, .snoop_addr, .snoop_busy,
         .clk, .rst_n, .host_req, .host_io, .host_we, .host_addr, .host_be,
         .host_wdata, .smiact_n, .host_ack, .host_boff, .host_rdata, .dec_dram,
         .dec_cacheable, .dec_wp, .ma, .ras_n, .cas_n, .sras_n, .scas_n, .we_n,
@@ -163,6 +171,7 @@ module amd640_chipset #(
 
     // IDSEL is wired to AD[11 + SB_DEVICE].
     amd645_pci u_sb (
+        .rom_cs, .rom_addr, .rom_data,
         .usb_ports, .usb_req, .usb_pid, .usb_dev, .usb_endp, .usb_toggle, .usb_len, .usb_tx_valid, .usb_tx_data, .usb_tx_ready, .usb_rx_valid, .usb_rx_data, .usb_rx_ready, .usb_resp_valid, .usb_resp,
         .ide_iordy,
         .kbd_valid, .kbd_data, .kbd_ready, .kbd_tx_valid, .kbd_tx, .mouse_valid, .mouse_data, .mouse_ready, .mouse_tx_valid, .mouse_tx, .keylock_n,

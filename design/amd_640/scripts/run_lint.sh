@@ -18,4 +18,5 @@ verilator --lint-only -Wall -Wno-PINCONNECTEMPTY -Wno-TIMESCALEMOD \
     "$D"/intel_8259/src/intel_8259.sv "$D"/intel_8237/src/intel_8237.sv \
     "$D"/intel_8253_8254/src/intel_8253_8254.sv \
     "$D"/motorola_mc146818/src/motorola_mc146818.sv
+verilator --lint-only -Wall "$HERE"/src/amd640_socket7.sv
 echo "lint: PASS"

@@ -11,8 +11,10 @@
 | amd645_ide_bm | Strobes, ownership, alignment, direction and stop | induction |
 | amd645_pm | SCI/SMI need their enables; sleep only from SLP_EN | induction |
 | amd645_irq_route | Reserved IRQs untouched, ISA requests preserved | induction |
+| amd645_uhci | Transfer count bounds, handshake direction, stable token | induction |
+| amd640_socket7 | BRDY#/BOFF# pulses, four-beat bursts, EADS# only under AHOLD | induction |
 
 Each set has a cover run for non-vacuity. The dram_ctrl, arbiter, ide_bm and
 others assume what their callers guarantee; see the assumptions in the
-property files. Configuration spaces, L2 and the two top levels have no
-formal properties.
+property files. Configuration spaces, L2, the PCI targets, the
+keyboard controller and the top levels have no formal properties.

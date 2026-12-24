@@ -8,4 +8,4 @@ memory and PCI half of AMD's own Socket 7 platform for the K6.
 - [Specification](spec/spec.md)
 - [Family verification report](../report/final_report.md)
 - Sub-issue [#616](https://github.com/hevangel/ai_hw_engineer/issues/616)
-- Sources: `src/`, properties: `formal/`
+- Sources: `src/`, properties: `formal/`; Socket 7 pins `src/amd640_socket7.sv` in the [family folder](../src/)

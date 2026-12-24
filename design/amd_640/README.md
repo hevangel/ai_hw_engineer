@@ -34,10 +34,13 @@ Sources and checksums: [references](references/bibliography.md).
 
 ## Status
 
-A register-level and behavioural reconstruction with transaction-level bus
-interfaces. It enumerates as a PCI chipset and passes its own checks, but it
-is **not** a pin-compatible Socket 7 chipset and has never run a real BIOS.
-Read the limits in the [report](report/final_report.md) before reusing it.
+A register-level and behavioural reconstruction. Both chips share one PCI bus
+in [amd640_chipset](src/amd640_chipset.sv), and
+[amd640_socket7](src/amd640_socket7.sv) gives the processor side its pins. The
+repository's Pentium core boots the open-source Bochs legacy BIOS through the
+two chips to the end of its boot sequence. No period VIA or AMD board BIOS has
+been run, and nothing here is cycle or electrically accurate. Read the limits
+in the [report](report/final_report.md) before reusing it.
 
 ## Running the checks
 
@@ -48,3 +51,10 @@ design/amd_640/scripts/run_all.sh
 
 Needs Verilator, SymbiYosys with Yices, Yosys 0.72 (the version the
 repository's Dockerfile pins), a C compiler and Python 3.
+
+The boot run is separate because it takes about half an hour. With the Debian
+or Ubuntu packages `bochsbios` and `vgabios` installed:
+
+```sh
+design/amd_640/scripts/run_bios.sh
+```

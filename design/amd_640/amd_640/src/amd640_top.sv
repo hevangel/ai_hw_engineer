@@ -4,7 +4,7 @@
 // gives other initiators access to DRAM.
 //
 // The host port is one 64-bit transfer per request with byte enables; it is
-// not a pin model of the Socket 7 bus (see amd640_socket7 for that).
+// not the pin level Socket 7 bus; amd640_socket7 adds that.
 `default_nettype none
 module amd640_top #(
     parameter logic [7:0] REVISION = 8'h04
@@ -53,6 +53,10 @@ module amd640_top #(
     output logic [63:0]      l2_data_wdata,
     input  wire logic [63:0] l2_data_rdata,
 
+    // L1 snoop: a PCI initiator wrote this line of DRAM
+    output logic             snoop_valid,
+    output logic [31:5]      snoop_addr,
+    input  wire logic        snoop_busy,
     // PCI
     input  wire logic [4:0]  pci_req_n,     // REQ1-4#, PREQ#
     output logic [4:0]       pci_gnt_n,
@@ -147,12 +151,15 @@ module amd640_top #(
     always_ff @(posedge clk) begin
         if (!rst_n) owner <= M_IDLE;
         else unique case (owner)
-            M_IDLE: if (t_req) owner <= M_PCI;
+            // a PCI write waits until the previous snoop has gone out
+            M_IDLE: if (t_req && !(t_we && snoop_busy)) owner <= M_PCI;
                     else if (cpu_mreq) owner <= M_CPU;
             default: if (l2_ack) owner <= M_IDLE;
         endcase
     end
     assign t_ack = owner == M_PCI && l2_ack;
+    assign snoop_valid = t_ack && t_we;
+    assign snoop_addr  = t_addr[31:5];
 
     logic        mem_req, mem_we, mem_ack;
     logic [31:0] mem_addr;

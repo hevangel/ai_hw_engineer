@@ -11,6 +11,10 @@
 5. Verification: directed checks and PCI enumeration, differential
    comparison, formal proofs, lint, synthesis.
 
-Possible next stages: Socket 7 pin-level bus, L2 and PCI-master paths in the
-top level, UHCI schedule engine, keyboard controller, a system under
-`system/` that runs a period BIOS.
+6. Second stage: PCI-master path to DRAM through the L2, both chips on one
+   PCI bus, open pages, keyboard controller, Ultra DMA, UHCI schedule engine,
+   Socket 7 pins and a firmware boot on the repository's Pentium core.
+
+Possible next stages: write-back L1 snooping (HITM#), IDE programmed I/O and a
+boot disk, a system under `system/`, a period board BIOS if one can be
+obtained legally.

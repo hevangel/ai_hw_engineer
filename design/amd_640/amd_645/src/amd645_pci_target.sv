@@ -1,7 +1,10 @@
 // PCI target of the AMD-645: type 0 configuration cycles selected by IDSEL,
 // and I/O cycles claimed by subtractive decode (no one else answered), which is
 // the PCI-ISA bridge's role. One data phase per transaction; an I/O dword is
-// run as its enabled byte cycles.
+// run as its enabled byte cycles. Memory reads of the system ROM ranges are
+// claimed the same way and assembled from the 8-bit ROM (ROMCS#): the top
+// 64 KB, F0000h-FFFFFh and the ranges enabled in function 0 offset 43h
+// (data sheet 21095B section 5.6.3). ROM writes are not forwarded.
 `default_nettype none
 module amd645_pci_target (
     input  wire logic        clk,
@@ -33,15 +36,33 @@ module amd645_pci_target (
     output logic [15:0]      io_addr,
     output logic [7:0]       io_wdata,
     input  wire logic        io_ack,
-    input  wire logic [7:0]  io_rdata
+    input  wire logic [7:0]  io_rdata,
+
+    input  wire logic [7:0]  rom_ctl,       // function 0 offset 43h
+    output logic             rom_cs,
+    output logic [18:0]      rom_addr,
+    input  wire logic [7:0]  rom_data
 );
     // verilator lint_off UNUSEDSIGNAL
-    logic [31:0] addr;                      // I/O space is 16 bits here
+    logic [31:0] addr;
     // verilator lint_on UNUSEDSIGNAL
     typedef enum logic [2:0] {T_IDLE, T_DECODE, T_DATA, T_LANE, T_GAP, T_XFER,
                               T_BUSY} state_t;
     state_t      state;
-    logic        frame_q, is_cfg;
+    logic        frame_q, is_cfg, is_rom;
+
+    // ROM decode of the latched address, for memory reads.
+    logic rom_hit;
+    always_comb begin
+        rom_hit = addr[31:16] == 16'hFFFF || addr[31:16] == 16'h000F;
+        if (addr[31:16] == 16'hFFFE) rom_hit = rom_ctl[7];
+        if (addr[31:19] == 13'h1FFF && addr[18:16] < 3'd6) rom_hit = rom_ctl[6];
+        if (addr[31:15] == 17'h001D) rom_hit = rom_ctl[5];
+        if (addr[31:15] == 17'h001C) rom_hit = rom_ctl[4];
+        if (addr[31:17] == 15'h0006) rom_hit = rom_ctl[{1'b0, addr[16:15]}];
+    end
+    logic mem_read;
+    assign mem_read = cmd == 4'h6 || cmd == 4'hC || cmd == 4'hE;
     logic [31:0] data;
     logic [3:0]  cmd, be;
     logic [1:0]  lane, wait_cnt;
@@ -53,10 +74,13 @@ module amd645_pci_target (
     assign cfg_wdata = ad_i;
     assign cfg_req   = state == T_DATA && is_cfg && !irdy_n_i;
 
-    assign io_req    = state == T_LANE && be[lane];
+    assign io_req    = state == T_LANE && be[lane] && !is_rom;
     assign io_we     = cmd[0];
     assign io_addr   = {addr[15:2], lane};
     assign io_wdata  = data[8*lane +: 8];
+
+    assign rom_cs     = state == T_LANE && is_rom;
+    assign rom_addr   = {addr[18:2], lane};
 
     assign devsel_n_o = !(state == T_DATA || state == T_LANE || state == T_GAP
                           || state == T_XFER);
@@ -69,11 +93,12 @@ module amd645_pci_target (
         if (!rst_n) begin
             state <= T_IDLE; frame_q <= 1'b1; is_cfg <= 1'b0; addr <= 32'h0;
             data <= 32'h0; cmd <= 4'h0; be <= 4'h0; lane <= 2'd0;
-            wait_cnt <= 2'd0;
+            wait_cnt <= 2'd0; is_rom <= 1'b0;
         end else begin
             frame_q <= frame_n_i;
             unique case (state)
                 T_IDLE: if (frame_q && !frame_n_i) begin
+                    is_rom   <= 1'b0;
                     addr     <= ad_i;
                     cmd      <= cbe_n_i;
                     is_cfg   <= cbe_n_i[3:1] == 3'b101 && idsel
@@ -84,10 +109,13 @@ module amd645_pci_target (
                 T_DECODE: begin
                     if (is_cfg)
                         state <= cfg_present ? T_DATA : T_BUSY;
-                    else if (cmd[3:1] != 3'b001 || !devsel_n_i)
+                    else if (cmd[3:1] != 3'b001 && !(mem_read && rom_hit)
+                             || !devsel_n_i)
                         state <= T_BUSY;
-                    else if (wait_cnt == 2'd2)
-                        state <= T_DATA;                     // subtractive
+                    else if (wait_cnt == 2'd2) begin
+                        is_rom <= mem_read;
+                        state  <= T_DATA;                    // subtractive
+                    end
                     else
                         wait_cnt <= wait_cnt + 2'd1;
                 end
@@ -103,8 +131,9 @@ module amd645_pci_target (
                         state <= T_LANE;
                     end
                 end
-                T_LANE: if (!be[lane] || io_ack) begin
-                    if (be[lane] && !cmd[0]) data[8*lane +: 8] <= io_rdata;
+                T_LANE: if (!be[lane] || io_ack || is_rom) begin
+                    if (be[lane] && !cmd[0])
+                        data[8*lane +: 8] <= is_rom ? rom_data : io_rdata;
                     state <= (lane == 2'd3) ? T_XFER : T_GAP;
                 end
                 T_GAP: begin
