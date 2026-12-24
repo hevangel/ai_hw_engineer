@@ -28,7 +28,7 @@ Scheduler, properties written at the end of `src/k6_sched.sv`:
 | `k6_storeq` | A discard empties the queue. Any other store that enters keeps its contents and its place and leaves in order. Each byte given to a load is from the youngest older store that has it, whatever is in the queue |
 | `k6_tlb` | A hit gives the last translation filled for that page, and nothing after a flush or INVLPG. No page has two entries |
 | `k6_dcache`, `k6_icache` | Whatever the memory control does: a sector is in one way at most; a line is there only if it was filled after its sector came in; a data line has the state written last |
-| `k6_sched` | Stores commit in order, and only when everything older is finished without a fault. Reads that may go to the bus have nothing unfinished before them. Once a store is noted to have hit younger code, that code is discarded; that every hit is noted is not proven, only simulated |
+| `k6_sched` | Stores commit in order, and only when everything older is finished without a fault. Reads that may go to the bus have nothing unfinished before them. Once a store is noted to have hit younger code, that code is discarded when the instruction ends (one in the ROM goes on to its last group); that every hit is noted is not proven, only simulated |
 
 | Unit | Properties of step 4 (`formal/k6_biu_props.sv`) |
 | --- | --- |

@@ -1,9 +1,10 @@
 # Verification report: AMD-K6
 
-Interim report of 24 December 2026, for steps 1 to 4 of the
+Interim report of 24 December 2026, for steps 1 to 4 and part 5a of the
 [plan](../plans/implementation_plan.md): the instruction decoder; the integer core of
 scheduler, units X and Y, branch unit and registers; the caches, TLBs, load and
-store units, store queue and memory control; and the bus unit with its pins.
+store units, store queue and memory control; the bus unit with its pins; and the microcode
+sequencer with its ROM, the special registers, segment limits, and real mode.
 Command: `scripts/run_all.sh`.
 
 ## Decoder
@@ -13,7 +14,7 @@ Command: `scripts/run_all.sh`.
 | Decode type, operations and length of the data sheet's 802 opcode rows, 24,020 encodings | PASS, with the corrections C4, C5 and C7 to C10 of the specification |
 | Length of all opcodes in 16- and 32-bit code with size prefixes, against Capstone | PASS, 31,162 instructions |
 | Random programs: the decoded operations, run by an interpreter, against Unicorn (registers, flags, stores, branch target) | PASS, 3,000 programs, 53,397 instructions in 48,280 clocks with 5,117 pairs |
-| Pairing, prefix, line-end, LOCK and exception cases | PASS, 70 cases |
+| Pairing, prefix, line-end, LOCK and exception cases | PASS, 75 cases |
 | Values passed to the microcode | PASS, 16 cases |
 
 ## Integer core
@@ -35,7 +36,7 @@ all of memory, including the A and D bits.
 | Check | Result |
 | --- | --- |
 | Random programs with paging, faults, user mode, segment bases, uncached and write-through pages, snoops | PASS, 1,000 programs, 15,892 instructions, 275 page faults, 4 of them of fetches |
-| Programs that write into the code that follows, also through a second mapping | PASS, 1,000 programs, 27,343 instructions, 71,315 detections |
+| Programs that write into the code that follows, also through a second mapping | PASS, 1,000 programs, 27,357 instructions, 70,697 detections |
 | Programs that replace many cache lines | PASS, 333 programs, 43,676 instructions |
 | Directed rules: bus requests, line states, TLB, faults, order, SMC, clocks of OPT table 13, and the bus | PASS, 341 rules |
 | Proofs of the store queue, TLBs, cache tags and states, and order of stores in the scheduler ([plan](../plans/formal_plan.md)) | PASS, by induction, covers reached; caches and TLBs with fewer sets |
@@ -55,6 +56,17 @@ against DS chapters 5 and 6. Both see pins only, and the core programs above run
 | Each arrow of DS figure 44 | Taken in each run |
 | Proof against figure 44, for any core, caches and board ([plan](../plans/formal_plan.md)) | PASS, by induction, cover reached |
 | Core: inquiries in each phase of fills and write-backs, BOFF#, NA#, EWBE#, A20M#, PCD, PWT, byte enables | PASS, part of the 341 rules |
+
+## Microcode, segments and real mode
+
+The ROM has 926 groups of four operations. `ucode/k6.py` is their source; lint checks that the ROM is
+made from it. The core starts from RESET by itself, with the first fetch from FFFFFFF0h.
+
+| Check | Result |
+| --- | --- |
+| Random programs with microcoded instructions in flat 16- and 32-bit code, with paging, faults, other bus masters, and signals that end string instructions between two rounds, against Unicorn | PASS, 1,000 programs, 10,586 instructions, 332 faults |
+| Random programs in real mode: far transfers, interrupts, IRET, ports, segment loads, faults through their handlers | PASS, 500 programs, 10,067 instructions, 153 exceptions |
+| Rules from Intel's manuals and the data sheet: segment and IDT limits, frames, invalid opcodes, LOCK, transfers, system registers, bytes and order of I/O, special cycles, SCYC, shutdown, code that changes itself | PASS, 204 rules |
 
 Lint passes. Yosys synthesizes all units and the core without latches. On the two cache
 arrays, and on the core that contains them, its `check` pass does not finish; there `scc` looks
@@ -94,6 +106,17 @@ In step 4:
 - **RESET** left HLDA, the sampled HOLD and the driver enables as they were. Found by the
   proof. The simulation now resets the unit at any time, but still would not notice HLDA (see below).
 
+In step 5a:
+
+- **LOOP** to an address behind the code limit faulted, but had already changed ECX: the scheduler held
+  back registers for memory accesses that may fault, not for such jumps.
+- **POPFD** could set RF.
+- **Code that runs on behind offset FFFFh** went on at 0 instead of raising exception 13.
+- An operand of 2 or 4 bytes that crosses 4 bytes within a quadword took **one bus cycle**; DS 5.41 asks for two.
+- The second word of LES and similar operands **wrapped at 64 Kbytes** instead of raising exception 13.
+- A fault in the ROM reported the **address of the next instruction**.
+- The fetch unit read from an **old address after RESET**.
+
 ## Planted faults
 
 Decoder: 12, all found after tests were added for four. Integer core: 16. One
@@ -119,10 +142,16 @@ reset. To get there, rules were added for five faults that the core tests missed
 is read, and for a line on its way to the bus), checks to the bus unit's bench for two, and properties to the
 proof for three.
 
+Microcode, sequencer, special registers and segment checks: 54. Two changed nothing that can be observed.
+Four were in conditions that turned out not to be needed, which were removed. Of the other 48 the first
+tests found 37; with rules added for the rest all are found. The first run of this check was void: the test of
+real mode failed on the unchanged design as well, so each fault that got that far seemed to be found. The unchanged design
+is now always among the candidates and has to pass.
+
 ## Limits
 
-- I/O, special and interrupt acknowledge cycles and SCYC are tested with the bus unit alone. The core
-  cannot start them before there is microcode. The same is true of what follows NMI, INIT, FLUSH# and SMI#.
+- Interrupt acknowledge cycles are tested with the bus unit alone. The same is true of what follows
+  NMI, INTR, INIT, FLUSH# and SMI#, and of STPCLK#. The test ends at HLT, so the halt cycle is not tested.
 - The proof does not cover parity. The monitor does not check BREQ while a cycle waits.
 - In random programs other masters do not write to memory. Inquiries that take a line away, followed by a
   change of memory, are tested by rules only.
@@ -133,10 +162,13 @@ proof for three.
   the comparison; an A bit is not compared for a page that was fetched, nor
   for one read by a read-modify-write that then faults, because Unicorn differs there.
 - Never seen in random programs, only in rules: page tables that are in the data cache.
-- No microcode. Instructions that need the ROM end a test program. Their operations are only
-  tested as groups written for the test.
-- Code segment limits, protection, interrupts and traps are not there.
-- MMX and x87 operations pass the scheduler as finished operations.
+- Protected mode has no privilege yet: segment loads, far transfers, interrupts, I/O and changes of the
+  interrupt flag there are invalid opcodes, and an exception ends in shutdown (step 5b).
+- Tasks, V86 mode, SMM, debug registers, single step, MSRs, RDTSC and CPUID are not there (5c, 5d).
+- x87 and MMX instructions raise exception 7 or 6 until step 6.
+- About a third of the random real mode programs, and a tenth of the others with microcode, end early: at an x87
+  opcode, a wild address, or a result that the manuals leave undefined.
+- What ENTER, PUSHA and a far CALL that fault leave below the stack pointer is not compared (A39).
 - Not proven: that the scheduler can never stop. The deadlocks above were found by simulation.
 - Clocks are compared with AMD's three samples only. SCH describes the design
   before production; where it is silent the rule is marked as an assumption (A6 to A8).
