@@ -1,0 +1,77 @@
+# iAPX 43203 Release 2.0/2.1 double-byte field layouts. Source: Intel 171863-003 (page column), read from the page images. Unlisted bits are printed as x (undefined).
+structure	width	field	msb	lsb	page	note
+access_selector	16	Entered Access Segment	1	0	4-7	0 = context access segment
+access_selector	16	Access Descriptor Index	15	2	4-7	
+process_status_r20	16	Bound	0	0	A-6	
+process_status_r20	16	Waiting for Message	1	1	A-6	
+process_status_r20	16	Process Faulted	2	2	A-6	
+process_status_r20	16	Ready	3	3	A-6	1 = usable for functions
+process_status_r20	16	Context Faulted	4	4	A-6	
+process_status_r20	16	Reserved	13	5	A-6	
+process_status_r20	16	Null Surrogate Destination	14	14	A-6	
+process_status_r20	16	First Port Done	15	15	A-6	
+process_status_r21	16	Bound	0	0	A-7	
+process_status_r21	16	Waiting for Message	1	1	A-7	
+process_status_r21	16	Process Faulted	2	2	A-7	
+process_status_r21	16	Ready	3	3	A-7	1 = usable for functions
+process_status_r21	16	Context Faulted	4	4	A-7	
+process_status_r21	16	Fault Vector	5	5	A-7	1 = process-level faults become context-level
+process_status_r21	16	Reserved	13	6	A-7	
+process_status_r21	16	Null Surrogate Destination	14	14	A-7	
+process_status_r21	16	First Port Done	15	15	A-7	
+processor_status	16	Processor State	2	0	A-10	000 idle; 001 process execution; others reserved
+processor_status	16	Process Already Suspended	3	3	A-10	internal to DISPATCH
+processor_status	16	Faulted	4	4	A-10	
+processor_status	16	Reference Mode	5	5	A-10	0 physical; 1 logical
+processor_status	16	Stopped	6	6	A-10	
+processor_status	16	Broadcast Acceptance Mode	7	7	A-10	1 = accepted
+processor_status	16	Processor ID	15	8	A-10	
+ps_state	16	Write Sample Delay	0	0	A-13	
+ps_state	16	XACK Delay	2	1	A-13	
+ps_state	16	Interrupt Inhibit	3	3	A-13	
+ps_state	16	Reserved	15	4	A-13	
+ipc_state	16	Local IPC Response	0	0	A-13	
+ipc_state	16	Global IPC Response	1	1	A-13	
+ipc_state	16	Reserved	15	2	A-13	
+response_state	16	Response	0	0	A-14	alarm, dispatching and reconfiguration words
+response_state	16	Reserved	15	1	A-14	
+function_state	16	Function Completion State	3	0	A-15	0000 completed; 0001 in progress; others reserved
+function_state	16	SEND Completion State	4	4	A-15	1 = blocked
+function_state	16	RECEIVE Completion State	5	5	A-15	1 = blocked
+function_state	16	Fault Level	7	6	A-15	00 none; 01 context; 10 process; 11 processor
+function_state	16	Reserved	15	8	A-15	
+entry_state	16	Map Valid	0	0	A-17	
+entry_state	16	Transfer Mode	1	1	A-17	window 0: 1 = block; window 1: 1 = interconnect; others must be 0
+entry_state	16	Transfer Direction	3	2	A-17	bit 2 read; bit 3 write
+entry_state	16	Transfer State	5	4	A-17	00 in progress; 01 count runout; 10 termination forced; 11 fault
+entry_state	16	Memory Overlay	6	6	A-17	
+entry_state	16	Reserved	15	7	A-17	
+map_fault_code	16	Read/Write	0	0	A-19	1 = write
+map_fault_code	16	Bus Error	1	1	A-19	
+map_fault_code	16	Access Rights	2	2	A-19	not described in the text
+map_fault_code	16	Segment Bound	3	3	A-19	
+map_fault_code	16	Memory Overflow	4	4	A-19	
+map_fault_code	16	Access Direction	5	5	A-19	
+map_fault_code	16	Post Termination	6	6	A-19	
+map_fault_code	16	Partial Block Overflow	7	7	A-19	
+map_fault_code	16	Block Overflow	8	8	A-19	
+map_fault_code	16	Reserved	14	9	A-19	
+map_fault_code	16	Block Termination	15	15	A-19	internal use
+fault_code_memory	16	Test Write Rights	12	12	C-3	
+fault_code_memory	16	Bus Error	11	11	C-3	
+fault_code_memory	16	Memory Overflow	10	10	C-3	
+fault_code_memory	16	Segment Bounds	9	9	C-3	
+fault_code_memory	16	Access Rights	8	8	C-3	
+fault_code_memory	16	Type Code	14	13	C-3	10
+fault_code_memory	16	Access Type	7	6	C-3	0x memory; 10 interconnect; 11 access segment
+fault_code_memory	16	Read-Modify-Write	5	5	C-3	
+fault_code_memory	16	Write	4	4	C-3	
+fault_code_memory	16	Segment Name	3	0	C-3	BBBB; see spec 9.2
+fault_code_type	16	OTE Test	15	15	C-4	0 system type; 1 object table entry type
+fault_code_type	16	Type Code	14	13	C-4	11
+fault_code_type	16	Object Table Qualification	7	7	C-4	
+fault_code_type	16	Processor Class	6	5	C-4	00 all; 01 GDP; 10 IP
+fault_code_type	16	Expected Type	4	0	C-4	KKKKK, or A B V EE when bit 15 = 1
+fault_code_other	16	Type Code	14	14	C-6	0
+fault_code_other	16	Fault Level	5	4	C-6	00 context; 01 and 10 process; 11 processor
+fault_code_other	16	Fault Type	3	0	C-6	

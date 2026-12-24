@@ -1,0 +1,62 @@
+# Object layouts from before Release 3 (separate access and data segments). Source: Intel 172097-001 Workstation User's Guide, Appendix C debugger templates (page column), read from the page images. Notes cite iMAX 172103-002 (iMAX) and 171863-003 (IPM). Unlisted bits are not described. See ledger I10.
+structure	width	field	msb	lsb	page	note
+access_descriptor	32	access_valid	0	0	C-5	iMAX DEF-17: false = null AD
+access_descriptor	32	type_rights	3	1	C-5	iMAX DEF-11: 2, 4, 8
+access_descriptor	32	segment_index	15	4	C-5	index into the object table
+access_descriptor	32	delete_rights	16	16	C-5	iMAX DEF-11: 2**16
+access_descriptor	32	unchecked_copy_rights	17	17	C-5	iMAX DEF-11: 2**17
+access_descriptor	32	read_rights	18	18	C-5	iMAX DEF-11: 2**18
+access_descriptor	32	write_rights	19	19	C-5	iMAX DEF-11: 2**19
+access_descriptor	32	directory_index	31	20	C-5	index into the object table directory
+storage_descriptor	128	entry_type	1	0	C-6	3; IPM C-5
+storage_descriptor	128	od_valid	2	2	C-6	IPM C-5
+storage_descriptor	128	base_type	3	3	C-6	0 data segment, 1 access segment; IPM C-5
+storage_descriptor	128	allocated	4	4	C-6	IPM C-5
+storage_descriptor	128	windowed	5	5	C-6	iMAX DEF-20: qualified in an IP window
+storage_descriptor	128	altered	6	6	C-6	
+storage_descriptor	128	accessed	7	7	C-6	
+storage_descriptor	128	base_address	31	8	C-6	
+storage_descriptor	128	length	47	32	C-6	iMAX DEF-19: bytes minus 1
+storage_descriptor	128	system_type	68	64	C-6	
+storage_descriptor	128	processor_type	71	69	C-6	iMAX DEF-14: 0 all, 1 GDP, 2 IP
+storage_descriptor	128	copied	72	72	C-6	iMAX DEF-19: garbage collection gray bit
+storage_descriptor	128	level	95	80	C-6	
+storage_descriptor	128	dirty	96	96	C-6	iMAX DEF-20: segment has some nonzero bits
+refinement_descriptor	128	entry_type	1	0	C-6	2; IPM C-5
+refinement_descriptor	128	od_valid	2	2	C-6	
+refinement_descriptor	128	base_type	3	3	C-6	
+refinement_descriptor	128	bypass_segment_index	15	4	C-6	coordinates of the refined storage descriptor
+refinement_descriptor	128	bypass_directory_index	31	20	C-6	
+refinement_descriptor	128	length	47	32	C-6	iMAX DEF-19: bytes minus 1
+refinement_descriptor	128	base_displacement	63	48	C-6	
+refinement_descriptor	128	system_type	68	64	C-6	
+refinement_descriptor	128	processor_type	71	69	C-6	
+refinement_descriptor	128	copied	72	72	C-6	
+refinement_descriptor	128	level	95	80	C-6	
+refinement_descriptor	128	source_ad	127	96	C-6	
+type_descriptor	128	entry_type	1	0	C-6	1; IPM C-5
+type_descriptor	128	od_valid	2	2	C-6	
+type_descriptor	128	private	3	3	C-6	0 public, 1 private
+type_descriptor	128	type_definition_ad	63	32	C-6	
+type_descriptor	128	copied	72	72	C-6	
+type_descriptor	128	level	95	80	C-6	
+type_descriptor	128	typed_object_ad	127	96	C-6	
+interconnect_descriptor	128	entry_type	1	0	C-4	0, with bits 4:3 = 01 (p.C-3)
+interconnect_descriptor	128	od_valid	2	2	C-4	
+interconnect_descriptor	128	subtype	4	3	C-3	01
+interconnect_descriptor	128	windowed	5	5	C-4	
+interconnect_descriptor	128	base_address	31	8	C-4	
+interconnect_descriptor	128	length	47	32	C-4	
+interconnect_descriptor	128	level	95	80	C-4	
+object_table_header	128	entry_type	1	0	C-4	0, with bits 4:3 = 00 (p.C-3)
+object_table_header	128	subtype_bit_2	2	2	C-3	0
+object_table_header	128	subtype	4	3	C-3	00
+object_table_header	128	free_index	31	20	C-4	
+object_table_header	128	end_index	47	36	C-4	
+object_table_header	128	fault_level	63	48	C-4	
+object_table_header	128	level	95	80	C-4	
+object_table_header	128	storage_claim	127	96	C-4	
+free_descriptor	128	entry_type	1	0	C-4	0, with bits 4:3 = 00 (p.C-3)
+free_descriptor	128	subtype_bit_2	2	2	C-3	1
+free_descriptor	128	subtype	4	3	C-3	00
+free_descriptor	128	free_index	31	20	C-4	

@@ -32,7 +32,7 @@ module i486_boot_bus (
         .mem_write(physical_write), .mem_wdata(physical_wdata), .mem_ready(physical_valid),
         .mem_rdata, .mem_cacheable(1'b0), .mem_fill_first(), .mem_fill_follow(), .mem_fill_last(),
         .io_valid, .io_port, .io_size, .io_write, .io_wdata, .io_ready, .io_rdata,
-        .intr, .irq_request, .irq_ready(mem_inta), .irq_vector(mem_rdata[7:0]),
+        .intr, .irq_request, .irq_ready(mem_inta), .irq_vector(mem_rdata[7:0]), .ferr_n(), .ignne_n(1'b1),
         .retire, .retire_ip(), .halted, .unsupported, .agi_stall(),
         .eip, .eflags, .cr0, .cs, .registers
     );

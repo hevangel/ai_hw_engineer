@@ -25,7 +25,7 @@ module tb_i486_interrupt;
         .io_valid, .io_port, .io_size, .io_write, .io_wdata,
         .io_ready(io_valid), .io_rdata, .retire, .retire_ip, .halted, .unsupported,
         .eip, .eflags, .cr0(), .cs, .registers, .agi_stall(),
-        .intr(1'b0), .irq_request(), .irq_ready(1'b0), .irq_vector('0)
+        .intr(1'b0), .irq_request(), .irq_ready(1'b0), .irq_vector('0), .ferr_n(), .ignne_n(1'b1)
     );
     /* verilator lint_on PINCONNECTEMPTY */
 
@@ -109,7 +109,7 @@ module tb_i486_interrupt;
                 ram['h17ff][31:16] == 16'hbeef &&
                 registers == {32'd0, 32'd0, 32'd0, 32'h80, 32'd0, 32'h400, 32'd0, 32'h46})
             else $fatal(1, "wrong INT/IRET state at %h with stack %h %h", eip, ram['h1e], ram['h1f]);
-        $display("PASS: INT/IRET, far jumps and calls, paged PUSHAD/POPAD, split-page stores and #PF prevalidation, PUSHA/POPA, XCHG, ENTER/LEAVE, IDIV, REPNE SCAS, memory ALU, REP port transfers, descriptor queries, #UD delivery and #NP/x87 fault retry");
+        $display("PASS: INT/IRET, far jumps and calls, paged PUSHAD/POPAD, split-page stores and #PF prevalidation, PUSHA/POPA, XCHG, ENTER/LEAVE, IDIV, REPNE SCAS, memory ALU, REP port transfers, descriptor queries, #UD delivery, real-mode limit and #NP/x87 fault retry");
         $finish;
     end
 endmodule

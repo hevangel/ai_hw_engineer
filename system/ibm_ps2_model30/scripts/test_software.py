@@ -5,53 +5,19 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-LETTERS = dict(zip('qwertyuiopasdfghjklzxcvbnm',
-    [16,17,18,19,20,21,22,23,24,25,30,31,32,33,34,35,36,37,38,44,45,46,47,48,49,50]))
-SCAN = {**LETTERS, **dict(zip('1234567890', range(2,12))),
-        ' ':57,'\r':28,'-':12,'=':13,',':51,'.':52,'/':53,';':39,'[':26,']':27,"'":40}
-SHIFT = {':':';','"':"'",'*':'8','(':'9',')':'0','+':'=','?':'/','!':'1','<':',','>':'.'}
+REPO_ROOT = ROOT.parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from software.media.fat import read_fat12_bpb_file as disk_file
+from software.suites.dos_console import LETTERS, SCAN, SHIFT, is_dos_prompt as prompt, screen_text
 
 
 def screen(state):
-    ram = bytes.fromhex(state['vram'])
-    cols = 80 if state['mode'] & 1 else 40
-    start = ((state['crtc'][12]<<8)|state['crtc'][13])*2
-    return '\n'.join(''.join(chr(c) if 32<=c<127 else ' ' for c in
-        (ram[32768+((start+2*(row*cols+col))&32767)] for col in range(cols)))
-        for row in range(25))
-
-
-def disk_file(image, name):
-    """Independent BPB/FAT12 reader; compare DOS-written bytes, not just its output."""
-    word = lambda offset: int.from_bytes(image[offset:offset+2], 'little')
-    size, cluster_sectors, reserved, fats = word(11), image[13], word(14), image[16]
-    roots, fat_sectors = word(17), word(22)
-    assert size==512 and cluster_sectors and fats==2
-    root = (reserved+fats*fat_sectors)*size
-    data = root+((roots*32+size-1)//size)*size
-    for position in range(root, root+roots*32, 32):
-        entry = image[position:position+32]
-        if entry[:11]!=name:
-            continue
-        cluster = int.from_bytes(entry[26:28], 'little')
-        length = int.from_bytes(entry[28:32], 'little')
-        result, visited = bytearray(), set()
-        while len(result)<length:
-            assert 2<=cluster<0xff0 and cluster not in visited, 'invalid FAT12 chain'
-            visited.add(cluster)
-            offset = data+(cluster-2)*cluster_sectors*size
-            result.extend(image[offset:offset+cluster_sectors*size])
-            offset = reserved*size+cluster+cluster//2
-            pair = int.from_bytes(image[offset:offset+2], 'little')
-            cluster = pair>>4 if cluster&1 else pair&0xfff
-        return bytes(result[:length])
-    raise AssertionError('missing FAT12 file '+repr(name))
-
-
-def prompt(text):
-    return bool(re.search(r'A(?:\\)?>$', text.rstrip()))
+    return screen_text(state, vram_offset=32768, vram_mask=32767)
 
 
 def main():

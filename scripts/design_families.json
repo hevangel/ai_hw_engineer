@@ -85,6 +85,13 @@
       "intel_80387dx",
       "intel_80387sx"
     ],
+    "intel_iapx432": [
+      "intel_43201",
+      "intel_43202",
+      "intel_43203",
+      "intel_43204",
+      "intel_43205"
+    ],
     "ati": [
       "graphics_solution",
       "ega_wonder"

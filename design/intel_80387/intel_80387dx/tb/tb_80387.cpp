@@ -49,8 +49,10 @@ static Ext encoded(uint16_t se, uint64_t mant) {
 static Ext bits(long double x) { Ext v{}; std::memcpy(v.data(), &x, 10); return v; }
 
 // ---------------------------------------------------------------- host side
-// Generated stub: fninit; fldcw [rdi]; fld tbyte [rsi] (ST1); fld tbyte [rdx]
-// (ST0); mov rax, r8; <instruction>; fnsave [rcx]; ret.
+// Generated stub: fninit; fld1 (repeated `fill` times); fld tbyte [rsi] (ST1);
+// fld tbyte [rdx] (ST0); fnclex; fldcw [rdi]; mov rax, r8; <instruction>;
+// fnsave [rcx]; ret. The operands load with every exception masked, and
+// FNSAVE does not wait, so an unmasked error never traps the host program.
 struct Host {
     uint8_t *code;
     Host() {
@@ -59,10 +61,11 @@ struct Host {
         if (code == MAP_FAILED) throw std::runtime_error("cannot map host code stub");
     }
     void run(const std::vector<uint8_t> &insn, uint16_t cw, const Ext &st1, const Ext &st0,
-             uint8_t *mem, uint8_t save[108], bool one_operand) {
-        std::vector<uint8_t> c = {0xdb, 0xe3, 0xd9, 0x2f};
+             uint8_t *mem, uint8_t save[108], bool one_operand, unsigned fill = 0) {
+        std::vector<uint8_t> c = {0xdb, 0xe3};
+        for (unsigned i = 0; i < fill; ++i) c.insert(c.end(), {0xd9, 0xe8});
         if (!one_operand) c.insert(c.end(), {0xdb, 0x2e});
-        c.insert(c.end(), {0xdb, 0x2a, 0x4c, 0x89, 0xc0});
+        c.insert(c.end(), {0xdb, 0x2a, 0xdb, 0xe2, 0xd9, 0x2f, 0x4c, 0x89, 0xc0});
         c.insert(c.end(), insn.begin(), insn.end());
         c.insert(c.end(), {0xdd, 0x31, 0xc3});
         std::memcpy(code, c.data(), c.size());
@@ -99,6 +102,15 @@ public:
     }
     void init() { cmd(0xdb, 0xe3); }
     void cw(uint16_t c) { mem[0x80] = uint8_t(c); mem[0x81] = uint8_t(c >> 8); cmd(0xd9, 0x28, 0x80); }
+    // Same state as the host stub before the instruction under test.
+    void prepare(uint16_t c, const Ext &x1, const Ext &x0, bool one_operand, unsigned fill) {
+        init();
+        for (unsigned i = 0; i < fill; ++i) cmd(0xd9, 0xe8);
+        if (!one_operand) load(x1);
+        load(x0);
+        cmd(0xdb, 0xe2);
+        cw(c);
+    }
     void load(const Ext &x) { std::memcpy(mem.data() + 0x100, x.data(), 10); cmd(0xdb, 0x28, 0x100); }
     unsigned top() const { return (d.status_o >> 11) & 7; }
     Ext st(unsigned logical) const {
@@ -161,13 +173,11 @@ struct Stats { uint64_t run = 0, fail = 0; std::string first; };
 static std::map<std::string, Stats> stats;
 
 static void compare(Bench &b, Host &h, const Op &op, uint16_t cw, const Ext &x1, const Ext &x0,
-                    const uint8_t *operand, const std::string &label) {
+                    const uint8_t *operand, const std::string &label, unsigned fill = 0) {
     uint8_t hmem[16] = {0}, save[108];
     if (op.mem_size > 0) std::memcpy(hmem, operand, size_t(op.mem_size));
-    h.run(op.bytes, cw, x1, x0, hmem, save, op.one_operand);
-    b.init(); b.cw(cw);
-    if (!op.one_operand) b.load(x1);
-    b.load(x0);
+    h.run(op.bytes, cw, x1, x0, hmem, save, op.one_operand, fill);
+    b.prepare(cw, x1, x0, op.one_operand, fill);
     std::memset(b.mem.data() + 0x400, 0, 16);
     if (op.mem_size > 0) std::memcpy(b.mem.data() + 0x400, operand, size_t(op.mem_size));
     bool unsupported = b.cmd(op.bytes[0], op.bytes[1], 0x400);
@@ -176,11 +186,12 @@ static void compare(Bench &b, Host &h, const Op &op, uint16_t cw, const Ext &x1,
     std::ostringstream why;
     uint16_t hsw, htw; std::memcpy(&hsw, save + 4, 2); std::memcpy(&htw, save + 8, 2);
     uint16_t dsw = b.d.status_o, dtw = b.d.tags_o;
-    const uint16_t swmask = 0x7f7f; // flags, SF, C0-C3, TOP; ES and B excluded
+    const uint16_t swmask = 0xffff; // every flag, C0-C3, TOP, ES and B
     bool partial = op.partial_ok && (hsw & 0x0400);
-    // A partial reduction leaves C0, C1 and C3 undefined (387PRM table 4-4).
-    uint16_t m = partial ? uint16_t(swmask & ~0x4300) : swmask;
-    // ...and the partial remainder in ST0 (and so its tag) is excluded (A1).
+    // The partial remainder in ST0 is implementation-specific (A1), and with it
+    // its tag and whether an unmasked underflow is signaled. C0, C1 and C3 are
+    // compared: the host clears them on a partial reduction.
+    uint16_t m = partial && !(cw & 0x10) ? uint16_t(swmask & ~0x8090) : swmask;
     uint16_t tag_skip = partial ? uint16_t(3u << (2 * ((hsw >> 11) & 7))) : 0;
     if (unsupported) why << "rejected as unsupported";
     else if ((hsw & m) != (dsw & m)) why << "sw host=" << std::hex << hsw << " dut=" << dsw;
@@ -232,13 +243,25 @@ static void differential(Bench &b, Host &h, unsigned per_op, uint64_t seed) {
         {"FSTP m80", {0xdb, 0x38}, -10, true, false}, {"FIST m16", {0xdf, 0x10}, -2, true, false},
         {"FISTP m32", {0xdb, 0x18}, -4, true, false}, {"FISTP m64", {0xdf, 0x38}, -8, true, false},
         {"FBSTP", {0xdf, 0x30}, -10, true, false},
+        {"FICOMP m16", {0xde, 0x18}, 2, true, false}, {"FICOMP m32", {0xda, 0x18}, 4, true, false},
+        {"FCOMP m32", {0xd8, 0x18}, 4, true, false}, {"FCOMP m64", {0xdc, 0x18}, 8, true, false},
+        {"FICOM m32", {0xda, 0x10}, 4, true, false}, {"FIMUL m16", {0xde, 0x08}, 2, true, false},
+        {"FISUBR m32", {0xda, 0x28}, 4, true, false}, {"FILD m16", {0xdf, 0x00}, 2, true, false},
+        {"FILD m32", {0xdb, 0x00}, 4, true, false}, {"FBLD", {0xdf, 0x20}, 10, true, false},
+        {"FLD m80", {0xdb, 0x28}, 10, true, false}, {"FDIVRP", {0xde, 0xf1}, 0, false, false},
+        {"FST m64", {0xdd, 0x10}, -8, true, false}, {"FSTP m32", {0xd9, 0x18}, -4, true, false},
+        {"FISTP m16", {0xdf, 0x18}, -2, true, false}, {"FIST m32", {0xdb, 0x10}, -4, true, false},
     };
     std::mt19937_64 r(seed);
     for (const Op &op : ops) {
-        for (unsigned n = 0; n < per_op; ++n) {
+        // The last half as many again run with random exceptions unmasked and
+        // with the stack near-empty, in the middle or full.
+        for (unsigned n = 0; n < per_op + per_op / 2; ++n) {
+            bool traps = n >= per_op;
             unsigned pc = (r() % 4 == 0) ? unsigned(r() % 2) * 2 : 3;  // 24/53 bits sometimes
             unsigned rc = unsigned(r() % 4);
-            uint16_t cw = uint16_t(0x037f | (pc << 8) | (rc << 10));
+            uint16_t cw = uint16_t(0x0040 | (pc << 8) | (rc << 10) | (traps ? r() & 0x3f : 0x3f));
+            unsigned fill = traps ? unsigned(r() % 3) * 3 : 0;
             Cls c0 = pick(r), c1 = pick(r);
             Ext x0 = make(r, c0), x1 = make(r, c1);
             uint8_t operand[10];
@@ -250,7 +273,23 @@ static void differential(Bench &b, Host &h, unsigned per_op, uint64_t seed) {
                 if (op.mem_size == 8 && op.bytes[0] != 0xdf) { double f = double(v); std::memcpy(operand, &f, 8); }
             }
             if (op.name == std::string("FSCALE") && r() % 2) x1 = encoded(uint16_t((r() & 1) ? 0x8000 : 0) | uint16_t(0x3fff + r() % 20), r() | (1ULL << 63));
-            compare(b, h, op, cw, x1, x0, operand, std::string(op.name) + " " + cls_name[c0] + "/" + cls_name[c1]);
+            if (op.name == std::string("FLD m80")) std::memcpy(operand, x1.data(), 10);
+            if (op.name == std::string("FBLD")) {
+                // Decimal digits only: other nibbles are undefined (table 2-10).
+                for (unsigned i = 0; i < 9; ++i) operand[i] = uint8_t((r() % 10) << 4 | r() % 10);
+                if (r() % 4 == 0) std::memset(operand, 0, 9);
+                operand[9] = (r() & 1) ? 0x80 : 0;
+            }
+            // Open question of issue 601: with D unmasked the 80387 manual loads
+            // a denormal single or double before the trap; the host does not.
+            bool narrow_load = op.name == std::string("FLD m32") || op.name == std::string("FLD m64");
+            if (narrow_load && !(cw & 2)) {
+                uint64_t v = 0; std::memcpy(&v, operand, size_t(op.mem_size));
+                uint64_t e = op.mem_size == 4 ? (v >> 23) & 0xff : (v >> 52) & 0x7ff;
+                uint64_t f = op.mem_size == 4 ? v & 0x7fffff : v & 0xfffffffffffffULL;
+                if (e == 0 && f != 0) continue;
+            }
+            compare(b, h, op, cw, x1, x0, operand, std::string(op.name) + " " + cls_name[c0] + "/" + cls_name[c1], fill);
         }
     }
 }
@@ -370,27 +409,29 @@ static void arrsum(Bench &b) {
 
 // ------------------------------------------------- transcendentals (M2)
 // Values are compared within a ULP bound (spec A1: results are not
-// bit-specified); exceptional classes, flags IE/D/ZE/SF, C2, TOP and tags
-// are compared exactly. The maximum observed error is reported per form.
+// bit-specified); exceptional classes, every flag except C0, C1 and C3, TOP and
+// tags are compared exactly. The maximum observed error is reported per form.
 struct TStats { uint64_t run = 0, fail = 0; double max_ulp = 0; std::string first; };
 static std::map<std::string, TStats> tstats;
 static double ulp_diff(const uint8_t *h, const Ext &d) {
+    if (std::memcmp(h, d.data(), 10) == 0) return 0;   // also covers unsupported encodings
     long double a, b; std::memcpy(&a, h, 10); std::memcpy(&b, d.data(), 10);
     if (a == b) return 0;
     int e; std::frexp(a, &e);
     long double ulp = std::max(std::ldexp(1.0L, e - 64), std::ldexp(1.0L, -16445));
     return double(std::fabs(a - b) / ulp);
 }
-static void trans_case(Bench &b, Host &h, const char *name, uint8_t md, const Ext &x1, const Ext &x0, double tol) {
+static void trans_case(Bench &b, Host &h, const char *name, uint8_t md, const Ext &x1, const Ext &x0, double tol,
+                       uint16_t cw) {
     Op op{name, {0xd9, md}, 0, false, false};
     uint8_t hmem[16] = {0}, save[108];
-    h.run(op.bytes, 0x037f, x1, x0, hmem, save, false);
-    b.init(); b.cw(0x037f); b.load(x1); b.load(x0);
+    h.run(op.bytes, cw, x1, x0, hmem, save, false);
+    b.prepare(cw, x1, x0, false, 0);
     bool unsupported = b.cmd(0xd9, md);
     auto &s = tstats[name]; ++s.run;
     uint16_t hsw, htw; std::memcpy(&hsw, save + 4, 2); std::memcpy(&htw, save + 8, 2);
     uint16_t dsw = b.d.status_o, dtw = b.d.tags_o;
-    const uint16_t m = 0x3c47;   // IE, D, ZE, SF, C2, TOP
+    const uint16_t m = 0xbcff;   // everything except C0, C1 and C3
     std::ostringstream why;
     if (unsupported) why << "rejected";
     else if ((hsw & m) != (dsw & m)) why << "sw host=" << std::hex << hsw << " dut=" << dsw;
@@ -411,7 +452,7 @@ static void trans_case(Bench &b, Host &h, const char *name, uint8_t md, const Ex
     }
     if (!why.str().empty()) {
         ++s.fail;
-        if (s.first.empty()) s.first = std::string(name) + " st0=" + hex(x0) + " st1=" + hex(x1) + ": " + why.str();
+        if (s.first.empty()) s.first = std::string(name) + " cw=" + std::to_string(cw) + " st0=" + hex(x0) + " st1=" + hex(x1) + ": " + why.str();
     }
 }
 static void transcendentals(Bench &b, Host &h, unsigned n, uint64_t seed, double tol) {
@@ -430,18 +471,27 @@ static void transcendentals(Bench &b, Host &h, unsigned n, uint64_t seed, double
         }
     };
     for (unsigned k = 0; k < n; ++k) {
+        uint16_t cw = uint16_t(0x0340 | (k % 3 == 2 ? r() & 0x3f : 0x3f));   // a third with traps
         long double range[] = {0.78L, 10.0L, 1e6L, 1e18L};
         long double t = uni(-range[k % 4], range[k % 4]);
         Ext x = bits(t), y = bits(uni(-100, 100));
         if (k % 10 == 0) x = special();
         for (uint8_t md : {0xfe, 0xff, 0xfb, 0xf2})
-            trans_case(b, h, md == 0xfe ? "FSIN" : md == 0xff ? "FCOS" : md == 0xfb ? "FSINCOS" : "FPTAN", md, y, x, tol);
+            trans_case(b, h, md == 0xfe ? "FSIN" : md == 0xff ? "FCOS" : md == 0xfb ? "FSINCOS" : "FPTAN", md, y, x, tol, cw);
         Ext ax = bits(uni(-1e3, 1e3) * std::pow(10.0L, int(r() % 7) - 3)), ay = bits(uni(-1e3, 1e3) * std::pow(10.0L, int(r() % 7) - 3));
         if (k % 8 == 0) ax = special(); else if (k % 8 == 1) ay = special();
-        trans_case(b, h, "FPATAN", 0xf3, ay, ax, tol);
-        trans_case(b, h, "F2XM1", 0xf0, y, bits(uni(-1, 1)), tol);
-        trans_case(b, h, "FYL2X", 0xf1, y, bits(std::fabs(uni(1e-6, 1e6))), tol);
-        trans_case(b, h, "FYL2XP1", 0xf9, y, bits(uni(-0.29L, 0.29L)), tol);
+        trans_case(b, h, "FPATAN", 0xf3, ay, ax, tol, cw);
+        // Special operands, denormals and results beyond the exponent range.
+        // F2XM1 beyond [-1, 1] and FYL2XP1 beyond its interval are undefined.
+        auto any = [&]() { return k % 4 == 0 ? special() : make(r, pick(r)); };
+        auto within = [&](long double limit, Ext v) {
+            long double w; std::memcpy(&w, v.data(), 10);
+            return std::isfinite(w) && std::fabs(w) > limit ? bits(uni(-limit, limit)) : v;
+        };
+        bool edge = k % 2 == 1;
+        trans_case(b, h, "F2XM1", 0xf0, y, edge ? within(1.0L, any()) : bits(uni(-1, 1)), tol, cw);
+        trans_case(b, h, "FYL2X", 0xf1, edge ? any() : y, edge ? any() : bits(std::fabs(uni(1e-6, 1e6))), tol, cw);
+        trans_case(b, h, "FYL2XP1", 0xf9, edge ? any() : y, edge ? within(0.29L, any()) : bits(uni(-0.29L, 0.29L)), tol, cw);
     }
 }
 int main(int argc, char **argv) {

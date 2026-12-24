@@ -1,0 +1,23 @@
+# Every pair of messages from idle to the end: 32 clocks cover the whole exchange.
+[tasks]
+prove
+cover
+
+[options]
+prove: mode bmc
+prove: depth 32
+prove: aigsmt z3
+cover: mode cover
+cover: depth 32
+
+[engines]
+prove: abc bmc3
+cover: smtbmc --unroll z3
+
+[script]
+read -formal -sv intel_43205_report_line.sv intel_43205_report_line_props.sv
+prep -top intel_43205_report_line_props
+
+[files]
+../src/intel_43205_report_line.sv
+intel_43205_report_line_props.sv

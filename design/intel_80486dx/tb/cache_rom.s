@@ -11,5 +11,7 @@
     movl 0x12f, %ecx
     movl %eax, 0x150
     movl 0x150, %ebp
-    addr32 movl 0xf0000, %ebx
+    movw $0xf000, %ax
+    movw %ax, %ds
+    movl 0, %ebx
     hlt

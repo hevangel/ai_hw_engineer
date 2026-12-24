@@ -1,0 +1,10 @@
+# Bus states. Source: Intel 172487-001 (Interconnect ARM, Dec 1982), Tables B-4 and C-4 (register bits) and 6-2 (figure code). Bits 6:3 of the State register are BEB BEN EB EN; the figures print EN EB BEN BEB.
+# operates_on: B-13, C-14, by state number.
+state	register	figure	name	operates_on
+0	0000	0000	null	none
+1	0001	1000	normal up	normal
+2	0100	0010	back-up up	back-up
+3	0101	1010	normal four-way	normal
+4	1010	0101	interchanged	back-up
+5	1100	0011	normal down	back-up
+6	0011	1100	back-up down	normal

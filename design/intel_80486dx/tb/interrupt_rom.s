@@ -365,6 +365,13 @@ ud_instruction:
     .byte 0x0f, 0xff
     cmpw $0x2468, %dx
     jne bad_scan
+    # Real mode checks the 64 KiB limit: vector 13 with no error code.
+    movw $limit_handler, 0x34
+    movw $0xf000, 0x36
+limit_access:
+    movw 0xffff, %ax
+    cmpw $0x1357, %dx
+    jne bad_scan
     pushw $0xface
     popw 0x22c
     cmpw $0xface, 0x22c
@@ -433,6 +440,14 @@ ud_handler:
     jne bad_scan
     addw $2, (%bx)
     movw $0x2468, %dx
+    iret
+
+limit_handler:
+    movw %sp, %bx
+    cmpw $limit_access, (%bx)
+    jne bad_scan
+    addw $3, (%bx)
+    movw $0x1357, %dx
     iret
 
 query_far_target:

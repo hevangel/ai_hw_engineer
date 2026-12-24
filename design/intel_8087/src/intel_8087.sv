@@ -67,6 +67,15 @@ module intel_8087 #(
     logic [79:0] trans_result,trans_result2;
     logic [79:0] value2;
     logic t_two,t_push,t_trig,t_general,t_range;
+    // 80387 transcendental scaling: operands go to the series unit with
+    // normalized significands and exponents it can hold; t_adjust restores
+    // the true exponent of the result.
+    logic signed [16:0] tx_exp,ty_exp,trans_x_exp;
+    logic [63:0] tx_man,ty_man;
+    logic [79:0] trans_x,trans_y;
+    logic st0_denormal,st1_denormal;
+    integer t_adjust,t_delta,t_exp;
+    logic [86:0] t_packed;
     logic pending;
     logic [2:0] group;
     logic memory_form;
@@ -75,7 +84,7 @@ module intel_8087 #(
     logic [10:0] next_opcode;
     integer exponent;
     logic unused_math;
-    assign unused_math=^{converted[86],loaded[85:80],descriptor[13:11]};
+    assign unused_math=^{converted[86],t_packed[86:85],t_packed[82:80],loaded[85:80],descriptor[13:11]};
 
     // {store, format, byte count}; invalid/reserved forms have length zero.
     /* verilator lint_off UNUSEDSIGNAL */
@@ -158,8 +167,9 @@ module intel_8087 #(
     // Status word image; bit 6 is the 80387 stack-fault flag, reserved zero
     // on the 8087 and 80287.
     // 80387: B (bit 15) mirrors ES for 8087 compatibility (387 datasheet,
-    // status word); the 8087/80287 image keeps it 0 and status_o shows busy.
-    assign status_image={(VARIANT==2)&&pending,sw_q[14],top_q,sw_q[10:8],pending,(VARIANT==2)&&sw_q[6],sw_q[5:0]};
+    // status word). 80287: B is also set while an exception is signalled
+    // (286PRM status word). The 8087 image keeps it 0; status_o shows busy.
+    assign status_image={(VARIANT!=0)&&pending,sw_q[14],top_q,sw_q[10:8],pending,(VARIANT==2)&&sw_q[6],sw_q[5:0]};
     assign ax_o=status_image;
     assign busy_o=state!=IDLE||pending;
     assign cmd_ready_o=state==IDLE;
@@ -192,7 +202,7 @@ module intel_8087 #(
     intel_8087_alu #(.VARIANT(VARIANT)) alu(.enable_i(state==EXEC),.a_i(alu_a),.b_i(alu_b),.op_i(alu_op),.control_i(cw_q),
         .result_o(alu_result),.exceptions_o(alu_flags),.rounded_up_o(alu_round),.condition_o(alu_cc));
     intel_8087_trans #(.VARIANT(VARIANT)) trans(.clk(clk),.rst_n(rst_n),.start_i(state==TRANS_START),
-        .op_i(trans_op),.x_i(st0),.y_i(st1),.done_o(trans_done),.result_o(trans_result),.result2_o(trans_result2));
+        .op_i(trans_op),.x_i(trans_x),.y_i(trans_y),.x_exp_i(trans_x_exp),.done_o(trans_done),.result_o(trans_result),.result2_o(trans_result2));
     always_comb begin
         alu_a=st0; alu_b=source; alu_op=0;
         if(!memory_form&&(opcode==8'hdc||opcode==8'hde)) begin alu_a=sti; alu_b=st0; end
@@ -237,6 +247,47 @@ module intel_8087 #(
             8'hfb:trans_op=7;
             default:trans_op=4;
         endcase
+    end
+
+    assign {tx_exp,tx_man}=fp_normalize(st0);
+    assign {ty_exp,ty_man}=fp_normalize(st1);
+    assign st0_denormal=st0[78:64]==0&&st0[63:0]!=0;
+    assign st1_denormal=st1[78:64]==0&&st1[63:0]!=0;
+    always_comb begin
+        // The 8087 and 80287 pass the operands unchecked (table S-25).
+        trans_x=st0; trans_y=st1; t_adjust=0; t_delta=0;
+        trans_x_exp=$signed({2'b0,st0[78:64]})-17'sd16383;
+        if(VARIANT==2) begin
+            trans_x_exp=tx_exp;
+            t_delta=int'(ty_exp)-int'(tx_exp);
+            case(modrm)
+                8'hf1:begin // y*log2(x): the result scales with y
+                    trans_x={st0[79],15'h3fff,tx_man};
+                    trans_y={st1[79],15'h3fff,ty_man}; t_adjust=int'(ty_exp);
+                end
+                8'hf3:begin
+                    // atan(y/x) depends on the exponent difference only. For
+                    // y/x below 2^-100 and x > 0 it is proportional to y/x;
+                    // above 2^100, or for x < 0, it no longer changes.
+                    trans_x={st0[79],15'h3fff,tx_man};
+                    trans_y={st1[79],15'h3fff,ty_man};
+                    if(t_delta>100) trans_y[78:64]=15'(16383+100);
+                    else if(t_delta<-100) begin
+                        trans_y[78:64]=15'(16383-100);
+                        if(!st0[79]) t_adjust=t_delta+100;
+                    end else trans_y[78:64]=15'(16383+t_delta);
+                end
+                default:begin
+                    // sin, tan, 2^x-1 and log2(1+x) are linear in x to more
+                    // than 64 bits below 2^-70; the cosine is 1 there.
+                    trans_x={st0[79],15'(16383+(tx_exp<-17'sd70 ? -70:int'(tx_exp))),tx_man};
+                    if(tx_exp<-17'sd70&&modrm!=8'hff) t_adjust=int'(tx_exp)+70;
+                    if(modrm==8'hf9) begin
+                        trans_y={st1[79],15'h3fff,ty_man}; t_adjust=t_adjust+int'(ty_exp);
+                    end
+                end
+            endcase
+        end
     end
 
     // Control word as loaded by FLDCW/FLDENV/FRSTOR. 80387: reserved bit 6
@@ -377,14 +428,15 @@ module intel_8087 #(
                 end
                 if(!flags[0]&&!unordered&&((st0[78:64]==0&&st0[63:0]!=0)||(other[78:64]==0&&other[63:0]!=0))) flags[1]=1;
             end else begin
-                if((st0[63:0]==0&&!fp_zero(st0))||(other[63:0]==0&&!fp_zero(other))||fp_nan(st0)||fp_nan(other)||
+                // A pseudo-zero compares as a true zero (Intel page S-72).
+                if(fp_nan(st0)||fp_nan(other)||
                     (!cw_q[12]&&(fp_inf(st0)^fp_inf(other)))) flags[0]=1;
-                if((!st0[63]&&!fp_zero(st0))||(!other[63]&&!fp_zero(other))) flags[1]=1;
+                if((!st0[63]&&st0[63:0]!=0)||(!other[63]&&other[63:0]!=0)) flags[1]=1;
             end
             // 80387: an unordered or invalid compare does not report D.
             if(VARIANT==2&&(flags[0]||unordered)) flags[1]=0;
             if(flags[0]||unordered) begin next_sw[14]=1; next_sw[10]=1; next_sw[8]=1; end
-            else if((fp_zero(st0)&&fp_zero(other))||
+            else if((ma_cmp==0&&mb_cmp==0)||
                 (VARIANT!=2&&!cw_q[12]&&fp_inf(st0)&&fp_inf(other))||
                 (st0[79]==other[79]&&ea_cmp==eb_cmp&&ma_cmp==mb_cmp)) next_sw[14]=1;
             else if((st0[79]!=other[79]&&st0[79]) ||
@@ -406,7 +458,7 @@ module intel_8087 #(
         stack_fault=0; stack_c1=0; ax_request=0;
         write_buffer=0; write_command=0; bad_encoding=0; begin_trans=0;
         flags=0; converted=0; value=0; value2=0; exponent=0; blocked=0;
-        t_two=0; t_push=0; t_trig=0; t_general=0; t_range=0;
+        t_two=0; t_push=0; t_trig=0; t_general=0; t_range=0; t_exp=0; t_packed=0;
         if(state==EXEC||state==TRANS_WAIT||state==WRITE) begin
         // 80387: every numeric instruction leaves C1 = 0 unless it sets it
         // (round-up, stack fault, sign); the control instructions FNOP,
@@ -424,7 +476,7 @@ module intel_8087 #(
             else if(group==2||group==3) begin
                 if(memory_form) flags=loaded[85:80];
                 compare_value(source,!memory_form&&tags_q[index_i*2+:2]==3,1'b0);
-                if(group==3) begin pop_value(); if(opcode==8'hde) pop_value(); end
+                if(group==3) begin pop_value(); if(opcode==8'hde&&!memory_form) pop_value(); end
             end else begin
                 need_top();
                 if(memory_form) flags=flags|loaded[85:80];
@@ -549,14 +601,62 @@ module intel_8087 #(
                             else value=st0[79] ? 80'h4000c90fdaa22168c235 : 80'd0;
                             value[79]=st1[79];
                             if(!fp_zero(value)) flags[5]=1;
+                            flags[1]=st0_denormal||st1_denormal;
+                        end else if(modrm==8'hf0&&(fp_inf(st0)||tx_exp>=0)) begin
+                            // F2XM1: +inf, or -1 for -inf. |x| = 1 gives 1 or
+                            // -1/2. Beyond it the 387 result is undefined; the
+                            // host oracle returns the operand and P.
+                            value=st0;
+                            if(fp_inf(st0)) begin if(st0[79]) value=80'hbfff8000000000000000; end
+                            else begin
+                                flags[5]=1;
+                                if(st0==80'hbfff8000000000000000) value=80'hbffe8000000000000000;
+                            end
+                        end else if(modrm==8'hf1&&st0[79]&&!fp_zero(st0)) flags[0]=1;
+                        else if(modrm==8'hf1&&fp_zero(st0)) begin
+                            // FYL2X(0, y): -inf with the sign of -y; ZE unless
+                            // y is infinite; 0 * inf is invalid.
+                            value={!st1[79],15'h7fff,64'h8000000000000000};
+                            if(fp_zero(st1)) begin flags[0]=1; value=FP_INDEF; end
+                            else if(!fp_inf(st1)) flags[2]=1;
+                        end else if(modrm==8'hf9&&fp_inf(st0)&&st0[79]) flags[0]=1;
+                        else if((modrm==8'hf1||modrm==8'hf9)&&fp_inf(st0)) begin
+                            if(fp_zero(st1)) flags[0]=1;
+                            else begin value={st1[79],15'h7fff,64'h8000000000000000}; flags[1]=st1_denormal; end
+                        end else if((modrm==8'hf1&&(st0==ONE||fp_zero(st1)||fp_inf(st1)))||
+                                    (modrm==8'hf9&&(fp_zero(st0)||fp_zero(st1)||fp_inf(st1)))) begin
+                            // The logarithm is zero for x = 1 (FYL2X) or 0
+                            // (FYL2XP1); its sign is otherwise that of log2.
+                            if(fp_inf(st1)&&(modrm==8'hf1 ? st0==ONE:fp_zero(st0))) flags[0]=1;
+                            else begin
+                                value=fp_inf(st1) ? st1:80'd0;
+                                value[79]=st1[79]^(modrm==8'hf1 ? tx_exp<0:st0[79]);
+                                flags[1]=st0_denormal||st1_denormal;
+                            end
+                        end else if(modrm==8'hf9&&st0[79]&&tx_exp>=0) begin
+                            // FYL2XP1 of x <= -1 is undefined; the host
+                            // oracle returns x.
+                            value=st0; flags[5]=1; flags[1]=st1_denormal;
                         end else t_general=1;
                         if(t_general) begin
-                            if((st0[78:64]==0&&st0[63:0]!=0)||(t_two&&st1[78:64]==0&&st1[63:0]!=0)) flags[1]=1;
+                            if(st0_denormal||(t_two&&st1_denormal)) flags[1]=1;
                             begin_trans=1;
                         end
                         if(!t_general||(state==TRANS_WAIT&&trans_done)) begin
                             if(t_general) begin
-                                value=trans_result; value2=modrm==8'hfb ? trans_result2:ONE; flags[5]=1;
+                                value=trans_result; value2=modrm==8'hfb ? trans_result2:ONE;
+                                // A nonzero transcendental result is inexact
+                                // (P); restore its exponent and report O or U
+                                // (387PRM 3.2.5).
+                                if(!fp_zero(value)) begin
+                                    t_exp=int'({1'b0,value[78:64]})-16383+t_adjust;
+                                    t_packed=fp_pack(value[79],t_exp,{64'd0,value[63:0],3'd0},cw_q[11:10],64,-16382,16383);
+                                    flags[4:3]=t_packed[84:83]; flags[5]=1;
+                                    if((flags[3]&&!cw_q[3])||(flags[4]&&!cw_q[4]))
+                                        t_packed=fp_pack(value[79],t_exp+(flags[3] ? -24576:24576),
+                                            {64'd0,value[63:0],3'd0},cw_q[11:10],64,-16382,16383);
+                                    value=t_packed[79:0];
+                                end
                             end
                             if(t_range) begin end
                             else if(t_two) begin pop_value(); put_value(next_top,value); end
@@ -572,7 +672,9 @@ module intel_8087 #(
                         if(modrm==8'hf1||modrm==8'hf3||modrm==8'hf9) if(tags_q[index_one*2+:2]==3) stack_underflow();
                         if(modrm==8'hf2&&tags_q[index_push*2+:2]!=3) stack_overflow();
                         if(flags[0]) begin
-                            put_value(top_q,FP_INDEF);
+                            // FPTAN on a full stack keeps the operand, which
+                            // becomes ST(1) (387PRM App. C.4).
+                            if(!(modrm==8'hf2&&tags_q[top_q*2+:2]!=3)) put_value(top_q,FP_INDEF);
                             if(modrm==8'hf2) push_value(FP_INDEF);
                             else if(modrm!=8'hf0) begin pop_value(); put_value(next_top,FP_INDEF); end
                         end else begin
@@ -587,7 +689,11 @@ module intel_8087 #(
                     end
                     8'hf4:begin
                         need_top();
-                        if(VARIANT==2&&!flags[0]) begin
+                        if(tags_q[index_push*2+:2]!=3) stack_overflow();
+                        // ASSUMPTION: a stack fault leaves the indefinite in
+                        // both registers (host oracle; no 8087 source).
+                        if(flags[0]) begin put_value(top_q,FP_INDEF); push_value(FP_INDEF); end
+                        else if(VARIANT==2) begin
                             // 80387 FXTRACT (387PRM App. C.4): zero gives
                             // ZE and an exponent of -infinity; infinity gives
                             // +infinity without an exception; denormals are
@@ -611,8 +717,14 @@ module intel_8087 #(
                                 push_value({st0[79],15'h3fff,value[63:0]});
                             end
                         end else if(fp_zero(st0)) begin put_value(top_q,st0);push_value(st0); end
-                        else begin
-                            exponent=int'({1'b0,st0[78:64]})-16383;
+                        else if(fp_inf(st0)||fp_nan(st0)) begin
+                            // Infinity and NaN operands are invalid (tables
+                            // S-27, S-32); the NaN is propagated.
+                            flags[0]=1; value=fp_nan(st0) ? st0:FP_INDEF;
+                            put_value(top_q,value); push_value(value);
+                        end else begin
+                            // A denormal is taken as the equivalent unnormal.
+                            exponent=(st0_denormal ? 1:int'({1'b0,st0[78:64]}))-16383;
                             put_value(top_q,fp_integer(64'(exponent)));
                             push_value({st0[79],15'h3fff,st0[63:0]});
                         end
@@ -677,8 +789,23 @@ module intel_8087 #(
         // rounded result. Range traps retire wrapped register results but
         // preserve memory and stack for FST/FSTP (Intel S-19--S-20).
         end
-        blocked=|(flags[2:0]&~cw_q[2:0]) ||
-            (write_command&&|(flags[4:3]&~cw_q[4:3]));
+        // A stack fault replaces the operation, so nothing its operands would
+        // have raised is reported.
+        if(stack_fault) flags=6'b000001;
+        // 8087/80287: an unmasked D precedes the invalid operation (Intel page
+        // S-19); the 80387 checks for the invalid operation first.
+        if(VARIANT!=2&&flags[1]&&!cw_q[1]) flags=6'b000010;
+        blocked=|(flags[2:0]&~cw_q[2:0]);
+        if(blocked) begin
+            // The operation did not execute: no result exceptions, no
+            // rounding, and FPREM/FPREM1 keep the condition code.
+            flags[5:3]=0;
+            if(VARIANT==2) next_sw[9]=0;
+            if(opcode==8'hd9&&(modrm==8'hf8||modrm==8'hf5)) begin next_sw[14]=sw_q[14]; next_sw[10]=sw_q[10]; next_sw[8]=sw_q[8]; end
+        end else if(write_command&&|(flags[4:3]&~cw_q[4:3])) begin
+            blocked=1; flags[5]=0;
+            if(VARIANT==2) next_sw[9]=0;
+        end
         if(blocked||bad_encoding) begin
             next_stack=stack_q;next_tags=tags_q;next_top=top_q;write_command=0;begin_trans=0;
         end

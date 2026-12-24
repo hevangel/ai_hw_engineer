@@ -7,7 +7,8 @@
 | Linux 1.2.13 boot with the on-chip cache cacheable | Pass |
 | Bounded formal, configuration registers, 12 cycles | Pass |
 | Yosys synthesis of the configuration module | Pass |
-| Synthesis of the device top | Not run: it contains the shared cores these Yosys builds reject |
+| Yosys 0.69 synthesis of the device top, 486 reference as a black box | Pass |
+| Full synthesis including the 486 reference | Not run |
 
 This is the least source-backed member: without the Cyrix data book the model
 is the Intel-derived 486 reference plus Cyrix identification and configuration
