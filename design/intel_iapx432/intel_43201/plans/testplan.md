@@ -1,86 +1,31 @@
-# Test Plan: intel_43201
+# Test Plan: iAPX 432 General Data Processor (43201 and 43202)
 
-## Overview
+**Status: planned.** This covers both chips. The stages are those of the [implementation plan](implementation_plan.md).
 
-This document defines the verification strategy for intel_43201.
+| Stage | Test | Content |
+| --- | --- | --- |
+| 0 | Table checks | The existing checkers of both `spec/` folders run in `scripts/run_all.sh` |
+| 1 | `tb_intel_43201_decoder` | All 245 operator rows with every format and reference form, at all 32 bit positions, with random gaps in the stream. Expected fields come from an encoder in Python that reads the tables. Undefined codes and streams cut off at the end of the object |
+| 2 | `tb_intel_43202_bus` | All lengths, stretch, cancel, bus error, message signal in every state. Partner: the slave model of the 43204 tests, then the real 43204 |
+| 3 | `tb_intel_43202_address` | Random directories, tables and refinements. Hits, misses and each flush; stale entries must stay visible until the flush. Every type, rights and length fault |
+| 4 | `tb_intel_43202_alu` | Every operator with corner values and random values against exact arithmetic. All rows of the data operator fault table |
+| 4 | `tb_intel_gdp_programs` | Random programs with exact memory, stack, SP and IP compared after each instruction, and hand-written programs |
+| 5 | `tb_intel_43202_fpu` | Results of the host's x87 unit in every precision and rounding mode; exact fractions for unnormal operands; all 110 cells of the signed zero table; each invalid operand class |
+| 6 | Fault tests | Every data operator fault, with every byte of the fault data area. Trace modes and the changes between open and closed objects |
+| 7 to 9 | Operator tests | Each object operator: normal case, each fault in its list, and a fault at every step. The complete memory is compared, so stray writes are found |
+| 9, 10 | Two processors on one memory | Ports full and empty, blocked senders and receivers, locks held for longer than 32 retries, messages during every kind of instruction |
+| 10 | Start | INIT with memory contents only; every message in every processor state |
+| 11 | Pads | Inputs valid only around their edge and noise otherwise; outputs change only at theirs; a fault on each compared pin |
+| 12 | Joint system test | The joint test of the 43204 with real processors in place of its models |
 
-## Verification Goals
+## Rules for every stage
 
-- Functional correctness of all specified features
-- Protocol compliance on all interfaces
-- Corner-case coverage via constrained random
-- Error injection and recovery
-- Performance validation
+- The next instruction address after each instruction is compared exactly. No padding hides a wrong one.
+- Faults are put into copies of the RTL one at a time. The unmodified RTL must pass first. A missed fault extends the test or is explained in the report.
+- Tests start from random power-up state and run with at least three seeds.
+- A test counts how often each case it claims to cover has happened, and fails if one never did.
+- An outside source is named with each test, or the report says that there is none.
 
-## Testbench Architecture
+## Not possible at present
 
-```
-UVM Test
-  └── UVM Environment
-        ├── Agent (Interface 1)
-        │   ├── Driver
-        │   ├── Monitor
-        │   └── Sequencer
-        ├── Agent (Interface 2)
-        │   ├── Driver
-        │   ├── Monitor
-        │   └── Sequencer
-        ├── Scoreboard
-        └── Coverage Collector
-```
-
-## Test Categories
-
-### Directed Tests
-
-| Test Name | Description | Priority |
-|-----------|-------------|----------|
-| `base_test` | Basic connectivity, reset behavior | P1 |
-| `smoke_test` | Simple end-to-end transaction | P1 |
-
-### Constrained Random Tests
-
-| Test Name | Description | Constraints |
-|-----------|-------------|------------|
-| `random_test` | Random stimulus with all knobs | Default constraints |
-| `stress_test` | Back-to-back transactions | Min delay, max throughput |
-| `corner_test` | Edge cases | Boundary values |
-
-### Error Tests
-
-| Test Name | Description | Expected Behavior |
-|-----------|-------------|-------------------|
-| `error_inject_test` | Protocol violations | Proper error signaling |
-
-## Coverage Plan
-
-### Functional Coverage
-
-| Covergroup | Description | Target |
-|------------|-------------|--------|
-| `cg_opcodes` | All operation types | 100% |
-| `cg_sizes` | All transfer sizes | 100% |
-| `cg_sequences` | Important sequences | 95% |
-
-### Code Coverage Targets
-
-| Metric | Target |
-|--------|--------|
-| Line coverage | > 95% |
-| Toggle coverage | > 80% |
-| FSM coverage | 100% |
-| Branch coverage | > 90% |
-
-## Regression Strategy
-
-1. **Smoke regression**: 5-10 tests, run on every commit
-2. **Nightly regression**: Full test suite, 100+ seeds
-3. **Coverage closure**: Targeted tests for holes
-
-## Pass/Fail Criteria
-
-- `UVM_ERROR : 0`
-- `UVM_FATAL : 0`
-- Scoreboard comparison match
-- No assertion violations
-- Coverage targets met
+Real Release 3.2 programs were not found. Programs for the Release 1.0 test board (`iapx432-sbc`) use a different encoding and are not used.
