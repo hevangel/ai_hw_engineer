@@ -126,21 +126,17 @@ module k6_decode
     assign cls0  = op_class(f0, op0, m0);
     assign env0  = environment(pfx);
     assign next0 = pc + 32'(len0);
-    k6_long dec0 (.b(b0), .mrm(mrm0), .env(env0), .next(clip(next0)), .ops(l_ops), .len(len0),
+    k6_long dec0 (.b(b0), .mrm(mrm0), .env(env0), .next(next0), .ops(l_ops), .len(len0),
         .branch(br0), .ccdep(cc0), .imm(imm0), .lea, .disp(disp0), .seg(v_seg));
 
     // Second short decoder
     assign pfx1  = lead ? add_prefix(pfx, b0[0]) : '0;
     assign env1  = environment(pfx1);
     assign next1 = pc + 32'(skip) + 32'(len1);
-    k6_opgen dec1 (.bytes({32'd0, b1}), .mrm(p1.modrm), .env(env1), .next(clip(next1)), .ops(s1), .v(v1),
+    k6_opgen dec1 (.bytes({32'd0, b1}), .mrm(p1.modrm), .env(env1), .next(next1), .ops(s1), .v(v1),
         .f(f1), .op(op1), .m(m1), .imm(imm1), .len(len1), .branch(br1), .ccdep(cc1),
         .isf(), .seg(), .base(), .index(), .disp());
     assign cls1 = op_class(f1, op1, m1);
-
-    function automatic logic [31:0] clip(logic [31:0] a);       // EIP of 16-bit code
-        return cs_d ? a : a & 32'h0000ffff;
-    endfunction
 
     // Validation
     logic first_only0, first_only1, short0, short1, long0, whole0, pair, is_ret, stringy, starts_pfx;
@@ -211,7 +207,7 @@ module k6_decode
         used      = 4'd0;
         ilen0     = len0 + pfx.n;         // prefixes may have come a clock earlier
         branch    = 1'b0;
-        br_seq    = clip(next0);
+        br_seq    = next0;
         br_target = env0.d32 ? next0 + imm0 : (next0 + imm0) & 32'h0000ffff;
         is_call   = !f0 && op0 == 8'he8;
         pfx_next  = pfx;
@@ -230,7 +226,7 @@ module k6_decode
                 used      = 4'd1 + len1;
                 ilen0     = used;
                 branch    = br1;
-                br_seq    = clip(next1);
+                br_seq    = next1;
                 br_target = env1.d32 ? next1 + imm1 : (next1 + imm1) & 32'h0000ffff;
                 is_call   = !f1 && op1 == 8'he8;
             end else begin
@@ -272,7 +268,7 @@ module k6_decode
                         count     = 2'd2;
                         used      = len0 + len1;
                         branch    = br1;
-                        br_seq    = clip(next1);
+                        br_seq    = next1;
                         br_target = env1.d32 ? next1 + imm1 : (next1 + imm1) & 32'h0000ffff;
                         is_call   = !f1 && op1 == 8'he8;
                     end
@@ -281,7 +277,7 @@ module k6_decode
                 vector = 1'b1;
                 ops[0] = limm(T2, v_t2);
                 ops[1] = limm(T1, v_t1);
-                ops[3] = limm(T7, is_ret ? ras_top : clip(next0));
+                ops[3] = limm(T7, is_ret ? ras_top : next0);
                 if (is_ret)
                     ops[2] = mem_op(M_LD, 2'd0, SS, ss_b ? B4 : B2, env0.d32 ? B4 : B2, T6, 4'd4, 4'd15, 32'd0);
                 else if (mrm0 && m0[7:6] != 2'b11)
@@ -306,7 +302,7 @@ module k6_decode
     assign v_rep   = pfx.rep;
     assign v_lock  = pfx.lock;
     assign v_env   = env0;
-    assign ipc     = clip(pc - 32'(pfx.n));
+    assign ipc     = pc - 32'(pfx.n);
 
     // A lone prefix needs no room in the scheduler
     always_ff @(posedge clk) begin

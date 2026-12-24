@@ -14,6 +14,9 @@
 | Self-modifying code: stores into the instructions that follow, also in pages mapped twice | Unicorn; what A18 allows is told apart by the test |
 | Replacement: programs that use few sets with many tags | Unicorn |
 | Pins in every clock of every simulation with a bus: definition, strobes, floating, NA#, LOCK#, parity, inquiries | `tb/monitor.h`, a model of DS ch. 5 and 6 that sees only pins |
+| Microcoded instructions in flat code with paging and faults: random programs | Unicorn, with corrections for ENTER, LOCK NEG and TEST /1, and without what the manuals leave undefined (`tb/vectors.py`) |
+| Real mode: random programs with far transfers, interrupts, IRET, faults and their handlers, ports, strings that something interrupts | Unicorn for the instructions; limits, delivery through the table and ports from `tb/test_real.py` |
+| Limits, IDT limit, frames, LOCK rules, invalid opcodes, transfers, system registers, order and bytes of I/O and special cycles | Directed rules from Intel's manuals and DS in `tb/test_sys.py` |
 | Bus unit alone: all kinds of cycles, overlapped, stopped by BOFF#, with inquiries for lines in it, all clock ratios, RESET at any time | `tb/biu.cpp`: the requests that were given, and DS figure 44, each arrow of which must be taken |
 | Reset options, NMI, INIT, FLUSH#, SMI# and level inputs | DS table 13, 5.22 to 5.44, 7.4, in `tb/biu.cpp` |
 | Bus states, completion and order of cycles, drivers | [Proof](formal_plan.md) |

@@ -177,7 +177,6 @@ int main(int, char** av) {
                 winat = ~0u;
             }
             pc = next;
-            if (!raw && !d) pc &= 0xffff;
             idle = moved ? 0 : idle + 1;
             if (commit) {
                 done += cn; ipc = cipc;

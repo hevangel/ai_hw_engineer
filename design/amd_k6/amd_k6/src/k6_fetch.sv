@@ -8,7 +8,6 @@ module k6_fetch
     input  logic             pg, user,
     input  logic             a20m,              // clear bit 20 of addresses
     input  logic [31:0]      base,              // of the code segment
-    input  logic             cs_d,
     // Where to go on
     input  logic             restart,
     input  logic [31:0]      restart_pc,
@@ -135,7 +134,6 @@ module k6_fetch
         end
         n    <= jump || restart ? 5'd0 : n_left + load;
         pc   <= restart ? restart_pc : jump ? jump_pc : pc + 32'(used);
-        if (!cs_d) pc[31:16] <= 16'd0;
         t    <= pg ? t_look : {1'b0, fa_next[31:12], 5'b11100};
         t_ok <= !pg || (t_hit && (!user || t_look.u));
         if (restart || taken) pfx <= 1'b0;

@@ -74,7 +74,7 @@ module k6_core
     logic [19:0]      w_page;
     tlbe_t            w_ent;
 
-    k6_fetch fetch (.clk, .rst_n, .pg, .a20m, .user, .base(seg[CS].base), .cs_d(seg[CS].big), .restart(restart || start || !rst_n),
+    k6_fetch fetch (.clk, .rst_n, .pg, .a20m, .user, .base(seg[CS].base), .restart(restart || start || !rst_n),
         .restart_pc(!rst_n ? 32'hfff0 : start ? start_pc : restart_pc), .jump, .jump_pc(br_target), .ib, .ibp, .avail, .pc, .lpc, .fault,
         .fault_a, .fault_code, .used, .taken(go), .sa1, .sa2, .st_addr(st_a[16:2]), .smc(dec_smc), .c2_v, .c2_a,
         .quiet(idle), .i_a(i_fa), .i_use, .i_hit, .i_data, .i_pre, .c_req, .c_pcd, .c_pwt, .c_a, .c_busy, .c_v, .c_va,

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds and runs the tests of the decoder, the integer core, the bus unit with the
-# other pins, and the core with caches on a board.
-# SEED and COUNT (random programs) may be set. The core with caches gets a third of COUNT.
+# other pins, and the core with caches and microcode on a board.
+# SEED and COUNT (random programs) may be set. The core with caches gets a third of COUNT, real mode a sixth.
 set -eu
 cd "$(dirname "$0")/.."
 . scripts/common.sh

@@ -205,6 +205,11 @@ published (A3); its machine is.
 | Operations CDA and CIA check an address without an access: data, and a jump target against the code limit | SEQ |
 | Instructions behind the code limit are not decoded; a jump to such an address faults at the jump if it is taken | SEQ |
 | Descriptors are loaded by CHKS, WRDL and WRDH, and by WRDR in real mode | SEQ |
+| Code that goes on behind offset FFFFh in real mode faults with exception 13. Only the targets of jumps with 16-bit operands wrap | PRM 14.7 |
+| An operand that goes beyond offset FFFFh faults with 13, on the stack with 12. Offsets wrap before the check, between instructions and between the words of the stack | PRM ch. 14 |
+| An interrupt that finds no room for its frame (SP = 1, 3, 5) ends in shutdown | PRM ch. 14 |
+| A misaligned operand on the bus: one that crosses 4 bytes takes two cycles, unless it comes from a line fill | DS 5.41, tables 20 and 22 |
+| OUT ends when its cycle has ended; memory writes before it are on the bus first | PRM ch. 8 |
 | Real mode loads change base and selector only. A load of CS makes it writable | A38 |
 | LOCK#: the line is written back and invalidated, then read and written on the bus | DS 5.32 |
 
@@ -348,6 +353,9 @@ part, before that milestone counts as done. What changes for the K6:
 | A37 | How microcode reaches I/O space and special cycles | Through the emulation memory segment |
 | A38 | What a segment load in real mode changes | Selector and base; limit and type stay, except that CS becomes a writable data segment. So large limits set in protected mode survive |
 | A39 | What ENTER, PUSHA and a far CALL leave behind when one of their later words faults | The registers do not change, so that the instruction can start again. Words below the stack pointer may have been written |
+| A40 | CMPXCHG8B on the bus | Both halves leave the caches, then two locked reads and two locked writes of four bytes, one LOCK# sequence. DS does not show whether the K6 uses one quadword instead |
+| A41 | EDX after RESET. DS table 26 gives 056Xh | X = 2 |
+| A42 | A software interrupt beyond the limit of the IDT in real mode. Intel's INT pseudocode asks for exception 13, its older table of real mode exceptions for 8 | 13; if that entry is outside too 8, then shutdown |
 
 ## Not modelled
 

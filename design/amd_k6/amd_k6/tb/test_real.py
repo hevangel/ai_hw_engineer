@@ -53,6 +53,7 @@ class Machine:
         uc.reg_write(ux.UC_X86_REG_EFLAGS, eflags)
         uc.reg_write(ux.UC_X86_REG_IDTR, (0, self.idt, self.idtl, 0))
         uc.reg_write(ux.UC_X86_REG_GDTR, (0, 0, 0xFFFF, 0))
+        uc.reg_write(ux.UC_X86_REG_CR0, 0x10)           # ET is always 1
         self.pc, self.vector, self.ios, self.wrapped, self.loose = eip, None, [], False, set()
         uc.hook_add(unicorn.UC_HOOK_INTR, self.interrupt)
         uc.hook_add(unicorn.UC_HOOK_MEM_WRITE, self.write)

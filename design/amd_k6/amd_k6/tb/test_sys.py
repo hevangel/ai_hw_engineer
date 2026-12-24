@@ -141,6 +141,9 @@ rule("JMP r16 ignores the upper half", h("ffe0"), {AX: 0x15000}, memory=[(CS + 0
 rule("JMP wraps with 16 bits", h("e9 fd b0"), memory=[(CS + 0xF100, HLT)], stop=0xF100)
 rule("CALL far, RETF n", h("9a 0050 0030 f4"), memory=[(0x35000, h("ca0400"))], stop=START + 5, sp=0x7004, mem=[(SS + 0x6FFC, word(START + 5, CS >> 4))])
 rule("CALL far with 32 bits, RETF", h("669a 00500000 0030 f4"), memory=[(0x35000, h("66cb"))], stop=START + 8, sp=0x7000, mem=[(SS + 0x6FF8, dword(START + 8) + word(CS >> 4))])
+fault("an instruction that crosses 64 Kbytes", h("90 b8"), GP, at=0xFFFF, start=0xFFFE)
+rule("code behind 64 Kbytes", h("9090"), start=0xFFFE, vector=GP, ip=0, no_hlt=True)
+rule("Jcc not taken beyond the limit", h("660f8409c00000"))
 # ---- Segment registers ----
 rule("MOV SS, POP SS and LSS", h("b80030 8ed0 58"), regs_={AX: 0x11110000 | FILL[0x37000] | FILL[0x37001] << 8, SP: 0x7002})
 rule("PUSH DS and POP ES with 32 bits", h("661e 6607 268b07"), {BX: 0x100}, regs_={AX: 0x11110000 | FILL[DS + 0x100] | FILL[DS + 0x101] << 8}, sp=0x7000)
@@ -185,7 +188,7 @@ def run(rules):
     for name, code, r, memory, start, efl, limit, want in rules:
         for ideal in (0x40, 0):
             table = b"".join(word(HANDLER + n, CS >> 4) for n in range(256))
-            mem = [(IDT, table), (CS + HANDLER, HLT * 256), (CS + start, code + HLT)] + memory
+            mem = [(IDT, table), (CS + HANDLER, HLT * 256), (CS + start, code + HLT * (not want.get("no_hlt")))] + memory
             flags = REAL | HANDLERS | ideal | BUS
             texts.append("P%x 1 %x 64 0 %x 0\nR%s %x\nS%s\nX%x %x %x\n" % (
                 flags, start, 0xFE if want.get("warm") else 0, " ".join("%x" % x for x in r), pack(want.get("flags_in", 0)),

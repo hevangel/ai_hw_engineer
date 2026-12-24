@@ -52,7 +52,6 @@ int main() {
             bool stop = take && t.valid && (t.vector || t.branch);
             t.clk = 1; t.eval();
             t.at += used; t.pc += used;
-            if (!(flags & 1)) t.pc &= 0xffff;
             if (stop || (t.at >= n && !(flags & 768))) break;
         }
         printf(".\n");
