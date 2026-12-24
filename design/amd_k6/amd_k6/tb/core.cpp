@@ -254,7 +254,7 @@ int main(int, char** av) {
             if (*text) { fputs(text, stdout); stop = !on; }
             if (smc && !stop) printf("s\n");
             if (flushed && !t.writing) break;
-            flushed |= fd;
+            flushed |= fd && flushing;
             if (leave && asked && rest() && parked && !bus.asking()) break;
             if (stop && quiet == settle) for (unsigned a : looks) { t.look = a; t.eval(); printf("l %x %x %x\n", a, t.look_d, t.look_i); }
             if (commit || !t.ads_n || t.exc_v) alive = clocks;

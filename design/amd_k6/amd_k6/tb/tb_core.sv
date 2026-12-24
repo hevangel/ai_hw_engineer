@@ -162,7 +162,7 @@ module tb_core
             dut.sys.d[i] = '{i < 6 ? base[i] : 32'd0, real_mode ? 32'hffff : 32'hffff_ffff, 1'b1, 1'b1, 1'b1, 1'b0,
                               i == 1 ? cs_d : i == 2 ? ss_b : 1'b0};
         for (int i = 0; i < 6; i++) dut.sys.sel[i] = sel[i][15:0];
-        dut.sys.cr0  = {pg, cd, nw, 12'd0, wp, 11'd0, 4'd0, !real_mode};
+        dut.sys.cr0  = {pg, cd, nw, 12'd0, wp, 11'd0, 4'b1000, !real_mode};
         dut.sys.cr4  = {27'd0, pse, 4'd0};
         dut.sys.cr3  = cr3;
         dut.sys.efl  = efl;
