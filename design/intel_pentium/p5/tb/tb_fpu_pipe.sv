@@ -169,7 +169,7 @@ module tb_fpu_pipe;
         sfin = 0;
         @(negedge clk);
     endtask
-    int fired = 0, paired = 0, slow = 0, checks = 0, back = 0, clocks = 0, held = 0, maxrun = 0, run = 0;
+    int fired = 0, paired = 0, slow = 0, checks = 0, back = 0, clocks = 0, held = 0, maxrun = 0, run = 0, refused = 0;
     task automatic fail(input string what);
         $display("%s: opc %h memop %0d mval %h next %h", what, cur.opc, cur.memop, cur.mval, nxt.opc);
         $display("  fsw %h expected %h, fcw %h expected %h, empty %h expected %h", fsw, w_fsw, fcw, w_fcw, empty, w_empty);
@@ -188,7 +188,7 @@ module tb_fpu_pipe;
     endtask
     initial begin
         int seed, count;
-        logic last;
+        logic last, es_pend;
         if (!$value$plusargs("seed=%d", seed)) seed = 1;
         if (!$value$plusargs("count=%d", count)) count = 200000;
         void'($urandom(seed));
@@ -197,6 +197,7 @@ module tb_fpu_pipe;
         rst_n = 1;
         @(negedge clk);
         blocks = 0;
+        es_pend = 0;
         while (fired + paired + slow < count) begin
             // Draw a block, run it on the sequential unit, then on the pipeline.
             blocks++;
@@ -219,6 +220,19 @@ module tb_fpu_pipe;
                 nxt = q.size() > 1 ? q[1] : '0;
                 e = exp_q[0];
                 last = 0;
+                if (es_pend) begin
+                    // The instruction before left an unmasked exception. A
+                    // waiting instruction offered straight behind it must be
+                    // refused, so that the core reports #MF.
+                    es_pend = 0;
+                    cur = '0;
+                    cur.opc = {3'd1, 8'hc8};
+                    #0.1;
+                    while (x_wait) begin @(negedge clk); #0.1; end
+                    if (x_ok) fail("instruction accepted after an unmasked exception");
+                    refused++;
+                    cur = q[0];
+                end
                 if (rnd(12) == 0) repeat (rnd(4)) @(negedge clk);          // an integer instruction or a miss
                 #0.1;
                 if (uc.fp) begin
@@ -243,6 +257,7 @@ module tb_fpu_pipe;
                         x_xch = q.size() > 1 && uc.fset && un.fxch && x_pair && rnd(8) != 0;
                         fired++;
                         if (++run > maxrun) maxrun = run;
+                        es_pend = e.fsw[7];
                         void'(q.pop_front()); void'(exp_q.pop_front());
                         if (x_xch) begin paired++; void'(q.pop_front()); void'(exp_q.pop_front()); end
                         @(negedge clk);
@@ -263,6 +278,7 @@ module tb_fpu_pipe;
                     fin = 1;
                     @(negedge clk);
                     fin = 0;
+                    es_pend = e.fsw[7];
                     void'(q.pop_front()); void'(exp_q.pop_front());
                 end
             end
@@ -270,10 +286,10 @@ module tb_fpu_pipe;
             #0.1;
             compare();
         end
-        if (fired < count / 2 || paired < count / 100 || slow < count / 50 || maxrun < 8)
+        if (fired < count / 2 || paired < count / 100 || slow < count / 50 || maxrun < 8 || refused < count / 1000)
             $fatal(1, "poor coverage: %0d %0d %0d %0d", fired, paired, slow, maxrun);
-        $display("tb_fpu: PASS %0d pipelined, %0d paired FXCH, %0d sequential, %0d comparisons, %0d clocks held in E, longest run %0d",
-                 fired, paired, slow, checks, held, maxrun);
+        $display("tb_fpu: PASS %0d pipelined, %0d paired FXCH, %0d sequential, %0d comparisons, %0d refused after an exception, %0d clocks held in E, longest run %0d",
+                 fired, paired, slow, checks, refused, held, maxrun);
         $finish;
     end
 endmodule
