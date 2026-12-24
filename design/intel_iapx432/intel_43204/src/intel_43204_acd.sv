@@ -328,8 +328,8 @@ module intel_43204_acd (
         end
 
         if (begin_data) asked <= 1'b0;
-        else if (req_new_o || again) asked <= 1'b1;
-        if (req_new_o || req_first_o || req_second_o) waiting <= 1'b1;
+        else if ((req_new_o && !stop_i) || again) asked <= 1'b1;
+        if ((req_new_o && !stop_i) || req_first_o || req_second_o) waiting <= 1'b1;
         else if (answered) waiting <= 1'b0;
 
         // The answer from the memory bus

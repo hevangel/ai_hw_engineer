@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Datapoint 2200</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Datapoint 2200</h1>
+  <span id="status">connecting…</span>
+  <nav>
+    <button id="mode_machine" aria-pressed="true">Machine</button>
+    <button id="mode_debug" aria-pressed="false">Engineering</button>
+  </nav>
+</header>
+<p id="error" role="alert" hidden></p>
+<main>
+  <section id="terminal" aria-label="Terminal">
+    <div class="case">
+      <canvas id="screen" width="560" height="132" tabindex="0" aria-label="Screen; click here and type"></canvas>
+      <div class="decks">
+        <div class="deck" data-deck="1"><h2>Deck 1 (rear, system)</h2><div class="reel"><i></i></div><p class="name"></p>
+          <div class="row"><label class="file">Insert<input type="file" accept=".tap"></label><button class="blank">Blank</button><button class="eject">Eject</button><button class="save">Save</button></div>
+          <label><input type="checkbox" class="protect"> write protect</label><label><input type="checkbox" class="auto"> auto restart</label></div>
+        <div class="deck" data-deck="2"><h2>Deck 2 (front, data)</h2><div class="reel"><i></i></div><p class="name"></p>
+          <div class="row"><label class="file">Insert<input type="file" accept=".tap"></label><button class="blank">Blank</button><button class="eject">Eject</button><button class="save">Save</button></div>
+          <label><input type="checkbox" class="protect"> write protect</label></div>
+      </div>
+      <div class="keys">
+        <button id="key_restart">RESTART</button>
+        <button id="key_run"><b id="light_run"></b>RUN</button>
+        <button id="key_stop"><b id="light_halt"></b>STOP</button>
+        <button id="key_keyboard"><b id="light_keyboard"></b>KEYBOARD</button>
+        <button id="key_display"><b id="light_display"></b>DISPLAY</button>
+        <span class="gap"></span>
+        <button data-code="24">CANCEL</button><button data-code="8">BKSP</button><button data-code="13">ENTER</button>
+        <button id="power">Power cycle</button>
+      </div>
+    </div>
+    <p class="hint">Insert a cassette image in deck 1 and press RESTART. Click the screen to type. Esc is CANCEL; hold F1 for KEYBOARD and F2 for DISPLAY.</p>
+  </section>
+  <section id="debug" hidden aria-label="Engineering">
+    <div class="row">
+      <button id="clock">Pause clock</button>
+      <button id="step">Step instruction</button>
+      <button id="word">Step word</button>
+      <label>Run to <input id="until" size="6" value="01000"> <button id="go">Go</button></label>
+      <label>Speed <select id="speed"><option value="10">1/10</option><option value="50">1/2</option><option value="100" selected>real</option><option value="0">unlimited</option></select></label>
+      <span id="rate"></span>
+    </div>
+    <div class="columns">
+      <table id="registers"></table>
+      <div><p>Return stack, latest first</p><pre id="stack"></pre></div>
+      <div>
+        <p>Memory at <input id="address" size="6" value="00000"> <label><input type="checkbox" id="follow"> follow P</label></p>
+        <pre id="memory"></pre>
+        <p><label>Set <input id="poke_a" size="6" placeholder="address"></label> to <input id="poke_v" size="4" placeholder="value"> <button id="poke">Write</button></p>
+      </div>
+    </div>
+    <p class="hint">Numbers are octal, as in the manuals.</p>
+    <div class="row">
+      <label>Clocks <input id="capture_cycles" type="number" min="1" max="200000" value="8000"></label>
+      <button id="waveform_capture">Capture waveform</button>
+      <a id="waveform_download" hidden>Download FST</a>
+      <span id="waveform_status"></span>
+    </div>
+    <iframe id="surfer_frame" title="Surfer waveform viewer" hidden></iframe>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

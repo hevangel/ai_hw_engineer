@@ -1,0 +1,22 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 50
+
+[engines]
+smtbmc yices
+
+[script]
+read -formal dp_display.sv dp_char_rom.sv 
+chparam -set CLK_HZ 1100000 -set LINE_HZ 300000 dp_display
+prep -top dp_display
+
+[files]
+../src/dp_display.sv
+../src/dp_char_rom.sv
+../src/dp_font.svh
