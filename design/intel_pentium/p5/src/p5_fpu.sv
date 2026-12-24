@@ -548,7 +548,8 @@ module p5_fpu
         // The set F of sec. 3.6.2, and only when nothing can go wrong with it
         x_fset = reals || x_comp || x_k == P_F32 || x_k == P_F64 || (!x_memop && (xop == 6'h08 || (xop == 6'h0c && xrm[2:1] == 0)));
         x_pair = x_fset && !x_unsafe && !x_nempty[x_ntop] && !x_nempty[x_ntop + x_xi];
-
+    end
+    always_comb begin
         e1 = '{v: x_fire && !x_long && !x_isfsw, wr: x_wr, unsafe: x_unsafe, pe: x_stmem && x_rs.pe,
                c1: x_stmem && x_rs.up, xch: x_xch, k: x_k, dst: x_rd, a: x_a, b: x_b};
         case (x_k)
@@ -617,7 +618,7 @@ module p5_fpu
                 else fpus <= (fpus & (p4.comp ? ~16'h4700 : ~16'h0200)) | (p4.comp ? p4.cc : 16'h0) |
                              {6'b0, p4.c1, 3'b0, p4.pe, p4.ue, p4.oe, 3'b0};
             end
-            if (x_fire && !x_isfsw) begin
+            if (x_fire && (!x_isfsw || REF)) begin        // FNSTSW AX keeps the pointers
                 logic [2:0] i, j;
                 top <= x_ntop;
                 empty <= x_nempty;
@@ -772,7 +773,7 @@ module p5_fpu
                         st[map[top]] <= vst[top + rm];
                         st[map[top + rm]] <= st0;
                     end
-                    6'h0a: ;                                               // FNOP
+                    6'h0a: fin_ip <= 0;                                   // FNOP: as Unicorn, unlike the processor
                     6'h0c: case (rm)
                         0: set_st(0, {!st0[79], st0[78:0]});
                         1: set_st(0, {1'b0, st0[78:0]});
@@ -884,7 +885,7 @@ module p5_fpu
                         fin_pop <= op[0];
                     end
                     6'h38: begin empty[top + rm] <= 1; fin_pop <= 1; end   // FFREEP
-                    6'h3c: fin_ip <= 0;                                    // FNSTSW AX (core reads fsw)
+                    6'h3c: ;                                               // FNSTSW AX (core reads fsw), likewise
                     default: ;
                 endcase
             end

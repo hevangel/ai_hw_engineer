@@ -1081,6 +1081,82 @@ def fpuirq():
     return p.build()
 
 
+def fpclk():
+    """Clocks of x87 sequences in hot code against Intel's timing.
+
+    Each sequence runs four times between two RDTSC and the last run counts,
+    less the same with no sequence. FDIV, FSQRT and arithmetic leave E after one
+    clock, so a following instruction that needs the result shows the latency.
+    Expected values: Intel 241430-004 appendix F, and the stage diagrams and
+    rules of 241428-003 sec. 3.6.
+    """
+    D, BASE, CW = SCRATCH + 0x200, SCRATCH + 0x300, SCRATCH + 0x310
+    M = f"qword ptr [{D:#x}]"
+    M4 = f"dword ptr [{D + 0x40:#x}]"
+    p = System()
+    p.emit("mov eax, 0x31", "mov cr0, eax", "xor ebp, ebp")
+    for i in range(4):
+        p.emit(f"mov dword ptr [{D + 8 * i:#x}], 0", f"mov dword ptr [{D + 8 * i + 4:#x}], {0x3ff80000 + (i << 16):#x}")
+    p.emit(f"mov dword ptr [{D + 0x40:#x}], 0x3fc00000", f"mov dword ptr [{D + 0x44:#x}], 7")
+
+    def measure(name, clocks, *lines, cw=0x37f):
+        p.emit(f"mov dword ptr [{CW:#x}], {cw:#x}", "mov edi, 4")
+        p.emit(b"\x90" * (-p.here % 32))
+        top = p.here
+        # Seven registers, so that a sequence may push one.
+        p.emit("fninit", f"fldcw word ptr [{CW:#x}]", *[f"fld qword ptr [{D + 8 * (i % 4):#x}]" for i in range(7)], "fnop",
+               f"mov eax, [{D:#x}]", f"mov edx, [{D + 0x40:#x}]", f"mov [{D + 0x60:#x}], eax", "mov ebx, eax")
+        p.emit(b"\x90" * (-p.here % 32), "rdtsc", "mov esi, eax", *lines, "rdtsc", "sub eax, esi", "dec edi")
+        p.emit(b"\x0f\x85" + pack("<i", top - (p.here + 6)))
+        if name is None:
+            p.emit(f"mov dword ptr [{BASE:#x}], eax")
+        else:
+            p.emit(f"sub eax, dword ptr [{BASE:#x}]")
+            p.check(name, "eax", clocks)
+
+    measure(None, 0)
+    add = [f"fadd st({i}), st(0)" for i in range(1, 7)]
+    mul = [f"fmul st({i}), st(0)" for i in range(1, 7)]
+    measure("fadd.throughput", 6, *add)
+    measure("fmul.throughput", 11, *mul)                              # 2 clocks after an FMUL
+    measure("fadd.fmul", 6, *(x for t in zip(add[::2], mul[1::2]) for x in t))
+    measure("fadd.latency", 10, *["fadd st(0), st(1)"] * 4)
+    measure("fmul.latency", 10, *["fmul st(0), st(1)"] * 4)
+    measure("fadd.m64", 4, f"fadd {M}", "fadd st(1), st(0)")
+    measure("fadd.m32", 4, f"fadd {M4}", "fadd st(1), st(0)")
+    # FXCH takes no clock behind the set F, else one
+    measure("fxch.paired", 3, "fadd st(0), st(1)", "fxch st(2)", "fadd st(0), st(1)", "fxch st(3)", "fmul st(0), st(1)", "fxch st(4)")
+    measure("fxch.chain", 5, *(x for i in (2, 3, 4, 5, 6) for x in ("fadd st(0), st(1)", f"fxch st({i})")))
+    measure("fxch.alone", 4, *["fxch st(1)"] * 4)
+    measure("fxch.integer", 3, "fadd st(0), st(1)", "fxch st(2)", "mov ecx, 1")
+    measure("fld.throughput", 4, "fstp st(0)", "fstp st(0)", f"fld {M}", f"fld {M4}")
+    measure("fld.use", 3, "fstp st(0)", f"fld {M}", "fadd st(1), st(0)")
+    measure("fld.st", 3, "fstp st(0)", "fld st(3)", "fadd st(1), st(0)")
+    measure("fld1", 3, "fstp st(0)", "fld1")
+    measure("fldz", 3, "fstp st(0)", "fldz")
+    measure("fchs.fabs", 3, "fchs", "fabs", "fchs")
+    measure("fild", 5, "fstp st(0)", f"fild dword ptr [{D + 0x44:#x}]", "fadd st(1), st(0)")
+    # Stores take two clocks and read the register file after it was written.
+    measure("fst.m64", 4, f"fst {M}", f"fst {M}")
+    measure("fst.m32", 4, f"fst {M4}", f"fst {M4}")
+    measure("fld.fst", 5, "fstp st(0)", f"fld {M}", f"fst {M}")
+    measure("fadd.fst", 6, "fadd st(0), st(1)", f"fst {M}")
+    # Four stall clocks between the compare and FNSTSW, which takes two.
+    measure("fcom.fnstsw", 7, "fcom st(1)", "fnstsw ax")
+    measure("ftst", 2, "ftst", "fucom st(1)")
+    for name, cw, clocks in (("24", 0x07f, 19), ("53", 0x27f, 33), ("64", 0x37f, 39)):
+        measure("fdiv" + name, clocks + 1, "fdiv st(0), st(1)", "fadd st(1), st(0)", cw=cw)
+    measure("fdiv.m64", 40, f"fdiv {M}", "fadd st(1), st(0)")
+    measure("fsqrt", 71, "fsqrt", "fadd st(1), st(0)")
+    # Integer instructions run while the divider works.
+    measure("fdiv.integer", 40, "fdiv st(0), st(1)", *["add ecx, edx", "add ebx, ecx"] * 15, "fadd st(1), st(0)")
+    measure("fdiv.free", 21, "fdiv st(0), st(1)", *["add ecx, edx"] * 20)
+    # With PM unmasked an instruction is unsafe and holds the next until ER (sec. 3.6.3).
+    measure("unsafe", 6, "fsub st(0), st(1)", "fsub st(2), st(0)", cw=0x35f)
+    measure("unsafe.integer", 4, "fsub st(0), st(1)", "add ecx, edx", "add ebx, ecx", "add ecx, ebx", cw=0x35f)
+    return p.build()
+
+
 def cache():
     """WBINVD, INVD, special cycles, CR0.CD/NW, PWT and PCD (241428-003 sec. 3.5, 3.6 and 6.3.8)."""
     X, PD = SCRATCH + 0x400, 0x40000
@@ -1214,7 +1290,7 @@ def tlb():
 def main(kind, where):
     where = Path(where)
     where.mkdir(parents=True, exist_ok=True)
-    rom, expected = {"events": events, "debug": debug, "vm": vm, "fpu": fpu, "fpuirq": fpuirq, "cache": cache, "tlb": tlb, "apic": apic}[kind]()
+    rom, expected = {"events": events, "debug": debug, "vm": vm, "fpu": fpu, "fpuirq": fpuirq, "fpclk": fpclk, "cache": cache, "tlb": tlb, "apic": apic}[kind]()
     (where / "disk.hex").write_text("".join(f"{b:02x}\n" for b in rom))
     (where / "expected.txt").write_text("".join(f"{a:x} {v & 0xffffffff:08x} {n.replace(' ', '_')}\n" for a, v, n in expected))
 

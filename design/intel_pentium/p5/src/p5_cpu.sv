@@ -86,6 +86,7 @@ module p5_cpu import p5_pkg::*; #(
     logic [2:0] st_valid;
     logic [2:0][31:5] st_line;
     logic [1:0][31:0] p_addr, p_wdata, p_rdata;
+    logic [31:0] p_whi, p_rhi;
     logic [1:0] p_wt, p_use, p_we, p_hit, p_wr_ok;
     logic [1:0][1:0] p_size;
     logic cache_off, flush_req, flush_wb, flush_done, sp_req, sp_done, lock_hold;
@@ -178,7 +179,7 @@ module p5_cpu import p5_pkg::*; #(
         .c_req, .c_addr, .c_cacheable, .c_pcd, .c_pwt, .c_done, .c_line_valid, .c_line(r_line),
         .cinv({snp_valid && snp_inv, st_valid}),
         .cinv_addr({snp_addr, st_line}), .csnoop_hit,
-        .p_addr, .p_wt, .p_use, .p_we, .p_size, .p_wdata, .p_hit, .p_wr_ok, .p_rdata,
+        .p_addr, .p_wt, .p_use, .p_we, .p_size, .p_wdata, .p_whi, .p_hit, .p_wr_ok, .p_rdata, .p_rhi,
         .cache_off, .cache_flush_req(flush_req), .cache_flush_wb(flush_wb), .cache_flush_done(flush_done),
         .sp_req, .sp_be_n, .sp_done, .lock_hold,
         .io_valid, .io_write, .port, .io_out, .io_size, .io_ready, .io_in,
@@ -193,7 +194,7 @@ module p5_cpu import p5_pkg::*; #(
 
     p5_dcache dcache (
         .clk, .rst_n, .cd(cache_off), .nw(cr0[29]),
-        .p_addr, .p_wt, .p_hit, .p_wr_ok, .p_rdata, .p_use, .p_we, .p_size, .p_wdata,
+        .p_addr, .p_wt, .p_hit, .p_wr_ok, .p_rdata, .p_rhi, .p_use, .p_we, .p_size, .p_wdata, .p_whi,
         .req(mem_valid && !apic_sel), .req_write(mem_write), .req_lock(mem_lock), .req_pcd(mem_pcd), .req_pwt(mem_pwt),
         .req_bytes(mem_qword ? 4'd8 : mem_dword ? 4'd4 : mem_word ? 4'd2 : 4'd1),
         .req_addr(mem_addr), .req_wdata(mem_out), .ready(dc_ready), .rdata(dc_rdata),
