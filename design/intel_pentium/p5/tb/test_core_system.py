@@ -1044,6 +1044,26 @@ def fpu():
     start(0x340)
     p.emit(f"fnstenv [{ENV:#x}]", f"mov dword ptr [{CW:#x}], 0", f"fnstcw [{CW:#x}]")
     p.check_mem("stenv.mask", CW, 0x37f)
+    # Instruction pointer: FNOP sets it (241430-004, FNOP), FNSTSW AX, FLDCW and
+    # FNCLEX do not (checked on an Intel processor). FXCH in the V pipe does.
+    start(0x37f, "fld1", "fldz")
+    for name, code in (("fnop", "fnop"), ("fxch", "fxch st(1)"), ("fadd", "fadd st(0), st(1)")):
+        at = p.here
+        p.emit(code, "fnstsw ax", f"fldcw [{CW:#x}]", "fnclex", f"fnstenv [{ENV:#x}]")
+        p.check_mem(f"fip.{name}", ENV + 12, at)
+    p.emit("fadd st(0), st(1)")
+    at = p.here
+    p.emit("fxch st(1)", f"fnstenv [{ENV:#x}]")
+    p.check_mem("fip.pair", ENV + 12, at)
+    # An unmasked error of a pipelined instruction is reported by the next one
+    # that waits, whatever integer instructions run between.
+    start(0x377, *huge, *["fmul st(0), st(0)"] * 6)
+    at = p.here
+    p.emit("fmul st(0), st(0)", "mov eax, 5", "add eax, 6", "mov ecx, eax")
+    p.fault("late.mf", "fld1", 16)
+    p.emit(f"fnstenv [{ENV:#x}]", "fnclex")
+    p.check("late.integer", "ecx", 11)
+    p.check_mem("late.fip", ENV + 12, at)
     return p.build()
 
 

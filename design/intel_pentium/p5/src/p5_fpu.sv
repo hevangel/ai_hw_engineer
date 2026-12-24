@@ -1568,6 +1568,48 @@ module p5_fpu
             fs <= S_SQRT;
         end
     endtask
+`ifdef FORMAL
+    // Control of the pipeline, for any data (formal/p5_fpu_pipe.sby): the core
+    // starts instructions only as x_wait, x_ok and x_pair allow, and uses the
+    // sequential interface only while the pipeline is empty.
+    logic f_past = 0;
+    always_ff @(posedge clk) f_past <= 1;
+    always_comb begin
+        if (!f_past) assume (!rst_n);
+        assume (!x_fire || (!x_wait && x_ok));
+        assume (!x_xch || (x_fire && x_pair));
+        assume ({2'b0, go} + {2'b0, fin} + {2'b0, x_fire} + {2'b0, env_wr} + {2'b0, st_wr} <= 3'd1);
+        assume (!(go || fin || env_wr || st_wr) || (fs == S_IDLE && !pipe_busy && !done));
+    end
+    function automatic logic f_perm(input logic [7:0][2:0] m);
+        logic [7:0] u;
+        u = 0;
+        for (int i = 0; i < 8; i++) u[m[i]] = 1;
+        f_perm = &u;
+    endfunction
+    logic f_early, f_late;
+    assign f_early = p1.v && p1.wr && !late(p1.k);
+    assign f_late = p3.v && p3.wr;
+    always_ff @(posedge clk) if (f_past && rst_n) begin
+        a_map: assert (f_perm(map));
+        // One write per register and clock, and writes in program order
+        a_ports: assert (!(f_early && f_late && p1.dst == p3.dst));
+        a_order: assert (!(f_early && p2.v && p2.wr && p2.dst == p1.dst));
+        a_single: assert (!(p2.v && p2.wr && f_late && p2.dst == p3.dst));
+        a_single1: assert (!(p1.v && p1.wr && p2.v && p2.wr && p1.dst == p2.dst));
+        // The iterative unit works on a register nobody else writes
+        a_long: assert (!(bg && fs != S_IDLE && ((p1.v && p1.wr && p1.dst == bg_dst) || pending(bg_dst) ||
+                                                (f_late && p3.dst == bg_dst))) || fs == S_CHK);
+        a_multiplier: assert (!(p1.v && p1.k == P_MUL && p2.v && p2.mul));
+        // Nothing follows an unsafe instruction before its status is final
+        a_unsafe: assert (!((p2.v && p2.unsafe && p1.v) || (p3.v && p3.unsafe && (p1.v || p2.v)) ||
+                            (p4.v && p4.unsafe && (p1.v || p2.v || p3.v))));
+        a_sequential: assert (fs == S_IDLE || bg || !pipe_busy);
+        c_full: cover (p1.v && p2.v && p3.v && p4.v);
+        c_long: cover (bg && fs == S_DIV && pipe_busy);
+        c_xch: cover (map[0] != 0 && f_early && f_late);
+    end
+`endif
 endmodule
 /* verilator lint_on BLKSEQ */
 /* verilator lint_on UNUSEDSIGNAL */
