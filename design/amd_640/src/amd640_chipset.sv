@@ -104,6 +104,9 @@ module amd640_chipset #(
     output logic             rom_cs,
     output logic [18:0]      rom_addr,
     input  wire logic [7:0]  rom_data,
+    output logic [2:0]       ide_da,
+    output logic             ide_alt,
+    output logic [1:0]       ide_pio,
     input  wire logic         pwrbtn_n,
     input  wire logic         bus_master,
     input  wire logic[9:0]    gp_event,
@@ -172,6 +175,7 @@ module amd640_chipset #(
 
     // IDSEL is wired to AD[11 + SB_DEVICE].
     amd645_pci u_sb (
+        .ide_da, .ide_alt, .ide_pio,
         .rom_cs, .rom_addr, .rom_data,
         .usb_ports, .usb_req, .usb_pid, .usb_dev, .usb_endp, .usb_toggle, .usb_len, .usb_tx_valid, .usb_tx_data, .usb_tx_ready, .usb_rx_valid, .usb_rx_data, .usb_rx_ready, .usb_resp_valid, .usb_resp,
         .ide_iordy,

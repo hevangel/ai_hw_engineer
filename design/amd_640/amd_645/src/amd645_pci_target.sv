@@ -37,6 +37,9 @@ module amd645_pci_target (
     output logic [7:0]       io_wdata,
     input  wire logic        io_ack,
     input  wire logic [7:0]  io_rdata,
+    output logic             io_wide,       // lanes n and n+1 in one cycle
+    output logic [7:0]       io_wdata_hi,
+    input  wire logic [7:0]  io_rdata_hi,
 
     input  wire logic [7:0]  rom_ctl,       // function 0 offset 43h
     output logic             rom_cs,
@@ -49,7 +52,7 @@ module amd645_pci_target (
     typedef enum logic [2:0] {T_IDLE, T_DECODE, T_DATA, T_LANE, T_GAP, T_XFER,
                               T_BUSY} state_t;
     state_t      state;
-    logic        frame_q, is_cfg, is_rom;
+    logic        frame_q, is_cfg, is_rom, two;
 
     // ROM decode of the latched address, for memory reads.
     logic rom_hit;
@@ -74,9 +77,17 @@ module amd645_pci_target (
     assign cfg_wdata = ad_i;
     assign cfg_req   = state == T_DATA && is_cfg && !irdy_n_i;
 
+    // The IDE data registers take 16 bits per cycle, a dword as two cycles
+    // to the same register.
+    logic data_port;
+    logic [1:0] hi_lane;
+    assign hi_lane   = {lane[1], 1'b1};
+    assign data_port = addr[15:2] == 14'h007C || addr[15:2] == 14'h005C;
+    assign io_wide   = data_port && !lane[0] && be[lane] && be[hi_lane];
+    assign io_wdata_hi = data[8*(hi_lane) +: 8];
     assign io_req    = state == T_LANE && be[lane] && !is_rom;
     assign io_we     = cmd[0];
-    assign io_addr   = {addr[15:2], lane};
+    assign io_addr   = {addr[15:2], io_wide ? 2'b00 : lane};
     assign io_wdata  = data[8*lane +: 8];
 
     assign rom_cs     = state == T_LANE && is_rom;
@@ -93,7 +104,7 @@ module amd645_pci_target (
         if (!rst_n) begin
             state <= T_IDLE; frame_q <= 1'b1; is_cfg <= 1'b0; addr <= 32'h0;
             data <= 32'h0; cmd <= 4'h0; be <= 4'h0; lane <= 2'd0;
-            wait_cnt <= 2'd0; is_rom <= 1'b0;
+            wait_cnt <= 2'd0; is_rom <= 1'b0; two <= 1'b0;
         end else begin
             frame_q <= frame_n_i;
             unique case (state)
@@ -134,10 +145,14 @@ module amd645_pci_target (
                 T_LANE: if (!be[lane] || io_ack || is_rom) begin
                     if (be[lane] && !cmd[0])
                         data[8*lane +: 8] <= is_rom ? rom_data : io_rdata;
-                    state <= (lane == 2'd3) ? T_XFER : T_GAP;
+                    if (io_wide && !cmd[0])
+                        data[8*(hi_lane) +: 8] <= io_rdata_hi;
+                    two   <= io_wide;
+                    state <= (lane == 2'd3 || io_wide && lane == 2'd2)
+                             ? T_XFER : T_GAP;
                 end
                 T_GAP: begin
-                    lane  <= lane + 2'd1;
+                    lane  <= lane + (two ? 2'd2 : 2'd1);
                     state <= T_LANE;
                 end
                 T_XFER: if (!irdy_n_i) state <= T_BUSY;

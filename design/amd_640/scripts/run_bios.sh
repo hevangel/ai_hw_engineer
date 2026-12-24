@@ -4,7 +4,8 @@
 #       scripts/run_bios.sh [max clocks] [clocks per PIT input]
 # The images are the open-source Bochs legacy BIOS and LGPL VGA BIOS (Debian
 # and Ubuntu packages bochsbios and vgabios); they are not part of this
-# repository. A run takes several minutes.
+# repository. Three runs: the L1 snoop ROM, the BIOS alone, and the BIOS after
+# tb/board_init.S with a boot disk. It takes about an hour.
 set -e
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 D=$(cd "$HERE/.." && pwd)
@@ -27,9 +28,24 @@ verilator --cc --exe --build -j 4 -O3 -CFLAGS -O2 -Wno-fatal -Wno-lint \
     "$D"/motorola_mc146818/src/motorola_mc146818.sv \
     "$HERE"/tb/tb_p5.cpp > "$W/verilator_p5.log" 2>&1 ||
     { cat "$W/verilator_p5.log"; exit 1; }
+asm() {  # <source> <output name>
+    as --32 "$HERE/tb/$1.S" -o "$W/$1.o"
+    ld -m elf_i386 -Ttext "$2" -e start --oformat binary "$W/$1.o" -o "$W/$1.bin"
+}
 # L1 snoop check with a ROM of our own
-as --32 "$HERE/tb/snoop_test.S" -o "$W/snoop_test.o"
-ld -m elf_i386 -Ttext 0 -e start --oformat binary "$W/snoop_test.o" -o "$W/snoop_test.bin"
+asm snoop_test 0
+asm board_init 0xa000
+asm boot_disk 0x7c00
 "$W/obj_p5/p5" "$W/snoop_test.bin" "$VGABIOS" 200000 2 > "$W/snoop.log"
 cat "$W/snoop.log"
-"$W/obj_p5/p5" "$BIOS" "$VGABIOS" "${1:-60000000}" "${2:-2}"
+# 10 MB disk: the boot record, then words 0, 1, 2 ... from sector 2
+python3 -c 'import struct, sys
+d = bytearray(20160 * 512)
+d[:512] = open(sys.argv[1], "rb").read()
+d[512:512 + 4096] = struct.pack("<2048H", *range(2048))
+open(sys.argv[2], "wb").write(d)' "$W/boot_disk.bin" "$W/disk.img"
+# BIOS alone, then board init and a boot from the disk
+"$W/obj_p5/p5" "$BIOS" "$VGABIOS" "${1:-60000000}" "${2:-2}" | tee "$W/post.log"
+"$W/obj_p5/p5" "$BIOS" "$VGABIOS" "${1:-60000000}" "${2:-2}" \
+    "$W/board_init.bin" "$W/disk.img" | tee "$W/disk.log"
+grep -q '^PASS' "$W/post.log" && grep -q '^PASS' "$W/disk.log"

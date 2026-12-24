@@ -39,7 +39,7 @@ interrupt acknowledge, special cycles and AHOLD/EADS# invalidation.
 | A9 | 64 Mbit SDRAM uses the "Rev D" address map row | Table 7-6 lists more than one |
 | A10 | One page is kept open at a time (65h bits 7-6 select the policy); in mode 10 a refresh ends the page | The controller does not track one page per bank |
 | A11 | The ECC matrix is an extended Hamming code | The data sheet gives no matrix; stored check bytes will not match silicon |
-| A12 | WB/WT# is always low: the processor cache is write-through and a snoop never finds a modified line; NA# is unused | Simplification; the chip also supports write-back with HITM# |
+| A12 | Lines are cached write-back (WB/WT# high) wherever the address is cacheable and not write protected; a PCI master's access waits for an inquire cycle and any write-back, and a processor cycle still queued for PCI is backed off meanwhile. NA# is unused | The data sheet describes the pins, not the internal sequencing |
 
 ## Data-sheet contradictions and gaps
 
@@ -52,6 +52,6 @@ interrupt acknowledge, special cycles and AHOLD/EADS# invalidation.
 
 ## Not modelled
 
-NA# pipelining and write-back L1 (HITM#); posted write and read buffers;
+NA# pipelining; posted write and read buffers;
 more than one open DRAM page; suspend refresh; clock control; PCI memory
 write and invalidate or read-ahead; electrical timing.

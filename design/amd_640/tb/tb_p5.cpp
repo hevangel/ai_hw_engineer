@@ -1,5 +1,8 @@
 // Runs a PC BIOS on the Pentium core and both chips and reports what it did.
 // Usage: tb_p5 <bios image> <video bios> [max clocks] [clocks per PIT input]
+//              [board init image] [disk image]
+// With a board init image the reset vector goes there first (tb/board_init.S);
+// with a disk image the run passes when its boot code reports success.
 // A small third argument shortens the firmware's timer delays.
 //
 // The BIOS prints through the Bochs debug ports 402h/403h, which the bench
@@ -7,6 +10,7 @@
 // keyboard model answers on the keyboard link. The run passes when the text
 // screen reports that there is nothing to boot.
 #include "Vtb_p5.h"
+#include "ata_disk.h"
 #include "bench_base.h"
 #include <cstring>
 #include <deque>
@@ -23,6 +27,30 @@ int main(int argc, char **argv) {
     if (!f) { std::perror(argv[1]); return 2; }
     for (int c; (c = std::fgetc(f)) != EOF;) image.push_back(c);
     std::fclose(f);
+    if (argc > 5 && argv[5][0]) {
+        FILE *g = std::fopen(argv[5], "rb");
+        if (!g) { std::perror(argv[5]); return 2; }
+        size_t at = 0xa000;
+        for (int c; (c = std::fgetc(g)) != EOF; at++) {
+            if (image.size() != 0x10000 || image[at]) {
+                std::fprintf(stderr, "no free space at F000:A000 in this BIOS\n");
+                return 2;
+            }
+            image[at] = c;
+        }
+        std::fclose(g);
+        // jmp F000:A000
+        const uint8_t jump[5] = {0xea, 0x00, 0xa0, 0x00, 0xf0};
+        std::memcpy(&image[0xfff0], jump, 5);
+    }
+    static AtaDisk disk;
+    disk.trace = std::getenv("ATA_TRACE") != nullptr;
+    if (argc > 6) {
+        FILE *g = std::fopen(argv[6], "rb");
+        if (!g) { std::perror(argv[6]); return 2; }
+        for (int c; (c = std::fgetc(g)) != EOF;) disk.image.push_back(c);
+        std::fclose(g);
+    }
     // the image ends at the top of the ROM space
     std::memcpy(&rom[rom.size() - image.size()], image.data(), image.size());
     std::vector<uint8_t> vga(0x30000, 0);      // A0000h-CFFFFh
@@ -67,6 +95,10 @@ int main(int argc, char **argv) {
         const bool vw = d.vga_we && off < 0x20000;
         const int vbe = d.vga_be;
         const uint32_t vd = d.vga_wdata;
+        disk.step(d.ide_pio, d.ide_rd, d.ide_alt, d.ide_da, d.ide_dd_o);
+        d.ide_dd_i = disk.read(d.ide_da, d.ide_alt);
+        d.ide_irq = disk.intrq();
+        d.eval();
         const bool taken = d.kbd_valid && d.kbd_ready;
         b.raw_tick();
         if (vw)
@@ -108,6 +140,9 @@ int main(int argc, char **argv) {
                 (unsigned long long)b.dram_errors, b.l2_tags.size());
     if (!dma_text.empty()) std::printf("DMA read from memory: %s\n", dma_text.c_str());
     std::printf("modified lines written back: %u\n", unsigned(d.n_writeback));
+    if (!disk.image.empty())
+        std::printf("disk: %d commands, %d sectors read, %d written\n",
+                    disk.commands, disk.reads, disk.writes);
     std::printf("keyboard commands:");
     for (int c : sent) std::printf(" %02x", c);
     std::printf("\ninterrupts ended with EOI: %d\nscreen:\n", eoi);
@@ -123,7 +158,9 @@ int main(int argc, char **argv) {
         screen += s + "\n";
     }
     // the BIOS run ends on the screen, the snoop test on the debug port
-    const bool ok = (screen.find("No bootable device") != std::string::npos
+    const bool disk_ok = screen.find("DISK BOOT PASS") != std::string::npos
+                         && disk.writes == 8 && b.dram_errors == 0;
+    const bool ok = !disk.image.empty() ? disk_ok : (screen.find("No bootable device") != std::string::npos
                      || (text.find("SNOOP PASS") != std::string::npos
                          && dma_text == "DIRTY!!!"))
                     && b.dram_errors == 0;

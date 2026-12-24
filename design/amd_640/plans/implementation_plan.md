@@ -15,6 +15,8 @@
    PCI bus, open pages, keyboard controller, Ultra DMA, UHCI schedule engine,
    Socket 7 pins and a firmware boot on the repository's Pentium core.
 
-Possible next stages: write-back L1 snooping (HITM#), IDE programmed I/O and a
-boot disk, a system under `system/`, a period board BIOS if one can be
-obtained legally.
+7. Third stage: write-back L1 with inquire cycles, IDE programmed I/O, a board
+   initialisation routine and a disk boot.
+
+Possible next stages: a system under `system/`, a period board BIOS if one can
+be obtained legally.

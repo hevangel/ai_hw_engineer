@@ -117,6 +117,14 @@ module amd645_top #(
     output logic [31:0]      usb_mem_wdata,
     input  wire logic        usb_mem_ack,
     output logic [7:0]       rom_ctl,       // function 0 offset 43h
+    // programmed I/O on the IDE bus: DIOR#/DIOW# are the ide_dior/ide_diow
+    // lines with DMACK# negated, DA2-0 and CS3# are shared by both channels
+    output logic [2:0]       ide_da,
+    output logic             ide_alt,       // control block (CS3#)
+    output logic [1:0]       ide_pio,       // this channel's PIO cycle
+    input  wire logic        io_wide,       // 16-bit cycle (data register)
+    input  wire logic [7:0]  io_wdata_hi,
+    output logic [7:0]       io_rdata_hi,
     input  wire logic        pwrbtn_n,
     input  wire logic        bus_master,
     input  wire logic [9:0]  gp_event,
@@ -149,7 +157,7 @@ module amd645_top #(
     end
 
     // ---- I/O decode -----------------------------------------------
-    typedef enum logic [1:0] {IO_IDLE, IO_STROBE, IO_DONE, IO_ACK} io_state_t;
+    typedef enum logic [2:0] {IO_IDLE, IO_STROBE, IO_DONE, IO_ACK, IO_PIO} io_state_t;
     io_state_t io_state;
     logic      strobe;
     assign strobe = io_state == IO_STROBE;
@@ -191,10 +199,27 @@ module amd645_top #(
     assign ide_cs[1] = io_req && cfg[8*'h104] && cfg[8*'h140 + 0]
                        && (io_addr[15:3] == 13'h002E || io_addr == 16'h0376);
 
+    // PIO mode timing (function 1 4Ch) is not modelled: a fixed strobe.
+    localparam logic [2:0] PIO_CLOCKS = 3'd5;
+    logic [2:0] pio_cnt;
+    logic [1:0] bm_dior, bm_diow, pio_rd, pio_wr;
+    logic [15:0] bm_dd [2];
+    assign ide_da  = io_addr[2:0];
+    assign ide_alt = io_addr[9];
+    for (genvar c = 0; c < 2; c++) begin : g_pio
+        assign ide_pio[c]  = io_state == IO_PIO && ide_cs[c] && !ide_dmack[c];
+        assign pio_rd[c]   = ide_pio[c] && !io_we;
+        assign pio_wr[c]   = ide_pio[c] && io_we;
+        assign ide_dior[c] = bm_dior[c] || pio_rd[c];
+        assign ide_diow[c] = bm_diow[c] || pio_wr[c];
+        assign ide_dd_o[16*c +: 16] = pio_wr[c]
+                                      ? {io_wide ? io_wdata_hi : 8'h00, io_wdata}
+                                      : bm_dd[c];
+    end
     logic claim;
     assign claim = cs_dma1 || cs_pic1 || cs_pit || cs_portb || cs_rtc
                    || cs_page || cs_92 || cs_pic2 || cs_dma2 || cs_elcr
-                   || cs_pm || cs_usb || cs_bm || cs_kbc;
+                   || cs_pm || cs_usb || cs_bm || cs_kbc || (ide_cs != 2'b00);
 
     // ---- keyboard and mouse ---------------------------------------
     logic [7:0] kbc_d;
@@ -389,9 +414,9 @@ module amd645_top #(
             .mem_addr(ide_mem_addr[32*c +: 32]), .mem_be(ide_mem_be[4*c +: 4]),
             .mem_wdata(ide_mem_wdata[32*c +: 32]), .mem_ack(ide_mem_ack[c]),
             .mem_rdata(ide_mem_rdata), .dmarq(ide_dmarq[c]),
-            .dmack(ide_dmack[c]), .dior(ide_dior[c]), .diow(ide_diow[c]),
+            .dmack(ide_dmack[c]), .dior(bm_dior[c]), .diow(bm_diow[c]),
             .udma(udma_on[c]), .cycle(udma_cycle[c]), .iordy(ide_iordy[c]),
-            .dd_i(ide_dd_i[16*c +: 16]), .dd_o(ide_dd_o[16*c +: 16])
+            .dd_i(ide_dd_i[16*c +: 16]), .dd_o(bm_dd[c])
         );
     end
 
@@ -458,6 +483,7 @@ module amd645_top #(
         cpu_init <= kbc_reset;
         if (!rst_n) begin
             io_state <= IO_IDLE; io_rdata <= 8'hFF; io_claim <= 1'b0;
+            io_rdata_hi <= 8'hFF; pio_cnt <= 3'd0;
             port61 <= 4'h0; port92 <= 2'h0; elcr <= 16'h0; nmi_mask <= 1'b0;
             refresh_toggle <= 1'b0; out1_q <= 1'b0;
             for (int i = 0; i < 16; i++) page[i] <= 8'h00;
@@ -468,8 +494,10 @@ module amd645_top #(
                 IO_IDLE: if (io_req) io_state <= IO_STROBE;
                 IO_STROBE: begin
                     io_rdata <= io_we ? 8'hFF : rmux;
+                    io_rdata_hi <= 8'hFF;
                     io_claim <= claim;
-                    io_state <= IO_DONE;
+                    pio_cnt  <= PIO_CLOCKS;
+                    io_state <= ide_cs != 2'b00 ? IO_PIO : IO_DONE;
                     if (io_we) begin
                         if (cs_portb) port61 <= io_wdata[3:0];
                         if (cs_page)  page[io_addr[3:0]] <= io_wdata;
@@ -485,6 +513,18 @@ module amd645_top #(
                             if (io_addr[0]) elcr[15:8] <= io_wdata & 8'hDE;
                             else            elcr[7:0]  <= io_wdata & 8'hF8;
                         end
+                    end
+                end
+                IO_PIO: begin
+                    pio_cnt <= pio_cnt - 3'd1;
+                    if (pio_cnt == 3'd0) begin
+                        if (!io_we) begin
+                            io_rdata    <= ide_cs[1] ? ide_dd_i[23:16]
+                                                     : ide_dd_i[7:0];
+                            io_rdata_hi <= ide_cs[1] ? ide_dd_i[31:24]
+                                                     : ide_dd_i[15:8];
+                        end
+                        io_state <= IO_DONE;
                     end
                 end
                 IO_DONE: io_state <= IO_ACK;

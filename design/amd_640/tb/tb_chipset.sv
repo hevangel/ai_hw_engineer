@@ -136,6 +136,13 @@ module tb_chipset (
     input  wire logic        snoop_done,
     input  wire logic        host_boff_req,
 
+    output wire logic [2:0]  ide_da,
+    output wire logic        ide_alt,
+    output wire logic [1:0]  ide_pio,
+    input  wire logic        io_wide,
+    input  wire logic [7:0]  io_wdata_hi,
+    output wire logic [7:0]  io_rdata_hi,
+
     // stand-alone interrupt router
     input  wire logic [7:0]  t_r55, t_r56, t_r57, t_r58,
     input  wire logic [3:0]  t_pirq_n,
@@ -184,6 +191,7 @@ module tb_chipset (
     );
 
     amd645_top u_sb (
+        .ide_da, .ide_alt, .ide_pio, .io_wide, .io_wdata_hi, .io_rdata_hi,
         .rom_ctl,
         .usb_mem_req, .usb_mem_we, .usb_mem_addr, .usb_mem_be, .usb_mem_wdata, .usb_mem_ack,
         .usb_ports, .usb_req, .usb_pid, .usb_dev, .usb_endp, .usb_toggle, .usb_len, .usb_tx_valid, .usb_tx_data, .usb_tx_ready, .usb_rx_valid, .usb_rx_data, .usb_rx_ready, .usb_resp_valid, .usb_resp,

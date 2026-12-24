@@ -34,6 +34,15 @@ module tb_p5 (
     output logic             kbd_tx_valid,
     output logic [7:0]       kbd_tx,
 
+    // primary IDE channel
+    output logic [2:0]       ide_da,
+    output logic             ide_alt,
+    output logic             ide_pio,
+    output logic             ide_rd,
+    output logic [15:0]      ide_dd_o,
+    input  wire logic [15:0] ide_dd_i,
+    input  wire logic        ide_irq,
+
     // ISA DMA data taken from memory, one pulse per transfer
     output logic             dma_out_valid,
     output logic [15:0]      dma_out,
@@ -68,6 +77,8 @@ module tb_p5 (
     logic [7:0]  host_be;
     logic [63:0] host_wdata, host_rdata;
     logic [31:0] eflags;
+    logic [1:0]  pio, dior;
+    logic [31:0] dd_o;
     logic        dma_iow_n, iow_q, boff_q, ack_q;
     logic [15:0] isa_dd_o;
     logic [7:0]  dack_n;
@@ -126,8 +137,9 @@ module tb_p5 (
         .l2_data_wdata, .l2_data_rdata, .snoop_valid, .snoop_inv, .snoop_addr, .snoop_done, .host_boff_req,
         .pit_clk, .rtc_tick(1'b0), .pm_tick(1'b0), .usb_tick(1'b0),
         .isa_irq(16'h0), .pirq_n(4'hF), .mirq(3'b000), .usb_irq(1'b0), .intr,
-        .inta_n, .int_vector, .dreq(8'h00), .dma_hrq, .dma_hlda(dma_hrq), .ide_irq(2'b00),
-        .ide_dmarq(2'b00), .ide_dd_i(32'h0), .ide_iordy(2'b00), .kbd_valid,
+        .inta_n, .int_vector, .dreq(8'h00), .dma_hrq, .dma_hlda(dma_hrq), .ide_irq({1'b0, ide_irq}), .ide_da, .ide_alt, .ide_pio(pio), .ide_dior(dior),
+        .ide_dd_o(dd_o),
+        .ide_dmarq(2'b00), .ide_dd_i({16'hFFFF, ide_dd_i}), .ide_iordy(2'b00), .kbd_valid,
         .kbd_data, .kbd_ready, .kbd_tx_valid, .kbd_tx, .mouse_valid(1'b0),
         .mouse_data(8'h00), .keylock_n(1'b1), .usb_tx_ready(1'b0),
         .usb_rx_valid(1'b0), .usb_rx_data(8'h00), .usb_resp_valid(1'b0),
@@ -160,6 +172,10 @@ module tb_p5 (
     end
     // the 8237 releases IOW# once the byte has been delivered
     assign dma_out_valid = dma_iow_n && !iow_q && ack_q;
+
+    assign ide_pio  = pio[0];
+    assign ide_rd   = dior[0];
+    assign ide_dd_o = dd_o[15:0];
 
     // I/O writes as the chipset completes them.
     logic [1:0] lane;

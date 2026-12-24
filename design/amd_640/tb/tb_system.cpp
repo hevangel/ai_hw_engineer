@@ -54,7 +54,7 @@ struct Sys : BenchT<Vamd640_chipset> {
         d.ide_dd_i = dd;
         if (usb) usb->step(d);
         d.eval();
-        const int rd = d.ide_dior, wr = d.ide_diow;
+        const int rd = d.ide_dior & d.ide_dmack, wr = d.ide_diow & d.ide_dmack;
         const uint32_t out = d.ide_dd_o;
         raw_tick();
         if (udma) return;
@@ -168,6 +168,55 @@ static void finish_dma(Sys &b) {
     for (int i = 0; i < 3000 && (b.ior(0xf002) & 1); i++) b.tick();
     CHECK((b.ior(0xf002) & 1) == 0, "bus master still active");
     b.iow(0xf000, 0);
+}
+
+// Programmed I/O: one strobe per cycle on the IDE bus, 16 bits on the data
+// register, DMACK# negated throughout.
+static void test_ide_pio(Sys &b) {
+    struct Cycle { int ch, rd, da, alt, dd; };
+    std::vector<Cycle> seen;
+    int was = 0;
+    b.step = [&] {
+        b.d.eval();
+        const int now = b.d.ide_pio;
+        if (now && !was) {
+            const int c = now & 2 ? 1 : 0;
+            CHECK(now != 3 && !(b.d.ide_dmack >> c & 1), "one channel, no DMACK#");
+            const int rd = b.d.ide_dior >> c & 1, wr = b.d.ide_diow >> c & 1;
+            CHECK(rd != wr, "one strobe");
+            seen.push_back({c, rd, b.d.ide_da, b.d.ide_alt,
+                            int(b.d.ide_dd_o >> 16 * c & 0xffff)});
+        }
+        was = now;
+        b.drive[0].want = b.drive[0].pos = 0;
+        b.d.ide_dd_i = 0xbeef1234;
+        b.raw_tick();
+    };
+    CHECK(b.inp(0x1f7, 1) == 0xff && seen.empty(), "channel off at reset");
+    b.pci_write(7, 1, 0x40, 0x03);
+    b.pci_write(7, 1, 0x04, 0x05);
+    b.outp(0x1f2, 0x5a, 1);
+    b.outp(0x1f0, 0xc0de, 2);
+    CHECK(b.inp(0x1f0, 2) == 0x1234, "16-bit read");
+    CHECK(b.inp(0x1f7, 1) == 0x34, "status");
+    CHECK(b.inp(0x3f6, 1) == 0x34, "alternate status");
+    CHECK(b.inp(0x170, 2) == 0xbeef, "secondary data");
+    CHECK(b.inp(0x1f0, 4) == 0x12341234u, "dword read is two cycles");
+    b.outp(0x170, 0xaabbccdd, 4);
+    const Cycle want[] = {{0, 0, 2, 0, 0x005a}, {0, 0, 0, 0, 0xc0de},
+                          {0, 1, 0, 0, -1},     {0, 1, 7, 0, -1},
+                          {0, 1, 6, 1, -1},     {1, 1, 0, 0, -1},
+                          {0, 1, 0, 0, -1},     {0, 1, 0, 0, -1},
+                          {1, 0, 0, 0, 0xccdd}, {1, 0, 0, 0, 0xaabb}};
+    CHECK(seen.size() == 10, "cycles: %zu", seen.size());
+    for (size_t i = 0; i < seen.size() && i < 10; i++) {
+        const Cycle &g = seen[i], &w = want[i];
+        CHECK(g.ch == w.ch && g.rd == w.rd && g.da == w.da && g.alt == w.alt
+                  && (w.dd < 0 || g.dd == w.dd),
+              "cycle %zu: ch %d rd %d da %d alt %d dd %04x", i, g.ch, g.rd,
+              g.da, g.alt, g.dd);
+    }
+    b.step = [&b] { b.tick(); };
 }
 
 static void test_ide_dma(Sys &b) {

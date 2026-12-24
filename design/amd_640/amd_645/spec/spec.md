@@ -69,6 +69,7 @@ level-triggered mode (`level_i` of [intel_8259](../../../intel_8259/)).
 ## Not modelled
 
 ISA and XD bus timing; ISA memory cycles other than ROM reads; ROM writes;
-programmed I/O data on the IDE bus (the task file is only decoded); Ultra DMA
+the programmable PIO timing of function 1 4Ch (every cycle uses one fixed
+strobe; the data registers take 16 bits, a dword as two cycles); Ultra DMA
 analogue timing beyond the cycle-time field; the serial USB wire and its
 bit stuffing and CRC; SMBus; distributed DMA and PC/PCI DMA; suspend states.

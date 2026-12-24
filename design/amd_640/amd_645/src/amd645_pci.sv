@@ -63,6 +63,9 @@ module amd645_pci (
     output logic             rom_cs,
     output logic [18:0]      rom_addr,
     input  wire logic [7:0]  rom_data,
+    output logic [2:0]       ide_da,
+    output logic             ide_alt,
+    output logic [1:0]       ide_pio,
     input  wire logic         pwrbtn_n,
     input  wire logic         bus_master,
     input  wire logic[9:0]    gp_event,
@@ -114,7 +117,11 @@ module amd645_pci (
 
     logic [7:0] rom_ctl;
 
+    logic       io_wide;
+    logic [7:0] io_wdata_hi, io_rdata_hi;
+
     amd645_top u_core (
+        .ide_da, .ide_alt, .ide_pio, .io_wide, .io_wdata_hi, .io_rdata_hi,
         .rom_ctl,
         .usb_mem_req, .usb_mem_we, .usb_mem_addr, .usb_mem_be, .usb_mem_wdata, .usb_mem_ack,
         .usb_ports, .usb_req, .usb_pid, .usb_dev, .usb_endp, .usb_toggle, .usb_len, .usb_tx_valid, .usb_tx_data, .usb_tx_ready, .usb_rx_valid, .usb_rx_data, .usb_rx_ready, .usb_resp_valid, .usb_resp,
@@ -136,6 +143,7 @@ module amd645_pci (
     // verilator lint_on PINCONNECTEMPTY
 
     amd645_pci_target u_target (
+        .io_wide, .io_wdata_hi, .io_rdata_hi,
         .rom_ctl, .rom_cs, .rom_addr, .rom_data,
         .clk, .rst_n, .idsel, .frame_n_i, .irdy_n_i, .devsel_n_i, .ad_i,
         .cbe_n_i, .devsel_n_o, .trdy_n_o, .stop_n_o, .ad_o(t_ad_o),
