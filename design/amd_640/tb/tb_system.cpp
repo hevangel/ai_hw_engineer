@@ -4,6 +4,7 @@
 #include "Vamd640_chipset.h"
 #include "bench_base.h"
 #include "udma_drive.h"
+#include "usb_dev.h"
 #include <cstring>
 
 static int checks = 0, failures = 0;
@@ -18,6 +19,7 @@ struct Drive {
 
 struct Sys : BenchT<Vamd640_chipset> {
     Drive drive[2];
+    UsbDev *usb = nullptr;
     UdmaDrive *udma = nullptr;          // replaces drive 0
     Sys() {
         d.rst_n = 0; d.clk = 0; d.smiact_n = 1; d.pci_req_n = 0xf;
@@ -49,6 +51,7 @@ struct Sys : BenchT<Vamd640_chipset> {
         }
         d.ide_dmarq = rq;
         d.ide_dd_i = dd;
+        if (usb) usb->step(d);
         d.eval();
         const int rd = d.ide_dior, wr = d.ide_diow;
         const uint32_t out = d.ide_dd_o;

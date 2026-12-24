@@ -106,6 +106,28 @@ module tb_chipset (
     output wire logic [7:0]    mouse_tx,
     input  wire logic          keylock_n,
     input  wire logic [1:0]    ide_iordy,
+    output wire logic [1:0]    usb_ports,
+    output wire logic          usb_req,
+    output wire logic [7:0]    usb_pid,
+    output wire logic [6:0]    usb_dev,
+    output wire logic [3:0]    usb_endp,
+    output wire logic          usb_toggle,
+    output wire logic [10:0]   usb_len,
+    output wire logic          usb_tx_valid,
+    output wire logic [7:0]    usb_tx_data,
+    input  wire logic          usb_tx_ready,
+    input  wire logic          usb_rx_valid,
+    input  wire logic [7:0]    usb_rx_data,
+    output wire logic          usb_rx_ready,
+    input  wire logic          usb_resp_valid,
+    input  wire logic [1:0]    usb_resp,
+    output wire logic        usb_mem_req,
+    output wire logic        usb_mem_we,
+    output wire logic [31:0] usb_mem_addr,
+    output wire logic [3:0]  usb_mem_be,
+    output wire logic [31:0] usb_mem_wdata,
+    input  wire logic        usb_mem_ack,
+
     // stand-alone interrupt router
     input  wire logic [7:0]  t_r55, t_r56, t_r57, t_r58,
     input  wire logic [3:0]  t_pirq_n,
@@ -153,6 +175,8 @@ module tb_chipset (
     );
 
     amd645_top u_sb (
+        .usb_mem_req, .usb_mem_we, .usb_mem_addr, .usb_mem_be, .usb_mem_wdata, .usb_mem_ack,
+        .usb_ports, .usb_req, .usb_pid, .usb_dev, .usb_endp, .usb_toggle, .usb_len, .usb_tx_valid, .usb_tx_data, .usb_tx_ready, .usb_rx_valid, .usb_rx_data, .usb_rx_ready, .usb_resp_valid, .usb_resp,
         .ide_iordy,
         .kbd_valid, .kbd_data, .kbd_ready, .kbd_tx_valid, .kbd_tx, .mouse_valid, .mouse_data, .mouse_ready, .mouse_tx_valid, .mouse_tx, .keylock_n,
         .clk, .rst_n, .pit_clk, .rtc_tick, .pm_tick, .usb_tick, .cfg_req,

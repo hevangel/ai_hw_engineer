@@ -172,3 +172,147 @@ static void test_udma(Sys &b) {
     finish_dma(b);
     CHECK(b.mem32(0x50000) == 0x00020001 && b.mem32(0x50004) == 0x00040003, "multiword fallback");
 }
+
+// ---- UHCI: structures built as a host driver would (UHCI 1.1) --------
+static constexpr uint32_t T_ = 1, Q_ = 2, VF = 4;
+static void td(Sys &b, uint32_t at, uint32_t link, int pid, int dev, int ep, int tog,
+               int len, uint32_t buf, uint32_t flags = 3u << 27) {
+    b.mem32w(at, link);
+    b.mem32w(at + 4, flags | 1u << 23);
+    b.mem32w(at + 8, uint32_t((len - 1) & 0x7ff) << 21 | tog << 19 | ep << 15 | dev << 8 | pid);
+    b.mem32w(at + 12, buf);
+}
+
+static void test_usb(Sys &b) {
+    setup(b);
+    b.pci_write(7, 2, 0x20, 0xe000, 2);
+    b.pci_write(7, 2, 0x04, 0x05);            // I/O space and bus master
+    b.pci_write(7, 2, 0x3c, 11);              // interrupt line
+    UsbDev u;
+    b.usb = &u;
+    b.d.usb_connected = 1; b.tick(); b.tick();
+    const uint32_t FL = 0x8000, QH = 0x9000, TD = 0x9100, BUF = 0xa000;
+    for (int i = 0; i < 1024; i++) b.mem32w(FL + 4 * i, T_);
+    auto frame_entry = [&](uint32_t v) { for (int i = 0; i < 1024; i++) b.mem32w(FL + 4 * i, v); };
+    b.iow(0xe008, FL >> 8 & 0xf0); b.iow(0xe009, FL >> 8 & 0xf0);
+    b.iow(0xe009, FL >> 8); b.iow(0xe00a, FL >> 16); b.iow(0xe00b, FL >> 24);
+    b.iow(0xe004, 0x0f);                      // all interrupt enables
+    auto port = [&](int v) { b.iow(0xe010, v & 0xff); b.iow(0xe011, v >> 8); };
+    auto run_frame = [&]() {                  // one frame's worth of schedule
+        b.iow(0xe000, 0x01);
+        for (int i = 0; i < 6000; i++) b.tick();
+        b.iow(0xe000, 0x00);
+        for (int i = 0; i < 200; i++) b.tick();
+    };
+    auto sts = [&]() { return b.ior(0xe002); };
+    auto ctl = [&](uint32_t at) { return b.mem32(at + 4); };
+    auto clear = [&]() { b.iow(0xe002, 0x1f); u = UsbDev(); };
+    CHECK(sts() == 0x20, "halted %02x", sts());
+
+    // Disabled port: nothing reaches the device, the TD times out.
+    td(b, TD, T_, 0x69, 1, 0, 0, 8, BUF, 1u << 27);
+    frame_entry(TD);
+    run_frame();
+    CHECK(u.log.empty() && ctl(TD) >> 16 == 0x0044, "no port: %08x", ctl(TD));
+    CHECK(sts() == 0x22, "error status %02x", sts());
+    port(0x0004);                             // enable port 1
+    clear();
+
+    // Control read: SETUP 8, IN 8 + 8, OUT status, depth first in one queue.
+    b.mem32w(BUF, 0x01000680); b.mem32w(BUF + 4, 0x00120000);
+    td(b, TD + 0x00, (TD + 0x20) | VF, 0x2d, 5, 0, 0, 8, BUF);
+    td(b, TD + 0x20, (TD + 0x40) | VF, 0x69, 5, 0, 1, 8, BUF + 0x101);
+    td(b, TD + 0x40, T_, 0xe1, 5, 0, 1, 0, 0, 3u << 27 | 1u << 24);
+    b.mem32w(QH, T_); b.mem32w(QH + 4, TD);
+    frame_entry(QH | Q_);
+    for (int i = 0; i < 8; i++) u.in_data.push_back(0x40 + i);
+    for (int i = 0; i < 4; i++) b.mem32w(BUF + 0x100 + 4 * i, 0xeeeeeeee);
+    run_frame();
+    CHECK(u.got == std::vector<uint8_t>({0x80, 6, 0, 1, 0, 0, 0x12, 0}), "setup bytes (%zu)", u.got.size());
+    CHECK(u.log == std::vector<int>({0x2d050000, 0x69050001, int(0xe1050001)}), "order (%zu)", u.log.size());
+    CHECK(b.mem32(BUF + 0x100) == 0x424140ee && b.mem32(BUF + 0x104) == 0x46454443
+          && b.mem32(BUF + 0x108) == 0xeeeeee47, "unaligned IN %08x %08x %08x",
+          b.mem32(BUF + 0x100), b.mem32(BUF + 0x104), b.mem32(BUF + 0x108));
+    CHECK((ctl(TD) & 0x00ff07ff) == 7 && (ctl(TD + 0x20) & 0x00ff07ff) == 7
+          && (ctl(TD + 0x40) & 0x00ff07ff) == 0x7ff, "lengths %08x %08x %08x",
+          ctl(TD), ctl(TD + 0x20), ctl(TD + 0x40));
+    CHECK(b.mem32(QH + 4) == T_, "queue emptied %08x", b.mem32(QH + 4));
+    CHECK(sts() == 0x21, "interrupt on complete %02x", sts());
+    clear();
+
+    // Short packet with detect set: queue not advanced.
+    td(b, TD, (TD + 0x20) | VF, 0x69, 5, 1, 0, 64, BUF, 1u << 29 | 3u << 27);
+    td(b, TD + 0x20, T_, 0x69, 5, 1, 1, 64, BUF + 0x40);
+    b.mem32w(QH + 4, TD);
+    u.in_data = {1, 2, 3};
+    run_frame();
+    CHECK((ctl(TD) & 0x008007ff) == 2 && b.mem32(QH + 4) == TD && u.log.size() == 1,
+          "short %08x element %08x", ctl(TD), b.mem32(QH + 4));
+    CHECK(sts() == 0x21, "short packet status %02x", sts());
+    clear();
+
+    // NAK leaves the TD active; it completes on a later frame.
+    td(b, TD, T_, 0x69, 5, 1, 0, 8, BUF);
+    b.mem32w(QH + 4, TD);
+    u.in_data = {9, 8}; u.naks = 1000000;
+    b.iow(0xe000, 0x01);
+    for (int i = 0; i < 1500; i++) b.tick();
+    CHECK((ctl(TD) & 0x00880000) == 0x00880000 && b.mem32(QH + 4) == TD, "NAK %08x", ctl(TD));
+    u.naks = 0;
+    b.d.usb_tick = 1;                         // next start of frame retries
+    for (int i = 0; i < 30000; i++) b.tick();
+    b.d.usb_tick = 0;
+    b.iow(0xe000, 0x00);
+    for (int i = 0; i < 200; i++) b.tick();
+    CHECK((ctl(TD) & 0x008007ff) == 1 && b.mem32(QH + 4) == T_, "retried %08x", ctl(TD));
+    CHECK(b.ior(0xe006) >= 2, "frame number %02x", b.ior(0xe006));
+    b.iow(0xe006, 0);
+    clear();
+
+    // STALL and babble stall the TD and raise the error interrupt.
+    for (int kind = 0; kind < 2; kind++) {
+        td(b, TD, T_, 0x69, 5, 1, 0, 4, BUF);
+        b.mem32w(QH + 4, TD);
+        if (kind == 0) u.respond = 2; else u.in_data = {1, 2, 3, 4, 5, 6};
+        b.mem32w(BUF + 4, 0x55555555);
+        run_frame();
+        CHECK((ctl(TD) & 0x00ff0000) == (kind ? 0x00500000u : 0x00400000u), "kind %d %08x", kind, ctl(TD));
+        CHECK((sts() & 0x02) && b.mem32(QH + 4) == TD && b.mem32(BUF + 4) == 0x55555555,
+              "kind %d status", kind);
+        clear();
+    }
+
+    // No handshake: the error counter runs out over three attempts.
+    td(b, TD, T_, 0xe1, 5, 2, 0, 3, BUF);
+    frame_entry(TD);
+    u.respond = 3;
+    for (int i = 0; i < 3; i++) {
+        run_frame();
+        CHECK((ctl(TD) >> 27 & 3) == unsigned(2 - i), "attempt %d counter %08x", i, ctl(TD));
+    }
+    CHECK((ctl(TD) & 0x00c40000) == 0x00440000 && u.log.size() == 3, "timed out %08x", ctl(TD));
+    clear();
+
+    // Isochronous TD chain in front of a queue; IRQ on line 11.
+    td(b, TD, QH | Q_, 0xe1, 3, 1, 0, 5, BUF + 2, 1u << 25 | 1u << 24);
+    td(b, TD + 0x40, T_, 0x2d, 7, 0, 0, 8, BUF);
+    b.mem32w(QH + 4, TD + 0x40);
+    frame_entry(TD);
+    b.mem32w(BUF, 0x44332211); b.mem32w(BUF + 4, 0x88776655);
+    run_frame();
+    CHECK(u.got.size() == 13 && u.got[0] == 0x33 && u.got[4] == 0x77, "iso then queue (%zu)", u.got.size());
+    b.iow(0xa1, 0);                           // unmask the slave
+    b.iow(0xa0, 0x0a);
+    CHECK(b.ior(0xa0) & 0x08, "IRQ11 request %02x", b.ior(0xa0));
+    b.iow(0xe002, 0x01);
+    CHECK(!(b.ior(0xa0) & 0x08), "IRQ11 cleared");
+
+    // A bad PID stops the controller.
+    td(b, TD, T_, 0xa5, 1, 0, 0, 1, BUF);
+    frame_entry(TD);
+    run_frame();
+    CHECK((sts() & 0x10) && b.ior(0xe000) == 0, "process error %02x", sts());
+    b.iow(0xe000, 0x02);
+    CHECK(sts() == 0x20 && b.ior(0xe008) == 0, "host controller reset");
+    b.usb = nullptr;
+}

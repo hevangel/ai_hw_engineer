@@ -45,6 +45,21 @@ module amd645_pci (
     output logic     [7:0]    mouse_tx,
     input  wire logic         keylock_n,
     input  wire logic[1:0]    ide_iordy,
+    output logic     [1:0]    usb_ports,
+    output logic              usb_req,
+    output logic     [7:0]    usb_pid,
+    output logic     [6:0]    usb_dev,
+    output logic     [3:0]    usb_endp,
+    output logic              usb_toggle,
+    output logic     [10:0]   usb_len,
+    output logic              usb_tx_valid,
+    output logic     [7:0]    usb_tx_data,
+    input  wire logic         usb_tx_ready,
+    input  wire logic         usb_rx_valid,
+    input  wire logic[7:0]    usb_rx_data,
+    output logic              usb_rx_ready,
+    input  wire logic         usb_resp_valid,
+    input  wire logic[1:0]    usb_resp,
     input  wire logic         pwrbtn_n,
     input  wire logic         bus_master,
     input  wire logic[9:0]    gp_event,
@@ -90,7 +105,13 @@ module amd645_pci (
     logic        ide_bm_en, dma_ready, dma_done, dma_word, t_ad_oe, m_ad_oe;
 
     // verilator lint_off PINCONNECTEMPTY
+    logic        usb_mem_req, usb_mem_we, usb_mem_ack;
+    logic [31:0] usb_mem_addr, usb_mem_wdata;
+    logic [3:0]  usb_mem_be;
+
     amd645_top u_core (
+        .usb_mem_req, .usb_mem_we, .usb_mem_addr, .usb_mem_be, .usb_mem_wdata, .usb_mem_ack,
+        .usb_ports, .usb_req, .usb_pid, .usb_dev, .usb_endp, .usb_toggle, .usb_len, .usb_tx_valid, .usb_tx_data, .usb_tx_ready, .usb_rx_valid, .usb_rx_data, .usb_rx_ready, .usb_resp_valid, .usb_resp,
         .ide_iordy,
         .kbd_valid, .kbd_data, .kbd_ready, .kbd_tx_valid, .kbd_tx, .mouse_valid, .mouse_data, .mouse_ready, .mouse_tx_valid, .mouse_tx, .keylock_n,
         .clk, .rst_n, .pit_clk, .rtc_tick, .pm_tick, .usb_tick, .kbc_cs,
@@ -117,6 +138,8 @@ module amd645_pci (
     );
 
     amd645_pci_master u_master (
+        .usb_req(usb_mem_req), .usb_we(usb_mem_we), .usb_addr(usb_mem_addr),
+        .usb_be(usb_mem_be), .usb_wdata(usb_mem_wdata), .usb_ack(usb_mem_ack),
         .clk, .rst_n, .ide_en(ide_bm_en), .ide_req(ide_mem_req),
         .ide_we(ide_mem_we), .ide_addr(ide_mem_addr), .ide_be(ide_mem_be),
         .ide_wdata(ide_mem_wdata), .ide_ack(ide_mem_ack),

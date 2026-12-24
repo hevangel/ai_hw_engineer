@@ -1,5 +1,5 @@
-// PCI initiator of the AMD-645 for the two IDE bus masters and ISA DMA. One
-// dword per transaction. A DMA byte or word stalls the 8237 with its READY
+// PCI initiator of the AMD-645 for the two IDE bus masters, USB and ISA DMA.
+// One dword per transaction. A DMA byte or word stalls the 8237 with its READY
 // input until the PCI transfer is done.
 `default_nettype none
 module amd645_pci_master (
@@ -14,6 +14,13 @@ module amd645_pci_master (
     input  wire logic [63:0] ide_wdata,
     output logic [1:0]       ide_ack,
     output logic [31:0]      ide_rdata,
+
+    input  wire logic        usb_req,
+    input  wire logic        usb_we,
+    input  wire logic [31:0] usb_addr,
+    input  wire logic [3:0]  usb_be,
+    input  wire logic [31:0] usb_wdata,
+    output logic             usb_ack,
 
     input  wire logic [23:0] dma_addr,
     input  wire logic        dma_memr_n,    // memory to device
@@ -44,7 +51,7 @@ module amd645_pci_master (
     assign dma_req    = dma_strobe && !dma_served;
     assign dma_ready  = !dma_req;
 
-    typedef enum logic [1:0] {O_NONE, O_DMA, O_IDE0, O_IDE1} owner_t;
+    typedef enum logic [2:0] {O_NONE, O_DMA, O_IDE0, O_IDE1, O_USB} owner_t;
     owner_t owner;
 
     logic        req, we, done;
@@ -59,6 +66,9 @@ module amd645_pci_master (
         addr  = ide_addr[32*ch +: 32];
         be    = ide_be[4*ch +: 4];
         wdata = ide_wdata[32*ch +: 32];
+        if (owner == O_USB) begin
+            we = usb_we; addr = usb_addr; be = usb_be; wdata = usb_wdata;
+        end
         if (owner == O_DMA) begin
             we    = !dma_ior_n;
             addr  = {8'h0, dma_addr[23:2], 2'b00};
@@ -70,6 +80,7 @@ module amd645_pci_master (
 
     assign ide_ack   = {done && owner == O_IDE1, done && owner == O_IDE0};
     assign ide_rdata = rdata;
+    assign usb_ack   = done && owner == O_USB;
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin
@@ -78,6 +89,7 @@ module amd645_pci_master (
             if (dma_done || !dma_strobe) dma_served <= 1'b0;
             if (owner == O_NONE) begin
                 if (dma_req) owner <= O_DMA;
+                else if (usb_req) owner <= O_USB;
                 else if (ide_en && ide_req[0]) owner <= O_IDE0;
                 else if (ide_en && ide_req[1]) owner <= O_IDE1;
             end else if (done) begin

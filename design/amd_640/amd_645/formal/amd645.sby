@@ -2,6 +2,7 @@
 ide_bm     prove
 pm         prove
 irq_route  prove
+uhci       prove
 
 [options]
 mode prove
@@ -18,11 +19,16 @@ pm: prep -top amd645_pm_props
 irq_route: read_verilog -sv -formal amd645_irq_route.sv amd645_irq_route_props.sv
 irq_route: prep -top amd645_irq_route_props
 
+uhci: read_verilog -sv -formal amd645_uhci.sv amd645_uhci_props.sv
+uhci: prep -top amd645_uhci_props
+
 [files]
 ../src/amd645_udma_crc.sv
 ../src/amd645_ide_bm.sv
+../src/amd645_uhci.sv
 ../src/amd645_pm.sv
 ../src/amd645_irq_route.sv
 amd645_ide_bm_props.sv
 amd645_pm_props.sv
+amd645_uhci_props.sv
 amd645_irq_route_props.sv

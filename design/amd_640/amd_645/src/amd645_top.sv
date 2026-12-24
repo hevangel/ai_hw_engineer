@@ -95,6 +95,27 @@ module amd645_top #(
     output logic     [7:0]    mouse_tx,
     input  wire logic         keylock_n,
     input  wire logic[1:0]    ide_iordy,
+    output logic     [1:0]    usb_ports,
+    output logic              usb_req,
+    output logic     [7:0]    usb_pid,
+    output logic     [6:0]    usb_dev,
+    output logic     [3:0]    usb_endp,
+    output logic              usb_toggle,
+    output logic     [10:0]   usb_len,
+    output logic              usb_tx_valid,
+    output logic     [7:0]    usb_tx_data,
+    input  wire logic         usb_tx_ready,
+    input  wire logic         usb_rx_valid,
+    input  wire logic[7:0]    usb_rx_data,
+    output logic              usb_rx_ready,
+    input  wire logic         usb_resp_valid,
+    input  wire logic[1:0]    usb_resp,
+    output logic             usb_mem_req,
+    output logic             usb_mem_we,
+    output logic [31:0]      usb_mem_addr,
+    output logic [3:0]       usb_mem_be,
+    output logic [31:0]      usb_mem_wdata,
+    input  wire logic        usb_mem_ack,
     input  wire logic        pwrbtn_n,
     input  wire logic        bus_master,
     input  wire logic [9:0]  gp_event,
@@ -194,6 +215,7 @@ module amd645_top #(
     logic        rtc_irq_n, sci_int;
     logic [15:0] board_irq;
     logic [3:0]  sci_irq, usb_line;
+    logic        uhci_irq;
     assign sci_irq  = cfg[8*'h342 +: 4];
     assign usb_line = cfg[8*'h23C +: 4];
     always_comb begin
@@ -207,7 +229,7 @@ module amd645_top #(
         board_irq[14] = isa_irq[14] | ide_irq[0];
         board_irq[15] = isa_irq[15] | ide_irq[1];
         // PCI interrupt lines of the integrated functions.
-        if (usb_irq && cfg[8*'h23C+4 +: 4] == 4'h0) board_irq[usb_line] = 1'b1;
+        if ((usb_irq || uhci_irq) && cfg[8*'h23C+4 +: 4] == 4'h0) board_irq[usb_line] = 1'b1;
         if (sci_int && sci_irq != 4'd0 && sci_irq != 4'd2) board_irq[sci_irq] = 1'b1;
     end
     amd645_irq_route u_route (
@@ -374,10 +396,29 @@ module amd645_top #(
 
     // ---- USB and power management ---------------------------------
     logic [7:0] usb_d, pm_d;
+    logic         u_run, u_reset, u_idle, u_ioc, u_short, u_err, u_perr;
+    logic [10:0]  u_frame;
+    logic [31:12] u_base;
     amd645_usb_regs u_usb (
         .clk, .rst_n, .usb_tick, .wr(strobe && io_we && cs_usb),
         .addr(io_addr[4:0]), .wdata(io_wdata), .rdata(usb_d),
-        .connected(usb_connected), .sof(usb_sof)
+        .connected(usb_connected), .sof(usb_sof), .run(u_run),
+        .hc_reset(u_reset), .frame(u_frame), .base(u_base), .ports(usb_ports),
+        .set_ioc(u_ioc), .set_short(u_short), .set_error(u_err),
+        .set_process(u_perr), .engine_idle(u_idle), .irq(uhci_irq)
+    );
+    // Function 2 command bit 2 gates bus mastering.
+    amd645_uhci u_uhci (
+        .clk, .rst_n, .hc_reset(u_reset), .run(u_run && cfg[8*'h204 + 2]),
+        .sof(usb_sof), .frame(u_frame), .base(u_base), .ports(usb_ports),
+        .set_ioc(u_ioc), .set_short(u_short), .set_error(u_err),
+        .set_process(u_perr), .idle(u_idle), .mem_req(usb_mem_req),
+        .mem_we(usb_mem_we), .mem_addr(usb_mem_addr), .mem_be(usb_mem_be),
+        .mem_wdata(usb_mem_wdata), .mem_ack(usb_mem_ack),
+        .mem_rdata(ide_mem_rdata), .usb_req, .usb_pid, .usb_dev, .usb_endp,
+        .usb_toggle, .usb_len, .usb_tx_valid, .usb_tx_data, .usb_tx_ready,
+        .usb_rx_valid, .usb_rx_data, .usb_rx_ready, .usb_resp_valid,
+        .usb_resp
     );
     amd645_pm u_pm (
         .clk, .rst_n, .pm_tick, .timer_32bit(cfg[8*'h341 + 3]),
