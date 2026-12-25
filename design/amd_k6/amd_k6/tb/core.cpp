@@ -6,6 +6,7 @@
 //              1000000 real mode, 2000000 go on after a fault, at its handler, 4000000 random signals
 //              that something waits which ends the loops of string instructions,
 //              1000 NA# in every clock, 2000 A20M#, 4000 EWBE# is high during each single write and for 40 clocks more, ff0000 waits (with 40)
+//              8000000 every port reads FF
 //       MODE:  1 PG, 2 WP, 4 CD, 8 NW, 10 PSE, 20 TR12.CI, 40 CPL 3
 //   R r0..r7 flags           S six bases, six selectors
 //   X EFLAGS BASE LIMIT      system flags instead of DF alone; table of interrupts
@@ -86,6 +87,7 @@ int main(int, char** av) {
     bus.wb = [&](uint32_t a) { return !in(wt, a); };
     bus.read = [&](uint32_t a, const Bus::Cycle& c) {
         uint64_t d = 0;
+        if (!c.mio && flags >> 27 & 1) return ~uint64_t(0);             // as without a device, for QEMU
         if (!c.mio) { for (int i = 0; i < 8; i++) d |= uint64_t(u8((a + i) * 37 + 11 ^ (a + i) >> 8)) << 8 * i; return d; }
         memcpy(&d, &mem[a & (SPACE - 1) & ~7u], 8); return d; };
     bus.write = [&](uint32_t a, uint8_t be, uint64_t d) { for (int i = 0; i < 8; i++) if (be >> i & 1) poke((a & ~7u) + i, d >> 8 * i); };

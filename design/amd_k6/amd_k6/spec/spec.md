@@ -385,6 +385,7 @@ comparison with QEMU in `tb/test_levels.py`, "segments" `tb/test_segments.py`, "
 | A50 | RPL of CS after a call gate to conforming code | The level that goes on, not the DPL. QEMU takes the DPL |
 | A51 | LAR with 32 bits | Bits 8 to 15 and 20 to 23 of the descriptor, the others 0 |
 | A52 | A read-modify-write that crosses a page, with a fault in both | The first page is reported, as a write |
+| A53 | Null selectors with an RPL in DS, ES, FS and GS on a return to an outer level | They become 0: the setting is "not valid for the outer level" in Intel's 486 manual, RET. QEMU keeps them in FS and GS |
 
 ## Not modelled
 

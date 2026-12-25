@@ -30,6 +30,7 @@ Left for later steps:
   belong to it: FERR#, SMIACT#, ADSC#, VCC2DET, and the Tri-State Test mode's effect on all outputs.
 - Step 5c: the labels `task` and `to_v86` of the microcode lead to shutdown: JMP, CALL, INT and exceptions through a
   task gate, IRET with NT, and IRETD with VM at level 0. The cases that `tb/test_protect.py` lists in LATER belong to
-  5c, 5d and 6; the list has to be empty in the end.
+  5c, 5d and 6; the list has to be empty in the end. `names_task` in `tb/test_levels.py` leaves programs out that
+  switch tasks; it has to go in 5c.
 - Always: in a group of operations from the ROM, no store may be placed before an access that can fault, and a
   store that hits code must let the whole instruction end first.

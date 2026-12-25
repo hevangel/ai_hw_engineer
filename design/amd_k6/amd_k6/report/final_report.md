@@ -77,7 +77,7 @@ switches and V86 mode follow in step 5c.
 | Check | Result |
 | --- | --- |
 | Random programs, each with its own GDT, LDT, IDT, task state segment, stacks and pages, partly wrong ones, from random levels: segment loads, far transfers, gates, interrupts, returns, ports, flags, descriptor instructions, pages with rights. All of memory at the end, against QEMU 8.2.2 | PASS, 1,000 programs, 114 of them end in shutdown on both; 27 left |
-| Rules that QEMU does not check, from Intel's manuals: limits and types of segments, room on inner stacks, the task state segment's limit, pairs of exceptions, EXT, accessed bits, LAR and LSL of every type | PASS, 417 rules |
+| Rules that QEMU does not check, from Intel's manuals: limits and types of segments, room on inner stacks, the task state segment's limit, pairs of exceptions, EXT, accessed bits, LAR and LSL of every type | PASS, 420 rules |
 | Cases of `design/i486_reference` that need no task, V86 mode, debug register or x87 | PASS, 185 cases; 129 wait for later steps |
 
 QEMU leaves things out, so the comparison allows some differences, each only in its place: accessed bits of code
@@ -85,6 +85,12 @@ and of stacks from the task state segment, RF and EXT, the RPL that a call gate 
 far jump beyond a limit, and W/R of a read-modify-write that faults. Programs in which the K6 found something that QEMU never looks at,
 such as a limit, are counted as left; so are those where exceptions repeat without end. At first the mask for RF was too wide and
 hid one real error, the third in the list below; it now fits only where flags or an error code lie.
+
+The two seeds of `run_sim.sh` agreed when 64 more seeds, most with 700 programs, were run. These gave 22 differences. Each was
+traced: none is an error of the K6. In most, QEMU does not check a limit or stores before it checks; some
+programs ran into the middle of an instruction and met x87, MMX or addresses without memory; five led to a task
+switch, which comes with step 5c. The comparison now tells these cases apart, and 12 new seeds (8,400 programs) agree. As that made it more
+tolerant, the 30 planted faults that only this test had found were run again; it still finds all of them.
 
 Lint passes. Yosys synthesizes all units and the core without latches. On the two cache
 arrays, and on the core that contains them, its `check` pass does not finish; there `scc` looks

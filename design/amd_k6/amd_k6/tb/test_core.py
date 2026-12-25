@@ -35,10 +35,11 @@ CS16.detail = CS32.detail = True
 SEGMENTS = [0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65]        # prefixes
 
 
-def simulate(programs):
-    """A program is its input lines; returns the output lines, split into words, of each, and the events."""
+def simulate(programs, fill=None):
+    """A program is its input lines; returns the output lines, split into words, of each, and the events.
+    fill: the memory outside of the program, if not the usual pattern."""
     with tempfile.NamedTemporaryFile() as image, tempfile.NamedTemporaryFile("r") as events:
-        image.write(FILL)
+        image.write(FILL if fill is None else fill)
         image.flush()
         run = subprocess.run([SIM, image.name, events.name], input="".join(programs), capture_output=True, text=True)
         assert run.returncode == 0, run.stderr

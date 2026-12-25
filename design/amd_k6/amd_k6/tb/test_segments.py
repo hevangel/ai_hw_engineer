@@ -274,6 +274,11 @@ for iret in (0, 1):
     code = LOADS + h("6a33 68003f0100") + h("6a02") * iret + h("6a2b") + b"\x68" + d(START + len(LOADS) + 16 + 2 * iret - 1) + h("cf" if iret else "cb")
     code += b"\x90"
     rule("return to an outer level by %s: DS to GS" % ("IRET" if iret else "RETF"), code, level=0, gdt={Z: seg(0xFFFF, 0xBA)}, sel=(0, None, None, CONF, D3, 0))
+    # A null selector keeps its RPL until then; "not valid for the outer level" (486 manual, RET) includes it
+    null = h("66b803008ee0 66b802008ee8")
+    code = null + h("6a33 68003f0100") + h("6a02") * iret + h("6a2b") + b"\x68" + d(START + len(null) + 15 + 2 * iret) + h("cf" if iret else "cb")
+    rule("return to an outer level by %s: null selectors" % ("IRET" if iret else "RETF"), code, level=0, sel=(None, None, None, None, 0, 0))
+rule("null selectors keep their RPL", h("66b803008ee0 66b802008ee8"), level=0, sel=(None, None, None, None, 3, 2))
 # ---- Interrupts ----
 fault("INT: beyond the limit of the handler's segment", h("cd20"), GP, 0, idt={0x20: gate(Y, 0xB001, 0xEE)}, gdt={Y: seg(0xB000, 0x9A)})
 SHOW = [(0xB000, h("9c58cd40"))]                                    # a handler that brings its flags to EAX

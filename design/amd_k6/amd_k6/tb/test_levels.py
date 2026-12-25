@@ -320,7 +320,8 @@ class Program:
     def memory(self):
         """Pages with rights of their own, through SS, which is always there"""
         r = self.r
-        self.mov(3, STACKS + 0x8000 + r.randrange(6) * 0x1000 + r.choice([0, 0xFFC, 0xFFE, 0xFFF, 0x800]))
+        a = STACKS + 0x8000 + r.randrange(6) * 0x1000 + r.choice([0, 0xFFC, 0xFFE, 0xFFF, 0x800])
+        self.mov(3, a if a < BUFFER - 32 else a - 0x40)
         self.put("" if self.big else "67", self.sized(r.randrange(2)), "36", r.choice(["8b03", "8903", "0103", "ff33", "8f03", "8a03", "8703", "0fb10b", "0fc103"]))
 
     def stack(self, level):
@@ -453,13 +454,24 @@ def qemu(work, i, image):
 
 def text(image, ideal, seed):
     from test_core import poke
-    return "P%x %x 8000 200 0 0 0\nR0 0 0 0 0 0 0 0 0\nS0 0 0 0 0 0 0 0 0 0 0 0\nX2 0 3FF\n" % (0x3000000 | ideal, seed) + poke([(0, image)]) + "E\n"
+    head = "P%x %x 8000 200 0 0 0\nR0 0 0 0 0 0 0 0 0\nS0 0 0 0 0 0 0 0 0 0 0 0\nX2 0 3FF\n" % (0xB000000 | ideal, seed)
+    return head + poke([(0, image)]) + "E\n"
+
+
+def run_k6(texts):
+    """RETF n and wild code reach addresses outside of the image; QEMU reads zeros there."""
+    from test_core import simulate, SPACE
+    return simulate(texts, bytes(SPACE))[0]
 
 
 def blind(image, lines):
     """Did the K6 find something that QEMU does not look at?"""
-    after = False
+    after, sp, before, this = False, None, None, None
+    paging = any(w[0] == "." and int(w[4], 16) >> 31 for w in lines)   # the last handler has CR0 in EAX
     for w in lines:
+        before, this = this, w[0]
+        if w[0] == "c":
+            sp = int(w[8], 16)
         if w[0] in "xf" and after and int(w[-1], 16) < 8 and int(w[-1], 16) & 4:
             return True                         # the stack of an exception, see below
         after = w[0] in "xf" or w[0] != "c" and after
@@ -467,8 +479,19 @@ def blind(image, lines):
             continue
         pc, code = int(w[1], 16), int(w[3], 16)
         op = image[pc:pc + 16].lstrip(b"\x36\x66\x67\xf2\xf3")[:3]
+        if code == 0x20 and int(w[2], 16) == 7 and image[pc:pc + 16].lstrip(b"\x26\x2e\x36\x3e\x64\x65\x66\x67\xf0\xf2\xf3")[:1] in [bytes([x]) for x in range(0xD8, 0xE0)]:
+            return True                         # x87, reached by a jump into the middle of an instruction; QEMU has it
+        if code == 0x20 and int(w[2], 16) == 6 and op[0] == 0x0F and (0x60 <= op[1] < 0x80 or op[1] >= 0xD0):
+            return True                         # MMX, the same way
+        if code == 8 and image[pc:pc + 16].lstrip(b"\x66\x67")[:1] in (b"\x9A", b"\xFF") and sp is not None and paging and \
+                any(image[PTAB + (a >> 12) * 4] & 7 != 7 for a in (sp - 1 & 0xFFFFF, sp - 8 & 0xFFFFF)):
+            return True                         # a far CALL beyond the limit of its target: QEMU has its page fault first
         if code == 8 and op[0] not in (0x9A, 0xEA, 0xFF):
             return True                         # a limit, except that of the target of a far jump or call
+        if code == 0x10:
+            return True                         # a limit of the stack segment, also of an inner stack
+        if code == 8 and before in ("x", "f"):
+            return True                         # the start of the handler of the fault before
         if code == 8 and op[0] != 0xFF and struct.pack("<H", int(w[2], 16) & 0xFFFF) != op[1:3]:
             return True                         # the address came from a gate
         if code in (3, 7) and op[0] in (0x01, 0x0F, 0x87) and int(w[2], 16) & 0xFFF > 0xFFC:
@@ -477,6 +500,31 @@ def blind(image, lines):
             return True                         # code behind a call gate is not present: QEMU has exception 13 for JMP
         if code < 8 and code & 4 and op[0] in (0x9A, 0xFF, 0xCC, 0xCD, 0xCA, 0xCB, 0xCF) and (op[0] != 0xFF or op[1] >> 3 & 7 in (3, 5)):
             return True                         # the stack of a far CALL, INT or return: QEMU uses it with the rights of level 0
+    return False
+
+
+def names_task(image, lines):
+    """Does the instruction that ended in shutdown lead to a task switch? Milestone 5c brings them; then this has to go."""
+    done = [int(w[2], 16) for w in lines if w[0] == "c" and int(w[2], 16) >= CODE]
+    code = image[(done[-3:] or [CODE])[0]:(done or [CODE])[-1] + 16]    # the selector may have been pushed before
+    if not any(x in code for x in (0x9A, 0xEA, 0xFF, 0xCB, 0xCF)):
+        return False
+    for i in range(len(code) - 1):
+        s = code[i + 1] << 8 | code[i]
+        if s & 0xFFF8 < (128 if s & 4 else IDT - GDT) and image[(LDT if s & 4 else GDT) + (s & 0xFFF8) + 5] & 0x1F in (1, 5, 9):
+            return True
+    return False
+
+
+def wild(image, lines):
+    """Zeros executed as ADD [EAX], AL, with an address where the machine of QEMU has no memory: a second one reads what the first one wrote"""
+    old = None
+    for w in lines:
+        if w[0] == "c":
+            pc = int(w[2], 16)
+            if old is not None and pc >= CODE and image[pc:pc + 2] == b"\0\0" and old >= 1 << 20:
+                return True
+            old = int(w[4], 16)
     return False
 
 
@@ -492,6 +540,8 @@ def compare(image, lines, memory, code, conforming):
     for a, n in (IDT, 8 * LAST + 8), (STUBS, 48 * LAST + 48):
         if image[a:a + n] != memory[a:a + n] or image[a:a + n] != mine[a:a + n]:
             return "left"                       # exceptions in the handler, until the stack came here
+    if end == "d" and code and names_task(image, lines):
+        return "left"
     if end != ("d" if code == 0 else "v"):
         return "ends with %s, QEMU with %s" % (end, "shutdown" if code == 0 else "exit %d" % (code >> 1))
     theirs = bytearray(memory)
@@ -502,7 +552,7 @@ def compare(image, lines, memory, code, conforming):
         a[PDIR] &= 0xDF
     at = [a for a in range(SIZE) if mine[a] != theirs[a]] if mine != theirs else []
     faults = sum(w[0] in "xf" for w in lines)
-    allowed = min(faults, 2)                        # RF; EXT if an exception came while another one was delivered
+    allowed = faults                                # RF; EXT if an exception came while another one was delivered
     # What a faulting instruction leaves below the stack pointer: only one of the two wrote there
     sp = None
     for w in lines:
@@ -510,14 +560,27 @@ def compare(image, lines, memory, code, conforming):
             sp = int(w[8], 16)
         elif w[0] in "xf" and sp is not None:
             at = [a for a in at if not (sp - 0x90 <= a < sp and image[a] in (mine[a], theirs[a]))]
-    beyond = any(w[0] == "x" and w[3] == "8" for w in lines)
+            if w[0] == "x" and w[3] == "8" and image[int(w[1], 16)] in (0x66, 0x9A, 0xFF):
+                # A far CALL beyond the limit of its target: QEMU has already stored the return address
+                at = [a for a in at if not sp - 8 <= a < sp]
+    # Where the error codes of far transfers beyond the limit of their target lie: QEMU has the selector, not 0
+    beyond, last = [], False
+    for w in lines:
+        if w[0] == "c":
+            if last:
+                beyond.append(int(w[8], 16) & 0xFFFF)
+            last = False
+        last = last or w[0] == "x" and w[3] == "8"
+    # A return to an outer level clears null selectors, as Intel's 486 manual has it; QEMU keeps them in FS and GS for the sake of its 64-bit mode
+    bottom = next((int(w[8], 16) for w in lines if w[0] == "."), 0) & 0xFFFF
+    nulls = [{int(w[n], 16) for w in lines if w[0] == "k"} & {1, 2, 3} for n in (7, 6)]
+    at = [a for a in at if not (a & 0xFFFF in (bottom + 0x14, bottom + 0x18) and mine[a] == 0 and theirs[a] in nulls[a & 0xFFFF == bottom + 0x18])]
     rmw = any(w[0] == "x" and int(w[3], 16) < 8 and int(w[3], 16) & 2 for w in lines)
     for a in list(at):
         if a not in at:
             continue
-        if beyond and mine[a] in (0, 1) and a >= STACKS and a - 1 not in at:
+        if a & 0xFFFF in beyond and mine[a] in (0, 1):
             at = [b for b in at if b not in (a, a + 1)]
-            beyond = False
             continue
         if mine[a] & ~3 | mine[a + 1] << 8 in conforming and mine[a] ^ theirs[a] < 4 and mine[a] & 3 > theirs[a] & 3:
             at.remove(a)                        # QEMU takes RPL of CS from DPL behind a call gate
@@ -527,22 +590,23 @@ def compare(image, lines, memory, code, conforming):
             rmw = False
             continue
         if mine[a] == theirs[a] | 1:
-            if (GDT <= a < IDT or LDT <= a < PDIR) and a % 8 == 5:
+            if (GDT <= a < IDT or LDT <= a < LDT + 128) and a % 8 == 5:
                 if mine[a] & 0x10:
                     at.remove(a)
-            elif mine[a] & 0x98 == 0x98 and not mine[a - 1]:
+            elif mine[a] & 0x90 == 0x90 and not mine[a - 1]:
                 at.remove(a)                    # the same bit, from LAR
             elif allowed and (mine[a - 2] & 0x2A == 2 or mine[a + 1:a + 4] == b"\0" * 3 or mine[a + 1] < 4):
                 at.remove(a)                    # in the upper half of flags, or of an error code
                 allowed -= 1
     if os.environ.get('SHOW'): print([hex(a) for a in range(SIZE) if mine[a]!=theirs[a]], faults, allowed)
+    if at and wild(image, lines):
+        return "left"
     if at:
         return "memory: " + ", ".join("%x: %02x %02x" % (a, mine[a], theirs[a]) for a in at[:24]) + (" ..." if len(at) > 24 else "")
     return None
 
 
 def main():
-    from test_core import simulate
     seed, count = int(sys.argv[2]), int(sys.argv[3])
     if not shutil.which("qemu-system-i386"):
         print("test_levels.py needs qemu-system-i386 (Debian, Ubuntu: qemu-system-x86)")
@@ -554,7 +618,7 @@ def main():
         want = list(pool.map(lambda i: qemu(work, i, programs[i].m), range(count)))
         texts = [text(p.m, 0x40 if i % 3 == 0 else 0, i) for i, p in enumerate(programs)]
         got = [None] * count
-        for i, part in enumerate(pool.map(lambda i: simulate(texts[i::4])[0], range(min(4, count)))):
+        for i, part in enumerate(pool.map(lambda i: run_k6(texts[i::4]), range(min(4, count)))):
             got[i::4] = part
     wrong = left = down = 0
     vectors = {}
