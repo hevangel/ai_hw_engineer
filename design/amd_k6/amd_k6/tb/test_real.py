@@ -491,6 +491,9 @@ def follow(m, case, lines, stats):
             kind = v[2] >> 3
             vector = {1: GP, 2: SS_, 5: GP}.get(kind, v[1] & 31)
             m.catch_up(v[0])
+            if m.wrapped:                               # a trap without room for its frame, for one
+                stats["left"] += 1
+                return None
             if v[0] != m.pc:
                 return "%s, Unicorn at %x" % (" ".join(w), m.pc)
             at = m.bytes()
@@ -507,6 +510,9 @@ def follow(m, case, lines, stats):
         elif w[0] == "v":
             end = True
             m.catch_up(v[0])
+            if m.wrapped:                               # a trap without room for its frame, for one
+                stats["left"] += 1
+                return None
             if v[0] != m.pc:
                 return "stopped at %x, Unicorn at %x" % (v[0], m.pc)
         elif w[0] == "limit":                           # endless: jumps go anywhere

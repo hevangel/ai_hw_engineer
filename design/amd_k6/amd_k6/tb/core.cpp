@@ -306,7 +306,7 @@ int main(int, char** av) {
             if (exc && t.fault) snprintf(text, sizeof text, "f %x %x\n", t.fault_a, t.fault_code);
             else if (exc) snprintf(text, sizeof text, "x %x %x %x\n", t.exc_pc, t.exc_info, t.exc_code);
             else if (!stop && !t.smm && t.hlt && clocks && !(flags >> 29 & 1)) snprintf(text, sizeof text, "v %x\n", hlt);
-            else if (!stop && port_end) snprintf(text, sizeof text, "v %x\n", hlt);
+            else if (!stop && port_end && flags >> 29 & 1) snprintf(text, sizeof text, "v %x\n", hlt);
             else if (!stop && down && !(flags >> 29 & 1)) snprintf(text, sizeof text, "d\n");
             unsigned now[7] = {t.now_efl};
             for (int i = 0; i < 6; i++) now[1 + i] = t.now_sel[i];

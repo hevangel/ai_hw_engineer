@@ -264,6 +264,10 @@ def compare(ref, case, lines, stats):
                 if got and got[:19] == "Invalid instruction":
                     return "%x is invalid in Unicorn" % pc
                 if got == "fault":
+                    if ins and not after and ref.uc.reg_read(ux.UC_X86_REG_CR2) == (base + pc + ins.size) & 0xFFFFFFFF and any(x[0] == "f" for x in lines) and \
+                            (base + pc) >> 12 != (base + pc + ins.size) >> 12:
+                        stats["left"] += 1              # Unicorn sometimes asks for the page behind the instruction before running it
+                        return None
                     return "commit at %x, page fault in Unicorn at %x" % (pc, ref.uc.reg_read(ux.UC_X86_REG_CR2))
                 if got:
                     stats["left"] += 1                  # outside of the memory
@@ -285,6 +289,8 @@ def compare(ref, case, lines, stats):
                     ref.walk(mode, cr3, (bases[2] + at) & 0xFFFFFFFF)[0], bytes([b])))
                 if ins.mnemonic == "lock neg":
                     a, n = ref.writes[0][0], ins.operands[0].size
+                    if a % 4096 + n > 4096:
+                        free = 0x8D5                    # only the first of two pages is known; memory is compared at the end
                     ref.uc.reg_write(ux.UC_X86_REG_EFLAGS, ref.uc.reg_read(ux.UC_X86_REG_EFLAGS) & ~0x8D5 |
                                      lock_neg(int.from_bytes(ref.uc.mem_read(a, n), "little"), n))
                 kept = ref.regs(), ref.flags()
