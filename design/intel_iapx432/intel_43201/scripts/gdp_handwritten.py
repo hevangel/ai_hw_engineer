@@ -4,6 +4,7 @@ Each entry of ALL makes (image, start, instructions, steps, answers); answers ar
 value) in the final memory. Operand order as in 171860-004: SUB is operand 2 - operand 1.
 """
 import math
+import struct
 import zlib
 
 import gdp_encoder as enc
@@ -11,6 +12,8 @@ import gdp_image as img
 from gdp_programs import BY_NAME, Tee
 
 S = "s"                                                # operand on the operand stack
+S1, S2 = "s1", "s2"                                    # the same, top element and the one below
+REAL = 1 << 12                                         # context status: precision of a real
 
 
 def at(offset):
@@ -44,11 +47,11 @@ class Assembler:
         for fmt, places in enc.FORMATS[order].items():
             refs, ok = {}, True
             stack = [p for p in places if isinstance(p, str)]
-            if "s2" in stack and places.index("s2") < places.index("s1"):
+            if "s2" in stack and places.index("s2") < places.index("s1") and operands[0] != S2:
                 continue                               # operand 1 is on top here
             for p, o in zip(places, operands):
-                if isinstance(p, str) or o == S:
-                    ok &= isinstance(p, str) and o == S
+                if isinstance(p, str) or isinstance(o, str):
+                    ok &= p == o or isinstance(p, str) and o == S
                 else:
                     ok &= refs.setdefault(p, o) == o
             if ok and (best is None or len(refs) < len(best[1])):
@@ -230,4 +233,71 @@ def checksum():
     return finish(a, [(img.DATA + 0x200, 4, zlib.crc32(text))])
 
 
-ALL = [total, sort, fibonacci, divisor, expression, checksum]
+def bits(value):
+    return int.from_bytes(struct.pack("<d", value), "little")
+
+
+def remainder():
+    """The true remainder: the loop of 171860-004 p.8-18, against C's fmod."""
+    a, pairs = Assembler(), [(2102.5, 51.0), (-1e300, 7.3), (5e-324 * 2 ** 60, 3e-300), (1.7e308, -2.5e-290), (6.0, 1.5)]
+    a.put(0x100, [bits(v) for p in pairs for v in p], 8)
+    divisor, partial = at(0x40), at(0x50)
+    for k in range(len(pairs)):
+        a("CVT_R_TR", at(0x100 + 16 * k), partial)
+        a("CVT_R_TR", at(0x108 + 16 * k), divisor)
+        a.label(f"loop{k}")
+        a("ABS_TR", partial, S)
+        a("ABS_TR", divisor, S)
+        a("LSS_TR", S2, S1, S)
+        a("BR_T", S, to=f"done{k}")
+        a("REM_TR", divisor, partial, partial)
+        a("BR", to=f"loop{k}")
+        a.label(f"done{k}")
+        a("CVT_TR_R", partial, at(0x200 + 8 * k))
+    return finish(a, [(img.DATA + 0x200 + 8 * k, 8, bits(math.fmod(*p))) for k, p in enumerate(pairs)])
+
+
+def statistics():
+    """Mean and standard deviation. With real precision each step gives what a C double gives."""
+    a, values = Assembler(), [3.25, -17.1, 1e3, 0.1, 2 / 3, 1e-9, 42.0]
+    a.put(0x100, [bits(v) for v in values], 8)
+    a.put(4, [len(values)], 2)
+    a.put(0x60, [len(values)], 4)
+    total, mean, count = at(0x40), at(0x50), at(0x70)
+    a("CVT_O_TR", at(0x60), count)
+    a("ZRO_TR", total)
+    a("ZRO_SO", I)
+    a.label("sum")
+    a("ADD_R_TR", element(0x100, 0), total, total)
+    a("INC_SO", I, I)
+    a("LSS_SO", I, N, S)
+    a("BR_T", S, to="sum")
+    a("DIV_TR", count, total, mean)
+    a("CVT_TR_R", mean, at(0x200))
+    a("ZRO_TR", total)
+    a("ZRO_SO", I)
+    a.label("squares")
+    a("SUB_TR_R", mean, element(0x100, 0), S)          # value - mean
+    a("SAV_TR", at(0x80))
+    a("MUL_TR", S, at(0x80), S)
+    a("ADD_TR", S, total, total)
+    a("INC_SO", I, I)
+    a("LSS_SO", I, N, S)
+    a("BR_T", S, to="squares")
+    a("DIV_TR", count, total, S)
+    a("SQT_TR", S, S)
+    a("CVT_TR_R", S, at(0x208))
+    middle = 0.0
+    for v in values:
+        middle += v
+    middle /= len(values)
+    squares = 0.0
+    for v in values:
+        squares += (v - middle) * (v - middle)
+    image, *rest = finish(a, [(img.DATA + 0x200, 8, bits(middle)),
+                              (img.DATA + 0x208, 8, bits(math.sqrt(squares / len(values))))])
+    image.put(img.CONTEXT, REAL, 2)
+    return image, *rest
+
+
+ALL = [total, sort, fibonacci, divisor, expression, checksum, remainder, statistics]

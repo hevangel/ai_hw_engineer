@@ -25,6 +25,7 @@ module tb_intel_gdp_programs #(
     logic [15:0] load_length = 16'd0;
     logic        retire, tos_valid, stopped, unbuilt;
     logic [15:0] ip, sp, tos, sp_after, fault_code, fault_selector, fault_disp;
+    logic [79:0] exceptional;
 
     intel_gdp_core #(.OBJECT_ENTRIES, .TABLE_ENTRIES) dut (
         .clk, .rst_n, .acd_i(acd_in), .acd_o(acd_out), .acd_oe_o(oe), .prq_o(prq), .ics_i(ics), .bout_mid_o(bout),
@@ -32,7 +33,7 @@ module tb_intel_gdp_programs #(
         .load_reg_i(load_reg), .load_value_i(load_value), .load_length_i(load_length), .retire_o(retire), .ip_o(ip),
         .sp_o(sp), .tos_valid_o(tos_valid), .tos_o(tos), .stopped_o(stopped), .unbuilt_o(unbuilt),
         .sp_after_o(sp_after), .fault_code_o(fault_code), .fault_selector_o(fault_selector),
-        .fault_disp_o(fault_disp));
+        .fault_disp_o(fault_disp), .exceptional_o(exceptional));
 
     int unsigned checks = 0, failures = 0, programs = 0, instructions = 0, accesses = 0, answers = 0, clocks = 0;
     task automatic check(input logic ok, input string what);
@@ -196,7 +197,7 @@ module tb_intel_gdp_programs #(
         fault = 1'b0;
         while (failures < 12 && $fscanf(file, "%s", word) == 1) begin
             if (word != "P") $fatal(1, "program expected after program %0d", programs);
-            numbers(11, p);
+            numbers(12, p);
             // After a fault the processor takes a new context without a reset.
             if (!fault || $urandom_range(3) == 0) begin
                 rst_n = 1'b0;
@@ -207,31 +208,32 @@ module tb_intel_gdp_programs #(
             programs++;
             slow      = $urandom_range(3);
             closing   = 1'b0;
-            code_base = p[7][31:0];
-            code_size = p[8][31:0];
-            bad_code  = p[9][31:0];
-            code_next = {19'd0, p[0][15:4], 1'b0};
+            code_base = p[8][31:0];
+            code_size = p[9][31:0];
+            bad_code  = p[10][31:0];
+            code_next = {19'd0, p[1][15:4], 1'b0};
             @(negedge clk);
             check(stopped, "not stopped before the start");
-            read_accesses(p[10][31:0]);
+            read_accesses(p[11][31:0]);
             load(3'd3, 4'd0, 32'd0, 16'd0);
             load(3'd0, 4'd7, 32'd8, 16'd239);
-            load(3'd1, 4'd6, p[2][31:0], 16'd0);
-            load(3'd1, 4'd0, p[3][31:0], 16'd0);
+            load(3'd1, 4'd6, p[3][31:0], 16'd0);
+            load(3'd1, 4'd0, p[4][31:0], 16'd0);
             for (int e = 1; e < 4; e++) begin
                 load(3'd2, 4'(e), 32'd0, 16'd0);
-                load(3'd1, 4'(e), p[3 + e][31:0], 16'd0);
+                load(3'd1, 4'(e), p[4 + e][31:0], 16'd0);
             end
-            load(3'd4, 4'd0, p[1][31:0], 16'd0);
+            load(3'd6, 4'd0, p[0][31:0], 16'd0);
+            load(3'd4, 4'd0, p[2][31:0], 16'd0);
             check(made == wanted, "accesses missing while the registers are loaded");
             made   = 0;
             wanted = 0;
-            load(3'd5, 4'd0, p[0][31:0], 16'd0);
+            load(3'd5, 4'd0, p[1][31:0], 16'd0);
 
             fault = 1'b0;
             while ($fscanf(file, "%s", word) == 1 && word == "I") begin
-                numbers(11, v);
-                read_accesses(v[10][31:0]);
+                numbers(13, v);
+                read_accesses(v[12][31:0]);
                 waited = 0;
                 fault  = v[5][0];
                 // A stop shows one clock after the start is accepted.
@@ -253,6 +255,8 @@ module tb_intel_gdp_programs #(
                           $sformatf("fault place %h %h, expected %h %h", fault_selector, fault_disp, v[7][15:0], v[8][15:0]));
                     check(sp_after == v[9][15:0], $sformatf("stack pointer after the fault %h, expected %h", sp_after,
                                                             v[9][15:0]));
+                    check(!v[10][0] || exceptional == v[11], $sformatf("exceptional result %h, expected %h", exceptional,
+                                                                       v[11]));
                 end
                 if (v[4][0]) code_next = {19'd0, v[0][15:4], 1'b0};
                 instructions++;

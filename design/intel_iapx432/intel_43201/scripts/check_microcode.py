@@ -32,7 +32,7 @@ def check_table(asm):
         letters = set(op["first"] + ext) - set("01")
         if letters != set(fields):
             errors.append(f"{name}: fields {fields}, pattern {sorted(letters)}")
-        if len(op["first"]) != 16 or len(ext) not in (0, 16) or set(op["first"] + ext) - set("01acdefilmnopkstwzb"):
+        if len(op["first"]) != 16 or len(ext) not in (0, 16) or set(op["first"] + ext) - set("01acdefilmnopkstuwzb"):
             errors.append(f"{name}: pattern")
     for (a, x), (b, y) in itertools.combinations(asm.ops.items(), 2):
         (vx, mx), (vy, my) = uasm.fixed(x["first"]), uasm.fixed(y["first"])

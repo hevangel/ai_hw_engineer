@@ -1,7 +1,8 @@
 // The arithmetic unit gives the exact result, or the fault, of every operator of one clock for
 // all operands. The rules are written again from 171860-004 pp.8-4, 8-5, 10-15 to 10-43 and
 // 12-18 to 12-22, with 64-bit numbers and one bit at a time. Results of multiplication and
-// division are left to simulation; here they only end in time, and with a fault for zero.
+// division are proved in intel_43202_alu_long_props; here they only end in time, and with a
+// fault for zero.
 module intel_43202_alu_props (
     input logic        clk,
     input logic        rst_n,
@@ -19,7 +20,7 @@ module intel_43202_alu_props (
     intel_43202_alu dut (
         .f_busy_o(f_busy), .f_left_o(f_left), .clk, .rst_n, .start_i(start), .ready_o(ready), .op_i(op),
         .type_i(kind), .a_i(a), .b_i(b), .old_i(old), .done_o(done), .result_o(result), .fault_o(fault),
-        .fault_code_o(code));
+        .fault_code_o(code), .f_high_o(), .f_low_o(), .f_factor_o(), .f_flip_o(), .f_op_o(), .f_type_o());
 
     // Integer types: 0 character, 1 short ordinal, 2 short integer, 3 ordinal, 4 integer
     function automatic logic [63:0] number(input logic [31:0] v, input logic [2:0] t);

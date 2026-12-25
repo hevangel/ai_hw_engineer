@@ -38,7 +38,8 @@ module intel_gdp_core #(
     output logic [15:0] sp_after_o,
     output logic [15:0] fault_code_o,
     output logic [15:0] fault_selector_o,
-    output logic [15:0] fault_disp_o
+    output logic [15:0] fault_disp_o,
+    output logic [79:0] exceptional_o      // after a floating-point fault other than a Domain Error
 );
     logic [15:0] ui;
     logic [6:0]  is;
@@ -106,7 +107,7 @@ module intel_gdp_core #(
     intel_43202_execute #(.OBJECT_ENTRIES(OBJECT_ENTRIES), .TABLE_ENTRIES(TABLE_ENTRIES)) u_execute (
         .clk, .rst_n, .ui_i(ui), .is_o(is), .load_valid_i, .load_ready_o, .load_op_i, .load_reg_i, .load_value_i,
         .load_length_i, .retire_o, .ip_o, .sp_o, .tos_valid_o, .tos_o, .sp_after_o, .fault_code_o,
-        .fault_selector_o, .fault_disp_o, .req_valid_o(req_valid), .req_ready_i(req_ready),
+        .fault_selector_o, .fault_disp_o, .exceptional_o, .req_valid_o(req_valid), .req_ready_i(req_ready),
         .req_other_o(req_other), .req_write_o(req_write), .req_rmw_o(req_rmw), .req_length_o(req_length),
         .req_modifier_o(req_modifier), .req_addr_o(req_addr), .req_data_o(req_data), .rsp_valid_i(rsp_valid),
         .rsp_error_i(rsp_error), .rsp_data_i(rsp_data));

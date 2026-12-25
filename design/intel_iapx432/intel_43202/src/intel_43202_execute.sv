@@ -34,6 +34,7 @@ module intel_43202_execute #(
     output logic [15:0] fault_code_o,
     output logic [15:0] fault_selector_o,
     output logic [15:0] fault_disp_o,
+    output logic [79:0] exceptional_o,     // R: after a floating-point fault the exceptional result
 
     // To intel_43202_bus
     output logic        req_valid_o,
@@ -54,6 +55,7 @@ module intel_43202_execute #(
     localparam logic [2:0] LoClear   = 3'd2; // register := no object
                                              // 3: empty the object caches
     localparam logic [2:0] LoSp      = 3'd4;
+    localparam logic [2:0] LoMode    = 3'd6; // 4 inexact control, 3:2 rounding, 1:0 precision
                                              // 5: instruction pointer, and start
 
     localparam logic [4:0] ClNone = 5'd0, ClFault = 5'd1, ClBusError = 5'd2, ClStuck = 5'd3, ClCodeEnd = 5'd4;
@@ -79,6 +81,7 @@ module intel_43202_execute #(
     logic             cond_q;
     logic [15:0]      word_q;              // first word
     logic             retire_q;
+    logic [4:0]       mode_q;              // inexact control, rounding control, precision control
 
     logic [31:0]      w_q [16];
     logic [79:0]      a_q, b_q, r_q;
@@ -106,6 +109,7 @@ module intel_43202_execute #(
     logic [Steps-1:0] step;                // one bit
     logic             on_stack;            // the operand of this microinstruction
     logic             use_context, use_alu;
+    logic             floating;            // DATA for the floating-point unit
     assign step        = todo_q & (~todo_q + {{(Steps-1){1'b0}}, 1'b1});
     assign on_stack    = stacked_q[n_q];
     assign use_context = step[PopBase] || step[PopIndex] || step[PopSelector] || step[Room] || step[Top]
@@ -136,7 +140,10 @@ module intel_43202_execute #(
     logic [31:0] adr_ad;
     logic [79:0] adr_data, adr_result, store_data;
 
-    logic        alu_ready, alu_done, alu_fault;
+    logic        int_ready, int_done, int_fault, fpu_ready, fpu_done, fpu_fault;
+    logic [79:0] int_result, fpu_result;
+    logic [1:0]  int_code, fpu_code;
+    logic        alu_ready, alu_done, alu_fault;            // of the unit in use
     logic [79:0] alu_result;
     logic [1:0]  alu_code;
     logic        idle, starts;
@@ -159,9 +166,21 @@ module intel_43202_execute #(
         .sp_after_o(sp_after_o), .tos_valid_o(tos_valid_o), .tos_o(tos_o));
 
     intel_43202_alu u_alu (
-        .clk, .rst_n, .start_i(starts && use_alu), .ready_o(alu_ready), .op_i(word_q[11:6]), .type_i(word_q[5:3]),
-        .a_i(a_q), .b_i(b_q[31:0]), .old_i(r_q[31:0]), .done_o(alu_done), .result_o(alu_result),
-        .fault_o(alu_fault), .fault_code_o(alu_code));
+        .clk, .rst_n, .start_i(starts && use_alu && !floating), .ready_o(int_ready), .op_i(word_q[11:6]), .type_i(word_q[5:3]),
+        .a_i(a_q), .b_i(b_q[31:0]), .old_i(r_q[31:0]), .done_o(int_done), .result_o(int_result),
+        .fault_o(int_fault), .fault_code_o(int_code));
+
+    // Rounding and precision come from the context status, the trap from the process status. The
+    // operators that set them follow in stages 6 to 9; until then they come from outside.
+    assign floating = (word_q[5:3] >= 3'd5 && word_q[11:7] != 5'd0) || word_q[11:6] == 6'd39;
+    intel_43202_fpu u_fpu (
+        .clk, .rst_n, .start_i(starts && use_alu && floating), .ready_o(fpu_ready), .op_i(word_q[11:6]),
+        .type_a_i(word_q[5:3]), .type_b_i(word_q[2:0] == 3'd0 ? word_q[5:3] : word_q[2:0]), .a_i(a_q), .b_i(b_q),
+        .precision_i(mode_q[1:0]), .rounding_i(mode_q[3:2]), .trap_i(mode_q[4]), .done_o(fpu_done),
+        .result_o(fpu_result), .fault_o(fpu_fault), .fault_code_o(fpu_code));
+    assign {alu_ready, alu_done, alu_fault, alu_code, alu_result} =
+        floating ? {fpu_ready, fpu_done, fpu_fault, fpu_code, fpu_result}
+                 : {int_ready, int_done, int_fault, int_code, int_result};
 
     intel_43202_address #(.OBJECT_ENTRIES(OBJECT_ENTRIES), .TABLE_ENTRIES(TABLE_ENTRIES)) u_address (
         .clk, .rst_n, .op_valid_i(adr_valid), .op_ready_o(adr_ready), .op_i(adr_op), .reg_i(adr_reg),
@@ -269,7 +288,7 @@ module intel_43202_execute #(
     assign jump    = wrs_ip;
     assign finish  = end_now;
     assign set_sp  = load_valid_i && load_ready_o && load_op_i == LoSp;
-    assign set_ip  = load_valid_i && load_ready_o && load_op_i > LoSp;
+    assign set_ip  = load_valid_i && load_ready_o && load_op_i == LoSp + 3'd1;
     assign cancel  = state_q == StFault;
     assign early   = fault_code_q == 16'h0000;
 
@@ -312,6 +331,7 @@ module intel_43202_execute #(
                             todo_q[Load] <= 1'b1;
                             state_q      <= StRun;
                         end
+                        if (load_op_i == LoMode) mode_q <= load_value_i[4:0];
                         if (set_ip) begin
                             class_q <= {1'b1, load_value_i[3:0]};
                             code_q  <= {1'b0, load_value_i[15:4], 1'b0};
@@ -358,7 +378,7 @@ module intel_43202_execute #(
                         todo_q[Top]   <= 1'b1;
                         state_q       <= StRun;
                     end
-                    16'b1100_????_????_?000: begin                   // DATA
+                    16'b1100_????_????_????: begin                   // DATA
                         to_r_q          <= 1'b1;
                         todo_q[Compute] <= 1'b1;
                         state_q         <= StRun;
@@ -498,6 +518,7 @@ module intel_43202_execute #(
         endcase
 
         if (!rst_n) begin
+            mode_q    <= 5'd0;
             state_q   <= StIdle;
             todo_q    <= '0;
             wait_q    <= 1'b0;
@@ -508,12 +529,13 @@ module intel_43202_execute #(
     end
 
     logic unused;
-    assign unused = &{1'b0, tbit, b_q[79:32]};
+    assign unused = &{1'b0, tbit};
 
     assign is_o             = {idle, cond_q, class_q};
     assign retire_o         = retire_q;
     assign fault_code_o     = fault_code_q;
     assign fault_selector_o = fault_selector_q;
     assign fault_disp_o     = fault_disp_q;
+    assign exceptional_o    = r_q;
 
 endmodule

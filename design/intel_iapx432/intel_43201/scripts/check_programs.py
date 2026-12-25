@@ -137,6 +137,11 @@ def run(job):
                     errors.append(f"{where}: fault {fault}, AdaPX {code:04x}")
             else:
                 got = tuple(other.get(img.FAULT_AREA + k, 2) for k in (4, 8, 6))
+                special = getattr(fault, "exceptional", None)
+                if special is not None:
+                    kinds["exceptional result compared"] += 1
+                    if other.get(img.FAULT_AREA + 38, 10) != special:
+                        errors.append(f"{where}: exceptional result {special:x}, AdaPX {other.get(img.FAULT_AREA + 38, 10):x}")
                 if code in (0x7880, 0x0020) and got[2] == before[1] != c.post_sp:
                     kinds["7880, 0020: AdaPX leaves out the pops"] += 1            # B35
                 elif got != (*before, c.post_sp):

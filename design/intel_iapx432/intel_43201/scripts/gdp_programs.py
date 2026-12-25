@@ -12,6 +12,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "intel_43202", "scripts"))
 import check_address as ca                             # noqa: E402
 import check_adapx as adapx                            # noqa: E402
+import check_float as cf                               # noqa: E402
 import gdp_address as adr                              # noqa: E402
 import gdp_core as core                                # noqa: E402
 import gdp_encoder as enc                              # noqa: E402
@@ -76,10 +77,15 @@ class Program:
         for k in range(img.STACK, length, 2):
             i.put(img.CONTEXT + k, rng.getrandbits(16), 2)
         i.put(img.CONTEXT + 2, self.sp, 2)
+        self.status = rng.choice([0, 0, 1, 2]) << 12 | rng.choice([0, 0, 1, 2, 3]) << 14
+        self.trap = rng.randrange(5) == 0
+        i.put(img.CONTEXT, self.status, 2)
+        i.inexact_fault(self.trap)
+        self.near = None
         i.live = bytearray(i.ram)
         self.instructions, self.last = {}, {}
         self.unit = make_unit(i.live, i.code, i.context)
-        self.core = core.Core(self.unit, start, self.sp)
+        self.core = core.Core(self.unit, start, self.sp, self.status, self.trap)
         self.used_to, self.taken = start, 0            # taken: bits of the instructions, as a mask
 
     # ------------------------------------------------------------ making it
@@ -196,8 +202,13 @@ class Program:
             n = 4 * size
             low, high = sorted(model.signed(rng.getrandbits(n), n) for _ in range(2))
             return low & (1 << n) - 1 | (high & (1 << n) - 1) << n
-        if t is None or model.SIZE[t] != size or t in model.FLOAT:
+        if t is None or model.SIZE[t] != size:
             return rng.getrandbits(8 * size)
+        if t in model.FLOAT:                           # near: operands 1 and 2 of similar size
+            value = cf.number(rng, t, self.near if k else None)
+            valid = model.classify(t, value) != "invalid"
+            self.near = model.widen(t, value) if valid else None
+            return value
         if rng.getrandbits(1):
             return rng.randrange(1, 20)
         return adapx.number(rng, t)
@@ -305,4 +316,4 @@ class Program:
     def replay(self, **caches):
         """Fresh model of the finished program, with its own memory."""
         u = make_unit(bytearray(self.image.ram), self.image.code, self.image.context, **caches)
-        return core.Core(u, self.start, self.sp)
+        return core.Core(u, self.start, self.sp, self.status, self.trap)

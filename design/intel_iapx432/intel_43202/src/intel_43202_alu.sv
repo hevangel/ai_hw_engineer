@@ -10,6 +10,12 @@ module intel_43202_alu (
 `ifdef FORMAL
     output logic        f_busy_o,
     output logic [5:0]  f_left_o,
+    output logic [31:0] f_high_o,
+    output logic [31:0] f_low_o,
+    output logic [31:0] f_factor_o,
+    output logic        f_flip_o,
+    output logic [5:0]  f_op_o,
+    output logic [2:0]  f_type_o,
 `endif
     input  logic        clk,
     input  logic        rst_n,
@@ -265,6 +271,12 @@ module intel_43202_alu (
 `ifdef FORMAL
     assign f_busy_o = busy_q;
     assign f_left_o = left_q;
+    assign f_high_o = high_q;
+    assign f_low_o  = low_q;
+    assign f_factor_o = factor_q;
+    assign f_flip_o = flip_q;
+    assign f_op_o   = op_q;
+    assign f_type_o = type_q;
 `endif
 
     assign done_o       = done_q;

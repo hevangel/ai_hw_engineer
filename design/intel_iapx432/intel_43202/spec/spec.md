@@ -1,7 +1,7 @@
 # Specification: Intel iAPX 43202 (GDP execution unit)
 
 **Status: specification in progress. RTL exists for the processor bus (section
-6.4).** This part records
+6.4), object addressing (3.3) and all data operators (6.5).** This part records
 the Release 3.2 object-addressing data structures and fault codes that the
 GDP execution unit implements. The instruction encoding shared with the 43201
 is in the [43201 specification](../../intel_43201/spec/spec.md). The
@@ -694,10 +694,16 @@ have the ICS pin, but only the 43202 drives ACD and PRQ [171873-001 pp.19 to
 
 | Block | Function |
 | --- | --- |
-| `intel_43202_execute` | Takes the microinstructions, forms operand addresses and starts the other units. It contains the three below |
+| `intel_43202_execute` | Takes the microinstructions, forms operand addresses and starts the other units. It contains the four below |
 | `intel_43202_address` | Section 3.3 |
 | `intel_43202_context` | IP, SP and the operand stack with its top register. Keeps the values from before the instruction until it ends (B35, B36) |
+| `intel_43202_fpu` | Section 6.2: every operator that computes with short reals, reals or temporary reals. One quotient or multiplier digit a clock, at most 75 clocks for an operator |
 | `intel_43202_alu` | Section 6 for characters, ordinals and integers. Multiplication and division take one clock per bit, the rest one clock |
+
+Precision, rounding and inexact control are loaded from outside until SET
+CONTEXT MODE and SET PROCESS MODE exist. After an overflow, underflow or
+inexact fault the exceptional result stays in register R, where the fault
+microprogram of stage 6 will find it.
 
 Nothing is stored before the operator has passed its checks, so a fault only
 has to restore the pointers and the top register. Overwriting a byte or word
@@ -793,11 +799,14 @@ the manual while its top element is in the register; the tests leave it out.
   temporary-real exponent is 32,767 less (overflow) or greater (underflow)
   than the true exponent. The 15-bit field's modulus is 32,768, and the
   8087 uses 24,576. The printed value is recorded, but 32,767 versus 32,768
-  is **open** until checked against real code or an emulator.
+  is **open** until checked against real code. The model, the RTL and AdaPX
+  use 32,767. The field is 15 bits wide, so the exponent is taken modulo
+  32,768: an underflow that rounds up to the smallest normal number gets
+  the field 0.
 - **C4 — Inexact exceptional result.** Note (4) on p.12-17 says the First
   Fault Data Item holds "the exceptional result". Page 8-25 specifies the
   temporary-real result before any rounding. The p.8-25 reading is
-  adopted.
+  adopted. How it fits into 64 bits: B39.
 - **B13 — Surrogate carrier AD.** The Process Fault Access Area figure
   puts Current Surrogate Carrier at AD 10. Its description says AD 11
   [p.12-3]. Process AD 11 is the Faulted Context [p.9-36], so AD 10 is
@@ -872,7 +881,8 @@ the manual while its top element is in the register; the tests leave it out.
   numbers" [p.8-10]. AdaPX does the same. **Open.**
 - **B27 — Size of a remainder step.** REM_TR performs "one step of the
   division algorithm" [p.10-59] without saying how many quotient bits a step
-  produces. ASSUMPTION: up to 64, which also AdaPX uses. Software that loops
+  produces. ASSUMPTION: up to 64, counted from the first one that is not 0,
+  which also AdaPX uses. Software that loops
   as on p.8-18 gets the same final remainder with any step size, but the
   intermediate values and the number of passes differ. **Open.**
 - **B28 — Negative number to ordinal.** For CVT_TR_O, page 10-61 raises
@@ -931,6 +941,18 @@ the manual while its top element is in the register; the tests leave it out.
   in 16 bits, 0400 if it is not inside the instruction object. An instruction
   that ends beyond the last address faults with 0020, except a branch that
   does not use that address. **Open.**
+- **B37 — When a result underflows.** Pages 8-22, 8-23 and 12-23 compare "the
+  true result" with the smallest normal number. ASSUMPTION: this is the
+  value before rounding, so a value just below the limit faults even if it
+  would round up to it. The x87 decides after rounding. AdaPX decides like
+  us. Overflow is decided after rounding [p.8-22]. **Open.**
+- **B38 — Precision control 3.** The manual lists three values. ASSUMPTION:
+  the fourth one rounds to 64 bits. **Open.**
+- **B39 — Exceptional result of an inexact operation.** The result before
+  rounding can have more than 64 significant bits, but the data item has
+  room for 64. ASSUMPTION: for arithmetic it is cut off after 64 bits; for
+  a conversion the item holds the source operand, as note (2) on p.12-17 says
+  for the other faults. AdaPX does the same. **Open.**
 - **D4 — Negate and absolute value. Corrected.** Section 6.2 used to say
   that they do not check their operand, against the fault table of this same
   specification. The comparison with AdaPX exposed it.

@@ -15,6 +15,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 SPEC = os.path.join(HERE, "..", "..", "intel_43201", "spec")
 sys.path[:0] = [HERE, os.path.join(HERE, "..", "..", "intel_43201", "scripts")]
+import check_float as cf                               # noqa: E402
 import gdp_core as core                                # noqa: E402
 import gdp_encoder as enc                              # noqa: E402
 import gdp_model as model                              # noqa: E402
@@ -68,7 +69,8 @@ def corners(rng, bits):
 def main():
     path, seed, count = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
     rng, lines, seen = random.Random(seed), [], collections.defaultdict(collections.Counter)
-    rows = [r for r in enc.load() if core.built(r) and r["mnemonic"] not in core.FLOW and r["mnemonic"][:3] != "SAV"]
+    rows = [r for r in enc.load() if core.built(r) and r["mnemonic"] not in core.FLOW and r["mnemonic"][:3] != "SAV"
+            and r["mnemonic"] not in cf.NAMES]         # those belong to the floating-point unit
     for row in rows:
         name, sizes = row["mnemonic"], row["bytes"]
         op, code, t = operation(name)

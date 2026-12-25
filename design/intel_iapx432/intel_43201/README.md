@@ -2,7 +2,7 @@
 
 Member of the [Intel iAPX 432 family](../README.md). Issue: [#480](https://github.com/hevangel/ai_hw_engineer/issues/480); family issue [#479](https://github.com/hevangel/ai_hw_engineer/issues/479).
 
-**Status: with the blocks of the 43202, integer programs with loops, branches and operand stack run in RTL (stage 4 of 12). Floating point, object operators and fault handling do not exist yet.** First introduced: 1981 (earliest located source dated February 1981 for the 43201/43202/43203; March 1983 preliminary data sheet for the 43204/43205, so their introduction year is unconfirmed and no earlier date is claimed).
+**Status: with the blocks of the 43202, programs of all integer and floating-point operators with loops, branches and operand stack run in RTL (stage 5 of 12). Object operators and fault handling do not exist yet.** First introduced: 1981 (earliest located source dated February 1981 for the 43201/43202/43203; March 1983 preliminary data sheet for the 43204/43205, so their introduction year is unconfirmed and no earlier date is claimed).
 
 Primary sources: 171860-004 (Release 3.2 architecture), 171873-001 data sheet. See the family [source audit](../README.md#sources) for the release decision.
 
@@ -15,7 +15,7 @@ Documents:
 - Comparison with the running AdaPX emulator: `python3 scripts/check_adapx.py PATH/libadapx.so` (build instructions in the script; about 30 seconds). Decoding, operand formats and data operators agree, except for the five opcodes of ledger A1.
 - [Interface to the 43202](spec/chip_interface.md): pins, [microinstructions](spec/microinstructions.tsv), status lines and ROM source. The coding is this project's own.
 - [Trial microprogram](microcode/trial.uc) with nine object operators. Check: `python3 scripts/check_microcode.py [PATH/libadapx.so]` (currently 0 errors, with and without AdaPX).
-- [Microprogram](microcode/data.uc) of the data operators and [branches](microcode/branch.uc), turned into the ROM by `scripts/gen_microcode.py`.
-- [Reference model](scripts/gdp_core.py) of whole instructions, compared with AdaPX by `python3 scripts/check_programs.py PATH/libadapx.so 50000` (about 40 seconds).
-- RTL in `src/`: fetch unit, decoder, sequencer with its ROM, and `intel_gdp_core.sv`, which connects the blocks of both chips. Results: [report](report/final_report.md). All checks: `scripts/run_all.sh`, under two minutes.
+- [Microprogram](microcode/data.uc) of the data operators, [floating point](microcode/float.uc) and [branches](microcode/branch.uc), turned into the ROM by `scripts/gen_microcode.py`.
+- [Reference model](scripts/gdp_core.py) of whole instructions, compared with AdaPX by `python3 scripts/check_programs.py PATH/libadapx.so 50000` (about 40 seconds). Single floating-point instructions: `scripts/check_float_adapx.py`.
+- RTL in `src/`: fetch unit, decoder, sequencer with its ROM, and `intel_gdp_core.sv`, which connects the blocks of both chips. Results: [report](report/final_report.md). All checks: `scripts/run_all.sh`, about two minutes.
 - Plans for both chips together: [implementation](plans/implementation_plan.md), [test](plans/testplan.md), [formal](plans/formal_plan.md).

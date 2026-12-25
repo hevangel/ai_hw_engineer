@@ -47,7 +47,7 @@ PUTU	10110100nn00dddd	-	d n	43202	rom	As PUT, second half
 PUTR	10110101nn000000	-	n	43202	rom	Operand n := R. A stack operand is pushed
 GETR	10110110nn000000	-	n	43202	rom	R := operand n. A stack operand is popped
 TOPR	10110111nn000000	-	n	43202	rom	R := top of the operand stack, as many bytes as operand n has. Nothing is popped
-DATA	1100oooooottt000	-	o t	43202	rom	R := data operator o on type t of A and B. Codes are in data_operations.tsv
+DATA	1100ooooootttuuu	-	o t u	43202	rom	R := data operator o on A of type t and B of type u. u = 0, or left out: B has type t. Codes are in data_operations.tsv
 RDS	11010000ddddpppp	-	d p	43202	rom	W[d] := special register p
 WRS	11010001ddddpppp	-	d p	43202	rom	Special register p := W[d]
 PUSH	11100000dddd0zzz	-	d z	43202	rom	Push z bytes of W[d] on the operand stack

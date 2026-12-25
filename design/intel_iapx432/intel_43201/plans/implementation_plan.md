@@ -43,7 +43,7 @@ The original split is kept where it is documented [171873-001 pp.19 to 22]:
 | 4 | 43202 | `intel_43202_context` | **Done.** Context registers, operand stack with its top register, IP and SP before the instruction | A6, B35, B36 |
 | 4 | 43202 | `intel_43202_execute` | **Done.** Takes the microinstructions, forms operand addresses, starts the other units | A9 |
 | 4 | Both | `intel_gdp_core` | **Done.** Finished blocks connected. **First milestone, reached: programs with loops, stack and all operand forms run in one context** | - |
-| 5 | 43202 | `intel_43202_fpu` | Short real, real and temporary real, rounding, precision, invalid operands, fault data items | B14, C1 to C4 |
+| 5 | 43202 | `intel_43202_fpu` | **Done.** Short real, real and temporary real, rounding, precision, invalid operands, exceptional results | B14, B26 to B28, B37 to B39, C1 to C4 |
 | 6 | 43201 | Microprogram | Context-level faults, fault data area, tracing, BREAKPOINT, branches between instruction objects | B1 to B3 |
 | 7 | 43201 | Microprogram | Access descriptors, rights, inspection, environments, CALL and RETURN. **Second milestone: programs of several contexts and domains** | - |
 | 8 | 43201 | Microprogram | Object and refinement creation, storage allocation and release, locks, indivisible operators, block move, interconnect moves | B17, B20, B21 |
@@ -51,8 +51,6 @@ The original split is kept where it is documented [171873-001 pp.19 to 22]:
 | 10 | Both | Microprogram, timers | Initialization, 15 interprocessor messages, dispatching modes, ALARM/, processor-level faults, FATAL/, CLR/. **Third milestone: the processor starts from INIT with memory contents alone** | B16, B23 to B25, D3 |
 | 11 | Both | `intel_43201`, `intel_43202` | Two chips with their documented pads, microinstructions over 16 lines, master and checker | A5 |
 | 12 | System | Joint test | Two or three processors with real 43204s and 43205s in place of the models; loss of a bus and of a module while programs run | All above |
-
-Stages 1 and 2 do not depend on each other. Stage 5 can move after stage 7 if object work is wanted first.
 
 Until stage 10 the processor cannot start itself. The test loads the context registers through a port of `intel_gdp_core`. The chips of stage 11 do not have this port.
 

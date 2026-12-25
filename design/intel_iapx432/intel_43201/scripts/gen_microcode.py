@@ -17,7 +17,7 @@ import gdp_encoder as enc                              # noqa: E402
 import gdp_uasm as uasm                                # noqa: E402
 from gen_decode_tables import operator_numbers         # noqa: E402
 
-SOURCES = ["branch.uc", "data.uc"]
+SOURCES = ["branch.uc", "data.uc", "float.uc"]
 OUT = os.path.join(HERE, "..", "src", "intel_43201_rom.sv")
 CALL_DEPTH = 4
 KIND = {"read": 0, "write": 1, "modify": 2}

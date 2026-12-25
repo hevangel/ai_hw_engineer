@@ -128,6 +128,8 @@ class Assembler:
         for no, here, words, name, args in lines:
             op = self.ops[name]
             letters = [] if op["fields"] == "-" else op["fields"].split()
+            if name == "DATA" and len(args) == 2:
+                args = [*args, "C"]                   # code 0: as the first operand
             if len(letters) != len(args):
                 raise AsmError(f"line {no}: {name} takes {letters}")
             patterns = [op["first"]] + ([op["extension"]] if words == 2 else [])
@@ -135,7 +137,7 @@ class Assembler:
             for letter, arg in zip(letters, args):
                 relative = name == "BC" and letter == "o"
                 try:
-                    v = self.data[letter, arg] if name == "DATA" else self.number(letter if relative or letter != "o" else "-", arg, labels, here + words)
+                    v = self.data["t" if letter == "u" else letter, arg] if name == "DATA" else self.number(letter if relative or letter != "o" else "-", arg, labels, here + words)
                 except (ValueError, KeyError):
                     raise AsmError(f"line {no}: {arg}") from None
                 if letter == "w" and name in ("EXT", "INS"):

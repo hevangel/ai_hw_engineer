@@ -2,7 +2,7 @@
 
 Sources: [DS] = data sheet 171873-001 (February 1981, Release 1.0), [ARM] = 171860-004 (Release 3.2), [ICA] = 172487-001 (December 1982). A numbers refer to the [43201 ledger](spec.md#7-assumption-and-discrepancy-ledger), B numbers to the [43202 ledger](../../intel_43202/spec/spec.md#7-assumption-and-discrepancy-ledger).
 
-**Intel's microinstruction coding is not documented.** Sections 2 to 5 are this project's own design. A chip built from them cannot work with an original partner chip. `intel_43201_sequencer` and `intel_43202_execute` implement it up to stage 4 of the [plan](../plans/implementation_plan.md): operands, data operators and branches.
+**Intel's microinstruction coding is not documented.** Sections 2 to 5 are this project's own design. A chip built from them cannot work with an original partner chip. `intel_43201_sequencer` and `intel_43202_execute` implement it up to stage 5 of the [plan](../plans/implementation_plan.md): operands, data operators and branches.
 
 ## 1. Pins, and what of the data sheet still holds (A5)
 
@@ -76,7 +76,7 @@ The longest case is a dynamic array element with three general indirect parts: 1
 | SLOT | - | Place of the AD that `SEL` found last |
 | Special registers | up to 32 | SP, IP, DAI, status, process ID, clocks, fault information. Numbers in `gdp_uasm.py` |
 
-`GETR` and `PUTR` move operand n to and from R. `TOPR` copies the top of the operand stack without a pop, for the SAVE operators. `DATA` runs the arithmetic unit; its codes are in [`data_operations.tsv`](data_operations.tsv).
+`GETR` and `PUTR` move operand n to and from R. `TOPR` copies the top of the operand stack without a pop, for the SAVE operators. `DATA` runs the integer or the floating-point unit; its codes are in [`data_operations.tsv`](data_operations.tsv). It names the type of A, and the type of B if that differs, as in `DATA ADD SR TR`. The type chooses the unit. After a floating-point overflow, underflow or inexact fault R holds the exceptional result.
 
 The parts of an object in `LD` and `ST` are DP (data part, offset in bytes), AP (access part, offset in ADs), SLOT and ICT (interconnect).
 
@@ -99,7 +99,7 @@ The ROM has 4,096 words of 16 bits, as many as [DS] gives for the original. Sour
 
 Attributes of an entry change how the decoder's microinstructions are formed: `read`, `write` or `modify` for the last operand, if it is not a plain destination, and `flow` for operators that can replace the IP.
 
-[`gen_microcode.py`](../scripts/gen_microcode.py) builds `intel_43201_rom.sv` from `data.uc` and `branch.uc`: 242 words, with 134 entry points of 256 possible ones. It follows every path from every entry and refuses a path that leaves the program, has no end, or nests more than 4 calls. `run_tables.sh` checks that the file in `src/` is current.
+[`gen_microcode.py`](../scripts/gen_microcode.py) builds `intel_43201_rom.sv` from `data.uc`, `float.uc` and `branch.uc`: 366 words, for 196 operators with 176 opcodes of 256 possible ones. It follows every path from every entry and refuses a path that leaves the program, has no end, or nests more than 4 calls. `run_tables.sh` checks that the file in `src/` is current.
 
 ## 6. Is this interface enough?
 

@@ -15,6 +15,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "intel_43202", "scripts"))
 import gdp_address as adr                              # noqa: E402
 import gdp_encoder as enc                              # noqa: E402
+import gdp_float                                       # noqa: E402
 import gdp_model as model                              # noqa: E402
 
 IP_OVERFLOW, DISPLACEMENT = 0x0020, 0x0400             # [pp.12-9, 12-30]
@@ -26,17 +27,14 @@ FLOW = READS_LAST | {"BR"}
 
 
 def built(row):
-    """Operators of stage 4: integer data operators, moves of every length, branches."""
-    name = row["mnemonic"]
-    if name in FLOW:
-        return True
-    if row["group"] in ("CHARACTER", "SHORT-ORDINAL", "SHORT-INTEGER", "ORDINAL", "INTEGER"):
-        return not name.endswith("_TR")
-    return name in {f"{op}_{t}" for op in ("MOV", "ZRO", "SAV") for t in model.FLOAT}
+    """Operators of stages 4 and 5: every data operator, and the branches in one instruction object."""
+    return row["mnemonic"] in FLOW or row["group"] != "OBJECT"
 
 
 class Core:
-    def __init__(self, unit, ip, sp):
+    def __init__(self, unit, ip, sp, status=0, trap=False):
+        """status: of the context, with rounding and precision; trap: inexact control of the process."""
+        self.fpu = gdp_float.Exact(status, trap)
         self.unit, self.ip, self.sp, self.tos = unit, ip, sp, None
         self.post_sp, self.lowest, self.events = sp, sp, set()
 
@@ -130,9 +128,11 @@ class Core:
             result = self.pop(sizes[0], keep=True)
         else:
             try:
-                result = model.execute(name, operands, None)
+                result = model.execute(name, operands, self.fpu)
             except model.Fault as f:
-                raise adr.Fault(DATA_FAULT[str(f)]) from None
+                fault = adr.Fault(DATA_FAULT[str(f)])
+                fault.exceptional = getattr(f, "result", None)
+                raise fault from None
         if places[last - 1] in (1, 2, 3):
             unit.put(last, result, where=self.where[last])
         else:
