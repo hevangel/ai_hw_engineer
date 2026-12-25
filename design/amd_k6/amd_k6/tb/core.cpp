@@ -340,7 +340,7 @@ int main(int, char** av) {
             if (stop && quiet == settle) for (unsigned a : looks) { t.look = a; t.eval(); printf("l %x %x %x\n", a, t.look_d, t.look_i); }
             // The microcode that waits in Halt and shutdown completes no instruction
             if (commit && (cn || !(t.hlt || down)) || !t.ads_n || t.exc_v) alive = clocks;
-            if (clocks > alive + 20000 || clocks > 1000 * count + 100000) { printf("hang\n"); break; }
+            if (clocks > alive + 20000 || clocks > (flags >> 29 & 1 ? 40 : 1000) * count + 100000) { printf("hang\n"); break; }
             if (done > count && !stop) { printf("limit\n"); break; }
         }
         if (!leave) for (unsigned a : touched) if (memcmp(&mem[a << 5], &old[a << 5], 32)) {

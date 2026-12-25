@@ -1,10 +1,11 @@
 # Verification report: AMD-K6
 
-Interim report of 25 December 2026, for steps 1 to 4 and parts 5a to 5c of the
+Interim report of 25 December 2026, for steps 1 to 5 of the
 [plan](../plans/implementation_plan.md): the instruction decoder; the integer core of
 scheduler, units X and Y, branch unit and registers; the caches, TLBs, load and
 store units, store queue and memory control; the bus unit with its pins; and the microcode
-sequencer with its ROM, the special registers, segment limits, real mode, protected mode, tasks and V86 mode.
+sequencer with its ROM, the special registers, segment limits, real mode, protected mode, tasks and V86 mode;
+events, debugging, system management mode, CPUID and the model-specific registers; and the top module with its pads.
 Command: `scripts/run_all.sh`.
 
 ## Decoder
@@ -59,7 +60,7 @@ against DS chapters 5 and 6. Both see pins only, and the core programs above run
 
 ## Microcode, segments and real mode
 
-The ROM has 1948 groups of four operations. `ucode/k6.py` is their source; lint checks that the ROM is
+The ROM has 2,403 groups of four operations. `ucode/k6.py` is their source; lint checks that the ROM is
 made from it. The core starts from RESET by itself, with the first fetch from FFFFFFF0h.
 
 | Check | Result |
@@ -77,7 +78,7 @@ error codes, inner stacks, returns to outer levels, IOPL and the permission map,
 | --- | --- |
 | Random programs, each with its own GDT, LDT, IDT, task state segment, stacks and pages, partly wrong ones, from random levels: segment loads, far transfers, gates, interrupts, returns, ports, flags, descriptor instructions, pages with rights. All of memory at the end, against QEMU 8.2.2 | PASS, 1,000 programs, 118 of them end in shutdown on both; 33 left |
 | Rules that QEMU does not check, from Intel's manuals: limits and types of segments, room on inner stacks, the task state segment's limit, pairs of exceptions, EXT, accessed bits, LAR and LSL of every type | PASS, 420 rules |
-| Cases of `design/i486_reference` that need no debug register, MSR or x87 | PASS, 284 cases; 30 wait for later steps |
+| Cases of `design/i486_reference` that need no x87 | PASS, 304 cases; 5 wait for x87 |
 
 QEMU leaves things out, so the comparison allows some differences, each only in its place: accessed bits of code
 and of stacks from the task state segment, RF and EXT, the RPL that a call gate to conforming code leaves in CS, the error code of a
@@ -112,8 +113,20 @@ The tests of earlier steps were also run with up to 20 new seeds. 14 programs di
 of real mode took a stack access for one through DS when both segments overlap, the correction of Unicorn's ENTER wrapped each byte and not the address, and
 Unicorn does not know F1h, reports a wrong address for a store to a page with code, accepts LOCK before LOOPE, and has no memory above 16 Mbytes. The tests know these cases now.
 
-Lint passes. Yosys synthesizes all units and the core without latches. On the two cache
-arrays, and on the core that contains them, its `check` pass does not finish; there `scc` looks
+## Events, debugging, system management mode and the top
+
+| Check | Result |
+| --- | --- |
+| SMI#, FLUSH# and STPCLK# at random times in a third of the random programs of the core, and in a fifth of those of protected mode; programs must not notice | PASS, part of the numbers above |
+| Single step in random programs of real mode, against Unicorn and a model of the traps | PASS, about 2,500 traps in 700 programs |
+| Rules from the data sheet and AMD's developers guide, each without waits and with random ones: interrupts and their masks and shadows at each distance, order of events, Halt, stop grant, flush, INIT, shutdown; breakpoints of all kinds, sizes and distances, GD, DR4 to DR7, traps of tasks; the registers and state map of SMM, relocation, I/O traps and restarts of all sizes, failing RSM, NMI in SMM; external interrupts in V86 mode; CPUID and MSRs | PASS, 286 rules in 997 programs |
+| The top on a board: levels and floating pins in RESET, all clock ratios, drive strength, Tri-State Test mode, a program from FFFFFFF0h through an SMI# to Halt | PASS, 24 starts |
+
+The expected results of the rules are my reading of the same documents as the design. No other model of the K6's SMM was available,
+so an error that I made in both would stay hidden. The state map has fields whose format the data sheet leaves open (A72).
+
+Lint passes. Yosys synthesizes all units, and the chip without its pads, without latches. On the two cache
+arrays, and on the chip that contains them, its `check` pass does not finish; there `scc` looks
 for combinational loops and finds none.
 
 ## What the tests found
@@ -180,6 +193,13 @@ In step 5c:
 - While it was written: the target of a direct JMP or CALL to a task lost the address of its descriptor on the way, so the
   busy bit went to the wrong place; and a register was overwritten before the new segment was loaded from it.
 
+In step 5d:
+
+- **POPF and IRET that clear TF** lost their single step trap: the next instruction could start before they were complete. The first random programs with single step found it.
+- **Programs of level 3 were not compared to the end** since step 5b. HLT became a privileged instruction there, and the test counted its exception as
+  a reason to leave a program out, a fifth of all. Found because the number of programs left out looked too high. The registers after each instruction
+  were still compared, but memory at the end was not. It is now, and no difference came up in the seeds below.
+
 ## Planted faults
 
 Decoder: 12, all found after tests were added for four. Integer core: 16. One
@@ -220,7 +240,7 @@ share, which the comparison left out; it now does so only if QEMU ends in shutdo
 rule was wrong while they ran the first time.
 
 Tasks, V86 mode, VME and PVI: 98. One changed nothing that can be observed, and the check that it removed is gone: the old LDT is already invalid when the
-new selector is tested. One is the busy bit in the copy of the descriptor inside TR, which only the state map of SMM (5d) will show. The other
+new selector is tested. One is the busy bit in the copy of the descriptor inside TR, which only the state map of SMM shows; since step 5d it is found too. The other
 96 are found, 16 of them only after rules were added: RF, a task state segment inside the LDT, entry 0 of the GDT in use, the old LDT after a switch to a task without one, accessed bits,
 the upper half of the saved EIP, a second fault while the first one of a new task is delivered, NT before a virtual POPF, RF and EIP of IRETD in V86 mode, and INT n with
 a 16-bit task state segment. In the first run some faults counted as found because a test ran out of time on the busy machine; those were
@@ -228,8 +248,8 @@ repeated with more time.
 
 ## Limits
 
-- Interrupt acknowledge cycles are tested with the bus unit alone. The same is true of what follows
-  NMI, INTR, INIT, FLUSH# and SMI#, and of STPCLK#. The test ends at HLT, so the halt cycle is not tested.
+- INTR, NMI and INIT come in rules only, not in random programs, because their references cannot follow them.
+- FERR# is constant until x87 exists, IGNNE# has no effect, and the test port does nothing yet.
 - The proof does not cover parity. The monitor does not check BREQ while a cycle waits.
 - In random programs other masters do not write to memory. Inquiries that take a line away, followed by a
   change of memory, are tested by rules only.
@@ -240,11 +260,8 @@ repeated with more time.
   the comparison; an A bit is not compared for a page that was fetched, nor
   for one read by a read-modify-write that then faults, because Unicorn differs there.
 - Never seen in random programs, only in rules: page tables that are in the data cache.
-- A task switch clears the local breakpoints of DR7 and sets BT in DR6, but without MOV DRn (5d) no test can see it. External interrupts in V86
-  mode, and TF after POPF, IRET or a switch, wait for 5d too.
 - QEMU does not check limits and types for data; these have rules only. No random program changes a table while it
   runs, or uses segments with a base, except in rules.
-- SMM, debug registers, single step, MSRs, RDTSC and CPUID are not there (5d).
 - x87 and MMX instructions raise exception 7 or 6 until step 6.
 - About a third of the random real mode programs, and a tenth of the others with microcode, end early: at an x87
   opcode, a wild address, or a result that the manuals leave undefined.

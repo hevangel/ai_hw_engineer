@@ -6,7 +6,7 @@ that company's Nx686 design a Pentium bus, MMX and larger caches.
 
 | CPUID model | Part | Difference | Issue | State |
 | --- | --- | --- | --- | --- |
-| 6 | K6, 0.35 micron | Base | [#426](https://github.com/hevangel/ai_hw_engineer/issues/426) | Decoder, integer core, caches, bus unit, microcode, real mode, protected mode, tasks and V86 mode done, see [amd_k6](amd_k6/) |
+| 6 | K6, 0.35 micron | Base | [#426](https://github.com/hevangel/ai_hw_engineer/issues/426) | Decoder, integer core, caches, bus unit, microcode with all integer instructions and modes, SMM, debugging and the top module done, see [amd_k6](amd_k6/) |
 | 7 | K6, 0.25 micron | EFER and STAR registers, SYSCALL and SYSRET | #426 | Specified in [amd_k6](amd_k6/) |
 | 8 | K6-2 | 3DNow!, second MMX pipe, 100-MHz bus | [#427](https://github.com/hevangel/ai_hw_engineer/issues/427) | Not started |
 | 9 | K6-III | K6-2 with a 256-Kbyte L2 cache on the die | [#428](https://github.com/hevangel/ai_hw_engineer/issues/428) | Not started |
