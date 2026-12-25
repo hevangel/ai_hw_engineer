@@ -221,11 +221,13 @@ class Tasks(Program):
         Program.gated(self)
 
     def blind(self, lines):
-        """What QEMU does not check in returns"""
+        """What QEMU does not check in returns, and single step, which comes in step 5d"""
         cs = 8
         for i, w in enumerate(lines):
             if w[0] == "k":
-                cs, old = int(w[3], 16), cs
+                cs = int(w[3], 16)
+                if int(w[1], 16) & 0x100:
+                    return True
             if w[0] == "x" and self.m[int(w[1], 16) % len(self.m):][:2].lstrip(b"\x66")[:1] == b"\xCF" and w[3] in ("20", "30") and \
                     (cs & 3 or int(w[2], 16) & 0xFF == 0x2D):
                 return True                     # IRETD to V86 mode from level 1 to 3, or beyond 64 Kbytes; test_levels.py has the others

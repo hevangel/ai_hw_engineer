@@ -513,9 +513,14 @@ def blind(image, lines):
 
 
 def wild(image, lines):
-    """Zeros executed as ADD [EAX], AL, with an address where the machine of QEMU has no memory: a second one reads what the first one wrote"""
+    """Zeros executed as ADD [EAX], AL, with an address where the machine of QEMU has no memory: a second one reads what the first one wrote.
+    C6, C7 and 8F with a second byte that is not defined: QEMU does not look at its middle field"""
     old = None
     for w in lines:
+        if w[0] == "x" and w[3] == "20" and w[2] == "6":
+            op = image[int(w[1], 16):][:6].lstrip(b"\x26\x2E\x36\x3E\x64\x65\x66\x67")
+            if op[:1] in (b"\xC6", b"\xC7", b"\x8F") and op[1] & 0x38:
+                return True
         if w[0] == "c":
             pc = int(w[2], 16)
             if old is not None and pc >= CODE and image[pc:pc + 2] == b"\0\0" and old >= 1 << 20:
@@ -628,7 +633,9 @@ def main(program=Program, name="levels"):
     wrong = left = down = 0
     vectors = {}
     for i, p in enumerate(programs):
-        message = "left" if p.blind(got[i]) else compare(p.m, got[i], *want[i], p.all_conforming(), p.extends)
+        message = compare(p.m, got[i], *want[i], p.all_conforming(), p.extends)
+        if message and p.blind(got[i]):         # asked only if the results differ
+            message = "left"
         down += want[i][1] == 0
         if want[i][1]:
             vectors[want[i][1] >> 1] = vectors.get(want[i][1] >> 1, 0) + 1
