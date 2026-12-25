@@ -55,6 +55,7 @@ class Machine:
         uc.reg_write(ux.UC_X86_REG_GDTR, (0, 0, 0xFFFF, 0))
         uc.reg_write(ux.UC_X86_REG_CR0, 0x10)           # ET is always 1
         self.pc, self.vector, self.ios, self.wrapped, self.loose = eip, None, [], False, set()
+        self.stack = []
         uc.hook_add(unicorn.UC_HOOK_INTR, self.interrupt)
         uc.hook_add(unicorn.UC_HOOK_MEM_WRITE, self.write)
         uc.hook_add(unicorn.UC_HOOK_MEM_READ, self.read)
@@ -67,6 +68,9 @@ class Machine:
 
     def access(self, a, n):
         base = max((s << 4 for s in self.bases if s << 4 <= a), default=0)
+        stack = self.sel[2] << 4
+        if 0 <= a - stack < 0x10000 and any((a - stack - x + 64) & 0xFFFF < 128 for x in self.stack):
+            base = stack                                # another segment may begin between it and this address
         if a - base >= 0x10000:                         # RETF, IRET: Unicorn does not wrap SP between two words
             self.wrapped = True
         elif a - base + n > 0x10000:
@@ -118,6 +122,8 @@ class Machine:
             return out
         if ins.mnemonic in ("lea", "nop"):
             return out
+        if ins.mnemonic == "xlatb" and ins.addr_size == 4 and self.get(ux.UC_X86_REG_EBX) + self.get(ux.UC_X86_REG_AL) & 0xFFFF0000:
+            return {GP, SS_} if 0x36 in head(ins.bytes) else {GP}
         if ins.mnemonic == "enter":                     # Unicorn reads the frames before without a wrap
             size, bp = 4 if 0x66 in head(ins.bytes) else 2, self.get(ux.UC_X86_REG_BP)
             return {SS_ for i in range(1, ins.operands[1].imm & 31) if (bp - size * i & 0xFFFF) + size > 0x10000}
@@ -133,11 +139,13 @@ class Machine:
                         n -= (n >> 8 * size - 1) << 8 * size
                         a = a + (n >> (5 if size == 4 else 4)) * size & (0xFFFFFFFF if ins.addr_size == 4 else 0xFFFF)
                 if ins.mnemonic in ("bound", "lds", "les", "lfs", "lgs", "lss"):
-                    size = o.size if o.size > 4 or ins.mnemonic[0] == "l" else o.size * 2
-                if ins.mnemonic in ("lcall", "ljmp"):
+                    size = ins.operands[0].size + 2 if ins.mnemonic[0] == "l" else o.size if o.size > 4 else o.size * 2
+                if ins.mnemonic in ("lcall", "ljmp") or ins.bytes[len(head(ins.bytes))] == 0xFF and ins.bytes[len(head(ins.bytes)) + 1] >> 3 & 7 in (3, 5):
                     size = (4 if 0x66 in ins.prefix else 2) + 2
                 name = ins.reg_name(o.mem.segment) if o.mem.segment else None
                 stack = name == "ss" or name is None and o.mem.base and ins.reg_name(o.mem.base) in ("bp", "ebp", "esp")
+                if stack:
+                    self.stack.append(a & 0xFFFF)
                 if a + size > 0x10000:
                     out.add(SS_ if stack else GP)
         return out
@@ -148,6 +156,7 @@ class Machine:
         self.bases = {s for s in self.sel} | {self.idt >> 4}
         ins, alias = self.instruction(), None
         name = ins.mnemonic if ins else ""
+        self.stack = [self.get(ux.UC_X86_REG_SP)] if name[:3] in ("pus", "cal", "lca", "pop") else []
         code = self.bytes()
         start = head(code)
         before = self.regs(), self.get(ux.UC_X86_REG_EFLAGS)
@@ -155,6 +164,8 @@ class Machine:
         top &= 0xFFFFFFFF if 0x66 in start else 0xFFFF
         if ins:
             self.over |= self.beyond(ins)
+            if self.pc + ins.size > 0x10000:                # the instruction itself
+                self.over.add(GP)
         if self.sel and (name[:5] == "lock " and not lockable(ins) or name in ("pop", "mov") and invalid_ext(ins) or name == "arpl") or \
                 not ins and (LOCK in start or code[len(start)] in (0x8F, 0xC6, 0xC7)):
             self.vector = UD                            # Unicorn does not mind

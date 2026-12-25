@@ -244,6 +244,9 @@ def compare(ref, case, lines, stats):
                 return "commit at %x, Unicorn at %x" % (v[1], pc)
             for i in range(v[0]):
                 after, ins = 0, instruction()
+                if ins and ins.mnemonic.split()[-1] in ("in", "insb", "insd", "insw"):
+                    stats["left"] += 1                  # code changed to it; test_real.py has the ports
+                    return None
                 if ins and ref.walk(mode, cr3, (base + pc + ins.size) & 0xFFFFFFFF):
                     after = (base + pc + ins.size) & 0xFFFFFFFF
                 cl, ebp = [ref.uc.reg_read(r) for r in (ux.UC_X86_REG_CL, ux.UC_X86_REG_EBP)]
@@ -295,8 +298,13 @@ def compare(ref, case, lines, stats):
         elif w[0] == "x" and v[2] >> 3:                 # not a page fault
             end, ins = "x", instruction()
             got = ref.whole(pc, 0, bool(ins) and repeats(ins))
+            if got and got[:14] == "Invalid memory":
+                stats["left"] += 1                      # outside of the memory
+                return None
             got = "interrupt 6" if got and got[:7] == "Invalid" else got
             at = ref.walk(mode, cr3, (base + pc) & 0xFFFFFFFF)
+            if not ins and at and ref.uc.mem_read(at[0] % SPACE, 1)[0] == 0xF0:
+                got = "interrupt 6"                     # LOCK where it is not allowed: Unicorn does not mind
             if ins and not_yet(ins) or not ins and at and ref.uc.mem_read(at[0] % SPACE, 1)[0] >> 3 == 0x1B:    # x87, unknown to Capstone
                 stats["left"] += 1                      # code changed to it
                 return None
@@ -325,6 +333,8 @@ def compare(ref, case, lines, stats):
                     fetched |= {x >> 12 for x in operand}
                 if v[-2] in operand:                    # both have no access; the core begins with ESI
                     cr2 = v[-2]
+            if ins and not cr2 & 0xFFF and v[-2] in [o.mem.disp & 0xFFFFFFFF for o in ins.operands if o.type == 3 and not o.mem.base and not o.mem.index]:
+                cr2 = v[-2]                             # a store to a page that had code: Unicorn reports the start of the page
             present = ref.walk(mode, cr3, cr2) is not None
             code = v[-1]
             if code & 3 == 3:

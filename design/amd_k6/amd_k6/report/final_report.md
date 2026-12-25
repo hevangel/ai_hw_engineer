@@ -59,7 +59,7 @@ against DS chapters 5 and 6. Both see pins only, and the core programs above run
 
 ## Microcode, segments and real mode
 
-The ROM has 1950 groups of four operations. `ucode/k6.py` is their source; lint checks that the ROM is
+The ROM has 1948 groups of four operations. `ucode/k6.py` is their source; lint checks that the ROM is
 made from it. The core starts from RESET by itself, with the first fetch from FFFFFFF0h.
 
 | Check | Result |
@@ -75,9 +75,9 @@ error codes, inner stacks, returns to outer levels, IOPL and the permission map,
 
 | Check | Result |
 | --- | --- |
-| Random programs, each with its own GDT, LDT, IDT, task state segment, stacks and pages, partly wrong ones, from random levels: segment loads, far transfers, gates, interrupts, returns, ports, flags, descriptor instructions, pages with rights. All of memory at the end, against QEMU 8.2.2 | PASS, 1,000 programs, 114 of them end in shutdown on both; 27 left |
+| Random programs, each with its own GDT, LDT, IDT, task state segment, stacks and pages, partly wrong ones, from random levels: segment loads, far transfers, gates, interrupts, returns, ports, flags, descriptor instructions, pages with rights. All of memory at the end, against QEMU 8.2.2 | PASS, 1,000 programs, 118 of them end in shutdown on both; 33 left |
 | Rules that QEMU does not check, from Intel's manuals: limits and types of segments, room on inner stacks, the task state segment's limit, pairs of exceptions, EXT, accessed bits, LAR and LSL of every type | PASS, 420 rules |
-| Cases of `design/i486_reference` that need no debug register, MSR or x87 | PASS, @CASES |
+| Cases of `design/i486_reference` that need no debug register, MSR or x87 | PASS, 284 cases; 30 wait for later steps |
 
 QEMU leaves things out, so the comparison allows some differences, each only in its place: accessed bits of code
 and of stacks from the task state segment, RF and EXT, the RPL that a call gate to conforming code leaves in CS, the error code of a
@@ -95,16 +95,22 @@ tolerant, the 30 planted faults that only this test had found were run again; it
 
 | Check | Result |
 | --- | --- |
-| Random programs with up to 30 more tasks of 16 and 32 bits, good and bad, reached by JMP, CALL, INT and exceptions, left by IRET; V86 mode through IRETD and tasks, with far transfers, flags, ports and interrupts. All of memory at the end, against QEMU 8.2.2 | PASS, @TASKS |
-| Rules that QEMU does not check or does not have, from Intel's manuals: what a switch saves and loads, every fault in the old task (which must change nothing) and the new one, their order, exceptions through task gates, entry to and exit from V86 mode, the redirection map; CLI, STI, PUSHF, POPF, IRET and INT n with each combination of VME or PVI, IOPL, VIF, VIP and IF, against a model of the manual's tables | PASS, @RULES |
+| Random programs with up to 30 more tasks of 16 and 32 bits, good and bad, reached by JMP, CALL, INT and exceptions, left by IRET; V86 mode through IRETD and tasks, with far transfers, flags, ports and interrupts. All of memory at the end, against QEMU 8.2.2 | PASS, 1,000 programs, 97 of them end in shutdown on both; 42 left |
+| Rules that QEMU does not check or does not have, from Intel's manuals: what a switch saves and loads, every fault in the old task (which must change nothing) and the new one, their order, exceptions through task gates, entry to and exit from V86 mode, the redirection map; CLI, STI, PUSHF, POPF, IRET and INT n with each combination of VME or PVI, IOPL, VIF, VIP and IF, against a model of the manual's tables | PASS, 2,384 rules |
 
 QEMU has neither VME nor PVI, so these are only compared with the model, which I wrote from the same manual as the
 microcode, and with the cases of `design/i486_reference`, which other cores of this repository pass as well. In other places QEMU
 does less than the manual asks; `tb/test_tasks.py` lists them, and its programs avoid them. The programs run JMP $+2 before a switch, because
-QEMU otherwise saves arithmetic flags that are out of date. @LEFT of the programs are left out of the comparison: the K6 found a limit
+QEMU otherwise saves arithmetic flags that are out of date. About 5% of the programs are left out of the comparison: the K6 found a limit
 or a right that QEMU does not look at, or the program ended up somewhere without a defined result.
 
-@SEEDS
+Beyond the two seeds of `run_sim.sh`, 16 more with 700 programs each agree here, and five of the protected mode test. The first seeds gave differences;
+each was traced, and one was an error of the K6 (RF, below). The others were places where QEMU does less, or programs that ran into the middle of an instruction.
+At one point my exemption for IRETD left out 15% of the programs; it is now asked only when a program's results differ.
+
+The tests of earlier steps were also run with up to 20 new seeds. 14 programs differed, all because of the reference and not the K6: the model
+of real mode took a stack access for one through DS when both segments overlap, the correction of Unicorn's ENTER wrapped each byte and not the address, and
+Unicorn does not know F1h, reports a wrong address for a store to a page with code, accepts LOCK before LOOPE, and has no memory above 16 Mbytes. The tests know these cases now.
 
 Lint passes. Yosys synthesizes all units and the core without latches. On the two cache
 arrays, and on the core that contains them, its `check` pass does not finish; there `scc` looks
@@ -213,7 +219,12 @@ short task state segments, and LAR and its relatives beyond a table. The last on
 share, which the comparison left out; it now does so only if QEMU ends in shutdown. Nine faults were run twice, because a new
 rule was wrong while they ran the first time.
 
-@MUT
+Tasks, V86 mode, VME and PVI: 98. One changed nothing that can be observed, and the check that it removed is gone: the old LDT is already invalid when the
+new selector is tested. One is the busy bit in the copy of the descriptor inside TR, which only the state map of SMM (5d) will show. The other
+96 are found, 16 of them only after rules were added: RF, a task state segment inside the LDT, entry 0 of the GDT in use, the old LDT after a switch to a task without one, accessed bits,
+the upper half of the saved EIP, a second fault while the first one of a new task is delivered, NT before a virtual POPF, RF and EIP of IRETD in V86 mode, and INT n with
+a 16-bit task state segment. In the first run some faults counted as found because a test ran out of time on the busy machine; those were
+repeated with more time.
 
 ## Limits
 
