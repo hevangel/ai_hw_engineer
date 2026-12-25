@@ -9,11 +9,14 @@ The 82424TX data sheet (Intel order 290467) was not found. What was used:
 | S | Intel, *Peripheral Components*, 1994 and 1995: two-page summary of the 82424TX/ZX | This chip, features only |
 | L | Same books: full 82434LX (PCMC) data sheet, the Pentium sibling | Intel, another chip |
 | F | FreeBSD 3.0 `sys/pci/pcisupport.c`, table `conf82424zx` (BSD licence) | This chip, a few bits |
+| P | Intel, *Intel486 Microprocessors and Related Products*, 1995 (241731-002) | Intel, the processor's bus |
 | B | 86Box b9fb279 `src/chipset/intel_4x0.c` (GPL; read and run, not copied) | This chip, an emulator |
 
 The 1995 book (order 296467-006) is at
 `bitsavers.org/components/intel/_dataBooks/`, SHA-256
-`a2cafaf60d7051f4549388095d77d5621b3062d3f06cf10e5936d18e6088240d`.
+`a2cafaf60d7051f4549388095d77d5621b3062d3f06cf10e5936d18e6088240d`; P is at
+`bitsavers.org/components/intel/80486/`, SHA-256
+`4448a42c26cdb559b941c0f3358b78ee43031929e7b7001f33109430aab5ee98`.
 
 ## I/O registers
 
@@ -49,7 +52,7 @@ the device, type 0 selects it with AD[16+n] (L, figures 6 and 7).
 | 59-5Fh | Attribute map PAM0-6 | 0Fh, then 00h | 77h | L, B |
 | 60-64h | DRAM row boundaries in MB, five rows | 02h | FFh | L; five rows from S and F |
 | 70h | Error command | 00h | C7h | B |
-| 71h | Error status (no sources yet) | 00h | clear only | L |
+| 71h | Error status: shutdown cycle seen, bit 0 (no other source yet) | 00h | clear only | L |
 
 ## Memory decode
 
@@ -63,6 +66,23 @@ the device, type 0 selects it with AD[16+n] (L, figures 6 and 7).
 - Cacheable (KEN#): L1 enabled and DRAM. A write-protected piece is cached for
   code reads only; SMRAM never (L).
 
+## Processor bus
+
+| Cycle | Handling | Tag |
+|---|---|---|
+| Every transfer | Ended with BRDY#, so a line fill continues at the addresses the CPU drives; RDY# is not used | P 10.2 |
+| Cacheable read | KEN# low before the first BRDY#; all four bytes returned | P 10.2.3 |
+| Memory | DRAM port or PCI memory read/write, as decoded | L |
+| I/O | Own registers, a configuration cycle, or PCI I/O | L |
+| Interrupt acknowledge | First (address 4) ended locally, second (address 0) run on PCI | P 10.2.10; A8 |
+| Shutdown | PCI special cycle 0000h, INIT, 71h bit 0 | L; A10 |
+| Halt, flush, stop grant | Ended locally | A7 |
+| PCI master or target abort | Read data all ones; status bit set (not for a special cycle's master abort) | L |
+
+The DRAM and PCI ports hold a request, unchanged, until a one-clock done.
+`pci_cmd` is the C/BE# command, `pci_ad` the address phase, `pci_be` the byte
+enables, active high.
+
 ## Assumptions
 
 | ID | Assumption | Basis |
@@ -73,16 +93,20 @@ the device, type 0 selects it with AD[16+n] (L, figures 6 and 7).
 | A4 | The 82424TX has no memory gap or frame buffer registers | No source shows them; B has 7C-7Fh |
 | A5 | The DRAM row boundaries compare A[27:20] with A[31:28] zero | L, five rows; S says up to 160 MB |
 | A6 | A new abort event wins over a clear in the same clock | Choice |
+| A7 | Halt, flush and stop grant cycles need no PCI cycle | L names only shutdown |
+| A8 | One PCI interrupt acknowledge serves the processor's locked pair | PCI has one; P ignores the first cycle's data |
+| A9 | CF8h, CF9h and CFAh answer only byte accesses; wider ones go to PCI | L calls them 8-bit; a dword write to CF8h is the mechanism #1 probe |
+| A10 | 71h bit 0 and the shutdown behaviour are as on the 82434LX | No data sheet |
 
 ## Interface notes
 
-`io_req` is a one-clock byte access; wider accesses must be split by the
-caller. `cfg_fwd` and `cfg_ad` describe the PCI configuration cycle a later bus
-interface will run. The memory decoder is combinational. `CPU_TYPE` and
-`L2_STRAP` stand for the board straps.
+`cpurst_req` and `init_req` are one-clock requests to the reset logic. The
+memory decoder is combinational. `CPU_TYPE` and `L2_STRAP` stand for the board
+straps. In `intel_82424tx_core`, `io_req` is a one-clock byte access.
 
 ## Not modelled
 
-Host and PCI bus cycles, the PCI target and master, DRAM and cache control,
-write posting, refresh, parity and error reporting, deturbo AHOLD, SMI and stop
-grant cycles, the features the summary adds for the 82424ZX.
+DRAM and cache control, the PCI bus itself (the request port stands for the
+master) and the PCI target, write posting, refresh, parity and error
+reporting, snooping (AHOLD, EADS#), BOFF#, 8 and 16-bit bus sizing, deturbo,
+SMI and stop grant handshakes, the features the summary adds for the 82424ZX.

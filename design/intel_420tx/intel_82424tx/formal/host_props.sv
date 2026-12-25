@@ -1,0 +1,20 @@
+// Free pins and reset for the bus interface's FORMAL invariants.
+module host_props (input logic clk);
+    (* anyseq *) logic        ads_n, m_io_n, d_c_n, w_r_n, blast_n, smiact_n,
+                              dram_done, pci_done, pci_mabort, pci_tabort;
+    (* anyseq *) logic [31:2] a;
+    (* anyseq *) logic [3:0]  be_n;
+    (* anyseq *) logic [31:0] d_i, dram_rdata, pci_rdata;
+
+    logic        rst_n = 1'b0;
+    logic        brdy_n, ken_n, cpurst_req, init_req, deturbo, dram_req,
+                 dram_we, pci_req, pci_mem_access_en;
+    logic [31:0] d_o, dram_wdata, pci_ad, pci_wdata;
+    logic [31:2] dram_addr;
+    logic [2:0]  dram_row;
+    logic [3:0]  dram_be, pci_cmd, pci_be;
+
+    intel_82424tx dut (.*);
+
+    always @(posedge clk) rst_n <= 1'b1;
+endmodule

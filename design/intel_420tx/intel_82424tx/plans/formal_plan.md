@@ -1,9 +1,16 @@
 # Formal plan
 
-For any I/O traffic and memory address:
+Core, for any I/O traffic and memory address:
 
 - a cacheable cycle is a DRAM read outside A0000-BFFFFh;
 - a DRAM cycle is below 256 MB and in exactly the first row that covers it;
 - A0000-BFFFFh reaches DRAM only with SMRAM enabled, and only in SMM or open;
 - a locked SMRAM stays locked and closed;
 - an I/O access is answered or forwarded, not both; only one reset is asked.
+
+Bus interface, for any pins (the CPU is not constrained):
+
+- BRDY# is one clock; a new address is taken only between transfers;
+- a DRAM or PCI request is held unchanged until done, and never both;
+- a DRAM request comes only from a memory cycle, with all bytes for a fill;
+- KEN# only on memory reads; register writes only in I/O write cycles.

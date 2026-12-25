@@ -1,9 +1,11 @@
 #!/bin/sh
-# Core invariants. SBY may name the sby command (default: sby).
+# Core and bus interface invariants. SBY may name the sby command (default: sby).
 set -e
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 W=$HERE/work/formal
 mkdir -p "$W"
-( cd "$HERE/formal" && ${SBY:-sby} -f --prefix "$W/cdc" cdc.sby ) > "$W/cdc.log" 2>&1 ||
-    { echo "formal FAIL: $W/cdc.log" >&2; exit 1; }
-echo "cdc: prove and cover PASS"
+for n in cdc host; do
+    ( cd "$HERE/formal" && ${SBY:-sby} -f --prefix "$W/$n" "$n.sby" ) > "$W/$n.log" 2>&1 ||
+        { echo "formal FAIL: $W/$n.log" >&2; exit 1; }
+    echo "$n: prove and cover PASS"
+done

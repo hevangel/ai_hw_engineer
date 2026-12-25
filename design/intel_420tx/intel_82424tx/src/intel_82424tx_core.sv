@@ -31,6 +31,7 @@ module intel_82424tx_core #(
     // status from the bus interfaces to come
     input  wire logic        ev_target_abort,
     input  wire logic        ev_master_abort,
+    input  wire logic        ev_shutdown,
     output logic             pci_mem_access_en
 );
     logic            cfg_sel, port_claim, l1_en;
@@ -46,6 +47,7 @@ module intel_82424tx_core #(
     cdc_cfg #(.CPU_TYPE(CPU_TYPE), .L2_STRAP(L2_STRAP)) u_cfg (
         .clk, .rst_n, .we(cfg_sel && io_we), .addr(io_addr[7:0]),
         .wdata(io_wdata), .rdata(reg_rdata), .ev_target_abort, .ev_master_abort,
+        .ev_shutdown,
         .mem_access_en(pci_mem_access_en), .l1_en, .scc(), .pam, .drb, .smram
     );
     cdc_memdec u_memdec (

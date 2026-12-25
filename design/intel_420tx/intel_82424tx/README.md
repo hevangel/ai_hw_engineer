@@ -13,16 +13,17 @@ data path unit.
 
 ## Status
 
-First milestone, **built without this chip's data sheet**. Intel's order
+Second milestone, **built without this chip's data sheet**. Intel's order
 290467 has not been found; only its two-page summary has. The register map
 comes from a sibling chip's data sheet, FreeBSD and 86Box, each tagged in the
 [specification](spec/spec.md). Treat it as a reconstruction.
 
-[`intel_82424tx_core`](src/intel_82424tx_core.sv) has the CPU I/O ports (PCI
-configuration mechanism #2 and Turbo-Reset Control), the configuration
-registers and the memory decoder (DRAM rows, attribute map, SMRAM,
-cacheability). It has no host bus, cache, DRAM or PCI timing, and no software
-has run on it.
+[`intel_82424tx`](src/intel_82424tx.sv) is an Intel486 bus slave with PCI
+configuration mechanism #2, Turbo-Reset Control, the configuration registers
+and the memory decoder (DRAM rows, attribute map, SMRAM, cacheability). It
+takes memory, I/O, interrupt acknowledge and special cycles, including cache
+line fills, and passes them to a DRAM or a PCI request port. It has no DRAM or
+cache controller and no PCI bus, and no software has run on it.
 
 ## Documents
 

@@ -15,7 +15,7 @@ static int checks, fails;
 
 static void tick() { d->clk = 1; d->eval(); d->clk = 0; d->eval(); }
 static void reset() {
-    d->rst_n = 0; d->io_req = 0; d->ev_target_abort = 0; d->ev_master_abort = 0;
+    d->rst_n = 0; d->io_req = 0; d->ev_target_abort = 0; d->ev_master_abort = 0; d->ev_shutdown = 0;
     d->smiact = 0; d->mem_we = 0; d->mem_code = 0; d->mem_addr = 0;
     tick(); tick(); d->rst_n = 1; tick();
 }

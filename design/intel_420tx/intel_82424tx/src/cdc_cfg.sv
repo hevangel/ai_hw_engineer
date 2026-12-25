@@ -13,6 +13,7 @@ module cdc_cfg #(
     output logic [7:0]            rdata,
     input  wire logic             ev_target_abort,
     input  wire logic             ev_master_abort,
+    input  wire logic             ev_shutdown,
     output logic                  mem_access_en,  // PCICMD[1]
     output logic                  l1_en,          // HCS[2]
     output logic [7:0]            scc,
@@ -26,6 +27,7 @@ module cdc_cfg #(
     logic       flce_q, hof_q;
     logic [4:0] scc_q;
     logic [7:0] hbc_q, pbc_q, r55_q, r56_q, dramt_q, errcmd_q;
+    logic       shdn_q;           // 71h[0], shutdown cycle seen
     logic       sopen_q, scls_q, slock_q, smrame_q;
 
     assign mem_access_en = mae_q;
@@ -59,7 +61,8 @@ module cdc_cfg #(
             8'h60, 8'h61, 8'h62, 8'h63, 8'h64:
                    rdata = drb[addr[2:0]];
             8'h70: rdata = errcmd_q;
-            default: rdata = 8'h00;     // includes 71h: no error source yet
+            8'h71: rdata = {7'h00, shdn_q};   // no other error source yet
+            default: rdata = 8'h00;
         endcase
     end
 
@@ -69,7 +72,7 @@ module cdc_cfg #(
             rtas_q <= 1'b0; rmas_q <= 1'b0; mlt_q <= 4'h2;
             flce_q <= 1'b0; hof_q <= 1'b0; dfc_q <= 2'b10; scc_q <= '0;
             hbc_q <= '0; pbc_q <= '0; r55_q <= '0; r56_q <= '0;
-            dramt_q <= '0; errcmd_q <= '0;
+            dramt_q <= '0; errcmd_q <= '0; shdn_q <= 1'b0;
             sopen_q <= 1'b0; scls_q <= 1'b0; slock_q <= 1'b0; smrame_q <= 1'b0;
             pam <= {48'h0, 8'h0F};
             drb <= {5{8'h02}};
@@ -101,12 +104,14 @@ module cdc_cfg #(
                     8'h60, 8'h61, 8'h62, 8'h63, 8'h64:
                            drb[addr[2:0]] <= wdata;
                     8'h70: errcmd_q <= wdata & 8'hC7;
+                    8'h71: shdn_q <= shdn_q && !wdata[0];
                     default: ;
                 endcase
             end
             // A new event wins over a clear in the same clock.
             if (ev_target_abort) rtas_q <= 1'b1;
             if (ev_master_abort) rmas_q <= 1'b1;
+            if (ev_shutdown) shdn_q <= 1'b1;
         end
     end
 endmodule

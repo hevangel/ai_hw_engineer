@@ -2,7 +2,8 @@
 // show at its ports.
 module cdc_props (input logic clk);
     (* anyseq *) logic        io_req, io_we, mem_we, mem_code, smiact,
-                              ev_target_abort, ev_master_abort;
+                              ev_target_abort, ev_master_abort,
+                              ev_shutdown;
     (* anyseq *) logic [15:0] io_addr;
     (* anyseq *) logic [7:0]  io_wdata;
     (* anyseq *) logic [31:0] mem_addr;
