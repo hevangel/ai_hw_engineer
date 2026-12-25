@@ -3,7 +3,7 @@ module tb_core
     import k6_pkg::*;
 (
     input  logic              clk, ce,
-    input  logic              pg, wp, cd, nw, pse, ci, user,
+    input  logic              pg, wp, cd, nw, pse, ci, user, em,
     input  logic [31:0]       cr3,
     input  logic [7:0]        whcr,
     input  logic [15:0][31:0] base,
@@ -22,7 +22,7 @@ module tb_core
     input  logic              reset,
     input  logic [2:0]        bf,
     input  logic              a20m_n, flush_n, smi_n, nmi, init, intr, stpclk_n, ignne_n,
-    output logic              smiact_n, smm,
+    output logic              smiact_n, smm, ferr_n,
     output logic              ads_n,
     output logic [28:0]       a_o,
     output logic              ap_o,
@@ -80,7 +80,7 @@ module tb_core
     // A program starts when the microcode of RESET has told where faults go
     always_ff @(posedge clk) booted <= rst_n && (booted || chip.core.hset[0]);
 
-    k6_chip chip (.start(start && booted), .flags(f), .ferr_n(), .drive_hi(), .float_all(), .*);
+    k6_chip chip (.start(start && booted), .flags(f), .drive_hi(), .float_all(), .*);
     assign ordered = chip.ordered;
     assign smm     = chip.core.smm;
     assign f_done     = chip.core.f_done;
@@ -156,7 +156,7 @@ module tb_core
             chip.core.sys.d[i] = '{i < 6 ? base[i] : 32'd0, real_mode ? 32'hffff : 32'hffff_ffff, 1'b1, 1'b1, 1'b1, 1'b0,
                               i == 1 ? cs_d : i == 2 ? ss_b : 1'b0};
         for (int i = 0; i < 6; i++) chip.core.sys.sel[i] = sel[i][15:0];
-        chip.core.sys.cr0  = {pg, cd, nw, 12'd0, wp, 11'd0, 4'b1000, !real_mode};
+        chip.core.sys.cr0  = {pg, cd, nw, 12'd0, wp, 11'd0, 2'b10, em, 1'b0, !real_mode};
         chip.core.sys.cr4  = {27'd0, pse, 4'd0} | 32'(cr4);
         chip.core.sys.smbase = smbase;
         chip.core.sys.dr   = dr;

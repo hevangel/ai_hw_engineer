@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Events between instructions, debugging, system management mode, CPUID and model-specific registers.
 
-usage: test_pins.py SIMULATOR [-v] [NAME..]
+usage: test_pins.py SIMULATOR [-v] [NAME..]          a name may end with *
 
 Each rule is a small program with changes of pins, and what must be seen on the bus, in order; the
 expected results come from the data sheet and the other documents that the specification names. Tokens:
   H halt  G stop grant  F flush acknowledge  D shutdown  (special cycles)
-  S SMIACT# falls  s it rises  A both interrupt acknowledge cycles
+  S SMIACT# falls  s it rises  E FERR# falls  e it rises  A both interrupt acknowledge cycles
   anything else: a number that the program wrote to port 80h. Handlers write VECTOR << 16 | saved IP.
 Programs write to port 90h where pins shall change. They run without waits and with random ones.
 """
@@ -118,6 +118,8 @@ def seen(lines):
             out.append(special.get((w[1], w[2]), "?"))
         elif w[0] == "y":
             out.append("S" if w[1] == "1" else "s")
+        elif w[0] == "j":
+            out.append("E" if w[1] == "1" else "e")
         elif w[0] == "a":
             acks.append(tuple(w[1:]))
             if len(acks) == 2:
@@ -134,7 +136,7 @@ def resolve(want, names):
     """13:label is a handler with a saved IP; label alone its address; else a number"""
     out = []
     for t in want:
-        if isinstance(t, str) and t not in ("H", "G", "F", "D", "S", "s", "A", "W", "I"):
+        if isinstance(t, str) and t not in ("H", "G", "F", "D", "S", "s", "E", "e", "A", "W", "I", "hang"):
             v, _, label = t.rpartition(":")
             value = names[label] if label in names else int(label, 0)
             t = value | (int(v) << 16 if v else 0)
@@ -1015,6 +1017,94 @@ debug("smi-io.dr", "DS 10.8: DR6 and DR7 are saved", IOBP + dr(dr0=0x40, dr7=bp(
 rule("smm.no-traps", "DS table 33: TF = 0, DR7 = 400h", DEBUG + dr(dr0=0xC00, dr7=bp(0, 1, 1)) + "go\n movw $400, %cx\n w: loop w\n pushw $0\n popfw\n say $1", "S 5 s 1", [("smi", 20, 4)],
      smm="say $5\n movb %al, 0xC00\n rsm\n", extra=HD)
 
+# ---- x87 errors, FERR# and IGNNE# ----------------------------------------------------------------
+UNMASK = "fninit\n movw $0x37B, 0xC00\n fldcw 0xC00\n fldz\n fld1\n"      # ZE
+ZERO_DIVIDE = UNMASK + "fdiv %st(1), %st\n"
+NE = "movl %cr0, %eax\n orb $0x20, %al\n movl %eax, %cr0\n"
+CLEAN = "fninit\n fnstenv 0xC20\n fnsave 0xC40\n"
+IGNORE = ("ignne", "start", 0, 0, 100000)
+WAITING = ("fwait", "fld1", "fnop", "fldz", "fsts 0xD00", "fildl 0xC00", "fstpt 0xD00", "fistps 0xD00", "fbstp 0xD00", "fldcw 0xC00", "fadd %st(1)",
+           "fxam", "fincstp", "ffree %st(3)", "fldenv 0xC20", "frstor 0xC40", "fsin", "fptan")
+NOT_WAITING = ("fnstsw %ax", "fnstsw 0xD00", "fnstcw 0xD00", "fnstenv 0xD00", "fnsave 0xD00", "fnclex", "fninit")
+def waited(got, names, m, w):                           # FLDENV and FRSTOR end the error themselves
+    return None if [x for x in got if x != "e"][:3] == [1, "E", 2] else "got %s" % got
+
+
+for i, op in enumerate(WAITING):
+    # The integer instructions behind the error run; the next x87 instruction makes FERR# fall and waits
+    rule("ferr.wait.%s" % op.split()[0], "DS 5.21, 5.27", CLEAN + ZERO_DIVIDE + "say $1\n go\n %s\n say $2" % op, None, [("ignne", 90, 9000)], seeds=2, limit=0x200,
+         check=waited)
+    rule("ferr.ignored.%s" % op.split()[0], "DS 5.27: IGNNE# is low", CLEAN + ZERO_DIVIDE + "say $1\n %s\n say $2" % op, None, [IGNORE], seeds=2, limit=0x200,
+         check=waited)
+    rule("ferr.exception.%s" % op.split()[0], "DS 9.1: CR0.NE = 1, whatever IGNNE# is", "movw $h, 16 * 4\n" + CLEAN + NE + ZERO_DIVIDE + "say $1\n x: %s\n say $2" % op, "1 E 16:x e",
+         [IGNORE] * (i & 1), seeds=2, limit=0x200, extra=".org 0x9400\n h: pushl %eax\n pushw %bp\n movw %sp, %bp\n movzwl 6(%bp), %eax\n orl $0x100000, %eax\n outl %eax, $0x80\n fnclex\n done")
+for op in NOT_WAITING:
+    rule("ferr.none.%s" % op.replace(" ", "-"), "DS 5.21: these do not wait", ZERO_DIVIDE + "%s\n movw $100, %%cx\n 1: loop 1b\n say $2" % op, "2", seeds=2)
+rule("ferr.frozen", "DS 5.27", ZERO_DIVIDE + "say $1\n fwait\n say $2", "1 E hang", seeds=0, limit=0x100)
+rule("ferr.integer", "DS 5.21: other instructions do not wait", ZERO_DIVIDE + "say $1\n movw $300, %cx\n 1: loop 1b\n say $2", "1 2")
+rule("ferr.masked", "PRM ch. 16", "fninit\n fldz\n fld1\n fdiv %st(1), %st\n fwait\n say $1\n fnstsw %ax\n movzwl %ax, %eax\n outl %eax, $0x80", "1 0x3004")
+for name, op in (("fnclex", "fnclex"), ("fninit", "fninit"), ("fnsave", "fnsave 0xD00"), ("fnstenv", "fnstenv 0xD00"), ("fldenv", "fldenv 0xC20"), ("frstor", "frstor 0xC40"),
+                 ("fldcw", "fldcw 0xC02")):
+    rule("ferr.ends.%s" % name, "DS 5.21", CLEAN + "movw $0x37F, 0xC02\n" + ZERO_DIVIDE + "fwait\n say $1\n %s\n say $2\n fwait\n say $3" % op, "E 1 e 2 3", [IGNORE])
+rule("ferr.stays", "DS 5.21: another exception is masked", "movw $0x37A, 0xC02\n" + ZERO_DIVIDE + "fwait\n fldcw 0xC02\n say $1\n fld1\n say $2\n fnclex", "E 1 2 e", [IGNORE])
+rule("ferr.fldcw", "PRM ch. 16: FLDCW unmasks an exception that has been", "movw $0x37B, 0xC02\n fninit\n fldz\n fld1\n fdiv %st(1), %st\n fldcw 0xC02\n say $1\n fwait\n say $2\n fnclex", "1 E 2 e", [IGNORE])
+rule("ferr.fldenv", "PRM ch. 16: so does FLDENV", "fninit\n fldz\n fld1\n fdiv %st(1), %st\n fnstenv 0xC20\n movw $0x37B, 0xC20\n fnclex\n fldenv 0xC20\n say $1\n fld1\n say $2\n fnclex", "1 E 2 e", [IGNORE])
+rule("ferr.again", "DS 5.21", ZERO_DIVIDE + "fwait\n fnclex\n say $1\n fdiv %st(1), %st\n say $2\n fwait\n fnclex\n say $3", "E e 1 2 E e 3", [IGNORE])
+# What ends the wait
+HANDLER = "h: pushl %eax\n pushw %bp\n movw %sp, %bp\n movzwl 6(%bp), %eax\n outl %eax, $0x80\n popw %bp\n popl %eax\n fnclex\n iretw"
+rule("ferr.intr", "DS 5.27: INTR", "movw $h, 0x15 * 4\n sti\n" + ZERO_DIVIDE + "go\n w: fwait\n say $1", "E A w e 1", [("intr", 90, 9000)], extra=HANDLER)
+rule("ferr.nmi", "DS 5.27: NMI", "movw $h, 2 * 4\n" + ZERO_DIVIDE + "go\n w: fld1\n say $1", "E w e 1", [("nmi", 90, 4)], extra=HANDLER)
+rule("ferr.masked-intr", "PRM: IF = 0", ZERO_DIVIDE + "go\n w: fld1\n say $1", "E 1", [("intr", 90, 9000), ("ignne", 400, 9000)])
+rule("ferr.smi", "DS 5.27: SMI#", ZERO_DIVIDE + "go\n w: fld1\n say $1", None, [("smi", 90, 4)], smm="say $5\n fnclex\n say $6\n rsm\n",
+     check=lambda got, n, m, w: None if got == ["E", "S", 5, "e", 6, "s", 1] else "got %s" % got)
+rule("ferr.smi-back", "DS 5.27: after RSM the instruction waits again", ZERO_DIVIDE + "go\n w: fld1\n say $1", "E S 5 s 1", [("smi", 90, 4), ("ignne", 1500, 9000)], smm="say $5\n rsm\n")
+rule("ferr.init", "DS 5.27, 7.4: INIT, which keeps the x87 registers", BIG + AT_RESET + ZERO_DIVIDE + "go\n fwait\n say $1", "E 0xB084 0x37B e 9", [("init", 90, 4)],
+     extra=GDT + "init: movw $0x7000, %sp\n fnstsw 0xD00\n fnstcw 0xD04\n movzwl 0xD00, %eax\n outl %eax, $0x80\n movzwl 0xD04, %eax\n outl %eax, $0x80\n fnclex\n say $9\n done")
+rule("ferr.flush", "DS 5.22: FLUSH# in the wait", ZERO_DIVIDE + "go\n fwait\n say $1", "E F 1", [("flush", 90, 4), ("ignne", 600, 9000)])
+rule("ferr.stpclk", "DS 12.2: STPCLK# in the wait", ZERO_DIVIDE + "go\n fwait\n say $1", "E G 1", [("stpclk", 90, 60), ("ignne", 600, 9000)])
+rule("ferr.wrong-way", "DS 5.21: an instruction that is not reached does nothing", ZERO_DIVIDE + "movw $40, %cx\n 1: decw %cx\n jz 2f\n jmp 1b\n fwait\n 2: say $1\n fnclex", "1")
+VECTOR = "h: say $%d\n done"
+rule("mf.before-gp", "A92", "movw $h, 16 * 4\n movw $g, 13 * 4\n" + NE + ZERO_DIVIDE + "fldl 0xFFFC\n say $1", "E 16", extra="h: say $16\n done\n g: say $13\n done")
+# Exception 7: MP is 2, EM 4 and TS 8 in CR0; each with an x87 instruction and WAIT
+for bits in range(8):
+    for op in ("fwait", "fld1", "fnstsw %ax", "fninit"):
+        cr0 = bits << 1
+        missing = (cr0 & 0xA) == 0xA if op == "fwait" else cr0 & 0xC
+        rule("nm.%x.%s" % (cr0, op.split()[0]), "PRM: CR0.MP, EM and TS", "movw $h, 7 * 4\n movl %%cr0, %%eax\n orb $%d, %%al\n movl %%eax, %%cr0\n %s\n say $1" % (cr0, op), "7" if missing else "1",
+             seeds=1, extra=VECTOR % 7)
+rule("nm.first", "PRM: exception 7 comes before 16", "movw $h, 7 * 4\n" + NE + ZERO_DIVIDE + "movl %cr0, %eax\n orb $4, %al\n movl %eax, %cr0\n fld1\n say $1", "7", extra=VECTOR % 7)
+# Encodings that the data sheet does not list
+UNLISTED = ("d9d1", "d9d8", "d9e2", "d9e7", "d9ef", "dac0", "dae8", "daea", "dbc0", "dbe0", "dbe1", "dbe4", "dbe8", "dbf0", "dcd0", "dcd8", "ddc8", "ddf0", "ddff", "ded0", "ded8",
+            "deda", "dfc0", "dfc8", "dfd0", "dfd8", "dfe1", "dfe8", "dff0", "d90e000c", "db0e000c", "db26000c", "db36000c", "dd0e000c", "dd2e000c", "df0e000c")
+for b in UNLISTED:
+    rule("esc.invalid.%s" % b, "DS table 11, A93", "movw $h, 6 * 4\n .byte %s\n say $1" % ", ".join("0x" + b[i:i + 2] for i in range(0, len(b), 2)), "6", seeds=0, extra=VECTOR % 6)
+# Registers after RESET, and the four formats of the environment
+WORDS = "movw $0xC20, %%si\n movw $%d, %%cx\n 1: movzwl (%%si), %%eax\n outl %%eax, $0x80\n addw $2, %%si\n loop 1b\n"
+rule("reset", "DS table 26", "data32 fnstenv 0xC20\n" + WORDS % 14, "0x40 0xFFFF 0 0xFFFF 0x5555 0xFFFF 0 0xFFFF 0 0 0 0xFFFF 0 0", seeds=1)
+SEGMENTS = "fninit\n movw $0x9230, %ax\n movw %ax, %es\n ljmp $0x700, $1f - 0x7000\n 1: x: fildl %es:0x1234\n"
+rule("env.real16", "PRM ch. 15", SEGMENTS + "fnstenv 0xC20\n" + WORDS % 7, None, check=lambda got, n, m, w: None if got ==
+     [0x37F, 0x3800, 0x3FFF, n["x"] & 0xFFFF, (n["x"] >> 16) << 12 | 0x306, 0x3534, 0x9000] else "got %s" % ["%x" % x for x in got])
+rule("env.real32", "PRM ch. 15", SEGMENTS + "data32 fnstenv 0xC20\n" + WORDS % 14, None, check=lambda got, n, m, w: None if got ==
+     [0x37F, 0xFFFF, 0x3800, 0xFFFF, 0x3FFF, 0xFFFF, n["x"] & 0xFFFF, 0xFFFF, 0x306, 0, 0x3534, 0xFFFF, 0x9000, 0] else "got %s" % ["%x" % x for x in got])
+rule("env.real-load", "PRM ch. 15: what one format has saved the other shows", SEGMENTS + "fnstenv 0xC80\n fninit\n fldenv 0xC80\n data32 fnstenv 0xCA0\n fninit\n data32 fldenv 0xCA0\n fnstenv 0xC20\n" + WORDS % 7, None,
+     check=lambda got, n, m, w: None if got == [0x37F, 0x3800, 0x3FFF, n["x"] & 0xFFFF, 0x306, 0x3534, 0x9000] else "got %s" % ["%x" % x for x in got])
+# A store to code that is already in the pipeline, for each kind of store
+for op, load, n in (("fsts", "flds", 4), ("fstl", "fldl", 8), ("fstpt", "fldt", 10), ("fistpl", "fildl", 4), ("fistpll", "fildll", 8), ("fbstp", "fbld", 10), ("fists", "filds", 2),
+                    ("fnstenv", None, 14), ("fnsave", None, 94)):
+    new = b"\x42" * 8 + b"\x04\x00" if op == "fbstp" else b"\x42" * n        # INC DX; as packed digits, and then ADD AL, 0
+    if load:
+        code = "%s src\n xorw %%dx, %%dx\n %s t\n t: .fill %d, 1, 0x90\n movzwl %%dx, %%eax\n outl %%eax, $0x80\n" % (load, op, n)
+        want = hex(n if op != "fbstp" else 8)
+        extra = ".org 0x9400\n src: .byte %s" % ", ".join("0x%02x" % b for b in new)
+        rule("smc." + op, "DS 8.10: a store to code", "fninit\n" + code, want, extra=extra, seeds=3)
+    else:                                               # what it writes begins with 7F 03: JNLE +3
+        rule("smc." + op, "DS 8.10: a store to code", "fninit\n cmpw %%ax, %%ax\n jmp 1f\n 1: %s t\n t: jmp 3f\n .fill %d, 1, 0x90\n 3: say $1" % (op, n), None, seeds=3, extra="movw $1, %ax",
+             check=lambda got, n, m, w: None if 1 not in got[:1] else "ran the old code", limit=0x40)
+# Data breakpoints look at all bytes of an operand
+for op, a in (("fldl 0xD00", 0xD04), ("fstl 0xD00", 0xD04), ("fldt 0xD00", 0xD08), ("fstpt 0xD00", 0xD08), ("fnstenv 0xD00", 0xD0C), ("fsts 0xD00", 0xD00), ("fldt 0xD00", 0xD00)):
+    rule("db.%s.%x" % (op.split()[0], a), "PRM ch. 12", DEBUG + "fninit\n fldz\n" + dr(dr0=a, dr7=bp(0, 3, 0)) + "x: %s\n y: say $1" % op, None, extra=HD,
+         check=lambda got, n, m, w: None if 0x10000 | n["y"] in got[:3] else "got %s" % got)
+
 # ---- CPUID, model-specific registers -------------------------------------------------------------
 NAME = b"AMD-K6tm w/ multimedia extensions".ljust(48, b"\0")
 CPUID = {0: (1, 0x68747541, 0x444D4163, 0x69746E65), 1: (0x562, 0, 0, 0x008001BF), 0x80000000: (0x80000005, 0, 0, 0), 0x80000001: (0x662, 0, 0, 0x008005BF),
@@ -1035,7 +1125,7 @@ for what, op in ("rdmsr", "rdmsr"), ("wrmsr", "wrmsr"):
 def main():
     verbose = "-v" in sys.argv
     names = [a for a in sys.argv[2:] if a[0] != "-"]
-    rules = [r for r in RULES if not names or r["name"] in names]
+    rules = [r for r in RULES if not names or r["name"] in names or any(n[-1] == "*" and r["name"].startswith(n[:-1]) for n in names)]
     with tempfile.TemporaryDirectory() as work, ThreadPoolExecutor(4) as pool:
         built = list(pool.map(lambda x: build(work, *x), enumerate(rules)))
         runs = []

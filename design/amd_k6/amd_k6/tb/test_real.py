@@ -53,7 +53,7 @@ class Machine:
         uc.reg_write(ux.UC_X86_REG_EFLAGS, eflags)
         uc.reg_write(ux.UC_X86_REG_IDTR, (0, self.idt, self.idtl, 0))
         uc.reg_write(ux.UC_X86_REG_GDTR, (0, 0, 0xFFFF, 0))
-        uc.reg_write(ux.UC_X86_REG_CR0, 0x10)           # ET is always 1
+        uc.reg_write(ux.UC_X86_REG_CR0, 0x14)           # ET is always 1, EM: see head in test_core.py
         self.pc, self.vector, self.ios, self.wrapped, self.loose = eip, None, [], False, set()
         self.stack = []
         # Single step. Unicorn does not see TF. due: a trap waits, shadow: until MOV SS and the next instruction are complete
@@ -414,7 +414,7 @@ def make(rng):
     eflags = rng.getrandbits(22) & (FLAGS | 0x247600) | 2 | rng.choice([0, 0, 0, TF])
     case = cs, eip, regs, eflags, sel, memory, idt, 0x3FF, {s >> 4 for s in slots} | {cs, cs - shift}
     flags = REAL | HANDLERS | rng.choice([0, STOPS]) | rng.choice([0, 0, IDEAL]) | rng.choice([0, 0, SNOOPS]) | rng.choice([0, 0, PINS])
-    text = "P%x %x %x 12c 0 %x 0\nR%s %x\nS%s\nX%x %x 3ff\n" % (
+    text = "P%x %x %x 12c 80 %x 0\nR%s %x\nS%s\nX%x %x 3ff\n" % (
         flags, rng.getrandbits(31), eip, rng.choice([0, 0xFE]), " ".join("%x" % r for r in regs), pack(eflags),
         " ".join("%x" % x for x in [s << 4 for s in sel] + sel), eflags & SYSTEM, idt)
     return case, text + (SMM if flags & PINS else "") + ranges(rng) + poke(memory) + "E\n"
@@ -424,7 +424,7 @@ def unknown(code):
     """Instructions that later milestones bring; jumps into the middle of others reach them."""
     while code[0] in PREFIXES:
         code = code[1:] + b"\0"
-    return code[0] & 0xF8 == 0xD8 or code[0] == 0x0F and not (
+    return code[0] == 0x0F and not (
         code[1] in (0x01, 0x02, 0x03, 6, 8, 9, 0x20, 0x22) or 0x80 <= code[1] <= 0xCF and code[1] not in (0xA2, 0xAE, 0xB8, 0xB9, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6))
 
 
@@ -493,8 +493,8 @@ def follow(m, case, lines, stats):
                 return "%s, Unicorn at %x" % (" ".join(w), m.pc)
             at = m.bytes()
             got, _ = m.step()
-            if vector in (UD, 7) and unknown(at) or vector == GP and own(at):
-                stats["left"] += 1                      # x87, MMX and others that come later
+            if vector == UD and unknown(at) or vector == GP and own(at):
+                stats["left"] += 1                      # MMX and others that come later
                 return None
             if not got or vector not in got:
                 return "%s: vector %d, in Unicorn %s for %s" % (" ".join(w), vector, got, at.hex())

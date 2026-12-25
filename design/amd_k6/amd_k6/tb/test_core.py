@@ -156,7 +156,8 @@ class Reference:
 
 
 def head(flags, seed, eip, count, mode, whcr, cr3, regs, eflags, bases, sel):
-    return "P%x %x %x %x %x %x %x\nR%s %x\nS%s\n" % (flags, seed, eip, count, mode, whcr, cr3, " ".join(
+    # Random code may reach x87 instructions. CR0.EM ends them with exception 7: test_x87.py has them
+    return "P%x %x %x %x %x %x %x\nR%s %x\nS%s\n" % (flags, seed, eip, count, mode | EM, whcr, cr3, " ".join(
         "%x" % r for r in regs), pack(eflags), " ".join("%x" % x for x in bases + sel))
 
 
@@ -170,6 +171,7 @@ def ranges(rng):
     return text
 
 
+EM = 0x80                                       # of the mode
 PINS = 0x10000000                               # SMI#, FLUSH# and STPCLK# at random, which programs cannot see
 SMM = "D0 0 0 0 0 0 7E330000\n"                  # their base of SMM
 

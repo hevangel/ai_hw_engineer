@@ -396,7 +396,7 @@ class Program:
         self.out = b = bytearray()
         level, big = self.first
         idtl = 8 * LAST + 7
-        b += bytes.fromhex("fa 31c0 31d2 8ed8 b0ff e621 66 0f0116 %s 66 0f011e %s 0f20c0 6625ffffff9f 40 0f22c0 66ea %s %s" % (
+        b += bytes.fromhex("fa 31c0 31d2 8ed8 b0ff e621 66 0f0116 %s 66 0f011e %s 0f20c0 6625ffffff9f 0c05 0f22c0 66ea %s %s" % (
             struct.pack("<H", BOOT + 0x3F0).hex(), struct.pack("<H", BOOT + 0x3F8).hex(), struct.pack("<I", BOOT + 0x100).hex(), struct.pack("<H", self.c0).hex()))
         m[BOOT:BOOT + len(b)] = b
         m[BOOT + 0x3F0:BOOT + 0x3F6] = struct.pack("<HI", limit, GDT)
@@ -489,8 +489,6 @@ def blind(image, lines):
             continue
         pc, code = int(w[1], 16), int(w[3], 16)
         op = image[pc:pc + 16].lstrip(b"\x26\x36\x66\x67\xf2\xf3")[:3]
-        if code == 0x20 and int(w[2], 16) == 7 and image[pc:pc + 16].lstrip(b"\x26\x2e\x36\x3e\x64\x65\x66\x67\xf0\xf2\xf3")[:1] in [bytes([x]) for x in range(0xD8, 0xE0)]:
-            return True                         # x87, reached by a jump into the middle of an instruction; QEMU has it
         if code == 0x20 and int(w[2], 16) == 6 and op[0] == 0x0F and (0x60 <= op[1] < 0x80 or op[1] >= 0xD0):
             return True                         # MMX, the same way
         if code == 8 and image[pc:pc + 16].lstrip(b"\x66\x67")[:1] in (b"\x9A", b"\xFF") and sp is not None and paging and \

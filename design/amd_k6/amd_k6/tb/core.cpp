@@ -11,7 +11,7 @@
 //                       SMM is not printed. BASE must be outside of the 16 MB: there are 64 KB more, for SMM alone
 //              40000000 INTR at random, until it is acknowledged
 //              20000000 HLT does not end the program, a write to port FEh does
-//       MODE:  1 PG, 2 WP, 4 CD, 8 NW, 10 PSE, 20 TR12.CI, 40 CPL 3
+//       MODE:  1 PG, 2 WP, 4 CD, 8 NW, 10 PSE, 20 TR12.CI, 40 CPL 3, 80 CR0.EM
 //   R r0..r7 flags           S six bases, six selectors
 //   X EFLAGS BASE LIMIT      system flags instead of DF alone; table of interrupts
 //   M ADDRESS HEX            memory contents, besides the image argv[1] of 16 MB
@@ -22,7 +22,7 @@
 //   H KIND ADDRESS DELAY     BOFF# for two clocks then
 //   D dr0..dr3 dr7 CR4 BASE  debug registers, bits of CR4 besides PSE, base of SMM (default 30000)
 //   A PIN KIND ADDRESS DELAY WIDTH   this pin is active for WIDTH clocks of CLK, DELAY after ADS# of this cycle.
-//                            Names: smi flush init nmi intr stpclk. INTR ends with its acknowledge cycle. KIND start: after the start of the program
+//                            Names: smi flush init nmi intr stpclk ignne. INTR ends with its acknowledge cycle. KIND start: after the start of the program
 //   Z HEX                    the program in SMM, instead of RSM alone
 //   V VECTOR                 of interrupt acknowledge cycles
 //   F                        before the start: flush the TLBs
@@ -35,6 +35,7 @@
 //   b KIND ADDRESS BE PCD PWT CLOCK    ADS#: r read, B burst read, w write, W burst write, with c d L, S SCYC
 //   x PC ADDRESS CODE        a page fault;   f ADDRESS CODE: one of a fetch
 //   y SMIACT                 this pin changed (1: low)
+//   j FERR                   this pin changed (1: low)
 //   v PC                     HLT;   d: shutdown
 //   l ADDRESS DATA CODE      state of a line
 //   m ADDRESS HEX            32 bytes that differ from the start, after the caches were written back
@@ -60,7 +61,7 @@ typedef Board<Vtb_core> Bus;
 static const int EVENTS = 23;
 // Something that happens some clocks after ADS# of a cycle
 struct After { std::string kind; unsigned a, line; bool inv, boff; int delay; bool on; int pin, width; };
-static const char* PINS[] = {"smi", "flush", "init", "nmi", "intr", "stpclk"};
+static const char* PINS[] = {"smi", "flush", "init", "nmi", "intr", "stpclk", "ignne"};
 static unsigned hex(char c) { return c > '9' ? c - 'a' + 10 : c - '0'; }
 struct Range { unsigned lo, hi; };
 
@@ -88,7 +89,7 @@ int main(int, char** av) {
     int answers = 0, boff = 0;
     bool down = false;                          // the cycle of shutdown has been on the bus
     long written = -40;                          // clock of the last single write
-    int active[6] = {};                         // clocks that a pin stays active
+    int active[7] = {};                         // clocks that a pin stays active
     bool port_end = false;
     unsigned P[7] = {}, regs[8], fl = 0, seg[12], sys[3] = {}, was[7] = {};
     bool have = false;
@@ -175,7 +176,7 @@ int main(int, char** av) {
                 After l = {}; char name[8], k[8]; int n = 0;
                 sscanf(p, "%7s %7s%n", name, k, &n); p += n;
                 l.kind = k; l.pin = 1;
-                for (int i = 0; i < 6; i++) if (!strcmp(name, PINS[i])) l.pin = 1 + i;
+                for (int i = 0; i < 7; i++) if (!strcmp(name, PINS[i])) l.pin = 1 + i;
                 l.a = num(); l.delay = num(); l.width = num();
                 later.push_back(l);
                 continue;
@@ -192,7 +193,7 @@ int main(int, char** av) {
         bool keep = flags & 0x100, leave = flags & 0x200;
         if (!keep) for (unsigned a : touched) memcpy(&old[a << 5], &mem[a << 5], 32);     // to print what changed
         t.pg = mode & 1; t.wp = mode >> 1 & 1; t.cd = mode >> 2 & 1; t.nw = mode >> 3 & 1; t.pse = mode >> 4 & 1;
-        t.ci = mode >> 5 & 1; t.user = mode >> 6 & 1; t.whcr = P[5]; t.cr3 = P[6];
+        t.ci = mode >> 5 & 1; t.user = mode >> 6 & 1; t.em = mode >> 7 & 1; t.whcr = P[5]; t.cr3 = P[6];
         t.cs_d = flags & 1; t.ss_b = flags >> 1 & 1; t.single = flags >> 3 & 1;
         t.real_mode = flags >> 24 & 1; t.efl = have ? sys[0] : flags & 4 ? 0x400 : 0; t.idtb = have ? sys[1] : 0; t.idtl = have ? sys[2] : 0xffff;
         was[0] = t.efl; for (int i = 0; i < 6; i++) was[1 + i] = seg[6 + i] & 0xffff;
@@ -232,7 +233,7 @@ int main(int, char** av) {
             }
             if (flags >> 30 & 1 && running && rng() % 400 == 0) active[4] = 1 << 30;
             t.smi_n = !active[0]; t.flush_n = !active[1]; t.init = active[2] > 0; t.nmi = active[3] > 0;
-            t.intr = active[4] > 0; t.stpclk_n = !active[5];
+            t.intr = active[4] > 0; t.stpclk_n = !active[5]; t.ignne_n = !active[6];
             for (int& a : active) a -= a > 0;
             if (boff) t.boff_n = --boff == 0;
             t.a20m_n = !(flags & 0x2000);
@@ -269,7 +270,7 @@ int main(int, char** av) {
             if (l.kind == "start") l.on = true;
         }
         port_end = false;
-        bool smm = false, smiact = false;
+        bool smm = false, smiact = false, ferr = false;
         std::fill(smram.begin(), smram.end(), 0xcc);
         std::copy(handler.begin(), handler.end(), smram.begin() + 0x8000);
         unsigned settle = ideal ? 60 : 3;       // clocks until everything has come to rest
@@ -321,6 +322,7 @@ int main(int, char** av) {
             clock();
             resuming |= smm && !t.smm;          // RSM is not complete yet
             smm = t.smm;
+            if (ferr != !t.ferr_n) printf("j %d\n", ferr = !t.ferr_n);
             if (smiact != !t.smiact_n) {
                 smiact = !t.smiact_n;
                 if (!random) printf("y %d\n", smiact);

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """The protection cases of design/i486_reference/tb/privilege on the K6.
 
-usage: test_protect.py SIMULATOR [-v]
+usage: test_protect.py SIMULATOR
 
 The cases, their environment and the expected results are shared by all x86 cores of this
 repository; each names the section of Intel's manual that it comes from. The program starts in
-real mode at 0:8000h. LATER lists what the K6 cannot do yet; those cases run, but do not count.
+real mode at 0:8000h.
 """
 import importlib
 import os
@@ -22,11 +22,8 @@ sys.dont_write_bytecode = True
 from test_core import poke, simulate                        # noqa: E402
 
 SIZE = 0x13000
-# Steps 5d (debug, model specific registers) and 6 (x87)
-LATER = re.compile(r"^x87\.")
 # Results in which the K6 differs from the processor that a case cites
 DIFFERS = {"vme.popf-cannot-set-if": dict(m514=0xB0002)}    # specification A43: a fault saves RF = 1
-verbose = "-v" in sys.argv
 
 
 def build(work, base, case):
@@ -96,18 +93,13 @@ def main():
     results = [None] * len(texts)
     for i, part in enumerate(done):
         results[i::4] = part
-    wrong = later = 0
+    wrong = 0
     for i, ((base, case), (image, names)) in enumerate(zip(cases, built)):
         bad = [b for b in (verify(case, image, names, r) for r in results[2 * i:2 * i + 2]) if b]
-        if LATER.search(case["name"]):
-            later += 1
-            if verbose:
-                print("LATER", base, case["name"], bad[:1])
-            continue
         if bad:
             wrong += 1
             print("%s %s: %s <%s>" % (base, case["name"], bad[0], case["src"]))
-    print("protection: %d cases, %d for later, %d wrong" % (len(cases) - later, later, wrong))
+    print("protection: %d cases, %d wrong" % (len(cases), wrong))
     print("FAIL" if wrong else "PASS")
     return bool(wrong)
 
