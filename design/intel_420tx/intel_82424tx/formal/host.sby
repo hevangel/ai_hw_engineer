@@ -12,7 +12,7 @@ cover: depth 30
 smtbmc yices
 
 [script]
-read_verilog -sv -formal cdc_io.sv cdc_cfg.sv cdc_memdec.sv intel_82424tx_core.sv cdc_host.sv intel_82424tx.sv host_props.sv
+read_verilog -sv -formal cdc_io.sv cdc_cfg.sv cdc_memdec.sv intel_82424tx_core.sv cdc_host.sv cdc_bridge.sv host_props.sv
 prep -top host_props -flatten
 
 [files]
@@ -21,5 +21,5 @@ prep -top host_props -flatten
 ../src/cdc_memdec.sv
 ../src/intel_82424tx_core.sv
 ../src/cdc_host.sv
-../src/intel_82424tx.sv
+../src/cdc_bridge.sv
 host_props.sv

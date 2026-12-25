@@ -9,6 +9,14 @@ random waits: line fills from each start address, routing by the attribute map
 and SMRAM, I/O and configuration forwarding, wide accesses to the registers,
 aborts, interrupt acknowledge and special cycles.
 
+`tb/tb_pci.cpp`: the PCI master against a target model with every DEVSEL#
+speed, wait states, disconnect, retry, target abort and no target, under late
+grants; address, byte enables, parity and result of 4000 transactions.
+
+`tb/tb_link.cpp`: processor cycles through the CDC and PCI into the
+repository's 82378IB: its ID and a register, an empty slot, both 8259s with an
+interrupt acknowledge, ISA reads and writes, a BIOS fetch.
+
 `run_oracle.sh` compares every configuration byte except 60-67h (86Box sizes
 those from installed memory) and random attribute map programming with 86Box.
 The write masks were taken from 86Box, so agreement on them is not independent

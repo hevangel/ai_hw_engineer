@@ -13,17 +13,17 @@ data path unit.
 
 ## Status
 
-Second milestone, **built without this chip's data sheet**. Intel's order
+Third milestone, **built without this chip's data sheet**. Intel's order
 290467 has not been found; only its two-page summary has. The register map
 comes from a sibling chip's data sheet, FreeBSD and 86Box, each tagged in the
 [specification](spec/spec.md). Treat it as a reconstruction.
 
-[`intel_82424tx`](src/intel_82424tx.sv) is an Intel486 bus slave with PCI
-configuration mechanism #2, Turbo-Reset Control, the configuration registers
-and the memory decoder (DRAM rows, attribute map, SMRAM, cacheability). It
-takes memory, I/O, interrupt acknowledge and special cycles, including cache
-line fills, and passes them to a DRAM or a PCI request port. It has no DRAM or
-cache controller and no PCI bus, and no software has run on it.
+[`intel_82424tx`](src/intel_82424tx.sv) is an Intel486 bus slave and a PCI
+master, with PCI configuration mechanism #2, Turbo-Reset Control, the
+configuration registers and the memory decoder (DRAM rows, attribute map,
+SMRAM, cacheability). It reaches PCI devices: in simulation it reads and
+programs the repository's [82378IB](../intel_82378ib/README.md). It has no
+DRAM or cache controller and no PCI target, and no software has run on it.
 
 ## Documents
 

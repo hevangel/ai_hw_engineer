@@ -1,0 +1,66 @@
+`timescale 1ns/1ps
+// The 82424TX and the repository's 82378IB on one PCI bus. The SIO carries the
+// arbiter; the CDC is its CPU requester. IDSEL is AD18 (device 2).
+module link_top (
+    input  wire logic        clk,
+    input  wire logic        rst_n,
+    input  wire logic        ads_n, m_io_n, d_c_n, w_r_n,
+    input  wire logic [31:2] a,
+    input  wire logic [3:0]  be_n,
+    input  wire logic [31:0] d_i,
+    output logic [31:0]      d_o,
+    input  wire logic        blast_n,
+    output logic             brdy_n,
+    output logic             ken_n,
+    output logic             intr,
+    input  wire logic [15:0] irq,
+    input  wire logic        pit_clk,
+    input  wire logic [15:0] sd_i,
+    output logic             ior_n, iow_n, memr_n, memw_n, bios_cs,
+    output logic [23:0]      sa,
+    output logic [15:0]      sd_o,
+    output logic             frame_n     // for the testbench to watch
+);
+    logic        irdy_n, devsel_n, trdy_n, stop_n, req_n, gnt_n;
+    logic [31:0] ad, c_ad, s_ad;
+    logic [3:0]  cbe_n, c_cbe, s_cbe;
+    logic        c_frame, c_irdy, c_frame_oe, c_irdy_oe, c_ad_oe, c_cbe_oe;
+    logic        s_frame, s_irdy, s_master, s_ad_oe;
+    logic        s_devsel, s_trdy, s_stop;
+
+    // Released lines float high.
+    assign frame_n  = (!c_frame_oe || c_frame) && (!s_master || s_frame);
+    assign irdy_n   = (!c_irdy_oe || c_irdy) && (!s_master || s_irdy);
+    assign ad       = c_ad_oe ? c_ad : s_ad_oe ? s_ad : 32'hFFFF_FFFF;
+    assign cbe_n    = c_cbe_oe ? c_cbe : s_master ? s_cbe : 4'hF;
+    assign devsel_n = s_devsel;
+    assign trdy_n   = s_trdy;
+    assign stop_n   = s_stop;
+
+    intel_82424tx cdc (
+        .clk, .rst_n, .ads_n, .m_io_n, .d_c_n, .w_r_n, .a, .be_n, .d_i, .d_o,
+        .blast_n, .smiact_n(1'b1), .brdy_n, .ken_n, .cpurst_req(), .init_req(),
+        .deturbo(), .dram_req(), .dram_we(), .dram_addr(), .dram_row(),
+        .dram_be(), .dram_wdata(), .dram_done(1'b0), .dram_rdata(32'h0),
+        .req_n, .gnt_n, .frame_n_i(frame_n), .irdy_n_i(irdy_n),
+        .devsel_n_i(devsel_n), .trdy_n_i(trdy_n), .stop_n_i(stop_n),
+        .ad_i(ad), .frame_n_o(c_frame), .irdy_n_o(c_irdy),
+        .frame_oe(c_frame_oe), .irdy_oe(c_irdy_oe), .ad_o(c_ad),
+        .ad_oe(c_ad_oe), .cbe_n_o(c_cbe), .cbe_oe(c_cbe_oe), .par_o(),
+        .par_oe(), .pci_mem_access_en());
+
+    // verilator lint_off PINMISSING
+    intel_82378ib sio (
+        .clk, .rst_n, .idsel(ad[18]), .frame_n_i(frame_n), .irdy_n_i(irdy_n),
+        .devsel_n_i(devsel_n), .ad_i(ad), .cbe_n_i(cbe_n), .trdy_n_i(trdy_n),
+        .stop_n_i(stop_n), .frame_n_o(s_frame), .irdy_n_o(s_irdy),
+        .master_oe(s_master), .cbe_n_o(s_cbe), .devsel_n_o(s_devsel),
+        .trdy_n_o(s_trdy), .stop_n_o(s_stop), .ad_o(s_ad), .ad_oe(s_ad_oe),
+        .serr_n(1'b1), .memcs_n(), .req0_n(1'b1), .req1_n(1'b1),
+        .cpureq_n(req_n), .cpugnt_n(gnt_n), .sa, .memr_n, .memw_n, .ior_n,
+        .iow_n, .sd_o, .sd_i, .memcs16_n(1'b1), .iocs16_n(1'b1),
+        .iochrdy(1'b1), .zerows_n(1'b1), .bios_cs, .pit_clk, .irq,
+        .irq8_n(1'b1), .ferr_irq13(1'b0), .intr, .iochk_n(1'b1),
+        .dreq(8'h00));
+    // verilator lint_on PINMISSING
+endmodule

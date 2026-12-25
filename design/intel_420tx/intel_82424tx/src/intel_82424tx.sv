@@ -1,6 +1,7 @@
 `timescale 1ns/1ps
-// Intel 82424TX CDC as far as it is built: the Intel486 bus, configuration and
-// memory decode. DRAM and PCI are request/done ports; see spec/spec.md.
+// Intel 82424TX CDC as far as it is built: the Intel486 bus, configuration,
+// memory decode and the PCI master. DRAM is a request/done port; see
+// spec/spec.md.
 module intel_82424tx #(
     parameter logic [2:0] CPU_TYPE = 3'b010,
     parameter logic [2:0] L2_STRAP = 3'b111
@@ -30,36 +31,38 @@ module intel_82424tx #(
     output logic [31:0]      dram_wdata,
     input  wire logic        dram_done,
     input  wire logic [31:0] dram_rdata,
-    output logic             pci_req,
-    output logic [3:0]       pci_cmd,
-    output logic [31:0]      pci_ad,
-    output logic [3:0]       pci_be,
-    output logic [31:0]      pci_wdata,
-    input  wire logic        pci_done,
-    input  wire logic        pci_mabort,
-    input  wire logic        pci_tabort,
-    input  wire logic [31:0] pci_rdata,
+    // PCI
+    output logic             req_n,
+    input  wire logic        gnt_n,
+    input  wire logic        frame_n_i,
+    input  wire logic        irdy_n_i,
+    input  wire logic        devsel_n_i,
+    input  wire logic        trdy_n_i,
+    input  wire logic        stop_n_i,
+    input  wire logic [31:0] ad_i,
+    output logic             frame_n_o,
+    output logic             irdy_n_o,
+    output logic             frame_oe,
+    output logic             irdy_oe,
+    output logic [31:0]      ad_o,
+    output logic             ad_oe,
+    output logic [3:0]       cbe_n_o,
+    output logic             cbe_oe,
+    output logic             par_o,
+    output logic             par_oe,
     output logic             pci_mem_access_en
 );
-    logic [31:0] mem_addr, cfg_ad;
-    logic        mem_we, mem_code, smiact, mem_to_dram, mem_cacheable;
-    logic [2:0]  mem_row;
-    logic        io_req, io_we, io_claim, cfg_fwd, core_init;
-    logic [15:0] io_addr;
-    logic [7:0]  io_wdata, io_rdata;
-    logic        ev_master_abort, ev_target_abort, ev_shutdown;
+    logic        pci_req, pci_done, pci_mabort, pci_tabort;
+    logic [3:0]  pci_cmd, pci_be;
+    logic [31:0] pci_ad, pci_wdata, pci_rdata;
 
-    cdc_host u_host (.*);
+    cdc_bridge #(.CPU_TYPE(CPU_TYPE), .L2_STRAP(L2_STRAP)) u_bridge (.*);
 
-    intel_82424tx_core #(.CPU_TYPE(CPU_TYPE), .L2_STRAP(L2_STRAP)) u_core (
-        .clk, .rst_n, .io_req, .io_we, .io_addr, .io_wdata, .io_claim,
-        .io_rdata, .cfg_fwd, .cfg_ad, .cpurst_req, .init_req(core_init),
-        .deturbo, .mem_addr, .mem_we, .mem_code, .smiact, .mem_to_dram,
-        .mem_row, .mem_cacheable, .ev_target_abort, .ev_master_abort,
-        .ev_shutdown, .pci_mem_access_en);
-
-    // A shutdown cycle also gives the CPU a soft reset (82434LX 3.2.23).
-    logic shutdown_q;
-    always_ff @(posedge clk) shutdown_q <= rst_n && ev_shutdown;
-    assign init_req = core_init || shutdown_q;
+    cdc_pci u_pci (
+        .clk, .rst_n, .req(pci_req), .cmd(pci_cmd), .addr(pci_ad), .be(pci_be),
+        .wdata(pci_wdata), .done(pci_done), .mabort(pci_mabort),
+        .tabort(pci_tabort), .rdata(pci_rdata), .req_n, .gnt_n, .frame_n_i,
+        .irdy_n_i, .devsel_n_i, .trdy_n_i, .stop_n_i, .ad_i, .frame_n_o,
+        .irdy_n_o, .frame_oe, .irdy_oe, .ad_o, .ad_oe, .cbe_n_o, .cbe_oe,
+        .par_o, .par_oe);
 endmodule

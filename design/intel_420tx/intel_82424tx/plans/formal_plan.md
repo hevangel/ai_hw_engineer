@@ -14,3 +14,9 @@ Bus interface, for any pins (the CPU is not constrained):
 - a DRAM or PCI request is held unchanged until done, and never both;
 - a DRAM request comes only from a memory cycle, with all bytes for a fill;
 - KEN# only on memory reads; register writes only in I/O write cycles.
+
+PCI master, for any bus behaviour:
+
+- a transaction starts only when granted on an idle bus;
+- one data phase; AD released for read data; IRDY# driven high before release;
+- parity matches what was driven; one done per request.

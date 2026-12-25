@@ -14,7 +14,7 @@ module host_props (input logic clk);
     logic [2:0]  dram_row;
     logic [3:0]  dram_be, pci_cmd, pci_be;
 
-    intel_82424tx dut (.*);
+    cdc_bridge dut (.*);
 
     always @(posedge clk) rst_n <= 1'b1;
 endmodule

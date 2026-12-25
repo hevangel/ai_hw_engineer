@@ -79,9 +79,24 @@ the device, type 0 selects it with AD[16+n] (L, figures 6 and 7).
 | Halt, flush, stop grant | Ended locally | A7 |
 | PCI master or target abort | Read data all ones; status bit set (not for a special cycle's master abort) | L |
 
-The DRAM and PCI ports hold a request, unchanged, until a one-clock done.
-`pci_cmd` is the C/BE# command, `pci_ad` the address phase, `pci_be` the byte
-enables, active high.
+The DRAM port holds a request, unchanged, until a one-clock done; so does the
+request port between `cdc_bridge` and the PCI master.
+
+## PCI master
+
+| Behaviour | Tag |
+|---|---|
+| REQ# until the address phase; start when GNT# and the bus is idle | L; A11 |
+| One data phase for every command; FRAME# off as IRDY# goes on | A11 |
+| Master abort when no DEVSEL# by the fourth clock after the address | A11 |
+| Target abort: STOP# with DEVSEL# gone | A11 |
+| Retry (STOP# without TRDY#): run again, REQ# off in between | A11 |
+| STOP# with TRDY# completes the transfer | A11 |
+| PAR even over AD and C/BE#, one clock later, when driving AD | L; A11 |
+| A granted idle master drives AD, C/BE# and PAR | A11 |
+
+The CPU clock and PCICLK are one clock here. In the chipset AD and PAR belong to
+the 82423TX data path unit; only the pins are modelled.
 
 ## Assumptions
 
@@ -97,6 +112,7 @@ enables, active high.
 | A8 | One PCI interrupt acknowledge serves the processor's locked pair | PCI has one; P ignores the first cycle's data |
 | A9 | CF8h, CF9h and CFAh answer only byte accesses; wider ones go to PCI | L calls them 8-bit; a dword write to CF8h is the mechanism #1 probe |
 | A10 | 71h bit 0 and the shutdown behaviour are as on the 82434LX | No data sheet |
+| A11 | PCI master rules follow PCI 2.0 as recalled; the specification text was not consulted | No copy used |
 
 ## Interface notes
 
@@ -106,7 +122,7 @@ straps. In `intel_82424tx_core`, `io_req` is a one-clock byte access.
 
 ## Not modelled
 
-DRAM and cache control, the PCI bus itself (the request port stands for the
-master) and the PCI target, write posting, refresh, parity and error
-reporting, snooping (AHOLD, EADS#), BOFF#, 8 and 16-bit bus sizing, deturbo,
+DRAM and cache control, the PCI target (other masters cannot reach memory),
+PCI bursts, LOCK#, the latency timer, write posting, refresh, parity checking
+(PERR#, SERR#), snooping (AHOLD, EADS#), BOFF#, 8 and 16-bit bus sizing, deturbo,
 SMI and stop grant handshakes, the features the summary adds for the 82424ZX.

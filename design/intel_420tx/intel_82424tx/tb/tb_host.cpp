@@ -1,7 +1,7 @@
-// Bus-level testbench of intel_82424tx: an Intel486 bus master (data sheet 9.2
+// Bus-level testbench of cdc_bridge: an Intel486 bus master (data sheet 9.2
 // and 10.2: ADS#, BRDY#, KEN#, BLAST#, burst order) against DRAM and PCI
 // models with random waits.
-#include "Vintel_82424tx.h"
+#include "Vcdc_bridge.h"
 #include "verilated.h"
 #include <cstdint>
 #include <cstdio>
@@ -10,7 +10,7 @@
 #include <memory>
 #include <vector>
 
-static std::unique_ptr<Vintel_82424tx> d;
+static std::unique_ptr<Vcdc_bridge> d;
 static int checks, fails;
 #define CHECK(c, what) do { checks++; if (!(c)) { fails++; \
     std::printf("FAIL %s:%d %s\n", __func__, __LINE__, what); } } while (0)
@@ -64,43 +64,7 @@ static void tick() {
     inits += d->init_req;
 }
 
-enum Kind { INTA = 0, SPECIAL = 1, IORD = 2, IOWR = 3, CODE = 4, MEMRD = 6, MEMWR = 7 };
-struct Res { std::vector<uint32_t> data; bool ken; int clocks; };
-
-// One bus cycle. A read for which KEN# is sampled low becomes a line fill.
-static Res cycle(Kind k, uint32_t addr, unsigned be, uint32_t wdata = 0,
-                 bool smm = false) {
-    Res res{{}, false, 0};
-    d->ads_n = 0; d->m_io_n = k >> 2 & 1; d->d_c_n = k >> 1 & 1; d->w_r_n = k & 1;
-    d->a = addr >> 2; d->be_n = ~be & 0xF; d->smiact_n = !smm; d->blast_n = 1;
-    CHECK(d->brdy_n == 1, "no ready outside a cycle");
-    tick();
-    d->ads_n = 1; d->a = 0x3FFFFFFF; d->be_n = 0;   // sampled with ADS# only
-    d->a = addr >> 2; d->be_n = ~be & 0xF;
-    d->d_i = wdata;
-    bool ken_before = false, read = k == CODE || k == MEMRD;
-    int total = 1;
-    for (int n = 0; n < total; n++) {
-        for (;;) {
-            d->eval();
-            if (!d->brdy_n) break;
-            ken_before = !d->ken_n;
-            tick();
-            if (++res.clocks > 100) { CHECK(false, "cycle hangs"); return res; }
-        }
-        if (n == 0 && read && ken_before) { total = 4; res.ken = true; }
-        res.data.push_back(d->d_o);
-        d->blast_n = n + 1 < total;
-        tick();                                  // the ready clock ends
-        ++res.clocks;
-        CHECK(d->brdy_n == 1, "BRDY# is one clock per transfer");
-        if (n + 1 < total) {                     // 486 burst order
-            d->a = (addr ^ (4u * (n + 1))) >> 2;
-            d->be_n = 0;
-        }
-    }
-    return res;
-}
+#include "bfm486.h"
 static void outb(uint16_t p, uint8_t v) {
     cycle(IOWR, p & ~3u, 1u << (p & 3), uint32_t(v) << 8 * (p & 3));
 }
@@ -248,7 +212,7 @@ static void test_inta_and_special() {
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
-    d = std::make_unique<Vintel_82424tx>();
+    d = std::make_unique<Vcdc_bridge>();
     std::srand(486);
     test_dram_and_line_fill();
     test_memory_routing();
