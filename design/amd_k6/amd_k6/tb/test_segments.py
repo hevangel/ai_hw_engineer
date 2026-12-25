@@ -42,7 +42,8 @@ def w(*v):
 
 def rule(name, code, level=3, gdt=None, idt=None, ldt=None, mem=(), regs=None, paging=False, tss=None, idtl=0x207, gdtl=0x7F, **want):
     """want: v: vector (default: the end), error: its code, ip: of the instruction, cs; frame: SP of the handler;
-    regs_, mem_, sel (ES, CS, SS, DS, FS, GS at the end; None: any), cr2, down: shutdown"""
+    regs_, mem_, sel (ES, CS, SS, DS, FS, GS at the end; None: any), cr2, down: shutdown;
+    seen: a system flag that must have been set"""
     rules.append((name, code + b"\xcd\x40", level, gdt or {}, idt or {}, ldt or {}, list(mem), regs or {}, paging, tss or {}, idtl, gdtl, want))
 
 
@@ -138,6 +139,8 @@ def check(r, before, lines):
         got.append(("register %d" % i, last[i], x))
     if want.get("same", v != DONE):
         got += [("register %d" % i, last[i], regs.get(i, 0x1110 * i)) for i in range(8) if i != SP and i not in want.get("regs_", {}) and i not in want.get("changed", ())]
+    if "seen" in want:
+        got.append(("system flags", any(x[0] & want["seen"] for x in system), True))
     for i, x in enumerate(want.get("sel", ())):
         if x is not None:
             got.append(("selector %d" % i, system[-1][1 + i], x))
@@ -247,6 +250,18 @@ for n, words, error in (0, 16, None), (0, 15, STACK), (2, 24, None), (2, 23, STA
         rule("call gate: room for %d bytes, %d parameters" % (words, n), CALLX, outer=0, ss=Z | 1, **k)
 fault("call gate: parameters beyond the old stack", SS + h("9a000000005b00"), STACK, 0, 6, gdt={X3: seg(0xFFF, 0xF2), Y: gate(C0, 0xB000, 0xEC, 2)}, regs={SP: 0xFFC}, changed=[AX],
       outer=0xFFC, ss=X3)
+rule("call gate: SP = 0 on a 16-bit stack", CALLX, gdt={X3: gate(C1 & ~3, 0xB000, 0xEC), Z: seg(0xFFFF, 0xB3, big=0)}, tss={12: d(0, Z | 1)}, mem=[(0xB000, h("cd40"))],
+     mem_=[(0xFFF0, d(START + 7, C3, STACK3, D3))])
+rule("INT: SP = 0 on a 16-bit stack", h("cd20"), idt={0x20: gate(C1 & ~3, 0xB000, 0xEE)}, gdt={Z: seg(0xFFFF, 0xB3, big=0)}, tss={12: d(0x70000, Z | 1)}, mem=[(0xB000, h("cd40"))],
+     mem_=[(0xFFEC, d(START + 2, C3))])
+# The size of the stack counts from the next instruction on, however it changes
+for title, first in ("MOV", "588ed0"), ("POP", "17"), ("LSS", "580fb223"):
+    for follow, size in ("50", 4), ("6650", 2), ("9050", 4), ("e800000000", 4), ("ff33", 4), ("60", 32), ("c8000000", 4):
+        code = "66b85300 bc00000100 50" + first
+        rule("%s SS to 16 bits, then %s" % (title, follow), h(code + follow), gdt={X3: seg(0xFFFF, 0xF2, big=0)}, regs={BX: 0x12000}, mem=[(0x12000, d(0x10000, X3))], outer=0x20000 - size, ss=X3)
+        if title == "LSS":
+            rule("LSS to 32 bits, then %s" % follow, h("66b85300 8ed0 bc00000100 0fb223" + follow), gdt={X3: seg(0xFFFF, 0xF2, big=0)}, regs={BX: 0x12000}, mem=[(0x12000, d(0x10000, D3))],
+                 outer=0x10000 - size, ss=D3)
 for limit, error in (0x13, None), (0x12, TS):
     k = dict(gdt={X3: gate(C1 & ~3, 0xB000, 0xEC), TR: descriptor(TSS, limit, 0x89, 0)}, mem=[(0xB000, h("cd40"))])
     if error:
@@ -261,6 +276,11 @@ for iret in (0, 1):
     rule("return to an outer level by %s: DS to GS" % ("IRET" if iret else "RETF"), code, level=0, gdt={Z: seg(0xFFFF, 0xBA)}, sel=(0, None, None, CONF, D3, 0))
 # ---- Interrupts ----
 fault("INT: beyond the limit of the handler's segment", h("cd20"), GP, 0, idt={0x20: gate(Y, 0xB001, 0xEE)}, gdt={Y: seg(0xB000, 0x9A)})
+SHOW = [(0xB000, h("9c58cd40"))]                                    # a handler that brings its flags to EAX
+for title, kind, there in ("interrupt", 0xEE, 0x240002), ("trap", 0xEF, 0x240002):
+    rule("INT: NT and TF of the handler, %s gate" % title, h("68024124009dcd20"), idt={0x20: gate(C0, 0xB000, kind)}, mem=SHOW, regs_={AX: there},
+         mem_=[(STACK0_TSS - 20, d(START + 8, C3, 0x244102))])
+rule("IRETD: RF comes from the frame", h("6802000100 6a2b 680da00000 cf"), seen=0x10000)
 fault("INT: DPL of the gate", h("cd20"), GP, 0x102)
 fault("INT: the last gate is cut", h("cd21"), GP, 0x10A, idt={0x21: gate(C0, 0xB000, 0xEE)}, idtl=0x10E)
 fault("INT: gate not present", h("cd20"), NP, 0x102, idt={0x20: gate(C0, 0xB000, 0x6E)})
@@ -298,6 +318,12 @@ for pad in range(4):
             rule("pair: fault of the %s, %d bytes before, %s" % (title, pad, "#DF" if gone else "#GP"), DS + b"\x90" * pad + pair + h("bf00200000") + bytes([0xEB, 256 - 7 - len(pair)]),
                  gdt={X3: seg(0xFFF, 0xF2)}, regs={DI: 0x800, CX: 0, SP: STACK3}, idt={GP: GONE} if gone else {}, v=DF if gone else GP, error=0, ip=START + 6 + pad + at,
                  changed=[AX, BX, DX, DI], regs_={CX: 1 + at})
+    # The handler's own accesses fault, in each position of a group of operations
+    for title, pair, at in ("first", h("8a1741"), 0), ("second", h("418a17"), 1):
+        for room in range(4, 24, 4):
+            rule("pair: fault of the %s, %d bytes before, %d bytes of room" % (title, pad, room), DS + b"\x90" * pad + pair + h("bf00200000") + bytes([0xEB, 256 - 7 - len(pair)]),
+                 gdt={X3: seg(0xFFF, 0xF2), Z: seg(0xFFF, 0xB3)}, tss={12: d(room, Z | 1)}, regs={DI: 0x800, CX: 0}, idt={GP: gate(C1 & ~3, 0xB000, 0x8E)}, v=DF, error=0, ip=START + 6 + pad + at,
+                 changed=[AX, BX, DX, DI], regs_={CX: 1 + at})
 rule("#DF, no gate: shutdown", h("f4"), idt={GP: TYPE, DF: TYPE}, down=True)
 rule("INT with an error, then an error: #DF", h("cd20"), idt={GP: GONE}, v=DF, error=0, ip=START)
 AWAY = [(PTAB + 4 * 0x1C, d(0x1C007 & ~1))]                         # page 1C000h is not there
@@ -306,6 +332,27 @@ rule("#PF, gate not present: #DF", h("a100c00100"), paging=True, mem=AWAY, idt={
 rule("#PF, then #PF: #DF", h("a100c00100"), paging=True, mem=AWAY, idt={PF: gate(C1 & ~3, 0xB000, 0x8E)}, tss={12: d(0x1C800, D1)}, v=DF, error=0, ip=START, cr2=0x1C7FC)
 rule("#UD, then #PF", UD2, paging=True, mem=AWAY, idt={UD: gate(C1 & ~3, 0xB000, 0x8E)}, tss={12: d(0x1C800, D1)}, v=PF, error=2, ip=START, cr2=0x1C7FC)
 rule("#DE, then #PF: one after the other", DIV, paging=True, mem=AWAY, idt={0: gate(C1 & ~3, 0xB000, 0x8E)}, tss={12: d(0x1C800, D1)}, v=PF, error=2, ip=START + 2, cr2=0x1C7FC, changed=[CX])
+# ---- Task register and LDT ----
+AX_ = h("66b85000")
+for name, op, good, busy in ("LLDT", "0f00d0", 0x82, 0x82), ("LTR", "0f00d8", 0x89, 0x8B), ("LTR of 16 bits", "0f00d8", 0x81, 0x83):
+    rule(name, AX_ + h(op + ("0f00c1" if name == "LLDT" else "0f00c9")), level=0, gdt={X: descriptor(0x2800, 0xFF, good, 0)}, regs_={CX: X}, mem_=[(GDT + X + 5, bytes([busy]))])
+    fault(name + " not present", AX_ + h(op), NP, X, 4, level=0, gdt={X: descriptor(0x2800, 0xFF, good & 0x7F, 0)}, changed=[AX])
+    fault(name + " in the LDT", h("66b80c00") + h(op), GP, 0xC, 4, level=0, ldt={0xC: descriptor(0x2800, 0xFF, good, 0)}, changed=[AX])
+    fault(name + " beyond the limit", h("66b88000") + h(op), GP, 0x80, 4, level=0, changed=[AX])
+    fault(name + " at level 1", AX_ + h(op), GP, 0, 4, level=1, gdt={X: descriptor(0x2800, 0xFF, good, 0)}, changed=[AX])
+for access in range(0x80, 0xA0):
+    for name, op, types in ("LLDT", "0f00d0", (0x82,)), ("LTR", "0f00d8", (0x81, 0x89)):
+        if access not in types:
+            fault("%s of access %02X" % (name, access), AX_ + h(op), GP, X, 4, level=0, gdt={X: descriptor(0x2800, 0xFF, access, 0)}, changed=[AX])
+fault("LTR of 0", h("66b803000f00d8"), GP, 0, 4, level=0, changed=[AX])
+rule("LLDT of 0", h("66b803000f00d0 0f00c1 66b80c00 0f02d8 0f95c3"), level=0, ldt={0xC: seg(0xFFFF, 0x92)}, regs_={CX: 3, BX: 0x3301})
+fault("LLDT of 0, then a selector of the LDT", h("66b800000f00d066b80c008ed8"), GP, 0xC, 11, level=0, changed=[AX])
+for limit in 0x60, 0x65, 0x66, 0x67, 0x100, 0x101:
+    k = dict(gdt={TR: descriptor(TSS, limit, 0x89, 0)}, regs={DX: 0})
+    if limit < 0x101:
+        fault("IN: task state segment with limit %X" % limit, h("ec"), GP, 0, **k)
+    else:
+        rule("IN: task state segment with limit %X" % limit, h("ec"), **k)
 # ---- LAR and LSL: every type ----
 for access in range(0x80, 0xA0):
     x = struct.pack("<HHBBBB", 0x1234, 0x5678, 0x9A, access, 0xD5, 0xBC)

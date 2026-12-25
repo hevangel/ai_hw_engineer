@@ -249,8 +249,6 @@ def build(r, port):
             before()
         r.wrsr(n, T8)
         segment(n)
-        if n == SS:
-            r.wrip(T7, 4)                                           # what is decoded already has the old size
         r.end()
 
     def pop():
