@@ -84,11 +84,17 @@ def image(r):
     boot = h("b8") + d(D0) + h("8ed0bc") + d(STACK0) + h("b8") + d(LT) + h("0f00d0b8") + d(TR) + h("0f00d8")
     if paging:
         boot += h("b8") + d(PDIR) + h("0f22d80f20c00d") + d(0x80010000) + h("0f22c0eb00")
-    data = {0: D0, 1: D1, 3: D3}[level]
+    if "cr4" in want:
+        boot += h("b8") + d(want["cr4"]) + h("0f22e0")
+    v86 = level == "v"                                              # V86 mode, CS = 0A00h, SS = 1000h, SP = F000h
+    data = {0: D0, 1: D1, 3: D3, "v": D0}[level]
     boot += h("b8") + d(data) + h("8ed88ec08ee08ee8")
-    if level:
+    if v86:
+        for x in 0x1600, 0x1500, 0x1400, 0x1300, 0x1000, regs.get(SP, 0xF000):
+            boot += h("68") + d(x)                                  # GS, FS, DS, ES, SS, ESP
+    elif level:
         boot += h("68") + d(data) + h("68") + d(regs.get(SP, STACK3))
-    boot += h("68") + d(2) + h("68") + d({0: C0, 1: C1, 3: C3}[level]) + h("68") + d(START)
+    boot += h("68") + d(want.get("flags", 2) | v86 << 17) + h("68") + d({0: C0, 1: C1, 3: C3, "v": START >> 4}[level]) + h("68") + d(0 if v86 else START)
     for i in range(8):
         if i != SP:
             boot += bytes([0xB8 + i]) + d(regs.get(i, 0x1110 * i))
@@ -127,6 +133,9 @@ def check(r, before, lines):
         sp += size
     if "ip" in want:
         got.append(("EIP", pop(sp), want["ip"]))
+    for i, x in enumerate(want.get("frame", ())):                   # EIP, CS, EFLAGS, ESP, SS, ES, DS, FS, GS
+        if x is not None:
+            got.append(("frame %d" % i, pop(sp + size * i) & (0xFFFF if i in (1, 4, 5, 6, 7, 8) else FLAT), x))
     if "cs" in want:
         got.append(("CS", pop(sp + size) & 0xFFFF, want["cs"]))
     if "outer" in want:
@@ -373,7 +382,7 @@ rule("LSL in bytes", h("66b85000 0f03d8"), level=0, gdt={X: seg(0xFEDCB, 0x92)},
 rule("LAR with 16 bits", h("66b85000 660f02d8"), level=0, gdt={X: seg(0xFEDCB, 0x92)}, regs_={BX: 0x9200})
 
 
-def main():
+def main(rules=rules, title="segments"):
     images = [image(r) for r in rules]
     out, _ = simulate(["P%x %x 8000 200 0 0 0\nR0 0 0 0 0 0 0 0 0\nS0 0 0 0 0 0 0 0 0 0 0 0\nX2 0 3FF\n" % (0x3000000 | (0x40 if i % 2 else 0), i) + poke([(0, m)]) + "E\n"
                        for i, m in enumerate(images)])
@@ -382,8 +391,8 @@ def main():
         message = check(r, m, lines)
         if message:
             wrong += 1
-            print("segments: %s: %s" % (r[0], message))
-    print("segments: %d rules, %d wrong" % (len(rules), wrong))
+            print("%s: %s: %s" % (title, r[0], message))
+    print("%s: %d rules, %d wrong" % (title, len(rules), wrong))
     print("FAIL" if wrong else "PASS")
     return int(bool(wrong))
 

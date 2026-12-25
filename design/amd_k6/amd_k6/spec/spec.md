@@ -217,6 +217,33 @@ published (A3); its machine is.
 | An exception while another one is delivered: exception 8 for the pairs that Intel lists there, else the second one with bit EXT in its code, and shutdown if exception 8 fails too | PRM 9.9.8 |
 | A selector beyond the limit of its table is exception 13, a task state segment that is too short exception 10. LAR, LSL, VERR and VERW clear ZF instead | PRM ch. 9, LAR |
 
+### Tasks
+
+A switch comes from JMP or CALL to a task state segment or task gate, an interrupt or exception through a task gate, or IRET with
+NT. The order, from PRM ch. 7 (tables 7-1 and 7-2):
+
+1. In the old task: rights and presence of the gate; type (available, for IRET busy), presence and limit of the new segment (67h, 16-bit 2Bh);
+   then every address that will be written in the old and new segment and in the GDT is checked. A fault up to here changes nothing.
+2. EIP, EFLAGS, the general and the segment registers go to the old segment. JMP and IRET clear its busy bit; CALL and interrupts leave it
+   and write the link. All but IRET set the new one's busy bit.
+3. TR, CR3 (32-bit segments, with paging on), LDTR, registers and EFLAGS are loaded, CR0.TS is set, the local breakpoints of DR7 are cleared.
+4. In the new task: LDT, CS, SS, ES, DS, FS, GS, then EIP against the limit, the error code on the new stack, and at last exception 1 if
+   the T bit is set. A fault here is reported in the new task, with its EIP. Wrong segments give exception 10 with the selector.
+   Before SS is valid only a handler in a task of its own can run; without one the processor shuts down.
+
+### V86 mode, VME and PVI
+
+| Rule | Source |
+| --- | --- |
+| Entered by IRETD at level 0 or by a task switch to a 32-bit segment, with VM in the image. At levels 1 to 3 IRETD ignores VM | PRM 23.2 |
+| Level 3, segments as in real mode: base = 16 x selector, limit FFFFh | PRM 23.1 |
+| Interrupts leave it only to nonconforming code of level 0, else exception 13 with the selector. GS, FS, DS, ES are pushed first, then become null | PRM 23.3 |
+| CLI, STI, PUSHF, POPF, INT n and IRET need IOPL 3, else exception 13. IN and OUT look only at the permission map | PRM 23.3 |
+| CR4.VME, IOPL below 3: CLI, STI, and PUSHF, POPF, IRET with 16-bit operands use VIF in place of IF; the 32-bit forms still fault. Enabling interrupts while VIP is set, or TF in the image, is exception 13. The pushed image has IOPL 3 | PRM ch. 22 |
+| CR4.VME: INT n takes the 8086 way through the table at address 0 if its bit in the redirection map (32 bytes below the permission map) is 0; else IOPL decides as before | PRM ch. 22 |
+| CR4.PVI, level 3, IOPL below 3: CLI and STI change VIF; STI with VIP is exception 13. PUSHF and POPF stay as they are | PRM ch. 22 |
+| RF ends when the instruction after the one that loaded it is complete | PRM 17.3 |
+
 ## Bus unit and pins
 
 The contract for `src/k6_biu.sv` and `src/k6_pins.sv`. "Edge" is a rising edge of CLK.
@@ -305,7 +332,9 @@ comparison with QEMU in `tb/test_levels.py`, "segments" `tb/test_segments.py`, "
 | Return to an outer level: SS, and data segments that are cleared | levels, **c** `ret.*`, `xfer.*` |
 | Gate to an inner level: SS and ESP, room, parameters | levels, segments, **c** `inner.*`, `xfer.*` |
 | Privileged instructions, IOPL, permission map | levels, **c** `cpl3.*`, `iopl*` |
-| V86 mode, tasks | step 5c |
+| Tasks: order of the checks, what is saved and loaded, link, busy, NT, TS, 16-bit segments, faults in both tasks | `tb/test_switch.py`, `tb/test_tasks.py` (QEMU), **c** `task.*` |
+| V86 mode: entry, exit, handlers, permission map | the same, **c** `v86.*` |
+| VME and PVI: each instruction with each IOPL, VIF, VIP, image and map bit | `tb/test_switch.py`, **c** `vme.*`, `pvi.*` |
 | x87 errors | step 6 |
 
 ## Contradictions and assumptions
@@ -386,6 +415,15 @@ comparison with QEMU in `tb/test_levels.py`, "segments" `tb/test_segments.py`, "
 | A51 | LAR with 32 bits | Bits 8 to 15 and 20 to 23 of the descriptor, the others 0 |
 | A52 | A read-modify-write that crosses a page, with a fault in both | The first page is reported, as a write |
 | A53 | Null selectors with an RPL in DS, ES, FS and GS on a return to an outer level | They become 0: the setting is "not valid for the outer level" in Intel's 486 manual, RET. QEMU keeps them in FS and GS |
+| A54 | A 16-bit task state segment loads only the lower halves | The upper halves of the general registers become FFFFh, as the 80386's trace oracle shows (`intel_80386dx`, A11); those of EFLAGS 0; FS and GS null. QEMU keeps them |
+| A55 | NT after JMP to a task whose image has NT set | 0: PRM table 7-2 says "cleared". QEMU keeps the image's |
+| A56 | A bad selector, a busy or a wrong segment behind a task gate | Exception 13 with the selector, as Intel's and AMD's later manuals say; the 486 manual says 10 |
+| A57 | The old task state segment is too small to save in | Exception 10 with its selector, before anything changes. QEMU does not check |
+| A58 | CR3 on a switch | Loaded only with paging on, and only from 32-bit segments |
+| A59 | VIF and VIP | POPFD leaves them, IRETD at level 0 and a task switch load them |
+| A60 | The redirection map | Needs a 32-bit task state segment with a limit of 67h or more; a byte beyond the limit is exception 13 with code 0. The table at address 0 is read as supervisor |
+| A61 | Flags after INT n on the 8086 way | TF, RF and IF (IOPL 3) or VIF (below 3) are cleared; NT and AC stay |
+| A62 | RF in the image that a task switch saves | 1 for faults, 0 for JMP, CALL, IRET and INT n |
 
 ## Not modelled
 

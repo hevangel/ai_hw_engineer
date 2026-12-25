@@ -305,7 +305,7 @@ def build(r, port, set_flags):
         r.reg(SRL, T5, T14, const(17), 4)
         r.and_(T5, T5, const(1), 4)
         r.xor(T5, T5, const(1), 4)
-        r.reg(SLL, T5, T5, const(16), 4)                            # RF
+        r.reg(SLL, T5, T5, const(16), 4)                            # RF. ASSUMPTION A62
         r.reg(RDFLGS, T12, sz=4)
         r.rdsr(T11, EFL)
         r.or_(T12, T12, T5, 4)
@@ -322,7 +322,7 @@ def build(r, port, set_flags):
 
     def tasks():
         """T14 says what kind of switch it is. T7: EIP for the old task state segment"""
-        r.label("task_gate")                                        # T9: the first half of the gate
+        r.label("task_gate")                                        # T9: the first half of the gate. ASSUMPTION A56: exception 13
         r.reg(SRL, T8, T9, const(16), 4)
         r.and_(T15, T8, const(-4), 4)
         nonzero(T8, 4, "gp_sel")
@@ -369,7 +369,7 @@ def build(r, port, set_flags):
         r.ld(T8, HS, T0, 0, sz=1)
         r.ld(T8, HS, T3, 0, sz=1)
         r.rdsr(T8, TSS)
-        level_code()                                                # the old one too small: exception 10 with its selector
+        level_code()                                                # ASSUMPTION A57: the old one too small: exception 10 with its selector
         r.and_(T4, T8, const(-8), 4)
         bit(T14, NEST, "task_new_link")
         r.cda(TS, T4, 5, sz=1)
@@ -442,7 +442,7 @@ def build(r, port, set_flags):
                 r.reg(SLL, T8, T8, const(TBIT), 4)
                 r.or_(T14, T14, T8, 4)
             for i in range(8):
-                if d == 2:                                          # ASSUMPTION: the upper halves are FFFFh
+                if d == 2:                                          # ASSUMPTION A54: the upper halves are FFFFh
                     r.k(i, -65536)
                 r.ld(i, HS, T0, at + (2 + i) * d, sz=d, risk=True)
             for i in range(6):
@@ -463,7 +463,7 @@ def build(r, port, set_flags):
         r.reg(SRL, T5, T8, const(31), 4)
         r.reg(SRL, T9, T14, const(WIDE), 4)
         r.and_(T5, T5, T9, 4)
-        zero(T5, 1, "task_cr3")                                     # only with paging, and not from 16-bit ones
+        zero(T5, 1, "task_cr3")                                     # ASSUMPTION A58: only with paging, and not from 16-bit ones
         r.wrsr(SYNC, T0)
         r.wrsr(CR3, T3)
         r.label("task_cr3")
@@ -472,7 +472,7 @@ def build(r, port, set_flags):
         r.li(T5, ~0x155)
         r.and_(T8, T8, T5, 4)
         r.wrsr(DATA, T8)                                            # local breakpoints
-        bit(T14, BACK, "task_nt")                                   # NT: 1 with a link, 0 by JMP, as it is by IRET
+        bit(T14, BACK, "task_nt")                                   # NT: 1 with a link, 0 by JMP (ASSUMPTION A55)
         r.k(T5, 0x4000)
         r.or_(T12, T12, T5, 4)
         bit(T14, NEST, "task_nt")
@@ -1038,7 +1038,7 @@ def build(r, port, set_flags):
         r.k(T14, 0)
         r.ld(T14, SS, SP)
         pop()
-        r.li(T5, 0x244500)
+        r.li(T5, 0x244500)                                          # ASSUMPTION A59: neither VIF nor VIP
         if not wide:
             r.zext(T5, T5, 1)
         r.call("image")
@@ -1152,7 +1152,7 @@ def build(r, port, set_flags):
     r.zext(T3, T2, 0)
     r.rdsr(T8, CR4)
     zero(T8, 1, "int_monitor")
-    # A map before that of the ports has a bit for each vector: 0 is the 8086 way
+    # A map before that of the ports has a bit for each vector: 0 is the 8086 way. ASSUMPTION A60
     indexed(T9, 0x57)
     r.and_(T9, T9, const(13), 4)
     other(T9, const(9), "gp")
@@ -1185,7 +1185,7 @@ def build(r, port, set_flags):
     r.or_(T9, T9, T8, 4)
     r.reg(SRL, T10, T8, const(12), 4)
     r.and_(T10, T10, const(3), 4)
-    r.li(T4, ~0x10300)                                              # what changes: TF, RF, and IF or VIF
+    r.li(T4, ~0x10300)                                              # ASSUMPTION A61: TF, RF, and IF or VIF change
     equal(T10, const(3), "int_8086_push")
     r.li(T4, ~(0x10100 | VIF))
     r.k(T5, ~0x200)
