@@ -81,6 +81,7 @@ static void f80(uint8_t *b) {
     else if (k == 4) e = 0, m = rng() >> (1 + rnd(60));
     else if (k == 5) e = edge[rnd(16)];
     else if (k == 6) e = rnd(3) ? 0x3fff : rnd(0x7fff), m = rnd(4) ? m : rng() >> 1;       // unsupported
+    else if (k == 17) e = rnd(60);
     else if (k == 7) e = 0, m |= 1ull << 63;                                                // pseudo-denormal
     else if (k < 17) e = 0x3fff + rnd(9) - 4;
     else if (k < 23) e = 0x3fff + rnd(141) - 70;
@@ -210,9 +211,10 @@ static Ins random_ins(const Env &s, bool err) {
     unsigned k = rnd(100), i = rnd(8);
     if (err && rnd(3)) return make(0xdb, 0xe2);
     if ((s.r[0].m & 0xffff) && (s.r[0].m & 0xffff) < 4 && rnd(3) == 0) return make(0xd9, 0xfa);
-    if (!(s.r[0].e & 0x7fff) && s.r[0].m && rnd(4) == 0) {      // what a denormal is for these is easily missed
-        static const uint8_t t[] = {0xfd, 0xfd, 0xf8, 0xf5, 0xf4, 0xfa, 0xf1, 0xf3};
-        return make(0xd9, t[rnd(8)]);
+    if ((s.r[0].e & 0x7fff) < 60 && s.r[0].m && rnd(3) == 0) {  // what tiny numbers are for these is easily missed
+        static const uint8_t t[] = {0xfd, 0xfd, 0xf8, 0xf5, 0xf4, 0xfa, 0xf1, 0xf3, 0xc0, 0xc0, 0xc0, 0xc0};     // twice the same: a remainder of zero
+        if (s.r[1].m == s.r[0].m && s.r[1].e == s.r[0].e) return make(0xd9, rnd(2) ? 0xf8 : 0xf5);
+        return make(0xd9, t[rnd(12)]);
     }
     if (valid < 3 && rnd(3)) k = rnd(24);                       // keep some registers full
     if (valid > 6 && rnd(3)) k = 60 + rnd(12);
@@ -651,7 +653,8 @@ int main(int argc, char **argv) {
     if (argc > 3) {
         printf("clocks for 24, 53, 64 bits\n");
         table();
-        return 0;
+        fflush(stdout);
+        _exit(0);
     }
     while (done_n < count && bad < 20) {
         reset();

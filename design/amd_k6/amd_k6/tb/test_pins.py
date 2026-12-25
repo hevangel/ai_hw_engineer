@@ -1051,6 +1051,9 @@ rule("ferr.fldcw", "PRM ch. 16: FLDCW unmasks an exception that has been", "movw
 rule("ferr.fldenv", "PRM ch. 16: so does FLDENV", "fninit\n fldz\n fld1\n fdiv %st(1), %st\n fnstenv 0xC20\n movw $0x37B, 0xC20\n fnclex\n fldenv 0xC20\n say $1\n fld1\n say $2\n fnclex", "1 E 2 e", [IGNORE])
 rule("ferr.cancelled", "DS 5.21: FERR# does not follow an FLDCW behind a fault", "movw $h, 13 * 4\n movw $0x37F, 0xC02\n movl $0x3FF, %ebx\n" + ZERO_DIVIDE +
      "fwait\n movw $300, %cx\n 1: loop 1b\n say $1\n" + "imull $3, %ebx, %ebx\n" * 6 + "movl 0x9ED7(%bx), %eax\n fldcw 0xC02\n say $2", "E 1 13", [IGNORE], extra="h: say $13\n done")
+for i, setup in enumerate(("", "flds 0xC02\n fstp %st(0)\n")):
+    rule("ferr.fldcw-fault.%d" % i, "DS 5.21: FERR# does not follow an FLDCW that faults", "movw $h, 13 * 4\n movl $0x037F037F, 0xC02\n" + ZERO_DIVIDE + "fwait\n" + setup + "say $1\n fldcw 0xFFFF\n say $2",
+         "E 1 13", [IGNORE], extra="h: say $13\n done")
 for op in "fnclex", "fninit", "fnstenv 0xD00", "fnsave 0xD00":
     for n in range(4):
         rule("ferr.cleared.%s.%d" % (op.split()[0], n), "DS 5.21: no error is left at the waiting instruction", ZERO_DIVIDE + "%s\n" % op + "nop\n" * n + "fwait\n fld1\n say $1", "1", seeds=2)
@@ -1108,6 +1111,25 @@ for op, load, n in (("fsts", "flds", 4), ("fstl", "fldl", 8), ("fstpt", "fldt", 
     else:                                               # what it writes begins with 7F 03: JNLE +3
         rule("smc." + op, "DS 8.10: a store to code", "fninit\n cmpw %%ax, %%ax\n jmp 1f\n 1: %s t\n t: jmp 3f\n .fill %d, 1, 0x90\n 3: say $1" % (op, n), None, seeds=3, extra="movw $1, %ax",
              check=lambda got, n, m, w: None if 1 not in got[:1] else "ran the old code", limit=0x40)
+# An access that faults only at its end: no byte and no x87 register has changed
+def untouched(got, names, m, w):
+    if got[:1] != [13 << 16 | names["x"]]:
+        return "got %s" % got
+    if m[0xFF00:0x10000] != b"\x5A" * 256:
+        return "memory at the operand has changed"
+    return None if m[0xC20:0xC90] == m[0xCA0:0xD10] else "x87 registers have changed: %s, %s" % (m[0xC20:0xC90].hex(), m[0xCA0:0xD10].hex())
+
+
+for op, size in (("fnstenv", 14), ("data32 fnstenv", 28), ("fnsave", 94), ("data32 fnsave", 108), ("fldenv", 14), ("data32 fldenv", 28), ("frstor", 94), ("data32 frstor", 108),
+                 ("fstpt", 10), ("fldt", 10), ("fbstp", 10), ("fbld", 10), ("fstpl", 8), ("fstl", 8), ("fldl", 8), ("fistpll", 8), ("fildll", 8), ("fsts", 4), ("fadds", 4), ("fnstcw", 2), ("fldcw", 2), ("fnstsw", 2)):
+    for over in sorted({1, max(size - 8, 1), max(size - 4, 1), size - 1, size // 2, 8 if size > 80 else 1, 40 if size > 80 else 1}):
+        rule("fpu.fault.%s.%d" % (op.replace(" ", "-"), over), "PRM: a fault can be repeated", "movw $h, 13 * 4\n movw $0xFF00, %%di\n movw $64, %%cx\n movl $0x5A5A5A5A, %%eax\n cld\n rep stosl\n"
+             "movw $0xB7F, 0xC00\n fninit\n fldcw 0xC00\n fld1\n fldpi\n fldz\n fdivr %%st(1), %%st\n fnsave 0xC20\n frstor 0xC20\n x: %s 0x%x\n say $1" % (op, 0x10000 - size + over), None,
+             extra="h: popw %ax\n movzwl %ax, %eax\n orl $0xD0000, %eax\n outl %eax, $0x80\n fnsave 0xCA0\n done", seeds=1, check=untouched)
+# A load that missed the caches and has let another one pass ends while the unit's window is full
+for n in range(4, 13):
+    rule("fpu.full.%d" % n, "24 operations, a window of eight", "movl %cr0, %eax\n andl $0x9FFFFFFF, %eax\n movl %eax, %cr0\n movl 0xD20, %ebx\n fninit\n fld1\n" + "fcos\n" * n + "fldl src\n movl 0xD20, %ebx\n fstpl 0xD00\n movl 0xD00, %eax\n outl %eax, $0x80\n movl 0xD04, %eax\n outl %eax, $0x80",
+         "0x89ABCDE%X 0x4012345%X" % (n, n), extra=".org 0x9800\n src: .long 0x89ABCDE%X, 0x4012345%X" % (n, n))      # not what the one before has left
 # Data breakpoints look at all bytes of an operand
 for op, a in (("fldl 0xD00", 0xD04), ("fstl 0xD00", 0xD04), ("fldt 0xD00", 0xD08), ("fstpt 0xD00", 0xD08), ("fnstenv 0xD00", 0xD0C), ("fsts 0xD00", 0xD00), ("fldt 0xD00", 0xD00)):
     rule("db.%s.%x" % (op.split()[0], a), "PRM ch. 12", DEBUG + "fninit\n fldz\n" + dr(dr0=a, dr7=bp(0, 3, 0)) + "x: %s\n y: say $1" % op, None, extra=HD,

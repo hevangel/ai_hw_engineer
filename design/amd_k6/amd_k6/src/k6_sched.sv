@@ -528,7 +528,8 @@ module k6_sched
 
     // ---- Floating-point unit ----
     // The oldest operation that it has not got, if it has its operand: that of the load in front of
-    // it. Microcode that reads or writes the unit's registers lets no younger one pass
+    // it. Microcode that reads or writes the unit's registers lets no younger one pass. An operation
+    // behind a fault or a wrong branch may go, too: the unit takes it back when it is cancelled
     vec_t fp_sel;
     always_comb begin
         logic open;
@@ -545,13 +546,13 @@ module k6_sched
             if (open && e[i].fw) begin
                 open      = 1'b0;
                 fp_sel[i] = 1'b1;
-                fp_v      = fp_ready && !dead[i];
+                fp_v      = fp_ready;
                 fp_what     = e[i].op;
-                fp_ip     = q[i / 4].ipc + (q[i / 4].second[3 - i % 4] ? 32'(q[i / 4].ilen0) : 32'd0);
+                fp_ip     = q[i / 4].ipc;                  // never the second one of a group
                 fp_fop    = q[i / 4].emc ? q[i / 4].env.fop : e[i].typ == K_FP ? e[i].op[31:21] :
                     {e[i].op[22], 2'b01, e[i].op[11:4]};
                 if (e[i].typ == K_FP && e[i].op[20]) begin
-                    if (i % 4 == 3 || !have[(i + 1) % N] || e[(i + 1) % N].fault || (l2[(i + 1) % N] && lu2_fault)) fp_v = 1'b0;
+                    if (i % 4 == 3 || !have[(i + 1) % N]) fp_v = 1'b0;
                     fp_data = {l2[(i + 1) % N] ? lu2_data[63:32] : pk[(i + 1) % N] ? lm_data[63:32] : e[(i + 1) % N].hi, val[(i + 1) % N]};
                 end
             end

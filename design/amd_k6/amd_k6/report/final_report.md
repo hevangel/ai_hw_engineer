@@ -1,11 +1,11 @@
 # Verification report: AMD-K6
 
-Interim report of 25 December 2026, for steps 1 to 5 of the
+Interim report of 25 December 2026, for steps 1 to 6 of the
 [plan](../plans/implementation_plan.md): the instruction decoder; the integer core of
 scheduler, units X and Y, branch unit and registers; the caches, TLBs, load and
 store units, store queue and memory control; the bus unit with its pins; and the microcode
 sequencer with its ROM, the special registers, segment limits, real mode, protected mode, tasks and V86 mode;
-events, debugging, system management mode, CPUID and the model-specific registers; and the top module with its pads.
+events, debugging, system management mode, CPUID and the model-specific registers; the floating-point unit; and the top module with its pads.
 Command: `scripts/run_all.sh`.
 
 ## Decoder
@@ -78,7 +78,7 @@ error codes, inner stacks, returns to outer levels, IOPL and the permission map,
 | --- | --- |
 | Random programs, each with its own GDT, LDT, IDT, task state segment, stacks and pages, partly wrong ones, from random levels: segment loads, far transfers, gates, interrupts, returns, ports, flags, descriptor instructions, pages with rights. All of memory at the end, against QEMU 8.2.2 | PASS, 1,000 programs, 118 of them end in shutdown on both; 33 left |
 | Rules that QEMU does not check, from Intel's manuals: limits and types of segments, room on inner stacks, the task state segment's limit, pairs of exceptions, EXT, accessed bits, LAR and LSL of every type | PASS, 428 rules |
-| Cases of `design/i486_reference` that need no x87 | PASS, 304 cases; 5 wait for x87 |
+| Cases of `design/i486_reference` | PASS, 314 cases |
 
 QEMU leaves things out, so the comparison allows some differences, each only in its place: accessed bits of code
 and of stacks from the task state segment, RF and EXT, the RPL that a call gate to conforming code leaves in CS, the error code of a
@@ -130,6 +130,19 @@ written, ten before and ten after the correction of SGDT. One difference of the 
 gaps of the references: Unicorn runs some invalid opcodes, uses an empty DS and looks at the page behind the code first; and the test took a wrong size for BOUND.
 The tests know these cases now, and the affected programs agree. One is a choice of my own: the D bit when the second half of a write faults (A86).
 The planted faults below were not run again after these last corrections of the tests.
+
+## Floating-point unit
+
+| Check | Result |
+| --- | --- |
+| The unit alone against the processor of the test machine (Intel Xeon): random instructions and operands of all formats, all rounding and precision modes, a third with random exception masks, a fifth cancelled. Registers, tags, status and control word, pointers and store data | PASS, @UNIT@ |
+| Whole programs on the core against the same processor, with page faults, INTR that switches the x87 context, CR0.TS, SMI#, unmasked exceptions and wrong branches | PASS, @X87@ |
+| Rules: FERR# and IGNNE# with 18 kinds of waiting instruction and 7 that do not wait, what ends the wait, exceptions 7 and 16, unlisted encodings, formats of the environment, x87 stores to code, breakpoints | PASS, part of the @RULES@ rules above |
+| Clocks | FADD, FMUL, FCOM, FLD, FXCH and FCHS: 2. FDIV and FSQRT: 16, 31 or 36, by precision. The data sheet gives only the first; the others are my own design (A89) |
+
+All results but the transcendental ones have to be equal. For FSIN, FCOS, FPTAN, FSINCOS, F2XM1, FPATAN, FYL2X and FYL2XP1 the
+comparison allows one unit in the last place, which a few percent of them need, and does not look at C1. The host is an Intel processor. A real K6 will differ from it
+in these places, and its documents do not say how.
 
 Lint passes. Yosys synthesizes all units, and the chip without its pads, without latches. On the two cache
 arrays, and on the chip that contains them, its `check` pass does not finish; there `scc` looks
@@ -210,6 +223,17 @@ In step 5d:
   a reason to leave a program out, a fifth of all. Found because the number of programs left out looked too high. The registers after each instruction
   were still compared, but memory at the end was not. It is now, and no difference came up in the seeds below.
 
+In step 6:
+
+- **FSQRT with 24-bit precision** used 52 bits of its operand. If only the rest made the root inexact, PE and directed rounding were wrong. Millions of
+  random instructions missed it; it showed when the operands were chosen near squares and near the largest BCD number.
+- **UE and PE of transcendental functions** followed the computed value. They are set even if the result happens to be exact. The bench had
+  not compared PE there.
+- **Other cycles between the two interrupt acknowledge cycles**, such as a code fetch. This was in step 5d already. Its rules raise INTR when the bus is quiet;
+  the x87 programs raise it at any time, and the bus monitor noticed.
+- **The image of FNSAVE and FRSTOR in 16-bit code** wrapped at 64 Kbytes if a register began exactly there, instead of raising exception 13.
+- While it was written: an x87 instruction without predecode bits raised exception 6; signals of the unit were used before their declaration, which only synthesis rejects.
+
 ## Planted faults
 
 Decoder: 12, all found after tests were added for four. Integer core: 16. One
@@ -262,10 +286,12 @@ between STI and HLT, after which an interrupt could be lost for good; NMI blocke
 CR2, level or LDT after RSM; no exception for MOV DRn, HLT, RDMSR or RDTSC (with TSD) at level 3; one instruction between STI and CLI that is not enough for an interrupt.
 Two faults, wrong memory at the change of SMIACT# and paging during the entry, are found by the random programs only.
 
+@FAULTS@
+
 ## Limits
 
-- INTR, NMI and INIT come in rules only, not in random programs, because their references cannot follow them.
-- FERR# is constant until x87 exists, IGNNE# has no effect, and the test port does nothing yet.
+- NMI and INIT come in rules only, not in random programs, because their references cannot follow them; INTR also in the x87 programs.
+- The test port does nothing yet.
 - The proof does not cover parity. The monitor does not check BREQ while a cycle waits.
 - In random programs other masters do not write to memory. Inquiries that take a line away, followed by a
   change of memory, are tested by rules only.
@@ -278,11 +304,13 @@ Two faults, wrong memory at the change of SMIACT# and paging during the entry, a
 - Never seen in random programs, only in rules: page tables that are in the data cache.
 - QEMU does not check limits and types for data; these have rules only. No random program changes a table while it
   runs, or uses segments with a base, except in rules.
-- x87 and MMX instructions raise exception 7 or 6 until step 6.
+- MMX instructions raise exception 6 until step 7. The random programs of the integer core run with CR0.EM = 1, so that x87 opcodes in them raise exception 7.
+- What F2XM1 and FYL2XP1 do outside of their ranges is not compared (A98), nor is C1 after transcendental functions.
+- Reserved words of the environment, and x87 clocks other than those of the table, are not compared with anything.
 - About a third of the random real mode programs, and a tenth of the others with microcode, end early: at an x87
   opcode, a wild address, or a result that the manuals leave undefined.
 - What ENTER, PUSHA and a far CALL that fault leave below the stack pointer is not compared (A39).
 - Not proven: that the scheduler can never stop. The deadlocks above were found by simulation.
 - Clocks are compared with AMD's three samples only. SCH describes the design
   before production; where it is silent the rule is marked as an assumption (A6 to A8).
-- For x87 and MMX instructions only type and number of the decoded operations are checked.
+- For MMX instructions only type and number of the decoded operations are checked.

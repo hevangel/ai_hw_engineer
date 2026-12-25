@@ -30,12 +30,12 @@ def build(r):
         r.ldf(sub, F2, OS, T6, 8, ip=True)
         r.end()
     r.routine(0xDB, mem=1, ext=7)                                   # FSTP
-    r.cda(OS, T6, 8, sz=2)
+    r.cda(OS, T6, 8, sz=2, asz=4)
     r.stf(FS_LO, F8, OS, T6)
     r.stf(FS_HIP, F2, OS, T6, 8)
     r.end()
     r.routine(0xDF, mem=1, ext=6)                                   # FBSTP
-    r.cda(OS, T6, 8, sz=2)
+    r.cda(OS, T6, 8, sz=2, asz=4)
     r.fp(FI_BST, ip=True, dp=True)
     r.stf(FS_CONV, F8, OS, T6)
     r.stf(FS_CONV, F2, OS, T6, 8)
@@ -101,21 +101,21 @@ def build(r):
                 r.or_(reg, reg, T4, 4)
         n = 4 if wide else 2
         for i in range(7):
-            r.cda(OS, T6, n * i, sz=n)
+            r.cda(OS, T6, n * i, sz=n, asz=4)
         if saves:
-            r.lea(T3, T6, 7 * n)
+            r.lea(T3, T6, 7 * n, asz=4)
             for i in range(8):
                 r.fmem(12, 9, F8, OS, T3, 10 * i)
                 r.fmem(12, 9, F2, OS, T3, 10 * i + 8)
         for i, (reg, _) in enumerate(ENV):
-            r.st(reg, OS, T6, n * i, sz=n, risk=True)
+            r.st(reg, OS, T6, n * i, sz=n, asz=4, risk=True)
 
     def load(wide, pm):
         n = 4 if wide else 2
         for i, (reg, _) in enumerate(ENV):
-            r.ld(reg, OS, T6, n * i, sz=n)
+            r.ld(reg, OS, T6, n * i, sz=n, asz=4)
         if saves:
-            r.lea(T3, T6, 7 * n)
+            r.lea(T3, T6, 7 * n, asz=4)
             for i in range(8):
                 r.fmem(1, 10, F8, OS, T3, 10 * i)
                 r.fmem(1, 10, F2, OS, T3, 10 * i + 8)

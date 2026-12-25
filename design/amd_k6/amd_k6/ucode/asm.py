@@ -238,8 +238,8 @@ class Rom:
     def stf(self, what, size, seg, base, disp=0, risk=True): self.fmem(9, what, size, seg, base, disp, risk)
 
     def fmem(self, typ, data, size, seg, base, disp=0, risk=False):
-        """Kinds 1 LDF, 9 STF, 12 CDA"""
-        self.put(1 << 36 | typ << 32 | seg << 26 | size << 22 | data << 17 | base << 12 | (disp & 255) << 4 | T0,
+        """Kinds 1 LDF, 9 STF, 12 CDA. The base is a complete address, and what follows it does not wrap at 64 Kbytes"""
+        self.put(1 << 36 | typ << 32 | seg << 26 | 2 << 24 | size << 22 | data << 17 | base << 12 | (disp & 255) << 4 | T0,
                  reads=self.names(base), mem=True, store=typ == 9, risk=risk, fp=typ == 9)
 
     def handler(self, label, alternate=False):

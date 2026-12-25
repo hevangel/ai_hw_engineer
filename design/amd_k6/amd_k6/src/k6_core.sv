@@ -115,7 +115,7 @@ module k6_core
     assign settled = !fp_wait && !fp_busy;
     assign fp_hold = fp_ins && (((unmasked || new_cw) && !settled) || (es && (!none_left || (!ne && !ignne))));
     always_ff @(posedge clk) begin
-        ferr <= rst_n && es && (ferr || (fp_ins && settled && none_left && !u_busy && !take && !restart && !start));
+        ferr <= rst_n && es && (ferr || (fp_ins && settled && none_left && !u_busy && !restart && !start));
         new_cw <= rst_n && (new_cw && !settled);
         for (int i = 0; i < 4; i++) if (u_busy && is_ldcw(u_ops[i].op)) new_cw <= rst_n;
     end

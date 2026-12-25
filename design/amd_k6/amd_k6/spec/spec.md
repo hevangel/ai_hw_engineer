@@ -320,7 +320,7 @@ The contract for `src/k6_fpu.sv` and the units inside it, for the x87 part of `s
 How the unit takes back what a wrong branch or a fault cancels is not published (A87). Here an operation enters a window of eight entries.
 It computes as soon as those before it have, writes the registers at once, and leaves the old value in its entry. An entry is free when
 the scheduler has retired it. If the scheduler cancels operations, the unit puts the old values back, one entry per clock, the youngest first.
-FNCLEX, FNINIT, FPTAN, FSINCOS, FXTRACT, FRSTOR's register loads, and FXCH and FLDCW in rare cases, change more than an entry can hold. They start only when the scheduler has retired them.
+FNCLEX, FNINIT, FPTAN, FSINCOS, FXTRACT, FRSTOR's register loads, and FXCH with an empty register, change more than an entry can hold. They start only when the scheduler has retired them.
 
 ### Results
 
@@ -345,6 +345,7 @@ FNCLEX, FNINIT, FPTAN, FSINCOS, FXTRACT, FRSTOR's register loads, and FXCH and F
 | FERR# falls at the instruction that meets the exception, whatever NE and IGNNE# are, and rises when no unmasked exception is left: FNCLEX, FNINIT, FNSAVE, FNSTENV, or FLDCW, FLDENV, FRSTOR that mask or replace it | DS 5.21 |
 | CR0.EM or TS: exception 7 for every x87 instruction; MP and TS: also for WAIT | PRM 9.9.7 |
 | While all exceptions are masked nothing has to wait. Otherwise a waiting instruction stays in the decoder until all older x87 operations have been computed | A91 |
+| An operand of several parts (10 bytes, environment, image of FNSAVE) does not wrap at 64 Kbytes. Every part is checked before memory or a register changes | PRM ch. 5, as for LES |
 | Exception 7 comes before 16, and both before exception 6 of an unlisted encoding | PRM ch. 14, A93 |
 | The environment has four formats, by operand size and mode. Real mode, V86 mode and SMM have linear addresses, the others selectors and offsets | PRM ch. 15, A94 |
 

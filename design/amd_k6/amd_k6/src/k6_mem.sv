@@ -361,7 +361,7 @@ module k6_mem
                 end else if (f_req && !acks) begin
                     job <= J_FLUSH;
                     st  <= SCAN;
-                end else if (s_req && !acks) begin
+                end else if (s_req) begin
                     job   <= alloc ? J_ALLOC : J_STORE;
                     a     <= s_a;
                     be    <= s_be;
@@ -369,7 +369,7 @@ module k6_mem
                     pcd   <= s_pcd;
                     pwt   <= s_pwt;
                     st    <= s_ms ? WRITE : SNOOP;
-                end else if (l_req && (l_ms || !acks)) begin
+                end else if (l_req) begin
                     job   <= J_LOAD;
                     a     <= l_a;
                     be    <= l_be;
