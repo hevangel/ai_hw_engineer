@@ -302,6 +302,49 @@ before it removes it; the event then still waits (A63).
 | RDTSC at all levels, with CR4.TSD = 1 only at level 0 | DS 3, CR4 |
 | CPUID at all levels: the values of "Identification and reset" | ID table 19 |
 
+## Floating-point unit
+
+The contract for `src/k6_fpu.sv` and the units inside it, for the x87 part of `src/k6_sched.sv`, and for `ucode/x87.py`.
+
+### Structure
+
+| Rule | Source |
+| --- | --- |
+| The unit has its own registers and its own commit unit. The scheduler issues x87 operations in order to it over a bus of their own, and needs no result back | SCH, OPT "Floating-Point Unit" |
+| It may report an operation as complete at once, long before it has computed or committed it. The scheduler then retires the operation without changing anything | SCH |
+| One adder, one multiplier, one divide and square root unit; one operation at a time. Two clocks from the operands to the result for the common ones, FADD, FSUB and FMUL among them, and a new one every two clocks | DS 9.1, OPT table 1 |
+| FSIN, FCOS, F2XM1, FPATAN, FYL2X, FYL2XP1, FPREM, FPREM1, FSQRT, FSCALE and FRNDINT are one operation each, so the unit has a sequence control of its own. FPTAN, FSINCOS, FXTRACT, FBLD, FBSTP, the 80-bit loads and stores and all control instructions come from the main ROM | DS table 11 |
+| Loads go through the load unit, stores of single and double numbers are one operation of the store unit, which gets the converted number from the FPU | DS table 11 |
+| x87 instructions need the first short decoder and pair with an integer instruction | DS 2.4 |
+
+How the unit takes back what a wrong branch or a fault cancels is not published (A87). Here an operation enters a window of eight entries.
+It computes as soon as those before it have, writes the registers at once, and leaves the old value in its entry. An entry is free when
+the scheduler has retired it. If the scheduler cancels operations, the unit puts the old values back, one entry per clock, the youngest first.
+
+### Results
+
+| Rule | Source |
+| --- | --- |
+| IEEE 754 results in all four rounding modes; precision control for add, subtract, multiply, divide and square root | DS 3, PRM ch. 15 |
+| Invalid, zero-divide and denormal exceptions, if unmasked, prevent the operation; overflow, underflow and precision come after it. Unmasked overflow and underflow give a result with an exponent moved by 24576, or no store | PRM ch. 16 |
+| Tiny is decided after rounding | PRM ch. 16, A88 |
+| Numbers inside the unit have 68 bits of significand and 17 of exponent. Transcendental results are within one unit in the last place of the host's | A89 |
+| FSIN, FCOS, FPTAN and FSINCOS reduce by a pi of 66 bits; beyond 2^63 they set C2 and change nothing | PRM FSIN, A90 |
+| C1 is cleared by every instruction but the control instructions and FNOP, and set by a rounding up and a stack overflow | `failure_notes/2026-11-29-x87-c1-fprem-nan-condition-codes.md` |
+| Instruction and data pointer and opcode are those of the last instruction that is not a control instruction; the data pointer changes only with a memory operand | PRM ch. 15 |
+| After RESET: control word 0040h, status 0000h, tags 5555h, registers and pointers 0. INIT changes nothing | DS table 26, 7.4 |
+
+### Errors
+
+| Rule | Source |
+| --- | --- |
+| An unmasked exception is reported at the next waiting x87 instruction or WAIT, before that one changes anything or accesses memory. FNINIT, FNCLEX, FNSTCW, FNSTSW, FNSTENV and FNSAVE do not wait | DS 5.27, PRM ch. 16 |
+| CR0.NE = 1: exception 16 | DS 9.1 |
+| CR0.NE = 0: with IGNNE# low the instruction runs; with IGNNE# high it waits for IGNNE#, or for an SMI#, INIT, NMI or INTR, which is taken first | DS 5.27 |
+| FERR# falls at the instruction that meets the exception, whatever NE and IGNNE# are, and rises when no unmasked exception is left: FNCLEX, FNINIT, FNSAVE, FNSTENV, or FLDCW, FLDENV, FRSTOR that mask or replace it | DS 5.21 |
+| CR0.EM or TS: exception 7 for every x87 instruction; MP and TS: also for WAIT | PRM 9.9.7 |
+| While all exceptions are masked nothing has to wait. Otherwise a waiting instruction is complete only when all older x87 operations have been computed | A91 |
+
 ## Bus unit and pins
 
 The contract for `src/k6_biu.sv` and `src/k6_pins.sv`. "Edge" is a rising edge of CLK.
@@ -507,6 +550,12 @@ comparison with QEMU in `tb/test_levels.py`, "segments" `tb/test_segments.py`, "
 | A84 | SMI# after STI that sets IF | Waits for one instruction like INTR. Otherwise it could come between STI and HLT, and an INTR that arrives in SMM would be served before HLT, which then waits for the next one |
 | A85 | Code fetches at a change of SMIACT#, and in Halt and stop grant | None start from the moment the instructions before are complete until the new state holds, so no line comes from the wrong memory |
 | A86 | The D bit of the first page when a write goes over two pages and the second one faults | Set, as the walk for the first page is done by then. No byte is written |
+| A87 | How the FPU takes back operations | As above: old values in a window of eight entries |
+| A88 | Tiny before or after rounding | After rounding, as Intel's x87 units since the 8087; checked against the host |
+| A89 | Clocks and algorithms of everything but the common operations. AMD's documents give none for the K6 | Own: two quotient or root bits per clock, so that precision control shortens FDIV and FSQRT; polynomials and small tables for the transcendental functions |
+| A90 | The pi of the argument reduction | 66 bits, as Intel documents for its units. So all results can be compared with the host |
+| A91 | When an instruction behind one that may raise an unmasked exception is complete | As in the table: precise, and without cost if all exceptions are masked |
+| A92 | A page fault or limit violation of an operand while an x87 exception waits | The x87 exception is reported, not the fault. The operand may have been read already |
 
 ## Not modelled
 
