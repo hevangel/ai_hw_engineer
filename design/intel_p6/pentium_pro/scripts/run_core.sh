@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 # The core against the Unicorn emulator, instruction by instruction: random
 # programs of tb/gen_p6.py and the C programs of tb/bench; micro-op counts
-# and clocks (tb/test_front.py). Then the C programs with single features off.
+# and clocks (tb/test_front.py); every opcode against the reference decoder (tb/tb_decode.sv). Then the C programs with single features off.
 #   PROGRAMS  random programs per operand size and memory model (default 60)
 # Needs python with unicorn 2.1.4 and keystone 0.9.2, and gcc -m32.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p work/prog
+# The decoders against the first, direct description of the micro-ops
+verilator --binary -j 4 -O3 --timing -Wno-fatal -Wno-lint -Wno-style --timescale 1ns/1ps --top-module tb_decode --Mdir work/decode src/p6_pkg.sv src/p6_ucode_pkg.sv \
+    src/p6_xlat.sv src/p6_urom.sv src/p6_fill.sv src/p6_decode.sv tb/p6_flow_ref.sv tb/tb_decode.sv > work/build_decode.log 2>&1
+work/decode/Vtb_decode +n=${DECODE:-100} > work/decode.log || true
+grep "PASS" work/decode.log || { grep -A9 "FAIL" work/decode.log; exit 1; }
 printf '%s\n' "core" "nobp -GBP=0" "dec1 -GDECODERS=1" "inorder -GINORDER=1" "nofwd -GFORWARD=0" "block -GMSHR=1" | JOBS=2 xargs -P 2 -L1 bash scripts/build_core.sh
 # one VARIANT SEED MODE OPTIONS...
 cat > work/one.sh <<'S'

@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Generic synthesis of each finished unit. Fails on latches, loops and undriven nets.
 # p6_core is checked with its units as black boxes, since each has its own run.
-# p6_front takes about six minutes and 6 GB, so at most two run at a time.
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p work

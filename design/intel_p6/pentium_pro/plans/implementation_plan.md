@@ -29,7 +29,7 @@ Each ends with its own test and a commit. Done: 1, 2 (without the formal proofs)
 2. `p6_rat`, `p6_rob`, `p6_rs`: random micro-op streams against a sequential model; formal proofs.
 3. `p6_exec`: ports 0 and 1, then the x87 unit with the P6 latencies.
 4. `p6_mob` with the data cache: random loads and stores against a sequential memory; snoops.
-5. `p6_fetch`, `p6_predec`, `p6_flow` and `p6_front` (decoders and microcode sequencer), `p6_core`. The core runs user-level code in lockstep with Unicorn.
+5. `p6_fetch`, `p6_predec`, `p6_xlat`, `p6_urom`, `p6_fill`, `p6_decode` (decoders and microcode) and `p6_front`, `p6_core`. The core runs user-level code in lockstep with Unicorn.
 6. `p6_mmu`: TLBs, page walks, PAE, MTRRs. System programs and the protection cases.
 7. `p6_l2`, `p6_bus`: L2 and the external bus with phases, snoops and deferred replies.
 8. APIC, machine check, performance counters.

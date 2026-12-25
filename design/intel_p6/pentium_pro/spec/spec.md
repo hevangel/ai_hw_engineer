@@ -96,7 +96,7 @@ The RTL marks each with `ASSUMPTION Pn`.
 | P3 | History is updated at prediction and repaired after a misprediction | Needed for the behaviour of short loops in FOG 3.3 |
 | P4 | Each branch carries the return stack position and top entry, and both are put back after a misprediction | The 16 entries are from FOG 3. How the P6 repairs the stack is not published; with the position alone, a call on a wrong path destroys the return address |
 | P5 | BTB replacement is round robin | Not published |
-| P6 | The micro-op encoding and the microcode are my own | Intel never published them. Micro-op counts follow OPT appendix C |
+| P6 | The micro-op encoding and the microcode are my own. D0 delivers the first line of a sequence at once and one line per clock after it, and D1 and D2 wait until it ends | Intel never published them. Micro-op counts follow OPT appendix C |
 | P7 | A load that meets an older store with an unknown address, unfinished data or a partial overlap waits in the load buffer and is dispatched again. It never runs ahead of an unknown store address | FOG 6.6 (about 3 clocks) and 6.9. Guessing past unknown store addresses came with later cores |
 | P8 | Data cache banks are the four quadwords of a line. A store waits for a load in the same bank | OPT 2.2.1 names banks, not their number |
 | P9 | Overlap of loads and stores is decided on address bits 11-0, so equal offsets in different pages delay a load | FOG 6.9, "bogus" stall |
@@ -110,7 +110,7 @@ The RTL marks each with `ASSUMPTION Pn`.
 
 ## Micro-ops of an instruction
 
-`src/p6_flow.sv` is one table for the decoders and the sequencer. `tb/test_front.py` compares it with OPT
+`src/p6_urom.sv` holds the micro-ops in lines of up to four. D1 and D2 know only its 64 single lines; D0 also reads the further lines of a sequence. `tb/test_front.py` compares it with OPT
 appendix C. It differs from Intel's counts here:
 
 | Instruction | Intel | Here | Reason |

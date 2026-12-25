@@ -1,0 +1,126 @@
+// Finds the microcode line of an instruction, and what kind of branch it is.
+module p6_xlat
+    import p6_pkg::*, p6_ucode_pkg::*;
+(
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  insn_t      x,
+    input  sys_t       sys,
+    /* verilator lint_on UNUSEDSIGNAL */
+    output line_t      l,
+    output logic [9:0] flt,                      // vector for L_FAULT
+    output logic       br, direct,               // a branch; its target is known now
+    output btype_t     bt
+);
+    // Beyond the vectors in flt
+    localparam logic [9:0] V_NOTYET = 10'h100, V_HLT = 10'h200;
+    logic m, z, two, w8, rep;
+    logic [2:0] f;
+    always_comb begin
+        m = x.mem; w8 = !x.op[0]; rep = x.rep != 0; z = x.imm[4:0] == 0;
+        l = L_FAULT; flt = 6; br = 0; direct = 0; bt = BT_COND;
+        f = x.op[7] ? x.rg : x.op[5:3];          // operation of an ALU opcode
+        two = f == 2 || f == 3;                  // needs the carry: ADC, SBB, also RCL, RCR
+        if (x.pf) flt = 14;
+        else if (x.bad) flt = 13;
+        else if (!x.tb) case (x.op) inside
+            [8'h00:8'h3f], [8'h80:8'h83]: if (!x.op[7] && x.op[2:1] == 3) begin
+                if (x.op[5] && x.op[0]) l = x.op[4] ? L_AAA : L_DAA; else flt = V_NOTYET;   // segment registers
+            end else if (!x.op[7] && x.op[2]) l = two ? L_ADCA : L_ALUA;
+            else if (!x.op[7] && x.op[1]) l = m ? (two ? L_ADC_M1 : L_ALU_M1) : two ? L_ADC1 : L_ALU1;
+            else l = m ? (two ? L_ADC_M : f == 7 ? L_CMP_M : L_ALU_M) : two ? L_ADC0 : L_ALU0;
+            [8'h40:8'h4f]: l = L_INCO;
+            [8'h50:8'h57]: l = L_PUSH;
+            [8'h58:8'h5f]: l = x.op[2:0] != 4 ? L_POP : !x.os && sys.ss32 ? L_POPSPX : L_POPSP;
+            8'h60: l = L_PUSHA;
+            // ASSUMPTION P13: a page fault in the middle leaves the registers
+            // already read changed; ESP is not, so that POPA can be repeated
+            8'h61: l = L_POPA;
+            8'h68, 8'h6a: l = L_PUSHI;
+            8'h69, 8'h6b: l = m ? L_IMULI_M : L_IMULI;
+            [8'h70:8'h7f]: begin l = L_JCC; br = 1; direct = 1; end
+            8'h84, 8'h85: l = m ? L_TEST_M : L_TEST;
+            8'h86, 8'h87: l = m ? L_XCHG_M : L_XCHG;
+            8'h88, 8'h89: l = m ? L_ST : L_MOVMR;
+            8'h8a, 8'h8b: l = m ? L_LD : L_MOVRM;
+            8'h8d: if (m) l = x.os && !x.as ? L_LEAX : L_LEA;
+            8'h8f: if (x.rg == 0) l = m ? L_POP_M : x.rm == 4 ? L_POPSPX : L_POP_R;
+            8'h90, 8'hfc, 8'hfd: l = L_NOP;      // the decoder keeps the direction flag
+            [8'h91:8'h97]: l = L_XCHGA;
+            8'h98: l = x.os ? L_CWDE : L_CBW;
+            8'h99: l = L_CDQ;
+            8'h9c: l = L_PUSHF;
+            8'h9e: l = L_SAHF;
+            8'h9f: l = L_LAHF;
+            8'ha0, 8'ha1: l = L_LDA;
+            8'ha2, 8'ha3: l = L_STA;
+            8'ha4, 8'ha5: l = rep ? L_RMOVS : L_MOVS;
+            8'ha6, 8'ha7: l = rep ? L_RCMPS : L_CMPS;
+            8'haa, 8'hab: l = rep ? L_RSTOS : L_STOS;
+            8'hac, 8'had: l = rep ? L_RLODS : L_LODS;
+            8'hae, 8'haf: l = rep ? L_RSCAS : L_SCAS;
+            8'ha8, 8'ha9: l = L_TESTA;
+            [8'hb0:8'hb7]: l = L_MOVB;
+            [8'hb8:8'hbf]: l = L_MOVV;
+            8'hc0, 8'hc1, 8'hd0, 8'hd1: if (!x.op[4] && z) l = m ? (two ? L_RCZ_M : L_SHZ_M) : two ? L_RCZ : L_SHZ;
+                else l = m ? (two ? L_RCI_M : L_SHI_M) : two ? L_RCI : L_SHI;
+            8'hd2, 8'hd3: l = m ? (two ? L_RCC_M : L_SHC_M) : two ? L_RCC : L_SHC;
+            8'hc2, 8'hc3: begin l = x.op[0] ? L_RET : L_RETI; br = 1; bt = BT_RET; end
+            8'hc6, 8'hc7: if (x.rg == 0) l = m ? L_STI : L_MOVI;
+            8'hc8: l = sys.ss32 ? L_ENTER : L_ENTER16;
+            8'hc9: l = L_LEAVE;
+            8'hcc: flt = 3;
+            8'hcd: flt = {2'b0, x.imm[7:0]};
+            8'hd4: l = L_AAM;
+            8'hd5: l = L_AAD;
+            8'hd7: l = L_XLAT;
+            8'he0: begin l = L_LOOPNE; br = 1; direct = 1; end
+            8'he1: begin l = L_LOOPE; br = 1; direct = 1; end
+            8'he2: begin l = L_LOOP; br = 1; direct = 1; end
+            8'he3: begin l = L_JCXZ; br = 1; direct = 1; end
+            8'he8: begin l = L_CALL; br = 1; direct = 1; bt = BT_CALL; end
+            8'he9, 8'heb: begin l = L_JMP; br = 1; direct = 1; bt = BT_JUMP; end
+            8'hf4: flt = V_HLT;
+            8'hf5: l = L_CMC;
+            8'hf8: l = L_CLC;
+            8'hf9: l = L_STC;
+            8'hf6, 8'hf7: case (x.rg)
+                0, 1: l = m ? L_TEST_M : L_TEST;
+                2: l = m ? L_NOT_M : L_NOT;
+                3: l = m ? L_NEG_M : L_NEG;
+                4, 5: l = w8 ? (m ? L_MUL8_M : L_MUL8) : m ? L_MUL_M : L_MUL;
+                default: l = w8 ? (m ? L_DIV8_M : L_DIV8) : m ? L_DIV_M : L_DIV;
+            endcase
+            8'hfe, 8'hff: if (x.rg[2:1] == 0) l = m ? L_INC_M : L_INC;
+            else if (!w8) case (x.rg)
+                2: begin l = m ? L_CALL_M : x.rm == 4 ? L_CALL_SP : L_CALL_R; br = 1; bt = BT_CALL; end
+                4: begin l = m ? L_JIND_M : L_JIND; br = 1; bt = BT_JUMP; end
+                6: l = m ? L_PUSH_M : L_PUSH_R;
+                7: ;
+                default: flt = V_NOTYET;
+            endcase
+            8'hd6, 8'hf1: ;
+            default: flt = V_NOTYET;
+        endcase else case (x.op) inside
+            8'h08, 8'h09, [8'h18:8'h1f]: l = L_NOP;   // INVD, WBINVD, reserved NOPs, also the long NOP 1F
+            8'h0b, 8'hff: ;
+            [8'h40:8'h4f]: l = m ? L_CMOV_M : L_CMOV;
+            [8'h80:8'h8f]: begin l = L_JCC; br = 1; direct = 1; end
+            [8'h90:8'h9f]: l = m ? L_SET_M : L_SET;
+            8'ha3, 8'hab, 8'hb3, 8'hbb: l = !m ? L_BT : x.op[4:3] == 0 ? (x.os ? L_BT32 : L_BT16) : x.os ? L_BT32W : L_BT16W;
+            8'hba: if (x.rg[2]) l = !m ? L_BTI : x.rg[1:0] == 0 ? L_BTI_M : L_BTIW_M;
+            8'ha4: l = m ? (z ? L_SHLDZ_M : L_SHLDI_M) : z ? L_SHLDZ : L_SHLDI;
+            8'hac: l = m ? (z ? L_SHRDZ_M : L_SHRDI_M) : z ? L_SHRDZ : L_SHRDI;
+            8'ha5: l = m ? L_SHLDC_M : L_SHLDC;
+            8'had: l = m ? L_SHRDC_M : L_SHRDC;
+            8'haf: l = m ? L_IMUL_M : L_IMUL;
+            8'hb0, 8'hb1: l = m ? L_CX_M : x.rm == 0 ? L_CXA : L_CX;
+            8'hb6, 8'hb7: l = m ? L_ZXM : L_ZXR;
+            8'hbe, 8'hbf: l = m ? L_SXM : x.op[0] ? L_SX16 : L_SX8;
+            8'hbc, 8'hbd: l = m ? L_BSF_M : L_BSF;
+            8'hc0, 8'hc1: l = m ? L_XADD_M : L_XADD;
+            8'hc7: if (x.rg == 1 && m) l = L_CX8;
+            [8'hc8:8'hcf]: l = L_BSWAP;
+            default: flt = V_NOTYET;
+        endcase
+    end
+endmodule

@@ -16,6 +16,30 @@ missing. An instruction that needs them stops the core and reports it.
 `scripts/run_all.sh` repeats them. Every unit is lint-clean with `-Wall` and passes generic synthesis.
 Size and clock rate have not been measured.
 
+## Decoder size
+
+The first decoder described the micro-ops of each instruction directly, once for D0, D1, D2 and the sequencer. Now a translator
+(`p6_xlat`) finds a line in a microcode memory (`p6_urom`), and `p6_fill` puts registers, sizes and constants in. D0 delivers the
+lines of long sequences too, so the sequencer needs no table of its own.
+
+| | Before | Now |
+|---|---|---|
+| D0, gates | 37,496 | 7,849 |
+| D1 and D2, gates each | 9,331 | 2,874 |
+| Sequencer, gates | 28,712 | none, part of D0 |
+| Decoders together | 84,871 | 13,597 |
+| Longest path of D1, gates | 59 | 35 |
+| `p6_front`, generic cells of `run_synth.sh` | 1.08 million | 19,058 |
+| Synthesis of `p6_front` | 6 minutes | 2 seconds |
+
+Gates are two-input gates and multiplexers after optimization with ABC. The path was measured in a run that keeps the depth
+(D1 has 3,459 gates there). Clocks of the C programs did not change. Instructions of more than four micro-ops start one clock
+earlier: CMPSB with three NOPs takes 4.1 clocks instead of 5, PUSHAD and POPAD 11 instead of 12.
+
+`tb/tb_decode.sv` compares both decoders over every opcode, register field and operand form with random values:
+6.5 million instructions, 11.4 million micro-ops, all equal, and every line is used. The old decoder is kept for this as `tb/p6_flow_ref.sv`.
+This shows that nothing changed; that the micro-ops are right is shown by the programs compared with Unicorn.
+
 ## Speed of compiled programs
 
 Clocks for the same C programs (`tb/bench/bench.c`, gcc -O2 for the Pentium instruction set) on three processors of this
@@ -71,7 +95,8 @@ clocks, which leaves two clocks for the other micro-ops of a DIV to reach Intel'
 ## Deliberate errors
 
 All of these were caught in the end: 21 in the engine and predictor, 25 in the memory order buffer, 20 in the integer units,
-32 in the front end and core.
+32 in the front end and core,
+25 in the new decoder and front end.
 Errors that escaped at first led to stronger tests or to the removal of logic that did nothing.
 
 In the front end they also led to a flaw in the design. The return stack repaired only its position after a misprediction,
@@ -81,8 +106,8 @@ Both are corrected and tested.
 ## Known limits
 
 - No formal proofs yet.
-- The decoder tables are large: `p6_front` has about a million cells after generic synthesis, before any optimization, and its
-  synthesis takes six minutes. A real microcode memory would be smaller.
+- `p6_front` still has the longest path measured, 63 gates in one clock: decoder, branch correction and queue. The other units have not
+  been measured. The real P6 spreads decoding over more than one pipeline stage; that would raise the cost of a misprediction.
 - Code that was changed in the data cache is not seen by the instruction cache. This comes with the L2 cache and the bus (step 7).
 - Unicorn 2.1.4 computes wrong SF and PF for a locked NEG and rejects F6 /1; the bench runs the first without its prefix,
   and the second is not tested.

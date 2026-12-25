@@ -8,6 +8,7 @@
 | Integer units | One million operations of all kinds and sizes | The x86 processor the test runs on (`tb/alu_vectors.c`) |
 | Instructions | Random 16- and 32-bit programs, registers and flags after every instruction; jumps into the middle of instructions | Unicorn |
 | Decoders | Micro-ops per instruction | OPT appendix C |
+| Decoders | Every opcode, register field and operand form (`tb/tb_decode.sv`) | The first decoder, `tb/p6_flow_ref.sv` |
 | x87 | Recorded processor vectors and random programs | Intel processor, Unicorn |
 | System | Directed programs and the shared protection cases | V3 |
 | New instructions, PAE, MTRR, machine check | Directed programs | V2, V3 |

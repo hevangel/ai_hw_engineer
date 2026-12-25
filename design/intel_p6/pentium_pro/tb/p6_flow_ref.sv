@@ -1,3 +1,7 @@
+// Reference for p6_decode: the first decoder, which describes the micro-ops of
+// each instruction directly. It was compared with a processor model instruction
+// by instruction, but is six times larger.
+//
 // The micro-ops of an instruction. One table serves the three decoders and
 // the microcode sequencer; N is the number of micro-ops an instance delivers
 // (4 for decoder D0, 1 for D1 and D2). The sequencer takes three at a time,
@@ -8,7 +12,7 @@
 // register or a flag. A branch is the last micro-op, except the exits of
 // repeated string instructions.
 /* verilator lint_off SIMILARNAME */
-module p6_flow
+module p6_flow_ref
     import p6_pkg::*;
 #(parameter int N = 4) (
     /* verilator lint_off UNUSEDSIGNAL */
@@ -26,7 +30,6 @@ module p6_flow
     output logic [31:0]    tgt                   // offset in the segment
 );
     localparam logic [4:0] EAX = 0, ECX = 1, EDX = 2, EBX = 3, ESP = 4, EBP = 5, ESI = 6, EDI = 7;
-    /* verilator no_inline_module */
     // Vectors in imm[7:0] of a faulting micro-op
     localparam logic [31:0] V_NOTYET = 32'h100, V_HLT = 32'h200;
 

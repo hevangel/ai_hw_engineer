@@ -115,6 +115,11 @@ check("mispredictions added by returns behind mispredicted branches", b - a, -60
 run("zero", "mov eax, 0x55555555; xor eax, 0x12345600; mov al, 5; add edx, eax; mov eax, 0x55555555; sub eax, 0x12345600; mov al, 7; add edx, eax")
 for i in range(4):                                # the direction flag after a misprediction, for each decoder
     mispredictions(f"df{i}", rnd + "cld; test eax, 0x10000; " + "nop; " * i + "std; jz s; inc edx; s: push eax; lodsb; pop eax")
+# The exit of a repeated instruction leaves the sequencer in a later pass; ENTER counts its levels in passes
+for lv in (0, 1, 3):
+    run(f"enter{lv}", "mov ebp, esp; push 1; push 2; push 3; " + "mov ecx, 5; mov edi, ebx; rep stosb; enter 8, %d; mov eax, [ebp-4]; mov esp, ebp; pop ebp; " % lv * 4)
+# D1 and D2 wait for the last line of a sequence: CMPSB is 4 + 1 micro-ops, the NOP goes with the next clock
+check("clocks for 4 groups of CMPSB and NOP: two lines, then the NOP", clocks("lines", "; ".join(["cmpsb; nop"] * 4)), 11.5, 12.5)
 r = run("deep", "mov ecx, 100; l: call f0; dec ecx; jnz l; jmp e; " + "".join(f"f{i}: call f{i + 1}; inc edx; ret; " for i in range(14)) + "f14: ret; e:")
 check("mispredictions of 100 passes of 15 nested routines, 16 return stack entries", int(r.split(" mispredicted")[0].split()[-1]), 0, 20)
 # ... and the 15 returns behind a mispredicted branch in the innermost routine

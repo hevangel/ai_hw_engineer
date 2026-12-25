@@ -2,7 +2,7 @@
 // three decoders with the 4-1-1 rule, the microcode sequencer, the static
 // branch rules and the queue of six micro-ops (OPT 2.2, FOG 6.3).
 module p6_front
-    import p6_pkg::*;
+    import p6_pkg::*, p6_ucode_pkg::*;
 #(parameter int DECODERS = 3) (
     input  logic          clk, rst_n,
     input  sys_t          sys,
@@ -27,29 +27,35 @@ module p6_front
     uop_t  uq [UQ], uqn [UQ]; logic [2:0] un, unn;
     logic  df;
 
-    // Decoders
+    // Decoders. D0 is the microcode sequencer too: an instruction of more than
+    // one line stays in place 0 until its last line has gone out
     uop_t [3:0] u0; uop_t [0:0] u1, u2;
-    logic [2:0][4:0] n; logic [2:0] more, br, dir; btype_t [2:0] bt; logic [2:0][31:0] tgt;
+    logic [2:1] one; logic [2:0] br, dir; btype_t [2:0] bt; logic [2:0][31:0] tl; logic [2:0] tl_ok; logic [2:0] n0; logic more, pass; line_t next;
+    logic ms_v; line_t ms_l; logic [5:0] ms_it;
     // CLD and STD act here: the flag as each decoder sees it, and after them
     logic [3:0] dfs;
     assign dfs[0] = df;
     for (genvar g = 0; g < 3; g++) begin : g_df
         assign dfs[g+1] = !iq[g].tb && !iq[g].pf && iq[g].op[7:1] == 7'h7e ? iq[g].op[0] : dfs[g];
     end
-    p6_flow #(.N(4)) d0 (.x(iq[0]), .it(6'd0), .skip(5'd0), .sys, .df(dfs[0]), .u(u0), .n(n[0]), .more(more[0]), .br(br[0]), .direct(dir[0]), .bt(bt[0]), .tgt(tgt[0]));
-    p6_flow #(.N(1)) d1 (.x(iq[1]), .it(6'd0), .skip(5'd0), .sys, .df(dfs[1]), .u(u1), .n(n[1]), .more(more[1]), .br(br[1]), .direct(dir[1]), .bt(bt[1]), .tgt(tgt[1]));
-    p6_flow #(.N(1)) d2 (.x(iq[2]), .it(6'd0), .skip(5'd0), .sys, .df(dfs[2]), .u(u2), .n(n[2]), .more(more[2]), .br(br[2]), .direct(dir[2]), .bt(bt[2]), .tgt(tgt[2]));
+    /* verilator lint_off PINCONNECTEMPTY */
+    p6_decode #(.N(4)) d0 (.x(iq[0]), .sys, .df(dfs[0]), .df_n(dfs[1]), .go_on(ms_v), .line(ms_l), .it(ms_it), .u(u0), .one(), .n(n0), .more, .pass, .next,
+        .br(br[0]), .direct(dir[0]), .bt(bt[0]), .tl(tl[0]), .tl_ok(tl_ok[0]));
+    // Only string instructions and PUSHF look at the flag before them
+    p6_decode #(.N(1)) d1 (.x(iq[1]), .sys, .df(1'b0), .df_n(dfs[2]), .go_on(1'b0), .line(L_FAULT), .it(6'd0), .u(u1), .one(one[1]), .n(), .more(), .pass(), .next(),
+        .br(br[1]), .direct(dir[1]), .bt(bt[1]), .tl(tl[1]), .tl_ok(tl_ok[1]));
+    p6_decode #(.N(1)) d2 (.x(iq[2]), .sys, .df(1'b0), .df_n(dfs[3]), .go_on(1'b0), .line(L_FAULT), .it(6'd0), .u(u2), .one(one[2]), .n(), .more(), .pass(), .next(),
+        .br(br[2]), .direct(dir[2]), .bt(bt[2]), .tl(tl[2]), .tl_ok(tl_ok[2]));
+    /* verilator lint_on PINCONNECTEMPTY */
 
     // Branch direction and the return stack position after the instruction
     logic [2:0] taken, redir; logic [2:0][31:0] rla; rsp_t [2:0] rsp;
     always_comb for (int i = 0; i < 3; i++) begin
-        logic [31:0] tl;
-        tl = sys.base[1] + tgt[i];
         taken[i] = 0; redir[i] = 0; rla[i] = iq[i].nla; rsp[i] = iq[i].rsp;
         if (br[i]) begin
-            // Static rule (OPT 2.2.3.1): backward taken, forward not taken
-            taken[i] = iq[i].hit || (dir[i] && !iq[i].known && (bt[i] != BT_COND || tl <= iq[i].la));
-            if (dir[i] && taken[i] && !(iq[i].hit && iq[i].tgt == tl)) begin redir[i] = 1; rla[i] = tl; end
+            // Static rule (OPT 2.2.3.1): backward taken, forward not taken, by the sign of the distance
+            taken[i] = iq[i].hit || (dir[i] && !iq[i].known && (bt[i] != BT_COND || iq[i].imm[31]));
+            if (dir[i] && taken[i] && !(iq[i].hit && tl_ok[i])) begin redir[i] = 1; rla[i] = tl[i]; end
             if (!iq[i].hit && bt[i] == BT_CALL) begin
                 // Restarting the fetch unit is also what puts the address on the stack
                 rsp[i] = '{v: 1'b1, sp: iq[i].rsp.sp + 4'd1, top: iq[i].nla}; redir[i] = 1;
@@ -58,52 +64,47 @@ module p6_front
         end else redir[i] = iq[i].hit;           // the predictor took something else for a jump
     end
 
-    // Microcode sequencer. The exits of repeated string instructions are predicted
-    // not taken, and no other conditional branch comes from here
-    logic ms_v; insn_t ms_x; logic ms_df; rsp_t ms_rsp; logic [5:0] ms_it; logic [4:0] ms_at;
-    uop_t [2:0] mu; logic [4:0] mn; logic mmore;
-    /* verilator lint_off PINCONNECTEMPTY */
-    p6_flow #(.N(3)) ms (.x(ms_x), .it(ms_it), .skip(ms_at), .sys, .df(ms_df), .u(mu), .n(mn), .more(mmore), .br(), .direct(), .bt(), .tgt());
-    /* verilator lint_on PINCONNECTEMPTY */
-
-    logic [1:0] eat; logic start; logic [1:0] mt;
+    // What goes out: a whole line of D0, then one micro-op each of D1 and D2
+    logic [2:0] ok;                              // the decoder delivers
+    logic [1:0] eat; logic hold;                 // instructions that leave; the first one stays for its next line
+    uop_t [5:0] out; logic [2:0] on;
+    logic [2:0] left, free, stay;
     always_comb begin
-        logic [2:0] free;
-        logic go_on;
-        int k;
-        dgo = 0; dgo_la = 0; dgo_rsp = '0;
-        for (int i = 0; i < UQ; i++) uqn[i] = i + 32'(q_pop) < UQ ? uq[3'(i) + 3'(q_pop)] : uq[i];
-        k = 32'(un) - 32'(q_pop);
-        free = 3'(UQ - k);
-        eat = 0; start = 0; mt = 0; go_on = 1;
-        if (ms_v) begin
-            for (int i = 0; i < 3; i++) if (i < 32'(free) && 5'(i) + ms_at < mn) begin
-                uqn[k] = mu[i]; uqn[k].rsp = ms_rsp; k = k + 1; mt = 2'(i + 1);
-            end
-        end else for (int i = 0; i < DECODERS; i++) begin
-            // One micro-op and at most seven bytes for D1 and D2 (OPT 2.2)
-            if (3'(i) >= in_ || (i != 0 && (more[i] || n[i] != 1 || iq[i].len > 7))) go_on = 0;
-            if (i == 0 && go_on && (more[0] || n[0] > 4)) start = 1;
-            else if (go_on && 5'(free) < n[i]) go_on = 0;
-            if (go_on) begin
-                if (!start) begin
-                    for (int j = 0; j < 4; j++) if (5'(j) < n[i]) begin
-                        uqn[k] = i == 0 ? u0[j] : i == 1 ? u1[0] : u2[0];
-                        uqn[k].ptaken = taken[i]; uqn[k].rsp = rsp[i]; k = k + 1;
-                    end
-                    free = free - n[i][2:0];
-                end
-                eat = 2'(i + 1);
-                if (redir[i]) begin dgo = 1; dgo_la = rla[i]; dgo_rsp = rsp[i]; end
-                if (redir[i] || start || n[i] == 0) go_on = 0;
-            end
+        left = un - 3'(q_pop);
+        free = 3'(UQ) - left;
+        ok[0] = in_ != 0 && free >= n0;
+        // One micro-op and at most seven bytes for D1 and D2 (OPT 2.2). They wait for a sequence
+        ok[1] = ok[0] && !more && !ms_v && !redir[0] && DECODERS > 1 && in_ > 1 && one[1] && iq[1].len <= 7 && free > n0;
+        ok[2] = ok[1] && !redir[1] && DECODERS > 2 && in_ > 2 && one[2] && iq[2].len <= 7 && free > n0 + 3'd1;
+        hold = ok[0] && more;
+        eat = ok[2] ? 2'd3 : ok[1] ? 2'd2 : {1'b0, ok[0] && !more};
+        on = ok[0] ? n0 + 3'(ok[1]) + 3'(ok[2]) : 3'd0;
+        dgo = 1; dgo_la = rla[0]; dgo_rsp = rsp[0];
+        if (ok[0] && redir[0]) ;                 // also with the second line of an indirect call, which does no harm
+        else if (ok[1] && redir[1]) begin dgo_la = rla[1]; dgo_rsp = rsp[1]; end
+        else if (ok[2] && redir[2]) begin dgo_la = rla[2]; dgo_rsp = rsp[2]; end
+        else dgo = 0;
+
+        for (int i = 0; i < 6; i++) begin
+            // Place i holds D0 below n0, then D1, then D2
+            if (i < 4 && 3'(i) < n0) begin out[i] = u0[2'(i)]; out[i].ptaken = taken[0]; out[i].rsp = rsp[0]; end
+            else if (3'(i) == n0) begin out[i] = u1[0]; out[i].ptaken = taken[1]; out[i].rsp = rsp[1]; end
+            else begin out[i] = u2[0]; out[i].ptaken = taken[2]; out[i].rsp = rsp[2]; end
         end
-        unn = 3'(k);
+        for (int i = 0; i < UQ; i++) begin
+            uqn[i] = uq[i];
+            for (int p = 1; p < 4; p++) begin if (q_pop == 2'(p) && i + p < UQ) uqn[i] = uq[i + p]; end
+            for (int l = 0; l <= i; l++) if (left == 3'(l)) uqn[i] = out[i - l];
+        end
+        unn = left + on;
         // Instruction buffer
-        for (int i = 0; i < IQ; i++) iqn[i] = i + 32'(eat) < IQ ? iq[3'(i) + 3'(eat)] : iq[i];
-        k = 32'(in_) - 32'(eat);
-        for (int i = 0; i < 3; i++) if (i < 32'(x_n)) begin iqn[k] = x[i]; k = k + 1; end
-        inn = dgo ? 3'd0 : 3'(k);
+        stay = in_ - 3'(eat);
+        for (int i = 0; i < IQ; i++) begin
+            iqn[i] = iq[i];
+            for (int p = 1; p < 4; p++) begin if (eat == 2'(p) && i + p < IQ) iqn[i] = iq[i + p]; end
+            for (int p = 0; p < 3 && p <= i; p++) if (stay == 3'(i - p)) iqn[i] = x[p];
+        end
+        inn = dgo ? {2'b0, hold} : stay + 3'(x_n);
         for (int i = 0; i < 3; i++) q[i] = uq[i];
         q_n = un > 3 ? 2'd3 : un[1:0];
     end
@@ -112,18 +113,13 @@ module p6_front
 
     always_ff @(posedge clk) begin
         uq <= uqn; un <= unn; iq <= iqn; in_ <= inn;
-        if (!ms_v) df <= dfs[eat];               // it goes along with every micro-op
-        if (start) begin
-            ms_v <= 1; ms_x <= iq[0]; ms_df <= df; ms_it <= 0; ms_at <= 0; ms_rsp <= rsp[0];
-        end else if (ms_v) begin
-            ms_at <= ms_at + 5'(mt);
-            if (ms_at + 5'(mt) == mn) begin
-                ms_at <= 0;
-                // A repeated string instruction goes on until its exit branch is taken
-                if (mmore) ms_it <= &ms_it ? ms_it : ms_it + 6'd1; else ms_v <= 0;
-            end
+        df <= dfs[eat];                          // it goes along with every micro-op
+        if (ok[0]) begin
+            ms_v <= more; ms_l <= next;
+            // The level of ENTER needs five bits; a repeated instruction needs none
+            ms_it <= !more ? 6'd0 : ms_it + 6'(pass);
         end
-        if (go) begin un <= 0; in_ <= 0; ms_v <= 0; df <= go_df; end
-        if (!rst_n) begin un <= 0; in_ <= 0; ms_v <= 0; df <= 0; end
+        if (go) begin un <= 0; in_ <= 0; ms_v <= 0; ms_it <= 0; df <= go_df; end
+        if (!rst_n) begin un <= 0; in_ <= 0; ms_v <= 0; ms_it <= 0; df <= 0; end
     end
 endmodule
