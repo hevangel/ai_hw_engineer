@@ -893,6 +893,8 @@ rule("shutdown.after-ss", "DS 5.44", "movw $h, 8\n" + (DOWN % 0x40).replace(" x:
      extra=SHORT % 11 + "h: popw %ax\n movzwl %ax, %eax\n outl %eax, $0x80\n done")
 rule("io-trap.wrap", "DS 10.7: 16-bit registers", "movw $0x40, %dx\n movl $0x2FFFF, %edi\n x: insb\n say %edi", "S 0x2FFFF s 0x20000", [("smi", "r", 0x40, 0, 4)],
      latency=(8, 12), smm=MAP + "movl 0x04(%ebx), %eax\n outl %eax, $0x80\n rsm\n")
+rule("io-trap.wrap32", "DS 10.7: 32-bit registers", "movw $0x40, %dx\n movl $0xFFFF, %edi\n x: addr32 insb\n say %edi", "S 0xFFFF s 0x10000", [("smi", "r", 0x40, 0, 4)],
+     latency=(8, 12), smm=MAP + "movl 0x04(%ebx), %eax\n outl %eax, $0x80\n rsm\n")
 pm("rsm.level", "A73", GO32 + "hlt\n", None, pins=[("smi", 20, 4)], limit=0x600, check=lambda got, n, m, w: None if got[:3] == ["S", "s", 13 << 16] else "got %s" % got[:4])
 pm("rsm.ldt", "DS table 34", GO32 + "movw $7, %ax\n lsl %eax, %ebx\n say %ebx\n", "S s 0xFF", pins=[("smi", 20, 4)],
    smm=MAP + "movl $((ldt - vectors) + 8) * 0x10000 + 7, 0x6C(%ebx)\n rsm\n")
@@ -977,6 +979,9 @@ debug("code.other-kinds", "DS table 41", dr(dr0="x", dr1="x", dr2="x", dr7=bp(0,
 debug("sticky", "DS 11.5: the processor never clears DR6", "movl $0x4008, %eax\n movl %eax, %dr6\n" + dr(dr0=0xC00, dr7=bp(0, 1, 1)) + "movb %al, 0xC00\n y: nop", "1:y 0x4009")
 debug("fault-after-data", "GUIDE table 8: no trap for an instruction that faults", dr(dr0=0xC00, dr7=bp(0, 3, 2)) +
       "movw $h, 13 * 4\n movw $0xC00, %si\n movw $0xFFFF, %di\n cld\n x: movsw\n y: nop\n nop", "0x6D", extra="h: say $0x6D\n popw %ax\n popw %bx\n pushw %bx\n pushw $y\n iretw")
+debug("fault-after-data-group", "GUIDE table 8", "movl $0x10000, 0xC00\n movw $0, 0xC04\n" + dr(dr0=0xC00, dr7=bp(0, 3, 2)) +
+      "movw $h, 13 * 4\n x: ljmpl *0xC00\n y: nop\n nop", "0x6D", extra="h: say $0x6D\n popw %ax\n popw %bx\n pushw %bx\n pushw $y\n iretw")
+debug("tf.fault", "GUIDE table 8", "movw $h, 6 * 4\n pushw $0x100\n popfw\n x: ud2\n y: nop\n nop", "0x66", extra="h: say $0x66\n popw %ax\n popw %bx\n popw %cx\n pushw $0\n pushw %bx\n pushw $y\n iretw")
 debug("rf", "PRM 11.3.1.1", "movw $h1, 4\n" + dr(dr0="x", dr7=1) + "movw $2, %cx\n 1: nop\n x: incw %bx\n loop 1b", "1 1", extra="""
 h1: say $1
     popw %ax
