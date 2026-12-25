@@ -310,14 +310,14 @@ def console_tests() -> list[tuple[str, dict[int, int], int, dict, bytes, bytes]]
     words = {
         0o200: 0o7200,                 # CLA
         0o201: 0o1061,                 # TAD 061 ('H')
-        0o202: iot(4, 1),              # TSF
-        0o203: 0o5202,                 # JMP .-1
-        0o204: iot(4, 6),              # TLS
+        0o202: iot(4, 6),              # TLS (the flag is clear at power-on: print, then wait)
+        0o203: iot(4, 1),              # TSF
+        0o204: 0o5203,                 # JMP .-1
         0o205: 0o7200,                 # CLA
         0o206: 0o1062,                 # TAD 062 ('I')
-        0o207: iot(4, 1),
-        0o210: 0o5207,
-        0o211: iot(4, 6),
+        0o207: iot(4, 6),
+        0o210: iot(4, 1),
+        0o211: 0o5210,
         0o212: 0o7402,
         0o061: ord("H"),
         0o062: ord("I"),
@@ -331,9 +331,9 @@ def console_tests() -> list[tuple[str, dict[int, int], int, dict, bytes, bytes]]
         0o202: iot(3, 6),              # KRB
         0o203: 0o3020,                 # DCA 020
         0o204: 0o1020,                 # TAD 020
-        0o205: iot(4, 1),              # TSF
-        0o206: 0o5205,
-        0o207: iot(4, 6),              # TLS
+        0o205: iot(4, 6),              # TLS
+        0o206: iot(4, 1),              # TSF
+        0o207: 0o5206,
         0o210: 0o7402,
     }
     tests.append(("console_echo", words, 0o200, {"kind": "io", "kb": b"Z"}, b"Z", b""))

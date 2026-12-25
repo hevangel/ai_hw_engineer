@@ -112,6 +112,20 @@ module pdp1_datapath (
   endgenerate
   /* verilator lint_on UNOPTFLAT */
 
+  // Y as the shift network and the D mux see it. Y -> D -> ALU -> Y is broken
+  // by destination code 2 (Y = the A latch), which every microinstruction
+  // that selects D_Y or D_SHF uses (scripts/run_formal.py checks the source).
+  // The formal netlist needs the structural loop cut, as in amd_am2901.
+`ifdef FORMAL
+  (* anyseq *) logic [17:0] y_loop;
+  always_comb assume (y_loop == y_bus[17:0]);
+`else
+  /* verilator lint_off UNOPTFLAT */
+  logic [17:0] y_loop;
+  /* verilator lint_on UNOPTFLAT */
+  assign y_loop = y_bus[17:0];
+`endif
+
   assign y_o = y_bus;
   assign shf_o = shf_value;
   assign d_o = d_eff;
@@ -133,7 +147,7 @@ module pdp1_datapath (
       D_IMMB:    d_value = {2'd0, pc_i[15:12], uc_i.imm[11:0]};
       D_TW:      d_value = tw_i;
       D_SS:      d_value = {12'd0, ss_i};
-      D_Y:       d_value = y_bus[17:0];
+      D_Y:       d_value = y_loop;
       D_SHF:     d_value = shf_value;
       D_IMM:     d_value = uc_i.imm;
       D_STATUS:  d_value = status_i;
@@ -148,7 +162,7 @@ module pdp1_datapath (
   // 18-bit one-place shift network. Its input is the A-port value, which the
   // slices present on Y exactly when the destination field is 2; gating on the
   // same code is what keeps Y -> shift -> D -> ALU -> Y from being a loop.
-  assign shf_input = (uc_i.dest == DEST_RAM_Y_A) ? y_bus[17:0] : 18'd0;
+  assign shf_input = (uc_i.dest == DEST_RAM_Y_A) ? y_loop : 18'd0;
 
   // FILL_SIGN is the arithmetic fill; shf_sign preserves the accumulator sign
   // for arithmetic left shifts.
@@ -156,10 +170,10 @@ module pdp1_datapath (
   always_comb begin
     unique case (uc_i.shf_fill)
       FILL_ZERO: fill_bit = 1'b0;
-      FILL_SIGN: fill_bit = y_bus[17];
+      FILL_SIGN: fill_bit = y_loop[17];
       FILL_EXT_A: fill_bit = ext_a_q;
       FILL_EXT_B: fill_bit = ext_b_q;
-      FILL_ROT:  fill_bit = (uc_i.shf_dir == SHF_LEFT) ? y_bus[17] : y_bus[0];
+      FILL_ROT:  fill_bit = (uc_i.shf_dir == SHF_LEFT) ? y_loop[17] : y_loop[0];
       default:   fill_bit = 1'b0;
     endcase
     unique case (uc_i.shf_dir)
