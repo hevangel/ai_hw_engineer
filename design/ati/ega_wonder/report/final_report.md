@@ -1,6 +1,6 @@
 # Status report: ATI EGA Wonder
 
-Date: research checkpoint. **No RTL, simulation, formal or synthesis has been run. No design behaviour is claimed.**
+Status: **gate-array RTL implemented and verified** (spec 5.12); EGA core, video memory and display path not started. Earlier checkpoints below.
 
 ## Acceptance status for issue #517
 
@@ -22,3 +22,21 @@ Extended-mode checkpoint (spec 5.11): `check_modes.py`, 37 checks, all pass. For
 ## Reproducing the research
 
 Download the manual from the archive.org link in the [README](../README.md), check its SHA-256, and extract text with any PDF tool. Table OCR is imperfect (the monitor switch table's composite and Compaq rows are ambiguous); re-read those rows from the page image.
+
+
+## RTL checkpoint: ati_egaw_gate (spec 5.12)
+
+Command: `sh scripts/run_all.sh`. Tools: Verilator 5.054, Yosys 0.72 with SymbiYosys, the repository's pinned versions, installed here from PyPI because the project image could not run in this sandbox. The PyPI Yosys build has no `yosys-abc`, so `run_formal.sh` used its k-induction fallback (smtbmc z3); the abc pdr task is configured but was not run.
+
+| Step | Result |
+| --- | --- |
+| `verilator --lint-only -Wall` | clean |
+| SymbiYosys prove (k-induction, depth 12) | PASS, all assertions |
+| SymbiYosys cover | 5/5 reached |
+| Yosys `synth -flatten`, `check -assert` | 1555 cells, 388 flip-flops, no latches |
+| ROM/software checks with `--card rtl` | 64/64 pass (10 SoftSense, 17 directed, 37 modes) |
+| Stub vs RTL event log, boot + modes 3/7/4 | identical, 1577 events |
+| RTL mutation: trap enable on 00h bit 2 | caught, 6 failures |
+| RTL mutation: port code without bit 4 | caught, 38 failures |
+
+Limits: the expected values come from the ROM, the manual and IBM/Hercules behaviour, and the trap rule itself is an assumption (A8), so a pass shows the RTL implements the behaviour the ROM needs, not that it matches the real gate array. Frame output is not checked: there is no EGA core, video memory or scan converter yet.

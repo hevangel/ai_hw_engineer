@@ -2,7 +2,7 @@
 
 Member issue: [#517](https://github.com/hevangel/ai_hw_engineer/issues/517), under the [ATI family](../README.md).
 
-**Status: research and specification only. The ATI register interface is recovered for the 800+ (from ATI's utilities) and for the 1987 board (from BIOS v4.03, including a run of the SoftSense trap handler); there is no RTL, testbench or verification result in this folder, and none is claimed.**
+**Status: gate-array RTL done and verified against the ROM; EGA core and display path not started.** Earlier status: research and specification only. The ATI register interface is recovered for the 800+ (from ATI's utilities) and for the 1987 board (from BIOS v4.03, including a run of the SoftSense trap handler); there is no RTL, testbench or verification result in this folder, and none is claimed.**
 
 ## What it is
 
@@ -34,6 +34,14 @@ It extended the Graphics Solution idea (one card emulating every earlier PC disp
 - [Test plan](plans/testplan.md)
 - [Formal plan](plans/formal_plan.md)
 - [Status report](report/final_report.md)
+
+## RTL
+
+`src/ati_egaw_gate.sv` is the ATI gate array: register file at 2C8h/2C9h, EGA index snoops, SoftSense trap FIFO and NMI (spec 5.12). `scripts/run_all.sh` runs lint, formal, synthesis, builds the Verilator co-simulation library and runs all ROM/software checks with the RTL as the card. It needs Verilator, Yosys and SymbiYosys on `PATH` (the project image), Info-ZIP `unzip` and Python with `unicorn==2.1.4`.
+
+```sh
+sh scripts/run_all.sh
+```
 
 ## Reproduce the register recovery
 

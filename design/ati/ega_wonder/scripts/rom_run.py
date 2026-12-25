@@ -25,6 +25,12 @@ Card stub (not a card model):
   bus (BIOS mode 6 clears B800:0000-FFFF, which reaches C0000h-C7FFFh).
 * --monitor sets 3C2h input bits 0-2, which the ROM copies to ATI 0Bh bits
   5-7 (5A4A) and which this bench takes to be DIP switches 5-7 (A10).
+* --card rtl replaces the Python ATI stub with the Verilated RTL
+  (src/ati_egaw_gate.sv, built by scripts/build_cosim.sh). Every I/O byte is
+  sent to it; it answers 2C8h/2C9h reads, decides which writes are trapped
+  (ega_wr_block) and drives NMI, delivered on its rising edge. --trap and
+  --trap-rule are then ignored: trapping is the RTL's own behaviour. The
+  EGA registers stay in the Python shadow model.
 * --trap adds a SoftSense trap stub. With --trap-rule cs (default) each byte
   that program code (CS != C000h) writes to 3B0h-3BFh or 3D0h-3DFh is trapped.
   With --trap-rule hw the decision uses card state only: trap while ATI 00h
@@ -44,6 +50,8 @@ Output: one line per event: PHASE KIND PORT VALUE CS:IP, where PHASE is init,
 boot, mode N, prog (first program) or progN (later --then programs), and KIND is OUT, IDX, DAT, ATTR_IDX, ATTR, TRAP or NMI.
 """
 import argparse
+import ctypes
+import os
 import sys
 
 from unicorn import (UC_ARCH_X86, UC_MODE_16, UC_HOOK_CODE, UC_HOOK_INSN,
@@ -99,6 +107,16 @@ class Bench:
         self.vals[(ATI, 0x2C)] = 0x07
         self.nmi_pending = False
         self.last01 = 0
+        self.rtl = None
+        if a.card == "rtl":
+            lib = ctypes.CDLL(a.rtl_lib)
+            lib.egaw_new.restype = ctypes.c_void_p
+            for f in ("egaw_write", "egaw_read", "egaw_nmi"):
+                getattr(lib, f).argtypes = [ctypes.c_void_p] + [ctypes.c_int] * (
+                    2 if f == "egaw_write" else 1 if f == "egaw_read" else 0)
+            self.lib = lib
+            self.rtl = lib.egaw_new(0)
+            self.rtl_nmi = 0
         self.keys = list(a.keys.encode().decode("unicode_escape").encode("latin-1"))
         self.console = []
         mu.hook_add(UC_HOOK_INSN, self.on_in, None, 1, 0, UC_X86_INS_IN)
@@ -149,7 +167,9 @@ class Bench:
     def on_out(self, mu, port, size, val, _):
         for i in range(size):
             p, v = port + i, (val >> (8 * i)) & 0xFF
-            if self.trapped(p):
+            if self.rtl is not None and self.rtl_out(p, v):
+                continue                          # trapped, or an ATI port
+            if self.rtl is None and self.trapped(p):
                 self.trap(p, v)
             elif p in INDEXED:
                 self.idx[p] = v
@@ -171,6 +191,27 @@ class Bench:
             else:
                 self.out_shadow[p] = v
                 self.ev("OUT", p, v)
+
+    def rtl_out(self, p, v):
+        """Send one byte write to the RTL gate array. True if fully handled."""
+        blocked = self.lib.egaw_write(self.rtl, p, v) & 1
+        if p in (ATI, ATI + 1):                    # log like the stub does
+            if p == ATI:
+                self.idx[ATI] = v
+                self.ev("IDX", p, v)
+            else:
+                self.ev("DAT", ATI, (self.idx[ATI], v))
+            return True
+        if blocked:
+            if self.R(UC_X86_REG_CS) == 0xC000:
+                self.ev("SPURIOUS", p, self.pc())
+            self.ev("TRAP", p, (v, 0x10 | (p & 0x0F)))
+        nmi = self.lib.egaw_nmi(self.rtl)
+        if nmi and not self.rtl_nmi:              # NMI is edge-triggered on the PC
+            self.nmi_pending = True
+            self.mu.emu_stop()
+        self.rtl_nmi = nmi
+        return bool(blocked)
 
     def trap(self, p, v):
         code = 0x10 | (p & 0x0F)
@@ -194,6 +235,9 @@ class Bench:
             self.last01 = v
 
     def on_in(self, mu, port, size, _):
+        if self.rtl is not None and port in (ATI, ATI + 1):
+            r = self.lib.egaw_read(self.rtl, port)
+            return 0xFF if r < 0 else r
         self.t += 1
         self.us += self.a.io_us
         if port in (0x3DA, 0x3BA):
@@ -366,6 +410,11 @@ def main():
                     help="run another .COM afterwards: PATH[,ARG...] (repeatable)")
     ap.add_argument("--keys", default="")
     ap.add_argument("--trap", action="store_true")
+    ap.add_argument("--card", choices=("stub", "rtl"), default=os.environ.get("EGAW_CARD", "stub"),
+                    help="ATI gate array: Python stub, or the Verilated src/ati_egaw_gate.sv "
+                         "(default from $EGAW_CARD)")
+    ap.add_argument("--rtl-lib", default=os.environ.get("EGAW_RTL_LIB", os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..", "work", "cosim", "libegaw.so")))
     ap.add_argument("--trap-rule", choices=("cs", "hw"), default="cs")
     ap.add_argument("--ro", action="append", default=[])
     ap.add_argument("--max", type=int, default=5_000_000)

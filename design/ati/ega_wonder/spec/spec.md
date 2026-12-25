@@ -1,6 +1,6 @@
 # Specification: ATI EGA Wonder
 
-Status: **partial. Sections 5.2-5.6 are the EGA Wonder 800+ (1989), recovered from ATI's 800+ utilities. Sections 5.7-5.11 are the original 1987 board: ATI register file at 2C8h/2C9h, NMI-based SoftSense trap, a per-index map recovered from BIOS v4.03, runs of ATI's GSDEMO1, ATI's SMS.COM and directed CGA/MDA/Hercules programs through the ROM's trap handler, and the extended modes per monitor type checked against the manual. The gate array's own behaviour, the standard EGA registers (C&T chip set) and scan conversion are still unsourced (section 6).**
+Status: **partial. Sections 5.2-5.6 are the EGA Wonder 800+ (1989), recovered from ATI's 800+ utilities. Sections 5.7-5.12 are the original 1987 board: ATI register file at 2C8h/2C9h, NMI-based SoftSense trap, a per-index map recovered from BIOS v4.03, runs of ATI's GSDEMO1, ATI's SMS.COM and directed CGA/MDA/Hercules programs through the ROM's trap handler, the extended modes per monitor type checked against the manual, and RTL of the gate array (5.12). The gate array's own behaviour, the standard EGA registers (C&T chip set) and scan conversion are still unsourced (section 6).**
 
 ## 1. Identification
 
@@ -215,6 +215,14 @@ Every selected table's column count equals its CRTC 01h + 1, and 0Bh bits 5-7 ho
 
 **800x560 and 800x600 are not interlaced.** Their tables set CRTC 17h bit 2 (IBM EGA: vertical counter clocked every second horizontal retrace), so 281/301 counted lines are 562/602 scan lines at about 48/45 Hz at 28.1 kHz. No ATI register write distinguishes 53h/54h from 52h other than the clock bit and the 10h offset value.
 
+### 5.12 RTL of the gate array
+
+`src/ati_egaw_gate.sv` implements the gate-array functions the ROM relies on (implementation plan Phase 1a). The EGA chips, video memory, clocks and scan conversion are outside it. Ports: ISA I/O at transaction level, `ega_wr_block` (this write is trapped, so the EGA must not see it), `nmi` (level, high = asserted, released only by the re-arm pulse; the PC's NMI is edge-triggered) and `clk_sel2` (01h bit 6).
+
+Behaviour beyond what 5.8-5.11 already state, all ASSUMPTION A12: index 08h is also updated by untrapped writes to 3B4h/3D4h, and indices 09h and 06h snoop the EGA's write-only sequencer (3C4h) and graphics-controller (3CEh) indices. The ROM reads 08h, 09h and 06h before it temporarily writes those index registers and restores them afterwards (265E/2679), which only works if the card keeps a copy. Indices 30h-FFh read 00h and ignore writes; ROM v4.03 accesses 31h and 4Eh once each (rom_sites.py), not on any path the checks run.
+
+Results (`scripts/run_all.sh`; tools Verilator 5.054 and Yosys 0.72, the repository's pinned versions): lint clean with `-Wall`; formal prove and 5/5 covers (plans/formal_plan.md); Yosys synthesis 1555 cells, 388 flip-flops, no latches. With the RTL as the card (`--card rtl`), boot plus mode sets 3, 7 and 4 produce the same 1577-event log as the Python stub, and all 64 checks pass. Two RTL mutations are caught by the software regression: moving the trap enable to 00h bit 2 (6 failures) and dropping bit 4 of the port code (38 failures).
+
 **Not yet determined:** which indices are hardware and which are plain storage. Several (0Ch-0Fh, 16h-17h, 18h-1Bh) behave like BIOS scratch RAM inside the gate array. The FIFO capture, the NMI generation and 01h/2Ch/2Eh must be hardware. No primary ATI register document has been found. Indices 02h, 04h, 06h, 07h and 09h are read or written at a few sites (rom_sites.py) and are not interpreted yet. 0Ah is the read-back of 03h (A9): the ROM never writes 0Ah, and every write to 03h is built from a read of 0Ah with bit 4 kept (3757, 37E3, 386F, 50B3, 4506 and others).
 
 **Model consequence.** An RTL model of the original card is an IBM EGA (C&T 82C431-434 set) plus an ATI gate array that holds a register file at 2C8h/2C9h, decodes and captures CGA/MDA/Hercules port writes into the FIFO, and raises NMI. CGA/MDA compatibility then depends on the BIOS NMI handler running on the CPU, so a verification bench must run the real v4.03 ROM.
@@ -242,4 +250,5 @@ Every selected table's column count equals its CRTC 01h + 1, and 0Bh bits 5-7 ho
 | A8 | Trap enable is ATI 00h bit 3, masked while 01h bit 2 (replay) is set; when enabled, every write to 3B0h-3BFh/3D0h-3DFh is trapped | Hardware rule gives the same result as the CS oracle in every run, with no ROM self-traps (5.10). Which ports and modes the real chip traps is unknown (5.10 open question) |
 | A10 | DIP switches 5-7 are 3C2h input bits 0-2, bit 0 = SW5, OFF = 1 | Monitor-dependent mode tables match the manual for all five Table A-2 monitors (5.11); bit order checked by mutation |
 | A11 | Dot clocks: misc clock 1 = 48.771 MHz, clock 3 (misc 1 + ATI 01h b6) = 54.000 MHz, sequencer 1 bit 7 = divide by 2 else by 3; clock 0 = 14.318 MHz | Fitted on two rows, confirmed by seven other rates against App. F (5.11). Not checked against the gate array or C&T datasheets |
+| A12 | Gate-array snoops: 08h = last 6845 index (trapped index writes and untrapped 3B4h/3D4h writes), 09h = last 3C4h index, 06h = last 3CEh index | Needed by the ROM's save/restore of the EGA index registers (265E/2679); implemented in RTL (5.12). Not checked against the chip |
 | A9 | ATI 0Ah reads back 03h, as 2Eh reads back 01h | Every 03h write is read-modify-write through 0Ah; needed for Hercules graphics (5.10). Not checked against the chip |
