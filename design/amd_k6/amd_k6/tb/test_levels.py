@@ -448,8 +448,9 @@ def qemu(work, i, image):
 
 
 def text(image, ideal, seed):
-    from test_core import poke
-    head = "P%x %x 8000 200 0 0 0\nR0 0 0 0 0 0 0 0 0\nS0 0 0 0 0 0 0 0 0 0 0 0\nX2 0 3FF\n" % (0xB000000 | ideal, seed)
+    from test_core import PINS, SMM, poke
+    events = seed % 5 == 1                      # SMI#, FLUSH# and STPCLK#, which the program cannot see
+    head = "P%x %x 8000 200 0 0 0\nR0 0 0 0 0 0 0 0 0\nS0 0 0 0 0 0 0 0 0 0 0 0\nX2 0 3FF\n%s" % (0xB000000 | ideal | (PINS if events else 0), seed, SMM if events else "")
     return head + poke([(0, image)]) + "E\n"
 
 

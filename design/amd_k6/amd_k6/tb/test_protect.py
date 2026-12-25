@@ -23,7 +23,7 @@ from test_core import poke, simulate                        # noqa: E402
 
 SIZE = 0x13000
 # Steps 5d (debug, model specific registers) and 6 (x87)
-LATER = re.compile(r"^(dbg|x87\.|p5\.(rd|wr)|p5\.dr4-without|task\.dr7-)|(cpl3|v86\.iopl3)[.-]mov-(r-dr7|dr0-r)")
+LATER = re.compile(r"^x87\.")
 # Results in which the K6 differs from the processor that a case cites
 DIFFERS = {"vme.popf-cannot-set-if": dict(m514=0xB0002)}    # specification A43: a fault saves RF = 1
 verbose = "-v" in sys.argv

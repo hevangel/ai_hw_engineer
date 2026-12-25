@@ -15,7 +15,7 @@ import capstone
 import unicorn
 from unicorn import x86_const as ux
 
-from test_core import CS16, FILL, HLT, IDEAL, SNOOPS, SPACE, poke, ranges, simulate
+from test_core import CS16, PINS, FILL, HLT, IDEAL, SMM, SNOOPS, SPACE, poke, ranges, simulate
 from test_decode import PREFIXES, REGS, SEGS, random_instruction
 from test_exec import pack, unpack
 from vectors import below, FLAGS, STRINGS, correct, lock_neg, repeats, test_alias, undefined, vague, vector_instruction
@@ -56,6 +56,9 @@ class Machine:
         uc.reg_write(ux.UC_X86_REG_CR0, 0x10)           # ET is always 1
         self.pc, self.vector, self.ios, self.wrapped, self.loose = eip, None, [], False, set()
         self.stack = []
+        # Single step. Unicorn does not see TF. due: a trap waits, shadow: until MOV SS and the next instruction are complete
+        self.tf, self.due, self.shadow = bool(eflags & TF), False, False
+        uc.reg_write(ux.UC_X86_REG_EFLAGS, eflags & ~TF)
         uc.hook_add(unicorn.UC_HOOK_INTR, self.interrupt)
         uc.hook_add(unicorn.UC_HOOK_MEM_WRITE, self.write)
         uc.hook_add(unicorn.UC_HOOK_MEM_READ, self.read)
@@ -187,10 +190,16 @@ class Machine:
                 else:                                   # wild addresses
                     self.wrapped = True
                     return None
-            if (top if name[:4] == "retf" else self.get(ux.UC_X86_REG_EIP)) > 0xFFFF:
+            to = top if name[:4] == "retf" else self.get(ux.UC_X86_REG_EIP)
+            if ins and to == self.pc + ins.size == 0x10000:
+                self.wrapped = True                     # the next instruction has the fault
+            elif to > 0xFFFF:
                 self.over.add(GP)
         if alias:
             self.uc.mem_write(alias, bytes([self.uc.mem_read(alias, 1)[0] | 8]))
+        if name[:4] in ("popf", "iret") and self.vector is None:
+            loaded = self.get(ux.UC_X86_REG_EFLAGS)
+            self.uc.reg_write(ux.UC_X86_REG_EFLAGS, loaded & ~TF)
         trap = ins and ins.mnemonic[:3] == "int" and self.vector is not None
         if self.vector == UD and not trap:
             self.over = set()
@@ -205,18 +214,27 @@ class Machine:
             self.uc.reg_write(ux.UC_X86_REG_EFLAGS, before[1])
             return self.over or {self.vector}
         self.ios += self.io
+        if name[:5] == "pushf" and self.tf:
+            at = (self.sel[2] << 4) + self.get(ux.UC_X86_REG_SP) + 1
+            self.uc.mem_write(at, bytes([self.uc.mem_read(at, 1)[0] | TF >> 8]))
         if trap and self.get(ux.UC_X86_REG_SP) in (1, 3, 5):
             return {SS_}
         if trap:
             # Unicorn has not delivered it
             self.deliver(self.vector, self.pc + ins.size)
             return None
+        was, self.shadow = self.pc, bool(ins and name in ("mov", "pop") and ins.op_str[:2] == "ss")
+        self.due |= self.tf
+        if name[:4] in ("popf", "iret"):
+            self.tf = bool(loaded & TF)
         self.sel = [self.get(r) for r in SEGS]
         if any(s not in self.known for s in self.sel):  # wild code; the way to tell the segment does not work
             self.wrapped = True
         self.pc = self.get(ux.UC_X86_REG_EIP) & 0xFFFF
         if ins and ins.mnemonic[:4] == "retf":
             self.pc = top                               # with a hook for reads, Unicorn forgets it
+        if ins and self.pc == was and not repeats(ins) and name[0] != "j" and any(abs(a - (self.sel[1] << 4) - was) < 64 for a, _ in self.undo):
+            self.wrapped = True                         # Unicorn starts again after a store to the same block of code
         return None
 
     def step(self):
@@ -226,6 +244,8 @@ class Machine:
         while True:
             got = self.once()
             if got or not ins or not repeats(ins) or self.pc != pc:
+                break
+            if self.tf and self.count(ins):
                 break
         if not got and ins:
             self.wrapped |= bool(vague(ins, cl))
@@ -237,9 +257,29 @@ class Machine:
                                   lock_neg(int.from_bytes(self.uc.mem_read(a, n), "little"), n))
         return got, undefined(ins, cl) if ins else 0
 
+    def count(self, ins):
+        return self.get(ux.UC_X86_REG_ECX if ins.addr_size == 4 else ux.UC_X86_REG_CX)
+
+    def trap(self):
+        """Single step"""
+        if self.due and not self.shadow:
+            self.due = False
+            self.wrapped |= self.get(ux.UC_X86_REG_SP) in (1, 3, 5)
+            self.deliver(1, self.pc)
+
+    def catch_up(self, pc):
+        """Iterations of a string instruction, each with its trap, are not in the trace"""
+        self.trap()
+        for _ in range(0x10000):
+            ins = self.instruction()
+            if pc == self.pc or not self.tf or not ins or not repeats(ins) or self.once():
+                break
+            self.trap()
+
     def deliver(self, vector, back):
         """An interrupt or exception in real mode."""
-        flags, sp = self.get(ux.UC_X86_REG_EFLAGS), self.get(ux.UC_X86_REG_SP)
+        flags, sp = self.get(ux.UC_X86_REG_EFLAGS) | TF * self.tf, self.get(ux.UC_X86_REG_SP)
+        self.tf = self.shadow = False
         for v in flags, self.sel[1], back:
             sp = sp - 2 & 0xFFFF
             self.uc.mem_write((self.sel[2] << 4) + sp, struct.pack("<H", v & 0xFFFF))
@@ -299,7 +339,7 @@ def program(rng, cs, other, slots):
         elif k == 15:                                   # RETF, IRET
             s, off = far(rng)
             iret = rng.random() < 0.5
-            flags = rng.getrandbits(22) & 0x247ED5
+            flags = rng.getrandbits(22) & (0x247FD5 if rng.random() < 0.3 else 0x247ED5)
             if iret:
                 parts.append(p + b"\x68" + word(flags))
             last = b"\xcf" if iret else rng.choice([b"\xcb", b"\xca\x02\0"])
@@ -376,13 +416,13 @@ def make(rng):
     else:
         regs = [rng.choice([rng.getrandbits(32), rng.getrandbits(16), 0, 1]) for _ in range(8)]
     regs[4] = rng.randrange(0x1000, 0xFFF0) & (-2 if rng.random() < 0.8 else -1)
-    eflags = rng.getrandbits(22) & (FLAGS | 0x247600) | 2
+    eflags = rng.getrandbits(22) & (FLAGS | 0x247600) | 2 | rng.choice([0, 0, 0, TF])
     case = cs, eip, regs, eflags, sel, memory, idt, 0x3FF, {s >> 4 for s in slots} | {cs, cs - shift}
-    flags = REAL | HANDLERS | rng.choice([0, STOPS]) | rng.choice([0, 0, IDEAL]) | rng.choice([0, 0, SNOOPS])
+    flags = REAL | HANDLERS | rng.choice([0, STOPS]) | rng.choice([0, 0, IDEAL]) | rng.choice([0, 0, SNOOPS]) | rng.choice([0, 0, PINS])
     text = "P%x %x %x 12c 0 %x 0\nR%s %x\nS%s\nX%x %x 3ff\n" % (
         flags, rng.getrandbits(31), eip, rng.choice([0, 0xFE]), " ".join("%x" % r for r in regs), pack(eflags),
         " ".join("%x" % x for x in [s << 4 for s in sel] + sel), eflags & SYSTEM, idt)
-    return case, text + ranges(rng) + poke(memory) + "E\n"
+    return case, text + (SMM if flags & PINS else "") + ranges(rng) + poke(memory) + "E\n"
 
 
 def unknown(code):
@@ -391,6 +431,12 @@ def unknown(code):
         code = code[1:] + b"\0"
     return code[0] & 0xF8 == 0xD8 or code[0] == 0x0F and not (
         code[1] in (0x01, 0x02, 0x03, 6, 8, 9, 0x20, 0x22) or 0x80 <= code[1] <= 0xCF and code[1] not in (0xA2, 0xAE, 0xB8, 0xB9))
+
+
+def own(code):
+    """CPUID, time stamp and model-specific registers: Unicorn has its own values. Reached by jumps into the middle of others"""
+    code = code[len(head(code)):]
+    return code[:1] == b"\x0F" and code[1] in (0xA2, 0x30, 0x31, 0x32)
 
 
 def compare(case, lines, stats):
@@ -419,17 +465,22 @@ def follow(m, case, lines, stats):
                     pending = None
                     free = 0
                     continue
+                m.catch_up(v[1])
                 if i == 0 and v[1] != m.pc:
                     return "commit at %x, Unicorn at %x" % (v[1], m.pc)
+                if own(m.bytes()):
+                    stats["left"] += 1
+                    return None
                 got, free = m.step()
-                if m.wrapped or m.get(ux.UC_X86_REG_EFLAGS) & TF:    # a stray IRET or POPF: single step is not there yet
+                stats["stepped"] = stats.get("stepped", 0) + m.due
+                if m.wrapped:
                     stats["left"] += 1
                     return None
                 stats["instructions"] += 1
                 if got:
                     return "commit at %x, exception %s in Unicorn" % (v[1], got)
             m.uc.reg_write(ux.UC_X86_REG_EFLAGS, m.get(ux.UC_X86_REG_EFLAGS) & ~free | unpack(v[2]) & free)
-            want = m.regs(), m.get(ux.UC_X86_REG_EFLAGS)
+            want = m.regs(), m.get(ux.UC_X86_REG_EFLAGS) | TF * m.tf
             if v[3:] != want[0]:
                 return "registers after %x: %s, Unicorn %s" % (v[1], w[4:], ["%x" % x for x in want[0]])
             if unpack(v[2]) & FLAGS != want[1] & FLAGS or system != want[1] & SYSTEM:
@@ -439,6 +490,7 @@ def follow(m, case, lines, stats):
         elif w[0] == "x":
             kind = v[2] >> 3
             vector = {1: GP, 2: SS_, 5: GP}.get(kind, v[1] & 31)
+            m.catch_up(v[0])
             if v[0] != m.pc:
                 return "%s, Unicorn at %x" % (" ".join(w), m.pc)
             at = m.bytes()
@@ -454,6 +506,7 @@ def follow(m, case, lines, stats):
                 return None
         elif w[0] == "v":
             end = True
+            m.catch_up(v[0])
             if v[0] != m.pc:
                 return "stopped at %x, Unicorn at %x" % (v[0], m.pc)
         elif w[0] == "limit":                           # endless: jumps go anywhere

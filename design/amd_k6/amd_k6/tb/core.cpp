@@ -8,7 +8,7 @@
 //              1000 NA# in every clock, 2000 A20M#, 4000 EWBE# is high during each single write and for 40 clocks more, ff0000 waits (with 40)
 //              8000000 every port reads FF
 //              10000000 SMI#, FLUSH# and STPCLK# at random; at the base of SMM + 8000h is RSM. What happens in
-//                       SMM is not printed
+//                       SMM is not printed. BASE must be outside of the 16 MB: there are 64 KB more, for SMM alone
 //              20000000 HLT does not end the program, a write to port FEh does
 //       MODE:  1 PG, 2 WP, 4 CD, 8 NW, 10 PSE, 20 TR12.CI, 40 CPL 3
 //   R r0..r7 flags           S six bases, six selectors
@@ -69,6 +69,8 @@ int main(int, char** av) {
     FILE* f = fopen(av[1], "rb");
     if (!f || fread(image.data(), 1, SPACE, f) != SPACE) return 1;
     mem = image;
+    unsigned dbg[7] = {0, 0, 0, 0, 0, 0, 0x30000}, vector = 0;
+    std::vector<u8> smram(65536);               // at the base of SMM, if that is beyond SPACE
     std::set<unsigned> touched;                 // lines that differ from the image
     std::vector<Range> ken, wt;
     std::vector<unsigned> looks;
@@ -83,7 +85,6 @@ int main(int, char** av) {
     int answers = 0, boff = 0;
     bool down = false;                          // the cycle of shutdown has been on the bus
     long written = -40;                          // clock of the last single write
-    unsigned dbg[7] = {0, 0, 0, 0, 0, 0, 0x30000}, vector = 0;
     int active[6] = {};                         // clocks that a pin stays active
     bool port_end = false;
     unsigned P[7] = {}, regs[8], fl = 0, seg[12], sys[3] = {}, was[7] = {};
@@ -91,6 +92,7 @@ int main(int, char** av) {
     unsigned long long events[EVENTS] = {};
     static char line[1 << 20];
     auto poke = [&](unsigned a, u8 v) { mem[a & (SPACE - 1)] = v; touched.insert((a & (SPACE - 1)) >> 5); };
+    auto special = [&](unsigned a) { return dbg[6] >= SPACE && a - dbg[6] < 0x10000; };
     auto in = [&](std::vector<Range>& v, unsigned a) { for (auto& r : v) if (a >= r.lo && a < r.hi) return true; return false; };
     auto kind = [](const Bus::Cycle& c) {
         return std::string(c.wr ? c.cache ? "W" : "w" : c.cache ? "B" : "r") + (c.dc || c.wr ? "" : "c") + (c.cache && !c.wr ? "C" : "") + (c.lock ? "L" : "") + (c.scyc ? "S" : "");
@@ -102,8 +104,12 @@ int main(int, char** av) {
         if (!c.mio && !c.dc) return uint64_t(c.be == 1 ? vector : 0xee);
         if (!c.mio && flags >> 27 & 1) return ~uint64_t(0);             // as without a device, for QEMU
         if (!c.mio) { for (int i = 0; i < 8; i++) d |= uint64_t(u8((a + i) * 37 + 11 ^ (a + i) >> 8)) << 8 * i; return d; }
+        if (special(a)) { memcpy(&d, &smram[a - dbg[6] & ~7u], 8); return d; }
         memcpy(&d, &mem[a & (SPACE - 1) & ~7u], 8); return d; };
-    bus.write = [&](uint32_t a, uint8_t be, uint64_t d) { for (int i = 0; i < 8; i++) if (be >> i & 1) poke((a & ~7u) + i, d >> 8 * i); };
+    bus.write = [&](uint32_t a, uint8_t be, uint64_t d) { for (int i = 0; i < 8; i++) if (be >> i & 1) {
+        unsigned b = (a & ~7u) + i;
+        if (special(b)) smram[b - dbg[6]] = d >> 8 * i; else poke(b, d >> 8 * i);
+    } };
     bus.line = [&]() -> uint32_t {               // for inquiries: a line that is on the bus, or one that the program uses
         if (!bus.run.empty() && bus.below(2)) return bus.run[bus.below(bus.run.size())].a & ~31u;
         if (touched.empty()) return 0;
@@ -112,6 +118,9 @@ int main(int, char** av) {
     };
     bus.started = [&](Bus::Cycle& c) {
         std::string k = kind(c);
+        // Write-backs may come at any time. The handler of random events needs nothing but its own memory
+        if (dbg[6] >= SPACE && started && c.mio && !(c.wr && c.cache) && special(c.a) != !t.smiact_n)
+            printf("error: %s of %x with SMIACT# = %d\n", k.c_str(), c.a, t.smiact_n);
         if (flags & 0x20 && started && c.a != 0xfffffff0) printf("b %s %x %x %x %x %lx\n", k.c_str(), c.a, c.be, c.pcd, c.pwt, bus.mon.n - bus_start);
         if (c.lock && !c.wr && other.first && (other.first & ~7u) == (c.a & ~7u)) {
             for (int i = 0; i < 4; i++) poke(other.first + i, other.second >> 8 * i);
@@ -187,8 +196,9 @@ int main(int, char** av) {
         for (int i = 0; i < 4; i++) t.dr[i] = dbg[i];
         t.dr7 = dbg[4]; t.cr4 = dbg[5]; t.smbase = dbg[6];
         bool random = flags >> 28 & 1, resuming = false;
-        const unsigned map = dbg[6] + 0x8000;   // code and state map of SMM
         for (int& a : active) a = 0;
+        int left = 1 + rng() % 6, pace = 1 + rng() % 6;     // so many events, about so often
+        bool running = false;
         t.ignne_n = 1;
         for (int i = 0; i < 8; i++) t.set_regs[i] = regs[i];
         t.set_flags = fl; t.start_pc = P[2]; t.start = 1; t.set = 0; t.f_req = 0;
@@ -206,10 +216,14 @@ int main(int, char** av) {
                 if (l.pin) active[l.pin - 1] = l.width;
                 else if (l.boff) boff = 3; else bus.asks.push_back({l.line, l.inv});
             }
-            if (random && started && !t.reset) {
-                if (rng() % 300 == 0) active[0] = 2 + rng() % 3;
-                if (rng() % 400 == 0) active[1] = 2 + rng() % 3;
-                if (rng() % 200 == 0) active[5] = 2 + rng() % 30;
+            if (random && running) {
+                int e = rng() % (100 * pace);
+                if (e < 3 && left) {
+                    left--;
+                    if (e == 0) active[0] = 2 + rng() % 3;
+                    if (e == 1) active[1] = 2 + rng() % 3;
+                    if (e == 2) active[5] = 2 + rng() % 30;
+                }
             }
             t.smi_n = !active[0]; t.flush_n = !active[1]; t.init = active[2] > 0; t.nmi = active[3] > 0;
             t.intr = active[4] > 0; t.stpclk_n = !active[5];
@@ -239,6 +253,7 @@ int main(int, char** av) {
         down = false;
         started = true;
         t.set = 1; t.tlb_flush = flush;
+        running = true;
         unsigned clocks = 0, done = 0, quiet = 0, alive = 0;
         unsigned hlt = 0;                       // address of the last HLT that was decoded
         bool stop = false, flushing = false, flushed = false;
@@ -249,7 +264,8 @@ int main(int, char** av) {
         }
         port_end = false;
         bool smm = false, smiact = false;
-        if (random) { poke(map, 0x0f); poke(map + 1, 0xaa); }
+        std::fill(smram.begin(), smram.end(), 0xcc);
+        smram[0x8000] = 0x0f; smram[0x8001] = 0xaa;
         unsigned settle = ideal ? 60 : 3;       // clocks until everything has come to rest
         bool asked = false;
         auto rest = [&] { return stop && quiet > settle && answers == expected; };
@@ -325,7 +341,7 @@ int main(int, char** av) {
             if (clocks > alive + 20000 || clocks > 1000 * count + 100000) { printf("hang\n"); break; }
             if (done > count && !stop) { printf("limit\n"); break; }
         }
-        if (!leave) for (unsigned a : touched) if (memcmp(&mem[a << 5], &old[a << 5], 32) && !(random && (a << 5) - map < 0x8000)) {
+        if (!leave) for (unsigned a : touched) if (memcmp(&mem[a << 5], &old[a << 5], 32)) {
             printf("m %x ", a << 5);
             for (int i = 0; i < 32; i++) printf("%02x", mem[(a << 5) + i]);
             printf("\n");

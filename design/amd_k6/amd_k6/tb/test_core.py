@@ -170,6 +170,10 @@ def ranges(rng):
     return text
 
 
+PINS = 0x10000000                               # SMI#, FLUSH# and STPCLK# at random, which programs cannot see
+SMM = "D0 0 0 0 0 0 7E330000\n"                  # their base of SMM
+
+
 def poke(memory):
     return "".join("M%x %s\n" % (a, data.hex()) for a, data in memory)
 
@@ -485,8 +489,9 @@ def build(rng, count, make, smc):
         sel = [8 * i + 8 | (3 if mode & USER else 0) for i in range(6)]
         flags = d * 3 | (4 if eflags & 0x400 else 0) | rng.choice([0, 0, 0, 8, IDEAL]) | rng.choice([0, 0, SNOOPS])
         cases.append((d, code, eip, eflags, bases, regs, mode, cr3, memory))
+        flags |= rng.choice([0, 0, PINS])
         texts.append(head(flags, rng.getrandbits(31), eip, 2000, mode, rng.choice([0, 1, 2, 5, 8, 0xFF]), cr3, regs,
-                          eflags, bases, sel) + ranges(rng) + poke(memory) + "E\n")
+                          eflags, bases, sel) + (SMM if flags & PINS else "") + ranges(rng) + poke(memory) + "E\n")
     return cases, texts
 
 

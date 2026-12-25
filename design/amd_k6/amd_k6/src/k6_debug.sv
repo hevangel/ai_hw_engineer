@@ -52,7 +52,7 @@ module k6_debug
             end
     end
     assign code_bp = (here & on) != 4'd0 && !rf;
-    assign serial  = tf || on != 4'd0;
+    assign serial  = tf || stepping || on != 4'd0;     // stepping: POPF and IRET may clear TF
     assign sum     = seen | (commit ? commit_met : 4'd0);
     assign trap    = wait_q != 5'd0;
     // Bits of DR6: of the trap that waits, or of the execution breakpoint that was raised

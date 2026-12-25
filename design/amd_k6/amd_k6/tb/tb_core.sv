@@ -166,6 +166,7 @@ module tb_core
         chip.core.sys.idtb = idtb;
         chip.core.sys.idtl = idtl[15:0];
         chip.core.sys.cpl  = {2{user}};
+        for (int i = 0; i < 6; i++) chip.core.sys.acc[i] = {1'b1, {2{user}}, 5'b10011};     // for RSM. Programs write through CS, too
         chip.core.sys.whcr = whcr;
         chip.core.sys.tr12 = {4'd0, ci, 3'd0};
         if (tlb_flush) chip.core.sys.tlb_flush = 1'b1;
