@@ -153,6 +153,7 @@ Sorted by first-introduced year; within a year, entries are grouped by company a
 | 1991* (*Am29050 User's Manual* © 1991; Pub. # 15039 Rev. B, Dec 1994) | AMD Am29050 | Superscalar-ready 32-bit 29K RISC processor with on-chip IEEE-754 SP/DP FPU (4×64-bit accumulators, `FMAC`/`FDIV`/`SQRT`), 1 KB BTC, RMU0/1, Monitor Mode (`RSN`/`SPC0..2`), instruction breakpoints (`IBA0..1`/`IBC0..1`) and CC accumulator; 957/957 FPU unit + 4-stage CPU/FPU/G11 boot ROM PASS, SBY PASS, Yosys synthesis clean | [amd_am29050](amd_am29xxx/members/am29050/) |
 | 1992* (Pub. # 16361 Rev. C) | AMD Am29200 | 32-bit 29K RISC microcontroller: ROM/DRAM/PIA chip-selects, 2-channel DMA, 16-bit PIO, Centronics parallel port, serial port, video serializer/deserializer, interrupt controller, IEEE 1149.1 JTAG (`IDCODE=0x00029200`); oracle + peripheral/JTAG + G11 boot ROM PASS, SBY PASS, Yosys synthesis clean | [amd_am29200](amd_am29xxx/members/am29200/) |
 | 1995* (Pub. # 19716 Rev. A, Mar 1995) | AMD Am29202 | 32-bit 29K RISC microcontroller: IEEE Std 1284-1994 parallel port (Compatibility/Nibble/Byte/ECP), 12-bit PIO, 2-port PIA, 2-channel DMA, ROM/DRAM/Serial/Video, JTAG (`IDCODE=0x00029202`); oracle + IEEE-1284/JTAG + G11 boot ROM PASS, SBY PASS, Yosys synthesis clean | [amd_am29202](amd_am29xxx/members/am29202/) |
+| 1995 (*Microprocessor Report*, Jul 10, 1995) | Cyrix 5x86 | 486-socket processor with a six-stage pipeline, branch prediction and a 16 KB write-back cache; boots Linux 1.2.13 | [cyrix_cx5x86](cyrix_cx5x86/cyrix_cx5x86/) |
 | 1992* (Pub. # 16361 Rev. C) | AMD Am29205 | 16-bit external-bus 29K RISC microcontroller: 8-bit PIO, 2 PIA chip-selects, ROM/DRAM/2-ch DMA/Parallel/Serial/Video, JTAG (`IDCODE=0x00029205`); oracle + peripheral/JTAG + G11 boot ROM PASS, SBY PASS, Yosys synthesis clean | [amd_am29205](amd_am29xxx/members/am29205/) |
 | 1994* (Pub. # 20068 Rev. A, May 1997) | AMD Am29240 | High-integration 29K RISC microcontroller: 4 KB I-cache, write-through D-cache, 32×32 HW multiplier, MMU/TLB, 4-channel DMA, Video interface, ROM/DRAM/PIA/PIO/Parallel/Serial, JTAG (`IDCODE=0x00029240`); oracle + cache/mul/peripheral + G11 boot ROM PASS, SBY PASS, Yosys synthesis clean | [amd_am29240](amd_am29xxx/members/am29240/) |
 | 1994* (Pub. # 20068 Rev. A, May 1997) | AMD Am29243 | 29K RISC microcontroller without Video interface: 4 KB I-cache, D-cache, 32×32 HW multiplier, MMU/TLB, 4-channel DMA, JTAG (`IDCODE=0x00029243`); oracle + cache/mul/peripheral + G11 boot ROM PASS, SBY PASS, Yosys synthesis clean | [amd_am29243](amd_am29xxx/members/am29243/) |
@@ -168,6 +169,7 @@ Sorted by first-introduced year; within a year, entries are grouped by company a
 | 1990 | Sony S-SMP | SNES sound CPU chip: SPC700 core, IPL boot ROM interface, four CPU ports, three timers, DSP register window; Peter Lemon SPC700 test ROMs | [sony_s_smp](sony_s_smp/) |
 | 1990 | Sony S-DSP | SNES sound generator: eight BRR voices, gaussian interpolation, ADSR/GAIN, noise, pitch modulation, FIR echo on a 32-phase schedule; registers, samples and echo RAM match blargg's SPC_DSP phase by phase | [sony_s_dsp](sony_s_dsp/) |
 | 1991 | Yamaha YMF262 (OPL3) | Stereo 18-channel / 36-operator FM synthesizer and YAC512 DAC profile: 6 four-operator channel pairs (all 4 algorithms), 8 waveforms, CHA/CHB stereo panning, OPL2 backward compatibility; 1,500-sample lockstep vs independent oracle, formal bmc/prove/cover, Yosys synthesis | [yamaha_ymf262](yamaha_ymf262/) |
+| 1992 | Intel 420TX chipset (82378IB SIO) | First Intel PCI chipset, for the 486; so far only the PCI-ISA bridge, with its PCI and ISA bus interfaces, DMA, interrupt and timer blocks, decoders, arbiter and BIOS timer (no ISA masters, buffers or scatter/gather), checked against the data book; formal and synthesis PASS | [intel_420tx](intel_420tx/) |
 | 1997* (data sheets June 1997) | AMD AMD-640 chipset (AMD-640 + AMD-645) | Socket 7 core logic: DRAM/L2/PCI north bridge and PCI-ISA/IDE/USB/ACPI south bridge; Socket 7 and PCI pins, boots the Bochs legacy BIOS on the P5 core to "No bootable device"; not cycle accurate; 86Box differential, formal and Yosys checks PASS | [amd_640](amd_640/) |
 
 ## Date provenance notes
@@ -177,6 +179,10 @@ A year marked with an asterisk (`*`) is the earliest located dated documentation
 ### AMD — AMD-640 chipset
 
 The year rests on AMD documents: BIOS design note 21338A (March 1997) and the preliminary data sheets 21090C and 21095B (June 1997). No launch announcement or first-shipment date was located. See [amd_640](amd_640/README.md).
+
+### Intel — 420TX chipset
+
+A [December 1992 Microprocessor Report article](https://www.cecs.uci.edu/~papers/mpr/MPR/ARTICLES/061602.pdf) covers the unveiling at Comdex; the earliest Intel document located is the March 1993 data book. See [intel_420tx](intel_420tx/README.md).
 
 ### Texas Instruments: SN76489AN and TMS9918A
 
@@ -1798,6 +1804,7 @@ the SNESdev wiki; see each chip README and its measured report.
 Family issues own the corresponding root folder; physical chips use member sub-issues and member folders. Shared RTL is linked rather than copied. The historical chip index above retains each sourced introduction year.
 
 - [amd_640](amd_640/README.md)
+- [intel_420tx](intel_420tx/README.md)
 - [amd_am25xx](amd_am25xx/README.md)
 - [amd_am26xx](amd_am26xx/README.md)
 - [amd_am29xx](amd_am29xx/README.md)

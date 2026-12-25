@@ -1,6 +1,10 @@
 `timescale 1ns/1ps
 // Intel 8237A synchronous functional core. See spec/spec.md for pin adaptations.
-module intel_8237 (
+module intel_8237 #(
+    // 1: register Fh reads the mask bits, as in chip set integrations such as
+    // the 82378IB. The 8237A itself has no such read.
+    parameter logic MASK_READ = 1'b0
+) (
     input  logic        clk,
     input  logic        rst_n,
     input  logic        cs_n,
@@ -155,6 +159,9 @@ module intel_8237 (
                 data_oe = 1'b1;
             end else if (reg_addr == 4'hd) begin
                 data_o = temporary_q;
+                data_oe = 1'b1;
+            end else if (MASK_READ && reg_addr == 4'hf) begin
+                data_o = {4'h0, mask_q};
                 data_oe = 1'b1;
             end
             // ASSUMPTION A1: undefined reads do not drive the shared bus.

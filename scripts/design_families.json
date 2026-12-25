@@ -1,5 +1,8 @@
 {
   "families": {
+    "cyrix_cx5x86": [
+      "cyrix_cx5x86"
+    ],
     "cyrix_cx486": [
       "cyrix_cx486slc",
       "cyrix_cx486dlc",
@@ -95,6 +98,9 @@
     "amd_640": [
       "amd_640",
       "amd_645"
+    ],
+    "intel_420tx": [
+      "intel_82378ib"
     ],
     "ati": [
       "graphics_solution",
