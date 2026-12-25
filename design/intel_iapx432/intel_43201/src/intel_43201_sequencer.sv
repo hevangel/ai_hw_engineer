@@ -78,7 +78,8 @@ module intel_43201_sequencer (
     localparam logic [3:0] StLoad    = 4'd13; // read a first word
 
     localparam logic [15:0] UiEnd = 16'h0200, UiFault = 16'h0300, UiFetch = 16'hF300;
-    localparam logic [15:0] Displacement = 16'h0400, BusError = 16'h0600; // [pp.12-10, 12-11]; A8
+    localparam logic [15:0] Displacement = 16'h0400, BusError = 16'h0600; // [pp.12-10, 12-11]
+    // ASSUMPTION A8: an undefined opcode is an Instruction Fetch Fault, before any operand.
 
     logic [3:0]  state_q;
     logic [15:0] ui_q, word_q;

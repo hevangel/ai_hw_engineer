@@ -1,6 +1,7 @@
 // iAPX 43202 execution of microinstructions: takes them word by word from the 43201 and runs
 // the address unit, the context registers and the arithmetic unit, which it contains.
 // The interface is this project's own: 43201 spec/chip_interface.md, sections 2 to 4.
+// ASSUMPTION: a reference shared by two operands is formed once, 43201 ledger A9.
 //
 // Built up to stage 4 of the plan: operands, data operators and branches in one context. A
 // microinstruction of a later stage stops the processor with class 3.

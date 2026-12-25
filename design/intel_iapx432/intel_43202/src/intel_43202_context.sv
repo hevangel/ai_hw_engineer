@@ -1,6 +1,7 @@
 // iAPX 43202 context registers: instruction pointer, stack pointer and the operand stack with
 // its top-of-stack register. Sources: 171860-004 pp.6-3, 7-22 to 7-26, 8-22; 43201 spec/spec.md
 // section 3.5. B numbers refer to the ledger in spec/spec.md.
+// ASSUMPTION: limits of the stack B35, limits of the instruction pointer B36.
 //
 // The values before the instruction are kept until end_i. cancel_i brings them back, so a
 // fault leaves both pointers and the register as if the instruction had never started.

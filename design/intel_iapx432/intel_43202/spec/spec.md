@@ -690,6 +690,20 @@ have the ICS pin, but only the 43202 drives ACD and PRQ [171873-001 pp.19 to
 - **One byte.** The upper half of ACD is undefined for a single byte. The
   blocks read it as 0 and write 0, so that a master and its checker agree.
 
+### 6.5 Execution
+
+| Block | Function |
+| --- | --- |
+| `intel_43202_execute` | Takes the microinstructions, forms operand addresses and starts the other units. It contains the three below |
+| `intel_43202_address` | Section 3.3 |
+| `intel_43202_context` | IP, SP and the operand stack with its top register. Keeps the values from before the instruction until it ends (B35, B36) |
+| `intel_43202_alu` | Section 6 for characters, ordinals and integers. Multiplication and division take one clock per bit, the rest one clock |
+
+Nothing is stored before the operator has passed its checks, so a fault only
+has to restore the pointers and the top register. Overwriting a byte or word
+in the data part of the running context through an operand is not defined by
+the manual while its top element is in the register; the tests leave it out.
+
 ## 7. Assumption and discrepancy ledger
 
 - **D1 — Domain Error result. Resolved.** Pages 8-23 and 8-24 make every
@@ -904,6 +918,19 @@ have the ICS pin, but only the 43202 drives ACD and PRQ [171873-001 pp.19 to
   only for an object register, since an operand cannot reach it. The
   processor type of both descriptors must allow a GDP. AdaPX does not look at
   the type of the refinement. **Open.**
+- **B35 — Limits of the operand stack.** The manual names overflow and
+  underflow of the stack, but not the exact limits. ASSUMPTION: a pop faults
+  if SP would go below 0, a push if it would go beyond the context's data part
+  or beyond 65,535. AdaPX already stops at the initial SP that the instruction
+  object names. A pushed byte takes a whole element, whose upper half is
+  written as 0. If an instruction both runs beyond the last instruction
+  address and has a stack fault, 0020 is reported; AdaPX reports the stack
+  fault. **Open.**
+- **B36 — Limits of the instruction pointer.** ASSUMPTION: the branch itself
+  faults, not the instruction after it: 0020 if the new address does not fit
+  in 16 bits, 0400 if it is not inside the instruction object. An instruction
+  that ends beyond the last address faults with 0020, except a branch that
+  does not use that address. **Open.**
 - **D4 — Negate and absolute value. Corrected.** Section 6.2 used to say
   that they do not check their operand, against the fault table of this same
   specification. The comparison with AdaPX exposed it.

@@ -2,7 +2,7 @@
 
 Sources: [DS] = data sheet 171873-001 (February 1981, Release 1.0), [ARM] = 171860-004 (Release 3.2), [ICA] = 172487-001 (December 1982). A numbers refer to the [43201 ledger](spec.md#7-assumption-and-discrepancy-ledger), B numbers to the [43202 ledger](../../intel_43202/spec/spec.md#7-assumption-and-discrepancy-ledger).
 
-**Intel's microinstruction coding is not documented.** Sections 2 to 5 are this project's own design. A chip built from them cannot work with an original partner chip. RTL exists for the decoder and the fetch unit, not yet for this interface.
+**Intel's microinstruction coding is not documented.** Sections 2 to 5 are this project's own design. A chip built from them cannot work with an original partner chip. `intel_43201_sequencer` and `intel_43202_execute` implement it up to stage 4 of the [plan](../plans/implementation_plan.md): operands, data operators and branches.
 
 ## 1. Pins, and what of the data sheet still holds (A5)
 
@@ -30,14 +30,19 @@ Electrical values and set-up times are taken from [DS] only. Stage 11 builds the
 | --- | --- | --- |
 | 6 | READY | All earlier microinstructions are finished; COND and the class are valid |
 | 5 | COND | Result of the last test |
-| 4:0 | Class | 0 none, 1 fault (code in `FAULT_CODE`), 2 bus error, 3 cannot continue: FATAL/ |
+| 4:0 | Class | 0 none, 1 fault (code in `FAULT_CODE`), 2 bus error, 3 cannot continue: FATAL/, 4 no more instruction bytes (answer to `FETCH`), 16 to 31 new instruction stream: bits 3:0 are the bits 3:0 of the new IP |
 
-- A new microinstruction may start only in a clock after READY was sampled high. The words of one microinstruction follow without a gap. In every other clock the 43201 sends NOP.
+- A new microinstruction may start only in the clock after one in which READY was high and the 43201 sent no word. READY is late by one clock, so in the clock of a word it still belongs to the microinstruction before. The words of one microinstruction follow without a gap. In every other clock the 43201 sends NOP.
+- A class is valid only together with READY. Class 3 also answers a microinstruction whose stage is not built yet.
+- After an `END` that replaced the IP, and when a context starts, the class is 16 to 31. The 43201 then empties its instruction buffer and begins at that bit. The 43202 keeps the address of the next fetch itself, so `FETCH` needs no operand.
+- An instruction is announced with `LEN`, then `BREF` if it has a branch reference, then one `FORM` per operand. Then comes the routine from the ROM.
 - `BC` and `FAULT` wait for READY.
 - After a fault the 43202 performs no more accesses for this instruction. The 43201 enters the fault microprogram.
 - The conditions IPC and ALARM are known in the 43201: ALARM/ is its pin, and it sees messages on ICS.
 
-[`microinstructions.tsv`](microinstructions.tsv) lists all 54 microinstructions with their bits.
+`LEN` has a bit for operators that can replace the IP. For all others an instruction that ends beyond the last address faults at once (43202 ledger B36).
+
+[`microinstructions.tsv`](microinstructions.tsv) lists all 56 microinstructions with their bits.
 
 ## 3. FORM: address of an operand
 
@@ -49,16 +54,17 @@ The decoder sends one `FORM` per operand, with all lengths already expanded to 1
 | 1, bits 3:2 | Access selection mode, coded as in the instruction |
 | 1, bits 5:4 and 7:6 | Base and index indirect reference: 0 none, 1 stack, 2 intrasegment, 3 general |
 | 1, bits 10:8 | Operand length: 0 = 1 byte, 1 = 2, 2 = 4, 3 = 8, 4 = 10. It also sets the index scale |
+| 1, bit 11 | Fetch the operand at once into its place, see below. 0 for a destination, and for a source that the routine reads itself |
 | 1, bits 13:12 | 0 read, 1 write, 2 read and write |
-| 1, bit 14 | Operand is on the operand stack: bit 0 = 1 if it is popped as the second element. No further word follows |
-| 1, bit 15 | Same address as the operand given in bits 1:0, which was formed before. No further word follows |
+| 1, bit 14 | Operand is on the operand stack. If operand 2 lies on top of operand 1, its `FORM` is sent first. No further word follows |
+| 1, bit 15 | Same access selector and displacement as the operand given in bits 1:0, which was formed before. Length and kind of access are its own. No further word follows |
 | Access selection | Direct: selector. General: selector, displacement. Stack: nothing |
 | Direct value | Displacement, index or base. Missing for a dynamic array element |
 | Base, then index | Intrasegment: displacement. General: selector, displacement. Stack: nothing |
 
-If two operands share a data reference, only the first `FORM` describes it, with "read and write" in bits 13:12. The second one uses bit 15. Otherwise stack parts would be popped twice (A9).
+If two operands share a data reference, only the first `FORM` describes it. The second one uses bit 15. Otherwise stack parts would be popped twice (A9).
 
-The longest case is a dynamic array element with three general indirect parts: 1 + 2 + 2 + 2 = 7 words. Stack parts are popped in the order base, index, access selector, whatever the word order. After `FORM` the 43202 fetches a source operand at once. Operand 1 goes to W0, W1 and A, operand 2 to W2, W3 and B. Operand 2 of an order-2 operator is a destination, so its routine reads it with `GET` or `GETL` if it needs the old value.
+The longest case is a dynamic array element with three general indirect parts: 1 + 2 + 2 + 2 = 7 words. Stack parts are popped in the order base, index, access selector, whatever the word order. With bit 11 set, the 43202 fetches the operand before it reports READY: operand 1 to W0, W1 and A, operand 2 to W2, W3 and B. Operand 2 of an order-2 operator is a destination, so its routine reads it with `GET` or `GETL` if it needs the old value.
 
 ## 4. Registers of the 43202 that a microprogram uses
 
@@ -70,6 +76,8 @@ The longest case is a dynamic array element with three general indirect parts: 1
 | SLOT | - | Place of the AD that `SEL` found last |
 | Special registers | up to 32 | SP, IP, DAI, status, process ID, clocks, fault information. Numbers in `gdp_uasm.py` |
 
+`GETR` and `PUTR` move operand n to and from R. `TOPR` copies the top of the operand stack without a pop, for the SAVE operators. `DATA` runs the arithmetic unit; its codes are in [`data_operations.tsv`](data_operations.tsv).
+
 The parts of an object in `LD` and `ST` are DP (data part, offset in bytes), AP (access part, offset in ADs), SLOT and ICT (interconnect).
 
 Checks are done by the 43202: valid AD, valid descriptor, type, rights and length. A failed check gives the fault code itself. The microprogram checks only what is special to an operator.
@@ -79,7 +87,7 @@ Checks are done by the 43202: valid AD, valid descriptor, type, rights and lengt
 The ROM has 4,096 words of 16 bits, as many as [DS] gives for the original. Source files are in [`microcode/`](../microcode):
 
 ```
-        .entry NULL_AD 10-68        ; operator and page in [ARM]
+        .entry NULL_AD 10-68        ; operator, page in [ARM], attributes
         GET   W0 1
         LIT   W8 0
         SEL   W9 W0 1
@@ -89,13 +97,17 @@ The ROM has 4,096 words of 16 bits, as many as [DS] gives for the original. Sour
 
 `label:` marks an address and `;` a comment. Operands are in the order of the table's `fields` column. A fault is written by its name in `gdp_r32_faults.tsv`. [`gdp_uasm.py`](../scripts/gdp_uasm.py) assembles the source and refuses unknown names, values out of range and more than 4,096 words.
 
+Attributes of an entry change how the decoder's microinstructions are formed: `read`, `write` or `modify` for the last operand, if it is not a plain destination, and `flow` for operators that can replace the IP.
+
+[`gen_microcode.py`](../scripts/gen_microcode.py) builds `intel_43201_rom.sv` from `data.uc` and `branch.uc`: 242 words, with 134 entry points of 256 possible ones. It follows every path from every entry and refuses a path that leaves the program, has no end, or nests more than 4 calls. `run_tables.sh` checks that the file in `src/` is current.
+
 ## 6. Is this interface enough?
 
-[`trial.uc`](../microcode/trial.uc) contains nine object operators in 134 words: `COPY_AD`, `NULL_AD`, `MOV_TO_EDV`, `INSPECT_AD`, `RESTRICT_RIGHTS`, `LOCK_OBJ`, `UNLOCK_OBJ`, `INDIV_ADD_SO` and `INDIV_ADD_O`. [`check_microcode.py`](../scripts/check_microcode.py) runs them in a small simulator, 400 random cases each. Checked on 2026-12-24:
+[`trial.uc`](../microcode/trial.uc) contains nine object operators in 134 words: `COPY_AD`, `NULL_AD`, `MOV_TO_EDV`, `INSPECT_AD`, `RESTRICT_RIGHTS`, `LOCK_OBJ`, `UNLOCK_OBJ`, `INDIV_ADD_SO` and `INDIV_ADD_O`. [`check_microcode.py`](../scripts/check_microcode.py) runs them in a small simulator, 400 random cases each. Checked on 2026-12-25:
 
 | Check | Result |
 | --- | --- |
-| Codes do not overlap; assembler and decoder agree | 54 microinstructions, 0 errors |
+| Codes do not overlap; assembler and decoder agree | 56 microinstructions, 0 errors |
 | Memory accesses follow the [access rules](../../intel_43202/spec/memory_accesses.md) that the log can show | 0 errors |
 | Memory after 2,403 normal cases against AdaPX | same |
 | Fault after 1,197 faulting cases against AdaPX | same code in 1,066; in 131 AdaPX reports a fault without a code |
@@ -105,4 +117,4 @@ Twelve planted errors in the microprogram and the table were all found.
 
 Three operations of the finished address unit have no microinstruction yet: clear an object register (an environment that becomes null in a CALL), load a register with a physical address (the first directory), and demand an interconnect object in `RES`, whose second word has spare bits. They are added when a microprogram first needs them.
 
-Not shown by this trial: `FORM`, `DATA`, `FETCH`, the exchange on IS6:0, refinements, and long operators such as CALL and SEND. Codes may still be added in the stages that build them.
+`FORM`, `DATA`, `FETCH`, `LEN`, `BREF` and the exchange on IS6:0 are shown by the programs that run on `intel_gdp_core` ([report](../report/final_report.md)). Not shown yet: refinements, and long operators such as CALL and SEND. Codes may still be added in the stages that build them.

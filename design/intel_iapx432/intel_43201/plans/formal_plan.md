@@ -1,6 +1,6 @@
 # Formal Plan: iAPX 432 General Data Processor (43201 and 43202)
 
-**Status: the properties of stages 1 to 3 are proved, the rest is planned.** This covers both chips. Each property set gets a cover task that shows its cases can be reached. The stages are those of the [implementation plan](implementation_plan.md).
+**Status: the properties of stages 1 to 4 are proved, the rest is planned.** This covers both chips. Each property set gets a cover task that shows its cases can be reached. The stages are those of the [implementation plan](implementation_plan.md).
 
 | Property | Block | Stage |
 | --- | --- | --- |
@@ -11,7 +11,7 @@
 | A flushed entry is never used again | Address | 3 |
 | Integer results and faults for all operands, except multiplication and division | ALU | 4 |
 | Nothing is stored, and SP is restored, if an instruction faults before its operation | Context | 4 |
-| Every step of the microprogram leads to a defined step, and every wait has an exit | Sequencer | 4, 6 to 10 |
+| Every step of the microprogram leads to a defined step (checked by `gen_microcode.py`, which follows every path), and every wait has an exit | Sequencer | 4, 6 to 10 |
 | A floating-point result is normalized or zero for normal operands, and its rounding flag is right | FPU | 5 |
 
 The object operators are too long for useful proofs of their results. Simulation covers them, and the sequencer properties cover their control flow. A property that only passes to a limited depth is reported as such.

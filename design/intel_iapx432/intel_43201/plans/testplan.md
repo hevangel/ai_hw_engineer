@@ -1,6 +1,6 @@
 # Test Plan: iAPX 432 General Data Processor (43201 and 43202)
 
-**Status: stages 0 to 2 run, the rest is planned.** This covers both chips. The stages are those of the [implementation plan](implementation_plan.md).
+**Status: stages 0 to 4 run, the rest is planned.** This covers both chips. The stages are those of the [implementation plan](implementation_plan.md).
 
 | Stage | Test | Content |
 | --- | --- | --- |
@@ -9,7 +9,7 @@
 | 2 | `tb_intel_43202_bus` | All lengths, stretch, cancel, bus error, message signal in every state. Partner: a slave model with noise on ICS and ACD wherever they mean nothing. Then the joint test of the 43204, with these blocks in place of its three processor models |
 | 3 | `tb_intel_43202_address` | Random directories, tables and refinements. Hits, misses and each flush; stale entries must stay visible until the flush. Every type, rights and length fault. Expected results and accesses come from the model `gdp_address.py`, which `check_address.py` compares with AdaPX. Once more with the bus master in between |
 | 4 | `tb_intel_43202_alu` | Every operator with corner values and random values against exact arithmetic. All rows of the data operator fault table |
-| 4 | `tb_intel_gdp_programs` | Random programs with exact memory, stack, SP and IP compared after each instruction, and hand-written programs |
+| 4 | `tb_intel_gdp_programs` | Random programs with exact memory, stack, SP and IP compared after each instruction, and hand-written programs with known answers. Every bus access is compared too. Expected values come from `gdp_core.py`, which `check_programs.py` compares with AdaPX. Two cache sizes |
 | 5 | `tb_intel_43202_fpu` | Results of the host's x87 unit in every precision and rounding mode; unnormal operands after normalization (43202 ledger B26); all 110 cells of the signed zero table; each invalid operand class |
 | 6 | Fault tests | Every data operator fault, with every byte of the fault data area. Trace modes and the changes between open and closed objects |
 | 7 to 9 | Operator tests | Each object operator: normal case, each fault in its list, and a fault at every step. The complete memory is compared, so stray writes are found |
