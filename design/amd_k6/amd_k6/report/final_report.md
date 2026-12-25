@@ -36,14 +36,14 @@ all of memory, including the A and D bits.
 
 | Check | Result |
 | --- | --- |
-| Random programs with paging, faults, user mode, segment bases, uncached and write-through pages, snoops | PASS, 1,000 programs, 15,892 instructions, 275 page faults, 4 of them of fetches |
-| Programs that write into the code that follows, also through a second mapping | PASS, 1,000 programs, 27,359 instructions, 70,766 detections |
-| Programs that replace many cache lines | PASS, 333 programs, 43,676 instructions |
+| Random programs with paging, faults, user mode, segment bases, uncached and write-through pages, snoops | PASS, 1,000 programs, 15,924 instructions, 271 page faults, 4 of them of fetches |
+| Programs that write into the code that follows, also through a second mapping | PASS, 1,000 programs, 28,027 instructions |
+| Programs that replace many cache lines | PASS, 333 programs, 41,657 instructions |
 | Directed rules: bus requests, line states, TLB, faults, order, SMC, clocks of OPT table 13, and the bus | PASS, 341 rules |
 | Proofs of the store queue, TLBs, cache tags and states, and order of stores in the scheduler ([plan](../plans/formal_plan.md)) | PASS, by induction, covers reached; caches and TLBs with fewer sets |
 
 The numbers are of seed 1. All simulation parts, those of the decoder, the integer core and the bus unit
-included, also pass with seed 5.
+included, also pass with seed 2.
 
 ## Bus unit and pins
 
@@ -65,8 +65,8 @@ made from it. The core starts from RESET by itself, with the first fetch from FF
 
 | Check | Result |
 | --- | --- |
-| Random programs with microcoded instructions in flat 16- and 32-bit code, with paging, faults, other bus masters, and signals that end string instructions between two rounds, against Unicorn | PASS, 1,000 programs, 10,586 instructions, 332 faults |
-| Random programs in real mode: far transfers, interrupts, IRET, ports, segment loads, faults through their handlers | PASS, 500 programs, 10,067 instructions, 153 exceptions |
+| Random programs with microcoded instructions in flat 16- and 32-bit code, with paging, faults, other bus masters, and signals that end string instructions between two rounds, against Unicorn | PASS, 1,000 programs, 10,279 instructions, 357 faults |
+| Random programs in real mode: far transfers, interrupts, IRET, ports, segment loads, faults through their handlers | PASS, 500 programs, 13,534 instructions, 156 exceptions; 187 left before their end |
 | Rules from Intel's manuals and the data sheet: segment and IDT limits, frames, invalid opcodes, LOCK, transfers, system registers, bytes and order of I/O, special cycles, SCYC, shutdown, code that changes itself | PASS, 207 rules |
 
 ## Protected mode
@@ -124,6 +124,12 @@ Unicorn does not know F1h, reports a wrong address for a store to a page with co
 
 The expected results of the rules are my reading of the same documents as the design. No other model of the K6's SMM was available,
 so an error that I made in both would stay hidden. The state map has fields whose format the data sheet leaves open (A72).
+
+All random parts of the core, the protected mode and task tests were also run with 23 new seeds of 700 programs each: three while the tests of this step were
+written, ten before and ten after the correction of SGDT. One difference of the last twenty was an error of the K6, SGDT and SIDT below. The other twelve were
+gaps of the references: Unicorn runs some invalid opcodes, uses an empty DS and looks at the page behind the code first; and the test took a wrong size for BOUND.
+The tests know these cases now, and the affected programs agree. One is a choice of my own: the D bit when the second half of a write faults (A86).
+The planted faults below were not run again after these last corrections of the tests.
 
 Lint passes. Yosys synthesizes all units, and the chip without its pads, without latches. On the two cache
 arrays, and on the chip that contains them, its `check` pass does not finish; there `scc` looks
