@@ -13,6 +13,7 @@ cat > work/one.sh <<'S'
 v=$1; s=$2; m=$3; shift 3; f=work/prog/$v-$s-$m
 python tb/gen_p6.py $s 1500 $m $f.bin && timeout 120 work/$v/lockstep "$@" $f.bin > $f.log 2>&1 && rm $f.bin || { cat $f.log; exit 1; }
 S
+python tb/test_front.py work/core/lockstep work/front > work/front.log & front=$!
 n=${PROGRAMS:-60}
 {
     for m in 16 32; do
@@ -20,9 +21,9 @@ n=${PROGRAMS:-60}
         for v in nobp dec1 inorder nofwd block; do for s in $(seq 2001 $((2000 + n / 5))); do echo "$v $s $m -r $s"; done; done
     done
 } > work/jobs.txt
-xargs -P "${JOBS:-4}" -L1 sh work/one.sh < work/jobs.txt
+xargs -P "${JOBS:-3}" -L1 sh work/one.sh < work/jobs.txt
 echo "PASS: $(wc -l < work/jobs.txt) random programs in lockstep"
-python tb/test_front.py work/core/lockstep work/front > work/front.log || { grep "FAIL" work/front.log; exit 1; }
+wait $front || { grep "FAIL" work/front.log; exit 1; }
 grep "clocks\|PASS\|mispred" work/front.log
 names=$(python tb/bench/images.py work/bench)
 for v in core nobp dec1 inorder nofwd block; do for b in $names; do echo "$v $b"; done; done |

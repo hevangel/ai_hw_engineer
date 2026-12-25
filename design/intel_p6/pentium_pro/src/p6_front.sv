@@ -16,10 +16,7 @@ module p6_front
     // Restart by a decoder: a branch that the predictor did not know
     output logic          dgo,
     output logic [31:0]   dgo_la,
-    output logic [1:0]    dgo_rsp,
-    output logic          push,                  // a call for the return stack
-    output logic [31:0]   push_la,
-    output logic [1:0]    push_ix,
+    output rsp_t          dgo_rsp,               // ... with the return stack after it
     // Micro-ops
     output uop_t [2:0]    q,
     output logic [1:0]    q_n,
@@ -44,22 +41,26 @@ module p6_front
     p6_flow #(.N(1)) d2 (.x(iq[2]), .it(6'd0), .skip(5'd0), .sys, .df(dfs[2]), .u(u2), .n(n[2]), .more(more[2]), .br(br[2]), .direct(dir[2]), .bt(bt[2]), .tgt(tgt[2]));
 
     // Branch direction and the return stack position after the instruction
-    logic [2:0] taken, redir, dpush; logic [2:0][31:0] rla; logic [2:0][1:0] rsp;
+    logic [2:0] taken, redir; logic [2:0][31:0] rla; rsp_t [2:0] rsp;
     always_comb for (int i = 0; i < 3; i++) begin
         logic [31:0] tl;
         tl = sys.base[1] + tgt[i];
-        taken[i] = 0; redir[i] = 0; dpush[i] = 0; rla[i] = iq[i].nla; rsp[i] = iq[i].rsp;
+        taken[i] = 0; redir[i] = 0; rla[i] = iq[i].nla; rsp[i] = iq[i].rsp;
         if (br[i]) begin
             // Static rule (OPT 2.2.3.1): backward taken, forward not taken
             taken[i] = iq[i].hit || (dir[i] && !iq[i].known && (bt[i] != BT_COND || tl <= iq[i].la));
             if (dir[i] && taken[i] && !(iq[i].hit && iq[i].tgt == tl)) begin redir[i] = 1; rla[i] = tl; end
-            if (!iq[i].hit && bt[i] == BT_CALL) begin dpush[i] = 1; rsp[i] = iq[i].rsp + 2'd1; end
-            if (!iq[i].hit && bt[i] == BT_RET) rsp[i] = iq[i].rsp - 2'd1;
+            if (!iq[i].hit && bt[i] == BT_CALL) begin
+                // Restarting the fetch unit is also what puts the address on the stack
+                rsp[i] = '{v: 1'b1, sp: iq[i].rsp.sp + 4'd1, top: iq[i].nla}; redir[i] = 1;
+            end
+            if (!iq[i].hit && bt[i] == BT_RET) rsp[i] = '{v: 1'b0, sp: iq[i].rsp.sp - 4'd1, top: '0};
         end else redir[i] = iq[i].hit;           // the predictor took something else for a jump
     end
 
-    // Microcode sequencer
-    logic ms_v; insn_t ms_x; logic ms_df, ms_tk; logic [1:0] ms_rsp; logic [5:0] ms_it; logic [4:0] ms_at;
+    // Microcode sequencer. The exits of repeated string instructions are predicted
+    // not taken, and no other conditional branch comes from here
+    logic ms_v; insn_t ms_x; logic ms_df; rsp_t ms_rsp; logic [5:0] ms_it; logic [4:0] ms_at;
     uop_t [2:0] mu; logic [4:0] mn; logic mmore;
     /* verilator lint_off PINCONNECTEMPTY */
     p6_flow #(.N(3)) ms (.x(ms_x), .it(ms_it), .skip(ms_at), .sys, .df(ms_df), .u(mu), .n(mn), .more(mmore), .br(), .direct(), .bt(), .tgt());
@@ -70,14 +71,14 @@ module p6_front
         logic [2:0] free;
         logic go_on;
         int k;
-        dgo = 0; dgo_la = 0; dgo_rsp = 0; push = 0; push_la = 0; push_ix = 0;
+        dgo = 0; dgo_la = 0; dgo_rsp = '0;
         for (int i = 0; i < UQ; i++) uqn[i] = i + 32'(q_pop) < UQ ? uq[3'(i) + 3'(q_pop)] : uq[i];
         k = 32'(un) - 32'(q_pop);
         free = 3'(UQ - k);
         eat = 0; start = 0; mt = 0; go_on = 1;
         if (ms_v) begin
             for (int i = 0; i < 3; i++) if (i < 32'(free) && 5'(i) + ms_at < mn) begin
-                uqn[k] = mu[i]; uqn[k].ptaken = ms_tk; uqn[k].rsp = ms_rsp; k = k + 1; mt = 2'(i + 1);
+                uqn[k] = mu[i]; uqn[k].rsp = ms_rsp; k = k + 1; mt = 2'(i + 1);
             end
         end else for (int i = 0; i < DECODERS; i++) begin
             // One micro-op and at most seven bytes for D1 and D2 (OPT 2.2)
@@ -93,7 +94,6 @@ module p6_front
                     free = free - n[i][2:0];
                 end
                 eat = 2'(i + 1);
-                if (dpush[i]) begin push = 1; push_la = iq[i].nla; push_ix = rsp[i]; end
                 if (redir[i]) begin dgo = 1; dgo_la = rla[i]; dgo_rsp = rsp[i]; end
                 if (redir[i] || start || n[i] == 0) go_on = 0;
             end
@@ -114,7 +114,7 @@ module p6_front
         uq <= uqn; un <= unn; iq <= iqn; in_ <= inn;
         if (!ms_v) df <= dfs[eat];               // it goes along with every micro-op
         if (start) begin
-            ms_v <= 1; ms_x <= iq[0]; ms_df <= df; ms_it <= 0; ms_at <= 0; ms_tk <= taken[0]; ms_rsp <= rsp[0];
+            ms_v <= 1; ms_x <= iq[0]; ms_df <= df; ms_it <= 0; ms_at <= 0; ms_rsp <= rsp[0];
         end else if (ms_v) begin
             ms_at <= ms_at + 5'(mt);
             if (ms_at + 5'(mt) == mn) begin

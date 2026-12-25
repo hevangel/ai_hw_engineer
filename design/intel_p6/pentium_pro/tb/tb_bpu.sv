@@ -5,15 +5,15 @@ module tb_bpu;
     import p6_pkg::*;
     logic clk = 0, rst_n = 0;
     always #0.5 clk = !clk;
-    logic req = 0, hit, use_v = 0, push_v = 0, up_v = 0, up_taken = 0, restart = 0;
-    logic [31:0] req_la = 0, hit_tgt, push_la = 0, up_la = 0, up_tgt = 0;
-    logic [1:0] rsp_b, push_ix = 0; logic [3:0] hit_off; logic [15:0] known; logic [1:0] rsp, restart_rsp = 0; btype_t up_type = BT_COND;
+    logic req = 0, hit, use_v = 0, up_v = 0, up_taken = 0, restart = 0;
+    logic [31:0] req_la = 0, hit_tgt, up_la = 0, up_tgt = 0;
+    rsp_t rsp_b, rsp, restart_rsp = '0; logic [3:0] hit_off; logic [15:0] known; btype_t up_type = BT_COND;
     p6_bpu dut (.*);
 
-    typedef struct {logic [31:0] la, tgt; btype_t ty; bit taken; bit bad; logic [1:0] sp; int due;} br_t;
+    typedef struct {logic [31:0] la, tgt; btype_t ty; bit taken; bit bad; rsp_t sp; int due;} br_t;
     br_t fl [$];
     int now = 0, delay = 8, bad = 0, total = 0;
-    logic [1:0] sp_ok = 0;
+    rsp_t sp_ok = '0;
     // Runs one branch: `start` is the first byte fetched, `last` its last byte
     task automatic branch(input logic [31:0] start, input logic [31:0] last, input logic [31:0] tgt, input btype_t ty, input bit taken);
         br_t b; bit p;
@@ -25,13 +25,13 @@ module tb_bpu;
         if (b.bad) begin
             bad++;
             // Nothing younger is real until this branch has executed
-            b.sp = ty == BT_CALL ? sp_ok + 2'd1 : ty == BT_RET ? sp_ok - 2'd1 : sp_ok;
+            b.sp = ty == BT_CALL ? '{v: 1'b1, sp: sp_ok.sp + 4'd1, top: last + 32'd1} : ty == BT_RET ? '{v: 1'b0, sp: sp_ok.sp - 4'd1, top: '0} : sp_ok;
         end
         sp_ok = b.sp;
         fl.push_back(b);
         if (b.bad) begin
-            // The wrong path predicts up to two calls. More would overwrite live entries of the return stack.
-            for (int i = 0; i < 2 && fl.size() != 0; i++) begin
+            // The wrong path predicts up to six calls
+            for (int i = 0; i < 6 && fl.size() != 0; i++) begin
                 @(negedge clk) tick(); req = fl.size() != 0; req_la = 32'h5000;
                 if (fl.size() != 0) begin @(negedge clk) tick(); req = 0; use_v = fl.size() != 0; end
             end
@@ -50,7 +50,7 @@ module tb_bpu;
     endtask
     task automatic start(input int d);
         while (fl.size() != 0) @(negedge clk) tick();
-        rst_n = 0; delay = d; repeat (2) @(negedge clk) tick(); rst_n = 1; sp_ok = 0; bad = 0; total = 0;
+        rst_n = 0; delay = d; repeat (2) @(negedge clk) tick(); rst_n = 1; sp_ok = '0; bad = 0; total = 0;
     endtask
     task automatic judge(input string s, input int lo, input int hi);
         $display("%-52s %0d wrong of %0d%s", s, bad, total, bad < lo || bad > hi ? "  FAIL" : "  ok");

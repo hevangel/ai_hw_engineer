@@ -73,7 +73,10 @@ int main(int argc, char **argv) {
     uint32_t base = mode == 32 ? 0 : 0x10000, upc = start - base;
     uc_engine *uc; if (uc_open(UC_ARCH_X86, mode == 32 ? UC_MODE_32 : UC_MODE_16, &uc) || uc_ctl_set_cpu_model(uc, UC_CPU_X86_PENTIUM3)) return 2;
     uc_mem_map_ptr(uc, 0, SIZE, UC_PROT_ALL, um.data());
-    if (mode == 16) for (int s : {UC_X86_REG_CS, UC_X86_REG_DS, UC_X86_REG_ES, UC_X86_REG_SS, UC_X86_REG_FS, UC_X86_REG_GS}) { uint32_t v = base >> 4; uc_reg_write(uc, s, &v); }
+    if (mode == 16) {
+        const int seg[6] = {UC_X86_REG_CS, UC_X86_REG_DS, UC_X86_REG_ES, UC_X86_REG_SS, UC_X86_REG_FS, UC_X86_REG_GS}, off[6] = {0, 0, 0x10, 0x20, 0x30, 0x40};
+        for (int j = 0; j < 6; j++) { uint32_t v = (base >> 4) + off[j]; uc_reg_write(uc, seg[j], &v); }
+    }
     { uint32_t v = 2; uc_reg_write(uc, UC_X86_REG_EFLAGS, &v); v = 0; for (int r : R) uc_reg_write(uc, r, &v); }
 
     Vtb_core *t = new Vtb_core;
@@ -133,7 +136,7 @@ int main(int argc, char **argv) {
             int lk = -1; for (int j = 0; j < i; j++) if (p[j] == 0xf0) lk = j;
             if (!((o | 1) == 0xf7 && (p[i + 1] >> 3 & 7) == 3)) lk = -1;
             uint64_t la = base + pc0; auto put = [&](uint8_t b) { uc_mem_write(uc, la + lk, &b, 1); uc_ctl_remove_cache(uc, la, la + 16); };
-            if (lk >= 0) put(0x3e);
+            if (lk >= 0) put(0xf2);                 // no meaning for NEG, unlike a segment prefix
             do {
                 uc_err e = uc_emu_start(uc, base + upc, 0xffffffff, 0, 1);
                 if (e) { printf("unicorn: %s\n", uc_strerror(e)); bad = true; break; }

@@ -1,6 +1,14 @@
 // Shared types of the Pentium Pro core: micro-op format, register numbers
 // and the result buses. The encoding is this design's own (ASSUMPTION P6).
 package p6_pkg;
+    // Return stack as a branch leaves it: position and top entry. A wrong path can
+    // overwrite the entry, so both are put back after a misprediction
+    typedef struct packed {
+        logic        v;                          // the top entry is known
+        logic [3:0]  sp;
+        logic [31:0] top;
+    } rsp_t;
+
     typedef enum logic [1:0] {BT_COND = 0, BT_JUMP = 1, BT_CALL = 2, BT_RET = 3} btype_t;
     localparam int DW = 80;                      // result width: x87 extended format
     // Logical registers: 0-7 integer, 8-15 microcode temporaries,
@@ -38,7 +46,7 @@ package p6_pkg;
         logic        a16;                        // ... modulo 64 Kbytes
         btype_t      bt;                         // branch
         logic        ptaken;                     // predicted taken
-        logic [1:0]  rsp;                        // return stack position after this instruction
+        rsp_t        rsp;                        // return stack after this instruction
         logic        df;                         // direction flag after this instruction
         logic [31:0] eip, next;                  // of this and the following instruction
     } uop_t;
@@ -150,6 +158,6 @@ package p6_pkg;
         logic [7:0]  imm2;                       // second immediate of ENTER
         logic        known, hit;                 // the branch target buffer has it, predicts it taken
         logic [31:0] tgt;
-        logic [1:0]  rsp;                        // return stack position after it, as predicted
+        rsp_t        rsp;                        // return stack after it, as predicted
     } insn_t;
 endpackage

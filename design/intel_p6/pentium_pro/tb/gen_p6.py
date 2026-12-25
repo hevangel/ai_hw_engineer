@@ -381,7 +381,7 @@ def branch():
         n = rng.randrange(300)
         code.extend(b"\xe9" + le(n, z) + rng.randbytes(n)); used.add(("e9", "", False))
     elif k < 10 and routines:                     # calls: direct, by register, memory, ESP
-        t = rng.choice(routines) + ORG
+        t = rng.choice(overlaps if R() < .5 else routines) + ORG
         q = rng.randrange(4)
         if q < 2: code.extend(b"\xe8" + le(t - (len(code) + ORG + 1 + z), z)); used.add(("e8", "", False))
         elif q == 2:
@@ -423,6 +423,19 @@ for i in range(6):                                # routines call earlier ones: 
         code.extend(b"\xe8" + le(routines[-1] - (len(code) + 1 + mode // 8), mode // 8))
     code.append(0xc3)
     routines.append(at)
+# Bytes with two meanings: entered at the second address, a jump ends in the middle
+# or at the end of the instruction that starts at the first one. The branch target
+# buffer then predicts a jump where there is none, or to the wrong target
+overlaps = []
+def overlap(body, second):
+    code.extend(bytes([0x90]) * rng.randrange(16))
+    overlaps.extend([len(code), len(code) + second])
+    code.extend(body)
+for _ in range(2):
+    overlap(b"\xb8\xeb\x05" + (b"\x90\x90\x40\x40\x40\xc3" if D32 else b"\x40\x40\x40\x40\x40\xc3"), 1)
+    overlap(b"\xb8\x90\x90\xeb\x03\x40\x40\x40\xc3" if D32 else b"\xb8\xeb\x03\x40\x40\x40\xc3", 3 if D32 else 1)
+if not D32:
+    overlap(b"\xe9\xeb\x00\xc3" + rng.randbytes(0xea) + b"\xc3", 1)
 inside = False
 code[first - mode // 8:first] = le(len(code) - first, mode // 8)
 for r in range(8):

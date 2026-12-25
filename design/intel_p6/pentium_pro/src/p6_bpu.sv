@@ -17,21 +17,18 @@ module p6_bpu
     output logic [3:0]   hit_off,                // its last byte
     output logic [31:0]  hit_tgt,
     output logic [15:0]  known,                  // last bytes of branches with an entry, up to that one
-    output logic [1:0]   rsp,                    // return stack position after the block
+    output rsp_t         rsp,                    // return stack after the block
     input  logic         use_v,                  // the answer is used: move histories and return stack
-    output logic [1:0]   rsp_b,                  // ... and before it
-    input  logic         push_v,                 // call found by the decoder without an entry
-    input  logic [1:0]   push_ix,
-    input  logic [31:0]  push_la,
+    output rsp_t         rsp_b,                  // ... and before it
     // Executed branch
     input  logic         up_v,
     input  logic [31:0]  up_la,                  // last byte
     input  logic [31:0]  up_tgt,
     input  btype_t       up_type,
     input  logic         up_taken,
-    // Misprediction
+    // Misprediction, or a branch found by the decoder without an entry
     input  logic         restart,
-    input  logic [1:0]   restart_rsp
+    input  rsp_t         restart_rsp
 );
     typedef struct packed {
         logic        v;
@@ -45,8 +42,8 @@ module p6_bpu
     btb_t        btb [32][16];
     logic [1:0]  pht [32][16];
     logic [3:0]  vict [32];                      // ASSUMPTION P5: round robin
-    logic [31:0] rs [4];                         // ASSUMPTION P4: four entries
-    logic [1:0]  sp;
+    logic [31:0] rs [16];                        // 16 entries (FOG 3)
+    logic [3:0]  sp;
 
     logic        rv;
     logic [31:0] la;
@@ -64,9 +61,11 @@ module p6_bpu
             end
         end
         for (int w = 0; w < 16; w++) if (way_v[w] && s[w].off <= hit_off) known[s[w].off] = 1;
-        rsp_b = sp;
+        rsp_b = '{v: 1'b1, sp: sp, top: rs[sp]};
         hit_tgt = s[way].ty == BT_RET ? rs[sp] : s[way].tgt;
-        rsp = !hit ? sp : s[way].ty == BT_CALL ? sp + 2'd1 : s[way].ty == BT_RET ? sp - 2'd1 : sp;
+        rsp = rsp_b;
+        if (hit && s[way].ty == BT_CALL) rsp = '{v: 1'b1, sp: sp + 4'd1, top: {la[31:4], hit_off} + 32'd1};
+        if (hit && s[way].ty == BT_RET) rsp = '{v: 1'b1, sp: sp - 4'd1, top: rs[sp - 4'd1]};
     end
 
     // Update by executed branches
@@ -91,8 +90,7 @@ module p6_bpu
                 btb[la[8:4]][w].spec <= {s[w].sv ? s[w].spec[2:0] : s[w].hist[2:0], way_t[w]};
                 btb[la[8:4]][w].sv <= 1;
             end
-            sp <= rsp;
-            if (hit && s[way].ty == BT_CALL) rs[sp + 2'd1] <= {la[31:4], hit_off} + 32'd1;
+            sp <= rsp.sp; rs[rsp.sp] <= rsp.top;
         end
         if (up_v) begin
             if (uh) begin
@@ -110,11 +108,10 @@ module p6_bpu
                 vict[up_la[8:4]] <= vict[up_la[8:4]] + 4'd1;
             end
         end
-        // After the prediction of this clock, which is younger and is dropped
-        if (push_v) rs[push_ix] <= push_la;
         if (restart) begin
             for (int i = 0; i < 32; i++) for (int w = 0; w < 16; w++) btb[i][w].sv <= 0;
-            sp <= restart_rsp;
+            sp <= restart_rsp.sp;                // ASSUMPTION P4: the top entry is repaired too
+            if (restart_rsp.v) rs[restart_rsp.sp] <= restart_rsp.top;
         end
         if (!rst_n) begin
             rv <= 0; sp <= 0;

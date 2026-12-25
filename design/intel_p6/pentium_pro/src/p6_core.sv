@@ -39,16 +39,16 @@ module p6_core
     input  logic [63:0]   irs_d
 );
     // Restart of the front end
-    logic go, dgo, boot; logic [31:0] go_la, dgo_la; logic [1:0] go_rsp, dgo_rsp;
+    logic go, dgo, boot; logic [31:0] go_la, dgo_la; rsp_t go_rsp, dgo_rsp;
     logic nuke, refetch, restart, clear, fault, flush;
     logic go_df, df;                             // direction flag of the retired instructions
 
-    logic bp_req, bp_use, bp_hit, push; logic [31:0] bp_la, bp_tgt, push_la; logic [3:0] bp_off; logic [15:0] bp_known;
-    logic [1:0] bp_rsp, bp_rsp_b, push_ix;
+    logic bp_req, bp_use, bp_hit; logic [31:0] bp_la, bp_tgt; logic [3:0] bp_off; logic [15:0] bp_known;
+    rsp_t bp_rsp, bp_rsp_b;
     logic jv; uop_t ju; logic [31:0] jtgt; wb_t [2:0] wb;
     /* verilator lint_off PINCONNECTEMPTY */
     p6_bpu u_bpu (.clk, .rst_n, .req(bp_req), .req_la(bp_la), .hit(bp_hit), .hit_off(bp_off), .hit_tgt(bp_tgt), .known(bp_known), .rsp(bp_rsp), .rsp_b(bp_rsp_b),
-        .use_v(bp_use), .push_v(push && !go), .push_ix, .push_la, .up_v(jv), .up_la(sys.base[1] + ju.next - 32'd1),
+        .use_v(bp_use), .up_v(jv), .up_la(sys.base[1] + ju.next - 32'd1),
         .up_tgt(sys.base[1] + (ju.op == X_JIND ? jtgt : ju.imm)), .up_type(ju.bt), .up_taken(wb[1].taken),
         .restart(go || dgo), .restart_rsp(go ? go_rsp : dgo_rsp));
 
@@ -62,7 +62,7 @@ module p6_core
 
     uop_t [2:0] q; logic [1:0] q_n, q_pop;
     p6_front #(.DECODERS(DECODERS)) u_front (.clk, .rst_n, .sys, .x, .x_n, .x_room, .go(go || fault || halted), .go_df, .dgo, .dgo_la, .dgo_rsp,
-        .push, .push_la, .push_ix, .q, .q_n, .q_pop);
+        .q, .q_n, .q_pop);
 
     // Engine
     logic [4:0] ready, lb_room, sb_room; iss_t [4:0] iss; tag_t tail, head, restart_tag, nuke_tag;
@@ -104,7 +104,7 @@ module p6_core
     always_comb begin
         go = boot || refetch || restart;
         go_la = sys.base[1] + (boot ? rst_eip : refetch ? rt_u[0].eip : jtgt);
-        go_rsp = boot ? 2'd0 : refetch ? rt_u[0].rsp : ju.rsp;
+        go_rsp = boot ? '0 : refetch ? rt_u[0].rsp : ju.rsp;
         go_df = restart && !refetch ? ju.df : df;
     end
     always_ff @(posedge clk) begin

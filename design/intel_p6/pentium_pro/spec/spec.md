@@ -33,7 +33,7 @@ feature, so that its effect can be measured on the same program.
 |---|---|---|---|
 | Fetch | 16 aligned bytes per clock into a double buffer | OPT fig. 2-4, FOG 6.2 | |
 | Decode | Three decoders, 4-1-1 micro-ops; D1 and D2 take one-micro-op instructions of up to 7 bytes; longer sequences come from microcode through D0 | OPT 2.2 | `DECODERS=1` |
-| Branch prediction | 512-entry BTB, 16 ways, 4-bit local history per branch, two-level adaptive; return stack; static rule in the decoder on a BTB miss | OPT 2.2.3, 3.2.2, FOG 3.3 | `BP=0` |
+| Branch prediction | 512-entry BTB, 16 ways, 4-bit local history per branch, two-level adaptive; return stack of 16 entries; static rule in the decoder on a BTB miss | OPT 2.2.3, 3.2.2, FOG 3.3 | `BP=0` |
 | Renaming | Register alias table, 3 micro-ops per clock; flags and x87 registers are renamed too; FXCH only changes the table | OPT 2.2, FOG 6.4 | |
 | Reorder buffer | 40 entries, 3 retire per clock; values live in the buffer until retirement copies them to the register file | OPT fig. 2-5, MPR | `ROB_N` |
 | Reservation station | One pool of 20 micro-ops, oldest ready first per port | MPR, FOG 6.6 | `INORDER=1` |
@@ -94,7 +94,7 @@ The RTL marks each with `ASSUMPTION Pn`.
 | P1 | Load buffer of 16 and store buffer of 12 entries | Published descriptions of the P6 name these sizes; the manuals above do not. FOG 6.6 speaks of four write buffers, taken here as the fill buffers |
 | P2 | Pattern table of 16 two-bit counters per BTB set | Sources give the 4-bit history but not how the tables are shared |
 | P3 | History is updated at prediction and repaired after a misprediction | Needed for the behaviour of short loops in FOG 3.3 |
-| P4 | Return stack of 4 entries | OPT names the stack without a size |
+| P4 | Each branch carries the return stack position and top entry, and both are put back after a misprediction | The 16 entries are from FOG 3. How the P6 repairs the stack is not published; with the position alone, a call on a wrong path destroys the return address |
 | P5 | BTB replacement is round robin | Not published |
 | P6 | The micro-op encoding and the microcode are my own | Intel never published them. Micro-op counts follow OPT appendix C |
 | P7 | A load that meets an older store with an unknown address, unfinished data or a partial overlap waits in the load buffer and is dispatched again. It never runs ahead of an unknown store address | FOG 6.6 (about 3 clocks) and 6.9. Guessing past unknown store addresses came with later cores |
@@ -103,6 +103,22 @@ The RTL marks each with `ASSUMPTION Pn`.
 | P10 | SHLD and SHRD of 16 bits with a count above 16 continue with the destination; the manual leaves the result undefined | V2 |
 | P11 | BSF and BSR of zero leave the destination unchanged, as the x86 processor used for the vectors does; the manual leaves it undefined | V2, tb/alu_vectors.c |
 | P12 | MUL and IMUL set SF and PF from the lower half and clear ZF and AF; the manual leaves them undefined | V2 |
+| P13 | A page fault in the middle of POPA leaves the registers already read changed. ESP is written last, so POPA can be repeated | V2 does not describe the partial state |
+| P14 | The fetch buffer holds the two 16-byte chunks of the P6 and the one that is arriving | OPT fig. 2-4 names a double buffer; the arriving chunk needs a place |
+| P15 | 0F 18 to 0F 1F are NOPs with ModR/M, among them the long NOP 0F 1F /0 | V2 of 1996 omits them; later Intel manuals give the long NOP for family 6 |
+| P16 | F6 /1 and F7 /1 are TEST like /0, and shift /6 is SHL | Undocumented |
+
+## Micro-ops of an instruction
+
+`src/p6_flow.sv` is one table for the decoders and the sequencer. `tb/test_front.py` compares it with OPT
+appendix C. It differs from Intel's counts here:
+
+| Instruction | Intel | Here | Reason |
+|---|---|---|---|
+| SBB, SHLD, SHRD, RCL and RCR by 1 on memory | 4 | 5 | Load, store address, merge, operation, store data. They go through the sequencer |
+| JCXZ, LOOP, LOOPE and LOOPNE | 2, 4, 4 | 1, 2, 3 | The jump unit tests a register for zero |
+| RET, CLD and STD, BSWAP, POP ESP, DIV r8 | 4, 4, 2, 3, 3 | 3, 1, 1, 2, 2 | No need for more was found. The decoders track the direction flag |
+| XCHG with memory, PUSHF | complex | 4 | Will change when bus locking and the system state are added |
 
 ## Limits
 

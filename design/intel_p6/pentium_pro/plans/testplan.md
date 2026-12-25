@@ -6,7 +6,8 @@
 | Rename, reorder buffer, station | Random micro-ops with random latencies, faults and mispredictions | Sequential model |
 | Memory order buffer | Random sizes, overlaps, late store addresses, misses and snoops | Sequential memory |
 | Integer units | One million operations of all kinds and sizes | The x86 processor the test runs on (`tb/alu_vectors.c`) |
-| Instructions | Random 16- and 32-bit programs, registers and flags after every instruction | Unicorn |
+| Instructions | Random 16- and 32-bit programs, registers and flags after every instruction; jumps into the middle of instructions | Unicorn |
+| Decoders | Micro-ops per instruction | OPT appendix C |
 | x87 | Recorded processor vectors and random programs | Intel processor, Unicorn |
 | System | Directed programs and the shared protection cases | V3 |
 | New instructions, PAE, MTRR, machine check | Directed programs | V2, V3 |

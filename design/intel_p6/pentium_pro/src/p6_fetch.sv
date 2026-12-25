@@ -24,7 +24,7 @@ module p6_fetch
     input  logic [3:0]    bp_off,
     input  logic [31:0]   bp_tgt,
     input  logic [15:0]   bp_known,
-    input  logic [1:0]    bp_rsp, bp_rsp_b,
+    input  rsp_t          bp_rsp, bp_rsp_b,
     // Translation, same clock
     output logic          t_v,
     output logic [31:0]   t_la,
@@ -47,7 +47,7 @@ module p6_fetch
         logic         term;                      // a jump is predicted after `last`
         logic [31:0]  tgt;
         logic [15:0]  known;
-        logic [1:0]   rsp, rsp_b;
+        rsp_t         rsp, rsp_b;
         logic         pf;
     } chunk_t;
     chunk_t c [3], in;

@@ -27,6 +27,8 @@ module tb_core
     always_comb begin
         sys = '0; sys.cs32 = mode32; sys.ss32 = mode32; sys.efl = 32'h2;
         for (int i = 0; i < 6; i++) sys.base[i] = base;
+        // Different segments in 16-bit programs, as lockstep.cpp sets them
+        if (!mode32) begin sys.base[0] = base + 32'h100; sys.base[2] = base + 32'h200; sys.base[4] = base + 32'h300; sys.base[5] = base + 32'h400; end
     end
     logic sn_hit;
     p6_core #(.BP(BP), .DECODERS(DECODERS), .INORDER(INORDER), .MSHR(MSHR), .FORWARD(FORWARD)) dut (.*, .rq_pa(rq_pa[35:3]), .ev_pa(ev_pa[35:5]), .irq_pa(irq_pa[35:3]),

@@ -100,5 +100,75 @@ q, none = mispredictions("steady", "imul eax, eax, 1103515245; add eax, 12345; t
 check("clocks lost by a misprediction (OPT 2.2: 10 to 15)", round((w - q) / (bad - none), 1), 10, 15)
 _, bad = mispredictions("pattern", "test ecx, 1; jz s; test ecx, 2; jz s; inc edx; s:")
 check("mispredictions in 4000 passes of a pattern of 4", bad, 0, 60)
+# Two instructions of 7 bytes fit into a chunk and go to D0 and D1; with 8 bytes only D0 takes them
+test7, test8 = (f".byte {', '.join(['0x3e'] * n)}, 0xf7, 0xc0, 0, 0, 0, 0" for n in (1, 2))
+check("clocks for 8 instructions of 7 bytes, 16 bytes fetched per clock", clocks("seven", "; ".join([test7] * 8)), 5, 6)
+check("clocks for 8 instructions of 8 bytes, one per clock", clocks("eight", "; ".join([test8] * 8)), 8, 10)
+r = run("static", "; ".join(f"test eax, eax; jz n{i}; inc edx; n{i}:" for i in range(200)))
+check("mispredictions of 200 new forward branches, not taken", int(r.split(" mispredicted")[0].split()[-1]), 0)
+# A mispredicted branch in front of a return in the same chunk: the return must stay right
+rnd = "imul eax, eax, 1103515245; add eax, 12345; "
+_, a = mispredictions("cond", rnd + "test eax, 0x10000; jz s; inc edx; s:")
+_, b = mispredictions("condret", rnd + "call f; call g; jmp e; g: ret; .align 16; f: test eax, 0x10000; jz s; inc edx; s: ret; e:")
+check("mispredictions added by returns behind mispredicted branches", b - a, -60, 60)   # two call sites, so that neighbouring entries differ
+# XOR and SUB with an immediate do not clear the register, whatever the opcode extension says
+run("zero", "mov eax, 0x55555555; xor eax, 0x12345600; mov al, 5; add edx, eax; mov eax, 0x55555555; sub eax, 0x12345600; mov al, 7; add edx, eax")
+for i in range(4):                                # the direction flag after a misprediction, for each decoder
+    mispredictions(f"df{i}", rnd + "cld; test eax, 0x10000; " + "nop; " * i + "std; jz s; inc edx; s: push eax; lodsb; pop eax")
+r = run("deep", "mov ecx, 100; l: call f0; dec ecx; jnz l; jmp e; " + "".join(f"f{i}: call f{i + 1}; inc edx; ret; " for i in range(14)) + "f14: ret; e:")
+check("mispredictions of 100 passes of 15 nested routines, 16 return stack entries", int(r.split(" mispredicted")[0].split()[-1]), 0, 20)
+# ... and the 15 returns behind a mispredicted branch in the innermost routine
+count = lambda name, text: int(run(name, text).split(" mispredicted")[0].split()[-1])
+leaf = rnd + "test eax, 0x10000; jz s; inc edx; s: "
+one = count("inner", "mov ecx, 500; l: " + leaf + "dec ecx; jnz l")
+all_ = count("deeprnd", "mov ecx, 500; l: call f0; dec ecx; jnz l; jmp e; " + "".join(f"f{i}: call f{i + 1}; inc edx; ret; " for i in range(14)) + "f14: " + leaf + "ret; e:")
+check("mispredictions added by 15 nested returns behind them", all_ - one, -30, 40)
+# Instruction cache: five lines of one set. A is used before every miss, so
+# it is never evicted, and the other four share three ways: about two misses per
+# pass. The number is a regression value of this core; with a broken replacement
+# bit it is 311
+line = lambda n: 0x20000 + 0x800 * n
+im = bytearray(0x90000)
+place = lambda at, t: im.__setitem__(slice(at, at + len(bytes(ks.asm(t, at)[0]))), bytes(ks.asm(t, at)[0]))
+place(0x10000, f"mov esp, 0x70000; mov ecx, 100; jmp {line(1)}")
+place(line(0), "ret")
+for i in (1, 2, 3):
+    place(line(i), f"call {line(0)}; jmp {line(i + 1)}")
+place(line(4), f"call {line(0)}; dec ecx; jnz {line(1)}; hlt")
+im[0xffe0:0xffe8] = struct.pack("<II", 0x10000, 32)
+(work / "lru.bin").write_bytes(im)
+r = subprocess.run([bench, str(work / "lru.bin")], capture_output=True, text=True, timeout=60).stdout
+if "PASS" not in r:
+    sys.exit(r)
+check("mispredictions of its 800 calls and returns with cache misses", int(r.split(" mispredicted")[0].split()[-1]), 0, 12)
+check("instruction lines read in 100 passes over 5 lines of a set", int(r.split("+")[-1].split()[0]), 205, 215)
+# Nested routines whose lines evict each other: a call or return that waits for its line moves the return stack once
+im = bytearray(0x90000)
+place(0x10000, f"mov esp, 0x70000; mov ecx, 300; jmp {line(0)}")
+place(line(0), f"call {line(1)}; jmp {line(4)}")
+for i in (1, 2):
+    place(line(i), f"call {line(i + 1)}; inc edx; ret")
+place(line(3), "inc esi; ret")
+place(line(4), f"jmp {line(5)}")
+place(line(5), f"dec ecx; jnz {line(0)}; hlt")
+im[0xffe0:0xffe8] = struct.pack("<II", 0x10000, 32)
+(work / "nest.bin").write_bytes(im)
+r = subprocess.run([bench, "-l", "9", str(work / "nest.bin")], capture_output=True, text=True, timeout=60).stdout
+if "PASS" not in r:
+    sys.exit(r)
+check("mispredictions of 900 nested calls and returns with cache misses", int(r.split(" mispredicted")[0].split()[-1]), 0, 12)
+# A return without an entry still takes its address off the stack, so that the known return behind it is right.
+# Wrong: each new indirect call and each new return, and nothing else
+im = bytearray(0x90000)
+place(0x10000, "mov esp, 0x70000; " + "".join(f"mov eax, {0x20000 + 16 * i}; call 0x30000; " for i in range(60)) + "hlt")
+place(0x30000, "call eax; ret")
+for i in range(60):
+    place(0x20000 + 16 * i, "ret")
+im[0xffe0:0xffe8] = struct.pack("<II", 0x10000, 32)
+(work / "leaves.bin").write_bytes(im)
+r = subprocess.run([bench, str(work / "leaves.bin")], capture_output=True, text=True, timeout=60).stdout
+if "PASS" not in r:
+    sys.exit(r)
+check("mispredictions of 60 new routines called through a known one", int(r.split(" mispredicted")[0].split()[-1]), 120, 124)
 print(f"{'FAIL' if failed else 'PASS'} front end: {failed} wrong")
 sys.exit(failed != 0)

@@ -26,9 +26,11 @@ module p6_flow
     output logic [31:0]    tgt                   // offset in the segment
 );
     localparam logic [4:0] EAX = 0, ECX = 1, EDX = 2, EBX = 3, ESP = 4, EBP = 5, ESI = 6, EDI = 7;
+    /* verilator no_inline_module */
     // Vectors in imm[7:0] of a faulting micro-op
     localparam logic [31:0] V_NOTYET = 32'h100, V_HLT = 32'h200;
 
+    localparam int SW = N > 1 ? $clog2(N) : 1;
     logic [4:0]  k;
     logic [1:0]  w, v, sw, aw;                   // operand size of this opcode, word or dword, of the stack, of addresses
     logic [31:0] ip, nip, im, step;
@@ -36,7 +38,9 @@ module p6_flow
     opnd_t       E, G, no;
 
     task automatic put(input uop_t p);
-        for (int i = 0; i < N; i++) if (k == skip + 5'(i)) u[i] = p;
+        logic [4:0] j;
+        j = k - skip;                            // large if before the window
+        if (32'(j) < N) u[N > 1 ? j[SW-1:0] : '0] = p;
         k = k + 5'd1;
     endtask
     function automatic opnd_t R(input logic [4:0] r, input logic [1:0] s);
