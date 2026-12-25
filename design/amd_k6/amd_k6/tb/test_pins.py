@@ -645,9 +645,9 @@ pm("intr.user", "DS 5.30: from level 3", "outb %al, $0x90\n movl $1200, %ecx\n w
 pm("nmi.user", "DS 5.36", GO32, "2:w", pins=[("nmi", 20, 4)])
 
 # What RSM loads
-rule("rsm.registers", "DS 10.2", "go\n spin\n say $1", "S s 0x11 0x22 0x33", [("smi", 20, 4)],
-     smm=MAP + "movl $0x11, 0xD0(%ebx)\n movl $0x22, 0xDC(%ebx)\n movw $0x5000, 0xB4(%ebx)\n movl $0x33, 0x50000\n movl $0x33, 0xE8(%ebx)\n movl $t, 0xF0(%ebx)\n rsm\n",
-     extra="t: outl %eax, $0x80\n say %ebx\n say %esi\n done")
+rule("rsm.registers", "DS 10.2", "go\n spin\n say $1", "S s 0x11 0x22 0x33 0x44 0x55000", [("smi", 20, 4)],
+     smm=MAP + "movl $0x11, 0xD0(%ebx)\n movl $0x22, 0xDC(%ebx)\n movw $0x5000, 0xB4(%ebx)\n movl $0x33, 0x50000\n movl $0x33, 0xE8(%ebx)\n movl $t, 0xF0(%ebx)\n movl $0x44, 0x14(%ebx)\n movl $0x55000, 0xF8(%ebx)\n rsm\n",
+     extra="t: outl %eax, $0x80\n say %ebx\n say %esi\n say %cr2\n say %cr3\n done")
 rule("rsm.outside", "DS 10.1: exception 6", "go\n movw $h, 6 * 4\n x: rsm\n say $1", "x", extra="h: popw %ax\n movzwl %ax, %eax\n outl %eax, $0x80\n done")
 for what, code in (("base", "movl $0x34000, -8(%ebx)"), ("cr4", "movl $0x80, 0x10(%ebx)"), ("cr4-bit5", "movl $0x20, 0x10(%ebx)"),
                    ("pg", "movl $0x80000010, 0xFC(%ebx)"), ("nw", "movl $0x20000010, 0xFC(%ebx)")):
@@ -812,6 +812,93 @@ for how, jump in ("jmp", "ljmp $0x38, $0\n"), ("call", "lcall $0x38, $0\n"), ("i
     pmx("task.%s-tf-new" % how, "A65: TF at the start of an instruction decides", jump, None, LEVEL0, [SHOW, NEWTF], seeds=2,
         check=lambda got, n, m, w: None if got[:1] == [0x10000 | n["task"] + 1] else "got %s" % got)
 
+# ---- What is over when an event is taken ---------------------------------------------------------
+# One instruction between STI and CLI is enough for an interrupt, whatever else could start with it
+for name, one in ("nop", "nop"), ("load", "movl 0xB00, %eax"), ("store", "movl %eax, 0xB00"), ("ss", "movw %bp, %ss\n movl %edx, %esp"):
+    rule("intr.window-" + name, "PRM, STI: after the next instruction", "movw $0, %%bp\n movl $0x7000, %%edx\n go\n movw $400, %%di\n 1: sti\n %s\n c: cli\n decw %%di\n jnz 1b\n say $1" % one,
+         "A 21:c 1", [("intr", 20, 9000)], seeds=3)
+for d in range(0, 50):
+    rule("smi.sti-hlt.%d" % d, "ASSUMPTION A84", "go\n movw $4, %cx\n 1: loop 1b\n sti\n hlt\n h: say $1", None, [("smi", d, 4), ("intr", "w", 0x98, 2, 9000)],
+         seeds=1, smm="outb %al, $0x98\n movl 0xB00, %eax\n movl 0xB40, %eax\n rsm\n",
+         check=lambda got, n, m, w: None if [t for t in got if t not in ("H", "S", "s")] == ["A", 21 << 16 | n["h"], 1] else "got %s" % got)
+    # An interrupt ends Halt; SMI# that comes then must not say that the processor was halted
+    rule("hlt.over-intr.%d" % d, "DS 10.6", "sti\n go\n hlt\n h: say $1", None, [("intr", 40, 9000), ("smi", 38 + d, 4)], seeds=1,
+         smm=MAP + "movl 0xF0(%ebx), %eax\n orl $0x800000, %eax\n outl %eax, $0x80\n movzwl 2(%ebx), %eax\n outl %eax, $0x80\n rsm\n",
+         check=lambda got, n, m, w: None if got[-1:] == [1] and (0x800000 | n["h"] in got) == (got[got.index("S") + 2] == 1) else "got %s" % got)
+    # FLUSH# in SMM is not one in Halt
+    rule("hlt.over-smi.%d" % d, "DS 10.6, 12.1", "go\n hlt\n h: say $1", None, [("smi", 40, 4), ("flush", 40 + d, 4), ("nmi", 1500, 4)], seeds=1,
+         check=lambda got, n, m, w: None if got[-2:] == [2 << 16 | n["h"], 1] and "H" not in got[got.index("S"):got.index("s")] else "got %s" % got)
+    rule("hlt.over-init.%d" % d, "DS 12.1, 7.4", BIG + AT_RESET + "go\n hlt\n say $1", "H F 9", [("init", 60, 4), ("flush", 66 + d, 4)], seeds=1,
+         extra=GDT + "init: movw $300, %cx\n 1: loop 1b\n say $9\n done")
+rule("init.nmi", "DS 7.4: NMI is not masked", BIG + AT_RESET + "movw $h, 8\n go\n spin\n say $1", "7 8 9", [("nmi", 20, 4), ("init", "w", 0x98, 2, 4), ("nmi", "w", 0xA0, 2, 4)],
+     extra=GDT + """
+h:  say $7
+    outb %al, $0x98
+1:  jmp 1b
+init:
+    movw $0x7000, %sp
+    movw $h2, 8
+    outb %al, $0xA0
+    movw $200, %cx
+1:  loop 1b
+    say $9
+    done
+h2: say $8
+    iretw""")
+
+
+def two(got, n, m, w):
+    return None if [t >> 16 for t in got if isinstance(t, int) and t >> 16] == [2, 2] else "got %s" % got
+
+
+TWICE = [("nmi", 20, 4), ("nmi", "w", 0x80, 30, 4)]
+pm("nmi.iretd", "DS 5.36: IRET ends the mask, to level 3", GO32, None, pins=TWICE, check=two)
+pmx("nmi.iretd-same", "DS 5.36: to the same level", GO32 + "outb %al, $0xFE\n 1: jmp 1b\n.code16\n", None, LEVEL0, [], pins=TWICE, check=two)
+pmx("nmi.iretd-v86", "DS 5.36: to V86 mode", "go\n spin", None, setup, V86, pins=TWICE, check=two)
+pmx("nmi.task", "DS 5.36: IRET of a task", GO32 + "outb %al, $0xFE\n 1: jmp 1b\n.code16\n", "7 7", LEVEL0,
+    [(".if n == 47\n", ".if n == 47 || n == 2\n"), (SHOW[0], "    say $7\n    iretl\n    jmp task\n"),
+     ("tss: .long 0, 0x7000, 0x10\n    .fill 22, 4, 0\n", "tss: .long 0, 0x7000, 0x10\n    .fill 4, 4, 0\n    .long page_dir\n    .fill 16, 4, 0\n    .long 0x28\n")], pins=TWICE)
+for name, code in (("dr-read", "movl %dr0, %eax"), ("dr-write", "movl %eax, %dr7"), ("hlt", "hlt"), ("rdmsr", "msr 0\n rdmsr"), ("wrmsr", "msr 0\n wrmsr")):
+    pm("level3." + name, "PRM: exception 13 at level 3", code + "\n say $1\n", None, seeds=1, limit=0x100,
+       check=lambda got, n, m, w: None if got[:1] == [13 << 16] and "H" not in got else "got %s" % got[:4])
+TSD = [("    movl %cr0, %eax\n    orl $0x80000000, %eax\n", "    movl $4, %eax\n    movl %eax, %cr4\n    movl %cr0, %eax\n    orl $0x80000000, %eax\n")]
+END = "outb %al, $0xFE\n 1: jmp 1b\n.code16\n"
+pmx("tsd.level3", "DS table 4: CR4.TSD", "rdtsc\n say $1\n" + END, None, TSD, [], seeds=1, limit=0x100,
+    check=lambda got, n, m, w: None if got[:1] == [13 << 16] else "got %s" % got[:4])
+pmx("tsd.level0", "DS table 4: CR4.TSD", "rdtsc\n say $1\n" + END, "1", TSD + LEVEL0, [], seeds=1)
+pm("tsd.off", "DS table 4: CR4.TSD", "rdtsc\n cpuid\n say $1\n", "1", seeds=1)
+
+def written_back(got, n, m, w):
+    bus = [x[1] + " " + x[2] for x in w if x[0] == "b"]
+    at = next(i for i, x in enumerate(w) if x[0] == "z")
+    before, after = [[(x[1], int(x[2], 16) & ~31) for x in part if x[0] == "b"] for part in (w[:at], w[at:])]
+    if ("W", 0xB40) not in before:
+        return "no write-back before the acknowledge cycle: %s" % bus
+    if ("BC", 0xB40) not in after or not any(k == "BcC" for k, _ in after):
+        return "not read again: %s" % bus
+
+
+rule("flush.caches", "DS 5.22", BIG + """
+    movl %cr0, %eax
+    andl $0x9FFFFFFF, %eax
+    movl %eax, %cr0
+    movl 0xB40, %eax
+    movl $0x55667788, 0xB40                   # modified
+    go
+    spin
+    say 0xB40""", "F 0x55667788", [("flush", 20, 4)], flags=0x20, extra=GDT, check=written_back)
+rule("shutdown.flush", "A79", "movw $h, 8\n" + DOWN % 0x40, "D F x", [("flush", 200, 4), ("nmi", 600, 4)],
+     extra=SHORT % 11 + "h: popw %ax\n movzwl %ax, %eax\n outl %eax, $0x80\n done")
+rule("shutdown.after-ss", "DS 5.44", "movw $h, 8\n" + (DOWN % 0x40).replace(" x:", " movw %bp, %bp\n movw $0, %cx\n movw %cx, %ss\n x:"), "D x", [("nmi", 200, 4)],
+     extra=SHORT % 11 + "h: popw %ax\n movzwl %ax, %eax\n outl %eax, $0x80\n done")
+rule("io-trap.wrap", "DS 10.7: 16-bit registers", "movw $0x40, %dx\n movl $0x2FFFF, %edi\n x: insb\n say %edi", "S 0x2FFFF s 0x20000", [("smi", "r", 0x40, 0, 4)],
+     latency=(8, 12), smm=MAP + "movl 0x04(%ebx), %eax\n outl %eax, $0x80\n rsm\n")
+pm("rsm.level", "A73", GO32 + "hlt\n", None, pins=[("smi", 20, 4)], limit=0x600, check=lambda got, n, m, w: None if got[:3] == ["S", "s", 13 << 16] else "got %s" % got[:4])
+pm("rsm.ldt", "DS table 34", GO32 + "movw $7, %ax\n lsl %eax, %ebx\n say %ebx\n", "S s 0xFF", pins=[("smi", 20, 4)],
+   smm=MAP + "movl $((ldt - vectors) + 8) * 0x10000 + 7, 0x6C(%ebx)\n rsm\n")
+rule("io-trap.flush", "GUIDE table 8", "x: outb %al, $0x40\n say $1", "F S 0x400002 s 1", [("smi", "w", 0x40, 0, 4), ("flush", "w", 0x40, 0, 4)], latency=(8, 12),
+     smm=MAP + "movl 0xA4(%ebx), %eax\n outl %eax, $0x80\n rsm\n")
+
 # ---- Debugging -----------------------------------------------------------------------------------
 # The handler of vector 1 writes 1 << 16 | saved IP, then what DR6 has, and clears it. With 0xB10 not 0 it also clears DR7
 DEBUG = "movw $hd, 4\n movb $0, 0xB10\n"
@@ -885,6 +972,26 @@ debug("io.out", "DS table 41: DE", IOBP + dr(dr0=0x42, dr7=bp(0, 2, 1)) + "outb 
 debug("io.size", "DS table 41: DE", IOBP + dr(dr0=0x142, dr7=bp(0, 2, 2)) + "movw $0x140, %dx\n outw %ax, %dx\n outl %eax, %dx\n y: nop", "1:y 1")
 debug("io.ins", "DS table 41: DE", IOBP + dr(dr0=0x40, dr7=bp(0, 2, 1)) + "movw $0x40, %dx\n movw $0xC00, %di\n movw $2, %cx\n x: rep insb\n y: nop", "1:x 1 1:y 1")
 debug("io.not-memory", "DS table 41", IOBP + dr(dr0=0xC00, dr7=bp(0, 2, 1)) + "movb %al, 0xC00\n nop", "")
+debug("len.reserved", "A67: LEN = 10b", dr(dr0=0xC00, dr7=bp(0, 1, 3)) + "movb %al, 0xC04\n movb %al, 0xC03\n y: nop", "1:y 1")
+debug("code.other-kinds", "DS table 41", dr(dr0="x", dr1="x", dr2="x", dr7=bp(0, 1, 1) | bp(1, 2, 1) | bp(2, 3, 1)) + "nop\n x: nop\n nop", "")
+debug("sticky", "DS 11.5: the processor never clears DR6", "movl $0x4008, %eax\n movl %eax, %dr6\n" + dr(dr0=0xC00, dr7=bp(0, 1, 1)) + "movb %al, 0xC00\n y: nop", "1:y 0x4009")
+debug("fault-after-data", "GUIDE table 8: no trap for an instruction that faults", dr(dr0=0xC00, dr7=bp(0, 3, 2)) +
+      "movw $h, 13 * 4\n movw $0xC00, %si\n movw $0xFFFF, %di\n cld\n x: movsw\n y: nop\n nop", "0x6D", extra="h: say $0x6D\n popw %ax\n popw %bx\n pushw %bx\n pushw $y\n iretw")
+debug("rf", "PRM 11.3.1.1", "movw $h1, 4\n" + dr(dr0="x", dr7=1) + "movw $2, %cx\n 1: nop\n x: incw %bx\n loop 1b", "1 1", extra="""
+h1: say $1
+    popw %ax
+    popw %si
+    popw %di
+    movzwl %di, %edi
+    orl $0x10000, %edi
+    pushl %edi
+    pushw $0
+    pushw %si
+    pushw $0
+    pushw %ax
+    iretl""")
+debug("io.no-de", "DS 11.5: needs DE", dr(dr0=0x42, dr7=bp(0, 2, 1)) + "outb %al, $0x42\n inb $0x42, %al\n nop", "")
+debug("io.data-kind", "DS table 41", IOBP + dr(dr0=0x40, dr1=0x40, dr2=0x40, dr7=bp(0, 1, 1) | bp(1, 3, 1) | bp(2, 0, 1)) + "outb %al, $0x40\n inb $0x40, %al\n nop", "")
 debug("memory.not-io", "DS table 41", dr(dr0=0x40, dr7=bp(0, 3, 1)) + "outb %al, $0x40\n inb $0x40, %al\n nop", "")
 debug("gd", D11, "movb $1, 0xB10\n movl $0x2000, %eax\n movl %eax, %dr7\n x: movl %dr0, %ecx\n say %dr7", "1:x 0x2000 0x400")
 debug("gd.write", D11, "movb $1, 0xB10\n movl $0x2000, %eax\n movl %eax, %dr7\n x: movl %eax, %dr3\n nop", "1:x 0x2000")

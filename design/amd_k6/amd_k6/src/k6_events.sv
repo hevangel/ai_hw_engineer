@@ -84,7 +84,7 @@ module k6_events
             if (wdata[EV_RAN]) ran <= 2'b10;
             if (wdata[EV_SMI]) begin
                 smm         <= 1'b1;
-                {halted, io} <= '0;
+                halted      <= '0;
                 nmi_off_out <= nmi_off;
                 nmi_off     <= 1'b1;
             end

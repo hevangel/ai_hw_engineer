@@ -160,13 +160,12 @@ def build(r, privileged):
                 bit(T8, 3, "invalid")
             indexed(T8, 7)
             bit(T8, 13, "debug_access")
-            m = n + 2 if n in (4, 5) else n
             if load:
                 r.wrsr(SYNC, T0)
-                write(m, RM)
+                write(n, RM)                                    # k6_sys has DR6 and DR7 also at 4 and 5
                 r.wrip(T7, 4)
             else:
-                indexed(T8, m)
+                indexed(T8, n)
                 r.mov(RM, T8, 4)
             r.end()
     r.label("debug_access")
