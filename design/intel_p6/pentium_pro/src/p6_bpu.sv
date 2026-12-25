@@ -19,7 +19,9 @@ module p6_bpu
     output logic [15:0]  known,                  // last bytes of branches with an entry, up to that one
     output logic [1:0]   rsp,                    // return stack position after the block
     input  logic         use_v,                  // the answer is used: move histories and return stack
+    output logic [1:0]   rsp_b,                  // ... and before it
     input  logic         push_v,                 // call found by the decoder without an entry
+    input  logic [1:0]   push_ix,
     input  logic [31:0]  push_la,
     // Executed branch
     input  logic         up_v,
@@ -62,6 +64,7 @@ module p6_bpu
             end
         end
         for (int w = 0; w < 16; w++) if (way_v[w] && s[w].off <= hit_off) known[s[w].off] = 1;
+        rsp_b = sp;
         hit_tgt = s[way].ty == BT_RET ? rs[sp] : s[way].tgt;
         rsp = !hit ? sp : s[way].ty == BT_CALL ? sp + 2'd1 : s[way].ty == BT_RET ? sp - 2'd1 : sp;
     end
@@ -91,7 +94,6 @@ module p6_bpu
             sp <= rsp;
             if (hit && s[way].ty == BT_CALL) rs[sp + 2'd1] <= {la[31:4], hit_off} + 32'd1;
         end
-        if (push_v) begin sp <= sp + 2'd1; rs[sp + 2'd1] <= push_la; end
         if (up_v) begin
             if (uh) begin
                 btb[up_la[8:4]][uw].ty <= up_type;
@@ -108,6 +110,8 @@ module p6_bpu
                 vict[up_la[8:4]] <= vict[up_la[8:4]] + 4'd1;
             end
         end
+        // After the prediction of this clock, which is younger and is dropped
+        if (push_v) rs[push_ix] <= push_la;
         if (restart) begin
             for (int i = 0; i < 32; i++) for (int w = 0; w < 16; w++) btb[i][w].sv <= 0;
             sp <= restart_rsp;

@@ -7,7 +7,7 @@ module tb_bpu;
     always #0.5 clk = !clk;
     logic req = 0, hit, use_v = 0, push_v = 0, up_v = 0, up_taken = 0, restart = 0;
     logic [31:0] req_la = 0, hit_tgt, push_la = 0, up_la = 0, up_tgt = 0;
-    logic [3:0] hit_off; logic [15:0] known; logic [1:0] rsp, restart_rsp = 0; btype_t up_type = BT_COND;
+    logic [1:0] rsp_b, push_ix = 0; logic [3:0] hit_off; logic [15:0] known; logic [1:0] rsp, restart_rsp = 0; btype_t up_type = BT_COND;
     p6_bpu dut (.*);
 
     typedef struct {logic [31:0] la, tgt; btype_t ty; bit taken; bit bad; logic [1:0] sp; int due;} br_t;

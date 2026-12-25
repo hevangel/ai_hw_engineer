@@ -140,6 +140,8 @@ module p6_alu
     end endgenerate
 
     logic logicop;
+    logic [4:0] bi;                              // bit number
+    assign bi = b[4:0] & top;
     always_comb begin
         d = 0; fo = f; r = 0; logicop = 0;
         case (op)
@@ -156,16 +158,16 @@ module p6_alu
             X_SX8: r = {{24{b[7]}}, b[7:0]};
             X_SX16: r = {{16{b[15]}}, b[15:0]};
             X_BT, X_BTS, X_BTR, X_BTC: begin
-                logic [4:0] i;
-                i = b[4:0] & top;
-                fo[F_CF] = x[i]; r = x;
-                if (op == X_BTS) r[i] = 1;
-                if (op == X_BTR) r[i] = 0;
-                if (op == X_BTC) r[i] = !x[i];
+                fo[F_CF] = x[bi]; r = x;
+                if (op == X_BTS) r[bi] = 1;
+                if (op == X_BTR) r[bi] = 0;
+                if (op == X_BTC) r[bi] = !x[bi];
             end
             X_CMOV: r = cond(imm[3:0], fa) ? y : x;
+            X_SAHF: fo = {f[F_OF], a[7], a[6], a[4], a[2], a[0]};
+            X_ZF: fo[F_ZF] = (x | y) == 0;
             X_SET: r = {31'b0, cond(imm[3:0], f)};
-            X_RDF: r = {20'b0, f[F_OF], 3'b0, f[F_SF], f[F_ZF], 1'b0, f[F_AF], 1'b0, f[F_PF], 1'b1, f[F_CF]};
+            X_RDF: r = {20'b0, f[F_OF], 3'b0, f[F_SF], f[F_ZF], 1'b0, f[F_AF], 1'b0, f[F_PF], 1'b1, f[F_CF]} | imm;
             X_WRF: begin r = a[31:0]; fo = {a[11], a[7], a[6], a[4], a[2], a[0]}; end
             X_CMC: begin fo[F_CF] = !f[F_CF]; r = x; end
             X_LEA, 7'd25, 7'd26, 7'd27: if (FULL) r = a[31:0] + (b[31:0] << op[1:0]) + imm;
@@ -181,6 +183,7 @@ module p6_alu
         if (logicop) fo = {1'b0, r[top], (r & m) == 0, 1'b0, ~^r[7:0], 1'b0};
         d[31:0] = r & m;
         case (op)
+            X_CMOV: if (sz == 3) d[63:0] = cond(imm[3:0], fa) ? b[63:0] : a[63:0];
             X_CC: begin d[63:0] = a[63:0]; d[69:64] = f; end
             X_CAT: d[63:0] = sz == 0 ? {48'b0, a[7:0], b[7:0]} : sz == 1 ? {32'b0, a[15:0], b[15:0]} : {a[31:0], b[31:0]};
             X_HIGH: d[31:0] = sz == 0 ? {24'b0, a[15:8]} : sz == 1 ? {16'b0, a[31:16]} : a[63:32];

@@ -27,7 +27,9 @@ module p6_port0
     p6_alu u_alu (.op(e.u.op), .sz(e.u.d.sz), .a(e.a), .b(e.b), .f(e.f), .imm(e.u.imm), .d(ad), .fo(af));
 
     logic mul, div, go;
-    assign mul = e.u.op == X_MUL || e.u.op == X_IMUL;
+    logic [1:0] ms;                              // size of the factors
+    assign mul = e.u.op inside {X_MUL, X_IMUL, X_MUL8, X_IMUL8};
+    assign ms = e.u.op == X_MUL8 || e.u.op == X_IMUL8 ? 2'd0 : e.u.d.sz;
     assign div = e.u.op == X_DIV || e.u.op == X_IDIV;
 
     // Multiplier: operands extended to 33 bits, three registers
@@ -39,8 +41,8 @@ module p6_port0
     /* verilator lint_on UNUSEDSIGNAL */
     always_comb begin
         logic s;
-        s = e.u.op == X_IMUL;
-        case (e.u.d.sz)
+        s = e.u.op == X_IMUL || e.u.op == X_IMUL8;
+        case (ms)
             0: begin ma = {{25{s & e.a[7]}}, e.a[7:0]}; mb = {{25{s & e.b[7]}}, e.b[7:0]}; end
             1: begin ma = {{17{s & e.a[15]}}, e.a[15:0]}; mb = {{17{s & e.b[15]}}, e.b[15:0]}; end
             default: begin ma = {s & e.a[31], e.a[31:0]}; mb = {s & e.b[31], e.b[31:0]}; end
@@ -81,7 +83,7 @@ module p6_port0
         if (ready) e <= iss;
         else if (dead(e.tag)) e.v <= 0;
         // The reservation station sends nothing that is cancelled in this clock
-        m[1] <= '{v: go && mul && !dead(e.tag), tag: e.tag, sz: e.u.d.sz, s: e.u.op == X_IMUL, p: mp[63:0]};
+        m[1] <= '{v: go && mul && !dead(e.tag), tag: e.tag, sz: ms, s: e.u.op == X_IMUL || e.u.op == X_IMUL8, p: mp[63:0]};
         for (int i = 2; i < ML; i++) begin m[i] <= m[i-1]; if (dead(m[i-1].tag)) m[i].v <= 0; end
         if (go && div) begin dtag <= e.tag; dsz <= e.u.d.sz; end
         if (!rst_n) begin e.v <= 0; for (int i = 1; i < ML; i++) m[i].v <= 0; end

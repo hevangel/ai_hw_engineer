@@ -38,7 +38,7 @@ module p6_ooo
     p6_rob #(.ROB_N(ROB_N)) u_rob (.*, .al_n(q_pop));
     always_comb for (int i = 0; i < 3; i++) begin
         in[i].v = s_v[i]; in[i].tag = s_tag[i]; in[i].u = s_u[i];
-        in[i].a = s_a[i]; in[i].b = s_b[i]; in[i].f = s_f[i];
+        in[i].a = s_u[i].a.v ? s_a[i] : '0; in[i].b = s_u[i].b.v || s_u[i].bimm ? s_b[i] : '0; in[i].f = s_f[i];
     end
     p6_rs #(.RS_N(RS_N), .ROB_N(ROB_N), .INORDER(INORDER)) u_rs (.*, .in_v(s_v & {3{s_ready}}), .in_ar(s_ar), .in_br(s_br), .in_fr(s_fr),
         .in_at(s_at), .in_bt(s_bt), .in_ft(s_ft), .in_ash(s_ash), .in_bsh(s_bsh));

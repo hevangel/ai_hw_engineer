@@ -1,6 +1,7 @@
 // Shared types of the Pentium Pro core: micro-op format, register numbers
 // and the result buses. The encoding is this design's own (ASSUMPTION P6).
 package p6_pkg;
+    typedef enum logic [1:0] {BT_COND = 0, BT_JUMP = 1, BT_CALL = 2, BT_RET = 3} btype_t;
     localparam int DW = 80;                      // result width: x87 extended format
     // Logical registers: 0-7 integer, 8-15 microcode temporaries,
     // 16-23 x87 registers, 24-31 x87 temporaries
@@ -32,7 +33,13 @@ package p6_pkg;
         logic        first, last;                // of an instruction
         logic        flush;                      // restart fetching after retirement
         logic        fault;                      // exception found by the front end
-        logic        ptaken;                     // branch: predicted taken
+        logic [1:0]  sc;                         // memory: a + (b << sc) + imm in segment seg
+        logic [2:0]  seg;
+        logic        a16;                        // ... modulo 64 Kbytes
+        btype_t      bt;                         // branch
+        logic        ptaken;                     // predicted taken
+        logic [1:0]  rsp;                        // return stack position after this instruction
+        logic        df;                         // direction flag after this instruction
         logic [31:0] eip, next;                  // of this and the following instruction
     } uop_t;
 
@@ -86,8 +93,12 @@ package p6_pkg;
         X_HIGH = 36,                             // upper half of such an operand
         X_RDF = 37, X_WRF = 38, X_CMC = 39,      // flags as in EFLAGS 7-0 and 11
         X_DAA = 40, X_DAS = 41, X_AAA = 42, X_AAS = 43,
+        X_SAHF = 44, X_ZF = 45,                  // ZF = (a | b) == 0
+        X_MUL8 = 52, X_IMUL8 = 53,               // AL times byte with a word as result
         X_MUL = 48, X_IMUL = 49, X_DIV = 50, X_IDIV = 51,
         X_JMP = 57, X_JIND = 58,                 // port 1
+        X_JZ = 59, X_JNZ = 60,                   // a is zero, not zero
+        X_JNZE = 61, X_JNZNE = 62,               // ... and ZF, not ZF (LOOPE, LOOPNE)
         X_JCC = 64                               // 64-79, by condition
     } xop_t;
 
@@ -106,5 +117,39 @@ package p6_pkg;
         return r ^ c[0];
     endfunction
 
-    typedef enum logic [1:0] {BT_COND = 0, BT_JUMP = 1, BT_CALL = 2, BT_RET = 3} btype_t;
+    // Flag groups a condition reads
+    function automatic logic [1:0] cond_fr(input logic [2:0] c);
+        return c == 1 ? 2'b01 : c == 3 ? 2'b11 : 2'b10;
+    endfunction
+
+    // State that is not renamed. Changing it restarts fetching.
+    typedef struct packed {
+        logic             cs32, ss32;            // default sizes of code and stack
+        logic [31:0]      efl;                   // only the bits outside the renamed flags
+        logic [5:0][31:0] base;                  // ES CS SS DS FS GS
+    } sys_t;
+
+    // An instruction with its fields separated, from the length decoder
+    typedef struct packed {
+        logic        v;
+        logic [31:0] la, nla;                    // linear address of this and of the next instruction
+        logic [3:0]  len;
+        logic        bad;                        // longer than 15 bytes
+        logic        pf;                         // page fault while fetching
+        logic [7:0]  op;
+        logic        tb;                         // 0F xx
+        logic        lock;
+        logic [1:0]  rep;                        // 2: F2, 3: F3
+        logic        os, as;                     // 32-bit operands, addresses
+        logic        mem;
+        logic [2:0]  rg, rm;
+        opnd_t       base, idx;
+        logic [1:0]  sc;
+        logic [2:0]  seg;
+        logic [31:0] disp, imm;
+        logic [7:0]  imm2;                       // second immediate of ENTER
+        logic        known, hit;                 // the branch target buffer has it, predicts it taken
+        logic [31:0] tgt;
+        logic [1:0]  rsp;                        // return stack position after it, as predicted
+    } insn_t;
 endpackage
