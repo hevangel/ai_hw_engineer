@@ -1,0 +1,32 @@
+# Intel 82424TX Cache and DRAM Controller (CDC)
+
+The host bridge of the Intel 420TX (Saturn) chipset: it joins the Intel486 bus
+to PCI and controls main memory and the second-level cache, with the 82423TX
+data path unit.
+
+- **First documented:** 1992. Intel unveiled the 82420 chip set around Comdex
+  in November 1992 ([Microprocessor Report](https://www.cecs.uci.edu/~papers/mpr/MPR/ARTICLES/061602.pdf), December 1992).
+- **Why it matters:** it is the processor side of Intel's first PCI chipset.
+- **Family:** [intel_420tx](../README.md). Issues
+  [#624](https://github.com/hevangel/ai_hw_engineer/issues/624) and
+  [#625](https://github.com/hevangel/ai_hw_engineer/issues/625).
+
+## Status
+
+First milestone, **built without this chip's data sheet**. Intel's order
+290467 has not been found; only its two-page summary has. The register map
+comes from a sibling chip's data sheet, FreeBSD and 86Box, each tagged in the
+[specification](spec/spec.md). Treat it as a reconstruction.
+
+[`intel_82424tx_core`](src/intel_82424tx_core.sv) has the CPU I/O ports (PCI
+configuration mechanism #2 and Turbo-Reset Control), the configuration
+registers and the memory decoder (DRAM rows, attribute map, SMRAM,
+cacheability). It has no host bus, cache, DRAM or PCI timing, and no software
+has run on it.
+
+## Documents
+
+- [Specification and assumptions](spec/spec.md)
+- [Implementation plan](plans/implementation_plan.md)
+- [Test plan](plans/testplan.md) and [formal plan](plans/formal_plan.md)
+- [Report](report/final_report.md)

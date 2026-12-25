@@ -1,0 +1,2 @@
+SRC="src/intel_82424tx_core.sv src/cdc_io.sv src/cdc_cfg.sv src/cdc_memdec.sv"
+VFLAGS="-Wall -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY"
