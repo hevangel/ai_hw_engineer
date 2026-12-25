@@ -25,11 +25,8 @@ These were not derived from the K5's RTL.
 
 Left for later steps:
 
-- Step 5: the bus unit accepts I/O, special and interrupt acknowledge cycles and SCYC, and `k6_pins`
-  remembers NMI, INIT, FLUSH# and SMI#; the microcode has to use them. So does the top `k6.sv`, with the pins that
-  belong to it: FERR#, SMIACT#, ADSC#, VCC2DET, and the Tri-State Test mode's effect on all outputs.
-- Step 5d: the cases that `tb/test_protect.py` lists in LATER belong to 5d and 6; the list has to be empty in the end. Of the
-  debug registers a task switch already clears the local breakpoints and sets BT, but only MOV DRn can show it, so this needs
-  its test in 5d. So do TF after POPF, IRET and a task switch, and external interrupts in V86 mode with VIF and VIP.
+- Step 6: the x87 cases of `design/i486_reference`, the last ones that `tb/test_protect.py` lists in LATER; the list has to be
+  empty then. FERR# is constant in `k6_chip.sv` until x87 errors exist, and IGNNE# has no effect. SMM keeps the x87 registers as they are.
+- Step 9: TCK, TMS, TDI and TRST# do nothing and TDO floats. The self-test at the end of RESET does not run.
 - Always: in a group of operations from the ROM, no store may be placed before an access that can fault, and a
   store that hits code must let the whole instruction end first.

@@ -216,7 +216,7 @@ def compare(ref, case, lines, stats):
     base, pc = bases[1], eip
     disasm = CS32 if d else CS16
     kept = regs, eflags & 0x8D5
-    system = eflags & 0x400
+    system = eflags & 0x7400
     end = None
     # Pages whose A bit an early fetch may set
     fetched = {(base + eip + i) >> 12 & 0xFFFFF for i in range(-256, len(code) + 512, 256)}
@@ -295,10 +295,13 @@ def compare(ref, case, lines, stats):
                 return "registers after %x: %s, Unicorn %s" % (v[1], w[4:], ["%x" % x for x in kept[0]])
             if unpack(v[2]) & 0x8D5 != kept[1]:
                 return "flags after %x: %x, Unicorn %x" % (v[1], unpack(v[2]) & 0x8D5, kept[1])
-            if system != ref.uc.reg_read(ux.UC_X86_REG_EFLAGS) & 0x400:
-                return "DF after %x: %x" % (v[1], system)
+            if system != ref.uc.reg_read(ux.UC_X86_REG_EFLAGS) & 0x7400:
+                return "DF, IOPL, NT after %x: %x" % (v[1], system)
         elif w[0] == "k":
-            system = v[0]
+            system = v[0] & 0x7400
+            if v[0] & 0x100:
+                stats["left"] += 1                      # code changed to a POPF that sets TF: test_real.py has single step
+                return None
         elif w[0] == "x" and v[2] >> 3:                 # not a page fault
             end, ins = "x", instruction()
             got = ref.whole(pc, 0, bool(ins) and repeats(ins))
@@ -309,6 +312,10 @@ def compare(ref, case, lines, stats):
             at = ref.walk(mode, cr3, (base + pc) & 0xFFFFFFFF)
             if not ins and at and ref.uc.mem_read(at[0] % SPACE, 1)[0] == 0xF0:
                 got = "interrupt 6"                     # LOCK where it is not allowed: Unicorn does not mind
+            if ins and ins.mnemonic == "hlt":           # the end of a program at level 3
+                if not mode & USER or v[0] != pc or v[1] & 31 != 13 or got != "interrupt 13":
+                    return "%s, in Unicorn %s at %x" % (" ".join(w), got, pc)
+                continue
             if ins and not_yet(ins) or not ins and at and ref.uc.mem_read(at[0] % SPACE, 1)[0] >> 3 == 0x1B:    # x87, unknown to Capstone
                 stats["left"] += 1                      # code changed to it
                 return None

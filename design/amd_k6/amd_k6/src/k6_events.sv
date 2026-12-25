@@ -49,7 +49,7 @@ module k6_events
         ask[E_STPCLK] = stpclk_q && !ran.v;
         ask[E_CODE]   = code_bp;
         now = ask;
-        if (sh.v) {now[E_INTR], now[E_SMI]} = '0;       // ASSUMPTION A82: SMI# too, or STI and HLT could part
+        if (sh.v) {now[E_INTR], now[E_SMI]} = '0;       // ASSUMPTION A84: SMI# too, or STI and HLT could part
         if (ss.v) now = '0;
         any    = now != '0;
         shaded = (ask & ~now & ~(8'd1 << E_CODE)) != '0;

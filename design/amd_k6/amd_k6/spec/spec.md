@@ -255,7 +255,7 @@ The contract for `src/k6_events.sv`, `k6_debug.sv`, `k6_sys.sv`, their microcode
 | --- | --- |
 | An event is taken only between two x86 instructions, or between two iterations of a string instruction | GUIDE table 8, PRM 9.1 |
 | Order: exceptions of the instruction before; debug traps; FLUSH#, SMI#, INIT, NMI, INTR, STPCLK#; then an execution breakpoint and the other faults of the next instruction. An SMI# that traps an I/O instruction comes before its debug trap | GUIDE table 8, DS 10.7 |
-| MOV SS and POP SS hold back every event, and STI that sets IF holds back INTR, until the next instruction is complete | DS 5.36, PRM 9.4, STI |
+| MOV SS and POP SS hold back every event, and STI that sets IF holds back INTR, until the next instruction is complete | DS 5.36, PRM 9.4, STI, A84 for SMI# |
 | INTR counts with IF = 1. Two locked acknowledge cycles read the vector | DS 5.30, 6.6 |
 | NMI is vector 2. Another one is remembered, and waits until an IRET is complete | DS 5.36 |
 | INIT starts at FFFFFFF0h with the register values of RESET, but keeps the caches, x87 and MMX registers, the model-specific registers, the time stamp counter, the base of SMM, and CR0.CD and NW. FLUSH# and SMI# stay pending | DS 7.4, 5.29 |
@@ -504,6 +504,8 @@ comparison with QEMU in `tb/test_levels.py`, "segments" `tb/test_segments.py`, "
 | A81 | A fault during the delivery of an external interrupt | Reported itself, with bit EXT; in real mode as exception 8 |
 | A82 | MOV SS that follows MOV SS | Each holds events back; a program made of nothing else is never interrupted |
 | A83 | How SMI# meets the I/O instruction it belongs to | The I/O instruction ends when its cycle has ended, and nothing behind it starts before. SMI# sampled three clocks before BRDY# is then known |
+| A84 | SMI# after STI that sets IF | Waits for one instruction like INTR. Otherwise it could come between STI and HLT, and an INTR that arrives in SMM would be served before HLT, which then waits for the next one |
+| A85 | Code fetches at a change of SMIACT#, and in Halt and stop grant | None start from the moment the instructions before are complete until the new state holds, so no line comes from the wrong memory |
 
 ## Not modelled
 

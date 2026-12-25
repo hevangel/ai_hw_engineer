@@ -29,6 +29,9 @@
 | Bus requests, line states, order and clocks of loads and stores | Directed rules from DS ch. 8 and OPT table 13 in `tb/test_core.py` |
 | x87, 30% of the instructions with random exception masks | The host processor |
 | MMX, all instructions and mixed with x87 | The host processor |
+| SMI#, FLUSH# and STPCLK# at random times in the random programs, and single step in those of real mode | The same references: SMM must not be visible; traps are modelled in `tb/test_real.py` |
+| Events, their order, masks and shadows, acknowledge, Halt, stop grant and flush cycles, shutdown; debug traps and breakpoints; the state map, I/O restart and failing RSM; CPUID and MSRs | Directed rules from DS ch. 5, 10, 11, 12, GUIDE and ID in `tb/test_pins.py` |
+| The top with its pads: levels and floating pins in RESET, clock ratios, Tri-State Test mode, a program from the reset vector to Halt | DS tables 13 and 25, 11.2, in `tb/k6.cpp` |
 | Paging, mode changes, x87 errors | The K5 specification's list of inherited rules, each with its test |
 | Protection | `design/i486_reference/tb/privilege`, by `tb/test_protect.py` |
 | Real software | Doom and Quake against QEMU |
