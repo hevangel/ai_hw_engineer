@@ -1,0 +1,36 @@
+[tasks]
+prove_cvt
+prove_addsub
+bmc_top
+cover_top
+
+[options]
+prove_cvt: mode bmc
+prove_cvt: depth 1
+prove_addsub: mode bmc
+prove_addsub: depth 1
+bmc_top: mode bmc
+bmc_top: depth 4
+cover_top: mode cover
+cover_top: depth 6
+
+[engines]
+prove_cvt: smtbmc yices
+prove_addsub: smtbmc yices
+bmc_top: smtbmc z3
+cover_top: smtbmc z3
+
+[script]
+prove_cvt: read_slang -DFORMAL -DFORMAL_CVT --top dec_78132_props dec_78132_pkg.sv dec_78132_cvt.sv dec_78132_props.sv
+prove_addsub: read_slang -DFORMAL -DFORMAL_ADDSUB --top dec_78132_props dec_78132_pkg.sv dec_78132_addsub.sv dec_78132_props.sv
+bmc_top: read_slang -DFORMAL -DFORMAL_TOP --top dec_78132_props dec_78132_pkg.sv dec_78132_addsub.sv dec_78132_muldiv.sv dec_78132_cvt.sv dec_78132.sv dec_78132_props.sv
+cover_top: read_slang -DFORMAL -DFORMAL_TOP --top dec_78132_props dec_78132_pkg.sv dec_78132_addsub.sv dec_78132_muldiv.sv dec_78132_cvt.sv dec_78132.sv dec_78132_props.sv
+prep -top dec_78132_props
+
+[files]
+../src/dec_78132_pkg.sv
+../src/dec_78132_addsub.sv
+../src/dec_78132_muldiv.sv
+../src/dec_78132_cvt.sv
+../src/dec_78132.sv
+dec_78132_props.sv

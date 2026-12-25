@@ -102,6 +102,10 @@
     "ati": [
       "graphics_solution",
       "ega_wonder"
+    ],
+    "dec_vax": [
+      "microvax_78032",
+      "microvax_78132"
     ]
   },
   "catalogs": {
