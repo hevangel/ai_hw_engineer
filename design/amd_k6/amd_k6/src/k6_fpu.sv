@@ -435,8 +435,8 @@ module k6_fpu
         x2    = q.y;
         if (state == F_RND && !q.dir && !q.pre) begin
             bars = d.o == FO_ST && ((oe && !st.cw[3]) || (ue && !st.cw[4]));
-            // ASSUMPTION A97: a transcendental function sets PE even if its result is exact, as the host does
-            fl[5:3] = fl[5:3] | {(ex2 ? q.fl[5] : pe || prg || half_q) && !bars, ue && !intg && !ex2, oe && !intg && !ex2};
+            // ASSUMPTION A97: a transcendental function sets PE even if its result is exact, and UE if it is tiny, as the host does
+            fl[5:3] = fl[5:3] | {(ex2 ? q.fl[5] : pe || prg) && !bars, (ue || (prg && low)) && !intg && !ex2, oe && !intg && !ex2};
             if (d.o == FO_CONST || d.o == FO_LD) fl[5:3] = 3'd0;
             c1 = ex2 || d.o inside {FO_PREM, FO_PREM1} ? q.c1 : up && !bars && d.o != FO_CONST;
         end
@@ -522,7 +522,7 @@ module k6_fpu
             default: ;
         endcase
     end
-    logic half_q, bc1;
+    logic bc1;
     logic [6:0] bfl;
     logic       turn;                            // FRNDINT: once more, for the leading one
     assign turn = state == F_RND && d.o == FO_RND && !q.dir && !q.pre && !ex2 && !(again && !low);
@@ -587,7 +587,6 @@ module k6_fpu
                 fx     <= fx_n;
                 low    <= 1'b0;
                 ex2    <= 1'b0;
-                half_q <= half && !hit;
                 state  <= F_RND;
                 near   <= d.o == FO_PREM1;
                 {sa_x, sb_x} <= {a.n.s, b.n.s};
@@ -664,12 +663,11 @@ module k6_fpu
                         q.cc  <= {dq[1] ^ (r_up && dq[0]), 1'b0, dq[2] ^ (r_up && dq[1:0] == 2'd3)};
                         q.c1  <= dq[0] ^ r_up;
                         if (part) {q.cc, q.c1} <= 4'b0100;
+                        // Zero, and no underflow, however small the operands are
+                        if (rest == 73'd0) {q.dir, q.x} <= {1'b1, ds, 79'd0};
                     end
                 end
-                if (prg && fin != 3'd0) begin
-                    fx.s  <= ds ^ fsign;
-                    fx.st <= 1'b1;               // never exact, also if this quotient is: UE of FPTAN
-                end
+                if (prg && fin != 3'd0) fx.s <= ds ^ fsign;
             end
             F_PRG: begin
                 state <= F_RND;

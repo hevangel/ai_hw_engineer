@@ -563,7 +563,7 @@ comparison with QEMU in `tb/test_levels.py`, "segments" `tb/test_segments.py`, "
 | A94 | Reserved words of the environment, and the opcode in the 16-bit format of protected mode, which has no room for it | Written as FFFFh in the 32-bit formats, ignored when loaded. The 16-bit format leaves the opcode 0 after a load |
 | A95 | Exception 17 for the registers in the images of FNSAVE and FRSTOR | Only the environment in front of them is checked; the registers have ten bytes each and cannot all be aligned |
 | A96 | How an x87 instruction without predecode bits runs. OPT says vector decoded, DS table 11 has no ROM entry for most | One clock for its own operations as a group, then one group of the ROM that ends it |
-| A97 | PE of a transcendental function whose result is exact, such as FYL2X of a power of two | Set, as on the host |
+| A97 | PE of a transcendental function whose result is exact, such as FYL2X of a power of two | Set, as on the host, and so is UE if the result is tiny |
 | A98 | F2XM1 outside of -1 to 1, FYL2XP1 outside of its range, which the manuals leave undefined | F2XM1 leaves the operand as it is; FYL2XP1 computes. Not compared |
 
 ## Not modelled

@@ -422,6 +422,7 @@ static void run(long count) {
     std::deque<Store> stores;
     int base = 0, wait = 0;
     std::pair<Ins, Env> h;                              // the youngest instruction
+    bool slow = false;
     bool fresh = false;                                 // it has not been compared
     bool hold = false;                                  // until a transcendental result has been seen
     Ptr done_p, now_p;
@@ -445,7 +446,7 @@ static void run(long count) {
                     if ((may & diff & 0x20) && !(state.cw & 0x20)) may |= 0x8080;
                     // One unit off at the lowest exponent: underflow for one of the two
                     for (int k = 0; k < 2; k++)
-                        if (apart(u.r[k], state.r[k]) == 1 && (state.r[k].e & 0x7fff) < 2) may |= 0x10;
+                        if (apart(u.r[k], state.r[k]) == 1 && (state.r[k].e & 0x7fff) < 2) may |= state.cw & 0x10 ? 0x10 : 0x8090;
                     ok = !(diff & ~may) && u.cw == state.cw && empties(u.tw) == empties(state.tw) && e0 <= 1 && e1 <= 1 && !memcmp(u.r + 2, state.r + 2, 60);
                     if (ok) near_n++;
                 }
@@ -471,7 +472,8 @@ static void run(long count) {
             }
         }
         // Store unit
-        if (d->sd_v && !stores.empty() && rnd(3)) {
+        if (rnd(200) == 0) slow = rnd(4) == 0;              // a store unit that waits fills the queue
+        if (d->sd_v && !stores.empty() && (slow ? rnd(40) == 0 : rnd(3) != 0)) {
             Store s = stores.front();
             stores.pop_front();
             uint64_t mask = s.size == 8 ? ~0ull : (1ull << 8 * s.size) - 1;

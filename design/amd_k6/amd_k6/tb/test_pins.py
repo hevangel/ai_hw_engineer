@@ -1088,11 +1088,11 @@ WORDS = "movw $0xC20, %%si\n movw $%d, %%cx\n 1: movzwl (%%si), %%eax\n outl %%e
 rule("reset", "DS table 26", "data32 fnstenv 0xC20\n" + WORDS % 14, "0x40 0xFFFF 0 0xFFFF 0x5555 0xFFFF 0 0xFFFF 0 0 0 0xFFFF 0 0", seeds=1)
 SEGMENTS = "fninit\n movw $0x9230, %ax\n movw %ax, %es\n ljmp $0x700, $1f - 0x7000\n 1: x: fildl %es:0x1234\n"
 rule("env.real16", "PRM ch. 15", SEGMENTS + "fnstenv 0xC20\n" + WORDS % 7, None, check=lambda got, n, m, w: None if got ==
-     [0x37F, 0x3800, 0x3FFF, n["x"] & 0xFFFF, (n["x"] >> 16) << 12 | 0x306, 0x3534, 0x9000] else "got %s" % ["%x" % x for x in got])
+     [0x37F, 0x3800, 0x3FFF, n["x"] & 0xFFFF, (n["x"] >> 16) << 12 | 0x306, 0x3534, 0x9000] else "got %s" % [x if isinstance(x, str) else "%x" % x for x in got])
 rule("env.real32", "PRM ch. 15", SEGMENTS + "data32 fnstenv 0xC20\n" + WORDS % 14, None, check=lambda got, n, m, w: None if got ==
-     [0x37F, 0xFFFF, 0x3800, 0xFFFF, 0x3FFF, 0xFFFF, n["x"] & 0xFFFF, 0xFFFF, 0x306, 0, 0x3534, 0xFFFF, 0x9000, 0] else "got %s" % ["%x" % x for x in got])
+     [0x37F, 0xFFFF, 0x3800, 0xFFFF, 0x3FFF, 0xFFFF, n["x"] & 0xFFFF, 0xFFFF, 0x306, 0, 0x3534, 0xFFFF, 0x9000, 0] else "got %s" % [x if isinstance(x, str) else "%x" % x for x in got])
 rule("env.real-load", "PRM ch. 15: what one format has saved the other shows", SEGMENTS + "fnstenv 0xC80\n fninit\n fldenv 0xC80\n data32 fnstenv 0xCA0\n fninit\n data32 fldenv 0xCA0\n fnstenv 0xC20\n" + WORDS % 7, None,
-     check=lambda got, n, m, w: None if got == [0x37F, 0x3800, 0x3FFF, n["x"] & 0xFFFF, 0x306, 0x3534, 0x9000] else "got %s" % ["%x" % x for x in got])
+     check=lambda got, n, m, w: None if got == [0x37F, 0x3800, 0x3FFF, n["x"] & 0xFFFF, 0x306, 0x3534, 0x9000] else "got %s" % [x if isinstance(x, str) else "%x" % x for x in got])
 # A store to code that is already in the pipeline, for each kind of store
 for op, load, n in (("fsts", "flds", 4), ("fstl", "fldl", 8), ("fstpt", "fldt", 10), ("fistpl", "fildl", 4), ("fistpll", "fildll", 8), ("fbstp", "fbld", 10), ("fists", "filds", 2),
                     ("fnstenv", None, 14), ("fnsave", None, 94)):
