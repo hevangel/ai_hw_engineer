@@ -72,7 +72,7 @@ module sio_at (
     assign cs_70   = low && addr[7:0] == 8'h70;
     assign cs_92   = low && addr[7:0] == 8'h92 && port92_en;
     assign cs_f0   = low && addr[7:0] == 8'hF0;
-    // ASSUMPTION A9: 80h-9Fh except 92h, with 90h-9Fh aliasing 80h-8Fh.
+    // 90h-9Fh alias 80h-8Fh except at 92h (data book table 5-14).
     assign cs_page = low && addr[7:5] == 3'b100 && addr[7:0] != 8'h92;
     function automatic logic page_named(input logic [3:0] i);
         unique case (i)
@@ -218,7 +218,7 @@ module sio_at (
     logic        tv1, tv2;
     logic        eop1_n, eop2_n;
     assign dma_eop = !eop1_n || !eop2_n;
-    intel_8237 u_dma1 (
+    intel_8237 #(.MASK_READ(1'b1)) u_dma1 (
         .clk, .rst_n, .cs_n(!(strobe && cs_dma1)), .ior_n(!rd), .iow_n(!wr),
         .reg_addr(addr[3:0]), .data_i(wdata), .data_o(d1), .data_oe(),
         .dreq(dreq[3:0]), .dack(dack1), .hrq(hrq1), .hlda(!dack2[0]),
@@ -227,7 +227,7 @@ module sio_at (
         .dma_ior_n(ir1), .dma_iow_n(iw1), .transfer_valid(tv1),
         .transfer_channel(ch1)
     );
-    intel_8237 u_dma2 (
+    intel_8237 #(.MASK_READ(1'b1)) u_dma2 (
         .clk, .rst_n, .cs_n(!(strobe && cs_dma2)), .ior_n(!rd), .iow_n(!wr),
         .reg_addr(addr[4:1]), .data_i(wdata), .data_o(d2), .data_oe(),
         .dreq({dreq[7:5], hrq1}), .dack(dack2), .hrq(hrq2), .hlda(dma_hlda),

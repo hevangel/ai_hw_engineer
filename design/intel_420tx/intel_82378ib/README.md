@@ -30,6 +30,9 @@ master and drives an ISA bus:
   the IRQ12/M and coprocessor error logic, NMI, the BIOS timer and the PCI
   arbiter.
 
+Its registers have been [compared with 86Box](oracle/expected_diffs.txt); bus
+cycles and DMA transfers have not.
+
 It has **not run software**: ISA masters, the line and posted write buffers,
 scatter/gather and the type A, B and F DMA timings are missing, and no BIOS has
 been executed against it. Cycle lengths are whole SYSCLKs, not checked edge by

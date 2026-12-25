@@ -22,4 +22,7 @@ It also models the ISA bus (memory, I/O and DMA devices) and a PCI memory
 target: DMA to PCI and to ISA memory with byte swapping, retry and abort, ISA
 cycle lengths, recovery and refresh.
 
-No independent implementation has been compared yet.
+`run_oracle.sh` compares configuration registers, reset values, the page and
+high page registers, random DMA register programming, port 92h and the BIOS
+timer with 86Box. ISA and PCI cycles, DMA transfers, the interrupt controllers
+and timers are not compared.

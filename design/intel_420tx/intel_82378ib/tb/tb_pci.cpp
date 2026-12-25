@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <map>
 #include <memory>
+#include <string>
 #include <vector>
 #include "Vintel_82378ib.h"
 #include "verilated.h"
@@ -22,6 +23,7 @@ struct Cycle { bool we, mem, bios; uint32_t addr; uint16_t data; unsigned cs;
                int width; bool wide, aen; int at; };
 static std::vector<Cycle> isa;
 static std::map<uint32_t, uint8_t> isa_io, isa_memory, pci_mem;
+static bool isa_floating = false;    // script mode: an empty ISA bus
 static int now_clk, pit_div, rst_low_clocks, rst_pulses;
 static bool prev_rst = true;
 // ISA devices: 16-bit ranges, wait states, zero wait state
@@ -74,6 +76,7 @@ static void isa_bus() {
         else dev = 0xff00 | get(isa_memory, a);
     }
     const uint16_t drive = (d->sd_oe & 1 ? 0x00ff : 0) | (d->sd_oe & 2 ? 0xff00 : 0);
+    if (isa_floating) dev = 0xffff;
     d->sd_i = (d->sd_o & drive) | (dev & ~drive);
     d->eval();
     const uint16_t drive2 = (d->sd_oe & 1 ? 0x00ff : 0) | (d->sd_oe & 2 ? 0xff00 : 0);
@@ -409,6 +412,17 @@ static void dma_init() {
 }
 enum { WRITE_MEM = 0x44, READ_MEM = 0x48 };   // single mode
 
+static void test_mask_readback() {                            // 4.2.6
+    reset();
+    CHECK(iord(0x0f) == 0x0f && iord(0xde) == 0x0f, "masks read set after reset");
+    iowr(0x0f, 0x05); iowr(0xde, 0x0a);
+    CHECK(iord(0x0f) == 0x05 && iord(0xde) == 0x0a, "write all, read back");
+    iowr(0x0a, 0x05); iowr(0xd4, 0x03);
+    CHECK(iord(0x0f) == 0x07 && iord(0xde) == 0x02, "single mask bits read back");
+    iowr(0x0e, 0); iowr(0xda, 0);
+    CHECK(iord(0x0f) == 0x00 && iord(0xde) == 0x0f, "clear mask and master clear");
+}
+
 static void test_dma_to_pci() {                               // 5.4, 5.5
     reset(); dma_init();
     dev_out = {0x11, 0x22, 0x33, 0x44, 0x55};
@@ -704,14 +718,40 @@ static void test_bios_timer() {                               // 4.3.4, 5.7.2
     CHECK(cfgrd(0x06, 2) == 0x0200, "no abort");
 }
 
+// The same command language as oracle/oracle.c, one command per stdin line.
+static void script() {
+    isa_floating = true;
+    reset();
+    char line[128], op[4];
+    unsigned a, b;
+    while (std::fgets(line, sizeof(line), stdin)) {
+        a = b = 0;
+        if (std::sscanf(line, "%3s %x %x", op, &a, &b) < 2) continue;
+        const std::string o = op;
+        if (o == "cr") std::printf("%02x\n", cfgrd(a));
+        else if (o == "cw") cfgwr(a, b);
+        else if (o == "r") std::printf("%02x\n", iord(a));
+        else if (o == "rw") std::printf("%04x\n", iord(a, 2));
+        else if (o == "w") iowr(a, b);
+        else if (o == "ww") iowr(a, b, 2);
+        else if (o == "t") run(int(a * 100ull / 3));   // microseconds at 33.3 MHz
+    }
+}
+
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
+    if (argc > 1 && std::string(argv[1]) == "script") {
+        script();
+        d.reset();
+        return 0;
+    }
     test_config();
     test_decode_timing();
     test_byte_rules();
     test_isa_forward();
     test_memory();
     test_page_registers();
+    test_mask_readback();
     test_dma_to_pci();
     test_dma_to_isa();
     test_dma_bus_rules();

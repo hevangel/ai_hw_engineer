@@ -19,6 +19,7 @@ Section and table numbers are from the data book of March 1993
 | DMA controllers, low and high page registers | `sio_at` | 4.2 |
 | Interrupt controllers, timer, ports 61h, 70h, 92h, F0h, IRQ12/M, coprocessor error, NMI | `sio_at` | 4.3-4.5, 5.7-5.9 |
 | ISA cycles: SYSCLK, sizing and byte assembly, wait states, recovery, refresh | `sio_isa` | 4.1.17, 4.1.18, 5.3, 5.4.9 |
+| Mask registers read back at 0Fh and DEh | `intel_8237` with `MASK_READ` | 4.2.6 |
 | DMA cycles in compatible timing (8 SYSCLKs), DACK#, TC, byte swap, ISA or PCI memory | `sio_isa` | 5.3.5, 5.4, Table 5-6 |
 | PCI master for DMA memory: retry, master and target abort | `sio_pci_master` | 5.1 |
 
@@ -31,6 +32,14 @@ cycles the SIO drives on PCI.
 
 `dma_addr` is high page, low page and the 8237 address (word channels shifted
 by one). The ISA address decoder (48h-4Bh) decides whether it is on PCI.
+
+## Comparison with 86Box
+
+`scripts/run_oracle.sh` runs the same register accesses against the RTL and
+86Box's `intel_sio.c`, `port_92.c` and `dma.c`. Every difference is listed,
+with its reason, in [`oracle/expected_diffs.txt`](../oracle/expected_diffs.txt).
+The 90h-9Fh alias of the page registers is in the data book (table 5-14) and
+not in 86Box's IB.
 
 ## Not modelled
 
@@ -60,7 +69,6 @@ Behaviour the data book does not state, or that the scan leaves unclear. None ha
 | A6 | The BIOS timer reads 0 after reset | The book calls it undefined at power-up |
 | A7 | Configuration cycles to any function number answer | Single-function device; the field is not mentioned |
 | A8 | A DMA address is the pages concatenated with the 8237 address | Extended mode's 32-bit increment is not modelled |
-| A9 | 90h-9Fh alias 80h-8Fh except 92h | Table 4-2 lists some of them as reserved page registers |
 | A10 | A port 92h read returns the SIO's bits | The cycle runs on ISA too; which side drives is not stated |
 | A11 | The ISA bus goes to refresh, then DMA, then PCI | The book's three-way rotation is not modelled |
 | A12 | A refresh cycle lasts four SYSCLKs | Read from a waveform figure that the scan does not preserve |
