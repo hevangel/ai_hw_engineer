@@ -21,7 +21,7 @@
 //   H KIND ADDRESS DELAY     BOFF# for two clocks then
 //   D dr0..dr3 dr7 CR4 BASE  debug registers, bits of CR4 besides PSE, base of SMM (default 30000)
 //   A PIN KIND ADDRESS DELAY WIDTH   this pin is active for WIDTH clocks of CLK, DELAY after ADS# of this cycle.
-//                            Names: smi flush init nmi intr stpclk. KIND start: after the start of the program
+//                            Names: smi flush init nmi intr stpclk. INTR ends with its acknowledge cycle. KIND start: after the start of the program
 //   V VECTOR                 of interrupt acknowledge cycles
 //   F                        before the start: flush the TLBs
 //   Q ADDRESS INV            inquiry for this line at the end (after L, before the caches are written back)
@@ -129,6 +129,7 @@ int main(int, char** av) {
         for (auto& l : later) if (!l.on && l.delay >= 0 && l.kind == k && l.a == c.a) l.on = true;
     };
     bus.ended = [&](Bus::Cycle& c) {
+        if (!c.mio && !c.dc && !c.wr) active[4] = 0;
         if (!c.mio && !c.wr) printf("%c %x %x\n", c.dc ? 'i' : 'a', c.a, c.be);
         else if (!c.mio && !c.dc) { printf("z %x %x\n", c.be, c.a); down |= c.be == 1 && !c.a; }
         else if (!c.mio) {
