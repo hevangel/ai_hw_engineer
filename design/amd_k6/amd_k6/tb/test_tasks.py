@@ -9,7 +9,7 @@ gates, and left by IRET. Tasks run at all levels and in V86 mode. IRETD enters V
 there the programs load segments, jump, use flags and ports, and return through interrupts.
 
 QEMU 8.2.2 has no VME and no debug trap by bit T, and JMP to a task leaves NT as the image has it;
-those have rules in test_segments.py. So have the limit of the old state segment, which it does not
+those have rules in test_switch.py. So have the limit of the old state segment, which it does not
 check, and the way from V86 mode to a 16-bit task, where it leaves VM on. It runs a new task at level 0
 until SS is loaded, whatever CS says: only tasks of level 0 with 32 bits have a bad CS, SS or LDT here.
 Its IRETD enters V86 mode from any level, its interrupts leave V86 mode for level 1 and 2 too, and a

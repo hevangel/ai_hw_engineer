@@ -1135,7 +1135,8 @@ def build(r, port, set_flags):
             r.ld(T3, SS, SP, sz=d)
             r.ld(T8, SS, SP, d, sz=2)
             r.ld(T11, SS, SP, 2 * d, sz=d)
-            r.cia(T3, 4)
+            if wide:
+                r.cia(T3, 4)
             if part == "real":
                 r.mov(T12, T3, 4)
                 set_flags(T11, 0x254700 if wide else 0x4700)

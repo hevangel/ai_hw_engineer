@@ -10,12 +10,12 @@ returns, interrupts, reads and writes ports, flags and protected pages. The firs
 the end, goes to a routine that saves everything on its stack. Then the memories must agree.
 
 QEMU runs the same bytes from the same address, on a machine without devices. It does not check
-limits and types of segments when data are accessed; those are in test_protect.py and test_sys.py.
+limits and types of segments when data are accessed; those are in test_segments.py.
 More differences are allowed, because QEMU leaves out what Intel's manual says: the accessed bit
 of code and of a stack that comes from the task state segment, RF in the flags that a fault saves, and bit 0 (EXT) of an error code when an exception
 could not be delivered. Then there is the code of a far jump beyond the limit of the new segment
 (Intel: 0, QEMU: the selector), and the page fault of a read-modify-write instruction, which the K6
-reports as a write. test_sys.py has rules for them.
+reports as a write. test_segments.py has rules for them.
 """
 import os
 import random

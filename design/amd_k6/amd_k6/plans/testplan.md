@@ -19,6 +19,9 @@
 | Limits, IDT limit, frames, LOCK rules, invalid opcodes, transfers, system registers, order and bytes of I/O and special cycles | Directed rules from Intel's manuals and DS in `tb/test_sys.py` |
 | Protected mode: random programs with their own tables, gates, levels, stacks and pages | QEMU 8.2.2, all of memory at the end, in `tb/test_levels.py`. What QEMU leaves out is told apart there |
 | Limits and types of segments, room on stacks, pairs of exceptions, EXT, accessed bits, LAR and LSL of every type | Directed rules from Intel's manuals in `tb/test_segments.py` |
+| Tasks and V86 mode: random programs with up to 30 more tasks of 16 and 32 bits, reached and left in all ways | QEMU 8.2.2, all of memory at the end, in `tb/test_tasks.py`, which lists what QEMU leaves out |
+| Task switches: what is saved and loaded, order of checks, a fault in each position of the old and the new task, exceptions through task gates | Directed rules from Intel's manuals in `tb/test_switch.py` |
+| VME and PVI, which QEMU does not have: each instruction with each IOPL, VIF, VIP, IF, image and map bit | A model of the tables in Intel's manual, in `tb/test_switch.py` |
 | Bus unit alone: all kinds of cycles, overlapped, stopped by BOFF#, with inquiries for lines in it, all clock ratios, RESET at any time | `tb/biu.cpp`: the requests that were given, and DS figure 44, each arrow of which must be taken |
 | Reset options, NMI, INIT, FLUSH#, SMI# and level inputs | DS table 13, 5.22 to 5.44, 7.4, in `tb/biu.cpp` |
 | Bus states, completion and order of cycles, drivers | [Proof](formal_plan.md) |

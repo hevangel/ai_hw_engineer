@@ -148,6 +148,14 @@ def check(r, before, lines):
         got.append(("register %d" % i, last[i], x))
     if want.get("same", v != DONE):
         got += [("register %d" % i, last[i], regs.get(i, 0x1110 * i)) for i in range(8) if i != SP and i not in want.get("regs_", {}) and i not in want.get("changed", ())]
+    if "rf" in want:                                                # instructions that were complete while RF was set
+        on, at = False, []
+        for x in lines:
+            if x[0] == "k":
+                on = bool(int(x[1], 16) & 0x10000)
+            elif x[0] == "c" and on:
+                at.append(int(x[2], 16))
+        got.append(("RF", [None if b is None else a for a, b in zip(at, want["rf"])] + at[len(want["rf"]):], want["rf"]))
     if "seen" in want:
         got.append(("system flags", any(x[0] & want["seen"] for x in system), True))
     for i, x in enumerate(want.get("sel", ())):

@@ -84,7 +84,8 @@ for name, code, step, nt, link in (("JMP", JMP, 7, 0, 0x7777), ("CALL", CALL, 7,
         for image in 0, NT, AC | IOPL3 | 0x8D5:
             switch("%s, flags %X and %X" % (name, before, image), code, tss32(link=0x7777, flags=image | 2), flags=before | 2, end=READ, frame=(CODE + 8, C0, image & ~NT | nt | 2),
                    regs_={i: x for i, x in enumerate(REGS) if i not in (0, CX, SP)}, sel=(D0, C0, D0, D0, D0, D0),
-                   mem_=busy(0x89 if jump else 0x8B, 0x8B) + [(TSS + 0x20, saved), (TSS, w(0)), (NEW, w(link))])
+                   mem_=busy(0x89 if jump else 0x8B, 0x8B) + [(TSS + 0x20, saved), (TSS, w(0)), (NEW, w(link))],
+                   tss={0x20: bytes([0x5A] * 40)})
     saved = w(START + step, 0x40D7) + w(*[x & 0xFFFF if i != SP else 0xF00 for i, x in enumerate(OLD_REGS)]) + w(D0, C0, D0, D0)
     switch(name + " from a 16-bit segment", code, old=0x81, flags=0x40D7, mem_=busy(0x81 if jump else 0x83, 0x8B) + [(TSS + 0x0E, saved), (TSS + 0x2A, bytes([0x5A] * 40))],
            tss={0x2A: bytes([0x5A] * 40)}, end=UD2, v=UD, frame=(CODE, C0, nt | RF | 2))
@@ -129,14 +130,15 @@ for name, code in ("JMP", JMP), ("CALL", CALL), ("INT", INT), ("CALL to a gate",
     away = dict(paging=True, mem=AWAY)
     bad("page of the new segment", PF, 0, cr2=0x1C000, base=0x1C000, **away) if name == "JMP" else None
     bad("last page of the new segment", PF, 0, cr2=0x1C000 + 0x67 - 0x20, base=0x1BFE0, **away) if name == "JMP" else None
+INLDT = {0xC: descriptor(NEW, 0x67, 0x89, 0)}                       # a task state segment has no business there
 for name, code in ("JMP", JMPG), ("CALL", CALLG), ("INT", INT):
     # ASSUMPTION A56
-    for title, target, error, k in (("null", 0, 0, {}), ("LDT", 0xC, 0xC, dict(ldt=1)), ("code", C0, C0, {}), ("the LDT itself", LT, LT, {}), ("beyond the table", 0xA0, 0xA0, {}), ("busy", TR, TR, {})):
-        switch("%s, gate to %s" % (name, title), code, gdt={GATE: gate(target, 0, 0xE5)}, idt={0x30: gate(target, 0, 0xE5)}, v=GP, error=error, ip=START, same=True, mem_=KEPT)
+    for title, target, error in (("null", 0, 0), ("a task in the LDT", 0xC, 0xC), ("code", C0, C0), ("the LDT itself", LT, LT), ("beyond the table", 0xA0, 0xA0), ("busy", TR, TR)):
+        switch("%s, gate to %s" % (name, title), code, gdt={GATE: gate(target, 0, 0xE5)}, idt={0x30: gate(target, 0, 0xE5)}, ldt=INLDT, v=GP, error=error, ip=START, same=True, mem_=KEPT)
     gone = dict(gdt={GATE: gate(T2, 0, 0x65)}, idt={0x30: gate(T2, 0, 0x65)})
     switch(name + ", gate not present", code, v=NP, error=0x30 * 8 | 2 if name == "INT" else GATE, ip=START, same=True, mem_=KEPT, **gone)
 for title, link, error, access in (("null", 0, 0, 0x8B), ("in the LDT", 0xC, 0xC, 0x8B), ("available", T2, T2, 0x89), ("beyond the table", 0xA0, 0xA0, 0x8B), ("code", C0, C0, 0x8B)):
-    switch("IRET, link: " + title, IRET, access=access, flags=NT | 2, tss={0: w(link)}, v=TS, error=error, ip=START, same=True, mem_=KEPT)
+    switch("IRET, link: " + title, IRET, access=access, flags=NT | 2, tss={0: w(link)}, ldt={0xC: descriptor(NEW, 0x67, 0x8B, 0)}, v=TS, error=error, ip=START, same=True, mem_=KEPT)
 switch("IRET, link: not present", IRET, access=0x0B, flags=NT | 2, tss={0: w(T2)}, v=NP, error=T2, ip=START, same=True, mem_=KEPT)
 switch("IRET, link: limit 66h", IRET, access=0x8B, limit=0x66, flags=NT | 2, tss={0: w(T2)}, v=TS, error=T2, ip=START, same=True, mem_=KEPT)
 # ---- Faults in the new task, in the order of the manual ----
@@ -175,11 +177,27 @@ early("CS conforming, RPL below DPL", JMP, tss32(cs=E1), TS, E1, E1, gdt={E1: se
 early("SS: DPL is not the level", JMP, tss32(ss=T.D1 & ~3), TS, T.D1 & ~3)
 early("LDT not present", JMP, tss32(ldt=L2), TS, L2, gdt={L2: descriptor(0x2800, 0x1F, 0x02, 0)})
 early("LDT of a wrong type", JMP, tss32(ldt=TR), TS, TR)
-early("LDT in the LDT", JMP, tss32(ldt=0xC), TS, 0xC)
+early("LDT in the LDT", JMP, tss32(ldt=0xC), TS, 0xC, ldt={0xC: descriptor(0x2800, 0x1F, 0x82, 0)})
+for name, code in ("JMP", b"\xEA"), ("CALL", b"\x9A"):
+    switch(name + " to a task in the LDT", code + d(0) + w(0xC), ldt=INLDT, v=GP, error=0xC, ip=START, same=True, mem_=KEPT)
+switch("a segment of the old LDT, the new one is null", JMP, tss32(fs=0xC), ldt={0xC: seg(0xFFFFF, 0x92, g=1)}, v=TS, error=0xC, frame=(CODE, C0))
 switch("a segment of the new LDT", JMP, tss32(ldt=L2, fs=0xC), mem=[(0x2808, seg(0xFFFFF, 0x92, g=1))], sel=(D0, C0, D0, D0, 0xC, D0), mem_=[(0x280D, b"\x93")])
+ZERO_CODE, ZERO_DATA, ZERO_LDT = seg(0xFFFFF, 0x9B, g=1), seg(0xFFFFF, 0x93, g=1), descriptor(0x2800, 0x1F, 0x82, 0)
+early("CS null, entry 0 is code", JMP, tss32(cs=0), TS, 0, 0, gdt={0: ZERO_CODE})
+early("SS null, entry 0 is data", JMP, tss32(ss=0), TS, 0, gdt={0: ZERO_DATA})
+switch("DS null, entry 0 is data", JMP, tss32(ds=0), gdt={0: ZERO_DATA}, end=h("a100000000cd40"), v=GP, error=0, frame=(CODE, C0))
+early("LDT null, entry 0 is one", JMP, tss32(ldt=0, ss=0xC), TS, 0xC, gdt={0: ZERO_LDT}, ldt={0xC: seg(0xFFFFF, 0x92, g=1)})
+switch("CS: DPL below RPL", JMP, tss32(cs=C0 | 3, ss=D3, es=D3, ds=D3, fs=D3, gs=D3), v=TS, error=C0, frame=(CODE, C0 | 3))
+for part, access in ("cs", 0x9A), ("ss", 0x92), ("es", 0x92), ("ds", 0x90), ("fs", 0x9A), ("gs", 0x92):
+    switch(part + ": accessed bit", JMP, tss32(**{part: E1}), gdt={E1: seg(0xFFFFF, access, g=1)}, mem_=[(GDT + E1 + 5, bytes([access | 1]))])
 switch("EIP beyond the limit", JMP, tss32(cs=E1, eip=0x10000), gdt={E1: seg(0xFFFF, 0x9B)}, v=GP, error=0, frame=(0x10000, E1))
 switch("bad GS before EIP beyond the limit", JMP, tss32(cs=E1, eip=0x10000, gs=0xA0), gdt={E1: seg(0xFFFF, 0x9B)}, v=TS, error=0xA0, frame=(0x10000, E1))
 switch("EIP beyond the limit before the T bit", JMP, tss32(cs=E1, eip=0x10000, trap=1), gdt={E1: seg(0xFFFF, 0x9B)}, v=GP, error=0)
+# A second exception, and a third, while that of the new task is delivered
+ABSENT = gate(C0, 0, 0x0E)
+for part, bad, v in ("ds", 0xA0, TS), ("gs", 0xA0, TS), ("fs", TR, TS):
+    switch("exception %d of %s, its gate not present" % (v, part), JMP, tss32(**{part: bad}), idt={v: ABSENT}, v=DF, error=0, frame=(CODE, C0))
+    switch("exception %d of %s, two gates not present" % (v, part), JMP, tss32(**{part: bad}), idt={v: ABSENT, DF: ABSENT}, down=True)
 # ---- Exceptions through a task gate ----
 TASK = gate(T2, 0, 0x85)
 BADSEG = h("66b8a0008ed8")                                          # DS = A0h: exception 13 with this code
@@ -258,7 +276,7 @@ OPS = {"CLI": "fa", "STI": "fb", "PUSHF": "9c", "PUSHFD": "669c", "POPF": "9d", 
 for vme in 0, 1:
     for iopl in range(4):
         for virtual in 0, VIF, VIP, VIF | VIP:
-            for real in 0, IF:
+            for real in 0, IF, NT:
                 flags = VM | 2 | iopl << 12 | virtual | real
                 for op, code in OPS.items():
                     images = [None]
@@ -318,6 +336,12 @@ v86("INT: map and table on supervisor pages", h("cd21"), paging=True, mem=SUPER,
 v86("INT: page of the stack", h("cd21"), paging=True, regs={SP: 0xC002}, mem=AWAY, v=PF, error=6, cr2=0x1C000, frame=(0, 0xA00, VM | RF | 2, 0xC002))
 v86("INT: page of the second word on the stack", h("cd21"), paging=True, regs={SP: 0xC002}, mem=[(PTAB + 4 * 0x1B, d(0x1B006))], v=PF, error=6, cr2=0x1BFFE, frame=(0, 0xA00, VM | RF | 2, 0xC002))
 v86("IRET, VME: page of the stack", h("cf"), paging=True, regs={SP: 0xBFFC}, mem=AWAY, v=PF, error=4, cr2=0x1C000, frame=(0, 0xA00, VM | RF | 2, 0xBFFC))
+for eip in 0x10000, 0x80000010:
+    v86("IRETD in V86 mode, EIP %X" % eip, h("66cf"), flags=IOPL3 | 2, regs={SP: 0xEFF4}, mem=[(0x1EFF4, d(eip, 0xB00, IOPL3 | 2))], v=GP, error=0, frame=(0, 0xA00, VM | RF | IOPL3 | 2, 0xEFF4))
+v86("IRETD in V86 mode loads RF", h("66cf"), flags=IOPL3 | 2, regs={SP: 0xEFF4}, mem=[(0x1EFF4, d(0x10, 0xB00, RF | IOPL3 | 2)), (CODE + 0x10, b"\x90\x90" + UD2)], v=UD, rf=[0, 0x10])
+for iopl in 0, IOPL3:                                              # the boot code's IRETD loads RF, INT has to end it
+    v86("INT: RF, IOPL %d" % (iopl >> 12), h("cd21"), flags=RF | iopl | 2, mem=[(CODE, b"\x90" + UD2)], v=UD, rf=[None, 0])
+v86("INT: 16-bit task state segment", h("cd21"), access=0x81, tss={2: w(0xF00, D0)}, v=GP, error=0, frame=(0, 0xA00))
 v86("POPFD leaves VIF and VIP", h("669d"), flags=VIF | IOPL3 | 2, regs={SP: 0xEFFC}, mem=[(0x1EFFC, d(VIP | IOPL3 | 2))], v=UD, frame=(2, 0xA00, VM | RF | VIF | IOPL3 | 2))
 # ---- PVI: only CLI and STI at level 3 ----
 for pvi in 0, 2:
@@ -341,7 +365,9 @@ rule("POPF with PVI leaves VIF", h("6668 0202 669d") + UD2, cr4=2, flags=2, v=UD
 # ---- RF lasts for one instruction ----
 rule("RF of IRETD", h("68") + d(RF | 2) + h("68") + d(C0) + h("68") + d(CODE) + IRET, level=0, mem=[(CODE, UD2)], v=UD, frame=(CODE, C0, RF | 2))
 for n, title in (0, "in"), (1, "after"):
-    rule("RF %s the first instruction" % title, h("68") + d(RF | 2) + h("68") + d(C0) + h("68") + d(CODE) + IRET, level=0, mem=[(CODE, b"\x90" * n + h("cd40"))], frame=(CODE + n + 2, C0, 2))
+    rule("RF %s the first instruction" % title, h("68") + d(RF | 2) + h("68") + d(C0) + h("68") + d(CODE) + IRET, level=0, mem=[(CODE, b"\x90" * n + h("cd40"))], frame=(CODE + n + 2, C0, 2), rf=[START + 15, CODE][:n + 1])
+for title, first in ("REP", h("f3aa")), ("a microcoded instruction", h("60")):
+    rule("RF during " + title, h("68") + d(RF | 2) + h("68") + d(C0) + h("68") + d(CODE) + IRET, level=0, regs={7: 0x1C000, CX: 5}, mem=[(CODE, first + h("9090cd40"))], rf=[START + 15, CODE])
 
 if __name__ == "__main__":
     sys.exit(T.main(rules, "switch"))
