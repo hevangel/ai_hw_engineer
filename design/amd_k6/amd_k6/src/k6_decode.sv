@@ -23,7 +23,7 @@ module k6_decode
     // Mode
     input  logic             cs_d, ss_b, eflags_df,
     input  logic             single,     // decode one instruction per clock
-    input  logic             fpu_na, mmx_ud, fpu_err,
+    input  logic             fpu_na, wait_na, mmx_ud, fpu_err,
     input  logic [31:0]      ras_top,    // predicted return address
     input  logic             flush,      // a restart: forget prefixes
     input  logic             ready,      // the group, or a vector instruction, is taken
@@ -41,6 +41,8 @@ module k6_decode
     // Vector decode
     output logic             vector,
     output exc_t             exc,
+    output logic [10:0]      v_fop,      // x87 opcode
+    output logic             fp_ins,     // an instruction that waits for x87 errors is next
     output logic             v_two,      // 0Fh opcode
     output logic [7:0]       v_op, v_modrm,
     output logic [1:0]       v_rep,      // 1: F2h, 2: F3h was the last one
@@ -141,7 +143,9 @@ module k6_decode
     logic first_only0, first_only1, short0, short1, long0, whole0, pair, is_ret, stringy, starts_pfx;
     logic x_too_long, x_na, x_ud, x_lock, x_err;
     // FNINIT, FNCLEX, FNSTENV, FNSAVE, FNSTCW and FNSTSW do not wait
-    logic nowait;
+    logic nowait, waits;
+    logic plain;
+    assign plain = is_esc(f0, op0) && cls0 == SHORT;
     assign nowait = op0 == 8'hdb && m0 inside {8'he2, 8'he3} || op0 == 8'hdf && m0 == 8'he0 ||
         op0 == 8'hd9 && m0[7:6] != 2'b11 && m0[5:4] == 2'b11 ||
         op0 == 8'hdd && m0[7:6] != 2'b11 && m0[5:4] == 2'b11;
@@ -167,8 +171,9 @@ module k6_decode
         // Exceptions that the decoder finds. 15 bytes is the limit.
         x_too_long = 5'({1'b0, pfx.n}) + 5'(len0) > 5'd15 || pfx.n == 4'd15;
         x_ud   = is_mmx(f0, op0) && mmx_ud || f0 && op0 == 8'h77 && mmx_ud;
-        x_na   = (is_mmx(f0, op0) || is_esc(f0, op0) || f0 && op0 == 8'h77) && fpu_na;
-        x_err  = fpu_err && (is_mmx(f0, op0) || f0 && op0 == 8'h77 || is_esc(f0, op0) && !nowait);
+        x_na   = (is_mmx(f0, op0) || is_esc(f0, op0) || f0 && op0 == 8'h77) && fpu_na || !f0 && op0 == 8'h9b && wait_na;
+        waits  = is_mmx(f0, op0) || f0 && op0 == 8'h77 || is_esc(f0, op0) && !nowait || !f0 && op0 == 8'h9b;
+        x_err  = fpu_err && waits;
         x_lock = pfx.lock && !lockable(f0, op0, m0);
     end
     // Immediate parts of a vector decoded instruction
@@ -209,6 +214,7 @@ module k6_decode
         br_seq    = next0;
         br_target = env0.d32 ? next0 + imm0 : (next0 + imm0) & 32'h0000ffff;
         is_call   = !f0 && op0 == 8'he8;
+        fp_ins    = have != 5'd0 && pfx.n != 4'd15 && !lead && whole0 && !x_too_long && !x_lock && !x_ud && !x_na && waits;
         pfx_next  = pfx;
         n0        = 3'd0;
         if (have == 5'd0) begin
@@ -282,6 +288,8 @@ module k6_decode
                     ops[2] = lea;
                 else if (stringy)                                       // to start again after an interrupt
                     ops[2] = limm(T6, ipc);
+                // An x87 instruction without predecode bits: its own operations, then a group that ends it
+                if (plain) ops = l_ops;
             end
         end
         if (exc != X_NONE) begin
@@ -295,7 +303,8 @@ module k6_decode
     end
 
     assign v_two   = f0;
-    assign v_op    = op0;
+    assign v_op    = plain ? 8'h9b : op0;
+    assign v_fop   = {op0[2:0], m0};
     assign v_modrm = m0;
     assign v_rep   = pfx.rep;
     assign v_lock  = pfx.lock;

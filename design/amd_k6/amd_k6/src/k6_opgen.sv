@@ -234,6 +234,7 @@ module k6_opgen
                 if (mem && op[1:0] == 2'b01 && !m[5] && m[4]) begin
                     // FST and FSTP: the store unit converts; data register bit 0: pop
                     ops[0] = ea_op(M_STF, op[2] ? F8 : F4, {4'd0, m[3]});
+                    ops[0].op[11:4] = m;                                // for the opcode register
                 end else if (mem) begin
                     logic [1:0] size;
                     size = op[2:0] == 3'd4 || (op[2:0] == 3'd7 && m[5]) || op[2:0] == 3'd5 ? F8 :
@@ -241,8 +242,8 @@ module k6_opgen
                     ops[1] = fp_op(op[2:0], m, 1'b1);
                     v = 2'b11;
                     if (op[1:0] == 2'b11 && m[4]) begin
-                        // FIST and FISTP convert, then store the scratch register
-                        ops[0] = fp_op(op[2:0], m, 1'b1);
+                        // FIST and FISTP convert, then the store unit takes the result
+                        ops[0] = fp_op(op[2:0], m, 1'b0);
                         ops[1] = ea_op(M_STF, size, 5'd8);
                     end else
                         ops[0] = ea_op(M_LDF, size, 5'd8);

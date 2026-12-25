@@ -92,6 +92,7 @@ module k6_mem
     logic         cache, pcd, pwt;
     logic         ms, lk, fl, split;           // of a load; a store takes `split` from the load before it
     logic         held, half;                  // LOCK# until the stores of the operands
+    logic         acks;                        // between the two interrupt acknowledge cycles
     logic [1:0]   owed;                        // so many of them
     logic         drop;
     logic         two, hi;                     // bytes in both halves of the quadword: two cycles; the second
@@ -357,10 +358,10 @@ module k6_mem
                         half  <= l_half;
                         st    <= l_flush ? FLUSH : READ;
                     end
-                end else if (f_req) begin
+                end else if (f_req && !acks) begin
                     job <= J_FLUSH;
                     st  <= SCAN;
-                end else if (s_req) begin
+                end else if (s_req && !acks) begin
                     job   <= alloc ? J_ALLOC : J_STORE;
                     a     <= s_a;
                     be    <= s_be;
@@ -368,7 +369,7 @@ module k6_mem
                     pcd   <= s_pcd;
                     pwt   <= s_pwt;
                     st    <= s_ms ? WRITE : SNOOP;
-                end else if (l_req) begin
+                end else if (l_req && (l_ms || !acks)) begin
                     job   <= J_LOAD;
                     a     <= l_a;
                     be    <= l_be;
@@ -377,14 +378,14 @@ module k6_mem
                     pwt   <= l_pwt;
                     {ms, lk, fl, split, half} <= {l_ms, l_lock, l_flush, l_split, l_half};
                     st    <= l_flush ? FLUSH : l_ms || l_lock ? READ : SNOOP;
-                end else if (c_req) begin
+                end else if (c_req && !acks) begin
                     job   <= J_CODE;
                     a     <= c_a;
                     cache <= !cd && !ci && !c_pcd;
                     pcd   <= c_pcd;
                     pwt   <= c_pwt;
                     st    <= FLUSH;
-                end else if (w_req != 2'b00) begin
+                end else if (w_req != 2'b00 && !acks) begin
                     job   <= J_WALK;
                     who   <= !w_req[0];
                     la    <= w_la[!w_req[0]];
@@ -420,6 +421,7 @@ module k6_mem
                     end
                 endcase
             READ: if (p_ready) begin
+                acks <= job == J_LOAD && ms && p.lock && p.more;
                 if (job == J_LOAD && lk) begin
                     held <= 1'b1;
                     if (!half && !hi) owed <= owed + 2'd1;
@@ -507,6 +509,7 @@ module k6_mem
             st    <= IDLE;
             ccr_v <= 1'b0;
             held  <= 1'b0;
+            acks  <= 1'b0;
             owed  <= 2'd0;
         end
     end

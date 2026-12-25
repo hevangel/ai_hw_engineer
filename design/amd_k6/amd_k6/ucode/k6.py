@@ -12,6 +12,7 @@ import sys
 from asm import *
 import events
 import protected
+import x87
 
 r = Rom()
 r.kinds = events.KINDS
@@ -449,7 +450,7 @@ for op, on in ((0xFA, 0), (0xFB, 1)):                               # CLI, STI
     r.reg(MOV if on else AND, T8, T8, T3, 4)
     r.wrsr(EFLS if on else EFL, T8)
     r.end()
-r.routine(0x9B)                                                     # WAIT: until there are x87 errors, nothing
+r.routine(0x9B)                                                     # WAIT: the decoders have done it
 r.end()
 
 # ---- Stack ---------------------------------------------------------------------------------------
@@ -903,6 +904,7 @@ for op, body, reps, start, compare in (
         string(o, sz, body, reps, start, compare, body is outs)
 
 protected.build(r, port, set_flags)
+x87.build(r)
 
 # ---- System --------------------------------------------------------------------------------------
 events.build(r, privileged)

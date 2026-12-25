@@ -45,15 +45,14 @@ module k6_chip
     prsp_t   prsp;
     snoop_t  sn;
     sreply_t sr;
-    logic    p_v, p_ready, ordered, a20m, smm;
+    logic    p_v, p_ready, ordered, a20m, ignne, ferr, smm;
     logic    nmi_q, init_q, flush_q, smi_q, intr_q, stpclk_q, nmi_ack, init_ack, flush_ack, smi_ack;
 
     k6_core core (.bus_empty(empty), .*);
     k6_biu biu (.p(preq), .r(prsp), .cd(core.cd), .*);
-    k6_pins pins (.ignne_q(), .a20m_q(a20m), .*);
+    k6_pins pins (.ignne_q(ignne), .a20m_q(a20m), .*);
     // Everything has ended before `smm` changes, and nothing starts before it has
     always_ff @(posedge clk)
-        if (!rst_n) smiact_n <= 1'b1;
-        else if (ce) smiact_n <= !smm;
-    assign ferr_n = 1'b1;                       // there is no x87 unit yet
+        if (!rst_n) {smiact_n, ferr_n} <= 2'b11;
+        else if (ce) {smiact_n, ferr_n} <= {!smm, !ferr};
 endmodule

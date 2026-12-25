@@ -25,7 +25,8 @@ module tb_exec
     output logic              lu2_v, su2_v, su2_ready, su2_older, lu2_wait,
     output logic [2:0]        lu2_skip,
     output logic [37:0]       lu2_op, su2_op,
-    output logic [31:0]       lu2_ea, su2_ea, su2_data,
+    output logic [31:0]       lu2_ea, su2_ea,
+    output logic [31:0]       su2_data,
     input  logic              lu2_done, lu2_fault, su2_done, su2_fault,
     input  logic [31:0]       lu2_data, su2_info,
     output logic [4:0]        sr_num,
@@ -83,7 +84,7 @@ module tb_exec
             ibp[a[3:0]] = 5'(i) < avail ? p[a] : 5'h1f;
         end
     k6_decode dec (.clk, .rst_n, .ib, .ibp, .avail(x86 ? avail : 5'd0), .pc, .lpc(at[3:0]), .fetch_fault(1'b0), .cs_limit('1), .cs_d,
-        .ss_b, .eflags_df(df), .single, .fpu_na(1'b0), .mmx_ud(1'b0), .fpu_err(1'b0),
+        .ss_b, .eflags_df(df), .single, .fpu_na(1'b0), .wait_na(1'b0), .fp_ins(), .v_fop(), .mmx_ud(1'b0), .fpu_err(1'b0),
         .ras_top(32'd0), .flush(restart || set), .ready(ready && !vector), .valid(d_valid), .ops(d_ops), .second, .count,
         .used(d_used), .ilen0, .ipc, .branch, .is_call(), .br_seq, .br_target, .vector, .exc(x), .v_two(),
         .v_op(), .v_modrm(), .v_rep(), .v_lock(), .v_env(), .v_seg());
@@ -124,14 +125,18 @@ module tb_exec
     assign used     = restart ? 4'd0 : d_valid ? (fetched ? d_used : 4'd0) : d_used;
     assign next_pc  = branch && d_valid ? (go_taken ? br_target : br_seq) : pc + 32'(used);
 
-    k6_exec dut (.clk, .rst_n, .in_v, .in_ops(ops), .in_quad(quad),
+    // No x87 operations here
+    logic [63:0] su2_data64;
+    assign su2_data = su2_data64[31:0];
+    k6_exec dut (.fp_v(), .fp_wait(), .sd_pop(), .fp_what(), .fp_data(), .fp_ip(), .fp_fop(), .fp_n(), .fp_ready(1'b1), .fp_busy(1'b0),
+        .sd_v(1'b1), .sd_none(1'b0), .sd(64'd0), .clk, .rst_n, .in_v, .in_ops(ops), .in_quad(quad),
         .in_alt(x86 ? (go_taken ? br_seq : br_target) : raw_alt), .in_untaken(x86 && branch && !go_taken), .ready, .quiet(1'b1),
         .u_restart(), .u_on, .last(), .u_addr, .hset_a(), .u_from(), .hset(), .sr_typ(), .lu2_v, .su2_v, .su2_ready, .su2_older,
-        .lu2_wait, .lu2_skip, .lu2_op, .su2_op, .lu2_ea, .su2_ea, .su2_data, .lu2_done, .lu2_fault, .su2_done,
-        .su2_fault, .lu2_data, .su2_info, .sr_num, .sr_rdata, .sr_we, .sr_wdata, .stop, .restart, .kill, .commit,
+        .lu2_wait, .lu2_skip, .lu2_op, .su2_op, .lu2_ea, .su2_ea, .su2_data(su2_data64), .lu2_done, .lu2_fault, .su2_done,
+        .su2_fault, .lu2_data({32'd0, lu2_data}), .su2_info, .sr_num, .sr_rdata, .sr_we, .sr_wdata, .stop, .restart, .kill, .commit,
         .exc_v, .restart_pc(x86_pc), .commit_ipc, .exc_pc, .exc_info, .commit_n, .flags(f),
         .st_go, .st_adv, .st_addr(15'h7fff), .dec_smc(1'b0), .dec_ipc(32'd0), .exc_code(), .lu2_code(6'd0), .su2_code(6'd0),
-        .lu2_park, .lm_done, .lm_data, .lu2_safe, .su2_safe, .lm_safe, .lu1_go(), .su1_go(), .lu1_op(), .su1_op(), .lu1_ea(),
+        .lu2_park, .lm_done, .lm_data({32'd0, lm_data}), .lu2_safe, .su2_safe, .lm_safe, .lu1_go(), .su1_go(), .lu1_op(), .su1_op(), .lu1_ea(),
         .su1_ea());
     assign flags = f;
     assign st_row4 = dut.sched.st_sel[7:4] == 4'd0;

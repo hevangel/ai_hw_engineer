@@ -45,14 +45,14 @@ module k6_sched
     output logic             su2_older,           // the store in stage 2 is older than the load there
     input  logic [1:0][3:0]  met,         // breakpoints that the load and the store in stage 1 meet
     input  logic             lu2_done, lu2_fault,
-    input  logic [31:0]      lu2_data,            // aligned to bit 0; address of a fault
+    input  logic [63:0]      lu2_data,            // aligned to bit 0; address of a fault
     input  logic [5:0]       lu2_code, su2_code,  // kind of a fault, and its page fault error code
     input  logic             lu2_park,            // it missed: stage 2 is free for the next load
     input  logic             lm_done,             // the parked load has its data
-    input  logic [31:0]      lm_data,
+    input  logic [63:0]      lm_data,
     output logic             lu2_safe, su2_safe, lm_safe, // nothing older can fault, branch or write any more
     output logic             su2_ready,           // the store data is there
-    output logic [31:0]      su2_data,
+    output logic [63:0]      su2_data,
     input  logic             su2_done, su2_fault,
     input  logic [31:0]      su2_info,
     // Branches and exceptions
@@ -82,6 +82,18 @@ module k6_sched
     output stat_t            flags,      // committed
     output logic [3:0]       commit_met, // breakpoints that the committed accesses met
     output logic             none_left,  // no group is here
+    // Floating-point unit: operations in order, complete at once
+    output logic             fp_v,
+    output logic [37:0]      fp_what,
+    output logic [63:0]      fp_data,
+    output logic [31:0]      fp_ip,
+    output logic [10:0]      fp_fop,
+    output logic [2:0]       fp_n,       // so many retire
+    output logic             fp_wait,    // some have not been given to it
+    input  logic             fp_ready, fp_busy,
+    input  logic             sd_v, sd_none,       // data for a store
+    input  logic [63:0]      sd,
+    output logic             sd_pop,
     // Of the instruction whose special register is written in the next clock
     output logic [31:0]      sr_ipc,
     output logic             sr_a32, sr_d32
@@ -152,11 +164,13 @@ module k6_sched
     endfunction
     logic [37:0] lu2_op, su2_op, lm_op;
     logic        su2_lea;                // no memory access
+    logic        su2_fp;                 // the FPU has the data
     assign su2_lea = su2_op[35:32] == M_LEA;
+    assign su2_fp  = su2_op[35:32] == M_STF;
     assign x_put = put(x_res, x1_op[23:22], x1_op[21:17]);
     assign y_put = put(y_res, y1_op[23:22], y1_op[21:17]);
-    assign l_put = put(lu2_data, lu2_op[23:22], lu2_op[21:17]);
-    assign m_put = put(lm_data, lm_op[23:22], lm_op[21:17]);
+    assign l_put = put(lu2_data[31:0], lu2_op[23:22], lu2_op[21:17]);
+    assign m_put = put(lm_data[31:0], lm_op[23:22], lm_op[21:17]);
 
     always_comb
         for (int i = 0; i < N; i++) begin
@@ -251,6 +265,11 @@ module k6_sched
                 x_stat = x_low || (i / 4 == 3 && !cc_held && (need & ~srdy[i]) == 4'd0);
                 x_sv   = sv[i];
             end
+            // Status and control word of the FPU: when it has computed everything older
+            if (is_fpsr(e[i].op)) begin
+                x_stat = !fp_busy;
+                for (int j = i + 1; j < N; j++) if (e[j].fw) x_stat = 1'b0;
+            end
             if (x_na) x_stat = i / 4 == 4 && clean[2'(i)] && (quiet || e[i].op[35:30] != {R_WRSR[5:1], 1'b1} || e[i].op[29:28] != 2'b10);
         end
     end
@@ -291,7 +310,8 @@ module k6_sched
     end
     assign lu1_go    = lgo1;
     assign su1_go    = sgo1;
-    assign su2_ready = rdy[4];
+    assign su2_ready = su2_fp ? sd_v : rdy[4];
+    assign sd_pop    = sgo2 && su2_fp;
     logic x_only0, x_only_i;
     always_comb begin
         x_only0  = 1'b0;
@@ -506,6 +526,41 @@ module k6_sched
         u_from     = kill && exc ? q[5] : q[4];
     end
 
+    // ---- Floating-point unit ----
+    // The oldest operation that it has not got, if it has its operand: that of the load in front of
+    // it. Microcode that reads or writes the unit's registers lets no younger one pass
+    vec_t fp_sel;
+    always_comb begin
+        logic open;
+        fp_sel  = '0;
+        fp_v    = 1'b0;
+        fp_what   = '0;
+        fp_data = '0;
+        fp_ip   = '0;
+        fp_fop  = '0;
+        fp_wait = 1'b0;
+        open    = 1'b1;
+        for (int i = N - 1; i >= 0; i--) begin
+            if (e[i].fw) fp_wait = 1'b1;
+            if (open && e[i].fw) begin
+                open      = 1'b0;
+                fp_sel[i] = 1'b1;
+                fp_v      = fp_ready && !dead[i];
+                fp_what     = e[i].op;
+                fp_ip     = q[i / 4].ipc + (q[i / 4].second[3 - i % 4] ? 32'(q[i / 4].ilen0) : 32'd0);
+                fp_fop    = q[i / 4].emc ? q[i / 4].env.fop : e[i].typ == K_FP ? e[i].op[31:21] :
+                    {e[i].op[22], 2'b01, e[i].op[11:4]};
+                if (e[i].typ == K_FP && e[i].op[20]) begin
+                    if (i % 4 == 3 || !have[(i + 1) % N] || e[(i + 1) % N].fault || (l2[(i + 1) % N] && lu2_fault)) fp_v = 1'b0;
+                    fp_data = {l2[(i + 1) % N] ? lu2_data[63:32] : pk[(i + 1) % N] ? lm_data[63:32] : e[(i + 1) % N].hi, val[(i + 1) % N]};
+                end
+            end
+            if (is_fpstate(e[i].op) && e[i].state != S_DONE) open = 1'b0;
+        end
+        fp_n = 3'd0;
+        for (int k = 0; k < 4; k++) if (commit && take[k] && e[23 - k].fg) fp_n++;
+    end
+
     // ---- Memory order ----
     always_comb begin
         logic seen;                      // from the youngest on, the load has been passed
@@ -570,7 +625,8 @@ module k6_sched
             if (l2[i] && lgo2) begin
                 if (lu2_done) n[i].state = S_DONE;
                 else n[i].pk = 1'b1;
-                n[i].val   = lu2_fault ? lu2_data : l_put;
+                n[i].val   = lu2_fault ? lu2_data[31:0] : l_put;
+                n[i].hi    = lu2_data[63:32];
                 n[i].fault = lu2_done && lu2_fault;
                 n[i].sval[5:0] = lu2_code;
             end
@@ -578,11 +634,13 @@ module k6_sched
                 n[i].state = S_DONE;
                 n[i].pk    = 1'b0;
                 n[i].val   = m_put;
+                n[i].hi    = lm_data[63:32];
             end
             if (s2[i] && sgo2) begin
                 n[i].state = S_DONE;
                 n[i].fault = su2_fault && !su2_lea;
                 if (su2_fault && !su2_lea) n[i].val = su2_info;
+                if (su2_fp && sd_none) n[i].unc = 1'b0;
                 n[i].sval[5:0] = su2_code;
             end
             if (x1[i]) begin
@@ -597,6 +655,10 @@ module k6_sched
                 n[i].sval  = y_st;
             end
             if (written[i]) n[i].dbm = 3'd0;
+            if (fp_sel[i] && fp_v) begin
+                {n[i].fw, n[i].fg} = 2'b01;
+                if (e[i].typ == K_FP) n[i].state = S_DONE;
+            end
             if (i >= 16 && st_sel[3'(23 - i) ^ 3'd4] && st_go && st_adv) n[i].unc = 1'b0;
             if (br[i] && resolve) begin
                 n[i].state = S_DONE;
@@ -690,7 +752,7 @@ module k6_sched
     end
 
     // Store data, aligned to bit 0
-    assign su2_data = su2_op[23:22] == B1 && su2_op[19] && su2_op[21:17] != T0 ? opv[4] >> 8 : opv[4];
+    assign su2_data = su2_fp ? sd : su2_op[23:22] == B1 && su2_op[19] && su2_op[21:17] != T0 ? {32'd0, opv[4] >> 8} : {32'd0, opv[4]};
 
 `ifdef FORMAL
     // Proven by induction, so without a limit in clocks. With the proof of

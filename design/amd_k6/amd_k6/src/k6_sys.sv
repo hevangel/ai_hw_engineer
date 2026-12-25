@@ -31,17 +31,23 @@ module k6_sys
     input  logic [2:0]       fetch_code,
     // State
     output seg_t [15:0]      seg,
+    output logic [8:0][15:0] sel,
     output logic             pg, wp, cd, nw, pse, ci, user, ac,
     output logic             pm, vm,            // protected mode without V86 mode; V86 mode
     output logic [31:0]      cr3,
     output logic [7:0]       whcr,
     output logic             df,
+    output logic             ne, em, ts, mp,
+    // Floating-point unit: status and control word, and what index 9xh selects
+    input  logic [15:0]      fsw, fcw,
+    input  logic [31:0]      f_rdata,
+    output logic [2:0]       f_num,
+    output logic             f_we,
     // One clock after the write
     output logic             tlb_flush,
     output logic             f_req, f_wb,       // empty the caches, until f_done
     input  logic             f_done
 );
-    logic [8:0][15:0] sel;
     seg_t [7:0]       d;                        // ES to GS, HS, TSS
     seg_t             ldt;
     logic        rf_new;                        // the instruction that loaded RF is not complete
@@ -82,8 +88,12 @@ module k6_sys
     assign df   = efl[10];
     assign {rf, intf, tf} = {efl[16], efl[9:8]};
     assign de   = cr4[3];
+    assign ne   = cr0[5];
+    assign {ts, em, mp} = cr0[3:1];
     logic wr;
     assign wr        = we && typ[5:1] == R_WRSR[5:1];
+    assign f_num     = idx[2:0];
+    assign f_we      = wr && num == SR_DATA && idx[7:4] == 4'd9;
     assign evt_we    = wr && num == SR_EVT;
     assign efl_sti   = wr && num == SR_EFLS && wdata[9] && !intf;
     assign efl_iret  = wr && num == SR_EFLI;
@@ -92,6 +102,7 @@ module k6_sys
     // ---- Indexed ----
     // 0 to 7: debug registers. 2xh base, 3xh limit, 4xh attributes, 5xh access byte of a segment, 6xh and 7xh attributes and
     // limit as in the state map of SMM; 80h, 81h: descriptor of the LDT
+    // 90h to 96h FPU: control word, status, tags, instruction pointer, opcode and its selector, data pointer, its selector
     // 10h WHCR, 11h TR12, 12h, 13h MCAR, 14h MCTR, 15h base of SMM, 16h, 17h I/O trap dword and EIP, 18h bits for DR6
     logic [31:0]      data;
     seg_t             is;
@@ -122,6 +133,7 @@ module k6_sys
             4'd6: data = {20'd0, big20, is.big, 2'b00, acc[idx[3:0]]};
             4'd7: data = {12'd0, lim20};
             4'd8: data = idx[0] ? {ldt.base[31:24], ldt_g, ldt.big, 2'b00, ldt_l[19:16], acc[8], ldt.base[23:16]} : {ldt.base[15:0], ldt_l[15:0]};
+            4'd9: data = f_rdata;
             default: data = {27'd0, is.v, is.r, is.w, is.down, is.big};
         endcase
     end
@@ -146,6 +158,8 @@ module k6_sys
             SR_TSCL:  rdata = tsc[31:0];
             SR_TSCH:  rdata = tsc_hi;                   // as it was when the low half was read
             SR_IDX:   rdata = idx;
+            SR_SYNC:  rdata = {16'd0, fsw};             // reads of these two: is_fpsr
+            SR_CACHE: rdata = {16'd0, fcw};
             SR_DATA:  rdata = data;
             default:  rdata = 32'd0;
         endcase
@@ -252,6 +266,7 @@ module k6_sys
                 4'd7: d[idx[2:0]].limit <= scale(wdata[19:0], pages);
                 4'd2: if (idx[3]) ldt.base <= wdata; else d[idx[2:0]].base <= wdata;
                 4'd3: if (idx[3]) ldt.limit <= wdata; else d[idx[2:0]].limit <= wdata;
+                4'd9: ;
                 default: if (idx[3]) {ldt.v, ldt.r, ldt.w, ldt.down, ldt.big} <= wdata[4:0];
                     else {d[idx[2:0]].v, d[idx[2:0]].r, d[idx[2:0]].w, d[idx[2:0]].down, d[idx[2:0]].big} <= wdata[4:0];
             endcase

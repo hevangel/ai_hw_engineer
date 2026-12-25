@@ -126,7 +126,7 @@ module k6_fpu
     assign b    = normed ? lb_n : rb;
     assign full = !emp[st.top - 3'd1];
     assign go   = state == F_RUN && cmp != in && !undoing && (sd_n <= 3'd2) &&
-        (!(d.late || (d.o == FO_XCH && (ra.empty || rb.empty))) || late_ok);
+        (!(d.late || (d.o == FO_XCH && (ra.empty || rb.empty)) || (d.o == FO_LDCW && es)) || late_ok);
 
     function automatic fu_t normalize(fu_t u);
         logic [5:0] n;

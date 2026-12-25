@@ -35,6 +35,11 @@ ALL = C | P | O
 
 # Conditions. The lowest bit turns them around, except of FINISH and AGAIN.
 ALWAYS, CARRY, ZERO, STOPPED = 0, 2, 4, 9       # CARRY, ZERO: the flags of the microcode; STOPPED: with ZERO = 0
+# Of the x87 unit, see fp_decode in k6_pkg. LDF: 9 raw, 10 only a check
+F2, F4, F8 = 1, 2, 3
+(FI_TMP, FI_LD80, FI_BLD, FI_BST, FI_TAN, FI_SINCOS, FI_XTRACT, FI_CLEX, FI_INIT, FI_LDCW, FI_RAWLD) = range(11)
+FS_ST, FS_STP, FS_LO, FS_HIP, FS_RAWLO, FS_RAWHI, FS_CONV = 0, 1, 2, 3, 4, 5, 8
+
 FINISH, AGAIN = 6, 14                           # see cc_true in k6_pkg
 XO, XC, XZ, XBE, XS, XP, XL, XLE = range(16, 32, 2)
 
@@ -98,7 +103,7 @@ class Rom:
         if i["sr"] is not None or i["br"]:
             if any(j["sr"] is not None or j["br"] for j in before):
                 return False
-            if i["sr"] is not None and 24 <= i["sr"] < 28 and any(j["store"] for j in before):
+            if i["sr"] is not None and 24 <= i["sr"] < 28 and any(j["store"] or j.get("fp") for j in before):
                 return False
         if any(j["sr"] is not None for j in before) and (i["mem"] or i.get("rdsr")):
             return False
@@ -217,6 +222,25 @@ class Rom:
     def cia(self, base, asz=D, seg=CS): self.mem(13, T0, seg, base, asz=asz)
     def tia(self, *a, **k): self.mem(14, T0, *a, risk=True, **k)
     def lea(self, dst, base=T0, disp=0, idx=T0, sc=0, sz=4, asz=A): self.mem(15, dst, 0, base, disp, idx, sc, sz, asz)
+
+    # x87. An operation with `mem` takes the operand of the LDF right before it, in the same group
+    def fp(self, sub, mem=False, ip=False, dp=False):
+        self.put(0b100 << 35 | 1 << 32 | dp << 30 | ip << 29 | sub << 21 | mem << 20, fp=True)
+
+    def ldf(self, sub, size, seg, base, disp=0, raw=False, **flags):
+        if self.open and len(self.open.ops) > 2:
+            self.close()
+        n = len(self.groups)
+        self.fmem(1, 9 if raw else 8, size, seg, base, disp)
+        self.fp(sub, True, **flags)
+        assert self.open.ops[-2] >> 32 == 0b010001 and len(self.groups) - n < 2
+
+    def stf(self, what, size, seg, base, disp=0, risk=True): self.fmem(9, what, size, seg, base, disp, risk)
+
+    def fmem(self, typ, data, size, seg, base, disp=0, risk=False):
+        """Kinds 1 LDF, 9 STF, 12 CDA"""
+        self.put(1 << 36 | typ << 32 | seg << 26 | size << 22 | data << 17 | base << 12 | (disp & 255) << 4 | T0,
+                 reads=self.names(base), mem=True, store=typ == 9, risk=risk, fp=typ == 9)
 
     def handler(self, label, alternate=False):
         """The fault handler from now on, or until the end of the instruction."""

@@ -34,6 +34,7 @@ module k6_lsu
     // Stage 2 of the store unit
     input  logic               su2_v, su2_ready, su2_older, su2_safe,
     input  logic [63:0]        su2_data,
+    input  logic               su2_none,       // an x87 store that an unmasked exception prevents
     output logic               su2_done, su2_fault,
     output logic [31:0]        su2_info,
     output logic [5:0]         su2_code,
@@ -105,7 +106,7 @@ module k6_lsu
         return s == TS && hi ? 4'd9 : s;
     endfunction
     // ASSUMPTION: with a limit of 4 Gbytes an operand may wrap around
-    function automatic chk_t check(seg_t s, logic [3:0] n, logic [31:0] a, logic [1:0] sz, logic rd, store, code);
+    function automatic chk_t check(seg_t s, logic [3:0] n, logic [31:0] a, logic [1:0] sz, logic rd, store, code, raw);
         logic [32:0] e;
         logic        in;
         e  = {1'b0, a} + (code ? 33'd0 : (33'd1 << sz) - 33'd1);
@@ -119,7 +120,7 @@ module k6_lsu
             TS, 4'd9: check.kind = F_TAB;
             default:  check.kind = F_SEG;
         endcase
-        if (!check.bad && !code && ac && n < HS && (32'(a[2:0]) & ((32'd1 << sz) - 32'd1)) != 32'd0) check = {1'b1, F_ALIGN};
+        if (!check.bad && !code && !raw && ac && n < HS && (32'(a[2:0]) & ((32'd1 << sz) - 32'd1)) != 32'd0) check = {1'b1, F_ALIGN};
     endfunction
 
     // ---- Translation ----
@@ -144,8 +145,8 @@ module k6_lsu
     assign sofs   = {su1_ea[31] && sseg != 4'd9, su1_ea[30:0]};
     assign ll     = seg[lseg].base + lofs;
     assign sl     = seg[sseg].base + sofs;
-    assign lchk   = check(seg[lseg], lseg, lofs, lu1_op[23:22], 1'b1, writes(lu1_op[35:32]), 1'b0);
-    assign schk   = su1_op[35:32] == M_TIA ? '0 : check(seg[sseg], sseg, sofs, su1_op[23:22], 1'b0, 1'b1, su1_op[35:32] == M_CIA);
+    assign lchk   = check(seg[lseg], lseg, lofs, lu1_op[23:22], 1'b1, writes(lu1_op[35:32]), 1'b0, is_raw(lu1_op));
+    assign schk   = su1_op[35:32] == M_TIA ? '0 : check(seg[sseg], sseg, sofs, su1_op[23:22], 1'b0, 1'b1, su1_op[35:32] == M_CIA, is_raw(su1_op));
     assign lcross = lbm[15:8] != 8'd0;
     assign scross = sbm[15:8] != 8'd0;
     assign spage  = scross && sla[11:3] == 9'h1ff;
@@ -243,9 +244,9 @@ module k6_lsu
     tlbe_t        sthis;
     assign sshift = {64'd0, su2_data} << {sla[2:0], 3'b000};
     assign sthis  = spart && spage ? st1 : st0;
-    assign sput   = su2_v && sst && sput_v && !sbad.bad && su2_ready && s_ok0 && (!spage || s_ok1) && !full && !kill;
+    assign sput   = su2_v && sst && sput_v && !su2_none && !sbad.bad && su2_ready && s_ok0 && (!spage || s_ok1) && !full && !kill;
     // CDA and CIA only check
-    assign sgone     = su2_v && !sput_v && s_ok0 && (!spage || s_ok1);
+    assign sgone     = su2_v && (!sput_v || (su2_none && su2_ready)) && s_ok0 && (!spage || s_ok1);
     assign su2_done  = (sput && (spart || !scross)) || sflt || (su2_v && (sbad.bad || sgone || tia_v || (!sst && !tia)));
     assign tia_v     = su2_v && tia && su2_safe;
     assign tia_la    = sla[31:12];

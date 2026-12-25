@@ -85,7 +85,7 @@ module k6_useq
                         2'd2: o[25:24] = B4;
                         2'd3: o[25:24] = d;
                     endcase
-                    if (!(o[35:32] inside {M_LDF, M_LDM, M_STF, M_STM}) && o[23:22] == 2'd3) o[23:22] = d;
+                    if (!(o[35:32] inside {M_LDF, M_LDM, M_STF, M_STM}) && !is_raw(o) && o[23:22] == 2'd3) o[23:22] = d;
                     o[21:17] = sub_reg(o[21:17]);
                     if (o[29:28] == 2'b11) o[29:26] = env.seg;
                     if (o[35:32] == M_LDST && env.lock) o[35:32] = M_LDSTL;

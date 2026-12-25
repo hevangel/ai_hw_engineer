@@ -21,12 +21,14 @@ module k6_exec
     output logic        lu2_v, su2_v, su2_ready, su2_older, lu2_wait,
     output logic [2:0]  lu2_skip,
     output logic [37:0] lu2_op, su2_op,
-    output logic [31:0] lu2_ea, su2_ea, su2_data,
+    output logic [31:0] lu2_ea, su2_ea,
+    output logic [63:0] su2_data,
     input  logic        lu2_done, lu2_fault, su2_done, su2_fault,
-    input  logic [31:0] lu2_data, su2_info,
+    input  logic [63:0] lu2_data,
+    input  logic [31:0] su2_info,
     input  logic [5:0]  lu2_code, su2_code,
     input  logic        lu2_park, lm_done,
-    input  logic [31:0] lm_data,
+    input  logic [63:0] lm_data,
     output logic        lu2_safe, su2_safe, lm_safe,
     // What moves from stage 1 to stage 2 at the end of this clock
     output logic        lu1_go, su1_go,
@@ -53,7 +55,16 @@ module k6_exec
     output logic [3:0]  commit_met,
     output logic        none_left,
     output logic [31:0] sr_ipc,
-    output logic        sr_a32, sr_d32
+    output logic        sr_a32, sr_d32,
+    // Floating-point unit
+    output logic        fp_v, fp_wait, sd_pop,
+    output logic [37:0] fp_what,
+    output logic [63:0] fp_data,
+    output logic [31:0] fp_ip,
+    output logic [10:0] fp_fop,
+    output logic [2:0]  fp_n,
+    input  logic        fp_ready, fp_busy, sd_v, sd_none,
+    input  logic [63:0] sd
 );
     logic [8:0][4:0]  ra;
     logic [8:0][31:0] rd;

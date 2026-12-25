@@ -9,6 +9,7 @@
 //              8000000 every port reads FF
 //              10000000 SMI#, FLUSH# and STPCLK# at random; at the base of SMM + 8000h is RSM. What happens in
 //                       SMM is not printed. BASE must be outside of the 16 MB: there are 64 KB more, for SMM alone
+//              40000000 INTR at random, until it is acknowledged
 //              20000000 HLT does not end the program, a write to port FEh does
 //       MODE:  1 PG, 2 WP, 4 CD, 8 NW, 10 PSE, 20 TR12.CI, 40 CPL 3
 //   R r0..r7 flags           S six bases, six selectors
@@ -22,6 +23,7 @@
 //   D dr0..dr3 dr7 CR4 BASE  debug registers, bits of CR4 besides PSE, base of SMM (default 30000)
 //   A PIN KIND ADDRESS DELAY WIDTH   this pin is active for WIDTH clocks of CLK, DELAY after ADS# of this cycle.
 //                            Names: smi flush init nmi intr stpclk. INTR ends with its acknowledge cycle. KIND start: after the start of the program
+//   Z HEX                    the program in SMM, instead of RSM alone
 //   V VECTOR                 of interrupt acknowledge cycles
 //   F                        before the start: flush the TLBs
 //   Q ADDRESS INV            inquiry for this line at the end (after L, before the caches are written back)
@@ -79,6 +81,7 @@ int main(int, char** av) {
     bool flush = false;
     std::vector<u8> old = image;                // the memory when the program started
     std::vector<After> later;
+    std::vector<u8> handler = {0x0f, 0xaa};
     unsigned flags = 0;
     long bus_start = 0;
     bool started = false;                       // after RESET, the processor reads code on its own
@@ -145,7 +148,7 @@ int main(int, char** av) {
         auto num = [&] { return (unsigned)strtoul(p, &p, 16); };
         auto range = [&] { unsigned lo = num(); return Range{lo, num()}; };
         switch (*line) {
-            case 'P': for (auto& v : P) v = num(); ken.clear(); wt.clear(); looks.clear(); have = false; snoops.clear(); later.clear(); flush = false; other = {0, 0};
+            case 'P': for (auto& v : P) v = num(); ken.clear(); wt.clear(); looks.clear(); have = false; snoops.clear(); later.clear(); flush = false; handler = {0x0f, 0xaa}; other = {0, 0};
                 for (int i = 0; i < 6; i++) dbg[i] = 0;
                 dbg[6] = 0x30000; vector = 0; continue;
             case 'R': for (auto& r : regs) r = num(); fl = num(); continue;
@@ -154,6 +157,7 @@ int main(int, char** av) {
             case 'T': wt.push_back(range()); continue;
             case 'N': { unsigned a = num(); other = {a, num()}; continue; }
             case 'F': flush = true; continue;
+            case 'Z': handler.clear(); for (; p[0] > ' '; p += 2) handler.push_back(hex(p[0]) << 4 | hex(p[1])); continue;
             case 'D': for (auto& v : dbg) v = num(); continue;
             case 'V': vector = num(); continue;
             case 'X': for (auto& s : sys) s = num(); have = true; continue;
@@ -226,6 +230,7 @@ int main(int, char** av) {
                     if (e == 2) active[5] = 2 + rng() % 30;
                 }
             }
+            if (flags >> 30 & 1 && running && rng() % 400 == 0) active[4] = 1 << 30;
             t.smi_n = !active[0]; t.flush_n = !active[1]; t.init = active[2] > 0; t.nmi = active[3] > 0;
             t.intr = active[4] > 0; t.stpclk_n = !active[5];
             for (int& a : active) a -= a > 0;
@@ -266,7 +271,7 @@ int main(int, char** av) {
         port_end = false;
         bool smm = false, smiact = false;
         std::fill(smram.begin(), smram.end(), 0xcc);
-        smram[0x8000] = 0x0f; smram[0x8001] = 0xaa;
+        std::copy(handler.begin(), handler.end(), smram.begin() + 0x8000);
         unsigned settle = ideal ? 60 : 3;       // clocks until everything has come to rest
         bool asked = false;
         auto rest = [&] { return stop && quiet > settle && answers == expected; };

@@ -1,5 +1,5 @@
-// The core of the K6 without x87, MMX and branch prediction: fetch, decoders,
-// microcode, execution engine, special registers, caches and TLBs. Predictions
+// The core of the K6 without MMX and branch prediction: fetch, decoders,
+// microcode, execution engine, floating-point unit, special registers, caches and TLBs. Predictions
 // come from outside until the step that builds them.
 module k6_core
     import k6_pkg::*;
@@ -30,7 +30,10 @@ module k6_core
     output logic [5:0]        exc_code,
     output logic [31:0]       ipc,               // of the instruction in the decoder
     output stat_t             flags,
-    output logic              idle               // no store on its way
+    output logic              idle,              // no store on its way
+    // x87 errors
+    input  logic              ignne,             // IGNNE# is low
+    output logic              ferr               // FERR# is low
 );
     // ---- Fetch and decode ----
     logic [15:0][7:0] ib;
@@ -96,9 +99,29 @@ module k6_core
         .c_data(prsp.data), .w_req(w_req[1]), .w_la(w_la[1]), .w_done(w_done[1]), .w_fault, .w_code, .w_page, .w_ent,
         .tlb_flush, .tlb_inv, .tlb_la);
 
-    // The units for x87 and MMX come with milestone 6. Until then their instructions fault
+    // ---- x87 errors ----
+    // An unmasked exception is reported at the next instruction that waits for it. As long as one may still
+    // come from an older instruction, such an instruction stays in the decoders
+    logic             fp_v, fp_wait, sd_pop, fp_ready, fp_busy, fp_idle, sd_v, sd_none, es, unmasked, new_cw, fp_ins, fp_hold, settled;
+    logic             ne, em, ts, mp, f_we;
+    logic [37:0]      fp_what;
+    logic [63:0]      fp_data, sd;
+    logic [31:0]      fp_ip, f_rdata;
+    logic [10:0]      fp_fop, v_fop;
+    logic [2:0]       fp_n, f_num;
+    logic [15:0]      fsw, fcw;
+    logic [8:0][15:0] sel;
+    assign settled = !fp_wait && !fp_busy;
+    assign fp_hold = fp_ins && (((unmasked || new_cw) && !settled) || (es && (!none_left || (!ne && !ignne))));
+    always_ff @(posedge clk) begin
+        ferr <= rst_n && es && (ferr || (fp_ins && settled && none_left && !u_busy && !take && !restart && !start));
+        new_cw <= rst_n && (new_cw && !settled);
+        for (int i = 0; i < 4; i++) if (u_busy && is_ldcw(u_ops[i].op)) new_cw <= rst_n;
+    end
+
+    // MMX comes with step 7. Until then its instructions are invalid
     k6_decode dec (.clk, .rst_n, .ib, .ibp, .avail, .pc, .lpc, .fetch_fault(fault), .cs_limit(seg[CS].limit), .cs_d(seg[CS].big), .ss_b(seg[SS].big), .eflags_df(df),
-        .single(single || alone), .fpu_na(1'b1), .mmx_ud(1'b1), .fpu_err(1'b0), .ras_top(32'd0), .flush(restart || start),
+        .single(single || alone), .fpu_na(em || ts), .wait_na(mp && ts), .mmx_ud(1'b1), .fpu_err(es && ne), .fp_ins, .v_fop, .ras_top(32'd0), .flush(restart || start),
         .ready(go), .valid, .ops(d_ops), .second, .count, .used(d_used), .ilen0, .ipc, .branch, .is_call(), .br_seq,
         .br_target, .vector, .exc(vexc), .v_two, .v_op, .v_modrm, .v_rep, .v_lock, .v_env, .v_seg);
 
@@ -119,7 +142,7 @@ module k6_core
     assign alone  = serial || shaded;
     assign take   = evt_any && !u_busy && ready && !restart && !start && (none_left || !alone);
     assign hold   = evt_any || (alone && !none_left);
-    assign go     = valid && !u_busy && ready && !restart && !start && !hold;
+    assign go     = valid && !u_busy && ready && !restart && !start && !hold && !fp_hold;
     always_comb begin
         x_ops = d_ops;
         if (beyond && has_br && !always_br)
@@ -135,7 +158,7 @@ module k6_core
     assign u_start = go && vector && vexc == X_NONE;
     assign v_mem   = v_modrm[7:6] != 2'b11;
     assign u_first = take ? '{default: '0, npc: ipc, evt: 1'b1} : '{v_modrm[5:3], v_modrm[2:0], v_env.a32, v_env.d32, is_string(v_two, v_op) || (!v_two && v_op == 8'hd7) ?
-        (v_env.seg_v ? {1'b0, v_env.seg} : DS) : v_seg, v_lock, 12'd0, br_seq, 1'b0};
+        (v_env.seg_v ? {1'b0, v_env.seg} : DS) : v_seg, v_lock, 12'd0, br_seq, 1'b0, v_fop};
     k6_uent entries (.event_v(take), .kind(evt_kind), .two(v_two), .op(v_op), .mem(v_mem), .ext(v_modrm[5:3]), .rm(v_modrm[2:0]), .rep(v_rep),
         .lock(v_lock), .pm, .vm, .d32(v_env.d32), .entry(u_entry));
     k6_useq useq (.clk, .rst_n, 
@@ -182,22 +205,29 @@ module k6_core
     logic [2:0]  lu2_skip;
     logic [5:0]  lu2_code, su2_code;
     logic [37:0] lu1_op, su1_op;
-    logic [31:0] lu1_ea, su1_ea, su2_data, su2_info;
-    logic [63:0] lu2_data, lm_data;
+    logic [31:0] lu1_ea, su1_ea, su2_info, su2_ea;
+    logic [37:0] su2_op;
+    logic [63:0] lu2_data, lm_data, su2_data;
     k6_exec exec (.clk, .rst_n, .in_v(go || take || (u_v && !u_restart && !start)), .in_ops(ops), .in_quad(quad),
         .in_alt(u_busy ? 32'(u_alt) : follow ? br_seq : br_target), .in_untaken(!u_busy && branch && !follow), .ready,
-        .quiet(idle && ordered && !f_req && (!still || (rest && bus_empty))), .u_restart, .u_on, .last, .u_addr, .hset_a, .u_from, .hset, .lu2_v, .su2_v, .su2_ready, .su2_older, .lu2_wait, .lu2_skip, .lu2_op(),
-        .su2_op(), .lu2_ea(), .su2_ea(), .su2_data, .lu2_done, .lu2_fault, .su2_done, .su2_fault,
-        .lu2_data(lu2_data[31:0]), .su2_info, .lu2_code, .su2_code, .lu2_park, .lm_done, .lm_data(lm_data[31:0]),
+        .quiet(idle && ordered && fp_idle && !f_req && (!still || (rest && bus_empty))), .u_restart, .u_on, .last, .u_addr, .hset_a, .u_from, .hset, .lu2_v, .su2_v, .su2_ready, .su2_older, .lu2_wait, .lu2_skip, .lu2_op(),
+        .su2_op, .lu2_ea(), .su2_ea, .su2_data, .lu2_done, .lu2_fault, .su2_done, .su2_fault,
+        .lu2_data, .su2_info, .lu2_code, .su2_code, .lu2_park, .lm_done, .lm_data,
         .lu2_safe, .su2_safe, .lm_safe, .lu1_go, .su1_go, .lu1_op, .su1_op, .lu1_ea, .su1_ea, .sr_num, .sr_rdata, .sr_we,
         .sr_typ, .sr_wdata, .sr_ipc, .sr_a32, .sr_d32, .met, .commit_met, .none_left, .stop(stop || evt_any || serial), .restart, .kill, .commit, .exc_v, .restart_pc, .commit_ipc, .exc_pc, .exc_info, .commit_n,
-        .st_go, .st_adv, .dec_smc, .st_addr(st_a[16:2]), .dec_ipc(ipc), .exc_code, .flags);
+        .st_go, .st_adv, .dec_smc, .st_addr(st_a[16:2]), .dec_ipc(ipc), .exc_code, .flags,
+        .fp_v, .fp_what, .fp_data, .fp_ip, .fp_fop, .fp_n, .fp_wait, .fp_ready, .fp_busy, .sd_v, .sd_none, .sd, .sd_pop);
+
+    k6_fpu fpu (.clk, .rst_n, .in_v(fp_v), .in_op(fp_what), .in_data(fp_data), .in_ip(fp_ip), .in_fop(fp_fop), .ready(fp_ready),
+        .la_v(lu1_go && lu1_op[35:32] == M_LDF && lu1_op[21:17] != 5'd10), .la(lu1_ea), .la_sel(sel[lu1_op[29:26]]), .sd_v, .sd_none, .sd, .sd_pop, .sa(su2_ea),
+        .sa_sel(sel[su2_op[29:26]]), .commit_n(fp_n), .kill, .cs(sel[CS]), .busy(fp_busy), .idle(fp_idle), .es, .unmasked,
+        .sw(fsw), .cw(fcw), .sr_num(f_num), .sr_we(f_we), .sr_wdata, .sr_rdata(f_rdata));
 
     k6_sys sys (.clk, .rst_n, .num(sr_num), .rdata(sr_rdata), .we(sr_we), .typ(sr_typ), .wdata(sr_wdata), .exc_v, .exc_pc,
         .ipc(sr_ipc), .a32(sr_a32), .d32(sr_d32), .retired, .init(init_ack), .smm, .evt(evt_rdata), .trap(trap_rdata), .evt_we, .efl_sti,
         .efl_iret, .efl_enter, .intf, .tf, .rf, .de, .dr, .dr7,
         .exc_info, .exc_code, .fetch_a(fault_a), .fetch_code(fault_code), .seg, .pg, .wp, .cd, .nw, .pse, .ci, .user, .ac,
-        .pm, .vm, .cr3, .whcr, .df, .tlb_flush, .f_req, .f_wb, .f_done);
+        .pm, .vm, .cr3, .whcr, .df, .sel, .ne, .em, .ts, .mp, .fsw, .fcw, .f_rdata, .f_num, .f_we, .tlb_flush, .f_req, .f_wb, .f_done);
 
     assign retired = commit && commit_n != 2'd0;
     assign done    = (retired || last) && !exc_v;
@@ -226,7 +256,7 @@ module k6_core
     logic [255:0]  d_line, fill;
     k6_lsu lsu (.clk, .rst_n, .kill, .acc, .a20m(a20m && !smm), .ordered, .pg, .wp, .user, .cd, .nw, .ac, .seg, .lu1_go, .su1_go, .lu1_op, .su1_op, .lu1_ea,
         .su1_ea, .lu2_v, .lu2_wait, .lu2_safe, .lu2_skip, .lu2_done, .lu2_fault, .lu2_park, .lu2_data, .lu2_code, .lm_safe,
-        .lm_done, .lm_data, .su2_v, .su2_ready, .su2_older, .su2_safe, .su2_data({32'd0, su2_data}), .su2_done,
+        .lm_done, .lm_data, .su2_v, .su2_ready, .su2_older, .su2_safe, .su2_data, .su2_none(sd_none && su2_op[35:32] == M_STF), .su2_done,
         .su2_fault, .su2_info, .su2_code, .st_go, .st_adv, .st_a, .idle, .c2_v, .c2_a, .d_la, .d_hit, .d_data, .s_state,
         .s_we, .s_be, .s_data, .s_new, .d_lock, .d_rd, .s_req, .s_pcd, .s_pwt, .s_nofill, .s_ms, .s_last,
         .s_done, .s_wb, .s_denied, .l_req, .l_ms, .l_lock, .l_flush, .l_split, .l_half, .tia_v(tlb_inv), .tia_la(tlb_la),

@@ -113,6 +113,7 @@ package k6_pkg;
         logic [11:0] ret;               // where a call returns
         logic [31:0] npc;               // the next x86 instruction
         logic        evt;               // an event, not an instruction
+        logic [10:0] fop;               // opcode of an x87 instruction
     } emenv_t;
 
     // Fields of a group of the ROM: what follows it, and four operations
@@ -163,7 +164,7 @@ package k6_pkg;
     endfunction
 
     // Own: x87 operation: D8h to DFh by its low bits, and the second byte.
-    // With `mem` the operand comes from, or goes to, the scratch register.
+    // With `mem` the operand comes from the load before it.
     function automatic op_t fp_op(logic [2:0] esc, logic [7:0] sub, logic mem);
         return '{{ID_FP, 1'b0, 2'b00, esc, sub, mem, 20'd0}, 32'd0};
     endfunction
@@ -173,7 +174,7 @@ package k6_pkg;
     // ---- Scheduler ----
 
     // Execution classes: {executes in, register unit, any of the two}
-    localparam logic [2:0] K_NONE = 3'b000, K_LU = 3'b010, K_SU = 3'b100, K_ST = 3'b101,
+    localparam logic [2:0] K_NONE = 3'b000, K_FP = 3'b001, K_LU = 3'b010, K_SU = 3'b100, K_ST = 3'b101,
         K_X = 3'b110, K_XY = 3'b111;
 
     // State of an operation, a growing field of ones
@@ -204,6 +205,8 @@ package k6_pkg;
         logic        unc;                   // store to memory that has not committed
         logic        pk;                    // load that missed and has left stage 2
         logic [3:0]  met;                   // breakpoints that its access met
+        logic [31:0] hi;                    // upper half of what a load of 8 bytes has got
+        logic        fw, fg;                // waits for the floating-point unit; has been given to it
     } ent_t;
 
     // Fields for a group of four entries
@@ -333,6 +336,15 @@ package k6_pkg;
                 e.dst = reg_num(byt, op[21:17]);
                 e.dbm = marks(dsz, op[21:17]);
             end
+            if (op[35:32] == M_LDF) begin                       // the x87 operation behind it takes the data
+                e.dst = T0;
+                e.dbm = 3'd0;
+            end
+            if (op[35:32] == M_STF) begin                       // the data come from the floating-point unit
+                e.srcst = T0;
+                e.bmst  = 3'd0;
+                e.fw    = is_fst(op);
+            end
             if (op[35:32] == M_STUPD) begin
                 e.dst = e.src1;
                 e.dbm = marks(op[25:24], e.src1);
@@ -340,6 +352,10 @@ package k6_pkg;
         end else if (op[37:36] == ID_LIMM) begin
             e.dst = {1'b0, op[19:16]};
             e.dbm = marks(B4, e.dst);
+        end else if (op[37:34] == {ID_FP, 1'b0}) begin
+            e.typ   = K_FP;
+            e.state = S_WAIT;
+            e.fw    = 1'b1;
         end else if (op[37:31] == {ID_SPEC, 4'b0000}) begin
             e.state = S_WAIT;
             e.val   = alt;
@@ -354,7 +370,7 @@ package k6_pkg;
             if (byt && op[21:17] != T0 && op[19]) e.val = {16'd0, o.val[7:0], 8'd0};
         end
         if (!v) begin
-            e.typ = K_NONE; e.state = S_DONE; e.dbm = 3'd0; e.smod = 4'd0; e.op = NOOP.op; e.unc = 1'b0;
+            e.typ = K_NONE; e.state = S_DONE; e.dbm = 3'd0; e.smod = 4'd0; e.op = NOOP.op; e.unc = 1'b0; e.fw = 1'b0;
         end
         return e;
     endfunction
@@ -702,6 +718,13 @@ package k6_pkg;
         return op[37:32] == {ID_LDST, M_STF} && op[21:17] != FS_CONV;
     endfunction
 
+    // Moves of FSAVE and FRSTOR, and their checks beforehand: any alignment is good, as the manual asks
+    // for that of the environment only. LDF 10 and CDA 9 check 8 or 2 bytes
+    function automatic logic is_raw(logic [37:0] op);
+        return op[37:36] == ID_LDST && ((op[35:32] == M_LDF && op[21:17] inside {5'd9, 5'd10}) ||
+            (op[35:32] == M_STF && op[21:17] inside {FS_RAWLO, FS_RAWHI}) || (op[35:32] == M_CDA && op[21:17] == 5'd9));
+    endfunction
+
     function automatic logic is_ldcw(logic [37:0] op);
         return op[37:32] == {ID_FP, 1'b0, 2'b01} && op[28:21] == FI_LDCW;
     endfunction
@@ -709,6 +732,11 @@ package k6_pkg;
     // RDSR of a register of the floating-point unit: 24 status, 25 control word
     function automatic logic is_fpsr(logic [37:0] op);
         return op[37:30] == {ID_REG, R_RDSEG[5:1], 1'b1} && op[29:27] == 3'b100;
+    endfunction
+
+    // Any access to its registers: RDSR or WRSR of 24 to 27
+    function automatic logic is_fpstate(logic [37:0] op);
+        return op[37:36] == ID_REG && op[35:30] inside {R_RDSEG[5:0] | 6'd1, R_WRSR | 6'd1} && op[29:28] == 2'b10;
     endfunction
 
     function automatic fd_t fp_decode(logic [37:0] op);
@@ -745,8 +773,8 @@ package k6_pkg;
                 FI_TAN:    begin d.o = FO_TAN; {d.a, d.w, d.late, d.ip} = 4'b1111; end
                 FI_SINCOS: begin d.o = FO_SINCOS; {d.a, d.w, d.late, d.ip} = 4'b1111; end
                 FI_XTRACT: begin d.o = FO_XTRACT; {d.a, d.w, d.late, d.ip} = 4'b1111; end
-                FI_CLEX:   begin d.o = FO_CLEX; d.keep = 1'b1; end
-                FI_INIT:   begin d.o = FO_INIT; d.keep = 1'b1; end
+                FI_CLEX:   begin d.o = FO_CLEX; {d.keep, d.late} = 2'b11; end    // so that FERR# does not rise too early
+                FI_INIT:   begin d.o = FO_INIT; {d.keep, d.late} = 2'b11; end
                 FI_LDCW:   begin d.o = FO_LDCW; d.keep = 1'b1; end
                 default:   begin d.o = FO_RAWLD; {d.w, d.keep, d.late} = 3'b111; end
             endcase
