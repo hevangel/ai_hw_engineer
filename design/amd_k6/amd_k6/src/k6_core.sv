@@ -111,6 +111,7 @@ module k6_core
     logic [2:0]       fp_n, f_num;
     logic [15:0]      fsw, fcw;
     logic [8:0][15:0] sel;
+    // ASSUMPTION A91, A92: the instruction waits in the decoder, before it accesses memory
     assign settled = !fp_wait && !fp_busy;
     assign fp_hold = fp_ins && (((unmasked || new_cw) && !settled) || (es && (!none_left || (!ne && !ignne))));
     always_ff @(posedge clk) begin

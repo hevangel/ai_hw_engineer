@@ -145,6 +145,7 @@ module k6_decode
     // FNINIT, FNCLEX, FNSTENV, FNSAVE, FNSTCW and FNSTSW do not wait
     logic nowait, waits;
     logic plain;
+    // ASSUMPTION A96: an x87 instruction without predecode bits
     assign plain = is_esc(f0, op0) && cls0 == SHORT;
     assign nowait = op0 == 8'hdb && m0 inside {8'he2, 8'he3} || op0 == 8'hdf && m0 == 8'he0 ||
         op0 == 8'hd9 && m0[7:6] != 2'b11 && m0[5:4] == 2'b11 ||

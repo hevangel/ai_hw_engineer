@@ -28,8 +28,8 @@ module k6_fadd
             v    = '0;
             lost = !less.z;
         end else begin
-            v    = {1'b0, wide >> d[7:0]};
-            lost = (wide & ~({139{1'b1}} << d[7:0])) != '0;
+            v    = {1'b0, wide >> d[7:0]};                          // its leading one is still there
+            lost = 1'b0;
         end
         sum = minus ? {1'b0, l} - {1'b0, v} - 141'(lost) : {1'b0, l} + {1'b0, v};
         z   = sum == '0 && !lost;

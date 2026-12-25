@@ -1049,6 +1049,8 @@ for name, op in (("fnclex", "fnclex"), ("fninit", "fninit"), ("fnsave", "fnsave 
 rule("ferr.stays", "DS 5.21: another exception is masked", "movw $0x37A, 0xC02\n" + ZERO_DIVIDE + "fwait\n fldcw 0xC02\n say $1\n fld1\n say $2\n fnclex", "E 1 2 e", [IGNORE])
 rule("ferr.fldcw", "PRM ch. 16: FLDCW unmasks an exception that has been", "movw $0x37B, 0xC02\n fninit\n fldz\n fld1\n fdiv %st(1), %st\n fldcw 0xC02\n say $1\n fwait\n say $2\n fnclex", "1 E 2 e", [IGNORE])
 rule("ferr.fldenv", "PRM ch. 16: so does FLDENV", "fninit\n fldz\n fld1\n fdiv %st(1), %st\n fnstenv 0xC20\n movw $0x37B, 0xC20\n fnclex\n fldenv 0xC20\n say $1\n fld1\n say $2\n fnclex", "1 E 2 e", [IGNORE])
+rule("ferr.cancelled", "DS 5.21: FERR# does not follow an FLDCW behind a fault", "movw $h, 13 * 4\n movw $0x37F, 0xC02\n movl $0x3FF, %ebx\n" + ZERO_DIVIDE +
+     "fwait\n movw $300, %cx\n 1: loop 1b\n say $1\n" + "imull $3, %ebx, %ebx\n" * 6 + "movl 0x9ED7(%bx), %eax\n fldcw 0xC02\n say $2", "E 1 13", [IGNORE], extra="h: say $13\n done")
 rule("ferr.again", "DS 5.21", ZERO_DIVIDE + "fwait\n fnclex\n say $1\n fdiv %st(1), %st\n say $2\n fwait\n fnclex\n say $3", "E e 1 2 E e 3", [IGNORE])
 # What ends the wait
 HANDLER = "h: pushl %eax\n pushw %bp\n movw %sp, %bp\n movzwl 6(%bp), %eax\n outl %eax, $0x80\n popw %bp\n popl %eax\n fnclex\n iretw"
@@ -1078,6 +1080,9 @@ UNLISTED = ("d9d1", "d9d8", "d9e2", "d9e7", "d9ef", "dac0", "dae8", "daea", "dbc
             "deda", "dfc0", "dfc8", "dfd0", "dfd8", "dfe1", "dfe8", "dff0", "d90e000c", "db0e000c", "db26000c", "db36000c", "dd0e000c", "dd2e000c", "df0e000c")
 for b in UNLISTED:
     rule("esc.invalid.%s" % b, "DS table 11, A93", "movw $h, 6 * 4\n .byte %s\n say $1" % ", ".join("0x" + b[i:i + 2] for i in range(0, len(b), 2)), "6", seeds=0, extra=VECTOR % 6)
+OTHERS = "movw $u, 6 * 4\n movw $h, 7 * 4\n movw $e, 16 * 4\n"
+rule("esc.invalid-after-7", "PRM ch. 14", OTHERS + "movl %cr0, %eax\n orb $4, %al\n movl %eax, %cr0\n .byte 0xDF, 0xE1\n say $1", "7", extra="u: say $6\n done\n e: say $16\n done\n" + VECTOR % 7)
+rule("esc.invalid-after-16", "PRM ch. 14", OTHERS + NE + ZERO_DIVIDE + ".byte 0xDF, 0xE1\n say $1", "E 16", extra="u: say $6\n done\n e: say $16\n done\n" + VECTOR % 7)
 # Registers after RESET, and the four formats of the environment
 WORDS = "movw $0xC20, %%si\n movw $%d, %%cx\n 1: movzwl (%%si), %%eax\n outl %%eax, $0x80\n addw $2, %%si\n loop 1b\n"
 rule("reset", "DS table 26", "data32 fnstenv 0xC20\n" + WORDS % 14, "0x40 0xFFFF 0 0xFFFF 0x5555 0xFFFF 0 0xFFFF 0 0 0 0xFFFF 0 0", seeds=1)

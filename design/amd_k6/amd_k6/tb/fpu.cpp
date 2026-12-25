@@ -68,6 +68,13 @@ static void f80(uint8_t *b) {
     uint16_t e;
     static const uint16_t edge[] = {1, 2, 0x7ffe, 0x7ffd, 0x3c01, 0x3f81, 0x43fe, 0x407e, 0x3c00, 0x3f80, 0x3bcd, 0x3f69, 0x403d, 0x403e, 0x403f, 0x401e};
     if (k == 0) e = 0, m = 0;
+    else if (k == 15) {                             // a square and something small, for FSQRT with less precision
+        uint64_t n = rnd(1 << 23) | 1 << 23;
+        m = n * n;
+        e = 0x3fff + (m >> 47 ? 1 : 0) + 2 * (rnd(9) - 4);
+        while (!(m >> 63)) m <<= 1;
+        m += rnd(4);
+    } else if (k == 16) e = 0x3fff + 59, m = (999999999999999999ull + rnd(3)) << 4 | (rnd(2) ? 0 : 4 * rnd(4));    // the largest for FBSTP
     else if (k == 1) e = 0x7fff, m = 1ull << 63;
     else if (k == 2) e = 0x7fff, m = 3ull << 62 | rnd(1ull << 40);
     else if (k == 3) e = 0x7fff, m = 2ull << 62 | rnd(1ull << 40) | 1;
@@ -202,6 +209,11 @@ static Ins random_ins(const Env &s, bool err) {
     (void)top;
     unsigned k = rnd(100), i = rnd(8);
     if (err && rnd(3)) return make(0xdb, 0xe2);
+    if ((s.r[0].m & 0xffff) && (s.r[0].m & 0xffff) < 4 && rnd(3) == 0) return make(0xd9, 0xfa);
+    if (!(s.r[0].e & 0x7fff) && s.r[0].m && rnd(4) == 0) {      // what a denormal is for these is easily missed
+        static const uint8_t t[] = {0xfd, 0xfd, 0xf8, 0xf5, 0xf4, 0xfa, 0xf1, 0xf3};
+        return make(0xd9, t[rnd(8)]);
+    }
     if (valid < 3 && rnd(3)) k = rnd(24);                       // keep some registers full
     if (valid > 6 && rnd(3)) k = 60 + rnd(12);
     auto word = [&](uint64_t v, int n) { memcpy(m, &v, n); };
@@ -335,6 +347,8 @@ static bool same(const Env &a, const Env &b) {
 }
 // The most units in the last place between two values
 static uint64_t apart(const Env::Reg &a, const Env::Reg &b) {
+    // The first below the range, as unmasked underflow gives it, and the lowest number of the range
+    if ((a.e & 0x7fff) == 0x6000 && a.m == ~0ull && (b.e & 0x7fff) == 1 && b.m == 1ull << 63 && !((a.e ^ b.e) & 0x8000)) return 1;
     if ((a.e ^ b.e) & 0x8000) return a.m || b.m ? ~0ull : 0;
     __int128 x = (__int128)(a.e & 0x7fff) << 63 | (a.m & ~0ull >> 1), y = (__int128)(b.e & 0x7fff) << 63 | (b.m & ~0ull >> 1);
     __int128 v = x > y ? x - y : y - x;
@@ -425,13 +439,13 @@ static void run(long count) {
             if (!same(u, state)) {
                 bool ok = false;
                 if (h.first.trans) {
-                    // C1 and PE, and the summary if only PE is unmasked and set
-                    uint16_t diff = u.sw ^ state.sw, may = 0x0220;
-                    if ((diff & 0x20) && !(state.cw & 0x20)) may |= 0x8080;
+                    // C1. PE too, and the summary if only PE is unmasked and set, if one of the two is exact by chance
+                    uint64_t e0 = apart(u.r[0], state.r[0]), e1 = apart(u.r[1], state.r[1]);
+                    uint16_t diff = u.sw ^ state.sw, may = e0 || e1 ? 0x0220 : 0x0200;
+                    if ((may & diff & 0x20) && !(state.cw & 0x20)) may |= 0x8080;
                     // One unit off at the lowest exponent: underflow for one of the two
                     for (int k = 0; k < 2; k++)
-                        if (apart(u.r[k], state.r[k]) == 1 && (u.r[k].e & 0x7fff) < 2) may |= 0x10;
-                    uint64_t e0 = apart(u.r[0], state.r[0]), e1 = apart(u.r[1], state.r[1]);
+                        if (apart(u.r[k], state.r[k]) == 1 && (state.r[k].e & 0x7fff) < 2) may |= 0x10;
                     ok = !(diff & ~may) && u.cw == state.cw && empties(u.tw) == empties(state.tw) && e0 <= 1 && e1 <= 1 && !memcmp(u.r + 2, state.r + 2, 60);
                     if (ok) near_n++;
                 }

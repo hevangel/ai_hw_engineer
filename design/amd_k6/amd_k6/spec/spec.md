@@ -320,6 +320,7 @@ The contract for `src/k6_fpu.sv` and the units inside it, for the x87 part of `s
 How the unit takes back what a wrong branch or a fault cancels is not published (A87). Here an operation enters a window of eight entries.
 It computes as soon as those before it have, writes the registers at once, and leaves the old value in its entry. An entry is free when
 the scheduler has retired it. If the scheduler cancels operations, the unit puts the old values back, one entry per clock, the youngest first.
+FNCLEX, FNINIT, FPTAN, FSINCOS, FXTRACT, FRSTOR's register loads, and FXCH and FLDCW in rare cases, change more than an entry can hold. They start only when the scheduler has retired them.
 
 ### Results
 
@@ -343,7 +344,9 @@ the scheduler has retired it. If the scheduler cancels operations, the unit puts
 | CR0.NE = 0: with IGNNE# low the instruction runs; with IGNNE# high it waits for IGNNE#, or for an SMI#, INIT, NMI or INTR, which is taken first | DS 5.27 |
 | FERR# falls at the instruction that meets the exception, whatever NE and IGNNE# are, and rises when no unmasked exception is left: FNCLEX, FNINIT, FNSAVE, FNSTENV, or FLDCW, FLDENV, FRSTOR that mask or replace it | DS 5.21 |
 | CR0.EM or TS: exception 7 for every x87 instruction; MP and TS: also for WAIT | PRM 9.9.7 |
-| While all exceptions are masked nothing has to wait. Otherwise a waiting instruction is complete only when all older x87 operations have been computed | A91 |
+| While all exceptions are masked nothing has to wait. Otherwise a waiting instruction stays in the decoder until all older x87 operations have been computed | A91 |
+| Exception 7 comes before 16, and both before exception 6 of an unlisted encoding | PRM ch. 14, A93 |
+| The environment has four formats, by operand size and mode. Real mode, V86 mode and SMM have linear addresses, the others selectors and offsets | PRM ch. 15, A94 |
 
 ## Bus unit and pins
 
@@ -436,7 +439,7 @@ comparison with QEMU in `tb/test_levels.py`, "segments" `tb/test_segments.py`, "
 | Tasks: order of the checks, what is saved and loaded, link, busy, NT, TS, 16-bit segments, faults in both tasks | `tb/test_switch.py`, `tb/test_tasks.py` (QEMU), **c** `task.*` |
 | V86 mode: entry, exit, handlers, permission map | the same, **c** `v86.*` |
 | VME and PVI: each instruction with each IOPL, VIF, VIP, image and map bit | `tb/test_switch.py`, **c** `vme.*`, `pvi.*` |
-| x87 errors | step 6 |
+| x87 errors, exception 7, environment formats, x87 stores to code | rules `ferr.*`, `mf.*`, `nm.*`, `env.*`, `smc.*` of `tb/test_pins.py`; `tb/test_x87.py`; **c** `x87.*` |
 
 ## Contradictions and assumptions
 
@@ -555,7 +558,13 @@ comparison with QEMU in `tb/test_levels.py`, "segments" `tb/test_segments.py`, "
 | A89 | Clocks and algorithms of everything but the common operations. AMD's documents give none for the K6 | Own: two quotient or root bits per clock, so that precision control shortens FDIV and FSQRT; polynomials and small tables for the transcendental functions |
 | A90 | The pi of the argument reduction | 66 bits, as Intel documents for its units. So all results can be compared with the host |
 | A91 | When an instruction behind one that may raise an unmasked exception is complete | As in the table: precise, and without cost if all exceptions are masked |
-| A92 | A page fault or limit violation of an operand while an x87 exception waits | The x87 exception is reported, not the fault. The operand may have been read already |
+| A92 | A page fault or limit violation of an operand while an x87 exception waits | The x87 exception is reported, not the fault. The operand is not read before |
+| A93 | x87 encodings that DS table 11 does not list, such as DC D0h or DF E1h, which other processors run as aliases | Exception 6 |
+| A94 | Reserved words of the environment, and the opcode in the 16-bit format of protected mode, which has no room for it | Written as FFFFh in the 32-bit formats, ignored when loaded. The 16-bit format leaves the opcode 0 after a load |
+| A95 | Exception 17 for the registers in the images of FNSAVE and FRSTOR | Only the environment in front of them is checked; the registers have ten bytes each and cannot all be aligned |
+| A96 | How an x87 instruction without predecode bits runs. OPT says vector decoded, DS table 11 has no ROM entry for most | One clock for its own operations as a group, then one group of the ROM that ends it |
+| A97 | PE of a transcendental function whose result is exact, such as FYL2X of a power of two | Set, as on the host |
+| A98 | F2XM1 outside of -1 to 1, FYL2XP1 outside of its range, which the manuals leave undefined | F2XM1 leaves the operand as it is; FYL2XP1 computes. Not compared |
 
 ## Not modelled
 

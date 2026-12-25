@@ -5,7 +5,7 @@ caches, load and store path, x87 timing and microcode differ in structure.
 Test programs, the PC board and the reference comparisons of the K5 are reused.
 These were not derived from the K5's RTL.
 
-**State:** steps 1 to 4 and 5a to 5c are done. Results are in the [report](../report/final_report.md).
+**State:** steps 1 to 6 are done. Results are in the [report](../report/final_report.md).
 
 | Step | Content | Done when |
 | --- | --- | --- |
@@ -25,8 +25,7 @@ These were not derived from the K5's RTL.
 
 Left for later steps:
 
-- Step 6: the x87 cases of `design/i486_reference`, the last ones that `tb/test_protect.py` lists in LATER; the list has to be
-  empty then. FERR# is constant in `k6_chip.sv` until x87 errors exist, and IGNNE# has no effect. SMM keeps the x87 registers as they are.
+- Step 7: `mmx_ud` of `k6_decode.sv` is 1, so that MMX instructions raise exception 6; a pending x87 error has to be reported at them first.
 - Step 9: TCK, TMS, TDI and TRST# do nothing and TDO floats. The self-test at the end of RESET does not run.
 - Always: in a group of operations from the ROM, no store may be placed before an access that can fault, and a
   store that hits code must let the whole instruction end first.

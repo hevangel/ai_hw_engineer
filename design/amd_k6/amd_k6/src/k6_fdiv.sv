@@ -33,7 +33,8 @@ module k6_fdiv (
     assign s1 = step(s0, first, sq, d);
     assign s2 = step(s1, 1'b0, sq, d);
     assign busy = n != 7'd0;
-    assign rem  = r;
+    // A short root leaves bits of the radicand unused. They only have to show that it is not exact
+    assign rem  = r | 73'(sq && rad != '0);
     always_ff @(posedge clk) begin
         if (start) begin
             n     <= steps;

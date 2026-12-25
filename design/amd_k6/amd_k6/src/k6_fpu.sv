@@ -162,7 +162,6 @@ module k6_fpu
     logic signed [6:0] n, n_n;                   // of the table
     fn_t               n16, pow;
     logic [1:0]        quad;
-    logic              pwr;                      // the argument of a logarithm is a power of two
     logic              swapped, sa_x, sb_x;
     logic [7:0][7:0]   starts;
     logic              prg;                      // state of a program
@@ -436,8 +435,8 @@ module k6_fpu
         x2    = q.y;
         if (state == F_RND && !q.dir && !q.pre) begin
             bars = d.o == FO_ST && ((oe && !st.cw[3]) || (ue && !st.cw[4]));
-            // A result that a program has computed is never exact
-            fl[5:3] = fl[5:3] | {(ex2 ? q.fl[5] : pe || (prg && !pwr) || half_q) && !bars, ue && !intg && !ex2, oe && !intg && !ex2};
+            // ASSUMPTION A97: a transcendental function sets PE even if its result is exact, as the host does
+            fl[5:3] = fl[5:3] | {(ex2 ? q.fl[5] : pe || prg || half_q) && !bars, ue && !intg && !ex2, oe && !intg && !ex2};
             if (d.o == FO_CONST || d.o == FO_LD) fl[5:3] = 3'd0;
             c1 = ex2 || d.o inside {FO_PREM, FO_PREM1} ? q.c1 : up && !bars && d.o != FO_CONST;
         end
@@ -628,7 +627,6 @@ module k6_fpu
                         t[0]    <= a.n;
                         t[3]    <= b.n;
                         pow.z   <= 1'b1;
-                        pwr     <= 1'b0;
                         swapped <= 1'b0;
                         case (d.o)
                             FO_SIN: pc <= starts[0];
@@ -666,22 +664,18 @@ module k6_fpu
                         q.cc  <= {dq[1] ^ (r_up && dq[0]), 1'b0, dq[2] ^ (r_up && dq[1:0] == 2'd3)};
                         q.c1  <= dq[0] ^ r_up;
                         if (part) {q.cc, q.c1} <= 4'b0100;
-                        if (rest == 73'd0) {q.dir, q.x} <= {1'b1, ds, 79'd0};
                     end
                 end
                 if (prg && fin != 3'd0) begin
                     fx.s  <= ds ^ fsign;
-                    fx.st <= 1'b1;               // never exact, also if this quotient is
+                    fx.st <= 1'b1;               // never exact, also if this quotient is: UE of FPTAN
                 end
             end
             F_PRG: begin
                 state <= F_RND;
                 low   <= 1'b0;
                 fx    <= lop == 3'd0 ? mul_r : add_r;
-                if (fin != 3'd0) begin
-                    fx.s <= (lop == 3'd0 ? mul_r.s : add_r.s) ^ fsign;
-                    if (lop == 3'd0) fx.st <= !pwr;
-                end
+                if (fin != 3'd0) fx.s <= (lop == 3'd0 ? mul_r.s : add_r.s) ^ fsign;
                 case (lop)
                     3'd3: begin
                         state  <= F_DIV;
@@ -712,7 +706,6 @@ module k6_fpu
                         pc    <= pc_n;
                         t[0].e <= upper ? -18'sd1 : 18'sd0;
                         pow   <= exf;
-                        pwr   <= t[0].m[66:0] == 67'd0;
                     end
                     default: ;
                 endcase

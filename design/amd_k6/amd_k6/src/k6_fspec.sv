@@ -120,7 +120,7 @@ module k6_fspec
                         de  = 1'b0;
                     end
                 end
-                // ASSUMPTION: outside of -1 to 1 the operand stays
+                // ASSUMPTION A98: outside of -1 to 1 the operand stays
                 FO_EXP: if (a.zero || big || (lone && !a.n.s)) begin
                     hit = 1'b1;
                     x   = a.inf && a.n.s ? {1'b1, ONE} : a.x;

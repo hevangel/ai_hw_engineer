@@ -1,6 +1,6 @@
 """Microcode of the x87 instructions that are not one or two operations of the decoders.
 
-Contract: specification, "Floating-point unit". Nothing may change before the last check of an
+Contract: specification, "Floating-point unit" and assumptions A93 to A95. Nothing may change before the last check of an
 address: the unit takes back an operation only as long as its group has not retired. Instructions
 that write its registers directly start the next instruction anew, so that no younger x87
 operation has got in before.
