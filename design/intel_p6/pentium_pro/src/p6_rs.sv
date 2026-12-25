@@ -1,7 +1,8 @@
 // Reservation station: one pool of 20 micro-ops for five ports. A micro-op
 // leaves as soon as its operands are present or on a result bus in this
 // clock, so dependent one-clock operations run in consecutive clocks. Each
-// port takes its oldest ready micro-op.
+// port takes its oldest ready micro-op. Which of two is older stands in a
+// matrix that is written at allocation, so all entries are compared at once.
 module p6_rs
     import p6_pkg::*;
 #(parameter int RS_N = 20, parameter int ROB_N = 40, parameter bit INORDER = 0) (
@@ -34,9 +35,10 @@ module p6_rs
     endfunction
 
     // Wake up from the result buses, then select
-    logic [RS_N-1:0] gone, rdy;
+    logic [RS_N-1:0] gone, rdy, live;
+    logic [RS_N-1:0][RS_N-1:0] older;            // [e][o]: entry o is older than entry e
+    logic [4:0][RS_N-1:0] cand, grant;
     always_comb begin
-        logic [6:0] best;
         for (int e = 0; e < RS_N; e++) begin
             rn[e] = rs[e];
             for (int k = 0; k < 3; k++) if (wb[k].v) begin
@@ -48,44 +50,59 @@ module p6_rs
             rdy[e] = rn[e].i.v && rn[e].ar && rn[e].br && rn[e].fr;
         end
         // For comparison: only the oldest micro-op may leave
-        if (INORDER) for (int e = 0; e < RS_N; e++) for (int o = 0; o < RS_N; o++)
-            if (rn[o].i.v && age(rn[o].i.tag) < age(rn[e].i.tag)) rdy[e] = 0;
+        for (int e = 0; e < RS_N; e++) live[e] = rn[e].i.v;
+        if (INORDER) for (int e = 0; e < RS_N; e++) if ((live & older[e]) != 0) rdy[e] = 0;
         gone = 0; iss = '0;
         for (int p = 0; p < 5; p++) begin
-            best = 7'h7f;
-            for (int e = 0; e < RS_N; e++) if (rdy[e] && ready[p] && rn[e].i.u.port == port_t'(p) && age(rn[e].i.tag) < best) begin
-                best = age(rn[e].i.tag); iss[p] = rn[e].i;
+            for (int e = 0; e < RS_N; e++) cand[p][e] = rdy[e] && ready[p] && rs[e].i.u.port == port_t'(p);
+            for (int e = 0; e < RS_N; e++) begin
+                grant[p][e] = cand[p][e] && (cand[p] & older[e]) == 0;
+                iss[p] = iss_t'(iss[p] | (rn[e].i & {$bits(iss_t){grant[p][e]}}));
             end
-            for (int e = 0; e < RS_N; e++) if (rdy[e] && best != 7'h7f && rn[e].i.tag == iss[p].tag) gone[e] = 1;
+            gone = gone | grant[p];
         end
     end
 
     // Allocation: general ALU micro-ops go to the port with less work
-    logic [5:0] n0, n1, free;
+    // that waits. What leaves in this clock still counts: leaving it out is slower
+    function automatic logic [5:0] ones(input logic [31:0] x);
+        logic [15:0][1:0] a; logic [7:0][2:0] b; logic [3:0][3:0] c;
+        for (int i = 0; i < 16; i++) a[i] = 2'(x[2*i]) + 2'(x[2*i+1]);
+        for (int i = 0; i < 8; i++) b[i] = 3'(a[2*i]) + 3'(a[2*i+1]);
+        for (int i = 0; i < 4; i++) c[i] = 4'(b[2*i]) + 4'(b[2*i+1]);
+        return (6'(c[0]) + 6'(c[1])) + (6'(c[2]) + 6'(c[3]));
+    endfunction
+    logic [RS_N-1:0] vld, on0, on1;
+    logic [5:0] n0, n1, used_n;
     logic [2:0] want;
     logic [2:0][4:0] slot;
     port_t [2:0] pt;
     always_comb begin
-        logic [RS_N-1:0] used;
+        logic [RS_N-1:0] fr;
+        logic [2:0][4:0] place;
         logic [5:0] m0, m1;
-        n0 = 0; n1 = 0; free = 0; used = 0;
         for (int e = 0; e < RS_N; e++) begin
-            used[e] = rs[e].i.v;
-            if (!rs[e].i.v) free = free + 1;
-            else if (!gone[e]) begin n0 = n0 + 6'(rs[e].i.u.port == P_0); n1 = n1 + 6'(rs[e].i.u.port == P_1); end
+            vld[e] = rs[e].i.v;
+            on0[e] = rs[e].i.v && rs[e].i.u.port == P_0; on1[e] = rs[e].i.v && rs[e].i.u.port == P_1;
         end
+        n0 = ones(32'(on0)); n1 = ones(32'(on1)); used_n = ones(32'(vld));
         m0 = n0; m1 = n1; slot = '0; want = 0; pt = '{default: P_NONE};
         for (int i = 0; i < 3; i++) begin
             want[i] = in_v[i] && in[i].u.port != P_NONE;
             pt[i] = in[i].u.port;
             if (pt[i] == P_01) pt[i] = m0 <= m1 ? P_0 : P_1;
-            if (want[i]) begin
-                m0 = m0 + 6'(pt[i] == P_0); m1 = m1 + 6'(pt[i] == P_1);
-                for (int e = RS_N - 1; e >= 0; e--) if (!used[e]) slot[i] = 5'(e);
-                used[slot[i]] = 1;
-            end
+            if (want[i]) begin m0 = m0 + 6'(pt[i] == P_0); m1 = m1 + 6'(pt[i] == P_1); end
         end
-        take = free >= 6'(want[0]) + 6'(want[1]) + 6'(want[2]);
+        // Places in the order of need: the lowest free one, the highest, the second lowest
+        fr = ~vld; place = '0;
+        for (int e = RS_N - 1; e >= 0; e--) if (fr[e]) place[0] = 5'(e);
+        for (int e = 0; e < RS_N; e++) if (fr[e]) place[1] = 5'(e);
+        fr = fr & (fr - RS_N'(1));               // without the lowest
+        for (int e = RS_N - 1; e >= 0; e--) if (fr[e]) place[2] = 5'(e);
+        slot[0] = place[0];
+        slot[1] = want[0] ? place[1] : place[0];
+        slot[2] = place[2'(want[0]) + 2'(want[1])];
+        take = used_n + 6'(want[0]) + 6'(want[1]) + 6'(want[2]) <= 6'(RS_N);
     end
 
     always_ff @(posedge clk) begin
@@ -99,7 +116,11 @@ module p6_rs
             rs[slot[i]].ar <= in_ar[i]; rs[slot[i]].br <= in_br[i]; rs[slot[i]].fr <= in_fr[i];
             rs[slot[i]].at <= in_at[i]; rs[slot[i]].bt <= in_bt[i]; rs[slot[i]].ft <= in_ft[i];
             rs[slot[i]].ash <= in_ash[i]; rs[slot[i]].bsh <= in_bsh[i];
+            // Every other entry is older; one behind it in the group corrects this below
+            for (int e = 0; e < RS_N; e++) older[e][slot[i]] <= 0;
+            older[slot[i]] <= '1; older[slot[i]][slot[i]] <= 0;
         end
         if (!rst_n) for (int e = 0; e < RS_N; e++) rs[e].i.v <= 0;
+        if (!rst_n) older <= '0;
     end
 endmodule

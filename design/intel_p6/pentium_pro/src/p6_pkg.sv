@@ -137,6 +137,22 @@ package p6_pkg;
         logic [5:0][31:0] base;                  // ES CS SS DS FS GS
     } sys_t;
 
+    // What the length decoder (IFU2) finds and the next stage (ID0) needs
+    typedef struct packed {
+        logic [3:0]   len;                       // with at most one prefix
+        logic         p, more;                   // starts with a prefix, with two
+        logic         os, as, tb;
+        logic         m, moffs, im8;             // has ModR/M, a direct address, a byte immediate
+        logic [2:0]   dsz;                       // bytes of displacement
+    } len_t;
+    // Prefixes that were taken off before
+    typedef struct packed {
+        logic [3:0]   n;
+        logic         os, as, lock, segv;
+        logic [1:0]   rep;
+        logic [2:0]   seg;
+    } pfx_t;
+
     // An instruction with its fields separated, from the length decoder
     typedef struct packed {
         logic        v;

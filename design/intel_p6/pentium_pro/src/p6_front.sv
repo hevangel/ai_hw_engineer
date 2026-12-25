@@ -13,7 +13,7 @@ module p6_front
     // Restart by the core
     input  logic          go,
     input  logic          go_df,
-    // Restart by a decoder: a branch that the predictor did not know
+    // Restart by a decoder: a branch that the predictor did not know, in stage RAT (OPT fig. 2-4)
     output logic          dgo,
     output logic [31:0]   dgo_la,
     output rsp_t          dgo_rsp,               // ... with the return stack after it
@@ -69,6 +69,7 @@ module p6_front
     logic [1:0] eat; logic hold;                 // instructions that leave; the first one stays for its next line
     uop_t [5:0] out; logic [2:0] on;
     logic [2:0] left, free, stay;
+    logic rd; logic [31:0] rd_la; rsp_t rd_rsp;  // restart, found in this clock
     always_comb begin
         left = un - 3'(q_pop);
         free = 3'(UQ) - left;
@@ -79,11 +80,11 @@ module p6_front
         hold = ok[0] && more;
         eat = ok[2] ? 2'd3 : ok[1] ? 2'd2 : {1'b0, ok[0] && !more};
         on = ok[0] ? n0 + 3'(ok[1]) + 3'(ok[2]) : 3'd0;
-        dgo = 1; dgo_la = rla[0]; dgo_rsp = rsp[0];
+        rd = 1; rd_la = rla[0]; rd_rsp = rsp[0];
         if (ok[0] && redir[0]) ;                 // also with the second line of an indirect call, which does no harm
-        else if (ok[1] && redir[1]) begin dgo_la = rla[1]; dgo_rsp = rsp[1]; end
-        else if (ok[2] && redir[2]) begin dgo_la = rla[2]; dgo_rsp = rsp[2]; end
-        else dgo = 0;
+        else if (ok[1] && redir[1]) begin rd_la = rla[1]; rd_rsp = rsp[1]; end
+        else if (ok[2] && redir[2]) begin rd_la = rla[2]; rd_rsp = rsp[2]; end
+        else rd = 0;
 
         for (int i = 0; i < 6; i++) begin
             // Place i holds D0 below n0, then D1, then D2
@@ -104,7 +105,8 @@ module p6_front
             for (int p = 1; p < 4; p++) begin if (eat == 2'(p) && i + p < IQ) iqn[i] = iq[i + p]; end
             for (int p = 0; p < 3 && p <= i; p++) if (stay == 3'(i - p)) iqn[i] = x[p];
         end
-        inn = dgo ? {2'b0, hold} : stay + 3'(x_n);
+        // What arrives until the fetch unit has restarted is not wanted
+        inn = rd ? {2'b0, hold} : dgo ? stay : stay + 3'(x_n);
         for (int i = 0; i < 3; i++) q[i] = uq[i];
         q_n = un > 3 ? 2'd3 : un[1:0];
     end
@@ -113,13 +115,14 @@ module p6_front
 
     always_ff @(posedge clk) begin
         uq <= uqn; un <= unn; iq <= iqn; in_ <= inn;
+        dgo <= rd; dgo_la <= rd_la; dgo_rsp <= rd_rsp;
         df <= dfs[eat];                          // it goes along with every micro-op
         if (ok[0]) begin
             ms_v <= more; ms_l <= next;
             // The level of ENTER needs five bits; a repeated instruction needs none
             ms_it <= !more ? 6'd0 : ms_it + 6'(pass);
         end
-        if (go) begin un <= 0; in_ <= 0; ms_v <= 0; ms_it <= 0; df <= go_df; end
-        if (!rst_n) begin un <= 0; in_ <= 0; ms_v <= 0; ms_it <= 0; df <= 0; end
+        if (go) begin un <= 0; in_ <= 0; ms_v <= 0; ms_it <= 0; dgo <= 0; df <= go_df; end
+        if (!rst_n) begin un <= 0; in_ <= 0; ms_v <= 0; ms_it <= 0; dgo <= 0; df <= 0; end
     end
 endmodule

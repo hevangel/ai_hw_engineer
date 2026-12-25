@@ -24,6 +24,39 @@ Where they disagree, Intel's manuals win over MPR and FOG. FOG supplies measured
 The package holds two dies: the processor and its L2 cache (V2 table 2-1). The RTL models both.
 Parameter `L2_KB` is 256 (default) or 512. Default ratio 5/2, 60 MHz bus: the 150 MHz part.
 
+## Pipeline
+
+Twelve stages, one clock each (V1 2.1, OPT fig. 2-3 to 2-5, MPR fig. 3):
+
+| Clock | Stage (OPT) | Work | Register at its end |
+|---|---|---|---|
+| 1 | BTB0 | Next address, to the branch target buffer | `p6_fetch` `la1` |
+| 2 | BTB1, IFU0 | Answer of the buffer; translation of the address | `m2` |
+| 3 | IFU1 | 16 aligned bytes from the instruction cache | `c` |
+| 4 | IFU2 | Lengths of three instructions, packets on any boundary | `ld` |
+| 5 | ID0 | Fields of the instructions, to their decoders | `p6_front` `iq` |
+| 6 | ID1 | Decoders and microcode | `uq` |
+| 7 | RAT | Renaming, allocation; branches unknown to the buffer go to BTB0 | `p6_rat` `s_*` |
+| 8 | ROB Rd | Operands from the reorder buffer and the register file | `p6_rs` `rs` |
+| 9 | RS | Wake-up and selection | input of the ports |
+| 10 | Port | Execution; results on the bypass, a misprediction goes to BTB0 | `p6_rob` `w` |
+| 11 | ROB wb | Results into the reorder buffer | `rob` |
+| 12 | RRF | Retirement | `rrf` |
+
+OPT fig. 2-3 has 13 boxes with one port, while V1 and MPR count 12 stages. MPR fig. 3 gives six clocks to the seven boxes from BTB0 to ID1, so
+two of them share a clock. ASSUMPTION P17: BTB1 and IFU0 do. Three published penalties then come out right:
+
+| Fetching restarts from | Clock | Lost clocks of fetching | OPT 2.2.3 |
+|---|---|---|---|
+| Target buffer, taken branch | 2 | 1 | "one lost cycle" |
+| Decoders, branch not in the buffer | 7 | 6 | "approximately six" |
+| Port 1, misprediction | 10 | 9 | "at least nine" |
+
+Stage IFU2 finds a length at each of the 16 bytes at once and then links the real starts. It has one clock, because the
+start of the next packet depends on it. An instruction with several prefixes loses one clock for each prefix after the first (FOG 6.3).
+
+A load takes stages 10 to 12 for address, cache and data, and writes back after that (MPR fig. 3).
+
 ## What makes it fast
 
 Each row is a requirement on the RTL. "Off" is the parameter that disables the
@@ -31,6 +64,7 @@ feature, so that its effect can be measured on the same program.
 
 | Feature | Contract | Source | Off |
 |---|---|---|---|
+| Pipeline | Twelve short stages; the results of stage 10 go straight to stage 9, so dependent operations follow each other in consecutive clocks | V1 2.1, OPT fig. 2-3 | |
 | Fetch | 16 aligned bytes per clock into a double buffer | OPT fig. 2-4, FOG 6.2 | |
 | Decode | Three decoders, 4-1-1 micro-ops; D1 and D2 take one-micro-op instructions of up to 7 bytes; longer sequences come from microcode through D0 | OPT 2.2 | `DECODERS=1` |
 | Branch prediction | 512-entry BTB, 16 ways, 4-bit local history per branch, two-level adaptive; return stack of 16 entries; static rule in the decoder on a BTB miss | OPT 2.2.3, 3.2.2, FOG 3.3 | `BP=0` |
@@ -104,8 +138,9 @@ The RTL marks each with `ASSUMPTION Pn`.
 | P11 | BSF and BSR of zero leave the destination unchanged, as the x86 processor used for the vectors does; the manual leaves it undefined | V2, tb/alu_vectors.c |
 | P12 | MUL and IMUL set SF and PF from the lower half and clear ZF and AF; the manual leaves them undefined | V2 |
 | P13 | A page fault in the middle of POPA leaves the registers already read changed. ESP is written last, so POPA can be repeated | V2 does not describe the partial state |
-| P14 | The fetch buffer holds the two 16-byte chunks of the P6 and the one that is arriving | OPT fig. 2-4 names a double buffer; the arriving chunk needs a place |
+| P14 | The fetch buffer holds the two 16-byte chunks of the P6 and one more; a chunk that finds no place waits in IFU1 | OPT fig. 2-4 names a double buffer; the chunk on the way needs a place |
 | P15 | 0F 18 to 0F 1F are NOPs with ModR/M, among them the long NOP 0F 1F /0 | V2 of 1996 omits them; later Intel manuals give the long NOP for family 6 |
+| P17 | BTB1 and IFU0 share a clock | See Pipeline |
 | P16 | F6 /1 and F7 /1 are TEST like /0, and shift /6 is SHL | Undocumented |
 
 ## Micro-ops of an instruction

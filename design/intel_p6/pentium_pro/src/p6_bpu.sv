@@ -51,16 +51,19 @@ module p6_bpu
     logic [3:0]  way;
     btb_t [15:0] s;
     always_comb begin
-        way_v = 0; way_t = 0; hit = 0; hit_off = 15; hit_tgt = 0; way = 0; known = 0;
+        logic [15:0] tk, bh;                     // taken branches, and branches, by their last byte
+        way_v = 0; way_t = 0; hit_off = 15; way = 0; known = 0; tk = 0; bh = 0;
         for (int w = 0; w < 16; w++) begin
             s[w] = btb[la[8:4]][w];
             way_v[w] = rv && s[w].v && s[w].tag == la[31:9] && s[w].off >= la[3:0];
             way_t[w] = way_v[w] && (s[w].ty != BT_COND || pht[la[8:4]][s[w].sv ? s[w].spec : s[w].hist][1]);
-            if (way_t[w] && (!hit || s[w].off < hit_off)) begin
-                hit = 1; hit_off = s[w].off; way = 4'(w);
-            end
+            tk = tk | (16'(way_t[w]) << s[w].off); bh = bh | (16'(way_v[w]) << s[w].off);
         end
-        for (int w = 0; w < 16; w++) if (way_v[w] && s[w].off <= hit_off) known[s[w].off] = 1;
+        // The first taken one. No two entries have the same tag and last byte
+        hit = tk != 0;
+        for (int o = 15; o >= 0; o--) if (tk[o]) hit_off = 4'(o);
+        for (int o = 0; o < 16; o++) known[o] = bh[o] && (tk & ((16'd1 << o) - 16'd1)) == 0;
+        for (int w = 0; w < 16; w++) if (way_t[w] && s[w].off == hit_off) way = way | 4'(w);
         rsp_b = '{v: 1'b1, sp: sp, top: rs[sp]};
         hit_tgt = s[way].ty == BT_RET ? rs[sp] : s[way].tgt;
         rsp = rsp_b;

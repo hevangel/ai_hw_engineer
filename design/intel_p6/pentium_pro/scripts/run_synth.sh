@@ -12,4 +12,4 @@ ${YOSYS:-yosys} -Q -p "read_slang --threads 1 --top $top $box -y src src/p6_pkg.
     memory_collect; opt_clean; stat" > work/synth_$top.log 2>&1 || { tail -n 20 work/synth_$top.log; exit 1; }
 echo "PASS: synthesis of $top"
 S
-printf '%s\n' ${TOPS:-p6_front p6_ooo p6_bpu p6_mob p6_port0 p6_port1 p6_predec p6_icache p6_fetch p6_core} | xargs -P 2 -L1 sh work/synth_one.sh
+printf '%s\n' ${TOPS:-p6_front p6_ooo p6_bpu p6_mob p6_port0 p6_port1 p6_len p6_predec p6_icache p6_fetch p6_core} | xargs -P 2 -L1 sh work/synth_one.sh

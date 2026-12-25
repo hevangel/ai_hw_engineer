@@ -26,7 +26,7 @@ module p6_icache (
     logic [35:4]  ba;
     logic [3:0]   got;
     logic [255:0] bd;
-    logic [1:0]   w, rw;
+    logic [1:0]   w, rw, bw;                     // way of a hit, to replace now, of the line that is being read
     logic         ch;
     always_comb begin
         ch = 0; w = 0;
@@ -36,13 +36,16 @@ module p6_icache (
         if (bv && ba[35:5] == pa[35:5] && got[{pa[4], 1'b0}] && got[{pa[4], 1'b1}]) begin
             hit = 1; d = pa[4] ? bd[255:128] : bd[127:0];
         end
-        rw = lru[ba[10:5]][0] ? {1'b1, lru[ba[10:5]][2]} : {1'b0, lru[ba[10:5]][1]};
-        for (int i = 0; i < 4; i++) if (!vl[ba[10:5]][i]) rw = 2'(i);
+        rw = lru[pa[10:5]][0] ? {1'b1, lru[pa[10:5]][2]} : {1'b0, lru[pa[10:5]][1]};
+        for (int i = 0; i < 4; i++) if (!vl[pa[10:5]][i]) rw = 2'(i);
     end
     assign rq_v = bv && !sent;
     assign rq_pa = {ba, 1'b0};
     always_ff @(posedge clk) begin
-        if (v && !hit && !bv) begin bv <= 1; sent <= 0; drop <= 0; got <= 0; ba <= pa; end
+        // The way is chosen at the miss, before other lines are used. The access that waits for the line marks it
+        if (v && !hit && !bv) begin
+            bv <= 1; sent <= 0; drop <= 0; got <= 0; ba <= pa; bw <= rw;
+        end
         if (rq_v && rq_ready) sent <= 1;
         if (rs_v) begin got[rs_chunk] <= 1; bd[64*rs_chunk +: 64] <= rs_d; end
         if (v && ch) begin
@@ -52,9 +55,7 @@ module p6_icache (
         if (bv && (&got)) begin
             bv <= 0;
             if (!drop && !(inv && inv_pa == ba[35:5])) begin
-                tg[ba[10:5]][rw] <= ba[35:11]; da[ba[10:5]][rw] <= bd; vl[ba[10:5]][rw] <= 1;
-                lru[ba[10:5]][0] <= !rw[1];
-                if (rw[1]) lru[ba[10:5]][2] <= !rw[0]; else lru[ba[10:5]][1] <= !rw[0];
+                tg[ba[10:5]][bw] <= ba[35:11]; da[ba[10:5]][bw] <= bd; vl[ba[10:5]][bw] <= 1;
             end
         end
         if (inv) begin

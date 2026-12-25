@@ -57,6 +57,8 @@ module tb_ooo;
         u = '0; u.eip = id; u.op = 7'($urandom);
         p = $urandom_range(19);
         u.port = p < 9 ? P_01 : p < 11 ? P_0 : p < 13 ? P_1 : p < 16 ? P_LD : p < 17 ? P_STA : p < 18 ? P_STD : p < 19 ? P_1 : P_NONE;
+        // Every third seed has many micro-ops that need no place in the reservation station
+        if (seed % 3 == 0 && $urandom_range(1) == 0) u.port = P_NONE;
         if (u.port != P_NONE) begin
             u.a = ro(7); u.b = ro(7);
             if ($urandom_range(3) == 0) begin u.b = '0; u.bimm = 1; u.imm = $urandom; end
@@ -69,7 +71,7 @@ module tb_ooo;
             u.br = p == 18;
         end
         u.last = $urandom_range(2) != 0;
-        u.fault = u.port == P_NONE && $urandom_range(15) == 0;
+        u.fault = u.port == P_NONE && $urandom_range(seed % 3 == 0 ? 255 : 15) == 0;
         u.flush = $urandom_range(99) == 0;
         return u;
     endfunction

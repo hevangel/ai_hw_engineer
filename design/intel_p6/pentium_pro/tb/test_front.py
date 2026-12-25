@@ -95,13 +95,20 @@ check("clocks for a chain of 4 loads, latency 3", clocks("chase", "; ".join(["mo
 check("clocks for a store and a dependent load, 2 times", clocks("forward", "; ".join(["mov [ebx], eax", "mov eax, [ebx]"] * 2)), 8, 10)
 check("clocks for a multiplication chain of 4, latency 4", clocks("mul", "; ".join(["imul eax, eax, 3"] * 4)), 16)
 check("clocks for a call and its return", clocks("call", "call f; jmp g; f: ret; g:"), 6, 9)
+# Twelve stages (spec/spec.md, Pipeline): the clock in which the first instruction after a restart of fetching is in each
+r = run("stages", "mov ecx, 400; l: mov edx, eax; imul eax, eax, 1103515245; add eax, 12345; test eax, 0x10000; jz s; inc edx; s: dec ecx; jnz l; "
+        + "; ".join(f"jmp n{i}; .balign 16; n{i}:" for i in range(20)), "-stages")
+for kind in ("a misprediction", "an unknown branch"):
+    got = [int(v) for v in r.split(f"stages after {kind}: ")[1].split("\n")[0].split()]
+    check(f"stages in consecutive clocks after {kind}, 12: {got}", sum(a == b for a, b in zip(got, range(1, 13))), 12)
 w, bad = mispredictions("random", "imul eax, eax, 1103515245; add eax, 12345; test eax, 0x10000; jz s; inc edx; s:")
 q, none = mispredictions("steady", "imul eax, eax, 1103515245; add eax, 12345; test eax, 0; jz s; inc edx; s:")
 check("clocks lost by a misprediction (OPT 2.2: 10 to 15)", round((w - q) / (bad - none), 1), 10, 15)
 _, bad = mispredictions("pattern", "test ecx, 1; jz s; test ecx, 2; jz s; inc edx; s:")
 check("mispredictions in 4000 passes of a pattern of 4", bad, 0, 60)
 # Two instructions of 7 bytes fit into a chunk and go to D0 and D1; with 8 bytes only D0 takes them
-test7, test8 = (f".byte {', '.join(['0x3e'] * n)}, 0xf7, 0xc0, 0, 0, 0, 0" for n in (1, 2))
+test7 = ".byte 0x3e, 0xf7, 0xc0, 0, 0, 0, 0"
+test8 = ".byte 0x3e, 0x8d, 0x84, 0x8b, 0, 0, 0, 0"   # LEA
 check("clocks for 8 instructions of 7 bytes, 16 bytes fetched per clock", clocks("seven", "; ".join([test7] * 8)), 5, 6)
 check("clocks for 8 instructions of 8 bytes, one per clock", clocks("eight", "; ".join([test8] * 8)), 8, 10)
 r = run("static", "; ".join(f"test eax, eax; jz n{i}; inc edx; n{i}:" for i in range(200)))

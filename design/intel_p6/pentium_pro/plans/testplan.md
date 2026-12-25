@@ -8,6 +8,8 @@
 | Integer units | One million operations of all kinds and sizes | The x86 processor the test runs on (`tb/alu_vectors.c`) |
 | Instructions | Random 16- and 32-bit programs, registers and flags after every instruction; jumps into the middle of instructions | Unicorn |
 | Decoders | Micro-ops per instruction | OPT appendix C |
+| Fetch and lengths | Random bytes, prefixes, predicted jumps, cache waits and missing pages (`tb/tb_fetch.sv`) | Sequential model with a one-step decoder, `tb/p6_predec_ref.sv` |
+| Pipeline | Clock in which the first instruction after a restart is in each stage (`tb/test_front.py`) | Twelve consecutive clocks, OPT fig. 2-3 |
 | Decoders | Every opcode, register field and operand form (`tb/tb_decode.sv`) | The first decoder, `tb/p6_flow_ref.sv` |
 | x87 | Recorded processor vectors and random programs | Intel processor, Unicorn |
 | System | Directed programs and the shared protection cases | V3 |

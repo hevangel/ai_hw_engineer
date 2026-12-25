@@ -64,25 +64,36 @@ module p6_rob
     assign tail = add(head, cnt);
     assign room = 7'(ROB_N) - cnt;
 
+    // Results between execution and the buffer (stage ROB wb). In the clock of
+    // a clear they belong to cancelled entries, whose places may be given out again
+    wb_t [2:0] w; logic [1:0] w_fin, w_fault; tag_t [1:0] w_ftag;
+    always_ff @(posedge clk) begin
+        w <= wb; w_fin <= fin_v; w_ftag <= fin_tag; w_fault <= fin_fault;
+        if (clear || !rst_n) begin for (int k = 0; k < 3; k++) w[k].v <= 0; w_fin <= 0; end
+    end
+
     // ------------------------------------------------------------------
-    // Operand reads: register file, finished entry or result bus
+    // Operand reads: register file, finished entry, one on its way there or result bus
     always_comb for (int i = 0; i < 3; i++) begin
         logic [DW-1:0] x;
         s_ar[i] = 1; x = rrf[s_u[i].a.r];
         if (s_ain[i]) begin
             s_ar[i] = rob[s_at[i]].done; x = rob[s_at[i]].d;
+            for (int k = 0; k < 3; k++) if (w[k].v && w[k].tag == s_at[i]) begin s_ar[i] = 1; x = w[k].d; end
             for (int k = 0; k < 3; k++) if (wb[k].v && wb[k].tag == s_at[i]) begin s_ar[i] = 1; x = wb[k].d; end
         end
         s_a[i] = opart(x, s_ash[i], s_u[i].a);
         s_br[i] = 1; x = rrf[s_u[i].b.r];
         if (s_bin[i]) begin
             s_br[i] = rob[s_bt[i]].done; x = rob[s_bt[i]].d;
+            for (int k = 0; k < 3; k++) if (w[k].v && w[k].tag == s_bt[i]) begin s_br[i] = 1; x = w[k].d; end
             for (int k = 0; k < 3; k++) if (wb[k].v && wb[k].tag == s_bt[i]) begin s_br[i] = 1; x = wb[k].d; end
         end
         s_b[i] = s_u[i].bimm ? {{(DW-32){1'b0}}, s_u[i].imm} : opart(x, s_bsh[i], s_u[i].b);
         s_fr[i] = 1; s_f[i] = af;
         if (s_fin[i]) begin
             s_fr[i] = rob[s_ft[i]].done; s_f[i] = rob[s_ft[i]].f;
+            for (int k = 0; k < 3; k++) if (w[k].v && w[k].tag == s_ft[i]) begin s_fr[i] = 1; s_f[i] = w[k].f; end
             for (int k = 0; k < 3; k++) if (wb[k].v && wb[k].tag == s_ft[i]) begin s_fr[i] = 1; s_f[i] = wb[k].f; end
         end
     end
@@ -138,9 +149,9 @@ module p6_rob
             rob[add(tail, 7'(i))] <= '0;
             if (q[i].port == P_NONE) begin rob[add(tail, 7'(i))].done <= 1; rob[add(tail, 7'(i))].fault <= q[i].fault; end
         end
-        for (int k = 0; k < 3; k++) if (wb[k].v)
-            rob[wb[k].tag] <= '{done: 1'b1, fault: wb[k].fault, bad: wb[k].bad, taken: wb[k].taken, d: wb[k].d, f: wb[k].f};
-        for (int k = 0; k < 2; k++) if (fin_v[k]) begin rob[fin_tag[k]].done <= 1; rob[fin_tag[k]].fault <= fin_fault[k]; end
+        for (int k = 0; k < 3; k++) if (w[k].v)
+            rob[w[k].tag] <= '{done: 1'b1, fault: w[k].fault, bad: w[k].bad, taken: w[k].taken, d: w[k].d, f: w[k].f};
+        for (int k = 0; k < 2; k++) if (w_fin[k]) begin rob[w_ftag[k]].done <= 1; rob[w_ftag[k]].fault <= w_fault[k]; end
         for (int i = 0; i < 3; i++) if (rt_v[i]) begin
             if (rt_u[i].d.v) begin
                 if (rt_u[i].d.r[4:3] != 0) rrf[rt_u[i].d.r] <= rob[rt_tag[i]].d;

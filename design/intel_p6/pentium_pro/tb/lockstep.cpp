@@ -3,7 +3,8 @@
 // x86 translator); at HLT the memories. The second-level cache is a model
 // with a fixed or random latency.
 //
-// lockstep [-l latency] [-r seed] [-n clocks] [-v] [-free] [-prof] image
+// lockstep [-l latency] [-r seed] [-n clocks] [-v] [-free] [-prof] [-stages] image
+// -stages: clocks from a restart of fetching to each of the twelve stages
 // -free: no comparison, only clocks. -prof: clocks before the retirement of each
 // instruction, how often it retired and was mispredicted. The image layout is that of gen_int.py.
 #include <cstdio>
@@ -58,11 +59,11 @@ static uint32_t undefined_flags(const uint8_t *p, uint32_t ecx, bool a32) {
 static uint32_t unpack(uint32_t f) { return (f & 1) | (f & 2) << 1 | (f & 4) << 2 | (f & 8) << 3 | (f & 16) << 3 | (f & 32) << 6; }
 
 int main(int argc, char **argv) {
-    const char *image = nullptr; uint64_t limit = 20000000; int lat = 4, verbose = 0, rnd = 0, seed = 1; bool free_ = false, prof = false;
+    const char *image = nullptr; uint64_t limit = 20000000; int lat = 4, verbose = 0, rnd = 0, seed = 1; bool free_ = false, prof = false, stages = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "-l") lat = atoi(argv[++i]); else if (a == "-r") { rnd = 1; seed = atoi(argv[++i]); } else if (a == "-n") limit = strtoull(argv[++i], 0, 10);
-        else if (a == "-v") verbose = 1; else if (a == "-free") free_ = true; else if (a == "-prof") prof = true; else image = argv[i];
+        else if (a == "-v") verbose = 1; else if (a == "-free") free_ = true; else if (a == "-prof") prof = true; else if (a == "-stages") stages = true; else image = argv[i];
     }
     std::mt19937 rng(seed);
     const size_t SIZE = 4 << 20; std::vector<uint8_t> mem(SIZE), um;
@@ -171,6 +172,11 @@ int main(int argc, char **argv) {
     int diff = 0;
     if (!free_) for (size_t i = 0; i < SIZE; i++) if (mem[i] != um[i] && diff++ < 5) printf("memory %06zx: core %02x reference %02x\n", i, mem[i], um[i]);
     if (diff) { printf("FAIL %s: %d bytes of memory differ\n", image, diff); return 1; }
+    if (stages) for (int k = 0; k < 2; k++) {
+        printf(k ? "stages after an unknown branch:" : "stages after a misprediction:");
+        for (int i = 0; i < 12; i++) printf(" %d", (int)(reinterpret_cast<uint8_t *>(&t->t_stage)[12 * k + i]));
+        printf("\n");
+    }
     printf("PASS %s: %lu instructions, %lu micro-ops, %lu clocks, %.2f per clock, %lu branches, %lu mispredicted, %lu+%lu misses\n", image, (unsigned long)n, (unsigned long)uops, (unsigned long)c1,
            double(n) / c1, (unsigned long)brs, (unsigned long)bads, (unsigned long)miss, (unsigned long)imiss);
     return 0;
