@@ -105,6 +105,10 @@
     "ati": [
       "graphics_solution",
       "ega_wonder"
+    ],
+    "dec_cvax": [
+      "dec_78034",
+      "dec_78134"
     ]
   },
   "catalogs": {
