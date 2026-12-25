@@ -25,7 +25,8 @@ The memory system keeps every access of 2 bytes or more whole [data sheet 171873
    Object tables are marked when they enter the table cache (B33).
 4. Copied is set before the AD is stored. It can therefore be set although the operator then faults. That does no harm: the garbage collector only keeps an object longer.
 5. Under an object lock: lock, reads, writes, unlock.
-6. The result is stored last.
+6. The result is stored last. For BR_ISEG_LINK that is the link, after the process status.
+7. Fault: the handler's checks, processor status, context AD, the fault data area from low to high addresses in fields of 2 bytes and items of 10, the Faulted Context AD, the process status. Trace event: the checks, then DAI, IP and code in the context, then the process status. The process status is written only if it changes.
 
 Fields held in the context cache go to memory only at a CALL, at a suspension, or when the top-of-stack register is spilled.
 
@@ -52,5 +53,5 @@ Fields held in the context cache go to memory only at a CALL, at a suspension, o
 
 - Accessed and Altered bits: AdaPX does not set them.
 - The context cache fields in memory, which AdaPX writes after every instruction.
-- The fault areas, until stage 6 compares them.
+- Fields of the context fault data area that the manual leaves undefined (B42, B45). The others are compared.
 - Free space and links in a message queue: AdaPX uses 6-byte entries, the manual 8 (B9).

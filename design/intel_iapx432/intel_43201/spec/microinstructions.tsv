@@ -5,6 +5,8 @@ name	first	extension	fields	chip	source	action
 NOP	0000000000000000	-	-	43201	rom	No action
 RET	0000000100000000	-	-	43201	rom	Return from a microprogram subroutine
 END	0000001000000000	-	-	both	rom	Instruction finished: the saved IP and SP are replaced by the new ones
+ENDNT	0000001000000001	-	-	both	rom	As END, and no trace event comes before the next instruction
+STOP	0000010000000000	-	-	both	rom	The processor cannot go on: class 3
 FAULT	000000110000cccc	ffffffffffffffff	c f	both	rom	If the condition (AL, T or F) holds, stop the instruction with this fault code. The 43201 decides and sends it only then, with c = AL
 JMP	0001aaaaaaaaaaaa	-	a	43201	rom	Jump
 CALL	0010aaaaaaaaaaaa	-	a	43201	rom	Call a microprogram subroutine
@@ -31,6 +33,7 @@ ST	1001001zzzdddd00	ssssppp0oooooooo	d z s p o	43202	rom	Memory := W[d]
 LDL	1001010zzzdddd00	ssssppp0oooooooo	d z s p o	43202	rom	As LD, first half of a read-modify-write
 STU	1001011zzzdddd00	ssssppp0oooooooo	d z s p o	43202	rom	As ST, second half
 LDX	1001000zzzdddd00	ssssppp10000iiii	d z s p i	43202	rom	As LD, offset in W[i]
+LDDAI	1001000010dddd00	ssss00111000iiii	d s i	43202	rom	W[d] := AD number W[i] of the access part of S[s], a domain. Beyond its end: Domain Access Index Overflow
 STX	1001001zzzdddd00	ssssppp10000iiii	d z s p i	43202	rom	As ST, offset in W[i]
 LDLX	1001010zzzdddd00	ssssppp10000iiii	d z s p i	43202	rom	As LDL, offset in W[i]
 STUX	1001011zzzdddd00	ssssppp10000iiii	d z s p i	43202	rom	As STU, offset in W[i]
@@ -48,13 +51,13 @@ PUTR	10110101nn000000	-	n	43202	rom	Operand n := R. A stack operand is pushed
 GETR	10110110nn000000	-	n	43202	rom	R := operand n. A stack operand is popped
 TOPR	10110111nn000000	-	n	43202	rom	R := top of the operand stack, as many bytes as operand n has. Nothing is popped
 DATA	1100ooooootttuuu	-	o t u	43202	rom	R := data operator o on A of type t and B of type u. u = 0, or left out: B has type t. Codes are in data_operations.tsv
-RDS	11010000ddddpppp	-	d p	43202	rom	W[d] := special register p
-WRS	11010001ddddpppp	-	d p	43202	rom	Special register p := W[d]
+RDS	110100p0ddddpppp	-	d p	43202	rom	W[d] := special register p
+WRS	110100p1ddddpppp	-	d p	43202	rom	Special register p := W[d]
 PUSH	11100000dddd0zzz	-	d z	43202	rom	Push z bytes of W[d] on the operand stack
 POP	11100001dddd0zzz	-	d z	43202	rom	Pop z bytes from the operand stack
 FLUSH	11110000000mmmmm	-	m	43202	rom	Empty caches: bit 0 data object, 1 object table, 2 context, 3 process, 4 processor
 WAIT	11110001nnnnnnnn	-	n	43202	rom	Wait 4n clocks
 EVT	11110010000000ee	-	e	43202	rom	COND := event e waiting: 0 end of service period, 1 bus error
 FETCH	1111001100000000	-	-	43202	decoder	Read the next 4 bytes of the instruction object; the 43201 takes them from ACD
-LEN	111101000000000f	llllllllllllllll	f l	43202	decoder	Length of the instruction in bits: the new IP is the saved IP plus l. f = 1: the operator can replace the IP, so a new IP beyond the last address faults only if it is used
+LEN	11110100000000mf	llllllllllllllll	m f l	43202	decoder	Length of the instruction in bits: the new IP is the saved IP plus l. f = 1: the operator can replace the IP, so a new IP beyond the last address faults only if it is used. m = 1: the result goes to memory, for the fault data area
 BREF	111101010000000a	oooooooooooooooo	a o	43202	decoder	TARGET := o (a = 1), or the saved IP plus o, signed (a = 0)

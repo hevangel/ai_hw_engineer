@@ -2,7 +2,7 @@
 """Test vectors for tb_intel_43202_fpu, from the exact model gdp_float.py.
 
 gen_fpu_vectors.py FILE SEED CASES     one line per case, in hex:
-op type_a type_b mode a b fault result      mode: trap, rounding, precision; fault: 0 none, 1 + code
+op type_a type_b mode a b fault inexact result      mode: trap, rounding, precision; fault: 0 none, 1 + code
 
 Fails if an operator does not show exactly the faults that the fault table lists.
 """
@@ -51,18 +51,18 @@ def main():
         for _ in range(count // len(cf.NAMES) * (3 if heavy else 1) // 2 + 100):
             vals, rounding, trap = cf.operands(rng, name), rng.getrandbits(2), rng.random() < 0.25
             precision = rng.getrandbits(2)
-            fault = None
+            fault, inexact = None, False
             try:
                 result = model.execute(name, vals, gdp_float.Exact(precision << 12 | rounding << 14, trap))
             except model.Fault as f:
-                fault, result = str(f), getattr(f, "result", 0)
+                fault, result, inexact = str(f), getattr(f, "result", 0), getattr(f, "inexact", False)
             seen[name][fault] += 1
             wide = [v | rng.getrandbits(80) << 8 * model.SIZE[t] & (1 << 80) - 1 for v, t in zip(vals, kinds)]
             code = op_code[f"CVT_{to}" if op == "CVT" else op]
             second = type_code[kinds[1]] if len(kinds) > 1 else rng.randrange(5, 8)
-            lines.append("%x %x %x %x %x %x %x %x" % (
+            lines.append("%x %x %x %x %x %x %x %x %x" % (
                 code, type_code[kinds[0]], second, trap << 4 | rounding << 2 | precision, wide[0],
-                wide[1] if len(wide) > 1 else rng.getrandbits(80), FAULT[fault], result))
+                wide[1] if len(wide) > 1 else rng.getrandbits(80), FAULT[fault], inexact, result))
     rng.shuffle(lines)
     with open(path, "w") as f:
         f.write("\n".join(lines) + "\n")

@@ -23,7 +23,7 @@ module intel_43202_fpu_props (
     localparam logic [3:0] Idle = 4'd0, Check = 4'd1, NormA = 4'd2, NormB = 4'd3, Begin = 4'd4, Digit = 4'd5;
     localparam logic [3:0] Join = 4'd6, Norm = 4'd7, Round = 4'd8, Whole = 4'd9;
 
-    logic        ready, done, fault, f_sign, f_exact, f_first;
+    logic        ready, done, fault, r_inexact, f_sign, f_exact, f_first;
     logic [79:0] result, f_a, f_b;
     logic [1:0]  code;
     logic [3:0]  f_state;
@@ -43,7 +43,7 @@ module intel_43202_fpu_props (
         .f_exact_o(f_exact), .f_left_o(f_left), .f_rest_o(f_rest), .f_digits_o(f_digits), .f_factor_o(f_factor),
         .f_first_o(f_first), .clk, .rst_n, .start_i(start), .ready_o(ready), .op_i(op), .type_a_i(type_a),
         .type_b_i(type_b), .a_i(a), .b_i(b), .precision_i(mode[1:0]), .rounding_i(mode[3:2]), .trap_i(mode[4]),
-        .done_o(done), .result_o(result), .fault_o(fault), .fault_code_o(code));
+        .done_o(done), .result_o(result), .fault_o(fault), .fault_code_o(code), .inexact_o(r_inexact));
 
     // The clock before
     logic        started = 1'b0, live = 1'b0;          // live: no reset in the clock before
@@ -423,7 +423,7 @@ module intel_43202_fpu_props (
                 assert (!fault);
                 assert (result == (to_sr ? {48'd0, l_sign, 31'd0} : to_r ? {16'd0, l_sign, 63'd0} : {l_sign, 79'd0}));
             end else begin
-                assert (fault == bad);
+                assert (fault == bad && r_inexact == inexact);
                 if (bad) assert (code == (over ? 2'd1 : under ? 2'd2 : 2'd3));
                 if (bad && conversion) assert (result == l_a);          // note (2) on p.12-17
                 else if (bad && !over && !under)       // the first 64 bits, not rounded
@@ -443,6 +443,7 @@ module intel_43202_fpu_props (
             assert (done && ready && fault == (w_over || (w_inexact && l_mode[4])));
             if (fault) assert (result == l_a && code == (w_over ? 2'd1 : 2'd3));
             else assert (result == {48'd0, l_na[82] ? 32'd0 - w_right[31:0] : w_right[31:0]});
+            assert (r_inexact == (w_gap >= 18'sd0 && w_inexact));    // else the number is whole
         end
     end
 `endif

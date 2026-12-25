@@ -1,5 +1,6 @@
 // The operand stack behaves as a stack, whichever part of it is in the register, and both
-// pointers move only as an instruction says and go back if it faults.
+// pointers move only as an instruction says. A fault drops the new instruction pointer; one
+// that comes before the operation brings back the old stack, others leave it for the handler.
 //
 // One double-byte of the stack, at an arbitrary even place, is watched: what the last push
 // left there is what a pop or a read of the top returns. The memory is a model that answers
@@ -19,9 +20,9 @@ module intel_43202_context_props (
 );
     (* anyconst *) logic [16:0] context_length, code_length;
     (* anyconst *) logic [15:0] place;     // of the watched double-byte
-    logic        op_ready, done, fault, mem_fail, mem_valid, mem_write, step_fault, jumped, tos_valid;
+    logic        op_ready, done, fault, mem_fail, mem_valid, mem_write, step_fault, jumped, tos_valid, tos_valid_before;
     logic [79:0] result, mem_wdata;
-    logic [15:0] fault_code, mem_disp, step_code, ip, next_ip, sp, sp_after, tos;
+    logic [15:0] fault_code, mem_disp, step_code, ip, next_ip, following, sp, sp_before, tos;
     logic [31:0] target_out;
     logic [2:0]  mem_length;
     logic [1:0]  f_state, f_op;
@@ -42,7 +43,8 @@ module intel_43202_context_props (
         .jump_value_i(jump_value), .end_i(finish), .step_fault_o(step_fault), .step_code_o(step_code),
         .cancel_i(cancel), .cancel_early_i(cancel_early), .set_sp_i(set_sp), .set_ip_i(set_ip),
         .set_value_i(set_value), .ip_o(ip), .next_ip_o(next_ip), .jumped_o(jumped), .target_o(target_out),
-        .sp_o(sp), .sp_after_o(sp_after), .tos_valid_o(tos_valid), .tos_o(tos));
+        .sp_o(sp), .following_o(following), .tos_valid_o(tos_valid), .tos_o(tos), .sp_before_o(sp_before),
+        .tos_valid_before_o(tos_valid_before));
 
     function automatic logic [16:0] size_of(input logic [2:0] c);       // in memory
         size_of = c == 3'd0 ? 17'd1 : c == 3'd1 ? 17'd2 : c == 3'd2 ? 17'd4 : c == 3'd3 ? 17'd8 : 17'd10;
@@ -105,7 +107,7 @@ module intel_43202_context_props (
             end
             if (!fault && !mem_fail && r_op == 2'd0 && place >= sp) known <= 1'b0;
         end
-        if (cancel || set_sp) known <= 1'b0;           // what was popped may be overwritten
+        if ((cancel && cancel_early) || set_sp) known <= 1'b0;           // what was popped may be overwritten
         if (set_sp) loaded <= 1'b1;
         if (!rst_n) {pending, known, running, loaded} <= 4'b0000;
     end
@@ -227,6 +229,8 @@ module intel_43202_context_props (
             {len_flow, target_absolute, step_fault, jumped, step_code, target ? target_value : set_value, ip, sp, f_sp_saved};
         {l_bits, l_jump_value, l_tos_valid, l_tos, l_tos_saved} <= {len_bits, jump_value, tos_valid, tos, f_tos_saved};
         if (len) next <= {1'b0, ip} + {1'b0, len_bits};
+        if (finish && !step_fault) next <= {1'b0, jumped ? goal : next[15:0]};
+        if (set_ip) next <= {1'b0, set_value};
         if (jump && !step_fault) goal <= jump_value[15:0];
     end
     logic [31:0] from;
@@ -247,19 +251,19 @@ module intel_43202_context_props (
                          && f_tos_saved == {tos_valid, tos});
         end else if (!l_set_ip) assert (ip == l_ip);
         if (l_set_ip) assert (ip == l_value);
-        // A fault brings everything back, and keeps the pointer for the fault data.
-        if (l_cancel) assert (ip == l_ip && sp == l_saved && {tos_valid, tos} == l_tos_saved && !jumped
-                              && sp_after == (l_early ? l_saved : l_sp));
+        if (l_cancel) assert (ip == l_ip && !jumped
+                              && {sp, tos_valid, tos} == (l_early ? {l_saved, l_tos_saved} : {l_sp, l_tos_valid, l_tos}));
+        assert (sp_before == f_sp_saved && tos_valid_before == f_tos_saved[16]);
         if (!l_end && !l_set_sp) assert (f_sp_saved == l_saved && f_tos_saved == l_tos_saved);
     end
     // next and goal are the values of the RTL's own registers.
     logic [16:0] l_next = 0;
     logic [15:0] l_goal = 0;
     always_ff @(posedge clk) {l_next, l_goal} <= {next, goal};
-    always_comb if (started && seen_len) assert (f_next == next && (jumped || next_ip == next[15:0]));
+    always_comb if (started && seen_len) assert (f_next == next && following == next[15:0] && (jumped || next_ip == next[15:0]));
     always_comb if (started && jumped) assert (next_ip == goal);
     always_ff @(posedge clk) begin
-        if (len) seen_len <= 1'b1;
+        if (len || set_ip) seen_len <= 1'b1;
         if (!rst_n) seen_len <= 1'b0;
     end
     always_comb if (finish) assume (seen_len);
@@ -269,6 +273,7 @@ module intel_43202_context_props (
         cover (done && fault && r_op == 2'd0);
         cover (done && mem_fail && tos_valid);
         cover (l_cancel && tos_valid && l_sp != sp);
+        cover (l_cancel && tos_valid && sp != f_sp_saved);
         cover (l_end && l_jumped);
         cover (l_end && l_fault);
     end

@@ -3,8 +3,10 @@
 // section 3.5. B numbers refer to the ledger in spec/spec.md.
 // ASSUMPTION: limits of the stack B35, limits of the instruction pointer B36.
 //
-// The values before the instruction are kept until end_i. cancel_i brings them back, so a
-// fault leaves both pointers and the register as if the instruction had never started.
+// The values before the instruction are kept until end_i. A fault (cancel_i) drops the new
+// instruction pointer. The stack pointer and the register stay as they are, and the fault
+// handler goes on with them; only a Domain Error comes before the operation and brings back
+// the old ones [p.8-23]. ASSUMPTION: the stack that a handler finds, B44.
 module intel_43202_context (
 `ifdef FORMAL
     output logic [1:0]  f_state_o,
@@ -55,20 +57,22 @@ module intel_43202_context (
     input  logic        end_i,             // instruction finished
     output logic        step_fault_o,      // len_i, jump_i or end_i cannot be done
     output logic [15:0] step_code_o,
-    input  logic        cancel_i,          // fault: back to the values before the instruction
-    input  logic        cancel_early_i,    // before the operation [p.8-22]
+    input  logic        cancel_i,          // fault
+    input  logic        cancel_early_i,    // before the operation: the old stack comes back
     input  logic        set_sp_i,          // new context
     input  logic        set_ip_i,
     input  logic [15:0] set_value_i,
 
     output logic [15:0] ip_o,              // of this instruction
     output logic [15:0] next_ip_o,         // after end_i in this clock
+    output logic [15:0] following_o,       // of the next instruction in memory; ip_o before len_i
     output logic        jumped_o,          // the instruction pointer was replaced
     output logic [31:0] target_o,          // signed
     output logic [15:0] sp_o,
-    output logic [15:0] sp_after_o,        // at the last fault, for the fault data area
     output logic        tos_valid_o,       // the element below sp_o is in the register
-    output logic [15:0] tos_o
+    output logic [15:0] tos_o,
+    output logic [15:0] sp_before_o,       // both before this instruction
+    output logic        tos_valid_before_o
 );
     localparam logic [1:0] OpPop  = 2'd0;
     localparam logic [1:0] OpPush = 2'd1;
@@ -88,7 +92,7 @@ module intel_43202_context (
     logic [2:0]  length_q;
     logic [79:0] data_q;
     logic        wait_q, done_q, fault_q, mem_fault_q, tos_valid_q, tos_valid_saved_q;
-    logic [15:0] code_q, sp_q, sp_saved_q, sp_after_q, tos_q, tos_saved_q;
+    logic [15:0] code_q, sp_q, sp_saved_q, tos_q, tos_saved_q;
 
     logic [3:0]  bytes;                    // on the stack: a byte takes a whole element
     logic        single, writes, too_short, too_long, mem_end;
@@ -205,17 +209,19 @@ module intel_43202_context (
         end
         if (end_i && !step_fault_o) begin
             ip_q              <= next_ip_o;
+            next_q            <= {1'b0, next_ip_o};
             jumped_q          <= 1'b0;
             sp_saved_q        <= sp_q;
             tos_saved_q       <= tos_q;
             tos_valid_saved_q <= tos_valid_q;
         end
         if (cancel_i) begin
-            sp_after_q  <= cancel_early_i ? sp_saved_q : sp_q;
-            jumped_q    <= 1'b0;
-            sp_q        <= sp_saved_q;
-            tos_q       <= tos_saved_q;
-            tos_valid_q <= tos_valid_saved_q;
+            jumped_q <= 1'b0;
+            if (cancel_early_i) begin
+                sp_q        <= sp_saved_q;
+                tos_q       <= tos_saved_q;
+                tos_valid_q <= tos_valid_saved_q;
+            end
         end
         if (set_sp_i) begin
             sp_q              <= set_value_i;
@@ -225,6 +231,7 @@ module intel_43202_context (
         end
         if (set_ip_i) begin
             ip_q     <= set_value_i;
+            next_q   <= {1'b0, set_value_i};
             jumped_q <= 1'b0;
         end
 
@@ -257,8 +264,10 @@ module intel_43202_context (
     assign jumped_o     = jumped_q;
     assign target_o     = target_q;
     assign sp_o         = sp_q;
-    assign sp_after_o   = sp_after_q;
+    assign following_o  = next_q[15:0];
     assign tos_valid_o  = tos_valid_q;
     assign tos_o        = tos_q;
+    assign sp_before_o        = sp_saved_q;
+    assign tos_valid_before_o = tos_valid_saved_q;
 
 endmodule

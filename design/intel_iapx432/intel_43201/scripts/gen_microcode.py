@@ -17,14 +17,17 @@ import gdp_encoder as enc                              # noqa: E402
 import gdp_uasm as uasm                                # noqa: E402
 from gen_decode_tables import operator_numbers         # noqa: E402
 
-SOURCES = ["branch.uc", "data.uc", "float.uc"]
+SOURCES = ["branch.uc", "data.uc", "float.uc", "fault.uc"]
+ROUTINES = ["FAULT", "TRACE"]                         # started by the sequencer itself
 OUT = os.path.join(HERE, "..", "src", "intel_43201_rom.sv")
 CALL_DEPTH = 4
 KIND = {"read": 0, "write": 1, "modify": 2}
 # Microinstructions that the 43202 carries out so far; the others stop it (chip_interface.md)
-BUILT = {"NOP", "RET", "END", "FAULT", "JMP", "CALL", "BC", "TBIT", "GET", "PUT", "PUTR", "GETR", "TOPR", "DATA",
-         "RDS", "WRS"}
-READABLE, WRITABLE = {0, 1, 14}, {1}                   # special registers: SP, IP, TARGET; IP
+BUILT = {"NOP", "RET", "END", "ENDNT", "STOP", "FAULT", "JMP", "CALL", "BC", "LIT", "TEQ", "TLTU", "TZ", "TBIT", "EXT",
+         "INS", "LD", "ST", "LDDAI", "RES", "GET", "PUT", "PUTR", "GETR", "TOPR", "DATA", "RDS", "WRS"}
+# Special registers: SP, IP, DAI, process status, fault information, TARGET, NEXT_IP and the fault data area's
+READABLE, WRITABLE = {0, 1, 2, 4, 10, 11, 12, 14, 15, 16, 17, 18}, {1, 2, 4}
+PARTS, REGISTERS = {0, 1}, {0, 4, 5, 6, 8}             # DP and AP; objects that loads, stores and RES name
 
 
 def follow(asm, rom, name, start, seen):
@@ -48,7 +51,11 @@ def follow(asm, rom, name, start, seen):
             errors.append(f"{name}: {op} at {at:03x} is not built yet")
         if op == "RDS" and f["p"] not in READABLE or op == "WRS" and f["p"] not in WRITABLE:
             errors.append(f"{name}: special register {f['p']} at {at:03x} is not built yet")
-        if op == "END":
+        if op in ("LD", "ST") and (f["p"] not in PARTS or f["s"] not in REGISTERS) or op == "RES" and f["d"] not in REGISTERS:
+            errors.append(f"{name}: {op} at {at:03x} uses a part or register that is not built yet")
+        if op == "STOP":
+            pass
+        elif op in ("END", "ENDNT"):
             if calls:
                 errors.append(f"{name}: END inside a subroutine")
         elif op == "RET":
@@ -95,6 +102,10 @@ def build():
         if len(kinds) > 1 or table.setdefault(n, (value, []))[0] != value:
             errors.append(f"{name}: two meanings of one opcode")
         table[n][1].append(name)
+    if list(asm.routines) != ROUTINES:
+        errors.append(f"routines {list(asm.routines)}, expected {ROUTINES}")
+    for name, at in asm.routines.items():
+        errors += follow(asm, rom, name, at, seen)
     errors += [f"word {k:03x} is never used" for k in range(len(rom)) if k not in seen]
     return asm, rom, listing, table, errors
 
@@ -110,10 +121,12 @@ module intel_43201_rom (
     output logic        flow_o,            // it can replace the instruction pointer
     output logic [1:0]  kind_o,            // use of its last operand: 0 read, 1 write, 2 both
     output logic [11:0] entry_o,
+{chr(10).join(f"    output logic [11:0] {n.lower()}_o,{' ' * (15 - len(n))}// routine that the sequencer starts itself" for n in ROUTINES)}
 
     input  logic [11:0] addr_i,
     output logic [15:0] word_o             // 0 = NOP where the ROM is empty
 );
+{chr(10).join(f"    assign {n.lower()}_o = 12'h{asm.routines[n]:03x};" for n in ROUTINES)}
 
     always_comb begin
         unique case (operator_i)''']

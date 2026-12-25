@@ -4,13 +4,16 @@
 gen_program_vectors.py FILE SEED INSTRUCTIONS OBJECT_ENTRIES TABLE_ENTRIES
 
 FILE.bin holds the first memory image of each program, IMAGE bytes each. FILE is text, in hex:
-  P  mode start sp code_ad context_ad env1 env2 env3 code_base code_length bad_code accesses
-  I  ip sp tos_valid tos new_stream fault code selector displacement post_sp exceptional? result accesses
+  P  status start sp code_ad context_ad env1 env2 env3 process_ad processor_ad dai code_base code_length
+     bad_code accesses                                      status: process status, context status
+  I  ip sp tos_valid tos new_stream stop code selector displacement exceptional? result code_base code_length
+     accesses                                               (an instruction, a fault or a trace event)
   A  other write rmw address length modifier data error     (the accesses of the line before)
   K  address size value                                     (an answer known without the model)
   E  end of a program
-Accesses to instructions are not listed: the testbench derives them. bad_code is a byte whose
-fetch gives a bus error, or ffffffff. Fails if an operator or an event never happens.
+Accesses to instructions are not listed: the testbench derives them. bad_code is the address of a
+byte whose fetch gives a bus error, or ffffffff. stop: a fault without a handler. Fails if an
+operator, an event or a row of the table of data operator faults never happens.
 """
 import collections
 import random
@@ -25,14 +28,21 @@ import gen_address_vectors as av
 
 IMAGE = 0x12000
 EVENTS = {"spill", "pop from the register", "forward", "backward", "not taken", "handwritten", "bus error in the code",
-          "bus error 0600", "exceptional result", "no error", "IP at the end"} | {
-              f"fault {c:04x}" for c in (0, 1, 2, 3, 0x20, 0x400, 0x600, 0x3880, 0x7880, 0x2080, 0x60E0, 0x20C0, 0x5F)}
+          "bus error 0600", "exceptional result", "no error", "IP at the end", "handler", "trace event 1",
+          "trace event 4", "trace event 5", "to an open object", "to a closed object", "not a context-level fault",
+          "fault inside a fault", "fault of a trace event"} | {
+              f"fault {c:04x}" for c in (0, 1, 2, 3, 0x20, 0x400, 0x600, 0x3880, 0x7880, 0x2080, 0x60E0, 0x20C0, 0x5F,
+                                         core.DOMAIN_INDEX, 0x8043)}
+
+
+JUMPS = {"forward", "backward", "to an open object", "to a closed object", "trace event 5"}
 
 
 class Writer:
     def __init__(self, path, rng, caches):
         self.rng, self.caches = rng, caches
         self.text, self.binary = open(path, "w"), open(path + ".bin", "wb")
+        self.rows = set()
         self.seen, self.names, self.steps, self.programs = collections.Counter(), collections.Counter(), 0, 0
 
     def line(self, kind, *values):
@@ -42,71 +52,81 @@ class Writer:
         for other, write, half, address, size, modifier, value, error in log:
             self.line("A", other, write, half > 0, address, av.BUS_LENGTH[size], modifier, value, error)
 
-    def program(self, image, start, sp, instructions, code_base, limit, end=None, answers=(), status=0, trap=False):
-        """Write one program. Random ones get a bus error now and then."""
+    def program(self, image, start, sp, instructions, codes, limit, end=None, answers=(), errors=False):
+        """Write one program. codes: (base, length) of the instruction objects, the first one is where it
+        starts. errors: it may get a bus error."""
         rng = self.rng
         self.binary.write(bytes(image.ram).ljust(IMAGE, b"\0"))
         u = programs.make_unit(bytearray(image.ram), image.code, image.context, data_entries=self.caches[0],
                                table_entries=self.caches[1])
-        c = core.Core(u, start, sp, status, trap)
-        length = u.s[6].data_length
-        bad = rng.randrange(8, length - 4) if end is None and rng.randrange(6) == 0 and length > 20 else None
+        c = programs.make_core(image, u, start, sp)
+        bad = None
+        if errors and rng.randrange(6) == 0:
+            base, length = codes[0] if rng.randrange(2) else rng.choice(codes)
+            bad = base + rng.randrange(8, length - 4) if length > 20 else None
         envs = [image.get(img.CONTEXT - 4 * (5 + e), 4) for e in (1, 2, 3)]
-        self.line("P", trap << 4 | (status >> 14) << 2 | status >> 12 & 3, start, sp, image.code, image.context, *envs, code_base, length,
+        self.line("P", c.process_status << 16 | c.status, start, sp, image.code, image.context, *envs,
+                  image.ad("PROCESS"), programs.PROCESSOR_AD, c.dai, u.s[6].data, u.s[6].data_length,
                   0xFFFFFFFF if bad is None else bad, len(u.log))
         self.accesses(u.log)
-        first = bytes(u.memory.ram[code_base:code_base + length])
-        stream, fault = (start >> 4) * 2, None
-        u.log = []
-        u.mark(u.s[6], False, (0, 0))                  # the first fetch sets Accessed
-        fetch = u.log
+        first = {b: bytes(u.memory.ram[b:b + n]) for b, n in codes}
+        stopped, new = None, True
         for _ in range(limit):
-            ins = instructions.get(c.ip)
+            code = u.s[6]
+            place, traced = (code.data, c.ip), c.trace_next
+            ins = instructions.get(place)
             if ins is None:
                 break
-            before, u.log, u.accesses = (c.ip, c.sp, c.tos), [], 0
-            u.fail_at = rng.randrange(1, 8) if end is None and rng.randrange(150) == 0 else None
-            last = min((c.ip + ins["length"] - 1) // 8, length - 1)
-            c.events = set()
+            fetch = []
+            if new:                                    # the first fetch sets Accessed
+                stream, u.log = code.data + (c.ip >> 4) * 2, []
+                u.fail_at = None
+                u.mark(code, False, (0, 0))
+                fetch = u.log
+            u.log, u.accesses = [], 0
+            u.fail_at = rng.randrange(1, 8 if rng.randrange(3) else 40) if errors and rng.randrange(150) == 0 else None
+            last = code.data + min((c.ip + ins["length"] - 1) // 8, code.data_length - 1)
+            if bad is not None and bad >= stream and last >= bad - (bad - stream) % 4 and not traced:
+                self.seen["bus error in the code"] += 1
+                ins = {"name": ins["name"], "fault": adr.BUS_ERROR, "length": ins["length"]}
             try:
-                if bad is not None and bad >= stream and last >= bad - (bad - stream) % 4:
-                    self.seen["bus error in the code"] += 1
-                    c.post_sp = c.sp
-                    raise adr.Fault(adr.BUS_ERROR)
-                c.run(ins)
+                c.step(ins)
             except adr.Fault as f:
-                fault = f
-            if bytes(u.memory.ram[code_base:code_base + length]) != first:
+                stopped = f
+            if any(bytes(u.memory.ram[b:b + len(x)]) != x for b, x in first.items()):
                 # Instructions that are in the buffer already would still be the old ones.
                 self.seen["program changes itself"] += 1
+                stopped = None
                 break
-            flow = bool(c.events & {"forward", "backward"}) and fault is None
-            if flow:
-                stream = (c.ip >> 4) * 2
-            u.log, fetch = fetch + u.log, []
-            place = (fault.code, fault.selector, fault.displacement, c.post_sp) if fault else (0, 0, 0, 0)
+            fault = c.fault
+            new = traced or fault is not None or bool(c.events & JUMPS)
+            u.log = fetch + u.log
+            shown = (fault.code, fault.selector, fault.displacement) if stopped else (0, 0, 0)
             special = getattr(fault, "exceptional", None)
             self.seen["exceptional result"] += special is not None
-            self.line("I", c.ip, c.sp, c.tos is not None, c.tos or 0, flow, fault is not None, *place,
-                      special is not None, special or 0, len(u.log))
+            self.line("I", c.ip, c.sp, c.tos is not None, c.tos or 0, new, stopped is not None, *shown,
+                      stopped is not None and special is not None, special or 0, u.s[6].data, u.s[6].data_length, len(u.log))
             self.accesses(u.log)
             self.steps += 1
-            self.names[ins["name"]] += 1
-            self.seen.update(c.events)
+            self.names[ins["name"]] += not traced
+            self.seen.update(e for e in c.events if not e.startswith("no handler"))
+            self.seen["fault inside a fault"] += any(e.startswith("no handler") for e in c.events)
+            self.seen["fault of a trace event"] += traced and fault is not None
             if c.ip > 65500:
                 self.seen["IP at the end"] += 1
             if fault:
                 self.seen[f"fault {fault.code:04x}"] += 1
+                if fault.code < 4:
+                    self.rows.add((ins["name"], fault.code))
                 if fault.code == adr.BUS_ERROR and u.log and u.log[-1][-1]:
                     self.seen["bus error 0600"] += 1
-                break
-            if before[0] == end:                       # the last instruction of a hand-written one
+            if stopped or place == end and not traced and not fault:         # the last one of a hand-written program
                 break
         for address, size, value in answers:
             if u.memory.get(address, size) != value:
                 raise SystemExit(f"model: {address:x} holds {u.memory.get(address, size):x}, not {value:x}")
             self.line("K", address, size, value)
-        self.seen["no error" if fault is None else "ended by a fault"] += 1
+        self.seen["no error" if stopped is None else "stopped by a fault"] += 1
         self.line("E")
         self.programs += 1
 
@@ -117,14 +137,17 @@ def main():
     w = Writer(path, rng, caches)
     for make in hand.ALL:
         image, start, instructions, end, answers = make()
-        w.program(image, start, img.STACK, instructions, img.CODE, 100000, end, answers, image.get(img.CONTEXT, 2))
+        w.program(image, start, img.STACK, instructions, [(b, 8) for b in {b for b, _ in instructions}], 100000, end, answers)
         w.seen["handwritten"] += 1
+    for p in programs.data_faults(rng):
+        w.program(p.image, p.start, p.sp, p.instructions, [(c.base, c.size) for c in p.codes.values()], 200)
     while w.steps < count:
         p = programs.Program(rng, faulty=rng.randrange(3) == 0, low_stack=True)
         p.grow(60, rng.choice([5, 60]))
-        w.program(p.image, p.start, p.sp, p.instructions, p.code, 200, status=p.status, trap=p.trap)
+        w.program(p.image, p.start, p.sp, p.instructions, [(c.base, c.size) for c in p.codes.values()], 200, errors=True)
     print(f"{w.programs} programs, {w.steps} instructions;", ", ".join(f"{k} {v}" for k, v in sorted(w.seen.items())))
     missing = sorted(EVENTS - set(w.seen)) + [r["mnemonic"] for r in programs.ROWS if not w.names[r["mnemonic"]]]
+    missing += [r for r in programs.fault_rows() if (r[0], core.DATA_FAULT[r[1]]) not in w.rows]
     if missing:
         print("NEVER HAPPENED:", missing)
     return bool(missing)

@@ -1,6 +1,6 @@
 # Formal Plan: iAPX 432 General Data Processor (43201 and 43202)
 
-**Status: the properties of stages 1 to 5 are proved, the rest is planned.** This covers both chips. Each property set gets a cover task that shows its cases can be reached. The stages are those of the [implementation plan](implementation_plan.md).
+**Status: the properties of stages 1 to 6 are proved, the rest is planned.** This covers both chips. Each property set gets a cover task that shows its cases can be reached. The stages are those of the [implementation plan](implementation_plan.md).
 
 | Property | Block | Stage |
 | --- | --- | --- |
@@ -10,7 +10,8 @@
 | No access leaves the chip outside the length of its segment or without the right it needs | Address | 3 |
 | A flushed entry is never used again | Address | 3 |
 | Integer results and faults for all operands; multiplication, division and remainder by steps, with the definition of the product and quotient | ALU | 4 |
-| Nothing is stored, and SP is restored, if an instruction faults before its operation | Context | 4 |
+| Nothing is stored by an instruction that faults before its operation. A Domain Error restores SP and the top register, other faults leave them for the handler | Context | 4, 6 |
+| After a fault the operator's ID is sent and the fault microprogram starts, from every state; after class 3 nothing is sent. COND, and only COND, starts the trace microprogram | Sequencer | 6 |
 | Every step of the microprogram leads to a defined step (checked by `gen_microcode.py`, which follows every path), and every wait has an exit | Sequencer | 4, 6 to 10 |
 | Every floating-point step for all operands: refused operands, comparisons, alignment and sum, digits of product, quotient, remainder and root, rounding, faults and exceptional results. Every operation ends | FPU | 5 |
 

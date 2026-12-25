@@ -3,7 +3,10 @@
 //   - a microinstruction starts only after READY was high in a clock without a word;
 //   - it has as many words as the table says, without a gap;
 //   - no state waits for ever: with READY high it goes on;
-//   - after a fault nothing is sent until a new instruction pointer has come.
+//   - after a fault the operator's ID is sent and the fault microprogram starts, at once and
+//     from wherever the machine was; after class 3 nothing is sent until a new instruction
+//     pointer has come;
+//   - before an instruction COND starts the trace microprogram, and only COND does.
 // That each path of the microprogram consists of microinstructions, ends, and nests no more
 // than 4 calls is checked by scripts/gen_microcode.py.
 //
@@ -32,6 +35,9 @@ module intel_43201_sequencer_props (
     logic [1:0]  f_step;
     logic [6:0]  f_need;
     logic [11:0] f_pc;
+    // The entries, from the ROM itself
+    logic [11:0] fault_entry, trace_entry;
+    intel_43201_rom rom (.operator_i(8'd0), .addr_i(12'd0), .fault_o(fault_entry), .trace_o(trace_entry));
     intel_43201_sequencer dut (
         .f_state_o(f_state), .f_depth_o(f_depth), .f_sent_o(f_sent), .f_step_o(f_step), .f_need_o(f_need),
         .f_pc_o(f_pc), .f_word_o(f_word), .clk, .rst_n,
@@ -45,6 +51,7 @@ module intel_43201_sequencer_props (
         .is_i(is), .stopped_o(stopped), .unbuilt_o(unbuilt));
 
     localparam logic [3:0] Stop = 4'd0, Next = 4'd2, Head = 4'd7, Field = 4'd8, Second = 4'd10;
+    localparam logic [3:0] Load = 4'd13, Note = 4'd14;
 
     // Extension words, from the table of microinstructions
     function automatic logic has_second(input logic [15:0] w);
@@ -80,6 +87,7 @@ module intel_43201_sequencer_props (
     assign now_first = f_sent && !head && more == 3'd0;
     logic       l_live = 1'b0, l_settled = 1'b0, l_broken = 1'b0, l_idle = 1'b0, l_restart = 1'b0;
     logic [3:0] l_state = 4'd0;
+    logic       l_stuck = 1'b0, l_note = 1'b0, l_begin = 1'b0, l_trace = 1'b0;
     logic       settled, broken;
     assign settled = is[6] && !f_sent;
     assign broken  = is[4:0] == 5'd1 || is[4:0] == 5'd2 || is[4:0] == 5'd3;
@@ -95,6 +103,10 @@ module intel_43201_sequencer_props (
         if (now_first)            more <= has_second(ui) ? 3'd1 : 3'd0;
         else if (head)            more <= form_words(ui);
         else if (more != 3'd0)    more <= more - 3'd1;
+        l_stuck <= is[4:0] == 5'd3;
+        l_note  <= f_state == Note;
+        l_begin <= f_state == Next && settled && !broken && !fetch && valid;
+        l_trace <= is[5];
         {l_live, l_settled, l_broken, l_restart} <= {started && rst_n, settled, broken, restart};
         {l_state, l_idle}   <= {f_state, f_state == Next && !fetch && !valid};
         {l_record, l_valid, l_ready} <= {record, valid, ready};
@@ -119,12 +131,12 @@ module intel_43201_sequencer_props (
             if (head || more != 3'd0) `CHECK (f_sent);
             if (!f_sent)              `CHECK (ui == 16'h0000);
             // Where the machine stands in it
-            `CHECK (f_state <= 4'd13);
+            `CHECK (f_state <= Note);
             if (f_state == Head) `CHECK (now_first && ui[15:8] == 8'hB0);
             if (f_state == Field) `CHECK (f_sent && f_need != 7'd0
                                           && (head ? form_words(ui) == ones(f_need) : more == ones(f_need) + 3'd1));
             else `CHECK (more <= 3'd1 && (!head || form_words(ui) == 3'd0));
-            if (f_state == 4'd3 || f_state == 4'd5 || f_state == 4'd12) `CHECK (now_first && has_second(ui));
+            if (f_state == 4'd3 || f_state == 4'd5 || f_state == 4'd12 || f_state == Note) `CHECK (now_first && has_second(ui));
             else if (f_state == Second) `CHECK (now_first && has_second(ui));
             else if (now_first) `CHECK (!has_second(ui));
             if (now_first && ui[15:8] == 8'hB0) `CHECK (f_state == Head);
@@ -134,14 +146,23 @@ module intel_43201_sequencer_props (
 
             // Every wait has an exit
             if (l_live && l_settled && !l_idle && l_state != Stop) `CHECK (f_state != l_state);
-            // Silence after a fault, until there is a new instruction pointer
-            if (l_live && l_settled && l_broken && l_state != Stop) `CHECK (f_state == Stop && !f_sent);
+            // After a fault: LIT16 W4, the ID, the fault microprogram
+            if (l_live && l_settled && l_broken && !l_stuck && l_state != Stop) `CHECK (f_state == Note && f_sent && ui == 16'h5400);
+            if (l_live && l_note) `CHECK (f_state == Load && f_sent && f_pc == fault_entry && f_depth == 3'd0
+                                          && ui[15:8] == 8'h00 && ui[7:0] != 8'd221 && ui[7:0] <= 8'd252);
+            // A trace event comes before the instruction, even before one that cannot be decoded
+            if (l_live && l_begin) `CHECK ((f_state == Load && !f_sent && f_pc == trace_entry && f_depth == 3'd0) == l_trace);
+            // Silence after class 3, until there is a new instruction pointer
+            if (l_live && l_settled && l_stuck && l_state != Stop) `CHECK (f_state == Stop && !f_sent);
             if (l_live && l_state == Stop) `CHECK (!f_sent && (f_state == Stop) == !l_restart);
         end
     end
 
     always_ff @(posedge clk) if (started) begin
-        cover (f_state == Stop && l_state == 4'd12);
+        cover (f_state == 4'd11 && l_state == 4'd12);
+        cover (l_note && ui[7:0] == 8'd222);
+        cover (l_begin && l_trace);
+        cover (f_state == Stop && l_stuck && l_settled);
         cover (head && form_words(ui) == 3'd6);
         cover (l_state == 4'd9 && f_state == 4'd11);
         cover (l_state == 4'd11 && l_restart);

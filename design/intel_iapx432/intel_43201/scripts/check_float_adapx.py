@@ -50,14 +50,18 @@ def run(job):
             base.put(to, old, 10)
             for k, v in enumerate(vals):
                 base.put(img.DATA + places[k], v, sizes[k])
-            fault = special = None
+            base.put(img.FAULT_AREA + 18, 0xEEEE, 2)   # until AdaPX writes a fault code there
+            fault = special = inexact = None
             try:
                 want = model.execute(name, vals, gdp_float.Exact(status, trap))
                 want |= old >> 8 * sizes[-1] << 8 * sizes[-1]
             except model.Fault as f:
                 fault, special, want = core.DATA_FAULT[str(f)], getattr(f, "result", None), old
+                inexact = getattr(f, "inexact", False)
             other = cp.AdaPX(lib, base, 64)
-            _, got, ip = other.step()
+            _, ip = other.step()
+            got = other.get(img.FAULT_AREA + 18, 2)
+            got = None if got == 0xEEEE else got
             result, item = other.get(to, 10), other.get(img.FAULT_AREA + 38, 10)
             lib.adapx_destroy(other.state)
             kinds["result" if fault is None else str(fault)] += 1
@@ -65,6 +69,11 @@ def run(job):
             if special is not None:
                 kinds["exceptional result"] += 1
                 good &= item == special
+                same = other.get(img.FAULT_AREA + 10, 2) >> 1 & 1 == inexact
+                if not same and inexact and name in ("CVT_TR_O", "CVT_TR_I") and vals[0] >> 64 & 0x7FFF >= 16383 + 32:
+                    kinds["a number beyond 2**32: not inexact in AdaPX"] += 1        # B42
+                else:
+                    good &= same
             if not good:
                 errors.append((name, [hex(v) for v in vals], hex(status), trap, "model", fault, hex(want),
                                special and hex(special), "AdaPX", got, hex(result), hex(item)))

@@ -6,8 +6,10 @@
 // One microinstruction at a time: the next one starts after the 43202 has reported that the
 // last is finished. Between instructions the instruction buffer is filled first.
 //
-// Not built yet: the fault microprogram. After a fault the sequencer stops until the 43202
-// names a new instruction pointer.
+// After a fault the ID of the operator goes to W4 and the fault microprogram starts. The
+// 43202 answers with class 3 if that cannot go on; then the sequencer stops until the 43202
+// names a new instruction pointer. Before an instruction COND asks for a trace event.
+// ASSUMPTION: the ID is 0 for a fault of a trace event or of the decoder, B43.
 module intel_43201_sequencer (
 `ifdef FORMAL
     output logic [3:0]   f_state_o,
@@ -73,11 +75,12 @@ module intel_43201_sequencer (
     localparam logic [3:0] StField   = 4'd8;  // the others
     localparam logic [3:0] StRoutine = 4'd9;  // word_q is a first word
     localparam logic [3:0] StSecond  = 4'd10; // word_q is an extension word
-    localparam logic [3:0] StEnd     = 4'd11; // END sent
+    localparam logic [3:0] StEnd     = 4'd11; // END or FAULT sent
     localparam logic [3:0] StFault   = 4'd12; // second word of FAULT
     localparam logic [3:0] StLoad    = 4'd13; // read a first word
+    localparam logic [3:0] StNote    = 4'd14; // second word of LIT16: the operator
 
-    localparam logic [15:0] UiEnd = 16'h0200, UiFault = 16'h0300, UiFetch = 16'hF300;
+    localparam logic [15:0] UiFault = 16'h0300, UiFetch = 16'hF300, UiNote = 16'h5400;    // LIT16 W4
     localparam logic [15:0] Displacement = 16'h0400, BusError = 16'h0600; // [pp.12-10, 12-11]
     // ASSUMPTION A8: an undefined opcode is an Instruction Fetch Fault, before any operand.
 
@@ -90,23 +93,35 @@ module intel_43201_sequencer (
     logic [1:0]  step_q;                   // operands dealt with
     logic [6:0]  need_q;                   // words of this FORM still to come
     logic        unbuilt_q;
+    logic [7:0]  operator_q;               // that executes, 0 if none
 
     // -------------------------------------------------------------- the 43202
-    logic       settled, broken;           // finished; with a fault
+    logic       settled, broken, stuck;    // finished; with a fault; and nothing can follow
     logic [4:0] class_now;
     assign class_now = is_i[4:0];
     assign settled   = is_i[6] && !sent_q;
+    assign stuck     = class_now == 5'd3;
     assign broken    = (class_now == 5'd1 || class_now == 5'd2 || class_now == 5'd3);
 
     // -------------------------------------------------------------- microprogram
     logic        known, flow;
     logic [1:0]  last_kind;
-    logic [11:0] entry;
+    logic [11:0] entry, fault_entry, trace_entry;
     logic [15:0] rom_word;
     logic        condition, conditional, two_words;
     intel_43201_rom u_rom (
         .operator_i, .known_o(known), .flow_o(flow), .kind_o(last_kind), .entry_o(entry),
-        .addr_i(pc_q), .word_o(rom_word));
+        .fault_o(fault_entry), .trace_o(trace_entry), .addr_i(pc_q), .word_o(rom_word));
+
+    // Operator ID# of the manual [pp.10-2 to 10-8]: the three branches with a branch reference have
+    // none, and the numbers leave out 221.
+    logic [7:0]  operator_id;
+    always_comb begin
+        if (operator_q <= 8'd172)      operator_id = operator_q;
+        else if (operator_q <= 8'd175) operator_id = 8'd0;
+        else if (operator_q == 8'd224) operator_id = 8'd222;
+        else                           operator_id = operator_q - 8'd3;
+    end
 
     always_comb begin
         unique case (word_q[3:0] & {4{!word_q[13]}} | word_q[11:8] & {4{word_q[13]}})   // FAULT or BC
@@ -172,7 +187,10 @@ module intel_43201_sequencer (
     end
 
     // --------------------------------------------------------------
-    logic undecoded;                       // no operator to execute
+    logic       undecoded;                 // no operator to execute
+    logic to_memory;                       // the last operand is a result that goes there [p.12-6]
+    assign to_memory     = last_kind != 2'd0 && (count == 2'd3 ? !opnd_i[8] : count == 2'd2 ? !opnd_i[5]
+                                                 : count == 2'd1 && !opnd_i[2]);
     assign undecoded     = undefined_i || fetch_fault_i || fetch_error_i;
     // The buffer first: the decoder may be waiting for it.
     assign fetch_ready_o = state_q == StNext && settled && !broken;
@@ -192,16 +210,20 @@ module intel_43201_sequencer (
             end
             StFetch: if (settled) state_q <= StNext;
             StNext: if (settled && !fetch_i && valid_i) begin
-                step_q  <= 2'd0;
-                depth_q <= 3'd0;
-                if (undecoded) begin
+                step_q     <= 2'd0;
+                depth_q    <= 3'd0;
+                operator_q <= undecoded || is_i[5] ? 8'd0 : operator_i;
+                if (is_i[5]) begin                                   // a trace event comes first
+                    pc_q    <= trace_entry;
+                    state_q <= StLoad;
+                end else if (undecoded) begin
                     {ui_q, sent_q} <= {UiFault, 1'b1};
                     state_q        <= StFault;
                 end else if (!known) begin
                     unbuilt_q <= 1'b1;
                     state_q   <= StStop;
                 end else begin
-                    {ui_q, sent_q} <= {15'h7A00, flow, 1'b1};
+                    {ui_q, sent_q} <= {14'h3D00, to_memory, flow, 1'b1};
                     state_q        <= StLength;
                 end
             end else if (settled && fetch_i) begin
@@ -277,7 +299,7 @@ module intel_43201_sequencer (
                             pc_q    <= pc_q + 12'd1;
                             state_q <= StSecond;
                         end
-                        if (word_q == UiEnd) state_q <= StEnd;
+                        if (word_q[15:8] == 8'h02) state_q <= StEnd;
                     end
                 endcase
             end
@@ -286,15 +308,21 @@ module intel_43201_sequencer (
                 state_q        <= StLoad;
             end
             StEnd: if (settled) state_q <= StNext;
-            default: begin                 // StFault
+            StFault: begin
                 {ui_q, sent_q} <= {fetch_error_i ? BusError : Displacement, 1'b1};
-                state_q        <= StStop;
+                state_q        <= StEnd;
+            end
+            default: begin                 // StNote
+                {ui_q, sent_q} <= {8'h00, operator_id, 1'b1};
+                pc_q           <= fault_entry;
+                depth_q        <= 3'd0;
+                state_q        <= StLoad;
             end
         endcase
         // A fault ends the instruction, wherever its microprogram is.
         if (settled && broken && state_q != StStop) begin
-            {ui_q, sent_q} <= 17'd0;
-            state_q        <= StStop;
+            {ui_q, sent_q} <= stuck ? 17'd0 : {UiNote, 1'b1};
+            state_q        <= stuck ? StStop : StNote;
         end
 
         if (!rst_n) begin

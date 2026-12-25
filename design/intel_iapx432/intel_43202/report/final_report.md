@@ -1,6 +1,6 @@
 # Report: intel_43202
 
-**The processor bus, the address unit, the context registers and the units for integers and floating point exist in RTL (stages 2 to 5 of the [joint plan](../../intel_43201/plans/implementation_plan.md)). With the 43201 they run programs of all data operators; see the [43201 report](../../intel_43201/report/final_report.md) for those tests. Object operators, timers and pads do not exist yet. No outside source was available to check the bus against; its partner, the 43204, is from this project. Object addressing agrees with the AdaPX emulator, which was written from the same manual. No real Release 3.2 code was available.**
+**The processor bus, the address unit, the context registers and the units for integers and floating point exist in RTL (up to stage 6 of the [joint plan](../../intel_43201/plans/implementation_plan.md)). With the 43201 they run programs of all data operators, with context-level fault handlers and trace events; see the [43201 report](../../intel_43201/report/final_report.md) for those tests. Object operators, timers and pads do not exist yet. No outside source was available to check the bus against; its partner, the 43204, is from this project. Object addressing agrees with the AdaPX emulator, which was written from the same manual. No real Release 3.2 code was available.**
 
 ## Results
 
@@ -15,10 +15,10 @@ Command: `scripts/run_all.sh` (about four minutes on four CPUs). Tools: Verilato
 | Address unit, 6 runs: 8 and 4, 3 and 2, or 1 and 1 cache entries | About 100,000 operations and 1.2 to 1.4 million checks a run, 0 failures |
 | Address unit through the bus master, 1 run | About 100,000 operations and 3.2 million checks, 0 failures |
 | Arithmetic unit, seeds 43202 to 43204 | 149,938 cases a seed, 0 failures |
-| Floating-point unit, seeds 43202 to 43204 | 110,980 cases a seed, about 32,500 of them faults, 0 failures. Longest operation 75 clocks |
+| Floating-point unit, seeds 43202 to 43204 | 110,980 cases a seed, about 32,500 of them faults, compared with their exceptional result and Inexact Result bit, 0 failures. Longest operation 75 clocks |
 | Floating-point model against the host's x87 unit | 983,144 cases of 62 operators, 0 errors |
 | Formal, prove and cover | Pass |
-| Synthesis, Yosys generic | Bus master 1,086 cells, monitor 143, address unit 16,754 with its caches, integer unit 6,526, floating-point unit 12,787, context 1,506, rest of the execution block 5,298. No latches, no signal with two drivers |
+| Synthesis, Yosys generic | Bus master 1,086 cells, monitor 143, address unit 16,755 with its caches, integer unit 6,526, floating-point unit 12,738, context 1,752, rest of the execution block 9,938. No latches, no signal with two drivers |
 
 ## What the tests cover
 
@@ -34,7 +34,7 @@ Command: `scripts/run_all.sh` (about four minutes on four CPUs). Tools: Verilato
 - **Integer unit proofs.** For all operands: results and faults of every operator. For multiplication, division and remainder each clock is proved to keep a rule: the partial products so far make up the product, or quotient * divisor + remainder is the dividend with the remainder smaller than the divisor.
 - **Floating-point test.** Every operator and type with all classes of operands, all modes, sums and products at the limits of the range, and resets in the middle. Compared to the last bit: result, fault, exceptional result. The expected values come from [`gdp_float.py`](../scripts/gdp_float.py), which uses exact integers. Every operator must show exactly the faults of the fault table.
 - **Floating-point proofs.** Each step is proved for all values of its registers, against rules written without the RTL: which operands are refused, all comparisons, normalizing, alignment and sum with the sign of zero, the digits of product, quotient, remainder and square root, and rounding with its faults and exceptional results. Every operation ends. The steps are proved one by one; that the end of one is what the next one starts from is assumed there as written in [`intel_43202_fpu_props.sv`](../formal/intel_43202_fpu_props.sv) and covered as a whole by the simulation.
-- **Context proofs.** For any operations and answers: every stack access lies inside the context, a fault brings back SP and the top register, and nothing is stored by an instruction that faults before its operation.
+- **Context proofs.** For any operations and answers: every stack access lies inside the context, a Domain Error brings back SP and the top register, other faults leave them as they are for the handler, and nothing is stored by an instruction that faults before its operation.
 
 ## Comparison with the x87
 
@@ -71,12 +71,12 @@ These rest on the reading of the manual, with AdaPX agreeing.
 
 10 faults in the floating-point unit: rounding to even, the last bit of a shifted number, the sign of zero, the first digit of a quotient, the number of digits of a remainder, the exponent of a root, a carry of the product, the limit of underflow, a remainder of the wrong step, the wrapped exponent. The test and the proofs find each of them. 7 faults in multiplication and division of integers: the new proofs find all. The unmodified RTL passes.
 
-Faults in the blocks of stage 4 and in the connection of the floating-point unit are listed in the [43201 report](../../intel_43201/report/final_report.md#planted-faults).
+Faults in the blocks of stages 4 and 6 and in the connection of the floating-point unit are listed in the [43201 report](../../intel_43201/report/final_report.md#planted-faults).
 
 ## Limits
 
-- Dropping cache entries when the processor itself changes a descriptor is up to the microprograms of stages 6 to 10.
+- Dropping cache entries when the processor itself changes a descriptor is up to the microprograms of stages 7 to 10.
 - What a slave does after CLR/ in the middle of an access is not documented (B32). The system test uses Clear PU only while the processor is idle.
-- Rounding, precision and inexact control are loaded by the test until the operators that set them exist (stages 6 to 9).
+- The context and process status are loaded by the test until the operators that set them exist (stages 7 to 9).
 - The pads of the 43202 come in stage 11. Until then BOUT is checked only against Table 4 of the data sheet.
 - `run_coverage.sh` is still the template and does not work for this chip.

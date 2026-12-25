@@ -696,17 +696,30 @@ have the ICS pin, but only the 43202 drives ACD and PRQ [171873-001 pp.19 to
 | --- | --- |
 | `intel_43202_execute` | Takes the microinstructions, forms operand addresses and starts the other units. It contains the four below |
 | `intel_43202_address` | Section 3.3 |
-| `intel_43202_context` | IP, SP and the operand stack with its top register. Keeps the values from before the instruction until it ends (B35, B36) |
+| `intel_43202_context` | IP, SP and the operand stack with its top register. Keeps the values from before the instruction until it ends (B35, B36, B44) |
 | `intel_43202_fpu` | Section 6.2: every operator that computes with short reals, reals or temporary reals. One quotient or multiplier digit a clock, at most 75 clocks for an operator |
 | `intel_43202_alu` | Section 6 for characters, ordinals and integers. Multiplication and division take one clock per bit, the rest one clock |
 
-Precision, rounding and inexact control are loaded from outside until SET
-CONTEXT MODE and SET PROCESS MODE exist. After an overflow, underflow or
-inexact fault the exceptional result stays in register R, where the fault
-microprogram of stage 6 will find it.
+The context and process status are loaded from outside until SET CONTEXT MODE,
+SET PROCESS MODE and process binding exist.
 
-Nothing is stored before the operator has passed its checks, so a fault only
-has to restore the pointers and the top register. Overwriting a byte or word
+**Faults and trace events.** Both are microprograms of the 43201
+([`fault.uc`](../../intel_43201/microcode/fault.uc)). For them the 43202
+keeps the instruction pointer of this and the next instruction, both stack
+states, operand 1 and 2 (A, B), the result (R), whether it goes to memory,
+and whether it is inexact. The steps after a fault:
+
+1. Level: context, or stop (B40).
+2. Every check of the handler: domain, instruction object, offset 64.
+3. Fault data area, Faulted Context AD, process status.
+4. Trace event 4, if the handler is open and a trace mode is on.
+5. The handler starts. Its trace right is the new Trace Enable.
+
+After each instruction the 43202 tells the 43201 whether a trace event comes
+next: always in full mode, in flow mode after a new instruction object
+[pp.9-41, 12-35]. The trace routine starts with Trace Enable 0.
+
+Nothing is stored before the operator has passed its checks. Overwriting a byte or word
 in the data part of the running context through an operand is not defined by
 the manual while its top element is in the register; the tests leave it out.
 
@@ -953,6 +966,45 @@ the manual while its top element is in the register; the tests leave it out.
   room for 64. ASSUMPTION: for arithmetic it is cut off after 64 bits; for
   a conversion the item holds the source operand, as note (2) on p.12-17 says
   for the other faults. AdaPX does the same. **Open.**
+- **B40 — When a fault stops the processor.** The manual gives no rule for a
+  fault that occurs while the fault data area of another one is written.
+  ASSUMPTION: the processor stops and keeps the code and place of the first
+  fault. The context, process and processor levels then follow in that order
+  once stages 9 and 10 exist. Until then a process-level fault stops the
+  processor if the Fault Vector Mode asks for the process level [p.9-41],
+  and a processor-level fault (bus error) always does. **Open.**
+- **B41 — Domain Access Index Overflow.** Of the two printed codes (B2), a
+  branch, a fault handler or a trace object whose index is beyond the access
+  part of the domain gives 01 0010. AdaPX does the same. Bits 1:0 of the
+  index do not count [p.10-12]. **Open.**
+- **B42 — Fault data items and Inexact Result.** ASSUMPTION: after an
+  overflow or underflow of an integer operator the First item holds source
+  operand 1, as note (2) on p.12-17 says for conversions; the manual says
+  nothing about the others. The item of a source of an order-2 operator is
+  the Second one (B14). An operand that was not yet read, and both items of
+  any fault that is not one of a data operator, are 0; the manual leaves
+  them undefined. Inexact Result says that the result, rounded without
+  regard to its range, is not exact. AdaPX leaves it 0 for a conversion to
+  an ordinal or integer whose operand is 2\*\*32 or more. **Open.**
+- **B43 — Trace events and faults.** ASSUMPTION: a trace event before an
+  instruction comes even if that instruction cannot be decoded. A fault of
+  a trace event itself is handled like one of an instruction, with
+  Operator ID 0. That includes a trace instruction object that is missing;
+  AdaPX then goes on without a trace. If event 4, which belongs to a fault,
+  has no trace object, B40 applies. **Open.**
+- **B44 — Operand stack after a fault.** Only a Domain Error restores the
+  stack [p.8-23]. ASSUMPTION: after every other fault the handler finds SP
+  and the top-of-stack register as they were at the fault, which is what
+  the post-instruction fields describe. Both SP fields count only what is
+  in memory; the Stack Full bits say if 2 more bytes are in the register
+  [p.12-6]. **Open.**
+- **B45 — Other fields of the fault data area.** ASSUMPTION: fault access
+  selector and displacement are 0 where pages 12-12 to 12-15 name none. After
+  a fault in the decoder, Post-instruction IP equals Pre-instruction IP. If
+  the instruction ends beyond address 65,535, Post-instruction IP keeps its
+  lower 16 bits. The Faulted Context AD is stored without setting the
+  Copied bit of the context, because the process holds that AD already.
+  Bytes 24 to 27 are not written. **Open.**
 - **D4 — Negate and absolute value. Corrected.** Section 6.2 used to say
   that they do not check their operand, against the fault table of this same
   specification. The comparison with AdaPX exposed it.

@@ -1,8 +1,9 @@
 // Self-checking test of the General Data Processor core with whole programs: random ones and
 // hand-written ones with known answers. gen_program_vectors.py runs them on the reference
 // model that check_programs.py compares with AdaPX. After each instruction the instruction
-// pointer, stack pointer, top-of-stack register and every bus access must agree, after a
-// fault also its code, place and stack pointer.
+// pointer, stack pointer, top-of-stack register and every bus access must agree. A trace event
+// counts as an instruction, and so does a fault with the start of its handler. A fault that
+// stops the processor must also show its code and place.
 //   +VECTORS=file, with the memory images in file.bin
 // The memory sits on the pins, stretches at random, and checks where instructions are read.
 /* verilator lint_off BLKSEQ */
@@ -24,7 +25,7 @@ module tb_intel_gdp_programs #(
     logic [31:0] load_value = 32'd0;
     logic [15:0] load_length = 16'd0;
     logic        retire, tos_valid, stopped, unbuilt;
-    logic [15:0] ip, sp, tos, sp_after, fault_code, fault_selector, fault_disp;
+    logic [15:0] ip, sp, tos, fault_code, fault_selector, fault_disp;
     logic [79:0] exceptional;
 
     intel_gdp_core #(.OBJECT_ENTRIES, .TABLE_ENTRIES) dut (
@@ -32,8 +33,8 @@ module tb_intel_gdp_programs #(
         .alarm_i(1'b0), .load_valid_i(load_valid), .load_ready_o(load_ready), .load_op_i(load_op),
         .load_reg_i(load_reg), .load_value_i(load_value), .load_length_i(load_length), .retire_o(retire), .ip_o(ip),
         .sp_o(sp), .tos_valid_o(tos_valid), .tos_o(tos), .stopped_o(stopped), .unbuilt_o(unbuilt),
-        .sp_after_o(sp_after), .fault_code_o(fault_code), .fault_selector_o(fault_selector),
-        .fault_disp_o(fault_disp), .exceptional_o(exceptional));
+        .fault_code_o(fault_code), .fault_selector_o(fault_selector), .fault_disp_o(fault_disp),
+        .exceptional_o(exceptional));
 
     int unsigned checks = 0, failures = 0, programs = 0, instructions = 0, accesses = 0, answers = 0, clocks = 0;
     task automatic check(input logic ok, input string what);
@@ -89,7 +90,7 @@ module tb_intel_gdp_programs #(
             check({8'd0, addr} == code_base + code_next && !spec[5],
                   $sformatf("instructions read at %h, expected %h", addr, code_base + code_next));
             check(code_next < code_size && n == (left >= 4 ? 4 : left >= 2 ? 2 : 1), "bytes of instructions read");
-            error     = bad_code >= code_next && bad_code < code_next + n;
+            error     = bad_code >= {8'd0, addr} && bad_code < {8'd0, addr} + n;
             code_next = code_next + n;
         end else begin
             check(made < wanted, $sformatf("access that must not happen: %b at %h", spec, addr));
@@ -197,8 +198,8 @@ module tb_intel_gdp_programs #(
         fault = 1'b0;
         while (failures < 12 && $fscanf(file, "%s", word) == 1) begin
             if (word != "P") $fatal(1, "program expected after program %0d", programs);
-            numbers(12, p);
-            // After a fault the processor takes a new context without a reset.
+            numbers(15, p);
+            // After a stop the processor takes a new context without a reset.
             if (!fault || $urandom_range(3) == 0) begin
                 rst_n = 1'b0;
                 repeat (3) @(negedge clk);
@@ -208,22 +209,25 @@ module tb_intel_gdp_programs #(
             programs++;
             slow      = $urandom_range(3);
             closing   = 1'b0;
-            code_base = p[8][31:0];
-            code_size = p[9][31:0];
-            bad_code  = p[10][31:0];
+            code_base = p[11][31:0];
+            code_size = p[12][31:0];
+            bad_code  = p[13][31:0];       // physical address
             code_next = {19'd0, p[1][15:4], 1'b0};
             @(negedge clk);
             check(stopped, "not stopped before the start");
-            read_accesses(p[11][31:0]);
+            read_accesses(p[14][31:0]);
             load(3'd3, 4'd0, 32'd0, 16'd0);
             load(3'd0, 4'd7, 32'd8, 16'd239);
             load(3'd1, 4'd6, p[3][31:0], 16'd0);
             load(3'd1, 4'd0, p[4][31:0], 16'd0);
+            load(3'd1, 4'd4, p[8][31:0], 16'd0);
+            load(3'd1, 4'd5, p[9][31:0], 16'd0);
             for (int e = 1; e < 4; e++) begin
                 load(3'd2, 4'(e), 32'd0, 16'd0);
                 load(3'd1, 4'(e), p[4 + e][31:0], 16'd0);
             end
             load(3'd6, 4'd0, p[0][31:0], 16'd0);
+            load(3'd7, 4'd0, p[10][31:0], 16'd0);
             load(3'd4, 4'd0, p[2][31:0], 16'd0);
             check(made == wanted, "accesses missing while the registers are loaded");
             made   = 0;
@@ -232,8 +236,8 @@ module tb_intel_gdp_programs #(
 
             fault = 1'b0;
             while ($fscanf(file, "%s", word) == 1 && word == "I") begin
-                numbers(13, v);
-                read_accesses(v[12][31:0]);
+                numbers(14, v);
+                read_accesses(v[13][31:0]);
                 waited = 0;
                 fault  = v[5][0];
                 // A stop shows one clock after the start is accepted.
@@ -244,7 +248,7 @@ module tb_intel_gdp_programs #(
                 check(waited < Limit, "the instruction does not end");
                 check(made == wanted, $sformatf("%0d accesses, expected %0d", made, wanted));
                 check(!unbuilt, "operator without a routine");
-                check(retire == !fault, fault ? "no fault" : $sformatf("fault %h", fault_code));
+                check(retire == !fault, fault ? "does not stop" : $sformatf("stops, fault %h", fault_code));
                 check(ip == v[0][15:0], $sformatf("next instruction, expected %h", v[0][15:0]));
                 check(sp == v[1][15:0], $sformatf("stack pointer %h, expected %h", sp, v[1][15:0]));
                 check(tos_valid == v[2][0] && (!tos_valid || tos == v[3][15:0]),
@@ -253,12 +257,14 @@ module tb_intel_gdp_programs #(
                     check(fault_code == v[6][15:0], $sformatf("fault code %h, expected %h", fault_code, v[6][15:0]));
                     check({fault_selector, fault_disp} == {v[7][15:0], v[8][15:0]},
                           $sformatf("fault place %h %h, expected %h %h", fault_selector, fault_disp, v[7][15:0], v[8][15:0]));
-                    check(sp_after == v[9][15:0], $sformatf("stack pointer after the fault %h, expected %h", sp_after,
-                                                            v[9][15:0]));
-                    check(!v[10][0] || exceptional == v[11], $sformatf("exceptional result %h, expected %h", exceptional,
-                                                                       v[11]));
+                    check(!v[9][0] || exceptional == v[10], $sformatf("exceptional result %h, expected %h", exceptional,
+                                                                      v[10]));
                 end
-                if (v[4][0]) code_next = {19'd0, v[0][15:4], 1'b0};
+                if (v[4][0]) begin
+                    code_next = {19'd0, v[0][15:4], 1'b0};
+                    code_base = v[11][31:0];
+                    code_size = v[12][31:0];
+                end
                 instructions++;
                 made   = 0;
                 wanted = 0;
@@ -276,7 +282,7 @@ module tb_intel_gdp_programs #(
             if (fault) begin                       // it must stay stopped, without any access
                 closing = 1'b0;
                 repeat ($urandom_range(40)) @(negedge clk);
-                check(stopped, "goes on after a fault");
+                check(stopped, "goes on after a stop");
             end
         end
         $display("%0d programs, %0d instructions, %0d accesses, %0d known answers, %0d clocks, %0d checks, %0d failures",

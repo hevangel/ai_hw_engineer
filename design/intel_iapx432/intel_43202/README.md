@@ -2,7 +2,7 @@
 
 Member of the [Intel iAPX 432 family](../README.md). Issue: [#481](https://github.com/hevangel/ai_hw_engineer/issues/481); family issue [#479](https://github.com/hevangel/ai_hw_engineer/issues/479).
 
-**Status: processor bus, address unit, context registers, integer and floating-point arithmetic in RTL (stages 2 to 5 of 12 of the joint plan). With the 43201 blocks they run programs of all data operators. Object operators do not exist yet.** First introduced: 1981 (earliest located source dated February 1981 for the 43201/43202/43203; March 1983 preliminary data sheet for the 43204/43205, so their introduction year is unconfirmed and no earlier date is claimed).
+**Status: processor bus, address unit, context registers, integer and floating-point arithmetic in RTL (up to stage 6 of 12 of the joint plan). With the 43201 blocks they run programs of all data operators, with context-level fault handlers and tracing. Object operators do not exist yet.** First introduced: 1981 (earliest located source dated February 1981 for the 43201/43202/43203; March 1983 preliminary data sheet for the 43204/43205, so their introduction year is unconfirmed and no earlier date is claimed).
 
 Primary sources: 171860-004 (Release 3.2 architecture), 171873-001 data sheet. See the family [source audit](../README.md#sources) for the release decision.
 

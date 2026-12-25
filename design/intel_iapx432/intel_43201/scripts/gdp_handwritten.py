@@ -1,7 +1,8 @@
 """Hand-written programs with answers that Python computes on its own, not with the GDP model.
 
-Each entry of ALL makes (image, start, instructions, steps, answers); answers are (address, size,
-value) in the final memory. Operand order as in 171860-004: SUB is operand 2 - operand 1.
+Each entry of ALL makes (image, start, instructions, end, answers): instructions by (base of the
+instruction object, bit), end is the place of the last one, answers are (address, size, value) in
+the final memory. Operand order as in 171860-004: SUB is operand 2 - operand 1.
 """
 import math
 import struct
@@ -9,15 +10,19 @@ import zlib
 
 import gdp_encoder as enc
 import gdp_image as img
-from gdp_programs import BY_NAME, Tee
+from gdp_programs import BY_NAME, CLOSED, FAULT, OTHER, PLACES, PROCESS_SLOT, TRACE, Tee
 
 S = "s"                                                # operand on the operand stack
 S1, S2 = "s1", "s2"                                    # the same, top element and the one below
 REAL = 1 << 12                                         # context status: precision of a real
 
 
+def place(selector, offset):
+    return (0, selector, offset, None, None), enc.scalar(selector, offset)
+
+
 def at(offset):
-    return (0, img.DATA_SELECTOR, offset, None, None), enc.scalar(img.DATA_SELECTOR, offset)
+    return place(img.DATA_SELECTOR, offset)
 
 
 def element(table, index):
@@ -58,7 +63,8 @@ class Assembler:
                 best = fmt, [refs[p] for p in sorted(refs)]
         return best
 
-    def assemble(self, start=64):
+    def encode(self, start=64):
+        """Instructions by address, all of them as one number, and its length in bytes."""
         targets, out = {}, {}
         for _ in range(2):                             # lengths do not depend on the targets
             here, places = start, []
@@ -75,17 +81,28 @@ class Assembler:
             targets = {n: places[k] for n, k in self.labels.items()}
             out = {a: i for a, i in out.items() if a in places}
         self.targets = targets
+        return out, sum(i["bits"] << a for a, i in out.items()), (here + 7) // 8
+
+    def assemble(self):
+        out, code, size = self.encode()
         image = img.Image(size=0x10000)
         image.__class__ = Tee
-        code = sum(i["bits"] << a for a, i in out.items())
-        size = (here + 7) // 8
         image.put(img.Image.entry("CODE"), img.descriptor(img.CODE, size + 8, 0, 3, 1), 16)
         assert size + 8 <= 0x1000
         image.put(img.CODE + 8, code >> 64, size - 8)
         for offset, value, n in self.data:
             image.put(img.DATA + offset, value & (1 << 8 * n) - 1, n)
-        image.code_size = size + 8
-        return image, out
+        return image, {(img.CODE, a): i for a, i in out.items()}
+
+    def attach(self, image, instructions, which, index, rights):
+        """Another instruction object, with this index in the domain."""
+        out, code, size = self.encode()
+        segment = {FAULT: 7, TRACE: 12, OTHER: 13}[which]
+        assert size <= 0x400
+        image.put(img.OBJECTS + 16 * segment, img.descriptor(PLACES[which], size, 0, 3, 1), 16)
+        image.put(PLACES[which] + 8, code >> 64, size - 8)
+        image.slot(img.OBJECT["DOMAIN"][1], index, img.ad(img.TABLE, segment, rights))
+        instructions.update({(PLACES[which], a): i for a, i in out.items()})
 
 
 # Places in the object DATA
@@ -101,7 +118,7 @@ def finish(a, answers, stop=False):
         answers = [*answers, (img.DATA + 0x3F0, 2, 1)]
     a.put(6, [1], 2)
     image, out = a.assemble()
-    return image, 64, out, a.targets["end"], answers
+    return image, 64, out, (img.CODE, a.targets["end"]), answers
 
 
 def total():
@@ -300,4 +317,125 @@ def statistics():
     return image, *rest
 
 
-ALL = [total, sort, fibonacci, divisor, expression, checksum, remainder, statistics]
+def area(offset):
+    """Of the process: the context fault data area from byte 48 on [p.12-5]."""
+    return place(PROCESS_SLOT << 2, offset)
+
+
+CODE_, LINK, EVENTS = place(0, 12), place(0, 8), at(26)          # trace area of the context [p.12-35]
+OPEN = img.RIGHTS
+
+
+def saturate():
+    """A sum whose fault handler puts the largest ordinal in place of each overflow and goes on."""
+    a, values = Assembler(), [0x90000000, 0x60000000, 0x20000000, 0xFFFFFFFF, 0, 1]
+    a.put(0x100, values, 4)
+    a.put(4, [len(values)], 2)
+    a.put(0x60, [0xFFFFFFFF], 4)
+    a("ZRO_SO", I)
+    a("ZRO_SO", EVENTS)
+    a("ZRO_O", X)
+    a.label("loop")
+    a("ADD_O", element(0x100, 0), X, X)
+    a.label("after")
+    a("INC_SO", I, I)
+    a("LSS_SO", I, N, S)
+    a("BR_T", S, to="loop")
+    x, last = 0, []
+    for v in values:
+        if x + v > 0xFFFFFFFF:
+            last = [v, x]
+        x = min(x + v, 0xFFFFFFFF)
+    faults, data = 3, img.DATA + 0x200                 # 0x20000000, 0xFFFFFFFF and 1 do not fit
+    h = Assembler()
+    h("MOV_O", at(0x60), X)
+    h("INC_SO", EVENTS, EVENTS)
+    for k, offset in enumerate((48, 52, 56, 64, 68, 76, 86)):
+        h("MOV_O", area(offset), at(0x200 + 4 * k))
+    h("BR_ISEG_WO_TRACE", area(48))
+    image, start, out, end, answers = finish(a, [(img.DATA + 8, 4, x), (img.DATA + 26, 2, faults)])
+    image.slot(img.CONTEXT, PROCESS_SLOT, image.ad("PROCESS"))
+    h.attach(image, out, FAULT, 0, CLOSED)
+    answers += [(data, 2, img.CODE_DAI), (data + 2, 2, a.targets["after"]), (data + 4, 2, a.targets["loop"]),
+                (data + 6, 2, img.STACK), (data + 8, 2, img.STACK), (data + 10, 2, 1),     # result to memory
+                (data + 12, 2, ADD_ORDINAL), (data + 14, 2, 1),                            # Overflow
+                (data + 16, 4, 0), (data + 20, 4, last[0]), (data + 24, 4, last[0]),
+                # Context Faulted; back in an object with the trace right, so trace enable too [p.9-41]
+                (img.PROCESS + 20, 2, 1 << 2 | 1 << 6)]
+    return image, start, out, end, answers
+
+
+ADD_ORDINAL = 74                                       # Operator ID# of ADD ORDINAL [p.10-3]
+
+
+def recorder():
+    """A trace routine that keeps the place and the code of each event."""
+    t = Assembler()
+    t("MOV_O", LINK, element(0x100, 26))
+    t("MOV_SO", CODE_, element(0x200, 26))
+    t("INC_SO", EVENTS, EVENTS)
+    t("BR_ISEG_WO_TRACE", LINK)
+    return t
+
+
+def events(expected):
+    return [(img.DATA + 26, 2, len(expected))] + \
+        [(img.DATA + 0x100 + 4 * k, 4, dai | bit << 16) for k, (dai, bit, _) in enumerate(expected)] + \
+        [(img.DATA + 0x200 + 2 * k, 2, code) for k, (*_, code) in enumerate(expected)]
+
+
+def full_trace():
+    """Every instruction of a loop, in the order in which it executes."""
+    a = Assembler()
+    a.put(4, [3], 2)
+    a.label("first")
+    a("ZRO_SO", I)
+    a.label("loop")
+    a("INC_SO", I, I)
+    a.label("test")
+    a("LSS_SO", I, N, S)
+    a.label("branch")
+    a("BR_T", S, to="loop")
+    image, start, out, end, answers = finish(a, [(img.DATA, 2, 3)])
+    path = ["first"] + ["loop", "test", "branch"] * 3 + ["end"]
+    answers += events([(img.CODE_DAI, a.targets[n], 1) for n in path])
+    recorder().attach(image, out, TRACE, 1, CLOSED)
+    image.put(img.PROCESS + 20, 3 << 4 | 1 << 6, 2)
+    return image, start, out, end, answers
+
+
+def flow_trace():
+    """A subroutine in another instruction object, flow mode and a breakpoint."""
+    a, values = Assembler(), [12, 1000, 65535]
+    a.put(0x80, values, 4)
+    a.put(0x60, [3 << 2 | 64 << 16], 4)                # index 3 of the domain, bit 64
+    for k in range(len(values)):
+        a("MOV_O", at(0x80 + 4 * k), Y)
+        a("BR_ISEG_LINK", at(0x60), RETURN if k != 1 else S)
+        a.label(f"back{k}")
+        if k == 1:
+            a("MOV_O", S, at(0x90))                    # the link of the second call
+        a("MOV_O", X, at(0x300 + 4 * k))
+    s = Assembler()                                    # X := Y squared; returns after RETURN, or the stack
+    s("MOV_O", Y, X)
+    s("BREAKPOINT")
+    s.label("square")
+    s("MUL_O", X, X, X)
+    s("EQL_O", Y, at(0x84), S)
+    s("BR_T", S, to="stack")
+    s("BR_ISEG", RETURN)
+    s.label("stack")
+    s("SAV_O", at(0x94))
+    s("BR_ISEG", at(0x94))
+    image, start, out, end, answers = finish(a, [(img.DATA + 0x300 + 4 * k, 4, v * v) for k, v in enumerate(values)])
+    s.attach(image, out, OTHER, 3, OPEN)
+    recorder().attach(image, out, TRACE, 1, CLOSED)
+    image.slot(img.OBJECT["DOMAIN"][1], 2, image.ad("CODE"))
+    back = [a.targets[f"back{k}"] for k in range(len(values))]
+    answers += events([e for b in back for e in ((12, 64, 1), (12, s.targets["square"], 5), (img.CODE_DAI, b, 1))])
+    answers.append((img.DATA + 0x90, 4, img.CODE_DAI | back[1] << 16))
+    image.put(img.PROCESS + 20, 2 << 4 | 1 << 6, 2)
+    return image, start, out, end, answers
+
+
+ALL = [total, sort, fibonacci, divisor, expression, checksum, remainder, statistics, saturate, full_trace, flow_trace]

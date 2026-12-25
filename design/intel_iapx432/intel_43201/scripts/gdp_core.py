@@ -1,9 +1,10 @@
-"""Reference model of whole instructions: operands, operand stack, data operators, branches.
+"""Reference model of whole instructions: operands, operand stack, data operators, branches,
+context-level faults and tracing.
 
-Written from 171860-004 pp.6-3, 7-22 to 7-27, 8-22, 10-15 to 10-66 without the RTL. It joins
-the address model (gdp_address.py), the data operator model (gdp_model.py) and the encoder.
-check_programs.py compares it with the AdaPX emulator; gen_program_vectors.py makes the tests
-of intel_gdp_core from it.
+Written from 171860-004 pp.6-3, 7-22 to 7-27, 8-22, 8-23, 10-15 to 10-67, 12-1 to 12-9, 12-35 to
+12-37 without the RTL. It joins the address model (gdp_address.py), the data operator model
+(gdp_model.py) and the encoder. check_programs.py compares it with the AdaPX emulator;
+gen_program_vectors.py makes the tests of intel_gdp_core from it.
 
 An instruction is a dict: name, row, fmt, refs (as gdp_address.effective takes them), branch
 (None or (absolute, value)), length in bits; or {"fault": code, "length": bits} for one that
@@ -20,23 +21,161 @@ import gdp_model as model                              # noqa: E402
 
 IP_OVERFLOW, DISPLACEMENT = 0x0020, 0x0400             # [pp.12-9, 12-30]
 FETCH_FAULT = 0x0400                                   # [p.12-11]; also undefined opcodes (A8)
+DOMAIN_INDEX = 0x0202                                  # Domain Access Index Overflow, B2, B41
 DATA_FAULT = {model.DOMAIN: 0, model.OVERFLOW: 1, model.UNDERFLOW: 2, model.INEXACT: 3}
-READS_LAST = {"BR_T", "BR_F", "BR_INDIRECT"}           # the last operand is a source
+READS_LAST = {"BR_T", "BR_F", "BR_INDIRECT", "BR_ISEG", "BR_ISEG_WO_TRACE"}    # the last operand is a source
 MODIFIES = {"INS_SO", "INS_O"}                         # the destination is also a source
-FLOW = READS_LAST | {"BR"}
+FLOW = READS_LAST | {"BR"}                             # can replace the IP and do not use the next one
+SEGMENT_BRANCH = {"BR_ISEG", "BR_ISEG_WO_TRACE", "BR_ISEG_LINK"}
+CONTROL = FLOW | SEGMENT_BRANCH | {"BREAKPOINT"}
+HANDLER, TRACE = 0, 4                                  # domain access indices [pp.12-1, 12-35]
+ENTRY = 64                                             # first instruction of an instruction object
+CONTEXT_FAULTED, VECTOR, ENABLE = 1 << 2, 1 << 3, 1 << 6         # process status [pp.9-40, 9-41]
 
 
 def built(row):
-    """Operators of stages 4 and 5: every data operator, and the branches in one instruction object."""
-    return row["mnemonic"] in FLOW or row["group"] != "OBJECT"
+    """Operators of stages 4 to 6: every data operator, all branches and BREAKPOINT."""
+    return row["mnemonic"] in CONTROL or row["group"] != "OBJECT"
+
+
+def operator_ids():
+    """Operator ID# [pp.10-2 to 10-8]: operators with the same opcode share one, the three branches
+    with a branch reference have none, and 221 is not used."""
+    out, n, seen = {}, 0, {}
+    for row in enc.load():
+        name, code = row["mnemonic"], (row["class"], row["opcode"])
+        if name in ("BR", "BR_T", "BR_F"):
+            out[name] = 0
+        elif code in seen:
+            out[name] = seen[code]
+        else:
+            n += 2 if name == "BLK_MOV" else 1
+            out[name] = seen[code] = n
+    return out
+
+
+OPERATOR_ID = operator_ids()
 
 
 class Core:
-    def __init__(self, unit, ip, sp, status=0, trap=False):
-        """status: of the context, with rounding and precision; trap: inexact control of the process."""
-        self.fpu = gdp_float.Exact(status, trap)
+    def __init__(self, unit, ip, sp, status=0, process_status=0, dai=2 << 2):
+        """status, process_status: with rounding, precision, inexact control and trace mode.
+        unit.s[4] is the process object, unit.s[5] the processor object."""
+        self.status, self.process_status, self.dai = status, process_status, dai
         self.unit, self.ip, self.sp, self.tos = unit, ip, sp, None
         self.post_sp, self.lowest, self.events = sp, sp, set()
+        self.moved = self.quiet = False                # a new instruction object; no trace event now
+        self.a = self.b = self.r = 0                   # operands 1 and 2, result: for the fault data area
+        self.fault = None                              # of the last step
+
+    @property
+    def fpu(self):
+        return gdp_float.Exact(self.status, bool(self.process_status >> 13 & 1))
+
+    # ------------------------------------------------------------------- steps
+    @property
+    def trace_next(self):
+        """Is there a trace event before the next instruction? [p.12-35]"""
+        mode = self.process_status >> 4 & 3
+        return bool(self.process_status & ENABLE) and not self.quiet and (mode == 3 or mode == 2 and self.moved)
+
+    def step(self, ins):
+        """The next event: a trace event, or this instruction with the start of its fault handler.
+        A fault that has no handler here stops the processor: it is raised."""
+        self.events, self.fault = set(), None
+        traced = self.trace_next
+        self.moved = self.quiet = False
+        self.a = self.b = self.r = 0
+        before = self.ip, self.sp, self.tos
+        self.lowest, self.memory, self.following = self.sp, 0, self.ip
+        try:
+            if traced:
+                self.events.add("trace event 1")
+                self.trace(self.dai, self.ip, 1)
+            else:
+                self.run(ins)
+        except adr.Fault as f:
+            self.fault = f
+            if f.code == DATA_FAULT[model.DOMAIN]:     # comes before the operation: the stack is as before [p.8-23]
+                self.sp, self.tos = before[1:]
+            self.post_sp = self.sp
+            self.enter_fault(f, 0 if traced or "fault" in ins else OPERATOR_ID[ins["name"]], before)
+        return "trace" if traced else "fault" if self.fault else "done"
+
+    # ----------------------------------------------------- instruction objects
+    def open(self, dai, ip):
+        """The instruction object at this index of the defining domain. Returns its AD."""
+        unit = self.unit
+        domain = unit.part(0, "AP", 3, 4, False)
+        unit.resolve(8, domain, kind=2)
+        try:
+            ad = unit.part(8, "AP", dai >> 2, 4, False)
+        except adr.Fault as f:
+            if f.code >> 5 & 15 == adr.OVERFLOW >> 5:
+                f.code = DOMAIN_INDEX
+            raise
+        unit.resolve(6, ad, kind=3)
+        if ip >> 3 >= unit.s[6].data_length:
+            raise adr.Fault(DISPLACEMENT)
+        self.target = dai, ip
+        return ad
+
+    def set_status(self, value):
+        if value != self.process_status:
+            self.unit.part(4, "DP", 20, 2, True, value)
+            self.process_status = value
+
+    def moved_to(self, ad):
+        """The trace right of the instruction object is copied to the process status [p.9-41]."""
+        self.set_status(self.process_status & ~ENABLE | (ad >> 2 & 1) << 6)
+
+    def commit(self):
+        self.dai, self.ip = self.target
+        self.moved = True
+
+    def trace(self, dai, ip, code, status=None):
+        """A trace event [pp.12-35 to 12-37]."""
+        self.open(TRACE, ENTRY)
+        if code != 4:
+            self.unit.part(0, "DP", 8, 2, True, dai)
+            self.unit.part(0, "DP", 10, 2, True, ip)
+        self.unit.part(0, "DP", 12, 2, True, code)
+        self.set_status((self.process_status if status is None else status) & ~ENABLE)
+        self.commit()
+
+    def enter_fault(self, fault, number, before):
+        """A context-level fault [pp.12-1, 12-5 to 12-8]. Others, and a fault in here, stop (B40)."""
+        code, unit, status = fault.code, self.unit, self.process_status
+        kind, level = code >> 5 & 15, code >> 9 & 3
+        if (kind or level) and (not kind and level == 3 or status & VECTOR):
+            self.events.add("not a context-level fault")
+            raise fault
+        try:
+            handler = self.open(HANDLER, ENTRY)
+            processor = unit.part(5, "DP", 2, 2, False)
+            context = unit.part(4, "AP", 3, 4, False)
+            pre_ip, pre_sp, pre_tos = before
+            full = [tos is not None for tos in (pre_tos, self.tos)]
+            after = not kind and not level and code in (1, 2, 3)         # after the operation
+            fields = [self.dai, self.following & 0xFFFF, pre_ip, self.post_sp - 2 * full[1], pre_sp - 2 * full[0],
+                      self.memory | getattr(fault, "inexact", False) << 1 | full[0] << 2 | full[1] << 3,
+                      status, processor, number, code, fault.selector, fault.displacement]
+            for k, value in enumerate(fields):
+                unit.part(4, "DP", 48 + 2 * k, 2, True, value)
+            unit.part(4, "DP", 76, 10, True, self.a)                     # second item: operand 1, B14
+            unit.part(4, "DP", 86, 10, True, self.r if after else self.b)
+            unit.part(4, "AP", 11, 4, True, context)
+            status = status & ~ENABLE | CONTEXT_FAULTED | (handler >> 2 & 1) << 6
+            if status & ENABLE and status >> 4 & 3:
+                self.events.add("trace event 4")
+                self.trace(0, 0, 4, status)
+            else:
+                self.set_status(status)
+                self.commit()
+            self.events.add("handler")
+        except adr.Fault as f:
+            self.events.add(f"no handler: {f.code:04x}")
+            raise fault from f
 
     # ------------------------------------------------------------ operand stack
     def spill(self):
@@ -80,24 +219,14 @@ class Core:
 
     # ------------------------------------------------------------- instructions
     def run(self, ins):
-        before = self.ip, self.sp, self.tos
-        self.events, self.lowest = set(), self.sp
-        try:
-            self.body(ins)
-        except adr.Fault as f:
-            # A Domain Error comes before the operation and restores the pointer first [p.8-22]
-            self.post_sp = before[1] if f.code == DATA_FAULT[model.DOMAIN] else self.sp
-            self.ip, self.sp, self.tos = before
-            raise
-
-    def body(self, ins):
         if "fault" in ins:
             raise adr.Fault(ins["fault"])
         name, row, unit = ins["name"], ins["row"], self.unit
-        following = self.ip + ins["length"]
+        following = self.following = self.ip + ins["length"]
+        places, sizes, last = enc.FORMATS[row["order"]][ins["fmt"]], row["bytes"], row["order"]
+        self.memory = int(last > 0 and name not in READS_LAST and places[-1] in (1, 2, 3))
         if following > 0xFFFF and name not in FLOW:
             raise adr.Fault(IP_OVERFLOW)
-        places, sizes, last = enc.FORMATS[row["order"]][ins["fmt"]], row["bytes"], row["order"]
         self.where, values, formed = {}, {}, {}
 
         def fetch(n):
@@ -119,6 +248,12 @@ class Core:
                 self.room(size)
             if n != last:
                 values[n] = fetch(n)
+                self.a, self.b = values.get(1, 0), values.get(2, 0)
+        if name in SEGMENT_BRANCH:
+            return self.segment_branch(name, fetch(1) if last == 1 else values[1], places[-1])
+        if name == "BREAKPOINT":
+            self.events.add("trace event 5")
+            return self.trace(self.dai, following, 5)
         if name in FLOW:
             return self.branch(name, ins, following, fetch)
         operands = [values[n] for n in range(1, last)]
@@ -131,7 +266,10 @@ class Core:
                 result = model.execute(name, operands, self.fpu)
             except model.Fault as f:
                 fault = adr.Fault(DATA_FAULT[str(f)])
+                # Integers: the item holds operand 1, as note (2) on p.12-17 says for conversions (B42).
                 fault.exceptional = getattr(f, "result", None)
+                fault.inexact = getattr(f, "inexact", False)
+                self.r = self.a if fault.exceptional is None else fault.exceptional
                 raise fault from None
         if places[last - 1] in (1, 2, 3):
             unit.put(last, result, where=self.where[last])
@@ -139,6 +277,19 @@ class Core:
             self.push(sizes[last - 1], result)
         self.ip = following
         return None
+
+    def segment_branch(self, name, value, place):
+        ad = self.open(value & 0xFFFC, value >> 16)
+        self.moved_to(ad)
+        self.events.add("to an open object" if ad & 4 else "to a closed object")
+        if name == "BR_ISEG_LINK":
+            link = self.dai | self.following << 16
+            if place in (1, 2, 3):
+                self.unit.put(2, link, where=self.where[2])
+            else:
+                self.push(4, link)
+        self.commit()
+        self.quiet = name == "BR_ISEG_WO_TRACE"
 
     def branch(self, name, ins, following, fetch):
         if name == "BR_INDIRECT":

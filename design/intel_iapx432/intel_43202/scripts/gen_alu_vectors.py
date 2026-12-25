@@ -69,7 +69,7 @@ def corners(rng, bits):
 def main():
     path, seed, count = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
     rng, lines, seen = random.Random(seed), [], collections.defaultdict(collections.Counter)
-    rows = [r for r in enc.load() if core.built(r) and r["mnemonic"] not in core.FLOW and r["mnemonic"][:3] != "SAV"
+    rows = [r for r in enc.load() if core.built(r) and r["mnemonic"] not in core.CONTROL and r["mnemonic"][:3] != "SAV"
             and r["mnemonic"] not in cf.NAMES]         # those belong to the floating-point unit
     for row in rows:
         name, sizes = row["mnemonic"], row["bytes"]

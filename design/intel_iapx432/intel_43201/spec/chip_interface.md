@@ -2,7 +2,7 @@
 
 Sources: [DS] = data sheet 171873-001 (February 1981, Release 1.0), [ARM] = 171860-004 (Release 3.2), [ICA] = 172487-001 (December 1982). A numbers refer to the [43201 ledger](spec.md#7-assumption-and-discrepancy-ledger), B numbers to the [43202 ledger](../../intel_43202/spec/spec.md#7-assumption-and-discrepancy-ledger).
 
-**Intel's microinstruction coding is not documented.** Sections 2 to 5 are this project's own design. A chip built from them cannot work with an original partner chip. `intel_43201_sequencer` and `intel_43202_execute` implement it up to stage 5 of the [plan](../plans/implementation_plan.md): operands, data operators and branches.
+**Intel's microinstruction coding is not documented.** Sections 2 to 5 are this project's own design. A chip built from them cannot work with an original partner chip. `intel_43201_sequencer` and `intel_43202_execute` implement it up to stage 6 of the [plan](../plans/implementation_plan.md): operands, data operators, branches, context-level faults and trace events.
 
 ## 1. Pins, and what of the data sheet still holds (A5)
 
@@ -29,7 +29,7 @@ Electrical values and set-up times are taken from [DS] only. Stage 11 builds the
 | Bits | Name | Meaning |
 | --- | --- | --- |
 | 6 | READY | All earlier microinstructions are finished; COND and the class are valid |
-| 5 | COND | Result of the last test |
+| 5 | COND | Result of the last test. After `END`, and when a context starts: a trace event comes before the next instruction |
 | 4:0 | Class | 0 none, 1 fault (code in `FAULT_CODE`), 2 bus error, 3 cannot continue: FATAL/, 4 no more instruction bytes (answer to `FETCH`), 16 to 31 new instruction stream: bits 3:0 are the bits 3:0 of the new IP |
 
 - A new microinstruction may start only in the clock after one in which READY was high and the 43201 sent no word. READY is late by one clock, so in the clock of a word it still belongs to the microinstruction before. The words of one microinstruction follow without a gap. In every other clock the 43201 sends NOP.
@@ -37,12 +37,13 @@ Electrical values and set-up times are taken from [DS] only. Stage 11 builds the
 - After an `END` that replaced the IP, and when a context starts, the class is 16 to 31. The 43201 then empties its instruction buffer and begins at that bit. The 43202 keeps the address of the next fetch itself, so `FETCH` needs no operand.
 - An instruction is announced with `LEN`, then `BREF` if it has a branch reference, then one `FORM` per operand. Then comes the routine from the ROM.
 - `BC` and `FAULT` wait for READY.
-- After a fault the 43202 performs no more accesses for this instruction. The 43201 enters the fault microprogram.
+- After a fault the 43202 performs no more accesses for this instruction. The 43201 sends the operator's ID with `LIT16` to W4 and starts the routine `FAULT`. Until its `END` the 43202 keeps the fault information of the first fault; another fault gives class 3.
+- If COND is set after `END` or a start, the 43201 waits for the next instruction as usual, then starts the routine `TRACE` in its place. `ENDNT` ends an instruction after which no trace event may come.
 - The conditions IPC and ALARM are known in the 43201: ALARM/ is its pin, and it sees messages on ICS.
 
-`LEN` has a bit for operators that can replace the IP. For all others an instruction that ends beyond the last address faults at once (43202 ledger B36).
+`LEN` has a bit for operators that can replace the IP. For all others an instruction that ends beyond the last address faults at once (43202 ledger B36). A second bit says that the result goes to memory, for the fault data area.
 
-[`microinstructions.tsv`](microinstructions.tsv) lists all 56 microinstructions with their bits.
+[`microinstructions.tsv`](microinstructions.tsv) lists all 59 microinstructions with their bits.
 
 ## 3. FORM: address of an operand
 
@@ -74,7 +75,9 @@ The longest case is a dynamic array element with three general indirect parts: 1
 | A, B, R | 80 | Data operands and result. An `LD` or `ST` of 8 or 10 bytes uses them |
 | S0 to S15 | - | Translated objects: base, lengths, rights, level, type. S0 context, S1 to S3 entered environments, S4 process, S5 processor, S6 instruction object, S7 object table directory, S8 to S15 free |
 | SLOT | - | Place of the AD that `SEL` found last |
-| Special registers | up to 32 | SP, IP, DAI, status, process ID, clocks, fault information. Numbers in `gdp_uasm.py` |
+| Special registers | up to 32 | SP, IP, DAI, status, process ID, clocks, fault information, and the pointers and status word of the fault data area. Numbers in `gdp_uasm.py` |
+
+A new DAI written with `WRS` counts from the `END` on; `RDS` gives the old one until then. A, B and R are 0 at the start of each instruction. After a fault A and B hold the operands that were read, and R the exceptional result, or operand 1 for an integer operator.
 
 `GETR` and `PUTR` move operand n to and from R. `TOPR` copies the top of the operand stack without a pop, for the SAVE operators. `DATA` runs the integer or the floating-point unit; its codes are in [`data_operations.tsv`](data_operations.tsv). It names the type of A, and the type of B if that differs, as in `DATA ADD SR TR`. The type chooses the unit. After a floating-point overflow, underflow or inexact fault R holds the exceptional result.
 
@@ -97,9 +100,9 @@ The ROM has 4,096 words of 16 bits, as many as [DS] gives for the original. Sour
 
 `label:` marks an address and `;` a comment. Operands are in the order of the table's `fields` column. A fault is written by its name in `gdp_r32_faults.tsv`. [`gdp_uasm.py`](../scripts/gdp_uasm.py) assembles the source and refuses unknown names, values out of range and more than 4,096 words.
 
-Attributes of an entry change how the decoder's microinstructions are formed: `read`, `write` or `modify` for the last operand, if it is not a plain destination, and `flow` for operators that can replace the IP.
+Attributes of an entry change how the decoder's microinstructions are formed: `read`, `write` or `modify` for the last operand, if it is not a plain destination, and `flow` for operators that can replace the IP. `.routine` names one that no operator starts: `FAULT` and `TRACE`.
 
-[`gen_microcode.py`](../scripts/gen_microcode.py) builds `intel_43201_rom.sv` from `data.uc`, `float.uc` and `branch.uc`: 366 words, for 196 operators with 176 opcodes of 256 possible ones. It follows every path from every entry and refuses a path that leaves the program, has no end, or nests more than 4 calls. `run_tables.sh` checks that the file in `src/` is current.
+[`gen_microcode.py`](../scripts/gen_microcode.py) builds `intel_43201_rom.sv` from `data.uc`, `float.uc`, `branch.uc` and `fault.uc`: 524 words, for 200 operators with 180 opcodes of 256 possible ones. It follows every path from every entry and refuses a path that leaves the program, has no end, or nests more than 4 calls. `run_tables.sh` checks that the file in `src/` is current.
 
 ## 6. Is this interface enough?
 
@@ -107,7 +110,7 @@ Attributes of an entry change how the decoder's microinstructions are formed: `r
 
 | Check | Result |
 | --- | --- |
-| Codes do not overlap; assembler and decoder agree | 56 microinstructions, 0 errors |
+| Codes do not overlap; assembler and decoder agree | 59 microinstructions, 0 errors |
 | Memory accesses follow the [access rules](../../intel_43202/spec/memory_accesses.md) that the log can show | 0 errors |
 | Memory after 2,403 normal cases against AdaPX | same |
 | Fault after 1,197 faulting cases against AdaPX | same code in 1,066; in 131 AdaPX reports a fault without a code |
@@ -117,4 +120,4 @@ Twelve planted errors in the microprogram and the table were all found.
 
 Three operations of the finished address unit have no microinstruction yet: clear an object register (an environment that becomes null in a CALL), load a register with a physical address (the first directory), and demand an interconnect object in `RES`, whose second word has spare bits. They are added when a microprogram first needs them.
 
-`FORM`, `DATA`, `FETCH`, `LEN`, `BREF` and the exchange on IS6:0 are shown by the programs that run on `intel_gdp_core` ([report](../report/final_report.md)). Not shown yet: refinements, and long operators such as CALL and SEND. Codes may still be added in the stages that build them.
+`FORM`, `DATA`, `FETCH`, `LEN`, `BREF`, `LDDAI`, the fault and trace routines and the exchange on IS6:0 are shown by the programs that run on `intel_gdp_core` ([report](../report/final_report.md)). Not shown yet: refinements, and long operators such as CALL and SEND. Codes may still be added in the stages that build them.

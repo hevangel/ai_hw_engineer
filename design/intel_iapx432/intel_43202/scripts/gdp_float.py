@@ -16,16 +16,17 @@ WRAP = 32767                                           # C3
 
 
 class Exact(model.Float):
-    """Takes the place of gdp_model.Float. A Fault has the exceptional result, if there is one."""
+    """Takes the place of gdp_model.Float. A Fault has the exceptional result, if there is one,
+    and says if that was inexact."""
 
     def __init__(self, status=0, inexact_fault=False):
         self.trap = inexact_fault
         self.bits = {0: 64, 1: 53, 2: 24, 3: 64}[status >> 12 & 3]        # 3 is not defined: B38
         self.rounding = status >> 14 & 3               # 0 nearest, 1 up, 2 down, 3 toward zero
 
-    def fault(self, kind, result):
+    def fault(self, kind, result, inexact=True):
         f = model.Fault(kind)
-        f.result = result
+        f.result, f.inexact = result, inexact
         return f
 
     def cut(self, m, e, more, negative, low):
@@ -57,7 +58,7 @@ class Exact(model.Float):
         kind = model.OVERFLOW if after > BIAS else model.UNDERFLOW if true < 1 - BIAS else None        # B37
         if kind:
             exp = after + BIAS + (-WRAP if kind == model.OVERFLOW else WRAP) & 0x7FFF         # field of 15 bits
-            raise self.fault(kind, sign | exp << 64 | fraction)
+            raise self.fault(kind, sign | exp << 64 | fraction, inexact)
         if inexact and self.trap:                      # C4: the result before rounding, B39
             s = true - 63 - e
             raise self.fault(model.INEXACT, sign | true + BIAS << 64 | (m >> s if s >= 0 else m << -s))
@@ -123,9 +124,9 @@ class Exact(model.Float):
             n, inexact = self.cut(m, e, False, negative, true + 1 - bits)
             after = true + (n >> bits)
             if after > top:
-                raise self.fault(model.OVERFLOW, v)
+                raise self.fault(model.OVERFLOW, v, inexact)
             if true < 1 - top:
-                raise self.fault(model.UNDERFLOW, v)   # B37
+                raise self.fault(model.UNDERFLOW, v, inexact)   # B37
             if inexact and self.trap:
                 raise self.fault(model.INEXACT, v)
             return sign | after + top << bits - 1 | n >> (n >> bits) & (1 << bits - 1) - 1
@@ -133,7 +134,7 @@ class Exact(model.Float):
             raise model.Fault(model.DOMAIN)            # B28
         n, inexact = self.cut(m, e, False, negative, 0)
         if n > ((1 << 32) - 1 if dst == "O" else (1 << 31) - (not negative)):
-            raise self.fault(model.OVERFLOW, v)
+            raise self.fault(model.OVERFLOW, v, inexact)
         if inexact and self.trap:
             raise self.fault(model.INEXACT, v)
         return (-n if negative else n) & 0xFFFFFFFF

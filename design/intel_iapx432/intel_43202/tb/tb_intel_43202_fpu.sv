@@ -2,7 +2,7 @@
 // exceptional results are compared bit by bit; the unit also gets pauses and resets.
 module tb_intel_43202_fpu;
     logic        clk = 1'b0, rst_n = 1'b0;
-    logic        start = 1'b0, ready, done, fault;
+    logic        start = 1'b0, ready, done, fault, inexact;
     logic [5:0]  op;
     logic [2:0]  type_a, type_b;
     logic [79:0] a, b, result;
@@ -11,7 +11,7 @@ module tb_intel_43202_fpu;
     intel_43202_fpu dut (
         .clk, .rst_n, .start_i(start), .ready_o(ready), .op_i(op), .type_a_i(type_a), .type_b_i(type_b),
         .a_i(a), .b_i(b), .precision_i(mode[1:0]), .rounding_i(mode[3:2]), .trap_i(mode[4]),
-        .done_o(done), .result_o(result), .fault_o(fault), .fault_code_o(code));
+        .done_o(done), .result_o(result), .fault_o(fault), .fault_code_o(code), .inexact_o(inexact));
     initial forever #5 clk = !clk;
 
     localparam int Limit = 100;            // clocks for one operation
@@ -19,7 +19,7 @@ module tb_intel_43202_fpu;
     /* verilator lint_off UNUSEDSIGNAL */
     int          v_mode;
     /* verilator lint_on UNUSEDSIGNAL */
-    int          v_op, v_ta, v_tb, v_fault, clocks, resets = 0;
+    int          v_op, v_ta, v_tb, v_fault, v_inexact, clocks, resets = 0;
     logic [79:0] v_a, v_b, v_result;
     string       path;
 
@@ -39,7 +39,8 @@ module tb_intel_43202_fpu;
         noise();
         repeat (3) @(negedge clk);
         rst_n = 1'b1;
-        while ($fscanf(file, "%h %h %h %h %h %h %h %h", v_op, v_ta, v_tb, v_mode, v_a, v_b, v_fault, v_result) == 8) begin
+        while ($fscanf(file, "%h %h %h %h %h %h %h %h %h", v_op, v_ta, v_tb, v_mode, v_a, v_b, v_fault, v_inexact,
+                       v_result) == 9) begin
             if (!ready || done) begin
                 failures++;
                 $display("FAIL: case %0d: not ready", count);
@@ -67,7 +68,7 @@ module tb_intel_43202_fpu;
             if (clocks > longest) longest = clocks;
             count++;
             faults[v_fault]++;
-            if (!done || fault != (v_fault != 0) || (fault && code != 2'(v_fault - 1)) || result != v_result) begin
+            if (!done || fault != (v_fault != 0) || (fault && (code != 2'(v_fault - 1) || inexact != (v_inexact != 0))) || result != v_result) begin
                 failures++;
                 if (failures < 20)
                     $display("FAIL: op %0d types %0d %0d mode %b a %h b %h: done %b fault %b %0d result %h, expected %0d %h",

@@ -46,7 +46,8 @@ module intel_43202_fpu (
     output logic         done_o,           // the outputs count in this clock only
     output logic [79:0]  result_o,         // bits above the length of the result are 0
     output logic         fault_o,          // result_o is the exceptional result, 0 after a Domain Error
-    output logic [1:0]   fault_code_o      // type 0: 0 domain error, 1 overflow, 2 underflow, 3 inexact
+    output logic [1:0]   fault_code_o,     // type 0: 0 domain error, 1 overflow, 2 underflow, 3 inexact
+    output logic         inexact_o         // with a fault: the rounded result is not exact [p.12-6]
 );
     localparam logic [5:0] OpAdd = 6'd8,  OpSub = 6'd9,  OpNeg = 6'd12, OpMul = 6'd13, OpDiv = 6'd14;
     localparam logic [5:0] OpRem = 6'd15, OpEql = 6'd16, OpEqz = 6'd18, OpLss = 6'd20, OpLeq = 6'd21;
@@ -125,7 +126,7 @@ module intel_43202_fpu (
     logic [65:0]        factor_q;          // divisor or multiplicand; digits of the radicand
     logic [6:0]         left_q;
     logic               first_q;           // the first digit needs no shift before it
-    logic               done_q, fault_q;
+    logic               done_q, fault_q, inexact_q;
     logic [79:0]        result_q;
     logic [1:0]         code_q;
 
@@ -295,6 +296,8 @@ module intel_43202_fpu (
     // To a whole number: aligned has the number above 3 more bits.
     logic [64:0] whole_rounded;
     logic        whole_up, whole_over;
+    logic        fraction;                 // the number is not whole. aligned is not valid if gap < 0
+    assign fraction = gap >= 18'sd0 && aligned[2:0] != 3'd0;
     always_comb begin
         unique case (rounding_q)
             2'd0:    whole_up = aligned[2] && (aligned[1:0] != 2'd0 || aligned[3]);
@@ -327,6 +330,7 @@ module intel_43202_fpu (
                 exp_q    <= a_exp - 18'sd1;
                 frac_q   <= {a_man, 4'd0};
                 fault_q  <= wrong;
+                inexact_q <= 1'b0;
                 code_q   <= Domain;
                 result_q <= wrong ? 80'd0 : simple_result;
                 done_q   <= wrong || simple;
@@ -431,6 +435,7 @@ module intel_43202_fpu (
                 done_q  <= 1'b1;
                 fault_q <= frac_q[67] && (over || under || (lost && trap_q));
                 code_q  <= over ? Overflow : under ? Underflow : Inexact;
+                inexact_q <= frac_q[67] && lost;
                 if (!frac_q[67])                      result_q <= {sign_q, 79'd0};
                 else if (over || under || !(lost && trap_q))
                                                       result_q <= {sign_q, final_exp[14:0], rounded[64] || rounded[63], rounded[62:0]};
@@ -447,6 +452,7 @@ module intel_43202_fpu (
                 done_q   <= 1'b1;
                 fault_q  <= whole_over || (aligned[2:0] != 3'd0 && trap_q);
                 code_q   <= whole_over ? Overflow : Inexact;
+                inexact_q <= fraction;
                 result_q <= whole_over || (aligned[2:0] != 3'd0 && trap_q) ? a_q
                           : {48'd0, sa_q ? 32'd0 - whole_rounded[31:0] : whole_rounded[31:0]};
             end
@@ -483,6 +489,7 @@ module intel_43202_fpu (
     assign done_o       = done_q;
     assign result_o     = result_q;
     assign fault_o      = fault_q;
+    assign inexact_o    = inexact_q;
     assign fault_code_o = code_q;
 
 endmodule

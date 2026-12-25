@@ -1,8 +1,8 @@
 // iAPX 432 General Data Processor: the blocks of the 43201 and 43202 that are finished,
 // connected as the two chips will be. Between them run only uI15:0, IS6:0 and the processor
-// bus. Stage 4 of plans/implementation_plan.md: programs of data operators and branches run
-// in one context, whose registers are loaded from outside. The chips of stage 11 do not have
-// the load port.
+// bus. Stage 6 of plans/implementation_plan.md: programs of data operators and branches run
+// in one context, with its fault handler and trace events. The registers of that context are
+// loaded from outside; the chips of stage 11 do not have the load port.
 module intel_gdp_core #(
     parameter int unsigned OBJECT_ENTRIES = 8,
     parameter int unsigned TABLE_ENTRIES  = 4
@@ -33,9 +33,8 @@ module intel_gdp_core #(
     output logic [15:0] sp_o,
     output logic        tos_valid_o,
     output logic [15:0] tos_o,
-    output logic        stopped_o,         // after a fault or an operator without a routine
+    output logic        stopped_o,         // after a fault without a handler or an operator without a routine
     output logic        unbuilt_o,         // it was the latter
-    output logic [15:0] sp_after_o,
     output logic [15:0] fault_code_o,
     output logic [15:0] fault_selector_o,
     output logic [15:0] fault_disp_o,
@@ -106,7 +105,7 @@ module intel_gdp_core #(
 
     intel_43202_execute #(.OBJECT_ENTRIES(OBJECT_ENTRIES), .TABLE_ENTRIES(TABLE_ENTRIES)) u_execute (
         .clk, .rst_n, .ui_i(ui), .is_o(is), .load_valid_i, .load_ready_o, .load_op_i, .load_reg_i, .load_value_i,
-        .load_length_i, .retire_o, .ip_o, .sp_o, .tos_valid_o, .tos_o, .sp_after_o, .fault_code_o,
+        .load_length_i, .retire_o, .ip_o, .sp_o, .tos_valid_o, .tos_o, .fault_code_o,
         .fault_selector_o, .fault_disp_o, .exceptional_o, .req_valid_o(req_valid), .req_ready_i(req_ready),
         .req_other_o(req_other), .req_write_o(req_write), .req_rmw_o(req_rmw), .req_length_o(req_length),
         .req_modifier_o(req_modifier), .req_addr_o(req_addr), .req_data_o(req_data), .rsp_valid_i(rsp_valid),
