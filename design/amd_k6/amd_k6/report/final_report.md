@@ -36,7 +36,7 @@ all of memory, including the A and D bits.
 | Check | Result |
 | --- | --- |
 | Random programs with paging, faults, user mode, segment bases, uncached and write-through pages, snoops | PASS, 1,000 programs, 15,892 instructions, 275 page faults, 4 of them of fetches |
-| Programs that write into the code that follows, also through a second mapping | PASS, 1,000 programs, 27,357 instructions, 70,697 detections |
+| Programs that write into the code that follows, also through a second mapping | PASS, 1,000 programs, 27,359 instructions, 70,766 detections |
 | Programs that replace many cache lines | PASS, 333 programs, 43,676 instructions |
 | Directed rules: bus requests, line states, TLB, faults, order, SMC, clocks of OPT table 13, and the bus | PASS, 341 rules |
 | Proofs of the store queue, TLBs, cache tags and states, and order of stores in the scheduler ([plan](../plans/formal_plan.md)) | PASS, by induction, covers reached; caches and TLBs with fewer sets |
@@ -76,8 +76,8 @@ switches and V86 mode follow in step 5c.
 
 | Check | Result |
 | --- | --- |
-| Random programs, each with its own GDT, LDT, IDT, task state segment, stacks and pages, partly wrong ones, from random levels: segment loads, far transfers, gates, interrupts, returns, ports, flags, descriptor instructions, pages with rights. All of memory at the end, against QEMU 8.2.2 | RANDOM |
-| Rules that QEMU does not check, from Intel's manuals: limits and types of segments, room on inner stacks, the task state segment's limit, pairs of exceptions, EXT, accessed bits, LAR and LSL of every type | PASS, RULES rules |
+| Random programs, each with its own GDT, LDT, IDT, task state segment, stacks and pages, partly wrong ones, from random levels: segment loads, far transfers, gates, interrupts, returns, ports, flags, descriptor instructions, pages with rights. All of memory at the end, against QEMU 8.2.2 | PASS, 1,000 programs, 114 of them end in shutdown on both; 27 left |
+| Rules that QEMU does not check, from Intel's manuals: limits and types of segments, room on inner stacks, the task state segment's limit, pairs of exceptions, EXT, accessed bits, LAR and LSL of every type | PASS, 417 rules |
 | Cases of `design/i486_reference` that need no task, V86 mode, debug register or x87 | PASS, 185 cases; 129 wait for later steps |
 
 QEMU leaves things out, so the comparison allows some differences, each only in its place: accessed bits of code
@@ -176,6 +176,14 @@ Four were in conditions that turned out not to be needed, which were removed. Of
 tests found 37; with rules added for the rest all are found. The first run of this check was void: the test of
 real mode failed on the unchanged design as well, so each fault that got that far seemed to be found. The unchanged design
 is now always among the candidates and has to pass.
+
+Protected mode: 79, in the checks of descriptors and levels, the double fault rules, the flags, the permission map, and the start of
+the fault handler. One changed nothing that can be observed: a restart after each load of SS, which was removed. The other
+78 are found. Ten of them only after rules were added: pairs of instructions with a second fault while the first is delivered,
+conforming code in a data segment register across a return, NT, TF and RF, SP = 0 on a 16-bit inner stack, LLDT of every type,
+short task state segments, and LAR and its relatives beyond a table. The last one had looked like an endless loop that both processors
+share, which the comparison left out; it now does so only if QEMU ends in shutdown. Nine faults were run twice, because a new
+rule was wrong while they ran the first time.
 
 ## Limits
 
