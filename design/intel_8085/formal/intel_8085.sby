@@ -1,0 +1,21 @@
+[tasks]
+bmc
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 16
+cover: mode cover
+cover: depth 20
+
+[engines]
+smtbmc yices
+
+[script]
+read -formal -I. intel_8085_alu.sv intel_8085.sv
+prep -top intel_8085
+
+[files]
+../src/intel_8085_alu.sv
+../src/intel_8085.sv
+intel_8085_props.sv
