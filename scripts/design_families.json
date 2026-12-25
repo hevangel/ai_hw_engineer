@@ -1,5 +1,8 @@
 {
   "families": {
+    "cyrix_cx5x86": [
+      "cyrix_cx5x86"
+    ],
     "cyrix_cx486": [
       "cyrix_cx486slc",
       "cyrix_cx486dlc",

@@ -74,12 +74,16 @@ module intel_80486dx_cached #(
     logic [63:0] store_words;
     logic crosses_word, second_word, probe_split_store, split_store_checked;
 
+    /* verilator lint_off PINCONNECTEMPTY */
     intel_80486dx #(.STEPPING(STEPPING)) pipeline (
         .fetch_addr({fetch_word_addr, unused_fetch_low}),
         .cr2(unused_cr2), .idtr_base(unused_idtr_base), .idtr_limit(unused_idtr_limit),
         .ldtr(unused_ldtr), .ldtr_base(unused_ldtr_base), .ldtr_limit(unused_ldtr_limit),
-        .tr(unused_tr), .tr_base(unused_tr_base), .tr_limit(unused_tr_limit), .*
+        .tr(unused_tr), .tr_base(unused_tr_base), .tr_limit(unused_tr_limit),
+        .cx_ctl('0), .cx_signature('0), .cx_line_valid(1'b0), .cx_line('0),
+        .cx_flush_writeback(), .cx_events(), .*
     );
+    /* verilator lint_on PINCONNECTEMPTY */
 
     // A fault on either page must arrive before any part of the store.
     assign probe_split_store = cr0[31] && data_write && !data_probe && !split_store_checked &&
