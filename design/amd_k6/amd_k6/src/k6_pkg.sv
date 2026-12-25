@@ -576,4 +576,261 @@ package k6_pkg;
         logic         hit, hitm;
         logic [255:0] line;                 // valid with hitm; it has left the caches
     } sreply_t;
+
+    // ---- Floating-point unit ----
+
+    // A number inside it: m has its leading one in bit 67, the value is m * 2^(e - 67)
+    typedef struct packed {
+        logic               z, s;
+        logic signed [17:0] e;
+        logic [67:0]        m;
+    } fn_t;
+
+    // An operand of an x87 instruction
+    typedef struct packed {
+        logic        empty, zero, inf, nan, snan;
+        logic        bad;                   // an encoding that is not supported
+        logic        den;                   // denormal
+        logic        raw;                   // n.m has no leading one yet
+        fn_t         n;
+        logic [79:0] x;                     // in the format of the registers, unless raw
+    } fu_t;
+
+    localparam logic [79:0] INDEFINITE = {1'b1, 15'h7fff, 2'b11, 62'd0};
+
+    // A value of a register
+    function automatic fu_t unpack(logic [79:0] x, logic empty);
+        unpack       = '0;
+        unpack.x     = x;
+        unpack.empty = empty;
+        unpack.n.s   = x[79];
+        unpack.n.m   = {x[63:0], 4'd0};
+        unpack.n.e   = 18'(x[78:64]) - 18'sd16383;
+        if (x[78:64] == 15'h7fff) begin
+            unpack.bad  = !x[63];
+            unpack.inf  = x[63:0] == {1'b1, 63'd0};
+            unpack.nan  = x[63] && x[62:0] != 63'd0;
+            unpack.snan = unpack.nan && !x[62];
+        end else if (x[78:64] == 15'd0) begin
+            unpack.zero = x[63:0] == 64'd0;
+            unpack.den  = !unpack.zero;
+            unpack.raw  = unpack.den && !x[63];
+            unpack.n.e  = -18'sd16382;
+        end else unpack.bad = !x[63];
+        unpack.n.z = unpack.zero;
+    endfunction
+
+    // An operand in memory: 0 single, 1 double, 2 to 4 integers of 2, 4, 8 bytes, 5 extended
+    function automatic fu_t unpack_mem(logic [79:0] d, logic [2:0] f);
+        logic [10:0] e;
+        logic [63:0] m, i;
+        logic        s;
+        if (f == 3'd5) return unpack(d, 1'b0);
+        unpack_mem = '0;
+        if (f[2:1] != 2'd0) begin
+            i = f == 3'd2 ? {{48{d[15]}}, d[15:0]} : f == 3'd3 ? {{32{d[31]}}, d[31:0]} : d[63:0];
+            s = i[63];
+            m = s ? -i : i;
+            unpack_mem.zero = m == 64'd0;
+            unpack_mem.raw  = !unpack_mem.zero && !m[63];
+            unpack_mem.n    = '{unpack_mem.zero, s, 18'sd63, {m, 4'd0}};
+            unpack_mem.x    = {s, unpack_mem.zero ? 15'd0 : 15'd16446, m};
+            return unpack_mem;
+        end
+        s = f[0] ? d[63] : d[31];
+        e = f[0] ? d[62:52] : {3'd0, d[30:23]};
+        m = f[0] ? {1'b1, d[51:0], 11'd0} : {1'b1, d[22:0], 40'd0};
+        unpack_mem.n = '{1'b0, s, 18'(e) - (f[0] ? 18'sd1023 : 18'sd127), {m, 4'd0}};
+        unpack_mem.x = {s, 15'(e) + (f[0] ? 15'd15360 : 15'd16256), m};
+        if (e == (f[0] ? 11'h7ff : 11'h0ff)) begin
+            unpack_mem.inf  = m[62:0] == 63'd0;
+            unpack_mem.nan  = !unpack_mem.inf;
+            unpack_mem.snan = unpack_mem.nan && !m[62];
+            unpack_mem.x[78:64] = 15'h7fff;
+        end else if (e == 11'd0) begin
+            unpack_mem.n.m[67] = 1'b0;
+            unpack_mem.n.e  = f[0] ? -18'sd1022 : -18'sd126;
+            unpack_mem.zero = m[62:0] == 63'd0;
+            unpack_mem.n.z  = unpack_mem.zero;
+            unpack_mem.den  = !unpack_mem.zero;
+            unpack_mem.raw  = unpack_mem.den;
+            unpack_mem.x    = {s, 79'd0};
+        end
+    endfunction
+
+    // An intermediate result that has to be rounded: the value is x * 2^(e - 138), and a little more if st
+    typedef struct packed {
+        logic               s;
+        logic signed [17:0] e;
+        logic [139:0]       x;
+        logic               st;
+    } fx_t;
+
+    // What an operation of the floating-point unit does
+    typedef enum logic [5:0] {
+        FO_NOP, FO_ADD, FO_SUB, FO_MUL, FO_DIV, FO_COM, FO_UCOM, FO_TST, FO_XAM, FO_LD, FO_MOV, FO_CONST, FO_CHS, FO_ABS,
+        FO_SQRT, FO_RND, FO_SCALE, FO_PREM, FO_PREM1, FO_XTRACT, FO_XCH, FO_FREE, FO_DEC, FO_INC,
+        FO_SIN, FO_COS, FO_TAN, FO_SINCOS, FO_EXP, FO_ATAN, FO_LOG, FO_LOG1P,
+        FO_ST, FO_STLO, FO_STHI, FO_IST, FO_BST, FO_BLD, FO_RAWLO, FO_RAWHI, FO_RAWLD,
+        FO_TMP, FO_CLEX, FO_INIT, FO_LDCW
+    } fo_t;
+
+    typedef struct packed {
+        fo_t        o;
+        logic       a, b;                   // needs ST(0), and ST(i) if not mem
+        logic       mem;                    // the second operand comes from memory
+        logic [2:0] f;                      // its format, or that of a store; FO_CONST: the number of the constant
+        logic [2:0] i, d;                   // second register, destination
+        logic       w;                      // writes the destination
+        logic       swap;                   // b - a, b / a
+        logic       push;
+        logic [1:0] pop;
+        logic       keep;                   // leaves C1 alone
+        logic       ip, dp;                 // sets the instruction pointer, the data pointer
+        logic       late;                   // starts when it cannot be cancelled any more
+    } fd_t;
+
+    // Own: x87 operations that only the ROM has. ip, dp: it sets the pointers
+    localparam logic [7:0] FI_TMP = 8'd0, FI_LD80 = 8'd1, FI_BLD = 8'd2, FI_BST = 8'd3, FI_TAN = 8'd4, FI_SINCOS = 8'd5,
+        FI_XTRACT = 8'd6, FI_CLEX = 8'd7, FI_INIT = 8'd8, FI_LDCW = 8'd9, FI_RAWLD = 8'd10;
+    // Own: what a STF stores, in its field for the data register
+    localparam logic [4:0] FS_ST = 5'd0, FS_STP = 5'd1, FS_LO = 5'd2, FS_HIP = 5'd3, FS_RAWLO = 5'd4, FS_RAWHI = 5'd5,
+        FS_CONV = 5'd8;                     // what a FIST or FBSTP before it has converted
+
+    // A STF that goes to the floating-point unit too
+    function automatic logic is_fst(logic [37:0] op);
+        return op[37:32] == {ID_LDST, M_STF} && op[21:17] != FS_CONV;
+    endfunction
+
+    function automatic logic is_ldcw(logic [37:0] op);
+        return op[37:32] == {ID_FP, 1'b0, 2'b01} && op[28:21] == FI_LDCW;
+    endfunction
+
+    // RDSR of a register of the floating-point unit: 24 status, 25 control word
+    function automatic logic is_fpsr(logic [37:0] op);
+        return op[37:30] == {ID_REG, R_RDSEG[5:1], 1'b1} && op[29:27] == 3'b100;
+    endfunction
+
+    function automatic fd_t fp_decode(logic [37:0] op);
+        fd_t        d;
+        logic [2:0] esc, r, i;
+        logic [7:0] s;
+        logic       m;
+        d   = '0;
+        esc = op[31:29];
+        s   = op[28:21];
+        {r, i} = s[5:0];
+        m   = s[7:6] != 2'b11;
+        d.i = i;
+        d.mem = op[20];
+        if (op[37:36] == ID_LDST) begin                 // STF
+            d.o   = op[21:17] == FS_LO ? FO_STLO : op[21:17] == FS_HIP ? FO_STHI : op[21:17] == FS_RAWLO ? FO_RAWLO :
+                op[21:17] == FS_RAWHI ? FO_RAWHI : FO_ST;
+            d.a   = d.o inside {FO_ST, FO_STLO, FO_STHI};
+            d.f   = {2'b00, op[22]};
+            d.mem = 1'b0;
+            d.pop = {1'b0, op[21:17] inside {FS_STP, FS_HIP}};
+            d.ip  = d.a;
+            d.dp  = d.a && d.o != FO_STHI;
+            d.keep = !d.a;
+            return d;
+        end
+        if (op[33:32] == 2'b01) begin                   // of the ROM
+            {d.dp, d.ip} = op[30:29];
+            case (s)
+                FI_TMP:    begin d.o = FO_TMP; d.keep = 1'b1; end
+                FI_LD80:   begin d.o = FO_MOV; d.f = 3'd5; {d.push, d.w} = 2'b11; end
+                FI_BLD:    begin d.o = FO_BLD; {d.push, d.w} = 2'b11; end
+                FI_BST:    begin d.o = FO_BST; d.a = 1'b1; d.pop = 2'd1; end
+                FI_TAN:    begin d.o = FO_TAN; {d.a, d.w, d.late, d.ip} = 4'b1111; end
+                FI_SINCOS: begin d.o = FO_SINCOS; {d.a, d.w, d.late, d.ip} = 4'b1111; end
+                FI_XTRACT: begin d.o = FO_XTRACT; {d.a, d.w, d.late, d.ip} = 4'b1111; end
+                FI_CLEX:   begin d.o = FO_CLEX; d.keep = 1'b1; end
+                FI_INIT:   begin d.o = FO_INIT; d.keep = 1'b1; end
+                FI_LDCW:   begin d.o = FO_LDCW; d.keep = 1'b1; end
+                default:   begin d.o = FO_RAWLD; {d.w, d.keep, d.late} = 3'b111; end
+            endcase
+            return d;
+        end
+        d.ip = 1'b1;
+        d.dp = m;
+        if (esc inside {3'd0, 3'd2, 3'd4, 3'd6} && (m || !(esc inside {3'd2, 3'd6} && r[2:1] == 2'b01) && !(esc == 3'd2))) begin
+            // Arithmetic and compares
+            d.f = esc == 3'd0 ? 3'd0 : esc == 3'd4 ? 3'd1 : esc == 3'd2 ? 3'd3 : 3'd2;
+            {d.a, d.b} = {1'b1, !m};
+            case (r)
+                3'd0:    d.o = FO_ADD;
+                3'd1:    d.o = FO_MUL;
+                3'd2:    d.o = FO_COM;
+                3'd3:    begin d.o = FO_COM; d.pop = 2'd1; end
+                3'd4:    d.o = FO_SUB;
+                3'd5:    begin d.o = FO_SUB; d.swap = 1'b1; end
+                3'd6:    d.o = FO_DIV;
+                default: begin d.o = FO_DIV; d.swap = 1'b1; end
+            endcase
+            d.w = r[2:1] != 2'b01;
+            if (!m && esc[2]) d.d = i;
+            if (!m && esc == 3'd6) d.pop = 2'd1;
+        end else if (m) begin
+            if (!s[4]) begin                            // loads; m80 and BCD numbers come from the ROM
+                d.o = FO_LD;
+                d.f = esc == 3'd1 ? 3'd0 : esc == 3'd5 ? 3'd1 : esc == 3'd3 ? 3'd3 : r[2] ? 3'd4 : 3'd2;
+                {d.push, d.w} = 2'b11;
+            end else begin
+                d.o   = FO_IST;
+                d.f   = esc == 3'd3 ? 3'd3 : r[2] ? 3'd4 : 3'd2;
+                d.a   = 1'b1;
+                d.mem = 1'b0;
+                d.pop = {1'b0, r[0]};
+            end
+        end else unique case (esc)
+            3'd1: case (r)
+                3'd0: begin d.o = FO_MOV; {d.b, d.push, d.w} = 3'b111; end
+                3'd1: begin d.o = FO_XCH; {d.a, d.b, d.w} = 3'b111; d.d = i; end
+                3'd2: begin d.o = FO_NOP; d.keep = 1'b1; end
+                3'd4: begin
+                    d.a = i != 3'd5;
+                    d.w = !i[2];
+                    d.o = i == 3'd0 ? FO_CHS : i == 3'd1 ? FO_ABS : i == 3'd4 ? FO_TST : FO_XAM;
+                end
+                3'd5: begin d.o = FO_CONST; d.f = i; {d.push, d.w} = 2'b11; end
+                3'd6: begin
+                    {d.a, d.w} = 2'b11;
+                    d.i = 3'd1;
+                    case (i)
+                        3'd0:    d.o = FO_EXP;
+                        3'd1:    begin d.o = FO_LOG; d.b = 1'b1; d.d = 3'd1; d.pop = 2'd1; end
+                        3'd3:    begin d.o = FO_ATAN; d.b = 1'b1; d.d = 3'd1; d.pop = 2'd1; end
+                        3'd5:    begin d.o = FO_PREM1; d.b = 1'b1; end
+                        3'd6:    begin d.o = FO_DEC; {d.a, d.w} = 2'b00; end
+                        default: begin d.o = FO_INC; {d.a, d.w} = 2'b00; end
+                    endcase
+                end
+                default: begin
+                    {d.a, d.w} = 2'b11;
+                    d.i = 3'd1;
+                    case (i)
+                        3'd0:    begin d.o = FO_PREM; d.b = 1'b1; end
+                        3'd1:    begin d.o = FO_LOG1P; d.b = 1'b1; d.d = 3'd1; d.pop = 2'd1; end
+                        3'd2:    d.o = FO_SQRT;
+                        3'd4:    d.o = FO_RND;
+                        3'd5:    begin d.o = FO_SCALE; d.b = 1'b1; end
+                        3'd6:    d.o = FO_SIN;
+                        default: d.o = FO_COS;
+                    endcase
+                end
+            endcase
+            3'd5: case (r)
+                3'd0:       d.o = FO_FREE;
+                3'd2, 3'd3: begin d.o = FO_MOV; {d.a, d.w} = 2'b11; d.d = i; d.pop = {1'b0, r[0]}; end
+                default:    begin d.o = FO_UCOM; {d.a, d.b} = 2'b11; d.pop = {1'b0, r[0]}; end
+            endcase
+            default: begin                              // FUCOMPP, FCOMPP
+                d.o = esc == 3'd2 ? FO_UCOM : FO_COM;
+                {d.a, d.b} = 2'b11;
+                d.pop = 2'd2;
+            end
+        endcase
+        return d;
+    endfunction
 endpackage
