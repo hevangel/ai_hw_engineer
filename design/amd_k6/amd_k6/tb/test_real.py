@@ -142,7 +142,7 @@ class Machine:
                         n -= (n >> 8 * size - 1) << 8 * size
                         a = a + (n >> (5 if size == 4 else 4)) * size & (0xFFFFFFFF if ins.addr_size == 4 else 0xFFFF)
                 if ins.mnemonic in ("bound", "lds", "les", "lfs", "lgs", "lss"):
-                    size = ins.operands[0].size + 2 if ins.mnemonic[0] == "l" else o.size if o.size > 4 else o.size * 2
+                    size = ins.operands[0].size + 2 if ins.mnemonic[0] == "l" else ins.operands[0].size * 2
                 if ins.mnemonic in ("lcall", "ljmp") or ins.bytes[len(head(ins.bytes))] == 0xFF and ins.bytes[len(head(ins.bytes)) + 1] >> 3 & 7 in (3, 5):
                     size = (4 if 0x66 in ins.prefix else 2) + 2
                 name = ins.reg_name(o.mem.segment) if o.mem.segment else None
@@ -425,7 +425,7 @@ def unknown(code):
     while code[0] in PREFIXES:
         code = code[1:] + b"\0"
     return code[0] & 0xF8 == 0xD8 or code[0] == 0x0F and not (
-        code[1] in (0x01, 0x02, 0x03, 6, 8, 9, 0x20, 0x22) or 0x80 <= code[1] <= 0xCF and code[1] not in (0xA2, 0xAE, 0xB8, 0xB9))
+        code[1] in (0x01, 0x02, 0x03, 6, 8, 9, 0x20, 0x22) or 0x80 <= code[1] <= 0xCF and code[1] not in (0xA2, 0xAE, 0xB8, 0xB9, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6))
 
 
 def own(code):

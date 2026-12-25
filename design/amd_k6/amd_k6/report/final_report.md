@@ -60,7 +60,7 @@ against DS chapters 5 and 6. Both see pins only, and the core programs above run
 
 ## Microcode, segments and real mode
 
-The ROM has 2,403 groups of four operations. `ucode/k6.py` is their source; lint checks that the ROM is
+The ROM has 2,405 groups of four operations. `ucode/k6.py` is their source; lint checks that the ROM is
 made from it. The core starts from RESET by itself, with the first fetch from FFFFFFF0h.
 
 | Check | Result |

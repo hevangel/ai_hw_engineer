@@ -352,6 +352,9 @@ def compare(ref, case, lines, stats):
             got = ref.whole(pc, 0, bool(ins) and repeats(ins))
             if ins and repeats(ins):
                 kept = ref.regs(), ref.flags()          # what was done stays done
+            if got != "fault" and ins and not_yet(ins) and got and got[:9] == "interrupt":
+                stats["left"] += 1                      # code changed to a far jump or INT: there are no tables here
+                return None
             if got != "fault":
                 return "%s, in Unicorn %s at %x" % (" ".join(w), got, pc)
             cr2 = ref.uc.reg_read(ux.UC_X86_REG_CR2)
@@ -365,6 +368,10 @@ def compare(ref, case, lines, stats):
                     cr2 = v[-2]
             if ins and not cr2 & 0xFFF and v[-2] in [o.mem.disp & 0xFFFFFFFF for o in ins.operands if o.type == 3 and not o.mem.base and not o.mem.index]:
                 cr2 = v[-2]                             # a store to a page that had code: Unicorn reports the start of the page
+            behind = (base + pc & 0xFFFFFFFF | 0xFFF) + 1
+            if ins and w[0] == "x" and v[-2] != cr2 == behind and (base + pc & 0xFFF) + ins.size <= 4096 and ref.walk(mode, cr3, behind) is None:
+                stats["left"] += 1                      # Unicorn sometimes asks for the page behind the code first
+                return None
             present = ref.walk(mode, cr3, cr2) is not None
             if w[0] == "x" and v[-1] & 2 and not cr2 & 0xFFF:
                 half.add((cr2 >> 12) - 1)
