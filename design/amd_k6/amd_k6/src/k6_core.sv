@@ -18,6 +18,11 @@ module k6_core
     input  snoop_t            sn,
     output sreply_t           sr,
     input  logic              ordered,           // no write is on its way
+    input  logic              bus_empty,         // no cycle at all
+    // Requests of other pins
+    input  logic              nmi_q, init_q, flush_q, smi_q, intr_q, stpclk_q,
+    output logic              nmi_ack, init_ack, flush_ack, smi_ack,
+    output logic              smm,               // system management mode
     // Results
     output logic              commit, exc_v, restart, kill,
     output logic [1:0]        commit_n,
@@ -55,6 +60,16 @@ module k6_core
     logic [4:0]       sr_num;
     logic [5:0]       sr_typ;
     // Sequencer
+    // Events and debugging
+    logic             evt_we, efl_sti, efl_iret, efl_enter, intf, tf, rf, de, trap, code_bp, evt_any, shaded, serial;
+    logic             still, rest;               // no code is fetched; the memory control does nothing
+    logic             alone, none_left, take, hold, sr_a32, sr_d32, retired, done;
+    logic [2:0]       evt_kind;
+    logic [31:0]      evt_rdata, trap_rdata, dr7, sr_ipc;
+    logic [3:0][31:0] dr;
+    logic [3:0]       commit_met;
+    logic [1:0][3:0]  met;
+    acc_t [1:0]       acc;
     logic             u_restart, u_on, u_busy, u_v, u_last, u_again, last, u_start;
     logic [11:0]      u_addr, u_entry, u_alt, hset_a, dha, aha;
     logic             aha_v;
@@ -74,16 +89,16 @@ module k6_core
     logic [19:0]      w_page;
     tlbe_t            w_ent;
 
-    k6_fetch fetch (.clk, .rst_n, .pg, .a20m, .user, .base(seg[CS].base), .restart(restart || start || !rst_n),
+    k6_fetch fetch (.clk, .rst_n, .pg, .a20m(a20m && !smm), .user, .base(seg[CS].base), .restart(restart || start || !rst_n),
         .restart_pc(!rst_n ? 32'hfff0 : start ? start_pc : restart_pc), .jump, .jump_pc(br_target), .ib, .ibp, .avail, .pc, .lpc, .fault,
         .fault_a, .fault_code, .used, .taken(go), .sa1, .sa2, .st_addr(st_a[16:2]), .smc(dec_smc), .c2_v, .c2_a,
-        .quiet(idle), .i_a(i_fa), .i_use, .i_hit, .i_data, .i_pre, .c_req, .c_pcd, .c_pwt, .c_a, .c_busy, .c_v, .c_va,
+        .quiet(idle), .still, .i_a(i_fa), .i_use, .i_hit, .i_data, .i_pre, .c_req, .c_pcd, .c_pwt, .c_a, .c_busy, .c_v, .c_va,
         .c_data(prsp.data), .w_req(w_req[1]), .w_la(w_la[1]), .w_done(w_done[1]), .w_fault, .w_code, .w_page, .w_ent,
         .tlb_flush, .tlb_inv, .tlb_la);
 
     // The units for x87 and MMX come with milestone 6. Until then their instructions fault
     k6_decode dec (.clk, .rst_n, .ib, .ibp, .avail, .pc, .lpc, .fetch_fault(fault), .cs_limit(seg[CS].limit), .cs_d(seg[CS].big), .ss_b(seg[SS].big), .eflags_df(df),
-        .single, .fpu_na(1'b1), .mmx_ud(1'b1), .fpu_err(1'b0), .ras_top(32'd0), .flush(restart || start),
+        .single(single || alone), .fpu_na(1'b1), .mmx_ud(1'b1), .fpu_err(1'b0), .ras_top(32'd0), .flush(restart || start),
         .ready(go), .valid, .ops(d_ops), .second, .count, .used(d_used), .ilen0, .ipc, .branch, .is_call(), .br_seq,
         .br_target, .vector, .exc(vexc), .v_two, .v_op, .v_modrm, .v_rep, .v_lock, .v_env, .v_seg);
 
@@ -100,7 +115,11 @@ module k6_core
     logic beyond;
     assign beyond = branch && br_target > seg[CS].limit;
     assign follow = branch && !beyond && (taken || !has_br || always_br);
-    assign go     = valid && !u_busy && ready && !restart && !start;
+    // An event comes in place of the next instruction. Alone: an instruction waits until nothing is under way
+    assign alone  = serial || shaded;
+    assign take   = evt_any && !u_busy && ready && !restart && !start && (none_left || !alone);
+    assign hold   = evt_any || (alone && !none_left);
+    assign go     = valid && !u_busy && ready && !restart && !start && !hold;
     always_comb begin
         x_ops = d_ops;
         if (beyond && has_br && !always_br)
@@ -108,18 +127,19 @@ module k6_core
         if (beyond && (!has_br || always_br))
             for (int i = 0; i < 4; i++) if (count == 2'd1 || second[i]) x_ops[i] = i == 0 || !second[i - 1] ? fault_op(X_LIM) : NOOP;
     end
-    assign used   = restart || start ? 4'd0 : valid && !go ? 4'd0 : d_used;
+    assign used   = restart || start || take ? 4'd0 : valid && !go ? 4'd0 : d_used;
     assign jump   = go && follow;
 
     // ---- Microcode ----
     // The decoders keep their next instruction until the ROM has given all groups of this one
     assign u_start = go && vector && vexc == X_NONE;
     assign v_mem   = v_modrm[7:6] != 2'b11;
-    assign u_first = '{v_modrm[5:3], v_modrm[2:0], v_env.a32, v_env.d32, is_string(v_two, v_op) || (!v_two && v_op == 8'hd7) ?
-        (v_env.seg_v ? {1'b0, v_env.seg} : DS) : v_seg, v_lock, 12'd0, br_seq};
-    k6_uent entries (.two(v_two), .op(v_op), .mem(v_mem), .ext(v_modrm[5:3]), .rm(v_modrm[2:0]), .rep(v_rep),
+    assign u_first = take ? '{default: '0, npc: ipc, evt: 1'b1} : '{v_modrm[5:3], v_modrm[2:0], v_env.a32, v_env.d32, is_string(v_two, v_op) || (!v_two && v_op == 8'hd7) ?
+        (v_env.seg_v ? {1'b0, v_env.seg} : DS) : v_seg, v_lock, 12'd0, br_seq, 1'b0};
+    k6_uent entries (.event_v(take), .kind(evt_kind), .two(v_two), .op(v_op), .mem(v_mem), .ext(v_modrm[5:3]), .rm(v_modrm[2:0]), .rep(v_rep),
         .lock(v_lock), .pm, .vm, .d32(v_env.d32), .entry(u_entry));
-    k6_useq useq (.clk, .rst_n, .start(u_start), .entry(u_entry), .env_in(u_first), .ss_b(seg[SS].big),
+    k6_useq useq (.clk, .rst_n, 
+        .start(u_start || take), .entry(u_entry), .env_in(u_first), .ss_b(seg[SS].big),
         .restart(u_restart || start), .restart_u(u_on && !start), .restart_ua(exc_v ? (aha_v ? aha : dha) : u_addr),
         .restart_env(u_from.env), .busy(u_busy), .valid(u_v), .ready(ready && !u_restart && !start), .ops(u_ops), .last(u_last), .again(u_again),
         .alt(u_alt), .env(u_now));
@@ -134,7 +154,7 @@ module k6_core
                 u_quad.ipc    <= exc_pc;
             end
         end
-        else if (go && vector) u_quad <= quad;
+        else if (take || (go && vector)) u_quad <= quad;
         if (hset[0]) dha <= hset_a;
         if (hset[1]) {aha_v, aha} <= {1'b1, hset_a};
         else if (last || exc_v) aha_v <= 1'b0;
@@ -145,15 +165,16 @@ module k6_core
     end
     always_comb begin
         quad = '{1'b1, vector && vexc == X_NONE, 1'b0, u_first, second, vector ? 2'd0 : count, ilen0, ipc, sa1, sa2};
+        if (take) quad = '{1'b1, 1'b1, 1'b0, u_first, 4'd0, 2'd0, 4'd0, ipc, sa1, sa2};
         if (u_busy) begin
             quad       = u_quad;
             quad.last  = u_last;
             // The field for the next group is free in the last one. Own: 1 if the instruction starts again
-            quad.count = 2'(u_last && !u_again);
+            quad.count = 2'(u_last && !u_again && !u_now.evt);
             quad.env   = u_now;
         end
     end
-    assign ops    = u_busy ? u_ops : x_ops;
+    assign ops    = u_busy ? u_ops : take ? {{3{NOOP}}, limm(T7, ipc)} : x_ops;
 
     // ---- Execution ----
     logic        lu2_v, su2_v, su2_ready, su2_older, lu2_wait, lu2_done, lu2_fault, su2_done, su2_fault;
@@ -163,19 +184,34 @@ module k6_core
     logic [37:0] lu1_op, su1_op;
     logic [31:0] lu1_ea, su1_ea, su2_data, su2_info;
     logic [63:0] lu2_data, lm_data;
-    k6_exec exec (.clk, .rst_n, .in_v(go || (u_v && !u_restart && !start)), .in_ops(ops), .in_quad(quad),
+    k6_exec exec (.clk, .rst_n, .in_v(go || take || (u_v && !u_restart && !start)), .in_ops(ops), .in_quad(quad),
         .in_alt(u_busy ? 32'(u_alt) : follow ? br_seq : br_target), .in_untaken(!u_busy && branch && !follow), .ready,
-        .quiet(idle && ordered && !f_req), .u_restart, .u_on, .last, .u_addr, .hset_a, .u_from, .hset, .lu2_v, .su2_v, .su2_ready, .su2_older, .lu2_wait, .lu2_skip, .lu2_op(),
+        .quiet(idle && ordered && !f_req && (!still || (rest && bus_empty))), .u_restart, .u_on, .last, .u_addr, .hset_a, .u_from, .hset, .lu2_v, .su2_v, .su2_ready, .su2_older, .lu2_wait, .lu2_skip, .lu2_op(),
         .su2_op(), .lu2_ea(), .su2_ea(), .su2_data, .lu2_done, .lu2_fault, .su2_done, .su2_fault,
         .lu2_data(lu2_data[31:0]), .su2_info, .lu2_code, .su2_code, .lu2_park, .lm_done, .lm_data(lm_data[31:0]),
         .lu2_safe, .su2_safe, .lm_safe, .lu1_go, .su1_go, .lu1_op, .su1_op, .lu1_ea, .su1_ea, .sr_num, .sr_rdata, .sr_we,
-        .sr_typ, .sr_wdata, .stop, .restart, .kill, .commit, .exc_v, .restart_pc, .commit_ipc, .exc_pc, .exc_info, .commit_n,
+        .sr_typ, .sr_wdata, .sr_ipc, .sr_a32, .sr_d32, .met, .commit_met, .none_left, .stop(stop || evt_any || serial), .restart, .kill, .commit, .exc_v, .restart_pc, .commit_ipc, .exc_pc, .exc_info, .commit_n,
         .st_go, .st_adv, .dec_smc, .st_addr(st_a[16:2]), .dec_ipc(ipc), .exc_code, .flags);
 
     k6_sys sys (.clk, .rst_n, .num(sr_num), .rdata(sr_rdata), .we(sr_we), .typ(sr_typ), .wdata(sr_wdata), .exc_v, .exc_pc,
-        .retired(commit && commit_n != 2'd0),
+        .ipc(sr_ipc), .a32(sr_a32), .d32(sr_d32), .retired, .init(init_ack), .smm, .evt(evt_rdata), .trap(trap_rdata), .evt_we, .efl_sti,
+        .efl_iret, .efl_enter, .intf, .tf, .rf, .de, .dr, .dr7,
         .exc_info, .exc_code, .fetch_a(fault_a), .fetch_code(fault_code), .seg, .pg, .wp, .cd, .nw, .pse, .ci, .user, .ac,
         .pm, .vm, .cr3, .whcr, .df, .tlb_flush, .f_req, .f_wb, .f_done);
+
+    assign retired = commit && commit_n != 2'd0;
+    assign done    = (retired || last) && !exc_v;
+    k6_events events (.clk, .rst_n, .nmi_q, .init_q, .flush_q, .smi_q, .intr_q, .stpclk_q, .nmi_ack, .init_ack, .flush_ack, .smi_ack,
+        .evt_we, .wdata(sr_wdata), .sti(efl_sti), .iret(efl_iret), .enter(efl_enter), .intf, .tf, .retired, .trap, .code_bp,
+        .smm, .rdata(evt_rdata), .any(evt_any), .kind(evt_kind), .shaded);
+    logic ecmd;
+    assign ecmd = evt_we && !sr_wdata[EV_IO];
+    always_ff @(posedge clk)
+        if (!rst_n || restart || start) still <= 1'b0;
+        else if (ecmd && sr_wdata[EV_STILL]) still <= 1'b1;
+    k6_debug debug (.clk, .rst_n, .dr, .dr7, .de, .tf, .rf, .acc, .met, .pc(seg[CS].base + ipc), .go, .code_bp,
+        .commit, .exc_v, .done, .commit_met, .taken(ecmd && sr_wdata[EV_TRAP]), .no_step(efl_enter || (ecmd && sr_wdata[EV_ENTER])),
+        .smi(smi_ack), .rsm(ecmd && sr_wdata[EV_RSM]), .drop(sr_wdata[EV_DROP]), .trap, .rdata(trap_rdata), .serial);
 
     // ---- Load and store path ----
     logic          d_hit, s_we, s_req, s_pcd, s_pwt, s_nofill, s_done, s_wb, s_denied, l_req, l_pcd, l_pwt, l_v;
@@ -188,7 +224,7 @@ module k6_core
     logic          s_sect, d_vic, d_idx, d_vl, d_sect, d_set, d_put, d_clear, i_mhit, i_sect, i_inv, i_put, i_clear;
     logic [9:0]    d_ix;
     logic [255:0]  d_line, fill;
-    k6_lsu lsu (.clk, .rst_n, .kill, .a20m, .ordered, .pg, .wp, .user, .cd, .nw, .ac, .seg, .lu1_go, .su1_go, .lu1_op, .su1_op, .lu1_ea,
+    k6_lsu lsu (.clk, .rst_n, .kill, .acc, .a20m(a20m && !smm), .ordered, .pg, .wp, .user, .cd, .nw, .ac, .seg, .lu1_go, .su1_go, .lu1_op, .su1_op, .lu1_ea,
         .su1_ea, .lu2_v, .lu2_wait, .lu2_safe, .lu2_skip, .lu2_done, .lu2_fault, .lu2_park, .lu2_data, .lu2_code, .lm_safe,
         .lm_done, .lm_data, .su2_v, .su2_ready, .su2_older, .su2_safe, .su2_data({32'd0, su2_data}), .su2_done,
         .su2_fault, .su2_info, .su2_code, .st_go, .st_adv, .st_a, .idle, .c2_v, .c2_a, .d_la, .d_hit, .d_data, .s_state,
@@ -204,7 +240,7 @@ module k6_core
         .m_hit(i_mhit), .m_sect(i_sect), .m_inv(i_inv), .m_put(i_put), .m_data(fill), .m_pre, .clear(i_clear));
     k6_mem mem (.clk, .rst_n, .cd, .wp, .pse, .ci, .cr3(cr3[31:12]), .cr3_pcd(cr3[4]), .cr3_pwt(cr3[3]), .whcr, .s_req,
         .s_a(c2_a), .s_be, .s_data, .s_pcd, .s_pwt, .s_nofill, .s_ms, .s_last, .s_state, .s_sect, .s_done, .s_wb, .s_denied, .l_req, .l_a, .l_be,
-        .l_pcd, .l_pwt, .l_ms, .l_lock, .l_flush, .l_split, .l_half, .l_v, .l_data, .fill_v, .fill_a, .c_req, .c_a, .c_pcd, .c_pwt, .c_v, .c_va, .c_busy, .w_req, .w_la,
+        .l_pcd, .l_pwt, .l_ms, .l_lock, .l_flush, .l_split, .l_half, .l_v, .l_data, .fill_v, .fill_a, .c_req, .c_a, .c_pcd, .c_pwt, .c_v, .c_va, .c_busy, .rest, .w_req, .w_la,
         .w_wr, .w_user({user, w_user}), .w_drop(tlb_flush || tlb_inv), .w_done, .w_fault, .w_code, .w_page, .w_ent, .d_lock, .d_rd, .d_a, .d_vic, .d_idx,
         .d_vl, .d_ix, .d_state, .d_sect, .d_adr, .d_line, .d_set, .d_put, .d_clear, .d_new, .fill, .i_a,
         .i_hit(i_mhit), .i_sect, .i_inv, .i_put, .i_clear, .i_pre(m_pre), .sn, .sr,

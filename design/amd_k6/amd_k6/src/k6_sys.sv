@@ -12,7 +12,17 @@ module k6_sys
     input  logic             we,
     input  logic [5:0]       typ,
     input  logic [31:0]      wdata,
+    input  logic [31:0]      ipc,               // of the instruction that writes
+    input  logic             a32, d32,          // its sizes
     input  logic             retired,           // an x86 instruction is complete
+    // Events and debugging
+    input  logic             init,              // INIT was taken
+    input  logic             smm,
+    input  logic [31:0]      evt, trap,
+    output logic             evt_we, efl_sti, efl_iret, efl_enter,
+    output logic             intf, tf, rf, de,
+    output logic [3:0][31:0] dr,                // DR0 to DR3, DR7
+    output logic [31:0]      dr7,
     // A fault: the handler finds its kind in SR_FID
     input  logic             exc_v,
     input  logic [31:0]      exc_pc, exc_info,
@@ -43,6 +53,12 @@ module k6_sys
     logic [63:0] tsc;
     logic [31:0] tsc_hi;
     logic [7:0]  tr12;
+    logic        wcde;                          // WHCR bit 8, without effect
+    logic [63:0] mcar;
+    logic [4:0]  mctr;
+    logic [31:0] smbase, dr6, io_ip;
+    logic [31:0] io;                            // trap dword, and 8: 32-bit addresses, 7:4 size
+    logic        pages;                         // unit of the limit that the state map brings back
 
     localparam logic [31:0] EFL_BITS = 32'h003f_7700;   // VM RF, ID VIP VIF AC, NT IOPL, DF IF TF
 
@@ -64,19 +80,48 @@ module k6_sys
     assign pm   = cr0[0] && !efl[17];
     assign vm   = cr0[0] && efl[17];
     assign df   = efl[10];
+    assign {rf, intf, tf} = {efl[16], efl[9:8]};
+    assign de   = cr4[3];
+    logic wr;
+    assign wr        = we && typ[5:1] == R_WRSR[5:1];
+    assign evt_we    = wr && num == SR_EVT;
+    assign efl_sti   = wr && num == SR_EFLS && wdata[9] && !intf;
+    assign efl_iret  = wr && num == SR_EFLI;
+    assign efl_enter = wr && num == SR_EFLE;
 
-    // ---- Indexed: 0 to 7 debug registers; 2xh base, 3xh limit, 4xh attributes, 5xh access byte of a segment; 10h WHCR, 11h TR12 ----
-    logic [7:0][31:0] dr;
+    // ---- Indexed ----
+    // 0 to 7: debug registers. 2xh base, 3xh limit, 4xh attributes, 5xh access byte of a segment, 6xh and 7xh attributes and
+    // limit as in the state map of SMM; 80h, 81h: descriptor of the LDT
+    // 10h WHCR, 11h TR12, 12h, 13h MCAR, 14h MCTR, 15h base of SMM, 16h, 17h I/O trap dword and EIP, 18h bits for DR6
     logic [31:0]      data;
     seg_t             is;
+    logic             big20, ldt_g;
+    logic [19:0]      lim20, ldt_l;
+    assign ldt_g = ldt.limit[31:20] != 12'd0;
+    assign ldt_l = ldt_g ? ldt.limit[31:12] : ldt.limit[19:0];
     always_comb begin
         is = idx[3:0] == 4'd8 ? ldt : d[idx[2:0]];
-        case (idx[6:4])
-            3'd0: data = dr[idx[2:0]];
-            3'd1: data = {24'd0, idx[0] ? tr12 : whcr};
-            3'd2: data = is.base;
-            3'd3: data = is.limit;
-            3'd5: data = {24'd0, acc[idx[3:0]]};
+        big20 = is.limit[31:20] != 12'd0;
+        lim20 = big20 ? is.limit[31:12] : is.limit[19:0];
+        case (idx[7:4])
+            4'd0: data = !idx[2] ? dr[idx[1:0]] : idx[0] ? dr7 : dr6;
+            4'd1: case (idx[3:0])
+                4'd0: data = {23'd0, wcde, whcr};
+                4'd1: data = {24'd0, tr12};
+                4'd2: data = mcar[31:0];
+                4'd3: data = mcar[63:32];
+                4'd4: data = {27'd0, mctr};
+                4'd5: data = smbase;
+                4'd6: data = io;
+                4'd7: data = io_ip;
+                default: data = trap;
+            endcase
+            4'd2: data = is.base;
+            4'd3: data = is.limit;
+            4'd5: data = {24'd0, acc[idx[3:0]]};
+            4'd6: data = {20'd0, big20, is.big, 2'b00, acc[idx[3:0]]};
+            4'd7: data = {12'd0, lim20};
+            4'd8: data = idx[0] ? {ldt.base[31:24], ldt_g, ldt.big, 2'b00, ldt_l[19:16], acc[8], ldt.base[23:16]} : {ldt.base[15:0], ldt_l[15:0]};
             default: data = {27'd0, is.v, is.r, is.w, is.down, is.big};
         endcase
     end
@@ -90,6 +135,7 @@ module k6_sys
             SR_IDTL:  rdata = {16'd0, idtl};
             SR_CR0:   rdata = cr0;
             SR_EFL:   rdata = efl;
+            SR_EVT:   rdata = evt;
             SR_FPC:   rdata = fpc;
             SR_CR2:   rdata = cr2;
             SR_CR3:   rdata = cr3;
@@ -109,6 +155,12 @@ module k6_sys
         return g ? {l, 12'hfff} : {12'd0, l};
     endfunction
 
+    // Present, readable, writable, expand down
+    // Code may be read with type bit 1, and never written; system segments are for the processor alone
+    function automatic logic [3:0] rights(logic [7:0] a);
+        return {a[7], !a[4] || !a[3] || a[1], !a[4] || (!a[3] && a[1]), a[4] && !a[3] && a[2]};
+    endfunction
+
     always_ff @(posedge clk) begin
         tsc       <= tsc + 64'd1;
         if (num == SR_TSCL) tsc_hi <= tsc[63:32];
@@ -119,7 +171,7 @@ module k6_sys
             rf_new <= 1'b0;
             if (!rf_new) efl[16] <= 1'b0;
         end
-        if (we && typ[5:1] == R_WRSR[5:1]) unique case (num) inside
+        if (wr) unique case (num) inside
             [5'd0:5'd8]: sel[num[3:0]] <= wdata[15:0];
             SR_GDTB: gdtb <= wdata;
             SR_GDTL: gdtl <= wdata[15:0];
@@ -129,7 +181,7 @@ module k6_sys
                 cr0       <= {wdata[31:29], 10'd0, wdata[18], 1'b0, wdata[16], 10'd0, wdata[5], 1'b1, wdata[3:0]};
                 tlb_flush <= wdata[31] != cr0[31] || wdata[0] != cr0[0];
             end
-            SR_EFL: begin
+            SR_EFL, SR_EFLS, SR_EFLI, SR_EFLE: begin
                 efl    <= wdata & EFL_BITS;
                 rf_new <= wdata[16];
             end
@@ -160,11 +212,46 @@ module k6_sys
                 f_wb  <= wdata[0];
             end
             SR_IDX: idx <= wdata;
-            SR_DATA: case (idx[6:4])
-                3'd0: dr[idx[2:0]] <= wdata;
-                3'd1: if (idx[0]) tr12 <= wdata[7:0]; else whcr <= wdata[7:0];
-                3'd2: if (idx[3]) ldt.base <= wdata; else d[idx[2:0]].base <= wdata;
-                3'd3: if (idx[3]) ldt.limit <= wdata; else d[idx[2:0]].limit <= wdata;
+            SR_EVT: begin
+                if (wdata[EV_IO]) begin
+                    io    <= {wdata[31:16], 7'd0, a32, 1'b0, !wdata[4] && d32, !wdata[4] && !d32, wdata[4], wdata[3:0]};
+                    io_ip <= ipc;
+                end else if (wdata[EV_ENV]) begin       // DS table 33
+                    for (int i = 0; i < 6; i++) begin
+                        sel[i] <= i == int'(CS) ? smbase[19:4] : 16'd0;
+                        d[i]   <= '{i == int'(CS) ? smbase : 32'd0, 32'hffff_ffff, 1'b1, 1'b1, 1'b1, 1'b0, 1'b0};
+                        acc[i] <= 8'h93;
+                    end
+                    {cr0[31], cr0[3:2], cr0[0]} <= '0;
+                    cr4       <= '0;
+                    dr7       <= 32'h0000_0400;
+                    efl       <= '0;
+                    cpl       <= 2'd0;
+                    tlb_flush <= 1'b1;
+                end
+            end
+            SR_DATA: case (idx[7:4])
+                4'd0: if (!idx[2]) dr[idx[1:0]] <= wdata;
+                    else if (idx[0]) dr7 <= wdata & 32'hffff_23ff | 32'h0000_0400;
+                    else dr6 <= wdata & 32'h0000_e00f | 32'hffff_0ff0;
+                4'd1: case (idx[3:0])
+                    4'd0: {wcde, whcr} <= wdata[8:0];
+                    4'd1: tr12 <= wdata[7:0] & 8'h08;
+                    4'd2: mcar[31:0] <= wdata;
+                    4'd3: mcar[63:32] <= wdata;
+                    4'd4: mctr <= wdata[4:0];
+                    4'd5: smbase <= wdata;
+                    default: ;
+                endcase
+                // Attributes from the state map, then the limit
+                4'd6: begin
+                    acc[idx[3:0]] <= wdata[7:0];
+                    pages <= wdata[11];
+                    {d[idx[2:0]].v, d[idx[2:0]].r, d[idx[2:0]].w, d[idx[2:0]].down, d[idx[2:0]].big} <= {rights(wdata[7:0]), wdata[10]};
+                end
+                4'd7: d[idx[2:0]].limit <= scale(wdata[19:0], pages);
+                4'd2: if (idx[3]) ldt.base <= wdata; else d[idx[2:0]].base <= wdata;
+                4'd3: if (idx[3]) ldt.limit <= wdata; else d[idx[2:0]].limit <= wdata;
                 default: if (idx[3]) {ldt.v, ldt.r, ldt.w, ldt.down, ldt.big} <= wdata[4:0];
                     else {d[idx[2:0]].v, d[idx[2:0]].r, d[idx[2:0]].w, d[idx[2:0]].down, d[idx[2:0]].big} <= wdata[4:0];
             endcase
@@ -196,13 +283,9 @@ module k6_sys
             s       = num[3] ? ldt : d[num[2:0]];
             s.base[31:16] = {wdata[31:24], wdata[7:0]};
             s.limit = scale({wdata[19:16], s.limit[15:0]}, wdata[23]);
-            s.v     = wdata[15];
+            {s.v, s.r, s.w, s.down} = rights(wdata[15:8]);
             acc[num[3:0]] <= wdata[15:8];
             s.big   = wdata[22];
-            // Code may be read with type bit 1, and never written; system segments are for the processor alone
-            s.r     = !wdata[12] || !wdata[11] || wdata[9];
-            s.w     = !wdata[12] || (!wdata[11] && wdata[9]);
-            s.down  = wdata[12] && !wdata[11] && wdata[10];
             if (num[3]) ldt <= s;
             else d[num[2:0]] <= s;
         end
@@ -228,7 +311,7 @@ module k6_sys
                 default: fid <= 17'h2d;
             endcase
         end
-        if (!rst_n) begin
+        if (!rst_n || init) begin
             // DS table 26
             sel    <= '0;
             sel[1] <= 16'hf000;
@@ -236,18 +319,22 @@ module k6_sys
             d[1].base <= 32'hffff_0000;
             acc    <= {8'h82, 8'h8b, {7{8'h93}}};
             ldt    <= {32'd0, 32'hffff, 5'b11100};
-            cr0    <= 32'h6000_0010;
+            cr0    <= {1'b0, rst_n ? cr0[30:29] : 2'b11, 29'h0000_0010};    // INIT keeps CD and NW
             {cr2, cr3, cr4, efl} <= '0;
             rf_new <= 1'b0;
             {gdtb, idtb} <= '0;
             {gdtl, idtl} <= '1;
             cpl    <= 2'd0;
-            tsc    <= '0;
-            whcr   <= '0;
-            tr12   <= '0;
             dr     <= '0;
-            dr[7]  <= 32'h0000_0400;
-            dr[6]  <= 32'hffff_0ff0;
+            dr7    <= 32'h0000_0400;
+            dr6    <= 32'hffff_0ff0;
+            tlb_flush <= 1'b1;
+        end
+        if (!rst_n) begin
+            tsc    <= '0;
+            {wcde, whcr, tr12} <= '0;
+            {mcar, mctr} <= '0;
+            smbase <= 32'h0003_0000;
             f_req  <= 1'b0;
         end
     end

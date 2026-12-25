@@ -10,6 +10,9 @@ module tb_core
     input  logic [5:0][31:0]  sel,
     input  logic              cs_d, ss_b, single, stop,
     input  logic              real_mode,
+    input  logic [31:0]       smbase, dr7,
+    input  logic [3:0][31:0]  dr,
+    input  logic [7:0]        cr4,               // besides PSE
     output logic              booted,
     input  logic [31:0]       efl, idtb, idtl,
     input  logic              start,
@@ -18,7 +21,8 @@ module tb_core
     // Pins
     input  logic              reset,
     input  logic [2:0]        bf,
-    input  logic              a20m_n,
+    input  logic              a20m_n, flush_n, smi_n, nmi, init, intr, stpclk_n, ignne_n,
+    output logic              smiact_n, smm,
     output logic              ads_n,
     output logic [28:0]       a_o,
     output logic              ap_o,
@@ -68,109 +72,102 @@ module tb_core
     output logic [19:0]       code_page,
     output logic [22:0]       ev
 );
-    preq_t   preq;
-    prsp_t   prsp;
-    snoop_t  sn;
-    sreply_t sr;
-    logic    rst_n, p_v, p_ready, ordered, a20m;
+    logic    rst_n, ordered;
     stat_t  f;
     logic   idle;
     assign flags = f;
 
     // A program starts when the microcode of RESET has told where faults go
-    always_ff @(posedge clk) booted <= rst_n && (booted || dut.hset[0]);
+    always_ff @(posedge clk) booted <= rst_n && (booted || chip.core.hset[0]);
 
-    k6_core dut (.clk, .rst_n, .single, .stop, .start(start && booted), .start_pc, .taken, .a20m, .p_v, .preq, .p_ready,
-        .prsp, .sn, .sr, .ordered, .commit, .exc_v, .restart, .kill, .commit_n, .commit_ipc, .exc_pc, .exc_info, .exc_code,
-        .ipc, .flags(f), .idle);
-    k6_biu biu (.p(preq), .r(prsp), .cd(dut.cd), .*);
-    assign f_done     = dut.f_done;
+    k6_chip chip (.start(start && booted), .flags(f), .ferr_n(), .drive_hi(), .float_all(), .*);
+    assign ordered = chip.ordered;
+    assign smm     = chip.core.smm;
+    assign f_done     = chip.core.f_done;
     assign fault      = exc_code[5:3] == F_OP && exc_info[7];
-    assign fault_a    = dut.fault_a;
-    assign fault_code = dut.fault_code;
-    assign now_efl    = dut.sys.efl;
-    assign hlt_v      = dut.u_start && !dut.v_two && dut.v_op == 8'hf4;
+    assign fault_a    = chip.core.fault_a;
+    assign fault_code = chip.core.fault_code;
+    assign now_efl    = chip.core.sys.efl;
+    assign hlt_v      = chip.core.u_start && !chip.core.v_two && chip.core.v_op == 8'hf4;
     // HLT at level 0 goes on to SYNC, which waits until all before it is done
     logic in_hlt;
-    assign hlt        = in_hlt && dut.sr_we && dut.sr_num == SR_SYNC;
+    assign hlt        = in_hlt && chip.core.sr_we && chip.core.sr_num == SR_SYNC;
     always_ff @(posedge clk)
-        if (!rst_n || start || dut.restart) in_hlt <= 1'b0;
-        else if (dut.u_start) in_hlt <= hlt_v;
-    // verilator lint_off PINCONNECTEMPTY
-    k6_pins pins (.flush_n(1'b1), .smi_n(1'b1), .nmi(1'b0), .init(1'b0), .intr(1'b0), .stpclk_n(1'b1), .ignne_n(1'b1),
-        .nmi_ack(1'b0), .init_ack(1'b0), .flush_ack(1'b0), .smi_ack(1'b0), .a20m_q(a20m), .drive_hi(), .float_all(),
-        .nmi_q(), .init_q(), .flush_q(), .smi_q(), .intr_q(), .stpclk_q(), .ignne_q(), .*);
-
+        if (!rst_n || start || chip.core.restart) in_hlt <= 1'b0;
+        else if (chip.core.u_start) in_hlt <= hlt_v;
     always_comb begin
-        busy = !idle || dut.u_busy;
-        for (int i = 0; i < 6; i++) now_sel[i] = {16'd0, dut.sys.sel[i]};
-        for (int r = 0; r < 6; r++) busy |= dut.exec.sched.q[r].v;
-        for (int i = 0; i < 8; i++) regs[i] = dut.exec.regs.r[i];
-        from4 = dut.exec.sched.from4;
+        busy = !idle || chip.core.u_busy;
+        for (int i = 0; i < 6; i++) now_sel[i] = {16'd0, chip.core.sys.sel[i]};
+        for (int r = 0; r < 6; r++) busy |= chip.core.exec.sched.q[r].v;
+        for (int i = 0; i < 8; i++) regs[i] = chip.core.exec.regs.r[i];
+        from4 = chip.core.exec.sched.from4;
         // The memory control writes a line into one cache: the other must not have it
-        both   = (dut.d_put && dut.i_mhit) || (dut.i_put && dut.d_state != INV);
+        both   = (chip.core.d_put && chip.core.i_mhit) || (chip.core.i_put && chip.core.d_state != INV);
         look_d = INV;
         look_i = 1'b0;
         for (int w = 0; w < 2; w++) begin
-            if (dut.dcache.tag[w][look[13:6]] == look[31:14] && dut.dcache.st[w][look[13:6]][look[5]] != INV)
-                look_d = dut.dcache.st[w][look[13:6]][look[5]];
-            if (dut.icache.tag[w][look[13:6]] == look[31:14] && dut.icache.v[w][look[13:6]][look[5]]) look_i = 1'b1;
+            if (chip.core.dcache.tag[w][look[13:6]] == look[31:14] && chip.core.dcache.st[w][look[13:6]][look[5]] != INV)
+                look_d = chip.core.dcache.st[w][look[13:6]][look[5]];
+            if (chip.core.icache.tag[w][look[13:6]] == look[31:14] && chip.core.icache.v[w][look[13:6]][look[5]]) look_i = 1'b1;
         end
-        u_lu = dut.lu2_v && dut.lu2_done;
-        u_su = dut.su2_v && dut.su2_done;
-        u_lm = dut.lm_done;
-        writing = dut.mem.st == dut.mem.WBACK;
-        for (int i = 0; i < 3; i++) writing |= biu.v[i] && biu.c[i].wr;
-        mem_idle = dut.mem.st == dut.mem.IDLE;
-        code_a    = dut.mem.st == dut.mem.UPDATE && dut.mem.who;
-        code_page = dut.mem.la;
+        u_lu = chip.core.lu2_v && chip.core.lu2_done;
+        u_su = chip.core.su2_v && chip.core.su2_done;
+        u_lm = chip.core.lm_done;
+        writing = chip.core.mem.st == chip.core.mem.WBACK;
+        for (int i = 0; i < 3; i++) writing |= chip.biu.v[i] && chip.biu.c[i].wr;
+        mem_idle = chip.core.mem.st == chip.core.mem.IDLE;
+        code_a    = chip.core.mem.st == chip.core.mem.UPDATE && chip.core.mem.who;
+        code_page = chip.core.mem.la;
         ev = '0;
-        ev[0]  = dut.lu2_v && dut.lu2_done && !dut.lu2_fault && dut.lsu.mv && dut.lsu.mpark; // hit under miss
-        ev[1]  = dut.lu2_park;
-        ev[2]  = dut.lu2_v && dut.lu2_done && dut.lsu.any;                    // forwarded
-        ev[3]  = dut.lu2_v && dut.lsu.any && !dut.lsu.all;                    // waits for a store
-        ev[4]  = dut.lu2_v && dut.lu2_done && dut.lsu.lcross;
-        ev[5]  = dut.su2_v && dut.su2_done && dut.lsu.scross;
-        ev[6]  = dut.exec.sched.smc && dut.kill;
-        ev[7]  = dut.dec_smc && dut.st_go;
-        ev[8]  = dut.mem.st == dut.mem.EVICT && dut.d_vic && dut.d_set;       // a modified line is replaced
-        ev[9]  = dut.mem.job == dut.mem.J_ALLOC && dut.d_put;
-        ev[10] = dut.mem.job == dut.mem.J_CODE && dut.mem.st == dut.mem.EVICT && dut.mem.second;
-        ev[11] = dut.mem.st == dut.mem.UPDATE;
-        ev[12] = dut.mem.job == dut.mem.J_WALK && dut.mem.st == dut.mem.FLUSH && dut.d_state == MOD;
-        ev[13] = dut.mem.job == dut.mem.J_CODE && dut.mem.st == dut.mem.FLUSH && dut.d_state == MOD;
-        ev[14] = dut.i_inv && dut.i_mhit;
-        ev[16] = sn.v && dut.mem.coming[sn.a[0]];                             // inquiry for a line that is being filled
-        ev[17] = dut.mem.st == dut.mem.EVICT && dut.mem.gone[dut.mem.a[2]];   // which is then not kept
-        ev[18] = sn.v && dut.mem.w_hit;                                       // for a line between cache and bus unit
-        ev[19] = sn.v && biu.mine != 2'b00;                                   // for a line in the bus unit
-        ev[20] = dut.mem.asked && biu.st == biu.PIPE_A;                       // second code line overlaps the first
-        ev[21] = !ordered && dut.c2_v && (dut.s_state == EXC || dut.s_state == MOD);   // a store waits for the bus
-        ev[22] = sn.v && sr.hitm;
-        ev[15] = dut.fetch.hh && dut.fetch.load != 5'd0;
+        ev[0]  = chip.core.lu2_v && chip.core.lu2_done && !chip.core.lu2_fault && chip.core.lsu.mv && chip.core.lsu.mpark; // hit under miss
+        ev[1]  = chip.core.lu2_park;
+        ev[2]  = chip.core.lu2_v && chip.core.lu2_done && chip.core.lsu.any;                    // forwarded
+        ev[3]  = chip.core.lu2_v && chip.core.lsu.any && !chip.core.lsu.all;                    // waits for a store
+        ev[4]  = chip.core.lu2_v && chip.core.lu2_done && chip.core.lsu.lcross;
+        ev[5]  = chip.core.su2_v && chip.core.su2_done && chip.core.lsu.scross;
+        ev[6]  = chip.core.exec.sched.smc && chip.core.kill;
+        ev[7]  = chip.core.dec_smc && chip.core.st_go;
+        ev[8]  = chip.core.mem.st == chip.core.mem.EVICT && chip.core.d_vic && chip.core.d_set;       // a modified line is replaced
+        ev[9]  = chip.core.mem.job == chip.core.mem.J_ALLOC && chip.core.d_put;
+        ev[10] = chip.core.mem.job == chip.core.mem.J_CODE && chip.core.mem.st == chip.core.mem.EVICT && chip.core.mem.second;
+        ev[11] = chip.core.mem.st == chip.core.mem.UPDATE;
+        ev[12] = chip.core.mem.job == chip.core.mem.J_WALK && chip.core.mem.st == chip.core.mem.FLUSH && chip.core.d_state == MOD;
+        ev[13] = chip.core.mem.job == chip.core.mem.J_CODE && chip.core.mem.st == chip.core.mem.FLUSH && chip.core.d_state == MOD;
+        ev[14] = chip.core.i_inv && chip.core.i_mhit;
+        ev[16] = chip.sn.v && chip.core.mem.coming[chip.sn.a[0]];                             // inquiry for a line that is being filled
+        ev[17] = chip.core.mem.st == chip.core.mem.EVICT && chip.core.mem.gone[chip.core.mem.a[2]];   // which is then not kept
+        ev[18] = chip.sn.v && chip.core.mem.w_hit;                                       // for a line between cache and bus unit
+        ev[19] = chip.sn.v && chip.biu.mine != 2'b00;                                   // for a line in the bus unit
+        ev[20] = chip.core.mem.asked && chip.biu.st == chip.biu.PIPE_A;                       // second code line overlaps the first
+        ev[21] = !ordered && chip.core.c2_v && (chip.core.s_state == EXC || chip.core.s_state == MOD);   // a store waits for the bus
+        ev[22] = chip.sn.v && chip.sr.hitm;
+        ev[15] = chip.core.fetch.hh && chip.core.fetch.load != 5'd0;
     end
     always_ff @(posedge clk) if (set) begin
-        for (int i = 0; i < 8; i++) dut.exec.regs.r[i] <= set_regs[i];
-        dut.exec.sched.flags <= set_flags;
+        for (int i = 0; i < 8; i++) chip.core.exec.regs.r[i] <= set_regs[i];
+        chip.core.exec.sched.flags <= set_flags;
     end else if (f_req && !f_done) begin
-        dut.sys.f_req <= 1'b1;
-        dut.sys.f_wb  <= f_wb;
+        chip.core.sys.f_req <= 1'b1;
+        chip.core.sys.f_wb  <= f_wb;
     end
     // The special registers change between the clock edges, so that fetching starts with them
     always @(negedge clk) if (set && booted) begin
         for (int i = 0; i < 8; i++)
-            dut.sys.d[i] = '{i < 6 ? base[i] : 32'd0, real_mode ? 32'hffff : 32'hffff_ffff, 1'b1, 1'b1, 1'b1, 1'b0,
+            chip.core.sys.d[i] = '{i < 6 ? base[i] : 32'd0, real_mode ? 32'hffff : 32'hffff_ffff, 1'b1, 1'b1, 1'b1, 1'b0,
                               i == 1 ? cs_d : i == 2 ? ss_b : 1'b0};
-        for (int i = 0; i < 6; i++) dut.sys.sel[i] = sel[i][15:0];
-        dut.sys.cr0  = {pg, cd, nw, 12'd0, wp, 11'd0, 4'b1000, !real_mode};
-        dut.sys.cr4  = {27'd0, pse, 4'd0};
-        dut.sys.cr3  = cr3;
-        dut.sys.efl  = efl;
-        dut.sys.idtb = idtb;
-        dut.sys.idtl = idtl[15:0];
-        dut.sys.cpl  = {2{user}};
-        dut.sys.whcr = whcr;
-        dut.sys.tr12 = {4'd0, ci, 3'd0};
-        if (tlb_flush) dut.sys.tlb_flush = 1'b1;
+        for (int i = 0; i < 6; i++) chip.core.sys.sel[i] = sel[i][15:0];
+        chip.core.sys.cr0  = {pg, cd, nw, 12'd0, wp, 11'd0, 4'b1000, !real_mode};
+        chip.core.sys.cr4  = {27'd0, pse, 4'd0} | 32'(cr4);
+        chip.core.sys.smbase = smbase;
+        chip.core.sys.dr   = dr;
+        chip.core.sys.dr7  = dr7 | 32'h400;
+        chip.core.sys.cr3  = cr3;
+        chip.core.sys.efl  = efl;
+        chip.core.sys.idtb = idtb;
+        chip.core.sys.idtl = idtl[15:0];
+        chip.core.sys.cpl  = {2{user}};
+        chip.core.sys.whcr = whcr;
+        chip.core.sys.tr12 = {4'd0, ci, 3'd0};
+        if (tlb_flush) chip.core.sys.tlb_flush = 1'b1;
     end
 endmodule

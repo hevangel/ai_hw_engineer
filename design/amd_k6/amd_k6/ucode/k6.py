@@ -10,9 +10,11 @@ An instruction may write its registers only when it cannot fault any more.
 """
 import sys
 from asm import *
+import events
 import protected
 
 r = Rom()
+r.kinds = events.KINDS
 SHIFTS = [RLD, RRD, SLC, SRC, SLL, SRL, SLL, SRA]
 IO, CYCLE = 0x10000000, 0x20000000              # in segment MS
 IF, TF, DF, NT, RF, VM, AC = 0x200, 0x100, 0x400, 0x4000, 0x10000, 0x20000, 0x40000
@@ -445,7 +447,7 @@ for op, on in ((0xFA, 0), (0xFB, 1)):                               # CLI, STI
     r.rdsr(T8, EFL)
     r.li(T3, IF if on else ~IF)
     r.reg(MOV if on else AND, T8, T8, T3, 4)
-    r.wrsr(EFL, T8)
+    r.wrsr(EFLS if on else EFL, T8)
     r.end()
 r.routine(0x9B)                                                     # WAIT: until there are x87 errors, nothing
 r.end()
@@ -473,6 +475,8 @@ for op, two, n in ((0x07, 0, ES), (0x17, 0, SS), (0x1F, 0, DS), (0xA1, 1, FS), (
     r.k(T5, 2, 4, scaled=True)
     r.add(SP, SP, T5, S)
     r.reg(WRDR, T0, T0, T8, 2, ext=n)
+    if n == SS:
+        r.wrsr(EVT, const(1 << EV_SS))
     r.end()
 for wide in (0, 1):
     d = 4 if wide else 2
@@ -534,7 +538,7 @@ push(T8)
 r.end()
 
 
-def set_flags(new, mask, old=T9):
+def set_flags(new, mask, old=T9, to=EFL):
     """The system flags in `mask` and all arithmetic flags from `new`."""
     r.li(T3, mask)
     r.li(T4, ~mask)
@@ -543,7 +547,7 @@ def set_flags(new, mask, old=T9):
     r.and_(T10, new, T3, 4)
     r.or_(old, old, T10, 4)
     r.wrflg(new, ALL)
-    r.wrsr(EFL, old)
+    r.wrsr(to, old)
 
 
 for wide in (0, 1):
@@ -609,10 +613,14 @@ r.end()
 for n in (ES, SS, DS, FS, GS):
     r.routine(0x8E, mem=0, ext=n, pm=0)
     r.reg(WRDR, T0, T0, RM, 2, ext=n)
+    if n == SS:
+        r.wrsr(EVT, const(1 << EV_SS))
     r.end()
     r.routine(0x8E, mem=1, ext=n, pm=0)
     r.ld(T8, OS, T6, sz=2)
     r.reg(WRDR, T0, T0, T8, 2, ext=n)
+    if n == SS:
+        r.wrsr(EVT, const(1 << EV_SS))
     r.end()
 for n in range(6):
     r.routine(0x8C, mem=1, ext=n)
@@ -682,7 +690,7 @@ for wide in (0, 1):
     r.ld(T11, SS, SP, 2 * d)
     r.cia(T5)
     r.mov(T12, T5, 4)
-    set_flags(T11, 0x257700 if wide else 0x7700)
+    set_flags(T11, 0x257700 if wide else 0x7700, to=EFLI)
     r.add(SP, SP, const(3 * d), S)
     r.reg(WRDR, T0, T0, T8, 2, ext=CS)
     r.wrip(T12)
@@ -741,7 +749,7 @@ r.cia(T3, 4)
 r.li(T4, ~(IF | TF | RF | AC))
 r.and_(T9, T9, T4, 4)
 r.add(SP, SP, const(-6), S)
-r.wrsr(EFL, T9)
+r.wrsr(EFLE, T9)
 r.reg(WRDR, T0, T0, T8, 2, ext=CS)
 r.wrip(T3, 4)
 r.end()
@@ -756,34 +764,34 @@ r.br(ZERO ^ 1, "double_pm")
 r.handler("shutdown", alternate=True)
 r.k(T3, 8)
 r.jmp("interrupt_real")
-r.label("shutdown")
-r.li(T3, CYCLE)
-r.st(T0, MS, T3, 0, sz=1)
-r.wrsr(SYNC, T0)
-r.label("shut")
-r.jmp("shut")
 
 # ---- I/O -----------------------------------------------------------------------------------------
 
 
-def port(imm):
-    """T3: address of the port in MS"""
+def port(imm, info=None):
+    """T3: address of the port in MS; T4: what an SMI# at the end of the instruction has to know"""
     r.li(T4, IO)
     r.zext(T3, T2 if imm else DX, not imm)
     r.or_(T3, T3, T4, 4)
+    if info is not None:
+        r.reg(SLL, T4, T3, const(16), 4)
+        r.k(T5, 1 << EV_IO | 2 | info)
+        r.or_(T4, T4, T5, 4)
 
 
 for i in (0, 1):
     for op, sz in sizes(0xE4 + 8 * i):
         r.routine(op, pm=0)
-        port(not i)
+        port(not i, 1 | 16 * (sz == 1))
         r.ld(T8, MS, T3, sz=sz)
         r.mov(AX, T8, sz)
+        r.wrsr(EVT, T4)                                             # nothing starts behind it: ASSUMPTION A83
         r.end()
         r.routine(op + 2, pm=0)
-        port(not i)
+        port(not i, 16 * (sz == 1))
         r.st(AX, MS, T3, sz=sz)
         r.wrsr(SYNC, T0)                                            # OUT ends when its cycle has ended
+        r.wrsr(EVT, T4)
         r.end()
 
 # ---- String instructions -------------------------------------------------------------------------
@@ -796,22 +804,26 @@ def string(op, sz, body, reps, start=None, compare=False, sync=False):
     if 0 in reps:
         r.routine(op, rep=0, **key)
         if start:
-            start()
+            start(sz, op, 0)
         body(sz)
         if sync:
             r.wrsr(SYNC, T0)
+        if start:
+            r.wrsr(EVT, T4)
         r.end()
     for rep in (1, 2):
         name = "rep%d_%02x" % (rep, op)
         r.routine(op, rep=rep, **key)
         if start:
-            start()
+            start(sz, op, 8)
         r.and_(T0, CX, CX, A, E)
         r.br(ZERO, "string_done")
         r.label(name)
         body(sz)
         if sync:
             r.wrsr(SYNC, T0)
+        if start:
+            r.wrsr(EVT, T4)
         r.sub(CX, CX, const(1), A, E)
         if compare:
             # The prefix F3h goes on while they are equal, F2h while they are not
@@ -879,8 +891,8 @@ def outs(sz):
     step(SI)
 
 
-def port_dx():
-    port(False)
+def port_dx(sz, op, rep):
+    port(False, rep | 4 | (op < 0x6E) | 16 * (sz == 1))
 
 
 for op, body, reps, start, compare in (
@@ -893,16 +905,7 @@ for op, body, reps, start, compare in (
 protected.build(r, port, set_flags)
 
 # ---- System --------------------------------------------------------------------------------------
-r.routine(0xF4)                                                     # HLT
-privileged()
-r.wrsr(SYNC, T0)
-r.li(T3, CYCLE)
-r.st(T0, MS, T3, 2, sz=1)
-r.wrsr(SYNC, T0)
-r.and_(T0, T3, T3, 4, E)                                            # not zero: only an interrupt counts
-r.label("halt")
-r.br(STOPPED - 1, "halt", likely=True)
-r.end()
+events.build(r, privileged)
 r.routine(0x06, 1)                                                  # CLTS
 privileged()
 r.rdsr(T8, CR0)

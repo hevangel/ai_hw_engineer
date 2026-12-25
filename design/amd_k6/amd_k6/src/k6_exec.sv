@@ -48,7 +48,12 @@ module k6_exec
     input  logic [14:0] st_addr,
     input  logic [31:0] dec_ipc,
     output logic [5:0]  exc_code,
-    output stat_t       flags
+    output stat_t       flags,
+    input  logic [1:0][3:0] met,
+    output logic [3:0]  commit_met,
+    output logic        none_left,
+    output logic [31:0] sr_ipc,
+    output logic        sr_a32, sr_d32
 );
     logic [8:0][4:0]  ra;
     logic [8:0][31:0] rd;

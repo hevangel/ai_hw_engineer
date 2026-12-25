@@ -20,6 +20,7 @@ module k6_lsu
     input  logic               lu1_go, su1_go,
     input  logic [37:0]        lu1_op, su1_op,
     input  logic [31:0]        lu1_ea, su1_ea,
+    output acc_t [1:0]         acc,            // for breakpoints
     // Stage 2 of the load unit
     input  logic               lu2_v, lu2_wait, lu2_safe,
     input  logic [2:0]         lu2_skip,
@@ -89,8 +90,8 @@ module k6_lsu
         endcase
         return m << off;
     endfunction
-    function automatic logic allowed(tlbe_t t, logic wr, logic u);
-        return (!u || t.u) && (!wr || (t.d && (t.w || (!u && !wp))));
+    function automatic logic allowed(tlbe_t t, logic store, logic u);
+        return (!u || t.u) && (!store || (t.d && (t.w || (!u && !wp))));
     endfunction
     // Kind of a fault of an access at `a`, before translation
     function automatic logic writes(logic [3:0] t);
@@ -104,13 +105,13 @@ module k6_lsu
         return s == TS && hi ? 4'd9 : s;
     endfunction
     // ASSUMPTION: with a limit of 4 Gbytes an operand may wrap around
-    function automatic chk_t check(seg_t s, logic [3:0] n, logic [31:0] a, logic [1:0] sz, logic rd, wr, code);
+    function automatic chk_t check(seg_t s, logic [3:0] n, logic [31:0] a, logic [1:0] sz, logic rd, store, code);
         logic [32:0] e;
         logic        in;
         e  = {1'b0, a} + (code ? 33'd0 : (33'd1 << sz) - 33'd1);
         in = s.down ? a > s.limit && e <= (s.big ? 33'h0_ffff_ffff : 33'h0_0000_ffff) :
             s.limit == 32'hffff_ffff || e <= {1'b0, s.limit};
-        check.bad  = !in || (!code && (!s.v || (rd && !s.r) || (wr && !s.w)));
+        check.bad  = !in || (!code && (!s.v || (rd && !s.r) || (store && !s.w)));
         case (n)
             SS:       check.kind = F_STK;
             HS:       check.kind = code ? F_SEG : F_STK;    // the stack of an inner level, or new code
@@ -152,6 +153,13 @@ module k6_lsu
     assign scur   = s_ok0 ? {sla[31:3] + 29'd1, 3'd0} : sla;
     assign l_new  = lu2_v && !l_ok && !lbad.bad;
     assign s_new_a = su2_v && sst && !sbad.bad && (!s_ok0 || (spage && !s_ok1));
+
+    // ASSUMPTION: breakpoints watch the segments of the program, the stack of an inner level, and I/O
+    function automatic acc_t watched(logic on, logic [3:0] n, logic [31:0] a, ofs, logic [1:0] sz);
+        return n == MS ? '{on && ofs[31:28] == 4'd1, 1'b1, {16'd0, ofs[15:0]}, sz} : '{on && n <= HS, 1'b0, a, sz};
+    endfunction
+    assign acc[0] = watched(lu1_go && lu1_op[35:32] != M_CDAF, lseg, ll, lofs, lu1_op[23:22]);
+    assign acc[1] = watched(su1_go && !(su1_op[35:32] inside {M_LEA, M_CDA, M_CIA, M_TIA}), sseg, sl, sofs, su1_op[23:22]);
 
     logic [1:0][19:0] tla;
     tlbe_t [1:0]      now;

@@ -43,6 +43,7 @@ module k6_sched
     output logic             lu2_wait,            // an older store has no address yet
     output logic [2:0]       lu2_skip,            // so many of the last queued stores are younger
     output logic             su2_older,           // the store in stage 2 is older than the load there
+    input  logic [1:0][3:0]  met,         // breakpoints that the load and the store in stage 1 meet
     input  logic             lu2_done, lu2_fault,
     input  logic [31:0]      lu2_data,            // aligned to bit 0; address of a fault
     input  logic [5:0]       lu2_code, su2_code,  // kind of a fault, and its page fault error code
@@ -78,7 +79,12 @@ module k6_sched
     output logic             last,       // the last group of a microcoded instruction retires
     output logic [1:0]       hset,       // LDDHA, LDAHA retires
     output logic [11:0]      hset_a,
-    output stat_t            flags       // committed
+    output stat_t            flags,      // committed
+    output logic [3:0]       commit_met, // breakpoints that the committed accesses met
+    output logic             none_left,  // no group is here
+    // Of the instruction whose special register is written in the next clock
+    output logic [31:0]      sr_ipc,
+    output logic             sr_a32, sr_d32
 );
     localparam int N = 24;
     ent_t [N-1:0] e;
@@ -245,7 +251,7 @@ module k6_sched
                 x_stat = x_low || (i / 4 == 3 && !cc_held && (need & ~srdy[i]) == 4'd0);
                 x_sv   = sv[i];
             end
-            if (x_na) x_stat = i / 4 == 4 && clean[2'(i)] && (quiet || e[i].op[35:30] != {R_WRSR[5:1], 1'b1} || !e[i].op[29]);
+            if (x_na) x_stat = i / 4 == 4 && clean[2'(i)] && (quiet || e[i].op[35:30] != {R_WRSR[5:1], 1'b1} || e[i].op[29:28] != 2'b10);
         end
     end
     // An older operation of the group had a fault. Such an operation holds no row,
@@ -416,6 +422,7 @@ module k6_sched
     end
     always_comb begin
         flags_next = flags;
+        commit_met = 4'd0;
         written    = '0;
         from4      = !q[5].v || (commit && !kill);
         for (int i = 20; i < 24; i++) if (e[i].dbm != 3'd0) from4 = 1'b0;
@@ -434,6 +441,7 @@ module k6_sched
             wd[k]  = from4 ? e[19 - k].val : t.val;
             if (commit && take[k]) begin
                 flags_next = (flags_next & ~stat_mask(t.smod)) | (t.sval & stat_mask(t.smod));
+                commit_met |= t.met;
             end
         end
     end
@@ -550,10 +558,14 @@ module k6_sched
             if (x0[i]) n[i].state = xgo ? S_1 : xbump ? S_WAIT : S_0;
             if (y0[i]) n[i].state = ygo ? S_1 : ybump ? S_WAIT : S_0;
             if ((l0[i] && lgo0) || (s0[i] && sgo0)) n[i].state = S_1;
-            if (l1[i] && lgo1) n[i].state = S_2;
+            if (l1[i] && lgo1) begin
+                n[i].state = S_2;
+                n[i].met   = met[0];
+            end
             if (s1[i]) begin
                 if (e[i].dbm != 3'd0) n[i].val = su1_ea;
                 if (sgo1) n[i].state = S_2;
+                n[i].met = met[1];
             end
             if (l2[i] && lgo2) begin
                 if (lu2_done) n[i].state = S_DONE;
@@ -642,8 +654,14 @@ module k6_sched
         end
     end
 
+    always_comb begin
+        none_left = 1'b1;
+        for (int r = 0; r < 6; r++) if (q[r].v) none_left = 1'b0;
+    end
+
     // ---- Pipeline registers ----
     always_ff @(posedge clk) begin
+        if (xgo) {sr_ipc, sr_a32, sr_d32} <= {q[4].ipc, q[4].env.a32, q[4].env.d32};     // they start only from row 4
         if (!rst_n || kill) begin
             {x1_v, y1_v, lu1_v, lu2_v, su1_v, su2_v} <= '0;
         end else begin

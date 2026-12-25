@@ -7,6 +7,7 @@
 | DS | [20695H](https://www.ardent-tool.com/CPU/docs/AMD/K6/20695.pdf), AMD-K6 Processor Data Sheet, March 1998 |
 | OPT | [21924D](https://www.ardent-tool.com/CPU/docs/AMD/K6/21924d.pdf), Code Optimization Application Note, January 2000. It covers the whole family; "3DNow!" parts do not apply |
 | BIOS | [21329L](https://www.ardent-tool.com/CPU/docs/AMD/K6/21329l.pdf), BIOS Design Application Note, December 1999 |
+| GUIDE | 21062E, AMD K86 Family BIOS and Software Tools Developers Guide, June 1997. Priorities of events, SMM of both processors |
 | ID | [20734N](https://www.ardent-tool.com/CPU/docs/AMD/recognition/20734n.pdf), Processor Recognition, August 1999 |
 | SYS | [21086C](https://www.ardent-tool.com/CPU/docs/AMD/21086.pdf), SYSCALL and SYSRET, May 1998 |
 | PAT | [US 5,926,642](https://patents.google.com/patent/US5926642A/en), RISC86 Instruction Set, by J. G. Favor of AMD. It describes the core in detail. Where its sizes differ from DS (three short decoders, eight return addresses), DS holds |
@@ -244,6 +245,63 @@ NT. The order, from PRM ch. 7 (tables 7-1 and 7-2):
 | CR4.PVI, level 3, IOPL below 3: CLI and STI change VIF; STI with VIP is exception 13. PUSHF and POPF stay as they are | PRM ch. 22 |
 | RF ends when the instruction after the one that loaded it is complete | PRM 17.3 |
 
+## Events, debugging and system management mode
+
+The contract for `src/k6_events.sv`, `k6_debug.sv`, `k6_sys.sv`, their microcode in `ucode/events.py`, and `src/k6_chip.sv`.
+
+### Events between two instructions
+
+| Rule | Source |
+| --- | --- |
+| An event is taken only between two x86 instructions, or between two iterations of a string instruction | GUIDE table 8, PRM 9.1 |
+| Order: exceptions of the instruction before; debug traps; FLUSH#, SMI#, INIT, NMI, INTR, STPCLK#; then an execution breakpoint and the other faults of the next instruction. An SMI# that traps an I/O instruction comes before its debug trap | GUIDE table 8, DS 10.7 |
+| MOV SS and POP SS hold back every event, and STI that sets IF holds back INTR, until the next instruction is complete | DS 5.36, PRM 9.4, STI |
+| INTR counts with IF = 1. Two locked acknowledge cycles read the vector | DS 5.30, 6.6 |
+| NMI is vector 2. Another one is remembered, and waits until an IRET is complete | DS 5.36 |
+| INIT starts at FFFFFFF0h with the register values of RESET, but keeps the caches, x87 and MMX registers, the model-specific registers, the time stamp counter, the base of SMM, and CR0.CD and NW. FLUSH# and SMI# stay pending | DS 7.4, 5.29 |
+| FLUSH# writes back and invalidates both caches, then runs the flush acknowledge cycle (BE# = EFh) | DS 5.22 |
+| HLT: halt cycle (BE# = FBh, A4 = 0), then nothing until INIT, NMI, SMI#, or INTR with IF = 1. FLUSH# is served, and the halt cycle runs again after it | DS 12.1 |
+| STPCLK#: all writes done and EWBE# low, stop grant cycle (BE# = FBh, A4 = 1), then nothing until STPCLK# is high. Edges of the other inputs are remembered. At least one instruction runs before the next grant | DS 12.2 |
+| Shutdown is left by NMI, INIT, SMI# and RESET | DS 5.44 |
+
+The decoders take an event. In place of the next instruction they give away one that has only a routine in the ROM, with the address of the next
+instruction. So an event passes through the scheduler like an instruction: all older ones finish before it, and a wrong branch or a fault
+before it removes it; the event then still waits (A63).
+
+### Debugging
+
+| Rule | Source |
+| --- | --- |
+| Execution breakpoints and accesses to debug registers with GD = 1 are faults, before the instruction. Data and I/O breakpoints, single step and bit T of a task are traps, after it | DS 11.5 |
+| B3 to B0 are set for each breakpoint whose condition is met, also without its enable bits; the exception needs one that is enabled | DS 11.5, DR6 |
+| RF = 1 hides execution breakpoints for one instruction | PRM 11.3.1.1 |
+| GD is cleared when a debug exception is raised | DS 11.5, DR7 |
+| I/O breakpoints need CR4.DE = 1. DR4 and DR5 are DR6 and DR7 with DE = 0, and exception 6 with DE = 1 | DS 11.5, table 41 |
+| LE and GE change nothing | DS 11.5 |
+| String instructions trap after each iteration | PRM 11.3.1.4 |
+| Single step: after each instruction that began with TF = 1 | DS 11.5, A65 |
+
+### System management mode
+
+| Rule | Source |
+| --- | --- |
+| Entry: all cycles done and EWBE# low, SMIACT# low, the state is written to the map of DS table 34, then DS table 33 gives the registers; CR4 = 0 | DS 10.2, 10.3, 5.43, GUIDE table 30 |
+| In it A20M# does nothing, SMI# and INIT wait until RSM, NMI until an IRET or RSM | DS 5.1, 5.42, GUIDE |
+| RSM (0Fh AAh) loads what the map holds, and SMIACT# is high after its last cycle. Outside of SMM it is exception 6 | DS 10.1, 5.43 |
+| RSM shuts down if the new base is not a multiple of 32 Kbytes, a reserved bit of CR4 is set, PG without PE, or NW without CD | DS 10.5, 5.44 |
+| Bit 0 of the halt restart slot tells that SMM was entered from Halt. If it is set at RSM, the processor halts again, with a halt cycle | DS 10.6 |
+| I/O trap dword: port in 31:16, REP bit 3, string 2, valid 1, input 0. If the I/O restart slot holds FFh at RSM, the I/O instruction (for strings: its last iteration) runs again | DS 10.7, 10.8 |
+| A debug trap of that I/O instruction waits until after RSM; if the instruction runs again, that run gives the trap | DS 10.9 |
+| Revision identifier 00030002h | DS 10.4 |
+
+### Model-specific registers and CPUID
+
+| Rule | Source |
+| --- | --- |
+| RDMSR and WRMSR at level 0: MCAR (0h), MCTR (1h), TR12 (Eh), TSC (10h), WHCR (C0000082h). Any other number is exception 13 | DS table 5 |
+| RDTSC at all levels, with CR4.TSD = 1 only at level 0 | DS 3, CR4 |
+| CPUID at all levels: the values of "Identification and reset" | ID table 19 |
+
 ## Bus unit and pins
 
 The contract for `src/k6_biu.sv` and `src/k6_pins.sv`. "Edge" is a rising edge of CLK.
@@ -362,6 +420,7 @@ comparison with QEMU in `tb/test_levels.py`, "segments" `tb/test_segments.py`, "
 | C19 | DS figure 44 samples NA# in every clock of the state Data, DS 5.34 not in the first clock after the ADS# of a second cycle | DS 5.34. A board that respects either sees no difference |
 | C20 | DS table 25 floats BE# during RESET, table 15 only by BOFF# and HLDA | Both |
 | C21 | In DS figure 44 the state Transition goes to Pipeline Address if NA# is sampled. DS 5.34 lets ADS# follow NA# one edge later at the earliest | At once if NA# came before the state Transition; else through Data-NA# Requested |
+| C22 | FF70h and FF6Ch of the state map: LDT High and LDT Low in DS table 34, the reverse in GUIDE table 31, base and limit in the K5's | As in DS, the newer one |
 | A1 | The PLL is outside the RTL, as in the K5 | |
 | A2 | Encodings that PAT leaves out: x87 and MMX operations, BSWAP, source size of MOVZX and MOVSX | Own, marked in `src/k6_pkg.sv`. PAT prints one code for sign and zero extension |
 | A3 | The contents of the microcode ROM are not published | Own microcode in the operation format of PAT |
@@ -424,6 +483,27 @@ comparison with QEMU in `tb/test_levels.py`, "segments" `tb/test_segments.py`, "
 | A60 | The redirection map | Needs a 32-bit task state segment with a limit of 67h or more; a byte beyond the limit is exception 13 with code 0. The table at address 0 is read as supervisor |
 | A61 | Flags after INT n on the 8086 way | TF, RF and IF (IOPL 3) or VIF (below 3) are cleared; NT and AC stay |
 | A62 | RF in the image that a task switch saves | 1 for faults, 0 for JMP, CALL, IRET and INT n |
+| A63 | How an event enters the machine. The patents only say that the scheduler aborts at an instruction | Through the decoders, as an instruction without bytes. An event routine is not counted as an instruction |
+| A64 | Precision of debug traps | While TF or a breakpoint is on, or an event waits for the end of an interrupt shadow, one instruction is in the scheduler at a time |
+| A65 | Single step at the edges | TF at the start of an instruction decides: POPF and IRET that set it are not followed by a trap, those that clear it are. INT n, INT3 and INTO clear it without one. A task switch by JMP, CALL or IRET traps in the new task |
+| A66 | A trap after MOV SS or POP SS | Waits for the next instruction like every event, and is then reported with that one's. An execution breakpoint on that next instruction is lost |
+| A67 | Which accesses can meet a data breakpoint | Those of the program through ES to GS, and pushes for exceptions and interrupts; not descriptor tables, task state segments and page tables. The low bits of an address that LEN covers do not count. LEN = 10b counts as four bytes |
+| A68 | Reserved bits of DR6 and DR7 | DR6 reads FFFF0FF0h and bits 15:13, 3:0. DR7 bits 15, 14, 12, 11 read 0, bit 10 reads 1 |
+| A69 | Order of the checks of MOV DRn | Level (13), DR4 and DR5 with DE (6), GD (1) |
+| A70 | STPCLK# during Halt. DS 12.1 does not list it among the inputs that are sampled there | It waits until Halt is left |
+| A71 | The selector of CS in SMM after the base was moved | Bits 19:4 of the base; 3000h by default |
+| A72 | Formats in the state map that DS leaves open | FFC0h, "LDTR Base", holds the selector of LDTR. Attributes as in the K5's map: 12 bits, G D 0 0 P DPL S type; the limit counts in pages if G is set. LDT High and Low are the halves of a descriptor. Bit AVL is not kept |
+| A73 | The privilege level after RSM | DPL of SS, which is 3 in V86 mode |
+| A74 | The I/O restart slot after an entry that was not caused by an I/O instruction ("undefined results") | Ignored: bit 1 of the trap dword has to be set too |
+| A75 | The state map and the caches | Written and read like other memory. A system whose memory of SMM overlaps other memory has to flush, as the K5's manual says |
+| A76 | Reserved bits of model-specific registers | Ignored by WRMSR, read as 0. WHCR bit 8 is kept and does nothing |
+| A77 | CPUID functions that do not exist | All four registers are 0. Reserved registers too |
+| A78 | INIT and the debug registers | All as after RESET |
+| A79 | FLUSH# and STPCLK# in shutdown | They wait |
+| A80 | The return address of an NMI that ends a shutdown | The instruction whose exception could not be delivered |
+| A81 | A fault during the delivery of an external interrupt | Reported itself, with bit EXT; in real mode as exception 8 |
+| A82 | MOV SS that follows MOV SS | Each holds events back; a program made of nothing else is never interrupted |
+| A83 | How SMI# meets the I/O instruction it belongs to | The I/O instruction ends when its cycle has ended, and nothing behind it starts before. SMI# sampled three clocks before BRDY# is then known |
 
 ## Not modelled
 

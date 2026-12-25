@@ -66,7 +66,30 @@ package k6_pkg;
         SR_TSCL = 5'd22, SR_TSCH = 5'd23,
         SR_SYNC = 5'd24,                // a write waits until all stores have ended
         SR_CACHE = 5'd25,               // empty the caches; bit 0: write them back
-        SR_IDX = 5'd26, SR_DATA = 5'd27; // the register that IDX selects: see k6_sys
+        SR_IDX = 5'd26, SR_DATA = 5'd27, // the register that IDX selects: see k6_sys
+        SR_EVT = 5'd28,                 // events: read what waits, write what was done
+        SR_EFLS = 5'd29, SR_EFLI = 5'd30, SR_EFLE = 5'd31;  // EFLAGS for STI, for IRET, for a handler
+
+    // Kinds of events, the first ones before the others
+    localparam logic [2:0] E_TRAP = 3'd0, E_FLUSH = 3'd1, E_SMI = 3'd2, E_INIT = 3'd3, E_NMI = 3'd4, E_INTR = 3'd5,
+        E_STPCLK = 3'd6, E_CODE = 3'd7;
+    // Bits of a write of SR_EVT
+    localparam int EV_NMI = 0, EV_SMI = 1, EV_INIT = 2, EV_FLUSH = 3, // taken
+        EV_SS = 4,                      // MOV SS, POP SS
+        EV_HALT = 5, EV_RAN = 6,        // in Halt; out of Stop Grant
+        EV_ENV = 7, EV_RSM = 8, EV_DROP = 9, // registers of SMM; the end of SMM; and forget the trap that waits
+        EV_ENTER = 10,                  // an interrupt through a task gate
+        EV_TRAP = 11,                   // debug trap taken
+        EV_IRET = 12,                   // back to another task
+        EV_STILL = 13,                  // no code is fetched until the decoders start elsewhere
+        EV_IO = 15;                     // instead: an I/O instruction. 31:16 port, 4 byte, 3 REP, 2 string, 1, 0 input
+
+    // An access that breakpoints can meet
+    typedef struct packed {
+        logic        v, io;
+        logic [31:0] a;
+        logic [1:0]  sz;
+    } acc_t;
 
     // What went wrong: kinds of faults
     localparam logic [2:0] F_PAGE = 3'd0, F_SEG = 3'd1, F_STK = 3'd2, F_ALIGN = 3'd3, F_OP = 3'd4, F_LIM = 3'd5,
@@ -89,6 +112,7 @@ package k6_pkg;
         logic        lock;
         logic [11:0] ret;               // where a call returns
         logic [31:0] npc;               // the next x86 instruction
+        logic        evt;               // an event, not an instruction
     } emenv_t;
 
     // Fields of a group of the ROM: what follows it, and four operations
@@ -179,6 +203,7 @@ package k6_pkg;
         logic        wrong;                 // branch resolved: not as predicted
         logic        unc;                   // store to memory that has not committed
         logic        pk;                    // load that missed and has left stage 2
+        logic [3:0]  met;                   // breakpoints that its access met
     } ent_t;
 
     // Fields for a group of four entries

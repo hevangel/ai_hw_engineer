@@ -255,7 +255,7 @@ def build(r, port, set_flags):
     r.end()
 
     # ---- Segment registers -----------------------------------------------------------------------
-    def load(n, before=None):
+    def load(n, before=None, shadow=True):
         """Selector T8 to a segment register; `before`: other registers, when nothing can fault."""
         if n == SS:
             r.rdsr(T13, CPL)
@@ -267,6 +267,8 @@ def build(r, port, set_flags):
             before()
         r.wrsr(n, T8)
         segment(n)
+        if n == SS and shadow:
+            r.wrsr(EVT, const(1 << EV_SS))
         r.end()
 
     def pop():
@@ -291,7 +293,7 @@ def build(r, port, set_flags):
         r.routine(op, two, mem=1, pm=1)
         far(r)
         r.zext(T8, T8, 1)
-        load(n, lambda: r.mov(RG, T3))
+        load(n, lambda: r.mov(RG, T3), shadow=False)
 
     # ---- Task switches ---------------------------------------------------------------------------
     def level_code():
@@ -319,6 +321,11 @@ def build(r, port, set_flags):
         r.k(T5, number)
         r.wrsr(IDX, T5)
         r.rdsr(reg, DATA)
+
+    def done(number):
+        """Tell k6_events"""
+        r.k(T5, 1 << number)
+        r.wrsr(EVT, T5)
 
     def tasks():
         """T14 says what kind of switch it is. T7: EIP for the old task state segment"""
@@ -481,6 +488,9 @@ def build(r, port, set_flags):
         r.label("task_nt")
         r.wrflg(T12, ALL)
         r.wrsr(EFL, T12)
+        bit(T14, BACK, "task_efl", on=False)
+        done(EV_IRET)
+        r.label("task_efl")
         bit(T12, 17, "task_v86")
         r.rdsr(T8, CS)
         r.and_(T8, T8, const(3), 4)
@@ -554,6 +564,10 @@ def build(r, port, set_flags):
         indexed(T8, 6)
         r.li(T5, 0x8000)
         r.or_(T8, T8, T5, 4)
+        r.wrsr(DATA, T8)
+        indexed(T8, 7)
+        r.k(T5, ~0x2000)                                            # GD
+        r.and_(T8, T8, T5, 4)
         r.wrsr(DATA, T8)
         r.li(T5, 0x30000)
         r.mov(T14, T5, 4)
@@ -767,7 +781,7 @@ def build(r, port, set_flags):
         check_ip()
         if iret:
             flags()
-            r.wrsr(EFL, T12)
+            r.wrsr(EFLI, T12)
         drop(SP)
         if not iret:
             r.add(SP, SP, T14, S)
@@ -788,7 +802,7 @@ def build(r, port, set_flags):
         check_ip()
         if iret:
             flags()
-            r.wrsr(EFL, T12)
+            r.wrsr(EFLI, T12)
         else:
             r.add(T4, T4, T14, 4)
         new_stack()
@@ -833,7 +847,7 @@ def build(r, port, set_flags):
     for i, n in enumerate((T4, T9, T10, T11, T12, T13)):            # ESP, SS, ES, DS, FS, GS
         r.ld(n, SS, SP, 12 + 4 * i, sz=4)
     r.wrflg(T14, ALL)
-    r.wrsr(EFL, T14)
+    r.wrsr(EFLI, T14)
     r.k(T5, 3)
     r.wrsr(CPL, T5)
     for n, t in ((ES, T10), (CS, T8), (SS, T9), (DS, T11), (FS, T12), (GS, T13)):
@@ -932,6 +946,7 @@ def build(r, port, set_flags):
     zero(T11, -128, "np_sel")
     r.li(T5, 1 << NEST)
     r.or_(T14, T14, T5, 4)
+    done(EV_ENTER)
     r.jmp("task_gate")
     r.label("event_gate_ok")
     zero(T11, -128, "np_sel")
@@ -968,7 +983,7 @@ def build(r, port, set_flags):
         r.xor(T12, T12, const(-1), 4)
         r.or_(T5, T5, T12, 4)
         r.and_(T11, T11, T5, 4)
-        r.wrsr(EFL, T11)
+        r.wrsr(EFLE, T11)
 
     inner()
     saved_flags()
@@ -1088,7 +1103,7 @@ def build(r, port, set_flags):
         else:
             r.li(T5, ~VIF)
             r.and_(T8, T8, T5, 4)
-        r.wrsr(EFL, T8)
+        r.wrsr(EFLS if name == "sti" else EFL, T8)
         r.end()
     r.routine(0x9C, vm=1, d32=1)
     virtual("pushf", True)
@@ -1138,12 +1153,12 @@ def build(r, port, set_flags):
                 r.cia(T3, 4)
             if part == "real":
                 r.mov(T12, T3, 4)
-                set_flags(T11, 0x254700 if wide else 0x4700)
+                set_flags(T11, 0x254700 if wide else 0x4700, to=EFLI)
                 r.mov(T3, T12, 4)
             else:
                 new_virtual(T11)
                 r.wrflg(T11, ALL)
-                r.wrsr(EFL, T9)
+                r.wrsr(EFLI, T9)
             r.add(SP, SP, const(3 * d), S)
             r.reg(WRDR, T0, T0, T8, 2, ext=CS)
             r.wrip(T3, 4)
@@ -1206,7 +1221,7 @@ def build(r, port, set_flags):
     r.st(T7, SS, SP, -6, sz=2)
     r.and_(T8, T8, T4, 4)
     r.add(SP, SP, const(-6), S)
-    r.wrsr(EFL, T8)
+    r.wrsr(EFLE, T8)
     r.reg(WRDR, T0, T0, T13, 2, ext=CS)
     r.wrip(T3, 4)
     r.end()

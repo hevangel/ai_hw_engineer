@@ -38,6 +38,7 @@ module k6_fetch
     input  logic [31:0][7:0] i_data,
     input  pre_t [31:0]      i_pre,
     // Memory control
+    input  logic             still,             // ask for nothing
     output logic             c_req, c_pcd, c_pwt,
     output logic [28:0]      c_a,
     input  logic             c_busy, c_v,
@@ -98,11 +99,11 @@ module k6_fetch
         .fill_v(w_done && !w_fault), .fill_la(w_page), .fill_ent(w_ent), .flush(tlb_flush), .inv_v(tlb_inv),
         .inv_la(tlb_la));
     logic walked;                               // a walk has just ended; the look-up comes a clock later
-    assign w_req = pg && !t_ok && !fault && !walked && quiet;
+    assign w_req = pg && !t_ok && !fault && !walked && quiet && !still;
     assign w_la  = fa[31:12];
 
     // ---- Requests ----
-    assign c_req = t_ok && !i_hit && !hh && !stale && !c_busy && room != 5'd0;
+    assign c_req = t_ok && !i_hit && !hh && !stale && !c_busy && room != 5'd0 && !still;
     assign {c_a, c_pcd, c_pwt} = {pa, pg && t.pcd, pg && t.pwt};
     pre_t [7:0] c_pre;
     k6_predecode pd (.b(c_data), .next(16'd0), .last(1'b1), .pre(c_pre));

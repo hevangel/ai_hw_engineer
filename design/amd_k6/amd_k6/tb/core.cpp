@@ -7,6 +7,9 @@
 //              that something waits which ends the loops of string instructions,
 //              1000 NA# in every clock, 2000 A20M#, 4000 EWBE# is high during each single write and for 40 clocks more, ff0000 waits (with 40)
 //              8000000 every port reads FF
+//              10000000 SMI#, FLUSH# and STPCLK# at random; at the base of SMM + 8000h is RSM. What happens in
+//                       SMM is not printed
+//              20000000 HLT does not end the program, a write to port FEh does
 //       MODE:  1 PG, 2 WP, 4 CD, 8 NW, 10 PSE, 20 TR12.CI, 40 CPL 3
 //   R r0..r7 flags           S six bases, six selectors
 //   X EFLAGS BASE LIMIT      system flags instead of DF alone; table of interrupts
@@ -16,6 +19,10 @@
 //   N ADDRESS VALUE          another bus master writes this just before the first locked read there
 //   J KIND ADDRESS LINE INV DELAY   AHOLD and an inquiry for LINE, DELAY clocks after ADS# of this cycle
 //   H KIND ADDRESS DELAY     BOFF# for two clocks then
+//   D dr0..dr3 dr7 CR4 BASE  debug registers, bits of CR4 besides PSE, base of SMM (default 30000)
+//   A PIN KIND ADDRESS DELAY WIDTH   this pin is active for WIDTH clocks of CLK, DELAY after ADS# of this cycle.
+//                            Names: smi flush init nmi intr stpclk. KIND start: after the start of the program
+//   V VECTOR                 of interrupt acknowledge cycles
 //   F                        before the start: flush the TLBs
 //   Q ADDRESS INV            inquiry for this line at the end (after L, before the caches are written back)
 //   E                        run until a fault or HLT
@@ -25,6 +32,7 @@
 //   i PORT BE; o PORT BE DATA; z BE A    I/O read, write; special cycle
 //   b KIND ADDRESS BE PCD PWT CLOCK    ADS#: r read, B burst read, w write, W burst write, with c d L, S SCYC
 //   x PC ADDRESS CODE        a page fault;   f ADDRESS CODE: one of a fetch
+//   y SMIACT                 this pin changed (1: low)
 //   v PC                     HLT;   d: shutdown
 //   l ADDRESS DATA CODE      state of a line
 //   m ADDRESS HEX            32 bytes that differ from the start, after the caches were written back
@@ -49,7 +57,8 @@ static const unsigned SPACE = 1 << 24;
 typedef Board<Vtb_core> Bus;
 static const int EVENTS = 23;
 // Something that happens some clocks after ADS# of a cycle
-struct After { std::string kind; unsigned a, line; bool inv, boff; int delay; bool on; };
+struct After { std::string kind; unsigned a, line; bool inv, boff; int delay; bool on; int pin, width; };
+static const char* PINS[] = {"smi", "flush", "init", "nmi", "intr", "stpclk"};
 static unsigned hex(char c) { return c > '9' ? c - 'a' + 10 : c - '0'; }
 struct Range { unsigned lo, hi; };
 
@@ -74,6 +83,9 @@ int main(int, char** av) {
     int answers = 0, boff = 0;
     bool down = false;                          // the cycle of shutdown has been on the bus
     long written = -40;                          // clock of the last single write
+    unsigned dbg[7] = {0, 0, 0, 0, 0, 0, 0x30000}, vector = 0;
+    int active[6] = {};                         // clocks that a pin stays active
+    bool port_end = false;
     unsigned P[7] = {}, regs[8], fl = 0, seg[12], sys[3] = {}, was[7] = {};
     bool have = false;
     unsigned long long events[EVENTS] = {};
@@ -87,6 +99,7 @@ int main(int, char** av) {
     bus.wb = [&](uint32_t a) { return !in(wt, a); };
     bus.read = [&](uint32_t a, const Bus::Cycle& c) {
         uint64_t d = 0;
+        if (!c.mio && !c.dc) return uint64_t(c.be == 1 ? vector : 0xee);
         if (!c.mio && flags >> 27 & 1) return ~uint64_t(0);             // as without a device, for QEMU
         if (!c.mio) { for (int i = 0; i < 8; i++) d |= uint64_t(u8((a + i) * 37 + 11 ^ (a + i) >> 8)) << 8 * i; return d; }
         memcpy(&d, &mem[a & (SPACE - 1) & ~7u], 8); return d; };
@@ -107,9 +120,12 @@ int main(int, char** av) {
         for (auto& l : later) if (!l.on && l.delay >= 0 && l.kind == k && l.a == c.a) l.on = true;
     };
     bus.ended = [&](Bus::Cycle& c) {
-        if (!c.mio && !c.wr) printf("i %x %x\n", c.a, c.be);
+        if (!c.mio && !c.wr) printf("%c %x %x\n", c.dc ? 'i' : 'a', c.a, c.be);
         else if (!c.mio && !c.dc) { printf("z %x %x\n", c.be, c.a); down |= c.be == 1 && !c.a; }
-        else if (!c.mio) printf("o %x %x %llx\n", c.a, c.be, (unsigned long long)c.d[0]);
+        else if (!c.mio) {
+            printf("o %x %x %llx\n", c.a, c.be, (unsigned long long)c.d[0]);
+            port_end |= c.a == 0xf8 && c.be >> 6 & 1;
+        }
         if (c.wr && !c.cache) written = bus.mon.n; };
     bus.answered = [&](uint32_t a, bool, bool hit, bool hitm) {
         if (bus.told) { printf("q %x %x %x\n", a, hit, hitm); answers++; }
@@ -119,13 +135,17 @@ int main(int, char** av) {
         auto num = [&] { return (unsigned)strtoul(p, &p, 16); };
         auto range = [&] { unsigned lo = num(); return Range{lo, num()}; };
         switch (*line) {
-            case 'P': for (auto& v : P) v = num(); ken.clear(); wt.clear(); looks.clear(); have = false; snoops.clear(); later.clear(); flush = false; other = {0, 0}; continue;
+            case 'P': for (auto& v : P) v = num(); ken.clear(); wt.clear(); looks.clear(); have = false; snoops.clear(); later.clear(); flush = false; other = {0, 0};
+                for (int i = 0; i < 6; i++) dbg[i] = 0;
+                dbg[6] = 0x30000; vector = 0; continue;
             case 'R': for (auto& r : regs) r = num(); fl = num(); continue;
             case 'S': for (auto& s : seg) s = num(); continue;
             case 'K': ken.push_back(range()); continue;
             case 'T': wt.push_back(range()); continue;
             case 'N': { unsigned a = num(); other = {a, num()}; continue; }
             case 'F': flush = true; continue;
+            case 'D': for (auto& v : dbg) v = num(); continue;
+            case 'V': vector = num(); continue;
             case 'X': for (auto& s : sys) s = num(); have = true; continue;
             case 'Q': { unsigned a = num(); snoops.push_back({a, num()}); continue; }
             case 'J': case 'H': {
@@ -134,6 +154,15 @@ int main(int, char** av) {
                 l.kind = k; l.a = num(); l.boff = *line == 'H';
                 if (!l.boff) { l.line = num(); l.inv = num(); }
                 l.delay = num();
+                later.push_back(l);
+                continue;
+            }
+            case 'A': {
+                After l = {}; char name[8], k[8]; int n = 0;
+                sscanf(p, "%7s %7s%n", name, k, &n); p += n;
+                l.kind = k; l.pin = 1;
+                for (int i = 0; i < 6; i++) if (!strcmp(name, PINS[i])) l.pin = 1 + i;
+                l.a = num(); l.delay = num(); l.width = num();
                 later.push_back(l);
                 continue;
             }
@@ -155,6 +184,12 @@ int main(int, char** av) {
         was[0] = t.efl; for (int i = 0; i < 6; i++) was[1 + i] = seg[6 + i] & 0xffff;
         for (int i = 0; i < 16; i++) t.base[i] = i < 6 ? seg[i] : 0;
         for (int i = 0; i < 6; i++) t.sel[i] = seg[6 + i];
+        for (int i = 0; i < 4; i++) t.dr[i] = dbg[i];
+        t.dr7 = dbg[4]; t.cr4 = dbg[5]; t.smbase = dbg[6];
+        bool random = flags >> 28 & 1, resuming = false;
+        const unsigned map = dbg[6] + 0x8000;   // code and state map of SMM
+        for (int& a : active) a = 0;
+        t.ignne_n = 1;
         for (int i = 0; i < 8; i++) t.set_regs[i] = regs[i];
         t.set_flags = fl; t.start_pc = P[2]; t.start = 1; t.set = 0; t.f_req = 0;
         t.f_wb = !(flags & 0x400); t.tlb_flush = 0; t.stop = 0; t.taken = 0;
@@ -168,8 +203,17 @@ int main(int, char** av) {
             bus.drive();
             for (auto& l : later) if (l.on && l.delay-- == 0) {
                 l.on = false;
-                if (l.boff) boff = 3; else bus.asks.push_back({l.line, l.inv});
+                if (l.pin) active[l.pin - 1] = l.width;
+                else if (l.boff) boff = 3; else bus.asks.push_back({l.line, l.inv});
             }
+            if (random && started && !t.reset) {
+                if (rng() % 300 == 0) active[0] = 2 + rng() % 3;
+                if (rng() % 400 == 0) active[1] = 2 + rng() % 3;
+                if (rng() % 200 == 0) active[5] = 2 + rng() % 30;
+            }
+            t.smi_n = !active[0]; t.flush_n = !active[1]; t.init = active[2] > 0; t.nmi = active[3] > 0;
+            t.intr = active[4] > 0; t.stpclk_n = !active[5];
+            for (int& a : active) a -= a > 0;
             if (boff) t.boff_n = --boff == 0;
             t.a20m_n = !(flags & 0x2000);
             if (flags & 0x4000) t.ewbe_n = bus.mon.n < written + 40 || (!bus.run.empty() && bus.run.front().wr && !bus.run.front().cache);
@@ -199,7 +243,13 @@ int main(int, char** av) {
         unsigned hlt = 0;                       // address of the last HLT that was decoded
         bool stop = false, flushing = false, flushed = false;
         int expected = 0;
-        for (auto& l : later) expected += !l.boff;
+        for (auto& l : later) {
+            expected += !l.boff && !l.pin;
+            if (l.kind == "start") l.on = true;
+        }
+        port_end = false;
+        bool smm = false, smiact = false;
+        if (random) { poke(map, 0x0f); poke(map + 1, 0xaa); }
         unsigned settle = ideal ? 60 : 3;       // clocks until everything has come to rest
         bool asked = false;
         auto rest = [&] { return stop && quiet > settle && answers == expected; };
@@ -238,15 +288,24 @@ int main(int, char** av) {
             bool on = exc && flags >> 25 & 1;
             if (exc && t.fault) snprintf(text, sizeof text, "f %x %x\n", t.fault_a, t.fault_code);
             else if (exc) snprintf(text, sizeof text, "x %x %x %x\n", t.exc_pc, t.exc_info, t.exc_code);
-            else if (!stop && t.hlt && clocks) snprintf(text, sizeof text, "v %x\n", hlt);
-            else if (!stop && down) snprintf(text, sizeof text, "d\n");
+            else if (!stop && !t.smm && t.hlt && clocks && !(flags >> 29 & 1)) snprintf(text, sizeof text, "v %x\n", hlt);
+            else if (!stop && port_end) snprintf(text, sizeof text, "v %x\n", hlt);
+            else if (!stop && down && !(flags >> 29 & 1)) snprintf(text, sizeof text, "d\n");
             unsigned now[7] = {t.now_efl};
             for (int i = 0; i < 6; i++) now[1 + i] = t.now_sel[i];
             bool smc = t.ev >> 6 & 3;
             bool parked = t.mem_idle && t.empty && bus.run.empty() && t.hitm_n;
             quiet = stop && !t.busy ? quiet + 1 : 0;
             clock();
-            if (commit && cn) {
+            resuming |= smm && !t.smm;          // RSM is not complete yet
+            smm = t.smm;
+            if (smiact != !t.smiact_n) {
+                smiact = !t.smiact_n;
+                if (!random) printf("y %d\n", smiact);
+            }
+            bool hidden = random && (smm || resuming);
+            if (commit && cn && resuming && !smm) resuming = false;
+            if (commit && cn && !hidden) {
                 done += cn;
                 if (memcmp(now, was, sizeof now)) {
                     memcpy(was, now, sizeof now);
@@ -266,7 +325,7 @@ int main(int, char** av) {
             if (clocks > alive + 20000 || clocks > 1000 * count + 100000) { printf("hang\n"); break; }
             if (done > count && !stop) { printf("limit\n"); break; }
         }
-        if (!leave) for (unsigned a : touched) if (memcmp(&mem[a << 5], &old[a << 5], 32)) {
+        if (!leave) for (unsigned a : touched) if (memcmp(&mem[a << 5], &old[a << 5], 32) && !(random && (a << 5) - map < 0x8000)) {
             printf("m %x ", a << 5);
             for (int i = 0; i < 32; i++) printf("%02x", mem[(a << 5) + i]);
             printf("\n");

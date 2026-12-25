@@ -43,6 +43,7 @@ module k6_mem
     output logic          c_v,                 // a quadword from the bus
     output logic [28:0]   c_va,
     output logic          c_busy,
+    output logic          rest,                // nothing is under way
     // Page walks: 0 data, 1 code
     input  logic [1:0]        w_req,
     input  logic [1:0][19:0]  w_la,
@@ -241,6 +242,7 @@ module k6_mem
     assign fill_v  = (job == J_LOAD || job == J_ALLOC) && st != IDLE;
     assign fill_a  = a[28:2];
     assign c_busy  = job == J_CODE && st != IDLE;
+    assign rest    = st == IDLE;
     assign fill    = fb;
     always_comb begin
         {d_lock, d_rd, d_set, d_put, d_clear} = '0;
