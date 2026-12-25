@@ -5,7 +5,7 @@ name	first	extension	fields	chip	source	action
 NOP	0000000000000000	-	-	43201	rom	No action
 RET	0000000100000000	-	-	43201	rom	Return from a microprogram subroutine
 END	0000001000000000	-	-	both	rom	Instruction finished: the saved IP and SP are replaced by the new ones
-FAULT	000000110000cccc	ffffffffffffffff	c f	both	rom	If the condition (AL, T or F) holds, stop the instruction with this fault code
+FAULT	000000110000cccc	ffffffffffffffff	c f	both	rom	If the condition (AL, T or F) holds, stop the instruction with this fault code. The 43201 decides and sends it only then, with c = AL
 JMP	0001aaaaaaaaaaaa	-	a	43201	rom	Jump
 CALL	0010aaaaaaaaaaaa	-	a	43201	rom	Call a microprogram subroutine
 BC	0011ccccoooooooo	-	c o	43201	rom	If the condition holds, jump by o words from the next microinstruction (-128 to 127)
@@ -45,7 +45,9 @@ PUT	10110010nn00dddd	-	d n	43202	rom	Operand n := W[d]. A stack operand is pushe
 GETL	10110011nn00dddd	-	d n	43202	rom	As GET, first half of a read-modify-write
 PUTU	10110100nn00dddd	-	d n	43202	rom	As PUT, second half
 PUTR	10110101nn000000	-	n	43202	rom	Operand n := R. A stack operand is pushed
-DATA	1100oooooottt000	-	o t	43202	rom	R := data operator o on type t of A and B. Codes are fixed in stages 4 and 5
+GETR	10110110nn000000	-	n	43202	rom	R := operand n. A stack operand is popped
+TOPR	10110111nn000000	-	n	43202	rom	R := top of the operand stack, as many bytes as operand n has. Nothing is popped
+DATA	1100oooooottt000	-	o t	43202	rom	R := data operator o on type t of A and B. Codes are in data_operations.tsv
 RDS	11010000ddddpppp	-	d p	43202	rom	W[d] := special register p
 WRS	11010001ddddpppp	-	d p	43202	rom	Special register p := W[d]
 PUSH	11100000dddd0zzz	-	d z	43202	rom	Push z bytes of W[d] on the operand stack
@@ -54,5 +56,5 @@ FLUSH	11110000000mmmmm	-	m	43202	rom	Empty caches: bit 0 data object, 1 object t
 WAIT	11110001nnnnnnnn	-	n	43202	rom	Wait 4n clocks
 EVT	11110010000000ee	-	e	43202	rom	COND := event e waiting: 0 end of service period, 1 bus error
 FETCH	1111001100000000	-	-	43202	decoder	Read the next 4 bytes of the instruction object; the 43201 takes them from ACD
-LEN	1111010000000000	llllllllllllllll	l	43202	decoder	Length of the instruction in bits: the new IP is the saved IP plus l
+LEN	111101000000000f	llllllllllllllll	f l	43202	decoder	Length of the instruction in bits: the new IP is the saved IP plus l. f = 1: the operator can replace the IP, so a new IP beyond the last address faults only if it is used
 BREF	111101010000000a	oooooooooooooooo	a o	43202	decoder	TARGET := o (a = 1), or the saved IP plus o, signed (a = 0)

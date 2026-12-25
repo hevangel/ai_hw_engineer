@@ -46,7 +46,8 @@ module intel_43202_address #(
     input  logic [1:0]   operand_i,
     input  logic [1:0]   part_i,           // 0 data, 1 access, 2 SLOT, 3 interconnect
     input  logic [2:0]   length_i,         // 0 to 4: 1, 2, 4, 8, 10 bytes
-    input  logic [1:0]   mode_i,           // OpForm: 0 read, 1 write, 2 both. OpFlush: caches
+    input  logic [1:0]   mode_i,           // OpForm: 0 read, 1 write, 2 both. OpFlush: caches.
+                                           // OpLoad, OpStore: 1 instructions, 2 operand stack
     input  logic         half_i,           // half of a read-modify-write
     input  logic         change_i,         // OpSelect: the descriptor is to be changed
     input  logic         test_i,           // OpResolve: the object must have type_i
@@ -64,6 +65,10 @@ module intel_43202_address #(
     output logic [15:0]  fault_code_o,
     output logic [15:0]  fault_selector_o, // for the fault data area
     output logic [15:0]  fault_disp_o,
+
+    // Lengths in bytes: data parts of the context (S0) and the instruction object (S6)
+    output logic [16:0]  context_length_o,
+    output logic [16:0]  code_length_o,
 
     // To intel_43202_bus
     output logic         req_valid_o,
@@ -123,7 +128,7 @@ module intel_43202_address #(
     localparam logic [15:0] Overflow  = 16'h0080, Memory    = 16'h00A0;
     localparam logic [15:0] NoRead    = 16'h00C0, NoWrite   = 16'h00E0;
     localparam logic [15:0] Access    = 16'h2000; // access environment
-    localparam logic [15:0] ApPart    = 16'h3000, IctPart   = 16'hB000;
+    localparam logic [15:0] ApPart    = 16'h3000, IctPart   = 16'hB000, Stack = 16'h3800;
     localparam logic [15:0] Directory = 16'h000D, Objects   = 16'h000E, Tables  = 16'h000F;
 
     // An object register. Lengths are bytes - 1.
@@ -237,6 +242,11 @@ module intel_43202_address #(
         endcase
     end
     assign s       = s_q[s_no];
+    object_t s_context, s_code;
+    assign s_context        = s_q[0];
+    assign s_code           = s_q[6];
+    assign context_length_o = valid_q[0] && s_context.has_data ? {1'b0, s_context.data_length} + 17'd1 : 17'd0;
+    assign code_length_o    = valid_q[6] && s_code.has_data    ? {1'b0, s_code.data_length}    + 17'd1 : 17'd0;
     assign s_valid = valid_q[s_no];
 
     // -------------------------------------------- lengths and addresses
@@ -300,7 +310,8 @@ module intel_43202_address #(
             4'd7:    part_name = (part_q == 2'd1 ? ApPart : 16'h0000) | Directory;
             default: part_name = Access;
         endcase
-        if (part_q == 2'd3) part_name = IctPart;
+        if (part_q == 2'd3)                   part_name = IctPart;
+        if (part_q == 2'd0 && mode_q == 2'd2) part_name = Stack;
     end
 
     // --------------------------------------- the descriptor that was read
@@ -461,7 +472,7 @@ module intel_43202_address #(
             end
             StOperand: begin
                 bad  = beyond || outside;
-                code = (mode_q != 2'd0 ? 16'h4000 : 16'h0000) | Access | (beyond ? Overflow : Memory);
+                code = (mode_q == 2'd1 ? 16'h4000 : 16'h0000) | Access | (beyond ? Overflow : Memory);
             end
             StPart: begin
                 disp = part_q == 2'd1 ? {disp_q[13:0], 2'b00} : disp_q;
@@ -777,6 +788,8 @@ module intel_43202_address #(
                 fin_write_q    <= op_q == OpStore;
                 fin_other_q    <= part_q == 2'd3;
                 fin_modifier_q <= (part_q == 2'd2 ? !slot_env_q : reg_q == 4'd0) ? 2'd2 : 2'd3;
+                if (part_q == 2'd0 && mode_q == 2'd1) fin_modifier_q <= 2'd0;
+                if (part_q == 2'd0 && mode_q == 2'd2) fin_modifier_q <= 2'd1;
                 mark_addr_q    <= s.entry;
                 mark_reg_q     <= 1'b1;
                 mark_object_q  <= 1'b0;

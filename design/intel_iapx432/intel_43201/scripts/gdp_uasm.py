@@ -1,7 +1,9 @@
 """Assembler for the GDP microprogram (spec/chip_interface.md, section 5).
 
 Source: one microinstruction a line, "label:" before it, ";" starts a comment.
-".entry NAME page" names the operator that a routine executes and its manual page.
+".entry NAME page [kind] [flow]" names the operator that a routine executes and its manual page.
+kind says how the last operand is used: read, write (the default) or modify. flow marks an
+operator that can replace the instruction pointer. They go to Assembler.attributes.
 """
 import os
 
@@ -41,6 +43,10 @@ def fault_codes():
     return {r["fault"].removesuffix(" Fault"): int(r["ll"], 2) << 9 | int(r["eeee"], 2) for r in tsv(FAULTS)}
 
 
+def data_codes():
+    return {(r["field"], r["name"]): int(r["code"]) for r in tsv(os.path.join(SPEC, "data_operations.tsv"))}
+
+
 def table():
     return {r["name"]: r for r in tsv(os.path.join(SPEC, "microinstructions.tsv"))}
 
@@ -74,7 +80,8 @@ def fixed(pattern):
 
 class Assembler:
     def __init__(self):
-        self.ops, self.faults = table(), fault_codes()
+        self.ops, self.faults, self.attributes = table(), fault_codes(), {}
+        self.data = data_codes()
 
     def number(self, letter, text, labels, here):
         if letter == "f" and text[0].isalpha():
@@ -105,7 +112,10 @@ class Assembler:
                 continue
             name, *args = line.replace(",", " ").split()
             if name == ".entry":
+                if set(args[2:]) - {"read", "write", "modify", "flow"} or args[0] in entries:
+                    raise AsmError(f"line {no}: {line}")
                 entries[args[0]] = (at, args[1])
+                self.attributes[args[0]] = set(args[2:])
                 continue
             if name not in self.ops or self.ops[name]["source"] != "rom":
                 raise AsmError(f"line {no}: {name}")
@@ -125,7 +135,7 @@ class Assembler:
             for letter, arg in zip(letters, args):
                 relative = name == "BC" and letter == "o"
                 try:
-                    v = self.number(letter if relative or letter != "o" else "-", arg, labels, here + words)
+                    v = self.data[letter, arg] if name == "DATA" else self.number(letter if relative or letter != "o" else "-", arg, labels, here + words)
                 except (ValueError, KeyError):
                     raise AsmError(f"line {no}: {arg}") from None
                 if letter == "w" and name in ("EXT", "INS"):

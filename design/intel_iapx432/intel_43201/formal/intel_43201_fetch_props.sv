@@ -86,9 +86,12 @@ module intel_43201_fetch_props (
         assume ({2'b00, take} <= avail);
         if (restart) assume (take == 5'd0);
         if (rsp_valid && !rsp_error) begin
-            assume (rsp_bytes == expected);
+            // Any part of it, an odd number only at the end of the object
+            assume (rsp_bytes <= expected);
+            assume (rsp_bytes != 3'd0 || expected == 3'd0);
+            assume (!rsp_bytes[0] || rsp_bytes == expected);
             for (int i = 0; i < 4; i++)
-                if (bit_at[15:3] == pending_addr + 13'(i) && pending_addr <= 13'd8191 - 13'(i) && 3'(i) < expected)
+                if (bit_at[15:3] == pending_addr + 13'(i) && pending_addr <= 13'd8191 - 13'(i) && 3'(i) < rsp_bytes)
                     assume (rsp_data[8*i + 32'(bit_at[2:0])] == bit_value);
         end
 
@@ -112,7 +115,7 @@ module intel_43201_fetch_props (
             `CONTROL (!at_end || !pending || stale);
             if (pending && !stale) `CONTROL (pending_addr == f_addr);
             `CONTROL (!pending || avail <= 7'd32);
-            `CONTROL (!f_addr[0]);
+            `CONTROL (!f_addr[0] || at_end);
             for (int i = 32; i < 64; i++) if (7'(i) >= avail) `CONTROL (!f_buf[i]);
             `CONTROL (f_skip == 4'd0 || (avail == 7'd0 && head[3:0] == f_skip) || at_end);
             if (running && !at_end)

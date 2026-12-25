@@ -26,6 +26,8 @@ module tb_intel_43202_address #(
     logic [79:0] rdata;
     logic [15:0] fault_code, fault_selector, fault_disp;
 
+    logic [16:0] context_length, code_length;
+
     logic        req_valid, req_ready, req_other, req_write, req_rmw;
     logic [2:0]  req_length;
     logic [1:0]  req_modifier;
@@ -41,6 +43,7 @@ module tb_intel_43202_address #(
         .selector_i(selector), .disp_i(disp), .ad_i(ad), .data_i(wdata),
         .done_o(done), .data_o(rdata), .fault_o(fault), .fault_code_o(fault_code),
         .fault_selector_o(fault_selector), .fault_disp_o(fault_disp),
+        .context_length_o(context_length), .code_length_o(code_length),
         .req_valid_o(req_valid), .req_ready_i(req_ready), .req_other_o(req_other),
         .req_write_o(req_write), .req_rmw_o(req_rmw), .req_length_o(req_length),
         .req_modifier_o(req_modifier), .req_addr_o(req_addr), .req_data_o(req_data),
@@ -171,7 +174,7 @@ module tb_intel_43202_address #(
     initial begin
         string       path, kind_of_line;
         int          file, n;
-        logic [31:0] v [20];
+        logic [31:0] v [21];
         logic [79:0] data, result;
         int unsigned idle;
         logic        reads;
@@ -187,8 +190,8 @@ module tb_intel_43202_address #(
         while ($fscanf(file, "%s", kind_of_line) == 1) begin
             if (kind_of_line != "C") $fatal(1, "vectors out of step");
             for (int i = 0; i < 15; i++) n = $fscanf(file, "%h", v[i]);
-            n = $fscanf(file, "%h %h %h %h %h %h", data, v[15], v[16], v[17], result, v[18]);
-            if (n != 6 || v[18] > MaxAccesses) $fatal(1, "bad vector %0d: %0d fields, %0d accesses", operations, n, v[18]);
+            n = $fscanf(file, "%h %h %h %h %h %h %h %h", data, v[15], v[16], v[17], result, v[18], v[19], v[20]);
+            if (n != 8 || v[18] > MaxAccesses) $fatal(1, "bad vector %0d: %0d fields, %0d accesses", operations, n, v[18]);
             for (int i = 0; i < int'(v[18]); i++) begin
                 logic [31:0] a [7];
                 logic [79:0] d;
@@ -236,6 +239,7 @@ module tb_intel_43202_address #(
                 if (reads) check(rdata == result, $sformatf("result %h, expected %h", rdata, result));
             end
             @(negedge clk);
+            check({context_length, code_length} == {v[19][16:0], v[20][16:0]}, "lengths of context and instruction object");
             if (failures > 10) break;
         end
         $display("%0d operations, %0d accesses, %0d checks, %0d failures", operations, accesses, checks, failures);

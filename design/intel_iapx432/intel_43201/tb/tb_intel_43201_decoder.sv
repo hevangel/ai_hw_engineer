@@ -103,6 +103,8 @@ module tb_intel_43201_decoder;
                         rsp_bytes++;
                         rsp_data[8*i +: 8] = mem[obj * 8192 + addr + i];
                     end
+                // The 43202 reads three last bytes in two parts, and may always deliver fewer
+                if (rsp_bytes == 3'd3 || (rsp_bytes == 3'd4 && $urandom_range(3) == 0)) rsp_bytes = 3'd2;
                 if (bad >= addr && bad < addr + 4) rsp_error = 1'b1;
             end
         end

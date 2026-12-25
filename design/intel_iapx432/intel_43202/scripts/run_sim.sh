@@ -1,6 +1,7 @@
 #!/bin/sh
 # Build and run the self-checking tests with Verilator, in parallel.
 #   bus     Bus master of the 43202 and bus monitor of the 43201 with a slave model
+#   alu     Arithmetic unit, every operator with corner values and random ones
 #   address Address unit, with cache sizes 8 and 4, 3 and 2, and 1 and 1. The operations, their
 #           results and accesses come from the reference model gdp_address.py
 #   path    The same through the bus master, with a slave on its pins
@@ -48,6 +49,18 @@ address() {
         grep -q "TEST PASSED" "$W/$n.$i.log" || return 1
     done
 }
+alu() {
+    top=tb_intel_43202_alu
+    rm -f "$W/alu".*.log
+    verilator --binary --timing --x-initial unique -CFLAGS -O1 -j 2 --top-module $top -Mdir "$W/alu" \
+        src/intel_43202_alu.sv tb/$top.sv > "$W/alu.build.log" 2>&1 || { cat "$W/alu.build.log"; return 1; }
+    for i in 0 1 2; do
+        s=$((SEED + i))
+        python3 scripts/gen_alu_vectors.py "$W/alu.$i.txt" $s 150000 > "$W/alu.$i.log" || { cat "$W/alu.$i.log"; return 1; }
+        "$W/alu/V$top" "+VECTORS=$W/alu.$i.txt" "+verilator+seed+$s" +verilator+rand+reset+2 >> "$W/alu.$i.log" 2>&1
+        grep -q "TEST PASSED" "$W/alu.$i.log" || return 1
+    done
+}
 # shellcheck disable=SC2086
 {
 test_ bus 3 tb_intel_43202_bus $BLOCKS tb/tb_intel_43202_bus.sv & a=$!
@@ -57,10 +70,12 @@ address address84 8 4 3 & c=$!
 address address32 3 2 1 & d=$!
 address address11 1 1 2 & e=$!
 address path 8 4 1 +define+WITH_BUS & g=$!
+alu & h=$!
 }
 rc=0
 wait $a || { echo "FAIL: bus"; rc=1; }
 wait $b || { echo "FAIL: system"; rc=1; }
+wait $h || { echo "FAIL: alu"; rc=1; }
 for p in $c $d $e $g; do wait "$p" || { echo "FAIL: address"; rc=1; }; done
-for f in "$W"/bus.?.log "$W"/system.?.log "$W"/address??.?.log "$W"/path.?.log; do echo "--- $f"; tail -6 "$f"; done
+for f in "$W"/bus.?.log "$W"/alu.?.log "$W"/system.?.log "$W"/address??.?.log "$W"/path.?.log; do echo "--- $f"; tail -6 "$f"; done
 exit $rc

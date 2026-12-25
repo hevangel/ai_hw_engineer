@@ -9,7 +9,7 @@ prove: depth 2
 data: mode prove
 data: depth 2
 cover: mode cover
-cover: depth 8
+cover: depth 14
 
 [engines]
 smtbmc --unroll z3

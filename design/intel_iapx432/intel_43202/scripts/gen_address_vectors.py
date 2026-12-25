@@ -23,9 +23,10 @@ A, W = adr.ENVIRONMENT, 0x4000
 CODES = {adr.AD_INVALID, adr.OD_INVALID, adr.ODD_BASE, adr.ODD_OFFSET, adr.BUS_ERROR,
          0x005F, 0x004E, 0x0057, 0x004C, 0x405F, 0xC041, 0x8040, 0x008D, 0x008F, 0x008E, 0x308E,
          A | 0x80, A | 0xA0, A | 0xC0, W | A | 0x80, W | A | 0xA0, W | A | 0xE0, 0x3080, 0x7080, 0x00AF, 0x00AD,
-         0xB080, 0xF080, 0xB0A0, 0xB0C0, 0xF0E0, 0x008C, 0x408C, 0x0087, 0x0085, 0x0088, 0x3087, 0x3085, 0x3088}
+         0xB080, 0xF080, 0xB0A0, 0xB0C0, 0xF0E0, 0x008C, 0x408C, 0x0087, 0x0085, 0x0088, 0x3087, 0x3085, 0x3088,
+         adr.STACK | 0x80, W | adr.STACK | 0x80}
 EVENTS = {"table hit", "table miss", "object hit", "object miss", "table marked", "accessed set", "altered set",
-          "refinement", "stale object", "stale table", "read-modify-write", "nothing formed", "base object"}
+          "refinement", "stale object", "stale table", "read-modify-write", "nothing formed", "base object", "use as code", "use as stack"}
 
 
 class Memory:
@@ -112,7 +113,10 @@ class Generator:
                 if base:
                     u.events.add("base object")
             elif op in ("load", "store"):
-                result = u.part(reg, PARTS[part], disp, size, op == "store", data, half, selector)
+                use = [None, "code", "stack"][mode] if part == 0 else None
+                result = u.part(reg, PARTS[part], disp, size, op == "store", data, half, selector, use)
+                if use:
+                    u.events.add("use as " + use)
             elif op == "copied":
                 u.copied(ad)
             elif op == "flush":
@@ -136,11 +140,12 @@ class Generator:
             u.events.add("nothing formed")
         if half and not fault[0]:
             u.events.add("read-modify-write")
+        lengths = [u.s[r].data_length if u.s[r] else 0 for r in (0, 6)]
         self.seen.update(u.events)
         self.count += 1
-        self.lines.append("C %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x" % (
+        self.lines.append("C %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x" % (
             OPS[op], reg, operand, part, SIZES.index(size), mode, half, change, test, kind, base, ict, selector, disp,
-            ad, data, *fault, result or 0, len(u.log)))
+            ad, data, *fault, result or 0, len(u.log), *lengths))
         for other, write, h, address, length, modifier, value, error in u.log:
             self.lines.append("A %x %x %x %x %x %x %x %x" % (other, write, int(h > 0), address, BUS_LENGTH[length],
                                                              modifier, value, error))
@@ -256,11 +261,12 @@ class Generator:
             if part == 3 and o and o.data + room > 1 << 24 and rng.randrange(2):
                 disp = (1 << 24) - o.data              # inside the object, beyond the address space
             write, half = rng.getrandbits(1), rng.getrandbits(1)
+            use = rng.choice([0, 0, 1, 2])
             if half and size in (2, 4):
-                if self.emit("load", reg=reg, part=part, size=size, disp=disp, half=1):
-                    self.emit("store", reg=reg, part=part, size=size, disp=disp, data=data, half=1)
+                if self.emit("load", reg=reg, part=part, size=size, disp=disp, half=1, mode=use):
+                    self.emit("store", reg=reg, part=part, size=size, disp=disp, data=data, half=1, mode=use)
             else:
-                self.emit("store" if write else "load", reg=reg, part=part, size=size, disp=disp, data=data)
+                self.emit("store" if write else "load", reg=reg, part=part, size=size, disp=disp, data=data, mode=use)
         elif k < 93:
             self.emit("copied", ad=self.space.any_ad())
         elif k < 98:

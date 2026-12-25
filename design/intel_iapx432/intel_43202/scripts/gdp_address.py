@@ -34,7 +34,7 @@ AD_INVALID, OD_INVALID, ODD_BASE, ODD_OFFSET, BUS_ERROR = 0x0200, 0x0201, 0x0205
 OVERFLOW, MEMORY, NO_READ, NO_WRITE = 4 << 5, 5 << 5, 6 << 5, 7 << 5
 ENTRY, OBJECT_TYPE, IN_TABLE = 0x0040, 0x8040, 0x4000
 # Kind of access and segment name of types 4 to 7 [pp.12-14, 12-15]
-ENVIRONMENT, INTERCONNECT, ACCESS_PART = 4 << 11, 0x8000 | 6 << 11, 6 << 11
+ENVIRONMENT, INTERCONNECT, ACCESS_PART, STACK = 4 << 11, 0x8000 | 6 << 11, 6 << 11, 7 << 11
 DIRECTORY_SEGMENT, OBJECT_CACHE, TABLE_CACHE = 0xD, 0xE, 0xF
 # Segment name by register, for the data part; the others are reached by an access selector.
 SEGMENT = {0: 0xC, 4: 0x7, 5: 0x5, 6: 0x8, 7: 0xD}
@@ -290,7 +290,7 @@ class Unit:
             if not o.usable:
                 raise Fault(OBJECT_TYPE, ad["segment_index"], ad["directory_index"])
             self.objects.add(key, o)
-        part = ENVIRONMENT | (0x4000 if writing else 0)
+        part = ENVIRONMENT | (0x4000 if writing and not reading else 0)     # the read comes first
         if displacement + size > o.data_length:
             raise Fault(part | OVERFLOW, *where)
         if o.data + displacement + size > LIMIT:
@@ -316,8 +316,9 @@ class Unit:
         at, size, _, _ = self.operands[n]
         self.access(WRITE, at, size, value, half=half, where=where)
 
-    def part(self, s, part, offset, size, writing, value=0, half=0, selector=0):
-        """Read or write through a register. part: DP, AP (offset in descriptors), SLOT, ICT."""
+    def part(self, s, part, offset, size, writing, value=0, half=0, selector=0, use=None):
+        """Read or write through a register. part: DP, AP (offset in descriptors), SLOT, ICT.
+        use: "stack" for the operand stack in the data part of S0, "code" for instructions in S6."""
         changing = bool(writing or half)
         write = 0x4000 if changing else 0
         if part == "SLOT":
@@ -349,6 +350,10 @@ class Unit:
             if not o.usable:
                 raise Fault(OBJECT_TYPE, *where)
             name = write | (SEGMENT[s] if s in SEGMENT else ENVIRONMENT)
+            if use == "stack":
+                name, modifier = write | STACK, 1
+            elif use == "code":
+                modifier = 0
             start, length, end = o.data + offset, o.data_length, offset + size
         else:
             if o.interconnect or not o.allocated:
@@ -379,11 +384,12 @@ class Unit:
             self.tables.flush()
 
 
-def reference(unit, n, ref, size, writing, pop):
-    """Form the address of a data reference [pp.7-9 to 7-20]. pop(): next stack element.
+def effective(unit, ref, size, pop):
+    """Access selector and displacement of a data reference [pp.7-9 to 7-20].
 
     ref: mode 0 to 3, selector (value, "stack" or (selector, displacement)), direct value,
     base and index: None, "stack", ("same", displacement) or (selector, displacement).
+    pop(): next stack element.
     """
     mode, selection, direct, base, index = ref
     parts = {}
@@ -396,10 +402,15 @@ def reference(unit, n, ref, size, writing, pop):
             return p or 0
         if p == "stack":
             return parts[name]
-        unit.form(0, same if p[0] == "same" else p[0], p[1], 2, False)
-        return unit.get(0)
+        where = same if p[0] == "same" else p[0], p[1]
+        unit.form(0, *where, 2, False)
+        return unit.get(0, where=where)
     selector = value("selector", selection, None)
     b, i = value("base", base, selector), value("index", index, selector)
     scale = 16 if size == 10 else size                 # [p.7-14]
-    displacement = direct + b + i * scale & 0xFFFF     # modulo 2**16 [pp.7-14, 7-15]
-    return unit.form(n, selector, displacement, size, writing)
+    return selector, direct + b + i * scale & 0xFFFF   # modulo 2**16 [pp.7-14, 7-15]
+
+
+def reference(unit, n, ref, size, writing, pop):
+    """Form the address of a data reference."""
+    return unit.form(n, *effective(unit, ref, size, pop), size, writing)

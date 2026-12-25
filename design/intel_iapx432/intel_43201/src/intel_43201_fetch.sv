@@ -1,5 +1,5 @@
 // iAPX 43201 instruction fetch: a 64-bit buffer between the instruction object and the
-// decoder. Reads 4 bytes at a time from even addresses, ahead of the decoder.
+// decoder. Asks for up to 4 bytes at a time from even addresses, ahead of the decoder.
 // Source: 171860-004 pp.2-4, 7-2, 7-26, 9-49; 43202 memory_accesses.md section 3.
 module intel_43201_fetch (
 `ifdef FORMAL
@@ -21,7 +21,7 @@ module intel_43201_fetch (
     output logic [12:0]  req_addr_o,       // byte in the object, even
     input  logic         rsp_valid_i,
     input  logic [31:0]  rsp_data_i,       // first byte in bits 7:0
-    input  logic [2:0]   rsp_bytes_i,      // 4, or fewer at the end of the object
+    input  logic [2:0]   rsp_bytes_i,      // 0: the object ends here. Odd only for its last byte
     input  logic         rsp_error_i,      // bus error: no data
 
     // To the decoder
@@ -45,6 +45,7 @@ module intel_43201_fetch (
     logic [5:0]  bits;
     logic [63:0] rest;
     logic [6:0]  left;
+    logic [13:0] after;                    // next address
     logic        accept;
     logic        unused;
 
@@ -74,6 +75,7 @@ module intel_43201_fetch (
         data   = data >> skip_q;
         bits   = {bytes, 3'b000};
         bits   = (bits > {2'b00, skip_q}) ? bits - {2'b00, skip_q} : 6'd0;
+        after  = {1'b0, addr_q} + {11'd0, bytes};
         accept = busy_q && rsp_valid_i && !drop_q && !rsp_error_i;
         rest   = buf_q >> take_i;
         left   = count_q - {2'b00, take_i};
@@ -109,9 +111,9 @@ module intel_43201_fetch (
                 count_q <= accept ? left + {1'b0, bits} : left;
                 if (accept) begin
                     skip_q <= 4'd0;
-                    addr_q <= addr_q + 13'd4;
+                    addr_q <= after[12:0];
                     // Bit 65535 is the last one that can be addressed [p.7-2]
-                    end_q  <= bytes < 3'd4 || addr_q >= 13'd8188;
+                    end_q  <= bytes == 3'd0 || bytes[0] || after[13];
                 end
                 if (busy_q && rsp_valid_i && !drop_q && rsp_error_i) error_q <= 1'b1;
             end
