@@ -7,7 +7,7 @@ mkdir -p "$W"
 echo "=== Formal: intel_43202 ==="
 pids=""
 for f in *.sby; do
-    for t in $(sed -n '/^\[tasks\]/,/^$/p' "$f" | grep -v '^\['); do
+    for t in $(sed -n "/^\[tasks\]/,/^$/p" "$f" | grep -v "^\[" | cut -d" " -f1); do
         n=$(basename "$f" .sby)_$t
         sby -f -d "$W/$n" "$f" "$t" > "$W/$n.log" 2>&1 &
         pids="$pids $n:$!"

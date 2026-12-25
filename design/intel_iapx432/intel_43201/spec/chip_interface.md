@@ -103,4 +103,6 @@ The ROM has 4,096 words of 16 bits, as many as [DS] gives for the original. Sour
 
 Twelve planted errors in the microprogram and the table were all found.
 
+Three operations of the finished address unit have no microinstruction yet: clear an object register (an environment that becomes null in a CALL), load a register with a physical address (the first directory), and demand an interconnect object in `RES`, whose second word has spare bits. They are added when a microprogram first needs them.
+
 Not shown by this trial: `FORM`, `DATA`, `FETCH`, the exchange on IS6:0, refinements, and long operators such as CALL and SEND. Codes may still be added in the stages that build them.

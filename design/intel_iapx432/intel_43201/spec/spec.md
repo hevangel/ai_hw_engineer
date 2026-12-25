@@ -252,9 +252,10 @@ were found.
 
 This agreement says that this project reads the manual as AdaPX does. The
 unnormal, remainder and negative-to-ordinal cases (43202 ledger B26 to B28)
-agree by choice, not by evidence. Not compared yet: the address that a
-reference form computes, branches, SAVE, and the object operators and their
-faults.
+agree by choice, not by evidence. The address that a reference form
+computes is compared by [`check_address.py`](../../intel_43202/report/final_report.md#comparison-with-adapx)
+in the 43202 folder. Not compared yet: branches, SAVE, and most object
+operators and their faults.
 
 ## 7. Assumption and discrepancy ledger
 

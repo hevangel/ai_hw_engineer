@@ -21,7 +21,8 @@ The memory system keeps every access of 2 bytes or more whole [data sheet 171873
 
 1. Operands in the order of the 43201 specification, section 3.5.
 2. All checks that can be made come before the first store.
-3. Accessed is set before the first access to an object, Altered before the first write. The 43202 leaves out the write when both bits are already known to be set.
+3. Accessed is set before the first access to an object, Altered before the first write. The 43202 leaves out the write when both bits are already known to be set. An operand is marked when its address is formed, so an instruction that faults later can leave a bit set. The write is a read-modify-write that only adds bits.
+   Object tables are marked when they enter the table cache (B33).
 4. Copied is set before the AD is stored. It can therefore be set although the operator then faults. That does no harm: the garbage collector only keeps an object longer.
 5. Under an object lock: lock, reads, writes, unlock.
 6. The result is stored last.
@@ -43,7 +44,7 @@ Fields held in the context cache go to memory only at a CALL, at a suspension, o
 | INDIVISIBLY operators | One read-modify-write |
 | Processor communication object | The receiver finds the code and counts when the message arrives |
 | Copied bit | A collector that finds the new AD finds the bit set |
-| Accessed and Altered bits | Never missing after an access. They can be set although the access then faults on its length |
+| Accessed and Altered bits | Never missing after an access. They can be set although the instruction then faults |
 | Wake-up of an idle processor | The process is bound before the message is sent |
 | Order of two ordinary stores in different instructions | Program order. The manual does not promise it |
 

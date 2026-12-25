@@ -1,6 +1,6 @@
 # Implementation Plan: iAPX 432 General Data Processor (43201 and 43202)
 
-**Status: stages 0 (specification), 1 (decoder and fetch unit) and 2 (processor bus) done.** Results are in the reports of the [43201](../report/final_report.md) and [43202](../../intel_43202/report/final_report.md). The two chips form one processor and cannot be tested usefully apart, so this is the plan for both. The target is the architecture of Release 3.2: results, memory contents, faults. Original microcode, cycle timing and electrical behaviour are out of scope.
+**Status: stages 0 (specification), 1 (decoder and fetch unit), 2 (processor bus) and 3 (address unit) done.** Results are in the reports of the [43201](../report/final_report.md) and [43202](../../intel_43202/report/final_report.md). The two chips form one processor and cannot be tested usefully apart, so this is the plan for both. The target is the architecture of Release 3.2: results, memory contents, faults. Original microcode, cycle timing and electrical behaviour are out of scope.
 
 A and B to D numbers refer to the ledgers of the [43201](../spec/spec.md) and [43202](../../intel_43202/spec/spec.md) specifications. A stage is done when its checks run in `scripts/run_all.sh`.
 
@@ -37,7 +37,7 @@ The original split is kept where it is documented [171873-001 pp.19 to 22]:
 | 1 | 43201 | `intel_43201_fetch` | **Done.** Instruction buffer, start at any bit, refill in 32-bit units, restart after a branch | - |
 | 2 | 43202 | `intel_43202_bus` | **Done.** Processor bus master: all lengths, read-modify-write, stretch, cancel, bus error, overlapped writes | 43204 section 11, B32 |
 | 2 | 43201 | `intel_43201_monitor` | **Done.** Follows the bus: instruction data, message signal on ICS | 43204 section 11, B32 |
-| 3 | 43202 | `intel_43202_address` | Access selector to physical address, both object caches, refinements, type, rights and length checks, Accessed and Altered bits | B4, B5 |
+| 3 | 43202 | `intel_43202_address` | **Done.** Access selector to physical address, both object caches, refinements, type, rights and length checks, Accessed and Altered bits | B4, B5, B29 to B31, B33, B34 |
 | 4 | 43201 | `intel_43201_sequencer` | Microprogram ROM and control, script that builds the ROM | B29 |
 | 4 | 43202 | `intel_43202_alu` | Character, short ordinal, short integer, ordinal and integer operators | B10, B12 |
 | 4 | 43202 | `intel_43202_context` | Context registers, operand stack with its top register, IP and SP before the instruction | A6 |
@@ -64,7 +64,7 @@ Done on 2026-12-24. No RTL.
 | Data sheet against Release 3.2 (A5) | No contradiction found. Pins without a later source are kept as printed ([pins](../spec/chip_interface.md#1-pins-and-what-of-the-data-sheet-still-holds-a5)). Open: A7 |
 | Memory accesses of an operator | [Rules, and what another processor can see](../../intel_43202/spec/memory_accesses.md) (B29) |
 | Interface between the chips | [54 microinstructions, status lines, ROM source format](../spec/chip_interface.md). Nine operators run as a trial and agree with AdaPX |
-| Caches | [Keys, sizes and drop rules](../../intel_43202/spec/processor_behaviour.md#31-rules-of-this-project-ledger-b29-b30) (B29, B30) |
+| Caches | [Keys, sizes and drop rules](../../intel_43202/spec/processor_behaviour.md#31-rules-of-this-project-ledger-b29-b30-b33) (B29, B30) |
 | Queue entry to access descriptor (B9) | Entries have 8 bytes, not 6. AD index = displacement / 8 |
 | Test images | `gdp_image.py` builds an image with a domain, communication object, carriers and port. AdaPX starts from it with a START message |
 

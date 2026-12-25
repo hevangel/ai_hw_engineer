@@ -1,6 +1,6 @@
 # Implementation Plan: intel_43202
 
-The 43202 is built together with the 43201 under one [joint plan](../../intel_43201/plans/implementation_plan.md). It holds the split between the chips, the decisions, all stages, the outside evidence and the risks. **Status: planned, no RTL.**
+The 43202 is built together with the 43201 under one [joint plan](../../intel_43201/plans/implementation_plan.md). It holds the split between the chips, the decisions, all stages, the outside evidence and the risks. **Status: bus and address unit done, the rest planned.**
 
 Modules of this chip:
 

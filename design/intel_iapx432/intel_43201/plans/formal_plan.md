@@ -1,6 +1,6 @@
 # Formal Plan: iAPX 432 General Data Processor (43201 and 43202)
 
-**Status: the properties of stages 1 and 2 are proved, the rest is planned.** This covers both chips. Each property set gets a cover task that shows its cases can be reached. The stages are those of the [implementation plan](implementation_plan.md).
+**Status: the properties of stages 1 to 3 are proved, the rest is planned.** This covers both chips. Each property set gets a cover task that shows its cases can be reached. The stages are those of the [implementation plan](implementation_plan.md).
 
 | Property | Block | Stage |
 | --- | --- | --- |

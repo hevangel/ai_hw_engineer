@@ -111,6 +111,74 @@ Lock retry is specified in the Object Locking sub-operator [p.10-63]: if the
 lock is not free, wait 300 machine cycles and retry, and report failure after
 32 retries.
 
+### 3.3 Object addressing [ARM pp.3-6 to 3-12, 7-27, 7-28, 9-5 to 9-26, 12-9 to 12-16]
+
+How the 43202 gets from an access selector to a physical address, with all
+checks in order. The first check that fails gives the fault. The manual names
+the faults; where it does not give their order, the order is this project's
+ASSUMPTION (B29). [`gdp_address.py`](../scripts/gdp_address.py) is the
+reference model of this section.
+
+**1. The access descriptor.** The low 2 bits of the selector name an
+environment, the other 14 an AD in its access part.
+
+| Check | Code |
+| --- | --- |
+| The environment exists | 0200 |
+| ENV 1 to 3: the environment's AD has read rights; to change the AD, also write rights | 20C0, 60E0 |
+| The environment is allocated and not an interconnect object | 0201 |
+| Its processor type is "all" or GDP | 8040 |
+| The AD lies in the access part: ENV 0 | 3080, change 7080 |
+| The same: ENV 1 to 3 | 2080, change 6080 |
+| Its address is within 24 bits | as above, with memory overflow: 30A0, 70A0, 20A0, 60A0 |
+
+Then the environment is marked Accessed, or Accessed and Altered, and the AD
+is read. For an operand the AD must be valid (0200) and have read rights
+(20C0) and write rights (60E0) as needed.
+
+**2. The object table**, unless the table cache has it.
+
+| Check | Code | Selector and displacement |
+| --- | --- | --- |
+| Directory entry within the directory; within 24 bits | 008D; 00AD | 16 x directory index, twice |
+| Entry is a valid, allocated storage descriptor with a data part | 405F | Segment index, directory index |
+| System type 1 (object table), processor type "all" or GDP | C041 | Segment index, directory index |
+| Table entry within the table; within 24 bits | 008F; 00AF | 16 x directory index, 16 x segment index |
+
+**3. The object descriptor**, for an operand only if the data object cache
+does not have it. These faults give the segment index and directory index of
+the AD, or of the base object if that one is wrong.
+
+| Check | Data operand | Object register (`RES`) |
+| --- | --- | --- |
+| Refinement | Valid and with a data part, else 004E | Valid, else 0201 |
+| Storage descriptor | Valid, allocated, with a data part, else 005F | Valid, else 0201 |
+| Other kinds | 005F | 0057; 0201 if OD Valid is 0; interconnect allowed |
+| Interconnect object wanted | - | 004C |
+| Base of a refinement | Storage descriptor, checked as above | Storage descriptor, else 0057 |
+| Refined parts within the base object (B34) | Data part 008E | Data part 008E, access part 308E |
+| Processor type "all" or GDP, of the refinement and of its base | 8040 | Checked at the access |
+| System type, if the microprogram asks for one | - | 8040 + type |
+
+`RES` accepts objects of other processors and objects that are swapped out,
+because their ADs may be copied and their levels compared. An access through
+the register then checks: allocated and with a data part (005F, or 004E for a
+refinement), allocated for an access part (0057), processor type (8040).
+After a fault the register keeps its old object.
+
+**4. The access.** Offset plus length must lie within the part (length fault,
+2080 or 6080 for operands, B31) and within 24 bits (20A0, 60A0). Then the
+object is marked. Displacements add modulo 65,536 and an index is scaled by
+the operand length, by 16 for 10-byte operands. A bus error gives 0600.
+
+Interconnect objects: a register without one 004C, odd displacement 0206, odd
+base 0205, rights B0C0 or F0E0, length B080 or F080, memory B0A0 or F0A0.
+
+Segment names in the fault code: `S0` is the context (data part 1100, access
+part 0000), `S4` the process 0111, `S5` the processor 0101, `S6` the
+instruction object 1000, `S7` the directory 1101 [p.12-15]. All other
+registers count as reached by an access selector (B31).
+
 ## 4. System objects [ARM pp.9-27 to 9-68]
 
 [`gdp_r32_system_objects.tsv`](gdp_r32_system_objects.tsv) lists every
@@ -824,6 +892,18 @@ have the ICS pin, but only the 43202 drives ACD and PRQ [171873-001 pp.19 to
   serviced [171873-001 p.20]. A 43204 that is still stretching then could be
   mistaken for a message. The [43204](../../intel_43204/spec/spec.md) expects
   Clear PU only while the processor is idle (J42). **Open.**
+- **B33 — Marking object tables.** The manual says when a segment is marked
+  Accessed and Altered, but not whether that covers the object tables that the
+  processor reads and whose descriptors it marks. ASSUMPTION: when a table
+  enters the table cache, both bits are set if either is missing. The
+  directory itself is not marked. A memory manager then never finds a table
+  that looks unused or unchanged although it is neither. **Open.**
+- **B34 — Refinement larger than its base object.** Page 12-15 has a segment
+  name for it (1110, object), but the manual gives no rule for when the check
+  is made. ASSUMPTION: whenever the refinement is translated; the access part
+  only for an object register, since an operand cannot reach it. The
+  processor type of both descriptors must allow a GDP. AdaPX does not look at
+  the type of the refinement. **Open.**
 - **D4 — Negate and absolute value. Corrected.** Section 6.2 used to say
   that they do not check their operand, against the fault table of this same
   specification. The comparison with AdaPX exposed it.

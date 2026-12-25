@@ -2,8 +2,10 @@
 
 It models what the 43202 does for each microinstruction and records every memory
 access, so that the rules of intel_43202/spec/memory_accesses.md can be checked.
-Not modelled: timing, data operators, wide operands, interconnect accesses, refinements
-and the address forming of operands (they are given to run()).
+Not modelled: timing, data operators, wide operands, interconnect accesses, refinements,
+the marks of object tables
+and the address forming of operands (they are given to run()). The address unit itself is
+checked against intel_43202/scripts/gdp_address.py.
 """
 import gdp_image as img
 import gdp_uasm as uasm
@@ -11,6 +13,10 @@ import gdp_uasm as uasm
 SIZES = {0: 1, 1: 2, 2: 4}
 DP, AP, SLOT, ICT = range(4)
 READ, WRITE = 1 << 18, 1 << 19
+
+
+# Names of the segments behind S registers; the others count as access environment (B31)
+SEGMENTS = {0: ("DP", 12), 4: ("DP", 7), 5: ("DP", 5), 6: ("DP", 8), 7: ("DP", 13)}
 
 
 def access_fault(kind, access, writing=False, segment=0):
@@ -102,8 +108,7 @@ class Processor:
             scope = self.translate(env_ad)
         if 4 * index + 4 > scope.ap:
             raise Fault(access_fault("overflow", "ENV" if env else "AP", changing))
-        if changing:
-            self.mark(scope, True)
+        self.mark(scope, changing)
         self.slot, self.slot_level = scope.fence - 4 * (index + 1), scope.level
         return self.read(self.slot, 4, tag="AD")
 
@@ -114,11 +119,14 @@ class Processor:
         obj, offset = self.s[f["s"]], f["o"] if "o" in f else self.w[f["i"]] & 0xFFFF
         if part == AP:
             if 4 * offset + 4 > obj.ap:
-                raise Fault(access_fault("overflow", "AP", writing))
+                name = SEGMENTS.get(f["s"], ("ENV", 0))
+                raise Fault(access_fault("overflow", "AP" if name[0] == "DP" else "ENV", writing,
+                                         name[1] if f["s"] else 0))
             return obj.fence - 4 * (offset + 1)
         if offset + size > obj.dp:
             # ASSUMPTION B31: an object reached by an access selector counts as access environment
-            raise Fault(access_fault("overflow", "ENV", writing))
+            name = SEGMENTS.get(f["s"], ("ENV", 0))
+            raise Fault(access_fault("overflow", name[0], writing, name[1]))
         self.mark(obj, writing)
         return obj.fence + offset
 
