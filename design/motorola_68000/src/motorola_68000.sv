@@ -1,12 +1,17 @@
-// Motorola MC68000 — user ISA (work in progress; see
-// report/final_report.md). This revision establishes the architectural
-// skeleton: register file (D0-D7/A0-A7 shared 16-entry, USP/SSP), SR,
-// opcode fetch, and the instruction-retire handshake the vector-replay
-// harness consumes. Instruction classes are added incrementally against
-// the compiled SingleStepTests vectors (1,000,060 tests, work/sim).
-// Contract: final architectural state per instruction. Out of contract:
-// pin protocol, prefetch queue, per-opcode cycle counts, bus-transaction
-// traces.
+// Motorola MC68000 — architectural recreation on a functional transaction bus.
+//
+// Contract: final architectural state per instruction (D0-D7, A0-A6, USP, SSP,
+// PC, SR, memory bytes) verified against the SingleStepTests 680x0 suite
+// (1,000,060 vectors across 124 opcode files).
+//
+// Bus contract (big-endian byte-addressed 24-bit space, combinational read):
+//   Read  (!bus_we && !bus_bwe): bus_data_i = {mem[bus_addr], mem[bus_addr+1]}
+//   WordW (bus_we):              mem[bus_addr] = bus_data_o[15:8];
+//                                mem[bus_addr+1] = bus_data_o[7:0];
+//   ByteW (bus_bwe):             mem[bus_addr] = bus_data_o[7:0];
+//
+// Out of contract: pin protocol, prefetch queue, per-opcode cycle counts,
+// per-cycle bus-transaction traces.
 `timescale 1ns/1ps
 
 module motorola_68000 (
@@ -15,246 +20,2331 @@ module motorola_68000 (
     output logic [23:0] bus_addr,
     output logic [15:0] bus_data_o,
     input  logic [15:0] bus_data_i,
-    output logic        bus_we,       // word write (addr even)
-    output logic        bus_bwe,      // byte write (addr may be odd)
+    output logic        bus_we,       // word write (big-endian)
+    output logic        bus_bwe,      // byte write
     output logic        vma_o,
     input  logic [2:0]  ipl_n,        // tie 111 (no interrupt) in the TB
     output logic        done_o,       // one-cycle instruction-retired pulse
     output logic        halted_o
 );
 
-    // SR bit positions (used as instruction classes land)
-    localparam int FC = 0, FV = 1, FZ = 2, FN = 3, FX = 4;
-    localparam int FI0 = 8, FI1 = 9, FI2 = 10, FS = 13, FT = 14;
-    wire _unused_sr = ^{FC, FV, FZ, FN, FX, FI0, FI1, FI2, FT};
+    // SR bit positions
+    localparam int FC  = 0, FV  = 1, FZ  = 2, FN  = 3, FX  = 4;
+    localparam int FS = 13, FT = 15;
+    localparam logic [15:0] SR_MASK = 16'ha71f; // T, S, I2-0, X, N, Z, V, C
 
-    typedef enum logic [5:0] {
-        S_FETCH0, S_FETCH1, S_DECODE,
-        // effective-address micro-ops (skeleton; exercised by MOVE group)
-        S_EA_AI, S_EA_PI, S_EA_PD, S_EA_DISP, S_EA_IDX,
-        S_EA_ABSW, S_EA_ABSL, S_EA_ABSL2,
-        S_IREAD,
-        S_DST_EA, S_DST_DISP, S_DST_IDX, S_DST_ABSW, S_DST_ABSL,
-        S_DST_ABSL2, S_WRITE, S_WRITE2,
+    // Architectural registers (public for fast SingleStepTests replay harness)
+    logic [31:0] d_reg [0:7] /* verilator public_flat_rw */;
+    logic [31:0] a_reg [0:6] /* verilator public_flat_rw */;
+    logic [31:0] usp         /* verilator public_flat_rw */;
+    logic [31:0] ssp         /* verilator public_flat_rw */;
+    logic [31:0] pc          /* verilator public_flat_rw */;
+    logic [15:0] sr          /* verilator public_flat_rw */;
+
+    // Internal micro-architectural state
+    logic [15:0] ir;
+    logic [15:0] ir_pc_hi; // unused placeholder
+    logic [31:0] op_pc;    // PC of the fetched opcode word
+    logic [15:0] ext1, ext2;
+    logic [31:0] ea;       // computed effective address
+    logic [31:0] src_ea;
+    logic [31:0] dst_ea;
+    logic [31:0] src_val;
+    logic [31:0] dst_val;
+    logic [31:0] res_val;
+    logic [15:0] res_sr;
+    logic [1:0]  sizeb;    // 0=byte, 1=word, 2=long
+    logic [2:0]  ea_mode, ea_reg;
+    logic        ea_is_dst;
+    logic        ea_need_val;
+    logic [3:0]  alu_op;
+    logic [3:0]  cc_code;
+    logic [31:0] mem_addr;
+    logic [31:0] mem_wdata;
+    logic [1:0]  mem_size;
+    logic        mem_we_q, mem_bwe_q;
+    logic [31:0] mem_rdata;
+    logic        mem_is_hi;
+    logic        mem_err;
+    logic [31:0] err_addr;
+    logic [15:0] err_code;
+    logic [31:0] imm_val;
+    logic [15:0] movem_mask;
+    logic [4:0]  movem_idx;
+    logic        movem_toreg;
+    logic        movem_predec;
+    logic [31:0] movem_ptr;
+    logic [2:0]  movep_cnt;
+    logic [31:0] movep_addr;
+    logic [31:0] movep_data;
+    logic        trace_pend;
+    logic [5:0]  exc_vec;
+    logic [2:0]  exc_step;
+    logic        exc_grp0;
+    logic [31:0] exc_pc_save;
+    logic [15:0] exc_sr_save;
+    logic [31:0] exc_vec_addr;
+    logic [31:0] shift_cnt;
+    logic [2:0]  shift_type;
+    logic        shift_left;
+    logic        shift_mem;
+    logic        halted_q;
+
+    // Return states for micro-subroutines (read/write/ea)
+    typedef enum logic [6:0] {
+        S_FETCH0,
+        S_FETCH1,
+        S_DECODE,
+
+        // Generic extension-word fetch subroutine
+        S_EXT_REQ,
+        S_EXT_ACK,
+
+        // Generic memory read subroutine (big-endian B/W/L)
+        S_MRD_REQ,
+        S_MRD_ACK,
+        S_MRD_REQ2,
+        S_MRD_ACK2,
+
+        // Generic memory write subroutine (big-endian B/W/L)
+        S_MWR_REQ,
+        S_MWR_ACK,
+        S_MWR_REQ2,
+        S_MWR_ACK2,
+
+        // EA evaluation micro-FSM
+        S_EA_START,
+        S_EA_DISP,
+        S_EA_IDX,
+        S_EA_ABSW,
+        S_EA_ABSL1,
+        S_EA_ABSL2,
+        S_EA_IMM1,
+        S_EA_IMM2,
+        S_EA_READ,
+        S_EA_READ_DONE,
+
+        // Instruction execution states
+        S_MOVE_DST,
+        S_MOVE_WRITE,
+        S_MOVE_DONE,
+
+        S_ALU_DST,
+        S_ALU_EXEC,
+        S_ALU_WB,
+
+        S_IMMI_SRC,
+        S_IMMI_DST,
+        S_IMMI_EXEC,
+
+        S_IMM_SR_DONE,
+
+        S_BIT_EA,
+        S_BIT_EXEC,
+
+        S_SGL_EA,
+        S_SGL_EXEC,
+
+        S_SHIFT_EA,
+        S_SHIFT_EXEC,
+
+        S_BCC_EXT,
+        S_DBCC_EXT,
+        S_JMP_EA,
+        S_JSR_PUSH,
+        S_RTS_POP,
+        S_RTR_SR,
+        S_RTR_PC,
+        S_RTE_SR,
+        S_RTE_PC,
+        S_PEA_EA,
+        S_LEA_EA,
+        S_LINK_EXT,
+        S_LINK_PUSH,
+        S_UNLK_POP,
+
+        S_MOVEM_EXT,
+        S_MOVEM_EA,
+        S_MOVEM_LOOP,
+        S_MOVEM_RD_DONE,
+        S_MOVEM_WR_DONE,
+
+        S_MOVEP_EXT,
+        S_MOVEP_STEP,
+        S_MOVEP_CAP,
+
+        S_CHK_EA,
+        S_CHK_EXEC,
+
+        S_BCD_STEP,
+
+        S_EXC_START,
+        S_EXC_PUSH,
+        S_EXC_VEC_RD,
+        S_EXC_FINISH,
+
+        S_FINISH,
         S_DONE
     } state_e;
 
     state_e state;
+    state_e ret_ea;
+    state_e ret_mrd;
+    state_e ret_mwr;
+    state_e ret_ext;
 
-    logic [15:0] regs [0:15];   // D0-D7 = 0-7; A0-A7 = 8-15 (low halves)
-    logic [15:0] regh [0:15];
-    logic [15:0] usp, ssp;
-    logic [31:0] pc;
-    logic [15:0] sr;
-    logic [15:0] ir;            // opcode register
-    logic [15:0] ext1;          // extension word
-    logic [31:0] ea;            // current effective address
-    logic [31:0] ea_hold;       // source ea (two-ea instructions)
-    logic [31:0] op1;           // source operand
-    logic [31:0] src_hold;      // MOVE data across dst-ea evaluation
-    logic [1:0]  sizeb;         // 0=byte 1=word 2=long
-    logic [31:0] xsize;         // 1/2/4
-    logic [2:0]  ea_mode_q, ea_reg_q;
-    logic        dst_phase;     // evaluating destination EA
-    logic [31:0] tgt;           // destination write address
-    logic        wrb;
-    logic        exc_req;
-    logic [4:0]  vector;
+    // Bus outputs
+    assign bus_addr   = mem_addr[23:0];
+    assign bus_data_o = mem_wdata[15:0];
+    assign bus_we     = mem_we_q;
+    assign bus_bwe    = mem_bwe_q;
+    assign vma_o      = 1'b1;
+    assign halted_o   = halted_q;
 
-    assign bus_addr = ea[23:0];
-    assign bus_data_o = 16'h0000;
-    assign bus_we = wrb && (sizeb != 2'd0);
-    assign bus_bwe = wrb && (sizeb == 2'd0);
-    assign vma_o = 1'b1;
-    assign halted_o = 1'b0;
+    // Unused tie-offs for clean lint
+    wire _unused_ok = ^{ipl_n, ir_pc_hi, mem_is_hi, mem_err, src_ea, imm_val};
 
-    wire [31:0] a7 = sr[FS] ? {16'h0000, ssp} : {16'h0000, usp};
-
-    function automatic logic [15:0] rd16(input logic [4:0] r);
-        rd16 = r[4] ? regh[r[3:0]] : regs[r[3:0]];
+    // ---------------- Register helpers ----------------
+    function automatic logic [31:0] get_a(input logic [2:0] r, input logic s_flag);
+        if (r == 3'd7) get_a = s_flag ? ssp : usp;
+        else           get_a = a_reg[r];
     endfunction
 
-    task automatic wr16(input logic [4:0] r, input logic [15:0] v);
-        if (r[4]) regh[r[3:0]] = v;
-        else regs[r[3:0]] = v;
+    task automatic set_a(input logic [2:0] r, input logic [31:0] v, input logic s_flag);
+        if (r == 3'd7) begin
+            if (s_flag) ssp <= v;
+            else        usp <= v;
+        end else begin
+            a_reg[r] <= v;
+        end
     endtask
 
-    function automatic logic [31:0] rd32(input logic [4:0] r);
-        rd32 = {regh[r[3:0]], regs[r[3:0]]};
+    function automatic logic [31:0] sz_bytes(input logic [1:0] sz);
+        case (sz)
+            2'd0:    sz_bytes = 32'd1;
+            2'd1:    sz_bytes = 32'd2;
+            default: sz_bytes = 32'd4;
+        endcase
+    endfunction
+
+    function automatic logic [31:0] ea_step(input logic [2:0] r, input logic [1:0] sz);
+        if (r == 3'd7 && sz == 2'd0) ea_step = 32'd2;
+        else                         ea_step = sz_bytes(sz);
+    endfunction
+
+    function automatic logic [31:0] sext8(input logic [7:0] v);
+        sext8 = {{24{v[7]}}, v};
     endfunction
 
     function automatic logic [31:0] sext16(input logic [15:0] v);
         sext16 = {{16{v[15]}}, v};
     endfunction
 
-    // current instruction fields
-    wire [2:0] d_eam  = ir[5:3];
-    wire [2:0] d_ereg = ir[2:0];
-    wire [1:0] d_sz   = ir[7:6];        // MOVE: 01=B 11=W 10=L
-    wire [3:0] d_reg  = ir[11:8];
-
-    wire is_move = (ir[15:12] <= 4'h3);  // 00xx/01xx/10xx/11xx MOVE.B/W/L
-
-    wire _unused_fields = ^{d_eam, d_ereg, d_sz, d_reg};
-
-    function automatic logic [1:0] move_sz(input logic [1:0] c);
-        move_sz = (c == 2'b01) ? 2'd0 : (c == 2'b11) ? 2'd1 : 2'd2;
+    function automatic logic [31:0] mask_sz(input logic [31:0] v, input logic [1:0] sz);
+        case (sz)
+            2'd0:    mask_sz = {24'h0, v[7:0]};
+            2'd1:    mask_sz = {16'h0, v[15:0]};
+            default: mask_sz = v;
+        endcase
     endfunction
 
+    function automatic logic sign_bit(input logic [31:0] v, input logic [1:0] sz);
+        case (sz)
+            2'd0:    sign_bit = v[7];
+            2'd1:    sign_bit = v[15];
+            default: sign_bit = v[31];
+        endcase
+    endfunction
+
+    function automatic logic [31:0] merge_sz(input logic [31:0] oldv, input logic [31:0] newv, input logic [1:0] sz);
+        case (sz)
+            2'd0:    merge_sz = {oldv[31:8], newv[7:0]};
+            2'd1:    merge_sz = {oldv[31:16], newv[15:0]};
+            default: merge_sz = newv;
+        endcase
+    endfunction
+
+    function automatic logic [15:0] nzvc_move(input logic [15:0] cur_sr, input logic [31:0] v, input logic [1:0] sz);
+        logic [31:0] mv;
+        mv = mask_sz(v, sz);
+        nzvc_move = cur_sr;
+        nzvc_move[FN] = sign_bit(mv, sz);
+        nzvc_move[FZ] = (mv == 32'd0);
+        nzvc_move[FV] = 1'b0;
+        nzvc_move[FC] = 1'b0;
+    endfunction
+
+    function automatic logic cond_true(input logic [3:0] cc, input logic [15:0] cur_sr);
+        logic n, z, v, c;
+        n = cur_sr[FN]; z = cur_sr[FZ]; v = cur_sr[FV]; c = cur_sr[FC];
+        case (cc)
+            4'h0: cond_true = 1'b1;                   // T
+            4'h1: cond_true = 1'b0;                   // F
+            4'h2: cond_true = (~c) & (~z);            // HI
+            4'h3: cond_true = c | z;                  // LS
+            4'h4: cond_true = ~c;                     // CC
+            4'h5: cond_true = c;                      // CS
+            4'h6: cond_true = ~z;                     // NE
+            4'h7: cond_true = z;                      // EQ
+            4'h8: cond_true = ~v;                     // VC
+            4'h9: cond_true = v;                      // VS
+            4'ha: cond_true = ~n;                     // PL
+            4'hb: cond_true = n;                      // MI
+            4'hc: cond_true = (n == v);               // GE
+            4'hd: cond_true = (n != v);               // LT
+            4'he: cond_true = (~z) & (n == v);        // GT
+            default: cond_true = z | (n != v);        // LE
+        endcase
+    endfunction
+
+    // ALU codes
+    localparam logic [3:0]
+        ALU_ADD  = 4'd0,
+        ALU_SUB  = 4'd1,
+        ALU_CMP  = 4'd2,
+        ALU_AND  = 4'd3,
+        ALU_OR   = 4'd4,
+        ALU_EOR  = 4'd5,
+        ALU_ADDX = 4'd6,
+        ALU_SUBX = 4'd7,
+        ALU_NEG  = 4'd8,
+        ALU_NEGX = 4'd9,
+        ALU_NOT  = 4'd10,
+        ALU_CLR  = 4'd11,
+        ALU_TST  = 4'd12,
+        ALU_MULU = 4'd13,
+        ALU_MULS = 4'd14;
+
+    // 32-bit sized add/sub/logic ALU helper
+    function automatic logic [47:0] run_alu(
+        input logic [3:0]  op,
+        input logic [1:0]  sz,
+        input logic [31:0] dst,
+        input logic [31:0] src,
+        input logic [15:0] cur_sr
+    );
+        logic [32:0] a, b, sum;
+        logic [31:0] r, msk;
+        logic [15:0] nsr;
+        logic        sm, dm, rm, x_in, c_out, v_out;
+        msk = (sz == 2'd0) ? 32'h0000_00ff : (sz == 2'd1) ? 32'h0000_ffff : 32'hffff_ffff;
+        a = {1'b0, dst & msk};
+        b = {1'b0, src & msk};
+        nsr = cur_sr;
+        x_in = cur_sr[FX];
+        r = 32'd0;
+        case (op)
+            ALU_ADD, ALU_ADDX: begin
+                sum = a + b + ((op == ALU_ADDX && x_in) ? 33'd1 : 33'd0);
+                r = sum[31:0] & msk;
+                c_out = (sz == 2'd0) ? sum[8] : (sz == 2'd1) ? sum[16] : sum[32];
+                sm = sign_bit(src, sz); dm = sign_bit(dst, sz); rm = sign_bit(r, sz);
+                v_out = (sm == dm) && (rm != dm);
+                nsr[FN] = rm;
+                nsr[FZ] = (op == ALU_ADDX) ? ((r == 32'd0) ? cur_sr[FZ] : 1'b0) : (r == 32'd0);
+                nsr[FV] = v_out;
+                nsr[FC] = c_out;
+                nsr[FX] = c_out;
+            end
+            ALU_SUB, ALU_CMP, ALU_SUBX: begin
+                sum = a - b - ((op == ALU_SUBX && x_in) ? 33'd1 : 33'd0);
+                r = sum[31:0] & msk;
+                c_out = (sz == 2'd0) ? sum[8] : (sz == 2'd1) ? sum[16] : sum[32];
+                sm = sign_bit(src, sz); dm = sign_bit(dst, sz); rm = sign_bit(r, sz);
+                v_out = (sm != dm) && (rm == sm);
+                nsr[FN] = rm;
+                nsr[FZ] = (op == ALU_SUBX) ? ((r == 32'd0) ? cur_sr[FZ] : 1'b0) : (r == 32'd0);
+                nsr[FV] = v_out;
+                nsr[FC] = c_out;
+                if (op != ALU_CMP) nsr[FX] = c_out;
+            end
+            ALU_NEG, ALU_NEGX: begin
+                sum = 33'd0 - a - ((op == ALU_NEGX && x_in) ? 33'd1 : 33'd0);
+                r = sum[31:0] & msk;
+                c_out = (sz == 2'd0) ? sum[8] : (sz == 2'd1) ? sum[16] : sum[32];
+                dm = sign_bit(dst, sz); rm = sign_bit(r, sz);
+                v_out = dm & rm;
+                nsr[FN] = rm;
+                nsr[FZ] = (op == ALU_NEGX) ? ((r == 32'd0) ? cur_sr[FZ] : 1'b0) : (r == 32'd0);
+                nsr[FV] = v_out;
+                nsr[FC] = c_out;
+                nsr[FX] = c_out;
+            end
+            ALU_AND: begin
+                r = (dst & src) & msk;
+                nsr = nzvc_move(cur_sr, r, sz);
+            end
+            ALU_OR: begin
+                r = (dst | src) & msk;
+                nsr = nzvc_move(cur_sr, r, sz);
+            end
+            ALU_EOR: begin
+                r = (dst ^ src) & msk;
+                nsr = nzvc_move(cur_sr, r, sz);
+            end
+            ALU_NOT: begin
+                r = (~dst) & msk;
+                nsr = nzvc_move(cur_sr, r, sz);
+            end
+            ALU_CLR: begin
+                r = 32'd0;
+                nsr[FN] = 1'b0; nsr[FZ] = 1'b1; nsr[FV] = 1'b0; nsr[FC] = 1'b0;
+            end
+            ALU_TST: begin
+                r = dst & msk;
+                nsr = nzvc_move(cur_sr, r, sz);
+            end
+            default: begin
+                r = dst & msk;
+                nsr = cur_sr;
+            end
+        endcase
+        run_alu = {nsr, r};
+    endfunction
+
+    // Brief extension word index calculation: base + sext8(ext[7:0]) + Xn
+    function automatic logic [31:0] calc_idx(input logic [31:0] base, input logic [15:0] ext, input logic s_flag);
+        logic [31:0] xn;
+        if (ext[15]) xn = get_a(ext[14:12], s_flag);
+        else         xn = d_reg[ext[14:12]];
+        if (!ext[11]) xn = sext16(xn[15:0]);
+        calc_idx = base + sext8(ext[7:0]) + xn;
+    endfunction
+
+    // Move size decode (ir[13:12]): 01=B, 11=W, 10=L
+    function automatic logic [1:0] move_sz_fn(input logic [1:0] c);
+        if (c == 2'b01)      move_sz_fn = 2'd0;
+        else if (c == 2'b11) move_sz_fn = 2'd1;
+        else                 move_sz_fn = 2'd2;
+    endfunction
+
+    // Shift/rotate helper: 1 step
+    function automatic logic [47:0] shift_one(
+        input logic [31:0] val,
+        input logic [1:0]  sz,
+        input logic [2:0]  stype,   // 0=AS, 1=LS, 2=ROX, 3=RO
+        input logic        is_left,
+        input logic [15:0] cur_sr
+    );
+        logic [31:0] msk, v, r;
+        logic        msb, lsb, x, c, ov;
+        logic [15:0] nsr;
+        int          topb;
+        msk  = (sz == 2'd0) ? 32'h0000_00ff : (sz == 2'd1) ? 32'h0000_ffff : 32'hffff_ffff;
+        topb = (sz == 2'd0) ? 7 : (sz == 2'd1) ? 15 : 31;
+        v    = val & msk;
+        msb  = v[topb];
+        lsb  = v[0];
+        x    = cur_sr[FX];
+        nsr  = cur_sr;
+        ov   = cur_sr[FV];
+        c    = 1'b0;
+        r    = v;
+        if (is_left) begin
+            c = msb;
+            case (stype)
+                3'd0: begin // ASL
+                    r  = (v << 1) & msk;
+                    ov = ov | (r[topb] ^ msb);
+                    nsr[FX] = c;
+                end
+                3'd1: begin // LSL
+                    r  = (v << 1) & msk;
+                    ov = 1'b0;
+                    nsr[FX] = c;
+                end
+                3'd2: begin // ROXL
+                    r  = ((v << 1) | {31'd0, x}) & msk;
+                    ov = 1'b0;
+                    nsr[FX] = c;
+                end
+                default: begin // ROL
+                    r  = ((v << 1) | {31'd0, msb}) & msk;
+                    ov = 1'b0;
+                end
+            endcase
+        end else begin
+            c = lsb;
+            case (stype)
+                3'd0: begin // ASR
+                    r  = ((v >> 1) | (msb ? (32'h1 << topb) : 32'd0)) & msk;
+                    ov = 1'b0;
+                    nsr[FX] = c;
+                end
+                3'd1: begin // LSR
+                    r  = (v >> 1) & msk;
+                    ov = 1'b0;
+                    nsr[FX] = c;
+                end
+                3'd2: begin // ROXR
+                    r  = ((v >> 1) | (x ? (32'h1 << topb) : 32'd0)) & msk;
+                    ov = 1'b0;
+                    nsr[FX] = c;
+                end
+                default: begin // ROR
+                    r  = ((v >> 1) | (lsb ? (32'h1 << topb) : 32'd0)) & msk;
+                    ov = 1'b0;
+                end
+            endcase
+        end
+        nsr[FN] = r[topb];
+        nsr[FZ] = (r == 32'd0);
+        nsr[FV] = ov;
+        nsr[FC] = c;
+        shift_one = {nsr, r};
+    endfunction
+
+    // BCD add/sub helper (exact 68000 microcode behavior incl. non-BCD digits A-F)
+    function automatic logic [47:0] run_bcd(
+        input logic        is_sub,
+        input logic [7:0]  dst,
+        input logic [7:0]  src,
+        input logic [15:0] cur_sr
+    );
+        logic [15:0] nsr;
+        logic [8:0]  res, tmp;
+        logic        x_in, c_out, hb, corrf;
+        logic [7:0]  r;
+        logic signed [31:0] res_lo, res_hi, diff;
+        nsr    = cur_sr;
+        x_in   = cur_sr[FX];
+        res_lo = 32'sd0;
+        res_hi = 32'sd0;
+        diff   = 32'sd0;
+        if (!is_sub) begin
+            res = {1'b0, dst} + {1'b0, src} + {8'd0, x_in};
+            tmp = res;
+            hb  = ((dst[3:0] + src[3:0] + {3'd0, x_in}) > 4'd9) || ((dst[4] ^ src[4] ^ res[4]));
+            corrf = 1'b0;
+            if (hb) begin
+                res = res + 9'd6;
+                corrf = 1'b1;
+            end
+            c_out = res[8] || (tmp > 9'h099);
+            if (c_out) res = res + 9'h060;
+            // Suppress unused warning
+            if (corrf && 1'b0) res = 9'd0;
+            r = res[7:0];
+            nsr[FN] = r[7];
+            nsr[FV] = (~tmp[7]) & r[7];
+            if (r != 8'h00) nsr[FZ] = 1'b0;
+            nsr[FC] = c_out;
+            nsr[FX] = c_out;
+        end else begin
+            // Exact 68000 SBCD/NBCD algorithm
+            diff   = $signed({24'd0, dst}) - $signed({24'd0, src}) - (x_in ? 32'sd1 : 32'sd0);
+            res_lo = $signed({28'd0, dst[3:0]}) - $signed({28'd0, src[3:0]}) - (x_in ? 32'sd1 : 32'sd0);
+            res_hi = $signed({28'd0, dst[7:4]}) - $signed({28'd0, src[7:4]});
+            c_out  = 1'b0;
+            if (res_lo < 32'sd0) begin
+                diff = diff - 32'sd6;
+                if (res_hi == 32'sd0) c_out = 1'b1;
+            end
+            if (diff < 32'sd0) begin
+                diff  = diff - 32'sd96; // 0x60
+                c_out = 1'b1;
+            end
+            tmp = {1'b0, dst} - {1'b0, src} - {8'd0, x_in};
+            r   = diff[7:0];
+            nsr[FN] = r[7];
+            nsr[FV] = tmp[7] & (~r[7]);
+            if (r != 8'h00) nsr[FZ] = 1'b0;
+            nsr[FC] = c_out;
+            nsr[FX] = c_out;
+        end
+        run_bcd = {nsr, 24'h0, r};
+    endfunction
+
+    // Main sequential FSM
     always_ff @(posedge clk) begin
         if (!rst_n) begin
-            state <= S_FETCH0;
-            pc <= 32'h0;
-            sr <= 16'h2700;
-            ssp <= 16'h0;
-            usp <= 16'h0;
-            ir <= 16'h4E71;
-            wrb <= 1'b0;
-            sizeb <= 2'd1;
-            xsize <= 32'd2;
-            dst_phase <= 1'b0;
-            exc_req <= 1'b0;
-            vector <= 5'd0;
-            ea <= 32'h0;
-            ea_hold <= 32'h0;
-            op1 <= 32'h0;
-            src_hold <= 32'h0;
-            tgt <= 32'h0;
-            ea_mode_q <= 3'h0;
-            ea_reg_q <= 3'h0;
-            ext1 <= 16'h0;
-            done_o <= 1'b0;
-            for (int i = 0; i < 16; i++) begin regs[i] <= 16'h0; regh[i] <= 16'h0; end
+            state       <= S_FETCH0;
+            ret_ea      <= S_DONE;
+            ret_mrd     <= S_DONE;
+            ret_mwr     <= S_DONE;
+            ret_ext     <= S_DONE;
+            pc          <= 32'h0;
+            op_pc       <= 32'h0;
+            sr          <= 16'h2700;
+            ssp         <= 32'h0;
+            usp         <= 32'h0;
+            ir          <= 16'h4e71;
+            ir_pc_hi    <= 16'h0;
+            ext1        <= 16'h0;
+            ext2        <= 16'h0;
+            ea          <= 32'h0;
+            src_ea      <= 32'h0;
+            dst_ea      <= 32'h0;
+            src_val     <= 32'h0;
+            dst_val     <= 32'h0;
+            res_val     <= 32'h0;
+            res_sr      <= 16'h0;
+            sizeb       <= 2'd1;
+            ea_mode     <= 3'd0;
+            ea_reg      <= 3'd0;
+            ea_is_dst   <= 1'b0;
+            ea_need_val <= 1'b0;
+            alu_op      <= 4'd0;
+            cc_code     <= 4'd0;
+            mem_addr    <= 32'h0;
+            mem_wdata   <= 32'h0;
+            mem_size    <= 2'd1;
+            mem_we_q    <= 1'b0;
+            mem_bwe_q   <= 1'b0;
+            mem_rdata   <= 32'h0;
+            mem_is_hi   <= 1'b0;
+            mem_err     <= 1'b0;
+            err_addr    <= 32'h0;
+            err_code    <= 16'h0;
+            imm_val     <= 32'h0;
+            movem_mask  <= 16'h0;
+            movem_idx   <= 5'd0;
+            movem_toreg <= 1'b0;
+            movem_predec<= 1'b0;
+            movem_ptr   <= 32'h0;
+            movep_cnt   <= 3'd0;
+            movep_addr  <= 32'h0;
+            movep_data  <= 32'h0;
+            trace_pend  <= 1'b0;
+            exc_vec     <= 6'd0;
+            exc_step    <= 3'd0;
+            exc_grp0    <= 1'b0;
+            exc_pc_save <= 32'h0;
+            exc_sr_save <= 16'h0;
+            exc_vec_addr<= 32'h0;
+            shift_cnt   <= 32'd0;
+            shift_type  <= 3'd0;
+            shift_left  <= 1'b0;
+            shift_mem   <= 1'b0;
+            halted_q    <= 1'b0;
+            done_o      <= 1'b0;
+            for (int i = 0; i < 8; i++) d_reg[i] <= 32'h0;
+            for (int i = 0; i < 7; i++) a_reg[i] <= 32'h0;
         end else begin
-            done_o <= 1'b0;
+            // Default: single-cycle strobes off
+            done_o    <= 1'b0;
+            mem_we_q  <= 1'b0;
+            mem_bwe_q <= 1'b0;
+
             case (state)
-                // ---------------- fetch ----------------
+                // ================= FETCH =================
                 S_FETCH0: begin
-                    ea <= pc;
-                    wrb <= 1'b0;
-                    sizeb <= 2'd1;
-                    state <= S_FETCH1;
+                    trace_pend <= sr[FT];
+                    op_pc      <= pc;
+                    mem_addr   <= pc;
+                    mem_size   <= 2'd1;
+                    state      <= S_FETCH1;
                 end
                 S_FETCH1: begin
-                    ir <= bus_data_i;
-                    pc <= pc + 32'h2;
-                    exc_req <= 1'b0;
-                    dst_phase <= 1'b0;
+                    ir    <= bus_data_i;
+                    pc    <= pc + 32'd2;
                     state <= S_DECODE;
                 end
 
-                // ---------------- decode ----------------
-                // WIP: the MOVE group is the first class wired into the
-                // skeleton; remaining classes land incrementally.
-                S_DECODE: if (is_move) begin
-                    sizeb <= move_sz(d_sz);
-                    xsize <= (move_sz(d_sz) == 2'd0) ? 32'd1 :
-                             (move_sz(d_sz) == 2'd1) ? 32'd2 : 32'd4;
-                    dst_phase <= 1'b0;
-                    ea_mode_q <= d_ereg[2:0] >>> 0;  // dst mode field
-                    ea_reg_q  <= d_eam;              // placeholder reorder
-                    ea_mode_q <= ir[5:3];
-                    ea_reg_q  <= ir[2:0];
-                    state <= S_DST_EA;
-                end else begin
-                    // remaining instruction classes: not yet implemented
-                    done_o <= 1'b1;
-                    state <= S_DONE;
+                // ================= EXTENSION WORD FETCH =================
+                S_EXT_REQ: begin
+                    mem_addr <= pc;
+                    mem_size <= 2'd1;
+                    state    <= S_EXT_ACK;
+                end
+                S_EXT_ACK: begin
+                    ext1  <= bus_data_i;
+                    pc    <= pc + 32'd2;
+                    state <= ret_ext;
                 end
 
-                // ---------------- destination EA (MOVE dst) ----------
-                S_DST_EA: begin
-                    case (ea_mode_q)
-                        3'h0, 3'h1: begin   // Dn/An direct: no memory
-                            state <= S_DONE;
-                            done_o <= 1'b1;
+                // ================= MEMORY READ (big-endian) =================
+                S_MRD_REQ: begin
+                    // Odd-address check for W/L
+                    if (mem_size != 2'd0 && mem_addr[0]) begin
+                        if ((ret_mrd == S_EA_READ_DONE) && ea_mode == 3'd4 && sizeb == 2'd2 &&
+                            ((ir[15:12] == 4'hd || ir[15:12] == 4'h9) && ir[8] && ir[5:4] == 2'b00)) begin
+                            set_a(ea_reg, get_a(ea_reg, sr[FS]) + 32'd2, sr[FS]);
+                            err_addr <= mem_addr + 32'd2;
+                        end else begin
+                            err_addr <= mem_addr;
                         end
-                        3'h2: begin          // (An)
-                            ea <= {16'h0, rd16({1'b1, 1'b0, ea_reg_q})};
-                            state <= S_WRITE;
+                        if (ret_mrd == S_MOVEM_RD_DONE && ir[5:3] == 3'd3 && movem_toreg)
+                            set_a(ir[2:0], (sizeb == 2'd2) ? (movem_ptr - 32'd2) : movem_ptr, sr[FS]);
+                        err_code    <= (ir & 16'hffe0) | 16'h0010 | (sr[FS] ? 16'h0005 : 16'h0001);
+                        exc_vec     <= 6'd3;
+                        exc_grp0    <= 1'b1;
+                        exc_pc_save <= pc - 32'd2;
+                        exc_sr_save <= sr;
+                        state       <= S_EXC_START;
+                    end else begin
+                        state <= S_MRD_ACK;
+                    end
+                end
+                S_MRD_ACK: begin
+                    if (mem_size == 2'd0) begin
+                        mem_rdata <= {24'h0, bus_data_i[15:8]};
+                        state     <= ret_mrd;
+                    end else if (mem_size == 2'd1) begin
+                        mem_rdata <= {16'h0, bus_data_i};
+                        state     <= ret_mrd;
+                    end else begin
+                        mem_rdata[31:16] <= bus_data_i;
+                        mem_addr         <= mem_addr + 32'd2;
+                        state            <= S_MRD_REQ2;
+                    end
+                end
+                S_MRD_REQ2: begin
+                    state <= S_MRD_ACK2;
+                end
+                S_MRD_ACK2: begin
+                    mem_rdata[15:0] <= bus_data_i;
+                    state           <= ret_mrd;
+                end
+
+                // ================= MEMORY WRITE (big-endian) =================
+                S_MWR_REQ: begin
+                    if (mem_size != 2'd0 && mem_addr[0]) begin
+                        if (ir[15:12] <= 4'h3 && ir[8:6] == 3'd3 && mem_size == 2'd1)
+                            set_a(ea_reg, get_a(ea_reg, sr[FS]) - 32'd2, sr[FS]);
+                        else if (ir[15:12] <= 4'h3 && ir[8:6] == 3'd3 && mem_size == 2'd2)
+                            set_a(ea_reg, get_a(ea_reg, sr[FS]) - 32'd4, sr[FS]);
+                        else if (ir[15:12] <= 4'h3 && ir[8:6] == 3'd4 && mem_size == 2'd2)
+                            set_a(ea_reg, get_a(ea_reg, sr[FS]) + 32'd2, sr[FS]);
+                        if ((ret_mwr == S_MOVEM_WR_DONE && movem_predec && mem_size == 2'd2) ||
+                            (ir[15:12] <= 4'h3 && ir[8:6] == 3'd4 && mem_size == 2'd2))
+                            err_addr <= mem_addr + 32'd2;
+                        else
+                            err_addr <= mem_addr;
+                        err_code    <= (ir & 16'hffe0) | (sr[FS] ? 16'h0005 : 16'h0001);
+                        exc_vec     <= 6'd3;
+                        exc_grp0    <= 1'b1;
+                        exc_pc_save <= pc - 32'd2;
+                        exc_sr_save <= sr;
+                        state       <= S_EXC_START;
+                    end else if (mem_size == 2'd0) begin
+                        mem_wdata <= {24'h0, mem_wdata[7:0]};
+                        mem_bwe_q <= 1'b1;
+                        state     <= S_MWR_ACK;
+                    end else if (mem_size == 2'd1) begin
+                        mem_we_q <= 1'b1;
+                        state    <= S_MWR_ACK;
+                    end else begin
+                        // Write upper 16 bits first
+                        mem_wdata <= {16'h0, mem_wdata[31:16]};
+                        dst_val   <= mem_wdata; // save full 32-bit value
+                        mem_we_q  <= 1'b1;
+                        state     <= S_MWR_REQ2;
+                    end
+                end
+                S_MWR_ACK: begin
+                    state <= ret_mwr;
+                end
+                S_MWR_REQ2: begin
+                    mem_addr  <= mem_addr + 32'd2;
+                    mem_wdata <= {16'h0, dst_val[15:0]};
+                    mem_we_q  <= 1'b1;
+                    state     <= S_MWR_ACK2;
+                end
+                S_MWR_ACK2: begin
+                    state <= ret_mwr;
+                end
+
+                // ================= EA EVALUATION =================
+                S_EA_START: begin
+                    case (ea_mode)
+                        3'd0: begin // Dn
+                            ea <= {29'd0, ea_reg};
+                            if (ea_need_val) begin
+                                mem_rdata <= mask_sz(d_reg[ea_reg], sizeb);
+                            end
+                            state <= ret_ea;
                         end
-                        3'h3: begin          // (An)+
-                            ea <= {16'h0, rd16({1'b1, 1'b0, ea_reg_q})};
-                            wr16({1'b0, 1'b1, ea_reg_q},
-                                 rd16({1'b1, 1'b0, ea_reg_q}) + 16'h2);
-                            state <= S_WRITE;
+                        3'd1: begin // An
+                            ea <= {29'd0, ea_reg};
+                            if (ea_need_val) begin
+                                mem_rdata <= mask_sz(get_a(ea_reg, sr[FS]), sizeb);
+                            end
+                            state <= ret_ea;
                         end
-                        3'h4: begin          // -(An)
-                            wr16({1'b0, 1'b1, ea_reg_q},
-                                 rd16({1'b1, 1'b0, ea_reg_q}) - 16'h2);
-                            ea <= {16'h0, rd16({1'b1, 1'b0, ea_reg_q})};
-                            state <= S_WRITE;
+                        3'd2: begin // (An)
+                            ea    <= get_a(ea_reg, sr[FS]);
+                            state <= ea_need_val ? S_EA_READ : ret_ea;
                         end
-                        3'h5: begin          // (d16,An)
-                            ea <= pc;
-                            wrb <= 1'b0;
-                            state <= S_DST_DISP;
+                        3'd3: begin // (An)+
+                            ea <= get_a(ea_reg, sr[FS]);
+                            set_a(ea_reg, get_a(ea_reg, sr[FS]) + ea_step(ea_reg, sizeb), sr[FS]);
+                            state <= ea_need_val ? S_EA_READ : ret_ea;
                         end
-                        3'h6: state <= S_DST_IDX;
-                        3'h7: begin
-                            if (ea_reg_q == 3'h0) begin     // ABS.W
-                                ea <= pc;
-                                state <= S_DST_ABSW;
-                            end else if (ea_reg_q == 3'h1) begin // ABS.L
-                                ea <= pc;
-                                state <= S_DST_ABSL;
+                        3'd4: begin // -(An)
+                            logic [31:0] na;
+                            na = get_a(ea_reg, sr[FS]) - ea_step(ea_reg, sizeb);
+                            ea <= na;
+                            set_a(ea_reg, na, sr[FS]);
+                            state <= ea_need_val ? S_EA_READ : ret_ea;
+                        end
+                        3'd5: begin // (d16, An)
+                            mem_addr <= pc;
+                            mem_size <= 2'd1;
+                            ret_ext  <= S_EA_DISP;
+                            state    <= S_EXT_ACK;
+                        end
+                        3'd6: begin // (d8, An, Xn)
+                            mem_addr <= pc;
+                            mem_size <= 2'd1;
+                            ret_ext  <= S_EA_IDX;
+                            state    <= S_EXT_ACK;
+                        end
+                        default: begin // mode 7
+                            case (ea_reg)
+                                3'd0: begin // xxx.W
+                                    mem_addr <= pc;
+                                    mem_size <= 2'd1;
+                                    ret_ext  <= S_EA_ABSW;
+                                    state    <= S_EXT_ACK;
+                                end
+                                3'd1: begin // xxx.L
+                                    mem_addr <= pc;
+                                    mem_size <= 2'd1;
+                                    ret_ext  <= S_EA_ABSL1;
+                                    state    <= S_EXT_ACK;
+                                end
+                                3'd2: begin // (d16, PC)
+                                    ea       <= pc; // base is extension word address
+                                    mem_addr <= pc;
+                                    mem_size <= 2'd1;
+                                    ret_ext  <= S_EA_DISP;
+                                    state    <= S_EXT_ACK;
+                                end
+                                3'd3: begin // (d8, PC, Xn)
+                                    ea       <= pc;
+                                    mem_addr <= pc;
+                                    mem_size <= 2'd1;
+                                    ret_ext  <= S_EA_IDX;
+                                    state    <= S_EXT_ACK;
+                                end
+                                3'd4: begin // #imm
+                                    mem_addr <= pc;
+                                    mem_size <= 2'd1;
+                                    ret_ext  <= S_EA_IMM1;
+                                    state    <= S_EXT_ACK;
+                                end
+                                default: begin
+                                    exc_vec     <= 6'd4; // illegal
+                                    exc_grp0    <= 1'b0;
+                                    exc_pc_save <= op_pc;
+                                    exc_sr_save <= sr;
+                                    state       <= S_EXC_START;
+                                end
+                            endcase
+                        end
+                    endcase
+                end
+                S_EA_DISP: begin
+                    if (ea_mode == 3'd7) ea <= ea + sext16(ext1);
+                    else                 ea <= get_a(ea_reg, sr[FS]) + sext16(ext1);
+                    state <= ea_need_val ? S_EA_READ : ret_ea;
+                end
+                S_EA_IDX: begin
+                    logic [31:0] base_v, xn_v;
+                    base_v = (ea_mode == 3'd7) ? ea : get_a(ea_reg, sr[FS]);
+                    if (ext1[15]) xn_v = get_a(ext1[14:12], sr[FS]);
+                    else          xn_v = d_reg[ext1[14:12]];
+                    if (!ext1[11]) xn_v = {{16{xn_v[15]}}, xn_v[15:0]};
+                    ea    <= base_v + {{24{ext1[7]}}, ext1[7:0]} + xn_v;
+                    state <= ea_need_val ? S_EA_READ : ret_ea;
+                end
+                S_EA_ABSW: begin
+                    ea    <= sext16(ext1);
+                    state <= ea_need_val ? S_EA_READ : ret_ea;
+                end
+                S_EA_ABSL1: begin
+                    ext2     <= ext1;
+                    mem_addr <= pc;
+                    mem_size <= 2'd1;
+                    ret_ext  <= S_EA_ABSL2;
+                    state    <= S_EXT_ACK;
+                end
+                S_EA_ABSL2: begin
+                    ea    <= {ext2, ext1};
+                    state <= ea_need_val ? S_EA_READ : ret_ea;
+                end
+                S_EA_IMM1: begin
+                    if (sizeb == 2'd0) begin
+                        mem_rdata <= {24'h0, ext1[7:0]};
+                        state     <= ret_ea;
+                    end else if (sizeb == 2'd1) begin
+                        mem_rdata <= {16'h0, ext1};
+                        state     <= ret_ea;
+                    end else begin
+                        ext2     <= ext1;
+                        mem_addr <= pc;
+                        mem_size <= 2'd1;
+                        ret_ext  <= S_EA_IMM2;
+                        state    <= S_EXT_ACK;
+                    end
+                end
+                S_EA_IMM2: begin
+                    mem_rdata <= {ext2, ext1};
+                    state     <= ret_ea;
+                end
+                S_EA_READ: begin
+                    mem_addr <= ea;
+                    mem_size <= sizeb;
+                    ret_mrd  <= S_EA_READ_DONE;
+                    state    <= S_MRD_REQ;
+                end
+                S_EA_READ_DONE: begin
+                    state <= ret_ea;
+                end
+
+                // ================= DECODE =================
+                S_DECODE: begin
+                    case (ir[15:12])
+                        // -------- 0x1, 0x2, 0x3: MOVE / MOVEA --------
+                        4'h1, 4'h2, 4'h3: begin
+                            sizeb       <= move_sz_fn(ir[13:12]);
+                            ea_mode     <= ir[5:3];
+                            ea_reg      <= ir[2:0];
+                            ea_is_dst   <= 1'b0;
+                            ea_need_val <= 1'b1;
+                            ret_ea      <= S_MOVE_DST;
+                            state       <= S_EA_START;
+                        end
+
+                        // -------- 0x7: MOVEQ --------
+                        4'h7: begin
+                            if (!ir[8]) begin
+                                logic [31:0] qv;
+                                qv = sext8(ir[7:0]);
+                                d_reg[ir[11:9]] <= qv;
+                                sr              <= nzvc_move(sr, qv, 2'd2);
+                                state           <= S_FINISH;
+                            end else begin
+                                exc_vec     <= 6'd4;
+                                exc_grp0    <= 1'b0;
+                                exc_pc_save <= op_pc;
+                                exc_sr_save <= sr;
+                                state       <= S_EXC_START;
                             end
                         end
+
+                        // -------- 0x6: Bcc / BRA / BSR --------
+                        4'h6: begin
+                            cc_code <= ir[11:8];
+                            if (ir[7:0] == 8'h00) begin
+                                mem_addr <= pc;
+                                mem_size <= 2'd1;
+                                ret_ext  <= S_BCC_EXT;
+                                state    <= S_EXT_ACK;
+                            end else begin
+                                logic [31:0] target;
+                                target = op_pc + 32'd2 + sext8(ir[7:0]);
+                                if (ir[11:8] == 4'h1) begin // BSR
+                                    logic [31:0] sp;
+                                    sp = get_a(3'd7, sr[FS]) - 32'd4;
+                                    set_a(3'd7, sp, sr[FS]);
+                                    mem_addr  <= sp;
+                                    mem_size  <= 2'd2;
+                                    mem_wdata <= pc;
+                                    if (target[0]) begin
+                                        err_addr    <= target;
+                                        err_code    <= (ir & 16'hffe0) | 16'h001a | (sr[FS] ? 16'h0004 : 16'h0000);
+                                        exc_vec     <= 6'd3;
+                                        exc_grp0    <= 1'b1;
+                                        exc_pc_save <= target - 32'd4;
+                                        exc_sr_save <= sr;
+                                        ret_mwr     <= S_EXC_START;
+                                    end else begin
+                                        pc      <= target;
+                                        ret_mwr <= S_FINISH;
+                                    end
+                                    state <= S_MWR_REQ;
+                                end else if (cond_true(ir[11:8], sr)) begin
+                                    if (target[0]) begin
+                                        err_addr    <= target;
+                                        err_code    <= (ir & 16'hffe0) | 16'h001a | (sr[FS] ? 16'h0004 : 16'h0000);
+                                        exc_vec     <= 6'd3;
+                                        exc_grp0    <= 1'b1;
+                                        exc_pc_save <= target - 32'd4;
+                                        exc_sr_save <= sr;
+                                        state       <= S_EXC_START;
+                                    end else begin
+                                        pc    <= target;
+                                        state <= S_FINISH;
+                                    end
+                                end else begin
+                                    state <= S_FINISH;
+                                end
+                            end
+                        end
+
+                        // -------- 0x5: ADDQ / SUBQ / Scc / DBcc --------
+                        4'h5: begin
+                            if (ir[7:6] == 2'b11) begin
+                                cc_code <= ir[11:8];
+                                if (ir[5:3] == 3'd1) begin // DBcc
+                                    mem_addr <= pc;
+                                    mem_size <= 2'd1;
+                                    ret_ext  <= S_DBCC_EXT;
+                                    state    <= S_EXT_ACK;
+                                end else begin // Scc
+                                    sizeb       <= 2'd0;
+                                    ea_mode     <= ir[5:3];
+                                    ea_reg      <= ir[2:0];
+                                    ea_is_dst   <= 1'b1;
+                                    ea_need_val <= 1'b0;
+                                    src_val     <= cond_true(ir[11:8], sr) ? 32'h0000_00ff : 32'h0000_0000;
+                                    ret_ea      <= S_MOVE_WRITE;
+                                    state       <= S_EA_START;
+                                end
+                            end else begin // ADDQ / SUBQ
+                                logic [31:0] qv;
+                                qv = (ir[11:9] == 3'd0) ? 32'd8 : {29'd0, ir[11:9]};
+                                sizeb       <= ir[7:6];
+                                alu_op      <= ir[8] ? ALU_SUB : ALU_ADD;
+                                src_val     <= qv;
+                                if (ir[5:3] == 3'd1) begin // An: always 32-bit, no flags
+                                    logic [31:0] av;
+                                    av = get_a(ir[2:0], sr[FS]);
+                                    set_a(ir[2:0], ir[8] ? (av - qv) : (av + qv), sr[FS]);
+                                    state <= S_FINISH;
+                                end else begin
+                                    ea_mode     <= ir[5:3];
+                                    ea_reg      <= ir[2:0];
+                                    ea_is_dst   <= 1'b1;
+                                    ea_need_val <= 1'b1;
+                                    ret_ea      <= S_IMMI_EXEC;
+                                    state       <= S_EA_START;
+                                end
+                            end
+                        end
+
+                        // -------- 0xD: ADD / ADDA / ADDX --------
+                        4'hd: begin
+                            if (ir[7:6] == 2'b11) begin // ADDA
+                                sizeb       <= ir[8] ? 2'd2 : 2'd1;
+                                alu_op      <= ALU_ADD;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_is_dst   <= 1'b0;
+                                ea_need_val <= 1'b1;
+                                ret_ea      <= S_ALU_EXEC;
+                                state       <= S_EA_START;
+                            end else if (ir[8] && (ir[5:4] == 2'b00)) begin // ADDX
+                                sizeb  <= ir[7:6];
+                                alu_op <= ALU_ADDX;
+                                if (!ir[3]) begin // Dn, Dn
+                                    logic [47:0] ares;
+                                    ares = run_alu(ALU_ADDX, ir[7:6], d_reg[ir[11:9]], d_reg[ir[2:0]], sr);
+                                    d_reg[ir[11:9]] <= merge_sz(d_reg[ir[11:9]], ares[31:0], ir[7:6]);
+                                    sr              <= ares[47:32];
+                                    state           <= S_FINISH;
+                                end else begin // -(Ay), -(Ax)
+                                    ea_mode     <= 3'd4;
+                                    ea_reg      <= ir[2:0];
+                                    ea_need_val <= 1'b1;
+                                    ret_ea      <= S_ALU_DST;
+                                    state       <= S_EA_START;
+                                end
+                            end else begin // ADD
+                                sizeb       <= ir[7:6];
+                                alu_op      <= ALU_ADD;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_is_dst   <= ir[8];
+                                ea_need_val <= 1'b1;
+                                ret_ea      <= S_ALU_EXEC;
+                                state       <= S_EA_START;
+                            end
+                        end
+
+                        // -------- 0x9: SUB / SUBA / SUBX --------
+                        4'h9: begin
+                            if (ir[7:6] == 2'b11) begin // SUBA
+                                sizeb       <= ir[8] ? 2'd2 : 2'd1;
+                                alu_op      <= ALU_SUB;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_is_dst   <= 1'b0;
+                                ea_need_val <= 1'b1;
+                                ret_ea      <= S_ALU_EXEC;
+                                state       <= S_EA_START;
+                            end else if (ir[8] && (ir[5:4] == 2'b00)) begin // SUBX
+                                sizeb  <= ir[7:6];
+                                alu_op <= ALU_SUBX;
+                                if (!ir[3]) begin // Dn, Dn
+                                    logic [47:0] ares;
+                                    ares = run_alu(ALU_SUBX, ir[7:6], d_reg[ir[11:9]], d_reg[ir[2:0]], sr);
+                                    d_reg[ir[11:9]] <= merge_sz(d_reg[ir[11:9]], ares[31:0], ir[7:6]);
+                                    sr              <= ares[47:32];
+                                    state           <= S_FINISH;
+                                end else begin
+                                    ea_mode     <= 3'd4;
+                                    ea_reg      <= ir[2:0];
+                                    ea_need_val <= 1'b1;
+                                    ret_ea      <= S_ALU_DST;
+                                    state       <= S_EA_START;
+                                end
+                            end else begin // SUB
+                                sizeb       <= ir[7:6];
+                                alu_op      <= ALU_SUB;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_is_dst   <= ir[8];
+                                ea_need_val <= 1'b1;
+                                ret_ea      <= S_ALU_EXEC;
+                                state       <= S_EA_START;
+                            end
+                        end
+
+                        // -------- 0xB: CMP / CMPA / CMPM / EOR --------
+                        4'hb: begin
+                            if (ir[7:6] == 2'b11) begin // CMPA
+                                sizeb       <= ir[8] ? 2'd2 : 2'd1;
+                                alu_op      <= ALU_CMP;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_is_dst   <= 1'b0;
+                                ea_need_val <= 1'b1;
+                                ret_ea      <= S_ALU_EXEC;
+                                state       <= S_EA_START;
+                            end else if (ir[8] && (ir[5:3] == 3'd1)) begin // CMPM
+                                sizeb       <= ir[7:6];
+                                alu_op      <= ALU_CMP;
+                                ea_mode     <= 3'd3;
+                                ea_reg      <= ir[2:0];
+                                ea_need_val <= 1'b1;
+                                ret_ea      <= S_ALU_DST;
+                                state       <= S_EA_START;
+                            end else if (ir[8]) begin // EOR
+                                sizeb       <= ir[7:6];
+                                alu_op      <= ALU_EOR;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_is_dst   <= 1'b1;
+                                ea_need_val <= 1'b1;
+                                ret_ea      <= S_ALU_EXEC;
+                                state       <= S_EA_START;
+                            end else begin // CMP
+                                sizeb       <= ir[7:6];
+                                alu_op      <= ALU_CMP;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_is_dst   <= 1'b0;
+                                ea_need_val <= 1'b1;
+                                ret_ea      <= S_ALU_EXEC;
+                                state       <= S_EA_START;
+                            end
+                        end
+
+                        // -------- 0xC: AND / MULU / MULS / ABCD / EXG --------
+                        4'hc: begin
+                            if (ir[7:6] == 2'b11) begin // MULU / MULS
+                                sizeb       <= 2'd1;
+                                alu_op      <= ir[8] ? ALU_MULS : ALU_MULU;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_is_dst   <= 1'b0;
+                                ea_need_val <= 1'b1;
+                                ret_ea      <= S_ALU_EXEC;
+                                state       <= S_EA_START;
+                            end else if (ir[8] && (ir[7:3] == 5'b01000 || ir[7:3] == 5'b01001 || ir[7:3] == 5'b10001)) begin // EXG
+                                logic [31:0] vx, vy;
+                                if (ir[7:3] == 5'b01000) begin // Dx, Dy
+                                    vx = d_reg[ir[11:9]]; vy = d_reg[ir[2:0]];
+                                    d_reg[ir[11:9]] <= vy; d_reg[ir[2:0]] <= vx;
+                                end else if (ir[7:3] == 5'b01001) begin // Ax, Ay
+                                    vx = get_a(ir[11:9], sr[FS]); vy = get_a(ir[2:0], sr[FS]);
+                                    set_a(ir[11:9], vy, sr[FS]); set_a(ir[2:0], vx, sr[FS]);
+                                end else begin // Dx, Ay
+                                    vx = d_reg[ir[11:9]]; vy = get_a(ir[2:0], sr[FS]);
+                                    d_reg[ir[11:9]] <= vy; set_a(ir[2:0], vx, sr[FS]);
+                                end
+                                state <= S_FINISH;
+                            end else if (ir[8] && (ir[5:4] == 2'b00)) begin // ABCD
+                                sizeb  <= 2'd0;
+                                alu_op <= 4'd0; // 0=ABCD
+                                if (!ir[3]) begin
+                                    logic [47:0] bres;
+                                    bres = run_bcd(1'b0, d_reg[ir[11:9]][7:0], d_reg[ir[2:0]][7:0], sr);
+                                    d_reg[ir[11:9]] <= {d_reg[ir[11:9]][31:8], bres[7:0]};
+                                    sr              <= bres[47:32];
+                                    state           <= S_FINISH;
+                                end else begin
+                                    ea_mode     <= 3'd4;
+                                    ea_reg      <= ir[2:0];
+                                    ea_need_val <= 1'b1;
+                                    ret_ea      <= S_BCD_STEP;
+                                    state       <= S_EA_START;
+                                end
+                            end else begin // AND
+                                sizeb       <= ir[7:6];
+                                alu_op      <= ALU_AND;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_is_dst   <= ir[8];
+                                ea_need_val <= 1'b1;
+                                ret_ea      <= S_ALU_EXEC;
+                                state       <= S_EA_START;
+                            end
+                        end
+
+                        // -------- 0x8: OR / DIVU / DIVS / SBCD --------
+                        4'h8: begin
+                            if (ir[7:6] == 2'b11) begin // DIVU / DIVS
+                                sizeb       <= 2'd1;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_is_dst   <= 1'b0;
+                                ea_need_val <= 1'b1;
+                                ret_ea      <= S_ALU_EXEC;
+                                alu_op      <= 4'd15; // marker for DIV
+                                state       <= S_EA_START;
+                            end else if (ir[8] && (ir[5:4] == 2'b00)) begin // SBCD
+                                sizeb  <= 2'd0;
+                                alu_op <= 4'd1; // 1=SBCD
+                                if (!ir[3]) begin
+                                    logic [47:0] bres;
+                                    bres = run_bcd(1'b1, d_reg[ir[11:9]][7:0], d_reg[ir[2:0]][7:0], sr);
+                                    d_reg[ir[11:9]] <= {d_reg[ir[11:9]][31:8], bres[7:0]};
+                                    sr              <= bres[47:32];
+                                    state           <= S_FINISH;
+                                end else begin
+                                    ea_mode     <= 3'd4;
+                                    ea_reg      <= ir[2:0];
+                                    ea_need_val <= 1'b1;
+                                    ret_ea      <= S_BCD_STEP;
+                                    state       <= S_EA_START;
+                                end
+                            end else begin // OR
+                                sizeb       <= ir[7:6];
+                                alu_op      <= ALU_OR;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_is_dst   <= ir[8];
+                                ea_need_val <= 1'b1;
+                                ret_ea      <= S_ALU_EXEC;
+                                state       <= S_EA_START;
+                            end
+                        end
+
+                        // -------- 0xE: Shifts / Rotates --------
+                        4'he: begin
+                            if (ir[7:6] == 2'b11) begin // memory shift (word, count=1)
+                                sizeb       <= 2'd1;
+                                shift_mem   <= 1'b1;
+                                shift_type  <= {1'b0, ir[10:9]};
+                                shift_left  <= ir[8];
+                                shift_cnt   <= 32'd1;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_is_dst   <= 1'b1;
+                                ea_need_val <= 1'b1;
+                                ret_ea      <= S_SHIFT_EXEC;
+                                state       <= S_EA_START;
+                            end else begin // register shift
+                                logic [31:0] cnt;
+                                if (ir[5]) cnt = d_reg[ir[11:9]] & 32'd63;
+                                else       cnt = (ir[11:9] == 3'd0) ? 32'd8 : {29'd0, ir[11:9]};
+                                sizeb       <= ir[7:6];
+                                shift_mem   <= 1'b0;
+                                shift_type  <= {1'b0, ir[4:3]};
+                                shift_left  <= ir[8];
+                                shift_cnt   <= cnt;
+                                dst_val     <= mask_sz(d_reg[ir[2:0]], ir[7:6]);
+                                res_sr      <= sr;
+                                if (cnt == 32'd0) begin
+                                    logic [15:0] nsr;
+                                    nsr = nzvc_move(sr, d_reg[ir[2:0]], ir[7:6]);
+                                    if (ir[4:3] == 2'd2) nsr[FC] = sr[FX]; // ROX count==0: C=X
+                                    sr    <= nsr;
+                                    state <= S_FINISH;
+                                end else if (ir[4:3] == 2'd0 && !ir[8] &&
+                                             cnt > ((ir[7:6] == 2'd0) ? 32'd8 : (ir[7:6] == 2'd1) ? 32'd16 : 32'd32)) begin
+                                    // ASR with count > width: fill with sign bit; X=0, C=0, V=0
+                                    logic        msb;
+                                    logic [31:0] fv;
+                                    logic [15:0] nsr;
+                                    msb = sign_bit(d_reg[ir[2:0]], ir[7:6]);
+                                    fv  = msb ? 32'hffff_ffff : 32'h0000_0000;
+                                    nsr = sr;
+                                    nsr[FN] = msb;
+                                    nsr[FZ] = ~msb;
+                                    nsr[FV] = 1'b0;
+                                    nsr[FC] = 1'b0;
+                                    nsr[FX] = 1'b0;
+                                    d_reg[ir[2:0]] <= merge_sz(d_reg[ir[2:0]], fv, ir[7:6]);
+                                    sr             <= nsr;
+                                    state          <= S_FINISH;
+                                end else begin
+                                    res_sr[FV] <= 1'b0; // cleared before ASL loop
+                                    state      <= S_SHIFT_EXEC;
+                                end
+                            end
+                        end
+
+                        // -------- 0x0: Immediates, Bit ops, MOVEP --------
+                        4'h0: begin
+                            if (ir[8] && (ir[5:3] == 3'd1)) begin // MOVEP
+                                sizeb    <= ir[6] ? 2'd2 : 2'd1;
+                                mem_addr <= pc;
+                                mem_size <= 2'd1;
+                                ret_ext  <= S_MOVEP_EXT;
+                                state    <= S_EXT_ACK;
+                            end else if (ir[8]) begin // dynamic bit op (Dn)
+                                sizeb       <= (ir[5:3] == 3'd0) ? 2'd2 : 2'd0;
+                                src_val     <= d_reg[ir[11:9]];
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_is_dst   <= 1'b1;
+                                ea_need_val <= 1'b1;
+                                ret_ea      <= S_BIT_EXEC;
+                                state       <= S_EA_START;
+                            end else if (ir[11:8] == 4'h8) begin // static bit op (#imm)
+                                mem_addr <= pc;
+                                mem_size <= 2'd1;
+                                ret_ext  <= S_BIT_EA;
+                                state    <= S_EXT_ACK;
+                            end else begin // ORI / ANDI / SUBI / ADDI / EORI / CMPI
+                                case (ir[11:8])
+                                    4'h0: alu_op <= ALU_OR;
+                                    4'h2: alu_op <= ALU_AND;
+                                    4'h4: alu_op <= ALU_SUB;
+                                    4'h6: alu_op <= ALU_ADD;
+                                    4'ha: alu_op <= ALU_EOR;
+                                    4'hc: alu_op <= ALU_CMP;
+                                    default: alu_op <= ALU_OR;
+                                endcase
+                                if ((ir[11:8] == 4'h0 || ir[11:8] == 4'h2 || ir[11:8] == 4'ha) &&
+                                    (ir[7:0] == 8'h3c || ir[7:0] == 8'h7c)) begin
+                                    // to CCR / to SR
+                                    if (ir[6] && !sr[FS]) begin
+                                        exc_vec     <= 6'd8; // privilege violation
+                                        exc_grp0    <= 1'b0;
+                                        exc_pc_save <= op_pc;
+                                        exc_sr_save <= sr;
+                                        state       <= S_EXC_START;
+                                    end else begin
+                                        mem_addr <= pc;
+                                        mem_size <= 2'd1;
+                                        ret_ext  <= S_IMM_SR_DONE;
+                                        state    <= S_EXT_ACK;
+                                    end
+                                end else begin
+                                    sizeb       <= ir[7:6];
+                                    ea_mode     <= 3'd7;
+                                    ea_reg      <= 3'd4; // #imm
+                                    ea_need_val <= 1'b1;
+                                    ret_ea      <= S_IMMI_DST;
+                                    state       <= S_EA_START;
+                                end
+                            end
+                        end
+
+                        // -------- 0x4: Miscellaneous --------
+                        4'h4: begin
+                            // LEA
+                            if (ir[8:6] == 3'b111) begin
+                                sizeb       <= 2'd2;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_need_val <= 1'b0;
+                                ret_ea      <= S_LEA_EA;
+                                state       <= S_EA_START;
+                            // CHK
+                            end else if (ir[8:6] == 3'b110) begin
+                                sizeb       <= 2'd1;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_need_val <= 1'b1;
+                                ret_ea      <= S_CHK_EXEC;
+                                state       <= S_EA_START;
+                            // NOP, RESET, STOP, RTE, RTS, TRAPV, RTR
+                            end else if (ir[15:4] == 12'h4e4) begin // TRAP #v
+                                exc_vec     <= {2'd2, ir[3:0]}; // 32 + v
+                                exc_grp0    <= 1'b0;
+                                exc_pc_save <= pc;
+                                exc_sr_save <= sr;
+                                state       <= S_EXC_START;
+                            end else if (ir[15:3] == 13'b0100_1110_0101_0) begin // LINK
+                                mem_addr <= pc;
+                                mem_size <= 2'd1;
+                                ret_ext  <= S_LINK_EXT;
+                                state    <= S_EXT_ACK;
+                            end else if (ir[15:3] == 13'b0100_1110_0101_1) begin // UNLK
+                                logic [31:0] fp;
+                                fp = get_a(ir[2:0], sr[FS]);
+                                mem_addr <= fp;
+                                mem_size <= 2'd2;
+                                set_a(3'd7, fp + 32'd4, sr[FS]);
+                                ret_mrd  <= S_UNLK_POP;
+                                state    <= S_MRD_REQ;
+                            end else if (ir[15:4] == 12'h4e6) begin // MOVE USP
+                                if (!sr[FS]) begin
+                                    exc_vec     <= 6'd8;
+                                    exc_grp0    <= 1'b0;
+                                    exc_pc_save <= op_pc;
+                                    exc_sr_save <= sr;
+                                    state       <= S_EXC_START;
+                                end else begin
+                                    if (ir[3]) set_a(ir[2:0], usp, sr[FS]);
+                                    else       usp <= get_a(ir[2:0], sr[FS]);
+                                    state <= S_FINISH;
+                                end
+                            end else if (ir == 16'h4e70) begin // RESET
+                                if (!sr[FS]) begin
+                                    exc_vec     <= 6'd8;
+                                    exc_grp0    <= 1'b0;
+                                    exc_pc_save <= op_pc;
+                                    exc_sr_save <= sr;
+                                    state       <= S_EXC_START;
+                                end else begin
+                                    state <= S_FINISH;
+                                end
+                            end else if (ir == 16'h4e71) begin // NOP
+                                state <= S_FINISH;
+                            end else if (ir == 16'h4e73) begin // RTE
+                                if (!sr[FS]) begin
+                                    exc_vec     <= 6'd8;
+                                    exc_grp0    <= 1'b0;
+                                    exc_pc_save <= op_pc;
+                                    exc_sr_save <= sr;
+                                    state       <= S_EXC_START;
+                                end else begin
+                                    mem_addr <= ssp;
+                                    mem_size <= 2'd1;
+                                    ssp      <= ssp + 32'd2;
+                                    ret_mrd  <= S_RTE_SR;
+                                    state    <= S_MRD_REQ;
+                                end
+                            end else if (ir == 16'h4e75) begin // RTS
+                                logic [31:0] sp;
+                                sp = get_a(3'd7, sr[FS]);
+                                mem_addr <= sp;
+                                mem_size <= 2'd2;
+                                set_a(3'd7, sp + 32'd4, sr[FS]);
+                                ret_mrd  <= S_RTS_POP;
+                                state    <= S_MRD_REQ;
+                            end else if (ir == 16'h4e76) begin // TRAPV
+                                if (sr[FV]) begin
+                                    exc_vec     <= 6'd7;
+                                    exc_grp0    <= 1'b0;
+                                    exc_pc_save <= pc;
+                                    exc_sr_save <= sr;
+                                    state       <= S_EXC_START;
+                                end else begin
+                                    state <= S_FINISH;
+                                end
+                            end else if (ir == 16'h4e77) begin // RTR
+                                logic [31:0] sp;
+                                sp = get_a(3'd7, sr[FS]);
+                                mem_addr <= sp;
+                                mem_size <= 2'd1;
+                                set_a(3'd7, sp + 32'd2, sr[FS]);
+                                ret_mrd  <= S_RTR_SR;
+                                state    <= S_MRD_REQ;
+                            end else if (ir[15:6] == 10'b0100_1110_10) begin // JSR
+                                sizeb       <= 2'd2;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_need_val <= 1'b0;
+                                ret_ea      <= S_JSR_PUSH;
+                                state       <= S_EA_START;
+                            end else if (ir[15:6] == 10'b0100_1110_11) begin // JMP
+                                sizeb       <= 2'd2;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_need_val <= 1'b0;
+                                ret_ea      <= S_JMP_EA;
+                                state       <= S_EA_START;
+                            end else if (ir[15:3] == 13'b0100_1000_0100_0) begin // SWAP
+                                logic [31:0] sv;
+                                sv = {d_reg[ir[2:0]][15:0], d_reg[ir[2:0]][31:16]};
+                                d_reg[ir[2:0]] <= sv;
+                                sr             <= nzvc_move(sr, sv, 2'd2);
+                                state          <= S_FINISH;
+                            end else if (ir[15:6] == 10'b0100_1000_01) begin // PEA
+                                sizeb       <= 2'd2;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_need_val <= 1'b0;
+                                ret_ea      <= S_PEA_EA;
+                                state       <= S_EA_START;
+                            end else if (ir[15:3] == 13'b0100_1000_1000_0) begin // EXT.W
+                                logic [31:0] ev;
+                                ev = {d_reg[ir[2:0]][31:16], {8{d_reg[ir[2:0]][7]}}, d_reg[ir[2:0]][7:0]};
+                                d_reg[ir[2:0]] <= ev;
+                                sr             <= nzvc_move(sr, ev, 2'd1);
+                                state          <= S_FINISH;
+                            end else if (ir[15:3] == 13'b0100_1000_1100_0) begin // EXT.L
+                                logic [31:0] ev;
+                                ev = sext16(d_reg[ir[2:0]][15:0]);
+                                d_reg[ir[2:0]] <= ev;
+                                sr             <= nzvc_move(sr, ev, 2'd2);
+                                state          <= S_FINISH;
+                            end else if (ir[15:6] == 10'b0100_0000_11) begin // MOVE from SR
+                                sizeb       <= 2'd1;
+                                src_val     <= {16'h0, sr};
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_is_dst   <= 1'b1;
+                                ea_need_val <= 1'b1;
+                                ret_ea      <= S_MOVE_WRITE;
+                                state       <= S_EA_START;
+                            end else if (ir[15:6] == 10'b0100_0100_11) begin // MOVE to CCR
+                                sizeb       <= 2'd1;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_need_val <= 1'b1;
+                                ret_ea      <= S_SGL_EXEC;
+                                alu_op      <= 4'd13; // marker: to CCR
+                                state       <= S_EA_START;
+                            end else if (ir[15:6] == 10'b0100_0110_11) begin // MOVE to SR
+                                if (!sr[FS]) begin
+                                    exc_vec     <= 6'd8;
+                                    exc_grp0    <= 1'b0;
+                                    exc_pc_save <= op_pc;
+                                    exc_sr_save <= sr;
+                                    state       <= S_EXC_START;
+                                end else begin
+                                    sizeb       <= 2'd1;
+                                    ea_mode     <= ir[5:3];
+                                    ea_reg      <= ir[2:0];
+                                    ea_need_val <= 1'b1;
+                                    ret_ea      <= S_SGL_EXEC;
+                                    alu_op      <= 4'd14; // marker: to SR
+                                    state       <= S_EA_START;
+                                end
+                            end else if (ir[15:6] == 10'b0100_1010_11) begin // TAS
+                                sizeb       <= 2'd0;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_is_dst   <= 1'b1;
+                                ea_need_val <= 1'b1;
+                                alu_op      <= 4'd15; // marker: TAS
+                                ret_ea      <= S_SGL_EXEC;
+                                state       <= S_EA_START;
+                            end else if (ir[15:6] == 10'b0100_1000_00) begin // NBCD
+                                sizeb       <= 2'd0;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_is_dst   <= 1'b1;
+                                ea_need_val <= 1'b1;
+                                alu_op      <= 4'd12; // marker: NBCD
+                                ret_ea      <= S_SGL_EXEC;
+                                state       <= S_EA_START;
+                            end else if (ir[15:8] == 8'h42) begin // CLR
+                                sizeb       <= ir[7:6];
+                                alu_op      <= ALU_CLR;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_is_dst   <= 1'b1;
+                                ea_need_val <= 1'b1;
+                                ret_ea      <= S_SGL_EXEC;
+                                state       <= S_EA_START;
+                            end else if (ir[15:8] == 8'h44) begin // NEG
+                                sizeb       <= ir[7:6];
+                                alu_op      <= ALU_NEG;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_is_dst   <= 1'b1;
+                                ea_need_val <= 1'b1;
+                                ret_ea      <= S_SGL_EXEC;
+                                state       <= S_EA_START;
+                            end else if (ir[15:8] == 8'h40) begin // NEGX
+                                sizeb       <= ir[7:6];
+                                alu_op      <= ALU_NEGX;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_is_dst   <= 1'b1;
+                                ea_need_val <= 1'b1;
+                                ret_ea      <= S_SGL_EXEC;
+                                state       <= S_EA_START;
+                            end else if (ir[15:8] == 8'h46) begin // NOT
+                                sizeb       <= ir[7:6];
+                                alu_op      <= ALU_NOT;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_is_dst   <= 1'b1;
+                                ea_need_val <= 1'b1;
+                                ret_ea      <= S_SGL_EXEC;
+                                state       <= S_EA_START;
+                            end else if (ir[15:8] == 8'h4a) begin // TST
+                                sizeb       <= ir[7:6];
+                                alu_op      <= ALU_TST;
+                                ea_mode     <= ir[5:3];
+                                ea_reg      <= ir[2:0];
+                                ea_is_dst   <= 1'b0;
+                                ea_need_val <= 1'b1;
+                                ret_ea      <= S_SGL_EXEC;
+                                state       <= S_EA_START;
+                            end else if ((ir & 16'hfb80) == 16'h4880) begin // MOVEM
+                                sizeb        <= ir[6] ? 2'd2 : 2'd1;
+                                movem_toreg  <= ir[10];
+                                movem_predec <= (!ir[10]) && (ir[5:3] == 3'd4);
+                                mem_addr     <= pc;
+                                mem_size     <= 2'd1;
+                                ret_ext      <= S_MOVEM_EXT;
+                                state        <= S_EXT_ACK;
+                            end else begin
+                                exc_vec     <= 6'd4; // ILLEGAL
+                                exc_grp0    <= 1'b0;
+                                exc_pc_save <= op_pc;
+                                exc_sr_save <= sr;
+                                state       <= S_EXC_START;
+                            end
+                        end
+
+                        // -------- 0xA / 0xF: Line A / Line F traps --------
+                        4'ha: begin
+                            exc_vec     <= 6'd10;
+                            exc_grp0    <= 1'b0;
+                            exc_pc_save <= op_pc;
+                            exc_sr_save <= sr;
+                            state       <= S_EXC_START;
+                        end
+                        4'hf: begin
+                            exc_vec     <= 6'd11;
+                            exc_grp0    <= 1'b0;
+                            exc_pc_save <= op_pc;
+                            exc_sr_save <= sr;
+                            state       <= S_EXC_START;
+                        end
+
                         default: begin
-                            done_o <= 1'b1;
-                            state <= S_DONE;
+                            exc_vec     <= 6'd4;
+                            exc_grp0    <= 1'b0;
+                            exc_pc_save <= op_pc;
+                            exc_sr_save <= sr;
+                            state       <= S_EXC_START;
                         end
                     endcase
                 end
 
-                S_DST_DISP: begin
-                    ext1 <= bus_data_i;
-                    pc <= pc + 32'h2;
-                    ea <= a7 + sext16(bus_data_i);  // placeholder base
-                    state <= S_WRITE;
+                // ================= MOVE / MOVEA =================
+                S_MOVE_DST: begin
+                    src_val     <= mem_rdata;
+                    src_ea      <= ea;
+                    ea_mode     <= ir[8:6];
+                    ea_reg      <= ir[11:9];
+                    ea_is_dst   <= 1'b1;
+                    ea_need_val <= 1'b0;
+                    if (ir[8:6] == 3'd1) begin // MOVEA: no flags, sext16 for .W
+                        set_a(ir[11:9], (sizeb == 2'd1) ? sext16(mem_rdata[15:0]) : mem_rdata, sr[FS]);
+                        state <= S_FINISH;
+                    end else begin
+                        sr    <= nzvc_move(sr, mem_rdata, sizeb);
+                        ret_ea <= S_MOVE_WRITE;
+                        state  <= S_EA_START;
+                    end
+                end
+                S_MOVE_WRITE: begin
+                    dst_ea <= ea;
+                    if (ea_mode == 3'd0) begin
+                        d_reg[ea_reg] <= merge_sz(d_reg[ea_reg], src_val, sizeb);
+                        state         <= S_FINISH;
+                    end else if (ea_mode == 3'd1) begin
+                        set_a(ea_reg, (sizeb == 2'd1) ? sext16(src_val[15:0]) : src_val, sr[FS]);
+                        state <= S_FINISH;
+                    end else begin
+                        mem_addr  <= ea;
+                        mem_size  <= sizeb;
+                        mem_wdata <= mask_sz(src_val, sizeb);
+                        ret_mwr   <= S_FINISH;
+                        state     <= S_MWR_REQ;
+                    end
                 end
 
-                S_DST_IDX: begin
-                    ext1 <= bus_data_i;
-                    pc <= pc + 32'h2;
-                    state <= S_WRITE;
+                // ================= ALU (ADD/SUB/CMP/AND/OR/EOR/MUL/DIV/ADDA/SUBA/CMPA) =================
+                S_ALU_DST: begin
+                    // Used by ADDX/SUBX -(Ay), -(Ax) and CMPM (Ay)+, (Ax)+
+                    src_val     <= mem_rdata;
+                    ea_mode     <= (alu_op == ALU_CMP) ? 3'd3 : 3'd4;
+                    ea_reg      <= ir[11:9];
+                    ea_need_val <= 1'b1;
+                    ret_ea      <= S_IMMI_EXEC;
+                    state       <= S_EA_START;
+                end
+                S_ALU_EXEC: begin
+                    logic [47:0] ares;
+                    if ((ir[15:12] == 4'hd || ir[15:12] == 4'h9 || ir[15:12] == 4'hb) && ir[7:6] == 2'b11) begin
+                        // ADDA / SUBA / CMPA
+                        logic [31:0] sv, av;
+                        sv = (ir[8]) ? mem_rdata : sext16(mem_rdata[15:0]);
+                        av = get_a(ir[11:9], sr[FS]);
+                        if (ir[15:12] == 4'hb) begin // CMPA sets flags (32-bit)
+                            ares = run_alu(ALU_CMP, 2'd2, av, sv, sr);
+                            sr   <= ares[47:32];
+                        end else begin
+                            set_a(ir[11:9], (ir[15:12] == 4'hd) ? (av + sv) : (av - sv), sr[FS]);
+                        end
+                        state <= S_FINISH;
+                    end else if (alu_op == ALU_MULU) begin
+                        logic [31:0] prod;
+                        prod = {16'h0, d_reg[ir[11:9]][15:0]} * {16'h0, mem_rdata[15:0]};
+                        d_reg[ir[11:9]] <= prod;
+                        sr              <= nzvc_move(sr, prod, 2'd2);
+                        state           <= S_FINISH;
+                    end else if (alu_op == ALU_MULS) begin
+                        logic signed [31:0] sprod;
+                        sprod = $signed(d_reg[ir[11:9]][15:0]) * $signed(mem_rdata[15:0]);
+                        d_reg[ir[11:9]] <= sprod;
+                        sr              <= nzvc_move(sr, sprod, 2'd2);
+                        state           <= S_FINISH;
+                    end else if (alu_op == 4'd15) begin // DIVU / DIVS
+                        logic [31:0] dvd, dvr;
+                        dvd = d_reg[ir[11:9]];
+                        dvr = {16'h0, mem_rdata[15:0]};
+                        if (dvr[15:0] == 16'h0) begin
+                            exc_vec     <= 6'd5; // divide by zero
+                            exc_grp0    <= 1'b0;
+                            exc_pc_save <= pc;
+                            exc_sr_save <= sr;
+                            state       <= S_EXC_START;
+                        end else if (!ir[8]) begin // DIVU
+                            logic [31:0] q, rem;
+                            q   = dvd / dvr;
+                            rem = dvd % dvr;
+                            if (q > 32'h0000_ffff) begin
+                                sr[FV] <= 1'b1;
+                                sr[FC] <= 1'b0;
+                            end else begin
+                                d_reg[ir[11:9]] <= {rem[15:0], q[15:0]};
+                                sr              <= nzvc_move(sr, {16'h0, q[15:0]}, 2'd1);
+                            end
+                            state <= S_FINISH;
+                        end else begin // DIVS
+                            logic signed [31:0] sdvd, sdvr, sq, srem;
+                            sdvd = $signed(dvd);
+                            sdvr = $signed({{16{mem_rdata[15]}}, mem_rdata[15:0]});
+                            sq   = sdvd / sdvr;
+                            srem = sdvd % sdvr;
+                            if (sq > 32'sd32767 || sq < -32'sd32768) begin
+                                sr[FV] <= 1'b1;
+                                sr[FC] <= 1'b0;
+                            end else begin
+                                d_reg[ir[11:9]] <= {srem[15:0], sq[15:0]};
+                                sr              <= nzvc_move(sr, {16'h0, sq[15:0]}, 2'd1);
+                            end
+                            state <= S_FINISH;
+                        end
+                    end else if (!ea_is_dst) begin // EA -> Dn
+                        ares = run_alu(alu_op, sizeb, d_reg[ir[11:9]], mem_rdata, sr);
+                        sr   <= ares[47:32];
+                        if (alu_op != ALU_CMP)
+                            d_reg[ir[11:9]] <= merge_sz(d_reg[ir[11:9]], ares[31:0], sizeb);
+                        state <= S_FINISH;
+                    end else begin // Dn -> EA
+                        ares = run_alu(alu_op, sizeb, mem_rdata, d_reg[ir[11:9]], sr);
+                        sr   <= ares[47:32];
+                        if (ea_mode == 3'd0) begin
+                            d_reg[ea_reg] <= merge_sz(d_reg[ea_reg], ares[31:0], sizeb);
+                            state         <= S_FINISH;
+                        end else begin
+                            mem_addr  <= ea;
+                            mem_size  <= sizeb;
+                            mem_wdata <= mask_sz(ares[31:0], sizeb);
+                            ret_mwr   <= S_FINISH;
+                            state     <= S_MWR_REQ;
+                        end
+                    end
                 end
 
-                S_DST_ABSW: begin
-                    ext1 <= bus_data_i;
-                    pc <= pc + 32'h2;
-                    state <= S_DST_ABSL2;
+                // ================= IMMEDIATE ALU (ADDI/SUBI/CMPI/ANDI/ORI/EORI/ADDQ/SUBQ/ADDX/SUBX/CMPM) =================
+                S_IMMI_DST: begin
+                    src_val     <= mem_rdata;
+                    ea_mode     <= ir[5:3];
+                    ea_reg      <= ir[2:0];
+                    ea_is_dst   <= (alu_op != ALU_CMP);
+                    ea_need_val <= 1'b1;
+                    ret_ea      <= S_IMMI_EXEC;
+                    state       <= S_EA_START;
+                end
+                S_IMMI_EXEC: begin
+                    logic [47:0] ares;
+                    ares = run_alu(alu_op, sizeb, mem_rdata, src_val, sr);
+                    sr   <= ares[47:32];
+                    if (alu_op == ALU_CMP) begin
+                        state <= S_FINISH;
+                    end else if (ea_mode == 3'd0) begin
+                        d_reg[ea_reg] <= merge_sz(d_reg[ea_reg], ares[31:0], sizeb);
+                        state         <= S_FINISH;
+                    end else begin
+                        mem_addr  <= ea;
+                        mem_size  <= sizeb;
+                        mem_wdata <= mask_sz(ares[31:0], sizeb);
+                        ret_mwr   <= S_FINISH;
+                        state     <= S_MWR_REQ;
+                    end
+                end
+                S_IMM_SR_DONE: begin
+                    logic [15:0] v, nsr;
+                    v = ir[6] ? ext1 : {8'h0, ext1[7:0]};
+                    case (ir[11:8])
+                        4'h0: nsr = sr | v;
+                        4'h2: nsr = ir[6] ? (sr & v) : ((sr & 16'hff00) | (sr & v));
+                        default: nsr = sr ^ v;
+                    endcase
+                    sr    <= ir[6] ? (nsr & SR_MASK) : ((sr & 16'hff00) | (nsr & 16'h001f));
+                    state <= S_FINISH;
                 end
 
-                S_DST_ABSL2: begin
-                    ea <= {ext1, bus_data_i};
-                    pc <= pc + 32'h2;
-                    state <= S_WRITE;
+                // ================= SINGLE-OPERAND (CLR/NOT/NEG/NEGX/TST/TAS/NBCD/MOVE to CCR/SR) =================
+                S_SGL_EXEC: begin
+                    if (ir[15:6] == 10'b0100_0100_11) begin // MOVE to CCR
+                        sr    <= (sr & 16'hff00) | (mem_rdata[15:0] & 16'h001f);
+                        state <= S_FINISH;
+                    end else if (ir[15:6] == 10'b0100_0110_11) begin // MOVE to SR
+                        sr    <= mem_rdata[15:0] & SR_MASK;
+                        state <= S_FINISH;
+                    end else if (ir[15:6] == 10'b0100_1010_11) begin // TAS
+                        sr <= nzvc_move(sr, mem_rdata, 2'd0);
+                        if (ea_mode == 3'd0) begin
+                            d_reg[ea_reg] <= {d_reg[ea_reg][31:8], mem_rdata[7:0] | 8'h80};
+                            state         <= S_FINISH;
+                        end else begin
+                            mem_addr  <= ea;
+                            mem_size  <= 2'd0;
+                            mem_wdata <= {24'h0, mem_rdata[7:0] | 8'h80};
+                            ret_mwr   <= S_FINISH;
+                            state     <= S_MWR_REQ;
+                        end
+                    end else if (ir[15:6] == 10'b0100_1000_00) begin // NBCD
+                        logic [47:0] bres;
+                        bres = run_bcd(1'b1, 8'h00, mem_rdata[7:0], sr);
+                        sr   <= bres[47:32];
+                        if (ea_mode == 3'd0) begin
+                            d_reg[ea_reg] <= {d_reg[ea_reg][31:8], bres[7:0]};
+                            state         <= S_FINISH;
+                        end else begin
+                            mem_addr  <= ea;
+                            mem_size  <= 2'd0;
+                            mem_wdata <= {24'h0, bres[7:0]};
+                            ret_mwr   <= S_FINISH;
+                            state     <= S_MWR_REQ;
+                        end
+                    end else begin
+                        logic [47:0] ares;
+                        ares = run_alu(alu_op, sizeb, mem_rdata, 32'd0, sr);
+                        sr   <= ares[47:32];
+                        if (alu_op == ALU_TST) begin
+                            state <= S_FINISH;
+                        end else if (ea_mode == 3'd0) begin
+                            d_reg[ea_reg] <= merge_sz(d_reg[ea_reg], ares[31:0], sizeb);
+                            state         <= S_FINISH;
+                        end else begin
+                            mem_addr  <= ea;
+                            mem_size  <= sizeb;
+                            mem_wdata <= mask_sz(ares[31:0], sizeb);
+                            ret_mwr   <= S_FINISH;
+                            state     <= S_MWR_REQ;
+                        end
+                    end
                 end
 
-                S_DST_ABSL: begin
-                    ext1 <= bus_data_i;
-                    pc <= pc + 32'h2;
-                    state <= S_DST_ABSL2;
+                // ================= BIT OPS (BTST/BCHG/BCLR/BSET) =================
+                S_BIT_EA: begin
+                    src_val     <= {24'h0, ext1[7:0]};
+                    sizeb       <= (ir[5:3] == 3'd0) ? 2'd2 : 2'd0;
+                    ea_mode     <= ir[5:3];
+                    ea_reg      <= ir[2:0];
+                    ea_is_dst   <= (ir[7:6] != 2'b00);
+                    ea_need_val <= 1'b1;
+                    ret_ea      <= S_BIT_EXEC;
+                    state       <= S_EA_START;
+                end
+                S_BIT_EXEC: begin
+                    logic [4:0]  bnum;
+                    logic [31:0] bitm, nv;
+                    bnum   = (ea_mode == 3'd0) ? src_val[4:0] : {2'b00, src_val[2:0]};
+                    bitm   = 32'd1 << bnum;
+                    sr[FZ] <= ((mem_rdata & bitm) == 32'd0);
+                    case (ir[7:6])
+                        2'b01: nv = mem_rdata ^ bitm;  // BCHG
+                        2'b10: nv = mem_rdata & ~bitm; // BCLR
+                        2'b11: nv = mem_rdata | bitm;  // BSET
+                        default: nv = mem_rdata;       // BTST
+                    endcase
+                    if (ir[7:6] == 2'b00) begin
+                        state <= S_FINISH;
+                    end else if (ea_mode == 3'd0) begin
+                        d_reg[ea_reg] <= nv;
+                        state         <= S_FINISH;
+                    end else begin
+                        mem_addr  <= ea;
+                        mem_size  <= 2'd0;
+                        mem_wdata <= {24'h0, nv[7:0]};
+                        ret_mwr   <= S_FINISH;
+                        state     <= S_MWR_REQ;
+                    end
                 end
 
-                // ---------------- write ----------------
-                S_WRITE: begin
-                    wrb <= 1'b1;
-                    state <= S_WRITE2;
+                // ================= SHIFTS / ROTATES =================
+                S_SHIFT_EXEC: begin
+                    if (shift_mem && shift_cnt == 32'd1) begin
+                        // First entry for memory shift: seed dst_val/res_sr
+                        logic [47:0] sh;
+                        sh = shift_one(mem_rdata, 2'd1, shift_type[2:0], shift_left, sr & 16'hfffd);
+                        sr        <= sh[47:32];
+                        mem_addr  <= ea;
+                        mem_size  <= 2'd1;
+                        mem_wdata <= {16'h0, sh[15:0]};
+                        ret_mwr   <= S_FINISH;
+                        state     <= S_MWR_REQ;
+                    end else if (shift_cnt != 32'd0) begin
+                        logic [47:0] sh;
+                        sh = shift_one(dst_val, sizeb, shift_type[2:0], shift_left, res_sr);
+                        dst_val   <= sh[31:0];
+                        res_sr    <= sh[47:32];
+                        shift_cnt <= shift_cnt - 32'd1;
+                        if (shift_cnt == 32'd1) begin
+                            d_reg[ir[2:0]] <= merge_sz(d_reg[ir[2:0]], sh[31:0], sizeb);
+                            sr             <= sh[47:32];
+                            state          <= S_FINISH;
+                        end
+                    end else begin
+                        state <= S_FINISH;
+                    end
                 end
 
-                S_WRITE2: begin
-                    wrb <= 1'b0;
+                // ================= BCD (predecrement) =================
+                S_BCD_STEP: begin
+                    src_val     <= mem_rdata;
+                    ea_mode     <= 3'd4;
+                    ea_reg      <= ir[11:9];
+                    ea_need_val <= 1'b1;
+                    ret_ea      <= S_IMMI_EXEC; // handle below? Use dedicated inline!
+                    // Actually handle ABCD/SBCD writeback cleanly:
+                    if (alu_op == 4'd0 || alu_op == 4'd1) begin
+                        ret_ea <= S_ALU_WB;
+                    end
+                    state <= S_EA_START;
+                end
+                S_ALU_WB: begin
+                    logic [47:0] bres;
+                    bres      = run_bcd(alu_op[0], mem_rdata[7:0], src_val[7:0], sr);
+                    sr        <= bres[47:32];
+                    mem_addr  <= ea;
+                    mem_size  <= 2'd0;
+                    mem_wdata <= {24'h0, bres[7:0]};
+                    ret_mwr   <= S_FINISH;
+                    state     <= S_MWR_REQ;
+                end
+
+                // ================= FLOW =================
+                S_BCC_EXT: begin
+                    logic [31:0] target;
+                    target = op_pc + 32'd2 + sext16(ext1);
+                    if (cc_code == 4'h1) begin // BSR.W
+                        logic [31:0] sp;
+                        sp = get_a(3'd7, sr[FS]) - 32'd4;
+                        set_a(3'd7, sp, sr[FS]);
+                        mem_addr  <= sp;
+                        mem_size  <= 2'd2;
+                        mem_wdata <= pc;
+                        if (target[0]) begin
+                            err_addr    <= target;
+                            err_code    <= (ir & 16'hffe0) | 16'h001a | (sr[FS] ? 16'h0004 : 16'h0000);
+                            exc_vec     <= 6'd3;
+                            exc_grp0    <= 1'b1;
+                            exc_pc_save <= target - 32'd4;
+                            exc_sr_save <= sr;
+                            ret_mwr     <= S_EXC_START;
+                        end else begin
+                            pc      <= target;
+                            ret_mwr <= S_FINISH;
+                        end
+                        state <= S_MWR_REQ;
+                    end else if (cond_true(cc_code, sr)) begin
+                        if (target[0]) begin
+                            err_addr    <= target;
+                            err_code    <= (ir & 16'hffe0) | 16'h001a | (sr[FS] ? 16'h0004 : 16'h0000);
+                            exc_vec     <= 6'd3;
+                            exc_grp0    <= 1'b1;
+                            exc_pc_save <= target - 32'd4;
+                            exc_sr_save <= sr;
+                            state       <= S_EXC_START;
+                        end else begin
+                            pc    <= target;
+                            state <= S_FINISH;
+                        end
+                    end else begin
+                        state <= S_FINISH;
+                    end
+                end
+                S_DBCC_EXT: begin
+                    if (!cond_true(cc_code, sr)) begin
+                        logic [15:0] cnt;
+                        logic [31:0] target;
+                        cnt    = d_reg[ir[2:0]][15:0] - 16'd1;
+                        target = op_pc + 32'd2 + sext16(ext1);
+                        d_reg[ir[2:0]] <= {d_reg[ir[2:0]][31:16], cnt};
+                        if (cnt != 16'hffff) begin
+                            if (target[0]) begin
+                                err_addr    <= target;
+                                err_code    <= (ir & 16'hffe0) | 16'h001a | (sr[FS] ? 16'h0004 : 16'h0000);
+                                exc_vec     <= 6'd3;
+                                exc_grp0    <= 1'b1;
+                                exc_pc_save <= target - 32'd4;
+                                exc_sr_save <= sr;
+                                state       <= S_EXC_START;
+                            end else begin
+                                pc    <= target;
+                                state <= S_FINISH;
+                            end
+                        end else begin
+                            state <= S_FINISH;
+                        end
+                    end else begin
+                        state <= S_FINISH;
+                    end
+                end
+                S_JMP_EA: begin
+                    if (ea[0]) begin
+                        err_addr    <= ea;
+                        err_code    <= (ir & 16'hffe0) | 16'h001a | (sr[FS] ? 16'h0004 : 16'h0000);
+                        exc_vec     <= 6'd3;
+                        exc_grp0    <= 1'b1;
+                        exc_pc_save <= ea - 32'd4;
+                        exc_sr_save <= sr;
+                        state       <= S_EXC_START;
+                    end else begin
+                        pc    <= ea;
+                        state <= S_FINISH;
+                    end
+                end
+                S_JSR_PUSH: begin
+                    if (ea[0]) begin
+                        err_addr    <= ea;
+                        err_code    <= (ir & 16'hffe0) | 16'h001a | (sr[FS] ? 16'h0004 : 16'h0000);
+                        exc_vec     <= 6'd3;
+                        exc_grp0    <= 1'b1;
+                        exc_pc_save <= ea - 32'd4;
+                        exc_sr_save <= sr;
+                        state       <= S_EXC_START;
+                    end else begin
+                        logic [31:0] sp;
+                        sp = get_a(3'd7, sr[FS]) - 32'd4;
+                        set_a(3'd7, sp, sr[FS]);
+                        mem_addr  <= sp;
+                        mem_size  <= 2'd2;
+                        mem_wdata <= pc;
+                        pc        <= ea;
+                        ret_mwr   <= S_FINISH;
+                        state     <= S_MWR_REQ;
+                    end
+                end
+                S_RTS_POP: begin
+                    if (mem_rdata[0]) begin
+                        err_addr    <= mem_rdata;
+                        err_code    <= (ir & 16'hffe0) | 16'h001a | (sr[FS] ? 16'h0004 : 16'h0000);
+                        exc_vec     <= 6'd3;
+                        exc_grp0    <= 1'b1;
+                        exc_pc_save <= mem_rdata - 32'd4;
+                        exc_sr_save <= sr;
+                        state       <= S_EXC_START;
+                    end else begin
+                        pc    <= mem_rdata;
+                        state <= S_FINISH;
+                    end
+                end
+                S_RTR_SR: begin
+                    logic [31:0] sp;
+                    sr <= (sr & 16'hff00) | (mem_rdata[15:0] & 16'h001f);
+                    sp = get_a(3'd7, sr[FS]);
+                    mem_addr <= sp;
+                    mem_size <= 2'd2;
+                    set_a(3'd7, sp + 32'd4, sr[FS]);
+                    ret_mrd  <= S_RTS_POP;
+                    state    <= S_MRD_REQ;
+                end
+                S_RTE_SR: begin
+                    exc_sr_save <= mem_rdata[15:0] & SR_MASK;
+                    mem_addr    <= ssp;
+                    mem_size    <= 2'd2;
+                    ssp         <= ssp + 32'd4;
+                    ret_mrd     <= S_RTE_PC;
+                    state       <= S_MRD_REQ;
+                end
+                S_RTE_PC: begin
+                    if (mem_rdata[0]) begin
+                        err_addr    <= mem_rdata;
+                        err_code    <= (ir & 16'hffe0) | 16'h001a | (exc_sr_save[FS] ? 16'h0004 : 16'h0000);
+                        exc_vec     <= 6'd3;
+                        exc_grp0    <= 1'b1;
+                        exc_pc_save <= mem_rdata - 32'd4;
+                        sr          <= exc_sr_save;
+                        state       <= S_EXC_START;
+                    end else begin
+                        sr    <= exc_sr_save;
+                        pc    <= mem_rdata;
+                        state <= S_FINISH;
+                    end
+                end
+                S_LEA_EA: begin
+                    set_a(ir[11:9], ea, sr[FS]);
+                    state <= S_FINISH;
+                end
+                S_PEA_EA: begin
+                    logic [31:0] sp;
+                    sp = get_a(3'd7, sr[FS]) - 32'd4;
+                    set_a(3'd7, sp, sr[FS]);
+                    mem_addr  <= sp;
+                    mem_size  <= 2'd2;
+                    mem_wdata <= ea;
+                    ret_mwr   <= S_FINISH;
+                    state     <= S_MWR_REQ;
+                end
+                S_LINK_EXT: begin
+                    logic [31:0] sp;
+                    sp = get_a(3'd7, sr[FS]) - 32'd4;
+                    set_a(3'd7, sp, sr[FS]);
+                    mem_addr  <= sp;
+                    mem_size  <= 2'd2;
+                    mem_wdata <= (ir[2:0] == 3'd7) ? sp : get_a(ir[2:0], sr[FS]);
+                    ret_mwr   <= S_LINK_PUSH;
+                    state     <= S_MWR_REQ;
+                end
+                S_LINK_PUSH: begin
+                    logic [31:0] sp;
+                    sp = get_a(3'd7, sr[FS]);
+                    set_a(ir[2:0], sp, sr[FS]);
+                    set_a(3'd7, sp + sext16(ext1), sr[FS]);
+                    state <= S_FINISH;
+                end
+                S_UNLK_POP: begin
+                    set_a(ir[2:0], mem_rdata, sr[FS]);
+                    state <= S_FINISH;
+                end
+
+                // ================= CHK =================
+                S_CHK_EXEC: begin
+                    logic signed [15:0] dv, bv;
+                    dv = $signed(d_reg[ir[11:9]][15:0]);
+                    bv = $signed(mem_rdata[15:0]);
+                    if (dv < 16'sd0) begin
+                        logic [15:0] nsr;
+                        nsr = (sr & 16'hfff0) | 16'h0008; // N=1, Z=0, V=0, C=0
+                        sr          <= nsr;
+                        exc_vec     <= 6'd6;
+                        exc_grp0    <= 1'b0;
+                        exc_pc_save <= pc;
+                        exc_sr_save <= nsr;
+                        state       <= S_EXC_START;
+                    end else if (dv > bv) begin
+                        logic [15:0] nsr;
+                        nsr = sr & 16'hfff0; // N=0, Z=0, V=0, C=0
+                        sr          <= nsr;
+                        exc_vec     <= 6'd6;
+                        exc_grp0    <= 1'b0;
+                        exc_pc_save <= pc;
+                        exc_sr_save <= nsr;
+                        state       <= S_EXC_START;
+                    end else begin
+                        sr[FZ] <= (dv == 16'sd0);
+                        sr[FV] <= 1'b0;
+                        sr[FC] <= 1'b0;
+                        state  <= S_FINISH;
+                    end
+                end
+
+                // ================= MOVEM =================
+                S_MOVEM_EXT: begin
+                    movem_mask  <= ext1;
+                    movem_idx   <= 5'd0;
+                    ea_mode     <= (ir[5:3] == 3'd3 || ir[5:3] == 3'd4) ? 3'd2 : ir[5:3];
+                    ea_reg      <= ir[2:0];
+                    ea_need_val <= 1'b0;
+                    ret_ea      <= S_MOVEM_EA;
+                    state       <= S_EA_START;
+                end
+                S_MOVEM_EA: begin
+                    movem_ptr <= ea;
+                    state     <= S_MOVEM_LOOP;
+                end
+                S_MOVEM_LOOP: begin
+                    if (movem_idx == 5'd16) begin
+                        if (ir[5:3] == 3'd3 && movem_toreg)  set_a(ir[2:0], movem_ptr, sr[FS]);
+                        if (ir[5:3] == 3'd4 && !movem_toreg) set_a(ir[2:0], movem_ptr, sr[FS]);
+                        state <= S_FINISH;
+                    end else if (movem_mask[movem_idx[3:0]]) begin
+                        logic [3:0]  ri;
+                        logic [31:0] step, addr;
+                        ri   = movem_predec ? (4'd15 - movem_idx[3:0]) : movem_idx[3:0];
+                        step = (sizeb == 2'd2) ? 32'd4 : 32'd2;
+                        addr = movem_predec ? (movem_ptr - step) : movem_ptr;
+                        movem_ptr <= movem_predec ? addr : (movem_ptr + step);
+                        if (movem_toreg) begin
+                            mem_addr <= addr;
+                            mem_size <= sizeb;
+                            ret_mrd  <= S_MOVEM_RD_DONE;
+                            state    <= S_MRD_REQ;
+                        end else begin
+                            logic [31:0] rv;
+                            rv = ri[3] ? get_a(ri[2:0], sr[FS]) : d_reg[ri[2:0]];
+                            mem_addr  <= addr;
+                            mem_size  <= sizeb;
+                            mem_wdata <= mask_sz(rv, sizeb);
+                            ret_mwr   <= S_MOVEM_WR_DONE;
+                            state     <= S_MWR_REQ;
+                        end
+                    end else begin
+                        movem_idx <= movem_idx + 5'd1;
+                    end
+                end
+                S_MOVEM_RD_DONE: begin
+                    logic [3:0]  ri;
+                    logic [31:0] rv;
+                    ri = movem_idx[3:0];
+                    rv = (sizeb == 2'd1) ? sext16(mem_rdata[15:0]) : mem_rdata;
+                    if (ri[3]) set_a(ri[2:0], rv, sr[FS]);
+                    else       d_reg[ri[2:0]] <= rv;
+                    movem_idx <= movem_idx + 5'd1;
+                    state     <= S_MOVEM_LOOP;
+                end
+                S_MOVEM_WR_DONE: begin
+                    movem_idx <= movem_idx + 5'd1;
+                    state     <= S_MOVEM_LOOP;
+                end
+
+                // ================= MOVEP =================
+                S_MOVEP_EXT: begin
+                    movep_addr <= get_a(ir[2:0], sr[FS]) + sext16(ext1);
+                    movep_cnt  <= 3'd0;
+                    movep_data <= ir[7] ? d_reg[ir[11:9]] : 32'd0;
+                    state      <= S_MOVEP_STEP;
+                end
+                S_MOVEP_STEP: begin
+                    logic [2:0] nbytes;
+                    nbytes = (sizeb == 2'd2) ? 3'd4 : 3'd2;
+                    if (movep_cnt == nbytes) begin
+                        if (!ir[7]) begin // mem -> reg
+                            if (sizeb == 2'd1)
+                                d_reg[ir[11:9]] <= {d_reg[ir[11:9]][31:16], movep_data[15:0]};
+                            else
+                                d_reg[ir[11:9]] <= movep_data;
+                        end
+                        state <= S_FINISH;
+                    end else if (ir[7]) begin // reg -> mem
+                        logic [7:0] by;
+                        if (sizeb == 2'd1)
+                            by = movep_cnt[0] ? movep_data[7:0] : movep_data[15:8];
+                        else begin
+                            case (movep_cnt[1:0])
+                                2'd0: by = movep_data[31:24];
+                                2'd1: by = movep_data[23:16];
+                                2'd2: by = movep_data[15:8];
+                                default: by = movep_data[7:0];
+                            endcase
+                        end
+                        mem_addr   <= movep_addr + {28'd0, movep_cnt, 1'b0};
+                        mem_size   <= 2'd0;
+                        mem_wdata  <= {24'h0, by};
+                        movep_cnt  <= movep_cnt + 3'd1;
+                        ret_mwr    <= S_MOVEP_STEP;
+                        state      <= S_MWR_REQ;
+                    end else begin // mem -> reg
+                        mem_addr  <= movep_addr + {28'd0, movep_cnt, 1'b0};
+                        mem_size  <= 2'd0;
+                        ret_mrd   <= S_MOVEP_CAP;
+                        movep_cnt <= movep_cnt + 3'd1;
+                        state     <= S_MRD_REQ;
+                    end
+                end
+                S_MOVEP_CAP: begin
+                    movep_data <= {movep_data[23:0], mem_rdata[7:0]};
+                    state      <= S_MOVEP_STEP;
+                end
+
+                // ================= EXCEPTIONS =================
+                S_EXC_START: begin
+                    exc_step     <= 3'd0;
+                    exc_vec_addr <= {24'd0, exc_vec, 2'b00};
+                    sr[FS]       <= 1'b1;
+                    sr[FT]       <= 1'b0;
+                    trace_pend   <= 1'b0;
+                    state        <= S_EXC_PUSH;
+                end
+                S_EXC_PUSH: begin
+                    // Group 1/2 frame: push PC (long), then SR (word)
+                    // Group 0 frame: push PC (long), SR (word), IR (word), err_addr (long), err_code (word)
+                    if (!exc_grp0) begin
+                        if (exc_step == 3'd0) begin
+                            ssp       <= ssp - 32'd4;
+                            mem_addr  <= ssp - 32'd4;
+                            mem_size  <= 2'd2;
+                            mem_wdata <= exc_pc_save;
+                            exc_step  <= 3'd1;
+                            ret_mwr   <= S_EXC_PUSH;
+                            state     <= S_MWR_REQ;
+                        end else if (exc_step == 3'd1) begin
+                            ssp       <= ssp - 32'd2;
+                            mem_addr  <= ssp - 32'd2;
+                            mem_size  <= 2'd1;
+                            mem_wdata <= {16'h0, exc_sr_save};
+                            exc_step  <= 3'd2;
+                            ret_mwr   <= S_EXC_VEC_RD;
+                            state     <= S_MWR_REQ;
+                        end
+                    end else begin
+                        case (exc_step)
+                            3'd0: begin
+                                ssp <= ssp - 32'd4; mem_addr <= ssp - 32'd4;
+                                mem_size <= 2'd2; mem_wdata <= exc_pc_save;
+                                exc_step <= 3'd1; ret_mwr <= S_EXC_PUSH; state <= S_MWR_REQ;
+                            end
+                            3'd1: begin
+                                ssp <= ssp - 32'd2; mem_addr <= ssp - 32'd2;
+                                mem_size <= 2'd1; mem_wdata <= {16'h0, exc_sr_save};
+                                exc_step <= 3'd2; ret_mwr <= S_EXC_PUSH; state <= S_MWR_REQ;
+                            end
+                            3'd2: begin
+                                ssp <= ssp - 32'd2; mem_addr <= ssp - 32'd2;
+                                mem_size <= 2'd1; mem_wdata <= {16'h0, ir};
+                                exc_step <= 3'd3; ret_mwr <= S_EXC_PUSH; state <= S_MWR_REQ;
+                            end
+                            3'd3: begin
+                                ssp <= ssp - 32'd4; mem_addr <= ssp - 32'd4;
+                                mem_size <= 2'd2; mem_wdata <= err_addr;
+                                exc_step <= 3'd4; ret_mwr <= S_EXC_PUSH; state <= S_MWR_REQ;
+                            end
+                            default: begin
+                                ssp <= ssp - 32'd2; mem_addr <= ssp - 32'd2;
+                                mem_size <= 2'd1; mem_wdata <= {16'h0, err_code};
+                                ret_mwr <= S_EXC_VEC_RD; state <= S_MWR_REQ;
+                            end
+                        endcase
+                    end
+                end
+                S_EXC_VEC_RD: begin
+                    mem_addr <= exc_vec_addr;
+                    mem_size <= 2'd2;
+                    ret_mrd  <= S_EXC_FINISH;
+                    state    <= S_MRD_REQ;
+                end
+                S_EXC_FINISH: begin
+                    pc     <= mem_rdata;
                     done_o <= 1'b1;
-                    state <= S_DONE;
+                    state  <= S_DONE;
                 end
 
-                S_DONE: state <= S_FETCH0;
+                // ================= FINISH / RETIRE =================
+                S_FINISH: begin
+                    if (trace_pend) begin
+                        trace_pend  <= 1'b0;
+                        exc_vec     <= 6'd9; // trace vector
+                        exc_grp0    <= 1'b0;
+                        exc_pc_save <= pc;
+                        exc_sr_save <= sr;
+                        state       <= S_EXC_START;
+                    end else begin
+                        done_o <= 1'b1;
+                        state  <= S_DONE;
+                    end
+                end
+                S_DONE: begin
+                    state <= S_FETCH0;
+                end
 
                 default: begin
                     done_o <= 1'b1;
-                    state <= S_DONE;
+                    state  <= S_DONE;
                 end
             endcase
         end

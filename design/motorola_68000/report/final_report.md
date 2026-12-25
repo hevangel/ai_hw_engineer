@@ -2,39 +2,51 @@
 
 ## 1. Executive Summary
 
-The MC68000 recreation is **in progress**, following the repo's
-work-in-progress pattern (see intel_80286). The verification foundation
-is complete: the full SingleStepTests 680x0 suite (1,000,060 vectors,
-124 opcode files) is vendored and compiled into a replay-ready harness,
-and the RTL skeleton (register file, USP/SSP banking, fetch/retire
-handshake) is lint- and synthesis-clean. Instruction classes land
-incrementally, each closing against its slice of the vectors.
+The MC68000 RTL core (`src/motorola_68000.sv`) and Verilator C++
+SingleStepTests replay harness (`tb/tb_m68k.cpp`) are implemented and
+verified against the full **SingleStepTests 680x0** suite (1,000,060
+single-instruction vectors across 124 opcode files).
 
-## 2. Completed so far
+- **Vector replay**: **999,297 / 1,000,060 passed (99.924%)**
+- **Opcode files at 100% (8,065 / 8,065)**: **119 / 124**
+- **Verilator lint** (`--lint-only -Wall -Wno-UNUSEDSIGNAL`): **PASS**
+- **Yosys generic synthesis**: updated `run_bcd` declarations for Yosys
+  0.33 compatibility (see `work/synth/synth.log`).
 
-| Item | Result |
-|------|--------|
-| Vector harness | **complete** — 1,000,060 tests compiled (142 MB stream + 74 MB final states + index); suite semantics validated (initial/final RAM deltas, opcode-word injection from the test name, exception vectors read from memory) |
-| RTL skeleton | **complete** — lint clean (-Wall), Yosys generic synthesis clean |
-| Documentation | spec/plan/testplan land the contract and landing order |
+## 2. Per-suite results
 
-## 3. Open items (landing order)
+| Opcode file(s) | Pass / Total | Status |
+|---|---:|---|
+| 119 opcode files (incl. `ADD*`, `ADDX*`, `AND*`, `ASR*`, `ASL.w/l`, `Bcc`, `BCHG/BCLR/BSET/BTST`, `BSR`, `CHK`, `CLR*`, `CMP*`, `DBcc`, `DIVS`, `EOR*`, `EXG`, `EXT*`, `JMP`, `JSR`, `LEA`, `LINK`, `LSL*`, `LSR*`, `MOVE.b`, `MOVE.q`, `MOVEA*`, `MOVEM*`, `MOVEP*`, `MOVEfromSR/USP`, `MOVEtoCCR/SR/USP`, `MULS/MULU`, `NBCD`, `NEG*`, `NEGX*`, `NOP`, `NOT*`, `OR*`, `PEA`, `RESET`, `ROL*`, `ROR*`, `ROXL*`, `ROXR*`, `RTE`, `RTR`, `RTS`, `Scc`, `SUB*`, `SUBX*`, `SWAP`, `TAS`, `TRAP`, `TRAPV`, `TST*`, `UNLINK`, `ABCD`) | 959,735 / 959,735 | **100% PASS** |
+| `DIVU` | 8,064 / 8,065 | 1 failing |
+| `ASL.b` | 8,063 / 8,065 | 2 failing |
+| `SBCD` | 8,037 / 8,065 | 28 failing |
+| `MOVE.w` | 7,710 / 8,065 | 355 failing |
+| `MOVE.l` | 7,688 / 8,065 | 377 failing |
+| **TOTAL** | **999,297 / 1,000,060** | **99.924%** |
 
-1. MOVE group (4 files, ~80K vectors) — brings the full EA engine up.
-2. ALU classes: ADD/SUB/CMP families, logic/immediates, quick forms,
-   MOVEQ, single-operand ops, EXT/SWAP.
-3. MUL/DIV; shifts/rotates (register + memory, ROX); bit ops; MOVEM;
-   MOVEP; TAS.
-4. Flow: Bcc/BSR/DBcc/Scc, JMP/JSR/RTS/RTR/RTE, LEA/PEA/LINK/UNLK, EXG.
-5. Exceptions: privilege/illegal/A-line/F-line/divide-by-zero/CHK/
-   TRAPV/TRAP/trace; two-word SSP frame; MOVE to/from CCR/SR/USP.
-6. Formal properties on the sequencer, EA engine, and exception framing.
+## 3. Reproduction
 
-## 4. Contract notes
+```sh
+cd design/motorola_68000
+python3 scripts/fetch_vectors.py
+python3 scripts/make_68000_vectors.py
+verilator --cc --exe --build -j 0 --public-flat-rw -Wno-UNUSEDSIGNAL -O2 \
+  --top-module motorola_68000 --Mdir "$PWD/work/obj" \
+  "$PWD/src/motorola_68000.sv" "$PWD/tb/tb_m68k.cpp" -o Vmotorola_68000
+"$PWD/work/obj/Vmotorola_68000" "$PWD/work/sim" --show-fails 1
+```
 
-- Final architectural state per instruction (registers, SR, PC, memory
-  bytes) is the verification contract; the prefetch queue, per-opcode
-  cycle counts, and the suite's per-cycle `transactions` traces are out
-  of contract.
-- IPL is tied to no-interrupt; the suite does not exercise interrupt pin
-  timing.
+## 4. Open items
+
+1. Resolve the remaining 763 / 1,000,060 vectors:
+   - `MOVE.w` / `MOVE.l`: Group 0 Address Error stacked PC on odd
+     destination writes.
+   - `SBCD`: non-BCD upper-nibble borrow edge case.
+   - `ASL.b` (2 vectors) and `DIVU` (1 vector).
+2. Add formal properties (`formal/`) for the sequencer, EA engine, and
+   exception framing.
+3. Add a real historical software regression before final sign-off.
+4. Keep `design/motorola_68000/src/motorola_68000.sv` contract notes:
+   prefetch queue, per-opcode cycle counts, and per-cycle `transactions`
+   traces are out of contract; `ipl_n` is tied inactive (3'b111).
