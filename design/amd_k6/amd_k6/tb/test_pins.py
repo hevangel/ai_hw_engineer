@@ -595,6 +595,7 @@ task:
     outb %al, $0xFE
 1:  jmp 1b
 .set n, 0
+.balign 16
 g0:
 .rept 64
     .balign 16
@@ -768,6 +769,48 @@ rule("io-trap.second", "DS 10.8: back to back, not valid", "x: outb %al, $0x40\n
 1:  rsm
 """)
 rule("io-trap.ignored-slot", "ASSUMPTION A74", "go\n spin\n say $1", "S s 1", [("smi", 40, 4)], smm=MAP + "movw $0xFF, (%ebx)\n rsm\n")
+
+
+def pmx(name, source, code, want, pmode, tables, **more):
+    """As pm(), with changes of the set-up and of the tables"""
+    head, tail = PM, TABLES
+    for a, b in pmode:
+        assert head.count(a) == 1, a
+        head = head.replace(a, b)
+    for a, b in tables:
+        assert tail.count(a) == 1, a
+        tail = tail.replace(a, b)
+    rule(name, source, head + code + "\n", want, extra=tail, **more)
+
+
+# V86 mode: external interrupts look at IF, not at VIF and VIP, and never at the redirection map (GUIDE: virtual mode extensions).
+# The map has 0 for all vectors, so INT n goes to the handler of real mode
+V86 = [(".long 0x680000\n    .long 0\n", ".long 0x880000\n    .fill 16, 4, 0\n    .long 0xFF\n"), (".word 0x67, tss, 0x8900, 0 ", ".word 0xAB, tss, 0x8900, 0 ")]
+for vme in 0, 1:
+    for virtual in 0, 0x80000, 0x100000, 0x180000:
+        for iopl in (0, 3) if vme else (3,):
+            for allowed in 0x200, 0:
+                soft = vme and (iopl == 3 or virtual != 0x180000)    # IRET of the handler with VIF and VIP is a fault
+                flags = 0x20002 | virtual | iopl << 12 | allowed
+                setup = [("    pushl $0x23\n    pushl $0x6000\n    pushl $0x3202\n    pushl $0x1B\n    pushl $user\n",
+                          "    movl $%d, %%eax\n    movl %%eax, %%cr4\n    pushl $0\n    pushl $0\n    pushl $0\n    pushl $0\n    pushl $0\n    pushl $0x6000\n"
+                          "    pushl $%d\n    pushl $0\n    pushl $user\n" % (vme, flags)), ("    iretl\nuser:", "    iretl\n.code16\nuser:")]
+                pmx("v86.intr-%d-%x" % (vme, flags), "GUIDE: virtual mode extensions", "go\n spin\n" + ("int $0x15\n x: nop\n" if soft else "") + "say $1",
+                    ("A 33:w " if allowed else "") + ("21:x " if soft else "") + "1", setup, V86, pins=[("intr", 20, 9000 if allowed else 200)], vector=33, seeds=2)
+
+# Debugging and tasks. The program runs at level 0; the new task shows DR6 and DR7
+LEVEL0 = [("    iretl\nuser:", "    movl $0, %eax\n    movl %eax, %dr6\n    movl $0x40F, %eax\n    movl %eax, %dr7\n    jmp user\nuser:")]
+SHOW = ("    outb %al, $0x90\n    movl $1200, %ecx\n1:  loop 1b\n", "    nop\n    say %dr6\n    say %dr7\n")
+TBIT = ("    .long 0x10, 8, 0x10, 0x10, 0x10, 0x10, 0\n    .long 0x680000\n", "    .long 0x10, 8, 0x10, 0x10, 0x10, 0x10, 0\n    .long 0x680001\n")
+NEWTF = (".long page_dir, task, 2, 0,", ".long page_dir, task, 0x102, 0,")
+SETTF = "pushfl\n orl $0x100, (%esp)\n popfl\n"
+for how, jump in ("jmp", "ljmp $0x38, $0\n"), ("call", "lcall $0x38, $0\n"), ("int", "int $47\n"):
+    pmx("task.%s-dr7" % how, "DS 11.5: a switch clears the local bits", jump, "0xFFFF0FF0 0x40A", LEVEL0, [SHOW])
+    pmx("task.%s-t-bit" % how, "DS 11.5: bit T, before the first instruction", jump, "1:task 0xFFFF8FF0 0x40A", LEVEL0, [SHOW, TBIT])
+    pmx("task.%s-tf-old" % how, "A65", SETTF + jump, ("1:task " if how != "int" else "") +
+        ("0xFFFF4FF0" if how != "int" else "0xFFFF0FF0") + " 0x40A", LEVEL0, [SHOW])
+    pmx("task.%s-tf-new" % how, "A65: TF at the start of an instruction decides", jump, None, LEVEL0, [SHOW, NEWTF], seeds=2,
+        check=lambda got, n, m, w: None if got[:1] == [0x10000 | n["task"] + 1] else "got %s" % got)
 
 # ---- Debugging -----------------------------------------------------------------------------------
 # The handler of vector 1 writes 1 << 16 | saved IP, then what DR6 has, and clears it. With 0xB10 not 0 it also clears DR7

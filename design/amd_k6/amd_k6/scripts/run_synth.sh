@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Generic synthesis of each larger unit and of the core. Needs a Yosys with read_slang.
-# On the two cache arrays, and the core that contains them, `check` does not
+# Generic synthesis of each larger unit and of the whole chip without its pads. Needs a Yosys with read_slang.
+# On the two cache arrays, and the chip that contains them, `check` does not
 # finish; there `scc` looks for combinational loops, and lint for drivers.
 set -eu
 cd "$(dirname "$0")/.."
@@ -21,6 +21,6 @@ synth() {   # top, command that checks it
 export -f synth
 export YOSYS
 {
-    for top in k6_core k6_dcache k6_icache; do echo "$top scc -expect 0"; done
-    for top in k6_predecode k6_decode k6_exec k6_useq k6_sys k6_tlb k6_storeq k6_lsu k6_mem k6_fetch k6_biu k6_pins; do echo "$top check -assert"; done
+    for top in k6_chip k6_dcache k6_icache; do echo "$top scc -expect 0"; done
+    for top in k6_predecode k6_decode k6_exec k6_useq k6_sys k6_tlb k6_storeq k6_lsu k6_mem k6_fetch k6_events k6_debug k6_biu k6_pins; do echo "$top check -assert"; done
 } | xargs -P "$JOBS" -I{} bash -c 'a="{}"; synth "${a%% *}" "${a#* }"'
