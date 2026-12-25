@@ -494,8 +494,7 @@ def build(r, port, set_flags):
             r.reg(WRDR, T0, T0, T8, 2, ext=i)
         r.label("task_ldt")
         r.mov(T8, T13, 4)
-        level_code()
-        nonzero(T8, 4, "gp_sel")
+        level_code()                                                # a selector of the LDT is beyond its limit now
         r.reg(CHKS, T5, T0, T8, 4, st=E)
         r.br(ZERO, "task_ldt_done")
         read_descriptor()

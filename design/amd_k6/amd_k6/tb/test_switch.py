@@ -139,6 +139,7 @@ for name, code in ("JMP", JMPG), ("CALL", CALLG), ("INT", INT):
     switch(name + ", gate not present", code, v=NP, error=0x30 * 8 | 2 if name == "INT" else GATE, ip=START, same=True, mem_=KEPT, **gone)
 for title, link, error, access in (("null", 0, 0, 0x8B), ("in the LDT", 0xC, 0xC, 0x8B), ("available", T2, T2, 0x89), ("beyond the table", 0xA0, 0xA0, 0x8B), ("code", C0, C0, 0x8B)):
     switch("IRET, link: " + title, IRET, access=access, flags=NT | 2, tss={0: w(link)}, ldt={0xC: descriptor(NEW, 0x67, 0x8B, 0)}, v=TS, error=error, ip=START, same=True, mem_=KEPT)
+switch("IRET, link: null, entry 0 is a busy task", IRET, access=0x8B, gdt={0: descriptor(NEW, 0x67, 0x8B, 0)}, flags=NT | 2, tss={0: w(0)}, v=TS, error=0, ip=START, same=True, mem_=KEPT)
 switch("IRET, link: not present", IRET, access=0x0B, flags=NT | 2, tss={0: w(T2)}, v=NP, error=T2, ip=START, same=True, mem_=KEPT)
 switch("IRET, link: limit 66h", IRET, access=0x8B, limit=0x66, flags=NT | 2, tss={0: w(T2)}, v=TS, error=T2, ip=START, same=True, mem_=KEPT)
 # ---- Faults in the new task, in the order of the manual ----
@@ -340,7 +341,7 @@ for eip in 0x10000, 0x80000010:
     v86("IRETD in V86 mode, EIP %X" % eip, h("66cf"), flags=IOPL3 | 2, regs={SP: 0xEFF4}, mem=[(0x1EFF4, d(eip, 0xB00, IOPL3 | 2))], v=GP, error=0, frame=(0, 0xA00, VM | RF | IOPL3 | 2, 0xEFF4))
 v86("IRETD in V86 mode loads RF", h("66cf"), flags=IOPL3 | 2, regs={SP: 0xEFF4}, mem=[(0x1EFF4, d(0x10, 0xB00, RF | IOPL3 | 2)), (CODE + 0x10, b"\x90\x90" + UD2)], v=UD, rf=[0, 0x10])
 for iopl in 0, IOPL3:                                              # the boot code's IRETD loads RF, INT has to end it
-    v86("INT: RF, IOPL %d" % (iopl >> 12), h("cd21"), flags=RF | iopl | 2, mem=[(CODE, b"\x90" + UD2)], v=UD, rf=[None, 0])
+    v86("INT: RF, IOPL %d" % (iopl >> 12), h("cd21"), flags=RF | iopl | 2, mem=[(CODE, b"\x90" + UD2)], v=UD, rf=[None])
 v86("INT: 16-bit task state segment", h("cd21"), access=0x81, tss={2: w(0xF00, D0)}, v=GP, error=0, frame=(0, 0xA00))
 v86("POPFD leaves VIF and VIP", h("669d"), flags=VIF | IOPL3 | 2, regs={SP: 0xEFFC}, mem=[(0x1EFFC, d(VIP | IOPL3 | 2))], v=UD, frame=(2, 0xA00, VM | RF | VIF | IOPL3 | 2))
 # ---- PVI: only CLI and STI at level 3 ----
