@@ -45,6 +45,7 @@ module motorola_68000 (
     logic [15:0] ir;
     logic [15:0] ir_pc_hi; // unused placeholder
     logic [31:0] op_pc;    // PC of the fetched opcode word
+    logic [31:0] src_end_pc; // PC after MOVE source EA evaluation
     logic [15:0] ext1, ext2;
     logic [31:0] ea;       // computed effective address
     logic [31:0] src_ea;
@@ -89,6 +90,12 @@ module motorola_68000 (
     logic        shift_left;
     logic        shift_mem;
     logic        halted_q;
+    logic [63:0] div_rem_q;
+    logic [15:0] div_dvr;
+    logic [5:0]  div_cnt;
+    logic        div_signed;
+    logic        div_dvd_neg;
+    logic        div_dvr_neg;
 
     // Return states for micro-subroutines (read/write/ea)
     typedef enum logic [6:0] {
@@ -177,6 +184,7 @@ module motorola_68000 (
         S_CHK_EXEC,
 
         S_BCD_STEP,
+        S_DIV_LOOP,
 
         S_EXC_START,
         S_EXC_PUSH,
@@ -534,16 +542,16 @@ module motorola_68000 (
             // Exact 68000 SBCD/NBCD algorithm
             diff   = $signed({24'd0, dst}) - $signed({24'd0, src}) - (x_in ? 32'sd1 : 32'sd0);
             res_lo = $signed({28'd0, dst[3:0]}) - $signed({28'd0, src[3:0]}) - (x_in ? 32'sd1 : 32'sd0);
-            res_hi = $signed({28'd0, dst[7:4]}) - $signed({28'd0, src[7:4]});
+            res_hi = diff; // save raw diff before -6 low-nibble correction
             c_out  = 1'b0;
             if (res_lo < 32'sd0) begin
                 diff = diff - 32'sd6;
-                if (res_hi == 32'sd0) c_out = 1'b1;
             end
-            if (diff < 32'sd0) begin
+            if (res_hi < 32'sd0) begin
                 diff  = diff - 32'sd96; // 0x60
                 c_out = 1'b1;
             end
+            if (diff < 32'sd0) c_out = 1'b1;
             tmp = {1'b0, dst} - {1'b0, src} - {8'd0, x_in};
             r   = diff[7:0];
             nsr[FN] = r[7];
@@ -565,6 +573,7 @@ module motorola_68000 (
             ret_ext     <= S_DONE;
             pc          <= 32'h0;
             op_pc       <= 32'h0;
+            src_end_pc  <= 32'h0;
             sr          <= 16'h2700;
             ssp         <= 32'h0;
             usp         <= 32'h0;
@@ -617,6 +626,12 @@ module motorola_68000 (
             shift_left  <= 1'b0;
             shift_mem   <= 1'b0;
             halted_q    <= 1'b0;
+            div_rem_q   <= 64'd0;
+            div_dvr     <= 16'd0;
+            div_cnt     <= 6'd0;
+            div_signed  <= 1'b0;
+            div_dvd_neg <= 1'b0;
+            div_dvr_neg <= 1'b0;
             done_o      <= 1'b0;
             for (int i = 0; i < 8; i++) d_reg[i] <= 32'h0;
             for (int i = 0; i < 7; i++) a_reg[i] <= 32'h0;
@@ -714,7 +729,11 @@ module motorola_68000 (
                         err_code    <= (ir & 16'hffe0) | (sr[FS] ? 16'h0005 : 16'h0001);
                         exc_vec     <= 6'd3;
                         exc_grp0    <= 1'b1;
-                        exc_pc_save <= pc - 32'd2;
+                        exc_pc_save <= (ir[15:12] <= 4'h3 &&
+                                        (ir[8:6] == 3'd4 ||
+                                         ((ir[8:6] == 3'd7 && ir[11:9] == 3'd1) &&
+                                          (ir[5:3] >= 3'd2 && !(ir[5:3] == 3'd7 && ir[2:0] == 3'd4)))))
+                                       ? src_end_pc : (pc - 32'd2);
                         exc_sr_save <= sr;
                         state       <= S_EXC_START;
                     end else if (mem_size == 2'd0) begin
@@ -1621,6 +1640,7 @@ module motorola_68000 (
                 S_MOVE_DST: begin
                     src_val     <= mem_rdata;
                     src_ea      <= ea;
+                    src_end_pc  <= pc;
                     ea_mode     <= ir[8:6];
                     ea_reg      <= ir[11:9];
                     ea_is_dst   <= 1'b1;
@@ -1694,35 +1714,30 @@ module motorola_68000 (
                         if (dvr[15:0] == 16'h0) begin
                             exc_vec     <= 6'd5; // divide by zero
                             exc_grp0    <= 1'b0;
-                            exc_pc_save <= pc;
-                            exc_sr_save <= sr;
+                            exc_pc_save <= (!ir[8]) ? op_pc : pc;
+                            exc_sr_save <= sr & 16'hfff0;
+                            sr          <= sr & 16'hfff0;
                             state       <= S_EXC_START;
-                        end else if (!ir[8]) begin // DIVU
-                            logic [31:0] q, rem;
-                            q   = dvd / dvr;
-                            rem = dvd % dvr;
-                            if (q > 32'h0000_ffff) begin
-                                sr[FV] <= 1'b1;
-                                sr[FC] <= 1'b0;
-                            end else begin
-                                d_reg[ir[11:9]] <= {rem[15:0], q[15:0]};
-                                sr              <= nzvc_move(sr, {16'h0, q[15:0]}, 2'd1);
+                        end else begin // iterative restoring DIVU / DIVS
+                            logic [31:0] ad, av;
+                            if (!ir[8]) begin // DIVU
+                                ad          = dvd;
+                                av          = dvr;
+                                div_signed  <= 1'b0;
+                                div_dvd_neg <= 1'b0;
+                                div_dvr_neg <= 1'b0;
+                            end else begin // DIVS
+                                ad          = dvd[31] ? (32'd0 - dvd) : dvd;
+                                av          = mem_rdata[15] ? (32'd0 - {16'h0, mem_rdata[15:0]}) : {16'h0, mem_rdata[15:0]};
+                                div_signed  <= 1'b1;
+                                div_dvd_neg <= dvd[31];
+                                div_dvr_neg <= mem_rdata[15];
                             end
-                            state <= S_FINISH;
-                        end else begin // DIVS
-                            logic signed [31:0] sdvd, sdvr, sq, srem;
-                            sdvd = $signed(dvd);
-                            sdvr = $signed({{16{mem_rdata[15]}}, mem_rdata[15:0]});
-                            sq   = sdvd / sdvr;
-                            srem = sdvd % sdvr;
-                            if (sq > 32'sd32767 || sq < -32'sd32768) begin
-                                sr[FV] <= 1'b1;
-                                sr[FC] <= 1'b0;
-                            end else begin
-                                d_reg[ir[11:9]] <= {srem[15:0], sq[15:0]};
-                                sr              <= nzvc_move(sr, {16'h0, sq[15:0]}, 2'd1);
-                            end
-                            state <= S_FINISH;
+                            // Wait: handle mem_rdata = 16'h8000 (-32768) cleanly with 17-bit compare in loop
+                            div_rem_q <= {32'd0, ad};
+                            div_dvr   <= av[15:0];
+                            div_cnt   <= 6'd32;
+                            state     <= S_DIV_LOOP;
                         end
                     end else if (!ea_is_dst) begin // EA -> Dn
                         ares = run_alu(alu_op, sizeb, d_reg[ir[11:9]], mem_rdata, sr);
@@ -1925,6 +1940,55 @@ module motorola_68000 (
                     mem_wdata <= {24'h0, bres[7:0]};
                     ret_mwr   <= S_FINISH;
                     state     <= S_MWR_REQ;
+                end
+
+                // ================= ITERATIVE DIVIDER (DIVU / DIVS) =================
+                S_DIV_LOOP: begin
+                    logic [63:0] sh;
+                    logic [31:0] dvr32;
+                    logic        qbit;
+                    sh    = {div_rem_q[62:0], 1'b0};
+                    dvr32 = (div_signed && div_dvr_neg && div_dvr == 16'h0000) ? 32'd0 :
+                            (div_signed && div_dvr == 16'h8000) ? 32'h0000_8000 : {16'h0, div_dvr};
+                    if (sh[63:32] >= dvr32) begin
+                        sh[63:32] = sh[63:32] - dvr32;
+                        qbit      = 1'b1;
+                    end else begin
+                        qbit = 1'b0;
+                    end
+                    sh[0] = qbit;
+                    if (div_cnt == 6'd1) begin
+                        if (!div_signed) begin
+                            if (sh[31:16] != 16'h0000) begin
+                                sr[FV] <= 1'b1;
+                                sr[FC] <= 1'b0;
+                            end else begin
+                                d_reg[ir[11:9]] <= {sh[47:32], sh[15:0]};
+                                sr              <= nzvc_move(sr, {16'h0, sh[15:0]}, 2'd1);
+                            end
+                        end else begin
+                            logic qneg;
+                            logic [31:0] qmag, rmag, qout, rout;
+                            logic ovf;
+                            qneg = div_dvd_neg ^ div_dvr_neg;
+                            qmag = sh[31:0];
+                            rmag = sh[63:32];
+                            ovf  = qneg ? (qmag > 32'h0000_8000) : (qmag > 32'h0000_7fff);
+                            if (ovf) begin
+                                sr[FV] <= 1'b1;
+                                sr[FC] <= 1'b0;
+                            end else begin
+                                qout = qneg ? (32'd0 - qmag) : qmag;
+                                rout = div_dvd_neg ? (32'd0 - rmag) : rmag;
+                                d_reg[ir[11:9]] <= {rout[15:0], qout[15:0]};
+                                sr              <= nzvc_move(sr, {16'h0, qout[15:0]}, 2'd1);
+                            end
+                        end
+                        state <= S_FINISH;
+                    end else begin
+                        div_rem_q <= sh;
+                        div_cnt   <= div_cnt - 6'd1;
+                    end
                 end
 
                 // ================= FLOW =================
