@@ -1,6 +1,6 @@
 # Status report: ATI EGA Wonder
 
-Status: **gate-array RTL implemented and verified** (spec 5.12); EGA core, video memory and display path not started. Earlier checkpoints below.
+Status: **full card in RTL** (spec 5.13): gate array + IBM EGA model + ATI ROM, standard-mode frames verified. Not done: extended clocks, monitor conversion. Earlier checkpoints below.
 
 ## Acceptance status for issue #517
 
@@ -40,3 +40,18 @@ Command: `sh scripts/run_all.sh`. Tools: Verilator 5.054, Yosys 0.72 with SymbiY
 | RTL mutation: port code without bit 4 | caught, 38 failures |
 
 Limits: the expected values come from the ROM, the manual and IBM/Hercules behaviour, and the trap rule itself is an assumption (A8), so a pass shows the RTL implements the behaviour the ROM needs, not that it matches the real gate array. Frame output is not checked: there is no EGA core, video memory or scan converter yet.
+
+
+## Full-card checkpoint: ati_ega_wonder (spec 5.13)
+
+| Step | Result |
+| --- | --- |
+| Lint, card top with the IBM EGA model | clean |
+| Yosys, card top (planes and ROMs black-boxed) | 6152 cells, 1247 flip-flops, no latches |
+| `check_frames.py` on the full card | 10/10 pass: mode 3 text and mode 10h planar frames pixel-exact; a CGA program's frame equals the BIOS mode 3 frame; SW8 OFF loses vertical sync; word-OUT start-address cases E/F as predicted |
+| Mutation: trapped writes reach the EGA | caught by E (213828 dots differ) |
+| The 64 ROM/software checks with `EGAW_CARD=full` (EGA reads, retrace and NMI from the full RTL card) | 64/64 pass |
+
+Finding: SW8 is Input Status 0 bit 3 (A15); with the IBM EGA's pull-up value the ROM disables SoftSense, which the stub had hidden by returning 0.
+
+Not checked: extended modes on screen (no 48.771/54 MHz clock generator), monitor conversion, ROM reads through the card.

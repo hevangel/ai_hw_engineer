@@ -10,9 +10,13 @@ Board, chips and ROM identified (spec 1.1, 5.7). ATI register file at 2C8h/2C9h 
 
 `src/ati_egaw_gate.sv`: ATI index/data ports (2C8h/2C9h, or 3C8h/3C9h with jumper P6), 48-byte register file, read-back aliases 0Ah/2Eh, FIFO count at 2Ch, six-entry trap FIFO at 20h-2Bh with port codes, NMI raised on a trapped write and released by the 01h re-arm pulse, write-block output to the EGA, snoops of the 6845 index (08h) and of the write-only sequencer and graphics-controller indices (09h, 06h), and clock-select bit 2 (01h bit 6). Every rule the ROM does not pin down is an ASSUMPTION with a ledger entry (A8, A9, A11, A12).
 
-## Phase 1b: EGA core and display path (not started)
+## Phase 1b: card top (done)
 
-Integrate an EGA (the existing [ibm_ega](../../ibm_ega/README.md) design, by link) behind the gate array's `ega_wr_block`, then the clock generator (A11), 132-column and extended-mode timing, and the monitor conversion paths (double scan, RGB interlace, TTL shade map, composite).
+`src/ati_ega_wonder.sv`: gate array + IBM EGA model (by link) + ATI ROM; frame checks in spec 5.13.
+
+## Phase 1c: clocks and monitor conversion (not started)
+
+Clock generator (48.771/54 MHz, 01h b6, sequencer 1 b7; A11) so 132-column and MultiSync modes can be frame-checked, then the monitor conversion paths (double scan, RGB interlace, TTL shade map, composite).
 
 ## Phase 2: verification
 

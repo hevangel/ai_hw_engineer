@@ -1,6 +1,6 @@
 # Specification: ATI EGA Wonder
 
-Status: **partial. Sections 5.2-5.6 are the EGA Wonder 800+ (1989), recovered from ATI's 800+ utilities. Sections 5.7-5.12 are the original 1987 board: ATI register file at 2C8h/2C9h, NMI-based SoftSense trap, a per-index map recovered from BIOS v4.03, runs of ATI's GSDEMO1, ATI's SMS.COM and directed CGA/MDA/Hercules programs through the ROM's trap handler, the extended modes per monitor type checked against the manual, and RTL of the gate array (5.12). The gate array's own behaviour, the standard EGA registers (C&T chip set) and scan conversion are still unsourced (section 6).**
+Status: **partial. Sections 5.2-5.6 are the EGA Wonder 800+ (1989), recovered from ATI's 800+ utilities. Sections 5.7-5.13 are the original 1987 board: ATI register file at 2C8h/2C9h, NMI-based SoftSense trap, a per-index map recovered from BIOS v4.03, runs of ATI's GSDEMO1, ATI's SMS.COM and directed CGA/MDA/Hercules programs through the ROM's trap handler, the extended modes per monitor type checked against the manual, RTL of the gate array (5.12), and the full card in RTL with frame checks (5.13). The gate array's own behaviour, the standard EGA registers (C&T chip set) and scan conversion are still unsourced (section 6).**
 
 ## 1. Identification
 
@@ -223,6 +223,27 @@ Behaviour beyond what 5.8-5.11 already state, all ASSUMPTION A12: index 08h is a
 
 Results (`scripts/run_all.sh`; tools Verilator 5.054 and Yosys 0.72, the repository's pinned versions): lint clean with `-Wall`; formal prove and 5/5 covers (plans/formal_plan.md); Yosys synthesis 1555 cells, 388 flip-flops, no latches. With the RTL as the card (`--card rtl`), boot plus mode sets 3, 7 and 4 produce the same 1577-event log as the Python stub, and all 64 checks pass. Two RTL mutations are caught by the software regression: moving the trap enable to 00h bit 2 (6 failures) and dropping bit 4 of the port code (38 failures).
 
+### 5.13 Full card in RTL and frame checks
+
+`src/ati_ega_wonder.sv` is the card top: `ati_egaw_gate`, the IBM EGA model from [design/ibm_ega](../../ibm_ega/README.md) (reused unmodified) in place of the C&T 82C431-434 set (ASSUMPTION A14: register-compatible with the IBM EGA), and `ati_egaw_rom` (32 KB, CPU order, A13) answering C0000h-C7FFFh instead of the IBM ROM. A trapped write is held off the EGA's IOW for the whole strobe. Input Status 0 bits 0-3 carry switches 5-8.
+
+**SW8 is Input Status 0 bit 3 (A15).** The ROM tests 3C2h bit 3 at four places (2502, 2F76, 30C0, 58C2). At 58C2 the bootstrap skips installing the NMI handler when it is 1, so the card stays a plain EGA: this is the manual's SW8 OFF ("identical to the IBM EGA"). The Python stub had always returned 0 there (SW8 ON). With the IBM EGA model the bit reads 1 (pull-ups, E4), which disabled SoftSense until the card top drove it.
+
+`rom_run.py --card full` runs everything through the Verilated card: I/O 200h-3FFh, memory A0000h-BFFFFh (unicorn MMIO), 3DAh retrace from the real CRTC, NMI from the gate array; one clock per 16.257 MHz dot (48.771 / 3), INT 1Ah from card time. `scripts/check_frames.py` compares one complete displayed frame with an image rebuilt from the ROM font (8x14 at 644Ch, located by its glyphs), the ROM's mode table and IBM EGA text/planar rules. 10 checks, all pass:
+
+| Test | Result |
+| --- | --- |
+| A: BIOS mode 3, 80x25 text written to B800h | 640x350 pixels equal |
+| B: same screen after a CGA program (IBM PC BIOS mode 3 sequence, 39 writes, all trapped) | equals A: CGA text shown as 8x14 on the EGA monitor (manual section 1.0) |
+| C: B with SW8 OFF | no traps; the CGA values reach the EGA CRTC and vertical sync is lost (no frame in 5 million dots) |
+| D: BIOS mode 10h, four planes written through the Map Mask | 640x350 pixels equal |
+| E: A, then `OUT 3D4h,AX` = 010Ch | two FIFO entries; data 01h is dropped as predicted from 4C82 (spec 5.10), frame equals A |
+| F: A, then `OUT 3D4h,AX` = 280Ch | data replayed, start address 2800h, cleared buffer shown |
+
+A card mutation that lets trapped writes reach the EGA passes A-D (the ROM's replay overwrites the raw values) but fails E with 213828 differing dots, so E is the check that covers the write block. Yosys synthesis of the card top, planes and ROMs black-boxed: 6152 cells, 1247 flip-flops, no latches. The 64 ROM/software checks of 5.9-5.11 also pass with `EGAW_CARD=full`, where every EGA read, the retrace timing GSDEMO1 measures and the NMI come from the RTL card (INT 1Ah calls now also advance card time, which GSDEMO1's 60 Hz measurement needs).
+
+Limits: standard EGA clocks only (no 48.771/54 MHz generator, no sequencer divide select, A11), so the 132-column and MultiSync modes are not frame-checked; no monitor conversion (RGB interlace, TTL shades, composite); ROM code runs from the CPU's own copy, so ROM reads through the card are not exercised.
+
 **Not yet determined:** which indices are hardware and which are plain storage. Several (0Ch-0Fh, 16h-17h, 18h-1Bh) behave like BIOS scratch RAM inside the gate array. The FIFO capture, the NMI generation and 01h/2Ch/2Eh must be hardware. No primary ATI register document has been found. Indices 02h, 04h, 06h, 07h and 09h are read or written at a few sites (rom_sites.py) and are not interpreted yet. 0Ah is the read-back of 03h (A9): the ROM never writes 0Ah, and every write to 03h is built from a read of 0Ah with bit 4 kept (3757, 37E3, 386F, 50B3, 4506 and others).
 
 **Model consequence.** An RTL model of the original card is an IBM EGA (C&T 82C431-434 set) plus an ATI gate array that holds a register file at 2C8h/2C9h, decodes and captures CGA/MDA/Hercules port writes into the FIFO, and raises NMI. CGA/MDA compatibility then depends on the BIOS NMI handler running on the CPU, so a verification bench must run the real v4.03 ROM.
@@ -251,4 +272,7 @@ Results (`scripts/run_all.sh`; tools Verilator 5.054 and Yosys 0.72, the reposit
 | A10 | DIP switches 5-7 are 3C2h input bits 0-2, bit 0 = SW5, OFF = 1 | Monitor-dependent mode tables match the manual for all five Table A-2 monitors (5.11); bit order checked by mutation |
 | A11 | Dot clocks: misc clock 1 = 48.771 MHz, clock 3 (misc 1 + ATI 01h b6) = 54.000 MHz, sequencer 1 bit 7 = divide by 2 else by 3; clock 0 = 14.318 MHz | Fitted on two rows, confirmed by seven other rates against App. F (5.11). Not checked against the gate array or C&T datasheets |
 | A12 | Gate-array snoops: 08h = last 6845 index (trapped index writes and untrapped 3B4h/3D4h writes), 09h = last 3C4h index, 06h = last 3CEh index | Needed by the ROM's save/restore of the EGA index registers (265E/2679); implemented in RTL (5.12). Not checked against the chip |
+| A13 | The ATI ROM image is in CPU order (no address-line permutation on the board) | The dump boots from offset 0 with the signature at 30h-4Fh |
+| A14 | The C&T 82C431-434 EGA set is register-compatible with the IBM EGA; the IBM EGA model stands in for it | No C&T datasheet; frame checks in standard modes pass (5.13) |
+| A15 | DIP switch 8 (ATI enhanced features) is Input Status 0 bit 3, 1 = OFF | ROM skips the SoftSense install when it is 1 (58C2), matching manual App. A (5.13) |
 | A9 | ATI 0Ah reads back 03h, as 2Eh reads back 01h | Every 03h write is read-modify-write through 0Ah; needed for Hercules graphics (5.10). Not checked against the chip |

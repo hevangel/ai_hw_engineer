@@ -23,8 +23,17 @@ Card stub (not a card model):
   virtual clock (--io-us per IN, --refresh-hz frame rate). --ro holds an ATI index at a fixed read value.
 * The video ROM is mapped read-only: CPU writes to it are ignored, as on the
   bus (BIOS mode 6 clears B800:0000-FFFF, which reaches C0000h-C7FFFh).
+* --sw8 sets 3C2h input bit 3 (ON = 0 = enhanced features, A15).
 * --monitor sets 3C2h input bits 0-2, which the ROM copies to ATI 0Bh bits
   5-7 (5A4A) and which this bench takes to be DIP switches 5-7 (A10).
+* --card full runs the whole card in RTL (src/ati_ega_wonder.sv: gate
+  array, the IBM EGA model, the ATI ROM), built by scripts/build_cosim.sh.
+  All I/O to 200h-3FFh and all memory accesses to A0000h-BFFFFh go to it;
+  reads of those come from it (3DAh retrace from the real CRTC timing).
+  Card time: one clock = one 16.257 MHz dot; every I/O access costs --io-us
+  of card time and INT 1Ah counts card time. --frame-out writes a frame.
+  The CPU still executes the ROM from its own copy; ROM reads through the
+  card are not exercised.
 * --card rtl replaces the Python ATI stub with the Verilated RTL
   (src/ati_egaw_gate.sv, built by scripts/build_cosim.sh). Every I/O byte is
   sent to it; it answers 2C8h/2C9h reads, decides which writes are trapped
@@ -64,6 +73,7 @@ from unicorn.x86_const import (UC_X86_INS_IN, UC_X86_INS_OUT, UC_X86_REG_AX,
                                UC_X86_REG_SS)
 
 ATI = 0x2C8
+DOT_MHZ = 16.257    # full card: one clock = one dot of the 16 MHz EGA clock (48.771 / 3)
 INDEXED = (0x3C4, 0x3CE, 0x3D4, 0x3B4, ATI)
 PSP = 0x1000
 IRET_STUB = 0x7E00
@@ -79,7 +89,14 @@ class Bench:
         mu = self.mu = Uc(UC_ARCH_X86, UC_MODE_16)
         rom = open(a.rom, "rb").read()
         self.rom_end = 0xC0000 + len(rom)
-        mu.mem_map(0, 0xC0000)
+        self.sw58 = (int(a.monitor, 16) & 7) | (8 if a.sw8 == "off" else 0)
+        self.card = None
+        if a.card == "full":
+            mu.mem_map(0, 0xA0000)
+            self.open_card(a)
+            mu.mmio_map(0xA0000, 0x20000, self.vram_read, None, self.vram_write, None)
+        else:
+            mu.mem_map(0, 0xC0000)
         mu.mem_map(0xC0000, len(rom), UC_PROT_READ | UC_PROT_EXEC)   # ROM: writes ignored
         mu.mem_map(self.rom_end, 0x100000 - self.rom_end)
         mu.mem_write(0xC0000, rom)
@@ -151,6 +168,85 @@ class Bench:
         self.rom_writes += 1          # a bus write to ROM changes nothing
         return True
 
+    # -- full card (Verilated ati_ega_wonder) ------------------------------
+    def open_card(self, a):
+        lib = ctypes.CDLL(a.card_lib)
+        vp, ci = ctypes.c_void_p, ctypes.c_int
+        lib.egaw_card_new.restype = vp
+        lib.egaw_card_new.argtypes = [ci, ci, ci]
+        for f, args, res in (("io_write", [ci, ci], ci), ("io_read", [ci], ci),
+                             ("mem_write", [ci, ci], None), ("mem_read", [ci], ci),
+                             ("run", [ctypes.c_long], None), ("nmi", [], ci),
+                             ("clocks", [], ctypes.c_longlong), ("polarity", [ci, ci], None),
+                             ("frames", [], ctypes.c_longlong), ("frame_lines", [], ci),
+                             ("frame_line", [ci, ctypes.c_char_p, ci], ci)):
+            fn = getattr(lib, "egaw_card_" + f)
+            fn.argtypes = [vp] + args
+            fn.restype = res
+        dips = int(a.dips, 16) & 0xF
+        sw = sum(((dips >> k) & 1) << (3 - k) for k in range(4))   # IBM E31: select k reads SW(4-k)
+        self.cl = lib
+        self.card = lib.egaw_card_new(sw, self.sw58, 0)
+        self.card_nmi = 0
+        self.io_extra = max(0, int(a.io_us * DOT_MHZ) - 6)
+
+    def card_us(self):
+        return self.cl.egaw_card_clocks(self.card) / DOT_MHZ
+
+    def vram_read(self, uc, off, size, _):
+        v = 0
+        for i in range(size):
+            v |= (self.cl.egaw_card_mem_read(self.card, 0xA0000 + off + i) & 0xFF) << (8 * i)
+        return v
+
+    def vram_write(self, uc, off, size, value, _):
+        for i in range(size):
+            self.cl.egaw_card_mem_write(self.card, 0xA0000 + off + i, (value >> (8 * i)) & 0xFF)
+
+    def card_out(self, p, v):
+        """Byte write to the full card. True if trapped or an ATI port."""
+        trapped = self.cl.egaw_card_io_write(self.card, p, v) & 1
+        self.cl.egaw_card_run(self.card, self.io_extra)
+        if p in (ATI, ATI + 1):
+            if p == ATI:
+                self.idx[ATI] = v
+                self.ev("IDX", p, v)
+            else:
+                self.ev("DAT", ATI, (self.idx[ATI], v))
+            handled = True
+        else:
+            if trapped:
+                if self.R(UC_X86_REG_CS) == 0xC000:
+                    self.ev("SPURIOUS", p, self.pc())
+                self.ev("TRAP", p, (v, 0x10 | (p & 0x0F)))
+            handled = bool(trapped)
+        nmi = self.cl.egaw_card_nmi(self.card)
+        if nmi and not self.card_nmi:
+            self.nmi_pending = True
+            self.mu.emu_stop()
+        self.card_nmi = nmi
+        return handled
+
+    def grab_frame(self, n):
+        """Run the card until n more frames complete; return the last one."""
+        misc = self.out_shadow.get(0x3C2, 0)
+        self.cl.egaw_card_polarity(self.card, (misc >> 6) & 1, (misc >> 7) & 1)
+        f0 = self.cl.egaw_card_frames(self.card)
+        budget = (n + 2) * 1_000_000                 # > 3 frames of the slowest mode
+        while self.cl.egaw_card_frames(self.card) < f0 + n:
+            if budget <= 0:
+                print("frame: no vertical sync within the budget (monitor out of sync)",
+                      file=sys.stderr)
+                return []
+            self.cl.egaw_card_run(self.card, 20000)
+            budget -= 20000
+        buf = ctypes.create_string_buffer(2048)
+        out = []
+        for i in range(self.cl.egaw_card_frame_lines(self.card)):
+            k = self.cl.egaw_card_frame_line(self.card, i, buf, 2048)
+            out.append(bytes(buf.raw[:min(k, 2048)]))
+        return out
+
     # -- card stub ---------------------------------------------------------
     def trapped(self, port):
         if not self.a.trap or not (0x3B0 <= port <= 0x3BF or 0x3D0 <= port <= 0x3DF):
@@ -167,9 +263,11 @@ class Bench:
     def on_out(self, mu, port, size, val, _):
         for i in range(size):
             p, v = port + i, (val >> (8 * i)) & 0xFF
+            if self.card is not None and 0x200 <= p <= 0x3FF and self.card_out(p, v):
+                continue                          # trapped, or an ATI port
             if self.rtl is not None and self.rtl_out(p, v):
                 continue                          # trapped, or an ATI port
-            if self.rtl is None and self.trapped(p):
+            if self.rtl is None and self.card is None and self.trapped(p):
                 self.trap(p, v)
             elif p in INDEXED:
                 self.idx[p] = v
@@ -235,6 +333,12 @@ class Bench:
             self.last01 = v
 
     def on_in(self, mu, port, size, _):
+        if self.card is not None and 0x200 <= port <= 0x3FF:
+            r = self.cl.egaw_card_io_read(self.card, port)
+            self.cl.egaw_card_run(self.card, self.io_extra)
+            if port in (0x3DA, 0x3BA):
+                self.attr_ff = 0                  # keep the shadow log's flip-flop in step
+            return 0xFF if r < 0 else r
         if self.rtl is not None and port in (ATI, ATI + 1):
             r = self.lib.egaw_read(self.rtl, port)
             return 0xFF if r < 0 else r
@@ -249,7 +353,7 @@ class Bench:
         if port == 0x3C2:
             sel = (self.out_shadow.get(0x3C2, 0) >> 2) & 3
             sw = (int(self.a.dips, 16) >> sel) & 1
-            mon = int(self.a.monitor, 16) & 0x07         # switches 5-7 (A10)
+            mon = self.sw58                               # switches 5-8 (A10, A15)
             return (0x80 if self.t % 64 < 8 else 0) | (0x10 if sw else 0) | 0x60 | mon
         if port == ATI + 1 and self.idx[ATI] in self.ro:
             return self.ro[self.idx[ATI]]
@@ -299,11 +403,14 @@ class Bench:
                 self.W(UC_X86_REG_FLAGS, self.R(UC_X86_REG_FLAGS) & ~0x40
                        if self.keys else self.R(UC_X86_REG_FLAGS) | 0x40)
         elif n == 0x1A:
-            ticks = int(self.us * 18.2065 / 1e6)
+            us = self.card_us() if self.card is not None else self.us
+            ticks = int(us * 18.2065 / 1e6)
             self.W(UC_X86_REG_CX, ticks >> 16)
             self.W(UC_X86_REG_DX, ticks)
             self.setal(0)
             self.us += 50
+            if self.card is not None:                  # the call takes card time too
+                self.cl.egaw_card_run(self.card, int(50 * DOT_MHZ))
         elif n == 0x20:
             raise Stop("int 20h")
         elif n == 0x21:
@@ -401,6 +508,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("rom")
     ap.add_argument("--dips", default="9")
+    ap.add_argument("--sw8", choices=("on", "off"), default="on",
+                    help="DIP switch 8, ATI enhanced features (3C2h input bit 3, A15)")
     ap.add_argument("--monitor", default="0",
                     help="3C2h input bits 0-2 (ATI DIP switches 5-7), hex")
     ap.add_argument("--mode", action="append", default=[])
@@ -410,9 +519,14 @@ def main():
                     help="run another .COM afterwards: PATH[,ARG...] (repeatable)")
     ap.add_argument("--keys", default="")
     ap.add_argument("--trap", action="store_true")
-    ap.add_argument("--card", choices=("stub", "rtl"), default=os.environ.get("EGAW_CARD", "stub"),
+    ap.add_argument("--card", choices=("stub", "rtl", "full"), default=os.environ.get("EGAW_CARD", "stub"),
                     help="ATI gate array: Python stub, or the Verilated src/ati_egaw_gate.sv "
                          "(default from $EGAW_CARD)")
+    ap.add_argument("--card-lib", default=os.environ.get("EGAW_CARD_LIB", os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..", "work", "cosim", "libegaw_card.so")))
+    ap.add_argument("--frame-out", help="--card full: after the programs, write the last "
+                    "complete frame here (one line of hex 6-bit dots per scan line)")
+    ap.add_argument("--frames", type=int, default=3, help="frames to run before the capture")
     ap.add_argument("--rtl-lib", default=os.environ.get("EGAW_RTL_LIB", os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "..", "work", "cosim", "libegaw.so")))
     ap.add_argument("--trap-rule", choices=("cs", "hw"), default="cs")
@@ -449,6 +563,16 @@ def main():
         print(f"{b.phase}: {why}; {len(b.log) - n0} events; {b.rom_writes} ignored ROM writes so far",
               file=sys.stderr)
         print("console: " + "".join(b.console).replace("\r", "").strip()[:300], file=sys.stderr)
+    if a.frame_out:
+        if b.card is None:
+            sys.exit("--frame-out needs --card full")
+        fr = b.grab_frame(a.frames)
+        with open(a.frame_out, "w") as f:
+            for ln in fr:
+                f.write(ln.hex() + "\n")
+        if fr:
+            print(f"frame: {len(fr)} lines x {sorted(set(len(l) for l in fr))} dots "
+                  f"after {b.card_us() / 1000:.1f} ms of card time", file=sys.stderr)
     for e in b.log:
         print(*e)
 
