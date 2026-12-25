@@ -770,9 +770,9 @@ package k6_pkg;
                 FI_LD80:   begin d.o = FO_MOV; d.f = 3'd5; {d.push, d.w} = 2'b11; end
                 FI_BLD:    begin d.o = FO_BLD; {d.push, d.w} = 2'b11; end
                 FI_BST:    begin d.o = FO_BST; d.a = 1'b1; d.pop = 2'd1; end
-                FI_TAN:    begin d.o = FO_TAN; {d.a, d.w, d.late, d.ip} = 4'b1111; end
-                FI_SINCOS: begin d.o = FO_SINCOS; {d.a, d.w, d.late, d.ip} = 4'b1111; end
-                FI_XTRACT: begin d.o = FO_XTRACT; {d.a, d.w, d.late, d.ip} = 4'b1111; end
+                FI_TAN:    begin d.o = FO_TAN; {d.a, d.w, d.late} = 3'b111; end
+                FI_SINCOS: begin d.o = FO_SINCOS; {d.a, d.w, d.late} = 3'b111; end
+                FI_XTRACT: begin d.o = FO_XTRACT; {d.a, d.w, d.late} = 3'b111; end
                 FI_CLEX:   begin d.o = FO_CLEX; {d.keep, d.late} = 2'b11; end    // so that FERR# does not rise too early
                 FI_INIT:   begin d.o = FO_INIT; {d.keep, d.late} = 2'b11; end
                 FI_LDCW:   begin d.o = FO_LDCW; d.keep = 1'b1; end

@@ -2,8 +2,8 @@
 
 Contract: specification, "Floating-point unit" and assumptions A93 to A95. Nothing may change before the last check of an
 address: the unit takes back an operation only as long as its group has not retired. Instructions
-that write its registers directly start the next instruction anew, so that no younger x87
-operation has got in before.
+that write its registers directly write the control and status word first, because the decoder looks
+at them for the next instruction. The scheduler holds younger x87 operations back.
 """
 from asm import *
 
@@ -149,7 +149,7 @@ def build(r):
                 if saves:
                     r.jmp("fregs_load")
                 else:
-                    r.jmp("fpu_restart")
+                    r.jmp("fenv_loaded")
     r.label("fenv_write")
     for reg, number in ENV:
         write(number, reg)
@@ -157,8 +157,7 @@ def build(r):
     r.label("fenv_mask")
     r.or_(T8, T8, const(MASKS), 4)
     write(CW, T8)
-    r.label("fpu_restart")
-    r.wrip(T7, 4)
+    r.label("fenv_loaded")
     r.end()
     # Each move of the upper part turns the stack by one, so that the top is the same after eight
     r.label("fregs_save")
@@ -171,5 +170,4 @@ def build(r):
     for i in range(8):
         r.ldf(FI_TMP, F8, OS, T3, 10 * i, raw=True)
         r.ldf(FI_RAWLD, F2, OS, T3, 10 * i + 8, raw=True)
-    r.wrip(T7, 4)
     r.end()

@@ -358,7 +358,7 @@ module k6_mem
                         half  <= l_half;
                         st    <= l_flush ? FLUSH : READ;
                     end
-                end else if (f_req && !acks) begin
+                end else if (f_req) begin
                     job <= J_FLUSH;
                     st  <= SCAN;
                 end else if (s_req) begin

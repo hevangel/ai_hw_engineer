@@ -1054,6 +1054,12 @@ rule("ferr.cancelled", "DS 5.21: FERR# does not follow an FLDCW behind a fault",
 for i, setup in enumerate(("", "flds 0xC02\n fstp %st(0)\n")):
     rule("ferr.fldcw-fault.%d" % i, "DS 5.21: FERR# does not follow an FLDCW that faults", "movw $h, 13 * 4\n movl $0x037F037F, 0xC02\n" + ZERO_DIVIDE + "fwait\n" + setup + "say $1\n fldcw 0xFFFF\n say $2",
          "E 1 13", [IGNORE], extra="h: say $13\n done")
+for load, save in ("fldenv 0xC20", "fnstenv 0xC20"), ("frstor 0xC40", "fnsave 0xC40"):
+    for op in "fwait", "fld1", "fstps 0xD00":
+        for ne in ("", NE):
+            # The error comes with the image, and the next instruction has to see it
+            rule("ferr.%s-next.%s%s" % (load.split()[0], op.split()[0], ".ne" if ne else ""), "PRM ch. 16", "movw $h, 16 * 4\n" + ne + "fninit\n fldz\n fld1\n fdiv %st(1), %st\n " + save +
+                 "\n movw $0x37B, " + save.split()[1] + "\n fninit\n " + load + "\n x: " + op + "\n fnclex\n say $1", "E 16 e" if ne else "E e 1", [IGNORE], extra="h: say $16\n fnclex\n done")
 for op in "fnclex", "fninit", "fnstenv 0xD00", "fnsave 0xD00":
     for n in range(4):
         rule("ferr.cleared.%s.%d" % (op.split()[0], n), "DS 5.21: no error is left at the waiting instruction", ZERO_DIVIDE + "%s\n" % op + "nop\n" * n + "fwait\n fld1\n say $1", "1", seeds=2)
@@ -1099,6 +1105,12 @@ rule("env.real32", "PRM ch. 15", SEGMENTS + "data32 fnstenv 0xC20\n" + WORDS % 1
      [0x37F, 0xFFFF, 0x3800, 0xFFFF, 0x3FFF, 0xFFFF, n["x"] & 0xFFFF, 0xFFFF, 0x306, 0, 0x3534, 0xFFFF, 0x9000, 0] else "got %s" % [x if isinstance(x, str) else "%x" % x for x in got])
 rule("env.real-load", "PRM ch. 15: what one format has saved the other shows", SEGMENTS + "fnstenv 0xC80\n fninit\n fldenv 0xC80\n data32 fnstenv 0xCA0\n fninit\n data32 fldenv 0xCA0\n fnstenv 0xC20\n" + WORDS % 7, None,
      check=lambda got, n, m, w: None if got == [0x37F, 0x3800, 0x3FFF, n["x"] & 0xFFFF, 0x306, 0x3534, 0x9000] else "got %s" % [x if isinstance(x, str) else "%x" % x for x in got])
+rule("env.real-high", "PRM ch. 15: linear addresses of 32 bits", "fninit\n data32 fldenv img\n data32 fnstenv 0xC20\n" + WORDS % 14, "0x37F 0xFFFF 0 0xFFFF 0xFFFF 0xFFFF 0x1234 0xFFFF 0xD306 0xABC 0x5678 0xFFFF 0x6000 0x987",
+     extra=".org 0x9800\n img: .long 0x037F, 0, 0xFFFF, 0x1234, 0x0ABCD306, 0x5678, 0x09876000")
+for op in ("fld1", "fptan", "fxtract", "fsincos", "fsin", "fadd %st(1)", "fxch", "fldt src", "fbld src", "fstpt 0xD00", "fbstp 0xD00", "fstps 0xD00", "fistps 0xD00", "fnop", "ffree %st(3)", "ftst", "fcompp"):
+    address = 0 if len(op.split()) < 2 or op.split()[1][0] == "%" else "src" if "src" in op else 0xD00
+    rule("env.pointer.%s" % op.split()[0], "PRM ch. 15", "fninit\n fld1\n fld1\n x: %s\n fnstenv 0xC20\n movzwl 0xC26, %%eax\n outl %%eax, $0x80\n movzwl 0xC2A, %%eax\n outl %%eax, $0x80" % op,
+         None, extra=".org 0x9800\n src: .fill 10, 1, 0", check=lambda got, n, m, w, a=address: None if got == [n["x"], n.get(a, a)] else "got %s" % got, seeds=1)
 # A store to code that is already in the pipeline, for each kind of store
 for op, load, n in (("fsts", "flds", 4), ("fstl", "fldl", 8), ("fstpt", "fldt", 10), ("fistpl", "fildl", 4), ("fistpll", "fildll", 8), ("fbstp", "fbld", 10), ("fists", "filds", 2),
                     ("fnstenv", None, 14), ("fnsave", None, 94)):
