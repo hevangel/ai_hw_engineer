@@ -350,6 +350,11 @@ rule("#DF, no gate: shutdown", h("f4"), idt={GP: TYPE, DF: TYPE}, down=True)
 rule("INT with an error, then an error: #DF", h("cd20"), idt={GP: GONE}, v=DF, error=0, ip=START)
 AWAY = [(PTAB + 4 * 0x1C, d(0x1C007 & ~1))]                         # page 1C000h is not there
 rule("#PF", h("a100c00100"), paging=True, mem=AWAY, v=PF, error=4, ip=START, cr2=0x1C000)
+for at in 0x1BFFA, 0x1BFFB, 0x1BFFC, 0x1BFFE, 0x1BFFF:           # nothing is written before the fault
+    for op, name in ("0f0103", "SGDT"), ("0f010b", "SIDT"):
+        if at > 0x1BFFA:
+            rule("#PF, %s at %X" % (name, at), h("b800000000") + h(op), paging=True, regs={BX: at}, mem=AWAY + [(at, bytes(0x1C000 - at))], v=PF, error=6, cr2=0x1C000,
+                 changed=[AX], mem_=[(at, bytes(0x1C000 - at))])
 rule("#PF, gate not present: #DF", h("a100c00100"), paging=True, mem=AWAY, idt={PF: GONE}, v=DF, error=0, ip=START, cr2=0x1C000)
 rule("#PF, then #PF: #DF", h("a100c00100"), paging=True, mem=AWAY, idt={PF: gate(C1 & ~3, 0xB000, 0x8E)}, tss={12: d(0x1C800, D1)}, v=DF, error=0, ip=START, cr2=0x1C7FC)
 rule("#UD, then #PF", UD2, paging=True, mem=AWAY, idt={UD: gate(C1 & ~3, 0xB000, 0x8E)}, tss={12: d(0x1C800, D1)}, v=PF, error=2, ip=START, cr2=0x1C7FC)

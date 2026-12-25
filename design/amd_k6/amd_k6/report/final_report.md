@@ -67,7 +67,7 @@ made from it. The core starts from RESET by itself, with the first fetch from FF
 | --- | --- |
 | Random programs with microcoded instructions in flat 16- and 32-bit code, with paging, faults, other bus masters, and signals that end string instructions between two rounds, against Unicorn | PASS, 1,000 programs, 10,586 instructions, 332 faults |
 | Random programs in real mode: far transfers, interrupts, IRET, ports, segment loads, faults through their handlers | PASS, 500 programs, 10,067 instructions, 153 exceptions |
-| Rules from Intel's manuals and the data sheet: segment and IDT limits, frames, invalid opcodes, LOCK, transfers, system registers, bytes and order of I/O, special cycles, SCYC, shutdown, code that changes itself | PASS, 204 rules |
+| Rules from Intel's manuals and the data sheet: segment and IDT limits, frames, invalid opcodes, LOCK, transfers, system registers, bytes and order of I/O, special cycles, SCYC, shutdown, code that changes itself | PASS, 207 rules |
 
 ## Protected mode
 
@@ -77,7 +77,7 @@ error codes, inner stacks, returns to outer levels, IOPL and the permission map,
 | Check | Result |
 | --- | --- |
 | Random programs, each with its own GDT, LDT, IDT, task state segment, stacks and pages, partly wrong ones, from random levels: segment loads, far transfers, gates, interrupts, returns, ports, flags, descriptor instructions, pages with rights. All of memory at the end, against QEMU 8.2.2 | PASS, 1,000 programs, 118 of them end in shutdown on both; 33 left |
-| Rules that QEMU does not check, from Intel's manuals: limits and types of segments, room on inner stacks, the task state segment's limit, pairs of exceptions, EXT, accessed bits, LAR and LSL of every type | PASS, 420 rules |
+| Rules that QEMU does not check, from Intel's manuals: limits and types of segments, room on inner stacks, the task state segment's limit, pairs of exceptions, EXT, accessed bits, LAR and LSL of every type | PASS, 428 rules |
 | Cases of `design/i486_reference` that need no x87 | PASS, 304 cases; 5 wait for x87 |
 
 QEMU leaves things out, so the comparison allows some differences, each only in its place: accessed bits of code
@@ -119,7 +119,7 @@ Unicorn does not know F1h, reports a wrong address for a store to a page with co
 | --- | --- |
 | SMI#, FLUSH# and STPCLK# at random times in a third of the random programs of the core, and in a fifth of those of protected mode; programs must not notice | PASS, part of the numbers above |
 | Single step in random programs of real mode, against Unicorn and a model of the traps | PASS, about 2,500 traps in 700 programs |
-| Rules from the data sheet and AMD's developers guide, each without waits and with random ones: interrupts and their masks and shadows at each distance, order of events, Halt, stop grant, flush, INIT, shutdown; breakpoints of all kinds, sizes and distances, GD, DR4 to DR7, traps of tasks; the registers and state map of SMM, relocation, I/O traps and restarts of all sizes, failing RSM, NMI in SMM; external interrupts in V86 mode; CPUID and MSRs | PASS, 286 rules in 997 programs |
+| Rules from the data sheet and AMD's developers guide, each without waits and with random ones: interrupts and their masks and shadows at each distance, order of events, Halt, stop grant, flush, INIT, shutdown; breakpoints of all kinds, sizes and distances, GD, DR4 to DR7, traps of tasks; the registers and state map of SMM, relocation, I/O traps and restarts of all sizes, failing RSM, NMI in SMM; external interrupts in V86 mode; CPUID and MSRs | PASS, 520 rules in 1,549 programs |
 | The top on a board: levels and floating pins in RESET, all clock ratios, drive strength, Tri-State Test mode, a program from FFFFFFF0h through an SMI# to Halt | PASS, 24 starts |
 
 The expected results of the rules are my reading of the same documents as the design. No other model of the K6's SMM was available,
@@ -196,6 +196,10 @@ In step 5c:
 In step 5d:
 
 - **POPF and IRET that clear TF** lost their single step trap: the next instruction could start before they were complete. The first random programs with single step found it.
+- **SGDT and SIDT** wrote the limit before the base could fault, at the end of a segment or of a page. This was in step 5a already. The rule for this case
+  existed, but looked at registers only; a random program with a new seed showed it. All fault rules of `tb/test_sys.py` now compare memory as well. A search
+  of all paths through the ROM for a store in front of an access that can fault found no other one, except for frames below the stack pointer (A39),
+  accessed bits, and strings, where each iteration stands for itself.
 - **Programs of level 3 were not compared to the end** since step 5b. HLT became a privileged instruction there, and the test counted its exception as
   a reason to leave a program out, a fifth of all. Found because the number of programs left out looked too high. The registers after each instruction
   were still compared, but memory at the end was not. It is now, and no difference came up in the seeds below.
@@ -245,6 +249,12 @@ new selector is tested. One is the busy bit in the copy of the descriptor inside
 the upper half of the saved EIP, a second fault while the first one of a new task is delivered, NT before a virtual POPF, RF and EIP of IRETD in V86 mode, and INT n with
 a 16-bit task state segment. In the first run some faults counted as found because a test ran out of time on the busy machine; those were
 repeated with more time.
+
+Events, debugging and SMM: 86. Two changed nothing that can be observed: clearing the mark of an I/O instruction when SMM is entered, and a second mapping
+of DR4 and DR5. Both are removed. The other 84 are found, 25 of them only after rules were added. Without these a processor with one of the following errors would have passed: SMI#
+between STI and HLT, after which an interrupt could be lost for good; NMI blocked for ever after IRET of a task or INIT; a debug trap for an instruction that faulted; wrong
+CR2, level or LDT after RSM; no exception for MOV DRn, HLT, RDMSR or RDTSC (with TSD) at level 3; one instruction between STI and CLI that is not enough for an interrupt.
+Two faults, wrong memory at the change of SMIACT# and paging during the entry, are found by the random programs only.
 
 ## Limits
 

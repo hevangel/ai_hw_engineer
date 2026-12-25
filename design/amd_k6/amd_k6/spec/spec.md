@@ -459,7 +459,7 @@ comparison with QEMU in `tb/test_levels.py`, "segments" `tb/test_segments.py`, "
 | A36 | Segment numbers and selection that SEQ leaves open: task state segment, LDT or GDT, supervisor accesses | As in the table above |
 | A37 | How microcode reaches I/O space and special cycles | Through the emulation memory segment |
 | A38 | What a segment load in real mode changes | Selector and base; limit and type stay, except that CS becomes a writable data segment. So large limits set in protected mode survive |
-| A39 | What ENTER, PUSHA and a far CALL leave behind when one of their later words faults | The registers do not change, so that the instruction can start again. Words below the stack pointer may have been written |
+| A39 | What ENTER, PUSHA, a far CALL and the delivery of an interrupt leave behind when one of their later words faults | The registers do not change, so that the instruction can start again. Words below the stack pointer may have been written |
 | A40 | CMPXCHG8B on the bus | Both halves leave the caches, then two locked reads and two locked writes of four bytes, one LOCK# sequence. DS does not show whether the K6 uses one quadword instead |
 | A41 | EDX after RESET. DS table 26 gives 056Xh | X = 2 |
 | A42 | A software interrupt beyond the limit of the IDT in real mode. Intel's INT pseudocode asks for exception 13, its older table of real mode exceptions for 8 | 13; if that entry is outside too 8, then shutdown |
@@ -506,6 +506,7 @@ comparison with QEMU in `tb/test_levels.py`, "segments" `tb/test_segments.py`, "
 | A83 | How SMI# meets the I/O instruction it belongs to | The I/O instruction ends when its cycle has ended, and nothing behind it starts before. SMI# sampled three clocks before BRDY# is then known |
 | A84 | SMI# after STI that sets IF | Waits for one instruction like INTR. Otherwise it could come between STI and HLT, and an INTR that arrives in SMM would be served before HLT, which then waits for the next one |
 | A85 | Code fetches at a change of SMIACT#, and in Halt and stop grant | None start from the moment the instructions before are complete until the new state holds, so no line comes from the wrong memory |
+| A86 | The D bit of the first page when a write goes over two pages and the second one faults | Set, as the walk for the first page is done by then. No byte is written |
 
 ## Not modelled
 

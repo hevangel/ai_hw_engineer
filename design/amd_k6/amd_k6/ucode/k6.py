@@ -916,6 +916,8 @@ for ext, base, limit in ((0, GDTB, GDTL), (1, IDTB, IDTL)):
     r.routine(0x01, 1, mem=1, ext=ext)                              # SGDT, SIDT
     r.rdsr(T8, limit)
     r.rdsr(T9, base)
+    r.cda(OS, T6, sz=2)                                             # a fault leaves nothing behind
+    r.cda(OS, T6, 2, sz=4, asz=4)
     r.st(T8, OS, T6, sz=2)
     r.st(T9, OS, T6, 2, sz=4, asz=4)
     r.end()

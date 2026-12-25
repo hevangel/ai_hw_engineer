@@ -70,6 +70,7 @@ for at in 0xFFF9, 0xFFFC, 0xFFFF:
 for at in 0xFFFB, 0xFFFE, 0xFFFF:
     fault("limit: LGDT at %X" % at, h("0f0117"), GP, regs={BX: at})
     fault("limit: SIDT at %X" % at, h("0f010f"), GP, regs={BX: at})
+    fault("limit: SGDT at %X" % at, h("0f0107"), GP, regs={BX: at})
 fault("limit: BOUND, second word", h("6207"), GP, regs={BX: 0xFFFE, AX: 0})
 fault("limit: 32-bit address beyond 64 Kbytes", h("678a03"), GP, regs={BX: 0x10000})
 for at in 0xFFFFFFFD, 0xFFFFFFFE, 0xFFFFFFFF:
@@ -266,6 +267,11 @@ def verify(rule, lines):
         expected = [x if i != SP else regs[SP] for i, x in enumerate(r)]
         if regs != expected:
             return "%s: registers %s, expected %s" % (name, ["%x" % x for x in regs], ["%x" % x for x in expected])
+        # Memory too, but for what lies below the stack pointer (A39)
+        kept = {(want.get("ss", SS) + (r[SP] - i & 0xFFFF)) % len(FILL) for i in range(1, 160)}
+        for a, b in now.items():
+            if b != old.get(a, FILL[a]) and a not in kept:
+                return "%s: memory at %x has changed" % (name, a)
     for i, v in want.get("regs_", {}).items():
         if regs[i] != v:
             return "%s: register %d is %x, expected %x" % (name, i, regs[i], v)

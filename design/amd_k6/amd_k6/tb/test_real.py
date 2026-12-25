@@ -18,7 +18,7 @@ from unicorn import x86_const as ux
 from test_core import CS16, PINS, FILL, HLT, IDEAL, SMM, SNOOPS, SPACE, poke, ranges, simulate
 from test_decode import PREFIXES, REGS, SEGS, random_instruction
 from test_exec import pack, unpack
-from vectors import below, FLAGS, STRINGS, correct, lock_neg, repeats, test_alias, undefined, vague, vector_instruction
+from vectors import invalid_ext, below, FLAGS, STRINGS, correct, lock_neg, repeats, test_alias, undefined, vague, vector_instruction
 
 REAL, HANDLERS, STOPS = 0x1000000, 0x2000000, 0x4000000
 IF, TF, DF, AC, RF = 0x200, 0x100, 0x400, 0x40000, 0x10000
@@ -170,7 +170,7 @@ class Machine:
             if self.pc + ins.size > 0x10000:                # the instruction itself
                 self.over.add(GP)
         if self.sel and (name[:5] == "lock " and not lockable(ins) or name in ("pop", "mov") and invalid_ext(ins) or name == "arpl") or \
-                not ins and (LOCK in start or code[len(start)] in (0x8F, 0xC6, 0xC7)):
+                LOCK in start and not (ins and lockable(ins)) or not ins and code[len(start)] in (0x8F, 0xC6, 0xC7):
             self.vector = UD                            # Unicorn does not mind
         elif name == "int1":
             self.vector = 1
@@ -293,11 +293,6 @@ class Machine:
 def lockable(ins):
     return ins.operands and ins.operands[0].type == capstone.x86.X86_OP_MEM and ins.mnemonic.split()[-1] in (
         "add or adc sbb and sub xor not neg inc dec xchg cmpxchg cmpxchg8b xadd bts btr btc").split()
-
-
-def invalid_ext(ins):
-    b = bytes(ins.bytes).lstrip(bytes(PREFIXES))
-    return b[0] in (0x8F, 0xC6, 0xC7) and b[1] >> 3 & 7
 
 
 # ---- Programs ----------------------------------------------------------------------------------
@@ -498,7 +493,7 @@ def follow(m, case, lines, stats):
                 return "%s, Unicorn at %x" % (" ".join(w), m.pc)
             at = m.bytes()
             got, _ = m.step()
-            if vector in (UD, 7) and unknown(at):
+            if vector in (UD, 7) and unknown(at) or vector == GP and own(at):
                 stats["left"] += 1                      # x87, MMX and others that come later
                 return None
             if not got or vector not in got:

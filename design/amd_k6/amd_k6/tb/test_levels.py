@@ -610,6 +610,9 @@ def compare(image, lines, memory, code, conforming, extends=()):
     if any(w[0] == "k" and int(w[1], 16) & 0x10000 for w in lines):
         at = [a for a in at if not (theirs[a] == mine[a] | 1 and mine[a] & 0xD8 == 0 and mine[a - 2] & 0x2A == 2 and not mine[a + 1])]
     if os.environ.get('SHOW'): print([hex(a) for a in range(SIZE) if mine[a]!=theirs[a]], faults, allowed)
+    # OF after DAA and DAS is undefined; programs come to them only in the middle of another instruction
+    if at and any(w[0] == "c" and int(w[2], 16) < len(image) and image[int(w[2], 16)] in (0x27, 0x2F) for w in lines):
+        at = [a for a in at if mine[a] ^ theirs[a] != 8]
     if at and wild(image, lines):
         return "left"
     if at:

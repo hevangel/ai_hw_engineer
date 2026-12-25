@@ -15,7 +15,7 @@ from unicorn import x86_const as ux
 
 from test_decode import REGS, SEGS, random_instruction
 from test_exec import pack, program, unpack
-from vectors import below, correct, lock_neg, not_yet, repeats, test_alias, undefined, vector_instruction, writes
+from vectors import below, correct, invalid_ext, lock_neg, not_yet, repeats, test_alias, undefined, vector_instruction, writes
 
 SIM = sys.argv[1]
 LIMIT = 6                                       # messages in each part
@@ -241,6 +241,7 @@ def compare(ref, case, lines, stats):
         return found
 
     loose = []                                          # assumption A39
+    half = set()                                        # pages with the first half of a write whose second half faults: A86
     for w in lines:
         v = [int(x, 16) for x in w[1:]] if w[0] not in ("hang", "limit", "error:", "b") else []
         if w[0] == "c":
@@ -308,9 +309,15 @@ def compare(ref, case, lines, stats):
             if v[0] & 0x100:
                 stats["left"] += 1                      # code changed to a POPF that sets TF: test_real.py has single step
                 return None
+            if any(x < 4 for x in v[1:]):
+                stats["left"] += 1                      # ... or to a load of an empty selector: Unicorn lets it be used
+                return None
         elif w[0] == "x" and v[2] >> 3:                 # not a page fault
             end, ins = "x", instruction()
+            tables = bytes(ref.uc.mem_read(PD, GDT - PD))
             got = ref.whole(pc, 0, bool(ins) and repeats(ins))
+            if v[1] & 31 == 6:                          # Unicorn reads the operand of some invalid instructions
+                ref.uc.mem_write(PD, tables)
             if got and got[:14] == "Invalid memory":
                 stats["left"] += 1                      # outside of the memory
                 return None
@@ -318,6 +325,12 @@ def compare(ref, case, lines, stats):
             at = ref.walk(mode, cr3, (base + pc) & 0xFFFFFFFF)
             if not ins and at and ref.uc.mem_read(at[0] % SPACE, 1)[0] == 0xF0:
                 got = "interrupt 6"                     # LOCK where it is not allowed: Unicorn does not mind
+            if ins and ins.mnemonic in ("pop", "mov") and invalid_ext(ins) or \
+                    not ins and at and ref.uc.mem_read(at[0] % SPACE, 1)[0] in (0x8F, 0xC6, 0xC7):
+                if v[0] != pc or v[1] & 31 != 6:
+                    return "%s: exception 6 expected" % " ".join(w)
+                stats["left"] += 1                      # code changed to it, and Unicorn has run it
+                return None
             if ins and ins.mnemonic == "hlt":           # the end of a program at level 3
                 if not mode & USER or v[0] != pc or v[1] & 31 != 13 or got != "interrupt 13":
                     return "%s, in Unicorn %s at %x" % (" ".join(w), got, pc)
@@ -353,6 +366,8 @@ def compare(ref, case, lines, stats):
             if ins and not cr2 & 0xFFF and v[-2] in [o.mem.disp & 0xFFFFFFFF for o in ins.operands if o.type == 3 and not o.mem.base and not o.mem.index]:
                 cr2 = v[-2]                             # a store to a page that had code: Unicorn reports the start of the page
             present = ref.walk(mode, cr3, cr2) is not None
+            if w[0] == "x" and v[-1] & 2 and not cr2 & 0xFFF:
+                half.add((cr2 >> 12) - 1)
             code = v[-1]
             if code & 3 == 3:
                 fetched.add(cr2 >> 12)                  # Unicorn may have read the operand before
@@ -411,6 +426,9 @@ def compare(ref, case, lines, stats):
         if x:
             got[x[0] % SPACE] = want[x[0] % SPACE]
     if mode & PG:
+        for p in half:
+            got[PT + p % 4096 * 4] |= D
+            want[PT + p % 4096 * 4] |= D
         fetched |= {int(w[1], 16) for w in lines if w[0] == "g"}    # also on paths that were not taken (A23)
         for p in fetched:                               # A bits of pages that were fetched
             for a in (cr3 + (p >> 10) * 4, PT + p % 4096 * 4):

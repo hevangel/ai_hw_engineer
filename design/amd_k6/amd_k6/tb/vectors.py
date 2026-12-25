@@ -81,6 +81,12 @@ def correct(uc, ins, size, before, stack32, poke):
                 poke(((now - 4 * level) & 0xFFFF) + i, sp >> 8 * i & 255)
 
 
+def invalid_ext(ins):
+    """POP and MOV with another extension than 0, which Unicorn accepts."""
+    b = bytes(ins.bytes).lstrip(bytes(PREFIXES))
+    return b[0] in (0x8F, 0xC6, 0xC7) and b[1] >> 3 & 7
+
+
 def not_yet(ins):
     """x87 and MMX come with milestone 6, these instructions of protected mode with 5b."""
     b = bytes(ins.bytes).lstrip(bytes(PREFIXES))
