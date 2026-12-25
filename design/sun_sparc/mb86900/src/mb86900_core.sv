@@ -42,7 +42,7 @@ module mb86900_core #(
     output logic [31:0] dbg_tbr,
     output logic [31:0] dbg_y
 );
-    import mb86900_pkg::*;
+`include "mb86900_defs.svh"
 
     localparam int NUM_REGS = 8 + NWINDOWS * 16;
     localparam int REG_IDX_W = $clog2(NUM_REGS);
@@ -101,18 +101,18 @@ module mb86900_core #(
 
     // Register index mapping helper
     function automatic logic [REG_IDX_W-1:0] map_reg(input logic [4:0] r, input logic [4:0] cur_cwp);
-        int idx;
-        int next_cwp;
+        integer idx;
+        integer next_cwp;
         begin
             if (r < 5'd8) begin
-                idx = int'(r);
+                idx = {27'd0, r};
             end else if (r < 5'd24) begin
                 // o0..o7 (8..15) and l0..l7 (16..23) belong to current window
-                idx = 8 + (int'(cur_cwp) * 16) + (int'(r) - 8);
+                idx = 8 + ({27'd0, cur_cwp} * 16) + ({27'd0, r} - 8);
             end else begin
                 // i0..i7 (24..31) alias to o0..o7 of (CWP + 1) mod NWINDOWS
-                next_cwp = (int'(cur_cwp) == NWINDOWS - 1) ? 0 : (int'(cur_cwp) + 1);
-                idx = 8 + (next_cwp * 16) + (int'(r) - 24);
+                next_cwp = ({27'd0, cur_cwp} == NWINDOWS - 1) ? 0 : ({27'd0, cur_cwp} + 1);
+                idx = 8 + (next_cwp * 16) + ({27'd0, r} - 24);
             end
             map_reg = idx[REG_IDX_W-1:0];
         end
@@ -480,7 +480,7 @@ module mb86900_core #(
                                             tmp_wr_val = rs1_val ^ op2_val;
                                             if (!s_mode)
                                                 take_trap(TT_PRIV_INST, 1'b0);
-                                            else if (int'(tmp_wr_val[4:0]) >= NWINDOWS)
+                                            else if ({27'd0, tmp_wr_val[4:0]} >= NWINDOWS)
                                                 take_trap(TT_ILLEGAL_INST, 1'b0);
                                             else begin
                                                 icc     <= tmp_wr_val[23:20];

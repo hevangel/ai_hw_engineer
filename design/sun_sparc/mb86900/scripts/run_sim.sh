@@ -17,6 +17,7 @@ verilator --lint-only -Wall -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-BLKSEQ \
 echo "=== Building Verilator simulation binary ==="
 verilator --binary --sv -j 0 \
     --top-module tb_mb86900 \
+    -I"$DESIGN_DIR/src" \
     -Wno-WIDTH -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-BLKSEQ -Wno-TIMESCALEMOD \
     --Mdir "$WORK_DIR/obj_dir" \
     -o "$WORK_DIR/sim_mb86900" \

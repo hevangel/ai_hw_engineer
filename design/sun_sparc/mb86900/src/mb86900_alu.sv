@@ -15,7 +15,7 @@ module mb86900_alu (
     output logic        tag_overflow,
     output logic        alu_valid
 );
-    import mb86900_pkg::*;
+`include "mb86900_defs.svh"
     logic        n_in, z_in, v_in, c_in;
     logic [32:0] add_tmp, sub_tmp;
     logic [31:0] mulscc_src1, mulscc_src2;

@@ -250,6 +250,82 @@ def build_programs():
     p6[halt_pc_6] = nop()
     programs["traps_ticc"] = (p6, halt_pc_6, 200, [])
 
+    # 7. Window underflow (tt=0x06) + RESTORE trap + trap handler
+    p7 = {}
+    code7 = [
+        fmt3_imm(2, 0x31, 0, 0, 0x0A0),     # WRPSR S=1, ET=1, CWP=0
+        fmt2_sethi(0x000008, 1),            # TBR = 0x2000
+        fmt3_reg(2, 0x33, 0, 1, 0),
+        fmt3_imm(2, 0x32, 0, 0, 0x002),     # WIM = bit 1 (win 1 invalid)
+        fmt3_imm(2, 0x3D, 0, 0, 0),         # RESTORE -> 0+1 = 1 hits WIM[1] -> tt=0x06!
+    ]
+    for i, w in enumerate(code7):
+        p7[i * 4] = w
+    halt_pc_7 = 0x2060  # TBR(0x2000) | (0x06 << 4)
+    p7[halt_pc_7] = nop()
+    programs["windows_underflow"] = (p7, halt_pc_7, 200, [])
+
+    # 8. Trap vector checks: UNIMP (0x02), FBfcc (0x04), CBccc (0x24), misaligned LD (0x07), odd LDD (0x02)
+    def make_trap_test(fault_inst, expected_tt):
+        p = {}
+        c = [
+            fmt3_imm(2, 0x31, 0, 0, 0x0A0), # WRPSR S=1, ET=1, CWP=0
+            fmt2_sethi(0x000008, 1),        # TBR = 0x2000
+            fmt3_reg(2, 0x33, 0, 1, 0),
+            fault_inst,
+        ]
+        for i, w in enumerate(c):
+            p[i * 4] = w
+        hpc = 0x2000 | (expected_tt << 4)
+        p[hpc] = nop()
+        return (p, hpc, 200, [])
+
+    programs["trap_unimp"]       = make_trap_test(fmt2_unimp(), 0x02)
+    programs["trap_fp_disabled"] = make_trap_test(fmt2_fbfcc(), 0x04)
+    programs["trap_cp_disabled"] = make_trap_test(fmt2_cbccc(), 0x24)
+    programs["trap_align_ld"]    = make_trap_test(fmt3_imm(3, 0x00, 2, 0, 2), 0x07)  # LD [2]
+    programs["trap_odd_ldd"]     = make_trap_test(fmt3_imm(3, 0x03, 3, 0, 0), 0x02)  # LDD %g3, [0]
+    programs["trap_bad_wrpsr"]   = make_trap_test(fmt3_imm(2, 0x31, 0, 0, 0x0A7), 0x02)  # CWP=7 >= NWINDOWS
+
+    # 9. Privileged instruction in user mode (S=0 -> tt=0x03)
+    p9 = {}
+    code9 = [
+        fmt2_sethi(0x000008, 1),            # TBR = 0x2000
+        fmt3_reg(2, 0x33, 0, 1, 0),
+        fmt3_imm(2, 0x31, 0, 0, 0x020),     # WRPSR S=0, ET=1, CWP=0 (drop to user mode)
+        fmt3_reg(2, 0x29, 2, 0, 0),         # RDPSR in user mode -> tt=0x03
+    ]
+    for i, w in enumerate(code9):
+        p9[i * 4] = w
+    halt_pc_9 = 0x2030
+    p9[halt_pc_9] = nop()
+    programs["trap_priv_user"] = (p9, halt_pc_9, 200, [])
+
+    # 10. RETT round-trip from trap handler back to user instruction stream
+    p10 = {}
+    code10 = [
+        fmt3_imm(2, 0x31, 0, 0, 0x0A0),     # WRPSR S=1, ET=1, CWP=0
+        fmt2_sethi(0x000008, 1),            # TBR = 0x2000
+        fmt3_reg(2, 0x33, 0, 1, 0),
+        ticc_imm(BA, 0, 0x01),              # 0x0C: TA 1 -> tt=0x81 (saves l1=0x0C, l2=0x10)
+        fmt3_imm(2, 0x00, 3, 0, 0x7A),      # 0x10: return target after RETT skips trap instr
+        nop(),                              # 0x14: halt sentinel
+    ]
+    for i, w in enumerate(code10):
+        p10[i * 4] = w
+    # Handler at 0x2810: return to l2, l2+4 (skipping the TA instruction)
+    h10 = [
+        fmt3_imm(2, 0x38, 0, 18, 0),        # JMPL %l2, %g0
+        fmt3_imm(2, 0x39, 0, 18, 4),        # RETT %l2 + 4 (in delay slot of JMPL)
+    ]
+    for i, w in enumerate(h10):
+        p10[0x2810 + i * 4] = w
+    programs["trap_rett_roundtrip"] = (p10, 0x0014, 200, [])
+
+    # 11. error_mode on synchronous trap when ET=0 (halt_pc=None signals expect error_mode)
+    p11 = {0: fmt2_unimp()}
+    programs["error_mode_et0"] = (p11, None, 100, [])
+
     return programs
 
 
@@ -262,12 +338,14 @@ def write_hex(path: str, prog: dict, words: int = 16384):
             f.write(f"{w:08x}\n")
 
 
-def run_test(sim_bin: str, name: str, prog: dict, halt_pc: int, max_cycles: int, checks):
+def run_test(sim_bin: str, name: str, prog: dict, halt_pc, max_cycles: int, checks):
     with tempfile.NamedTemporaryFile("w", suffix=".hex", delete=False) as tf:
         hex_path = tf.name
     try:
         write_hex(hex_path, prog)
-        cmd = [sim_bin, f"+HEX={hex_path}", f"+HALT_PC={halt_pc:x}", f"+MAX_CYCLES={max_cycles}"]
+        cmd = [sim_bin, f"+HEX={hex_path}", f"+MAX_CYCLES={max_cycles}"]
+        if halt_pc is not None:
+            cmd.append(f"+HALT_PC={halt_pc:x}")
         res = subprocess.run(cmd, capture_output=True, text=True, check=True)
     finally:
         os.unlink(hex_path)
@@ -275,6 +353,7 @@ def run_test(sim_bin: str, name: str, prog: dict, halt_pc: int, max_cycles: int,
     rtl_trace = []
     rtl_mem = {}
     halted_at = None
+    rtl_errmode = False
     for line in res.stdout.splitlines():
         m = re.match(r"RET pc=([0-9a-f]+) inst=([0-9a-f]+) trap=([01]) tt=([0-9a-f]+)", line)
         if m:
@@ -282,6 +361,8 @@ def run_test(sim_bin: str, name: str, prog: dict, halt_pc: int, max_cycles: int,
         m2 = re.match(r"HALT pc=([0-9a-f]+)", line)
         if m2:
             halted_at = int(m2.group(1), 16)
+        if line.startswith("ERRMODE "):
+            rtl_errmode = True
         m3 = re.match(r"MEMW addr=([0-9a-f]+) asi=([0-9a-f]+) be=([01]+) data=([0-9a-f]+)", line)
         if m3:
             addr = int(m3.group(1), 16)
@@ -294,7 +375,10 @@ def run_test(sim_bin: str, name: str, prog: dict, halt_pc: int, max_cycles: int,
                     old = (old & ~(0xFF << shift)) | (data & (0xFF << shift))
             rtl_mem[addr] = old
 
-    if halted_at != halt_pc:
+    if halt_pc is None:
+        if not rtl_errmode:
+            raise AssertionError(f"[{name}] RTL did not enter error_mode as expected")
+    elif halted_at != halt_pc:
         raise AssertionError(f"[{name}] RTL did not halt at expected PC 0x{halt_pc:08x} (got {halted_at})")
 
     # Run independent Python oracle
@@ -303,14 +387,18 @@ def run_test(sim_bin: str, name: str, prog: dict, halt_pc: int, max_cycles: int,
         ora._write_u32(addr, w)
     ora_halted = False
     for _ in range(max_cycles):
-        if ora.pc == halt_pc and not ora.annul:
+        if halt_pc is None and ora.error_mode:
+            ora_halted = True
+            break
+        if halt_pc is not None and ora.pc == halt_pc and not ora.annul:
             ora.step()
             ora_halted = True
             break
         ora.step()
 
     if not ora_halted:
-        raise AssertionError(f"[{name}] Oracle did not reach expected halt PC 0x{halt_pc:08x}")
+        label = "error_mode" if halt_pc is None else f"0x{halt_pc:08x}"
+        raise AssertionError(f"[{name}] Oracle did not reach expected {label}")
 
     if rtl_trace != ora.trace:
         for i, (r, o) in enumerate(zip(rtl_trace, ora.trace)):
@@ -328,7 +416,8 @@ def run_test(sim_bin: str, name: str, prog: dict, halt_pc: int, max_cycles: int,
                 f"[{name}] Memory mismatch at 0x{addr:08x}: RTL=0x{got_rtl:08x} Oracle=0x{got_ora:08x} Expected=0x{expected:08x}"
             )
 
-    print(f"PASS {name}: {len(rtl_trace)} retired steps matched oracle, halted at 0x{halt_pc:08x}")
+    end_desc = "entered error_mode" if halt_pc is None else f"halted at 0x{halt_pc:08x}"
+    print(f"PASS {name}: {len(rtl_trace)} retired steps matched oracle, {end_desc}")
 
 
 def main():
