@@ -1051,6 +1051,9 @@ rule("ferr.fldcw", "PRM ch. 16: FLDCW unmasks an exception that has been", "movw
 rule("ferr.fldenv", "PRM ch. 16: so does FLDENV", "fninit\n fldz\n fld1\n fdiv %st(1), %st\n fnstenv 0xC20\n movw $0x37B, 0xC20\n fnclex\n fldenv 0xC20\n say $1\n fld1\n say $2\n fnclex", "1 E 2 e", [IGNORE])
 rule("ferr.cancelled", "DS 5.21: FERR# does not follow an FLDCW behind a fault", "movw $h, 13 * 4\n movw $0x37F, 0xC02\n movl $0x3FF, %ebx\n" + ZERO_DIVIDE +
      "fwait\n movw $300, %cx\n 1: loop 1b\n say $1\n" + "imull $3, %ebx, %ebx\n" * 6 + "movl 0x9ED7(%bx), %eax\n fldcw 0xC02\n say $2", "E 1 13", [IGNORE], extra="h: say $13\n done")
+for op in "fnclex", "fninit", "fnstenv 0xD00", "fnsave 0xD00":
+    for n in range(4):
+        rule("ferr.cleared.%s.%d" % (op.split()[0], n), "DS 5.21: no error is left at the waiting instruction", ZERO_DIVIDE + "%s\n" % op + "nop\n" * n + "fwait\n fld1\n say $1", "1", seeds=2)
 rule("ferr.again", "DS 5.21", ZERO_DIVIDE + "fwait\n fnclex\n say $1\n fdiv %st(1), %st\n say $2\n fwait\n fnclex\n say $3", "E e 1 2 E e 3", [IGNORE])
 # What ends the wait
 HANDLER = "h: pushl %eax\n pushw %bp\n movw %sp, %bp\n movzwl 6(%bp), %eax\n outl %eax, $0x80\n popw %bp\n popl %eax\n fnclex\n iretw"

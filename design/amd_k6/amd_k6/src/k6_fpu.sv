@@ -114,6 +114,7 @@ module k6_fpu
     fu_t         ra, rb, la_n, lb_n, a, b;
     logic        normed, go, full, needs, raw;
     logic [79:0] ta;
+    logic [2:0]  sd_n;                           // entries in the queue of store data
     logic [63:0] tmp;
     assign w    = win[cmp[2:0]];
     assign d    = fp_decode(w.op);
@@ -317,7 +318,8 @@ module k6_fpu
     logic [63:0] bin;
     logic [71:0] bcd, bcd_a;
     logic [6:0]  cnt;
-    logic        bsgn, bnone, bbad, blast;
+    logic        bsgn, bbad, bc1;
+    logic [6:0]  bfl;                            // flags of the conversion
     always_comb
         for (int i = 0; i < 18; i++) bcd_a[4*i +: 4] = bcd[4*i +: 4] + (bcd[4*i +: 4] > 4'd4 ? 4'd3 : 4'd0);
 
@@ -522,8 +524,6 @@ module k6_fpu
             default: ;
         endcase
     end
-    logic bc1;
-    logic [6:0] bfl;
     logic       turn;                            // FRNDINT: once more, for the leading one
     assign turn = state == F_RND && d.o == FO_RND && !q.dir && !q.pre && !ex2 && !(again && !low);
     assign ends = state == F_BST ? cnt == 7'd0 :
@@ -536,7 +536,6 @@ module k6_fpu
         logic [2:0]  i;
     } sd_t;
     sd_t [3:0]  sdq;
-    logic [2:0] sd_n;
     assign sd_v = sd_n != 3'd0;
     assign {sd, sd_none} = {sdq[0].x, sdq[0].none};
     always_ff @(posedge clk) begin
