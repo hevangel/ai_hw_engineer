@@ -22,8 +22,10 @@ sys.dont_write_bytecode = True
 from test_core import poke, simulate                        # noqa: E402
 
 SIZE = 0x13000
-# Steps 5c (tasks, V86 mode with its extensions), 5d (debug, model specific registers) and 6 (x87)
-LATER = re.compile(r"^(task|v86|vme|pvi|dbg|inner\.(call-gate-)?ss0-|limit\.|x87\.|exc\.task-gate|chain\.v86|ctl\.v86|page\.v86|p5\.(rd|wr)|p5\.dr4-without)|-v86$|cpl3\.mov-(r-dr7|dr0-r)")
+# Steps 5d (debug, model specific registers) and 6 (x87)
+LATER = re.compile(r"^(dbg|x87\.|p5\.(rd|wr)|p5\.dr4-without|task\.dr7-)|(cpl3|v86\.iopl3)[.-]mov-(r-dr7|dr0-r)")
+# Results in which the K6 differs from the processor that a case cites
+DIFFERS = {"vme.popf-cannot-set-if": dict(m514=0xB0002)}    # specification A43: a fault saves RF = 1
 verbose = "-v" in sys.argv
 
 
@@ -67,7 +69,7 @@ def verify(case, image, names, lines):
     got = dict(end=end, vec=word(0x504) if word(0x500) else None, err=word(0x508), mark=word(0x53C) & 1,
                ivt=word(0x534) & 1, io=sum(w[0] in "io" for w in lines))
     bad = []
-    for key, want in dict(dict(end="HALT"), **case["exp"]).items():
+    for key, want in dict(dict(end="HALT"), **dict(case["exp"], **DIFFERS.get(case["name"], {}))).items():
         have = word(int(key[1:], 16)) if re.fullmatch("m[0-9a-f]+", key) else got[key]
         if isinstance(want, str) and want in names:
             want = names[want]

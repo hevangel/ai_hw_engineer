@@ -48,7 +48,7 @@ module k6_core
     quad_t            quad, u_quad;
     // Special registers
     seg_t [15:0]      seg;
-    logic             pg, wp, cd, nw, pse, ci, user, ac, pm, df, tlb_flush, tlb_inv, f_req, f_wb, f_done, sr_we;
+    logic             pg, wp, cd, nw, pse, ci, user, ac, pm, vm, df, tlb_flush, tlb_inv, f_req, f_wb, f_done, sr_we;
     logic [31:0]      cr3, sr_rdata, sr_wdata;
     logic [19:0]      tlb_la;
     logic [7:0]       whcr;
@@ -118,7 +118,7 @@ module k6_core
     assign u_first = '{v_modrm[5:3], v_modrm[2:0], v_env.a32, v_env.d32, is_string(v_two, v_op) || (!v_two && v_op == 8'hd7) ?
         (v_env.seg_v ? {1'b0, v_env.seg} : DS) : v_seg, v_lock, 12'd0, br_seq};
     k6_uent entries (.two(v_two), .op(v_op), .mem(v_mem), .ext(v_modrm[5:3]), .rm(v_modrm[2:0]), .rep(v_rep),
-        .lock(v_lock), .pm, .d32(v_env.d32), .entry(u_entry));
+        .lock(v_lock), .pm, .vm, .d32(v_env.d32), .entry(u_entry));
     k6_useq useq (.clk, .rst_n, .start(u_start), .entry(u_entry), .env_in(u_first), .ss_b(seg[SS].big),
         .restart(u_restart || start), .restart_u(u_on && !start), .restart_ua(exc_v ? (aha_v ? aha : dha) : u_addr),
         .restart_env(u_from.env), .busy(u_busy), .valid(u_v), .ready(ready && !u_restart && !start), .ops(u_ops), .last(u_last), .again(u_again),
@@ -174,7 +174,7 @@ module k6_core
 
     k6_sys sys (.clk, .rst_n, .num(sr_num), .rdata(sr_rdata), .we(sr_we), .typ(sr_typ), .wdata(sr_wdata), .exc_v, .exc_pc,
         .exc_info, .exc_code, .fetch_a(fault_a), .fetch_code(fault_code), .seg, .pg, .wp, .cd, .nw, .pse, .ci, .user, .ac,
-        .pm, .cr3, .whcr, .df, .tlb_flush, .f_req, .f_wb, .f_done);
+        .pm, .vm, .cr3, .whcr, .df, .tlb_flush, .f_req, .f_wb, .f_done);
 
     // ---- Load and store path ----
     logic          d_hit, s_we, s_req, s_pcd, s_pwt, s_nofill, s_done, s_wb, s_denied, l_req, l_pcd, l_pwt, l_v;

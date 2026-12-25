@@ -890,7 +890,7 @@ for op, body, reps, start, compare in (
     for o, sz in sizes(op):
         string(o, sz, body, reps, start, compare, body is outs)
 
-protected.build(r, port)
+protected.build(r, port, set_flags)
 
 # ---- System --------------------------------------------------------------------------------------
 r.routine(0xF4)                                                     # HLT

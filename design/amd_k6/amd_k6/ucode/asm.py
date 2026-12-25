@@ -63,7 +63,7 @@ class Rom:
         self.labels[name] = len(self.groups)
 
     def entry(self, name, op, two=0, **key):
-        """What runs for an opcode; key: mem, ext, rm, rep, lock, pm, d32. The first match counts."""
+        """What runs for an opcode; key: mem, ext, rm, rep, lock, pm, vm, d32. The first match counts, vm=1 before the others."""
         self.entries.append((dict(key, two=two, op=op), name))
 
     def routine(self, op, two=0, name=None, **key):
@@ -268,18 +268,18 @@ module k6_uent (
     input  logic        mem,            // operand in memory
     input  logic [2:0]  ext, rm,        // fields of the mod r/m byte
     input  logic [1:0]  rep,            // 1: F2h, 2: F3h
-    input  logic        lock, pm, d32,  // protected mode, not V86 mode; operand size
+    input  logic        lock, pm, vm, d32,  // protected mode, not V86 mode; V86 mode; operand size
     output logic [11:0] entry
 );
     always_comb
-        casez ({two, op, mem, ext, rm, rep, lock, pm, d32})
+        casez ({two, op, mem, ext, rm, rep, lock, pm, vm, d32})
 """)
             seen = set()
-            for key, name in self.entries:
+            for key, name in sorted(self.entries, key=lambda e: not e[0].get("vm")):   # those of V86 mode first
                 bits = "".join("?" * n if key.get(k) is None else format(key[k], "0%db" % n) for k, n in
-                               (("two", 1), ("op", 8), ("mem", 1), ("ext", 3), ("rm", 3), ("rep", 2), ("lock", 1), ("pm", 1), ("d32", 1)))
+                               (("two", 1), ("op", 8), ("mem", 1), ("ext", 3), ("rm", 3), ("rep", 2), ("lock", 1), ("pm", 1), ("vm", 1), ("d32", 1)))
                 assert bits not in seen, name
                 seen.add(bits)
-                f.write("            21'b%s: entry = 12'h%03x;  // %s\n" % (bits, self.labels[name], name))
+                f.write("            22'b%s: entry = 12'h%03x;  // %s\n" % (bits, self.labels[name], name))
             f.write("            default: entry = 12'h%03x;  // invalid\n        endcase\nendmodule\n" % self.labels["invalid"])
         return len(words)

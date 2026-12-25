@@ -12,6 +12,9 @@ from asm import *
 
 GP, SS_, NP, TS_ = 0x6D, 0x6C, 0x6B, 0x6A       # vectors; bit 5 error code, bit 6 it is T15
 WIDE, TRAP = 23, 20                             # bits of T14: the gate has 32 bits, is a trap gate
+# Bits of T14 in a task switch; WIDE is the size of the new task state segment
+TBIT, BACK, NEST, ABORT = 25, 26, 27, 22        # its bit T; IRET; CALL or an event, with a link back; exception 8
+VIF, VIP, VM = 0x80000, 0x100000, 0x20000
 # T14 in an interrupt: error code, 16 there is none, 17 RF is not set, 18 contributory, 19 page fault, 31 INT
 SOFT = 0x80030000
 
@@ -20,7 +23,7 @@ def const(value):
     return ("i", value)
 
 
-def build(r, port):
+def build(r, port, set_flags):
     count = [0]
 
     def new(name):
@@ -102,6 +105,7 @@ def build(r, port):
 
     r.label("data_desc")                                            # for DS, ES, FS, GS; null gives zeros
     r.and_(T15, T8, const(-4), 4)
+    r.label("data_check")
     r.k(T9, 0)
     r.k(T10, 0)
     r.reg(CHKS, T5, T0, T8, 4, st=E)
@@ -122,6 +126,12 @@ def build(r, port):
     r.label("data_null")
     r.k(T11, 1)                                                     # nothing to mark
     r.ret()
+
+    r.label("data_ts")                                              # the same from a task state segment: exception 10
+    r.k(T9, -65536)
+    r.and_(T15, T8, const(-4), 4)
+    r.or_(T15, T15, T9, 4)
+    r.jmp("data_check")
 
     r.label("stack_ts")                                             # a stack from the task state segment
     r.k(T12, -65536)
@@ -194,12 +204,20 @@ def build(r, port):
     r.movcc(ZERO, T4, T4, T5, 4)
     r.ret()
 
-    r.label("iopl")                                                 # may this level change IF, use ports?
+    r.label("iopl")                                                 # may this level change IF? T8 = 1: only VIF
     r.rdsr(T8, EFL)
     r.reg(SRL, T8, T8, const(12), 4)
     r.and_(T8, T8, const(3), 4)
     r.rdsr(T9, CPL)
-    below(T8, T9, "gp")
+    r.sub(T0, T8, T9, 4, E)
+    r.k(T8, 0)
+    r.br(CARRY, "iopl_virtual")
+    r.ret()
+    r.label("iopl_virtual")                                         # CR4.PVI, at level 3
+    other(T9, const(3), "gp")
+    r.rdsr(T8, CR4)
+    zero(T8, 2, "gp")
+    r.k(T8, 1)
     r.ret()
 
     r.label("image")                                                # the image T14 of EFLAGS; T5: what always counts
@@ -275,6 +293,281 @@ def build(r, port):
         r.zext(T8, T8, 1)
         load(n, lambda: r.mov(RG, T3))
 
+    # ---- Task switches ---------------------------------------------------------------------------
+    def level_code():
+        """Mark T15 = T8 as a selector whose errors are exception 10."""
+        r.k(T5, -65536)
+        r.and_(T15, T8, const(-4), 4)
+        r.or_(T15, T15, T5, 4)
+
+    def saved_flags():
+        """The image to T11"""
+        r.reg(SRL, T5, T14, const(17), 4)
+        r.and_(T5, T5, const(1), 4)
+        r.xor(T5, T5, const(1), 4)
+        r.reg(SLL, T5, T5, const(16), 4)                            # RF
+        r.reg(RDFLGS, T12, sz=4)
+        r.rdsr(T11, EFL)
+        r.or_(T11, T11, T12, 4)
+        r.or_(T11, T11, T5, 4)
+
+    def indexed(reg, number):
+        r.k(T5, number)
+        r.wrsr(IDX, T5)
+        r.rdsr(reg, DATA)
+
+    def tasks():
+        """T14 says what kind of switch it is. T7: EIP for the old task state segment"""
+        r.label("task_gate")                                        # T9: the first half of the gate
+        r.reg(SRL, T8, T9, const(16), 4)
+        r.and_(T15, T8, const(-4), 4)
+        nonzero(T8, 4, "gp_sel")
+        r.call("desc")
+        r.and_(T12, T11, const(0x17), 4)
+        other(T12, const(1), "gp_sel")                              # 1 or 9: available
+        r.jmp("task_present")
+        r.label("task_direct")                                      # T8 to T11 are read, T15 is set
+        nonzero(T8, 4, "gp_sel")
+        r.reg(CHKS, T5, T0, T8, 4)
+        r.jmp("task_present")
+        r.label("task_back")                                        # IRET with NT: the link
+        r.li(T5, SOFT | 1 << BACK)
+        r.mov(T14, T5, 4)
+        r.k(T8, 0)
+        r.rdsr(T15, TSS)
+        r.and_(T15, T15, const(-4), 4)
+        r.ld(T8, TSS, T0, 0, sz=2)
+        level_code()
+        nonzero(T8, 4, "gp_sel")
+        r.reg(CHKS, T5, T0, T8, 4, st=E)
+        r.br(ZERO, "gp_sel")
+        read_descriptor()
+        r.and_(T12, T11, const(0x17), 4)
+        other(T12, const(3), "gp_sel")                              # busy
+        r.label("task_present")
+        zero(T11, -128, "np_sel")
+        r.mov(T6, T8, 4)
+        r.mov(T1, T9, 4)
+        r.mov(T2, T10, 4)
+        segment(HS)
+        r.mov(T9, T5, 4)                                            # where its descriptor is
+        level_code()
+        r.and_(T5, T11, const(8), 4)
+        r.reg(SLL, T5, T5, const(WIDE - 3), 4)
+        r.or_(T14, T14, T5, 4)
+        indexed(T12, 0x36)
+        r.k(T3, 0x67)
+        r.k(T4, 0x2B)
+        r.and_(T0, T11, const(8), 4, E)
+        r.movcc(ZERO, T3, T3, T4, 4)
+        below(T12, T3, "gp_sel")
+        # Whatever can fault in the old task does it before anything changes
+        r.ld(T8, HS, T0, 0, sz=1)
+        r.ld(T8, HS, T3, 0, sz=1)
+        r.rdsr(T8, TSS)
+        level_code()                                                # the old one too small: exception 10 with its selector
+        r.and_(T4, T8, const(-8), 4)
+        bit(T14, NEST, "task_new_link")
+        r.cda(TS, T4, 5, sz=1)
+        r.jmp("task_check_new")
+        r.label("task_new_link")
+        r.cda(HS, T0, 0, sz=2)
+        r.label("task_check_new")
+        bit(T14, BACK, "task_check_old")
+        r.mov(T5, T9, 4)
+        r.cda(TS, T5, 5, sz=1)
+        r.label("task_check_old")
+        indexed(T13, 0x57)
+        nonzero(T13, 8, "task_check4")
+        r.cda(TSS, T0, 0x0E, sz=2)
+        r.cda(TSS, T0, 0x28, sz=2)
+        r.jmp("task_save")
+        r.label("task_check4")
+        r.cda(TSS, T0, 0x20, sz=4)
+        r.cda(TSS, T0, 0x5C, sz=2)
+        r.label("task_save")
+        # ---- Nothing faults from here to the new task ----
+        saved_flags()
+        bit(T14, BACK, "task_flags", on=False)
+        r.k(T5, ~0x4000)
+        r.and_(T11, T11, T5, 4)
+        r.label("task_flags")
+        nonzero(T13, 8, "task_save4")
+        for d, at, segs, count in ((2, 0x0E, 0x22, 4), (4, 0x20, 0x48, 6)):
+            r.label("task_save%d" % d)
+            r.st(T7, TSS, T0, at, sz=d, risk=True)
+            r.st(T11, TSS, T0, at + d, sz=d, risk=True)
+            for i in range(8):
+                r.st(i, TSS, T0, at + (2 + i) * d, sz=d, risk=True)
+            for i in range(count):
+                r.rdsr(T12, i)
+                r.st(T12, TSS, T0, segs + i * d, sz=2, risk=True)
+            r.jmp("task_saved")
+        r.label("task_saved")
+        bit(T14, NEST, "task_link")
+        r.ldstl(T8, TS, T4, 5, sz=1)                                # the old one is no longer busy
+        r.and_(T8, T8, const(-3), 1)
+        r.st(T8, TS, T4, 5, sz=1)
+        r.jmp("task_busy")
+        r.label("task_link")
+        r.rdsr(T8, TSS)
+        r.st(T8, HS, T0, 0, sz=2)
+        r.label("task_busy")
+        bit(T14, BACK, "task_load")
+        r.mov(T5, T9, 4)
+        r.ldstl(T8, TS, T5, 5, sz=1)
+        r.or_(T8, T8, const(2), 1)
+        r.st(T8, TS, T5, 5, sz=1)
+        r.label("task_load")
+        r.k(T5, 0x200)
+        r.or_(T2, T2, T5, 4)
+        bit(T14, WIDE, "task_load4")
+        for d, at, segs, count in ((2, 0x0E, 0x22, 4), (4, 0x20, 0x48, 6)):
+            r.label("task_load%d" % d)
+            r.k(T7, 0)
+            r.k(T12, 0)
+            r.k(T13, 0)
+            r.ld(T7, HS, T0, at, sz=d)
+            r.ld(T12, HS, T0, at + d, sz=d)
+            r.ld(T13, HS, T0, segs + count * d, sz=2)               # LDT
+            if d == 4:
+                r.ld(T3, HS, T0, 0x1C, sz=4)
+                r.k(T8, 0)
+                r.ld(T8, HS, T0, 0x64, sz=1)
+                r.and_(T8, T8, const(1), 4)
+                r.reg(SLL, T8, T8, const(TBIT), 4)
+                r.or_(T14, T14, T8, 4)
+            for i in range(8):
+                if d == 2:                                          # ASSUMPTION: the upper halves are FFFFh
+                    r.k(i, -65536)
+                r.ld(i, HS, T0, at + (2 + i) * d, sz=d, risk=True)
+            for i in range(6):
+                r.k(T8, 0)
+                if i < count:
+                    r.ld(T8, HS, T0, segs + i * d, sz=2)
+                r.wrsr(i, T8)
+                r.reg(WRDH, T0, T0, T0, 4, ext=i)                   # not valid until it is checked
+            r.jmp("task_loaded")
+        r.label("task_loaded")
+        r.wrsr(TSS, T6)
+        segment(TSS, T1, T2)
+        r.wrsr(TS, T13)
+        r.reg(WRDH, T0, T0, T0, 4, ext=TS)
+        r.rdsr(T8, CR0)
+        r.or_(T8, T8, const(8), 4)
+        r.wrsr(CR0, T8)
+        r.reg(SRL, T5, T8, const(31), 4)
+        r.reg(SRL, T9, T14, const(WIDE), 4)
+        r.and_(T5, T5, T9, 4)
+        zero(T5, 1, "task_cr3")                                     # only with paging, and not from 16-bit ones
+        r.wrsr(SYNC, T0)
+        r.wrsr(CR3, T3)
+        r.label("task_cr3")
+        r.handler("task_fault", alternate=True)
+        indexed(T8, 7)
+        r.li(T5, ~0x155)
+        r.and_(T8, T8, T5, 4)
+        r.wrsr(DATA, T8)                                            # local breakpoints
+        bit(T14, BACK, "task_nt")                                   # NT: 1 with a link, 0 by JMP, as it is by IRET
+        r.k(T5, 0x4000)
+        r.or_(T12, T12, T5, 4)
+        bit(T14, NEST, "task_nt")
+        r.k(T5, ~0x4000)
+        r.and_(T12, T12, T5, 4)
+        r.label("task_nt")
+        r.wrflg(T12, ALL)
+        r.wrsr(EFL, T12)
+        bit(T12, 17, "task_v86")
+        r.rdsr(T8, CS)
+        r.and_(T8, T8, const(3), 4)
+        r.wrsr(CPL, T8)
+        r.jmp("task_ldt")
+        r.label("task_v86")
+        r.k(T8, 3)
+        r.wrsr(CPL, T8)
+        for i in range(6):
+            r.rdsr(T8, i)
+            r.reg(WRDR, T0, T0, T8, 2, ext=i)
+        r.label("task_ldt")
+        r.mov(T8, T13, 4)
+        level_code()
+        nonzero(T8, 4, "gp_sel")
+        r.reg(CHKS, T5, T0, T8, 4, st=E)
+        r.br(ZERO, "task_ldt_done")
+        read_descriptor()
+        zero(T11, -128, "gp_sel")                                   # exception 10 also if it is not present
+        r.and_(T11, T11, const(0x1F), 4)
+        other(T11, const(2), "gp_sel")
+        segment(TS)
+        r.label("task_ldt_done")
+        r.rdsr(T5, EFL)
+        r.reg(SRL, T5, T5, const(17), 4)
+        nonzero(T5, 1, "task_ip")
+        r.rdsr(T8, CS)
+        level_code()
+        r.reg(CHKS, T5, T0, T8, 4, st=E)
+        r.br(ZERO, "gp_sel")
+        read_descriptor()
+        is_code()
+        r.rdsr(T13, CPL)
+        nonzero(T11, 4, "task_conforming")
+        other(T12, T13, "gp_sel")
+        r.label("task_conforming")
+        below(T13, T12, "gp_sel")
+        zero(T11, -128, "np_sel")
+        accessed()
+        segment(CS)
+        r.rdsr(T8, SS)
+        r.call("stack_ts")
+        accessed()
+        segment(SS)
+        for n in (ES, DS, FS, GS):
+            r.rdsr(T8, n)
+            r.call("data_ts")
+            accessed()
+            segment(n)
+        r.label("task_ip")
+        r.cia(T7, 4)
+        bit(T14, 16, "task_trap")
+        indexed(T10, 0x42)                                          # an error code goes to the new stack
+        r.reg(SLL, T10, T10, const(22), 4)
+        r.mov(T4, SP, 4)
+        r.call("stack_top")
+        r.zext(T12, T14, 1)
+        bit(T14, WIDE, "task_code4")
+        for d in (2, 4):
+            r.label("task_code%d" % d)
+            r.st(T12, SS, T4, -d, sz=d, asz=4)
+            r.sub(T4, T4, const(d), 4)
+            r.jmp("task_code")
+        r.label("task_code")
+        r.call("stack_new")
+        r.mov(SP, T4, 4)
+        r.label("task_trap")
+        bit(T14, TBIT, "task_debug")
+        r.wrip(T7, 4)
+        r.end()
+        r.label("task_debug")                                       # exception 1 before the first instruction
+        indexed(T8, 6)
+        r.li(T5, 0x8000)
+        r.or_(T8, T8, T5, 4)
+        r.wrsr(DATA, T8)
+        r.li(T5, 0x30000)
+        r.mov(T14, T5, 4)
+        r.k(T3, 1)
+        r.jmp("interrupt_pm")
+
+        r.label("task_fault")                                       # in the new task, whose EIP stays in T7
+        r.handler("task_double", alternate=True)
+        r.rdsr(T3, FID)
+        bit(T14, ABORT, "shutdown")
+        bit(T14, 31, "double_pm", on=False)
+        r.jmp("fault_pm")
+        r.label("task_double")
+        r.handler("task_double", alternate=True)
+        r.rdsr(T3, FID)
+        r.jmp("double_pm")
+
     # ---- JMP and CALL ----------------------------------------------------------------------------
     for op, ext, to in ((0xEA, 5, "jump_pm"), (0x9A, 3, "call_pm")):
         r.routine(op, pm=1)
@@ -288,6 +581,10 @@ def build(r, port):
         r.zext(T8, T8, 1)
         r.jmp(to)
 
+    def task_kind(nest):
+        r.li(T5, SOFT | nest << NEST)
+        r.mov(T14, T5, 4)
+
     def gate(kind):
         """A system descriptor instead of code: leaves the target of a call gate in T3 and T8."""
         r.label(kind + "_system")
@@ -300,10 +597,11 @@ def build(r, port):
         r.and_(T5, T11, const(0x1F), 4)
         other(T5, const(5), "gp_sel")
         zero(T11, -128, "np_sel")
-        r.jmp("task")
+        task_kind(kind == "call")
+        r.jmp("task_gate")
         r.label(kind + "_task")
-        zero(T11, -128, "np_sel")
-        r.jmp("task")
+        task_kind(kind == "call")
+        r.jmp("task_direct")
         r.label(kind + "_gate")
         zero(T11, -128, "np_sel")
         gate_target()
@@ -430,9 +728,14 @@ def build(r, port):
         words = 3 if iret else 2
 
         def flags():
-            r.li(T5, 0x254500)
             if iret == 1:
-                r.zext(T5, T5, 1)
+                r.k(T5, 0x4500)
+            else:
+                r.li(T5, 0x254500)
+                r.rdsr(T11, CPL)                                    # level 0 loads VIF and VIP as well
+                r.li(T7, 0x254500 | VIF | VIP)
+                r.and_(T0, T11, const(3), 4, E)
+                r.movcc(ZERO, T5, T5, T7, 4)
             r.call("image")
 
         def drop(reg):
@@ -507,7 +810,7 @@ def build(r, port):
         d = 4 if wide else 2
         r.rdsr(T8, EFL)
         r.reg(SRL, T8, T8, const(14), 4)
-        nonzero(T8, 1, "task")                                      # NT
+        nonzero(T8, 1, "task_back")                                 # NT
         r.k(T3, 0)
         r.k(T8, 0)
         r.k(T14, 0)
@@ -521,9 +824,22 @@ def build(r, port):
             r.sub(T0, T13, T11, 4, E)                               # VM set, and level 0
             r.br(CARRY, "to_v86")
         back("iret%d" % d, 1 + wide)
-    r.label("to_v86")                                               # step 5c
-    r.label("task")
-    r.jmp("shutdown")
+    r.label("to_v86")                                               # T3 EIP, T8 CS, T14 the flags; all of them count
+    r.reg(SRL, T5, T3, const(16), 4)
+    nonzero(T5, -1, "gp")
+    for i, n in enumerate((T4, T9, T10, T11, T12, T13)):            # ESP, SS, ES, DS, FS, GS
+        r.ld(n, SS, SP, 12 + 4 * i, sz=4)
+    r.wrflg(T14, ALL)
+    r.wrsr(EFL, T14)
+    r.k(T5, 3)
+    r.wrsr(CPL, T5)
+    for n, t in ((ES, T10), (CS, T8), (SS, T9), (DS, T11), (FS, T12), (GS, T13)):
+        r.reg(WRDR, T0, T0, t, 2, ext=n)
+    r.mov(SP, T4, 4)
+    r.wrip(T3, 4)
+    r.end()
+
+    tasks()
 
     # ---- Interrupts and exceptions ---------------------------------------------------------------
     r.label("event")                                                # T3: what SR_FID says. Gives T3 the vector, and T14
@@ -585,7 +901,8 @@ def build(r, port):
     r.jmp("interrupt_pm")
     r.label("double_fault")
     r.handler("shutdown", alternate=True)
-    r.k(T14, 0)
+    r.li(T5, 1 << ABORT)
+    r.mov(T14, T5, 4)
     r.k(T3, 8)
 
     r.label("interrupt_pm")                                         # vector T3, T7: EIP to save
@@ -610,7 +927,9 @@ def build(r, port):
     r.and_(T12, T11, const(0x1F), 4)
     other(T12, const(5), "gp_sel")
     zero(T11, -128, "np_sel")
-    r.jmp("task")
+    r.li(T5, 1 << NEST)
+    r.or_(T14, T14, T5, 4)
+    r.jmp("task_gate")
     r.label("event_gate_ok")
     zero(T11, -128, "np_sel")
     gate_target()
@@ -625,19 +944,16 @@ def build(r, port):
     r.reg(SRL, T12, T10, const(13), 4)
     r.and_(T12, T12, const(3), 4)
     keep_code()
+    r.rdsr(T5, EFL)
+    r.reg(SRL, T5, T5, const(17), 4)
+    zero(T5, 1, "event_level")                                      # from V86 mode only to level 0
+    nonzero(T11, 4, "gp_sel")
+    nonzero(T12, 3, "gp_sel")
+    r.jmp("event_inner")
+    r.label("event_level")
     nonzero(T11, 4, "event_same")
     equal(T12, T13, "event_same")
-
-    def saved_flags():
-        """The image to T11"""
-        r.reg(SRL, T5, T14, const(17), 4)
-        r.and_(T5, T5, const(1), 4)
-        r.xor(T5, T5, const(1), 4)
-        r.reg(SLL, T5, T5, const(16), 4)                            # RF
-        r.reg(RDFLGS, T12, sz=4)
-        r.rdsr(T11, EFL)
-        r.or_(T11, T11, T12, 4)
-        r.or_(T11, T11, T5, 4)
+    r.label("event_inner")
 
     def handler_flags():
         r.rdsr(T11, EFL)
@@ -656,6 +972,13 @@ def build(r, port):
     bit(T14, WIDE, "event_inner4")
     for d in (2, 4):
         r.label("event_inner%d" % d)
+        r.reg(SRL, T5, T11, const(17), 4)
+        zero(T5, 1, "event_frame%d" % d)
+        for i, n in enumerate((GS, FS, DS, ES)):
+            r.rdsr(T12, n)
+            r.st(T12, HS, T4, -d * (i + 1), sz=d, asz=4)
+        r.sub(T4, T4, const(4 * d), 4)
+        r.label("event_frame%d" % d)
         r.rdsr(T12, SS)
         r.st(T12, HS, T4, -d, sz=d, asz=4)
         r.st(SP, HS, T4, -2 * d, sz=d, asz=4)
@@ -670,8 +993,13 @@ def build(r, port):
         r.sub(T4, T4, const(d), 4)
         r.jmp("event_entered")
     r.label("event_entered")
+    r.rdsr(T15, EFL)
     handler_flags()
     new_stack()
+    bit(T15, 17, "enter", on=False)
+    for n in (ES, DS, FS, GS):                                      # they hold segments of V86 mode
+        r.wrsr(n, T0)
+        r.reg(WRDH, T0, T0, T0, 4, ext=n)
     r.jmp("enter")
     r.label("event_same")
     check_ip()
@@ -698,6 +1026,7 @@ def build(r, port):
     for op, on in ((0xFA, 0), (0xFB, 1)):
         r.routine(op, pm=1)
         r.call("iopl")
+        nonzero(T8, 1, "virtual_%s" % ("sti" if on else "cli"))
         r.jmp("sti" if on else "cli")
     r.entry("pushf", 0x9C, pm=1)
     for wide in (0, 1):
@@ -711,6 +1040,172 @@ def build(r, port):
         r.call("image")
         r.wrsr(EFL, T12)
         r.end()
+
+    # ---- V86 mode, with virtual interrupts (CR4.VME) if IOPL is below 3 --------------------------
+    def virtual(allowed, wide=False):
+        """IOPL 3: go to `allowed`. Else exception 13, or go on with VME; T8: the system flags"""
+        r.rdsr(T8, EFL)
+        r.reg(SRL, T9, T8, const(12), 4)
+        r.and_(T9, T9, const(3), 4)
+        if wide:
+            other(T9, const(3), "gp")
+            r.jmp(allowed)
+        else:
+            equal(T9, const(3), allowed)
+            r.rdsr(T9, CR4)
+            zero(T9, 1, "gp")
+
+    def new_virtual(new):
+        """VIF, NT, DF and TF = 0 from an image of 16 bits; none with TF, or with IF while VIP is on"""
+        bit(new, 8, "gp")
+        r.rdsr(T9, EFL)
+        r.reg(SRL, T5, T9, const(20 - 9), 4)
+        r.and_(T5, T5, new, 4)
+        r.reg(SRL, T5, T5, const(9), 4)
+        nonzero(T5, 1, "gp")
+        r.li(T5, ~(VIF | 0x4500))
+        r.and_(T9, T9, T5, 4)
+        r.k(T5, 0x4400)
+        r.and_(T5, T5, new, 4)
+        r.or_(T9, T9, T5, 4)
+        r.k(T5, 0x200)
+        r.and_(T5, T5, new, 4)
+        r.reg(SLL, T5, T5, const(10), 4)
+        r.or_(T9, T9, T5, 4)
+
+    for op, name in ((0xFA, "cli"), (0xFB, "sti")):
+        r.routine(op, vm=1)
+        virtual(name)
+        r.label("virtual_" + name)
+        r.rdsr(T8, EFL)
+        if name == "sti":
+            bit(T8, 20, "gp")
+            r.li(T5, VIF)
+            r.or_(T8, T8, T5, 4)
+        else:
+            r.li(T5, ~VIF)
+            r.and_(T8, T8, T5, 4)
+        r.wrsr(EFL, T8)
+        r.end()
+    r.routine(0x9C, vm=1, d32=1)
+    virtual("pushf", True)
+    r.routine(0x9C, vm=1, d32=0)
+    virtual("pushf")
+    r.label("virtual_flags")                                        # IOPL 3, and VIF in the place of IF
+    r.reg(RDFLGS, T9, sz=4)
+    r.or_(T9, T9, T8, 4)
+    r.k(T5, ~0x200)
+    r.and_(T9, T9, T5, 4)
+    r.reg(SRL, T8, T8, const(10), 4)
+    r.k(T5, 0x200)
+    r.and_(T8, T8, T5, 4)
+    r.or_(T9, T9, T8, 4)
+    r.k(T5, 0x3000)
+    r.or_(T9, T9, T5, 4)
+    r.k(T5, -2, 4)
+    r.stupd(T9, SS, SP, 0, T5, sz=2)
+    r.end()
+    for wide in (0, 1):
+        r.routine(0x9D, vm=1, d32=wide)                             # POPF
+        virtual("popf_v86%d" % wide, wide)
+        if not wide:
+            r.ld(T8, SS, SP, sz=2)
+            new_virtual(T8)
+            r.add(SP, SP, const(2), S)
+            r.wrflg(T8, ALL)
+            r.wrsr(EFL, T9)
+            r.end()
+        r.label("popf_v86%d" % wide)
+        r.ld(T8, SS, SP)
+        pop()
+        set_flags(T8, 0x244700 if wide else 0x4700)
+        r.end()
+    for wide in (0, 1):
+        d = 4 if wide else 2
+        r.routine(0xCF, vm=1, d32=wide)                             # IRET
+        virtual("iret_v86%d" % wide, wide)
+        for part in ("virtual", "real")[wide:]:
+            if part == "real":
+                r.label("iret_v86%d" % wide)
+            r.k(T3, 0)
+            r.ld(T3, SS, SP, sz=d)
+            r.ld(T8, SS, SP, d, sz=2)
+            r.ld(T11, SS, SP, 2 * d, sz=d)
+            r.cia(T3, 4)
+            if part == "real":
+                r.mov(T12, T3, 4)
+                set_flags(T11, 0x254700 if wide else 0x4700)
+                r.mov(T3, T12, 4)
+            else:
+                new_virtual(T11)
+                r.wrflg(T11, ALL)
+                r.wrsr(EFL, T9)
+            r.add(SP, SP, const(3 * d), S)
+            r.reg(WRDR, T0, T0, T8, 2, ext=CS)
+            r.wrip(T3, 4)
+            r.end()
+    r.routine(0xCD, vm=1)                                           # INT n
+    r.zext(T3, T2, 0)
+    r.rdsr(T8, CR4)
+    zero(T8, 1, "int_monitor")
+    # A map before that of the ports has a bit for each vector: 0 is the 8086 way
+    indexed(T9, 0x57)
+    r.and_(T9, T9, const(13), 4)
+    other(T9, const(9), "gp")
+    indexed(T10, 0x37)
+    r.k(T9, 0x67)
+    below(T10, T9, "gp")
+    r.k(T8, 0)
+    r.ld(T8, TSS, T0, 0x66, sz=2)
+    r.reg(SRL, T5, T3, const(3), 4)
+    r.add(T8, T8, T5, 4)
+    r.sub(T8, T8, const(32), 4)
+    below(T10, T8, "gp")
+    r.k(T9, 0)
+    r.mov(T5, T8, 4)
+    r.ld(T9, TSS, T5, 0, sz=1)
+    r.and_(T8, T3, const(7), 4)
+    r.reg(SRL, T9, T9, T8, 4)
+    zero(T9, 1, "int_8086")
+    r.label("int_monitor")
+    r.rdsr(T8, EFL)
+    r.reg(SRL, T8, T8, const(12), 4)
+    r.and_(T8, T8, const(3), 4)
+    other(T8, const(3), "gp")
+    r.jmp("interrupt")
+    r.label("int_8086")
+    r.reg(SLL, T3, T3, const(2), 4)
+    r.ld(T6, LS, T3, 0, sz=4)
+    r.rdsr(T8, EFL)
+    r.reg(RDFLGS, T9, sz=4)
+    r.or_(T9, T9, T8, 4)
+    r.reg(SRL, T10, T8, const(12), 4)
+    r.and_(T10, T10, const(3), 4)
+    r.li(T4, ~0x10300)                                              # what changes: TF, RF, and IF or VIF
+    equal(T10, const(3), "int_8086_push")
+    r.li(T4, ~(0x10100 | VIF))
+    r.k(T5, ~0x200)
+    r.and_(T9, T9, T5, 4)
+    r.reg(SRL, T10, T8, const(10), 4)
+    r.k(T5, 0x200)
+    r.and_(T10, T10, T5, 4)
+    r.or_(T9, T9, T10, 4)
+    r.k(T5, 0x3000)
+    r.or_(T9, T9, T5, 4)
+    r.label("int_8086_push")
+    r.zext(T3, T6, 1)
+    r.reg(SRL, T13, T6, const(16), 4)
+    r.cia(T3, 4)
+    r.rdsr(T10, CS)
+    r.st(T9, SS, SP, -2, sz=2)
+    r.st(T10, SS, SP, -4, sz=2)
+    r.st(T7, SS, SP, -6, sz=2)
+    r.and_(T8, T8, T4, 4)
+    r.add(SP, SP, const(-6), S)
+    r.wrsr(EFL, T8)
+    r.reg(WRDR, T0, T0, T13, 2, ext=CS)
+    r.wrip(T3, 4)
+    r.end()
 
     r.label("port_map")                                             # port T3 & FFFFh, T12: a bit for each byte
     r.rdsr(T8, EFL)
@@ -745,7 +1240,7 @@ def build(r, port):
     r.br(ZERO ^ 1, "gp")
     r.ret()
 
-    def allowed(imm, sz):
+    def allowed(imm, sz, check="port_map"):
         port(imm)
         if sz == 1:
             r.k(T12, 1)
@@ -754,7 +1249,7 @@ def build(r, port):
             r.k(T12, 1)
             r.reg(SLL, T12, T12, T5, 4)
             r.sub(T12, T12, const(1), 4)
-        r.call("port_map")
+        r.call(check)
 
     for i in (0, 1):
         for w in (0, 1):
@@ -763,10 +1258,16 @@ def build(r, port):
                 r.routine(op, pm=1)
                 allowed(not i, D if w else 1)
                 r.jmp("%02x_pm0" % op)
+                r.routine(op, vm=1)
+                allowed(not i, D if w else 1, "port_look")
+                r.jmp("%02x_pm0" % op)
     for op in (0x6C, 0x6D, 0x6E, 0x6F):
         for rep in (0, 1, 2):
             r.routine(op, rep=rep, pm=1)
             allowed(False, D if op & 1 else 1)
+            r.jmp("%02x_rep%d_pm0" % (op, rep))
+            r.routine(op, rep=rep, vm=1)
+            allowed(False, D if op & 1 else 1, "port_look")         # IOPL does not count in V86 mode
             r.jmp("%02x_rep%d_pm0" % (op, rep))
 
     # ---- Descriptor instructions -----------------------------------------------------------------

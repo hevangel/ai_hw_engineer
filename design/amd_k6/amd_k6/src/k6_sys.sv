@@ -21,7 +21,7 @@ module k6_sys
     // State
     output seg_t [15:0]      seg,
     output logic             pg, wp, cd, nw, pse, ci, user, ac,
-    output logic             pm,                // protected mode, not V86 mode
+    output logic             pm, vm,            // protected mode without V86 mode; V86 mode
     output logic [31:0]      cr3,
     output logic [7:0]       whcr,
     output logic             df,
@@ -60,6 +60,7 @@ module k6_sys
     assign user = cpl == 2'd3;
     assign ac   = user && cr0[18] && efl[18];
     assign pm   = cr0[0] && !efl[17];
+    assign vm   = cr0[0] && efl[17];
     assign df   = efl[10];
 
     // ---- Indexed: 0 to 7 debug registers; 2xh base, 3xh limit, 4xh attributes, 5xh access byte of a segment; 10h WHCR, 11h TR12 ----
@@ -159,12 +160,16 @@ module k6_sys
             endcase
             default: ;
         endcase
-        // Real mode: base and selector. ASSUMPTION: CS becomes writable, the limits stay
+        // Real mode: base and selector. ASSUMPTION: CS becomes writable, the limits stay. V86 mode: always 64 Kbytes
         if (we && typ == R_WRDR) begin
             sel[num[3:0]]         <= wdata[15:0];
             d[num[2:0]].base      <= {12'd0, wdata[15:0], 4'd0};
             {d[num[2:0]].v, d[num[2:0]].r, d[num[2:0]].w, d[num[2:0]].down} <= 4'b1110;
             acc[num[3:0]]         <= {1'b1, cpl, 5'b10011};
+            if (efl[17]) begin
+                d[num[2:0]].limit <= 32'h0000_ffff;
+                d[num[2:0]].big   <= 1'b0;
+            end
         end
         // Low half of a descriptor, then the high half with the type
         if (we && typ == R_WRDL) begin
