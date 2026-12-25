@@ -12,6 +12,7 @@ module k6_sys
     input  logic             we,
     input  logic [5:0]       typ,
     input  logic [31:0]      wdata,
+    input  logic             retired,           // an x86 instruction is complete
     // A fault: the handler finds its kind in SR_FID
     input  logic             exc_v,
     input  logic [31:0]      exc_pc, exc_info,
@@ -33,6 +34,7 @@ module k6_sys
     logic [8:0][15:0] sel;
     seg_t [7:0]       d;                        // ES to GS, HS, TSS
     seg_t             ldt;
+    logic        rf_new;                        // the instruction that loaded RF is not complete
     logic [31:0] cr0, cr2, cr4, efl, fpc, faddr, gdtb, idtb, idx;
     logic [16:0] fid;
     logic [8:0][7:0] acc;                       // access bytes of the segments; 8: LDT
@@ -112,6 +114,11 @@ module k6_sys
         if (num == SR_TSCL) tsc_hi <= tsc[63:32];
         tlb_flush <= 1'b0;
         if (f_done) f_req <= 1'b0;
+        // RF holds during the instruction after the one that loads it (IRETD, a task switch)
+        if (retired) begin
+            rf_new <= 1'b0;
+            if (!rf_new) efl[16] <= 1'b0;
+        end
         if (we && typ[5:1] == R_WRSR[5:1]) unique case (num) inside
             [5'd0:5'd8]: sel[num[3:0]] <= wdata[15:0];
             SR_GDTB: gdtb <= wdata;
@@ -122,7 +129,10 @@ module k6_sys
                 cr0       <= {wdata[31:29], 10'd0, wdata[18], 1'b0, wdata[16], 10'd0, wdata[5], 1'b1, wdata[3:0]};
                 tlb_flush <= wdata[31] != cr0[31] || wdata[0] != cr0[0];
             end
-            SR_EFL: efl <= wdata & EFL_BITS;
+            SR_EFL: begin
+                efl    <= wdata & EFL_BITS;
+                rf_new <= wdata[16];
+            end
             SR_CR2: cr2 <= wdata;
             SR_CR3: begin
                 cr3       <= wdata;
@@ -228,6 +238,7 @@ module k6_sys
             ldt    <= {32'd0, 32'hffff, 5'b11100};
             cr0    <= 32'h6000_0010;
             {cr2, cr3, cr4, efl} <= '0;
+            rf_new <= 1'b0;
             {gdtb, idtb} <= '0;
             {gdtl, idtl} <= '1;
             cpl    <= 2'd0;

@@ -173,6 +173,7 @@ module k6_core
         .st_go, .st_adv, .dec_smc, .st_addr(st_a[16:2]), .dec_ipc(ipc), .exc_code, .flags);
 
     k6_sys sys (.clk, .rst_n, .num(sr_num), .rdata(sr_rdata), .we(sr_we), .typ(sr_typ), .wdata(sr_wdata), .exc_v, .exc_pc,
+        .retired(commit && commit_n != 2'd0),
         .exc_info, .exc_code, .fetch_a(fault_a), .fetch_code(fault_code), .seg, .pg, .wp, .cd, .nw, .pse, .ci, .user, .ac,
         .pm, .vm, .cr3, .whcr, .df, .tlb_flush, .f_req, .f_wb, .f_done);
 

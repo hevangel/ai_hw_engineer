@@ -308,8 +308,12 @@ def build(r, port, set_flags):
         r.reg(SLL, T5, T5, const(16), 4)                            # RF
         r.reg(RDFLGS, T12, sz=4)
         r.rdsr(T11, EFL)
+        r.or_(T12, T12, T5, 4)
+        r.reg(SRL, T5, T14, const(31), 4)                           # INT and the like are complete: no RF from before
+        r.reg(SLL, T5, T5, const(16), 4)
+        r.xor(T5, T5, const(-1), 4)
+        r.and_(T11, T11, T5, 4)
         r.or_(T11, T11, T12, 4)
-        r.or_(T11, T11, T5, 4)
 
     def indexed(reg, number):
         r.k(T5, number)

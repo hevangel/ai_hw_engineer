@@ -47,6 +47,8 @@ def gate(sel, offset, access, count=0):
 
 
 class Program:
+    strict = False                              # handlers at level 0 only
+
     def __init__(self, seed):
         self.r = r = random.Random(seed)
         self.m = bytearray(SIZE)
@@ -75,8 +77,12 @@ class Program:
         self.big = r.random() < 0.8
         self.iopl = r.choice([0, 0, 1, 2, 3])
         self.paging = r.random() < 0.6
-        self.out = bytearray()
+        self.out, self.extends = bytearray(), []
+        self.first = self.level, self.big
         self.build()
+
+    def blind(self, lines):
+        return False
 
     # ---- Tables ----
     def add(self, d, rpl=0):
@@ -113,7 +119,7 @@ class Program:
         if r.random() < 0.06:
             access ^= 1 << r.randrange(8)
         if access & 0x1F == 5 or (access & 0x17 == 1 and not to_idt):
-            access ^= 0x80                      # tasks are not for this test
+            access ^= 0x80                      # tasks are for test_tasks.py
         count = 0 if to_idt else r.choice([0, 1, 2, r.randrange(32)])
         self.arrive = n, 0 if sel & ~3 == self.code[n, 0] & ~3 else 1
         if not access & 8:
@@ -244,7 +250,7 @@ class Program:
         sel = self.selector(sel)
         drop = 0 if iret else r.choice([0, 0, 0, 4, 8, 0x7FF0])         # QEMU takes the count as signed
         slot = 1 + (4 if wide else 2) + (wide != bool(self.big))
-        flags = r.getrandbits(32) & 0x243ED5 | 2
+        flags = r.getrandbits(32) & (0x253ED5 if r.random() < 0.3 else 0x243ED5) | 2
         parts = [self.imm(wide, sel), None]
         if iret:
             parts.insert(0, self.imm(wide, flags))
@@ -262,6 +268,7 @@ class Program:
             self.put(self.sized(wide), "68", p)
         self.put(self.sized(wide), "cf" if iret else "ca" + struct.pack("<H", drop).hex() if drop else "cb")
         self.level, self.big = level, big
+        self.put("90")                          # QEMU keeps RF if a jump is next
 
     def ask(self):
         """LAR, LSL, VERR, VERW, ARPL"""
@@ -355,7 +362,7 @@ class Program:
             code = bytes.fromhex("6a%02x 60 1e 06 0fa0 0fa8 9c 16 8cc8 50 a803 7404 cd%02x ebfe 0f20d0 50 0f20c0 50 e6f4 f4" % (n, LAST))
             write(STUBS + 48 * n, code)
             if self.idt[n] is None:
-                level = 0 if n == LAST or r.random() < 0.8 else r.randrange(4)
+                level = 0 if n == LAST or self.strict or r.random() < 0.8 else r.randrange(4)
                 access = 0xEE if n == LAST else (0x8E if r.random() < 0.7 else 0x86) | r.randrange(2)
                 sel = self.code[level, 1]
                 if n != LAST and r.random() < 0.05:
@@ -416,18 +423,6 @@ class Program:
         self.out = code
 
 
-def program(seed):
-    p = Program.__new__(Program)
-    build = Program.build
-
-    def first(self):
-        self.first = self.level, self.big
-        build(self)
-    p.build = first.__get__(p)
-    p.__init__(seed)
-    return p
-
-
 BIOS = bytearray(65536)
 BIOS[0xFFF0:0xFFF5] = b"\xea" + struct.pack("<HH", BOOT, 0)
 
@@ -464,6 +459,20 @@ def run_k6(texts):
     return simulate(texts, bytes(SPACE))[0]
 
 
+def linear(lines):
+    """EIP in V86 mode as a linear address"""
+    base, out = 0, []
+    for w in lines:
+        if w[0] == "k":
+            base = int(w[3], 16) << 4 if int(w[1], 16) & 0x20000 else 0
+        if base and w[0] in "xf":
+            w = [w[0], "%x" % (int(w[1], 16) + base)] + w[2:]
+        elif base and w[0] == "c":
+            w = w[:2] + ["%x" % (int(w[2], 16) + base)] + w[3:]
+        out.append(w)
+    return out
+
+
 def blind(image, lines):
     """Did the K6 find something that QEMU does not look at?"""
     after, sp, before, this = False, None, None, None
@@ -478,7 +487,7 @@ def blind(image, lines):
         if w[0] != "x":
             continue
         pc, code = int(w[1], 16), int(w[3], 16)
-        op = image[pc:pc + 16].lstrip(b"\x36\x66\x67\xf2\xf3")[:3]
+        op = image[pc:pc + 16].lstrip(b"\x26\x36\x66\x67\xf2\xf3")[:3]
         if code == 0x20 and int(w[2], 16) == 7 and image[pc:pc + 16].lstrip(b"\x26\x2e\x36\x3e\x64\x65\x66\x67\xf0\xf2\xf3")[:1] in [bytes([x]) for x in range(0xD8, 0xE0)]:
             return True                         # x87, reached by a jump into the middle of an instruction; QEMU has it
         if code == 0x20 and int(w[2], 16) == 6 and op[0] == 0x0F and (0x60 <= op[1] < 0x80 or op[1] >= 0xD0):
@@ -503,19 +512,6 @@ def blind(image, lines):
     return False
 
 
-def names_task(image, lines):
-    """Does the instruction that ended in shutdown lead to a task switch? Milestone 5c brings them; then this has to go."""
-    done = [int(w[2], 16) for w in lines if w[0] == "c" and int(w[2], 16) >= CODE]
-    code = image[(done[-3:] or [CODE])[0]:(done or [CODE])[-1] + 16]    # the selector may have been pushed before
-    if not any(x in code for x in (0x9A, 0xEA, 0xFF, 0xCB, 0xCF)):
-        return False
-    for i in range(len(code) - 1):
-        s = code[i + 1] << 8 | code[i]
-        if s & 0xFFF8 < (128 if s & 4 else IDT - GDT) and image[(LDT if s & 4 else GDT) + (s & 0xFFF8) + 5] & 0x1F in (1, 5, 9):
-            return True
-    return False
-
-
 def wild(image, lines):
     """Zeros executed as ADD [EAX], AL, with an address where the machine of QEMU has no memory: a second one reads what the first one wrote"""
     old = None
@@ -528,8 +524,16 @@ def wild(image, lines):
     return False
 
 
-def compare(image, lines, memory, code, conforming):
+def compare(image, lines, memory, code, conforming, extends=()):
     """None: equal"""
+    cs = 8
+    for w in lines:
+        if w[0] == "k":
+            cs = int(w[3], 16)
+        for a, b, big in extends:               # a 16-bit task before its registers are made equal, or code of the wrong size there
+            if w[0] in ("x", "f") and a <= int(w[1], 16) < b or w[0] == "c" and a <= int(w[2], 16) < b and \
+                    image[(LDT if cs & 4 else GDT) + (cs & ~7) + 6] >> 6 & 1 != big:
+                return "left"
     mine = bytearray(image)
     for w in lines:
         if w[0] == "m" and int(w[1], 16) < SIZE:
@@ -540,8 +544,6 @@ def compare(image, lines, memory, code, conforming):
     for a, n in (IDT, 8 * LAST + 8), (STUBS, 48 * LAST + 48):
         if image[a:a + n] != memory[a:a + n] or image[a:a + n] != mine[a:a + n]:
             return "left"                       # exceptions in the handler, until the stack came here
-    if end == "d" and code and names_task(image, lines):
-        return "left"
     if end != ("d" if code == 0 else "v"):
         return "ends with %s, QEMU with %s" % (end, "shutdown" if code == 0 else "exit %d" % (code >> 1))
     theirs = bytearray(memory)
@@ -598,6 +600,9 @@ def compare(image, lines, memory, code, conforming):
             elif allowed and (mine[a - 2] & 0x2A == 2 or mine[a + 1:a + 4] == b"\0" * 3 or mine[a + 1] < 4):
                 at.remove(a)                    # in the upper half of flags, or of an error code
                 allowed -= 1
+    # QEMU clears RF only at the end of some of its blocks of code
+    if any(w[0] == "k" and int(w[1], 16) & 0x10000 for w in lines):
+        at = [a for a in at if not (theirs[a] == mine[a] | 1 and mine[a] & 0xD8 == 0 and mine[a - 2] & 0x2A == 2 and not mine[a + 1])]
     if os.environ.get('SHOW'): print([hex(a) for a in range(SIZE) if mine[a]!=theirs[a]], faults, allowed)
     if at and wild(image, lines):
         return "left"
@@ -606,7 +611,7 @@ def compare(image, lines, memory, code, conforming):
     return None
 
 
-def main():
+def main(program=Program, name="levels"):
     seed, count = int(sys.argv[2]), int(sys.argv[3])
     if not shutil.which("qemu-system-i386"):
         print("test_levels.py needs qemu-system-i386 (Debian, Ubuntu: qemu-system-x86)")
@@ -619,11 +624,11 @@ def main():
         texts = [text(p.m, 0x40 if i % 3 == 0 else 0, i) for i, p in enumerate(programs)]
         got = [None] * count
         for i, part in enumerate(pool.map(lambda i: run_k6(texts[i::4]), range(min(4, count)))):
-            got[i::4] = part
+            got[i::4] = [linear(x) for x in part]
     wrong = left = down = 0
     vectors = {}
     for i, p in enumerate(programs):
-        message = compare(p.m, got[i], *want[i], p.all_conforming())
+        message = "left" if p.blind(got[i]) else compare(p.m, got[i], *want[i], p.all_conforming(), p.extends)
         down += want[i][1] == 0
         if want[i][1]:
             vectors[want[i][1] >> 1] = vectors.get(want[i][1] >> 1, 0) + 1
@@ -632,8 +637,8 @@ def main():
         elif message:
             wrong += 1
             if wrong <= 20:
-                print("levels %d: %s" % (i, message[:400]))
-    print("levels: %d programs, %d shut down, %d left, %d wrong" % (count, down, left, wrong))
+                print("%s %d: %s" % (name, i, message[:400]))
+    print("%s: %d programs, %d shut down, %d left, %d wrong" % (name, count, down, left, wrong))
     print("FAIL" if wrong else "PASS")
     return int(bool(wrong))
 
