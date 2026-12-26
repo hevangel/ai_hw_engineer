@@ -64,7 +64,9 @@ machines, so synthesis runs with `-nofsm` and `check -assert`.
 
 - No data sheet for this chip. Register meaning rests on the sources tagged in
   the spec and on its assumptions.
-- No cache or DRAM parity; no software has run.
+- No cache or DRAM parity. The only software run is the BIOS self test of
+  [saturn_486](../../../../system/saturn_486/report/final_report.md), with the
+  reset settings.
 - The cache's organisation and timing are our own (A16-A19). A hit is slower
   than the chip's 2-1-1-1 burst, and the SRAMs are behavioural models.
 - A flush walks one line at a time: about 65,000 clocks for 512 KB, during
