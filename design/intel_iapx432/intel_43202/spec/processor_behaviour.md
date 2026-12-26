@@ -87,6 +87,37 @@ memory can be stale until a flush:
   **Dispatching** one loads them. The data object and object table caches
   are not specially affected.
 
+### 3.1 Rules of this project (ledger B29, B30, B33)
+
+ASSUMPTION where no page is named.
+
+| Cache | Entry found by | Entries | Dropped when |
+| --- | --- | --- | --- |
+| Data object | Object: directory index and segment index of the AD | Parameter, default 8 | A message that flushes it; the microprogram, when this processor creates, frees or changes a descriptor; replacement |
+| Object table | Directory index | Parameter, default 4 | A message that flushes it; replacement |
+| Context | - | 1 | CALL, RETURN, suspension or a message that flushes it |
+| Process | - | 1 | Suspension or a message that flushes it |
+| Processor | - | 1 | A message that flushes it |
+
+- [`gdp_r32_ipcs.tsv`](gdp_r32_ipcs.tsv) names the caches that each message
+  flushes. For the four mode messages the manual gives no extent; all five
+  caches are flushed.
+- Only valid descriptors enter a cache. An entry of the data object cache
+  serves data operands: address and length of the data part, address of the
+  descriptor, and whether Accessed and Altered are already set. Rights are
+  not held; they come from the AD. Object operators read the descriptor from
+  memory, because they also need its type, level and access part.
+  Interconnect objects are not cached.
+- A flush empties a whole cache. There is no way to drop a single entry.
+- The AD is read from memory at every reference. A changed AD therefore acts
+  at once, and only changes to descriptors need a message.
+- RETURN frees the stack objects of the context and flushes the data object
+  cache.
+- Only what the manual calls cached is kept in the process and processor
+  caches. Period Count and all other fields are read from memory.
+- Tests must also pass with 1 entry per cache, because software may not
+  depend on an entry staying.
+
 Software that changes an OD must broadcast the matching requalify message
 and wait for every processor to acknowledge it.
 

@@ -1,0 +1,34 @@
+[tasks]
+prove1 prove
+prove2 prove
+prove3 prove
+prove4 prove
+prove5 prove
+prove6 prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 1
+cover: mode cover
+cover: depth 8
+
+[engines]
+smtbmc --unroll z3
+
+[script]
+cover: read -formal -sv -DCOVER intel_43202_address.sv intel_43202_cache.sv intel_43202_address_props.sv
+prove1: read -formal -sv -DG1 intel_43202_address.sv intel_43202_cache.sv intel_43202_address_props.sv
+prove2: read -formal -sv -DG2 intel_43202_address.sv intel_43202_cache.sv intel_43202_address_props.sv
+prove3: read -formal -sv -DG3 intel_43202_address.sv intel_43202_cache.sv intel_43202_address_props.sv
+prove4: read -formal -sv -DG4 intel_43202_address.sv intel_43202_cache.sv intel_43202_address_props.sv
+prove5: read -formal -sv -DG5 intel_43202_address.sv intel_43202_cache.sv intel_43202_address_props.sv
+prove6: read -formal -sv -DG6 intel_43202_address.sv intel_43202_cache.sv intel_43202_address_props.sv
+hierarchy -check -top intel_43202_address_props
+proc -norom
+prep -top intel_43202_address_props
+
+[files]
+../src/intel_43202_address.sv
+../src/intel_43202_cache.sv
+intel_43202_address_props.sv

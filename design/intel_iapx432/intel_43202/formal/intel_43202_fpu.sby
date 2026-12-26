@@ -1,0 +1,47 @@
+[tasks]
+check prove
+normal prove
+plus_a prove
+plus_b prove
+minus_a prove
+minus_b prove
+first prove
+mul prove
+div prove
+rem prove
+sqt prove
+round prove
+order prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 2
+cover: mode cover
+cover: depth 11
+
+[engines]
+smtbmc --unroll z3
+
+[script]
+check: read -formal -DCHECK -sv intel_43202_fpu.sv intel_43202_fpu_props.sv
+normal: read -formal -DBEGIN -DNORMAL -sv intel_43202_fpu.sv intel_43202_fpu_props.sv
+plus_a: read -formal -DBEGIN -DSUM -DMINUS=0 -DBIGGER=1 -sv intel_43202_fpu.sv intel_43202_fpu_props.sv
+plus_b: read -formal -DBEGIN -DSUM -DMINUS=0 -DBIGGER=0 -sv intel_43202_fpu.sv intel_43202_fpu_props.sv
+minus_a: read -formal -DBEGIN -DSUM -DMINUS=1 -DBIGGER=1 -sv intel_43202_fpu.sv intel_43202_fpu_props.sv
+minus_b: read -formal -DBEGIN -DSUM -DMINUS=1 -DBIGGER=0 -sv intel_43202_fpu.sv intel_43202_fpu_props.sv
+first: read -formal -DBEGIN -DFIRST -sv intel_43202_fpu.sv intel_43202_fpu_props.sv
+mul: read -formal -DMUL -sv intel_43202_fpu.sv intel_43202_fpu_props.sv
+rem: read -formal -DDIV -DREMAINDER -sv intel_43202_fpu.sv intel_43202_fpu_props.sv
+div: read -formal -DDIV -sv intel_43202_fpu.sv intel_43202_fpu_props.sv
+sqt: read -formal -DSQT -sv intel_43202_fpu.sv intel_43202_fpu_props.sv
+round: read -formal -DROUND -sv intel_43202_fpu.sv intel_43202_fpu_props.sv
+order: read -formal -DORDER -sv intel_43202_fpu.sv intel_43202_fpu_props.sv
+cover: read -formal -sv intel_43202_fpu.sv intel_43202_fpu_props.sv
+hierarchy -check -top intel_43202_fpu_props
+proc -norom
+prep -top intel_43202_fpu_props
+
+[files]
+../src/intel_43202_fpu.sv
+intel_43202_fpu_props.sv

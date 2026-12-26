@@ -1,51 +1,14 @@
-#!/bin/bash
-# Run formal verification with SymbiYosys
-# Usage: ./run_formal.sh [task_name]
-
-set -e
-
-CHIP_NAME=$(basename $(dirname $(dirname $(realpath $0))))
-DESIGN_DIR=$(dirname $(dirname $(realpath $0)))
-WORK_DIR=$DESIGN_DIR/work/formal
-
-# Create work directory
-mkdir -p $WORK_DIR
-
-echo "=== Running formal verification: $CHIP_NAME ==="
-
-# Find .sby files
-SBY_FILES=$(find $DESIGN_DIR/formal -name "*.sby" | sort)
-
-if [ -z "$SBY_FILES" ]; then
-    echo "ERROR: No .sby files found in $DESIGN_DIR/formal/"
-    exit 1
-fi
-
-TASK=${1:-""}
-PASS_COUNT=0
-FAIL_COUNT=0
-
-for sby_file in $SBY_FILES; do
-    sby_name=$(basename $sby_file .sby)
-    echo "--- Running: $sby_name $TASK ---"
-
-    if sby -f -d $WORK_DIR/$sby_name $sby_file $TASK; then
-        echo "  PASS: $sby_name"
-        PASS_COUNT=$((PASS_COUNT + 1))
-    else
-        echo "  FAIL: $sby_name"
-        FAIL_COUNT=$((FAIL_COUNT + 1))
-    fi
-done
-
-echo ""
-echo "=== Formal verification summary ==="
-echo "  PASS: $PASS_COUNT"
-echo "  FAIL: $FAIL_COUNT"
-
-if [ $FAIL_COUNT -gt 0 ]; then
-    echo "  STATUS: FAILED"
-    exit 1
-else
-    echo "  STATUS: ALL PASSED"
-fi
+#!/bin/sh
+# Run every SymbiYosys file and task, as many at a time as there are processors.
+set -eu
+cd "$(dirname "$0")/../formal"
+W=../work/formal
+mkdir -p "$W"
+export W
+echo "=== Formal: intel_43202 ==="
+for f in *.sby; do
+    for t in $(sed -n "/^\[tasks\]/,/^$/p" "$f" | grep -v "^\[" | cut -d" " -f1); do echo "$f $t"; done
+done | xargs -P "$(nproc)" -n 2 sh -c '
+    n=$(basename "$0" .sby)_$1
+    if sby -f -d "$W/$n" "$0" "$1" > "$W/$n.log" 2>&1; then echo "  PASS: $n"
+    else echo "  FAIL: $n"; tail -20 "$W/$n.log"; exit 1; fi'

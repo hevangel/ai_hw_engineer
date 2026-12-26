@@ -1,0 +1,70 @@
+# Microinstructions between the 43201 and 43202 of this project. NOT Intel's: the original coding is not documented.
+# first, extension: bits 15 to 0 of the words on uI15:0. Equal letters form one field, highest bit first. fields: assembler order.
+# chip: where it takes effect. A 43201 row never appears on uI15:0; NOP does instead. source: rom, or decoder = made by the 43201's decoder and fetch unit. Checked by scripts/check_microcode.py.
+name	first	extension	fields	chip	source	action
+NOP	0000000000000000	-	-	43201	rom	No action
+RET	0000000100000000	-	-	43201	rom	Return from a microprogram subroutine
+END	0000001000000000	-	-	both	rom	Instruction finished: the saved IP and SP are replaced by the new ones
+ENDNT	0000001000000001	-	-	both	rom	As END, and no trace event comes before the next instruction
+STOP	0000010000000000	-	-	both	rom	The processor cannot go on: class 3
+FAULT	000000110000cccc	ffffffffffffffff	c f	both	rom	If the condition (AL, T or F) holds, stop the instruction with this fault code. The 43201 decides and sends it only then, with c = AL
+JMP	0001aaaaaaaaaaaa	-	a	43201	rom	Jump
+CALL	0010aaaaaaaaaaaa	-	a	43201	rom	Call a microprogram subroutine
+BC	0011ccccoooooooo	-	c o	43201	rom	If the condition holds, jump by o words from the next microinstruction (-128 to 127)
+LIT	0100ddddiiiiiiii	-	d i	43202	rom	W[d] := i
+LIT16	0101dddd00000000	iiiiiiiiiiiiiiii	d i	43202	rom	W[d] := i
+LITH	0101dddd00000001	iiiiiiiiiiiiiiii	d i	43202	rom	W[d] bits 31:16 := i
+MOV	01100000ddddssss	-	d s	43202	rom	W[d] := W[s]
+ADD	01100001ddddssss	-	d s	43202	rom	W[d] := W[d] + W[s]
+SUB	01100010ddddssss	-	d s	43202	rom	W[d] := W[d] - W[s]
+AND	01100011ddddssss	-	d s	43202	rom	W[d] := W[d] and W[s]
+OR	01100100ddddssss	-	d s	43202	rom	W[d] := W[d] or W[s]
+XOR	01100101ddddssss	-	d s	43202	rom	W[d] := W[d] xor W[s]
+BIC	01100110ddddssss	-	d s	43202	rom	W[d] := W[d] and not W[s]
+TEQ	01110000ddddssss	-	d s	43202	rom	COND := W[d] = W[s]
+TLTU	01110001ddddssss	-	d s	43202	rom	COND := W[d] < W[s], unsigned
+TLTS	01110010ddddssss	-	d s	43202	rom	COND := W[d] < W[s], signed
+TZ	01110011ssss0000	-	s	43202	rom	COND := W[s] = 0
+TBIT	0111010bssssbbbb	-	s b	43202	rom	COND := bit b of W[s]
+EXT	10000000ddddssss	000000lllllwwwww	d s l w	43202	rom	W[d] := field of W[s]: lowest bit l, width w + 1
+INS	10000001ddddssss	000000lllllwwwww	d s l w	43202	rom	That field of W[d] := W[s]
+LD	1001000zzzdddd00	ssssppp0oooooooo	d z s p o	43202	rom	W[d] := memory, z bytes at offset o of part p of S[s]
+ST	1001001zzzdddd00	ssssppp0oooooooo	d z s p o	43202	rom	Memory := W[d]
+LDL	1001010zzzdddd00	ssssppp0oooooooo	d z s p o	43202	rom	As LD, first half of a read-modify-write
+STU	1001011zzzdddd00	ssssppp0oooooooo	d z s p o	43202	rom	As ST, second half
+LDX	1001000zzzdddd00	ssssppp10000iiii	d z s p i	43202	rom	As LD, offset in W[i]
+LDDAI	1001000010dddd00	ssss00111000iiii	d s i	43202	rom	W[d] := AD number W[i] of the access part of S[s], a domain. Beyond its end: Domain Access Index Overflow
+STX	1001001zzzdddd00	ssssppp10000iiii	d z s p i	43202	rom	As ST, offset in W[i]
+LDLX	1001010zzzdddd00	ssssppp10000iiii	d z s p i	43202	rom	As LDL, offset in W[i]
+STUX	1001011zzzdddd00	ssssppp10000iiii	d z s p i	43202	rom	As STU, offset in W[i]
+SEL	10100000ddddssss	000000000000000w	d s w	43202	rom	SLOT := place of the AD that access selector W[s] names; W[d] := that AD. w = 1 if it is to be changed
+RES	10100001ddddssss	ktttttf000000000	d s k t f	43202	rom	S[d] := object of AD W[s]. k = 1: it must have system type t. f = 1: go through a refinement to the base object
+RESI	10100001ddddssss	0000000100000000	d s	43202	rom	S[d] := interconnect object of AD W[s]; any other object faults
+LVL	10100010ddddssss	-	d s	43202	rom	W[d] := level of S[s]
+SLVL	10100011dddd0000	-	d	43202	rom	W[d] := level of the object that holds SLOT; of the base object for a refinement
+COP	101001000000ssss	-	s	43202	rom	Set the Copied bit of the object of AD W[s]
+ODR	10100101ddddssss	-	d s	43202	rom	S[d] := the 16 bytes of the object descriptor that AD W[s] names, as a data part. For a refinement: its own descriptor
+MOVS	10100110ddddssss	-	d s	43202	rom	S[d] := S[s]; no object if S[s] has none
+CLR	10100111dddd0000	-	d	43202	rom	S[d] := no object
+LVLB	10101000ddddssss	-	d s	43202	rom	W[d] := level of S[s]; of the base object for a refinement
+DLEN	10101001ddddssss	-	d s	43202	rom	W[d] := bytes in the data part of S[s], 0 to 65536
+FORM	1011000000nn0000	1 to 7 words	n	43202	decoder	Form the address of operand n, see chip_interface.md section 3
+GET	10110001nn00dddd	-	d n	43202	rom	W[d] := operand n. A stack operand is popped
+PUT	10110010nn00dddd	-	d n	43202	rom	Operand n := W[d]. A stack operand is pushed
+GETL	10110011nn00dddd	-	d n	43202	rom	As GET, first half of a read-modify-write; the value also goes to R
+PUTU	10110100nn00dddd	-	d n	43202	rom	As PUT, second half
+PUTR	10110101nn000000	-	n	43202	rom	Operand n := R. A stack operand is pushed
+PUTUR	10110101nn000001	-	n	43202	rom	As PUTR, second half of a read-modify-write
+GETR	10110110nn000000	-	n	43202	rom	R := operand n. A stack operand is popped
+TOPR	10110111nn000000	-	n	43202	rom	R := top of the operand stack, as many bytes as operand n has. Nothing is popped
+DATA	1100ooooootttuuu	-	o t u	43202	rom	R := data operator o on A of type t and B of type u. u = 0, or left out: B has type t. Codes are in data_operations.tsv
+RDS	110100p0ddddpppp	-	d p	43202	rom	W[d] := special register p
+WRS	110100p1ddddpppp	-	d p	43202	rom	Special register p := W[d]
+PUSH	11100000dddd0zzz	-	d z	43202	rom	Push z bytes of W[d] on the operand stack
+POP	11100001dddd0zzz	-	d z	43202	rom	Pop z bytes from the operand stack
+FLUSH	11110000000mmmmm	-	m	43202	rom	Empty caches: bit 0 data object, 1 object table, 2 context: the top-of-stack register goes to memory, 3 process, 4 processor
+WAIT	11110001nnnnnnnn	-	n	43202	rom	Wait 4n clocks
+EVT	11110010000000ee	-	e	43202	rom	COND := event e waiting: 0 end of service period, 1 bus error
+FETCH	1111001100000000	-	-	43202	decoder	Read the next 4 bytes of the instruction object; the 43201 takes them from ACD
+LEN	11110100000000mf	llllllllllllllll	m f l	43202	decoder	Length of the instruction in bits: the new IP is the saved IP plus l. f = 1: the operator can replace the IP, so a new IP beyond the last address faults only if it is used. m = 1: the result goes to memory, for the fault data area
+BREF	111101010000000a	oooooooooooooooo	a o	43202	decoder	TARGET := o (a = 1), or the saved IP plus o, signed (a = 0)

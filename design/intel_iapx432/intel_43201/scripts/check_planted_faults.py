@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""Plant faults in a copy of the RTL and microprogram, one at a time, and run the program test on each.
+
+check_planted_faults.py [part of a name ...]     all: several minutes on four CPUs. Not part of run_all.sh.
+The repository is not changed. The unmodified copy ("control") must pass and every fault must be found, except those
+in ELSEWHERE, which the address unit test or the sequencer proof finds. Add the faults of each new stage to the list.
+"""
+import concurrent.futures as cf
+import glob
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+q, e = "intel_43201/src/intel_43201_sequencer.sv", "intel_43202/src/intel_43202_execute.sv"
+c, a = "intel_43202/src/intel_43202_context.sv", "intel_43202/src/intel_43202_address.sv"
+o, x = "intel_43201/microcode/object.uc", "intel_43201/microcode/context.uc"
+g = "intel_43201/microcode/storage.uc"
+ELSEWHERE = {"entry last byte", "undecoded operator"}
+# name, file, text, text of the faulty version
+M = [
+    ('control',q,'',''),
+    ('copied after store left out',o,"copy:   COP   W8  ","copy:   NOP       "),
+    ('unchecked copy',o,"        TBIT  W8 17\n        BC    T old_ad ","        TBIT  W8 18\n        BC    T old_ad "),
+    ('level >=',o,"        TLTU  W11 W10\n        FAULT T Level","        TLTU  W10 W11\n        FAULT F Level"),
+    ('delete right of old AD',o,"        TBIT  W9 16\n        FAULT F Dest","        TBIT  W9 17\n        FAULT F Dest"),
+    ('delete right not set',o,"        OR    W8 W12\n",""),
+    ('restrict without delete',o,"        TBIT  W8 16\n        BC    F no_change\n",""),
+    ('restrict mask',o,"        LIT   W9 14                     ; type","        LIT   W9 15                     ; type"),
+    ('amplify right of TCO',o,"        TBIT  W9 2\n        WRS   W0","        TBIT  W9 1\n        WRS   W0"),
+    ('amplify place',o,"        WRS   W0 FAULT_SEL\n        FAULT F TCO","        FAULT F TCO"),
+    ('amplify type byte',o,"        EXT   W10 W6 8 8","        EXT   W10 W6 8 5"),
+    ('amplify race',o,"        TEQ   W9 W7\n        BC    F race\n","        TEQ   W9 W9\n        BC    F race\n"),
+    ('amplify race store',o,"race:   STU   W9","race:   STU   W7"),
+    ('dynamic valid bit',o,"        LIT16 W10 0xFFF1                ; both","        LIT16 W10 0xFFF0                ; both"),
+    ('generic',o,"        EXT   W9 W9 0 5  ","        EXT   W9 W9 0 8  "),
+    ('refinement index',o,"        EXT   W15 W9 4 12\n        INS   W8 W15 4 12\n","" ),
+    ('eql rights',o,"        LIT16 W10 0xFFF1                ; a valid","        LIT16 W10 0xFFFF                ; a valid"),
+    ('inspect length',o,"        LIT   W13 20","        LIT   W13 16"),
+    ('inspect right',o,"        TBIT  W11 19","        TBIT  W11 18"),
+    ('inspect OD valid',o,"        TBIT  W9 2\n        FAULT F Acc","        TBIT  W9 0\n        FAULT F Acc"),
+    ('enter base level',x,"        LVLB  W10 S9","        LVL   W10 S9"),
+    ('enter null level',x,"        LIT16 W10 0xFFFF                ; no env","        LIT   W10 0                     ; no env"),
+    ('enter 3 register',x,"        MOVS  S3 S9\n","        MOVS  S2 S9\n"),
+    ('mode to memory only',x,"        WRS   W0 CTX_STATUS\n",""),
+    ('adj_sp limit',x,"        TLTU  W9 W0\n        FAULT T 0x7880\n",""),
+    ('adj_sp spill',x,"        FLUSH 4                         ; the register","        NOP                             ; the register"),
+    ('adj_sp sign',x,"        LITH  W0 0xFFFF\n","        LITH  W0 0x7FFF\n"),
+    ('call rights',x,"        TBIT  W4 1\n        FAULT F Instr","        TBIT  W4 2\n        FAULT F Instr"),
+    ('call header size',x,"        LIT   W9 8\n        DLEN","        LIT   W9 7\n        DLEN"),
+    ('call data minimum',x,"        LIT   W10 15\n","        LIT   W10 14\n"),
+    ('call access minimum',x,"        LIT   W10 63\n","        LIT   W10 62\n"),
+    ('call offset',x,"        ADD   W10 W14\n        EXT   W13","        EXT   W13"),
+    ('call write right',x,"        INS   W8 W9 19 1  ","        INS   W8 W9 18 1  "),
+    ('call flush',x,"        FLUSH 1                         ; an operand","        NOP                             ; an operand"),
+    ('call spill',x,"        FLUSH 4\n        ODR   S10 W7","        ODR   S10 W7"),
+    ('call last bytes',x,"zero_1: TLTU  W1 W14","zero_1: TLTU  W14 W1"),
+    ('call ADs',x,"null_ad: STX  W15 4 S11 AP W14","null_ad: STX  W15 4 S11 AP W9"),
+    ('call saved IP',x,"        RDS   W3 NEXT_IP","        RDS   W3 IP"),
+    ('call env 2 left',x,"        CLR   S2\n",""),
+    ('call level',x,"        ADD   W12 W9\n",""),
+    ('call trace right',x,"        MOV   W10 W4\n        CALL  trace_right\n        MOVS  S1 S8","        MOVS  S1 S8"),
+    ('ret level',x,"        SUB   W14 W8\n        ST    W14","        ST    W14"),
+    ('ret right',x,"        TBIT  W7 1\n","        TBIT  W7 2\n"),
+    ('ret environments',x,"        MOVS  S2 S13\n","        MOVS  S2 S12\n"),
+    ('ret prefix',x,"        LIT   W8 8                      ; prefix","        LIT   W8 0                      ; prefix"),
+    ('ret dirty',x,"        LIT   W8 2\n        OR    W9 W8","        LIT   W8 1\n        OR    W9 W8"),
+    ('ret unlock',x,"        LIT   W8 0\n        ST    W8 2 S15 DP 0\n",""),
+    ('ret free index',x,"        INS   W12 W14 20 12","        INS   W12 W14 16 12"),
+    ('ret header',x,"        FAULT F 0x0044\n",""),
+    ('ret tries',x,"        LIT   W0 32\n","        LIT   W0 31\n"),
+    ('ret trace',x,"        RDS   W8 QUIET\n","        LIT   W8 0\n"),
+    ('ret flush',x,"        FLUSH 1                         ; the storage","        NOP                             ; the storage"),
+    ('ret trace code',x,"        LIT   W7 3\n","        LIT   W7 2\n"),
+    ('last fault place stays',e,"if (faulting_q && !end_now && !set_ip) begin","if (faulting_q) begin"),
+    ('LITH',e,"word_q[0] ? {ui_i,","1'b0 ? {ui_i,"),
+    ('wait',e,"{ui_i[7:0], 2'b00}","{2'b00, ui_i[7:0]}"),
+    ('quiet',e,"quiet_q <= ui_i[0];","quiet_q <= 1'b0;"),
+    ('half',e,"adr_half   = word_q[10];","adr_half   = 1'b0;"),
+    ('entry last byte',a,"op_q == OpEntry ? 4'hF : 4'h9","4'h9"),
+    ('entry beyond memory',a,"(op_q == OpCopied || op_q == OpEntry)","(op_q == OpCopied)"),
+    ('move without object',a,"                if (!s_valid) valid_q[reg_q] <= 1'b0;\n",""),
+    ('base level',a,"part_q == 2'd1 ? {64'd0, s.base_level}","part_q == 2'd1 ? {64'd0, s.level}"),
+    ('move marks',a,"built_altered_q  <= altered_q[s_no];","built_altered_q  <= 1'b1;"),
+    ('jump of a new IP',c,"jumped_q <= set_flow_i;","jumped_q <= 1'b0;"),
+    ('spill empty',c,"if (op_q == OpSpill) begin","if (1'b0) begin"),
+    ('undecoded operator',q,"undecoded ? 8'd0 : operator_i","operator_i"),
+    ('lock read right',g,"        TBIT  W8 18\n","        TBIT  W8 17\n"),
+    ('lock write right',g,"        TBIT  W8 19\n        FAULT F Source","        TBIT  W8 18\n        FAULT F Source"),
+    ('lock kind',g,"        LIT   W6 2\n","        LIT   W6 3\n"),
+    ('lock free test',g,"        EXT   W9 W6 0 2\n","        EXT   W9 W6 0 1\n"),
+    ('lock tries',g,"        LIT   W7 32  ","        LIT   W7 31  "),
+    ('lock pause',g,"        WAIT  75  ","        WAIT  60  "),
+    ('lock taken value',g,"        STUX  W6 2 S8 DP W2             ; as it was","        STUX  W5 2 S8 DP W2             ; as it was"),
+    ('unlock compare',g,"        TEQ   W6 W5\n","        TEQ   W6 W6\n"),
+    ('ict value',g,"        STX   W4 2 S8 ICT W2","        STX   W2 2 S8 ICT W2"),
+    ('ict place',g,"        LDX   W4 2 S8 ICT W2","        LDX   W4 2 S8 ICT W4"),
+    ('ict of any object',e,"step[Resolve] && ext_q[8]","1'b0"),
+    ('block units',g,"EXT  W11 W4 3 8","EXT  W11 W4 3 7"),
+    ('block 64K',g,"        LITH  W6 1  ","        LITH  W6 2  "),
+    ('block source right',g,"        TBIT  W9 18\n","        TBIT  W9 19\n"),
+    ('block target right',g,"        TBIT  W8 19\n        FAULT F 0x60E0","        TBIT  W8 18\n        FAULT F 0x60E0"),
+    ('block room',g,"        TLTU  W6 W5\n        FAULT T 0x6080\n",""),
+    ('block direction',g,"        SUB   W15 W7\n","        ADD   W15 W7\n"),
+    ('block selector',g,"blk_unit: WRS  W14 MEM_SEL","blk_unit: WRS  W12 MEM_SEL"),
+    ('room of the old value',g,"        ADD   W5 W8\n","        MOV   W5 W8\n"),
+    ('add without first half',g,"        GETL  W6 2\n        MOV   W7 W6\n        ADD   W7 W0\n        PUTU  W7 2\n        PUSH  W6 2","        GET   W6 2\n        MOV   W7 W6\n        ADD   W7 W0\n        PUT   W7 2\n        PUSH  W6 2"),
+    ('add pushes new',g,"        PUTU  W7 2\n        PUSH  W6 4","        PUTU  W7 2\n        PUSH  W7 4"),
+    ('insert old value',e,"if (half_q) r_q <= value; ","if (1'b0) r_q <= value;    "),
+    ('push register',e,"w_q[push_q ? word_q[7:4] : word_q[3:0]]","w_q[word_q[3:0]]"),
+    ('memory selector stays',e,"quiet_q <= ui_i[0];\n                            mem_sel_q <= 16'd0;","quiet_q <= ui_i[0];"),
+]
+
+def one(job):
+    (name, path, old, new), work = job
+    w = tempfile.mkdtemp(dir=work)
+    for chip in ("intel_43201", "intel_43202"):
+        for d in ("src", "spec", "scripts", "microcode"):
+            if os.path.isdir(f"{ROOT}/{chip}/{d}"):
+                shutil.copytree(f"{ROOT}/{chip}/{d}", f"{w}/{chip}/{d}", ignore=shutil.ignore_patterns("__pycache__"))
+    if old:
+        text = open(f"{w}/{path}").read()
+        if old not in text:
+            return name, "ERROR: the text to replace is gone"
+        open(f"{w}/{path}", "w").write(text.replace(old, new, 1))
+    if path.endswith(".uc"):
+        r = subprocess.run([sys.executable, f"{w}/intel_43201/scripts/gen_microcode.py"], capture_output=True, text=True)
+        if r.returncode:
+            return name, "ERROR in the generator: " + (r.stdout + r.stderr)[-200:]
+    r = subprocess.run(["verilator", "--binary", "--timing", "-Wno-lint", "--x-initial", "unique", "-CFLAGS", "-O1", "-j", "1",
+                        "--output-split", "8000", "--top-module", "tb_intel_gdp_programs", "-Mdir", f"{w}/o",
+                        *glob.glob(f"{w}/*/src/*.sv"), f"{ROOT}/intel_43201/tb/tb_intel_gdp_programs.sv"],
+                       capture_output=True, text=True)
+    if r.returncode:
+        return name, "ERROR in the build: " + r.stderr[-300:]
+    try:
+        out = subprocess.run([f"{w}/o/Vtb_intel_gdp_programs", f"+VECTORS={work}/vectors", "+verilator+seed+1",
+                              "+verilator+rand+reset+2"], capture_output=True, text=True, timeout=90).stdout
+    except subprocess.TimeoutExpired:
+        out = "time limit"
+    shutil.rmtree(w)
+    return name, "not found" if "TEST PASSED" in out else "found: " + (out.splitlines() or ["no output"])[0][:120]
+
+
+def main():
+    chosen = [m for m in M if m[0] == "control" or not sys.argv[1:] or any(s in m[0] for s in sys.argv[1:])]
+    bad = 0
+    with tempfile.TemporaryDirectory() as work, cf.ThreadPoolExecutor(4) as pool:
+        subprocess.run([sys.executable, f"{ROOT}/intel_43201/scripts/gen_program_vectors.py", f"{work}/vectors", "1", "40000",
+                        "8", "4"], check=True, stdout=subprocess.DEVNULL)
+        for name, result in pool.map(one, [(m, work) for m in chosen]):
+            wrong = result.startswith("ERROR") or (result == "not found") != (name == "control" or name in ELSEWHERE)
+            bad += wrong
+            print("WRONG" if wrong else "ok   ", name, "|", result, flush=True)
+    print(f"{len(chosen) - 1} faults, {bad} not as expected")
+    return bool(bad)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

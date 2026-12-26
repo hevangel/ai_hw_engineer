@@ -1,6 +1,8 @@
 # Specification: Intel iAPX 43202 (GDP execution unit)
 
-**Status: specification in progress. No RTL exists.** This part records
+**Status: specification in progress. RTL exists for the processor bus (section
+6.4), object addressing (3.3), all data operators and 20 object operators
+(6.5).** This part records
 the Release 3.2 object-addressing data structures and fault codes that the
 GDP execution unit implements. The instruction encoding shared with the 43201
 is in the [43201 specification](../../intel_43201/spec/spec.md). The
@@ -109,6 +111,74 @@ instruction). The locker ID is the nonzero processor ID in bits 15:8 (bits
 Lock retry is specified in the Object Locking sub-operator [p.10-63]: if the
 lock is not free, wait 300 machine cycles and retry, and report failure after
 32 retries.
+
+### 3.3 Object addressing [ARM pp.3-6 to 3-12, 7-27, 7-28, 9-5 to 9-26, 12-9 to 12-16]
+
+How the 43202 gets from an access selector to a physical address, with all
+checks in order. The first check that fails gives the fault. The manual names
+the faults; where it does not give their order, the order is this project's
+ASSUMPTION (B29). [`gdp_address.py`](../scripts/gdp_address.py) is the
+reference model of this section.
+
+**1. The access descriptor.** The low 2 bits of the selector name an
+environment, the other 14 an AD in its access part.
+
+| Check | Code |
+| --- | --- |
+| The environment exists | 0200 |
+| ENV 1 to 3: the environment's AD has read rights; to change the AD, also write rights | 20C0, 60E0 |
+| The environment is allocated and not an interconnect object | 0201 |
+| Its processor type is "all" or GDP | 8040 |
+| The AD lies in the access part: ENV 0 | 3080, change 7080 |
+| The same: ENV 1 to 3 | 2080, change 6080 |
+| Its address is within 24 bits | as above, with memory overflow: 30A0, 70A0, 20A0, 60A0 |
+
+Then the environment is marked Accessed, or Accessed and Altered, and the AD
+is read. For an operand the AD must be valid (0200) and have read rights
+(20C0) and write rights (60E0) as needed.
+
+**2. The object table**, unless the table cache has it.
+
+| Check | Code | Selector and displacement |
+| --- | --- | --- |
+| Directory entry within the directory; within 24 bits | 008D; 00AD | 16 x directory index, twice |
+| Entry is a valid, allocated storage descriptor with a data part | 405F | Segment index, directory index |
+| System type 1 (object table), processor type "all" or GDP | C041 | Segment index, directory index |
+| Table entry within the table; within 24 bits | 008F; 00AF | 16 x directory index, 16 x segment index |
+
+**3. The object descriptor**, for an operand only if the data object cache
+does not have it. These faults give the segment index and directory index of
+the AD, or of the base object if that one is wrong.
+
+| Check | Data operand | Object register (`RES`) |
+| --- | --- | --- |
+| Refinement | Valid and with a data part, else 004E | Valid, else 0201 |
+| Storage descriptor | Valid, allocated, with a data part, else 005F | Valid, else 0201 |
+| Other kinds | 005F | 0057; 0201 if OD Valid is 0; interconnect allowed |
+| Interconnect object wanted | - | 004C |
+| Base of a refinement | Storage descriptor, checked as above | Storage descriptor, else 0057 |
+| Refined parts within the base object (B34) | Data part 008E | Data part 008E, access part 308E |
+| Processor type "all" or GDP, of the refinement and of its base | 8040 | Checked at the access |
+| System type, if the microprogram asks for one | - | 8040 + type |
+
+`RES` accepts objects of other processors and objects that are swapped out,
+because their ADs may be copied and their levels compared. An access through
+the register then checks: allocated and with a data part (005F, or 004E for a
+refinement), allocated for an access part (0057), processor type (8040).
+After a fault the register keeps its old object.
+
+**4. The access.** Offset plus length must lie within the part (length fault,
+2080 or 6080 for operands, B31) and within 24 bits (20A0, 60A0). Then the
+object is marked. Displacements add modulo 65,536 and an index is scaled by
+the operand length, by 16 for 10-byte operands. A bus error gives 0600.
+
+Interconnect objects: a register without one 004C, odd displacement 0206, odd
+base 0205, rights B0C0 or F0E0, length B080 or F080, memory B0A0 or F0A0.
+
+Segment names in the fault code: `S0` is the context (data part 1100, access
+part 0000), `S4` the process 0111, `S5` the processor 0101, `S6` the
+instruction object 1000, `S7` the directory 1101 [p.12-15]. All other
+registers count as reached by an access selector (B31).
 
 ## 4. System objects [ARM pp.9-27 to 9-68]
 
@@ -368,7 +438,7 @@ ordering rules for moving between open and closed objects [p.12-36] are:
   object, whether or not the transferring instruction was in an open
   object.
 - **Flow mode, RETURN:** an event comes before a RETURN executed in an open
-  object. If the RETURN lands in an open object, another event comes
+  object (code and full mode: B51). If the RETURN lands in an open object, another event comes
   before the instruction following the CALL.
 
 The Trace Control Data Area is context DP 8 to 13 (`gdp_r32_fault_areas.tsv`).
@@ -534,9 +604,10 @@ leaving IEEE completion to software:
 Unnormal and pseudo-zero temporary reals are invalid only for SQT_TR,
 EQL/EQZ/LSS/LEQ/PTV/NTV_TR and CVT_TR_O/I/SR/R. For DIV_TR, REM_TR,
 DIV_TR_SR and DIV_TR_R they are invalid only as the divisor [p.8-17].
-Moves, zero, save, negate and absolute value are not listed, so they do
-not classify operands. This assumption follows from the ch.12 table, which
-lists no fault for moves and Domain Error only for the others.
+Move, zero and save never fault, so they pass any bit pattern. Negate and
+absolute value raise Domain Error on an invalid operand [pp.12-24, 12-26,
+12-27] but accept unnormals, for which the table names no condition
+(corrected, D4).
 
 **Arithmetic model.** All order-3 arithmetic produces a temporary-real
 result. Precision Control (context status bits 13:12: 00 temporary real,
@@ -586,6 +657,85 @@ process scheduling, dispatching modes, initialization and storage lifetimes.
 [`gdp_r32_ipcs.tsv`](gdp_r32_ipcs.tsv) lists the messages and is checked by
 `scripts/check_ipcs.py`.
 
+### 6.4 Processor bus
+
+The rules of the bus are in the
+[43204 specification](../../intel_43204/spec/spec.md), section 11. Both chips
+have the ICS pin, but only the 43202 drives ACD and PRQ [171873-001 pp.19 to
+22]. So there are two blocks:
+
+| Block | Function |
+| --- | --- |
+| `intel_43202_bus` | Bus master. Takes one request at a time and answers it once: done, bus error or cancelled |
+| `intel_43201_monitor` | Follows the bus from its pins. Hands the instruction data to the fetch unit and notices messages |
+
+- **Clock.** One clock of these blocks is one bus state, from one falling edge
+  of CLKA to the next. ACD and PRQ change there and ACD is sampled there. ICS
+  is sampled, and BOUT changes, at the rising edge in the middle [Table 5].
+  BOUT therefore never depends on ICS.
+- **Speed.** As in Figures 12 to 15: a read takes 5 clocks up to the next
+  access, a write 5, or 3 if the next access overlaps it.
+- **Lengths.** 1, 2, 4, 6, 8 and 10 bytes. The data sheet calls 16 and 32 "not
+  implemented" [Table 1].
+- **Cancel.** The unit that forms addresses can cancel an access in its first
+  clock, before the slave acts on it.
+- **Bus error behind an overlapped write.** The error arrives when the first
+  clock of the next access is already on the bus. The bus master cancels that
+  access, so nothing happens after an error.
+- **Read-modify-write.** After its read, only its write is accepted. The write
+  is never cancelled, because the memory would stay locked.
+- **Messages.** A message is a fall of ICS from high to low, seen only in the
+  states in which ICS speaks of messages. The microprogram first clears the
+  mark and then reads interconnect register 2, so a second message is not
+  lost.
+- **One byte.** The upper half of ACD is undefined for a single byte. The
+  blocks read it as 0 and write 0, so that a master and its checker agree.
+
+### 6.5 Execution
+
+| Block | Function |
+| --- | --- |
+| `intel_43202_execute` | Takes the microinstructions, forms operand addresses and starts the other units. It contains the four below |
+| `intel_43202_address` | Section 3.3 |
+| `intel_43202_context` | IP, SP and the operand stack with its top register. Keeps the values from before the instruction until it ends (B35, B36, B44) |
+| `intel_43202_fpu` | Section 6.2: every operator that computes with short reals, reals or temporary reals. One quotient or multiplier digit a clock, at most 75 clocks for an operator |
+| `intel_43202_alu` | Section 6 for characters, ordinals and integers. Multiplication and division take one clock per bit, the rest one clock |
+
+The process status is loaded from outside until SET PROCESS MODE and process
+binding exist.
+
+**Object operators** are microprograms of the 43201
+([`object.uc`](../../intel_43201/microcode/object.uc),
+[`context.uc`](../../intel_43201/microcode/context.uc),
+[`storage.uc`](../../intel_43201/microcode/storage.uc)). 29 work: the 20 of
+stage 7 (access descriptors, rights, inspection, environments, CALL and
+RETURN) and, of stage 8, locks, indivisible operators, block move and the
+interconnect moves.
+Every check of an operator comes before its first store. CALL and RETURN
+prepare the objects of the other context in free registers and make them
+current after the last store, so a fault always finds the old context
+complete. A context starts with an empty top-of-stack register.
+
+**Faults and trace events.** Both are microprograms of the 43201
+([`fault.uc`](../../intel_43201/microcode/fault.uc)). For them the 43202
+keeps the instruction pointer of this and the next instruction, both stack
+states, operand 1 and 2 (A, B), the result (R), whether it goes to memory,
+and whether it is inexact. The steps after a fault:
+
+1. Level: context, or stop (B40).
+2. Every check of the handler: domain, instruction object, offset 64.
+3. Fault data area, Faulted Context AD, process status.
+4. Trace event 4, if the handler is open and a trace mode is on.
+5. The handler starts. Its trace right is the new Trace Enable.
+
+After each instruction the 43202 tells the 43201 whether a trace event comes
+next: always in full mode, in flow mode after a new instruction object
+[pp.9-41, 12-35]. The trace routine starts with Trace Enable 0.
+
+Nothing is stored before the operator has passed its checks. Overwriting a byte or word
+in the data part of the running context through an operand is not defined by
+the manual while its top element is in the register; the tests leave it out.
+
 ## 7. Assumption and discrepancy ledger
 
 - **D1 — Domain Error result. Resolved.** Pages 8-23 and 8-24 make every
@@ -633,9 +783,13 @@ process scheduling, dispatching modes, initialization and storage lifetimes.
 - **B8 — OCR page label.** The scan's text layer labels p.9-35 as "9-15".
   The table uses 9-35.
 - **B9 — Message queue AD mapping.** Each message queue entry has a
-  corresponding AD from AD 2 [p.9-51], but the formula from an entry's byte
-  offset to its AD index is not stated on these pages. It must come from the
-  SEND and RECEIVE "Common" sub-operators in chapter 10.
+  corresponding AD from AD 2 [p.9-51]. The page image of p.9-53 shows
+  entries of 8 bytes from displacement 16: next entry, queuing value and a
+  reserved double-byte. Entry n is thus at 16 + 8n and belongs to AD 2 + n,
+  so the AD index is the displacement divided by 8. The Release 1.0
+  definitions by others also use 8-byte entries. Our table used to say 6
+  bytes, which was a transcription error; AdaPX uses 6 too. The manual does
+  not print the formula. ASSUMPTION, strong inference.
 - **B10 — CVT_I_O fault.** CVT_O_I and CVT_I_O are one operator (43201 A2:
   ID 88, class/opcode `1100`/`1110`), and both chapter 10 descriptions
   raise an overflow fault when bit 31 is set [pp.10-38, 10-44]. The chapter
@@ -671,11 +825,14 @@ process scheduling, dispatching modes, initialization and storage lifetimes.
   temporary-real exponent is 32,767 less (overflow) or greater (underflow)
   than the true exponent. The 15-bit field's modulus is 32,768, and the
   8087 uses 24,576. The printed value is recorded, but 32,767 versus 32,768
-  is **open** until checked against real code or an emulator.
+  is **open** until checked against real code. The model, the RTL and AdaPX
+  use 32,767. The field is 15 bits wide, so the exponent is taken modulo
+  32,768: an underflow that rounds up to the smallest normal number gets
+  the field 0.
 - **C4 — Inexact exceptional result.** Note (4) on p.12-17 says the First
   Fault Data Item holds "the exceptional result". Page 8-25 specifies the
   temporary-real result before any rounding. The p.8-25 reading is
-  adopted.
+  adopted. How it fits into 64 bits: B39.
 - **B13 — Surrogate carrier AD.** The Process Fault Access Area figure
   puts Current Surrogate Carrier at AD 10. Its description says AD 11
   [p.12-3]. Process AD 11 is the Faulted Context [p.9-36], so AD 10 is
@@ -700,8 +857,10 @@ process scheduling, dispatching modes, initialization and storage lifetimes.
   Faults (Object Table)>` as an entry-kind test, 0 00100 (header entry)
   [p.12-33]. Every other named qualification is an object-type test, and
   that test would be 1 00001. Header-entry checking of an object table is
-  plausible, because entry 0 of every table is a header [p.9-13]. Both
-  readings are recorded. **Open.**
+  plausible, because entry 0 of every table is a header [p.9-13]. The
+  header reading is adopted: the operator needs the header, and the printed
+  code is the entry-kind code. The new Free Index goes to bits 31:20 of the
+  header, as p.9-13 draws it. AdaPX does the same. **Open.**
 - **B18 — Undefined groups.** Idle and Process Selection reference
   `<Delay Port Service Faults>`, and Process Binding references `<Process
   Qualification Faults>` [p.12-30]. Neither group is defined in chapter 12.
@@ -713,7 +872,7 @@ process scheduling, dispatching modes, initialization and storage lifetimes.
   The action text, copied from CONDITIONAL SEND, writes "operand 3"
   [p.10-96]. Operand 2 is adopted.
 - **B20 — Block Move example.** The rule moves (region mod 2,048) bytes
-  from the top of the region, which is 904 bytes for the example's
+  from the top of the region (B56 changes this for exact multiples), which is 904 bytes for the example's
   1,000–5,999 region. That gives displacements 5,096–5,999, with a first
   unit of 5,992–5,999. The page prints "5,096 to 5,099" and "5,092 to
   5,099" (page image checked) [p.10-105]. The rule is adopted; the example
@@ -742,6 +901,202 @@ process scheduling, dispatching modes, initialization and storage lifetimes.
 - **B25 — Requalify Process.** The manual says IPC 8 does not function
   correctly if GDPs may go idle, without saying what goes wrong [p.6-5]. The
   documented function is specified. The defect is not modelled.
+- **B26 — Results from unnormal operands.** Add, subtract, multiply and
+  divide accept unnormal operands [p.8-17], but the manual does not say
+  whether the result is normalized. ASSUMPTION: the operand's exact value is
+  used and the result is normalized and rounded as usual, following "The GDP
+  performs floating-point arithmetic using normalized floating-point
+  numbers" [p.8-10]. AdaPX does the same. **Open.**
+- **B27 — Size of a remainder step.** REM_TR performs "one step of the
+  division algorithm" [p.10-59] without saying how many quotient bits a step
+  produces. ASSUMPTION: up to 64, counted from the first one that is not 0,
+  which also AdaPX uses. Software that loops
+  as on p.8-18 gets the same final remainder with any step size, but the
+  intermediate values and the number of passes differ. **Open.**
+- **B28 — Negative number to ordinal.** For CVT_TR_O, page 10-61 raises
+  Ordinal Overflow when the rounded value is below 0. Page 12-28 raises
+  Domain Error for a negative operand. They differ for every negative
+  operand, also for one that rounds to 0. The chapter 12 table is adopted,
+  because it separates this case from the overflow above 4,294,967,295.
+  AdaPX does the same. Minus zero converts to 0. **Open.**
+- **B29 — Memory accesses and cache sizes.** The manual gives neither the
+  length and order of an instruction's accesses nor the number of cache
+  entries. ASSUMPTION: the rules in
+  [`memory_accesses.md`](memory_accesses.md) and section 3.1 of
+  [`processor_behaviour.md`](processor_behaviour.md). Sizes are parameters.
+  **Open.**
+- **B30 — What finds a data object cache entry.** Page 7-27 says the cache is
+  searched by the access selector. With that key, an entry would go stale
+  when software overwrites an AD, when an environment is entered and on
+  every CALL. Yet pages 6-1 and 6-2 name only descriptor changes as hazards,
+  and p.6-4 says that a process switch does not affect the cache.
+  ASSUMPTION: entries are found by object. The difference shows only if the
+  original really returned stale ADs. **Open.**
+- **B31 — Access kind in a length fault.** For an operand beyond the end of
+  an object that a program names by an access selector, p.12-14 fits twice:
+  "Access Environment" (AAA = 100), and "data part" with segment "Object
+  Cache" (0xx and 1110) [p.12-15]. Both give the access selector.
+  ASSUMPTION: 100. AdaPX does the same. **Open.**
+- **B32 — CLR/ during an access.** The data sheet ends the access at once and
+  says that ICS means nothing while CLR/ is low. It does not say what the
+  slave does with the rest. ASSUMPTION: the bus is idle in the next clock, and
+  ICS is ignored for five more clocks, the time in which no message is
+  serviced [171873-001 p.20]. A 43204 that is still stretching then could be
+  mistaken for a message. The [43204](../../intel_43204/spec/spec.md) expects
+  Clear PU only while the processor is idle (J42). **Open.**
+- **B33 — Marking object tables.** The manual says when a segment is marked
+  Accessed and Altered, but not whether that covers the object tables that the
+  processor reads and whose descriptors it marks. ASSUMPTION: when a table
+  enters the table cache, both bits are set if either is missing. The
+  directory itself is not marked. A memory manager then never finds a table
+  that looks unused or unchanged although it is neither. **Open.**
+- **B34 — Refinement larger than its base object.** Page 12-15 has a segment
+  name for it (1110, object), but the manual gives no rule for when the check
+  is made. ASSUMPTION: whenever the refinement is translated; the access part
+  only for an object register, since an operand cannot reach it. The
+  processor type of both descriptors must allow a GDP. AdaPX does not look at
+  the type of the refinement. **Open.**
+- **B35 — Limits of the operand stack.** The manual names overflow and
+  underflow of the stack, but not the exact limits. ASSUMPTION: a pop faults
+  if SP would go below 0, a push if it would go beyond the context's data part
+  or beyond 65,535. AdaPX already stops at the initial SP that the instruction
+  object names. A pushed byte takes a whole element, whose upper half is
+  written as 0. If an instruction both runs beyond the last instruction
+  address and has a stack fault, 0020 is reported; AdaPX reports the stack
+  fault. **Open.**
+- **B36 — Limits of the instruction pointer.** ASSUMPTION: the branch itself
+  faults, not the instruction after it: 0020 if the new address does not fit
+  in 16 bits, 0400 if it is not inside the instruction object. An instruction
+  that ends beyond the last address faults with 0020, except a branch that
+  does not use that address. **Open.**
+- **B37 — When a result underflows.** Pages 8-22, 8-23 and 12-23 compare "the
+  true result" with the smallest normal number. ASSUMPTION: this is the
+  value before rounding, so a value just below the limit faults even if it
+  would round up to it. The x87 decides after rounding. AdaPX decides like
+  us. Overflow is decided after rounding [p.8-22]. **Open.**
+- **B38 — Precision control 3.** The manual lists three values. ASSUMPTION:
+  the fourth one rounds to 64 bits. **Open.**
+- **B39 — Exceptional result of an inexact operation.** The result before
+  rounding can have more than 64 significant bits, but the data item has
+  room for 64. ASSUMPTION: for arithmetic it is cut off after 64 bits; for
+  a conversion the item holds the source operand, as note (2) on p.12-17 says
+  for the other faults. AdaPX does the same. **Open.**
+- **B40 — When a fault stops the processor.** The manual gives no rule for a
+  fault that occurs while the fault data area of another one is written.
+  ASSUMPTION: the processor stops and keeps the code and place of the first
+  fault. The context, process and processor levels then follow in that order
+  once stages 9 and 10 exist. Until then a process-level fault stops the
+  processor if the Fault Vector Mode asks for the process level [p.9-41],
+  and a processor-level fault (bus error) always does. **Open.**
+- **B41 — Domain Access Index Overflow.** Of the two printed codes (B2), a
+  branch, a fault handler or a trace object whose index is beyond the access
+  part of the domain gives 01 0010. AdaPX does the same. Bits 1:0 of the
+  index do not count [p.10-12]. **Open.**
+- **B42 — Fault data items and Inexact Result.** ASSUMPTION: after an
+  overflow or underflow of an integer operator the First item holds source
+  operand 1, as note (2) on p.12-17 says for conversions; the manual says
+  nothing about the others. The item of a source of an order-2 operator is
+  the Second one (B14). An operand that was not yet read, and both items of
+  any fault that is not one of a data operator, are 0; the manual leaves
+  them undefined. Inexact Result says that the result, rounded without
+  regard to its range, is not exact. AdaPX leaves it 0 for a conversion to
+  an ordinal or integer whose operand is 2\*\*32 or more. **Open.**
+- **B43 — Trace events and faults.** ASSUMPTION: a trace event before an
+  instruction comes even if that instruction cannot be decoded. A fault of
+  a trace event itself is handled like one of an instruction, with
+  Operator ID 0. That includes a trace instruction object that is missing;
+  AdaPX then goes on without a trace. If event 4, which belongs to a fault,
+  has no trace object, B40 applies. **Open.**
+- **B44 — Operand stack after a fault.** Only a Domain Error restores the
+  stack [p.8-23]. ASSUMPTION: after every other fault the handler finds SP
+  and the top-of-stack register as they were at the fault, which is what
+  the post-instruction fields describe. Both SP fields count only what is
+  in memory; the Stack Full bits say if 2 more bytes are in the register
+  [p.12-6]. **Open.**
+- **B45 — Other fields of the fault data area.** ASSUMPTION: fault access
+  selector and displacement are 0 where pages 12-12 to 12-15 name none. After
+  a fault in the decoder, Post-instruction IP equals Pre-instruction IP. If
+  the instruction ends beyond address 65,535, Post-instruction IP keeps its
+  lower 16 bits. The Faulted Context AD is stored without setting the
+  Copied bit of the context, because the process holds that AD already.
+  Bytes 24 to 27 are not written. **Open.**
+- **B46 — Checks and stores of CALL and RETURN.** The algorithm of CALL
+  raises the allocation level before it reads the next context, which can
+  still fault [p.10-84]. ASSUMPTION: every check comes before the first
+  store, in CALL and in RETURN. A fault then leaves both contexts and the
+  process unchanged, apart from Accessed, Altered and Copied bits. A bus
+  error in the middle of the stores is a processor-level fault and stops
+  the processor (B40). **Open.**
+- **B47 — CALL through a refinement of a domain.** ASSUMPTION: the
+  instruction object index of the instruction counts from the start of the
+  refinement and must lie inside it, so a caller reaches only the entries it
+  was given. The new context gets an AD for the base domain, and its DAI
+  counts from there [p.10-84]. That AD keeps the caller's rights, plus Write.
+  The callee therefore reads its own domain as environment 1 only if the
+  caller's AD had Read rights. **Open.**
+- **B48 — The next context.** The manual says that contexts are allocated
+  before a process runs. ASSUMPTION: type and level of the next context are
+  right already; CALL stores its lengths in the object descriptor and
+  clears it, but does not check its level. **Open.**
+- **B49 — Dynamic types in AMPLIFY RIGHTS.** ASSUMPTION: the type definition
+  objects are the same if directory index, segment index and valid bit are
+  the same; rights do not count. The access part of the type control object
+  is read only for a user dynamic type. **Open.**
+- **B50 — Environments after RETURN.** The process object has levels of the
+  entered environments, not their ADs. ASSUMPTION: RETURN loads environments
+  1 to 3 again from ADs 5 to 7 of the caller and stores their levels; an
+  invalid AD gives FFFF. If a program overwrites one of these ADs, the entered
+  environment stays as it was until the next ENTER or RETURN. AdaPX looks at
+  the AD in each instruction. **Open.**
+- **B51 — Trace events before a RETURN.** ASSUMPTION: an open object gives one
+  event, code 2 or 3, before RETURN or RETURN AND FAULT, in full mode as in flow
+  mode. Without this, the full mode would give code 1, and the
+  trace routine would resume at the RETURN with BR_ISEG_WO_TRACE, which has
+  the same effect. If that branch led to the RETURN, there is no second event.
+  If RETURN is the first instruction in an object
+  in flow mode, AdaPX gives code 1. **Open.**
+- **B52 — ADJUST STACK POINTER.** The manual lists the two stack faults.
+  ASSUMPTION: a value below 0 underflows, a value above the length of the
+  context (B35) overflows. An odd value, or one inside the first 16 bytes, is
+  not checked, and neither is the first SP in the header of an instruction
+  object. A program that uses such a value gets no defined result. **Open.**
+- **B53 — Storage given back by RETURN.** RETURN takes the caller's top of the
+  storage stack as the new end [p.10-88]. ASSUMPTION: it does not check that
+  local objects were allocated in order. If exactly one of the two storage ADs
+  is null, the fault is 0200. **Open.**
+- **B54 — Codes and places of faults of object operators.** ASSUMPTION: 0203
+  to 0206 and 0208 report the access selector of the operand concerned; CALL
+  and RETURN report 0. Error 0207 is listed for CALL but no step of the
+  algorithm can raise it, so it never occurs there. **Open.**
+- **B55 — Rights and places of the lock operators.** The manual lists Source
+  Representation Rights Fault for LOCK OBJECT and UNLOCK OBJECT [p.12-32]
+  without saying which rights. ASSUMPTION: the AD must have read and write
+  rights. Their faults 0206 and 0209 report the access selector of operand 1
+  and the displacement of the lock, as AdaPX does. The locker ID is the
+  process ID of the process object, not checked for 0. **Open.**
+- **B56 — Block Move of an exact multiple of 2,048 bytes.** The page heading
+  says that the operator moves up to 2,048 bytes, the rule says region modulo
+  2,048, which never gives 2,048 and moves nothing for a region of exactly
+  2,048 [p.10-105]. ASSUMPTION: ((region − 1) mod 2,048) + 1 bytes, which
+  differs only there. AdaPX does the same. Checks before the first move, in
+  this order: both regions end inside 65,536 bytes (0001), valid ADs, write
+  rights (60E0) and read rights (20C0), room in the destination (6080). The
+  source is checked as it is read, before anything is stored. **Open.**
+- **B57 — Indivisible operators and the stack.** ASSUMPTION: the room for the
+  old value is checked before the read-modify-write, so a full stack gives
+  7880 and leaves operand 2 alone. An operand 2 that is on the stack is
+  popped, the result pushed, then the old value. **Open.**
+- **B58 — Interconnect operators on other objects.** MOVE TO and MOVE FROM
+  INTERCONNECT require an interconnect descriptor [p.12-34]. ASSUMPTION: the
+  Accessed and Altered bits of that descriptor are not set. **Open.**
+- **B59 — RETRIEVE TYPE DEFINITION of an interconnect object.** The manual
+  names three sources of the type definition AD, none for an interconnect
+  object, and lists no fault for it [pp.10-71, 12-31]. ASSUMPTION: the system
+  type field reads as 0, so the generic type definition is returned. AdaPX
+  faults. **Open.**
+- **D4 — Negate and absolute value. Corrected.** Section 6.2 used to say
+  that they do not check their operand, against the fault table of this same
+  specification. The comparison with AdaPX exposed it.
 - **D3 — Event order between instructions.** The manual leaves the order of
   the IPC, timeout and trace checks undefined [p.6-7]. Any fixed order
   conforms, and a comparison against another model must allow for this.
