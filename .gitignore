@@ -91,6 +91,10 @@ design/amd_am29xxx/members/*/formal/*
 !design/amd_am29xxx/members/*/formal/*.sby
 !design/amd_am29xxx/members/*/formal/*_props.sv
 
+design/dec_cvax/*/formal/*
+!design/dec_cvax/*/formal/*.sby
+!design/dec_cvax/*/formal/*_props.sv
+
 design/dec_vax/*/formal/*
 !design/dec_vax/*/formal/*.sby
 !design/dec_vax/*/formal/*_props.sv
