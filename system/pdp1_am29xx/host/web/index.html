@@ -20,15 +20,27 @@
     <h2>Console</h2>
     <div class="switches">
       <div class="row"><label>Test word</label><div id="tw-bits" class="bits"></div><output id="tw-value">000000</output></div>
+      <div class="row"><label>Address</label><div id="ta-bits" class="bits"></div><output id="ta-value">000000</output></div>
       <div class="row"><label>Sense</label><div id="ss-bits" class="bits small"></div><output id="ss-value">00</output></div>
     </div>
     <div class="buttons">
-      <button id="run">RUN</button>
-      <button id="step">STEP</button>
-      <button id="reset">RESET</button>
-      <button id="resume">RESUME</button>
-      <button id="demo">LOAD DEMO</button>
+      <button id="start" title="Start at the address switches, sequence break mode off">START</button>
+      <button id="start-up" title="Start pushed up: sequence break mode on">START &uarr;</button>
+      <button id="stop">STOP</button>
+      <button id="resume">CONTINUE</button>
+      <button id="examine" title="Show the addressed word in AC and MB">EXAMINE</button>
+      <button id="deposit" title="Store the test word at the address">DEPOSIT</button>
+      <button id="readin" title="Load the mounted tape and start its program">READ IN</button>
+      <button id="step">SINGLE INST</button>
+      <button id="extend" title="Extend switch, read by START and READ IN">EXTEND</button>
     </div>
+    <div class="buttons">
+      <button id="reset">RESET</button>
+      <button id="demo">LOAD DEMO</button>
+      <button id="mount-sw">MOUNT SPACEWAR! TAPE</button>
+      <label class="file">MOUNT TAPE FILE<input id="tape-file" type="file" accept=".rim,.bin,.ptr,.tape"></label>
+    </div>
+    <p class="hint" id="tape-note">Reader empty. Mount a read-in tape, then press READ IN.</p>
     <table class="registers">
       <tr><th>PC</th><td id="pc">0000</td><th>MA</th><td id="ma">0000</td></tr>
       <tr><th>AC</th><td id="ac">000000</td><th>IO</th><td id="io">000000</td></tr>
@@ -63,6 +75,6 @@
   </section>
 </main>
 <script id="bootstrap" type="application/json">{}</script>
-<script src="app.js?v=4"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>

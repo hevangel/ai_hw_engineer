@@ -44,7 +44,7 @@ for name, group, last, what in [
     JOBS[f"cover_{name}"] = ("cover", group, last, what, None)
 for name, group, last, fault in [
         # power-up contents of the slice word that dzm stores (found by this proof)
-        ("dzm_reset", "op == 5'o16", 50, ("pdp1_uc.sv", r"(12'h001: word_o = 104'h)0252", r"\g<1>0022")),
+        ("dzm_reset", "op == 5'o16", 50, ("pdp1_uc.sv", r"(12'h001: word_o = 104'h)[0-9a-f]{3}", r"\g<1>002")),
         # failure note 2026-12-24: unused opcodes entered the DECtape microcode
         ("illegal", "op == 5'o36", 50, ("pdp1_microseq.sv", r"(default:\s+op_entry = )12'h100", r"\g<1>12'h0F0")),
         # overflow from one operand sign only

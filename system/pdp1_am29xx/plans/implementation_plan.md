@@ -25,7 +25,8 @@ display-break path remain open. Issue
 6. **Oracle** — done. SIMH PDP-1 built in a pinned Ubuntu container and driven
    through `show cpu history`; the RTL trace is compared instruction by
    instruction.
-7. **Web panel and waveform** — done: registers, switches, tape/keyboard
+7. **Web panel and waveform** — done: registers, switches, console keys
+   (START, STOP, CONTINUE, EXAMINE, DEPOSIT, READ IN), tape upload, keyboard
    queues, display canvas, typewriter, FST capture and Surfer embedding.
 8. **Authentic software** — Spacewar! 3.1 done: boots from its RIM tape and
    plots the same points as SIMH, idle and with control-box input. Spacewar!

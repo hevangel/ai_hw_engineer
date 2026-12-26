@@ -158,6 +158,37 @@ struct Machine {
     if (top->kbd_pop_o && !keys.empty()) { keys.pop_front(); kbd_next = total_micro + kbd_gap; }
   }
 
+  // Halted with no console key action (such as read-in) in progress.
+  bool idle() const { return top->halted_o && !top->key_busy_o; }
+
+  // STOP: the machine halts at the end of the current instruction.
+  void stop() {
+    top->stop_i = 1;
+    for (int i = 0; i < 100000 && !idle(); i++) step_cycle();
+    top->stop_i = 0;
+  }
+
+  // A console lever key. The keys act on a halted machine, so stop it first.
+  // READ IN returns once the reader has started; the caller runs the machine.
+  void press(int code, bool up) {
+    if (!idle()) stop();
+    top->key_i = code;
+    top->key_up_i = up;
+    top->key_stb_i = 1;
+    step_cycle();
+    top->key_stb_i = 0;
+    for (int i = 0; code != 3 && i < 100 && top->key_busy_o; i++) step_cycle();
+  }
+
+  bool mount(const std::string &path) {
+    FILE *f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    int c;
+    while ((c = std::fgetc(f)) != EOF) tape.push_back((unsigned)c & 0377);
+    std::fclose(f);
+    return true;
+  }
+
   unsigned long tick_cnt = 0;
   void step_cycle() {
     feed_io();
@@ -190,14 +221,15 @@ std::string json_state(Machine &m) {
                 "{\"pc\":%u,\"ac\":%u,\"io\":%u,\"ir\":%u,\"mb\":%u,\"ma\":%u,"
                 "\"ov\":%u,\"halted\":%u,\"illegal\":%u,\"microaddr\":%u,\"sbsEnb\":%u,"
                 "\"sbsPending\":%u,\"flags\":%u,\"microcycles\":%llu,"
-                "\"coreCycles\":%u}",
+                "\"coreCycles\":%u,\"readin\":%u}",
                 (unsigned)m.top->pc_o, (unsigned)m.top->ac_o, (unsigned)m.top->io_o,
                 (unsigned)m.top->ir_o, (unsigned)m.top->mb_o, (unsigned)m.top->ma_o,
-                (unsigned)m.top->ov_o, (unsigned)m.top->halted_o,
+                (unsigned)m.top->ov_o, (unsigned)m.idle(),
                 (unsigned)m.top->illegal_o, (unsigned)m.top->microaddr_o,
                 (unsigned)m.top->sbs_enb_o,
                 (unsigned)m.top->sbs_pending_o, (unsigned)m.top->flag_o,
-                (unsigned long long)m.total_micro, (unsigned)m.top->core_cycles_o);
+                (unsigned long long)m.total_micro, (unsigned)m.top->core_cycles_o,
+                (unsigned)m.top->readin_o);
   return buf;
 }
 
@@ -238,7 +270,7 @@ void run_cycles(Machine &m, unsigned long cycles) {
                     (unsigned long long)m.top->trace_micro_o);
       m.trace_lines.emplace_back(buf);
     }
-    if (m.top->halted_o) break;
+    if (m.idle()) break;
     if (stop_pc >= 0 && m.top->trace_o && (long)(m.top->trace_pc_o & 0xffff) == stop_pc) break;
   }
 }
@@ -256,7 +288,7 @@ int main(int argc, char **argv) {
   std::string image, trace_path, kbd_text;
   unsigned long max_micro = 400000;
   unsigned tw = 0, ss = 0;
-  bool batch = false;
+  bool batch = false, readin = false;
 
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
@@ -288,6 +320,8 @@ int main(int argc, char **argv) {
     else if (a == "--kbd" && i + 1 < argc) kbd_text = argv[++i];
     else if (a == "--kbd-gap" && i + 1 < argc) m.kbd_gap = std::strtoull(argv[++i], nullptr, 0);
     else if (a == "--sbs-every" && i + 1 < argc) sbs_every = std::strtoul(argv[++i], nullptr, 0);
+    else if (a == "--ta" && i + 1 < argc) m.top->ta_i = std::strtoul(argv[++i], nullptr, 8);
+    else if (a == "--readin") readin = true;   // press READ IN with --tape mounted
     else if (a == "--batch") batch = true;
     else if (a == "--mem" && i + 1 < argc) {
       unsigned k = std::strtoul(argv[++i], nullptr, 0);   // K words, multiple of 4
@@ -332,12 +366,7 @@ int main(int argc, char **argv) {
   if (!tape_path.empty()) {
     // The reader takes the tape frame by frame (8 channels); rpb assembles
     // words from frames with channel 8 punched.
-    FILE *f = std::fopen(tape_path.c_str(), "rb");
-    if (f) {
-      int c;
-      while ((c = std::fgetc(f)) != EOF) m.tape.push_back((unsigned)c & 0377);
-      std::fclose(f);
-    }
+    if (!m.mount(tape_path)) { std::cerr << "cannot open " << tape_path << "\n"; return 1; }
   }
   if (!dt_path.empty()) {
     FILE *f = std::fopen(dt_path.c_str(), "rb");
@@ -346,6 +375,10 @@ int main(int argc, char **argv) {
   if (!drum_path.empty()) {
     FILE *f = std::fopen(drum_path.c_str(), "rb");
     if (f) { size_t n = std::fread(drum.data(), 4, drum.size(), f); (void)n; std::fclose(f); }
+  }
+  if (readin) {
+    m.press(3, false);
+    m.trace_lines.clear();
   }
   if (batch) {
     if (sbs_every == 0) {
@@ -357,7 +390,7 @@ int main(int argc, char **argv) {
         run_cycles(m, 1);
         m.top->sbs_req_i = 0;
         run_cycles(m, sbs_every - 1);
-        if (m.top->halted_o) break;
+        if (m.idle()) break;
       }
     }
     if (!trace_path.empty()) {
@@ -414,7 +447,7 @@ int main(int argc, char **argv) {
             m.trace_lines.emplace_back(buf);
             done++;
           }
-          if (m.top->halted_o) break;
+          if (m.idle()) break;
         }
         (void)before;
       }
@@ -438,6 +471,32 @@ int main(int argc, char **argv) {
         m.step_cycle();
       }
       std::cout << json_state(m) << "\n";
+    } else if (cmd == "TA") {               // extension and address switches
+      unsigned value = 0;
+      iss >> std::oct >> value;
+      m.top->ta_i = value & 0177777;
+      std::cout << json_state(m) << "\n";
+    } else if (cmd == "EXTEND") {           // EXTEND switch
+      unsigned value = 0;
+      iss >> value;
+      m.top->ext_sw_i = value & 1;
+      std::cout << json_state(m) << "\n";
+    } else if (cmd == "STOP") {
+      m.stop();
+      std::cout << json_state(m) << "\n";
+    } else if (cmd == "PRESS") {            // PRESS START [UP] | EXAMINE | DEPOSIT | READIN
+      std::string key, how;
+      iss >> key >> how;
+      int code = key == "START" ? 0 : key == "EXAMINE" ? 1 : key == "DEPOSIT" ? 2 : key == "READIN" ? 3 : -1;
+      if (code < 0) { std::cout << "{\"ok\":false,\"error\":\"unknown key\"}\n"; std::cout.flush(); continue; }
+      m.press(code, how == "UP");
+      std::cout << json_state(m) << "\n";
+    } else if (cmd == "TAPEBIN") {          // mount a tape image: raw 8-channel frames
+      std::string path;
+      iss >> path;
+      m.tape.clear();
+      bool ok = m.mount(path);
+      std::cout << "{\"ok\":" << (ok ? "true" : "false") << ",\"frames\":" << m.tape.size() << "}\n";
     } else if (cmd == "TW") {
       unsigned value = 0;
       iss >> std::oct >> value;
