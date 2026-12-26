@@ -39,6 +39,7 @@ LDLX	1001010zzzdddd00	ssssppp10000iiii	d z s p i	43202	rom	As LDL, offset in W[i
 STUX	1001011zzzdddd00	ssssppp10000iiii	d z s p i	43202	rom	As STU, offset in W[i]
 SEL	10100000ddddssss	000000000000000w	d s w	43202	rom	SLOT := place of the AD that access selector W[s] names; W[d] := that AD. w = 1 if it is to be changed
 RES	10100001ddddssss	ktttttf000000000	d s k t f	43202	rom	S[d] := object of AD W[s]. k = 1: it must have system type t. f = 1: go through a refinement to the base object
+RESI	10100001ddddssss	0000000100000000	d s	43202	rom	S[d] := interconnect object of AD W[s]; any other object faults
 LVL	10100010ddddssss	-	d s	43202	rom	W[d] := level of S[s]
 SLVL	10100011dddd0000	-	d	43202	rom	W[d] := level of the object that holds SLOT; of the base object for a refinement
 COP	101001000000ssss	-	s	43202	rom	Set the Copied bit of the object of AD W[s]
@@ -50,9 +51,10 @@ DLEN	10101001ddddssss	-	d s	43202	rom	W[d] := bytes in the data part of S[s], 0 
 FORM	1011000000nn0000	1 to 7 words	n	43202	decoder	Form the address of operand n, see chip_interface.md section 3
 GET	10110001nn00dddd	-	d n	43202	rom	W[d] := operand n. A stack operand is popped
 PUT	10110010nn00dddd	-	d n	43202	rom	Operand n := W[d]. A stack operand is pushed
-GETL	10110011nn00dddd	-	d n	43202	rom	As GET, first half of a read-modify-write
+GETL	10110011nn00dddd	-	d n	43202	rom	As GET, first half of a read-modify-write; the value also goes to R
 PUTU	10110100nn00dddd	-	d n	43202	rom	As PUT, second half
 PUTR	10110101nn000000	-	n	43202	rom	Operand n := R. A stack operand is pushed
+PUTUR	10110101nn000001	-	n	43202	rom	As PUTR, second half of a read-modify-write
 GETR	10110110nn000000	-	n	43202	rom	R := operand n. A stack operand is popped
 TOPR	10110111nn000000	-	n	43202	rom	R := top of the operand stack, as many bytes as operand n has. Nothing is popped
 DATA	1100ooooootttuuu	-	o t u	43202	rom	R := data operator o on A of type t and B of type u. u = 0, or left out: B has type t. Codes are in data_operations.tsv

@@ -684,6 +684,92 @@ def local_objects():
     return image, start, out, end, answers
 
 
-CONTEXTS = [recursion, type_manager, refined_domain, raised, traced_calls, local_objects, own_environments]
+def locks_and_moves():
+    """The operators of locks, blocks, the interconnect and the indivisible ones, with their faults.
+    The handler lists the fault codes and goes on behind the faulted instruction."""
+    a, h = Assembler(), Assembler()
+    interconnect, odd = 22 << 2, 23 << 2
+    hidden, fixed = 24 << 2, 25 << 2                     # DATA without read, and without write rights
+    words = {}
+
+    def word(name, value, size=2):
+        words[name] = at(0x40 + 4 * len(words))
+        a.put(0x40 + 4 * (len(words) - 1), [value], size)
+        return words[name]
+    data_sel = word("data", img.DATA_SELECTOR)
+    lock, taken, one = word("lock", 0x380), at(0x382), at(0x384)
+    a.put(0x380, [0, 0, 0], 2)
+    # Locks: taken, refused after all retries, given back, and given back once too often
+    a("LOCK_OBJ", data_sel, lock, taken)
+    a("LOCK_OBJ", data_sel, lock, one)
+    a("CALL_THRU_DOMAIN", word("link", NO_LINK), word("beyond", 0x3FFF << 2, 4))       # 0202: no domain there, no selector
+    a("UNLOCK_OBJ", data_sel, lock)
+    a("UNLOCK_OBJ", data_sel, lock)                       # 0209
+    # Indivisible operators: the old value is on the stack
+    a.put(0x386, [5, 7], 2)
+    a.put(0x390, [0x00FF00FF, 3], 4)
+    a("INDIV_ADD_SO", at(0x386), at(0x388))
+    a("MOV_SO", S, at(0x38A))
+    a("INDIV_ADD_O", at(0x390), at(0x394))
+    a("MOV_O", S, at(0x398))
+    a.put(0x39C, [0x0303, 0x000F, 0xF000], 2)            # field: 4 bits at bit 3
+    a("INDIV_INS_SO", at(0x39C), at(0x39E), at(0x3A0))
+    a("MOV_SO", S, at(0x3A2))
+    a.put(0x3A4, [0x0303], 2)
+    a.put(0x3A8, [0x0005, 0x12340000], 4)
+    a("INDIV_INS_O", at(0x3A4), at(0x3A8), at(0x3AC))
+    a("MOV_O", S, at(0x3B0))
+    # Interconnect: the value that was written comes back
+    a("MOV_TO_ICT", word("ict", interconnect), word("four", 4), word("value", 0x1234))
+    a("MOV_FM_ICT", words["ict"], words["four"], at(0x3B4))
+    a("MOV_TO_ICT", words["ict"], word("odd offset", 3), words["value"])              # 0206
+    a("MOV_FM_ICT", words["ict"], words["odd offset"], at(0x3B6))                     # 0206
+    a("MOV_TO_ICT", word("odd", odd), words["four"], words["value"])                  # 0205
+    a("MOV_FM_ICT", words["odd"], words["four"], at(0x3B6))                           # 0205
+    # Block moves: more than 256 bytes, unaligned; the top of a region of more than 2048 bytes
+    for k in range(34):
+        a.put(0x400 + 8 * k, [0x1111111111111111 * (k % 15 + 1)], 8)
+    a.put(0x800, [0xA5A5A5A55A5A5A5A, 0x0123456789ABCDEF], 8)
+
+    def move(name, target, source, count):
+        a("BLK_MOV", word(name + " to", target[0] | target[1] << 16, 4),
+          word(name + " from", source[0] | source[1] << 16, 4), word(name + " count", count))
+    here = img.DATA_SELECTOR
+    move("long", (here, 0x602), (here, 0x400), 263)                                   # 33 units
+    move("top", (here, 0x100), (here, 0), 2048 + 15)                                  # 2 units, from 2048 on
+    move("end", (here, 0xFFF8), (here, 0), 15)                                        # 0001
+    move("hidden", (here, 0x600), (hidden, 0), 15)                                    # 20C0
+    move("fixed", (fixed, 0x600), (here, 0), 15)                                      # 60E0
+    move("short", (here, 0x0FFC), (here, 0), 7)                                       # 6080
+    # A full operand stack: no room for the old value
+    a.put(0x3C0, [0x410 - 16, -(0x410 - 16) & 0xFFFF], 2)
+    a("ADJ_SP", at(0x3C0), at(0x3C4))
+    a("INDIV_ADD_SO", at(0x386), at(0x388))                                           # 7880
+    a("INDIV_ADD_O", at(0x390), at(0x394))                                            # 7880
+    a("INDIV_INS_SO", at(0x39C), at(0x39E), at(0x3A0))                                # 7880
+    a("INDIV_INS_O", at(0x3A4), at(0x3A8), at(0x3AC))                                 # 7880
+    a("ADJ_SP", at(0x3C2), at(0x3C4))
+    h("MOV_SO", area(66), element(0x3D0, 26))             # the codes, in their order
+    h("INC_SO", EVENTS, EVENTS)
+    h("BR_ISEG_WO_TRACE", area(48))
+    faults = [0x0202, 0x0209, 0x0206, 0x0206, 0x0205, 0x0205, 0x0001, 0x20C0, 0x60E0, 0x6080] + [0x7880] * 4
+    image, start, out, end, answers = finish(a, [
+        (img.DATA + 0x380, 2, 0), (img.DATA + 0x382, 1, 1), (img.DATA + 0x384, 1, 0),
+        (img.DATA + 0x388, 2, 12), (img.DATA + 0x38A, 2, 7),
+        (img.DATA + 0x394, 4, 0x00FF0102), (img.DATA + 0x398, 4, 3),
+        (img.DATA + 0x3A0, 2, 0xF078), (img.DATA + 0x3A2, 2, 0xF000),
+        (img.DATA + 0x3AC, 4, 0x12340028), (img.DATA + 0x3B0, 4, 0x12340000),
+        (img.DATA + 0x602, 8, 0x1111111111111111), (img.DATA + 0x702, 8, 0x3333333333333333),
+        (img.DATA + 0x900, 8, 0xA5A5A5A55A5A5A5A), (img.DATA + 0x908, 8, 0x0123456789ABCDEF),
+        (img.DATA + 26, 2, len(faults)), *[(img.DATA + 0x3D0 + 2 * k, 2, code) for k, code in enumerate(faults)]])
+    system(image)
+    h.attach(image, out, FAULT, 0, CLOSED)
+    for slot, name, rights in ((22, "ICT", img.RIGHTS), (23, "ICT_ODD", img.RIGHTS),
+                               (24, "DATA", img.RIGHTS & ~(1 << 18)), (25, "DATA", img.RIGHTS & ~(1 << 19))):
+        image.slot(img.CONTEXT, slot, image.ad(name, rights))
+    return image, start, out, end, answers
+
+
+CONTEXTS = [locks_and_moves, recursion, type_manager, refined_domain, raised, traced_calls, local_objects, own_environments]
 ALL = [total, sort, fibonacci, divisor, expression, checksum, remainder, statistics, saturate, full_trace, flow_trace,
        *CONTEXTS]

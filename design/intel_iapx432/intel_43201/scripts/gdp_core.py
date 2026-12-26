@@ -19,6 +19,7 @@ import gdp_encoder as enc                              # noqa: E402
 import gdp_float                                       # noqa: E402
 import gdp_model as model                              # noqa: E402
 import gdp_objects                                     # noqa: E402
+import gdp_storage                                     # noqa: E402
 
 IP_OVERFLOW, DISPLACEMENT = 0x0020, 0x0400             # [pp.12-9, 12-30]
 FETCH_FAULT = 0x0400                                   # [p.12-11]; also undefined opcodes (A8)
@@ -26,11 +27,11 @@ DOMAIN_INDEX = 0x0202                                  # Domain Access Index Ove
 DATA_FAULT = {model.DOMAIN: 0, model.OVERFLOW: 1, model.UNDERFLOW: 2, model.INEXACT: 3}
 OBJECT = {"COPY_AD", "NULL_AD", "AMPLIFY_RIGHTS", "RESTRICT_RIGHTS", "RETRIEVE_TYPE_DEF", "INSPECT_AD", "INSPECT_OBJ",
           "EQL_ACCESS", "MOV_TO_EDV", "MOV_FM_EDV", "ENTER_ENV_1", "ENTER_ENV_2", "ENTER_ENV_3", "COPY_PRCS_GLOBALS",
-          "SET_CTXT_MODE", "ADJ_SP", "CALL", "CALL_THRU_DOMAIN", "RET", "RET_FAULT"}                  # of stage 7
-WRITES = {"INSPECT_AD", "MOV_FM_EDV", "EQL_ACCESS", "ADJ_SP"}             # those with a result
+          "SET_CTXT_MODE", "ADJ_SP", "CALL", "CALL_THRU_DOMAIN", "RET", "RET_FAULT"} | gdp_storage.NAMES  # of stages 7 and 8
+WRITES = {"INSPECT_AD", "MOV_FM_EDV", "EQL_ACCESS", "ADJ_SP", "LOCK_OBJ", "MOV_FM_ICT"}       # those with a result
 BRANCHES = {"BR_T", "BR_F", "BR_INDIRECT", "BR_ISEG", "BR_ISEG_WO_TRACE"}
-READS_LAST = BRANCHES | OBJECT - WRITES                # the last operand is a source
-MODIFIES = {"INS_SO", "INS_O"}                         # the destination is also a source
+MODIFIES = {"INS_SO", "INS_O"} | gdp_storage.ATOMIC    # the destination is also a source
+READS_LAST = BRANCHES | OBJECT - WRITES - MODIFIES     # the last operand is a source
 FLOW = BRANCHES | {"BR", "RET", "RET_FAULT"}                             # can replace the IP and do not use the next one
 SEGMENT_BRANCH = {"BR_ISEG", "BR_ISEG_WO_TRACE", "BR_ISEG_LINK"}
 CONTROL = FLOW - OBJECT | SEGMENT_BRANCH | {"BREAKPOINT"}
@@ -41,7 +42,7 @@ CONTEXT_FAULTED, VECTOR, ENABLE = 1 << 2, 1 << 3, 1 << 6         # process statu
 
 
 def built(row):
-    """Operators of stages 4 to 7."""
+    """Operators of stages 4 to 8."""
     return row["mnemonic"] in CONTROL | OBJECT or row["group"] != "OBJECT"
 
 
@@ -64,7 +65,7 @@ def operator_ids():
 OPERATOR_ID = operator_ids()
 
 
-class Core(gdp_objects.Objects):
+class Core(gdp_objects.Objects, gdp_storage.Storage):
     def __init__(self, unit, ip, sp, status=0, process_status=0, dai=2 << 2):
         """status, process_status: with rounding, precision, inexact control and trace mode.
         unit.s[4] is the process object, unit.s[5] the processor object."""
@@ -240,10 +241,10 @@ class Core(gdp_objects.Objects):
             raise adr.Fault(IP_OVERFLOW)
         self.where, values, formed = {}, {}, {}
 
-        def fetch(n):
+        def fetch(n, half=0):
             if places[n - 1] not in (1, 2, 3):
                 return self.pop(sizes[n - 1])
-            return unit.get(n, where=self.where[n])
+            return unit.get(n, half, where=self.where[n])
 
         # Operands in their order [p.7-26], but the value nearer to the top first
         order = [2, 1, 3] if places[:1] == ("s2",) else range(1, last + 1)
@@ -271,7 +272,13 @@ class Core(gdp_objects.Objects):
         if name in READS_LAST and last:
             operands.append(fetch(last))
         if name in MODIFIES:
-            operands.append(fetch(last))
+            if name in gdp_storage.ATOMIC:
+                self.room(sizes[-1])                   # for the old value, B57
+            operands.append(fetch(last, int(name in gdp_storage.ATOMIC)))
+        if name in gdp_storage.ATOMIC:
+            self.atomic(name, operands, last, places[-1] not in (1, 2, 3), sizes[-1])
+            self.ip = following
+            return None
         if name in OBJECT:
             result = getattr(self, "op_" + name.lower())(*operands)
             if name not in WRITES:

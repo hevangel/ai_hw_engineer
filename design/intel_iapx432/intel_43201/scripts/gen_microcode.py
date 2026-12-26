@@ -17,7 +17,7 @@ import gdp_encoder as enc                              # noqa: E402
 import gdp_uasm as uasm                                # noqa: E402
 from gen_decode_tables import operator_numbers         # noqa: E402
 
-SOURCES = ["branch.uc", "data.uc", "float.uc", "object.uc", "context.uc", "fault.uc"]
+SOURCES = ["branch.uc", "data.uc", "float.uc", "object.uc", "context.uc", "storage.uc", "fault.uc"]
 # Started by the sequencer itself; TRACE_x instead of TRACE before operator x
 ROUTINES = ["FAULT", "TRACE_RET", "TRACE_RET_FAULT", "TRACE"]
 OUT = os.path.join(HERE, "..", "src", "intel_43201_rom.sv")
@@ -27,10 +27,10 @@ KIND = {"read": 0, "write": 1, "modify": 2, "late": 3}
 BUILT = {"NOP", "RET", "END", "ENDNT", "STOP", "FAULT", "JMP", "CALL", "BC", "LIT", "LIT16", "LITH", "MOV", "ADD",
          "SUB", "AND", "OR", "XOR", "BIC", "TEQ", "TLTU", "TZ", "TBIT", "EXT", "INS", "LD", "ST", "LDL", "STU",
          "LDX", "STX", "LDLX", "STUX", "LDDAI", "SEL", "RES", "LVL", "LVLB", "SLVL", "DLEN", "COP", "ODR", "MOVS", "CLR",
-         "FLUSH", "WAIT", "GET", "PUT", "PUTR", "GETR", "TOPR", "DATA", "RDS", "WRS"}
+         "FLUSH", "WAIT", "GET", "PUT", "PUTR", "GETL", "PUTU", "PUTUR", "PUSH", "RESI", "GETR", "TOPR", "DATA", "RDS", "WRS"}
 # Special registers: SP, IP, DAI, both statuses, fault information, TARGET, NEXT_IP, the fault data area's, QUIET, new context
-READABLE, WRITABLE = {0, 1, 2, 3, 4, 10, 11, 12, 14, 15, 16, 17, 18, 19}, {0, 1, 2, 3, 4, 11, 12, 20, 21, 22}
-PARTS = {0, 1, 2}                                      # DP, AP and SLOT
+READABLE, WRITABLE = {0, 1, 2, 3, 4, 10, 11, 12, 14, 15, 16, 17, 18, 19}, {0, 1, 2, 3, 4, 11, 12, 20, 21, 22, 23}
+PARTS = {0, 1, 2, 3}                                   # DP, AP, SLOT and interconnect
 
 
 def follow(asm, rom, name, start, seen):

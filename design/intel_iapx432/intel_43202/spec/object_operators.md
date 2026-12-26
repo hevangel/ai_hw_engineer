@@ -441,4 +441,5 @@ Operands:
 The region is (operand 3 + 1) bytes, rounded up to a multiple of 8. This
 execution moves (region mod 2,048) bytes, from the top of the region
 downwards in 8-byte units. Neither address needs to be aligned. Software
-loops for the rest. See ledger B20 for the manual's example.
+loops for the rest. See ledger B20 for the manual's example and B56 for a
+region that is a multiple of 2,048.

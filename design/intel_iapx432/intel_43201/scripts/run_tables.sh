@@ -1,5 +1,5 @@
 #!/bin/sh
-# Specification tables of both chips, the generated decoding tables, the microprogram ROM and the trial microprogram.
+# Specification tables of both chips, the generated decoding tables, the microprogram ROM and the microinstruction table.
 set -eu
 cd "$(dirname "$0")"
 python3 check_opcode_table.py

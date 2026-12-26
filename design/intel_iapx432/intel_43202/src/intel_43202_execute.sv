@@ -103,6 +103,9 @@ module intel_43202_execute #(
     logic [2:0]       length_q;
     logic [1:0]       kind_q;
     logic             to_operand_q, to_r_q;     // a value goes to the operand registers, to R
+    logic             half_q;              // GETL, PUTU, PUTUR: a half of a read-modify-write
+    logic             push_q;              // PUSH: the value is a register and goes to the stack
+    logic [15:0]      mem_sel_q;           // the access selector that a memory fault names
     logic [3:0]       stacked_q;           // by operand: it is on the stack
     logic [2:0]       lengths_q   [4];
     logic [15:0]      selectors_q [4];
@@ -125,7 +128,7 @@ module intel_43202_execute #(
     logic             use_context, use_alu;
     logic             floating;            // DATA for the floating-point unit
     assign step        = todo_q & (~todo_q + {{(Steps-1){1'b0}}, 1'b1});
-    assign on_stack    = stacked_q[n_q];
+    assign on_stack    = push_q || stacked_q[n_q];
     assign use_context = step[PopBase] || step[PopIndex] || step[PopSelector] || step[Room] || step[Top]
                       || step[Spill] || ((step[Fetch] || step[Store]) && on_stack);
     assign use_alu     = step[Compute];
@@ -204,7 +207,7 @@ module intel_43202_execute #(
     intel_43202_address #(.OBJECT_ENTRIES(OBJECT_ENTRIES), .TABLE_ENTRIES(TABLE_ENTRIES)) u_address (
         .clk, .rst_n, .op_valid_i(adr_valid), .op_ready_o(adr_ready), .op_i(adr_op), .reg_i(adr_reg),
         .operand_i(adr_operand), .part_i(adr_part), .length_i(adr_length), .mode_i(adr_mode), .half_i(adr_half),
-        .change_i(ext_q[0]), .test_i(adr_test), .type_i(ext_q[14:10]), .base_i(1'b0), .ict_i(1'b0),
+        .change_i(ext_q[0]), .test_i(adr_test), .type_i(ext_q[14:10]), .base_i(1'b0), .ict_i(step[Resolve] && ext_q[8]),
         .selector_i(adr_selector), .disp_i(adr_disp), .ad_i(adr_ad), .data_i(adr_data),
         .done_o(adr_done), .data_o(adr_result), .fault_o(adr_fault), .fault_code_o(adr_code),
         .fault_selector_o(adr_fault_selector), .fault_disp_o(adr_fault_disp),
@@ -216,7 +219,7 @@ module intel_43202_execute #(
     assign ctx_valid  = starts && use_context;
     assign ctx_length = step[PopBase] || step[PopIndex] || step[PopSelector] ? 3'd1 : length_q;
     assign ctx_op     = step[Store] ? 3'd1 : step[Top] ? 3'd2 : step[Room] ? 3'd3 : step[Spill] ? 3'd4 : 3'd0;
-    assign store_data = to_r_q ? r_q : {48'd0, w_q[word_q[3:0]]};
+    assign store_data = to_r_q ? r_q : {48'd0, w_q[push_q ? word_q[7:4] : word_q[3:0]]};
 
     // Effective displacement: modulo 2**16 [pp.7-14, 7-15]. Elements of 10 bytes lie 16 apart.
     logic [15:0] displacement;
@@ -300,6 +303,7 @@ module intel_43202_execute #(
                 adr_operand  = n_q;
                 adr_selector = selectors_q[n_q];
                 adr_disp     = disps_q[n_q];
+                adr_half     = half_q;
             end
             step[Code]: begin
                 adr_op     = 4'd5;
@@ -314,6 +318,7 @@ module intel_43202_execute #(
                 adr_reg    = ext_q[15:12];
                 adr_part   = ext_q[10:9];
                 adr_length = word_q[8:6];
+                adr_selector = mem_sel_q;
                 adr_disp   = ext_q[8] ? w_q[ext_q[3:0]][15:0] : {8'h00, ext_q[7:0]};
                 adr_data   = !wide ? {48'd0, w_q[word_q[5:2]]}
                            : word_q[5:2] == 4'd0 ? a_q : word_q[5:2] == 4'd1 ? b_q : r_q;
@@ -440,6 +445,8 @@ module intel_43202_execute #(
                 to_operand_q <= 1'b0;
                 to_r_q       <= 1'b0;
                 load_q       <= 1'b0;
+                half_q       <= 1'b0;
+                push_q       <= 1'b0;
                 todo_q       <= '0;
                 if (ui_i != 16'h0000) class_q <= ClNone;
                 unique casez (ui_i)
@@ -457,6 +464,7 @@ module intel_43202_execute #(
                         if (load_op_i == LoDai) dai_q <= load_value_i[15:0];
                         if (set_ip) begin
                             {a_q, b_q, r_q} <= 240'd0;
+                            mem_sel_q <= 16'd0;
                             {moved_q, faulting_q, to_memory_q, inexact_q, quiet_q} <= 5'd0;
                             {fault_selector_q, fault_disp_q} <= 32'd0;
                             cond_q  <= trace_next;
@@ -477,6 +485,7 @@ module intel_43202_execute #(
                             {moved_q, faulting_q, to_memory_q, inexact_q} <= 4'd0;
                             {fault_selector_q, fault_disp_q} <= 32'd0;
                             quiet_q <= ui_i[0];
+                            mem_sel_q <= 16'd0;
                             if (jumped) begin
                                 class_q <= {1'b1, next_ip[3:0]};
                                 code_q  <= {1'b0, next_ip[15:4], 1'b0};
@@ -502,7 +511,24 @@ module intel_43202_execute #(
                         todo_q[Store] <= 1'b1;
                         state_q       <= StRun;
                     end
-                    16'b1011_0101_??00_0000: begin                   // PUTR
+                    16'b1011_0011_??00_????: begin                   // GETL
+                        half_q        <= 1'b1;
+                        todo_q[Fetch] <= 1'b1;
+                        state_q       <= StRun;
+                    end
+                    16'b1011_0100_??00_????: begin                   // PUTU
+                        half_q        <= 1'b1;
+                        todo_q[Store] <= 1'b1;
+                        state_q       <= StRun;
+                    end
+                    16'b1110_0000_????_0???: begin                   // PUSH
+                        push_q        <= 1'b1;
+                        length_q      <= ui_i[2:0];
+                        todo_q[Store] <= 1'b1;
+                        state_q       <= StRun;
+                    end
+                    16'b1011_0101_??00_000?: begin                   // PUTR, PUTUR
+                        half_q        <= ui_i[0];
                         to_r_q        <= 1'b1;
                         todo_q[Store] <= 1'b1;
                         state_q       <= StRun;
@@ -541,6 +567,7 @@ module intel_43202_execute #(
                         fault_disp_q     <= 16'd0;
                     end
                     16'b1101_0001_????_1100: fault_disp_q <= w_q[ui_i[7:4]][15:0];
+                    16'b1101_0011_????_0111: mem_sel_q <= w_q[ui_i[7:4]][15:0];   // WRS MEM_SEL
                     16'b1101_0011_????_010?: ;                       // WRS NEW_SP, NEW_IP
                     16'b1101_0011_????_0110: begin                   // WRS NEW_DAI
                         {dai_q, dai_new_q} <= {2{w_q[ui_i[7:4]][15:0]}};
@@ -680,7 +707,10 @@ module intel_43202_execute #(
                             // A fault of an integer operator leaves operand 1. ASSUMPTION: B42.
                             if (step[Compute] && bad && !floating) r_q <= a_q;
                             else if (step[Compute] || !bad) if (to_r_q) r_q <= value;
-                            else if (!to_operand_q) w_q[word_q[3:0]] <= value[31:0];
+                            else if (!to_operand_q) begin
+                                w_q[word_q[3:0]] <= value[31:0];
+                                if (half_q) r_q <= value;                   // GETL: for DATA INS
+                            end
                             else if (n_q == 2'd1) begin
                                 a_q    <= value;
                                 w_q[0] <= value[31:0];
@@ -748,6 +778,8 @@ module intel_43202_execute #(
             class_q   <= ClNone;
             retire_q  <= 1'b0;
             stacked_q <= 4'd0;
+            push_q    <= 1'b0;
+            mem_sel_q <= 16'd0;
         end
     end
 

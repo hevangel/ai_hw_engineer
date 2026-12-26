@@ -131,7 +131,7 @@ module intel_43201_sequencer_props (
 
 `ifdef COVER
             // Two parts of the ROM have every kind of word. Examples from there are quicker to find.
-            assume (f_pc[11:8] == 4'd4 || f_pc[11:6] == 6'd1);
+            assume (f_pc[11:8] == 4'd5 || f_pc[11:6] == 6'd1);
 `endif
 
             // Exchange

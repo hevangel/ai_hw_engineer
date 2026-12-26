@@ -23,6 +23,7 @@ import gdp_address as adr                              # noqa: E402
 import gdp_core as core                                # noqa: E402
 import gdp_image as img                                # noqa: E402
 import gdp_space as space                              # noqa: E402
+import gdp_storage                                     # noqa: E402
 
 U32 = C.c_uint32
 
@@ -81,10 +82,20 @@ def different_rule(ins, c):
     if ins.get("name") not in ("CALL", "CALL_THRU_DOMAIN", "RET", "RET_FAULT") and \
             any(a[5] == 3 and (b <= a[3] < b + 8 or b + 14 <= a[3] < b + n) for a in c.unit.log for b, n in CONTEXTS):
         return "context data part as an operand"       # not defined while it runs [p.6-3]
+    if ins.get("name") in gdp_storage.NAMES and \
+            any(a[1] and a[5] == 3 and img.PROCESS <= a[3] < img.PROCESS + 48 for a in c.unit.log):
+        return "process object written by an operator"  # not defined while the process runs [p.6-3]
+    if ins.get("name") in ("CALL", "CALL_THRU_DOMAIN") and not c.fault and c.unit.s[0].level != \
+            int.from_bytes(c.unit.memory.ram[img.PROCESS + 2:img.PROCESS + 4], "little"):
+        return "allocation level changed by the program: AdaPX writes the level of the new context"        # B48
+    if ins.get("name") == "RETRIEVE_TYPE_DEF" and c.unit.s[8] is not None and c.unit.s[8].interconnect:
+        return "type definition of an interconnect object: no rule in the manual"     # B59
     if ins.get("name") in core.OBJECT and ins["name"] not in ENTERS:
         fence = c.unit.s[0].access                     # AdaPX has no registers for the environments: B50
         if any(a[1] and fence - 32 <= a[3] < fence - 16 for a in c.unit.log):
             return "descriptor of an environment changed without entering it"
+    if ins.get("name") in ("BLK_MOV", "LOCK_OBJ", "UNLOCK_OBJ") and c.fault and c.fault.code in (0x5F, 0x4E):
+        return "a block move or lock in an object without a data part: AdaPX reports an overflow"
     if "row" not in ins:
         return None
     if not ins["fmt"]:
@@ -116,7 +127,7 @@ def compare_area(c, ins, ours, theirs, kinds):
         kinds["0020: address after the last one"] += 1
         mine[1] = other[1]
     data = code < 4
-    if code in (core.DOMAIN_INDEX, 0x0400, 0x7880, 0x3880) or code & 0x8040 == 0x8040:
+    if code in (core.DOMAIN_INDEX, 0x0020, 0x0400, 0x7880, 0x3880) or code & 0x8040 == 0x8040:
         mine[10:] = other[10:]                         # selector and displacement not defined [pp.12-12 to 12-15]
     elif ins["name"] in ("CALL", "CALL_THRU_DOMAIN") and code < 0x0400:
         mine[10:] = other[10:]                         # AdaPX: the place of operand 2
@@ -181,6 +192,11 @@ def run_program(p, lib, kinds, names, errors, limit):
             kinds[why] += 1
             break
         low, zero = c.lowest < bottom, bytes(other.ram[AREA:AREA + 48])
+        if ins["name"] in MOVES and not traced and not c.fault and ins.get("fmt"):
+            # A CALL starts the stack of the new context: the pops of the caller are no longer seen
+            places = programs.enc.FORMATS[ins["row"]["order"]][ins["fmt"]]
+            popped = sum(max(z, 2) for p, z in zip(places, ins["row"]["bytes"]) if p not in (1, 2, 3))
+            low |= before[1] - popped < bottom
         other.ram[AREA + 18:AREA + 20] = b"\xEE\xEE"
         status, ip = other.step()
         entered = other.get(AREA + 18, 2) != 0xEEEE

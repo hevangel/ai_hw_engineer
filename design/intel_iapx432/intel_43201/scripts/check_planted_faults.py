@@ -17,7 +17,8 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 q, e = "intel_43201/src/intel_43201_sequencer.sv", "intel_43202/src/intel_43202_execute.sv"
 c, a = "intel_43202/src/intel_43202_context.sv", "intel_43202/src/intel_43202_address.sv"
 o, x = "intel_43201/microcode/object.uc", "intel_43201/microcode/context.uc"
-ELSEWHERE = {"entry last byte", "entry beyond memory", "undecoded operator"}
+g = "intel_43201/microcode/storage.uc"
+ELSEWHERE = {"entry last byte", "undecoded operator"}
 # name, file, text, text of the faulty version
 M = [
     ('control',q,'',''),
@@ -86,6 +87,30 @@ M = [
     ('jump of a new IP',c,"jumped_q <= set_flow_i;","jumped_q <= 1'b0;"),
     ('spill empty',c,"if (op_q == OpSpill) begin","if (1'b0) begin"),
     ('undecoded operator',q,"undecoded ? 8'd0 : operator_i","operator_i"),
+    ('lock read right',g,"        TBIT  W8 18\n","        TBIT  W8 17\n"),
+    ('lock write right',g,"        TBIT  W8 19\n        FAULT F Source","        TBIT  W8 18\n        FAULT F Source"),
+    ('lock kind',g,"        LIT   W6 2\n","        LIT   W6 3\n"),
+    ('lock free test',g,"        EXT   W9 W6 0 2\n","        EXT   W9 W6 0 1\n"),
+    ('lock tries',g,"        LIT   W7 32  ","        LIT   W7 31  "),
+    ('lock pause',g,"        WAIT  75  ","        WAIT  60  "),
+    ('lock taken value',g,"        STUX  W6 2 S8 DP W2             ; as it was","        STUX  W5 2 S8 DP W2             ; as it was"),
+    ('unlock compare',g,"        TEQ   W6 W5\n","        TEQ   W6 W6\n"),
+    ('ict value',g,"        STX   W4 2 S8 ICT W2","        STX   W2 2 S8 ICT W2"),
+    ('ict place',g,"        LDX   W4 2 S8 ICT W2","        LDX   W4 2 S8 ICT W4"),
+    ('ict of any object',e,"step[Resolve] && ext_q[8]","1'b0"),
+    ('block units',g,"EXT  W11 W4 3 8","EXT  W11 W4 3 7"),
+    ('block 64K',g,"        LITH  W6 1  ","        LITH  W6 2  "),
+    ('block source right',g,"        TBIT  W9 18\n","        TBIT  W9 19\n"),
+    ('block target right',g,"        TBIT  W8 19\n        FAULT F 0x60E0","        TBIT  W8 18\n        FAULT F 0x60E0"),
+    ('block room',g,"        TLTU  W6 W5\n        FAULT T 0x6080\n",""),
+    ('block direction',g,"        SUB   W15 W7\n","        ADD   W15 W7\n"),
+    ('block selector',g,"blk_unit: WRS  W14 MEM_SEL","blk_unit: WRS  W12 MEM_SEL"),
+    ('room of the old value',g,"        ADD   W5 W8\n","        MOV   W5 W8\n"),
+    ('add without first half',g,"        GETL  W6 2\n        MOV   W7 W6\n        ADD   W7 W0\n        PUTU  W7 2\n        PUSH  W6 2","        GET   W6 2\n        MOV   W7 W6\n        ADD   W7 W0\n        PUT   W7 2\n        PUSH  W6 2"),
+    ('add pushes new',g,"        PUTU  W7 2\n        PUSH  W6 4","        PUTU  W7 2\n        PUSH  W7 4"),
+    ('insert old value',e,"if (half_q) r_q <= value; ","if (1'b0) r_q <= value;    "),
+    ('push register',e,"w_q[push_q ? word_q[7:4] : word_q[3:0]]","w_q[word_q[3:0]]"),
+    ('memory selector stays',e,"quiet_q <= ui_i[0];\n                            mem_sel_q <= 16'd0;","quiet_q <= ui_i[0];"),
 ]
 
 def one(job):

@@ -24,6 +24,7 @@ import gdp_address as adr
 import gdp_core as core
 import gdp_handwritten as hand
 import gdp_image as img
+import gdp_storage
 import gen_address_vectors as av
 
 IMAGE = 0x12000
@@ -32,7 +33,8 @@ EVENTS = {"spill", "pop from the register", "forward", "backward", "not taken", 
           "trace event 4", "trace event 5", "to an open object", "to a closed object", "not a context-level fault",
           "fault inside a fault", "fault of a trace event", "trace event 2", "trace event 3", "call", "return",
           "call through a refinement", "storage given back", "descriptors given back", "environment left", "lock taken",
-          "change by another processor", "bus error in an operator on objects"} | {
+          "change by another processor", "bus error in an operator on objects", "object lock taken",
+          "object lock refused", "long block", "region beyond one move"} | {
               f"fault {c:04x}" for c in (0, 1, 2, 3, 0x20, 0x400, 0x600, 0x3880, 0x7880, 0x2080, 0x60E0, 0x20C0, 0x5F,
                                          core.DOMAIN_INDEX, 0x8043)}
 
@@ -47,7 +49,12 @@ OWN_FAULTS = {
     "COPY_AD": STORE, "NULL_AD": {0x0203}, "MOV_TO_EDV": {0x0203}, "COPY_PRCS_GLOBALS": STORE,
     "RETRIEVE_TYPE_DEF": STORE | {0x0205}, "AMPLIFY_RIGHTS": {0x0203, 0x0206, 0x0208, 0x804E},
     "INSPECT_OBJ": {0x0205, 0x60E0, 0x6080}, "ADJ_SP": {0x3880, 0x7880}, "CALL": CALLS, "CALL_THRU_DOMAIN": CALLS,
-    "RET": RETURNS, "RET_FAULT": {0x0004}}
+    "RET": RETURNS, "RET_FAULT": {0x0004},
+    "LOCK_OBJ": {0x0206}, "UNLOCK_OBJ": {0x0206, 0x0209}, "MOV_TO_ICT": {0x0205, 0x0206},
+    "MOV_FM_ICT": {0x0205, 0x0206}, "BLK_MOV": {0x0001, 0x20C0, 0x60E0},
+    **{name: {0x7880} for name in sorted(gdp_storage.ATOMIC)}}
+# What the interconnect space holds: any value will do, but not 0 everywhere
+INTERCONNECT = bytes((37 * k + 11) & 255 for k in range(0x1000))
 
 
 class Writer:
@@ -72,6 +79,7 @@ class Writer:
         self.binary.write(bytes(image.ram).ljust(IMAGE, b"\0"))
         u = programs.make_unit(bytearray(image.ram), image.code, image.context, data_entries=self.caches[0],
                                table_entries=self.caches[1])
+        u.registers_space.ram[:] = INTERCONNECT
         c = programs.make_core(image, u, start, sp)
         bad = None
         if errors and rng.randrange(6) == 0:
@@ -168,10 +176,14 @@ class Writer:
             c, u.log = programs.make_core(snap, u, snap.start, snap.sp), []
             c.step(ins)                                # its accesses with empty caches
             log = u.log
+            part = min(1.0, 48 / len(log)) if ins["name"] == "BLK_MOV" else 1.0       # not every access of a long one
             for k in range(1, len(log) + 1):
-                if rng.random() < share:
+                if rng.random() < share * part:
                     run(snap, fail_at=k)
             places = {(a[3], a[4]): k for k, a in enumerate(log, 1) if not a[0] and not a[1]}
+            if ins["name"] == "BLK_MOV" and len(places) > 24:
+                first_ones = list(places.items())[:16]
+                places = dict(first_ones + rng.sample(list(places.items())[16:], 8))
             for (address, size), k in places.items():
                 bits = 8 * size
                 old = snap.get(address, size)
@@ -213,6 +225,9 @@ class Writer:
             halves = [k for k, a in enumerate(log, 1) if a[2] == 1 and not a[1] and a[4] != 1]
             if ins["name"] == "AMPLIFY_RIGHTS":
                 run(snap, intrude={halves[-1]: rng.getrandbits(32)})
+            if ins["name"] == "LOCK_OBJ":
+                for tries in (1, 2, 32, 33):           # another one holds this lock for so many tries
+                    run(snap, intrude={halves[-1]: rng.getrandbits(14) << 2 | rng.randrange(1, 4), halves[-1] + 2 * tries: 0})
             if "storage given back" in events:
                 at = next(k for k in halves if log[k - 1][3] == img.SYSTEM_OBJECT["PSO"][1])
                 for tries in (1, 2, 32, 33):           # the lock of the storage object is taken so often
@@ -221,6 +236,11 @@ class Writer:
     @staticmethod
     def limits(name, address, size, old, log, codes, snap):
         """Values on both sides of a limit that the operator checks itself."""
+        if name[:3] == "RET" and address == img.SYSTEM and size == 4:        # the object table header
+            return {old ^ 4, old ^ 8}
+        mine = img.PROCESS_ID | gdp_storage.LONG_TERM
+        if name in gdp_storage.LOCKS and size == 2:    # a lock of this process, and of others
+            return {0, mine, mine ^ 1, mine ^ 3, mine ^ 4}
         if name == "AMPLIFY_RIGHTS" and size == 4:     # the upper bits of a type
             return {old ^ 1 << 13, old ^ 1 << 15}
         if name == "INSPECT_OBJ" and size == 4 and log[-1][1]:              # the displacement in the target

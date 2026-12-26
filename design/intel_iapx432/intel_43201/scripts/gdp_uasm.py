@@ -21,7 +21,8 @@ NAMES = {
 SPECIAL = {"SP": 0, "IP": 1, "DAI": 2, "CTX_STATUS": 3, "PRCS_STATUS": 4, "PRCS_ID": 5, "PSOR_ID": 6,
            "PSOR_STATUS": 7, "PRCS_CLOCK": 8, "SYS_CLOCK": 9, "FAULT_CODE": 10, "FAULT_SEL": 11,
            "FAULT_DISP": 12, "LEVEL": 13, "TARGET": 14, "NEXT_IP": 15, "PRE_SP": 16, "POST_SP": 17, "FAULT_STATUS": 18,
-           "QUIET": 19, "NEW_SP": 20, "NEW_IP": 21, "NEW_DAI": 22}
+           "QUIET": 19, "NEW_SP": 20, "NEW_IP": 21, "NEW_DAI": 22,
+           "MEM_SEL": 23}
 WIDE = {"A": 0, "B": 1, "R": 2}                      # W field of an 8- or 10-byte LD or ST
 
 

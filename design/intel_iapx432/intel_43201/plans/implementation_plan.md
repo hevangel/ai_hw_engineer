@@ -1,6 +1,6 @@
 # Implementation Plan: iAPX 432 General Data Processor (43201 and 43202)
 
-**Status: stages 0 (specification), 1 (decoder and fetch unit), 2 (processor bus), 3 (address unit), 4 (integer programs), 5 (floating point), 6 (context-level faults and tracing) and 7 (first object operators, CALL and RETURN) done.** Results are in the reports of the [43201](../report/final_report.md) and [43202](../../intel_43202/report/final_report.md). The two chips form one processor and cannot be tested usefully apart, so this is the plan for both. The target is the architecture of Release 3.2: results, memory contents, faults. Original microcode, cycle timing and electrical behaviour are out of scope.
+**Status: stages 0 (specification), 1 (decoder and fetch unit), 2 (processor bus), 3 (address unit), 4 (integer programs), 5 (floating point), 6 (context-level faults and tracing) and 7 (first object operators, CALL and RETURN) done. Stage 8 is partly done: locks, indivisible operators, block move and interconnect moves.** Results are in the reports of the [43201](../report/final_report.md) and [43202](../../intel_43202/report/final_report.md). The two chips form one processor and cannot be tested usefully apart, so this is the plan for both. The target is the architecture of Release 3.2: results, memory contents, faults. Original microcode, cycle timing and electrical behaviour are out of scope.
 
 A and B to D numbers refer to the ledgers of the [43201](../spec/spec.md) and [43202](../../intel_43202/spec/spec.md) specifications. A stage is done when its checks run in `scripts/run_all.sh`.
 
@@ -46,7 +46,7 @@ The original split is kept where it is documented [171873-001 pp.19 to 22]:
 | 5 | 43202 | `intel_43202_fpu` | **Done.** Short real, real and temporary real, rounding, precision, invalid operands, exceptional results | B14, B26 to B28, B37 to B39, C1 to C4 |
 | 6 | Both | Microprogram, `intel_43202_execute` | **Done.** Context-level faults, fault data area, tracing, BREAKPOINT, branches between instruction objects | B1 to B3, B40 to B45 |
 | 7 | 43201 | Microprogram | **Done.** Access descriptors, rights, inspection, environments, CALL and RETURN. **Second milestone, reached: programs of several contexts and domains** | B17, B46 to B54 |
-| 8 | 43201 | Microprogram | Object and refinement creation, storage allocation and release, locks, indivisible operators, block move, interconnect moves | B20, B21 |
+| 8 | 43201 | Microprogram | Object and refinement creation, storage allocation and release, locks, indivisible operators, block move, interconnect moves. **Done except creation and allocation (4 operators)** | B20, B21, B55 to B59 |
 | 9 | 43201 | Microprogram | Ports, carriers, SEND and RECEIVE, dispatching, process switch, timeout, process-level faults | B6, B9, B18, B19, B22, D2 |
 | 10 | Both | Microprogram, timers | Initialization, 15 interprocessor messages, dispatching modes, ALARM/, processor-level faults, FATAL/, CLR/. **Third milestone: the processor starts from INIT with memory contents alone** | B16, B23 to B25, D3 |
 | 11 | Both | `intel_43201`, `intel_43202` | Two chips with their documented pads, microinstructions over 16 lines, master and checker | A5 |

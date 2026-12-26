@@ -23,6 +23,7 @@ import gdp_core as core                                # noqa: E402
 import gdp_encoder as enc                              # noqa: E402
 import gdp_image as img                                # noqa: E402
 import gdp_model as model                              # noqa: E402
+import gdp_storage                                     # noqa: E402
 import gdp_space as space                              # noqa: E402
 
 ROWS = [r for r in enc.load() if core.built(r)]
@@ -214,7 +215,7 @@ class Program:
     def system_ad(self):
         rng = self.rng
         name = rng.choice(["DOMAIN", "DOMAIN2", "DOMAIN3", "DOMAIN3R", "DOMAIN3R", "TCO1", "TCO2", "TCO3", "TDO1", "TYPED1",
-                           "TYPED1R", "TYPED2", "LOCAL2", "GLOBALS", "OTHER", "OTHER", "DATA", "CONTEXT1"])
+                           "TYPED1R", "TYPED2", "LOCAL2", "GLOBALS", "OTHER", "OTHER", "DATA", "CONTEXT1", "ICT", "ICT", "ICT_ODD"])
         return img.Image.ad(name, space.rights(rng) & ~rng.choice([0, 0, 0, 0, img.RIGHTS & 0xE]) | rng.choice([0, 0xE]))
 
     def make_domain(self, handlers, trap):
@@ -413,6 +414,8 @@ class Program:
         if table & 31 != 31 or 16 * (ad >> 4 & 0xFFF) + 15 > table >> 32 & 0xFFFF:
             return None, 0
         low = ram.get(at, 8)
+        if low & 31 == 12:                             # an interconnect descriptor
+            return "ict", (low >> 32 & 0xFFFF) + 1
         if not low & 2 or not low & 4:
             return None, 0
         return ram.get(at + 8, 1) & 31, (low >> 32 & 0xFFFF) + 1 if low & 8 else 0
@@ -479,6 +482,8 @@ class Program:
             good = [x for x, c in codes.items() if c >= OTHER] or [2]
             index = rng.choice(good) if rng.randrange(10) else rng.choice([rng.randrange(20), 0x3FFF, 32])
             return domain | (index << 2 | rng.randrange(4)) << 16
+        if name in gdp_storage.NAMES:
+            return self.storage_operand(name, k)
         if name == "SET_CTXT_MODE":
             return rng.choice([0, 0, 1, 2]) << 12 | rng.getrandbits(2) << 14 | rng.choice([0, rng.getrandbits(12)])
         if name == "ADJ_SP":
@@ -506,6 +511,43 @@ class Program:
             return self.pick(0, 12)
         self.near = anything()
         return self.near
+
+    def storage_operand(self, name, k):
+        """Operand k of an operator on locks, the interconnect or blocks, and of an indivisible one."""
+        rng = self.rng
+        if name in gdp_storage.ATOMIC:
+            return rng.choice([rng.getrandbits(32), rng.randrange(20), 0xFFFFFFFF])
+        if name in gdp_storage.LOCKS:
+            if k == 0:
+                weak = [s for s, ad in self.view.items() if ad & 1 and self.kinds[s][0] in (0, 12)
+                        and ad & (3 << 18) != 3 << 18]
+                self.near = self.case.selector if rng.randrange(6) else \
+                    rng.choice(weak) if weak and rng.getrandbits(1) else self.pick(*range(17))
+                return self.near
+            if self.near != self.case.selector or rng.randrange(12) == 0:
+                return rng.choice([0, 0x20, rng.randrange(0x1100), 0xFFFF])
+            mine = img.PROCESS_ID | gdp_storage.LONG_TERM
+            often = [mine] * 6 if name == "UNLOCK_OBJ" else [0] * 6
+            return self.value(2, rng.choice(often + [0, mine, mine ^ 1, mine ^ 4, rng.getrandbits(16)]))[1]
+        if name in ("MOV_TO_ICT", "MOV_FM_ICT"):
+            if k == 0:
+                found = [s for s, (kind, _) in self.kinds.items() if kind == "ict"]
+                return rng.choice(found) if found and rng.randrange(10) else self.pick(*range(17))
+            if k == 1:
+                return rng.choice([0, 2, 4, 14, 2 * rng.randrange(16), 30, 32, 1, rng.randrange(40)])
+            return rng.getrandbits(16)
+        count = rng.choice([rng.randrange(64)] * 24 + [rng.randrange(64, 512), 255, 256, 2047, 2048,
+                                                       rng.randrange(2048, 2600), rng.getrandbits(16), 0xFFFF])
+        if k == 2:
+            return count
+        objects = [s for s, (kind, n) in self.kinds.items() if kind in (0, 12) and n >= 8]
+        selector = rng.choice(objects) if objects and rng.randrange(3) == 0 else self.case.selector
+        if rng.randrange(12) == 0:
+            selector = self.pick(*range(17))
+        length = self.kinds.get(selector, (None, 0))[1] or 64
+        if rng.randrange(20) == 0:                     # at the end of the largest object
+            return selector | rng.choice([0xFFF8, 0xFFFF, 0x10000 - 64, rng.getrandbits(16)]) << 16
+        return selector | rng.randrange(max(length - (count & 0x7FF), 1) + 4) << 16
 
     def value(self, size, value):
         self.case.used += 2

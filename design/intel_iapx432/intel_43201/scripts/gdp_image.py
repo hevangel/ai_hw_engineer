@@ -80,6 +80,9 @@ SYSTEM_OBJECT = {
 # name: segment index, base object, offset and length of the access part and of the data part, system type
 REFINEMENT = {"DOMAIN3R": (8, "DOMAIN3", 16, 64, 0, 0, 2), "TYPED1R": (15, "TYPED1", 4, 16, 8, 16, 12)}
 
+# Interconnect objects, in the same table: name: segment index, interconnect address, bytes
+INTERCONNECT = {"ICT": (24, 0x100, 32), "ICT_ODD": (25, 0x201, 16)}
+
 
 class Image:
     def __init__(self, processor_id=1, size=0x4000, domain=True):
@@ -135,6 +138,9 @@ class Image:
                 "refinement_descriptor", entry_type=2, od_valid=1, dp_valid=int(dp > 0), bypass_segment_index=
                 SYSTEM_OBJECT[base][0], bypass_directory_index=SYSTEM_TABLE, dp_length=max(dp, 1) - 1, dp_offset=dp_offset,
                 ap_offset=ap_offset, ap_length=ap - 1, system_type=kind, processor_type=int(kind != 12)), 16)
+        for index, address, length in INTERCONNECT.values():
+            self.put(SYSTEM + 16 * index, pack("interconnect_descriptor", od_valid=1, entry_subtype=1,
+                                              base_address=address, length=length - 1), 16)
         for name, tdo in (("TYPED1", "TDO1"), ("TYPED2", "TDO2")):
             self.put(SYSTEM + 16 * SYSTEM_OBJECT[name][0] + 12, self.ad(tdo), 4)
         # Type control: rights 31:0, a type test and one of the type definition [p.9-35]
@@ -172,6 +178,8 @@ class Image:
     def ad(name, rights=RIGHTS):
         if name in REFINEMENT:
             return ad(SYSTEM_TABLE, REFINEMENT[name][0], rights)
+        if name in INTERCONNECT:
+            return ad(SYSTEM_TABLE, INTERCONNECT[name][0], rights)
         if name in SYSTEM_OBJECT:
             return ad(SYSTEM_TABLE, SYSTEM_OBJECT[name][0], rights)
         return ad(TABLE, OBJECT[name][0], rights)

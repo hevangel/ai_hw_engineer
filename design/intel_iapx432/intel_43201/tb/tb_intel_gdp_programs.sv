@@ -12,7 +12,7 @@ module tb_intel_gdp_programs #(
     parameter int unsigned TABLE_ENTRIES  = 4
 );
     localparam int unsigned Image = 'h12000;
-    localparam int unsigned Limit = 40000; // clocks for one instruction
+    localparam int unsigned Limit = 200000; // clocks for one instruction
 
     logic clk = 1'b0, rst_n = 1'b0;
     always #5 clk = !clk;
@@ -56,7 +56,7 @@ module tb_intel_gdp_programs #(
         logic [79:0] data;
         logic [1:0]  error;                // 1: bus error, 2: another processor has just stored the data
     } access_t;
-    localparam int unsigned MaxAccesses = 512;
+    localparam int unsigned MaxAccesses = 1024;
     logic [7:0]  mem [Image];
     access_t     want [MaxAccesses];
     int unsigned wanted = 0, made = 0;

@@ -1,6 +1,6 @@
 # Report: intel_43202
 
-**The processor bus, the address unit, the context registers and the units for integers and floating point exist in RTL (up to stage 7 of the [joint plan](../../intel_43201/plans/implementation_plan.md)). With the 43201 they run programs of all data operators and 20 object operators, CALL and RETURN included, with context-level fault handlers and trace events; see the [43201 report](../../intel_43201/report/final_report.md) for those tests. The timers and pads do not exist yet, and 25 object operators have no microprogram. No outside source was available to check the bus against; its partner, the 43204, is from this project. Object addressing agrees with the AdaPX emulator, which was written from the same manual. No real Release 3.2 code was available.**
+**The processor bus, the address unit, the context registers and the units for integers and floating point exist in RTL (up to stage 7 of the [joint plan](../../intel_43201/plans/implementation_plan.md), and part of stage 8). With the 43201 they run programs of all data operators and 29 object operators, CALL and RETURN included, with context-level fault handlers and trace events; see the [43201 report](../../intel_43201/report/final_report.md) for those tests. The timers and pads do not exist yet, and 25 object operators have no microprogram. No outside source was available to check the bus against; its partner, the 43204, is from this project. Object addressing agrees with the AdaPX emulator, which was written from the same manual. No real Release 3.2 code was available.**
 
 ## Results
 
@@ -75,7 +75,7 @@ Faults in the blocks of stages 4, 6 and 7 and in the connection of the floating-
 
 ## Limits
 
-- Dropping cache entries when the processor itself changes a descriptor is up to the microprograms. Those of stage 7 do it; stages 8 to 10 follow.
+- Dropping cache entries when the processor itself changes a descriptor is up to the microprograms. Those of stage 7 do it; the rest of stage 8 and stages 9 and 10 follow. The operators of stage 8 so far change no descriptor.
 - What a slave does after CLR/ in the middle of an access is not documented (B32). The system test uses Clear PU only while the processor is idle.
 - The process status, and the status of the first context, are loaded by the test until the operators that set them exist (stage 9).
 - The pads of the 43202 come in stage 11. Until then BOUT is checked only against Table 4 of the data sheet.

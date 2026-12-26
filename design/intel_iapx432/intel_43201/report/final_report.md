@@ -1,6 +1,6 @@
 # Report: intel_43201
 
-**Programs of integer and floating-point operators and branches run on the RTL blocks of the 43201 and 43202 together (stage 7 of the [joint plan](../plans/implementation_plan.md)). 220 of 245 operators work (199 of 224 opcodes). Programs call through several contexts and domains, change environments, and copy, restrict, amplify and inspect access descriptors. The test loads the first context, and the others exist before the program starts, as the architecture requires. Context-level faults enter their handler with the complete fault data area, and tracing works. Faults of the process and processor level still stop the processor. No real Release 3.2 code was available. The bus monitor is covered by the [43202 report](../../intel_43202/report/final_report.md).**
+**Programs of integer and floating-point operators and branches run on the RTL blocks of the 43201 and 43202 together (stage 7 of the [joint plan](../plans/implementation_plan.md), and part of stage 8). 229 of 245 operators work (208 of 224 opcodes). Programs call through several contexts and domains, change environments, copy, restrict, amplify and inspect access descriptors, lock objects, move blocks and use the interconnect. The test loads the first context, and the others exist before the program starts, as the architecture requires. Context-level faults enter their handler with the complete fault data area, and tracing works. Faults of the process and processor level still stop the processor. No real Release 3.2 code was available. The bus monitor is covered by the [43202 report](../../intel_43202/report/final_report.md).**
 
 ## Results
 
@@ -11,10 +11,10 @@ Command: `scripts/run_all.sh` (about three minutes on four CPUs). Tools: Verilat
 | Tables, generated decoding tables, microprogram ROM | 0 errors |
 | Lint, Verilator `-Wall` | Clean, RTL and testbenches |
 | Decoder, seeds 43201 to 43203 | About 157,000 instructions a seed, 0 failures |
-| Programs, 8 object and 4 table cache entries, seeds 43201 to 43203 | 4,665 to 4,796 programs, 40,000 instructions, 647,000 to 662,000 accesses, 4.2 to 4.3 million checks a seed, 0 failures |
-| Programs, 2 and 1 cache entries, seed 43201 | 4,995 programs, 40,000 instructions, 711,000 accesses, 4.6 million checks, 0 failures |
+| Programs, 8 object and 4 table cache entries, seeds 43201 to 43203 | 5,964 to 6,150 programs, 40,000 instructions, 713,000 to 725,000 accesses, 4.6 to 4.7 million checks a seed, 0 failures |
+| Programs, 2 and 1 cache entries, seed 43201 | 6,465 programs, 40,000 instructions, 783,000 accesses, 5.0 million checks, 0 failures |
 | Formal, prove and cover | Field parser, decoder, fetch unit and sequencer pass |
-| Synthesis, Yosys generic | Fetch 1,267 cells, decoder 3,761 including the field parser (2,111) and tables (1,673), sequencer 4,554 including the ROM (2,727; 1,254 of 4,096 words are used). `intel_gdp_core` is checked as connections between finished blocks. No latches, no signal with two drivers |
+| Synthesis, Yosys generic | Fetch 1,267 cells, decoder 3,761 including the field parser (2,111) and tables (1,673), sequencer 5,010 including the ROM (3,142; 1,460 of 4,096 words are used). `intel_gdp_core` is checked as connections between finished blocks. No latches, no signal with two drivers |
 
 ## What the simulation covers
 
@@ -22,15 +22,15 @@ Command: `scripts/run_all.sh` (about three minutes on four CPUs). Tools: Verilat
 
 Compared for each instruction: first bit, length, operator, operand sizes and places, branch reference and every part of the data references.
 
-**Programs.** `gen_program_vectors.py` writes random programs of 220 operators, in random rounding and precision modes, with every operand form, loops, forward and backward branches, and faults at every place where one can occur. After each instruction the test compares IP, SP, the top of the stack register, and every bus access in order with address, length, access code and data. The run fails if a listed case never occurs.
+**Programs.** `gen_program_vectors.py` writes random programs of 229 operators, in random rounding and precision modes, with every operand form, loops, forward and backward branches, and faults at every place where one can occur. After each instruction the test compares IP, SP, the top of the stack register, and every bus access in order with address, length, access code and data. The run fails if a listed case never occurs.
 
 A program has up to four instruction objects: main, fault handler, trace routine and one more, reached by descriptors with and without the trace right. Trace mode, fault vector mode, rounding, precision and inexact control are random. Handlers and trace objects are sometimes missing, of the wrong type or beyond the end of the domain, and a bus error can hit any access, also those of the fault microprogram. A fault with a handler counts as one step: all its writes are compared, so every byte of the fault data area is. If the processor must stop, the test compares code, selector, displacement and exceptional result.
 
-**Object operators.** The images have several contexts, domains, refinements of domains, type definition and type control objects, and a storage object. The random programs use them through CALL and RETURN. Then single instructions of the 20 object operators are taken out of such programs and each is run again many times, with one thing changed: a bus error at each of its accesses in turn, each access descriptor, object descriptor and right that it reads changed, lengths of the next context on both sides of each limit, or a change by another processor in the middle of the operator. Every access is compared, so a stray write is found. The run fails if a fault that the manual lists for one of these operators never comes from it. Error 0207 has no step of its own in CALL (B54), and RETURN AND FAULT must show only 0004 itself, because it shares its other checks with RETURN. A lock that is taken must be tried again after 300 to 400 clocks.
+**Object operators.** The images have several contexts, domains, refinements of domains, type definition and type control objects, and a storage object. The random programs use them through CALL and RETURN. Then single instructions of the 29 object operators are taken out of such programs and each is run again many times, with one thing changed: a bus error at each of its accesses in turn, each access descriptor, object descriptor and right that it reads changed, lengths of the next context on both sides of each limit, or a change by another processor in the middle of the operator. Every access is compared, so a stray write is found. The run fails if a fault that the manual lists for one of these operators never comes from it. Error 0207 has no step of its own in CALL (B54), and RETURN AND FAULT must show only 0004 itself, because it shares its other checks with RETURN. A lock that is taken must be tried again after 300 to 400 clocks.
 
 Directed programs for the data operators: every operator has each fault that the table of data operator faults gives it (185 pairs), with a handler. A pair that is missing fails the run.
 
-18 programs are written by hand and have answers known from elsewhere: a sum, a bubble sort, Fibonacci numbers up to the overflow, a greatest common divisor as a subroutine, an expression on the operand stack, a CRC-32 compared with zlib, the true remainder by the loop of [171860-004 p.8-18] compared with C's `fmod`, and a mean and standard deviation that must be the same as in C doubles, a sum whose fault handler replaces each overflow and returns, a full trace of a loop that must list every instruction in order, a subroutine in another instruction object with flow trace and breakpoints, a factorial by recursion with one context for each level, a type manager whose sealed counter only its own domain can open, a refined domain that hides an entry, a subroutine that raises a fault in its caller, a flow trace around CALL and RETURN with the codes of the manual, a context that gives its local objects back at RETURN, and a subroutine that must not see the environments of its caller.
+19 programs are written by hand and have answers known from elsewhere: a sum, a bubble sort, Fibonacci numbers up to the overflow, a greatest common divisor as a subroutine, an expression on the operand stack, a CRC-32 compared with zlib, the true remainder by the loop of [171860-004 p.8-18] compared with C's `fmod`, and a mean and standard deviation that must be the same as in C doubles, a sum whose fault handler replaces each overflow and returns, a full trace of a loop that must list every instruction in order, a subroutine in another instruction object with flow trace and breakpoints, a factorial by recursion with one context for each level, a type manager whose sealed counter only its own domain can open, a refined domain that hides an entry, a subroutine that raises a fault in its caller, a flow trace around CALL and RETURN with the codes of the manual, a context that gives its local objects back at RETURN, a subroutine that must not see the environments of its caller, and the locks, indivisible operators, block moves and interconnect moves with each of their own faults. The interconnect space holds a fixed pattern. A lock that is taken by another processor is tried 1, 2, 32 and 33 times. Of a long block move, only some accesses get a bus error or a changed value.
 
 ## What the proofs show
 
@@ -86,7 +86,22 @@ After a last change to the test, 2 of these faults were missed again: copying an
 
 Four more were planted directly against the proofs of the context and address units. The proofs found two, and the address unit test the other two, which concern the loading of registers that the proofs take as given.
 
-## Defects found in this stage
+Stage 8, first part: 24 faults in the new microprogram and in the execution block, one at a time. [`check_planted_faults.py`](../scripts/check_planted_faults.py) now repeats 89 faults; all behave as listed there, and the address unit test or a proof finds the 2 that the program test does not.
+
+| Result | Faults |
+| --- | --- |
+| Found by the program test | 23 |
+| Missed at first: the selector of a memory fault kept after END. The program test now has a CALL that faults behind a lock | 1 |
+
+In the same runs, a fault of stage 7 that was found only by the address unit test, an entry beyond the end of memory, is now found by the program test too.
+
+## Defects found in stage 8
+
+One in the RTL, found by the program test before the commit: the new interconnect bit of the resolve operation was also read from a stale word while the test loaded registers, so the load failed.
+
+Gaps in the comparison with AdaPX, shown by the new mix of random programs, each now handled and counted in the output: a CALL that pops below the first stack element was not recognised; selector and displacement after fault 0020 were compared although undefined; a program that changes its own allocation level (B48).
+
+## Defects found in stage 7
 
 None in the RTL by the outside comparison. One in the comparison itself: `check_programs.py` was meant to end a program when an environment's descriptor is overwritten (B50), but left out every operator whose name begins with RET, so also RETRIEVE TYPE DEFINITION. In the run of 200,000 instructions this gave one false difference in COPY PROCESS GLOBALS. The names are now written out.
 
@@ -94,31 +109,33 @@ None in the RTL by the outside comparison. One in the comparison itself: `check_
 
 **Decoder.** The expected values come from `gdp_encoder.py`, whose instructions the AdaPX emulator decodes to the same operators and lengths, with the same operand formats, except for the five opcodes of ledger A1. RTL and encoder both take the codes from the tables in `spec/`, so an error in a table would not be found here. The tables agree with two transcriptions by others (specification, section 6.1).
 
-**Programs.** `python3 scripts/check_programs.py PATH/libadapx.so 50000` runs the same kind of random programs in AdaPX and in the reference model `gdp_core.py`, one step at a time. It compares both pointers, the stack, all memory with both status words, the fault code, the trace data, and after 7,078 faults the fault data area. Result on 2026-12-26 for 200,113 steps: no unexplained difference. All 20 object operators ended normally in both, the rarest being RETURN AND FAULT (42), RETURN (293) and AMPLIFY RIGHTS (380). Explained ones:
+**Programs.** `python3 scripts/check_programs.py PATH/libadapx.so 50000` runs the same kind of random programs in AdaPX and in the reference model `gdp_core.py`, one step at a time. It compares both pointers, the stack, all memory with both status words, the fault code, the trace data, and after 6,748 faults the fault data area. Result for 200,174 steps: no unexplained difference. All 29 object operators ended normally in both, the rarest being RETURN AND FAULT (28), MOVE TO INTERCONNECT (117) and MOVE FROM INTERCONNECT (182). AdaPX cannot be given contents for its interconnect space, which therefore holds zeros in this comparison. Explained ones:
 
 | Difference | Instructions |
 | --- | --- |
-| Pop below the first stack element: AdaPX faults, the model does not (B35) | 753 |
-| Fault in both, but AdaPX gives no code | 1,639 |
-| Index shared by operands of different length: AdaPX scales it twice (A9) | 332 |
-| 0020 together with a stack fault: AdaPX reports the stack fault (B35) | 18 |
-| Stack overflow or 0020: AdaPX leaves the pops out of the SP it reports | 34 |
-| Object operator, branch between instruction objects or BREAKPOINT that ends at the last address (B36) | 83 |
-| Trace object not usable: AdaPX goes on without a trace (B43) | 190 |
-| Conversion of a number beyond 2**32: no Inexact Result in AdaPX (B42) | 2 |
-| An environment's descriptor is overwritten: AdaPX uses the new one at once, the model only after an ENTER (B50) | 45 |
-| ADJUST STACK POINTER to an odd place or below the first element (B52) | 37 |
-| AMPLIFY RIGHTS with a type control object that is refined or has no access part (B49) | 37 |
-| RETURN after a trace event of the same step (B51) | 14 |
-| RETURN with local objects that were not allocated in order (B53) | 2 |
+| Pop below the first stack element: AdaPX faults, the model does not (B35) | 651 |
+| Index shared by operands of different length: AdaPX scales it twice (A9) | 317 |
+| 0020 together with a stack fault: AdaPX reports the stack fault (B35) | 21 |
+| Stack overflow or 0020: AdaPX leaves the pops out of the SP it reports | 38 |
+| Object operator, branch between instruction objects or BREAKPOINT that ends at the last address (B36) | 68 |
+| Trace object not usable: AdaPX goes on without a trace (B43) | 187 |
+| An environment's descriptor is overwritten: AdaPX uses the new one at once, the model only after an ENTER (B50) | 28 |
+| ADJUST STACK POINTER to an odd place or below the first element (B52) | 21 |
+| AMPLIFY RIGHTS with a type control object that is refined or has no access part (B49) | 30 |
+| RETURN after a trace event of the same step (B51) | 9 |
+| RETURN with local objects that were not allocated in order (B53) | 6 |
+| A block move or lock in an object without a data part: AdaPX reports a segment overflow, the model an object descriptor type fault | 6 |
+| The program writes the process object through a lock, block or indivisible operator: not defined while it runs | 243 |
+| The program changed its allocation level: AdaPX writes the level of the next context (B48) | 1 |
+| RETRIEVE TYPE DEFINITION of an interconnect object (B59) | 1 |
 
-In 324 more cases an operand overlapped the running context, which the manual does not define, and 6 undefined opcodes have no rule. Two results of object operators are set equal before the comparison, because the manual does not define them: what ADJUST STACK POINTER uncovers, and the Accessed and Altered bits that INSPECT OBJECT shows, which AdaPX does not keep. Three things are left out of the comparison of the fault data area: fields that the manual leaves undefined (B42, B45), the Trace Enable bit in the saved process status, which AdaPX updates at other times, and the top-of-stack register, which AdaPX does not have (its Stack Full bits are always 0). AdaPX comes from the same manual, so this agreement does not show that the manual was understood correctly.
+Some faults have no code in AdaPX, and only the fault itself is compared. In 298 more cases an operand overlapped the running context, which the manual does not define, and 7 undefined opcodes have no rule. Two results of object operators are set equal before the comparison, because the manual does not define them: what ADJUST STACK POINTER uncovers, and the Accessed and Altered bits that INSPECT OBJECT shows, which AdaPX does not keep. Three things are left out of the comparison of the fault data area: fields that the manual leaves undefined (B42, B45), the Trace Enable bit in the saved process status, which AdaPX updates at other times, and the top-of-stack register, which AdaPX does not have (its Stack Full bits are always 0). AdaPX comes from the same manual, so this agreement does not show that the manual was understood correctly.
 
 **Floating point.** `python3 scripts/check_float_adapx.py PATH/libadapx.so` runs single instructions of all 62 floating-point operators in AdaPX: 99,200 cases with the same results, fault codes, exceptional results and Inexact Result bit, apart from 131 large conversions (B42). AdaPX and the model share the readings B26, B27, B37 and B39 of the 43202, so these stay open.
 
 ## Open
 
 - Real Release 3.2 code: none found.
-- A1 (five opcodes), A8 (fault for an undefined opcode), A9 (one reference for two operands), and B35 and B36 of the 43202 (limits of the stack and the instruction pointer), B40 to B45 (faults inside fault handling, contents of undefined fields, faults of trace events), and B46 to B54 (order of checks in CALL and RETURN, refined domains, environments after RETURN, storage given back, places of faults).
-- 25 object operators (stages 8 to 10): creation of objects and refinements, storage, locks, ports, processes and processors. The trace mode is still loaded by the tests; SET CONTEXT MODE sets rounding and precision. Faults of the process and processor level stop the processor until stages 9 and 10.
+- A1 (five opcodes), A8 (fault for an undefined opcode), A9 (one reference for two operands), and B35 and B36 of the 43202 (limits of the stack and the instruction pointer), B40 to B45 (faults inside fault handling, contents of undefined fields, faults of trace events), B46 to B54 (order of checks in CALL and RETURN, refined domains, environments after RETURN, storage given back, places of faults), and B55 to B59 (locks, block move, indivisible and interconnect operators).
+- 16 object operators (stages 8 to 10): creation of objects and refinements with their storage, ports, processes and processors. The trace mode is still loaded by the tests; SET CONTEXT MODE sets rounding and precision. Faults of the process and processor level stop the processor until stages 9 and 10.
 - `run_coverage.sh` is still the template and does not work for this chip.

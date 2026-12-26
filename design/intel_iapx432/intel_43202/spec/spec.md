@@ -706,8 +706,11 @@ binding exist.
 
 **Object operators** are microprograms of the 43201
 ([`object.uc`](../../intel_43201/microcode/object.uc),
-[`context.uc`](../../intel_43201/microcode/context.uc)). All 20 of stage 7
-work: access descriptors, rights, inspection, environments, CALL and RETURN.
+[`context.uc`](../../intel_43201/microcode/context.uc),
+[`storage.uc`](../../intel_43201/microcode/storage.uc)). 29 work: the 20 of
+stage 7 (access descriptors, rights, inspection, environments, CALL and
+RETURN) and, of stage 8, locks, indivisible operators, block move and the
+interconnect moves.
 Every check of an operator comes before its first store. CALL and RETURN
 prepare the objects of the other context in free registers and make them
 current after the last store, so a fault always finds the old context
@@ -869,7 +872,7 @@ the manual while its top element is in the register; the tests leave it out.
   The action text, copied from CONDITIONAL SEND, writes "operand 3"
   [p.10-96]. Operand 2 is adopted.
 - **B20 — Block Move example.** The rule moves (region mod 2,048) bytes
-  from the top of the region, which is 904 bytes for the example's
+  from the top of the region (B56 changes this for exact multiples), which is 904 bytes for the example's
   1,000–5,999 region. That gives displacements 5,096–5,999, with a first
   unit of 5,992–5,999. The page prints "5,096 to 5,099" and "5,092 to
   5,099" (page image checked) [p.10-105]. The rule is adopted; the example
@@ -1065,6 +1068,32 @@ the manual while its top element is in the register; the tests leave it out.
   to 0206 and 0208 report the access selector of the operand concerned; CALL
   and RETURN report 0. Error 0207 is listed for CALL but no step of the
   algorithm can raise it, so it never occurs there. **Open.**
+- **B55 — Rights and places of the lock operators.** The manual lists Source
+  Representation Rights Fault for LOCK OBJECT and UNLOCK OBJECT [p.12-32]
+  without saying which rights. ASSUMPTION: the AD must have read and write
+  rights. Their faults 0206 and 0209 report the access selector of operand 1
+  and the displacement of the lock, as AdaPX does. The locker ID is the
+  process ID of the process object, not checked for 0. **Open.**
+- **B56 — Block Move of an exact multiple of 2,048 bytes.** The page heading
+  says that the operator moves up to 2,048 bytes, the rule says region modulo
+  2,048, which never gives 2,048 and moves nothing for a region of exactly
+  2,048 [p.10-105]. ASSUMPTION: ((region − 1) mod 2,048) + 1 bytes, which
+  differs only there. AdaPX does the same. Checks before the first move, in
+  this order: both regions end inside 65,536 bytes (0001), valid ADs, write
+  rights (60E0) and read rights (20C0), room in the destination (6080). The
+  source is checked as it is read, before anything is stored. **Open.**
+- **B57 — Indivisible operators and the stack.** ASSUMPTION: the room for the
+  old value is checked before the read-modify-write, so a full stack gives
+  7880 and leaves operand 2 alone. An operand 2 that is on the stack is
+  popped, the result pushed, then the old value. **Open.**
+- **B58 — Interconnect operators on other objects.** MOVE TO and MOVE FROM
+  INTERCONNECT require an interconnect descriptor [p.12-34]. ASSUMPTION: the
+  Accessed and Altered bits of that descriptor are not set. **Open.**
+- **B59 — RETRIEVE TYPE DEFINITION of an interconnect object.** The manual
+  names three sources of the type definition AD, none for an interconnect
+  object, and lists no fault for it [pp.10-71, 12-31]. ASSUMPTION: the system
+  type field reads as 0, so the generic type definition is returned. AdaPX
+  faults. **Open.**
 - **D4 — Negate and absolute value. Corrected.** Section 6.2 used to say
   that they do not check their operand, against the fault table of this same
   specification. The comparison with AdaPX exposed it.
