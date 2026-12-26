@@ -16,6 +16,13 @@ module tb_fpu
     output logic [79:0] r [8],                  // physical registers
     output logic [7:0]  emp
 );
+    // No MMX instructions here
+    logic [7:0][63:0] mm_rf;
+    logic [3:0]       mm_we;
+    logic [3:0][2:0]  mm_wa;
+    logic [3:0][63:0] mm_wd;
+    logic             mm_touch;
+    assign {mm_we, mm_wa, mm_wd, mm_touch} = '0;
     k6_fpu dut (.*);
     for (genvar i = 0; i < 8; i++) assign r[i] = dut.rf[i];
     assign emp = dut.st.emp;

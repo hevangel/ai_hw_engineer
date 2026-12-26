@@ -1,4 +1,4 @@
-# Handoff after step 6
+# Handoff after step 7
 
 For whoever continues the K6, written on 26 December 2026. The branch is `claude/amd-k6`, the issue [#426](https://github.com/hevangel/ai_hw_engineer/issues/426)
 of family [#394](https://github.com/hevangel/ai_hw_engineer/issues/394). Everything is committed; no work is half done.
@@ -13,14 +13,14 @@ of family [#394](https://github.com/hevangel/ai_hw_engineer/issues/394). Everyth
 | 4 | Bus unit and pins |
 | 5a to 5d | Microcode sequencer and ROM with its assembler, all integer instructions, real and protected mode, tasks, V86 mode, interrupts, SMM, debugging, CPUID, MSRs, the top `k6.sv` |
 | 6 | x87 unit with exceptions 7 and 16, FERR# and IGNNE# |
+| 7 | MMX: the multimedia unit `k6_mmx.sv` beside unit X, EMMS, registers shared with the x87 |
 
-State of the last RTL: `run_sim.sh`, lint, 15 proofs and covers, and 18 synthesis runs pass. The [report](../report/final_report.md) has numbers, errors found, planted faults and limits.
+State of the last RTL: `run_sim.sh`, lint, 15 proofs and covers, and 19 synthesis runs pass. The [report](../report/final_report.md) has numbers, errors found, planted faults and limits.
 
 ## Remaining
 
 | Step | Content | What is known already |
 | --- | --- | --- |
-| 7 | MMX, one multimedia unit, EMMS | The decoders already give type and number of the operations. `mmx_ud` in `src/k6_core.sv` is 1 and has to become CR0.EM; a pending x87 error comes first. MMX and x87 share registers, tags and TOP. CPUID (`ucode/events.py`) already reports MMX. Spec rows: DS 9.2 and 9.3, C4 to C6, A2. OPT table 5 is a timing sample with MMX. Encodings of the operations that PAT leaves out are our own |
 | 8 | Branch prediction: 8192-entry two-level history, 16 targets of 16 bytes, 16 return addresses, seven open branches | Spec section on branches, DS 2.7 and PAT. The decoder has `ras_top`, tied to 0. A wrong prediction may change timing only |
 | 9 | Model 7, self-test at the end of RESET, boundary scan, clock control | Spec table of Models 6 and 7, C1. TCK, TMS, TDI and TRST# do nothing and TDO floats |
 | 10 | Doom and Quake on the RTL, synthesis | `design/amd_k5/amd_k5/scripts/run_games.sh` and its board are the pattern. The games and firmware are not in the repository |
@@ -41,6 +41,7 @@ Outside of the K6: commit 0e2ebdab on branch `claude/compassionate-brown-excbq6`
 - An x86 host with x87 and MMX: it is the reference of steps 6 and 7. QEMU (`qemu-system-i386`; 8.2.2 was used), GNU `as` and `ld`, `ccache` for the planted faults.
 - Verilator 5.049, from `pip install verilator==5.48.1`. Debian's 5.020 was not tried.
 - Yosys with `read_slang`: `pip install yowasp-yosys==0.72.0.0.post1310`, and `YOSYS` set to a script that runs it.
+- Where the package manager has no QEMU (Amazon Linux 2023), build 8.2.2 from source for `i386-softmmu` only; it takes a few minutes.
 - `git submodule` is not needed for the K6. `run_sim.sh` installs Unicorn and Capstone into `work/`.
 - The documents are linked in the [specification](../spec/spec.md). They are AMD's and stay out of the repository. Google Patents refuses automated requests.
 
@@ -56,6 +57,9 @@ tb/debug/seeds.sh 301 303 100  # new seeds
 Helpers, with the lists of planted faults, are in [`tb/debug`](../tb/debug/README.md).
 
 ## Lessons
+
+- The floating-point unit takes back cancelled operations one per clock and is not yet `busy` in the clock of `kill`. Anything else that reads its
+  registers has to look at `kill` too.
 
 - Write the rule in the specification with its source before the RTL. What no document states gets an entry in the assumption table and an `ASSUMPTION:` comment.
 - In the ROM no store before an access that can fault; a store that hits code lets the whole instruction end first; nothing that cannot be interrupted starts before its fault checks are done.

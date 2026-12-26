@@ -128,7 +128,17 @@ module tb_exec
     // No x87 operations here
     logic [63:0] su2_data64;
     assign su2_data = su2_data64[31:0];
-    k6_exec dut (.fp_v(), .fp_wait(), .sd_pop(), .fp_what(), .fp_data(), .fp_ip(), .fp_fop(), .fp_n(), .fp_ready(1'b1), .fp_busy(1'b0),
+    // MMX registers, which the floating-point unit keeps in the core
+    logic [7:0][63:0] mm_rf;
+    logic [3:0]       mm_we;
+    logic [3:0][2:0]  mm_wa;
+    logic [3:0][63:0] mm_wd;
+    always_ff @(posedge clk) begin
+        if (set) mm_rf <= '0;
+        for (int i = 0; i < 4; i++) if (mm_we[i]) mm_rf[mm_wa[i]] <= mm_wd[i];
+    end
+    k6_exec dut (.mm_rf, .mm_we, .mm_wa, .mm_wd, .mm_touch(), .mm_busy(),
+        .fp_v(), .fp_wait(), .sd_pop(), .fp_what(), .fp_data(), .fp_ip(), .fp_fop(), .fp_n(), .fp_ready(1'b1), .fp_busy(1'b0),
         .sd_v(1'b1), .sd_none(1'b0), .sd(64'd0), .clk, .rst_n, .in_v, .in_ops(ops), .in_quad(quad),
         .in_alt(x86 ? (go_taken ? br_seq : br_target) : raw_alt), .in_untaken(x86 && branch && !go_taken), .ready, .quiet(1'b1),
         .u_restart(), .u_on, .last(), .u_addr, .hset_a(), .u_from(), .hset(), .sr_typ(), .lu2_v, .su2_v, .su2_ready, .su2_older,

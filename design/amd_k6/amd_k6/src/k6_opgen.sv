@@ -144,15 +144,15 @@ module k6_opgen
                 ops[0] = ea_op(M_LDM, F4, rg);
                 if (!mem) begin
                     // Through emulation memory: AMD lists a store and an mload
-                    ops[0] = mem_op(M_ST, 2'd0, MS, B4, B4, rm, 4'd15, 4'd15, 32'd0);
-                    ops[1] = mem_op(M_LDM, 2'd0, MS, B4, F4, rg, 4'd15, 4'd15, 32'd0);
+                    ops[0] = mem_op(M_ST, 2'd0, EM, B4, B4, rm, 4'd15, 4'd15, 32'd0);
+                    ops[1] = mem_op(M_LDM, 2'd0, EM, B4, F4, rg, 4'd15, 4'd15, 32'd0);
                     v = 2'b11;
                 end
             end else if (op == 8'h7e) begin                             // MOVD r/m32, mm
                 ops[0] = ea_op(M_STM, F4, rg);
                 if (!mem) begin
-                    ops[0] = mem_op(M_STM, 2'd0, MS, B4, F4, rg, 4'd15, 4'd15, 32'd0);
-                    ops[1] = mem_op(M_LD, 2'd0, MS, B4, B4, rm, 4'd15, 4'd15, 32'd0);
+                    ops[0] = mem_op(M_STM, 2'd0, EM, B4, F4, rg, 4'd15, 4'd15, 32'd0);
+                    ops[1] = mem_op(M_LD, 2'd0, EM, B4, B4, rm, 4'd15, 4'd15, 32'd0);
                     v = 2'b11;
                 end
             end else if (op == 8'h7f) begin                             // MOVQ r/m64, mm
@@ -162,7 +162,8 @@ module k6_opgen
             end else if (mem && op == 8'h6f) begin                      // MOVQ mm, m64
                 ops[0] = ea_op(M_LDM, F8, rg);
             end else if (mem) begin
-                ops[0] = ea_op(M_LDM, F8, 5'd8);
+                // PUNPCKL reads four bytes only
+                ops[0] = ea_op(M_LDM, op inside {[8'h60:8'h62]} ? F4 : F8, 5'd8);
                 ops[1] = mm_op(op, rg, 5'd8);
                 v = 2'b11;
             end else begin

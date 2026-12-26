@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""x87 programs on the whole core, compared with the processor of this machine.
+"""x87 and MMX programs on the whole core, compared with the processor of this machine.
 
-usage: test_x87.py SIMULATOR SEED COUNT [--ops N] [-v]
+usage: test_x87.py SIMULATOR SEED COUNT [--mmx] [--ops N] [-v]
+
+With --mmx a large part of each program are MMX instructions and EMMS, between the x87 instructions that
+share their registers.
 
 The same machine code runs as a 32-bit Linux program and on the K6 in protected mode with paging. It
 logs status words, stores, environments and complete states. Integer instructions, loops and branches
@@ -252,7 +255,8 @@ def bcd(rng):
 
 class Program:
     """code, data; recs: what each part of the log is"""
-    def __init__(self, seed, ops):
+    def __init__(self, seed, ops, mmx=False):
+        self.mmx = mmx
         rng = self.rng = random.Random(seed)
         self.code, self.recs, self.log, self.quiet = bytearray(), [], LOG + rng.randrange(8), 0
         self.data = bytearray(rng.randbytes(0x10100))
@@ -304,7 +308,9 @@ class Program:
         k = rng.random()
         if i % 12 == 0:
             self.control_word()
-        if k < .05 and self.masked:
+        if self.mmx and rng.random() < .6:
+            self.multimedia()
+        elif k < .05 and self.masked:
             self.function()
         elif k < .11:
             self.loop()
@@ -369,6 +375,9 @@ class Program:
             self.fpmem(0xDB, 7, self.log)
             self.note("d9%02x" % t, 10, "near")
         self.emit(b"\xdb\xe2")
+        if self.mmx:            # an MMX instruction would see what is left in the registers: put zeros there
+            for b in (b"\xd9\xee", b"\xd9\xee", b"\xdd\xd8", b"\xdd\xd8"):
+                self.fp(b)
 
     def integer(self):
         rng = self.rng
@@ -420,6 +429,89 @@ class Program:
         n = len(self.code) + 3 - at
         assert n < 128
         self.emit(b"\x49\x75" + bytes([256 - n]))
+
+    # ---- MMX ----
+    BINARY = (0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x74, 0x75, 0x76, 0xD1, 0xD2, 0xD3, 0xD5,
+              0xD8, 0xD9, 0xDB, 0xDC, 0xDD, 0xDF, 0xE1, 0xE2, 0xE5, 0xE8, 0xE9, 0xEB, 0xEC, 0xED, 0xEF, 0xF1, 0xF2, 0xF3, 0xF5,
+              0xF8, 0xF9, 0xFA, 0xFC, 0xFD, 0xFE)
+
+    def address(self):
+        """Of an operand in the data; often across 8 bytes, sometimes across a page"""
+        rng = self.rng
+        if rng.random() < .5:
+            return rng.choice(self.pool[rng.choice("tdq")])
+        if rng.random() < .1:
+            return DATA + 0x1000 * rng.randrange(1, 13) - rng.randrange(1, 8)
+        return DATA + 0x100 + rng.randrange(0xFE00)
+
+    def mm(self, op, reg, a):
+        """0F op with a memory operand, in one of three ways of addressing"""
+        rng = self.rng
+        k = rng.randrange(4)
+        prefix = b"\x3e" * (rng.random() < .1)
+        if k == 0:
+            r, d = rng.choice([2, 3, 5, 6, 7]), rng.randrange(-128, 128)
+            self.emit(bytes([0xB8 | r]) + le(a - d, 4))
+            m = bytes([0x40 | reg << 3 | r]) + le(d, 1)
+        elif k == 1:
+            x, s = rng.randrange(1 << 16), rng.randrange(4)
+            self.emit(b"\xbe" + le(x, 4) + b"\xbf" + le(a - (x << s), 4))
+            m = bytes([0x04 | reg << 3, s << 6 | 6 << 3 | 7])
+        else:
+            m = bytes([0x05 | reg << 3]) + le(a, 4)
+        self.emit(prefix + bytes([0x0F, op]) + m)
+
+    def multimedia(self):
+        rng = self.rng
+        # A few registers, so that results are used at once
+        few = [rng.randrange(8) for _ in range(3)]
+        reg = lambda: rng.choice(few) if rng.random() < .7 else rng.randrange(8)
+        gpr = lambda: rng.choice([0, 1, 2, 3, 5, 6, 7])
+        for _ in range(rng.randrange(1, 9)):
+            k = rng.random()
+            if k < .34:
+                self.emit(bytes([0x0F, rng.choice(self.BINARY), 0xC0 | reg() << 3 | reg()]))
+            elif k < .46:
+                op = rng.choice(self.BINARY + (0xD5, 0xE5, 0xF5))
+                self.mm(op, reg(), self.address())
+            elif k < .53:                                       # by an immediate count
+                op, ext = rng.choice([(0x71, 2), (0x71, 4), (0x71, 6), (0x72, 2), (0x72, 4), (0x72, 6), (0x73, 2), (0x73, 6)])
+                self.emit(bytes([0x0F, op, 0xC0 | ext << 3 | reg(), rng.choice([rng.randrange(70), rng.randrange(256)])]))
+            elif k < .60:                                       # MOVQ, MOVD from memory
+                self.mm(rng.choice([0x6F, 0x6F, 0x6E]), reg(), self.address())
+            elif k < .64:
+                self.emit(bytes([0x0F, rng.choice([0x6F, 0x7F]), 0xC0 | reg() << 3 | reg()]))
+            elif k < .73:                                       # MOVQ to the log
+                self.mm(0x7F, few[0], self.log)
+                self.note("movq", 8, "mem")
+            elif k < .76:
+                self.mm(0x7E, reg(), self.log)
+                self.note("movd", 4, "mem")
+            elif k < .80:                                       # MOVD to an integer register
+                r = gpr()
+                self.emit(bytes([0x0F, 0x7E, 0xC0 | reg() << 3 | r]) + b"\x89" + bytes([5 | r << 3]) + le(self.log, 4))
+                self.note("movd register", 4, "reg")
+            elif k < .85:                                       # MOVD from an integer register, just written
+                r = gpr()
+                if rng.random() < .5:
+                    self.emit(bytes([0x03, 5 | r << 3]) + le(self.address(), 4))
+                self.emit(bytes([0x0F, 0x6E, 0xC0 | reg() << 3 | r]))
+            elif k < .91:                                       # store and load again
+                i = reg()                                       # in the log: skip() counts on the data
+                self.mm(0x7F, i, self.log)
+                self.mm(rng.choice([0x6F, 0x6E, 0xFC, 0xD5]), reg(), self.log + rng.choice([0, 0, 0, 1, 4]))
+                self.note("movq stored and loaded", 8, "mem")
+            elif k < .94:
+                self.emit(b"\x0f\x77")
+            elif k < .97:
+                self.integer()
+            else:
+                self.op()                                       # x87 between them
+        if rng.random() < .4:
+            self.mm(0x7F, reg(), self.log)
+            self.note("movq", 8, "mem")
+        if rng.random() < .25:
+            self.emit(b"\x0f\x77")
 
     # ---- Instructions ----
     def fp(self, b):
@@ -591,7 +683,7 @@ def main():
     ops = int(args[2]) if "--ops" in sys.argv else 150
     with tempfile.TemporaryDirectory() as work, ThreadPoolExecutor(4) as pool:
         stub, board, smm = assemble(work, "host", HOST, STUB), assemble(work, "board", BOARD, 0x8000), assemble(work, "smm", SMM_CODE, 0)
-        programs = [Program(seed * 100000 + i, ops) for i in range(count)]
+        programs = [Program(seed * 100000 + i, ops, "--mmx" in sys.argv) for i in range(count)]
 
         def on_host(i):
             path = os.path.join(work, "x%d" % i)
@@ -613,7 +705,7 @@ def main():
             wrong += 1
             if wrong <= (1000 if "-v" in sys.argv else 12):
                 print("program %d: %s" % (seed * 100000 + i, bad[:300]))
-    print("x87: %d programs with %d stores, %d exceptions reported, %d other programs between, %d times exception 7, %d results one unit off, %d wrong" % (
+    print(("mmx" if "--mmx" in sys.argv else "x87") + ": %d programs with %d stores, %d exceptions reported, %d other programs between, %d times exception 7, %d results one unit off, %d wrong" % (
         count, sum(len(p.recs) for p in programs), stats["errors"], stats["switches"], stats["lazy"], stats["near"], wrong))
     print("FAIL" if wrong else "PASS")
     return bool(wrong)

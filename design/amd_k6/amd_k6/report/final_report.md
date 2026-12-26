@@ -1,11 +1,11 @@
 # Verification report: AMD-K6
 
-Interim report of 25 December 2026, for steps 1 to 6 of the
+Interim report of 26 December 2026, for steps 1 to 7 of the
 [plan](../plans/implementation_plan.md): the instruction decoder; the integer core of
 scheduler, units X and Y, branch unit and registers; the caches, TLBs, load and
 store units, store queue and memory control; the bus unit with its pins; and the microcode
 sequencer with its ROM, the special registers, segment limits, real mode, protected mode, tasks and V86 mode;
-events, debugging, system management mode, CPUID and the model-specific registers; the floating-point unit; and the top module with its pads.
+events, debugging, system management mode, CPUID and the model-specific registers; the floating-point unit; the multimedia unit; and the top module with its pads.
 Command: `scripts/run_all.sh`.
 
 ## Decoder
@@ -119,7 +119,7 @@ Unicorn does not know F1h, reports a wrong address for a store to a page with co
 | --- | --- |
 | SMI#, FLUSH# and STPCLK# at random times in a third of the random programs of the core, and in a fifth of those of protected mode; programs must not notice | PASS, part of the numbers above |
 | Single step in random programs of real mode, against Unicorn and a model of the traps | PASS, 1,637 traps in 500 programs |
-| Rules from the data sheet and AMD's developers guide, each without waits and with random ones: interrupts and their masks and shadows at each distance, order of events, Halt, stop grant, flush, INIT, shutdown; breakpoints of all kinds, sizes and distances, GD, DR4 to DR7, traps of tasks; the registers and state map of SMM, relocation, I/O traps and restarts of all sizes, failing RSM, NMI in SMM; external interrupts in V86 mode; CPUID and MSRs | PASS, 858 rules in 2,575 programs, those of the floating-point unit included |
+| Rules from the data sheet and AMD's developers guide, each without waits and with random ones: interrupts and their masks and shadows at each distance, order of events, Halt, stop grant, flush, INIT, shutdown; breakpoints of all kinds, sizes and distances, GD, DR4 to DR7, traps of tasks; the registers and state map of SMM, relocation, I/O traps and restarts of all sizes, failing RSM, NMI in SMM; external interrupts in V86 mode; CPUID and MSRs | PASS, 1,002 rules, those of the floating-point unit and MMX included |
 | The top on a board: levels and floating pins in RESET, all clock ratios, drive strength, Tri-State Test mode, a program from FFFFFFF0h through an SMI# to Halt | PASS, 24 starts |
 
 The expected results of the rules are my reading of the same documents as the design. No other model of the K6's SMM was available,
@@ -153,6 +153,18 @@ agree. So do all but five programs of about 74,000 in new seeds of the older tes
 Unicorn takes the count of RET as signed, where the host processor and the manual do not (rules `ret.count` check this now); Unicorn reported the page fault of a page that it only
 looked ahead to; INS of self-modified code was taken for a read; two programs ran through empty memory for longer than the test allowed. After the tests were changed,
 the seeds of these five programs agree, and so do 24 further ones. The rest was not run again.
+
+## MMX
+
+| Check | Result |
+| --- | --- |
+| The multimedia unit alone against the MMX instructions of the processor of the test machine: all operations, with register, immediate and 32-bit operands, many at the edges of the elements | PASS, 3,000,000 operations |
+| Programs on the whole core against the same processor, MMX mixed with x87, with everything that happens to the x87 programs: page faults, INTR that switches the context by FNSAVE and FRSTOR, CR0.TS, SMI#, unmasked x87 exceptions, wrong branches. 12 new seeds of 700 programs beyond those of `run_sim.sh` | PASS, 8,400 programs |
+| Rules: exceptions 6, 7, 16 and 17 and their order, LOCK, encodings without an instruction, RESET and INIT, tags and TOS, x87 instructions on a wrong way, faults at the end of an operand, breakpoints, stores to code, FERR# and IGNNE# with eight kinds of MMX instruction | PASS, part of 1,002 rules |
+| Clocks: latency and throughput of multiplications and of the other operations | As OPT table 1 (A99) |
+
+The decoder's tests of DS table 12 and the proofs of the scheduler cover MMX too; the latter needed one more invariant, that a
+multiplication is never bound to unit Y. All 15 proofs and covers, lint and the synthesis runs pass, `k6_mmx` among them.
 
 ## What the tests found
 
@@ -240,6 +252,14 @@ In step 6:
 - **The image of FNSAVE and FRSTOR in 16-bit code** wrapped at 64 Kbytes if a register began exactly there, instead of raising exception 13.
 - While it was written: an x87 instruction without predecode bits raised exception 6; signals of the unit were used before their declaration, which only synthesis rejects.
 
+In step 7, while it was written:
+
+- **x87 operations on a wrong way** are taken back one per clock, and in the first of these clocks the unit did not yet say that it was busy. An MMX
+  instruction that entered just then read a register with the value of the wrong way. Found by reading the code while a failing program was traced;
+  the random programs did not hit it, and rules `mmx.kill.*` do.
+- Two differences in the random programs were errors of the test: a program that stored into the data on which its own branches depend, and results of
+  transcendental functions, which may be one unit off, left in registers that a later MMX instruction reads.
+
 ## Planted faults
 
 Decoder: 12, all found after tests were added for four. Integer core: 16. One
@@ -298,6 +318,11 @@ choices of a constant; the other 15 were in conditions that were not needed, and
 as BCD number, a load that ends while the unit is full, faults at the last byte of each x87 operand, real mode addresses above 1 Mbyte, and an error that FNCLEX has just
 cleared. Four errors of the K6 came to light only through this work: FSQRT, PE and UE of transcendental functions, and the image of FNSAVE at 64 Kbytes.
 
+MMX: 50 faults in the unit, the decoders, the scheduler, the registers and the core are all found, four of them only after rules or a clock test were
+added: shifts by an immediate with a memory operand or the reg field of PSRAQ with CR0.TS set, a MOVQ that waits for the register that it overwrites, and
+the clock in which a wrong x87 way is discarded. Two more changed nothing that can be observed, conditions that were not needed, and were removed.
+The proofs were not run on these faults.
+
 ## Limits
 
 - NMI and INIT come in rules only, not in random programs, because their references cannot follow them; INTR also in the x87 programs.
@@ -314,13 +339,14 @@ cleared. Four errors of the K6 came to light only through this work: FSQRT, PE a
 - Never seen in random programs, only in rules: page tables that are in the data cache.
 - QEMU does not check limits and types for data; these have rules only. No random program changes a table while it
   runs, or uses segments with a base, except in rules.
-- MMX instructions raise exception 6 until step 7. The random programs of the integer core run with CR0.EM = 1, so that x87 opcodes in them raise exception 7.
+- The random programs of the integer core run with CR0.EM = 1, so that x87 opcodes in them raise exception 7. MMX is in the programs of `tb/test_x87.py` only, which run in 32-bit protected mode;
+  in real mode MMX runs in rules only. The programs against QEMU contain no MMX.
 - What F2XM1 and FYL2XP1 do outside of their ranges is not compared (A98), nor is C1 after transcendental functions.
 - Reserved words of the environment, and x87 clocks other than those of the table, are not compared with anything.
 - About a third of the random real mode programs, and a tenth of the others with microcode, end early: at an MMX
-  opcode, a wild address, or a result that the manuals leave undefined.
+  opcode, a wild address, or a result that the manuals leave undefined. The references of those tests stop there.
 - What ENTER, PUSHA and a far CALL that fault leave below the stack pointer is not compared (A39).
 - Not proven: that the scheduler can never stop. The deadlocks above were found by simulation.
 - Clocks are compared with AMD's three samples only. SCH describes the design
   before production; where it is silent the rule is marked as an assumption (A6 to A8).
-- For MMX instructions only type and number of the decoded operations are checked.
+- The host is an Intel processor. MMX results are fully defined by the manuals, so no difference to a K6 is expected.

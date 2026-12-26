@@ -43,6 +43,8 @@ module k6_decode
     output exc_t             exc,
     output logic [10:0]      v_fop,      // x87 opcode
     output logic             fp_ins,     // an instruction that waits for x87 errors is next
+    output logic             mmx_ins,    // an MMX instruction that uses its registers is next
+    output logic             x87_ins,    // an instruction that uses the x87 state is next
     output logic             v_two,      // 0Fh opcode
     output logic [7:0]       v_op, v_modrm,
     output logic [1:0]       v_rep,      // 1: F2h, 2: F3h was the last one
@@ -144,9 +146,12 @@ module k6_decode
     logic x_too_long, x_na, x_ud, x_lock, x_err;
     // FNINIT, FNCLEX, FNSTENV, FNSAVE, FNSTCW and FNSTSW do not wait
     logic nowait, waits;
+    logic mm0;                  // MMX or EMMS
     logic plain;
     // ASSUMPTION A96: an x87 instruction without predecode bits
-    assign plain = is_esc(f0, op0) && cls0 == SHORT;
+    // Also MMX (OPT ch. 5: vector decoded without predecode bits)
+    assign plain = (is_esc(f0, op0) || is_mmx(f0, op0)) && cls0 == SHORT;
+    assign mm0 = is_mmx_insn(f0, op0, m0);     // ASSUMPTION A102: 66h, F2h and F3h do not change it
     assign nowait = op0 == 8'hdb && m0 inside {8'he2, 8'he3} || op0 == 8'hdf && m0 == 8'he0 ||
         op0 == 8'hd9 && m0[7:6] != 2'b11 && m0[5:4] == 2'b11 ||
         op0 == 8'hdd && m0[7:6] != 2'b11 && m0[5:4] == 2'b11;
@@ -171,9 +176,9 @@ module k6_decode
         if (cc1 && !lead) short1 = 1'b0;
         // Exceptions that the decoder finds. 15 bytes is the limit.
         x_too_long = 5'({1'b0, pfx.n}) + 5'(len0) > 5'd15 || pfx.n == 4'd15;
-        x_ud   = is_mmx(f0, op0) && mmx_ud || f0 && op0 == 8'h77 && mmx_ud;
-        x_na   = (is_mmx(f0, op0) || is_esc(f0, op0) || f0 && op0 == 8'h77) && fpu_na || !f0 && op0 == 8'h9b && wait_na;
-        waits  = is_mmx(f0, op0) || f0 && op0 == 8'h77 || is_esc(f0, op0) && !nowait || !f0 && op0 == 8'h9b;
+        x_ud   = mm0 && mmx_ud;
+        x_na   = (mm0 || is_esc(f0, op0)) && fpu_na || !f0 && op0 == 8'h9b && wait_na;
+        waits  = mm0 || is_esc(f0, op0) && !nowait || !f0 && op0 == 8'h9b;
         x_err  = fpu_err && waits;
         x_lock = pfx.lock && !lockable(f0, op0, m0);
     end
@@ -218,6 +223,9 @@ module k6_decode
         fp_ins    = have != 5'd0 && pfx.n != 4'd15 && !lead && whole0 && !x_too_long && !x_lock && !x_ud && !x_na && waits;
         pfx_next  = pfx;
         n0        = 3'd0;
+        // Looked at before a restart or a fault is known to be wrong, they only delay
+        mmx_ins   = have != 5'd0 && !lead && mm0 && !(f0 && op0 == 8'h77);
+        x87_ins   = have != 5'd0 && !lead && (is_esc(f0, op0) || f0 && op0 == 8'h77 || !f0 && op0 == 8'h9b);
         if (have == 5'd0) begin
             if (limited) exc = X_LIM;
             else if (fetch_fault) exc = X_FETCH;
@@ -303,7 +311,7 @@ module k6_decode
         if (!valid && !lead) used = 4'd0;
     end
 
-    assign v_two   = f0;
+    assign v_two   = f0 && !plain;
     assign v_op    = plain ? 8'h9b : op0;
     assign v_fop   = {op0[2:0], m0};
     assign v_modrm = m0;

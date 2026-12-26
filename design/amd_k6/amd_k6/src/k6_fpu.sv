@@ -42,7 +42,14 @@ module k6_fpu
     input  logic [2:0]        sr_num,
     input  logic              sr_we,
     input  logic [31:0]       sr_wdata,
-    output logic [31:0]       sr_rdata
+    output logic [31:0]       sr_rdata,
+    // MMX: its registers are the low 64 bits of these, by physical number. It writes them
+    // when its instructions are complete; no x87 operation is under way then (k6_core)
+    output logic [7:0][63:0]  mm_rf,
+    input  logic [3:0]        mm_we,             // in program order, the last write wins
+    input  logic [3:0][2:0]   mm_wa,
+    input  logic [3:0][63:0]  mm_wd,
+    input  logic              mm_touch           // TOS 0, all tags valid
 );
     // ---- Registers ----
     logic [7:0][79:0] rf;
@@ -58,6 +65,8 @@ module k6_fpu
     logic [31:0] fip, fdp;
     logic [15:0] fcs, fds;
     logic [10:0] fop;
+    always_comb
+        for (int i = 0; i < 8; i++) mm_rf[i] = rf[i][63:0];
     assign emp = st.emp;
     assign cw  = {3'd0, st.cw[12:6], st.cw[5:0]} | 16'h0040;
     assign es  = (st.fl[5:0] & ~st.cw[5:0]) != 6'd0;
@@ -482,6 +491,10 @@ module k6_fpu
                     st_n.cw  = 13'h033f;
                 end
                 FO_LDCW:  st_n.cw = w.data[12:0];
+                FO_EMMS:  begin
+                    st_n.emp = '1;
+                    st_n.top = 3'd0;
+                end
                 default: ;
             endcase
             if (d.o == FO_RAWLD) begin
@@ -820,6 +833,8 @@ module k6_fpu
             3'd6: fds <= sr_wdata[15:0];
             default: ;
         endcase
+        for (int k = 0; k < 4; k++) if (mm_we[k]) rf[mm_wa[k]] <= {16'hffff, mm_wd[k]};
+        if (mm_touch) {st.top, st.emp} <= '0;
         if (!rst_n) begin
             {in, cmp, rtd} <= '0;
             undoing <= 1'b0;

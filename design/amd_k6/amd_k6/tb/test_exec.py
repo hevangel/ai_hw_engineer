@@ -125,6 +125,13 @@ SAMPLES = [
       (10, 0): "3 D IL IL OL EL1 EL2 EL2", (10, 1): "4 IX OX IX IX OX OX EX1",
       (10, 2): "3 D IS IS OS ES1 ES1 ES2 ES2",
       (14, 0): "4 D . IS OS OS OS OS ES1 ES2", (14, 1): "4 D IY OY IY OY IX OX OX EX1"}),
+    # OPT table 1: MMX multiplications take two clocks, one can start each clock. PMULLW, a PADDW
+    # that waits for it, PMULHW, PSRLQ, PMADDWD. OPT table 5 cannot be reproduced: it has a second
+    # multimedia pipe, which only later K6 have (C2)
+    ("MMX latencies", "0FD5C1 0FFDD0 0FE5DC 0F73D501 0FF5F7 0F6FF2", None,
+     {(0, 0): "1 IX OX EX1 EX2", (3, 0): "2 IX OX OX EX1", (6, 0): "3 IX IX OX EX1 EX2",
+      (9, 0): "5 IX OX EX1", (13, 0): "6 IX OX EX1 EX2",
+      (16, 0): "7 IX OX EX1"}),
 ]
 
 
@@ -152,7 +159,7 @@ def test_timing(rng, count):
                 pc = (key >> 2) - (0x1000 if code else 0)
                 seen.setdefault((pc, key & 3), []).append(
                     (int(w[1], 16), "IX" if stage & 0x80 else "IY" if stage & 0x40 else "I" if stage & 0x20 else
-                     {0: ".", 1: "O" + x, 3: "E%s1" % x, 7: "E2", 15: ""}[state]))
+                     {0: ".", 1: "O" + x, 3: "E%s1" % x, 7: "EX2" if x == "X" else "E2", 15: ""}[state]))
         base = None
         for key, row in want.items():
             rows += 1
@@ -171,7 +178,7 @@ def test_timing(rng, count):
                 bad += 1
                 print("timing: %s, operation %s: from clock %d %s, expected from %d %s" % (
                     name, key, got[0][0] - base if got else -1, " ".join(names), first, " ".join(stages)))
-    print("timing: %d operations of 3 samples, %d wrong" % (rows, bad))
+    print("timing: %d operations of %d samples, %d wrong" % (rows, len(SAMPLES), bad))
     return bad
 
 

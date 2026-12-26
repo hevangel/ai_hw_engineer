@@ -349,6 +349,27 @@ FNCLEX, FNINIT, FPTAN, FSINCOS, FXTRACT, FRSTOR's register loads, and FXCH with 
 | Exception 7 comes before 16, and both before exception 6 of an unlisted encoding | PRM ch. 14, A93 |
 | The environment has four formats, by operand size and mode. Real mode, V86 mode and SMM have linear addresses, the others selectors and offsets | PRM ch. 15, A94 |
 
+## Multimedia unit
+
+The contract for `src/k6_mmx.sv` and for the parts of the decoders, the scheduler and the
+floating-point unit that MMX adds.
+
+| Rule | Source |
+| --- | --- |
+| The 57 instructions of MMX. Each takes one operation, plus a load for a memory operand; MOVD and MOVQ to memory are a store operation | DS table 12, OPT table 7 |
+| One multimedia unit in the pipeline of register unit X | DS 2.6, C2 |
+| All operations take one clock, PMULLW, PMULHW and PMADDWD two, and one multiplication starts per clock | OPT table 1, A99 |
+| MM0 to MM7 are the low 64 bits of the x87 registers, by physical number. A write sets bits 79:64 to ones | DS 9.3, PRM |
+| An MMX instruction other than EMMS sets TOS to 0 and marks all registers valid. EMMS marks all empty; TOS becomes 0 | PRM |
+| Status word, control word and the x87 pointers stay | PRM |
+| CR0.EM gives exception 6, else CR0.TS exception 7, else a waiting x87 exception is reported first | PRM, DS 9.3 |
+| Shift counts of the width of an element or more give zero, or for arithmetic shifts the sign | PRM |
+| The 32-bit forms of PUNPCKL read four bytes from memory | OPT table 7 |
+| A faulting MMX instruction changes no register, tag or TOS | PRM |
+| Without predecode bits an MMX instruction is vector decoded: its own operations, then one group of the ROM | OPT ch. 5, A96 |
+| MOVD between an MMX and an integer register: a store operation and a load operation through emulation memory. The scheduler makes two register operations of unit X of them; no memory is accessed | DS table 12, C6, A100 |
+| INIT keeps the MMX registers, RESET clears them | DS 7.4, table 26 |
+
 ## Bus unit and pins
 
 The contract for `src/k6_biu.sv` and `src/k6_pins.sv`. "Edge" is a rising edge of CLK.
@@ -441,6 +462,7 @@ comparison with QEMU in `tb/test_levels.py`, "segments" `tb/test_segments.py`, "
 | V86 mode: entry, exit, handlers, permission map | the same, **c** `v86.*` |
 | VME and PVI: each instruction with each IOPL, VIF, VIP, image and map bit | `tb/test_switch.py`, **c** `vme.*`, `pvi.*` |
 | x87 errors, exception 7, environment formats, x87 stores to code | rules `ferr.*`, `mf.*`, `nm.*`, `env.*`, `smc.*` of `tb/test_pins.py`; `tb/test_x87.py`; **c** `x87.*` |
+| MMX: exceptions, errors, registers, tags and TOS, faults, stores to code | rules `mmx.*`, `ferr.*`, `smc.movq`, `smc.movd` of `tb/test_pins.py`; `tb/test_x87.py --mmx`; `tb/mmx.cpp` |
 
 ## Contradictions and assumptions
 
@@ -566,6 +588,11 @@ comparison with QEMU in `tb/test_levels.py`, "segments" `tb/test_segments.py`, "
 | A96 | How an x87 instruction without predecode bits runs. OPT says vector decoded, DS table 11 has no ROM entry for most | One clock for its own operations as a group, then one group of the ROM that ends it |
 | A97 | PE of a transcendental function whose result is exact, such as FYL2X of a power of two | Set, as on the host, and so is UE if the result is tiny |
 | A98 | F2XM1 outside of -1 to 1, FYL2XP1 outside of its range, which the manuals leave undefined | F2XM1 leaves the operand as it is; FYL2XP1 computes. Not compared |
+
+| A99 | Latency of MMX multiplications, which DS table 1 gives as 1 to 2 clocks and OPT as 2 | 2, pipelined, as OPT says. OPT table 5 cannot be reproduced clock by clock: it runs MMX operations in both register units (C2) |
+| A100 | How a MOVD between MMX and integer registers passes emulation memory | The first operation puts its 32 bits into scratch register T2, the second takes them from there. The decoders mark both with segment number 15 |
+| A101 | How MMX and x87 instructions, which share registers, overlap in the pipeline. Not documented | They do not: an MMX instruction waits in the decoder until all x87 operations are computed, an x87 instruction, EMMS included, until no MMX operation is in the scheduler |
+| A102 | 66h, F2h and F3h in front of an MMX instruction, which the manuals reserve | Ignored |
 
 ## Not modelled
 

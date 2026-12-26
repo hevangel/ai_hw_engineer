@@ -37,7 +37,7 @@ ALL = C | P | O
 ALWAYS, CARRY, ZERO, STOPPED = 0, 2, 4, 9       # CARRY, ZERO: the flags of the microcode; STOPPED: with ZERO = 0
 # Of the x87 unit, see fp_decode in k6_pkg. LDF: 9 raw, 10 only a check
 F2, F4, F8 = 1, 2, 3
-(FI_TMP, FI_LD80, FI_BLD, FI_BST, FI_TAN, FI_SINCOS, FI_XTRACT, FI_CLEX, FI_INIT, FI_LDCW, FI_RAWLD) = range(11)
+(FI_TMP, FI_LD80, FI_BLD, FI_BST, FI_TAN, FI_SINCOS, FI_XTRACT, FI_CLEX, FI_INIT, FI_LDCW, FI_RAWLD, FI_EMMS) = range(12)
 FS_ST, FS_STP, FS_LO, FS_HIP, FS_RAWLO, FS_RAWHI, FS_CONV = 0, 1, 2, 3, 4, 5, 8
 
 FINISH, AGAIN = 6, 14                           # see cc_true in k6_pkg

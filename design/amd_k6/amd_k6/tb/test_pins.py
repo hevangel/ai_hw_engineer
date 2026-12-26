@@ -876,6 +876,14 @@ pmx("tsd.level3", "DS table 4: CR4.TSD", "rdtsc\n say $1\n" + END, None, TSD, []
 pmx("tsd.level0", "DS table 4: CR4.TSD", "rdtsc\n say $1\n" + END, "1", TSD + LEVEL0, [], seeds=1)
 pm("tsd.off", "DS table 4: CR4.TSD", "rdtsc\n cpuid\n say $1\n", "1", seeds=1)
 
+# Alignment check of MMX operands at level 3: 8 bytes for 64 bits, 4 for 32 (PRM)
+AM = [("    movl %cr0, %eax\n    orl $0x80000000, %eax\n", "    movl %cr0, %eax\n    orl $0x80040000, %eax\n")]
+for i, (op, good) in enumerate((("movq 0xD00, %mm0", 1), ("movq 0xD04, %mm0", 0), ("movq %mm0, 0xD04", 0), ("paddb 0xD04, %mm0", 0), ("movd 0xD04, %mm0", 1),
+                                ("movd 0xD02, %mm0", 0), ("movd %mm0, 0xD02", 0), ("punpcklbw 0xD04, %mm0", 1), ("punpcklbw 0xD02, %mm0", 0))):
+    pmx("mmx.ac.%d" % i, "PRM: exception 17", "pushfl\n orl $0x40000, (%%esp)\n popfl\n %s\n say $1\n" % op + END, None, AM, [], seeds=1, limit=0x100,
+        check=lambda got, n, m, w, good=good: None if got[:1] == [1 if good else 17 << 16] else "got %s" % got[:4])
+
+
 def written_back(got, n, m, w):
     bus = [x[1] + " " + x[2] for x in w if x[0] == "b"]
     at = next(i for i, x in enumerate(w) if x[0] == "z")
@@ -1030,7 +1038,9 @@ NE = "movl %cr0, %eax\n orb $0x20, %al\n movl %eax, %cr0\n"
 CLEAN = "fninit\n fnstenv 0xC20\n fnsave 0xC40\n"
 IGNORE = ("ignne", "start", 0, 0, 100000)
 WAITING = ("fwait", "fld1", "fnop", "fldz", "fsts 0xD00", "fildl 0xC00", "fstpt 0xD00", "fistps 0xD00", "fbstp 0xD00", "fldcw 0xC00", "fadd %st(1)",
-           "fxam", "fincstp", "ffree %st(3)", "fldenv 0xC20", "frstor 0xC40", "fsin", "fptan")
+           "fxam", "fincstp", "ffree %st(3)", "fldenv 0xC20", "frstor 0xC40", "fsin", "fptan",
+           # MMX instructions wait too (DS 9.3)
+           "emms", "movq %mm0, %mm1", "paddb 0xC00, %mm2", "pmullw %mm1, %mm3", "movd %mm0, 0xD00", "movq %mm3, 0xD00", "movd %eax, %mm4", "movd %mm5, %ebx")
 NOT_WAITING = ("fnstsw %ax", "fnstsw 0xD00", "fnstcw 0xD00", "fnstenv 0xD00", "fnsave 0xD00", "fnclex", "fninit")
 def waited(got, names, m, w):                           # FLDENV and FRSTOR end the error themselves
     return None if [x for x in got if x != "e"][:3] == [1, "E", 2] else "got %s" % got
@@ -1038,11 +1048,11 @@ def waited(got, names, m, w):                           # FLDENV and FRSTOR end 
 
 for i, op in enumerate(WAITING):
     # The integer instructions behind the error run; the next x87 instruction makes FERR# fall and waits
-    rule("ferr.wait.%s" % op.split()[0], "DS 5.21, 5.27", CLEAN + ZERO_DIVIDE + "say $1\n go\n %s\n say $2" % op, None, [("ignne", 90, 9000)], seeds=2, limit=0x200,
+    rule("ferr.wait.%s" % op.replace(" ", "-"), "DS 5.21, 5.27", CLEAN + ZERO_DIVIDE + "say $1\n go\n %s\n say $2" % op, None, [("ignne", 90, 9000)], seeds=2, limit=0x200,
          check=waited)
-    rule("ferr.ignored.%s" % op.split()[0], "DS 5.27: IGNNE# is low", CLEAN + ZERO_DIVIDE + "say $1\n %s\n say $2" % op, None, [IGNORE], seeds=2, limit=0x200,
+    rule("ferr.ignored.%s" % op.replace(" ", "-"), "DS 5.27: IGNNE# is low", CLEAN + ZERO_DIVIDE + "say $1\n %s\n say $2" % op, None, [IGNORE], seeds=2, limit=0x200,
          check=waited)
-    rule("ferr.exception.%s" % op.split()[0], "DS 9.1: CR0.NE = 1, whatever IGNNE# is", "movw $h, 16 * 4\n" + CLEAN + NE + ZERO_DIVIDE + "say $1\n x: %s\n say $2" % op, "1 E 16:x e",
+    rule("ferr.exception.%s" % op.replace(" ", "-"), "DS 9.1: CR0.NE = 1, whatever IGNNE# is", "movw $h, 16 * 4\n" + CLEAN + NE + ZERO_DIVIDE + "say $1\n x: %s\n say $2" % op, "1 E 16:x e",
          [IGNORE] * (i & 1), seeds=2, limit=0x200, extra=".org 0x9400\n h: pushl %eax\n pushw %bp\n movw %sp, %bp\n movzwl 6(%bp), %eax\n orl $0x100000, %eax\n outl %eax, $0x80\n fnclex\n done")
 for op in NOT_WAITING:
     rule("ferr.none.%s" % op.replace(" ", "-"), "DS 5.21: these do not wait", ZERO_DIVIDE + "%s\n movw $100, %%cx\n 1: loop 1b\n say $2" % op, "2", seeds=2)
@@ -1151,6 +1161,61 @@ for n in range(4, 13):
 # Data breakpoints look at all bytes of an operand
 for op, a in (("fldl 0xD00", 0xD04), ("fstl 0xD00", 0xD04), ("fldt 0xD00", 0xD08), ("fstpt 0xD00", 0xD08), ("fnstenv 0xD00", 0xD0C), ("fsts 0xD00", 0xD00), ("fldt 0xD00", 0xD00)):
     rule("db.%s.%x" % (op.split()[0], a), "PRM ch. 12", DEBUG + "fninit\n fldz\n" + dr(dr0=a, dr7=bp(0, 3, 0)) + "x: %s\n y: say $1" % op, None, extra=HD,
+         check=lambda got, n, m, w: None if 0x10000 | n["y"] in got[:3] else "got %s" % got)
+
+# ---- MMX -------------------------------------------------------------------------------------
+# What the instructions compute, and the state they leave, is compared with the host (test_x87.py --mmx)
+MMX = ("emms", "movq %mm1, %mm2", "movq 0xC00, %mm1", "movq %mm1, 0xD00", "movd %eax, %mm1", "movd %mm1, %eax", "movd 0xC00, %mm1", "movd %mm1, 0xD00",
+       "paddb %mm1, %mm2", "paddb 0xC00, %mm2", "psllw $3, %mm1", "pmaddwd %mm3, %mm4", "punpcklbw 0xC00, %mm5")
+for bits, want in (2, "6"), (4, "7"), (6, "6"):                 # CR0.EM, TS, both
+    for i, op in enumerate(MMX):
+        rule("mmx.cr0-%x.%d" % (bits << 1, i), "PRM: exception 6 with CR0.EM, else 7 with CR0.TS", "movw $u, 6 * 4\n movw $h, 7 * 4\n movl %%cr0, %%eax\n orb $%d, %%al\n movl %%eax, %%cr0\n %s\n say $1" % (bits << 1, op),
+             want, seeds=1, extra="u: say $6\n done\n" + VECTOR % 7)
+rule("mmx.ts-before-error", "PRM: exception 7 comes before 16", "movw $h, 7 * 4\n" + NE + ZERO_DIVIDE + "movl %cr0, %eax\n orb $8, %al\n movl %eax, %cr0\n movq %mm0, %mm1\n say $1", "7", extra=VECTOR % 7)
+# What the data sheet does not list: shifts with another reg field or a memory operand, PSRAQ (C5)
+for b in ("0f71c001", "0f71d801", "0f71f801", "0f72c001", "0f73e001", "0f73c001", "0f7116000c01", "0f7236000c01", "0fe3c1", "0fd4c1", "0ffbc1"):
+    code = ", ".join("0x" + b[i:i + 2] for i in range(0, len(b), 2))
+    rule("mmx.invalid.%s" % b, "DS table 12, C5", "movw $h, 6 * 4\n .byte %s\n say $1" % code, "6", seeds=1, extra=VECTOR % 6)
+    rule("mmx.invalid-ts.%s" % b, "PRM: an invalid opcode is found before CR0.TS", "movw $u, 6 * 4\n movw $h, 7 * 4\n movl %%cr0, %%eax\n orb $8, %%al\n movl %%eax, %%cr0\n .byte %s\n say $1" % code,
+         "6", seeds=1, extra="u: say $6\n done\n" + VECTOR % 7)
+for i, op in enumerate(("paddb %mm1, %mm2", "movq 0xC00, %mm1", "movq %mm1, 0xD00", "emms")):
+    rule("mmx.lock.%d" % i, "PRM: LOCK", "movw $h, 6 * 4\n .byte 0xF0\n %s\n say $1" % op, "6", seeds=1, extra=VECTOR % 6)
+# RESET clears the registers (DS table 26); EMMS leaves all empty and TOS 0 (DS 9.3, PRM)
+rule("mmx.reset", "DS table 26", "movq %mm3, 0xD00\n say 0xD00\n say 0xD04", "0 0", seeds=1)
+rule("mmx.emms", "PRM: EMMS", "fninit\n fld1\n fld1\n emms\n fnstenv 0xC20\n movzwl 0xC22, %eax\n andl $0x3800, %eax\n outl %eax, $0x80\n movzwl 0xC24, %eax\n outl %eax, $0x80", "0 0xFFFF")
+rule("mmx.tags", "DS 9.3, PRM: TOS 0 and all registers valid", "fninit\n fld1\n movq %mm2, %mm2\n fnstenv 0xC20\n movzwl 0xC22, %eax\n andl $0x3800, %eax\n outl %eax, $0x80\n movzwl 0xC24, %eax\n testw $0x5555, %ax\n setz %al\n movzbl %al, %eax\n outl %eax, $0x80\n fld1\n fnstsw %ax\n andl $0x241, %eax\n outl %eax, $0x80",
+     None, check=lambda got, n, m, w: None if got[0] == 0 and got[2] == 0x241 else "got %s" % got)
+# x87 instructions on a way that was predicted wrongly are taken back before MMX reads the registers
+for n in (1, 3, 6):
+    for i, op in enumerate(("fld1", "fldpi\n fsqrt\n fld1")):
+        rule("mmx.wrong-way.%d.%d" % (n, i), "registers are shared (DS 9.3)", "fninit\n movq src, %mm7\n movq src, %mm0\n movq src, %mm5\n emms\n movw $20, %cx\n 1: " + (op + "\n") * n + " fstp %st(0)\n" * n * (1 + i) +
+             " decw %cx\n jz 2f\n jmp 1b\n " + (op + "\n") * n + " 2: emms\n movw $20, %cx\n 3: fldz\n fstp %st(0)\n decw %cx\n jnz 3b\n" +
+             " movw $1, %cx\n decw %cx\n jz 4f\n" + (op + "\n") * n + " 4: movq %mm7, 0xD00\n movq %mm0, 0xD08\n movq %mm5, 0xD10\n say 0xD00\n say 0xD0C\n say 0xD10", None, seeds=20,
+             extra=".org 0x9800\n src: .long 0x11223344, 0x55667788", check=lambda got, n, m, w: None if len(got) == 3 else "got %s" % got)
+# The same, when the branch retires late, behind stores that wait for the bus: the MMX instruction on the right
+# path is then in the decoders in the clock in which the x87 instructions behind the branch are discarded
+for n in range(8):
+    stores = "".join(" movl %%eax, 0x%x\n" % (0x5000 + 0x40 * i) for i in range(n))
+    rule("mmx.kill.%d" % n, "registers are shared (DS 9.3)", "fninit\n movq src, %mm7\n movw $40, %cx\n xorw %dx, %dx\n 1:" + stores +
+         " testw %dx, %dx\n jz 2f\n fld1\n fld1\n fld1\n 2: movq %mm7, %mm1\n movq %mm1, 0xD00\n movl 0xD00, %eax\n cmpl $0x11223344, %eax\n jne 3f\n"
+         " movw $8, %si\n 4: decw %si\n jnz 4b\n decw %cx\n jnz 1b\n 3: say 0xD00\n say 0xD04", "0x11223344 0x55667788", seeds=12,
+         extra=".org 0x9800\n src: .long 0x11223344, 0x55667788", limit=0x10000)
+rule("mmx.init", "DS 7.4: INIT keeps the MMX registers", BIG + AT_RESET + "movl $0x5AC3, %eax\n movd %eax, %mm6\n go\n spin\n say $1", "0x5AC3 9", [("init", 90, 4)],
+     extra=GDT + "init: movw $0x7000, %sp\n movd %mm6, %eax\n outl %eax, $0x80\n say $9\n done")
+# A store to code that is already in the pipeline
+rule("smc.movq", "DS 8.10: a store to code", "movq src, %mm0\n xorw %dx, %dx\n movq %mm0, t\n t: .fill 8, 1, 0x90\n movzwl %dx, %eax\n outl %eax, $0x80\n", "8", extra=".org 0x9400\n src: .fill 8, 1, 0x42", seeds=3)
+rule("smc.movd", "DS 8.10: a store to code", "movd src, %mm0\n xorw %dx, %dx\n movd %mm0, t\n t: .fill 4, 1, 0x90\n movzwl %dx, %eax\n outl %eax, $0x80\n", "4", extra=".org 0x9400\n src: .fill 4, 1, 0x42", seeds=3)
+# An access that faults only at its end: no byte, register or tag has changed
+for k, (op, size) in enumerate((("movq %mm1, 0x{:x}", 8), ("movq 0x{:x}, %mm1", 8), ("movd %mm1, 0x{:x}", 4), ("movd 0x{:x}, %mm1", 4), ("paddb 0x{:x}, %mm1", 8),
+                                ("punpcklbw 0x{:x}, %mm1", 4), ("punpckhbw 0x{:x}, %mm1", 8))):
+    for over in sorted({1, size - 1, size // 2}):
+        rule("mmx.fault.%d.%d" % (k, over), "PRM: a fault can be repeated", "movw $h, 13 * 4\n movw $0xFF00, %%di\n movw $64, %%cx\n movl $0x5A5A5A5A, %%eax\n cld\n rep stosl\n"
+             "fninit\n fld1\n fldpi\n fldz\n fnsave 0xC20\n frstor 0xC20\n x: %s\n say $1" % op.format(0x10000 - size + over), None,
+             extra="h: popw %ax\n movzwl %ax, %eax\n orl $0xD0000, %eax\n outl %eax, $0x80\n fnsave 0xCA0\n done", seeds=1, check=untouched)
+# PUNPCKL reads four bytes only, so it may end at the limit
+rule("mmx.punpckl-limit", "OPT table 7: mem32", "movw $h, 13 * 4\n punpcklbw 0xFFFC, %mm1\n punpcklwd 0xFFFC, %mm1\n punpckldq 0xFFFC, %mm1\n say $1", "1", seeds=1, extra=VECTOR % 13)
+for op, a in (("movq 0xD00, %mm0", 0xD04), ("movq %mm0, 0xD00", 0xD07), ("movd 0xD00, %mm0", 0xD02)):
+    rule("db.%s.%x" % (op.split()[0], a), "PRM ch. 12", DEBUG + "fninit\n" + dr(dr0=a, dr7=bp(0, 3, 0)) + "x: %s\n y: say $1" % op, None, extra=HD,
          check=lambda got, n, m, w: None if 0x10000 | n["y"] in got[:3] else "got %s" % got)
 
 # ---- CPUID, model-specific registers -------------------------------------------------------------

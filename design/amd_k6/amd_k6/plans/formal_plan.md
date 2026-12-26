@@ -12,7 +12,7 @@ Scheduler, properties written at the end of `src/k6_sched.sv`:
 
 1. **Issue.** The issued load, store and operation for unit X are the oldest waiting
    ones of their kind; unit Y gets a younger one that it can run. Each stage of
-   each unit holds one operation. Loads stay in order, and so do stores.
+   each unit holds one operation, the second stage of unit X for MMX multiplications too, which unit Y never gets. Loads stay in order, and so do stores.
 2. **Renaming.** A result does not change after it is there. The register file gets
    it only when everything older is finished without a fault or wrong branch, so
    no older operation can still read the register or write it later. Until then

@@ -64,14 +64,22 @@ module k6_exec
     output logic [10:0] fp_fop,
     output logic [2:0]  fp_n,
     input  logic        fp_ready, fp_busy, sd_v, sd_none,
-    input  logic [63:0] sd
+    input  logic [63:0] sd,
+    // MMX: the registers are the low 64 bits of those of the floating-point unit
+    input  logic [7:0][63:0] mm_rf,
+    output logic [3:0]       mm_we,      // in program order, the last write wins
+    output logic [3:0][2:0]  mm_wa,
+    output logic [3:0][63:0] mm_wd,
+    output logic             mm_touch, mm_busy
 );
     logic [8:0][4:0]  ra;
-    logic [8:0][31:0] rd;
+    logic [8:0][31:0] rd, rdh;
     logic [3:0]       we;
     logic [3:0][4:0]  wa;
     logic [3:0][2:0]  wbm;
-    logic [3:0][31:0] wd;
+    logic [3:0][31:0] wd, wdh;
+    logic [31:0]      x1_ah, x1_bh;
+    logic [63:0]      m_res, mul_res;
     logic        x1_v, y1_v, x_no_stat, lu1_v, su1_v;
     logic [37:0] x1_op, y1_op;
     logic [31:0] x1_a, x1_b, y1_a, y1_b, x_res, y_res;
@@ -80,7 +88,8 @@ module k6_exec
 
     k6_sched sched (.*);
     k6_regs regs (.*);
-    k6_rux rux (.clk, .v(x1_v && !kill), .op(x1_op), .src1(x1_a), .src2(x1_b), .flags(x1_flags), .stop,
+    k6_mmx mmx (.clk, .op(x1_op), .src1({x1_ah, x1_a}), .src2({x1_bh, x1_b}), .res(m_res), .mul_res);
+    k6_rux rux (.clk, .v(x1_v && !kill && !is_meu(x1_op)), .op(x1_op), .src1(x1_a), .src2(x1_b), .flags(x1_flags), .stop,
         .res(x_res), .st(x_st), .no_stat(x_no_stat), .sr_num, .sr_rdata, .sr_we, .sr_typ, .sr_wdata);
     k6_ruy ruy (.op(y1_op), .src1(y1_a), .src2(y1_b), .cf(1'b0), .a(), .b(), .res(y_res), .st(y_st));
 

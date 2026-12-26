@@ -1,4 +1,4 @@
-// The core of the K6 without MMX and branch prediction: fetch, decoders,
+// The core of the K6 without branch prediction: fetch, decoders,
 // microcode, execution engine, floating-point unit, special registers, caches and TLBs. Predictions
 // come from outside until the step that builds them.
 module k6_core
@@ -113,16 +113,24 @@ module k6_core
     logic [8:0][15:0] sel;
     // ASSUMPTION A91, A92: the instruction waits in the decoder, before it accesses memory
     assign settled = !fp_wait && !fp_busy;
-    assign fp_hold = fp_ins && (((unmasked || new_cw) && !settled) || (es && (!none_left || (!ne && !ignne))));
+    // ASSUMPTION A101: MMX and x87 instructions share registers, tags and TOS, but not a
+    // unit. One kind waits in the decoder until the other is out of the way. In the clock in
+    // which a wrong branch is discarded, x87 operations behind it have not been taken back yet
+    logic             mmx_ins, x87_ins, mm_busy, mm_touch;
+    logic [7:0][63:0] mm_rf;
+    logic [3:0]       mm_we;
+    logic [3:0][2:0]  mm_wa;
+    logic [3:0][63:0] mm_wd;
+    assign fp_hold = (fp_ins && (((unmasked || new_cw) && !settled) || (es && (!none_left || (!ne && !ignne))))) ||
+        (mmx_ins && (!settled || (kill && !fp_idle))) || (x87_ins && mm_busy);
     always_ff @(posedge clk) begin
         ferr <= rst_n && es && (ferr || (fp_ins && settled && none_left && !u_busy && !restart && !start));
         new_cw <= rst_n && (new_cw && !settled);
         for (int i = 0; i < 4; i++) if (u_busy && is_ldcw(u_ops[i].op)) new_cw <= rst_n;
     end
 
-    // MMX comes with step 7. Until then its instructions are invalid
     k6_decode dec (.clk, .rst_n, .ib, .ibp, .avail, .pc, .lpc, .fetch_fault(fault), .cs_limit(seg[CS].limit), .cs_d(seg[CS].big), .ss_b(seg[SS].big), .eflags_df(df),
-        .single(single || alone), .fpu_na(em || ts), .wait_na(mp && ts), .mmx_ud(1'b1), .fpu_err(es && ne), .fp_ins, .v_fop, .ras_top(32'd0), .flush(restart || start),
+        .single(single || alone), .fpu_na(em || ts), .wait_na(mp && ts), .mmx_ud(em), .fpu_err(es && ne), .fp_ins, .mmx_ins, .x87_ins, .v_fop, .ras_top(32'd0), .flush(restart || start),
         .ready(go), .valid, .ops(d_ops), .second, .count, .used(d_used), .ilen0, .ipc, .branch, .is_call(), .br_seq,
         .br_target, .vector, .exc(vexc), .v_two, .v_op, .v_modrm, .v_rep, .v_lock, .v_env, .v_seg);
 
@@ -217,12 +225,13 @@ module k6_core
         .lu2_safe, .su2_safe, .lm_safe, .lu1_go, .su1_go, .lu1_op, .su1_op, .lu1_ea, .su1_ea, .sr_num, .sr_rdata, .sr_we,
         .sr_typ, .sr_wdata, .sr_ipc, .sr_a32, .sr_d32, .met, .commit_met, .none_left, .stop(stop || evt_any || serial), .restart, .kill, .commit, .exc_v, .restart_pc, .commit_ipc, .exc_pc, .exc_info, .commit_n,
         .st_go, .st_adv, .dec_smc, .st_addr(st_a[16:2]), .dec_ipc(ipc), .exc_code, .flags,
-        .fp_v, .fp_what, .fp_data, .fp_ip, .fp_fop, .fp_n, .fp_wait, .fp_ready, .fp_busy, .sd_v, .sd_none, .sd, .sd_pop);
+        .fp_v, .fp_what, .fp_data, .fp_ip, .fp_fop, .fp_n, .fp_wait, .fp_ready, .fp_busy, .sd_v, .sd_none, .sd, .sd_pop,
+        .mm_rf, .mm_we, .mm_wa, .mm_wd, .mm_touch, .mm_busy);
 
     k6_fpu fpu (.clk, .rst_n, .in_v(fp_v), .in_op(fp_what), .in_data(fp_data), .in_ip(fp_ip), .in_fop(fp_fop), .ready(fp_ready),
         .la_v(lu1_go && lu1_op[35:32] == M_LDF && lu1_op[21:17] != 5'd10), .la(lu1_ea), .la_sel(sel[lu1_op[29:26]]), .sd_v, .sd_none, .sd, .sd_pop, .sa(su2_ea),
         .sa_sel(sel[su2_op[29:26]]), .commit_n(fp_n), .kill, .cs(sel[CS]), .busy(fp_busy), .idle(fp_idle), .es, .unmasked,
-        .sw(fsw), .cw(fcw), .sr_num(f_num), .sr_we(f_we), .sr_wdata, .sr_rdata(f_rdata));
+        .sw(fsw), .cw(fcw), .sr_num(f_num), .sr_we(f_we), .sr_wdata, .sr_rdata(f_rdata), .mm_rf, .mm_we, .mm_wa, .mm_wd, .mm_touch);
 
     k6_sys sys (.clk, .rst_n, .num(sr_num), .rdata(sr_rdata), .we(sr_we), .typ(sr_typ), .wdata(sr_wdata), .exc_v, .exc_pc,
         .ipc(sr_ipc), .a32(sr_a32), .d32(sr_d32), .retired, .init(init_ack), .smm, .evt(evt_rdata), .trap(trap_rdata), .evt_we, .efl_sti,

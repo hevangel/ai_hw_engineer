@@ -451,6 +451,9 @@ for op, on in ((0xFA, 0), (0xFB, 1)):                               # CLI, STI
     r.wrsr(EFLS if on else EFL, T8)
     r.end()
 r.routine(0x9B)                                                     # WAIT: the decoders have done it
+r.end()                                                             # and MMX without predecode bits
+r.routine(0x77, two=1)                                              # EMMS
+r.fp(FI_EMMS)
 r.end()
 
 # ---- Stack ---------------------------------------------------------------------------------------

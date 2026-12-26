@@ -55,6 +55,14 @@ package k6_pkg;
     // Segment registers: 0 to 5 as in x86; own: the number of the task state segment
     localparam logic [3:0] ES = 4'd0, CS = 4'd1, SS = 4'd2, DS = 4'd3, HS = 4'd6, TSS = 4'd7,
         TS = 4'd8, LS = 4'd10, MS = 4'd11;
+    // Own: the "emulation memory" through which MOVD goes between an MMX and an integer
+    // register. It is no memory: the scheduler makes register moves of both halves
+    // ASSUMPTION A100: it goes through scratch register T2 and is marked by this segment number
+    localparam logic [3:0] EM = 4'd15;
+
+    // Own: the numbers of MM0 to MM7 in the scheduler. MMX operations also use the scratch
+    // registers T1 (operand from memory) and T2 (emulation memory), which have 64 bits for them
+    localparam logic [4:0] MM0 = 5'd24;
 
     // Special registers. 0 to 8: selectors of ES to GS, HS, TSS and LDT
     localparam logic [4:0] SR_GDTB = 5'd9, SR_GDTL = 5'd10, SR_IDTB = 5'd11, SR_IDTL = 5'd12, SR_CR0 = 5'd13,
@@ -207,6 +215,7 @@ package k6_pkg;
         logic [3:0]  met;                   // breakpoints that its access met
         logic [31:0] hi;                    // upper half of what a load of 8 bytes has got
         logic        fw, fg;                // waits for the floating-point unit; has been given to it
+        logic        mm;                    // of an MMX instruction
     } ent_t;
 
     // Fields for a group of four entries
@@ -232,8 +241,23 @@ package k6_pkg;
         return size == B1 ? (r[2] ? 3'b010 : 3'b001) : size == B2 ? 3'b011 : 3'b111;
     endfunction
 
+    // An operation of the multimedia unit
+    function automatic logic is_meu(logic [37:0] op);
+        return op[37:34] == {ID_FP, 1'b1};
+    endfunction
+
+    // PMULLW, PMULHW, PMADDWD: they take two clocks (OPT table 1)
+    function automatic logic is_mmx_mul(logic [37:0] op);
+        return is_meu(op) && op[33:26] inside {8'hd5, 8'he5, 8'hf5};
+    endfunction
+
+    // An operation of an MMX instruction: every MMX instruction but EMMS has one
+    function automatic logic is_mm_op(logic [37:0] op);
+        return is_meu(op) || (op[37:36] == ID_LDST && op[35:32] inside {M_LDM, M_STM});
+    endfunction
+
     function automatic logic is_ccdep(ent_t e);
-        return e.typ[2:1] == 2'b11 && e.op[33:32] == 2'b01;
+        return e.typ[2:1] == 2'b11 && e.op[37:36] == ID_REG && e.op[33:32] == 2'b01;
     endfunction
 
     function automatic logic is_nonab(ent_t e);
@@ -320,6 +344,21 @@ package k6_pkg;
             e.dst  = reg_num(byt, op[21:17]);
             e.dbm  = marks(dsz, op[21:17]);
             if (op[9]) e.smod = op[29:26];
+        end else if (op[37:36] == ID_LDST && op[29:26] == EM) begin
+            // MOVD between registers: the first half puts its source into T2, the second one
+            // takes it from there. 32 bits, and the upper half of an MMX register is cleared
+            logic to_em, mmx;
+            logic [4:0] data;
+            to_em   = op[35];                                   // a store
+            mmx     = op[35:32] inside {M_LDM, M_STM};
+            data    = mmx ? MM0 | {2'b00, op[19:17]} : op[21:17];
+            e.typ   = K_X;
+            e.state = S_WAIT;
+            e.src2  = to_em ? data : T2;
+            e.bm2   = 3'b111;
+            e.dst   = to_em ? T2 : data;
+            e.dbm   = 3'b111;
+            e.op    = {ID_FP, 1'b1, 8'h6f, 1'b1, 25'd0};        // MOVQ of 32 bits
         end else if (op[37:36] == ID_LDST) begin
             e.typ   = !op[35] ? K_LU : op[35:32] == M_LEA ? K_SU : K_ST;
             e.state = S_WAIT;
@@ -335,6 +374,14 @@ package k6_pkg;
             end else begin
                 e.dst = reg_num(byt, op[21:17]);
                 e.dbm = marks(dsz, op[21:17]);
+            end
+            if (op[35:32] == M_LDM) begin                       // MM0 to MM7, or T1 for an operand
+                e.dst = op[20] ? T1 : MM0 | {2'b00, op[19:17]};
+                e.dbm = 3'b111;
+            end
+            if (op[35:32] == M_STM) begin
+                e.srcst = MM0 | {2'b00, op[19:17]};
+                e.bmst  = 3'b111;
             end
             if (op[35:32] == M_LDF) begin                       // the x87 operation behind it takes the data
                 e.dst = T0;
@@ -356,6 +403,20 @@ package k6_pkg;
             e.typ   = K_FP;
             e.state = S_WAIT;
             e.fw    = 1'b1;
+        end else if (is_meu(op)) begin
+            // Only unit X has the multimedia unit
+            e.typ   = K_X;
+            e.state = S_WAIT;
+            e.dst   = MM0 | {2'b00, op[19:17]};
+            e.dbm   = 3'b111;
+            if (!(op[33:26] == 8'h6f)) begin                    // MOVQ does not read its destination
+                e.src1 = e.dst;
+                e.bm1  = 3'b111;
+            end
+            if (!op[8]) begin                                   // a register, or T1 with the operand from memory
+                e.src2 = op[3] ? T1 : MM0 | {2'b00, op[2:0]};
+                e.bm2  = 3'b111;
+            end
         end else if (op[37:31] == {ID_SPEC, 4'b0000}) begin
             e.state = S_WAIT;
             e.val   = alt;
@@ -369,6 +430,7 @@ package k6_pkg;
             e.dbm = marks(dsz, op[21:17]);
             if (byt && op[21:17] != T0 && op[19]) e.val = {16'd0, o.val[7:0], 8'd0};
         end
+        e.mm = v && is_mm_op(op);
         if (!v) begin
             e.typ = K_NONE; e.state = S_DONE; e.dbm = 3'd0; e.smod = 4'd0; e.op = NOOP.op; e.unc = 1'b0; e.fw = 1'b0;
         end
@@ -475,6 +537,14 @@ package k6_pkg;
         return f && op inside {[8'h60:8'h6b], 8'h6e, 8'h6f, [8'h71:8'h76], 8'h7e, 8'h7f,
             [8'hd1:8'hd3], 8'hd5, 8'hd8, 8'hd9, [8'hdb:8'hdd], 8'hdf, 8'he1, 8'he2, 8'he5, 8'he8,
             8'he9, [8'heb:8'hed], 8'hef, [8'hf1:8'hf3], 8'hf5, [8'hf8:8'hfa], [8'hfc:8'hfe]};
+    endfunction
+
+    // The same without the unused encodings of the shifts by an immediate, and with EMMS
+    function automatic logic is_mmx_insn(logic f, logic [7:0] op, logic [7:0] m);
+        if (f && op == 8'h77) return 1'b1;
+        if (f && op inside {8'h71, 8'h72, 8'h73})
+            return m[7:6] == 2'b11 && (m[5:3] inside {3'd2, 3'd6} || (m[5:3] == 3'd4 && op != 8'h73));
+        return is_mmx(f, op);
     endfunction
 
     function automatic logic is_esc(logic f, logic [7:0] op);
@@ -688,7 +758,7 @@ package k6_pkg;
         FO_SQRT, FO_RND, FO_SCALE, FO_PREM, FO_PREM1, FO_XTRACT, FO_XCH, FO_FREE, FO_DEC, FO_INC,
         FO_SIN, FO_COS, FO_TAN, FO_SINCOS, FO_EXP, FO_ATAN, FO_LOG, FO_LOG1P,
         FO_ST, FO_STLO, FO_STHI, FO_IST, FO_BST, FO_BLD, FO_RAWLO, FO_RAWHI, FO_RAWLD,
-        FO_TMP, FO_CLEX, FO_INIT, FO_LDCW
+        FO_TMP, FO_CLEX, FO_INIT, FO_LDCW, FO_EMMS
     } fo_t;
 
     typedef struct packed {
@@ -708,7 +778,7 @@ package k6_pkg;
 
     // Own: x87 operations that only the ROM has. ip, dp: it sets the pointers
     localparam logic [7:0] FI_TMP = 8'd0, FI_LD80 = 8'd1, FI_BLD = 8'd2, FI_BST = 8'd3, FI_TAN = 8'd4, FI_SINCOS = 8'd5,
-        FI_XTRACT = 8'd6, FI_CLEX = 8'd7, FI_INIT = 8'd8, FI_LDCW = 8'd9, FI_RAWLD = 8'd10;
+        FI_XTRACT = 8'd6, FI_CLEX = 8'd7, FI_INIT = 8'd8, FI_LDCW = 8'd9, FI_RAWLD = 8'd10, FI_EMMS = 8'd11;
     // Own: what a STF stores, in its field for the data register
     localparam logic [4:0] FS_ST = 5'd0, FS_STP = 5'd1, FS_LO = 5'd2, FS_HIP = 5'd3, FS_RAWLO = 5'd4, FS_RAWHI = 5'd5,
         FS_CONV = 5'd8;                     // what a FIST or FBSTP before it has converted
@@ -776,6 +846,7 @@ package k6_pkg;
                 FI_CLEX:   begin d.o = FO_CLEX; {d.keep, d.late} = 2'b11; end    // so that FERR# does not rise too early
                 FI_INIT:   begin d.o = FO_INIT; {d.keep, d.late} = 2'b11; end
                 FI_LDCW:   begin d.o = FO_LDCW; d.keep = 1'b1; end
+                FI_EMMS:   begin d.o = FO_EMMS; {d.keep, d.late} = 2'b11; end
                 default:   begin d.o = FO_RAWLD; {d.w, d.keep, d.late} = 3'b111; end
             endcase
             return d;

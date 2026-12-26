@@ -30,7 +30,9 @@
 | Floating-point unit alone: random instructions and operands of all formats, a third with random exception masks, up to eight in the window, some cancelled; complete state after each | The host processor, `tb/fpu.cpp`. Transcendental results may be one unit off |
 | x87 programs on the whole core, with page faults, INTR that switches the x87 context, CR0.TS, SMI#, unmasked exceptions and wrong branches | The host processor; instruction and data pointers from a model in `tb/test_x87.py` |
 | FERR# and IGNNE# with each kind of waiting instruction, what ends the wait, exceptions 7 and 16, unlisted encodings, formats of the environment, x87 stores to code, breakpoints on x87 operands | Directed rules from DS 5.21, 5.27 and Intel's manuals in `tb/test_pins.py` |
-| MMX, all instructions and mixed with x87 | The host processor |
+| The multimedia unit alone: all operations | The host processor, `tb/mmx.cpp` |
+| MMX programs on the whole core, mixed with x87, with the events of the x87 programs | The host processor, `tb/test_x87.py --mmx` |
+| Exceptions, registers, tags and TOS, faults, wrong ways and stores to code of MMX instructions | Directed rules from Intel's manuals and DS 9.3 in `tb/test_pins.py` |
 | SMI#, FLUSH# and STPCLK# at random times in the random programs, and single step in those of real mode | The same references: SMM must not be visible; traps are modelled in `tb/test_real.py` |
 | Events, their order, masks and shadows, acknowledge, Halt, stop grant and flush cycles, shutdown; debug traps and breakpoints; the state map, I/O restart and failing RSM; CPUID and MSRs | Directed rules from DS ch. 5, 10, 11, 12, GUIDE and ID in `tb/test_pins.py` |
 | The top with its pads: levels and floating pins in RESET, clock ratios, Tri-State Test mode, a program from the reset vector to Halt | DS tables 13 and 25, 11.2, in `tb/k6.cpp` |
