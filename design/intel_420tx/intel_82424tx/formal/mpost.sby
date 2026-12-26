@@ -1,0 +1,19 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 14
+cover: mode cover
+cover: depth 30
+
+[engines]
+smtbmc yices
+
+[script]
+read_verilog -sv -formal cdc_mpost.sv
+prep -top cdc_mpost
+
+[files]
+../src/cdc_mpost.sv

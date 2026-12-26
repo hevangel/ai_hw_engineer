@@ -39,6 +39,9 @@ module intel_82424tx_core #(
     input  wire logic        ev_shutdown,
     output logic             pci_mem_access_en,
     output logic [5:0]       dram_mode,
+    output logic [7:0]       hbc,            // 53h, host posting
+    output logic [7:0]       pbc,            // 54h, PCI posting and bursts
+    output logic [3:0]       mlt,            // 0Dh, latency timer
     // second level cache: its register, and the row of a line written back
     output logic [7:0]       scc,
     input  wire logic [31:0] v_addr,
@@ -60,7 +63,7 @@ module intel_82424tx_core #(
         .wdata(io_wdata), .rdata(reg_rdata), .ev_target_abort, .ev_master_abort,
         .ev_shutdown,
         .mem_access_en(pci_mem_access_en), .l1_en, .scc, .pam, .drb, .smram,
-        .dram_mode
+        .dram_mode, .hbc, .pbc, .mlt
     );
     cdc_memdec u_memdec (
         .addr(mem_addr), .we(mem_we), .code(mem_code), .smiact, .l1_en, .pam,

@@ -20,8 +20,11 @@ module cdc_cfg #(
     output logic [6:0][7:0]       pam,
     output logic [4:0][7:0]       drb,
     output logic [7:0]            smram,
-    output logic [5:0]            dram_mode // {33 MHz, CAS wait, refresh off,
-                                            //  page read, code, write}
+    output logic [5:0]            dram_mode, // {33 MHz, CAS wait, refresh off,
+                                             //  page read, code, write}
+    output logic [7:0]            hbc,      // 53h
+    output logic [7:0]            pbc,      // 54h
+    output logic [3:0]            mlt       // 0Dh
 );
     logic       mae_q, perre_q, serre_q, rtas_q, rmas_q;
     logic [3:0] mlt_q;
@@ -36,6 +39,9 @@ module cdc_cfg #(
     assign l1_en = flce_q;
     assign scc   = {L2_STRAP, scc_q};
     assign dram_mode = {hof_q, dramt_q[0], r55_q[2], r55_q[6], r55_q[1:0]};
+    assign hbc = hbc_q;
+    assign pbc = pbc_q;
+    assign mlt = mlt_q;
     assign smram = {1'b0, sopen_q, scls_q, slock_q, smrame_q, 3'b000};
 
     always_comb begin

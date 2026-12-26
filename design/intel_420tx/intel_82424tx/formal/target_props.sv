@@ -1,5 +1,6 @@
 // Free pins for the PCI target's FORMAL invariants.
 module target_props (input logic clk);
+    (* anyseq *) logic        post_en;
     (* anyseq *) logic        enable, own_cycle, memcs_n, frame_n_i, irdy_n_i,
                               dec_to_dram, dram_done, snoop_done;
     (* anyseq *) logic [31:0] ad_i, dram_rdata;
@@ -14,6 +15,8 @@ module target_props (input logic clk);
     logic [2:0]  dram_row;
     logic [3:0]  dram_be;
     logic [31:4] snoop_addr;
+
+    logic        unwritten, unsnooped;
 
     cdc_target dut (.*);
 

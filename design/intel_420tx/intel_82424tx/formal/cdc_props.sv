@@ -26,6 +26,9 @@ module cdc_props (input logic clk);
     logic [2:0]  v_row;
     logic [7:0]  scc;
 
+    logic [7:0]  hbc, pbc;
+    logic [3:0]  mlt;
+
     intel_82424tx_core dut (.*);
 
     always @(posedge clk) rst_n <= 1'b1;
