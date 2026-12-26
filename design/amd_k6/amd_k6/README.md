@@ -16,6 +16,7 @@ idea of splitting x86 instructions into simple operations are common to both.
 - [Implementation plan](plans/implementation_plan.md)
 - [Test plan](plans/testplan.md) and [formal plan](plans/formal_plan.md)
 - [Results so far](report/final_report.md)
+- [Handoff](plans/handoff.md): what is done, what remains, set-up; [tools for finding errors](tb/debug/README.md)
 
 ```sh
 design/amd_k6/amd_k6/scripts/run_all.sh
