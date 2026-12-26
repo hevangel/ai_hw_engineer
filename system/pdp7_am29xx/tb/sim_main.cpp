@@ -47,6 +47,15 @@ struct Machine {
   // --dtwlk MASK (octal) write-locks drives.
   static constexpr unsigned DT_WORDS = 578 * 256;
   std::vector<uint32_t> dtape[8];
+  bool mount(const std::string &path) {
+    FILE *f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    int c;
+    while ((c = std::fgetc(f)) != EOF) tape.push_back((unsigned)c & 0377);
+    std::fclose(f);
+    return true;
+  }
+
   Machine() { for (auto &v : dtape) v.assign(DT_WORDS, 0); }
   // Type 647 printer (--lpt): the 120-character line buffer and the paper,
   // written as SIMH's lp647_svc writes its attached file.
@@ -261,6 +270,12 @@ int serve(Machine &m) {
       std::string path;
       iss >> path;
       reply = m.load(path) ? m.json() : "{\"ok\":false,\"error\":\"cannot open image\"}";
+    } else if (cmd == "TAPE") {          // TAPE path: mount a tape (raw frames)
+      std::string path;
+      iss >> path;
+      m.tape.clear();
+      reply = m.mount(path) ? "{\"ok\":true,\"frames\":" + std::to_string(m.tape.size()) + "}"
+                            : "{\"ok\":false,\"error\":\"cannot open tape\"}";
     } else if (cmd == "SR") {
       std::string v;
       iss >> v;
@@ -371,13 +386,7 @@ int main(int argc, char **argv) {
     m.top->dt_att_i = att;
     m.top->dt_wlk_i = dt_wlk & 0377;
   }
-  if (!tape_path.empty()) {
-    FILE *ft = std::fopen(tape_path.c_str(), "rb");
-    if (!ft) { std::perror(tape_path.c_str()); return 2; }
-    int c;
-    while ((c = std::fgetc(ft)) != EOF) m.tape.push_back((unsigned)c & 0377);
-    std::fclose(ft);
-  }
+  if (!tape_path.empty() && !m.mount(tape_path)) { std::perror(tape_path.c_str()); return 2; }
   m.add_keys(kbd);
   m.ftr = trace_path.empty() ? nullptr : std::fopen(trace_path.c_str(), "w");
   m.fpu = punch_path.empty() ? nullptr : std::fopen(punch_path.c_str(), "wb");

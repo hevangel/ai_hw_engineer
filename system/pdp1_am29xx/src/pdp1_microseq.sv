@@ -7,7 +7,7 @@
 //   0x100-0x1FF 32 opcode slots, 8 microinstructions each
 //   0x200-0x2FF 64 I/O device slots, 4 microinstructions each
 //   0x300-0x37F shift-subcode handlers, 8 microinstructions each
-//   0x0F0       illegal-opcode handler
+// Unused opcodes dispatch to 0x100, which jumps to the ILLEGAL handler.
 `ifndef PDP1_MICROSEQ_SV
 `define PDP1_MICROSEQ_SV
 

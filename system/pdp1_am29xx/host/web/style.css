@@ -40,7 +40,7 @@ h1 span { font-size: 12px; color: var(--dim); margin-left: 10px; font-weight: 40
 
 main {
   display: grid;
-  grid-template-columns: 320px minmax(380px, 1fr) 360px;
+  grid-template-columns: 392px minmax(380px, 1fr) 360px;
   gap: 14px;
   padding: 14px;
   align-items: start;
@@ -57,10 +57,10 @@ main {
   color: var(--dim); margin: 0 0 10px;
 }
 
-.bits { display: flex; gap: 3px; flex-wrap: wrap; }
+.bits { display: flex; gap: 2px; }
 .bits.small { gap: 4px; }
 .bit {
-  width: 13px; height: 18px; border: 1px solid var(--edge); border-radius: 2px;
+  width: 10px; height: 18px; border: 1px solid var(--edge); border-radius: 2px;
   background: #131517; cursor: pointer;
 }
 .bit.on { background: var(--amber); border-color: var(--amber); }
@@ -108,3 +108,11 @@ button.active { background: #3d5a3f; border-color: #5c8c62; }
 }
 #wave-wrap iframe { width: 100%; height: 260px; border: 1px solid #222; border-radius: 4px; background: #000; margin-top: 8px; }
 .hidden { display: none; }
+
+label.file {
+  background: #2a3036; border: 1px solid var(--edge); border-radius: 4px;
+  padding: 6px 12px; cursor: pointer;
+}
+label.file:hover { background: #333b42; }
+label.file input { display: none; }
+.bit:nth-last-child(3n + 1):not(:last-child) { margin-right: 3px; }

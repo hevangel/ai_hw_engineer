@@ -11,7 +11,17 @@ module pdp1_am29xx (
     input  logic        rst_n_i,
     input  logic [17:0] tw_i,
     input  logic [5:0]  ss_i,
-    input  logic        resume_i,
+    input  logic        resume_i,       // CONTINUE
+    // Console keys (F-15D "Console Lever Switches"). STOP halts at the next
+    // instruction boundary. The others act while the machine is halted.
+    input  logic        stop_i,
+    input  logic        key_stb_i,
+    input  logic [1:0]  key_i,          // 0 START, 1 EXAMINE, 2 DEPOSIT, 3 READ IN
+    input  logic        key_up_i,       // START pushed up: enter sequence break mode
+    input  logic [15:0] ta_i,           // extension (15:12) and address switches
+    input  logic        ext_sw_i,       // EXTEND switch
+    output logic        key_busy_o,     // key action in progress
+    output logic        readin_o,       // READ IN light
     // Paper tape and keyboard queues from the host bridge.
     input  logic        tape_valid_i,
     input  logic [17:0] tape_data_i,
@@ -132,7 +142,7 @@ module pdp1_am29xx (
   // ------------------------------------------------ Type 550 DECtape
   logic        dt_strobe, dt_due, dt_req, dt_sel_q;
   logic [17:0] dt_data, io_devdata;
-  assign dt_strobe = uc.io_strobe && ir_q[5:0] == 6'o01 && ir_q[10:6] != 5'd0;
+  assign dt_strobe = uc.io_strobe && !rim && ir_q[5:0] == 6'o01 && ir_q[10:6] != 5'd0;
   pdp1_dt dectape (
       .clk_i(clk_i), .rst_n_i(rst_n_i),
       .inst_i(uc.ir_load && uc.pc_inc),
@@ -156,6 +166,29 @@ module pdp1_am29xx (
   logic [3:0]  nfc_next;
   logic [5:0]  flag_mask;
   logic [2:0]  flag_sel_eff;
+
+  // ----------------------------------------------------------- console keys
+  // A key pressed while halted is held until the microcode takes it (KEYS in
+  // pdp1_uc.uc). READ IN stays held for the whole read-in, which borrows the
+  // reader's rpb-with-wait path and takes instruction words from the reader.
+  logic       key_pend_q, key_up_q, stop_q, rim, key_start;
+  logic [1:0] key_q;
+  assign rim = key_pend_q && key_q == 2'd3;
+  assign key_start = uc.key_run && key_q == 2'd0;
+  assign key_busy_o = key_pend_q;
+  assign readin_o = rim;
+  always_ff @(posedge clk_i or negedge rst_n_i) begin
+    if (!rst_n_i) begin
+      key_pend_q <= 1'b0; key_q <= 2'd0; key_up_q <= 1'b0; stop_q <= 1'b0;
+    end else begin
+      if (uc.key_ack) key_pend_q <= 1'b0;
+      else if (key_stb_i && halted_q && !key_pend_q) begin
+        key_pend_q <= 1'b1; key_q <= key_i; key_up_q <= key_up_i;
+      end
+      if (uc.halt || uc.illegal || uc.key_ack || (halted_q && !rim)) stop_q <= 1'b0;
+      else if (stop_i) stop_q <= 1'b1;
+    end
+  end
 
   // ---------------------------------------------------------------- memory
   logic cpu_we;
@@ -186,6 +219,7 @@ module pdp1_am29xx (
       .ma_i(ma_q),
       .eabank_i(eabank_q),
       .tw_i(tw_i),
+      .ta_i(ta_i),
       .ss_i(ss_i),
       .status_i({12'd0, sbs_lvl, 2'b00} | {16'd0, uc.imm[1:0]}),
       .epc_i({ov_q, extm_q, pc_q}),
@@ -206,9 +240,9 @@ module pdp1_am29xx (
       .tw_i(tw_i),
       .ss_i(ss_i),
       .dev_strobe_i(uc.io_strobe),
-      .dev_i(ir_q[5:0]),
-      .pulse_i(ir_q[11:6]),
-      .iot_wait_i(ir_q[12]),
+      .dev_i(rim ? 6'o02 : ir_q[5:0]),
+      .pulse_i(rim ? 6'd0 : ir_q[11:6]),
+      .iot_wait_i(rim || ir_q[12]),
       .rdr_busy_o(rdr_busy),
       .tti_flag_o(tti_flag),
       .io_i(io_mirror[17:0]),
@@ -234,8 +268,8 @@ module pdp1_am29xx (
       .flag_set_i(flag_set),
       .flag_clr_i(flag_clr),
       .flag_o(flag_q),
-      .sbs_set_i(uc.flag_we && 1'b0),
-      .sbs_clr_i(1'b0),
+      .sbs_set_i(key_start && key_up_q),
+      .sbs_clr_i(key_start && !key_up_q),
       .sbs_enb_o(sbs_enb_o),
       .sbs_req_i(sbs_req_i),
       .tick_i(tick_i),
@@ -316,16 +350,16 @@ module pdp1_am29xx (
       CC_TRUE:       cond = 1'b1;
       CC_DRP_HOLD:   cond = drp_hold;
       CC_IR_IND:     cond = mr_indirect;
-      CC_AC_ZERO:    cond = (ac_mirror[17:0] == 18'd0);
+      CC_KEY:        cond = key_pend_q;
       CC_AC_SIGN:    cond = ac_mirror[17];
-      CC_IO_SIGN:    cond = io_mirror[17];
+      CC_KEY_B:      cond = key_q[1];
       CC_IO_LSB:     cond = io_mirror[0];
-      CC_IO_ZERO:    cond = (io_mirror[17:0] == 18'd0);
-      CC_OV:         cond = ov_q;
+      CC_STOP:       cond = stop_q;
+      CC_KEY_A:      cond = key_q[0];
       CC_NFC_ZERO:   cond = (nfc_q == 4'd0);
       CC_EAC:        cond = ac_mirror[18];
       CC_IO_READY:   cond = io_ready;
-      CC_SBS_REQ:    cond = sbs_pending_o || dt_due || drp_hold;
+      CC_SBS_REQ:    cond = sbs_pending_o || dt_due || drp_hold || stop_q;
       CC_DT_DUE:     cond = dt_due;
       CC_IO_SKIP:    cond = io_skip;
       CC_IR_A7:      cond = ir_q[7];
@@ -339,8 +373,9 @@ module pdp1_am29xx (
       CC_IR_A6:      cond = ir_q[6];
       CC_IR_A2_0:    cond = (ir_q[2:0] != 3'd0);
       CC_IR_A5_3:    cond = (ir_q[5:3] != 3'd0);
-      CC_PF_ALL_ZERO: cond = (flag_q == 6'd0);
-      CC_SS_ALL_ZERO: cond = (ss_i == 6'd0);
+      CC_RIM_JMP:    cond = (ir_q[17:13] == OP_JMP);
+      // ASSUMPTION A16: dac is taken as dio, as in SIMH (some tapes have it).
+      CC_RIM_DIO:    cond = (ir_q[17:13] == OP_DIO) || (ir_q[17:13] == OP_DAC);
       CC_SKIP_ANY:   cond = skip_true;
       CC_HALTED:     cond = halted_q;
       CC_RESULT_ZERO: cond = alu_zero;
@@ -385,6 +420,9 @@ module pdp1_am29xx (
       6'o45: io_ready = !lpt_busy;
       default: io_ready = 1'b1;
     endcase
+    if (rim) io_ready = !rdr_busy;
+    // STOP frees an instruction that waits for a device, so it can end.
+    if (stop_q) io_ready = 1'b1;
   end
 
   // Program-flag set/clear masks (operate group).
@@ -437,7 +475,11 @@ module pdp1_am29xx (
       microcycles_q <= microcycles_q + 32'd1;
       if (uc.core) core_cycles_q <= core_cycles_q + 32'd1;
 
-      if (resume_i) halted_q <= 1'b0;
+      if (resume_i && !key_pend_q) halted_q <= 1'b0;
+      if (uc.key_run) begin
+        halted_q <= 1'b0;
+        illegal_q <= 1'b0;
+      end
       if (uc.halt) halted_q <= 1'b1;
       if (uc.illegal) begin
         illegal_q <= 1'b1;
@@ -450,8 +492,8 @@ module pdp1_am29xx (
 
       if (uc.ma_load) ma_q <= d_eff[15:0];
       if (uc.ir_load) begin
-        ir_q <= mem_rdata;
-        eabank_q <= pc_q[15:12];
+        ir_q <= rim ? devdata : mem_rdata;
+        eabank_q <= rim ? ta_i[15:12] : pc_q[15:12];
       end
       // An indirect step replaces only the address field (and carries the
       // indirect bit forward); the opcode belongs to the original word. In
@@ -471,7 +513,8 @@ module pdp1_am29xx (
 
       // EEM (IOT 74 with IR<6>, numeric bit 11) / LEM; a break clears extend
       // mode and its dismissal restores it.
-      if (uc.io_strobe && ir_q[5:0] == 6'o74) extm_q <= ir_q[11];
+      if (uc.io_strobe && !rim && ir_q[5:0] == 6'o74) extm_q <= ir_q[11];
+      if (uc.key_run) extm_q <= ext_sw_i;
       if (uc.sbs_vec) extm_q <= 1'b0;
       if (sbs_dbk) extm_q <= ind_ext_q;
 

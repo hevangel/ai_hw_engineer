@@ -24,7 +24,7 @@ JZ:         seq=JZ
 
 @org 0x000
 RESET1:     a=AC, b=AC, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, pc_load, imm=0, ov_clr, flag_we, flag_clr, flag_sel=7
-RESET2:     a=IO, b=IO, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3
+RESET2:     a=IO, b=IO, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, seq=JMAP, next=RESET3
 
 ; ---------------------------------------------------------------- fetch
 ; Fetch is three microinstructions (address, read, decode) and one core
@@ -53,6 +53,7 @@ IND3:       seq=JMAP, disp=OP
 ; so the transfer is one step between instructions as in SIMH.
 EVT:        seq=CJP, cc=DRP_HOLD, next=DRPW
             seq=CJP, cc=DT_DUE, next=DTEV0
+            seq=CJP, cc=STOP, next=SUB_HALT                   ; STOP key
 SBS0:       ma_load, d=STATUS, imm=0, src=DZ, dest=1
 SBS1:       a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
 SBS2:       ma_load, d=STATUS, imm=1, src=DZ, dest=1
@@ -78,10 +79,12 @@ SKIP_TAKEN: skip, src=DZ, dest=1, seq=JMAP, next=F0
 ; cal take it from D=EPC: overflow in AC bit 0 (numeric bit 17), extend mode
 ; in bit 1 (numeric 16), the 16-bit return PC below.
 CLR_OV:     ov_clr, src=DZ, dest=1, seq=CRTN, cc=TRUE
-HALT_WAIT:  seq=CJP, cc=HALTED, next=HALT_WAIT
+HALT_WAIT:  seq=CJP, cc=KEY, next=KEYS
+            seq=CJP, cc=HALTED, next=HALT_WAIT
             seq=JMAP, next=F0
 ILLEGAL:    illegal, src=DZ, dest=1
-ILLEGAL_L:  seq=CJP, cc=TRUE, next=ILLEGAL_L
+ILLEGAL_L:  seq=CJP, cc=KEY, next=KEYS
+            seq=JMAP, next=ILLEGAL_L
 
 ; Operate-group subroutines.
 SUB_CLA:    a=ZERO, b=AC, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, seq=CRTN, cc=TRUE
@@ -93,6 +96,39 @@ SUB_FLAGS:  flag_we, flag_dyn, src=DZ, dest=1, seq=CRTN, cc=TRUE
 ; lap: AC |= OV'EXT'PC (SIMH EPC_WORD)
 SUB_LAP:    a=AC, b=AC, d=EPC, src=DA, fn=OR, cn=0, dest=3, seq=CRTN, cc=TRUE
 SUB_HALT:   halt, src=DZ, dest=1, seq=JMAP, next=HALT_WAIT
+; Slice word ZERO is the constant that dzm stores. The slice RAM powers up
+; with arbitrary contents, so reset must write it (found by formal/pdp1_isa).
+RESET3:     a=ZERO, b=ZERO, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, seq=JMAP, next=F0
+
+; ----------------------------------------------------------- console keys
+; F-15D "Console Lever Switches" and "Read-In Mode". The key code is 0 START,
+; 1 EXAMINE, 2 DEPOSIT, 3 READ IN; key_ack releases the key, key_run also
+; starts the machine and loads the extend flip-flop from the EXTEND switch.
+KEYS:       seq=CJP, cc=KEY_B, next=KEYS_DR
+            seq=CJP, cc=KEY_A, next=K_EXAM
+K_START:    pc_load, d=TA, src=DZ, dest=1, ov_clr, key_ack, key_run, seq=JMAP, next=F0
+K_EXAM:     ma_load, d=TA, src=DZ, dest=1
+            mb_load, mem=READ, core
+            a=ZERO, b=AC, d=MB, src=DZ, fn=ADD, cn=0, dest=3, key_ack, seq=JMAP, next=HALT_WAIT
+KEYS_DR:    seq=CJP, cc=KEY_A, next=K_READ
+K_DEP:      ma_load, d=TA, src=DZ, dest=1
+            a=ZERO, b=TMP1, d=TW, src=DZ, fn=ADD, cn=0, dest=3, mem=WRITE, core, key_ack, seq=JMAP, next=HALT_WAIT
+; Read-in: instruction word, then for dio Y a data word for M[Y] (through IO);
+; jmp Y starts the program at Y. Y is in the bank of the extension switches.
+K_READ:     io_strobe, src=DZ, dest=1
+K_READ_W:   seq=CJP, cc=IO_READY, cc_inv, next=K_READ_W
+            seq=CJP, cc=STOP, next=K_READ_X
+            ir_load, src=DZ, dest=1
+            seq=CJP, cc=RIM_JMP, next=K_READ_GO
+            seq=CJP, cc=RIM_DIO, cc_inv, next=K_READ_BAD
+            ma_load, d=EA, src=DZ, dest=1
+            io_strobe, src=DZ, dest=1
+K_READ_D:   seq=CJP, cc=IO_READY, cc_inv, next=K_READ_D
+            seq=CJP, cc=STOP, next=K_READ_X
+            a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3, mem=WRITE, core, seq=JMAP, next=K_READ
+K_READ_GO:  pc_load, d=EA, src=DZ, dest=1, key_ack, key_run, seq=JMAP, next=F0
+K_READ_BAD: illegal, key_ack, src=DZ, dest=1, seq=JMAP, next=ILLEGAL_L
+K_READ_X:   key_ack, src=DZ, dest=1, seq=JMAP, next=HALT_WAIT
 
 ; --------------------------------------------------------------- opcodes
 ; One eight-word slot per opcode at 0x100 + 8*opcode; the slot jumps to the
@@ -413,6 +449,9 @@ SFT_RCL_AC: a=AC, b=AC, d=SHF, shf=LEFT, fill=EXT_B, src=DZ, fn=ADD, cn=0, dest=
 SFT_RCL_T:  seq=CJP, cc=NFC_ZERO, next=F0
             seq=JMAP, next=SFT_RCL, src=DZ, dest=1
 
+@org 0x320
+SFT_BAD4:   seq=JMAP, next=ILLEGAL                    ; subcode 4 (invalid)
+
 @org 0x328
 ; SAL: shift AC left, sign preserved
 SFT_SAL:    a=AC, b=AC, d=SHF, shf=LEFT, fill=SIGN, shf_sign, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec
@@ -434,6 +473,9 @@ SFT_SCL_AC: a=AC, b=AC, d=SHF, shf=LEFT, fill=EXT_B, shf_sign, src=DZ, fn=ADD, c
 SFT_SCL_T:  seq=CJP, cc=NFC_ZERO, next=F0
             seq=JMAP, next=SFT_SCL, src=DZ, dest=1
 
+@org 0x340
+SFT_BAD8:   seq=JMAP, next=ILLEGAL                    ; subcode 8 (invalid)
+
 @org 0x348
 ; RAR: rotate AC right
 SFT_RAR:    a=AC, b=AC, d=SHF, shf=RIGHT, fill=ROT, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec
@@ -454,6 +496,9 @@ SFT_RCR_IO: a=IO, b=IO, d=SHF, shf=RIGHT, fill=EXT_A, src=DZ, fn=ADD, cn=0, dest
 SFT_RCR_AC: a=AC, b=AC, d=SHF, shf=RIGHT, fill=EXT_B, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec
 SFT_RCR_T:  seq=CJP, cc=NFC_ZERO, next=F0
             seq=JMAP, next=SFT_RCR, src=DZ, dest=1
+
+@org 0x360
+SFT_BAD12:   seq=JMAP, next=ILLEGAL                    ; subcode 12 (invalid)
 
 @org 0x368
 ; SAR: shift AC right, sign fill

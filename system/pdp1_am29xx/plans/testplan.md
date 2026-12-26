@@ -22,12 +22,25 @@
 5. **Panel smoke** — load the demo, run to halt, verify display points and
    typewriter codes arrive, capture an FST.
 
-## Excluded from the oracle diff
+6. **Instruction proof** — `scripts/run_formal.py`: bounded model checking of
+   one arbitrary instruction from reset, by opcode group, with cover jobs
+   (states that must be reachable) and mutant jobs (faults that must be
+   caught). Needs `yosys` and `yosys-abc`; about four minutes.
+7. **Differential fuzz** — `scripts/run_fuzz.sh COUNT SEED` against SIMH,
+   `mus` and `dis` included (SIMH without `MDV` executes the same steps).
+8. **Devices and Spacewar!** — the `scripts/test_*.py` runs in `run_all.sh`,
+   compared with SIMH where it models the device. `test_spacewar.py` compares
+   every plotted point, with the game idle and with scripted control boxes.
+9. **Console and panel** — `test_console.py` presses every console key on the
+   RTL, in both memory modules, and compares READ IN of the Spacewar! tape
+   with SIMH's `boot ptr`; `test_panel.py` uploads the tape to the web server
+   and runs it with the same keys.
 
-`mus` and `dis` (SIMH implements a later multiply/divide option for the same
-opcodes; this machine follows the 1961 step definition) and every I/O device
-(no external oracle for the device models). Both are recorded in the report
-with the evidence that does exist: the handbook rule and the panel run.
+## Not compared with SIMH
+
+The clock (SIMH follows wall time), the light pen (needs SIMH's display
+window) and illegal-instruction halts (SIMH continues past most of them).
+These are checked against the specification.
 
 ## Regression command sequence
 

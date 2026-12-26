@@ -54,6 +54,7 @@ Sorted by first-introduced year; within a year, entries are grouped by company a
 | By 1976* (KIM-1 manual; launch year unconfirmed) | MOS Technology 6530 RRIOT | Mask ROM, 64-byte RAM, ports and timer; both KIM-1 masks and original monitor regression | [mos_6530](mos_6530/) |
 | 1976* (availability evidence) | AMD Am2911 | Four-bit microprogram sequencer; shared direct/register bus, four-word return stack | [amd_am2911](amd_am29xx/amd_am2911//) |
 | 1976 | Intel 8048 / 8049 / 8035 / 8748 (MCS-48) | Parameterized 8-bit single-chip microcontroller (1K–2K ROM, 64–128B RAM, external `EA`/8035 program bus, `MOVX`, dual register banks, 8-level stack, timer/counter, `INT#`/`RETR`); lint on all 3 configs, formal BMC/cover (5/5), MCS-48 simulation, and Yosys synthesis (0 latches) | [intel_8048](intel_8048/) |
+| 1976 | Intel 8085 | 8-bit microprocessor extending the 8080 with single +5V, on-chip clock (`X1/X2` ÷ 2), multiplexed `AD7:0` bus, `RIM`/`SIM`, `SID`/`SOD`, `TRAP`, and `RST 7.5/6.5/5.5`; formal BMC/prove/cover, native 8085 feature suite, `TST8080.COM` (654), `8080PRE.COM` (1,063), `CPUTEST.COM` (33.97M instructions) on native pins, and Yosys synthesis (0 latches) | [intel_8085](intel_8085/) |
 | 1976 | Intel 8259 / 8259A | Eight-input programmable interrupt controller; manufacturer-based request-withdrawal regression | [intel_8259](intel_8259/) |
 | 1976 (July launch) | Zilog Z80 | 8-bit microprocessor; 8080-compatible ISA plus alternate register file, IX/IY, bit and block instructions, three interrupt modes and DRAM refresh. The complete NMOS instruction set with MEMPTR and the Q latch matches the SingleStepTests/z80 corpus, bus transfers included. Interrupts, HALT refresh, a native M-cycle engine, formal and synthesis; internal T-states of the native engine are open | [zilog_z80](zilog_z80/) |
 | 1977 (manufacturer history) | AMD Am9511 | Signed integer/native floating arithmetic, conversions and transcendental processing unit | [amd_am9511](amd_am9511/) |
@@ -84,7 +85,7 @@ Sorted by first-introduced year; within a year, entries are grouped by company a
 | 1979 | Intel 8088 | 8-bit-bus 16-bit microprocessor; shared 8086 execution unit behind a four-byte byte-fetch BIU with independent physical-8088 tests | [intel_8088](intel_8086_8088/intel_8088/) |
 | 1978 | Motorola MC6809 | 8-bit microprocessor; full documented ISA (pages 1/2/3, indexed postbyte indirection, TFR/EXG, MUL, long branches, FIRQ/CWAI/SYNC) passing the hardware-validated reyco2000 functional and interrupt suites; formal bmc/prove/cover | [motorola_6809](motorola_6809/) |
 | 1979* | TI SN76489AN | Programmable sound generator: three tone channels, noise and per-channel attenuation; used by the Sega SG-1000 | [ti_sn76489](ti_sn76489/) |
-| 1979 (September announcement) | Motorola MC68000 | Work in progress: 16/32-bit processor; verification harness complete (SingleStepTests 680x0 suite, 1,000,060 single-instruction vectors) and RTL skeleton lint/synthesis clean; instruction classes land incrementally against the vectors | [motorola_68000](motorola_68000/) |
+| 1979 (September announcement) | Motorola MC68000 | Work in progress: 16/32-bit processor core implemented against the SingleStepTests 680x0 suite; **1,000,058 / 1,000,060 vectors pass (99.9998%, 123 / 124 opcode files 100%)** with iterative 32-cycle divider and Verilator lint clean; remaining 2 diffs are corrupted upstream `ASL.b` records (`op=e502`); Yosys `synth` refactor, formal and real-software regression remain open | [motorola_68000](motorola_68000/) |
 | 1979* (family) | Intel 8237 / 8237A | Four-channel programmable DMA controller; original IBM PC BIOS integration | [intel_8237](intel_8237/) |
 | 1980 | Intel 8087 | Architectural numeric coprocessor core; 80-bit stack, original ESC instructions and transactional memory interface | [intel_8087](intel_8087/) |
 | 1980* / 1982* | Intel 8272 / 8272A | Four-drive decoded-media floppy controller; FM/MFM/CRC helpers and original IBM PC BIOS/DMA regression | [intel_8272](intel_8272/) |
@@ -170,6 +171,7 @@ Sorted by first-introduced year; within a year, entries are grouped by company a
 | 1990 | Sony S-SMP | SNES sound CPU chip: SPC700 core, IPL boot ROM interface, four CPU ports, three timers, DSP register window; Peter Lemon SPC700 test ROMs | [sony_s_smp](sony_s_smp/) |
 | 1990 | Sony S-DSP | SNES sound generator: eight BRR voices, gaussian interpolation, ADSR/GAIN, noise, pitch modulation, FIR echo on a 32-phase schedule; registers, samples and echo RAM match blargg's SPC_DSP phase by phase | [sony_s_dsp](sony_s_dsp/) |
 | 1991 | Yamaha YMF262 (OPL3) | Stereo 18-channel / 36-operator FM synthesizer and YAC512 DAC profile: 6 four-operator channel pairs (all 4 algorithms), 8 waveforms, CHA/CHB stereo panning, OPL2 backward compatibility; 1,500-sample lockstep vs independent oracle, formal bmc/prove/cover, Yosys synthesis | [yamaha_ymf262](yamaha_ymf262/) |
+| 1992 | Intel 420TX chipset (82378IB SIO) | First Intel PCI chipset, for the 486; so far only the PCI-ISA bridge, with its PCI and ISA bus interfaces, DMA, interrupt and timer blocks, decoders, arbiter and BIOS timer (no ISA masters, buffers or scatter/gather), checked against the data book; formal and synthesis PASS | [intel_420tx](intel_420tx/) |
 | 1997* (data sheets June 1997) | AMD AMD-640 chipset (AMD-640 + AMD-645) | Socket 7 core logic: DRAM/L2/PCI north bridge and PCI-ISA/IDE/USB/ACPI south bridge; Socket 7 and PCI pins, boots the Bochs legacy BIOS on the P5 core to "No bootable device"; not cycle accurate; 86Box differential, formal and Yosys checks PASS | [amd_640](amd_640/) |
 
 ## Date provenance notes
@@ -179,6 +181,10 @@ A year marked with an asterisk (`*`) is the earliest located dated documentation
 ### AMD — AMD-640 chipset
 
 The year rests on AMD documents: BIOS design note 21338A (March 1997) and the preliminary data sheets 21090C and 21095B (June 1997). No launch announcement or first-shipment date was located. See [amd_640](amd_640/README.md).
+
+### Intel — 420TX chipset
+
+A [December 1992 Microprocessor Report article](https://www.cecs.uci.edu/~papers/mpr/MPR/ARTICLES/061602.pdf) covers the unveiling at Comdex; the earliest Intel document located is the March 1993 data book. See [intel_420tx](intel_420tx/README.md).
 
 ### Texas Instruments: SN76489AN and TMS9918A
 
@@ -1800,6 +1806,7 @@ the SNESdev wiki; see each chip README and its measured report.
 Family issues own the corresponding root folder; physical chips use member sub-issues and member folders. Shared RTL is linked rather than copied. The historical chip index above retains each sourced introduction year.
 
 - [amd_640](amd_640/README.md)
+- [intel_420tx](intel_420tx/README.md)
 - [amd_am25xx](amd_am25xx/README.md)
 - [amd_am26xx](amd_am26xx/README.md)
 - [amd_am29xx](amd_am29xx/README.md)

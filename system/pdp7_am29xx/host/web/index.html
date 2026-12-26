@@ -27,6 +27,12 @@
       <button id="dep">DEPOSIT</button>
       <button id="demo">LOAD DEMO</button>
     </div>
+    <h2>Paper tape</h2>
+    <div class="buttons">
+      <label class="file">MOUNT TAPE<input id="tape-file" type="file" accept=".rim,.bin,.ptr,.tape"></label>
+      <button id="rim" title="Put the RIM loader in 17762-17776 and set the address switches to 17770">TOGGLE IN RIM LOADER</button>
+    </div>
+    <p class="hint" id="tape-note">Reader empty. Mount a RIM tape, toggle in the loader, then press START.</p>
     <p class="hint" id="memline">Octal throughout. EXAMINE/DEPOSIT use the address switches; DEPOSIT writes the accumulator switches.</p>
   </section>
   <section class="panel tty">

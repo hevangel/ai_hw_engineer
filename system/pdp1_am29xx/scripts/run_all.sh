@@ -35,6 +35,11 @@ python3 "$SYSTEM/scripts/test_drp.py"
 python3 "$SYSTEM/scripts/test_dectape.py"
 python3 "$SYSTEM/scripts/test_spacewar.py"
 python3 "$SYSTEM/scripts/test_pen.py"
+python3 "$SYSTEM/scripts/test_console.py"
+python3 "$SYSTEM/scripts/test_panel.py"
+
+# Instruction proof on the real microcode and slices (about four minutes).
+python3 "$SYSTEM/scripts/run_formal.py"
 
 sh "$SYSTEM/scripts/run_synth.sh"
 echo "regression complete"

@@ -99,6 +99,9 @@
       "amd_640",
       "amd_645"
     ],
+    "intel_420tx": [
+      "intel_82378ib"
+    ],
     "ati": [
       "graphics_solution",
       "ega_wonder"
