@@ -1,0 +1,21 @@
+[tasks]
+bmc
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 2
+cover: mode cover
+cover: depth 2
+
+[engines]
+smtbmc z3
+
+[script]
+read_verilog -sv -formal -I. tms390s10_alu.sv tms390s10_formal_alu.sv
+prep -top tms390s10_formal_alu
+
+[files]
+../src/tms390s10_defs.svh
+../src/tms390s10_alu.sv
+tms390s10_formal_alu.sv
