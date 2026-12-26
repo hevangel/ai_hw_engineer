@@ -1,9 +1,12 @@
 # Test plan: ATI EGA Wonder
 
-Not executable yet; blocked on the specification gaps in [spec](../spec/spec.md) section 6. Planned checks, to be made concrete once registers are sourced:
+All checks run through `scripts/run_checks.sh`, against the Python stub (default) or the RTL (`EGAW_CARD=rtl`, done by `scripts/run_all.sh`). Expected values come from the manual, IBM CGA/MDA/Hercules and ISA behaviour, and the ROM's own tables, never from the RTL.
 
-- Register read/write and reset values for the EGA set and each ATI port.
-- Whole-frame comparison against an independent model for every mode in the manual's Table F-1 and App. E list, on each monitor conversion path.
-- Switch decoding: every row of manual Tables A-1 to A-3 and B-1 to B-4, including SafetySwitch with SW8 off.
-- SoftSense mode auto-switching between colour modes and between monochrome modes.
-- Authentic software: EGATEST, SMS/SuperSwitch and standard DOS EGA/CGA/Hercules programs on the 8086 harness.
+| Script | Checks | What it covers |
+| --- | --- | --- |
+| `check_softsense.py` | 10 | ATI GSDEMO1.COM through the BIOS NMI handler; SMS ENAB/DISAB before GSDEMO1 |
+| `check_directed.py` | 17 | IBM CGA mode-register values, 6845 byte and word OUTs, Hercules configuration and graphics |
+| `check_modes.py` | 37 | extended modes for five monitor types vs manual App. E, Table 1 and App. F |
+| `check_frames.py` | 10 | full RTL card: frames for mode 3 text, mode 10h planar, a CGA program under SoftSense, SW8 OFF, word-OUT start address |
+
+Not yet covered: frames in 132-column and MultiSync modes (needs the clock generator), switch Tables A-1 and B-1 to B-4, SafetySwitch with SW8 off, ETEST, FIFO overflow from software, 132-column modes on the Compaq setting.
