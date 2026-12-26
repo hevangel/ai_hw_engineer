@@ -1,0 +1,25 @@
+# Differences between the RTL and 86Box's 82424TX that are explained.
+# Source tags are those of spec/spec.md.
+#
+# 50h: 86Box stores the CPU type in bits 7:5 and lets software change it. The
+# sibling 82434LX data sheet makes the field read-only; RTL follows that. The
+# reset values differ because each side is strapped for another CPU.
+cfg 50 rtl=40/40/45 86box=80/00/e5
+#
+# 57h: 86Box starts with bit 0 set and never clears it. Bit 0 has no known
+# meaning on the 82424TX (spec A3); RTL reads it as zero.
+cfg 57 rtl=00/00/38 86box=01/01/39
+#
+# 59h: 86Box resets to 07h. The 82434LX data sheet gives 0Fh.
+cfg 59 rtl=0f/00/77 86box=07/00/77
+#
+# 71h: 86Box stores bits of an error status register. The data sheet's is
+# write-one-to-clear, and there are no error sources yet.
+cfg 71 rtl=00/00/00 86box=00/00/4d
+#
+# 7Ch-7Fh: 86Box has the 82434LX's frame buffer range registers here. No source
+# shows them on the 82424TX; not modelled.
+cfg 7c rtl=00/00/00 86box=00/00/8f
+cfg 7d rtl=00/00/00 86box=00/00/32
+cfg 7e rtl=00/00/00 86box=00/00/ff
+cfg 7f rtl=00/00/00 86box=00/00/ff

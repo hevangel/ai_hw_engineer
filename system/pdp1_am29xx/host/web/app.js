@@ -6,6 +6,8 @@
 
 const state = {
   tw: 0,
+  ta: 0,
+  extend: 0,
   ss: 0,
   running: false,
   timer: null,
@@ -43,20 +45,27 @@ function renderSwitches() {
     renderSwitches();
     command(`TW ${state.tw.toString(8)}`);
   });
+  buildBits(el('ta-bits'), 16, state.ta, (bit) => {
+    state.ta ^= 1 << bit;
+    renderSwitches();
+    command(`TA ${state.ta.toString(8)}`);
+  });
   buildBits(el('ss-bits'), 6, state.ss, (bit) => {
     state.ss ^= 1 << bit;
     renderSwitches();
     command(`SS ${state.ss.toString(8)}`);
   });
   el('tw-value').textContent = oct(state.tw, 6);
+  el('ta-value').textContent = oct(state.ta, 6);
+  el('extend').classList.toggle('active', !!state.extend);
   el('ss-value').textContent = oct(state.ss, 2);
 }
 
 function drawPlots(plots) {
   const canvas = el('crt');
   const ctx = canvas.getContext('2d');
-  // The server keeps the full display history, so the canvas is repainted
-  // from scratch; the point count is the history length, not a delta.
+  // The server keeps the most recent points, so the canvas is repainted
+  // from scratch; the point count is what is on the screen, not a delta.
   ctx.fillStyle = '#0b0f0d';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   state.plots = plots.length;
@@ -105,7 +114,8 @@ function update(stateData) {
   el('cycle-text').textContent = `${stateData.coreCycles * 5} µs · ${stateData.microcycles} microcycles`;
   const halted = !!stateData.halted;
   el('run-lamp').classList.toggle('on', state.running && !halted);
-  el('status-text').textContent = halted ? 'halted' : (state.running ? 'running' : 'stopped');
+  el('status-text').textContent = halted ? (stateData.illegal ? 'halted: illegal instruction' : 'halted')
+    : stateData.readin ? 'reading in' : (state.running ? 'running' : 'stopped');
   drawPlots(stateData.plots || []);
   if (stateData.tty) {
     state.tty = decodeTty(stateData.tty);
@@ -126,10 +136,9 @@ async function poll() {
 async function runBatch() {
   if (!state.running) return;
   try {
-    const reply = await command('RUN 4000');
+    const reply = await command('RUN 40000');
     if (reply.halted) {
       state.running = false;
-      el('run').classList.remove('active');
     }
     await poll();
   } catch (err) {
@@ -141,15 +150,54 @@ async function runBatch() {
 
 function setRunning(on) {
   state.running = on;
-  el('run').classList.toggle('active', on);
   clearTimeout(state.timer);
   if (on) runBatch(); else poll();
 }
 
-el('run').addEventListener('click', () => setRunning(!state.running));
-el('step').addEventListener('click', async () => { setRunning(false); await command('STEP 1'); await poll(); });
+// Console keys. The RTL performs them; the page only presses them. The
+// switches are sent again first, in case the server restarted meanwhile.
+async function press(key, run) {
+  setRunning(false);
+  try {
+    await command(`TA ${state.ta.toString(8)}`);
+    await command(`TW ${state.tw.toString(8)}`);
+    await command(`EXTEND ${state.extend}`);
+    await command(`PRESS ${key}`);
+    if (run) setRunning(true); else await poll();
+  } catch (err) {
+    el('status-text').textContent = `error: ${err.message}`;
+  }
+}
+el('start').addEventListener('click', () => press('START', true));
+el('start-up').addEventListener('click', () => press('START UP', true));
+el('examine').addEventListener('click', () => press('EXAMINE', false));
+el('deposit').addEventListener('click', () => press('DEPOSIT', false));
+el('readin').addEventListener('click', () => press('READIN', true));
+el('stop').addEventListener('click', async () => { setRunning(false); await command('STOP'); await poll(); });
+el('extend').addEventListener('click', () => { state.extend ^= 1; renderSwitches(); });
+el('step').addEventListener('click', async () => {
+  setRunning(false);
+  await command('RESUME');
+  await command('STEP 1');
+  await poll();
+});
+function mounted(name, reply) {
+  el('tape-note').textContent = reply.frames
+    ? `${name}: ${reply.frames} frames in the reader. READ IN loads and starts it.`
+    : `${name}: not mounted (${reply.error || 'cannot read it'}).`;
+}
+el('mount-sw').addEventListener('click', async () => {
+  mounted('Spacewar! 3.1', await command('TAPEBIN tests/data/spacewar.rim'));
+});
+el('tape-file').addEventListener('change', async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  const reply = await fetch('/api/ptape', { method: 'POST', body: file });
+  mounted(file.name, await reply.json());
+  event.target.value = '';
+});
 el('reset').addEventListener('click', async () => { setRunning(false); state.plots = 0; state.tty = ''; el('terminal').textContent = ''; await command('RESET'); await poll(); });
-el('resume').addEventListener('click', async () => { await command('RESUME'); await poll(); });
+el('resume').addEventListener('click', async () => { await command('RESUME'); setRunning(true); });
 el('clear-crt').addEventListener('click', () => { state.plots = 0; drawPlots([]); });
 el('demo').addEventListener('click', async () => {
   setRunning(false);

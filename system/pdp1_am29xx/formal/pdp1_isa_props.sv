@@ -31,6 +31,7 @@ module pdp1_isa_props;
   wire         we = host_r[0];
   pdp1_am29xx dut (
       .clk_i(clk), .rst_n_i(rst_n), .tw_i(tw), .ss_i(ss), .resume_i(1'b0),
+      .stop_i(1'b0), .key_stb_i(1'b0), .key_i(2'd0), .key_up_i(1'b0), .ta_i(16'd0), .ext_sw_i(1'b0),
       .tape_valid_i(1'b0), .tape_data_i(18'd0), .kbd_valid_i(1'b0), .kbd_data_i(18'd0),
       .sbs_req_i(1'b0), .sbs16_i(1'b0), .drp_sel_i(1'b0), .tick_i(1'b0), .ctl_i(18'd0),
       .pen_en_i(1'b0), .pen_x_i(10'd0), .pen_y_i(10'd0),

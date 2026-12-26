@@ -21,6 +21,7 @@ PDP-7 binary, an independent C implementation).
 | DEC CONTEST II | `run_maindec.sh`, switches 300003 | SIMH for 25M instructions, then the program's own checks | identical to SIMH; FINAL STOP at 17726 with clock ticks |
 | Instruction set breadth | `run_fuzz.sh 40 2000` | SIMH | 40 random programs identical |
 | Keyboard, clock | `scripts/test_io.py` (`kbd.s`, `clock.s`) | expected results | KSR codes stored and echoed; clock overflow interrupt |
+| Panel tape loading | `scripts/test_panel.py` | expected memory | a RIM tape uploaded to the web server is loaded by the RIM loader; 64 of 64 words correct, halt on the tape's last instruction |
 | Synthesis | `run_synth.sh` | Yosys `check` | no errors |
 
 Lesson (2026-12-12): status and flag words are checked against the original

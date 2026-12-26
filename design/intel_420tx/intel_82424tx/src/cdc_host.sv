@@ -1,0 +1,245 @@
+`timescale 1ns/1ps
+// Intel486 bus slave of the 82424TX. It answers each transfer with BRDY#, so a
+// cache line fill (BLAST# high) simply continues with the next address the CPU
+// drives. Memory goes to the DRAM port or to the PCI port as the decoder says;
+// I/O goes to the CDC's registers or to PCI. The two downstream ports hold a
+// request until done. Bus rules: Intel486 data sheet 9.2 and 10.2; forwarding:
+// 82434LX data sheet 4 (host interface signals).
+module cdc_host (
+    input  wire logic        clk,
+    input  wire logic        rst_n,
+    // Intel486 pins
+    input  wire logic        ads_n,
+    input  wire logic        m_io_n,     // M/IO#: 1 memory
+    input  wire logic        d_c_n,      // D/C#:  1 data
+    input  wire logic        w_r_n,      // W/R#:  1 write
+    input  wire logic [31:2] a,
+    input  wire logic [3:0]  be_n,
+    input  wire logic [31:0] d_i,
+    output logic [31:0]      d_o,
+    input  wire logic        blast_n,
+    input  wire logic        smiact_n,
+    output logic             brdy_n,
+    output logic             ken_n,
+    // to the decoder and registers
+    output logic [31:0]      mem_addr,
+    output logic             mem_we,
+    output logic             mem_code,
+    output logic             smiact,
+    input  wire logic        mem_to_dram,
+    input  wire logic [2:0]  mem_row,
+    input  wire logic        mem_cacheable,
+    output logic             io_req,
+    output logic             io_we,
+    output logic [15:0]      io_addr,
+    output logic [7:0]       io_wdata,
+    input  wire logic        io_claim,
+    input  wire logic [7:0]  io_rdata,
+    input  wire logic        cfg_fwd,
+    input  wire logic [31:0] cfg_ad,
+    // DRAM controller
+    output logic             dram_req,
+    output logic             dram_we,
+    output logic             dram_code,
+    output logic [31:2]      dram_addr,
+    output logic [2:0]       dram_row,
+    output logic [3:0]       dram_be,
+    output logic [31:0]      dram_wdata,
+    input  wire logic        dram_done,
+    input  wire logic [31:0] dram_rdata,
+    // PCI master
+    output logic             pci_req,
+    output logic [3:0]       pci_cmd,    // C/BE# of the address phase
+    output logic [31:0]      pci_ad,
+    output logic [3:0]       pci_be,     // active high
+    output logic [31:0]      pci_wdata,
+    input  wire logic        pci_done,
+    input  wire logic        pci_mabort,
+    input  wire logic        pci_tabort,
+    input  wire logic [31:0] pci_rdata,
+    // events
+    output logic             ev_master_abort,
+    output logic             ev_target_abort,
+    output logic             ev_shutdown
+);
+    localparam logic [3:0] CmdInta = 4'h0, CmdSpecial = 4'h1, CmdIoRead = 4'h2,
+                           CmdIoWrite = 4'h3, CmdMemRead = 4'h6,
+                           CmdMemWrite = 4'h7, CmdCfgRead = 4'hA,
+                           CmdCfgWrite = 4'hB;
+
+    typedef enum logic [2:0] {
+        StIdle, StDecode, StRegs, StDram, StPci, StReady, StNext
+    } state_e;
+    state_e state_q;
+
+    logic        mio_q, dc_q, wr_q, smm_q;
+    logic [31:2] a_q;
+    logic [3:0]  be_q;
+    logic [31:0] data_q;
+    logic [1:0]  lane_q;
+
+    logic is_mem, is_io, is_inta, is_special, fill;
+    assign is_mem     = mio_q;
+    assign is_io      = !mio_q && dc_q;
+    assign is_inta    = !mio_q && !dc_q && !wr_q;
+    assign is_special = !mio_q && !dc_q && wr_q;
+
+    assign mem_addr = {a_q, 2'b00};
+    assign mem_we   = wr_q;
+    assign mem_code = !dc_q;
+    assign smiact   = smm_q;
+
+    // A cacheable read returns all four bytes whatever the byte enables say.
+    assign fill = mem_cacheable && !wr_q;
+    assign ken_n = !(state_q != StIdle && is_mem && !wr_q && mem_cacheable);
+
+    // Lowest enabled byte, and whether it is the only one.
+    logic [1:0] low;
+    logic       single;
+    assign low = be_q[0] ? 2'd0 : be_q[1] ? 2'd1 : be_q[2] ? 2'd2 : 2'd3;
+    assign single = be_q == (4'b0001 << low);
+
+    // The I/O port: decode in StDecode (dword, or the byte for a byte access),
+    // then one register byte per clock. The CF8h-CFAh registers answer only
+    // byte accesses (ASSUMPTION A9).
+    logic window_hit, port_hit;
+    assign window_hit = io_claim && a_q[15:12] == 4'hC;
+    assign port_hit   = io_claim && !window_hit && single;
+    assign io_req = (state_q == StDecode && is_io)
+                    || (state_q == StRegs && be_q[lane_q]);
+    assign io_we = state_q == StRegs && wr_q;
+    assign io_addr = {a_q[15:2], state_q == StRegs ? lane_q
+                                 : single ? low : 2'b00};
+    assign io_wdata = data_q[{lane_q, 3'b000} +: 8];
+
+    assign dram_req   = state_q == StDram;
+    assign dram_we    = wr_q;
+    assign dram_code  = !dc_q;
+    assign dram_addr  = a_q;
+    assign dram_row   = mem_row;
+    assign dram_be    = fill ? 4'hF : be_q;
+    assign dram_wdata = data_q;
+
+    logic [3:0]  cmd_q;
+    logic [31:0] pci_ad_q;
+    assign pci_req   = state_q == StPci;
+    assign pci_cmd   = cmd_q;
+    assign pci_ad    = pci_ad_q;
+    assign pci_be    = be_q;
+    assign pci_wdata = data_q;
+
+    // A special cycle that ends in master abort is not an error (82434LX
+    // 3.2.5).
+    assign ev_master_abort = pci_req && pci_done && pci_mabort
+                             && cmd_q != CmdSpecial;
+    assign ev_target_abort = pci_req && pci_done && pci_tabort;
+    // Shutdown: special cycle with BE# = 1110b, A2 = 0.
+    assign ev_shutdown = state_q == StDecode && is_special
+                         && be_q == 4'b0001 && !a_q[2];
+
+    assign brdy_n = state_q != StReady;
+    assign d_o = data_q;
+
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            state_q <= StIdle;
+            mio_q <= 1'b0; dc_q <= 1'b0; wr_q <= 1'b0; smm_q <= 1'b0;
+            a_q <= '0; be_q <= '0; data_q <= '0; lane_q <= '0;
+            cmd_q <= '0; pci_ad_q <= '0;
+        end else begin
+            unique case (state_q)
+                StIdle: if (!ads_n) begin
+                    mio_q <= m_io_n; dc_q <= d_c_n; wr_q <= w_r_n;
+                    smm_q <= !smiact_n; a_q <= a; be_q <= ~be_n;
+                    state_q <= StDecode;
+                end
+                StNext: begin    // next transfer of the same bus cycle
+                    a_q <= a; be_q <= ~be_n;
+                    state_q <= StDecode;
+                end
+                StDecode: begin
+                    lane_q <= '0;
+                    data_q <= wr_q ? d_i : 32'h0;
+                    if (is_mem) begin
+                        cmd_q <= wr_q ? CmdMemWrite : CmdMemRead;
+                        pci_ad_q <= {a_q, 2'b00};
+                        state_q <= mem_to_dram ? StDram : StPci;
+                    end else if (is_io) begin
+                        if (cfg_fwd) begin
+                            cmd_q <= wr_q ? CmdCfgWrite : CmdCfgRead;
+                            pci_ad_q <= cfg_ad;
+                            state_q <= StPci;
+                        end else if (window_hit || port_hit) begin
+                            state_q <= StRegs;
+                        end else begin
+                            cmd_q <= wr_q ? CmdIoWrite : CmdIoRead;
+                            pci_ad_q <= {16'h0, a_q[15:2], low};
+                            state_q <= StPci;
+                        end
+                    end else if (is_inta) begin
+                        // The CPU runs two cycles, A2 set in the first; PCI
+                        // needs one (ASSUMPTION A8).
+                        cmd_q <= CmdInta;
+                        pci_ad_q <= 32'h0;
+                        state_q <= a_q[2] ? StReady : StPci;
+                    end else if (ev_shutdown) begin
+                        cmd_q <= CmdSpecial;
+                        pci_ad_q <= 32'h0;
+                        data_q <= 32'h0000_0000;  // PCI shutdown message
+                        state_q <= StPci;
+                    end else begin
+                        state_q <= StReady;       // halt, flush, stop grant
+                    end
+                end
+                StRegs: begin
+                    if (!wr_q && be_q[lane_q])
+                        data_q[{lane_q, 3'b000} +: 8] <= io_rdata;
+                    lane_q <= lane_q + 2'd1;
+                    if (lane_q == 2'd3) state_q <= StReady;
+                end
+                StDram: if (dram_done) begin
+                    if (!wr_q) data_q <= dram_rdata;
+                    state_q <= StReady;
+                end
+                StPci: if (pci_done) begin
+                    if (!wr_q)
+                        data_q <= pci_mabort || pci_tabort ? 32'hFFFF_FFFF
+                                                           : pci_rdata;
+                    state_q <= StReady;
+                end
+                StReady: state_q <= blast_n ? StNext : StIdle;
+                default: state_q <= StIdle;
+            endcase
+        end
+    end
+
+`ifdef FORMAL
+    logic f_past = 1'b0;
+    always_ff @(posedge clk) f_past <= rst_n;
+
+    always_comb if (rst_n) begin
+        assert (!(dram_req && pci_req));
+        if (!ken_n) assert (is_mem && !wr_q);
+        if (dram_req) assert (is_mem && mem_to_dram && (!fill || dram_be == 4'hF));
+        if (io_we) assert (is_io && wr_q);
+    end
+
+    always_ff @(posedge clk) if (f_past && rst_n) begin
+        // One clock of BRDY# per transfer
+        if ($past(!brdy_n)) assert (brdy_n);
+        // A request stays, unchanged, until it is done
+        if ($past(dram_req && !dram_done))
+            assert (dram_req && $stable({dram_we, dram_code, dram_addr, dram_row,
+                                         dram_be, dram_wdata}));
+        if ($past(pci_req && !pci_done))
+            assert (pci_req && $stable({pci_cmd, pci_ad, pci_be, pci_wdata}));
+        // No new cycle is sampled in the middle of one
+        if ($past(state_q != StIdle && state_q != StNext))
+            assert ($stable({a_q, be_q, mio_q, dc_q, wr_q}));
+        cover (!brdy_n && !ken_n && !blast_n);
+        cover (pci_req && pci_cmd == CmdCfgWrite && pci_done);
+        cover (!brdy_n && is_io && window_hit);
+        cover (ev_shutdown);
+    end
+`endif
+endmodule

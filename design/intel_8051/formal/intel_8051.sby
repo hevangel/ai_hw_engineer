@@ -1,0 +1,22 @@
+[tasks]
+bmc
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 12
+cover: mode cover
+cover: depth 16
+
+[engines]
+smtbmc yices
+
+[script]
+read -formal -I. intel_8051_core.sv
+prep -top intel_8051_core
+memory_map
+opt -full
+
+[files]
+../src/intel_8051_core.sv
+intel_8051_props.sv

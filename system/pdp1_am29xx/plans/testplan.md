@@ -31,6 +31,10 @@
 8. **Devices and Spacewar!** — the `scripts/test_*.py` runs in `run_all.sh`,
    compared with SIMH where it models the device. `test_spacewar.py` compares
    every plotted point, with the game idle and with scripted control boxes.
+9. **Console and panel** — `test_console.py` presses every console key on the
+   RTL, in both memory modules, and compares READ IN of the Spacewar! tape
+   with SIMH's `boot ptr`; `test_panel.py` uploads the tape to the web server
+   and runs it with the same keys.
 
 ## Not compared with SIMH
 

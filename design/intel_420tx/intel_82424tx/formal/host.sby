@@ -1,0 +1,25 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 10
+cover: mode cover
+cover: depth 30
+
+[engines]
+smtbmc yices
+
+[script]
+read_verilog -sv -formal cdc_io.sv cdc_cfg.sv cdc_memdec.sv intel_82424tx_core.sv cdc_host.sv cdc_bridge.sv host_props.sv
+prep -top host_props -flatten
+
+[files]
+../src/cdc_io.sv
+../src/cdc_cfg.sv
+../src/cdc_memdec.sv
+../src/intel_82424tx_core.sv
+../src/cdc_host.sv
+../src/cdc_bridge.sv
+host_props.sv
