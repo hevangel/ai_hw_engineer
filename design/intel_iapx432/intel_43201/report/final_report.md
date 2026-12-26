@@ -11,8 +11,8 @@ Command: `scripts/run_all.sh` (about three minutes on four CPUs). Tools: Verilat
 | Tables, generated decoding tables, microprogram ROM | 0 errors |
 | Lint, Verilator `-Wall` | Clean, RTL and testbenches |
 | Decoder, seeds 43201 to 43203 | About 157,000 instructions a seed, 0 failures |
-| Programs, 8 object and 4 table cache entries, seeds 43201 to 43203 | 3,527 to 3,763 programs, 40,000 instructions, 559,000 to 584,000 accesses, 3.6 to 3.8 million checks a seed, 0 failures |
-| Programs, 2 and 1 cache entries, seed 43201 | 3,765 programs, 40,000 instructions, 654,000 accesses, 4.2 million checks, 0 failures |
+| Programs, 8 object and 4 table cache entries, seeds 43201 to 43203 | 4,665 to 4,796 programs, 40,000 instructions, 647,000 to 662,000 accesses, 4.2 to 4.3 million checks a seed, 0 failures |
+| Programs, 2 and 1 cache entries, seed 43201 | 4,995 programs, 40,000 instructions, 711,000 accesses, 4.6 million checks, 0 failures |
 | Formal, prove and cover | Field parser, decoder, fetch unit and sequencer pass |
 | Synthesis, Yosys generic | Fetch 1,267 cells, decoder 3,761 including the field parser (2,111) and tables (1,673), sequencer 4,554 including the ROM (2,727; 1,254 of 4,096 words are used). `intel_gdp_core` is checked as connections between finished blocks. No latches, no signal with two drivers |
 

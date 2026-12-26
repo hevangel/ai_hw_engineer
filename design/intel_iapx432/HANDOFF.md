@@ -59,7 +59,7 @@ After a processor changes a descriptor it must drop its own cache entries. That 
 | `scripts/run_all.sh` in `intel_43202` | 4 minutes |
 | `python3 scripts/check_programs.py LIB 50000` | 1 to 2 minutes |
 | `python3 scripts/check_float_adapx.py LIB`, `check_adapx.py LIB`, `check_microcode.py LIB` | About 2 minutes in all |
-| `python3 scripts/check_planted_faults.py [name ...]` | PFTIME |
+| `python3 scripts/check_planted_faults.py [name ...]` | 9 minutes for all 65 |
 
 The two suites use all CPUs, so run them one after the other.
 
