@@ -95,6 +95,7 @@ module sio_pci_target (
     assign is_write  = cmd[0];
     // Every address phase on the bus is latched, the SIO's own master cycles
     // included: MEMCS# must tell the host bridge about its DMA too.
+    // ASSUMPTION: A11; the data book does not except them.
     logic fresh;
     assign mem_first = fresh && is_mem_cmd;
 

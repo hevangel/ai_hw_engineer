@@ -1,15 +1,15 @@
 # 82424TX report
 
-`scripts/run_all.sh` passed on 2026-12-25 (Verilator 5.020, SymbiYosys with
+`scripts/run_all.sh` passed on 2026-12-26 (Verilator 5.020, SymbiYosys with
 Yices and Yosys 0.72).
 
 | Step | Result |
 |---|---|
 | Lint (`-Wall`; DECLFILENAME, PINCONNECTEMPTY waived) | pass |
 | Formal | prove and cover pass |
-| Simulation | core 360, processor bus 1234, PCI master 141972, end to end 79, DRAM controller 24014 checks; 0 failures |
+| Simulation | core 360, processor bus 36871, PCI master 141972, end to end 1593, DRAM controller 24014, PCI target 111230 checks; 0 failures |
 | Register and attribute map comparison with 86Box (b9fb279) | 8744 values, 8 explained differences |
-| Generic synthesis | 2671 cells, no latches |
+| Generic synthesis | 3278 cells, no latches |
 
 Deliberate bugs, all caught: an off-by-one row boundary, a lock that leaves
 SMRAM open, swapped read and write enables, IDSEL one bit low, and (by formal)
@@ -26,11 +26,24 @@ A first version of the properties read internal signals through hierarchical
 names, which Yosys turns into one-bit wires. It failed, so nothing passed
 falsely; the properties now sit in the core under `FORMAL`.
 
+In the PCI target and snoop logic, also all caught: MEMCS# looked for in one
+clock only, the CDC's own cycles claimed, a write not invalidated, byte enables
+ignored, bursts not disconnected, one side starving or losing its DRAM grant,
+no snoop while waiting for PCI, a missing EADS#, the address driven a clock
+early, and a burst address taken while floating. Going straight to idle after a
+transaction instead of through a turn-off wait behaves the same, so was not a
+defect.
+
+Building the target showed that the 82378IB gave no MEMCS# for its own DMA
+cycles ([failure note](../../../../failure_notes/2026-12-26-intel82378ib-memcs-own-cycles.md)).
+
 ## Limits
 
 - No data sheet for this chip. Register meaning rests on the sources tagged in
   the spec and on its assumptions.
-- No cache, PCI target or DRAM parity; no software has run.
+- No cache or DRAM parity; no software has run.
+- The PCI target moves one dword per transaction and posts nothing, so DMA is
+  slower than on the real chip set. LOCK# is not honoured.
 - The DRAM model and its part limits were written here from recalled 70 ns
   figures, not taken from a vendor model or data sheet.
 - The PCI rules are from memory of the specification (A11). The test with the

@@ -22,3 +22,6 @@ verilator --cc --exe --build -j 4 $VFLAGS -Wno-TIMESCALEMOD -Wno-VARHIDDEN --Mdi
 verilator --cc --exe --build -j 4 $VFLAGS --Mdir work/sim_dram --top-module cdc_dram \
     -o sim $SRC "$PWD/tb/tb_dram.cpp" >work/build_dram.log 2>&1 || { cat work/build_dram.log; exit 1; }
 ./work/sim_dram/sim
+verilator --cc --exe --build -j 4 $VFLAGS --Mdir work/sim_target --top-module cdc_target \
+    -o sim $SRC "$PWD/tb/tb_target.cpp" >work/build_target.log 2>&1 || { cat work/build_target.log; exit 1; }
+./work/sim_target/sim

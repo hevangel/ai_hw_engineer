@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <map>
 #include <memory>
 #include <vector>
@@ -25,7 +26,12 @@ static bool open_;
 static Req held;
 static int inits;
 
+static int snoop_at = -1;
+static std::function<void()> snoop_hook;
 static void tick() {
+    if (snoop_at == 0) d->snoop_req = 1;
+    if (snoop_at >= 0) snoop_at--;
+    if (snoop_hook) { d->eval(); snoop_hook(); }
     d->dram_done = 0; d->pci_done = 0; d->pci_mabort = 0; d->pci_tabort = 0;
     d->eval();
     CHECK(!(d->dram_req && d->pci_req), "one downstream port at a time");
@@ -74,7 +80,7 @@ static uint8_t inb(uint16_t p) {
 static void cw(uint8_t off, uint8_t v) { outb(0xC000 | off, v); }
 static uint8_t cr(uint8_t off) { return inb(0xC000 | off); }
 static void reset() {
-    d->rst_n = 0; d->ads_n = 1; d->blast_n = 0; d->smiact_n = 1;
+    d->rst_n = 0; d->ads_n = 1; d->blast_n = 0; d->smiact_n = 1; d->snoop_req = 0;
     tick(); tick(); d->rst_n = 1; tick();
     log_.clear(); dram.clear(); pci_mabort = pci_tabort = false; inits = 0;
     open_ = false;
@@ -210,6 +216,87 @@ static void test_inta_and_special() {
     CHECK(cr(0x71) == 0, "cleared by writing one");
 }
 
+// Invalidations for a PCI master, asked for at any point of a processor cycle.
+// The CPU floats its address from the clock after it sees AHOLD.
+static void test_snoop() {
+    reset();
+    outb(0xCF8, 0x10); cw(0x50, 0x04);
+    for (int i = 0; i < 4; i++) dram[0x400 + i] = 0x1000u + i;
+    for (int start = 0; start < 40; start++) {
+        for (Kind kind : {MEMRD, IORD}) {
+            int strobes = 0;
+            bool was_hold = false, floated = false;
+            uint32_t driven = 0;
+            snoop_at = start;
+            snoop_hook = [&] {
+                bool floating = d->ahold && was_hold;
+                if (floating && !floated) { driven = d->a; d->a = 0x15555555; }
+                if (!floating && floated) d->a = driven;
+                CHECK(!d->a_oe || floating, "drives only a floated bus");
+                floated = floating;
+                d->eval();
+                if (!d->eads_n) {
+                    strobes++;
+                    CHECK(was_hold && d->a_oe && d->a_o == 0xABCDE, "address with EADS#");
+                    d->snoop_req = 0;
+                }
+                was_hold = d->ahold;
+            };
+            d->snoop_addr = 0xABCDE;
+            log_.clear();
+            Res r = cycle(kind, kind == MEMRD ? 0x1000 : 0x60, 0xF);
+            while (snoop_at >= 0) tick();        // a request after the cycle
+            for (int i = 0; i < 12; i++) tick();
+            snoop_hook = nullptr;
+            CHECK(strobes == 1 && !d->ahold, "snooped once");
+            if (kind == MEMRD)
+                for (int n = 0; n < 4; n++)
+                    CHECK(r.data[n] == 0x1000u + n && log_[n].ad == 0x1000u + 4 * n,
+                          "the fill is not disturbed");
+            d->snoop_req = 0;
+        }
+    }
+}
+
+// A two-transfer read that is not cacheable (64 bits from PCI), with AHOLD
+// reaching into the gap between the transfers.
+static void test_snoop_between_transfers() {
+    reset();
+    pci_read_value = 0x55667788;
+    for (int k = 0; k < 640; k++) {   // random waits: sweep often
+        int start = k % 16;
+        log_.clear();
+        int ready = 0;
+        uint32_t next = 0x40000000 >> 2;
+        bool hold = false, was_hold = false;
+        d->ads_n = 0; d->m_io_n = 1; d->d_c_n = 1; d->w_r_n = 0;
+        d->a = next; d->be_n = 0; d->blast_n = 1; d->snoop_addr = 0x100;
+        tick();
+        d->ads_n = 1;
+        for (int i = 0; i < 60; i++) {
+            if (i == start) d->snoop_req = 1;
+            d->eval();
+            hold = d->ahold;
+            d->a = hold && was_hold ? 0x15555555 : next;
+            d->eval();
+            was_hold = hold;
+            if (!d->eads_n) d->snoop_req = 0;
+            bool brdy = !d->brdy_n;
+            tick();
+            if (brdy) {
+                if (++ready == 2) break;
+                next = 0x40000004 >> 2;
+                d->blast_n = 0;
+            }
+        }
+        d->a = next;
+        for (int i = 0; i < 8; i++) { if (!d->eads_n) d->snoop_req = 0; tick(); }
+        d->snoop_req = 0;
+        CHECK(ready == 2 && log_.size() == 2 && log_[0].ad == 0x40000000u
+              && log_[1].ad == 0x40000004u, "both transfers at their addresses");
+    }
+}
+
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     d = std::make_unique<Vcdc_bridge>();
@@ -218,6 +305,8 @@ int main(int argc, char **argv) {
     test_memory_routing();
     test_io();
     test_inta_and_special();
+    test_snoop();
+    test_snoop_between_transfers();
     d->final();
     d.reset();
     std::printf("%s: %d checks, %d failures\n", fails ? "FAIL" : "PASS", checks, fails);

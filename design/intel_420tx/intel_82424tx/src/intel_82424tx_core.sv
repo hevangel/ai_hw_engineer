@@ -28,7 +28,12 @@ module intel_82424tx_core #(
     output logic             mem_to_dram,
     output logic [2:0]       mem_row,
     output logic             mem_cacheable,
-    // status from the bus interfaces to come
+    // the same map for a PCI master's address
+    input  wire logic [31:0] pci_addr,
+    input  wire logic        pci_we,
+    output logic             pci_to_dram,
+    output logic [2:0]       pci_row,
+    // status from the bus interfaces
     input  wire logic        ev_target_abort,
     input  wire logic        ev_master_abort,
     input  wire logic        ev_shutdown,
@@ -60,6 +65,11 @@ module intel_82424tx_core #(
 
     assign io_claim = port_claim;
     assign io_rdata = cfg_sel ? reg_rdata : port_rdata;
+
+    cdc_memdec u_pci_dec (
+        .addr(pci_addr), .we(pci_we), .code(1'b0), .smiact(1'b0),
+        .l1_en(1'b0), .pam, .drb, .smram, .to_dram(pci_to_dram),
+        .row(pci_row), .cacheable());
 
 `ifdef FORMAL
     logic f_past = 1'b0;

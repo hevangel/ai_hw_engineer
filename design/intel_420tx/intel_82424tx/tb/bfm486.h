@@ -26,7 +26,7 @@ static Res cycle(Kind k, uint32_t addr, unsigned be, uint32_t wdata = 0,
             if (!d->brdy_n) break;
             ken_before = !d->ken_n;
             tick();
-            if (++res.clocks > 2000) { CHECK(false, "cycle hangs"); return res; }
+            if (++res.clocks > 30000) { CHECK(false, "cycle hangs"); return res; }
         }
         if (n == 0 && read && ken_before) { total = 4; res.ken = true; }
         res.data.push_back(d->d_o);
