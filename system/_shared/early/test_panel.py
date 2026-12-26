@@ -19,7 +19,7 @@ EXPERIMENTS = {
     "manchester_baby": ({23: -24, 24: 23}, 12),
     "edsac": ({82: "P10S"}, 200),
     "manchester_mark_1": ({12: 41}, 41),
-    "ias_machine": ({10: 25}, 40),
+    "ias_machine": ({0: 0x0100A0C00B}, 12),
     "edvac": ({10: 15}, 15),
     "whirlwind_i": ({5: 1024}, 31745),
     "univac_i": ({10: 0x1000}, 0x1875),
@@ -192,6 +192,20 @@ def capture(root, browser):
             wait("#frames", "347 / 347")
             page.click("#reset")
             wait("#frames", "0 / 348")
+        if c["id"] == "ias_machine":
+            page.click("#pairs summary")
+            page.select_option("#right", "12")
+            page.click("#pairForm button")
+            page.wait_for_function(
+                "document.querySelector('#memory button').textContent==='0 · 100A0C00B'"
+            )
+            page.click("#run")
+            wait("#status", "Stopped")
+            wait("#mq", "1")
+            wait("#ac", "12")
+            wait("#answer", "12")
+            page.click("#reset")
+            wait("#count", "0")
         page.fill("#address", "0")
         page.fill("#word", "1")
         page.click("#edit button")

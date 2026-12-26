@@ -316,3 +316,35 @@ footer {
   overflow: auto;
   font-size: 16px;
 }
+
+#pairs {
+  margin-top: 28px;
+}
+#pairForm {
+  display: grid;
+  grid-template-columns: 1fr 2fr 1fr 2fr 1fr auto;
+}
+#pairForm label {
+  max-width: 100%;
+  min-width: 0;
+}
+#pairForm select {
+  display: block;
+  width: 100%;
+  min-height: 39px;
+  padding: 5px;
+  background: #fffcf5;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  margin-top: 6px;
+}
+@media (max-width: 800px) {
+  #pairForm {
+    grid-template-columns: 2fr 1fr;
+  }
+  #pairForm label:first-child,
+  #pairForm button {
+    grid-column: 1/-1;
+  }
+}

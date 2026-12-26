@@ -58,6 +58,45 @@
           </form>
         </aside>
       </div>
+      <details id="pairs" hidden>
+        <summary>
+          Order editor · AC <span id="ac"></span> · MQ <span id="mq"></span>
+        </summary>
+        <p>
+          AC holds the running result. MQ holds a multiplier or quotient. Choose
+          a word and write both halves together. Addresses here use decimal.
+        </p>
+        <form id="pairForm">
+          <label
+            >Word<input
+              id="location"
+              type="number"
+              min="0"
+              max="127"
+              required
+              value="0"
+          /></label>
+          <label>Left<select id="left"></select></label>
+          <label
+            >Address<input
+              id="leftAddress"
+              type="number"
+              min="0"
+              max="4095"
+              required
+          /></label>
+          <label>Right<select id="right"></select></label>
+          <label
+            >Address<input
+              id="rightAddress"
+              type="number"
+              min="0"
+              max="4095"
+              required
+          /></label>
+          <button>Write pair</button>
+        </form>
+      </details>
       <section id="punch" hidden>
         <button id="deck">Load SOAP example</button>
         <details>

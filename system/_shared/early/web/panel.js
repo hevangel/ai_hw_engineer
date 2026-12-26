@@ -50,6 +50,33 @@ function select() {
   $("word").value = memory[$("address").value] || "";
 }
 $("address").oninput = select;
+function readPair() {
+  const value = number(memory[$("location").value] || "0");
+  for (const side of ["left", "right"]) {
+    const half = Number((value >> (side === "left" ? 20n : 0n)) & 0xfffffn);
+    $(side).value = String(half >> 12);
+    $(side + "Address").value = half & 4095;
+  }
+}
+if (c.orders) {
+  $("pairs").hidden = false;
+  $("depositHelp").hidden = true;
+  for (const side of ["left", "right"]) {
+    $(side).required = true;
+    for (const [code, name] of Object.entries(c.orders))
+      $(side).add(new Option(name, code));
+  }
+  $("location").oninput = readPair;
+  $("pairForm").onsubmit = (e) => {
+    e.preventDefault();
+    const half = (side) =>
+      BigInt($(side).value) * 4096n + BigInt($(side + "Address").value);
+    request("PUT", {
+      address: Number($("location").value),
+      word: ((half("left") << 20n) | half("right")).toString(16),
+    });
+  };
+}
 if (c.deck) {
   $("punch").hidden = $("cardLesson").hidden = false;
   $("deck").onclick = () => request("DECK");
@@ -132,6 +159,11 @@ function render(s) {
       "stack",
       s.cards.map((row) => row.join("   ")).join("\n") || "No cards yet",
     );
+  }
+  if (c.orders) {
+    put("ac", BigInt.asIntN(40, number(s.acc)).toString());
+    put("mq", BigInt.asIntN(40, number(s.acc) >> 40n).toString());
+    if (s.memory) readPair();
   }
   draw(s);
   trace(s.history);
@@ -454,7 +486,14 @@ function draw(s) {
       });
       break;
     default:
-      bank("ORDER", s.pc.toString(16), 35, 12);
+      if (c.orders)
+        bank(
+          "MULTIPLIER / QUOTIENT",
+          (number(s.acc) >> 40n).toString(16),
+          35,
+          40,
+        );
+      else bank("ORDER", s.pc.toString(16), 35, 12);
       bank("ACCUMULATOR", s.acc, 122, c.width);
       if (c.id === "ias_machine") {
         label("INSTRUCTION PAIR   /   WORD " + (s.pc >> 1), 320, 210);

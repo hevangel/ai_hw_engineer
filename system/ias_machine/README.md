@@ -26,10 +26,14 @@ Open [the console](http://127.0.0.1:8080/) and choose **Tutorial**. Press **Rese
 
 This is a first functional study in [SystemVerilog](src/system_top.sv) with no microprocessor model. The panel illustrates the operating principle. Its layout and timing are interpretive.
 
-Textbook IAS left then right order format. Load, add, subtract, store, jump and zero as teaching stop. Two’s complement subset without MQ or drum.
+Textbook IAS format with 21 order types and a teaching stop. Signed two’s-complement integer arithmetic, no drum or historical timing.
 
 This is an original teaching input. No period software or manual example has been validated.
 
 Run `system/ias_machine/scripts/run_all.sh` for simulation. Add `--capture` with Python Playwright and Chromium installed to exercise the browser and refresh the screenshot.
 
 [Specification](spec/spec.md) · [Implementation plan](plans/implementation_plan.md) · [Test plan](plans/testplan.md) · [Results](report/final_report.md) · [Common host](../_shared/early/README.md)
+
+## Inspect the two halves
+
+Reset and open Order editor. Keep word 0 and its left order. Change the right order to Divide, address 11. Press Write pair, then Run. Dividing 27 by 15 leaves quotient 1 in MQ and remainder 12 in AC. The next order stores that remainder at 12.
