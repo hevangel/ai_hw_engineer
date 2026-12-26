@@ -58,6 +58,24 @@
           </form>
         </aside>
       </div>
+      <details id="tape" hidden>
+        <summary>Paper tape · frames read <span id="frames"></span></summary>
+        <p>
+          Each letter or digit makes one row of holes. Spaces separate orders
+          for reading. Mount rewinds the reader and clears the store.
+        </p>
+        <textarea
+          rows="5"
+          id="source"
+          aria-label="Tape symbols"
+          spellcheck="false"
+        ></textarea>
+        <button id="mount">Mount</button>
+      </details>
+      <details id="paper" hidden>
+        <summary>Full teleprinter roll</summary>
+        <pre id="roll"></pre>
+      </details>
       <div class="trace">
         <div class="plate"><b>Signal trace</b><span id="length"></span></div>
         <canvas

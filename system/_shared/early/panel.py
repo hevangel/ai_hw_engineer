@@ -48,6 +48,10 @@ class Panel:
             self.history = []
             self.points = []
             self.paper = ""
+        if "tape" in self.config:
+            # Count comes from the reader, independent of the editor contents.
+            state["frames"] = (int(state["acc"], 16) >> 23) & 1023
+            state["length"] = int(state["acc"], 16) >> 33
         for row in state["trace"]:
             self.history.append(row)
             if self.config["fmt"] == "scope":
@@ -55,7 +59,7 @@ class Panel:
                 if sample >> 32:
                     self.points.append([(sample >> 16) & 65535, sample & 65535])
                     self.points = self.points[-2048:]
-            if self.config["fmt"] == "printer" and int(row[1], 16) >> 22:
+            if self.config["fmt"] == "printer" and (int(row[1], 16) >> 22) & 1:
                 code = int(row[1], 16) >> 17 & 31
                 self.paper += (
                     "0123456789"[code]
@@ -76,8 +80,29 @@ class Panel:
         c = self.config
         action = body["action"]
         self.runner.set_running(False)
-        if action == "RESET":
-            return ["RESET"] + [f"PUT {a} {v}" for a, v in c["image"].items()]
+        if action == "RESET" or (action == "MOUNT" and "tape" in c):
+            commands = ["RESET"] + [f"PUT {a} {v}" for a, v in c["image"].items()]
+            if "tape" in c:
+                source = (
+                    body.get("source") if action == "MOUNT" else " ".join(c["tape"])
+                )
+                if not isinstance(source, str):
+                    raise ValueError("Enter the tape symbols")
+                symbols = "".join(source.split()).upper()
+                if not 1 <= len(symbols) <= 1023:
+                    raise ValueError("Tape must contain 1 to 1023 characters")
+                # Punch each symbol independently. The RTL loader handles
+                # address conversion, instruction assembly and termination.
+                for i, char in enumerate(symbols):
+                    if char in "0123456789":
+                        code = int(char)
+                    elif char in c["alphabet"]:
+                        code = c["alphabet"].index(char)
+                    else:
+                        raise ValueError(f"Unknown tape symbol {char}")
+                    commands.append(f"PUT {1024+i} {code:x}")
+                commands.append(f"PUT {1024+len(symbols)} 20")
+            return commands
         if action == "STEP":
             return "RUN 1"
         if action == "PUT":

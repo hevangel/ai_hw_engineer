@@ -284,3 +284,23 @@ footer {
     font-size: 36px;
   }
 }
+#tape {
+  margin-top: 28px;
+}
+#frames {
+  font: 14px monospace;
+  color: var(--red);
+}
+#source,
+#roll {
+  width: 100%;
+  font: 16px/1.6 monospace;
+  padding: 12px;
+  border: 1px solid var(--line);
+  background: #fffaf0;
+  color: var(--ink);
+}
+#roll {
+  max-height: 300px;
+  overflow: auto;
+}

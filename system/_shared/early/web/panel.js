@@ -50,7 +50,23 @@ function select() {
   $("word").value = memory[$("address").value] || "";
 }
 $("address").oninput = select;
+if (c.tape) {
+  $("tape").hidden = $("paper").hidden = false;
+  $("source").value = c.tape.join(" ");
+  $("mount").onclick = () => request("MOUNT", { source: $("source").value });
+}
 function render(s) {
+  if (c.tape) {
+    put("frames", s.frames + " / " + s.length);
+    put("roll", s.paper || "No output yet");
+    if (s.fault)
+      put(
+        "error",
+        "Check the tape and order at line " +
+          s.pc +
+          ". Mount again to restart.",
+      );
+  }
   running = s.running;
   put(
     "status",
@@ -108,6 +124,7 @@ async function request(action, fields = {}) {
     });
     const s = await r.json();
     if (!r.ok) throw Error(s.error);
+    if (c.tape && action === "RESET") $("source").value = c.tape.join(" ");
     render(s);
   } catch (e) {
     put("error", e.message);

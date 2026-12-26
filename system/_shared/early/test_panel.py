@@ -17,7 +17,7 @@ EXPERIMENTS = {
     "harvard_mark_i": ({65: 0x200}, 0x575),
     "eniac": ({1: 3}, 0x25),
     "manchester_baby": ({23: -24, 24: 23}, 12),
-    "edsac": ({82: 20}, 200),
+    "edsac": ({82: "P10S"}, 200),
     "manchester_mark_1": ({12: 41}, 41),
     "ias_machine": ({10: 25}, 40),
     "edvac": ({10: 15}, 15),
@@ -34,7 +34,11 @@ def execute(panel, inputs, expected):
     c = panel.config
     s = panel.runner.act(panel.control({"action": "RESET"}))
     assert s["cycles"] == 0 and s["pc"] == c["start"] and not s["halted"]
-    for loc, value in inputs.items():
+    if c["id"] == "edsac":
+        source = " ".join(inputs.get(i, order) for i, order in enumerate(c["tape"],31))
+        s = panel.runner.act(panel.control({"action": "MOUNT", "source": source}))
+        assert all(word == "0" for word in s["memory"][31:])
+    for loc, value in inputs.items() if c["id"] != "edsac" else ():
         word = format(value % (1 << c["width"]), "x")
         s = panel.runner.act(
             panel.control({"action": "PUT", "address": loc, "word": word})
@@ -42,6 +46,13 @@ def execute(panel, inputs, expected):
         assert s["memory"][loc] == word
     s = panel.runner.act("RUN 1")
     assert s["cycles"] == 1 and s["history"][0][0] == c["start"]
+    if c["id"] == "edsac" and not inputs:
+        # The last G6S falls through to the first loaded order.
+        s = panel.runner.act("RUN 3391")
+        assert s["pc"] == 31 and s["frames"] == s["length"] == 348
+        listing = json.loads((HERE.parents[1] / "edsac/tb/squares.json").read_text())
+        assert len(listing) == 92
+        assert all(s["memory"][int(a)] == v for a, v in listing.items())
     for _ in range(3000):
         s = panel.runner.act("RUN 1024")
         if s["halted"] or s["fault"]:
@@ -61,7 +72,7 @@ def execute(panel, inputs, expected):
             if line.strip()
         ]
         assert rows == [
-            (i, i * i, 2 * i - 1) for i in range(1, inputs.get(82, 200) // 2 + 1)
+            (i, i * i, 2 * i - 1) for i in range(1, (10 if inputs else 100) + 1)
         ]
     if c["id"] == "whirlwind_i":
         increment = inputs.get(5, 256)
@@ -80,6 +91,10 @@ def verify(root, long_test):
     try:
         execute(p, {}, int(p.config["expected"], 16))
         execute(p, *EXPERIMENTS[root.name])
+        if root.name == "edsac":
+            p.runner.act(p.control({"action": "MOUNT", "source": "T"}))
+            s = p.runner.act("RUN 64")
+            assert s["fault"] and s["pc"] == 11 and not s["halted"]
         if root.name == "manchester_baby":
             for n in [3, 7, 16, 25, 37] + ([2**18] if long_test else []):
                 divisor = next(i for i in range(n - 1, 0, -1) if n % i == 0)
@@ -141,6 +156,17 @@ def capture(root, browser):
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         page.click("#reset")
         wait("#count", "0")
+        if c["id"] == "edsac":
+            page.click("#tape summary")
+            page.fill("#source", page.input_value("#source").replace("P100S E95S", "P10S E95S"))
+            page.click("#mount")
+            wait("#frames", "0 / 347")
+            page.click("#run")
+            wait("#status", "Stopped")
+            wait("#answer", "200")
+            wait("#frames", "347 / 347")
+            page.click("#reset")
+            wait("#frames", "0 / 348")
         page.fill("#address", "0")
         page.fill("#word", "1")
         page.click("#edit button")
