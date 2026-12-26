@@ -29,6 +29,10 @@ module host_props (input logic clk);
     logic [7:0]  scc;
     logic [2:0]  v_row;
 
+    (* anyseq *) logic        ev_post_mabort, ev_post_tabort;
+    logic [7:0]  hbc, pbc;
+    logic [3:0]  mlt;
+
     cdc_bridge dut (.*);
 
     always @(posedge clk) rst_n <= 1'b1;

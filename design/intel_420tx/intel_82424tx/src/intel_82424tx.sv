@@ -107,6 +107,15 @@ module intel_82424tx #(
     logic [31:0] ram_wdata, ram_rdata, v_addr;
     logic [7:0]  scc;
 
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [7:0]  hbc, pbc;               // the reserved bits are not used
+    /* verilator lint_on UNUSEDSIGNAL */
+    logic [3:0]  mlt;
+    logic        ev_post_mabort, ev_post_tabort;
+    logic        x_req, x_done, x_accept, x_more, x_mabort, x_tabort;
+    logic [3:0]  x_cmd, x_be;
+    logic [31:0] x_ad, x_wdata;
+
     cdc_bridge #(.CPU_TYPE(CPU_TYPE), .L2_STRAP(L2_STRAP)) u_bridge (
         .dram_req(c_req), .dram_we(c_we), .dram_code(c_code),
         .dram_addr(c_addr), .dram_row(c_row), .dram_be(c_be),
@@ -150,10 +159,19 @@ module intel_82424tx #(
         .mhz33(dram_mode[5]), .ras_n, .cas_n, .we_n, .ma, .md_i, .md_o,
         .md_oe);
 
+    cdc_post u_post (
+        .clk, .rst_n, .post_en(hbc[1]), .burst_en(pbc[1]), .h_req(pci_req),
+        .h_cmd(pci_cmd), .h_ad(pci_ad), .h_be(pci_be), .h_wdata(pci_wdata),
+        .h_done(pci_done), .h_mabort(pci_mabort), .h_tabort(pci_tabort),
+        .m_req(x_req), .m_cmd(x_cmd), .m_ad(x_ad), .m_be(x_be),
+        .m_wdata(x_wdata), .m_more(x_more), .m_accept(x_accept),
+        .m_done(x_done), .m_mabort(x_mabort), .m_tabort(x_tabort),
+        .ev_mabort(ev_post_mabort), .ev_tabort(ev_post_tabort));
+
     cdc_pci u_pci (
-        .clk, .rst_n, .req(pci_req), .cmd(pci_cmd), .addr(pci_ad), .be(pci_be),
-        .wdata(pci_wdata), .done(pci_done), .mabort(pci_mabort),
-        .tabort(pci_tabort), .rdata(pci_rdata), .req_n, .gnt_n, .frame_n_i,
+        .clk, .rst_n, .req(x_req), .cmd(x_cmd), .addr(x_ad), .be(x_be),
+        .wdata(x_wdata), .more(x_more), .accept(x_accept), .mlt,
+        .done(x_done), .mabort(x_mabort), .tabort(x_tabort), .rdata(pci_rdata), .req_n, .gnt_n, .frame_n_i,
         .irdy_n_i, .devsel_n_i, .trdy_n_i, .stop_n_i, .ad_i, .frame_n_o,
         .irdy_n_o, .frame_oe, .irdy_oe, .ad_o(m_ad), .ad_oe(m_ad_oe), .cbe_n_o,
         .cbe_oe, .par_o(m_par), .par_oe(m_par_oe));

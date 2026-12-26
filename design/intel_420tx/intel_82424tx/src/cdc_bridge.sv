@@ -48,6 +48,11 @@ module cdc_bridge #(
     input  wire logic        pci_tabort,
     input  wire logic [31:0] pci_rdata,
     output logic             pci_mem_access_en,
+    output logic [7:0]       hbc,
+    output logic [7:0]       pbc,
+    output logic [3:0]       mlt,
+    input  wire logic        ev_post_mabort,   // posted writes that failed
+    input  wire logic        ev_post_tabort,
     input  wire logic [31:0] pci_dec_addr,
     input  wire logic        pci_dec_we,
     output logic             pci_to_dram,
@@ -75,8 +80,10 @@ module cdc_bridge #(
         .clk, .rst_n, .io_req, .io_we, .io_addr, .io_wdata, .io_claim,
         .io_rdata, .cfg_fwd, .cfg_ad, .cpurst_req, .init_req(core_init),
         .deturbo, .mem_addr, .mem_we, .mem_code, .smiact, .mem_to_dram,
-        .mem_row, .mem_cacheable, .ev_target_abort, .ev_master_abort,
-        .ev_shutdown, .pci_mem_access_en, .dram_mode, .pci_addr(pci_dec_addr), .pci_we(pci_dec_we),
+        .mem_row, .mem_cacheable, .ev_target_abort(ev_target_abort || ev_post_tabort),
+        .ev_master_abort(ev_master_abort || ev_post_mabort),
+        .ev_shutdown, .pci_mem_access_en, .dram_mode, .hbc, .pbc, .mlt,
+        .pci_addr(pci_dec_addr), .pci_we(pci_dec_we),
         .pci_to_dram, .pci_row, .scc, .v_addr, .v_ok, .v_row);
 
     // A shutdown cycle also gives the CPU a soft reset (82434LX 3.2.23).
