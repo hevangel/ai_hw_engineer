@@ -50,7 +50,12 @@ function select() {
   $("word").value = memory[$("address").value] || "";
 }
 $("address").oninput = select;
+if (c.deck) {
+  $("punch").hidden = $("cardLesson").hidden = false;
+  $("deck").onclick = () => request("DECK");
+}
 if (c.tape) {
+  $("depositHelp").hidden = true;
   $("tape").hidden = $("paper").hidden = false;
   $("source").value = c.tape.join(" ");
   $("mount").onclick = () => request("MOUNT", { source: $("source").value });
@@ -80,7 +85,20 @@ function render(s) {
   if (s.memory) {
     memory = s.memory;
     select();
-    let answer = format(memory[c.watch]);
+    const deckLoaded = c.deck && memory[0] === "1000";
+    const watch = deckLoaded ? 28 : c.watch;
+    if (c.deck) {
+      $("watch").firstChild.data = "Line " + watch;
+      put("kind", deckLoaded ? "Adapted SOAP example" : "Practice program");
+      put("task", deckLoaded ? "Punch a table" : c.task);
+      put(
+        "lesson",
+        deckLoaded
+          ? "Each card gives x and 2x² + 3x + 4. Read the two groups of ten columns. After 100 cards the last pair should be 100 and 20,304. Reset returns to drum scheduling."
+          : c.lesson,
+      );
+    }
+    let answer = format(memory[watch]);
     if (c.id === "zuse_z3") {
       const raw = Number(number(memory[c.watch]));
       const exponent = (raw >> 14) & 127;
@@ -108,6 +126,13 @@ function render(s) {
       }),
     );
   }
+  if (c.deck) {
+    put("cards", s.cards.length);
+    put(
+      "stack",
+      s.cards.map((row) => row.join("   ")).join("\n") || "No cards yet",
+    );
+  }
   draw(s);
   trace(s.history);
   if (s.runnerError) throw Error(s.runnerError);
@@ -125,6 +150,8 @@ async function request(action, fields = {}) {
     const s = await r.json();
     if (!r.ok) throw Error(s.error);
     if (c.tape && action === "RESET") $("source").value = c.tape.join(" ");
+    if (c.deck && ["RESET", "DECK"].includes(action))
+      $("address").value = action === "DECK" ? 28 : c.watch;
     render(s);
   } catch (e) {
     put("error", e.message);
@@ -330,6 +357,27 @@ function draw(s) {
       break;
     case "decimal":
     case "drum":
+      if (c.deck && s.cards.length) {
+        const card = s.cards.at(-1);
+        box(38, 26, 564, 243, "#e9d9ac");
+        label(
+          "CARD  " + s.cards.length + "    /    NUMERIC FIELDS  01 – 20",
+          320,
+          54,
+          15,
+          "#664931",
+        );
+        [...card.join("")].forEach((digit, i) => {
+          const x = 67 + i * 25 + (i >= 10 ? 30 : 0);
+          label(digit, x, 85, 20, "#382f22");
+          for (let d = 0; d <= 9; d++) {
+            const y = 108 + d * 15;
+            if (d === Number(digit)) box(x - 5, y - 9, 10, 13, "#18231f");
+            else label(d, x, y, 11, "#8c754c");
+          }
+        });
+        break;
+      }
       if (c.id === "univac_i") reels();
       else if (c.fmt === "drum") {
         label("DRUM   /   50 WORD TIMES", 320, 43);
@@ -346,7 +394,7 @@ function draw(s) {
         label(memory[65] + "      +      " + memory[66], 320, 106, 34);
       }
       label("DECIMAL REGISTER", 320, 178);
-      wheels(s.acc, 229, c.width / 4);
+      wheels(s.acc.slice(-c.width / 4), 229, c.width / 4);
       break;
     case "bline":
       for (const [i, reg] of ["B", "A"].entries()) {

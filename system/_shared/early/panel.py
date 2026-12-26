@@ -47,6 +47,7 @@ class Panel:
         if state["cycles"] == 0:
             self.history = []
             self.points = []
+            self.cards = []
             self.paper = ""
         if "tape" in self.config:
             # Count comes from the reader, independent of the editor contents.
@@ -54,6 +55,9 @@ class Panel:
             state["length"] = int(state["acc"], 16) >> 33
         for row in state["trace"]:
             self.history.append(row)
+            if "deck" in self.config and int(row[1], 16) >> 80:
+                self.cards.append([row[1][1:11], row[1][11:21]])
+                self.cards = self.cards[-200:]
             if self.config["fmt"] == "scope":
                 sample = int(row[1], 16)
                 if sample >> 32:
@@ -69,7 +73,10 @@ class Panel:
         self.history = self.history[-16:]
         self.paper = self.paper[-4096:]
         state.update(
-            points=self.points.copy(), history=self.history.copy(), paper=self.paper
+            cards=self.cards.copy(),
+            points=self.points.copy(),
+            history=self.history.copy(),
+            paper=self.paper,
         )
         if state["halted"] or state["fault"]:
             self.runner.set_running(False)
@@ -103,6 +110,8 @@ class Panel:
                     commands.append(f"PUT {1024+i} {code:x}")
                 commands.append(f"PUT {1024+len(symbols)} 20")
             return commands
+        if action == "DECK" and "deck" in c:
+            return ["RESET"] + [f"PUT {a} {v}" for a, v in c["deck"].items()]
         if action == "STEP":
             return "RUN 1"
         if action == "PUT":

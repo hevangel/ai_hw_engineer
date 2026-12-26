@@ -35,7 +35,7 @@ def execute(panel, inputs, expected):
     s = panel.runner.act(panel.control({"action": "RESET"}))
     assert s["cycles"] == 0 and s["pc"] == c["start"] and not s["halted"]
     if c["id"] == "edsac":
-        source = " ".join(inputs.get(i, order) for i, order in enumerate(c["tape"],31))
+        source = " ".join(inputs.get(i, order) for i, order in enumerate(c["tape"], 31))
         s = panel.runner.act(panel.control({"action": "MOUNT", "source": source}))
         assert all(word == "0" for word in s["memory"][31:])
     for loc, value in inputs.items() if c["id"] != "edsac" else ():
@@ -91,6 +91,19 @@ def verify(root, long_test):
     try:
         execute(p, {}, int(p.config["expected"], 16))
         execute(p, *EXPERIMENTS[root.name])
+        if root.name == "ibm_650":
+            for constant in [4, 5]:
+                p.runner.act(p.control({"action": "DECK"}))
+                p.runner.act(f"PUT 45 {constant}")
+                for _ in range(70):
+                    s = p.runner.act("RUN 1024")
+                    if s["halted"] or s["fault"]:
+                        break
+                assert s["halted"] and s["pc"] == 1014 and not s["fault"]
+                assert s["cards"] == [
+                    [f"{x:010d}", f"{2*x*x+3*x+constant:010d}"] for x in range(1, 101)
+                ]
+                print("IBM 650 SOAP", constant, s["cycles"], len(s["cards"]))
         if root.name == "edsac":
             p.runner.act(p.control({"action": "MOUNT", "source": "T"}))
             s = p.runner.act("RUN 64")
@@ -149,6 +162,15 @@ def capture(root, browser):
         page.screenshot(
             path=root / "assets/web-interface-waveform.jpg", quality=92, full_page=True
         )
+        if c["id"] == "ibm_650":
+            page.click("#deck")
+            wait("#task", "Punch a table")
+            page.click("#run")
+            wait("#status", "Stopped")
+            wait("#cards", "100")
+            wait("#answer", "20304")
+            page.mouse.move(0, 0)
+            page.screenshot(path=root / "assets/soap.jpg", quality=92, full_page=True)
         page.set_viewport_size({"width": 390, "height": 844})
         for tab in ["tutorial", "console"]:
             page.click("#" + tab + "Tab")
@@ -158,7 +180,10 @@ def capture(root, browser):
         wait("#count", "0")
         if c["id"] == "edsac":
             page.click("#tape summary")
-            page.fill("#source", page.input_value("#source").replace("P100S E95S", "P10S E95S"))
+            page.fill(
+                "#source",
+                page.input_value("#source").replace("P100S E95S", "P10S E95S"),
+            )
             page.click("#mount")
             wait("#frames", "0 / 347")
             page.click("#run")

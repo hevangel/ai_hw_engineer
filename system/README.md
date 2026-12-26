@@ -117,7 +117,7 @@ These standalone RTL studies use no processor chips. Each folder includes an ope
 | [Harvard Mark I / IBM ASCC](harvard_mark_i/) | 1944 | Teaching example | [harvard_mark_i/](harvard_mark_i/) |
 | [ENIAC](eniac/) | 1945 | Teaching example | [eniac/](eniac/) |
 | [Manchester Baby / SSEM](manchester_baby/) | 1948 | Revised factor program | [manchester_baby/](manchester_baby/) |
-| [EDSAC](edsac/) | 1949 | Squares listing | [edsac/](edsac/) |
+| [EDSAC](edsac/) | 1949 | Initial Orders 1 and Squares tape | [edsac/](edsac/) |
 | [Manchester Mark 1](manchester_mark_1/) | 1949 | Teaching example | [manchester_mark_1/](manchester_mark_1/) |
 | [IAS machine](ias_machine/) | 1951 | Teaching example | [ias_machine/](ias_machine/) |
 | [EDVAC](edvac/) | 1951 | Teaching example | [edvac/](edvac/) |
@@ -125,5 +125,5 @@ These standalone RTL studies use no processor chips. Each folder includes an ope
 | [UNIVAC I](univac_i/) | 1951 | Teaching example | [univac_i/](univac_i/) |
 | [LEO I](leo_i/) | 1951 | Teaching example | [leo_i/](leo_i/) |
 | [IBM 701](ibm_701/) | 1952 | Teaching example | [ibm_701/](ibm_701/) |
-| [IBM 650](ibm_650/) | 1953 | Teaching example | [ibm_650/](ibm_650/) |
+| [IBM 650](ibm_650/) | 1953 | Drum scheduling and adapted SOAP table | [ibm_650/](ibm_650/) |
 | [IBM 704](ibm_704/) | 1954 | Teaching example | [ibm_704/](ibm_704/) |

@@ -304,3 +304,15 @@ footer {
   max-height: 300px;
   overflow: auto;
 }
+
+#punch {
+  margin-top: 24px;
+}
+#deck {
+  margin-bottom: 12px;
+}
+#stack {
+  max-height: 270px;
+  overflow: auto;
+  font-size: 16px;
+}

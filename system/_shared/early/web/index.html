@@ -58,6 +58,13 @@
           </form>
         </aside>
       </div>
+      <section id="punch" hidden>
+        <button id="deck">Load SOAP example</button>
+        <details>
+          <summary>Punched cards · <span id="cards"></span></summary>
+          <pre id="stack"></pre>
+        </details>
+      </section>
       <details id="tape" hidden>
         <summary>Paper tape · frames read <span id="frames"></span></summary>
         <p>
@@ -114,12 +121,28 @@
         </li>
       </ol>
       <h2>Try another input</h2>
-      <p>
+      <p id="depositHelp">
         Reset first. Select a location under Inspect memory or type its number
         in Location. The word field uses hexadecimal, where A through F stand
         for 10 through 15. Press Deposit to replace the word, then run again.
       </p>
       <p id="experiment"></p>
+      <section id="cardLesson" hidden>
+        <h2>Build a table on cards</h2>
+        <p>
+          Choose Load SOAP example and press Run. The adapted example uses the
+          upper accumulator for x. Multiplying by 2 and adding 3 gives 2x + 3.
+          Another multiplication by x and an addition of 4 give the polynomial.
+          Each card records x in its first ten columns and the result in the
+          next ten.
+        </p>
+        <p>
+          Expand Punched cards to compare the first two rows, 1 and 9, then 2
+          and 18. Load the example again and deposit 5 at line 45 before
+          running. This raises the constant by one. Reset returns to the drum
+          lesson.
+        </p>
+      </section>
       <h2>What this model covers</h2>
       <p id="scope"></p>
       <a id="reference">Historical reference ↗</a> &nbsp;

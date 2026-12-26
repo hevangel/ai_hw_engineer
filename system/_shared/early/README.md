@@ -1,6 +1,6 @@
 # Operating the early computer studies
 
-Start with [Manchester Baby](../../manchester_baby/), [EDSAC](../../edsac/) or [Whirlwind](../../whirlwind_i/). Each uses a historical listing or a documented adaptation. The other panels use original teaching exercises. The [system index](../../README.md#early-computers-under-development) links all fifteen.
+Start with [Manchester Baby](../../manchester_baby/), [EDSAC](../../edsac/), [Whirlwind](../../whirlwind_i/) or [IBM 650](../../ibm_650/). Each uses a historical listing or a documented adaptation. The other panels use original teaching exercises. The [system index](../../README.md#early-computers-under-development) links all fifteen.
 
 ## Run locally
 
