@@ -1,5 +1,5 @@
 """Reference model of whole instructions: operands, operand stack, data operators, branches,
-context-level faults and tracing.
+context-level faults and tracing. The object operators are in gdp_objects.py.
 
 Written from 171860-004 pp.6-3, 7-22 to 7-27, 8-22, 8-23, 10-15 to 10-67, 12-1 to 12-9, 12-35 to
 12-37 without the RTL. It joins the address model (gdp_address.py), the data operator model
@@ -18,24 +18,31 @@ import gdp_address as adr                              # noqa: E402
 import gdp_encoder as enc                              # noqa: E402
 import gdp_float                                       # noqa: E402
 import gdp_model as model                              # noqa: E402
+import gdp_objects                                     # noqa: E402
 
 IP_OVERFLOW, DISPLACEMENT = 0x0020, 0x0400             # [pp.12-9, 12-30]
 FETCH_FAULT = 0x0400                                   # [p.12-11]; also undefined opcodes (A8)
 DOMAIN_INDEX = 0x0202                                  # Domain Access Index Overflow, B2, B41
 DATA_FAULT = {model.DOMAIN: 0, model.OVERFLOW: 1, model.UNDERFLOW: 2, model.INEXACT: 3}
-READS_LAST = {"BR_T", "BR_F", "BR_INDIRECT", "BR_ISEG", "BR_ISEG_WO_TRACE"}    # the last operand is a source
+OBJECT = {"COPY_AD", "NULL_AD", "AMPLIFY_RIGHTS", "RESTRICT_RIGHTS", "RETRIEVE_TYPE_DEF", "INSPECT_AD", "INSPECT_OBJ",
+          "EQL_ACCESS", "MOV_TO_EDV", "MOV_FM_EDV", "ENTER_ENV_1", "ENTER_ENV_2", "ENTER_ENV_3", "COPY_PRCS_GLOBALS",
+          "SET_CTXT_MODE", "ADJ_SP", "CALL", "CALL_THRU_DOMAIN", "RET", "RET_FAULT"}                  # of stage 7
+WRITES = {"INSPECT_AD", "MOV_FM_EDV", "EQL_ACCESS", "ADJ_SP"}             # those with a result
+BRANCHES = {"BR_T", "BR_F", "BR_INDIRECT", "BR_ISEG", "BR_ISEG_WO_TRACE"}
+READS_LAST = BRANCHES | OBJECT - WRITES                # the last operand is a source
 MODIFIES = {"INS_SO", "INS_O"}                         # the destination is also a source
-FLOW = READS_LAST | {"BR"}                             # can replace the IP and do not use the next one
+FLOW = BRANCHES | {"BR", "RET", "RET_FAULT"}                             # can replace the IP and do not use the next one
 SEGMENT_BRANCH = {"BR_ISEG", "BR_ISEG_WO_TRACE", "BR_ISEG_LINK"}
-CONTROL = FLOW | SEGMENT_BRANCH | {"BREAKPOINT"}
+CONTROL = FLOW - OBJECT | SEGMENT_BRANCH | {"BREAKPOINT"}
+EVENT = {"RET": 2, "RET_FAULT": 3}                     # trace event codes [p.12-37], B51
 HANDLER, TRACE = 0, 4                                  # domain access indices [pp.12-1, 12-35]
 ENTRY = 64                                             # first instruction of an instruction object
 CONTEXT_FAULTED, VECTOR, ENABLE = 1 << 2, 1 << 3, 1 << 6         # process status [pp.9-40, 9-41]
 
 
 def built(row):
-    """Operators of stages 4 to 6: every data operator, all branches and BREAKPOINT."""
-    return row["mnemonic"] in CONTROL or row["group"] != "OBJECT"
+    """Operators of stages 4 to 7."""
+    return row["mnemonic"] in CONTROL | OBJECT or row["group"] != "OBJECT"
 
 
 def operator_ids():
@@ -57,7 +64,7 @@ def operator_ids():
 OPERATOR_ID = operator_ids()
 
 
-class Core:
+class Core(gdp_objects.Objects):
     def __init__(self, unit, ip, sp, status=0, process_status=0, dai=2 << 2):
         """status, process_status: with rounding, precision, inexact control and trace mode.
         unit.s[4] is the process object, unit.s[5] the processor object."""
@@ -65,8 +72,10 @@ class Core:
         self.unit, self.ip, self.sp, self.tos = unit, ip, sp, None
         self.post_sp, self.lowest, self.events = sp, sp, set()
         self.moved = self.quiet = False                # a new instruction object; no trace event now
+        self.hushed = False                            # quiet, for the instruction that executes
         self.a = self.b = self.r = 0                   # operands 1 and 2, result: for the fault data area
         self.fault = None                              # of the last step
+        self.bottom = 16                               # first stack element, as far as a CALL has named it
 
     @property
     def fpu(self):
@@ -84,22 +93,24 @@ class Core:
         A fault that has no handler here stops the processor: it is raised."""
         self.events, self.fault = set(), None
         traced = self.trace_next
+        self.hushed = self.quiet
         self.moved = self.quiet = False
         self.a = self.b = self.r = 0
-        before = self.ip, self.sp, self.tos
+        self.before = self.ip, self.sp, self.tos       # a RETURN puts the caller's here
         self.lowest, self.memory, self.following = self.sp, 0, self.ip
         try:
             if traced:
-                self.events.add("trace event 1")
-                self.trace(self.dai, self.ip, 1)
+                code = EVENT.get(ins["name"], 1) if "fault" not in ins else 1
+                self.events.add(f"trace event {code}")
+                self.trace(self.dai, self.ip, code)
             else:
                 self.run(ins)
         except adr.Fault as f:
             self.fault = f
             if f.code == DATA_FAULT[model.DOMAIN]:     # comes before the operation: the stack is as before [p.8-23]
-                self.sp, self.tos = before[1:]
+                self.sp, self.tos = self.before[1:]
             self.post_sp = self.sp
-            self.enter_fault(f, 0 if traced or "fault" in ins else OPERATOR_ID[ins["name"]], before)
+            self.enter_fault(f, 0 if traced or "fault" in ins else OPERATOR_ID[ins["name"]], self.before)
         return "trace" if traced else "fault" if self.fault else "done"
 
     # ----------------------------------------------------- instruction objects
@@ -244,7 +255,7 @@ class Core:
                     formed[p] = adr.effective(unit, ins["refs"][p - 1], size, lambda: self.pop(2))
                 self.where[n] = formed[p]              # formed once, checked for each operand (A9)
                 unit.form(n, *formed[p], size, writing, name in MODIFIES or not writing)
-            elif writing and name not in MODIFIES:
+            elif writing and name not in MODIFIES and name != "ADJ_SP":         # that changes the stack first
                 self.room(size)
             if n != last:
                 values[n] = fetch(n)
@@ -254,12 +265,20 @@ class Core:
         if name == "BREAKPOINT":
             self.events.add("trace event 5")
             return self.trace(self.dai, following, 5)
-        if name in FLOW:
+        if name in FLOW and name not in OBJECT:
             return self.branch(name, ins, following, fetch)
         operands = [values[n] for n in range(1, last)]
+        if name in READS_LAST and last:
+            operands.append(fetch(last))
         if name in MODIFIES:
             operands.append(fetch(last))
-        if name[:3] == "SAV":
+        if name in OBJECT:
+            result = getattr(self, "op_" + name.lower())(*operands)
+            if name not in WRITES:
+                if name not in ("CALL", "CALL_THRU_DOMAIN", "RET", "RET_FAULT"):
+                    self.ip = following
+                return None
+        elif name[:3] == "SAV":
             result = self.pop(sizes[0], keep=True)
         else:
             try:

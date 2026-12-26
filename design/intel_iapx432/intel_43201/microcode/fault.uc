@@ -70,10 +70,17 @@ handler: CALL status
         END
 
 ; Before an instruction, at the request of the 43202: full mode, or flow mode in a new object.
+; Event 1; before a RETURN 2 and before a RETURN AND FAULT 3 (43202 ledger B51).
+        .routine TRACE_RET 12-37
+        LIT   W7 2
+        JMP   before_it
+        .routine TRACE_RET_FAULT 12-37
+        LIT   W7 3
+        JMP   before_it
         .routine TRACE 12-35
-        RDS   W11 DAI
-        RDS   W12 IP
         LIT   W7 1
+before_it: RDS W11 DAI
+        RDS   W12 IP
 ; Event W7: W11 and W12 say where to resume.
 event:  RDS   W9 PRCS_STATUS
         CALL  trace_object

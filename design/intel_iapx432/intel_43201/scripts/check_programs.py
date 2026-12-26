@@ -44,33 +44,47 @@ class AdaPX:
 
 
 AREA = img.FAULT_AREA
+MOVES = {"CALL", "CALL_THRU_DOMAIN", "RET"}
+ENTERS = MOVES | {"RET_FAULT", "ENTER_ENV_1", "ENTER_ENV_2", "ENTER_ENV_3"}   # load the environments again
 
 
-def comparable(ram):
+CONTEXTS = [(img.CONTEXT, 0x410)] + [(img.SYSTEM_OBJECT[f"CONTEXT{k}"][1], img.CONTEXT_ROOM[0])
+                                     for k in range(1, img.CONTEXTS + 1)]
+DESCRIPTORS = [img.DIRECTORY + 16 * d for d in range(16)] + [img.OBJECTS + 16 * k for k in range(16)] + [img.PROCESSORS + 16] + \
+    [0x4000 + 16 * t for t in range(len(space.TABLES) * space.ENTRIES)] + [img.SYSTEM + 16 * k for k in range(1, 32)]
+
+
+def comparable(ram, current):
+    """Memory without what is not defined: Accessed and Altered, and what lies above the stack of each
+    context. After a RETURN the whole data part of the context is unused."""
     r = bytearray(ram)
-    for at in [img.DIRECTORY + 16 * d for d in range(16)] + [img.OBJECTS + 16 * k for k in range(16)] + [img.PROCESSORS + 16] + \
-              [0x4000 + 16 * t for t in range(len(space.TABLES) * space.ENTRIES)]:
-        r[at] &= 0x3F                                  # Accessed and Altered
-    sp = int.from_bytes(r[img.CONTEXT + 2:img.CONTEXT + 4], "little")
-    r[img.CONTEXT + sp:img.CONTEXT + 0x410] = bytes(max(0x410 - sp, 0))  # above the stack
+    for at in DESCRIPTORS:
+        r[at] &= 0x3F
+    for base, room in CONTEXTS:
+        sp = int.from_bytes(r[base + 2:base + 4], "little") if base <= current else 0
+        r[base + sp:base + room] = bytes(max(room - sp, 0))
     return bytes(r)
 
 
 def flushed(c):
     """Our memory with what the context cache holds."""
-    r = bytearray(c.unit.memory.ram)
+    r, base = bytearray(c.unit.memory.ram), c.unit.s[0].data
     for k, v in ((2, c.sp), (4, c.dai), (6, c.ip)):
-        r[img.CONTEXT + k:img.CONTEXT + k + 2] = v.to_bytes(2, "little")
+        r[base + k:base + k + 2] = v.to_bytes(2, "little")
     if c.tos is not None:
-        r[img.CONTEXT + c.sp - 2:img.CONTEXT + c.sp] = c.tos.to_bytes(2, "little")
+        r[base + c.sp - 2:base + c.sp] = c.tos.to_bytes(2, "little")
     return r
 
 
 def different_rule(ins, c):
     """Cases in which AdaPX follows another rule on purpose or by its construction."""
-    if any(a[5] == 3 and (img.CONTEXT <= a[3] < img.CONTEXT + 8 or img.CONTEXT + 14 <= a[3] < img.CONTEXT + 0x410)
-           for a in c.unit.log):
+    if ins.get("name") not in ("CALL", "CALL_THRU_DOMAIN", "RET", "RET_FAULT") and \
+            any(a[5] == 3 and (b <= a[3] < b + 8 or b + 14 <= a[3] < b + n) for a in c.unit.log for b, n in CONTEXTS):
         return "context data part as an operand"       # not defined while it runs [p.6-3]
+    if ins.get("name") in core.OBJECT and ins["name"] not in ENTERS:
+        fence = c.unit.s[0].access                     # AdaPX has no registers for the environments: B50
+        if any(a[1] and fence - 32 <= a[3] < fence - 16 for a in c.unit.log):
+            return "descriptor of an environment changed without entering it"
     if "row" not in ins:
         return None
     if not ins["fmt"]:
@@ -104,9 +118,13 @@ def compare_area(c, ins, ours, theirs, kinds):
     data = code < 4
     if code in (core.DOMAIN_INDEX, 0x0400, 0x7880, 0x3880) or code & 0x8040 == 0x8040:
         mine[10:] = other[10:]                         # selector and displacement not defined [pp.12-12 to 12-15]
+    elif ins["name"] in ("CALL", "CALL_THRU_DOMAIN") and code < 0x0400:
+        mine[10:] = other[10:]                         # AdaPX: the place of operand 2
     elif not data:
+        if ins["name"] in core.OBJECT and code & 0x3800 in (0x2000, 0x3000):
+            mine[11] = other[11]                       # the selector names the place [p.12-14]
         kinds["place of the fault compared"] += 1
-    if code in (0x7880, 0x0020) and other[3] == mine[4] != mine[3]:
+    if (code in (0x7880, 0x0020) or ins["name"] == "ADJ_SP") and other[3] == mine[4] != mine[3]:
         kinds["7880, 0020: AdaPX leaves out the pops"] += 1              # B35
         return None
     if data and mine[5] != other[5] and mine[5] == other[5] | 2 and code == 1 and ins["name"] in ("CVT_TR_O", "CVT_TR_I") \
@@ -137,18 +155,23 @@ def run_program(p, lib, kinds, names, errors, limit):
         if ins is None or visits[place, c.sp] > 4:
             break
         c.unit.log, fault, before = [], None, (c.ip, c.sp)
-        code = None
+        code, bottom = None, c.bottom
         try:
             c.step(ins)
             events = set(c.events)
-            if ins["name"] in core.SEGMENT_BRANCH and not traced and not c.fault and c.trace_next \
+            if ins["name"] in core.SEGMENT_BRANCH | MOVES and not traced and not c.fault and c.trace_next \
                     and c.process_status >> 4 & 3 == 2:
+                following = p.instructions.get((c.unit.s[6].data, c.ip))
+                if following is None:
+                    break
                 traced = True                          # AdaPX: part of the same step
-                c.step(None)
+                c.step(following)
                 events |= c.events
+                if following["name"] in core.EVENT:
+                    kinds["trace event 1 before a RETURN in AdaPX"] += 1             # B51
+                    break
         except adr.Fault as f:
             fault, events = f, c.events
-        kinds.update(events)
         code = c.fault.code if c.fault else None
         ram = c.unit.memory.ram
         if any(ram[b:b + len(x)] != x for b, x in first.items()):
@@ -157,13 +180,14 @@ def run_program(p, lib, kinds, names, errors, limit):
         if why:
             kinds[why] += 1
             break
-        low, zero = c.lowest < img.STACK, bytes(other.ram[AREA:AREA + 48])
+        low, zero = c.lowest < bottom, bytes(other.ram[AREA:AREA + 48])
         other.ram[AREA + 18:AREA + 20] = b"\xEE\xEE"
         status, ip = other.step()
         entered = other.get(AREA + 18, 2) != 0xEEEE
         if not entered:
             other.ram[AREA:AREA + 48] = zero
         done += 1
+        kinds.update(events)
         names[ins["name"]] += 1
         where = f"{ins['name']} {ins.get('fmt')} {ins.get('refs')} at {place[0]:x} {before[0]:x}, stack pointer {before[1]}"
         theirs = other.get(AREA + 18, 2) if entered else None
@@ -189,7 +213,7 @@ def run_program(p, lib, kinds, names, errors, limit):
             break
         if code != theirs:
             if code is None or code != 0x0020 or theirs not in (0x3880, 0x7880):
-                if (code, theirs) not in mc_known:
+                if (code, theirs) not in mc_known and (ins["name"], theirs) != ("AMPLIFY_RIGHTS", 0x57):
                     errors.append(f"{where}: fault {c.fault}, AdaPX {theirs if theirs is None else hex(theirs)}")
             else:
                 kinds["0020 and a stack fault: the other one first"] += 1
@@ -198,12 +222,30 @@ def run_program(p, lib, kinds, names, errors, limit):
             kinds["stop"] += 1
             break
         if status:
+            if ins["name"] == "AMPLIFY_RIGHTS" and (c.unit.s[8].access_length < 4 or c.unit.s[8].refined):
+                kinds["type control refined or without an access part: not for AdaPX"] += 1  # B49
+                break
+            if ins["name"] == "ADJ_SP" and (c.sp % 2 or c.sp < bottom):
+                kinds["ADJ_SP to an odd place or below the first element: not for AdaPX"] += 1             # B52
+                break
+            if ins["name"] == "RET" and events & {"storage given back", "descriptors given back"}:
+                kinds["local objects not allocated in order: not for AdaPX"] += 1                          # B53
+                break
             errors.append(f"{where}: AdaPX {status}")
             break
         if ip != c.ip:
             errors.append(f"{where}: ip {c.ip:x}, AdaPX {ip:x}")
             break
         ours = flushed(c)
+        if ins["name"] == "ADJ_SP" and not traced and code is None:      # elements that become part of the stack
+            base = c.unit.s[0].data                    # hold what was there [p.10-86]
+            top = c.sp - 2 * (ins["fmt"] in ("01", "111"))
+            low = min(before[1], top) - 4
+            other.ram[base + low:base + top] = ours[base + low:base + top]
+        if ins["name"] == "INSPECT_OBJ" and not traced and code is None:
+            at = next(a[3] for a in reversed(c.unit.log) if a[1] and a[4] == 8 and a[5] == 3) - 8
+            if (ours[at] ^ other.ram[at]) & 0x3F == 0:                   # the image has Accessed and Altered too
+                other.ram[at] = ours[at]
         if code is not None:
             wrong = compare_area(c, ins, ours, other.ram, kinds)
             if wrong is None:
@@ -214,10 +256,15 @@ def run_program(p, lib, kinds, names, errors, limit):
             kinds["fault data area compared"] += 1
             # Equal areas from here on, for handlers that read it
             other.ram[AREA:AREA + 48] = ram[AREA:AREA + 48]
-        a, b = comparable(ours), comparable(other.ram)
+        current = c.unit.s[0].data
+        a, b = comparable(ours, current), comparable(other.ram, current)
         if a != b:
-            errors.append(f"{where}: memory {[hex(k) for k in range(len(a)) if a[k] != b[k]][:6]}")
+            errors.append(f"{where}: {events} memory {[hex(k) for k in range(len(a)) if a[k] != b[k]][:6]}")
             break
+        if ins["name"] in core.OBJECT and not traced:
+            names[ins["name"] + " agrees"] += 1
+            for e in events & {"storage given back", "descriptors given back", "call through a refinement", "return"}:
+                kinds[e + ", agrees"] += 1
     lib.adapx_destroy(other.state)
     return done
 
@@ -252,6 +299,8 @@ def main():
     errors = [e for r in results for e in r[3]]
     print("  seen:", ", ".join(f"{k} {v}" for k, v in sorted(kinds.items())))
     missing = [r["mnemonic"] for r in programs.ROWS if not names[r["mnemonic"]]]
+    missing += [n for n in sorted(core.OBJECT) if not names[n + " agrees"]]
+    print("  operators on objects, completed on both:", ", ".join(f"{n} {names.pop(n + ' agrees', 0)}" for n in sorted(core.OBJECT)))
     print(f"  operators: {len(names)}, least often {min(names.values())}, never {missing}")
     for e in errors[:15]:
         print("ERROR", e)

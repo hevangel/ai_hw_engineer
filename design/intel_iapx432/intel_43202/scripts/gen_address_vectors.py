@@ -16,7 +16,7 @@ import gdp_address as adr
 import gdp_space as space
 
 OPS = {n: i for i, n in enumerate(["form", "get", "put", "select", "resolve", "load", "store", "copied", "flush",
-                                   "clear", "base", "level", "slot level"])}
+                                   "clear", "base", "level", "slot level", "entry", "move"])}
 SIZES, BUS_LENGTH = [1, 2, 4, 8, 10], {1: 0, 2: 1, 4: 2, 6: 3, 8: 4, 10: 5}
 PARTS = ["DP", "AP", "SLOT", "ICT"]
 A, W = adr.ENVIRONMENT, 0x4000
@@ -26,7 +26,8 @@ CODES = {adr.AD_INVALID, adr.OD_INVALID, adr.ODD_BASE, adr.ODD_OFFSET, adr.BUS_E
          0xB080, 0xF080, 0xB0A0, 0xB0C0, 0xF0E0, 0x008C, 0x408C, 0x0087, 0x0085, 0x0088, 0x3087, 0x3085, 0x3088,
          adr.STACK | 0x80, W | adr.STACK | 0x80}
 EVENTS = {"table hit", "table miss", "object hit", "object miss", "table marked", "accessed set", "altered set",
-          "refinement", "stale object", "stale table", "read-modify-write", "nothing formed", "base object", "use as code", "use as stack"}
+          "refinement", "stale object", "stale table", "read-modify-write", "nothing formed", "base object", "use as code", "use as stack",
+          "level of a base object", "length of a refinement", "descriptor as an object", "register copied", "no object copied"}
 
 
 class Memory:
@@ -58,7 +59,7 @@ class Generator:
         good = space.pack("storage_descriptor", entry_type=3, od_valid=1, dp_valid=1, allocated=1, dp_length=0xFFFF,
                           base_address=low, system_type=1)
         for d, bad in ((9, good ^ 1), (10, good ^ rng.choice([4, 8, 16])), (11, good ^ 1 << rng.randrange(64, 69)),
-                       (12, good ^ 2 << 69), (13, good & ~(0xFFFFFF << 8) | (1 << 24) - 40 << 8)):
+                       (12, good ^ 2 << 69), (13, good & ~(0xFFFFFF << 8) | (1 << 24) - rng.choice([40, 44]) << 8)):
             self.memory.put(self.directory + 16 * d, bad, 16)
         old = getattr(self, "unit", None)
         self.unit = u = adr.Unit(self.memory, Memory(), *self.entries)
@@ -128,7 +129,15 @@ class Generator:
             elif op == "level":
                 if u.s[reg] is None:
                     raise adr.Fault(adr.AD_INVALID, *where)
-                result = u.s[reg].level
+                result = [u.s[reg].level, u.s[reg].base_level, u.s[reg].data_length][part]
+                if part and u.s[reg].refined and result != u.s[reg].level:
+                    u.events.add("level of a base object" if part == 1 else "length of a refinement")
+            elif op == "entry":
+                u.entry(reg, ad)
+                u.events.add("descriptor as an object")
+            elif op == "move":
+                u.move(reg, disp)
+                u.events.add("register copied" if u.s[reg] else "no object copied")
             elif op == "slot level":
                 result = u.slot[2]
         except adr.Fault as f:
@@ -245,7 +254,16 @@ class Generator:
             word = self.space.word.get((ad >> 20, ad >> 4 & 0xFFF), 0)
             self.emit("resolve", reg=reg, ad=ad, test=int(rng.randrange(3) == 0), base=int(rng.randrange(4) == 0),
                       ict=ict, kind=word >> 64 & 31 if rng.randrange(5) else rng.randrange(32), disp=rng.getrandbits(16))
-            self.emit("level", reg=reg)
+            for part in range(3):
+                self.emit("level", reg=reg, part=part)
+            if rng.randrange(3) == 0:                  # the copy keeps its own marks
+                self.emit("move", reg=rng.randrange(8, 16), disp=rng.randrange(16))
+            if rng.randrange(3) == 0:                  # the descriptor itself
+                reg = rng.randrange(8, 16)
+                if self.emit("entry", reg=reg, ad=ad, selector=0):  # as the execution unit does
+                    self.emit("load", reg=reg, size=8, disp=rng.choice([0, 8]))
+                    self.emit(rng.choice(["load", "store"]), reg=reg, size=4, disp=rng.choice([4, 12, 13]),
+                              data=self.unit.memory.get(self.unit.s[reg].data + 4, 4))
         elif k < 90:                                   # through a register
             reg = rng.choice([r for r in range(16) if u.s[r] and r != 7] or [8]) if rng.randrange(20) else rng.randrange(16)
             o = u.s[reg]

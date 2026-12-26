@@ -28,6 +28,9 @@ MOVES = {1: "MOV_C", 2: "MOV_SO", 4: "MOV_O", 8: "MOV_R", 10: "MOV_TR"}
 
 class Case:
     """An image, its random objects and the parts of an instruction."""
+    selector = img.DATA_SELECTOR                       # of the object DATA, as the program sees it now
+    aims = None                                        # (selector, data length) of other objects that it sees
+
     def __init__(self, rng, faulty):
         self.rng, self.image = rng, img.Image(size=SIZE)
         i = self.image
@@ -57,7 +60,7 @@ class Case:
         """Put a value into the object DATA; returns its place."""
         self.used += 2
         self.image.put(POOL + self.used, value & 0xFFFF, 2)
-        return img.DATA_SELECTOR, POOL + self.used - img.DATA
+        return self.selector, POOL + self.used - img.DATA
 
     def indirect(self, value, later, target):
         """An indirect part with this value. later: stack elements in the order of the pops."""
@@ -88,6 +91,9 @@ class Case:
             if key in self.space.valid:
                 room = self.space.kind[key][1][0]
                 target = (self.space.data(key), room) if room > 1 else None
+        if self.aims and rng.randrange(8):
+            selector, room = rng.choice(self.aims)
+            target = None
         displacement = rng.randrange(max(room - size + 1, 1))
         if rng.randrange(4) == 0:
             displacement = rng.choice([room, max(room - size + 1, 0), rng.randrange(256), rng.getrandbits(16)])

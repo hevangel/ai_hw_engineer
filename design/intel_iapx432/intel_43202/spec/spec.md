@@ -1,7 +1,8 @@
 # Specification: Intel iAPX 43202 (GDP execution unit)
 
 **Status: specification in progress. RTL exists for the processor bus (section
-6.4), object addressing (3.3) and all data operators (6.5).** This part records
+6.4), object addressing (3.3), all data operators and 20 object operators
+(6.5).** This part records
 the Release 3.2 object-addressing data structures and fault codes that the
 GDP execution unit implements. The instruction encoding shared with the 43201
 is in the [43201 specification](../../intel_43201/spec/spec.md). The
@@ -437,7 +438,7 @@ ordering rules for moving between open and closed objects [p.12-36] are:
   object, whether or not the transferring instruction was in an open
   object.
 - **Flow mode, RETURN:** an event comes before a RETURN executed in an open
-  object. If the RETURN lands in an open object, another event comes
+  object (code and full mode: B51). If the RETURN lands in an open object, another event comes
   before the instruction following the CALL.
 
 The Trace Control Data Area is context DP 8 to 13 (`gdp_r32_fault_areas.tsv`).
@@ -700,8 +701,17 @@ have the ICS pin, but only the 43202 drives ACD and PRQ [171873-001 pp.19 to
 | `intel_43202_fpu` | Section 6.2: every operator that computes with short reals, reals or temporary reals. One quotient or multiplier digit a clock, at most 75 clocks for an operator |
 | `intel_43202_alu` | Section 6 for characters, ordinals and integers. Multiplication and division take one clock per bit, the rest one clock |
 
-The context and process status are loaded from outside until SET CONTEXT MODE,
-SET PROCESS MODE and process binding exist.
+The process status is loaded from outside until SET PROCESS MODE and process
+binding exist.
+
+**Object operators** are microprograms of the 43201
+([`object.uc`](../../intel_43201/microcode/object.uc),
+[`context.uc`](../../intel_43201/microcode/context.uc)). All 20 of stage 7
+work: access descriptors, rights, inspection, environments, CALL and RETURN.
+Every check of an operator comes before its first store. CALL and RETURN
+prepare the objects of the other context in free registers and make them
+current after the last store, so a fault always finds the old context
+complete. A context starts with an empty top-of-stack register.
 
 **Faults and trace events.** Both are microprograms of the 43201
 ([`fault.uc`](../../intel_43201/microcode/fault.uc)). For them the 43202
@@ -844,8 +854,10 @@ the manual while its top element is in the register; the tests leave it out.
   Faults (Object Table)>` as an entry-kind test, 0 00100 (header entry)
   [p.12-33]. Every other named qualification is an object-type test, and
   that test would be 1 00001. Header-entry checking of an object table is
-  plausible, because entry 0 of every table is a header [p.9-13]. Both
-  readings are recorded. **Open.**
+  plausible, because entry 0 of every table is a header [p.9-13]. The
+  header reading is adopted: the operator needs the header, and the printed
+  code is the entry-kind code. The new Free Index goes to bits 31:20 of the
+  header, as p.9-13 draws it. AdaPX does the same. **Open.**
 - **B18 — Undefined groups.** Idle and Process Selection reference
   `<Delay Port Service Faults>`, and Process Binding references `<Process
   Qualification Faults>` [p.12-30]. Neither group is defined in chapter 12.
@@ -1005,6 +1017,54 @@ the manual while its top element is in the register; the tests leave it out.
   lower 16 bits. The Faulted Context AD is stored without setting the
   Copied bit of the context, because the process holds that AD already.
   Bytes 24 to 27 are not written. **Open.**
+- **B46 — Checks and stores of CALL and RETURN.** The algorithm of CALL
+  raises the allocation level before it reads the next context, which can
+  still fault [p.10-84]. ASSUMPTION: every check comes before the first
+  store, in CALL and in RETURN. A fault then leaves both contexts and the
+  process unchanged, apart from Accessed, Altered and Copied bits. A bus
+  error in the middle of the stores is a processor-level fault and stops
+  the processor (B40). **Open.**
+- **B47 — CALL through a refinement of a domain.** ASSUMPTION: the
+  instruction object index of the instruction counts from the start of the
+  refinement and must lie inside it, so a caller reaches only the entries it
+  was given. The new context gets an AD for the base domain, and its DAI
+  counts from there [p.10-84]. That AD keeps the caller's rights, plus Write.
+  The callee therefore reads its own domain as environment 1 only if the
+  caller's AD had Read rights. **Open.**
+- **B48 — The next context.** The manual says that contexts are allocated
+  before a process runs. ASSUMPTION: type and level of the next context are
+  right already; CALL stores its lengths in the object descriptor and
+  clears it, but does not check its level. **Open.**
+- **B49 — Dynamic types in AMPLIFY RIGHTS.** ASSUMPTION: the type definition
+  objects are the same if directory index, segment index and valid bit are
+  the same; rights do not count. The access part of the type control object
+  is read only for a user dynamic type. **Open.**
+- **B50 — Environments after RETURN.** The process object has levels of the
+  entered environments, not their ADs. ASSUMPTION: RETURN loads environments
+  1 to 3 again from ADs 5 to 7 of the caller and stores their levels; an
+  invalid AD gives FFFF. If a program overwrites one of these ADs, the entered
+  environment stays as it was until the next ENTER or RETURN. AdaPX looks at
+  the AD in each instruction. **Open.**
+- **B51 — Trace events before a RETURN.** ASSUMPTION: an open object gives one
+  event, code 2 or 3, before RETURN or RETURN AND FAULT, in full mode as in flow
+  mode. Without this, the full mode would give code 1, and the
+  trace routine would resume at the RETURN with BR_ISEG_WO_TRACE, which has
+  the same effect. If that branch led to the RETURN, there is no second event.
+  If RETURN is the first instruction in an object
+  in flow mode, AdaPX gives code 1. **Open.**
+- **B52 — ADJUST STACK POINTER.** The manual lists the two stack faults.
+  ASSUMPTION: a value below 0 underflows, a value above the length of the
+  context (B35) overflows. An odd value, or one inside the first 16 bytes, is
+  not checked, and neither is the first SP in the header of an instruction
+  object. A program that uses such a value gets no defined result. **Open.**
+- **B53 — Storage given back by RETURN.** RETURN takes the caller's top of the
+  storage stack as the new end [p.10-88]. ASSUMPTION: it does not check that
+  local objects were allocated in order. If exactly one of the two storage ADs
+  is null, the fault is 0200. **Open.**
+- **B54 — Codes and places of faults of object operators.** ASSUMPTION: 0203
+  to 0206 and 0208 report the access selector of the operand concerned; CALL
+  and RETURN report 0. Error 0207 is listed for CALL but no step of the
+  algorithm can raise it, so it never occurs there. **Open.**
 - **D4 — Negate and absolute value. Corrected.** Section 6.2 used to say
   that they do not check their operand, against the fault table of this same
   specification. The comparison with AdaPX exposed it.

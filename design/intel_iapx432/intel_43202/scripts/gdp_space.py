@@ -57,7 +57,8 @@ class Space:
             word, info = self.storage()
         if self.faulty and rng.randrange(4) == 0:
             word ^= rng.choice([1 << rng.randrange(8), 1 << 4, 1 << 3, 1 << 2, rng.randrange(1, 32), 2 << 69, 6 << 69,
-                                1 << 8 if kind == "interconnect" else 4] + [1 << 63, 1 << 47] * self.huge)
+                                1 << 8 if kind == "interconnect" else 4] + [1 << 63, 1 << 47] * self.huge
+                               + [1 << 8] * (3 if kind == "interconnect" else 0))
             kind = "bad " + kind
         if self.huge and kind in ("storage", "interconnect") and rng.randrange(3 if kind == "interconnect" else 16) == 0:
             # An object at either end of the address space, partly beyond it

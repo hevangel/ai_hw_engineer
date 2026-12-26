@@ -5,8 +5,10 @@ programs grow long. Values that an instruction needs on the stack are pushed by 
 it. The finished program is then executed again from its first memory image; that second run
 is the one that tests use.
 
-A program has up to four instruction objects in its domain: the main one, the fault handler, the
-trace routine and another one, each reached through descriptors with and without trace rights.
+A program starts in a domain with up to four instruction objects: the main one, the fault handler,
+the trace routine and another one, each reached through descriptors with and without trace rights.
+It calls into two further domains and a refinement of one of them, with two more instruction
+objects, and has five contexts for that.
 """
 import copy
 import os
@@ -21,6 +23,7 @@ import gdp_core as core                                # noqa: E402
 import gdp_encoder as enc                              # noqa: E402
 import gdp_image as img                                # noqa: E402
 import gdp_model as model                              # noqa: E402
+import gdp_space as space                              # noqa: E402
 
 ROWS = [r for r in enc.load() if core.built(r)]
 BY_NAME = {r["mnemonic"]: r for r in ROWS}
@@ -31,8 +34,14 @@ POOL_END = img.DATA + 0x1000 - 16
 
 PROCESSOR_AD = img.ad(1, 1)                            # of processor 1, in the table of processors
 PROCESS_SLOT = 13                                      # of the context: the handler reads the fault data area
-MAIN, FAULT, TRACE, OTHER = range(4)
-PLACES = {FAULT: 0x2400, TRACE: 0x2800, OTHER: 0x2C00}
+MAIN, FAULT, TRACE, OTHER, SUB1, SUB2 = range(6)
+PLACES = {FAULT: 0x2400, TRACE: 0x2800, OTHER: 0x2C00, SUB1: 0x6000, SUB2: 0x6200}
+AT = {MAIN: (img.TABLE, 2), FAULT: (img.TABLE, 7), TRACE: (img.TABLE, 12), OTHER: (img.TABLE, 13),
+      SUB1: (img.SYSTEM_TABLE, 22), SUB2: (img.SYSTEM_TABLE, 23)}
+# Domain entries behind those of the instruction objects, in every domain
+SHARED = {11: "OTHER", 12: "DOMAIN2", 13: "DATA", 14: "PROCESS", 15: "TYPED1"}
+CONSTANTS = 4 << 2                                     # the local constants: mostly the object DATA
+ENTERED = 3                                            # environment in which a routine for all contexts works
 CLOSED = img.RIGHTS & ~4                               # without trace rights
 
 
@@ -49,7 +58,7 @@ def make_unit(ram, code_ad, context_ad, **caches):
     u.resolve(5, PROCESSOR_AD)
     for env in (1, 2, 3):
         try:
-            u.resolve(env, memory.get(img.CONTEXT - 4 * (5 + env), 4))
+            u.resolve(env, memory.get(u.s[0].access - 4 * (5 + env), 4))
         except adr.Fault:
             pass
     return u
@@ -57,8 +66,83 @@ def make_unit(ram, code_ad, context_ad, **caches):
 
 def make_core(image, unit, start, sp):
     """The processor at the start of a program, with its state from the memory image."""
-    return core.Core(unit, start, sp, image.get(img.CONTEXT, 2), image.get(img.PROCESS + 20, 2),
-                     image.get(img.CONTEXT + 4, 2))
+    at = unit.s[0].data
+    return core.Core(unit, start, sp, image.get(at, 2), image.get(img.PROCESS + 20, 2), image.get(at + 4, 2))
+
+
+class Snapshot(img.Image):
+    """The memory of a running program and what its registers need to go on from here."""
+    def __init__(self, c):
+        ram, context = c.unit.memory, c.unit.s[0]
+        self.ram = bytearray(ram.ram)
+        self.start, self.sp = c.ip, c.sp
+        self.context = ram.get(img.PROCESS - 16, 4)
+        self.code = ram.get(c.unit.s[0].access - 16, 4)                  # the defining domain
+        fence = self.get(self.entry_of(self.code), 8) >> 8 & 0xFFFFFF
+        self.code = ram.get(fence - 4 * (c.dai >> 2) - 4, 4)
+        if c.tos is not None:
+            self.put(context.data + c.sp - 2, c.tos, 2)
+        self.put(context.data, c.status, 2)
+        self.put(context.data + 4, c.dai, 2)
+
+    def entry_of(self, ad):
+        """Address of the object descriptor, None if there is no such table."""
+        table = self.get(img.DIRECTORY + 16 * (ad >> 20), 8)
+        return (table >> 8 & 0xFFFFFF) + 16 * (ad >> 4 & 0xFFF) if ad >> 20 in (img.TABLE, img.SYSTEM_TABLE) else None
+
+    def copy(self):
+        other = copy.copy(self)
+        other.ram = bytearray(self.ram)
+        return other
+
+
+# Operators that store an access descriptor, and the least number of accesses with a valid one
+STORES = {"COPY_AD": 8, "COPY_PRCS_GLOBALS": 8, "RETRIEVE_TYPE_DEF": 8, "AMPLIFY_RIGHTS": 8, "RESTRICT_RIGHTS": 3}
+
+
+def single_steps(rng, names, first=(), wanted=3):
+    """For each of these operators: programs that stop just before it, with what the operator does. They
+    come from the programs in first, as gdp_handwritten.py makes them, and from random ones.
+    (snapshot, instructions, codes, the instruction, its events)"""
+    left = {n: wanted for n in names}
+    left["RET, storage"] = left["RET, descriptors"] = left["AMPLIFY_RIGHTS, dynamic"] = left["RET_FAULT"] = 1
+
+
+    def sources():
+        for image, start, instructions, *_ in first:
+            yield make_core(image, make_unit(bytearray(image.ram), image.code, image.context), start, img.STACK), \
+                instructions, [(b, 8) for b in {b for b, _ in instructions}]
+        for _ in range(400):
+            p = Program(rng, handlers=True)
+            p.grow(60)
+            yield p.replay(), p.instructions, [(x.base, x.size) for x in p.codes.values()]
+    for c, instructions, codes in sources():
+        for _ in range(80):
+            ins = instructions.get((c.unit.s[6].data, c.ip))
+            if ins is None:
+                break
+            traced = c.trace_next
+            before = Snapshot(c) if ins["name"] in names and not traced else None
+            c.unit.log = []
+            try:
+                c.step(ins)
+            except adr.Fault:
+                break
+            if before is None or c.fault and ins["name"] != "RET_FAULT" or c.events & {"trace event 2", "trace event 3"}:
+                continue
+            if ins["name"] in STORES and (len(c.unit.log) < STORES[ins["name"]] or not c.unit.log[-1][1]):
+                continue                               # it had almost nothing to do
+            what = [ins["name"]] + [f"{ins['name']}, {e}" for e, on in (
+                ("storage", "storage given back" in c.events), ("descriptors", "descriptors given back" in c.events),
+                ("dynamic", "dynamic type" in c.events)) if on]
+            use = [w for w in what if left.get(w, 0) > 0]
+            for w in use:
+                left[w] -= 1
+            if use:
+                yield before, instructions, codes, ins, set(c.events)
+        if not any(left.values()):
+            return
+    raise AssertionError(f"not found: {left}")
 
 
 class Tee(img.Image):
@@ -85,6 +169,7 @@ class Program:
         for the main object, in this order; then trap says if an inexact
         result is a fault, and the modes are those of faulting_operands()."""
         self.rng, self.wishes = rng, list(wishes)
+        self.rare = []                                 # data operators to choose more often
         self.case = ca.Case(rng, faulty)
         i = self.image = self.case.image
         i.directed = bool(wishes)
@@ -96,7 +181,6 @@ class Program:
             i.ram += bytes(8192)
             base, size = HIGH_CODE, 8192
             start = 65536 - rng.randrange(200, 2500)
-            i.put(base + 4, img.STACK, 2)              # initial stack pointer in the header
         i.put(img.Image.entry("CODE"), img.descriptor(base, size, 0, 3, 1), 16)
         self.start = start
         self.codes = {MAIN: Code(base, size, start)}
@@ -111,28 +195,60 @@ class Program:
         i.put(img.CONTEXT + 2, self.sp, 2)
         status = rng.choice([0, 0, 1, 2]) << 12 | rng.choice([0, 0, 1, 2, 3]) << 14
         i.put(img.CONTEXT, status if not wishes else SHORT if trap else UP, 2)
+        i.add_system()
+        for k in range(24, 32):                        # the program sees the new objects in its context
+            if rng.randrange(3):
+                i.slot(img.CONTEXT, k, self.system_ad())
+        for name in ("OTHER", "GLOBALS", "TYPED1"):    # objects that serve as an environment
+            index, fence, _, access, _ = {**img.OBJECT, **img.SYSTEM_OBJECT}[name]
+            for k in range(access // 4):
+                i.slot(fence, k, rng.choice([0, self.system_ad(), self.case.space.any_ad()]))
+        self.every_context = rng.randrange(3) > 0      # the routines work in all contexts
         self.make_domain(rng.randrange(4) > 0 if handlers is None else handlers, trap)
         i.live = bytearray(i.ram)
         self.instructions, self.near = {}, None
         self.unit = make_unit(i.live, i.code, i.context)
         self.core = make_core(i, self.unit, start, self.sp)
 
+    def system_ad(self):
+        rng = self.rng
+        name = rng.choice(["DOMAIN", "DOMAIN2", "DOMAIN3", "DOMAIN3R", "DOMAIN3R", "TCO1", "TCO2", "TCO3", "TDO1", "TYPED1",
+                           "TYPED1R", "TYPED2", "LOCAL2", "GLOBALS", "OTHER", "OTHER", "DATA", "CONTEXT1"])
+        return img.Image.ad(name, space.rights(rng) & ~rng.choice([0, 0, 0, 0, img.RIGHTS & 0xE]) | rng.choice([0, 0xE]))
+
     def make_domain(self, handlers, trap):
         rng, i, domain = self.rng, self.image, img.OBJECT["DOMAIN"][1]
-        for k, index in ((FAULT, 7), (TRACE, 12), (OTHER, 13)):
+        for k in (FAULT, TRACE, OTHER, SUB1, SUB2):
             size = rng.choice([512, 512, 512, rng.randrange(9, 300)])
-            i.put(img.OBJECTS + 16 * index, img.descriptor(PLACES[k], size, 0, 3, 1), 16)
-            i.put(PLACES[k] + 4, img.STACK, 2)
+            i.put((img.OBJECTS if k < SUB1 else img.SYSTEM) + 16 * AT[k][1], img.descriptor(PLACES[k], size, 0, 3, 1), 16)
             self.codes[k] = Code(PLACES[k], size)
+        for k, code in self.codes.items():             # AdaPX takes the lowest stack element of the first object from it
+            i.header(code.base, rng.choice([0x80, 0x100, 0x180]), rng.choice([64, 96, 128]),
+                     img.STACK + 2 * rng.randrange(8) * (k != MAIN),
+                     rng.choice([13, 13, 13, 13, 13, 11, 15]) << 2 | rng.randrange(4))
+            if rng.randrange(10) == 0:                 # context sizes and constants that a CALL refuses
+                at, value = rng.choice([(0, 14), (0, 0x180), (2, 59), (2, 128), (2, 62), (0, 0xFFFF), (6, 40 << 2)])
+                i.put(code.base + at, value, 2)
         i.slot(img.CONTEXT, PROCESS_SLOT, i.ad("PROCESS"))
-        segment = {MAIN: 2, FAULT: 7, TRACE: 12, OTHER: 13}
+        i.slot(img.CONTEXT, CONSTANTS >> 2, i.ad("DATA"))
         bad = [0, i.ad("DATA"), img.ad(img.TABLE, 15), i.ad("DOMAIN"), rng.getrandbits(31) << 1]
-        self.slots = [FAULT, TRACE, MAIN, OTHER, MAIN, OTHER, FAULT, TRACE, None, None, None]     # by domain index
-        for k, code in enumerate(self.slots):
-            rights = img.RIGHTS if k in (2, 3) else CLOSED if k in (4, 5) else rng.choice([img.RIGHTS, CLOSED])
-            i.slot(domain, k, rng.choice(bad) if code is None else img.ad(img.TABLE, segment[code], rights))
-        for k in range(11, 16):
-            i.slot(domain, k, 0)
+
+        def fill(fence, first, slots):
+            for k, code in enumerate(slots):
+                rights = img.RIGHTS if k in (2, 3) else CLOSED if k in (4, 5) else rng.choice([img.RIGHTS, CLOSED])
+                rights &= ~2 if rng.randrange(16) == 0 else ~0       # no Call Rights
+                i.slot(fence, first + k, rng.choice(bad) if code is None else i.ad(code) if code in img.SYSTEM_OBJECT
+                       else img.ad(*AT[code], rights))
+            for k, name in SHARED.items():
+                i.slot(fence, first + k, i.ad(rng.choice(["DOMAIN2", "DOMAIN3R", "DOMAIN"]) if k == 12 else name))
+        fill(domain, 0, [FAULT, TRACE, MAIN, OTHER, MAIN, OTHER, FAULT, TRACE, rng.choice([SUB1, None]), None, None])
+        fill(img.SYSTEM_OBJECT["DOMAIN2"][1], 0, [FAULT, TRACE, SUB1, SUB2, SUB1, SUB2, OTHER, "LOCAL2", SUB1, None, None])
+        third = img.SYSTEM_OBJECT["DOMAIN3"][1]
+        fill(third, 4, [SUB1, SUB2, SUB1, SUB2, SUB2, SUB1, OTHER, "LOCAL2", SUB1, None, None])
+        for k, code in ((0, FAULT), (1, TRACE), (2, SUB2), (3, SUB1)):
+            i.slot(third, k, img.ad(*AT[code], rng.choice([img.RIGHTS, CLOSED])))
+        for k in (13, 14):                             # at these places in every defining domain
+            i.slot(third, k, i.ad(SHARED[k]))
         for k in (0, 1):
             if not handlers:
                 i.slot(domain, k, rng.choice(bad))
@@ -143,6 +259,10 @@ class Program:
         trap = rng.randrange(5) == 0 if trap is None else trap
         vector = rng.randrange(8) == 0 and not self.wishes
         mode = rng.choice([0, 0, 0, 1, 2, 2, 3])
+        if rng.randrange(12) == 0:                     # a return that is not allowed, or not possible
+            k = rng.randrange(1, 4)
+            i.slot(img.SYSTEM_OBJECT[f"CONTEXT{k}"][1], 8, rng.choice(
+                [img.ad(img.TABLE, 1, img.RIGHTS & ~2), i.ad("DATA"), 0, 2]))
         i.put(img.PROCESS + 20, trap << 13 | vector << 3 | mode << 4 | (first == 2) << 6, 2)
 
     # ------------------------------------------------------------ making it
@@ -157,9 +277,9 @@ class Program:
         return self.unit.s[6].data, self.core.ip
 
     def grow(self, steps, fault_rate=60):
-        executed, c, rng = 0, self.core, self.rng
+        executed, failed, c, rng = 0, 0, self.core, self.rng
         while executed < steps:
-            if c.trace_next or self.place in self.instructions:
+            if self.place in self.instructions:        # known before a trace event: it decides the code
                 try:
                     c.step(self.instructions.get(self.place))
                 except adr.Fault:
@@ -176,9 +296,11 @@ class Program:
                     "stopped": rng.randrange(fault_rate) == 0}[result]
             if not keep:
                 self.restore(state)
-                executed += 0.05                       # never without an end
+                failed += 1
+                if failed == 40:                       # nothing fits here any more
+                    break
                 continue
-            executed += count
+            executed, failed = executed + count, 0
             if result == "stopped":
                 break
         self.image.live = None
@@ -212,7 +334,7 @@ class Program:
             self.placing(here, ins, at)
             at += ins["length"]
         end, handled = (here.base, at - new[-1]["length"]), False
-        while count < 40 and (c.trace_next or self.place in self.instructions):
+        while count < 40 and self.place in self.instructions:
             last = self.place == end and not c.trace_next
             try:
                 c.step(self.instructions.get(self.place))
@@ -263,12 +385,133 @@ class Program:
         place = self.value(size, value)
         return self.make(MOVE[size], "01", [(0, place[0], place[1], None, None)], [enc.scalar(*place)])
 
+    # ------------------------------------------- what the program sees now
+    def look(self):
+        """The access descriptors of the present environments, by selector, and what they lead to."""
+        ram, self.view, self.kinds = self.unit.memory, {}, {}
+        for env, o in enumerate(self.unit.s[:4]):
+            if o is None or env and not o.read or not o.allocated or o.interconnect:
+                continue
+            for k in range(min(o.access_length // 4, 40)):
+                ad = ram.get(o.access - 4 * k - 4, 4)
+                selector = k << 2 | env
+                self.view[selector] = ad
+                self.kinds[selector] = self.kind(ad) if ad & 1 else (None, 0)
+        case, data = self.case, img.Image.ad("DATA")
+        found = [s for s, ad in self.view.items() if (ad ^ data) & 0xFFFCFFF1 == 0]
+        self.blind = not found
+        case.selector = self.rng.choice(found) if found else img.DATA_SELECTOR
+        case.aims = [(s, n) for s, (kind, n) in self.kinds.items() if kind in (0, 12) and n > 1 and s not in found]
+        if self.unit.s[0].data == img.CONTEXT and self.rng.randrange(4):
+            case.aims = None
+
+    def kind(self, ad):
+        """System type and length of the data part, None for what is not an object in use."""
+        ram, table = self.unit.memory, self.unit.memory.get(img.DIRECTORY + 16 * (ad >> 20), 8) if ad >> 20 < 16 else 0
+        at = (table >> 8 & 0xFFFFFF) + 16 * (ad >> 4 & 0xFFF)
+        if table & 31 != 31 or 16 * (ad >> 4 & 0xFFF) + 15 > table >> 32 & 0xFFFF:
+            return None, 0
+        low = ram.get(at, 8)
+        if not low & 2 or not low & 4:
+            return None, 0
+        return ram.get(at + 8, 1) & 31, (low >> 32 & 0xFFFF) + 1 if low & 8 else 0
+
+    def pick(self, *kinds):
+        """A selector, mostly of an object of one of these types."""
+        rng = self.rng
+        good = [s for s, (kind, _) in self.kinds.items() if kind in kinds]
+        if not good or rng.randrange(12) == 0:
+            return rng.choice([rng.choice(list(self.view)), rng.getrandbits(8), rng.getrandbits(16)])
+        return rng.choice(good)
+
+    def target(self):
+        """A selector of a place for an access descriptor."""
+        rng = self.rng
+        if rng.randrange(40) == 0:
+            return self.pick(*range(17))
+        if rng.randrange(20) == 0:
+            return rng.choice([10, 11]) << 2           # local descriptors and storage: a RETURN sees that
+        keep = {img.Image.ad(n) & 0xFFF0FFF1 for n in ("DATA", "PROCESS")}
+        good = [s for s, ad in self.view.items() if ad & 0xFFF0FFF1 not in keep and (s & 3 or s >> 2 > 13)
+                and self.kinds[s][0] not in (2, 3)]
+        done = [s for s in good if not self.view[s] & 1 or self.view[s] & 1 << 16]
+        return rng.choice(done or good or [60]) if rng.randrange(8) else rng.choice(good or [60])
+
+    def codes_of(self, ad):
+        """Domain access indices of the instruction objects in a domain."""
+        ram, segment = self.unit.memory, ad >> 4 & 0xFFF
+        names = [n for n in ("DOMAIN", "DOMAIN2", "DOMAIN3", "DOMAIN3R") if (img.Image.ad(n) ^ ad) & 0xFFF0FFF0 == 0]
+        if not names:
+            return {}
+        name, first, count = names[0], 0, 16
+        if name == "DOMAIN3R":
+            name, first = "DOMAIN3", 4
+        elif name == "DOMAIN3":
+            count = 32
+        fence = {**img.OBJECT, **img.SYSTEM_OBJECT}[name][1]
+        place = {img.ad(*v) & 0xFFF0FFF0: k for k, v in AT.items()}
+        found = {k: place.get(ram.get(fence - 4 * (first + k) - 4, 4) & 0xFFF0FFF0) for k in range(count)}
+        return {k: v for k, v in found.items() if v is not None}
+
+    @property
+    def domain(self):
+        return self.unit.memory.get(self.unit.s[0].access - 16, 4)
+
+    def object_operand(self, name, k):
+        """Operand k of an operator on objects, contexts and domains."""
+        rng = self.rng
+        anything = lambda: self.pick(*range(17))       # noqa: E731
+        if name in ("CALL", "CALL_THRU_DOMAIN"):
+            if k == 0:
+                return rng.choice([4, 4, anything()])
+            ad = 0
+            if name == "CALL":
+                domain = rng.choice([12, self.pick(2), self.pick(2)])
+                ad = self.view.get(domain, 0)
+            else:
+                domain = rng.choice([12, 12, rng.randrange(24)]) << 2
+                fences = [f for n, (_, f, *_) in {**img.OBJECT, **img.SYSTEM_OBJECT}.items()
+                          if (img.Image.ad(n) ^ self.domain) & 0xFFF0FFF0 == 0]
+                if fences:
+                    ad = self.unit.memory.get(fences[0] - domain - 4, 4)
+            codes = self.codes_of(ad)
+            good = [x for x, c in codes.items() if c >= OTHER] or [2]
+            index = rng.choice(good) if rng.randrange(10) else rng.choice([rng.randrange(20), 0x3FFF, 32])
+            return domain | (index << 2 | rng.randrange(4)) << 16
+        if name == "SET_CTXT_MODE":
+            return rng.choice([0, 0, 1, 2]) << 12 | rng.getrandbits(2) << 14 | rng.choice([0, rng.getrandbits(12)])
+        if name == "ADJ_SP":
+            return rng.choice([2, 4, -2, -4, 2 * rng.randrange(-8, 9), rng.randrange(-20, 20), rng.getrandbits(16)]) & 0xFFFF
+        if name == "RESTRICT_RIGHTS" and k == 0:
+            return rng.choice([0xFFFFFFFF, 0, rng.getrandbits(32), 1 << rng.choice([1, 2, 3, 16, 17, 18, 19])])
+        if name == "MOV_TO_EDV" and k == 0:
+            return rng.getrandbits(32)
+        if name == "INSPECT_OBJ" and k == 1:
+            place = rng.choice(self.case.aims) if self.case.aims and rng.randrange(2) else (self.case.selector, 256)
+            return place[0] | rng.choice([0, max(place[1] - 20, 0), rng.randrange(max(place[1], 1) + 2)]) << 16
+        if name[:9] == "ENTER_ENV":
+            return rng.choice([12, 4 << 2, 12 << 2, self.pick(0, 2, 12)])
+        if name == "AMPLIFY_RIGHTS" and k == 0:
+            return self.pick(14)
+        if name in ("AMPLIFY_RIGHTS", "RESTRICT_RIGHTS"):
+            typed = [s for s, (kind, _) in self.kinds.items() if kind == 12 or kind == 0 and s >> 2 > 15]
+            return rng.choice(typed) if typed and rng.randrange(3) else self.target()
+        if name == "EQL_ACCESS" and k == 1 and self.near in self.view:
+            same = [s for s, ad in self.view.items() if (ad ^ self.view[self.near]) & 0xFFF0FFF1 == 0]
+            return rng.choice(same) if rng.getrandbits(1) else anything()
+        if name in ("NULL_AD", "COPY_PRCS_GLOBALS") or name in ("COPY_AD", "MOV_TO_EDV", "RETRIEVE_TYPE_DEF") and k == 1:
+            return self.target()
+        if name == "RETRIEVE_TYPE_DEF":
+            return self.pick(0, 12)
+        self.near = anything()
+        return self.near
+
     def value(self, size, value):
         self.case.used += 2
         at = ca.POOL + self.case.used
         self.case.used += size + 1 & ~1
         self.image.put(at, value, size)
-        return img.DATA_SELECTOR, at - img.DATA
+        return self.case.selector, at - img.DATA
 
     def operand_types(self, name, sizes):
         op, src, t = model.types_of(name)
@@ -279,6 +522,8 @@ class Program:
     def number(self, name, k, size):
         """A value for operand k: corner cases of its type, or small numbers."""
         rng, op = self.rng, name.split("_")[0]
+        if name in core.OBJECT:
+            return self.object_operand(name, k) & (1 << 8 * size) - 1
         if name in core.SEGMENT_BRANCH:
             return self.target_word() if k == 0 else rng.getrandbits(32)
         t = self.operand_types(name, BY_NAME[name]["bytes"])[k]
@@ -304,7 +549,7 @@ class Program:
                        else [2, 3, 3, 4, 5, 5])
         if rng.randrange(6) == 0:
             k = rng.choice([8, 9, 10])                 # an AD that is not one of an instruction object
-        code = self.slots[k] if k < len(self.slots) else None
+        code = self.codes_of(self.domain).get(k)
         code = self.codes[OTHER if code is None else code]
         known = [a for b, a in self.instructions if b == code.base]
         at = code.used_to + rng.randrange(150, 400)
@@ -324,12 +569,16 @@ class Program:
         return self.from_memory(self.rng.choice(["BR_ISEG_WO_TRACE", "BR_ISEG_WO_TRACE", "BR_ISEG"]), place)
 
     def routine(self, here):
-        """What a fault handler or a trace routine usually looks like."""
-        rng, out = self.rng, []
+        """What a fault handler or a trace routine usually looks like. One for every context finds its
+        data as the local constants, AP 4, and the process object in the defining domain, AP 3."""
+        rng, out, area = self.rng, [], PROCESS_SLOT << 2
+        if self.every_context and CONSTANTS in self.view and (self.view[CONSTANTS] ^ img.Image.ad("DATA")) & 0xFFFFFFF1 == 0:
+            self.case.selector, area = CONSTANTS, 14 << 2 | ENTERED
+            out.append(self.from_memory(f"ENTER_ENV_{ENTERED}", self.value(2, 3 << 2)))
         if here is self.codes[FAULT]:
             if rng.randrange(3) == 0:
-                out.append(self.from_memory("MOV_TR", (PROCESS_SLOT << 2, 86), self.value(10, 0), fmt="00"))
-            return out + [self.back((PROCESS_SLOT << 2, 48))]             # the instruction after the faulted one
+                out.append(self.from_memory("MOV_TR", (area, 86), self.value(10, 0), fmt="00"))
+            return out + [self.back((area, 48))], None               # the instruction after the faulted one
         # Trace event 4 has no place to return to: it goes to the fault handler.
         four, handler = self.value(2, 4), self.value(4, 64 << 16 | rng.choice([0, 0, 6 << 2]))
         away = [self.from_memory("BR_ISEG_WO_TRACE", handler)]
@@ -337,21 +586,25 @@ class Program:
         back = self.back((0, 8))
         jump = self.make("BR_F", "1", branch=(0, 0))
         jump = self.make("BR_F", "1", branch=(0, jump["length"] + away[0]["length"]))
-        return [test, jump, *away], back
+        return [*out, test, jump, *away], back
 
     def invent(self):
         """The next instruction, with the moves that push what it takes from the stack."""
         rng, here = self.rng, self.here
+        self.look()
+        if self.blind and rng.randrange(8):            # only what needs no memory
+            return [self.make("RET")] if rng.randrange(3) == 0 else [self.make("ONE_SO", "1")]
         if not self.free_pool():
             return [self.make("BR", branch=(1, 0xFFFF))]
         if self.core.ip in here.last:
             return [here.last[self.core.ip]]
+        if here.taken >> self.core.ip & (1 << 300) - 1 and rng.randrange(5):      # other instructions are near
+            return [self.make("BR", branch=(1, max(here.used_to, self.core.ip) + rng.randrange(8, 100) & 0xFFFF))]
         if self.core.ip == 64 and (rng.randrange(5) or self.image.directed):
-            if here is self.codes[FAULT]:
-                return self.routine(here)
-            if here is self.codes[TRACE]:
+            if here is self.codes[FAULT] or here is self.codes[TRACE]:
                 first, back = self.routine(here)
-                here.last[64 + sum(x["length"] for x in first)] = back
+                if back:
+                    here.last[64 + sum(x["length"] for x in first)] = back
                 return first
         if self.wishes and here is self.codes[MAIN]:
             name, values = self.wishes.pop(0)
@@ -365,13 +618,30 @@ class Program:
         if k == 14 and rng.randrange(12) == 0:           # A8: 01111, 10111, 11111 of class 0100
             return [{"fault": core.FETCH_FAULT, "name": "undefined", "bits": rng.choice([15, 23, 31]) << 7 |
                      7 << 4 | 4, "length": 12}]
-        if k < 21:
+        local = [s for s, ad in self.view.items() if (ad ^ img.Image.ad("LOCAL2")) & 0xFFF0FFF1 == 0]
+        if 47 <= k < 51 and local and self.unit.s[0].data != img.CONTEXT and rng.randrange(2):
+            fmt = rng.choice(["00", "01", "011", "111"])                 # as if it had made local objects
+            return [x for place in (10, 11) for x in self.with_operands("COPY_AD", fmt, wanted=[local[0], place << 2])]
+        if 21 <= k < 27:
+            name = rng.choice(["CALL", "CALL", "CALL_THRU_DOMAIN"])
+            if self.unit.s[0].data != img.CONTEXT and rng.randrange(3) or rng.randrange(20) == 0:
+                name = rng.choice(["RET", "RET", "RET", "RET_FAULT"])
+        elif 27 <= k < 47:
+            name = rng.choice(sorted(core.OBJECT))
+            while name in ("CALL", "CALL_THRU_DOMAIN", "RET", "RET_FAULT"):
+                name = rng.choice(sorted(core.OBJECT))
+        elif k < 21:
             name = rng.choice(["BR_ISEG", "BR_ISEG", "BR_ISEG_WO_TRACE", "BR_ISEG_LINK", "BREAKPOINT"])
         else:
             name = rng.choice(ROWS)["mnemonic"]
-            while name in core.CONTROL:
+            while name in core.CONTROL | core.OBJECT:
                 name = rng.choice(ROWS)["mnemonic"]
-        return self.with_operands(name, rng.choice(list(enc.FORMATS[BY_NAME[name]["order"]])))
+            if self.rare and rng.getrandbits(1):
+                name = rng.choice(self.rare)
+        row = BY_NAME[name]
+        wanted = [self.number(name, n, z) for n, z in enumerate(row["bytes"][:row["order"] - (name in core.WRITES)])] \
+            if name in core.OBJECT and rng.randrange(6) else None
+        return self.with_operands(name, rng.choice(list(enc.FORMATS[row["order"]])), wanted=wanted)
 
     def at_the_end(self):
         """Go to an instruction whose last bit is mostly the last one that can be addressed."""

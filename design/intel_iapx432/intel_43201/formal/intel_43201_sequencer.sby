@@ -1,6 +1,9 @@
 [tasks]
 prove
-cover
+cover1 cover
+cover2 cover
+cover3 cover
+cover4 cover
 
 [options]
 prove: mode prove
@@ -13,7 +16,10 @@ smtbmc --unroll z3
 
 [script]
 prove: read -formal -sv intel_43201_sequencer.sv intel_43201_rom.sv intel_43201_sequencer_props.sv
-cover: read -formal -DCOVER -sv intel_43201_sequencer.sv intel_43201_rom.sv intel_43201_sequencer_props.sv
+cover1: read -formal -DCOVER -DC1 -sv intel_43201_sequencer.sv intel_43201_rom.sv intel_43201_sequencer_props.sv
+cover2: read -formal -DCOVER -DC2 -sv intel_43201_sequencer.sv intel_43201_rom.sv intel_43201_sequencer_props.sv
+cover3: read -formal -DCOVER -DC3 -sv intel_43201_sequencer.sv intel_43201_rom.sv intel_43201_sequencer_props.sv
+cover4: read -formal -DCOVER -DC4 -sv intel_43201_sequencer.sv intel_43201_rom.sv intel_43201_sequencer_props.sv
 hierarchy -check -top intel_43201_sequencer_props
 proc -norom
 prep -top intel_43201_sequencer_props

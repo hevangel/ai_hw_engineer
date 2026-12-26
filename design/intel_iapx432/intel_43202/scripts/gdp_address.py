@@ -7,6 +7,7 @@ AdaPX emulator; gen_address_vectors.py makes the tests of the RTL from it.
 
 A memory is any object with get(address, size) and put(address, value, size).
 """
+import copy
 import os
 
 SPEC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "spec")
@@ -91,6 +92,7 @@ class Unit:
         self.objects, self.tables = Cache(data_entries), Cache(table_entries)
         self.operands, self.slot = [None] * 4, None
         self.log, self.fail_at, self.accesses = [], None, 0     # fail_at: number of the access with a bus error
+        self.intrude = {}                              # number of a read: what another processor has stored there
         self.events = set()                            # what happened, for coverage
 
     # ------------------------------------------------------------- accesses
@@ -105,11 +107,14 @@ class Unit:
         if bad:
             self.log.append((space, write, half, address, size, modifier, value if write else 0, 1))
             raise Fault(BUS_ERROR, *where)
+        other = not write and self.accesses in self.intrude
+        if other:
+            target.put(address, self.intrude[self.accesses], size)
         if write:
             target.put(address, value, size)
         else:
             value = target.get(address, size)
-        self.log.append((space, write, half, address, size, modifier, value, 0))
+        self.log.append((space, write, half, address, size, modifier, value, 2 * other))
         return value
 
     def change(self, address, bits, where, limit=OVERFLOW):
@@ -155,13 +160,18 @@ class Unit:
         self.tables.add(directory, found)
         return found
 
-    def descriptor(self, directory, segment, only=None):
-        """Address and value of an object descriptor."""
+    def place(self, directory, segment):
+        """Address of an object descriptor, and the place that its faults name."""
         base, length = self.table(directory, (segment, directory))
         offset, where = 16 * segment, (directory << 4, segment << 4)
         if offset + 16 > length:
             raise Fault(OVERFLOW | TABLE_CACHE, *where)
-        at, limit = base + offset, OVERFLOW | TABLE_CACHE
+        return base + offset, where
+
+    def descriptor(self, directory, segment, only=None):
+        """Address and value of an object descriptor."""
+        at, where = self.place(directory, segment)
+        limit = OVERFLOW | TABLE_CACHE
         if only:                                       # change one double-byte of it
             self.change(at + 8, only, where, limit)
             return None
@@ -240,6 +250,20 @@ class Unit:
             raise Fault(OBJECT_TYPE | kind, a["segment_index"], a["directory_index"])
         o.read, o.write = bool(a["read_rights"]), bool(a["write_rights"])
         self.s[d] = o
+
+    def entry(self, d, ad):
+        """S[d] := the 16 bytes of the object descriptor itself. What they say is not checked."""
+        a = unpack("access_descriptor", ad)
+        if not a["access_valid"]:
+            raise Fault(AD_INVALID)
+        at, where = self.place(a["directory_index"], a["segment_index"])
+        if at + 16 > LIMIT:
+            raise Fault(MEMORY | TABLE_CACHE, *where)
+        self.set_base(d, at, 16)
+
+    def move(self, d, s):
+        """S[d] := S[s]. From then on each has its own notes about Accessed and Altered."""
+        self.s[d] = copy.copy(self.s[s])
 
     def select(self, selector, changing=False):
         """SLOT := place of the access descriptor that an access selector names."""

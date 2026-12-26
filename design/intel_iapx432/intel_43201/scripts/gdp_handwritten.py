@@ -10,7 +10,7 @@ import zlib
 
 import gdp_encoder as enc
 import gdp_image as img
-from gdp_programs import BY_NAME, CLOSED, FAULT, OTHER, PLACES, PROCESS_SLOT, TRACE, Tee
+from gdp_programs import AT, BY_NAME, CLOSED, FAULT, OTHER, PLACES, PROCESS_SLOT, SUB1, SUB2, TRACE, Tee
 
 S = "s"                                                # operand on the operand stack
 S1, S2 = "s1", "s2"                                    # the same, top element and the one below
@@ -94,14 +94,15 @@ class Assembler:
             image.put(img.DATA + offset, value & (1 << 8 * n) - 1, n)
         return image, {(img.CODE, a): i for a, i in out.items()}
 
-    def attach(self, image, instructions, which, index, rights):
+    def attach(self, image, instructions, which, index, rights, domain="DOMAIN"):
         """Another instruction object, with this index in the domain."""
         out, code, size = self.encode()
-        segment = {FAULT: 7, TRACE: 12, OTHER: 13}[which]
-        assert size <= 0x400
-        image.put(img.OBJECTS + 16 * segment, img.descriptor(PLACES[which], size, 0, 3, 1), 16)
+        table, segment = AT[which]
+        assert size <= (0x400 if table == img.TABLE else 0x200)
+        image.put({img.TABLE: img.OBJECTS, img.SYSTEM_TABLE: img.SYSTEM}[table] + 16 * segment, img.descriptor(PLACES[which], size, 0, 3, 1), 16)
         image.put(PLACES[which] + 8, code >> 64, size - 8)
-        image.slot(img.OBJECT["DOMAIN"][1], index, img.ad(img.TABLE, segment, rights))
+        image.header(PLACES[which], constants=13 << 2)
+        image.slot({**img.OBJECT, **img.SYSTEM_OBJECT}[domain][1], index, img.ad(table, segment, rights))
         instructions.update({(PLACES[which], a): i for a, i in out.items()})
 
 
@@ -438,4 +439,225 @@ def flow_trace():
     return image, start, out, end, answers
 
 
-ALL = [total, sort, fibonacci, divisor, expression, checksum, remainder, statistics, saturate, full_trace, flow_trace]
+# Programs of several contexts and domains. Every instruction object finds the object DATA as its
+# local constants, context AP 4.
+def data(offset):
+    return place(4 << 2, offset)
+
+
+SELF = 3 << 2                                          # selector of the defining domain
+NO_LINK = 4                                            # no static link
+
+
+def call(domain, index):
+    return domain | index << 18
+
+
+def system(image, domains=("DOMAIN",)):
+    """Contexts and objects for calls. The code of these programs has its constants at entry 13."""
+    image.add_system()
+    image.slot(img.CONTEXT, 4, image.ad("DATA"))
+    image.slot(img.CONTEXT, PROCESS_SLOT, image.ad("PROCESS"))
+    for name in domains:
+        fence = {**img.OBJECT, **img.SYSTEM_OBJECT}[name][1]
+        image.slot(fence, 13, image.ad("DATA"))
+        image.slot(fence, 14, image.ad("PROCESS"))
+
+
+def recursion():
+    """Factorial of 5, one context for each level: n waits on the operand stack of its context."""
+    a, f = Assembler(), Assembler()
+    n, result, link, word = data(0x40), data(0x44), data(0x48), data(0x4C)
+    a.put(0x40, [5, 0], 4)
+    a.put(0x48, [NO_LINK], 2)
+    a.put(0x4C, [call(SELF, 3)], 4)
+    a("CALL", link, word)
+    f("MOV_O", n, S)
+    f("DEC_O", n, n)
+    f("EQZ_O", n, S)
+    f("BR_T", S, to="last")
+    f("CALL", link, word)
+    f("MUL_O", S, result, result)
+    f("RET")
+    f.label("last")
+    f("MOV_O", S, result)
+    f("RET")
+    image, start, out, end, answers = finish(a, [(img.DATA + 0x44, 4, math.factorial(5)), (img.DATA + 0x40, 4, 0)])
+    system(image)
+    f.attach(image, out, OTHER, 3, OPEN)
+    answers += [(img.PROCESS + 2, 2, 1), (img.PROCESS - 16, 4, image.context)]              # level and context as before
+    return image, start, out, end, answers
+
+
+def type_manager():
+    """A sealed counter. Only the domain that has its type control object can open it: the program
+    holds an access descriptor without read and write rights, and faults when it uses it."""
+    a, m, h = Assembler(), Assembler(), Assembler()
+    counter, sealed, private = 20 << 2, 21 << 2, 14 << 2             # places in both contexts
+    a.put(0x40, [NO_LINK, sealed, counter, 0], 2)
+    a.put(0x48, [call(22 << 2, 2), 12 << 2 | 3 << 18], 4)          # by descriptor, by entry 12 of its own domain
+    a.put(0x50, [12, 9 << 2 | 1, private, 12 << 2, 7], 2)            # selectors of the manager
+    a("MOV_SO", place(counter, 0), at(0x90))           # not allowed: the handler counts it
+    a("COPY_AD", at(0x44), at(0x42))
+    for _ in range(3):
+        a("CALL", at(0x42), at(0x48))                  # the static link hands the sealed object over
+    a("CALL_THRU_DOMAIN", at(0x42), at(0x4C))
+    a("MOV_SO", place(sealed, 0), at(0x90))
+    a("EQL_ACCESS", at(0x42), at(0x44), at(0x70))
+    for index, steps in ((2, 1), (3, 10)):
+        m = Assembler()
+        m("COPY_AD", data(0x56), data(0x54))           # static link to a place of its own
+        m("AMPLIFY_RIGHTS", data(0x52), data(0x54))
+        for _ in range(steps):
+            m("ADD_SO", place(private, 4), data(0x58), place(private, 4))
+        m("NULL_AD", data(0x54))
+        m("RET")
+        manager = m if index == 2 else (manager, m)
+    h("INC_SO", EVENTS, EVENTS)
+    h("MOV_SO", area(66), at(28))
+    h("BR_ISEG_WO_TRACE", area(48))
+    image, start, out, end, answers = finish(a, [
+        (img.DATA + 26, 2, 2), (img.DATA + 28, 2, 0x20C0), (img.DATA + 0x90, 2, 0), (img.DATA + 0x70, 1, 1),
+        (img.SYSTEM_OBJECT["TYPED1"][1] + 4, 2, 7 * (3 + 10))])
+    system(image, ("DOMAIN", "DOMAIN2"))
+    second = img.SYSTEM_OBJECT["DOMAIN2"][1]
+    manager[0].attach(image, out, SUB1, 2, OPEN, "DOMAIN2")
+    manager[1].attach(image, out, SUB2, 3, OPEN, "DOMAIN2")
+    h.attach(image, out, FAULT, 0, CLOSED)
+    image.slot(second, 9, image.ad("TCO1"))
+    image.slot(img.OBJECT["DOMAIN"][1], 12, image.ad("DOMAIN2", 1 << 18))       # a CALL adds only write rights: B47
+    image.slot(img.CONTEXT, 22, image.ad("DOMAIN2", 1 << 18))
+    image.slot(img.CONTEXT, 20, image.ad("TYPED1", 1 << 16))
+    image.slot(img.CONTEXT, 21, 0)
+    # The handler belongs to the first domain; the last descriptor that the manager used is gone.
+    answers.append((img.SYSTEM_OBJECT["CONTEXT1"][1] - 4 * 15, 4, 0))
+    return image, start, out, end, answers
+
+
+def refined_domain():
+    """Entry 1 of a refined domain is entry 5 of the whole one. Entry 0 is hidden: it is called from
+    inside. The caller sees neither."""
+    a, outer, inner = Assembler(), Assembler(), Assembler()
+    a.put(0x40, [NO_LINK, 9, 0, 0], 2)
+    a.put(0x48, [call(22 << 2, 1), call(22 << 2, 16), call(SELF, 0)], 4)
+    a("CALL", at(0x40), at(0x48))
+    a("CALL", at(0x40), at(0x4C))                      # beyond the refinement: 16 entries
+    outer("MUL_SO", data(0x42), data(0x42), S)
+    outer("CALL", data(0x40), data(0x50))
+    outer("MOV_SO", S, data(0x44))
+    outer("RET")
+    inner("MOV_O", place(0, 4), data(0x60))            # its own DAI and first IP
+    inner("ADD_SO", data(0x42), data(0x42), data(0x46))
+    inner("RET")
+    h = Assembler()
+    h("MOV_SO", area(66), at(28))
+    h("BR_ISEG_WO_TRACE", area(48))
+    image, start, out, end, answers = finish(a, [
+        (img.DATA + 0x44, 2, 81), (img.DATA + 0x46, 2, 18), (img.DATA + 28, 2, 0x0202), (img.DATA + 0x60, 4, 64 << 16)])
+    system(image, ("DOMAIN", "DOMAIN3"))
+    outer.attach(image, out, SUB1, 5, OPEN, "DOMAIN3")
+    inner.attach(image, out, SUB2, 0, OPEN, "DOMAIN3")
+    h.attach(image, out, FAULT, 0, CLOSED)
+    image.slot(img.CONTEXT, 22, image.ad("DOMAIN3R"))
+    answers.append((img.SYSTEM_OBJECT["CONTEXT1"][1] + 4, 2, 5 << 2))                       # DAI in the whole domain
+    return image, start, out, end, answers
+
+
+def raised():
+    """A subroutine that refuses its operand returns with a fault, which the handler of the caller
+    gets as if the CALL had faulted there; the environment of the caller comes back too."""
+    a, s, h = Assembler(), Assembler(), Assembler()
+    a.put(0x40, [NO_LINK, 0, 15 << 2, 0], 2)
+    a.put(0x48, [call(SELF, 3)], 4)
+    a.put(0x80, [16, 0, 25], 2)
+    a("ENTER_ENV_2", at(0x44))
+    a("ZRO_SO", I)
+    a.label("loop")
+    a("MOV_SO", element(0x80, 0), at(0x42))
+    a("CALL", at(0x40), at(0x48))
+    a.label("after")
+    a("INC_SO", I, I)
+    a("LSS_SO", I, at(4), S)
+    a("BR_T", S, to="loop")
+    a("INSPECT_AD", at(0x46), at(0x60))                # through environment 2
+    s("EQZ_SO", data(0x42), S)
+    s("BR_T", S, to="refuse")
+    s("ADD_SO", data(0x42), data(8), data(8))
+    s("RET")
+    s.label("refuse")
+    s("RET_FAULT")
+    h("INC_SO", EVENTS, EVENTS)
+    h("MOV_O", area(64), at(0x64))                     # operator, code
+    h("MOV_O", area(48), at(0x68))
+    h("BR_ISEG_WO_TRACE", area(48))
+    a.put(4, [3], 2)
+    a.put(0x46, [5 << 2 | 2], 2)
+    image, start, out, end, answers = finish(a, [(img.DATA + 8, 2, 41), (img.DATA + 26, 2, 1), (img.DATA + 0x64, 2, RETURN_AND_FAULT),
+                                                 (img.DATA + 0x66, 2, 4), (img.DATA + 0x68, 4, img.CODE_DAI)])
+    system(image)
+    s.attach(image, out, OTHER, 3, OPEN)
+    h.attach(image, out, FAULT, 0, CLOSED)
+    image.slot(img.OTHER, 5, image.ad("GLOBALS"))
+    answers[4] = (img.DATA + 0x68, 4, img.CODE_DAI | a.targets["after"] << 16)
+    answers.append((img.DATA + 0x60, 4, image.ad("GLOBALS")))
+    return image, start, out, end, answers
+
+
+RETURN_AND_FAULT = 206                                 # Operator ID# of RETURN AND FAULT [p.10-8]
+
+
+def traced_calls():
+    """Flow mode around a CALL and a RETURN, with the codes of the manual [pp.12-35 to 12-37]."""
+    a, s = Assembler(), Assembler()
+    a.put(0x40, [NO_LINK, 0], 2)
+    a.put(0x48, [call(SELF, 3)], 4)
+    a("CALL", at(0x40), at(0x48))
+    a.label("after")
+    a("INC_SO", data(8), data(8))
+    s("INC_SO", data(8), data(8))
+    s.label("return")
+    s("RET")
+    t = Assembler()                                    # works in both contexts
+    t("MOV_O", LINK, table(0x100))
+    t("MOV_SO", CODE_, table(0x200))
+    t("INC_SO", data(26), data(26))
+    t("BR_ISEG_WO_TRACE", LINK)
+    image, start, out, end, answers = finish(a, [(img.DATA + 8, 2, 2)])
+    system(image)
+    s.attach(image, out, OTHER, 3, OPEN)
+    t.attach(image, out, TRACE, 1, CLOSED)
+    answers += events([(12, 64, 1), (12, s.targets["return"], 2), (img.CODE_DAI, a.targets["after"], 1)])
+    image.put(img.PROCESS + 20, 2 << 4 | 1 << 6, 2)
+    return image, start, out, end, answers
+
+
+def table(offset):
+    """table(EVENTS) through the local constants."""
+    where = 4 << 2, 26
+    return (2, 4 << 2, offset, None, where), \
+        [(2, 2), (2, 2), (1, 1), (4 << 2, 8), (offset, 16), (0, 2), (1, 1), (1, 1), (where[0], 8), (26, 16)]
+
+
+def local_objects():
+    """A context that has made local objects gives descriptors and storage back at its RETURN."""
+    a, s = Assembler(), Assembler()
+    a.put(0x40, [NO_LINK, 9 << 2 | 1, 10 << 2, 11 << 2], 2)
+    a.put(0x48, [call(SELF, 3)], 4)
+    a("CALL", at(0x40), at(0x48))
+    s("COPY_AD", data(0x42), data(0x44))
+    s("COPY_AD", data(0x42), data(0x46))
+    s("RET")
+    first, pso = img.SYSTEM_OBJECT["LOCAL1"], img.SYSTEM_OBJECT["PSO"][1]
+    # The storage below LOCAL1 is free again: its access part, 8 bytes of prefix [p.9-3]
+    image, start, out, end, answers = finish(a, [
+        (pso, 2, 0), (pso + 16, 4, 0x5C00), (pso + 20, 4, first[1] - first[3] - 8), (pso + 24, 2, 3),
+        (img.SYSTEM, 4, 0x24 | first[0] << 20)])
+    system(image)
+    s.attach(image, out, OTHER, 3, OPEN)
+    image.slot(img.OBJECT["DOMAIN"][1], 9, image.ad("LOCAL2"))
+    return image, start, out, end, answers
+
+
+CONTEXTS = [recursion, type_manager, refined_domain, raised, traced_calls, local_objects]
+ALL = [total, sort, fibonacci, divisor, expression, checksum, remainder, statistics, saturate, full_trace, flow_trace,
+       *CONTEXTS]

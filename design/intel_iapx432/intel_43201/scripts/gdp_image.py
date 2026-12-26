@@ -62,6 +62,24 @@ PROCESS_ID = 0x5A5 << 2                               # bits 1:0 must be 00 [p.9
 FAULT_AREA = PROCESS + 48                             # context fault data area
 TABLE = 3                                             # directory index of the object table
 
+# Objects for the operators on objects, contexts and domains, in a table of their own. Its first
+# entry is the header that the process names as its object table header [p.9-14].
+SYSTEM_TABLE, SYSTEM = 14, 0x4800                     # directory index and address
+CONTEXTS = 5                                          # that can be called, one after another
+CONTEXT_ROOM = 0x180, 128                             # largest data and access part of these
+# name: segment index, fence, data bytes, access bytes, system type
+SYSTEM_OBJECT = {
+    **{f"CONTEXT{k}": (k, 0x4E80 + 0x200 * k, 0x100, 128, 4) for k in range(1, CONTEXTS + 1)},
+    "DOMAIN2": (6, 0x5AC0, 0, 64, 2), "DOMAIN3": (7, 0x5B80, 0, 128, 2),
+    "TCO1": (9, 0x5BA0, 8, 8, 14), "TCO2": (10, 0x5BC0, 8, 8, 14), "TCO3": (11, 0x5BE0, 8, 8, 14),
+    "TDO1": (12, 0x5C00, 8, 0, 13), "TDO2": (13, 0x5C10, 8, 0, 13), "TYPED1": (14, 0x5C60, 32, 32, 12),
+    "TYPED2": (16, 0x5CC0, 32, 32, 12), "TDO": (17, 0x5CE0, 8, 0, 13), "GLOBALS": (18, 0x5D40, 32, 32, 0),
+    "LOCAL1": (19, 0x5D90, 32, 16, 0), "LOCAL2": (20, 0x5DD0, 32, 16, 0), "PSO": (21, 0x5E00, 48, 0, 10),
+    "SUB1": (22, 0x6000, 512, 0, 3), "SUB2": (23, 0x6200, 512, 0, 3),
+}
+# name: segment index, base object, offset and length of the access part and of the data part, system type
+REFINEMENT = {"DOMAIN3R": (8, "DOMAIN3", 16, 64, 0, 0, 2), "TYPED1R": (15, "TYPED1", 4, 16, 8, 16, 12)}
+
 
 class Image:
     def __init__(self, processor_id=1, size=0x4000, domain=True):
@@ -103,8 +121,59 @@ class Image:
         for name in ("CODE", "FAULT_CODE"):
             self.put(OBJECT[name][1] + 4, STACK, 2)
 
+    def add_system(self):
+        """The objects of SYSTEM_OBJECT and REFINEMENT, linked with the processor, process and context.
+        A CALL gives the next context these lengths and this level itself or finds them: B48."""
+        self.put(DIRECTORY + 16 * SYSTEM_TABLE, descriptor(SYSTEM, 32 * 16, 0, 1), 16)
+        self.ram[SYSTEM:0x6400] = bytes(0x6400 - SYSTEM)
+        self.put(SYSTEM, HEADER | pack("header_entry", stack_ot_header=1, free_index=SYSTEM_OBJECT["LOCAL2"][0]), 16)
+        for name, (index, fence, dp, ap, kind) in SYSTEM_OBJECT.items():
+            level = index + 1 if kind == 4 else 0
+            self.put(SYSTEM + 16 * index, descriptor(fence, dp, ap, kind, int(kind not in (0, 12)), level), 16)
+        for index, base, ap_offset, ap, dp_offset, dp, kind in REFINEMENT.values():
+            self.put(SYSTEM + 16 * index, pack(
+                "refinement_descriptor", entry_type=2, od_valid=1, dp_valid=int(dp > 0), bypass_segment_index=
+                SYSTEM_OBJECT[base][0], bypass_directory_index=SYSTEM_TABLE, dp_length=max(dp, 1) - 1, dp_offset=dp_offset,
+                ap_offset=ap_offset, ap_length=ap - 1, system_type=kind, processor_type=int(kind != 12)), 16)
+        for name, tdo in (("TYPED1", "TDO1"), ("TYPED2", "TDO2")):
+            self.put(SYSTEM + 16 * SYSTEM_OBJECT[name][0] + 12, self.ad(tdo), 4)
+        # Type control: rights 31:0, a type test and one of the type definition [p.9-35]
+        for name, word, tdo in (("TCO1", 0x000F000E | 12 << 8 | 0x11, "TDO1"), ("TCO2", 0x000C0002, "TDO1"),
+                                ("TCO3", 0x00040004 | 0 << 8 | 0x10, "TDO2")):
+            fence = SYSTEM_OBJECT[name][1]
+            self.put(fence, word, 4)
+            self.slot(fence, 0, self.ad(tdo))
+        chain = [self.context] + [self.ad(f"CONTEXT{k}") for k in range(1, CONTEXTS + 1)] + [0]
+        for k in range(CONTEXTS + 1):
+            fence = CONTEXT if k == 0 else SYSTEM_OBJECT[f"CONTEXT{k}"][1]
+            self.slot(fence, 0, chain[k])
+            self.slot(fence, 8, chain[k - 1] if k else 0)
+            self.slot(fence, 9, chain[k + 1])
+        at = OBJECTS + 16 * OBJECT["CONTEXT"][0] + 10
+        self.put(at, 1, 2)                            # level of the first context
+        for index in (10, 11):
+            self.slot(CONTEXT, index, self.ad("LOCAL1"))
+        for index, name in ((0, "PSO"), (4, "GLOBALS")):
+            self.slot(PROCESS, index, self.ad(name))
+        self.slot(PROCESS, 1, ad(SYSTEM_TABLE, 0))
+        for offset, value in ((2, 1), (4, CONTEXT_ROOM[0] - 1), (6, CONTEXT_ROOM[1] - 1)):
+            self.put(PROCESS + offset, value, 2)
+        self.slot(PROCESSOR, 10, self.ad("TDO"))
+        pso = SYSTEM_OBJECT["PSO"][1]                 # one storage block, number 1
+        for offset, value, size in ((2, 1, 2), (4, 1, 2), (16, 0x5C00, 4), (20, 0x5C80, 4), (24, 1, 4)):
+            self.put(pso + offset, value, size)
+
+    def header(self, code, data=0x100, access=128, sp=STACK, constants=11 << 2):
+        """What a CALL reads at the start of an instruction object [p.9-49]."""
+        for offset, value in ((0, data - 1), (2, access - 1), (4, sp), (6, constants)):
+            self.put(code + offset, value, 2)
+
     @staticmethod
     def ad(name, rights=RIGHTS):
+        if name in REFINEMENT:
+            return ad(SYSTEM_TABLE, REFINEMENT[name][0], rights)
+        if name in SYSTEM_OBJECT:
+            return ad(SYSTEM_TABLE, SYSTEM_OBJECT[name][0], rights)
         return ad(TABLE, OBJECT[name][0], rights)
 
     @staticmethod

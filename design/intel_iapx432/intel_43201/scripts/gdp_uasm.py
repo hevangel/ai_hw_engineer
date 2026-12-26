@@ -2,7 +2,8 @@
 
 Source: one microinstruction a line, "label:" before it, ";" starts a comment.
 ".entry NAME page [kind] [flow]" names the operator that a routine executes and its manual page.
-kind says how the last operand is used: read, write (the default) or modify. flow marks an
+kind says how the last operand is used: read, write (the default), modify, or late: written, but the
+routine changes the stack pointer first, so FORM does not look for room on the stack. flow marks an
 operator that can replace the instruction pointer. They go to Assembler.attributes.
 ".routine NAME page" names a routine that the 43201 starts by itself; it goes to Assembler.routines.
 """
@@ -19,7 +20,8 @@ NAMES = {
 }
 SPECIAL = {"SP": 0, "IP": 1, "DAI": 2, "CTX_STATUS": 3, "PRCS_STATUS": 4, "PRCS_ID": 5, "PSOR_ID": 6,
            "PSOR_STATUS": 7, "PRCS_CLOCK": 8, "SYS_CLOCK": 9, "FAULT_CODE": 10, "FAULT_SEL": 11,
-           "FAULT_DISP": 12, "LEVEL": 13, "TARGET": 14, "NEXT_IP": 15, "PRE_SP": 16, "POST_SP": 17, "FAULT_STATUS": 18}
+           "FAULT_DISP": 12, "LEVEL": 13, "TARGET": 14, "NEXT_IP": 15, "PRE_SP": 16, "POST_SP": 17, "FAULT_STATUS": 18,
+           "QUIET": 19, "NEW_SP": 20, "NEW_IP": 21, "NEW_DAI": 22}
 WIDE = {"A": 0, "B": 1, "R": 2}                      # W field of an 8- or 10-byte LD or ST
 
 
@@ -116,7 +118,7 @@ class Assembler:
                 self.routines[args[0]] = at
                 continue
             if name == ".entry":
-                if set(args[2:]) - {"read", "write", "modify", "flow"} or args[0] in entries:
+                if set(args[2:]) - {"read", "write", "modify", "late", "flow"} or args[0] in entries:
                     raise AsmError(f"line {no}: {line}")
                 entries[args[0]] = (at, args[1])
                 self.attributes[args[0]] = set(args[2:])

@@ -17,17 +17,20 @@ import gdp_encoder as enc                              # noqa: E402
 import gdp_uasm as uasm                                # noqa: E402
 from gen_decode_tables import operator_numbers         # noqa: E402
 
-SOURCES = ["branch.uc", "data.uc", "float.uc", "fault.uc"]
-ROUTINES = ["FAULT", "TRACE"]                         # started by the sequencer itself
+SOURCES = ["branch.uc", "data.uc", "float.uc", "object.uc", "context.uc", "fault.uc"]
+# Started by the sequencer itself; TRACE_x instead of TRACE before operator x
+ROUTINES = ["FAULT", "TRACE_RET", "TRACE_RET_FAULT", "TRACE"]
 OUT = os.path.join(HERE, "..", "src", "intel_43201_rom.sv")
 CALL_DEPTH = 4
-KIND = {"read": 0, "write": 1, "modify": 2}
+KIND = {"read": 0, "write": 1, "modify": 2, "late": 3}
 # Microinstructions that the 43202 carries out so far; the others stop it (chip_interface.md)
-BUILT = {"NOP", "RET", "END", "ENDNT", "STOP", "FAULT", "JMP", "CALL", "BC", "LIT", "TEQ", "TLTU", "TZ", "TBIT", "EXT",
-         "INS", "LD", "ST", "LDDAI", "RES", "GET", "PUT", "PUTR", "GETR", "TOPR", "DATA", "RDS", "WRS"}
-# Special registers: SP, IP, DAI, process status, fault information, TARGET, NEXT_IP and the fault data area's
-READABLE, WRITABLE = {0, 1, 2, 4, 10, 11, 12, 14, 15, 16, 17, 18}, {1, 2, 4}
-PARTS, REGISTERS = {0, 1}, {0, 4, 5, 6, 8}             # DP and AP; objects that loads, stores and RES name
+BUILT = {"NOP", "RET", "END", "ENDNT", "STOP", "FAULT", "JMP", "CALL", "BC", "LIT", "LIT16", "LITH", "MOV", "ADD",
+         "SUB", "AND", "OR", "XOR", "BIC", "TEQ", "TLTU", "TZ", "TBIT", "EXT", "INS", "LD", "ST", "LDL", "STU",
+         "LDX", "STX", "LDLX", "STUX", "LDDAI", "SEL", "RES", "LVL", "LVLB", "SLVL", "DLEN", "COP", "ODR", "MOVS", "CLR",
+         "FLUSH", "WAIT", "GET", "PUT", "PUTR", "GETR", "TOPR", "DATA", "RDS", "WRS"}
+# Special registers: SP, IP, DAI, both statuses, fault information, TARGET, NEXT_IP, the fault data area's, QUIET, new context
+READABLE, WRITABLE = {0, 1, 2, 3, 4, 10, 11, 12, 14, 15, 16, 17, 18, 19}, {0, 1, 2, 3, 4, 11, 12, 20, 21, 22}
+PARTS = {0, 1, 2}                                      # DP, AP and SLOT
 
 
 def follow(asm, rom, name, start, seen):
@@ -51,8 +54,8 @@ def follow(asm, rom, name, start, seen):
             errors.append(f"{name}: {op} at {at:03x} is not built yet")
         if op == "RDS" and f["p"] not in READABLE or op == "WRS" and f["p"] not in WRITABLE:
             errors.append(f"{name}: special register {f['p']} at {at:03x} is not built yet")
-        if op in ("LD", "ST") and (f["p"] not in PARTS or f["s"] not in REGISTERS) or op == "RES" and f["d"] not in REGISTERS:
-            errors.append(f"{name}: {op} at {at:03x} uses a part or register that is not built yet")
+        if op[:2] in ("LD", "ST") and "p" in f and f["p"] not in PARTS or op == "RES" and f["f"] or op == "FLUSH" and not 0 < f["m"] < 8:
+            errors.append(f"{name}: {op} at {at:03x} uses something that is not built yet")
         if op == "STOP":
             pass
         elif op in ("END", "ENDNT"):
@@ -97,7 +100,7 @@ def build():
         if row["page"] != page:
             errors.append(f"{name}: page {page}, opcode table {row['page']}")
         kinds = [KIND[a] for a in attributes if a in KIND]
-        value = (at, kinds[0] if kinds else 1, "flow" in attributes)
+        value = (at, kinds[0] if kinds else 1, "flow" in attributes, "TRACE_" + name if "TRACE_" + name in asm.routines else "TRACE")
         n = numbers[row["class"], row["opcode"]]
         if len(kinds) > 1 or table.setdefault(n, (value, []))[0] != value:
             errors.append(f"{name}: two meanings of one opcode")
@@ -119,22 +122,24 @@ module intel_43201_rom (
     input  logic [7:0]  operator_i,        // number from intel_43201_tables
     output logic        known_o,           // it has a routine
     output logic        flow_o,            // it can replace the instruction pointer
-    output logic [1:0]  kind_o,            // use of its last operand: 0 read, 1 write, 2 both
+    output logic [1:0]  kind_o,            // use of its last operand: 0 read, 1 write, 2 both,
+                                           // 3 write, but the routine changes the stack first
     output logic [11:0] entry_o,
-{chr(10).join(f"    output logic [11:0] {n.lower()}_o,{' ' * (15 - len(n))}// routine that the sequencer starts itself" for n in ROUTINES)}
+    output logic [11:0] fault_o,           // routines that the sequencer starts itself: after a fault,
+    output logic [11:0] trace_o,           // before this instruction
 
     input  logic [11:0] addr_i,
     output logic [15:0] word_o             // 0 = NOP where the ROM is empty
 );
-{chr(10).join(f"    assign {n.lower()}_o = 12'h{asm.routines[n]:03x};" for n in ROUTINES)}
+    assign fault_o = 12'h{asm.routines["FAULT"]:03x};
 
     always_comb begin
         unique case (operator_i)''']
-    for n, ((at, kind, flow), names) in sorted(table.items()):
-        out.append(f"            8'd{n}: {{known_o, flow_o, kind_o, entry_o}} = {{1'b1, 1'b{int(flow)}, 2'd{kind}, "
-                   f"12'h{at:03x}}}; // {' '.join(names)}")
-    out.append('''            default: {known_o, flow_o, kind_o, entry_o} = 16'd0;
-        endcase
+    for n, ((at, kind, flow, trace), names) in sorted(table.items()):
+        out.append(f"            8'd{n}: {{known_o, flow_o, kind_o, entry_o, trace_o}} = {{1'b1, 1'b{int(flow)}, 2'd{kind}, "
+                   f"12'h{at:03x}, 12'h{asm.routines[trace]:03x}}}; // {' '.join(names)}")
+    out.append(f"            default: {{known_o, flow_o, kind_o, entry_o, trace_o}} = {{16'd0, 12'h{asm.routines['TRACE']:03x}}};")
+    out.append('''        endcase
 
         unique case (addr_i)''')
     for at, words, name, args in listing:

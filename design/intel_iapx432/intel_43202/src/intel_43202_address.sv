@@ -96,8 +96,11 @@ module intel_43202_address #(
     localparam logic [3:0] OpFlush   = 4'd8;  // mode_i bit 0: data object, 1: object table
     localparam logic [3:0] OpClear   = 4'd9;  // register := no object
     localparam logic [3:0] OpBase    = 4'd10; // register := data part at a physical address
-    localparam logic [3:0] OpLevel   = 4'd11; // data := level of the register's object
+    localparam logic [3:0] OpLevel   = 4'd11; // data := part_i 0: level of the register's object,
+                                              // 1: of its base object, 2: bytes of its data part
                                               // 12: level of the object that holds SLOT
+    localparam logic [3:0] OpEntry   = 4'd13; // register := the object descriptor itself, 16 bytes
+    localparam logic [3:0] OpMove    = 4'd14; // register := register disp_i[3:0], or no object
 
     localparam logic [4:0] StIdle    = 5'd0;
     localparam logic [4:0] StEnv     = 5'd1;  // check the environment
@@ -120,6 +123,7 @@ module intel_43202_address #(
     localparam logic [4:0] StMarkRd  = 5'd18; // set bits of a descriptor
     localparam logic [4:0] StMarkWr  = 5'd19;
     localparam logic [4:0] StDone    = 5'd20;
+    localparam logic [4:0] StMove    = 5'd21;
 
     // Fault codes [pp.12-9 to 12-16]
     localparam logic [15:0] AdInvalid = 16'h0200, OdInvalid = 16'h0201, OddBase = 16'h0205;
@@ -195,7 +199,7 @@ module intel_43202_address #(
     logic [23:0]  od_addr;                 // of the descriptor in low_q and high_q
     logic [15:0]  ref_level_q;
     logic [4:0]   type_built_q;
-    logic [24:0]  copied_addr;             // of the double-byte with the Copied bit
+    logic [24:0]  copied_addr;             // of the double-byte with the Copied bit; OpEntry: last byte
 
     // Final access and marking
     logic         fin_write_q, fin_other_q;
@@ -238,6 +242,7 @@ module intel_43202_address #(
             StEnv, StAdRead: s_no = {2'b00, selector_q[1:0]};
             StTable, StTabLow, StTabHigh: s_no = 4'd7;
             StMarkRd, StMarkWr: s_no = op_q == OpSelect || op_q == OpForm ? {2'b00, selector_q[1:0]} : reg_q;
+            StMove:  s_no = disp_q[3:0];
             default: s_no = reg_q;
         endcase
     end
@@ -321,7 +326,7 @@ module intel_43202_address #(
     logic        ref_beyond_data, ref_beyond_access, od_has_access;
     assign od                = {high_q[7:0], low_q};
     assign od_addr           = addr_q[23:0] - 24'd8;
-    assign copied_addr       = {1'b0, table_q} + {9'd0, seg_q, 4'h9};
+    assign copied_addr       = {1'b0, table_q} + {9'd0, seg_q, op_q == OpEntry ? 4'hF : 4'h9};
     assign od_operand        = op_q == OpForm;
     assign od_valid          = od[2];
     assign od_storage        = od[1:0] == 2'b11;
@@ -434,7 +439,7 @@ module intel_43202_address #(
             StEntry: begin
                 sel  = {dir_q, 4'h0};
                 disp = {seg_q, 4'h0};
-                bad  = {seg_q, 4'hF} > table_length_q || (op_q == OpCopied && copied_addr[24]);
+                bad  = {seg_q, 4'hF} > table_length_q || ((op_q == OpCopied || op_q == OpEntry) && copied_addr[24]);
                 code = Tables | ({seg_q, 4'hF} > table_length_q ? Overflow : Memory);
             end
             StOdLow, StOdHigh: begin
@@ -561,7 +566,7 @@ module intel_43202_address #(
                 mode_q     <= mode_i;
                 half_q     <= half_i;
                 change_q   <= change_i && op_i == OpSelect;
-                test_q     <= test_i;
+                test_q     <= test_i && op_i == OpResolve;
                 type_q     <= type_i;
                 base_q     <= base_i && op_i == OpResolve;
                 ict_q      <= ict_i && op_i == OpResolve;
@@ -592,7 +597,8 @@ module intel_43202_address #(
                                    && (op_i == OpPut || half_i ? rec_write_q[operand_i] : rec_read_q[operand_i])
                                    ? StFinal : StDone;
                     end
-                    OpResolve, OpCopied: state_q <= StAd;
+                    OpResolve, OpCopied, OpEntry: state_q <= StAd;
+                    OpMove:            state_q <= StMove;
                     OpLoad, OpStore:   state_q <= StPart;
                     OpClear: begin
                         valid_q[reg_i] <= 1'b0;
@@ -616,7 +622,6 @@ module intel_43202_address #(
                         built_accessed_q      <= 1'b1;
                         built_q.may_read      <= 1'b1;
                         built_q.may_write     <= 1'b1;
-                        test_q                <= 1'b0;
                         state_q               <= StObject;
                     end
                     OpFlush:           state_q <= StDone;
@@ -697,6 +702,32 @@ module intel_43202_address #(
                 mark_bits_q   <= 16'h0100;
                 mark_next_q   <= StDone;
                 state_q       <= op_q == OpCopied ? StMarkRd : StOdLow;
+                if (op_q == OpEntry) begin
+                    built_q.ict           <= 1'b0;
+                    built_q.allocated     <= 1'b1;
+                    built_q.refined       <= 1'b0;
+                    built_q.usable        <= 1'b1;
+                    built_q.has_data      <= 1'b1;
+                    built_q.has_access    <= 1'b0;
+                    built_q.level         <= 16'd0;
+                    built_q.base_level    <= 16'd0;
+                    built_q.access_length <= 16'd0;
+                    built_q.data_length   <= 16'd15;
+                    built_q.entry         <= 24'd0;
+                    built_q.data          <= {1'b0, table_q + {8'd0, seg_q, 4'h0}};
+                    built_q.access        <= {1'b0, table_q + {8'd0, seg_q, 4'h0}};
+                    {built_altered_q, built_accessed_q} <= 2'b11;
+                    built_q.may_read      <= 1'b1;
+                    built_q.may_write     <= 1'b1;
+                    state_q               <= StObject;
+                end
+            end
+            StMove: begin
+                built_q          <= s;
+                built_accessed_q <= accessed_q[s_no];
+                built_altered_q  <= altered_q[s_no];
+                state_q          <= s_valid ? StObject : StDone;
+                if (!s_valid) valid_q[reg_q] <= 1'b0;
             end
             StOdLow: if (ended) begin
                 low_q   <= rsp_data_i[63:0];
@@ -797,7 +828,8 @@ module intel_43202_address #(
                 mark_next_q    <= StFinal;
                 state_q        <= mark_part ? StMarkRd : StFinal;
                 if (op_q == OpLevel) begin
-                    rdata_q <= {64'd0, s.level};
+                    rdata_q <= part_q == 2'd0 ? {64'd0, s.level} : part_q == 2'd1 ? {64'd0, s.base_level}
+                             : s.has_data ? {63'd0, {1'b0, s.data_length} + 17'd1} : 80'd0;
                     state_q <= StDone;
                 end
             end

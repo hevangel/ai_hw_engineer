@@ -42,6 +42,11 @@ RES	10100001ddddssss	ktttttf000000000	d s k t f	43202	rom	S[d] := object of AD W
 LVL	10100010ddddssss	-	d s	43202	rom	W[d] := level of S[s]
 SLVL	10100011dddd0000	-	d	43202	rom	W[d] := level of the object that holds SLOT; of the base object for a refinement
 COP	101001000000ssss	-	s	43202	rom	Set the Copied bit of the object of AD W[s]
+ODR	10100101ddddssss	-	d s	43202	rom	S[d] := the 16 bytes of the object descriptor that AD W[s] names, as a data part. For a refinement: its own descriptor
+MOVS	10100110ddddssss	-	d s	43202	rom	S[d] := S[s]; no object if S[s] has none
+CLR	10100111dddd0000	-	d	43202	rom	S[d] := no object
+LVLB	10101000ddddssss	-	d s	43202	rom	W[d] := level of S[s]; of the base object for a refinement
+DLEN	10101001ddddssss	-	d s	43202	rom	W[d] := bytes in the data part of S[s], 0 to 65536
 FORM	1011000000nn0000	1 to 7 words	n	43202	decoder	Form the address of operand n, see chip_interface.md section 3
 GET	10110001nn00dddd	-	d n	43202	rom	W[d] := operand n. A stack operand is popped
 PUT	10110010nn00dddd	-	d n	43202	rom	Operand n := W[d]. A stack operand is pushed
@@ -55,7 +60,7 @@ RDS	110100p0ddddpppp	-	d p	43202	rom	W[d] := special register p
 WRS	110100p1ddddpppp	-	d p	43202	rom	Special register p := W[d]
 PUSH	11100000dddd0zzz	-	d z	43202	rom	Push z bytes of W[d] on the operand stack
 POP	11100001dddd0zzz	-	d z	43202	rom	Pop z bytes from the operand stack
-FLUSH	11110000000mmmmm	-	m	43202	rom	Empty caches: bit 0 data object, 1 object table, 2 context, 3 process, 4 processor
+FLUSH	11110000000mmmmm	-	m	43202	rom	Empty caches: bit 0 data object, 1 object table, 2 context: the top-of-stack register goes to memory, 3 process, 4 processor
 WAIT	11110001nnnnnnnn	-	n	43202	rom	Wait 4n clocks
 EVT	11110010000000ee	-	e	43202	rom	COND := event e waiting: 0 end of service period, 1 bus error
 FETCH	1111001100000000	-	-	43202	decoder	Read the next 4 bytes of the instruction object; the 43201 takes them from ACD

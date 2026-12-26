@@ -12,7 +12,7 @@ module tb_intel_gdp_programs #(
     parameter int unsigned TABLE_ENTRIES  = 4
 );
     localparam int unsigned Image = 'h12000;
-    localparam int unsigned Limit = 4000; // clocks for one instruction
+    localparam int unsigned Limit = 40000; // clocks for one instruction
 
     logic clk = 1'b0, rst_n = 1'b0;
     always #5 clk = !clk;
@@ -54,9 +54,9 @@ module tb_intel_gdp_programs #(
         logic [2:0]  length;
         logic [1:0]  modifier;
         logic [79:0] data;
-        logic        error;
+        logic [1:0]  error;                // 1: bus error, 2: another processor has just stored the data
     } access_t;
-    localparam int unsigned MaxAccesses = 256;
+    localparam int unsigned MaxAccesses = 512;
     logic [7:0]  mem [Image];
     access_t     want [MaxAccesses];
     int unsigned wanted = 0, made = 0;
@@ -71,6 +71,12 @@ module tb_intel_gdp_programs #(
     function automatic int unsigned bytes_of(input logic [2:0] code);
         return code == 3'd0 ? 1 : {28'd0, code, 1'b0};
     endfunction
+
+    // A lock that is taken: the old value goes back, and 300 clocks pass before the next try [p.10-63].
+    logic        refused = 1'b0;
+    logic [23:0] refused_addr;
+    int unsigned refused_at;
+    int unsigned retries = 0;
 
     // The whole address is known: is this the access that must come now?
     task automatic check_access;
@@ -100,9 +106,21 @@ module tb_intel_gdp_programs #(
                 check(spec == {w.other, w.write, w.rmw, w.length, w.modifier},
                       $sformatf("specification %b, expected %b", spec, {w.other, w.write, w.rmw, w.length, w.modifier}));
                 check(addr == w.addr, $sformatf("address %h, expected %h", addr, w.addr));
-                error = w.error;
+                error = w.error == 2'd1;
+                if (w.error == 2'd2) begin
+                    for (int unsigned i = 0; i < n; i++) mem[{8'd0, addr} + i] = w.data[8*i +: 8];
+                    stored = w.data;
+                end
                 rdata = w.data;            // for a write: what must come
-                if (!w.write && !w.other && !w.error && {8'd0, addr} + n <= Image)
+                if (refused && spec[6:5] == 2'b01 && addr == refused_addr) begin
+                    retries++;
+                    check(clocks - refused_at >= 300 && clocks - refused_at < 400,
+                          $sformatf("next try of a lock after %0d clocks", clocks - refused_at));
+                end
+                refused      = spec[6:5] == 2'b11 && stored == w.data;
+                refused_addr = addr;
+                refused_at   = clocks;
+                if (!w.write && !w.other && !error && {8'd0, addr} + n <= Image)
                     check(stored == w.data, "memory differs from the model's");
             end
             made++;
@@ -161,7 +179,7 @@ module tb_intel_gdp_programs #(
             if ($fscanf(file, "%s", word) != 1 || word != "A") $fatal(1, "access expected in program %0d", programs);
             numbers(8, v);
             want[i] = '{other: v[0][0], write: v[1][0], rmw: v[2][0], addr: v[3][23:0], length: v[4][2:0],
-                        modifier: v[5][1:0], data: v[6], error: v[7][0]};
+                        modifier: v[5][1:0], data: v[6], error: v[7][1:0]};
         end
         wanted = count;
         made   = 0;
@@ -285,9 +303,9 @@ module tb_intel_gdp_programs #(
                 check(stopped, "goes on after a stop");
             end
         end
-        $display("%0d programs, %0d instructions, %0d accesses, %0d known answers, %0d clocks, %0d checks, %0d failures",
-                 programs, instructions, accesses, answers, clocks, checks, failures);
-        if (failures == 0 && instructions > 1000 && answers > 10 && $feof(file) != 0) $display("TEST PASSED");
+        $display("%0d programs, %0d instructions, %0d accesses, %0d known answers, %0d retries of locks, %0d clocks, %0d checks, %0d failures",
+                 programs, instructions, accesses, answers, retries, clocks, checks, failures);
+        if (failures == 0 && instructions > 1000 && answers > 10 && retries > 30 && $feof(file) != 0) $display("TEST PASSED");
         else $display("TEST FAILED");
         $finish;
     end

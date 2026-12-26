@@ -109,8 +109,10 @@ module intel_43201_sequencer (
     logic [11:0] entry, fault_entry, trace_entry;
     logic [15:0] rom_word;
     logic        condition, conditional, two_words;
+    logic        undecoded;                // no operator to execute
+    assign undecoded = undefined_i || fetch_fault_i || fetch_error_i;
     intel_43201_rom u_rom (
-        .operator_i, .known_o(known), .flow_o(flow), .kind_o(last_kind), .entry_o(entry),
+        .operator_i(undecoded ? 8'd0 : operator_i), .known_o(known), .flow_o(flow), .kind_o(last_kind), .entry_o(entry),
         .fault_o(fault_entry), .trace_o(trace_entry), .addr_i(pc_q), .word_o(rom_word));
 
     // Operator ID# of the manual [pp.10-2 to 10-8]: the three branches with a branch reference have
@@ -187,11 +189,9 @@ module intel_43201_sequencer (
     end
 
     // --------------------------------------------------------------
-    logic       undecoded;                 // no operator to execute
     logic to_memory;                       // the last operand is a result that goes there [p.12-6]
     assign to_memory     = last_kind != 2'd0 && (count == 2'd3 ? !opnd_i[8] : count == 2'd2 ? !opnd_i[5]
                                                  : count == 2'd1 && !opnd_i[2]);
-    assign undecoded     = undefined_i || fetch_fault_i || fetch_error_i;
     // The buffer first: the decoder may be waiting for it.
     assign fetch_ready_o = state_q == StNext && settled && !broken;
     assign code_end_o    = state_q == StFetch && settled && class_now == 5'd4;

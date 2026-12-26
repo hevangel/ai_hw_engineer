@@ -12,7 +12,7 @@ module intel_43202_context (
     output logic [1:0]  f_state_o,
     output logic [15:0] f_sp_saved_o,
     output logic [16:0] f_tos_saved_o,
-    output logic [1:0]  f_op_o,
+    output logic [2:0]  f_op_o,
     output logic [2:0]  f_length_o,
     output logic [16:0] f_next_o,
 `endif
@@ -25,7 +25,7 @@ module intel_43202_context (
     // Operand stack. Each accepted operation ends with one done_o.
     input  logic        op_valid_i,
     output logic        op_ready_o,
-    input  logic [1:0]  op_i,              // Op* below
+    input  logic [2:0]  op_i,              // Op* below
     input  logic [2:0]  length_i,          // 0 to 4: 1, 2, 4, 8, 10 bytes
     input  logic [79:0] data_i,
     output logic        done_o,
@@ -59,8 +59,10 @@ module intel_43202_context (
     output logic [15:0] step_code_o,
     input  logic        cancel_i,          // fault
     input  logic        cancel_early_i,    // before the operation: the old stack comes back
-    input  logic        set_sp_i,          // new context
+    input  logic        set_sp_i,          // new context, with an empty register
     input  logic        set_ip_i,
+    input  logic        set_flow_i,        // with set_ip_i: the running instruction goes on there
+    input  logic        change_sp_i,       // new value of this instruction; the register is empty
     input  logic [15:0] set_value_i,
 
     output logic [15:0] ip_o,              // of this instruction
@@ -74,10 +76,11 @@ module intel_43202_context (
     output logic [15:0] sp_before_o,       // both before this instruction
     output logic        tos_valid_before_o
 );
-    localparam logic [1:0] OpPop  = 2'd0;
-    localparam logic [1:0] OpPush = 2'd1;
-                                           // 2: read without popping
-    localparam logic [1:0] OpRoom = 2'd3;  // only check that a push of this length fits
+    localparam logic [2:0] OpPop   = 3'd0;
+    localparam logic [2:0] OpPush  = 3'd1;
+                                            // 2: read without popping
+    localparam logic [2:0] OpRoom  = 3'd3;  // only check that a push of this length fits
+    localparam logic [2:0] OpSpill = 3'd4;  // the register goes to memory
 
     localparam logic [1:0] StIdle   = 2'd0;
     localparam logic [1:0] StCheck  = 2'd1;
@@ -88,7 +91,8 @@ module intel_43202_context (
     localparam logic [15:0] IpOverflow = 16'h0020, Displacement = 16'h0400;  // [pp.12-9, 12-30]
 
     // ------------------------------------------------------------ operand stack
-    logic [1:0]  state_q, op_q;
+    logic [1:0]  state_q;
+    logic [2:0]  op_q;
     logic [2:0]  length_q;
     logic [79:0] data_q;
     logic        wait_q, done_q, fault_q, mem_fault_q, tos_valid_q, tos_valid_saved_q;
@@ -159,7 +163,10 @@ module intel_43202_context (
             end
             StCheck: begin
                 code_q <= writes ? Overflow : Underflow;
-                if (writes ? too_long : too_short) begin
+                if (op_q == OpSpill) begin
+                    done_q  <= !tos_valid_q;
+                    state_q <= tos_valid_q ? StSpill : StIdle;
+                end else if (writes ? too_long : too_short) begin
                     fault_q <= 1'b1;
                     done_q  <= 1'b1;
                     state_q <= StIdle;
@@ -232,8 +239,10 @@ module intel_43202_context (
         if (set_ip_i) begin
             ip_q     <= set_value_i;
             next_q   <= {1'b0, set_value_i};
-            jumped_q <= 1'b0;
+            jump_q   <= set_value_i;
+            jumped_q <= set_flow_i;
         end
+        if (change_sp_i) sp_q <= set_value_i;
 
         if (!rst_n) begin
             state_q           <= StIdle;

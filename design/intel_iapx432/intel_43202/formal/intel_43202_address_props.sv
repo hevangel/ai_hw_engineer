@@ -111,7 +111,7 @@ module intel_43202_address_props (
 
     localparam logic [4:0] Env = 5'd1, AdRead = 5'd2, Table = 5'd4, TabLow = 5'd5, TabHigh = 5'd6, OdLow = 5'd10, OdHigh = 5'd11,
         Operand = 5'd14,
-        Record = 5'd15, Part = 5'd16, Done = 5'd20, Final = 5'd17, MarkRd = 5'd18, MarkWr = 5'd19, TabLoad = 5'd8;
+        Record = 5'd15, Part = 5'd16, Done = 5'd20, Final = 5'd17, MarkRd = 5'd18, MarkWr = 5'd19, TabLoad = 5'd8, Move = 5'd21;
     localparam logic [3:0] Form = 4'd0, Get = 4'd1, Put = 4'd2, Select = 4'd3, Resolve = 4'd4, Load = 4'd5,
         Store = 4'd6, Copied = 4'd7;
 
@@ -126,7 +126,7 @@ module intel_43202_address_props (
         if (!started) assume (!rst_n);
         assume (!(answer && !open));
         assume (length <= 3'd4);
-        assume (op <= 4'd12);
+        assume (op <= 4'd14);
         assume (mode <= 2'd2);
     end
 
@@ -199,10 +199,11 @@ module intel_43202_address_props (
         `C1(waiting == open)
         if (state != 5'd0) `C1(f_length <= 3'd4)
         // Which operation can be in which state
-        `C1(state <= 5'd20)
+        `C1(state <= 5'd21)
         if (state == Env)                       `C1(f_op == Form || f_op == Select)
         if (state == Operand || state == Record) `C1(f_op == Form)
         if (state == Part)                      `C1(f_op == Load || f_op == Store || f_op == 4'd11)
+        if (state == Move)                      `C1(f_op == 4'd14)
         if (state == MarkRd || state == MarkWr)
             `C1(next == AdRead || next == TabLoad || next == Record || next == Final || (next == Done && f_op == Copied))
         `C1(!waiting || env || before || state == TabLow || state == TabHigh || state == OdLow || state == OdHigh
@@ -297,6 +298,8 @@ module intel_43202_address_props (
         cover (done && !fault && $past(state == AdRead) && f_op == Select && f_change && f_selector[1:0] == 2'd3);
         cover (done && !fault && $past(state == Record));
         cover (state == OdHigh && answer && !error);
+        cover (done && !fault && f_op == 4'd13);
+        cover (state == Move && r_valid);
         cover (state == TabLoad && $past(state == MarkWr));
         cover (done && fault && code == 16'h6080);
     end

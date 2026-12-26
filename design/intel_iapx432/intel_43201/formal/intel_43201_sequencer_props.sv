@@ -35,9 +35,10 @@ module intel_43201_sequencer_props (
     logic [1:0]  f_step;
     logic [6:0]  f_need;
     logic [11:0] f_pc;
-    // The entries, from the ROM itself
+    // The entries, from the ROM itself. Return and Return and Fault have their own trace
+    // microprograms; an instruction that could not be decoded has the general one, number 0.
     logic [11:0] fault_entry, trace_entry;
-    intel_43201_rom rom (.operator_i(8'd0), .addr_i(12'd0), .fault_o(fault_entry), .trace_o(trace_entry));
+    intel_43201_rom rom (.operator_i(undefined || fetch_fault || fetch_error ? 8'd0 : operator_no), .addr_i(12'd0), .fault_o(fault_entry), .trace_o(trace_entry));
     intel_43201_sequencer dut (
         .f_state_o(f_state), .f_depth_o(f_depth), .f_sent_o(f_sent), .f_step_o(f_step), .f_need_o(f_need),
         .f_pc_o(f_pc), .f_word_o(f_word), .clk, .rst_n,
@@ -88,6 +89,7 @@ module intel_43201_sequencer_props (
     logic       l_live = 1'b0, l_settled = 1'b0, l_broken = 1'b0, l_idle = 1'b0, l_restart = 1'b0;
     logic [3:0] l_state = 4'd0;
     logic       l_stuck = 1'b0, l_note = 1'b0, l_begin = 1'b0, l_trace = 1'b0;
+    logic [11:0] l_entry = 12'd0;
     logic       settled, broken;
     assign settled = is[6] && !f_sent;
     assign broken  = is[4:0] == 5'd1 || is[4:0] == 5'd2 || is[4:0] == 5'd3;
@@ -107,6 +109,7 @@ module intel_43201_sequencer_props (
         l_note  <= f_state == Note;
         l_begin <= f_state == Next && settled && !broken && !fetch && valid;
         l_trace <= is[5];
+        l_entry <= trace_entry;
         {l_live, l_settled, l_broken, l_restart} <= {started && rst_n, settled, broken, restart};
         {l_state, l_idle}   <= {f_state, f_state == Next && !fetch && !valid};
         {l_record, l_valid, l_ready} <= {record, valid, ready};
@@ -125,6 +128,11 @@ module intel_43201_sequencer_props (
             if (f_state == 4'd9 && f_word[15:13] == 3'b100) assume (has_second(f_word));
             // Nor do those that only the decoder makes: FORM, FETCH, LEN, BREF.
             if (f_state == 4'd9) assume (f_word[15:8] != 8'hB0 && f_word[15:8] != 8'hF3 && f_word[15:9] != 7'h7A);
+
+`ifdef COVER
+            // Two parts of the ROM have every kind of word. Examples from there are quicker to find.
+            assume (f_pc[11:8] == 4'd4 || f_pc[11:6] == 6'd1);
+`endif
 
             // Exchange
             if (now_first)            `CHECK (quiet && ui != 16'h0000);
@@ -151,7 +159,7 @@ module intel_43201_sequencer_props (
             if (l_live && l_note) `CHECK (f_state == Load && f_sent && f_pc == fault_entry && f_depth == 3'd0
                                           && ui[15:8] == 8'h00 && ui[7:0] != 8'd221 && ui[7:0] <= 8'd252);
             // A trace event comes before the instruction, even before one that cannot be decoded
-            if (l_live && l_begin) `CHECK ((f_state == Load && !f_sent && f_pc == trace_entry && f_depth == 3'd0) == l_trace);
+            if (l_live && l_begin) `CHECK ((f_state == Load && !f_sent && f_pc == l_entry && f_depth == 3'd0) == l_trace);
             // Silence after class 3, until there is a new instruction pointer
             if (l_live && l_settled && l_stuck && l_state != Stop) `CHECK (f_state == Stop && !f_sent);
             if (l_live && l_state == Stop) `CHECK (!f_sent && (f_state == Stop) == !l_restart);
@@ -159,14 +167,22 @@ module intel_43201_sequencer_props (
     end
 
     always_ff @(posedge clk) if (started) begin
+`ifdef C1
         cover (f_state == 4'd11 && l_state == 4'd12);
-        cover (l_note && ui[7:0] == 8'd222);
-        cover (l_begin && l_trace);
         cover (f_state == Stop && l_stuck && l_settled);
-        cover (head && form_words(ui) == 3'd6);
-        cover (l_state == 4'd9 && f_state == 4'd11);
         cover (l_state == 4'd11 && l_restart);
+`endif
+`ifdef C2
+        cover (head && form_words(ui) == 3'd6);
         cover (unbuilt);
+`endif
+`ifdef C4
+        cover (l_note && ui[7:0] == 8'd222);
+`endif
+`ifdef C3
+        cover (l_begin && l_trace);
+        cover (l_state == 4'd9 && f_state == 4'd11);
         cover (l_state == 4'd2 && l_broken && l_settled);
+`endif
     end
 endmodule
