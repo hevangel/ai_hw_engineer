@@ -57,7 +57,7 @@ FIELDS = [
     ("mem_op", 2),
     ("mem_wdata", 1),
     ("io_strobe", 1),
-    ("io_load", 1),
+    ("key_run", 1),
     ("sbs_vec", 1),
     ("flag_we", 1),
     ("flag_set", 1),
@@ -67,7 +67,7 @@ FIELDS = [
     ("nfc_dec", 1),
     ("illegal", 1),
     ("core", 1),
-    ("retire", 1),
+    ("key_ack", 1),
     ("trace", 1),
     ("seq_disp", 2),
     ("imm", 18),
@@ -86,14 +86,14 @@ SEQ = {
 }
 
 CC = {
-    "FALSE": 0, "TRUE": 1, "IR_IND": 2, "AC_ZERO": 3,
-    "AC_SIGN": 4, "IO_SIGN": 5, "IO_LSB": 6, "OV": 7,
+    "FALSE": 0, "TRUE": 1, "IR_IND": 2, "KEY": 3,
+    "AC_SIGN": 4, "KEY_B": 5, "IO_LSB": 6, "KEY_A": 7,
     "NFC_ZERO": 8, "EAC": 9, "IO_READY": 10, "SBS_REQ": 11,
     "IR_A7": 12, "IR_A8": 13, "IR_A9": 14, "IR_A10": 15,
     "IR_A11": 16, "IR_A3": 17, "IR_A6": 18, "SKIP_ANY": 19,
     "IR_A12": 30,
-    "IR_A2_0": 20, "IR_A5_3": 21, "PF_ALL_ZERO": 22, "SS_ALL_ZERO": 23,
-    "IO_SKIP": 24, "IR_A5": 25, "IO_ZERO": 26, "DT_DUE": 27,
+    "IR_A2_0": 20, "IR_A5_3": 21, "RIM_JMP": 22, "RIM_DIO": 23,
+    "IO_SKIP": 24, "IR_A5": 25, "STOP": 26, "DT_DUE": 27,
     "HALTED": 28, "RESULT_ZERO": 29,
     "DRP_HOLD": 31,   # the Type 23 drum is due or moving core (was ALWAYS, unused)
 }
@@ -110,7 +110,7 @@ REG = {"AC": 0, "IO": 1, "TMP0": 2, "TMP1": 3, "ZERO": 4}
 D = {
     "ZERO": 0, "ONE": 1, "ONES": 2, "MB": 3, "MEM": 4, "ADDR": 5,
     "ADDR1": 6, "PC": 7, "MA": 8, "TW": 9, "SS": 10, "Y": 11,
-    "SHF": 12, "IMM": 13, "STATUS": 14, "DEVDATA": 15, "EPC": 16, "EA": 17, "IMMB": 18,
+    "SHF": 12, "IMM": 13, "STATUS": 14, "DEVDATA": 15, "EPC": 16, "EA": 17, "IMMB": 18, "TA": 19,
 }
 
 SHF = {"NONE": 0, "LEFT": 1, "RIGHT": 2}
@@ -289,8 +289,8 @@ def assemble(source: str) -> tuple[list[Word], dict[str, int], str]:
                 values["mem_wdata"] = 1 if value.upper() == "F" else 0
             elif key == "io_strobe":
                 values["io_strobe"] = 1
-            elif key == "io_load":
-                values["io_load"] = 1
+            elif key == "key_run":
+                values["key_run"] = 1
             elif key == "sbs_vec":
                 values["sbs_vec"] = 1
             elif key == "flag_we":
@@ -309,8 +309,8 @@ def assemble(source: str) -> tuple[list[Word], dict[str, int], str]:
                 values["illegal"] = 1
             elif key == "core":
                 values["core"] = 1
-            elif key == "retire":
-                values["retire"] = 1
+            elif key == "key_ack":
+                values["key_ack"] = 1
             elif key == "trace":
                 values["trace"] = 1
             elif key == "disp":

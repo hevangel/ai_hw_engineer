@@ -36,7 +36,7 @@ package pdp1_uc_pkg;
   logic [1:0] mem_op;
   logic [0:0] mem_wdata;
   logic [0:0] io_strobe;
-  logic [0:0] io_load;
+  logic [0:0] key_run;
   logic [0:0] sbs_vec;
   logic [0:0] flag_we;
   logic [0:0] flag_set;
@@ -46,7 +46,7 @@ package pdp1_uc_pkg;
   logic [0:0] nfc_dec;
   logic [0:0] illegal;
   logic [0:0] core;
-  logic [0:0] retire;
+  logic [0:0] key_ack;
   logic [0:0] trace;
   logic [1:0] seq_disp;
   logic [17:0] imm;
@@ -61,7 +61,7 @@ module pdp1_uc (
     word_o = 104'h000e0000000000000000000000;
     case (addr_i)
       12'h000: word_o = 104'h000e018e0000008200b8000000;  // RESET1 a=AC, b=AC, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, pc_load, imm=0, ov_clr, flag_we, flag_clr, flag_sel=7
-      12'h001: word_o = 104'h0252018e220000000000000000;  // RESET2 a=IO, b=IO, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, seq=JMAP, next=RESET3
+      12'h001: word_o = 104'h0282018e220000000000000000;  // RESET2 a=IO, b=IO, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, seq=JMAP, next=RESET3
       12'h002: word_o = 104'h00b35880000000000000000000;  // F0 seq=CJP, cc=SBS_REQ, next=EVT
       12'h003: word_o = 104'h000e008e001c00080000000000;  // F1 ma_load, d=PC, src=DZ, dest=1
       12'h004: word_o = 104'h000e0080000001401000400000;  // F2 ir_load, pc_inc, mem=READ, core
@@ -71,43 +71,69 @@ module pdp1_uc (
       12'h008: word_o = 104'h000e0080000000201000400000;  // IND1 ir_ind, mem=READ, core
       12'h009: word_o = 104'h00731080000000000000000000;  // IND2 seq=CJP, cc=IR_IND, next=IND0
       12'h00a: word_o = 104'h00020080000000000000040000;  // IND3 seq=JMAP, disp=OP
-      12'h00b: word_o = 104'h0143f880000000000000000000;  // EVT seq=CJP, cc=DRP_HOLD, next=DRPW
+      12'h00b: word_o = 104'h0153f880000000000000000000;  // EVT seq=CJP, cc=DRP_HOLD, next=DRPW
       12'h00c: word_o = 104'h0f03d880000000000000000000;  //  seq=CJP, cc=DT_DUE, next=DTEV0
-      12'h00d: word_o = 104'h000e008e003800080000000000;  // SBS0 ma_load, d=STATUS, imm=0, src=DZ, dest=1
-      12'h00e: word_o = 104'h000e0108002c00002000400000;  // SBS1 a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
-      12'h00f: word_o = 104'h000e008e003800080000000001;  // SBS2 ma_load, d=STATUS, imm=1, src=DZ, dest=1
-      12'h010: word_o = 104'h000e018e864000002000400000;  // SBS3 a=ZERO, b=TMP1, d=EPC, src=DZ, fn=ADD, cn=0, dest=3, mem=WRITE, core
-      12'h011: word_o = 104'h000e008e003800080000000002;  // SBS4 ma_load, d=STATUS, imm=2, src=DZ, dest=1
-      12'h012: word_o = 104'h000e0108222c00002000400000;  // SBS5 a=IO, b=IO, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
-      12'h013: word_o = 104'h0032008e003800820100000003;  // SBS6 pc_load, d=STATUS, imm=3, sbs_vec, ov_clr, src=DZ, dest=1, seq=JMAP, next=F1
-      12'h014: word_o = 104'h0143f880000000000000000000;  // DRPW seq=CJP, cc=DRP_HOLD, next=DRPW
-      12'h015: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
-      12'h016: word_o = 104'h000e01ca000800000000000000;  // ADD_FIX a=AC, b=AC, d=ONES, src=DA, fn=AND, cn=0, dest=3
-      12'h017: word_o = 104'h000a098a000400000000000000;  //  a=AC, b=AC, d=ONE, src=DA, fn=ADD, cn=0, dest=3, seq=CRTN, cc=TRUE
-      12'h018: word_o = 104'h0022008e000000004000000000;  // SKIP_TAKEN skip, src=DZ, dest=1, seq=JMAP, next=F0
-      12'h019: word_o = 104'h000a088e000000020000000000;  // CLR_OV ov_clr, src=DZ, dest=1, seq=CRTN, cc=TRUE
-      12'h01a: word_o = 104'h01a3e080000000000000000000;  // HALT_WAIT seq=CJP, cc=HALTED, next=HALT_WAIT
-      12'h01b: word_o = 104'h00220080000000000000000000;  //  seq=JMAP, next=F0
-      12'h01c: word_o = 104'h000e008e000000000000800000;  // ILLEGAL illegal, src=DZ, dest=1
-      12'h01d: word_o = 104'h01d30880000000000000000000;  // ILLEGAL_L seq=CJP, cc=TRUE, next=ILLEGAL_L
-      12'h01e: word_o = 104'h000a098e800000000000000000;  // SUB_CLA a=ZERO, b=AC, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, seq=CRTN, cc=TRUE
-      12'h01f: word_o = 104'h000a098e820000000000000000;  // SUB_CLI a=ZERO, b=IO, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, seq=CRTN, cc=TRUE
-      12'h020: word_o = 104'h000a09ea000800000000000000;  // SUB_CMA a=AC, b=AC, d=ONES, src=DA, fn=XOR, cn=0, dest=3, seq=CRTN, cc=TRUE
-      12'h021: word_o = 104'h000a09ba002400000000000000;  // SUB_LAT a=AC, b=AC, d=TW, src=DA, fn=OR, cn=0, dest=3, seq=CRTN, cc=TRUE
-      12'h022: word_o = 104'h000a088e000000000084000000;  // SUB_FLAGS flag_we, flag_dyn, src=DZ, dest=1, seq=CRTN, cc=TRUE
-      12'h023: word_o = 104'h000a09ba004000000000000000;  // SUB_LAP a=AC, b=AC, d=EPC, src=DA, fn=OR, cn=0, dest=3, seq=CRTN, cc=TRUE
-      12'h024: word_o = 104'h01a2008e000000008000000000;  // SUB_HALT halt, src=DZ, dest=1, seq=JMAP, next=HALT_WAIT
-      12'h025: word_o = 104'h0022018e880000000000000000;  // RESET3 a=ZERO, b=ZERO, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, seq=JMAP, next=F0
+      12'h00d: word_o = 104'h0273d080000000000000000000;  //  seq=CJP, cc=STOP, next=SUB_HALT
+      12'h00e: word_o = 104'h000e008e003800080000000000;  // SBS0 ma_load, d=STATUS, imm=0, src=DZ, dest=1
+      12'h00f: word_o = 104'h000e0108002c00002000400000;  // SBS1 a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
+      12'h010: word_o = 104'h000e008e003800080000000001;  // SBS2 ma_load, d=STATUS, imm=1, src=DZ, dest=1
+      12'h011: word_o = 104'h000e018e864000002000400000;  // SBS3 a=ZERO, b=TMP1, d=EPC, src=DZ, fn=ADD, cn=0, dest=3, mem=WRITE, core
+      12'h012: word_o = 104'h000e008e003800080000000002;  // SBS4 ma_load, d=STATUS, imm=2, src=DZ, dest=1
+      12'h013: word_o = 104'h000e0108222c00002000400000;  // SBS5 a=IO, b=IO, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
+      12'h014: word_o = 104'h0032008e003800820100000003;  // SBS6 pc_load, d=STATUS, imm=3, sbs_vec, ov_clr, src=DZ, dest=1, seq=JMAP, next=F1
+      12'h015: word_o = 104'h0153f880000000000000000000;  // DRPW seq=CJP, cc=DRP_HOLD, next=DRPW
+      12'h016: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
+      12'h017: word_o = 104'h000e01ca000800000000000000;  // ADD_FIX a=AC, b=AC, d=ONES, src=DA, fn=AND, cn=0, dest=3
+      12'h018: word_o = 104'h000a098a000400000000000000;  //  a=AC, b=AC, d=ONE, src=DA, fn=ADD, cn=0, dest=3, seq=CRTN, cc=TRUE
+      12'h019: word_o = 104'h0022008e000000004000000000;  // SKIP_TAKEN skip, src=DZ, dest=1, seq=JMAP, next=F0
+      12'h01a: word_o = 104'h000a088e000000020000000000;  // CLR_OV ov_clr, src=DZ, dest=1, seq=CRTN, cc=TRUE
+      12'h01b: word_o = 104'h02931880000000000000000000;  // HALT_WAIT seq=CJP, cc=KEY, next=KEYS
+      12'h01c: word_o = 104'h01b3e080000000000000000000;  //  seq=CJP, cc=HALTED, next=HALT_WAIT
+      12'h01d: word_o = 104'h00220080000000000000000000;  //  seq=JMAP, next=F0
+      12'h01e: word_o = 104'h000e008e000000000000800000;  // ILLEGAL illegal, src=DZ, dest=1
+      12'h01f: word_o = 104'h02931880000000000000000000;  // ILLEGAL_L seq=CJP, cc=KEY, next=KEYS
+      12'h020: word_o = 104'h01f20080000000000000000000;  //  seq=JMAP, next=ILLEGAL_L
+      12'h021: word_o = 104'h000a098e800000000000000000;  // SUB_CLA a=ZERO, b=AC, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, seq=CRTN, cc=TRUE
+      12'h022: word_o = 104'h000a098e820000000000000000;  // SUB_CLI a=ZERO, b=IO, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, seq=CRTN, cc=TRUE
+      12'h023: word_o = 104'h000a09ea000800000000000000;  // SUB_CMA a=AC, b=AC, d=ONES, src=DA, fn=XOR, cn=0, dest=3, seq=CRTN, cc=TRUE
+      12'h024: word_o = 104'h000a09ba002400000000000000;  // SUB_LAT a=AC, b=AC, d=TW, src=DA, fn=OR, cn=0, dest=3, seq=CRTN, cc=TRUE
+      12'h025: word_o = 104'h000a088e000000000084000000;  // SUB_FLAGS flag_we, flag_dyn, src=DZ, dest=1, seq=CRTN, cc=TRUE
+      12'h026: word_o = 104'h000a09ba004000000000000000;  // SUB_LAP a=AC, b=AC, d=EPC, src=DA, fn=OR, cn=0, dest=3, seq=CRTN, cc=TRUE
+      12'h027: word_o = 104'h01b2008e000000008000000000;  // SUB_HALT halt, src=DZ, dest=1, seq=JMAP, next=HALT_WAIT
+      12'h028: word_o = 104'h0022018e880000000000000000;  // RESET3 a=ZERO, b=ZERO, d=ZERO, src=DZ, fn=ADD, cn=0, dest=3, seq=JMAP, next=F0
+      12'h029: word_o = 104'h02f32880000000000000000000;  // KEYS seq=CJP, cc=KEY_B, next=KEYS_DR
+      12'h02a: word_o = 104'h02c33880000000000000000000;  //  seq=CJP, cc=KEY_A, next=K_EXAM
+      12'h02b: word_o = 104'h0022008e004c00820200200000;  // K_START pc_load, d=TA, src=DZ, dest=1, ov_clr, key_ack, key_run, seq=JMAP, next=F0
+      12'h02c: word_o = 104'h000e008e004c00080000000000;  // K_EXAM ma_load, d=TA, src=DZ, dest=1
+      12'h02d: word_o = 104'h000e0080000000101000400000;  //  mb_load, mem=READ, core
+      12'h02e: word_o = 104'h01b2018e800c00000000200000;  //  a=ZERO, b=AC, d=MB, src=DZ, fn=ADD, cn=0, dest=3, key_ack, seq=JMAP, next=HALT_WAIT
+      12'h02f: word_o = 104'h03233880000000000000000000;  // KEYS_DR seq=CJP, cc=KEY_A, next=K_READ
+      12'h030: word_o = 104'h000e008e004c00080000000000;  // K_DEP ma_load, d=TA, src=DZ, dest=1
+      12'h031: word_o = 104'h01b2018e862400002000600000;  //  a=ZERO, b=TMP1, d=TW, src=DZ, fn=ADD, cn=0, dest=3, mem=WRITE, core, key_ack, seq=JMAP, next=HALT_WAIT
+      12'h032: word_o = 104'h000e008e000000000400000000;  // K_READ io_strobe, src=DZ, dest=1
+      12'h033: word_o = 104'h03335480000000000000000000;  // K_READ_W seq=CJP, cc=IO_READY, cc_inv, next=K_READ_W
+      12'h034: word_o = 104'h03f3d080000000000000000000;  //  seq=CJP, cc=STOP, next=K_READ_X
+      12'h035: word_o = 104'h000e008e000000400000000000;  //  ir_load, src=DZ, dest=1
+      12'h036: word_o = 104'h03d3b080000000000000000000;  //  seq=CJP, cc=RIM_JMP, next=K_READ_GO
+      12'h037: word_o = 104'h03e3bc80000000000000000000;  //  seq=CJP, cc=RIM_DIO, cc_inv, next=K_READ_BAD
+      12'h038: word_o = 104'h000e008e004400080000000000;  //  ma_load, d=EA, src=DZ, dest=1
+      12'h039: word_o = 104'h000e008e000000000400000000;  //  io_strobe, src=DZ, dest=1
+      12'h03a: word_o = 104'h03a35480000000000000000000;  // K_READ_D seq=CJP, cc=IO_READY, cc_inv, next=K_READ_D
+      12'h03b: word_o = 104'h03f3d080000000000000000000;  //  seq=CJP, cc=STOP, next=K_READ_X
+      12'h03c: word_o = 104'h0322018e823c00002000400000;  //  a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3, mem=WRITE, core, seq=JMAP, next=K_READ
+      12'h03d: word_o = 104'h0022008e004400800200200000;  // K_READ_GO pc_load, d=EA, src=DZ, dest=1, key_ack, key_run, seq=JMAP, next=F0
+      12'h03e: word_o = 104'h01f2008e000000000000a00000;  // K_READ_BAD illegal, key_ack, src=DZ, dest=1, seq=JMAP, next=ILLEGAL_L
+      12'h03f: word_o = 104'h01b2008e000000000000200000;  // K_READ_X key_ack, src=DZ, dest=1, seq=JMAP, next=HALT_WAIT
       12'h0f0: word_o = 104'h000e008e000000000000000000;  // DTEV0 src=DZ, dest=1
       12'h0f1: word_o = 104'h0022008e000000000000000000;  // DTEV1 seq=JMAP, next=F0, src=DZ, dest=1
       12'h0f8: word_o = 104'h00000080000000000000000000;  // JZ seq=JZ
-      12'h100: word_o = 104'h01c20080000000000000000000;  // SLOT_00 seq=JMAP, next=ILLEGAL
+      12'h100: word_o = 104'h01e20080000000000000000000;  // SLOT_00 seq=JMAP, next=ILLEGAL
       12'h108: word_o = 104'h40120080000000000000000000;  // SLOT_01 seq=JMAP, next=H_AND
       12'h110: word_o = 104'h41120080000000000000000000;  // SLOT_02 seq=JMAP, next=H_IOR
       12'h118: word_o = 104'h42120080000000000000000000;  // SLOT_03 seq=JMAP, next=H_XOR
       12'h120: word_o = 104'h43120080000000000000000000;  // SLOT_04 seq=JMAP, next=H_XCT
-      12'h128: word_o = 104'h01c20080000000000000000000;  // SLOT_05 seq=JMAP, next=ILLEGAL
-      12'h130: word_o = 104'h01c20080000000000000000000;  // SLOT_06 seq=JMAP, next=ILLEGAL
+      12'h128: word_o = 104'h01e20080000000000000000000;  // SLOT_05 seq=JMAP, next=ILLEGAL
+      12'h130: word_o = 104'h01e20080000000000000000000;  // SLOT_06 seq=JMAP, next=ILLEGAL
       12'h138: word_o = 104'h45120080000000000000000000;  // SLOT_07 seq=JMAP, next=H_CAL
       12'h140: word_o = 104'h48120080000000000000000000;  // SLOT_10 seq=JMAP, next=H_LAC
       12'h148: word_o = 104'h49120080000000000000000000;  // SLOT_11 seq=JMAP, next=H_LIO
@@ -116,7 +142,7 @@ module pdp1_uc (
       12'h160: word_o = 104'h4c120080000000000000000000;  // SLOT_14 seq=JMAP, next=H_DIP
       12'h168: word_o = 104'h4d120080000000000000000000;  // SLOT_15 seq=JMAP, next=H_DIO
       12'h170: word_o = 104'h4e120080000000000000000000;  // SLOT_16 seq=JMAP, next=H_DZM
-      12'h178: word_o = 104'h01c20080000000000000000000;  // SLOT_17 seq=JMAP, next=ILLEGAL
+      12'h178: word_o = 104'h01e20080000000000000000000;  // SLOT_17 seq=JMAP, next=ILLEGAL
       12'h180: word_o = 104'h50120080000000000000000000;  // SLOT_20 seq=JMAP, next=H_ADD
       12'h188: word_o = 104'h51120080000000000000000000;  // SLOT_21 seq=JMAP, next=H_SUB
       12'h190: word_o = 104'h52120080000000000000000000;  // SLOT_22 seq=JMAP, next=H_IDX
@@ -131,7 +157,7 @@ module pdp1_uc (
       12'h1d8: word_o = 104'h5b120080000000000000000000;  // SLOT_33 seq=JMAP, next=H_SFT
       12'h1e0: word_o = 104'h5c120080000000000000000000;  // SLOT_34 seq=JMAP, next=H_LAW
       12'h1e8: word_o = 104'h5d120080000000000000000000;  // SLOT_35 seq=JMAP, next=H_IOT
-      12'h1f0: word_o = 104'h01c20080000000000000000000;  // SLOT_36 seq=JMAP, next=ILLEGAL
+      12'h1f0: word_o = 104'h01e20080000000000000000000;  // SLOT_36 seq=JMAP, next=ILLEGAL
       12'h1f8: word_o = 104'h5e120080000000000000000000;  // SLOT_37 seq=JMAP, next=H_OPR
       12'h200: word_o = 104'h0022008e000000000000000000;  // IO_WAIT seq=JMAP, next=F0, src=DZ, dest=1
       12'h204: word_o = 104'h000e008e000000000400000000;  // IO_RDR io_strobe, src=DZ, dest=1
@@ -181,14 +207,14 @@ module pdp1_uc (
       12'h2c9: word_o = 104'h000e018e823c00000000000000;  //  a=ZERO, b=IO, d=DEVDATA, src=DZ, fn=ADD, cn=0, dest=3
       12'h2ca: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
       12'h2cc: word_o = 104'h000e008e000000000400000000;  // IO_DTD io_strobe, src=DZ, dest=1
-      12'h2cd: word_o = 104'h0183c080000000000000000000;  //  seq=CJP, cc=IO_SKIP, next=SKIP_TAKEN
+      12'h2cd: word_o = 104'h0193c080000000000000000000;  //  seq=CJP, cc=IO_SKIP, next=SKIP_TAKEN
       12'h2ce: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
-      12'h2d0: word_o = 104'h0183c080000000000000000000;  // IO_DSE seq=CJP, cc=IO_SKIP, next=SKIP_TAKEN
+      12'h2d0: word_o = 104'h0193c080000000000000000000;  // IO_DSE seq=CJP, cc=IO_SKIP, next=SKIP_TAKEN
       12'h2d1: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
       12'h2f0: word_o = 104'h000e008e000000000400000000;  // IO_EXT io_strobe, src=DZ, dest=1
       12'h2f1: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
       12'h300: word_o = 104'h000e008e000000000000800000;  //  illegal, src=DZ, dest=1
-      12'h301: word_o = 104'h01c20080000000000000000000;  //  seq=JMAP, next=ILLEGAL
+      12'h301: word_o = 104'h01e20080000000000000000000;  //  seq=JMAP, next=ILLEGAL
       12'h308: word_o = 104'h000e010e0030c0000001000000;  // SFT_RAL a=AC, b=AC, d=SHF, shf=LEFT, fill=ROT, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec
       12'h309: word_o = 104'h00234080000000000000000000;  // SFT_RAL_T seq=CJP, cc=NFC_ZERO, next=F0
       12'h30a: word_o = 104'h3082008e000000000000000000;  //  seq=JMAP, next=SFT_RAL, src=DZ, dest=1
@@ -201,7 +227,7 @@ module pdp1_uc (
       12'h31b: word_o = 104'h000e010e0030b0000001000000;  // SFT_RCL_AC a=AC, b=AC, d=SHF, shf=LEFT, fill=EXT_B, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec
       12'h31c: word_o = 104'h00234080000000000000000000;  // SFT_RCL_T seq=CJP, cc=NFC_ZERO, next=F0
       12'h31d: word_o = 104'h3182008e000000000000000000;  //  seq=JMAP, next=SFT_RCL, src=DZ, dest=1
-      12'h320: word_o = 104'h01c20080000000000000000000;  // SFT_BAD4 seq=JMAP, next=ILLEGAL
+      12'h320: word_o = 104'h01e20080000000000000000000;  // SFT_BAD4 seq=JMAP, next=ILLEGAL
       12'h328: word_o = 104'h000e010e003098000001000000;  // SFT_SAL a=AC, b=AC, d=SHF, shf=LEFT, fill=SIGN, shf_sign, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec
       12'h329: word_o = 104'h00234080000000000000000000;  // SFT_SAL_T seq=CJP, cc=NFC_ZERO, next=F0
       12'h32a: word_o = 104'h3282008e000000000000000000;  //  seq=JMAP, next=SFT_SAL, src=DZ, dest=1
@@ -214,7 +240,7 @@ module pdp1_uc (
       12'h33b: word_o = 104'h000e010e0030b8000001000000;  // SFT_SCL_AC a=AC, b=AC, d=SHF, shf=LEFT, fill=EXT_B, shf_sign, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec
       12'h33c: word_o = 104'h00234080000000000000000000;  // SFT_SCL_T seq=CJP, cc=NFC_ZERO, next=F0
       12'h33d: word_o = 104'h3382008e000000000000000000;  //  seq=JMAP, next=SFT_SCL, src=DZ, dest=1
-      12'h340: word_o = 104'h01c20080000000000000000000;  // SFT_BAD8 seq=JMAP, next=ILLEGAL
+      12'h340: word_o = 104'h01e20080000000000000000000;  // SFT_BAD8 seq=JMAP, next=ILLEGAL
       12'h348: word_o = 104'h000e010e003140000001000000;  // SFT_RAR a=AC, b=AC, d=SHF, shf=RIGHT, fill=ROT, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec
       12'h349: word_o = 104'h00234080000000000000000000;  // SFT_RAR_T seq=CJP, cc=NFC_ZERO, next=F0
       12'h34a: word_o = 104'h3482008e000000000000000000;  //  seq=JMAP, next=SFT_RAR, src=DZ, dest=1
@@ -227,7 +253,7 @@ module pdp1_uc (
       12'h35b: word_o = 104'h000e010e003130000001000000;  // SFT_RCR_AC a=AC, b=AC, d=SHF, shf=RIGHT, fill=EXT_B, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec
       12'h35c: word_o = 104'h00234080000000000000000000;  // SFT_RCR_T seq=CJP, cc=NFC_ZERO, next=F0
       12'h35d: word_o = 104'h3582008e000000000000000000;  //  seq=JMAP, next=SFT_RCR, src=DZ, dest=1
-      12'h360: word_o = 104'h01c20080000000000000000000;  // SFT_BAD12 seq=JMAP, next=ILLEGAL
+      12'h360: word_o = 104'h01e20080000000000000000000;  // SFT_BAD12 seq=JMAP, next=ILLEGAL
       12'h368: word_o = 104'h000e010e003110000001000000;  // SFT_SAR a=AC, b=AC, d=SHF, shf=RIGHT, fill=SIGN, src=DZ, fn=ADD, cn=0, dest=2, nfc_dec
       12'h369: word_o = 104'h00234080000000000000000000;  // SFT_SAR_T seq=CJP, cc=NFC_ZERO, next=F0
       12'h36a: word_o = 104'h3682008e000000000000000000;  //  seq=JMAP, next=SFT_SAR, src=DZ, dest=1
@@ -295,7 +321,7 @@ module pdp1_uc (
       12'h4e3: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
       12'h501: word_o = 104'h000e008e004400080000000000;  // H_ADD ma_load, d=EA, src=DZ, dest=1
       12'h502: word_o = 104'h000e0080000000101000400000;  //  mb_load, mem=READ, core
-      12'h503: word_o = 104'h0161498a000c00010000000000;  //  a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=0, dest=3, ov_cap, seq=CJS, cc=EAC, next=ADD_FIX
+      12'h503: word_o = 104'h0171498a000c00010000000000;  //  a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=0, dest=3, ov_cap, seq=CJS, cc=EAC, next=ADD_FIX
       12'h504: word_o = 104'h000e008e000000040000000000;  //  ov_upd, src=DZ, dest=1
       12'h505: word_o = 104'h5073e8ea060800000000000000;  //  a=AC, b=TMP1, d=ONES, src=DA, fn=XOR, cn=0, dest=1, seq=CJP, cc=RESULT_ZERO, next=NEG_ZERO_CLEAN
       12'h506: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
@@ -303,34 +329,34 @@ module pdp1_uc (
       12'h511: word_o = 104'h000e008e004400080000000000;  // H_SUB ma_load, d=EA, src=DZ, dest=1
       12'h512: word_o = 104'h000e0080000000101000400000;  //  mb_load, mem=READ, core
       12'h513: word_o = 104'h000e01ea000800000000000000;  //  a=AC, b=AC, d=ONES, src=DA, fn=XOR, cn=0, dest=3
-      12'h514: word_o = 104'h0161498a000c00010000000000;  //  a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=0, dest=3, ov_cap, seq=CJS, cc=EAC, next=ADD_FIX
+      12'h514: word_o = 104'h0171498a000c00010000000000;  //  a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=0, dest=3, ov_cap, seq=CJS, cc=EAC, next=ADD_FIX
       12'h515: word_o = 104'h000e008e000000040000000000;  //  ov_upd, src=DZ, dest=1
       12'h516: word_o = 104'h002201ea000800000000000000;  //  a=AC, b=AC, d=ONES, src=DA, fn=XOR, cn=0, dest=3, seq=JMAP, next=F0
       12'h521: word_o = 104'h000e008e004400080000000000;  // H_IDX ma_load, d=EA, src=DZ, dest=1
       12'h522: word_o = 104'h000e0080000000101000400000;  //  mb_load, mem=READ, core
-      12'h523: word_o = 104'h0161498a808c00000000000000;  //  a=ZERO, b=AC, d=MB, src=DA, fn=ADD, cn=1, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
-      12'h524: word_o = 104'h01e1e8ea060800000000000000;  //  a=AC, b=TMP1, d=ONES, src=DA, fn=XOR, cn=0, dest=1, seq=CJS, cc=RESULT_ZERO, next=SUB_CLA
+      12'h523: word_o = 104'h0171498a808c00000000000000;  //  a=ZERO, b=AC, d=MB, src=DA, fn=ADD, cn=1, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
+      12'h524: word_o = 104'h0211e8ea060800000000000000;  //  a=AC, b=TMP1, d=ONES, src=DA, fn=XOR, cn=0, dest=1, seq=CJS, cc=RESULT_ZERO, next=SUB_CLA
       12'h525: word_o = 104'h000e0108002c00002000400000;  //  a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core
       12'h526: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
       12'h531: word_o = 104'h000e008e004400080000000000;  // H_ISP ma_load, d=EA, src=DZ, dest=1
       12'h532: word_o = 104'h000e0080000000101000400000;  //  mb_load, mem=READ, core
-      12'h533: word_o = 104'h0161498a808c00000000000000;  //  a=ZERO, b=AC, d=MB, src=DA, fn=ADD, cn=1, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
-      12'h534: word_o = 104'h01e1e8ea060800000000000000;  //  a=AC, b=TMP1, d=ONES, src=DA, fn=XOR, cn=0, dest=1, seq=CJS, cc=RESULT_ZERO, next=SUB_CLA
-      12'h535: word_o = 104'h01832508002c00002000400000;  //  a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core, seq=CJP, cc=AC_SIGN, cc_inv, next=SKIP_TAKEN
+      12'h533: word_o = 104'h0171498a808c00000000000000;  //  a=ZERO, b=AC, d=MB, src=DA, fn=ADD, cn=1, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
+      12'h534: word_o = 104'h0211e8ea060800000000000000;  //  a=AC, b=TMP1, d=ONES, src=DA, fn=XOR, cn=0, dest=1, seq=CJS, cc=RESULT_ZERO, next=SUB_CLA
+      12'h535: word_o = 104'h01932508002c00002000400000;  //  a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, mem=WRITE, core, seq=CJP, cc=AC_SIGN, cc_inv, next=SKIP_TAKEN
       12'h536: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
       12'h541: word_o = 104'h000e008e004400080000000000;  // H_SAD ma_load, d=EA, src=DZ, dest=1
       12'h542: word_o = 104'h000e0080000000101000400000;  //  mb_load, mem=READ, core
-      12'h543: word_o = 104'h0183ecea060c00000000000000;  //  a=AC, b=TMP1, d=MB, src=DA, fn=XOR, cn=0, dest=1, seq=CJP, cc=RESULT_ZERO, cc_inv, next=SKIP_TAKEN
+      12'h543: word_o = 104'h0193ecea060c00000000000000;  //  a=AC, b=TMP1, d=MB, src=DA, fn=XOR, cn=0, dest=1, seq=CJP, cc=RESULT_ZERO, cc_inv, next=SKIP_TAKEN
       12'h544: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
       12'h551: word_o = 104'h000e008e004400080000000000;  // H_SAS ma_load, d=EA, src=DZ, dest=1
       12'h552: word_o = 104'h000e0080000000101000400000;  //  mb_load, mem=READ, core
-      12'h553: word_o = 104'h0183e8ea060c00000000000000;  //  a=AC, b=TMP1, d=MB, src=DA, fn=XOR, cn=0, dest=1, seq=CJP, cc=RESULT_ZERO, next=SKIP_TAKEN
+      12'h553: word_o = 104'h0193e8ea060c00000000000000;  //  a=AC, b=TMP1, d=MB, src=DA, fn=XOR, cn=0, dest=1, seq=CJP, cc=RESULT_ZERO, next=SKIP_TAKEN
       12'h554: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
       12'h561: word_o = 104'h000e008e004400080000000000;  // H_MUS ma_load, d=EA, src=DZ, dest=1
       12'h562: word_o = 104'h000e0080000000101000400000;  //  mb_load, mem=READ, core
       12'h563: word_o = 104'h56533080000000000000000000;  //  seq=CJP, cc=IO_LSB, next=MUS_ADD
       12'h564: word_o = 104'h56720080000000000000000000;  //  seq=JMAP, next=MUS_SHIFT
-      12'h565: word_o = 104'h0161498a000c00000000000000;  // MUS_ADD a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=0, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
+      12'h565: word_o = 104'h0171498a000c00000000000000;  // MUS_ADD a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=0, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
       12'h566: word_o = 104'h5672008e000000000000000000;  //  seq=JMAP, next=MUS_SHIFT, src=DZ, dest=1
       12'h567: word_o = 104'h000e0108002d02000000000000;  // MUS_SHIFT a=AC, b=AC, d=Y, src=ZA, fn=ADD, cn=0, dest=2, shf=RIGHT, cap=A
       12'h568: word_o = 104'h000e010e223120000000000000;  //  a=IO, b=IO, d=SHF, shf=RIGHT, fill=EXT_A, src=DZ, fn=ADD, cn=0, dest=2
@@ -344,19 +370,19 @@ module pdp1_uc (
       12'h576: word_o = 104'h000e010e0030b0000000000000;  //  a=AC, b=AC, d=SHF, shf=LEFT, fill=EXT_B, src=DZ, fn=ADD, cn=0, dest=2
       12'h577: word_o = 104'h000e01ea220400000000000000;  //  a=IO, b=IO, d=ONE, src=DA, fn=XOR, cn=0, dest=3
       12'h578: word_o = 104'h57c33080000000000000000000;  //  seq=CJP, cc=IO_LSB, next=DIS_SUB
-      12'h579: word_o = 104'h0161498a008c00000000000000;  //  a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=1, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
+      12'h579: word_o = 104'h0171498a008c00000000000000;  //  a=AC, b=AC, d=MB, src=DA, fn=ADD, cn=1, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
       12'h57a: word_o = 104'h5073e8ea060800000000000000;  //  a=AC, b=TMP1, d=ONES, src=DA, fn=XOR, cn=0, dest=1, seq=CJP, cc=RESULT_ZERO, next=NEG_ZERO_CLEAN
       12'h57b: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
-      12'h57c: word_o = 104'h0161498a000e00000000000000;  // DIS_SUB a=AC, b=AC, d=MB, d_inv, src=DA, fn=ADD, cn=0, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
+      12'h57c: word_o = 104'h0171498a000e00000000000000;  // DIS_SUB a=AC, b=AC, d=MB, d_inv, src=DA, fn=ADD, cn=0, dest=3, seq=CJS, cc=EAC, next=ADD_FIX
       12'h57d: word_o = 104'h5073e8ea060800000000000000;  //  a=AC, b=TMP1, d=ONES, src=DA, fn=XOR, cn=0, dest=1, seq=CJP, cc=RESULT_ZERO, next=NEG_ZERO_CLEAN
       12'h57e: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
       12'h581: word_o = 104'h0022008e004400800000000000;  // H_JMP pc_load, d=EA, src=DZ, dest=1, seq=JMAP, next=F0
       12'h591: word_o = 104'h000e018e804000000000000000;  // H_JSP a=ZERO, b=AC, d=EPC, src=DZ, fn=ADD, cn=0, dest=3
       12'h592: word_o = 104'h0022008e004400800000000000;  //  pc_load, d=EA, src=DZ, dest=1, seq=JMAP, next=F0
       12'h5a1: word_o = 104'h5a439880000000000000000000;  // H_SKP seq=CJP, cc=SKIP_ANY, next=SKP_YES
-      12'h5a2: word_o = 104'h01917080000000000000000000;  //  seq=CJS, cc=IR_A9, next=CLR_OV
+      12'h5a2: word_o = 104'h01a17080000000000000000000;  //  seq=CJS, cc=IR_A9, next=CLR_OV
       12'h5a3: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
-      12'h5a4: word_o = 104'h01917080000000000000000000;  // SKP_YES seq=CJS, cc=IR_A9, next=CLR_OV
+      12'h5a4: word_o = 104'h01a17080000000000000000000;  // SKP_YES seq=CJS, cc=IR_A9, next=CLR_OV
       12'h5a5: word_o = 104'h0022008e000000004000000000;  //  skip, src=DZ, dest=1, seq=JMAP, next=F0
       12'h5b1: word_o = 104'h000e008e000000000002000000;  // H_SFT nfc_load, src=DZ, dest=1
       12'h5b2: word_o = 104'h00234080000000000000000000;  //  seq=CJP, cc=NFC_ZERO, next=F0
@@ -365,13 +391,13 @@ module pdp1_uc (
       12'h5c2: word_o = 104'h0022018e801400000000000000;  //  a=ZERO, b=AC, d=ADDR, src=DZ, fn=ADD, cn=0, dest=3, seq=JMAP, next=F0
       12'h5c3: word_o = 104'h0022018e801600000000000000;  // LAW_NEG a=ZERO, b=AC, d=ADDR, d_inv, src=DZ, fn=ADD, cn=0, dest=3, seq=JMAP, next=F0
       12'h5d1: word_o = 104'h0002008e000000000000080000;  // H_IOT seq=JMAP, disp=DEV, src=DZ, dest=1
-      12'h5e1: word_o = 104'h01e16080000000000000000000;  // H_OPR seq=CJS, cc=IR_A7, next=SUB_CLA
-      12'h5e2: word_o = 104'h02117880000000000000000000;  //  seq=CJS, cc=IR_A10, next=SUB_LAT
-      12'h5e3: word_o = 104'h02319080000000000000000000;  //  seq=CJS, cc=IR_A6, next=SUB_LAP
-      12'h5e4: word_o = 104'h02017080000000000000000000;  //  seq=CJS, cc=IR_A9, next=SUB_CMA
-      12'h5e5: word_o = 104'h01f18080000000000000000000;  //  seq=CJS, cc=IR_A11, next=SUB_CLI
-      12'h5e6: word_o = 104'h0221a080000000000000000000;  //  seq=CJS, cc=IR_A2_0, next=SUB_FLAGS
-      12'h5e7: word_o = 104'h02416880000000000000000000;  //  seq=CJS, cc=IR_A8, next=SUB_HALT
+      12'h5e1: word_o = 104'h02116080000000000000000000;  // H_OPR seq=CJS, cc=IR_A7, next=SUB_CLA
+      12'h5e2: word_o = 104'h02417880000000000000000000;  //  seq=CJS, cc=IR_A10, next=SUB_LAT
+      12'h5e3: word_o = 104'h02619080000000000000000000;  //  seq=CJS, cc=IR_A6, next=SUB_LAP
+      12'h5e4: word_o = 104'h02317080000000000000000000;  //  seq=CJS, cc=IR_A9, next=SUB_CMA
+      12'h5e5: word_o = 104'h02218080000000000000000000;  //  seq=CJS, cc=IR_A11, next=SUB_CLI
+      12'h5e6: word_o = 104'h0251a080000000000000000000;  //  seq=CJS, cc=IR_A2_0, next=SUB_FLAGS
+      12'h5e7: word_o = 104'h02716880000000000000000000;  //  seq=CJS, cc=IR_A8, next=SUB_HALT
       12'h5e8: word_o = 104'h0022008e000000000000000000;  //  seq=JMAP, next=F0, src=DZ, dest=1
       default: ;
     endcase

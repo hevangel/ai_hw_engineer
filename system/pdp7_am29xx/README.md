@@ -41,7 +41,7 @@ the 1964 machine; the reference for behaviour is the SIMH PDP-7 simulator
 | Random-program regression | 40 seeds x 2,000 operations (memory reference, OPR, LAW, EAE) identical to SIMH |
 | Verilator lint | clean (`-Wall` with documented waivers) |
 | Synthesis | 94,220 cells (75,381 in the eight-drive DECtape control, mostly its per-drive position and block arithmetic, 24,046 of them in the two position-distance units; 1,275 in the drum, 764 in the printer control and 7,692 in the Type 340 display control), 360 latch bits, all inside the five Am2901 slices (Yosys 0.33, generic gates, core memory as a stub) |
-| Web front panel | lamps, switches, START/STOP/CONTINUE/SINGLE STEP/EXAMINE/DEPOSIT, teletype in and out; driven by the RTL |
+| Web front panel | lamps, switches, START/STOP/CONTINUE/SINGLE STEP/EXAMINE/DEPOSIT, paper-tape upload and the RIM loader, teletype in and out; driven by the RTL |
 | Waveform capture | `--fst FILE` on the simulator writes an FST of the first N microcycles; no in-browser viewer |
 | Type 340 display (05, 06, 07, 10) with the Type 342 symbol generator | `src/pdp7_dpy.sv`: display list fetched from core through its own read port; parameter, point, vector, vector continue, increment and character modes, slave and subroutine stops, scale, intensity, raster-edge flags and the hold they cause, CAF. Points leave as (x, y, intensity) strobes (`--dpy FILE`). Against SIMH built with a logging display (`system/_shared/simh_display`), `scripts/test_dpy.py` compares every plotted point in order, the final registers and memory: the directed lists (3,444 points) and 57 random seeds of 40 lists (1,038,257 points) are identical. Timing is not compared (spec A11); no light pen (A13); no real PDP-7 display program has been run |
 
@@ -80,6 +80,15 @@ sh scripts/run_panel.sh
 
 Open <http://127.0.0.1:8097/>, press **LOAD DEMO**, then **START**, and type
 into the teletype box.
+
+To load a paper tape, press **MOUNT TAPE** and choose a raw 8-channel tape
+image, press **TOGGLE IN RIM LOADER** (it puts DEC's loader in 17762-17776 and
+sets the address switches to 17770), then **START**. DEC's MAINDEC 701 tape
+loads this way and stops at 17670.
+
+The machine follows DEC's PDP-7 manuals, listed in
+[the specification](spec/spec.md#primary-references), which also names the
+handbook features that are not built (I/O trap mode, the READ-IN key).
 
 ## Running
 

@@ -29,3 +29,5 @@ button.active { background: var(--sw); color: #fff; border-color: var(--sw); }
 pre#terminal { background: #10140f; color: #c9f2c0; border-radius: 6px; padding: 10px; height: 360px; overflow: auto; margin: 0; white-space: pre-wrap; font: 13px/1.35 ui-monospace, monospace; }
 .keys { display: flex; gap: 6px; margin-top: 8px; } .keys input { flex: 1; min-width: 0; font: inherit; padding: 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
 .hint { color: var(--muted); font-size: 12px; }
+label.file { padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); cursor: pointer; }
+label.file input { display: none; }

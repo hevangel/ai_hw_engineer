@@ -19,7 +19,9 @@ SIM = ROOT / "work/obj/Vpdp7_am29xx"
 DEMO = ROOT / "work/demo.img"
 ALLOWED = re.compile(
     r"^(STATE|TTY|RUN \d{1,7}|STEP \d{1,5}|RESET( [0-7]{1,5})?|CONT|SR [0-7]{1,6}|"
-    r"DEPOSIT [0-7]{1,5} [0-7]{1,6}|EXAMINE [0-7]{1,5}|KEY [0-9a-fA-F]{2,64}|LOAD DEMO)$")
+    r"DEPOSIT [0-7]{1,5} [0-7]{1,6}|EXAMINE [0-7]{1,5}|KEY [0-9a-fA-F]{2,64}|LOAD (DEMO|RIM))$")
+RIM = ROOT / "tests/rim_loader.img"
+TAPE_LIMIT = 1 << 20
 
 
 class Simulator:
@@ -37,6 +39,8 @@ class Simulator:
         with self.lock:
             if line == "LOAD DEMO":
                 line = f"LOAD {DEMO}"
+            elif line == "LOAD RIM":
+                line = f"LOAD {RIM}"
             if self.process.poll() is not None:
                 raise RuntimeError("RTL simulator exited; see work/server_simulator.log")
             self.process.stdin.write(line + "\n")
@@ -94,6 +98,19 @@ def main():
                     self._json({"ok": False, "error": str(exc)})
             else:
                 super().do_GET()
+
+        def do_POST(self):
+            if self.path != "/api/tape":
+                self.send_error(404)
+                return
+            # Raw 8-channel paper-tape image, mounted in the reader.
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= TAPE_LIMIT:
+                self._json({"ok": False, "error": "tape image is empty or too long"})
+                return
+            target = ROOT / "work/panel.ptr"
+            target.write_bytes(self.rfile.read(length))
+            self._json(sim.command(f"TAPE {target}"))
 
         def _json(self, payload):
             data = json.dumps(payload).encode()

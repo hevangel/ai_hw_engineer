@@ -9,8 +9,10 @@ Date: 2026-11-04. Issue [#184](https://github.com/hevangel/ai_engineer/issues/18
 | Lint | `sh scripts/run_lint.sh` | clean (`verilator --lint-only -Wall`, documented local waivers) |
 | Build | `sh scripts/build_sim.sh` | `work/obj/Vpdp1_am29xx` built |
 | Instruction-level oracle | `oracle_simh.sh` + `oracle_compare.py` | **100 / 100 instructions match SIMH exactly** (PC, AC, IO, OV) on the directed programs; the two early defect reproducers (`smoke`, `demo`) now match too |
-| Synthesis | `sh scripts/run_synth.sh` | 66,870 cells with all peripherals (6,350 for the original CPU-only build); 360 latch bits, all inside the five Am2901 slices |
-| Panel demo | `run_panel.sh`, LOAD DEMO → RUN | 64 display points, typewriter codes `P D P 1 CR`, machine halts |
+| Synthesis | `sh scripts/run_synth.sh` | 67,467 cells with all peripherals (6,350 for the original CPU-only build); 360 latch bits, all inside the five Am2901 slices |
+| Console keys | `python3 scripts/test_console.py` | 17 checks: START (up, down, extension bank, EXTEND), STOP (also in a device wait), CONTINUE, EXAMINE, DEPOSIT, READ IN (short, wrong and historic tapes); READ IN of Spacewar! 3.1 leaves 2,524 nonzero words and start address 4, identical to SIMH's `boot ptr` |
+| Panel server | `python3 scripts/test_panel.py` | tape uploaded, read in and run through the web server; EXAMINE matches memory |
+| Panel demo | `run_panel.sh`, LOAD DEMO | 64 display points, typewriter codes `P D P 1 CR`, machine halts |
 
 Per-program oracle results (RTl vs SIMH PDP-1, commit `698dc8a1`):
 
@@ -176,7 +178,7 @@ because only SIMH's SEND/EXPECT helpers use it.
 
 `run_panel.sh` serves the panel on port 8090. The panel drives the Verilator
 model over stdin/stdout (`STATE`, `RUN`, `STEP`, `RESET`, `LOAD`, `KEY`, `TAPE`,
-`WAVE`), displays the live registers, the console switches, the Type 30 points
+`WAVE`, and `PRESS` with `TA`, `TW` and `EXTEND` for the console keys), displays the live registers, the console switches, the Type 30 points
 and the typewriter stream, and captures 4,000 microcycles to
 `work/waveform.fst` for the bundled Surfer viewer. The FST capture and the
 `/waveform.fst` endpoint are exercised by the panel; the embedded Surfer view

@@ -39,7 +39,7 @@ the Type 30 point-plot display.**
 | Instruction set | 27 legal opcodes of Table "Instruction List" | F-16 (Sept 1961) |
 | Arithmetic | one's complement with end-around carry; overflow flip-flop | F-15B "Add"/"Subtract" |
 | Extended arithmetic | `mus` (multiply step), `dis` (divide step) | F-15B pp. 12 |
-| Console | test word (18), sense switches (6), program flags (6), start/stop/continue, single step | F-15B §II "Manual Controls" |
+| Console | extension and address (16), test word (18), sense switches (6), EXTEND, program flags (6); START (up or down), STOP, CONTINUE, EXAMINE, DEPOSIT, READ IN; single instruction | F-15B "Operating Push Buttons"; F-15D "Console Lever Switches", "Console Toggle Switches" |
 | Sequence break | one or 16 channels (SIMH `pdp1_cpu.c`): block B = 4*level (B = 0 for one channel); AC→M[B], OV'PC→M[B+1], IO→M[B+2], PC←B+3, OV←0; JMP I B+1 dismisses and restores OV; IOT 050-053 DSC/ASC/ISB/CAC (16-ch), 054/055/056 off/on/clear | F-15B §III; SIMH `pdp1_cpu.c` sbs path |
 | I/O devices | reader 01/02/030, typewriter 03/04, punch 05/06, display 07, status 033, ESM 055 / LSM 054 | F-16 "In-Out Transfer Group" |
 | Display | Type 30 point plot: X from AC[17:8], Y from IO[17:8], intensity from IOT pulse bits | F-16 `dpy 730007`; SIMH `pdp1_dpy.c` |
@@ -56,6 +56,10 @@ this profile and halt the machine with an illegal-instruction indication.
 
 - DEC, *F-15B PDP-1 Handbook* (1961), scans:
   <https://bitsavers.org/pdf/dec/pdp1/F15B_PDP1_Handbook_1961.pdf>.
+- DEC, *F-15D PDP-1 Handbook* (October 1963): console keys, extension
+  switches, READ IN, <https://bitsavers.org/pdf/dec/pdp1/F15D_PDP1_Handbook_Oct63.pdf>.
+- DEC, *F-17 PDP-1 Maintenance Manual* (1962): section 9-6 names the
+  typewriter, <https://bitsavers.org/pdf/dec/pdp1/F17_PDP1Maint_1962.pdf>.
 - DEC, *F-16 PDP-1 Instruction List* (September 1961),
   <https://bitsavers.org/pdf/dec/pdp1/F-16_PDP-1_Instruction_List_196109.pdf>.
 - DEC, *F-25 PDP-1 Input-Output Manual* (device codes and I/O timing),
@@ -183,7 +187,15 @@ through the slices:
   `D`. I/O devices are dispatched the same way from the 6-bit device field
   through a second ROM.
 - Reset: `JZ` clears the stack and jumps to microaddress 0; the machine
-  starts at `PC ← 0` (front-panel start uses the address switches instead).
+  starts at `PC ← 0`; the START key starts at the address switches instead.
+- Console keys: a halted machine loops in `HALT_WAIT` and takes a pressed key
+  from there (`KEYS` in the microcode). START loads PC from the extension and
+  address switches, clears overflow, loads the extend flip-flop from the
+  EXTEND switch and enters (pushed up) or leaves (pushed down) the sequence
+  break mode. EXAMINE puts the addressed word in AC and MB. DEPOSIT writes
+  the test word. READ IN is described in §5. STOP halts at the next
+  instruction boundary (A17). The keys do nothing while the machine runs; the
+  host presses STOP first.
 - Wait states: memory and I/O handshakes are explicit. Each memory access
   is two microinstructions (address setup, then data use). `iot` with the
   wait bit set stalls the sequencer in a `WAIT_IO` microinstruction until
@@ -270,7 +282,7 @@ Shift subcodes (`IR[12:9]`): 1 RAL, 2 RIL, 3 RCL, 5 SAL, 6 SIL, 7 SCL,
 | Device (octal) | Function | Implementation |
 | --- | --- | --- |
 | 01, 02, 030 | paper-tape reader: `rpa` one 8-channel frame, `rpb` one word from three frames with channel 8 (others skipped), `rrb` reads the buffer | host tape of 8-bit frames. With a completion pulse (`rpa i`, `rpb i`) the processor waits and gets the word in IO; without one the reader runs on, then sets its flag (check-status bit 1) and requests a break, and `rrb` takes the word and clears the flag (SIMH `ptr`/`ptr_svc`) |
-| 03 | typewriter output | six-bit FIO-DEC codes to the host typewriter, which holds case (074/072) and ribbon (034/035) and acts on carriage return, tab and backspace (`host/fiodec.py`) |
+| 03 | typewriter output (IBM Model B with a Soroban encoder and decoder) | six-bit FIO-DEC codes to the host typewriter, which holds case (074/072) and ribbon (034/035) and acts on carriage return, tab and backspace (`host/fiodec.py`) |
 | 04 | typewriter keyboard input | the host offers one six-bit code at a time (the bench types ASCII with SIMH's FIO-DEC table and case shifts); each code goes to the keyboard buffer, sets the keyboard flag (status bit 3) and program flag 1 and requests a break (SIMH `tti_svc`); `tyi` returns the buffer and clears the flag; `tyi` with wait waits for the flag (SIMH stops instead) |
 | 05, 06 | paper-tape punch | `ppa` punches IO bits 10-17 as a frame; `ppb` punches IO bits 0-5 with channel 8 (a binary frame); host punch file (`--ptp`) |
 | 07 | Type 30 display point plot | X = AC[17:8], Y = IO[17:8], intensity = pulse bits |
@@ -281,7 +293,7 @@ Shift subcodes (`IR[12:9]`): 1 RAL, 2 RIL, 3 RCL, 5 SAL, 6 SIL, 7 SCL,
 | 061-063 (`drp_sel_i`) | Type 23 parallel drum in place of the Type 24: DIA/DBA, DWC/DRA, DCL; 32 fields of 4096 words, read and write fields together, break on address; position from the instruction time base (A12) | SIMH `pdp1_drm.c` (`drp`) |
 | 033 | check status | SIMH's `iosta` positions: reader flag (bit 1), typewriter out done (bit 2, always set), keyboard (bit 3), serial drum done (bit 5), sequence break on (bit 6), parallel drum busy (bit 17) |
 | 054 / 055 | leave / enter sequence break mode | SBS enable flip-flop |
-| 011 | control word (Spacewar!) | host control boxes into IO, as SIMH `spacewar_switches` |
+| 011 | control word (Spacewar!) | the players' control boxes into IO, as SIMH `spacewar_switches`. Custom hardware, not a DEC device: see below |
 | 007 (pen) | light pen | a plot within 16 units of the pen sets program flag 3 |
 
 Sequence break: when enabled and a device raises a break request, the
@@ -291,10 +303,42 @@ print/space end, the clock's 32 ms tick, typewriter output, punch, keyboard inpu
 break (level 0 on the 16-channel system, only when that level is active).
 The 16-channel option is selected with the `sbs16_i` strap.
 
-Paper-tape format: the RIM loader format used by the DEC "read-in mode" is
-decoded by the host loader (word count/checksum per block); the RTL sees
-only 18-bit words and a "buffer ready" status, as the original reader did
-after the read-in mode had been started.
+Read-in mode (F-15D "Read-In Mode"): the READ IN key starts the reader in the
+binary mode. Words 1, 3, 5, ... from the tape are instructions: `dio Y`
+stores the next word at Y, `jmp Y` ends the read-in and starts the program at
+Y. Y is in the memory module of the extension switches. Any other instruction
+stops the machine with the illegal-instruction indication (A16). The
+microcode does this with the reader of IOT 02; the words pass through IO.
+Every historic `.rim` tape loads this way without a program in memory.
+
+Typewriter: the profile's on-line typewriter is the one F-17 section 9-6
+names: "The PDP-1 typewriter is an IBM Model B equipped with a Soroban
+electromechanical encoder and decoder." It uses the six-bit Concise Code only
+(F-17 section 5); six solenoids decode a character, and the typewriter
+control decodes the ribbon colours. F-25 gives 9.5 characters per second, a
+completion pulse about 105 ms after `tyo`; this timing is not modelled (A11).
+The Friden Flexowriter (FIO-DEC code, with a parity bit) is the off-line tape
+preparation machine and is not part of this system.
+
+Spacewar! control boxes (IOT 011): **custom hardware, not a DEC product.** The
+MIT players wired their own boxes to the PDP-1 (J. M. Graetz, "The Origin of
+Spacewar", *Creative Computing*, August 1981); F-15B and F-15D list no device
+011. The program is the interface definition. The comment in `sw41f.mac` reads:
+"high order 4 bits, rotate ccw, rotate cw, (both mean hyperspace) fire
+rocket, and fire torpedo. Low order 4 bits, same for other ship", and the
+normal control routine is marked "normally iot 11 control". The numeric bits
+are therefore:
+
+| Action | Ship on the low bits | Other ship |
+| --- | --- | --- |
+| rotate counterclockwise | 000010 | 400000 |
+| rotate clockwise | 000004 | 200000 |
+| fire rocket (thrust) | 000002 | 100000 |
+| fire torpedo | 000001 | 040000 |
+
+Both rotate bits together mean hyperspace. Started at 5 instead of 4, the
+program reads the same layout from the test word switches, so it plays on a
+PDP-1 without the boxes. The box's electrical design is not modelled.
 
 ## 6. Verification contract
 
@@ -346,6 +390,9 @@ and is validated by the oracle comparison where observable.
 | A14 | The light-pen status bit (CKS bit 0) shows whether the pen saw the last point plotted: each display IOT sets or clears it. | SIMH sets and clears a status bit the same way on each plot, but its code uses the typewriter-in bit (an apparent slip); the handbook names bit 0 the light pen. | `test_pen.py`: bit set only after the plot under the pen. |
 | A15 | The memory size is a strap (`mem_banks_i`, host `--mem K`, 4K to 64K in 4K steps, default 4K, the 1961 machine) fixed for a run, and the extend-mode logic of the Type 15 control is always present, as in SIMH (which has extend mode at every memory size). An address beyond the fitted memory reads 0 and ignores writes, for the processor and for both drums. | The extension was an option; SIMH is the oracle and models it this way. | `test_ext.py`: an 8K machine against SIMH `set cpu 8K`, instruction by instruction and in all of memory; a break in bank 1 in extend mode. |
 | A12 | The Type 23 drum is always attached (error flag clear) and its transfer is one step between instructions, the processor waiting in the microcode's DRPW word while the words move, as SIMH moves them at one event. Its rotational position is SIMH's: instruction count / 2 modulo 512. | SIMH is the oracle; the real drum moved a word every 8.5 µs while the processor ran. | `test_drp.py`: memory, drum image, DRA positions and the break PC identical to SIMH. |
+| A16 | In the read-in mode `dac Y` is taken as `dio Y`, and any instruction other than `dio`, `dac` and `jmp` stops the machine with the illegal-instruction indication. | The handbook says the words "must be either" `dio` or `jmp`, not what others do. SIMH accepts `dac` (some Macro tapes have it) and stops on the rest. | `test_console.py` |
+| A17 | STOP halts between instructions, not between the two memory cycles of an instruction, and frees an instruction that waits for a device. It also ends a read-in. | The handbook halts "at the completion of the current memory cycle"; this machine's unit is the instruction. | `test_console.py` |
+| A18 | The data words of a read-in pass through IO, which holds the last one afterwards. | The instruction is `dio`, deposit in-out; the handbook does not describe the registers. SIMH's `boot ptr` leaves IO alone. | Documented limit. |
 
 ## 8. Fidelity limits (stated, not implied)
 

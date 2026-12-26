@@ -94,6 +94,22 @@ el('dep').addEventListener('click', async () => {
 el('demo').addEventListener('click', async () => {
   setRunning(false); await command('LOAD DEMO'); await command('RESET 100'); setRunning(true);
 });
+el('tape-file').addEventListener('change', async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  const reply = await (await fetch('/api/tape', { method: 'POST', body: file })).json();
+  el('tape-note').textContent = reply.frames ? `${file.name}: ${reply.frames} frames in the reader.`
+    : `${file.name}: not mounted (${reply.error}).`;
+  event.target.value = '';
+});
+el('rim').addEventListener('click', async () => {
+  setRunning(false);
+  await command('LOAD RIM');
+  ui.addr = 0o17770;
+  renderSwitches();
+  el('memline').textContent = 'RIM loader in 17762-17776. START at 17770 reads the tape.';
+  await poll();
+});
 async function sendKeys() {
   const text = el('key-input').value + '\r';
   const hex = Array.from(text).map((c) => (c.charCodeAt(0) & 0x7f).toString(16).padStart(2, '0')).join('');
