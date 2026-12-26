@@ -22,6 +22,8 @@ module sst1_pci (
     input logic tex_ready,
     input logic [15:0] tex_rdata,
     input logic pixel_ce,
+    output logic refresh, fetch,
+    output logic [17:0] fetch_addr,
     output logic [19:0] scan_word,
     input logic [15:0] scan_pixel,
     output logic [23:0] rgb,
@@ -84,7 +86,7 @@ module sst1_pci (
         .host_wdata(ad_in), .host_be(~cbe_n), .host_hit(hit), .host_ready(ready),
         .host_rdata(rdata), .fault, .busy, .fb_valid, .fb_addr, .fb_we,
         .fb_wdata, .fb_ready, .fb_rdata, .tex_valid, .tex_write, .tex_addr,
-        .tex_wdata, .tex_ready, .tex_rdata, .pixel_ce, .scan_word, .scan_pixel,
+        .tex_wdata, .tex_ready, .tex_rdata, .pixel_ce, .refresh, .fetch, .fetch_addr, .scan_word, .scan_pixel,
         .rgb, .de, .hsync, .vsync, .vga_passthrough
     );
 endmodule

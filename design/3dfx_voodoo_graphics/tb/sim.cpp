@@ -187,6 +187,40 @@ struct Board {
         check(uploads==0 && !d.busy,"reset leaked an upload");
         cout<<"FIFO, reset, back-to-back PCI, masked LFB and memory-size probe passed\n";
     }
+    void texture_modes() {
+        boot();
+        clip(4,4);
+        wr(0x104,0x08000005); wr(0x110,0x301); wr(0xb20,1<<18);
+        wr(8,0); wr(12,0); wr(16,16*36); wr(20,0); wr(24,0); wr(28,16*36);
+        wr(0x80,0); fence();
+        unsigned sum=0;
+        for (unsigned y=0;y<4;++y) for (unsigned x=0;x<4;++x)
+            sum+=get16(fb,2*(y*640+x));
+        // Blue 17 drives the sum of the sixteen quantized 5-bit codes.
+        check(sum==33 && !fetches,"TMU configuration readback");
+        wr(0xb20,0); wr(0x110,0x201); clip(1,1);
+        constexpr unsigned mode=0x08200000|(1<<18)|(1<<13)|(5<<14)|0xa06;
+        constexpr unsigned split=(1<<19)|(32<<6);
+        wr(0xb00,mode);
+        wr(0xb04,split); wr(0xb0c,0);
+        wr(0x800000,0xf800f800); wr(0x800200,0x001f001f);
+        wr(0xb04,split|(1<<18)); wr(0xb0c,0x10000);
+        wr(0x820000,0x07e007e0);
+        fp(0xb4,1); fp(0xb8,1); fp(0xd4,1); fp(0xf8,1);
+        for (unsigned quarter=0;quarter<4;++quarter) {
+            unsigned lod=split|(quarter<<12), f=quarter*64;
+            wr(0x10c,0); wr(0xb04,lod); wr(0xb0c,0);
+            wr(0xb00,mode|(1<<17)); wr(0x100,0);
+            wr(0x10c,0x4410); wr(0xb04,lod|(1<<18)); wr(0xb0c,0x10000);
+            wr(0xb00,mode); wr(0x100,0);
+            fence();
+            unsigned rb=(127*(255-f)/256)>>3;
+            unsigned g=(255*f/256)>>2;
+            check(get16(fb,0)==(rb<<11|g<<5|rb),"trilinear two-pass result");
+        }
+        check(fetches==32,"trilinear tap count");
+        cout<<"TMU configuration and two-pass trilinear filtering passed\n";
+    }
     void linear() {
         wr(0x114,0); wr(lfb,0xf80007e0);
         check(rd(lfb) == 0xf80007e0, "RGB565 pair");
@@ -335,7 +369,7 @@ int main(int argc, char **argv) {
     Board b;
     if (argc==2) { quake(b,argv[1]); return 0; }
     if (argc==3) return replay(b,argv[1],stoul(argv[2]));
-    Board stress; stress.stress();
+    Board stress; stress.stress(); stress.texture_modes();
     b.boot(); b.linear(); b.render(); b.video();
     cout << "PCI frame passed, " << b.fb_writes << " writes, " << b.retries
          << " retries, " << b.cycles << " clocks\n";

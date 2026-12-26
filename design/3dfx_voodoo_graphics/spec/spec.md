@@ -90,3 +90,18 @@ route the other graphics adapter to the monitor externally. With it
 deselected, route the DAC output. The model does not determine switch
 technology from a photograph or simulate contact delays, RGB levels,
 termination, clock jitter, bandwidth or monitor lock.
+
+## EDO pin model
+
+The optional board wrapper assumes four parallel 256K × 16 parts per
+bank. Linear 64-bit addresses split into nine row and nine column bits.
+Use one active-low CAS per byte, shared active-low RAS, WE and OE per
+bank and separate input, output and drive enable for DQ. SST_EN_DRAM_REFRESH
+in fbiInit2 enables RAS-only refresh. At an assumed 50 MHz memory clock,
+refresh one of 512 rows every 512 cycles plus arbitration delay. Leave two
+precharge cycles between accesses. Fetch the next display group 16 pixel
+times early, with at least two clocks per pixel and 16 pixels of back
+porch. The refresh interval, untiled row layout, clock enables and strobe
+schedule are model assumptions. The real DRAM counter, 33 MHz PCI to
+50 MHz clock crossings, PCB trace wiring and device setup/hold margins
+are unverified. This model is for digital protocol validation.

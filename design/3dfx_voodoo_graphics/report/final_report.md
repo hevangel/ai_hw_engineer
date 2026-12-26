@@ -7,8 +7,8 @@ framebuffer read port for display.
 | Check | Result |
 | --- | --- |
 | Verilator 5.054, strict lint and PCI simulation | Passed. 195 framebuffer writes, 59 retries and 1,598 clocks |
-| SBY with Z3 | FIFO control passed induction and both covers |
-| Yosys 0.72 fef57373c with ABC | 51,157 four-input LUTs and 16,615 flip-flops. Structural checks passed |
+| SBY with Z3 | FIFO and EDO controls passed induction and all six covers |
+| Yosys 0.72 fef57373c with ABC | 52,640 four-input LUTs and 17,653 flip-flops. Structural checks passed |
 
 The [PCI test](../tb/sim.cpp) checks configuration and protected init,
 DAC identification, posted writes, packed and pipelined LFB operations,
@@ -20,6 +20,15 @@ results for unit-level comparisons. The FIFO proof covers control only.
 The stress run filled all 64 slots, retried the 65th write, drained in
 order and reset a blocked texture upload. Back-to-back PCI writes,
 a masked pipeline lane and an out-of-range auxiliary probe passed.
+
+The PCI test also recovered TMU configuration from the sum of a 4 × 4
+dither block and matched four two-pass trilinear cases using 32 texture
+reads. The [board bench](../tb/board.cpp) passed 614,400 VGA pixel checks,
+38,244 framebuffer writes and 3,256 framebuffer and 3,281 texture refresh
+cycles. It checks RAS and CAS, output enables, byte lanes and data stability,
+a split texture upload, a textured pixel and competing fill traffic. The
+synthesis count includes both EDO controllers and the display fetch queue.
+The [formal plan](../plans/formal_plan.md) describes the safety properties.
 
 ## Software comparisons
 
@@ -51,7 +60,8 @@ a masked pipeline lane and an out-of-range auxiliary probe passed.
   Direct3D and full MiniGL drivers remain untested.
 * PCI currently supports single data phases, retry and disconnect. Input
   parity handling, electrical compliance and full bus timing need verification.
-* RAM transactions abstract EDO arbitration, refresh, chips and pins.
+* Software replay uses the transaction-level ports. EDO timing, addressing
+  and pin wiring in the board simulation still require physical validation.
   The display uses an external pixel enable. DAC voltage, PLL behavior,
   analog switching, VGA loading and signal integrity are outside RTL.
 * No placement, timing closure, fabricated chip or physical card test.

@@ -20,6 +20,8 @@ module sst1_card (
     input logic tex_ready,
     input logic [15:0] tex_rdata,
     input logic pixel_ce,
+    output logic refresh, fetch,
+    output logic [17:0] fetch_addr,
     output logic [19:0] scan_word,
     input logic [15:0] scan_pixel,
     output logic [23:0] rgb,
@@ -241,6 +243,7 @@ module sst1_card (
             end
         end
     end
+    assign refresh = init2[22];
     assign vga_passthrough = !init0[0];
     sst1_dac dac (
         .clk, .rst_n, .access(init_load && reg_addr == 'h22c), .read(data[11]),
@@ -253,7 +256,7 @@ module sst1_card (
         .width(dimensions[9:0]), .height(dimensions[25:16]), .stride, .base(front),
         .clut_wr(init_load && reg_addr == 'h228 && !init1[8] && data[31:30] == 0),
         .clut_index(data[29:24]), .clut_data(data[23:0]),
-        .scan_word, .scan_pixel, .rgb, .de, .hsync, .vsync, .vblank, .retrace, .line
+        .fetch, .fetch_addr, .scan_word, .scan_pixel, .rgb, .de, .hsync, .vsync, .vblank, .retrace, .line
     );
 
     assign config_tex = trex1[18] || init3[6];

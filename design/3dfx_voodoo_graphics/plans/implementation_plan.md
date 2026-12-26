@@ -8,3 +8,10 @@ accesses and swaps, and implement digital scanout. Test reset, conflicts,
 bank addressing, stalls, mixed rendering and CPU reads through the same
 interface. Compare with original driver traces and game workloads as
 they become available. Keep unsupported behavior explicit.
+
+## EDO interface
+
+Expose a board top with separate 64-bit EDO buses. Schedule framebuffer
+reads ahead of active scan and arbitrate with rendering and refresh.
+Check row/column strobes, data enables, byte lanes, burst-free operation,
+and uninterrupted 640 × 480 scanout using independent pin-level RAM models.

@@ -12,3 +12,8 @@
   expected values. Separate isolated calls, captured writes and live drivers.
 * Lint and synthesize the combined top, check the netlist before and after
   mapping, and record remaining physical and timing assumptions.
+* Reconstruct TMU configuration from sixteen dithered samples. Exercise
+  trilinear filtering with two bilinear passes, split chains, complementary
+  LOD fraction factors and additive blending at four fractional phases.
+* Check EDO row and column sequencing, refresh order and lane data from
+  outside the wrapper. Compare two full VGA scans with rendering active.

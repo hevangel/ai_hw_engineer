@@ -62,3 +62,12 @@ observers to an isolated source tree, and [runs the demo headlessly](tb/dosbox_h
 The first 60 swaps are initialization. The default LAST_SWAP is 60, the
 first comparison. Use 68 for all nine comparisons. The test rejects
 truncation, empty frames, unexpected startup counts or any RGB565 difference.
+
+## Board target
+
+The [external pin wrapper](src/sst1_board.sv) targets the photographed
+1997 Diamond Monster 3D Rev A with the original SST-1 architecture.
+It has two 64-bit EDO interfaces and fetches display data from the same
+bank used by the FBI. Run `./scripts/run_board.sh` for the pin simulation.
+Use the [board reference and assumptions](spec/spec.md) before wiring
+a physical implementation. The software tests use the faster PCI top.

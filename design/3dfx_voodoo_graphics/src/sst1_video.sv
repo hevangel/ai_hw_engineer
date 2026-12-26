@@ -9,6 +9,8 @@ module sst1_video (
     input logic clut_wr,
     input logic [5:0] clut_index,
     input logic [23:0] clut_data,
+    output logic fetch,
+    output logic [17:0] fetch_addr,
     output logic [19:0] scan_word,
     input logic [15:0] scan_pixel,
     output logic [23:0] rgb,
@@ -35,6 +37,16 @@ module sst1_video (
     assign scan_word = scan_index[19:0];
     assign retrace = pixel_ce && !hold_reset && h+1'b1 >= htotal &&
                      line + 1'b1 == vstart + 13'(height);
+
+    // Look ahead within the current line. Standard modes have enough
+    // horizontal porch to request the first group before display enable.
+    logic [10:0] lookahead;
+    logic [21:0] future;
+    assign lookahead = h + 11'd16 - hstart;
+    assign future = base + 22'(py) * stride + 22'(lookahead);
+    assign fetch = pixel_ce && rst_n && !hold_reset && !blank && !vblank && !vsync &&
+                   lookahead <= 11'(width) && future[1:0] == 0 && future[21:20] == 0;
+    assign fetch_addr = future[19:2];
 
     always_ff @(posedge clk) begin
         if (!rst_n || hold_reset) begin
