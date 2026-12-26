@@ -1,4 +1,4 @@
-# SST-1 FBI initial verification report
+# SST-1 FBI rendering verification report
 
 Scope covers the decoded, single-command RGB565 subset in the
 [specification](../spec/spec.md). Reproduce from the FBI directory with
@@ -9,9 +9,15 @@ The [README](../README.md) links the pinned sources.
 | --- | --- |
 | Verilator 5.054 lint | Passed with --lint-only -Wall |
 | SBY, Yosys 0.72 (fef57373c), Z3 5.5.0 | Walker safety passed by k-induction. All three covers reached at step 3 |
-| Verilator simulation, seed 0x3df1 | 1,014 draws, 339,490 accepted samples, 10,770 stalled cycles. Every sample matched |
+| Verilator simulation, seed 0x3df1 | 1,014 draws, 342,070 accepted samples, 11,506 stalled cycles. Every sample matched |
 | Glide 2 SST-1 isolated routines | Six writes from grClipWindow and grBufferClear. The 16 × 12 test surface clipped [2,25) × [3,9) to [2,16) × [3,9), yielding 84 red pixels |
-| Yosys generic synthesis and ABC mapping | 4,111 four-input LUTs and 518 flip-flops. Both structural checks reported zero problems |
+| Yosys generic synthesis and ABC mapping | 22,060 four-input LUTs and 3,612 flip-flops. Both structural checks reported zero problems |
+
+Directed checks also passed all 8,192 gray-level and matrix-phase
+combinations, all eight Z and alpha functions at three orderings each,
+floating-point conversion, signed gradients, subpixel adjustment, fog,
+W depth, chroma, stipple, counters, color blending and texture input.
+Yosys expanded the five small attribute arrays into registers.
 
 The [C++ check](../tb/sim.cpp) generates exact rational scanline spans
 independently of the incremental edge datapath. It includes 500 randomized
@@ -31,6 +37,5 @@ The initial default ABC optimization was stopped after it stalled in this
 environment. The reproducible flow runs generic synthesis followed by ABC
 strash and if for four-input LUTs. Counts are generic, with no device
 placement or timing claim. Scanning the full clip per triangle is costly.
-The exact board revision, command sign and subpixel behavior, depth and
-texture logic, memory, PCI and analog pass-through remain open for
+The exact board revision, command sign and subpixel behavior, texture integration, memory, PCI and analog pass-through remain open for
 [the card](https://github.com/hevangel/ai_hw_engineer/issues/505).

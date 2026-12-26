@@ -10,7 +10,7 @@ the card. The initial target is the 4 MiB configuration with 2 MiB per chip.
 
 | Chip | Scope |
 | --- | --- |
-| [Frame Buffer Interface (FBI)](fbi/) | First RTL for clipped clears and constant-color triangles |
+| [Frame Buffer Interface (FBI)](fbi/) | Interpolated triangles, depth and alpha, blending, fog and dithering |
 | Texture Mapping Unit (TMU) | Planned |
 
 The board revision, memory interfaces, PCI, video output, analog pass-through
