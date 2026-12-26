@@ -1,0 +1,86 @@
+# Handoff: Pentium Pro
+
+State on 26 December 2026, for whoever continues. The design contract is the [specification](../spec/spec.md), the steps are
+in the [implementation plan](implementation_plan.md), all measurements are in the [report](../report/final_report.md).
+
+## What the owner asked for
+
+- Implement the architecture improvements of the Pentium Pro, so that the RTL is fast too.
+- The K5 (`design/amd_k5`) is not a model for the structure. It may be used to look up what an instruction, gate or task switch does.
+  Build what made the real P6 good.
+- Twelve pipeline stages like the real P6. Look the real pipeline up instead of guessing.
+- Prove speed by measurement. Every feature has a switch or a comparison, and one that does not pay is a defect.
+
+## Done
+
+| Plan step | State |
+|---|---|
+| 1 Predictor | Done: 512 entries, two-level, return stack of 16 with repair |
+| 2 Engine | Done: renaming, reorder buffer of 40, reservation station of 20. Formal proofs are missing |
+| 3 Execution | Integer part done. **x87 is missing** |
+| 4 Memory order buffer, data cache | Done, inside `p6_mob`; snoop port tested at block level |
+| 5 Fetch, decoders, microcode, core | Done for integer instructions, in twelve stages |
+
+The core runs 16- and 32-bit integer programs in lockstep with Unicorn. Last full run: lint, block tests, 360 random programs,
+front-end clocks, ten C programs in six variants and synthesis of eleven units, all passed.
+Clock for clock it is 1.15 times as fast as the K5 and 1.48 times as fast as the Pentium of this repository.
+
+## Remaining, in the suggested order
+
+1. **Step 6, `p6_mmu`**: instruction and data TLBs, page walks, 4 MB pages, PAE, MTRRs; then segment loads, protection, gates, task switches,
+   exceptions, interrupts, system registers. Nothing of it exists. Paging and exceptions first: an operating system needs them.
+2. **x87** (rest of step 3): start from the pipelined unit in `design/intel_pentium/p5` with P6 latencies; FCMOV, FCOMI; FXCH only in the alias table.
+   The register numbers from 8 up and 80-bit data paths are already in the engine.
+3. **Step 7, `p6_l2` and `p6_bus`**: private L2, bus in phases, snoops, deferred replies, and coherence of the instruction cache with stores.
+   Changed code is not seen by the instruction cache today.
+4. **Step 8**: local APIC (from the Pentium), machine check, performance counters, RDPMC.
+5. **Formal proofs** for step 2. `plans/formal_plan.md` is still the empty template, there is no `formal/` folder, and `run_formal.sh` stops with an error.
+6. **Step 9 and 10**: speed table against the other processors again, DOS, Doom and Quake, final synthesis, report.
+
+Open points in what exists:
+
+- The longest path measured inside a unit is in `p6_mob`, 96 gates, then `p6_fetch` 83 and `p6_rat` 78. Paths between units have never been measured,
+  for example result bus, wake-up and selection.
+- SORT and VM are slower than on the K5 in clocks (0.83 and 0.68), because they mispredict much and the pipeline is long.
+- The alias table is reset when a mispredicted branch retires, as in the P6. The directed loop loses 13 clocks per misprediction; the minimum is 9.
+- ASSUMPTION P17: the stages BTB1 and IFU0 share a clock. No source says so; it makes Intel's three penalties come out right.
+
+## Where the missing parts connect
+
+In `src/p6_core.sv`:
+
+- `t_hit`, `t_fault`, `t_pa` of `p6_fetch` and of `p6_mob` are tied to "always hits, address unchanged"; `t_wake` tells the memory unit that a
+  translation has arrived. `tb_fetch` already tests late translations and missing pages.
+- `sys` (`sys_t`: segment bases, sizes, flags) comes from the bench and is constant. The system registers will drive it.
+- `hold` and `boundary` of `p6_ooo` are for interrupts between instructions.
+- `fault` stops the core and reports the vector. It has to start an exception sequence in the microcode instead.
+- `rq_*`, `rs_*`, `ev_*`, `sn_*` (data) and `irq_*`, `irs_*` (instructions) are the line interfaces for the L2.
+
+An instruction that the core does not know becomes the line `L_FAULT` in `p6_xlat`. New instructions get a line in `p6_ucode_pkg`, its micro-ops in `p6_urom`
+and an opcode in `p6_xlat`. `tb_decode` compares with `tb/p6_flow_ref.sv`, so new flows need to be added there or left out of the comparison.
+
+## Tools
+
+Needed: Verilator, Yosys with the slang plugin and ABC (OSS CAD Suite), `gcc -m32`, Python with `unicorn` 2.1.4 and `keystone-engine` 0.9.2.
+The manuals are linked in the specification; keep them out of the repository.
+
+| Command | Purpose | Time on 4 cores |
+|---|---|---|
+| `scripts/run_lint.sh` | Lint with `-Wall` | seconds |
+| `scripts/build_core.sh core` | Lockstep bench in `work/core` | 30 s |
+| `python tb/test_front.py work/core/lockstep work/front` | Micro-op counts, clocks, the twelve stages | about 1 min |
+| `scripts/run_sim.sh` | Block tests | 5 min |
+| `scripts/run_core.sh` | Decoders, random and C programs, feature table | 8 min |
+| `scripts/run_synth.sh` | Synthesis of every unit | 30 s |
+| `scripts/compare.sh` | Clocks against K5 and Pentium | seconds after `run_core.sh` |
+| `scripts/depth.sh UNIT` | Size and longest path in gates | seconds to 5 min (`p6_rs`) |
+| `scripts/prof.sh PROGRAM` | Clocks per instruction of a C program | seconds |
+| `python tb/deliberate_errors.py` | Breaks the newest logic; 25 must be caught, the control escapes | 8 min |
+
+`run_all.sh` runs lint, block tests, core and synthesis. Results are only in the ignored folder `work/`.
+
+## Working rules that paid off
+
+- Break new logic on purpose. Errors that escaped found missing tests and logic that did nothing.
+- Unicorn 2.1.4 is wrong for SF and PF of a locked NEG and rejects F6 /1; the bench works around both.
+- Test a full structure with a small one: `-GRS_N=5` found an error that nine long runs with 20 entries had missed.

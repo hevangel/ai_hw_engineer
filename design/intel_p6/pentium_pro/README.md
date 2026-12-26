@@ -14,4 +14,4 @@ form a core with the twelve pipeline stages of the P6 that runs 16- and 32-bit i
 x87, segmentation, paging, exceptions, the L2 cache and the bus are still missing, so it cannot boot a PC yet.
 
 [Specification](spec/spec.md) · [Implementation plan](plans/implementation_plan.md) ·
-[Test plan](plans/testplan.md) · [Report](report/final_report.md) · [Tracker #422](https://github.com/hevangel/ai_hw_engineer/issues/422)
+[Test plan](plans/testplan.md) · [Handoff](plans/handoff.md) · [Report](report/final_report.md) · [Tracker #422](https://github.com/hevangel/ai_hw_engineer/issues/422)
