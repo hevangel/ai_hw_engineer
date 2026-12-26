@@ -135,6 +135,10 @@ package p6_pkg;
         logic             cs32, ss32;            // default sizes of code and stack
         logic [31:0]      efl;                   // only the bits outside the renamed flags
         logic [5:0][31:0] base;                  // ES CS SS DS FS GS
+        logic             pg, wp;                // CR0
+        logic             pse, pae, pge;         // CR4
+        logic             user;                  // CPL 3
+        logic [31:0]      cr3;
     } sys_t;
 
     // What the length decoder (IFU2) finds and the next stage (ID0) needs

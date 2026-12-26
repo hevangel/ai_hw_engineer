@@ -5,6 +5,10 @@ module tb_core
     input  logic          clk, rst_n,
     input  logic          mode32,
     input  logic [31:0]   base, rst_eip,
+    input  logic [31:0]   cr3,
+    input  logic [5:0]    paging,                // user, PGE, PAE, PSE, WP, PG
+    output logic [31:0]   cr2,
+    output logic [3:0]    pf_err,
     output logic          halted,
     output logic [31:0]   vector, vector_eip,
     output logic          rq_v, rq_own, ev_v, sn_hitm, irq_v, sb_empty,
@@ -29,6 +33,7 @@ module tb_core
     sys_t sys;
     always_comb begin
         sys = '0; sys.cs32 = mode32; sys.ss32 = mode32; sys.efl = 32'h2;
+        {sys.user, sys.pge, sys.pae, sys.pse, sys.wp, sys.pg} = paging; sys.cr3 = cr3;
         for (int i = 0; i < 6; i++) sys.base[i] = base;
         // Different segments in 16-bit programs, as lockstep.cpp sets them
         if (!mode32) begin sys.base[0] = base + 32'h100; sys.base[2] = base + 32'h200; sys.base[4] = base + 32'h300; sys.base[5] = base + 32'h400; end

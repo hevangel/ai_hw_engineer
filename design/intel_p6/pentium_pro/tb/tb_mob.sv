@@ -17,6 +17,7 @@ module tb_mob;
     logic hold = 0, boundary, restart, clear, fault, flush, nuke, refetch;
     logic [2:0] rt_v; tag_t [2:0] rt_tag; uop_t [2:0] rt_u; tag_t restart_tag, head, tail, nuke_tag;
     logic [4:0] lb_room, sb_room;
+    logic empty;
     p6_ooo dut (.*);
     logic ld_ready, sta_ready, ld_v, sta_v, std_v; tag_t ld_tag, sta_tag, std_tag; logic [31:0] ld_la, sta_la; logic [63:0] std_d;
     logic [1:0] t_v, t_hit, t_fault; logic [1:0][31:0] t_la; logic [1:0][35:12] t_pa; logic t_wake;
@@ -24,6 +25,8 @@ module tb_mob;
     logic rq_v, rq_own, rq_ready, rs_v = 0, rs_shared = 0, ev_v, ev_ready, sn_v = 0, sn_inv = 0, sn_hit, sn_hitm;
     logic [1:0] rq_id, rs_id = 0, rs_chunk = 0; logic [35:3] rq_pa; logic [63:0] rs_d = 0;
     logic [35:5] ev_pa, sn_pa = 0; logic [255:0] ev_d, sn_d;
+    // The page walker's port: see below
+    logic [1:0] t_old; logic w_v = 0, w_hi = 0, w_ack; logic [35:3] w_pa = 0; logic [6:5] w_set = 0; logic [31:0] w_exp = 0; logic [63:0] w_d;
     p6_mob #(.MSHR(MSHR), .FORWARD(FORWARD)) mob (.*, .al_u(q), .al_n(q_pop));
 
     function automatic logic [DW-1:0] res(input uop_t u, input logic [DW-1:0] a, b);
@@ -126,6 +129,34 @@ module tb_mob;
         if (mob.cneed && other.exists(mob.cpa)) fail($sformatf("write to line %h, which is shared", mob.cpa));
         if (ev_v && ev_ready) begin mem[ev_pa] = ev_d; evs++; end
         if (rq_v && rq_ready) begin rq_t r; r = '{id: rq_id, pa: rq_pa, own: rq_own, due: now + (mode == 0 ? $urandom_range(15, 1) : l2lat)}; rqs.push_back(r); misses++; end
+    end
+
+    // Reads and marks of page table entries, in lines that the program does not
+    // touch but that share its cache sets
+    logic [31:0] wm [logic [35:2]];              // words that have been marked
+    int unsigned walks = 0, walk_marks = 0;
+    function automatic logic [31:0] ww(input logic [35:2] a);
+        logic [31:0] v; v = 32'(a[35:5]) ^ 32'h5a5a1234;
+        return wm.exists(a) ? wm[a] : v;
+    endfunction
+    function automatic logic [35:2] wword(input logic [35:3] a, input logic hi);
+        return {a, hi};
+    endfunction
+    always @(negedge clk) begin
+        if (!rst_n || mode != 0) w_v = 0;
+        else if (!w_v && $urandom_range(5) == 0) begin
+            w_v = 1; w_pa = {24'h000700, 2'($urandom), 4'($urandom), 3'($urandom)}; w_hi = 1'($urandom);
+            w_set = $urandom_range(1) == 0 ? 2'b0 : {1'($urandom), 1'b1};
+            w_exp = ww(wword(w_pa, w_hi)) ^ ($urandom_range(5) == 0 ? 32'h1000 : 32'h0);
+        end
+    end
+    always @(posedge clk) if (rst_n && w_v && w_ack) begin
+        logic [35:2] a; a = wword(w_pa, w_hi);
+        if (mob.wwrite && mob.cneed) fail("a mark and a store write the cache in one clock");
+        if (w_d[31:0] !== ww({w_pa, 1'b0}) || w_d[63:32] !== ww({w_pa, 1'b1})) fail($sformatf("walker reads %h at %h", w_d, w_pa));
+        if (w_set != 0 && ((ww(a) ^ w_exp) & ~32'h60) == 0) begin wm[a] = ww(a) | {25'b0, w_set, 5'b0}; walk_marks++; end
+        walks++;
+        w_v <= 0;
     end
 
     // Programs and the sequential model
@@ -255,7 +286,7 @@ module tb_mob;
         if (agent) begin
             void'(line(31'(phys(XLA) >> 5))); mem[31'(phys(XLA) >> 5)][255:224] = 0; void'(line(31'(phys(YLA) >> 5))); mem[31'(phys(YLA) >> 5)][31:0] = 0;
         end
-        rst_n = 0; pc = 0; done_n = 0; onwrong = 0; mr = '0; stalls = 0; q_n = 0; beat = 0; rqs.delete(); wq.delete(); other.delete();
+        rst_n = 0; pc = 0; done_n = 0; wm.delete(); onwrong = 0; mr = '0; stalls = 0; q_n = 0; beat = 0; rqs.delete(); wq.delete(); other.delete();
         repeat (3) @(posedge clk);
         #0.2 clocks = 0; rst_n = 1;
         while (done_n < n || !sb_empty) @(posedge clk);
@@ -289,6 +320,11 @@ module tb_mob;
                 logic [35:0] p; logic [255:0] l; p = phys(a); l = line(p[35:5]);
                 if (l[8*p[4:0] +: 8] !== mm[a]) fail($sformatf("memory at %h is %h, expected %h", a, l[8*p[4:0] +: 8], mm[a]));
             end
+            foreach (wm[a]) begin
+                logic [255:0] l; l = line(a[35:5]);
+                if (l[32*a[4:2] +: 32] !== wm[a]) fail($sformatf("marked word %h is %h, expected %h", a, l[32*a[4:2] +: 32], wm[a]));
+            end
+            if (walks == 0 || walk_marks == 0) fail("the walker's port was not used");
             $display("mob: PASS seed %0d: %0d micro-ops, %0d loads, %0d clocks, %0d lines read, %0d written back, %0d snoops (%0d modified), %0d mispredicted, %0d faults, %0d loads repeated for order",
                      seed, n, loads, c, misses, evs, snoops, hitms, bads, faults, nukes);
         end else begin

@@ -12,6 +12,8 @@
 | Pipeline | Clock in which the first instruction after a restart is in each stage (`tb/test_front.py`) | Twelve consecutive clocks, OPT fig. 2-3 |
 | Decoders | Every opcode, register field and operand form (`tb/tb_decode.sv`) | The first decoder, `tb/p6_flow_ref.sv` |
 | x87 | Recorded processor vectors and random programs | Intel processor, Unicorn |
+| Paging unit | Random tables, controls and requests on three ports, table changes with their flush, directed races (`tb/tb_mmu.sv`) | A page walk written from V3 chapter 3 |
+| Paging in the core | Random programs behind scattered, large and PAE tables, with missing and read-only pages; programs that map pages and use them at once (`tb/test_paging.sh`) | Unicorn: registers, flags, memory, dirty bits, CR2. Supervisor mode only; error codes are checked by `tb_mmu` |
 | System | Directed programs and the shared protection cases | V3 |
 | New instructions, PAE, MTRR, machine check | Directed programs | V2, V3 |
 | Bus | Protocol monitor, random wait, snoop, retry and defer | V1 chapters 3 to 5 |

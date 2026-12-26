@@ -98,6 +98,27 @@ feature, so that its effect can be measured on the same program.
 | Reading a register whose newer part has not retired | waits for retirement | FOG 6.8 |
 | More than two register-file reads in one group of three | 1 per two more | OPT fig. 2-4, FOG 6.5 |
 
+## Paging
+
+`p6_mmu` with the TLBs of `p6_tlb`: 4 KB pages, 4 MB pages (CR4.PSE), PAE with 2 MB pages and 36-bit physical
+addresses, global pages, CR0.WP, the user and supervisor levels (V3 chapter 3).
+
+| TLB | 4 KB pages | Large pages | Source |
+|---|---|---|---|
+| Instruction | 64 entries, 4-way | 4 entries, 4-way | V3 table 11-1 |
+| Data | 64 entries, 4-way | 8 entries, 4-way | V3 table 11-1 |
+
+One walker serves the three requesters and reads and marks the tables through the data cache. Entries are
+marked with a compare: if the entry has changed since it was read, it is read again.
+
+Nothing speculative faults or dirties a page. A walk reports a fault or sets a dirty bit only for the oldest
+micro-op (for fetching: an empty machine) with no retired store waiting. That request walks the tables anew, so a
+store to the tables just before it is seen without a serializing instruction. A TLB hit without the permission
+counts as a miss. Accessed bits are set by speculative walks too.
+
+A page fault stops the core with vector 14, CR2 and the error code on `cr2` and `pf_err`. The controls come from
+`sys`; the instructions that write them (MOV CR, INVLPG) do not exist yet, and `p6_core` ties the flush inputs off.
+
 ## Architecture beyond the Pentium
 
 - CMOVcc, FCMOVcc, FCOMI, FCOMIP, FUCOMI, FUCOMIP, RDPMC, UD2 (V2 2.1)
@@ -141,6 +162,9 @@ The RTL marks each with `ASSUMPTION Pn`.
 | P14 | The fetch buffer holds the two 16-byte chunks of the P6 and one more; a chunk that finds no place waits in IFU1 | OPT fig. 2-4 names a double buffer; the chunk on the way needs a place |
 | P15 | 0F 18 to 0F 1F are NOPs with ModR/M, among them the long NOP 0F 1F /0 | V2 of 1996 omits them; later Intel manuals give the long NOP for family 6 |
 | P17 | BTB1 and IFU0 share a clock | See Pipeline |
+| P18 | TLB replacement is round robin | Not published |
+| P19 | A PDPTE register is loaded at its first use after CR3 was written | V3 3.8 loads all four with CR3; to change with MOV CR3 |
+| P20 | A read-modify-write of a missing page reports a read (W/R = 0), because its load faults first | Not checked against a processor |
 | P16 | F6 /1 and F7 /1 are TEST like /0, and shift /6 is SHL | Undocumented |
 
 ## Micro-ops of an instruction

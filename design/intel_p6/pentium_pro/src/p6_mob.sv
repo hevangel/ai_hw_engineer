@@ -36,6 +36,15 @@ module p6_mob
     input  logic [1:0]    t_hit, t_fault,
     input  logic [1:0][35:12] t_pa,
     input  logic          t_wake,                // the translation buffer has changed
+    output logic [1:0]    t_old,                 // the requester is the oldest, and no retired store is waiting
+    // Page table entries for the walker, see p6_mmu
+    input  logic          w_v,
+    input  logic [35:3]   w_pa,
+    input  logic          w_hi,
+    input  logic [6:5]    w_set,
+    input  logic [31:0]   w_exp,
+    output logic          w_ack,
+    output logic [63:0]   w_d,
     // Results
     output wb_t           ld_wb,
     output logic          sta_fin, std_fin, sta_fault,
@@ -169,7 +178,12 @@ module p6_mob
     logic s1v, s2v, s2part, s2ok; idx_t s1i, s2i; logic [31:0] s1la, s2la;
     always_comb begin
         qv = 0; qi = 0;
-        for (int e = 0; e < SB_N; e++) if (sb[e].v && sb[e].go && !(q1v && q1i == 4'(e))) begin qv = 1; qi = 4'(e); end
+        // The oldest first: a younger one must not keep it from a translation
+        for (int k = SB_N - 1; k >= 0; k--) begin
+            idx_t e;
+            e = idx_t'((32'(sh) + k) % SB_N);
+            if (sb[e].v && sb[e].go && !(q1v && q1i == e)) begin qv = 1; qi = e; end
+        end
         s1v = 0; s1i = q1i; s1la = sta_la;
         if (q1v) begin
             s1v = sb[q1i].v; s1la = sb[q1i].part ? {sb[q1i].la[31:5] + 27'd1, 5'b0} : sb[q1i].la;
@@ -223,17 +237,16 @@ module p6_mob
             if (x[2] == lb[m2i].part) want[x[1:0]] = 1;
         end
         // Stores before the load, youngest first
-        e = st;
+        // (each index from `st` itself: stepping it down makes a long chain of gates)
         for (int k = 0; k < SB_N; k++) begin
-            e = e == 0 ? idx_t'(SB_N - 1) : e - 4'd1;
+            e = idx_t'((32'(st) + SB_N - 1 - k) % SB_N);
             if (sb[e].v && lb[m2i].older[e] && !known(e) && !seen) begin
                 seen = 1; why = W_STORE; wsb = e; wsba = 1;
             end
         end
         if (!seen) begin
-            e = st;
             for (int k = 0; k < SB_N; k++) begin
-                e = e == 0 ? idx_t'(SB_N - 1) : e - 4'd1;
+                e = idx_t'((32'(st) + SB_N - 1 - k) % SB_N);
                 d0 = lb[m2i].la[11:0] - sla(e)[11:0]; d1 = sla(e)[11:0] - lb[m2i].la[11:0];
                 if (sb[e].v && lb[m2i].older[e] && !seen && (d0 < 12'(bytes(sb[e].sz)) || d1 < 12'(bytes(lb[m2i].sz)))) begin
                     seen = 1;
@@ -325,6 +338,33 @@ module p6_mob
         fgo = fdone && !(fdirty && ew) && !sn_v;
         cneed = cgo && chit && !cbank && !fgo && !sn_v;
         commit = cneed && clast;
+    end
+
+    // ------------------------------------------------------------------
+    // Page walker: reads a quadword, and sets bits in an owned line. It goes
+    // behind the pipelines, so that all cache writes of a clock are in order
+    logic whit, wown, wfill, wwrite, wnew; logic ww;
+    logic [31:0] wold;
+    logic senior_any;
+    always_comb begin
+        senior_any = 0;
+        for (int e = 0; e < SB_N; e++) if (sb[e].v && sb[e].senior) senior_any = 1;
+        t_old[0] = lb[m2i].tag == head && !senior_any;
+        t_old[1] = sb[s2i].tag == head && !senior_any;
+    end
+    always_comb begin
+        whit = 0; wown = 0; ww = 0;
+        for (int w = 0; w < 2; w++) if (ms[w_pa[11:5]][w] != I && tg[w_pa[11:5]][w] == w_pa[35:12]) begin
+            whit = 1; ww = w[0]; wown = ms[w_pa[11:5]][w] >= X;
+        end
+        wfill = 0;
+        for (int i = 0; i < 4; i++) if (fb[i].v && fb[i].pa[35:5] == w_pa[35:5]) wfill = 1;
+        w_d = da[w_pa[11:5]][ww][{w_pa[4:3], 6'b0} +: 64];
+        wold = w_hi ? w_d[63:32] : w_d[31:0];
+        // A store that may write in this clock goes first; whether it does is known late
+        w_ack = w_v && whit && !wfill && !sn_v && !fgo && !(cgo && chit) && (w_set == 0 || wown);
+        wwrite = w_ack && w_set != 0 && (wold & ~32'h60) == (w_exp & ~32'h60);
+        wnew = w_v && !(whit && (w_set == 0 || wown)) && !wfill && !newfb && !cnew && havefb && !(ew && ewa == w_pa[35:5]) && !(sn_v && sn_pa == w_pa[35:5]);
     end
 
     // Requests to the L2, oldest buffer number first
@@ -428,7 +468,12 @@ module p6_mob
             ms[cpa[11:5]][cw] <= M; lru[cpa[11:5]] <= !cw;
             cpart <= !clast;
         end
+        if (wwrite) begin
+            da[w_pa[11:5]][ww][{w_pa[4:3], w_hi, 5'b0} +: 32] <= wold | {25'b0, w_set, 5'b0};
+            ms[w_pa[11:5]][ww] <= M;
+        end
         // Line buffers
+        if (wnew) fb[freefb] <= '{v: 1'b1, own: w_set != 0, sent: 1'b0, dead: 1'b0, shared: 1'b0, pa: w_pa, got: 4'b0, d: 256'b0};
         if (newfb) fb[freefb] <= '{v: 1'b1, own: 1'b0, sent: 1'b0, dead: 1'b0, shared: 1'b0, pa: pa[35:3], got: 4'b0, d: 256'b0};
         else if (cnew) fb[freefb] <= '{v: 1'b1, own: 1'b1, sent: 1'b0, dead: 1'b0, shared: 1'b0, pa: {cpa, cpart ? 2'b0 : sb[sh].la[4:3]}, got: 4'b0, d: 256'b0};
         if (rq_v && rq_ready) fb[rq_id].sent <= 1;

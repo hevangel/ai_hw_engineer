@@ -13,7 +13,7 @@ from pathlib import Path
 P = Path(__file__).resolve().parent.parent
 VB = "verilator --binary -j 1 -O3 --timing -Wno-fatal -Wno-lint -Wno-style --timescale 1ns/1ps "
 ENGINE = "src/p6_pkg.sv src/p6_rat.sv src/p6_rob.sv src/p6_rs.sv src/p6_ooo.sv tb/tb_ooo.sv"
-# Tests: F tb_fetch; O tb_ooo, then the core; S tb_ooo with five station entries; C the core.  File, old text, new text, meaning
+# Tests: B tb_mob; F tb_fetch; O tb_ooo, then the core; S tb_ooo with five station entries; C the core; M tb_mmu; P programs with paging.  File, old text, new text, meaning
 ERRORS = [
     ('F', 'p6_fetch', '(!v2 || go3);', "1'b1;", 'chunk overwritten in IFU1'),
     ('F', 'p6_fetch', 'v1 && !go2 ? la1 : pc', 'pc', 'predictor answers for the next chunk while waiting'),
@@ -40,6 +40,25 @@ ERRORS = [
     ('S', 'p6_rs', 'want[0] ? place[1] : place[0]', 'place[1]', 'second place without a first'),
     ('S', 'p6_rs', "place[2'(want[0]) + 2'(want[1])]", 'place[2]', 'third place without the others'),
     ('S', 'p6_rs', "<= 6'(RS_N);", "<= 6'(RS_N + 1);", 'one more than fits'),
+    ('M', 'p6_mmu', "(!user || us) && (!wr || rw || (!user && !sys.wp))", "(!user || us) && (!wr || rw)", 'CR0.WP ignored'),
+    ('M', 'p6_mmu', "return (!user || us) &&", "return", 'supervisor pages open to user mode'),
+    ('M', 'p6_mmu', "&& (!wr || ds_d[k])) ||", ") ||", 'store through a clean TLB entry'),
+    ('M', 'p6_mmu', "if (done && fails && curold && !stale)", "if (done && fails && !stale)", 'fault reported for a speculative walk'),
+    ('M', 'p6_mmu', "d_old[k] && dfp ==", "dfp ==", 'fault handed to a younger request'),
+    ('M', 'p6_mmu', "if (miss[k] && !(p[k].v && p[k].old && !in[k].old))", "if (miss[k])", 'the oldest request displaced'),
+    ('M', 'p6_mmu', "assign fill_d = leaf[6] || wr;", "assign fill_d = 1'b1;", 'every entry filled as dirty'),
+    ('M', 'p6_mmu', "assign fill_g = sys.pge && leaf[8];", "assign fill_g = leaf[8];", 'global without CR4.PGE'),
+    ('M', 'p6_mmu', "wpte[1], wr) && (!wr || curold) &&", "wpte[1], wr) &&", 'dirty bit set for a speculative store'),
+    ('M', 'p6_mmu', "if (!same) st <= W_PDE;\n                else begin pte[5]", "if (0) st <= W_PDE;\n                else begin pte[5]", 'changed entry not read again'),
+    ('M', 'p6_mmu', "present = rs || ", "present = ", 'reserved bit reports not present'),
+    ('M', 'p6_mmu', "pdv <= 0; if (st", "if (st", 'PDPTE registers kept after CR3 is written'),
+    ('M', 'p6_tlb', "if (flush && !e[s][w].g)", "if (flush)", 'global entries flushed'),
+    ('M', 'p6_tlb', "return a[31:22] == b[31:22] && (!pae || a[21] == b[21]);", "return a[31:22] == b[31:22];", '2 MB pages taken for 4 MB'),
+    ('P', 'p6_mob', "t_old[0] = lb[m2i].tag == head && !senior_any;", "t_old[0] = lb[m2i].tag == head;", 'walk ahead of a retired store, load'),
+    ('B', 'p6_mob', "!fgo && !(cgo && chit) &&", "!fgo &&", 'walker writes in the clock of a commit'),
+    ('P', 'p6_mob', "if (sb[e].v && sb[e].go && !(q1v && q1i == e))", "if (sb[e].v && sb[e].go && !(q1v && q1i == e) && !qv)", 'youngest waiting store dispatched first'),
+    ('P', 'p6_core', ".i_old(empty && front_empty && fetch_empty && sb_empty)", ".i_old(empty)", 'fetch fault ahead of older instructions'),
+    ('P', 'p6_core', "cr2 <= rt_u[0].port == P_NONE ? i_cr2 : d_cr2;", "cr2 <= d_cr2;", 'CR2 of a fetch fault'),
     ("C", "p6_core", "module p6_core", "module p6_core", "CONTROL, nothing changed"),
 ]
 
@@ -85,6 +104,16 @@ def one(i):
                   "timeout 60 work/fetch/Vtb_fetch +seed={}", 4)
     if unit in "OS":
         r = block(f"--top-module tb_ooo --Mdir work/ooo {'-GRS_N=5' if unit == 'S' else ''} {ENGINE}", "timeout 100 work/ooo/Vtb_ooo +seed={} +n=300000", 4)
+    if unit == "M":
+        r = block("--top-module tb_mmu --Mdir work/mmu src/p6_pkg.sv src/p6_tlb.sv src/p6_mmu.sv tb/tb_mmu.sv", "timeout 100 work/mmu/Vtb_mmu +seed={}", 3)
+    if unit == "B":
+        r = block("--top-module tb_mob --Mdir work/mob src/p6_pkg.sv src/p6_rat.sv src/p6_rob.sv src/p6_rs.sv src/p6_ooo.sv src/p6_mob.sv tb/tb_mob.sv",
+                  "timeout 100 work/mob/Vtb_mob +seed={} +n=200000", 4)
+    if unit == "P":
+        if sh("JOBS=2 bash scripts/build_core.sh core").returncode:
+            r = "DOES NOT BUILD"
+        elif sh("JOBS=1 bash tb/test_paging.sh work/core/lockstep 8").returncode:
+            r = "caught by test_paging"
     if unit in "CO" and r is None:
         r = core()
     shutil.rmtree(d, ignore_errors=True)

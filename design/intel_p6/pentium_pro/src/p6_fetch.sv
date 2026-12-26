@@ -41,7 +41,8 @@ module p6_fetch
     // Instructions
     output insn_t [2:0]   x,
     output logic [1:0]    x_n,
-    input  logic [1:0]    x_room                 // places in the instruction buffer, 3 for more
+    input  logic [1:0]    x_room,                // places in the instruction buffer, 3 for more
+    output logic          empty                  // no instruction on its way to ID0
 );
     typedef struct packed {
         logic [127:0] d;
@@ -209,6 +210,7 @@ module p6_fetch
         end
     end endgenerate
     assign x_n = ld_go ? ld_n : 2'd0;
+    assign empty = ld_n == 0 && ldn_n == 0;
 
     always_ff @(posedge clk) begin
         logic [1:0] n;

@@ -10,6 +10,7 @@ module tb_fetch;
     logic [3:0] bp_off; logic [31:0] bp_tgt; logic [15:0] bp_known; rsp_t bp_rsp, bp_rsp_b;
     logic [35:12] t_pa; logic [35:4] ic_pa; logic [127:0] ic_d;
     insn_t [2:0] x; logic [1:0] x_n, x_room = 0;
+    logic empty;
     p6_fetch dut (.*);
 
     logic [7:0] mem [65536];

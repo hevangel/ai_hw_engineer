@@ -1,7 +1,7 @@
 # Report: Pentium Pro
 
 **State: in progress.** The core runs 16- and 32-bit integer programs: fetch, decoders, microcode sequencer,
-out-of-order engine and data cache together. x87, segment loads, paging, exceptions, the L2 cache and the bus are
+out-of-order engine and data cache together, with paging. x87, segment loads, exceptions, the L2 cache and the bus are
 missing. An instruction that needs them stops the core and reports it.
 
 | Block | Tests |
@@ -10,12 +10,33 @@ missing. An instruction that needs them stops the core and reports it.
 | Fetch unit and length decoder (`p6_fetch`) | 9 random runs of 1,000,000 instructions against a sequential model |
 | Rename, reorder buffer, reservation station (`p6_ooo`) | 12 random runs of 300,000 micro-ops against a sequential model, three of them with a reservation station of five entries |
 | Memory order buffer and data cache (`p6_mob`) | 18 random runs of 200,000 micro-ops, half of them with a second processor that writes the same lines |
+| Paging unit (`p6_mmu`, `p6_tlb`) | 9 random runs of about 120,000 translations and 33,000 faults against a page walk written from V3, and directed races |
 | Integer units (`p6_port0`, `p6_port1`) | 1,000,000 vectors taken from a real x86 processor |
 | Core (`p6_core`) | 360 random programs with every integer instruction the decoders know, and ten C programs, compared with Unicorn after every instruction: registers, flags, next address; memory at the end |
+| Paging in the core | 180 random programs behind 4 KB, 4 MB, PAE and 2 MB tables, 40 of them ending in a page fault, and 30 programs that map pages and use them at once, against Unicorn |
 | Decoders and front end | Micro-op counts against OPT appendix C (differences are listed in the [specification](../spec/spec.md)); clocks and mispredictions of directed loops (`tb/test_front.py`) |
 
 `scripts/run_all.sh` repeats them. Every unit is lint-clean with `-Wall` and passes generic synthesis.
 The clock rate has not been measured.
+
+## Paging
+
+The programs run with their pages scattered over physical memory. Registers, flags and memory agree with Unicorn, the
+dirty bits are the same, and every accessed bit of Unicorn is set (speculative walks set more). A page fault is at the
+same instruction with the same CR2. Unicorn stays at privilege level 0 and does not report the error code, so user
+pages and error codes are checked only by `tb/tb_mmu.sv`. The C programs take the same clocks as before, with paging
+off. Clocks with paging on have not been studied.
+
+Unicorn 2.1.4 returns from a single step into a page fault without reporting it, so the bench confirms a fault with a
+second emulator instance. It also reads ahead into a missing code page and then does nothing; the bench lets the
+stepping instance see that page.
+
+Found while testing: a waiting younger store could keep the oldest store from ever being dispatched for its
+translation (a hang), and a reserved bit in a page directory entry gave an error code with P = 0.
+
+Longest path: `p6_mmu` 26 gates, `p6_tlb` 21. `p6_mob` went from 96 to 121 gates with the walker's port. The longest
+path still runs through the store search and commit logic, and it returns to 96 when the port is taken out, but the
+reason for the difference is not understood.
 
 ## Pipeline
 
@@ -36,7 +57,7 @@ and an unknown branch six, Intel's numbers. A predicted jump still loses one clo
 Most of the gain comes from two chains that became parallel. The length of an instruction is now found at every byte of the packet at once, instead of one
 instruction after the other, and the predictor looks for its first taken branch over byte positions instead of 16 ways in turn.
 The paths are measured inside each unit with a run of ABC that keeps the depth. Paths through several units are not included, and gate counts
-are not a clock rate. The other units: `p6_mob` 96 (now the longest), `p6_rat` 78, `p6_rob` 65, `p6_port0` 64, `p6_port1` 32, `p6_icache` 22.
+are not a clock rate. The other units: `p6_mob` 96 (before paging; see above), `p6_rat` 78, `p6_rob` 65, `p6_port0` 64, `p6_port1` 32, `p6_icache` 22.
 
 The reservation station compared its 20 entries one after the other to find the oldest. A matrix now holds which of two
 entries is older, and all are compared at once. The choice is the same: ten C programs took exactly the same clocks. The balance between ports 0 and 1 no
@@ -129,7 +150,8 @@ clocks, which leaves two clocks for the other micro-ops of a DIV to reach Intel'
 All of these were caught in the end: 21 in the engine and predictor, 25 in the memory order buffer, 20 in the integer units,
 32 in the front end and core,
 25 in the new decoder and front end, 19 in the stages added
-for the twelve-stage pipeline and 6 in the selection of the reservation station.
+for the twelve-stage pipeline 6 in the selection of the reservation station
+and 19 in paging.
 Errors that escaped at first led to stronger tests or to the removal of logic that did nothing.
 
 In the front end they also led to a flaw in the design. The return stack repaired only its position after a misprediction,
@@ -139,7 +161,7 @@ Both are corrected and tested.
 ## Known limits
 
 - No formal proofs yet.
-- `p6_mob` has the longest path measured inside a unit, 96 gates. Neither it nor the paths between units have been worked on.
+- `p6_mob` has the longest path measured inside a unit, 121 gates. Neither it nor the paths between units have been worked on.
 - Code that was changed in the data cache is not seen by the instruction cache. This comes with the L2 cache and the bus (step 7).
 - Unicorn 2.1.4 computes wrong SF and PF for a locked NEG and rejects F6 /1; the bench runs the first without its prefix,
   and the second is not tested.

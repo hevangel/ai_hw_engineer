@@ -23,7 +23,8 @@ module p6_ooo
     input  tag_t          nuke_tag,
     output logic          refetch,
     output logic          boundary, restart, clear, fault, flush,
-    output tag_t          restart_tag, head
+    output tag_t          restart_tag, head,
+    output logic          empty                  // nothing between renaming and retirement
 );
     logic [6:0] room;
     logic [2:0] s_v, s_ain, s_bin, s_fin, s_ash, s_bsh, s_ar, s_br, s_fr;
@@ -36,6 +37,7 @@ module p6_ooo
 
     p6_rat #(.ROB_N(ROB_N)) u_rat (.*, .s_take(take));
     p6_rob #(.ROB_N(ROB_N)) u_rob (.*, .al_n(q_pop));
+    assign empty = room == 7'(ROB_N) && s_v == 0;
     always_comb for (int i = 0; i < 3; i++) begin
         in[i].v = s_v[i]; in[i].tag = s_tag[i]; in[i].u = s_u[i];
         in[i].a = s_u[i].a.v ? s_a[i] : '0; in[i].b = s_u[i].b.v || s_u[i].bimm ? s_b[i] : '0; in[i].f = s_f[i];

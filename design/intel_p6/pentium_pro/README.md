@@ -11,7 +11,8 @@ The Pentium II and III, and much later the Core line, build on this design.
 **State: in progress.** The [plan](plans/implementation_plan.md) lists the steps. The out-of-order engine,
 branch predictor, fetch unit, 4-1-1 decoders, microcode sequencer, integer units, memory order buffer and first-level caches
 form a core with the twelve pipeline stages of the P6 that runs 16- and 32-bit integer programs in lockstep with an emulator ([results](report/final_report.md)).
-x87, segmentation, paging, exceptions, the L2 cache and the bus are still missing, so it cannot boot a PC yet.
+Paging with its TLBs and page walker is in; a page fault still stops the core.
+x87, segmentation, exceptions, the L2 cache and the bus are still missing, so it cannot boot a PC yet.
 
 [Specification](spec/spec.md) · [Implementation plan](plans/implementation_plan.md) ·
 [Test plan](plans/testplan.md) · [Handoff](plans/handoff.md) · [Report](report/final_report.md) · [Tracker #422](https://github.com/hevangel/ai_hw_engineer/issues/422)

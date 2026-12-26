@@ -20,7 +20,8 @@ module p6_front
     // Micro-ops
     output uop_t [2:0]    q,
     output logic [1:0]    q_n,
-    input  logic [1:0]    q_pop
+    input  logic [1:0]    q_pop,
+    output logic          empty                  // no instruction and no micro-op here
 );
     localparam int IQ = 6, UQ = 6;
     insn_t iq [IQ], iqn [IQ]; logic [2:0] in_, inn;
@@ -110,6 +111,7 @@ module p6_front
         for (int i = 0; i < 3; i++) q[i] = uq[i];
         q_n = un > 3 ? 2'd3 : un[1:0];
     end
+    assign empty = in_ == 0 && un == 0 && !dgo;
     // Room for what the length decoder finds in this clock, without the places that become free
     assign x_room = 3'(IQ) - in_ > 3 ? 2'd3 : 2'(3'(IQ) - in_);
 

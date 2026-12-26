@@ -24,6 +24,8 @@ work/alu_vectors 1000000 > work/alu.txt
 work/exec/Vtb_exec | grep -v '^- '
 work/bpu/Vtb_bpu | grep -v '^- '
 # Fetch unit and length decoder against a sequential model
+verilator $opt --top-module tb_mmu --Mdir work/mmu src/p6_pkg.sv src/p6_tlb.sv src/p6_mmu.sv tb/tb_mmu.sv > work/build_mmu.log 2>&1
+seq 1 "${SEEDS:-9}" | xargs -P 3 -I{} sh -c 'work/mmu/Vtb_mmu +seed={} > work/mmu_{}.log; r=$?; grep "PASS\|FAIL" work/mmu_{}.log; exit $r'
 seq 1 "${SEEDS:-9}" | xargs -P 3 -I{} sh -c 'work/fetch/Vtb_fetch +seed={} > work/fetch_{}.log; r=$?; grep "PASS\|FAIL" work/fetch_{}.log; exit $r'
 work/ooo/Vtb_ooo +mode=1 | grep -v '^- '
 echo "In program order:"; work/ooo_inorder/Vtb_ooo +mode=1 | grep -v '^- '
