@@ -802,6 +802,12 @@ for vme in 0, 1:
 
 # Debugging and tasks. The program runs at level 0; the new task shows DR6 and DR7
 LEVEL0 = [("    iretl\nuser:", "    movl $0, %eax\n    movl %eax, %dr6\n    movl $0x40F, %eax\n    movl %eax, %dr7\n    jmp user\nuser:")]
+# The count of RET is a number without sign. The references of the random tests take 8000h and more as negative
+for count in 0x7FF0, 0x8000, 0x9000, 0xFFFC:
+    pm("ret.count.near-%x" % count, "PRM RET", "movl %%esp, %%ebx\n pushl $x\n ret $%d\n x: subl %%ebx, %%esp\n say %%esp\n" % count, hex(count))
+    pm("ret.count.far-%x" % count, "PRM RET", "movl %%esp, %%ebx\n pushl %%cs\n pushl $x\n lret $%d\n x: subl %%ebx, %%esp\n say %%esp\n" % count, hex(count))
+    pmx("ret.count.outer-%x" % count, "PRM RET", "pushl $0x3002\n popfl\n movl $0xC010 + %d, %%esp\n pushl $0x23\n pushl $0x30000\n movl $0xC008, %%esp\n pushl $0x1B\n pushl $x\n"
+        " lret $%d\n x: say %%esp\n" % (count, count), hex(0x30000 + count), LEVEL0, [])
 SHOW = ("    outb %al, $0x90\n    movl $1200, %ecx\n1:  loop 1b\n", "    nop\n    say %dr6\n    say %dr7\n")
 TBIT = ("    .long 0x10, 8, 0x10, 0x10, 0x10, 0x10, 0\n    .long 0x680000\n", "    .long 0x10, 8, 0x10, 0x10, 0x10, 0x10, 0\n    .long 0x680001\n")
 NEWTF = (".long page_dir, task, 2, 0,", ".long page_dir, task, 0x102, 0,")

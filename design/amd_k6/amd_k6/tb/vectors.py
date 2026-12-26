@@ -61,7 +61,7 @@ def test_alias(code):
 
 
 # Instructions that Capstone takes for reads
-WRITES = {"rol", "ror", "rcl", "rcr", "shl", "sal", "shr", "sar", "cmpxchg", "cmpxchg8b"}
+WRITES = {"rol", "ror", "rcl", "rcr", "shl", "sal", "shr", "sar", "cmpxchg", "cmpxchg8b", "insb", "insw", "insd"}
 
 
 def writes(ins):
@@ -71,7 +71,12 @@ def writes(ins):
 def correct(uc, ins, size, before, stack32, poke):
     """Where Unicorn is wrong: ENTER copies ESP to EBP with 32-bit operands, SP to BP with 16-bit
     operands (Intel's manual), whatever the size of the stack is. before: EBP. With nested frames
-    that pointer is also in memory; poke(offset, byte) writes to the stack segment."""
+    that pointer is also in memory; poke(offset, byte) writes to the stack segment.
+    RET takes its count as signed; it is not: see the rules ret.count.* of test_pins.py."""
+    code = bytes(ins.bytes).lstrip(bytes(PREFIXES))
+    if code[0] == 0xC2 and code[2] & 0x80 and stack32:
+        esp = uc.reg_read(unicorn.x86_const.UC_X86_REG_ESP)
+        uc.reg_write(unicorn.x86_const.UC_X86_REG_ESP, esp + 0x10000 & 0xFFFFFFFF)
     if ins.mnemonic == "enter" and (size == 4) != bool(stack32):
         now, sp = [uc.reg_read(r) for r in (unicorn.x86_const.UC_X86_REG_EBP, unicorn.x86_const.UC_X86_REG_ESP)]
         uc.reg_write(unicorn.x86_const.UC_X86_REG_EBP, (before if size == 2 else sp) & 0xFFFF0000 | now & 0xFFFF)

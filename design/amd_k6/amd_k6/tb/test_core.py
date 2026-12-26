@@ -63,7 +63,7 @@ class Reference:
         self.uc = uc = unicorn.Uc(unicorn.UC_ARCH_X86, unicorn.UC_MODE_32)
         uc.mem_map(0, SPACE)
         uc.mem_write(0, FILL)
-        self.faulted, self.writes, self.pending = False, [], False
+        self.faulted, self.writes, self.pending, self.ahead = False, [], False, False
         uc.hook_add(unicorn.UC_HOOK_INTR, self.interrupt)
         uc.hook_add(unicorn.UC_HOOK_MEM_WRITE, lambda u, a, adr, n, v, x: self.writes.append((adr, n)))    # physical
 
@@ -114,6 +114,8 @@ class Reference:
             self.uc.emu_start(pc, after, count=1)       # an end that is not mapped would leave a fault pending
         except unicorn.UcError as e:
             return str(e)
+        if self.faulted == 8 and self.ahead:            # it still has the fault that did not belong to an instruction
+            self.faulted = 14
         if self.faulted == 14:
             # A jump to a page that is not there: it is done, the fault belongs to the next instruction
             self.pending = self.uc.reg_read(ux.UC_X86_REG_EIP) != pc
@@ -261,6 +263,8 @@ def compare(ref, case, lines, stats):
                 if alias:
                     alias = ref.walk(mode, cr3, (base + pc + alias) & 0xFFFFFFFF)[0]
                     ref.uc.mem_write(alias, bytes([ref.uc.mem_read(alias, 1)[0] & ~8]))
+                if ref.pending and ins and (ref.uc.reg_read(ux.UC_X86_REG_CR2) - base - pc) & 0xFFFFFFFF >= ins.size:
+                    ref.pending, ref.ahead = False, True    # Unicorn looked further ahead than this instruction
                 got = ref.whole(pc, after, bool(ins) and repeats(ins))
                 if alias:
                     ref.uc.mem_write(alias, bytes([ref.uc.mem_read(alias, 1)[0] | 8]))
