@@ -1,0 +1,146 @@
+# 82424TX core specification
+
+## Sources
+
+The 82424TX data sheet (Intel order 290467) was not found. What was used:
+
+| Tag | Source | Strength |
+|---|---|---|
+| S | Intel, *Peripheral Components*, 1994 and 1995: two-page summary of the 82424TX/ZX | This chip, features only |
+| L | Same books: full 82434LX (PCMC) data sheet, the Pentium sibling | Intel, another chip |
+| F | FreeBSD 3.0 `sys/pci/pcisupport.c`, table `conf82424zx` (BSD licence) | This chip, a few bits |
+| P | Intel, *Intel486 Microprocessors and Related Products*, 1995 (241731-002) | Intel, the processor's bus |
+| B | 86Box b9fb279 `src/chipset/intel_4x0.c` (GPL; read and run, not copied) | This chip, an emulator |
+
+The 1995 book (order 296467-006) is at
+`bitsavers.org/components/intel/_dataBooks/`, SHA-256
+`a2cafaf60d7051f4549388095d77d5621b3062d3f06cf10e5936d18e6088240d`; P is at
+`bitsavers.org/components/intel/80486/`, SHA-256
+`4448a42c26cdb559b941c0f3358b78ee43031929e7b7001f33109430aab5ee98`.
+
+## I/O registers
+
+| Port | Register | Behaviour | Tag |
+|---|---|---|---|
+| CF8h | Configuration Space Enable: key 7:4, function 3:1 | A non-zero key opens C000h-CFFFh | L; mechanism #2 also B |
+| CF9h | Turbo-Reset Control: deturbo, hard reset enable, reset | A 0 to 1 write of bit 2 pulses hard reset or INIT | L, B |
+| CFAh | Forward (bus number) | Non-zero makes type 1 cycles | L |
+
+C0xxh reaches the CDC's registers; C100h-CFFFh is forwarded to PCI: A[11:8] is
+the device, type 0 selects it with AD[16+n] (L, figures 6 and 7).
+
+## Configuration registers
+
+"Mask" is the writable bits.
+
+| Offset | Register | Reset | Mask | Tag |
+|---|---|---|---|---|
+| 00-03h | Vendor 8086h, device 0483h | | 00 | B; ID also F |
+| 04-05h | PCI command: bit 1 memory access, 6 parity, 8 SERR#; bit 2 reads 1 | 0006h | 0142h | L, B |
+| 06-07h | PCI status: DEVSEL# medium; bits 12, 13 write 1 to clear | 0240h | 3000h clear | L, B |
+| 08-0Bh | Revision 00h, class 060000h | | 00 | B |
+| 0Dh | Latency timer | 20h | F0h | B |
+| 50h | Host CPU: type 7:5 (strap), L1 enable 2, 33 MHz 0 | strap | 05h | F, L; B lets 7:5 be written |
+| 51h | Deturbo frequency | 80h | C0h | L, B |
+| 52h | L2 control: size 7:6 and present 5 (strap), 2-1-1-1 2, write-back 1, enable 0 | strap | 1Fh | F, B |
+| 53h | Host posting control | 00h | 0Bh | B; bits 0, 1 F |
+| 54h | PCI posting control | 00h | 07h | B; bits 0, 1 F |
+| 55h | DRAM control: page mode 0, 1, 6; refresh off 2; timing 5 | 00h | FFh | F; mask unknown (B) |
+| 56h | Parity: cache 5, DRAM 4 | 00h | FFh | F; mask unknown (B) |
+| 57h | SMRAM: open 6, close 5, lock 4, enable 3 | 00h | 78h | B, layout like L's 72h |
+| 58h | DRAM timing | 00h | 01h | B |
+| 59-5Fh | Attribute map PAM0-6 | 0Fh, then 00h | 77h | L, B |
+| 60-64h | DRAM row boundaries in MB, five rows | 02h | FFh | L; five rows from S and F |
+| 70h | Error command | 00h | C7h | B |
+| 71h | Error status: shutdown cycle seen, bit 0 (no other source yet) | 00h | clear only | L |
+
+## Memory decode
+
+- 0-512 KB: DRAM. A0000-BFFFFh: PCI, or SMRAM.
+- 80000-9FFFFh and C0000-FFFFFh: the attribute map sends reads and writes to
+  DRAM separately; 16 KB pieces from C0000h, one 64 KB piece at F0000h (L,
+  table 4; B).
+- From 1 MB: DRAM below the last row boundary, otherwise PCI. A row holds the
+  addresses whose A[27:20] is below its boundary and not below the previous
+  one (L, 3.2.20).
+- Cacheable (KEN#): L1 enabled and DRAM. A write-protected piece is cached for
+  code reads only; SMRAM never (L).
+
+## Processor bus
+
+| Cycle | Handling | Tag |
+|---|---|---|
+| Every transfer | Ended with BRDY#, so a line fill continues at the addresses the CPU drives; RDY# is not used | P 10.2 |
+| Cacheable read | KEN# low before the first BRDY#; all four bytes returned | P 10.2.3 |
+| Memory | DRAM port or PCI memory read/write, as decoded | L |
+| I/O | Own registers, a configuration cycle, or PCI I/O | L |
+| Interrupt acknowledge | First (address 4) ended locally, second (address 0) run on PCI | P 10.2.10; A8 |
+| Shutdown | PCI special cycle 0000h, INIT, 71h bit 0 | L; A10 |
+| Halt, flush, stop grant | Ended locally | A7 |
+| PCI master or target abort | Read data all ones; status bit set (not for a special cycle's master abort) | L |
+
+`cdc_bridge` talks to the DRAM controller and the PCI master through ports that
+hold a request, unchanged, until a one-clock done.
+
+## PCI master
+
+| Behaviour | Tag |
+|---|---|
+| REQ# until the address phase; start when GNT# and the bus is idle | L; A11 |
+| One data phase for every command; FRAME# off as IRDY# goes on | A11 |
+| Master abort when no DEVSEL# by the fourth clock after the address | A11 |
+| Target abort: STOP# with DEVSEL# gone | A11 |
+| Retry (STOP# without TRDY#): run again, REQ# off in between | A11 |
+| STOP# with TRDY# completes the transfer | A11 |
+| PAR even over AD and C/BE#, one clock later, when driving AD | L; A11 |
+| A granted idle master drives AD, C/BE# and PAR | A11 |
+
+The CPU clock and PCICLK are one clock here. In the chipset AD and PAR belong to
+the 82423TX data path unit; only the pins are modelled.
+
+## DRAM controller
+
+| Behaviour | Tag |
+|---|---|
+| Five rows, RAS[4:0]#; eight CAS[7:0]#; 2 to 160 MB of 70 ns fast page mode SIMMs | S |
+| Two 32-bit banks interleaved on A2: CAS[3:0]# and CAS[7:4]# | S names interleave; A12 |
+| Row address A24, A22, A20:A12; column A23, A21, A11:A3 | L table 12; A12 |
+| Page mode by cycle type: 55h bit 0 writes, bit 1 code reads, bit 6 data reads | F |
+| Refresh every 15.6 us (520 clocks at 33 MHz, 390 at 25 MHz by 50h bit 0) unless 55h bit 2 | L, F |
+| 58h bit 0 adds a clock before CAS# | L (CAS wait state) |
+| CAS before RAS, all rows at once, ahead of a waiting request | A13 |
+
+Clocks from the request to done (A13): closed page 5, page hit 3, page miss 6;
+one more with 58h bit 0, and more behind a refresh. CAS# is low for one clock.
+S's `MA[10:1]`, `OMA0` and `EMA0` pins appear as one `ma[10:0]`.
+
+## Assumptions
+
+| ID | Assumption | Basis |
+|---|---|---|
+| A1 | CF8h, CF9h, CFAh and the configuration window behave as on the 82434LX | Same family; B uses mechanism #2 |
+| A2 | Register fields not named by F behave as on the 82434LX or as B has them | No data sheet |
+| A3 | SMRAM is A0000-BFFFFh: open admits any access, close sends data to PCI in SMM, lock clears open and freezes all but close; reset 00h | B; L's SMRS. B's reset value has bit 0 set |
+| A4 | The 82424TX has no memory gap or frame buffer registers | No source shows them; B has 7C-7Fh |
+| A5 | The DRAM row boundaries compare A[27:20] with A[31:28] zero | L, five rows; S says up to 160 MB |
+| A6 | A new abort event wins over a clear in the same clock | Choice |
+| A7 | Halt, flush and stop grant cycles need no PCI cycle | L names only shutdown |
+| A8 | One PCI interrupt acknowledge serves the processor's locked pair | PCI has one; P ignores the first cycle's data |
+| A9 | CF8h, CF9h and CFAh answer only byte accesses; wider ones go to PCI | L calls them 8-bit; a dword write to CF8h is the mechanism #1 probe |
+| A10 | 71h bit 0 and the shutdown behaviour are as on the 82434LX | No data sheet |
+| A11 | PCI master rules follow PCI 2.0 as recalled; the specification text was not consulted | No copy used |
+| A12 | A row is two interleaved banks of one SIMM size; non-interleaved rows are not supported | 5 rows of two 16 MB SIMMs give S's 160 MB; no register for the choice is known |
+| A13 | The DRAM clock counts, refresh type and priority are this design's, not Intel's | No data sheet; checked against 70 ns part limits as recalled |
+
+## Interface notes
+
+`cpurst_req` and `init_req` are one-clock requests to the reset logic. The
+memory decoder is combinational. `CPU_TYPE` and `L2_STRAP` stand for the board
+straps. In `intel_82424tx_core`, `io_req` is a one-clock byte access.
+
+## Not modelled
+
+Cache control, DRAM parity, the PCI target (other masters cannot reach memory),
+PCI bursts, LOCK#, the latency timer, write posting, refresh, parity checking
+(PERR#, SERR#), snooping (AHOLD, EADS#), BOFF#, 8 and 16-bit bus sizing, deturbo,
+SMI and stop grant handshakes, the features the summary adds for the 82424ZX.

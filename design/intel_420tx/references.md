@@ -11,3 +11,13 @@ Order number 290467, printed in the 82423 summary, looks like the full
 82423/82424 data sheet. No copy was located on 2026-12-24.
 
 Secondary, for dating: Michael Slater's [Microprocessor Report article](https://www.cecs.uci.edu/~papers/mpr/MPR/ARTICLES/061602.pdf), December 1992, on the Comdex unveiling; and [OS/2 Museum on the 420TX](https://www.os2museum.com/wp/intel-420tx-chipset).
+
+## Added for the 82424TX
+
+- Intel, *Peripheral Components*, 1995 (296467-006), at
+  `bitsavers.org/components/intel/_dataBooks/`: the 82424ZX/TX summary and the
+  full 82434LX data sheet. SHA-256
+  `a2cafaf60d7051f4549388095d77d5621b3062d3f06cf10e5936d18e6088240d`.
+  The 1996 edition has no 82424.
+- FreeBSD 3.0 `sys/pci/pcisupport.c` (cgit.freebsd.org), table `conf82424zx`.
+- 86Box `src/chipset/intel_4x0.c`, commit b9fb279.

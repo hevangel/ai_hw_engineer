@@ -6,13 +6,13 @@ Intel's first PCI chipset, for Intel486 systems, announced in late 1992. Issue
 | Chip | Function | Status |
 |---|---|---|
 | [82378IB](intel_82378ib/README.md) (SIO) | PCI-to-ISA bridge | PCI and ISA bus, DMA, interrupt and timer blocks; no ISA masters, buffers or scatter/gather |
-| 82424TX (CDC, [#625](https://github.com/hevangel/ai_hw_engineer/issues/625)) | Cache and DRAM controller | Not started |
+| [82424TX](intel_82424tx/README.md) (CDC) | Cache and DRAM controller | Processor bus, registers, memory decode, DRAM controller and PCI master, reconstructed without its data sheet |
 | 82423TX (DPU, [#626](https://github.com/hevangel/ai_hw_engineer/issues/626)) | Data path unit | Not started |
 
 ## The documentation gap
 
-Only Intel's two-page summaries of the 82424TX and 82423TX were located; their
-register descriptions were not ([bibliography](references.md)). A model of
-those two chips would have to take its register map from secondary sources
-such as emulator code, which would be weaker evidence than a data sheet. They
-are waiting for the data sheet or for a decision to accept that.
+The data sheets of the 82424TX and 82423TX were not located, only Intel's
+two-page summaries ([bibliography](references.md)). The 82424TX is being
+reconstructed from a sibling chip's data sheet, FreeBSD and 86Box, which is
+weaker evidence; its [specification](intel_82424tx/spec/spec.md) tags each
+register with its source. The 82423TX has not been started.
