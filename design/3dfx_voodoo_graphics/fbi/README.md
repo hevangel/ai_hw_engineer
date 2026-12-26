@@ -3,7 +3,7 @@
 The [1996 Voodoo Graphics](https://fabiensanglard.net/3dfx_sst1/) split
 rasterization and texture processing across two ASICs. The FBI controlled
 the framebuffer and combined pixels with texture results from the TMU.
-This first implementation can draw without a texture chip.
+The [card](../) connects its texture interface to the TMU. Tie off the texture input for flat draws. [LFB writes](src/sst1_lfb.sv) can bypass the pixel pipeline or use its tests.
 
 [Simulate the RTL](scripts/run_sim.sh) or inspect the [register contract](spec/spec.md).
 The [top module](src/sst1_fbi.sv) accepts one decoded 32-bit write at a

@@ -13,6 +13,19 @@ the card. The initial target is the 4 MiB configuration with 2 MiB per chip.
 | [Frame Buffer Interface (FBI)](fbi/) | Interpolated triangles, depth and alpha, blending, fog and dithering |
 | [Texture Mapping Unit (TMU)](tmu/) | Perspective division, mip chains, point and bilinear texture sampling |
 
-The board revision, memory interfaces, PCI, video output, analog pass-through
-and full game compatibility remain open. See the [FBI report](fbi/report/final_report.md)
-for the verification boundary.
+The [PCI target](src/sst1_pci.sv) wraps the [card core](src/sst1_card.sv).
+Connect separate framebuffer and texture banks and provide scanout reads
+and a pixel clock enable. The [digital contract](spec/spec.md) describes
+the ports and source references. The VGA routing signal selects an external
+switch. The analog signal path and physical board remain unverified.
+
+## Reproduce
+
+Use Verilator 5, make, C++, Yosys, SBY and Z3 on PATH. Run
+`./scripts/run_all.sh` here for both chips and the combined card, or
+`./scripts/run_sim.sh` for just the PCI test. Output goes to ignored work
+directories. Set `GLIDE_SST1` as in the [FBI instructions](fbi/README.md)
+to add vendor clip and clear calls. The basic run is offline.
+
+See the [test plan](plans/testplan.md) and [results](report/final_report.md)
+for coverage and limitations.

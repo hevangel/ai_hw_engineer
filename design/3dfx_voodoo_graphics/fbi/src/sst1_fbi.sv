@@ -15,6 +15,12 @@ module sst1_fbi (
     input logic [15:0] dst_rgb, dst_aux,
     input logic [31:0] texel,
     input logic [9:0] y_origin,
+    input logic lfb_valid, lfb_second,
+    input logic [19:0] lfb_offset,
+    input logic [3:0] lfb_be,
+    input logic [16:0] lfb_mode,
+    output logic lfb_pair, lfb_legal,
+    output logic [1:0] color_mask, depth_mask,
     output logic signed [47:0] s, t, w, dsdx, dtdx, dsdy, dtdy,
     output logic [31:0] rd_data
 );
@@ -37,6 +43,7 @@ module sst1_fbi (
     logic [31:0] fog_pair;
     logic [31:0] iter;
     logic [15:0] z, w_depth;
+    logic stipple_pass, z_fail, chroma_fail, alpha_fail, draw_test;
     logic active, row_end, step, draw, triangle, reverse_winding, preparing;
     logic setup_write, fog_write, tri_cmd, write, covered;
     logic signed [47:0] converted;
@@ -98,7 +105,7 @@ module sst1_fbi (
                 KEY: chroma <= wr_data[23:0];
                 default: ;
             endcase
-        end else if (pixel_valid && pixel_ready && triangle && mode[2] && !mode[12])
+        end else if (pixel_valid && pixel_ready && draw_test && mode[2] && !mode[12])
             stipple <= {stipple[0],stipple[31:1]};
     end
     // Fog table contents require software initialization.
@@ -208,26 +215,60 @@ module sst1_fbi (
         end
     end
 
+    logic [9:0] cursor_x, lfb_x, lfb_y;
+    logic [31:0] lfb_argb;
+    logic [15:0] lfb_z;
+    logic [1:0] lfb_color_mask, lfb_aux_mask;
+    logic lfb_pipe, lfb_clip;
+    logic [20:0] fragment_mode;
+    assign lfb_pipe = lfb_valid && lfb_mode[8];
+    assign draw_test = lfb_valid ? lfb_pipe : triangle;
+    assign lfb_x = lfb_pair ? {lfb_offset[8:0],lfb_second} : lfb_offset[9:0];
+    assign lfb_y = lfb_pair ? lfb_offset[18:9] : lfb_offset[19:10];
+    assign pixel_x = lfb_valid ? lfb_x : cursor_x;
+    assign lfb_clip = lfb_pipe && mode[0] &&
+        (pixel_x < left || pixel_x >= right || pixel_y < top || pixel_y >= bottom);
+    sst1_lfb unpack_lfb (
+        .data(wr_data), .be(lfb_be), .fmt(lfb_mode[3:0]),
+        .second(lfb_second), .bgr(lfb_mode[9]), .alpha_last(lfb_mode[10]),
+        .alpha_plane(mode[18]), .swap_bytes(lfb_mode[12]), .swap_words(lfb_mode[11]),
+        .default_a(za[31:24]), .default_z(za[15:0]), .pair(lfb_pair), .legal(lfb_legal),
+        .argb(lfb_argb), .depth(lfb_z), .rgb_mask(lfb_color_mask), .aux_mask(lfb_aux_mask)
+    );
+    always_comb begin
+        fragment_mode = mode[20:0];
+        if (lfb_valid) begin
+            fragment_mode[3] = 0;
+            fragment_mode[16] = 0;
+            if (!lfb_pipe) fragment_mode[10:9] = {|lfb_aux_mask,|lfb_color_mask};
+        end
+    end
+    assign color_mask = lfb_valid && !lfb_pipe ? lfb_color_mask : 2'b11;
+    assign depth_mask = lfb_valid && !lfb_pipe ? lfb_aux_mask : 2'b11;
     assign covered = !triangle || &inside_edge;
-    assign pixel_valid = rst_n && active && !preparing && covered;
+    assign pixel_valid = rst_n && (lfb_valid || (active && !preparing && covered));
     assign step = !preparing && (!pixel_valid || pixel_ready);
-    assign pixel_y = mode[17] ? y_origin - row : row;
-    assign back_buffer = mode[14];
-    assign use_texture = triangle && path[27];
+    assign pixel_y = lfb_valid ? ((lfb_pipe ? mode[17] : lfb_mode[13]) ? y_origin - lfb_y : lfb_y)
+                               : mode[17] ? y_origin - row : row;
+    assign back_buffer = lfb_valid ? lfb_mode[4] : mode[14];
+    assign use_texture = !lfb_valid && triangle && path[27];
     sst1_walker cursor (
         .clk, .rst_n, .start((draw && wr_addr == FILL) || setup == CA),
         .step, .xmin, .xmax, .ymin, .ymax, .active, .row_end,
-        .x(pixel_x), .y(row)
+        .x(cursor_x), .y(row)
     );
 
-    logic stipple_pass, z_fail, chroma_fail, alpha_fail;
     assign stipple_pass = !mode[2] || (mode[12] ?
                          stipple[{pixel_y[1:0],~pixel_x[2:0]}] : stipple[0]);
     sst1_pixel fragment (
-        .triangle, .stipple_pass, .x(pixel_x[1:0]), .y(row[1:0]), .iter, .texel,
-        .c0, .c1, .z, .w_depth, .dst_rgb, .dst_aux, .path(path[25:0]),
-        .mode(mode[20:0]), .alpha, .fog, .fog_color, .chroma,
-        .za_depth(za[15:0]), .za_alpha(za[31:24]), .fog_index,
+        .triangle(draw_test), .stipple_pass(stipple_pass && !lfb_clip),
+        .x(pixel_x[1:0]), .y(lfb_valid ? pixel_y[1:0] : row[1:0]),
+        .iter(lfb_valid ? lfb_argb : iter), .texel, .c0, .c1(lfb_valid ? lfb_argb : c1),
+        .z(lfb_valid ? lfb_z : z), .w_depth(lfb_valid ? lfb_z : w_depth),
+        .dst_rgb, .dst_aux, .path(lfb_valid ? 26'd0 : path[25:0]),
+        .mode(fragment_mode), .alpha, .fog, .fog_color, .chroma,
+        .za_depth(lfb_valid && !lfb_pipe ? lfb_z : za[15:0]),
+        .za_alpha(lfb_valid ? lfb_argb[31:24] : za[31:24]), .fog_index,
         .fog_entry(fog_index[0] ? fog_pair[31:16] : fog_pair[15:0]),
         .rgb(pixel_rgb565), .aux(pixel_aux), .rgb_we, .aux_we,
         .z_fail, .chroma_fail, .alpha_fail
@@ -238,7 +279,7 @@ module sst1_fbi (
             pixels_in <= 0; pixels_out <= 0; z_fails <= 0;
             chroma_fails <= 0; alpha_fails <= 0;
         end else if (pixel_valid && pixel_ready) begin
-            if (triangle) pixels_in <= pixels_in + 1'b1;
+            if (draw_test) pixels_in <= pixels_in + 1'b1;
             if (rgb_we || aux_we) pixels_out <= pixels_out + 1'b1;
             if (z_fail) z_fails <= z_fails + 1'b1;
             if (chroma_fail) chroma_fails <= chroma_fails + 1'b1;
@@ -261,5 +302,5 @@ module sst1_fbi (
             default: rd_data = 0;
         endcase
     end
-    wire _unused = &{1'b0,za[23:16]};
+    wire _unused = &{1'b0,za[23:16],lfb_mode[16:14],lfb_mode[7:5]};
 endmodule
