@@ -119,7 +119,7 @@ Unicorn does not know F1h, reports a wrong address for a store to a page with co
 | --- | --- |
 | SMI#, FLUSH# and STPCLK# at random times in a third of the random programs of the core, and in a fifth of those of protected mode; programs must not notice | PASS, part of the numbers above |
 | Single step in random programs of real mode, against Unicorn and a model of the traps | PASS, 1,637 traps in 500 programs |
-| Rules from the data sheet and AMD's developers guide, each without waits and with random ones: interrupts and their masks and shadows at each distance, order of events, Halt, stop grant, flush, INIT, shutdown; breakpoints of all kinds, sizes and distances, GD, DR4 to DR7, traps of tasks; the registers and state map of SMM, relocation, I/O traps and restarts of all sizes, failing RSM, NMI in SMM; external interrupts in V86 mode; CPUID and MSRs | PASS, 846 rules in 2,503 programs, those of the floating-point unit included |
+| Rules from the data sheet and AMD's developers guide, each without waits and with random ones: interrupts and their masks and shadows at each distance, order of events, Halt, stop grant, flush, INIT, shutdown; breakpoints of all kinds, sizes and distances, GD, DR4 to DR7, traps of tasks; the registers and state map of SMM, relocation, I/O traps and restarts of all sizes, failing RSM, NMI in SMM; external interrupts in V86 mode; CPUID and MSRs | PASS, 858 rules in 2,575 programs, those of the floating-point unit included |
 | The top on a board: levels and floating pins in RESET, all clock ratios, drive strength, Tri-State Test mode, a program from FFFFFFF0h through an SMI# to Halt | PASS, 24 starts |
 
 The expected results of the rules are my reading of the same documents as the design. No other model of the K6's SMM was available,
@@ -135,9 +135,9 @@ The planted faults below were not run again after these last corrections of the 
 
 | Check | Result |
 | --- | --- |
-| The unit alone against the processor of the test machine (Intel Xeon): random instructions and operands of all formats, all rounding and precision modes, a third with random exception masks, a fifth cancelled. Registers, tags, status and control word, pointers and store data | PASS, 4 seeds of 600,000 instructions in 299 forms, 674,000 cancelled, 266,000 with an unmasked exception |
+| The unit alone against the processor of the test machine (Intel Xeon): random instructions and operands of all formats, all rounding and precision modes, a third with random exception masks, more than a quarter cancelled. Registers, tags, status and control word, pointers and store data | PASS, 4 seeds of 600,000 instructions in 299 forms, 667,000 cancelled, 267,000 with an unmasked exception |
 | Whole programs on the core against the same processor, with page faults, INTR that switches the x87 context, CR0.TS, SMI#, unmasked exceptions and wrong branches | PASS, 300 programs with 33,009 stores, 5,276 reported exceptions, 9,918 changes to another program, 4,315 times exception 7 |
-| Rules: FERR# and IGNNE# with 18 kinds of waiting instruction and 7 that do not wait, what ends the wait, exceptions 7 and 16, unlisted encodings, formats of the environment, x87 stores to code, breakpoints | PASS, part of the 846 rules above |
+| Rules: FERR# and IGNNE# with 18 kinds of waiting instruction and 7 that do not wait, what ends the wait, exceptions 7 and 16, unlisted encodings, formats of the environment, x87 stores to code, breakpoints | PASS, part of the 858 rules above |
 | Clocks | FADD, FMUL, FCOM, FLD, FXCH and FCHS: 2. FDIV and FSQRT: 16, 31 or 36, by precision. The data sheet gives only the first; the others are my own design (A89) |
 
 All results but the transcendental ones have to be equal. For FSIN, FCOS, FPTAN, FSINCOS, F2XM1, FPATAN, FYL2X and FYL2XP1 the
@@ -147,6 +147,12 @@ in these places, and its documents do not say how.
 Lint passes. Yosys synthesizes all units, and the chip without its pads, without latches. On the two cache
 arrays, and on the chip that contains them, its `check` pass does not finish; there `scc` looks
 for combinational loops and finds none.
+
+Beyond the seeds of `run_sim.sh`, 16 more of the x87 programs (12 with 700 programs each, 4 with 150) and 10 of the unit alone with 2 million instructions each, 8 more with 700,000,
+agree. So do all but five programs of about 74,000 in new seeds of the older tests (real mode, levels, tasks, streams). In none of the five was the K6 wrong; they showed limits of the tests:
+Unicorn takes the count of RET as signed, where the host processor and the manual do not (rules `ret.count` check this now); Unicorn reported the page fault of a page that it only
+looked ahead to; INS of self-modified code was taken for a read; two programs ran through empty memory for longer than the test allowed. After the tests were changed,
+the seeds of these five programs agree, and so do 24 further ones. The rest was not run again.
 
 ## What the tests found
 
