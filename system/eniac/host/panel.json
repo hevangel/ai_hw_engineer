@@ -1,0 +1,27 @@
+{
+  "id": "eniac",
+  "title": "ENIAC",
+  "year": "1945",
+  "issue": 503,
+  "source": "https://eniacinaction.com/the-book/supporting-technical-materials/",
+  "summary": "20-accumulator decimal dataflow electronic computer with plugboard and function tables",
+  "why": "Computing firing tables required thousands of small changes in position and velocity. Cables connected decimal accumulators into a calculation that could repeat.",
+  "instrument": "Program cables",
+  "lesson": "Start with velocity 2 and position 0. Each pulse adds velocity to position and then increases velocity by 1. Five pulses give 2 + 3 + 4 + 5 + 6. Check accumulator 2 for 20.",
+  "limits": "Fixed patch for a finite difference table. Twenty ten-digit BCD accumulators, positive pulses only. No general programmer or function tables.",
+  "link": "https://github.com/hevangel/ai_engineer/issues/503",
+  "width": 40,
+  "depth": 32,
+  "image": {
+    "1": "2",
+    "2": "0",
+    "3": "1"
+  },
+  "watch": 2,
+  "expected": "20",
+  "end": 5,
+  "fmt": "patch",
+  "start": 0,
+  "task": "Track a moving object",
+  "experiment": "Put 3 at location 1 for a higher starting velocity. The position after five pulses is 25."
+}

@@ -1,0 +1,30 @@
+{
+  "id": "zuse_z3",
+  "title": "Zuse Z3",
+  "year": "1941",
+  "issue": 500,
+  "source": "https://zuse.zib.de/z3",
+  "summary": "22-bit floating-point electromechanical computer with 64-word memory and punched-film instructions",
+  "why": "Engineers needed to repeat long calculations for aircraft structures. A strip of film chose operations while relays held the numbers.",
+  "instrument": "Film reader",
+  "lesson": "Read two positive normalized values, align their exponents and add them. The 22 lamps show sign, seven exponent bits and fourteen fraction bits. The hidden leading one makes 1.5 plus 1.5 equal 3.",
+  "limits": "Positive normal addition only. Separate teaching film orders 01 load, 02 add, FF end. Truncation, no exceptional values or relay timing.",
+  "link": "https://github.com/hevangel/ai_engineer/issues/500",
+  "width": 22,
+  "depth": 64,
+  "image": {
+    "0": "108",
+    "1": "209",
+    "2": "30a",
+    "3": "ff00",
+    "8": "2000",
+    "9": "2000"
+  },
+  "watch": 10,
+  "expected": "6000",
+  "end": 3,
+  "fmt": "film",
+  "start": 0,
+  "task": "Add two fractions",
+  "experiment": "Put 0 at location 9 to supply 1.0 instead of 1.5. The result 2.5 is 5000 in hex."
+}

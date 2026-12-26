@@ -1,0 +1,30 @@
+{
+  "id": "ibm_650",
+  "title": "IBM 650",
+  "year": "1953",
+  "issue": 513,
+  "source": "https://opensimh.org/simdocs/i650_doc.html",
+  "summary": "Bi-quinary decimal magnetic-drum computer with rotational-latency-aware addressing",
+  "why": "Punched-card offices needed affordable arithmetic. The next instruction had its own address so a programmer could choose a spot approaching the drum head.",
+  "instrument": "Magnetic drum",
+  "lesson": "Read an order as two digits for the operation and four each for data and next order. Follow slots 0, 7 and 14. Watch the head wait for data before the sum 42 goes to 12.",
+  "limits": "Positive ten-digit decimal subset 65, 15, 20, 01. Logical 50-slot rotation for instruction and data access. No distributor or card unit.",
+  "link": "https://github.com/hevangel/ai_engineer/issues/513",
+  "width": 40,
+  "depth": 2048,
+  "image": {
+    "0": "6500100007",
+    "7": "1500110014",
+    "14": "2000120021",
+    "21": "100000000",
+    "10": "27",
+    "11": "15"
+  },
+  "watch": 12,
+  "expected": "42",
+  "end": 21,
+  "fmt": "drum",
+  "start": 0,
+  "task": "Schedule the drum",
+  "experiment": "Put 6500010007 at 0 and copy 27 from 10 to 1. The head can now reach 7 just after reading 1. The same sum should take 72 steps instead of 122."
+}

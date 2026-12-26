@@ -1,0 +1,28 @@
+{
+  "id": "ias_machine",
+  "title": "IAS machine",
+  "year": "1951",
+  "issue": 507,
+  "source": "https://www.ias.edu/ideas/electronic-computer-project",
+  "summary": "40-bit von Neumann stored-program computer with two 20-bit instructions per word",
+  "why": "Scientific calculations at Princeton needed a reusable store for data and instructions. Two orders fit side by side in a single word.",
+  "instrument": "Control register",
+  "lesson": "Step twice. The left order loads 27 and the right adds 15 without moving to another word. The next left order stores 42 at 12. The right order stops the demonstration.",
+  "limits": "Textbook IAS left then right order format. Load, add, subtract, store, jump and zero as teaching stop. Two’s complement subset without MQ or drum.",
+  "link": "https://github.com/hevangel/ai_engineer/issues/507",
+  "width": 40,
+  "depth": 4096,
+  "image": {
+    "0": "100a0500b",
+    "1": "2100c00000",
+    "10": "1b",
+    "11": "f"
+  },
+  "watch": 12,
+  "expected": "2a",
+  "end": 3,
+  "fmt": "binary",
+  "start": 0,
+  "task": "Pack two orders",
+  "experiment": "Put 19 at location 10. The new sum is 40. Order numbers count half-words."
+}

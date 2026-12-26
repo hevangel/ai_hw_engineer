@@ -105,3 +105,25 @@ The Commodore 64 year follows MAME's [c64.cpp at a pinned commit](https://github
 (year only). Its original BASIC/KERNAL boot, cycle-exact PAL agreement with
 VICE x64sc, NTSC discrepancy and functional boundaries are described in the
 [system overview](commodore_64/README.md).
+
+## Early computers under development
+
+These standalone RTL studies use no processor chips. Each folder includes an operator tutorial, an example and a captured signal trace. [Shared launch and verification notes](_shared/early/README.md) describe the limits.
+
+| System | Target year | Current demonstration | Folder |
+|---|---|---|---|
+| [Zuse Z3](zuse_z3/) | 1941 | Teaching example | [zuse_z3/](zuse_z3/) |
+| [Colossus](colossus/) | 1944 | Tape transport only | [colossus/](colossus/) |
+| [Harvard Mark I / IBM ASCC](harvard_mark_i/) | 1944 | Teaching example | [harvard_mark_i/](harvard_mark_i/) |
+| [ENIAC](eniac/) | 1945 | Teaching example | [eniac/](eniac/) |
+| [Manchester Baby / SSEM](manchester_baby/) | 1948 | Revised factor program | [manchester_baby/](manchester_baby/) |
+| [EDSAC](edsac/) | 1949 | Squares listing | [edsac/](edsac/) |
+| [Manchester Mark 1](manchester_mark_1/) | 1949 | Teaching example | [manchester_mark_1/](manchester_mark_1/) |
+| [IAS machine](ias_machine/) | 1951 | Teaching example | [ias_machine/](ias_machine/) |
+| [EDVAC](edvac/) | 1951 | Teaching example | [edvac/](edvac/) |
+| [Whirlwind I](whirlwind_i/) | 1951 | Adapted plotting program | [whirlwind_i/](whirlwind_i/) |
+| [UNIVAC I](univac_i/) | 1951 | Teaching example | [univac_i/](univac_i/) |
+| [LEO I](leo_i/) | 1951 | Teaching example | [leo_i/](leo_i/) |
+| [IBM 701](ibm_701/) | 1952 | Teaching example | [ibm_701/](ibm_701/) |
+| [IBM 650](ibm_650/) | 1953 | Teaching example | [ibm_650/](ibm_650/) |
+| [IBM 704](ibm_704/) | 1954 | Teaching example | [ibm_704/](ibm_704/) |

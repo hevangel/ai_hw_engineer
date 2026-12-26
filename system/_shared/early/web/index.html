@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Early computers</title>
+  <link rel="stylesheet" href="panel.css" />
+  <header>
+    <div class="brand">
+      <i></i> EARLY COMPUTERS &nbsp; / &nbsp; <span id="year"></span>
+    </div>
+    <nav>
+      <button id="consoleTab" aria-pressed="true">Console</button
+      ><button id="tutorialTab" aria-pressed="false">Tutorial</button>
+    </nav>
+  </header>
+  <main>
+    <h1 id="name"></h1>
+    <p id="summary"></p>
+    <p id="error" role="alert"></p>
+    <section id="console">
+      <div class="columns">
+        <div class="chassis">
+          <div class="plate">
+            <b id="instrument"></b><span id="status" role="status"></span>
+          </div>
+          <canvas
+            id="face"
+            width="1280"
+            height="590"
+            aria-label="Operator display"
+          ></canvas>
+          <div id="controls">
+            <button id="reset">Reset</button><button id="step">Step</button
+            ><button id="run">Run</button>
+          </div>
+        </div>
+        <aside>
+          <div class="label" id="kind"></div>
+          <h2 id="task"></h2>
+          <p id="lesson"></p>
+          <div class="meters">
+            <div>Order<output id="pc"></output></div>
+            <div>Steps<output id="count"></output></div>
+            <div id="watch">Result<output id="answer"></output></div>
+          </div>
+          <form id="edit">
+            <label
+              >Location<input id="address" type="number" required min="0"
+            /></label>
+            <label
+              >Word · hex<input
+                id="word"
+                required
+                pattern="[0-9a-fA-F]+"
+                maxlength="24"
+            /></label>
+            <button>Deposit</button>
+          </form>
+        </aside>
+      </div>
+      <div class="trace">
+        <div class="plate"><b>Signal trace</b><span id="length"></span></div>
+        <canvas
+          id="wave"
+          width="2100"
+          height="204"
+          aria-label="Recent order and display signals"
+        ></canvas>
+      </div>
+      <details>
+        <summary>Inspect memory</summary>
+        <div id="memory"></div>
+      </details>
+    </section>
+    <article id="tutorial" hidden>
+      <div class="label">Operator’s guide</div>
+      <h2>Why build this machine?</h2>
+      <p id="why"></p>
+      <h2>Your first run</h2>
+      <ol>
+        <li>
+          Choose <strong>Console</strong> and press <strong>Reset</strong> to
+          restore the sample. Memory holds numbers, instructions or both. The
+          order indicator tells you where the machine will work next.
+        </li>
+        <li>
+          Press <strong>Step</strong> once. The trace records the order before
+          the step and the display after it. Each row shows one bit. A high line
+          means one.
+        </li>
+        <li id="guide"></li>
+        <li>
+          Press <strong>Run</strong> to continue until the stop light comes on.
+          Check the result below the exercise. Use <strong>Pause</strong> to
+          interrupt longer runs.
+        </li>
+      </ol>
+      <h2>Try another input</h2>
+      <p>
+        Reset first. Select a location under Inspect memory or type its number
+        in Location. The word field uses hexadecimal, where A through F stand
+        for 10 through 15. Press Deposit to replace the word, then run again.
+      </p>
+      <p id="experiment"></p>
+      <h2>What this model covers</h2>
+      <p id="scope"></p>
+      <a id="reference">Historical reference ↗</a> &nbsp;
+      <a id="issue">Project notes ↗</a>
+    </article>
+    <footer>
+      SystemVerilog &nbsp; / &nbsp; Functional study
+      <span>Interpretive panel · logical time</span>
+    </footer>
+  </main>
+  <script type="module" src="panel.js"></script>
+</html>

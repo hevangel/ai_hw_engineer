@@ -1,0 +1,174 @@
+"""Run from the repository root. Optional --capture uses Playwright and Chromium."""
+
+import argparse
+import json
+import shutil
+import signal
+import subprocess
+import sys
+from pathlib import Path
+
+from panel import Panel, HERE
+
+# Independent expected results after each tutorial edit, in raw memory units.
+EXPERIMENTS = {
+    "zuse_z3": ({9: 0}, 0x5000),
+    "colossus": ({6: 32}, 6),
+    "harvard_mark_i": ({65: 0x200}, 0x575),
+    "eniac": ({1: 3}, 0x25),
+    "manchester_baby": ({23: -24, 24: 23}, 12),
+    "edsac": ({82: 20}, 200),
+    "manchester_mark_1": ({12: 41}, 41),
+    "ias_machine": ({10: 25}, 40),
+    "edvac": ({10: 15}, 15),
+    "whirlwind_i": ({5: 1024}, 31745),
+    "univac_i": ({10: 0x1000}, 0x1875),
+    "leo_i": ({12: 16}, 68),
+    "ibm_701": ({10: 32}, 47),
+    "ibm_650": ({0: 0x6500010007, 1: 0x27}, 0x42),
+    "ibm_704": ({9: 1}, 30),
+}
+
+
+def execute(panel, inputs, expected):
+    c = panel.config
+    s = panel.runner.act(panel.control({"action": "RESET"}))
+    assert s["cycles"] == 0 and s["pc"] == c["start"] and not s["halted"]
+    for loc, value in inputs.items():
+        word = format(value % (1 << c["width"]), "x")
+        s = panel.runner.act(
+            panel.control({"action": "PUT", "address": loc, "word": word})
+        )
+        assert s["memory"][loc] == word
+    s = panel.runner.act("RUN 1")
+    assert s["cycles"] == 1 and s["history"][0][0] == c["start"]
+    for _ in range(3000):
+        s = panel.runner.act("RUN 1024")
+        if s["halted"] or s["fault"]:
+            break
+    assert (
+        s["halted"]
+        and not s["fault"]
+        and s["pc"] == (expected if c["id"] == "colossus" else c["end"])
+    ), s["history"]
+    assert int(s["memory"][c["watch"]], 16) == expected, s["history"]
+    if c["id"] == "ibm_650":
+        assert s["cycles"] == (72 if inputs else 122)
+    if c["id"] == "edsac":
+        rows = [
+            tuple(map(int, line.split()))
+            for line in s["paper"].splitlines()
+            if line.strip()
+        ]
+        assert rows == [
+            (i, i * i, 2 * i - 1) for i in range(1, inputs.get(82, 200) // 2 + 1)
+        ]
+    if c["id"] == "whirlwind_i":
+        increment = inputs.get(5, 256)
+        assert len(s["points"]) == 6 * (65536 // increment)
+        for i, (hx, vy) in enumerate(s["points"]):
+            x = -32767 + (i // 6) * increment
+            assert hx == (x if x >= 0 else 65535 + x)
+            coefficient = [32767, 16384, 8192][i % 6 // 2]
+            value = ((coefficient * abs(x)) // 32768) * abs(x) // 32768
+            assert vy == (value if i % 2 == 0 else 65535 - value)
+    print(c["id"], inputs, s["cycles"], s["pc"], s["memory"][c["watch"]], flush=True)
+
+
+def verify(root, long_test):
+    p = Panel(root)
+    try:
+        execute(p, {}, int(p.config["expected"], 16))
+        execute(p, *EXPERIMENTS[root.name])
+        if root.name == "manchester_baby":
+            for n in [3, 7, 16, 25, 37] + ([2**18] if long_test else []):
+                divisor = next(i for i in range(n - 1, 0, -1) if n % i == 0)
+                execute(p, {23: -n, 24: n - 1}, divisor)
+    finally:
+        p.runner.close()
+        p.sim.close()
+
+
+def capture(root, browser):
+    c = json.loads((root / "host/panel.json").read_text())
+    proc = subprocess.Popen(
+        [sys.executable, root / "host/server.py", "--port", "0"],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    page = browser.new_page(viewport={"width": 1280, "height": 936})
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    try:
+        url = proc.stdout.readline().strip().split()[-1]
+        page.goto(url.replace("localhost", "127.0.0.1"))
+
+        def wait(selector, text):
+            page.wait_for_function(
+                "([sel,t])=>document.querySelector(sel).textContent===t",
+                arg=[selector, text],
+                timeout=10000,
+            )
+
+        wait("#status", "Ready")
+        page.click("#step")
+        wait("#count", "1")
+        page.click("#reset")
+        wait("#count", "0")
+        page.click("#run")
+        wait("#status", "Stopped")
+        wait("#pc", str(c["end"]))
+        wait(
+            "#answer",
+            (
+                "3"
+                if c["id"] == "zuse_z3"
+                else (
+                    c["expected"]
+                    if c["fmt"] in ("decimal", "patch", "drum")
+                    else str(int(c["expected"], 16))
+                )
+            ),
+        )
+        page.mouse.move(0, 0)
+        page.screenshot(
+            path=root / "assets/web-interface-waveform.jpg", quality=92, full_page=True
+        )
+        page.set_viewport_size({"width": 390, "height": 844})
+        for tab in ["tutorial", "console"]:
+            page.click("#" + tab + "Tab")
+            assert page.locator("#" + tab).is_visible()
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        page.click("#reset")
+        wait("#count", "0")
+        page.fill("#address", "0")
+        page.fill("#word", "1")
+        page.click("#edit button")
+        page.wait_for_function(
+            "document.querySelector('#memory button').textContent==='0 · 1'"
+        )
+        assert not errors, errors
+        print("Captured", root.name, flush=True)
+    finally:
+        page.close()
+        proc.send_signal(signal.SIGINT)
+        proc.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("machines", nargs="*", default=list(EXPERIMENTS))
+    parser.add_argument("--capture", action="store_true")
+    parser.add_argument("--long", action="store_true")
+    args = parser.parse_args()
+    roots = [HERE.parents[1] / name for name in args.machines]
+    for root in roots:
+        verify(root, args.long)
+    if args.capture:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+            for root in roots:
+                capture(root, browser)
+            browser.close()
