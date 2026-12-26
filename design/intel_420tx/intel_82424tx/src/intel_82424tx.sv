@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 // Intel 82424TX CDC as far as it is built: the Intel486 bus, configuration,
-// memory decode, the DRAM controller, the PCI master and the PCI target; see
-// spec/spec.md.
+// memory decode, the second level cache and DRAM controllers, the PCI master
+// and the PCI target; see spec/spec.md.
 module intel_82424tx #(
     parameter logic [2:0] CPU_TYPE = 3'b010,
     parameter logic [2:0] L2_STRAP = 3'b111
@@ -31,6 +31,21 @@ module intel_82424tx #(
     input  wire logic [31:0] md_i,
     output logic [31:0]      md_o,
     output logic             md_oe,
+    // second level cache SRAMs
+    output logic [18:4]      c_idx,
+    output logic [3:2]       c_dw,
+    output logic [31:0]      cd_o,
+    input  wire logic [31:0] cd_i,
+    output logic [3:0]       cwe_n,
+    output logic             coe_n,
+    output logic [8:0]       ta_o,
+    input  wire logic [8:0]  ta_i,
+    output logic             valid_o,
+    input  wire logic        valid_i,
+    output logic             twe_n,
+    output logic             dirty_o,
+    input  wire logic        dirty_i,
+    output logic             dwe_n,
     // cache invalidation on the processor bus
     output logic             ahold,
     output logic             eads_n,
@@ -84,10 +99,18 @@ module intel_82424tx #(
     logic [3:0]  pci_cmd, pci_be;
     logic [31:0] pci_ad, pci_wdata, pci_rdata;
 
+    logic        c_alloc, sel_b, flush_req, flush_done, v_ok;
+    logic        ram_req, ram_we, ram_code, ram_done;
+    logic [31:2] ram_addr;
+    logic [2:0]  ram_row, v_row;
+    logic [3:0]  ram_be;
+    logic [31:0] ram_wdata, ram_rdata, v_addr;
+    logic [7:0]  scc;
+
     cdc_bridge #(.CPU_TYPE(CPU_TYPE), .L2_STRAP(L2_STRAP)) u_bridge (
         .dram_req(c_req), .dram_we(c_we), .dram_code(c_code),
         .dram_addr(c_addr), .dram_row(c_row), .dram_be(c_be),
-        .dram_wdata(c_wdata), .dram_done(c_done), .*);
+        .dram_wdata(c_wdata), .dram_done(c_done), .dram_alloc(c_alloc), .*);
 
     cdc_target u_target (
         .clk, .rst_n, .enable(pci_mem_access_en), .own_cycle(frame_oe),
@@ -105,12 +128,23 @@ module intel_82424tx #(
         .a_done(c_done), .b_req(t_req), .b_we(t_we), .b_addr(t_addr),
         .b_row(t_row), .b_be(t_be), .b_wdata(t_wdata), .b_done(t_done),
         .req(dram_req), .we(dram_we), .code(dram_code), .addr(dram_addr),
-        .row(dram_row), .be(dram_be), .wdata(dram_wdata), .done(dram_done));
+        .row(dram_row), .be(dram_be), .wdata(dram_wdata), .done(dram_done), .sel_b);
+
+    cdc_l2 u_l2 (
+        .clk, .rst_n, .scc, .req(dram_req), .we(dram_we), .code(dram_code),
+        .alloc(c_alloc && !sel_b), .thru(sel_b), .addr(dram_addr),
+        .row(dram_row), .be(dram_be), .wdata(dram_wdata), .done(dram_done),
+        .rdata(dram_rdata), .flush_req, .flush_done, .m_req(ram_req),
+        .m_we(ram_we), .m_code(ram_code), .m_addr(ram_addr),
+        .m_row(ram_row), .m_be(ram_be), .m_wdata(ram_wdata),
+        .m_done(ram_done), .m_rdata(ram_rdata), .v_addr, .v_ok, .v_row,
+        .c_idx, .c_dw, .cd_o, .cd_i, .cwe_n, .coe_n, .ta_o, .ta_i, .valid_o,
+        .valid_i, .twe_n, .dirty_o, .dirty_i, .dwe_n);
 
     cdc_dram u_dram (
-        .clk, .rst_n, .req(dram_req), .we(dram_we), .code(dram_code),
-        .addr(dram_addr), .row(dram_row), .be(dram_be), .wdata(dram_wdata),
-        .done(dram_done), .rdata(dram_rdata), .page_write(dram_mode[0]),
+        .clk, .rst_n, .req(ram_req), .we(ram_we), .code(ram_code),
+        .addr(ram_addr), .row(ram_row), .be(ram_be), .wdata(ram_wdata),
+        .done(ram_done), .rdata(ram_rdata), .page_write(dram_mode[0]),
         .page_code(dram_mode[1]), .page_read(dram_mode[2]),
         .refresh_off(dram_mode[3]), .cas_wait(dram_mode[4]),
         .mhz33(dram_mode[5]), .ras_n, .cas_n, .we_n, .ma, .md_i, .md_o,

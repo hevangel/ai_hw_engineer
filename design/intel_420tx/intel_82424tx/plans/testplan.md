@@ -22,7 +22,13 @@ grants; address, byte enables, parity and result of 4000 transactions.
 `tb/tb_link.cpp`: processor cycles through the CDC and PCI into the
 repository's 82378IB: its ID and a register, an empty slot, both 8259s with an
 interrupt acknowledge, ISA reads and writes, a BIOS fetch, and ISA DMA both ways
-through the 8237A to DRAM, alone and while the processor reads DRAM or the SIO.
+through the 8237A to DRAM, alone and while the processor reads DRAM or the SIO,
+and with a write-back cache over dirty lines.
+
+`tb/tb_l2.cpp`: the cache controller with SRAMs full of random bits and a DRAM
+model: random processor and PCI accesses that collide, in all four sizes, both
+policies and both hit timings, flushes with PCI masters in between, and a flat
+copy of memory to judge every read and the DRAM after a flush.
 
 `tb/tb_dram.cpp`: the DRAM controller against `tb/dram_model.h`, which checks
 70 ns part limits and aliases addresses as parts of 9 to 11 address bits do:

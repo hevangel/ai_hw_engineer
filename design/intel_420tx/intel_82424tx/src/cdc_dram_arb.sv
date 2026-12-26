@@ -22,11 +22,13 @@ module cdc_dram_arb (
     output logic [2:0]       row,
     output logic [3:0]       be,
     output logic [31:0]      wdata,
-    input  wire logic        done
+    input  wire logic        done,
+    output logic             sel_b          // the grant is b's
 );
     logic busy_q, sel_q, last_q, sel;
     assign sel = busy_q ? sel_q : b_req && (!a_req || !last_q);
 
+    assign sel_b  = sel;
     assign req    = sel ? b_req : a_req;
     assign we     = sel ? b_we : a_we;
     assign code   = !sel && a_code;

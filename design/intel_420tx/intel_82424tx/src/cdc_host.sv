@@ -41,12 +41,16 @@ module cdc_host (
     output logic             dram_req,
     output logic             dram_we,
     output logic             dram_code,
+    output logic             dram_alloc,     // the transfer starts a line fill
     output logic [31:2]      dram_addr,
     output logic [2:0]       dram_row,
     output logic [3:0]       dram_be,
     output logic [31:0]      dram_wdata,
     input  wire logic        dram_done,
     input  wire logic [31:0] dram_rdata,
+    // second level cache flush
+    output logic             flush_req,
+    input  wire logic        flush_done,
     // PCI master
     output logic             pci_req,
     output logic [3:0]       pci_cmd,    // C/BE# of the address phase
@@ -76,7 +80,7 @@ module cdc_host (
                            CmdCfgWrite = 4'hB;
 
     typedef enum logic [2:0] {
-        StIdle, StDecode, StRegs, StDram, StPci, StReady, StNext
+        StIdle, StDecode, StRegs, StDram, StPci, StFlush, StReady, StNext
     } state_e;
     state_e state_q;
 
@@ -123,6 +127,11 @@ module cdc_host (
     assign dram_req   = state_q == StDram;
     assign dram_we    = wr_q;
     assign dram_code  = !dc_q;
+    assign dram_alloc = fill;
+    assign flush_req  = state_q == StFlush;
+    // Flush: special cycle with BE# = 1101b, A2 = 0 (table 10-9).
+    logic is_flush;
+    assign is_flush = is_special && be_q == 4'b0010 && !a_q[2];
     assign dram_addr  = a_q;
     assign dram_row   = mem_row;
     assign dram_be    = fill ? 4'hF : be_q;
@@ -160,7 +169,8 @@ module cdc_host (
     always_ff @(posedge clk) begin
         if (!rst_n) snoop_q <= SnOff;
         else unique case (snoop_q)
-            SnOff: if (snoop_req && (state_q == StIdle || state_q == StPci))
+            SnOff: if (snoop_req && (state_q == StIdle || state_q == StPci
+                                || state_q == StFlush))
                 snoop_q <= SnHold;
             SnHold: snoop_q <= SnStrobe;
             default: snoop_q <= SnOff;
@@ -218,8 +228,10 @@ module cdc_host (
                         pci_ad_q <= 32'h0;
                         data_q <= 32'h0000_0000;  // PCI shutdown message
                         state_q <= StPci;
+                    end else if (is_flush) begin
+                        state_q <= StFlush;
                     end else begin
-                        state_q <= StReady;       // halt, flush, stop grant
+                        state_q <= StReady;       // halt, write back, stop grant
                     end
                 end
                 StRegs: begin
@@ -238,6 +250,7 @@ module cdc_host (
                                                            : pci_rdata;
                     state_q <= StReady;
                 end
+                StFlush: if (flush_done) state_q <= StReady;
                 StReady: state_q <= blast_n ? StNext : StIdle;
                 default: state_q <= StIdle;
             endcase
@@ -267,6 +280,7 @@ module cdc_host (
         if ($past(dram_req && !dram_done))
             assert (dram_req && $stable({dram_we, dram_code, dram_addr, dram_row,
                                          dram_be, dram_wdata}));
+        if ($past(flush_req && !flush_done)) assert (flush_req);
         if ($past(pci_req && !pci_done))
             assert (pci_req && $stable({pci_cmd, pci_ad, pci_be, pci_wdata}));
         // No new cycle is sampled in the middle of one

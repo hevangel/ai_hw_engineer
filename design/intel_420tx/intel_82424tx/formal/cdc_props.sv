@@ -21,6 +21,11 @@ module cdc_props (input logic clk);
     logic        pci_to_dram;
     logic [2:0]  pci_row;
 
+    (* anyseq *) logic [31:0] v_addr;
+    logic        v_ok;
+    logic [2:0]  v_row;
+    logic [7:0]  scc;
+
     intel_82424tx_core dut (.*);
 
     always @(posedge clk) rst_n <= 1'b1;

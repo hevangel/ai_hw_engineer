@@ -7,9 +7,9 @@ Yices and Yosys 0.72).
 |---|---|
 | Lint (`-Wall`; DECLFILENAME, PINCONNECTEMPTY waived) | pass |
 | Formal | prove and cover pass |
-| Simulation | core 360, processor bus 36871, PCI master 141972, end to end 1593, DRAM controller 24014, PCI target 111230 checks; 0 failures |
+| Simulation | core 360, processor bus 36938, PCI master 141972, end to end 1695, DRAM controller 24014, PCI target 111230, L2 445589 checks; 0 failures |
 | Register and attribute map comparison with 86Box (b9fb279) | 8744 values, 8 explained differences |
-| Generic synthesis | 3278 cells, no latches |
+| Generic synthesis | 3820 cells; `check` clean, no latches |
 
 Deliberate bugs, all caught: an off-by-one row boundary, a lock that leaves
 SMRAM open, swapped read and write enables, IDSEL one bit low, and (by formal)
@@ -37,11 +37,25 @@ defect.
 Building the target showed that the 82378IB gave no MEMCS# for its own DMA
 cycles ([failure note](../../../../failure_notes/2026-12-26-intel82378ib-memcs-own-cycles.md)).
 
+In the cache, also all caught: a hit without the valid bit, PCI writes marking
+lines dirty or skipping the SRAM, write hits that do not set dirty, no
+write-back, SMRAM or addresses beyond the tags cached, every entry written
+valid, the hit timing bit ignored, a flush that skips lines, allocation on
+uncached reads, PCI accesses treated as the processor's, and a flush cycle
+answered without flushing.
+
+Yosys 0.72 fails an internal assertion when it re-encodes this design's state
+machines, so synthesis runs with `-nofsm` and `check -assert`.
+
 ## Limits
 
 - No data sheet for this chip. Register meaning rests on the sources tagged in
   the spec and on its assumptions.
 - No cache or DRAM parity; no software has run.
+- The cache's organisation and timing are our own (A16-A19). A hit is slower
+  than the chip's 2-1-1-1 burst, and the SRAMs are behavioural models.
+- A flush walks one line at a time: about 65,000 clocks for 512 KB, during
+  which a PCI master may wait long for a cache invalidation.
 - The PCI target moves one dword per transaction and posts nothing, so DMA is
   slower than on the real chip set. LOCK# is not honoured.
 - The DRAM model and its part limits were written here from recalled 70 ns

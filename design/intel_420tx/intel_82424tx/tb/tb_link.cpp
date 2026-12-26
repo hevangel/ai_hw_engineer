@@ -13,7 +13,9 @@ static int checks, fails;
     std::printf("FAIL %s:%d %s\n", __func__, __LINE__, what); } } while (0)
 
 #include "dram_model.h"
+#include "sram_model.h"
 static DramModel mem_model;
+static SramModel l2;
 static int pci_starts, frame_was = 1, clocks;
 static uint32_t isa_written;
 static uint16_t isa_port;
@@ -35,10 +37,11 @@ static void tick() {
     iow_was = d->iow_n;
     if (d->rst_n && !d->eads_n) { eads_count++; eads_addr = uint32_t(d->a_o) << 4; }
     d->pit_clk = (clocks++ >> 2) & 1;
-    d->eval();
+    l2.read(*d);
     if (d->rst_n)
         d->md_i = mem_model.clock(d->ras_n, d->cas_n, d->we_n, d->ma, d->md_o);
-    d->eval();
+    l2.read(*d);
+    if (d->rst_n) l2.write(*d);
     d->clk = 1; d->eval(); d->clk = 0; d->eval();
     if (frame_was && !d->frame_n) pci_starts++;
     frame_was = d->frame_n;
@@ -157,6 +160,45 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 200; i++) tick();
     for (int i = 0; i < 16; i++)
         CHECK(cycle(MEMRD, 0x13000 + 4 * i, 0xF).data[0] == 0x5C5C5C5C, "DMA block");
+    CHECK(mem_model.errors == 0, "DRAM timing");
+
+    // The second level cache, on as a BIOS would: 512 KB write-back (the strap), flushed
+    // by INVD first (the SRAMs are random), then enabled.
+    auto rd = [](uint32_t a) { return cycle(MEMRD, a, 0xF).data[0]; };
+    auto wr = [](uint32_t a, uint32_t v) { cycle(MEMWR, a, 0xF, v); };
+    outb(0xC052, 0x02);
+    cycle(SPECIAL, 0x0, 0x2);                   // flush: walks every line
+    outb(0xC052, 0x07);
+    outb(0xC050, 0x04);                         // L1 on: line fills allocate
+    CHECK(inb(0xC052) == 0xE7, "L2 on");
+    for (int i = 0; i < 4; i++) wr(0x20000 + 4 * i, 0x100 + i);
+    CHECK(rd(0x20004) == 0x101, "fill and read");
+    int n = mem_model.accesses;
+    CHECK(rd(0x20008) == 0x102 && mem_model.accesses == n, "hit: DRAM idle");
+    wr(0x20000, 0x44332211);
+    CHECK(mem_model.accesses == n, "write-back hit: DRAM idle");
+    // DMA reads the dirty line out of the cache.
+    dev_in.clear();
+    outb(0x0D, 0); outb(0xD6, 0xC0); outb(0xD4, 0x00);
+    auto run_dma = [](uint32_t addr, int count, int mode) {
+        outb(0x0C, 0); outb(0x04, addr & 0xFF); outb(0x04, addr >> 8 & 0xFF);
+        outb(0x05, (count - 1) & 0xFF); outb(0x05, (count - 1) >> 8);
+        outb(0x81, addr >> 16); outb(0x0B, mode | 2); outb(0x0A, 2);
+        d->dreq = 1 << 2;
+        for (int i = 0; i < 3000 && !d->tc; i++) tick();
+        CHECK(d->tc, "terminal count");
+        d->dreq = 0;
+        for (int i = 0; i < 100; i++) tick();
+    };
+    run_dma(0x20000, 4, 0x48);
+    CHECK((dev_in == std::vector<uint8_t>{0x11, 0x22, 0x33, 0x44}), "dirty data");
+    // DMA writes into the dirty line: processor and DRAM both see it.
+    dev_out = {0x9A, 0x9B}; dev_pos = 0;
+    run_dma(0x20004, 2, 0x44);
+    CHECK(rd(0x20004) == 0x00009B9A && rd(0x20000) == 0x44332211, "after DMA");
+    cycle(SPECIAL, 0x0, 0x2);                   // write the line back
+    outb(0xC052, 0x02);                         // L2 off
+    CHECK(rd(0x20000) == 0x44332211 && rd(0x20004) == 0x00009B9A, "in DRAM");
     CHECK(mem_model.errors == 0, "DRAM timing");
 
     d->final();

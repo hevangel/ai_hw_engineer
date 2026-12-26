@@ -13,19 +13,21 @@ data path unit.
 
 ## Status
 
-Fifth milestone, **built without this chip's data sheet**. Intel's order
+Sixth milestone, **built without this chip's data sheet**. Intel's order
 290467 has not been found; only its two-page summary has. The register map
 comes from a sibling chip's data sheet, FreeBSD and 86Box, each tagged in the
 [specification](spec/spec.md). Treat it as a reconstruction. The DRAM timing is
 this design's own.
 
 [`intel_82424tx`](src/intel_82424tx.sv) is an Intel486 bus slave, a fast page
-mode DRAM controller, a PCI master and a PCI target, with PCI configuration mechanism #2,
+mode DRAM controller, a second level cache controller, a PCI master and a PCI
+target, with PCI configuration mechanism #2,
 Turbo-Reset Control, the configuration registers and the memory decoder (DRAM
 rows, attribute map, SMRAM, cacheability). In simulation it reads and writes
 DRAM, programs the repository's [82378IB](../intel_82378ib/README.md), and ISA
-DMA through that chip reaches DRAM with the processor's cache kept coherent. It
-has no cache controller, and no software has run on it.
+DMA through that chip reaches memory with both caches kept coherent. The second
+level cache works with SRAM models in write-through and write-back mode; its
+timing is this design's own. No software has run on it.
 
 ## Documents
 

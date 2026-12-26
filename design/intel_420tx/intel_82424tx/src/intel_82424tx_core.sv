@@ -38,7 +38,12 @@ module intel_82424tx_core #(
     input  wire logic        ev_master_abort,
     input  wire logic        ev_shutdown,
     output logic             pci_mem_access_en,
-    output logic [5:0]       dram_mode
+    output logic [5:0]       dram_mode,
+    // second level cache: its register, and the row of a line written back
+    output logic [7:0]       scc,
+    input  wire logic [31:0] v_addr,
+    output logic             v_ok,
+    output logic [2:0]       v_row
 );
     logic            cfg_sel, port_claim, l1_en;
     logic [7:0]      port_rdata, reg_rdata, smram;
@@ -54,13 +59,13 @@ module intel_82424tx_core #(
         .clk, .rst_n, .we(cfg_sel && io_we), .addr(io_addr[7:0]),
         .wdata(io_wdata), .rdata(reg_rdata), .ev_target_abort, .ev_master_abort,
         .ev_shutdown,
-        .mem_access_en(pci_mem_access_en), .l1_en, .scc(), .pam, .drb, .smram,
+        .mem_access_en(pci_mem_access_en), .l1_en, .scc, .pam, .drb, .smram,
         .dram_mode
     );
     cdc_memdec u_memdec (
         .addr(mem_addr), .we(mem_we), .code(mem_code), .smiact, .l1_en, .pam,
         .drb, .smram, .to_dram(mem_to_dram), .row(mem_row),
-        .cacheable(mem_cacheable)
+        .cacheable(mem_cacheable), .ram()
     );
 
     assign io_claim = port_claim;
@@ -69,7 +74,11 @@ module intel_82424tx_core #(
     cdc_memdec u_pci_dec (
         .addr(pci_addr), .we(pci_we), .code(1'b0), .smiact(1'b0),
         .l1_en(1'b0), .pam, .drb, .smram, .to_dram(pci_to_dram),
-        .row(pci_row), .cacheable());
+        .row(pci_row), .cacheable(), .ram());
+
+    cdc_memdec u_victim_dec (
+        .addr(v_addr), .we(1'b1), .code(1'b0), .smiact(1'b0), .l1_en(1'b0),
+        .pam, .drb, .smram, .to_dram(), .row(v_row), .cacheable(), .ram(v_ok));
 
 `ifdef FORMAL
     logic f_past = 1'b0;
