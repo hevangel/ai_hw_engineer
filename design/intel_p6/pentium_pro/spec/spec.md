@@ -1,0 +1,186 @@
+# Intel Pentium Pro contract
+
+## Sources
+
+Short names used here, in the RTL and in the tests:
+
+- **V1**: Intel, *Pentium Pro Family Developer's Manual, Volume 1: Specifications*, 242690-001, January 1996.
+  [PDF](https://kib.kiev.ua/x86docs/Intel/PentiumPro/242690-001.pdf)
+- **V2**: *Volume 2: Programmer's Reference Manual*, 242691-001.
+  [PDF](https://kib.kiev.ua/x86docs/Intel/PentiumPro/242691-001.pdf)
+- **V3**: *Volume 3: Operating System Writer's Guide*, 242692-001, December 1995.
+  [PDF](https://kib.kiev.ua/x86docs/Intel/PentiumPro/242692-001.pdf)
+- **OPT**: Intel, *Intel Architecture Optimization Manual*, 242816-003, 1997.
+  [PDF](https://www.cl.cam.ac.uk/teaching/2006/CompArch/documents/all/processors/ia32/intel-opt.pdf)
+- **MPR**: *Microprocessor Report* 9-2, 16 February 1995, "Intel's P6 Uses Decoupled Superscalar Design".
+  [PDF](https://www.cecs.uci.edu/~papers/mpr/MPR/ARTICLES/090202.pdf)
+- **FOG**: A. Fog, *The microarchitecture of Intel, AMD and VIA CPUs*, chapters 3.3 and 6: measurements, not
+  a manufacturer's document. [PDF](https://www.agner.org/optimize/microarchitecture.pdf)
+
+Where they disagree, Intel's manuals win over MPR and FOG. FOG supplies measured behaviour that Intel does not describe.
+
+## Chip boundary
+
+The package holds two dies: the processor and its L2 cache (V2 table 2-1). The RTL models both.
+Parameter `L2_KB` is 256 (default) or 512. Default ratio 5/2, 60 MHz bus: the 150 MHz part.
+
+## Pipeline
+
+Twelve stages, one clock each (V1 2.1, OPT fig. 2-3 to 2-5, MPR fig. 3):
+
+| Clock | Stage (OPT) | Work | Register at its end |
+|---|---|---|---|
+| 1 | BTB0 | Next address, to the branch target buffer | `p6_fetch` `la1` |
+| 2 | BTB1, IFU0 | Answer of the buffer; translation of the address | `m2` |
+| 3 | IFU1 | 16 aligned bytes from the instruction cache | `c` |
+| 4 | IFU2 | Lengths of three instructions, packets on any boundary | `ld` |
+| 5 | ID0 | Fields of the instructions, to their decoders | `p6_front` `iq` |
+| 6 | ID1 | Decoders and microcode | `uq` |
+| 7 | RAT | Renaming, allocation; branches unknown to the buffer go to BTB0 | `p6_rat` `s_*` |
+| 8 | ROB Rd | Operands from the reorder buffer and the register file | `p6_rs` `rs` |
+| 9 | RS | Wake-up and selection | input of the ports |
+| 10 | Port | Execution; results on the bypass, a misprediction goes to BTB0 | `p6_rob` `w` |
+| 11 | ROB wb | Results into the reorder buffer | `rob` |
+| 12 | RRF | Retirement | `rrf` |
+
+OPT fig. 2-3 has 13 boxes with one port, while V1 and MPR count 12 stages. MPR fig. 3 gives six clocks to the seven boxes from BTB0 to ID1, so
+two of them share a clock. ASSUMPTION P17: BTB1 and IFU0 do. Three published penalties then come out right:
+
+| Fetching restarts from | Clock | Lost clocks of fetching | OPT 2.2.3 |
+|---|---|---|---|
+| Target buffer, taken branch | 2 | 1 | "one lost cycle" |
+| Decoders, branch not in the buffer | 7 | 6 | "approximately six" |
+| Port 1, misprediction | 10 | 9 | "at least nine" |
+
+Stage IFU2 finds a length at each of the 16 bytes at once and then links the real starts. It has one clock, because the
+start of the next packet depends on it. An instruction with several prefixes loses one clock for each prefix after the first (FOG 6.3).
+
+A load takes stages 10 to 12 for address, cache and data, and writes back after that (MPR fig. 3).
+
+## What makes it fast
+
+Each row is a requirement on the RTL. "Off" is the parameter that disables the
+feature, so that its effect can be measured on the same program.
+
+| Feature | Contract | Source | Off |
+|---|---|---|---|
+| Pipeline | Twelve short stages; the results of stage 10 go straight to stage 9, so dependent operations follow each other in consecutive clocks | V1 2.1, OPT fig. 2-3 | |
+| Fetch | 16 aligned bytes per clock into a double buffer | OPT fig. 2-4, FOG 6.2 | |
+| Decode | Three decoders, 4-1-1 micro-ops; D1 and D2 take one-micro-op instructions of up to 7 bytes; longer sequences come from microcode through D0 | OPT 2.2 | `DECODERS=1` |
+| Branch prediction | 512-entry BTB, 16 ways, 4-bit local history per branch, two-level adaptive; return stack of 16 entries; static rule in the decoder on a BTB miss | OPT 2.2.3, 3.2.2, FOG 3.3 | `BP=0` |
+| Renaming | Register alias table, 3 micro-ops per clock; flags and x87 registers are renamed too; FXCH only changes the table | OPT 2.2, FOG 6.4 | |
+| Reorder buffer | 40 entries, 3 retire per clock; values live in the buffer until retirement copies them to the register file | OPT fig. 2-5, MPR | `ROB_N` |
+| Reservation station | One pool of 20 micro-ops, oldest ready first per port | MPR, FOG 6.6 | `INORDER=1` |
+| Ports | 0: ALU, shift, LEA, multiply, divide, x87. 1: ALU, jump. 2: load. 3: store address. 4: store data | OPT table 2-1 | |
+| Memory order | Loads run speculatively and pass loads and buffered stores; stores commit in program order; a store forwards to a later load | V3 7.2, OPT 2.2.4 | `FORWARD=0` |
+| L1 caches | 8 KB instruction, 4-way; 8 KB data, 2-way, write-back, one load and one store per clock in different banks | V2 table 2-1, OPT 2.2.1 | |
+| Non-blocking data cache | Hits go on under up to four outstanding line misses | MPR | `MSHR=1` |
+| L2 cache | 256 KB, 4-way, 32-byte lines, own 64-bit bus at the full core clock | V2 table 2-1 | `L2_KB=0` |
+| External bus | Transactions in overlapping phases, up to four outstanding per processor | V1 1.2.2, 3.3 | `IOQ=1` |
+
+### Latencies (OPT table 2-1)
+
+| Operation | Latency | A new one every |
+|---|---|---|
+| ALU, LEA, shift | 1 | 1 |
+| Integer multiply | 4 | 1 |
+| FADD | 3 | 1 |
+| FMUL | 5 | 2; never in the clock after another FMUL |
+| FDIV single, double, extended | 17, 36, 56 | not pipelined |
+| Load, cache hit | 3 | 1 |
+| Store data | 1 | 1 |
+
+| Event | Clocks | Source |
+|---|---|---|
+| Correctly predicted taken branch | about 1 lost fetch clock | OPT 2.2.3 |
+| BTB miss, static rule right | 5 to 6 | OPT 2.2.3.1 |
+| Mispredicted branch | at least 9, typically 10 to 15 | OPT 2.2.3 |
+| Reading a register whose newer part has not retired | waits for retirement | FOG 6.8 |
+| More than two register-file reads in one group of three | 1 per two more | OPT fig. 2-4, FOG 6.5 |
+
+## Paging
+
+`p6_mmu` with the TLBs of `p6_tlb`: 4 KB pages, 4 MB pages (CR4.PSE), PAE with 2 MB pages and 36-bit physical
+addresses, global pages, CR0.WP, the user and supervisor levels (V3 chapter 3).
+
+| TLB | 4 KB pages | Large pages | Source |
+|---|---|---|---|
+| Instruction | 64 entries, 4-way | 4 entries, 4-way | V3 table 11-1 |
+| Data | 64 entries, 4-way | 8 entries, 4-way | V3 table 11-1 |
+
+One walker serves the three requesters and reads and marks the tables through the data cache. Entries are
+marked with a compare: if the entry has changed since it was read, it is read again.
+
+Nothing speculative faults or dirties a page. A walk reports a fault or sets a dirty bit only for the oldest
+micro-op (for fetching: an empty machine) with no retired store waiting. That request walks the tables anew, so a
+store to the tables just before it is seen without a serializing instruction. A TLB hit without the permission
+counts as a miss. Accessed bits are set by speculative walks too.
+
+A page fault stops the core with vector 14, CR2 and the error code on `cr2` and `pf_err`. The controls come from
+`sys`; the instructions that write them (MOV CR, INVLPG) do not exist yet, and `p6_core` ties the flush inputs off.
+
+## Architecture beyond the Pentium
+
+- CMOVcc, FCMOVcc, FCOMI, FCOMIP, FUCOMI, FUCOMIP, RDPMC, UD2 (V2 2.1)
+- CR4.PAE with 36-bit physical addresses and 2 MB pages, CR4.PGE, CR4.PCE (V3 3.8)
+- MTRRs: 88 fixed ranges, eight variable ranges, MTRRcap = 508h (V3 11.11)
+- Memory types UC, WC, WT, WP and WB (V3 11.3)
+- Machine check architecture with five banks (V3 chapter 16)
+- Local APIC, also through APICBASE (V3 7.4)
+- Two performance counters, last-branch and last-exception registers (V3 chapter 10, appendix B)
+- CPUID leaves 0 to 2; family 6, model 1 (V2 11-73 to 11-77)
+
+Not present: MMX, SYSENTER, FXSAVE and SSE. These belong to later members.
+
+## Memory ordering (V3 7.2)
+
+1. Loads may run speculatively and in any order.
+2. Loads may pass buffered stores, with the result of program order.
+3. Stores become visible in program order. No store is speculative.
+4. Loads do not pass I/O, locked or serializing instructions.
+5. Another agent sees processor ordering. A snoop or eviction that hits a completed but unretired load replays that load.
+
+## Assumption ledger
+
+The RTL marks each with `ASSUMPTION Pn`.
+
+| No. | Behaviour | Basis |
+|---|---|---|
+| P1 | Load buffer of 16 and store buffer of 12 entries | Published descriptions of the P6 name these sizes; the manuals above do not. FOG 6.6 speaks of four write buffers, taken here as the fill buffers |
+| P2 | Pattern table of 16 two-bit counters per BTB set | Sources give the 4-bit history but not how the tables are shared |
+| P3 | History is updated at prediction and repaired after a misprediction | Needed for the behaviour of short loops in FOG 3.3 |
+| P4 | Each branch carries the return stack position and top entry, and both are put back after a misprediction | The 16 entries are from FOG 3. How the P6 repairs the stack is not published; with the position alone, a call on a wrong path destroys the return address |
+| P5 | BTB replacement is round robin | Not published |
+| P6 | The micro-op encoding and the microcode are my own. D0 delivers the first line of a sequence at once and one line per clock after it, and D1 and D2 wait until it ends | Intel never published them. Micro-op counts follow OPT appendix C |
+| P7 | A load that meets an older store with an unknown address, unfinished data or a partial overlap waits in the load buffer and is dispatched again. It never runs ahead of an unknown store address | FOG 6.6 (about 3 clocks) and 6.9. Guessing past unknown store addresses came with later cores |
+| P8 | Data cache banks are the four quadwords of a line. A store waits for a load in the same bank | OPT 2.2.1 names banks, not their number |
+| P9 | Overlap of loads and stores is decided on address bits 11-0, so equal offsets in different pages delay a load | FOG 6.9, "bogus" stall |
+| P10 | SHLD and SHRD of 16 bits with a count above 16 continue with the destination; the manual leaves the result undefined | V2 |
+| P11 | BSF and BSR of zero leave the destination unchanged, as the x86 processor used for the vectors does; the manual leaves it undefined | V2, tb/alu_vectors.c |
+| P12 | MUL and IMUL set SF and PF from the lower half and clear ZF and AF; the manual leaves them undefined | V2 |
+| P13 | A page fault in the middle of POPA leaves the registers already read changed. ESP is written last, so POPA can be repeated | V2 does not describe the partial state |
+| P14 | The fetch buffer holds the two 16-byte chunks of the P6 and one more; a chunk that finds no place waits in IFU1 | OPT fig. 2-4 names a double buffer; the chunk on the way needs a place |
+| P15 | 0F 18 to 0F 1F are NOPs with ModR/M, among them the long NOP 0F 1F /0 | V2 of 1996 omits them; later Intel manuals give the long NOP for family 6 |
+| P17 | BTB1 and IFU0 share a clock | See Pipeline |
+| P18 | TLB replacement is round robin | Not published |
+| P19 | A PDPTE register is loaded at its first use after CR3 was written | V3 3.8 loads all four with CR3; to change with MOV CR3 |
+| P20 | A read-modify-write of a missing page reports a read (W/R = 0), because its load faults first | Not checked against a processor |
+| P16 | F6 /1 and F7 /1 are TEST like /0, and shift /6 is SHL | Undocumented |
+
+## Micro-ops of an instruction
+
+`src/p6_urom.sv` holds the micro-ops in lines of up to four. D1 and D2 know only its 64 single lines; D0 also reads the further lines of a sequence. `tb/test_front.py` compares it with OPT
+appendix C. It differs from Intel's counts here:
+
+| Instruction | Intel | Here | Reason |
+|---|---|---|---|
+| SBB, SHLD, SHRD, RCL and RCR by 1 on memory | 4 | 5 | Load, store address, merge, operation, store data. They go through the sequencer |
+| JCXZ, LOOP, LOOPE and LOOPNE | 2, 4, 4 | 1, 2, 3 | The jump unit tests a register for zero |
+| RET, CLD and STD, BSWAP, POP ESP, DIV r8 | 4, 4, 2, 3, 3 | 3, 1, 1, 2, 2 | No need for more was found. The decoders track the direction flag |
+| XCHG with memory, PUSHF | complex | 4 | Will change when bus locking and the system state are added |
+
+## Limits
+
+- No equivalence with Intel silicon is claimed.
+- GTL+ levels, PLL, power, thermal and AC timing are outside the RTL.
+- Errata and microcode update contents are not modelled.

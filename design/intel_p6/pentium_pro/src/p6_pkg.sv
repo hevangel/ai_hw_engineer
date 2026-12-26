@@ -1,0 +1,183 @@
+// Shared types of the Pentium Pro core: micro-op format, register numbers
+// and the result buses. The encoding is this design's own (ASSUMPTION P6).
+package p6_pkg;
+    // Return stack as a branch leaves it: position and top entry. A wrong path can
+    // overwrite the entry, so both are put back after a misprediction
+    typedef struct packed {
+        logic        v;                          // the top entry is known
+        logic [3:0]  sp;
+        logic [31:0] top;
+    } rsp_t;
+
+    typedef enum logic [1:0] {BT_COND = 0, BT_JUMP = 1, BT_CALL = 2, BT_RET = 3} btype_t;
+    localparam int DW = 80;                      // result width: x87 extended format
+    // Logical registers: 0-7 integer, 8-15 microcode temporaries,
+    // 16-23 x87 registers, 24-31 x87 temporaries
+    typedef logic [4:0] lreg_t;
+    typedef logic [5:0] tag_t;                   // reorder buffer entry
+
+    // Reservation station ports (OPT table 2-1). P_01 is bound at allocation.
+    typedef enum logic [2:0] {P_0 = 0, P_1 = 1, P_LD = 2, P_STA = 3, P_STD = 4, P_01 = 5, P_NONE = 7} port_t;
+
+    // Flags {OF,SF,ZF,AF,PF,CF}, renamed in two groups: CF and the others
+    localparam int F_CF = 0, F_PF = 1, F_AF = 2, F_ZF = 3, F_SF = 4, F_OF = 5;
+
+    typedef struct packed {
+        logic        v;
+        lreg_t       r;
+        logic [1:0]  sz;                         // 0 byte, 1 word, 2 dword
+        logic        hi;                         // AH, CH, DH, BH
+    } opnd_t;
+
+    typedef struct packed {
+        port_t       port;
+        logic [6:0]  op;
+        opnd_t       d, a, b;
+        logic        zero;                       // XOR r,r or SUB r,r: the upper part is known to be zero
+        logic        bimm;
+        logic [31:0] imm;
+        logic [1:0]  fw, fr;                     // flag groups written and read: {others, CF}
+        logic        br;                         // branch: may be mispredicted
+        logic        first, last;                // of an instruction
+        logic        flush;                      // restart fetching after retirement
+        logic        fault;                      // exception found by the front end
+        logic [1:0]  sc;                         // memory: a + (b << sc) + imm in segment seg
+        logic [2:0]  seg;
+        logic        a16;                        // ... modulo 64 Kbytes
+        btype_t      bt;                         // branch
+        logic        ptaken;                     // predicted taken
+        rsp_t        rsp;                        // return stack after this instruction
+        logic        df;                         // direction flag after this instruction
+        logic [31:0] eip, next;                  // of this and the following instruction
+    } uop_t;
+
+    // A micro-op leaving the reservation station with its operands
+    typedef struct packed {
+        logic          v;
+        tag_t          tag;
+        uop_t          u;
+        logic [DW-1:0] a, b;
+        logic [5:0]    f;
+    } iss_t;
+
+    // Result bus. Byte and word results have zeros above; a result for AH
+    // comes in bits 7-0.
+    typedef struct packed {
+        logic          v;
+        tag_t          tag;
+        logic [DW-1:0] d;
+        logic [5:0]    f;
+        logic          fault;
+        logic          bad;                      // mispredicted branch
+        logic          taken;
+    } wb_t;
+
+    // The part of a result that an operand reads
+    /* verilator lint_off UNUSEDSIGNAL */
+    function automatic logic [DW-1:0] opart(input logic [DW-1:0] x, input logic sh, input opnd_t o);
+        logic [DW-1:0] y;
+        y = sh ? x >> 8 : x;
+        if (o.r[4:3] == 0) case (o.sz)
+            2'd0: y = {{(DW-8){1'b0}}, y[7:0]};
+            2'd1: y = {{(DW-16){1'b0}}, y[15:0]};
+            default: y = {{(DW-32){1'b0}}, y[31:0]};
+        endcase
+        return y;
+    endfunction
+    /* verilator lint_on UNUSEDSIGNAL */
+
+    // Operations of ports 0 and 1. `d.sz` is the operation size, also without
+    // a destination. As in the P6 a micro-op has two sources: one that needs
+    // two registers and the flags (ADC, SBB, RCL, RCR, CMOV) takes a
+    // temporary made by X_CC, which carries the flags in bits 69-64.
+    typedef enum logic [6:0] {
+        X_ADD = 0, X_OR = 1, X_ADC = 2, X_SBB = 3, X_AND = 4, X_SUB = 5, X_XOR = 6, X_CMP = 7,
+        X_ROL = 8, X_ROR = 9, X_RCL = 10, X_RCR = 11, X_SHL = 12, X_SHR = 13, X_SHLD = 14, X_SAR = 15,
+        X_BT = 16, X_BTS = 17, X_BTR = 18, X_BTC = 19, X_BSF = 20, X_BSR = 21, X_BSWAP = 22, X_SHRD = 23,
+        X_LEA = 24,                              // 24-27: a + (b << op[1:0]) + imm
+        X_MOV = 28, X_SX8 = 29, X_SX16 = 30, X_NOT = 31,
+        X_CC = 32, X_CMOV = 33, X_SET = 34,      // condition in imm[3:0]
+        X_CAT = 35,                              // {a, b} as one operand of twice the size
+        X_HIGH = 36,                             // upper half of such an operand
+        X_RDF = 37, X_WRF = 38, X_CMC = 39,      // flags as in EFLAGS 7-0 and 11
+        X_DAA = 40, X_DAS = 41, X_AAA = 42, X_AAS = 43,
+        X_SAHF = 44, X_ZF = 45,                  // ZF = (a | b) == 0
+        X_MUL8 = 52, X_IMUL8 = 53,               // AL times byte with a word as result
+        X_MUL = 48, X_IMUL = 49, X_DIV = 50, X_IDIV = 51,
+        X_JMP = 57, X_JIND = 58,                 // port 1
+        X_JZ = 59, X_JNZ = 60,                   // a is zero, not zero
+        X_JNZE = 61, X_JNZNE = 62,               // ... and ZF, not ZF (LOOPE, LOOPNE)
+        X_JCC = 64                               // 64-79, by condition
+    } xop_t;
+
+    function automatic logic cond(input logic [3:0] c, input logic [5:0] f);
+        logic r;
+        case (c[3:1])
+            0: r = f[F_OF];
+            1: r = f[F_CF];
+            2: r = f[F_ZF];
+            3: r = f[F_CF] || f[F_ZF];
+            4: r = f[F_SF];
+            5: r = f[F_PF];
+            6: r = f[F_SF] != f[F_OF];
+            default: r = f[F_ZF] || f[F_SF] != f[F_OF];
+        endcase
+        return r ^ c[0];
+    endfunction
+
+    // Flag groups a condition reads
+    function automatic logic [1:0] cond_fr(input logic [2:0] c);
+        return c == 1 ? 2'b01 : c == 3 ? 2'b11 : 2'b10;
+    endfunction
+
+    // State that is not renamed. Changing it restarts fetching.
+    typedef struct packed {
+        logic             cs32, ss32;            // default sizes of code and stack
+        logic [31:0]      efl;                   // only the bits outside the renamed flags
+        logic [5:0][31:0] base;                  // ES CS SS DS FS GS
+        logic             pg, wp;                // CR0
+        logic             pse, pae, pge;         // CR4
+        logic             user;                  // CPL 3
+        logic [31:0]      cr3;
+    } sys_t;
+
+    // What the length decoder (IFU2) finds and the next stage (ID0) needs
+    typedef struct packed {
+        logic [3:0]   len;                       // with at most one prefix
+        logic         p, more;                   // starts with a prefix, with two
+        logic         os, as, tb;
+        logic         m, moffs, im8;             // has ModR/M, a direct address, a byte immediate
+        logic [2:0]   dsz;                       // bytes of displacement
+    } len_t;
+    // Prefixes that were taken off before
+    typedef struct packed {
+        logic [3:0]   n;
+        logic         os, as, lock, segv;
+        logic [1:0]   rep;
+        logic [2:0]   seg;
+    } pfx_t;
+
+    // An instruction with its fields separated, from the length decoder
+    typedef struct packed {
+        logic        v;
+        logic [31:0] la, nla;                    // linear address of this and of the next instruction
+        logic [3:0]  len;
+        logic        bad;                        // longer than 15 bytes
+        logic        pf;                         // page fault while fetching
+        logic [7:0]  op;
+        logic        tb;                         // 0F xx
+        logic        lock;
+        logic [1:0]  rep;                        // 2: F2, 3: F3
+        logic        os, as;                     // 32-bit operands, addresses
+        logic        mem;
+        logic [2:0]  rg, rm;
+        opnd_t       base, idx;
+        logic [1:0]  sc;
+        logic [2:0]  seg;
+        logic [31:0] disp, imm;
+        logic [7:0]  imm2;                       // second immediate of ENTER
+        logic        known, hit;                 // the branch target buffer has it, predicts it taken
+        logic [31:0] tgt;
+        rsp_t        rsp;                        // return stack after it, as predicted
+    } insn_t;
+endpackage

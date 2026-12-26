@@ -1,0 +1,170 @@
+# Report: Pentium Pro
+
+**State: in progress.** The core runs 16- and 32-bit integer programs: fetch, decoders, microcode sequencer,
+out-of-order engine and data cache together, with paging. x87, segment loads, exceptions, the L2 cache and the bus are
+missing. An instruction that needs them stops the core and reports it.
+
+| Block | Tests |
+|---|---|
+| Predictor (`p6_bpu`) | Patterns and loops from FOG 3.3, resolved after 2, 8 and 25 clocks |
+| Fetch unit and length decoder (`p6_fetch`) | 9 random runs of 1,000,000 instructions against a sequential model |
+| Rename, reorder buffer, reservation station (`p6_ooo`) | 12 random runs of 300,000 micro-ops against a sequential model, three of them with a reservation station of five entries |
+| Memory order buffer and data cache (`p6_mob`) | 18 random runs of 200,000 micro-ops, half of them with a second processor that writes the same lines |
+| Paging unit (`p6_mmu`, `p6_tlb`) | 9 random runs of about 120,000 translations and 33,000 faults against a page walk written from V3, and directed races |
+| Integer units (`p6_port0`, `p6_port1`) | 1,000,000 vectors taken from a real x86 processor |
+| Core (`p6_core`) | 360 random programs with every integer instruction the decoders know, and ten C programs, compared with Unicorn after every instruction: registers, flags, next address; memory at the end |
+| Paging in the core | 180 random programs behind 4 KB, 4 MB, PAE and 2 MB tables, 40 of them ending in a page fault, and 30 programs that map pages and use them at once, against Unicorn |
+| Decoders and front end | Micro-op counts against OPT appendix C (differences are listed in the [specification](../spec/spec.md)); clocks and mispredictions of directed loops (`tb/test_front.py`) |
+
+`scripts/run_all.sh` repeats them. Every unit is lint-clean with `-Wall` and passes generic synthesis.
+The clock rate has not been measured.
+
+## Paging
+
+The programs run with their pages scattered over physical memory. Registers, flags and memory agree with Unicorn, the
+dirty bits are the same, and every accessed bit of Unicorn is set (speculative walks set more). A page fault is at the
+same instruction with the same CR2. Unicorn stays at privilege level 0 and does not report the error code, so user
+pages and error codes are checked only by `tb/tb_mmu.sv`. The C programs take the same clocks as before, with paging
+off. Clocks with paging on have not been studied.
+
+Unicorn 2.1.4 returns from a single step into a page fault without reporting it, so the bench confirms a fault with a
+second emulator instance. It also reads ahead into a missing code page and then does nothing; the bench lets the
+stepping instance see that page.
+
+Found while testing: a waiting younger store could keep the oldest store from ever being dispatched for its
+translation (a hang), and a reserved bit in a page directory entry gave an error code with P = 0.
+
+Longest path: `p6_mmu` 26 gates, `p6_tlb` 21. `p6_mob` went from 96 to 121 gates with the walker's port. The longest
+path still runs through the store search and commit logic, and it returns to 96 when the port is taken out, but the
+reason for the difference is not understood.
+
+## Pipeline
+
+The core has the twelve stages of the P6 ([specification](../spec/spec.md)). It had nine: the predictor's answer and the cache
+read shared a clock, so did instruction lengths and field extraction, and results went into the reorder buffer at the end of execution.
+
+`tb/test_front.py` follows the first instruction after a restart of fetching. It is in stages 1 to 12 in twelve
+consecutive clocks, after a misprediction and after a branch that the predictor did not know. So a misprediction loses at least nine clocks
+and an unknown branch six, Intel's numbers. A predicted jump still loses one clock, dependent ALU operations none, and a load takes three.
+
+| Longest path, two-input gates | Nine stages | Twelve stages |
+|---|---|---|
+| `p6_fetch` | 254 | 83 |
+| `p6_bpu` | 228 | 64 |
+| `p6_rs`, wake-up and selection | about 270 | 49 |
+| `p6_front` | 63 | 60 |
+
+Most of the gain comes from two chains that became parallel. The length of an instruction is now found at every byte of the packet at once, instead of one
+instruction after the other, and the predictor looks for its first taken branch over byte positions instead of 16 ways in turn.
+The paths are measured inside each unit with a run of ABC that keeps the depth. Paths through several units are not included, and gate counts
+are not a clock rate. The other units: `p6_mob` 96 (before paging; see above), `p6_rat` 78, `p6_rob` 65, `p6_port0` 64, `p6_port1` 32, `p6_icache` 22.
+
+The reservation station compared its 20 entries one after the other to find the oldest. A matrix now holds which of two
+entries is older, and all are compared at once. The choice is the same: ten C programs took exactly the same clocks. The balance between ports 0 and 1 no
+longer looks at what leaves in the same clock, which shortens the path and makes the programs 1 % faster. The old value is
+extrapolated from 85, 139 and 180 gates with 4, 8 and 12 entries, because the measurement with 20 did not finish.
+
+The price is two more clocks per misprediction. The C programs need 2.3 % more clocks in the geometric mean, VM 11 %.
+
+The first version of the added cache stage read 313 instead of about 210 lines in the test of the replacement order: the way was chosen when the line
+arrived, after the next access. It is now chosen at the miss.
+
+## Decoder size
+
+The first decoder described the micro-ops of each instruction directly, once for D0, D1, D2 and the sequencer. Now a translator
+(`p6_xlat`) finds a line in a microcode memory (`p6_urom`), and `p6_fill` puts registers, sizes and constants in. D0 delivers the
+lines of long sequences too, so the sequencer needs no table of its own.
+
+| | Before | Now |
+|---|---|---|
+| D0, gates | 37,496 | 7,849 |
+| D1 and D2, gates each | 9,331 | 2,874 |
+| Sequencer, gates | 28,712 | none, part of D0 |
+| Decoders together | 84,871 | 13,597 |
+| Longest path of D1, gates | 59 | 35 |
+| `p6_front`, generic cells of `run_synth.sh` | 1.08 million | 19,058 |
+| Synthesis of `p6_front` | 6 minutes | 2 seconds |
+
+Gates are two-input gates and multiplexers after optimization with ABC. The path was measured in a run that keeps the depth
+(D1 has 3,459 gates there). Clocks of the C programs did not change. Instructions of more than four micro-ops start one clock
+earlier: CMPSB with three NOPs takes 4.1 clocks instead of 5, PUSHAD and POPAD 11 instead of 12.
+
+`tb/tb_decode.sv` compares both decoders over every opcode, register field and operand form with random values:
+6.5 million instructions, 11.4 million micro-ops, all equal, and every line is used. The old decoder is kept for this as `tb/p6_flow_ref.sv`.
+This shows that nothing changed; that the micro-ops are right is shown by the programs compared with Unicorn.
+
+## Speed of compiled programs
+
+Clocks for the same C programs (`tb/bench/bench.c`, gcc -O2 for the Pentium instruction set) on three processors of this
+repository, with their data in the first-level caches (`scripts/compare.sh`):
+
+| Program | P6 | K5 | Pentium | K5 / P6 | Pentium / P6 |
+|---|---|---|---|---|---|
+| SORT, quicksort | 193,190 | 159,803 | 178,832 | 0.83 | 0.93 |
+| CRC, table lookups | 122,142 | 121,928 | 194,783 | 1.00 | 1.59 |
+| LIST, linked list | 56,969 | 73,970 | 130,005 | 1.30 | 2.28 |
+| MATRIX, 16-bit product | 66,490 | 116,234 | 182,944 | 1.75 | 2.75 |
+| LZ, packer | 97,911 | 121,672 | 157,578 | 1.24 | 1.61 |
+| VM, bytecode interpreter | 160,568 | 108,484 | 153,953 | 0.68 | 0.96 |
+| CALLS, recursion | 32,581 | 43,556 | 44,985 | 1.34 | 1.38 |
+| STRING, words of a text | 179,938 | 203,111 | 213,189 | 1.13 | 1.18 |
+| BITS, cipher rounds | 26,372 | 40,502 | 37,651 | 1.54 | 1.43 |
+| Geometric mean | | | | 1.15 | 1.48 |
+
+The K5 wins in SORT and VM. Their branches depend on random data, or are one indirect jump with many targets, and the
+P6 predictor cannot follow them. Each miss costs 13 clocks in a directed loop, inside Intel's 10 to 15; the short pipeline of the K5
+loses fewer. The real P6 accepted this for a higher clock rate, which these numbers leave out.
+
+Clocks with one feature switched off, second-level cache answering after 20 clocks (`scripts/run_core.sh`):
+
+| Off | SORT | CRC | LIST | MATRIX | LZ | VM | CALLS | STRING | BITS | WALK |
+|---|---|---|---|---|---|---|---|---|---|---|
+| nothing | 193,471 | 122,238 | 57,941 | 66,762 | 98,482 | 160,766 | 32,901 | 180,267 | 26,516 | 51,600 |
+| branch prediction | 280,108 | 204,323 | 126,495 | 147,006 | 164,452 | 255,268 | 82,211 | 390,624 | 30,263 | 61,738 |
+| decoders D1 and D2 | 241,847 | 168,361 | 115,715 | 135,898 | 164,133 | 194,512 | 44,400 | 239,184 | 45,264 | 50,719 |
+| out-of-order execution | 319,762 | 240,271 | 166,642 | 183,139 | 198,366 | 214,895 | 75,374 | 343,730 | 45,267 | 233,747 |
+| store forwarding | 212,500 | 122,238 | 57,941 | 66,831 | 100,060 | 160,766 | 39,387 | 207,950 | 26,516 | 51,600 |
+| more than one miss at a time | 193,471 | 122,238 | 57,941 | 66,762 | 98,482 | 160,766 | 32,901 | 180,285 | 26,516 | 184,317 |
+
+WALK reads and writes 64 Kbytes, so it is the one program that misses all the time. Without the predictor
+every taken branch waits until it reaches the RAT or executes, which costs more in the longer pipeline.
+
+## What each feature saves
+
+Clocks for the same micro-ops without the front end, from `scripts/run_sim.sh`:
+
+| Test | With | Without |
+|---|---|---|
+| 300 groups of two ALU operations and a load, out of order or in order | 308 | 908 |
+| Chain of loads beside unrelated ALU work, out of order or in order | 907 | 1,806 |
+| 200 loads from different lines, L2 latency 6, four misses at a time or one | 946 | 2,812 |
+| 100 loads from different lines, latency 40, four misses or one | 1,241 | 4,904 |
+| 20 misses of 40 clocks among hits and ALU work, four misses or one | 623 | 1,048 |
+| 200 stores, each read back at once, with or without forwarding | 1,004 | 2,019 |
+
+Latencies match the specification: ALU 1, multiply 4 (one per clock), load 3. The divide micro-op takes 17, 21 or 37
+clocks, which leaves two clocks for the other micro-ops of a DIV to reach Intel's 19, 23 and 39.
+
+## Deliberate errors
+
+All of these were caught in the end: 21 in the engine and predictor, 25 in the memory order buffer, 20 in the integer units,
+32 in the front end and core,
+25 in the new decoder and front end, 19 in the stages added
+for the twelve-stage pipeline 6 in the selection of the reservation station
+and 19 in paging.
+Errors that escaped at first led to stronger tests or to the removal of logic that did nothing.
+
+In the front end they also led to a flaw in the design. The return stack repaired only its position after a misprediction,
+so a call on the wrong path destroyed a return address. It also had four entries where the P6 has 16 (FOG 3).
+Both are corrected and tested.
+
+## Known limits
+
+- No formal proofs yet.
+- `p6_mob` has the longest path measured inside a unit, 121 gates. Neither it nor the paths between units have been worked on.
+- Code that was changed in the data cache is not seen by the instruction cache. This comes with the L2 cache and the bus (step 7).
+- Unicorn 2.1.4 computes wrong SF and PF for a locked NEG and rejects F6 /1; the bench runs the first without its prefix,
+  and the second is not tested.
+- Stores and loads in the same cache bank share it, and loads go first (P8): 200 pairs take 364 clocks
+  instead of 221 in different banks.
+- Everything after step 5 of the [plan](../plans/implementation_plan.md), and the x87 part of step 3, is still to do.

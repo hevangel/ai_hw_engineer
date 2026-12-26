@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Block tests. SEEDS random programs for the out-of-order engine (default 9).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p work
+opt="--binary -j 2 -O3 --timescale 1ns/1ps -Wno-fatal -Wno-lint -Wno-style --timing"
+engine="src/p6_pkg.sv src/p6_rat.sv src/p6_rob.sv src/p6_rs.sv src/p6_ooo.sv"
+verilator $opt --top-module tb_ooo --Mdir work/ooo $engine tb/tb_ooo.sv > work/build_ooo.log 2>&1 & a=$!
+verilator $opt --top-module tb_bpu --Mdir work/bpu src/p6_pkg.sv src/p6_bpu.sv tb/tb_bpu.sv > work/build_bpu.log 2>&1 & b=$!
+wait $a; wait $b
+verilator $opt --top-module tb_fetch --Mdir work/fetch src/p6_pkg.sv src/p6_len.sv src/p6_predec.sv src/p6_fetch.sv tb/p6_predec_ref.sv tb/tb_fetch.sv > work/build_fetch.log 2>&1 & pids=$!
+for v in "mob" "mob_mshr1 -GMSHR=1" "mob_nofwd -GFORWARD=0"; do
+    set -- $v; d=$1; shift
+    verilator $opt --top-module tb_mob --Mdir work/$d "$@" $engine src/p6_mob.sv tb/tb_mob.sv > work/build_$d.log 2>&1 & pids="${pids:-} $!"
+done
+gcc -O1 -no-pie -mno-red-zone -w -o work/alu_vectors tb/alu_vectors.c
+verilator $opt --top-module tb_exec --Mdir work/exec src/p6_pkg.sv src/p6_alu.sv src/p6_div.sv src/p6_port0.sv src/p6_port1.sv tb/tb_exec.sv > work/build_exec.log 2>&1 & pids="$pids $!"
+verilator $opt --top-module tb_ooo --Mdir work/ooo_inorder -GINORDER=1 $engine tb/tb_ooo.sv > work/build_ooo_inorder.log 2>&1 & pids="$pids $!"
+# A reservation station of five entries, which is full most of the time
+verilator $opt --top-module tb_ooo --Mdir work/ooo_small -GRS_N=5 $engine tb/tb_ooo.sv > work/build_ooo_small.log 2>&1 & pids="$pids $!"
+for p in $pids; do wait $p; done
+# Integer units against vectors from the processor this runs on
+work/alu_vectors 1000000 > work/alu.txt
+work/exec/Vtb_exec | grep -v '^- '
+work/bpu/Vtb_bpu | grep -v '^- '
+# Fetch unit and length decoder against a sequential model
+verilator $opt --top-module tb_mmu --Mdir work/mmu src/p6_pkg.sv src/p6_tlb.sv src/p6_mmu.sv tb/tb_mmu.sv > work/build_mmu.log 2>&1
+seq 1 "${SEEDS:-9}" | xargs -P 3 -I{} sh -c 'work/mmu/Vtb_mmu +seed={} > work/mmu_{}.log; r=$?; grep "PASS\|FAIL" work/mmu_{}.log; exit $r'
+seq 1 "${SEEDS:-9}" | xargs -P 3 -I{} sh -c 'work/fetch/Vtb_fetch +seed={} > work/fetch_{}.log; r=$?; grep "PASS\|FAIL" work/fetch_{}.log; exit $r'
+work/ooo/Vtb_ooo +mode=1 | grep -v '^- '
+echo "In program order:"; work/ooo_inorder/Vtb_ooo +mode=1 | grep -v '^- '
+work/mob/Vtb_mob +mode=1 | grep -v '^- '
+echo "One line fetched at a time:"; work/mob_mshr1/Vtb_mob +mode=1 | grep -v '^- '
+echo "Without store forwarding:"; work/mob_nofwd/Vtb_mob +mode=1 | grep -v '^- '
+seq 1 "${SEEDS:-9}" | xargs -P 3 -I{} sh -c 'work/ooo/Vtb_ooo +seed={} +n=300000 > work/ooo_{}.log; r=$?; grep "PASS\|FAIL" work/ooo_{}.log; exit $r'
+seq 1 3 | xargs -P 3 -I{} sh -c 'work/ooo_small/Vtb_ooo +seed={} +n=300000 > work/ooo_small_{}.log; r=$?; grep "PASS\|FAIL" work/ooo_small_{}.log; exit $r'
+# Memory: one processor, then a second one that writes the same lines
+seq 1 "${SEEDS:-9}" | xargs -P 4 -I{} sh -c 'for x in "" +agent; do work/mob/Vtb_mob +seed={} +n=200000 $x > work/mob_{}$x.log; r=$?; grep "PASS\|FAIL" work/mob_{}$x.log; [ $r = 0 ] || exit 1; done'
+echo "PASS: block tests"

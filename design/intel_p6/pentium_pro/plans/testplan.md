@@ -1,0 +1,24 @@
+# Test plan: Pentium Pro
+
+| Area | Test | Expected values from |
+|---|---|---|
+| Predictor | Branch patterns of period 2 to 5 without error, loops of 5 and 6, calls from several places | FOG 3.3; independent C++ model |
+| Rename, reorder buffer, station | Random micro-ops with random latencies, faults and mispredictions | Sequential model |
+| Memory order buffer | Random sizes, overlaps, late store addresses, misses and snoops | Sequential memory |
+| Integer units | One million operations of all kinds and sizes | The x86 processor the test runs on (`tb/alu_vectors.c`) |
+| Instructions | Random 16- and 32-bit programs, registers and flags after every instruction; jumps into the middle of instructions | Unicorn |
+| Decoders | Micro-ops per instruction | OPT appendix C |
+| Fetch and lengths | Random bytes, prefixes, predicted jumps, cache waits and missing pages (`tb/tb_fetch.sv`) | Sequential model with a one-step decoder, `tb/p6_predec_ref.sv` |
+| Pipeline | Clock in which the first instruction after a restart is in each stage (`tb/test_front.py`) | Twelve consecutive clocks, OPT fig. 2-3 |
+| Decoders | Every opcode, register field and operand form (`tb/tb_decode.sv`) | The first decoder, `tb/p6_flow_ref.sv` |
+| x87 | Recorded processor vectors and random programs | Intel processor, Unicorn |
+| Paging unit | Random tables, controls and requests on three ports, table changes with their flush, directed races (`tb/tb_mmu.sv`) | A page walk written from V3 chapter 3 |
+| Paging in the core | Random programs behind scattered, large and PAE tables, with missing and read-only pages; programs that map pages and use them at once (`tb/test_paging.sh`) | Unicorn: registers, flags, memory, dirty bits, CR2. Supervisor mode only; error codes are checked by `tb_mmu` |
+| System | Directed programs and the shared protection cases | V3 |
+| New instructions, PAE, MTRR, machine check | Directed programs | V2, V3 |
+| Bus | Protocol monitor, random wait, snoop, retry and defer | V1 chapters 3 to 5 |
+| Timing | One program per row of the latency and penalty tables | OPT table 2-1, 2.2.3 |
+| Speed | Each feature on and off, same program and memory | A feature that does not save clocks where the source says it should is a failure |
+| Software | DOS, Doom, Quake | QEMU frames, Unicorn |
+
+Every block test is also run against deliberate errors in the RTL. An error it misses is a gap to close or to report.

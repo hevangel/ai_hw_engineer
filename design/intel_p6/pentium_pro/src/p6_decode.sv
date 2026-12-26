@@ -1,0 +1,89 @@
+// A decoder: up to N micro-ops per clock (4 for D0, 1 for D1 and D2).
+// D0 is also the microcode sequencer. An instruction of more than one line
+// stays in front of it, and `go_on` makes it read the line `line` instead of
+// the first one.
+module p6_decode
+    import p6_pkg::*, p6_ucode_pkg::*;
+#(parameter int N = 4) (
+    input  insn_t        x,
+    input  sys_t         sys,
+    input  logic         df, df_n,               // direction flag before and after the instruction
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic         go_on,
+    input  line_t        line,
+    input  logic [5:0]   it,                     // pass through the sequence
+    /* verilator lint_on UNUSEDSIGNAL */
+    output uop_t [N-1:0] u,
+    output logic         one,                    // a single micro-op
+    output logic [2:0]   n,                      // micro-ops of this line
+    output logic         more, pass,             // another line follows; it belongs to the next pass
+    output line_t        next,
+    output logic         br, direct,             // a branch; its target is known now
+    output btype_t       bt,
+    output logic [31:0]  tl,                     // ... as a linear address
+    output logic         tl_ok                   // it is the predicted one
+);
+    line_t       first, l, rnext;
+    seq_t        seq;
+    uw_t [N-1:0] t;
+    logic [9:0]  flt;
+    logic [31:0] ip, nip, tgt, off, ret, it0, it1, ent;
+    p6_xlat u_xlat (.x, .sys, .l(first), .flt, .br, .direct, .bt);
+    assign one = first < L_ALU_M1;
+    assign l = N == 1 ? line_t'({2'b0, first[5:0]}) : go_on ? line : first;
+    p6_urom #(.N(N)) u_rom (.l, .w(t), .n, .seq, .next(rnext));
+
+    assign ip = x.la - sys.base[1];
+    assign nip = x.nla - sys.base[1];
+    // The target from the linear address, with one addition in each path:
+    // nla - base + imm as offset, nla + imm as linear address. With 16-bit
+    // offsets the lower half of the sum is right, and the upper half is that of
+    // the base, plus one if the lower half has passed it.
+    logic [31:0] cs, cc, sum, same;
+    assign cs = x.nla ^ ~sys.base[1] ^ x.imm;
+    assign cc = {(x.nla[30:0] & ~sys.base[1][30:0]) | (x.nla[30:0] & x.imm[30:0]) | (~sys.base[1][30:0] & x.imm[30:0]), 1'b1};
+    assign tgt = (cs + cc) & (x.os ? 32'hffffffff : 32'hffff);
+    assign sum = x.nla + x.imm;
+    assign tl = x.os ? sum : {sys.base[1][31:16] + 16'(sum[15:0] < sys.base[1][15:0]), sum[15:0]};
+    // nla + imm == x.tgt without a carry chain: the carries that the sum bits imply are those that occur
+    assign same = x.nla ^ x.imm ^ x.tgt ^ {(x.nla[30:0] & x.imm[30:0]) | ((x.nla[30:0] | x.imm[30:0]) & ~x.tgt[30:0]), 1'b0};
+    assign tl_ok = x.os ? same == 0 : tl == x.tgt;
+    if (N > 1) begin : g_sums
+        logic [2:0] size;
+        logic [6:0] level;
+        assign size = x.os ? 3'd4 : 3'd2;
+        assign level = {1'b0, it} + 7'd1;
+        assign off = x.disp + (x.base.v && x.base.r == 4 ? 32'(size) : 32'd0);
+        assign ret = x.imm + 32'(size);
+        // -(it + 1) * size is the complement of it * size + size - 1
+        logic [31:0] ones;
+        assign ones = x.os ? {24'b0, it, 2'b11} : {25'b0, it, 1'b1};
+        assign it0 = -(x.os ? {24'b0, it, 2'b00} : {25'b0, it, 1'b0});
+        assign it1 = ~ones;
+        assign ent = ~(ones + x.imm);
+        always_comb begin
+            next = rnext;
+            if (seq == S_ENTER) next = x.imm2[4:0] == 0 ? L_ENTER_0 : level < {2'b0, x.imm2[4:0]} ? L_ENTER_L : L_ENTER_F;
+            more = seq != S_END;
+            pass = seq == S_LOOP || (seq == S_ENTER && x.imm2[4:0] != 0);
+        end
+    end else begin : g_no_sums
+        /* verilator lint_off UNUSEDSIGNAL */
+        logic unused;
+        assign unused = ^{rnext, seq};
+        /* verilator lint_on UNUSEDSIGNAL */
+        assign off = 0; assign ret = 0; assign it0 = 0; assign it1 = 0; assign ent = 0;
+        assign next = L_FAULT; assign more = 0; assign pass = 0;
+    end
+
+    uop_t [N-1:0] f;
+    for (genvar i = 0; i < N; i++) begin : g_slot
+        p6_fill #(.SIMPLE(N == 1)) u_fill (.t(t[i]), .x, .sys, .df, .nip, .tgt, .off, .ret, .it0, .it1, .ent, .flt, .u(f[i]));
+        always_comb begin
+            u[i] = f[i];
+            u[i].eip = ip; u[i].next = nip; u[i].rsp = x.rsp; u[i].df = df_n; u[i].bt = bt;
+            u[i].first = i == 0 && !(N > 1 && go_on);
+            u[i].last = 3'(i + 1) == n && (seq == S_END || seq == S_LOOP);
+        end
+    end
+endmodule

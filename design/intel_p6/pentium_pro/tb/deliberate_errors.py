@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Breaks the RTL on purpose and reports which test notices: deliberate_errors.py [JOBS [INDEX ...]]
+
+Every line must end in "caught"; the last entry changes nothing and must say "escaped".
+Each error works on its own copy under work/errors. New logic gets new entries here.
+"""
+import shutil
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+P = Path(__file__).resolve().parent.parent
+VB = "verilator --binary -j 1 -O3 --timing -Wno-fatal -Wno-lint -Wno-style --timescale 1ns/1ps "
+ENGINE = "src/p6_pkg.sv src/p6_rat.sv src/p6_rob.sv src/p6_rs.sv src/p6_ooo.sv tb/tb_ooo.sv"
+# Tests: B tb_mob; F tb_fetch; O tb_ooo, then the core; S tb_ooo with five station entries; C the core; M tb_mmu; P programs with paging.  File, old text, new text, meaning
+ERRORS = [
+    ('F', 'p6_fetch', '(!v2 || go3);', "1'b1;", 'chunk overwritten in IFU1'),
+    ('F', 'p6_fetch', 'v1 && !go2 ? la1 : pc', 'pc', 'predictor answers for the next chunk while waiting'),
+    ('F', 'p6_fetch', 'if (jump1) begin pc <= bp_tgt; v1 <= 0; end', 'if (jump1) begin pc <= bp_tgt; end', 'chunk behind a predicted jump kept'),
+    ('F', 'p6_fetch', 'if (go || stop) ld_n <= 0;', 'if (stop) ld_n <= 0;', 'ID0 survives a restart'),
+    ('F', 'p6_fetch', "fresh <= 1; pfx <= '0; end\n        if (stop)", 'fresh <= 1; end\n        if (stop)', 'prefixes survive a restart'),
+    ('F', 'p6_fetch', 'ldn.la0 = pfx.n != 0 ? pla : ldn.la;', 'ldn.la0 = ldn.la;', 'start behind the prefixes'),
+    ('F', 'p6_fetch', 'fix_la = ldn.la0;', 'fix_la = ldn.la;', 'repeats without the prefixes'),
+    ('F', 'p6_fetch', 'assign fit[2] = fit[1] && en[2] <= va', 'assign fit[2] = fit[1]', 'third instruction not complete'),
+    ('F', 'p6_fetch', 'if (!ld_go) begin drop = 0; off_n = off;', 'if (!ld_go) begin drop = 0;', 'offset moves while ID0 waits'),
+    ('F', 'p6_fetch', 'one = pfx.n == 14', 'one = pfx.n == 13', 'too long refused one prefix early or late'),
+    ('F', 'p6_fetch', ".pf(g == 0 ? ld.pfx : '0)", '.pf(ld.pfx)', 'prefixes on all three'),
+    ('F', 'p6_len', 'x.more = x.p && pre(b[1]);', 'x.more = 0;', 'second prefix not seen'),
+    ('F', 'p6_len', "as = b[0] == 8'h67 ? !d32 : as_i;", 'as = as_i;', 'address size prefix ignored'),
+    ('C', 'p6_front', "inn = rd ? {2'b0, hold} : dgo ? stay :", "inn = rd ? {2'b0, hold} :", 'wrong instructions accepted beside the restart'),
+    ('C', 'p6_front', 'ms_v <= 0; ms_it <= 0; dgo <= 0; df <= go_df;', 'ms_v <= 0; ms_it <= 0; df <= go_df;', 'restart of a cancelled branch'),
+    ('C', 'p6_rob', 'if (w[k].v && w[k].tag == s_at[i]) begin s_ar[i] = 1; x = w[k].d; end', 'if (0) begin end', 'no bypass from ROB wb, operand a'),
+    ('C', 'p6_rob', 'if (w[k].v && w[k].tag == s_ft[i]) begin s_fr[i] = 1; s_f[i] = w[k].f; end', 'if (0) begin end', 'no bypass from ROB wb, flags'),
+    ('O', 'p6_rob', 'if (clear || !rst_n) begin for (int k = 0; k < 3; k++) w[k].v <= 0; w_fin <= 0; end', 'if (!rst_n) begin for (int k = 0; k < 3; k++) w[k].v <= 0; w_fin <= 0; end', 'results of cancelled work written after a clear'),
+    ('C', 'p6_icache', 'bw <= rw;', 'bw <= 0;', 'always the same way replaced'),
+    ('S', 'p6_rs', '(cand[p] & older[e]) == 0', "(cand[p] & older[e] & RS_N'(3)) == 0", 'several leave at once'),
+    ('S', 'p6_rs', 'older[e][slot[i]] <= 0;', 'begin end', 'a new entry stays older'),
+    ('S', 'p6_rs', "older[slot[i]] <= '1;", "older[slot[i]] <= '0;", 'no entry older'),
+    ('S', 'p6_rs', 'want[0] ? place[1] : place[0]', 'place[1]', 'second place without a first'),
+    ('S', 'p6_rs', "place[2'(want[0]) + 2'(want[1])]", 'place[2]', 'third place without the others'),
+    ('S', 'p6_rs', "<= 6'(RS_N);", "<= 6'(RS_N + 1);", 'one more than fits'),
+    ('M', 'p6_mmu', "(!user || us) && (!wr || rw || (!user && !sys.wp))", "(!user || us) && (!wr || rw)", 'CR0.WP ignored'),
+    ('M', 'p6_mmu', "return (!user || us) &&", "return", 'supervisor pages open to user mode'),
+    ('M', 'p6_mmu', "&& (!wr || ds_d[k])) ||", ") ||", 'store through a clean TLB entry'),
+    ('M', 'p6_mmu', "if (done && fails && curold && !stale)", "if (done && fails && !stale)", 'fault reported for a speculative walk'),
+    ('M', 'p6_mmu', "d_old[k] && dfp ==", "dfp ==", 'fault handed to a younger request'),
+    ('M', 'p6_mmu', "if (miss[k] && !(p[k].v && p[k].old && !in[k].old))", "if (miss[k])", 'the oldest request displaced'),
+    ('M', 'p6_mmu', "assign fill_d = leaf[6] || wr;", "assign fill_d = 1'b1;", 'every entry filled as dirty'),
+    ('M', 'p6_mmu', "assign fill_g = sys.pge && leaf[8];", "assign fill_g = leaf[8];", 'global without CR4.PGE'),
+    ('M', 'p6_mmu', "wpte[1], wr) && (!wr || curold) &&", "wpte[1], wr) &&", 'dirty bit set for a speculative store'),
+    ('M', 'p6_mmu', "if (!same) st <= W_PDE;\n                else begin pte[5]", "if (0) st <= W_PDE;\n                else begin pte[5]", 'changed entry not read again'),
+    ('M', 'p6_mmu', "present = rs || ", "present = ", 'reserved bit reports not present'),
+    ('M', 'p6_mmu', "pdv <= 0; if (st", "if (st", 'PDPTE registers kept after CR3 is written'),
+    ('M', 'p6_tlb', "if (flush && !e[s][w].g)", "if (flush)", 'global entries flushed'),
+    ('M', 'p6_tlb', "return a[31:22] == b[31:22] && (!pae || a[21] == b[21]);", "return a[31:22] == b[31:22];", '2 MB pages taken for 4 MB'),
+    ('P', 'p6_mob', "t_old[0] = lb[m2i].tag == head && !senior_any;", "t_old[0] = lb[m2i].tag == head;", 'walk ahead of a retired store, load'),
+    ('B', 'p6_mob', "!fgo && !(cgo && chit) &&", "!fgo &&", 'walker writes in the clock of a commit'),
+    ('P', 'p6_mob', "if (sb[e].v && sb[e].go && !(q1v && q1i == e))", "if (sb[e].v && sb[e].go && !(q1v && q1i == e) && !qv)", 'youngest waiting store dispatched first'),
+    ('P', 'p6_core', ".i_old(empty && front_empty && fetch_empty && sb_empty)", ".i_old(empty)", 'fetch fault ahead of older instructions'),
+    ('P', 'p6_core', "cr2 <= rt_u[0].port == P_NONE ? i_cr2 : d_cr2;", "cr2 <= d_cr2;", 'CR2 of a fetch fault'),
+    ("C", "p6_core", "module p6_core", "module p6_core", "CONTROL, nothing changed"),
+]
+
+
+def one(i):
+    unit, name, old, new, what = ERRORS[i]
+    d = P / "work" / "errors" / str(i)
+    shutil.rmtree(d, ignore_errors=True)
+    (d / "work" / "prog").mkdir(parents=True)
+    for q in ("src", "tb", "scripts"):
+        shutil.copytree(P / q, d / q)
+    f = d / "src" / f"{name}.sv"
+    text = f.read_text()
+    if old not in text:
+        return f"{i} {name} {what}: NOT APPLIED, the text is gone"
+    f.write_text(text.replace(old, new, 1))
+
+    def sh(c):
+        return subprocess.run(c, shell=True, cwd=d, capture_output=True, text=True, timeout=600)
+
+    def block(build, run, seeds):
+        if sh(VB + build).returncode:
+            return "DOES NOT BUILD"
+        for k in range(1, seeds + 1):
+            if "PASS" not in sh(run.format(k)).stdout:
+                return f"caught by {run.split('/')[-1].split()[0]} seed {k}"
+        return None
+
+    def core():
+        if sh("JOBS=2 bash scripts/build_core.sh core").returncode:
+            return "DOES NOT BUILD"
+        for k in range(1, 17):
+            if sh(f"python tb/gen_p6.py {k} 1500 {32 if k % 2 else 16} p.bin && timeout 60 work/core/lockstep {'-r 3' if k % 4 < 2 else ''} p.bin").returncode:
+                return f"caught by program {k}"
+        r = sh("python tb/test_front.py work/core/lockstep work/front")
+        if r.returncode:
+            return "caught by test_front: " + "; ".join(l for l in r.stdout.splitlines() if "FAIL" in l)[:200]
+        return None
+
+    r = None
+    if unit == "F":
+        r = block("--top-module tb_fetch --Mdir work/fetch src/p6_pkg.sv src/p6_len.sv src/p6_predec.sv src/p6_fetch.sv tb/p6_predec_ref.sv tb/tb_fetch.sv",
+                  "timeout 60 work/fetch/Vtb_fetch +seed={}", 4)
+    if unit in "OS":
+        r = block(f"--top-module tb_ooo --Mdir work/ooo {'-GRS_N=5' if unit == 'S' else ''} {ENGINE}", "timeout 100 work/ooo/Vtb_ooo +seed={} +n=300000", 4)
+    if unit == "M":
+        r = block("--top-module tb_mmu --Mdir work/mmu src/p6_pkg.sv src/p6_tlb.sv src/p6_mmu.sv tb/tb_mmu.sv", "timeout 100 work/mmu/Vtb_mmu +seed={}", 3)
+    if unit == "B":
+        r = block("--top-module tb_mob --Mdir work/mob src/p6_pkg.sv src/p6_rat.sv src/p6_rob.sv src/p6_rs.sv src/p6_ooo.sv src/p6_mob.sv tb/tb_mob.sv",
+                  "timeout 100 work/mob/Vtb_mob +seed={} +n=200000", 4)
+    if unit == "P":
+        if sh("JOBS=2 bash scripts/build_core.sh core").returncode:
+            r = "DOES NOT BUILD"
+        elif sh("JOBS=1 bash tb/test_paging.sh work/core/lockstep 8").returncode:
+            r = "caught by test_paging"
+    if unit in "CO" and r is None:
+        r = core()
+    shutil.rmtree(d, ignore_errors=True)
+    return f"{i} {name} {what}: {r or 'escaped'}"
+
+
+jobs = int(sys.argv[1]) if len(sys.argv) > 1 else 2
+with ThreadPoolExecutor(jobs) as e:
+    for r in e.map(one, [int(v) for v in sys.argv[2:]] or range(len(ERRORS))):
+        print(r, flush=True)
