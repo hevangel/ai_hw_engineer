@@ -71,7 +71,8 @@ module sst1_card (
     logic [7:0] swap_interval, frames;
     logic vblank, retrace, swap_cmd, swap_now;
     logic [12:0] line;
-    logic [19:0] front, back, auxiliary, page_words;
+    logic [19:0] page_words;
+    logic [20:0] front, back, auxiliary;
     logic [9:0] stride;
     logic [7:0] dac_result;
     logic [31:0] status, reg_data, fbi_data, lfb_data;
@@ -171,7 +172,7 @@ module sst1_card (
             // ASSUMPTION: idle, video held in reset, VGA selected, 640x480
             // double buffer and depth surface until firmware programs timing.
             init0 <= 0; init1 <= 'h1a8; init2 <= 150<<11; init3 <= 479<<22;
-            init4 <= 0; porch <= (33<<16)|46; dimensions <= (480<<16)|640;
+            init4 <= 0; porch <= (33<<16)|46; dimensions <= (480<<16)|639;
             hs <= (703<<16)|95; vs <= (523<<16)|2;
             lfb <= 0; trex0 <= 0; trex1 <= 0; filter <= 0;
         end else begin

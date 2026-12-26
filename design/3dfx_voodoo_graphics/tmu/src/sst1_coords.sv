@@ -143,20 +143,27 @@ module sst1_coords (
             127: fraction = 255;
         endcase
     endfunction
-    function automatic signed [15:0] log2_fixed(input logic [95:0] n);
+    function automatic signed [15:0] log2_fixed(input logic [51:0] n);
         logic [6:0] exp;
-        logic [6:0] frac;
+        logic [14:0] frac;
+        logic [8:0] lo, hi;
+        logic [16:0] mix;
         begin
             exp = 0;
-            for (int j = 0; j < 96; j++)
+            for (int j = 0; j < 52; j++)
                 if (n[j]) exp = 7'(j);
-            frac = 7'((n << 7) >> exp);
-            log2_fixed = $signed({1'b0, exp, fraction(frac)});
+            frac = 15'(({15'b0,n} << 15) >> exp);
+            lo = {1'b0,fraction(frac[14:8])};
+            hi = &frac[14:8] ? 9'd256 : {1'b0,fraction(frac[14:8]+1'b1)};
+            mix = (17'(hi)-17'(lo))*frac[7:0] + 17'd128;
+            log2_fixed = $signed({1'b0,exp,8'b0}) + 16'(lo) + 16'(mix >> 8);
         end
     endfunction
 
     logic [5:0] count;
-    logic [95:0] sum_x, sum_y, square, footprint;
+    logic [67:0] sum_x, sum_y, square;
+    logic [51:0] footprint;
+    logic signed [33:0] reduced;
     logic signed [47:0] gradient;
     logic signed [15:0] w_log;
     logic running;
@@ -167,10 +174,12 @@ module sst1_coords (
             2: gradient = dsdy;
             default: gradient = dtdy;
         endcase
-        square = gradient * gradient;
-        footprint = sum_x > sum_y ? sum_x : sum_y;
-        w_log = perspective && w > 0 ? log2_fixed({48'b0,w}) - 16'sd8192 : 0;
-        lod = ((log2_fixed(footprint) - 16'sd16384) >>> 1) - w_log;
+        // Square in 28.36, then truncate the larger length squared to 20 fractional bits.
+        reduced = 34'(gradient >>> 14);
+        square = reduced * reduced;
+        footprint = sum_x > sum_y ? sum_x[67:16] : sum_y[67:16];
+        w_log = perspective && w > 0 ? log2_fixed({4'b0,w}) - 16'sd8192 : 0;
+        lod = footprint == 0 ? -16'sd16384 : ((log2_fixed(footprint) - 16'sd5120) >>> 1) - w_log;
     end
     always_ff @(posedge clk) begin
         if (!rst_n) begin

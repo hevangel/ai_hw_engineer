@@ -3,7 +3,7 @@
 The target is the 1996 Voodoo Graphics 4 MiB configuration with one FBI
 (2 MiB) and one TMU (2 MiB). This block sits after register address decode
 and before framebuffer memory. It emits logical front, back and auxiliary writes.
-No particular PCB revision or silicon stepping has been verified.
+See the [Rev A board reference](../../spec/spec.md) for package markings and the assumed software stepping.
 
 ## Reference contracts
 
@@ -81,3 +81,9 @@ Use the 3dfx color combine fields, depth/alpha comparison bit sets
 (less, equal, greater), write masks, source and destination factors,
 fog table, stipple pattern and RGB565 dither. Fast fill bypasses fragment
 tests and uses c1 and zaColor. Register byte offsets are hexadecimal.
+
+The blend stage follows the [DOSBox Pure SST-1 software renderer](https://github.com/libretro/dosbox-pure/blob/e39497e7c2a32c67c26e6598dd14f6d58c384bfd/src/hardware/voodoo.cpp#L1564-L1690).
+Expand the destination by left shift, restore the dither correction if
+enabled and truncate each scaled contribution before adding. Newer MAME
+uses an expanded RGB table and combined scaling. This is an assumption
+pending silicon comparison.

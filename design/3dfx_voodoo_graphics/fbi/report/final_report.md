@@ -11,7 +11,7 @@ The [README](../README.md) links the pinned sources.
 | SBY, Yosys 0.72 (fef57373c), Z3 5.5.0 | Walker safety passed by k-induction. All three covers reached at step 3 |
 | Verilator simulation, seed 0x3df1 | 1,014 draws, 342,070 accepted samples, 11,506 stalled cycles. Every sample matched |
 | Glide 2 SST-1 isolated routines | Six writes from grClipWindow and grBufferClear. The 16 × 12 test surface clipped [2,25) × [3,9) to [2,16) × [3,9), yielding 84 red pixels |
-| Yosys generic synthesis and ABC mapping | 22,675 four-input LUTs and 3,612 flip-flops. Both structural checks reported zero problems |
+| Yosys generic synthesis and ABC mapping | 22,447 four-input LUTs and 3,612 flip-flops. Both structural checks reported zero problems |
 
 Directed checks also passed all 8,192 gray-level and matrix-phase
 combinations, all eight Z and alpha functions at three orderings each,

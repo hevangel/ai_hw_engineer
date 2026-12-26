@@ -104,6 +104,21 @@ int main() {
     b.sample({0}, {0}, 0xff000000);
     d.w = one; d.s = d.t = 0;
 
+    // A 20-fraction-bit squared footprint rounds down to zero at 2^-22.
+    // With W=2^-15, the next larger case reaches LOD 5 exactly.
+    b.wr(0x300, replace_mode | 0x301);
+    b.wr(0x304, 32<<6);
+    d.w = one>>15;
+    d.dsdx = d.dtdy = one>>11;
+    b.sample({0},{42},0xff2a2a2a);
+    d.dsdx = one>>10;
+    b.sample({65536+16384+4096+1024+256},{123},0xff7b7b7b);
+    // W just above 2^-14 puts a 2^-9 derivative just below LOD 5.
+    d.dsdx = one>>9;
+    d.w = (one>>14) + 1528;
+    b.sample({65536+16384+4096+1024},{42},0xff2a2a2a);
+    d.w = d.dsdx = d.dtdy = one;
+
     // Add each preceding rectangular mip area in texels, including padding.
     for (int wider=0; wider<2; ++wider) for (int aspect=0; aspect<4; ++aspect)
     for (int split=0; split<3; ++split) for (int size : {1,2}) {

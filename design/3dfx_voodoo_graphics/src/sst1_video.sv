@@ -5,7 +5,7 @@ module sst1_video (
     input logic [7:0] h_on, h_porch, v_porch,
     input logic [9:0] h_off, width, height, stride,
     input logic [11:0] v_on, v_off,
-    input logic [19:0] base,
+    input logic [20:0] base,
     input logic clut_wr,
     input logic [5:0] clut_index,
     input logic [23:0] clut_data,
@@ -29,8 +29,10 @@ module sst1_video (
     assign vsync = line >= 13'(v_off);
     assign vblank = line < vstart || py >= 13'(height);
     assign de = rst_n && !hold_reset && !blank && !vblank && !vsync &&
-                !hsync && h >= hstart && px < 11'(width);
-    assign scan_word = de ? base + 20'(py) * stride + 20'(px) : base;
+                !hsync && h >= hstart && px <= 11'(width);
+    logic [21:0] scan_index;
+    assign scan_index = de ? base + 22'(py) * stride + 22'(px) : 22'(base);
+    assign scan_word = scan_index[19:0];
     assign retrace = pixel_ce && !hold_reset && h+1'b1 >= htotal &&
                      line + 1'b1 == vstart + 13'(height);
 
@@ -69,7 +71,7 @@ module sst1_video (
         assign lo = table_rgb[idx][8*i +: 8];
         assign hi = table_rgb[idx+1'b1][8*i +: 8];
         assign interpolated = lo * (11'd8 - 11'(code[2:0])) + hi * code[2:0];
-        assign rgb[8*i +: 8] = !de ? 0 :
+        assign rgb[8*i +: 8] = !de || |scan_index[21:20] ? 0 :
             loaded[idx] && loaded[idx+1'b1] ? 8'(interpolated >> 3) : code;
     end
 endmodule

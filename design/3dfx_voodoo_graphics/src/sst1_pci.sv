@@ -32,7 +32,9 @@ module sst1_pci (
     logic valid, cfg, wr, ready, hit;
     logic [31:0] address, rdata;
     logic [3:0] waits;
-    logic memory_cycle, config_cycle;
+    logic memory_cycle, config_cycle, address_phase;
+    // A fast back-to-back address may overlap release of the target signals.
+    assign address_phase = state == IDLE || (state == RELEASE_BUS && irdy_n);
     assign memory_cycle = cbe_n == 6 || cbe_n == 7 || cbe_n == 'hc ||
                           cbe_n == 'he || cbe_n == 'hf;
     assign config_cycle = idsel && (cbe_n == 'ha || cbe_n == 'hb) &&
@@ -55,7 +57,7 @@ module sst1_pci (
             parity_oe <= ad_oe;
             parity_out <= ^{ad_out,cbe_n};
             case (state)
-                IDLE: if (!frame_n) begin
+                IDLE, RELEASE_BUS: if (address_phase && !frame_n) begin
                     address <= {ad_in[31:2],2'b0};
                     cfg <= config_cycle;
                     wr <= cbe_n[0];
@@ -63,7 +65,7 @@ module sst1_pci (
                     if (config_cycle || (memory_cycle && hit))
                         state <= cbe_n[0] ? DATA : TURN;
                     else state <= IGNORE;
-                end
+                end else if (frame_n && irdy_n) state <= IDLE;
                 TURN: state <= DATA;
                 DATA: if (!irdy_n) begin
                     if (ready) state <= RELEASE_BUS;
@@ -71,14 +73,14 @@ module sst1_pci (
                     else if (waits < 7) waits <= waits + 1'b1;
                 end
                 RETRY: if (frame_n) state <= RELEASE_BUS;
-                RELEASE_BUS, IGNORE: if (frame_n && irdy_n) state <= IDLE;
+                IGNORE: if (frame_n && irdy_n) state <= IDLE;
                 default: state <= IDLE;
             endcase
         end
     end
     sst1_card card (
-        .clk, .rst_n, .host_valid(valid), .host_cfg(state != IDLE && cfg),
-        .host_write(wr), .host_addr(state == IDLE ? ad_in : address),
+        .clk, .rst_n, .host_valid(valid), .host_cfg(!address_phase && cfg),
+        .host_write(wr), .host_addr(address_phase ? ad_in : address),
         .host_wdata(ad_in), .host_be(~cbe_n), .host_hit(hit), .host_ready(ready),
         .host_rdata(rdata), .fault, .busy, .fb_valid, .fb_addr, .fb_we,
         .fb_wdata, .fb_ready, .fb_rdata, .tex_valid, .tex_write, .tex_addr,

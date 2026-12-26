@@ -40,8 +40,53 @@ transaction until ready. MMIO writes may be posted. Reads fence older
 transactions except status and retrace. The framebuffer and texture
 interfaces transfer on valid and ready, with read data on the same edge.
 The framebuffer port uses byte addresses and four byte enables. Scanout
-reads a separate 16-bit view of the same framebuffer. Addresses wrap
+reads a separate 16-bit view of the same framebuffer. Texture addresses wrap
 at 2 MiB. These are logical EDO storage transactions. External timing,
 pin drive, analog DAC, relay settling and signal integrity require board
 models. A pixel enable represents the programmed clock. VGA pass-through
 is a digital routing decision, with physical polarity a board property.
+
+## Initialization details
+
+The [vendor video routine](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/sst1/init/initvg/video.c#L380-L389)
+writes height and width minus one (only X is decremented). The
+[board mapper](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/sst1/init/initvg/sst1init.c#L257-L267)
+uses a power-on strap to determine pass-through polarity. Model the
+zero strap with init0 bit 0 low selecting VGA. The
+[configuration probe](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/sst1/init/initvg/info.c#L168-L195)
+selects trexInit1 bit 18 and reconstructs the configuration color
+from a dithered 4 × 4 block. The low three bits give revision 1.
+The [memory probe](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/sst1/init/initvg/info.c#L370-L420)
+requires a 2 MiB card to reject writes beyond the end of the auxiliary
+surface in 800 × 600 mode. Texture addresses wrap. Framebuffer accesses
+beyond populated RAM read as ones and discard writes.
+
+## Physical reference and analog boundary
+
+Use the [Diamond Monster 3D photograph on Wikimedia Commons](https://commons.wikimedia.org/wiki/File:KL_Diamond_Monster3D_Voodoo_1.jpg)
+as the board reference. The [original JPEG](https://upload.wikimedia.org/wikipedia/commons/3/33/KL_Diamond_Monster3D_Voodoo_1.jpg)
+has SHA-256 `3997f16631c63aeaf2cd9a18b376dcccbc5a5ee8132cb04cf8903fe08a1db06b`.
+It shows the following markings.
+
+| Location | Observed marking |
+| --- | --- |
+| PCB near P1 | Diamond Multimedia © 1997 Rev A |
+| U4 | 500-0003-03 BC2822.1 FBI 9721 |
+| U12 | 500-0004-02 BC2801.1 TMU 9720 |
+| U10 and Y1 | ICS5342-3 GENDAC and 14.31818 |
+| U6–U9 and U13–U16 | EtronTech EM614163A-50 |
+
+This is a 1997 board using the first-generation 1996 architecture.
+Package suffixes are distinct from the software revision IDs in sst.h.
+The software profile assumes FBI 2 and TMU 1. A photograph cannot confirm
+the PCI revision readback or strap settings of this specimen. Use the
+4 MiB profile with four 256K × 16 devices per bank. A 6 MiB variant is
+outside this board target.
+
+The digital boundary provides RGB888, display enable, sync, a pass-through
+selection and DAC register behavior. The real monitor path includes an
+external DAC, analog switch and VGA cabling. With pass-through selected,
+route the other graphics adapter to the monitor externally. With it
+deselected, route the DAC output. The model does not determine switch
+technology from a photograph or simulate contact delays, RGB levels,
+termination, clock jitter, bandwidth or monitor lock.

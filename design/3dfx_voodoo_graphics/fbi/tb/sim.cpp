@@ -180,6 +180,12 @@ struct Bench {
         write(0x10c, 0x5110);
         dut.dst_rgb = 0x001f;
         sample(0x80, 3, 0x800f, 1024);
+        // Separate truncations discard (4*2)/256 and leave (8*255)/256 = 7.
+        dut.dst_rgb = 1;
+        write(0x148, 0x01000004);
+        sample(0x80, 3, 0, 1024);
+        write(0x148, 0x80ff0000);
+        dut.dst_rgb = 0x001f;
         write(0x10c, 0);
         write(0x110, 0x603);
         write(0x134, 0xff0000);

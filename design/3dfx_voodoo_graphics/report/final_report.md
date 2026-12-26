@@ -8,7 +8,7 @@ framebuffer read port for display.
 | --- | --- |
 | Verilator 5.054, strict lint and PCI simulation | Passed. 195 framebuffer writes, 59 retries and 1,598 clocks |
 | SBY with Z3 | FIFO control passed induction and both covers |
-| Yosys 0.72 fef57373c with ABC | 53,928 four-input LUTs and 16,668 flip-flops. Structural checks passed |
+| Yosys 0.72 fef57373c with ABC | 51,157 four-input LUTs and 16,615 flip-flops. Structural checks passed |
 
 The [PCI test](../tb/sim.cpp) checks configuration and protected init,
 DAC identification, posted writes, packed and pipelined LFB operations,
@@ -17,12 +17,38 @@ a 32-word texture upload, a near triangle and 28 depth rejections. The
 See the [FBI](../fbi/report/final_report.md) and [TMU](../tmu/report/final_report.md)
 results for unit-level comparisons. The FIFO proof covers control only.
 
+The stress run filled all 64 slots, retried the 65th write, drained in
+order and reset a blocked texture upload. Back-to-back PCI writes,
+a masked pipeline lane and an out-of-range auxiliary probe passed.
+
+## Software comparisons
+
+* Original GLQuake fill, picture and fade routines with the Glide triangle
+  setup function produced 87 writes. All 208 covered samples and three
+  12 × 8 surfaces passed the geometry, texture and blend checks.
+* A fresh DOSBox Pure capture reproduced the first 534,920 MMIO writes.
+  PCI replay included all 60 startup swaps and took 48,193,185 model clocks
+  through swap 68. The next nine frames contained 22,345 triangle commands.
+  All 2,764,800 RGB565 comparisons matched, including 4,600 nonzero pixels.
+  Counts of nonzero pixels were 312, 338, 375, 418, 466, 533, 611, 712 and 835.
+  These are sparse startup frames. They do not demonstrate gameplay.
+* The SHA-256 of the first 534,920 little-endian 12-byte records was
+  `3e7859241787e9ab3877e8814da805786db14b4a8a50b06be5a1919e6b44f5c4`.
+  Concatenating reference buffers 60 through 68 in order gave
+  `b8b74eaced85c1d71a9f35bd217b1396a773016a04bfe15f24d44d6b05c43081`.
+* The emulator handled reads and timing during capture. The bench enumerates
+  PCI separately, enables init and posting, replays every captured write
+  and fences at comparisons. Read responses from RTL did not drive the game.
+  DOSBox Pure uses a MAME-derived renderer. Differences during development
+  exposed blend truncation and mip rounding assumptions. The final capture
+  is regression evidence against that software implementation.
+
 ## Outstanding acceptance work
 
-* Establish an exact board revision and verify configuration, reset values,
+* Verify configuration, strap settings, reset values,
   aliases, unsupported modes, quantization and counters against hardware.
-* Validate complete software initialization and representative game frames.
-  Synthetic PCI tests and isolated Glide calls cover only selected paths.
+* Validate live software initialization and gameplay with RTL readback.
+  Direct3D and full MiniGL drivers remain untested.
 * PCI currently supports single data phases, retry and disconnect. Input
   parity handling, electrical compliance and full bus timing need verification.
 * RAM transactions abstract EDO arbitration, refresh, chips and pins.

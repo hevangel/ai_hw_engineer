@@ -219,10 +219,11 @@ module sst1_fbi (
     logic [31:0] lfb_argb;
     logic [15:0] lfb_z;
     logic [1:0] lfb_color_mask, lfb_aux_mask;
-    logic lfb_pipe, lfb_clip;
+    logic lfb_pipe, lfb_clip, masked_lane;
     logic [20:0] fragment_mode;
     assign lfb_pipe = lfb_valid && lfb_mode[8];
-    assign draw_test = lfb_valid ? lfb_pipe : triangle;
+    assign masked_lane = lfb_valid && !(|lfb_color_mask || |lfb_aux_mask);
+    assign draw_test = lfb_valid ? lfb_pipe && !masked_lane : triangle;
     assign lfb_x = lfb_pair ? {lfb_offset[8:0],lfb_second} : lfb_offset[9:0];
     assign lfb_y = lfb_pair ? lfb_offset[18:9] : lfb_offset[19:10];
     assign pixel_x = lfb_valid ? lfb_x : cursor_x;
@@ -240,7 +241,7 @@ module sst1_fbi (
         if (lfb_valid) begin
             fragment_mode[3] = 0;
             fragment_mode[16] = 0;
-            if (!lfb_pipe) fragment_mode[10:9] = {|lfb_aux_mask,|lfb_color_mask};
+            if (!lfb_pipe || masked_lane) fragment_mode[10:9] = {|lfb_aux_mask,|lfb_color_mask};
         end
     end
     assign color_mask = lfb_valid && !lfb_pipe ? lfb_color_mask : 2'b11;

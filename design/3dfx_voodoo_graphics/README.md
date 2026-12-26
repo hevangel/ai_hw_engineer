@@ -29,3 +29,36 @@ to add vendor clip and clear calls. The basic run is offline.
 
 See the [test plan](plans/testplan.md) and [results](report/final_report.md)
 for coverage and limitations.
+
+## Software workloads
+
+The tests below read local files. They do not install software, fetch assets
+or modify the source checkouts. Use absolute paths. All generated C, binary
+traces and comparison frames stay under ignored `work/`.
+
+For GLQuake, set `GLIDE_SST1` to the [Glide SST-1 directory](https://github.com/sezero/glide/tree/a07014523a3a927996ef3393e921175fdeb16592/glide2x/sst1)
+and `QUAKE_DRAW` to id Software's [gl_draw.c](https://github.com/id-Software/Quake/blob/bf4ac424ce754894ac8f1dae6a3981954bc9852d/WinQuake/gl_draw.c).
+Run `./scripts/run_sim.sh`. The [generator](tb/quake.py) checks both digests,
+then compiles Draw_Fill, Draw_Pic and Draw_FadeScreen with Glide's
+_trisetup. It adapts two pointer casts for LP64. The [small GL adapter](tb/quake_adapter.c.in)
+handles just the required calls, splits each quad and uses a synthetic
+palette and texture. No game data, MiniGL binary or complete engine is used.
+
+For an independent DOSBox Pure comparison use Linux x86-64, Git, tar,
+Python 3, make and C++. Supply the [Tomb Raider 3dfx demo](https://tombraiders.net/stella/downloads.html)
+archive `tr1_3dfx_demo.zip` and a [DOSBox Pure checkout](https://github.com/libretro/dosbox-pure/tree/e39497e7c2a32c67c26e6598dd14f6d58c384bfd).
+Use a trusted checkout and demo. This runs the demo under emulation.
+
+```sh
+export DOSBOX_PURE=/absolute/path/to/dosbox-pure
+export TOMB_DEMO=/absolute/path/to/tr1_3dfx_demo.zip
+./scripts/capture_demo.sh
+# Substitute the capture path printed by that script.
+TOMB_TRACE=/absolute/path/to/work/capture.XXXXXX/game LAST_SWAP=68 ./scripts/run_sim.sh
+```
+
+[Capture](tb/capture.py) checks the demo and emulator source, adds two
+observers to an isolated source tree, and [runs the demo headlessly](tb/dosbox_host.cpp).
+The first 60 swaps are initialization. The default LAST_SWAP is 60, the
+first comparison. Use 68 for all nine comparisons. The test rejects
+truncation, empty frames, unexpected startup counts or any RGB565 difference.

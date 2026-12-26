@@ -22,3 +22,10 @@ the cycle ready accepts valid. Write addresses are modulo 2 MiB.
 Uploads write a four-byte word and use the same mip bases as reads. Host operations and sampling
 are serialized. Palette and NCC contents must be initialized before use.
 All logic uses rising clock edges and active-low synchronous reset.
+
+For LOD the [reference renderer](https://github.com/libretro/dosbox-pure/blob/e39497e7c2a32c67c26e6598dd14f6d58c384bfd/src/hardware/voodoo.cpp#L6015-L6030)
+retains 18 fractional bits in the four derivatives, then 20 in the
+squared footprint. A zero footprint selects the minimum level.
+The fractional log uses linear interpolation between 128 intervals.
+Rounding a normalized W to the lower endpoint before taking the log
+can incorrectly promote a sample just below an integer LOD boundary.

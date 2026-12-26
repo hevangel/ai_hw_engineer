@@ -89,8 +89,8 @@ module sst1_pixel (
     logic [23:0] dst;
     assign dither = mode[11] ? D2[{y[0],x[0],2'b00} +: 4] :
                                D4[{y,x,2'b00} +: 4];
-    assign dst = {dst_rgb[15:11],dst_rgb[15:13],dst_rgb[10:5],dst_rgb[10:9],
-                  dst_rgb[4:0],dst_rgb[4:2]};
+    assign dst = {dst_rgb[15:11],3'b0,dst_rgb[10:5],2'b0,
+                  dst_rgb[4:0],3'b0};
 
     function automatic [8:0] scale(input logic [3:0] code,
                                    input logic [7:0] opposite, prefog,
@@ -122,7 +122,7 @@ module sst1_pixel (
     for (genvar i = 0; i < 3; i++) begin : lane
         logic [7:0] raw, fc, src, dest, color;
         logic signed [19:0] base_color, fog_diff;
-        logic [16:0] blend;
+        logic [15:0] src_part, dst_part;
         logic [9:0] quant;
         assign raw = combined[i*8 +: 8];
         assign fc = fog_color[i*8 +: 8];
@@ -135,10 +135,10 @@ module sst1_pixel (
             dest = dst[i*8 +: 8];
             if (mode[19] && mode[8])
                 dest = sat(20'(dest) + ((20'd15 - 20'(dither)) >> (i == 1 ? 2 : 1)));
-            blend = src * scale(alpha[11:8],dest,raw,1) +
-                    dest * scale(alpha[15:12],src,raw,0);
+            src_part = src * scale(alpha[11:8],dest,raw,1);
+            dst_part = dest * scale(alpha[15:12],src,raw,0);
             color = !triangle ? c1[i*8 +: 8] :
-                    !alpha[4] ? src : sat(20'(blend >> 8));
+                    !alpha[4] ? src : sat(20'(src_part >> 8) + 20'(dst_part >> 8));
             if (i == 1)
                 quant = (10'(color) << 2) - 10'(color[7:4]) + 10'(color[7:6]) + 10'(dither);
             else
