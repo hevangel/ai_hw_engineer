@@ -16,12 +16,14 @@ module cdc_memdec (
     input  wire logic [7:0]      smram,
     output logic                 to_dram,
     output logic [2:0]           row,       // meaningful with to_dram
-    output logic                 cacheable  // KEN# for this cycle
+    output logic                 cacheable, // KEN# for this cycle
+    output logic                 ram        // a DRAM row holds the address
 );
 /* verilator lint_on UNUSEDSIGNAL */
     logic       populated;
     logic [7:0] mb;
     assign mb = addr[27:20];
+    assign ram = populated && addr[31:28] == 4'h0;
 
     // The first row whose upper boundary lies above the address.
     always_comb begin

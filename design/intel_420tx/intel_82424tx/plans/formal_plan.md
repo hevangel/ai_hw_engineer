@@ -37,3 +37,8 @@ PCI target, for any pins and any DRAM and snoop timing:
 
 On the processor bus, EADS# comes only with the address driven, a clock after
 AHOLD. The DRAM arbiter has no proof of its own.
+
+Second level cache, for one arbitrary dword, any size and policy, from an
+invalid cache: every processor or PCI read of it returns the value last
+written. Invariants tie the tag, valid, dirty and data bits to DRAM through
+fills, write-backs and flushes. Not proved: that a flush ends.

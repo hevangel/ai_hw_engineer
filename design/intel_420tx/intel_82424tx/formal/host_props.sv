@@ -23,6 +23,12 @@ module host_props (input logic clk);
     logic [2:0]  pci_row;
     logic [31:4] a_o;
 
+    (* anyseq *) logic        flush_done;
+    (* anyseq *) logic [31:0] v_addr;
+    logic        dram_alloc, flush_req, v_ok;
+    logic [7:0]  scc;
+    logic [2:0]  v_row;
+
     cdc_bridge dut (.*);
 
     always @(posedge clk) rst_n <= 1'b1;

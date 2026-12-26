@@ -76,7 +76,8 @@ the device, type 0 selects it with AD[16+n] (L, figures 6 and 7).
 | I/O | Own registers, a configuration cycle, or PCI I/O | L |
 | Interrupt acknowledge | First (address 4) ended locally, second (address 0) run on PCI | P 10.2.10; A8 |
 | Shutdown | PCI special cycle 0000h, INIT, 71h bit 0 | L; A10 |
-| Halt, flush, stop grant | Ended locally | A7 |
+| Flush (BE# 1101, from INVD and WBINVD) | The second level cache is flushed, then BRDY# | P table 10-9; L |
+| Halt, write back, stop grant | Ended locally | A7 |
 | PCI master or target abort | Read data all ones; status bit set (not for a special cycle's master abort) | L |
 
 `cdc_bridge` talks to the DRAM controller and the PCI master through ports that
@@ -132,6 +133,38 @@ Other masters reach main memory. Signals and sequence are those of the sibling
 
 The processor's L1 is write through, so reads need no snoop.
 
+## Second level cache
+
+`cdc_l2` is direct mapped with 16-byte lines, external data SRAM, a tag SRAM of
+nine tag bits and a valid bit, and a dirty bit SRAM (TA[8:0], VALID, DIRTYD and
+DIRTYQ of the chip's pin list, S).
+
+| 52h SCS | Size | Index | Tag | Cacheable |
+|---|---|---|---|---|
+| 00 | 64 KB | A[15:4] | A[24:16] | below 32 MB |
+| 01 | 128 KB | A[16:4] | A[25:17] | below 64 MB |
+| 10 | 256 KB | A[17:4] | A[26:18] | below 128 MB |
+| 11 | 512 KB | A[18:4] | A[27:19] | below 256 MB |
+
+| Behaviour | Source |
+|---|---|
+| 52h: size 7:6, present 5, 2-1-1-1 2, write-back 1, enable 0 | F, B |
+| A line is allocated only on a processor line fill (KEN#); never for a PCI master | L (disabling KEN# stops fills); A17 |
+| No allocation on a write miss | L |
+| Write-through: a hit updates the cache and DRAM | L |
+| Write-back: a processor hit updates the cache and sets dirty; a dirty line is written back before its entry is reused | L |
+| A PCI master reads a hit from the cache; its write to a hit updates the cache and DRAM, dirty unchanged | A18 |
+| Flush special cycle: every line is read, dirty ones written back in write-back mode, all invalidated | L |
+| SMRAM at A0000-BFFFFh is never cached | A19 |
+
+The controller sits on the DRAM port that the processor and the PCI target
+share, so it handles one access at a time and both see one memory. A flush takes
+one port request at a time between lines.
+
+Software must flush before it changes size or write policy or disables the
+cache, as L requires. After reset the SRAMs hold anything: flush first, with the
+cache disabled and write-through selected, which only invalidates.
+
 ## Assumptions
 
 | ID | Assumption | Basis |
@@ -142,7 +175,7 @@ The processor's L1 is write through, so reads need no snoop.
 | A4 | The 82424TX has no memory gap or frame buffer registers | No source shows them; B has 7C-7Fh |
 | A5 | The DRAM row boundaries compare A[27:20] with A[31:28] zero | L, five rows; S says up to 160 MB |
 | A6 | A new abort event wins over a clear in the same clock | Choice |
-| A7 | Halt, flush and stop grant cycles need no PCI cycle | L names only shutdown |
+| A7 | Halt, flush, write back and stop grant cycles need no PCI cycle | L names only shutdown |
 | A8 | One PCI interrupt acknowledge serves the processor's locked pair | PCI has one; P ignores the first cycle's data |
 | A9 | CF8h, CF9h and CFAh answer only byte accesses; wider ones go to PCI | L calls them 8-bit; a dword write to CF8h is the mechanism #1 probe |
 | A10 | 71h bit 0 and the shutdown behaviour are as on the 82434LX | No data sheet |
@@ -151,6 +184,10 @@ The processor's L1 is write through, so reads need no snoop.
 | A13 | The DRAM clock counts, refresh type and priority are this design's, not Intel's | No data sheet; checked against 70 ns part limits as recalled |
 | A14 | The target's one-dword transfers, unposted writes, order of write and snoop, snoop windows, decode as outside SMM and turn taking are this design's | Simplest behaviour that keeps the bus rules |
 | A15 | The 82378IB's MEMCS# is asserted for its own DMA cycles too | The data book decodes it from the PCI address and does not except them; DMA has no other way to memory |
+| A16 | Nine tag bits for every size, one 32-bit data bank addressed by the CDC (the chip splits the address over a latch and bank selects) | S gives TA[8:0]; the latch and interleave wiring are not documented |
+| A17 | A fill reads the whole line into the SRAM, then serves the processor from it | Own design; no early restart |
+| A18 | PCI accesses go through the cache instead of snooping it and writing back | Coherent without a snoop sequence, which is not documented for this chip |
+| A19 | SMRAM is not cached; a flush walks whether or not the cache is enabled; bit 2 clear adds one clock to a lookup; the clock counts are not Intel's 2-1-1-1 | Own design |
 
 ## Interface notes
 
@@ -160,7 +197,7 @@ straps. In `intel_82424tx_core`, `io_req` is a one-clock byte access.
 
 ## Not modelled
 
-Cache control (so no HITM# or write-back snoops), DRAM parity, a PCI slave
+Cache and DRAM parity, the L1 write-back mode (HITM#), burst SRAM timing, a PCI slave
 DEVSEL# faster than slow, fast back-to-back, retry and target abort as a slave,
 PCI bursts, LOCK#, the latency timer, write posting, refresh, parity checking
 (PERR#, SERR#), BOFF#, 8 and 16-bit bus sizing, deturbo,
