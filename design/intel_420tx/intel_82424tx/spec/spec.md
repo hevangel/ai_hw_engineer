@@ -88,7 +88,7 @@ hold a request, unchanged, until a one-clock done.
 | Behaviour | Tag |
 |---|---|
 | REQ# until the address phase; start when GNT# and the bus is idle | L; A11 |
-| One data phase for every command; FRAME# off as IRDY# goes on | A11 |
+| One data phase, except the bursts of posted writes; FRAME# off as the last IRDY# goes on | A11; A20 |
 | Master abort when no DEVSEL# by the fourth clock after the address | A11 |
 | Target abort: STOP# with DEVSEL# gone | A11 |
 | Retry (STOP# without TRDY#): run again, REQ# off in between | A11 |
@@ -124,14 +124,32 @@ Other masters reach main memory. Signals and sequence are those of the sibling
 |---|---|
 | Claims memory commands 6, 7, Ch, Eh, Fh when MEMCS# is low one or two clocks after the address phase; DEVSEL# slow | L |
 | Only with PCICMD bit 1 set, never the CDC's own cycles, only addresses the decoder sends to DRAM outside SMM (SMRAM only while open) | L (MAE); A14 |
-| One dword per transaction; a master that keeps FRAME# is disconnected with STOP# | A11; A14 |
-| A write goes to DRAM, then the line is invalidated in the processor, then TRDY# | A14 |
+| Reads burst to the end of the 16-byte line, and so do writes with 54h bit 0; a master that keeps FRAME# is disconnected with STOP# | L; A22 |
+| Without posting a write goes to DRAM, the line is invalidated, then TRDY#; with it, TRDY# at once and both afterwards | L; A14, A22 |
 | Invalidation: AHOLD; one clock later the address on A[31:4] with EADS# | P |
 | AHOLD only between processor cycles or while one waits for PCI | A14 |
 | Read data parity on PAR one clock later | L |
 | The processor side and the target take turns at DRAM | A14 |
 
 The processor's L1 is write through, so reads need no snoop.
+
+## Posting and bursts
+
+The three enables are L's; the depths and orders are this design's.
+
+| Enable | Behaviour | Source |
+|---|---|---|
+| 53h bit 1, CPU to PCI posting | A processor memory write ends at once, into a four-dword buffer; other PCI and I/O cycles run after it drains | L; A20 |
+| 54h bit 1, CPU to PCI bursts | Posted writes to consecutive dwords share one transaction | L; A20 |
+| 0Dh, latency timer | A burst ends after MLT x 16 clocks once GNT# is gone | L |
+| 53h bit 0, CPU to memory posting | A DRAM write ends at once, into a four-dword buffer | L; A21 |
+| 53h bit 3, read around write | A read goes ahead of queued writes to other lines | L; A21 |
+| 54h bit 0, PCI to memory posting | A master's burst fills one line buffer; DRAM is written and the line invalidated afterwards | L; A22 |
+
+Ordering kept: a master reaches memory only after the processor's posted
+writes; while its data is not in DRAM no new processor access to memory
+starts; a processor PCI or I/O cycle does not end while a master's line is not
+yet invalidated.
 
 ## Second level cache
 
@@ -188,6 +206,9 @@ cache disabled and write-through selected, which only invalidates.
 | A17 | A fill reads the whole line into the SRAM, then serves the processor from it | Own design; no early restart |
 | A18 | PCI accesses go through the cache instead of snooping it and writing back | Coherent without a snoop sequence, which is not documented for this chip |
 | A19 | SMRAM is not cached; a flush walks whether or not the cache is enabled; bit 2 clear adds one clock to a lookup; the clock counts are not Intel's 2-1-1-1 | Own design |
+| A20 | The CPU to PCI buffer is four dwords; only memory writes are posted; a burst needs rising consecutive addresses, and ends at STOP#; an abort of a posted write only sets the status bit | L names the buffer and the enables, not these details |
+| A21 | The memory buffer is four dwords; read around write compares 16-byte lines; a master is let in only when it is empty | Own design |
+| A22 | One line of PCI write data is buffered and invalidated once; bursts stop at the line, and at once unless AD[1:0] is 00; 54h bit 0 is taken as it was at the address phase; bit 1 does not concern the target | L for the line boundary (STOP#); the rest own design |
 
 ## Interface notes
 
@@ -199,6 +220,6 @@ straps. In `intel_82424tx_core`, `io_req` is a one-clock byte access.
 
 Cache and DRAM parity, the L1 write-back mode (HITM#), burst SRAM timing, a PCI slave
 DEVSEL# faster than slow, fast back-to-back, retry and target abort as a slave,
-PCI bursts, LOCK#, the latency timer, write posting, refresh, parity checking
+LOCK#, merging of byte writes, PCI read prefetch beyond one dword, parity checking
 (PERR#, SERR#), BOFF#, 8 and 16-bit bus sizing, deturbo,
 SMI and stop grant handshakes, the features the summary adds for the 82424ZX.

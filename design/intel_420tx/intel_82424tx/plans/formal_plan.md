@@ -18,7 +18,8 @@ Bus interface, for any pins (the CPU is not constrained):
 PCI master, for any bus behaviour:
 
 - a transaction starts only when granted on an idle bus;
-- one data phase; AD released for read data; IRDY# driven high before release;
+- bursts only on writes; FRAME# goes off only with IRDY# on; AD released for
+  read data; IRDY# driven high before release;
 - parity matches what was driven; one done per request.
 
 DRAM controller, with a shortened refresh interval:
@@ -32,11 +33,16 @@ PCI target, for any pins and any DRAM and snoop timing:
 
 - DEVSEL# only for an address the decoder sends to DRAM; TRDY# only with it;
 - AD driven only for read data, held with TRDY# until taken;
-- a write with a byte enabled is invalidated in the processor before TRDY#;
+- buffered bytes leave only when the line is invalidated; no read is answered
+  while any are held; the buffer is not filled while it empties;
 - a DRAM request is held unchanged until done.
 
 On the processor bus, EADS# comes only with the address driven, a clock after
 AHOLD. The DRAM arbiter has no proof of its own.
+
+CPU to memory buffer, for one arbitrary dword and any traffic: DRAM plus the
+queued writes always equals what the processor wrote, and a read returns it.
+The CPU to PCI buffer has no proof of its own.
 
 Second level cache, for one arbitrary dword, any size and policy, from an
 invalid cache: every processor or PCI read of it returns the value last
