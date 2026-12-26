@@ -33,7 +33,7 @@ module sio_pci_target (
     input  wire logic [31:0] cfg_rdata,
 
     output logic [31:0]      mem_addr,     // latched PCI address
-    output logic             mem_cycle,    // a memory transaction is in progress
+    output logic             mem_first,    // the clock after a memory address phase
     output logic             is_write,
     input  wire logic        bios_hit,
     input  wire logic        bios_positive,
@@ -93,7 +93,10 @@ module sio_pci_target (
     assign io_addr   = state == T_DECODE ? addr[15:0] : {addr[15:2], lane};
     assign mem_addr  = addr;
     assign is_write  = cmd[0];
-    assign mem_cycle = state != T_IDLE && is_mem_cmd;   // to the last data
+    // Every address phase on the bus is latched, the SIO's own master cycles
+    // included: MEMCS# must tell the host bridge about its DMA too.
+    logic fresh;
+    assign mem_first = fresh && is_mem_cmd;
 
     logic io_internal;                      // answered without an ISA cycle
     assign io_internal = at_claim || cs_bios_timer || cs_sg;
@@ -178,17 +181,18 @@ module sio_pci_target (
         if (!rst_n) begin
             state <= T_IDLE; frame_q <= 1'b1; addr <= 32'h0; data <= 32'h0;
             cmd <= 4'h0; be <= 4'h0; lane <= 2'd0; wait_cnt <= 2'd0;
-            cfg_sel <= 1'b0;
+            cfg_sel <= 1'b0; fresh <= 1'b0;
         end else begin
             frame_q <= frame_n_i;
+            fresh <= state == T_IDLE && frame_q && !frame_n_i;
             unique case (state)
-                T_IDLE: if (frame_q && !frame_n_i && !own_cycle) begin
+                T_IDLE: if (frame_q && !frame_n_i) begin
                     addr     <= ad_i;
                     cmd      <= cbe_n_i;
                     cfg_sel  <= idsel;
                     lane     <= ad_i[1:0];
                     wait_cnt <= 2'd0;
-                    state    <= T_DECODE;
+                    state    <= own_cycle ? T_BUSY : T_DECODE;
                 end
                 T_DECODE: begin
                     if (claim_now) state <= T_DATA;

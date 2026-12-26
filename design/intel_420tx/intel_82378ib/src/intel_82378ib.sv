@@ -67,7 +67,7 @@ module intel_82378ib #(
     output logic [7:0]       dack_n
 );
     logic        cfg_we, set_stabort, set_mabort, set_rtabort, is_write;
-    logic        mem_cycle, isa_to_pci;
+    logic        mem_first, isa_to_pci;
     logic        isa_req, isa_we, isa_mem, isa_bios, isa_word, isa_ack;
     logic [23:0] isa_addr;
     logic [15:0] isa_wdata, isa_rdata;
@@ -106,7 +106,7 @@ module intel_82378ib #(
         .frame(!frame_n_i || m_active && !frame_n_o),
         .irdy(!irdy_n_i || m_active && !irdy_n_o), .arb_gnt(gnt)
     );
-    assign memcs_n = !(mem_cycle && memcs);
+    assign memcs_n = !(mem_first && memcs);   // one clock (5.5, figure 5-49)
     assign {gnt1_n, cpugnt_n, gnt0_n, siognt_n} = ~gnt;
     assign {cs_cfg_ram, cs_cfg_page, cs_port92, cs_lpt, cs_com_b, cs_com_a,
             cs_fdc, cs_ide, cs_kbc, cs_rtc} = (!aen && !(ior_n && iow_n)) ? ub : 10'h0;
@@ -119,7 +119,7 @@ module intel_82378ib #(
         .ad_oe(t_ad_oe), .pcicon, .own_cycle(m_active), .dma_active(dma_hlda),
         .busy(pci_busy), .at_snoop, .isa_word,
         .set_stabort, .cfg_we, .cfg_addr, .cfg_be, .cfg_wdata, .cfg_rdata,
-        .mem_addr, .mem_cycle, .is_write, .bios_hit, .bios_positive,
+        .mem_addr, .mem_first, .is_write, .bios_hit, .bios_positive,
         .io_addr, .at_claim, .at_to_isa, .at_local_rd, .at_strobe,
         .byte_wdata, .at_rdata, .cs_bios_timer, .cs_sg, .timer_we,
         .timer_wdata, .timer_count, .inta_start, .inta_done, .inta_vector,
