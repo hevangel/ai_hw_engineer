@@ -16,6 +16,7 @@ Documents:
 - [Interface to the 43202](spec/chip_interface.md): pins, [microinstructions](spec/microinstructions.tsv), status lines and ROM source. The coding is this project's own.
 - [Trial microprogram](microcode/trial.uc) with four object operators of stage 8. Check: `python3 scripts/check_microcode.py [PATH/libadapx.so]` (currently 0 errors, with and without AdaPX).
 - [Microprogram](microcode/data.uc) of the data operators, [floating point](microcode/float.uc), [branches](microcode/branch.uc), [access descriptors and rights](microcode/object.uc), [environments, CALL and RETURN](microcode/context.uc), and [faults and trace events](microcode/fault.uc), turned into the ROM by `scripts/gen_microcode.py`.
+- [Planted faults](scripts/check_planted_faults.py), several minutes, not part of `run_all.sh`: 65 changes to the RTL and microprogram that the tests must find.
 - [Reference model](scripts/gdp_core.py) of whole instructions, with the [object operators](scripts/gdp_objects.py), compared with AdaPX by `python3 scripts/check_programs.py PATH/libadapx.so 50000` (about one minute). Single floating-point instructions: `scripts/check_float_adapx.py`.
 - RTL in `src/`: fetch unit, decoder, sequencer with its ROM, and `intel_gdp_core.sv`, which connects the blocks of both chips. Results: [report](report/final_report.md). All checks: `scripts/run_all.sh`, about three minutes.
 - Plans for both chips together: [implementation](plans/implementation_plan.md), [test](plans/testplan.md), [formal](plans/formal_plan.md).

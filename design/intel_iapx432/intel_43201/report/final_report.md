@@ -30,7 +30,7 @@ A program has up to four instruction objects: main, fault handler, trace routine
 
 Directed programs for the data operators: every operator has each fault that the table of data operator faults gives it (185 pairs), with a handler. A pair that is missing fails the run.
 
-17 programs are written by hand and have answers known from elsewhere: a sum, a bubble sort, Fibonacci numbers up to the overflow, a greatest common divisor as a subroutine, an expression on the operand stack, a CRC-32 compared with zlib, the true remainder by the loop of [171860-004 p.8-18] compared with C's `fmod`, and a mean and standard deviation that must be the same as in C doubles, a sum whose fault handler replaces each overflow and returns, a full trace of a loop that must list every instruction in order, a subroutine in another instruction object with flow trace and breakpoints, a factorial by recursion with one context for each level, a type manager whose sealed counter only its own domain can open, a refined domain that hides an entry, a subroutine that raises a fault in its caller, a flow trace around CALL and RETURN with the codes of the manual, and a context that gives its local objects back at RETURN.
+18 programs are written by hand and have answers known from elsewhere: a sum, a bubble sort, Fibonacci numbers up to the overflow, a greatest common divisor as a subroutine, an expression on the operand stack, a CRC-32 compared with zlib, the true remainder by the loop of [171860-004 p.8-18] compared with C's `fmod`, and a mean and standard deviation that must be the same as in C doubles, a sum whose fault handler replaces each overflow and returns, a full trace of a loop that must list every instruction in order, a subroutine in another instruction object with flow trace and breakpoints, a factorial by recursion with one context for each level, a type manager whose sealed counter only its own domain can open, a refined domain that hides an entry, a subroutine that raises a fault in its caller, a flow trace around CALL and RETURN with the codes of the manual, a context that gives its local objects back at RETURN, and a subroutine that must not see the environments of its caller.
 
 ## What the proofs show
 
@@ -81,6 +81,8 @@ Stage 7: 66 faults in the microprograms of the object operators and in the seque
 | Found by the address unit test: an entry beyond the end of memory and, after an extension, the last byte of an entry | 2 |
 | Found only by the sequencer proof: the operator of an undefined opcode | 1 |
 | Showed that a microinstruction of the RTL was used by no routine; it was removed | 1 |
+
+After a last change to the test, 2 of these faults were missed again: copying an AD to an object of the same level, and environment 2 left in place by CALL. Only luck had found them before. Both now have cases of their own, and so do the operator faults that did not come up with every seed. [`check_planted_faults.py`](../scripts/check_planted_faults.py) repeats 65 of the 66 faults; the last one concerned the line that was removed.
 
 Four more were planted directly against the proofs of the context and address units. The proofs found two, and the address unit test the other two, which concern the loading of registers that the proofs take as given.
 

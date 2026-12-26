@@ -12,6 +12,8 @@ Canonical issue: [#479](https://github.com/hevangel/ai_hw_engineer/issues/479). 
 | 43204 | Bus Interface Unit (fault tolerant) | [#483](https://github.com/hevangel/ai_hw_engineer/issues/483) | [intel_43204](intel_43204/README.md) |
 | 43205 | Memory Control Unit (fault tolerant) | [#484](https://github.com/hevangel/ai_hw_engineer/issues/484) | [intel_43205](intel_43205/README.md) |
 
+**To continue this work, read the [handoff notes](HANDOFF.md).**
+
 ## History and importance
 
 The iAPX 432 (developed as Project 8800) was Intel's 32-bit, object-based, capability-addressed "micromainframe", introduced in 1981 (the 43201/43202 and 43203 data sheets are both dated February 1981). It put protection, process dispatch, inter-process communication, dynamic storage allocation and fault-tolerant multiprocessing into hardware. It was commercially unsuccessful but is a landmark in capability and object architectures. The exact month of the first announcement is not established here; the earliest dated sources located are the February 1981 data sheets.

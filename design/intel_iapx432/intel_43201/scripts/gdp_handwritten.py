@@ -603,6 +603,32 @@ def raised():
     return image, start, out, end, answers
 
 
+def own_environments():
+    """A subroutine starts without the environments that its caller has entered, and the caller gets
+    them back: the same access selector is refused in one and works in the other."""
+    a, s, h = Assembler(), Assembler(), Assembler()
+    a.put(0x40, [NO_LINK, 0, 15 << 2, 5 << 2 | 2], 2)
+    a.put(0x48, [call(SELF, 3)], 4)
+    a.put(0x60, [7], 4)
+    a("ENTER_ENV_2", at(0x44))
+    a("CALL", at(0x40), at(0x48))
+    a("INSPECT_AD", at(0x46), at(0x64))
+    s("INSPECT_AD", data(0x46), data(0x60))
+    s("INC_SO", data(0x42), data(0x42))                # goes on here after the fault
+    s("RET")
+    a.put(0x50, [SELF], 2)
+    h("ENTER_ENV_1", data(0x50))                       # the domain has the process at entry 14
+    h("MOV_SO", place(14 << 2 | 1, 66), data(28))
+    h("BR_ISEG_WO_TRACE", place(14 << 2 | 1, 48))
+    image, start, out, end, answers = finish(a, [(img.DATA + 28, 2, 0x0200), (img.DATA + 0x42, 2, 1), (img.DATA + 0x60, 4, 7)])
+    system(image)
+    s.attach(image, out, OTHER, 3, OPEN)
+    h.attach(image, out, FAULT, 0, CLOSED)
+    image.slot(img.OTHER, 5, image.ad("GLOBALS"))
+    answers.append((img.DATA + 0x64, 4, image.ad("GLOBALS")))
+    return image, start, out, end, answers
+
+
 RETURN_AND_FAULT = 206                                 # Operator ID# of RETURN AND FAULT [p.10-8]
 
 
@@ -658,6 +684,6 @@ def local_objects():
     return image, start, out, end, answers
 
 
-CONTEXTS = [recursion, type_manager, refined_domain, raised, traced_calls, local_objects]
+CONTEXTS = [recursion, type_manager, refined_domain, raised, traced_calls, local_objects, own_environments]
 ALL = [total, sort, fibonacci, divisor, expression, checksum, remainder, statistics, saturate, full_trace, flow_trace,
        *CONTEXTS]

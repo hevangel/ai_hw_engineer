@@ -130,8 +130,9 @@ def single_steps(rng, names, first=(), wanted=3):
                 break
             if before is None or c.fault and ins["name"] != "RET_FAULT" or c.events & {"trace event 2", "trace event 3"}:
                 continue
-            if ins["name"] in STORES and (len(c.unit.log) < STORES[ins["name"]] or not c.unit.log[-1][1]):
-                continue                               # it had almost nothing to do
+            if ins["name"] in STORES and (len(c.unit.log) < STORES[ins["name"]] or not c.unit.log[-1][1]
+                                          or not c.unit.log[-1][6] & 1):
+                continue                               # it had almost nothing to do, or a null AD
             what = [ins["name"]] + [f"{ins['name']}, {e}" for e, on in (
                 ("storage", "storage given back" in c.events), ("descriptors", "descriptors given back" in c.events),
                 ("dynamic", "dynamic type" in c.events)) if on]

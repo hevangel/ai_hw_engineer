@@ -177,13 +177,13 @@ class Writer:
                 old = snap.get(address, size)
                 always, sometimes = set(), {old ^ 1 << rng.randrange(bits), rng.choice([0, rng.getrandbits(bits)])}
                 if size == 4:                          # an access descriptor, or a header: rights and valid bit
-                    always = {old ^ 2, old ^ 4, old ^ 1 << 19}
-                    sometimes |= {old ^ 1 << b for b in rng.sample([0, 3, 16, 18], 2)}
+                    always = {old ^ 1, old ^ 2, old ^ 4, old ^ 1 << 19}
+                    sometimes |= {old ^ 1 << b for b in rng.sample([3, 16, 18], 2)}
                 elif size == 8 and address % 16:       # an object descriptor: type, level
                     always = {old ^ 1 << rng.randrange(5)}
                     sometimes |= {old | 0xFFFF << 16}
-                elif size == 8:                        # entry type, valid bit; length
-                    always = {old & ~(0xFFFF << 32) | 7 << 32}
+                elif size == 8:                        # entry type, valid bit; both lengths
+                    always = {old & ~(0xFFFF << 32) | 7 << 32, old & ~(0xFFFF << 48) | 3 << 48}
                     sometimes |= {old ^ 1 << rng.randrange(6)}
                 elif ins["name"] == "ADJ_SP":
                     always = {0x7FF0, 0x8000}
@@ -200,10 +200,11 @@ class Writer:
             for (address, size), k in places.items():  # an object of a high level, without Unchecked Copy Rights
                 ad = snap.get(address, size)
                 if ins["name"] in OWN_FAULTS and size == 4 and ad & 1 and snap.entry_of(ad):
-                    other = snap.copy()
-                    other.put(address, ad & ~(1 << 17), 4)
-                    other.put(snap.entry_of(ad) + 10, 0xFFFF, 2)
-                    run(other)
+                    for level in (0xFFFF, *range(6)):        # small ones: also the same level as the target's
+                        other = snap.copy()
+                        other.put(address, ad & ~(1 << 17), 4)
+                        other.put(snap.entry_of(ad) + 10, level, 2)
+                        run(other)
             store = log[-1][3] if log[-1][1] and log[-1][4] == 4 else None
             if store and ins["name"] in OWN_FAULTS:    # a place that must not be overwritten
                 other = snap.copy()
