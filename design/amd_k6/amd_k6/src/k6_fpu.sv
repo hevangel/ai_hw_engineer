@@ -746,7 +746,6 @@ module k6_fpu
                     bin   <= bin;
                     state <= F_RND;
                     fx    <= '{bsgn, 18'sd63, {1'b0, bin, 75'd0}, 1'b0};
-                    if (bin == 64'd0) {q.dir, q.x} <= {1'b1, bsgn, 79'd0};
                 end
             end
             F_BST: if (cnt != 7'd0) begin

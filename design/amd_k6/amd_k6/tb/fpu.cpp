@@ -228,7 +228,8 @@ static Ins random_ins(const Env &s, bool err) {
             case 5: word(ival(32), 4); return make(0xdb, 0x07, m);
             case 6: word(ival(16), 2); return make(0xdf, 0x07, m);
             default: {
-                for (int j = 0; j < 18; j++) m[j / 2] |= (rnd(5) ? rnd(10) : 0) << 4 * (j & 1);
+                int digits = rnd(3) ? 18 : rnd(4);
+                for (int j = 0; j < digits; j++) m[j / 2] |= (rnd(5) ? rnd(10) : 0) << 4 * (j & 1);
                 m[9] = rnd(2) << 7;
                 return make(0xdf, 0x27, m);
             }

@@ -36,7 +36,7 @@ all of memory, including the A and D bits.
 
 | Check | Result |
 | --- | --- |
-| Random programs with paging, faults, user mode, segment bases, uncached and write-through pages, snoops | PASS, 1,000 programs, 15,924 instructions, 271 page faults, 4 of them of fetches |
+| Random programs with paging, faults, user mode, segment bases, uncached and write-through pages, snoops | PASS, 1,000 programs, 15,924 instructions, 267 page faults, 4 of them of fetches |
 | Programs that write into the code that follows, also through a second mapping | PASS, 1,000 programs, 28,027 instructions |
 | Programs that replace many cache lines | PASS, 333 programs, 41,657 instructions |
 | Directed rules: bus requests, line states, TLB, faults, order, SMC, clocks of OPT table 13, and the bus | PASS, 341 rules |
@@ -60,13 +60,13 @@ against DS chapters 5 and 6. Both see pins only, and the core programs above run
 
 ## Microcode, segments and real mode
 
-The ROM has 2,405 groups of four operations. `ucode/k6.py` is their source; lint checks that the ROM is
+The ROM has 2,592 groups of four operations. `ucode/k6.py` is their source; lint checks that the ROM is
 made from it. The core starts from RESET by itself, with the first fetch from FFFFFFF0h.
 
 | Check | Result |
 | --- | --- |
-| Random programs with microcoded instructions in flat 16- and 32-bit code, with paging, faults, other bus masters, and signals that end string instructions between two rounds, against Unicorn | PASS, 1,000 programs, 10,279 instructions, 357 faults |
-| Random programs in real mode: far transfers, interrupts, IRET, ports, segment loads, faults through their handlers | PASS, 500 programs, 13,534 instructions, 156 exceptions; 187 left before their end |
+| Random programs with microcoded instructions in flat 16- and 32-bit code, with paging, faults, other bus masters, and signals that end string instructions between two rounds, against Unicorn | PASS, 1,000 programs, 10,279 instructions, 356 faults |
+| Random programs in real mode: far transfers, interrupts, IRET, ports, segment loads, faults through their handlers | PASS, 500 programs, 19,152 instructions, 155 exceptions and 3,065 times exception 7 for x87 opcodes; 187 left before their end |
 | Rules from Intel's manuals and the data sheet: segment and IDT limits, frames, invalid opcodes, LOCK, transfers, system registers, bytes and order of I/O, special cycles, SCYC, shutdown, code that changes itself | PASS, 207 rules |
 
 ## Protected mode
@@ -76,7 +76,7 @@ error codes, inner stacks, returns to outer levels, IOPL and the permission map,
 
 | Check | Result |
 | --- | --- |
-| Random programs, each with its own GDT, LDT, IDT, task state segment, stacks and pages, partly wrong ones, from random levels: segment loads, far transfers, gates, interrupts, returns, ports, flags, descriptor instructions, pages with rights. All of memory at the end, against QEMU 8.2.2 | PASS, 1,000 programs, 118 of them end in shutdown on both; 33 left |
+| Random programs, each with its own GDT, LDT, IDT, task state segment, stacks and pages, partly wrong ones, from random levels: segment loads, far transfers, gates, interrupts, returns, ports, flags, descriptor instructions, pages with rights. All of memory at the end, against QEMU 8.2.2 | PASS, 1,000 programs, 117 of them end in shutdown on both; 33 left |
 | Rules that QEMU does not check, from Intel's manuals: limits and types of segments, room on inner stacks, the task state segment's limit, pairs of exceptions, EXT, accessed bits, LAR and LSL of every type | PASS, 428 rules |
 | Cases of `design/i486_reference` | PASS, 314 cases |
 
@@ -118,8 +118,8 @@ Unicorn does not know F1h, reports a wrong address for a store to a page with co
 | Check | Result |
 | --- | --- |
 | SMI#, FLUSH# and STPCLK# at random times in a third of the random programs of the core, and in a fifth of those of protected mode; programs must not notice | PASS, part of the numbers above |
-| Single step in random programs of real mode, against Unicorn and a model of the traps | PASS, about 2,500 traps in 700 programs |
-| Rules from the data sheet and AMD's developers guide, each without waits and with random ones: interrupts and their masks and shadows at each distance, order of events, Halt, stop grant, flush, INIT, shutdown; breakpoints of all kinds, sizes and distances, GD, DR4 to DR7, traps of tasks; the registers and state map of SMM, relocation, I/O traps and restarts of all sizes, failing RSM, NMI in SMM; external interrupts in V86 mode; CPUID and MSRs | PASS, 520 rules in 1,549 programs |
+| Single step in random programs of real mode, against Unicorn and a model of the traps | PASS, 1,637 traps in 500 programs |
+| Rules from the data sheet and AMD's developers guide, each without waits and with random ones: interrupts and their masks and shadows at each distance, order of events, Halt, stop grant, flush, INIT, shutdown; breakpoints of all kinds, sizes and distances, GD, DR4 to DR7, traps of tasks; the registers and state map of SMM, relocation, I/O traps and restarts of all sizes, failing RSM, NMI in SMM; external interrupts in V86 mode; CPUID and MSRs | PASS, 846 rules in 2,503 programs, those of the floating-point unit included |
 | The top on a board: levels and floating pins in RESET, all clock ratios, drive strength, Tri-State Test mode, a program from FFFFFFF0h through an SMI# to Halt | PASS, 24 starts |
 
 The expected results of the rules are my reading of the same documents as the design. No other model of the K6's SMM was available,
@@ -135,9 +135,9 @@ The planted faults below were not run again after these last corrections of the 
 
 | Check | Result |
 | --- | --- |
-| The unit alone against the processor of the test machine (Intel Xeon): random instructions and operands of all formats, all rounding and precision modes, a third with random exception masks, a fifth cancelled. Registers, tags, status and control word, pointers and store data | PASS, @UNIT@ |
-| Whole programs on the core against the same processor, with page faults, INTR that switches the x87 context, CR0.TS, SMI#, unmasked exceptions and wrong branches | PASS, @X87@ |
-| Rules: FERR# and IGNNE# with 18 kinds of waiting instruction and 7 that do not wait, what ends the wait, exceptions 7 and 16, unlisted encodings, formats of the environment, x87 stores to code, breakpoints | PASS, part of the @RULES@ rules above |
+| The unit alone against the processor of the test machine (Intel Xeon): random instructions and operands of all formats, all rounding and precision modes, a third with random exception masks, a fifth cancelled. Registers, tags, status and control word, pointers and store data | PASS, 4 seeds of 600,000 instructions in 299 forms, 674,000 cancelled, 266,000 with an unmasked exception |
+| Whole programs on the core against the same processor, with page faults, INTR that switches the x87 context, CR0.TS, SMI#, unmasked exceptions and wrong branches | PASS, 300 programs with 33,009 stores, 5,276 reported exceptions, 9,918 changes to another program, 4,315 times exception 7 |
+| Rules: FERR# and IGNNE# with 18 kinds of waiting instruction and 7 that do not wait, what ends the wait, exceptions 7 and 16, unlisted encodings, formats of the environment, x87 stores to code, breakpoints | PASS, part of the 846 rules above |
 | Clocks | FADD, FMUL, FCOM, FLD, FXCH and FCHS: 2. FDIV and FSQRT: 16, 31 or 36, by precision. The data sheet gives only the first; the others are my own design (A89) |
 
 All results but the transcendental ones have to be equal. For FSIN, FCOS, FPTAN, FSINCOS, F2XM1, FPATAN, FYL2X and FYL2XP1 the
@@ -286,7 +286,11 @@ between STI and HLT, after which an interrupt could be lost for good; NMI blocke
 CR2, level or LDT after RSM; no exception for MOV DRn, HLT, RDMSR or RDTSC (with TSD) at level 3; one instruction between STI and CLI that is not enough for an interrupt.
 Two faults, wrong memory at the change of SMIACT# and paging during the entry, are found by the random programs only.
 
-@FAULTS@
+Floating-point unit, its place in the scheduler, its microcode, FERR# and IGNNE#: 117. 17 changed nothing that can be observed. Two of these are equal
+choices of a constant; the other 15 were in conditions that were not needed, and these were removed. One more was in a rule that was itself wrong, PE of exact logarithms
+(above). The other 99 are found, 12 of them only after the tests were extended: operands near the smallest and largest numbers, a store unit that waits, zero
+as BCD number, a load that ends while the unit is full, faults at the last byte of each x87 operand, real mode addresses above 1 Mbyte, and an error that FNCLEX has just
+cleared. Four errors of the K6 came to light only through this work: FSQRT, PE and UE of transcendental functions, and the image of FNSAVE at 64 Kbytes.
 
 ## Limits
 
@@ -307,7 +311,7 @@ Two faults, wrong memory at the change of SMIACT# and paging during the entry, a
 - MMX instructions raise exception 6 until step 7. The random programs of the integer core run with CR0.EM = 1, so that x87 opcodes in them raise exception 7.
 - What F2XM1 and FYL2XP1 do outside of their ranges is not compared (A98), nor is C1 after transcendental functions.
 - Reserved words of the environment, and x87 clocks other than those of the table, are not compared with anything.
-- About a third of the random real mode programs, and a tenth of the others with microcode, end early: at an x87
+- About a third of the random real mode programs, and a tenth of the others with microcode, end early: at an MMX
   opcode, a wild address, or a result that the manuals leave undefined.
 - What ENTER, PUSHA and a far CALL that fault leave below the stack pointer is not compared (A39).
 - Not proven: that the scheduler can never stop. The deadlocks above were found by simulation.
