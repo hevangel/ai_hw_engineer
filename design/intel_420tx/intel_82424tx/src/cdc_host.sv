@@ -57,6 +57,14 @@ module cdc_host (
     input  wire logic        pci_mabort,
     input  wire logic        pci_tabort,
     input  wire logic [31:0] pci_rdata,
+    // processor cache invalidation
+    input  wire logic        snoop_req,
+    input  wire logic [31:4] snoop_addr,
+    output logic             snoop_done,
+    output logic             ahold,
+    output logic             eads_n,
+    output logic [31:4]      a_o,
+    output logic             a_oe,
     // events
     output logic             ev_master_abort,
     output logic             ev_target_abort,
@@ -137,6 +145,28 @@ module cdc_host (
     assign ev_shutdown = state_q == StDecode && is_special
                          && be_q == 4'b0001 && !a_q[2];
 
+    // Invalidation (Intel486 data sheet, AHOLD and EADS#): one clock of AHOLD
+    // for the CPU to let go of the address, then the address with EADS#. It may
+    // start between cycles or while a cycle waits for PCI, which a PCI master
+    // may hold up; never inside a transfer of cacheable data.
+    typedef enum logic [1:0] {SnOff, SnHold, SnStrobe} snoop_e;
+    snoop_e snoop_q;
+    assign ahold      = snoop_q != SnOff;
+    assign a_oe       = snoop_q == SnStrobe;
+    assign eads_n     = snoop_q != SnStrobe;
+    assign a_o        = snoop_addr;
+    assign snoop_done = snoop_q == SnStrobe;
+
+    always_ff @(posedge clk) begin
+        if (!rst_n) snoop_q <= SnOff;
+        else unique case (snoop_q)
+            SnOff: if (snoop_req && (state_q == StIdle || state_q == StPci))
+                snoop_q <= SnHold;
+            SnHold: snoop_q <= SnStrobe;
+            default: snoop_q <= SnOff;
+        endcase
+    end
+
     assign brdy_n = state_q != StReady;
     assign d_o = data_q;
 
@@ -153,7 +183,8 @@ module cdc_host (
                     smm_q <= !smiact_n; a_q <= a; be_q <= ~be_n;
                     state_q <= StDecode;
                 end
-                StNext: begin    // next transfer of the same bus cycle
+                // The address is floated during AHOLD: wait for it.
+                StNext: if (!ahold) begin   // next transfer of the cycle
                     a_q <= a; be_q <= ~be_n;
                     state_q <= StDecode;
                 end
@@ -216,6 +247,11 @@ module cdc_host (
 `ifdef FORMAL
     logic f_past = 1'b0;
     always_ff @(posedge clk) f_past <= rst_n;
+
+    always_ff @(posedge clk) if (f_past && rst_n) begin
+        // EADS# only with the address driven, a clock after AHOLD
+        if (!eads_n) assert (a_oe && ahold && $past(ahold) && $past(eads_n));
+    end
 
     always_comb if (rst_n) begin
         assert (!(dram_req && pci_req));

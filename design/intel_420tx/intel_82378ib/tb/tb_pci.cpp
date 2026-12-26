@@ -338,13 +338,19 @@ static void test_memory() {                                   // 5.1.2.3, 4.1.19
     // MEMCS# (4.1.8): asserted during the cycle for main memory
     cfgwr(0x44, 0x10);
     auto memcs_seen = [](uint32_t a) {
-        bool seen = false;
+        int seen = 0, first = -1;
         d->frame_n_i = 0; d->ad_i = a; d->cbe_n_i = 6; tick();
         d->frame_n_i = 1; d->irdy_n_i = 0; d->cbe_n_i = 0;
         host_claims = true;                 // the host bridge claims it
-        for (int i = 0; i < 4; i++) { tick(); seen |= !d->memcs_n; }
+        for (int i = 0; i < 4; i++) {
+            d->eval();
+            if (!d->memcs_n) { seen++; if (first < 0) first = i; }
+            tick();
+        }
         d->irdy_n_i = 1; host_claims = false; run(3);
-        return seen;
+        // one clock, the first after the address phase (figure 5-49)
+        CHECK(!seen || (seen == 1 && first == 0), "MEMCS# timing %d %d", seen, first);
+        return seen != 0;
     };
     CHECK(memcs_seen(0x1000) && !memcs_seen(0xa0000) && memcs_seen(0x100000)
           && !memcs_seen(0x200000), "MEMCS#");

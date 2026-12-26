@@ -7,7 +7,13 @@ every attribute map segment and code, SMRAM access rules.
 `tb/tb_host.cpp`: an Intel486 bus master against DRAM and PCI models with
 random waits: line fills from each start address, routing by the attribute map
 and SMRAM, I/O and configuration forwarding, wide accesses to the registers,
-aborts, interrupt acknowledge and special cycles.
+aborts, interrupt acknowledge and special cycles, and cache invalidations asked
+for at every point of memory and I/O cycles and between two transfers, with the
+CPU floating its address.
+
+`tb/tb_target.cpp`: the PCI target against a master model: every memory command,
+MEMCS# one or two clocks after FRAME#, late IRDY#, bursts, byte enables, and
+the cycles it must ignore.
 
 `tb/tb_pci.cpp`: the PCI master against a target model with every DEVSEL#
 speed, wait states, disconnect, retry, target abort and no target, under late
@@ -15,7 +21,8 @@ grants; address, byte enables, parity and result of 4000 transactions.
 
 `tb/tb_link.cpp`: processor cycles through the CDC and PCI into the
 repository's 82378IB: its ID and a register, an empty slot, both 8259s with an
-interrupt acknowledge, ISA reads and writes, a BIOS fetch.
+interrupt acknowledge, ISA reads and writes, a BIOS fetch, and ISA DMA both ways
+through the 8237A to DRAM, alone and while the processor reads DRAM or the SIO.
 
 `tb/tb_dram.cpp`: the DRAM controller against `tb/dram_model.h`, which checks
 70 ns part limits and aliases addresses as parts of 9 to 11 address bits do:

@@ -16,6 +16,13 @@ module host_props (input logic clk);
     logic        dram_code;
     logic [5:0]  dram_mode;
 
+    (* anyseq *) logic        snoop_req, pci_dec_we;
+    (* anyseq *) logic [31:4] snoop_addr;
+    (* anyseq *) logic [31:0] pci_dec_addr;
+    logic        pci_to_dram, snoop_done, ahold, eads_n, a_oe;
+    logic [2:0]  pci_row;
+    logic [31:4] a_o;
+
     cdc_bridge dut (.*);
 
     always @(posedge clk) rst_n <= 1'b1;

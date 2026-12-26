@@ -8,7 +8,7 @@ Section and table numbers are from the data book of March 1993
 | Block | Module | Source |
 |---|---|---|
 | Configuration space: IDs, command (read only), status, 40h-42h, 44h-4Fh, 54h-57h, 80h-81h | `sio_cfg` | 4.1 |
-| MEMCS# for PCI masters: 0-512 KB, 512-640 KB, twelve 16 KB segments, F segment, extended memory with a hole | `sio_memdec` | 4.1.9-4.1.12, 4.1.21-4.1.23 |
+| MEMCS#, one clock after each memory address phase (own DMA cycles included, A11): 0-512 KB, 512-640 KB, twelve 16 KB segments, F segment, extended memory with a hole | `sio_memdec` | 4.1.9-4.1.12, 4.1.21-4.1.23 |
 | ISA/DMA memory cycles forwarded to PCI | `sio_memdec` | 4.1.13-4.1.16, Table 4-20 |
 | BIOS ranges, aliases, positive or subtractive decode | `sio_memdec` | 4.1.18, 4.1.19 |
 | RTC, keyboard, IDE, floppy, serial, parallel, port 92h, configuration RAM, BIOS timer and scatter/gather I/O ranges | `sio_iodec` | 4.1.19, 4.1.20, 4.1.24, 4.1.25, Table 5-19 |
@@ -70,6 +70,7 @@ Behaviour the data book does not state, or that the scan leaves unclear. None ha
 | A7 | Configuration cycles to any function number answer | Single-function device; the field is not mentioned |
 | A8 | A DMA address is the pages concatenated with the 8237 address | Extended mode's 32-bit increment is not modelled |
 | A10 | A port 92h read returns the SIO's bits | The cycle runs on ISA too; which side drives is not stated |
+| A11 | MEMCS# is asserted for the SIO's own master cycles too | 5.5 decodes it from the PCI address and excepts nothing; DMA reaches memory no other way |
 | A11 | The ISA bus goes to refresh, then DMA, then PCI | The book's three-way rotation is not modelled |
 | A12 | A refresh cycle lasts four SYSCLKs | Read from a waveform figure that the scan does not preserve |
 | A13 | A DMA cycle's destination strobe starts at the third command SYSCLK | As above |

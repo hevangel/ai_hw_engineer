@@ -27,3 +27,13 @@ DRAM controller, with a shortened refresh interval:
 - RAS# precharge and pulse minimums; CAS# only on an open row or ahead of a
   refresh; WE# and data only around CAS#;
 - a due refresh is served within 24 clocks.
+
+PCI target, for any pins and any DRAM and snoop timing:
+
+- DEVSEL# only for an address the decoder sends to DRAM; TRDY# only with it;
+- AD driven only for read data, held with TRDY# until taken;
+- a write with a byte enabled is invalidated in the processor before TRDY#;
+- a DRAM request is held unchanged until done.
+
+On the processor bus, EADS# comes only with the address driven, a clock after
+AHOLD. The DRAM arbiter has no proof of its own.

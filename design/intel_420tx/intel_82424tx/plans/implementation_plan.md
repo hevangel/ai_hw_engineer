@@ -5,8 +5,9 @@
 3. **Done:** DRAM controller: page mode, interleave, refresh, with a memory
    model. Timing is our own (A13).
 4. L2 cache controller and tags.
-5. PCI target for masters, posting buffers, and the interface to the 82423TX.
-6. A BIOS run on a system with the 82378IB, needing 2, 3 and 5.
+5. **Done:** PCI target for other masters, with L1 snooping.
+6. Posting buffers, bursts, LOCK#, and the interface to the 82423TX.
+7. A BIOS run on a system with the 82378IB, needing 2, 3 and 5.
 
 Order 290467 is still wanted: DRAM and cache timing cannot be reconstructed
 from registers.

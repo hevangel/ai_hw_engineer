@@ -1,6 +1,7 @@
 `timescale 1ns/1ps
 // Intel 82424TX CDC as far as it is built: the Intel486 bus, configuration,
-// memory decode, the DRAM controller and the PCI master; see spec/spec.md.
+// memory decode, the DRAM controller, the PCI master and the PCI target; see
+// spec/spec.md.
 module intel_82424tx #(
     parameter logic [2:0] CPU_TYPE = 3'b010,
     parameter logic [2:0] L2_STRAP = 3'b111
@@ -30,6 +31,18 @@ module intel_82424tx #(
     input  wire logic [31:0] md_i,
     output logic [31:0]      md_o,
     output logic             md_oe,
+    // cache invalidation on the processor bus
+    output logic             ahold,
+    output logic             eads_n,
+    output logic [31:4]      a_o,
+    output logic             a_oe,
+    // PCI target side; ad, cbe and par are shared with the master
+    input  wire logic        memcs_n,
+    input  wire logic [3:0]  cbe_n_i,
+    output logic             devsel_n_o,
+    output logic             trdy_n_o,
+    output logic             stop_n_o,
+    output logic             tgt_oe,
     // PCI
     output logic             req_n,
     input  wire logic        gnt_n,
@@ -52,6 +65,16 @@ module intel_82424tx #(
     output logic             pci_mem_access_en
 );
     logic        dram_req, dram_we, dram_code, dram_done;
+    logic        c_req, c_we, c_code, c_done, t_req, t_we, t_done;
+    logic [31:2] c_addr, t_addr;
+    logic [2:0]  c_row, t_row;
+    logic [3:0]  c_be, t_be;
+    logic [31:0] c_wdata, t_wdata;
+    logic [31:0] pci_dec_addr, m_ad, t_ad;
+    logic        pci_dec_we, pci_to_dram, m_ad_oe, t_ad_oe, m_par, m_par_oe;
+    logic        t_par_q, t_par_oe_q, snoop_req, snoop_done;
+    logic [2:0]  pci_row;
+    logic [31:4] snoop_addr;
     logic [31:2] dram_addr;
     logic [2:0]  dram_row;
     logic [3:0]  dram_be;
@@ -61,7 +84,28 @@ module intel_82424tx #(
     logic [3:0]  pci_cmd, pci_be;
     logic [31:0] pci_ad, pci_wdata, pci_rdata;
 
-    cdc_bridge #(.CPU_TYPE(CPU_TYPE), .L2_STRAP(L2_STRAP)) u_bridge (.*);
+    cdc_bridge #(.CPU_TYPE(CPU_TYPE), .L2_STRAP(L2_STRAP)) u_bridge (
+        .dram_req(c_req), .dram_we(c_we), .dram_code(c_code),
+        .dram_addr(c_addr), .dram_row(c_row), .dram_be(c_be),
+        .dram_wdata(c_wdata), .dram_done(c_done), .*);
+
+    cdc_target u_target (
+        .clk, .rst_n, .enable(pci_mem_access_en), .own_cycle(frame_oe),
+        .memcs_n, .frame_n_i, .irdy_n_i, .ad_i, .cbe_n_i, .devsel_n_o,
+        .trdy_n_o, .stop_n_o, .tgt_oe, .ad_o(t_ad), .ad_oe(t_ad_oe),
+        .dec_addr(pci_dec_addr), .dec_we(pci_dec_we),
+        .dec_to_dram(pci_to_dram), .dec_row(pci_row), .dram_req(t_req),
+        .dram_we(t_we), .dram_addr(t_addr), .dram_row(t_row), .dram_be(t_be),
+        .dram_wdata(t_wdata), .dram_done(t_done), .dram_rdata, .snoop_req,
+        .snoop_addr, .snoop_done);
+
+    cdc_dram_arb u_arb (
+        .clk, .rst_n, .a_req(c_req), .a_we(c_we), .a_code(c_code),
+        .a_addr(c_addr), .a_row(c_row), .a_be(c_be), .a_wdata(c_wdata),
+        .a_done(c_done), .b_req(t_req), .b_we(t_we), .b_addr(t_addr),
+        .b_row(t_row), .b_be(t_be), .b_wdata(t_wdata), .b_done(t_done),
+        .req(dram_req), .we(dram_we), .code(dram_code), .addr(dram_addr),
+        .row(dram_row), .be(dram_be), .wdata(dram_wdata), .done(dram_done));
 
     cdc_dram u_dram (
         .clk, .rst_n, .req(dram_req), .we(dram_we), .code(dram_code),
@@ -77,6 +121,17 @@ module intel_82424tx #(
         .wdata(pci_wdata), .done(pci_done), .mabort(pci_mabort),
         .tabort(pci_tabort), .rdata(pci_rdata), .req_n, .gnt_n, .frame_n_i,
         .irdy_n_i, .devsel_n_i, .trdy_n_i, .stop_n_i, .ad_i, .frame_n_o,
-        .irdy_n_o, .frame_oe, .irdy_oe, .ad_o, .ad_oe, .cbe_n_o, .cbe_oe,
-        .par_o, .par_oe);
+        .irdy_n_o, .frame_oe, .irdy_oe, .ad_o(m_ad), .ad_oe(m_ad_oe), .cbe_n_o,
+        .cbe_oe, .par_o(m_par), .par_oe(m_par_oe));
+
+    // Master and target never drive AD at once. Read data parity covers AD and
+    // the initiator's C/BE#, a clock behind.
+    assign ad_oe  = m_ad_oe || t_ad_oe;
+    assign ad_o   = t_ad_oe ? t_ad : m_ad;
+    assign par_oe = m_par_oe || t_par_oe_q;
+    assign par_o  = t_par_oe_q ? t_par_q : m_par;
+    always_ff @(posedge clk) begin
+        t_par_q <= ^{t_ad, cbe_n_i};
+        t_par_oe_q <= rst_n && t_ad_oe;
+    end
 endmodule

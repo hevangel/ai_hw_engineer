@@ -26,6 +26,8 @@ author is the same agent in every session — the useful question is never
 
 ## Index
 
+- [2026-12-26 - 82378IB: no MEMCS# for its own DMA cycles](2026-12-26-intel82378ib-memcs-own-cycles.md)
+  MEMCS# came from the chip's PCI target state, which ignores its own cycles, so ISA DMA could not have reached memory. Found when the 82424TX's PCI target was written.
 - [2026-12-24 - PDP-1 `dzm` stored an unwritten slice register; three undefined shifts ran](2026-12-24-pdp1-instruction-proof-findings.md)
   Simulation starts the Am2901 RAM at zero, which hid a constant that reset never wrote. The first whole-instruction proof found both.
 - [2026-12-24 - PDP-8 printer flag set at power-on; SIMH display logger did not compile](2026-12-24-pdp8-printer-flag-and-display-oracle.md)

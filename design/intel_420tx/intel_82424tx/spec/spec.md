@@ -114,6 +114,24 @@ Clocks from the request to done (A13): closed page 5, page hit 3, page miss 6;
 one more with 58h bit 0, and more behind a refresh. CAS# is low for one clock.
 S's `MA[10:1]`, `OMA0` and `EMA0` pins appear as one `ma[10:0]`.
 
+## PCI target
+
+Other masters reach main memory. Signals and sequence are those of the sibling
+82434LX (L, 3.2.4 and its PCI slave signals) and the SIO data book (MEMCS#).
+
+| Behaviour | Source |
+|---|---|
+| Claims memory commands 6, 7, Ch, Eh, Fh when MEMCS# is low one or two clocks after the address phase; DEVSEL# slow | L |
+| Only with PCICMD bit 1 set, never the CDC's own cycles, only addresses the decoder sends to DRAM outside SMM (SMRAM only while open) | L (MAE); A14 |
+| One dword per transaction; a master that keeps FRAME# is disconnected with STOP# | A11; A14 |
+| A write goes to DRAM, then the line is invalidated in the processor, then TRDY# | A14 |
+| Invalidation: AHOLD; one clock later the address on A[31:4] with EADS# | P |
+| AHOLD only between processor cycles or while one waits for PCI | A14 |
+| Read data parity on PAR one clock later | L |
+| The processor side and the target take turns at DRAM | A14 |
+
+The processor's L1 is write through, so reads need no snoop.
+
 ## Assumptions
 
 | ID | Assumption | Basis |
@@ -131,6 +149,8 @@ S's `MA[10:1]`, `OMA0` and `EMA0` pins appear as one `ma[10:0]`.
 | A11 | PCI master rules follow PCI 2.0 as recalled; the specification text was not consulted | No copy used |
 | A12 | A row is two interleaved banks of one SIMM size; non-interleaved rows are not supported | 5 rows of two 16 MB SIMMs give S's 160 MB; no register for the choice is known |
 | A13 | The DRAM clock counts, refresh type and priority are this design's, not Intel's | No data sheet; checked against 70 ns part limits as recalled |
+| A14 | The target's one-dword transfers, unposted writes, order of write and snoop, snoop windows, decode as outside SMM and turn taking are this design's | Simplest behaviour that keeps the bus rules |
+| A15 | The 82378IB's MEMCS# is asserted for its own DMA cycles too | The data book decodes it from the PCI address and does not except them; DMA has no other way to memory |
 
 ## Interface notes
 
@@ -140,7 +160,8 @@ straps. In `intel_82424tx_core`, `io_req` is a one-clock byte access.
 
 ## Not modelled
 
-Cache control, DRAM parity, the PCI target (other masters cannot reach memory),
+Cache control (so no HITM# or write-back snoops), DRAM parity, a PCI slave
+DEVSEL# faster than slow, fast back-to-back, retry and target abort as a slave,
 PCI bursts, LOCK#, the latency timer, write posting, refresh, parity checking
-(PERR#, SERR#), snooping (AHOLD, EADS#), BOFF#, 8 and 16-bit bus sizing, deturbo,
+(PERR#, SERR#), BOFF#, 8 and 16-bit bus sizing, deturbo,
 SMI and stop grant handshakes, the features the summary adds for the 82424ZX.

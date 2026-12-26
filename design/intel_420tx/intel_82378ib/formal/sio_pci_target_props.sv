@@ -13,7 +13,7 @@ module sio_pci_target_props (input logic clk);
 
     logic        rst_n = 1'b0, past = 1'b0;
     logic        devsel_n_o, trdy_n_o, stop_n_o, ad_oe, set_stabort, cfg_we;
-    logic        mem_cycle, is_write, at_strobe, inta_start;
+    logic        mem_first, is_write, at_strobe, inta_start;
     logic        isa_req, isa_we, isa_mem, isa_bios;
     logic [31:0] ad_o, cfg_wdata, mem_addr;
     logic [7:2]  cfg_addr;
@@ -43,6 +43,8 @@ module sio_pci_target_props (input logic clk);
             if (isa_req && isa_word) assert (!isa_addr[0]);
         end
         if (past) begin
+            // MEMCS# is decoded in one clock only
+            if ($past(mem_first)) assert (!mem_first);
             // a target abort follows a claimed cycle
             if (!stop_n_o && devsel_n_o && $past(stop_n_o))
                 assert (!$past(devsel_n_o));

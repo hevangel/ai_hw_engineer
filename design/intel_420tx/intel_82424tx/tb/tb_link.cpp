@@ -17,7 +17,23 @@ static DramModel mem_model;
 static int pci_starts, frame_was = 1, clocks;
 static uint32_t isa_written;
 static uint16_t isa_port;
+// The device on DMA channel 2: it gives bytes while IOR# is active under AEN
+// (ISA to memory) and takes them on IOW#.
+static std::vector<uint8_t> dev_out, dev_in;
+static size_t dev_pos;
+static int ior_was = 1, iow_was = 1, eads_count;
+static uint32_t eads_addr;
+static uint8_t iow_data;
 static void tick() {
+    const bool dma = d->aen && d->refresh_n;
+    if (dma) d->sd_i = 0xFF00 | (dev_pos < dev_out.size() ? dev_out[dev_pos] : 0xFF);
+    if (dma && !d->iow_n) iow_data = d->sd_o;
+    d->eval();
+    if (dma && !ior_was && d->ior_n) dev_pos++;
+    if (dma && !iow_was && d->iow_n) dev_in.push_back(iow_data);
+    ior_was = d->ior_n;
+    iow_was = d->iow_n;
+    if (d->rst_n && !d->eads_n) { eads_count++; eads_addr = uint32_t(d->a_o) << 4; }
     d->pit_clk = (clocks++ >> 2) & 1;
     d->eval();
     if (d->rst_n)
@@ -84,6 +100,64 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 4; i++)
         CHECK(cycle(MEMRD, 0x1000 + 4 * i, 0xF).data[0] == 0x486000u + i, "DRAM");
     CHECK(mem_model.errors == 0 && mem_model.accesses == 8, "DRAM timing");
+    CHECK(eads_count == 0, "the processor's own writes are not snooped");
+
+    // ISA DMA into main memory and out again: 8237 channel 2 in the SIO, PCI,
+    // MEMCS#, the CDC's target, DRAM.
+    auto dma = [](uint32_t addr, int count, int mode) {
+        outb(0x0D, 0); outb(0xDA, 0); outb(0xD6, 0xC0); outb(0xD4, 0x00);
+        outb(0x0C, 0); outb(0x04, addr & 0xFF); outb(0x04, addr >> 8 & 0xFF);
+        outb(0x05, (count - 1) & 0xFF); outb(0x05, (count - 1) >> 8);
+        outb(0x81, addr >> 16); outb(0x481, 0);
+        outb(0x0B, mode | 2); outb(0x0A, 2);
+        d->dreq = 1 << 2;
+        for (int i = 0; i < 3000 && !d->tc; i++) tick();
+        CHECK(d->tc, "terminal count");
+        d->dreq = 0;
+        for (int i = 0; i < 100; i++) tick();
+    };
+    cycle(IOWR, 0xC244, 0x1, 0x10);             // MEMCS# on
+    dev_out = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66};
+    cycle(MEMWR, 0x12000, 0xF, 0xAAAAAAAA);
+    cycle(MEMWR, 0x12004, 0xF, 0xAAAAAAAA);
+    dma(0x12001, 6, 0x44);                      // single, write to memory
+    CHECK(cycle(MEMRD, 0x12000, 0xF).data[0] == 0x332211AA, "first dword");
+    CHECK(cycle(MEMRD, 0x12004, 0xF).data[0] == 0xAA665544, "second dword");
+    CHECK(eads_count == 6 && eads_addr == 0x12000, "one invalidation per write");
+    cycle(MEMWR, 0x12010, 0xF, 0xD4C3B2A1);
+    dev_in.clear();
+    dma(0x12010, 4, 0x48);                      // single, read from memory
+    CHECK((dev_in == std::vector<uint8_t>{0xA1, 0xB2, 0xC3, 0xD4}), "device got");
+    CHECK(eads_count == 6, "reads are not snooped");
+    CHECK(mem_model.errors == 0, "DRAM timing");
+
+    // DMA while the processor keeps reading DRAM: both are served.
+    auto block = [](uint8_t fill, uint8_t page_hi) {
+        dev_out = std::vector<uint8_t>(64, fill);
+        dev_pos = 0;
+        outb(0x0D, 0); outb(0xD6, 0xC0); outb(0xD4, 0x00); outb(0x0C, 0);
+        outb(0x04, 0x00); outb(0x04, page_hi); outb(0x05, 63); outb(0x05, 0);
+        outb(0x81, 0x01); outb(0x0B, 0x46); outb(0x0A, 2);
+        d->dreq = 1 << 2;
+    };
+    block(0x5C, 0x30);
+    int reads = 0, during = 0;
+    for (; reads < 2000 && dev_pos < 64; reads++) {
+        CHECK(cycle(MEMRD, 0x1004, 0xF).data[0] == 0x486001, "DRAM during DMA");
+        during += dev_pos > 0 && dev_pos < 64;
+    }
+    CHECK(dev_pos >= 64 && during > 20, "reads interleave with the DMA");
+    d->dreq = 0;
+    for (int i = 0; i < 200; i++) tick();
+    // An I/O read of the SIO during DMA is retried until the SIO frees ISA.
+    block(0x5C, 0x40);
+    CHECK(inb(0x21) == 0xFB, "I/O during DMA completes");
+    for (int i = 0; i < 4000 && dev_pos < 64; i++) tick();
+    d->dreq = 0;
+    for (int i = 0; i < 200; i++) tick();
+    for (int i = 0; i < 16; i++)
+        CHECK(cycle(MEMRD, 0x13000 + 4 * i, 0xF).data[0] == 0x5C5C5C5C, "DMA block");
+    CHECK(mem_model.errors == 0, "DRAM timing");
 
     d->final();
     std::printf("%s: %d checks, %d failures\n", fails ? "FAIL" : "PASS", checks, fails);
