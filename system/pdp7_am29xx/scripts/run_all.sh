@@ -31,5 +31,6 @@ fi
 sh "$SYSTEM/scripts/run_maindec.sh"
 sh "$SYSTEM/scripts/run_fuzz.sh" 40 2000
 python3 "$SYSTEM/scripts/test_io.py"
+python3 "$SYSTEM/scripts/test_panel.py"
 sh "$SYSTEM/scripts/run_synth.sh"
 echo "regression complete"
