@@ -4,7 +4,8 @@
 // write ends at once. A read waits until the buffer is empty, or, with
 // read-around-write (bit 3), goes ahead of writes to other lines. A PCI master
 // is let in only when the buffer is empty, and no write is taken while one
-// waits.
+// waits. While a master's posted data is not yet in memory (hold_all) no new
+// processor access starts, so nothing reads or overwrites it early.
 // ASSUMPTION: A21 (spec): depth, line-wide matching and the PCI rule.
 module cdc_mpost (
     input  wire logic        clk,
@@ -12,6 +13,7 @@ module cdc_mpost (
     input  wire logic        post_en,
     input  wire logic        raw_en,       // read around write
     input  wire logic        hold,         // a PCI master waits for DRAM
+    input  wire logic        hold_all,     // PCI data is not yet in DRAM
     output logic             empty,
     // processor side, held until done
     input  wire logic        h_req,
@@ -46,8 +48,8 @@ module cdc_mpost (
 
     logic postable, push, direct_ok, direct, pop;
     assign postable  = post_en && h_req && h_we;
-    assign push      = postable && !hold && count_q != 3'd4;
-    assign direct_ok = h_req && !postable
+    assign push      = postable && !hold && !hold_all && count_q != 3'd4;
+    assign direct_ok = h_req && !postable && !hold_all
                        && (count_q == 3'd0 || (raw_en && !h_we && !match));
     assign direct    = busy_q ? direct_q : direct_ok;
     assign empty     = count_q == 3'd0;

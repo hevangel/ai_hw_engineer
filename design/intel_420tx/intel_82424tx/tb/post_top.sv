@@ -4,6 +4,7 @@ module post_top (
     input  wire logic        rst_n,
     input  wire logic        post_en,
     input  wire logic        burst_en,
+    input  wire logic        hold,
     input  wire logic [3:0]  mlt,
     input  wire logic        h_req,
     input  wire logic [3:0]  h_cmd,

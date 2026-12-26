@@ -18,6 +18,8 @@ static DramModel mem_model;
 static SramModel l2;
 static int pci_starts, frame_was = 1, clocks;
 static uint32_t isa_written;
+static std::vector<std::pair<uint32_t, uint8_t>> isa_mem;   // ISA memory writes
+static int memw_was = 1;
 static uint16_t isa_port;
 // The device on DMA channel 2: it gives bytes while IOR# is active under AEN
 // (ISA to memory) and takes them on IOW#.
@@ -46,6 +48,9 @@ static void tick() {
     if (frame_was && !d->frame_n) pci_starts++;
     frame_was = d->frame_n;
     if (!d->iow_n) { isa_port = d->sa; isa_written = d->sd_o; }
+    if (memw_was && !d->memw_n && d->refresh_n)
+        isa_mem.push_back({d->sa, uint8_t(d->sd_o)});
+    memw_was = d->memw_n;
 }
 #define BFM_SMIACT(v) (void)(v)  // tied off in link_top
 #include "bfm486.h"
@@ -199,6 +204,37 @@ int main(int argc, char **argv) {
     cycle(SPECIAL, 0x0, 0x2);                   // write the line back
     outb(0xC052, 0x02);                         // L2 off
     CHECK(rd(0x20000) == 0x44332211 && rd(0x20004) == 0x00009B9A, "in DRAM");
+    CHECK(mem_model.errors == 0, "DRAM timing");
+
+    // Posting and bursts, on as a BIOS would.
+    outb(0xC053, 0x0B); outb(0xC054, 0x03);
+    CHECK(inb(0xC053) == 0x0B && inb(0xC054) == 0x03, "posting on");
+    // Consecutive writes to ISA memory: the CDC bursts them, the SIO takes one
+    // dword at a time, and all arrive in order.
+    isa_mem.clear();
+    for (int i = 0; i < 4; i++) wr(0xA0000 + 4 * i, 0x13121110 + 0x04040404 * i);
+    CHECK(rd(0x20000) == 0x44332211, "DRAM read while the writes drain");
+    d->sd_i = 0x0077;
+    CHECK(inb(0x300) == 0x77, "an I/O read after the posted writes");
+    bool in_order = isa_mem.size() == 16;
+    for (size_t i = 0; in_order && i < isa_mem.size(); i++)
+        in_order = isa_mem[i].first == 0xA0000 + i && isa_mem[i].second == 0x10 + i;
+    CHECK(in_order, "sixteen ISA bytes before the read");
+    // DMA while the processor posts writes and reads them back.
+    block(0x6D, 0x50);
+    int wrong = 0, busy_writes = 0;
+    for (int i = 0; i < 3000 && dev_pos < 64; i++) {
+        const uint32_t at = 0x22000 + 4 * (i % 32);
+        wr(at, i);
+        if (i % 3 == 0) wrong += rd(at) != uint32_t(i);
+        if (i % 5 == 0) wrong += rd(0x1004) != 0x486001;
+        busy_writes += dev_pos > 0 && dev_pos < 64;
+    }
+    CHECK(wrong == 0 && busy_writes > 20, "posted writes beside the DMA");
+    d->dreq = 0;
+    for (int i = 0; i < 300; i++) tick();
+    for (int i = 0; i < 16; i++)
+        CHECK(rd(0x15000 + 4 * i) == 0x6D6D6D6D, "DMA block, posted");
     CHECK(mem_model.errors == 0, "DRAM timing");
 
     d->final();

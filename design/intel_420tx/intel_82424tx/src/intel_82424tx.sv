@@ -122,24 +122,28 @@ module intel_82424tx #(
     logic [3:0]  p_be;
     logic [31:0] p_wdata;
 
+    logic        unwritten, unsnooped;
+
     cdc_bridge #(.CPU_TYPE(CPU_TYPE), .L2_STRAP(L2_STRAP)) u_bridge (
         .dram_req(c_req), .dram_we(c_we), .dram_code(c_code),
         .dram_addr(c_addr), .dram_row(c_row), .dram_be(c_be),
         .dram_wdata(c_wdata), .dram_done(c_done), .dram_alloc(c_alloc), .*);
 
     cdc_target u_target (
-        .clk, .rst_n, .enable(pci_mem_access_en), .own_cycle(frame_oe),
+        .clk, .rst_n, .enable(pci_mem_access_en), .post_en(pbc[0]),
+        .own_cycle(frame_oe),
         .memcs_n, .frame_n_i, .irdy_n_i, .ad_i, .cbe_n_i, .devsel_n_o,
         .trdy_n_o, .stop_n_o, .tgt_oe, .ad_o(t_ad), .ad_oe(t_ad_oe),
         .dec_addr(pci_dec_addr), .dec_we(pci_dec_we),
         .dec_to_dram(pci_to_dram), .dec_row(pci_row), .dram_req(t_req),
         .dram_we(t_we), .dram_addr(t_addr), .dram_row(t_row), .dram_be(t_be),
         .dram_wdata(t_wdata), .dram_done(t_done), .dram_rdata, .snoop_req,
-        .snoop_addr, .snoop_done);
+        .snoop_addr, .snoop_done, .unwritten, .unsnooped);
 
     // A PCI master sees memory only with the processor's writes in it.
     cdc_mpost u_mpost (
         .clk, .rst_n, .post_en(hbc[0]), .raw_en(hbc[3]), .hold(t_req),
+        .hold_all(unwritten),
         .empty(mp_empty), .h_req(c_req), .h_we(c_we), .h_addr(c_addr),
         .h_row(c_row), .h_be(c_be), .h_wdata(c_wdata), .h_done(c_done),
         .d_req(p_req), .d_we(p_we), .d_addr(p_addr), .d_row(p_row),
@@ -174,7 +178,8 @@ module intel_82424tx #(
         .md_oe);
 
     cdc_post u_post (
-        .clk, .rst_n, .post_en(hbc[1]), .burst_en(pbc[1]), .h_req(pci_req),
+        .clk, .rst_n, .post_en(hbc[1]), .burst_en(pbc[1]), .hold(unsnooped),
+        .h_req(pci_req),
         .h_cmd(pci_cmd), .h_ad(pci_ad), .h_be(pci_be), .h_wdata(pci_wdata),
         .h_done(pci_done), .h_mabort(pci_mabort), .h_tabort(pci_tabort),
         .m_req(x_req), .m_cmd(x_cmd), .m_ad(x_ad), .m_be(x_be),

@@ -16,7 +16,8 @@ static int checks, fails;
     } while (0)
 
 static std::map<uint32_t, uint32_t> mem, flat;    // by dword address
-static int wait_ = -1;
+static int wait_ = -1, hold_for;
+static bool began_held;
 
 static uint32_t merge(uint32_t old, uint32_t v, unsigned be) {
     for (int i = 0; i < 4; i++)
@@ -54,7 +55,13 @@ int main(int argc, char **argv) {
         d->h_wdata = cpu.data; d->h_row = cpu.addr & 7;
         d->t_req = pci.on; d->t_we = pci.we; d->t_addr = pci.addr; d->t_be = pci.be;
         d->t_wdata = pci.data; d->t_row = pci.addr & 7;
+        if (hold_for > 0) hold_for--;
+        else if (std::rand() % 60 == 0) hold_for = std::rand() % 20;
+        d->hold_all = hold_for > 0;
         d->done = 0; d->eval();
+        // a processor access that begins under hold does not end under it
+        if (cpu.on && cpu.age == 0 && d->hold_all) began_held = true;
+        if (!d->hold_all) began_held = false;
         uint32_t read = 0;
         if (d->req) {
             if (wait_ < 0) wait_ = 1 + std::rand() % 5;
@@ -68,6 +75,7 @@ int main(int argc, char **argv) {
         }
         d->eval();
         if (cpu.on && d->h_done) {
+            CHECK(!began_held, "nothing new starts while PCI data waits");
             if (cpu.we) {
                 flat[cpu.addr] = merge(flat[cpu.addr], cpu.data, cpu.be);
                 posted += !d->done || d->we == 0 || d->addr != cpu.addr;

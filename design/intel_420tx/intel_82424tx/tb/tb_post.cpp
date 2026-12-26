@@ -32,6 +32,7 @@ static uint32_t merge(uint32_t old, uint32_t v, unsigned be) {
 
 // Target and arbiter state.
 static int gnt_was = 1;
+static bool no_hold;
 static bool frame_prev;
 static bool in_tx, claimed, stop_on, irdy_was, frame_was_off;
 static uint32_t t_addr;
@@ -39,6 +40,7 @@ static unsigned t_cmd, t_speed, t_clk;
 static int t_wait, gnt_hold = 0, par_of, ad_driven;
 static int phases, bursts, max_phases, mabort_events, tabort_events, long_after;
 
+static int hold_for;
 static void tick() {
     d->devsel_n_i = 1; d->trdy_n_i = 1; d->stop_n_i = 1; d->ad_i = 0;
     if (gnt_hold <= 0) {
@@ -126,6 +128,10 @@ static void tick() {
     mabort_events += d->ev_mabort;
     tabort_events += d->ev_tabort;
     d->clk = 1; d->eval(); d->clk = 0; d->eval();
+    // changes after the edge, so the processor sees what the edge will
+    if (hold_for > 0) hold_for--;
+    else if (!no_hold && std::rand() % 40 == 0) hold_for = std::rand() % 30;
+    d->hold = hold_for > 0;
 }
 
 // One processor cycle. Returns the clocks until done.
@@ -137,6 +143,7 @@ static int cpu(unsigned cmd, uint32_t addr, unsigned be, uint32_t data,
     for (int n = 1; n < 2000; n++) {
         d->eval();
         if (d->h_done) {
+            if (!posted) CHECK(!d->hold, "held until a master's data shows");
             if (rdata) *rdata = d->h_rdata;
             if (abort) *abort = d->h_mabort ? 1 : d->h_tabort ? 2 : 0;
             if (!posted) {
@@ -201,6 +208,7 @@ int main(int argc, char **argv) {
     CHECK(bursts > 500 && max_phases >= 4, "bursts happened");
 
     // Directed: what posting and bursting promise.
+    hold_for = 0; no_hold = true;
     d->post_en = 1; d->burst_en = 1; d->mlt = 2;
     drain();
     int total = 0;

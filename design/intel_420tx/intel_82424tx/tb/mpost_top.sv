@@ -5,6 +5,7 @@ module mpost_top (
     input  wire logic        rst_n,
     input  wire logic        post_en,
     input  wire logic        raw_en,
+    input  wire logic        hold_all,
     input  wire logic        h_req, h_we,
     input  wire logic [31:2] h_addr,
     input  wire logic [2:0]  h_row,
@@ -33,7 +34,8 @@ module mpost_top (
     logic [31:0] p_wdata;
 
     cdc_mpost u_mpost (
-        .clk, .rst_n, .post_en, .raw_en, .hold(t_req), .empty, .h_req, .h_we,
+        .clk, .rst_n, .post_en, .raw_en, .hold(t_req), .hold_all,
+        .empty, .h_req, .h_we,
         .h_addr, .h_row, .h_be, .h_wdata, .h_done, .d_req(p_req),
         .d_we(p_we), .d_addr(p_addr), .d_row(p_row), .d_be(p_be),
         .d_wdata(p_wdata), .d_done(p_done));

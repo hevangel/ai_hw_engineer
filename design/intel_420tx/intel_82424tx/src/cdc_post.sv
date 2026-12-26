@@ -10,6 +10,9 @@ module cdc_post (
     input  wire logic        rst_n,
     input  wire logic        post_en,
     input  wire logic        burst_en,
+    // a PCI master's data is not yet visible: the processor's own cycle, which
+    // may be a read of the device that wrote it, does not end until it is
+    input  wire logic        hold,
     // processor side, held until done
     input  wire logic        h_req,
     input  wire logic [3:0]  h_cmd,
@@ -47,7 +50,8 @@ module cdc_post (
     assign push   = posted && count_q != 3'd4;
     // The master carries the processor's own cycle only when nothing is queued.
     assign direct = busy_q ? direct_q : count_q == 3'd0;
-    assign m_req  = busy_q || count_q != 3'd0 || (h_req && !posted);
+    logic ran_q, ran_mabort_q, ran_tabort_q;   // direct cycle done, waiting
+    assign m_req  = busy_q || count_q != 3'd0 || (h_req && !posted && !ran_q);
     assign pop    = !direct && (m_accept || (m_done && (m_mabort || m_tabort)));
 
     assign m_cmd   = direct ? h_cmd : CmdMemWrite;
@@ -57,9 +61,11 @@ module cdc_post (
     assign m_more  = !direct && burst_en && count_q >= 3'd2
                      && addr_q[1] == addr_q[0] + 30'd1;
 
-    assign h_done    = push || (direct && h_req && !posted && m_done);
-    assign h_mabort  = direct && !posted && m_done && m_mabort;
-    assign h_tabort  = direct && !posted && m_done && m_tabort;
+    logic ran_now;
+    assign ran_now   = direct && h_req && !posted && m_done;
+    assign h_done    = push || ((ran_now || ran_q) && !hold);
+    assign h_mabort  = !hold && (ran_now && m_mabort || ran_q && ran_mabort_q);
+    assign h_tabort  = !hold && (ran_now && m_tabort || ran_q && ran_tabort_q);
     assign ev_mabort = !direct && m_done && m_mabort;
     assign ev_tabort = !direct && m_done && m_tabort;
 
@@ -70,7 +76,14 @@ module cdc_post (
         if (!rst_n) begin
             addr_q <= '0; be_q <= '0; data_q <= '0; count_q <= '0;
             busy_q <= 1'b0; direct_q <= 1'b0;
+            ran_q <= 1'b0; ran_mabort_q <= 1'b0; ran_tabort_q <= 1'b0;
         end else begin
+            if (!hold) ran_q <= 1'b0;
+            else if (ran_now) begin
+                ran_q <= 1'b1;
+                ran_mabort_q <= m_mabort;
+                ran_tabort_q <= m_tabort;
+            end
             if (pop)
                 for (int i = 0; i < 3; i++) begin
                     addr_q[i] <= addr_q[i+1];
