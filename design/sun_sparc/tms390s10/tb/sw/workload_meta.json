@@ -1,0 +1,6 @@
+{
+  "entry": "0x00000000",
+  "halt_pc": "0x00000150",
+  "workload_main": "0x000005bc",
+  "image_bytes": 1704
+}
