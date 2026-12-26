@@ -116,6 +116,12 @@ module intel_82424tx #(
     logic [3:0]  x_cmd, x_be;
     logic [31:0] x_ad, x_wdata;
 
+    logic        p_req, p_we, p_done, mp_empty;
+    logic [31:2] p_addr;
+    logic [2:0]  p_row;
+    logic [3:0]  p_be;
+    logic [31:0] p_wdata;
+
     cdc_bridge #(.CPU_TYPE(CPU_TYPE), .L2_STRAP(L2_STRAP)) u_bridge (
         .dram_req(c_req), .dram_we(c_we), .dram_code(c_code),
         .dram_addr(c_addr), .dram_row(c_row), .dram_be(c_be),
@@ -131,19 +137,27 @@ module intel_82424tx #(
         .dram_wdata(t_wdata), .dram_done(t_done), .dram_rdata, .snoop_req,
         .snoop_addr, .snoop_done);
 
+    // A PCI master sees memory only with the processor's writes in it.
+    cdc_mpost u_mpost (
+        .clk, .rst_n, .post_en(hbc[0]), .raw_en(hbc[3]), .hold(t_req),
+        .empty(mp_empty), .h_req(c_req), .h_we(c_we), .h_addr(c_addr),
+        .h_row(c_row), .h_be(c_be), .h_wdata(c_wdata), .h_done(c_done),
+        .d_req(p_req), .d_we(p_we), .d_addr(p_addr), .d_row(p_row),
+        .d_be(p_be), .d_wdata(p_wdata), .d_done(p_done));
+
     cdc_dram_arb u_arb (
-        .clk, .rst_n, .a_req(c_req), .a_we(c_we), .a_code(c_code),
-        .a_addr(c_addr), .a_row(c_row), .a_be(c_be), .a_wdata(c_wdata),
-        .a_done(c_done), .b_req(t_req), .b_we(t_we), .b_addr(t_addr),
+        .clk, .rst_n, .a_req(p_req), .a_we(p_we), .a_code(c_code),
+        .a_addr(p_addr), .a_row(p_row), .a_be(p_be), .a_wdata(p_wdata),
+        .a_done(p_done), .b_req(t_req && mp_empty), .b_we(t_we), .b_addr(t_addr),
         .b_row(t_row), .b_be(t_be), .b_wdata(t_wdata), .b_done(t_done),
         .req(dram_req), .we(dram_we), .code(dram_code), .addr(dram_addr),
         .row(dram_row), .be(dram_be), .wdata(dram_wdata), .done(dram_done), .sel_b);
 
     cdc_l2 u_l2 (
         .clk, .rst_n, .scc, .req(dram_req), .we(dram_we), .code(dram_code),
-        .alloc(c_alloc && !sel_b), .thru(sel_b), .addr(dram_addr),
+        .alloc(c_alloc && !sel_b && !dram_we), .thru(sel_b), .addr(dram_addr),
         .row(dram_row), .be(dram_be), .wdata(dram_wdata), .done(dram_done),
-        .rdata(dram_rdata), .flush_req, .flush_done, .m_req(ram_req),
+        .rdata(dram_rdata), .flush_req(flush_req && mp_empty), .flush_done, .m_req(ram_req),
         .m_we(ram_we), .m_code(ram_code), .m_addr(ram_addr),
         .m_row(ram_row), .m_be(ram_be), .m_wdata(ram_wdata),
         .m_done(ram_done), .m_rdata(ram_rdata), .v_addr, .v_ok, .v_row,
