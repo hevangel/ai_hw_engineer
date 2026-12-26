@@ -19,3 +19,6 @@ verilator --cc --exe --build -j 4 $VFLAGS -Wno-TIMESCALEMOD -Wno-VARHIDDEN --Mdi
     "$D/intel_8237/src/intel_8237.sv" "$D/intel_8253_8254/src/intel_8253_8254.sv" \
     "$PWD/tb/tb_link.cpp" >work/build_link.log 2>&1 || { cat work/build_link.log; exit 1; }
 ./work/sim_link/sim
+verilator --cc --exe --build -j 4 $VFLAGS --Mdir work/sim_dram --top-module cdc_dram \
+    -o sim $SRC "$PWD/tb/tb_dram.cpp" >work/build_dram.log 2>&1 || { cat work/build_dram.log; exit 1; }
+./work/sim_dram/sim

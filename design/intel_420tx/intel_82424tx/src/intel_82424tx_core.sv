@@ -32,7 +32,8 @@ module intel_82424tx_core #(
     input  wire logic        ev_target_abort,
     input  wire logic        ev_master_abort,
     input  wire logic        ev_shutdown,
-    output logic             pci_mem_access_en
+    output logic             pci_mem_access_en,
+    output logic [5:0]       dram_mode
 );
     logic            cfg_sel, port_claim, l1_en;
     logic [7:0]      port_rdata, reg_rdata, smram;
@@ -48,7 +49,8 @@ module intel_82424tx_core #(
         .clk, .rst_n, .we(cfg_sel && io_we), .addr(io_addr[7:0]),
         .wdata(io_wdata), .rdata(reg_rdata), .ev_target_abort, .ev_master_abort,
         .ev_shutdown,
-        .mem_access_en(pci_mem_access_en), .l1_en, .scc(), .pam, .drb, .smram
+        .mem_access_en(pci_mem_access_en), .l1_en, .scc(), .pam, .drb, .smram,
+        .dram_mode
     );
     cdc_memdec u_memdec (
         .addr(mem_addr), .we(mem_we), .code(mem_code), .smiact, .l1_en, .pam,

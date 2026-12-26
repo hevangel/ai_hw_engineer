@@ -13,6 +13,8 @@ module host_props (input logic clk);
     logic [31:2] dram_addr;
     logic [2:0]  dram_row;
     logic [3:0]  dram_be, pci_cmd, pci_be;
+    logic        dram_code;
+    logic [5:0]  dram_mode;
 
     cdc_bridge dut (.*);
 

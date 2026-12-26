@@ -20,3 +20,10 @@ PCI master, for any bus behaviour:
 - a transaction starts only when granted on an idle bus;
 - one data phase; AD released for read data; IRDY# driven high before release;
 - parity matches what was driven; one done per request.
+
+DRAM controller, with a shortened refresh interval:
+
+- one row strobed at a time except in refresh, and the open page is that row;
+- RAS# precharge and pulse minimums; CAS# only on an open row or ahead of a
+  refresh; WE# and data only around CAS#;
+- a due refresh is served within 24 clocks.

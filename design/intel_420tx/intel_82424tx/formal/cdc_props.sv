@@ -12,6 +12,7 @@ module cdc_props (input logic clk);
     logic        io_claim, cfg_fwd, cpurst_req, init_req, deturbo,
                  mem_to_dram, mem_cacheable, pci_mem_access_en;
     logic [7:0]  io_rdata;
+    logic [5:0]  dram_mode;
     logic [31:0] cfg_ad;
     logic [2:0]  mem_row;
 

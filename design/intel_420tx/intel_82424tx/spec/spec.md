@@ -79,8 +79,8 @@ the device, type 0 selects it with AD[16+n] (L, figures 6 and 7).
 | Halt, flush, stop grant | Ended locally | A7 |
 | PCI master or target abort | Read data all ones; status bit set (not for a special cycle's master abort) | L |
 
-The DRAM port holds a request, unchanged, until a one-clock done; so does the
-request port between `cdc_bridge` and the PCI master.
+`cdc_bridge` talks to the DRAM controller and the PCI master through ports that
+hold a request, unchanged, until a one-clock done.
 
 ## PCI master
 
@@ -98,6 +98,22 @@ request port between `cdc_bridge` and the PCI master.
 The CPU clock and PCICLK are one clock here. In the chipset AD and PAR belong to
 the 82423TX data path unit; only the pins are modelled.
 
+## DRAM controller
+
+| Behaviour | Tag |
+|---|---|
+| Five rows, RAS[4:0]#; eight CAS[7:0]#; 2 to 160 MB of 70 ns fast page mode SIMMs | S |
+| Two 32-bit banks interleaved on A2: CAS[3:0]# and CAS[7:4]# | S names interleave; A12 |
+| Row address A24, A22, A20:A12; column A23, A21, A11:A3 | L table 12; A12 |
+| Page mode by cycle type: 55h bit 0 writes, bit 1 code reads, bit 6 data reads | F |
+| Refresh every 15.6 us (520 clocks at 33 MHz, 390 at 25 MHz by 50h bit 0) unless 55h bit 2 | L, F |
+| 58h bit 0 adds a clock before CAS# | L (CAS wait state) |
+| CAS before RAS, all rows at once, ahead of a waiting request | A13 |
+
+Clocks from the request to done (A13): closed page 5, page hit 3, page miss 6;
+one more with 58h bit 0, and more behind a refresh. CAS# is low for one clock.
+S's `MA[10:1]`, `OMA0` and `EMA0` pins appear as one `ma[10:0]`.
+
 ## Assumptions
 
 | ID | Assumption | Basis |
@@ -113,6 +129,8 @@ the 82423TX data path unit; only the pins are modelled.
 | A9 | CF8h, CF9h and CFAh answer only byte accesses; wider ones go to PCI | L calls them 8-bit; a dword write to CF8h is the mechanism #1 probe |
 | A10 | 71h bit 0 and the shutdown behaviour are as on the 82434LX | No data sheet |
 | A11 | PCI master rules follow PCI 2.0 as recalled; the specification text was not consulted | No copy used |
+| A12 | A row is two interleaved banks of one SIMM size; non-interleaved rows are not supported | 5 rows of two 16 MB SIMMs give S's 160 MB; no register for the choice is known |
+| A13 | The DRAM clock counts, refresh type and priority are this design's, not Intel's | No data sheet; checked against 70 ns part limits as recalled |
 
 ## Interface notes
 
@@ -122,7 +140,7 @@ straps. In `intel_82424tx_core`, `io_req` is a one-clock byte access.
 
 ## Not modelled
 
-DRAM and cache control, the PCI target (other masters cannot reach memory),
+Cache control, DRAM parity, the PCI target (other masters cannot reach memory),
 PCI bursts, LOCK#, the latency timer, write posting, refresh, parity checking
 (PERR#, SERR#), snooping (AHOLD, EADS#), BOFF#, 8 and 16-bit bus sizing, deturbo,
 SMI and stop grant handshakes, the features the summary adds for the 82424ZX.

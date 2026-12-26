@@ -12,11 +12,17 @@ static int checks, fails;
 #define CHECK(c, what) do { checks++; if (!(c)) { fails++; \
     std::printf("FAIL %s:%d %s\n", __func__, __LINE__, what); } } while (0)
 
+#include "dram_model.h"
+static DramModel mem_model;
 static int pci_starts, frame_was = 1, clocks;
 static uint32_t isa_written;
 static uint16_t isa_port;
 static void tick() {
     d->pit_clk = (clocks++ >> 2) & 1;
+    d->eval();
+    if (d->rst_n)
+        d->md_i = mem_model.clock(d->ras_n, d->cas_n, d->we_n, d->ma, d->md_o);
+    d->eval();
     d->clk = 1; d->eval(); d->clk = 0; d->eval();
     if (frame_was && !d->frame_n) pci_starts++;
     frame_was = d->frame_n;
@@ -72,6 +78,12 @@ int main(int argc, char **argv) {
     // The reset vector: BIOS through the SIO as a 32-bit read.
     d->sd_i = 0xEAEA;
     CHECK(cycle(CODE, 0xFFFFFFF0, 0xF).data[0] == 0xEAEAEAEA, "BIOS fetch");
+
+    // Main memory beside the same PCI traffic: a line written and read back.
+    for (int i = 0; i < 4; i++) cycle(MEMWR, 0x1000 + 4 * i, 0xF, 0x486000 + i);
+    for (int i = 0; i < 4; i++)
+        CHECK(cycle(MEMRD, 0x1000 + 4 * i, 0xF).data[0] == 0x486000u + i, "DRAM");
+    CHECK(mem_model.errors == 0 && mem_model.accesses == 8, "DRAM timing");
 
     d->final();
     std::printf("%s: %d checks, %d failures\n", fails ? "FAIL" : "PASS", checks, fails);

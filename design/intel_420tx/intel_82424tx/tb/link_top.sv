@@ -19,7 +19,13 @@ module link_top (
     output logic             ior_n, iow_n, memr_n, memw_n, bios_cs,
     output logic [23:0]      sa,
     output logic [15:0]      sd_o,
-    output logic             frame_n     // for the testbench to watch
+    output logic             frame_n,    // for the testbench to watch
+    output logic [4:0]       ras_n,
+    output logic [7:0]       cas_n,
+    output logic             we_n,
+    output logic [10:0]      ma,
+    input  wire logic [31:0] md_i,
+    output logic [31:0]      md_o
 );
     logic        irdy_n, devsel_n, trdy_n, stop_n, req_n, gnt_n;
     logic [31:0] ad, c_ad, s_ad;
@@ -40,8 +46,7 @@ module link_top (
     intel_82424tx cdc (
         .clk, .rst_n, .ads_n, .m_io_n, .d_c_n, .w_r_n, .a, .be_n, .d_i, .d_o,
         .blast_n, .smiact_n(1'b1), .brdy_n, .ken_n, .cpurst_req(), .init_req(),
-        .deturbo(), .dram_req(), .dram_we(), .dram_addr(), .dram_row(),
-        .dram_be(), .dram_wdata(), .dram_done(1'b0), .dram_rdata(32'h0),
+        .deturbo(), .ras_n, .cas_n, .we_n, .ma, .md_i, .md_o, .md_oe(),
         .req_n, .gnt_n, .frame_n_i(frame_n), .irdy_n_i(irdy_n),
         .devsel_n_i(devsel_n), .trdy_n_i(trdy_n), .stop_n_i(stop_n),
         .ad_i(ad), .frame_n_o(c_frame), .irdy_n_o(c_irdy),

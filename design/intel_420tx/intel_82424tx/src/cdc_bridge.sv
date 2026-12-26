@@ -24,6 +24,7 @@ module cdc_bridge #(
     output logic             deturbo,
     output logic             dram_req,
     output logic             dram_we,
+    output logic             dram_code,
     output logic [31:2]      dram_addr,
     output logic [2:0]       dram_row,
     output logic [3:0]       dram_be,
@@ -39,7 +40,8 @@ module cdc_bridge #(
     input  wire logic        pci_mabort,
     input  wire logic        pci_tabort,
     input  wire logic [31:0] pci_rdata,
-    output logic             pci_mem_access_en
+    output logic             pci_mem_access_en,
+    output logic [5:0]       dram_mode
 );
     logic [31:0] mem_addr, cfg_ad;
     logic        mem_we, mem_code, smiact, mem_to_dram, mem_cacheable;
@@ -56,7 +58,7 @@ module cdc_bridge #(
         .io_rdata, .cfg_fwd, .cfg_ad, .cpurst_req, .init_req(core_init),
         .deturbo, .mem_addr, .mem_we, .mem_code, .smiact, .mem_to_dram,
         .mem_row, .mem_cacheable, .ev_target_abort, .ev_master_abort,
-        .ev_shutdown, .pci_mem_access_en);
+        .ev_shutdown, .pci_mem_access_en, .dram_mode);
 
     // A shutdown cycle also gives the CPU a soft reset (82434LX 3.2.23).
     logic shutdown_q;

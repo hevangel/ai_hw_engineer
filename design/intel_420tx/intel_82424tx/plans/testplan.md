@@ -17,6 +17,11 @@ grants; address, byte enables, parity and result of 4000 transactions.
 repository's 82378IB: its ID and a register, an empty slot, both 8259s with an
 interrupt acknowledge, ISA reads and writes, a BIOS fetch.
 
+`tb/tb_dram.cpp`: the DRAM controller against `tb/dram_model.h`, which checks
+70 ns part limits and aliases addresses as parts of 9 to 11 address bits do:
+clock counts, random traffic under every page mode setting, refresh rates, and
+BIOS-style sizing.
+
 `run_oracle.sh` compares every configuration byte except 60-67h (86Box sizes
 those from installed memory) and random attribute map programming with 86Box.
 The write masks were taken from 86Box, so agreement on them is not independent

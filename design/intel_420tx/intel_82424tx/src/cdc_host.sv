@@ -40,6 +40,7 @@ module cdc_host (
     // DRAM controller
     output logic             dram_req,
     output logic             dram_we,
+    output logic             dram_code,
     output logic [31:2]      dram_addr,
     output logic [2:0]       dram_row,
     output logic [3:0]       dram_be,
@@ -113,6 +114,7 @@ module cdc_host (
 
     assign dram_req   = state_q == StDram;
     assign dram_we    = wr_q;
+    assign dram_code  = !dc_q;
     assign dram_addr  = a_q;
     assign dram_row   = mem_row;
     assign dram_be    = fill ? 4'hF : be_q;
@@ -227,7 +229,7 @@ module cdc_host (
         if ($past(!brdy_n)) assert (brdy_n);
         // A request stays, unchanged, until it is done
         if ($past(dram_req && !dram_done))
-            assert (dram_req && $stable({dram_we, dram_addr, dram_row,
+            assert (dram_req && $stable({dram_we, dram_code, dram_addr, dram_row,
                                          dram_be, dram_wdata}));
         if ($past(pci_req && !pci_done))
             assert (pci_req && $stable({pci_cmd, pci_ad, pci_be, pci_wdata}));
