@@ -27,12 +27,17 @@ static std::vector<uint8_t> bios, vga;
 static uint8_t vram[0x20000];
 static std::string debug_text;
 static long cycles;
-static bool trace;
+static bool trace, chipset;
 static std::map<unsigned, long> unclaimed;   // I/O ports nothing models
 
 // ---- ISA devices --------------------------------------------------------
 static uint8_t cmos_index, vga_regs[4][32], vga_index[4], attr_index, misc;
 static bool attr_data, retrace, kbc_a20 = true;
+// A test device on DMA channel 2, for the set-up firmware: a write to E0h asks
+// for a transfer. It gives the bytes i ^ 5Ch and sums those it is given (E1h).
+static bool dma_wanted;
+static unsigned dma_given, dma_taken;
+static uint8_t dma_sum, dma_latch;
 static std::deque<uint8_t> kbc_out;
 static uint8_t kbc_cmd, kbc_mode;
 
@@ -64,12 +69,14 @@ static uint8_t io_read(uint16_t p) {
         attr_data = false; retrace = !retrace;
         return retrace ? 0x09 : 0x00;
     case 0x3C6: return 0xFF;
+    case 0xE1: return dma_sum;
     default: unclaimed[p]++; return 0xFF;
     }
 }
 
 static void io_write(uint16_t p, uint8_t v) {
     switch (p) {
+    case 0xE0: dma_wanted = true; dma_given = dma_taken = 0; dma_sum = 0; break;
     case 0x60:
         if (kbc_cmd == 0x60) kbc_mode = v;
         else if (kbc_cmd == 0xD1) kbc_a20 = v >> 1 & 1;
@@ -133,7 +140,7 @@ static void follow() {
     }
 }
 
-static bool ior_seen = true;
+static bool ior_seen = true, dma_ior_was = true, dma_iow_was = true;
 
 static void isa_before() {
     const bool cpu_cycle = !d->aen && d->refresh_n;
@@ -145,14 +152,33 @@ static void isa_before() {
     if (!d->memr_n)
         read_byte = d->bios_cs ? bios[d->sa & 0xFFFF] : isa_mem_read(d->sa);
     d->sd_i = !d->ior_n || !d->memr_n ? read_byte * 0x0101 : 0xFFFF;
+    const bool dma = d->aen && d->refresh_n;
+    if (dma && !d->ior_n) d->sd_i = 0xFF00 | uint8_t(dma_given ^ 0x5C);
+    if (dma && !d->iow_n) dma_latch = d->sd_o;
+    d->dreq = dma_wanted ? 1 << 2 : 0;
 }
 
 static void isa_after() {       // writes take effect as the command ends
+    const bool dma = d->aen && d->refresh_n;
+    if (dma && d->ior_n && !dma_ior_was) dma_given++;
+    if (dma && d->iow_n && !dma_iow_was) { dma_sum += dma_latch; dma_taken++; }
+    if (dma && d->tc) dma_wanted = false;
+    dma_ior_was = !dma || d->ior_n;
+    dma_iow_was = !dma || d->iow_n;
     if (!d->iow_n || !d->memw_n) { wr_addr = d->sa; wr_data = d->sd_o; }
-    if (d->iow_n && !iow_was) io_write(wr_addr, wr_data);
+    if (d->iow_n && !iow_was && !dma) io_write(wr_addr, wr_data);
     if (d->memw_n && !memw_was && wr_addr >= 0xA0000 && wr_addr < 0xC0000)
         vram[wr_addr - 0xA0000] = wr_data;
     iow_was = d->iow_n; memw_was = d->memw_n;
+}
+
+// What the chips did, seen from outside, whatever the software says.
+static long bursts, snoops, l2_writes;
+static void watch() {
+    if (!d->rst_n) return;
+    // a data transfer with FRAME# held: the master meant to send more
+    if (!d->pci_irdy_n && !d->pci_trdy_n && !d->pci_frame_n) bursts++;
+    if (!d->snoop_n) snoops++;
 }
 
 static void tick() {
@@ -164,8 +190,10 @@ static void tick() {
         d->md_i = dram.clock(d->ras_n, d->cas_n, d->we_n, d->ma, d->md_o);
     sram.read(*d);
     if (d->rst_n) sram.write(*d);
+    if (d->rst_n && d->cwe_n != 0xF) l2_writes++;
     d->clk = 1; d->eval(); d->clk = 0; d->eval();
     isa_after();
+    watch();
     if (keep_history) follow();
     cycles++;
 }
@@ -207,6 +235,15 @@ int main(int argc, char **argv) {
         if (!std::strncmp(argv[i], "+debug=", 7)) on_debug = argv[i] + 7;
         if (!std::strcmp(argv[i], "+trace")) trace = true;
         if (!std::strcmp(argv[i], "+history")) keep_history = true;
+        if (!std::strncmp(argv[i], "+dram=", 6)) {   // address bits per row
+            const char *p = argv[i] + 6;
+            for (int row = 0; row < 5; row++) {
+                char *end;
+                dram.width[row] = std::strtol(p, &end, 10);
+                p = *end == ',' ? end + 1 : end;
+            }
+        }
+        if (!std::strcmp(argv[i], "+chipset")) chipset = true;
     }
     if (bios.empty()) { std::fprintf(stderr, "+bios=<image> needed\n"); return 2; }
     d = std::make_unique<Vsaturn_486>();
@@ -229,12 +266,18 @@ int main(int argc, char **argv) {
     std::printf("clocks %ld, DRAM accesses %d, DRAM errors %d, at %08x+%08x%s%s\n",
                 cycles, dram.accesses, dram.errors, d->cs_base, d->eip,
                 d->halted ? ", halted" : "", d->shutdown ? ", shutdown" : "");
+    std::printf("PCI bursts %ld, snoops %ld, L2 SRAM writes %ld, DMA bytes %u/%u\n",
+                bursts, snoops, l2_writes, dma_given, dma_taken);
     std::printf("unmodelled ports:");
     for (auto &p : unclaimed) std::printf(" %x(%ld)", p.first, p.second);
     std::printf("\n");
     d->final();
     d.reset();
-    const bool ok = (on_screen.empty() && on_debug.empty()) || found;
+    bool ok = (on_screen.empty() && on_debug.empty()) || found;
+    // +chipset: the features the set-up firmware turns on were really used
+    if (chipset)
+        ok = ok && bursts > 0 && snoops >= 64 && l2_writes > 1000
+             && dma_given == 0 && dma_taken == 64;
     std::printf("%s\n", ok && !dram.errors ? "PASS" : "FAIL");
     return !(ok && !dram.errors);
 }

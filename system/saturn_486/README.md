@@ -24,13 +24,20 @@ then, from this folder, with Verilator and a C++ toolchain:
 BIOS_ROM=/path/to/BIOS-bochs-legacy VGA_ROM=/path/to/VGABIOS-lgpl-latest.bin sh scripts/run_sim.sh
 ```
 
-The run takes several minutes. `+trace` prints POST codes and progress,
+The set-up firmware needs no download, only GNU binutils:
+
+```sh
+sh scripts/run_setup.sh
+```
+
+Each takes several minutes. `+trace` prints POST codes and progress,
 `+history` the instructions before the processor first leaves the ROM.
 
 ## Verification and boundaries
 
-The self test completes; see the [report](report/final_report.md). The chip set
-runs with its reset settings only, and there is no disk.
+The BIOS self test completes, with the chip set at its reset settings. Our own
+[set-up firmware](fw/setup.s) configures it and passes its checks with caches,
+posting and DMA on. See the [report](report/final_report.md). There is no disk.
 
 - [Specification](spec/spec.md)
 - [Implementation plan](plans/implementation_plan.md)

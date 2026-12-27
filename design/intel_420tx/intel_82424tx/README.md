@@ -28,7 +28,8 @@ DRAM, programs the repository's [82378IB](../intel_82378ib/README.md), and ISA
 DMA through that chip reaches memory with both caches kept coherent. The second
 level cache works with SRAM models in write-through and write-back mode; its
 timing is this design's own. A PC BIOS runs its self test on it in
-[saturn_486](../../../system/saturn_486/README.md), with the reset settings only.
+[saturn_486](../../../system/saturn_486/README.md) with the reset settings, and
+firmware written here configures it there.
 
 ## Documents
 
